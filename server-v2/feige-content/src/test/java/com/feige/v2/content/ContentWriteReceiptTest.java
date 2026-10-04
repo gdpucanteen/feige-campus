@@ -80,7 +80,7 @@ class ContentWriteReceiptTest {
 
         ContentOutletService withoutCache = new ContentOutletService(world.contents, world.accessPolicy, world.keys,
                 REFUSING, world.comments, world.media, world.search, world.facts, world.authors,
-                world.settings, world.time);
+                () -> world.settings, world.time);
 
         // 论坛 P1-11：详情是八个读出口里唯一强依赖缓存的——出厂配置（未接 Redis）下，
         // 读到的内容不再因加速器缺席变 503，而是显式降级为直查库（WARN 一次 + 穿透可观测）。

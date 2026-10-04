@@ -60,7 +60,7 @@ public final class ContentApplicationService {
     private final ContentCacheKeyFactory keys;
     private final ContentCachePort cache;
     private final ContentOutletService outlets;
-    private final ContentPolicyConfiguration settings;
+    private final java.util.function.Supplier<ContentPolicyConfiguration> settings;
     private final TimeProvider time;
     private final UnitOfWork unitOfWork;
 
@@ -69,7 +69,7 @@ public final class ContentApplicationService {
                                      NotificationMirrorPort notifications,
                                      AccessPolicyRepository policyRepository, ContentAccessPolicy access,
                                      ContentCacheKeyFactory keys, ContentCachePort cache,
-                                     ContentOutletService outlets, ContentPolicyConfiguration settings,
+                                     ContentOutletService outlets, java.util.function.Supplier<ContentPolicyConfiguration> settings,
                                      TimeProvider time, UnitOfWork unitOfWork) {
         this.contents = Objects.requireNonNull(contents, "contents");
         this.authors = Objects.requireNonNull(authors, "authors");
@@ -376,22 +376,22 @@ public final class ContentApplicationService {
     public CursorPage<ContentListItem> profileFeed(ViewerAccess viewer, long tenantId, PublicId authorId,
                                                    String cursor, int limit) {
         return outlets.list(viewer, ContentListQuery.authorHome(tenantId,
-                Objects.requireNonNull(authorId, "authorId"), cursor, settings.clampPageSize(limit)));
+                Objects.requireNonNull(authorId, "authorId"), cursor, settings.get().clampPageSize(limit)));
     }
 
     public CursorPage<ContentListItem> profileFeed(ViewerAccess viewer, long tenantId, PublicId authorId,
                                                    String cursor, int limit, ContentType kind) {
         return outlets.list(viewer, ContentListQuery.authorHome(tenantId,
-                Objects.requireNonNull(authorId, "authorId"), cursor, settings.clampPageSize(limit), kind));
+                Objects.requireNonNull(authorId, "authorId"), cursor, settings.get().clampPageSize(limit), kind));
     }
 
     public CursorPage<ContentListItem> feed(ViewerAccess viewer, long tenantId, String cursor, int limit) {
-        return outlets.list(viewer, ContentListQuery.feed(tenantId, cursor, settings.clampPageSize(limit)));
+        return outlets.list(viewer, ContentListQuery.feed(tenantId, cursor, settings.get().clampPageSize(limit)));
     }
 
     public CursorPage<ContentListItem> feed(ViewerAccess viewer, long tenantId, String cursor, int limit,
                                             ContentType kind) {
-        return outlets.list(viewer, ContentListQuery.feed(tenantId, cursor, settings.clampPageSize(limit), kind));
+        return outlets.list(viewer, ContentListQuery.feed(tenantId, cursor, settings.get().clampPageSize(limit), kind));
     }
 
     public CursorPage<ContentListItem> followingFeed(ViewerAccess viewer, long tenantId, PublicId viewerId,
@@ -403,13 +403,13 @@ public final class ContentApplicationService {
             throw ErrorCode.TENANT_MISMATCH.of("following feed tenant mismatch");
         }
         return outlets.list(viewer, ContentListQuery.following(tenantId, viewerId, cursor,
-                settings.clampPageSize(limit)));
+                settings.get().clampPageSize(limit)));
     }
 
     /** 审核队列：必须带审计理由；非管理员拿到空页（候选被 canList 整条丢弃）。 */
     public CursorPage<ContentListItem> reviewQueue(ViewerAccess viewer, long tenantId, String cursor, int limit,
                                                    String reviewJustification) {
-        ContentListQuery query = ContentListQuery.reviewQueue(tenantId, cursor, settings.clampPageSize(limit));
+        ContentListQuery query = ContentListQuery.reviewQueue(tenantId, cursor, settings.get().clampPageSize(limit));
         CursorPage<Content> page = contents.list(query);
         ContentListAccess listAccess = access.canList(viewer,
                 ContentListQueryContext.forReview(query, page.items(), reviewJustification));
@@ -420,9 +420,10 @@ public final class ContentApplicationService {
             AuthorPresentation author = access.presentation(content.visibility(), decision, null);
             items.add(new ContentListItem(content.id(), content.type(), content.status(),
                     OutletProjection.project(ContentOutlet.DETAIL, decision,
-                            content.summary(decision, settings.searchExcerptCodePoints()), author, policyVersion),
+                            content.summary(decision, settings.get().searchExcerptCodePoints()), author, policyVersion),
                     author, content.redactedTitle(decision), content.boardId(), content.createdAt(),
-                    content.publishedAt(), content.pinned(), policyVersion, content.visibility().visibility()));
+                    content.publishedAt(), content.pinned(), policyVersion, content.visibility().visibility(),
+                    content.mediaRefs().stream().map(ref -> ref.mediaId().value()).toList()));
         }
         return new CursorPage<>(List.copyOf(items), page.nextCursor(), page.hasMore());
     }
@@ -451,7 +452,7 @@ public final class ContentApplicationService {
             throw new V2Exception(ErrorCode.VALIDATION_FAILED, "策略版本必须递增");
         }
         CursorPage<Content> stale = contents.listStalePolicyVersion(tenantId, newVersion, cursor,
-                settings.clampPageSize(limit));
+                settings.get().clampPageSize(limit));
         List<PublicId> contentIds = stale.items().stream().map(Content::id).toList();
         List<PublicId> exposedAuthorIds = stale.items().stream()
                 .map(content -> content.visibility().exposedAuthorId()).distinct().toList();
@@ -569,7 +570,7 @@ public final class ContentApplicationService {
                 ViewerAccess.anonymous(content.tenantId(), policyVersion), content, AccessPurpose.USER_READ, null);
         notifications.mirror(new NotificationMirrorPort.MirroredContent(content.id(), content.tenantId(),
                 policyVersion, content.visibility().exposedAuthorId(), content.status().name(),
-                content.summary(strictest, settings.searchExcerptCodePoints()), time.now()));
+                content.summary(strictest, settings.get().searchExcerptCodePoints()), time.now()));
     }
 
     /**

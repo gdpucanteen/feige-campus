@@ -186,27 +186,30 @@ public class V2ContentConfiguration {
 
     /**
      * 内容运行参数从设置中心解析（B5）：页大小/缓存 TTL/摘要长度/分享 TTL 等 7 键不再钉死
-     * productionDefaults——compose 时读取，admin 保存后重启生效（与 social 侧同语义）。
+     * productionDefaults。B5 二期起为供给器语义：每次取值读 ForumSettingsService 当前缓存，
+     * admin 保存即生效，不再需要重启（与 social 侧同语义）。
      */
     @Bean
-    ContentPolicyConfiguration contentPolicyConfiguration(
+    java.util.function.Supplier<com.feige.v2.content.config.ContentPolicyConfiguration> contentPolicyConfiguration(
             com.feige.v2.platform.operation.ForumSettingsService forumSettings) {
-        var values = forumSettings.current().values();
-        return new ContentPolicyConfiguration(
-                com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
-                        com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_DEFAULT_PAGE_SIZE),
-                com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
-                        com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_MAX_PAGE_SIZE),
-                com.feige.v2.platform.operation.ForumSettingRegistry.durationMinutes(values,
-                        com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_CACHE_TTL_MINUTES),
-                com.feige.v2.platform.operation.ForumSettingRegistry.durationMinutes(values,
-                        com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_LIST_CACHE_TTL_MINUTES),
-                com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
-                        com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_SEARCH_EXCERPT_CODE_POINTS),
-                com.feige.v2.platform.operation.ForumSettingRegistry.durationDays(values,
-                        com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_DEFAULT_SHARE_TTL_DAYS),
-                com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
-                        com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_COMMENT_PAGE_SIZE));
+        return () -> {
+            var values = forumSettings.current().values();
+            return new com.feige.v2.content.config.ContentPolicyConfiguration(
+                    com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
+                            com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_DEFAULT_PAGE_SIZE),
+                    com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
+                            com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_MAX_PAGE_SIZE),
+                    com.feige.v2.platform.operation.ForumSettingRegistry.durationMinutes(values,
+                            com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_CACHE_TTL_MINUTES),
+                    com.feige.v2.platform.operation.ForumSettingRegistry.durationMinutes(values,
+                            com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_LIST_CACHE_TTL_MINUTES),
+                    com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
+                            com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_SEARCH_EXCERPT_CODE_POINTS),
+                    com.feige.v2.platform.operation.ForumSettingRegistry.durationDays(values,
+                            com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_DEFAULT_SHARE_TTL_DAYS),
+                    com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
+                            com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_COMMENT_PAGE_SIZE));
+        };
     }
 
     @Bean
@@ -232,7 +235,7 @@ public class V2ContentConfiguration {
      * "写完自己回读"就绕过了写侧的失效逻辑。
      */
     @Bean
-    ContentConfiguration.ContentServices contentServices(ContentPolicyConfiguration settings,
+    ContentConfiguration.ContentServices contentServices(java.util.function.Supplier<com.feige.v2.content.config.ContentPolicyConfiguration> settings,
                                                          ContentConfiguration.PortBundle ports,
                                                          UnitOfWork unitOfWork,
                                                          ObjectProvider<V2Metrics> metrics) {

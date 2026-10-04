@@ -102,9 +102,9 @@ public final class ContentFixtures {
         public World() {
             this.accessPolicy = new ContentAccessPolicy(policies, authors, new AccessPolicyEngine(), time);
             this.outlets = new ContentOutletService(contents, accessPolicy, keys, cache, comments, media, search,
-                    facts, authors, settings, time);
+                    facts, authors, () -> settings, time);
             this.service = new ContentApplicationService(contents, authors, media, idempotency, events,
-                    notifications, policies, accessPolicy, keys, cache, outlets, settings, time,
+                    notifications, policies, accessPolicy, keys, cache, outlets, () -> settings, time,
                     UnitOfWork.passthrough());
             this.events.upsertSink = search::upsert;
             this.events.deleteSink = search::delete;

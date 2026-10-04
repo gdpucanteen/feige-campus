@@ -56,7 +56,7 @@ public final class ContentOutletService {
     private final SearchIndexPort searchIndex;
     private final ContentFactRepository facts;
     private final AuthorQueryPort authors;
-    private final ContentPolicyConfiguration settings;
+    private final java.util.function.Supplier<ContentPolicyConfiguration> settings;
     private final TimeProvider time;
     private final V2Metrics metrics;
 
@@ -65,7 +65,7 @@ public final class ContentOutletService {
                                 CommentThreadQueryPort commentThread, MediaAccessPort media,
                                 SearchIndexPort searchIndex,
                                 ContentFactRepository facts, AuthorQueryPort authors,
-                                ContentPolicyConfiguration settings, TimeProvider time) {
+                                java.util.function.Supplier<ContentPolicyConfiguration> settings, TimeProvider time) {
         this(contents, access, keys, cache, commentThread, media, searchIndex, facts, authors,
                 settings, time, V2Metrics.noop());
     }
@@ -75,7 +75,7 @@ public final class ContentOutletService {
                                 CommentThreadQueryPort commentThread, MediaAccessPort media,
                                 SearchIndexPort searchIndex,
                                 ContentFactRepository facts, AuthorQueryPort authors,
-                                ContentPolicyConfiguration settings, TimeProvider time, V2Metrics metrics) {
+                                java.util.function.Supplier<ContentPolicyConfiguration> settings, TimeProvider time, V2Metrics metrics) {
         this.contents = Objects.requireNonNull(contents, "contents");
         this.access = Objects.requireNonNull(access, "access");
         this.keys = Objects.requireNonNull(keys, "keys");
@@ -168,7 +168,7 @@ public final class ContentOutletService {
                     viewerClass.name(), true, resolvedAuthor.masked(), body.text(),
                     resolvedAuthor.exposedAuthorId(), resolvedAuthor.handle(),
                     resolvedAuthor.verification() == null ? null : resolvedAuthor.verification().name(),
-                    time.now()), settings.cacheTtl());
+                    time.now()), settings.get().cacheTtl());
         }
         return assemble(content, decision, body, resolvedAuthor,
                 loadComments(content, decision, policyVersion, null),
@@ -194,9 +194,10 @@ public final class ContentOutletService {
                     realHandleOf(content, decision));
             items.add(new ContentListItem(content.id(), content.type(), content.status(),
                     OutletProjection.project(ContentOutlet.LIST, decision,
-                            content.summary(decision, settings.searchExcerptCodePoints()), author, policyVersion),
+                            content.summary(decision, settings.get().searchExcerptCodePoints()), author, policyVersion),
                     author, content.redactedTitle(decision), content.boardId(), content.createdAt(),
-                    content.publishedAt(), content.pinned(), policyVersion, content.visibility().visibility()));
+                    content.publishedAt(), content.pinned(), policyVersion, content.visibility().visibility(),
+                    content.mediaRefs().stream().map(ref -> ref.mediaId().value()).toList()));
         }
         return new CursorPage<>(List.copyOf(items), page.nextCursor(), page.hasMore());
     }
@@ -225,9 +226,10 @@ public final class ContentOutletService {
                     realHandleOf(content, decision));
             items.add(new ContentListItem(content.id(), content.type(), content.status(),
                     OutletProjection.project(ContentOutlet.SEARCH_SUMMARY, decision,
-                            content.summary(decision, settings.searchExcerptCodePoints()), author, policyVersion),
+                            content.summary(decision, settings.get().searchExcerptCodePoints()), author, policyVersion),
                     author, content.redactedTitle(decision), content.boardId(), content.createdAt(),
-                    content.publishedAt(), content.pinned(), policyVersion, content.visibility().visibility()));
+                    content.publishedAt(), content.pinned(), policyVersion, content.visibility().visibility(),
+                    content.mediaRefs().stream().map(ref -> ref.mediaId().value()).toList()));
         }
         return new CursorPage<>(List.copyOf(items), searchPage.nextCursor(), searchPage.hasMore());
     }
@@ -235,7 +237,7 @@ public final class ContentOutletService {
     public OutletProjection searchSummary(ViewerAccess viewer, PublicId contentId) {
         return project(ContentOutlet.SEARCH_SUMMARY, viewer, contentId,
                 content -> content.summary(access.canRead(viewer, content, AccessPurpose.USER_READ, null),
-                        settings.searchExcerptCodePoints()));
+                        settings.get().searchExcerptCodePoints()));
     }
 
     /**
@@ -257,7 +259,7 @@ public final class ContentOutletService {
                 content.status().name(), snapshot.visibility().name(), snapshot.exposedAuthorId().value(),
                 snapshot.anonymous(), snapshot.authorVerification() == VerificationStatus.VERIFIED,
                 gated, gated ? snapshot.authorVerificationSchoolId() : null,
-                content.summary(strictest, settings.searchExcerptCodePoints()),
+                content.summary(strictest, settings.get().searchExcerptCodePoints()),
                 bodyForStorage.codePointCount(0, bodyForStorage.length()),
                 content.boardId() == null ? null : content.boardId().value(),
                 content.topicIds().stream().map(PublicId::value).toList(), time.now(), content.publishedAt());
@@ -299,21 +301,21 @@ public final class ContentOutletService {
     public OutletProjection notificationBody(ViewerAccess viewer, PublicId contentId) {
         return project(ContentOutlet.NOTIFICATION_BODY, viewer, contentId,
                 content -> content.summary(access.canRead(viewer, content, AccessPurpose.USER_READ, null),
-                        settings.searchExcerptCodePoints()));
+                        settings.get().searchExcerptCodePoints()));
     }
 
     /** WebSocket / SSE 推送正文：推送前重新判定，连接建立时的判定不得复用。 */
     public OutletProjection realtimeBody(ViewerAccess viewer, PublicId contentId) {
         return project(ContentOutlet.REALTIME_BODY, viewer, contentId,
                 content -> content.summary(access.canRead(viewer, content, AccessPurpose.USER_READ, null),
-                        settings.searchExcerptCodePoints()));
+                        settings.get().searchExcerptCodePoints()));
     }
 
     /** AI 摘要输入：被拒时把占位文案交给模型，绝不把原文塞进 prompt（否则模型侧成为新出口）。 */
     public OutletProjection aiSummaryInput(ViewerAccess viewer, PublicId contentId) {
         return project(ContentOutlet.AI_SUMMARY, viewer, contentId,
                 content -> content.summary(access.canRead(viewer, content, AccessPurpose.USER_READ, null),
-                        settings.searchExcerptCodePoints()));
+                        settings.get().searchExcerptCodePoints()));
     }
 
     /** 转发附言独立出口：源内容无权时，转发视图里也不出现源正文。 */
@@ -386,12 +388,12 @@ public final class ContentOutletService {
         cachePutQuietly(cacheKey, new ContentCachePort.CachedProjection(content.id(), policyVersion,
                 viewerClass.name(), true, author.masked(), projection.text(), author.exposedAuthorId(),
                 author.handle(), author.verification() == null ? null : author.verification().name(),
-                time.now()), settings.cacheTtl());
+                time.now()), settings.get().cacheTtl());
         return projection;
     }
 
     private CommentPage loadComments(Content content, AccessDecision decision, long policyVersion, String cursor) {
-        int limit = settings.clampPageSize(settings.commentPageSize());
+        int limit = settings.get().clampPageSize(settings.get().commentPageSize());
         CursorPage<CommentThreadQueryPort.RawComment> page = commentThread.topLevelOf(content.id(), cursor, limit);
         List<ContentDetailView.CommentView> views = page.items().stream()
                 .map(raw -> new ContentDetailView.CommentView(raw.commentId(),

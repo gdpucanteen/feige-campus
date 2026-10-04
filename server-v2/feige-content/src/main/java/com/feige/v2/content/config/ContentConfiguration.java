@@ -48,15 +48,18 @@ public final class ContentConfiguration {
     /**
      * 唯一的组装入口。
      *
-     * @param settings 运行参数（由装配方持有，通常是 {@link ContentPolicyConfiguration#productionDefaults()}）
+     * @param settings 运行参数供给器（B5 二期热更语义）：每次 {@code get()} 取当前生效值，
+     *                 生产装配接论坛设置中心缓存读，admin 保存即生效
      * @param ports    端口清单（由基础设施层提供实现）
      */
-    public static ContentServices compose(ContentPolicyConfiguration settings, PortBundle ports,
+    public static ContentServices compose(java.util.function.Supplier<ContentPolicyConfiguration> settings,
+                                          PortBundle ports,
                                           UnitOfWork unitOfWork) {
         return compose(settings, ports, unitOfWork, V2Metrics.noop());
     }
 
-    public static ContentServices compose(ContentPolicyConfiguration settings, PortBundle ports,
+    public static ContentServices compose(java.util.function.Supplier<ContentPolicyConfiguration> settings,
+                                          PortBundle ports,
                                           UnitOfWork unitOfWork, V2Metrics metrics) {
         Objects.requireNonNull(settings, "settings");
         Objects.requireNonNull(ports, "ports");
