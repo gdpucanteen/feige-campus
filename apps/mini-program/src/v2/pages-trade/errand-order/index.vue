@@ -6,8 +6,8 @@
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
     <view v-else class="v2-errand__body">
-      <!-- 发布入口：V2 契约尚未提供发单端点（发单依赖支付托管通道接入），如实说明而非假装可用 -->
-      <view class="v2-errand__fab" @tap="explainPublish">
+      <!-- 发布入口：POST /errand/orders 已上线（创建 = UNPAID 待支付，支付托管接入前不入接单广场） -->
+      <view class="v2-errand__fab" @tap="goPublish">
         <view class="feige-i feige-i-plus-white v2-errand__fab-icon" />
         <text>发布跑腿</text>
       </view>
@@ -181,7 +181,7 @@ import { useFontScale } from '../../shared/theme'
 /**
  * V2 平行实现：跑腿订单（我发布的/我接的/接单广场 + 订单动作），履约 V4 契约。
  * 契约约束：
- *  - 没有"发布跑腿订单"端点：列表展示我发布/我接的单，不做发布入口；
+ *  - 发布入口走 POST /errand/orders（创建 = UNPAID 待支付）：本页 FAB 跳发布页，不内嵌表单；
  *  - 接单广场 = GET /errand/orders/open（本校 state=PAID 待接单池，游标分页，items 复用 ErrandOrder）：
  *    任何登录用户可读，但本页复用骑手 tab 的资格闸门（未入驻先去入驻）；
  *  - 骑手 tab 先查骑手资格（/errand/riders/me/eligibility），未入驻/未通过时如实给出去入驻入口；
@@ -246,6 +246,7 @@ type OrderCancelInput = components['schemas']['OrderCancelRequest']
 
 const PAGE_LIMIT = 20
 const RIDER_ONBOARDING_URL = '/v2/pages-trade/rider-onboarding/index'
+const ERRAND_PUBLISH_URL = '/v2/pages-trade/errand-publish/index'
 const PROOF_MAX_COUNT = 3
 const LOCATION_REPORT_INTERVAL_MS = 30_000
 const LOCATION_MAX_CONSECUTIVE_FAILURES = 3
@@ -812,14 +813,9 @@ async function loadExisting(): Promise<void> {
   }
 }
 
-/** 发布入口：发单端点未在 V2 契约开放（需支付托管通道），如实说明现状，不伪装可用。 */
-function explainPublish(): void {
-  void Taro.showModal({
-    title: '跑腿发布即将开放',
-    content: '发单通道正在接入担保支付，当前先开放接单广场浏览与抢单。你在"我发布的"里能看到支付托管开放后自己发布的单。',
-    showCancel: false,
-    confirmText: '知道了',
-  })
+/** 发布入口：POST /errand/orders 已在契约开放，创建成功为 UNPAID 待支付（发布页如实呈现）。 */
+function goPublish(): void {
+  void Taro.navigateTo({ url: ERRAND_PUBLISH_URL })
 }
 
 function switchTab(tab: TabKey): Promise<void> {
@@ -1284,7 +1280,8 @@ onMounted(() => {
     position: fixed;
     left: 50%;
     transform: translateX(-50%);
-    bottom: calc(40rpx + env(safe-area-inset-bottom));
+    /* 抬到全局注入底栏（#h5-bottomnav ≈130rpx）上方，避免 FAB 被常驻导航盖住 */
+    bottom: calc(150rpx + env(safe-area-inset-bottom));
     z-index: 30;
     display: inline-flex;
     align-items: center;

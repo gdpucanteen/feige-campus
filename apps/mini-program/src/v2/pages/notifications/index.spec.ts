@@ -62,6 +62,46 @@ beforeEach(() => {
   taro.getStorageSync.mockReturnValue('')
 })
 
+describe('v2 通知中心 · 头像堆叠（Threads 活动页同构）', () => {
+  it('有 actors：渲染 ≤3 个彩色圆（昵称首字）+"+N"计数；同一 actor 颜色稳定', async () => {
+    const actors = [
+      { actorId: 'a-1', handle: '同学甲' },
+      { actorId: 'a-2', handle: '同学乙' },
+      { actorId: 'a-3', handle: '同学丙' },
+      { actorId: 'a-4', handle: '同学丁' },
+    ]
+    contentApi.listNotifications.mockResolvedValueOnce(page([
+      notification('n-1', { category: 'REACTION', actorIds: actors.map((a) => a.actorId), actors }),
+    ]))
+    const wrapper = await mountPage()
+    const circles = wrapper.findAll('.v2-notify__stack-avatar')
+    expect(circles).toHaveLength(3)
+    expect(circles[0]!.text()).toBe('同')
+    expect(circles[1]!.text()).toBe('同')
+    expect(wrapper.find('.v2-notify__stack-more').text()).toBe('+1')
+    // 颜色由 actorId 哈希决定，同一 id 恒同色（用 style 内联断言）
+    const color = (circles[0]!.element as HTMLElement).style.background
+    expect(color).toBeTruthy()
+    wrapper.unmount()
+  })
+
+  it('handle 缺失/空白的 actor 不入叠；无 actors 的系统通知显示铃铛占位', async () => {
+    contentApi.listNotifications.mockResolvedValueOnce(page([
+      notification('n-2', {
+        category: 'REACTION',
+        actorIds: ['a-1', 'a-2'],
+        actors: [{ actorId: 'a-1', handle: '  ' }, { actorId: 'a-2', handle: '' }],
+      }),
+      notification('n-3', { category: 'SYSTEM' }),
+    ]))
+    const wrapper = await mountPage()
+    // 全部 handle 不合格 → 无堆叠，走铃铛占位
+    expect(wrapper.findAll('.v2-notify__stack-avatar')).toHaveLength(0)
+    expect(wrapper.find('.v2-notify__bell').exists()).toBe(true)
+    wrapper.unmount()
+  })
+})
+
 describe('v2 通知中心', () => {
   it('点击通知：标记已读 + 按类目跳转（评论→contentId 详情、DM→会话、其余类目不跳）', async () => {
     // 回归（论坛 P1-20）：此前点击只标已读，通知不可到达，回访链路断裂

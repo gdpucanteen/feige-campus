@@ -23,6 +23,8 @@ const { taro, identity, contentApi } = vi.hoisted(() => ({
     userContentsPager: vi.fn(),
     setFollow: vi.fn(),
     createDmConversation: vi.fn(),
+    // 关注/粉丝计数行进入 follows 页（2026-10-05）：主页 loadCounts 会调用，给默认空页避免未处理拒绝
+    listFollows: vi.fn(() => Promise.resolve({ items: [], nextCursor: null, hasMore: false })),
   },
 }))
 

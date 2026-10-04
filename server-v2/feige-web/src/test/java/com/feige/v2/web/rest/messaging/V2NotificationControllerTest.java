@@ -45,13 +45,17 @@ class V2NotificationControllerTest {
     private static final String READ_KEY = "notification-read-20260301-0001";
 
     private NotificationApplicationService notifications;
+    private com.feige.v2.content.port.AuthorQueryPort authors;
     private MockMvc mvc;
 
     @BeforeEach
     void setUp() {
         notifications = mock(NotificationApplicationService.class);
+        authors = mock(com.feige.v2.content.port.AuthorQueryPort.class);
+        org.mockito.Mockito.when(authors.findAuthor(any()))
+                .thenReturn(java.util.Optional.empty());
         mvc = V2MessagingEndpointHarness.mvc(
-                new V2NotificationController(notifications, V2MessagingEndpointHarness.profiles()));
+                new V2NotificationController(notifications, authors, V2MessagingEndpointHarness.profiles()));
     }
 
     private static NotificationView visible() {
@@ -255,6 +259,37 @@ class V2NotificationControllerTest {
         mvc.perform(get("/api/v2/notifications").header("Authorization", "Bearer student-token"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].actorIds.length()").value(3));
+    }
+
+    @Test
+    @DisplayName("GET /notifications：actors 只补公开展示别名（查得到的才有），可见性结论不动")
+    void enrichesActorHandlesForAvatarStack() throws Exception {
+        PublicId knownActor = PublicId.random();
+        PublicId unknownActor = PublicId.random();
+        NotificationView reaction1 = reaction(PublicId.random(), knownActor, false);
+        NotificationView reaction2 = reaction(reaction1.targetId(), unknownActor, false);
+        NotificationView maskedNoActor = masked();
+
+        when(authors.findAuthor(eq(knownActor))).thenReturn(java.util.Optional.of(
+                new com.feige.v2.contracts.identity.AuthorSnapshot(knownActor, "同学甲", null,
+                        com.feige.v2.contracts.access.VerificationStatus.VERIFIED, false)));
+        when(notifications.pageOf(any(), anyLong(), anyBoolean(), any(), any(), anyInt()))
+                .thenReturn(new CursorPage<>(List.of(reaction1, reaction2, maskedNoActor), null, false));
+        when(notifications.unreadCount(any(), anyLong())).thenReturn(2L);
+
+        mvc.perform(get("/api/v2/notifications").header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                // 合并行 actors = [knownActor→同学甲]；unknownActor 查不到别名不下发
+                .andExpect(jsonPath("$.items[0].actors.length()").value(1))
+                .andExpect(jsonPath("$.items[0].actors[0].actorId").value(knownActor.value()))
+                .andExpect(jsonPath("$.items[0].actors[0].handle").value("同学甲"))
+                .andExpect(jsonPath("$.items[0].actorIds.length()").value(2))
+                // 被域内清空 actorIds 的行没有可查操作者：actors 整键缺席（合并后 masked 行在 index 1）
+                .andExpect(jsonPath("$.items[1].actors").doesNotExist());
+
+        // 同一 actor 只查一次（去重后批量，不做 N+1 放大）
+        verify(authors).findAuthor(eq(knownActor));
+        verify(authors).findAuthor(eq(unknownActor));
     }
 
     private static NotificationView reaction(PublicId targetId, PublicId actorId, boolean read) {

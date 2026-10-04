@@ -51,12 +51,20 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v2/notifications")
 public class V2NotificationController {
 
+    /** 每条通知最多带 5 个操作者展示信息（前端堆叠 3 个 + "+N"计数）。 */
+    private static final int MAX_ACTORS_PER_ITEM = 5;
+    /** 每页去重后最多查 30 个不同操作者（上限防作者查询随页深放大）。 */
+    private static final int MAX_ACTOR_LOOKUPS_PER_PAGE = 30;
+
     private final NotificationApplicationService notifications;
+    private final com.feige.v2.content.port.AuthorQueryPort authors;
     private final StudentVerificationApplicationService profiles;
 
     public V2NotificationController(NotificationApplicationService notifications,
+                                    com.feige.v2.content.port.AuthorQueryPort authors,
                                     StudentVerificationApplicationService profiles) {
         this.notifications = notifications;
+        this.authors = authors;
         this.profiles = profiles;
     }
 
@@ -71,7 +79,8 @@ public class V2NotificationController {
         CursorPage<NotificationView> page = notifications.pageOf(viewer, ctx.tenantId(), unreadOnly, category, cursor,
                 limit);
         List<Notification> items = page.items().stream().map(V2NotificationController::toWire).toList();
-        return new NotificationListResponse(mergeReactionActorIds(items),
+        List<Notification> merged = mergeReactionActorIds(items);
+        return new NotificationListResponse(enrichActors(merged),
                 page.nextCursor(), page.hasMore(), notifications.unreadCount(viewer, ctx.tenantId()));
     }
 
@@ -103,7 +112,7 @@ public class V2NotificationController {
             }
             openReactionByTarget.put(key, new Notification(open.id(), open.category(),
                     open.title(), List.copyOf(actorIds), open.targetType(), open.targetId(),
-                    open.contentId(), open.read(), open.createdAt()));
+                    open.contentId(), open.read(), open.createdAt(), null));
         }
         flushOpenReaction(openReactionByTarget, merged);
         return List.copyOf(merged);
@@ -147,7 +156,11 @@ public class V2NotificationController {
      */
     public record Notification(String id, NotificationCategory category, String title, List<String> actorIds,
                                String targetType, String targetId, String contentId,
-                               boolean read, Instant createdAt) {
+                               boolean read, Instant createdAt, List<NotificationActor> actors) {
+    }
+
+    /** 契约 {@code NotificationActor}：公开展示别名（匿名内容为稳定别名），不含真实身份。 */
+    public record NotificationActor(String actorId, String handle) {
     }
 
     /** 契约 {@code NotificationCategory} 的取值域。 */
@@ -167,7 +180,60 @@ public class V2NotificationController {
                 view.targetType() == null ? null : view.targetType().name(),
                 view.targetId() == null ? null : view.targetId().value(),
                 view.contentId() == null ? null : view.contentId().value(),
-                view.read(), view.createdAt());
+                view.read(), view.createdAt(), null);
+    }
+
+    /**
+     * 操作者展示信息（头像堆叠）：对合并后的 actorIds 去重查公开作者别名，
+     * 每条只带前 {@link #MAX_ACTORS_PER_ITEM} 个、每页最多查 {@link #MAX_ACTOR_LOOKUPS_PER_PAGE} 个
+     * 不同操作者。只补展示别名、不改写任何可见性结论——被域内清空 actorIds 的行没有可查的操作者，
+     * actors 整键缺席；查询不到作者的 actor 同样缺席，前端以 actorIds.length 兜底计数。
+     */
+    private List<Notification> enrichActors(List<Notification> items) {
+        java.util.LinkedHashSet<String> distinct = new java.util.LinkedHashSet<>();
+        for (Notification item : items) {
+            if (item.actorIds() == null) continue;
+            for (String actorId : item.actorIds()) {
+                if (distinct.size() >= MAX_ACTOR_LOOKUPS_PER_PAGE) break;
+                distinct.add(actorId);
+            }
+            if (distinct.size() >= MAX_ACTOR_LOOKUPS_PER_PAGE) break;
+        }
+        if (distinct.isEmpty()) {
+            return items;
+        }
+        java.util.Map<String, com.feige.v2.contracts.identity.AuthorSnapshot> known = new java.util.HashMap<>();
+        for (String actorId : distinct) {
+            if (!PublicId.isValid(actorId)) continue;
+            authors.findAuthor(PublicId.parse(actorId))
+                    .ifPresent(snapshot -> known.put(actorId, snapshot));
+        }
+        if (known.isEmpty()) {
+            return items;
+        }
+        List<Notification> enriched = new java.util.ArrayList<>(items.size());
+        for (Notification item : items) {
+            enriched.add(withActors(item, known));
+        }
+        return List.copyOf(enriched);
+    }
+
+    private static Notification withActors(Notification item,
+                                           java.util.Map<String, com.feige.v2.contracts.identity.AuthorSnapshot> known) {
+        if (item.actorIds() == null || item.actorIds().isEmpty()) {
+            return item;
+        }
+        List<NotificationActor> actors = item.actorIds().stream()
+                .limit(MAX_ACTORS_PER_ITEM)
+                .map(known::get)
+                .filter(java.util.Objects::nonNull)
+                .map(snapshot -> new NotificationActor(snapshot.authorId().value(), snapshot.handle()))
+                .toList();
+        if (actors.isEmpty()) {
+            return item;
+        }
+        return new Notification(item.id(), item.category(), item.title(), item.actorIds(),
+                item.targetType(), item.targetId(), item.contentId(), item.read(), item.createdAt(), actors);
     }
 
     /**

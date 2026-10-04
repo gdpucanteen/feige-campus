@@ -58,6 +58,7 @@ async function mountPage(): Promise<VueWrapper<unknown>> {
 
 type LpVm = {
   title: string
+  anonymous: boolean
   description: string
   conditionLevel: string
   priceYuan: string
@@ -71,6 +72,10 @@ type LpVm = {
   imageError: string
   parseYuanToMinor: (input: string) => number | null
   pickAndUploadImages: () => void
+  pickFromAlbum: () => void
+  retryFailedUploads: () => Promise<void>
+  moveImage: (index: number, offset: -1 | 1) => void
+  removeImage: (index: number) => void
   uploadImages: (filePaths: string[]) => Promise<void>
   validate: () => boolean
   submit: () => Promise<void>
@@ -137,7 +142,7 @@ describe('v2 发布二手商品页', () => {
     await vm.uploadImages(['tmp://bad.jpg'])
     // 上传失败是普通 Error（非契约信封）→ errorTextOf 保守兜底
     expect(vm.imageError).toBe('图片上传失败，请重试')
-    expect(vm.imageMediaIds).toEqual(['md-1'])
+    expect(vm.imageMediaIds).toEqual(['md-1', ''])
     wrapper.unmount()
   })
 
@@ -151,6 +156,7 @@ describe('v2 发布二手商品页', () => {
     vm.priceYuan = '12.5'
     vm.category = '数码'
     vm.contactPolicy = 'DM_OR_VERIFY'
+    vm.anonymous = true
     vm.imageMediaIds = ['md-1']
 
     await vm.submit()
@@ -164,7 +170,10 @@ describe('v2 发布二手商品页', () => {
       contactPolicy: 'DM_OR_VERIFY',
       category: '数码',
       mediaIds: ['md-1'],
+      anonymous: true,
     }))
+    expect(trade.createListing.mock.calls[0][0]).not.toHaveProperty('sellerId')
+    expect(trade.createListing.mock.calls[0][0]).not.toHaveProperty('userId')
     expect(vm.published).not.toBeNull()
     expect(taro.showToast).toHaveBeenCalled()
     expect(taro.navigateBack).toHaveBeenCalled()
@@ -188,4 +197,95 @@ describe('v2 发布二手商品页', () => {
     expect(vm.serverErrorLines).toContain('fields: priceAmountMinor')
     wrapper.unmount()
   })
+  it('camera-first picker requests compressed camera images and keeps an album fallback', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as LpVm
+    taro.chooseMedia.mockReset()
+    vm.pickAndUploadImages()
+    expect(taro.chooseMedia).toHaveBeenLastCalledWith(expect.objectContaining({ sourceType: ['camera'], sizeType: ['compressed'] }))
+    vm.pickFromAlbum()
+    expect(taro.chooseMedia).toHaveBeenLastCalledWith(expect.objectContaining({ sourceType: ['album'], sizeType: ['compressed'] }))
+    wrapper.unmount()
+  })
+
+  it('retains failed image for retry and keeps media IDs paired while reordering and removing images', async () => {
+    mediaApi.uploadMediaFile.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ id: 'md-retried' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as LpVm
+    await vm.uploadImages(['wxfile://retry.jpg'])
+    expect(vm.imagePaths).toEqual(['wxfile://retry.jpg'])
+    expect(vm.imageMediaIds).toEqual([''])
+    await vm.retryFailedUploads()
+    expect(vm.imageMediaIds).toEqual(['md-retried'])
+    vm.imagePaths = ['a.jpg', 'b.jpg']
+    vm.imageMediaIds = ['md-a', 'md-b']
+    vm.moveImage(1, -1)
+    expect(vm.imagePaths).toEqual(['b.jpg', 'a.jpg'])
+    expect(vm.imageMediaIds).toEqual(['md-b', 'md-a'])
+    vm.removeImage(0)
+    expect(vm.imagePaths).toEqual(['a.jpg'])
+    expect(vm.imageMediaIds).toEqual(['md-a'])
+    wrapper.unmount()
+  })
+
+  it('restores and autosaves local drafts including anonymous choice and pending image paths', async () => {
+    taro.getStorageSync.mockReturnValue(JSON.stringify({
+      title: 'draft item', description: 'clean', conditionLevel: 'GOOD', priceYuan: '8.5',
+      category: 'daily', contactPolicy: 'DM_ONLY', anonymous: true,
+      imagePaths: ['wxfile://draft.jpg'], imageMediaIds: [''],
+    }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as LpVm
+    expect(vm.title).toBe('draft item')
+    expect(vm.anonymous).toBe(true)
+    expect(vm.imagePaths).toEqual(['wxfile://draft.jpg'])
+    vm.title = 'updated draft'
+    await flushPromises()
+    expect(taro.setStorageSync).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ title: 'updated draft' }))
+    wrapper.unmount()
+  })
+
+  it('blocks publishing when student certification or configured quota does not allow publishing', async () => {
+    trade.getPublishPolicy.mockResolvedValueOnce({
+      certification: 'UNVERIFIED', quota: { onlineCount: 0, freeQuota: 4, memberBonusQuota: 0, effectiveQuota: 4, unlimited: false, graduationSeasonActive: false },
+      membership: null, canPublish: false, reasonCode: 'NOT_CERTIFIED',
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as LpVm
+    vm.title = 'item'
+    vm.description = 'used'
+    vm.priceYuan = '3'
+    await vm.submit()
+    expect(trade.createListing).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('fails closed while publish policy is still loading and blocks submitting pending uploads', async () => {
+    trade.getPublishPolicy.mockReset().mockReturnValue(new Promise(() => undefined))
+    trade.createListing.mockReset()
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as LpVm
+    vm.title = 'item'
+    vm.description = 'used'
+    vm.priceYuan = '3'
+    await vm.submit()
+    expect(trade.createListing).not.toHaveBeenCalled()
+    wrapper.unmount()
+
+    trade.getPublishPolicy.mockReset().mockResolvedValue({
+      certification: 'VERIFIED', quota: { onlineCount: 0, freeQuota: 4, memberBonusQuota: 0, effectiveQuota: 4, unlimited: false, graduationSeasonActive: false },
+      membership: null, canPublish: true,
+    })
+    const second = await mountPage()
+    const pendingVm = second.vm as unknown as LpVm
+    pendingVm.title = 'item'
+    pendingVm.description = 'used'
+    pendingVm.priceYuan = '3'
+    pendingVm.imagePaths = ['wxfile://failed.jpg']
+    pendingVm.imageMediaIds = ['']
+    await pendingVm.submit()
+    expect(trade.createListing).not.toHaveBeenCalled()
+    second.unmount()
+  })
+
 })

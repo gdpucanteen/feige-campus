@@ -11,14 +11,17 @@ import com.feige.v2.commerce.application.ErrandApplicationService.CancelErrand;
 import com.feige.v2.commerce.application.ErrandApplicationService.CompletionResult;
 import com.feige.v2.commerce.application.ErrandApplicationService.ListErrands;
 import com.feige.v2.commerce.application.ErrandApplicationService.OpenDispute;
+import com.feige.v2.commerce.application.ErrandApplicationService.PlaceErrandOrder;
 import com.feige.v2.commerce.application.ErrandApplicationService.RecordDelivery;
 import com.feige.v2.commerce.application.ErrandApplicationService.RecordPickup;
 import com.feige.v2.commerce.application.ErrandEvidenceService;
 import com.feige.v2.commerce.application.ErrandEvidenceService.EvidenceSubmission;
+import com.feige.v2.commerce.application.ErrandFulfillmentConfigService;
 import com.feige.v2.commerce.application.ErrandLocationService;
 import com.feige.v2.commerce.application.ErrandReceiptCodeService;
 import com.feige.v2.commerce.domain.errand.ErrandCloseKind;
 import com.feige.v2.commerce.domain.errand.ErrandEvidenceStage;
+import com.feige.v2.commerce.domain.errand.ErrandFulfillmentPolicy;
 import com.feige.v2.commerce.domain.errand.ErrandOrder;
 import com.feige.v2.commerce.domain.errand.ErrandOrderState;
 import com.feige.v2.commerce.domain.support.Supervision;
@@ -27,16 +30,19 @@ import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.money.Money;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.web.error.TraceIdFilter;
 import com.feige.v2.web.security.V2Requests;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -44,6 +50,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -72,17 +79,20 @@ public class V2ErrandOrderController {
     private final ErrandEvidenceService evidence;
     private final ErrandLocationService locations;
     private final ErrandReceiptCodeService receiptCodes;
+    private final ErrandFulfillmentConfigService fulfillmentConfigs;
     private final com.feige.v2.content.port.AuthorQueryPort authors;
 
     public V2ErrandOrderController(ErrandApplicationService errands,
                                    ErrandEvidenceService evidence,
                                    ErrandLocationService locations,
                                    ErrandReceiptCodeService receiptCodes,
+                                   ErrandFulfillmentConfigService fulfillmentConfigs,
                                    com.feige.v2.content.port.AuthorQueryPort authors) {
         this.errands = Objects.requireNonNull(errands, "errands");
         this.evidence = Objects.requireNonNull(evidence, "evidence");
         this.locations = Objects.requireNonNull(locations, "locations");
         this.receiptCodes = Objects.requireNonNull(receiptCodes, "receiptCodes");
+        this.fulfillmentConfigs = Objects.requireNonNull(fulfillmentConfigs, "fulfillmentConfigs");
         this.authors = Objects.requireNonNull(authors, "authors");
     }
 
@@ -118,6 +128,30 @@ public class V2ErrandOrderController {
     public ErrandOrderView getErrandOrder(@PathVariable String id, HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
         return viewOf(errands.findForParticipant(actor.tenantId(), requireId(id), actor));
+    }
+
+    // ------------------------------------------------------------------ 发布
+
+    /**
+     * 发布跑腿单：发布者/租户只取令牌，履约策略快照按本校已发布配置由服务端冻结
+     * （未发布策略 503 fail-closed），币种锁 CNY。创建成功 = UNPAID 待支付；
+     * 支付渠道接入前不会进入接单广场，客户端必须如实呈现待支付状态。
+     */
+    @PostMapping
+    @ResponseStatus(org.springframework.http.HttpStatus.CREATED)
+    public ErrandOrderView createErrandOrder(@RequestBody @Valid ErrandOrderCreateRequest body,
+                                             HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        IdempotencyKey key = requireIdempotencyKey(request);
+        ErrandFulfillmentPolicy policy = fulfillmentConfigs.publishedPolicy(actor.tenantId())
+                .orElseThrow(() -> ErrorCode.CAPABILITY_NOT_CONFIGURED.of("本校尚未发布跑腿履约策略，暂不能发单"));
+        ErrandOrder placed = errands.placeOrder(new PlaceErrandOrder(actor.tenantId(), body.campusId(),
+                body.requiredRiderTier() == null ? 1 : body.requiredRiderTier(),
+                body.distanceMeters() == null ? 0 : body.distanceMeters(),
+                body.serviceWindowStart(), body.serviceWindowEnd(),
+                body.pickUpPoint().trim(), body.deliverToPoint().trim(),
+                Money.ofMinor(body.feeAmountMinor(), body.currency()), policy, TraceIdFilter.of(request)), actor, key);
+        return viewOf(placed);
     }
 
     // ------------------------------------------------------------------ 骑手履约
@@ -215,6 +249,18 @@ public class V2ErrandOrderController {
     }
 
     // ------------------------------------------------------------------ 契约形状（请求）
+
+    /** 契约 {@code ErrandOrderCreateRequest}：campusId 领域必填；币种必须 CNY（feeAmountMinor 为分）。 */
+    public record ErrandOrderCreateRequest(@NotNull PublicId campusId,
+                                           @Min(1) Integer requiredRiderTier,
+                                           @Min(0) Integer distanceMeters,
+                                           @NotNull Instant serviceWindowStart,
+                                           @NotNull Instant serviceWindowEnd,
+                                           @NotBlank @Size(max = 120) String pickUpPoint,
+                                           @NotBlank @Size(max = 120) String deliverToPoint,
+                                           @NotNull @Positive Long feeAmountMinor,
+                                           @NotBlank @Size(max = 8) String currency) {
+    }
 
     /** 契约 {@code ErrandAcceptRequest}：定位同意 + 首点。 */
     public record AcceptRequest(

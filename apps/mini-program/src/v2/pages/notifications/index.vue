@@ -44,9 +44,20 @@
             :class="{ 'v2-notify__item--unread': !item.read }"
             @tap="openNotification(item)"
           >
-            <!-- Threads 活动行：头像 + 聚合文案（标题）+ 相对时间 -->
+            <!-- Threads 活动行：操作者头像堆叠（≤3 个彩色圆 + "+N"）+ 聚合文案（标题）+ 相对时间 -->
             <view class="v2-notify__item-row">
-              <view class="feige-avatar feige-avatar--md v2-notify__avatar">{{ actorInitialOf(item) }}</view>
+              <view v-if="actorsOf(item).length > 0" class="v2-notify__stack">
+                <view
+                  v-for="actor in actorsOf(item).slice(0, STACK_AVATARS)"
+                  :key="actor.actorId"
+                  class="feige-avatar feige-avatar--sm v2-notify__stack-avatar"
+                  :style="{ background: avatarColorOf(actor.actorId) }"
+                >{{ initialOf(actor.handle) }}</view>
+                <view v-if="extraActorCount(item) > 0" class="v2-notify__stack-more">+{{ extraActorCount(item) }}</view>
+              </view>
+              <view v-else class="feige-avatar feige-avatar--md v2-notify__avatar">
+                <view class="feige-i feige-i-bell-indigo v2-notify__bell" />
+              </view>
               <view class="v2-notify__item-main">
                 <view class="v2-notify__title-row">
                   <text class="v2-notify__title">{{ item.title }}</text>
@@ -143,10 +154,32 @@ const groupedItems = computed(() => {
   }))
 })
 
-/** 操作者首字（actorIds 取首个；无 actor 的系统通知显示"系"）。 */
-function actorInitialOf(item: Notification): string {
-  const actorId = item.actorIds?.[0] ?? ''
-  return actorId ? actorId.slice(0, 1).toUpperCase() : '系'
+/** 头像堆叠：actors 取服务端补的展示别名（最多 3 个入叠）；无操作者的系统通知显示铃铛。 */
+const STACK_AVATARS = 3
+
+function actorsOf(item: Notification): Array<{ actorId: string; handle: string }> {
+  return (item.actors ?? []).filter((actor) => typeof actor.handle === 'string' && actor.handle.trim() !== '')
+}
+
+function extraActorCount(item: Notification): number {
+  const total = item.actorIds?.length ?? 0
+  return Math.max(0, total - STACK_AVATARS)
+}
+
+/** 昵称首字（截 code point，避免组合 emoji 拆半）。 */
+function initialOf(handle: string): string {
+  const trimmed = handle.trim()
+  return [...trimmed][0]?.toUpperCase() ?? '?'
+}
+
+/** actorId 稳定哈希 → 固定色板：同一操作者永远同色（Threads 多头像同构）。 */
+const AVATAR_COLORS = ['#7c6cf2', '#e0708f', '#3ba776', '#d9944f', '#4f9dd9', '#9a6cd9', '#d96f5c', '#5cabbd']
+function avatarColorOf(actorId: string): string {
+  let hash = 0
+  for (let i = 0; i < actorId.length; i += 1) {
+    hash = (hash * 31 + actorId.charCodeAt(i)) >>> 0
+  }
+  return AVATAR_COLORS[hash % AVATAR_COLORS.length]
 }
 
 /** 相对时间（Threads 口径）。 */
@@ -351,7 +384,23 @@ usePullDownRefresh(() => {
   &__item-row { display: flex; align-items: center; gap: 18rpx; }
   &__item-main { flex: 1; min-width: 0; }
   &__title-row { display: flex; align-items: baseline; gap: 14rpx; }
-  &__avatar { flex-shrink: 0; }
+  &__avatar { flex-shrink: 0; display: flex; align-items: center; justify-content: center; }
+  &__bell { width: 34rpx; height: 34rpx; opacity: 0.85; }
+  &__stack { display: flex; align-items: center; flex-shrink: 0; }
+  &__stack-avatar {
+    border: 3rpx solid var(--feige-bg);
+    color: #fff; font-weight: 700;
+    display: flex; align-items: center; justify-content: center;
+    &:not(:first-child) { margin-left: -16rpx; }
+  }
+  &__stack-more {
+    margin-left: -16rpx;
+    width: 56rpx; height: 56rpx; border-radius: 50%;
+    background: var(--feige-surface-muted); border: 3rpx solid var(--feige-bg);
+    color: var(--feige-text-secondary); font-size: calc(20rpx * var(--feige-font-scale, 1)); font-weight: 700;
+    display: flex; align-items: center; justify-content: center;
+    box-sizing: border-box;
+  }
   &__dot {
     width: 14rpx; height: 14rpx; border-radius: 50%; background: var(--feige-border-strong); flex-shrink: 0;
     &--unread { background: #ef4444; }

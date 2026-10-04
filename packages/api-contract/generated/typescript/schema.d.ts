@@ -1642,7 +1642,16 @@ export interface paths {
         /** 跑腿订单列表 */
         get: operations["listErrandOrders"];
         put?: never;
-        post?: never;
+        /**
+         * 发布跑腿单（下单）
+         * @description 用户发布跑腿单：租户与发布者只取令牌，履约策略快照由服务端按本校已发布配置冻结
+         *     （客户端没有策略注入面）；本校尚未发布履约策略时 503 CAPABILITY_NOT_CONFIGURED（fail-closed）。
+         *     币种锁 CNY，feeAmountMinor 为分且必须为正（0 元不在担保交易范围）。
+         *     创建成功 = UNPAID 待支付：支付渠道接入前订单不会进入接单广场（仅 PAID 入池），
+         *     客户端必须把 UNPAID 如实呈现为待支付，不得伪装成可接单。
+         *     Idempotency-Key 必填：同一键重放返回同一订单（幂等占有与审计同事务落库）。
+         */
+        post: operations["createErrandOrder"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4495,12 +4504,19 @@ export interface components {
             title: string;
             /** @description 聚合的不同操作者（B9 起多操作者合并；此前恒单元素） */
             actorIds?: components["schemas"]["UuidV7"][];
+            /** @description 前 5 个操作者的展示信息（头像堆叠用）；查询不到作者的 actor 不下发，前端以 actorIds.length 兜底计数 */
+            actors?: components["schemas"]["NotificationActor"][];
             targetType?: string;
             targetId?: components["schemas"]["UuidV7"];
             /** @description 评论/回复类通知承载内容的帖子 ID（跳内容详情用）；其余类目缺席 */
             contentId?: components["schemas"]["UuidV7"];
             read: boolean;
             createdAt: components["schemas"]["DateTimeRfc3339"];
+        };
+        /** @description 通知操作者展示信息：handle 是公开别名（匿名内容为稳定别名"认证用户"），不携带真实用户 ID。 */
+        NotificationActor: {
+            actorId: components["schemas"]["UuidV7"];
+            handle: string;
         };
         NotificationListResponse: {
             items: components["schemas"]["Notification"][];
@@ -4967,6 +4983,49 @@ export interface components {
             items: components["schemas"]["SecondhandOrder"][];
             nextCursor?: components["schemas"]["CursorOrNull"];
             hasMore: components["schemas"]["HasMore"];
+        };
+        /**
+         * @description 发布跑腿单请求：币种必须 CNY（feeAmountMinor 为分），campusId 为领域必填的归属标识；发布者/租户/履约策略全部服务端裁决。
+         * @example {
+         *       "pickUpPoint": "一号宿舍楼",
+         *       "deliverToPoint": "图书馆",
+         *       "serviceWindowStart": "2026-03-01T00:00:00Z",
+         *       "serviceWindowEnd": "2026-03-01T01:00:00Z",
+         *       "feeAmountMinor": 1200,
+         *       "currency": "CNY"
+         *     }
+         */
+        ErrandOrderCreateRequest: {
+            /** @description 校区标识（UUIDv7，领域必填）；当前无校区实体，客户端可用学校级固定标识，校区实体落地后换真实来源 */
+            campusId: string;
+            /**
+             * @description 骑手资质等级下限；缺省 1（不设门槛）
+             * @default 1
+             */
+            requiredRiderTier: number;
+            /**
+             * @description 预估配送距离（米，客户端估算值，非计费依据）；缺省 0
+             * @default 0
+             */
+            distanceMeters: number;
+            serviceWindowStart: components["schemas"]["DateTimeRfc3339"];
+            /** @description 期望服务时段结束；早于开始 400（VALIDATION_FAILED） */
+            serviceWindowEnd: components["schemas"]["DateTimeRfc3339"];
+            /** @description 取货地点（如“一号宿舍楼”） */
+            pickUpPoint: string;
+            /** @description 送达地点（如“图书馆”） */
+            deliverToPoint: string;
+            /**
+             * Format: int64
+             * @description 跑腿费（分）；必须为正
+             */
+            feeAmountMinor: number;
+            /**
+             * @description 币种；V2 跑腿费只支持 CNY，非 CNY 400（VALIDATION_FAILED）
+             * @default CNY
+             * @enum {string}
+             */
+            currency: "CNY";
         };
         /**
          * @description 骑手接单请求（V4）：定位同意事实与首个有效定位点必须随接单提交，未同意或无有效首点 422。
@@ -9950,6 +10009,40 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+        };
+    };
+    createErrandOrder: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ErrandOrderCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description 已创建（state=UNPAID 待支付） */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrandOrder"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     listOpenErrandOrders: {

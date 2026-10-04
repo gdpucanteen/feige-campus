@@ -15,12 +15,17 @@ const { taro, contentApi } = vi.hoisted(() => ({
     setStorageSync: vi.fn(),
     removeStorageSync: vi.fn(),
     showToast: vi.fn(),
+    showModal: vi.fn(),
+    showActionSheet: vi.fn(),
     navigateTo: vi.fn(),
   },
   contentApi: {
     listFavoriteFolders: vi.fn(),
     createFavoriteFolder: vi.fn(),
     listFavoriteItems: vi.fn(),
+    updateFavoriteFolder: vi.fn(),
+    deleteFavoriteFolder: vi.fn(),
+    removeReaction: vi.fn(),
   },
 }))
 
@@ -227,6 +232,134 @@ describe('v2 我的收藏 · 夹内条目', () => {
     await flushPromises()
     expect(vm.folderItemsError).toBe('')
     expect(vm.folderItems).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('条目跳转：CONTENT 进详情页；非 CONTENT 不导航（契约无商品/课程详情落地页）', async () => {
+    contentApi.listFavoriteFolders.mockResolvedValue({ items: [folder('f-1')], nextCursor: null, hasMore: false })
+    contentApi.listFavoriteItems.mockResolvedValue({
+      items: [item('fi-1'), item('fi-2', { targetType: 'LISTING', targetId: 'ls-9' })],
+      nextCursor: null,
+      hasMore: false,
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      folders: Array<Record<string, unknown>>
+      openFolder: (folder: Record<string, unknown>) => Promise<void>
+    }
+    await vm.openFolder(vm.folders[0] ?? {})
+    await flushPromises()
+    // openItem 未在 defineExpose 暴露（内部函数），从卡片 tap 事件驱动
+    const rows = wrapper.findAll('.v2-fav__item-main')
+    expect(rows.length).toBe(2)
+    await rows[0]!.trigger('tap')
+    await rows[1]!.trigger('tap')
+    expect(taro.navigateTo).toHaveBeenCalledTimes(1)
+    expect(taro.navigateTo).toHaveBeenCalledWith(
+      expect.objectContaining({ url: expect.stringContaining('/v2/pages/content-detail/index?id=target-fi-1') }),
+    )
+    expect(contentApi.listFavoriteItems).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+})
+
+describe('v2 我的收藏 · 收藏夹管理（论坛 Phase 1 入口）', () => {
+  interface ManageVm {
+    folders: Array<Record<string, unknown>>
+    selectedFolder: Record<string, unknown> | null
+    folderItems: Array<Record<string, unknown>>
+    openFolder: (folder: Record<string, unknown>) => Promise<void>
+    manageFolder: (folder: Record<string, unknown>) => Promise<void>
+    removeItem: (item: Record<string, unknown>) => Promise<void>
+  }
+
+  async function mountWithOneFolder(): Promise<{ wrapper: VueWrapper<unknown>; vm: ManageVm }> {
+    contentApi.listFavoriteFolders.mockResolvedValue({
+      items: [folder('f-1', { name: '默认夹', visibility: 'PRIVATE' })],
+      nextCursor: null,
+      hasMore: false,
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ManageVm
+    return { wrapper, vm }
+  }
+
+  it('重命名：动作表选重命名 → 可编辑弹窗确认 → updateFavoriteFolder 就地更新', async () => {
+    const { wrapper, vm } = await mountWithOneFolder()
+    taro.showActionSheet.mockResolvedValue({ tapIndex: 0 })
+    taro.showModal.mockResolvedValue({ confirm: true, content: ' 改名夹 ' })
+    contentApi.updateFavoriteFolder.mockResolvedValue(folder('f-1', { name: '改名夹' }))
+    await vm.manageFolder(vm.folders[0] ?? {})
+    expect(contentApi.updateFavoriteFolder).toHaveBeenCalledWith('f-1', { name: '改名夹' })
+    expect(vm.folders[0]?.name).toBe('改名夹')
+    wrapper.unmount()
+  })
+
+  it('重命名取消/同名：不发起更新请求', async () => {
+    const { wrapper, vm } = await mountWithOneFolder()
+    taro.showActionSheet.mockResolvedValue({ tapIndex: 0 })
+    taro.showModal.mockResolvedValue({ confirm: false, content: '默认夹' })
+    await vm.manageFolder(vm.folders[0] ?? {})
+    taro.showModal.mockResolvedValue({ confirm: true, content: '默认夹' })
+    await vm.manageFolder(vm.folders[0] ?? {})
+    expect(contentApi.updateFavoriteFolder).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('可见性切换：私密 → 公开，就地更新', async () => {
+    const { wrapper, vm } = await mountWithOneFolder()
+    taro.showActionSheet.mockResolvedValue({ tapIndex: 1 })
+    contentApi.updateFavoriteFolder.mockResolvedValue(folder('f-1', { visibility: 'PUBLIC' }))
+    await vm.manageFolder(vm.folders[0] ?? {})
+    expect(contentApi.updateFavoriteFolder).toHaveBeenCalledWith('f-1', { visibility: 'PUBLIC' })
+    expect(vm.folders[0]?.visibility).toBe('PUBLIC')
+    wrapper.unmount()
+  })
+
+  it('删除收藏夹：二次确认后才删；删除后从列表移除；选中夹一并清空', async () => {
+    const { wrapper, vm } = await mountWithOneFolder()
+    await vm.openFolder(vm.folders[0] ?? {})
+    await flushPromises()
+    expect(vm.selectedFolder?.id).toBe('f-1')
+
+    taro.showActionSheet.mockResolvedValue({ tapIndex: 2 })
+    taro.showModal.mockResolvedValue({ confirm: false })
+    await vm.manageFolder(vm.folders[0] ?? {})
+    expect(contentApi.deleteFavoriteFolder).not.toHaveBeenCalled()
+
+    taro.showModal.mockResolvedValue({ confirm: true })
+    contentApi.deleteFavoriteFolder.mockResolvedValue(undefined)
+    await vm.manageFolder(vm.folders[0] ?? {})
+    expect(contentApi.deleteFavoriteFolder).toHaveBeenCalledWith('f-1')
+    expect(vm.folders).toHaveLength(0)
+    expect(vm.selectedFolder).toBeNull()
+    expect(taro.showToast).toHaveBeenCalledWith(expect.objectContaining({ title: '已删除' }))
+    wrapper.unmount()
+  })
+
+  it('取消收藏：确认后 DELETE /reactions/{id}，条目移除且夹计数回扣', async () => {
+    const { wrapper, vm } = await mountWithOneFolder()
+    contentApi.listFavoriteItems.mockResolvedValue({
+      items: [item('fi-1'), item('fi-2')],
+      nextCursor: null,
+      hasMore: false,
+    })
+    await vm.openFolder(vm.folders[0] ?? {})
+    await flushPromises()
+    expect(vm.folderItems).toHaveLength(2)
+
+    taro.showModal.mockResolvedValue({ confirm: false })
+    await vm.removeItem(vm.folderItems[0] ?? {})
+    expect(contentApi.removeReaction).not.toHaveBeenCalled()
+
+    taro.showModal.mockResolvedValue({ confirm: true })
+    contentApi.removeReaction.mockResolvedValue(undefined)
+    await vm.removeItem(vm.folderItems[0] ?? {})
+    expect(contentApi.removeReaction).toHaveBeenCalledWith('fi-1')
+    expect(vm.folderItems).toHaveLength(1)
+    expect(vm.selectedFolder?.itemCount).toBe(1)
+    expect(vm.folders[0]?.itemCount).toBe(1)
+    expect(taro.showToast).toHaveBeenCalledWith(expect.objectContaining({ title: '已取消收藏' }))
     wrapper.unmount()
   })
 })

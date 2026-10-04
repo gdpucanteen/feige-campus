@@ -2088,6 +2088,36 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ErrandOrderListResponse' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      operationId: createErrandOrder
+      tags: [trade]
+      summary: 发布跑腿单（下单）
+      description: |
+        用户发布跑腿单：租户与发布者只取令牌，履约策略快照由服务端按本校已发布配置冻结
+        （客户端没有策略注入面）；本校尚未发布履约策略时 503 CAPABILITY_NOT_CONFIGURED（fail-closed）。
+        币种锁 CNY，feeAmountMinor 为分且必须为正（0 元不在担保交易范围）。
+        创建成功 = UNPAID 待支付：支付渠道接入前订单不会进入接单广场（仅 PAID 入池），
+        客户端必须把 UNPAID 如实呈现为待支付，不得伪装成可接单。
+        Idempotency-Key 必填：同一键重放返回同一订单（幂等占有与审计同事务落库）。
+      x-roles: [STUDENT]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ErrandOrderCreateRequest' }
+      responses:
+        '201':
+          description: 已创建（state=UNPAID 待支付）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrandOrder' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /api/v2/errand/orders/open:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -5759,11 +5789,20 @@ components:
         category: { $ref: '#/components/schemas/NotificationCategory' }
         title: { type: string, maxLength: 120 }
         actorIds: { type: array, maxItems: 20, items: { $ref: '#/components/schemas/UuidV7' }, description: 聚合的不同操作者（B9 起多操作者合并；此前恒单元素） }
+        actors: { type: array, maxItems: 5, items: { $ref: '#/components/schemas/NotificationActor' }, description: 前 5 个操作者的展示信息（头像堆叠用）；查询不到作者的 actor 不下发，前端以 actorIds.length 兜底计数 }
         targetType: { type: string, maxLength: 32 }
         targetId: { $ref: '#/components/schemas/UuidV7' }
         contentId: { $ref: '#/components/schemas/UuidV7', description: 评论/回复类通知承载内容的帖子 ID（跳内容详情用）；其余类目缺席 }
         read: { type: boolean }
         createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+    NotificationActor:
+      type: object
+      required: [actorId, handle]
+      additionalProperties: false
+      description: 通知操作者展示信息：handle 是公开别名（匿名内容为稳定别名"认证用户"），不携带真实用户 ID。
+      properties:
+        actorId: { $ref: '#/components/schemas/UuidV7' }
+        handle: { type: string, maxLength: 64 }
     NotificationListResponse:
       type: object
       x-list: true
@@ -6356,6 +6395,28 @@ components:
         items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/SecondhandOrder' } }
         nextCursor: { $ref: '#/components/schemas/CursorOrNull' }
         hasMore: { $ref: '#/components/schemas/HasMore' }
+    ErrandOrderCreateRequest:
+      type: object
+      required: [campusId, pickUpPoint, deliverToPoint, serviceWindowStart, serviceWindowEnd, feeAmountMinor, currency]
+      additionalProperties: false
+      description: 发布跑腿单请求：币种必须 CNY（feeAmountMinor 为分），campusId 为领域必填的归属标识；发布者/租户/履约策略全部服务端裁决。
+      properties:
+        campusId: { type: string, description: 校区标识（UUIDv7，领域必填）；当前无校区实体，客户端可用学校级固定标识，校区实体落地后换真实来源 }
+        requiredRiderTier: { type: integer, minimum: 1, default: 1, description: 骑手资质等级下限；缺省 1（不设门槛） }
+        distanceMeters: { type: integer, minimum: 0, default: 0, description: 预估配送距离（米，客户端估算值，非计费依据）；缺省 0 }
+        serviceWindowStart: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        serviceWindowEnd: { $ref: '#/components/schemas/DateTimeRfc3339', description: 期望服务时段结束；早于开始 400（VALIDATION_FAILED） }
+        pickUpPoint: { type: string, minLength: 1, maxLength: 120, description: 取货地点（如“一号宿舍楼”） }
+        deliverToPoint: { type: string, minLength: 1, maxLength: 120, description: 送达地点（如“图书馆”） }
+        feeAmountMinor: { type: integer, format: int64, minimum: 1, description: 跑腿费（分）；必须为正 }
+        currency: { type: string, enum: [CNY], default: CNY, description: 币种；V2 跑腿费只支持 CNY，非 CNY 400（VALIDATION_FAILED） }
+      example:
+        pickUpPoint: 一号宿舍楼
+        deliverToPoint: 图书馆
+        serviceWindowStart: 2026-03-01T00:00:00Z
+        serviceWindowEnd: 2026-03-01T01:00:00Z
+        feeAmountMinor: 1200
+        currency: CNY
     ErrandAcceptRequest:
       type: object
       required: [consentVersion, consentTextVersion, latitude, longitude, accuracyMeters, capturedAt]
