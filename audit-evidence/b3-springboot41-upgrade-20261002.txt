@@ -228,6 +228,16 @@ forum settings 类型归一化等批次交替落地——每个中间态的失�
 `mvn clean test` + `mvn -Pintegration test` + `-Pci verify` 三件套并归档；
 预期全部绿（此前每一个独立验证过的面都不再变化）。
 
+## 集成终态（2026-10-05 凌晨，全仓单一 Jackson 3.1 栈达成后）
+
+**`-Pintegration` 245 测试全绿（0 失败 0 错误）+ `-Pci verify` BUILD SUCCESS**——
+此前 7 项在途失败被并行会话的后续批次全部修复（forum 类型归一化完成落地、
+fee snapshot 特性收敛、V17 装置与 U50 脚本问题自愈），升级面与特性面首次
+同时全绿。J2 databind 依赖同批摘除（infra pom，注解经 tools 传递保留）。
+
+**门禁终态**：单测 12/12 模块全绿 + 集成 245/245 + verify 绿 + lint 绿 +
+staging 现役（SB 4.1.1 / Jackson 3.1 / RabbitMQ 4.3.6）。
+
 ## 提交纠缠（为什么本批暂不提交）
 
  feige-web 若干测试文件（V2AdminReadControllerTest / V2DirectMessageControllerTest /
