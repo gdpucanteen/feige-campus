@@ -139,7 +139,8 @@ class SocialContextWiringTest {
     void settingsAreProductionDefaults() {
         runner().run(context -> {
             assertThat(context).hasNotFailed();
-            assertThat(context.getBean(SocialConfiguration.class).settings())
+            // B5 二期：settings() 是供给器，取值语义不变（无覆盖行时解析回生产默认）
+            assertThat(context.getBean(SocialConfiguration.class).settings().get())
                     .isEqualTo(com.feige.v2.social.config.SocialOperationSettings.productionDefaults());
         });
     }

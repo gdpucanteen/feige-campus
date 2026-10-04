@@ -40,7 +40,7 @@ public final class FavoriteApplicationService {
     private final ContentAccessQueryPort contentAccess;
     private final ContentSummaryQueryPort contentSummaries;
     private final ReactionApplicationService reactionService;
-    private final SocialOperationSettings settings;
+    private final java.util.function.Supplier<SocialOperationSettings> settings;
     private final TimeProvider time;
     private final UnitOfWork unitOfWork;
 
@@ -48,7 +48,7 @@ public final class FavoriteApplicationService {
                                       CommentRepository comments, ContentAccessQueryPort contentAccess,
                                       ContentSummaryQueryPort contentSummaries,
                                       ReactionApplicationService reactionService,
-                                      SocialOperationSettings settings, TimeProvider time,
+                                      java.util.function.Supplier<SocialOperationSettings> settings, TimeProvider time,
                                       UnitOfWork unitOfWork) {
         this.folders = Objects.requireNonNull(folders, "folders");
         this.reactions = Objects.requireNonNull(reactions, "reactions");
@@ -66,7 +66,7 @@ public final class FavoriteApplicationService {
     }
 
     public FavoriteFolder create(SocialCommandContext ctx, String name) {
-        if (folders.ownedBy(ctx.actorId(), ctx.tenantId()).size() >= settings.maxFoldersPerUser()) {
+        if (folders.ownedBy(ctx.actorId(), ctx.tenantId()).size() >= settings.get().maxFoldersPerUser()) {
             throw ErrorCode.QUOTA_EXCEEDED.of("收藏夹数量已达上限");
         }
         FavoriteFolder folder = FavoriteFolder.create(PublicId.random(), ctx.tenant(), ctx.actorId(), name,
@@ -180,7 +180,7 @@ public final class FavoriteApplicationService {
             throw new V2Exception(ErrorCode.RESOURCE_NOT_FOUND, "收藏夹不存在");
         }
         CursorPage<Reaction> page = reactions.pageOfFolder(folderId, folder.ownerId(), cursor,
-                settings.clamp(limit, 100));
+                settings.get().clamp(limit, 100));
         List<FavoriteItemView> items = new ArrayList<>();
         for (Reaction reaction : page.items()) {
             // 可见性闸门按目标类型分流（论坛审查 2026-10-01 P1-N4③）：评论条目 = 评论本体可见

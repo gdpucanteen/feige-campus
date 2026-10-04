@@ -143,21 +143,23 @@ public final class SocialFixtures {
             actors.register(OTHER_SCHOOL_READER, "外校同学", SCHOOL_B, VerificationStatus.VERIFIED);
             actors.register(DM_SENDER, "发信人", SCHOOL_A, VerificationStatus.VERIFIED);
             actors.register(DM_RECEIVER, "收信人", SCHOOL_A, VerificationStatus.UNVERIFIED);
+            // 运行参数供给器（B5 二期热更语义）：测试台给固定值供给，行为与冻结快照一致
+            java.util.function.Supplier<SocialOperationSettings> settingsSupplier = () -> settings;
             this.notificationService = new NotificationApplicationService(notifications, contentAccess,
-                    contentSummaries, realtime, events, (tenantId, recipientId, action) -> false, settings, time);
+                    contentSummaries, realtime, events, (tenantId, recipientId, action) -> false, settingsSupplier, time);
             this.commentService = new CommentApplicationService(comments, contentAccess, actors, idempotency,
-                    notificationService, settings, time, UnitOfWork.passthrough());
+                    notificationService, settingsSupplier, time, UnitOfWork.passthrough());
             this.reactionService = new ReactionApplicationService(reactions, comments, contentAccess,
                     actors, notificationService, time, UnitOfWork.passthrough());
             this.favoriteService = new FavoriteApplicationService(folders, reactions, comments, contentAccess,
-                    contentSummaries, reactionService, settings, time, UnitOfWork.passthrough());
+                    contentSummaries, reactionService, settingsSupplier, time, UnitOfWork.passthrough());
             this.reportService = new ReportApplicationService(reports, comments, commentService, contentAccess,
-                    moderation, actors, settings, time, UnitOfWork.passthrough());
+                    moderation, actors, settingsSupplier, time, UnitOfWork.passthrough());
             this.followService = new FollowApplicationService(follows, privacy, actors, notificationService, time,
                     UnitOfWork.passthrough());
             this.privacySettingsService = new ProfilePrivacyApplicationService(profilePrivacy, follows);
             this.messageService = new DirectMessageApplicationService(conversations, messages, contentAccess,
-                    contentSummaries, realtime, actors, notificationService, events, settings, time,
+                    contentSummaries, realtime, actors, notificationService, events, settingsSupplier, time,
                     privacySettingsService, UnitOfWork.passthrough());
         }
 

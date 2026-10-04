@@ -44,8 +44,12 @@ import com.feige.v2.social.port.UserProfilePrivacyPort;
  * <b>只允许 compose 一次</b>再从
  * {@link SocialServices} 逐个取用——各处分别 new 会得到互不相干的服务实例，它们各自握着
  * 同一批仓储却互不共享状态，行为差别要等并发时才会暴露。
+ *
+ * @param settings 运行参数供给器（论坛 B5 二期热更）：每次 {@code get()} 都取当前生效值
+ *                 （生产装配接 ForumSettingsService 的缓存读，admin 保存即失效重读），
+ *                 不再是启动时冻结的快照。
  */
-public record SocialConfiguration(SocialOperationSettings settings) {
+public record SocialConfiguration(java.util.function.Supplier<SocialOperationSettings> settings) {
 
     public SocialConfiguration {
         Objects.requireNonNull(settings, "settings");
@@ -53,7 +57,7 @@ public record SocialConfiguration(SocialOperationSettings settings) {
 
     /** 生产默认值：分页 20/10、评论上限 1000 码点、举报折叠阈值 5、私信撤回窗口 2 分钟、通知保留 90 天。 */
     public static SocialConfiguration defaults() {
-        return new SocialConfiguration(SocialOperationSettings.productionDefaults());
+        return new SocialConfiguration(SocialOperationSettings::productionDefaults);
     }
 
     /**
@@ -66,8 +70,8 @@ public record SocialConfiguration(SocialOperationSettings settings) {
         // 组装顺序即依赖顺序：通知先行（其余四类动作都要借它发通知），评论先于反应与举报
         // （反应按评论存在性校验，举报折叠后要收口评论展示），反应先于收藏（条目登记复用反应事实）。
         NotificationApplicationService notifications = new NotificationApplicationService(ports.notifications(),
-                ports.contentAccess(), ports.contentSummaries(), ports.realtime(), ports.events(), settings,
-                ports.time());
+                ports.contentAccess(), ports.contentSummaries(), ports.realtime(), ports.events(),
+                ports.muteQuery(), settings, ports.time());
         CommentApplicationService comments = new CommentApplicationService(ports.comments(), ports.contentAccess(),
                 ports.actors(), ports.idempotency(), notifications, settings, ports.time(), unitOfWork);
         ReactionApplicationService reactions = new ReactionApplicationService(ports.reactions(), ports.comments(),
@@ -107,7 +111,8 @@ public record SocialConfiguration(SocialOperationSettings settings) {
                              ProfilePrivacySettingsPort profilePrivacy,
                              IdempotentCommandRepository idempotency,
                              RealtimeDeliveryPort realtime,
-                             DomainEventPublisher events,
+                             com.feige.v2.social.port.DomainEventPublisher events,
+                             com.feige.v2.social.port.NotificationMuteQueryPort muteQuery,
                              TimeProvider time) {
 
         public PortBundle {

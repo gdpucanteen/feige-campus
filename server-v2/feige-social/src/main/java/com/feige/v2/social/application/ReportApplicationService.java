@@ -37,7 +37,7 @@ public final class ReportApplicationService {
     private final ContentAccessQueryPort contentAccess;
     private final ContentModerationPort contentModeration;
     private final com.feige.v2.social.port.SocialActorQueryPort actors;
-    private final SocialOperationSettings settings;
+    private final java.util.function.Supplier<SocialOperationSettings> settings;
     private final TimeProvider time;
     private final UnitOfWork unitOfWork;
 
@@ -46,7 +46,7 @@ public final class ReportApplicationService {
                                     ContentAccessQueryPort contentAccess,
                                     ContentModerationPort contentModeration,
                                     com.feige.v2.social.port.SocialActorQueryPort actors,
-                                    SocialOperationSettings settings,
+                                    java.util.function.Supplier<SocialOperationSettings> settings,
                                     TimeProvider time, UnitOfWork unitOfWork) {
         this.reports = Objects.requireNonNull(reports, "reports");
         this.comments = Objects.requireNonNull(comments, "comments");
@@ -81,7 +81,7 @@ public final class ReportApplicationService {
             return new Filing(candidate, true, reports.distinctReporters(targetId, targetType), false);
         }
         long reporters = reports.distinctReporters(targetId, targetType);
-        if (reporters < settings.reportFoldThreshold()) {
+        if (reporters < settings.get().reportFoldThreshold()) {
             return new Filing(inserted.get(), false, reporters, false);
         }
         Report folded = inserted.get().folded(time.now());
@@ -138,7 +138,7 @@ public final class ReportApplicationService {
             throw new V2Exception(ErrorCode.ACCESS_DENIED, "只有管理员可查看举报队列");
         }
         CursorPage<Report> page = reports.pageByState(ctx.tenantId(), states, cursor,
-                settings.clamp(limit, QUEUE_PAGE_CEILING));
+                settings.get().clamp(limit, QUEUE_PAGE_CEILING));
         List<ReportAdminView> views = page.items().stream()
                 .map(report -> new ReportAdminView(report.reportId(), report.targetId(), report.targetType(),
                         report.reporterId(), report.reason(), report.detail(), report.status(),

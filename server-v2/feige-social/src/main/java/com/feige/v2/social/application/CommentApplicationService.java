@@ -38,14 +38,14 @@ public final class CommentApplicationService {
     private final SocialActorQueryPort actors;
     private final IdempotentCommandRepository idempotency;
     private final NotificationApplicationService notifications;
-    private final SocialOperationSettings settings;
+    private final java.util.function.Supplier<SocialOperationSettings> settings;
     private final TimeProvider time;
     private final UnitOfWork unitOfWork;
 
     public CommentApplicationService(CommentRepository comments, ContentAccessQueryPort contentAccess,
                                      SocialActorQueryPort actors, IdempotentCommandRepository idempotency,
                                      NotificationApplicationService notifications,
-                                     SocialOperationSettings settings, TimeProvider time,
+                                     java.util.function.Supplier<SocialOperationSettings> settings, TimeProvider time,
                                      UnitOfWork unitOfWork) {
         this.comments = Objects.requireNonNull(comments, "comments");
         this.contentAccess = Objects.requireNonNull(contentAccess, "contentAccess");
@@ -194,7 +194,7 @@ public final class CommentApplicationService {
             return CursorPage.empty();
         }
         CursorPage<Comment> page = comments.topLevelOf(contentId, cursor,
-                settings.clamp(limit, settings.commentPageSize()), hottest);
+                settings.get().clamp(limit, settings.get().commentPageSize()), hottest);
         List<CommentView> views = new ArrayList<>(page.items().size());
         for (Comment comment : page.items()) {
             views.add(view(comment, decision, null));
@@ -210,7 +210,7 @@ public final class CommentApplicationService {
             return CursorPage.empty();
         }
         CursorPage<Comment> page = comments.repliesOf(rootCommentId, cursor,
-                settings.clamp(limit, settings.replyPageSize()));
+                settings.get().clamp(limit, settings.get().replyPageSize()));
         List<CommentView> views = new ArrayList<>(page.items().size());
         for (Comment comment : page.items()) {
             views.add(view(comment, decision, null));

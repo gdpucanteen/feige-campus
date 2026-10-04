@@ -54,7 +54,7 @@ public final class DirectMessageApplicationService {
     private final SocialActorQueryPort actors;
     private final NotificationApplicationService notifications;
     private final DomainEventPublisher events;
-    private final SocialOperationSettings settings;
+    private final java.util.function.Supplier<SocialOperationSettings> settings;
     private final TimeProvider time;
     private final UnitOfWork unitOfWork;
     private final ProfilePrivacyApplicationService privacySettings;
@@ -63,7 +63,7 @@ public final class DirectMessageApplicationService {
                                           ContentAccessQueryPort contentAccess,
                                           ContentSummaryQueryPort contentSummaries, RealtimeDeliveryPort realtime,
                                           SocialActorQueryPort actors, NotificationApplicationService notifications,
-                                          DomainEventPublisher events, SocialOperationSettings settings,
+                                          DomainEventPublisher events, java.util.function.Supplier<SocialOperationSettings> settings,
 TimeProvider time, ProfilePrivacyApplicationService privacySettings,
                                           UnitOfWork unitOfWork) {
         this.conversations = Objects.requireNonNull(conversations, "conversations");
@@ -147,7 +147,7 @@ TimeProvider time, ProfilePrivacyApplicationService privacySettings,
     }
 
     public CursorPage<Conversation> listConversations(SocialCommandContext ctx, String cursor, int limit) {
-        return conversations.pageOf(ctx.actorId(), ctx.tenantId(), cursor, settings.clamp(limit, 100));
+        return conversations.pageOf(ctx.actorId(), ctx.tenantId(), cursor, settings.get().clamp(limit, 100));
     }
 
     /**
@@ -300,7 +300,7 @@ TimeProvider time, ProfilePrivacyApplicationService privacySettings,
         Conversation conversation = loadConversation(message.conversationId());
         conversation.requireParticipant(ctx.actorId());
         long expected = message.lockVersion();
-        message.revoke(ctx.actorId(), time.now(), settings.revokeWindow());
+        message.revoke(ctx.actorId(), time.now(), settings.get().revokeWindow());
         messages.update(message, expected);
         // 撤回占位的 WS 替换同样移出事务（B2 尾巴）：回滚不能让收件人看到幽灵撤回
         unitOfWork.afterCommit(() -> realtime.replaceDelivered(new RealtimeDeliveryPort.Receipt(
@@ -333,7 +333,7 @@ TimeProvider time, ProfilePrivacyApplicationService privacySettings,
         Conversation conversation = loadConversation(conversationId);
         conversation.requireParticipant(ctx.actorId());
         CursorPage<DirectMessage> page = messages.pageOf(conversationId, conversation.lastReadAt(ctx.actorId()),
-                cursor, settings.clamp(limit, 100));
+                cursor, settings.get().clamp(limit, 100));
         List<MessageView> views = new ArrayList<>(page.items().size());
         for (DirectMessage message : page.items()) {
             views.add(toView(ctx.viewerAccess(), message));
@@ -357,7 +357,7 @@ TimeProvider time, ProfilePrivacyApplicationService privacySettings,
     public int flushUndelivered(SocialCommandContext ctx, PublicId conversationId) {
         Conversation conversation = loadConversation(conversationId);
         conversation.requireParticipant(ctx.actorId());
-        List<DirectMessage> pending = messages.undeliveredFor(ctx.actorId(), settings.undeliveredFlushBatch());
+        List<DirectMessage> pending = messages.undeliveredFor(ctx.actorId(), settings.get().undeliveredFlushBatch());
         int delivered = 0;
         for (DirectMessage message : pending) {
             if (!message.conversationId().equals(conversationId)) {

@@ -105,7 +105,7 @@ class SocialCommentRollbackIT {
         idempotency = new JooqSocialIdempotentCommandRepository(dsl, cipher, time, Duration.ofDays(7));
         notificationService = new NotificationApplicationService(new JooqNotificationRepository(dsl),
                 access(), summaries(), realtime(), event -> {
-                }, SocialOperationSettings.productionDefaults(), time);
+                }, (tenantId, recipientId, action) -> false, () -> SocialOperationSettings.productionDefaults(), time);
     }
 
     @BeforeEach
@@ -160,7 +160,7 @@ class SocialCommentRollbackIT {
 
     private CommentApplicationService service(CommentRepository comments) {
         return new CommentApplicationService(comments, access(), actors(), idempotency,
-                notificationService, SocialOperationSettings.productionDefaults(), TimeProvider.system(),
+                notificationService, () -> SocialOperationSettings.productionDefaults(), TimeProvider.system(),
                 unitOfWork);
     }
 

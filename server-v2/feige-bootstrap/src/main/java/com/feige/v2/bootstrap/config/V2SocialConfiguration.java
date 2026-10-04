@@ -223,6 +223,11 @@ public class V2SocialConfiguration {
     // ---------------------------------------------------------------- compose
 
     @Bean
+    com.feige.v2.social.port.NotificationMuteQueryPort socialNotificationMuteQuery(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.platform.JooqNotificationMuteQueryAdapter(dsl);
+    }
+
+    @Bean
     SocialConfiguration.PortBundle socialPorts(IdempotentNotificationRepository notifications,
                                                 CommentRepository comments,
                                                 ReactionRepository reactions,
@@ -240,10 +245,11 @@ public class V2SocialConfiguration {
                                                 IdempotentCommandRepository idempotency,
                                                 RealtimeDeliveryPort realtime,
                                                 com.feige.v2.social.port.DomainEventPublisher events,
+                                                com.feige.v2.social.port.NotificationMuteQueryPort muteQuery,
                                                 TimeProvider time) {
         return new SocialConfiguration.PortBundle(notifications, comments, reactions, favorites, reports, follows,
                 conversations, messages, contentAccess, contentSummaries, moderation, actors, privacy, profilePrivacy,
-                idempotency, realtime, events, time);
+                idempotency, realtime, events, muteQuery, time);
     }
 
     /**
@@ -267,26 +273,29 @@ public class V2SocialConfiguration {
 
     /**
      * 社交运行参数从设置中心解析（B5）：折叠阈值/撤回窗口/分页大小等 6 键不再钉死在
-     * productionDefaults——admin 保存 → forum_setting 单行覆盖 → 重启生效。
+     * productionDefaults。B5 二期起为供给器语义：每次取值都读 ForumSettingsService 的
+     * 当前缓存（admin 保存即失效重读），设置变更<b>热生效</b>，不再需要重启。
      */
     @Bean
     SocialConfiguration socialConfiguration(
             com.feige.v2.platform.operation.ForumSettingsService forumSettings) {
-        var values = forumSettings.current().values();
-        return new SocialConfiguration(new SocialOperationSettings(
-                com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
-                        com.feige.v2.platform.operation.ForumSettingRegistry.SOCIAL_COMMENT_PAGE_SIZE),
-                com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
-                        com.feige.v2.platform.operation.ForumSettingRegistry.SOCIAL_REPLY_PAGE_SIZE),
-                com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
-                        com.feige.v2.platform.operation.ForumSettingRegistry.SOCIAL_REPORT_FOLD_THRESHOLD),
-                com.feige.v2.platform.operation.ForumSettingRegistry.durationMinutes(values,
-                        com.feige.v2.platform.operation.ForumSettingRegistry.SOCIAL_REVOKE_WINDOW_MINUTES),
-                java.time.Duration.ofDays(90),
-                com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
-                        com.feige.v2.platform.operation.ForumSettingRegistry.SOCIAL_UNDELIVERED_FLUSH_BATCH),
-                com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
-                        com.feige.v2.platform.operation.ForumSettingRegistry.SOCIAL_MAX_FOLDERS_PER_USER)));
+        return new SocialConfiguration(() -> {
+            var values = forumSettings.current().values();
+            return new SocialOperationSettings(
+                    com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
+                            com.feige.v2.platform.operation.ForumSettingRegistry.SOCIAL_COMMENT_PAGE_SIZE),
+                    com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
+                            com.feige.v2.platform.operation.ForumSettingRegistry.SOCIAL_REPLY_PAGE_SIZE),
+                    com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
+                            com.feige.v2.platform.operation.ForumSettingRegistry.SOCIAL_REPORT_FOLD_THRESHOLD),
+                    com.feige.v2.platform.operation.ForumSettingRegistry.durationMinutes(values,
+                            com.feige.v2.platform.operation.ForumSettingRegistry.SOCIAL_REVOKE_WINDOW_MINUTES),
+                    java.time.Duration.ofDays(90),
+                    com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
+                            com.feige.v2.platform.operation.ForumSettingRegistry.SOCIAL_UNDELIVERED_FLUSH_BATCH),
+                    com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
+                            com.feige.v2.platform.operation.ForumSettingRegistry.SOCIAL_MAX_FOLDERS_PER_USER));
+        });
     }
 
     /** 只 compose 一次：八个服务互持（评论/反应/关注/私信借通知服务发通知，举报收口评论展示，私信按隐私设置判准入）。 */

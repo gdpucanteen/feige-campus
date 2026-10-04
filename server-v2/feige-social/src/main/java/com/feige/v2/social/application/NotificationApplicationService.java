@@ -41,19 +41,23 @@ public final class NotificationApplicationService {
     private final ContentSummaryQueryPort contentSummaries;
     private final RealtimeDeliveryPort realtime;
     private final DomainEventPublisher events;
-    private final SocialOperationSettings settings;
+    private final com.feige.v2.social.port.NotificationMuteQueryPort muteQuery;
+    private final java.util.function.Supplier<SocialOperationSettings> settings;
     private final TimeProvider time;
 
     public NotificationApplicationService(IdempotentNotificationRepository notifications,
                                           ContentAccessQueryPort contentAccess,
                                           ContentSummaryQueryPort contentSummaries,
                                           RealtimeDeliveryPort realtime, DomainEventPublisher events,
-                                          SocialOperationSettings settings, TimeProvider time) {
+                                          com.feige.v2.social.port.NotificationMuteQueryPort muteQuery,
+                                          java.util.function.Supplier<SocialOperationSettings> settings,
+                                          TimeProvider time) {
         this.notifications = Objects.requireNonNull(notifications, "notifications");
         this.contentAccess = Objects.requireNonNull(contentAccess, "contentAccess");
         this.contentSummaries = Objects.requireNonNull(contentSummaries, "contentSummaries");
         this.realtime = Objects.requireNonNull(realtime, "realtime");
         this.events = Objects.requireNonNull(events, "events");
+        this.muteQuery = Objects.requireNonNull(muteQuery, "muteQuery");
         this.settings = Objects.requireNonNull(settings, "settings");
         this.time = Objects.requireNonNull(time, "time");
     }
@@ -126,6 +130,10 @@ public final class NotificationApplicationService {
             // 自己的动作不通知自己：既省一次扇出，也避免"自己点赞自己也收到"的口径混乱。
             return new Receipt(Receipt.Outcome.SELF_SKIPPED, null, "收件人即操作者");
         }
+        // 退订检查（论坛 B9）：收件人按类型退订后不落站内行、不推渠道。
+        if (muteQuery.isMuted(issuance.tenantId(), issuance.recipientId(), issuance.action())) {
+            return new Receipt(Receipt.Outcome.SELF_SKIPPED, null, "收件人已退订该类通知");
+        }
         Notification candidate = Notification.of(PublicId.random(), issuance.eventId(), issuance.recipientId(),
                 issuance.actorId(), issuance.action(), issuance.targetType(), issuance.targetId(),
                 issuance.contentId(), issuance.tenantId(), issuance.exposedActorId(), time.now(),
@@ -154,7 +162,7 @@ public final class NotificationApplicationService {
     public CursorPage<NotificationView> pageOf(ViewerAccess viewer, long tenantId, boolean unreadOnly, String cursor,
                                                int limit) {
         CursorPage<Notification> page = notifications.pageOf(viewer.actorId(), tenantId, unreadOnly, cursor,
-                settings.clamp(limit, 100));
+                settings.get().clamp(limit, 100));
         List<NotificationView> views = new ArrayList<>(page.items().size());
         for (Notification notification : page.items()) {
             views.add(render(viewer, notification));
@@ -201,7 +209,7 @@ public final class NotificationApplicationService {
         }
         java.util.Set<Notification.NotificationAction> actions = actionsOfCategory(category);
         CursorPage<Notification> page = notifications.pageOf(viewer.actorId(), tenantId, unreadOnly, cursor,
-                settings.clamp(limit, 100));
+                settings.get().clamp(limit, 100));
         List<NotificationView> views = new ArrayList<>(page.items().size());
         for (Notification notification : page.items()) {
             if (actions.contains(notification.action())) {

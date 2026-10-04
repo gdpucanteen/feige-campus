@@ -135,7 +135,8 @@ class NotificationOutboxIdentityIT {
         DomainEventPublisher events = new OutboxAppenders.ForSocial(appender);
 
         notifications = new NotificationApplicationService(new JooqNotificationRepository(dsl), access(),
-                summaries(), realtime(), events, SocialOperationSettings.productionDefaults(), time);
+                summaries(), realtime(), events, (tenantId, recipientId, action) -> false,
+                () -> SocialOperationSettings.productionDefaults(), time);
         var followRows = new JooqFollowRepository(dsl);
         ProfilePrivacySettingsPort privacyRows = new JooqProfilePrivacySettingsAdapter(dsl, time);
         ProfilePrivacyApplicationService privacyCases = new ProfilePrivacyApplicationService(privacyRows,
@@ -143,13 +144,13 @@ class NotificationOutboxIdentityIT {
         follows = new FollowApplicationService(followRows, privacy(), actors(), notifications, time, unitOfWork);
         directMessages = new DirectMessageApplicationService(new JooqConversationRepository(dsl),
                 new JooqDirectMessageRepository(dsl, cipher), access(), summaries(), realtime(), actors(),
-                notifications, events, SocialOperationSettings.productionDefaults(), time, privacyCases,
+                notifications, events, () -> SocialOperationSettings.productionDefaults(), time, privacyCases,
                 unitOfWork);
         commentRows = new JooqCommentRepository(dsl, cipher);
         IdempotentCommandRepository idempotency = new JooqSocialIdempotentCommandRepository(dsl, cipher, time,
                 Duration.ofDays(7));
         comments = new CommentApplicationService(commentRows, access(), actors(), idempotency, notifications,
-                SocialOperationSettings.productionDefaults(), time, unitOfWork);
+                () -> SocialOperationSettings.productionDefaults(), time, unitOfWork);
         reactions = new ReactionApplicationService(new JooqReactionRepository(dsl), commentRows, access(),
                 actors(), notifications, time, unitOfWork);
     }
