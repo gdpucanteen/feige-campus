@@ -16,8 +16,9 @@ public enum ContentType {
     LOST_AND_FOUND(true, true, true, false, false),
     /** 转发：必须携带源内容引用，附言与正文受同一访问策略约束。 */
     REPOST(true, true, false, true, false),
-    /** 投票帖：审核 + 媒体可选。 */
-    POLL(true, true, false, false, false),
+    // POLL（投票帖）已删（2026-10-05）：MySQL 存量核验 0 行后按 delete-refactor 摘除——
+    // 投票机制从未交付（无选项/计票事实表），保留枚举位只会让"看似可发实际无人消费"的类型
+    // 继续暴露在契约与发布面上。admin 读模型 8 值族与其 DB CHECK 口径不变（容历史）。
     /** 校方公告：由管理员签发，审核在签发动作内完成，因此不再走机审队列。 */
     ANNOUNCEMENT(false, true, false, false, true),
     /** 草稿箱条目：允许长期停留在未发布态，不对任何读取出口暴露。 */

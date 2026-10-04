@@ -68,8 +68,8 @@ import org.springframework.web.bind.annotation.RestController;
  *
  * <p><b>契约与领域的词汇差</b>（映射集中在本类底部，宁可显式折叠也不新造线上取值）：
  * <ul>
- *   <li>{@code kind}：契约 ContentKind 8 值 vs 领域 ContentType 6 值。POST/POLL/REPOST 同名可用；
- *       请求里的 PHOTO/QUESTION/ANSWER/SECONDHAND/ERRAND 在内容域没有对应类型，直接 503；
+ *   <li>{@code kind}：契约 ContentKind 4 值（POST/QUESTION/PHOTO/REPOST）与领域 ContentType
+ *       同名直映；POLL 已随存量核验摘除（2026-10-05），未知 kind 在 Jackson 绑定层 400；
  *       响应里的 LOST_AND_FOUND/ANNOUNCEMENT/DRAFT 在契约里没有枚举位，并入语义最近的
  *       {@code POST}——前端因此无法区分"草稿"与"帖子"，需契约补枚举；</li>
  *   <li>{@code state}：契约 ContentState 5 值缺 DRAFT/ARCHIVED。UNDER_REVIEW→PENDING_REVIEW、
@@ -271,9 +271,12 @@ public class V2ContentController {
                                        Visibility visibility) {
     }
 
-    /** 契约 {@code ContentKind}（论坛 P1-17 收敛后于同日落地 QUESTION/PHOTO：ContentType 已扩列）。 */
+    /**
+     * 契约 {@code ContentKind}（论坛 P1-17 收敛后于同日落地 QUESTION/PHOTO：ContentType 已扩列）。
+     * POLL 已随存量核验摘除（2026-10-05）：投票机制从未交付，枚举位不再暴露。
+     */
     public enum ContentKind {
-        POST, QUESTION, PHOTO, POLL, REPOST
+        POST, QUESTION, PHOTO, REPOST
     }
 
     /** 契约 {@code Visibility}。 */
@@ -335,12 +338,13 @@ public class V2ContentController {
                 detail.policyVersion(), detail.revision(), detail.createdAt());
     }
 
-    /** 列表项 → 契约 {@code Content}：列表只有摘要出口，因此 {@code body} 恒不出现；标题照常下发。 */
+    /** 列表项 → 契约 {@code Content}：列表只有摘要出口，因此 {@code body} 恒不出现；标题与 mediaIds 照常下发。 */
     public static ContentView viewOf(ContentListItem item) {
         OutletProjection excerpt = item.excerpt();
         return new ContentView(text(item.contentId()), kindOf(item.type()), stateOf(item.status()),
                 nameOf(item.visibility()), text(item.boardId()), authorOf(item.author()), item.title(),
-                null, excerpt == null ? null : excerpt.text(), null, null,
+                null, excerpt == null ? null : excerpt.text(),
+                item.mediaIds().isEmpty() ? null : item.mediaIds(), null,
                 excerpt != null && excerpt.allowed(), item.policyVersion(), null, item.createdAt());
     }
 
@@ -413,7 +417,6 @@ public class V2ContentController {
             case POST, LOST_AND_FOUND, ANNOUNCEMENT, DRAFT -> "POST";
             case QUESTION -> "QUESTION";
             case PHOTO -> "PHOTO";
-            case POLL -> "POLL";
             case REPOST -> "REPOST";
         };
     }
@@ -441,7 +444,6 @@ public class V2ContentController {
             case POST -> ContentType.POST;
             case QUESTION -> ContentType.QUESTION;
             case PHOTO -> ContentType.PHOTO;
-            case POLL -> ContentType.POLL;
             case REPOST -> ContentType.REPOST;
         };
     }

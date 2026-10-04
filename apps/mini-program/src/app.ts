@@ -90,6 +90,121 @@ if (process.env.TARO_ENV === 'h5') {
   }
   if (document.body) mount()
   else document.addEventListener('DOMContentLoaded', mount)
+
+  // ── Threads 式全局导航（H5 常驻，所有页面）：≥900px 左侧图标栏；<900px 底部导航条 ──
+  // 底部条在非 tab 页也常驻（用户要求），中间是"发布"入口；Taro 自带 tabBar 全局隐藏。
+  const NAV = [
+    // Threads mobile 底栏实测五槽：首页/搜索/笔形发布(居中纯图标)/私信/我的（无通知槽）。
+    { key: 'home', path: '/v2/pages/feed/index', label: '首页', icon: 'M4 10.5 12 4l8 6.5V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19zM9.5 20.5v-6h5v6' },
+    { key: 'search', path: '/v2/pages/search/index', label: '搜索', icon: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20.5 20.5l-4-4' },
+    { key: 'create', path: '/v2/pages/publish/index', label: '', icon: 'M16.4 1.5c-1.6 0-3.2.6-4.4 1.8L3 12.3v4.2h4.2l9-9c1.2-1.2 1.8-2.8 1.8-4.4zM6 15.5H4.5v-2L13 5l2 2z' },
+    { key: 'dm', path: '/v2/pages/dm-list/index', label: '私信', icon: 'M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4.6a.4.4 0 0 1-.3-.7l1.6-1.9A8.5 8.5 0 1 1 21 11.5z' },
+    { key: 'profile', path: '/v2/pages/profile/index', label: '我的', icon: 'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4.5 20.5a7.5 7.5 0 0 1 15 0' },
+  ] as const
+  const iconSvg = (d: string, color: string) =>
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`
+  const toDataUri = (svg: string) => `url("data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(svg)))}`.replace(/`$/, '') + ')'
+
+  const rail = document.createElement('nav')
+  rail.id = 'h5-rail'
+  const railLogo = document.createElement('div')
+  railLogo.id = 'h5-rail-logo'
+  railLogo.textContent = '飞鸽'
+  railLogo.addEventListener('click', () => { void Taro.switchTab({ url: '/v2/pages/feed/index' }) })
+  rail.append(railLogo)
+  const railIcons = document.createElement('div')
+  railIcons.id = 'h5-rail-icons'
+  rail.append(railIcons)
+  const railAvatar = document.createElement('div')
+  railAvatar.id = 'h5-rail-avatar'
+  railAvatar.textContent = '我'
+  railAvatar.addEventListener('click', () => { void Taro.switchTab({ url: '/v2/pages/profile/index' }) })
+  const railFoot = document.createElement('div')
+  railFoot.id = 'h5-rail-foot'
+  railFoot.append(railAvatar)
+  rail.append(railFoot)
+
+  const bottom = document.createElement('nav')
+  bottom.id = 'h5-bottomnav'
+  const bottomItems: HTMLDivElement[] = []
+
+  const navTo = (path: string, isTab: boolean) => {
+    if (isTab) void Taro.switchTab({ url: path })
+    else void Taro.navigateTo({ url: path })
+  }
+
+  for (const item of NAV) {
+    const isTab = TAB_PAGES.some(p => item.path.startsWith(p))
+    // 左栏图标（搜索/发布为非 tab，navigateTo）
+    const rIcon = document.createElement('div')
+    rIcon.className = 'h5-rail-icon'
+    rIcon.dataset.nav = item.key
+    rIcon.title = item.label || '发布'
+    rIcon.addEventListener('click', () => navTo(item.path, isTab))
+    railIcons.append(rIcon)
+    // 底部条目
+    const bItem = document.createElement('div')
+    bItem.className = 'h5-bottomnav-item'
+    bItem.dataset.nav = item.key
+    if (item.key === 'create') bItem.classList.add('h5-bottomnav-item--create')
+    const bIcon = document.createElement('div')
+    bIcon.className = 'h5-bottomnav-icon'
+    const bLabel = document.createElement('div')
+    bLabel.className = 'h5-bottomnav-label'
+    bLabel.textContent = item.label
+    bItem.append(bIcon, bLabel)
+    bItem.addEventListener('click', () => navTo(item.path, isTab))
+    bottom.append(bItem)
+    bottomItems.push(bItem)
+  }
+
+  // 主题感知：跟随令牌同样的双通道（显式 data-theme 优先，否则系统）
+  const applyNavTheme = () => {
+    const explicit = document.documentElement.dataset.theme
+    const dark = explicit ? explicit === 'dark'
+      : window.matchMedia('(prefers-color-scheme: dark)').matches
+    const fg = dark ? '#f5f5f7' : '#101010'
+    const mut = dark ? '#777777' : '#999999'
+    document.querySelectorAll<HTMLElement>('.h5-rail-icon').forEach((el) => {
+      const on = el.classList.contains('h5-rail-icon--on')
+      const d = NAV.find(n => n.key === el.dataset.nav)?.icon ?? ''
+      el.style.backgroundImage = toDataUri(iconSvg(d, on ? fg : mut))
+    })
+    document.querySelectorAll<HTMLElement>('.h5-bottomnav-item').forEach((el) => {
+      const on = el.classList.contains('is-active')
+      const d = NAV.find(n => n.key === el.dataset.nav)?.icon ?? ''
+      const icon = el.querySelector<HTMLElement>('.h5-bottomnav-icon')
+      if (icon) icon.style.backgroundImage = toDataUri(iconSvg(d, on ? fg : mut))
+    })
+  }
+
+  const syncNav = () => {
+    const path = location.hash.replace(/^#/, '').split('?')[0]
+    const current = NAV.find(n => path.startsWith(n.path))?.key ?? ''
+    document.querySelectorAll<HTMLElement>('.h5-rail-icon').forEach((el) => {
+      el.classList.toggle('h5-rail-icon--on', el.dataset.nav === current)
+    })
+    bottomItems.forEach((el) => el.classList.toggle('is-active', el.dataset.nav === current))
+    applyNavTheme()
+  }
+
+  const mountNav = () => {
+    document.body.append(rail, bottom)
+    window.addEventListener('hashchange', syncNav)
+    setInterval(syncNav, 1200)
+    syncNav()
+    void (async () => {
+      try {
+        const { me } = await import('./v2/services/api/identity')
+        const user = await me()
+        if (user?.nickname) railAvatar.textContent = user.nickname.slice(0, 1)
+      } catch {
+        // 未登录：占位字保持
+      }
+    })()
+  }
+  if (document.body) mountNav()
+  else document.addEventListener('DOMContentLoaded', mountNav)
 }
 
 export default app

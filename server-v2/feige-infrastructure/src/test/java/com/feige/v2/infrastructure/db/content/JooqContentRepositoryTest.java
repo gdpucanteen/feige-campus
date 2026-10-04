@@ -275,10 +275,10 @@ class JooqContentRepositoryTest {
     void kindFilterUsesTenantScopedPredicate() {
         db.enqueueRows(ROW, publishedRow(world, 7L, 3L));
 
-        repository.list(ContentListQuery.feed(TENANT, null, 10, ContentType.POLL));
+        repository.list(ContentListQuery.feed(TENANT, null, 10, ContentType.QUESTION));
 
         assertThat(db.wherePartAt(0)).contains("`tenant_id` = ?").contains("`kind` = ?");
-        assertThat(db.bindingsAt(0)).contains(TENANT, "POLL");
+        assertThat(db.bindingsAt(0)).contains(TENANT, "QUESTION");
     }
 
     @Test

@@ -3804,13 +3804,16 @@ export interface components {
         VerificationStatus: "UNVERIFIED" | "PENDING" | "VERIFIED" | "REJECTED" | "EXPIRED" | "REVOKED";
         /** @enum {string} */
         ReleaseState: "DRAFT" | "PUBLISHED" | "OFFLINE" | "ROLLED_BACK";
-        /** @enum {string} */
-        ContentKind: "POST" | "QUESTION" | "PHOTO" | "POLL" | "REPOST";
         /**
-         * @description 内容列表按领域 ContentType 过滤的白名单。
+         * @description POLL（投票帖）已摘除：机制从未交付、存量核验 0 行（2026-10-05）。
          * @enum {string}
          */
-        ContentFilterKind: "POST" | "QUESTION" | "PHOTO" | "LOST_AND_FOUND" | "REPOST" | "POLL" | "ANNOUNCEMENT" | "DRAFT";
+        ContentKind: "POST" | "QUESTION" | "PHOTO" | "REPOST";
+        /**
+         * @description 内容列表按领域 ContentType 过滤的白名单（POLL 已随领域摘除）。
+         * @enum {string}
+         */
+        ContentFilterKind: "POST" | "QUESTION" | "PHOTO" | "LOST_AND_FOUND" | "REPOST" | "ANNOUNCEMENT" | "DRAFT";
         /** @enum {string} */
         ContentState: "PENDING_REVIEW" | "PUBLISHED" | "FOLDED" | "REMOVED" | "DELETED";
         /**
