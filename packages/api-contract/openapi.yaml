@@ -7051,7 +7051,11 @@ components:
       properties:
         values:
           type: object
-          additionalProperties: { type: integer }
+          additionalProperties:
+            oneOf:
+              - type: integer
+              - type: string
+          description: 键值对——页大小类为 integer，表态档位类（reaction.publicKinds/primaryKind）为 CSV/枚举字符串。
     AdminContentRecord:
       type: object
       required: [contentId, tenantId, kind, state, pinned, collapsed]

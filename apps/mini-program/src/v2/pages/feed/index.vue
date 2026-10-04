@@ -103,10 +103,11 @@
       <view v-if="loadingMore" class="feige-more">正在加载更多…</view><view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} · 点击重试</view><view v-else-if="!exhausted" class="feige-more" @tap="loadMore">加载更多</view><view v-else class="feige-more feige-more--end">你已经看到最新了</view>
     </view>
 
-    <!-- 表态面板（论坛 B7 复用详情页组件）：长按点赞键弹出，五档语义化回应 -->
+    <!-- 表态面板（论坛 B7/B7-2 复用详情页组件）：档位集合随论坛设置下发 -->
     <ReactionPanel
       :visible="reactionTarget !== null"
       :active-kinds="reactionActiveKinds"
+      :kinds="panelKinds"
       @pick="pickReaction"
       @close="closeReactionPanel"
     />
@@ -133,6 +134,12 @@
         </view>
       </view>
     </view>
+    <feige-action-sheet
+      :visible="menuVisible"
+      :actions="menuActions"
+      @select="onMenuPick"
+      @close="menuVisible = false"
+    />
   </view>
 </template>
 
@@ -148,13 +155,15 @@ import { useFontScale } from '../../shared/theme'
  */
 import { computed, onMounted, ref } from 'vue'
 import Taro, { useDidShow, usePullDownRefresh, useReachBottom, useShareAppMessage } from '@tarojs/taro'
-import { deleteContent, feedPager, getMediaDownloadUrl, react, removeReaction, reportContent, type Content } from '../../services/api/content'
+import { addFavoriteItem, createFavoriteFolder, deleteContent, feedPager, getMediaDownloadUrl, listFavoriteFolders, react, removeReaction, reportContent, type Content } from '../../services/api/content'
 import type { CursorPager } from '../../services/api/client'
 import { me } from '../../services/api/identity'
 import { errorTextOf, STUDENT_VERIFY_GUIDE_TEXT, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
+import FeigeActionSheet, { type SheetAction } from '../shared/FeigeActionSheet.vue'
 import ReactionPanel from '../shared/ReactionPanel.vue'
 import { REACTIONS, reactionKey, type ReactionKind } from '../shared/reactions'
+import { loadReactionKindSettings, type ReactionKindSettings, DEFAULT_PUBLIC_KINDS } from '../shared/reaction-kinds'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
@@ -169,42 +178,80 @@ const likeSubmittingIds = new Set<string>()
 const coverUrls = ref<Record<string, string>>({}); let coverGeneration = 0
 const selfUserId = ref('')
 
-/** 长按卡片管理菜单：不感兴趣（本地隐藏）/ 举报；自己的帖子提供删除。 */
-async function openCardMenu(item: Content): Promise<void> {
-  const isOwn = Boolean(selfUserId.value) && !item.author?.anonymous && item.author?.authorId === selfUserId.value
-  try {
-    const picked = await Taro.showActionSheet({
-      itemList: isOwn ? ['不感兴趣', '删除这条帖子'] : ['不感兴趣', '举报这条内容'],
-    })
-    if (picked.tapIndex === 0) {
+/** 卡片管理菜单（Threads 式底部抽屉）：复制链接/收藏/不感兴趣/举报；自己的帖子提供删除。 */
+const menuVisible = ref(false)
+const menuTarget = ref<Content | null>(null)
+const menuActions = computed<SheetAction[]>(() => {
+  const own = menuTarget.value && isOwnPost(menuTarget.value)
+  return [
+    { key: 'copy', label: '复制链接', icon: 'feige-i-share-gray' },
+    { key: 'favorite', label: '收藏', icon: 'feige-i-star-gray' },
+    { key: 'hide', label: '不感兴趣', icon: 'feige-i-warn-gray' },
+    ...(own ? [{ key: 'delete', label: '删除', icon: 'feige-i-trash-red', danger: true }] : [{ key: 'report', label: '举报', icon: 'feige-i-flag-red', danger: true }]),
+  ]
+})
+
+function isOwnPost(item: Content): boolean {
+  return Boolean(selfUserId.value) && !item.author?.anonymous && item.author?.authorId === selfUserId.value
+}
+
+function openCardMenu(item: Content): void {
+  menuTarget.value = item
+  menuVisible.value = true
+}
+
+async function onMenuPick(key: string): Promise<void> {
+  const item = menuTarget.value
+  if (!item) return
+  if (key === 'copy') {
+    // H5 分享路径即内容页路由；weapp 复制完整 H5 链接（无分享卡片 host 配置时不猜短链）
+    const path = `/v2/pages/content-detail/index?id=${item.id}`
+    try {
+      await Taro.setClipboardData({ data: `${location?.origin ?? 'https://h5.example.com'}#${path}` })
+      Taro.showToast({ title: '链接已复制', icon: 'none' })
+    } catch {
+      Taro.showToast({ title: '复制失败', icon: 'none' })
+    }
+    return
+  }
+  if (key === 'favorite') {
+    try {
+      const folders = await listFavoriteFolders({ limit: 20 })
+      let folder = folders.items[0]
+      if (!folder) folder = await createFavoriteFolder({ name: '默认收藏' })
+      await addFavoriteItem(folder.id, { targetType: 'CONTENT', targetId: item.id })
+      Taro.showToast({ title: '已收藏', icon: 'none' })
+    } catch (cause) {
+      Taro.showToast({ title: errorTextOf(cause, '收藏失败'), icon: 'none' })
+    }
+    return
+  }
+  if (key === 'hide') {
+    items.value = items.value.filter((entry) => entry.id !== item.id)
+    Taro.showToast({ title: '已减少此类内容', icon: 'none' })
+    return
+  }
+  if (key === 'report') {
+    const confirmed = await Taro.showModal({ title: '举报内容', content: '确定举报这条内容吗？' })
+    if (!confirmed.confirm) return
+    try {
+      await reportContent(item.id, { reason: 'OTHER' })
+      Taro.showToast({ title: '举报已提交', icon: 'none' })
+    } catch (cause) {
+      Taro.showToast({ title: errorTextOf(cause, '举报提交失败'), icon: 'none' })
+    }
+    return
+  }
+  if (key === 'delete') {
+    const confirmed = await Taro.showModal({ title: '删除帖子', content: '删除后不可恢复，确定删除这条内容吗？' })
+    if (!confirmed.confirm) return
+    try {
+      await deleteContent(item.id)
       items.value = items.value.filter((entry) => entry.id !== item.id)
-      Taro.showToast({ title: '已从当前列表隐藏', icon: 'none' })
-      return
+      Taro.showToast({ title: '已删除', icon: 'none' })
+    } catch (cause) {
+      Taro.showToast({ title: errorTextOf(cause, '删除失败'), icon: 'none' })
     }
-    if (isOwn && picked.tapIndex === 1) {
-      const confirmed = await Taro.showModal({ title: '删除帖子', content: '删除后不可恢复，确定删除这条内容吗？' })
-      if (!confirmed.confirm) return
-      try {
-        await deleteContent(item.id)
-        items.value = items.value.filter((entry) => entry.id !== item.id)
-        Taro.showToast({ title: '已删除', icon: 'none' })
-      } catch (cause) {
-        Taro.showToast({ title: errorTextOf(cause, '删除失败'), icon: 'none' })
-      }
-      return
-    }
-    if (!isOwn && picked.tapIndex === 1) {
-      const confirmed = await Taro.showModal({ title: '举报内容', content: '确定举报这条内容吗？' })
-      if (!confirmed.confirm) return
-      try {
-        await reportContent(item.id, { reason: 'OTHER' })
-        Taro.showToast({ title: '举报已提交', icon: 'none' })
-      } catch (cause) {
-        Taro.showToast({ title: errorTextOf(cause, '举报提交失败'), icon: 'none' })
-      }
-    }
-  } catch {
-    // 用户取消 ActionSheet：不是失败
   }
 }
 
@@ -250,33 +297,42 @@ async function resolveCovers(list: Content[]): Promise<void> {
   }))
 }
 async function toggleLike(item: Content): Promise<void> {
+  // B7-2：tap = 主档（论坛设置 reaction.primaryKind，默认 LIKE）
+  const kind = primaryKind.value
   if (!item.id || likeSubmittingIds.has(item.id)) return
   likeSubmittingIds.add(item.id)
   const previousCount = item.stats?.reactionCount ?? 0
-  const likeKey = reactionKey(item.id, 'LIKE')
-  const reactionId = reactionIds.value[likeKey]
+  const primaryKey = reactionKey(item.id, kind)
+  const reactionId = reactionIds.value[primaryKey]
   applyStats(item.id, { reactionCount: reactionId ? Math.max(0, previousCount - 1) : previousCount + 1 })
   try {
     if (reactionId) {
       await removeReaction(reactionId)
       const next = { ...reactionIds.value }
-      delete next[likeKey]
+      delete next[primaryKey]
       reactionIds.value = next
     } else {
-      const reaction = await react({ targetType: 'CONTENT', targetId: item.id, kind: 'LIKE' })
-      reactionIds.value = { ...reactionIds.value, [likeKey]: reaction.id }
+      const reaction = await react({ targetType: 'CONTENT', targetId: item.id, kind })
+      reactionIds.value = { ...reactionIds.value, [primaryKey]: reaction.id }
     }
   } catch (cause) {
     applyStats(item.id, { reactionCount: previousCount })
-    Taro.showToast({ title: errorTextOf(cause, '点赞失败'), icon: 'none' })
+    Taro.showToast({ title: errorTextOf(cause, kind === 'LIKE' ? '点赞失败' : '表态失败'), icon: 'none' })
   } finally {
     likeSubmittingIds.delete(item.id)
   }
 }
 
-// ---------- 表态面板（论坛 B7）：长按点赞键弹出，五档语义化回应；与详情页同一组件 ----------
+// ---------- 表态面板（论坛 B7/B7-2）：长按点赞键弹出，档位随论坛设置；与详情页同一组件 ----------
 const reactionTarget = ref<Content | null>(null)
-const likedOf = (item: Content): boolean => Boolean(reactionIds.value[reactionKey(item.id, 'LIKE')])
+/** 论坛设置下发的档位集合：未加载完成按全默认渲染 */
+const kindSettings = ref<ReactionKindSettings>({ publicKinds: [...DEFAULT_PUBLIC_KINDS], primaryKind: 'LIKE' })
+const panelKinds = computed(() => REACTIONS.filter((entry) => kindSettings.value.publicKinds.includes(entry.kind)))
+const primaryKind = computed<ReactionKind>(() => {
+  const configured = kindSettings.value.primaryKind
+  return kindSettings.value.publicKinds.includes(configured) ? configured : kindSettings.value.publicKinds[0]
+})
+const likedOf = (item: Content): boolean => Boolean(reactionIds.value[reactionKey(item.id, primaryKind.value)])
 
 function openReactionPanel(item: Content): void {
   reactionTarget.value = item
@@ -396,10 +452,12 @@ usePullDownRefresh(() => {
   })
 })
 
-defineExpose({ state, errorText, errorKind, activeTab, items, loadingMore, moreError, exhausted, reactionIds, reactionTarget, coverUrls, selfUserId, openCardMenu, load, loadMore, switchTab, bodyOf, coverUrlOf, likedOf, canOpenAuthor, openAuthor, openDetail, toggleLike, openReactionPanel, closeReactionPanel, pickReaction })
+defineExpose({ state, errorText, errorKind, activeTab, items, loadingMore, moreError, exhausted, reactionIds, reactionTarget, coverUrls, selfUserId, openCardMenu, load, loadMore, switchTab, bodyOf, coverUrlOf, likedOf, canOpenAuthor, openAuthor, openDetail, toggleLike, openReactionPanel, closeReactionPanel, pickReaction, panelKinds, primaryKind })
 
 onMounted(() => {
   void load()
+  // 档位设置：渲染不等配置（全默认先行），到达后即时收敛面板与主档
+  void loadReactionKindSettings().then((settings) => { kindSettings.value = settings })
   void (async () => {
     try {
       selfUserId.value = (await me()).userId
@@ -442,6 +500,10 @@ onMounted(() => {
 .v2-feed__tab--active { color: var(--feige-text); font-weight: 800; }
 /* ── 三板块快捷卡（保留）── */
 .v2-feed__quick-grid { display: flex; gap: 14rpx; padding: 16rpx 32rpx 24rpx; }
+/* 宽屏（≥900px）：快捷卡收起——入口已在左侧导航栏与右侧面板，主列只留帖子流 */
+@media screen and (min-width: 900px) {
+  .v2-feed__quick-grid { display: none; }
+}
 .v2-feed__quick-card {
   flex: 1; min-width: 0; padding: 22rpx 18rpx;
   background: var(--feige-surface-muted); border-radius: 20rpx;
@@ -474,7 +536,7 @@ onMounted(() => {
 }
 .v2-feed__verified { width: 26rpx; height: 26rpx; flex-shrink: 0; }
 .v2-feed__post-time { color: var(--feige-text-tertiary); font-size: calc(24rpx * var(--feige-font-scale, 1)); white-space: nowrap; }
-.v2-feed__post-more { color: var(--feige-text-tertiary); font-size: calc(30rpx * var(--feige-font-scale, 1)); line-height: 1; padding: 0 6rpx; letter-spacing: 2rpx; }
+.v2-feed__post-more { color: var(--feige-text-tertiary); font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700; line-height: 1; padding: 4rpx 0 4rpx 12rpx; letter-spacing: 1rpx; flex-shrink: 0; margin-left: auto; }
 .v2-feed__post-title { font-size: calc(29rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); line-height: 1.4; }
 .v2-feed__post-body {
   color: var(--feige-text); font-size: calc(28rpx * var(--feige-font-scale, 1)); line-height: 1.45;

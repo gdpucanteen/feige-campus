@@ -31,6 +31,13 @@ public final class ForumSettingRegistry {
     public static final String SOCIAL_MAX_FOLDERS_PER_USER = "social.maxFoldersPerUser";
     public static final String REACTION_PUBLIC_KINDS = "reaction.publicKinds";
     public static final String REACTION_PRIMARY_KIND = "reaction.primaryKind";
+
+    /**
+     * 表态档位值域（B7-2）：与 social 侧 {@code ReactionKind} 的公开计数档位同域。
+     * platform 不反向依赖 social，这里登记镜像真源——两边增删档位必须同步改，否则
+     * 管理端保存会在这里被 400 拦下（宁拦勿错）。
+     */
+    public static final List<String> REACTION_KIND_DOMAIN = List.of("LIKE", "AGREE", "INSIGHTFUL", "FUNNY", "SAD");
     public static final String CONTENT_DEFAULT_PAGE_SIZE = "content.defaultPageSize";
     public static final String CONTENT_MAX_PAGE_SIZE = "content.maxPageSize";
     public static final String CONTENT_CACHE_TTL_MINUTES = "content.cacheTtlMinutes";
@@ -81,9 +88,51 @@ public final class ForumSettingRegistry {
                             .of("论坛设置 " + entry.getKey() + " 须 ≤ " + meta.max() + "，收到 " + intValue);
                 }
             }
+            if (REACTION_PUBLIC_KINDS.equals(meta.key())) {
+                merged.put(meta.key(), normalizedPublicKinds(String.valueOf(value)));
+                continue;
+            }
+            if (REACTION_PRIMARY_KIND.equals(meta.key())) {
+                String kind = String.valueOf(value).trim();
+                if (!REACTION_KIND_DOMAIN.contains(kind)) {
+                    throw com.feige.v2.kernel.error.ErrorCode.VALIDATION_FAILED
+                            .of("论坛设置 " + REACTION_PRIMARY_KIND + " 不是合法表态档位: " + kind);
+                }
+                merged.put(meta.key(), kind);
+                continue;
+            }
             merged.put(entry.getKey(), value);
         }
+        // 跨键一致性：主按钮档必须仍在可见集合内，否则 tap 主按钮点了没反应（静默失效）
+        String primary = String.valueOf(merged.get(REACTION_PRIMARY_KIND));
+        java.util.List<String> visible = java.util.Arrays.asList(
+                String.valueOf(merged.get(REACTION_PUBLIC_KINDS)).split(","));
+        if (!visible.contains(primary)) {
+            throw com.feige.v2.kernel.error.ErrorCode.VALIDATION_FAILED
+                    .of("论坛设置 " + REACTION_PRIMARY_KIND + "（" + primary + "）不在可见档位集合内");
+        }
         return Map.copyOf(merged);
+    }
+
+    /** CSV 归一化：去空白、按值域逐档校验、去重保序；空集合拒绝（表态面板至少一档）。 */
+    private static String normalizedPublicKinds(String raw) {
+        java.util.LinkedHashSet<String> kinds = new java.util.LinkedHashSet<>();
+        for (String token : raw.split(",")) {
+            String kind = token.trim();
+            if (kind.isEmpty()) {
+                continue;
+            }
+            if (!REACTION_KIND_DOMAIN.contains(kind)) {
+                throw com.feige.v2.kernel.error.ErrorCode.VALIDATION_FAILED
+                        .of("论坛设置 " + REACTION_PUBLIC_KINDS + " 含未知档位: " + kind);
+            }
+            kinds.add(kind);
+        }
+        if (kinds.isEmpty()) {
+            throw com.feige.v2.kernel.error.ErrorCode.VALIDATION_FAILED
+                    .of("论坛设置 " + REACTION_PUBLIC_KINDS + " 不能为空（至少保留一档）");
+        }
+        return String.join(",", kinds);
     }
 
     /** client 键子集（下发小程序的只有无敏感值的展示参数）。 */

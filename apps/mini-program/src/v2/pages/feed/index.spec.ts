@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { NetworkError, V2ApiError } from '../../services/api/client'
+import { resetReactionKindSettings } from '../shared/reaction-kinds'
 
 const { taro, contentApi } = vi.hoisted(() => ({
   taro: {
@@ -25,6 +26,7 @@ const { taro, contentApi } = vi.hoisted(() => ({
     getMediaDownloadUrl: vi.fn(),
     react: vi.fn(),
     removeReaction: vi.fn(),
+    getForumSettingsClient: vi.fn(),
   },
 }))
 
@@ -78,6 +80,9 @@ async function mountPage(): Promise<VueWrapper<unknown>> {
 beforeEach(() => {
   vi.clearAllMocks()
   taro.getStorageSync.mockReturnValue('')
+  // 档位设置 loader 是会话级单例：每个用例前重置缓存并给全默认响应
+  resetReactionKindSettings()
+  contentApi.getForumSettingsClient.mockResolvedValue({ values: {} })
 })
 
 describe('v2 首页瀑布流', () => {
@@ -317,6 +322,31 @@ describe('v2 首页瀑布流', () => {
     expect(vm.items[0].stats?.reactionCount).toBe(1)
     expect(vm.reactionTarget).not.toBeNull()
     expect(taro.showToast).toHaveBeenCalledWith({ title: '已赞过', icon: 'none' })
+    wrapper.unmount()
+  })
+
+  it('主档设置（B7-2）：tap 走 reaction.primaryKind，面板只渲染可见档位', async () => {
+    contentApi.getForumSettingsClient.mockResolvedValue({
+      values: { 'reaction.publicKinds': 'AGREE,INSIGHTFUL', 'reaction.primaryKind': 'AGREE' },
+    })
+    contentApi.feedPager.mockReturnValue(makePager([{ items: [content('c-1')], hasMore: false }]))
+    contentApi.react.mockResolvedValue({ id: 'rx-agree', targetType: 'CONTENT', targetId: 'c-1', kind: 'AGREE', createdAt: '2026-09-20T08:00:00Z' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      items: Array<{ id: string; stats?: { reactionCount?: number } }>
+      reactionIds: Record<string, string>
+      panelKinds: Array<{ kind: string }>
+      primaryKind: string
+      likedOf: (item: { id: string }) => boolean
+      toggleLike: (item: { id: string }) => Promise<void>
+    }
+    await flushPromises()
+    expect(vm.panelKinds.map((entry) => entry.kind)).toEqual(['AGREE', 'INSIGHTFUL'])
+    expect(vm.primaryKind).toBe('AGREE')
+    await vm.toggleLike(vm.items[0])
+    expect(contentApi.react).toHaveBeenCalledWith({ targetType: 'CONTENT', targetId: 'c-1', kind: 'AGREE' })
+    expect(vm.reactionIds['c-1:AGREE']).toBe('rx-agree')
+    expect(vm.likedOf(vm.items[0])).toBe(true)
     wrapper.unmount()
   })
 

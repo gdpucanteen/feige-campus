@@ -5665,8 +5665,9 @@ export interface components {
         };
         /** @description 下发小程序的 client 键（无敏感值；键集由设置注册表的 client 标记决定）。 */
         ForumSettingsClient: {
+            /** @description 键值对——页大小类为 integer，表态档位类（reaction.publicKinds/primaryKind）为 CSV/枚举字符串。 */
             values: {
-                [key: string]: number;
+                [key: string]: number | string;
             };
         };
         AdminContentRecord: {

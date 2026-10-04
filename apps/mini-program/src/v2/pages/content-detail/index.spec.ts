@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { V2ApiError } from '../../services/api/client'
+import { resetReactionKindSettings } from '../shared/reaction-kinds'
 
 const { taro, identity, contentApi } = vi.hoisted(() => ({
   taro: {
@@ -44,6 +45,7 @@ const { taro, identity, contentApi } = vi.hoisted(() => ({
     setFollow: vi.fn(),
     createDmConversation: vi.fn(),
     listReactionActors: vi.fn(),
+    getForumSettingsClient: vi.fn(),
   },
 }))
 
@@ -115,9 +117,40 @@ beforeEach(() => {
   identity.me.mockResolvedValue({ userId: 'self-1', nickname: '本人' })
   contentApi.listComments.mockResolvedValue(emptyComments())
   contentApi.listCommentReplies.mockResolvedValue(emptyComments())
+  // 论坛设置 client 键：默认空值 → loader 按全默认降级（五档可见、主档 LIKE）。
+  // loader 是模块级单例，先重置缓存，防止前一用例的档位配置泄漏进后续用例。
+  resetReactionKindSettings()
+  contentApi.getForumSettingsClient.mockResolvedValue({ values: {} })
 })
 
 describe('v2 内容详情页', () => {
+  it('档位设置（B7-2）：面板按 reaction.publicKinds 收敛、tap 走 reaction.primaryKind', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.getForumSettingsClient.mockResolvedValue({
+      values: { 'reaction.publicKinds': 'AGREE,INSIGHTFUL', 'reaction.primaryKind': 'AGREE' },
+    })
+    contentApi.react.mockResolvedValue({ id: 'rx-agree', targetType: 'CONTENT', targetId: 'ct-1', kind: 'AGREE', totalCounter: 3, createdAt: '2026-09-19T08:00:00Z' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      state: string
+      panelKinds: Array<{ kind: string }>
+      primaryKind: string
+      reactionByKind: Record<string, string>
+      likeContent: () => Promise<void>
+    }
+    await flushPromises()
+    await flushPromises()
+    expect(vm.state).toBe('success')
+    // 面板只渲染设置下发的两档（保序），LIKE 被配置排除
+    expect(vm.panelKinds.map((entry) => entry.kind)).toEqual(['AGREE', 'INSIGHTFUL'])
+    // tap 主档 = AGREE（不是硬编码 LIKE）
+    expect(vm.primaryKind).toBe('AGREE')
+    await vm.likeContent()
+    expect(contentApi.react).toHaveBeenCalledWith({ targetType: 'CONTENT', targetId: 'ct-1', kind: 'AGREE' })
+    expect(vm.reactionByKind.AGREE).toBe('rx-agree')
+    wrapper.unmount()
+  })
+
   it('accessGranted=false 占位返回 → restricted 视图 + 认证引导文案，绝不加载/展示正文评论', async () => {
     contentApi.getContent.mockResolvedValue(content({
       accessGranted: false,
@@ -541,15 +574,15 @@ describe('v2 内容详情页', () => {
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as {
       likeContent: () => Promise<void>
-      likedReactionId: string
+      reactionByKind: Record<string, string>
       content: { stats?: { reactionCount?: number } } | null
     }
     await vm.likeContent()
-    expect(vm.likedReactionId).toBe('rx-1')
+    expect(vm.reactionByKind.LIKE).toBe('rx-1')
     expect(vm.content?.stats?.reactionCount).toBe(3)
     await vm.likeContent()
     expect(contentApi.removeReaction).toHaveBeenCalledWith('rx-1')
-    expect(vm.likedReactionId).toBe('')
+    expect(vm.reactionByKind.LIKE).toBeUndefined()
     expect(vm.content?.stats?.reactionCount).toBe(2)
     wrapper.unmount()
   })

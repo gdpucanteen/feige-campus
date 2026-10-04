@@ -119,6 +119,39 @@ class ForumSettingsServiceTest {
     }
 
     @Test
+    @DisplayName("表态档位值域（B7-2）：未知档/空集合/主档不在集合内一律 400；合法值归一化保存")
+    void reactionKindDomainValidated() {
+        ForumSettingsService service = service(new FakeStore());
+
+        // 未知档位（两端值域分叉必须响亮失败，不做静默过滤）
+        assertThatThrownBy(() -> service.update(
+                Map.of(ForumSettingRegistry.REACTION_PUBLIC_KINDS, "LIKE,CLAP"), 0, "理由", "admin"))
+                .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class);
+        // 空集合：面板至少保留一档
+        assertThatThrownBy(() -> service.update(
+                Map.of(ForumSettingRegistry.REACTION_PUBLIC_KINDS, " , "), 0, "理由", "admin"))
+                .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class);
+        // 主档未知
+        assertThatThrownBy(() -> service.update(
+                Map.of(ForumSettingRegistry.REACTION_PRIMARY_KIND, "CLAP"), 0, "理由", "admin"))
+                .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class);
+        // 跨键一致性：可见集合排除主档 → 保存被拒（否则 tap 主按钮点了没反应）
+        assertThatThrownBy(() -> service.update(
+                Map.of(ForumSettingRegistry.REACTION_PUBLIC_KINDS, "AGREE,INSIGHTFUL"), 0, "理由", "admin"))
+                .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class)
+                .hasMessageContaining("reaction.primaryKind");
+
+        // 合法保存：CSV 去空白 + 去重保序归一化
+        long version = service.update(
+                Map.of(ForumSettingRegistry.REACTION_PUBLIC_KINDS, " AGREE , LIKE , AGREE ",
+                        ForumSettingRegistry.REACTION_PRIMARY_KIND, "AGREE"), 0, "精简档位", "admin");
+        assertThat(version).isEqualTo(1);
+        assertThat(service.current().values())
+                .containsEntry(ForumSettingRegistry.REACTION_PUBLIC_KINDS, "AGREE,LIKE")
+                .containsEntry(ForumSettingRegistry.REACTION_PRIMARY_KIND, "AGREE");
+    }
+
+    @Test
     @DisplayName("fail-closed：存储抛异常回落注册表默认，论坛不停摆")
     void storageFailureFallsBackToDefaults() {
         ForumSettingStore broken = new ForumSettingStore() {

@@ -213,12 +213,12 @@
       <view class="v2-detail__actionbar">
         <button
           class="v2-detail__bar-btn"
-          :class="{ 'v2-detail__bar-btn--on': likedReactionId }"
+          :class="{ 'v2-detail__bar-btn--on': primaryActive }"
           :disabled="likeSubmitting"
           @tap="likeContent"
           @longpress="openReactionPanel"
         >
-          <view class="feige-i v2-detail__bar-icon" :class="likedReactionId ? 'feige-i-heart-red' : 'feige-i-heart-gray'" />
+          <view class="feige-i v2-detail__bar-icon" :class="primaryActive ? 'feige-i-heart-red' : 'feige-i-heart-gray'" />
         </button>
         <button class="v2-detail__bar-btn" @tap="focusComposer">
           <view class="feige-i feige-i-comment-gray v2-detail__bar-icon" />
@@ -280,10 +280,11 @@
       </view>
     </view>
 
-    <!-- 表态面板（论坛 B7）：长按点赞键弹出，五档语义化回应；已选档位打勾，再点取消 -->
+    <!-- 表态面板（论坛 B7/B7-2）：长按点赞键弹出，档位集合随论坛设置下发 -->
     <ReactionPanel
       :visible="reactionPanelVisible"
       :active-kinds="reactionActiveKinds"
+      :kinds="panelKinds"
       :disabled="likeSubmitting"
       @pick="pickReaction"
       @close="closeReactionPanel"
@@ -359,6 +360,7 @@ import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 import FeigeEmojiPicker from '../shared/FeigeEmojiPicker.vue'
 import ReactionPanel from '../shared/ReactionPanel.vue'
 import { REACTIONS, type ReactionKind } from '../shared/reactions'
+import { loadReactionKindSettings, type ReactionKindSettings, DEFAULT_PUBLIC_KINDS } from '../shared/reaction-kinds'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
@@ -525,13 +527,19 @@ function patchStats(patch: Partial<NonNullable<Content['stats']>>): void {
   content.value = { ...content.value, stats: { ...(content.value.stats ?? {}), ...patch } }
 }
 
-/** 会话内已赞态（Reaction.id）：有值即可取消赞。契约无"我是否赞过"读端点，跨会话以服务端为准（与 feed 同口径）。 */
-const likedReactionId = ref('')
-
-// ---------- 表态面板（论坛 B7）：长按点赞键弹出五档语义化回应 ----------
+// ---------- 表态面板（论坛 B7/B7-2）：长按点赞键弹出档位面板，tap 主档 ----------
 const reactionPanelVisible = ref(false)
 /** 各档生效反应（kind → Reaction.id）：五档相互独立，与生产 uk_(actor,target,kind) 一致 */
 const reactionByKind = ref<Partial<Record<ReactionKind, string>>>({})
+/** 论坛设置下发的档位集合（B7-2）：未加载完成按全默认渲染，配置到达后面板即时收敛 */
+const kindSettings = ref<ReactionKindSettings>({ publicKinds: [...DEFAULT_PUBLIC_KINDS], primaryKind: 'LIKE' })
+const panelKinds = computed(() => REACTIONS.filter((entry) => kindSettings.value.publicKinds.includes(entry.kind)))
+const primaryKind = computed<ReactionKind>(() => {
+  const configured = kindSettings.value.primaryKind
+  return kindSettings.value.publicKinds.includes(configured) ? configured : kindSettings.value.publicKinds[0]
+})
+/** 主按钮激活态：主档有生效反应即点亮（B7-2 起主档可配置，不再硬编码 LIKE） */
+const primaryActive = computed(() => Boolean(reactionByKind.value[primaryKind.value]))
 const reactionActiveKinds = computed(() =>
   Object.fromEntries(REACTIONS.map((r) => [r.kind, Boolean(reactionByKind.value[r.kind])])) as Record<ReactionKind, boolean>,
 )
@@ -556,12 +564,10 @@ async function pickReaction(kind: ReactionKind): Promise<void> {
       const next = { ...reactionByKind.value }
       delete next[kind]
       reactionByKind.value = next
-      if (kind === 'LIKE') likedReactionId.value = ''
     } else {
       patchStats({ reactionCount: previousCount + 1 })
       const reaction = await react({ targetType: 'CONTENT', targetId: contentId.value, kind })
       reactionByKind.value = { ...reactionByKind.value, [kind]: reaction.id }
-      if (kind === 'LIKE') likedReactionId.value = reaction.id
       if (typeof reaction.totalCounter === 'number') patchStats({ reactionCount: reaction.totalCounter })
     }
     reactionPanelVisible.value = false
@@ -627,21 +633,22 @@ function closeReactionActors(): void {
 }
 
 async function likeContent(): Promise<void> {
+  // B7-2：tap = 主档（论坛设置 reaction.primaryKind，默认 LIKE）；再点 = 取消（P2-15）
+  const kind = primaryKind.value
   if (!contentId.value || likeSubmitting.value) return
   likeSubmitting.value = true
   const previousCount = content.value?.stats?.reactionCount ?? 0
-  if (likedReactionId.value) {
-    // 会话内已赞：再点 = 取消赞（论坛审查 P2-15，此前只进不出、与 feed 同页不同命）
+  const activeId = reactionByKind.value[kind]
+  if (activeId) {
     patchStats({ reactionCount: Math.max(0, previousCount - 1) })
     try {
-      await removeReaction(likedReactionId.value)
-      likedReactionId.value = ''
+      await removeReaction(activeId)
       const next = { ...reactionByKind.value }
-      delete next.LIKE
+      delete next[kind]
       reactionByKind.value = next
     } catch (cause) {
       patchStats({ reactionCount: previousCount })
-      Taro.showToast({ title: errorTextOf(cause, '取消赞失败'), icon: 'none' })
+      Taro.showToast({ title: errorTextOf(cause, kind === 'LIKE' ? '取消赞失败' : '取消表态失败'), icon: 'none' })
     } finally {
       likeSubmitting.value = false
     }
@@ -649,14 +656,13 @@ async function likeContent(): Promise<void> {
   }
   patchStats({ reactionCount: previousCount + 1 })
   try {
-    const reaction = await react({ targetType: 'CONTENT', targetId: contentId.value, kind: 'LIKE' })
-    likedReactionId.value = reaction.id
-    reactionByKind.value = { ...reactionByKind.value, LIKE: reaction.id }
+    const reaction = await react({ targetType: 'CONTENT', targetId: contentId.value, kind })
+    reactionByKind.value = { ...reactionByKind.value, [kind]: reaction.id }
     // 计数以服务端返回为准，缺失时保持本地 +1 即时反馈
     if (typeof reaction.totalCounter === 'number') patchStats({ reactionCount: reaction.totalCounter })
   } catch (cause) {
     patchStats({ reactionCount: previousCount })
-    Taro.showToast({ title: errorTextOf(cause, '点赞失败'), icon: 'none' })
+    Taro.showToast({ title: errorTextOf(cause, kind === 'LIKE' ? '点赞失败' : '表态失败'), icon: 'none' })
   } finally {
     likeSubmitting.value = false
   }
@@ -1223,6 +1229,8 @@ defineExpose({
   actorsSheet,
   openReactionActors,
   loadMoreReactionActors,
+  panelKinds,
+  primaryKind,
   load,
   loadMoreComments,
   toggleReplies,
@@ -1260,6 +1268,8 @@ defineExpose({
 onMounted(() => {
   void load()
   void loadSelf()
+  // 档位设置：渲染不等配置（全默认先行），到达后即时收敛面板与主档
+  void loadReactionKindSettings().then((settings) => { kindSettings.value = settings })
 })
 </script>
 

@@ -48,6 +48,7 @@ export const CONTENT_PATHS = {
   notificationRead: (id: string) => `/api/v2/notifications/${seg(id)}/read`,
   notificationReadAll: '/api/v2/notifications/read-all',
   notificationPreferences: '/api/v2/notification-preferences',
+  forumSettingsClient: '/api/v2/forum-settings/client',
   media: '/api/v2/media',
   mediaComplete: (id: string) => `/api/v2/media/${seg(id)}/complete`,
   mediaDownloadUrl: (id: string) => `/api/v2/media/${seg(id)}/download-url`,
@@ -249,6 +250,14 @@ export function listReactionActors(
     query as QueryParams,
     options,
   )
+}
+
+/**
+ * 论坛设置 client 键（B7-2）：表态档位等展示参数。
+ * values 键值混合类型（integer/string），消费方按键自行解释；拉取失败由调用方降级。
+ */
+export function getForumSettingsClient(options?: RequestOptions): Promise<Schemas['ForumSettingsClient']> {
+  return apiClient.get<Schemas['ForumSettingsClient']>(CONTENT_PATHS.forumSettingsClient, undefined, options)
 }
 
 // ---------- 通知退订偏好（论坛 B9） ----------
