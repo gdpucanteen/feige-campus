@@ -43,6 +43,13 @@ function notification(id: string, overrides: Record<string, unknown> = {}): Reco
   }
 }
 
+/** 手工了结的 promise：竞态用例要控制"慢的那一发"何时落地。 */
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve: (value: T) => void = () => undefined
+  const promise = new Promise<T>((res) => { resolve = res })
+  return { promise, resolve }
+}
+
 function page(items: unknown[], hasMore = false, nextCursor: string | null = null, unreadCount?: number) {
   return unreadCount === undefined
     ? { items, hasMore, nextCursor }
@@ -260,5 +267,120 @@ describe('v2 通知中心', () => {
     await failedVm.load()
     expect((failed.vm as unknown as { state: string }).state).toBe('success')
     failed.unmount()
+  })
+
+  // ---------- 分类 chips（Threads 口径：顶部一行分类切换，走服务端 category 参数）----------
+
+  it('首屏默认全部：不下发 category；chip 轨渲染全部 + 契约九档且「全部」高亮', async () => {
+    contentApi.listNotifications.mockResolvedValueOnce(page([notification('n-1')]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { activeCategory: string }
+    expect(contentApi.listNotifications).toHaveBeenCalledWith({ limit: 20 })
+    expect(vm.activeCategory).toBe('ALL')
+    expect(wrapper.findAll('.v2-notify__chip').map((chip) => chip.text())).toEqual([
+      '全部', '评论', '回复', '赞与表态', '关注', '私信', '系统通知', '交易', '认证', '提醒',
+    ])
+    expect(wrapper.find('.v2-notify__chip--on').text()).toBe('全部')
+    wrapper.unmount()
+  })
+
+  it('点「评论」：带 category=COMMENT 重取第一页，列表整页替换、游标按新类重置', async () => {
+    contentApi.listNotifications
+      .mockResolvedValueOnce(page([notification('n-all-1'), notification('n-all-2')], true, 'cur-all-1'))
+      .mockResolvedValueOnce(page([notification('n-c-1', { category: 'COMMENT' })], true, 'cur-c-1'))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      items: Array<{ id: string }>
+      nextCursor: string | null
+      activeCategory: string
+      switchCategory: (category: string) => Promise<void>
+    }
+    await vm.switchCategory('COMMENT')
+    expect(contentApi.listNotifications).toHaveBeenLastCalledWith({ limit: 20, category: 'COMMENT' })
+    expect(vm.items.map((item) => item.id)).toEqual(['n-c-1'])
+    expect(vm.nextCursor).toBe('cur-c-1')
+    expect(vm.activeCategory).toBe('COMMENT')
+    expect(wrapper.find('.v2-notify__chip--on').text()).toBe('评论')
+    wrapper.unmount()
+  })
+
+  it('chip 与只看未读共存：两个参数一起下发；重复点当前 chip 不再发请求', async () => {
+    contentApi.listNotifications.mockResolvedValue(page([notification('n-1')]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      toggleUnreadOnly: () => Promise<void>
+      switchCategory: (category: string) => Promise<void>
+    }
+    await vm.toggleUnreadOnly()
+    await vm.switchCategory('REPLY')
+    expect(contentApi.listNotifications).toHaveBeenLastCalledWith({ limit: 20, unreadOnly: true, category: 'REPLY' })
+    const calls = (contentApi.listNotifications as ReturnType<typeof vi.fn>).mock.calls.length
+    await vm.switchCategory('REPLY')
+    expect((contentApi.listNotifications as ReturnType<typeof vi.fn>).mock.calls.length).toBe(calls)
+    wrapper.unmount()
+  })
+
+  it('翻页沿用当前分类：加载更多带上 category，不把全量列表的游标接到分类页', async () => {
+    contentApi.listNotifications
+      .mockResolvedValueOnce(page([notification('n-all')], true, 'cur-all'))
+      .mockResolvedValueOnce(page([notification('n-f-1')], true, 'cur-f-1'))
+      .mockResolvedValueOnce(page([notification('n-f-2')]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      items: Array<{ id: string }>
+      switchCategory: (category: string) => Promise<void>
+      loadMore: () => Promise<void>
+    }
+    await vm.switchCategory('FOLLOW')
+    await vm.loadMore()
+    expect(contentApi.listNotifications).toHaveBeenLastCalledWith({ limit: 20, cursor: 'cur-f-1', category: 'FOLLOW' })
+    expect(vm.items.map((item) => item.id)).toEqual(['n-f-1', 'n-f-2'])
+    wrapper.unmount()
+  })
+
+  it('竞态：切分类后，慢的全量首屏响应晚到不得覆盖分类列表', async () => {
+    const slow = deferred<ReturnType<typeof page>>()
+    contentApi.listNotifications.mockImplementationOnce(() => slow.promise)
+    contentApi.listNotifications.mockResolvedValueOnce(page([notification('n-reply-1', { category: 'REPLY' })]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      items: Array<{ id: string }>
+      switchCategory: (category: string) => Promise<void>
+    }
+    await vm.switchCategory('REPLY')
+    expect(vm.items.map((item) => item.id)).toEqual(['n-reply-1'])
+    slow.resolve(page([notification('n-stale-1'), notification('n-stale-2')]))
+    await flushPromises()
+    expect(vm.items.map((item) => item.id)).toEqual(['n-reply-1'])
+    wrapper.unmount()
+  })
+
+  it('未读口径：服务端 unreadCount 不分类目，分类激活时必须标明「不限当前分类」', async () => {
+    contentApi.listNotifications.mockResolvedValue(page([notification('n-1')], false, null, 12))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { switchCategory: (category: string) => Promise<void> }
+    expect(wrapper.find('.v2-notify__unread').text()).toBe('未读 12 条')
+    await vm.switchCategory('TRADE')
+    expect(wrapper.find('.v2-notify__unread').text()).toContain('不限当前分类')
+    wrapper.unmount()
+  })
+
+  it('分类下空态：文案给出路子（该分类暂无，可切回全部），切回后不带 category 重取', async () => {
+    contentApi.listNotifications
+      .mockResolvedValueOnce(page([notification('n-1')]))
+      .mockResolvedValueOnce(page([]))
+      .mockResolvedValueOnce(page([notification('n-1')]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      state: string
+      switchCategory: (category: string) => Promise<void>
+    }
+    await vm.switchCategory('SYSTEM')
+    expect(vm.state).toBe('empty')
+    expect(wrapper.text()).toContain('该分类暂无通知')
+    await vm.switchCategory('ALL')
+    expect(contentApi.listNotifications).toHaveBeenLastCalledWith({ limit: 20 })
+    expect(vm.state).toBe('success')
+    wrapper.unmount()
   })
 })

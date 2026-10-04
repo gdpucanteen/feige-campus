@@ -1,4 +1,5 @@
 @import './v2/shared/design-tokens.scss';
+@import './v2/shared/icons.scss';
 
 /* 全局外壳：根组件改为 Taro 官方 options 形态后（见 app.ts 注释），
    原先 app.vue 外壳 view 的背景/最小高度落到页面根上——weapp: page；H5: body。 */
@@ -6,6 +7,14 @@ page,
 body {
   min-height: 100vh;
   background: var(--feige-bg);
+}
+
+/* 全局按压反馈：可点元素统一轻微下沉 */
+.feige-press {
+  transition: transform 120ms ease;
+}
+.feige-press:active {
+  transform: scale(0.98);
 }
 
 /* H5 专属页面返回栏（元素由 app.ts 注入）：Taro H5 不挂载小程序式导航栏，

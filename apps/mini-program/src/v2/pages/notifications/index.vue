@@ -6,9 +6,20 @@
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
     <view v-else class="v2-notify__body">
+      <!-- 分类切换：走服务端 category 参数（契约 NotificationCategory 九档），"全部"不带参数 -->
+      <scroll-view class="v2-notify__chips" scroll-x>
+        <view
+          v-for="chip in CHIPS"
+          :key="chip.key"
+          class="v2-notify__chip feige-press"
+          :class="{ 'v2-notify__chip--on': activeCategory === chip.key }"
+          @tap="switchCategory(chip.key)"
+        ><text>{{ chip.label }}</text></view>
+      </scroll-view>
+
       <!-- 未读数是"本次已加载范围"的本地统计（契约事实见脚本注释），如实标注口径 -->
       <view class="v2-notify__toolbar">
-        <text class="v2-notify__unread">未读 {{ unreadCount }} 条{{ serverUnreadCount === null ? '（已加载范围）' : '' }}</text>
+        <text class="v2-notify__unread">未读 {{ unreadCount }} 条{{ unreadCaliber }}</text>
         <view class="v2-notify__toolbar-actions">
           <view
             v-if="unreadCount > 0"
@@ -30,7 +41,8 @@
 
       <view v-if="state === 'empty'" class="feige-phase">
         <view class="feige-empty__icon"><view class="feige-i feige-i-bell-indigo v2-notify__empty-glyph" /></view>
-        <text class="feige-empty__title">{{ unreadOnly ? '没有未读通知了，可切回查看全部' : '暂无通知' }}</text>
+        <text class="feige-empty__title">{{ emptyTitle }}</text>
+        <text v-if="activeCategory !== 'ALL'" class="feige-empty__copy">该分类暂无通知，可切回「全部」看看别的。</text>
       </view>
 
       <view v-else class="v2-notify__list">
@@ -97,6 +109,13 @@ const CATEGORY_LABELS: Record<Notification['category'], string> = {
   REMINDER: '提醒',
 }
 
+// chip 顺序 = 契约 NotificationCategory 的声明顺序（openapi.yaml:5004）；"全部"是不带 category 的默认态
+const CATEGORY_ORDER: Notification['category'][] = ['COMMENT', 'REPLY', 'REACTION', 'FOLLOW', 'DM', 'SYSTEM', 'TRADE', 'VERIFICATION', 'REMINDER']
+const CHIPS: Array<{ key: Notification['category'] | 'ALL'; label: string }> = [
+  { key: 'ALL', label: '全部' },
+  ...CATEGORY_ORDER.map((key) => ({ key, label: CATEGORY_LABELS[key] })),
+]
+
 const PAGE_SIZE = 20
 
 const state = ref<PagePhase>('loading')
@@ -108,6 +127,9 @@ const hasMore = ref(false)
 const loadingMore = ref(false)
 const moreError = ref('')
 const unreadOnly = ref(false)
+const activeCategory = ref<Notification['category'] | 'ALL'>('ALL')
+// 切 chip 会让在飞请求与新请求竞态：世代号丢弃过期响应（同 feed 口径）
+let loadGeneration = 0
 const markingIds = new Set<string>()
 const markingAll = ref(false)
 const serverUnreadCount = ref<number | null>(null)
@@ -121,12 +143,28 @@ function categoryLabel(category: Notification['category']): string {
   return CATEGORY_LABELS[category] ?? category
 }
 
-function listQuery(): { limit: number; unreadOnly?: boolean } {
-  return unreadOnly.value ? { limit: PAGE_SIZE, unreadOnly: true } : { limit: PAGE_SIZE }
+function listQuery(): { limit: number; unreadOnly?: boolean; category?: Notification['category'] } {
+  return {
+    limit: PAGE_SIZE,
+    ...(unreadOnly.value ? { unreadOnly: true } : {}),
+    ...(activeCategory.value === 'ALL' ? {} : { category: activeCategory.value }),
+  }
 }
+
+/** 服务端 unreadCount 是全量未读、不随 category 收窄（V2NotificationController.java:75），所以口径要跟着标出来。 */
+const unreadCaliber = computed(() => {
+  if (serverUnreadCount.value === null) return '（已加载范围）'
+  return activeCategory.value === 'ALL' ? '' : '（不限当前分类）'
+})
+
+const emptyTitle = computed(() => {
+  if (unreadOnly.value) return '没有未读通知了，可切回查看全部'
+  return activeCategory.value === 'ALL' ? '暂无通知' : '该分类暂无通知，可切回「全部」查看'
+})
 
 async function load(options?: { silent?: boolean }): Promise<void> {
   const silent = options?.silent === true
+  const generation = ++loadGeneration
   if (!silent) {
     state.value = 'loading'
     errorText.value = ''
@@ -134,12 +172,14 @@ async function load(options?: { silent?: boolean }): Promise<void> {
   moreError.value = ''
   try {
     const page = await listNotifications(listQuery())
+    if (generation !== loadGeneration) return
     items.value = page.items
     nextCursor.value = page.nextCursor
     hasMore.value = page.hasMore && page.nextCursor !== null
     if (typeof page.unreadCount === 'number' && page.unreadCount >= 0) serverUnreadCount.value = page.unreadCount
     state.value = items.value.length > 0 ? 'success' : 'empty'
   } catch (cause) {
+    if (generation !== loadGeneration) return
     if (!silent) {
       const info = describePageError(cause, '通知加载失败')
       errorText.value = info.text
@@ -151,19 +191,31 @@ async function load(options?: { silent?: boolean }): Promise<void> {
 
 async function loadMore(): Promise<void> {
   if (!nextCursor.value || loadingMore.value || state.value !== 'success') return
+  const generation = loadGeneration
   loadingMore.value = true
   moreError.value = ''
   try {
     const page = await listNotifications({ ...listQuery(), cursor: nextCursor.value })
+    if (generation !== loadGeneration) return
     items.value = [...items.value, ...page.items]
     nextCursor.value = page.nextCursor
     hasMore.value = page.hasMore && page.nextCursor !== null
     if (typeof page.unreadCount === 'number' && page.unreadCount >= 0) serverUnreadCount.value = page.unreadCount
   } catch (cause) {
-    moreError.value = errorTextOf(cause, '加载更多失败')
+    if (generation === loadGeneration) moreError.value = errorTextOf(cause, '加载更多失败')
   } finally {
-    loadingMore.value = false
+    if (generation === loadGeneration) loadingMore.value = false
   }
+}
+
+/**
+ * 切分类 = 换筛选坐标系：整页重取、游标按新类重置，翻页必须沿用当前 category
+ * （全量列表的游标落到分类页上会跳位）。重复点当前 chip 不重发请求。
+ */
+async function switchCategory(category: Notification['category'] | 'ALL'): Promise<void> {
+  if (category === activeCategory.value) return
+  activeCategory.value = category
+  await load()
 }
 
 async function markRead(item: Notification): Promise<void> {
@@ -244,6 +296,10 @@ defineExpose({
   errorText,
   items,
   unreadOnly,
+  activeCategory,
+  nextCursor,
+  unreadCaliber,
+  emptyTitle,
   unreadCount,
   serverUnreadCount,
   hasMore,
@@ -256,6 +312,7 @@ defineExpose({
   markAll,
   markingAll,
   toggleUnreadOnly,
+  switchCategory,
   categoryLabel,
 })
 
@@ -281,6 +338,18 @@ usePullDownRefresh(() => {
   &__empty-glyph { width: 48rpx; height: 48rpx; opacity: 0.8; }
   &__retry { margin: 8rpx auto 0; width: 240rpx; }
   &__body { display: flex; flex-direction: column; gap: 22rpx; }
+  /* 分类 chip 轨：一行横滑（Threads 口径），配色沿用 &__toggle 同一族 */
+  &__chips { width: 100%; white-space: nowrap; }
+  &__chip {
+    display: inline-flex; align-items: center; padding: 12rpx 26rpx; margin-right: 12rpx;
+    border-radius: var(--feige-radius-full); font-size: calc(24rpx * var(--feige-font-scale, 1));
+    border: 1rpx solid var(--feige-border); color: var(--feige-text-secondary); background: var(--feige-surface);
+    text { color: var(--feige-text-secondary); }
+    &--on {
+      border-color: transparent; color: var(--feige-primary); background: var(--feige-primary-soft); font-weight: 600;
+      text { color: var(--feige-primary); }
+    }
+  }
   &__toolbar {
     display: flex; align-items: center; justify-content: space-between; gap: 16rpx;
   }

@@ -8,6 +8,10 @@ const detailWxss = readFileSync('dist/v2/pages/content-detail/index.wxss', 'utf8
 const feedWxss = readFileSync('dist/v2/pages/feed/index.wxss', 'utf8')
 // CONTENT_PATHS 来自 services/api/content.ts，被公共依赖打进 common.js，不在页面分片里
 const commonJs = readFileSync('dist/common.js', 'utf8')
+const notifyJs = readFileSync('dist/v2/pages/notifications/index.js', 'utf8')
+const notifyWxss = readFileSync('dist/v2/pages/notifications/index.wxss', 'utf8')
+// 全局样式（含 app.scss 的 @import 链）编译后进 app-origin.wxss，app.wxss 只是 @import 壳
+const appOrigin = readFileSync('dist/app-origin.wxss', 'utf8')
 
 const has = (hay, needle) => hay.includes(needle) || hay.includes(escapeText(needle))
 function escapeText(value) {
@@ -28,6 +32,14 @@ const checks = [
   ['detail: HOTTEST 值域在页面 JS', has(detailJs, 'HOTTEST')],
   ['detail: listComments 带 sort 参数（sort: 出现在评论调用附近）', /listComments[\s\S]{0,120}sort/.test(detailJs) || has(detailJs, 'commentSort')],
   ['detail: 高亮样式规则在 wxss', has(detailWxss, '.v2-detail__sort-item--active')],
+  // ---------- T6 通知分类 chips ----------
+  ['notify: chip 轨 class 进了编译产物', has(notifyJs, 'v2-notify__chip')],
+  ['notify: 「全部」与「赞与表态」两档文案在页面分片', has(notifyJs, '全部') && has(notifyJs, '赞与表态')],
+  ['notify: category 值域数组随契约九档进分片', has(notifyJs, 'VERIFICATION') && has(notifyJs, 'REMINDER')],
+  ['notify: chip 高亮样式规则在页面 wxss', has(notifyWxss, '.v2-notify__chip--on')],
+  // ---------- T0 补链的全局层真的进了产物 ----------
+  ['全局: .feige-press 按压反馈落到 app-origin.wxss', has(appOrigin, '.feige-press')],
+  ['全局: icons.scss 掩膜表随 @import 落到 app-origin.wxss', has(appOrigin, '.feige-i-heart-gray')],
 ]
 
 // 阳性对照：一个本该缺席的类名，证明探针不是"什么都报绿"
