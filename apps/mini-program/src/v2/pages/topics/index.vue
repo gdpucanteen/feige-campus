@@ -116,7 +116,8 @@ onMounted(() => { load() })
 }
 
 .v2-topics__back { display: flex; padding: 8rpx; }
-.v2-topics__back-icon { width: 40rpx; height: 40rpx; }
+/* chevron 基础字形朝右（❯）：返回键转 180° 成 ‹ */
+.v2-topics__back-icon { width: 40rpx; height: 40rpx; transform: rotate(180deg); }
 .v2-topics__title { font-size: 36rpx; font-weight: 700; color: var(--feige-text); }
 
 .v2-topics__empty-glyph { width: 72rpx; height: 72rpx; }
@@ -139,5 +140,5 @@ onMounted(() => { load() })
 .v2-topics__name { font-size: 30rpx; font-weight: 600; color: var(--feige-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .v2-topics__count { font-size: 24rpx; color: var(--feige-text-secondary); }
 
-.v2-topics__chevron { width: 32rpx; height: 32rpx; transform: rotate(180deg); opacity: 0.5; }
+.v2-topics__chevron { width: 32rpx; height: 32rpx; opacity: 0.5; }
 </style>

@@ -188,7 +188,8 @@ onMounted(() => {
 }
 
 .v2-topic-feed__back { display: flex; padding: 8rpx; }
-.v2-topic-feed__back-icon { width: 40rpx; height: 40rpx; }
+/* chevron 基础字形朝右（❯）：返回键转 180° 成 ‹ */
+.v2-topic-feed__back-icon { width: 40rpx; height: 40rpx; transform: rotate(180deg); }
 .v2-topic-feed__name { font-size: 34rpx; font-weight: 700; color: var(--feige-primary); }
 
 .v2-topic-feed__empty-glyph { width: 72rpx; height: 72rpx; }
