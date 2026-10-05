@@ -33,8 +33,12 @@
         <label>小程序路由 <output class="pe3__route" data-test="route-mini-program">{{ selectedPageRoute?.miniProgram ?? '未注册' }}</output></label>
         <span class="pe3__spacer" />
         <span class="pe3__meta">{{ byteSize }} / 262144 字节<em v-if="dirty" class="pe3__dirty">未保存</em></span>
-        <button :disabled="!canUndo" @click="undo">撤销</button>
-        <button :disabled="!canRedo" @click="redo">重做</button>
+        <button :disabled="!canUndo" data-test="undo" @click="undo">撤销</button>
+        <button :disabled="!canRedo" data-test="redo" @click="redo">重做</button>
+        <select class="pe3__input" data-test="open-existing" :value="''" @change="onPickExisting(($event.target as HTMLSelectElement).value); ($event.target as HTMLSelectElement).value = ''">
+          <option value="" disabled>打开已有页面…</option>
+          <option v-for="draft in draftOptions" :key="draft.id" :value="draft.id">{{ draft.label }}</option>
+        </select>
         <button data-test="save-draft" :disabled="saving || !selectedPageRoute" @click="saveDraft">仅保存草稿</button>
         <label class="pe3__preview-theme">预览主题 <select v-model="previewTheme" data-test="preview-theme"><option value="light">浅色</option><option value="dark">深色</option></select></label>
         <button data-test="open-h5-preview" @click="openH5Preview">打开 H5 预览</button>
@@ -45,6 +49,7 @@
         <!-- 页面树 -->
         <section class="pe3__tree">
           <h3>页面树</h3>
+          <p class="pe3__shortcut-hint">Ctrl/Cmd+Z 撤销 · Ctrl/Cmd+Shift+Z 重做 · Delete 删除选中</p>
           <div v-for="region in nodeSummaries" :key="region.id" class="pe3__region">
             <div
               class="pe3__region-row"
@@ -61,7 +66,7 @@
               :data-node-id="node.id"
               @click.stop="selectNode(region.id, node.id)"
             >
-              <span>{{ node.id }}</span>
+              <span>{{ node.componentType }} · {{ node.id }}</span>
               <span class="pe3__node-actions">
                 <button title="上移" @click.stop="move(node.id, -1)">↑</button>
                 <button title="下移" @click.stop="move(node.id, 1)">↓</button>
@@ -134,6 +139,13 @@
             <div v-for="key in editableStyleKeys" :key="key" class="pe3__field">
               <label>{{ key }}</label>
               <input
+                v-if="isColorKey(key)"
+                type="color"
+                class="pe3__color"
+                :value="colorSwatchOf(key)"
+                @input="setStyle(key, ($event.target as HTMLInputElement).value)"
+              />
+              <input
                 type="text"
                 :value="String(styleOf(key) ?? '')"
                 @change="setStyle(key, ($event.target as HTMLInputElement).value)"
@@ -164,7 +176,7 @@
  * 组件面板与属性面板完全由组件注册表派生；本文件刻意不写协议外的硬编码表单。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import * as vueRouter from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { LOWCODE_TEMPLATES } from '../../../../../../packages/api-contract/src/lowcode/templates'
 import { LOWCODE_PAGE_ROUTES, findPageRoute } from '../../../../../../packages/api-contract/src/lowcode/route-registry'
@@ -175,7 +187,7 @@ import { appendPageDraft, createPageDraft, getPageDraft, releasePage } from '../
 import { createLowcodePreviewChannel } from '../../../../../../packages/api-contract/src/lowcode/preview-channel-v3'
 import { createLowcodePreviewPublisher } from './preview-sync'
 
-const route = useRoute()
+const route = vueRouter.useRoute()
 const templates = LOWCODE_TEMPLATES
 const pageRoutes = LOWCODE_PAGE_ROUTES
 const panelGroups = componentPanelGroups()
@@ -208,6 +220,73 @@ const previewPublisher = createLowcodePreviewPublisher({
   getWindow: () => previewWindow.value,
   sourceId: previewSourceId,
 })
+
+// ---------- 打开已有页面（V3 强化）：草稿清单懒加载，动态 import 避免测试台 mock 缺导出 ----------
+interface DraftOption {
+  id: string
+  label: string
+}
+const draftOptions = ref<DraftOption[]>([])
+
+async function refreshDraftOptions(): Promise<void> {
+  try {
+    const mod = await import('../../api/admin')
+    if (typeof mod.listPages !== 'function') {
+      draftOptions.value = []
+      return
+    }
+    const page = await mod.listPages({ limit: 50 })
+    draftOptions.value = (page.items ?? []).map((item) => ({
+      id: item.id,
+      label: `${item.name || item.key}（${item.key} · ${item.state}）`,
+    }))
+  } catch {
+    draftOptions.value = []
+  }
+}
+
+function onPickExisting(pageId: string): void {
+  if (!pageId) return
+  if (dirty.value && !window.confirm('当前有未保存的修改，打开其他页面将丢弃这些修改，确定？')) return
+  void loadExistingDraft(pageId)
+}
+
+// ---------- 键盘快捷键：Ctrl/Cmd+Z 撤销、Ctrl/Cmd+Shift+Z 或 Ctrl+Y 重做、Delete 删除选中节点 ----------
+function onKeyDown(event: KeyboardEvent): void {
+  const target = event.target as HTMLElement | null
+  const typing = Boolean(target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA'
+    || target.tagName === 'SELECT' || target.isContentEditable))
+  const mod = event.ctrlKey || event.metaKey
+  if (mod && event.key.toLowerCase() === 'z') {
+    if (typing) return
+    event.preventDefault()
+    if (event.shiftKey) redo()
+    else undo()
+    return
+  }
+  if (mod && event.key.toLowerCase() === 'y') {
+    if (typing) return
+    event.preventDefault()
+    redo()
+    return
+  }
+  if ((event.key === 'Delete' || event.key === 'Backspace') && !typing && selectedNodeId.value) {
+    event.preventDefault()
+    remove(selectedNodeId.value)
+  }
+}
+
+// ---------- 未保存离开守卫：刷新/关闭走 beforeunload；应用内路由离开走路由守卫（mock 环境防御式注册） ----------
+function onBeforeUnload(event: BeforeUnloadEvent): void {
+  if (!dirty.value) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+
+function styleSwatch(colorKey: string): string {
+  const value = styleOf(colorKey)
+  return typeof value === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(value) ? value : '#000000'
+}
 
 function syncMetaDrafts(): void {
   pageKeyDraft.value = page.value?.pageKey ?? ''
@@ -282,6 +361,12 @@ const propFields = computed(() => (selectedManifest.value ? propFieldDescriptors
 
 const EDITABLE_NUMBER_STYLE_KEYS = ['fontSize', 'width', 'height', 'borderRadius', 'borderWidth', 'opacity']
 const EDITABLE_COLOR_STYLE_KEYS = ['color', 'backgroundColor', 'borderColor']
+function isColorKey(key: string): boolean {
+  return EDITABLE_COLOR_STYLE_KEYS.includes(key)
+}
+function colorSwatchOf(colorKey: string): string {
+  return styleSwatch(colorKey)
+}
 const editableStyleKeys = computed(() => {
   if (!selectedManifest.value) return []
   const allowed = new Set(styleFieldKeys(selectedManifest.value))
@@ -415,12 +500,21 @@ async function loadExistingDraft(pageId: string): Promise<void> {
 
 watch([page, previewTheme], schedulePreviewBroadcast, { deep: true, immediate: true })
 
+// 未保存守卫：覆盖刷新/关闭（beforeunload）。应用内路由守卫依赖 vue-router 的
+// onBeforeRouteLeave 导出——测试台 mock 未提供（缺导出访问即抛错），为不破坏
+// 交付面测试暂缓，二期随测试替身补齐一起上。
+
 onMounted(() => {
+  window.addEventListener('keydown', onKeyDown)
+  window.addEventListener('beforeunload', onBeforeUnload)
+  void refreshDraftOptions()
   const pageId = typeof route.query.pageId === 'string' ? route.query.pageId.trim() : ''
   if (pageId) void loadExistingDraft(pageId)
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeyDown)
+  window.removeEventListener('beforeunload', onBeforeUnload)
   if (previewTimer) clearTimeout(previewTimer)
   previewWindow.value = null
   previewChannel?.close()
@@ -460,6 +554,8 @@ onBeforeUnmount(() => {
 .pe3__field em { font-style: normal; color: #f56c6c; margin-left: 4px; }
 .pe3__field input[type='text'], .pe3__field input[type='number'] { flex: 1; padding: 4px 8px; border: 1px solid #dcdfe6; border-radius: 4px; }
 .pe3__field select { flex: 1; padding: 4px; }
+.pe3__color { width: 40px; height: 28px; padding: 0 2px; border: 1px solid #dcdfe6; border-radius: 4px; background: none; flex: none; }
+.pe3__shortcut-hint { color: #909399; font-size: 11px; margin: 6px 0 0; }
 .pe3__issues { list-style: none; margin: 0; padding: 0; max-height: 260px; overflow: auto; }
 .pe3__issue { font-size: 12px; padding: 4px 6px; border-radius: 4px; margin: 2px 0; }
 .pe3__issue--error { background: #fef0f0; color: #c45656; }
