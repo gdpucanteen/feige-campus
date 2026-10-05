@@ -76,6 +76,19 @@ describe('v2 内容搜索页', () => {
     })
     wrapper.unmount()
 
+    // 结果卡话题 chips（话题系统 v1）：检索命中带 topics 渲染并可跳转
+    contentApi.searchContents.mockResolvedValue({
+      items: [result('c-t', { topics: [{ id: 't-9', name: '考研互助' }] })],
+      nextCursor: null,
+      hasMore: false,
+    })
+    const withTopic = await mountPage()
+    const topicVm = withTopic.vm as unknown as { query: string; handleSearch: () => Promise<void> }
+    topicVm.query = '考研'
+    await topicVm.handleSearch()
+    expect(withTopic.text()).toContain('# 考研互助')
+    withTopic.unmount()
+
     // 话题接口失败：搜索页本体不受影响，仍可正常搜索
     contentApi.topicsPager.mockReturnValue({
       next: () => Promise.reject(new Error('topics down')),

@@ -74,6 +74,15 @@
         </view>
         <text v-if="item.title" class="v2-search__title">{{ item.title }}</text>
         <text class="v2-search__body">{{ bodyOf(item) }}</text>
+        <!-- 话题 chips（话题系统 v1）：检索列表同 feed 口径，tap 进话题流 -->
+        <view v-if="(item.topics?.length ?? 0) > 0" class="v2-search__card-topics" @tap.stop>
+          <text
+            v-for="topic in item.topics"
+            :key="topic.id"
+            class="v2-search__chip v2-search__chip--result-topic feige-press"
+            @tap="openTopic(topic)"
+          ># {{ topic.name }}</text>
+        </view>
       </view>
       <view v-if="loadingMore" class="feige-more">正在加载更多…</view>
       <view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} · 点击重试</view>
@@ -130,7 +139,7 @@ async function loadHotTopics(): Promise<void> {
   }
 }
 
-function openTopic(topic: TopicSummary): void {
+function openTopic(topic: { id: string; name: string }): void {
   Taro.navigateTo({ url: `/v2/pages/topic-feed/index?id=${topic.id}&name=${encodeURIComponent(topic.name)}` })
 }
 
@@ -336,6 +345,14 @@ onMounted(() => {
   &__topics-title { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__topics-chips { display: flex; flex-wrap: wrap; gap: 16rpx; }
   &__chip--topic { color: var(--feige-primary); border-color: var(--feige-primary-lighter); }
+  &__card-topics { display: flex; flex-wrap: wrap; gap: 12rpx; }
+  &__chip--result-topic {
+    padding: 6rpx 18rpx;
+    background: var(--feige-accent-soft);
+    border: 0;
+    color: var(--feige-primary);
+    font-weight: 600;
+  }
   &__history-head { display: flex; justify-content: space-between; align-items: center; }
   &__history-title { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__history-clear { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
