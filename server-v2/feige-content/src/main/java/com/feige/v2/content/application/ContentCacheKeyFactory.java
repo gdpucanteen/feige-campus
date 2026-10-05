@@ -73,6 +73,7 @@ public final class ContentCacheKeyFactory {
             case AUTHOR_HOME -> "author:" + requireContentId(exposedAuthorId).value();
             case BOARD -> "board:" + query.boardId().value();
             case TOPIC -> "topic:" + query.topicId().value();
+            case THREAD -> "thread:" + query.threadRootId().value();
             case REVIEW_QUEUE -> "review";
         };
         return PREFIX + ":" + tenantId + ":" + policyVersion + ":" + classOf(viewer, tenantId)

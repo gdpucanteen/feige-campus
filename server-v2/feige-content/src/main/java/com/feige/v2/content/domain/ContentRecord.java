@@ -44,7 +44,8 @@ public record ContentRecord(
         long lockVersion,
         Instant scheduledAt,
         Instant publishAt,
-        List<String> pollOptions) {
+        List<String> pollOptions,
+        PublicId threadRootId) {
 
     /**
      * 投票帖的选项数下限（Threads 口径：2 项起才有选择意义）。
@@ -91,6 +92,10 @@ public record ContentRecord(
         // 这里刻意不校验：本记录同时承担存储恢复（feed/主页/话题全部列表路径都会过它），
         // 一条选项缺失的历史行（迁移/E2E 残留）曾让整个列表 500——读侧容忍、渲染层
         // （pollStateOf rows 为空 → 无投票卡）已优雅降级。
+        // threadRootId 同口径只做归一（指向自身的视为根）：写路径归属闸在应用服务。
+        if (id.equals(threadRootId)) {
+            threadRootId = null;
+        }
         // 全空白标题等同于没有标题：契约把 title 定为可选，客户端清空输入框不该留下一个空格串。
         title = title == null || title.isBlank() ? null : title;
         if (title != null && title.codePointCount(0, title.length()) > MAX_TITLE_STORAGE_CHARS) {

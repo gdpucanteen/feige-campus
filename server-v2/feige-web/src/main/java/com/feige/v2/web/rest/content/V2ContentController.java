@@ -324,7 +324,7 @@ public class V2ContentController {
      */
     public record ContentView(String id, String kind, String state, String visibility, String boardId,
                               AuthorView author, String title, String body, String excerpt, List<String> mediaIds,
-                              List<TopicView> topics, ContentPollView poll,
+                              List<TopicView> topics, ContentPollView poll, String threadRootId,
                               String repostOf, boolean accessGranted, Long policyVersion, Long version,
                               Instant createdAt) {
     }
@@ -380,6 +380,7 @@ public class V2ContentController {
                 nameOf(detail.visibility()), text(detail.boardId()), authorOf(detail.author()), detail.title(),
                 granted ? projected : null, granted ? null : projected,
                 mediaIdsOf(detail), topicsOf(detail.topics()), pollViewOf(detail.poll()),
+                text(detail.threadRootId()),
                 text(detail.sourceContentId()), granted,
                 detail.policyVersion(), detail.revision(), detail.createdAt());
     }
@@ -390,7 +391,7 @@ public class V2ContentController {
         return new ContentView(text(item.contentId()), kindOf(item.type()), stateOf(item.status()),
                 nameOf(item.visibility()), text(item.boardId()), authorOf(item.author()), item.title(),
                 null, excerpt == null ? null : excerpt.text(),
-                item.mediaIds().isEmpty() ? null : item.mediaIds(), topicsOf(item.topics()), null,
+                item.mediaIds().isEmpty() ? null : item.mediaIds(), topicsOf(item.topics()), null, null,
                 null, excerpt != null && excerpt.allowed(), item.policyVersion(), null, item.createdAt());
     }
 

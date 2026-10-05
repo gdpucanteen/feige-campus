@@ -67,6 +67,8 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/contents/{id}/repost': ['post'],
   // 2026-10-06 投票机制重建：+1 POST /contents/{id}/poll/vote（一人一票可改，V57 事实表）
   '/api/v2/contents/{id}/poll/vote': ['post'],
+  // 2026-10-06 串文 v1：+1 GET /contents/{id}/thread（同作者线性追帖，V60 thread_root_id）
+  '/api/v2/contents/{id}/thread': ['get'],
   '/api/v2/contents/{id}/reports': ['post'],
   '/api/v2/feed': ['get'],
   // 2026-10-06 批次：话题系统 v1 读路径（话题广场 + 话题内容流；后端 V2TopicController）
@@ -250,7 +252,8 @@ const TABLE_ADMIN_COUNT = TABLE_OPERATIONS.filter((entry) => entry.path.startsWi
 // 2026-09-30 二手闲置审核流：+1 商品审核队列（GET /admin/secondhand/listings，state 默认 REVIEWING）= 44。
 // 2026-10-04 互动明细读端（GET /reactions/{targetType}/{targetId}/actors）：45 个列表操作
 // 2026-10-06 话题系统 v1 读路径：+2（GET /topics 话题广场 + GET /topics/{id}/contents 话题内容流）= 48
-const EXPECTED_LIST_OPERATIONS = 48
+// 2026-10-06 串文 v1：+1 GET /contents/{id}/thread（串后续帖，叙事正序）= 49
+const EXPECTED_LIST_OPERATIONS = 49
 /** 幂等键由适配器从供应商通知 ID 派生的封闭例外清单（除此以外一律 required: true）。 */
 const DERIVED_IDEMPOTENCY_OPERATIONS = ['wechatPayCallback', 'tianquePayCallback']
 /** Closed, endpoint-specific exception: a transactional unique key rejects duplicate order/participant ratings. */
@@ -500,7 +503,8 @@ describe('V2 路由表', () => {
     // 2026-10-05 微信无感登陆：+1 POST /auth/wechat/session（weapp 专用），194 → 195
     // 2026-10-06 话题系统 v1：+2 GET /topics + GET /topics/{id}/contents（读路径，无写口），195 → 197
     // 2026-10-06 投票机制重建：+1 POST /contents/{id}/poll/vote（一人一票可改，V57 事实表），197 → 198
-    expect(TABLE_OPERATIONS.length).toBe(198)
+    // 2026-10-06 串文 v1：+1 GET /contents/{id}/thread（同作者线性追帖，V60 thread_root_id），198 → 199
+    expect(TABLE_OPERATIONS.length).toBe(199)
   })
 
   it('每个操作都有全局唯一且小驼峰的 operationId', () => {

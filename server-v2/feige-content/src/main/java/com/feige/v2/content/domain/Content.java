@@ -44,6 +44,8 @@ public final class Content {
     private LostAndFoundInfo lostAndFound;
     /** 投票帖的固化选项（发布后不可变，编辑不改写）；非 POLL 恒为空列表。 */
     private List<String> pollOptions;
+    /** 串根帖（V60 串文 v1）：追加帖指向根，根帖自身为 NULL；创建后不可变。 */
+    private PublicId threadRootId;
     private ContentStatus status;
     private ReviewRecord review;
     private long revision;
@@ -79,6 +81,7 @@ public final class Content {
         this.repostNote = record.repostNote();
         this.lostAndFound = record.lostAndFound();
         this.pollOptions = record.pollOptions();
+        this.threadRootId = record.threadRootId();
         this.status = record.status();
         this.review = record.review();
         this.revision = record.revision();
@@ -120,7 +123,7 @@ public final class Content {
                 spec.repostNote(), spec.lostAndFound(), visibility, initial, null, 1L, false, false,
                 now, now, initial == ContentStatus.PUBLISHED ? now : null,
                 initial == ContentStatus.UNDER_REVIEW ? now : null, null, null, 1L,
-                spec.scheduledAt(), null, spec.pollOptions());
+                spec.scheduledAt(), null, spec.pollOptions(), spec.threadRootId());
         return new Content(record);
     }
 
@@ -134,11 +137,16 @@ public final class Content {
         return List.copyOf(pollOptions);
     }
 
+    /** 串根帖（V60 串文 v1）；根帖或非串内容为 null。 */
+    public PublicId threadRootId() {
+        return threadRootId;
+    }
+
     public ContentRecord toRecord() {
         return new ContentRecord(id, tenantId, authorId, type, boardId, title, topicIds, media, body, repostOf,
                 repostNote, lostAndFound, visibility, status, review, revision, pinned, collapsed,
                 createdAt, updatedAt, publishedAt, submittedAt, deletedAt, deletedBy, lockVersion,
-                scheduledAt, publishAt, pollOptions);
+                scheduledAt, publishAt, pollOptions, threadRootId);
     }
 
     // ---------------------------------------------------------------- 状态机
@@ -585,7 +593,17 @@ public final class Content {
             String repostNote,
             LostAndFoundInfo lostAndFound,
             Instant scheduledAt,
-            List<String> pollOptions) {
+            List<String> pollOptions,
+            PublicId threadRootId) {
+
+        /** 兼容既有调用（非串内容）。 */
+        public NewContent(PublicId id, long tenantId, PublicId authorId, ContentType type, PublicId boardId,
+                          String title, Set<PublicId> topicIds, List<MediaRef> media, String body,
+                          PublicId repostOf, String repostNote, LostAndFoundInfo lostAndFound,
+                          Instant scheduledAt, List<String> pollOptions) {
+            this(id, tenantId, authorId, type, boardId, title, topicIds, media, body, repostOf, repostNote,
+                    lostAndFound, scheduledAt, pollOptions, null);
+        }
 
         public NewContent {
             Objects.requireNonNull(id, "id");

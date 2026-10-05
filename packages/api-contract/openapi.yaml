@@ -722,6 +722,31 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/v2/contents/{id}/thread:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/ResourceIdPath'
+    get:
+      operationId: listContentThread
+      tags: [content]
+      x-list: true
+      summary: 串文后续帖
+      description: |
+        串文 v1（2026-10-06）：同作者对自己已发布 POST 的线性追帖。任意一环传入即可
+        枚举该串的追加帖（id 升序 = 叙事正序；根帖由内容详情自携，threadRootId 字段标注归属）。
+        先能读：读不到该环正文的人 403/404，不允许借串枚举兄弟帖。
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: 串文追加帖游标分页
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContentListResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /api/v2/contents/{id}/poll/vote:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -5686,6 +5711,9 @@ components:
         pollOptions: { type: array, maxItems: 10, items: { type: string, maxLength: 64 } }
         repostOf: { $ref: '#/components/schemas/UuidV7' }
         repostRoot: { $ref: '#/components/schemas/UuidV7' }
+        threadRootId:
+          $ref: '#/components/schemas/UuidV7'
+          description: 串根帖 ID（串文 v1）；根帖或非串内容该字段缺席
         accessGranted: { type: boolean, description: false 表示命中访问策略占位返回 }
         stats: { $ref: '#/components/schemas/ContentStats' }
         policyVersion: { type: integer, format: int64 }

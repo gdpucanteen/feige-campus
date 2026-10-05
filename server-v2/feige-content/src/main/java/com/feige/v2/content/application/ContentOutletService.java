@@ -597,7 +597,7 @@ public final class ContentOutletService {
                 content.pinned(), content.collapsed(),
                 content.createdAt(), content.publishedAt(), decision.allowed() ? content.lostAndFoundInfo() : null,
                 comments.views(), comments.nextCursor(), cacheKey, fromCache,
-                content.visibility().visibility(), poll);
+                content.visibility().visibility(), poll, content.threadRootId());
     }
 
     private Content load(PublicId contentId) {

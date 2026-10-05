@@ -532,6 +532,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/contents/{id}/thread": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 资源 ID */
+                id: components["parameters"]["ResourceIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 串文后续帖
+         * @description 串文 v1（2026-10-06）：同作者对自己已发布 POST 的线性追帖。任意一环传入即可
+         *     枚举该串的追加帖（id 升序 = 叙事正序；根帖由内容详情自携，threadRootId 字段标注归属）。
+         *     先能读：读不到该环正文的人 403/404，不允许借串枚举兄弟帖。
+         */
+        get: operations["listContentThread"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/contents/{id}/poll/vote": {
         parameters: {
             query?: never;
@@ -4443,6 +4471,8 @@ export interface components {
             pollOptions?: string[];
             repostOf?: components["schemas"]["UuidV7"];
             repostRoot?: components["schemas"]["UuidV7"];
+            /** @description 串根帖 ID（串文 v1）；根帖或非串内容该字段缺席 */
+            threadRootId?: components["schemas"]["UuidV7"];
             /** @description false 表示命中访问策略占位返回 */
             accessGranted?: boolean;
             stats?: components["schemas"]["ContentStats"];
@@ -8380,6 +8410,40 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    listContentThread: {
+        parameters: {
+            query?: {
+                /** @description 不透明游标（上一次响应的 nextCursor）；缺省表示第一页。禁止 page/size/offset。 */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description 单页条数 */
+                limit?: components["parameters"]["Limit"];
+            };
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 资源 ID */
+                id: components["parameters"]["ResourceIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 串文追加帖游标分页 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContentListResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     votePoll: {

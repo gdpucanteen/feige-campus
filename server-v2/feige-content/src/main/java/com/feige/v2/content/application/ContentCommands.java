@@ -25,14 +25,23 @@ public final class ContentCommands {
     /** 发布/存草稿共用一个命令：草稿态由 {@link ContentType#DRAFT} 表达，而不是一个布尔开关。 */
     public record Publish(ContentType type, PublicId boardId, String title, List<PublicId> topicIds, String body,
                           List<MediaRef> media, Visibility visibility, boolean anonymous,
-                          LostAndFoundInfo lostAndFound, java.time.Instant scheduledAt, List<String> pollOptions) {
+                          LostAndFoundInfo lostAndFound, java.time.Instant scheduledAt, List<String> pollOptions,
+                          PublicId threadRootId) {
 
-        /** 兼容既有调用（不携带投票选项）；选项的 2~4/互异/长度口径统一在 {@code ContentRecord.normalizePollOptions}。 */
+        /** 兼容既有调用（不携带投票选项）。 */
         public Publish(ContentType type, PublicId boardId, String title, List<PublicId> topicIds, String body,
                        List<MediaRef> media, Visibility visibility, boolean anonymous,
                        LostAndFoundInfo lostAndFound, java.time.Instant scheduledAt) {
             this(type, boardId, title, topicIds, body, media, visibility, anonymous, lostAndFound,
-                    scheduledAt, List.of());
+                    scheduledAt, List.of(), null);
+        }
+
+        /** 兼容既有调用（不携带投票选项与串根）。 */
+        public Publish(ContentType type, PublicId boardId, String title, List<PublicId> topicIds, String body,
+                       List<MediaRef> media, Visibility visibility, boolean anonymous,
+                       LostAndFoundInfo lostAndFound, java.time.Instant scheduledAt, List<String> pollOptions) {
+            this(type, boardId, title, topicIds, body, media, visibility, anonymous, lostAndFound,
+                    scheduledAt, pollOptions, null);
         }
 
         public Publish {

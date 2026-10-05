@@ -180,6 +180,7 @@ public final class ContentApplicationService {
                 throw new V2Exception(ErrorCode.ACCESS_DENIED, "内容类型 " + cmd.type() + " 仅管理端可发布");
             }
             requireActiveTopics(ctx.tenantId(), cmd.topicIds());
+            PublicId threadRoot = requireValidThreadTarget(ctx, cmd.type(), cmd.threadRootId());
             SchoolAccessPolicy policy = currentPolicy(ctx.tenantId());
             PublicId contentId = PublicId.random();
             requireUsable(ctx.tenantId(), ctx.actorId(), cmd.media());
@@ -187,7 +188,7 @@ public final class ContentApplicationService {
                     policy);
             Content content = Content.create(new Content.NewContent(contentId, ctx.tenantId(), ctx.actorId(),
                     cmd.type(), cmd.boardId(), cmd.title(), new LinkedHashSet<>(cmd.topicIds()), cmd.media(),
-                    cmd.body(), null, null, cmd.lostAndFound(), cmd.scheduledAt(), cmd.pollOptions()),
+                    cmd.body(), null, null, cmd.lostAndFound(), cmd.scheduledAt(), cmd.pollOptions(), threadRoot),
                     visibility, time);
             contents.insert(content.toRecord());
             idempotency.complete(scope, contentId.value());
@@ -196,6 +197,48 @@ public final class ContentApplicationService {
         } catch (RuntimeException ex) {
             idempotency.abandon(scope);
             throw ex;
+        }
+    }
+
+    /**
+     * 串文归属闸（V60 串文 v1）：追加帖是本作者对自己已发布 POST 的续写；对串中帖追加时
+     * 归一到根（链永远一层扁平）。归属是写路径事实，不进 AccessPolicy。
+     */
+    private PublicId requireValidThreadTarget(CommandContext ctx, ContentType type, PublicId threadRootId) {
+        if (threadRootId == null) {
+            return null;
+        }
+        if (type != ContentType.POST) {
+            throw ErrorCode.VALIDATION_FAILED.of("只有普通帖子可以加入串文");
+        }
+        Content target = load(threadRootId);
+        ctx.tenant().requireSameTenant(target.tenantId());
+        if (!target.authorId().equals(ctx.actorId())) {
+            throw ErrorCode.ACCESS_DENIED.of("只能续写自己的串");
+        }
+        if (target.type() != ContentType.POST || !target.status().published()) {
+            throw ErrorCode.VALIDATION_FAILED.of("串根必须是已发布的普通帖子");
+        }
+        return target.threadRootId() == null ? threadRootId : target.threadRootId();
+    }
+
+    /**
+     * 串文读（契约 {@code listContentThread}）：任意一环进来看整条串的后续帖（根帖由详情自携）。
+     * 先能读：读不到该环正文的人不允许借串枚举兄弟帖。
+     */
+    public CursorPage<ContentListItem> contentThread(ViewerAccess viewer, long tenantId, PublicId contentId,
+                                                     String cursor, int limit) {
+        Content content = load(contentId);
+        ctxGuardTenant(viewer, content);
+        requireAllowed(access.canRead(viewer, content, AccessPurpose.USER_READ, null), "内容当前不可读");
+        PublicId root = content.threadRootId() == null ? contentId : content.threadRootId();
+        return outlets.list(viewer, ContentListQuery.thread(content.tenantId(), root, cursor,
+                settings.get().clampPageSize(limit)));
+    }
+
+    private void ctxGuardTenant(ViewerAccess viewer, Content content) {
+        if (viewer.activeTenantId() != content.tenantId()) {
+            throw ErrorCode.TENANT_MISMATCH.of("串文按浏览者租户收窄");
         }
     }
 

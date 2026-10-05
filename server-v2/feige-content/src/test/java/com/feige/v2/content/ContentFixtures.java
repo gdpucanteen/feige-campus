@@ -256,7 +256,12 @@ public final class ContentFixtures {
                     .filter(content -> query.authorId() == null || content.visibility().authorId().equals(query.authorId()))
                     .filter(content -> query.boardId() == null || query.boardId().equals(content.boardId()))
                     .filter(content -> query.topicId() == null || content.topicIds().contains(query.topicId()))
-                    .sorted((left, right) -> PublicId.compare(right.id(), left.id()))
+                    .filter(content -> query.threadRootId() == null
+                            || query.threadRootId().equals(content.threadRootId()))
+                    // 串是叙事顺序：THREAD 范围按 id 升序（UUIDv7 时间正序），其余范围维持倒序
+                    .sorted((left, right) -> query.scope() == ContentListQuery.Scope.THREAD
+                            ? PublicId.compare(left.id(), right.id())
+                            : PublicId.compare(right.id(), left.id()))
                     .toList();
             return CursorPage.of(matched, null);
         }
