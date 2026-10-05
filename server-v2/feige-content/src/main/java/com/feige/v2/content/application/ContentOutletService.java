@@ -59,6 +59,8 @@ public final class ContentOutletService {
     private final java.util.function.Supplier<ContentPolicyConfiguration> settings;
     private final TimeProvider time;
     private final V2Metrics metrics;
+    // 可选（V55 后置过滤）：null = 不做拉黑过滤。用户偏好不进 AccessPolicy，见 BlockVisibilityPort 注释。
+    private volatile com.feige.v2.content.port.BlockVisibilityPort blockVisibility;
 
     public ContentOutletService(ContentRepository contents, ContentAccessPolicy access,
                                 ContentCacheKeyFactory keys, ContentCachePort cache,
@@ -88,6 +90,11 @@ public final class ContentOutletService {
         this.settings = Objects.requireNonNull(settings, "settings");
         this.time = Objects.requireNonNull(time, "time");
         this.metrics = Objects.requireNonNull(metrics, "metrics");
+    }
+
+    /** V55 拉黑可见性：装配期由 bootstrap 注入；未注入（纯内容单测/无 social 表环境）保持不过滤。 */
+    public void setBlockVisibilityPort(com.feige.v2.content.port.BlockVisibilityPort port) {
+        this.blockVisibility = port;
     }
 
     // ------------------------------------------------------------------ 出口 1：详情
@@ -186,8 +193,9 @@ public final class ContentOutletService {
     public CursorPage<ContentListItem> toItems(ViewerAccess viewer, ContentListQuery query, CursorPage<Content> page) {
         ContentListAccess listAccess = access.canList(viewer, ContentListQueryContext.of(query, page.items()));
         long policyVersion = access.policyOf(query.tenantId()).policyVersion();
-        List<ContentListItem> items = new ArrayList<>(listAccess.allowed().size());
-        for (Content content : listAccess.allowed()) {
+        List<Content> visible = filterBlocked(viewer, listAccess.allowed());
+        List<ContentListItem> items = new ArrayList<>(visible.size());
+        for (Content content : visible) {
             metrics.contentRead("feed");
             AccessDecision decision = listAccess.decisionOf(content.id());
             AuthorPresentation author = access.presentation(content.visibility(), decision,
@@ -200,6 +208,39 @@ public final class ContentOutletService {
                     content.mediaRefs().stream().map(ref -> ref.mediaId().value()).toList()));
         }
         return new CursorPage<>(List.copyOf(items), page.nextCursor(), page.hasMore());
+    }
+
+    /**
+     * V55 拉黑后置过滤：与 viewer 存在任一方向拉黑关系的作者，其帖子不再进入列表出口。
+     * 匿名访问 / 未装配端口 / 候选为空时直接放行；port 抛错按降级处理（放行并记日志），
+     * 拉黑是偏好不是安全边界，不能因偏好查询故障把整个 feed 打挂。
+     */
+    private List<Content> filterBlocked(ViewerAccess viewer, List<Content> allowed) {
+        com.feige.v2.content.port.BlockVisibilityPort port = this.blockVisibility;
+        if (port == null || viewer.anonymous() || allowed.isEmpty()) {
+            return allowed;
+        }
+        java.util.Set<PublicId> authors = new java.util.LinkedHashSet<>();
+        for (Content content : allowed) {
+            authors.add(content.authorId());
+        }
+        try {
+            java.util.Set<PublicId> blocked = port.blockedAuthorIds(viewer.activeTenantId(),
+                    viewer.actorId(), authors);
+            if (blocked.isEmpty()) {
+                return allowed;
+            }
+            List<Content> visible = new ArrayList<>(allowed.size());
+            for (Content content : allowed) {
+                if (!blocked.contains(content.authorId())) {
+                    visible.add(content);
+                }
+            }
+            return visible;
+        } catch (RuntimeException ex) {
+            metrics.contentRead("block-filter-degraded");
+            return allowed;
+        }
     }
 
     // ------------------------------------------------------------------ 出口 3：搜索摘要与索引

@@ -260,8 +260,17 @@ public class V2ContentConfiguration {
     }
 
     @Bean
-    ContentOutletService contentOutletService(ContentConfiguration.ContentServices services) {
-        return services.outlets();
+    ContentOutletService contentOutletService(ContentConfiguration.ContentServices services,
+            com.feige.v2.content.port.BlockVisibilityPort blockVisibility) {
+        ContentOutletService outlets = services.outlets();
+        outlets.setBlockVisibilityPort(blockVisibility);
+        return outlets;
+    }
+
+    /** V55 列表出口拉黑过滤：直查 social 的 user_block 表（content 侧只认端口）。 */
+    @Bean
+    com.feige.v2.content.port.BlockVisibilityPort blockVisibilityPort(org.jooq.DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.social.JooqBlockVisibilityAdapter(dsl);
     }
 
     /** 交付层需要单独做判定时（如新出口接入检查）只允许复用这份实例，不得自行 new。 */
