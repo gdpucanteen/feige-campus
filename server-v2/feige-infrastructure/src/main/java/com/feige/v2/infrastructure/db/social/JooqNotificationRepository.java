@@ -71,12 +71,17 @@ public final class JooqNotificationRepository implements IdempotentNotificationR
     static final int EVENT_WIDTH = 160;
 
     /**
-     * 平台投递网关（{@code JooqNotificationFactGateway}）与本仓储共用 {@code notification} 表：
-     * 平台行 kind='SOCIAL'（投递退订口径），社产行 kind=动作名。社交流读路径必须排除
-     * 平台行——{@link #map} 按动作枚举解析 kind，读进 'SOCIAL' 会直接 500
-     * （2026-10-05 staging 实测：每产生一条平台投递，用户通知列表就打挂一次）。
+     * 平台投递网关（{@code JooqNotificationFactGateway}）与交易域通知共用 {@code notification} 表：
+     * 同表 kind 是异构词表——平台行 kind='SOCIAL'（投递退订口径），交易行 kind='errand.order.expired'
+     * 等（跑腿超时等业务通知），社产行 kind=动作名。社交流读路径按**白名单**只认自己的动作词表：
+     * 黑名单（KIND.ne('SOCIAL')）每接入一个新域就会再打挂一次（2026-10-05 staging 实测：
+     * errand.order.expired 行把通知列表打成 500——{@link #map} 按动作枚举解析 kind，异构值直接抛
+     * {@link IllegalArgumentException}）。
      */
-    private static final Condition IS_SOCIAL_ACTION_ROW = KIND.ne("SOCIAL");
+    private static final Condition IS_SOCIAL_ACTION_ROW = KIND.in(java.util.Arrays.stream(
+            com.feige.v2.social.domain.Notification.NotificationAction.values())
+            .map(Enum::name)
+            .toList());
 
     private static final Field<?>[] COLUMNS = {ID, TENANT_ID, RECIPIENT_ID, DEDUPE_KEY, EVENT_ID, KIND, ACTOR_ID,
             CONTENT_ID, EXPOSED_ACTOR_ID, TARGET_TYPE, TARGET_ID, READ_AT, CREATED_AT};
