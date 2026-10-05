@@ -154,6 +154,36 @@ class ContentPollTest {
     }
 
     @Test
+    @DisplayName("存储恢复容忍选项缺失的历史行（feed 不被毒化），写路径闸保持拒绝")
+    void restoreToleratesMissingOptionsButWriteGateHolds() {
+        // 恢复路径：无选项的 POLL 行能过 ContentRecord 构造（读侧降级为无投票卡）——
+        // 回归：staging 一条选项行缺失的 POLL 曾让 feed/主页/话题全部列表 500
+        java.time.Instant t0 = java.time.Instant.parse("2026-10-06T00:00:00Z");
+        PublicId rowId = PublicId.random();
+        ContentVisibilitySnapshot visibility = new ContentVisibilitySnapshot(rowId,
+                ContentFixtures.SCHOOL_A, AUTHOR, VerificationStatus.VERIFIED, ContentFixtures.SCHOOL_A,
+                false, null, ContentVisibilitySnapshot.Visibility.PUBLIC, 1L);
+        com.feige.v2.content.domain.ContentRecord badRow =
+                new com.feige.v2.content.domain.ContentRecord(rowId, ContentFixtures.SCHOOL_A,
+                        AUTHOR, ContentType.POLL, null, null, java.util.Set.of(), java.util.List.of(),
+                        "历史坏行", null, null, null, visibility,
+                        com.feige.v2.content.domain.ContentStatus.PUBLISHED, null, 1L, false, false,
+                        t0, t0, t0, null, null, null, 1L, null, null, java.util.List.of());
+        assertThat(com.feige.v2.content.domain.Content.restore(badRow).pollOptions()).isEmpty();
+
+        // 写路径：同样的空选项经 NewContent 仍被拒
+        ContentFixtures.World world = new ContentFixtures.World();
+        world.authors.registerIfAbsent(AUTHOR, "投票作者", ContentFixtures.SCHOOL_A, VerificationStatus.VERIFIED);
+        ContentFixtures.CommandFixture writer = new ContentFixtures.CommandFixture(AUTHOR, ActorRole.STUDENT,
+                ContentFixtures.SCHOOL_A, VerificationStatus.VERIFIED, ContentFixtures.SCHOOL_A, "pollgate1");
+        assertThatThrownBy(() -> world.service.publish(writer.context(), new ContentCommands.Publish(
+                ContentType.POLL, PublicId.parse(ContentFixtures.BOARD_ID), null, List.of(), "零选项",
+                List.of(), ContentVisibilitySnapshot.Visibility.PUBLIC, false, null, null,
+                List.of())))
+                .isInstanceOf(V2Exception.class).hasMessageContaining("2~4");
+    }
+
+    @Test
     @DisplayName("两人各投一票 → 计数 1/1；改票后 2/0 且 myVote 跟随；跨帖选项 400；同票重复幂等")
     void voteChangeAndCounting() {
         ContentFixtures.World world = new ContentFixtures.World();

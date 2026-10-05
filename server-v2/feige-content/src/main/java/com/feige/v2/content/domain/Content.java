@@ -600,6 +600,9 @@ public final class Content {
             topicIds = topicIds == null ? Set.of() : Set.copyOf(new LinkedHashSet<>(topicIds));
             media = media == null ? List.of() : List.copyOf(new ArrayList<>(media));
             pollOptions = pollOptions == null ? List.of() : List.copyOf(pollOptions);
+            // 写路径的选项单一口径：2~4 项/互异/≤64 码点/仅 POLL 可带（存储恢复不在此闸内，
+            // 见 ContentRecord——读侧对历史行容忍，避免一条坏行毒化全部列表）
+            ContentRecord.normalizePollOptions(type, pollOptions);
             if (type.requiresLostAndFoundInfo() && lostAndFound == null) {
                 throw new V2Exception(ErrorCode.VALIDATION_FAILED, "失物招领必须携带物品事实");
             }
