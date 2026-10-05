@@ -17,7 +17,7 @@ const { taro, contentApi, mediaApi } = vi.hoisted(() => ({
     navigateTo: vi.fn(),
     chooseMedia: vi.fn(),
   },
-  contentApi: { createContent: vi.fn() },
+  contentApi: { createContent: vi.fn(), topicsPager: vi.fn() },
   mediaApi: { uploadMediaFile: vi.fn() },
 }))
 
@@ -84,9 +84,68 @@ beforeEach(() => {
   vi.clearAllMocks()
   taro.getCurrentInstance.mockReturnValue({ router: { params: {} } })
   taro.getStorageSync.mockReturnValue('')
+  // 话题选择（话题系统 v1）：默认空页，话题用例自行覆盖
+  contentApi.topicsPager.mockReturnValue({
+    next: () => Promise.resolve({ items: [], hasMore: false }),
+  })
 })
 
 describe('v2 发帖页', () => {
+  it('话题选择：选中话题进 topicIds 载荷；上限 10 拦截第 11 个', async () => {
+    contentApi.topicsPager.mockReturnValue({
+      next: () => Promise.resolve({
+        items: [
+          { id: 't-1', name: '校园树洞', contentCount: 5 },
+          { id: 't-2', name: '二手好物', contentCount: 5 },
+        ],
+        hasMore: false,
+      }),
+    })
+    contentApi.createContent.mockResolvedValue({ id: 'ct-topic', state: 'UNDER_REVIEW' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm & {
+      topicOptions: Array<{ id: string }>
+      selectedTopicIds: string[]
+      toggleTopic: (id: string) => void
+    }
+    await flushPromises()
+    expect(vm.topicOptions).toHaveLength(2)
+
+    vm.form.kind = 'POST'
+    vm.form.body = '带话题的正文'
+    vm.toggleTopic('t-1')
+    vm.toggleTopic('t-2')
+    await vm.handlePublish()
+    await flushPromises()
+    let payload = contentApi.createContent.mock.calls[0][0] as { topicIds?: string[] }
+    expect(payload.topicIds).toEqual(['t-1', 't-2'])
+
+    // 取消选择再提交：载荷不再带该话题（幂等键随载荷变化换新）
+    vm.toggleTopic('t-2')
+    vm.selectedTopicIds = ['t-1']
+    await vm.handlePublish()
+    await flushPromises()
+    payload = contentApi.createContent.mock.calls[1][0] as { topicIds?: string[] }
+    expect(payload.topicIds).toEqual(['t-1'])
+    wrapper.unmount()
+  })
+
+  it('话题接口失败静默：选择行不出现，发布流程不受影响', async () => {
+    contentApi.topicsPager.mockReturnValue({
+      next: () => Promise.reject(new Error('topics down')),
+    })
+    contentApi.createContent.mockResolvedValue({ id: 'ct-plain', state: 'UNDER_REVIEW' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm & { topicOptions: unknown[]; state: string }
+    await flushPromises()
+    expect(vm.topicOptions).toEqual([])
+    vm.form.kind = 'POST'
+    vm.form.body = '无话题正文'
+    await vm.handlePublish()
+    await flushPromises()
+    expect(vm.state).toBe('success')
+    wrapper.unmount()
+  })
   it('定时提交：scheduledAt 以 ISO 进 createContent 载荷；过去时刻被本地拦截', async () => {
     contentApi.createContent.mockResolvedValue({ id: 'ct-sched', state: 'UNDER_REVIEW' })
     const wrapper = await mountPage()

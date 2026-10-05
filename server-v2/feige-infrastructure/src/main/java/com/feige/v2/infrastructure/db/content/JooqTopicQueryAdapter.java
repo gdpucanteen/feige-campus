@@ -82,6 +82,24 @@ public final class JooqTopicQueryAdapter implements TopicQueryPort {
                 .fetchOptional(row -> toSummary(row, contentCount));
     }
 
+    @Override
+    public List<TopicSummary> findActiveByIds(long tenantId, java.util.Collection<PublicId> topicIds) {
+        if (topicIds == null || topicIds.isEmpty()) {
+            return List.of();
+        }
+        List<byte[]> ids = topicIds.stream().distinct()
+                .map(id -> UuidBytes.toBytes(id.uuid()))
+                .toList();
+        Field<Integer> contentCount = usageCount(tenantId);
+        return dsl.select(ID, NAME, CREATED_AT, contentCount)
+                .from(TOPIC)
+                .where(TENANT_ID.eq(tenantId))
+                .and(STATE.eq("ACTIVE"))
+                .and(ID.in(ids))
+                .groupBy(ID, NAME, CREATED_AT)
+                .fetch(row -> toSummary(row, contentCount));
+    }
+
     /** 相关子查询：该话题在本租户下的内容关联数（topic.id 为外层引用）。 */
     private Field<Integer> usageCount(long tenantId) {
         return DSL.field(DSL.selectCount().from(CONTENT_TOPIC)

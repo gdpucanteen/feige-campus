@@ -46,6 +46,16 @@
         <text v-if="content?.title" class="v2-detail__title">{{ content?.title }}</text>
         <text class="v2-detail__body">{{ content?.body }}</text>
 
+        <!-- 话题 chips（话题系统 v1）：tap 进话题流；anonymous/脱敏内容同样展示（话题是公共事实） -->
+        <view v-if="(content?.topics?.length ?? 0) > 0" class="v2-detail__topics">
+          <text
+            v-for="topic in content?.topics"
+            :key="topic.id"
+            class="v2-detail__topic-chip feige-press"
+            @tap="openTopic(topic.id, topic.name)"
+          ># {{ topic.name }}</text>
+        </view>
+
         <!-- 媒体：右缩进卡（与头像列对齐），多图双列（Threads 口径）；失败渲染占位 -->
         <view v-if="mediaViews.length > 0" class="v2-detail__media" :class="{ 'v2-detail__media--multi': mediaViews.length > 1 }">
           <template v-for="(media, index) in mediaViews" :key="media.mediaId">
@@ -464,6 +474,12 @@ function openAuthorProfile(): void {
   const author = content.value?.author
   if (!authorInteractable.value || !author) return
   void Taro.navigateTo?.({ url: `/v2/pages/user-profile/index?userId=${author.authorId}` })
+}
+
+/** 话题 chip → 话题流页（话题系统 v1）：名字经编码进路由参数，页头直接复用。 */
+function openTopic(topicId: string, topicName: string): void {
+  if (!topicId) return
+  void Taro.navigateTo?.({ url: `/v2/pages/topic-feed/index?id=${topicId}&name=${encodeURIComponent(topicName)}` })
 }
 
 /** setFollow 结果以服务端 FollowState 为准；契约没有"查关系"读端点，初始一律按未关注。 */
@@ -1346,6 +1362,15 @@ onMounted(() => {
 
 .v2-detail__title { font-size: calc(38rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); line-height: 1.3; }
 .v2-detail__body { font-size: calc(30rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.5; word-break: break-word; }
+.v2-detail__topics { display: flex; flex-wrap: wrap; gap: 14rpx; margin-top: 16rpx; }
+.v2-detail__topic-chip {
+  padding: 8rpx 22rpx;
+  background: var(--feige-primary-soft);
+  border-radius: var(--feige-radius-full);
+  font-size: calc(23rpx * var(--feige-font-scale, 1));
+  color: var(--feige-primary);
+  font-weight: 600;
+}
 .v2-detail__stats { display: flex; gap: 20rpx; font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
 .v2-detail__stats-actors { text-decoration: underline; text-underline-offset: 6rpx; text-decoration-color: var(--feige-border-strong); }
 

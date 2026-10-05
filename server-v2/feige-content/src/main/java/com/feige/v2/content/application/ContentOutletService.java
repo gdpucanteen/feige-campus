@@ -61,6 +61,8 @@ public final class ContentOutletService {
     private final V2Metrics metrics;
     // 可选（V55 后置过滤）：null = 不做拉黑过滤。用户偏好不进 AccessPolicy，见 BlockVisibilityPort 注释。
     private volatile com.feige.v2.content.port.BlockVisibilityPort blockVisibility;
+    // 可选（话题系统 v1）：null = 不解析话题名，出口回带空列表（纯内容单测环境零感知）。
+    private volatile com.feige.v2.content.port.TopicQueryPort topicQueries;
 
     public ContentOutletService(ContentRepository contents, ContentAccessPolicy access,
                                 ContentCacheKeyFactory keys, ContentCachePort cache,
@@ -95,6 +97,11 @@ public final class ContentOutletService {
     /** V55 拉黑可见性：装配期由 bootstrap 注入；未注入（纯内容单测/无 social 表环境）保持不过滤。 */
     public void setBlockVisibilityPort(com.feige.v2.content.port.BlockVisibilityPort port) {
         this.blockVisibility = port;
+    }
+
+    /** 话题名解析（2026-10-06）：装配期注入；未注入时出口的话题字段恒为空列表。 */
+    public void setTopicQueryPort(com.feige.v2.content.port.TopicQueryPort port) {
+        this.topicQueries = port;
     }
 
     // ------------------------------------------------------------------ 出口 1：详情
@@ -194,6 +201,7 @@ public final class ContentOutletService {
         ContentListAccess listAccess = access.canList(viewer, ContentListQueryContext.of(query, page.items()));
         long policyVersion = access.policyOf(query.tenantId()).policyVersion();
         List<Content> visible = filterBlocked(viewer, listAccess.allowed());
+        java.util.Map<PublicId, TopicRef> topicNames = resolveTopics(query.tenantId(), visible);
         List<ContentListItem> items = new ArrayList<>(visible.size());
         for (Content content : visible) {
             metrics.contentRead("feed");
@@ -205,9 +213,51 @@ public final class ContentOutletService {
                             content.summary(decision, settings.get().searchExcerptCodePoints()), author, policyVersion),
                     author, content.redactedTitle(decision), content.boardId(), content.createdAt(),
                     content.publishedAt(), content.pinned(), policyVersion, content.visibility().visibility(),
-                    content.mediaRefs().stream().map(ref -> ref.mediaId().value()).toList()));
+                    content.mediaRefs().stream().map(ref -> ref.mediaId().value()).toList(),
+                    topicsOf(content, topicNames)));
         }
         return new CursorPage<>(List.copyOf(items), page.nextCursor(), page.hasMore());
+    }
+
+    // ------------------------------------------------------------------ 话题名解析（展示性，失败降级）
+
+    /** 批量解析一页候选的话题名；端口缺席或查询失败返回空映射，读出口不因展示解析而失败。 */
+    private java.util.Map<PublicId, TopicRef> resolveTopics(long tenantId, List<Content> contentsInPage) {
+        com.feige.v2.content.port.TopicQueryPort port = this.topicQueries;
+        if (port == null || contentsInPage.isEmpty()) {
+            return java.util.Map.of();
+        }
+        java.util.Set<PublicId> all = new java.util.LinkedHashSet<>();
+        for (Content content : contentsInPage) {
+            all.addAll(content.topicIds());
+        }
+        if (all.isEmpty()) {
+            return java.util.Map.of();
+        }
+        try {
+            java.util.Map<PublicId, TopicRef> names = new java.util.LinkedHashMap<>();
+            for (com.feige.v2.content.port.TopicQueryPort.TopicSummary summary : port.findActiveByIds(tenantId, all)) {
+                names.put(summary.id(), new TopicRef(summary.id(), summary.name()));
+            }
+            return names;
+        } catch (RuntimeException ex) {
+            return java.util.Map.of();
+        }
+    }
+
+    /** 单条内容的挂载话题投影：死引用（话题已删/停用）静默丢弃，不阻断出口。 */
+    private List<TopicRef> topicsOf(Content content, java.util.Map<PublicId, TopicRef> topicNames) {
+        if (content.topicIds().isEmpty() || topicNames.isEmpty()) {
+            return List.of();
+        }
+        List<TopicRef> refs = new ArrayList<>(content.topicIds().size());
+        for (PublicId id : content.topicIds()) {
+            TopicRef ref = topicNames.get(id);
+            if (ref != null) {
+                refs.add(ref);
+            }
+        }
+        return refs;
     }
 
     /**
@@ -254,8 +304,10 @@ public final class ContentOutletService {
             return CursorPage.empty();
         }
         long policyVersion = access.policyOf(query.tenantId()).policyVersion();
+        List<Content> recalled = contents.findByIds(ids);
+        java.util.Map<PublicId, TopicRef> topicNames = resolveTopics(query.tenantId(), recalled);
         List<ContentListItem> items = new ArrayList<>();
-        for (Content content : contents.findByIds(ids)) {
+        for (Content content : recalled) {
             AccessDecision decision = access.canRead(viewer, content, AccessPurpose.USER_READ, null);
             if (!decision.allowed()) {
                 // ES 不可用降级到 SQL 时 filter 可能形同虚设，这里兜住第二条链路。
@@ -270,7 +322,8 @@ public final class ContentOutletService {
                             content.summary(decision, settings.get().searchExcerptCodePoints()), author, policyVersion),
                     author, content.redactedTitle(decision), content.boardId(), content.createdAt(),
                     content.publishedAt(), content.pinned(), policyVersion, content.visibility().visibility(),
-                    content.mediaRefs().stream().map(ref -> ref.mediaId().value()).toList()));
+                    content.mediaRefs().stream().map(ref -> ref.mediaId().value()).toList(),
+                    topicsOf(content, topicNames)));
         }
         return new CursorPage<>(List.copyOf(items), searchPage.nextCursor(), searchPage.hasMore());
     }
@@ -487,9 +540,10 @@ public final class ContentOutletService {
         OutletProjection note = content.repostOf() == null ? null
                 : OutletProjection.project(ContentOutlet.REPOST_NOTE, decision,
                         content.redactedRepostNote(decision), author, policyVersion);
+        java.util.Map<PublicId, TopicRef> topicNames = resolveTopics(content.tenantId(), List.of(content));
         return new ContentDetailView(content.id(), content.tenantId(), content.type(), content.status(),
                 content.revision(), policyVersion, body, note, content.redactedTitle(decision), content.repostOf(),
-                author, signedMedia, new ArrayList<>(content.topicIds()), content.boardId(),
+                author, signedMedia, topicsOf(content, topicNames), content.boardId(),
                 content.pinned(), content.collapsed(),
                 content.createdAt(), content.publishedAt(), decision.allowed() ? content.lostAndFoundInfo() : null,
                 comments.views(), comments.nextCursor(), cacheKey, fromCache,

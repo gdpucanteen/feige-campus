@@ -5645,6 +5645,11 @@ components:
         body: { type: string, maxLength: 20000, description: 被策略拒绝时不下发正文，只下发 excerpt 占位 }
         excerpt: { type: string, maxLength: 500 }
         mediaIds: { type: array, maxItems: 18, items: { $ref: '#/components/schemas/UuidV7' } }
+        topics:
+          type: array
+          maxItems: 10
+          items: { $ref: '#/components/schemas/TopicRef' }
+          description: 挂载的话题（含解析后的话题名）；无话题内容该字段缺席
         pollOptions: { type: array, maxItems: 10, items: { type: string, maxLength: 64 } }
         repostOf: { $ref: '#/components/schemas/UuidV7' }
         repostRoot: { $ref: '#/components/schemas/UuidV7' }
@@ -5654,6 +5659,13 @@ components:
         version: { type: integer, format: int64, description: 乐观锁版本，PATCH 需回传 }
         createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
         updatedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+    TopicRef:
+      type: object
+      required: [id, name]
+      additionalProperties: false
+      properties:
+        id: { $ref: '#/components/schemas/UuidV7' }
+        name: { type: string, minLength: 1, maxLength: 64 }
     ContentListResponse:
       type: object
       x-list: true
@@ -5681,6 +5693,14 @@ components:
             超过 9 个）返回 400。发布后按入参顺序作为内容图片，读侧经同一策略闸门签发。
         visibility: { $ref: '#/components/schemas/Visibility' }
         anonymous: { type: boolean, default: false }
+        topicIds:
+          type: array
+          maxItems: 10
+          items: { $ref: '#/components/schemas/UuidV7' }
+          description: |
+            挂载话题（2026-10-06 话题系统 v1）：每个 ID 必须是本租户 ACTIVE 话题，任一不存在或
+            已停用返回 400；重复 ID 去重后入库，上限 10 与领域一致。响应 Content.topics 回带
+            解析后的话题名。
         scheduledAt:
           $ref: '#/components/schemas/DateTimeRfc3339'
           description: |
@@ -5700,6 +5720,11 @@ components:
           maxItems: 9
           items: { $ref: '#/components/schemas/UuidV7' }
           description: 缺席 = 保留原媒体；空数组 = 显式清空；非空 = 整体替换（校验口径同 ContentCreateRequest.mediaIds）
+        topicIds:
+          type: array
+          maxItems: 10
+          items: { $ref: '#/components/schemas/UuidV7' }
+          description: 缺席 = 保留原话题；空数组 = 显式清空；非空 = 整体替换（存在性校验同 ContentCreateRequest.topicIds）
         expectedVersion: { type: integer, format: int64, description: 乐观锁版本 }
     ContentRepostRequest:
       type: object

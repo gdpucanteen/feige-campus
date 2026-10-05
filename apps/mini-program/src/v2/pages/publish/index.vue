@@ -108,6 +108,19 @@
         </view>
       </view>
 
+      <!-- 话题选择（话题系统 v1）：最多 10 个，接口缺席/失败时整行自然不出现 -->
+      <view v-if="topicOptions.length > 0" class="v2-publish__topics">
+        <view
+          v-for="topic in topicOptions"
+          :key="topic.id"
+          class="v2-publish__topic-chip feige-press"
+          :class="{ 'v2-publish__topic-chip--on': selectedTopicIds.includes(topic.id) }"
+          @tap="toggleTopic(topic.id)"
+        >
+          <text># {{ topic.name }}</text>
+        </view>
+      </view>
+
       <!-- 定时发布抽屉（Threads 式）：到点前内容保持不可见，审核通过后由平台调度扫描自动发布 -->
       <view v-if="scheduleOpen" class="v2-publish__schedule-mask" @tap="scheduleOpen = false">
         <view class="v2-publish__schedule" @tap.stop>
@@ -154,7 +167,7 @@ import { useFontScale } from '../../shared/theme'
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import Taro from '@tarojs/taro'
-import { createContent } from '../../services/api/content'
+import { createContent, topicsPager, type TopicSummary } from '../../services/api/content'
 import { generateIdempotencyKey } from '../../services/api/client'
 import type { Content } from '../../services/api/content'
 import { uploadMediaFile } from '../../services/api/media'
@@ -170,10 +183,38 @@ const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 const nickname = ref('')
 const authorInitial = computed(() => (nickname.value || '同').slice(0, 1).toUpperCase())
 
+// ---------- 话题选择（话题系统 v1）：契约 ContentCreateRequest.topicIds maxItems=10 ----------
+const MAX_TOPIC_COUNT = 10
+const topicOptions = ref<TopicSummary[]>([])
+const selectedTopicIds = ref<string[]>([])
+
+function toggleTopic(id: string): void {
+  const current = selectedTopicIds.value
+  if (current.includes(id)) {
+    selectedTopicIds.value = current.filter((existing) => existing !== id)
+    return
+  }
+  if (current.length >= MAX_TOPIC_COUNT) {
+    void Taro.showToast({ title: `最多选择 ${MAX_TOPIC_COUNT} 个话题`, icon: 'none' })
+    return
+  }
+  selectedTopicIds.value = [...current, id]
+}
+
+async function loadTopicOptions(): Promise<void> {
+  try {
+    const first = await topicsPager({ limit: 20 }).next()
+    topicOptions.value = first?.items ?? []
+  } catch {
+    // 话题未配置/接口异常：选择行不渲染，发布流程不受影响
+  }
+}
+
 onMounted(() => {
   restoreDraft()
   // 五态映射：草稿为空 → empty（待填写）；有草稿 → loading（就绪待发布）
   state.value = form.value.body.trim().length > 0 ? 'loading' : 'empty'
+  void loadTopicOptions()
   void (async () => {
     try {
       nickname.value = (await me()).nickname
@@ -421,6 +462,7 @@ async function handlePublish(): Promise<void> {
       .filter((item) => item.status === 'done' && item.mediaId)
       .map((item) => item.mediaId as string)
     if (canAttachMedia.value && mediaIds.length > 0) payload.mediaIds = mediaIds
+    if (selectedTopicIds.value.length > 0) payload.topicIds = [...selectedTopicIds.value]
     if (scheduledAt.value) payload.scheduledAt = scheduledAt.value.toISOString()
 
     // 幂等键跨重试复用（论坛 P1-21）：弱网下请求超时但服务端已落库时，"重试发布"若换新键
@@ -521,6 +563,24 @@ defineExpose({
     display: flex; align-items: center; gap: 40rpx;
     padding: 20rpx 8rpx 0;
     border-top: 1rpx solid var(--feige-border);
+  }
+  &__topics {
+    display: flex; flex-wrap: wrap; gap: 16rpx;
+    padding: 20rpx 8rpx 0;
+  }
+  &__topic-chip {
+    padding: 10rpx 24rpx;
+    background: var(--feige-surface-muted);
+    border: 1rpx solid var(--feige-border);
+    border-radius: var(--feige-radius-full);
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
+    color: var(--feige-text-secondary);
+  }
+  &__topic-chip--on {
+    background: var(--feige-primary-soft);
+    border-color: var(--feige-primary-lighter);
+    color: var(--feige-primary);
+    font-weight: 600;
   }
   &__tool { display: inline-flex; align-items: center; gap: 12rpx; }
   &__tool--disabled { opacity: 0.45; }

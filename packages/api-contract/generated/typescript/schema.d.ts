@@ -4408,6 +4408,8 @@ export interface components {
             body?: string;
             excerpt?: string;
             mediaIds?: components["schemas"]["UuidV7"][];
+            /** @description 挂载的话题（含解析后的话题名）；无话题内容该字段缺席 */
+            topics?: components["schemas"]["TopicRef"][];
             pollOptions?: string[];
             repostOf?: components["schemas"]["UuidV7"];
             repostRoot?: components["schemas"]["UuidV7"];
@@ -4423,6 +4425,10 @@ export interface components {
             version?: number;
             createdAt: components["schemas"]["DateTimeRfc3339"];
             updatedAt?: components["schemas"]["DateTimeRfc3339"];
+        };
+        TopicRef: {
+            id: components["schemas"]["UuidV7"];
+            name: string;
         };
         ContentListResponse: {
             items: components["schemas"]["Content"][];
@@ -4444,6 +4450,12 @@ export interface components {
             /** @default false */
             anonymous: boolean;
             /**
+             * @description 挂载话题（2026-10-06 话题系统 v1）：每个 ID 必须是本租户 ACTIVE 话题，任一不存在或
+             *     已停用返回 400；重复 ID 去重后入库，上限 10 与领域一致。响应 Content.topics 回带
+             *     解析后的话题名。
+             */
+            topicIds?: components["schemas"]["UuidV7"][];
+            /**
              * @description 定时发布（过审持有模型）：仅 requireReview 类型可带，必须晚于当前时刻且最远 30 天，
              *     否则 400。审核通过但未到点时内容保持 UNDER_REVIEW（不可见），到点由平台调度扫描翻
              *     PUBLISHED——发布时刻 = max(审批时刻, scheduledAt)。缺省 = 提交即走正常审核发布流。
@@ -4455,6 +4467,8 @@ export interface components {
             title?: string;
             /** @description 缺席 = 保留原媒体；空数组 = 显式清空；非空 = 整体替换（校验口径同 ContentCreateRequest.mediaIds） */
             mediaIds?: components["schemas"]["UuidV7"][];
+            /** @description 缺席 = 保留原话题；空数组 = 显式清空；非空 = 整体替换（存在性校验同 ContentCreateRequest.topicIds） */
+            topicIds?: components["schemas"]["UuidV7"][];
             /**
              * Format: int64
              * @description 乐观锁版本

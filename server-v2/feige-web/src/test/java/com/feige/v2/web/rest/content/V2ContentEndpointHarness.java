@@ -141,7 +141,7 @@ final class V2ContentEndpointHarness {
     static ContentListItem item(PublicId contentId, ContentType type, ContentStatus status,
                                 AuthorPresentation author, String title) {
         return new ContentListItem(contentId, type, status, allowedListProjection(), author, title, BOARD, T0, T0,
-                false, POLICY_VERSION, ContentVisibilitySnapshot.Visibility.SCHOOL_ONLY, List.of());
+                false, POLICY_VERSION, ContentVisibilitySnapshot.Visibility.SCHOOL_ONLY, List.of(), List.of());
     }
 
     static ContentDetailView detail(PublicId contentId, OutletProjection body, AuthorPresentation author) {

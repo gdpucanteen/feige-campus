@@ -244,8 +244,11 @@ public class V2ContentConfiguration {
     }
 
     @Bean
-    ContentApplicationService contentApplicationService(ContentConfiguration.ContentServices services) {
-        return services.contents();
+    ContentApplicationService contentApplicationService(ContentConfiguration.ContentServices services,
+            com.feige.v2.content.port.TopicQueryPort topicQueryPort) {
+        ContentApplicationService contents = services.contents();
+        contents.setTopicQueryPort(topicQueryPort);
+        return contents;
     }
 
     /** 定时发布到期扫描（过审持有模型）：多副本重复扫描由 applyScheduledPublish 的 CAS 裁决。 */
@@ -261,9 +264,11 @@ public class V2ContentConfiguration {
 
     @Bean
     ContentOutletService contentOutletService(ContentConfiguration.ContentServices services,
-            com.feige.v2.content.port.BlockVisibilityPort blockVisibility) {
+            com.feige.v2.content.port.BlockVisibilityPort blockVisibility,
+            com.feige.v2.content.port.TopicQueryPort topicQueryPort) {
         ContentOutletService outlets = services.outlets();
         outlets.setBlockVisibilityPort(blockVisibility);
+        outlets.setTopicQueryPort(topicQueryPort);
         return outlets;
     }
 

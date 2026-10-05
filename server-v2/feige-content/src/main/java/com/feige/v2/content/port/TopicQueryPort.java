@@ -1,6 +1,8 @@
 package com.feige.v2.content.port;
 
 import java.time.Instant;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 
 import com.feige.v2.kernel.id.PublicId;
@@ -19,6 +21,12 @@ public interface TopicQueryPort {
 
     /** @return 话题不存在或非 ACTIVE 时为 empty */
     Optional<TopicSummary> findActive(long tenantId, PublicId topicId);
+
+    /**
+     * 批量取活跃话题（读出口回带话题名用）。缺失/停用的话题不出现在结果里——
+     * 调用方据此对写路径做存在性校验（差集非空即 400），对读路径静默丢弃死引用。
+     */
+    List<TopicSummary> findActiveByIds(long tenantId, Collection<PublicId> topicIds);
 
     /** 话题广场/详情的最小投影。 */
     record TopicSummary(PublicId id, String name, long contentCount, Instant createdAt) {

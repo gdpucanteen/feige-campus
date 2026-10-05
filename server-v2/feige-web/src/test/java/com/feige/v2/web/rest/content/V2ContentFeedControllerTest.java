@@ -256,6 +256,6 @@ class V2ContentFeedControllerTest {
                 V2ContentEndpointHarness.BOARD, V2ContentEndpointHarness.T0, V2ContentEndpointHarness.T0, false,
                 V2ContentEndpointHarness.POLICY_VERSION,
                 com.feige.v2.contracts.access.ContentVisibilitySnapshot.Visibility.SCHOOL_ONLY,
-                java.util.List.of());
+                java.util.List.of(), java.util.List.of());
     }
 }

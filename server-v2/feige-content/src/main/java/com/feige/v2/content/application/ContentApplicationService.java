@@ -87,6 +87,33 @@ public final class ContentApplicationService {
         this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
     }
 
+    // 可选（话题系统 v1 写侧）：null = 跳过话题存在性校验（纯内容单测环境零感知）。
+    private volatile com.feige.v2.content.port.TopicQueryPort topicQueries;
+
+    /** 话题存在性校验端口：装配期由 bootstrap 注入；未注入时发布/编辑不校验话题引用。 */
+    public void setTopicQueryPort(com.feige.v2.content.port.TopicQueryPort port) {
+        this.topicQueries = port;
+    }
+
+    /**
+     * 话题引用存在性闸（发布/转发/编辑共用）：任一 ID 非本租户 ACTIVE 话题即 400。
+     * 引用完整性属于写路径事实，不是可见性策略，因此放应用服务而不是 AccessPolicy。
+     */
+    private void requireActiveTopics(long tenantId, java.util.List<PublicId> topicIds) {
+        com.feige.v2.content.port.TopicQueryPort port = this.topicQueries;
+        if (port == null || topicIds == null || topicIds.isEmpty()) {
+            return;
+        }
+        java.util.Set<PublicId> distinct = new java.util.LinkedHashSet<>(topicIds);
+        java.util.Set<PublicId> alive = new java.util.HashSet<>();
+        for (com.feige.v2.content.port.TopicQueryPort.TopicSummary summary : port.findActiveByIds(tenantId, distinct)) {
+            alive.add(summary.id());
+        }
+        if (!alive.containsAll(distinct)) {
+            throw ErrorCode.VALIDATION_FAILED.of("话题不存在或已停用，无法挂载");
+        }
+    }
+
     /** 管理动作词表：折叠只影响分发权重，下架会改变可读性，两者不能混成一个开关。 */
     public enum Moderation {
         PIN, UNPIN, COLLAPSE, EXPAND, HIDE, UNHIDE, ARCHIVE
@@ -111,6 +138,7 @@ public final class ContentApplicationService {
             if (cmd.type().adminOnly() && !ctx.administrative()) {
                 throw new V2Exception(ErrorCode.ACCESS_DENIED, "内容类型 " + cmd.type() + " 仅管理端可发布");
             }
+            requireActiveTopics(ctx.tenantId(), cmd.topicIds());
             SchoolAccessPolicy policy = currentPolicy(ctx.tenantId());
             PublicId contentId = PublicId.random();
             requireUsable(ctx.tenantId(), ctx.actorId(), cmd.media());
@@ -155,6 +183,7 @@ public final class ContentApplicationService {
                 throw new V2Exception(decision.errorCodeOrDefault(), "源内容当前不可转发");
             }
             activeAuthor(ctx);
+            requireActiveTopics(ctx.tenantId(), cmd.topicIds());
             SchoolAccessPolicy policy = currentPolicy(ctx.tenantId());
             PublicId contentId = PublicId.random();
             requireUsable(ctx.tenantId(), ctx.actorId(), cmd.media());
@@ -222,6 +251,9 @@ public final class ContentApplicationService {
             }
             if (cmd.media() != null) {
                 requireUsable(content.tenantId(), ctx.actorId(), cmd.media());
+            }
+            if (cmd.topicIds() != null) {
+                requireActiveTopics(content.tenantId(), cmd.topicIds());
             }
             ContentStatus before = content.status();
             long expectedLock = content.lockVersion();
@@ -473,7 +505,8 @@ public final class ContentApplicationService {
                             content.summary(decision, settings.get().searchExcerptCodePoints()), author, policyVersion),
                     author, content.redactedTitle(decision), content.boardId(), content.createdAt(),
                     content.publishedAt(), content.pinned(), policyVersion, content.visibility().visibility(),
-                    content.mediaRefs().stream().map(ref -> ref.mediaId().value()).toList()));
+                    content.mediaRefs().stream().map(ref -> ref.mediaId().value()).toList(),
+                    List.of()));
         }
         return new CursorPage<>(List.copyOf(items), page.nextCursor(), page.hasMore());
     }

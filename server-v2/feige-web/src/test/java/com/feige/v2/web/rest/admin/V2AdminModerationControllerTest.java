@@ -135,7 +135,7 @@ class V2AdminModerationControllerTest {
         var presentation = new com.feige.v2.content.application.AuthorPresentation(EXPOSED_AUTHOR, "作者甲", false,
                 com.feige.v2.contracts.access.VerificationStatus.VERIFIED);
         var noMedia = java.util.Collections.<com.feige.v2.content.port.MediaAccessPort.SignedMedia>emptyList();
-        var noTopics = java.util.Collections.<PublicId>emptyList();
+        var noTopics = java.util.Collections.<com.feige.v2.content.application.TopicRef>emptyList();
         var noComments = java.util.Collections.<com.feige.v2.content.application.ContentDetailView.CommentView>emptyList();
         when(contents.reviewDetail(any(), eq(CONTENT_ID))).thenReturn(
                 new com.feige.v2.content.application.ContentDetailView(CONTENT_ID, 101L,
@@ -166,7 +166,7 @@ class V2AdminModerationControllerTest {
     @DisplayName("GET /admin/contents/{id}：领域返回缺失作者时 fail-closed，不生成空作者对象")
     void missingAuthorIsRejectedInsteadOfFakingAuthor() throws Exception {
         var noMedia = java.util.Collections.<com.feige.v2.content.port.MediaAccessPort.SignedMedia>emptyList();
-        var noTopics = java.util.Collections.<PublicId>emptyList();
+        var noTopics = java.util.Collections.<com.feige.v2.content.application.TopicRef>emptyList();
         var noComments = java.util.Collections.<com.feige.v2.content.application.ContentDetailView.CommentView>emptyList();
         when(contents.reviewDetail(any(), eq(CONTENT_ID))).thenReturn(
                 new com.feige.v2.content.application.ContentDetailView(CONTENT_ID, 101L,

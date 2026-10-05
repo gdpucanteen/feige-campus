@@ -175,7 +175,7 @@ public class V2ContentController {
     public ContentView createContent(@RequestBody @Valid ContentCreateRequest body, HttpServletRequest request) {
         CommandContext ctx = commandContext(request);
         ContentOperationResult posted = contents.publish(ctx, new ContentCommands.Publish(
-                typeOf(body.kind()), body.boardId(), body.title(), List.of(), body.body(),
+                typeOf(body.kind()), body.boardId(), body.title(), body.topicIds(), body.body(),
                 attachableMedia(ctx, body.mediaIds()),
                 domainVisibility(body.visibility()), Boolean.TRUE.equals(body.anonymous()), null,
                 body.scheduledAt()));
@@ -204,15 +204,15 @@ public class V2ContentController {
     public ContentView updateContent(@PathVariable String id, @RequestBody @Valid ContentUpdateRequest body,
                                      HttpServletRequest request) {
         CommandContext ctx = commandContext(request);
-        if (body.body() == null && body.title() == null && body.mediaIds() == null) {
-            // 三项都缺省就等于一次空写：领域会把"不改写"如实执行，但 revision 仍会推进，
+        if (body.body() == null && body.title() == null && body.mediaIds() == null && body.topicIds() == null) {
+            // 各项都缺省就等于一次空写：领域会把"不改写"如实执行，但 revision 仍会推进，
             // 一次误发的 PATCH 不该让内容多一个版本并重投索引事件。
-            throw ErrorCode.VALIDATION_FAILED.of("body、title、mediaIds 至少给一项：编辑用例只改写正文、标题与媒体");
+            throw ErrorCode.VALIDATION_FAILED.of("body、title、mediaIds、topicIds 至少给一项：编辑用例只改写这些字段");
         }
         // 缺席 = 不改写（领域约定 null）；只有请求真的带来 mediaIds 才解析成媒体事实（含空数组清空）。
         List<MediaRef> media = body.mediaIds() == null ? null : attachableMedia(ctx, body.mediaIds());
         ContentOperationResult edited = contents.edit(ctx, requireId(id),
-                new ContentCommands.Edit(body.body(), media, null, body.title()),
+                new ContentCommands.Edit(body.body(), media, body.topicIds(), body.title()),
                 body.expectedVersion());
         return readBack(ctx, edited);
     }
@@ -255,16 +255,18 @@ public class V2ContentController {
                                        @Size(max = 120) String title,
                                        @NotBlank @Size(max = 20_000) String body,
                                        @Size(max = 9) List<PublicId> mediaIds,
+                                       @Size(max = 10) List<PublicId> topicIds,
                                        Visibility visibility, Boolean anonymous,
                                        Instant scheduledAt) {
     }
 
     /**
      * 契约 {@code ContentUpdateRequest}（{@code expectedVersion} 必填，处理口径见 {@link #updateContent}）。
-     * {@code mediaIds} 缺席 = 保留原媒体，空数组 = 清空，非空 = 整体替换。
+     * {@code mediaIds}/{@code topicIds} 缺席 = 保留原值，空数组 = 清空，非空 = 整体替换。
      */
     public record ContentUpdateRequest(@Size(max = 20_000) String body, @Size(max = 120) String title,
                                        @Size(max = 9) List<PublicId> mediaIds,
+                                       @Size(max = 10) List<PublicId> topicIds,
                                        @NotNull @Positive Long expectedVersion) {
     }
 
@@ -304,8 +306,13 @@ public class V2ContentController {
      */
     public record ContentView(String id, String kind, String state, String visibility, String boardId,
                               AuthorView author, String title, String body, String excerpt, List<String> mediaIds,
+                              List<TopicView> topics,
                               String repostOf, boolean accessGranted, Long policyVersion, Long version,
                               Instant createdAt) {
+    }
+
+    /** 契约 {@code TopicRef}：内容挂载话题的对外投影（话题系统 v1）。 */
+    public record TopicView(String id, String name) {
     }
 
     /**
@@ -336,7 +343,7 @@ public class V2ContentController {
         return new ContentView(text(detail.contentId()), kindOf(detail.type()), stateOf(detail.status()),
                 nameOf(detail.visibility()), text(detail.boardId()), authorOf(detail.author()), detail.title(),
                 granted ? projected : null, granted ? null : projected,
-                mediaIdsOf(detail), text(detail.sourceContentId()), granted,
+                mediaIdsOf(detail), topicsOf(detail.topics()), text(detail.sourceContentId()), granted,
                 detail.policyVersion(), detail.revision(), detail.createdAt());
     }
 
@@ -346,8 +353,16 @@ public class V2ContentController {
         return new ContentView(text(item.contentId()), kindOf(item.type()), stateOf(item.status()),
                 nameOf(item.visibility()), text(item.boardId()), authorOf(item.author()), item.title(),
                 null, excerpt == null ? null : excerpt.text(),
-                item.mediaIds().isEmpty() ? null : item.mediaIds(), null,
+                item.mediaIds().isEmpty() ? null : item.mediaIds(), topicsOf(item.topics()), null,
                 excerpt != null && excerpt.allowed(), item.policyVersion(), null, item.createdAt());
+    }
+
+    /** 话题投影 → 契约形状：空列表省略字段（无话题内容不带空数组噪音）。 */
+    private static List<TopicView> topicsOf(List<com.feige.v2.content.application.TopicRef> topics) {
+        if (topics == null || topics.isEmpty()) {
+            return null;
+        }
+        return topics.stream().map(ref -> new TopicView(ref.id().value(), ref.name())).toList();
     }
 
     // ------------------------------------------------------------------ 私有

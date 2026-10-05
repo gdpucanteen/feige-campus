@@ -32,7 +32,7 @@ public record ContentDetailView(
         PublicId sourceContentId,
         AuthorPresentation author,
         List<MediaAccessPort.SignedMedia> media,
-        List<PublicId> topicIds,
+        List<TopicRef> topics,
         PublicId boardId,
         boolean pinned,
         boolean collapsed,
@@ -47,7 +47,7 @@ public record ContentDetailView(
 
     public ContentDetailView {
         comments = comments == null ? List.of() : List.copyOf(comments);
-        topicIds = topicIds == null ? List.of() : List.copyOf(topicIds);
+        topics = topics == null ? List.of() : List.copyOf(topics);
         media = media == null ? List.of() : List.copyOf(media);
         if (body != null && !body.allowed() && !comments.isEmpty()) {
             throw new V2Exception(ErrorCode.CONTENT_VISIBILITY_DENIED, "详情正文被拒却携带了评论列表，已阻断输出");
