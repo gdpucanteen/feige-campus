@@ -104,6 +104,9 @@ export default defineConfig(async (merge) => {
     h5: {
       publicPath: '/',
       staticDirectory: 'static',
+      // css 产物名带 contenthash：nginx 对 .css 发 30 天 immutable，无哈希文件名会让
+      // 发版后老用户拿旧样式（webpackChain 的 css 插件名在 H5 侧未命中，走官方配置项）
+      outputPaths: { css: 'css/[name].[contenthash].css' },
       router: {
         mode: 'hash',
         // Stable public H5 routes share the low-code runtime host.
@@ -117,6 +120,23 @@ export default defineConfig(async (merge) => {
           path.resolve(__dirname, '..', '..', '..', 'packages'),
           path.resolve(__dirname, '..', 'node_modules', '@feige'),
         ],
+      },
+      // 发版缓存正确性（2026-10-05 实测缺陷）：nginx 对 .js/.css 发 30 天 immutable，
+      // 而 chunk 文件名无内容哈希（938.css 这类数字 ID 名）——每次 H5 发版，老用户都会
+      // 拿到 30 天缓存的旧样式配新 JS（本轮冒烟即现场：新样式 40 分钟后仍不生效）。
+      // css/js 文件名加 contenthash 后，immutable 缓存语义才成立。
+      webpackChain(chain: WebpackChainStub) {
+        const cssPlugin =
+          chain.plugins.get('MiniCssExtractPlugin') || chain.plugins.get('miniCssExtractPlugin')
+        cssPlugin?.tap((args) => {
+          if (Array.isArray(args)) {
+            for (const a of args) {
+              if (a) a.filename = 'css/[name].[contenthash].css'
+            }
+          }
+          return args
+        })
+        chain.output.filename('js/[name].[contenthash].js')
       },
       // 本地 H5 联调与同源部署同构：请求打到 dev server，由 proxy 转发到本机后端。
       // （若 Taro 版本透传 devServer 配置有变，退路是 TARO_APP_API=http://localhost:8092，

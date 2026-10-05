@@ -1311,10 +1311,21 @@ onMounted(() => {
 .v2-detail__author-id { display: flex; align-items: center; gap: 8rpx; }
 .v2-detail__author-verified { width: 26rpx; height: 26rpx; }
 .v2-detail__author-main { display: flex; flex-direction: column; gap: 4rpx; min-width: 0; }
-.v2-detail__author-handle { font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); font-weight: 700; }
-.v2-detail__author-sub { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+.v2-detail__author-handle { font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); font-weight: 700; white-space: nowrap; }
+.v2-detail__author-sub { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); white-space: nowrap; }
 
 /* Threads 式小胶囊按钮：反色实心（关注）/ 描边（私信） */
+/* H5 注意：taro-button-core 自带微信兼容的块级默认宽 + shadow 内建 min-width，
+   不压回去会把 flex 行里的作者列挤成一字竖排（运行时冒烟实测）。
+   max-width 封顶 + 作者列 nowrap：宁可裁剪也不竖排。 */
+.v2-detail__follow-btn,
+.v2-detail__dm-btn {
+  width: fit-content;
+  min-width: 0;
+  max-width: 160rpx;
+  padding-left: 24rpx;
+  padding-right: 24rpx;
+}
 .v2-detail__follow-btn {
   margin: 0; padding: 0 30rpx; height: 60rpx; line-height: 60rpx;
   background: var(--feige-text); color: var(--feige-bg);
