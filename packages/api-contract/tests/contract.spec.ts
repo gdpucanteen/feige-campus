@@ -67,6 +67,9 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/contents/{id}/repost': ['post'],
   '/api/v2/contents/{id}/reports': ['post'],
   '/api/v2/feed': ['get'],
+  // 2026-10-06 批次：话题系统 v1 读路径（话题广场 + 话题内容流；后端 V2TopicController）
+  '/api/v2/topics': ['get'],
+  '/api/v2/topics/{id}/contents': ['get'],
   '/api/v2/users/{id}/contents': ['get'],
   '/api/v2/contents/{id}/comments': ['post', 'get'],
   '/api/v2/comments/{id}': ['delete'],
@@ -244,7 +247,8 @@ const TABLE_ADMIN_COUNT = TABLE_OPERATIONS.filter((entry) => entry.path.startsWi
 // 2026-09-30：+1 adminListReports（举报裁决队列），42 → 43。
 // 2026-09-30 二手闲置审核流：+1 商品审核队列（GET /admin/secondhand/listings，state 默认 REVIEWING）= 44。
 // 2026-10-04 互动明细读端（GET /reactions/{targetType}/{targetId}/actors）：45 个列表操作
-const EXPECTED_LIST_OPERATIONS = 46
+// 2026-10-06 话题系统 v1 读路径：+2（GET /topics 话题广场 + GET /topics/{id}/contents 话题内容流）= 48
+const EXPECTED_LIST_OPERATIONS = 48
 /** 幂等键由适配器从供应商通知 ID 派生的封闭例外清单（除此以外一律 required: true）。 */
 const DERIVED_IDEMPOTENCY_OPERATIONS = ['wechatPayCallback', 'tianquePayCallback']
 /** Closed, endpoint-specific exception: a transactional unique key rejects duplicate order/participant ratings. */
@@ -492,7 +496,8 @@ describe('V2 路由表', () => {
     // 2026-10-05 跑腿去支付：+1 POST /errand/orders/{id}/pay（发布者支付意图），191 → 192。
     // 2026-10-05 用户拉黑：+2 GET/POST /users/blocks（清单 + 状态设置），192 → 194。
     // 2026-10-05 微信无感登陆：+1 POST /auth/wechat/session（weapp 专用），194 → 195
-    expect(TABLE_OPERATIONS.length).toBe(195)
+    // 2026-10-06 话题系统 v1：+2 GET /topics + GET /topics/{id}/contents（读路径，无写口），195 → 197
+    expect(TABLE_OPERATIONS.length).toBe(197)
   })
 
   it('每个操作都有全局唯一且小驼峰的 operationId', () => {

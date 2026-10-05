@@ -575,6 +575,55 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/topics": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 话题广场
+         * @description 活跃话题分页（UUIDv7 时间序倒序，新话题在前）。contentCount 为该话题下已发布
+         *     内容的引用数，仅作展示，不是分页排序键。话题由管理侧维护，客户端无创建入口；
+         *     未配置话题数据时返回空页而不是错误。
+         */
+        get: operations["listTopics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/topics/{id}/contents": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 话题内容流
+         * @description 话题下的内容列表：与 /feed 同一套访问策略、游标分页与拉黑后置过滤。
+         *     话题不存在或非 ACTIVE 按 404；话题存在但暂无已发布内容返回空页。
+         */
+        get: operations["listTopicContents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/users/blocks": {
         parameters: {
             query?: never;
@@ -587,9 +636,9 @@ export interface paths {
         };
         /**
          * 我拉黑的人
-         * @description 当前用户拉黑的人，ID 倒序游标分页。拉黑的可见性效果当前只有 DM 禁发
-         *     （双向静默：任一方向拉黑即双向禁发，65_006 USER_BLOCKED）；内容 feed 的
-         *     互相不可见不在本批建模，客户端不得宣称"看不到对方帖子"。
+         * @description 当前用户拉黑的人，ID 倒序游标分页。拉黑的可见性效果：双向 DM 禁发
+         *     （任一方向拉黑即双向禁发，65_006 USER_BLOCKED）+ 内容列表出口互不可见
+         *     （与 feed 同一口径的后置过滤，直链详情不在此语义内）。
          */
         get: operations["listBlockedUsers"];
         put?: never;
@@ -597,8 +646,8 @@ export interface paths {
          * 拉黑 / 解除拉黑（状态设置，幂等）
          * @description 与 followUser 同型的状态设置范式：一个动作同时表达拉黑（blocked=true）与解除
          *     （blocked=false），重复设置返回同一状态。拉黑后双向 DM 禁发（65_006 USER_BLOCKED，
-         *     发送守卫在任何写之前拒绝，文案区分是谁拉的）；不能拉黑自己（400）。同一
-         *     Idempotency-Key 重放返回同一状态。内容 feed 互不可见不在本批建模。
+         *     发送守卫在任何写之前拒绝，文案区分是谁拉的）+ 内容列表出口互不可见；不能拉黑
+         *     自己（400）。同一 Idempotency-Key 重放返回同一状态。
          */
         post: operations["setUserBlocked"];
         delete?: never;
@@ -4559,6 +4608,20 @@ export interface components {
             userId: components["schemas"]["UuidV7"];
             blockedAt: components["schemas"]["DateTimeRfc3339"];
         };
+        TopicSummary: {
+            id: components["schemas"]["UuidV7"];
+            name: string;
+            /**
+             * Format: int64
+             * @description 该话题下已发布内容的引用数（展示用计数，非分页键）
+             */
+            contentCount: number;
+        };
+        TopicListResponse: {
+            items: components["schemas"]["TopicSummary"][];
+            nextCursor?: components["schemas"]["CursorOrNull"];
+            hasMore: components["schemas"]["HasMore"];
+        };
         UserBlockListResponse: {
             items: components["schemas"]["UserBlock"][];
             nextCursor?: components["schemas"]["CursorOrNull"];
@@ -8317,6 +8380,65 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+        };
+    };
+    listTopics: {
+        parameters: {
+            query?: {
+                /** @description 不透明游标（上一次响应的 nextCursor）；缺省表示第一页。禁止 page/size/offset。 */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description 单页条数 */
+                limit?: components["parameters"]["Limit"];
+            };
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 话题游标分页 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TopicListResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    listTopicContents: {
+        parameters: {
+            query?: {
+                /** @description 不透明游标（上一次响应的 nextCursor）；缺省表示第一页。禁止 page/size/offset。 */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description 单页条数 */
+                limit?: components["parameters"]["Limit"];
+            };
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 内容游标分页 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContentListResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
         };
     };
     listBlockedUsers: {

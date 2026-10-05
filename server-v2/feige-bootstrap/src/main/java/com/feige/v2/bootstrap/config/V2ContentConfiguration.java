@@ -273,6 +273,21 @@ public class V2ContentConfiguration {
         return new com.feige.v2.infrastructure.db.social.JooqBlockVisibilityAdapter(dsl);
     }
 
+    /** 话题系统 v1 读路径：topic/content_topic 直查 + 复用共享的列表出口。 */
+    @Bean
+    com.feige.v2.content.application.TopicQueryService topicQueryService(
+            com.feige.v2.content.port.TopicQueryPort topicQueryPort,
+            ContentOutletService contentOutletService,
+            java.util.function.Supplier<com.feige.v2.content.config.ContentPolicyConfiguration> settings) {
+        return new com.feige.v2.content.application.TopicQueryService(topicQueryPort,
+                contentOutletService, settings);
+    }
+
+    @Bean
+    com.feige.v2.content.port.TopicQueryPort topicQueryPort(org.jooq.DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.content.JooqTopicQueryAdapter(dsl);
+    }
+
     /** 交付层需要单独做判定时（如新出口接入检查）只允许复用这份实例，不得自行 new。 */
     @Bean
     ContentAccessPolicy contentAccessPolicy(ContentConfiguration.ContentServices services) {

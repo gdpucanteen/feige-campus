@@ -1,0 +1,54 @@
+package com.feige.v2.content.application;
+
+import java.util.Objects;
+import java.util.function.Supplier;
+
+import com.feige.v2.contracts.access.ViewerAccess;
+import com.feige.v2.content.config.ContentPolicyConfiguration;
+import com.feige.v2.content.domain.ContentListQuery;
+import com.feige.v2.content.port.TopicQueryPort;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
+
+/**
+ * 话题读用例（2026-10-06 话题系统 v1）：话题广场、话题详情、话题内容流。
+ *
+ * <p>话题流与 /feed 共用同一份 {@link ContentOutletService} 出口——访问策略、
+ * 拉黑后置过滤、游标分页、缓存键全部同口径，这里只多一个"话题必须存在且 ACTIVE"的
+ * 404 前置闸（话题维度是路由事实，不是权限判断，因此不进 AccessPolicy）。
+ */
+public final class TopicQueryService {
+
+    private static final int MAX_PAGE_SIZE = 100;
+
+    private final TopicQueryPort topics;
+    private final ContentOutletService outlets;
+    private final Supplier<ContentPolicyConfiguration> settings;
+
+    public TopicQueryService(TopicQueryPort topics, ContentOutletService outlets,
+                             Supplier<ContentPolicyConfiguration> settings) {
+        this.topics = Objects.requireNonNull(topics, "topics");
+        this.outlets = Objects.requireNonNull(outlets, "outlets");
+        this.settings = Objects.requireNonNull(settings, "settings");
+    }
+
+    /** 话题广场：ACTIVE 话题分页，新创建在前；未配置话题数据时自然返回空页。 */
+    public CursorPage<TopicQueryPort.TopicSummary> listTopics(long tenantId, String cursor, int limit) {
+        return topics.listActive(tenantId, cursor, Math.max(1, Math.min(limit, MAX_PAGE_SIZE)));
+    }
+
+    /** 话题详情：不存在或非 ACTIVE 统一 404，不区分两种缺失。 */
+    public TopicQueryPort.TopicSummary topicDetail(long tenantId, PublicId topicId) {
+        return topics.findActive(tenantId, Objects.requireNonNull(topicId, "topicId"))
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("话题不存在: " + topicId.value()));
+    }
+
+    /** 话题内容流：先过 404 闸，再走与 feed 完全相同的列表出口（含拉黑后置过滤）。 */
+    public CursorPage<ContentListItem> topicFeed(ViewerAccess viewer, long tenantId, PublicId topicId,
+                                                 String cursor, int limit) {
+        topicDetail(tenantId, topicId);
+        return outlets.list(viewer, ContentListQuery.topic(tenantId, topicId, cursor,
+                settings.get().clampPageSize(limit)));
+    }
+}

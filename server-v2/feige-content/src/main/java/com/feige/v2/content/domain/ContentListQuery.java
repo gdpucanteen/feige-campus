@@ -74,6 +74,12 @@ public record ContentListQuery(Scope scope, long tenantId, PublicId authorId, Pu
         return new ContentListQuery(Scope.FEED, tenantId, null, null, null, cursor, limit, true, kind);
     }
 
+    /** 话题内容流：候选 = content_topic 关联的本校已发布内容，策略与 feed 同口径。 */
+    public static ContentListQuery topic(long tenantId, PublicId topicId, String cursor, int limit) {
+        return new ContentListQuery(Scope.TOPIC, tenantId, null, null,
+                java.util.Objects.requireNonNull(topicId, "topicId"), cursor, limit, true);
+    }
+
     public static ContentListQuery following(long tenantId, PublicId viewerId, String cursor, int limit) {
         return new ContentListQuery(Scope.FOLLOWING, tenantId,
                 java.util.Objects.requireNonNull(viewerId, "viewerId"), null, null, cursor, limit, true);

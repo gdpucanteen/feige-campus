@@ -16,7 +16,7 @@ const { taro, contentApi } = vi.hoisted(() => ({
     navigateTo: vi.fn(),
     useReachBottom: vi.fn(),
   },
-  contentApi: { searchContents: vi.fn() },
+  contentApi: { searchContents: vi.fn(), topicsPager: vi.fn() },
 }))
 
 vi.mock('@tarojs/taro', () => ({ default: taro, useReachBottom: taro.useReachBottom }))
@@ -49,9 +49,49 @@ async function mountPage(): Promise<VueWrapper<unknown>> {
 beforeEach(() => {
   vi.clearAllMocks()
   taro.getStorageSync.mockReturnValue('')
+  // 话题入口（话题系统 v1）：默认给空页，个别用例自行覆盖
+  contentApi.topicsPager.mockReturnValue({
+    next: () => Promise.resolve({ items: [], hasMore: false }),
+  })
 })
 
 describe('v2 内容搜索页', () => {
+  it('热门话题入口：未搜索时渲染 #话题 chips，点击进话题流；话题接口失败静默', async () => {
+    contentApi.topicsPager.mockReturnValue({
+      next: () => Promise.resolve({
+        items: [{ id: 't-1', name: '校园树洞', contentCount: 3 }],
+        hasMore: false,
+      }),
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { hotTopics: Array<{ id: string; name: string }>; openTopic: (t: { id: string; name: string }) => void }
+    await flushPromises()
+    expect(vm.hotTopics).toHaveLength(1)
+    expect(wrapper.text()).toContain('热门话题')
+    expect(wrapper.text()).toContain('# 校园树洞')
+
+    vm.openTopic(vm.hotTopics[0])
+    expect(taro.navigateTo).toHaveBeenCalledWith({
+      url: '/v2/pages/topic-feed/index?id=t-1&name=' + encodeURIComponent('校园树洞'),
+    })
+    wrapper.unmount()
+
+    // 话题接口失败：搜索页本体不受影响，仍可正常搜索
+    contentApi.topicsPager.mockReturnValue({
+      next: () => Promise.reject(new Error('topics down')),
+    })
+    contentApi.searchContents.mockResolvedValue({
+      items: [result('c-1', { title: '考研资料' })],
+      nextCursor: null,
+      hasMore: false,
+    })
+    const fallback = await mountPage()
+    const fallbackVm = fallback.vm as unknown as { query: string; handleSearch: () => Promise<void>; state: string }
+    fallbackVm.query = '考研'
+    await fallbackVm.handleSearch()
+    expect(fallbackVm.state).toBe('success')
+    fallback.unmount()
+  })
   it('初始即 empty（不自动搜索）；空关键词不发请求', async () => {
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as { state: string; query: string; handleSearch: () => Promise<void> }

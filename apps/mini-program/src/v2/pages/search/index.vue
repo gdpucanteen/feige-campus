@@ -28,6 +28,17 @@
         <view class="feige-empty__icon"><view class="feige-i feige-i-search-gray v2-search__empty-glyph" /></view>
         <text class="feige-empty__title">{{ searched ? '没有找到相关内容' : '输入关键词搜索内容' }}</text>
       </view>
+      <view v-if="!searched && hotTopics.length > 0" class="v2-search__topics">
+        <view class="v2-search__topics-head"><text class="v2-search__topics-title">热门话题</text></view>
+        <view class="v2-search__topics-chips">
+          <text
+            v-for="topic in hotTopics"
+            :key="topic.id"
+            class="v2-search__chip v2-search__chip--topic"
+            @tap="openTopic(topic)"
+          ># {{ topic.name }}</text>
+        </view>
+      </view>
       <view v-if="!searched && history.length > 0" class="v2-search__history">
         <view class="v2-search__history-head">
           <text class="v2-search__history-title">搜索历史</text>
@@ -81,8 +92,7 @@ import { useFontScale } from '../../shared/theme'
  */
 import { onMounted, ref } from 'vue'
 import Taro, { useReachBottom } from '@tarojs/taro'
-import { searchContents } from '../../services/api/content'
-import type { Content } from '../../services/api/content'
+import { searchContents, topicsPager, type Content, type TopicSummary } from '../../services/api/content'
 import { errorTextOf, STUDENT_VERIFY_GUIDE_TEXT, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 
@@ -107,6 +117,22 @@ const moreError = ref('')
 // ---------- 搜索历史（本地最近 10 条，纯客户端无需契约） ----------
 const HISTORY_KEY = 'v2_search_history'
 const history = ref<string[]>(readHistory())
+
+// ---------- 热门话题（话题系统 v1 入口）：未搜索时展示，失败静默不打扰搜索 ----------
+const hotTopics = ref<TopicSummary[]>([])
+
+async function loadHotTopics(): Promise<void> {
+  try {
+    const first = await topicsPager({ limit: 8 }).next()
+    hotTopics.value = first?.items ?? []
+  } catch {
+    // 话题未配置/接口异常：入口自然缺席，不给搜索页制造错误态
+  }
+}
+
+function openTopic(topic: TopicSummary): void {
+  Taro.navigateTo({ url: `/v2/pages/topic-feed/index?id=${topic.id}&name=${encodeURIComponent(topic.name)}` })
+}
 
 function readHistory(): string[] {
   try {
@@ -213,6 +239,7 @@ defineExpose({
   searched,
   items,
   history,
+  hotTopics,
   clearHistory,
   handleSearch,
   loadMore,
@@ -225,6 +252,7 @@ defineExpose({
 
 onMounted(() => {
   // 初始态即 empty：搜索页没有"自动加载全部"的语义
+  void loadHotTopics()
 })
 </script>
 
@@ -303,6 +331,11 @@ onMounted(() => {
     overflow: hidden;
   }
   &__history { padding: 8rpx 28rpx 40rpx; display: flex; flex-direction: column; gap: 18rpx; }
+  &__topics { padding: 8rpx 28rpx 8rpx; display: flex; flex-direction: column; gap: 18rpx; }
+  &__topics-head { display: flex; align-items: center; }
+  &__topics-title { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__topics-chips { display: flex; flex-wrap: wrap; gap: 16rpx; }
+  &__chip--topic { color: var(--feige-primary); border-color: var(--feige-primary-lighter); }
   &__history-head { display: flex; justify-content: space-between; align-items: center; }
   &__history-title { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__history-clear { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }

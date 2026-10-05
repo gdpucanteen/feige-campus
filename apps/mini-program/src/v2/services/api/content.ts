@@ -31,6 +31,8 @@ export const CONTENT_PATHS = {
   comment: (id: string) => `/api/v2/comments/${seg(id)}`,
   replies: (id: string) => `/api/v2/comments/${seg(id)}/replies`,
   feed: '/api/v2/feed',
+  topics: '/api/v2/topics',
+  topicContents: (id: string) => `/api/v2/topics/${seg(id)}/contents`,
   userContents: (id: string) => `/api/v2/users/${seg(id)}/contents`,
   searchContents: '/api/v2/search/contents',
   reactions: '/api/v2/reactions',
@@ -58,6 +60,18 @@ export const CONTENT_PATHS = {
 
 export function feedPager(query: { cursor?: string; limit?: number; tab?: 'RECOMMEND' | 'FOLLOWING' | 'SCHOOL' } = {}): CursorPager<Content> {
   return apiClient.pager<Content>(CONTENT_PATHS.feed, query as QueryParams)
+}
+
+export type TopicSummary = Schemas['TopicSummary']
+
+/** 话题广场：ACTIVE 话题，新创建在前；计数仅展示。 */
+export function topicsPager(query: { cursor?: string; limit?: number } = {}): CursorPager<TopicSummary> {
+  return apiClient.pager<TopicSummary>(CONTENT_PATHS.topics, query as QueryParams)
+}
+
+/** 话题内容流：与 feed 同一套 Content 视图与策略口径。 */
+export function topicContentsPager(topicId: string, query: { cursor?: string; limit?: number } = {}): CursorPager<Content> {
+  return apiClient.pager<Content>(CONTENT_PATHS.topicContents(topicId), query as QueryParams)
 }
 
 export function listFeed(query: { cursor?: string; limit?: number; tab?: 'RECOMMEND' | 'FOLLOWING' | 'SCHOOL' } = {}): Promise<CursorPage<Content>> {

@@ -20,6 +20,9 @@ export default defineAppConfig({
     'v2/pages/content-detail/index',
     'v2/pages/publish/index',
     'v2/pages/search/index',
+    // 话题系统 v1（2026-10-06）：话题广场 + 话题内容流（GET /topics、GET /topics/{id}/contents）
+    'v2/pages/topics/index',
+    'v2/pages/topic-feed/index',
     // → 私信 →
     'v2/pages/chat/index',
     // → 社区与校园 →
