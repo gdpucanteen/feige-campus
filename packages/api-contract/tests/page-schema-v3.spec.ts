@@ -220,6 +220,12 @@ describe('Lowcode Page Schema v3', () => {
     expect(codesOf(schema)).toContain('FORBIDDEN_PARAM_FIELD')
   })
 
+  it('accepts the registered mini-program lowcode host route with its pageKey query', () => {
+    const schema = baseSchema()
+    ;((schema.pageMeta as Json).route as Json).miniProgram = '/v2/pages/lowcode/index?pageKey=home'
+    const result = validateLowcodePageSchema(schema)
+    expect(result.ok).toBe(true)
+  })
   it('target 声明的端必须有对应路由', () => {
     const schema = baseSchema()
     schema.target = ['mini-program']

@@ -29,6 +29,11 @@
             <view v-if="authorSnapshot?.verification === 'VERIFIED'" class="feige-i feige-i-verified-indigo v2-user__verified" />
           </view>
           <text class="v2-user__meta">{{ verificationLabel }}{{ itemTotalText }}</text>
+          <!-- Threads 式计数行：关注/粉丝可点进列表页 -->
+          <view class="v2-user__counts">
+            <text class="v2-user__count" @tap="openFollows('FOLLOWING')"><text class="v2-user__count-num">{{ followingCount }}</text> 关注</text>
+            <text class="v2-user__count" @tap="openFollows('FOLLOWERS')"><text class="v2-user__count-num">{{ followersCount }}</text> 粉丝</text>
+          </view>
         </view>
       </view>
 
@@ -69,7 +74,7 @@ import { useFontScale } from '../../shared/theme'
  */
 import { computed, onMounted, ref } from 'vue'
 import Taro from '@tarojs/taro'
-import { createDmConversation, setFollow, userContentsPager } from '../../services/api/content'
+import { createDmConversation, listFollows, setFollow, userContentsPager } from '../../services/api/content'
 import type { Content } from '../../services/api/content'
 import type { CursorPager } from '../../services/api/client'
 import { me } from '../../services/api/identity'
@@ -126,6 +131,26 @@ const verificationLabel = computed(() => {
 
 /** 帖子小计（Threads 主页的 "N 帖子" 行）。 */
 const itemTotalText = computed(() => (items.value.length > 0 ? ` · ${items.value.length} 帖子` : ''))
+
+// 关注/粉丝计数（GET /follows 拉一页读 items 数；契约无 total 字段，超过一页按"99+"口径）
+const followingCount = ref('0')
+const followersCount = ref('0')
+
+async function loadCounts(): Promise<void> {
+  if (!userId.value) return
+  const results = await Promise.allSettled([
+    listFollows({ userId: userId.value, relation: 'FOLLOWING', limit: 99 }),
+    listFollows({ userId: userId.value, relation: 'FOLLOWERS', limit: 99 }),
+  ])
+  const fmt = (n: number) => (n >= 99 ? '99+' : String(n))
+  if (results[0].status === 'fulfilled') followingCount.value = fmt(results[0].value.items.length)
+  if (results[1].status === 'fulfilled') followersCount.value = fmt(results[1].value.items.length)
+}
+
+function openFollows(relation: 'FOLLOWING' | 'FOLLOWERS'): void {
+  if (!userId.value) return
+  void Taro.navigateTo?.({ url: `/v2/pages/follows/index?userId=${userId.value}&relation=${relation}` })
+}
 
 function bodyOf(item: Content): string {
   if (item.accessGranted === false) return STUDENT_VERIFY_GUIDE_TEXT
@@ -238,6 +263,7 @@ defineExpose({
 onMounted(() => {
   void load()
   void loadSelf()
+  void loadCounts()
 })
 </script>
 
@@ -269,6 +295,9 @@ onMounted(() => {
   &__handle { font-size: calc(40rpx * var(--feige-font-scale, 1)); font-weight: 800; color: var(--feige-text); letter-spacing: -0.5rpx; }
   &__verified { width: 32rpx; height: 32rpx; }
   &__meta { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__counts { display: flex; gap: 32rpx; padding-top: 6rpx; }
+  &__count { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
+  &__count-num { font-weight: 800; color: var(--feige-text); }
   &__follow-btn {
     margin: 0; padding: 0 40rpx; height: 68rpx; line-height: 68rpx;
     background: var(--feige-text); color: var(--feige-bg);

@@ -100,7 +100,14 @@ export default defineConfig(async (merge) => {
     h5: {
       publicPath: '/',
       staticDirectory: 'static',
-      router: { mode: 'hash' },
+      router: {
+        mode: 'hash',
+        // Stable public H5 routes share the low-code runtime host.
+        customRoutes: {
+          'v2/pages/lowcode/index': ['/home', '/activity', '/product'],
+          'v2/pages/editor-preview-v3/index': ['/editor-preview-v3'],
+        },
+      },
       compile: {
         include: [
           path.resolve(__dirname, '..', '..', '..', 'packages'),

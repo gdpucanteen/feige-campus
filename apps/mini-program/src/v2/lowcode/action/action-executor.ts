@@ -122,7 +122,14 @@ export function createActionRunner(schema: LowcodePageSchemaV3, platform: Action
       const { query, error } = buildQuery(config.params, registration.allowedParams)
       if (error !== undefined) return reject('NAV_PARAM_NOT_ALLOWED', error)
       if (!requireAuthOrLogin(registration.requiresAuth === true)) return { ok: true, code: 'LOGIN_REQUIRED' }
-      const path = (registration.miniProgram ?? registration.h5 ?? '') + query
+      const basePath = registration.miniProgram ?? registration.h5 ?? ''
+      // The shared low-code host uses one registered path for multiple page keys.
+      // Keep pageKey out of the registered route itself (the schema forbids query strings)
+      // and inject the trusted registry value only at runtime.
+      const pageKeyQuery = basePath === '/v2/pages/lowcode/index'
+        ? `?pageKey=${encodeURIComponent(registration.pageKey)}`
+        : ''
+      const path = basePath + pageKeyQuery + (query === '' ? '' : (basePath.includes('?') || pageKeyQuery !== '' ? '&' : '?') + query.slice(1))
       platform.navigateTo(path)
       return { ok: true }
     }

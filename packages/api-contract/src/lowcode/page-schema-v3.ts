@@ -50,6 +50,8 @@ const ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/
 const COMPONENT_TYPE_RE = /^[a-z][a-z0-9-]{0,63}$/
 const SEMVER_RE = /^\d+\.\d+\.\d+$/
 const ROUTE_RE = /^\/[a-zA-Z0-9/_-]*$/
+// The low-code mini-program host carries pageKey in the registered query string.
+const MINI_PROGRAM_ROUTE_RE = /^\/[a-zA-Z0-9/_-]*(?:\?[a-zA-Z0-9_-]+=[a-zA-Z0-9._~-]+(?:&[a-zA-Z0-9_-]+=[a-zA-Z0-9._~-]+)*)?$/
 const EXTERNAL_URL_RE = /^https:\/\/[a-zA-Z0-9.-]+(:\d{2,5})?(\/[a-zA-Z0-9./_?&=%-]*)?$/
 const COLOR_RE = /^(#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{8}|token:[a-z0-9][a-z0-9-]{0,39})$/
 const THEME_REF_RE = /^theme-[a-z0-9][a-z0-9-]{0,62}$/
@@ -524,8 +526,9 @@ export function validateLowcodePageSchema(input: unknown): LowcodeSchemaValidati
             }
             continue
           }
-          if (typeof v !== 'string' || !ROUTE_RE.test(v)) {
-            fail(issues, 'ROUTE_INVALID', `pageMeta.route.${key}`, '路由必须是 / 开头的登记路径，不允许查询串与协议')
+          const routePattern = key === 'miniProgram' ? MINI_PROGRAM_ROUTE_RE : ROUTE_RE
+          if (typeof v !== 'string' || !routePattern.test(v)) {
+            fail(issues, 'ROUTE_INVALID', 'pageMeta.route.' + key, key === 'miniProgram' ? '小程序路由必须是 / 开头的登记路径，查询参数仅允许安全键值对' : '路由必须是 / 开头的登记路径，不允许查询串与协议')
           }
         }
       }

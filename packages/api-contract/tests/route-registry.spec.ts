@@ -27,6 +27,9 @@ describe('路由注册表', () => {
       'home', 'activity-detail', 'product-detail', 'auth', 'campus', 'publish', 'chat', 'secondhand-order',
     ])
     expect(findPageRoute('activity-detail')?.allowedParams).toEqual(['activityId', 'from'])
+    expect(findPageRoute('home')?.miniProgram).toBe('/v2/pages/lowcode/index')
+    expect(findPageRoute('activity-detail')?.miniProgram).toBe('/v2/pages/lowcode/index')
+    expect(findPageRoute('product-detail')?.miniProgram).toBe('/v2/pages/lowcode/index')
   })
 
   it('外链白名单：feige.com 及子域放行，其他一律拒绝', () => {

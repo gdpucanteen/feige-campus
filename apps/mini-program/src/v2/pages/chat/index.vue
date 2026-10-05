@@ -46,16 +46,15 @@
         </template>
       </view>
 
-      <view v-if="emojiOpen" class="v2-chat__emoji-row">
-        <text
-          v-for="face in EMOJIS"
-          :key="face"
-          class="v2-chat__emoji"
-          @tap="draft += face"
-        >{{ face }}</text>
-      </view>
+      <feige-emoji-picker v-if="emojiOpen" @insert="(face) => (draft += face)" @backspace="draft = draft.slice(0, -1)" />
 
-      <view class="v2-chat__composer">
+      <!-- 陌生人首条门槛（Threads/IG 口径）：已发出消息且对方从未回复 → 锁定输入，
+           等对方回复后解锁。服务端未强制，这是客户端如实按会话事实呈现的门。 -->
+      <view v-if="awaitingPeerReply" class="v2-chat__gate">
+        <view class="feige-i feige-i-lock-gray v2-chat__gate-icon" />
+        <text class="v2-chat__gate-text">已送达 · {{ peerHandle || '对方' }}回复后才能继续发送</text>
+      </view>
+      <view v-else class="v2-chat__composer">
         <text class="v2-chat__emoji-toggle" @tap="emojiOpen = !emojiOpen">😊</text>
         <input v-model="draft" class="v2-chat__input" placeholder="输入消息…" :disabled="state === 'submitting'" confirm-type="send" @confirm="handleSend" />
         <button
@@ -86,11 +85,12 @@ import { useFontScale } from '../../shared/theme'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import Taro, { usePullDownRefresh } from '@tarojs/taro'
 import { V2ApiError } from '../../services/api/client'
-import { dmMessagesPager, markDmMessageRead, recallDmMessage, sendDmMessage } from '../../services/api/content'
+import { dmMessagesPager, listDmConversations, markDmMessageRead, recallDmMessage, sendDmMessage } from '../../services/api/content'
 import type { DmMessage } from '../../services/api/content'
 import { me } from '../../services/api/identity'
 import { errorTextOf, uuidV7, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
+import FeigeEmojiPicker from '../shared/FeigeEmojiPicker.vue'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
@@ -101,7 +101,6 @@ const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 type LocalDmMessage = DmMessage & { readAt?: string | null; readStatus?: string }
 
 const POLL_INTERVAL_MS = 15_000
-const EMOJIS = ['😀', '😂', '🥹', '😊', '🤔', '👍', '🙏', '💪', '🎉', '❤️', '😮', '😭']
 
 const state = ref<PagePhase>('loading')
 const errorText = ref('')
@@ -127,6 +126,15 @@ const conversationId = computed(() => {
 function isSelf(message: LocalDmMessage): boolean {
   return message.senderUserId === selfUserId.value
 }
+
+/**
+ * 陌生人首条门槛（Threads/IG 口径的 UI 呈现）：会话里已有消息、全部是自己发的
+ * （对方从未回复）→ 锁定输入栏直到对方回复。服务端契约无此强制（后端后补），
+ * 客户端只按会话事实如实判定：peerEverReplied 依据消息 senderUserId。
+ */
+const peerEverReplied = computed(() => messages.value.some((message) => !isSelf(message) && !message.recalled))
+const awaitingPeerReply = computed(() => messages.value.length > 0 && isSelf(messages.value[messages.value.length - 1]) && !peerEverReplied.value)
+const peerHandle = ref('')
 
 function isRead(message: LocalDmMessage): boolean {
   return message.readStatus === 'READ' || Boolean(message.readAt)
@@ -235,6 +243,16 @@ async function load(): Promise<void> {
     } catch {
       selfUserId.value = ''
     }
+    // 对方昵称：从会话列表反查（门槛提示用）；独立容错——它失败绝不拖垮消息装载
+    void (async () => {
+      try {
+        const page = await listDmConversations({ limit: 50 })
+        const hit = (page.items ?? []).find((entry) => entry.id === conversationId.value)
+        if (hit?.peerHandle) peerHandle.value = hit.peerHandle
+      } catch {
+        // 列表不可达：门槛提示回落"对方"
+      }
+    })()
     pager = dmMessagesPager(conversationId.value, { limit: 50 })
     const page = await pager.next()
     messages.value = page?.items ?? []
@@ -311,6 +329,11 @@ async function onRecall(message: LocalDmMessage): Promise<void> {
 async function handleSend(): Promise<void> {
   const body = draft.value.trim()
   if (!body || !conversationId.value || state.value === 'submitting') return
+  // 陌生人首条门槛（UI 已锁定；此守卫兜底轮询窗口期的竞态）
+  if (awaitingPeerReply.value) {
+    sendError.value = '已送达 · 等对方回复后才能继续发送'
+    return
+  }
   // 重试复用同一 clientMessageId：失败不换 ID，服务端幂等去重，不会出现第二条消息事实
   if (!sendingId.value) sendingId.value = uuidV7()
   emojiOpen.value = false
@@ -423,22 +446,22 @@ usePullDownRefresh(() => {
   &__read { color: var(--feige-text-tertiary); font-size: calc(20rpx * var(--feige-font-scale, 1)); }
   &__read--on { color: var(--feige-primary); }
   &__bubble {
-    background: var(--feige-surface);
-    border: 1rpx solid var(--feige-border);
+    background: var(--feige-surface-muted);
+    border: 0;
     border-radius: 28rpx 28rpx 28rpx 8rpx;
     padding: 18rpx 26rpx;
     font-size: calc(28rpx * var(--feige-font-scale, 1));
     color: var(--feige-text);
     line-height: 1.55;
     word-break: break-word;
+    /* Threads 口径：自己 = 反色实心（浅色模式黑底白字/深色模式白底黑字），对方 = 灰底 */
     &--self {
-      background: var(--feige-primary-grad);
-      color: #ffffff;
-      border-color: transparent;
+      background: var(--feige-text);
+      color: var(--feige-bg);
       border-radius: 28rpx 28rpx 8rpx 28rpx;
-      box-shadow: 0 6rpx 16rpx rgba(79, 70, 229, 0.24);
+      box-shadow: none;
     }
-    &--recalled { background: var(--feige-surface-muted); color: var(--feige-text-tertiary); border-color: transparent; box-shadow: none; }
+    &--recalled { background: transparent; color: var(--feige-text-tertiary); border: 0; box-shadow: none; }
   }
   &__empty { text-align: center; color: var(--feige-text-tertiary); font-size: calc(26rpx * var(--feige-font-scale, 1)); padding: 56rpx 0; }
   &__earlier {
@@ -476,14 +499,27 @@ usePullDownRefresh(() => {
   &__send {
     display: inline-flex; align-items: center; justify-content: center; gap: 8rpx;
     width: 150rpx; height: 76rpx;
-    background: var(--feige-primary-grad); color: #fff;
+    background: var(--feige-text); color: var(--feige-bg);
     border: 0; border-radius: var(--feige-radius-full);
-    font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 600;
-    box-shadow: 0 6rpx 16rpx rgba(79, 70, 229, 0.24);
+    font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 700;
     &::after { border: 0; }
-    &[disabled] { opacity: 0.45; }
+    &[disabled] { opacity: 0.35; }
   }
   &__send-icon { width: 28rpx; height: 28rpx; }
+  /* 陌生人首条门槛锁定条（Threads/IG 口径） */
+  &__gate {
+    display: flex; align-items: center; justify-content: center; gap: 12rpx;
+    background: var(--feige-surface-muted);
+    border-radius: var(--feige-radius-full);
+    margin: 0 24rpx;
+    height: 84rpx;
+    margin-bottom: calc(16rpx + env(safe-area-inset-bottom));
+  }
+  &__gate-icon { width: 30rpx; height: 30rpx; }
+  &__gate-text {
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
+    color: var(--feige-text-secondary);
+  }
   &__error { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); padding: 0 28rpx 16rpx; }
 }
 </style>

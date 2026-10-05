@@ -1,0 +1,21 @@
+# Taro 4.3.0 H5 真渲染抽查证据 — 2026-10-02（晚）
+
+## 方法
+- 产物路径：`pnpm -C apps/mini-program build:h5` 产物（webpack 5.104.1，3 warnings 均为体积提示）
+- 静态服务：`npx serve -l 10090 apps/mini-program/dist`（hash 路由，无需 SPA 回退）
+- 浏览器：ZCode 内置浏览器，视口 414x896，直接 hash 导航
+
+## 结果
+| 页面 | URL | 结果 |
+|---|---|---|
+| feed 广场 | /#/v2/pages/feed/index | ✅ 完整 UI：标题/搜索/tab（为你推荐/关注/本校）/三快捷卡（跑腿/二手/切校）/失败态（内容加载失败+重新试试）/底部 tabBar。截图：taro430-h5-feed-render-20261002.png |
+| campus | /#/v2/pages/campus/index | ✅ 页面挂载：公告/活动/板块 头部渲染 + 无后端失败态（校园信息加载失败）+ tabBar |
+| settings | /#/v2/pages/settings/index | ✅ 页面挂载：无后端失败态（隐私设置加载失败）+ tabBar |
+
+失败态均为预期（静态服务无后端 API）；页间路由/挂载/样式全部正常，无白屏无崩溃。
+
+## 同轮发现的 dev 模式缺陷（与本升级无关，升级前即存在）
+- `pnpm dev:h5` 启动失败，两层原因：
+1. 根 package.json pnpm override 把 webpack-dev-server@4.15.2 强推到 5.2.6，Taro h5 runner 传入 v4 风格 `https` 选项触发 schema ValidationError（配置文件中无 https，为 runner 默认注入）；
+2. 预编译失败后使用陈旧 `.taro/h5/prebundle` 产物触发 ModuleParseError（升级评估清单已预警跨版本需清缓存）。
+- 处置：登记缺陷，修复候选归入 B2 根 overrides 复核（生产构建路径不受影响）。

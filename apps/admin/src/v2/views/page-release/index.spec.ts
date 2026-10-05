@@ -36,6 +36,8 @@ function row(overrides: Partial<PageRow> = {}): PageRow {
     key: 'home-square',
     name: '首页信息流',
     version: 7,
+    headRevision: 8,
+    publishedRevision: 7,
     state: 'PUBLISHED',
     publishedAt: '2026-09-18T02:30:00Z',
     ...overrides,
@@ -141,7 +143,7 @@ describe('页面模板发布页（V2）', () => {
     wrapper.vm.targetVersion = '7'
     await wrapper.vm.confirm()
     expect(mockAdminApi.releasePage).not.toHaveBeenCalled()
-    expect(mockElMessage.warning).toHaveBeenCalledWith(expect.stringContaining('已经是当前修订号'))
+    expect(mockElMessage.warning).toHaveBeenCalledWith(expect.stringContaining('已经是当前线上修订号'))
     wrapper.unmount()
   })
 

@@ -17,7 +17,7 @@ const { taro } = vi.hoisted(() => ({
 vi.mock('@tarojs/taro', () => ({ default: taro }))
 
 import { IDENTITY_PATHS, login, me, switchSchool } from './identity'
-import { createSecondhandOrder, listSecondhandOrders, paySecondhandOrder, TRADE_PATHS } from './trade'
+import { createSecondhandOrder, listSecondhandOrderRatings, listSecondhandOrders, paySecondhandOrder, rateSecondhandOrder, TRADE_PATHS } from './trade'
 
 /**
  * 测试夹具值：仅用于断言透传的假令牌形状，不含任何真实凭据。
@@ -40,6 +40,7 @@ function frozen5xx() {
     data: { code: 'WRITE_FROZEN', number: 10_007, httpStatus: 503, message: '系统冻结写入中，请稍后重试', traceId: 't', retryable: true, details: {} },
     header: {},
   })
+
 }
 
 type RequestOptions = { url: string; method: string; header: Record<string, string>; data?: unknown }
@@ -166,4 +167,20 @@ describe('trade 模块接线', () => {
     const call = taro.request.mock.calls[0][0] as RequestOptions
     expect(call.url).toBe('http://localhost:8092/api/v2/secondhand/orders?role=BUYER&limit=20')
   })
+  it('rateSecondhandOrder：POST 评价路径并使用资金写入的 skipRetry', async () => {
+    taro.request.mockImplementation(() => ok({ id: 'rating-1' }, 201))
+    await rateSecondhandOrder('so-1', { score: 95, communication: 90, itemAccuracy: 100, handoff: 95, comment: '很好' })
+    const call = taro.request.mock.calls[0][0] as RequestOptions
+    expect(call.method).toBe('POST')
+    expect(call.url).toBe('http://localhost:8092/api/v2/secondhand/orders/so-1/rating')
+  })
+
+  it('listSecondhandOrderRatings：GET 评价路径', async () => {
+    taro.request.mockImplementation(() => ok([]))
+    await listSecondhandOrderRatings('so-1')
+    const call = taro.request.mock.calls[0][0] as RequestOptions
+    expect(call.method).toBe('GET')
+    expect(call.url).toBe('http://localhost:8092/api/v2/secondhand/orders/so-1/rating')
+  })
+
 })

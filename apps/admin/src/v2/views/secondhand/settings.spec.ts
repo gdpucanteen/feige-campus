@@ -31,6 +31,7 @@ const settingsView = {
   imRetention: { retentionDays: 90, destroyEnabled: true },
   moderation: { reviewEnabled: false },
   expiryHandling: { overQuotaStrategy: 'KEEP_ALL', keepRecentN: 0 },
+  feePolicy: { buyerServiceFeeBps: 250, sellerCommissionBps: 500, memberServiceFeeDiscountBps: 10000, memberCommissionDiscountBps: 2500 },
   notificationTemplates: [],
 }
 
@@ -54,8 +55,28 @@ describe('二手闲置全局设置（V2）', () => {
     expect(wrapper.vm.form.reviewEnabled).toBe(false)
     expect(wrapper.vm.form.plans).toHaveLength(1)
     expect(wrapper.vm.form.retentionDays).toBe(90)
+    expect(wrapper.vm.form.feePolicy).toEqual(settingsView.feePolicy)
   })
 
+  it('IM 留存策略固定为 90 天自动销毁且不允许通过表单改写', async () => {
+    const wrapper = await mountPage()
+    expect(wrapper.find('.v2-sh-settings__im-policy').exists()).toBe(true)
+    expect(wrapper.find('.v2-sh-settings__im-policy').text()).toContain('90')
+    expect(wrapper.find('.v2-sh-settings__im-policy').text()).toContain('自动销毁')
+    expect(wrapper.find('.v2-sh-settings__im-policy').text()).toContain('不支持导出')
+
+    wrapper.vm.form.retentionDays = 30
+    wrapper.vm.form.destroyEnabled = false
+    wrapper.vm.reason = '验证固定 IM 策略'
+    const { ElMessageBox } = await import('element-plus')
+    vi.mocked(ElMessageBox.confirm).mockResolvedValue(true)
+    mockAdminApi.updateSecondhandGlobalSettings.mockResolvedValue({ ...settingsView, version: 3 } as never)
+    await wrapper.vm.save()
+
+    expect(mockAdminApi.updateSecondhandGlobalSettings).toHaveBeenCalledWith(
+      expect.objectContaining({ imRetention: { retentionDays: 90, destroyEnabled: true } }),
+    )
+  })
   it('加载失败进错误相位并可重试；不伪装成功', async () => {
     mockAdminApi.getSecondhandGlobalSettings.mockRejectedValueOnce(new Error('设置读取失败'))
     const failed = await mountPage()
@@ -85,6 +106,7 @@ describe('二手闲置全局设置（V2）', () => {
         expectedVersion: 2,
         moderation: { reviewEnabled: false },
         expiryHandling: { overQuotaStrategy: 'KEEP_ALL', keepRecentN: 0 },
+        feePolicy: settingsView.feePolicy,
         notificationTemplates: [],
       }),
     )

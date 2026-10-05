@@ -301,6 +301,10 @@ services:
       MINIO_ROOT_PASSWORD: ${OSS_SECRET_KEY:?启用 storage profile 必须配置 OSS_SECRET_KEY}
     volumes:
       - v2_minio_data:/data
+    ports:
+      # 9000 直传端口映射宿主机：预签名 URL 的 host 是 minio:9000（容器内网名），
+      # H5 浏览器与本机脚本要能 PUT，需宿主机可达（hosts 或反代把 minio:9000 引到本机）
+      - "9000:9000"
     expose:
       - "9000"
     healthcheck:

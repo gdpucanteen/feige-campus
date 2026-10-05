@@ -22,7 +22,11 @@ type LowcodeComponentNode = components['schemas']['LowcodeComponentNode']
 
 /** 阶段二已落地的运行时组件；其余登记组件按 manifest fallback 降级。 */
 export const IMPLEMENTED_COMPONENT_TYPES: ReadonlySet<string> = new Set([
-  'text', 'image', 'icon', 'badge', 'button', 'divider', 'spacer',
+  'container', 'text', 'rich-text', 'image', 'icon', 'badge', 'button', 'divider', 'spacer',
+  'stack', 'row', 'grid', 'card', 'tabs', 'collapse', 'swiper-banner',
+  'data-list', 'data-card', 'empty-state', 'loading-state', 'error-state', 'load-more',
+  'activity-entry', 'activity-countdown', 'signup-entry', 'product-info', 'product-gallery',
+  'product-purchase-entry', 'login-gate', 'native-order-status',
 ])
 
 export type LowcodeNodeViewStatus =

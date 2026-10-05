@@ -43,6 +43,8 @@ const { taro, trade, content } = vi.hoisted(() => ({
     completeSecondhandOrder: vi.fn(),
     openSecondhandArbitration: vi.fn(),
     paySecondhandOrder: vi.fn(),
+    rateSecondhandOrder: vi.fn(),
+    listSecondhandOrderRatings: vi.fn(),
   },
   content: {
     createDmConversation: vi.fn(),
@@ -164,6 +166,10 @@ type ShVm = {
   handleShip: (order: Record<string, unknown>) => Promise<void>
   handleComplete: (order: Record<string, unknown>) => Promise<void>
   handleArbitration: (order: Record<string, unknown>) => Promise<void>
+  ratingFormOf: (orderId: string) => { score: number; communication: number; itemAccuracy: number; handoff: number; comment: string }
+  ratingStateOf: (orderId: string) => string
+  ratingErrorOf: (orderId: string) => string
+  handleRate: (order: Record<string, unknown>) => Promise<void>
 }
 
 beforeEach(() => {
@@ -177,6 +183,97 @@ beforeEach(() => {
   trade.getSecondhandOrder.mockRejectedValue(apiError('RESOURCE_NOT_FOUND', '订单不存在', 404))
   // 商品图默认无图（listing() 夹具不带 mediaIds），带图用例显式给直链
   content.getMediaDownloadUrl.mockResolvedValue({ url: 'https://cdn.example.test/media-1.jpg' })
+})
+
+describe('v2 订单评价入口', () => {
+  it('完成订单显示去评价并可提交评价', async () => {
+    trade.listSecondhandOrders.mockResolvedValue(page([shOrder({ id: 'so-complete', state: 'COMPLETED' })]))
+    trade.listSecondhandOrderRatings.mockResolvedValue([])
+    trade.rateSecondhandOrder.mockResolvedValue({ id: 'rating-1', side: 'BUYER', score: 95 })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ShVm
+    await vm.switchTab('BUYER')
+    await flushPromises()
+
+    expect(vm.ratingStateOf('so-complete')).toBe('idle')
+    expect(wrapper.text()).toContain('去评价')
+    const form = vm.ratingFormOf('so-complete')
+    form.score = 95
+    form.communication = 90
+    form.itemAccuracy = 100
+    form.handoff = 95
+    form.comment = '沟通顺畅'
+    await vm.handleRate(vm.visibleOrders[0] ?? {})
+    await flushPromises()
+
+    expect(trade.rateSecondhandOrder).toHaveBeenCalledWith('so-complete', {
+      score: 95,
+      communication: 90,
+      itemAccuracy: 100,
+      handoff: 95,
+      comment: '沟通顺畅',
+    }, expect.anything())
+    expect(vm.ratingStateOf('so-complete')).toBe('success')
+    expect(wrapper.text()).toContain('已评价')
+    wrapper.unmount()
+  })
+
+  it('未完成订单不显示评价入口', async () => {
+    trade.listSecondhandOrders.mockResolvedValue(page([shOrder({ id: 'so-paid', state: 'PAID' })]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ShVm
+    await vm.switchTab('BUYER')
+    await flushPromises()
+
+    expect(wrapper.text()).not.toContain('去评价')
+    expect(trade.listSecondhandOrderRatings).not.toHaveBeenCalledWith('so-paid', expect.anything())
+    wrapper.unmount()
+  })
+
+  it('已评价订单显示完成状态且不可重复提交', async () => {
+    trade.listSecondhandOrders.mockResolvedValue(page([shOrder({ id: 'so-rated', state: 'COMPLETED' })]))
+    trade.listSecondhandOrderRatings.mockResolvedValue([{ id: 'rating-1', side: 'BUYER', score: 88 }])
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ShVm
+    await vm.switchTab('BUYER')
+    await flushPromises()
+
+    expect(vm.ratingStateOf('so-rated')).toBe('success')
+    expect(wrapper.text()).toContain('已评价')
+    expect(wrapper.text()).not.toContain('去评价')
+    await vm.handleRate(vm.visibleOrders[0] ?? {})
+    expect(trade.rateSecondhandOrder).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('评价失败显示失败状态并允许重试', async () => {
+    trade.listSecondhandOrders.mockResolvedValue(page([shOrder({ id: 'so-retry', state: 'COMPLETED' })]))
+    trade.listSecondhandOrderRatings.mockResolvedValue([])
+    trade.rateSecondhandOrder.mockRejectedValueOnce(apiError('INTERNAL_ERROR', '评价提交失败', 500))
+      .mockResolvedValueOnce({ id: 'rating-2', side: 'BUYER', score: 80 })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ShVm
+    await vm.switchTab('BUYER')
+    await flushPromises()
+    const form = vm.ratingFormOf('so-retry')
+    form.score = 80
+    form.communication = 80
+    form.itemAccuracy = 80
+    form.handoff = 80
+
+    await vm.handleRate(vm.visibleOrders[0] ?? {})
+    await flushPromises()
+    expect(vm.ratingStateOf('so-retry')).toBe('error')
+    expect(vm.ratingErrorOf('so-retry')).toBe('评价提交失败')
+    expect(wrapper.text()).not.toContain('已评价')
+
+    await vm.handleRate(vm.visibleOrders[0] ?? {})
+    await flushPromises()
+    expect(vm.ratingStateOf('so-retry')).toBe('success')
+    expect(wrapper.text()).toContain('已评价')
+    expect(trade.rateSecondhandOrder).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
 })
 
 describe('v2 二手交易页 · 下单视图（?listingId=/?id= 直达）', () => {

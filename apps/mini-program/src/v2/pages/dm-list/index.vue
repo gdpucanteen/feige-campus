@@ -19,9 +19,14 @@
         </view>
         <text class="v2-dm-list__hint">点按会话继续聊天</text>
       </view>
+      <!-- Threads 式搜索：按昵称/预览过滤已加载会话 -->
+      <view class="v2-dm-list__search">
+        <view class="feige-i feige-i-search-gray v2-dm-list__search-glyph" />
+        <input v-model="keyword" class="v2-dm-list__search-input" placeholder="搜索" />
+      </view>
       <view class="v2-dm-list__list">
       <view
-        v-for="conversation in conversations"
+        v-for="conversation in filteredConversations"
         :key="conversation.id"
         class="v2-dm-list__item"
         @tap="openChat(conversation.id)"
@@ -63,7 +68,7 @@ import { useFontScale } from '../../shared/theme'
  * 列表不预判权限（blocked 会话如实标注但不隐藏——事实如此渲染）。
  * 游标分页走 client pager 封装；超过一页时提供显式"加载更多"。
  */
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import Taro, { useDidShow, usePullDownRefresh } from '@tarojs/taro'
 import { listDmConversationsPager } from '../../services/api/content'
 import type { DmConversation } from '../../services/api/content'
@@ -81,6 +86,15 @@ const moreError = ref('')
 const loadingMore = ref(false)
 const hasMore = ref(false)
 const conversations = ref<DmConversation[]>([])
+/** Threads 式搜索：按昵称/预览过滤（纯客户端，只作用于已加载会话）。 */
+const keyword = ref('')
+const filteredConversations = computed(() => {
+  const kw = keyword.value.trim().toLowerCase()
+  if (!kw) return conversations.value
+  return conversations.value.filter((entry) =>
+    (entry.peerHandle || '').toLowerCase().includes(kw)
+    || (entry.lastMessagePreview || '').toLowerCase().includes(kw))
+})
 
 let pager: ReturnType<typeof listDmConversationsPager> | null = null
 
@@ -180,6 +194,16 @@ usePullDownRefresh(() => {
   &__empty-glyph { width: 48rpx; height: 48rpx; opacity: 0.8; }
   &__retry { margin: 8rpx auto 0; width: 240rpx; }
   &__content { padding: 24rpx 28rpx calc(48rpx + env(safe-area-inset-bottom)); }
+  /* Threads 式搜索胶囊 */
+  &__search {
+    display: flex; align-items: center; gap: 14rpx;
+    height: 76rpx; padding: 0 28rpx;
+    background: var(--feige-surface-muted);
+    border-radius: var(--feige-radius-full);
+    margin-bottom: 20rpx;
+  }
+  &__search-glyph { width: 30rpx; height: 30rpx; }
+  &__search-input { flex: 1; height: 76rpx; font-size: calc(27rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
   &__header {
     display: flex;
     align-items: flex-end;

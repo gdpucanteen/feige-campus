@@ -1,8 +1,8 @@
-<template>
+﻿<template>
   <image
-    v-if="!failed && src !== ''"
+    v-if="!failed && resolvedSrc !== ''"
     class="lowcode-image"
-    :src="src"
+    :src="resolvedSrc"
     :mode="mode"
     :lazy-load="lazy"
     :aria-label="alt"
@@ -14,17 +14,13 @@
 </template>
 
 <script setup lang="ts">
-/**
- * 图片：assetId 经宿主注入的 resolveAsset 换成 URL；无解析器/加载失败
- * 都落到显式占位（失败可见），并通过 asset-failed 上报。
- */
 import { computed, ref, watch } from 'vue'
 
 const props = defineProps<{
   asset?: { assetId: string; alt?: string }
   fit: string
   lazy?: boolean
-  resolveAsset?: (assetId: string) => string
+  resolveAsset?: (assetId: string) => string | Promise<string>
 }>()
 
 const emit = defineEmits<{
@@ -32,15 +28,37 @@ const emit = defineEmits<{
 }>()
 
 const failed = ref(false)
-const src = computed(() => (props.asset ? (props.resolveAsset?.(props.asset.assetId) ?? '') : ''))
+const resolvedSrc = ref('')
+let requestId = 0
 const alt = computed(() => props.asset?.alt ?? '')
 const mode = computed(() => (props.fit === 'contain' ? 'aspectFit' : props.fit === 'fill' ? 'scaleToFill' : 'aspectFill'))
 
 watch(
-  () => props.asset?.assetId,
-  () => {
+  () => [props.asset?.assetId, props.resolveAsset] as const,
+  async ([assetId, resolver]) => {
+    const currentRequestId = ++requestId
     failed.value = false
+    resolvedSrc.value = ''
+    if (!assetId || !resolver) {
+      failed.value = true
+      emit('asset-failed', `图片资源解析失败: ${assetId ?? 'unknown'}`)
+      return
+    }
+    try {
+      const value = await resolver(assetId)
+      if (currentRequestId !== requestId) return
+      resolvedSrc.value = typeof value === 'string' ? value : ''
+      if (!resolvedSrc.value) {
+        failed.value = true
+        emit('asset-failed', `图片资源解析失败: ${assetId}`)
+      }
+    } catch {
+      if (currentRequestId !== requestId) return
+      failed.value = true
+      emit('asset-failed', `图片资源解析失败: ${assetId}`)
+    }
   },
+  { immediate: true },
 )
 
 function onError(): void {
@@ -63,6 +81,6 @@ function onError(): void {
   min-height: 64rpx;
   background: #f0f2f5;
   color: #909399;
-  font-size: 24rpx;
+  font-size: calc(24rpx * var(--feige-font-scale, 1));
 }
 </style>

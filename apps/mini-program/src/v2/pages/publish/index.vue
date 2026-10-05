@@ -81,6 +81,8 @@
         :focus="false"
       />
 
+      <feige-emoji-picker v-if="emojiOpen" @insert="(face) => (form.body += face)" @backspace="form.body = form.body.slice(0, -1)" />
+
       <view class="v2-publish__toolbar">
         <view
           v-if="canAttachMedia && mediaItems.length < MAX_MEDIA_COUNT"
@@ -91,11 +93,43 @@
           <view class="feige-i feige-i-image-gray v2-publish__tool-icon" />
           <text class="v2-publish__tool-label">{{ mediaItems.length }}/{{ MAX_MEDIA_COUNT }}</text>
         </view>
+        <view class="v2-publish__tool feige-press" @tap="emojiOpen = !emojiOpen">
+          <text class="v2-publish__emoji-toggle">😊</text>
+        </view>
         <view class="v2-publish__tool feige-press" @tap="form.anonymous = !form.anonymous">
           <view class="v2-publish__checkbox" :class="{ 'v2-publish__checkbox--on': form.anonymous }">
             <view v-if="form.anonymous" class="feige-i feige-i-check-white v2-publish__checkbox-icon" />
           </view>
           <text class="v2-publish__tool-label">匿名发布</text>
+        </view>
+        <view class="v2-publish__tool feige-press" @tap="scheduleOpen = true">
+          <view class="feige-i feige-i-clock-orange v2-publish__tool-icon" :class="{ 'v2-publish__tool-icon--on': scheduledAt !== null }" />
+          <text class="v2-publish__tool-label" :class="{ 'v2-publish__tool-label--on': scheduledAt !== null }">{{ scheduledAt === null ? '定时' : scheduledAtText }}</text>
+        </view>
+      </view>
+
+      <!-- 定时发布抽屉（Threads 式）：后端通道未开放，选定后提交时如实确认降级为立即发布 -->
+      <view v-if="scheduleOpen" class="v2-publish__schedule-mask" @tap="scheduleOpen = false">
+        <view class="v2-publish__schedule" @tap.stop>
+          <view class="v2-publish__schedule-grip" />
+          <text class="v2-publish__schedule-title">定时发布</text>
+          <text class="v2-publish__schedule-note">通道接入中：当前提交仍会立即发布</text>
+          <view class="v2-publish__schedule-pickers">
+            <picker mode="date" :value="scheduleDate" :start="todayIso" @change="onScheduleDate">
+              <view class="v2-publish__schedule-field"><text>{{ scheduleDate || '选择日期' }}</text></view>
+            </picker>
+            <picker mode="time" :value="scheduleTime" @change="onScheduleTime">
+              <view class="v2-publish__schedule-field"><text>{{ scheduleTime || '选择时间' }}</text></view>
+            </picker>
+          </view>
+          <view class="v2-publish__schedule-quick">
+            <text class="v2-publish__schedule-chip" @tap="quickSchedule(20, 0)">今晚 20:00</text>
+            <text class="v2-publish__schedule-chip" @tap="quickScheduleTomorrow(8, 0)">明早 08:00</text>
+            <text v-if="scheduledAt !== null" class="v2-publish__schedule-chip v2-publish__schedule-chip--clear" @tap="clearSchedule">清除</text>
+          </view>
+          <button class="v2-publish__schedule-save" :disabled="scheduledAt === null" @tap="scheduleOpen = false">
+            {{ scheduledAt === null ? '先选择时间' : '确定' }}
+          </button>
         </view>
       </view>
 
@@ -126,6 +160,7 @@ import type { Content } from '../../services/api/content'
 import { uploadMediaFile } from '../../services/api/media'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
 import { errorTextOf, type PagePhase } from '../shared/page-utils'
+import FeigeEmojiPicker from '../shared/FeigeEmojiPicker.vue'
 import { me } from '../../services/api/identity'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
@@ -298,11 +333,84 @@ function validate(): string {
   return ''
 }
 
+// ---------- 定时发布（UI 先行；后端通道未开放，提交时如实确认降级为立即发布） ----------
+const scheduleOpen = ref(false)
+const scheduledAt = ref<Date | null>(null)
+const scheduleDate = ref('')
+const scheduleTime = ref('')
+const emojiOpen = ref(false)
+
+const todayIso = computed(() => {
+  const now = new Date()
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+})
+
+const scheduledAtText = computed(() => (scheduledAt.value
+  ? `${scheduledAt.value.getMonth() + 1}/${scheduledAt.value.getDate()} ${String(scheduledAt.value.getHours()).padStart(2, '0')}:${String(scheduledAt.value.getMinutes()).padStart(2, '0')}`
+  : ''))
+
+function onScheduleDate(e: { detail: { value: string } }): void {
+  scheduleDate.value = e.detail.value
+  syncScheduledAt()
+}
+
+function onScheduleTime(e: { detail: { value: string } }): void {
+  scheduleTime.value = e.detail.value
+  syncScheduledAt()
+}
+
+function syncScheduledAt(): void {
+  if (!scheduleDate.value || !scheduleTime.value) {
+    scheduledAt.value = null
+    return
+  }
+  const [y, m, d] = scheduleDate.value.split('-').map(Number)
+  const [hh, mm] = scheduleTime.value.split(':').map(Number)
+  const at = new Date(y, m - 1, d, hh, mm)
+  scheduledAt.value = Number.isFinite(at.getTime()) ? at : null
+}
+
+function quickSchedule(hour: number, minute: number): void {
+  const now = new Date()
+  const at = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hour, minute)
+  if (at.getTime() <= now.getTime()) at.setDate(at.getDate() + 1)
+  applySchedule(at)
+}
+
+function quickScheduleTomorrow(hour: number, minute: number): void {
+  const now = new Date()
+  const at = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, hour, minute)
+  applySchedule(at)
+}
+
+function applySchedule(at: Date): void {
+  scheduleDate.value = `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`
+  scheduleTime.value = `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`
+  scheduledAt.value = at
+}
+
+function clearSchedule(): void {
+  scheduledAt.value = null
+  scheduleDate.value = ''
+  scheduleTime.value = ''
+}
+
 async function handlePublish(): Promise<void> {
   const problem = validate()
   if (problem) {
     validationText.value = problem
     return
+  }
+  // 定时通道未开放（契约 ContentCreateRequest 无 scheduledAt 字段）：
+  // 如实确认降级为立即发布，绝不伪装"已定时"
+  if (scheduledAt.value) {
+    const confirmed = await Taro.showModal({
+      title: '定时发布尚未开通',
+      content: `已选 ${scheduledAtText.value}，但定时通道还在接入。现在立即发布这条内容吗？`,
+      confirmText: '立即发布',
+      cancelText: '再想想',
+    })
+    if (!confirmed.confirm) return
   }
   if (state.value === 'submitting') return
   validationText.value = ''
@@ -417,7 +525,59 @@ defineExpose({
   &__tool { display: inline-flex; align-items: center; gap: 12rpx; }
   &__tool--disabled { opacity: 0.45; }
   &__tool-icon { width: 40rpx; height: 40rpx; }
+  &__tool-icon--on { filter: none; }
   &__tool-label { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
+  &__tool-label--on { color: var(--feige-gold); font-weight: 700; }
+  &__emoji-toggle { font-size: 42rpx; line-height: 1; }
+  &__emoji-row {
+    display: flex; flex-wrap: wrap; gap: 18rpx;
+    padding: 18rpx 8rpx;
+    border-top: 1rpx solid var(--feige-border);
+  }
+  &__emoji { font-size: calc(44rpx * var(--feige-font-scale, 1)); line-height: 1.25; }
+
+  /* ── 定时发布抽屉 ── */
+  &__schedule-mask {
+    position: fixed; inset: 0;
+    background: rgba(0, 0, 0, 0.45);
+    z-index: 60;
+    display: flex; align-items: flex-end;
+    animation: feige-schedule-fade 0.18s ease-out;
+  }
+  &__schedule {
+    width: 100%;
+    background: var(--feige-bg);
+    border-radius: 32rpx 32rpx 0 0;
+    padding: 16rpx 32rpx calc(28rpx + env(safe-area-inset-bottom));
+    display: flex; flex-direction: column; gap: 20rpx;
+    animation: feige-schedule-rise 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  &__schedule-grip { align-self: center; width: 72rpx; height: 8rpx; border-radius: 8rpx; background: var(--feige-border-strong); }
+  &__schedule-title { font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 800; color: var(--feige-text); }
+  &__schedule-note { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__schedule-pickers { display: flex; gap: 16rpx; }
+  &__schedule-field {
+    flex: 1; height: 84rpx;
+    display: flex; align-items: center; justify-content: center;
+    background: var(--feige-surface-muted); border-radius: var(--feige-radius-md);
+    text { font-size: calc(27rpx * var(--feige-font-scale, 1)); color: var(--feige-text); font-variant-numeric: tabular-nums; }
+  }
+  &__schedule-quick { display: flex; flex-wrap: wrap; gap: 14rpx; }
+  &__schedule-chip {
+    padding: 12rpx 26rpx;
+    background: var(--feige-surface-muted); border-radius: var(--feige-radius-full);
+    font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); font-weight: 600;
+  }
+  &__schedule-chip--clear { color: var(--feige-danger); }
+  &__schedule-save {
+    align-self: flex-end;
+    margin: 0; padding: 0 44rpx; height: 68rpx; line-height: 68rpx;
+    background: var(--feige-text); color: var(--feige-bg);
+    border: 0; border-radius: var(--feige-radius-full);
+    font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700;
+    &::after { border: 0; }
+    &[disabled] { opacity: 0.35; }
+  }
 
   &__kinds {
     display: flex; gap: 6rpx; padding: 6rpx;
@@ -478,5 +638,14 @@ defineExpose({
     &:active { transform: scale(0.98); }
     &[disabled] { opacity: 0.45; }
   }
+}
+
+@keyframes feige-schedule-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes feige-schedule-rise {
+  from { transform: translateY(45%); opacity: 0.6; }
+  to { transform: translateY(0); opacity: 1; }
 }
 </style>

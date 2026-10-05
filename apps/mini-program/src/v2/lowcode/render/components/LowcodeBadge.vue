@@ -15,7 +15,7 @@ defineProps<{
   align-items: center;
   padding: 2rpx 12rpx;
   border-radius: 8rpx;
-  font-size: 22rpx;
+  font-size: calc(22rpx * var(--feige-font-scale, 1));
   line-height: 1.5;
 }
 .lowcode-badge--neutral {

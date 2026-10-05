@@ -42,7 +42,7 @@ function onPress(): void {
   align-items: center;
   justify-content: center;
   border-radius: 12rpx;
-  font-size: 28rpx;
+  font-size: calc(28rpx * var(--feige-font-scale, 1));
   line-height: 1;
 }
 .lowcode-button--small {
@@ -56,7 +56,7 @@ function onPress(): void {
 .lowcode-button--large {
   height: 88rpx;
   padding: 0 48rpx;
-  font-size: 32rpx;
+  font-size: calc(32rpx * var(--feige-font-scale, 1));
 }
 .lowcode-button--primary {
   background: #1677ff;

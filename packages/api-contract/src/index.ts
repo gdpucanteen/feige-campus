@@ -38,3 +38,5 @@ export * from './lowcode/component-registry'
 export * from './lowcode/templates'
 export * from './lowcode/data-source-registry'
 export * from './lowcode/route-registry'
+
+export * from './lowcode/preview-channel-v3'

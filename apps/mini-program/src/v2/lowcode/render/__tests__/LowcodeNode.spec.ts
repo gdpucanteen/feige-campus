@@ -2,7 +2,7 @@
  * LowcodeNode 分发器挂载测试（阶段二）。
  * 双端组件契约测试的 jsdom 侧：显式映射、fallback 可见、事件白名单转发。
  */
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import type { components } from '../../../../../../../packages/api-contract/generated/typescript/schema'
 
@@ -46,12 +46,12 @@ describe('LowcodeNode', () => {
     expect((issues![0][0] as { kind: string }).kind).toBe('unknown-type')
   })
 
-  it('已登记未实现组件（rich-text）按声明降级并上报', () => {
+  it('rich-text 组件按协议渲染且不再降级', () => {
     const wrapper = mountNode({
       id: 'r1', componentType: 'rich-text', componentVersion: '1.0.0', props: { markdown: '# hi' },
     })
-    expect(wrapper.text()).toContain('该组件在此版本暂未开放')
-    expect((wrapper.emitted('render-issue')![0][0] as { kind: string }).kind).toBe('not-implemented')
+    expect(wrapper.text()).toContain('hi')
+    expect(wrapper.emitted('render-issue')).toBeUndefined()
   })
 
   it('props 违反 manifest 渲染配置不合法占位', () => {
@@ -90,6 +90,7 @@ describe('LowcodeNode', () => {
       },
       { resolveAsset: (id: string) => `https://cdn.feige.com/${id}.png` },
     )
+    await flushPromises()
     // Taro 全局小写标签在 jsdom 中按未知元素原样渲染（<image>），非 <img>
     const img = wrapper.find('image')
     expect(img.attributes('src')).toBe('https://cdn.feige.com/asset_001.png')
@@ -100,6 +101,7 @@ describe('LowcodeNode', () => {
       { id: 'i2', componentType: 'image', componentVersion: '1.0.0', props: { asset: { assetId: 'gone' } } },
       { resolveAsset: () => '' },
     )
+    await flushPromises()
     expect(failing.text()).toContain('图片加载失败')
   })
 

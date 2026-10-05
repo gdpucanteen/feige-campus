@@ -26,6 +26,8 @@ export default defineAppConfig({
     'v2/pages/campus/index',
     'v2/pages/notifications/index',
     'v2/pages/user-profile/index',
+    // 关注/粉丝列表（Threads 式关系页，user-profile 的计数行进入）
+    'v2/pages/follows/index',
     'v2/pages/favorites/index',
     // → 低代码运行时（阶段六）：?pageKey=home 等按 pageKey 渲染当前 PUBLISHED 版本 →
     'v2/pages/lowcode/index',

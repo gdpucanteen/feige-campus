@@ -25,17 +25,17 @@ export interface LowcodePageRouteRegistration {
  * 扩展登记必须同步《页面纳管清单》，不允许只在这里加。
  */
 export const LOWCODE_PAGE_ROUTES: readonly LowcodePageRouteRegistration[] = [
-  { pageKey: 'home', h5: '/home', miniProgram: '/v2/pages/home/index' },
+  { pageKey: 'home', h5: '/home', miniProgram: '/v2/pages/lowcode/index' },
   {
     pageKey: 'activity-detail',
     h5: '/activity',
-    miniProgram: '/v2/pages/activity-detail/index',
+    miniProgram: '/v2/pages/lowcode/index',
     allowedParams: ['activityId', 'from'],
   },
   {
     pageKey: 'product-detail',
     h5: '/product',
-    miniProgram: '/v2/pages/product-detail/index',
+    miniProgram: '/v2/pages/lowcode/index',
     allowedParams: ['listingId', 'from'],
   },
   { pageKey: 'auth', h5: '/auth', miniProgram: '/v2/pages/auth/index', requiresAuth: false },

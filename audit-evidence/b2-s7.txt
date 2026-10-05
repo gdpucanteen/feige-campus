@@ -1,0 +1,48 @@
+[INFO] Scanning for projects...
+[INFO] 
+[INFO] ---------------------< com.feige.v2:feige-social >----------------------
+[INFO] Building feige-social 2.0.0
+[INFO]   from pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-social ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\Desktop\\feige-campus\\server-v2\\feige-social\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-social ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-social\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-social\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-social ---
+[INFO] Recompiling the module because of changed source code.
+[INFO] Compiling 48 source files with javac [debug parameters release 21] to target\classes
+[INFO] -------------------------------------------------------------
+[ERROR] COMPILATION ERROR : 
+[INFO] -------------------------------------------------------------
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-social/src/main/java/com/feige/v2/social/application/DirectMessageApplicationService.java:[229,19] 找不到符号
+  符号:   方法 afterCommit(()->delive[...]ored))
+  位置: 类型为com.feige.v2.kernel.tx.UnitOfWork的变量 unitOfWork
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-social/src/main/java/com/feige/v2/social/application/DirectMessageApplicationService.java:[306,19] 找不到符号
+  符号:   方法 afterCommit(()->realti[...]ge))))
+  位置: 类型为com.feige.v2.kernel.tx.UnitOfWork的变量 unitOfWork
+[INFO] 2 errors 
+[INFO] -------------------------------------------------------------
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD FAILURE
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  1.754 s
+[INFO] Finished at: 2026-10-04T03:35:42+08:00
+[INFO] ------------------------------------------------------------------------
+[ERROR] Failed to execute goal org.apache.maven.plugins:maven-compiler-plugin:3.15.0:compile (default-compile) on project feige-social: Compilation failure: Compilation failure: 
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-social/src/main/java/com/feige/v2/social/application/DirectMessageApplicationService.java:[229,19] 找不到符号
+[ERROR]   符号:   方法 afterCommit(()->delive[...]ored))
+[ERROR]   位置: 类型为com.feige.v2.kernel.tx.UnitOfWork的变量 unitOfWork
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-social/src/main/java/com/feige/v2/social/application/DirectMessageApplicationService.java:[306,19] 找不到符号
+[ERROR]   符号:   方法 afterCommit(()->realti[...]ge))))
+[ERROR]   位置: 类型为com.feige.v2.kernel.tx.UnitOfWork的变量 unitOfWork
+[ERROR] -> [Help 1]
+[ERROR] 
+[ERROR] To see the full stack trace of the errors, re-run Maven with the -e switch.
+[ERROR] Re-run Maven using the -X switch to enable full debug logging.
+[ERROR] 
+[ERROR] For more information about the errors and possible solutions, please read the following articles:
+[ERROR] [Help 1] http://cwiki.apache.org/confluence/display/MAVEN/MojoFailureException

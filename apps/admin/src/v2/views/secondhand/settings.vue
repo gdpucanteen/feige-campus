@@ -78,6 +78,26 @@
           添加周期
         </el-button>
 
+        <h4>交易服务费与会员折扣</h4>
+        <el-alert class="v2-sh-settings__note" type="info" :closable="false"
+                  title="费率单位为基点：100 = 1%，10000 = 100%。买家服务费加在商品价上；卖家佣金从商品价中扣除；会员折扣按比例减免对应费用。默认均为 0。" />
+        <el-form label-width="210px">
+          <el-form-item label="买家服务费（基点）">
+            <el-input-number v-model="form.feePolicy.buyerServiceFeeBps" :min="0" :max="10000" />
+          </el-form-item>
+          <el-form-item label="卖家成交佣金（基点）">
+            <el-input-number v-model="form.feePolicy.sellerCommissionBps" :min="0" :max="10000" />
+          </el-form-item>
+          <el-form-item label="会员买家服务费折扣（基点）">
+            <el-input-number v-model="form.feePolicy.memberServiceFeeDiscountBps" :min="0" :max="10000" />
+            <span class="v2-sh-settings__hint">10000 = 会员免买家服务费</span>
+          </el-form-item>
+          <el-form-item label="会员卖家佣金折扣（基点）">
+            <el-input-number v-model="form.feePolicy.memberCommissionDiscountBps" :min="0" :max="10000" />
+            <span class="v2-sh-settings__hint">10000 = 会员免卖家佣金</span>
+          </el-form-item>
+        </el-form>
+
         <h4>毕业季活动</h4>
         <el-form label-width="190px">
           <el-form-item label="启用">
@@ -158,15 +178,12 @@
         </el-button>
 
         <h4>IM 保留与销毁</h4>
-        <el-form label-width="190px">
-          <el-form-item label="保留天数">
-            <el-input-number v-model="form.retentionDays" :min="1" :max="365" />
-            <span class="v2-sh-settings__hint">期满自动销毁正文与附件，只留不可恢复的销毁审计（默认 90）</span>
-          </el-form-item>
-          <el-form-item label="自动销毁任务">
-            <el-switch v-model="form.destroyEnabled" />
-          </el-form-item>
-        </el-form>
+        <div class="v2-sh-settings__im-policy" role="status" aria-label="IM 固定保留策略">
+          <el-tag type="info">保留 90 天</el-tag>
+          <el-tag type="success">到期自动销毁</el-tag>
+          <el-tag type="warning">不支持导出</el-tag>
+          <span class="v2-sh-settings__hint">该策略由平台安全规则固定，不能在后台关闭或修改。</span>
+        </div>
 
         <h4>保存</h4>
         <el-form label-width="190px">
@@ -214,11 +231,22 @@ const busy = ref(false)
 const version = ref(0)
 const reason = ref('')
 
+const FIXED_IM_RETENTION = Object.freeze({
+  retentionDays: 90,
+  destroyEnabled: true,
+})
+
 const form = ref({
   freeListingQuota: 4,
   freeUnlimited: false,
   membershipTriggerEnabled: true,
   plans: [] as PlanRow[],
+  feePolicy: {
+    buyerServiceFeeBps: 0,
+    sellerCommissionBps: 0,
+    memberServiceFeeDiscountBps: 0,
+    memberCommissionDiscountBps: 0,
+  },
   graduationEnabled: false,
   graduationStartsAt: '' as string | null,
   graduationEndsAt: '' as string | null,
@@ -243,6 +271,7 @@ function applyView(view: SecondhandGlobalSettings): void {
     planCode: plan.planCode, enabled: plan.enabled, priceAmountMinor: plan.priceAmountMinor,
     bonusQuota: plan.bonusQuota, durationDays: plan.durationDays,
   }))
+  form.value.feePolicy = { ...view.feePolicy }
   form.value.graduationEnabled = view.graduationSeason.enabled
   form.value.graduationStartsAt = view.graduationSeason.startsAt ?? null
   form.value.graduationEndsAt = view.graduationSeason.endsAt ?? null
@@ -250,8 +279,8 @@ function applyView(view: SecondhandGlobalSettings): void {
   form.value.graduationUnlimited = view.graduationSeason.unlimited
   form.value.graduationTitle = view.graduationSeason.title
   form.value.graduationAnnouncement = view.graduationSeason.announcement
-  form.value.retentionDays = view.imRetention.retentionDays
-  form.value.destroyEnabled = view.imRetention.destroyEnabled
+  form.value.retentionDays = FIXED_IM_RETENTION.retentionDays
+  form.value.destroyEnabled = FIXED_IM_RETENTION.destroyEnabled
   form.value.reviewEnabled = view.moderation.reviewEnabled
   form.value.overQuotaStrategy = view.expiryHandling.overQuotaStrategy
   form.value.keepRecentN = view.expiryHandling.keepRecentN
@@ -308,6 +337,7 @@ async function save(): Promise<void> {
           durationDays: plan.durationDays,
         })),
       },
+      feePolicy: { ...form.value.feePolicy },
       graduationSeason: {
         enabled: form.value.graduationEnabled,
         ...(form.value.graduationStartsAt ? { startsAt: form.value.graduationStartsAt } : {}),
@@ -317,10 +347,7 @@ async function save(): Promise<void> {
         title: form.value.graduationTitle,
         announcement: form.value.graduationAnnouncement,
       },
-      imRetention: {
-        retentionDays: form.value.retentionDays,
-        destroyEnabled: form.value.destroyEnabled,
-      },
+      imRetention: { ...FIXED_IM_RETENTION },
       moderation: {
         reviewEnabled: form.value.reviewEnabled,
       },
@@ -366,6 +393,13 @@ defineExpose({ phase, errorText, version, form, reason, reload, save, addPlan, r
 }
 .v2-sh-settings__phase--error {
   color: #c0392b;
+}
+.v2-sh-settings__im-policy {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-height: 32px;
 }
 .v2-sh-settings__hint {
   margin-left: 12px;

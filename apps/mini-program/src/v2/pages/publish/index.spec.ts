@@ -40,6 +40,10 @@ function apiError(code: string, message: string): V2ApiError {
   })
 }
 
+function vm_form_kind(wrapper: VueWrapper<unknown>, kind: string): void {
+  (wrapper.vm as unknown as { form: { kind: string } }).form.kind = kind
+}
+
 async function mountPage(): Promise<VueWrapper<unknown>> {
   const mod = await import('./index.vue')
   const wrapper = mount(mod.default, {
@@ -195,16 +199,22 @@ describe('v2 发帖页', () => {
 
   it('标题输入框按契约 maxLength=120 设上限：服务端超长直接 400，不该让人多打', async () => {
     const wrapper = await mountPage()
-    // 标题栏现在常驻（媒体/类型收敛后 POST 也带标题）
+    // 默认类型 POST 没有标题栏：标题只对带标题的类型开放（QUESTION/PHOTO）
+    expect(wrapper.find('.v2-publish__input').exists()).toBe(false)
+
+    vm_form_kind(wrapper, 'QUESTION')
+    await wrapper.vm.$nextTick()
     expect(wrapper.find('.v2-publish__input').attributes('maxlength')).toBe('120')
     wrapper.unmount()
   })
 })
 
 describe('v2 发帖页 · 图片类型真实上传', () => {
-  it('POST 选图 → 逐张 uploadMediaFile(purpose=CONTENT_IMAGE)，成功收集 mediaId 并随 createContent 提交（论坛 P1-17：图片作为 POST 附件）', async () => {
+  it('PHOTO 类型选图 → 逐张 uploadMediaFile(purpose=CONTENT_IMAGE)，成功收集 mediaId 并随 createContent 提交', async () => {
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as PublishVm
+    vm.selectKind('PHOTO')
+    await wrapper.vm.$nextTick()
     taro.chooseMedia.mockImplementation(({ success }: { success: (result: { tempFiles: { tempFilePath: string }[] }) => void }) => {
       success({ tempFiles: [{ tempFilePath: 'tmp://a.jpg' }, { tempFilePath: 'tmp://b.png' }] })
     })
@@ -220,17 +230,18 @@ describe('v2 发帖页 · 图片类型真实上传', () => {
     expect(vm.mediaItems.map((item) => item.mediaId)).toEqual(['md-1', 'md-2'])
 
     vm.form.body = '带图正文'
-    contentApi.createContent.mockResolvedValue({ id: 'ct-photo', kind: 'POST', state: 'PUBLISHED', visibility: 'PUBLIC', createdAt: '2026-09-28T08:00:00Z' })
+    contentApi.createContent.mockResolvedValue({ id: 'ct-photo', kind: 'PHOTO', state: 'PUBLISHED', visibility: 'PUBLIC', createdAt: '2026-09-28T08:00:00Z' })
     await vm.handlePublish()
     await flushPromises()
     expect(vm.state).toBe('success')
-    expect(contentApi.createContent.mock.calls[0][0]).toMatchObject({ kind: 'POST', mediaIds: ['md-1', 'md-2'] })
+    expect(contentApi.createContent.mock.calls[0][0]).toMatchObject({ kind: 'PHOTO', mediaIds: ['md-1', 'md-2'] })
     wrapper.unmount()
   })
 
   it('上传失败 → failed + 如实错误，发布被本地拦截；重试成功后放行，仍失败可移除后发布', async () => {
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as PublishVm
+    vm.selectKind('PHOTO')
 
     taro.chooseMedia.mockImplementation(({ success }: { success: (result: { tempFiles: { tempFilePath: string }[] }) => void }) => {
       success({ tempFiles: [{ tempFilePath: 'tmp://bad.jpg' }] })
@@ -267,6 +278,7 @@ describe('v2 发帖页 · 图片类型真实上传', () => {
   it('仍在上传时发布被拦截；契约上限 9 张（chooseMedia count 收敛，超限不再入列）', async () => {
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as PublishVm
+    vm.selectKind('PHOTO')
     expect(vm.MAX_MEDIA_COUNT).toBe(9)
 
     // 挂起上传：uploadMediaFile 不 resolve
@@ -290,22 +302,49 @@ describe('v2 发帖页 · 图片类型真实上传', () => {
     wrapper.unmount()
   })
 
-  it('媒体区常驻（论坛 P1-17）：POST 也可带图；不带图发布时载荷不含 mediaIds', async () => {
+  it('QUESTION keeps image attachments available because the server ContentType supports media', async () => {
     taro.chooseMedia.mockImplementation(({ success }: { success: (result: { tempFiles: { tempFilePath: string }[] }) => void }) => {
-      success({ tempFiles: [{ tempFilePath: 'tmp://c.jpg' }] })
+      success({ tempFiles: [{ tempFilePath: 'tmp://question.jpg' }] })
     })
-    mediaApi.uploadMediaFile.mockResolvedValue({ id: 'md-3' })
+    mediaApi.uploadMediaFile.mockResolvedValue({ id: 'md-question' })
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as PublishVm
 
-    // 媒体区常驻（ContentType#supportsMedia=true，图片是 POST 的附件而非独立类型）
+    vm.selectKind('QUESTION')
+    await wrapper.vm.$nextTick()
     expect(wrapper.find('.v2-publish__media').exists()).toBe(true)
+    vm.choosePublishImages()
+    await flushPromises()
+    expect(vm.mediaItems).toHaveLength(1)
 
-    vm.form.body = '纯文字'
-    contentApi.createContent.mockResolvedValue({ id: 'ct-post', kind: 'POST', state: 'PUBLISHED', visibility: 'PUBLIC', createdAt: '2026-09-28T08:00:00Z' })
+    vm.form.body = '带图提问'
+    contentApi.createContent.mockResolvedValue({ id: 'ct-question-media', kind: 'QUESTION', state: 'PUBLISHED', visibility: 'PUBLIC', createdAt: '2026-10-01T08:00:00Z' })
     await vm.handlePublish()
     await flushPromises()
-    expect(contentApi.createContent.mock.calls[0][0]).not.toHaveProperty('mediaIds')
+    expect(vm.state).toBe('success')
+    expect(contentApi.createContent.mock.calls[0][0]).toMatchObject({ kind: 'QUESTION', mediaIds: ['md-question'] })
     wrapper.unmount()
   })
+  it('POST keeps image attachments available because the server ContentType supports media', async () => {
+    taro.chooseMedia.mockImplementation(({ success }: { success: (result: { tempFiles: { tempFilePath: string }[] }) => void }) => {
+      success({ tempFiles: [{ tempFilePath: 'tmp://post.jpg' }] })
+    })
+    mediaApi.uploadMediaFile.mockResolvedValue({ id: 'md-post' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm
+
+    expect(wrapper.find('.v2-publish__media').exists()).toBe(true)
+    vm.choosePublishImages()
+    await flushPromises()
+    expect(vm.mediaItems).toHaveLength(1)
+
+    vm.form.body = '带图帖子'
+    contentApi.createContent.mockResolvedValue({ id: 'ct-post-media', kind: 'POST', state: 'PUBLISHED', visibility: 'PUBLIC', createdAt: '2026-10-01T08:00:00Z' })
+    await vm.handlePublish()
+    await flushPromises()
+    expect(vm.state).toBe('success')
+    expect(contentApi.createContent.mock.calls[0][0]).toMatchObject({ kind: 'POST', mediaIds: ['md-post'] })
+    wrapper.unmount()
+  })
+
 })

@@ -37,7 +37,7 @@ const CAMPUS_HOME_SCHEMA: LowcodePageSchemaV3 = {
   target: ['h5', 'mini-program'],
   pageMeta: {
     title: '校园首页',
-    route: { h5: '/home', miniProgram: '/v2/pages/home/index' },
+    route: { h5: '/home', miniProgram: '/v2/pages/lowcode/index' },
     templateKey: 'campus-home-v1',
   },
   themeRef: THEME_CAMPUS,
@@ -123,7 +123,7 @@ const ACTIVITY_DETAIL_SCHEMA: LowcodePageSchemaV3 = {
   target: ['h5', 'mini-program'],
   pageMeta: {
     title: '活动详情',
-    route: { h5: '/activity', miniProgram: '/v2/pages/activity-detail/index' },
+    route: { h5: '/activity', miniProgram: '/v2/pages/lowcode/index' },
     templateKey: 'activity-detail-v1',
   },
   themeRef: THEME_CAMPUS,
@@ -210,7 +210,7 @@ const PRODUCT_DETAIL_SCHEMA: LowcodePageSchemaV3 = {
   target: ['h5', 'mini-program'],
   pageMeta: {
     title: '商品详情',
-    route: { h5: '/product', miniProgram: '/v2/pages/product-detail/index' },
+    route: { h5: '/product', miniProgram: '/v2/pages/lowcode/index' },
     templateKey: 'product-detail-v1',
   },
   themeRef: THEME_CAMPUS,

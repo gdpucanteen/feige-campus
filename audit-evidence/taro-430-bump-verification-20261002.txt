@@ -1,0 +1,27 @@
+# Taro 4.3.0 升级（B1）落地复核证据 — 2026-10-02（晚）
+
+## 背景
+
+- 工程师已在工作树应用 B1 升级：`apps/mini-program/package.json` 13 包 4.2.1→4.3.0 + `pnpm-lock.yaml`（**未提交**，与 lowcode WIP 同树）。
+- lockfile diff 复核：所有非 tarojs 差异行均为 re-resolve 的 integrity 哈希更新，**未混入其他依赖变更**——升级改动可与 lowcode WIP 分离提交。
+- 本轮在同一树态（bump + lowcode WIP 并存）补跑全套验证。
+
+## 本轮命令输出（2026-10-02，Node 26.4.0 / pnpm 10.0.0）
+
+| 检查 | 命令 | 结果 |
+|---|---|---|
+| weapp 构建 | `pnpm -C apps/mini-program build` | ✅ Compiled successfully |
+| H5 构建 | `pnpm -C apps/mini-program build:h5` | ✅ webpack 5.104.1 compiled，3 warnings（均为体积提示，与升级前评估一致） |
+| 类型检查 | `pnpm -C apps/mini-program type-check` | ✅ vue-tsc --noEmit 零错误 |
+| 单元测试 | `pnpm -C apps/mini-program test`（vitest run --coverage） | ✅ 全部通过（exit 0），覆盖率报表正常输出 |
+
+## 工程师当日早前证据（引用）
+
+- 4.3.0 H5 构建快照：`audit-evidence/h5-build-wip-snapshot-20261002.log`
+- 升级前评估与操作清单：`audit-evidence/lowcode-taro-430-upgrade-assessment-20261002.txt`
+
+## 边界与未验证项
+
+- 本轮覆盖构建/类型/单测层；**H5 浏览器真渲染抽查、weapp 微信开发者工具预览、lowcode 页提交态复验仍未验证**（lowcode 页当前树态为 WIP 半成品，复验以提交态为准）。
+- bump 未提交：两个文件仍为工作树改动。
+- staging 后端与本次升级无关（B1 仅前端依赖）；staging 今日以 Spring Boot 3.5.16 镜像部署 healthy（`audit-evidence/staging-deploy-20261002.txt`）。

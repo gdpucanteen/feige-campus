@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import type { components } from '../../../../../../../packages/api-contract/generated/typescript/schema'
+import { LOWCODE_COMPONENTS } from '../../../../../../../packages/api-contract/src/lowcode/component-registry'
 import { computeNodeView, IMPLEMENTED_COMPONENT_TYPES } from '../node-view'
 import { normalizeLowcodeStyle } from '../normalize-style'
 import { resolveTokenValue } from '../tokens'
@@ -95,13 +96,16 @@ describe('computeNodeView', () => {
     expect(view.propsIssues[0].path).toBe('props.label')
   })
 
-  it('已登记未实现（rich-text）→ not-implemented', () => {
+  it('首期已登记组件均可进入运行时映射', () => {
     const view = computeNodeView(
       nodeOf({ id: 'x', componentType: 'rich-text', componentVersion: '1.0.0', props: { markdown: '# 标题' } }),
       undefined,
     )
-    expect(view.status).toBe('not-implemented')
-    expect(IMPLEMENTED_COMPONENT_TYPES.has('rich-text')).toBe(false)
+    expect(view.status).toBe('ok')
+    expect(IMPLEMENTED_COMPONENT_TYPES.has('rich-text')).toBe(true)
+    for (const type of ['swiper-banner', 'data-list', 'data-card', 'activity-countdown', 'signup-entry', 'product-info', 'product-gallery', 'product-purchase-entry', 'login-gate']) {
+      expect(IMPLEMENTED_COMPONENT_TYPES.has(type)).toBe(true)
+    }
   })
 
   it('非 button 组件把 tap 事件提升到 root；button 不提升', () => {
@@ -117,4 +121,10 @@ describe('computeNodeView', () => {
     )
     expect(button.rootTapActionId).toBeUndefined()
   })
+  it('every registered component has an explicit runtime mapping', () => {
+    for (const manifest of LOWCODE_COMPONENTS) {
+      expect(IMPLEMENTED_COMPONENT_TYPES.has(manifest.componentType)).toBe(true)
+    }
+  })
+
 })

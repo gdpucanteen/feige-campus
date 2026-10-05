@@ -39,7 +39,7 @@ describe('createActionRunner', () => {
     ]), platform)
     const result = runner.run('go')
     expect(result.ok).toBe(true)
-    expect(platform.navigateTo).toHaveBeenCalledWith('/v2/pages/activity-detail/index?activityId=abc123')
+    expect(platform.navigateTo).toHaveBeenCalledWith('/v2/pages/lowcode/index?pageKey=activity-detail&activityId=abc123')
   })
 
   it('未知 pageKey / 未登记路由 / 白名单外参数均拒绝且上报', () => {

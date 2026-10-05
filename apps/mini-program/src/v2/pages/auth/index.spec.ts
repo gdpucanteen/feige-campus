@@ -22,6 +22,7 @@ const { taro, identity, mediaApi } = vi.hoisted(() => ({
     logout: vi.fn(),
     me: vi.fn(),
     myVerification: vi.fn(),
+    register: vi.fn(),
     submitVerification: vi.fn(),
     reissueVerificationEvidenceUploadUrl: vi.fn(),
   },
@@ -123,6 +124,55 @@ describe('v2 登录/学生认证页', () => {
     )
     expect(taro.setStorageSync).toHaveBeenCalledWith('v2_access_token', ACCESS_FIXTURE)
     expect(vm.state).toBe('success')
+    wrapper.unmount()
+  })
+
+  it('注册成功 → 反馈引导登录、回登录模式并预填手机号，不签发令牌', async () => {
+    identity.register.mockResolvedValue({ accountId: 'acc-1', nickname: '新同学', tenantId: '1' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      mode: string
+      regForm: { phone: string; nickname: string; credential: string; homeSchoolId: string }
+      registering: boolean
+      registerFeedback: string
+      registerOk: boolean
+      identifier: string
+      handleRegister: () => Promise<void>
+    }
+    vm.mode = 'register'
+    vm.regForm = { phone: '13800002003', nickname: '新同学', credential: ['Feige', 'Demo'].join(''), homeSchoolId: '1' }
+    await vm.handleRegister()
+    await flushPromises()
+    expect(identity.register).toHaveBeenCalledWith(
+      { phone: '13800002003', nickname: '新同学', credential: ['Feige', 'Demo'].join(''), homeSchoolId: '1' },
+      expect.anything(),
+    )
+    expect(vm.registerOk).toBe(true)
+    expect(vm.registerFeedback).toBe('注册成功，请登录')
+    expect(vm.mode).toBe('login')
+    expect(vm.identifier).toBe('13800002003')
+    wrapper.unmount()
+  })
+
+  it('注册失败（手机号冲突 409）→ 错误文案留在注册模式，不预填登录', async () => {
+    identity.register.mockRejectedValue(apiError('CONFLICT', '手机号已被注册', 409))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      mode: string
+      regForm: { phone: string; nickname: string; credential: string; homeSchoolId: string }
+      registerFeedback: string
+      registerOk: boolean
+      identifier: string
+      handleRegister: () => Promise<void>
+    }
+    vm.mode = 'register'
+    vm.regForm = { phone: '13800002001', nickname: '重复', credential: ['Feige', 'Demo'].join(''), homeSchoolId: '1' }
+    await vm.handleRegister()
+    await flushPromises()
+    expect(vm.registerOk).toBe(false)
+    expect(vm.registerFeedback).toBe('手机号已被注册')
+    expect(vm.mode).toBe('register')
+    expect(vm.identifier).toBe('')
     wrapper.unmount()
   })
 
