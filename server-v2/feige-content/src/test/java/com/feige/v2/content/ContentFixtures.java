@@ -197,12 +197,21 @@ public final class ContentFixtures {
     public static final class InMemoryContentRepository implements ContentRepository {
 
         private final Map<String, ContentRecord> rows = new ConcurrentHashMap<>();
+        /** 投票选项（V57）：contentId → (optionId, label)，insert 时按标签生成稳定选项 ID。 */
+        private final Map<String, List<ContentRepository.PollOptionRow>> pollOptions = new ConcurrentHashMap<>();
 
         @Override
         public void insert(ContentRecord record) {
             if (rows.putIfAbsent(record.id().value(), record) != null) {
                 throw ErrorCode.CONFLICT.of("内容已存在: " + record.id());
             }
+            int index = 0;
+            List<ContentRepository.PollOptionRow> optionRows = new ArrayList<>();
+            for (String label : record.pollOptions()) {
+                optionRows.add(new ContentRepository.PollOptionRow(
+                        PublicId.random(), index++, label));
+            }
+            pollOptions.put(record.id().value(), optionRows);
         }
 
         @Override
@@ -225,6 +234,11 @@ public final class ContentFixtures {
         @Override
         public Optional<ContentRecord> findRecordById(PublicId id) {
             return Optional.ofNullable(rows.get(id.value()));
+        }
+
+        @Override
+        public List<ContentRepository.PollOptionRow> pollOptionsOf(PublicId contentId) {
+            return pollOptions.getOrDefault(contentId.value(), List.of());
         }
 
         @Override

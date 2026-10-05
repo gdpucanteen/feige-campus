@@ -167,7 +167,8 @@ final class V2ContentEndpointHarness {
                                     List<MediaAccessPort.SignedMedia> media, ContentStatus status, String title) {
         return new ContentDetailView(contentId, TENANT_A, ContentType.POST, status, 1L,
                 POLICY_VERSION, body, null, title, null, author, media, List.of(), BOARD, false, false, T0, T0,
-                null, List.of(), null, "outlet:detail", false, ContentVisibilitySnapshot.Visibility.SCHOOL_ONLY);
+                null, List.of(), null, "outlet:detail", false, ContentVisibilitySnapshot.Visibility.SCHOOL_ONLY,
+                null);
     }
 
     static AuthorPresentation realAuthor() {

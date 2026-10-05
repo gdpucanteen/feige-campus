@@ -95,6 +95,47 @@ public final class ContentApplicationService {
         this.topicQueries = port;
     }
 
+    // 可选（投票机制 2026-10-06）：null = 投票用例按能力未装配显式 503，不伪装成功。
+    private volatile com.feige.v2.content.port.PollVoteRepository pollVotes;
+
+    /** 投票事实端口：装配期由 bootstrap 注入（与出口共享同一实现实例）。 */
+    public void setPollVoteRepository(com.feige.v2.content.port.PollVoteRepository repository) {
+        this.pollVotes = repository;
+    }
+
+    /**
+     * 投票/改票：一人一票由存储唯一键保证，重复投同一选项是幂等空操作。
+     * 交互闸走 VOTE（先能读）；选项必须属于该投票帖——跨帖选项引用一律 400。
+     * 响应是投票后的完整投票态（含计数与本人当前票），客户端无需再拉一次详情。
+     */
+    public ContentPollState votePoll(CommandContext ctx, PublicId contentId, PublicId optionId) {
+        return unitOfWork.inTransaction(() -> {
+            Content content = load(contentId);
+            ctx.tenant().requireSameTenant(content.tenantId());
+            ViewerAccess viewer = ctx.viewerAccess(currentPolicy(content.tenantId()).policyVersion());
+            requireAllowed(access.canInteract(viewer, content, ContentInteractionAction.VOTE),
+                    "当前不可参与该投票");
+            if (content.type() != ContentType.POLL || !content.status().published()) {
+                throw ErrorCode.VALIDATION_FAILED.of("该内容不是进行中的投票帖");
+            }
+            com.feige.v2.content.port.PollVoteRepository votes = this.pollVotes;
+            if (votes == null) {
+                throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("投票能力未装配");
+            }
+            boolean knownOption = contents.pollOptionsOf(contentId).stream()
+                    .anyMatch(row -> row.optionId().equals(optionId));
+            if (!knownOption) {
+                throw ErrorCode.VALIDATION_FAILED.of("投票选项不存在或不属于该内容");
+            }
+            votes.vote(content.tenantId(), contentId, ctx.actorId(), optionId);
+            ContentPollState state = outlets.pollStateOf(viewer, content);
+            if (state == null) {
+                throw ErrorCode.INTERNAL_ERROR.of("投票写入后无法读回投票态");
+            }
+            return state;
+        });
+    }
+
     /**
      * 话题引用存在性闸（发布/转发/编辑共用）：任一 ID 非本租户 ACTIVE 话题即 400。
      * 引用完整性属于写路径事实，不是可见性策略，因此放应用服务而不是 AccessPolicy。
@@ -146,7 +187,8 @@ public final class ContentApplicationService {
                     policy);
             Content content = Content.create(new Content.NewContent(contentId, ctx.tenantId(), ctx.actorId(),
                     cmd.type(), cmd.boardId(), cmd.title(), new LinkedHashSet<>(cmd.topicIds()), cmd.media(),
-                    cmd.body(), null, null, cmd.lostAndFound(), cmd.scheduledAt()), visibility, time);
+                    cmd.body(), null, null, cmd.lostAndFound(), cmd.scheduledAt(), cmd.pollOptions()),
+                    visibility, time);
             contents.insert(content.toRecord());
             idempotency.complete(scope, contentId.value());
             syncAfterWrite(ctx, content, null, "首次提交", false);
@@ -191,7 +233,7 @@ public final class ContentApplicationService {
                     policy);
             Content content = Content.create(new Content.NewContent(contentId, ctx.tenantId(), ctx.actorId(),
                     ContentType.REPOST, cmd.boardId(), null, new LinkedHashSet<>(cmd.topicIds()), cmd.media(),
-                    cmd.note(), cmd.sourceContentId(), cmd.note(), null, null), visibility, time);
+                    cmd.note(), cmd.sourceContentId(), cmd.note(), null, null, List.of()), visibility, time);
             contents.insert(content.toRecord());
             idempotency.complete(scope, contentId.value());
             syncAfterWrite(ctx, content, null, "转发", false);

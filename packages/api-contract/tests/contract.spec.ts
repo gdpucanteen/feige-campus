@@ -65,6 +65,8 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/contents': ['post', 'get'],
   '/api/v2/contents/{id}': ['get', 'patch', 'delete'],
   '/api/v2/contents/{id}/repost': ['post'],
+  // 2026-10-06 投票机制重建：+1 POST /contents/{id}/poll/vote（一人一票可改，V57 事实表）
+  '/api/v2/contents/{id}/poll/vote': ['post'],
   '/api/v2/contents/{id}/reports': ['post'],
   '/api/v2/feed': ['get'],
   // 2026-10-06 批次：话题系统 v1 读路径（话题广场 + 话题内容流；后端 V2TopicController）
@@ -497,7 +499,8 @@ describe('V2 路由表', () => {
     // 2026-10-05 用户拉黑：+2 GET/POST /users/blocks（清单 + 状态设置），192 → 194。
     // 2026-10-05 微信无感登陆：+1 POST /auth/wechat/session（weapp 专用），194 → 195
     // 2026-10-06 话题系统 v1：+2 GET /topics + GET /topics/{id}/contents（读路径，无写口），195 → 197
-    expect(TABLE_OPERATIONS.length).toBe(197)
+    // 2026-10-06 投票机制重建：+1 POST /contents/{id}/poll/vote（一人一票可改，V57 事实表），197 → 198
+    expect(TABLE_OPERATIONS.length).toBe(198)
   })
 
   it('每个操作都有全局唯一且小驼峰的 operationId', () => {
@@ -627,7 +630,8 @@ describe('租户上下文只能由服务端从 access token 得出', () => {
     // 2026-10-05 跑腿发单：+1 发布跑腿单（ErrandOrderCreateRequest）
     // 2026-10-05 用户拉黑：+1 状态设置（UserBlockRequest）
     // 2026-10-05 微信无感登陆：+1 AuthWechatSessionRequest
-    expect(requestBodies.length).toBe(85)
+    // 2026-10-06 投票机制重建：+1 PollVoteRequest（POST /contents/{id}/poll/vote）
+    expect(requestBodies.length).toBe(86)
   })
 
   it('任何 requestBody 都不含 schoolId 属性（含嵌套与 allOf）', () => {
@@ -748,7 +752,8 @@ describe('写操作幂等键', () => {
   // 2026-10-05 跑腿去支付：+1 POST /errand/orders/{id}/pay（无请求体，强制 Idempotency-Key），102 → 103。
   // 2026-10-05 用户拉黑：+1 POST /users/blocks（状态设置 UserBlockRequest，强制 Idempotency-Key），103 → 104。
   // 2026-10-05 微信无感登陆：+1 POST /auth/wechat/session（AuthWechatSessionRequest，匿名可达 security:[]）
-  expect(TABLE_WRITE_COUNT).toBe(105)
+  // 2026-10-06 投票机制重建：+1 POST /contents/{id}/poll/vote（PollVoteRequest，一人一票可改），105 → 106
+  expect(TABLE_WRITE_COUNT).toBe(106)
   })
 
   it('每个写操作都声明格式受约束的 Idempotency-Key 头', () => {

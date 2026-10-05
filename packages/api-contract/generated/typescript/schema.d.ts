@@ -532,6 +532,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/contents/{id}/poll/vote": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 资源 ID */
+                id: components["parameters"]["ResourceIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 投票 / 改票（一人一票）
+         * @description 投票帖专用（kind=POLL 且已发布）。一人一票由存储唯一键保证：重复投同一选项幂等返回
+         *     同一状态；改票 = 更新选项，不产生新事实行。响应是投票后的完整投票态（选项计数 + 本人当前票），
+         *     客户端无需再拉详情。选项必须属于该内容（跨帖选项 ID 一律 400）。
+         */
+        post: operations["votePoll"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/contents/{id}/reports": {
         parameters: {
             query?: never;
@@ -3957,10 +3985,10 @@ export interface components {
         /** @enum {string} */
         ReleaseState: "DRAFT" | "PUBLISHED" | "OFFLINE" | "ROLLED_BACK";
         /**
-         * @description POLL（投票帖）已摘除：机制从未交付、存量核验 0 行（2026-10-05）。
+         * @description POLL 回归（2026-10-06）：投票机制随 V57 事实表交付（选项固化 + 一人一票可改）。
          * @enum {string}
          */
-        ContentKind: "POST" | "QUESTION" | "PHOTO" | "REPOST";
+        ContentKind: "POST" | "QUESTION" | "PHOTO" | "REPOST" | "POLL";
         /**
          * @description 内容列表按领域 ContentType 过滤的白名单（POLL 已随领域摘除）。
          * @enum {string}
@@ -4410,6 +4438,8 @@ export interface components {
             mediaIds?: components["schemas"]["UuidV7"][];
             /** @description 挂载的话题（含解析后的话题名）；无话题内容该字段缺席 */
             topics?: components["schemas"]["TopicRef"][];
+            /** @description 投票帖的读态（选项含 0 计数 + 我的票）；仅详情/写回执出口出现，列表摘要恒缺席 */
+            poll?: components["schemas"]["ContentPollState"];
             pollOptions?: string[];
             repostOf?: components["schemas"]["UuidV7"];
             repostRoot?: components["schemas"]["UuidV7"];
@@ -4429,6 +4459,22 @@ export interface components {
         TopicRef: {
             id: components["schemas"]["UuidV7"];
             name: string;
+        };
+        /**
+         * @description 投票帖读态（2026-10-06 投票机制重建）。选项顺序即展示顺序；未投票时 myOptionId 缺席。
+         *     计数口径：totalVoters = 各选项 voteCount 之和（一人一票，改票替换不累计）。
+         */
+        ContentPollState: {
+            options: components["schemas"]["PollOptionState"][];
+            /** Format: int64 */
+            totalVoters: number;
+            myOptionId?: components["schemas"]["UuidV7"];
+        };
+        PollOptionState: {
+            id: components["schemas"]["UuidV7"];
+            label: string;
+            /** Format: int64 */
+            voteCount: number;
         };
         ContentListResponse: {
             items: components["schemas"]["Content"][];
@@ -4456,6 +4502,11 @@ export interface components {
              */
             topicIds?: components["schemas"]["UuidV7"][];
             /**
+             * @description 投票帖选项（kind=POLL 时必带 2~4 项、去空白后互异，否则 400；非 POLL 携带即 400）。
+             *     选项随发布固化，发布后不可变（改选项请发新帖）；响应 Content.poll 回带选项 ID 与计数。
+             */
+            pollOptions?: string[];
+            /**
              * @description 定时发布（过审持有模型）：仅 requireReview 类型可带，必须晚于当前时刻且最远 30 天，
              *     否则 400。审核通过但未到点时内容保持 UNDER_REVIEW（不可见），到点由平台调度扫描翻
              *     PUBLISHED——发布时刻 = max(审批时刻, scheduledAt)。缺省 = 提交即走正常审核发布流。
@@ -4479,6 +4530,9 @@ export interface components {
             rootContentId: components["schemas"]["UuidV7"];
             comment?: string;
             visibility?: components["schemas"]["Visibility"];
+        };
+        PollVoteRequest: {
+            optionId: components["schemas"]["UuidV7"];
         };
         ReportCreateRequest: {
             /** @enum {string} */
@@ -8326,6 +8380,42 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    votePoll: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description 资源 ID */
+                id: components["parameters"]["ResourceIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PollVoteRequest"];
+            };
+        };
+        responses: {
+            /** @description 投票后的投票态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContentPollState"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     reportContent: {

@@ -43,7 +43,17 @@ public record ContentRecord(
         PublicId deletedBy,
         long lockVersion,
         Instant scheduledAt,
-        Instant publishAt) {
+        Instant publishAt,
+        List<String> pollOptions) {
+
+    /**
+     * 投票帖的选项数下限（Threads 口径：2 项起才有选择意义）。
+     */
+    public static final int MIN_POLL_OPTIONS = 2;
+    /** 投票帖的选项数上限：移动端一屏可读的极限。 */
+    public static final int MAX_POLL_OPTIONS = 4;
+    /** 单个选项文案上限：与 {@code content_poll_option.label} 列宽一致。 */
+    public static final int MAX_POLL_OPTION_CODE_POINTS = 64;
 
     /**
      * 标题的契约上限（码点）：{@code Content.title} / {@code ContentCreateRequest.title} /
@@ -76,6 +86,7 @@ public record ContentRecord(
         Objects.requireNonNull(updatedAt, "updatedAt");
         topicIds = topicIds == null ? Set.of() : Set.copyOf(new LinkedHashSet<>(topicIds));
         media = media == null ? List.of() : List.copyOf(media);
+        pollOptions = normalizePollOptions(type, pollOptions);
         // 全空白标题等同于没有标题：契约把 title 定为可选，客户端清空输入框不该留下一个空格串。
         title = title == null || title.isBlank() ? null : title;
         if (title != null && title.codePointCount(0, title.length()) > MAX_TITLE_STORAGE_CHARS) {
@@ -103,5 +114,33 @@ public record ContentRecord(
         if (body == null) {
             throw ErrorCode.VALIDATION_FAILED.of("正文列不得为空（草稿写空串）");
         }
+    }
+
+    /**
+     * 投票选项的单一口径：只有 POLL 允许携带，且必须 2~4 项、互异（去空白后比对）、单项 ≤64 码点。
+     * 选项随内容固化，发布后不可变——改选项等于换一个投票，客户端应发新帖。
+     */
+    public static List<String> normalizePollOptions(ContentType type, List<String> raw) {
+        List<String> options = raw == null ? List.of()
+                : raw.stream().map(String::trim).filter(s -> !s.isEmpty()).toList();
+        if (type == ContentType.POLL) {
+            if (options.size() < MIN_POLL_OPTIONS || options.size() > MAX_POLL_OPTIONS) {
+                throw ErrorCode.VALIDATION_FAILED.of("投票帖必须携带 " + MIN_POLL_OPTIONS + "~"
+                        + MAX_POLL_OPTIONS + " 个选项，实际 " + options.size());
+            }
+            for (String option : options) {
+                if (option.codePointCount(0, option.length()) > MAX_POLL_OPTION_CODE_POINTS) {
+                    throw ErrorCode.VALIDATION_FAILED.of("投票选项超过 " + MAX_POLL_OPTION_CODE_POINTS + " 字");
+                }
+            }
+            if (new LinkedHashSet<>(options).size() != options.size()) {
+                throw ErrorCode.VALIDATION_FAILED.of("投票选项不能重复");
+            }
+            return List.copyOf(options);
+        }
+        if (!options.isEmpty()) {
+            throw ErrorCode.VALIDATION_FAILED.of("只有投票帖可以携带选项: " + type);
+        }
+        return List.of();
     }
 }

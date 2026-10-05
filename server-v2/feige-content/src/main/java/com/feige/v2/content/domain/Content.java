@@ -42,6 +42,8 @@ public final class Content {
     private String body;
     private String repostNote;
     private LostAndFoundInfo lostAndFound;
+    /** 投票帖的固化选项（发布后不可变，编辑不改写）；非 POLL 恒为空列表。 */
+    private List<String> pollOptions;
     private ContentStatus status;
     private ReviewRecord review;
     private long revision;
@@ -76,6 +78,7 @@ public final class Content {
         this.body = record.body();
         this.repostNote = record.repostNote();
         this.lostAndFound = record.lostAndFound();
+        this.pollOptions = record.pollOptions();
         this.status = record.status();
         this.review = record.review();
         this.revision = record.revision();
@@ -117,7 +120,7 @@ public final class Content {
                 spec.repostNote(), spec.lostAndFound(), visibility, initial, null, 1L, false, false,
                 now, now, initial == ContentStatus.PUBLISHED ? now : null,
                 initial == ContentStatus.UNDER_REVIEW ? now : null, null, null, 1L,
-                spec.scheduledAt(), null);
+                spec.scheduledAt(), null, spec.pollOptions());
         return new Content(record);
     }
 
@@ -126,11 +129,16 @@ public final class Content {
         return new Content(record);
     }
 
+    /** 投票帖的固化选项（发布后不可变）；非投票帖恒为空列表。 */
+    public List<String> pollOptions() {
+        return pollOptions;
+    }
+
     public ContentRecord toRecord() {
         return new ContentRecord(id, tenantId, authorId, type, boardId, title, topicIds, media, body, repostOf,
                 repostNote, lostAndFound, visibility, status, review, revision, pinned, collapsed,
                 createdAt, updatedAt, publishedAt, submittedAt, deletedAt, deletedBy, lockVersion,
-                scheduledAt, publishAt);
+                scheduledAt, publishAt, pollOptions);
     }
 
     // ---------------------------------------------------------------- 状态机
@@ -576,7 +584,8 @@ public final class Content {
             PublicId repostOf,
             String repostNote,
             LostAndFoundInfo lostAndFound,
-            Instant scheduledAt) {
+            Instant scheduledAt,
+            List<String> pollOptions) {
 
         public NewContent {
             Objects.requireNonNull(id, "id");

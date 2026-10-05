@@ -158,6 +158,21 @@ public final class JooqContentRepository implements ContentRepository {
     private static final Field<byte[]> TOPIC_LINK_TOPIC =
             field(name("content_topic", "topic_id"), byte[].class);
 
+    // 投票选项（V57）：选项文案为短标签，与 title 同口径存明文；顺序由 option_index 固化。
+    private static final Table<?> CONTENT_POLL_OPTION = table(name("content_poll_option"));
+    private static final Field<byte[]> POLL_OPTION_ID =
+            field(name("content_poll_option", "id"), byte[].class);
+    private static final Field<Long> POLL_OPTION_TENANT =
+            field(name("content_poll_option", "tenant_id"), Long.class);
+    private static final Field<byte[]> POLL_LINK_CONTENT =
+            field(name("content_poll_option", "content_id"), byte[].class);
+    private static final Field<Integer> POLL_OPTION_INDEX =
+            field(name("content_poll_option", "option_index"), Integer.class);
+    private static final Field<String> POLL_OPTION_LABEL =
+            field(name("content_poll_option", "label"), String.class);
+    private static final Field<java.time.LocalDateTime> POLL_OPTION_CREATED_AT =
+            field(name("content_poll_option", "created_at"), java.time.LocalDateTime.class);
+
     private static final Field<byte[]> MEDIA_LINK_CONTENT =
             field(name("content_media", "content_id"), byte[].class);
     private static final Field<Long> MEDIA_LINK_TENANT =
@@ -314,17 +329,42 @@ public final class JooqContentRepository implements ContentRepository {
                 .fetch());
     }
 
+    @Override
+    public List<PollOptionRow> pollOptionsOf(PublicId contentId) {
+        Objects.requireNonNull(contentId, "contentId");
+        return dsl.select(POLL_OPTION_ID, POLL_OPTION_INDEX, POLL_OPTION_LABEL)
+                .from(CONTENT_POLL_OPTION)
+                .where(POLL_LINK_CONTENT.eq(bytes(contentId)))
+                .orderBy(POLL_OPTION_INDEX.asc())
+                .fetch(row -> new PollOptionRow(
+                        requireColumn(id(row.get(POLL_OPTION_ID)), "id", "投票选项", contentId),
+                        requireColumn(row.get(POLL_OPTION_INDEX), "option_index", "投票选项", contentId),
+                        requireColumn(row.get(POLL_OPTION_LABEL), "label", "投票选项", contentId)));
+    }
+
     /** 话题与媒体 join 表按聚合现状整体重写：只在主行 CAS 成功后调用。 */
     private void rewriteJoins(ContentRecord record) {
         byte[] contentId = bytes(record.id());
         dsl.deleteFrom(CONTENT_TOPIC).where(TOPIC_LINK_CONTENT.eq(contentId)).execute();
         dsl.deleteFrom(CONTENT_MEDIA).where(MEDIA_LINK_CONTENT.eq(contentId)).execute();
+        dsl.deleteFrom(CONTENT_POLL_OPTION).where(POLL_LINK_CONTENT.eq(contentId)).execute();
         int position = 0;
         for (PublicId topicId : record.topicIds()) {
             dsl.insertInto(CONTENT_TOPIC)
                     .set(TOPIC_LINK_TENANT, record.tenantId())
                     .set(TOPIC_LINK_CONTENT, contentId)
                     .set(TOPIC_LINK_TOPIC, bytes(topicId))
+                    .execute();
+        }
+        int optionIndex = 0;
+        for (String label : record.pollOptions()) {
+            dsl.insertInto(CONTENT_POLL_OPTION)
+                    .set(POLL_OPTION_ID, UuidBytes.toBytes(java.util.UUID.randomUUID()))
+                    .set(POLL_OPTION_TENANT, record.tenantId())
+                    .set(POLL_LINK_CONTENT, contentId)
+                    .set(POLL_OPTION_INDEX, optionIndex++)
+                    .set(POLL_OPTION_LABEL, label)
+                    .set(POLL_OPTION_CREATED_AT, java.time.LocalDateTime.now(java.time.ZoneOffset.UTC))
                     .execute();
         }
         for (MediaRef media : record.media()) {
@@ -469,16 +509,27 @@ public final class JooqContentRepository implements ContentRepository {
                 .forEach(row -> media.computeIfAbsent(
                                 id(row.get(MEDIA_LINK_CONTENT)).value(), key -> new ArrayList<>())
                         .add(toMediaRef(row)));
+        Map<String, List<String>> pollOptions = new LinkedHashMap<>();
+        dsl.select(POLL_LINK_CONTENT, POLL_OPTION_LABEL)
+                .from(CONTENT_POLL_OPTION)
+                .where(POLL_LINK_CONTENT.in(ids))
+                .orderBy(POLL_OPTION_INDEX.asc())
+                .fetch()
+                .forEach(row -> pollOptions.computeIfAbsent(
+                                id(row.get(POLL_LINK_CONTENT)).value(), key -> new ArrayList<>())
+                        .add(row.get(POLL_OPTION_LABEL)));
         List<ContentRecord> records = new ArrayList<>(rows.size());
         for (Record row : rows) {
             records.add(mapContentRow(row,
                     topics.getOrDefault(id(row.get(ID)).value(), List.of()),
-                    media.getOrDefault(id(row.get(ID)).value(), List.of())));
+                    media.getOrDefault(id(row.get(ID)).value(), List.of()),
+                    pollOptions.getOrDefault(id(row.get(ID)).value(), List.of())));
         }
         return records;
     }
 
-    private ContentRecord mapContentRow(Record row, List<PublicId> topicIds, List<MediaRef> mediaRefs) {
+    private ContentRecord mapContentRow(Record row, List<PublicId> topicIds, List<MediaRef> mediaRefs,
+                                        List<String> pollOptions) {
         PublicId contentId = requireColumn(id(row.get(ID)), "id", "内容", null);
         PublicId repostOf = id(row.get(REPOST_OF));
         byte[] lostFoundBytes = row.get(LOST_FOUND);
@@ -537,7 +588,8 @@ public final class JooqContentRepository implements ContentRepository {
                 id(row.get(DELETED_BY)),
                 requireColumn(row.get(VERSION), "version", "内容", contentId),
                 instant(row.get(SCHEDULED_AT)),
-                instant(row.get(PUBLISH_AT)));
+                instant(row.get(PUBLISH_AT)),
+                pollOptions);
     }
 
     private MediaRef toMediaRef(Record row) {

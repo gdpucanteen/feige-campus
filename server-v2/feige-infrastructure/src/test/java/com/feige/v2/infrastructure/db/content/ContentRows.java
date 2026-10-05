@@ -123,7 +123,7 @@ final class ContentRows {
         return new ContentRecord(world.contentId, TENANT, world.authorId, ContentType.POST, world.boardId, TITLE,
                 Set.of(world.topicId), List.of(media), BODY, null, REPOST_NOTE, lostAndFound, visibility,
                 ContentStatus.PUBLISHED, review, revision, true, true, T0, T1, T1, null, null, null,
-                lockVersion, null, null);
+                lockVersion, null, null, List.of());
     }
 
     /** 新增路径：version/revision 都是 1，只有最小事实。 */
@@ -133,7 +133,8 @@ final class ContentRows {
                 ContentVisibilitySnapshot.Visibility.PUBLIC, 0L);
         return new ContentRecord(world.contentId, TENANT, world.authorId, ContentType.DRAFT,
                 null, null, Set.of(world.topicId), List.of(), "", null, null, null, visibility,
-                ContentStatus.DRAFT, null, 1L, false, false, T0, T0, null, null, null, null, 1L, null, null);
+                ContentStatus.DRAFT, null, 1L, false, false, T0, T0, null, null, null, null, 1L, null, null,
+                List.of());
     }
 
     /** 转发内容：type=REPOST 必须带 repostOf（类型不变式），带附言。 */
@@ -143,7 +144,8 @@ final class ContentRows {
                 ContentVisibilitySnapshot.Visibility.SCHOOL_ONLY, 5L);
         return new ContentRecord(world.contentId, TENANT, world.authorId, ContentType.REPOST, world.boardId, null,
                 Set.of(), List.of(), BODY, world.repostOfId, REPOST_NOTE, null, visibility,
-                ContentStatus.PUBLISHED, null, 2L, false, false, T0, T1, T1, null, null, null, 4L, null, null);
+                ContentStatus.PUBLISHED, null, 2L, false, false, T0, T1, T1, null, null, null, 4L, null, null,
+                List.of());
     }
 
     /** 按仓储投影顺序把 published(world, lockVersion, revision) 一行拼出来。 */

@@ -722,6 +722,36 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/v2/contents/{id}/poll/vote:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/ResourceIdPath'
+    post:
+      operationId: votePoll
+      tags: [content]
+      summary: 投票 / 改票（一人一票）
+      description: |
+        投票帖专用（kind=POLL 且已发布）。一人一票由存储唯一键保证：重复投同一选项幂等返回
+        同一状态；改票 = 更新选项，不产生新事实行。响应是投票后的完整投票态（选项计数 + 本人当前票），
+        客户端无需再拉详情。选项必须属于该内容（跨帖选项 ID 一律 400）。
+      x-roles: [STUDENT]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PollVoteRequest' }
+      responses:
+        '200':
+          description: 投票后的投票态
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContentPollState' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /api/v2/contents/{id}/reports:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -5133,8 +5163,8 @@ components:
       enum: [DRAFT, PUBLISHED, OFFLINE, ROLLED_BACK]
     ContentKind:
       type: string
-      enum: [POST, QUESTION, PHOTO, REPOST]
-      description: POLL（投票帖）已摘除：机制从未交付、存量核验 0 行（2026-10-05）。
+      enum: [POST, QUESTION, PHOTO, REPOST, POLL]
+      description: POLL 回归（2026-10-06）：投票机制随 V57 事实表交付（选项固化 + 一人一票可改）。
     ContentFilterKind:
       type: string
       enum: [POST, QUESTION, PHOTO, LOST_AND_FOUND, REPOST, ANNOUNCEMENT, DRAFT]
@@ -5650,6 +5680,9 @@ components:
           maxItems: 10
           items: { $ref: '#/components/schemas/TopicRef' }
           description: 挂载的话题（含解析后的话题名）；无话题内容该字段缺席
+        poll:
+          $ref: '#/components/schemas/ContentPollState'
+          description: 投票帖的读态（选项含 0 计数 + 我的票）；仅详情/写回执出口出现，列表摘要恒缺席
         pollOptions: { type: array, maxItems: 10, items: { type: string, maxLength: 64 } }
         repostOf: { $ref: '#/components/schemas/UuidV7' }
         repostRoot: { $ref: '#/components/schemas/UuidV7' }
@@ -5666,6 +5699,29 @@ components:
       properties:
         id: { $ref: '#/components/schemas/UuidV7' }
         name: { type: string, minLength: 1, maxLength: 64 }
+    ContentPollState:
+      type: object
+      required: [options, totalVoters]
+      additionalProperties: false
+      description: |
+        投票帖读态（2026-10-06 投票机制重建）。选项顺序即展示顺序；未投票时 myOptionId 缺席。
+        计数口径：totalVoters = 各选项 voteCount 之和（一人一票，改票替换不累计）。
+      properties:
+        options:
+          type: array
+          minItems: 2
+          maxItems: 4
+          items: { $ref: '#/components/schemas/PollOptionState' }
+        totalVoters: { type: integer, format: int64, minimum: 0 }
+        myOptionId: { $ref: '#/components/schemas/UuidV7' }
+    PollOptionState:
+      type: object
+      required: [id, label, voteCount]
+      additionalProperties: false
+      properties:
+        id: { $ref: '#/components/schemas/UuidV7' }
+        label: { type: string, minLength: 1, maxLength: 64 }
+        voteCount: { type: integer, format: int64, minimum: 0 }
     ContentListResponse:
       type: object
       x-list: true
@@ -5701,6 +5757,14 @@ components:
             挂载话题（2026-10-06 话题系统 v1）：每个 ID 必须是本租户 ACTIVE 话题，任一不存在或
             已停用返回 400；重复 ID 去重后入库，上限 10 与领域一致。响应 Content.topics 回带
             解析后的话题名。
+        pollOptions:
+          type: array
+          minItems: 2
+          maxItems: 4
+          items: { type: string, minLength: 1, maxLength: 64 }
+          description: |
+            投票帖选项（kind=POLL 时必带 2~4 项、去空白后互异，否则 400；非 POLL 携带即 400）。
+            选项随发布固化，发布后不可变（改选项请发新帖）；响应 Content.poll 回带选项 ID 与计数。
         scheduledAt:
           $ref: '#/components/schemas/DateTimeRfc3339'
           description: |
@@ -5734,6 +5798,12 @@ components:
         rootContentId: { $ref: '#/components/schemas/UuidV7' }
         comment: { type: string, maxLength: 2000 }
         visibility: { $ref: '#/components/schemas/Visibility' }
+    PollVoteRequest:
+      type: object
+      required: [optionId]
+      additionalProperties: false
+      properties:
+        optionId: { $ref: '#/components/schemas/UuidV7' }
     ReportCreateRequest:
       type: object
       required: [reason]

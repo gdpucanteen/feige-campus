@@ -25,13 +25,22 @@ public final class ContentCommands {
     /** 发布/存草稿共用一个命令：草稿态由 {@link ContentType#DRAFT} 表达，而不是一个布尔开关。 */
     public record Publish(ContentType type, PublicId boardId, String title, List<PublicId> topicIds, String body,
                           List<MediaRef> media, Visibility visibility, boolean anonymous,
-                          LostAndFoundInfo lostAndFound, java.time.Instant scheduledAt) {
+                          LostAndFoundInfo lostAndFound, java.time.Instant scheduledAt, List<String> pollOptions) {
+
+        /** 兼容既有调用（不携带投票选项）；选项的 2~4/互异/长度口径统一在 {@code ContentRecord.normalizePollOptions}。 */
+        public Publish(ContentType type, PublicId boardId, String title, List<PublicId> topicIds, String body,
+                       List<MediaRef> media, Visibility visibility, boolean anonymous,
+                       LostAndFoundInfo lostAndFound, java.time.Instant scheduledAt) {
+            this(type, boardId, title, topicIds, body, media, visibility, anonymous, lostAndFound,
+                    scheduledAt, List.of());
+        }
 
         public Publish {
             Objects.requireNonNull(type, "type");
             Objects.requireNonNull(visibility, "visibility");
             topicIds = topicIds == null ? List.of() : List.copyOf(topicIds);
             media = media == null ? List.of() : List.copyOf(media);
+            pollOptions = pollOptions == null ? List.of() : List.copyOf(pollOptions);
             body = body == null ? "" : body;
             if (!type.supportsMedia() && !media.isEmpty()) {
                 throw ErrorCode.MEDIA_REJECTED.of("内容类型 " + type + " 不允许携带媒体");
@@ -48,6 +57,7 @@ public final class ContentCommands {
                 throw ErrorCode.VALIDATION_FAILED.of("话题数量上限 10");
             }
             // scheduledAt 的"未来 / ≤30 天 / 仅 requireReview 类型"校验在 Content.create（单一规则源）
+            // 投票选项的 2~4/互异/长度校验同样在 ContentRecord（单一规则源），这里不复制第二份
         }
     }
 

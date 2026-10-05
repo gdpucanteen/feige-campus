@@ -17,6 +17,7 @@ import com.feige.v2.content.application.ContentDetailView;
 import com.feige.v2.content.application.ContentListItem;
 import com.feige.v2.content.application.ContentOperationResult;
 import com.feige.v2.content.application.ContentOutletService;
+import com.feige.v2.content.application.ContentPollState;
 import com.feige.v2.content.application.OutletProjection;
 import com.feige.v2.content.domain.ContentListQuery;
 import com.feige.v2.content.domain.ContentStatus;
@@ -178,8 +179,20 @@ public class V2ContentController {
                 typeOf(body.kind()), body.boardId(), body.title(), body.topicIds(), body.body(),
                 attachableMedia(ctx, body.mediaIds()),
                 domainVisibility(body.visibility()), Boolean.TRUE.equals(body.anonymous()), null,
-                body.scheduledAt()));
+                body.scheduledAt(), body.pollOptions()));
         return readBack(ctx, posted);
+    }
+
+    /**
+     * 投票/改票（契约 {@code POST /api/v2/contents/{id}/poll/vote}，投票机制 2026-10-06）。
+     * 一人一票由存储唯一键保证：重复投同一选项幂等返回同一状态；响应是投票后的完整投票态。
+     */
+    @PostMapping("/{id}/poll/vote")
+    public ContentPollView votePoll(@PathVariable String id, @RequestBody @Valid PollVoteRequest body,
+                                    HttpServletRequest request) {
+        CommandContext ctx = commandContext(request);
+        ContentPollState state = contents.votePoll(ctx, requireId(id), body.optionId());
+        return pollViewOf(state);
     }
 
     /**
@@ -256,8 +269,13 @@ public class V2ContentController {
                                        @NotBlank @Size(max = 20_000) String body,
                                        @Size(max = 9) List<PublicId> mediaIds,
                                        @Size(max = 10) List<PublicId> topicIds,
+                                       @Size(max = 4) List<@Size(max = 64) String> pollOptions,
                                        Visibility visibility, Boolean anonymous,
                                        Instant scheduledAt) {
+    }
+
+    /** 契约 {@code PollVoteRequest}：投票/改票共用（一人一票，重复投同一选项幂等）。 */
+    public record PollVoteRequest(@NotNull PublicId optionId) {
     }
 
     /**
@@ -280,7 +298,7 @@ public class V2ContentController {
      * POLL 已随存量核验摘除（2026-10-05）：投票机制从未交付，枚举位不再暴露。
      */
     public enum ContentKind {
-        POST, QUESTION, PHOTO, REPOST
+        POST, QUESTION, PHOTO, REPOST, POLL
     }
 
     /** 契约 {@code Visibility}。 */
@@ -306,13 +324,31 @@ public class V2ContentController {
      */
     public record ContentView(String id, String kind, String state, String visibility, String boardId,
                               AuthorView author, String title, String body, String excerpt, List<String> mediaIds,
-                              List<TopicView> topics,
+                              List<TopicView> topics, ContentPollView poll,
                               String repostOf, boolean accessGranted, Long policyVersion, Long version,
                               Instant createdAt) {
     }
 
     /** 契约 {@code TopicRef}：内容挂载话题的对外投影（话题系统 v1）。 */
     public record TopicView(String id, String name) {
+    }
+
+    /** 契约 {@code ContentPollState}：投票帖读态（选项含 0 计数；myOptionId 未投缺席）。 */
+    public record ContentPollView(List<PollOptionView> options, long totalVoters, String myOptionId) {
+    }
+
+    /** 契约 {@code ContentPollState.OptionState}。 */
+    public record PollOptionView(String id, String label, long voteCount) {
+    }
+
+    private static ContentPollView pollViewOf(ContentPollState state) {
+        if (state == null) {
+            return null;
+        }
+        return new ContentPollView(state.options().stream()
+                .map(option -> new PollOptionView(option.optionId().value(), option.label(), option.voteCount()))
+                .toList(), state.totalVoters(),
+                state.myOptionId() == null ? null : state.myOptionId().value());
     }
 
     /**
@@ -343,7 +379,8 @@ public class V2ContentController {
         return new ContentView(text(detail.contentId()), kindOf(detail.type()), stateOf(detail.status()),
                 nameOf(detail.visibility()), text(detail.boardId()), authorOf(detail.author()), detail.title(),
                 granted ? projected : null, granted ? null : projected,
-                mediaIdsOf(detail), topicsOf(detail.topics()), text(detail.sourceContentId()), granted,
+                mediaIdsOf(detail), topicsOf(detail.topics()), pollViewOf(detail.poll()),
+                text(detail.sourceContentId()), granted,
                 detail.policyVersion(), detail.revision(), detail.createdAt());
     }
 
@@ -354,7 +391,7 @@ public class V2ContentController {
                 nameOf(item.visibility()), text(item.boardId()), authorOf(item.author()), item.title(),
                 null, excerpt == null ? null : excerpt.text(),
                 item.mediaIds().isEmpty() ? null : item.mediaIds(), topicsOf(item.topics()), null,
-                excerpt != null && excerpt.allowed(), item.policyVersion(), null, item.createdAt());
+                null, excerpt != null && excerpt.allowed(), item.policyVersion(), null, item.createdAt());
     }
 
     /** 话题投影 → 契约形状：空列表省略字段（无话题内容不带空数组噪音）。 */
@@ -435,6 +472,7 @@ public class V2ContentController {
             case QUESTION -> "QUESTION";
             case PHOTO -> "PHOTO";
             case REPOST -> "REPOST";
+            case POLL -> "POLL";
         };
     }
 
@@ -462,6 +500,7 @@ public class V2ContentController {
             case QUESTION -> ContentType.QUESTION;
             case PHOTO -> ContentType.PHOTO;
             case REPOST -> ContentType.REPOST;
+            case POLL -> ContentType.POLL;
         };
     }
 

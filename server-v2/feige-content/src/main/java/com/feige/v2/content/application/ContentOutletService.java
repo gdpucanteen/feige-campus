@@ -19,6 +19,7 @@ import com.feige.v2.content.domain.ContentFact;
 import com.feige.v2.content.domain.ContentFactKind;
 import com.feige.v2.content.domain.ContentListQuery;
 import com.feige.v2.content.domain.ContentOutlet;
+import com.feige.v2.content.domain.ContentType;
 import com.feige.v2.content.domain.SearchPolicyFilter;
 import com.feige.v2.content.domain.SearchableContent;
 import com.feige.v2.content.port.AuthorQueryPort;
@@ -63,6 +64,8 @@ public final class ContentOutletService {
     private volatile com.feige.v2.content.port.BlockVisibilityPort blockVisibility;
     // 可选（话题系统 v1）：null = 不解析话题名，出口回带空列表（纯内容单测环境零感知）。
     private volatile com.feige.v2.content.port.TopicQueryPort topicQueries;
+    // 可选（投票机制 2026-10-06）：null = 详情不带投票态（纯内容单测环境零感知）。
+    private volatile com.feige.v2.content.port.PollVoteRepository pollVotes;
 
     public ContentOutletService(ContentRepository contents, ContentAccessPolicy access,
                                 ContentCacheKeyFactory keys, ContentCachePort cache,
@@ -102,6 +105,45 @@ public final class ContentOutletService {
     /** 话题名解析（2026-10-06）：装配期注入；未注入时出口的话题字段恒为空列表。 */
     public void setTopicQueryPort(com.feige.v2.content.port.TopicQueryPort port) {
         this.topicQueries = port;
+    }
+
+    /** 投票事实端口（2026-10-06）：装配期注入；未注入时详情不带投票态。 */
+    public void setPollVoteRepository(com.feige.v2.content.port.PollVoteRepository repository) {
+        this.pollVotes = repository;
+    }
+
+    /**
+     * 投票帖的读出口状态：选项（含 0 计数）+ 总票数 + 读者当前票。
+     * 每次详情装配现算（3 个点查）——缓存只存共享投影，myVote 是读者维度事实绝不落缓存；
+     * 端口缺席或查询故障返回 null（详情不因展示性投票态失败），非投票帖也返回 null。
+     */
+    public ContentPollState pollStateOf(ViewerAccess viewer, Content content) {
+        if (content.type() != ContentType.POLL || !content.status().published()) {
+            return null;
+        }
+        com.feige.v2.content.port.PollVoteRepository votes = this.pollVotes;
+        if (votes == null) {
+            return null;
+        }
+        try {
+            List<ContentRepository.PollOptionRow> rows = contents.pollOptionsOf(content.id());
+            if (rows.isEmpty()) {
+                return null;
+            }
+            java.util.Map<PublicId, Long> counts = votes.countsByOption(content.tenantId(), content.id());
+            List<ContentPollState.OptionState> options = new ArrayList<>(rows.size());
+            long total = 0;
+            for (ContentRepository.PollOptionRow row : rows) {
+                long count = counts.getOrDefault(row.optionId(), 0L);
+                total += count;
+                options.add(new ContentPollState.OptionState(row.optionId(), row.label(), count));
+            }
+            PublicId myOption = viewer.anonymous() ? null
+                    : votes.findMyOption(content.tenantId(), content.id(), viewer.actorId()).orElse(null);
+            return new ContentPollState(content.id(), options, total, myOption);
+        } catch (RuntimeException ex) {
+            return null;
+        }
     }
 
     // ------------------------------------------------------------------ 出口 1：详情
@@ -144,7 +186,7 @@ public final class ContentOutletService {
                     AuthorPresentation.undisclosed(), policyVersion);
             // 拒绝投影不落缓存（B2）：占位与放行投影共用同一 viewerClass 桶（缓存键无关系维度），
             // 落桶会把同桶内好友的放行投影挤成 miss——"只写不读"的审计价值与命中率损失不成比例。
-            return assemble(content, decision, denied, AuthorPresentation.undisclosed(), CommentPage.EMPTY,
+            return assemble(viewer, content, decision, denied, AuthorPresentation.undisclosed(), CommentPage.EMPTY,
                     List.of(), cacheKey, policyVersion, false);
         }
         metrics.contentRead("detail");
@@ -169,7 +211,7 @@ public final class ContentOutletService {
                         policyVersion);
                 // 评论页 EMPTY（B2）：契约四出口（详情/列表/feed/搜索）均不携带 comments——
                 // 命中路径此前仍白跑一页评论查询（2 条 SQL + ≤20 次解密）再被交付层丢弃。
-                return assemble(content, decision, body, cachedAuthor,
+                return assemble(viewer, content, decision, body, cachedAuthor,
                         CommentPage.EMPTY, signFor(content, decision), cacheKey, policyVersion, true);
             }
         }
@@ -184,7 +226,7 @@ public final class ContentOutletService {
                     resolvedAuthor.verification() == null ? null : resolvedAuthor.verification().name(),
                     time.now()), settings.get().cacheTtl());
         }
-        return assemble(content, decision, body, resolvedAuthor,
+        return assemble(viewer, content, decision, body, resolvedAuthor,
                 loadComments(content, decision, policyVersion, null),
                 signFor(content, decision), cacheKey, policyVersion, false);
     }
@@ -533,7 +575,8 @@ public final class ContentOutletService {
         return authors.findAuthor(content.visibility().authorId()).map(AuthorSnapshot::handle).orElse(null);
     }
 
-    private ContentDetailView assemble(Content content, AccessDecision decision, OutletProjection body,
+    private ContentDetailView assemble(ViewerAccess viewer, Content content, AccessDecision decision,
+                                       OutletProjection body,
                                        AuthorPresentation author, CommentPage comments,
                                        List<MediaAccessPort.SignedMedia> signedMedia, String cacheKey,
                                        long policyVersion, boolean fromCache) {
@@ -541,13 +584,14 @@ public final class ContentOutletService {
                 : OutletProjection.project(ContentOutlet.REPOST_NOTE, decision,
                         content.redactedRepostNote(decision), author, policyVersion);
         java.util.Map<PublicId, TopicRef> topicNames = resolveTopics(content.tenantId(), List.of(content));
+        ContentPollState poll = decision.allowed() ? pollStateOf(viewer, content) : null;
         return new ContentDetailView(content.id(), content.tenantId(), content.type(), content.status(),
                 content.revision(), policyVersion, body, note, content.redactedTitle(decision), content.repostOf(),
                 author, signedMedia, topicsOf(content, topicNames), content.boardId(),
                 content.pinned(), content.collapsed(),
                 content.createdAt(), content.publishedAt(), decision.allowed() ? content.lostAndFoundInfo() : null,
                 comments.views(), comments.nextCursor(), cacheKey, fromCache,
-                content.visibility().visibility());
+                content.visibility().visibility(), poll);
     }
 
     private Content load(PublicId contentId) {

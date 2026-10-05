@@ -43,7 +43,8 @@ public record ContentDetailView(
         String nextCommentCursor,
         String cacheKey,
         boolean servedFromCache,
-        ContentVisibilitySnapshot.Visibility visibility) {
+        ContentVisibilitySnapshot.Visibility visibility,
+        ContentPollState poll) {
 
     public ContentDetailView {
         comments = comments == null ? List.of() : List.copyOf(comments);

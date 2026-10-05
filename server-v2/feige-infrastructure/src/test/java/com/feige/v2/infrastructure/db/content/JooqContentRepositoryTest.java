@@ -55,8 +55,9 @@ class JooqContentRepositoryTest {
 
         repository.insert(record);
 
-        // 语句序：主行 insert → join 表整体重写（先清后插：delete topic/media → insert topic/media）。
-        assertThat(db.statementCount()).isEqualTo(5);
+        // 语句序：主行 insert → join 表整体重写（先清后插：delete topic/media/poll_option → insert topic/media；
+        // 非投票帖的 poll_option 只删不插，故 6 条）。
+        assertThat(db.statementCount()).isEqualTo(6);
         RecordingDatabase.Executed insert = db.executed().get(0);
         assertThat(insert.sql()).containsIgnoringCase("insert into `content`");
         assertThat(insert.sql()).doesNotContainIgnoringCase("on duplicate key");
@@ -71,13 +72,16 @@ class JooqContentRepositoryTest {
         assertThat(openBinding(bindings, JooqContentRepository.repostNoteAad(world.contentId)))
                 .isEqualTo(REPOST_NOTE);
         assertThat(String.valueOf(Arrays.deepToString(bindings))).doesNotContain(BODY);
-        // join 表：先清空旧行再落新行，话题 1 行 + 媒体 1 行（带 position 与 MediaRef 规格）。
+        // join 表：先清空旧行再落新行（V57 起含投票选项表），话题 1 行 + 媒体 1 行（带 position 与 MediaRef 规格）。
         assertThat(db.executed().get(1).sql()).containsIgnoringCase("delete from `content_topic`");
         assertThat(db.executed().get(2).sql()).containsIgnoringCase("delete from `content_media`");
-        assertThat(db.executed().get(3).sql()).containsIgnoringCase("insert into `content_topic`");
-        assertThat(ContentRows.bindingsContainId(db.executed().get(3).bindings(), world.topicId)).isTrue();
-        assertThat(db.executed().get(4).sql()).containsIgnoringCase("insert into `content_media`");
-        assertThat(db.executed().get(4).bindings()).contains("IMAGE", 2048L, 0);
+        assertThat(db.executed().get(3).sql()).containsIgnoringCase("delete from `content_poll_option`");
+        assertThat(db.executed().get(4).sql()).containsIgnoringCase("insert into `content_topic`");
+        assertThat(ContentRows.bindingsContainId(db.executed().get(4).bindings(), world.topicId)).isTrue();
+        assertThat(db.executed().get(5).sql()).containsIgnoringCase("insert into `content_media`");
+        assertThat(db.executed().get(5).bindings()).contains("IMAGE", 2048L, 0);
+        // 非投票帖：语句序里 poll_option 只删除不插入（空列表零插行）
+        assertThat(db.statementCount()).isEqualTo(6);
     }
 
     @Test

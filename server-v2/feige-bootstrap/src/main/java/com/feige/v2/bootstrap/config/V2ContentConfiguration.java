@@ -245,9 +245,11 @@ public class V2ContentConfiguration {
 
     @Bean
     ContentApplicationService contentApplicationService(ContentConfiguration.ContentServices services,
-            com.feige.v2.content.port.TopicQueryPort topicQueryPort) {
+            com.feige.v2.content.port.TopicQueryPort topicQueryPort,
+            com.feige.v2.content.port.PollVoteRepository pollVoteRepository) {
         ContentApplicationService contents = services.contents();
         contents.setTopicQueryPort(topicQueryPort);
+        contents.setPollVoteRepository(pollVoteRepository);
         return contents;
     }
 
@@ -265,11 +267,19 @@ public class V2ContentConfiguration {
     @Bean
     ContentOutletService contentOutletService(ContentConfiguration.ContentServices services,
             com.feige.v2.content.port.BlockVisibilityPort blockVisibility,
-            com.feige.v2.content.port.TopicQueryPort topicQueryPort) {
+            com.feige.v2.content.port.TopicQueryPort topicQueryPort,
+            com.feige.v2.content.port.PollVoteRepository pollVoteRepository) {
         ContentOutletService outlets = services.outlets();
         outlets.setBlockVisibilityPort(blockVisibility);
         outlets.setTopicQueryPort(topicQueryPort);
+        outlets.setPollVoteRepository(pollVoteRepository);
         return outlets;
+    }
+
+    /** 投票事实（V57）：content_poll_vote 直查；应用服务与出口共享同一实现实例。 */
+    @Bean
+    com.feige.v2.content.port.PollVoteRepository pollVoteRepository(org.jooq.DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.content.JooqPollVoteRepository(dsl);
     }
 
     /** V55 列表出口拉黑过滤：直查 social 的 user_block 表（content 侧只认端口）。 */

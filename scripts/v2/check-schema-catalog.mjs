@@ -376,6 +376,24 @@ function parseCatalog(sql, file) {
             entries.push({ ...row, file });
         }
     }
+    // 登记订正建模（2026-10-06）：V58 起允许用 UPDATE 订正已应用迁移的登记行（数据订正不动
+    // 物理结构、不破 Flyway 校验和）。UPDATE 只改白名单列，静态解析按"覆盖同名行字段"计。
+    const updatePattern = new RegExp(
+        `UPDATE\\s+${CATALOG_TABLE}\\s+SET([^;]+?)\\s+WHERE\\s+table_name\\s+IN\\s*\\(([^)]*)\\)\\s*;`, 'gi');
+    for (const statement of body.matchAll(updatePattern)) {
+        const assignments = {};
+        for (const pair of statement[1].split(',').map((part) => part.trim()).filter(Boolean)) {
+            const match = /^(\w+)\s*=\s*(.+)$/.exec(pair);
+            if (!match) {
+                fail('PARSE', file, `schema_catalog UPDATE 赋值无法解析：${pair.slice(0, 60)}`);
+                continue;
+            }
+            assignments[match[1]] = unquote(match[2].trim());
+        }
+        for (const target of statement[2].match(/'[^']+'/g) ?? []) {
+            entries.push({ table_name: target.slice(1, -1), ...assignments, isUpdate: true, file });
+        }
+    }
     return entries;
 }
 
@@ -445,6 +463,16 @@ const byTable = new Map();
 for (const entry of catalog) {
     if (!entry.table_name) {
         fail('CATALOG_SHAPE', entry.file, '登记行缺少 table_name');
+        continue;
+    }
+    // UPDATE 订正行：覆盖既有登记的对应字段（不判重、不新增表——新表必须走 INSERT）
+    if (entry.isUpdate) {
+        if (!byTable.has(entry.table_name)) {
+            fail('CATALOG_MISSING', entry.table_name, 'UPDATE 订正了未登记的表');
+            continue;
+        }
+        const { isUpdate, ...fields } = entry;
+        byTable.set(entry.table_name, { ...byTable.get(entry.table_name), ...fields });
         continue;
     }
     if (byTable.has(entry.table_name)) {
