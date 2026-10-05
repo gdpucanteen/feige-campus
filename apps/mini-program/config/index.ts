@@ -40,7 +40,11 @@ export default defineConfig(async (merge) => {
     deviceRatio: { 640: 2.34 / 2, 750: 1, 828: 1.81 / 2 },
     sourceRoot: 'src',
     sass: { resource: ['src/app.scss'] },
-    outputRoot: 'dist',
+    // 输出目录按端分离（2026-10-05 结构性修复）：nginx 只读挂载 dist 服务 H5 站点，
+    // 而 Taro 构建先清空输出目录——weapp 构建曾把线上 H5 打成整站 403（两流互踩实测，
+    // 见 audit-evidence/v15）。h5 保持 dist（nginx/compose 挂载零改动），weapp 移至
+    // dist-weapp（微信 DevTools 打开该目录即可）。
+    outputRoot: isWeapp ? 'dist-weapp' : 'dist',
     plugins: ['@tarojs/plugin-html'],
     defineConstants: {
       'process.env.APP_VERSION': JSON.stringify(pkg.version),
