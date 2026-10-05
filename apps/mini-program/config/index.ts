@@ -104,9 +104,15 @@ export default defineConfig(async (merge) => {
     h5: {
       publicPath: '/',
       staticDirectory: 'static',
-      // css 产物名带 contenthash：nginx 对 .css 发 30 天 immutable，无哈希文件名会让
-      // 发版后老用户拿旧样式（webpackChain 的 css 插件名在 H5 侧未命中，走官方配置项）
-      outputPaths: { css: 'css/[name].[contenthash].css' },
+      // css 产物名带 contenthash（2026-10-05 实测缺陷修复）：nginx 对 .css 发 30 天
+      // immutable，默认的 css/[name].css 数字 ID 名会让发版后老用户拿 30 天缓存的旧样式。
+      // 官方通道是 miniCssExtractPluginOption（H5WebpackPlugin#getMiniCssExtractPlugin
+      // 的合并点）；webpackChain 里 tap 该插件无效——tap 执行时机早于平台插件注册。
+      // 注意：这同时覆盖 filename 与 chunkFilename（入口与 chunk css 一并哈希）。
+      miniCssExtractPluginOption: {
+        filename: 'css/[name].[contenthash].css',
+        chunkFilename: 'css/[name].[contenthash].css',
+      },
       router: {
         mode: 'hash',
         // Stable public H5 routes share the low-code runtime host.
