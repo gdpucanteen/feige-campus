@@ -94,6 +94,11 @@
               <view class="feige-i feige-i-comment-gray v2-feed__act-icon" />
               <text v-if="(item.stats?.commentCount ?? 0) > 0" class="v2-feed__act-count">{{ item.stats?.commentCount }}</text>
             </view>
+            <!-- 转发（Threads ↻ 同位）：复用 repostContent（引用原帖的转发），失败 toast 如实 -->
+            <view class="v2-feed__act feige-press" @tap.stop="toggleRepost(item)">
+              <view class="feige-i v2-feed__act-icon" :class="repostedOf(item) ? 'feige-i-refresh-green' : 'feige-i-refresh-gray'" />
+              <text v-if="repostCountOf(item) > 0" class="v2-feed__act-count">{{ repostCountOf(item) }}</text>
+            </view>
             <button class="v2-feed__act v2-feed__share-btn" open-type="share">
               <view class="feige-i feige-i-share-gray v2-feed__act-icon" />
             </button>
@@ -155,7 +160,7 @@ import { useFontScale } from '../../shared/theme'
  */
 import { computed, onMounted, ref } from 'vue'
 import Taro, { useDidShow, usePullDownRefresh, useReachBottom, useShareAppMessage } from '@tarojs/taro'
-import { addFavoriteItem, createFavoriteFolder, deleteContent, feedPager, getMediaDownloadUrl, listFavoriteFolders, react, removeReaction, reportContent, type Content } from '../../services/api/content'
+import { addFavoriteItem, createFavoriteFolder, deleteContent, feedPager, getMediaDownloadUrl, listFavoriteFolders, react, removeReaction, repostContent, reportContent, type Content } from '../../services/api/content'
 import type { CursorPager } from '../../services/api/client'
 import { me } from '../../services/api/identity'
 import { errorTextOf, STUDENT_VERIFY_GUIDE_TEXT, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
@@ -334,6 +339,42 @@ const primaryKind = computed<ReactionKind>(() => {
 })
 const likedOf = (item: Content): boolean => Boolean(reactionIds.value[reactionKey(item.id, primaryKind.value)])
 
+// ---------- 转发（Threads ↻ 同位）：repostContent 建引用帖，本地会话内记已转状态 ----------
+
+const repostedIds = ref<Set<string>>(new Set())
+const repostSubmittingIds = new Set<string>()
+
+const repostedOf = (item: Content): boolean => repostedIds.value.has(item.id)
+
+function repostCountOf(item: Content): number {
+  const base = item.stats?.repostCount ?? 0
+  return repostedIds.value.has(item.id) ? base + 1 : base
+}
+
+async function toggleRepost(item: Content): Promise<void> {
+  if (!item.id || repostSubmittingIds.has(item.id)) return
+  if (repostedIds.value.has(item.id)) {
+    // 引用帖已建：重复点按不重复转发（撤销需删除引用帖，走内容管理入口）
+    Taro.showToast({ title: '已转发过这条内容', icon: 'none' })
+    return
+  }
+  const confirmed = await Taro.showModal({
+    title: '转发到我的主页',
+    content: '将以引用原帖的方式转发到你的内容流',
+  }).then((res) => res.confirm).catch(() => false)
+  if (!confirmed) return
+  repostSubmittingIds.add(item.id)
+  try {
+    await repostContent(item.id, { rootContentId: item.id })
+    repostedIds.value = new Set([...repostedIds.value, item.id])
+    Taro.showToast({ title: '已转发到我的主页', icon: 'none' })
+  } catch (cause) {
+    Taro.showToast({ title: errorTextOf(cause, '转发失败，请稍后重试'), icon: 'none' })
+  } finally {
+    repostSubmittingIds.delete(item.id)
+  }
+}
+
 function openReactionPanel(item: Content): void {
   reactionTarget.value = item
 }
@@ -452,7 +493,7 @@ usePullDownRefresh(() => {
   })
 })
 
-defineExpose({ state, errorText, errorKind, activeTab, items, loadingMore, moreError, exhausted, reactionIds, reactionTarget, coverUrls, selfUserId, openCardMenu, load, loadMore, switchTab, bodyOf, coverUrlOf, likedOf, canOpenAuthor, openAuthor, openDetail, toggleLike, openReactionPanel, closeReactionPanel, pickReaction, panelKinds, primaryKind })
+defineExpose({ state, errorText, errorKind, activeTab, items, loadingMore, moreError, exhausted, reactionIds, reactionTarget, coverUrls, selfUserId, openCardMenu, load, loadMore, switchTab, bodyOf, coverUrlOf, likedOf, repostedOf, repostCountOf, canOpenAuthor, openAuthor, openDetail, toggleLike, toggleRepost, openReactionPanel, closeReactionPanel, pickReaction, panelKinds, primaryKind })
 
 onMounted(() => {
   void load()

@@ -12,6 +12,7 @@ type MiniCssPluginStub = {
 type WebpackChainStub = {
   merge: (config: Record<string, unknown>) => void
   plugins: { get: (name: string) => MiniCssPluginStub | undefined }
+  output: { filename: (pattern: string) => void }
 }
 
 // 编译期单一来源：Taro CLI 在加载本配置前已设置 TARO_ENV / NODE_ENV。

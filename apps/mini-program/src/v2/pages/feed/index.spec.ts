@@ -15,6 +15,7 @@ const { taro, contentApi } = vi.hoisted(() => ({
     setStorageSync: vi.fn(),
     removeStorageSync: vi.fn(),
     showToast: vi.fn(),
+    showModal: vi.fn(() => Promise.resolve({ confirm: true })),
     navigateTo: vi.fn(),
     useReachBottom: vi.fn(),
     useDidShow: vi.fn(),
@@ -27,6 +28,7 @@ const { taro, contentApi } = vi.hoisted(() => ({
     react: vi.fn(),
     removeReaction: vi.fn(),
     getForumSettingsClient: vi.fn(),
+    repostContent: vi.fn(),
   },
 }))
 
@@ -98,6 +100,28 @@ describe('v2 首页瀑布流', () => {
     expect(wrapper.text()).not.toContain('机密')
     // 分享是 open-type=share 的真按钮（论坛审查 Phase 2：此前"↗ 分享"是死文案）
     expect(wrapper.find('.v2-feed__share-btn').attributes('open-type')).toBe('share')
+    wrapper.unmount()
+  })
+
+  it('转发：确认后调 repostContent(rootContentId)，本地记已转状态并 +1 计数', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([
+      { items: [content('c-r')], hasMore: false },
+    ]))
+    contentApi.repostContent.mockResolvedValue({ id: 'ct-repost', kind: 'REPOST' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      items: Array<{ id: string }>
+      toggleRepost: (item: { id: string }) => Promise<void>
+      repostedOf: (item: { id: string }) => boolean
+    }
+    taro.showModal.mockResolvedValue({ confirm: true })
+    await vm.toggleRepost(vm.items[0] ?? { id: 'c-r' })
+    expect(contentApi.repostContent).toHaveBeenCalledWith('c-r', { rootContentId: 'c-r' })
+    expect(vm.repostedOf(vm.items[0] ?? {})).toBe(true)
+    // 重复点按：不重复转发
+    await vm.toggleRepost(vm.items[0] ?? {})
+    expect(contentApi.repostContent).toHaveBeenCalledTimes(1)
+    expect(taro.showToast).toHaveBeenCalledWith(expect.objectContaining({ title: '已转发过这条内容' }))
     wrapper.unmount()
   })
 
