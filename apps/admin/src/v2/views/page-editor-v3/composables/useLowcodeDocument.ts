@@ -182,6 +182,54 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
     })
   }
 
+  /**
+   * 拖拽排序/跨区移动：把节点移动到目标区域中 beforeNodeId 之前（null = 追加到末尾）。
+   * 等价位置（同区放到自身之前之后、同区追加到末尾）在进入历史**之前**拦截返回 false，
+   * 不产生空撤销记录；成功后选区跟随到新位置。
+   */
+  function moveNodeTo(nodeId: string, targetRegionId: string, beforeNodeId: string | null): boolean {
+    if (!page.value) return false
+    const located = locateNode(nodeId)
+    if (!located) return false
+    const sourceRegion = page.value.regions[located.regionIndex]
+    const targetRegion = page.value.regions.find((region) => region.id === targetRegionId)
+    if (!targetRegion) return false
+    const sameRegion = sourceRegion.id === targetRegionId
+    if (sameRegion) {
+      const afterSelf = located.nodeIndex + 1 < sourceRegion.nodes.length
+        ? String(sourceRegion.nodes[located.nodeIndex + 1].id)
+        : null
+      if (beforeNodeId === nodeId || (beforeNodeId === null && located.nodeIndex === sourceRegion.nodes.length - 1)
+        || (beforeNodeId !== null && afterSelf === beforeNodeId)) {
+        return false
+      }
+    }
+    commit((draft) => {
+      let source: (typeof draft.regions)[number] | null = null
+      let from = -1
+      for (const region of draft.regions) {
+        const index = region.nodes.findIndex((node) => String(node.id) === nodeId)
+        if (index >= 0) {
+          source = region
+          from = index
+          break
+        }
+      }
+      if (!source) return
+      const target = draft.regions.find((region) => region.id === targetRegionId)
+      if (!target) return
+      const [node] = source.nodes.splice(from, 1)
+      let insertAt = beforeNodeId
+        ? target.nodes.findIndex((candidate) => String(candidate.id) === beforeNodeId)
+        : target.nodes.length
+      if (insertAt < 0) insertAt = target.nodes.length
+      target.nodes.splice(insertAt, 0, node)
+    })
+    selectedRegionId.value = targetRegionId
+    selectedNodeId.value = nodeId
+    return true
+  }
+
   function updateNodeProps(nodeId: string, key: string, value: unknown): void {
     commit((draft) => {
       const located = locateNodeInDraft(draft, nodeId)
@@ -292,6 +340,7 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
     removeNode,
     duplicateNode,
     moveNode,
+    moveNodeTo,
     updateNodeProps,
     updateNodeStyle,
     updatePageMeta,

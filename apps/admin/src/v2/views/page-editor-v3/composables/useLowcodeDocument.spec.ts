@@ -161,3 +161,47 @@ describe('useLowcodeDocument', () => {
     expect(JSON.stringify(instantiateTemplate('campus-home-v1'))).toBe(templateSnapshot)
   })
 })
+
+describe('useLowcodeDocument · 拖拽移动（moveNodeTo）', () => {
+  it('跨区域移动：落到目标区域末尾、选区跟随、撤销恢复原状', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    const page = editor.page.value!
+    const source = page.regions[0]
+    const target = page.regions[1]
+    const nodeId = String(source.nodes[0].id)
+
+    expect(editor.moveNodeTo(nodeId, target.id, null)).toBe(true)
+    const after = editor.page.value!
+    expect(after.regions[0].nodes.some((node) => String(node.id) === nodeId)).toBe(false)
+    expect(after.regions[1].nodes.at(-1)?.id).toBe(nodeId)
+    expect(editor.selectedRegionId.value).toBe(target.id)
+    expect(editor.selectedNodeId.value).toBe(nodeId)
+
+    editor.undo()
+    const restored = editor.page.value!
+    expect(restored.regions[0].nodes[0].id).toBe(nodeId)
+  })
+
+  it('同区重排：放到指定节点之前；等价位置返回 false 且不污染撤销历史', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    const page = editor.page.value!
+    const regionId = page.regions[0].id
+    const firstId = String(page.regions[0].nodes[0].id)
+    const secondId = String(page.regions[0].nodes[1].id)
+
+    // 首节点移到第二节点之前 = 原地不动：拒绝且不产生撤销记录；末节点追加到末尾同理
+    expect(editor.canUndo.value).toBe(false)
+    expect(editor.moveNodeTo(firstId, regionId, firstId)).toBe(false)
+    expect(editor.moveNodeTo(firstId, regionId, secondId)).toBe(false)
+    const lastId = String(page.regions[0].nodes.at(-1)!.id)
+    expect(editor.moveNodeTo(lastId, regionId, null)).toBe(false)
+    expect(editor.canUndo.value).toBe(false)
+    expect(editor.page.value!.regions[0].nodes[0].id).toBe(firstId)
+
+    // 有效重排：第二节点移到首节点之前
+    expect(editor.moveNodeTo(secondId, regionId, firstId)).toBe(true)
+    expect(editor.page.value!.regions[0].nodes[0].id).toBe(secondId)
+  })
+})

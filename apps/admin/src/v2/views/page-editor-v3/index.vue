@@ -58,15 +58,35 @@
             >
               区域 · {{ region.id }}（{{ region.layoutType }}）
             </div>
-            <div
-              v-for="node in region.nodes"
-              :key="node.id"
-              class="pe3__node-row"
-              :class="{ 'is-selected': selectedNodeId === node.id }"
-              :data-node-id="node.id"
-              @click.stop="selectNode(region.id, node.id)"
-            >
-              <span>{{ node.componentType }} · {{ node.id }}</span>
+          <div
+            class="pe3__region-row"
+            :class="{
+              'is-selected': selectedRegionId === region.id,
+              'is-drop-append': dropHint?.regionId === region.id && dropHint?.beforeNodeId === null,
+            }"
+            @click="selectRegion(region.id)"
+            @dragover.prevent="onRegionDragOver($event, region.id)"
+            @drop.prevent="onDrop($event, region.id, dropHint?.beforeNodeId ?? null)"
+          >
+            区域 · {{ region.id }}（{{ region.layoutType }}）
+          </div>
+          <div
+            v-for="node in region.nodes"
+            :key="node.id"
+            class="pe3__node-row"
+            :class="{
+              'is-selected': selectedNodeId === node.id,
+              'is-drop-before': dropHint?.regionId === region.id && dropHint?.beforeNodeId === node.id,
+            }"
+            :data-node-id="node.id"
+            draggable="true"
+            @click.stop="selectNode(region.id, node.id)"
+            @dragstart="onDragStart($event, node.id)"
+            @dragend="onDragEnd"
+            @dragover.stop="onNodeDragOver($event, region.id, node.id)"
+            @drop.stop.prevent="onDrop($event, region.id, dropHint?.beforeNodeId ?? null)"
+          >
+            <span>{{ node.componentType }} · {{ node.id }}</span>
               <span class="pe3__node-actions">
                 <button title="上移" @click.stop="move(node.id, -1)">↑</button>
                 <button title="下移" @click.stop="move(node.id, 1)">↓</button>
@@ -196,7 +216,7 @@ const editor = useLowcodeDocument()
 const {
   page, dirty, selectedRegionId, selectedNodeId, selectedNode,
   nodeSummaries, validationReport: report, byteSize, canUndo, canRedo,
-  undo, redo,
+  undo, redo, moveNodeTo,
 } = editor
 
 const pageKeyDraft = ref('')
@@ -334,6 +354,51 @@ function selectRegion(regionId: string): void {
 function selectNode(regionId: string, nodeId: string): void {
   selectedRegionId.value = regionId
   selectedNodeId.value = nodeId
+}
+
+// ---------- 页面树拖拽：区域内重排 + 跨区域移动（moveNodeTo 内置等价位置拦截） ----------
+const dragNodeId = ref('')
+const dropHint = ref<{ regionId: string; beforeNodeId: string | null } | null>(null)
+
+function onDragStart(event: DragEvent, nodeId: string): void {
+  dragNodeId.value = nodeId
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData('text/plain', nodeId)
+  }
+}
+function onDragEnd(): void {
+  dragNodeId.value = ''
+  dropHint.value = null
+}
+function nextNodeIdOf(regionId: string, nodeId: string): string | null {
+  const region = nodeSummaries.value.find((entry) => entry.id === regionId)
+  if (!region) return null
+  const index = region.nodes.findIndex((node) => node.id === nodeId)
+  if (index < 0 || index + 1 >= region.nodes.length) return null
+  return region.nodes[index + 1].id
+}
+function onNodeDragOver(event: DragEvent, regionId: string, nodeId: string): void {
+  if (!dragNodeId.value) return
+  event.preventDefault()
+  event.stopPropagation()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  const after = event.clientY > rect.top + rect.height / 2
+  dropHint.value = { regionId, beforeNodeId: after ? nextNodeIdOf(regionId, nodeId) : nodeId }
+}
+function onRegionDragOver(event: DragEvent, regionId: string): void {
+  if (!dragNodeId.value) return
+  event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+  dropHint.value = { regionId, beforeNodeId: null }
+}
+function onDrop(event: DragEvent, regionId: string, beforeNodeId: string | null): void {
+  event.preventDefault()
+  const nodeId = dragNodeId.value || event.dataTransfer?.getData('text/plain') || ''
+  if (nodeId) moveNodeTo(nodeId, regionId, beforeNodeId)
+  dragNodeId.value = ''
+  dropHint.value = null
 }
 
 function insert(componentType: string): void {
@@ -544,6 +609,9 @@ onBeforeUnmount(() => {
 .pe3__region-row { background: #f5f7fa; margin-top: 6px; font-weight: 600; }
 .pe3__node-row { margin: 2px 0 2px 16px; }
 .is-selected { outline: 2px solid #1677ff; }
+.pe3__node-row[draggable='true'] { cursor: grab; }
+.pe3__node-row.is-drop-before { box-shadow: inset 0 2px 0 #1677ff; }
+.pe3__region-row.is-drop-append { box-shadow: inset 0 -2px 0 #1677ff; }
 .pe3__node-actions button { border: none; background: transparent; cursor: pointer; }
 .pe3__panel-group h4 { margin: 8px 0 4px; font-size: 13px; }
 .pe3__component-item { display: inline-flex; gap: 4px; align-items: center; margin: 2px 4px 2px 0; padding: 4px 10px; border: 1px solid #dcdfe6; border-radius: 4px; background: #fff; cursor: pointer; font-size: 12px; }
