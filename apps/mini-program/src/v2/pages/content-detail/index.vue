@@ -83,7 +83,13 @@
 
       <!-- 评论区：Threads 式流式列表（无边框卡），楼中楼为灰底圆角块 -->
       <view class="v2-detail__comments">
-        <text class="v2-detail__section">{{ comments.length > 0 ? `${comments.length} 条回复` : '回复' }}</text>
+        <view class="v2-detail__comments-head">
+          <text class="v2-detail__section">{{ comments.length > 0 ? `${comments.length} 条回复` : '回复' }}</text>
+          <!-- Threads 式排序切换（对标 "↑↓ 热门 ∨"）：热门=HOTTEST / 最新=NEWEST，服务端排序 -->
+          <text class="v2-detail__sort" @tap="switchCommentSort">
+            ↑↓ {{ commentSort === 'HOTTEST' ? '热门' : '最新' }} <text class="v2-detail__sort-caret">∨</text>
+          </text>
+        </view>
 
         <!-- 评论加载失败只降级评论区（论坛审查 2026-10-01 P1-N6）：正文/媒体/互动栏不被整页错误页替换 -->
         <view v-if="commentLoadError" class="v2-detail__comments-error" @tap="retryComments">
@@ -975,8 +981,16 @@ async function load(): Promise<void> {
   }
 }
 
+// ---------- 评论排序（Threads "↑↓ 热门 ∨" 同款切换，服务端 HOTTEST/NEWEST 排序） ----------
+const commentSort = ref<'HOTTEST' | 'NEWEST'>('HOTTEST')
+
+function switchCommentSort(): void {
+  commentSort.value = commentSort.value === 'HOTTEST' ? 'NEWEST' : 'HOTTEST'
+  void retryComments()
+}
+
 async function loadComments(): Promise<void> {
-  const page = await listComments(contentId.value, { limit: 20 })
+  const page = await listComments(contentId.value, { limit: 20, sort: commentSort.value })
   comments.value = page.items
   nextCursor.value = page.nextCursor
   hasMoreComments.value = page.hasMore && page.nextCursor !== null
@@ -1376,6 +1390,9 @@ onMounted(() => {
   padding: 12rpx 32rpx 24rpx; display: flex; flex-direction: column; gap: 8rpx;
   border-top: 1rpx solid var(--feige-border);
 }
+.v2-detail__comments-head { display: flex; align-items: center; justify-content: space-between; gap: 12rpx; }
+.v2-detail__sort { font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); padding: 8rpx 0; }
+.v2-detail__sort-caret { font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
 .v2-detail__section { font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-tertiary); padding: 12rpx 0 8rpx; }
 .v2-detail__comment { padding: 18rpx 0; border-bottom: 1rpx solid var(--feige-border); }
 .v2-detail__comment:last-of-type { border-bottom: 0; }

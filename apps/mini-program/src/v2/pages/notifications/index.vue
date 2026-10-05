@@ -28,6 +28,21 @@
         </view>
       </view>
 
+      <!-- Threads 活动页式类目筛选 chips（对标 /activity 顶部的 全部/关注/回复… 横排） -->
+      <scroll-view class="v2-notify__chips" scroll-x :show-scrollbar="false">
+        <view class="v2-notify__chip-row">
+          <view
+            v-for="chip in categoryChips"
+            :key="chip.value"
+            class="v2-notify__chip"
+            :class="{ 'v2-notify__chip--on': activeCategory === chip.value }"
+            @tap="switchCategory(chip.value)"
+          >
+            <text>{{ chip.label }}</text>
+          </view>
+        </view>
+      </scroll-view>
+
       <view v-if="state === 'empty'" class="feige-phase">
         <view class="feige-empty__icon"><view class="feige-i feige-i-bell-indigo v2-notify__empty-glyph" /></view>
         <text class="feige-empty__title">{{ unreadOnly ? '没有未读通知了，可切回查看全部' : '暂无通知' }}</text>
@@ -131,6 +146,20 @@ const markingIds = new Set<string>()
 const markingAll = ref(false)
 const serverUnreadCount = ref<number | null>(null)
 
+// ---------- 类目筛选 chips（对标 /activity 顶部：全部/关注/回复… 横排） ----------
+const activeCategory = ref('')
+
+const categoryChips = computed(() => ([
+  { value: '', label: '全部' },
+  ...Object.entries(CATEGORY_LABELS).map(([value, label]) => ({ value, label })),
+]))
+
+function switchCategory(value: string): void {
+  if (activeCategory.value === value) return
+  activeCategory.value = value
+  void load()
+}
+
 const unreadCount = computed(() => {
   if (serverUnreadCount.value !== null) return serverUnreadCount.value
   return items.value.reduce((sum, item) => (item.read ? sum : sum + 1), 0)
@@ -196,8 +225,12 @@ function relativeTimeOf(iso: string | undefined): string {
   return `${date.getMonth() + 1}月${date.getDate()}日`
 }
 
-function listQuery(): { limit: number; unreadOnly?: boolean } {
-  return unreadOnly.value ? { limit: PAGE_SIZE, unreadOnly: true } : { limit: PAGE_SIZE }
+function listQuery(): { limit: number; unreadOnly?: boolean; category?: string } {
+  const query: { limit: number; unreadOnly?: boolean; category?: string } = { limit: PAGE_SIZE }
+  if (unreadOnly.value) query.unreadOnly = true
+  // 类目筛选 chips（对标 /activity）：'' = 全部，不传参数
+  if (activeCategory.value) query.category = activeCategory.value
+  return query
 }
 
 async function load(options?: { silent?: boolean }): Promise<void> {
@@ -380,6 +413,14 @@ usePullDownRefresh(() => {
     padding: 14rpx 32rpx;
     display: flex; flex-direction: column;
     &:active { background: var(--feige-surface-muted); }
+  }
+  &__chips { flex: none; width: 100%; white-space: nowrap; }
+  &__chip-row { display: inline-flex; gap: 14rpx; padding: 4rpx 4rpx 12rpx; }
+  &__chip {
+    padding: 12rpx 30rpx; border-radius: var(--feige-radius-full);
+    background: var(--feige-surface-muted); border: 2rpx solid transparent;
+    text { font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+    &--on { background: var(--feige-text); border-color: var(--feige-text); text { color: var(--feige-bg); } }
   }
   &__item-row { display: flex; align-items: center; gap: 18rpx; }
   &__item-main { flex: 1; min-width: 0; }
