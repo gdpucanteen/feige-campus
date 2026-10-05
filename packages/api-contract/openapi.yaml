@@ -733,6 +733,54 @@ paths:
               schema: { $ref: '#/components/schemas/ContentListResponse' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v2/users/blocks:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    get:
+      operationId: listBlockedUsers
+      tags: [social]
+      x-list: true
+      summary: 我拉黑的人
+      description: |
+        当前用户拉黑的人，ID 倒序游标分页。拉黑的可见性效果当前只有 DM 禁发
+        （双向静默：任一方向拉黑即双向禁发，65_006 USER_BLOCKED）；内容 feed 的
+        互相不可见不在本批建模，客户端不得宣称"看不到对方帖子"。
+      x-roles: [STUDENT]
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: 拉黑关系游标分页
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserBlockListResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      operationId: setUserBlocked
+      tags: [social]
+      summary: 拉黑 / 解除拉黑（状态设置，幂等）
+      description: |
+        与 followUser 同型的状态设置范式：一个动作同时表达拉黑（blocked=true）与解除
+        （blocked=false），重复设置返回同一状态。拉黑后双向 DM 禁发（65_006 USER_BLOCKED，
+        发送守卫在任何写之前拒绝，文案区分是谁拉的）；不能拉黑自己（400）。同一
+        Idempotency-Key 重放返回同一状态。内容 feed 互不可见不在本批建模。
+      x-roles: [STUDENT]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UserBlockRequest' }
+      responses:
+        '200':
+          description: 拉黑状态
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserBlockState' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
   /api/v2/users/{id}/contents:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -5141,6 +5189,7 @@ components:
         ERRAND_LOCATION_REJECTED, ERRAND_CONTACT_WINDOW_CLOSED, ERRAND_DISPUTE_ALREADY_OPEN,
         CONTENT_STATE_TRANSITION_DENIED,
         CONTENT_REVIEW_REQUIRED, CONTENT_DELETED, MEDIA_REJECTED, MEDIA_QUOTA_EXCEEDED,
+        USER_BLOCKED,
         RATE_LIMITED, QUOTA_EXCEEDED, AI_TOKEN_INSUFFICIENT]
     Error:
       type: object
@@ -5711,6 +5760,38 @@ components:
       properties:
         targetType: { type: string, enum: [CONTENT, COMMENT, LISTING, COURSE] }
         targetId: { $ref: '#/components/schemas/UuidV7' }
+    UserBlockRequest:
+      type: object
+      required: [targetUserId, blocked]
+      additionalProperties: false
+      description: 拉黑/解除请求（状态设置范式）：blocked=false 即解除，关系不存在也是成功语义。
+      properties:
+        targetUserId: { $ref: '#/components/schemas/UuidV7', description: 被拉黑/解除的对象；不能是自己（400） }
+        blocked: { type: boolean, description: true=拉黑（双向 DM 禁发），false=解除 }
+    UserBlockState:
+      type: object
+      required: [targetUserId, blocked]
+      additionalProperties: false
+      properties:
+        targetUserId: { $ref: '#/components/schemas/UuidV7' }
+        blocked: { type: boolean }
+        blockedAt: { $ref: '#/components/schemas/DateTimeRfc3339', description: 拉黑生效时刻；解除后为 null }
+    UserBlock:
+      type: object
+      required: [userId, blockedAt]
+      additionalProperties: false
+      description: 我拉黑的人（列表项）。handle/avatarUrl 不下发：列表页自渲染首字头像，别名解析另有出口。
+      properties:
+        userId: { $ref: '#/components/schemas/UuidV7' }
+        blockedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+    UserBlockListResponse:
+      type: object
+      x-list: true
+      required: [items, hasMore]
+      properties:
+        items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/UserBlock' } }
+        nextCursor: { $ref: '#/components/schemas/CursorOrNull' }
+        hasMore: { $ref: '#/components/schemas/HasMore' }
     Follow:
       type: object
       required: [userId, handle, followedAt]
@@ -8532,6 +8613,7 @@ x-error-catalog:
   - { code: CONTENT_DELETED, number: 65003, httpStatus: 410, retryable: false, message: 内容已删除 }
   - { code: MEDIA_REJECTED, number: 65004, httpStatus: 400, retryable: false, message: 媒体文件不符合要求 }
   - { code: MEDIA_QUOTA_EXCEEDED, number: 65005, httpStatus: 409, retryable: false, message: 媒体存储配额已满 }
+  - { code: USER_BLOCKED, number: 65006, httpStatus: 403, retryable: false, message: 拉黑关系生效中，无法进行该操作 }
   - { code: RATE_LIMITED, number: 70001, httpStatus: 429, retryable: true, message: 请求过于频繁，请稍后重试 }
   - { code: QUOTA_EXCEEDED, number: 70002, httpStatus: 409, retryable: false, message: 配额已用尽 }
   - { code: AI_TOKEN_INSUFFICIENT, number: 70003, httpStatus: 409, retryable: false, message: AI 额度不足 }

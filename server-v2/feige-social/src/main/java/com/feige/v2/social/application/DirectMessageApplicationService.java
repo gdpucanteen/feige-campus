@@ -58,13 +58,15 @@ public final class DirectMessageApplicationService {
     private final TimeProvider time;
     private final UnitOfWork unitOfWork;
     private final ProfilePrivacyApplicationService privacySettings;
+    private final UserBlockApplicationService userBlocks;
 
     public DirectMessageApplicationService(ConversationRepository conversations, DirectMessageRepository messages,
                                           ContentAccessQueryPort contentAccess,
                                           ContentSummaryQueryPort contentSummaries, RealtimeDeliveryPort realtime,
                                           SocialActorQueryPort actors, NotificationApplicationService notifications,
                                           DomainEventPublisher events, java.util.function.Supplier<SocialOperationSettings> settings,
-TimeProvider time, ProfilePrivacyApplicationService privacySettings,
+                                          TimeProvider time, ProfilePrivacyApplicationService privacySettings,
+                                          UserBlockApplicationService userBlocks,
                                           UnitOfWork unitOfWork) {
         this.conversations = Objects.requireNonNull(conversations, "conversations");
         this.messages = Objects.requireNonNull(messages, "messages");
@@ -78,6 +80,7 @@ TimeProvider time, ProfilePrivacyApplicationService privacySettings,
         this.time = Objects.requireNonNull(time, "time");
         this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
         this.privacySettings = Objects.requireNonNull(privacySettings, "privacySettings");
+        this.userBlocks = Objects.requireNonNull(userBlocks, "userBlocks");
     }
 
     /** @param quotedText 收件人视角的引用内容摘要：无权时为占位文案，绝不为原文 */
@@ -199,6 +202,8 @@ TimeProvider time, ProfilePrivacyApplicationService privacySettings,
 
     private SendReceipt sendInTx(SocialCommandContext ctx, PublicId recipientId, String body,
                                  PublicId quotedContentId) {
+        // 拉黑守卫（V55 双向静默）：任何写之前拒绝——不开会话、不落消息、不投递、不发通知
+        userBlocks.requireNotBlocked(ctx.tenantId(), ctx.actorId(), recipientId);
         Conversation conversation = open(ctx, recipientId);
         if (quotedContentId != null) {
             AccessDecision senderDecision = contentAccess.decideInteract(ctx.viewerAccess(), quotedContentId,

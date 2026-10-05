@@ -33,6 +33,7 @@ import com.feige.v2.social.application.FavoriteApplicationService;
 import com.feige.v2.social.application.FollowApplicationService;
 import com.feige.v2.social.application.NotificationApplicationService;
 import com.feige.v2.social.application.ProfilePrivacyApplicationService;
+import com.feige.v2.social.application.UserBlockApplicationService;
 import com.feige.v2.social.application.ReactionApplicationService;
 import com.feige.v2.social.application.ReportApplicationService;
 import com.feige.v2.social.config.SocialConfiguration;
@@ -233,6 +234,12 @@ public class V2SocialConfiguration {
         return new com.feige.v2.infrastructure.db.platform.JooqNotificationMuteQueryAdapter(dsl);
     }
 
+    /** 用户拉黑关系仓储（V55）：DM 双向静默守卫 + 拉黑/解除/清单用例的存储半区。 */
+    @Bean
+    com.feige.v2.social.port.UserBlockRepository socialUserBlockRepository(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.social.JooqUserBlockRepository(dsl);
+    }
+
     @Bean
     SocialConfiguration.PortBundle socialPorts(IdempotentNotificationRepository notifications,
                                                 CommentRepository comments,
@@ -248,6 +255,7 @@ public class V2SocialConfiguration {
                                                 SocialActorQueryPort actors,
                                                 UserProfilePrivacyPort privacy,
                                                 ProfilePrivacySettingsPort profilePrivacy,
+                                                com.feige.v2.social.port.UserBlockRepository userBlocks,
                                                 IdempotentCommandRepository idempotency,
                                                 RealtimeDeliveryPort realtime,
                                                 com.feige.v2.social.port.DomainEventPublisher events,
@@ -255,7 +263,7 @@ public class V2SocialConfiguration {
                                                 TimeProvider time) {
         return new SocialConfiguration.PortBundle(notifications, comments, reactions, favorites, reports, follows,
                 conversations, messages, contentAccess, contentSummaries, moderation, actors, privacy, profilePrivacy,
-                idempotency, realtime, events, muteQuery, time);
+                userBlocks, idempotency, realtime, events, muteQuery, time);
     }
 
     /**
@@ -353,5 +361,10 @@ public class V2SocialConfiguration {
     ProfilePrivacyApplicationService socialProfilePrivacyApplicationService(
             SocialConfiguration.SocialServices services) {
         return services.profilePrivacy();
+    }
+
+    @Bean
+    UserBlockApplicationService socialUserBlockApplicationService(SocialConfiguration.SocialServices services) {
+        return services.userBlocks();
     }
 }

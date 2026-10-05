@@ -32,12 +32,14 @@ import com.feige.v2.social.application.NotificationApplicationService;
 import com.feige.v2.social.application.ProfilePrivacyApplicationService;
 import com.feige.v2.social.application.ReactionApplicationService;
 import com.feige.v2.social.application.ReportApplicationService;
+import com.feige.v2.social.application.UserBlockApplicationService;
 import com.feige.v2.social.application.SocialCommandContext;
 import com.feige.v2.social.config.SocialOperationSettings;
 import com.feige.v2.social.domain.Comment;
 import com.feige.v2.social.domain.ContentInteractionVerb;
 import com.feige.v2.social.domain.ContentSummary;
 import com.feige.v2.social.domain.Conversation;
+import com.feige.v2.social.domain.UserBlock;
 import com.feige.v2.social.domain.DirectMessage;
 import com.feige.v2.social.domain.FavoriteFolder;
 import com.feige.v2.social.domain.FollowFact;
@@ -126,6 +128,7 @@ public final class SocialFixtures {
         public final RecordingEvents events = new RecordingEvents();
         public final FakePrivacy privacy = new FakePrivacy();
         public final InMemoryProfilePrivacySettings profilePrivacy = new InMemoryProfilePrivacySettings();
+        public final InMemoryUserBlocks userBlocks = new InMemoryUserBlocks();
 
         public final NotificationApplicationService notificationService;
         public final CommentApplicationService commentService;
@@ -135,6 +138,7 @@ public final class SocialFixtures {
         public final FollowApplicationService followService;
         public final DirectMessageApplicationService messageService;
         public final ProfilePrivacyApplicationService privacySettingsService;
+        public final UserBlockApplicationService userBlockService;
 
         public World() {
             actors.register(CONTENT_OWNER, "内容作者", SCHOOL_A, VerificationStatus.VERIFIED);
@@ -158,9 +162,10 @@ public final class SocialFixtures {
             this.followService = new FollowApplicationService(follows, privacy, actors, notificationService, time,
                     UnitOfWork.passthrough());
             this.privacySettingsService = new ProfilePrivacyApplicationService(profilePrivacy, follows);
+            this.userBlockService = new UserBlockApplicationService(userBlocks, time);
             this.messageService = new DirectMessageApplicationService(conversations, messages, contentAccess,
                     contentSummaries, realtime, actors, notificationService, events, settingsSupplier, time,
-                    privacySettingsService, UnitOfWork.passthrough());
+                    privacySettingsService, userBlockService, UnitOfWork.passthrough());
         }
 
         /** 一条"认证用户发布、学校已开启闸门"的内容。 */
@@ -1239,6 +1244,47 @@ public final class SocialFixtures {
 
         public List<String> eventTypes() {
             return published.stream().map(DomainEventEnvelope::eventType).toList();
+        }
+    }
+
+    /** 内存拉黑关系仓：唯一键 (tenant, blocker, blocked)，list 简化为全量返回（测试不翻页）。 */
+    public static final class InMemoryUserBlocks implements com.feige.v2.social.port.UserBlockRepository {
+
+        private final java.util.concurrent.ConcurrentHashMap<String, UserBlock> rows =
+                new java.util.concurrent.ConcurrentHashMap<>();
+
+        private String key(long tenantId, PublicId blocker, PublicId blocked) {
+            return tenantId + ":" + blocker.value() + ":" + blocked.value();
+        }
+
+        @Override
+        public boolean insertIfNew(UserBlock block) {
+            return rows.putIfAbsent(key(block.tenantId(), block.blockerId(), block.blockedId()), block) == null;
+        }
+
+        @Override
+        public boolean existsDirection(long tenantId, PublicId blockerId, PublicId blockedId) {
+            return rows.containsKey(key(tenantId, blockerId, blockedId));
+        }
+
+        @Override
+        public java.util.Optional<UserBlock> findDirection(long tenantId, PublicId blockerId, PublicId blockedId) {
+            return java.util.Optional.ofNullable(rows.get(key(tenantId, blockerId, blockedId)));
+        }
+
+        @Override
+        public boolean delete(long tenantId, PublicId blockerId, PublicId blockedId) {
+            return rows.remove(key(tenantId, blockerId, blockedId)) != null;
+        }
+
+        @Override
+        public CursorPage<UserBlock> listByBlocker(long tenantId, PublicId blockerId, String cursor, int limit) {
+            var matched = rows.values().stream()
+                    .filter(block -> block.tenantId() == tenantId && block.blockerId().equals(blockerId))
+                    .sorted(java.util.Comparator.comparing((UserBlock block) -> block.id().value()).reversed())
+                    .limit(Math.max(1, limit))
+                    .toList();
+            return CursorPage.of(matched, null);
         }
     }
 }

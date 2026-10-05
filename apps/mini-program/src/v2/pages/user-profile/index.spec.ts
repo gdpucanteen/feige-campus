@@ -24,7 +24,12 @@ const { taro, identity, contentApi } = vi.hoisted(() => ({
     setFollow: vi.fn(),
     createDmConversation: vi.fn(),
     // 关注/粉丝计数行进入 follows 页（2026-10-05）：主页 loadCounts 会调用，给默认空页避免未处理拒绝
-    listFollows: vi.fn(() => Promise.resolve({ items: [], nextCursor: null, hasMore: false })),
+    listFollows: vi.fn((): Promise<{ items: unknown[]; nextCursor: null; hasMore: boolean }> =>
+      Promise.resolve({ items: [], nextCursor: null, hasMore: false })),
+    // 拉黑（V55，DM 作用域 v1）：··· 菜单打开时拉清单、动作时设置状态
+    listBlockedUsers: vi.fn((): Promise<{ items: { userId: string; blockedAt: string }[]; nextCursor: null; hasMore: boolean }> =>
+      Promise.resolve({ items: [], nextCursor: null, hasMore: false })),
+    setUserBlocked: vi.fn(),
   },
 }))
 
@@ -197,5 +202,48 @@ describe('v2 用户主页', () => {
     expect((missing.vm as unknown as { state: string }).state).toBe('empty')
     expect(contentApi.userContentsPager).toHaveBeenCalledTimes(1)
     missing.unmount()
+  })
+})
+
+describe('v2 用户主页 · 拉黑（V55，DM 作用域 v1）', () => {
+  async function mountWithPeer(): Promise<VueWrapper<unknown>> {
+    contentApi.userContentsPager.mockReturnValue(makePager([{ items: [content('c-1')], hasMore: false }]))
+    identity.me.mockResolvedValue({ userId: 'self-1' })
+    return mountPage()
+  }
+
+  it('··· 菜单：打开时查拉黑清单（未拉黑 → 动作为"拉黑"）；选择后 setUserBlocked({blocked:true})', async () => {
+    const wrapper = await mountWithPeer()
+    contentApi.listBlockedUsers.mockResolvedValue({ items: [], nextCursor: null, hasMore: false })
+    contentApi.setUserBlocked.mockResolvedValue({ targetUserId: 'u-9', blocked: true })
+
+    const more = wrapper.findAll('button').filter((button) => button.text() === '···')
+    await more[0]!.trigger('tap')
+    await flushPromises()
+    expect(contentApi.listBlockedUsers).toHaveBeenCalled()
+
+    const sheet = wrapper.findComponent({ name: 'FeigeActionSheet' })
+    await sheet.vm.$emit('select', 'block')
+    await flushPromises()
+    expect(contentApi.setUserBlocked).toHaveBeenCalledWith({ targetUserId: 'u-9', blocked: true })
+    wrapper.unmount()
+  })
+
+  it('已在拉黑清单：动作为"解除拉黑"（blocked=false）', async () => {
+    const wrapper = await mountWithPeer()
+    contentApi.listBlockedUsers.mockResolvedValue({
+      items: [{ userId: 'u-9', blockedAt: '2026-10-05T00:00:00Z' }],
+      nextCursor: null,
+      hasMore: false,
+    })
+    contentApi.setUserBlocked.mockResolvedValue({ targetUserId: 'u-9', blocked: false })
+
+    await wrapper.findAll('button').filter((button) => button.text() === '···')[0]!.trigger('tap')
+    await flushPromises()
+    const sheet = wrapper.findComponent({ name: 'FeigeActionSheet' })
+    await sheet.vm.$emit('select', 'unblock')
+    await flushPromises()
+    expect(contentApi.setUserBlocked).toHaveBeenCalledWith({ targetUserId: 'u-9', blocked: false })
+    wrapper.unmount()
   })
 })

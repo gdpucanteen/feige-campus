@@ -12,6 +12,7 @@ import com.feige.v2.social.application.NotificationApplicationService;
 import com.feige.v2.social.application.ProfilePrivacyApplicationService;
 import com.feige.v2.social.application.ReactionApplicationService;
 import com.feige.v2.social.application.ReportApplicationService;
+import com.feige.v2.social.application.UserBlockApplicationService;
 import com.feige.v2.social.port.CommentRepository;
 import com.feige.v2.social.port.ContentAccessQueryPort;
 import com.feige.v2.social.port.ContentModerationPort;
@@ -87,11 +88,14 @@ public record SocialConfiguration(java.util.function.Supplier<SocialOperationSet
         // 一个只有读写、没有执行点的设置等于把"不接受私信"写成客户端可改的展示文案。
         ProfilePrivacyApplicationService privacySettings = new ProfilePrivacyApplicationService(
                 ports.profilePrivacy(), ports.follows());
+        // 拉黑（V55）在私信之前组装：发送链开头做双向静默守卫（任何写之前拒绝）
+        UserBlockApplicationService userBlocks = new UserBlockApplicationService(ports.userBlocks(),
+                ports.time());
         DirectMessageApplicationService messages = new DirectMessageApplicationService(ports.conversations(),
                 ports.messages(), ports.contentAccess(), ports.contentSummaries(), ports.realtime(), ports.actors(),
-                notifications, ports.events(), settings, ports.time(), privacySettings, unitOfWork);
+                notifications, ports.events(), settings, ports.time(), privacySettings, userBlocks, unitOfWork);
         return new SocialServices(notifications, comments, reactions, favorites, reports, follows, messages,
-                privacySettings);
+                privacySettings, userBlocks);
     }
 
     /** 端口清单：由基础设施层提供实现。 */
@@ -109,6 +113,7 @@ public record SocialConfiguration(java.util.function.Supplier<SocialOperationSet
                              SocialActorQueryPort actors,
                              UserProfilePrivacyPort privacy,
                              ProfilePrivacySettingsPort profilePrivacy,
+                             com.feige.v2.social.port.UserBlockRepository userBlocks,
                              IdempotentCommandRepository idempotency,
                              RealtimeDeliveryPort realtime,
                              com.feige.v2.social.port.DomainEventPublisher events,
@@ -130,6 +135,7 @@ public record SocialConfiguration(java.util.function.Supplier<SocialOperationSet
             Objects.requireNonNull(actors, "actors");
             Objects.requireNonNull(privacy, "privacy");
             Objects.requireNonNull(profilePrivacy, "profilePrivacy");
+            Objects.requireNonNull(userBlocks, "userBlocks");
             Objects.requireNonNull(idempotency, "idempotency");
             Objects.requireNonNull(realtime, "realtime");
             Objects.requireNonNull(events, "events");
@@ -137,7 +143,7 @@ public record SocialConfiguration(java.util.function.Supplier<SocialOperationSet
         }
     }
 
-    /** 八个用例入口：交付层只允许依赖本记录，不得自行 new 应用服务。 */
+    /** 九个用例入口：交付层只允许依赖本记录，不得自行 new 应用服务。 */
     public record SocialServices(NotificationApplicationService notifications,
                                  CommentApplicationService comments,
                                  ReactionApplicationService reactions,
@@ -145,7 +151,8 @@ public record SocialConfiguration(java.util.function.Supplier<SocialOperationSet
                                  ReportApplicationService reports,
                                  FollowApplicationService follows,
                                  DirectMessageApplicationService messages,
-                                 ProfilePrivacyApplicationService profilePrivacy) {
+                                 ProfilePrivacyApplicationService profilePrivacy,
+                                 UserBlockApplicationService userBlocks) {
 
         public SocialServices {
             Objects.requireNonNull(notifications, "notifications");
@@ -156,6 +163,7 @@ public record SocialConfiguration(java.util.function.Supplier<SocialOperationSet
             Objects.requireNonNull(follows, "follows");
             Objects.requireNonNull(messages, "messages");
             Objects.requireNonNull(profilePrivacy, "profilePrivacy");
+            Objects.requireNonNull(userBlocks, "userBlocks");
         }
     }
 }

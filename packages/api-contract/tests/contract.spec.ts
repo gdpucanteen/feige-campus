@@ -129,6 +129,8 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/errand/orders/{id}': ['get'],
   // 2026-10-05 跑腿去支付：+post（发布者为 UNPAID 单建支付意图，503 fail-closed 同二手口径）
   '/api/v2/errand/orders/{id}/pay': ['post'],
+  // 2026-10-05 用户拉黑（DM 作用域 v1）：+get 清单 +post 状态设置（双向静默，65_006）
+  '/api/v2/users/blocks': ['get', 'post'],
   '/api/v2/errand/orders/{id}/accept': ['post'],
   '/api/v2/errand/orders/{id}/location': ['post'],
   '/api/v2/errand/orders/{id}/pickup': ['post'],
@@ -240,7 +242,7 @@ const TABLE_ADMIN_COUNT = TABLE_OPERATIONS.filter((entry) => entry.path.startsWi
 // 2026-09-30：+1 adminListReports（举报裁决队列），42 → 43。
 // 2026-09-30 二手闲置审核流：+1 商品审核队列（GET /admin/secondhand/listings，state 默认 REVIEWING）= 44。
 // 2026-10-04 互动明细读端（GET /reactions/{targetType}/{targetId}/actors）：45 个列表操作
-const EXPECTED_LIST_OPERATIONS = 45
+const EXPECTED_LIST_OPERATIONS = 46
 /** 幂等键由适配器从供应商通知 ID 派生的封闭例外清单（除此以外一律 required: true）。 */
 const DERIVED_IDEMPOTENCY_OPERATIONS = ['wechatPayCallback', 'tianquePayCallback']
 /** Closed, endpoint-specific exception: a transactional unique key rejects duplicate order/participant ratings. */
@@ -485,8 +487,9 @@ describe('V2 路由表', () => {
     // 2026-10-04 通知退订偏好（B9）：+2 GET/PUT /notification-preferences（设置页退订，服务端值域判定），共 189 条操作。
     // 2026-10-04 互动明细读端：+1 GET /reactions/{targetType}/{targetId}/actors（作者可见谁表态过），共 190 条操作。
     // 2026-10-05 跑腿发单：+1 POST /errand/orders（发布跑腿单，UNPAID 待支付），190 → 191。
-    // 2026-10-05 跑腿去支付：+1 POST /errand/orders/{id}/pay（发布者支付意图），191 → 192
-    expect(TABLE_OPERATIONS.length).toBe(192)
+    // 2026-10-05 跑腿去支付：+1 POST /errand/orders/{id}/pay（发布者支付意图），191 → 192。
+    // 2026-10-05 用户拉黑：+2 GET/POST /users/blocks（清单 + 状态设置），192 → 194
+    expect(TABLE_OPERATIONS.length).toBe(194)
   })
 
   it('每个操作都有全局唯一且小驼峰的 operationId', () => {
@@ -614,7 +617,8 @@ describe('租户上下文只能由服务端从 access token 得出', () => {
     // 2026-09-30 二手闲置审核流：+1 审核决策（SecondhandListingReviewRequest）
     // 2026-10-04 通知退订偏好（B9）：+1 退订集合全量替换（NotificationPreferenceUpdateRequest）
     // 2026-10-05 跑腿发单：+1 发布跑腿单（ErrandOrderCreateRequest）
-    expect(requestBodies.length).toBe(83)
+    // 2026-10-05 用户拉黑：+1 状态设置（UserBlockRequest）
+    expect(requestBodies.length).toBe(84)
   })
 
   it('任何 requestBody 都不含 schoolId 属性（含嵌套与 allOf）', () => {
@@ -732,8 +736,9 @@ describe('写操作幂等键', () => {
   // 2026-09-30 二手闲置审核流：+1 审核决策（强制 Idempotency-Key）
   // 2026-10-04 通知退订偏好（B9）：+1 PUT /notification-preferences（全量替换 upsert，强制 Idempotency-Key）
   // 2026-10-05 跑腿发单：+1 POST /errand/orders（发布跑腿单，强制 Idempotency-Key），101 → 102。
-  // 2026-10-05 跑腿去支付：+1 POST /errand/orders/{id}/pay（无请求体，强制 Idempotency-Key），102 → 103
-  expect(TABLE_WRITE_COUNT).toBe(103)
+  // 2026-10-05 跑腿去支付：+1 POST /errand/orders/{id}/pay（无请求体，强制 Idempotency-Key），102 → 103。
+  // 2026-10-05 用户拉黑：+1 POST /users/blocks（状态设置 UserBlockRequest，强制 Idempotency-Key），103 → 104
+  expect(TABLE_WRITE_COUNT).toBe(104)
   })
 
   it('每个写操作都声明格式受约束的 Idempotency-Key 头', () => {

@@ -122,6 +122,8 @@ public enum ErrorCode {
     CONTENT_DELETED(65_003, 410, "内容已删除", false),
     MEDIA_REJECTED(65_004, 400, "媒体文件不符合要求", false),
     MEDIA_QUOTA_EXCEEDED(65_005, 409, "媒体存储配额已满", false),
+    /** 拉黑关系生效中（双向静默）：DM 发送被拒；重试无意义，须先解除拉黑。 */
+    USER_BLOCKED(65_006, 403, "拉黑关系生效中，无法进行该操作", false),
 
     // ---- 限流与配额 (70xxx) ----
     RATE_LIMITED(70_001, 429, "请求过于频繁，请稍后重试", true),

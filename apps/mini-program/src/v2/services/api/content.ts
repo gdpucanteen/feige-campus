@@ -178,6 +178,25 @@ export function setFollow(body: Schemas['FollowRequest'], options?: RequestOptio
   return apiClient.post<Schemas['FollowState']>(CONTENT_PATHS.follows, body, options)
 }
 
+// ---------- 用户拉黑（V55，DM 作用域 v1） ----------
+
+/**
+ * 我拉黑的人（GET /users/blocks，ID 倒序游标分页）。
+ * 拉黑的可见性效果当前只有 DM 禁发（双向静默）；内容 feed 互不可见不在本批建模。
+ */
+export function listBlockedUsers(query: { cursor?: string; limit?: number } = {}): Promise<CursorPage<Schemas['UserBlock']>> {
+  return apiClient.page<Schemas['UserBlock']>('/api/v2/users/blocks', query as QueryParams)
+}
+
+/**
+ * 拉黑 / 解除拉黑（POST /users/blocks，状态设置范式，与 followUser 同型幂等）。
+ * blocked=true 后双向 DM 禁发（65_006 USER_BLOCKED，发送守卫在任何写之前拒绝）；
+ * 不能拉黑自己（400）。Idempotency-Key 必填。
+ */
+export function setUserBlocked(body: Schemas['UserBlockRequest'], options?: RequestOptions): Promise<Schemas['UserBlockState']> {
+  return apiClient.post<Schemas['UserBlockState']>('/api/v2/users/blocks', body, { skipRetry: true, ...options })
+}
+
 // ---------- 私聊 ----------
 
 export function listDmConversations(query: { cursor?: string; limit?: number } = {}): Promise<CursorPage<Schemas['DmConversation']>> {

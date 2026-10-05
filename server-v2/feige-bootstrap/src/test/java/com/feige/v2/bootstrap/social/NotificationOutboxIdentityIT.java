@@ -142,10 +142,12 @@ class NotificationOutboxIdentityIT {
         ProfilePrivacyApplicationService privacyCases = new ProfilePrivacyApplicationService(privacyRows,
                 followRows);
         follows = new FollowApplicationService(followRows, privacy(), actors(), notifications, time, unitOfWork);
+        var userBlocks = new com.feige.v2.social.application.UserBlockApplicationService(
+                new com.feige.v2.infrastructure.db.social.JooqUserBlockRepository(dsl), time);
         directMessages = new DirectMessageApplicationService(new JooqConversationRepository(dsl),
                 new JooqDirectMessageRepository(dsl, cipher), access(), summaries(), realtime(), actors(),
                 notifications, events, () -> SocialOperationSettings.productionDefaults(), time, privacyCases,
-                unitOfWork);
+                userBlocks, unitOfWork);
         commentRows = new JooqCommentRepository(dsl, cipher);
         IdempotentCommandRepository idempotency = new JooqSocialIdempotentCommandRepository(dsl, cipher, time,
                 Duration.ofDays(7));
