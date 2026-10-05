@@ -47,19 +47,26 @@ public final class JooqPollVoteRepository implements PollVoteRepository {
         byte[] voter = UuidBytes.toBytes(voterId.uuid());
         byte[] option = UuidBytes.toBytes(optionId.uuid());
         LocalDateTime now = LocalDateTime.now(java.time.ZoneOffset.UTC);
-        int inserted = dsl.insertInto(DSL.table(name("content_poll_vote")))
-                .set(ID, UuidBytes.toBytes(java.util.UUID.randomUUID()))
-                .set(TENANT_ID, tenantId)
-                .set(CONTENT_ID, content)
-                .set(OPTION_ID, option)
-                .set(VOTER_ID, voter)
-                .set(CREATED_AT, now)
-                .set(UPDATED_AT, now)
-                .execute();
-        if (inserted > 0) {
-            return true;
+        try {
+            dsl.insertInto(DSL.table(name("content_poll_vote")))
+                    // 主键一律 UUIDv7：PublicId 只认 v7（v4 会在读回时炸 IllegalArgumentException）
+                    .set(ID, UuidBytes.toBytes(PublicId.random().uuid()))
+                    .set(TENANT_ID, tenantId)
+                    .set(CONTENT_ID, content)
+                    .set(OPTION_ID, option)
+                    .set(VOTER_ID, voter)
+                    .set(CREATED_AT, now)
+                    .set(UPDATED_AT, now)
+                    .execute();
+            return true; // 首票落库（撞 uk_poll_vote_voter 时 jOOQ 抛异常而非返回 0，见下方 catch）
+        } catch (RuntimeException ex) {
+            // 已有票：撞唯一键才进改票分支。与 JooqUserBlockRepository 同口径：
+            // 1062 显式分类，不用 INSERT IGNORE 掩盖其他冲突。
+            if (!com.feige.v2.infrastructure.db.DuplicateKeys.isDuplicateKey(ex)) {
+                throw ex;
+            }
         }
-        // 已有票：仅当选项不同才改票（同选项重复提交 = 幂等空操作）
+        // 改票：仅当选项确实不同才更新（同选项重复提交影响行数 0 → 幂等空操作返回 false）
         int updated = dsl.update(DSL.table(name("content_poll_vote")))
                 .set(OPTION_ID, option)
                 .set(UPDATED_AT, now)

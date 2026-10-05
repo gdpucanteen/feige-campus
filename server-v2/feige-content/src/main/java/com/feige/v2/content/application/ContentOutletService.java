@@ -48,6 +48,9 @@ import com.feige.v2.kernel.time.TimeProvider;
  */
 public final class ContentOutletService {
 
+    private static final org.slf4j.Logger LOG =
+            org.slf4j.LoggerFactory.getLogger(ContentOutletService.class);
+
     private final ContentRepository contents;
     private final ContentAccessPolicy access;
     private final ContentCacheKeyFactory keys;
@@ -142,6 +145,9 @@ public final class ContentOutletService {
                     : votes.findMyOption(content.tenantId(), content.id(), viewer.actorId()).orElse(null);
             return new ContentPollState(content.id(), options, total, myOption);
         } catch (RuntimeException ex) {
+            // 降级可观测：静默吞掉等于投票态永远黑盒（2026-10-06 poll=null 排障教训）。
+            LOG.warn("投票态读回失败，详情降级为无投票态 contentId={} type={} status={}",
+                    content.id().value(), content.type(), content.status(), ex);
             return null;
         }
     }

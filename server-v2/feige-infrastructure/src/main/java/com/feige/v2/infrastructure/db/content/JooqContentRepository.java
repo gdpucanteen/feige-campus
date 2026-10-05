@@ -359,7 +359,8 @@ public final class JooqContentRepository implements ContentRepository {
         int optionIndex = 0;
         for (String label : record.pollOptions()) {
             dsl.insertInto(CONTENT_POLL_OPTION)
-                    .set(POLL_OPTION_ID, UuidBytes.toBytes(java.util.UUID.randomUUID()))
+                    // 主键一律 UUIDv7：PublicId 只认 v7（v4 会在读回时炸 IllegalArgumentException）
+                    .set(POLL_OPTION_ID, UuidBytes.toBytes(PublicId.random().uuid()))
                     .set(POLL_OPTION_TENANT, record.tenantId())
                     .set(POLL_LINK_CONTENT, contentId)
                     .set(POLL_OPTION_INDEX, optionIndex++)
