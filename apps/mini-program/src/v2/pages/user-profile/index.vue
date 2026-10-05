@@ -19,6 +19,7 @@
                 @tap="toggleFollow"
               >{{ following ? '已关注' : '关注' }}</button>
               <button class="v2-user__dm-btn" :disabled="dmSubmitting" @tap="startDm">私信</button>
+              <button class="v2-user__more-btn" :disabled="blockLoading" @tap="openBlockSheet">···</button>
             </template>
             <view v-else class="v2-user__self-hint"><text>这是你的主页</text></view>
           </view>
@@ -58,6 +59,14 @@
       <view v-else-if="hasMore" class="feige-more" @tap="loadMore">加载更多</view>
       <view v-else-if="items.length > 0" class="feige-more feige-more--end">没有更多了</view>
     </view>
+
+    <!-- 拉黑动作抽屉（V55，DM 作用域 v1）：双向 DM 禁发；内容 feed 互不可见不在本批，不做此宣称 -->
+    <feige-action-sheet
+      :visible="blockSheetOpen"
+      :actions="blockActions"
+      @select="handleBlockAction"
+      @close="blockSheetOpen = false"
+    />
   </view>
 </template>
 
@@ -74,12 +83,13 @@ import { useFontScale } from '../../shared/theme'
  */
 import { computed, onMounted, ref } from 'vue'
 import Taro from '@tarojs/taro'
-import { createDmConversation, listFollows, setFollow, userContentsPager } from '../../services/api/content'
+import { createDmConversation, listBlockedUsers, listFollows, setFollow, setUserBlocked, userContentsPager } from '../../services/api/content'
 import type { Content } from '../../services/api/content'
 import type { CursorPager } from '../../services/api/client'
 import { me } from '../../services/api/identity'
 import { errorTextOf, formatDateTime, STUDENT_VERIFY_GUIDE_TEXT, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
+import FeigeActionSheet from '../shared/FeigeActionSheet.vue'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
@@ -96,6 +106,41 @@ const selfUserId = ref('')
 const following = ref(false)
 const followSubmitting = ref(false)
 const dmSubmitting = ref(false)
+
+// ---------- 拉黑（V55，DM 作用域 v1：双向 DM 禁发；内容 feed 互不可见不在本批，不做此宣称） ----------
+const blockSheetOpen = ref(false)
+const targetBlocked = ref(false)
+const blockLoading = ref(false)
+
+async function openBlockSheet(): Promise<void> {
+  if (!userId.value || blockLoading.value) return
+  blockLoading.value = true
+  try {
+    // 目标是否已被我拉黑：从我的拉黑清单一页内判定（清单极短，100 条封顶足够）
+    const page = await listBlockedUsers({ limit: 100 })
+    targetBlocked.value = page.items.some((entry) => entry.userId === userId.value)
+    blockSheetOpen.value = true
+  } catch (cause) {
+    Taro.showToast({ title: errorTextOf(cause, '拉黑状态查询失败'), icon: 'none' })
+  } finally {
+    blockLoading.value = false
+  }
+}
+
+async function handleBlockAction(key: string): Promise<void> {
+  const blocked = key === 'block'
+  try {
+    await setUserBlocked({ targetUserId: userId.value, blocked })
+    targetBlocked.value = blocked
+    Taro.showToast({ title: blocked ? '已拉黑，双方将无法互发私信' : '已解除拉黑', icon: 'none' })
+  } catch (cause) {
+    Taro.showToast({ title: errorTextOf(cause, blocked ? '拉黑失败' : '解除失败'), icon: 'none' })
+  }
+}
+
+const blockActions = computed(() => (targetBlocked.value
+  ? [{ key: 'unblock', label: '解除拉黑', danger: false }]
+  : [{ key: 'block', label: '拉黑', danger: true }]))
 
 let pager: CursorPager<Content> | null = null
 let loadGeneration = 0
@@ -143,8 +188,13 @@ async function loadCounts(): Promise<void> {
     listFollows({ userId: userId.value, relation: 'FOLLOWERS', limit: 99 }),
   ])
   const fmt = (n: number) => (n >= 99 ? '99+' : String(n))
-  if (results[0].status === 'fulfilled') followingCount.value = fmt(results[0].value.items.length)
-  if (results[1].status === 'fulfilled') followersCount.value = fmt(results[1].value.items.length)
+  // 形状守卫：响应缺 items 视为读取失败，计数保持 0（不因畸形响应把页面拖进未处理拒绝）
+  const countOf = (entry: PromiseSettledResult<{ items: unknown[] }> | undefined): string => {
+    const items = entry?.status === 'fulfilled' ? entry.value?.items : undefined
+    return Array.isArray(items) ? fmt(items.length) : '0'
+  }
+  followingCount.value = countOf(results[0])
+  followersCount.value = countOf(results[1])
 }
 
 function openFollows(relation: 'FOLLOWING' | 'FOLLOWERS'): void {
@@ -312,6 +362,14 @@ onMounted(() => {
     background: transparent; color: var(--feige-text);
     border: 2rpx solid var(--feige-border-strong); border-radius: var(--feige-radius-full);
     font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 700;
+    &::after { border: 0; }
+    &[disabled] { opacity: 0.45; }
+  }
+  &__more-btn {
+    margin: 0; padding: 0 26rpx; height: 68rpx; line-height: 68rpx;
+    background: transparent; color: var(--feige-text-secondary);
+    border: 2rpx solid var(--feige-border-strong); border-radius: var(--feige-radius-full);
+    font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 800; letter-spacing: 2rpx;
     &::after { border: 0; }
     &[disabled] { opacity: 0.45; }
   }

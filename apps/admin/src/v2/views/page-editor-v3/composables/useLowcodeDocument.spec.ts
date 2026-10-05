@@ -204,4 +204,17 @@ describe('useLowcodeDocument · 拖拽移动（moveNodeTo）', () => {
     expect(editor.moveNodeTo(secondId, regionId, firstId)).toBe(true)
     expect(editor.page.value!.regions[0].nodes[0].id).toBe(secondId)
   })
+
+  it('插入锚点：addNode 带 beforeNodeId 时新组件插到指定节点之前', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    const page = editor.page.value!
+    const regionId = page.regions[0].id
+    const firstId = String(page.regions[0].nodes[0].id)
+
+    expect(editor.addNode('button', regionId, firstId).ok).toBe(true)
+    const nodes = editor.page.value!.regions[0].nodes
+    expect(nodes[0].componentType).toBe('button')
+    expect(nodes[1].id).toBe(firstId)
+  })
 })

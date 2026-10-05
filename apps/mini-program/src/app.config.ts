@@ -45,6 +45,8 @@ export default defineAppConfig({
       pages: [
         'secondhand-order/index',
         'errand-order/index',
+        // 发布跑腿单（POST /errand/orders，2026-10-05 契约新增创建端点后接入）
+        'errand-publish/index',
         'listing-publish/index',
         'rider-onboarding/index',
         'membership/index',

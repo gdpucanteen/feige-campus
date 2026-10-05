@@ -83,7 +83,7 @@ class ContentTitleIT {
                 VerificationStatus.VERIFIED, TENANT, false, PublicId.random(),
                 ContentVisibilitySnapshot.Visibility.SCHOOL_ONLY, 1L);
         return Content.create(new Content.NewContent(contentId, TENANT, authorId, ContentType.POST,
-                PublicId.random(), title, Set.of(), List.of(), BODY, null, null, null),
+                PublicId.random(), title, Set.of(), List.of(), BODY, null, null, null, null),
                 visibility, TimeProvider.fixed(T0));
     }
 

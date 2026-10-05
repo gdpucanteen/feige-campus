@@ -61,6 +61,7 @@ export const TRADE_PATHS = {
   pay: (id: string) => `/api/v2/secondhand/orders/${id}/pay`,
   errandOrders: '/api/v2/errand/orders',
   errandOrder: (id: string) => `/api/v2/errand/orders/${id}`,
+  errandOrderPay: (id: string) => `/api/v2/errand/orders/${id}/pay`,
   errandOpenOrders: '/api/v2/errand/orders/open',
   errandAccept: (id: string) => `/api/v2/errand/orders/${id}/accept`,
   errandLocation: (id: string) => `/api/v2/errand/orders/${id}/location`,
@@ -238,6 +239,26 @@ export function openErrandOrdersPager(query: { cursor?: string; limit?: number }
 /** 单订单聚合视图（GET /errand/orders/{id}）：参与方与管理员可读，非参与方 403、不存在 404。 */
 export function getErrandOrder(orderId: string, options?: RequestOptions): Promise<ErrandOrder> {
   return apiClient.get<ErrandOrder>(TRADE_PATHS.errandOrder(orderId), undefined, options)
+}
+
+/**
+ * 发布跑腿单（POST /errand/orders，契约 201 = UNPAID 待支付）。
+ * 币种锁 CNY（feeAmountMinor 为分且必须为正）；履约策略快照/租户/发布者全部服务端裁决，
+ * 本校未发布履约策略时 503 CAPABILITY_NOT_CONFIGURED（fail-closed，如实向用户呈现）。
+ * Idempotency-Key 必填且不允许静默重试换新 key：同一键重放返回同一订单。
+ */
+export function createErrandOrder(body: Schemas['ErrandOrderCreateRequest'], options?: RequestOptions): Promise<ErrandOrder> {
+  return apiClient.post<ErrandOrder>(TRADE_PATHS.errandOrders, body, { skipRetry: true, ...options })
+}
+
+/**
+ * 发布者为 UNPAID 跑腿单发起支付（POST /errand/orders/{id}/pay，契约 201 = PaymentOrder）。
+ * 与二手同口径：渠道未装配时服务端 503 CAPABILITY_NOT_CONFIGURED（fail-closed，如实呈现）；
+ * Idempotency-Key 必填且不允许静默重试换新键——同一键重放返回首次支付单。
+ */
+export function payErrandOrder(orderId: string, options?: RequestOptions): Promise<Schemas['PaymentOrder']> {
+  return apiClient.post<Schemas['PaymentOrder']>(TRADE_PATHS.errandOrderPay(orderId), undefined,
+    { skipRetry: true, ...options })
 }
 
 export type ErrandAcceptInput = {

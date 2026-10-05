@@ -108,12 +108,12 @@
         </view>
       </view>
 
-      <!-- 定时发布抽屉（Threads 式）：后端通道未开放，选定后提交时如实确认降级为立即发布 -->
+      <!-- 定时发布抽屉（Threads 式）：到点前内容保持不可见，审核通过后由平台调度扫描自动发布 -->
       <view v-if="scheduleOpen" class="v2-publish__schedule-mask" @tap="scheduleOpen = false">
         <view class="v2-publish__schedule" @tap.stop>
           <view class="v2-publish__schedule-grip" />
           <text class="v2-publish__schedule-title">定时发布</text>
-          <text class="v2-publish__schedule-note">通道接入中：当前提交仍会立即发布</text>
+          <text class="v2-publish__schedule-note">到点前内容保持不可见；审核通过后到点自动发布</text>
           <view class="v2-publish__schedule-pickers">
             <picker mode="date" :value="scheduleDate" :start="todayIso" @change="onScheduleDate">
               <view class="v2-publish__schedule-field"><text>{{ scheduleDate || '选择日期' }}</text></view>
@@ -333,7 +333,7 @@ function validate(): string {
   return ''
 }
 
-// ---------- 定时发布（UI 先行；后端通道未开放，提交时如实确认降级为立即发布） ----------
+// ---------- 定时发布（过审持有模型：契约 scheduledAt，到点由平台调度自动发布） ----------
 const scheduleOpen = ref(false)
 const scheduledAt = ref<Date | null>(null)
 const scheduleDate = ref('')
@@ -401,16 +401,11 @@ async function handlePublish(): Promise<void> {
     validationText.value = problem
     return
   }
-  // 定时通道未开放（契约 ContentCreateRequest 无 scheduledAt 字段）：
-  // 如实确认降级为立即发布，绝不伪装"已定时"
-  if (scheduledAt.value) {
-    const confirmed = await Taro.showModal({
-      title: '定时发布尚未开通',
-      content: `已选 ${scheduledAtText.value}，但定时通道还在接入。现在立即发布这条内容吗？`,
-      confirmText: '立即发布',
-      cancelText: '再想想',
-    })
-    if (!confirmed.confirm) return
+  // 定时发布（过审持有模型）：到点前内容保持不可见，审核通过后由平台调度扫描自动发布。
+  // 客户端只做本地时钟的粗校验（服务端以服务端时钟为准裁决未来/最远 30 天）。
+  if (scheduledAt.value && scheduledAt.value.getTime() <= Date.now()) {
+    validationText.value = '定时时刻已过去，请重新选择'
+    return
   }
   if (state.value === 'submitting') return
   validationText.value = ''
@@ -426,6 +421,7 @@ async function handlePublish(): Promise<void> {
       .filter((item) => item.status === 'done' && item.mediaId)
       .map((item) => item.mediaId as string)
     if (canAttachMedia.value && mediaIds.length > 0) payload.mediaIds = mediaIds
+    if (scheduledAt.value) payload.scheduledAt = scheduledAt.value.toISOString()
 
     // 幂等键跨重试复用（论坛 P1-21）：弱网下请求超时但服务端已落库时，"重试发布"若换新键
     // 会被当成新命令，产生重复帖子。口径：同一份载荷重试必须带同一个键（服务端按首次结果
@@ -441,6 +437,10 @@ async function handlePublish(): Promise<void> {
     pendingIdempotencyKey = ''
     pendingPayloadSnapshot = ''
     Taro.removeStorageSync(DRAFT_KEY)
+    if (scheduledAt.value) {
+      // 定时语义如实呈现：审核通过但未到点前内容不可见，到点由平台调度自动发布
+      void Taro.showToast({ title: `已定时 ${scheduledAtText.value}，过审后到点自动发布`, icon: 'none', duration: 3000 })
+    }
     state.value = 'success'
   } catch (cause) {
     errorText.value = errorTextOf(cause, '发布失败，草稿已保留')
@@ -548,7 +548,8 @@ defineExpose({
     width: 100%;
     background: var(--feige-bg);
     border-radius: 32rpx 32rpx 0 0;
-    padding: 16rpx 32rpx calc(28rpx + env(safe-area-inset-bottom));
+    /* 抬到全局注入底栏（#h5-bottomnav ≈130rpx）上方，确定键不被遮挡 */
+    padding: 16rpx 32rpx calc(150rpx + env(safe-area-inset-bottom));
     display: flex; flex-direction: column; gap: 20rpx;
     animation: feige-schedule-rise 0.26s cubic-bezier(0.22, 1, 0.36, 1);
   }

@@ -71,6 +71,7 @@ interface PublishVm {
   mediaItems: PublishMediaItem[]
   mediaUploading: boolean
   MAX_MEDIA_COUNT: number
+  scheduledAt: Date | null
   choosePublishImages: () => void
   retryMediaItem: (key: string) => Promise<void>
   removeMediaItem: (key: string) => void
@@ -86,6 +87,28 @@ beforeEach(() => {
 })
 
 describe('v2 发帖页', () => {
+  it('定时提交：scheduledAt 以 ISO 进 createContent 载荷；过去时刻被本地拦截', async () => {
+    contentApi.createContent.mockResolvedValue({ id: 'ct-sched', state: 'UNDER_REVIEW' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm
+    vm.form.kind = 'POST'
+    vm.form.body = '定时发布的正文'
+    const future = new Date(Date.now() + 3_600_000)
+    vm.scheduledAt = future
+    await vm.handlePublish()
+    await flushPromises()
+    const payload = contentApi.createContent.mock.calls[0][0] as { scheduledAt?: string }
+    expect(payload.scheduledAt).toBe(future.toISOString())
+
+    // 过去时刻：本地拦截，不发起请求（服务端以服务端时钟为准，这里只挡明显错误）
+    const callsBefore = contentApi.createContent.mock.calls.length
+    vm.scheduledAt = new Date(Date.now() - 60_000)
+    vm.validationText = ''
+    await vm.handlePublish()
+    expect(vm.validationText).toContain('定时时刻已过去')
+    expect(contentApi.createContent.mock.calls.length).toBe(callsBefore)
+    wrapper.unmount()
+  })
   it('storage 中有合法草稿 → 恢复并置 draftRestored，进入就绪态（loading）', async () => {
     taro.getStorageSync.mockReturnValue(JSON.stringify({
       kind: 'POST',

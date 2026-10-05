@@ -104,7 +104,8 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
     return `${componentType}-${seq}`
   }
 
-  function addNode(componentType: string, regionId?: string | null): { ok: boolean; message: string } {
+  function addNode(componentType: string, regionId?: string | null,
+                   beforeNodeId?: string | null): { ok: boolean; message: string } {
     if (!page.value) return { ok: false, message: '请先从模板新建页面' }
     const resolution = resolveComponent(componentType)
     if (resolution.status !== 'ok') return { ok: false, message: `组件 ${componentType} 不在注册表或版本不兼容` }
@@ -124,7 +125,12 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
         events: [],
         visibleWhen: null,
       }
-      region.nodes.push(node)
+      // beforeNodeId 给出插入锚点（拖到指定位置）；找不到锚点或缺省 = 追加到末尾
+      const insertAt = beforeNodeId
+        ? region.nodes.findIndex((candidate) => String(candidate.id) === beforeNodeId)
+        : -1
+      if (insertAt >= 0) region.nodes.splice(insertAt, 0, node)
+      else region.nodes.push(node)
     })
     if (createdId) {
       selectedRegionId.value = targetRegionId

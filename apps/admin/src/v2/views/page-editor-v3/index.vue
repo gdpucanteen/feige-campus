@@ -81,7 +81,7 @@
             :data-node-id="node.id"
             draggable="true"
             @click.stop="selectNode(region.id, node.id)"
-            @dragstart="onDragStart($event, node.id)"
+            @dragstart="onNodeDragStart($event, node.id)"
             @dragend="onDragEnd"
             @dragover.stop="onNodeDragOver($event, region.id, node.id)"
             @drop.stop.prevent="onDrop($event, region.id, dropHint?.beforeNodeId ?? null)"
@@ -108,8 +108,11 @@
               :key="item.componentType"
               class="pe3__component-item"
               :data-component="item.componentType"
-              :title="`${item.displayName} · v${item.componentVersion} · ${item.supportedTargets.join('/')}`"
+              :title="`${item.displayName} · v${item.componentVersion} · ${item.supportedTargets.join('/')}（点击插入 / 拖到页面树指定位置）`"
+              draggable="true"
               @click="insert(item.componentType)"
+              @dragstart="onComponentDragStart($event, item.componentType)"
+              @dragend="onDragEnd"
             >
               {{ item.displayName }}
               <em v-if="item.orchestration === 'controlled'">受控</em>
@@ -356,19 +359,26 @@ function selectNode(regionId: string, nodeId: string): void {
   selectedNodeId.value = nodeId
 }
 
-// ---------- 页面树拖拽：区域内重排 + 跨区域移动（moveNodeTo 内置等价位置拦截） ----------
-const dragNodeId = ref('')
-const dropHint = ref<{ regionId: string; beforeNodeId: string | null } | null>(null)
+// ---------- 拖拽：树节点移动（move）+ 组件面板拖入插入（insert，落点即插入位置） ----------
+const dragPayload = ref<{ kind: 'move' | 'insert'; value: string } | null>(null)
+const dropHint = ref<{ kind: 'move' | 'insert'; regionId: string; beforeNodeId: string | null } | null>(null)
 
-function onDragStart(event: DragEvent, nodeId: string): void {
-  dragNodeId.value = nodeId
+function onNodeDragStart(event: DragEvent, nodeId: string): void {
+  dragPayload.value = { kind: 'move', value: nodeId }
   if (event.dataTransfer) {
     event.dataTransfer.effectAllowed = 'move'
     event.dataTransfer.setData('text/plain', nodeId)
   }
 }
+function onComponentDragStart(event: DragEvent, componentType: string): void {
+  dragPayload.value = { kind: 'insert', value: componentType }
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'copy'
+    event.dataTransfer.setData('text/plain', componentType)
+  }
+}
 function onDragEnd(): void {
-  dragNodeId.value = ''
+  dragPayload.value = null
   dropHint.value = null
 }
 function nextNodeIdOf(regionId: string, nodeId: string): string | null {
@@ -379,25 +389,34 @@ function nextNodeIdOf(regionId: string, nodeId: string): string | null {
   return region.nodes[index + 1].id
 }
 function onNodeDragOver(event: DragEvent, regionId: string, nodeId: string): void {
-  if (!dragNodeId.value) return
+  if (!dragPayload.value) return
   event.preventDefault()
   event.stopPropagation()
-  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+  if (event.dataTransfer) event.dataTransfer.dropEffect = dragPayload.value.kind === 'move' ? 'move' : 'copy'
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
   const after = event.clientY > rect.top + rect.height / 2
-  dropHint.value = { regionId, beforeNodeId: after ? nextNodeIdOf(regionId, nodeId) : nodeId }
+  dropHint.value = {
+    kind: dragPayload.value.kind,
+    regionId,
+    beforeNodeId: after ? nextNodeIdOf(regionId, nodeId) : nodeId,
+  }
 }
 function onRegionDragOver(event: DragEvent, regionId: string): void {
-  if (!dragNodeId.value) return
+  if (!dragPayload.value) return
   event.preventDefault()
-  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
-  dropHint.value = { regionId, beforeNodeId: null }
+  if (event.dataTransfer) event.dataTransfer.dropEffect = dragPayload.value.kind === 'move' ? 'move' : 'copy'
+  dropHint.value = { kind: dragPayload.value.kind, regionId, beforeNodeId: null }
 }
 function onDrop(event: DragEvent, regionId: string, beforeNodeId: string | null): void {
   event.preventDefault()
-  const nodeId = dragNodeId.value || event.dataTransfer?.getData('text/plain') || ''
-  if (nodeId) moveNodeTo(nodeId, regionId, beforeNodeId)
-  dragNodeId.value = ''
+  const payload = dragPayload.value
+    ?? (event.dataTransfer?.getData('text/plain')
+      ? { kind: 'move' as const, value: event.dataTransfer.getData('text/plain') }
+      : null)
+  if (!payload) return
+  if (payload.kind === 'insert') editor.addNode(payload.value, regionId, beforeNodeId)
+  else moveNodeTo(payload.value, regionId, beforeNodeId)
+  dragPayload.value = null
   dropHint.value = null
 }
 

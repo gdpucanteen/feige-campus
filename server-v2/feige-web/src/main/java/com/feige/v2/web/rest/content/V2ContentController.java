@@ -177,7 +177,8 @@ public class V2ContentController {
         ContentOperationResult posted = contents.publish(ctx, new ContentCommands.Publish(
                 typeOf(body.kind()), body.boardId(), body.title(), List.of(), body.body(),
                 attachableMedia(ctx, body.mediaIds()),
-                domainVisibility(body.visibility()), Boolean.TRUE.equals(body.anonymous()), null));
+                domainVisibility(body.visibility()), Boolean.TRUE.equals(body.anonymous()), null,
+                body.scheduledAt()));
         return readBack(ctx, posted);
     }
 
@@ -254,7 +255,8 @@ public class V2ContentController {
                                        @Size(max = 120) String title,
                                        @NotBlank @Size(max = 20_000) String body,
                                        @Size(max = 9) List<PublicId> mediaIds,
-                                       Visibility visibility, Boolean anonymous) {
+                                       Visibility visibility, Boolean anonymous,
+                                       Instant scheduledAt) {
     }
 
     /**
