@@ -53,6 +53,13 @@ public final class Content {
     private Instant deletedAt;
     private PublicId deletedBy;
     private long lockVersion;
+    /** 作者声明的期望发布时刻（定时发布）；null = 非定时。审批通过且未到点时保持 UNDER_REVIEW。 */
+    private Instant scheduledAt;
+    /** 生效发布时刻 = 审批通过时的 max(审批时刻, scheduledAt)；到点由调度扫描翻 PUBLISHED。 */
+    private Instant publishAt;
+
+    /** 定时发布最远可排天数：过远的时间点没有运营意义，且拉长"过审持有"窗口的审计面。 */
+    public static final int MAX_SCHEDULABLE_DAYS = 30;
 
     private Content(ContentRecord record) {
         this.id = record.id();
@@ -80,6 +87,8 @@ public final class Content {
         this.deletedAt = record.deletedAt();
         this.deletedBy = record.deletedBy();
         this.lockVersion = record.lockVersion();
+        this.scheduledAt = record.scheduledAt();
+        this.publishAt = record.publishAt();
     }
 
     /**
@@ -92,11 +101,23 @@ public final class Content {
         Instant now = Objects.requireNonNull(time, "time").now();
         ContentStatus initial = spec.type().isDraftWorkspace() ? ContentStatus.DRAFT
                 : spec.type().requiresReview() ? ContentStatus.UNDER_REVIEW : ContentStatus.PUBLISHED;
+        if (spec.scheduledAt() != null) {
+            if (!spec.type().requiresReview()) {
+                throw ErrorCode.VALIDATION_FAILED.of("该内容类型无需审核、即时发布，不支持定时");
+            }
+            if (!spec.scheduledAt().isAfter(now)) {
+                throw ErrorCode.VALIDATION_FAILED.of("定时发布时刻必须晚于当前时刻");
+            }
+            if (spec.scheduledAt().isAfter(now.plusSeconds(MAX_SCHEDULABLE_DAYS * 24L * 3600L))) {
+                throw ErrorCode.VALIDATION_FAILED.of("定时发布最远 " + MAX_SCHEDULABLE_DAYS + " 天");
+            }
+        }
         ContentRecord record = new ContentRecord(spec.id(), spec.tenantId(), spec.authorId(), spec.type(),
                 spec.boardId(), spec.title(), spec.topicIds(), spec.media(), spec.body(), spec.repostOf(),
                 spec.repostNote(), spec.lostAndFound(), visibility, initial, null, 1L, false, false,
                 now, now, initial == ContentStatus.PUBLISHED ? now : null,
-                initial == ContentStatus.UNDER_REVIEW ? now : null, null, null, 1L);
+                initial == ContentStatus.UNDER_REVIEW ? now : null, null, null, 1L,
+                spec.scheduledAt(), null);
         return new Content(record);
     }
 
@@ -108,7 +129,8 @@ public final class Content {
     public ContentRecord toRecord() {
         return new ContentRecord(id, tenantId, authorId, type, boardId, title, topicIds, media, body, repostOf,
                 repostNote, lostAndFound, visibility, status, review, revision, pinned, collapsed,
-                createdAt, updatedAt, publishedAt, submittedAt, deletedAt, deletedBy, lockVersion);
+                createdAt, updatedAt, publishedAt, submittedAt, deletedAt, deletedBy, lockVersion,
+                scheduledAt, publishAt);
     }
 
     // ---------------------------------------------------------------- 状态机
@@ -152,10 +174,38 @@ public final class Content {
             throw ErrorCode.CONFLICT.of("审核结论不是通过");
         }
         this.review = approval;
+        Instant now = time.now();
+        if (scheduledAt != null && scheduledAt.isAfter(now)) {
+            // 定时发布（过审持有）：审核已通过但未到点，保持 UNDER_REVIEW（UNDER_REVIEW 天然不可见，
+            // 读路径零改动）；publish_at = 期望时刻，到点由调度扫描经 publishIfDue 翻 PUBLISHED。
+            publishAt = scheduledAt;
+            touch(time);
+            return this;
+        }
         status = status.requireCanTransitionTo(ContentStatus.PUBLISHED);
-        publishedAt = time.now();
+        publishedAt = now;
         touch(time);
         return this;
+    }
+
+    /**
+     * 定时发布到期（过审持有模型）：审核已通过、到达 publish_at 时由调度扫描翻 PUBLISHED。
+     * 条件不满足返回 null（调度器干净跳过，与交易超时扫描同口径），绝不把迟到扫描覆盖到新状态上。
+     */
+    public Content publishIfDue(Instant now) {
+        if (status != ContentStatus.UNDER_REVIEW || review == null || !review.approved()
+                || publishAt == null || publishAt.isAfter(now)) {
+            return null;
+        }
+        status = status.requireCanTransitionTo(ContentStatus.PUBLISHED);
+        publishedAt = publishAt;
+        touch(time(now));
+        return this;
+    }
+
+    /** publishIfDue 的时间源：调度器传入的统一 now（同一批扫描同一时刻）。 */
+    private TimeProvider time(Instant now) {
+        return () -> now;
     }
 
     /** 驳回回到草稿态：作者仍可编辑并重提，与"下架"（HIDDEN，作者不可见即不可编辑）区分开。 */
@@ -470,6 +520,16 @@ public final class Content {
         return publishedAt;
     }
 
+    /** 作者声明的期望发布时刻（定时发布）；null = 非定时。 */
+    public Instant scheduledAt() {
+        return scheduledAt;
+    }
+
+    /** 生效发布时刻（过审持有模型：到点翻 PUBLISHED）；null = 非定时或已按普通流程发布。 */
+    public Instant publishAt() {
+        return publishAt;
+    }
+
     public Instant deletedAt() {
         return deletedAt;
     }
@@ -515,7 +575,8 @@ public final class Content {
             String body,
             PublicId repostOf,
             String repostNote,
-            LostAndFoundInfo lostAndFound) {
+            LostAndFoundInfo lostAndFound,
+            Instant scheduledAt) {
 
         public NewContent {
             Objects.requireNonNull(id, "id");

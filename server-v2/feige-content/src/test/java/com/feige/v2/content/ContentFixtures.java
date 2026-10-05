@@ -128,7 +128,19 @@ public final class ContentFixtures {
             CommandFixture writer = new CommandFixture(authorId, ActorRole.STUDENT, SCHOOL_A, authorVerification,
                     authorVerificationSchool, "publish" + suffix(authorId));
             return service.publish(writer.context(), new ContentCommands.Publish(ContentType.POST,
-                    PublicId.parse(BOARD_ID), null, List.of(), body, List.of(), visibility, anonymous, null)).contentId();
+                    PublicId.parse(BOARD_ID), null, List.of(), body, List.of(), visibility, anonymous, null,
+                    null)).contentId();
+        }
+
+        /** 发布一条定时内容（POST + 未来 scheduledAt）：止步 UNDER_REVIEW，过审后持有到点。 */
+        public PublicId publishScheduled(PublicId authorId, java.time.Instant scheduledAt, String body) {
+            authors.registerIfAbsent(authorId, "作者-" + authorId.value().substring(24), SCHOOL_A,
+                    VerificationStatus.VERIFIED);
+            CommandFixture writer = new CommandFixture(authorId, ActorRole.STUDENT, SCHOOL_A,
+                    VerificationStatus.VERIFIED, SCHOOL_A, "sched" + suffix(authorId));
+            return service.publish(writer.context(), new ContentCommands.Publish(ContentType.POST,
+                    PublicId.parse(BOARD_ID), null, List.of(), body, List.of(),
+                    ContentVisibilitySnapshot.Visibility.PUBLIC, false, null, scheduledAt)).contentId();
         }
 
         /** 以本校管理员身份通过审核。 */
@@ -244,6 +256,19 @@ public final class ContentFixtures {
                     .filter(content -> content.visibility().policyVersion() < beforePolicyVersion)
                     .toList();
             return CursorPage.of(stale, null);
+        }
+
+        @Override
+        public List<ContentRecord> dueScheduledPublish(java.time.Instant now, int limit) {
+            return rows.values().stream()
+                    .map(Content::restore)
+                    .filter(content -> content.status() == ContentStatus.UNDER_REVIEW)
+                    .filter(content -> content.review() != null && content.review().approved())
+                    .filter(content -> content.publishAt() != null && !content.publishAt().isAfter(now))
+                    .sorted(java.util.Comparator.comparing(Content::publishAt))
+                    .limit(Math.max(1, limit))
+                    .map(Content::toRecord)
+                    .toList();
         }
 
         public void replace(Content content) {

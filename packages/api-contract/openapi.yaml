@@ -5523,6 +5523,12 @@ components:
             超过 9 个）返回 400。发布后按入参顺序作为内容图片，读侧经同一策略闸门签发。
         visibility: { $ref: '#/components/schemas/Visibility' }
         anonymous: { type: boolean, default: false }
+        scheduledAt:
+          $ref: '#/components/schemas/DateTimeRfc3339'
+          description: |
+            定时发布（过审持有模型）：仅 requireReview 类型可带，必须晚于当前时刻且最远 30 天，
+            否则 400。审核通过但未到点时内容保持 UNDER_REVIEW（不可见），到点由平台调度扫描翻
+            PUBLISHED——发布时刻 = max(审批时刻, scheduledAt)。缺省 = 提交即走正常审核发布流。
     ContentUpdateRequest:
       type: object
       required: [expectedVersion]

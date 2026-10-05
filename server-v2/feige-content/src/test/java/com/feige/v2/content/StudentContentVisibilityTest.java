@@ -343,7 +343,7 @@ class StudentContentVisibilityTest {
                 ContentFixtures.SCHOOL_A, VerificationStatus.UNVERIFIED, null, "draftscope01").context(),
                 new ContentCommands.Publish(ContentType.POST, PublicId.parse(ContentFixtures.BOARD_ID), null,
                         List.of(), SECRET_TEXT, List.of(), ContentVisibilitySnapshot.Visibility.PUBLIC, false,
-                        null)).contentId();
+                        null, null)).contentId();
         ViewerAccess unauthorized = ContentFixtures.viewer(PLATFORM_ADMIN, ActorRole.PLATFORM_ADMIN,
                 ContentFixtures.SCHOOL_B, VerificationStatus.UNVERIFIED, null);
 

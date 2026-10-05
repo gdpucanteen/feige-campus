@@ -41,7 +41,9 @@ public record ContentRecord(
         Instant submittedAt,
         Instant deletedAt,
         PublicId deletedBy,
-        long lockVersion) {
+        long lockVersion,
+        Instant scheduledAt,
+        Instant publishAt) {
 
     /**
      * 标题的契约上限（码点）：{@code Content.title} / {@code ContentCreateRequest.title} /

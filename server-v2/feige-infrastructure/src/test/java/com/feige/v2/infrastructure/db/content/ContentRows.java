@@ -70,6 +70,8 @@ final class ContentRows {
             DSL.field(DSL.name("content", "review_evidence_type"), String.class),
             DSL.field(DSL.name("content", "review_policy_version"), Long.class),
             DSL.field(DSL.name("content", "published_at"), LocalDateTime.class),
+            DSL.field(DSL.name("content", "scheduled_at"), LocalDateTime.class),
+            DSL.field(DSL.name("content", "publish_at"), LocalDateTime.class),
             DSL.field(DSL.name("content", "submitted_at"), LocalDateTime.class),
             DSL.field(DSL.name("content", "created_at"), LocalDateTime.class),
             DSL.field(DSL.name("content", "updated_at"), LocalDateTime.class),
@@ -121,7 +123,7 @@ final class ContentRows {
         return new ContentRecord(world.contentId, TENANT, world.authorId, ContentType.POST, world.boardId, TITLE,
                 Set.of(world.topicId), List.of(media), BODY, null, REPOST_NOTE, lostAndFound, visibility,
                 ContentStatus.PUBLISHED, review, revision, true, true, T0, T1, T1, null, null, null,
-                lockVersion);
+                lockVersion, null, null);
     }
 
     /** 新增路径：version/revision 都是 1，只有最小事实。 */
@@ -131,7 +133,7 @@ final class ContentRows {
                 ContentVisibilitySnapshot.Visibility.PUBLIC, 0L);
         return new ContentRecord(world.contentId, TENANT, world.authorId, ContentType.DRAFT,
                 null, null, Set.of(world.topicId), List.of(), "", null, null, null, visibility,
-                ContentStatus.DRAFT, null, 1L, false, false, T0, T0, null, null, null, null, 1L);
+                ContentStatus.DRAFT, null, 1L, false, false, T0, T0, null, null, null, null, 1L, null, null);
     }
 
     /** 转发内容：type=REPOST 必须带 repostOf（类型不变式），带附言。 */
@@ -141,7 +143,7 @@ final class ContentRows {
                 ContentVisibilitySnapshot.Visibility.SCHOOL_ONLY, 5L);
         return new ContentRecord(world.contentId, TENANT, world.authorId, ContentType.REPOST, world.boardId, null,
                 Set.of(), List.of(), BODY, world.repostOfId, REPOST_NOTE, null, visibility,
-                ContentStatus.PUBLISHED, null, 2L, false, false, T0, T1, T1, null, null, null, 4L);
+                ContentStatus.PUBLISHED, null, 2L, false, false, T0, T1, T1, null, null, null, 4L, null, null);
     }
 
     /** 按仓储投影顺序把 published(world, lockVersion, revision) 一行拼出来。 */
@@ -177,6 +179,8 @@ final class ContentRows {
                 "ADMIN_CONFIRMED",
                 3L,
                 UTC_T1,
+                null,
+                null,
                 null,
                 UTC_T0,
                 UTC_T1,

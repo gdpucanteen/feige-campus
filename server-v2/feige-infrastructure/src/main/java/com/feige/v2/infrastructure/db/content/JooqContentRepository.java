@@ -17,6 +17,7 @@ import static org.jooq.impl.DSL.name;
 import static org.jooq.impl.DSL.selectOne;
 import static org.jooq.impl.DSL.table;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -131,6 +132,10 @@ public final class JooqContentRepository implements ContentRepository {
             field(name("content", "review_policy_version"), Long.class);
     private static final Field<LocalDateTime> PUBLISHED_AT =
             field(name("content", "published_at"), LocalDateTime.class);
+    private static final Field<LocalDateTime> SCHEDULED_AT =
+            field(name("content", "scheduled_at"), LocalDateTime.class);
+    private static final Field<LocalDateTime> PUBLISH_AT =
+            field(name("content", "publish_at"), LocalDateTime.class);
     private static final Field<LocalDateTime> SUBMITTED_AT =
             field(name("content", "submitted_at"), LocalDateTime.class);
     private static final Field<LocalDateTime> CREATED_AT = field(name("content", "created_at"), LocalDateTime.class);
@@ -143,8 +148,8 @@ public final class JooqContentRepository implements ContentRepository {
             REPOST_NOTE, LOST_FOUND, LOST_FOUND_ORIENTATION, VISIBILITY, ANONYMOUS, AUTHOR_PSEUDONYM_ID,
             AUTHOR_VERIFICATION, AUTHOR_VERIFICATION_SCHOOL_ID, POLICY_VERSION, PINNED, COLLAPSED,
             REPOST_OF, REVISION, REVIEW_REVIEWER_ID, REVIEW_OUTCOME, REVIEW_REVIEWED_AT, REVIEW_REASON,
-            REVIEW_EVIDENCE_TYPE, REVIEW_POLICY_VERSION, PUBLISHED_AT, SUBMITTED_AT, CREATED_AT, UPDATED_AT,
-            DELETED_AT, DELETED_BY, VERSION};
+            REVIEW_EVIDENCE_TYPE, REVIEW_POLICY_VERSION, PUBLISHED_AT, SCHEDULED_AT, PUBLISH_AT, SUBMITTED_AT,
+            CREATED_AT, UPDATED_AT, DELETED_AT, DELETED_BY, VERSION};
 
     private static final Field<byte[]> TOPIC_LINK_CONTENT =
             field(name("content_topic", "content_id"), byte[].class);
@@ -222,6 +227,8 @@ public final class JooqContentRepository implements ContentRepository {
                             record.review() == null ? null : record.review().evidenceType().name())
                     .set(REVIEW_POLICY_VERSION, record.review() == null ? null : record.review().policyVersion())
                     .set(PUBLISHED_AT, utc(record.publishedAt()))
+                    .set(SCHEDULED_AT, utc(record.scheduledAt()))
+                    .set(PUBLISH_AT, utc(record.publishAt()))
                     .set(SUBMITTED_AT, utc(record.submittedAt()))
                     .set(CREATED_AT, utc(record.createdAt()))
                     .set(UPDATED_AT, utc(record.updatedAt()))
@@ -268,6 +275,8 @@ public final class JooqContentRepository implements ContentRepository {
                         record.review() == null ? null : record.review().evidenceType().name())
                 .set(REVIEW_POLICY_VERSION, record.review() == null ? null : record.review().policyVersion())
                 .set(PUBLISHED_AT, utc(record.publishedAt()))
+                .set(SCHEDULED_AT, utc(record.scheduledAt()))
+                .set(PUBLISH_AT, utc(record.publishAt()))
                 .set(SUBMITTED_AT, utc(record.submittedAt()))
                 .set(UPDATED_AT, utc(record.updatedAt()))
                 .set(DELETED_AT, utc(record.deletedAt()))
@@ -287,6 +296,22 @@ public final class JooqContentRepository implements ContentRepository {
                     + expectedLockVersion + "，库内 " + current);
         }
         rewriteJoins(record);
+    }
+
+    /**
+     * 定时发布到期扫描（跨租户）：过审持有中（UNDER_REVIEW + review_outcome=APPROVED）且
+     * publish_at 已到的行，按 publish_at 升序限量返回。多副本重复扫描由调用方的 CAS 裁决。
+     */
+    @Override
+    public List<ContentRecord> dueScheduledPublish(Instant now, int limit) {
+        return hydrate(dsl.select(COLUMNS).from(CONTENT)
+                .where(STATE.eq(ContentStatus.UNDER_REVIEW.name()))
+                .and(REVIEW_OUTCOME.eq(com.feige.v2.content.domain.ReviewRecord.Outcome.APPROVED.name()))
+                .and(PUBLISH_AT.isNotNull())
+                .and(PUBLISH_AT.le(utc(now)))
+                .orderBy(PUBLISH_AT.asc())
+                .limit(Math.max(1, limit))
+                .fetch());
     }
 
     /** 话题与媒体 join 表按聚合现状整体重写：只在主行 CAS 成功后调用。 */
@@ -510,7 +535,9 @@ public final class JooqContentRepository implements ContentRepository {
                 instant(row.get(SUBMITTED_AT)),
                 instant(row.get(DELETED_AT)),
                 id(row.get(DELETED_BY)),
-                requireColumn(row.get(VERSION), "version", "内容", contentId));
+                requireColumn(row.get(VERSION), "version", "内容", contentId),
+                instant(row.get(SCHEDULED_AT)),
+                instant(row.get(PUBLISH_AT)));
     }
 
     private MediaRef toMediaRef(Record row) {

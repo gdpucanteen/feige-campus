@@ -118,7 +118,7 @@ public final class ContentApplicationService {
                     policy);
             Content content = Content.create(new Content.NewContent(contentId, ctx.tenantId(), ctx.actorId(),
                     cmd.type(), cmd.boardId(), cmd.title(), new LinkedHashSet<>(cmd.topicIds()), cmd.media(),
-                    cmd.body(), null, null, cmd.lostAndFound()), visibility, time);
+                    cmd.body(), null, null, cmd.lostAndFound(), cmd.scheduledAt()), visibility, time);
             contents.insert(content.toRecord());
             idempotency.complete(scope, contentId.value());
             syncAfterWrite(ctx, content, null, "首次提交", false);
@@ -162,7 +162,7 @@ public final class ContentApplicationService {
                     policy);
             Content content = Content.create(new Content.NewContent(contentId, ctx.tenantId(), ctx.actorId(),
                     ContentType.REPOST, cmd.boardId(), null, new LinkedHashSet<>(cmd.topicIds()), cmd.media(),
-                    cmd.note(), cmd.sourceContentId(), cmd.note(), null), visibility, time);
+                    cmd.note(), cmd.sourceContentId(), cmd.note(), null, null), visibility, time);
             contents.insert(content.toRecord());
             idempotency.complete(scope, contentId.value());
             syncAfterWrite(ctx, content, null, "转发", false);
@@ -369,6 +369,56 @@ public final class ContentApplicationService {
         contents.update(content, expectedLock);
         syncAfterWrite(ctx, content, before, review.reason(), true);
         return resultOf(content, policy.policyVersion(), false);
+    }
+
+    // ------------------------------------------------------------------ 定时发布（过审持有模型）
+
+    /**
+     * 定时发布扫描的系统操作者：只出现在状态变更事件与缓存失效的"变更人"字段里，
+     * 不参与任何访问判定（可见性结论全部来自策略快照与内容状态机）。
+     */
+    private static final PublicId SCHEDULED_PUBLISH_SYSTEM_ACTOR =
+            PublicId.parse("01900000-0000-7000-8000-0000000000fe");
+
+    /** 到期任务：调度器扫描面（跨租户），处理面见 {@link #applyScheduledPublish}。 */
+    public record ScheduledPublishTask(PublicId contentId, long tenantId, java.time.Instant publishAt) {
+    }
+
+    /** 到期扫描（跨租户）：过审持有中且 publish_at 已到的内容，按 publish_at 升序限量。 */
+    public List<ScheduledPublishTask> dueScheduledPublishes(int limit) {
+        return contents.dueScheduledPublish(time.now(), limit).stream()
+                .map(record -> new ScheduledPublishTask(record.id(), record.tenantId(), record.publishAt()))
+                .toList();
+    }
+
+    /**
+     * 定时发布到期整链（复核 + CAS + 索引/通知/缓存同步）一个工作单元。
+     * 条件不满足（提前手动发布、驳回重提、人工已处理）时干净跳过返回空，
+     * 绝不让调度器的迟到处理覆盖到新状态上（与交易超时扫描同口径）。
+     */
+    public java.util.Optional<Content> applyScheduledPublish(ScheduledPublishTask task, String traceId) {
+        Objects.requireNonNull(task, "task");
+        return unitOfWork.inTransaction(() -> applyScheduledPublishInTx(task, traceId));
+    }
+
+    private java.util.Optional<Content> applyScheduledPublishInTx(ScheduledPublishTask task, String traceId) {
+        Content content = load(task.contentId());
+        if (content.tenantId() != task.tenantId()) {
+            return java.util.Optional.empty();
+        }
+        ContentStatus before = content.status();
+        long expectedLock = content.lockVersion();
+        if (content.publishIfDue(time.now()) == null) {
+            return java.util.Optional.empty();
+        }
+        contents.update(content, expectedLock);
+        // 系统上下文：verification/school/幂等键为非空占位（CommandContext 构造要求），不参与任何可见性判定
+        syncAfterWrite(new CommandContext(com.feige.v2.contracts.tenant.ActiveTenant.of(task.tenantId(),
+                        SCHEDULED_PUBLISH_SYSTEM_ACTOR), com.feige.v2.contracts.access.VerificationStatus.VERIFIED,
+                task.tenantId(), com.feige.v2.contracts.idempotency.IdempotencyKey.of(
+                        "scheduled-publish-" + task.contentId().value()), traceId), content, before,
+                "定时发布到期", false);
+        return java.util.Optional.of(content);
     }
 
     // ------------------------------------------------------------------ 列表（出口 2 的用例入口）

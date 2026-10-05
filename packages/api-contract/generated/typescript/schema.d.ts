@@ -4304,6 +4304,12 @@ export interface components {
             visibility?: components["schemas"]["Visibility"];
             /** @default false */
             anonymous: boolean;
+            /**
+             * @description 定时发布（过审持有模型）：仅 requireReview 类型可带，必须晚于当前时刻且最远 30 天，
+             *     否则 400。审核通过但未到点时内容保持 UNDER_REVIEW（不可见），到点由平台调度扫描翻
+             *     PUBLISHED——发布时刻 = max(审批时刻, scheduledAt)。缺省 = 提交即走正常审核发布流。
+             */
+            scheduledAt?: components["schemas"]["DateTimeRfc3339"];
         };
         ContentUpdateRequest: {
             body?: string;

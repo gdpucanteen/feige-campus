@@ -35,4 +35,10 @@ public interface ContentRepository {
 
     /** 策略版本变更后按学校批量重算/重索引时使用；实现方必须游标化，禁止一次性全表加载。 */
     CursorPage<Content> listStalePolicyVersion(long tenantId, long beforePolicyVersion, String cursor, int limit);
+
+    /**
+     * 定时发布到期扫描（跨租户）：过审持有中（UNDER_REVIEW + review_outcome=APPROVED）且
+     * publish_at ≤ {@code now} 的行，按 publish_at 升序限量返回；多副本由调用方 CAS 裁决。
+     */
+    List<ContentRecord> dueScheduledPublish(java.time.Instant now, int limit);
 }

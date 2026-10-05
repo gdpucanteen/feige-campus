@@ -248,6 +248,17 @@ public class V2ContentConfiguration {
         return services.contents();
     }
 
+    /** 定时发布到期扫描（过审持有模型）：多副本重复扫描由 applyScheduledPublish 的 CAS 裁决。 */
+    @Bean
+    com.feige.v2.bootstrap.event.ContentScheduledPublishDispatcher contentScheduledPublishDispatcher(
+            ContentApplicationService contents,
+            @org.springframework.beans.factory.annotation.Value(
+                    "${feige.v2.content.scheduled-publish.batch-size:50}") int batchSize) {
+        return new com.feige.v2.bootstrap.event.ContentScheduledPublishDispatcher(
+                com.feige.v2.bootstrap.event.ContentScheduledPublishDispatcher.ScheduledPublishes.of(contents),
+                batchSize);
+    }
+
     @Bean
     ContentOutletService contentOutletService(ContentConfiguration.ContentServices services) {
         return services.outlets();

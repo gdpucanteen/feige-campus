@@ -71,7 +71,7 @@ class ContentLifecycleTest {
         world.authors.register(AUTHOR, "作者", ContentFixtures.SCHOOL_A, VerificationStatus.VERIFIED);
         PublicId draftId = world.service.publish(writer().context(), new ContentCommands.Publish(
                 ContentType.DRAFT, BOARD, null, List.of(), "", List.of(),
-                ContentVisibilitySnapshot.Visibility.PUBLIC, false, null)).contentId();
+                ContentVisibilitySnapshot.Visibility.PUBLIC, false, null, null)).contentId();
         assertThat(world.contents.findById(draftId).orElseThrow().status()).isEqualTo(ContentStatus.DRAFT);
 
         assertThat(world.outlets.detail(STRANGER, draftId).body().allowed()).isFalse();
@@ -94,7 +94,7 @@ class ContentLifecycleTest {
         world.authors.register(AUTHOR, "作者", ContentFixtures.SCHOOL_A, VerificationStatus.VERIFIED);
         PublicId contentId = world.service.publish(writer().context(), new ContentCommands.Publish(
                 ContentType.POST, BOARD, null, List.of(), ContentFixtures.SECRET_BODY, List.of(),
-                ContentVisibilitySnapshot.Visibility.PUBLIC, false, null)).contentId();
+                ContentVisibilitySnapshot.Visibility.PUBLIC, false, null, null)).contentId();
         Content content = world.contents.findById(contentId).orElseThrow();
 
         assertThat(content.status()).isEqualTo(ContentStatus.UNDER_REVIEW);
@@ -209,7 +209,7 @@ class ContentLifecycleTest {
         world.authors.register(AUTHOR, "作者", ContentFixtures.SCHOOL_A, VerificationStatus.VERIFIED);
         assertThatThrownBy(() -> world.service.publish(writer().context(), new ContentCommands.Publish(
                 ContentType.LOST_AND_FOUND, BOARD, null, List.of(), "丢了一张校园卡", List.of(),
-                ContentVisibilitySnapshot.Visibility.PUBLIC, false, null)))
+                ContentVisibilitySnapshot.Visibility.PUBLIC, false, null, null)))
                 .isInstanceOf(V2Exception.class)
                 .extracting(ex -> ((V2Exception) ex).errorCode())
                 .isEqualTo(ErrorCode.VALIDATION_FAILED);
@@ -218,7 +218,7 @@ class ContentLifecycleTest {
                 BOARD, Instant.parse("2026-09-17T09:00:00Z"), false, null, null);
         PublicId contentId = world.service.publish(writer().context(), new ContentCommands.Publish(
                 ContentType.LOST_AND_FOUND, BOARD, null, List.of(), "丢了一张校园卡", List.of(),
-                ContentVisibilitySnapshot.Visibility.SCHOOL_ONLY, false, info)).contentId();
+                ContentVisibilitySnapshot.Visibility.SCHOOL_ONLY, false, info, null)).contentId();
         world.approve(contentId);
         world.service.markLostAndFoundResolved(writer().context(), contentId);
         assertThat(world.contents.findById(contentId).orElseThrow().lostAndFoundInfo().resolved()).isTrue();
@@ -285,10 +285,10 @@ class ContentLifecycleTest {
         world.authors.register(AUTHOR, "作者", ContentFixtures.SCHOOL_A, VerificationStatus.VERIFIED);
         ContentOperationResult first = world.service.publish(writer().context(), new ContentCommands.Publish(
                 ContentType.POST, BOARD, null, List.of(), ContentFixtures.SECRET_BODY, List.of(),
-                ContentVisibilitySnapshot.Visibility.PUBLIC, false, null));
+                ContentVisibilitySnapshot.Visibility.PUBLIC, false, null, null));
         ContentOperationResult second = world.service.publish(writer().context(), new ContentCommands.Publish(
                 ContentType.POST, BOARD, null, List.of(), ContentFixtures.SECRET_BODY, List.of(),
-                ContentVisibilitySnapshot.Visibility.PUBLIC, false, null));
+                ContentVisibilitySnapshot.Visibility.PUBLIC, false, null, null));
 
         assertThat(second.replay()).isTrue();
         assertThat(second.contentId()).isEqualTo(first.contentId());
@@ -340,7 +340,7 @@ class ContentLifecycleTest {
 
         assertThatThrownBy(() -> world.service.publish(writer().context(), new ContentCommands.Publish(
                 ContentType.POST, BOARD, null, List.of(), ContentFixtures.SECRET_BODY, List.of(),
-                ContentVisibilitySnapshot.Visibility.PUBLIC, false, null)))
+                ContentVisibilitySnapshot.Visibility.PUBLIC, false, null, null)))
                 .isInstanceOf(V2Exception.class)
                 .extracting(ex -> ((V2Exception) ex).errorCode())
                 .isEqualTo(ErrorCode.ACCOUNT_DISABLED);

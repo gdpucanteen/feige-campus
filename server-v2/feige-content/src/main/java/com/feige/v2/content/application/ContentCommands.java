@@ -25,7 +25,7 @@ public final class ContentCommands {
     /** 发布/存草稿共用一个命令：草稿态由 {@link ContentType#DRAFT} 表达，而不是一个布尔开关。 */
     public record Publish(ContentType type, PublicId boardId, String title, List<PublicId> topicIds, String body,
                           List<MediaRef> media, Visibility visibility, boolean anonymous,
-                          LostAndFoundInfo lostAndFound) {
+                          LostAndFoundInfo lostAndFound, java.time.Instant scheduledAt) {
 
         public Publish {
             Objects.requireNonNull(type, "type");
@@ -47,6 +47,7 @@ public final class ContentCommands {
             if (topicIds.size() > 10) {
                 throw ErrorCode.VALIDATION_FAILED.of("话题数量上限 10");
             }
+            // scheduledAt 的"未来 / ≤30 天 / 仅 requireReview 类型"校验在 Content.create（单一规则源）
         }
     }
 

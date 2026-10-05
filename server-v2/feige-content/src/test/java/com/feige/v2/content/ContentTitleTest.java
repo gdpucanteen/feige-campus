@@ -60,7 +60,7 @@ class ContentTitleTest {
     private static PublicId publish(ContentFixtures.World world, String title, String body,
                                     ContentVisibilitySnapshot.Visibility visibility, ContentType type) {
         return world.service.publish(writer("titlekey" + PUBLISH_KEYS.incrementAndGet()).context(),
-                new ContentCommands.Publish(type, BOARD, title, List.of(), body, List.of(), visibility, false, null))
+                new ContentCommands.Publish(type, BOARD, title, List.of(), body, List.of(), visibility, false, null, null))
                 .contentId();
     }
 

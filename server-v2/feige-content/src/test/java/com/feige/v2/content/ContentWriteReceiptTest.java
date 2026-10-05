@@ -75,7 +75,7 @@ class ContentWriteReceiptTest {
                         VerificationStatus.VERIFIED, ContentFixtures.SCHOOL_A, "receipt-key-1").context(),
                 new ContentCommands.Publish(ContentType.POST, BOARD, "今晚操场有流星雨", List.of(),
                         ContentFixtures.SECRET_BODY, List.of(), ContentVisibilitySnapshot.Visibility.PUBLIC,
-                        false, null)).contentId();
+                        false, null, null)).contentId();
         world.approve(contentId);
 
         ContentOutletService withoutCache = new ContentOutletService(world.contents, world.accessPolicy, world.keys,
@@ -110,7 +110,7 @@ class ContentWriteReceiptTest {
                         VerificationStatus.VERIFIED, ContentFixtures.SCHOOL_A, "receipt-key-2").context(),
                 new ContentCommands.Publish(ContentType.POST, BOARD, null, List.of(),
                         ContentFixtures.SECRET_BODY, List.of(), ContentVisibilitySnapshot.Visibility.PUBLIC,
-                        false, null)).contentId();
+                        false, null, null)).contentId();
         world.approve(contentId);
         assertThat(world.cache.entries).as("发布后的失效动作不应留下任何投影").isEmpty();
 
@@ -136,7 +136,7 @@ class ContentWriteReceiptTest {
                         VerificationStatus.VERIFIED, ContentFixtures.SCHOOL_A, "pv-key-1").context(),
                 new ContentCommands.Publish(ContentType.POST, BOARD, null, List.of(),
                         ContentFixtures.SECRET_BODY, List.of(), ContentVisibilitySnapshot.Visibility.PUBLIC,
-                        false, null)).contentId();
+                        false, null, null)).contentId();
         world.approve(contentId);
 
         world.outlets.detail(viewer, contentId);
