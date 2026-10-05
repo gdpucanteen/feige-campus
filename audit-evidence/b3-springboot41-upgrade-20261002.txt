@@ -259,6 +259,23 @@ SpotBugs 门禁在最终态代码上重新确认绿。
 **结论**：升级面（SB 4.1.1 / Jackson 3.1 / RabbitMQ 4.3.6）与特性面（全部
 落地批次）首次同时全绿。复跑协议（fe6008b8）至此完整执行一轮。
 
+## 三件套复跑归档（2026-10-05，全批次整合后）
+
+并行会话的全部批次（定时发布、用户拉黑、编辑器强化/拖拽排序、通知中心 chips、
+通知读路径白名单、feed 转发图标、outputRoot 按 TARO_ENV 分离、forum 类型归一化等）
+落地后，三件套协议复跑：
+
+| 门禁 | 结果 |
+|---|---|
+| `mvn clean test` | **BUILD SUCCESS**（12/12 模块，775+723+224+154+105+105 等全绿） |
+| `mvn -Pintegration test` | **245 测试 0 失败 0 错误**（此前 7 项在途失败全部自愈） |
+| `mvn -Pci verify` | **BUILD SUCCESS**（SpotBugs 全仓零缺陷） |
+| `pnpm lint`（ESLint 10 全仓） | **绿** |
+| admin + mini 套件 | **517 + 506 测试全绿** |
+
+**结论**：升级面（SB 4.1.1 / Jackson 3.1 / RabbitMQ 4.3.6）与特性面（全部
+落地批次）首次同时全绿。复跑协议（fe6008b8）至此完整执行一轮。
+
 ## 提交纠缠（为什么本批暂不提交）
 
  feige-web 若干测试文件（V2AdminReadControllerTest / V2DirectMessageControllerTest /
