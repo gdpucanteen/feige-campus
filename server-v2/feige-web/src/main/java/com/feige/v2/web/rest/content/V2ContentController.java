@@ -179,7 +179,7 @@ public class V2ContentController {
                 typeOf(body.kind()), body.boardId(), body.title(), body.topicIds(), body.body(),
                 attachableMedia(ctx, body.mediaIds()),
                 domainVisibility(body.visibility()), Boolean.TRUE.equals(body.anonymous()), null,
-                body.scheduledAt(), body.pollOptions()));
+                body.scheduledAt(), body.pollOptions(), body.threadRootId()));
         return readBack(ctx, posted);
     }
 
@@ -270,6 +270,7 @@ public class V2ContentController {
                                        @Size(max = 9) List<PublicId> mediaIds,
                                        @Size(max = 10) List<PublicId> topicIds,
                                        @Size(max = 4) List<@Size(max = 64) String> pollOptions,
+                                       PublicId threadRootId,
                                        Visibility visibility, Boolean anonymous,
                                        Instant scheduledAt) {
     }

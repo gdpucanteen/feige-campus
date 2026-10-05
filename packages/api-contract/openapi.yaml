@@ -5793,6 +5793,12 @@ components:
           description: |
             投票帖选项（kind=POLL 时必带 2~4 项、去空白后互异，否则 400；非 POLL 携带即 400）。
             选项随发布固化，发布后不可变（改选项请发新帖）；响应 Content.poll 回带选项 ID 与计数。
+        threadRootId:
+          $ref: '#/components/schemas/UuidV7'
+          description: |
+            串文追加（串文 v1）：新帖挂到该串根下。约束——新帖 kind 必须为 POST；串根必须是
+            本作者自己的已发布 POST（跨作者 403、非 POST/未发布 400）；对串中帖追加时服务端
+            自动归一到根。创建后不可变。
         scheduledAt:
           $ref: '#/components/schemas/DateTimeRfc3339'
           description: |

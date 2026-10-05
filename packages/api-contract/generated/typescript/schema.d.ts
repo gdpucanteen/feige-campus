@@ -4537,6 +4537,12 @@ export interface components {
              */
             pollOptions?: string[];
             /**
+             * @description 串文追加（串文 v1）：新帖挂到该串根下。约束——新帖 kind 必须为 POST；串根必须是
+             *     本作者自己的已发布 POST（跨作者 403、非 POST/未发布 400）；对串中帖追加时服务端
+             *     自动归一到根。创建后不可变。
+             */
+            threadRootId?: components["schemas"]["UuidV7"];
+            /**
              * @description 定时发布（过审持有模型）：仅 requireReview 类型可带，必须晚于当前时刻且最远 30 天，
              *     否则 400。审核通过但未到点时内容保持 UNDER_REVIEW（不可见），到点由平台调度扫描翻
              *     PUBLISHED——发布时刻 = max(审批时刻, scheduledAt)。缺省 = 提交即走正常审核发布流。
