@@ -292,6 +292,20 @@ SpotBugs 门禁在最终态代码上重新确认绿。
 **结论**：升级面（SB 4.1.1 / Jackson 3.1 / RabbitMQ 4.3.6）与特性面（全部
 落地批次含 V57 投票修复）同时全绿。复跑协议（fe6008b8）完整执行两轮。
 
+### 集成复测追记（2026-10-06，隔离 worktree @ 337bd3a）
+
+隔离 worktree（零并发干扰）的集成复跑：245 测试 **3 失败 + 4 错误**——全部归属
+并行会话最新批次（V56 微信无感登陆 + V57 投票）的在途收尾：
+
+- SecondhandArbitrationSettlementIT ×4：V50 fee snapshot 在途实现（其批次）；
+- V2ContentSocialE2EIT / V2VerifiedAuthorE2EIT：其通知/读者桶功能在途；
+- V2MigrationRehearsalIT ×1：**V56 wechat_binding 的 schema_catalog 登记了
+  pii_columns=[phone]，但 INFORMATION_SCHEMA 实查无该列**——V56 迁移与
+  schema_catalog 登记的一致性缺口（其 V56 批次的装置校验问题）。
+
+**归属**：全部为并行会话 V55/V56/V57 特性批次的在途收尾，零升级回归
+（升级面 SB 4.1.1/Jackson 3.1/RabbitMQ 4.3.6 的集成验证已在此前三件套归档）。
+
 ## 提交纠缠（为什么本批暂不提交）
 
  feige-web 若干测试文件（V2AdminReadControllerTest / V2DirectMessageControllerTest /
