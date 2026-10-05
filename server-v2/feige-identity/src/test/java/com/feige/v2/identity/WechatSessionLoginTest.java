@@ -61,17 +61,10 @@ class WechatSessionLoginTest {
         }
 
         @Override
-        public boolean insert(long tenantId, PublicId accountId, String openid, String phone) {
+        public boolean insert(long tenantId, PublicId accountId, String openid) {
             rows.put(key(tenantId, accountId),
-                    new WechatBindingView(accountId, tenantId, openid, phone));
+                    new WechatBindingView(accountId, tenantId, openid));
             return true;
-        }
-
-        @Override
-        public void updatePhone(long tenantId, PublicId accountId, String phone) {
-            findByAccount(tenantId, accountId).ifPresent(view ->
-                    rows.put(key(tenantId, accountId), new WechatBindingView(view.accountId(), view.tenantId(),
-                            view.openid(), phone)));
         }
     }
 
@@ -120,8 +113,9 @@ class WechatSessionLoginTest {
                 harness.trace("wechat"));
         assertThat(first.state()).isEqualTo("REGISTER");
         PublicId accountId = first.login().accountId();
+        // 绑定表只表达归属（Account.phone 聚合改造后不存手机号）；手机号事实在账号聚合——
+        // 同一手机号 identifierTaken 即为证（下方冲突用例覆盖），此处断言绑定与直登闭环
         assertThat(bindings.findByAccount(1L, accountId)).isPresent();
-        assertThat(bindings.findByAccount(1L, accountId).orElseThrow().phone()).startsWith("+861380");
 
         // 老客：同一用户新 code（openid 不变）= LOGIN 免密直登，同一账号
         var second = harness.services.identity().wechatSession(

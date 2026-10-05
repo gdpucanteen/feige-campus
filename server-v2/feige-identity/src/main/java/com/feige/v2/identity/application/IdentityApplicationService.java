@@ -217,7 +217,9 @@ public class IdentityApplicationService {
      * 客户端拉起微信手机号授权按钮后携 phoneCode 重发（wx.login 重新取 jsCode——单次
      * code 不可复用）：引用微信手机号授权接口解出真实手机号 → 走既有注册链路建号
      * （identifier=wx_{openid}，随机口令不可知，默认校）→ 绑定 openid → 签发令牌。
-     * 渠道未配置 503 fail-closed；账号聚合的手机号改造（Account.phone）二期。
+     * 渠道未配置 503 fail-closed。手机号事实只在账号聚合（2026-10-06 Account.phone
+     * 聚合改造，V59 删 wechat_binding.phone）：register 与口令注册同密级落
+     * phone_ciphertext/phone_hmac_index，绑定表只表达 openid ↔ 账号归属。
      */
     public WechatSessionResult wechatSession(WechatSessionCommand cmd, RequestContext ctx) {
         WechatGateway gateway = this.wechatGateway;
@@ -240,7 +242,7 @@ public class IdentityApplicationService {
         }
         var created = register(new RegisterCommand(phone, randomSecret(),
                 "微信用户_" + openid.substring(openid.length() - 4), wechatDefaultSchoolId), ctx);
-        wechatBindings.insert(created.homeSchoolId(), created.accountId(), openid, phone);
+        wechatBindings.insert(created.homeSchoolId(), created.accountId(), openid);
         audit.record(new AuditTrailPort.AuditFact(created.accountId(), ActorRole.STUDENT,
                 created.homeSchoolId(), "identity.wechat.bind", "wechat_binding", openid,
                 "微信无感注册并绑定 openid", time.now(), ctx.traceId(), AuditTrailPort.Outcome.ALLOWED));
