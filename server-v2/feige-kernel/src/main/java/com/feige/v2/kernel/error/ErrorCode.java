@@ -40,6 +40,8 @@ public enum ErrorCode {
     AUTH_MFA_INVALID(20_007, 401, "多因素认证码错误", false),
     ACCOUNT_DISABLED(20_008, 403, "账号已被封禁", false),
     ACCOUNT_NOT_ACTIVE(20_009, 403, "账号未激活", false),
+    /** 微信新客未授权手机号：无感登陆建号必须引用微信手机号授权接口拿到真实手机号。 */
+    AUTH_WECHAT_NEED_PHONE(20_010, 409, "微信新客需授权手机号完成注册", false),
 
     // ---- 授权与租户 (30xxx) ----
     ACCESS_DENIED(30_001, 403, "没有该操作权限", false),

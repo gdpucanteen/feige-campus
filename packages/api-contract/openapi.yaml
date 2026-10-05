@@ -68,6 +68,44 @@ x-interpretation-notes:
 
 paths:
   # ==================== 身份 identity ====================
+  /api/v2/auth/wechat/session:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    post:
+      operationId: authWechatSession
+      tags: [identity]
+      summary: 微信无感登陆（weapp 专用）
+      description: |
+        小程序 wx.login(code) → 本端引用微信 jscode2session 换 openid：
+        老客（openid 已绑定）200 直接签发令牌（state=LOGIN，无感登陆）；
+        新客且未带 phoneCode → 409 AUTH_WECHAT_NEED_PHONE，客户端拉起微信手机号授权
+        按钮（open-type=getPhoneNumber）取 phoneCode、重取 jsCode 后重发本操作——
+        手机号引用微信手机号授权接口解出（来源=微信实名授权而非手填），走既有注册
+        链路建号（默认校，identifier=wx_{openid}，随机口令不可知）并绑定 openid
+        （state=REGISTER）。微信渠道未配置（appid/secret 缺失）503 CAPABILITY_NOT_CONFIGURED
+        fail-closed，绝不把"没有微信"当"登陆成功"。设备两件套语义与 /auth/login 一致。
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AuthWechatSessionRequest' }
+      responses:
+        '200':
+          description: 已登陆（tokens 与账密登录同构）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthWechatSessionResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409':
+          description: 微信新客需授权手机号（AUTH_WECHAT_NEED_PHONE）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /api/v2/auth/register:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -5189,7 +5227,7 @@ components:
         ERRAND_LOCATION_REJECTED, ERRAND_CONTACT_WINDOW_CLOSED, ERRAND_DISPUTE_ALREADY_OPEN,
         CONTENT_STATE_TRANSITION_DENIED,
         CONTENT_REVIEW_REQUIRED, CONTENT_DELETED, MEDIA_REJECTED, MEDIA_QUOTA_EXCEEDED,
-        USER_BLOCKED,
+        USER_BLOCKED, AUTH_WECHAT_NEED_PHONE,
         RATE_LIMITED, QUOTA_EXCEEDED, AI_TOKEN_INSUFFICIENT]
     Error:
       type: object
@@ -5219,6 +5257,33 @@ components:
         nickname: { type: string, minLength: 1, maxLength: 32 }
         credential: { type: string, minLength: 8, maxLength: 64, description: 登录口令，服务端 BCrypt }
         homeSchoolId: { $ref: '#/components/schemas/TenantId' }
+    AuthWechatSessionRequest:
+      type: object
+      required: [jsCode, deviceId, deviceFingerprint]
+      additionalProperties: false
+      description: 微信无感登陆请求：jsCode 来自 wx.login（单次有效）；phoneCode 来自微信手机号授权按钮，仅新客注册时随重发请求携带。
+      properties:
+        jsCode: { type: string, minLength: 1, maxLength: 512, description: wx.login 返回的临时登陆凭证 }
+        phoneCode: { type: string, maxLength: 512, description: 手机号授权码（open-type=getPhoneNumber）；仅新客注册时携带，老客传入会被忽略 }
+        deviceId: { type: string, minLength: 8, maxLength: 128, description: 客户端稳定设备标识（与 /auth/login 同义） }
+        deviceFingerprint: { type: string, minLength: 8, maxLength: 128, description: 设备指纹（与 /auth/login 同义） }
+    AuthWechatSessionResponse:
+      type: object
+      required: [accessToken, refreshToken, tokenType, expiresInSeconds, tenantId, tenantVersion, session, state]
+      additionalProperties: false
+      description: tokens 形状与 /auth/login 完全一致（平铺），外加 state 标记。
+      properties:
+        accessToken: { type: string }
+        refreshToken: { type: string }
+        tokenType: { type: string }
+        expiresInSeconds: { type: integer, format: int64 }
+        tenantId: { $ref: '#/components/schemas/TenantId' }
+        tenantVersion: { type: integer, format: int64 }
+        session: { $ref: '#/components/schemas/AuthSession' }
+        state:
+          type: string
+          enum: [LOGIN, REGISTER]
+          description: LOGIN=老客无感直登；REGISTER=新客已随微信手机号授权建号（手机号来源=微信授权接口）
     AuthLoginRequest:
       type: object
       required: [identifier, credential, deviceId, deviceFingerprint]
@@ -8614,6 +8679,7 @@ x-error-catalog:
   - { code: MEDIA_REJECTED, number: 65004, httpStatus: 400, retryable: false, message: 媒体文件不符合要求 }
   - { code: MEDIA_QUOTA_EXCEEDED, number: 65005, httpStatus: 409, retryable: false, message: 媒体存储配额已满 }
   - { code: USER_BLOCKED, number: 65006, httpStatus: 403, retryable: false, message: 拉黑关系生效中，无法进行该操作 }
+  - { code: AUTH_WECHAT_NEED_PHONE, number: 20010, httpStatus: 409, retryable: false, message: 微信新客需授权手机号完成注册 }
   - { code: RATE_LIMITED, number: 70001, httpStatus: 429, retryable: true, message: 请求过于频繁，请稍后重试 }
   - { code: QUOTA_EXCEEDED, number: 70002, httpStatus: 409, retryable: false, message: 配额已用尽 }
   - { code: AI_TOKEN_INSUFFICIENT, number: 70003, httpStatus: 409, retryable: false, message: AI 额度不足 }

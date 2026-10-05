@@ -47,6 +47,14 @@
           :disabled="isSubmitting || !canLogin"
           @tap="handleLogin"
         >{{ isSubmitting ? '登录中…' : '登录' }}</button>
+        <!-- 微信手机号授权（V56，weapp 专用）：无感登陆遇到新客（NEED_PHONE）时显示 -->
+        <button
+          v-if="feigeWeappRuntime && wechatNeedPhone"
+          class="v2-auth__wechat-btn"
+          :disabled="wechatBusy"
+          open-type="getPhoneNumber"
+          @getphonenumber="onWechatPhone"
+        >{{ wechatBusy ? '授权中…' : '微信手机号快捷注册/登录' }}</button>
         <input
           v-if="mode === 'register'"
           v-model="regForm.phone"
@@ -160,6 +168,7 @@ import { useFontScale } from '../../shared/theme'
  */
 import { computed, onMounted, ref } from 'vue'
 import Taro from '@tarojs/taro'
+import { wechatSession } from '../../services/api/identity'
 import { V2ApiError, apiClient, createTaroTokenStore, type AuthTokens } from '../../services/api/client'
 import { IDENTITY_PATHS, login, logout, me, myVerification, register, reissueVerificationEvidenceUploadUrl, submitVerification } from '../../services/api/identity'
 import type { CurrentUser, StudentVerification } from '../../services/api/identity'
@@ -414,6 +423,45 @@ async function handleLogin(): Promise<void> {
   }
 }
 
+// ---------- 微信无感登陆（V56，weapp 专用；H5 无 wx 对象不走此分支） ----------
+
+const wechatNeedPhone = ref(false)
+const wechatBusy = ref(false)
+
+/** 静默尝试：wx.login → wechatSession。新客 409 NEED_PHONE → 停表单并亮出手机号授权按钮；其余失败静默回落。 */
+async function silentWechatLogin(): Promise<void> {
+  try {
+    const loginResult = await Taro.login()
+    const tokens: AuthTokens = await wechatSession(loginResult.code, undefined, { skipRetry: true })
+    tokenStore.saveTokens(tokens)
+    await loadSession()
+  } catch (cause) {
+    if (cause instanceof V2ApiError && cause.code === 'AUTH_WECHAT_NEED_PHONE') {
+      wechatNeedPhone.value = true
+    }
+    // 其余失败静默：账密表单始终可用，不因微信侧故障阻塞登录
+  }
+}
+
+/** 微信手机号授权回调：fresh wx.login（旧 code 已消费）+ phoneCode 重发 session。 */
+async function onWechatPhone(e: { detail?: { code?: string } }): Promise<void> {
+  const phoneCode = e.detail?.code
+  if (!phoneCode || wechatBusy.value) return
+  wechatBusy.value = true
+  errorText.value = ''
+  try {
+    const loginResult = await Taro.login()
+    const tokens: AuthTokens = await wechatSession(loginResult.code, phoneCode, { skipRetry: true })
+    tokenStore.saveTokens(tokens)
+    await loadSession()
+  } catch (cause) {
+    errorText.value = errorTextOf(cause, '微信手机号授权失败，可改用账号密码登录')
+    state.value = 'empty'
+  } finally {
+    wechatBusy.value = false
+  }
+}
+
 async function handleVerify(): Promise<void> {
   if (!canSubmitVerify.value || verifying.value) return
   verifying.value = true
@@ -463,6 +511,9 @@ defineExpose({
   state,
   errorText,
   currentUser,
+  wechatNeedPhone,
+  silentWechatLogin,
+  onWechatPhone,
   verification,
   verificationLabel,
   showVerifyEntry,
@@ -497,7 +548,11 @@ defineExpose({
 
 onMounted(() => {
   if (tokenStore.getAccessToken()) void loadSession()
-  else state.value = 'empty'
+  else {
+    state.value = 'empty'
+    // 微信无感登陆（V56，weapp 专用）：静默尝试，失败静默回落账密表单
+    if (feigeWeappRuntime) void silentWechatLogin()
+  }
 })
 </script>
 
@@ -564,6 +619,13 @@ onMounted(() => {
     box-shadow: 0 8rpx 20rpx rgba(79, 70, 229, 0.24);
     &::after { border: 0; }
     &:active { transform: scale(0.98); }
+    &[disabled] { opacity: 0.45; }
+  }
+  /* 微信手机号授权按钮（V56，weapp NEED_PHONE 分支） */
+  &__wechat-btn {
+    height: 88rpx; line-height: 88rpx; background: #07c160; color: #fff;
+    border: 0; border-radius: var(--feige-radius-md); font-size: calc(29rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    &::after { border: 0; }
     &[disabled] { opacity: 0.45; }
   }
   &__ghost {

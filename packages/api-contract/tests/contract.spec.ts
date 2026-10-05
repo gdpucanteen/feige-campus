@@ -42,6 +42,8 @@ const EVENT_KIND_JAVA = join(REPO, 'server-v2', 'feige-contracts', 'src', 'main'
 const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/auth/register': ['post'],
   '/api/v2/auth/login': ['post'],
+  // 2026-10-05 微信无感登陆（v1）：+post（weapp wx.login 无感直登；新客 409 NEED_PHONE 拉手机号授权）
+  '/api/v2/auth/wechat/session': ['post'],
   '/api/v2/auth/refresh': ['post'],
   '/api/v2/auth/logout': ['post'],
   '/api/v2/auth/password': ['post'],
@@ -263,7 +265,7 @@ const UNIQUE_CONSTRAINT_IDEMPOTENCY_EXCEPTIONS = {
  */
 const CUTOVER_PROBE_OPERATIONS = ['healthReady', 'healthMigrations']
 /** 不需要 bearer token 的封闭例外清单（含上面两条判据：免鉴权是它们能被发布机读到的前提）。 */
-const PUBLIC_OPERATIONS = ['authRegister', 'authLogin', 'authRefresh', 'wechatPayCallback', 'tianquePayCallback',
+const PUBLIC_OPERATIONS = ['authRegister', 'authLogin', 'authWechatSession', 'authRefresh', 'wechatPayCallback', 'tianquePayCallback',
     ...CUTOVER_PROBE_OPERATIONS]
 const FORBIDDEN_PAGINATION_FIELDS = ['page', 'pageNum', 'pageSize', 'size', 'offset', 'total', 'pageToken', 'nextPageToken', 'currentPage']
 const UUID_V7_PATTERN = '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
@@ -488,8 +490,9 @@ describe('V2 路由表', () => {
     // 2026-10-04 互动明细读端：+1 GET /reactions/{targetType}/{targetId}/actors（作者可见谁表态过），共 190 条操作。
     // 2026-10-05 跑腿发单：+1 POST /errand/orders（发布跑腿单，UNPAID 待支付），190 → 191。
     // 2026-10-05 跑腿去支付：+1 POST /errand/orders/{id}/pay（发布者支付意图），191 → 192。
-    // 2026-10-05 用户拉黑：+2 GET/POST /users/blocks（清单 + 状态设置），192 → 194
-    expect(TABLE_OPERATIONS.length).toBe(194)
+    // 2026-10-05 用户拉黑：+2 GET/POST /users/blocks（清单 + 状态设置），192 → 194。
+    // 2026-10-05 微信无感登陆：+1 POST /auth/wechat/session（weapp 专用），194 → 195
+    expect(TABLE_OPERATIONS.length).toBe(195)
   })
 
   it('每个操作都有全局唯一且小驼峰的 operationId', () => {
@@ -618,7 +621,8 @@ describe('租户上下文只能由服务端从 access token 得出', () => {
     // 2026-10-04 通知退订偏好（B9）：+1 退订集合全量替换（NotificationPreferenceUpdateRequest）
     // 2026-10-05 跑腿发单：+1 发布跑腿单（ErrandOrderCreateRequest）
     // 2026-10-05 用户拉黑：+1 状态设置（UserBlockRequest）
-    expect(requestBodies.length).toBe(84)
+    // 2026-10-05 微信无感登陆：+1 AuthWechatSessionRequest
+    expect(requestBodies.length).toBe(85)
   })
 
   it('任何 requestBody 都不含 schoolId 属性（含嵌套与 allOf）', () => {
@@ -737,8 +741,9 @@ describe('写操作幂等键', () => {
   // 2026-10-04 通知退订偏好（B9）：+1 PUT /notification-preferences（全量替换 upsert，强制 Idempotency-Key）
   // 2026-10-05 跑腿发单：+1 POST /errand/orders（发布跑腿单，强制 Idempotency-Key），101 → 102。
   // 2026-10-05 跑腿去支付：+1 POST /errand/orders/{id}/pay（无请求体，强制 Idempotency-Key），102 → 103。
-  // 2026-10-05 用户拉黑：+1 POST /users/blocks（状态设置 UserBlockRequest，强制 Idempotency-Key），103 → 104
-  expect(TABLE_WRITE_COUNT).toBe(104)
+  // 2026-10-05 用户拉黑：+1 POST /users/blocks（状态设置 UserBlockRequest，强制 Idempotency-Key），103 → 104。
+  // 2026-10-05 微信无感登陆：+1 POST /auth/wechat/session（AuthWechatSessionRequest，匿名可达 security:[]）
+  expect(TABLE_WRITE_COUNT).toBe(105)
   })
 
   it('每个写操作都声明格式受约束的 Idempotency-Key 头', () => {

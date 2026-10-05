@@ -157,9 +157,32 @@ public class V2IdentityConfiguration {
         return configuration.compose(ports, loginStates, unitOfWork);
     }
 
+    /** 微信登陆渠道网关（V56）：appid/secret 缺失时网关自身 fail-closed（每次调用 503）。 */
     @Bean
-    IdentityApplicationService identityApplicationService(IdentityConfiguration.IdentityServices services) {
-        return services.identity();
+    com.feige.v2.identity.port.WechatGateway wechatGateway(
+            @org.springframework.beans.factory.annotation.Value(
+                    "${feige.v2.identity.wechat.app-id:}") String appId,
+            @org.springframework.beans.factory.annotation.Value(
+                    "${feige.v2.identity.wechat.app-secret:}") String appSecret) {
+        return new com.feige.v2.infrastructure.identity.WxOfficialWechatGateway(
+                new com.feige.v2.infrastructure.http.JdkHttpTransport(java.time.Duration.ofSeconds(5), false),
+                appId, appSecret);
+    }
+
+    @Bean
+    com.feige.v2.identity.port.WechatBindingRepository wechatBindingRepository(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.identity.JooqWechatBindingRepository(dsl);
+    }
+
+    @Bean
+    IdentityApplicationService identityApplicationService(IdentityConfiguration.IdentityServices services,
+                                                          com.feige.v2.identity.port.WechatGateway wechatGateway,
+                                                          com.feige.v2.identity.port.WechatBindingRepository wechatBindings,
+                                                          @org.springframework.beans.factory.annotation.Value(
+                                                                  "${feige.v2.identity.wechat.default-school-id:1}") long defaultSchoolId) {
+        IdentityApplicationService identity = services.identity();
+        identity.setWechatLoginChannel(wechatGateway, wechatBindings, defaultSchoolId);
+        return identity;
     }
 
     @Bean

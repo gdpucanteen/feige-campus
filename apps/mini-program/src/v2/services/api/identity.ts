@@ -34,6 +34,7 @@ export const IDENTITY_PATHS = {
   sessions: '/api/v2/auth/sessions',
   session: (id: string) => `/api/v2/auth/sessions/${id}`,
   switchSchool: '/api/v2/auth/schools/switch',
+  wechatSession: '/api/v2/auth/wechat/session',
   me: '/api/v2/auth/me',
   verifications: '/api/v2/verifications',
   myVerification: '/api/v2/verifications/me',
@@ -46,6 +47,23 @@ export function login(input: LoginInput, options?: RequestOptions): Promise<Auth
   return apiClient.post<AuthTokens>(IDENTITY_PATHS.login,
     { ...input, deviceId: device.deviceId(), deviceFingerprint: device.deviceFingerprint() },
     { anonymous: true, skipRetry: true, ...options })
+}
+
+/**
+ * 微信无感登陆（weapp 专用，V56）：wx.login(code) → POST /auth/wechat/session。
+ * 老客 200 tokens（state=LOGIN）；新客未带 phoneCode 409 AUTH_WECHAT_NEED_PHONE——
+ * 调用方拉起微信手机号授权按钮（open-type=getPhoneNumber）取 phoneCode、重新
+ * wx.login 后携双码重发（REGISTER）。渠道未配置 503 如实上抛。
+ */
+export async function wechatSession(jsCode: string, phoneCode?: string,
+                                    options?: RequestOptions): Promise<AuthTokens> {
+  const device = defaultDeviceIdentity()
+  const response = await apiClient.post<Schemas['AuthWechatSessionResponse'] & AuthTokens>(
+    IDENTITY_PATHS.wechatSession,
+    { jsCode, phoneCode: phoneCode ?? null, deviceId: device.deviceId(), deviceFingerprint: device.deviceFingerprint() },
+    { anonymous: true, skipRetry: true, ...options })
+  // 平铺响应即 AuthTokens 形状（accessToken/refreshToken/…），state 供调用方区分新客
+  return response as AuthTokens
 }
 
 /** 注册只建立账号，不签发令牌（契约 201 = AuthRegistrationResult）；调用方随后必须再 login 一次。 */
