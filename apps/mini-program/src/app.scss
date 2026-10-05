@@ -226,3 +226,11 @@ body.h5-chrome-on .taro_page {
     transform: none !important;
   }
 }
+
+/* Taro H5 表控影子根内的原生控件默认白底——暗色主题全局穿透修正 */
+taro-textarea-core textarea,
+taro-input-core input {
+  background: transparent !important;
+  color: inherit !important;
+  caret-color: var(--feige-text, '#fff');
+}
