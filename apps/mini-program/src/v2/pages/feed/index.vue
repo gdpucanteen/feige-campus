@@ -84,6 +84,15 @@
               </view>
             </view>
           </view>
+          <!-- 话题 chips（话题系统 v1）：列表出口回带解析后的话题名；tap 进话题流 -->
+          <view v-if="(item.topics?.length ?? 0) > 0" class="v2-feed__post-topics" @tap.stop>
+            <text
+              v-for="topic in item.topics"
+              :key="topic.id"
+              class="v2-feed__post-topic feige-press"
+              @tap="openTopic(topic.id, topic.name)"
+            ># {{ topic.name }}</text>
+          </view>
           <!-- 操作行：Threads 式图标 + 数字，点赞带弹跳动画 -->
           <view class="v2-feed__post-actions">
             <view class="v2-feed__act feige-press" @tap.stop="toggleLike(item)" @longpress.stop="openReactionPanel(item)">
@@ -279,6 +288,12 @@ function relativeTimeOf(iso: string | undefined): string {
 }
 
 function openDetail(id: string): void { if (id) Taro.navigateTo({ url: `/v2/pages/content-detail/index?id=${id}` }) }
+
+/** 话题 chip → 话题流页（话题系统 v1）：与详情页同一路由口径。 */
+function openTopic(topicId: string, topicName: string): void {
+  if (!topicId) return
+  Taro.navigateTo({ url: `/v2/pages/topic-feed/index?id=${topicId}&name=${encodeURIComponent(topicName)}` })
+}
 function canOpenAuthor(item: Content): boolean { return Boolean(item.author && !item.author.anonymous && !item.author.masked && item.author.authorId) }
 function openAuthor(item: Content): void { if (!canOpenAuthor(item)) return; Taro.navigateTo({ url: `/v2/pages/user-profile/index?userId=${item.author?.authorId ?? ''}` }) }
 function applyStats(id: string, patch: { reactionCount?: number }): void { const target = items.value.find((item) => item.id === id); if (!target) return; target.stats = { ...(target.stats ?? {}), ...patch } }
@@ -592,6 +607,15 @@ onMounted(() => {
 }
 /* ── 多图网格（Threads 规则）── */
 /* ── 操作行 ── */
+.v2-feed__post-topics { display: flex; flex-wrap: wrap; gap: 12rpx; margin-top: 10rpx; }
+.v2-feed__post-topic {
+  padding: 6rpx 18rpx;
+  background: var(--feige-accent-soft);
+  border-radius: var(--feige-radius-full);
+  font-size: calc(22rpx * var(--feige-font-scale, 1));
+  color: var(--feige-primary);
+  font-weight: 600;
+}
 .v2-feed__post-actions { display: flex; align-items: center; gap: 48rpx; margin-top: 8rpx; }
 .v2-feed__act {
   display: inline-flex; align-items: center; gap: 10rpx;

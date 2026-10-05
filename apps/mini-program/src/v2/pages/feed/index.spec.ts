@@ -103,6 +103,24 @@ describe('v2 首页瀑布流', () => {
     wrapper.unmount()
   })
 
+  it('话题 chips：列表项带 topics 时渲染 # 话题名，tap 进话题流（stop 冒泡不触发卡片详情）', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([
+      { items: [content('c-1', {
+        topics: [{ id: 't-1', name: '校园树洞' }],
+      }), content('c-2')], hasMore: false },
+    ]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { openTopic: (id: string, name: string) => void }
+    expect(wrapper.text()).toContain('# 校园树洞')
+    expect(wrapper.findAll('.v2-feed__post-topic')).toHaveLength(1)
+
+    vm.openTopic('t-1', '校园树洞')
+    expect(taro.navigateTo).toHaveBeenCalledWith({
+      url: '/v2/pages/topic-feed/index?id=t-1&name=' + encodeURIComponent('校园树洞'),
+    })
+    wrapper.unmount()
+  })
+
   it('转发：确认后调 repostContent(rootContentId)，本地记已转状态并 +1 计数', async () => {
     contentApi.feedPager.mockReturnValue(makePager([
       { items: [content('c-r')], hasMore: false },
