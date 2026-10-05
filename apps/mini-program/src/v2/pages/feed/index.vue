@@ -96,7 +96,7 @@
             </view>
             <!-- 转发（Threads ↻ 同位）：复用 repostContent（引用原帖的转发），失败 toast 如实 -->
             <view class="v2-feed__act feige-press" @tap.stop="toggleRepost(item)">
-              <view class="feige-i v2-feed__act-icon" :class="repostedOf(item) ? 'feige-i-refresh-green' : 'feige-i-refresh-gray'" />
+              <view class="feige-i v2-feed__act-icon" :class="repostedOf(item) ? 'feige-i-repost-green' : 'feige-i-repost-gray'" />
               <text v-if="repostCountOf(item) > 0" class="v2-feed__act-count">{{ repostCountOf(item) }}</text>
             </view>
             <button class="v2-feed__act v2-feed__share-btn" open-type="share">

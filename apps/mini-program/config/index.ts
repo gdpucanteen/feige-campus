@@ -12,7 +12,10 @@ type MiniCssPluginStub = {
 type WebpackChainStub = {
   merge: (config: Record<string, unknown>) => void
   plugins: { get: (name: string) => MiniCssPluginStub | undefined }
-  output: { filename: (pattern: string) => void }
+  output: {
+    filename: (pattern: string) => void
+    chunkFilename: (pattern: string) => void
+  }
 }
 
 // 编译期单一来源：Taro CLI 在加载本配置前已设置 TARO_ENV / NODE_ENV。
@@ -143,7 +146,10 @@ export default defineConfig(async (merge) => {
           }
           return args
         })
+        // 主产物与懒加载 chunk 都要 contenthash：chunk 名无哈希时（601.js 这类数字名），
+        // immutable 缓存会让发版后的浏览器永远拿旧 chunk（本轮多次"改了不生效"的根因）。
         chain.output.filename('js/[name].[contenthash].js')
+        chain.output.chunkFilename('js/[name].[contenthash].js')
       },
       // 本地 H5 联调与同源部署同构：请求打到 dev server，由 proxy 转发到本机后端。
       // （若 Taro 版本透传 devServer 配置有变，退路是 TARO_APP_API=http://localhost:8092，
