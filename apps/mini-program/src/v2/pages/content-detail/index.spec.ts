@@ -27,6 +27,7 @@ const { taro, identity, contentApi } = vi.hoisted(() => ({
   contentApi: {
     CONTENT_PATHS: { collection: '/api/v2/contents' },
     getContent: vi.fn(),
+    votePoll: vi.fn(),
     getMediaDownloadUrl: vi.fn(),
     listComments: vi.fn(),
     listCommentReplies: vi.fn(),
@@ -962,6 +963,47 @@ describe('v2 内容详情页', () => {
     expect(vm.actorsSheet.error).toBe('只有作者可以查看互动明细')
     expect(vm.actorsSheet.loading).toBe(false)
     expect(wrapper.text()).toContain('只有作者可以查看互动明细 · 点击重试')
+    wrapper.unmount()
+  })
+
+  it('投票卡：渲染选项与计数；点非本人票即改票（响应整体替换）；同票短路不发请求', async () => {
+    contentApi.getContent.mockResolvedValue(content({
+      kind: 'POLL',
+      poll: {
+        options: [
+          { id: 'opt-1', label: '图书馆蹲守', voteCount: 1 },
+          { id: 'opt-2', label: '线上腾讯会议', voteCount: 0 },
+        ],
+        totalVoters: 1,
+        myOptionId: 'opt-1',
+      },
+    }))
+    contentApi.votePoll.mockResolvedValue({
+      options: [
+        { id: 'opt-1', label: '图书馆蹲守', voteCount: 0 },
+        { id: 'opt-2', label: '线上腾讯会议', voteCount: 2 },
+      ],
+      totalVoters: 2,
+      myOptionId: 'opt-2',
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      poll: { totalVoters: number; myOptionId: string | null } | null
+      castVote: (optionId: string) => Promise<void>
+    }
+    expect(vm.poll).not.toBeNull()
+    expect(wrapper.text()).toContain('图书馆蹲守')
+    expect(wrapper.text()).toContain('1 人投票')
+
+    // 同票短路：不触发请求
+    await vm.castVote('opt-1')
+    expect(contentApi.votePoll).not.toHaveBeenCalled()
+
+    // 改票 opt-1 → opt-2：响应整体替换本地态
+    await vm.castVote('opt-2')
+    expect(contentApi.votePoll).toHaveBeenCalledWith('ct-1', 'opt-2', expect.anything())
+    expect(vm.poll?.totalVoters).toBe(2)
+    expect(vm.poll?.myOptionId).toBe('opt-2')
     wrapper.unmount()
   })
 })

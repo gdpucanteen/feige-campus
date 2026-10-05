@@ -156,9 +156,6 @@ const CONTRACT_ONLY_WITH_REASON = new Map([
   ['POST /api/v2/admin/errand/sla-tasks/{taskId}/close', '前端接入排期：SLA 关单随工作台下一迭代接入'],
   ['POST /api/v2/admin/errand/orders/{id}/risk-appeals', '前端接入排期：风险申诉登记随工作台下一迭代接入'],
   ['GET /api/v2/admin/errand/risk-appeals', '前端接入排期：申诉列表随工作台下一迭代接入'],
-  // 投票机制重建（2026-10-06）前半批：后端/契约/存储已闭环；发布页投票编辑器与详情投票 UI 下半批接入，
-  // 接入后此条必须删除（STALE_ALLOWLIST 强制对账）。
-  ['POST /api/v2/contents/{id}/poll/vote', '前端接入排期：投票 UI（发布编辑器 + 详情投票卡）下半批接入（后端/契约/审计已闭环，API E2E 已验）'],
   ['POST /api/v2/admin/errand/risk-appeals/{appealId}/resolve', '前端接入排期：申诉裁决随工作台下一迭代接入'],
   ['GET /api/v2/admin/errand/zones', '前端接入排期：校园区域配置页随工作台下一迭代接入（后端/契约已闭环）'],
   ['POST /api/v2/admin/errand/zones', '前端接入排期：区域新建随工作台下一迭代接入'],

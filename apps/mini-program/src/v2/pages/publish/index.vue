@@ -121,6 +121,28 @@
         </view>
       </view>
 
+      <!-- 投票选项编辑器（投票机制 2026-10-06）：仅 POLL 类型出现；2~4 项，发布后不可变 -->
+      <view v-if="form.kind === 'POLL'" class="v2-publish__poll">
+        <view v-for="(option, index) in pollOptionInputs" :key="index" class="v2-publish__poll-row">
+          <input
+            v-model="pollOptionInputs[index]"
+            class="v2-publish__poll-input"
+            :placeholder="`选项 ${index + 1}`"
+            maxlength="64"
+          />
+          <text
+            v-if="pollOptionInputs.length > MIN_POLL_OPTIONS"
+            class="v2-publish__poll-remove feige-press"
+            @tap="removePollOption(index)"
+          >移除</text>
+        </view>
+        <text
+          v-if="pollOptionInputs.length < MAX_POLL_OPTIONS"
+          class="v2-publish__poll-add feige-press"
+          @tap="addPollOption"
+        >＋ 添加选项（{{ pollOptionInputs.length }}/{{ MAX_POLL_OPTIONS }}）</text>
+      </view>
+
       <!-- 定时发布抽屉（Threads 式）：到点前内容保持不可见，审核通过后由平台调度扫描自动发布 -->
       <view v-if="scheduleOpen" class="v2-publish__schedule-mask" @tap="scheduleOpen = false">
         <view class="v2-publish__schedule" @tap.stop>
@@ -248,8 +270,25 @@ const KIND_OPTIONS: { value: ContentKind; label: string }[] = [
   { value: 'POST', label: '帖子' },
   { value: 'QUESTION', label: '提问' },
   { value: 'PHOTO', label: '图片' },
+  // 投票（2026-10-06 投票机制重建）：2~4 个固化选项，发布后不可变；选项口径同契约 pollOptions
+  { value: 'POLL', label: '投票' },
   // 论坛 P1-17 拍板落地：QUESTION/PHOTO 已在 ContentType 扩列（同 POST 的审核/媒体口径）。
 ]
+
+/** 投票选项契约口径：minItems 2 / maxItems 4 / 单项 ≤64 码点（服务端同口径二次校验）。 */
+const MIN_POLL_OPTIONS = 2
+const MAX_POLL_OPTIONS = 4
+const pollOptionInputs = ref<string[]>(['', ''])
+
+function addPollOption(): void {
+  if (pollOptionInputs.value.length >= MAX_POLL_OPTIONS) return
+  pollOptionInputs.value = [...pollOptionInputs.value, '']
+}
+
+function removePollOption(index: number): void {
+  if (pollOptionInputs.value.length <= MIN_POLL_OPTIONS) return
+  pollOptionInputs.value = pollOptionInputs.value.filter((_, at) => at !== index)
+}
 
 const state = ref<PagePhase>('loading')
 const errorText = ref('')
@@ -464,6 +503,21 @@ async function handlePublish(): Promise<void> {
     if (canAttachMedia.value && mediaIds.length > 0) payload.mediaIds = mediaIds
     if (selectedTopicIds.value.length > 0) payload.topicIds = [...selectedTopicIds.value]
     if (scheduledAt.value) payload.scheduledAt = scheduledAt.value.toISOString()
+    // 投票选项（POLL 专属）：本地先按契约口径校验（2~4 项非空互异），服务端 ContentRecord 同口径兜底
+    if (form.value.kind === 'POLL') {
+      const options = pollOptionInputs.value.map((option) => option.trim()).filter(Boolean)
+      if (options.length < MIN_POLL_OPTIONS || options.length > MAX_POLL_OPTIONS) {
+        validationText.value = `投票需要 ${MIN_POLL_OPTIONS}~${MAX_POLL_OPTIONS} 个选项`
+        state.value = 'error'
+        return
+      }
+      if (new Set(options).size !== options.length) {
+        validationText.value = '投票选项不能重复'
+        state.value = 'error'
+        return
+      }
+      payload.pollOptions = options
+    }
 
     // 幂等键跨重试复用（论坛 P1-21）：弱网下请求超时但服务端已落库时，"重试发布"若换新键
     // 会被当成新命令，产生重复帖子。口径：同一份载荷重试必须带同一个键（服务端按首次结果
@@ -582,6 +636,20 @@ defineExpose({
     color: var(--feige-primary);
     font-weight: 600;
   }
+  &__poll {
+    display: flex; flex-direction: column; gap: 16rpx;
+    padding: 20rpx 8rpx 0;
+  }
+  &__poll-row { display: flex; align-items: center; gap: 16rpx; }
+  &__poll-input {
+    flex: 1; height: 76rpx; padding: 0 24rpx;
+    background: var(--feige-surface-muted);
+    border-radius: var(--feige-radius-lg);
+    font-size: calc(27rpx * var(--feige-font-scale, 1));
+    color: var(--feige-text);
+  }
+  &__poll-remove { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__poll-add { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); font-weight: 600; }
   &__tool { display: inline-flex; align-items: center; gap: 12rpx; }
   &__tool--disabled { opacity: 0.45; }
   &__tool-icon { width: 40rpx; height: 40rpx; }

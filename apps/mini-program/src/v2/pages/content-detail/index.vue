@@ -56,6 +56,28 @@
           ># {{ topic.name }}</text>
         </view>
 
+        <!-- 投票卡（投票机制 2026-10-06）：tap 选项即投票/改票；本人票高亮 + 计数条 -->
+        <view v-if="poll" class="v2-detail__poll">
+          <view
+            v-for="option in poll.options"
+            :key="option.id"
+            class="v2-detail__poll-option feige-press"
+            :class="{
+              'v2-detail__poll-option--mine': poll.myOptionId === option.id,
+              'v2-detail__poll-option--voting': pollVoting,
+            }"
+            @tap="castVote(option.id)"
+          >
+            <view class="v2-detail__poll-bar" :style="{ width: pollBarWidth(option) }" />
+            <view class="v2-detail__poll-row">
+              <view v-if="poll.myOptionId === option.id" class="feige-i feige-i-check-indigo v2-detail__poll-mine" />
+              <text class="v2-detail__poll-label">{{ option.label }}</text>
+              <text class="v2-detail__poll-count">{{ option.voteCount }}</text>
+            </view>
+          </view>
+          <text class="v2-detail__poll-total">{{ poll.totalVoters }} 人投票<template v-if="poll.myOptionId">· 你投了「{{ myOptionLabel }}」</template></text>
+        </view>
+
         <!-- 媒体：右缩进卡（与头像列对齐），多图双列（Threads 口径）；失败渲染占位 -->
         <view v-if="mediaViews.length > 0" class="v2-detail__media" :class="{ 'v2-detail__media--multi': mediaViews.length > 1 }">
           <template v-for="(media, index) in mediaViews" :key="media.mediaId">
@@ -356,6 +378,7 @@ import {
   deleteComment,
   deleteContent,
   getContent,
+  votePoll,
   getMediaDownloadUrl,
   listComments,
   listCommentReplies,
@@ -480,6 +503,41 @@ function openAuthorProfile(): void {
 function openTopic(topicId: string, topicName: string): void {
   if (!topicId) return
   void Taro.navigateTo?.({ url: `/v2/pages/topic-feed/index?id=${topicId}&name=${encodeURIComponent(topicName)}` })
+}
+
+// ---------- 投票卡（投票机制 2026-10-06）----------
+// 本地态独立于 content.poll：votePoll 响应整体替换，避免乐观改计数与服务端真相漂移
+const poll = ref<NonNullable<Content['poll']> | null>(null)
+const pollVoting = ref(false)
+
+function syncPollFromContent(): void {
+  poll.value = content.value?.poll ?? null
+}
+
+/** 计数条宽度：总票数为 0 时全部归零宽度（不猜分布）。 */
+function pollBarWidth(option: { voteCount: number }): string {
+  const total = poll.value?.totalVoters ?? 0
+  return total > 0 ? `${Math.round((option.voteCount / total) * 100)}%` : '0%'
+}
+
+const myOptionLabel = computed(() =>
+  poll.value?.options.find((option) => option.id === poll.value?.myOptionId)?.label ?? '')
+
+async function castVote(optionId: string): Promise<void> {
+  const current = poll.value
+  if (!current || pollVoting.value) return
+  if (current.myOptionId === optionId) return // 同票重复提交：服务端幂等，客户端直接短路
+  // 访问闸在服务端（canInteract(VOTE) 以先能读为前置）；受限视图整块替换内容区，投票卡不会出现
+  pollVoting.value = true
+  try {
+    const next = await votePoll(content.value!.id, optionId, { idempotencyKey: generateIdempotencyKey() })
+    poll.value = next
+    // 投票计数变化同步回 stats 展示位（若有）：详情 stats 无投票位，无需 patch
+  } catch (cause) {
+    void Taro.showToast?.({ title: errorTextOf(cause, '投票失败，请稍后重试'), icon: 'none' })
+  } finally {
+    pollVoting.value = false
+  }
 }
 
 /** setFollow 结果以服务端 FollowState 为准；契约没有"查关系"读端点，初始一律按未关注。 */
@@ -975,6 +1033,7 @@ async function load(): Promise<void> {
   try {
     const loaded = await getContent(contentId.value)
     content.value = loaded
+    syncPollFromContent()
     // 契约：命中访问策略时服务端不下发正文，只下发 excerpt 占位
     if (loaded.accessGranted === false || (!loaded.body && loaded.excerpt)) {
       restricted.value = true
@@ -1371,6 +1430,29 @@ onMounted(() => {
   color: var(--feige-primary);
   font-weight: 600;
 }
+.v2-detail__poll {
+  display: flex; flex-direction: column; gap: 14rpx;
+  margin-top: 20rpx;
+}
+.v2-detail__poll-option {
+  position: relative; overflow: hidden;
+  border: 1rpx solid var(--feige-border);
+  border-radius: var(--feige-radius-lg);
+  padding: 18rpx 22rpx;
+}
+.v2-detail__poll-option--mine { border-color: var(--feige-primary-lighter); background: var(--feige-primary-soft); }
+.v2-detail__poll-option--voting { opacity: 0.55; }
+.v2-detail__poll-bar {
+  position: absolute; left: 0; top: 0; bottom: 0;
+  background: var(--feige-accent-soft);
+  transition: width 240ms ease;
+}
+.v2-detail__poll-option--mine .v2-detail__poll-bar { background: var(--feige-primary-lighter); opacity: 0.28; }
+.v2-detail__poll-row { position: relative; display: flex; align-items: center; gap: 12rpx; }
+.v2-detail__poll-mine { width: 28rpx; height: 28rpx; flex-shrink: 0; }
+.v2-detail__poll-label { flex: 1; font-size: calc(27rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
+.v2-detail__poll-count { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); font-variant-numeric: tabular-nums; }
+.v2-detail__poll-total { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
 .v2-detail__stats { display: flex; gap: 20rpx; font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
 .v2-detail__stats-actors { text-decoration: underline; text-underline-offset: 6rpx; text-decoration-color: var(--feige-border-strong); }
 

@@ -130,8 +130,7 @@ describe('v2 发帖页', () => {
     wrapper.unmount()
   })
 
-  it('话题接口失败静默：选择行不出现，发布流程不受影响', async () => {
-    contentApi.topicsPager.mockReturnValue({
+  it('话题接口失败静默：选择行不出现，发布流程不受影响', async () => {    contentApi.topicsPager.mockReturnValue({
       next: () => Promise.reject(new Error('topics down')),
     })
     contentApi.createContent.mockResolvedValue({ id: 'ct-plain', state: 'UNDER_REVIEW' })
@@ -427,6 +426,48 @@ describe('v2 发帖页 · 图片类型真实上传', () => {
     expect(vm.state).toBe('success')
     expect(contentApi.createContent.mock.calls[0][0]).toMatchObject({ kind: 'POST', mediaIds: ['md-post'] })
     wrapper.unmount()
+  })
+
+  it('投票发布：POLL 类型带 pollOptions（去空白后 2~4 项）进载荷；重复项本地拦截', async () => {
+    contentApi.createContent.mockResolvedValue({ id: 'ct-poll', kind: 'POLL', state: 'UNDER_REVIEW' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm & {
+      pollOptionInputs: string[]
+      addPollOption: () => void
+      removePollOption: (index: number) => void
+    }
+    vm.form.kind = 'POLL'
+    vm.form.body = '夜宵吃啥'
+    // 默认 2 个空输入：填入后提交
+    vm.pollOptionInputs = [' 麻辣烫 ', '烧烤']
+    await vm.handlePublish()
+    await flushPromises()
+    expect(contentApi.createContent.mock.calls[0][0]).toMatchObject({
+      kind: 'POLL',
+      pollOptions: ['麻辣烫', '烧烤'],
+    })
+    wrapper.unmount()
+
+    // 重复项：本地拦截不发请求（同 it 内先清第一段的调用历史再断言）
+    contentApi.createContent.mockClear()
+    const dup = await mountPage()
+    const dupVm = dup.vm as unknown as PublishVm & { pollOptionInputs: string[]; state: string }
+    dupVm.form.kind = 'POLL'
+    dupVm.form.body = '重复项'
+    dupVm.pollOptionInputs = ['奶茶', '奶茶']
+    await dupVm.handlePublish()
+    await flushPromises()
+    expect(dupVm.state).toBe('error')
+    expect(contentApi.createContent).not.toHaveBeenCalled()
+    dup.unmount()
+
+    // 上限 4：第 5 个加不进去
+    const capped = await mountPage()
+    const cappedVm = capped.vm as unknown as PublishVm & { pollOptionInputs: string[]; addPollOption: () => void }
+    cappedVm.pollOptionInputs = ['一', '二', '三', '四']
+    cappedVm.addPollOption()
+    expect(cappedVm.pollOptionInputs).toHaveLength(4)
+    capped.unmount()
   })
 
 })

@@ -63,6 +63,12 @@ export function feedPager(query: { cursor?: string; limit?: number; tab?: 'RECOM
 }
 
 export type TopicSummary = Schemas['TopicSummary']
+export type ContentPollState = Schemas['ContentPollState']
+
+/** 投票/改票（一人一票，重复投同一选项幂等）：响应即投票后的完整投票态。 */
+export function votePoll(contentId: string, optionId: string, options?: RequestOptions): Promise<ContentPollState> {
+  return apiClient.post<ContentPollState>(`/api/v2/contents/${seg(contentId)}/poll/vote`, { optionId }, options)
+}
 
 /** 话题广场：ACTIVE 话题，新创建在前；计数仅展示。 */
 export function topicsPager(query: { cursor?: string; limit?: number } = {}): CursorPager<TopicSummary> {
