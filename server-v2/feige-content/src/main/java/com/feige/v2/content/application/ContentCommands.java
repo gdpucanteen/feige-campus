@@ -40,7 +40,8 @@ public final class ContentCommands {
             Objects.requireNonNull(visibility, "visibility");
             topicIds = topicIds == null ? List.of() : List.copyOf(topicIds);
             media = media == null ? List.of() : List.copyOf(media);
-            pollOptions = pollOptions == null ? List.of() : List.copyOf(pollOptions);
+            pollOptions = pollOptions == null ? List.of()
+                    : List.copyOf(pollOptions.stream().map(String::trim).filter(s -> !s.isEmpty()).toList());
             body = body == null ? "" : body;
             if (!type.supportsMedia() && !media.isEmpty()) {
                 throw ErrorCode.MEDIA_REJECTED.of("内容类型 " + type + " 不允许携带媒体");

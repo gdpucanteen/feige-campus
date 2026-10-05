@@ -86,7 +86,9 @@ public record ContentRecord(
         Objects.requireNonNull(updatedAt, "updatedAt");
         topicIds = topicIds == null ? Set.of() : Set.copyOf(new LinkedHashSet<>(topicIds));
         media = media == null ? List.of() : List.copyOf(media);
-        pollOptions = normalizePollOptions(type, pollOptions);
+        pollOptions = pollOptions == null ? List.of() : List.copyOf(pollOptions);
+        // 选项的数量/互异/归属校验在 normalizePollOptions（单一规则源），构造期强制过一遍
+        normalizePollOptions(type, pollOptions);
         // 全空白标题等同于没有标题：契约把 title 定为可选，客户端清空输入框不该留下一个空格串。
         title = title == null || title.isBlank() ? null : title;
         if (title != null && title.codePointCount(0, title.length()) > MAX_TITLE_STORAGE_CHARS) {

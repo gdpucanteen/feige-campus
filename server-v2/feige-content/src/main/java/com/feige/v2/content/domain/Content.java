@@ -131,7 +131,7 @@ public final class Content {
 
     /** 投票帖的固化选项（发布后不可变）；非投票帖恒为空列表。 */
     public List<String> pollOptions() {
-        return pollOptions;
+        return List.copyOf(pollOptions);
     }
 
     public ContentRecord toRecord() {
@@ -599,6 +599,7 @@ public final class Content {
             }
             topicIds = topicIds == null ? Set.of() : Set.copyOf(new LinkedHashSet<>(topicIds));
             media = media == null ? List.of() : List.copyOf(new ArrayList<>(media));
+            pollOptions = pollOptions == null ? List.of() : List.copyOf(pollOptions);
             if (type.requiresLostAndFoundInfo() && lostAndFound == null) {
                 throw new V2Exception(ErrorCode.VALIDATION_FAILED, "失物招领必须携带物品事实");
             }
