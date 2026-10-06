@@ -30,8 +30,10 @@ com.feige.v2.commerce.port.SettlementCommandPort 的抽象方法 releaseClaim(St
 
 ## 对复验策略的影响
 
-- "HEAD 独立全绿"当前**不成立**，隔离 worktree 复验方案到头；
-- 整树复验唯一可行路径仍是：其批次落定（fakes 适配 + 死信拓扑断言 + page-editor
-  composable 全部入库）后在共享树跑三件套 + closure gate + pnpm build 一次性归档；
-- 升级面回归风险不变：断点是接口/假体配对问题，与升级栈无关
-  （B3 三件套在 10-06 整树全绿时的 HEAD 不含此断点）。
+- ~~"HEAD 独立全绿"当前不成立~~ **【2026-10-07 收口】已成立**：并行批次响应本档落了
+  `a2c81ab5`（CommerceFakes 适配 releaseClaim/claimPending）与 `0b9c28dd`
+  （低码适配器 pageApprovedWithinTenant / revisionSummaries），连同 `35e565e7`
+  （35 项缺陷修复）。隔离 worktree（纯 HEAD）全 reactor test-compile **0 ERROR** 实证断点消除。
+- 整树四门禁归档见 `tree-green-final-20261007.txt`（clean test 2489/0 +
+  integration 415/0 + ci verify + pnpm build 3/3）。
+- 升级面回归风险不变：断点是接口/假体配对问题，与升级栈无关。
