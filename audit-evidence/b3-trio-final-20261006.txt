@@ -1,0 +1,32 @@
+# B3 升级工程终验三件套（共享树整树全绿）— 2026-10-06
+
+兑现 `b3-springboot41-upgrade-20261002.txt`「提交纠缠」段的承诺：
+lowcode/secondhand/话题 WIP 批次合入后，在整树上复跑三件套并归档终验证据。
+
+## 运行环境
+
+- 树：共享工作树（双会话并发开发），**并行会话在本轮三段运行期间保持活跃键入**，
+  其话题/结算租约(V61)/微信 PII 目录同步(V62)/outbox 清理 worker 等批次
+  已键入完成、自洽并通过门禁（其间落提交至 HEAD=3390e8e9）。
+- 即：本次归档证明的是「升级面（SB 4.1.1 + Jackson 3.1 + RabbitMQ 4.3.6 + 前端栈）×
+  并行功能批次」的**合并整树**同时全绿，非隔离快照。
+
+## 三件套实测（2026-10-06 08:41–09:01，`mvn -o -B -ntp`，离线仓）
+
+| 段 | 命令 | 结果 | 耗时 |
+|---|---|---|---|
+| ① | `clean test` | BUILD SUCCESS；surefire 聚合 **2468 tests / 0 failures / 0 errors / 0 skipped**；reactor 12/12 SUCCESS | 01:43 |
+| ② | `-Pintegration test` | BUILD SUCCESS；feige-bootstrap **245 IT / 0 failures / 0 errors / 0 skipped**（真实 MySQL/Redis/RabbitMQ 容器演练，V2SchemaInstallIT 5/5） | 16:02 |
+| ③ | `-Pci verify -DskipTests` | BUILD SUCCESS；reactor 12/12 SUCCESS；**SpotBugs feige-bootstrap BugInstance size 0**；feige-campus-v2.jar repackage 完成 | 01:16 |
+
+damaged-output 备注：② 运行中日志里的 `AmqpConnectException: Connection refused` 为
+消费容器在 RabbitMQ testcontainer 就绪前的重连退避噪声（Spring AMQP 自动恢复），
+终态 245/245 全绿；`Integer display width is deprecated` 为 MySQL 8.4 对迁移脚本的
+弃用告警，非错误。
+
+## 结论
+
+- 升级工程（B1–B12 全批次）在合并整树上**零回归**，三件套终验通过。
+- surefire 聚合由 `*/target/surefire-reports/*.xml` 实测求和（本文件同轮生成）。
+- 前端栈批次（Taro 4.3 / Vite 8.3 / Vitest 4.1 / EP 2.14 / ESLint 10 / TS 5.9）
+  门禁证据见既有批次归档与本轮 `pnpm` 门禁记录，未在本表重复。
