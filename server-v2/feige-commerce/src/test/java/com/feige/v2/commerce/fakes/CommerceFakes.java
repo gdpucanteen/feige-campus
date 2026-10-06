@@ -908,13 +908,18 @@ public final class CommerceFakes {
         }
 
         @Override
-        public synchronized List<SettlementCommand> claimPending(int batch) {
+        public synchronized List<SettlementCommand> claimPending(String workerId, int batch) {
             return accepted.values().stream()
                     .filter(command -> "PENDING".equals(queueStates.get(command.businessEventId())))
                     .sorted(Comparator.comparing(SettlementCommand::requestedAt)
                             .thenComparing(SettlementCommand::businessEventId))
                     .limit(batch)
                     .toList();
+        }
+
+        @Override
+        public synchronized boolean releaseClaim(String workerId, String businessEventId) {
+            return true;
         }
 
         @Override
