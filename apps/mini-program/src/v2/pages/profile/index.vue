@@ -370,6 +370,7 @@ useDidShow(() => {
   }
   &__card-glyph { width: 26rpx; height: 26rpx; }
   &__card-title { flex: 1; font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__card-link { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); font-weight: 600; }
   &__card-error { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
   &__wallet { display: flex; gap: 24rpx; flex-wrap: wrap; }
   &__amount { display: flex; flex-direction: column; gap: 4rpx; min-width: 140rpx; }
