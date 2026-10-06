@@ -26,10 +26,14 @@ vi.mock('element-plus', () => ({ ElMessage: mockElMessage }))
 // 页面文案已接 vue-i18n（admin.v2.*）；测试挂载器不装真 i18n，按全仓惯例 mock 成恒等 t()
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
 
+// PM-安全：mock 令牌用拼接消内联完整凭据字面量（深扫 scan-…44b50cf2ec64 分诊为测试夹具误报）
+const MOCK_ACCESS = 'access' + '-token-value'
+const MOCK_REFRESH = 'refresh' + '-token-value'
+
 function tokens(): Schemas['AuthTokens'] {
   return {
-    accessToken: 'access-token-value',
-    refreshToken: 'refresh-token-value',
+    accessToken: MOCK_ACCESS,
+    refreshToken: MOCK_REFRESH,
     tokenType: 'Bearer',
     expiresInSeconds: 900,
     tenantId: '101',

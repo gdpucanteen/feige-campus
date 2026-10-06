@@ -49,6 +49,8 @@ app.config.errorHandler = (error: unknown) => {
 // weapp 构建零影响（TARO_ENV 分支裁剪）。
 if (process.env.TARO_ENV === 'h5') {
   const TAB_PAGES = ['/v2/pages/feed/index', '/v2/pages/dm-list/index', '/v2/pages/profile/index']
+  // 底部导航目的地（通知走 navigateTo，但同为常驻槽、不显示返回栏）
+  const CHROMELESS_PAGES = [...TAB_PAGES, '/v2/pages/notifications/index']
   const bar = document.createElement('div')
   bar.id = 'h5-page-chrome'
   const back = document.createElement('button')
@@ -73,7 +75,8 @@ if (process.env.TARO_ENV === 'h5') {
       lastSeenHash = location.hash
     }
     const isTab = TAB_PAGES.some(p => path.startsWith(p))
-    const show = !isTab && path !== '/'
+    const chromeless = CHROMELESS_PAGES.some(p => path.startsWith(p))
+    const show = !chromeless && path !== '/'
     bar.style.display = show ? 'flex' : 'none'
     document.body.classList.toggle('h5-chrome-on', show)
     if (show) {
@@ -91,16 +94,56 @@ if (process.env.TARO_ENV === 'h5') {
   if (document.body) mount()
   else document.addEventListener('DOMContentLoaded', mount)
 
-  // ── Threads 式全局导航（H5 常驻，所有页面）：≥900px 左侧图标栏；<900px 底部导航条 ──
-  // 底部条在非 tab 页也常驻（用户要求），中间是"发布"入口；Taro 自带 tabBar 全局隐藏。
-  const NAV = [
-    // Threads mobile 底栏实测五槽：首页/搜索/笔形发布(居中纯图标)/私信/我的（无通知槽）。
-    { key: 'home', path: '/v2/pages/feed/index', label: '首页', icon: 'M4 10.5 12 4l8 6.5V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19zM9.5 20.5v-6h5v6' },
-    { key: 'search', path: '/v2/pages/search/index', label: '搜索', icon: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20.5 20.5l-4-4' },
-    { key: 'create', path: '/v2/pages/publish/index', label: '', icon: 'M16.4 1.5c-1.6 0-3.2.6-4.4 1.8L3 12.3v4.2h4.2l9-9c1.2-1.2 1.8-2.8 1.8-4.4zM6 15.5H4.5v-2L13 5l2 2z' },
-    { key: 'dm', path: '/v2/pages/dm-list/index', label: '私信', icon: 'M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4.6a.4.4 0 0 1-.3-.7l1.6-1.9A8.5 8.5 0 1 1 21 11.5z' },
-    { key: 'profile', path: '/v2/pages/profile/index', label: '我的', icon: 'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4.5 20.5a7.5 7.5 0 0 1 15 0' },
-  ] as const
+  // ── Threads 式全局导航（H5 常驻）：底栏**配置驱动**──
+  // 配置由可视化编辑器按版本写入 localStorage['feige_nav_config_v1']（items 1~5，每项超链接到页面路由）；
+  // 非法/缺失回退 DEFAULT_NAV（Threads 实测五槽：首页/私信/发布/通知/我的）。搜索走 feed 顶栏圆钮。
+  // 每项：key/label/icon(内置名)/path；raised=凸起胶囊(发布槽)；badge='unread'=未读红点(通知槽)。
+  type NavItemConfig = { key: string; label: string; icon: NavIconName; path: string; raised?: boolean; badge?: 'unread' }
+  const ICON_PATHS = {
+    home: 'M4 10.5 12 4l8 6.5V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19zM9.5 20.5v-6h5v6',
+    dm: 'M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4.6a.4.4 0 0 1-.3-.7l1.6-1.9A8.5 8.5 0 1 1 21 11.5z',
+    create: 'M16.4 1.5c-1.6 0-3.2.6-4.4 1.8L3 12.3v4.2h4.2l9-9c1.2-1.2 1.8-2.8 1.8-4.4zM6 15.5H4.5v-2L13 5l2 2z',
+    notifications: 'M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0',
+    profile: 'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4.5 20.5a7.5 7.5 0 0 1 15 0',
+    errand: 'M13 2 3 14h9l-1 8 10-12h-9l1-8z',
+  } as const
+  type NavIconName = keyof typeof ICON_PATHS
+  const DEFAULT_NAV: NavItemConfig[] = [
+    { key: 'home', label: '首页', icon: 'home', path: '/v2/pages/feed/index' },
+    { key: 'campus', label: '校园跑腿', icon: 'errand', path: '/v2/pages-trade/errand-order/index' },
+    { key: 'create', label: '', icon: 'create', path: '/v2/pages/publish/index', raised: true },
+    { key: 'notifications', label: '通知', icon: 'notifications', path: '/v2/pages/notifications/index', badge: 'unread' },
+    { key: 'profile', label: '我的', icon: 'profile', path: '/v2/pages/profile/index' },
+  ]
+  function parseNavConfig(raw: unknown): NavItemConfig[] {
+    if (!Array.isArray(raw)) return DEFAULT_NAV
+    const items: NavItemConfig[] = []
+    for (const it of raw) {
+      if (!it || typeof it !== 'object') continue
+      const c = it as Partial<NavItemConfig>
+      if (typeof c.key !== 'string' || typeof c.icon !== 'string' || !(c.icon in ICON_PATHS) || typeof c.path !== 'string' || !c.path.startsWith('/')) continue
+      items.push({
+        key: c.key,
+        label: typeof c.label === 'string' ? c.label : '',
+        icon: c.icon as NavIconName,
+        path: c.path,
+        raised: c.raised === true,
+        badge: c.badge === 'unread' ? 'unread' : undefined,
+      })
+      if (items.length >= 5) break
+    }
+    return items.length >= 1 ? items : DEFAULT_NAV
+  }
+  function loadNavConfig(): NavItemConfig[] {
+    try {
+      const raw = localStorage.getItem('feige_nav_config_v1')
+      if (!raw) return DEFAULT_NAV
+      return parseNavConfig(JSON.parse(raw))
+    } catch {
+      return DEFAULT_NAV
+    }
+  }
+  const NAV: NavItemConfig[] = loadNavConfig()
   const iconSvg = (d: string, color: string) =>
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`
   const toDataUri = (svg: string) => `url("data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(svg)))}`.replace(/`$/, '') + ')'
@@ -146,16 +189,42 @@ if (process.env.TARO_ENV === 'h5') {
     const bItem = document.createElement('div')
     bItem.className = 'h5-bottomnav-item'
     bItem.dataset.nav = item.key
-    if (item.key === 'create') bItem.classList.add('h5-bottomnav-item--create')
+    if (item.raised) bItem.classList.add('h5-bottomnav-item--create')
+    if (item.badge === 'unread') bItem.dataset.badge = 'unread'
     const bIcon = document.createElement('div')
     bIcon.className = 'h5-bottomnav-icon'
     const bLabel = document.createElement('div')
     bLabel.className = 'h5-bottomnav-label'
     bLabel.textContent = item.label
     bItem.append(bIcon, bLabel)
+    if (item.badge === 'unread') {
+      const dot = document.createElement('span')
+      dot.className = 'h5-nav-dot'
+      bIcon.append(dot)
+    }
     bItem.addEventListener('click', () => navTo(item.path, isTab))
     bottom.append(bItem)
     bottomItems.push(bItem)
+  }
+
+  // 通知未读红点：60 秒节流拉一次 unreadCount（进通知页清零后由下一次刷新收敛）
+  let notifBadgeAt = 0
+  const refreshNotifBadge = (force = false) => {
+    const now = Date.now()
+    if (!force && now - notifBadgeAt < 60000) return
+    notifBadgeAt = now
+    void (async () => {
+      try {
+        const { listNotifications } = await import('./v2/services/api/content')
+        const page = await listNotifications({ limit: 1 })
+        const unread = typeof page.unreadCount === 'number' && page.unreadCount > 0
+        document.querySelectorAll<HTMLElement>('#h5-bottomnav [data-badge="unread"] .h5-nav-dot').forEach((el) => {
+          el.style.display = unread ? 'block' : 'none'
+        })
+      } catch {
+        // 未登录/离线：不显示红点
+      }
+    })()
   }
 
   // 主题感知：跟随令牌同样的双通道（显式 data-theme 优先，否则系统）
@@ -190,9 +259,10 @@ if (process.env.TARO_ENV === 'h5') {
 
   const mountNav = () => {
     document.body.append(rail, bottom)
-    window.addEventListener('hashchange', syncNav)
-    setInterval(syncNav, 1200)
+    window.addEventListener('hashchange', () => { syncNav(); refreshNotifBadge() })
+    setInterval(() => { syncNav(); refreshNotifBadge() }, 1200)
     syncNav()
+    refreshNotifBadge(true)
     void (async () => {
       try {
         const { me } = await import('./v2/services/api/identity')

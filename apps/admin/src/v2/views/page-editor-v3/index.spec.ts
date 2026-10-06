@@ -4,6 +4,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { reactive } from 'vue'
 import { createGlobalConfig } from '@/test/mount-helper'
 import { instantiateTemplate } from '../../../../../../packages/api-contract/src/lowcode/templates'
 
@@ -12,7 +13,14 @@ const mocks = vi.hoisted(() => ({
   getPageDraft: vi.fn(),
   appendPageDraft: vi.fn(),
   releasePage: vi.fn(),
+  listPages: vi.fn(),
+  getMediaDownloadUrl: vi.fn(),
+  listPageRevisions: vi.fn(),
+  getPageRevision: vi.fn(),
+  listAdminMedia: vi.fn(),
   route: { query: {} as Record<string, unknown> },
+  routeLeaveGuards: [] as Array<(...args: unknown[]) => unknown>,
+  confirmBox: vi.fn(),
 }))
 
 vi.mock('../../api/admin', () => ({
@@ -20,14 +28,25 @@ vi.mock('../../api/admin', () => ({
   getPageDraft: (...args: unknown[]) => mocks.getPageDraft(...args),
   appendPageDraft: (...args: unknown[]) => mocks.appendPageDraft(...args),
   releasePage: (...args: unknown[]) => mocks.releasePage(...args),
+  listPages: (...args: unknown[]) => mocks.listPages(...args),
+  getMediaDownloadUrl: (...args: unknown[]) => mocks.getMediaDownloadUrl(...args),
+  listPageRevisions: (...args: unknown[]) => mocks.listPageRevisions(...args),
+  getPageRevision: (...args: unknown[]) => mocks.getPageRevision(...args),
+  listAdminMedia: (...args: unknown[]) => mocks.listAdminMedia(...args),
 }))
 
 vi.mock('vue-router', () => ({
   useRoute: () => mocks.route,
+  onBeforeRouteLeave: (guard: (...args: unknown[]) => unknown) => {
+    mocks.routeLeaveGuards.push(guard)
+  },
 }))
 
 const mockElMessage = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }
-vi.mock('element-plus', () => ({ ElMessage: mockElMessage }))
+vi.mock('element-plus', () => ({
+  ElMessage: mockElMessage,
+  ElMessageBox: { confirm: mocks.confirmBox },
+}))
 
 async function mountEditor() {
   const mod = await import('./index.vue')
@@ -39,8 +58,20 @@ beforeEach(() => {
   mocks.getPageDraft.mockReset()
   mocks.appendPageDraft.mockReset()
   mocks.releasePage.mockReset()
-  mocks.route.query = {}
-  Object.values(mockElMessage).forEach((fn) => fn.mockReset())
+  mocks.listPages.mockReset()
+  mocks.listPages.mockResolvedValue({ items: [] })
+  mocks.getMediaDownloadUrl.mockReset()
+  mocks.getMediaDownloadUrl.mockResolvedValue({ url: 'https://cdn.example/signed.png', expiresAt: '2026-10-07T00:00:00Z' })
+  mocks.listPageRevisions.mockReset()
+  mocks.listPageRevisions.mockResolvedValue([])
+  mocks.getPageRevision.mockReset()
+  mocks.listAdminMedia.mockReset()
+  mocks.listAdminMedia.mockResolvedValue({ items: [], nextCursor: null, hasMore: false })
+  mocks.confirmBox.mockReset()
+  mocks.confirmBox.mockResolvedValue('confirm')
+  mocks.route = reactive({ query: {} as Record<string, unknown> })
+  mocks.routeLeaveGuards.length = 0
+  window.localStorage.clear()
 })
 
 describe('PageEditorV3', () => {
@@ -139,7 +170,7 @@ describe('PageEditorV3', () => {
     wrapper.unmount()
   })
 
-  it('保存 409 冲突时显式提示，且保留本地修改和未保存标记', async () => {
+  it('保存 409 冲突：选择保留本地修改时不重读，本地内容与未保存标记原样', async () => {
     mocks.createPageDraft.mockResolvedValue({ pageId: 'p1', revision: 1, version: 3, state: 'DRAFT' })
     mocks.appendPageDraft.mockRejectedValue({ httpStatus: 409 })
     const wrapper = await mountEditor()
@@ -149,6 +180,7 @@ describe('PageEditorV3', () => {
 
     await wrapper.find('[data-test="page-title"]').setValue('本地未合并标题')
     await wrapper.find('[data-test="page-title"]').trigger('change')
+    mocks.confirmBox.mockRejectedValueOnce(new Error('cancel'))
     await wrapper.find('[data-test="save-draft"]').trigger('click')
     await flushPromises()
 
@@ -157,8 +189,53 @@ describe('PageEditorV3', () => {
       expectedVersion: 3,
     })
     expect(mockElMessage.error).toHaveBeenCalledWith(expect.stringContaining('409'))
+    expect(mocks.confirmBox).toHaveBeenCalled()
+    expect(mocks.getPageDraft).not.toHaveBeenCalled()
     expect(wrapper.find('.pe3__dirty').exists()).toBe(true)
     expect(wrapper.find('[data-test="page-title"]').element).toHaveProperty('value', '本地未合并标题')
+    wrapper.unmount()
+  })
+
+  it('保存 409 冲突：确认后一键重读服务端最新草稿', async () => {
+    mocks.createPageDraft.mockResolvedValue({ pageId: 'p1', revision: 1, version: 3, state: 'DRAFT' })
+    mocks.appendPageDraft.mockRejectedValue({ httpStatus: 409 })
+    mocks.getPageDraft.mockResolvedValue({
+      pageId: 'p1',
+      revision: 2,
+      version: 4,
+      state: 'DRAFT',
+      schema: JSON.stringify(instantiateTemplate('campus-home-v1')),
+    })
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await wrapper.find('[data-test="save-draft"]').trigger('click')
+    await flushPromises()
+
+    await wrapper.find('[data-test="page-title"]').setValue('将被丢弃的本地标题')
+    await wrapper.find('[data-test="page-title"]').trigger('change')
+    await wrapper.find('[data-test="save-draft"]').trigger('click')
+    await flushPromises()
+
+    expect(mocks.getPageDraft).toHaveBeenCalledWith('p1')
+    // 重读后回到服务端 head 内容，乐观锁推进到重读到的 version
+    expect(wrapper.find('[data-test="page-title"]').element).toHaveProperty('value', '校园首页')
+    expect(wrapper.find('.pe3__dirty').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('快捷键：Ctrl+S 保存草稿，Ctrl+D 复制选中节点', async () => {
+    mocks.createPageDraft.mockResolvedValue({ pageId: 'p1', revision: 1, version: 3, state: 'DRAFT' })
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await wrapper.find('[data-node-id="home-title"]').trigger('click')
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'd', ctrlKey: true }))
+    await flushPromises()
+    expect(wrapper.find('[data-node-id="home-title-copy"]').exists()).toBe(true)
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true }))
+    await flushPromises()
+    expect(mocks.createPageDraft).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
 
@@ -174,6 +251,617 @@ describe('PageEditorV3', () => {
       'popup,width=430,height=860,resizable=yes,scrollbars=yes',
     )
     openSpy.mockRestore()
+    wrapper.unmount()
+  })
+
+  it('页面树每个区域只渲染一行区域头（回归：遗留重复行）', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    const regions = wrapper.findAll('.pe3__region')
+    expect(regions.length).toBeGreaterThan(0)
+    expect(wrapper.findAll('.pe3__region-row')).toHaveLength(regions.length)
+    wrapper.unmount()
+  })
+
+  it('JSON 编辑降级路径（looseObj 数组）：坏 JSON 拒绝、类型错误进校验面板、合法数组清错', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    // data-list.items 是 looseObj（无属性白名单），无结构化描述 → 走 JSON textarea
+    await wrapper.find('[data-component="data-list"]').trigger('click')
+
+    const textarea = () => wrapper.find('[data-test="prop-json-items"]')
+    expect(textarea().exists()).toBe(true)
+    // items 非必填：插入骨架无 items 键，textarea 初始为空串
+    expect((textarea().element as HTMLTextAreaElement).value).toBe('')
+
+    // 坏 JSON：拒绝写入，props 保持 []，字段级错误可见，且保留用户输入不被重置
+    await textarea().setValue('{ broken')
+    await textarea().trigger('change')
+    expect(wrapper.find('[data-test="prop-json-items-error"]').exists()).toBe(true)
+    expect((textarea().element as HTMLTextAreaElement).value).toBe('{ broken')
+
+    // 合法 JSON 但类型不符：写入文档，由校验面板报“必须是数组”
+    await textarea().setValue('"oops"')
+    await textarea().trigger('change')
+    expect(wrapper.find('[data-test="prop-json-items-error"]').exists()).toBe(false)
+    expect(
+      wrapper.findAll('.pe3__issue--error').map((issue) => issue.text())
+        .some((text) => text.includes('items') && text.includes('数组')),
+    ).toBe(true)
+
+    // 合法数组：写入并消除校验错误
+    await textarea().setValue('[{"custom":"x"}]')
+    await textarea().trigger('change')
+    expect((textarea().element as HTMLTextAreaElement).value).toContain('"custom": "x"')
+    expect(wrapper.findAll('.pe3__issue--error')).toHaveLength(0)
+    wrapper.unmount()
+  })
+
+  it('结构化数组编辑器：添加/填写/排序/删除（tabs.items）', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await wrapper.find('[data-component="tabs"]').trigger('click')
+
+    // 结构化编辑器就位（不走 JSON textarea），初始为空；字段描述以悬浮提示透出
+    expect(wrapper.find('[data-test="prop-array-items"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="prop-json-items"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="prop-desc-items"]').attributes('title')).toBeTruthy()
+
+    // 添加条目：条目 schema 无必填列，空对象合法；填空串时由 minLength 触发校验引导
+    await wrapper.find('[data-test="prop-array-items-add"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="prop-array-items-row-0"]').exists()).toBe(true)
+    expect(wrapper.findAll('.pe3__issue--error')).toHaveLength(0)
+
+    await wrapper.find('[data-test="prop-array-items-0-key"]').setValue('a')
+    await wrapper.find('[data-test="prop-array-items-0-key"]').trigger('change')
+    await wrapper.find('[data-test="prop-array-items-0-label"]').setValue('A')
+    await wrapper.find('[data-test="prop-array-items-0-label"]').trigger('change')
+    expect(wrapper.findAll('.pe3__issue--error')).toHaveLength(0)
+
+    // 清空 key：违反 minLength(1)，校验面板报错引导
+    await wrapper.find('[data-test="prop-array-items-0-key"]').setValue('')
+    await wrapper.find('[data-test="prop-array-items-0-key"]').trigger('change')
+    expect(
+      wrapper.findAll('.pe3__issue--error').map((issue) => issue.text())
+        .some((text) => text.includes('key')),
+    ).toBe(true)
+    await wrapper.find('[data-test="prop-array-items-0-key"]').setValue('a')
+    await wrapper.find('[data-test="prop-array-items-0-key"]').trigger('change')
+    expect(wrapper.findAll('.pe3__issue--error')).toHaveLength(0)
+
+    // 第二条填写后上移，行序交换
+    await wrapper.find('[data-test="prop-array-items-add"]').trigger('click')
+    await wrapper.find('[data-test="prop-array-items-1-key"]').setValue('b')
+    await wrapper.find('[data-test="prop-array-items-1-key"]').trigger('change')
+    await wrapper.find('[data-test="prop-array-items-1-label"]').setValue('B')
+    await wrapper.find('[data-test="prop-array-items-1-label"]').trigger('change')
+
+    await wrapper.find('[data-test="prop-array-items-up-1"]').trigger('click')
+    await flushPromises()
+    expect((wrapper.find('[data-test="prop-array-items-0-key"]').element as HTMLInputElement).value).toBe('b')
+
+    // 删除第一条，剩原第二条
+    await wrapper.find('[data-test="prop-array-items-remove-0"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="prop-array-items-row-1"]').exists()).toBe(false)
+    expect((wrapper.find('[data-test="prop-array-items-0-key"]').element as HTMLInputElement).value).toBe('a')
+    expect(wrapper.findAll('.pe3__issue--error')).toHaveLength(0)
+    wrapper.unmount()
+  })
+
+  it('保存成功后刷新“打开已有页面”草稿清单', async () => {
+    mocks.createPageDraft.mockResolvedValue({ pageId: 'p1', revision: 1, version: 3, state: 'DRAFT' })
+    const wrapper = await mountEditor()
+    await flushPromises()
+    expect(mocks.listPages).toHaveBeenCalledTimes(1)
+
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await wrapper.find('[data-test="save-draft"]').trigger('click')
+    await flushPromises()
+
+    expect(mocks.listPages).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it('route.query.pageId 响应式变化：干净状态直接载入草稿', async () => {
+    const wrapper = await mountEditor()
+    await flushPromises()
+    expect(mocks.getPageDraft).not.toHaveBeenCalled()
+
+    mocks.getPageDraft.mockResolvedValue({
+      pageId: 'p2', revision: 1, version: 1, state: 'DRAFT',
+      schema: JSON.stringify(instantiateTemplate('campus-home-v1')),
+    })
+    mocks.route.query = { pageId: 'p2' }
+    await flushPromises()
+
+    expect(mocks.getPageDraft).toHaveBeenCalledWith('p2')
+    expect(wrapper.find('[data-test="page-title"]').element).toHaveProperty('value', '校园首页')
+    wrapper.unmount()
+  })
+
+  it('有未保存修改时切换 pageId 需确认：取消不载入，确认才载入', async () => {
+    mocks.getPageDraft.mockResolvedValue({
+      pageId: 'p2', revision: 1, version: 1, state: 'DRAFT',
+      schema: JSON.stringify(instantiateTemplate('campus-home-v1')),
+    })
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await wrapper.find('[data-test="page-title"]').setValue('未保存标题')
+    await wrapper.find('[data-test="page-title"]').trigger('change')
+    expect(wrapper.find('.pe3__dirty').exists()).toBe(true)
+
+    mocks.confirmBox.mockRejectedValueOnce(new Error('cancel'))
+    mocks.route.query = { pageId: 'p2' }
+    await flushPromises()
+    expect(mocks.confirmBox).toHaveBeenCalled()
+    expect(mocks.getPageDraft).not.toHaveBeenCalled()
+
+    mocks.route.query = { pageId: 'p3' }
+    await flushPromises()
+    expect(mocks.getPageDraft).toHaveBeenCalledWith('p3')
+    wrapper.unmount()
+  })
+
+  it('应用内路由离开守卫：干净放行；未保存经确认决定', async () => {
+    const wrapper = await mountEditor()
+    await flushPromises()
+    expect(mocks.routeLeaveGuards.length).toBeGreaterThan(0)
+    const guard = mocks.routeLeaveGuards.at(-1)! as () => Promise<boolean>
+
+    await expect(guard()).resolves.toBe(true)
+    expect(mocks.confirmBox).not.toHaveBeenCalled()
+
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await wrapper.find('[data-test="page-title"]').setValue('脏')
+    await wrapper.find('[data-test="page-title"]').trigger('change')
+
+    mocks.confirmBox.mockRejectedValueOnce(new Error('cancel'))
+    await expect(guard()).resolves.toBe(false)
+    await expect(guard()).resolves.toBe(true)
+    wrapper.unmount()
+  })
+
+  it('外部拖入内容（无编辑器内部拖拽负载）被忽略，不再当作节点移动', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    const lastRegionRow = wrapper.findAll('.pe3__region-row').at(-1)!
+
+    await lastRegionRow.trigger('drop', { dataTransfer: { getData: () => 'home-title' } })
+
+    // home-title 仍留在第一个区域，未被外部拖入“移动”
+    const homeTitleStillFirst = wrapper
+      .findAll('.pe3__region')[0]
+      .text()
+      .includes('home-title')
+    expect(homeTitleStillFirst).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('打开已有页面：确认取消时不加载草稿', async () => {
+    mocks.listPages.mockResolvedValue({
+      items: [{ id: 'p1', key: 'home', name: '校园首页', state: 'DRAFT' }],
+    })
+    const wrapper = await mountEditor()
+    await flushPromises()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await wrapper.find('[data-test="page-title"]').setValue('脏')
+    await wrapper.find('[data-test="page-title"]').trigger('change')
+
+    mocks.confirmBox.mockRejectedValueOnce(new Error('cancel'))
+    const select = wrapper.find('[data-test="open-existing"]')
+    await select.setValue('p1')
+    await select.trigger('change')
+    await flushPromises()
+
+    expect(mocks.confirmBox).toHaveBeenCalled()
+    expect(mocks.getPageDraft).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('工作台内嵌画布 iframe 携带会话 sourceId 与嵌入标记', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    const frame = wrapper.find('[data-test="canvas-frame"]')
+    expect(frame.exists()).toBe(true)
+    const src = frame.attributes('src') ?? ''
+    expect(src).toContain('/editor-preview-v3?sourceId=editor-')
+    expect(src).toContain('embed=1')
+    wrapper.unmount()
+  })
+
+  it('画布点击节点 → 编辑器选中该节点并切到其属性', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.pe3__props').text()).not.toContain('home-banner')
+
+    const src = wrapper.find('[data-test="canvas-frame"]').attributes('src') ?? ''
+    const sourceId = new URL(src, window.location.origin).searchParams.get('sourceId') ?? ''
+    window.dispatchEvent(new MessageEvent('message', {
+      data: { type: 'lowcode-v3-tap', sourceId, nodeId: 'home-banner', regionId: 'banner-region' },
+    }))
+    await flushPromises()
+
+    expect(wrapper.find('[data-node-id="home-banner"]').classes()).toContain('is-selected')
+    expect(wrapper.find('.pe3__props').text()).toContain('home-banner')
+    wrapper.unmount()
+  })
+
+  it('编辑器选中节点 → 预览弹窗收到 select 高亮消息（同源 origin）', async () => {
+    const popup = { postMessage: vi.fn() }
+    const openSpy = vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await wrapper.find('[data-test="open-h5-preview"]').trigger('click')
+    await wrapper.find('[data-node-id="home-title"]').trigger('click')
+    await flushPromises()
+
+    const selectCalls = popup.postMessage.mock.calls.filter(
+      ([payload]) => (payload as { type?: string }).type === 'lowcode-v3-select',
+    )
+    expect(selectCalls.length).toBeGreaterThan(0)
+    const [payload, targetOrigin] = selectCalls.at(-1)!
+    expect(payload).toMatchObject({
+      type: 'lowcode-v3-select',
+      sourceId: expect.stringContaining('editor-'),
+      nodeId: 'home-title',
+    })
+    expect(targetOrigin).toBe(window.location.origin)
+    openSpy.mockRestore()
+    wrapper.unmount()
+  })
+
+  it('自动保存：编辑去抖写入 localStorage，保存成功后清除', async () => {
+    vi.useFakeTimers()
+    try {
+      mocks.createPageDraft.mockResolvedValue({ pageId: 'p1', revision: 1, version: 3, state: 'DRAFT' })
+      const wrapper = await mountEditor()
+      await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+      await wrapper.find('[data-test="page-title"]').setValue('自动保存标题')
+      await wrapper.find('[data-test="page-title"]').trigger('change')
+      await vi.advanceTimersByTimeAsync(1200)
+
+      const raw = window.localStorage.getItem('feige-lowcode-v3-autosave')
+      expect(raw).toBeTruthy()
+      expect(String((JSON.parse(raw!) as { schema: string }).schema)).toContain('自动保存标题')
+
+      await wrapper.find('[data-test="save-draft"]').trigger('click')
+      await flushPromises()
+      await vi.advanceTimersByTimeAsync(1200)
+      expect(window.localStorage.getItem('feige-lowcode-v3-autosave')).toBeNull()
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('挂载检测到本地草稿：可丢弃，也可恢复（置脏并续用服务端乐观锁）', async () => {
+    const schema = JSON.stringify(instantiateTemplate('campus-home-v1'))
+    const seed = () => window.localStorage.setItem('feige-lowcode-v3-autosave', JSON.stringify({
+      schema, serverPageId: 'p7', serverVersion: 9, serverRevision: 4, savedAt: '2026-10-07T01:02:00.000Z',
+    }))
+
+    seed()
+    const discarded = await mountEditor()
+    await flushPromises()
+    expect(discarded.find('[data-test="restore-banner"]').exists()).toBe(true)
+    await discarded.find('[data-test="restore-discard"]').trigger('click')
+    expect(discarded.find('[data-test="restore-banner"]').exists()).toBe(false)
+    expect(window.localStorage.getItem('feige-lowcode-v3-autosave')).toBeNull()
+    discarded.unmount()
+
+    seed()
+    mocks.appendPageDraft.mockResolvedValue({ pageId: 'p7', revision: 5, version: 10, state: 'DRAFT' })
+    const restored = await mountEditor()
+    await flushPromises()
+    await restored.find('[data-test="restore-accept"]').trigger('click')
+    await flushPromises()
+    expect(restored.find('[data-test="page-title"]').element).toHaveProperty('value', '校园首页')
+    expect(restored.find('.pe3__dirty').exists()).toBe(true)
+
+    await restored.find('[data-test="save-draft"]').trigger('click')
+    await flushPromises()
+    expect(mocks.appendPageDraft).toHaveBeenCalledWith('p7', { schema: expect.any(String), expectedVersion: 9 })
+    restored.unmount()
+  })
+
+  it('事件与动作：新建 navigate 动作并绑定 tap（表单按注册表派生）', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await wrapper.find('[data-component="button"]').trigger('click')
+
+    // 插入的按钮未绑定事件：出现添加事件入口
+    await wrapper.find('[data-test="event-add-name"]').setValue('tap')
+    await wrapper.find('[data-test="event-add-submit"]').trigger('click')
+
+    // 动作编辑器出现（新建+绑定模式），navigate 默认 internal-page
+    expect(wrapper.find('[data-test="action-editor"]').exists()).toBe(true)
+    await wrapper.find('[data-test="action-field-target"]').setValue('internal-page')
+    await wrapper.find('[data-test="action-field-pageKey"]').setValue('activity-detail')
+    await wrapper.find('[data-test="action-save"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="action-editor"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="event-row-tap"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="event-target-tap"]').text()).toContain('页面跳转（navigate）')
+    expect(wrapper.find('[data-test="action-row-navigate"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('事件与动作：引用已有动作直接绑定，不新增动作', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await wrapper.find('[data-component="button"]').trigger('click')
+
+    await wrapper.find('[data-test="event-add-name"]').setValue('tap')
+    await wrapper.find('[data-test="event-add-mode"]').setValue('existing')
+    await wrapper.find('[data-test="event-add-existing"]').setValue('share-home')
+    await wrapper.find('[data-test="event-add-submit"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="event-row-tap"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="event-target-tap"]').text()).toContain('share-home')
+    expect(wrapper.find('[data-test="action-row-share"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('页面动作：独立新建、编辑 config、删除未引用动作', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+
+    // 独立新建：navigate → internal-page → activity-detail
+    await wrapper.find('[data-test="action-create"]').trigger('click')
+    await wrapper.find('[data-test="action-field-pageKey"]').setValue('activity-detail')
+    await wrapper.find('[data-test="action-save"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="action-row-navigate"]').exists()).toBe(true)
+    expect(wrapper.findAll('.pe3__issue--error')).toHaveLength(0)
+
+    // 编辑已有动作（share）
+    await wrapper.find('[data-test="action-edit-share-home"]').trigger('click')
+    await wrapper.find('[data-test="action-field-title"]').setValue('新分享标题')
+    await wrapper.find('[data-test="action-save"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('.pe3__issue--error')).toHaveLength(0)
+
+    // 删除未引用动作：模板动作被引用删除被拦截，独立新建的可删
+    await wrapper.find('[data-test="action-remove-go-activity"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="action-row-go-activity"]').exists()).toBe(true)
+    expect(mockElMessage.warning).toHaveBeenCalled()
+
+    await wrapper.find('[data-test="action-remove-navigate"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="action-row-navigate"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('素材 ID 预览：换取签名地址渲染缩略图，失败显示可读错误', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await wrapper.find('[data-node-id="home-banner"]').trigger('click')
+
+    // 模板 slides 已有两条：预览第一条
+    await wrapper.find('[data-test="asset-preview-0-assetId"]').trigger('click')
+    await flushPromises()
+    expect(mocks.getMediaDownloadUrl).toHaveBeenCalledWith('asset_home_banner_1')
+    expect(wrapper.find('[data-test="asset-thumb"]').attributes('src')).toBe('https://cdn.example/signed.png')
+
+    // 失败路径：404 → 可读错误
+    mocks.getMediaDownloadUrl.mockRejectedValueOnce({ httpStatus: 404 })
+    await wrapper.find('[data-test="asset-preview-1-assetId"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="asset-preview-error"]').text()).toContain('素材不存在')
+    wrapper.unmount()
+  })
+
+  it('数据绑定：模板绑定可见，编辑保存走逐节点覆盖，可解除后重建', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+
+    // 模板自带 activity-list ← ds-activity-list
+    expect(wrapper.find('[data-test="binding-row-activity-list"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="binding-row-activity-list"]').text()).toContain('活动列表')
+
+    // 编辑：改映射仍保存成功（from 白名单内）
+    await wrapper.find('[data-test="binding-edit-activity-list"]').trigger('click')
+    expect(wrapper.find('[data-test="binding-editor"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="binding-from-0"]').element).toHaveProperty('value', 'items')
+    await wrapper.find('[data-test="binding-to-0"]').setValue('props.items')
+    await wrapper.find('[data-test="binding-save"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="binding-editor"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="binding-row-activity-list"]').exists()).toBe(true)
+
+    // 解除 → 重建（默认选中第一个可绑定组件）
+    await wrapper.find('[data-test="binding-remove-activity-list"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="binding-row-activity-list"]').exists()).toBe(false)
+
+    await wrapper.find('[data-test="binding-create"]').trigger('click')
+    await wrapper.find('[data-test="binding-from-0"]').setValue('items')
+    await wrapper.find('[data-test="binding-to-0"]').setValue('props.items')
+    await wrapper.find('[data-test="binding-save"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="binding-row-activity-list"]').exists()).toBe(true)
+    expect(wrapper.findAll('.pe3__issue--error')).toHaveLength(0)
+    wrapper.unmount()
+  })
+
+  it('数据绑定：空映射行被过滤后触发"至少一条映射"守卫，编辑器保持打开', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await wrapper.find('[data-test="binding-create"]').trigger('click')
+    // 默认空行（from/to 均未选择）→ 保存时被过滤
+    await wrapper.find('[data-test="binding-save"]').trigger('click')
+    await flushPromises()
+
+    expect(mockElMessage.warning).toHaveBeenCalledWith('至少需要一条字段映射')
+    expect(wrapper.find('[data-test="binding-editor"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('保存点：每次保存留快照，载回旧版后续存为新修订并携带快照时的乐观锁', async () => {
+    mocks.createPageDraft.mockResolvedValue({ pageId: 'p1', revision: 1, version: 3, state: 'DRAFT' })
+    mocks.appendPageDraft.mockResolvedValue({ pageId: 'p1', revision: 2, version: 4, state: 'DRAFT' })
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await wrapper.find('[data-test="save-draft"]').trigger('click')
+    await flushPromises()
+
+    await wrapper.find('[data-test="page-title"]').setValue('第二版标题')
+    await wrapper.find('[data-test="page-title"]').trigger('change')
+    await wrapper.find('[data-test="save-draft"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="saved-point-1"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="saved-point-2"]').exists()).toBe(true)
+
+    // 载回 r1：标题还原、置脏
+    await wrapper.find('[data-test="saved-point-load-1"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="page-title"]').element).toHaveProperty('value', '校园首页')
+    expect(wrapper.find('.pe3__dirty').exists()).toBe(true)
+
+    // 再保存：append 携带快照时的 version=3（服务端 head 已前移时将按 409 提示重读）
+    mocks.appendPageDraft.mockClear()
+    mocks.appendPageDraft.mockResolvedValue({ pageId: 'p1', revision: 3, version: 5, state: 'DRAFT' })
+    await wrapper.find('[data-test="save-draft"]').trigger('click')
+    await flushPromises()
+    expect(mocks.appendPageDraft).toHaveBeenCalledWith('p1', { schema: expect.any(String), expectedVersion: 3 })
+    expect(wrapper.find('[data-test="saved-point-3"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('保存点：超过 10 条按页裁剪，保留最新', async () => {
+    mocks.createPageDraft.mockResolvedValue({ pageId: 'p1', revision: 1, version: 3, state: 'DRAFT' })
+    let nextRevision = 1
+    mocks.appendPageDraft.mockImplementation(() => {
+      nextRevision += 1
+      return Promise.resolve({ pageId: 'p1', revision: nextRevision, version: nextRevision + 2, state: 'DRAFT' })
+    })
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+
+    for (let i = 0; i < 11; i += 1) {
+      await wrapper.find('[data-test="page-title"]').setValue(`第 ${i} 版`)
+      await wrapper.find('[data-test="page-title"]').trigger('change')
+      await wrapper.find('[data-test="save-draft"]').trigger('click')
+      await flushPromises()
+    }
+
+    const raw = window.localStorage.getItem('feige-lowcode-v3-saved-points')
+    expect(raw).toBeTruthy()
+    const all = JSON.parse(raw!) as Record<string, Array<{ revision: number }>>
+    expect(all.p1).toHaveLength(10)
+    expect(all.p1.at(-1)?.revision).toBe(11)
+    expect(wrapper.find('[data-test="saved-point-1"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="saved-point-11"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('服务端修订：列表渲染、按修订载回置脏、再保存携带当前模板头乐观锁', async () => {
+    mocks.route.query = { pageId: 'p1' }
+    mocks.getPageDraft.mockResolvedValue({
+      pageId: 'p1', revision: 2, version: 5, state: 'DRAFT',
+      schema: JSON.stringify(instantiateTemplate('campus-home-v1')),
+    })
+    mocks.listPageRevisions.mockResolvedValue([
+      { revision: 2, createdAt: '2026-10-07T02:00:00Z', createdBy: 'admin-1' },
+      { revision: 1, createdAt: '2026-10-06T01:00:00Z', createdBy: 'admin-1' },
+    ])
+    mocks.getPageRevision.mockResolvedValue({
+      pageId: 'p1', revision: 1, version: 5, state: 'DRAFT',
+      schema: JSON.stringify(instantiateTemplate('campus-home-v1')),
+    })
+    mocks.appendPageDraft.mockResolvedValue({ pageId: 'p1', revision: 3, version: 6, state: 'DRAFT' })
+
+    const wrapper = await mountEditor()
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="server-revision-2"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="server-revision-1"]').exists()).toBe(true)
+
+    await wrapper.find('[data-test="server-revision-load-1"]').trigger('click')
+    await flushPromises()
+    expect(mocks.getPageRevision).toHaveBeenCalledWith('p1', 1)
+    expect(wrapper.find('.pe3__dirty').exists()).toBe(true)
+
+    await wrapper.find('[data-test="save-draft"]').trigger('click')
+    await flushPromises()
+    expect(mocks.appendPageDraft).toHaveBeenCalledWith('p1', { schema: expect.any(String), expectedVersion: 5 })
+    wrapper.unmount()
+  })
+
+  it('服务端修订：列表载入失败显示可读提示，不阻塞编辑', async () => {
+    mocks.route.query = { pageId: 'p1' }
+    mocks.getPageDraft.mockResolvedValue({
+      pageId: 'p1', revision: 1, version: 3, state: 'DRAFT',
+      schema: JSON.stringify(instantiateTemplate('campus-home-v1')),
+    })
+    mocks.listPageRevisions.mockRejectedValue(new Error('network down'))
+
+    const wrapper = await mountEditor()
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="server-revisions-error"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="page-title"]').element).toHaveProperty('value', '校园首页')
+    wrapper.unmount()
+  })
+
+  it('素材库选择器：列表点选回填 assetId，游标加载更多，失败显示可读错误', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await wrapper.find('[data-node-id="home-banner"]').trigger('click')
+
+    // 打开选择器：拉取素材库第一页
+    mocks.listAdminMedia.mockResolvedValue({
+      items: [
+        { id: '0197aaaa-0000-7000-8000-000000000001', mimeType: 'image/png', sizeBytes: 1024, createdAt: '2026-10-07T01:00:00Z' },
+        { id: '0197bbbb-0000-7000-8000-000000000002', mimeType: 'image/jpeg', sizeBytes: 2048, createdAt: '2026-10-06T01:00:00Z' },
+      ],
+      nextCursor: 'cursor-page-2',
+      hasMore: true,
+    })
+    await wrapper.find('[data-test="asset-pick-0-assetId"]').trigger('click')
+    await flushPromises()
+    expect(mocks.listAdminMedia).toHaveBeenCalledWith({ limit: 20 })
+    expect(wrapper.find('[data-test="asset-picker-0-assetId"]').exists()).toBe(true)
+
+    // 点选回填 assetId 并收起
+    await wrapper.find('[data-test="asset-option-0197aaaa-0000-7000-8000-000000000001"]').trigger('click')
+    await flushPromises()
+    expect((wrapper.find('[data-test="prop-array-slides-0-assetId"]').element as HTMLInputElement).value)
+      .toBe('0197aaaa-0000-7000-8000-000000000001')
+    expect(wrapper.find('[data-test="asset-picker-0-assetId"]').exists()).toBe(false)
+
+    // 加载更多：重新打开（第一页仍 hasMore），携带游标拉第二页
+    mocks.listAdminMedia.mockResolvedValueOnce({
+      items: [
+        { id: '0197aaaa-0000-7000-8000-000000000001', mimeType: 'image/png', sizeBytes: 1024, createdAt: '2026-10-07T01:00:00Z' },
+        { id: '0197bbbb-0000-7000-8000-000000000002', mimeType: 'image/jpeg', sizeBytes: 2048, createdAt: '2026-10-06T01:00:00Z' },
+      ],
+      nextCursor: 'cursor-page-2',
+      hasMore: true,
+    })
+    await wrapper.find('[data-test="asset-pick-0-assetId"]').trigger('click')
+    mocks.listAdminMedia.mockResolvedValueOnce({
+      items: [{ id: '0197cccc-0000-7000-8000-000000000003', mimeType: 'image/webp', sizeBytes: 512, createdAt: '2026-10-05T01:00:00Z' }],
+      nextCursor: null,
+      hasMore: false,
+    })
+    await wrapper.find('[data-test="asset-picker-more"]').trigger('click')
+    await flushPromises()
+    expect(mocks.listAdminMedia).toHaveBeenLastCalledWith({ cursor: 'cursor-page-2', limit: 20 })
+    expect(wrapper.find('[data-test="asset-option-0197cccc-0000-7000-8000-000000000003"]').exists()).toBe(true)
+
+    // 失败路径：可读错误、不阻塞
+    mocks.listAdminMedia.mockRejectedValue(new Error('network down'))
+    await wrapper.find('[data-test="asset-pick-1-assetId"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="asset-picker-error"]').text()).toContain('素材库载入失败')
     wrapper.unmount()
   })
 

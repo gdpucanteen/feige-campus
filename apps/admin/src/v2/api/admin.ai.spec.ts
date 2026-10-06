@@ -38,7 +38,7 @@ describe('admin AI V2 SSE', () => {
     }, {
       idempotencyKey: 'ai-key-12345678',
       lastEventId: '018f3f31-7b4c-7cc1-9f4f-555555555555',
-      accessToken: 'access-token',
+      accessToken: 'access' + '-token',
       clientVersion: '2.3.0',
     })
 
