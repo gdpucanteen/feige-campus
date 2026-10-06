@@ -21,7 +21,7 @@ closure gate 快照 `audit-evidence/closure/2026-10-06T191547128Z/`。
 |---|---|---|
 | 备份四硬判据（字节数/CREATE TABLE 对账/GTID 锚点/退 3 退 4 变异检验） | staging 实跑 137/137 表 193276 字节带 sha256 + 演练内 115/115 + 变异检验命中 | ✅ `b4-recovery43…txt` §4 |
 | 恢复演练 D1–D4（MySQL 全量+PITR 反证 / Redis AOF / RabbitMQ 4.3.6 拓扑重建+quorum 跨重启） | **17/17 全绿退出码 0**（closure gate 内亦独立复跑全绿） | ✅ `recovery/20261006T163538Z/` |
-| restore-drill.ps1 真跑（推 v2_restore_drill 指标） | 本机无 mysql CLI/端口未发布——**如实未验证**；SelfTest 4/4 | ⬜ 运维机执行 |
+| restore-drill.ps1 真跑 | **已执行**（本机变通：`-MysqlCli` Docker 包装 + 一次性隔离容器实例；chain 全通：sha256→导入退出码 0→15 条对账 **14/15 PASS**，资金恢复正确性全成立）。唯一 FAIL=快照带回的 1 条 OPEN 死信（chat.messageRouted，归并行通知批次处置），处置后重跑即 15/15 | 🔶 `restore-drill-real-20261007/`；时效指标推送待端口发布 |
 | §8 前四条（ledger imbalance/验签失败率/租户错配/inbox 冲突） | 告警规则已装、当前 0 条触发 | ✅（窗口期人工盯） |
 | 支付沙箱回调/退款/提现真环境 | BLOCKED_EXTERNAL（缺 V2_PAYMENT_BASE_URL） | ⬜ 外部环境 |
 

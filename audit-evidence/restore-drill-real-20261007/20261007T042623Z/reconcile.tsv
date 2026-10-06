@@ -1,0 +1,18 @@
+﻿快照完整性	sha256	1c0c9c487f7adbc33c32f1780757ebe86b1fdef1e2f08a0c94591678d7d0b6ac	1c0c9c487f7adbc33c32f1780757ebe86b1fdef1e2f08a0c94591678d7d0b6ac	PASS	与 manifest 比对，不一致说明备份损坏或被篡改
+快照可导入	import_exit_code	0	0	PASS	全量导入耗时见 steps.log
+账本借贷平衡	count/diff	0	0	PASS	复式记账全局借贷差；非 0 即账本不平，禁止自动抹平。若某类事件确为单侧分录（如积分/AI 额度），须改按 business_event_id 配对校验后再启用本项
+分录链断裂数	count/diff	0	0	PASS	balance_after 必须与相邻分录金额衔接，不衔接说明账本被改写过
+业务事件重复入账	count/diff	0	0	PASS	同一 business_event_id 最多借贷各一条；超出说明幂等失效
+未冻结账户负余额数	count/diff	0	0	PASS	方向语义由 kind 决定，这里只抓未冻结账户的异常负值
+钱包视图与账本余额不一致数	count/diff	0	0	PASS	钱包是派生视图，必须与 ledger_account 物化余额一致
+已支付订单与账本金额差(分)	count/diff	0	0	PASS	支付事实与账本对账；差异必须按补偿 runbook 人工处理，不得改数
+累计退款超过实付的订单数	count/diff	0	0	PASS	REFUND_EXCEEDS_PAID 在数据层也必须不存在
+已结算但无账本分录的结算单数	count/diff	0	0	PASS	结算状态与分录分离但对账
+超期未投递 outbox 事件数	count/diff	0	0	PASS	核心账务 RPO<=5min：超 5 分钟未投递即破线
+死信 OPEN 数	count/diff	0	1	FAIL	死信不得静默丢弃，重放需人工授权（event_replay_request.money_event）
+未关闭的导入差异数	count/diff	0	0	PASS	带差异切换是禁止项（V4 迁移注释）
+内容策略快照缺失数	count/diff	0	0	PASS	发布时必须固化 policy_version，否则访问策略不可复现
+匿名内容缺少匿名别名数	count/diff	0	0	PASS	匿名承诺的技术护栏：匿名内容必须走别名，不得暴露真实作者
+内容状态非法值数	count/diff	0	0	PASS	状态机外取值说明写入路径绕过了不变量
+账本分录总数(快照规模)	count/diff	ANY	0	INFO	与源库/上一轮演练比对用；不参与 PASS/FAIL 判定
+TENANT_OWNED 表 tenant_id 空值	tables	0/103	0/103	PASS	
