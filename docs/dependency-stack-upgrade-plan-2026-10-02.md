@@ -68,7 +68,27 @@
 - 集成余 7 失败：并行会话在途论坛/二手特性（10-04 复测归属清单见 B3 证据文件），
   其后续提交已持续收敛（单测 12/12 已全绿）。
 
-### 执行状态台账（2026-10-02 深夜终版·历史快照）
+### 执行状态台账（2026-10-06 收官：验证与发布就绪收口）
+
+10-04 终版之后的全部验证收口，升级工程侧再无未竟事项：
+
+| 收口项 | 结果 | 证据 |
+|---|---|---|
+| 三件套整树终验（含并行批次合并树） | clean test **2468/0** + integration **245/0** + ci verify SpotBugs **0** | `69a798f7`；`audit-evidence/b3-trio-final-20261006.txt` |
+| Jackson 2 全仓摘除 | ✅（10-04 遗留第 2 条关闭：主+测试零 com.fasterxml 引用，桥接/共存依赖已删） | `d84934c7`；infra pom 注释 |
+| SpotBugs 全仓清零 | ✅（10-04 遗留第 1 条关闭：13→6→0） | `-Pci verify` BugInstance size 0 |
+| 前端整树门禁 | type-check 全绿 + `pnpm test` **7/7 turbo 任务**（覆盖率缺口补齐：话题页/表态档位/字号档位 +5+5+2 用例） | `7f9161e3` |
+| Mimosa deep 全量复扫 | **3 HIGH 与既有定性逐一对应（1 键名误报 + 2 协议强制），零新增**，封印 `sha256:72765bf3…` | `audit-evidence/mimosa-deep-rescan-20261006.txt` |
+| 恢复演练随 B4 升 4.3 | rabbitmqadmin v2 语法适配（探针容器实测映射）；**D1–D4 全量 17/17 全绿** | `audit-evidence/b4-recovery43-staging-smoke-20261006.txt` + `recovery/20261006T163538Z/` |
+| staging 运行时冒烟（升级栈实跑镜像 `staging-20261005`） | ready UP / migrations **V62 62 支零失败** / 426 版本闸门 / prefetch 16×4 行全命中；verify-deploy staging **PASS 60/60**；双 overlay 渲染 OK | 同上 |
+| staging 观测面事件 | backup-loop CRLF 检出残留（`.gitattributes` 前的存量）致备份守护崩溃循环——重刷检出后链路复活（**137/137 表**+指标已推 pushgateway）；production Strict 按设计 fail-closed（凭据未注入） | 同上 §4；`770dbc09` |
+| closure gate 当轮（`run-closure-gates.mjs`） | FAIL=strict-config（生产凭据未注入，**设计内阻断**）+ contract-sync（**并行批次的 2 项未登记差异**：PageDraft.state 发射过闸 1/2、pages revisions 内联 schema 无名）；BLOCKED_EXTERNAL=alert-delivery/payment-sandbox/product-acceptance（缺 staging base URL 与支付沙箱）；PASS=recovery-drill（62 迁移/115 表全绿）+ metric-emission | `audit-evidence/closure/2026-10-06T191547128Z/` |
+
+**发布就绪剩余动作**（全部在升级工程之外，见 `audit-evidence/release-signoff-readiness-20261006.md`）：
+生产凭据注入 + §10 五行签核；contract-sync 2 项差异由并行批次接闸或登记；
+payment-sandbox / product-acceptance / restore-drill 真跑需 staging base URL 与支付沙箱环境。
+
+
 
 | 批次 | 状态 | 提交/证据 |
 |---|---|---|
