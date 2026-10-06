@@ -470,4 +470,21 @@ describe('v2 发帖页 · 图片类型真实上传', () => {
     capped.unmount()
   })
 
+  it('串文续写：路由参数 threadRootId 进载荷（串文 v1）', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { threadRootId: 'ct-root-1' } } })
+    contentApi.createContent.mockResolvedValue({ id: 'ct-thread', kind: 'POST', state: 'UNDER_REVIEW' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm & { threadRootId: string; state: string }
+    vm.form.kind = 'POST'
+    vm.form.body = '串的第二段'
+    await vm.handlePublish()
+    await flushPromises()
+    expect(contentApi.createContent.mock.calls[0][0]).toMatchObject({
+      kind: 'POST',
+      threadRootId: 'ct-root-1',
+    })
+    expect(vm.state).toBe('success')
+    wrapper.unmount()
+  })
+
 })

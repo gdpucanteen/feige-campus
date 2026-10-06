@@ -27,6 +27,7 @@ const { taro, identity, contentApi } = vi.hoisted(() => ({
   contentApi: {
     CONTENT_PATHS: { collection: '/api/v2/contents' },
     getContent: vi.fn(),
+    contentThreadPager: vi.fn(),
     votePoll: vi.fn(),
     getMediaDownloadUrl: vi.fn(),
     listComments: vi.fn(),
@@ -118,6 +119,10 @@ beforeEach(() => {
   identity.me.mockResolvedValue({ userId: 'self-1', nickname: '本人' })
   contentApi.listComments.mockResolvedValue(emptyComments())
   contentApi.listCommentReplies.mockResolvedValue(emptyComments())
+  // 串文链（V60 串文 v1）：默认空链，串用例自行覆盖
+  contentApi.contentThreadPager.mockReturnValue({
+    next: () => Promise.resolve({ items: [], hasMore: false }),
+  })
   // 论坛设置 client 键：默认空值 → loader 按全默认降级（五档可见、主档 LIKE）。
   // loader 是模块级单例，先重置缓存，防止前一用例的档位配置泄漏进后续用例。
   resetReactionKindSettings()
@@ -1004,6 +1009,28 @@ describe('v2 内容详情页', () => {
     expect(contentApi.votePoll).toHaveBeenCalledWith('ct-1', 'opt-2', expect.anything())
     expect(vm.poll?.totalVoters).toBe(2)
     expect(vm.poll?.myOptionId).toBe('opt-2')
+    wrapper.unmount()
+  })
+
+  it('串文链：POST 拉链渲染追加帖（叙事正序），点链项进对应详情', async () => {
+    contentApi.getContent.mockResolvedValue(content({ kind: 'POST', threadRootId: 'ct-root' }))
+    contentApi.contentThreadPager.mockReturnValue({
+      next: () => Promise.resolve({
+        items: [
+          { id: 'ct-app-1', author: { handle: '串主' }, excerpt: '第二段内容' },
+          { id: 'ct-app-2', author: { handle: '串主' }, excerpt: '第三段内容' },
+        ],
+        hasMore: false,
+      }),
+    })
+    const wrapper = await mountPage()
+    expect(contentApi.contentThreadPager).toHaveBeenCalledWith('ct-1', { limit: 50 })
+    expect(wrapper.text()).toContain('本串 · 2 条续写')
+    expect(wrapper.text()).toContain('第三段内容')
+
+    const vm = wrapper.vm as unknown as { openDetail: (id: string) => void }
+    vm.openDetail('ct-app-2')
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/content-detail/index?id=ct-app-2' })
     wrapper.unmount()
   })
 })

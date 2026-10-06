@@ -108,6 +108,11 @@
         </view>
       </view>
 
+      <!-- 串文续写提示（串文 v1）：路由参数带入串根时展示 -->
+      <view v-if="threadRootId" class="v2-publish__thread-banner">
+        <text>正在续写串 · 发布后将追加到该串末尾</text>
+      </view>
+
       <!-- 话题选择（话题系统 v1）：最多 10 个，接口缺席/失败时整行自然不出现 -->
       <view v-if="topicOptions.length > 0" class="v2-publish__topics">
         <view
@@ -232,7 +237,12 @@ async function loadTopicOptions(): Promise<void> {
   }
 }
 
+// 串文续写（串文 v1）：路由参数携带串根；仅本次会话有效，不落草稿
+const threadRootId = ref('')
+
 onMounted(() => {
+  const params = Taro.getCurrentInstance?.().router?.params as Record<string, string | undefined> | undefined
+  threadRootId.value = String(params?.threadRootId ?? '')
   restoreDraft()
   // 五态映射：草稿为空 → empty（待填写）；有草稿 → loading（就绪待发布）
   state.value = form.value.body.trim().length > 0 ? 'loading' : 'empty'
@@ -503,6 +513,8 @@ async function handlePublish(): Promise<void> {
     if (canAttachMedia.value && mediaIds.length > 0) payload.mediaIds = mediaIds
     if (selectedTopicIds.value.length > 0) payload.topicIds = [...selectedTopicIds.value]
     if (scheduledAt.value) payload.scheduledAt = scheduledAt.value.toISOString()
+    // 串文续写（串文 v1）：路由参数携带的串根进载荷（服务端校验同作者/POST/已发布并归一根）
+    if (threadRootId.value) payload.threadRootId = threadRootId.value
     // 投票选项（POLL 专属）：本地先按契约口径校验（2~4 项非空互异），服务端 ContentRecord 同口径兜底
     if (form.value.kind === 'POLL') {
       const options = pollOptionInputs.value.map((option) => option.trim()).filter(Boolean)
@@ -621,6 +633,14 @@ defineExpose({
   &__topics {
     display: flex; flex-wrap: wrap; gap: 16rpx;
     padding: 20rpx 8rpx 0;
+  }
+  &__thread-banner {
+    margin: 20rpx 8rpx 0;
+    padding: 16rpx 24rpx;
+    background: var(--feige-primary-soft);
+    border-radius: var(--feige-radius-lg);
+    font-size: calc(23rpx * var(--feige-font-scale, 1));
+    color: var(--feige-primary);
   }
   &__topic-chip {
     padding: 10rpx 24rpx;

@@ -78,6 +78,20 @@
           <text class="v2-detail__poll-total">{{ poll.totalVoters }} 人投票<template v-if="poll.myOptionId">· 你投了「{{ myOptionLabel }}」</template></text>
         </view>
 
+        <!-- 串文链（V60 串文 v1）：当前帖之后（含自身作为首环）的追加帖，叙事正序 -->
+        <view v-if="threadItems.length > 0" class="v2-detail__thread">
+          <text class="v2-detail__thread-title">本串 · {{ threadItems.length }} 条续写</text>
+          <view
+            v-for="item in threadItems"
+            :key="item.id"
+            class="v2-detail__thread-item feige-press"
+            @tap="openDetail(item.id)"
+          >
+            <text class="v2-detail__thread-author">{{ item.author?.handle || '校园同学' }}</text>
+            <text class="v2-detail__thread-body">{{ item.excerpt || item.title || '' }}</text>
+          </view>
+        </view>
+
         <!-- 媒体：右缩进卡（与头像列对齐），多图双列（Threads 口径）；失败渲染占位 -->
         <view v-if="mediaViews.length > 0" class="v2-detail__media" :class="{ 'v2-detail__media--multi': mediaViews.length > 1 }">
           <template v-for="(media, index) in mediaViews" :key="media.mediaId">
@@ -108,6 +122,9 @@
         <view v-if="isSelfContent" class="v2-detail__owner-actions">
           <button class="feige-pill feige-pill--plain" @tap="openEditor">
             <view class="v2-detail__pill-with-icon"><view class="feige-i feige-i-edit-indigo v2-detail__pill-icon" /><text>编辑</text></view>
+          </button>
+          <button v-if="content?.kind === 'POST'" class="feige-pill feige-pill--plain" @tap="appendToThread">
+            <view class="v2-detail__pill-with-icon"><view class="feige-i feige-i-plus-indigo v2-detail__pill-icon" /><text>续一条</text></view>
           </button>
           <button class="feige-pill feige-pill--danger" @tap="confirmDelete">删除</button>
         </view>
@@ -378,6 +395,7 @@ import {
   deleteComment,
   deleteContent,
   getContent,
+  contentThreadPager,
   votePoll,
   getMediaDownloadUrl,
   listComments,
@@ -503,6 +521,38 @@ function openAuthorProfile(): void {
 function openTopic(topicId: string, topicName: string): void {
   if (!topicId) return
   void Taro.navigateTo?.({ url: `/v2/pages/topic-feed/index?id=${topicId}&name=${encodeURIComponent(topicName)}` })
+}
+
+// ---------- 串文（V60 串文 v1）：任意一环进来看整条串的追加帖 ----------
+// 仅 POST 拉链（链读对任意一环幂等）；空链 = 无追加帖，区块自然不出现。
+const threadItems = ref<Content[]>([])
+const threadLoading = ref(false)
+
+async function loadThreadChain(loaded: Content): Promise<void> {
+  if (loaded.kind !== 'POST') return
+  threadLoading.value = true
+  try {
+    const first = await contentThreadPager(loaded.id, { limit: 50 }).next()
+    threadItems.value = first?.items ?? []
+  } catch {
+    threadItems.value = [] // 链读失败不打断详情主体验
+  } finally {
+    threadLoading.value = false
+  }
+}
+
+/** 续一条：跳发布页携带串根（自身为根时用自身 id；串中帖服务端已归一根）。 */
+function appendToThread(): void {
+  const current = content.value
+  if (!current) return
+  const root = current.threadRootId ?? current.id
+  void Taro.navigateTo?.({ url: `/v2/pages/publish/index?threadRootId=${root}` })
+}
+
+/** 串链项 → 对应帖详情（重定向到新详情页）。 */
+function openDetail(contentId: string): void {
+  if (!contentId) return
+  void Taro.navigateTo?.({ url: `/v2/pages/content-detail/index?id=${contentId}` })
 }
 
 // ---------- 投票卡（投票机制 2026-10-06）----------
@@ -1034,6 +1084,7 @@ async function load(): Promise<void> {
     const loaded = await getContent(contentId.value)
     content.value = loaded
     syncPollFromContent()
+    void loadThreadChain(loaded)
     // 契约：命中访问策略时服务端不下发正文，只下发 excerpt 占位
     if (loaded.accessGranted === false || (!loaded.body && loaded.excerpt)) {
       restricted.value = true
@@ -1453,6 +1504,19 @@ onMounted(() => {
 .v2-detail__poll-label { flex: 1; font-size: calc(27rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
 .v2-detail__poll-count { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); font-variant-numeric: tabular-nums; }
 .v2-detail__poll-total { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+.v2-detail__thread { display: flex; flex-direction: column; gap: 12rpx; margin-top: 24rpx; }
+.v2-detail__thread-title { font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text-secondary); }
+.v2-detail__thread-item {
+  display: flex; flex-direction: column; gap: 6rpx;
+  padding: 18rpx 22rpx;
+  background: var(--feige-accent-soft);
+  border-radius: var(--feige-radius-lg);
+}
+.v2-detail__thread-author { font-size: calc(22rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); }
+.v2-detail__thread-body {
+  font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.5;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
+}
 .v2-detail__stats { display: flex; gap: 20rpx; font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
 .v2-detail__stats-actors { text-decoration: underline; text-underline-offset: 6rpx; text-decoration-color: var(--feige-border-strong); }
 

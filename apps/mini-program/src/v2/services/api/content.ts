@@ -70,6 +70,11 @@ export function votePoll(contentId: string, optionId: string, options?: RequestO
   return apiClient.post<ContentPollState>(`/api/v2/contents/${seg(contentId)}/poll/vote`, { optionId }, options)
 }
 
+/** 串文后续帖（串文 v1）：任意一环传入枚举追加帖（叙事正序）；根帖由详情自携。 */
+export function contentThreadPager(contentId: string, query: { cursor?: string; limit?: number } = {}): CursorPager<Content> {
+  return apiClient.pager<Content>(`/api/v2/contents/${seg(contentId)}/thread`, query as QueryParams)
+}
+
 /** 话题广场：ACTIVE 话题，新创建在前；计数仅展示。 */
 export function topicsPager(query: { cursor?: string; limit?: number } = {}): CursorPager<TopicSummary> {
   return apiClient.pager<TopicSummary>(CONTENT_PATHS.topics, query as QueryParams)
