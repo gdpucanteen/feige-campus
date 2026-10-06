@@ -1,0 +1,28 @@
+# 整树复验快照：受并行批次在途编辑阻断 — 2026-10-07 03:42–04:15
+
+复验动机：并行批次复验承诺（V63 话题唯一约束 + 钱包页 + AI 事件分类等新提交后）。
+
+## 实测轨迹
+
+- 第一轮：feige-platform testCompile 失败（`MediaObjectRepository.pageApprovedWithinTenant`
+  测试假体未跟上）——并行会话逐个补假体的键入中间态，4 分钟后自愈。
+- 第二轮：feige-contracts clean 失败（jar 被并行会话构建进程锁定）——双会话构建竞态，错峰后过。
+- 第三轮：11/12 模块 SUCCESS，feige-bootstrap **167 测试 3 失败**：
+  ①`V2EvidencePortFailClosedTest` NoClassDefFound `WechatGateway`（其正在移动该类）；
+  ②`V2ProductionCapabilityGuardTest` 装配断言提前败在新参数 8（装配面扩展中）；
+  ③`V2DeadLetterTopologyTest` 期望 16 队列实得 21。
+- 10 分钟后补跑 bootstrap：**166/167 绿**，唯余 ③。
+
+## 唯一剩余失败的归属判定
+
+`V2DeadLetterTopologyTest` 断言写死"8 工作 + 8 死信 = 16"，而实际队列已含
+`feige.v2.ai.{queue,dlq,wait}` 与 `cache/notify/search/stats.wait`（**21 = 8+8+5**）。
+`docker-v2/rabbitmq/definitions.json` 处于 **M（并行会话在途修改）**：其 AI 批次正在
+扩展事件拓扑（ai 分类 + wait 重试队列），测试断言尚未跟上——键入中间态，
+非升级回归、非成品缺陷。升级面（SB 4.1.1/Jackson 3.1/RabbitMQ 4.3.6）本轮 0 回归。
+
+## 处置
+
+不代修：definitions.json 与该断言同属其批次的交付面，代改会与其编辑冲突。
+其批次落定（definitions.json 收口 + 断言更新为新拓扑口径）后复跑三件套归档，
+本档届时作废或改写为"已复验"。
