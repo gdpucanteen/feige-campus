@@ -256,7 +256,10 @@ class V2AdminErrandControllerTest {
         assertThat(entry.targetType()).isEqualTo("errand_order");
         assertThat(entry.targetId()).isEqualTo(ORDER_ID);
         assertThat(entry.reason()).isEqualTo("用户投诉需要核实配送对话");
-        assertThat(String.valueOf(entry.afterSummary())).as("审计摘要绝不携带手机号").doesNotContain("138");
+        // 断言精确手机号而非裸前缀（fullaudit-20261006：前缀 "138" 可作为子串出现在
+        // 随机 UUID 中导致间歇性误报——"01a11385" 即含 "138"）
+        assertThat(String.valueOf(entry.afterSummary())).as("审计摘要绝不携带手机号")
+                .doesNotContain("13800005678");
     }
 
     // ------------------------------------------------------------------ 收货码重置
