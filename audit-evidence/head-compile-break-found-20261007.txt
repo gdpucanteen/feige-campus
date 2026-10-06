@@ -1,0 +1,37 @@
+# worktree 复验发现：HEAD 提交面存在编译断点 — 2026-10-07
+
+## 动机与结论
+
+为把"已提交面"与并行会话"在途面"的验证解耦（不再无限等批次），在 Desktop 外建
+隔离 worktree（detached HEAD=24c5754a，零在途文件）跑三件套。结论反转了此前的归因：
+
+**HEAD 本身编译不自洽**——`mvn clean test` 在 feige-commerce testCompile 断：
+
+```
+CommerceFakes.Settlements 不是抽象类, 但未覆盖
+com.feige.v2.commerce.port.SettlementCommandPort 的抽象方法 releaseClaim(String,String)
+```
+
+## 根因与归属（git 证据）
+
+- `git grep releaseClaim HEAD` → **接口已入库**（`SettlementCommandPort.java` 含该方法）；
+- `CommerceFakes.java` 处于 **M（工作树在途，未提交）**——假体适配悬在工作树。
+
+即：并行会话拆批提交时**把接口先行落库、实现适配未随批提交**。这不是键入中间态
+（那种几分钟自愈），是**已提交历史的真实断点**：任何人在 HEAD 上（clone、CI、
+下一个 worktree）都编译不过 feige-commerce 测试。
+
+## 影响面
+
+- 远端 `origin/codex/lowcode-platform-foundation` 停在 `06e6b677`（旧），断点**尚未暴露给 CI**；
+  本地领先的一长串提交里带着这个断点，push 即红（ci-v2 的 v2-backend-unit 必挂）。
+- 修复义务在其批次：把工作树里已改好的 `CommerceFakes`（M 状态）随下一提交入库即可，
+  HEAD 即恢复自洽。本档不代修（其接口其假体语义）。
+
+## 对复验策略的影响
+
+- "HEAD 独立全绿"当前**不成立**，隔离 worktree 复验方案到头；
+- 整树复验唯一可行路径仍是：其批次落定（fakes 适配 + 死信拓扑断言 + page-editor
+  composable 全部入库）后在共享树跑三件套 + closure gate + pnpm build 一次性归档；
+- 升级面回归风险不变：断点是接口/假体配对问题，与升级栈无关
+  （B3 三件套在 10-06 整树全绿时的 HEAD 不含此断点）。
