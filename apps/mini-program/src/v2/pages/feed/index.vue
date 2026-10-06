@@ -16,7 +16,7 @@
       </view>
     </view>
 
-    <!-- 快捷入口：三板块卡（保留） -->
+    <!-- 快捷入口：四板块卡（保留） -->
     <view class="v2-feed__quick-grid">
       <view class="v2-feed__quick-card feige-press" @tap="openErrand">
         <view class="v2-feed__quick-icon v2-feed__quick-icon--indigo"><view class="feige-i feige-i-bolt-indigo v2-feed__quick-glyph" /></view>
@@ -32,6 +32,11 @@
         <view class="v2-feed__quick-icon v2-feed__quick-icon--orange"><view class="feige-i feige-i-building-indigo v2-feed__quick-glyph" /></view>
         <text class="v2-feed__quick-title">切换学校</text>
         <text class="v2-feed__quick-hint">切到你的其他校区</text>
+      </view>
+      <view class="v2-feed__quick-card feige-press" @tap="openTopics">
+        <view class="v2-feed__quick-icon v2-feed__quick-icon--green"><view class="feige-i feige-i-trend-green v2-feed__quick-glyph" /></view>
+        <text class="v2-feed__quick-title">话题广场</text>
+        <text class="v2-feed__quick-hint">看看大家在聊什么</text>
       </view>
     </view>
 
@@ -154,6 +159,29 @@
       @select="onMenuPick"
       @close="menuVisible = false"
     />
+
+    <!-- 举报向导（Threads 对齐）：分类 → 确认 → 提交（提交后平台核实处理） -->
+    <FeigeBottomSheet :visible="reportSheetOpen" title="举报这条内容" @close="closeReportSheet">
+      <template v-if="reportPickedReason === null">
+        <view
+          v-for="item in REPORT_REASONS"
+          :key="item.value"
+          class="feige-sheet__item"
+          @tap="reportPickedReason = item.value"
+        >
+          <view class="feige-i feige-i-flag-red feige-sheet__icon" />
+          <text class="feige-sheet__label">{{ item.label }}</text>
+        </view>
+      </template>
+      <template v-else>
+        <text class="v2-feed__report-confirm-text">确定以「{{ reportReasonLabel }}」为由举报这条内容？提交后平台将核实处理。</text>
+        <button
+          class="v2-feed__report-submit"
+          :disabled="reportSubmitting"
+          @tap="submitFeedReport"
+        >{{ reportSubmitting ? '提交中…' : '提交举报' }}</button>
+      </template>
+    </FeigeBottomSheet>
   </view>
 </template>
 
@@ -173,8 +201,11 @@ import { addFavoriteItem, createFavoriteFolder, deleteContent, feedPager, getMed
 import type { CursorPager } from '../../services/api/client'
 import { me } from '../../services/api/identity'
 import { errorTextOf, STUDENT_VERIFY_GUIDE_TEXT, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
+import { buildShareLink } from '../../shared/share-link'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 import FeigeActionSheet, { type SheetAction } from '../shared/FeigeActionSheet.vue'
+import FeigeBottomSheet from '../shared/FeigeBottomSheet.vue'
+import { REPORT_REASONS, type ReportReasonValue } from '../shared/report-reasons'
 import ReactionPanel from '../shared/ReactionPanel.vue'
 import { REACTIONS, reactionKey, type ReactionKind } from '../shared/reactions'
 import { loadReactionKindSettings, type ReactionKindSettings, DEFAULT_PUBLIC_KINDS } from '../shared/reaction-kinds'
@@ -218,10 +249,11 @@ async function onMenuPick(key: string): Promise<void> {
   const item = menuTarget.value
   if (!item) return
   if (key === 'copy') {
-    // H5 分享路径即内容页路由；weapp 复制完整 H5 链接（无分享卡片 host 配置时不猜短链）
+    // H5 分享路径即内容页路由；weapp 复制完整 H5 链接（无分享卡片 host 配置时不猜短链）。
+    // 构造走 shared/share-link：weapp 没有 location 全局，页面里不能直接引用（D-FA-051）。
     const path = `/v2/pages/content-detail/index?id=${item.id}`
     try {
-      await Taro.setClipboardData({ data: `${location?.origin ?? 'https://h5.example.com'}#${path}` })
+      await Taro.setClipboardData({ data: buildShareLink(path) })
       Taro.showToast({ title: '链接已复制', icon: 'none' })
     } catch {
       Taro.showToast({ title: '复制失败', icon: 'none' })
@@ -246,14 +278,10 @@ async function onMenuPick(key: string): Promise<void> {
     return
   }
   if (key === 'report') {
-    const confirmed = await Taro.showModal({ title: '举报内容', content: '确定举报这条内容吗？' })
-    if (!confirmed.confirm) return
-    try {
-      await reportContent(item.id, { reason: 'OTHER' })
-      Taro.showToast({ title: '举报已提交', icon: 'none' })
-    } catch (cause) {
-      Taro.showToast({ title: errorTextOf(cause, '举报提交失败'), icon: 'none' })
-    }
+    // Threads 对齐：菜单“举报”→ 打开原因分类向导（不再固定 OTHER 一键即报）
+    reportTargetId.value = item.id
+    reportPickedReason.value = null
+    reportSheetOpen.value = true
     return
   }
   if (key === 'delete') {
@@ -264,8 +292,36 @@ async function onMenuPick(key: string): Promise<void> {
       items.value = items.value.filter((entry) => entry.id !== item.id)
       Taro.showToast({ title: '已删除', icon: 'none' })
     } catch (cause) {
-      Taro.showToast({ title: errorTextOf(cause, '删除失败'), icon: 'none' })
+      Taro.showToast({ title: '删除失败', icon: 'none' })
     }
+    return
+  }
+}
+
+// ---------- 举报向导（Threads 对齐）：分类 → 确认 → 提交 ----------
+const reportSheetOpen = ref(false)
+const reportTargetId = ref('')
+const reportPickedReason = ref<ReportReasonValue | null>(null)
+const reportReasonLabel = computed(() => REPORT_REASONS.find((item) => item.value === reportPickedReason.value)?.label ?? '')
+const reportSubmitting = ref(false)
+
+function closeReportSheet(): void {
+  reportSheetOpen.value = false
+  reportPickedReason.value = null
+}
+
+async function submitFeedReport(): Promise<void> {
+  const reason = reportPickedReason.value
+  if (!reportTargetId.value || !reason || reportSubmitting.value) return
+  reportSubmitting.value = true
+  try {
+    await reportContent(reportTargetId.value, { reason })
+    Taro.showToast({ title: '举报已提交，感谢你的反馈', icon: 'none' })
+    closeReportSheet()
+  } catch (cause) {
+    Taro.showToast({ title: errorTextOf(cause, '举报提交失败'), icon: 'none' })
+  } finally {
+    reportSubmitting.value = false
   }
 }
 
@@ -435,6 +491,8 @@ function openPublish(): void { Taro.navigateTo({ url: '/v2/pages/publish/index' 
 function openErrand(): void { Taro.navigateTo({ url: '/v2/pages-trade/errand-order/index' }) }
 function openSecondhand(): void { Taro.navigateTo({ url: '/v2/pages-trade/secondhand-order/index' }) }
 function openSchool(): void { Taro.navigateTo({ url: '/v2/pages/school-switch/index' }) }
+/** 话题广场入口（话题系统 v1）：让 topics 页从孤儿页变为可达。 */
+function openTopics(): void { Taro.navigateTo({ url: '/v2/pages/topics/index' }) }
 // 微信分享（论坛审查 Phase 2）：卡片改为 open-type=share 按钮，落地页是信息流本页
 useShareAppMessage(() => ({ title: '校园圈子', path: '/v2/pages/feed/index' }))
 /**

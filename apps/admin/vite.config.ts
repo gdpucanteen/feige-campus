@@ -39,6 +39,15 @@ export default defineConfig({
       '/api/v2': {
         target: process.env.V2_ADMIN_PROXY_TARGET ?? 'http://localhost:8092',
         changeOrigin: true,
+        // staging nginx HTTP→HTTPS 301 + 自签名证书：dev 代理需跳过证书校验
+        secure: false,
+        followRedirects: true,
+      },
+      // 低代码编辑器画布/预览宿主页（V3）由小程序 H5 dev server 提供（Taro 默认 10086）：
+      // 不代理时 dev 下画布 iframe/预览弹窗拿到的是 vite 的 404；staging 由 nginx 同域路由。
+      '/editor-preview-v3': {
+        target: process.env.V2_LOWCODE_PREVIEW_TARGET ?? 'http://localhost:10086',
+        changeOrigin: true,
       },
     },
   },

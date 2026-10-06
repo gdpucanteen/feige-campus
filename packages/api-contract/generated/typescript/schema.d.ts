@@ -3620,6 +3620,83 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/admin/pages/{pageId}/revisions": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                pageId: components["schemas"]["UuidV7"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 草稿修订线（元数据，最新在前）
+         * @description append-only 草稿修订的元数据列表（不含 schema 大字段），上限 100 条；页面模板不存在 404。
+         */
+        get: operations["adminListPageRevisions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/admin/pages/{pageId}/revisions/{revision}": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                pageId: components["schemas"]["UuidV7"];
+                revision: number;
+            };
+            cookie?: never;
+        };
+        /**
+         * 读取指定草稿修订（含 schema）
+         * @description 返回该修订的 schema 全文；响应的 version 是当前模板头乐观锁——编辑器载回历史修订后
+         *     追加新修订时回填 expectedVersion。修订不存在 404。
+         */
+        get: operations["adminGetPageRevision"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/admin/media": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 管理端素材库（本租户可用媒体元数据）
+         * @description 本租户内审核通过（APPROVED）、未隔离、未删除的媒体元数据，游标分页（id 升序）。
+         *     只出元数据、不含存储定位字段；内容读取一律走 GET /api/v2/media/{id}/download-url 短时效签名授权。
+         *     供低代码编辑器素材选择等场景。
+         */
+        get: operations["adminListMedia"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/admin/activities": {
         parameters: {
             query?: never;
@@ -6828,6 +6905,29 @@ export interface components {
             version?: number;
             updatedAt?: components["schemas"]["DateTimeRfc3339"];
         };
+        /** @description 草稿修订线元数据（append-only，不含 schema 大字段） */
+        AdminPageRevisionSummary: {
+            /** @description 草稿修订号，从 1 开始线性递增 */
+            revision: number;
+            createdAt: components["schemas"]["DateTimeRfc3339"];
+            createdBy: components["schemas"]["UuidV7"];
+        };
+        /** @description 草稿修订线元数据列表（最新在前，上限 100 条） */
+        AdminPageRevisionSummaryList: components["schemas"]["AdminPageRevisionSummary"][];
+        /** @description 素材库元数据（仅审核通过且在库对象；不含存储定位字段） */
+        AdminMediaSummary: {
+            /** @description 媒体 ID，即低代码 schema 的 assetId 引用值 */
+            id: components["schemas"]["UuidV7"];
+            mimeType: string;
+            /** Format: int64 */
+            sizeBytes: number;
+            createdAt: components["schemas"]["DateTimeRfc3339"];
+        };
+        AdminMediaSummaryList: {
+            items: components["schemas"]["AdminMediaSummary"][];
+            nextCursor?: components["schemas"]["CursorOrNull"];
+            hasMore: components["schemas"]["HasMore"];
+        };
         /** @description 发布单受理回执；生效结果由 page.releaseRequested 事件驱动，发布状态见 state */
         PageReleaseReceipt: {
             /** @description 发布单 ID */
@@ -6911,6 +7011,8 @@ export interface components {
             style?: components["schemas"]["LowcodeStyle"];
             events?: components["schemas"]["LowcodeEventBinding"][];
             visibleWhen?: components["schemas"]["LowcodeCondition"] | null;
+            /** @description 3.1 容器子节点——仅支持 children 的容器类组件可携带（注册表交叉校验）；计入节点总量与嵌套深度上限 */
+            nodes?: components["schemas"]["LowcodeComponentNode"][];
         };
         LowcodeRegion: {
             id: string;
@@ -7013,8 +7115,11 @@ export interface components {
          *     由服务端发布前校验与 validateLowcodePageSchema 共同执行；两处约束不得分叉。
          */
         LowcodePageSchemaV3: {
-            /** @enum {string} */
-            schemaVersion: "3.0";
+            /**
+             * @description 3.1 = 容器节点（nodes 递归）；含容器的文档必须声明 3.1，纯 3.0 文档保持 3.0
+             * @enum {string}
+             */
+            schemaVersion: "3.0" | "3.1";
             pageKey: string;
             /** @description 发布后由服务端生成，不可变；草稿中不填 */
             releaseId?: string;
@@ -13326,6 +13431,95 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    adminListPageRevisions: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                pageId: components["schemas"]["UuidV7"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 修订元数据列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPageRevisionSummaryList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    adminGetPageRevision: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                pageId: components["schemas"]["UuidV7"];
+                revision: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 指定修订的草稿视图 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageDraft"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    adminListMedia: {
+        parameters: {
+            query?: {
+                /** @description 不透明游标（上一次响应的 nextCursor）；缺省表示第一页。禁止 page/size/offset。 */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description 单页条数 */
+                limit?: components["parameters"]["Limit"];
+            };
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 素材元数据游标分页 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminMediaSummaryList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
         };
     };
     adminListActivities: {
