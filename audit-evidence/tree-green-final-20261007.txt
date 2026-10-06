@@ -31,3 +31,10 @@ product-acceptance，需 staging base URL 与支付沙箱）。recovery-drill �
 - `head-compile-break-found` 档案的三个精确落库项已全部解决；其 CommerceFakes /
   definitions.json / 死信断言的提交仍归其批次（落库后 HEAD 即自洽）。
 - 发布就绪剩余动作不变：生产凭据注入 + §10 签核（对照 release-signoff-readiness 包）。
+
+## 追记：三笔后落库提交的补验（同日 05:35）
+
+`35e565e7`（35 项缺陷修复，05:11 落库）/ `a2c81ab5` / `0b9c28dd`（05:16/05:19 落库）
+三笔的提交时刻晚于上表门禁结束（05:13:55）。因其内容在门禁运行期间即在工作树
+（Maven 编译工作树），实质已被覆盖；为消确定性缺口，另跑一轮完整 `clean test`
+复验三笔：**BUILD SUCCESS，12/12 模块全绿**。HEAD（9d84ad3b）与此轮验证一致。
