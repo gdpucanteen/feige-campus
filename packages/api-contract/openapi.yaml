@@ -722,6 +722,51 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/v2/admin/topics:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    get:
+      operationId: adminListTopics
+      tags: [admin]
+      x-list: true
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      summary: 话题全集（管理）
+      description: 与客户端话题广场同一投影（ACTIVE 话题，新创建在前），管理端对账用。
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: 话题游标分页
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TopicListResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      operationId: adminCreateTopic
+      tags: [admin]
+      summary: 创建话题（幂等）
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      description: |
+        话题管理（2026-10-06）：同名 ACTIVE 话题已存在则幂等返回既有行（created=false 如实回告，
+        非错误）。命名归一 trim/1~64 字由服务端统一。创建写入 admin 审计。
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminTopicCreateRequest' }
+      responses:
+        '200':
+          description: 话题（created=false=幂等重放）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminTopicCreated' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /api/v2/contents/{id}/thread:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -5832,6 +5877,19 @@ components:
         rootContentId: { $ref: '#/components/schemas/UuidV7' }
         comment: { type: string, maxLength: 2000 }
         visibility: { $ref: '#/components/schemas/Visibility' }
+    AdminTopicCreateRequest:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 64 }
+    AdminTopicCreated:
+      type: object
+      required: [topic, created]
+      additionalProperties: false
+      properties:
+        topic: { $ref: '#/components/schemas/TopicSummary' }
+        created: { type: boolean, description: false = 同名 ACTIVE 话题已存在（幂等重放） }
     PollVoteRequest:
       type: object
       required: [optionId]

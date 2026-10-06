@@ -179,6 +179,8 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/ai/conversations/{id}/messages': ['post'],
   '/api/v2/ai/usage': ['get'],
   '/api/v2/admin/contents': ['get', 'post'],
+  // 2026-10-06 话题管理：+2 GET/POST /admin/topics（幂等创建 + 全量列表）
+  '/api/v2/admin/topics': ['get', 'post'],
   // 2026-09-30 论坛审核台查看全文
   '/api/v2/admin/contents/{id}': ['get'],
   '/api/v2/admin/users': ['get', 'post'],
@@ -253,7 +255,8 @@ const TABLE_ADMIN_COUNT = TABLE_OPERATIONS.filter((entry) => entry.path.startsWi
 // 2026-10-04 互动明细读端（GET /reactions/{targetType}/{targetId}/actors）：45 个列表操作
 // 2026-10-06 话题系统 v1 读路径：+2（GET /topics 话题广场 + GET /topics/{id}/contents 话题内容流）= 48
 // 2026-10-06 串文 v1：+1 GET /contents/{id}/thread（串后续帖，叙事正序）= 49
-const EXPECTED_LIST_OPERATIONS = 49
+// 2026-10-06 话题管理：+1 GET /admin/topics（管理端话题全集）= 50
+const EXPECTED_LIST_OPERATIONS = 50
 /** 幂等键由适配器从供应商通知 ID 派生的封闭例外清单（除此以外一律 required: true）。 */
 const DERIVED_IDEMPOTENCY_OPERATIONS = ['wechatPayCallback', 'tianquePayCallback']
 /** Closed, endpoint-specific exception: a transactional unique key rejects duplicate order/participant ratings. */
@@ -504,7 +507,8 @@ describe('V2 路由表', () => {
     // 2026-10-06 话题系统 v1：+2 GET /topics + GET /topics/{id}/contents（读路径，无写口），195 → 197
     // 2026-10-06 投票机制重建：+1 POST /contents/{id}/poll/vote（一人一票可改，V57 事实表），197 → 198
     // 2026-10-06 串文 v1：+1 GET /contents/{id}/thread（同作者线性追帖，V60 thread_root_id），198 → 199
-    expect(TABLE_OPERATIONS.length).toBe(199)
+    // 2026-10-06 话题管理：+2 GET/POST /admin/topics（幂等创建 + 全量列表），199 → 201
+    expect(TABLE_OPERATIONS.length).toBe(201)
   })
 
   it('每个操作都有全局唯一且小驼峰的 operationId', () => {
@@ -635,7 +639,8 @@ describe('租户上下文只能由服务端从 access token 得出', () => {
     // 2026-10-05 用户拉黑：+1 状态设置（UserBlockRequest）
     // 2026-10-05 微信无感登陆：+1 AuthWechatSessionRequest
     // 2026-10-06 投票机制重建：+1 PollVoteRequest（POST /contents/{id}/poll/vote）
-    expect(requestBodies.length).toBe(86)
+    // 2026-10-06 话题管理：+1 AdminTopicCreateRequest（POST /admin/topics 幂等创建）
+    expect(requestBodies.length).toBe(87)
   })
 
   it('任何 requestBody 都不含 schoolId 属性（含嵌套与 allOf）', () => {
@@ -757,7 +762,8 @@ describe('写操作幂等键', () => {
   // 2026-10-05 用户拉黑：+1 POST /users/blocks（状态设置 UserBlockRequest，强制 Idempotency-Key），103 → 104。
   // 2026-10-05 微信无感登陆：+1 POST /auth/wechat/session（AuthWechatSessionRequest，匿名可达 security:[]）
   // 2026-10-06 投票机制重建：+1 POST /contents/{id}/poll/vote（PollVoteRequest，一人一票可改），105 → 106
-  expect(TABLE_WRITE_COUNT).toBe(106)
+  // 2026-10-06 话题管理：+1 POST /admin/topics（AdminTopicCreateRequest，幂等创建），106 → 107
+  expect(TABLE_WRITE_COUNT).toBe(107)
   })
 
   it('每个写操作都声明格式受约束的 Idempotency-Key 头', () => {
@@ -963,7 +969,8 @@ describe('客户端版本与安全面', () => {
     // 2026-09-30 论坛治理闭环：+2 举报队列与裁决（GET /admin/reports、POST .../decision）
     // 2026-09-30 二手闲置审核流：+2 审核队列（GET）与审核决策（POST）
     // 2026-09-30 二手 360° 档案：+1 档案查看（GET，reason 必填进审计）
-    expect(TABLE_ADMIN_COUNT).toBe(64)
+    // 2026-10-06 话题管理：+2 GET/POST /admin/topics（幂等创建 + 全量列表），64 → 66
+    expect(TABLE_ADMIN_COUNT).toBe(66)
   })
 })
 

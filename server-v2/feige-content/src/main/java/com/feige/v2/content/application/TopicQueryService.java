@@ -38,6 +38,25 @@ public final class TopicQueryService {
         return topics.listActive(tenantId, cursor, Math.max(1, Math.min(limit, MAX_PAGE_SIZE)));
     }
 
+    /**
+     * 管理端话题创建（2026-10-06 话题管理）：幂等——同名 ACTIVE 话题已存在返回既有行。
+     * 命名归一（trim/1~64 字）在此统一，端口实现不做二次校验。
+     */
+    public TopicCreateResult createTopic(long tenantId, String rawName) {
+        String name = rawName == null ? "" : rawName.trim();
+        if (name.isEmpty() || name.codePointCount(0, name.length()) > 64) {
+            throw ErrorCode.VALIDATION_FAILED.of("话题名必须为 1~64 字");
+        }
+        boolean created = topics.createIfActiveAbsent(tenantId, name);
+        TopicQueryPort.TopicSummary summary = topics.findActiveByName(tenantId, name)
+                .orElseThrow(() -> ErrorCode.INTERNAL_ERROR.of("话题创建后读回失败: " + name));
+        return new TopicCreateResult(summary, created);
+    }
+
+    /** 创建回执：created=false = 同名话题已存在（幂等重放）。 */
+    public record TopicCreateResult(TopicQueryPort.TopicSummary topic, boolean created) {
+    }
+
     /** 话题详情：不存在或非 ACTIVE 统一 404，不区分两种缺失。 */
     public TopicQueryPort.TopicSummary topicDetail(long tenantId, PublicId topicId) {
         return topics.findActive(tenantId, Objects.requireNonNull(topicId, "topicId"))

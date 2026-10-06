@@ -53,6 +53,16 @@ class ContentTopicReferencesTest {
             public List<TopicSummary> findActiveByIds(long tenantId, java.util.Collection<PublicId> topicIds) {
                 return topicIds.contains(TOPIC_A) ? List.of(summary(TOPIC_A, "校园树洞")) : List.of();
             }
+
+            @Override
+            public boolean createIfActiveAbsent(long tenantId, String name) {
+                return true;
+            }
+
+            @Override
+            public Optional<TopicSummary> findActiveByName(long tenantId, String name) {
+                return Optional.empty();
+            }
         };
     }
 

@@ -532,6 +532,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/admin/topics": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 话题全集（管理）
+         * @description 与客户端话题广场同一投影（ACTIVE 话题，新创建在前），管理端对账用。
+         */
+        get: operations["adminListTopics"];
+        put?: never;
+        /**
+         * 创建话题（幂等）
+         * @description 话题管理（2026-10-06）：同名 ACTIVE 话题已存在则幂等返回既有行（created=false 如实回告，
+         *     非错误）。命名归一 trim/1~64 字由服务端统一。创建写入 admin 审计。
+         */
+        post: operations["adminCreateTopic"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/contents/{id}/thread": {
         parameters: {
             query?: never;
@@ -4567,6 +4595,14 @@ export interface components {
             comment?: string;
             visibility?: components["schemas"]["Visibility"];
         };
+        AdminTopicCreateRequest: {
+            name: string;
+        };
+        AdminTopicCreated: {
+            topic: components["schemas"]["TopicSummary"];
+            /** @description false = 同名 ACTIVE 话题已存在（幂等重放） */
+            created: boolean;
+        };
         PollVoteRequest: {
             optionId: components["schemas"]["UuidV7"];
         };
@@ -8416,6 +8452,68 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    adminListTopics: {
+        parameters: {
+            query?: {
+                /** @description 不透明游标（上一次响应的 nextCursor）；缺省表示第一页。禁止 page/size/offset。 */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description 单页条数 */
+                limit?: components["parameters"]["Limit"];
+            };
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 话题游标分页 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TopicListResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    adminCreateTopic: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminTopicCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description 话题（created=false=幂等重放） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminTopicCreated"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
         };
     };
     listContentThread: {

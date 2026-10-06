@@ -93,6 +93,16 @@ class TopicQueryServiceTest {
             public List<TopicSummary> findActiveByIds(long tenantId, java.util.Collection<PublicId> topicIds) {
                 return List.of();
             }
+
+            @Override
+            public boolean createIfActiveAbsent(long tenantId, String name) {
+                return true;
+            }
+
+            @Override
+            public Optional<TopicSummary> findActiveByName(long tenantId, String name) {
+                return Optional.empty();
+            }
         };
         TopicQueryService service = new TopicQueryService(port, world.outlets, () -> world.settings);
 
@@ -126,6 +136,16 @@ class TopicQueryServiceTest {
             @Override
             public List<TopicSummary> findActiveByIds(long tenantId, java.util.Collection<PublicId> topicIds) {
                 return topicIds.contains(TOPIC) ? List.of(summary("校园树洞")) : List.of();
+            }
+
+            @Override
+            public boolean createIfActiveAbsent(long tenantId, String name) {
+                return true;
+            }
+
+            @Override
+            public Optional<TopicSummary> findActiveByName(long tenantId, String name) {
+                return Optional.empty();
             }
         };
     }

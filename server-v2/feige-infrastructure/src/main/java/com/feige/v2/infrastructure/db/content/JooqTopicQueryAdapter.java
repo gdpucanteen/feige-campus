@@ -100,6 +100,33 @@ public final class JooqTopicQueryAdapter implements TopicQueryPort {
                 .fetch(row -> toSummary(row, contentCount));
     }
 
+    @Override
+    public boolean createIfActiveAbsent(long tenantId, String name) {
+        if (findActiveByName(tenantId, name).isPresent()) {
+            return false;
+        }
+        dsl.insertInto(TOPIC)
+                .set(ID, UuidBytes.toBytes(PublicId.random().uuid()))
+                .set(TENANT_ID, tenantId)
+                .set(NAME, name)
+                .set(STATE, "ACTIVE")
+                .set(CREATED_AT, LocalDateTime.now(java.time.ZoneOffset.UTC))
+                .execute();
+        return true;
+    }
+
+    @Override
+    public Optional<TopicSummary> findActiveByName(long tenantId, String name) {
+        Field<Integer> contentCount = usageCount(tenantId);
+        return dsl.select(ID, NAME, CREATED_AT, contentCount)
+                .from(TOPIC)
+                .where(TENANT_ID.eq(tenantId))
+                .and(STATE.eq("ACTIVE"))
+                .and(NAME.eq(name))
+                .groupBy(ID, NAME, CREATED_AT)
+                .fetchOptional(row -> toSummary(row, contentCount));
+    }
+
     /** 相关子查询：该话题在本租户下的内容关联数（topic.id 为外层引用）。 */
     private Field<Integer> usageCount(long tenantId) {
         return DSL.field(DSL.selectCount().from(CONTENT_TOPIC)
