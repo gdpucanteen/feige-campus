@@ -37,11 +37,9 @@ export default defineConfig({
       // 没有这条代理时 dev 拿到的是 vite 返回的 index.html，页面只会说"加载失败"，
       // 看起来像后端坏了，其实是少这一行。目标端口可用 V2_ADMIN_PROXY_TARGET 覆盖。
       '/api/v2': {
-        target: process.env.V2_ADMIN_PROXY_TARGET ?? 'http://localhost:8092',
+        // staging Docker compose 暴露 127.0.0.1:8082（可直接从宿主机访问）
+        target: process.env.V2_ADMIN_PROXY_TARGET ?? 'http://localhost:8082',
         changeOrigin: true,
-        // staging nginx HTTP→HTTPS 301 + 自签名证书：dev 代理需跳过证书校验
-        secure: false,
-        followRedirects: true,
       },
       // 低代码编辑器画布/预览宿主页（V3）由小程序 H5 dev server 提供（Taro 默认 10086）：
       // 不代理时 dev 下画布 iframe/预览弹窗拿到的是 vite 的 404；staging 由 nginx 同域路由。
