@@ -12,7 +12,7 @@
 - 小程序：Taro 4.3、Vue 3、TypeScript
 - 管理后台：Vue 3、Element Plus、Vite 8、TypeScript
 - API 契约：`packages/api-contract/openapi.yaml` 与生成的 TypeScript 类型
-- 中间件：MySQL 8.4、Redis 7.4、RabbitMQ 3.13（4.3 切换已彩排，见 audit-evidence/b4-rabbitmq43-rehearsal-20261003.txt）、可选 Elasticsearch 8.17
+- 中间件：MySQL 8.4、Redis 7.4、RabbitMQ 4.3.6（staging 实切现役；B4 升级与 4.3 恢复演练证据见 audit-evidence/b4-recovery43-staging-smoke-20261006.txt）、可选 Elasticsearch 8.17
 - 部署与观测：`docker-v2/`、`k8s-v2/`、Nginx、Prometheus、Grafana、Alertmanager
 
 ## 目录职责
