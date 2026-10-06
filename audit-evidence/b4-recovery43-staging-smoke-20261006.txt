@@ -63,3 +63,17 @@ staging 14 容器全部按 restart 策略自动恢复并 healthy。
 
 升级工程对恢复链路（§3.3）与 staging 运行时（§7/§6 复核）的义务全部闭环。
 生产切换仍按 `V2-RELEASE-CHECKLIST` §10 签核 + §8 观察窗口执行，不因本档视为放行。
+
+## 4. 追记：staging 观测面事件（同日 19:00 前后）
+
+冒烟后按 Prometheus 告警面逐条追查，4 条 firing/pending 的根因与处置：
+
+| 告警 | 根因 | 处置 |
+|---|---|---|
+| V2BackupAgeMetricMissing firing | `docker-v2/backup/backup-loop.sh` 工作树检出为 CRLF（`.gitattributes` 规则生效**前**的存量检出不会被自动重写；本机 autocrlf=true），挂进容器后 `/bin/sh^M: bad interpreter`，备份守护 60s 崩溃循环 | 经 `git checkout --` 重刷检出（smudge 按 `eol=lf` 落盘）+ 同型残留 `docker-v2/backend/Dockerfile` 一并重刷；重启 backup 后第一轮全量 **137/137 表、193276 字节带 sha256**，`v2_backup_last_success_timestamp_seconds`/`v2_backup_size_bytes` 已推 pushgateway（last_push_successful=true）。告警随评估窗口消退。"未上传对象存储 rc=3"是 staging 未配对象存储的按设计如实降级，不是缺陷 |
+| V2RestoreDrillMetricMissing pending | 该序列由 `restore-drill.ps1` 真跑时推送（与 recovery-drill.mjs 是两条链路：前者"用真恢复脚本"，后者"演练证明能力"） | **如实登记未验证**：本机无 mysql CLI 且 3306/9091 未发布端口，真跑不可行；`-SelfTest` 只读护栏 4/4 通过。补齐路径：在有 mysql 客户端与端口发布的运维机跑 `restore-drill.ps1 -Environment staging`（恢复到 `feige_campus_v2_drill` 隔离库） |
+| V2DlqNotEmpty / V2DeadLetterOpenBacklog firing | `feige.v2.notify.dlq` 3 条 + `feige.v2.cache.queue` 2 条积压 | **归属并行会话功能批次**（其事件消费面在 staging 的死信/积压），本轮不动 DLQ 内容——DLQ 原件是重放唯一事实源，按 §8 需其归属方看成因并走 `event_replay_request` 授权重放 |
+
+注：仓库侧无需提交——两文件重刷后与 HEAD 逐字节一致（索引本就是 LF，坏的只是本机
+检出形态）；`git clone`/新检出天然正确。教训已写入 `.gitattributes` 注释所引先例的延长线：
+**改行尾规则后，存量检出必须显式重刷一次**。
