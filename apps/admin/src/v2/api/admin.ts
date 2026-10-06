@@ -20,6 +20,8 @@ export type SchoolAccessPolicy = Schemas['SchoolAccessPolicy']
 export const ADMIN_PATHS = {
   contents: '/api/v2/admin/contents',
   content: (contentId: string) => `/api/v2/admin/contents/${contentId}`,
+  // 2026-10-06 话题管理：幂等创建 + 全量列表（与 C 端广场同投影）
+  topics: '/api/v2/admin/topics',
   // 2026-09-30 论坛治理闭环：举报裁决队列 + 裁决（折叠评论的唯一解封通道）
   reports: '/api/v2/admin/reports',
   reportDecision: (reportId: string) => `/api/v2/admin/reports/${reportId}/decision`,
@@ -84,6 +86,19 @@ type ListQuery<O extends keyof operations> = NonNullable<operations[O]['paramete
 
 export function listAdminContents(query: ListQuery<'adminListContents'> = {}): Promise<CursorPage<Schemas['AdminContentRecord']>> {
   return apiClient.page<Schemas['AdminContentRecord']>(ADMIN_PATHS.contents, query as QueryParams)
+}
+
+// ---------- 话题管理（2026-10-06）：与 C 端广场同投影；创建幂等（created=false=同名已存在） ----------
+
+export type AdminTopicSummary = Schemas['TopicSummary']
+
+export function listAdminTopics(query: ListQuery<'adminListTopics'> = {}): Promise<CursorPage<Schemas['TopicSummary']>> {
+  return apiClient.page<Schemas['TopicSummary']>(ADMIN_PATHS.topics, query as QueryParams)
+}
+
+export function createAdminTopic(name: string, options?: RequestOptions): Promise<Schemas['AdminTopicCreated']> {
+  return apiClient.post<Schemas['AdminTopicCreated']>(ADMIN_PATHS.topics, { name },
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
 }
 
 /**
