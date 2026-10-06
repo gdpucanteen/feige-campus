@@ -56,10 +56,11 @@ closure gate 快照 `audit-evidence/closure/2026-10-06T191547128Z/`。
 
 1. **生产凭据 23 项 + 2 处占位替换**（运维）——注入后 strict-config 与 production Strict 转 PASS。
 2. **contract-sync 2 项差异**（并行 lowcode 批次）——接闸或登记后重跑 `check-contract-sync`。
-3. **payment-sandbox / product-acceptance / restore-drill 真跑 / alert-delivery 复跑**
+3. **payment-sandbox / product-acceptance / restore-drill 真跑 / alert-delivery 生产送达**
    ——需已鉴权 staging base URL（`V2_BASE_URL`/`V2_PAYMENT_BASE_URL`）与支付沙箱环境。
-   注：alert-delivery 当轮实质全绿（投递 2/2、抑制规则实测）但证据采集尾步 `/tmp/hits.json`
-   读取失败被分类 BLOCKED_EXTERNAL——复跑确认是否时序抖动。
+   注：alert-delivery 的 BLOCKED_EXTERNAL 复跑确认为**三值语义的正确应用，非时序抖动**——
+   本地断言全绿（投递 2/2、抑制规则实测）但"生产 IM/短信/邮件真实收到"只能用生产 webhook
+   证明（`externalVerified` 刻意不可由本地替身桥置真）；轮询探活的 `cat` 噪声已静默修复。
 4. §8 观察窗口与停止写判据——切换窗口内执行。
 
 > 本包是签核对照材料，**不构成**清单 §10 的签核本身；带条件通过的条件必须写入 HANDOFF 未收口表。
