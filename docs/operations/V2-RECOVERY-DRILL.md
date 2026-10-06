@@ -23,8 +23,9 @@ node scripts/v2/recovery-drill.mjs --keep         # 保留容器与产物目录�
 node scripts/v2/recovery-drill.mjs --only=D1,D2   # 只跑 MySQL 全量 + PITR
 node scripts/v2/recovery-drill.mjs --only=D4      # 只跑 RabbitMQ 拓扑重建
 ```
-前置：docker 守护进程可用 + 本地有 `mysql:8.4` / `redis:7.4-alpine` / `rabbitmq:3.13-management-alpine`
-（缺则脚本自己 `docker pull`，拉不动就以退出码 2 结束——**不允许降级成"照着步骤念一遍"**）。
+前置：docker 守护进程可用 + 本地有 `mysql:8.4` / `redis:7.4-alpine` / `rabbitmq:4.3-management-alpine`
+（镜像随 B4 升级从 3.13 改钉 4.3，与 `docker-v2/docker-compose.yml` 一致；
+缺则脚本自己 `docker pull`，拉不动就以退出码 2 结束——**不允许降级成"照着步骤念一遍"**）。
 
 脚本设计的三条纪律：
 1. **每条判据都落在效果上**（行数、深度、键是否存在、payload 能否读回），不落在退出码上；
