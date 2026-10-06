@@ -5,6 +5,13 @@
 
     <div v-if="!page && !loadingExisting" class="pe3__picker">
       <h2>新建低代码页面</h2>
+      <div v-if="pendingRestore" class="pe3__restore" data-test="restore-banner">
+        <span>
+          检测到未保存的本地草稿（{{ pendingRestore.savedAt ? pendingRestore.savedAt.replace('T', ' ').slice(0, 16) : '时间未知' }}），可能来自上次意外关闭。
+        </span>
+        <button data-test="restore-accept" @click="restoreAutosave">恢复草稿</button>
+        <button data-test="restore-discard" @click="discardAutosave">丢弃</button>
+      </div>
       <p class="pe3__hint">必须从版本化模板实例化；模板快照复制后不会随模板演进隐式改变。</p>
       <div class="pe3__templates">
         <button
@@ -53,23 +60,16 @@
           <div v-for="region in nodeSummaries" :key="region.id" class="pe3__region">
             <div
               class="pe3__region-row"
-              :class="{ 'is-selected': selectedRegionId === region.id }"
+              :class="{
+                'is-selected': selectedRegionId === region.id,
+                'is-drop-append': dropHint?.regionId === region.id && dropHint?.beforeNodeId === null,
+              }"
               @click="selectRegion(region.id)"
+              @dragover.prevent="onRegionDragOver($event, region.id)"
+              @drop.prevent="onDrop($event, region.id, dropHint?.beforeNodeId ?? null)"
             >
               区域 · {{ region.id }}（{{ region.layoutType }}）
             </div>
-          <div
-            class="pe3__region-row"
-            :class="{
-              'is-selected': selectedRegionId === region.id,
-              'is-drop-append': dropHint?.regionId === region.id && dropHint?.beforeNodeId === null,
-            }"
-            @click="selectRegion(region.id)"
-            @dragover.prevent="onRegionDragOver($event, region.id)"
-            @drop.prevent="onDrop($event, region.id, dropHint?.beforeNodeId ?? null)"
-          >
-            区域 · {{ region.id }}（{{ region.layoutType }}）
-          </div>
           <div
             v-for="node in region.nodes"
             :key="node.id"
@@ -120,6 +120,23 @@
           </div>
         </section>
 
+        <!-- 画布：同源 iframe 复用预览渲染器，点击节点回传选中 -->
+        <section class="pe3__canvas">
+          <div class="pe3__canvas-head">
+            <h3>画布</h3>
+            <button data-test="reload-canvas" title="重新加载画布并同步当前选中" @click="reloadCanvas">↻ 重载</button>
+          </div>
+          <p class="pe3__hint">点击画布节点选中并编辑属性；画布与 H5 预览实时同步。</p>
+          <iframe
+            v-if="page"
+            :key="canvasNonce"
+            :src="canvasUrl"
+            class="pe3__canvas-frame"
+            data-test="canvas-frame"
+            title="低代码页面画布"
+          />
+        </section>
+
         <!-- 属性 + 校验 -->
         <section class="pe3__props">
           <h3>属性面板</h3>
@@ -127,7 +144,7 @@
           <template v-else>
             <p class="pe3__hint">{{ selectedNode.id }} · {{ selectedNode.componentType }} v{{ selectedNode.componentVersion }}</p>
             <div v-for="field in propFields" :key="field.key" class="pe3__field">
-              <label>
+              <label :title="field.description ?? undefined">
                 {{ field.key }}<em v-if="field.required">必填</em>
               </label>
               <select
@@ -150,12 +167,27 @@
                 :checked="propOf(field.key) === true"
                 @change="setProp(field.key, ($event.target as HTMLInputElement).checked)"
               />
+              <textarea
+                v-else-if="field.type === 'array' || field.type === 'object'"
+                class="pe3__json"
+                spellcheck="false"
+                :data-test="`prop-json-${field.key}`"
+                :value="jsonTextOf(field.key)"
+                @change="setJsonProp(field.key, ($event.target as HTMLTextAreaElement).value)"
+              />
               <input
                 v-else
                 type="text"
                 :value="String(propOf(field.key) ?? '')"
                 @change="setProp(field.key, ($event.target as HTMLInputElement).value)"
               />
+              <p
+                v-if="jsonFieldErrors[field.key]"
+                class="pe3__field-error"
+                :data-test="`prop-json-${field.key}-error`"
+              >
+                {{ jsonFieldErrors[field.key] }}
+              </p>
             </div>
 
             <h4>样式（组件白名单内）</h4>
@@ -200,14 +232,14 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import * as vueRouter from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { LOWCODE_TEMPLATES } from '../../../../../../packages/api-contract/src/lowcode/templates'
 import { LOWCODE_PAGE_ROUTES, findPageRoute } from '../../../../../../packages/api-contract/src/lowcode/route-registry'
 import { resolveComponent } from '../../../../../../packages/api-contract/src/lowcode/component-registry'
 import { componentPanelGroups, propFieldDescriptors, styleFieldKeys } from './panel'
 import { useLowcodeDocument } from './composables/useLowcodeDocument'
-import { appendPageDraft, createPageDraft, getPageDraft, releasePage } from '../../api/admin'
-import { createLowcodePreviewChannel } from '../../../../../../packages/api-contract/src/lowcode/preview-channel-v3'
+import { appendPageDraft, createPageDraft, getPageDraft, listPages, releasePage } from '../../api/admin'
+import { createLowcodePreviewChannel, isLowcodePreviewTapMessage } from '../../../../../../packages/api-contract/src/lowcode/preview-channel-v3'
 import { createLowcodePreviewPublisher } from './preview-sync'
 
 const route = vueRouter.useRoute()
@@ -219,13 +251,11 @@ const editor = useLowcodeDocument()
 const {
   page, dirty, selectedRegionId, selectedNodeId, selectedNode,
   nodeSummaries, validationReport: report, byteSize, canUndo, canRedo,
-  undo, redo, moveNodeTo,
+  undo, redo, moveNodeTo, markSaved,
 } = editor
 
 const pageKeyDraft = ref('')
 const titleDraft = ref('')
-const routeH5Draft = ref('')
-const routeMpDraft = ref('')
 const saving = ref(false)
 const loadingExisting = ref(false)
 const serverPageId = ref<string | null>(null)
@@ -244,7 +274,38 @@ const previewPublisher = createLowcodePreviewPublisher({
   sourceId: previewSourceId,
 })
 
-// ---------- 打开已有页面（V3 强化）：草稿清单懒加载，动态 import 避免测试台 mock 缺导出 ----------
+// ---------- 内嵌画布：同源 iframe 复用预览渲染器；点击节点回传选中，选中变化回推高亮 ----------
+const canvasNonce = ref(0)
+const canvasUrl = computed(() => `/editor-preview-v3?sourceId=${encodeURIComponent(previewSourceId)}&embed=1`)
+
+function reloadCanvas(): void {
+  canvasNonce.value += 1
+  // iframe 重新挂载后通道要重新加入，延迟补发当前选中（命中失败也无害）
+  window.setTimeout(() => previewPublisher.publishSelection(selectedNodeId.value), 300)
+  window.setTimeout(() => previewPublisher.publishSelection(selectedNodeId.value), 900)
+}
+
+function acceptCanvasTap(data: unknown): void {
+  if (!isLowcodePreviewTapMessage(data)) return
+  if (data.sourceId !== previewSourceId) return
+  selectNode(data.regionId, data.nodeId)
+}
+
+function onChannelMessage(event: { data: unknown }): void {
+  acceptCanvasTap(event.data)
+}
+
+function onEditorWindowMessage(event: MessageEvent<unknown>): void {
+  // 无弹窗句柄时（例如浏览器不支持 BroadcastChannel 的降级路径）放宽 source 校验
+  if (previewWindow.value && event.source !== previewWindow.value) return
+  acceptCanvasTap(event.data)
+}
+
+watch(selectedNodeId, (nodeId) => {
+  previewPublisher.publishSelection(nodeId)
+})
+
+// ---------- 打开已有页面：草稿清单 + 未保存确认 ----------
 interface DraftOption {
   id: string
   label: string
@@ -253,13 +314,8 @@ const draftOptions = ref<DraftOption[]>([])
 
 async function refreshDraftOptions(): Promise<void> {
   try {
-    const mod = await import('../../api/admin')
-    if (typeof mod.listPages !== 'function') {
-      draftOptions.value = []
-      return
-    }
-    const page = await mod.listPages({ limit: 50 })
-    draftOptions.value = (page.items ?? []).map((item) => ({
+    const result = await listPages({ limit: 50 })
+    draftOptions.value = (result.items ?? []).map((item) => ({
       id: item.id,
       label: `${item.name || item.key}（${item.key} · ${item.state}）`,
     }))
@@ -268,9 +324,24 @@ async function refreshDraftOptions(): Promise<void> {
   }
 }
 
-function onPickExisting(pageId: string): void {
+/** 未保存时弹确认框：resolve=放弃修改继续，reject=留在当前状态。 */
+async function confirmDiscardChanges(): Promise<boolean> {
+  if (!dirty.value) return true
+  try {
+    await ElMessageBox.confirm('当前有未保存的修改，继续将丢弃这些修改，确定？', '未保存提醒', {
+      type: 'warning',
+      confirmButtonText: '放弃修改并继续',
+      cancelButtonText: '留在本页',
+    })
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function onPickExisting(pageId: string): Promise<void> {
   if (!pageId) return
-  if (dirty.value && !window.confirm('当前有未保存的修改，打开其他页面将丢弃这些修改，确定？')) return
+  if (!(await confirmDiscardChanges())) return
   void loadExistingDraft(pageId)
 }
 
@@ -314,8 +385,6 @@ function styleSwatch(colorKey: string): string {
 function syncMetaDrafts(): void {
   pageKeyDraft.value = page.value?.pageKey ?? ''
   titleDraft.value = page.value?.pageMeta.title ?? ''
-  routeH5Draft.value = page.value?.pageMeta.route?.h5 ?? ''
-  routeMpDraft.value = page.value?.pageMeta.route?.miniProgram ?? ''
 }
 
 function onPickTemplate(templateKey: string): void {
@@ -342,13 +411,6 @@ function onPageKeyChange(): void {
 }
 function onTitleChange(): void {
   editor.updatePageMeta({ title: titleDraft.value })
-}
-// 路由草稿回调：模板绑定在区块抽屉改造中暂缺，恢复绑定时去掉 _ 前缀即可（lint 放行有意未用）。
-function _onRouteH5Change(): void {
-  editor.updatePageMeta({ routeH5: routeH5Draft.value })
-}
-function _onRouteMpChange(): void {
-  editor.updatePageMeta({ routeMiniProgram: routeMpDraft.value })
 }
 
 function selectRegion(regionId: string): void {
@@ -409,10 +471,8 @@ function onRegionDragOver(event: DragEvent, regionId: string): void {
 }
 function onDrop(event: DragEvent, regionId: string, beforeNodeId: string | null): void {
   event.preventDefault()
+  // 只接受编辑器内部 dragstart 设置的负载；外部拖入的文本不做语义猜测
   const payload = dragPayload.value
-    ?? (event.dataTransfer?.getData('text/plain')
-      ? { kind: 'move' as const, value: event.dataTransfer.getData('text/plain') }
-      : null)
   if (!payload) return
   if (payload.kind === 'insert') editor.addNode(payload.value, regionId, beforeNodeId)
   else moveNodeTo(payload.value, regionId, beforeNodeId)
@@ -472,6 +532,49 @@ function setStyle(key: string, value: unknown): void {
   if (selectedNodeId.value) editor.updateNodeStyle(selectedNodeId.value, key, value)
 }
 
+// ---------- 数组/对象属性：JSON 文本编辑（坏 JSON 拒绝写入并就地提示；类型错误交给校验面板） ----------
+// 编辑中的原文保存在 jsonDrafts：解析失败时文本框保留用户输入，不被重渲染按 props 重置。
+const jsonFieldErrors = ref<Record<string, string>>({})
+const jsonDrafts = ref<Record<string, string>>({})
+
+function jsonTextOf(key: string): string {
+  const draft = jsonDrafts.value[key]
+  if (draft !== undefined) return draft
+  const value = propOf(key)
+  if (value === undefined) return ''
+  try {
+    return JSON.stringify(value, null, 2)
+  } catch {
+    return String(value)
+  }
+}
+
+function setJsonProp(key: string, raw: string): void {
+  jsonDrafts.value = { ...jsonDrafts.value, [key]: raw }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch (error) {
+    jsonFieldErrors.value = {
+      ...jsonFieldErrors.value,
+      [key]: `不是合法 JSON：${error instanceof Error ? error.message : '解析失败'}`,
+    }
+    return
+  }
+  const nextErrors = { ...jsonFieldErrors.value }
+  delete nextErrors[key]
+  jsonFieldErrors.value = nextErrors
+  const nextDrafts = { ...jsonDrafts.value }
+  delete nextDrafts[key]
+  jsonDrafts.value = nextDrafts
+  setProp(key, parsed)
+}
+
+watch(selectedNodeId, () => {
+  jsonFieldErrors.value = {}
+  jsonDrafts.value = {}
+})
+
 let previewTimer: ReturnType<typeof setTimeout> | undefined
 
 function postPreviewState(): void {
@@ -524,7 +627,8 @@ async function persistDraft(): Promise<{ pageId: string; revision: number; versi
     serverPageId.value = draft.pageId
     serverVersion.value = draft.version ?? draft.revision
     serverRevision.value = draft.revision
-    dirty.value = false
+    markSaved()
+    void refreshDraftOptions()
     return { pageId: draft.pageId, revision: draft.revision, version: draft.version ?? draft.revision }
   } catch (error) {
     const errorRecord = error && typeof error === 'object' ? error as { httpStatus?: unknown; status?: unknown } : {}
@@ -584,22 +688,131 @@ async function loadExistingDraft(pageId: string): Promise<void> {
 
 watch([page, previewTheme], schedulePreviewBroadcast, { deep: true, immediate: true })
 
-// 未保存守卫：覆盖刷新/关闭（beforeunload）。应用内路由守卫依赖 vue-router 的
-// onBeforeRouteLeave 导出——测试台 mock 未提供（缺导出访问即抛错），为不破坏
-// 交付面测试暂缓，二期随测试替身补齐一起上。
+// 应用内导航携带 pageId 时（如从页面发布列表跳转）响应式载入；组件被复用而不重挂载也生效
+watch(() => route.query.pageId, async (value) => {
+  const pageId = typeof value === 'string' ? value.trim() : ''
+  if (!pageId || pageId === serverPageId.value) return
+  if (!(await confirmDiscardChanges())) return
+  void loadExistingDraft(pageId)
+})
+
+// 未保存离开守卫：刷新/关闭走 beforeunload；应用内路由离开走 onBeforeRouteLeave
+vueRouter.onBeforeRouteLeave(async () => confirmDiscardChanges())
+
+// ---------- 本地自动保存：编辑去抖写入 localStorage，意外关闭后可恢复；保存成功即清除 ----------
+const AUTOSAVE_STORAGE_KEY = 'feige-lowcode-v3-autosave'
+interface AutosavePayload {
+  schema: string
+  serverPageId: string | null
+  serverVersion: number | null
+  serverRevision: number | null
+  savedAt: string
+}
+const pendingRestore = ref<AutosavePayload | null>(null)
+let autosaveTimer: ReturnType<typeof setTimeout> | undefined
+
+function readAutosave(): AutosavePayload | null {
+  try {
+    const raw = window.localStorage.getItem(AUTOSAVE_STORAGE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<AutosavePayload>
+    if (typeof parsed.schema !== 'string' || parsed.schema.length === 0) return null
+    return {
+      schema: parsed.schema,
+      serverPageId: typeof parsed.serverPageId === 'string' ? parsed.serverPageId : null,
+      serverVersion: typeof parsed.serverVersion === 'number' ? parsed.serverVersion : null,
+      serverRevision: typeof parsed.serverRevision === 'number' ? parsed.serverRevision : null,
+      savedAt: typeof parsed.savedAt === 'string' ? parsed.savedAt : '',
+    }
+  } catch {
+    return null
+  }
+}
+
+function clearAutosave(): void {
+  try {
+    window.localStorage.removeItem(AUTOSAVE_STORAGE_KEY)
+  } catch {
+    // 存储不可用时静默：自动保存尽力而为
+  }
+}
+
+function writeAutosave(): void {
+  if (!page.value || !dirty.value) {
+    clearAutosave()
+    return
+  }
+  try {
+    window.localStorage.setItem(AUTOSAVE_STORAGE_KEY, JSON.stringify({
+      schema: editor.toJson(),
+      serverPageId: serverPageId.value,
+      serverVersion: serverVersion.value,
+      serverRevision: serverRevision.value,
+      savedAt: new Date().toISOString(),
+    }))
+  } catch {
+    // 配额满等写失败静默：不阻塞编辑
+  }
+}
+
+function scheduleAutosave(): void {
+  if (autosaveTimer) clearTimeout(autosaveTimer)
+  autosaveTimer = setTimeout(writeAutosave, 1000)
+}
+
+watch([page, dirty], scheduleAutosave, { deep: true })
+
+function restoreAutosave(): void {
+  const autosave = pendingRestore.value
+  if (!autosave) return
+  const loaded = editor.loadFromJson(autosave.schema)
+  if (!loaded.ok) {
+    ElMessage.error(loaded.message)
+    discardAutosave()
+    return
+  }
+  serverPageId.value = autosave.serverPageId
+  serverVersion.value = autosave.serverVersion
+  serverRevision.value = autosave.serverRevision
+  // 恢复的是未保存的工作，置脏提示尽快落库
+  dirty.value = true
+  syncMetaDrafts()
+  pendingRestore.value = null
+  clearAutosave()
+}
+
+function discardAutosave(): void {
+  pendingRestore.value = null
+  clearAutosave()
+}
 
 onMounted(() => {
   window.addEventListener('keydown', onKeyDown)
   window.addEventListener('beforeunload', onBeforeUnload)
+  previewChannel?.addEventListener('message', onChannelMessage)
+  window.addEventListener('message', onEditorWindowMessage)
   void refreshDraftOptions()
   const pageId = typeof route.query.pageId === 'string' ? route.query.pageId.trim() : ''
-  if (pageId) void loadExistingDraft(pageId)
+  if (pageId) {
+    void loadExistingDraft(pageId)
+  } else {
+    const autosave = readAutosave()
+    if (autosave) pendingRestore.value = autosave
+  }
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeyDown)
   window.removeEventListener('beforeunload', onBeforeUnload)
+  previewChannel?.removeEventListener('message', onChannelMessage)
+  window.removeEventListener('message', onEditorWindowMessage)
   if (previewTimer) clearTimeout(previewTimer)
+  // 卸载时去抖未到期：有未保存修改立即落盘，避免应用内切换丢自动保存
+  if (autosaveTimer) {
+    clearTimeout(autosaveTimer)
+    autosaveTimer = undefined
+    writeAutosave()
+  }
   previewWindow.value = null
   previewChannel?.close()
 })
@@ -622,8 +835,16 @@ onBeforeUnmount(() => {
 .pe3__preview-theme { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: #606266; }
 .pe3__preview-theme select { padding: 4px 6px; border: 1px solid #dcdfe6; border-radius: 4px; }
 .pe3__primary { background: #1677ff; color: #fff; border: none; border-radius: 4px; padding: 6px 16px; cursor: pointer; }
-.pe3__columns { display: grid; grid-template-columns: 280px 240px 1fr; gap: 12px; align-items: start; }
-.pe3__tree, .pe3__panel, .pe3__props { border: 1px solid #ebeef5; border-radius: 8px; padding: 12px; background: #fff; }
+.pe3__columns { display: grid; grid-template-columns: 260px 220px minmax(320px, 1fr) 340px; gap: 12px; align-items: start; }
+.pe3__tree, .pe3__panel, .pe3__canvas, .pe3__props { border: 1px solid #ebeef5; border-radius: 8px; padding: 12px; background: #fff; }
+.pe3__canvas { display: flex; flex-direction: column; gap: 6px; }
+.pe3__canvas-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.pe3__canvas-head h3 { margin: 0; }
+.pe3__canvas-head button { border: 1px solid #dcdfe6; border-radius: 4px; background: #fff; cursor: pointer; padding: 2px 8px; font-size: 12px; }
+.pe3__canvas-frame { width: 100%; height: min(72vh, 900px); border: 1px solid #dcdfe6; border-radius: 6px; background: #f5f6fa; }
+.pe3__restore { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; padding: 10px 12px; border: 1px solid #f3d19e; border-radius: 6px; background: #fdf6ec; font-size: 13px; }
+.pe3__restore button { border: 1px solid #dcdfe6; border-radius: 4px; background: #fff; cursor: pointer; padding: 4px 10px; }
+.pe3__restore button[data-test='restore-accept'] { border-color: #1677ff; color: #1677ff; }
 .pe3__region-row, .pe3__node-row { display: flex; justify-content: space-between; gap: 8px; padding: 4px 8px; border-radius: 4px; cursor: pointer; font-size: 13px; }
 .pe3__region-row { background: #f5f7fa; margin-top: 6px; font-weight: 600; }
 .pe3__node-row { margin: 2px 0 2px 16px; }
@@ -636,11 +857,13 @@ onBeforeUnmount(() => {
 .pe3__component-item { display: inline-flex; gap: 4px; align-items: center; margin: 2px 4px 2px 0; padding: 4px 10px; border: 1px solid #dcdfe6; border-radius: 4px; background: #fff; cursor: pointer; font-size: 12px; }
 .pe3__component-item:hover { border-color: #1677ff; }
 .pe3__component-item em { font-style: normal; color: #e6a23c; }
-.pe3__field { display: flex; align-items: center; gap: 8px; margin: 4px 0; font-size: 13px; }
+.pe3__field { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0; font-size: 13px; }
 .pe3__field label { width: 130px; color: #606266; }
 .pe3__field em { font-style: normal; color: #f56c6c; margin-left: 4px; }
 .pe3__field input[type='text'], .pe3__field input[type='number'] { flex: 1; padding: 4px 8px; border: 1px solid #dcdfe6; border-radius: 4px; }
 .pe3__field select { flex: 1; padding: 4px; }
+.pe3__field textarea.pe3__json { flex: 1 100%; min-height: 72px; padding: 6px 8px; border: 1px solid #dcdfe6; border-radius: 4px; font: 12px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; resize: vertical; }
+.pe3__field-error { flex: 1 100%; margin: 0; color: #f56c6c; font-size: 12px; }
 .pe3__color { width: 40px; height: 28px; padding: 0 2px; border: 1px solid #dcdfe6; border-radius: 4px; background: none; flex: none; }
 .pe3__shortcut-hint { color: #909399; font-size: 11px; margin: 6px 0 0; }
 .pe3__issues { list-style: none; margin: 0; padding: 0; max-height: 260px; overflow: auto; }

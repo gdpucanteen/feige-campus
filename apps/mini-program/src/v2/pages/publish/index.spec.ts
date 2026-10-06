@@ -539,6 +539,7 @@ describe('v2 发帖页 · 图片类型真实上传', () => {
       threadRootId: string
       state: string
       selectKind: (kind: string) => void
+      pollOptionInputs: string[]
     }
     vm.form.kind = 'POST'
     vm.form.body = '串的第二段'
