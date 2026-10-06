@@ -36,6 +36,7 @@
         <view class="v2-profile__card-head">
           <view class="v2-profile__card-chip"><view class="feige-i feige-i-wallet-indigo v2-profile__card-glyph" /></view>
           <text class="v2-profile__card-title">钱包</text>
+          <text class="v2-profile__card-link feige-press" @tap.stop="openWallet">充值 / 账单 ›</text>
           <text v-if="walletError" class="v2-profile__card-error">{{ walletError }}</text>
         </view>
         <view v-if="wallet" class="v2-profile__wallet">
@@ -197,6 +198,11 @@ function goSettings(): void {
 
 function goSecurity(): void {
   Taro.navigateTo({ url: '/v2/pages/security/index' })
+}
+
+/** 钱包卡 → 钱包页（余额/充值/账单，pages-trade 子包）。 */
+function openWallet(): void {
+  Taro.navigateTo({ url: '/v2/pages-trade/wallet/index' })
 }
 
 function go(url: string): void {

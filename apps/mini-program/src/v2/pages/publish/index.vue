@@ -703,12 +703,14 @@ defineExpose({
   &__panel { display: flex; flex-direction: column; gap: 24rpx; }
   /* ── Threads 式顶部操作条 ── */
   &__topbar { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; margin-bottom: 24rpx; }
-  &__cancel { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); }
+  &__cancel { flex-shrink: 0; font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); }
   &__post-btn {
+    width: auto; flex-shrink: 0;
     margin: 0; padding: 0 40rpx; height: 64rpx; line-height: 64rpx;
     background: var(--feige-text); color: var(--feige-bg);
     border: 0; border-radius: var(--feige-radius-full);
     font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 700;
+    white-space: nowrap;
     &::after { border: 0; }
     &[disabled] { opacity: 0.35; }
   }
@@ -718,6 +720,14 @@ defineExpose({
     width: 100%; min-height: 420rpx; padding: 8rpx 0;
     background: transparent; border: 0;
     font-size: calc(30rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.55; box-sizing: border-box;
+    /* H5：Taro 会把 textarea 标签选择器改写为外层 taro-textarea-core，
+       内层真正的 <textarea class="taro-textarea"> 需要用类选择器穿透（UA 白底根因） */
+    .taro-textarea {
+      background: transparent; border: 0; outline: none; resize: none;
+      width: 100%; min-height: inherit;
+      font: inherit; color: var(--feige-text); line-height: inherit;
+      &::placeholder { color: var(--feige-text-tertiary); }
+    }
   }
   /* ── # 内联话题联想（Threads 对齐） ── */
   &__topic-suggest {
@@ -736,9 +746,16 @@ defineExpose({
   &__topic-suggest-count { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
   &__input {
     height: 88rpx; padding: 0 28rpx;
+    display: flex; align-items: center;
     background: var(--feige-surface-muted);
     border: 2rpx solid transparent; border-radius: var(--feige-radius-md);
     font-size: calc(29rpx * var(--feige-font-scale, 1)); box-sizing: border-box; color: var(--feige-text);
+    /* H5：穿透原生 input 的 UA 样式（同 textarea） */
+    input {
+      flex: 1; min-width: 0; height: 100%; background: transparent; border: 0; outline: none; padding: 0;
+      font: inherit; color: var(--feige-text);
+      &::placeholder { color: var(--feige-text-tertiary); }
+    }
   }
   /* ── Threads 式底部工具行 ── */
   &__toolbar {
@@ -827,11 +844,13 @@ defineExpose({
   }
 
   &__kinds {
+    flex: 1 1 auto;
     display: flex; gap: 6rpx; padding: 6rpx;
     background: var(--feige-surface-muted); border-radius: var(--feige-radius-full);
   }
   &__kind {
     flex: 1; text-align: center; padding: 14rpx 0; border-radius: var(--feige-radius-full);
+    white-space: nowrap;
     font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary);
     transition: color 120ms ease, background-color 120ms ease;
     &--active { background: var(--feige-surface); color: var(--feige-primary); box-shadow: 0 2rpx 8rpx rgba(16, 24, 40, 0.08); }
@@ -854,9 +873,11 @@ defineExpose({
   }
   &__input {
     height: 88rpx; padding: 0 28rpx;
+    display: flex; align-items: center;
     background: var(--feige-surface); border: 1rpx solid var(--feige-border);
     border-radius: var(--feige-radius-md); font-size: calc(29rpx * var(--feige-font-scale, 1)); box-sizing: border-box;
     color: var(--feige-text);
+    input { flex: 1; min-width: 0; height: 100%; background: transparent; border: 0; outline: none; padding: 0; font: inherit; }
   }
   &__textarea {
     width: 100%; height: 380rpx; padding: 26rpx 28rpx;

@@ -53,6 +53,8 @@ export default defineAppConfig({
         'listing-publish/index',
         'rider-onboarding/index',
         'membership/index',
+        // 钱包页（2026-10-06）：余额 + 充值 + 账单流水
+        'wallet/index',
       ],
     },
   ],
