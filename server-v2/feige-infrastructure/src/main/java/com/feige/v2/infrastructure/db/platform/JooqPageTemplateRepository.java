@@ -223,6 +223,19 @@ public final class JooqPageTemplateRepository implements PageTemplateRepository 
                 .fetch(this::mapRevision);
     }
 
+    @Override
+    public List<PageModel.RevisionSummary> revisionSummaries(PublicId templateId, int limit) {
+        return dsl.select(R_REVISION, R_CREATED_BY, R_CREATED_AT)
+                .from(REVISION)
+                .where(R_TEMPLATE.eq(bytes(templateId)))
+                .orderBy(R_REVISION.desc())
+                .limit(limit)
+                .fetch(row -> new PageModel.RevisionSummary(
+                        requireColumn(row.get(R_REVISION), "revision", "PageRevision", null),
+                        requireColumn(id(row.get(R_CREATED_BY)), "created_by", "PageRevision", null),
+                        requireInstant(row.get(R_CREATED_AT), "created_at", "PageRevision", null)));
+    }
+
     // ------------------------------------------------------------ release
 
     @Override
