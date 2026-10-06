@@ -12,6 +12,8 @@ import { parse } from 'yaml'
 import {
   LOWCODE_SCHEMA_LIMITS,
   LOWCODE_SCHEMA_VERSION,
+  LOWCODE_SCHEMA_VERSIONS,
+  upgradeSchemaVersion,
   utf8ByteLength,
   validateLowcodePageSchema,
 } from '../src/lowcode/page-schema-v3'
@@ -83,6 +85,15 @@ function codesOf(input: unknown): string[] {
   const result = validateLowcodePageSchema(input)
   expect(result.ok).toBe(false)
   return (result as { ok: false; issues: { code: string; path: string }[] }).issues.map((i) => i.code)
+}
+
+function pathOf(input: unknown, code: string): string {
+  const result = validateLowcodePageSchema(input)
+  expect(result.ok).toBe(false)
+  const issue = (result as { ok: false; issues: { code: string; path: string }[] }).issues
+    .find((i) => i.code === code)
+  expect(issue, `issue ${code} 不存在`).toBeDefined()
+  return issue!.path
 }
 
 describe('Lowcode Page Schema v3', () => {
@@ -190,6 +201,46 @@ describe('Lowcode Page Schema v3', () => {
     expect(codesOf(schema)).toContain('DANGEROUS_CONTENT')
   })
 
+  it('3.1 容器嵌套合法且递归校验子节点', () => {
+    const schema = baseSchema()
+    schema.schemaVersion = '3.1'
+    const region = (schema.regions as Json[])[0]
+    const childId = 'nested-title'
+    ;((region.nodes as Json[])[0] as Json).nodes = [
+      { id: childId, componentType: 'text', componentVersion: '1.0.0', props: { content: '容器内文本' }, events: [], visibleWhen: null },
+    ]
+    const first = validateLowcodePageSchema(schema)
+    expect(first.ok).toBe(true)
+    // 子节点的未知字段同样被递归拒绝
+    ;((((region.nodes as Json[])[0] as Json).nodes as Json[])[0] as Json).ghost = 1
+    expect(codesOf(schema)).toContain('UNKNOWN_FIELD')
+    expect(pathOf(schema, 'UNKNOWN_FIELD')).toContain('nodes[0].nodes[0].ghost')
+  })
+
+  it('容器嵌套超过深度上限被拒绝', () => {
+    const schema = baseSchema()
+    schema.schemaVersion = '3.1'
+    const region = (schema.regions as Json[])[0]
+    const makeContainer = (id: string, depth: number): Json => ({
+      id, componentType: 'container', componentVersion: '1.0.0',
+      props: {}, events: [], visibleWhen: null,
+      ...(depth === 0 ? {} : { nodes: [makeContainer(`${id}-d${depth}`, depth - 1)] }),
+    })
+    ;(region.nodes as Json[])[0] = makeContainer('deep-root', LOWCODE_SCHEMA_LIMITS.MAX_NODE_DEPTH)
+    expect(codesOf(schema)).toContain('NODE_DEPTH_EXCEEDED')
+  })
+
+  it('upgradeSchemaVersion：含容器升 3.1，纯 3.0 文档保持不变', () => {
+    const withContainer = baseSchema() as unknown as { schemaVersion: string; regions: Json[] }
+    ;((withContainer.regions[0] as Json).nodes as Json[]).push({
+      id: 'box', componentType: 'container', componentVersion: '1.0.0', props: {}, events: [], visibleWhen: null, nodes: [],
+    })
+    expect(upgradeSchemaVersion(withContainer).schemaVersion).toBe('3.1')
+
+    const plain = baseSchema() as unknown as { schemaVersion: string }
+    expect(upgradeSchemaVersion(plain).schemaVersion).toBe('3.0')
+  })
+
   it('错误 schemaVersion 被拒绝', () => {
     const schema = baseSchema()
     schema.schemaVersion = '2.0'
@@ -253,9 +304,20 @@ describe('Lowcode Page Schema v3', () => {
 describe('openapi.yaml Lowcode* 与校验器同步', () => {
   const schemas = (doc.components as Json).schemas as Json
 
-  it('schemaVersion 冻结值一致', () => {
+  it('schemaVersion 冻结值一致（兼容解析器集合 3.0/3.1）', () => {
     const v3 = schemas.LowcodePageSchemaV3 as Json
-    expect((v3.properties as Json).schemaVersion).toEqual({ type: 'string', enum: [LOWCODE_SCHEMA_VERSION] })
+    expect((v3.properties as Json).schemaVersion).toEqual(
+      expect.objectContaining({ type: 'string', enum: [...LOWCODE_SCHEMA_VERSIONS] }),
+    )
+    expect(LOWCODE_SCHEMA_VERSIONS).toContain(LOWCODE_SCHEMA_VERSION)
+  })
+
+  it('节点递归字段与深度上限两侧一致', () => {
+    const node = schemas.LowcodeComponentNode as Json
+    const nodes = (node.properties as Json).nodes as Json
+    expect((nodes as Json).maxItems).toBe(LOWCODE_SCHEMA_LIMITS.MAX_NODES_PER_REGION)
+    expect((nodes.items as Json)['$ref']).toBe('#/components/schemas/LowcodeComponentNode')
+    expect((LOWCODE_SCHEMA_LIMITS as unknown as Json).MAX_NODE_DEPTH).toBeDefined()
   })
 
   it('关键上限两侧一致', () => {

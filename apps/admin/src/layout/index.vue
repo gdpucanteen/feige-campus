@@ -85,6 +85,17 @@
           <span class="header-title">{{ t('admin.adminPanel') }}</span>
         </div>
         <div class="header-right">
+          <!-- 暗色/亮色模式切换：auto → dark → light 循环 -->
+          <button
+            class="collapse-btn"
+            :title="themeToggleTitle"
+            @click="appStore.toggleDarkMode()"
+          >
+            <el-icon size="18">
+              <Sunny v-if="appStore.isDark" />
+              <Moon v-else />
+            </el-icon>
+          </button>
           <LanguageSwitcher variant="dropdown" />
           <el-dropdown @command="handleCommand">
             <div class="user-info">
@@ -144,7 +155,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { HomeFilled, Fold, Expand, ArrowDown, User, SwitchButton } from '@element-plus/icons-vue'
+import { HomeFilled, Fold, Expand, ArrowDown, User, SwitchButton, Sunny, Moon } from '@element-plus/icons-vue'
 import { routes } from '@/router'
 import { ElMessage } from 'element-plus'
 import { useAppStore } from '@/stores'
@@ -183,6 +194,13 @@ const adminName = ref('')
 
 const adminUser = computed(() => adminName.value || t('admin.administrator'))
 const adminInitial = computed(() => adminUser.value.slice(0, 1).toUpperCase())
+
+const themeToggleTitle = computed(() => {
+  const pref = appStore.themePreference
+  if (pref === 'dark') return '当前暗色 → 切亮色'
+  if (pref === 'light') return '当前亮色 → 切暗色'
+  return '当前跟随系统 → 切暗色'
+})
 
 const handleCommand = (cmd: string) => {
   if (cmd === 'logout') {

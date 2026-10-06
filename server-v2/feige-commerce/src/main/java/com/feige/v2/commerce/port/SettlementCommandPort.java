@@ -18,11 +18,22 @@ public interface SettlementCommandPort {
     Outcome submit(SettlementCommand command);
 
     /**
-     * 领取待处理命令（PENDING，按请求时间先进先出），供资金侧 worker 轮询。
-     * 这是读取而不是抢占式租约：并发消费的重复执行由资金侧 {@code businessEventId}
-     * 唯一索引（幂等重放）与 {@link #markApplied} 的条件更新（终态裁决）共同收敛。
+     * 抢占式领取一批到期的 PENDING 命令（fullaudit-20261006 D-FA-033）：写租约
+     * （{@code lease_owner/lease_until}）并累计 attempts，多副本按租约互斥。
+     * 旧实现是"人人可读同批行"的裸 SELECT——重复执行全靠资金侧幂等兜底，
+     * 回执重放与告警噪音随副本数线性放大。
+     *
+     * <p>租约到期仍未终态的行可被任意副本重新领取（进程崩溃的自愈通道）。
      */
-    List<SettlementCommand> claimPending(int batch);
+    List<SettlementCommand> claimPending(String workerId, int batch);
+
+    /**
+     * 处理失败后的归还：清租约让命令下一轮重新可领取；attempts 已达预算时转
+     * REJECTED（{@link #submit} 对 REJECTED 行的条件复位是既有的人工重投通道）。
+     *
+     * @return true=已归还待重试；false=预算耗尽已转 REJECTED，等人工介入
+     */
+    boolean releaseClaim(String workerId, String businessEventId);
 
     /** 命令已被资金侧成功应用：PENDING→APPLIED 条件更新，0 行=已被并发处理，返回 false。 */
     boolean markApplied(String businessEventId);

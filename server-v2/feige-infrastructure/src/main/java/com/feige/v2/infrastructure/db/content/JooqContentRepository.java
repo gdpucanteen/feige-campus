@@ -491,9 +491,15 @@ public final class JooqContentRepository implements ContentRepository {
                     ? ID.gt(bytes(decodeCursor(query.cursor())))
                     : ID.lt(bytes(decodeCursor(query.cursor()))));
         }
+        // 串文叙事序 = created_at 升序 + id 决胜（fullaudit-20261006 D-FA-094）：
+        // UUIDv7 同毫秒内 rand 位随机，单靠 id 升序时同毫秒发布的两帖叙事序随机翻转；
+        // created_at 是 DATETIME(6) 微秒精度，正常时钟下严格区分创建次序。
+        List<org.jooq.OrderField<?>> ordering = query.scope() == ContentListQuery.Scope.THREAD
+                ? List.of(CREATED_AT.asc(), ID.asc())
+                : List.of(ID.desc());
         List<Record> rows = dsl.select(COLUMNS).from(CONTENT)
                 .where(conditions)
-                .orderBy(query.scope() == ContentListQuery.Scope.THREAD ? ID.asc() : ID.desc())
+                .orderBy(ordering)
                 .limit(query.limit() + 1L)
                 .fetch();
         CursorPage<ContentRecord> page = pageOf(hydrate(rows), query.limit(),

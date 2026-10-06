@@ -202,7 +202,7 @@ class EventDeliveryIT {
     }
 
     @Test
-    @DisplayName("RETRY → nack(requeue=true) → broker 真实重投 → 处理器第二次成功")
+    @DisplayName("RETRY → nack(requeue=true) → broker 真实重投 → 处理器第二次成功（回退语义钉：拓扑异常时的兜底路径）")
     void retryIsRedeliveredByBroker() throws Exception {
         String eventId = UUID.randomUUID().toString();
         publish(eventId, "retry-order-" + eventId);
@@ -220,6 +220,39 @@ class EventDeliveryIT {
         InboxConsumerTemplate.Result second = decodeConsumeAndAck(redelivered);
         assertThat(second).isEqualTo(InboxConsumerTemplate.Result.PROCESSED);
         assertThat(handledEventIds.stream().filter(id -> id.equals(eventId)).count()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("延迟重投（D-FA-030 后半）：RETRY 经 <queue>.wait TTL 等待队列回到工作队列，第二次成功且恰好生效一次")
+    void delayedRetryGoesThroughWaitQueue() throws Exception {
+        String eventId = UUID.randomUUID().toString();
+        publish(eventId, "retry-order-" + eventId);
+
+        Received first = basicGet(WORK_QUEUE, 5_000);
+        assertThat(first).isNotNull();
+        assertThat(decodeAndConsume(first.message()))
+                .as("注入的暂时性故障必须表现为 RETRY").isEqualTo(InboxConsumerTemplate.Result.RETRY);
+
+        // 监听器同款：retryViaWaitQueue 幂等声明 wait 队列（本用例故意不预建——验证自愈创建）、
+        // 原件（body/headers 原样）发布进 wait、ack 原消息。TTL 5s 到期由 DLX（默认交换器）
+        // 按 routing key 送回工作队列。
+        RabbitAckProtocol.retryViaWaitQueue(channel, first.deliveryTag(), WORK_QUEUE,
+                first.message().getBody(), first.message().getMessageProperties().getHeaders());
+
+        // TTL 未到：工作队列为空（消息在 wait 里等退避）
+        assertThat(basicGet(WORK_QUEUE, 1_000)).as("TTL 未到不得提前回工作队列").isNull();
+
+        // TTL 到期：回到工作队列，第二次消费成功
+        Received redelivered = null;
+        for (int attempt = 0; attempt < 30 && redelivered == null; attempt++) {
+            redelivered = basicGet(WORK_QUEUE, 500);
+        }
+        assertThat(redelivered).as("TTL 到期后必须由 DLX 送回工作队列").isNotNull();
+
+        InboxConsumerTemplate.Result second = decodeConsumeAndAck(redelivered);
+        assertThat(second).isEqualTo(InboxConsumerTemplate.Result.PROCESSED);
+        assertThat(handledEventIds.stream().filter(id -> id.equals(eventId)).count())
+                .as("延迟重投后业务恰好生效一次").isEqualTo(1);
     }
 
     @Test
