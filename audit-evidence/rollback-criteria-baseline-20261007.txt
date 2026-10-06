@@ -1,0 +1,24 @@
+# §8 回滚判据 staging 读数预演（观察窗口基线）— 2026-10-07
+
+按 `V2-RELEASE-CHECKLIST` §8 的六条关写判据，从 staging Prometheus
+（feige-v2-prometheus:9090，容器内直查）逐条拉当轮 instant 读数。
+观察窗口开启时的对照基线，**不构成窗口本身**。
+
+| 判据（告警） | 表达式口径 | 当轮读数 | 判定 |
+|---|---|---|---|
+| V2LedgerImbalance | `increase(feige_v2_ledger_imbalance_total[5m])` | **空序列**（无数据点=未发生） | ✅ |
+| V2PaymentCallbackSignatureFailure | 验签失败率 `[3m]` | **空序列**（staging 无真实回调流量） | ✅（窗口期以真实流量复测） |
+| V2TenantMismatchRate | 命中率 `[5m]` | **空序列** | ✅（同上） |
+| V2InboxPayloadConflict | `increase(...[5m])` | **空序列** | ✅ |
+| V2DlqNotEmpty | `rabbitmq_queue_messages_ready{queue=~"feige\.v2\..*dlq"}` | **firing**：notify.dlq=3（已分诊归并行通知批次，见 staging-dlq-triage-20261007.txt） | ⚠ 归属方处置后转绿 |
+| V2OutboxOldestAgeExceedsRPO | `max(feige_v2_outbox_oldest_pending_seconds)` | **0 秒**（阈值 300） | ✅ |
+
+另（消费期日志哨兵，§8 要求窗口内人工查一次）：应用日志 `unknown delivery tag`
+须为 0 条——属切换窗口内动作，本轮未代跑（staging 现役镜像早于最新批次，读数代表性有限）。
+
+## 备注
+
+- staging 当前部署镜像 `staging-20261005`（升级栈已收口批次）；并行会话后续批次
+  落定并重新部署后，本表应在观察窗口开启时重拉。
+- 空序列与 0 的区别如实记录：回调/租户两条在无流量时无序列，窗口期必须以真实
+  流量读数为准——这正是 §8 要求"窗口内人工盯"的原因。
