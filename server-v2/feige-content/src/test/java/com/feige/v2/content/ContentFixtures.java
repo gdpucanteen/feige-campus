@@ -81,7 +81,13 @@ public final class ContentFixtures {
 
     public static final class World {
 
-        public final TimeProvider time = TimeProvider.fixed(Instant.parse("2026-09-18T10:00:00Z"));
+        /**
+         * 可前进的时钟（fullaudit-20261006 D-FA-094）：串文链读按 created_at 排叙事序，
+         * 固定时钟让同批发布的 created_at 全等、排序跌回 id 决胜——而 UUIDv7 同毫秒内
+         * rand 位随机不保创建序，测试因此抖红。需要确定叙事序的用例自行 advance。
+         */
+        public final TimeProvider.MutableTimeProvider time =
+                TimeProvider.mutable(Instant.parse("2026-09-18T10:00:00Z"));
         public final InMemoryContentRepository contents = new InMemoryContentRepository();
         public final InMemoryPolicyRepository policies = new InMemoryPolicyRepository(time);
         public final InMemoryAuthorPort authors = new InMemoryAuthorPort();
@@ -258,9 +264,13 @@ public final class ContentFixtures {
                     .filter(content -> query.topicId() == null || content.topicIds().contains(query.topicId()))
                     .filter(content -> query.threadRootId() == null
                             || query.threadRootId().equals(content.threadRootId()))
-                    // 串是叙事顺序：THREAD 范围按 id 升序（UUIDv7 时间正序），其余范围维持倒序
+                    // 串是叙事顺序：THREAD 范围按 created_at 升序、id 决胜（fullaudit-20261006
+                    // D-FA-094——UUIDv7 同毫秒 rand 位随机，单靠 id 升序叙事序会随机翻转）；
+                    // 其余范围维持倒序
                     .sorted((left, right) -> query.scope() == ContentListQuery.Scope.THREAD
-                            ? PublicId.compare(left.id(), right.id())
+                            ? left.createdAt().equals(right.createdAt())
+                                    ? PublicId.compare(left.id(), right.id())
+                                    : left.createdAt().isBefore(right.createdAt()) ? -1 : 1
                             : PublicId.compare(right.id(), left.id()))
                     .toList();
             return CursorPage.of(matched, null);

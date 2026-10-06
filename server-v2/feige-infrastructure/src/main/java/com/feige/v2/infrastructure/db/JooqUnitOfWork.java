@@ -5,6 +5,8 @@ import java.util.function.Supplier;
 
 import com.feige.v2.kernel.tx.UnitOfWork;
 import org.jooq.DSLContext;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * {@link UnitOfWork} 的 jOOQ 实现：以 {@link DSLContext} 的事务模板包裹应用层动作。
@@ -29,6 +31,8 @@ import org.jooq.DSLContext;
  * 以为自己是外层，于是又回到上面那个 {@code Cannot commit transaction}。
  */
 public final class JooqUnitOfWork implements UnitOfWork {
+
+    private static final Logger log = LoggerFactory.getLogger(JooqUnitOfWork.class);
 
     private final DSLContext dsl;
     private final ThreadLocal<Integer> depth = ThreadLocal.withInitial(() -> 0);
@@ -62,8 +66,17 @@ public final class JooqUnitOfWork implements UnitOfWork {
             afterCommitActions.remove();
             depth.remove();
             // 提交成功才执行回调；回滚路径丢弃（幽灵副作用比丢失副作用更危险）。
+            // 回调彼此隔离且不得外溢（fullaudit-20261006 D-FA-032）：此刻事务已提交，
+            // 回调抛错改写对外结果等于把已成功的操作报成 500；一个回调失败也不能吞掉排在其后的回调。
             if (committed) {
-                pending.forEach(Runnable::run);
+                for (Runnable pendingCallback : pending) {
+                    try {
+                        pendingCallback.run();
+                    } catch (RuntimeException callbackFailure) {
+                        log.error("afterCommit 回调失败（事务已提交，仅记录不外溢）；本轮共 {} 个回调",
+                                pending.size(), callbackFailure);
+                    }
+                }
             }
         }
     }

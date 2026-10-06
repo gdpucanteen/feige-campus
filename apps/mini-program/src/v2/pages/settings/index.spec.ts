@@ -179,6 +179,39 @@ describe('v2 隐私设置页', () => {
     wrapper.unmount()
   })
 
+  it('两个 kind 快速切换（D-FA-081）：在途写入落地后检测到偏离，用最新集合重发，服务端终态不丢切换', async () => {
+    let releaseStalePut: (value: { mutedKinds: string[] }) => void = vi.fn()
+    // 第一笔 PUT 挂住（模拟在途）；第二笔返回收敛投影
+    contentApi.updateNotificationPreferences
+      .mockImplementationOnce(() => new Promise((resolve) => { releaseStalePut = resolve }))
+      .mockResolvedValueOnce({ mutedKinds: ['LIKE', 'FOLLOW'] })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      mutedKinds: Set<string>
+      toggleNotificationKind: (kind: string) => Promise<void>
+    }
+
+    const firstWrite = vm.toggleNotificationKind('LIKE')
+    await flushPromises()
+    // 第一笔在途时切第二个 kind：乐观集合 {LIKE, FOLLOW}，但不另发 PUT（在途唯一）
+    await vm.toggleNotificationKind('FOLLOW')
+    expect(contentApi.updateNotificationPreferences).toHaveBeenCalledTimes(1)
+
+    // 第一笔带着过期快照 ['LIKE'] 回来：不能落地覆盖用户在途切换，
+    // 必须检测偏离并以最新集合重发
+    releaseStalePut({ mutedKinds: ['LIKE'] })
+    await firstWrite
+    await flushPromises()
+
+    expect(contentApi.updateNotificationPreferences).toHaveBeenCalledTimes(2)
+    expect(contentApi.updateNotificationPreferences).toHaveBeenLastCalledWith({
+      mutedKinds: ['LIKE', 'FOLLOW'],
+    })
+    expect(vm.mutedKinds.has('LIKE')).toBe(true)
+    expect(vm.mutedKinds.has('FOLLOW')).toBe(true)
+    wrapper.unmount()
+  })
+
   it('通知退订加载失败：偏好卡内联错误可重试，不拖垮整页隐私表单', async () => {
     contentApi.getNotificationPreferences.mockRejectedValueOnce(new V2ApiError({
       code: 'AUTH_TOKEN_EXPIRED', number: 10_001, httpStatus: 401,

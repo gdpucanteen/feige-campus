@@ -253,6 +253,20 @@ public final class JooqPaymentOrderRepository implements PaymentOrderRepository 
                 .fetch(this::map).stream().findFirst();
     }
 
+    @Override
+    public List<PaymentOrder> findLiveByBiz(long tenantId, String bizType, PublicId bizId) {
+        Objects.requireNonNull(bizType, "bizType");
+        Objects.requireNonNull(bizId, "bizId");
+        // 同 biz 的支付单是个位数：终态过滤放 Java 侧（isFinal 单一真源），SQL 只按 biz 定位。
+        return dsl.select(COLUMNS).from(ORDER)
+                .where(TENANT.eq(tenantId))
+                .and(BIZ_TYPE.eq(bizType))
+                .and(BIZ_ID.eq(MoneyValues.bytes(bizId)))
+                .fetch(this::map).stream()
+                .filter(order -> !order.state().isFinal())
+                .toList();
+    }
+
     private PaymentOrder map(Record row) {
         PublicId orderId = requireColumn(id(row.get(ID)), "id", "支付订单", null);
         String currency = requireColumn(row.get(CURRENCY), "currency", "支付订单", orderId);

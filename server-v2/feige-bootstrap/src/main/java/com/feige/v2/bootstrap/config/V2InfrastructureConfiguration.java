@@ -169,6 +169,13 @@ public class V2InfrastructureConfiguration {
     }
 
     @Bean
+    com.feige.v2.bootstrap.event.OutboxPurgeWorker outboxPurgeWorker(
+            OutboxRepository outbox, TimeProvider time,
+            @Value("${feige.v2.events.outbox.purge.retention-days:14}") long retentionDays) {
+        return new com.feige.v2.bootstrap.event.OutboxPurgeWorker(outbox, time, Duration.ofDays(retentionDays));
+    }
+
+    @Bean
     OutboxAppenders.Appender outboxAppender(OutboxRepository outbox, JacksonEventCodec codec, TimeProvider time) {
         return new OutboxAppenders.Appender(outbox, codec, time);
     }

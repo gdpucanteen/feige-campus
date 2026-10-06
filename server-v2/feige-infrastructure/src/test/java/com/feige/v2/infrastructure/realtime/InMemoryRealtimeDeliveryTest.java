@@ -251,4 +251,40 @@ class InMemoryRealtimeDeliveryTest {
                 .containsExactlyInAnyOrder("滞留一", "滞留二");
         release.countDown();
     }
+
+    @Test
+    @DisplayName("断线重连风暴：同一收件人多线程并发注册，终态恰一个活跃会话（D-FA-074）")
+    void concurrentRegistrationsLeaveExactlyOneSession() throws InterruptedException {
+        InMemoryRealtimeDelivery delivery = new InMemoryRealtimeDelivery(self, time);
+        int threads = 8;
+        int roundsPerThread = 25;
+        java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(threads);
+        List<Throwable> failures = new CopyOnWriteArrayList<>();
+
+        for (int thread = 0; thread < threads; thread++) {
+            final long baseGeneration = thread * 1000L + 1;
+            new Thread(() -> {
+                try {
+                    start.await();
+                    for (int round = 0; round < roundsPerThread; round++) {
+                        delivery.registerSession(token(self, baseGeneration + round), payload -> true);
+                    }
+                } catch (Throwable failure) {
+                    failures.add(failure);
+                } finally {
+                    done.countDown();
+                }
+            }).start();
+        }
+        start.countDown();
+        assertThat(done.await(30, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+
+        assertThat(failures).as("并发注册全程无异常").isEmpty();
+        assertThat(delivery.localSessionCount())
+                .as("顶替原子化后，同一收件人只留一个活跃会话，泄漏线程在结构上不可能")
+                .isEqualTo(1);
+        assertThat(delivery.routeOf(recipient)).isPresent();
+        delivery.close();
+    }
 }

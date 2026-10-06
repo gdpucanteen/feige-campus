@@ -45,7 +45,11 @@ const CODE_EXT = new Set(['.java', '.ts', '.tsx', '.js', '.mjs', '.cjs', '.vue',
 const RULES = [
     {
         id: 'V1_ROUTE',
-        pattern: /["'`(]\/v1\/[a-z0-9_/-]+/gi,
+        // 引号后允许 /api 前缀：V1 的自然复活形态是 @GetMapping("/api/v1/...")，
+        // 只匹配 "/v1/..." 会把这一族整批放过（fullaudit-20261006 D-FA-060）。
+        // 排除 Prometheus 查询 API 的标准端点词表（/api/v1/query|labels|series|...）——
+        // 那是外部观测协议命名空间，不是本仓旧业务 V1；业务路由继续全拦。
+        pattern: /["'`](?:\/api)?\/v1\/(?!query(?:_range)?\b|labels?(?:\/|\b)|series\b|alerts\b|rules\b|targets\b|status\b|metadata\b|notifications\b)[a-z0-9_/-]+/gi,
         message: '出现 /v1 业务路由',
     },
     {
@@ -211,6 +215,7 @@ const SELFTEST = process.argv.includes('--selftest');
 
 const BAD_FIXTURES = [
     ['server-v2/demo/src/Demo.java', '@GetMapping("/v1/users/list")\n', 'V1_ROUTE'],
+    ['server-v2/demo/src/DemoApi.java', '@GetMapping("/api/v1/users/list")\n', 'V1_ROUTE'],
     ['packages/i18n/src/index.ts', 'await fetch(`${baseUrl}/v1/user/locale`)\n', 'V1_COMPOSED_REQUEST'],
     ['server-v2/demo/src/Legacy.java', 'public class V1OrderService {\n', 'V1_CLASS'],
     ['server-v2/demo/src/Db.java', 'url: jdbc:mysql://10.0.0.1:3306/feige_campus?useSSL=false\n', 'LEGACY_DB_ONLINE'],

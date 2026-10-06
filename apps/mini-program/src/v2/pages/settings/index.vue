@@ -233,7 +233,8 @@ const prefState = ref<PagePhase>('loading')
 const prefError = ref('')
 /** 会话内退订事实：kind → 已退订。开关语义 = 接收该类通知（与 mutedKinds 相反）。 */
 const mutedKinds = reactive(new Set<NotificationPreferenceKind>())
-const prefSavingKinds = new Set<string>()
+/** 全量替换 PUT 的在途标志：latest-wins 重发循环的唯一写入口（D-FA-081）。 */
+let prefWriteInFlight = false
 
 async function loadPreferences(): Promise<void> {
   prefState.value = 'loading'
@@ -250,22 +251,41 @@ async function loadPreferences(): Promise<void> {
 }
 
 async function toggleNotificationKind(kind: NotificationPreferenceKind): Promise<void> {
-  if (prefState.value !== 'success' || prefSavingKinds.has(kind)) return
+  if (prefState.value !== 'success') return
   const wasMuted = mutedKinds.has(kind)
   if (wasMuted) mutedKinds.delete(kind)
   else mutedKinds.add(kind)
-  prefSavingKinds.add(kind)
+  // 全量替换 PUT 的乱序竞态（fullaudit-20261006 D-FA-081）：两个 kind 快速切换时，
+  // 后到服务端的旧快照会覆盖新状态，最后一次切换被静默丢掉。latest-wins：已有写入
+  // 在途就不另发（本次点击的乐观翻面已生效）；在途回来后比对服务端投影与当前集合
+  // ——不一致（期间有过切换）就以最新集合重发，直到收敛。服务端投影只在收敛时
+  // 落地，过期投影绝不覆盖用户在途的切换。
+  if (prefWriteInFlight) return
+  prefWriteInFlight = true
   try {
-    // 全量替换：以乐观后的集合提交；成功后用服务端固定顺序投影收敛，杜绝会话内漂移
-    const saved = await updateNotificationPreferences({ mutedKinds: [...mutedKinds] })
-    mutedKinds.clear()
-    for (const entry of saved.mutedKinds) mutedKinds.add(entry)
+    for (;;) {
+      const snapshot = [...mutedKinds]
+      const saved = await updateNotificationPreferences({ mutedKinds: snapshot })
+      const converged = saved.mutedKinds.length === mutedKinds.size
+        && saved.mutedKinds.every((entry) => mutedKinds.has(entry))
+      if (converged) {
+        mutedKinds.clear()
+        for (const entry of saved.mutedKinds) mutedKinds.add(entry)
+        break
+      }
+    }
   } catch (cause) {
-    if (wasMuted) mutedKinds.add(kind)
-    else mutedKinds.delete(kind)
+    // 失败不回滚乐观态（它可能含在途期间的新切换）：toast 后拉服务端事实重同步 UI。
     Taro.showToast({ title: errorTextOf(cause, '保存失败，设置未生效'), icon: 'none' })
+    try {
+      const preference = await getNotificationPreferences()
+      mutedKinds.clear()
+      for (const entry of preference.mutedKinds) mutedKinds.add(entry)
+    } catch {
+      // 重同步也失败：保持当前乐观态，下一次切换会带着全量集合重写
+    }
   } finally {
-    prefSavingKinds.delete(kind)
+    prefWriteInFlight = false
   }
 }
 

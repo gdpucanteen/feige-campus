@@ -40,7 +40,7 @@ final class ContentRows {
     static final String REPOST_NOTE = "转发附言：求扩。";
     static final String REVIEW_REASON = "机审通过转人工确认";
 
-    // 与 JooqContentRepository.COLUMNS 完全同序的 32 列。
+    // 与 JooqContentRepository.COLUMNS 完全同序（V60 起含 thread_root_id，共 37 列）。
     static final Field<?>[] ROW = {
             DSL.field(DSL.name("content", "id"), byte[].class),
             DSL.field(DSL.name("content", "tenant_id"), Long.class),
@@ -78,6 +78,7 @@ final class ContentRows {
             DSL.field(DSL.name("content", "deleted_at"), LocalDateTime.class),
             DSL.field(DSL.name("content", "deleted_by"), byte[].class),
             DSL.field(DSL.name("content", "version"), Long.class),
+            DSL.field(DSL.name("content", "thread_root_id"), byte[].class),
     };
 
     private ContentRows() {
@@ -189,6 +190,7 @@ final class ContentRows {
                 null,
                 null,
                 lockVersion,
+                null, // thread_root_id（V60 串文 v1）：非串内容为 NULL
         };
     }
 }

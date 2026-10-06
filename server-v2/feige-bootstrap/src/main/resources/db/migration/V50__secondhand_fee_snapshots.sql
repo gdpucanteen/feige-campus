@@ -1,4 +1,4 @@
-﻿-- V50: 冻结二手订单创建时的费用事实，结算不得重新读取当前费率。
+-- V50: 冻结二手订单创建时的费用事实，结算不得重新读取当前费率。
 CREATE TABLE secondhand_fee_snapshot (
     tenant_id               BIGINT       NOT NULL,
     order_id                BINARY(16)   NOT NULL,

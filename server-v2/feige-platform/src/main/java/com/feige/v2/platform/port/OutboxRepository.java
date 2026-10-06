@@ -28,4 +28,13 @@ public interface OutboxRepository {
 
     /** 每日对账指标：业务事实数与事件数、各状态积压量必须可比对。 */
     long countByState(com.feige.v2.platform.event.OutboxState state, Instant now);
+
+    /**
+     * 保留期回收：删除 {@code published_at < olderThan} 的已投递行（fullaudit-20261006 D-FA-034）。
+     * 只动 PUBLISHED 终态——DEAD/FAILED 是死信重放与审计的事实行，一律不碰；
+     * 分批由调用方循环，单批不超过 {@code limit}。
+     *
+     * @return 本批实际删除行数（小于 limit 即已清完，调用方停止循环）
+     */
+    int purgePublished(java.time.Instant olderThan, int limit);
 }

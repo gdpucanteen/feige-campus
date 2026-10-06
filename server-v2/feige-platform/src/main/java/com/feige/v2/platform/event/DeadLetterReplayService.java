@@ -78,6 +78,13 @@ public final class DeadLetterReplayService {
             throw new V2Exception(ErrorCode.CONFLICT, "死信状态已被其他人推进: " + deadLetterId);
         }
 
+        // 先重置 Inbox、后重驱（fullaudit-20261006 D-FA-078）：重驱消息毫秒级就会被消费，
+        // 若此刻 Inbox 还是 FAILED(attempts>=max)，消费侧直接再落死信（第二行 + 原件回 DLQ），
+        // 操作者要再授权一轮。重置先行天然幂等：重驱失败/未命中时 Inbox 只是停在 RECEIVED
+        // 且无消息在途的惰性行，后续成功的重驱（或上游修复后重新生产）照样按全新预算重跑业务。
+        if (entry.consumerGroup() != null) {
+            inbox.resetForReplay(entry.eventId(), entry.consumerGroup());
+        }
         boolean redriveOk;
         try {
             redriveOk = redrive.requeue(deadLetterQueue, queueName, entry.eventId(), scanLimit) > 0;
@@ -90,10 +97,6 @@ public final class DeadLetterReplayService {
             return new ReplayReceipt(deadLetterId, Status.NOT_IN_DLQ,
                     "DLQ " + deadLetterQueue + " 扫描 " + scanLimit + " 条未发现 " + entry.eventId()
                             + "；不可重试类死信 broker 无原件，请上游修复后重新生产");
-        }
-        // 消费组：死信行的 consumer_group 即 Inbox 的消费者组（INBOX 来源）；重置后重投消息才能重跑业务
-        if (entry.consumerGroup() != null) {
-            inbox.resetForReplay(entry.eventId(), entry.consumerGroup());
         }
         return new ReplayReceipt(deadLetterId, Status.REQUEUED, "已重投 " + queueName
                 + "；消费成功后调用 confirmResolved 收敛");

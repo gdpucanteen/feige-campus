@@ -88,6 +88,12 @@ public final class JooqSettlementCommandQueue implements SettlementCommandPort {
             field(name("commerce_settlement_command", "applied_at"), java.time.LocalDateTime.class);
     private static final Field<java.time.LocalDateTime> UPDATED_AT =
             field(name("commerce_settlement_command", "updated_at"), java.time.LocalDateTime.class);
+    private static final Field<String> LEASE_OWNER =
+            field(name("commerce_settlement_command", "lease_owner"), String.class);
+    private static final Field<java.time.LocalDateTime> LEASE_UNTIL =
+            field(name("commerce_settlement_command", "lease_until"), java.time.LocalDateTime.class);
+    private static final Field<Integer> ATTEMPTS =
+            field(name("commerce_settlement_command", "attempts"), Integer.class);
 
     private static final Field<?>[] COMMAND_COLUMNS = {BUSINESS_EVENT_ID, TENANT_ID, KIND, AGGREGATE_TYPE,
             AGGREGATE_ID, PAYER_ACCOUNT, PAYEE_ACCOUNT, AMOUNT_MINOR, CURRENCY, STATE, TRACE_ID, REQUESTED_AT};
@@ -98,10 +104,19 @@ public final class JooqSettlementCommandQueue implements SettlementCommandPort {
 
     private final DSLContext dsl;
     private final TimeProvider time;
+    private final java.time.Duration claimLease;
+    private final int maxAttempts;
 
-    public JooqSettlementCommandQueue(DSLContext dsl, TimeProvider time) {
+    public JooqSettlementCommandQueue(DSLContext dsl, TimeProvider time,
+                                      java.time.Duration claimLease, int maxAttempts) {
         this.dsl = Objects.requireNonNull(dsl, "dsl");
         this.time = Objects.requireNonNull(time, "time");
+        Objects.requireNonNull(claimLease, "claimLease");
+        if (claimLease.isZero() || claimLease.isNegative()) {
+            throw new IllegalArgumentException("结算命令领取租约必须为正");
+        }
+        this.claimLease = claimLease;
+        this.maxAttempts = Math.max(1, maxAttempts);
     }
 
     @Override
@@ -152,6 +167,10 @@ public final class JooqSettlementCommandQueue implements SettlementCommandPort {
         int reset = dsl.update(COMMANDS)
                 .set(STATE, STATE_PENDING)
                 .set(REJECT_REASON, (String) null)
+                // 人工重投给全新预算：不清零 attempts 会让重投后的第一次失败立即再被拒。
+                .set(ATTEMPTS, 0)
+                .set(LEASE_OWNER, (String) null)
+                .set(LEASE_UNTIL, (java.time.LocalDateTime) null)
                 .set(UPDATED_AT, utc(now))
                 .where(BUSINESS_EVENT_ID.eq(command.businessEventId()))
                 .and(STATE.eq(STATE_REJECTED))
@@ -160,17 +179,80 @@ public final class JooqSettlementCommandQueue implements SettlementCommandPort {
     }
 
     @Override
-    public List<SettlementCommand> claimPending(int batch) {
+    public List<SettlementCommand> claimPending(String workerId, int batch) {
         if (batch < 1) {
             throw ErrorCode.VALIDATION_FAILED.of("结算命令领取批量必须 >= 1: " + batch);
         }
+        Objects.requireNonNull(workerId, "workerId");
+        Instant now = time.now();
+        java.time.LocalDateTime leaseUntil = utc(now.plus(claimLease));
+        java.time.LocalDateTime nowUtc = utc(now);
+        // 到期谓词与 CAS 更新各判一次：候选 SELECT 只是省去对不可领取行的逐行 UPDATE，
+        // 真正的互斥在条件更新里——两个副本同抢一行时，只有一方的影响行数为 1。
         List<org.jooq.Record> rows = dsl.select(COMMAND_COLUMNS)
                 .from(COMMANDS)
                 .where(STATE.eq(STATE_PENDING))
+                .and(LEASE_UNTIL.isNull().or(LEASE_UNTIL.le(nowUtc)))
                 .orderBy(REQUESTED_AT, BUSINESS_EVENT_ID)
                 .limit(batch)
                 .fetch();
-        return rows.stream().map(JooqSettlementCommandQueue::map).toList();
+        List<SettlementCommand> claimed = new java.util.ArrayList<>(rows.size());
+        for (org.jooq.Record row : rows) {
+            String businessEventId = row.get(BUSINESS_EVENT_ID);
+            int claimedRows = dsl.update(COMMANDS)
+                    .set(LEASE_OWNER, workerId)
+                    .set(LEASE_UNTIL, leaseUntil)
+                    .set(ATTEMPTS, ATTEMPTS.add(1))
+                    .set(UPDATED_AT, nowUtc)
+                    .where(BUSINESS_EVENT_ID.eq(businessEventId))
+                    .and(STATE.eq(STATE_PENDING))
+                    .and(LEASE_UNTIL.isNull().or(LEASE_UNTIL.le(nowUtc)))
+                    .execute();
+            if (claimedRows == 1) {
+                claimed.add(map(row));
+            }
+        }
+        return List.copyOf(claimed);
+    }
+
+    @Override
+    public boolean releaseClaim(String workerId, String businessEventId) {
+        Objects.requireNonNull(workerId, "workerId");
+        Objects.requireNonNull(businessEventId, "businessEventId");
+        Instant now = time.now();
+        // 只归还自己名下且仍 PENDING 的行：租约已被别的副本接管的归还自动落空。
+        Integer attempts = dsl.select(ATTEMPTS).from(COMMANDS)
+                .where(BUSINESS_EVENT_ID.eq(businessEventId))
+                .and(LEASE_OWNER.eq(workerId))
+                .and(STATE.eq(STATE_PENDING))
+                .fetchOne(ATTEMPTS);
+        if (attempts == null) {
+            return true;
+        }
+        if (attempts >= maxAttempts) {
+            // 预算耗尽：转 REJECTED 终态，submit 对 REJECTED 行的条件复位是人工重投通道。
+            boolean rejected = dsl.update(COMMANDS)
+                    .set(STATE, STATE_REJECTED)
+                    .set(REJECT_REASON, truncate("settlement-attempts-exhausted-" + attempts, REASON_WIDTH))
+                    .set(LEASE_OWNER, (String) null)
+                    .set(LEASE_UNTIL, (java.time.LocalDateTime) null)
+                    .set(UPDATED_AT, utc(now))
+                    .where(BUSINESS_EVENT_ID.eq(businessEventId))
+                    .and(LEASE_OWNER.eq(workerId))
+                    .and(STATE.eq(STATE_PENDING))
+                    .execute() == 1;
+            // 抢占成功才判定"预算耗尽"（false）；行已被别的副本接管时按无事发生处理（true）。
+            return !rejected;
+        }
+        dsl.update(COMMANDS)
+                .set(LEASE_OWNER, (String) null)
+                .set(LEASE_UNTIL, (java.time.LocalDateTime) null)
+                .set(UPDATED_AT, utc(now))
+                .where(BUSINESS_EVENT_ID.eq(businessEventId))
+                .and(LEASE_OWNER.eq(workerId))
+                .and(STATE.eq(STATE_PENDING))
+                .execute();
+        return true;
     }
 
     @Override
@@ -180,6 +262,8 @@ public final class JooqSettlementCommandQueue implements SettlementCommandPort {
                 .set(STATE, STATE_APPLIED)
                 .set(APPLIED_AT, utc(time.now()))
                 .set(UPDATED_AT, utc(time.now()))
+                .set(LEASE_OWNER, (String) null)
+                .set(LEASE_UNTIL, (java.time.LocalDateTime) null)
                 .where(BUSINESS_EVENT_ID.eq(businessEventId))
                 .and(STATE.eq(STATE_PENDING))
                 .execute();
@@ -193,6 +277,8 @@ public final class JooqSettlementCommandQueue implements SettlementCommandPort {
                 .set(STATE, STATE_REJECTED)
                 .set(REJECT_REASON, truncate(reason, REASON_WIDTH))
                 .set(UPDATED_AT, utc(time.now()))
+                .set(LEASE_OWNER, (String) null)
+                .set(LEASE_UNTIL, (java.time.LocalDateTime) null)
                 .where(BUSINESS_EVENT_ID.eq(businessEventId))
                 .and(STATE.eq(STATE_PENDING))
                 .execute();

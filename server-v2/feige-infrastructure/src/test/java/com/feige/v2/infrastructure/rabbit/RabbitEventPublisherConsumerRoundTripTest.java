@@ -115,6 +115,19 @@ class RabbitEventPublisherConsumerRoundTripTest {
     }
 
     @Test
+    @DisplayName("租户头损坏（非十六进制）→ MalformedEventException（走 DLX），不能落回裸 NFE 被无限重投")
+    void corruptedTenantHeaderIsMalformedNotRuntimeBlurb() throws TransportException {
+        // 外来/被篡改的报文可能带任意头值：租户头解析是 decode 链上最后一个未类型化的入口，
+        // 裸 NFE 会在容器侧走"不 ack 不 nack"分支，每条坏报文永久占一个 prefetch 槽位。
+        Message published = publishAndCapture(envelope(PublicId.random().value()));
+        published.getMessageProperties().setHeader(RabbitEventPublisher.HEADER_TENANT_ID, "not-hex-tenant");
+
+        assertThatThrownBy(() -> consumer().decode(published, "feige.v2.notify.queue"))
+                .isInstanceOf(RabbitEventConsumer.MalformedEventException.class)
+                .hasMessageContaining("租户头");
+    }
+
+    @Test
     @DisplayName("负载被动过 → 不是畸形报文（幂等键仍可用，要走 Inbox 判重而不是被 broker 直接丢掉）")
     void tamperedPayloadIsNotClassifiedAsMalformed() throws TransportException {
         Message published = publishAndCapture(envelope(PublicId.random().value()));

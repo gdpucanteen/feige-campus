@@ -62,8 +62,6 @@ else
 fi
 # MySQL 8.4 起 SHOW BINARY LOG STATUS 取代 SHOW MASTER STATUS，两者都试一次（位点词表沿用本仓
 # V2-RECOVERY-DRILL.md 登记的 pre_dump_binlog_file/pre_dump_binlog_pos 一套，不并存第二套词表）。
-  printf 'gtid=unavailable\n' >> "${POS_FILE}"
-# MySQL 8.4 起 SHOW BINARY LOG STATUS 取代 SHOW MASTER STATUS，两者都试一次。
 # 必须分两条语句试，不能写成 `mysql … | awk … || mysql … | awk …`：awk 收到空输入也算
 # 退出 0，整条 `||` 永远不会触发，实测在 8.0（不认新语法）上位点行会被静默省略。
 show_binlog_status() {
@@ -183,9 +181,31 @@ if [ -n "${OBJECT_STORAGE_URI}" ] && [ "${OBJECT_STORAGE_TOOL}" != "none" ]; the
       *)       log "WARN: 本镜像里没有 rclone/aws/gsutil 任一工具 ⇒ 即使配了 OBJECT_STORAGE_URI，跨故障域副本也永远不会产生（本轮不计为可用备份）。要收口得换/加带上传工具的镜像，见 docs/architecture-v2/RPO-RTO.md 的 RPO 行"; TOOL="none" ;;
     esac
     if [ "${TOOL}" != "none" ]; then
-        UPLOAD_STATE="ok"
-        log "已上传 ${OBJECT_STORAGE_URI%/}/${BASE_NAME}.sql.gz（跨故障域）"
-        [ "${KEEP_LOCAL_WHEN_REMOTE_OK}" = "false" ] && rm -f "${DUMP_FILE}"
+        # 上传后必须读回远端比对（fullaudit-20261006 D-FA-088）：整包回读哈希的带宽翻倍
+        # 留给 restore-drill 全量核；这里读回 sidecar 校验和 + 远端文件大小——两者都符合
+        # 才计为可用副本。不符时不删本地产物，UPLOAD_STATE=mismatch 走 exit 3 的
+        # "不计为可用备份"语义，恢复操作者不会被假副本骗到。
+        REMOTE_BASE="${OBJECT_STORAGE_URI%/}/${BASE_NAME}.sql.gz"
+        case "${TOOL}" in
+          rclone) REMOTE_SHA="$(rclone cat "${REMOTE_BASE}.sha256" 2>/dev/null | awk '{print $1}')"
+                  REMOTE_BYTES="$(rclone ls "${REMOTE_BASE}" 2>/dev/null | awk '{print $1}' | head -n1)" ;;
+          aws)    REMOTE_SHA="$(AWS_ACCESS_KEY_ID="${OBJECT_STORAGE_ACCESS_KEY:-}" \
+                      AWS_SECRET_ACCESS_KEY="${OBJECT_STORAGE_SECRET_KEY:-}" \
+                      aws s3 cp "${REMOTE_BASE}.sha256" - 2>/dev/null | awk '{print $1}')"
+                  REMOTE_BYTES="$(AWS_ACCESS_KEY_ID="${OBJECT_STORAGE_ACCESS_KEY:-}" \
+                      AWS_SECRET_ACCESS_KEY="${OBJECT_STORAGE_SECRET_KEY:-}" \
+                      aws s3 ls "${REMOTE_BASE}" 2>/dev/null | awk '{print $3}' | head -n1)" ;;
+          gsutil) REMOTE_SHA="$(gsutil cat "${REMOTE_BASE}.sha256" 2>/dev/null | awk '{print $1}')"
+                  REMOTE_BYTES="$(gsutil du "${REMOTE_BASE}" 2>/dev/null | awk '{print $1}' | head -n1)" ;;
+        esac
+        if [ "${REMOTE_SHA}" = "${SHA}" ] && [ -n "${REMOTE_BYTES}" ] && [ "${REMOTE_BYTES}" = "${BYTES}" ]; then
+            UPLOAD_STATE="ok"
+            log "已上传 ${REMOTE_BASE}（跨故障域）并读回比对通过 sha256=${REMOTE_SHA} bytes=${REMOTE_BYTES}"
+            [ "${KEEP_LOCAL_WHEN_REMOTE_OK}" = "false" ] && rm -f "${DUMP_FILE}"
+        else
+            UPLOAD_STATE="mismatch"
+            log "FATAL: 上传后读回比对不符 sha256 本地=${SHA} 远端=${REMOTE_SHA:-<空>}；bytes 本地=${BYTES} 远端=${REMOTE_BYTES:-<空>} —— 本地产物保留，本轮不计为可用备份" >&2
+        fi
     fi
 fi
 

@@ -77,7 +77,7 @@ class CommerceSettlementWorkerTest {
                     public ErrandOrder confirmRefund(ErrandApplicationService.RefundReceipt receipt) {
                         throw new UnsupportedOperationException("跑腿退款回执本用例不驱动");
                     }
-                }, 10);
+                }, "worker-test", 10);
     }
 
     @Test
@@ -200,7 +200,7 @@ class CommerceSettlementWorkerTest {
                     public ErrandOrder confirmRefund(ErrandApplicationService.RefundReceipt receipt) {
                         throw new UnsupportedOperationException("本用例不驱动");
                     }
-                }, 10);
+                }, "worker-test", 10);
         queue.failNextMark();
 
         ordered.dispatchPending();
@@ -244,7 +244,7 @@ class CommerceSettlementWorkerTest {
                     public ErrandOrder confirmRefund(ErrandApplicationService.RefundReceipt receipt) {
                         throw new UnsupportedOperationException("本用例不驱动");
                     }
-                }, 10);
+                }, "worker-test", 10);
 
         healingWorker.dispatchPending();
         assertThat(queue.state(command.businessEventId())).isEqualTo("APPLIED");
@@ -257,6 +257,21 @@ class CommerceSettlementWorkerTest {
         assertThat(routeCalls).hasValue(2);
         assertThat(routed).as("重放回执被吸收，不重复送达").hasSize(1);
         assertThat(queue.state(command.businessEventId())).isEqualTo("APPLIED");
+    }
+
+    @Test
+    @DisplayName("处理失败归还租约（D-FA-033）：命令保持 PENDING 等下轮，释放调用带 businessEventId")
+    void failureReleasesClaim() {
+        SettlementCommand command = escrowRelease();
+        queue.enqueue(command);
+        queue.scriptRelease(true);
+        gateway.failWith(new IllegalStateException("资金侧瞬时故障"));
+
+        worker.dispatchPending();
+
+        assertThat(queue.state(command.businessEventId())).as("归还租约后保持 PENDING").isEqualTo("PENDING");
+        assertThat(queue.released()).containsExactly(command.businessEventId());
+        assertThat(gateway.settled()).as("失败命令未产生资金事实").isEmpty();
     }
 
     // ------------------------------------------------------------------ 夹具
@@ -274,6 +289,9 @@ class CommerceSettlementWorkerTest {
 
         private final Map<String, SettlementCommand> rows = new LinkedHashMap<>();
         private final Map<String, String> states = new LinkedHashMap<>();
+        private final List<String> claimed = new ArrayList<>();
+        private final List<String> released = new ArrayList<>();
+        private final ArrayDeque<Boolean> releaseVerdict = new ArrayDeque<>();
 
         void enqueue(SettlementCommand command) {
             rows.put(command.businessEventId(), command);
@@ -295,11 +313,27 @@ class CommerceSettlementWorkerTest {
         }
 
         @Override
-        public List<SettlementCommand> claimPending(int batch) {
+        public List<SettlementCommand> claimPending(String workerId, int batch) {
+            claimed.add(workerId);
             return rows.values().stream()
                     .filter(command -> "PENDING".equals(states.get(command.businessEventId())))
                     .limit(batch)
                     .toList();
+        }
+
+        @Override
+        public boolean releaseClaim(String workerId, String businessEventId) {
+            released.add(businessEventId);
+            return releaseVerdict.removeFirst();
+        }
+
+        /** 释放裁决队列：false=预算耗尽已转 REJECTED（releaseClaim 的返回语义）。 */
+        void scriptRelease(boolean requeued) {
+            releaseVerdict.add(requeued);
+        }
+
+        List<String> released() {
+            return List.copyOf(released);
         }
 
         @Override

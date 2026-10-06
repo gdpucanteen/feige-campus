@@ -81,7 +81,7 @@ public record IdentityConfiguration(IdentityPolicy policy, Duration mfaEnrollmen
         SessionTokenIssuer tokenIssuer = new SessionTokenIssuer(ports.deviceSessions(), ports.tokenIssuer(),
                 ports.tokenVerifier(), policy, ports.time(), envelopes);
         AdminMfaService adminMfa = new AdminMfaService(ports.accounts(), ports.otp(), ports.audit(), ports.time(),
-                mfaEnrollmentTtl);
+                mfaEnrollmentTtl, loginStates, policy.loginLockPolicy());
         IdentityApplicationService identity = new IdentityApplicationService(ports.accounts(), ports.credentials(),
                 ports.memberships(), ports.schools(), ports.deviceSessions(), loginStates, unitOfWork,
                 ports.passwordHasher(),

@@ -38,14 +38,13 @@ const SELFTEST_REQUIRED_PATTERN = /^(check|assert|verify)-[a-z0-9-]*\.mjs$/;
 /**
  * CI 里刻意不跑的脚本，必须写明理由。缺了这张表，G2 会把"人工执行的台本"也判成孤儿门禁。
  * key = 相对仓库根的路径，value = 为什么它不需要作业调用。
+ * （check-gate-runtime 自身的豁免已按其承诺删除：现已接进 ci-v2.yml 的 v2-purity，
+ *  fullaudit-20261006 D-FA-091。）
  */
 const MANUAL_ONLY_WITH_REASON = new Map([
     ['scripts/v2/verify-deploy.ps1', '部署机上的 PowerShell 台本（要 kubectl/docker 与目标集群凭据），CI runner 上没有这些环境'],
     ['scripts/v2/blue-green-deploy.ps1', '切换窗口的人工执行台本：真流量切换动作，绝不允许由 CI 自动触发'],
     ['scripts/v2/rollback-green.ps1', '回滚台本，同上'],
-    ['scripts/v2/check-gate-runtime.mjs', '本文件此刻只在本机跑：它报出的 4 条红要先由 L1/L6 落地（X-12 给 v2-purity 装依赖、'
-        + '三条门禁补真 --selftest（check-contract-sync / check-schema-catalog / assert-v2-only）、'
-        + 'verify-import-parity 接线或删掉），接进 ci-v2.yml 的 v2-purity 后本条豁免应删除'],
 ]);
 /** Node 内置模块名（不带 `node:` 前缀时无法与同名 npm 包区分，G4 用它点名）。 */
 const BUILTIN_NAMES = new Set(['assert', 'async_hooks', 'buffer', 'child_process', 'crypto', 'constants',

@@ -3,6 +3,7 @@ package com.feige.v2.content;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.time.Duration;
 import java.util.List;
 
 import org.junit.jupiter.api.DisplayName;
@@ -58,8 +59,12 @@ class ContentThreadTest {
     @DisplayName("追帖两跳（第二跳对串中帖追加）→ 根归一；链读按叙事正序返回追加帖")
     void threadChainReadsInNarrativeOrder() {
         ContentFixtures.World world = new ContentFixtures.World();
+        // 串文叙事序按 created_at 排（D-FA-094）：同一毫秒内连发三帖时 UUIDv7 的 rand 位
+        // 不保创建序，用例推进时钟让 created_at 严格递增，叙事序才可断言。
         PublicId root = publish(world, AUTHOR, "thread-root", ContentType.POST, null, "串根：开个长帖");
+        world.time.advance(Duration.ofMillis(2));
         PublicId mid = publish(world, AUTHOR, "thread-mid", ContentType.POST, root, "第二段：对根追加");
+        world.time.advance(Duration.ofMillis(2));
         // 对"串中帖"追加 → 归一到根
         PublicId tail = publish(world, AUTHOR, "thread-tail", ContentType.POST, mid, "第三段：对串中帖追加");
 

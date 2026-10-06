@@ -554,10 +554,26 @@ public class RefundApplicationService {
                 detail, traceId, at));
     }
 
-    /** 供上层查询"是否已有处理中的退款"，避免重复发起。 */
+    /** 供上层查询"是否已有占着待退科目的退款"，避免重复发起。 */
     public Optional<RefundOrder> findInFlight(PublicId paymentOrderId) {
         return refunds.findByPaymentOrder(paymentOrderId).stream()
-                .filter(refund -> refund.state().holdsReservedFunds())
+                .filter(this::holdsSuspenseFunds)
                 .findFirst();
+    }
+
+    /**
+     * 资金是否仍挂在该笔退款的待退科目上（fullaudit-20261006 D-FA-010）：
+     * 旧实现只认 REQUESTED/PROCESSING——FAILED 不算在途，但 {@link #confirmFailure} 的设计口径
+     * 是失败<b>不红冲</b>、资金继续挂账（防重试二次划转与用户间隙消费），直到人工
+     * {@link #releaseReservation} 红冲划回。而 release 不改退款单状态，行永远停在 FAILED，
+     * 所以"是否仍挂账"只能看红冲分录（{@code restoreBusinessEventId}）是否已落。
+     * SUCCEEDED 的资金已随 payout 出金，不算在途。
+     */
+    private boolean holdsSuspenseFunds(RefundOrder refund) {
+        return switch (refund.state()) {
+            case REQUESTED, PROCESSING -> true;
+            case FAILED -> ledger.postingOf(refund.restoreBusinessEventId()).isEmpty();
+            case SUCCEEDED -> false;
+        };
     }
 }

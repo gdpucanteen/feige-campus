@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 import com.feige.v2.contracts.event.EventKind;
 import com.feige.v2.infrastructure.event.JacksonEventCodec;
@@ -45,6 +46,16 @@ public class V2EventConsumerConfiguration {
      */
     private static final List<String> KNOWN_WORK_QUEUES = Arrays.stream(EventKind.Category.values())
             .map(EventKind.Category::queueName).toList();
+
+    /**
+     * 延迟重投启用面（fullaudit-20261006 D-FA-030 后半）：非 SAC 五队列 RETRY 经
+     * {@code <queue>.wait} TTL 等待队列退避重投；money/trade/job 三条 single-active-consumer
+     * 队列保持 nack(requeue=true) 现语义（幂等重放，重投罕见且重投无害）。
+     */
+    private static final Set<String> DELAYED_RETRY_QUEUES = Set.of(
+            EventKind.Category.NOTIFY.queueName(), EventKind.Category.SEARCH.queueName(),
+            EventKind.Category.CACHE.queueName(), EventKind.Category.STATS.queueName(),
+            EventKind.Category.AI.queueName());
 
     /** 解码器与发布侧同一实例口径（同一把游标签名密钥域，见 V2InfrastructureConfiguration）。 */
     @Bean
@@ -107,6 +118,9 @@ public class V2EventConsumerConfiguration {
         for (String queueName : dispatcher.handledQueues()) {
             SimpleMessageListenerContainer container = listenerContainers.createListenerContainer();
             container.setQueueNames(queueName);
+            // 延迟重投只对非 SAC 五队列启用（fullaudit-20261006 D-FA-030 后半）：
+            // money/trade/job 保持 nack(requeue=true) 现语义（single-active + 幂等重放，重投罕见）。
+            boolean delayedRetry = DELAYED_RETRY_QUEUES.contains(queueName);
             // ACK 协议由监听器执行 ⇒ 容器必须 MANUAL，这一项不交给 yml 决定（理由见方法注释）。
             container.setAcknowledgeMode(org.springframework.amqp.core.AcknowledgeMode.MANUAL);
             container.setMessageListener(
@@ -118,7 +132,21 @@ public class V2EventConsumerConfiguration {
                     InboxConsumerTemplate.Result result = dispatcher.consume(
                             new InboxEventDispatcher.DecodedEvent(queueName, decoded.envelope(),
                                     decoded.payloadHash()));
-                    RabbitAckProtocol.apply(channel, tag, result);
+                    if (delayedRetry && result == InboxConsumerTemplate.Result.RETRY) {
+                        // 延迟重投（fullaudit-20261006 D-FA-030 后半）：原件重发到 TTL 等待队列，
+                        // 不再 nack(requeue=true) 毫秒级烧穿 delivery-limit。wait 队列缺失等
+                        // 拓扑异常回退既有 requeue 语义（重投进度有兜底，绝不卡死）。
+                        try {
+                            RabbitAckProtocol.retryViaWaitQueue(channel, tag, queueName,
+                                    message.getBody(), message.getMessageProperties().getHeaders());
+                        } catch (IOException waitUnavailable) {
+                            log.warn("延迟重投失败，回退立即重投 queue={} : {}",
+                                    queueName, waitUnavailable.getMessage());
+                            RabbitAckProtocol.apply(channel, tag, result);
+                        }
+                    } else {
+                        RabbitAckProtocol.apply(channel, tag, result);
+                    }
                 } catch (RabbitEventConsumer.MalformedEventException malformed) {
                     // 无法建立 Inbox 幂等事实的报文（缺头/未登记事件）：直接交 DLX，绝不回环重投。
                     log.error("事件报文畸形，转 DLX queue={} : {}", queueName, malformed.getMessage());

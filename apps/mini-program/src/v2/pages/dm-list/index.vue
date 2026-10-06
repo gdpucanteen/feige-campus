@@ -112,6 +112,8 @@ function openChat(conversationId: string): void {
   Taro.navigateTo({ url: `/v2/pages/chat/index?id=${conversationId}` })
 }
 
+let listGeneration = 0
+
 async function load(options?: { silent?: boolean }): Promise<void> {
   const silent = options?.silent === true
   if (!silent) {
@@ -119,6 +121,9 @@ async function load(options?: { silent?: boolean }): Promise<void> {
     errorText.value = ''
   }
   moreError.value = ''
+  // 代际守卫（fullaudit-20261006 D-FA-082）：整页刷新使在途 loadMore 的旧 pager 作废，
+  // 其旧游标页回来时不得拼进刷新后的新列表（重复/错序）。
+  listGeneration += 1
   pager = listDmConversationsPager({ limit: 50 })
   try {
     const page = await pager.next()
@@ -137,10 +142,15 @@ async function load(options?: { silent?: boolean }): Promise<void> {
 
 async function loadMore(): Promise<void> {
   if (!pager || loadingMore.value || !hasMore.value || state.value !== 'success') return
+  const generation = listGeneration
+  const activePager = pager
   loadingMore.value = true
   moreError.value = ''
   try {
-    const page = await pager.next()
+    const page = await activePager.next()
+    if (generation !== listGeneration || activePager !== pager) {
+      return // 中途发生了整页刷新：这页属于旧游标，丢弃
+    }
     if (!page) {
       hasMore.value = false
       return
@@ -148,7 +158,9 @@ async function loadMore(): Promise<void> {
     conversations.value = [...conversations.value, ...page.items]
     hasMore.value = page.hasMore
   } catch (cause) {
-    moreError.value = errorTextOf(cause, '加载更多失败')
+    if (generation === listGeneration) {
+      moreError.value = errorTextOf(cause, '加载更多失败')
+    }
   } finally {
     loadingMore.value = false
   }

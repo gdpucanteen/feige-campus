@@ -154,4 +154,46 @@ describe('v2 私信会话列表', () => {
     expect(failingVm.conversations.map((item) => item.id)).toEqual(['c-1', 'c-2'])
     failing.unmount()
   })
+
+  it('静默刷新与在途加载更多竞态（D-FA-082）：旧游标页不得拼进刷新后的新列表', async () => {
+    // 第一只 pager：首屏立即返回（hasMore），第二页挂住由测试放行——模拟"在途加载更多"。
+    let releaseStalePage: (page: { items: unknown[]; hasMore: boolean }) => void = vi.fn()
+    let staleCall = 0
+    const stalePager = {
+      next: vi.fn(() => {
+        staleCall += 1
+        if (staleCall === 1) {
+          return Promise.resolve({ items: [conversation('c-1'), conversation('c-2')], hasMore: true })
+        }
+        return new Promise((resolve) => { releaseStalePage = resolve })
+      }),
+    }
+    contentApi.listDmConversationsPager.mockReturnValueOnce(stalePager)
+    contentApi.listDmConversationsPager.mockReturnValueOnce(makePager([
+      { items: [conversation('c-fresh')], hasMore: false },
+    ]))
+
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      state: string
+      conversations: Array<{ id: string }>
+      loadMore: () => Promise<void>
+      load: (options?: { silent?: boolean }) => Promise<void>
+    }
+    expect(vm.state).toBe('success')
+
+    const pendingMore = vm.loadMore()
+    await flushPromises()
+    // 切回 tab 的静默刷新：换新 pager、整列表替换
+    await vm.load({ silent: true })
+    expect(vm.conversations.map((item) => item.id)).toEqual(['c-fresh'])
+
+    // 旧 pager 的挂起页此刻才回来：代际守卫必须丢弃它
+    releaseStalePage({ items: [conversation('c-stale-2')], hasMore: false })
+    await pendingMore
+    await flushPromises()
+
+    expect(vm.conversations.map((item) => item.id)).toEqual(['c-fresh'])
+    wrapper.unmount()
+  })
 })

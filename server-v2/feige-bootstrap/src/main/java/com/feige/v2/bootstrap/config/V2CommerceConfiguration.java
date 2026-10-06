@@ -217,8 +217,12 @@ public class V2CommerceConfiguration {
     }
 
     @Bean
-    SettlementCommandPort commerceSettlementCommandQueue(DSLContext dsl, TimeProvider time) {
-        return new JooqSettlementCommandQueue(dsl, time);
+    SettlementCommandPort commerceSettlementCommandQueue(DSLContext dsl, TimeProvider time,
+                                                         @Value("${feige.v2.commerce.settlement.claim-lease:60s}")
+                                                         java.time.Duration claimLease,
+                                                         @Value("${feige.v2.commerce.settlement.max-attempts:12}")
+                                                         int maxAttempts) {
+        return new JooqSettlementCommandQueue(dsl, time, claimLease, maxAttempts);
     }
 
     /** 只读复核资金事实（同库 jOOQ 直读），不接受"通知即事实"。 */
@@ -649,9 +653,14 @@ public class V2CommerceConfiguration {
                                                       TradeApplicationService trades,
                                                       ErrandApplicationService errands,
                                                       @Value("${feige.v2.commerce.settlement.batch-size:20}")
-                                                      int batchSize) {
+                                                      int batchSize,
+                                                      @Value("${feige.v2.commerce.settlement.worker-id:}")
+                                                      String workerId) {
+        // 租约署名必须逐副本互异：留空则启动期随机生成（与 OutboxDispatcher 的 worker-id 同纪律）。
+        String effectiveWorkerId = workerId == null || workerId.isBlank()
+                ? "settlement-" + java.util.UUID.randomUUID() : workerId.trim();
         return new CommerceSettlementWorker(settlements, settlementGateway,
                 CommerceSettlementWorker.SecondhandSettlementReceipts.of(trades),
-                CommerceSettlementWorker.ErrandSettlementReceipts.of(errands), batchSize);
+                CommerceSettlementWorker.ErrandSettlementReceipts.of(errands), effectiveWorkerId, batchSize);
     }
 }

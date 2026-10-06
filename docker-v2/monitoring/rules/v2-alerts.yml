@@ -239,13 +239,15 @@ groups:
           summary: "未采集到备份时效指标，备份链路可能已停摆"
 
       - alert: V2BackupStale
-        expr: time() - max(v2_backup_last_success_timestamp_seconds) > 900
+        # 阈值 = 2× 备份周期（backup-loop.sh INTERVAL_SECONDS=900）：单轮 dump+自证+压缩
+        # 耗时会算进 age，阈值贴着周期会让每轮都周期性真响、很快被值班静默（D-FA-087）。
+        expr: time() - max(v2_backup_last_success_timestamp_seconds) > 1800
         for: 5m
         labels:
           severity: critical
         annotations:
           runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
-          summary: "最近一次成功备份已超过 15 分钟（核心账务 RPO 5 分钟需依赖 binlog PITR）"
+          summary: "最近一次成功备份已超过 30 分钟（2× 备份周期；超出的 RPO 空窗由 binlog PITR 兜底）"
 
       - alert: V2RestoreDrillOverdue
         # 事实源：scripts/v2/restore-drill.ps1 成功后推送 job=v2_restore_drill

@@ -77,7 +77,8 @@ public final class ContentCacheKeyFactory {
             case REVIEW_QUEUE -> "review";
         };
         return PREFIX + ":" + tenantId + ":" + policyVersion + ":" + classOf(viewer, tenantId)
-                + ":list:" + dimension + ":" + (query.cursor() == null ? "first" : Integer.toHexString(query.cursor().hashCode()))
+                + ":list:" + dimension + ":"
+                + (query.cursor() == null ? "first" : dimensionOf(query.cursor()))
                 + ":" + query.limit();
     }
 
@@ -86,7 +87,23 @@ public final class ContentCacheKeyFactory {
             throw ErrorCode.VALIDATION_FAILED.of("检索 key 缺少关键词");
         }
         return PREFIX + ":" + tenantId + ":" + policyVersion + ":" + classOf(viewer, tenantId)
-                + ":search:" + Integer.toHexString(keyword.hashCode());
+                + ":search:" + dimensionOf(keyword);
+    }
+
+    /**
+     * 游标/关键词的 key 维度：SHA-256 前 16 字节 hex（fullaudit-20261006 D-FA-075）。
+     * 原实现用 {@code Integer.toHexString(hashCode())}——32 位哈希在"同租户同读者类别"
+     * 的既定 key 前缀下碰撞即串页/串词（"Aa"/"BB" 这类同 2112 哈希对可被有意构造）；
+     * 128 位截断让有意碰撞在工程上不可行，key 长度也稳定可控，异常字符不再进入 key 结构。
+     */
+    private static String dimensionOf(String value) {
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return java.util.HexFormat.of().formatHex(digest, 0, 16);
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException("JVM 缺少 SHA-256", impossible);
+        }
     }
 
     /** 分享视图不缓存：令牌本身已是一次性入口，缓存会让"撤回头像/删除内容"的失效窗口不可控。 */

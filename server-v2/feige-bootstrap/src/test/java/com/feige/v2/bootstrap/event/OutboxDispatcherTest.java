@@ -205,6 +205,19 @@ class OutboxDispatcherTest {
         public long countByState(OutboxState state, Instant now) {
             return rows.values().stream().filter(event -> event.state() == state).count();
         }
+
+        @Override
+        public int purgePublished(Instant olderThan, int limit) {
+            List<String> toRemove = rows.values().stream()
+                    .filter(event -> event.state() == OutboxState.PUBLISHED)
+                    .filter(event -> event.publishedAt() != null && event.publishedAt().isBefore(olderThan))
+                    .map(OutboxEvent::eventId)
+                    .limit(limit)
+                    .toList();
+            toRemove.forEach(rows::remove);
+            versions.keySet().removeAll(toRemove);
+            return toRemove.size();
+        }
     }
 
     private static final class FakeDeadLetters implements DeadLetterRepository {

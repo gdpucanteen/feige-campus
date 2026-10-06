@@ -124,8 +124,15 @@ public final class RabbitEventConsumer {
         if (aggregateType == null || aggregateId == null) {
             throw new MalformedEventException("事件缺少聚合定位头: " + eventId);
         }
-        Long tenantId = headers.get(RabbitEventPublisher.HEADER_TENANT_ID) == null
-                ? null : Long.parseUnsignedLong(headers.get(RabbitEventPublisher.HEADER_TENANT_ID), 16);
+        // 租户头是 decode 链上最后一个不可信入口：外来/被篡改报文的头值可以任意，
+        // 裸 NFE 会在容器侧落进"不 ack 不 nack"分支，每条坏报文永久占一个 prefetch 槽位。
+        String tenantHeader = headers.get(RabbitEventPublisher.HEADER_TENANT_ID);
+        Long tenantId;
+        try {
+            tenantId = tenantHeader == null ? null : Long.parseUnsignedLong(tenantHeader, 16);
+        } catch (NumberFormatException malformedTenant) {
+            throw new MalformedEventException("租户头不是十六进制数值: " + eventId);
+        }
         String occurredAtHeader = headers.get(RabbitEventPublisher.HEADER_OCCURRED_AT);
         if (occurredAtHeader == null || occurredAtHeader.isBlank()) {
             throw new MalformedEventException("事件缺少 occurredAt 头: " + eventId);

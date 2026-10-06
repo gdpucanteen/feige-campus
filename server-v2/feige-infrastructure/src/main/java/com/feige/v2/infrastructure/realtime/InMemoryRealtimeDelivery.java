@@ -161,11 +161,20 @@ public final class InMemoryRealtimeDelivery implements RealtimeDeliveryPort, Aut
         if (!token.instanceId().equals(selfInstanceId)) {
             throw new IllegalArgumentException("只能在本实例上注册本地会话: " + token.instanceId());
         }
-        closeSession(token.recipientId());
-        Session session = new Session(token, sink, queueCapacity, threadSequence.incrementAndGet());
-        session.start();
-        sessions.put(key(token.recipientId()), session);
-        routes.put(key(token.recipientId()), token);
+        String sessionKey = key(token.recipientId());
+        // 顶替必须原子（fullaudit-20261006 D-FA-074）：断线重连风暴里同一收件人两条连接
+        // 并发注册时，先到者的 close→put 与后到者交错会把先 put 的会话整个挤出 map 而
+        // 没人 close——泄漏一条永久阻塞在 take() 上的消费线程。compute 把
+        // "关旧 + 建新 + 落位"锁进同一个 map 桶，竞态在结构上消失。
+        sessions.compute(sessionKey, (ignored, existing) -> {
+            if (existing != null) {
+                existing.close();
+            }
+            Session session = new Session(token, sink, queueCapacity, threadSequence.incrementAndGet());
+            session.start();
+            return session;
+        });
+        routes.put(sessionKey, token);
         metrics.wsOnlineSessions(sessions.size());
     }
 

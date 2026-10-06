@@ -8,6 +8,7 @@ import java.util.Optional;
 
 import com.feige.v2.contracts.event.EventKind;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
+import com.feige.v2.contracts.money.PaymentBizType;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
@@ -185,6 +186,11 @@ public class PaymentApplicationService {
         }
     }
 
+    /** 担保型业务（资金进平台担保池）才做重复受理闸：钱包充值的多笔并存另有渠道侧语义。 */
+    private static boolean isEscrowBiz(String bizType) {
+        return PaymentBizType.SECONDHAND.name().equals(bizType) || PaymentBizType.ERRAND.name().equals(bizType);
+    }
+
     public CreatePaymentResult createPayment(CreatePaymentCommand command) {
         Objects.requireNonNull(command, "command");
         // 一个工作单元：订单 + 两张任务 + 幂等占有与完成 + 审计要么全在要么全无。
@@ -223,6 +229,23 @@ public class PaymentApplicationService {
                 return new CreatePaymentResult(existing.orderId(), existing.state(), true, null);
             }
             throw ErrorCode.IDEMPOTENT_REPLAY.of("同一幂等键的支付订单正在创建中，请稍后重试");
+        }
+
+        // 同一业务订单的重复支付受理闸（fullaudit-20261006 D-FA-012）：SECONDHAND/ERRAND 的
+        // 资金进平台担保池，此前两张支付单可以并存——双双被支付后第二笔 capture 静默滞留担保池
+        // （消费侧丢弃、对账按单笔自洽），放款/退款也只按第一笔走。担保型业务同一 bizId 名下
+        // 存在未终结支付单即拒绝新受理；旧单终态（CLOSED/FAILED）不拦，废弃 CREATED 由过期
+        // 关单任务收掉。钱包充值不在此闸内（多笔并存是渠道侧语义，错收由渠道退款处理）。
+        if (isEscrowBiz(command.bizType()) && command.bizId() != null) {
+            List<PaymentOrder> live = orders.findLiveByBiz(command.tenantId(), command.bizType(), command.bizId());
+            if (!live.isEmpty()) {
+                // 与退款短缺路径同一纪律：拒绝受理必须放弃幂等占有，否则这把键永远
+                // IDEMPOTENT_REPLAY，旧单终态后客户端拿原键重试也救不回来。
+                idempotency.abandon(scopedKey);
+                throw ErrorCode.PAYMENT_STATE_TRANSITION_DENIED.of("业务订单 " + command.bizId()
+                        + " 已有进行中的支付单 " + live.get(0).orderId() + "（" + live.get(0).state()
+                        + "），待其到达终态后再发起（防担保资金重复 capture）");
+            }
         }
 
         PaymentOrder order = PaymentOrder.create(ids.next(), command.tenantId(), command.userId(),

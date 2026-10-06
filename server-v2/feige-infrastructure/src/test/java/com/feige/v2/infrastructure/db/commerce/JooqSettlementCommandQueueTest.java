@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
 import java.time.Instant;
 import java.util.Arrays;
+import java.util.List;
 
 import org.jooq.Field;
 import org.jooq.SQLDialect;
@@ -30,12 +31,14 @@ import static org.jooq.impl.DSL.name;
 class JooqSettlementCommandQueueTest {
 
     private static final Field<String> STATE = field(name("state"), String.class);
+    private static final Field<Integer> ATTEMPTS = field(name("attempts"), Integer.class);
 
     private static final Instant T0 = Instant.parse("2026-09-19T02:00:00Z");
 
     private final RecordingDatabase db = new RecordingDatabase(SQLDialect.MYSQL);
     private final TimeProvider time = () -> T0;
-    private final JooqSettlementCommandQueue queue = new JooqSettlementCommandQueue(db.dsl(), time);
+    private final JooqSettlementCommandQueue queue =
+            new JooqSettlementCommandQueue(db.dsl(), time, java.time.Duration.ofSeconds(60), 12);
 
     @Test
     @DisplayName("首次提交：INSERT PENDING，绑定幂等键/类型/金额/账户，返回 ACCEPTED")
@@ -120,5 +123,107 @@ class JooqSettlementCommandQueueTest {
         return new SettlementCommand("order-1:" + kind.name(), kind, PublicId.random(), "secondhand_order", 1001L,
                 kind == SettlementCommand.SettlementKind.RIDER_EARNING ? null : PublicId.random(),
                 PublicId.random(), Money.ofCnyMinor(4700), T0, "trace-1");
+    }
+
+    @Test
+    @DisplayName("领取写租约（fullaudit-20261006 D-FA-033）：候选 SELECT 带到期谓词，条件 UPDATE 绑定署名/租约到期/attempts+1")
+    void claimWritesLeaseAndCountsAttempt() {
+        db.enqueueRows(COMMAND_PROJECTION, candidateRow());
+        db.enqueueUpdateCount(1);
+
+        List<SettlementCommand> claimed = queue.claimPending("w-1", 10);
+
+        assertThat(claimed).hasSize(1);
+        String candidate = db.executed().get(0).normalised();
+        assertThat(candidate).startsWith("select ")
+                .contains("from `commerce_settlement_command`")
+                .contains("`state` = ?")
+                .contains("`lease_until` is null")
+                .contains("`lease_until` <= ?");
+        RecordingDatabase.Executed lease = db.executed().get(1);
+        assertThat(lease.normalised()).startsWith("update `commerce_settlement_command`");
+        Object[] bindings = lease.bindings();
+        assertThat(bindings[0]).as("租约署名").isEqualTo("w-1");
+        assertThat(bindings[1]).as("租约到期 = now + 60s（UTC）")
+                .isEqualTo(java.time.LocalDateTime.ofInstant(T0.plusSeconds(60), java.time.ZoneOffset.UTC));
+        assertThat(lease.wherePart()).contains("`business_event_id` = ?")
+                .contains("`state` = ?")
+                .contains("`lease_until` is null")
+                .contains("`lease_until` <= ?");
+    }
+
+    @Test
+    @DisplayName("领取被并发副本抢先（条件更新 0 行）：该行不进入本批")
+    void claimSkipsRowLostToConcurrentClaimer() {
+        db.enqueueRows(COMMAND_PROJECTION, candidateRow());
+        db.enqueueUpdateCount(0);
+
+        assertThat(queue.claimPending("w-1", 10)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("释放：预算未耗尽只清租约（按 workerId 名下 + PENDING 谓词），返回 true")
+    void releaseClearsLeaseWithinBudget() {
+        db.enqueueRows(new Field<?>[] {ATTEMPTS}, new Object[] {3});
+
+        assertThat(queue.releaseClaim("w-1", "order-1:ESCROW_RELEASE")).isTrue();
+
+        RecordingDatabase.Executed release = db.last();
+        String sql = release.normalised();
+        String setPart = sql.substring(sql.indexOf(" set "), sql.indexOf(" where "));
+        assertThat(sql).startsWith("update `commerce_settlement_command`");
+        assertThat(setPart).as("预算内归还只清租约，不改状态").doesNotContain("`state`");
+        assertThat(release.bindings()[0]).as("lease_owner 清空").isNull();
+        assertThat(release.bindings()[1]).as("lease_until 清空").isNull();
+        assertThat(release.wherePart()).contains("`lease_owner` = ?").contains("`state` = ?");
+    }
+
+    @Test
+    @DisplayName("释放：attempts 达预算转 REJECTED（人工重投通道），返回 false")
+    void releaseRejectsWhenBudgetExhausted() {
+        db.enqueueRows(new Field<?>[] {ATTEMPTS}, new Object[] {12});
+        db.enqueueUpdateCount(1);
+
+        assertThat(queue.releaseClaim("w-1", "order-1:ESCROW_RELEASE")).isFalse();
+
+        RecordingDatabase.Executed reject = db.last();
+        assertThat(reject.normalised()).contains("`state` = ?");
+        assertThat(Arrays.asList(reject.bindings())).contains("REJECTED");
+        assertThat(Arrays.asList(reject.bindings()).stream()
+                .filter(b -> b instanceof String s && s.startsWith("settlement-attempts-exhausted"))
+                .count()).isEqualTo(1);
+    }
+
+    /** claimPending 的候选投影（与仓储 COMMAND_COLUMNS 同名同序）。 */
+    private static final Field<?>[] COMMAND_PROJECTION = {
+            field(name("commerce_settlement_command", "business_event_id"), String.class),
+            field(name("commerce_settlement_command", "tenant_id"), Long.class),
+            field(name("commerce_settlement_command", "kind"), String.class),
+            field(name("commerce_settlement_command", "aggregate_type"), String.class),
+            field(name("commerce_settlement_command", "aggregate_id"), byte[].class),
+            field(name("commerce_settlement_command", "payer_account_id"), byte[].class),
+            field(name("commerce_settlement_command", "payee_account_id"), byte[].class),
+            field(name("commerce_settlement_command", "amount_minor"), Long.class),
+            field(name("commerce_settlement_command", "currency"), String.class),
+            field(name("commerce_settlement_command", "state"), String.class),
+            field(name("commerce_settlement_command", "trace_id"), String.class),
+            field(name("commerce_settlement_command", "requested_at"), java.time.LocalDateTime.class),
+    };
+
+    private static Object[] candidateRow() {
+        return new Object[] {
+                "order-1:ESCROW_RELEASE",
+                1001L,
+                "ESCROW_RELEASE",
+                "secondhand_order",
+                UuidBytes.toBytes(PublicId.random().uuid()),
+                UuidBytes.toBytes(PublicId.random().uuid()),
+                UuidBytes.toBytes(PublicId.random().uuid()),
+                4700L,
+                "CNY",
+                "PENDING",
+                "trace-1",
+                java.time.LocalDateTime.ofInstant(T0, java.time.ZoneOffset.UTC),
+        };
     }
 }

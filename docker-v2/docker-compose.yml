@@ -360,6 +360,10 @@ services:
       context: ..
       dockerfile: docker-v2/backend/Dockerfile
     image: feige-campus-v2-backend:${IMAGE_TAG:-local}
+    # dev 便利：宿主机直连 backend 8082（admin vite proxy / Postman / curl）
+    # 生产不暴露——生产走 nginx 443 统一入口
+    ports:
+      - "127.0.0.1:8082:8082"
     restart: unless-stopped
     # 停止信号：先由 nginx 摘除写入，再给 in-flight 请求留出 drain 时间
     stop_grace_period: 45s
@@ -436,7 +440,9 @@ services:
       PUSH_ENDPOINT: ${PUSH_ENDPOINT:-}
       PUSH_AUTH_HEADER: ${PUSH_AUTH_HEADER:-Authorization}
       PUSH_AUTH_TOKEN: ${PUSH_AUTH_TOKEN:-}
-      WS_NOTIFY_ENABLED: ${WS_NOTIFY_ENABLED:-true}
+      # 缺省 false：WS 渠道经 Redis pub/sub 扇出，但当前没有任何副本订阅该频道——
+      # 开着等于把通知记成「已投递」却无人送达。等每副本监听器落地后再显式打开。
+      WS_NOTIFY_ENABLED: ${WS_NOTIFY_ENABLED:-false}
       V2_CACHE_ENABLED: ${V2_CACHE_ENABLED:-false}
       # 能力矩阵降档只允许显式注入（本地诊断）；生产部署清单不得出现 enforce=false
       FEIGE_V2_CAPABILITY_ENFORCE: ${FEIGE_V2_CAPABILITY_ENFORCE:-}

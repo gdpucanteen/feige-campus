@@ -283,6 +283,9 @@ public final class DirectMessageApplicationService {
         DirectMessage message = load(messageId);
         Conversation conversation = loadConversation(message.conversationId());
         conversation.requireParticipant(ctx.actorId());
+        // 参与者只保证"人是这条会话的人"，不保证令牌还属于会话租户：切校后的合法双校学生
+        // 持新校令牌仍能读/撤/置读旧校会话（fullaudit-20261006 D-FA-020）。
+        ctx.tenant().requireSameTenant(conversation.tenantId());
         java.time.Instant readAt = time.now();
         // 已读真源是消息行的 READ_AT（markConversationRead 一次置读）。会话行不再被回执触碰：
         // 此前对会话行做"纯版本自增"CAS（位点根本不落库，jOOQ update 只写 last_message_at+version），
@@ -304,6 +307,8 @@ public final class DirectMessageApplicationService {
         DirectMessage message = load(messageId);
         Conversation conversation = loadConversation(message.conversationId());
         conversation.requireParticipant(ctx.actorId());
+        // 租户闸：同 markMessageReadInTx（D-FA-020）
+        ctx.tenant().requireSameTenant(conversation.tenantId());
         long expected = message.lockVersion();
         message.revoke(ctx.actorId(), time.now(), settings.get().revokeWindow());
         messages.update(message, expected);
@@ -320,6 +325,8 @@ public final class DirectMessageApplicationService {
     private int markReadInTx(SocialCommandContext ctx, PublicId conversationId) {
         Conversation conversation = loadConversation(conversationId);
         conversation.requireParticipant(ctx.actorId());
+        // 租户闸：同 markMessageReadInTx（D-FA-020）
+        ctx.tenant().requireSameTenant(conversation.tenantId());
         // 会话行 CAS 移除，理由同 markMessageReadInTx（论坛审查 2026-10-01 P1-N7）
         return messages.markConversationRead(conversationId, ctx.actorId(), time.now());
     }
@@ -327,6 +334,8 @@ public final class DirectMessageApplicationService {
     public long unreadCount(SocialCommandContext ctx, PublicId conversationId) {
         Conversation conversation = loadConversation(conversationId);
         conversation.requireParticipant(ctx.actorId());
+        // 租户闸：同 markMessageReadInTx（D-FA-020）
+        ctx.tenant().requireSameTenant(conversation.tenantId());
         return messages.unreadCount(conversationId, ctx.actorId(), conversation.lastReadAt(ctx.actorId()));
     }
 
@@ -337,6 +346,8 @@ public final class DirectMessageApplicationService {
                                           int limit) {
         Conversation conversation = loadConversation(conversationId);
         conversation.requireParticipant(ctx.actorId());
+        // 租户闸：同 markMessageReadInTx（D-FA-020）
+        ctx.tenant().requireSameTenant(conversation.tenantId());
         CursorPage<DirectMessage> page = messages.pageOf(conversationId, conversation.lastReadAt(ctx.actorId()),
                 cursor, settings.get().clamp(limit, 100));
         List<MessageView> views = new ArrayList<>(page.items().size());
