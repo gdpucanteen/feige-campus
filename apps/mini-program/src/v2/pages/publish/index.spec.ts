@@ -17,7 +17,7 @@ const { taro, contentApi, mediaApi } = vi.hoisted(() => ({
     navigateTo: vi.fn(),
     chooseMedia: vi.fn(),
   },
-  contentApi: { createContent: vi.fn(), topicsPager: vi.fn() },
+  contentApi: { createContent: vi.fn(), topicsPager: vi.fn(), listFollows: vi.fn() },
   mediaApi: { uploadMediaFile: vi.fn() },
 }))
 
@@ -127,6 +127,67 @@ describe('v2 发帖页', () => {
     await flushPromises()
     payload = contentApi.createContent.mock.calls[1][0] as { topicIds?: string[] }
     expect(payload.topicIds).toEqual(['t-1'])
+    wrapper.unmount()
+  })
+
+  it('# 内联联想：#前缀按名称过滤，选中改写正文并挂 topicIds，空格断词联想消失', async () => {
+    contentApi.topicsPager.mockReturnValue({
+      next: () => Promise.resolve({
+        items: [
+          { id: 't-1', name: '校园树洞', contentCount: 5 },
+          { id: 't-2', name: '二手好物', contentCount: 5 },
+        ],
+        hasMore: false,
+      }),
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm & {
+      form: { body: string }
+      selectedTopicIds: string[]
+      topicSuggest: Array<{ id: string; name: string }>
+      pickTopicSuggestion: (topic: { id: string; name: string }) => void
+    }
+    await flushPromises()
+
+    // # 前缀 → 按名称过滤
+    vm.form.body = '今天想聊 #校'
+    expect(vm.topicSuggest.map((topic) => topic.id)).toEqual(['t-1'])
+
+    // 选中 → 正文改写为“#名称 ”且 topicIds 挂载
+    vm.pickTopicSuggestion({ id: 't-1', name: '校园树洞' })
+    expect(vm.form.body).toBe('今天想聊 #校园树洞 ')
+    expect(vm.selectedTopicIds).toContain('t-1')
+
+    // 空格断词 → 联想消失
+    vm.form.body = '心情 #校 '
+    expect(vm.topicSuggest).toEqual([])
+    wrapper.unmount()
+  })
+
+  it('@ 提及联想（本地已关注版）：@前缀按 handle 过滤，选中改写正文', async () => {
+    contentApi.listFollows.mockResolvedValue({
+      items: [
+        { userId: 'u-1', handle: 'douyacai30', verification: 'NONE', followedAt: '2026-10-01T00:00:00Z' },
+        { userId: 'u-2', handle: 'jieyieng_1004', verification: 'NONE', followedAt: '2026-10-02T00:00:00Z' },
+      ],
+      hasMore: false,
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm & {
+      form: { body: string }
+      mentionSuggest: Array<{ userId: string; handle: string }>
+      pickMentionSuggestion: (user: { userId: string; handle: string }) => void
+    }
+    await flushPromises()
+
+    // @ 前缀 → 按 handle 过滤（联想为空时先触发 follows 拉取）
+    vm.form.body = '问问 @dou'
+    await flushPromises()
+    expect(vm.mentionSuggest.map((user) => user.handle)).toEqual(['douyacai30'])
+
+    // 选中 → 正文改写为“@handle ”
+    vm.pickMentionSuggestion({ userId: 'u-1', handle: 'douyacai30' })
+    expect(vm.form.body).toBe('问问 @douyacai30 ')
     wrapper.unmount()
   })
 
@@ -470,11 +531,15 @@ describe('v2 发帖页 · 图片类型真实上传', () => {
     capped.unmount()
   })
 
-  it('串文续写：路由参数 threadRootId 进载荷（串文 v1）', async () => {
+  it('串文续写：路由参数 threadRootId 进载荷（串文 v1）；切走 POST 退出续写模式', async () => {
     taro.getCurrentInstance.mockReturnValue({ router: { params: { threadRootId: 'ct-root-1' } } })
     contentApi.createContent.mockResolvedValue({ id: 'ct-thread', kind: 'POST', state: 'UNDER_REVIEW' })
     const wrapper = await mountPage()
-    const vm = wrapper.vm as unknown as PublishVm & { threadRootId: string; state: string }
+    const vm = wrapper.vm as unknown as PublishVm & {
+      threadRootId: string
+      state: string
+      selectKind: (kind: string) => void
+    }
     vm.form.kind = 'POST'
     vm.form.body = '串的第二段'
     await vm.handlePublish()
@@ -484,6 +549,17 @@ describe('v2 发帖页 · 图片类型真实上传', () => {
       threadRootId: 'ct-root-1',
     })
     expect(vm.state).toBe('success')
+
+    // 切到非 POST 类型即退出续写模式：threadRootId 清空，载荷不再携带
+    contentApi.createContent.mockClear()
+    vm.selectKind('POLL')
+    expect(vm.threadRootId).toBe('')
+    vm.pollOptionInputs = ['甲', '乙']
+    vm.form.body = '投票不该出现在串里'
+    await vm.handlePublish()
+    await flushPromises()
+    const payload = contentApi.createContent.mock.calls[0][0] as { threadRootId?: string }
+    expect(payload.threadRootId).toBeUndefined()
     wrapper.unmount()
   })
 

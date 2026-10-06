@@ -81,6 +81,31 @@
         :focus="false"
       />
 
+      <view v-if="topicSuggest.length > 0" class="v2-publish__topic-suggest">
+        <view
+          v-for="topic in topicSuggest"
+          :key="topic.id"
+          class="v2-publish__topic-suggest-row feige-press"
+          @tap="pickTopicSuggestion(topic)"
+        >
+          <view class="feige-i feige-i-trend-green v2-publish__topic-suggest-icon" />
+          <text class="v2-publish__topic-suggest-name"># {{ topic.name }}</text>
+          <text class="v2-publish__topic-suggest-count">{{ topic.contentCount }} 条内容</text>
+        </view>
+      </view>
+
+      <view v-if="mentionSuggest.length > 0" class="v2-publish__topic-suggest">
+        <view
+          v-for="user in mentionSuggest"
+          :key="user.userId"
+          class="v2-publish__topic-suggest-row feige-press"
+          @tap="pickMentionSuggestion(user)"
+        >
+          <view class="feige-avatar feige-avatar--md">{{ user.handle.slice(0, 1).toUpperCase() }}</view>
+          <text class="v2-publish__topic-suggest-name">@ {{ user.handle }}</text>
+        </view>
+      </view>
+
       <feige-emoji-picker v-if="emojiOpen" @insert="(face) => (form.body += face)" @backspace="form.body = form.body.slice(0, -1)" />
 
       <view class="v2-publish__toolbar">
@@ -149,31 +174,27 @@
       </view>
 
       <!-- 定时发布抽屉（Threads 式）：到点前内容保持不可见，审核通过后由平台调度扫描自动发布 -->
-      <view v-if="scheduleOpen" class="v2-publish__schedule-mask" @tap="scheduleOpen = false">
-        <view class="v2-publish__schedule" @tap.stop>
-          <view class="v2-publish__schedule-grip" />
-          <text class="v2-publish__schedule-title">定时发布</text>
-          <text class="v2-publish__schedule-note">到点前内容保持不可见；审核通过后到点自动发布</text>
-          <view class="v2-publish__schedule-pickers">
-            <picker mode="date" :value="scheduleDate" :start="todayIso" @change="onScheduleDate">
-              <view class="v2-publish__schedule-field"><text>{{ scheduleDate || '选择日期' }}</text></view>
-            </picker>
-            <picker mode="time" :value="scheduleTime" @change="onScheduleTime">
-              <view class="v2-publish__schedule-field"><text>{{ scheduleTime || '选择时间' }}</text></view>
-            </picker>
-          </view>
-          <view class="v2-publish__schedule-quick">
-            <text class="v2-publish__schedule-chip" @tap="quickSchedule(20, 0)">今晚 20:00</text>
-            <text class="v2-publish__schedule-chip" @tap="quickScheduleTomorrow(8, 0)">明早 08:00</text>
-            <text v-if="scheduledAt !== null" class="v2-publish__schedule-chip v2-publish__schedule-chip--clear" @tap="clearSchedule">清除</text>
-          </view>
-          <button class="v2-publish__schedule-save" :disabled="scheduledAt === null" @tap="scheduleOpen = false">
-            {{ scheduledAt === null ? '先选择时间' : '确定' }}
-          </button>
+      <FeigeBottomSheet :visible="scheduleOpen" raised title="定时发布" @close="scheduleOpen = false">
+        <text class="v2-publish__schedule-note">到点前内容保持不可见；审核通过后到点自动发布</text>
+        <view class="v2-publish__schedule-pickers">
+          <picker mode="date" :value="scheduleDate" :start="todayIso" @change="onScheduleDate">
+            <view class="v2-publish__schedule-field"><text>{{ scheduleDate || '选择日期' }}</text></view>
+          </picker>
+          <picker mode="time" :value="scheduleTime" @change="onScheduleTime">
+            <view class="v2-publish__schedule-field"><text>{{ scheduleTime || '选择时间' }}</text></view>
+          </picker>
         </view>
-      </view>
+        <view class="v2-publish__schedule-quick">
+          <text class="v2-publish__schedule-chip" @tap="quickSchedule(20, 0)">今晚 20:00</text>
+          <text class="v2-publish__schedule-chip" @tap="quickScheduleTomorrow(8, 0)">明早 08:00</text>
+          <text v-if="scheduledAt !== null" class="v2-publish__schedule-chip v2-publish__schedule-chip--clear" @tap="clearSchedule">清除</text>
+        </view>
+        <button class="v2-publish__schedule-save" :disabled="scheduledAt === null" @tap="scheduleOpen = false">
+          {{ scheduledAt === null ? '先选择时间' : '确定' }}
+        </button>
+      </FeigeBottomSheet>
 
-      <text v-if="draftRestored" class="v2-publish__hint">已恢复上次未发布的草稿</text>
+      <text v-if="draftRestored" class="v2-publish__hint">已恢复上次未发布的草稿（图片附件需重新添加）</text>
       <text v-if="validationText" class="v2-publish__error">{{ validationText }}</text>
     </view>
   </view>
@@ -194,13 +215,14 @@ import { useFontScale } from '../../shared/theme'
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import Taro from '@tarojs/taro'
-import { createContent, topicsPager, type TopicSummary } from '../../services/api/content'
+import { createContent, listFollows, topicsPager, type TopicSummary } from '../../services/api/content'
 import { generateIdempotencyKey } from '../../services/api/client'
 import type { Content } from '../../services/api/content'
 import { uploadMediaFile } from '../../services/api/media'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
 import { errorTextOf, type PagePhase } from '../shared/page-utils'
 import FeigeEmojiPicker from '../shared/FeigeEmojiPicker.vue'
+import FeigeBottomSheet from '../shared/FeigeBottomSheet.vue'
 import { me } from '../../services/api/identity'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
@@ -235,6 +257,77 @@ async function loadTopicOptions(): Promise<void> {
   } catch {
     // 话题未配置/接口异常：选择行不渲染，发布流程不受影响
   }
+}
+
+// ---------- # 内联话题联想（Threads 对齐）：正文出现“#前缀”时出联想，选中改写文本并挂 topicIds ----------
+const TOPIC_SUGGEST_LIMIT = 6
+const topicSuggest = computed(() => {
+  const query = topicQueryOf(form.value.body)
+  if (query === null) return []
+  const lower = query.toLowerCase()
+  return topicOptions.value
+    .filter((topic) => topic.name.toLowerCase().includes(lower))
+    .filter((topic) => !selectedTopicIds.value.includes(topic.id))
+    .slice(0, TOPIC_SUGGEST_LIMIT)
+})
+
+/** 取正文最后一个“#”到结尾的前缀（不含空白）；无“#”、已断词或超长返回 null。 */
+function topicQueryOf(body: string): string | null {
+  const hashAt = body.lastIndexOf('#')
+  if (hashAt < 0) return null
+  const query = body.slice(hashAt + 1)
+  if (query.length === 0 || query.length > 20 || /\s/.test(query)) return null
+  return query
+}
+
+function pickTopicSuggestion(topic: TopicSummary): void {
+  const body = form.value.body
+  const hashAt = body.lastIndexOf('#')
+  if (hashAt < 0) return
+  form.value.body = body.slice(0, hashAt + 1) + topic.name + ' '
+  if (!selectedTopicIds.value.includes(topic.id) && selectedTopicIds.value.length < MAX_TOPIC_COUNT) {
+    selectedTopicIds.value = [...selectedTopicIds.value, topic.id]
+  }
+}
+
+// ---------- @ 提及联想（本地已关注版）：@+字符 → 已关注用户过滤（零后端） ----------
+const MENTION_SUGGEST_LIMIT = 6
+const mentionFollows = ref<Array<{ userId: string; handle: string }>>([])
+const mentionFollowsLoaded = ref(false)
+const mentionSuggest = computed(() => {
+  const query = mentionQueryOf(form.value.body)
+  if (query === null) return []
+  const lower = query.toLowerCase()
+  return mentionFollows.value
+    .filter((user) => user.handle.toLowerCase().includes(lower))
+    .slice(0, MENTION_SUGGEST_LIMIT)
+})
+
+/** 取正文最后一个“@”到结尾的前缀（不含空白）；无“@”、已断词或超长返回 null。 */
+function mentionQueryOf(body: string): string | null {
+  const atAt = body.lastIndexOf('@')
+  if (atAt < 0) return null
+  const query = body.slice(atAt + 1)
+  if (query.length === 0 || query.length > 20 || /\s/.test(query)) return null
+  return query
+}
+
+async function ensureMentionFollows(): Promise<void> {
+  if (mentionFollowsLoaded.value) return
+  mentionFollowsLoaded.value = true
+  try {
+    const page = await listFollows({ relation: 'FOLLOWING', limit: 50 })
+    mentionFollows.value = (page.items ?? []).map((item) => ({ userId: item.userId, handle: item.handle }))
+  } catch {
+    mentionFollowsLoaded.value = false // 失败允许下次触发重试
+  }
+}
+
+function pickMentionSuggestion(user: { userId: string; handle: string }): void {
+  const body = form.value.body
+  const atAt = body.lastIndexOf('@')
+  if (atAt < 0) return
+  form.value.body = body.slice(0, atAt + 1) + user.handle + ' '
 }
 
 // 串文续写（串文 v1）：路由参数携带串根；仅本次会话有效，不落草稿
@@ -314,6 +407,11 @@ const form = ref<{ kind: ContentKind; title: string; body: string; anonymous: bo
 const mediaItems = ref<PublishMediaItem[]>([])
 let mediaKeySeq = 0
 
+// @ 联想触发（本地已关注版）：正文出现“@前缀”时按需拉取已关注列表
+watch(() => form.value.body, (body) => {
+  if (mentionQueryOf(body) !== null) void ensureMentionFollows()
+})
+
 function canAttachMediaForKind(kind: ContentKind): boolean {
   return kind === 'POST' || kind === 'QUESTION' || kind === 'PHOTO'
 }
@@ -336,6 +434,9 @@ function selectKind(kind: ContentKind): void {
   form.value.kind = kind
   // 媒体仅随支持媒体的类型提交：切换到不支持媒体的类型时放弃未发布附件，避免静默带入
   if (!canAttachMediaForKind(kind)) mediaItems.value = []
+  // 串文续写仅对 POST 成立（服务端闸：只有 POST 可入串）：切走即退出续写模式，
+  // 否则载荷里的 threadRootId 会换来一句迷惑的 400
+  if (kind !== 'POST') threadRootId.value = ''
 }
 
 function restoreDraft(): void {
@@ -618,6 +719,21 @@ defineExpose({
     background: transparent; border: 0;
     font-size: calc(30rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.55; box-sizing: border-box;
   }
+  /* ── # 内联话题联想（Threads 对齐） ── */
+  &__topic-suggest {
+    margin-top: 8rpx;
+    background: var(--feige-surface-muted);
+    border-radius: var(--feige-radius-md);
+    overflow: hidden;
+  }
+  &__topic-suggest-row {
+    display: flex; align-items: center; gap: 14rpx;
+    padding: 18rpx 20rpx;
+    &:active { background: var(--feige-surface); }
+  }
+  &__topic-suggest-icon { width: 32rpx; height: 32rpx; }
+  &__topic-suggest-name { flex: 1; font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
+  &__topic-suggest-count { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
   &__input {
     height: 88rpx; padding: 0 28rpx;
     background: var(--feige-surface-muted);
@@ -684,27 +800,9 @@ defineExpose({
   }
   &__emoji { font-size: calc(44rpx * var(--feige-font-scale, 1)); line-height: 1.25; }
 
-  /* ── 定时发布抽屉 ── */
-  &__schedule-mask {
-    position: fixed; inset: 0;
-    background: rgba(0, 0, 0, 0.45);
-    z-index: 60;
-    display: flex; align-items: flex-end;
-    animation: feige-schedule-fade 0.18s ease-out;
-  }
-  &__schedule {
-    width: 100%;
-    background: var(--feige-bg);
-    border-radius: 32rpx 32rpx 0 0;
-    /* 抬到全局注入底栏（#h5-bottomnav ≈130rpx）上方，确定键不被遮挡 */
-    padding: 16rpx 32rpx calc(150rpx + env(safe-area-inset-bottom));
-    display: flex; flex-direction: column; gap: 20rpx;
-    animation: feige-schedule-rise 0.26s cubic-bezier(0.22, 1, 0.36, 1);
-  }
-  &__schedule-grip { align-self: center; width: 72rpx; height: 8rpx; border-radius: 8rpx; background: var(--feige-border-strong); }
-  &__schedule-title { font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 800; color: var(--feige-text); }
-  &__schedule-note { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
-  &__schedule-pickers { display: flex; gap: 16rpx; }
+  /* ── 定时发布抽屉（壳与动画走 FeigeBottomSheet，此处只留内容件） ── */
+  &__schedule-note { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); margin-bottom: 18rpx; }
+  &__schedule-pickers { display: flex; gap: 16rpx; margin-bottom: 18rpx; }
   &__schedule-field {
     flex: 1; height: 84rpx;
     display: flex; align-items: center; justify-content: center;
@@ -788,13 +886,5 @@ defineExpose({
     &[disabled] { opacity: 0.45; }
   }
 }
-
-@keyframes feige-schedule-fade {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-@keyframes feige-schedule-rise {
-  from { transform: translateY(45%); opacity: 0.6; }
-  to { transform: translateY(0); opacity: 1; }
-}
 </style>
+
