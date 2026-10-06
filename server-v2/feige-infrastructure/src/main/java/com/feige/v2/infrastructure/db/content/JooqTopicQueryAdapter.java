@@ -102,17 +102,27 @@ public final class JooqTopicQueryAdapter implements TopicQueryPort {
 
     @Override
     public boolean createIfActiveAbsent(long tenantId, String name) {
+        // V63 加了 uk_topic_tenant_name 唯一键：并发创建时后到者撞键 → 读回既有行。
+        // 先查后插保留作为快速路径（避免不必要的异常），撞键兜底消除 TOCTOU 窗口。
         if (findActiveByName(tenantId, name).isPresent()) {
             return false;
         }
-        dsl.insertInto(TOPIC)
-                .set(ID, UuidBytes.toBytes(PublicId.random().uuid()))
-                .set(TENANT_ID, tenantId)
-                .set(NAME, name)
-                .set(STATE, "ACTIVE")
-                .set(CREATED_AT, LocalDateTime.now(java.time.ZoneOffset.UTC))
-                .execute();
-        return true;
+        try {
+            dsl.insertInto(TOPIC)
+                    .set(ID, UuidBytes.toBytes(PublicId.random().uuid()))
+                    .set(TENANT_ID, tenantId)
+                    .set(NAME, name)
+                    .set(STATE, "ACTIVE")
+                    .set(CREATED_AT, LocalDateTime.now(java.time.ZoneOffset.UTC))
+                    .execute();
+            return true;
+        } catch (RuntimeException ex) {
+            // 撞 uk_topic_tenant_name = 并发窗口内另一请求已创建同名话题：幂等空操作
+            if (!com.feige.v2.infrastructure.db.DuplicateKeys.isDuplicateKey(ex)) {
+                throw ex;
+            }
+            return false;
+        }
     }
 
     @Override
