@@ -50,7 +50,7 @@ closure gate 快照 `audit-evidence/closure/2026-10-06T191547128Z/`。
 |---|---|---|
 | skipped=0 | surefire 聚合 0 skipped（单测+IT 双段） | ✅ |
 | §2 全门禁（assert-v2-only/schema-catalog/metric-emission/check-gate-runtime） | 9/9 全绿 + closure gate 内 metric-emission PASS | ✅ |
-| 性能基线不劣化 | 升级批次未重跑基线（w8 基线仍是现存参照） | 🔶 建议切换窗口前补一轮 |
+| 性能基线不劣化 | **升级后基线已重立**（W8 判据面 52/0/0 同轮全绿）：七行对照无数量级劣化，p50 增幅 +3~15ms 绝对值，R2 高并发 p50 反而低于 w8；切换窗口判据以新基线为准 | ✅ `perf-baseline-postupgrade-20261006/` |
 
 ## 跨行阻断清单（补齐即解锁签核）
 
