@@ -120,4 +120,39 @@ describe('v2 话题广场', () => {
     expect(taro.switchTab).toHaveBeenCalledWith({ url: '/v2/pages/feed/index' })
     wrapper.unmount()
   })
+
+  it('加载更多失败 → moreError 呈现且保留已加载数据，可点击重试', async () => {
+    let calls = 0
+    const pager = {
+      next: vi.fn(() => {
+        calls += 1
+        if (calls === 1) return Promise.resolve({ items: [topic('t-1', '校园树洞')], hasMore: true })
+        return Promise.reject(new V2ApiError({
+          code: 'VALIDATION_FAILED', number: 10_001, httpStatus: 400,
+          message: '分页续拉被拒', traceId: 't', retryable: false, details: {}, envelope: true,
+        }))
+      }),
+    }
+    contentApi.topicsPager.mockReturnValue(pager)
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { items: Array<{ id: string }>; loadMore: () => Promise<void>; moreError: string; loadingMore: boolean }
+    await vm.loadMore()
+    expect(vm.moreError).toBe('分页续拉被拒')
+    expect(vm.loadingMore).toBe(false)
+    expect(vm.items.map((item) => item.id)).toEqual(['t-1'])
+    expect(wrapper.find('.feige-more--error').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('下拉刷新：重拉首页并收起刷新态', async () => {
+    const pager = makePager([{ items: [topic('t-1', '校园树洞')], hasMore: false }])
+    contentApi.topicsPager.mockReturnValue(pager)
+    const wrapper = await mountPage()
+    const refresh = taro.usePullDownRefresh.mock.calls[0][0] as () => Promise<void>
+    await refresh()
+    expect(taro.stopPullDownRefresh).toHaveBeenCalled()
+    expect(pager.next).toHaveBeenCalledTimes(2)
+    expect((wrapper.vm as unknown as { state: string }).state).toBe('success')
+    wrapper.unmount()
+  })
 })

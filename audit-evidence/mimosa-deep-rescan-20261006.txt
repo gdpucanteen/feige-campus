@@ -1,0 +1,25 @@
+# Mimosa 深度安全审计复扫（钩子要求的全量重跑）— 2026-10-06
+
+## 扫描事实
+
+- 触发：git commit 钩子报 `scanner_enobufs`（前轮未跑成完整扫描），本档为补跑的
+  **deep 全量审计**（静态边界：static_only_no_runtime_execution）。
+- jobId `scan-job-muvz9me3-85ff96cba85143fb`；scanId
+  `scan-2026-10-06T01-06-29.719Z-cfb85d785905`；
+  **封印 `sha256:72765bf36fc799d4e549769eb763c0f001eb3072ce9791a0b26d03f44ba363c8`**。
+- 结果目录：`C:\Users\Admin\.mimosa\security-scans\project-1c1140784aceba557a00286f\scan-2026-10-06T01-06-29.719Z-cfb85d785905`。
+- 覆盖：主仓深度扫描 + 依赖面 521 包（offline advisory 匹配 3 包 / 4 条，均为既有
+  登记项口径，0 unknown）；hypotheses 0；businessLogic 0。
+
+## Findings（3 HIGH，与 283c729b 定性归档逐一对应，零新增）
+
+| 位置 | 类 | 定性 |
+|---|---|---|
+| `apps/admin/src/v2/api/auth.ts:33` | hardcoded-credential | **键名误报**：该行是 `AUTH_PATHS.password: '/api/v2/auth/password'` 的路由路径映射键，不是凭据字面量 |
+| `TianqueCodec.java:172` | weak-crypto (MD5, CWE-328) | **渠道协议强制**：通商渠道签名规范要求 MD5 摘要，单方更换即签名互验失败；缺口已登记（换通道/升 v3 时消除） |
+| `Totp.java:111` | weak-crypto (SHA1, CWE-327) | **RFC 6238 规范强制**：TOTP 互操作基线即 HMAC-SHA1，认证器 App 通用支持所系 |
+
+## 结论
+
+完整深度审计重跑完成，3 HIGH 全部维持既有定性（1 误报 + 2 协议强制），
+无新发现、无业务逻辑假设。安全审计待办关闭。
