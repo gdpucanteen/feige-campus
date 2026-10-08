@@ -1,0 +1,1 @@
+{"code":"CAPABILITY_NOT_CONFIGURED","number":10008,"httpStatus":503,"message":"媒体对象存储不可用（sign）：媒体对象需要对象存储（OSS/S3）与带 ACL 版本的签名 URL；当前环境未配置，按 fail-closed 拒绝而不是降级到本地盘，避免隔离/回收语义被架空","traceId":"a77558f347e24a58b6597eb7600e7e87","retryable":false,"details":{}}

@@ -22,7 +22,7 @@
 | V2 静态门禁（13 个脚本） | 全 PASS（含 check-sql-shape、v1-blast-radius） | /tmp/gate-*.log、会话日志 |
 | 契约同步 | PASS；api:generate 幂等（两次 diff 哈希一致） | api-generate.log |
 | 后端全量 reactor | **12/12 BUILD SUCCESS**（终态读数 mvn-full-test-terminal.log） | 同左 |
-| 集成测试（真库真中间件） | 245 用例：除并行会话在途特性红卡外全绿；事件链真 broker 27 用例全绿。**排他窗口终读未取得**（并行会话构建持续活跃，4 次碰撞见 ENV-004/006）——移交独占执行者补一次 `clean test` + `-Pintegration test` + `assert-surefire-ran` | mvn-integration-test.log / -test2.log |
+| 集成测试（真库真中间件） | 245 用例：除并行会话在途特性红卡外全绿；事件链真 broker 27 用例全绿。**排他窗口终读未取得**（并行会话近 24 小时持续活跃——其间落了表态 actors、通知偏好、微信绑定三个特性——5 次碰撞见 ENV-004/006）——移交独占执行者补一次 `clean test` + `-Pintegration test` + `assert-surefire-ran`。注意：其微信绑定特性截至 10-06 01:03 仍在半接线状态（bootstrap 编译不过） | mvn-integration-test.log / -test2.log |
 | 迁移演练（真 MySQL） | V1→V53 全装 → 逆序全拆 → 原样装回，4/4 绿 | v53-rehearsal.log、u50-rehearsal-retest.log |
 | 备份恢复演练 | D1–D4 全流程当日实测 PASS（GTID PITR 精确到事故前） | closure-gates.log |
 | 并发/性能负载 IT | 隔离复跑 8/8 绿（此前红为两会话互踩假红，ENV-004） | concurrency-isolated-retest3.log |

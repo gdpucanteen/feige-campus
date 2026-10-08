@@ -1,0 +1,3 @@
+display_name	role	status
+smoke32	STUDENT	ACTIVE
+smoke32	SCHOOL_ADMIN	ACTIVE

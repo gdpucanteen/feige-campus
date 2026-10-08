@@ -1,0 +1,130 @@
+{
+  "namespace": "admin.v2.pageEditor",
+  "description": "编辑器壳层 i18n 键位映射；locale 已注入 zh-CN/en-US admin.json，.vue 替换待执行",
+  "status": "LOCALE_INJECTED_REPLACE_PENDING",
+  "keys": {
+    "toolbar": {
+      "pageKey": "页面标识",
+      "title": "标题",
+      "h5Route": "H5 路由",
+      "miniRoute": "小程序路由",
+      "unsaved": "未保存",
+      "undo": "撤销",
+      "redo": "重做",
+      "openExisting": "打开已有页面…",
+      "saveDraft": "仅保存草稿",
+      "savePublish": "保存并发布",
+      "previewTheme": "预览主题",
+      "themeLight": "浅色",
+      "themeDark": "深色",
+      "openH5Preview": "打开 H5 预览",
+      "bytes": "{n} / 262144 字节",
+      "notRegistered": "未注册"
+    },
+    "picker": {
+      "notRegistered": "未注册",
+      "unregistered": "未注册"
+    },
+    "tree": {
+      "title": "页面树",
+      "shortcuts": "Ctrl/Cmd+Z 撤销 · Ctrl/Cmd+Shift+Z 重做 · Delete 删除选中",
+      "region": "区域 · {id}（{type}）",
+      "containerLabel": "容器",
+      "moveUp": "上移",
+      "moveDown": "下移",
+      "duplicate": "复制",
+      "remove": "删除"
+    },
+    "panel": {
+      "title": "组件面板",
+      "hint": "点击插入到选中区域；受控业务组件只能引用注册动作。",
+      "controlled": "受控"
+    },
+    "props": {
+      "title": "属性面板",
+      "empty": "未选中节点。",
+      "required": "必填",
+      "styleTitle": "样式（组件白名单内）"
+    },
+    "events": {
+      "title": "事件与动作",
+      "empty": "未绑定事件。组件支持：{events}",
+      "unbind": "解绑",
+      "selectEvent": "选择事件…",
+      "newAction": "新建动作",
+      "refAction": "引用已有动作",
+      "selectAction": "选择动作…",
+      "next": "下一步",
+      "allBound": "该组件声明的事件已全部绑定。"
+    },
+    "canvas": {
+      "title": "画布",
+      "reload": "↻ 重载",
+      "reloadTitle": "重新加载画布并同步当前选中",
+      "hint": "点击画布节点选中并编辑属性；画布与 H5 预览实时同步。",
+      "aria": "低代码页面画布"
+    },
+    "validation": {
+      "title": "校验面板",
+      "errors": "错误 {n}",
+      "warnings": "降级警告 {n}"
+    },
+    "pageActions": {
+      "title": "页面动作",
+      "hint": "事件引用的动作集中在这里管理；被引用的动作删除会被拦截。",
+      "empty": "尚无动作。",
+      "edit": "编辑",
+      "create": "+ 新建页面动作",
+      "editTitle": "编辑动作 {id}",
+      "createTitle": "新建页面动作",
+      "actionType": "动作类型",
+      "save": "保存",
+      "cancel": "取消",
+      "paramsLabel": "params(JSON)"
+    },
+    "bindings": {
+      "title": "数据绑定",
+      "hint": "把白名单数据源写入组件的数据面；来源字段与写入目标均按注册表约束。",
+      "empty": "尚无数据绑定。",
+      "create": "+ 新建数据绑定",
+      "editTitle": "编辑数据绑定：{node}",
+      "createTitle": "新建数据绑定",
+      "targetNode": "目标组件",
+      "selectNode": "选择组件…",
+      "source": "数据源",
+      "selectSource": "选择数据源…",
+      "fieldWhitelist": "字段白名单：{fields}",
+      "fromPlaceholder": "来源字段…",
+      "toPlaceholder": "写入目标…",
+      "removeMapping": "移除",
+      "addMapping": "+ 字段映射",
+      "save": "保存",
+      "cancel": "取消"
+    },
+    "savedPoints": {
+      "title": "保存点（本机）",
+      "notSaved": "页面尚未保存到服务端。",
+      "empty": "暂无保存点。",
+      "load": "载入"
+    },
+    "assetPicker": {
+      "preview": "预览",
+      "previewLoading": "解析中…",
+      "pick": "素材库",
+      "collapse": "收起",
+      "empty": "素材库暂无可用媒体（仅展示审核通过的）。",
+      "loadMore": "加载更多",
+      "loading": "载入中…",
+      "upload": "上传新素材",
+      "uploading": "上传中…",
+      "noEntries": "暂无条目，点击下方按钮添加。",
+      "addItem": "+ 添加条目",
+      "selectPlaceholder": "请选择"
+    },
+    "common": {
+      "select": "请选择",
+      "save": "保存",
+      "cancel": "取消"
+    }
+  }
+}

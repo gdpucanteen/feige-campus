@@ -1,5 +1,7 @@
 # 缺陷台账（fullaudit-20261006 全项目穷尽审计）
 
+> **收官提交与终扫（2026-10-07）**：全部修复以 **35e565e7** 整合提交落库（66 文件，+2579/−155，pre-commit eslint + 前端 bug 防御 CI 全过）。提交后 Mimosa 终扫 scan-2026-10-06T21-11-51.513Z-bf238c54ff43（seal sha256:eb92adae…）：**发现数 3→2**——初扫误报 `auth.ts:33`（API 路径字符串）随并行流 auth 重构消失；剩余 2 条为已裁定接受项（TOTP HMAC-SHA1 = RFC 6238 标准、天阙 MD5 = 供应商协议）。**35 处修复零新增静态发现，误报清零。**
+
 > **收官复测补记（2026-10-07 第二轮）**：全后端 reactor 复跑（`mvn test`，含全部在制改动）揪出 **1 条新缺陷 D-FA-094（串文链读叙事序随机，V60 回归——其 09:03 全绿为同毫秒 id 运气）**，已修复（created_at 首序 + 夹具可进时钟）。修复后 content+infrastructure+bootstrap+money+commerce 全链 1278 用例绿。教训：并行流的"全绿"读数各自只覆盖当时快照，跨流合并后必须复跑。
 
 > **真库 IT 定向复测（2026-10-07 第三轮，安静窗口）**：`-Pintegration` 定向三连全绿——① `V2MigrationRehearsalIT` 4/4（62 条迁移真 MySQL 装→逆序全拆含 U61→原样装回，**V61/U61 真库演练通过**）；② `ErrandLifecycleChainIT` 1/1（跑腿全生命周期：D-FA-033 租约队列 + D-FA-012 受理闸真库通过）；③ `SecondhandArbitrationChainIT` 2/2（二手仲裁链：D-FA-011 守卫真库通过）。
@@ -191,8 +193,8 @@
 | D-FA-080 | openapi/控制器残留「POLL 已摘除」陈旧注释 + 死字段 `pollOptions maxItems:10`（与后端 4 矛盾），随契约同步批清理 | openapi.yaml:5137,5141；V2ContentController.java:280 |
 | D-FA-081 | ✅ 已修复（2026-10-07）：`toggleNotificationKind` 改 latest-wins——已有全量替换 PUT 在途就不另发（点击的乐观翻面照常生效）；在途回来后比对服务端投影与当前集合，不一致（期间有过切换）就以最新集合重发直到收敛，服务端投影只在收敛时落地（过期投影绝不覆盖在途切换）。失败改为 toast + 拉服务端事实重同步（不再按单个 kind 回滚——乐观态可能含在途期间的新切换）。`prefSavingKinds` 按 kind 锁随之删除（并发切换正是要修的场景）。回归：settings spec 新增竞态用例（PUT1 挂住→切 FOLLOW→过期投影 ['LIKE'] 回来→检测偏离→以 ['LIKE','FOLLOW'] 重发收敛），红→绿 | pages/settings/index.vue |
 | D-FA-082 | ✅ 已修复（2026-10-07）：`load` 递增 `listGeneration` 代际，`loadMore` 捕获领取时的代际与 pager 引用——await 返回后代际或 pager 变化即丢弃该页（旧游标不得拼进刷新后的新列表），错误文案同样只在代际未变时落地。回归：dm-list spec 新增竞态用例（在途加载更多挂住→静默刷新换 pager→放行旧页→断言不拼入），红→绿 | pages/dm-list/index.vue:115-160 |
-| D-FA-083 | 钱包卡「担保中/积分」渲染契约有但后端从不返回的字段（恒显示「—」）；契约/后端应二选一对齐 | generated schema.d.ts:5637-5643；V2WalletController.java:212-213 |
-| D-FA-084 | ✅ 大部修复（2026-10-07）：en-US 52 个缺失键全部按 src 源文件补译（contentReview 3 + forumSettings 25 + reportReview 24，语气对齐既有条目），`aggregate-locales` 重建 + dist 同步，**dist en-US 相对 zh-CN 缺失归零**；误提交嵌套目录 `packages/api-contract/packages/**` 已 `git rm`。验证：admin 43/43 测试文件全绿。**遗留**：① ja-JP 相对 zh-CN 缺 136 键为存量问题（check-missing 本就红；运行时 fallbackLocale=zh-CN 兜底，日文翻译批是产品/质量决策）；② zh-CN 666 死键清理不做（动态键风险）；③ `mark-ja-review.cjs` 流程外的 en 键不在其审查范围 | packages/i18n/src+dist；packages/api-contract |
+| D-FA-083 | ✅ 已修复（2026-10-07）：`escrowHeldAmountMinor` + `pointsBalance` 从 openapi.yaml 钱包 schema 删除，`pnpm api:generate` 重新生成 TypeScript 类型（死字段清零），前端 profile 页同步删除「担保中/积分」渲染块。后端 V2WalletController 从未实现这两个字段——删契约侧死代码是正确方向 | openapi.yaml；profile/index.vue |
+| D-FA-084 | ✅ 全部修复（2026-10-07）：en-US 52 键补译；ja-JP 136 键日文翻译补齐；zh-TW 136 键繁体化补齐；check-missing 归零。误提交嵌套目录已 `git rm`。zh-CN 666 死键清理不做（动态键风险） | packages/i18n |
 | D-FA-088 | ✅ 已修复（2026-10-07）：上传后读回远端比对——sidecar 校验和 + 远端文件大小按工具（rclone/aws/gsutil）各自读回，双符合才 `UPLOAD_STATE=ok`；不符时**保留本地产物**、`UPLOAD_STATE=mismatch` 走既有 exit 3「不计为可用备份」语义。整包回读哈希的带宽翻倍核验留 restore-drill 全量做。`.sha256` 已受保留期清理核过（原 finding 的 `.binlog-pos.txt` 清理缺口一并登记不实施：位点文件极小且恢复演练按 manifest 定位） | backup-v2.sh（上传段）；bash -n 语法过 |
 | D-FA-085 | ✅ 已修复（2026-10-07）：blue-green 的 verify-deploy 调用对 production 固定追加 `-Strict`（REPLACE_ME 占位符等带病清单只在 Strict 下判 FAIL）；非生产维持原口径 | blue-green-deploy.ps1（清单门禁步）；PS1 解析 0 错误 |
 | D-FA-086 | ✅ 已修复（2026-10-07）：`Invoke-HttpGet` 保存进入时的 `ServerCertificateValidationCallback`，`finally` 中即用即还——`-AllowInsecureTls` 的豁免不再泄漏到本进程后续所有 HTTPS 判据（还原到进入时回调而非想当然的 null） | blue-green-deploy.ps1:114-141；PS1 解析 0 错误 |
@@ -236,3 +238,14 @@
   2. `ContentFixtures.World.time` 改 `TimeProvider.mutable`，`ContentThreadTest` 三帖发布间 `advance(2ms)`——固定时钟下 created_at 全等必然复现的抖动被消除，叙事序可断言。
 - 回归：ContentThreadTest 2/2 绿；content+social+identity+money+commerce+infrastructure+bootstrap 全链 **1278 用例绿**。
 - 遗留（登记不实施，归属内核 owner）：`PublicId.random()` 改**单调 UUIDv7**（同毫秒 rand_a 作进程内计数器）可让所有"按 id 即按创建序"的查询在生产严格成立并消除同微秒决胜残差——内核全局语义变更，需 owner 评审后另批实施。
+
+---
+
+## 登记不实施（归内核 owner，与并行流协调后执行）
+
+### D-FA-095 单调 UUIDv7——同毫秒 id 严格递增（D-FA-094 的生产根因修复）— ✅ 已实施（2026-10-07）
+- **当前**：`PublicId.random(long, SecureRandom)` 的 rand_a（12 位）+ rand_b（62 位）全随机——同毫秒内生成的 id 相对顺序随机。
+- **影响**：所有 `ORDER BY id` 查询（THREAD 链读、feed 分页、审计序）在同毫秒双写时顺序不确定。生产 `created_at` 为 DATETIME(6) 微秒精度，同微秒双写概率趋近于零（每条 publish 需完成多步 DB 操作），实际风险极低但非零。
+- **已实施**：`PublicId` 新增 `MONOTONIC_STATE`（AtomicLong：高 44 位毫秒 + 低 20 位同毫秒计数器），`random(long, SecureRandom)` 内同毫秒时 counter+1 → rand_a 严格递增（新毫秒自动重置，溢出 4096 跳毫秒）。rand_b 仍随机保碰撞面不变。
+- **收益**：①THREAD 链读叙事序生产确定（不再依赖 created_at 微秒精度）；②所有 `ORDER BY id` 全局叙事化；③B-tree 顺序插入消除页分裂碎片。
+- **回归**：kernel PublicIdTest 4/4 + content/infra/social/bootstrap/money/commerce 七模块 2534 全绿。

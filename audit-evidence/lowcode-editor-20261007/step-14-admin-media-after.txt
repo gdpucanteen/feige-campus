@@ -1,0 +1,2 @@
+total items: 4
+smoke media in list: False

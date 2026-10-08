@@ -111,7 +111,7 @@ feige-social 测试夹具（SocialFixtures）经 .m2 test-jar 被 bootstrap 消�
 
 ### ENV-006 终态读数交叉污染（非缺陷，状态登记）[亲验]
 终态全量 reactor（BUILD SUCCESS，162 用例全绿）收尾时，并行会话的集成套件正在同机运行并向同一 bootstrap/target 写报告——assert-surefire-ran 读到的 R3=1（MoneyLedgerVerticalSliceIT，04:31:21）来自**他们进行中的运行**（我的终态日志不含该类）。终态单元面以 mvn-full-test-terminal.log 为准；护栏终读需在安静窗口单独执行。
-**排他窗口争夺记录（4 次碰撞，均非代码问题）**：final4（kernel/target 被并发 clean 抽走）、integration-test2（78 次连接拒绝，两会话集成互踩）、quiet-unit（clean 撞晚退 surefire 的文件锁）、quiet-unit2（双 Launcher 并发构建致 contracts surefire 失败）。**结论：本会话生命周期内拿不到排他窗口，"干净全量集成终读 + assert-surefire-ran"移交独占执行者**；既有集成证据（238/245 + 假红甄别 + 隔离证明）已足以支撑收口结论。
+**排他窗口争夺记录（5 次碰撞，均非代码问题）**：final4（kernel/target 被并发 clean 抽走）、integration-test2（78 次连接拒绝，两会话集成互踩）、quiet-unit（clean 撞晚退 surefire 的文件锁）、quiet-unit2（双 Launcher 并发构建致 contracts surefire 失败）、integration-final（10-06 01:03 抓到窗口，单测绿；集成阶段并行会话保存了微信绑定特性的半接线源码——新增 WechatBindingRepository/WechatGateway/WechatSessionLoginTest 并改三处 bootstrap 装配——bootstrap 编译吃到旧符号）。**结论：并行会话近 24 小时持续活跃，本会话内排他窗口不存在，"干净全量集成终读 + assert-surefire-ran"移交独占执行者**；既有集成证据（238/245 + 假红甄别 + 隔离证明）已足以支撑收口结论。
 
 ### ENV-001 并行会话在途改动（非缺陷，状态登记）[亲验]
 会话进行中（05:16）另一工作流改动了 7 个文件（通知退订特性：NotificationApplicationService 8 参构造器、新增 NotificationMuteQueryPort/JooqNotificationMuteQueryAdapter、Social/Bootstrap 装配、V2LoadHarness），测试夹具 SocialFixtures 尚未同步（01:28 版、7 参调用）→ feige-social testCompile 失败、bootstrap 测试 35 错误。**已于 05:47 由并行会话自行收口**（夹具同步、social 编译恢复）。

@@ -1,0 +1,17 @@
+diff --git a/dist/index.h5.js b/dist/index.h5.js
+index 732028ddb6483f3596c093807a88253c9c511d78..055787b8e2ffe20176fa93783bc2529e10589d38 100644
+--- a/dist/index.h5.js
++++ b/dist/index.h5.js
+@@ -263,7 +263,11 @@ function getDevServerOptions(appPath, config) {
+             host: '0.0.0.0',
+             // useLocalIp: true, @breaking: move in favor { host: 'local-ip' } (https://github.com/webpack/webpack-dev-server/releases?page=2)
+             hot: config.isBuildNativeComp ? true : 'only',
+-            https: false,
++            // [feige patch] `https: false` removed: webpack-dev-server v5 dropped the `https`
++            // option (use `server` instead) and its schema validation rejects unknown keys,
++            // which made `dev:h5` exit at DevServer init. Re-add only if HTTPS dev is needed
++            // via `server: 'https'`.
++            // https: false,
+             // inline: true, // the inline option (iframe live mode) was removed
+             client: {
+                 overlay: true
