@@ -26,6 +26,7 @@ import com.feige.v2.commerce.domain.trade.SecondhandListing.ContactPolicy;
 import com.feige.v2.commerce.domain.trade.SecondhandListing.State;
 import com.feige.v2.commerce.fakes.CommerceFakes;
 import com.feige.v2.commerce.port.ReservationRepository;
+import com.feige.v2.commerce.port.SecondhandListingRepository;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.contracts.tenant.ActorRole;
@@ -197,6 +198,7 @@ class SecondhandListingLifecycleTest {
     }
 
     @Test
+
     @DisplayName("浏览只出本校 ON_SALE；我发布的含终态；他校商品即使存在也只表现为 404")
     void browseIsTenantScopedAndOnSaleOnly() {
         SecondhandListing mine = publish(sellerTenant(), "校内可见的商品", PRICE);
@@ -205,7 +207,8 @@ class SecondhandListingLifecycleTest {
         listings.put(foreign);
         listings.put(removed);
 
-        CursorPage<SecondhandListing> browsable = service.browse(sellerTenant(), null, new ListingPage(null, 20));
+        CursorPage<SecondhandListing> browsable = service.browse(sellerTenant(), noFilter(),
+                new ListingPage(null, 20));
         assertThat(browsable.items()).extracting(SecondhandListing::listingId).containsExactly(mine.listingId());
 
         CursorPage<SecondhandListing> own = service.myListings(sellerTenant(), new ListingPage(null, 20));
@@ -285,7 +288,8 @@ class SecondhandListingLifecycleTest {
     void commandGuardsAreUpFront() {
         assertDenied(() -> service.publish(sellerTenant(), command("无幂等键的商品"), null),
                 ErrorCode.VALIDATION_FAILED);
-        assertDenied(() -> service.browse(sellerTenant(), null, new ListingPage(null, 0)), ErrorCode.VALIDATION_FAILED);
+        assertDenied(() -> service.browse(sellerTenant(), noFilter(), new ListingPage(null, 0)),
+                ErrorCode.VALIDATION_FAILED);
         assertDenied(() -> service.myListings(sellerTenant(), new ListingPage(null, 101)),
                 ErrorCode.VALIDATION_FAILED);
     }
@@ -312,6 +316,11 @@ class SecondhandListingLifecycleTest {
     private PublishListing command(String title) {
         return new PublishListing(TENANT, title, "描述正文", ConditionLevel.GOOD, PRICE, null, List.of(),
                 ContactPolicy.DM_ONLY, false);
+    }
+
+    /** 无任何维度的浏览过滤（V65 起过滤收进 filter 对象；null 语义由 filter 承担）。 */
+    private static com.feige.v2.commerce.port.SecondhandListingRepository.ListingFilter noFilter() {
+        return new com.feige.v2.commerce.port.SecondhandListingRepository.ListingFilter(null, null, null, null, null);
     }
 
     private SecondhandListing listing(long tenantId, State state, long version) {

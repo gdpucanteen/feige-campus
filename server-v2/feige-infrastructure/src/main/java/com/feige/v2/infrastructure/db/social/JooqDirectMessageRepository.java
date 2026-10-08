@@ -210,6 +210,31 @@ public final class JooqDirectMessageRepository implements DirectMessageRepositor
     }
 
     @Override
+    public long countActiveBySender(PublicId conversationId, PublicId senderId) {
+        Objects.requireNonNull(conversationId, "conversationId");
+        Objects.requireNonNull(senderId, "senderId");
+        Integer count = dsl.selectCount().from(MESSAGE)
+                .where(CONVERSATION_ID.eq(bytes(conversationId)))
+                .and(SENDER_ID.eq(bytes(senderId)))
+                .and(RECALLED_AT.isNull())
+                .and(DESTROYED_AT.isNull())
+                .fetchOne(0, Integer.class);
+        return count == null ? 0L : count;
+    }
+
+    @Override
+    public Optional<DirectMessage> latestFor(PublicId conversationId) {
+        Objects.requireNonNull(conversationId, "conversationId");
+        List<DirectMessage> fetched = dsl.select(COLUMNS).from(MESSAGE).join(CONVERSATION)
+                .on(CONVERSATION_ID.eq(field(name("conversation", "id"), byte[].class)))
+                .where(CONVERSATION_ID.eq(bytes(conversationId)))
+                .orderBy(ID.desc())
+                .limit(1)
+                .fetch(this::map);
+        return fetched.stream().findFirst();
+    }
+
+    @Override
     public int markConversationRead(PublicId conversationId, PublicId readerId, Instant readAt) {
         Objects.requireNonNull(conversationId, "conversationId");
         Objects.requireNonNull(readerId, "readerId");

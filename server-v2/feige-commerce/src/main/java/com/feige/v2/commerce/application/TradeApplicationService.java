@@ -805,7 +805,7 @@ public class TradeApplicationService {
         Objects.requireNonNull(actor, "actor");
         Objects.requireNonNull(query, "query");
         return orders.findPageByParty(query.role(), actor.tenantId(), actor.actorId(), query.cursor(),
-                query.limit());
+                query.limit(), query.state());
     }
 
     /**
@@ -830,8 +830,9 @@ public class TradeApplicationService {
         return order;
     }
 
-    /** 订单列表查询：角色视角 + 游标 + 页大小。 */
-    public record ListOrders(SecondhandOrderRepository.PartyRole role, String cursor, int limit) {
+    /** 订单列表查询：角色视角 + 可选派生状态过滤 + 游标 + 页大小（state=null = 全部）。 */
+    public record ListOrders(SecondhandOrderRepository.PartyRole role, SecondhandOrderRepository.ListState state,
+                             String cursor, int limit) {
 
         private static final int MAX_PUBLIC_PAGE_SIZE = 100;
 

@@ -341,6 +341,13 @@ class PagePublisherTest {
         }
 
         @Override
+        public List<PageModel.RevisionSummary> revisionSummaries(PublicId templateId, int limit) {
+            return revisions.values().stream().filter(row -> row.templateId().equals(templateId))
+                    .map(row -> new PageModel.RevisionSummary(row.revision(), row.createdBy(), row.createdAt()))
+                    .limit(limit).toList();
+        }
+
+        @Override
         public boolean appendRelease(PageModel.Release release) {
             // 与 V43 uk_page_release_active 同语义：同模板最多一个进行中的发布单
             boolean incomingActive = PageModel.Release.PENDING.equals(release.state())

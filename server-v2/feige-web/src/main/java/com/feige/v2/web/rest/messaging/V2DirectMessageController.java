@@ -14,6 +14,7 @@ import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.social.application.DirectMessageApplicationService;
+import com.feige.v2.social.domain.ConversationListScope;
 import com.feige.v2.social.application.DirectMessageApplicationService.DmConversationView;
 import com.feige.v2.social.application.DirectMessageApplicationService.MessageView;
 import com.feige.v2.social.application.DirectMessageApplicationService.ReadReceiptView;
@@ -86,14 +87,40 @@ public class V2DirectMessageController {
     @GetMapping("/conversations")
     public DmConversationListResponse conversations(@RequestParam(required = false) String cursor,
                                                     @RequestParam(defaultValue = "20") int limit,
+                                                    @RequestParam(required = false) String scope,
                                                     HttpServletRequest request) {
         SocialCommandContext ctx = readContext(request);
-        CursorPage<DmConversationView> page = messages.conversationViews(ctx, cursor, limit);
+        ConversationListScope listScope = ConversationListScope.parse(scope);
+        CursorPage<DmConversationView> page = messages.conversationViews(ctx, listScope, cursor, limit);
         Map<PublicId, PublicId> listings = listingLinks.listingIds(ctx.tenantId(),
                 page.items().stream().map(DmConversationView::conversationId).toList());
         return new DmConversationListResponse(page.items().stream()
                 .map(view -> toWire(view, listings.get(view.conversationId()))).toList(),
                 page.nextCursor(), page.hasMore());
+    }
+
+    /** 契约 {@code acceptDmRequest}：接受陌生消息请求（幂等，仅接收方语义生效）。 */
+    @PostMapping("/conversations/{conversationId}/request-accept")
+    public DmConversation acceptRequest(@PathVariable String conversationId, HttpServletRequest request) {
+        SocialCommandContext ctx = commandContext(request);
+        DmConversationView view = messages.acceptRequest(ctx, parseId(conversationId));
+        return toWire(view, null);
+    }
+
+    /** 契约 {@code hideDmRequest}：隐藏陌生消息请求（仅接收方，幂等）。 */
+    @PostMapping("/conversations/{conversationId}/request-hide")
+    public DmConversation hideRequest(@PathVariable String conversationId, HttpServletRequest request) {
+        SocialCommandContext ctx = commandContext(request);
+        DmConversationView view = messages.hideRequest(ctx, parseId(conversationId));
+        return toWire(view, null);
+    }
+
+    /** 契约 {@code unhideDmRequest}：取消隐藏（仅接收方，幂等）。 */
+    @PostMapping("/conversations/{conversationId}/request-unhide")
+    public DmConversation unhideRequest(@PathVariable String conversationId, HttpServletRequest request) {
+        SocialCommandContext ctx = commandContext(request);
+        DmConversationView view = messages.unhideRequest(ctx, parseId(conversationId));
+        return toWire(view, null);
     }
 
     @PostMapping("/conversations")
@@ -124,7 +151,8 @@ public class V2DirectMessageController {
      * 没有"每会话最后一条正�?的查询，也没有黑名单事实（见
      * {@code DirectMessageApplicationService#conversationViews} 已登记的缺口）。挂一个恒�?null �?     * 字段只是把缺口藏�?{@code non_null} 的省略里，等端口补齐时再随真实取值一起加回来�?     * {@code listingId} �?V41 起的商品咨询绑定：非商品会话该键缺席�?     */
     public record DmConversation(String id, String peerUserId, String peerHandle, String listingId,
-                                 Instant lastMessageAt, Long unreadCount, Instant createdAt) {
+                                 String lastMessagePreview, Instant lastMessageAt, Long unreadCount,
+                                 Boolean blocked, Boolean pendingRequest, Instant createdAt) {
     }
 
     /**
@@ -221,8 +249,8 @@ public class V2DirectMessageController {
 
     private static DmConversation toWire(DmConversationView view, PublicId listingId) {
         return new DmConversation(view.conversationId().value(), view.peerUserId().value(), view.peerHandle(),
-                listingId == null ? null : listingId.value(), view.lastMessageAt(), view.unreadCount(),
-                view.createdAt());
+                listingId == null ? null : listingId.value(), view.lastMessagePreview(), view.lastMessageAt(),
+                view.unreadCount(), view.blocked(), view.pendingRequest(), view.createdAt());
     }
 
     /** 商品咨询的收件人准入：买方开口之前，卖方也必须是本校认证学生（执行文�?§1.4）�?*/

@@ -8,6 +8,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -42,11 +43,13 @@ class V2ListingControllerTest {
     private static final String IDEMPOTENT = "listing-publish-0001";
 
     private final SecondhandListingApplicationService listings = mock(SecondhandListingApplicationService.class);
+    private final com.feige.v2.commerce.application.SecondhandListingWantApplicationService wants =
+            mock(com.feige.v2.commerce.application.SecondhandListingWantApplicationService.class);
     private MockMvc mvc;
 
     @BeforeEach
     void setUp() {
-        mvc = V2TradeEndpointHarness.mvc(new V2ListingController(listings, authors()));
+        mvc = V2TradeEndpointHarness.mvc(new V2ListingController(listings, authors(), wants));
     }
 
     @Test
@@ -76,6 +79,7 @@ class V2ListingControllerTest {
                 .andExpect(jsonPath("$.state").value("ON_SALE"))
                 .andExpect(jsonPath("$.tenantId").value("101"))
                 .andExpect(jsonPath("$.viewCount").value(0))
+                .andExpect(jsonPath("$.wantCount").value(0))
                 .andExpect(jsonPath("$.createdAt").value(V2TradeEndpointHarness.ISO_T0))
                 .andExpect(jsonPath("$.updatedAt").value(V2TradeEndpointHarness.ISO_T0));
     }
@@ -171,15 +175,17 @@ class V2ListingControllerTest {
     }
 
     @Test
-    @DisplayName("GET /secondhand/listings/{id}：详情视图与 POST 响应同一形状")
+    @DisplayName("GET /secondhand/listings/{id}：详情视图与 POST 响应同一形状，wantCount 随详情携带")
     void detailUsesSameShape() throws Exception {
         when(listings.detail(any(), any())).thenReturn(listing(SecondhandListing.State.SOLD, List.of()));
+        when(wants.countFor(any(), any())).thenReturn(7L);
 
         mvc.perform(get("/api/v2/secondhand/listings/" + V2TradeEndpointHarness.LISTING.value())
                         .header("Authorization", "Bearer stranger-token"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.state").value("SOLD"))
-                .andExpect(jsonPath("$.tenantId").value("101"));
+                .andExpect(jsonPath("$.tenantId").value("101"))
+                .andExpect(jsonPath("$.wantCount").value(7));
     }
 
     @Test
@@ -217,7 +223,7 @@ class V2ListingControllerTest {
     @Test
     @DisplayName("GET /secondhand/listings：CursorPage<Listing> 形状，items 与详情同一视图")
     void listReturnsCursorPageOfListing() throws Exception {
-        when(listings.browse(any(), org.mockito.ArgumentMatchers.isNull(), any()))
+        when(listings.browse(any(), any(), any()))
                 .thenReturn(new CursorPage<>(List.of(listing(SecondhandListing.State.ON_SALE, List.of())),
                         V2TradeEndpointHarness.LISTING.value(), true));
 
@@ -249,7 +255,10 @@ class V2ListingControllerTest {
                 .andExpect(jsonPath("$.items").isEmpty());
 
         ArgumentCaptor<ActiveTenant> actor = ArgumentCaptor.forClass(ActiveTenant.class);
-        verify(listings).browse(actor.capture(), org.mockito.ArgumentMatchers.eq("高数"),
+        verify(listings).browse(actor.capture(),
+                org.mockito.ArgumentMatchers.argThat(
+                        (com.feige.v2.commerce.port.SecondhandListingRepository.ListingFilter filter) ->
+                                "高数".equals(filter.keyword())),
                 org.mockito.ArgumentMatchers.argThat(
                         (SecondhandListingApplicationService.ListingPage page) ->
                                 V2TradeEndpointHarness.MEDIA.value().equals(page.cursor()) && page.limit() == 5));
@@ -374,7 +383,89 @@ class V2ListingControllerTest {
                 .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
     }
 
+    @Test
+    @DisplayName("PATCH /secondhand/listings/{id}：200 + 更新后形状，wantCount 单查携带，命令取签名态")
+    void patchUpdatesListingAndCarriesWantCount() throws Exception {
+        when(listings.update(any(), any(), any())).thenReturn(listing(SecondhandListing.State.ON_SALE, List.of()));
+        when(wants.countFor(any(), any())).thenReturn(3L);
+
+        mvc.perform(patch("/api/v2/secondhand/listings/" + V2TradeEndpointHarness.LISTING.value())
+                        .header("Authorization", "Bearer seller-token")
+                        .header("Idempotency-Key", "listing-update-0001")
+                        .contentType("application/json")
+                        .content("""
+                                {"title":"降价急出的真题","priceAmountMinor":9900,
+                                 "conditionLevel":"GOOD","anonymous":true}"""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(V2TradeEndpointHarness.LISTING.value()))
+                .andExpect(jsonPath("$.title").value("九成新高数教材"))
+                .andExpect(jsonPath("$.priceAmountMinor").value(1500))
+                .andExpect(jsonPath("$.wantCount").value(3));
+
+        ArgumentCaptor<SecondhandListingApplicationService.UpdateListing> captor =
+                ArgumentCaptor.forClass(SecondhandListingApplicationService.UpdateListing.class);
+        verify(listings).update(any(), captor.capture(), any());
+        assertThat(captor.getValue().tenantId()).isEqualTo(V2TradeEndpointHarness.TENANT);
+        assertThat(captor.getValue().listingId()).isEqualTo(V2TradeEndpointHarness.LISTING);
+        assertThat(captor.getValue().title()).isEqualTo("降价急出的真题");
+        assertThat(captor.getValue().priceAmountMinor()).isEqualTo(9900L);
+        assertThat(captor.getValue().anonymous()).isTrue();
+        // 请求里没带的字段保持 null（null = 不改），契约更新请求不带 currency
+        assertThat(captor.getValue().description()).isNull();
+        assertThat(captor.getValue().category()).isNull();
+        assertThat(captor.getValue().mediaIds()).isNull();
+        assertThat(captor.getValue().currency()).isNull();
+    }
+
+    @Test
+    @DisplayName("PATCH：缺 Idempotency-Key 400；非法路径 ID 400；全 null/越权/状态冲突的错误码原样透传")
+    void patchGuardsAreUpFront() throws Exception {
+        String updatePath = "/api/v2/secondhand/listings/" + V2TradeEndpointHarness.LISTING.value();
+
+        mvc.perform(patch(updatePath).header("Authorization", "Bearer seller-token")
+                        .contentType("application/json").content(minimalUpdateBody()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verify(listings, never()).update(any(), any(), any());
+
+        mvc.perform(patch("/api/v2/secondhand/listings/not-a-uuid")
+                        .header("Authorization", "Bearer seller-token")
+                        .header("Idempotency-Key", "listing-update-0002")
+                        .contentType("application/json").content(minimalUpdateBody()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verify(listings, never()).update(any(), any(), any());
+
+        // 全 null 命令的 400 由应用服务裁决（契约 minProperties:1 的服务端一半）：验证错误码透传
+        doThrow(ErrorCode.VALIDATION_FAILED.of("编辑商品至少携带一个待修改字段"))
+                .when(listings).update(any(), any(), any());
+        mvc.perform(patch(updatePath).header("Authorization", "Bearer seller-token")
+                        .header("Idempotency-Key", "listing-update-0003")
+                        .contentType("application/json").content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+
+        doThrow(ErrorCode.ACCESS_DENIED.of("只能编辑自己的商品")).when(listings).update(any(), any(), any());
+        mvc.perform(patch(updatePath).header("Authorization", "Bearer seller-token")
+                        .header("Idempotency-Key", "listing-update-0004")
+                        .contentType("application/json").content(minimalUpdateBody()))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
+
+        doThrow(ErrorCode.CONFLICT.of("编辑商品要求商品状态 ON_SALE")).when(listings).update(any(), any(), any());
+        mvc.perform(patch(updatePath).header("Authorization", "Bearer seller-token")
+                        .header("Idempotency-Key", "listing-update-0005")
+                        .contentType("application/json").content(minimalUpdateBody()))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CONFLICT"));
+    }
+
     // ------------------------------------------------------------------ 夹具
+
+    private static String minimalUpdateBody() {
+        return """
+                {"priceAmountMinor":9900}""";
+    }
 
     private static String minimalBody() {
         return """

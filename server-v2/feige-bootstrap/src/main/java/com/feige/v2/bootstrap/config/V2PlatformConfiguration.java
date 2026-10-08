@@ -381,6 +381,27 @@ public class V2PlatformConfiguration {
         return new com.feige.v2.infrastructure.notify.RedisWsNotificationChannelAdapter(redis);
     }
 
+    /**
+     * WS 通知扇出的<b>订阅侧</b>（fullaudit-20261006 D-FA-002）：与发布侧同开关——
+     * 没有订阅者的发布等于把通知记成「已投递」却无人收到。每副本 pattern 订阅
+     * {@code feige.v2.ws.notify.*}，收件人落在本副本连接表才推，其余副本静默忽略。
+     */
+    @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+            prefix = "feige.v2.notification.websocket", name = "enabled", havingValue = "true")
+    org.springframework.data.redis.listener.RedisMessageListenerContainer redisWsNotifyListenerContainer(
+            org.springframework.data.redis.connection.RedisConnectionFactory connectionFactory,
+            com.feige.v2.social.port.RealtimeDeliveryPort realtime) {
+        org.springframework.data.redis.listener.RedisMessageListenerContainer container =
+                new org.springframework.data.redis.listener.RedisMessageListenerContainer();
+        container.setConnectionFactory(connectionFactory);
+        container.addMessageListener(
+                new com.feige.v2.infrastructure.notify.RedisWsNotifySubscriber(realtime),
+                new org.springframework.data.redis.listener.PatternTopic(
+                        com.feige.v2.infrastructure.notify.RedisWsNotificationChannelAdapter.CHANNEL_PREFIX + "*"));
+        return container;
+    }
+
     @Bean
     @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
             prefix = "feige.v2.notification.websocket", name = "enabled", havingValue = "false", matchIfMissing = true)

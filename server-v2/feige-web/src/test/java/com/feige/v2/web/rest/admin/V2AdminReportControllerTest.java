@@ -65,18 +65,20 @@ class V2AdminReportControllerTest {
     }
 
     @Test
-    @DisplayName("GET /admin/comments/{id}：举报目标预览返回解密正文与状态（B1.5 盲裁收口）")
+    @DisplayName("GET /admin/comments/{id}：举报目标预览返回解密正文、状态与配图引用（B1.5 盲裁收口 + V64）")
     void previewsCommentTarget() throws Exception {
+        PublicId mediaId = PublicId.random();
         when(reports.commentPreview(any(), any())).thenReturn(new ReportApplicationService.CommentPreview(
                 TARGET_ID, PublicId.random(), "被举报的评论正文", CommentStatus.HIDDEN_BY_REPORT, false,
-                Instant.parse("2026-03-01T00:00:00Z")));
+                Instant.parse("2026-03-01T00:00:00Z"), java.util.List.of(mediaId)));
 
         mvc.perform(get("/api/v2/admin/comments/" + TARGET_ID.value())
                         .header("Authorization", "Bearer admin-token"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.commentId").value(TARGET_ID.value()))
                 .andExpect(jsonPath("$.body").value("被举报的评论正文"))
-                .andExpect(jsonPath("$.state").value("HIDDEN_BY_REPORT"));
+                .andExpect(jsonPath("$.state").value("HIDDEN_BY_REPORT"))
+                .andExpect(jsonPath("$.mediaIds[0]").value(mediaId.value()));
     }
 
     @Test

@@ -107,8 +107,13 @@ public class V2AdminErrandProfileController {
         // rider.state / qualificationLevel 来自封闭领域枚举（RiderProfile.State / RiderQualification.Level），
         // 值由构造期收敛；对应的契约出参枚举格登记（AdminStateVocabulary.EMITTED）与契约落地同一批提交，
         // 提前登记会被 contract-sync 的 EMIT_CELL_STALE 判为指向不存在的坐标。
+        // 出参枚举格过词表闸（H 段口径）：与骑手列表行同一枚值域（AdminRiderRow.state/qualificationLevel）。
         RiderView rider = profile.rider() == null ? null : new RiderView(
-                profile.rider().state().name(), profile.rider().qualificationLevel().name(),
+                AdminStateVocabulary.requireEmitted("AdminRiderRow.state",
+                        profile.rider().state().name(), profile.userId()),
+                profile.rider().qualificationLevel() == null ? null
+                        : AdminStateVocabulary.emitOrOmit("AdminRiderRow.qualificationLevel",
+                                profile.rider().qualificationLevel().name()),
                 profile.rider().suspendedUntil());
         return new AdminErrandUserProfile(profile.userId().uuid(),
                 authors.findAuthor(profile.userId()).map(AuthorSnapshot::handle).orElse(null),

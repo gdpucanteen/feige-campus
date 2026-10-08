@@ -181,16 +181,120 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
     }
 
     @Override
-    public CursorPage<SecondhandListing> findPageByTenantForBrowse(long tenantId, String keyword, String cursor,
-                                                                   int pageSize) {
+    public CursorPage<SecondhandListing> findPageByTenantForBrowse(long tenantId,
+                                                                   SecondhandListingRepository.ListingFilter filter,
+                                                                   String cursor, int pageSize) {
+        // null = 不过滤（契约 ListingFilter.isEmpty() 同语义；调用方无筛选参数时直传 null）
+        SecondhandListingRepository.ListingFilter effective =
+                filter == null ? new SecondhandListingRepository.ListingFilter(null, null, null, null, null) : filter;
         Condition predicate = TENANT_ID.eq(tenantId)
                 .and(STATE.eq(SecondhandListing.State.ON_SALE.name()));
         // keyword 只搜标题明文列：描述是密文列，密文不参与 LIKE（与 admin 读模型同一口径）。
         // % 与 _ 按字面量转义，反斜杠先转义（MySQL 默认 LIKE 转义符）——搜"7折(50%)"不该变成全表。
-        if (keyword != null && !keyword.isBlank()) {
-            predicate = predicate.and(TITLE.likeIgnoreCase("%" + likeEscape(keyword.trim()) + "%"));
+        if (effective.keyword() != null && !effective.keyword().isBlank()) {
+            predicate = predicate.and(TITLE.likeIgnoreCase("%" + likeEscape(effective.keyword().trim()) + "%"));
+        }
+        // category 是明文展示列：同样不区分大小写子串、元字符按字面量（契约口径：与 keyword 取交集）。
+        if (effective.category() != null && !effective.category().isBlank()) {
+            predicate = predicate.and(CATEGORY.likeIgnoreCase("%" + likeEscape(effective.category().trim()) + "%"));
+        }
+        if (effective.conditionLevel() != null) {
+            predicate = predicate.and(CONDITION_LEVEL.eq(effective.conditionLevel().name()));
+        }
+        // 价格闭区间走 idx_listing_tenant 前缀后的 price_minor 明文列（V1 即有列）。
+        if (effective.minPriceMinor() != null) {
+            predicate = predicate.and(PRICE_MINOR.ge(effective.minPriceMinor()));
+        }
+        if (effective.maxPriceMinor() != null) {
+            predicate = predicate.and(PRICE_MINOR.le(effective.maxPriceMinor()));
         }
         return scan(predicate, cursor, pageSize);
+    }
+
+    /** 用户主页橱窗（V65 批次）：ON_SALE + 非匿名 + 未软删，匿名过滤固定在端口内。 */
+    @Override
+    public CursorPage<SecondhandListing> findPageBySellerForShowcase(long tenantId, PublicId sellerId,
+                                                                     String cursor, int pageSize) {
+        Objects.requireNonNull(sellerId, "sellerId");
+        Condition predicate = TENANT_ID.eq(tenantId)
+                .and(SELLER_ID.eq(UuidBytes.toBytes(sellerId.uuid())))
+                .and(STATE.eq(SecondhandListing.State.ON_SALE.name()))
+                .and(ANONYMOUS.isFalse());
+        return scan(predicate, cursor, pageSize);
+    }
+
+    /**
+     * 编辑用条件更新（V65 批次）。SET 清单比 {@link #compareAndSet} 多出
+     * {@code price_minor}/{@code currency}——改价（降价）是编辑的核心语义；
+     * 仍不含 {@code view_count}（浏览数是读路径累加事实，编辑不得顺手抹掉）。
+     */
+    @Override
+    public boolean updateFields(SecondhandListing next, SecondhandListing.State expectedState, long expectVersion) {
+        Objects.requireNonNull(next, "next");
+        requireNextVersion(next.version(), expectVersion + 1, "二手商品", next.listingId());
+        String mediaCsv = mediaCsv(next);
+        requireWidth(next.title(), TITLE_WIDTH, "title", "二手商品");
+        requireWidth(next.category(), CATEGORY_WIDTH, "category", "二手商品");
+        requireWidth(mediaCsv, MEDIA_CSV_WIDTH, "media_ids", "二手商品");
+        int affected = dsl.update(LISTINGS)
+                .set(TITLE, next.title())
+                .set(DESCRIPTION, cipher.encrypt(next.description().getBytes(StandardCharsets.UTF_8),
+                        aad(next.listingId())))
+                .set(CONDITION_LEVEL, next.conditionLevel().name())
+                .set(PRICE_MINOR, next.price().minor())
+                .set(CURRENCY, next.price().currency())
+                .set(CATEGORY, next.category())
+                .set(MEDIA_IDS, mediaCsv)
+                .set(CONTACT_POLICY, next.contactPolicy().name())
+                .set(ANONYMOUS, next.anonymous())
+                .set(STATE, next.state().name())
+                .set(UPDATED_AT, utc(next.updatedAt()))
+                .set(VERSION, expectVersion + 1)
+                .where(ID.eq(UuidBytes.toBytes(next.listingId().uuid())))
+                .and(STATE.eq(expectedState.name()))
+                .and(VERSION.eq(expectVersion))
+                .and(DELETED_AT.isNull())
+                .execute();
+        return affected > 0;
+    }
+
+    /** 想要计数批量（V65）：一条 GROUP BY，空清单不发查询。 */
+    @Override
+    public java.util.Map<PublicId, Long> wantCountsIn(long tenantId, java.util.Collection<PublicId> listingIds) {
+        if (listingIds == null || listingIds.isEmpty()) {
+            return java.util.Map.of();
+        }
+        java.util.List<java.util.UUID> uuids = listingIds.stream().map(PublicId::uuid).toList();
+        return dsl.select(field(name("w", "listing_id"), byte[].class), org.jooq.impl.DSL.count())
+                .from(table(name("secondhand_listing_want")).as("w"))
+                .where(field(name("w", "tenant_id"), Long.class).eq(tenantId))
+                .and(field(name("w", "listing_id"), byte[].class).in(
+                        uuids.stream().map(UuidBytes::toBytes).toList()))
+                .groupBy(field(name("w", "listing_id"), byte[].class))
+                .fetchMap(row -> id(row.get(0, byte[].class)), row -> row.get(1, Long.class));
+    }
+
+    /** 订单卡封面批量取（订单视图快照）：media_ids CSV 的首个即封面，无图/软删缺席。 */
+    @Override
+    public java.util.Map<PublicId, PublicId> coverMediaIdsIn(long tenantId, java.util.Collection<PublicId> listingIds) {
+        if (listingIds == null || listingIds.isEmpty()) {
+            return java.util.Map.of();
+        }
+        java.util.List<java.util.UUID> uuids = listingIds.stream().map(PublicId::uuid).toList();
+        java.util.Map<PublicId, PublicId> covers = new java.util.HashMap<>();
+        dsl.select(ID, MEDIA_IDS)
+                .from(LISTINGS)
+                .where(TENANT_ID.eq(tenantId))
+                .and(ID.in(uuids.stream().map(UuidBytes::toBytes).toList()))
+                .and(DELETED_AT.isNull())
+                .fetch()
+                .forEach(row -> {
+                    java.util.List<String> tokens = splitCsv(row.get(MEDIA_IDS, String.class));
+                    if (!tokens.isEmpty()) {
+                        covers.put(id(row.get(ID, byte[].class)), PublicId.parse(tokens.get(0)));
+                    }
+                });
+        return java.util.Map.copyOf(covers);
     }
 
     /** 卖家在线清单（V46）：ON_SALE/LOCKED，created_at 升序（旧→新），限额内。 */

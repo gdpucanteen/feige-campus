@@ -75,6 +75,15 @@ class SocialContextWiringTest {
                     Mockito.mock(AuthorQueryPort.class), new AccessPolicyEngine(),
                     TimeProvider.fixed(Instant.parse("2026-09-18T10:00:00Z")));
         }
+
+        /**
+         * 媒体端口占位（V64 评论配图闸依赖它）：社交切片上下文没有存储装配，
+         * 注入拒绝式实现——携带配图的写操作在此如实失败，切片内无配图路径不受影响。
+         */
+        @Bean
+        com.feige.v2.content.port.MediaAccessPort mediaAccessPort() {
+            return new com.feige.v2.infrastructure.storage.UnconfiguredMediaAccessAdapter();
+        }
     }
 
     private ApplicationContextRunner runner() {

@@ -29,6 +29,7 @@ import com.feige.v2.commerce.domain.trade.SecondhandListing;
 import com.feige.v2.commerce.domain.trade.SecondhandOrder;
 import com.feige.v2.commerce.domain.trade.TradeEscrowState;
 import com.feige.v2.commerce.domain.trade.TradeOrderState;
+import com.feige.v2.commerce.port.SecondhandOrderRepository;
 import com.feige.v2.commerce.port.SecondhandOrderRepository.PartyRole;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.tenant.ActiveTenant;
@@ -225,14 +226,23 @@ class V2SecondhandOrderControllerTest {
     }
 
     @Test
-    @DisplayName("GET /secondhand/orders?state=PAID：契约 state 是五轴派生值、仓储无谓词列 ⇒ 503 而不是忽略")
-    void listWithStateFilterIsRefused() throws Exception {
+    @DisplayName("GET /secondhand/orders?state=PAID：派生状态映射为多轴谓词过滤进用例；非法取值 400")
+    void listWithStateFilterMapsToPortPredicate() throws Exception {
+        when(trades.listMine(any(), any())).thenReturn(new CursorPage<>(List.of(), null, false));
         mvc.perform(get("/api/v2/secondhand/orders")
                         .header("Authorization", "Bearer student-token")
                         .param("state", "PAID"))
-                .andExpect(status().isServiceUnavailable())
-                .andExpect(jsonPath("$.code").value("CAPABILITY_NOT_CONFIGURED"));
-        verifyNoInteractions(trades);
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty());
+        ArgumentCaptor<ListOrders> query = ArgumentCaptor.forClass(ListOrders.class);
+        verify(trades).listMine(any(), query.capture());
+        assertThat(query.getValue().state()).isEqualTo(com.feige.v2.commerce.port.SecondhandOrderRepository.ListState.PAID);
+
+        mvc.perform(get("/api/v2/secondhand/orders")
+                        .header("Authorization", "Bearer student-token")
+                        .param("state", "NOT_A_STATE"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
     }
 
     @Test

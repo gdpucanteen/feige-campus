@@ -54,8 +54,9 @@ class V2NotificationControllerTest {
         authors = mock(com.feige.v2.content.port.AuthorQueryPort.class);
         org.mockito.Mockito.when(authors.findAuthor(any()))
                 .thenReturn(java.util.Optional.empty());
-        mvc = V2MessagingEndpointHarness.mvc(
-                new V2NotificationController(notifications, authors, V2MessagingEndpointHarness.profiles()));
+        mvc = V2MessagingEndpointHarness.mvc(new V2NotificationController(notifications, authors,
+                V2MessagingEndpointHarness.profiles(),
+                org.mockito.Mockito.mock(com.feige.v2.social.application.FollowApplicationService.class)));
     }
 
     private static NotificationView visible() {

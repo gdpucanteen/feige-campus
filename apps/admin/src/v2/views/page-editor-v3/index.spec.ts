@@ -4,8 +4,92 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import { reactive } from 'vue'
+import { defineComponent, reactive } from 'vue'
 import { createGlobalConfig } from '@/test/mount-helper'
+import adminZh from '../../../../../../packages/i18n/src/locales/zh-CN/admin.json'
+
+// 编辑器局部 EP 桩件（覆盖共享桩）：保真 value 绑定与类型化 change 事件，
+// 与生产 el-input/el-select 的 `:model-value` + `@change` 事件语义一致。
+// DOM 层仍渲染原生元素，使 data-test 钩子与 setValue/trigger 交互保持可用。
+const editorEpStubs = {
+  ElButton: defineComponent({
+    emits: ['click'],
+    template: '<button v-bind="$attrs" @click="$emit(\'click\', $event)"><slot /></button>',
+  }),
+  ElInput: defineComponent({
+    inheritAttrs: false,
+    props: { modelValue: { type: [String, Number], default: '' }, type: { type: String, default: 'text' } },
+    emits: ['update:modelValue', 'change'],
+    template: `
+      <textarea
+        v-if="type === 'textarea'"
+        v-bind="$attrs"
+        :value="modelValue"
+        @input="$emit('update:modelValue', $event.target.value)"
+        @change="$emit('change', $event.target.value)"
+      />
+      <input
+        v-else
+        v-bind="$attrs"
+        :value="modelValue"
+        @input="$emit('update:modelValue', $event.target.value)"
+        @change="$emit('change', $event.target.value)"
+      />`,
+  }),
+  ElSelect: defineComponent({
+    props: { modelValue: { type: [String, Number], default: '' } },
+    emits: ['update:modelValue', 'change'],
+    template: `<select v-bind="$attrs" :value="modelValue" @change="$emit('update:modelValue', $event.target.value); $emit('change', $event.target.value)">
+      <slot />
+    </select>`,
+  }),
+  ElInputNumber: defineComponent({
+    inheritAttrs: false,
+    props: { modelValue: { type: Number, default: 0 } },
+    emits: ['update:modelValue', 'change'],
+    template: `<input v-bind="$attrs" type="number" :value="modelValue" @change="$emit('update:modelValue', Number($event.target.value)); $emit('change', Number($event.target.value))" />`,
+  }),
+  ElSwitch: defineComponent({
+    inheritAttrs: false,
+    props: { modelValue: { type: Boolean, default: false } },
+    emits: ['update:modelValue', 'change'],
+    template: `<input v-bind="$attrs" type="checkbox" :checked="modelValue" @change="$emit('update:modelValue', $event.target.checked); $emit('change', $event.target.checked)" />`,
+  }),
+  ElColorPicker: defineComponent({
+    inheritAttrs: false,
+    props: { modelValue: { type: String, default: '' } },
+    emits: ['update:modelValue'],
+    template: `<input v-bind="$attrs" type="color" :value="modelValue" @input="$emit('update:modelValue', $event.target.value)" />`,
+  }),
+}
+
+// vue-i18n mock: 用真实 zh-CN 消息解析，保证中文断言不漂移
+function resolveKey(key: string): string {
+  const parts = key.split('.')
+  let val: unknown = adminZh
+  for (const part of parts) {
+    if (val && typeof val === 'object' && part in (val as Record<string, unknown>)) {
+      val = (val as Record<string, unknown>)[part]
+    } else {
+      return key
+    }
+  }
+  return typeof val === 'string' ? val : key
+}
+
+vi.mock('vue-i18n', () => ({
+  useI18n: () => ({
+    t: (key: string, params?: Record<string, unknown>) => {
+      let resolved = resolveKey(key)
+      if (params) {
+        for (const [pk, pv] of Object.entries(params)) {
+          resolved = resolved.split('{' + pk + '}').join(String(pv))
+        }
+      }
+      return resolved
+    },
+  }),
+}))
 import { instantiateTemplate } from '../../../../../../packages/api-contract/src/lowcode/templates'
 
 const mocks = vi.hoisted(() => ({
@@ -14,10 +98,13 @@ const mocks = vi.hoisted(() => ({
   appendPageDraft: vi.fn(),
   releasePage: vi.fn(),
   listPages: vi.fn(),
-  getMediaDownloadUrl: vi.fn(),
+  getAdminMediaDownloadUrl: vi.fn(),
+  getAdminMediaAuditUrl: vi.fn(),
   listPageRevisions: vi.fn(),
   getPageRevision: vi.fn(),
   listAdminMedia: vi.fn(),
+  createMedia: vi.fn(),
+  completeMediaUpload: vi.fn(),
   route: { query: {} as Record<string, unknown> },
   routeLeaveGuards: [] as Array<(...args: unknown[]) => unknown>,
   confirmBox: vi.fn(),
@@ -29,10 +116,13 @@ vi.mock('../../api/admin', () => ({
   appendPageDraft: (...args: unknown[]) => mocks.appendPageDraft(...args),
   releasePage: (...args: unknown[]) => mocks.releasePage(...args),
   listPages: (...args: unknown[]) => mocks.listPages(...args),
-  getMediaDownloadUrl: (...args: unknown[]) => mocks.getMediaDownloadUrl(...args),
+  getAdminMediaDownloadUrl: (...args: unknown[]) => mocks.getAdminMediaDownloadUrl(...args),
+  getAdminMediaAuditUrl: (...args: unknown[]) => mocks.getAdminMediaAuditUrl(...args),
   listPageRevisions: (...args: unknown[]) => mocks.listPageRevisions(...args),
   getPageRevision: (...args: unknown[]) => mocks.getPageRevision(...args),
   listAdminMedia: (...args: unknown[]) => mocks.listAdminMedia(...args),
+  createMedia: (...args: unknown[]) => mocks.createMedia(...args),
+  completeMediaUpload: (...args: unknown[]) => mocks.completeMediaUpload(...args),
 }))
 
 vi.mock('vue-router', () => ({
@@ -50,7 +140,7 @@ vi.mock('element-plus', () => ({
 
 async function mountEditor() {
   const mod = await import('./index.vue')
-  return mount(mod.default, createGlobalConfig())
+  return mount(mod.default, createGlobalConfig({ stubs: editorEpStubs }))
 }
 
 beforeEach(() => {
@@ -60,13 +150,22 @@ beforeEach(() => {
   mocks.releasePage.mockReset()
   mocks.listPages.mockReset()
   mocks.listPages.mockResolvedValue({ items: [] })
-  mocks.getMediaDownloadUrl.mockReset()
-  mocks.getMediaDownloadUrl.mockResolvedValue({ url: 'https://cdn.example/signed.png', expiresAt: '2026-10-07T00:00:00Z' })
+  mocks.getAdminMediaDownloadUrl.mockReset()
+  mocks.getAdminMediaDownloadUrl.mockResolvedValue({ mediaId: 'x', url: 'https://cdn.example/signed.png', expiresAt: '2026-10-07T00:00:00Z' })
+  mocks.getAdminMediaAuditUrl.mockReset()
+  mocks.getAdminMediaAuditUrl.mockResolvedValue({ mediaId: 'x', url: 'https://cdn.example/audit-signed.png', expiresAt: '2026-10-08T00:00:00Z', moderationState: 'PENDING' })
   mocks.listPageRevisions.mockReset()
   mocks.listPageRevisions.mockResolvedValue([])
   mocks.getPageRevision.mockReset()
   mocks.listAdminMedia.mockReset()
   mocks.listAdminMedia.mockResolvedValue({ items: [], nextCursor: null, hasMore: false })
+  mocks.createMedia.mockReset()
+  mocks.createMedia.mockResolvedValue({
+    id: 'm-new', state: 'PENDING_UPLOAD', mimeType: 'image/png', sizeBytes: 3,
+    uploadUrl: 'http://minio.test/put-here', uploadExpiresAt: '2026-10-08T00:00:00Z',
+  })
+  mocks.completeMediaUpload.mockReset()
+  mocks.completeMediaUpload.mockResolvedValue({ id: 'm-new', state: 'SCANNING' })
   mocks.confirmBox.mockReset()
   mocks.confirmBox.mockResolvedValue('confirm')
   mocks.route = reactive({ query: {} as Record<string, unknown> })
@@ -451,8 +550,8 @@ describe('PageEditorV3', () => {
 
     mocks.confirmBox.mockRejectedValueOnce(new Error('cancel'))
     const select = wrapper.find('[data-test="open-existing"]')
+    // el-select 语义：setValue 即触发一次 change（EP 选择即提交）；无值重置副作用
     await select.setValue('p1')
-    await select.trigger('change')
     await flushPromises()
 
     expect(mocks.confirmBox).toHaveBeenCalled()
@@ -646,14 +745,69 @@ describe('PageEditorV3', () => {
     // 模板 slides 已有两条：预览第一条
     await wrapper.find('[data-test="asset-preview-0-assetId"]').trigger('click')
     await flushPromises()
-    expect(mocks.getMediaDownloadUrl).toHaveBeenCalledWith('asset_home_banner_1')
+    expect(mocks.getAdminMediaDownloadUrl).toHaveBeenCalledWith('asset_home_banner_1')
     expect(wrapper.find('[data-test="asset-thumb"]').attributes('src')).toBe('https://cdn.example/signed.png')
 
     // 失败路径：404 → 可读错误
-    mocks.getMediaDownloadUrl.mockRejectedValueOnce({ httpStatus: 404 })
+    mocks.getAdminMediaDownloadUrl.mockRejectedValueOnce({ httpStatus: 404 })
     await wrapper.find('[data-test="asset-preview-1-assetId"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-test="asset-preview-error"]').text()).toContain('素材不存在')
+    wrapper.unmount()
+  })
+
+  it('审核模式：开启后预览走 audit-url，显示媒体审核态徽标（2026-10-08 产品拍板）', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await wrapper.find('[data-node-id="home-banner"]').trigger('click')
+
+    // 开启审核模式（预览仍走 download-url，开关后走 audit-url）
+    // ElSwitch 桩的根元素即 checkbox（attrs 落根），直接对元素 setValue 触发 change
+    await wrapper.find('[data-test="asset-audit-switch-0-assetId"]').setValue(true)
+    await wrapper.find('[data-test="asset-preview-0-assetId"]').trigger('click')
+    await flushPromises()
+    expect(mocks.getAdminMediaDownloadUrl).not.toHaveBeenCalledWith('asset_home_banner_1')
+    expect(mocks.getAdminMediaAuditUrl).toHaveBeenCalledWith('asset_home_banner_1')
+    expect(wrapper.find('[data-test="asset-thumb"]').attributes('src')).toBe('https://cdn.example/audit-signed.png')
+    // 签发时刻的审核态随响应回显（待审媒体在审核语境下可见）
+    expect(wrapper.find('[data-test="asset-audit-state-0-assetId"]').text()).toBe('PENDING')
+    wrapper.unmount()
+  })
+
+  it('条件显隐：属性面板添加/应用/清除 visibleWhen，非法入参显示可读错误（2026-10-08 自定义闭环）', async () => {
+    mocks.createPageDraft.mockResolvedValue({ pageId: 'p1', revision: 1, version: 1, state: 'DRAFT' })
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await wrapper.find('[data-node-id="home-title"]').trigger('click')
+
+    // 无条件：显示添加按钮
+    await wrapper.find('[data-test="visible-when-add"]').trigger('click')
+    await wrapper.find('[data-test="visible-when-field"]').setValue('state')
+    await wrapper.find('[data-test="visible-when-value"]').setValue('PUBLISHED')
+    await wrapper.find('[data-test="visible-when-apply"]').trigger('click')
+
+    // 非法入参：清空字段后应用 → 白名单错误可见（文档未被污染）
+    await wrapper.find('[data-test="visible-when-field"]').setValue('')
+    await wrapper.find('[data-test="visible-when-apply"]').trigger('click')
+    expect(wrapper.find('[data-test="visible-when-error"]').text()).toContain('字段路径')
+
+    // 恢复合法条件并保存 → schema 携带 visibleWhen
+    await wrapper.find('[data-test="visible-when-field"]').setValue('state')
+    await wrapper.find('[data-test="visible-when-apply"]').trigger('click')
+    await wrapper.find('[data-test="save-draft"]').trigger('click')
+    await flushPromises()
+    const firstBody = mocks.createPageDraft.mock.calls.at(-1)![0] as { schema: string }
+    const firstSchema = JSON.parse(firstBody.schema)
+    const titleNode = firstSchema.regions[0].nodes.find((n: { id: string }) => n.id === 'home-title')
+    expect(titleNode.visibleWhen).toEqual({ fieldPath: 'state', operator: 'eq', value: 'PUBLISHED' })
+
+    // 清除 → 再保存（此时已走 append 追加修订）→ visibleWhen 归 null
+    await wrapper.find('[data-test="visible-when-clear"]').trigger('click')
+    await wrapper.find('[data-test="save-draft"]').trigger('click')
+    await flushPromises()
+    const secondBody = mocks.appendPageDraft.mock.calls.at(-1)![1] as { schema: string }
+    const secondTitle = JSON.parse(secondBody.schema).regions[0].nodes.find((n: { id: string }) => n.id === 'home-title')
+    expect(secondTitle.visibleWhen ?? null).toBeNull()
     wrapper.unmount()
   })
 
@@ -862,6 +1016,165 @@ describe('PageEditorV3', () => {
     await wrapper.find('[data-test="asset-pick-1-assetId"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-test="asset-picker-error"]').text()).toContain('素材库载入失败')
+    wrapper.unmount()
+  })
+
+  it('3.1 嵌套容器：面板插入容器、选中容器内插入子节点、拖拽进容器', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+
+    // 面板插入容器（区域末尾）→ 自动选中
+    await wrapper.find('[data-component="container"]').trigger('click')
+    const containerRow = () => wrapper.find('[data-node-id="container"]')
+    expect(containerRow().exists()).toBe(true)
+    expect(containerRow().text()).toContain('容器')
+
+    // 选中容器后，面板点击 text 默认插入该容器内
+    await wrapper.find('[data-component="text"]').trigger('click')
+    const rowIds = () => wrapper.findAll('.pe3__node-row').map((row) => row.attributes('data-node-id'))
+    const containerIdx = rowIds().indexOf('container')
+    expect(rowIds()[containerIdx + 1]).toBe('text')
+
+    // 拖拽：badge 拖到容器行（jsdom rect 为 0，任意 clientY 命中下半部 = 追加进容器）
+    await wrapper.find('[data-component="badge"]').trigger('dragstart')
+    await containerRow().trigger('dragover', { clientY: 10 })
+    await containerRow().trigger('drop')
+    await flushPromises()
+    expect(rowIds()).toContain('badge')
+    // badge 应排在容器子树内（text 之后）；子行缩进深于容器行
+    expect(rowIds().indexOf('badge')).toBeGreaterThan(containerIdx)
+    const containerMargin = parseInt(containerRow().attributes('style')?.match(/margin-left: (\d+)px/)?.[1] ?? '0', 10)
+    const textRow = wrapper.findAll('.pe3__node-row').find((row) => row.attributes('data-node-id') === 'text')!
+    const textMargin = parseInt(textRow.attributes('style')?.match(/margin-left: (\d+)px/)?.[1] ?? '0', 10)
+    expect(textMargin).toBeGreaterThan(containerMargin)
+
+    // 仅剩属性引导错误（text/badge 必填文案为空）；容器结构与子节点无阻断
+    const errorTexts = wrapper.findAll('.pe3__issue--error').map((issue) => issue.text())
+    expect(errorTexts.length).toBeGreaterThan(0)
+    expect(errorTexts.every((text) => text.includes('COMPONENT_PROPS_INVALID'))).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('画布拖排：move 消息 → 编辑器执行节点移动（树序更新）', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await flushPromises()
+
+    // home-title（第 1 个节点）移入 banner-region 末尾
+    const src = wrapper.find('[data-test="canvas-frame"]').attributes('src') ?? ''
+    const sourceId = new URL(src, window.location.origin).searchParams.get('sourceId') ?? ''
+    window.dispatchEvent(new MessageEvent('message', {
+      data: { type: 'lowcode-v3-move', sourceId, nodeId: 'home-title', targetParentId: 'banner-region', beforeNodeId: null },
+    }))
+    await flushPromises()
+
+    const bannerRegion = wrapper.findAll('.pe3__region')[1]
+    expect(bannerRegion.text()).toContain('home-title')
+    expect(wrapper.find('[data-node-id="home-title"]').classes()).toContain('is-selected')
+    wrapper.unmount()
+  })
+
+  it('画布缩放：resize 消息 → style.width/height 落入文档并同步属性面板', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await flushPromises()
+
+    const src = wrapper.find('[data-test="canvas-frame"]').attributes('src') ?? ''
+    const sourceId = new URL(src, window.location.origin).searchParams.get('sourceId') ?? ''
+    window.dispatchEvent(new MessageEvent('message', {
+      data: { type: 'lowcode-v3-resize', sourceId, nodeId: 'home-banner', width: '640px', height: '280px' },
+    }))
+    await flushPromises()
+
+    // 选区未跟随（缩放不改选中）；文档内样式已写入——通过样式面板可见
+    await wrapper.find('[data-node-id="home-banner"]').trigger('click')
+    const styleInputs = wrapper.findAll('.pe3__field input')
+      .map((input) => ({ label: input.element.parentElement?.querySelector('label')?.textContent?.trim(), value: (input.element as HTMLInputElement).value }))
+    const width = styleInputs.find((entry) => entry.label === 'width')
+    const height = styleInputs.find((entry) => entry.label === 'height')
+    expect(width?.value).toBe('640px')
+    expect(height?.value).toBe('280px')
+    wrapper.unmount()
+  })
+
+  it('3.2 自由坐标：absolute-move 消息 → style.left/top 落入文档并同步属性面板', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await flushPromises()
+
+    const src = wrapper.find('[data-test="canvas-frame"]').attributes('src') ?? ''
+    const sourceId = new URL(src, window.location.origin).searchParams.get('sourceId') ?? ''
+    window.dispatchEvent(new MessageEvent('message', {
+      data: { type: 'lowcode-v3-absolute-move', sourceId, nodeId: 'home-banner', left: '120px', top: '88px' },
+    }))
+    await flushPromises()
+
+    await wrapper.find('[data-node-id="home-banner"]').trigger('click')
+    const styleInputs = wrapper.findAll('.pe3__field input')
+      .map((input) => ({ label: input.element.parentElement?.querySelector('label')?.textContent?.trim(), value: (input.element as HTMLInputElement).value }))
+    expect(styleInputs.find((entry) => entry.label === 'left')?.value).toBe('120px')
+    expect(styleInputs.find((entry) => entry.label === 'top')?.value).toBe('88px')
+    wrapper.unmount()
+  })
+
+  it('素材上传：文件 → createMedia → 直传 PUT → complete，审核中提示可见', async () => {
+    const putStub = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+    vi.stubGlobal('fetch', putStub)
+    try {
+      const wrapper = await mountEditor()
+      await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+      await wrapper.find('[data-node-id="home-banner"]').trigger('click')
+
+      // 打开选择器：上传按钮可见
+      await wrapper.find('[data-test="asset-pick-0-assetId"]').trigger('click')
+      const uploadButton = wrapper.find('[data-test="asset-upload-button"]')
+      expect(uploadButton.exists()).toBe(true)
+
+      // 模拟选择文件
+      const file = new File([new Uint8Array([1, 2, 3])], 'smoke.png', { type: 'image/png' })
+      const input = wrapper.find('[data-test="asset-upload-input"]')
+      Object.defineProperty(input.element, 'files', { value: [file] })
+      await input.trigger('change')
+      // FileReader.onload 是宏任务：真实 tick 等它落地，flushPromises 只清微任务
+      await new Promise((r) => setTimeout(r, 10))
+      await flushPromises()
+
+      // createMedia 携带哈希/尺寸/用途；直传 PUT 打到 MinIO 预签地址；complete 收尾
+      expect(mocks.createMedia).toHaveBeenCalledTimes(1)
+      const body = mocks.createMedia.mock.calls[0][0] as { fileName: string; mimeType: string; sizeBytes: number; checksumSha256: string; purpose: string }
+      expect(body.fileName).toBe('smoke.png')
+      expect(body.mimeType).toBe('image/png')
+      expect(body.sizeBytes).toBe(3)
+      expect(body.checksumSha256).toMatch(/^[0-9a-f]{64}$/)
+      expect(body.purpose).toBe('CONTENT_IMAGE')
+      expect(putStub).toHaveBeenCalledWith('http://minio.test/put-here', { method: 'PUT', body: file })
+      expect(mocks.completeMediaUpload).toHaveBeenCalledWith('m-new')
+
+      // 审核中提示可见，列表已刷新
+      expect(wrapper.find('[data-test="asset-upload-message"]').text()).toContain('审核通过')
+      expect(mocks.listAdminMedia).toHaveBeenCalledTimes(2)
+      wrapper.unmount()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('素材上传：失败路径显示可读错误', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await wrapper.find('[data-node-id="home-banner"]').trigger('click')
+    await wrapper.find('[data-test="asset-pick-0-assetId"]').trigger('click')
+
+    mocks.createMedia.mockRejectedValueOnce(new Error('配额超限'))
+    const file = new File([new Uint8Array([9])], 'bad.png', { type: 'image/png' })
+    const input = wrapper.find('[data-test="asset-upload-input"]')
+    Object.defineProperty(input.element, 'files', { value: [file] })
+    await input.trigger('change')
+    // FileReader.onload 是宏任务：等它落地后 createMedia 的拒绝才进 catch
+    await new Promise((r) => setTimeout(r, 10))
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="asset-upload-message"]').text()).toContain('上传失败：配额超限')
     wrapper.unmount()
   })
 

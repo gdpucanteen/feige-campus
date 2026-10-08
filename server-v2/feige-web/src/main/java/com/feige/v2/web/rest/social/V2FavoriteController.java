@@ -155,8 +155,8 @@ public class V2FavoriteController {
      * 收藏到指定文件夹（契约 {@code FavoriteItemCreateRequest.targetType} 允许 CONTENT / COMMENT /
      * LISTING / COURSE）。
      *
-     * <p>反应事实表目前只建模了 CONTENT / COMMENT 两类目标：把商品或课程静默写成 CONTENT，
-     * "取消收藏商品"就会误删一条内容事实。因此这两档显式 503，而不是假装成功。
+     * <p>LISTING（V65 批次）是合法目标：可读性闸在应用服务（商品同租户且 ON_SALE 且未软删，
+     * 不可见 404）。COURSE 尚无事实可落，显式 503，而不是静默写成 CONTENT——"取消收藏"会误删他人事实。
      */
     @PostMapping("/folders/{id}/items")
     @ResponseStatus(HttpStatus.CREATED)
@@ -229,8 +229,11 @@ public class V2FavoriteController {
         return switch (declared) {
             case CONTENT -> ReactionTargetType.CONTENT;
             case COMMENT -> ReactionTargetType.COMMENT;
-            case LISTING, COURSE -> throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of(
-                    "商品/课程收藏未接入：反应事实表只建模了 CONTENT/COMMENT 目标，需交易与课程上下文提供各自的幂等事实");
+            // 商品收藏（V65）：LISTING 是合法目标，可读性闸与课程外所有目标同口径
+            // （SecondhandListingVisibilityPort：同租户 + ON_SALE + 未软删，不可见 404）。
+            case LISTING -> ReactionTargetType.LISTING;
+            case COURSE -> throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of(
+                    "课程收藏未接入：需课程上下文提供各自的幂等事实，不接受静默映射");
         };
     }
 

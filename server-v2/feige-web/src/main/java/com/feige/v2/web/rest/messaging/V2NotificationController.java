@@ -59,13 +59,16 @@ public class V2NotificationController {
     private final NotificationApplicationService notifications;
     private final com.feige.v2.content.port.AuthorQueryPort authors;
     private final StudentVerificationApplicationService profiles;
+    private final com.feige.v2.social.application.FollowApplicationService follows;
 
     public V2NotificationController(NotificationApplicationService notifications,
                                     com.feige.v2.content.port.AuthorQueryPort authors,
-                                    StudentVerificationApplicationService profiles) {
+                                    StudentVerificationApplicationService profiles,
+                                    com.feige.v2.social.application.FollowApplicationService follows) {
         this.notifications = notifications;
         this.authors = authors;
         this.profiles = profiles;
+        this.follows = follows;
     }
 
     @GetMapping
@@ -80,7 +83,7 @@ public class V2NotificationController {
                 limit);
         List<Notification> items = page.items().stream().map(V2NotificationController::toWire).toList();
         List<Notification> merged = mergeReactionActorIds(items);
-        return new NotificationListResponse(enrichActors(merged),
+        return new NotificationListResponse(enrichActors(viewer, merged),
                 page.nextCursor(), page.hasMore(), notifications.unreadCount(viewer, ctx.tenantId()));
     }
 
@@ -112,7 +115,7 @@ public class V2NotificationController {
             }
             openReactionByTarget.put(key, new Notification(open.id(), open.category(),
                     open.title(), List.copyOf(actorIds), open.targetType(), open.targetId(),
-                    open.contentId(), open.read(), open.createdAt(), null));
+                    open.contentId(), open.snippet(), open.mediaId(), open.read(), open.createdAt(), null));
         }
         flushOpenReaction(openReactionByTarget, merged);
         return List.copyOf(merged);
@@ -152,15 +155,16 @@ public class V2NotificationController {
      * <p>{@code targetType/targetId} 回答"点这条通知去哪"：评论类通知的 targetId 是触发通知的
      * 那条评论（幂等键按互动事实发，论坛 P1-4/5），{@code contentId} 才是承载内容的帖子——
      * 客户端跳内容详情用 {@code contentId}、锚到具体楼层用 {@code targetId}，两者职责不同，
-     * 不做改名合并。
+     * 不做改名合并。{@code snippet}/{@code mediaId} 是承载内容的正文摘要与首图（Threads 活动
+     * 行"动作句 + 灰色预览 + 缩略图"三件套），标题自 2026-10-08 批次起只承载动作句。
      */
     public record Notification(String id, NotificationCategory category, String title, List<String> actorIds,
-                               String targetType, String targetId, String contentId,
-                               boolean read, Instant createdAt, List<NotificationActor> actors) {
+                               String targetType, String targetId, String contentId, String snippet,
+                               String mediaId, boolean read, Instant createdAt, List<NotificationActor> actors) {
     }
 
     /** 契约 {@code NotificationActor}：公开展示别名（匿名内容为稳定别名），不含真实身份。 */
-    public record NotificationActor(String actorId, String handle) {
+    public record NotificationActor(String actorId, String handle, Boolean following) {
     }
 
     /** 契约 {@code NotificationCategory} 的取值域。 */
@@ -180,6 +184,7 @@ public class V2NotificationController {
                 view.targetType() == null ? null : view.targetType().name(),
                 view.targetId() == null ? null : view.targetId().value(),
                 view.contentId() == null ? null : view.contentId().value(),
+                view.snippet(), view.mediaId() == null ? null : view.mediaId().value(),
                 view.read(), view.createdAt(), null);
     }
 
@@ -188,8 +193,9 @@ public class V2NotificationController {
      * 每条只带前 {@link #MAX_ACTORS_PER_ITEM} 个、每页最多查 {@link #MAX_ACTOR_LOOKUPS_PER_PAGE} 个
      * 不同操作者。只补展示别名、不改写任何可见性结论——被域内清空 actorIds 的行没有可查的操作者，
      * actors 整键缺席；查询不到作者的 actor 同样缺席，前端以 actorIds.length 兜底计数。
+     * 关注态（{@code following}）用一次 IN 查询批量判定，供关注类通知的行内按钮初始态。
      */
-    private List<Notification> enrichActors(List<Notification> items) {
+    private List<Notification> enrichActors(ViewerAccess viewer, List<Notification> items) {
         java.util.LinkedHashSet<String> distinct = new java.util.LinkedHashSet<>();
         for (Notification item : items) {
             if (item.actorIds() == null) continue;
@@ -211,15 +217,26 @@ public class V2NotificationController {
         if (known.isEmpty()) {
             return items;
         }
+        java.util.Set<String> followedActorIds = new java.util.HashSet<>();
+        try {
+            List<com.feige.v2.kernel.id.PublicId> candidates = known.keySet().stream()
+                    .map(PublicId::parse).toList();
+            for (com.feige.v2.kernel.id.PublicId id : follows.followingAmong(viewer, candidates)) {
+                followedActorIds.add(id.value());
+            }
+        } catch (RuntimeException ex) {
+            // 关注态是增强信息：查询失败按"全未关注"渲染，绝不让列表读整页失败。
+        }
         List<Notification> enriched = new java.util.ArrayList<>(items.size());
         for (Notification item : items) {
-            enriched.add(withActors(item, known));
+            enriched.add(withActors(item, known, followedActorIds));
         }
         return List.copyOf(enriched);
     }
 
     private static Notification withActors(Notification item,
-                                           java.util.Map<String, com.feige.v2.contracts.identity.AuthorSnapshot> known) {
+                                           java.util.Map<String, com.feige.v2.contracts.identity.AuthorSnapshot> known,
+                                           java.util.Set<String> followedActorIds) {
         if (item.actorIds() == null || item.actorIds().isEmpty()) {
             return item;
         }
@@ -227,13 +244,15 @@ public class V2NotificationController {
                 .limit(MAX_ACTORS_PER_ITEM)
                 .map(known::get)
                 .filter(java.util.Objects::nonNull)
-                .map(snapshot -> new NotificationActor(snapshot.authorId().value(), snapshot.handle()))
+                .map(snapshot -> new NotificationActor(snapshot.authorId().value(), snapshot.handle(),
+                        followedActorIds.contains(snapshot.authorId().value())))
                 .toList();
         if (actors.isEmpty()) {
             return item;
         }
         return new Notification(item.id(), item.category(), item.title(), item.actorIds(),
-                item.targetType(), item.targetId(), item.contentId(), item.read(), item.createdAt(), actors);
+                item.targetType(), item.targetId(), item.contentId(), item.snippet(), item.mediaId(),
+                item.read(), item.createdAt(), actors);
     }
 
     /**

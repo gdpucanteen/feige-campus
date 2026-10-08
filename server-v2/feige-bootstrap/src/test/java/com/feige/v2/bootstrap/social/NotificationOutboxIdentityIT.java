@@ -26,6 +26,7 @@ import com.feige.v2.infrastructure.db.social.JooqCommentRepository;
 import com.feige.v2.infrastructure.db.social.JooqConversationRepository;
 import com.feige.v2.infrastructure.db.social.JooqDirectMessageRepository;
 import com.feige.v2.infrastructure.db.social.JooqFollowRepository;
+import com.feige.v2.infrastructure.db.social.JooqUserRestrictRepository;
 import com.feige.v2.infrastructure.db.social.JooqNotificationRepository;
 import com.feige.v2.infrastructure.db.social.JooqProfilePrivacySettingsAdapter;
 import com.feige.v2.infrastructure.db.social.JooqReactionRepository;
@@ -147,14 +148,17 @@ class NotificationOutboxIdentityIT {
         directMessages = new DirectMessageApplicationService(new JooqConversationRepository(dsl),
                 new JooqDirectMessageRepository(dsl, cipher), access(), summaries(), realtime(), actors(),
                 notifications, events, () -> SocialOperationSettings.productionDefaults(), time, privacyCases,
-                userBlocks, unitOfWork);
+                userBlocks, new com.feige.v2.social.application.UserRestrictApplicationService(
+                        new JooqUserRestrictRepository(dsl), time),
+                new JooqFollowRepository(dsl), unitOfWork);
         commentRows = new JooqCommentRepository(dsl, cipher);
         IdempotentCommandRepository idempotency = new JooqSocialIdempotentCommandRepository(dsl, cipher, time,
                 Duration.ofDays(7));
         comments = new CommentApplicationService(commentRows, access(), actors(), idempotency, notifications,
+                new com.feige.v2.infrastructure.db.social.JooqCommentMediaAdapter(new com.feige.v2.infrastructure.storage.JooqMediaAccessAdapter(dsl)),
                 () -> SocialOperationSettings.productionDefaults(), time, unitOfWork);
         reactions = new ReactionApplicationService(new JooqReactionRepository(dsl), commentRows, access(),
-                actors(), notifications, time, unitOfWork);
+                actors(), (tenantId, listingId) -> true, notifications, time, unitOfWork);
     }
 
     @BeforeEach

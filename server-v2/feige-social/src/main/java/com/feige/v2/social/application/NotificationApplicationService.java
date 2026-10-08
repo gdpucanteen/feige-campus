@@ -105,17 +105,34 @@ public final class NotificationApplicationService {
         }
     }
 
-    /** 收件人视角的通知呈现结果。 */
+    /**
+     * 收件人视角的通知呈现结果。
+     *
+     * @param snippet 承载内容按读者权限解出的正文摘要（码点截断 120，Threads 活动行灰色预览同型）；
+     *                无权/已删/无正文类目为 {@code null}。标题只承载动作句，摘要在本字段单独下发。
+     * @param mediaId 承载内容首图媒体 ID（APPROVED）；无图或缺席为 {@code null}，客户端经
+     *                既有媒体下载端点换短时链渲染缩略图（与 feed 封面同一通道）。
+     */
     public record NotificationView(PublicId notificationId, Notification.NotificationAction action,
                                    boolean allowed, ErrorCode denial, String body, PublicId exposedActorId,
                                    PublicId contentId, Notification.NotificationTargetType targetType,
                                    PublicId targetId, boolean read, java.time.Instant createdAt,
-                                   java.time.Instant readAt) {
+                                   java.time.Instant readAt, String snippet, PublicId mediaId) {
 
         public NotificationView {
             if (!allowed && !AccessDecision.MASKED_EXCERPT.equals(body)) {
                 throw new V2Exception(ErrorCode.CONTENT_VISIBILITY_DENIED, "被拒通知携带了非占位正文，已阻断输出");
             }
+        }
+
+        /** 历史口径便捷构造（无 snippet/首图）：供既有调用与测试逐步迁移。 */
+        public NotificationView(PublicId notificationId, Notification.NotificationAction action,
+                                boolean allowed, ErrorCode denial, String body, PublicId exposedActorId,
+                                PublicId contentId, Notification.NotificationTargetType targetType,
+                                PublicId targetId, boolean read, java.time.Instant createdAt,
+                                java.time.Instant readAt) {
+            this(notificationId, action, allowed, denial, body, exposedActorId, contentId, targetType,
+                    targetId, read, createdAt, readAt, null, null);
         }
 
         public boolean unread() {
@@ -245,7 +262,7 @@ public final class NotificationApplicationService {
         }
         if (!notification.bodyBearing()) {
             return new NotificationView(notification.notificationId(), notification.action(), true, null,
-                    templateOf(notification, null), notification.exposedActorId(), null,
+                    templateOf(notification), notification.exposedActorId(), null,
                     notification.targetType(), notification.targetId(), notification.read(),
                     notification.createdAt(), notification.readAt());
         }
@@ -265,9 +282,10 @@ public final class NotificationApplicationService {
                     notification.read(), notification.createdAt(), notification.readAt());
         }
         return new NotificationView(notification.notificationId(), notification.action(), true, null,
-                templateOf(notification, summary.text()), notification.exposedActorId(), notification.contentId(),
+                templateOf(notification), notification.exposedActorId(), notification.contentId(),
                 notification.targetType(), notification.targetId(), notification.read(),
-                notification.createdAt(), notification.readAt());
+                notification.createdAt(), notification.readAt(),
+                snippetOf(summary.text()), summary.firstMediaId());
     }
 
     // ------------------------------------------------------------------ 实时推送（WS 出口）
@@ -313,11 +331,15 @@ public final class NotificationApplicationService {
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("通知不存在"));
     }
 
-    /** 模板只使用动作词与公开别名，正文由调用侧按权限拼接后传入（可为 null）。 */
-    private String templateOf(Notification notification, String summaryText) {
+    /**
+     * 标题 = 纯动作句（"某某 关注了你"），不再拼接正文摘要：正文摘要自 2026-10-08 批次起
+     * 走 {@link NotificationView#snippet()} 单独下发（Threads 活动行"动作句 + 灰色预览"两段式，
+     * 合一句会让标题与摘要重复展示同一段文本）。模板只使用动作词与公开别名。
+     */
+    private String templateOf(Notification notification) {
         String actor = notification.exposedActorId() == null ? "系统" : "同学 "
                 + notification.exposedActorId().value().substring(0, 8);
-        String head = switch (notification.action()) {
+        return switch (notification.action()) {
             case COMMENT -> actor + " 评论了你发布的内容";
             case REPLY -> actor + " 回复了你的评论";
             case LIKE -> actor + " 赞了你的内容";
@@ -329,14 +351,24 @@ public final class NotificationApplicationService {
             case DIRECT_MESSAGE -> actor + " 给你发来一条私信";
             case SYSTEM -> "系统通知";
         };
-        String title = summaryText == null ? head : head + "：" + summaryText;
-        // 契约 Notification.title maxLength=120（论坛审查 2026-10-01 P3，先榜 P1-16）：
-        // 整句塞 title 曾运行时超限，严格客户端/网关会整页拒收。正文全文经 body 按读者权限另发，
-        // 标题截断不丢信息。码点口径：119 + 省略号 = 120。
-        if (title.codePointCount(0, title.length()) <= 120) {
-            return title;
+    }
+
+    /**
+     * 摘要码点截断（契约 Notification.snippet maxLength=120）：119 + 省略号，与标题同一口径；
+     * 空白正文不给 snippet（前端以缺席渲染"无预览"而不是渲染一条空行）。
+     */
+    private static String snippetOf(String text) {
+        if (text == null) {
+            return null;
         }
-        return title.codePoints().limit(119)
+        String trimmed = text.strip();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        if (trimmed.codePointCount(0, trimmed.length()) <= 120) {
+            return trimmed;
+        }
+        return trimmed.codePoints().limit(119)
                 .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append) + "…";
     }
 

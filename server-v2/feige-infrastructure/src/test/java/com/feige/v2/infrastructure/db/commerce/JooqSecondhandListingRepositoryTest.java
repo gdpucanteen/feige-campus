@@ -14,6 +14,7 @@ import com.feige.v2.commerce.domain.trade.SecondhandListing;
 import com.feige.v2.commerce.domain.trade.SecondhandListing.ConditionLevel;
 import com.feige.v2.commerce.domain.trade.SecondhandListing.ContactPolicy;
 import com.feige.v2.commerce.domain.trade.SecondhandListing.State;
+import com.feige.v2.commerce.port.SecondhandListingRepository;
 import com.feige.v2.infrastructure.db.UuidBytes;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.kernel.error.ErrorCode;
@@ -140,7 +141,8 @@ class JooqSecondhandListingRepositoryTest {
     @Test
     @DisplayName("浏览页固定带 ON_SALE 与软删过滤；卖家页固定带租户与 seller")
     void scanPredicatesAreBakedIntoThePort() {
-        repository.findPageByTenantForBrowse(1001L, null, null, 20);
+        repository.findPageByTenantForBrowse(1001L, new SecondhandListingRepository.ListingFilter(
+                null, null, null, null, null), null, 20);
         String browse = db.lastSql().toLowerCase(Locale.ROOT);
         assertThat(browse).contains("`state` = ?").contains("`deleted_at` is null").contains("`tenant_id` = ?");
         assertThat(db.lastBindings()).containsExactly(1001L, "ON_SALE", 21L);
@@ -158,7 +160,8 @@ class JooqSecondhandListingRepositoryTest {
     void cursorPageUsesIdKeyset() {
         PublicId cursor = PublicId.random();
 
-        repository.findPageByTenantForBrowse(1001L, null, cursor.value(), 20);
+        repository.findPageByTenantForBrowse(1001L, new SecondhandListingRepository.ListingFilter(
+                null, null, null, null, null), cursor.value(), 20);
 
         String sql = db.lastSql().toLowerCase(Locale.ROOT);
         assertThat(sql).contains("`id` > ?").contains("order by `secondhand_listing`.`id`").contains("limit ?")

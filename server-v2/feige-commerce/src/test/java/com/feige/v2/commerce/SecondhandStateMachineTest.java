@@ -220,8 +220,7 @@ class SecondhandStateMachineTest {
 
     @Test
     @DisplayName("未收货不得放款；到期自动确认收货后系统才能放款")
-    void releaseRequiresReceiptOrTimeoutAutoConfirm() {
-        SecondhandOrder shipped = service.ship(shipCmd(pay(placed(PRICE))), seller);
+    void releaseRequiresReceiptOrTimeoutAutoConfirm() {        SecondhandOrder shipped = service.ship(shipCmd(pay(placed(PRICE))), seller);
 
         assertDenied(() -> service.releaseEscrow(release(shipped), seller),
                 ErrorCode.SETTLEMENT_NOT_ELIGIBLE);
@@ -245,6 +244,59 @@ class SecondhandStateMachineTest {
             assertThat(move.approvalRef()).startsWith("AUTO_CONFIRM:");
             assertThat(move.shippingStateTo()).isEqualTo(TradeShippingState.RECEIVED.name());
         });
+    }
+
+    @Test
+    @DisplayName("有未执行完毕的仲裁案不得申请放款（D-FA-011）：钱去向未定，先让裁决收敛")
+    void releaseDeniedWhileArbitrationFiled() {
+        SecondhandOrder shipped = service.ship(shipCmd(pay(placed(PRICE))), seller);
+        service.fileArbitration(new FileArbitration(TENANT, shipped.orderId(), sellerId,
+                "描述不符，走仲裁", "t"), buyer);
+        SecondhandOrder received = service.confirmReceipt(receipt(shipped), buyer);
+
+        assertDenied(() -> service.releaseEscrow(release(received), seller), ErrorCode.SETTLEMENT_NOT_ELIGIBLE);
+    }
+
+    @Test
+    @DisplayName("已裁决未执行的仲裁案同样拦放款（D-FA-011）：放款后再执行裁决=两头出账")
+    void releaseDeniedWhileRulingNotYetExecuted() {
+        SecondhandOrder shipped = service.ship(shipCmd(pay(placed(PRICE))), seller);
+        SecondhandOrder filed = service.fileArbitration(new FileArbitration(TENANT, shipped.orderId(), sellerId,
+                "部分破损，走仲裁", "t"), buyer);
+        PublicId caseId = filed.arbitrations().get(0).caseId();
+        SecondhandOrder ruled = service.ruleArbitration(new RuleArbitration(TENANT, filed.orderId(), caseId,
+                ArbitrationCase.Ruling.REFUND_PARTIAL, Money.ofCnyMinor(3_000L), "ARBITRATION-2026-0044",
+                "部分支持", "t"), admin);
+        assertThat(ruled.arbitration(caseId).orElseThrow().executed()).isFalse();
+        SecondhandOrder received = service.confirmReceipt(receipt(shipped), buyer);
+
+        assertDenied(() -> service.releaseEscrow(release(received), seller), ErrorCode.SETTLEMENT_NOT_ELIGIBLE);
+    }
+
+    @Test
+    @DisplayName("担保资金已放款后执行裁决退款被拒（D-FA-011 深防御）：卖家净额+买家裁决=两头出账")
+    void ruledRefundDeniedAfterSettlement() {
+        // 直构聚合（模拟遗留形态/库内直改的行）：订单已 COMPLETED+SETTLED+RELEASED，但还挂着一个
+        // FILED 的仲裁案。守卫落在这个形态的"裁决执行"出账咽喉上。
+        PublicId caseId = PublicId.random();
+        Instant t0 = Instant.parse("2026-09-18T08:00:00Z");
+        SecondhandOrder settledWithCase = new SecondhandOrder(PublicId.random(), TENANT, "NO-DFA011-1",
+                PublicId.random(), sellerId, buyerId, "仲裁与放款赛跑的订单", PRICE, PRICE,
+                Money.ofCnyMinor(0L), PublicId.random(), PublicId.random(), TradeOrderState.COMPLETED,
+                PaymentState.PAID, TradeShippingState.RECEIVED, TradeEscrowState.RELEASED,
+                SettlementState.SETTLED, t0, t0, t0, t0, t0, null, null, 1L,
+                List.of(new ArbitrationCase(caseId, buyerId, sellerId, "收货后才发现质量问题",
+                        ArbitrationCase.State.FILED, null, null, t0, t0.plus(Duration.ofDays(7)),
+                        null, null, null, List.of(), 1L)), null);
+        orders.put(settledWithCase);
+
+        service.ruleArbitration(new RuleArbitration(TENANT, settledWithCase.orderId(), caseId,
+                ArbitrationCase.Ruling.REFUND_PARTIAL, Money.ofCnyMinor(3_000L), "ARBITRATION-2026-0045",
+                "部分支持", "t"), admin);
+
+        assertDenied(() -> service.executeArbitration(new ExecuteArbitration(TENANT,
+                settledWithCase.orderId(), caseId, "执行裁决退款", "t"), admin),
+                ErrorCode.SETTLEMENT_ALREADY_DONE);
     }
 
     @Test

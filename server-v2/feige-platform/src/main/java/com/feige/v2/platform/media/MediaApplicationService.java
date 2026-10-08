@@ -16,6 +16,7 @@ import com.feige.v2.contracts.access.ViewerAccess;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.platform.jobs.DurableJob;
 import com.feige.v2.platform.port.BlobStorageGateway;
@@ -388,6 +389,44 @@ public final class MediaApplicationService {
         return storage.sign(object.objectKey(), time.now().plus(policy.signedUrlTtl()), aclVersion(object));
     }
 
+    /**
+     * 管理端素材预览：租户内 APPROVED、未隔离、未删除的媒体，管理角色可换短时效签名地址。
+     * 学生端属主/内容可见性语义（{@link #issueDownloadUrl}）保持不变——本方法只服务管理工具
+     * （低代码编辑器素材预览等），且对象仍须已过审。
+     */
+    public BlobStorageGateway.SignedUrl issueAdminPreviewUrl(ActiveTenant admin, PublicId mediaId) {
+        MediaObject object = require(mediaId);
+        admin.requireSameTenant(object.tenantId());
+        if (object.deleted()) {
+            throw ErrorCode.CONTENT_DELETED.of("媒体已进入回收流程: " + mediaId);
+        }
+        if (object.quarantine() || !MediaObject.APPROVED.equals(object.moderationState())) {
+            throw ErrorCode.CONTENT_REVIEW_REQUIRED.of("媒体尚未通过审核，不可分发: " + mediaId);
+        }
+        return storage.sign(object.objectKey(), time.now().plus(policy.signedUrlTtl()), aclVersion(object));
+    }
+
+    /**
+     * 管理端审核预览（契约 {@code GET /api/v2/admin/media/{mediaId}/audit-url}）：不限 APPROVED——
+     * 待审/已拒/隔离的媒体在审核语境下可看（产品 2026-10-08 拍板）。调用方（管理角色）与本租户
+     * 约束不变；已删除（回收流程中）仍拒绝。审计留痕由 Web 层在签发成功后写入（平台模块不依赖
+     * 身份侧审计端口），这里是纯签发。
+     */
+    public AuditPreview issueAdminAuditUrl(ActiveTenant admin, PublicId mediaId) {
+        MediaObject object = require(mediaId);
+        admin.requireSameTenant(object.tenantId());
+        if (object.deleted()) {
+            throw ErrorCode.CONTENT_DELETED.of("媒体已进入回收流程: " + mediaId);
+        }
+        return new AuditPreview(
+                storage.sign(object.objectKey(), time.now().plus(policy.signedUrlTtl()), aclVersion(object)),
+                object.moderationState());
+    }
+
+    /** 审核预览签发结果：签名地址 + 签发时刻的审核态（供审计与前端状态徽标）。 */
+    public record AuditPreview(BlobStorageGateway.SignedUrl signed, String moderationState) {
+    }
+
     /** 挂载到内容后按内容策略判定：任一挂载内容对该读者可读即可读。 */
     private boolean readableViaLinkedContent(MediaObject object, ViewerAccess viewer) {
         List<PublicId> contentIds = media.linkedContentIds(object.id());
@@ -483,6 +522,18 @@ public final class MediaApplicationService {
     public MediaObject require(PublicId mediaId) {
         return media.findById(mediaId)
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("媒体不存在: " + mediaId));
+    }
+
+    /**
+     * 管理端素材库列表：本租户、APPROVED、未隔离、未删除（游标 keyset，id 升序）。
+     * 供低代码编辑器素材选择等场景；只出元数据，内容读取仍走短时效签名 URL 授权。
+     */
+    public CursorPage<MediaObject> approvedLibrary(ActiveTenant tenant, PublicId cursor, int limit) {
+        Objects.requireNonNull(tenant, "tenant");
+        if (limit < 1 || limit > 100) {
+            throw ErrorCode.VALIDATION_FAILED.of("limit 必须在 1~100");
+        }
+        return media.pageApprovedWithinTenant(tenant.tenantId(), cursor, limit);
     }
 
     /**

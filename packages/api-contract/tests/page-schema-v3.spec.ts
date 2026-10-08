@@ -241,6 +241,68 @@ describe('Lowcode Page Schema v3', () => {
     expect(upgradeSchemaVersion(plain).schemaVersion).toBe('3.0')
   })
 
+  it('3.2 自由坐标：absolute 容器 + 子节点 left/top 合法（嵌套子树同样判别）', () => {
+    const schema = baseSchema()
+    schema.schemaVersion = '3.2'
+    delete schema.dataBindings
+    const region = (schema.regions as Json[])[0]
+    ;(region.nodes as Json[])[0] = {
+      id: 'free-canvas', componentType: 'container', componentVersion: '1.0.0',
+      props: { direction: 'absolute' }, events: [], visibleWhen: null,
+      nodes: [
+        {
+          id: 'free-badge', componentType: 'badge', componentVersion: '1.0.0',
+          props: { text: '漂浮' }, style: { left: '120px', top: 88 }, events: [], visibleWhen: null,
+        },
+      ],
+    }
+    const result = validateLowcodePageSchema(schema)
+    expect(result.ok).toBe(true)
+    if (result.ok) {
+      const child = ((result.value.regions[0].nodes[0]).nodes as Json[])[0] as { style?: Json }
+      expect(child.style).toMatchObject({ left: '120px', top: 88 })
+    }
+  })
+
+  it('3.2 红线：left/top 取值域与 width/height 一致（复用 checkStyleValue）', () => {
+    const schema = baseSchema()
+    schema.schemaVersion = '3.2'
+    const region = (schema.regions as Json[])[0]
+    ;((region.nodes as Json[])[0] as Json).style = { left: 'javascript:alert(1)' }
+    expect(codesOf(schema)).toContain('DANGEROUS_CONTENT')
+
+    const schema2 = baseSchema()
+    schema2.schemaVersion = '3.2'
+    ;(((schema2.regions as Json[])[0].nodes as Json[])[0] as Json).style = { top: true }
+    expect(codesOf(schema2)).toContain('STYLE_INVALID')
+
+    const schema3 = baseSchema()
+    schema3.schemaVersion = '3.2'
+    ;(((schema3.regions as Json[])[0].nodes as Json[])[0] as Json).style = { right: 10 }
+    expect(codesOf(schema3)).toContain('UNKNOWN_FIELD')
+  })
+
+  it('upgradeSchemaVersion：3.2 特征（absolute 容器或 style.left/top）逐级升版', () => {
+    const absoluteContainer = baseSchema() as unknown as { schemaVersion: string; regions: Json[] }
+    ;((absoluteContainer.regions[0] as Json).nodes as Json[]).push({
+      id: 'canvas', componentType: 'container', componentVersion: '1.0.0',
+      props: { direction: 'absolute' }, events: [], visibleWhen: null, nodes: [],
+    })
+    expect(upgradeSchemaVersion(absoluteContainer).schemaVersion).toBe('3.2')
+
+    const withLeft = baseSchema() as unknown as { schemaVersion: string; regions: Json[] }
+    ;(((withLeft.regions[0] as Json).nodes as Json[])[0] as Json).style = { left: 42 }
+    expect(upgradeSchemaVersion(withLeft).schemaVersion).toBe('3.2')
+
+    // 3.1 文档含容器但无 3.2 特征：保持 3.1，不误升
+    const container31 = baseSchema() as unknown as { schemaVersion: string; regions: Json[] }
+    container31.schemaVersion = '3.1'
+    ;((container31.regions[0] as Json).nodes as Json[]).push({
+      id: 'box', componentType: 'container', componentVersion: '1.0.0', props: {}, events: [], visibleWhen: null, nodes: [],
+    })
+    expect(upgradeSchemaVersion(container31).schemaVersion).toBe('3.1')
+  })
+
   it('错误 schemaVersion 被拒绝', () => {
     const schema = baseSchema()
     schema.schemaVersion = '2.0'
@@ -304,12 +366,21 @@ describe('Lowcode Page Schema v3', () => {
 describe('openapi.yaml Lowcode* 与校验器同步', () => {
   const schemas = (doc.components as Json).schemas as Json
 
-  it('schemaVersion 冻结值一致（兼容解析器集合 3.0/3.1）', () => {
+  it('schemaVersion 冻结值一致（兼容解析器集合 3.0/3.1/3.2）', () => {
     const v3 = schemas.LowcodePageSchemaV3 as Json
     expect((v3.properties as Json).schemaVersion).toEqual(
       expect.objectContaining({ type: 'string', enum: [...LOWCODE_SCHEMA_VERSIONS] }),
     )
     expect(LOWCODE_SCHEMA_VERSIONS).toContain(LOWCODE_SCHEMA_VERSION)
+  })
+
+  it('LowcodeStyle 与校验器样式白名单同步（含 3.2 left/top）', () => {
+    const style = schemas.LowcodeStyle as Json
+    expect(Object.keys(style.properties as Json).sort()).toEqual([
+      'backgroundColor', 'borderColor', 'borderRadius', 'borderWidth', 'boxShadow',
+      'color', 'fontSize', 'fontWeight', 'height', 'left', 'margin', 'opacity', 'overflow',
+      'padding', 'textAlign', 'top', 'width',
+    ].sort())
   })
 
   it('节点递归字段与深度上限两侧一致', () => {

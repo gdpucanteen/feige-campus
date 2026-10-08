@@ -472,6 +472,12 @@ class ScheduleTest {
         }
 
         @Override
+        public CursorPage<com.feige.v2.platform.media.MediaObject> pageApprovedWithinTenant(long tenantId,
+                                                                                            PublicId cursor, int limit) {
+            return CursorPage.empty();
+        }
+
+        @Override
         public List<PublicId> linkedContentIds(PublicId mediaId) {
             return List.of();
         }

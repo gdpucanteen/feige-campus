@@ -69,6 +69,7 @@ const LISTING_FIELDS: readonly LowcodeDataSourceField[] = [
   { name: 'mediaIds', type: 'array' },
   { name: 'state', type: 'string' },
   { name: 'viewCount', type: 'number' },
+  { name: 'wantCount', type: 'number' },
   { name: 'createdAt', type: 'string' },
   { name: 'anonymous', type: 'boolean' },
 ]

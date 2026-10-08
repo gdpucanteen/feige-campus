@@ -33,12 +33,14 @@ import com.feige.v2.social.application.ProfilePrivacyApplicationService;
 import com.feige.v2.social.application.ReactionApplicationService;
 import com.feige.v2.social.application.ReportApplicationService;
 import com.feige.v2.social.application.UserBlockApplicationService;
+import com.feige.v2.social.application.UserRestrictApplicationService;
 import com.feige.v2.social.application.SocialCommandContext;
 import com.feige.v2.social.config.SocialOperationSettings;
 import com.feige.v2.social.domain.Comment;
 import com.feige.v2.social.domain.ContentInteractionVerb;
 import com.feige.v2.social.domain.ContentSummary;
 import com.feige.v2.social.domain.Conversation;
+import com.feige.v2.social.domain.ConversationListScope;
 import com.feige.v2.social.domain.UserBlock;
 import com.feige.v2.social.domain.DirectMessage;
 import com.feige.v2.social.domain.FavoriteFolder;
@@ -119,6 +121,7 @@ public final class SocialFixtures {
         public final InMemoryFavoriteRepository folders = new InMemoryFavoriteRepository();
         public final InMemoryReportRepository reports = new InMemoryReportRepository();
         public final InMemoryFollowRepository follows = new InMemoryFollowRepository();
+        public final InMemoryUserRestrictRepository restricts = new InMemoryUserRestrictRepository();
         public final InMemoryNotificationRepository notifications = new InMemoryNotificationRepository();
         public final InMemoryConversationRepository conversations = new InMemoryConversationRepository();
         public final InMemoryDirectMessageRepository messages = new InMemoryDirectMessageRepository();
@@ -139,6 +142,7 @@ public final class SocialFixtures {
         public final DirectMessageApplicationService messageService;
         public final ProfilePrivacyApplicationService privacySettingsService;
         public final UserBlockApplicationService userBlockService;
+        public final UserRestrictApplicationService restrictService;
 
         public World() {
             actors.register(CONTENT_OWNER, "内容作者", SCHOOL_A, VerificationStatus.VERIFIED);
@@ -152,20 +156,25 @@ public final class SocialFixtures {
             this.notificationService = new NotificationApplicationService(notifications, contentAccess,
                     contentSummaries, realtime, events, (tenantId, recipientId, action) -> false, settingsSupplier, time);
             this.commentService = new CommentApplicationService(comments, contentAccess, actors, idempotency,
-                    notificationService, settingsSupplier, time, UnitOfWork.passthrough());
+                    notificationService,
+                    // 配图闸的测试台实现：放行（存在/归属判定由 jOOQ 适配器与交付面测试覆盖，
+                    // 领域面这里只验收"引用冻结进聚合并随视图出栈"）
+                    (tenantId, actorId, mediaIds) -> { }, settingsSupplier, time, UnitOfWork.passthrough());
             this.reactionService = new ReactionApplicationService(reactions, comments, contentAccess,
-                    actors, notificationService, time, UnitOfWork.passthrough());
+                    actors, (tenantId, listingId) -> true, notificationService, time, UnitOfWork.passthrough());
             this.favoriteService = new FavoriteApplicationService(folders, reactions, comments, contentAccess,
-                    contentSummaries, reactionService, settingsSupplier, time, UnitOfWork.passthrough());
+                    contentSummaries, (tenantId, listingId) -> true, reactionService, settingsSupplier, time,
+                    UnitOfWork.passthrough());
             this.reportService = new ReportApplicationService(reports, comments, commentService, contentAccess,
                     moderation, actors, settingsSupplier, time, UnitOfWork.passthrough());
             this.followService = new FollowApplicationService(follows, privacy, actors, notificationService, time,
                     UnitOfWork.passthrough());
             this.privacySettingsService = new ProfilePrivacyApplicationService(profilePrivacy, follows);
             this.userBlockService = new UserBlockApplicationService(userBlocks, time);
+            this.restrictService = new UserRestrictApplicationService(restricts, time);
             this.messageService = new DirectMessageApplicationService(conversations, messages, contentAccess,
                     contentSummaries, realtime, actors, notificationService, events, settingsSupplier, time,
-                    privacySettingsService, userBlockService, UnitOfWork.passthrough());
+                    privacySettingsService, userBlockService, restrictService, follows, UnitOfWork.passthrough());
         }
 
         /** 一条"认证用户发布、学校已开启闸门"的内容。 */
@@ -855,6 +864,23 @@ public final class SocialFixtures {
         }
 
         @Override
+        public long countActiveFollowers(PublicId targetId, long tenantId) {
+            return active.values().stream()
+                    .filter(fact -> fact.followeeId().equals(targetId) && fact.tenantId() == tenantId)
+                    .count();
+        }
+
+        @Override
+        public java.util.Set<PublicId> followingAmong(PublicId followerId, List<PublicId> candidateIds, long tenantId) {
+            return active.values().stream()
+                    .filter(fact -> fact.followerId().equals(followerId)
+                            && fact.tenantId() == tenantId
+                            && candidateIds.contains(fact.followeeId()))
+                    .map(FollowFact::followeeId)
+                    .collect(java.util.stream.Collectors.toSet());
+        }
+
+        @Override
         public List<PublicId> followerIdsOf(PublicId targetId, int limit) {
             return followersOf(targetId, 0L, null, limit).items().stream().map(FollowFact::followerId).toList();
         }
@@ -941,6 +967,55 @@ public final class SocialFixtures {
         }
     }
 
+    /** 限制关系 fake：与生产同语义——唯一对、解除删行、方向查询。 */
+    public static final class InMemoryUserRestrictRepository implements com.feige.v2.social.port.UserRestrictRepository {
+
+        private final Map<String, com.feige.v2.social.domain.UserRestrict> rows = new ConcurrentHashMap<>();
+
+        @Override
+        public boolean insertIfNew(com.feige.v2.social.domain.UserRestrict restrict) {
+            return rows.putIfAbsent(restrict.restrictorId().value() + "->" + restrict.restrictedId().value(),
+                    restrict) == null;
+        }
+
+        @Override
+        public boolean existsDirection(long tenantId, PublicId restrictorId, PublicId restrictedId) {
+            return findDirection(tenantId, restrictorId, restrictedId).isPresent();
+        }
+
+        @Override
+        public Optional<com.feige.v2.social.domain.UserRestrict> findDirection(long tenantId, PublicId restrictorId,
+                                                                               PublicId restrictedId) {
+            com.feige.v2.social.domain.UserRestrict row = rows.get(restrictorId.value() + "->" + restrictedId.value());
+            return row != null && row.tenantId() == tenantId ? Optional.of(row) : Optional.empty();
+        }
+
+        @Override
+        public boolean delete(long tenantId, PublicId restrictorId, PublicId restrictedId) {
+            com.feige.v2.social.domain.UserRestrict row = rows.get(restrictorId.value() + "->" + restrictedId.value());
+            return row != null && row.tenantId() == tenantId && rows.remove(restrictorId.value() + "->"
+                    + restrictedId.value()) != null;
+        }
+
+        @Override
+        public CursorPage<com.feige.v2.social.domain.UserRestrict> listByRestrictor(long tenantId,
+                                                                                     PublicId restrictorId,
+                                                                                     String cursor, int limit) {
+            List<com.feige.v2.social.domain.UserRestrict> matched = rows.values().stream()
+                    .filter(row -> row.tenantId() == tenantId && row.restrictorId().equals(restrictorId))
+                    .toList();
+            return CursorPage.of(matched, null);
+        }
+
+        @Override
+        public java.util.Set<PublicId> restrictedIdsOf(long tenantId, PublicId restrictorId) {
+            return rows.values().stream()
+                    .filter(row -> row.tenantId() == tenantId && row.restrictorId().equals(restrictorId))
+                    .map(com.feige.v2.social.domain.UserRestrict::restrictedId)
+                    .collect(java.util.stream.Collectors.toUnmodifiableSet());
+        }
+    }
+
     public static final class InMemoryConversationRepository implements ConversationRepository {
 
         private final Map<String, Conversation> rows = new ConcurrentHashMap<>();
@@ -1002,9 +1077,35 @@ public final class SocialFixtures {
         }
 
         @Override
-        public CursorPage<Conversation> pageOf(PublicId participantId, long tenantId, String cursor, int limit) {
-            return CursorPage.of(rows.values().stream()
-                    .filter(conversation -> conversation.hasParticipant(participantId)).toList(), null);
+        public CursorPage<Conversation> pageOf(PublicId participantId, long tenantId,
+                                               ConversationListScope scope,
+                                               java.util.Set<PublicId> peersRestrictedByViewer,
+                                               String cursor, int limit) {
+            java.util.Set<PublicId> restricted = peersRestrictedByViewer == null
+                    ? java.util.Set.of() : peersRestrictedByViewer;
+            java.util.List<Conversation> matched = rows.values().stream()
+                    .filter(conversation -> conversation.hasParticipant(participantId))
+                    .filter(conversation -> {
+                        PublicId peer = conversation.otherParticipant(participantId);
+                        // 与生产同口径（V68）：被我限制的对端——不进收件箱、并入请求视角
+                        boolean restrictedPeer = restricted.contains(peer);
+                        return switch (scope) {
+                            // 与生产 SQL 同口径（V65）：隐藏只影响接收方视图；存量 opener=null 恒普通会话
+                            case INBOX -> !restrictedPeer && (!conversation.requestHidden()
+                                    || conversation.openerId() == null
+                                    || conversation.openerId().equals(participantId));
+                            case REQUESTS -> restrictedPeer || (conversation.pendingRequest()
+                                    && conversation.openerId() != null
+                                    && !conversation.openerId().equals(participantId)
+                                    && !conversation.requestHidden());
+                            case HIDDEN -> !restrictedPeer && conversation.pendingRequest()
+                                    && conversation.openerId() != null
+                                    && !conversation.openerId().equals(participantId)
+                                    && conversation.requestHidden();
+                        };
+                    })
+                    .toList();
+            return CursorPage.of(matched, null);
         }
 
         public int size() {
@@ -1071,6 +1172,22 @@ public final class SocialFixtures {
                     .filter(message -> message.recipientId().equals(recipientId) && message.deliveredAt() == null)
                     .limit(limit)
                     .toList();
+        }
+
+        @Override
+        public long countActiveBySender(PublicId conversationId, PublicId senderId) {
+            return byId.values().stream()
+                    .filter(message -> message.conversationId().equals(conversationId))
+                    .filter(message -> message.senderId().equals(senderId))
+                    .filter(message -> !message.revoked())
+                    .count();
+        }
+
+        @Override
+        public Optional<DirectMessage> latestFor(PublicId conversationId) {
+            return byId.values().stream()
+                    .filter(message -> message.conversationId().equals(conversationId))
+                    .max((left, right) -> PublicId.compare(left.id(), right.id()));
         }
 
         @Override

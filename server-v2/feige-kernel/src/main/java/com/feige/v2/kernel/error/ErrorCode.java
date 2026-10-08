@@ -130,7 +130,9 @@ public enum ErrorCode {
     // ---- 限流与配额 (70xxx) ----
     RATE_LIMITED(70_001, 429, "请求过于频繁，请稍后重试", true),
     QUOTA_EXCEEDED(70_002, 409, "配额已用尽", false),
-    AI_TOKEN_INSUFFICIENT(70_003, 409, "AI 额度不足", false);
+    AI_TOKEN_INSUFFICIENT(70_003, 409, "AI 额度不足", false),
+    /** 陌生消息请求 3 条上限（Threads requests 同型）：对方接受前，发起方最多发出 3 条。 */
+    DM_REQUEST_LIMIT(70_004, 403, "对方接受前最多发送 3 条私信", false);
 
     private final int number;
     private final int httpStatus;

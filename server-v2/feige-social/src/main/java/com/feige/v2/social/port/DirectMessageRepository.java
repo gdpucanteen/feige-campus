@@ -35,4 +35,13 @@ public interface DirectMessageRepository {
 
     /** 批量置已读：位点推进与消息状态由同一条 UPDATE 完成，避免两次写之间出现"未读但已读位点已前进"。 */
     int markConversationRead(PublicId conversationId, PublicId readerId, Instant readAt);
+
+    /**
+     * 会话内某发送方的在架消息数（未撤回、未销毁）：陌生消息请求态的 3 条硬闸计数
+     * （{@code ErrorCode.DM_REQUEST_LIMIT}），撤回不释放名额（Threads 口径：已发出的请求不因撤回返还）。
+     */
+    long countActiveBySender(PublicId conversationId, PublicId senderId);
+
+    /** 会话最新一条消息（列表预览用，按 ID 倒序取一；无消息为 empty）。 */
+    Optional<DirectMessage> latestFor(PublicId conversationId);
 }

@@ -62,7 +62,7 @@ final class V4CommercePortBundles {
                 new JooqErrandDisputeRepository(dsl),
                 new JooqErrandPhoneWindowRepository(dsl),
                 new JooqReservationRepository(dsl, time, Duration.ofMinutes(15)),
-                new JooqSettlementCommandQueue(dsl, time),
+                new JooqSettlementCommandQueue(dsl, time, Duration.ofSeconds(60), 12),
                 new JooqPaymentQuery(dsl),
                 new JooqRiderEligibility(dsl, time, 10_000, 5),
                 new JooqRiderProfileRepository(dsl),

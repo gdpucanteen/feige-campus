@@ -18,6 +18,7 @@ import com.feige.v2.contracts.tenant.ActorRole;
 import com.feige.v2.identity.domain.AccountStatus;
 import com.feige.v2.identity.domain.VerificationType;
 import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.platform.media.MediaObject;
 import com.feige.v2.platform.operation.Announcement;
 import com.feige.v2.platform.operation.FeedbackTicket;
 import com.feige.v2.platform.operation.PageModel;
@@ -66,6 +67,10 @@ public final class AdminStateVocabulary {
      */
     public static final List<String> PAGE_DRAFT_STATE = List.of(PageModel.Template.DRAFT);
 
+    /** 出处：契约 {@code AdminMediaAuditUrl.moderationState} 的封闭枚举（媒体对象审核态，顺序即契约）。 */
+    public static final List<String> MEDIA_MODERATION_STATE =
+            List.of(MediaObject.PENDING_UPLOAD, MediaObject.PENDING, MediaObject.APPROVED, MediaObject.REJECTED);
+
     /** 出处：{@link FeedbackTicket} 的公开状态常量。 */
     public static final List<String> FEEDBACK = List.of(FeedbackTicket.OPEN, FeedbackTicket.HANDLING,
             FeedbackTicket.CLOSED);
@@ -89,6 +94,12 @@ public final class AdminStateVocabulary {
      */
     public static final List<String> ORDER_STATE = concat(names(TradeOrderState.values()),
             names(ErrandOrderState.values()));
+    /** 事实源：com.feige.v2.commerce.domain.errand.RiderProfile.State（骑手生命周期，派生态）。 */
+    public static final List<String> RIDER_STATE = names(
+            com.feige.v2.commerce.domain.errand.RiderProfile.State.values());
+    /** 事实源：com.feige.v2.commerce.domain.errand.RiderQualification.Level（资质等级）。 */
+    public static final List<String> RIDER_QUALIFICATION = names(
+            com.feige.v2.commerce.domain.errand.RiderQualification.Level.values());
 
     /** 出处：{@link com.feige.v2.commerce.domain.trade.SecondhandListing.State} 全部枚举（含 DRAFT——保留枚举但无入口）。 */
     public static final List<String> SECONDHAND_LISTING_STATE =
@@ -355,6 +366,8 @@ public final class AdminStateVocabulary {
             Map.entry("AdminUserRecord.verification", VERIFICATION),
             Map.entry("AdminOrderRecord.bizType", ORDER_BIZ_TYPE),
             Map.entry("AdminOrderRecord.state", ORDER_STATE),
+            Map.entry("AdminRiderRow.state", RIDER_STATE),
+            Map.entry("AdminRiderRow.qualificationLevel", RIDER_QUALIFICATION),
             Map.entry("Announcement.state", ANNOUNCEMENT),
             Map.entry("PageTemplate.state", PAGE),
             Map.entry("Activity.state", ACTIVITY),
@@ -376,6 +389,8 @@ public final class AdminStateVocabulary {
             Map.entry("CourseImportReceipt.state", IMPORT_RECEIPT_STATE),
             Map.entry("PageReleaseReceipt.state", PAGE_RELEASE_STATE),
             Map.entry("PageDraft.state", PAGE_DRAFT_STATE),
+            // 管理端审核预览（2026-10-08 产品拍板）：签发响应回带的媒体审核态
+            Map.entry("AdminMediaAuditUrl.moderationState", MEDIA_MODERATION_STATE),
             // 跑腿工作台（V4 第二批）：行视图六枚 + 救援队列复用同一行形状
             // （ExportJob.state 保持登记表末条且以 `));` 收口——自证探针 S70/S71/S74 以它为锚点）
             Map.entry("AdminErrandOrderRow.state", ORDER_STATE),

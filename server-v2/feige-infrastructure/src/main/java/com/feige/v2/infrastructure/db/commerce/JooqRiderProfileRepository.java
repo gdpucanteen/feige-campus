@@ -1,6 +1,7 @@
 package com.feige.v2.infrastructure.db.commerce;
 
 import static com.feige.v2.infrastructure.db.commerce.CommerceValues.id;
+import static com.feige.v2.infrastructure.db.commerce.CommerceValues.pageOf;
 import static com.feige.v2.infrastructure.db.commerce.CommerceValues.isDuplicateKey;
 import static com.feige.v2.infrastructure.db.commerce.CommerceValues.requireColumn;
 import static com.feige.v2.infrastructure.db.commerce.CommerceValues.requireFreshVersion;
@@ -24,6 +25,7 @@ import com.feige.v2.commerce.port.RiderProfileRepository;
 import com.feige.v2.infrastructure.db.UuidBytes;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
 import org.jooq.Condition;
 import org.jooq.DSLContext;
 import org.jooq.Field;
@@ -155,6 +157,25 @@ public final class JooqRiderProfileRepository implements RiderProfileRepository 
                 .and(stateGuard(expectedState, stateEvaluatedAt))
                 .execute();
         return affected > 0;
+    }
+
+    @Override
+    public CursorPage<RiderProfile> findAdminPage(long tenantId, RiderProfile.State state,
+                                                  Instant stateEvaluatedAt, String cursor, int limit) {
+        Condition predicate = TENANT_ID.eq(tenantId);
+        if (state != null) {
+            predicate = predicate.and(stateGuard(state, stateEvaluatedAt));
+        }
+        Condition condition = cursor == null || cursor.isBlank()
+                ? predicate
+                : predicate.and(ACCOUNT_ID.gt(UuidBytes.toBytes(PublicId.parse(cursor).uuid())));
+        java.util.List<RiderProfile> fetched = dsl.select(COLUMNS)
+                .from(PROFILES)
+                .where(condition)
+                .orderBy(ACCOUNT_ID.asc())
+                .limit(limit + 1)
+                .fetch(this::map);
+        return pageOf(fetched, limit, profile -> profile.riderId().value());
     }
 
     // ------------------------------------------------------------------ 内部

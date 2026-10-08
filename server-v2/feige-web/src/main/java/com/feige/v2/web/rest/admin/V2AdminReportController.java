@@ -78,16 +78,19 @@ public class V2AdminReportController {
         SocialCommandContext ctx = readContext(request);
         ReportApplicationService.CommentPreview preview =
                 reports.commentPreview(ctx, requireCommentId(commentId));
+        // 配图引用（V64）随聚合事实下发：裁决人经 GET /admin/media/{id}/download-url 逐张预览。
+        List<String> mediaIds = preview.mediaIds() == null || preview.mediaIds().isEmpty() ? null
+                : preview.mediaIds().stream().map(PublicId::value).toList();
         return new AdminCommentDetail(preview.commentId().value(), preview.contentId().value(),
                 preview.body(),
                 AdminStateVocabulary.requireEmitted("AdminCommentDetail.state", preview.status().name(),
                         preview.commentId()),
-                preview.anonymous(), preview.createdAt());
+                preview.anonymous(), mediaIds, preview.createdAt());
     }
 
     /** 契约 {@code AdminCommentDetail}（评论目标预览：正文对裁决人解密，状态过值域闸）。 */
     public record AdminCommentDetail(String commentId, String contentId, String body, String state,
-                                     boolean anonymous, Instant createdAt) {
+                                     boolean anonymous, List<String> mediaIds, Instant createdAt) {
     }
 
     @PostMapping("/reports/{id}/decision")

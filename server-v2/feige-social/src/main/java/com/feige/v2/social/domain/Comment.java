@@ -1,6 +1,7 @@
 package com.feige.v2.social.domain;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Objects;
 
 import com.feige.v2.contracts.access.AccessDecision;
@@ -45,11 +46,13 @@ public final class Comment {
     private Instant deletedAt;
     private int replyCount;
     private long lockVersion;
+    /** 配图引用（构造期冻结）：顺序即展示顺序；空表 = 无配图。 */
+    private final List<PublicId> mediaIds;
 
     private Comment(PublicId id, PublicId contentId, long tenantId, PublicId authorId, boolean anonymous,
                     PublicId pseudonymId, VerificationStatus authorVerification, PublicId parentId,
                     PublicId rootId, String body, CommentStatus status, Instant createdAt, Instant updatedAt,
-                    Instant deletedAt, int replyCount, long lockVersion) {
+                    Instant deletedAt, int replyCount, long lockVersion, List<PublicId> mediaIds) {
         this.id = Objects.requireNonNull(id, "id");
         this.contentId = Objects.requireNonNull(contentId, "contentId");
         this.authorId = Objects.requireNonNull(authorId, "authorId");
@@ -72,14 +75,31 @@ public final class Comment {
         this.deletedAt = deletedAt;
         this.replyCount = Math.max(0, replyCount);
         this.lockVersion = lockVersion;
+        // 配图（契约 Comment.mediaIds）：构造期冻结、不可变。存在/归属/AVAILABLE/仅图片校验在
+        // 应用服务经媒体端口裁决，聚合只守住自己的不变式：去重、≤9。
+        if (mediaIds != null && mediaIds.size() > 9) {
+            throw new V2Exception(ErrorCode.VALIDATION_FAILED, "一条评论最多携带 9 个媒体");
+        }
+        if (mediaIds != null && mediaIds.stream().distinct().count() != mediaIds.size()) {
+            throw new V2Exception(ErrorCode.VALIDATION_FAILED, "同一媒体在一条评论里重复引用");
+        }
+        this.mediaIds = mediaIds == null || mediaIds.isEmpty() ? List.of() : List.copyOf(mediaIds);
     }
 
     /** 顶层评论。 */
     public static Comment post(PublicId id, PublicId contentId, long tenantId, PublicId authorId, boolean anonymous,
                                PublicId pseudonymId, VerificationStatus authorVerification, String body,
                                Instant createdAt) {
+        return post(id, contentId, tenantId, authorId, anonymous, pseudonymId, authorVerification, body,
+                createdAt, null);
+    }
+
+    /** 顶层评论（带配图）。 */
+    public static Comment post(PublicId id, PublicId contentId, long tenantId, PublicId authorId, boolean anonymous,
+                               PublicId pseudonymId, VerificationStatus authorVerification, String body,
+                               Instant createdAt, List<PublicId> mediaIds) {
         return new Comment(id, contentId, tenantId, authorId, anonymous, pseudonymId, authorVerification, null,
-                id, body, CommentStatus.VISIBLE, createdAt, createdAt, null, 0, 1L);
+                id, body, CommentStatus.VISIBLE, createdAt, createdAt, null, 0, 1L, mediaIds);
     }
 
     /**
@@ -91,13 +111,20 @@ public final class Comment {
     public static Comment reply(Comment parent, PublicId id, PublicId authorId, boolean anonymous,
                                 PublicId pseudonymId, VerificationStatus authorVerification, String body,
                                 Instant createdAt) {
+        return reply(parent, id, authorId, anonymous, pseudonymId, authorVerification, body, createdAt, null);
+    }
+
+    /** 楼中楼回复（带配图，与主评论同口径）。 */
+    public static Comment reply(Comment parent, PublicId id, PublicId authorId, boolean anonymous,
+                                PublicId pseudonymId, VerificationStatus authorVerification, String body,
+                                Instant createdAt, List<PublicId> mediaIds) {
         Objects.requireNonNull(parent, "parent");
         if (parent.parentId() != null) {
             throw ErrorCode.VALIDATION_FAILED.of("楼中楼只支持两层，请回复顶层评论");
         }
         return new Comment(id, parent.contentId, parent.tenantId, authorId, anonymous, pseudonymId,
                 authorVerification, parent.id, parent.rootId, body, CommentStatus.VISIBLE, createdAt, createdAt,
-                null, 0, 1L);
+                null, 0, 1L, mediaIds);
     }
 
     /** 仓储重建。 */
@@ -106,8 +133,23 @@ public final class Comment {
                                   PublicId parentId, PublicId rootId, String body, CommentStatus status,
                                   Instant createdAt, Instant updatedAt, Instant deletedAt, int replyCount,
                                   long lockVersion) {
+        return restore(id, contentId, tenantId, authorId, anonymous, pseudonymId, authorVerification, parentId,
+                rootId, body, status, createdAt, updatedAt, deletedAt, replyCount, lockVersion, null);
+    }
+
+    /** 仓储重建（带配图引用，按 comment_media.position 还原顺序）。 */
+    public static Comment restore(PublicId id, PublicId contentId, long tenantId, PublicId authorId,
+                                  boolean anonymous, PublicId pseudonymId, VerificationStatus authorVerification,
+                                  PublicId parentId, PublicId rootId, String body, CommentStatus status,
+                                  Instant createdAt, Instant updatedAt, Instant deletedAt, int replyCount,
+                                  long lockVersion, List<PublicId> mediaIds) {
         return new Comment(id, contentId, tenantId, authorId, anonymous, pseudonymId, authorVerification, parentId,
-                rootId, body, status, createdAt, updatedAt, deletedAt, replyCount, lockVersion);
+                rootId, body, status, createdAt, updatedAt, deletedAt, replyCount, lockVersion, mediaIds);
+    }
+
+    /** 配图引用（只读，顺序即展示顺序；空表 = 无配图）。 */
+    public List<PublicId> mediaIds() {
+        return mediaIds;
     }
 
     public Comment visible(Instant now) {

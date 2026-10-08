@@ -41,7 +41,7 @@ import com.feige.v2.social.domain.ReactionTargetType;
  * <p>另外钉住两件事：可变聚合 {@link FavoriteFolder} 的字段是逐个映射的（契约声明的
  * {@code visibility} 自 updateFavoriteFolder 起投影；契约未声明的 {@code ownerId/updatedAt}
  * 与领域里没有的 {@code isDefault} 不得出现在响应里），以及契约允许但领域尚未接入的
- * LISTING/COURSE 收藏目标以 503 显式拒绝。
+ * COURSE 收藏目标以 503 显式拒绝（LISTING 自 V65 批次起是合法目标）。
  */
 @DisplayName("社交 · 收藏夹")
 class V2FavoriteControllerTest {
@@ -271,16 +271,23 @@ class V2FavoriteControllerTest {
     }
 
     @Test
-    @DisplayName("POST /favorites/folders/{id}/items(targetType=LISTING)：事实表未建模 → 503，不静默写成 CONTENT")
-    void listingFavoriteTargetIsRefusedHonestly() throws Exception {
+    @DisplayName("POST /favorites/folders/{id}/items(targetType=LISTING)：合法目标（V65），按 LISTING 维度落事实")
+    void listingFavoriteTargetIsAccepted() throws Exception {
+        when(favorites.favoriteItem(any(), any(), any(), any())).thenReturn(
+                new FavoriteApplicationService.FavoriteItemView(ITEM_ID, FOLDER_ID, ReactionTargetType.LISTING,
+                        TARGET_ID, V2SocialEndpointHarness.T0, true));
+
         mvc.perform(post("/api/v2/favorites/folders/{id}/items", FOLDER_ID.value())
                         .header("Authorization", "Bearer student-token")
                         .header("Idempotency-Key", V2SocialEndpointHarness.IDEMPOTENCY_KEY)
                         .contentType("application/json")
                         .content("{\"targetType\":\"LISTING\",\"targetId\":\"" + TARGET_ID.value() + "\"}"))
-                .andExpect(status().isServiceUnavailable())
-                .andExpect(jsonPath("$.code").value("CAPABILITY_NOT_CONFIGURED"));
-        verifyNoInteractions(favorites);
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.targetType").value("LISTING"))
+                .andExpect(jsonPath("$.targetId").value(TARGET_ID.value()));
+
+        verify(favorites).favoriteItem(any(), org.mockito.ArgumentMatchers.eq(FOLDER_ID),
+                org.mockito.ArgumentMatchers.eq(ReactionTargetType.LISTING), org.mockito.ArgumentMatchers.eq(TARGET_ID));
     }
 
     @Test

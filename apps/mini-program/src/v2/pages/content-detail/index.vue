@@ -78,17 +78,24 @@
           <text class="v2-detail__poll-total">{{ poll.totalVoters }} 人投票<template v-if="poll.myOptionId">· 你投了「{{ myOptionLabel }}」</template></text>
         </view>
 
-        <!-- 串文链（V60 串文 v1）：当前帖之后（含自身作为首环）的追加帖，叙事正序 -->
+        <!-- 串文链（V60 串文 v1）：当前帖之后（含自身作为首环）的追加帖，叙事正序。
+             Threads 式串联排版：小头像 + 竖向连接线 + 昵称/正文行（对标 threads.com 作者续串的串联视图） -->
         <view v-if="threadItems.length > 0" class="v2-detail__thread">
           <text class="v2-detail__thread-title">本串 · {{ threadItems.length }} 条续写</text>
           <view
-            v-for="item in threadItems"
+            v-for="(item, index) in threadItems"
             :key="item.id"
             class="v2-detail__thread-item feige-press"
             @tap="openDetail(item.id)"
           >
-            <text class="v2-detail__thread-author">{{ item.author?.handle || '校园同学' }}</text>
-            <text class="v2-detail__thread-body">{{ item.excerpt || item.title || '' }}</text>
+            <view class="v2-detail__thread-avatar-col">
+              <view class="feige-avatar feige-avatar--sm v2-detail__thread-avatar">{{ (item.author?.handle || '同').slice(0, 1).toUpperCase() }}</view>
+              <view v-if="index < threadItems.length - 1" class="v2-detail__thread-line" />
+            </view>
+            <view class="v2-detail__thread-main">
+              <text class="v2-detail__thread-author">{{ item.author?.handle || '校园同学' }}</text>
+              <text class="v2-detail__thread-body">{{ item.excerpt || item.title || '' }}</text>
+            </view>
           </view>
         </view>
 
@@ -147,77 +154,139 @@
         </view>
 
         <view v-if="comments.length === 0 && !commentLoadError" class="v2-detail__empty">还没有回复，抢个沙发</view>
-        <view v-for="comment in comments" :id="`c-${comment.id}`" :key="comment.id" class="v2-detail__comment">
-          <view class="v2-detail__comment-row">
-            <view class="v2-detail__comment-avatar-col">
+        <view v-for="comment in comments" :id="`c-${comment.id}`" :key="comment.id" class="v2-detail__comment" :class="{ 'v2-detail__comment--expanded': expandedReplies[comment.id] }">
+          <view class="v2-detail__comment-row" @longpress="openCommentMenu(comment)">
+            <view class="v2-detail__comment-avatar-col feige-press" @tap="openCommenter(comment)">
               <view class="feige-avatar feige-avatar--sm">{{ (comment.author?.handle ?? '匿').slice(0, 1).toUpperCase() }}</view>
             </view>
             <view class="v2-detail__comment-main">
+              <!-- Threads 头部顺序（2026-10-07 实测）：昵称(常规字重，可点进主页) + 时间 + "· 作者"标 -->
               <view class="v2-detail__comment-head">
-                <text class="v2-detail__comment-author">{{ comment.author?.handle ?? '匿名' }}</text>
+                <text class="v2-detail__comment-author" @tap="openCommenter(comment)">{{ comment.author?.handle ?? '匿名' }}</text>
                 <text class="v2-detail__comment-time">{{ relativeTimeOf(comment.createdAt) }}</text>
+                <text v-if="isOpComment(comment)" class="v2-detail__comment-op">· 作者</text>
               </view>
               <text class="v2-detail__comment-body">{{ comment.body }}</text>
+              <!-- 评论配图（V64）：短时效签名链接，失败格占位；已删楼层只留占位文案不渲染图 -->
+              <view v-if="comment.state !== 'DELETED' && (comment.mediaIds?.length ?? 0) > 0" class="v2-detail__comment-media">
+                <template v-for="mediaId in comment.mediaIds" :key="mediaId">
+                  <image
+                    v-if="commentMediaUrls[mediaId]"
+                    class="v2-detail__comment-media-img"
+                    :src="commentMediaUrls[mediaId]"
+                    mode="aspectFill"
+                    lazy-load
+                  />
+                  <view v-else class="v2-detail__comment-media-ph"><text>图片加载中…</text></view>
+                </template>
+              </view>
               <view class="v2-detail__comment-foot">
-                <text
+                <view
                   v-if="comment.state !== 'DELETED'"
-                  class="v2-detail__comment-like"
-                  :class="{ 'v2-detail__comment-like--on': commentLikedReactions[comment.id] }"
+                  class="v2-detail__comment-act feige-press"
+                  :class="{ 'v2-detail__comment-act--on': commentLikedReactions[comment.id] }"
                   @tap="toggleCommentLike(comment)"
-                >{{ commentLikedReactions[comment.id] ? '❤️' : '♡' }} {{ comment.reactionCount ?? 0 }}</text>
-                <text
+                >
+                  <view class="feige-i v2-detail__comment-act-icon" :class="commentLikedReactions[comment.id] ? 'feige-i-heart-red' : 'feige-i-heart-gray'" />
+                  <text v-if="(comment.reactionCount ?? 0) > 0" class="v2-detail__comment-act-count">{{ comment.reactionCount }}</text>
+                </view>
+                <!-- 回复键 = 气泡图标 + 回复计数（Threads 同款；契约 replyCount 在手） -->
+                <view
                   v-if="comment.state !== 'DELETED'"
-                  class="v2-detail__comment-reply"
+                  class="v2-detail__comment-act feige-press"
                   @tap="openReplySheet(comment)"
-                >回复</text>
+                >
+                  <view class="feige-i feige-i-comment-gray v2-detail__comment-act-icon" />
+                  <text v-if="(comment.replyCount ?? 0) > 0" class="v2-detail__comment-act-count">{{ comment.replyCount }}</text>
+                </view>
                 <text
                   v-if="isSelfComment(comment)"
                   class="v2-detail__comment-delete"
                   @tap="removeComment(comment)"
                 >删除</text>
               </view>
-              <!-- 楼中楼：Threads 式——每条回复带头像+竖线缩进 -->
+              <!-- 收起态开关（Threads/IG 口径）：迷你头像堆叠数据源两级——
+                   ①服务端预览 comment.replyAuthors（契约 B1.5 后下发，展开前即可见）
+                   ②本地缓存 repliesByComment（会话内已展开过）；两者都无则只出文字 -->
               <view
-                v-if="(comment.replyCount ?? 0) > 0 || expandedReplies[comment.id]"
-                class="v2-detail__replies-block"
+                v-if="(comment.replyCount ?? 0) > 0 && !expandedReplies[comment.id]"
+                class="v2-detail__replies-toggle feige-press"
+                @tap="toggleReplies(comment)"
               >
-                <text
-                  v-if="(comment.replyCount ?? 0) > 0 && !expandedReplies[comment.id]"
-                  class="v2-detail__replies-toggle"
-                  @tap="toggleReplies(comment)"
-                >—— 展开 {{ comment.replyCount }} 条回复</text>
-                <template v-else>
-                  <view v-for="reply in repliesByComment[comment.id] ?? []" :key="reply.id" class="v2-detail__reply">
-                    <view class="v2-detail__reply-col">
-                      <view class="feige-avatar v2-detail__reply-avatar">{{ (reply.author?.handle ?? '匿').slice(0, 1).toUpperCase() }}</view>
-                      <view class="v2-detail__reply-line" />
-                    </view>
-                    <view class="v2-detail__reply-main">
-                      <view class="v2-detail__reply-head">
-                        <text class="v2-detail__reply-author">{{ reply.author?.handle ?? '匿名' }}</text>
-                        <text class="v2-detail__comment-time">{{ relativeTimeOf(reply.createdAt) }}</text>
-                      </view>
-                      <text class="v2-detail__reply-body">{{ reply.body }}</text>
-                    </view>
-                  </view>
-                  <text v-if="repliesLoading[comment.id] && (repliesByComment[comment.id] ?? []).length === 0" class="v2-detail__reply-body v2-detail__reply-body--muted">回复加载中…</text>
-                  <view v-if="repliesError[comment.id]" class="v2-detail__comments-error" @tap="retryReplies(comment)">
-                    <text>{{ repliesError[comment.id] }}</text>
-                    <text class="v2-detail__comments-retry">· 点击重试</text>
-                  </view>
-                  <text
-                    v-if="repliesHasMore[comment.id]"
-                    class="v2-detail__replies-toggle"
-                    @tap="loadMoreReplies(comment)"
-                  >—— 查看更多回复</text>
-                  <text
-                    v-else
-                    class="v2-detail__replies-toggle"
-                    @tap="toggleReplies(comment)"
-                  >—— 收起回复</text>
-                </template>
+                <view
+                  v-for="mini in miniStackOf(comment)"
+                  :key="mini.key"
+                  class="feige-avatar v2-detail__replies-mini"
+                >{{ mini.initial }}</view>
+                <text>显示回复</text>
               </view>
             </view>
+          </view>
+          <!-- 楼中楼（Threads 式脊柱）：展开后子回复移出内容列，挂在父头像正下方——
+               脊柱从父头像底贯穿到末条子头像中心，子行头像与父头像同轴；不用灰底块 -->
+          <view v-if="expandedReplies[comment.id]" class="v2-detail__replies-block">
+            <view v-for="(reply, ri) in repliesByComment[comment.id] ?? []" :key="reply.id" class="v2-detail__reply" @longpress.stop="openCommentMenu(reply)">
+              <view class="v2-detail__reply-col">
+                <view class="feige-avatar v2-detail__reply-avatar feige-press" @tap="openCommenter(reply)">{{ (reply.author?.handle ?? '匿').slice(0, 1).toUpperCase() }}</view>
+                <view v-if="ri < (repliesByComment[comment.id] ?? []).length - 1" class="v2-detail__reply-line" />
+              </view>
+              <view class="v2-detail__reply-main">
+                <view class="v2-detail__reply-head">
+                  <text class="v2-detail__reply-author" @tap="openCommenter(reply)">{{ reply.author?.handle ?? '匿名' }}</text>
+                  <text class="v2-detail__comment-time">{{ relativeTimeOf(reply.createdAt) }}</text>
+                  <text v-if="isOpComment(reply)" class="v2-detail__comment-op">· 作者</text>
+                </view>
+                <text class="v2-detail__reply-body">
+                  <text v-if="reply.replyToAuthor?.handle && reply.parentId !== comment.id" class="v2-detail__reply-mention">回复 @{{ reply.replyToAuthor.handle }}：</text>{{ reply.body }}
+                </text>
+                <view v-if="reply.state !== 'DELETED' && (reply.mediaIds?.length ?? 0) > 0" class="v2-detail__comment-media">
+                  <template v-for="mediaId in reply.mediaIds" :key="mediaId">
+                    <image
+                      v-if="commentMediaUrls[mediaId]"
+                      class="v2-detail__comment-media-img"
+                      :src="commentMediaUrls[mediaId]"
+                      mode="aspectFill"
+                      lazy-load
+                    />
+                    <view v-else class="v2-detail__comment-media-ph"><text>图片加载中…</text></view>
+                  </template>
+                </view>
+                <!-- Threads 口径：每条回复都有完整操作行（点赞/回复键），与主评论同构 -->
+                <view v-if="reply.state !== 'DELETED'" class="v2-detail__comment-foot">
+                  <view
+                    class="v2-detail__comment-act feige-press"
+                    :class="{ 'v2-detail__comment-act--on': commentLikedReactions[reply.id] }"
+                    @tap="toggleCommentLike(reply)"
+                  >
+                    <view class="feige-i v2-detail__comment-act-icon" :class="commentLikedReactions[reply.id] ? 'feige-i-heart-red' : 'feige-i-heart-gray'" />
+                    <text v-if="(reply.reactionCount ?? 0) > 0" class="v2-detail__comment-act-count">{{ reply.reactionCount }}</text>
+                  </view>
+                  <view class="v2-detail__comment-act feige-press" @tap="openReplyToReply(comment, reply)">
+                    <view class="feige-i feige-i-comment-gray v2-detail__comment-act-icon" />
+                  </view>
+                  <text
+                    v-if="isSelfComment(reply)"
+                    class="v2-detail__comment-delete"
+                    @tap="removeComment(reply)"
+                  >删除</text>
+                </view>
+              </view>
+            </view>
+            <text v-if="repliesLoading[comment.id] && (repliesByComment[comment.id] ?? []).length === 0" class="v2-detail__reply-body v2-detail__reply-body--muted">回复加载中…</text>
+            <view v-if="repliesError[comment.id]" class="v2-detail__comments-error" @tap="retryReplies(comment)">
+              <text>{{ repliesError[comment.id] }}</text>
+              <text class="v2-detail__comments-retry">· 点击重试</text>
+            </view>
+            <text
+              v-if="repliesHasMore[comment.id]"
+              class="v2-detail__replies-toggle"
+              @tap="loadMoreReplies(comment)"
+            >查看更多回复</text>
+            <text
+              v-else
+              class="v2-detail__replies-toggle"
+              @tap="toggleReplies(comment)"
+            >收起回复</text>
           </view>
         </view>
         <button
@@ -255,11 +324,12 @@
       </view>
     </view>
 
-    <!-- Threads 式底部：胶囊"添加回复"输入栏 + 分隔 + 图标操作行，合一个固定底栏 -->
-    <view class="v2-detail__bottombar">
+    <!-- Threads 式底部：胶囊"添加回复"输入栏 + 分隔 + 图标操作行，合一个固定底栏；
+         H5 端需抬高避让全局底栏（#h5-bottomnav z-index 更高，bottom:0 会被整条盖住） -->
+    <view class="v2-detail__bottombar" :class="{ 'v2-detail__bottombar--h5nav': !feigeWeappRuntime }">
       <view class="v2-detail__replybar" @tap="focusComposer">
         <view class="feige-avatar v2-detail__replybar-avatar">{{ (selfNickname || '我').slice(0, 1) }}</view>
-        <text class="v2-detail__replybar-hint">{{ replyTarget ? `回复 @${replyTarget.handle}…` : '添加回复…' }}</text>
+        <text class="v2-detail__replybar-hint">{{ replyTarget ? `回复 @${replyTarget.handle}…` : replyBarPlaceholder }}</text>
       </view>
       <view v-if="replyTarget" class="v2-detail__replytarget">
         <text>正在回复 @{{ replyTarget.handle }}</text>
@@ -279,20 +349,12 @@
           <view class="feige-i feige-i-comment-gray v2-detail__bar-icon" />
           <text v-if="(content?.stats?.commentCount ?? 0) > 0" class="v2-detail__bar-count">{{ content?.stats?.commentCount }}</text>
         </button>
-        <button
-          class="v2-detail__bar-btn"
-          :class="{ 'v2-detail__bar-btn--on': favoritedItemId }"
-          :disabled="favoriteSubmitting"
-          @tap="favoriteContent"
-        >
-          <view class="feige-i v2-detail__bar-icon" :class="favoritedItemId ? 'feige-i-star-gold' : 'feige-i-star-gray'" />
-        </button>
         <button class="v2-detail__bar-btn" :disabled="repostSubmitting" @tap="repostFlow">
-          <view class="feige-i feige-i-share-gray v2-detail__bar-icon" />
+          <view class="feige-i feige-i-repost-gray v2-detail__bar-icon" />
           <text v-if="(content?.stats?.repostCount ?? 0) > 0" class="v2-detail__bar-count">{{ content?.stats?.repostCount }}</text>
         </button>
-        <button class="v2-detail__bar-btn v2-detail__bar-btn--danger" @tap="reportFlow">
-          <view class="feige-i feige-i-flag-red v2-detail__bar-icon" />
+        <button class="v2-detail__bar-btn" @tap="moreSheetVisible = true">
+          <view class="v2-detail__bar-more"><view class="v2-detail__bar-more-dot" /><view class="v2-detail__bar-more-dot" /><view class="v2-detail__bar-more-dot" /></view>
         </button>
       </view>
     </view>
@@ -329,6 +391,25 @@
           :disabled="commentSubmitting || replySubmitting"
           :focus="replySheetVisible"
         />
+        <!-- 评论配图（契约 V64）：与发布页同一三步直传；上传中/失败不得混进提交 -->
+        <view class="v2-detail__sheet-media">
+          <view v-for="item in composerMedia" :key="item.key" class="v2-detail__sheet-media-item">
+            <image class="v2-detail__sheet-media-img" :src="item.filePath" mode="aspectFill" />
+            <view v-if="item.status === 'uploading'" class="v2-detail__sheet-media-mask"><text>上传中…</text></view>
+            <view v-else-if="item.status === 'failed'" class="v2-detail__sheet-media-mask" @tap="retryComposerMedia(item.key)">
+              <text>失败·点重试</text>
+            </view>
+            <view class="v2-detail__sheet-media-remove feige-press" @tap="removeComposerMedia(item.key)"><text>×</text></view>
+          </view>
+          <view
+            v-if="composerMedia.length < 9 && !composerUploading"
+            class="v2-detail__sheet-media-add feige-press"
+            @tap="chooseComposerMedia"
+          >
+            <view class="feige-i feige-i-plus-indigo v2-detail__sheet-media-add-icon" />
+            <text>{{ composerMedia.length }}/9</text>
+          </view>
+        </view>
         <text v-if="composerDraft" class="v2-detail__composer-count">{{ codePointLength(composerDraft) }}/1000</text>
         <text v-if="commentError || replyError" class="v2-detail__composer-error">{{ commentError || replyError }}</text>
         <feige-emoji-picker @insert="insertEmoji" @backspace="composerDraft = composerDraft.slice(0, -1)" />
@@ -344,6 +425,45 @@
       @pick="pickReaction"
       @close="closeReactionPanel"
     />
+
+    <!-- ⋯ 菜单（Threads 对齐）：收藏/举报收进更多面板 -->
+    <FeigeActionSheet
+      :visible="moreSheetVisible"
+      :actions="moreSheetActions"
+      @select="onMoreAction"
+      @close="moreSheetVisible = false"
+    />
+
+    <!-- 评论长按菜单（Threads 口径）：他人评论可举报，本人评论给删除入口（与行内删除同通道） -->
+    <FeigeActionSheet
+      :visible="commentMenuVisible"
+      :actions="commentMenuActions"
+      @select="onCommentMenuPick"
+      @close="commentMenuVisible = false"
+    />
+
+    <!-- 举报向导（Threads 对齐）：分类 → 确认 → 提交（提交后平台核实处理） -->
+    <FeigeBottomSheet :visible="reportSheetOpen" :title="reportSheetTitle" @close="closeReportSheet">
+      <template v-if="reportPickedReason === null">
+        <view
+          v-for="item in REPORT_REASONS"
+          :key="item.value"
+          class="feige-sheet__item"
+          @tap="pickReportReason(item.value)"
+        >
+          <view class="feige-i feige-i-flag-red feige-sheet__icon" />
+          <text class="feige-sheet__label">{{ item.label }}</text>
+        </view>
+      </template>
+      <template v-else>
+        <text class="v2-detail__report-confirm-text">确定以「{{ reportReasonLabel }}」为由举报{{ reportTarget?.kind === 'COMMENT' ? '这条评论' : '这条内容' }}？提交后平台将核实处理。</text>
+        <button
+          class="v2-detail__report-submit"
+          :disabled="reportSubmitting"
+          @tap="submitReport"
+        >{{ reportSubmitting ? '提交中…' : '提交举报' }}</button>
+      </template>
+    </FeigeBottomSheet>
 
     <!-- 互动明细（作者可见）：点「N 赞」弹出，谁赞过 + 档位；撤回即刻出流 -->
     <view v-if="actorsSheet.visible" class="v2-actors__mask" @tap="closeReactionActors">
@@ -407,33 +527,28 @@ import {
   repostContent,
   replyToComment,
   reportContent,
+  reportComment,
   setFollow,
   updateContent,
 } from '../../services/api/content'
+import { uploadMediaFile } from '../../services/api/media'
 import type { Comment, Content, ReactionActor } from '../../services/api/content'
 import { me } from '../../services/api/identity'
-import { errorTextOf, formatDateTime, STUDENT_VERIFY_GUIDE_TEXT, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
+import { errorTextOf, formatDateTime, relativeTimeCn as relativeTimeOf, STUDENT_VERIFY_GUIDE_TEXT, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 import FeigeEmojiPicker from '../shared/FeigeEmojiPicker.vue'
+import FeigeActionSheet from '../shared/FeigeActionSheet.vue'
+import FeigeBottomSheet from '../shared/FeigeBottomSheet.vue'
 import ReactionPanel from '../shared/ReactionPanel.vue'
 import { REACTIONS, type ReactionKind } from '../shared/reactions'
+import { REPORT_REASONS } from '../shared/report-reasons'
 import { loadReactionKindSettings, type ReactionKindSettings, DEFAULT_PUBLIC_KINDS } from '../shared/reaction-kinds'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
-/** 举报原因：枚举按契约 ReportCreateRequest.reason，文案为展示标签。 */
-const REPORT_REASONS = [
-  { value: 'PORN', label: '色情低俗' },
-  { value: 'VIOLENCE', label: '暴力血腥' },
-  { value: 'POLITICAL', label: '违法违规' },
-  { value: 'ADVERTISEMENT', label: '垃圾广告' },
-  { value: 'HARASSMENT', label: '骚扰辱骂' },
-  { value: 'PRIVACY_LEAK', label: '隐私泄露' },
-  { value: 'FRAUD', label: '欺诈诈骗' },
-  { value: 'OTHER', label: '其他' },
-] as const
+/** 举报原因枚举已抽至 shared/report-reasons（feed 卡片菜单共用同一来源）。 */
 
 const state = ref<PagePhase>('loading')
 const errorText = ref('')
@@ -486,6 +601,13 @@ const relativeCreatedAt = computed(() => {
   return `${date.getFullYear()} 年 ${date.getMonth() + 1} 月 ${date.getDate()} 日`
 })
 const authorInitial = computed(() => (content.value?.author?.handle || '匿').slice(0, 1).toUpperCase())
+
+/** 底部回复条占位（Threads 实测"回复{作者名}..."口径）：作者可展示时带名，否则通用文案。 */
+const replyBarPlaceholder = computed(() => {
+  const author = content.value?.author
+  const handle = author && !author.anonymous && !author.masked ? author.handle : ''
+  return handle ? `回复 @${handle}…` : '添加回复…'
+})
 
 /** 匿名/脱敏作者的 authorId 是稳定别名而非真实用户 ID：不提供主页/关注/私信入口。 */
 const authorInteractable = computed(() => {
@@ -803,7 +925,13 @@ const commentLikedReactions = ref<Record<string, string>>({})
 const commentLikeSubmitting = ref<Record<string, boolean>>({})
 
 function patchComment(id: string, patch: Partial<Comment>): void {
-  comments.value = comments.value.map((item) => (item.id === id ? { ...item, ...patch } : item))
+  // 楼中楼回复与主评论同为 Comment 实体（Threads 口径：每条回复都有自己的点赞/回复/删除），
+  // 就地 patch 必须同时覆盖主评论流与各楼层回复列表，否则回复上的点赞不渲染
+  const apply = (item: Comment): Comment => (item.id === id ? { ...item, ...patch } : item)
+  comments.value = comments.value.map(apply)
+  const nextReplies: Record<string, Comment[]> = {}
+  for (const [key, list] of Object.entries(repliesByComment.value)) nextReplies[key] = list.map(apply)
+  repliesByComment.value = nextReplies
 }
 
 async function toggleCommentLike(comment: Comment): Promise<void> {
@@ -903,24 +1031,67 @@ async function repostFlow(): Promise<void> {
   }
 }
 
-async function reportFlow(): Promise<void> {
+// ---------- 举报向导（Threads 对齐）：分类 sheet → 确认 → 提交（提交后平台核实处理） ----------
+const reportSheetOpen = ref(false)
+const reportPickedReason = ref<(typeof REPORT_REASONS)[number]['value'] | null>(null)
+const reportReasonLabel = computed(() => REPORT_REASONS.find((item) => item.value === reportPickedReason.value)?.label ?? '')
+const reportSubmitting = ref(false)
+/** 举报目标（Threads 口径：评论可单独举报）：CONTENT=主帖 / COMMENT=评论或楼中楼回复（回复即评论） */
+const reportTarget = ref<{ kind: 'CONTENT' | 'COMMENT'; id: string } | null>(null)
+const reportSheetTitle = computed(() => reportTarget.value?.kind === 'COMMENT' ? '举报这条评论' : '举报这条内容')
+
+function openReportSheet(): void {
   if (!contentId.value) return
-  let reason: (typeof REPORT_REASONS)[number]['value'] | null = null
+  reportTarget.value = { kind: 'CONTENT', id: contentId.value }
+  reportPickedReason.value = null
+  reportSheetOpen.value = true
+}
+
+/** 评论长按菜单入口：同一举报向导，目标切到该条评论。 */
+function openCommentReport(comment: Comment): void {
+  if (comment.state === 'DELETED') return
+  reportTarget.value = { kind: 'COMMENT', id: comment.id }
+  reportPickedReason.value = null
+  reportSheetOpen.value = true
+}
+
+function pickReportReason(value: (typeof REPORT_REASONS)[number]['value']): void {
+  reportPickedReason.value = value
+}
+
+function closeReportSheet(): void {
+  reportSheetOpen.value = false
+  reportPickedReason.value = null
+  reportTarget.value = null
+}
+
+async function submitReport(): Promise<void> {
+  const reason = reportPickedReason.value
+  const target = reportTarget.value
+  if (!target || !reason || reportSubmitting.value) return
+  reportSubmitting.value = true
   try {
-    const picked = await Taro.showActionSheet({ itemList: REPORT_REASONS.map((item) => item.label) })
-    reason = REPORT_REASONS[picked.tapIndex]?.value ?? null
-  } catch {
-    return // 用户取消选择
-  }
-  if (!reason) return
-  const confirmed = await Taro.showModal({ title: '提交举报', content: `确定举报该内容（${REPORT_REASONS.find((item) => item.value === reason)?.label}）？` })
-  if (!confirmed?.confirm) return
-  try {
-    const receipt = await reportContent(contentId.value, { reason })
+    const receipt = target.kind === 'COMMENT'
+      ? await reportComment(target.id, { reason })
+      : await reportContent(target.id, { reason })
     Taro.showToast({ title: receipt.status === 'RECEIVED' ? '举报已受理' : '举报已提交', icon: 'none' })
+    closeReportSheet()
   } catch (cause) {
     Taro.showToast({ title: errorTextOf(cause, '举报提交失败'), icon: 'none' })
+  } finally {
+    reportSubmitting.value = false
   }
+}
+
+// ---------- ⋯ 菜单（Threads 对齐：收藏/举报收进更多菜单，底栏只留四键） ----------
+const moreSheetVisible = ref(false)
+const moreSheetActions = computed(() => [
+  { key: 'favorite', label: favoritedItemId.value ? '取消收藏' : '收藏', icon: 'feige-i-star-gray' },
+  { key: 'report', label: '举报', icon: 'feige-i-flag-red', danger: true },
+])
+function onMoreAction(key: string): void {
+  if (key === 'favorite') void favoriteContent()
+  else if (key === 'report') openReportSheet()
 }
 
 // ---------- 本人编辑 / 删除 ----------
@@ -1011,22 +1182,24 @@ const replySheetVisible = ref(false)
 const composerDraft = ref('')
 const submittingLabel = computed(() => replySubmitting.value ? '回复中…' : commentSubmitting.value ? '发表中…' : (replyTarget.value ? '回复' : '发布'))
 
-/** 相对时间（Threads 口径）：评论区/楼中楼复用。 */
-function relativeTimeOf(iso: string | undefined): string {
-  if (!iso) return ''
-  const then = Date.parse(iso)
-  if (!Number.isFinite(then)) return ''
-  const diff = Date.now() - then
-  if (diff < 60_000) return '刚刚'
-  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m`
-  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h`
-  if (diff < 7 * 86_400_000) return `${Math.floor(diff / 86_400_000)}d`
-  const date = new Date(then)
-  return `${date.getMonth() + 1}月${date.getDate()}日`
-}
-
 function openReplySheet(comment: { id: string; author?: { handle?: string } | null }): void {
   beginReply(comment as Comment)
+  replySheetVisible.value = true
+  composerDraft.value = ''
+}
+
+/**
+ * Threads 楼中楼"回复"（2026-10-07 实测：回复键在每条回复上，@ 的是被回复的那条）。
+ * 契约评论树只有两层：提交目标仍是父楼层 commentId（replyToComment 只收楼层 ID），
+ * 展示口径用 reply.replyToAuthor（被回复人快照，服务端下发）兜底回复作者。
+ */
+function openReplyToReply(floor: Comment, reply: Comment): void {
+  const parentId = reply.parentId ?? floor.id
+  const floorComment = comments.value.find((item) => item.id === parentId)
+  if (!floorComment) return
+  beginReply(floorComment)
+  const mention = reply.replyToAuthor?.handle || reply.author?.handle || '匿名'
+  replyTarget.value = { ...replyTarget.value!, handle: mention, placeholder: `回复 @${mention}：` }
   replySheetVisible.value = true
   composerDraft.value = ''
 }
@@ -1055,6 +1228,13 @@ function insertEmoji(face: string): void {
 async function submitComposer(): Promise<void> {
   const text = composerDraft.value.trim()
   if (!text) return
+  // 配图口径同发布页：上传中/失败的附件不允许混进评论（"以为图发了其实没发"只在纠纷里暴露）
+  const pending = composerMedia.value.find((item) => item.status !== 'done')
+  if (pending) {
+    replyError.value = ''
+    commentError.value = pending.status === 'failed' ? '有图片上传失败，请重试或移除后再发' : '图片上传中，请稍候'
+    return
+  }
   if (replyTarget.value) {
     replyDraft.value = text
     await submitReply()
@@ -1064,6 +1244,90 @@ async function submitComposer(): Promise<void> {
   commentDraft.value = text
   await submitComment()
   if (!commentError.value) closeReplySheet()
+}
+
+// ---------- 评论配图（契约 V64）：选图 → 三步直传拿 mediaId → 随评论/回复提交 ----------
+type ComposerMediaItem = {
+  key: string
+  filePath: string
+  status: 'uploading' | 'done' | 'failed'
+  mediaId?: string
+  errorText?: string
+}
+const COMPOSER_MEDIA_MAX = 9
+let composerMediaSeq = 0
+const composerMedia = ref<ComposerMediaItem[]>([])
+const composerUploading = computed(() => composerMedia.value.some((item) => item.status === 'uploading'))
+const composerMediaReady = computed(() =>
+  composerMedia.value.length > 0 && composerMedia.value.every((item) => item.status === 'done'))
+/** 已上传的 mediaIds（顺序即展示顺序）：非全 done 时不产出载荷。 */
+const composerMediaIds = computed(() =>
+  composerMediaReady.value ? composerMedia.value.map((item) => item.mediaId!) : undefined)
+
+function chooseComposerMedia(): void {
+  if (composerUploading.value) return
+  const remaining = COMPOSER_MEDIA_MAX - composerMedia.value.length
+  if (remaining <= 0) return
+  Taro.chooseMedia({
+    count: remaining,
+    mediaType: ['image'],
+    sizeType: ['compressed'],
+    success: (result) => {
+      void uploadComposerImages(result.tempFiles.map((file) => file.tempFilePath))
+    },
+    fail: () => {
+      // 用户取消选图：不是失败，不打断输入
+    },
+  })
+}
+
+async function uploadComposerImages(filePaths: string[]): Promise<void> {
+  for (const filePath of filePaths) {
+    if (composerMedia.value.length >= COMPOSER_MEDIA_MAX) return
+    const key = `cm-${Date.now()}-${composerMediaSeq += 1}`
+    composerMedia.value = [...composerMedia.value, { key, filePath, status: 'uploading' }]
+    updateComposerMedia(key, { status: 'uploading', errorText: undefined })
+    try {
+      const media = await uploadMediaFile({ filePath, purpose: 'CONTENT_IMAGE' })
+      updateComposerMedia(key, { status: 'done', mediaId: media.id, errorText: undefined })
+    } catch (cause) {
+      updateComposerMedia(key, { status: 'failed', errorText: errorTextOf(cause, '图片上传失败，请重试') })
+    }
+  }
+}
+
+function updateComposerMedia(key: string, patch: Partial<ComposerMediaItem>): void {
+  composerMedia.value = composerMedia.value.map((item) => (item.key === key ? { ...item, ...patch } : item))
+}
+
+function retryComposerMedia(key: string): void {
+  const item = composerMedia.value.find((entry) => entry.key === key)
+  if (!item || item.status === 'uploading') return
+  // 重试 = 换一个队列位重走直传（uploadComposerImages 按队列位记账），失败位就地移除
+  composerMedia.value = composerMedia.value.filter((entry) => entry.key !== key)
+  void uploadComposerImages([item.filePath])
+}
+
+function removeComposerMedia(key: string): void {
+  composerMedia.value = composerMedia.value.filter((item) => item.key !== key)
+}
+
+// ---------- 评论配图读侧：mediaId → 短时效下载链接（同 feed 封面模式），失败格渲染占位 ----------
+const commentMediaUrls = ref<Record<string, string>>({})
+let commentMediaGeneration = 0
+
+async function resolveCommentMedia(items: Comment[]): Promise<void> {
+  const generation = ++commentMediaGeneration
+  const ids = items.flatMap((item) => item.mediaIds ?? [])
+  await Promise.all(ids.map(async (mediaId) => {
+    if (!mediaId || commentMediaUrls.value[mediaId]) return
+    try {
+      const download = await getMediaDownloadUrl(mediaId)
+      if (generation === commentMediaGeneration) {
+        commentMediaUrls.value = { ...commentMediaUrls.value, [mediaId]: download.url }
+      }
+    } catch { /* 拉取失败：该格渲染占位，不打断评论区 */ }
+  }))
 }
 const commentDeleting = ref(false)
 const commentError = ref('')
@@ -1115,11 +1379,18 @@ function switchCommentSort(): void {
   void retryComments()
 }
 
+/** 代际守卫（fullaudit-20261006 D-FA-052）：排序切换/重载使在途的旧序页作废——
+ *  旧序 items 混入新序列表、nextCursor 被旧序游标覆写都会让评论区错序。 */
+let commentGeneration = 0
+
 async function loadComments(): Promise<void> {
+  const generation = ++commentGeneration
   const page = await listComments(contentId.value, { limit: 20, sort: commentSort.value })
+  if (generation !== commentGeneration) return // 已被更新的排序切换作废
   comments.value = page.items
   nextCursor.value = page.nextCursor
   hasMoreComments.value = page.hasMore && page.nextCursor !== null
+  void resolveCommentMedia(page.items)
 }
 
 // 评论加载失败只降级评论区（论坛审查 2026-10-01 P1-N6）：此前整篇帖子被打成错误页
@@ -1143,9 +1414,11 @@ const COMMENT_MAX_CODEPOINTS = 1000
 
 async function loadMoreComments(): Promise<void> {
   if (!nextCursor.value || state.value === 'submitting') return
+  const generation = commentGeneration
   state.value = 'submitting'
   try {
     const page = await listComments(contentId.value, { limit: 20, cursor: nextCursor.value })
+    if (generation !== commentGeneration) return // 排序已切换：旧序页不得混入新序列表（D-FA-052）
     // 热度序翻页可能因回复数变化轻微重排（服务端游标仍是末位 id）：按 id 去重合并（楼中楼同口径）
     const merged = new Map(comments.value.map((item) => [item.id, item]))
     for (const item of page.items) merged.set(item.id, item)
@@ -1155,7 +1428,9 @@ async function loadMoreComments(): Promise<void> {
   } catch (cause) {
     // 游标失败必须可见（此前只写 errorText 而它只在 error 分支渲染 = 静默吞掉）；
     // toast 提示 + 保留 hasMore，用户可再点"加载更多"重试
-    Taro.showToast({ title: errorTextOf(cause, '评论加载失败'), icon: 'none' })
+    if (generation === commentGeneration) {
+      Taro.showToast({ title: errorTextOf(cause, '评论加载失败'), icon: 'none' })
+    }
   } finally {
     state.value = 'success'
   }
@@ -1181,18 +1456,20 @@ async function submitComment(): Promise<void> {
   }
   commentSubmitting.value = true
   commentError.value = ''
-  const payload = { body, anonymous: false }
+  const payload = { body, anonymous: false, ...(composerMediaIds.value ? { mediaIds: composerMediaIds.value } : {}) }
   const snapshot = JSON.stringify(payload)
   commentIdempotencyKey = idempotencyKeyFor(commentIdempotencyKey, snapshot, commentPayloadSnapshot)
   commentPayloadSnapshot = snapshot
   try {
     const created = await createComment(contentId.value, payload, { idempotencyKey: commentIdempotencyKey })
     commentDraft.value = ''
+    composerMedia.value = []
     commentIdempotencyKey = ''
     commentPayloadSnapshot = ''
     patchStats({ commentCount: (content.value?.stats?.commentCount ?? 0) + 1 })
     // 就地插入（服务端评论流按 id 倒序 = 最新在前，论坛审查 P2-19）：不再整表重拉把阅读位置打回第一页
     comments.value = [created, ...comments.value]
+    void resolveCommentMedia([created])
     commentLoadError.value = ''
   } catch (cause) {
     commentError.value = errorTextOf(cause, '评论发表失败')
@@ -1221,7 +1498,7 @@ async function submitReply(): Promise<void> {
   }
   replySubmitting.value = true
   replyError.value = ''
-  const payload = { body, anonymous: false }
+  const payload = { body, anonymous: false, ...(composerMediaIds.value ? { mediaIds: composerMediaIds.value } : {}) }
   const snapshot = JSON.stringify({ ...payload, parent: target.commentId })
   replyIdempotencyKey = idempotencyKeyFor(replyIdempotencyKey, snapshot, replyPayloadSnapshot)
   replyPayloadSnapshot = snapshot
@@ -1229,6 +1506,7 @@ async function submitReply(): Promise<void> {
     const createdReply = await replyToComment(target.commentId, payload, { idempotencyKey: replyIdempotencyKey })
     replyTarget.value = null
     replyDraft.value = ''
+    composerMedia.value = []
     replyIdempotencyKey = ''
     replyPayloadSnapshot = ''
     comments.value = comments.value.map((item) =>
@@ -1245,6 +1523,7 @@ async function submitReply(): Promise<void> {
       ...repliesByComment.value,
       [target.commentId]: [createdReply, ...(repliesByComment.value[target.commentId] ?? [])],
     }
+    void resolveCommentMedia([createdReply])
     repliesError.value = { ...repliesError.value, [target.commentId]: '' }
     if (floorNotLoaded) {
       await fetchReplies(target.commentId, null)
@@ -1297,6 +1576,7 @@ async function fetchReplies(commentId: string, cursor: string | null): Promise<v
     repliesByComment.value = { ...repliesByComment.value, [commentId]: [...merged.values()] }
     repliesCursor.value = { ...repliesCursor.value, [commentId]: page.nextCursor }
     repliesHasMore.value = { ...repliesHasMore.value, [commentId]: page.hasMore && page.nextCursor !== null }
+    void resolveCommentMedia(page.items)
   } catch (cause) {
     repliesError.value = { ...repliesError.value, [commentId]: errorTextOf(cause, '回复加载失败') }
   } finally {
@@ -1320,6 +1600,76 @@ function isSelfComment(comment: Comment): boolean {
     && comment.state !== 'DELETED' && comment.author.authorId === selfUserId.value)
 }
 
+/** 评论者可跳主页（Threads：点头像/昵称进对方主页）；匿名/脱敏作者是别名不可跳。 */
+function commentAuthorInteractable(comment: Comment): boolean {
+  const author = comment.author
+  return Boolean(author && !author.anonymous && !author.masked && author.authorId)
+}
+
+function openCommenter(comment: Comment): void {
+  if (!commentAuthorInteractable(comment)) return
+  void Taro.navigateTo?.({ url: `/v2/pages/user-profile/index?userId=${comment.author!.authorId}` })
+}
+
+/**
+ * 折叠态迷你头像堆叠数据源（契约 B1.5 起 thread 随行下发 replyAuthors 预览）：
+ * 服务端预览优先（展开前即可见，匿名回复为"认证用户"），本地已展开缓存兜底，两者都无则空。
+ */
+function miniStackOf(comment: Comment): Array<{ key: string; initial: string }> {
+  const fromPreview = (comment.replyAuthors ?? []).map((author) => ({
+    key: `p-${author.authorId}`,
+    initial: (author.handle ?? '匿').slice(0, 1).toUpperCase(),
+  }))
+  if (fromPreview.length > 0) return fromPreview.slice(0, 3)
+  return (repliesByComment.value[comment.id] ?? []).slice(0, 3).map((reply) => ({
+    key: `c-${reply.id}`,
+    initial: (reply.author?.handle ?? '匿').slice(0, 1).toUpperCase(),
+  }))
+}
+
+// ---------- 评论长按菜单（Threads 口径：举报收在这里，行内只留点赞/回复/本人删除） ----------
+const commentMenuVisible = ref(false)
+const commentMenuTarget = ref<Comment | null>(null)
+
+function openCommentMenu(comment: Comment): void {
+  if (comment.state === 'DELETED') return
+  commentMenuTarget.value = comment
+  commentMenuVisible.value = true
+}
+
+const commentMenuActions = computed(() => {
+  const target = commentMenuTarget.value
+  return [
+    ...(target && !isSelfComment(target)
+      ? [{ key: 'report', label: '举报', icon: 'feige-i-flag-red', danger: true }]
+      : []),
+    ...(target && isSelfComment(target)
+      ? [{ key: 'delete', label: '删除', icon: 'feige-i-trash-red', danger: true }]
+      : []),
+  ]
+})
+
+function onCommentMenuPick(key: string): void {
+  const target = commentMenuTarget.value
+  commentMenuVisible.value = false
+  if (!target) return
+  if (key === 'report') openCommentReport(target)
+  else if (key === 'delete') void removeComment(target)
+}
+
+/**
+ * Threads 式"· 作者"徽章判定（2026-10-07 实测 threads.com 回复串：楼主回复在昵称后
+ * 带灰色作者标）：评论作者与帖子作者同 ID 才标。匿名/脱敏作者的 authorId 是别名，
+ * 与真实作者 ID 永不相等，不会误标。
+ */
+function isOpComment(comment: Comment): boolean {
+  const author = content.value?.author
+  if (!author || author.anonymous || author.masked || !author.authorId) return false
+  const commentAuthor = comment.author
+  return Boolean(commentAuthor && !commentAuthor.anonymous && !commentAuthor.masked
+    && commentAuthor.authorId === author.authorId)
+}
+
 /** 删除自己的评论：软删事实。与服务端同口径就地收敛（正文换占位、回复线保留），计数 -1。 */
 async function removeComment(comment: Comment): Promise<void> {
   if (commentDeleting.value) return
@@ -1328,9 +1678,20 @@ async function removeComment(comment: Comment): Promise<void> {
   commentDeleting.value = true
   try {
     await deleteComment(comment.id)
-    comments.value = comments.value.map((item) =>
-      item.id === comment.id ? { ...item, body: '[评论已删除]', state: 'DELETED' } : item)
+    patchComment(comment.id, { body: '[评论已删除]', state: 'DELETED' })
     patchStats({ commentCount: Math.max(0, (content.value?.stats?.commentCount ?? 1) - 1) })
+    // 楼层一致性（楼中楼逻辑）：删的是子回复时，父楼层 replyCount 同步 -1；
+    // 清零后自动收起展开态（避免"回复 0 条还挂着展开列表"）
+    if (comment.parentId) {
+      const floor = comments.value.find((item) => item.id === comment.parentId)
+      if (floor) {
+        const nextReplyCount = Math.max(0, (floor.replyCount ?? 1) - 1)
+        patchComment(floor.id, { replyCount: nextReplyCount })
+        if (nextReplyCount === 0) expandedReplies.value = { ...expandedReplies.value, [floor.id]: false }
+      }
+    }
+    // 正在回复的目标就是被删楼层：回复目标如实清空（服务端对 DELETED 楼层的回复会拒）
+    if (replyTarget.value?.commentId === comment.id) cancelReply()
     Taro.showToast({ title: '已删除', icon: 'none' })
   } catch (cause) {
     Taro.showToast({ title: errorTextOf(cause, '删除失败'), icon: 'none' })
@@ -1387,7 +1748,12 @@ defineExpose({
   reactionByKind,
   favoriteContent,
   repostFlow,
-  reportFlow,
+  openReportSheet,
+  pickReportReason,
+  submitReport,
+  closeReportSheet,
+  reportSheetOpen,
+  reportPickedReason,
   scrollToComments,
   openEditor,
   closeEditor,
@@ -1398,6 +1764,21 @@ defineExpose({
   beginReply,
   submitReply,
   isSelfComment,
+  isOpComment,
+  openReplyToReply,
+  openCommenter,
+  commentAuthorInteractable,
+  replyBarPlaceholder,
+  miniStackOf,
+  openCommentMenu,
+  commentMenuActions,
+  chooseComposerMedia,
+  retryComposerMedia,
+  removeComposerMedia,
+  commentMediaUrls,
+  resolveCommentMedia,
+  composerMedia,
+  composerMediaIds,
   removeComment,
   commentDeleting,
   favoritedItemId,
@@ -1506,12 +1887,12 @@ onMounted(() => {
 .v2-detail__poll-total { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
 .v2-detail__thread { display: flex; flex-direction: column; gap: 12rpx; margin-top: 24rpx; }
 .v2-detail__thread-title { font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text-secondary); }
-.v2-detail__thread-item {
-  display: flex; flex-direction: column; gap: 6rpx;
-  padding: 18rpx 22rpx;
-  background: var(--feige-accent-soft);
-  border-radius: var(--feige-radius-lg);
-}
+/* 串文项：Threads 式串联行（无卡片底）——头像列下挂竖线连到下一环，正文行右侧展开 */
+.v2-detail__thread-item { display: flex; align-items: stretch; gap: 16rpx; }
+.v2-detail__thread-avatar-col { display: flex; flex-direction: column; align-items: center; flex-shrink: 0; }
+.v2-detail__thread-avatar { width: 56rpx; height: 56rpx; font-size: 21rpx; }
+.v2-detail__thread-line { flex: 1; width: 4rpx; border-radius: 4rpx; background: var(--feige-border-strong); margin-top: 4rpx; min-height: 20rpx; }
+.v2-detail__thread-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6rpx; padding: 4rpx 0 12rpx; }
 .v2-detail__thread-author { font-size: calc(22rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); }
 .v2-detail__thread-body {
   font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.5;
@@ -1582,43 +1963,64 @@ onMounted(() => {
 .v2-detail__comment-avatar-col { padding-top: 2rpx; }
 .v2-detail__comment-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8rpx; }
 .v2-detail__comment-head { display: flex; align-items: center; gap: 10rpx; }
-.v2-detail__comment-author { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text); font-weight: 700; }
-.v2-detail__comment-time { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
-.v2-detail__comment-body { font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.5; word-break: break-word; }
-.v2-detail__comment-foot { display: flex; align-items: center; gap: 30rpx; padding-top: 4rpx; }
-.v2-detail__comment-like { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
-.v2-detail__comment-like--on { color: var(--feige-danger); font-weight: 700; }
-.v2-detail__comment-reply { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-weight: 600; }
-.v2-detail__comment-delete { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+/* Threads 字阶（2026-10-07 实测 15px 体系）：评论昵称常规字重（非粗体），时间/徽章同阶灰色 */
+.v2-detail__comment-author { font-size: calc(30rpx * var(--feige-font-scale, 1)); color: var(--feige-text); font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 头部顺序（实测）：昵称 → 时间 → "· 作者"标（灰色无底色） */
+.v2-detail__comment-op { flex-shrink: 0; font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+.v2-detail__comment-time { flex-shrink: 0; font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+.v2-detail__comment-body { font-size: calc(30rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.45; word-break: break-word; }
+/* 评论配图（V64）：右缩进与媒体/串文同轴，圆角网格；占位格与图同尺寸 */
+.v2-detail__comment-media { display: flex; flex-wrap: wrap; gap: 8rpx; }
+.v2-detail__comment-media-img { width: 280rpx; height: 280rpx; border-radius: 16rpx; background: var(--feige-surface-muted); }
+.v2-detail__comment-media-ph {
+  width: 280rpx; height: 280rpx; border-radius: 16rpx; background: var(--feige-surface-muted);
+  display: flex; align-items: center; justify-content: center;
+  color: var(--feige-text-tertiary); font-size: calc(22rpx * var(--feige-font-scale, 1));
+}
+.v2-detail__comment-foot { display: flex; align-items: center; gap: 44rpx; padding-top: 4rpx; }
+/* 评论操作行：Threads 同款线性图标 + 计数（0 时隐藏），点赞红、回复灰 */
+/* 热区扩展（同 feed 操作行口径）：padding 撑命中、负 margin 等值抵消，视觉不变 */
+.v2-detail__comment-act { display: inline-flex; align-items: center; gap: 10rpx; color: var(--feige-text-tertiary); padding: 12rpx 16rpx; margin: -12rpx -16rpx; }
+.v2-detail__comment-act-icon { width: 34rpx; height: 34rpx; }
+.v2-detail__comment-act-count { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
+.v2-detail__comment-act--on { color: var(--feige-danger); }
+.v2-detail__comment-act--on .v2-detail__comment-act-count { color: var(--feige-danger); }
+.v2-detail__comment-delete { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
 .v2-detail__empty { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); text-align: center; padding: 36rpx 0; }
 
-/* 楼中楼：Threads 式——头像下挂 2px 灰竖线缩进（不用灰底块），小头像 28px */
-.v2-detail__comment-avatar-col { padding-top: 2rpx; position: relative; }
-.v2-detail__comment-avatar-col::after {
+/* ── 楼中楼（Threads 实测结构）：子回复块挂在父头像正下方、与父头像同轴（56rpx 列）。
+   脊柱线两段拼成连续线：①父头像底 → 首条子回复头像中心（comment::before，展开态）
+   ②相邻子回复头像之间（reply-line 链）。实测 2px 灰 #333636 系 = --feige-border-strong ──
+   线左缘 = 父头像中心 = 头像起点 0 + 半径 28rpx，宽度 4rpx → left 26rpx（comment 盒内坐标） */
+.v2-detail__comment--expanded { position: relative; }
+.v2-detail__comment--expanded::before {
   content: '';
   position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
-  top: calc(56rpx + 8rpx);
-  bottom: -12rpx;
+  left: 26rpx;
+  top: 60rpx;
+  bottom: 46rpx;
   width: 4rpx;
   border-radius: 4rpx;
   background: var(--feige-border-strong);
 }
-.v2-detail__comment:last-of-type .v2-detail__comment-avatar-col::after { display: none; }
 .v2-detail__replies-block {
   margin-top: 8rpx;
-  display: flex; flex-direction: column; gap: 14rpx;
+  display: flex; flex-direction: column; gap: 18rpx;
 }
-.v2-detail__replies-toggle { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-weight: 600; }
+/* Threads "显示回复"：主文字色（非灰），无破折号装饰；展开过一次后带迷你头像堆叠（本地缓存渐进增强） */
+.v2-detail__replies-toggle { display: inline-flex; align-items: center; gap: 12rpx; font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); font-weight: 400; }
+.v2-detail__replies-mini { width: 32rpx; height: 32rpx; font-size: 16rpx; box-shadow: 0 0 0 3rpx var(--feige-bg); }
+.v2-detail__replies-mini + .v2-detail__replies-mini { margin-left: -12rpx; }
 .v2-detail__reply { display: flex; align-items: flex-start; gap: 14rpx; }
 .v2-detail__reply-col { display: flex; flex-direction: column; align-items: center; flex-shrink: 0; }
 .v2-detail__reply-avatar { width: 56rpx; height: 56rpx; font-size: 21rpx; }
 .v2-detail__reply-line { flex: 1; width: 4rpx; border-radius: 4rpx; background: var(--feige-border-strong); margin-top: 4rpx; min-height: 24rpx; }
-.v2-detail__reply-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4rpx; }
+.v2-detail__reply-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6rpx; }
 .v2-detail__reply-head { display: flex; align-items: center; gap: 10rpx; }
-.v2-detail__reply-author { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text); font-weight: 700; }
-.v2-detail__reply-body { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.5; word-break: break-word; }
+.v2-detail__reply-author { font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); font-weight: 400; }
+.v2-detail__reply-body { font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.45; word-break: break-word; }
+/* 楼中楼"回复 @x："前缀：Threads 口径灰色弱化，正文保持主文字色 */
+.v2-detail__reply-mention { color: var(--feige-text-tertiary); }
 .v2-detail__reply-body--muted { color: var(--feige-text-tertiary); }
 
 .v2-detail__comments-error { display: flex; gap: 12rpx; align-items: center; padding: 12rpx 0; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
@@ -1640,6 +2042,8 @@ onMounted(() => {
   padding: 16rpx 32rpx 14rpx;
   padding-bottom: calc(14rpx + env(safe-area-inset-bottom));
   display: flex; flex-direction: column; gap: 12rpx;
+  /* H5 全局底栏（约 61PX 高）避让：整条抬到其上方；weapp 无全局底栏不启用 */
+  &--h5nav { bottom: 61PX; padding-bottom: calc(14rpx + env(safe-area-inset-bottom)); }
 }
 /* 平板三栏（≥900px）：底栏与中间列同宽对齐（避开左侧导航栏） */
 @media screen and (min-width: 900px) {
@@ -1669,25 +2073,69 @@ onMounted(() => {
 .v2-detail__actionbar { display: flex; align-items: center; justify-content: space-around; gap: 8rpx; }
 .v2-detail__bar-btn {
   display: inline-flex; align-items: center; gap: 8rpx;
-  margin: 0; padding: 8rpx 26rpx;
+  margin: 0; padding: 16rpx 26rpx;
   background: transparent; border: 0;
   color: var(--feige-text-tertiary);
   line-height: 1.2;
+  /* 热区扩展：负 margin 与 padding 等值抵消，命中区更大而视觉位不变 */
+  margin: -16rpx -26rpx;
   &::after { border: 0; }
   &[disabled] { opacity: 0.5; }
   &--on { color: var(--feige-danger); }
   &--danger { color: var(--feige-danger); }
 }
 .v2-detail__bar-icon { width: 40rpx; height: 40rpx; }
+/* ⋯ 菜单钮：三枚实心圆点（与 feed 卡片同款紧凑三点） */
+.v2-detail__bar-more { display: flex; align-items: center; gap: 4rpx; }
+.v2-detail__bar-more-dot { width: 5rpx; height: 5rpx; border-radius: 50%; background: var(--feige-text-tertiary); }
+.v2-detail__report-confirm-text {
+  display: block;
+  font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.6;
+  padding: 8rpx 4rpx 20rpx;
+}
+.v2-detail__report-submit {
+  margin: 8rpx 0 0; width: 100%; height: 84rpx;
+  background: var(--feige-danger); color: #ffffff;
+  border: 0; border-radius: var(--feige-radius-full);
+  font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700;
+  &::after { border: 0; }
+  &[disabled] { opacity: 0.5; }
+}
 .v2-detail__bar-count { font-size: calc(23rpx * var(--feige-font-scale, 1)); font-variant-numeric: tabular-nums; }
 .v2-detail__composer-count { font-size: calc(21rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); align-self: flex-end; }
 .v2-detail__composer-error { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
+
+/* ── 回复弹层配图选择器（V64）：缩略图 + 上传态蒙层 + 计数添加位 ── */
+.v2-detail__sheet-media { display: flex; flex-wrap: wrap; gap: 12rpx; }
+.v2-detail__sheet-media-item { position: relative; width: 152rpx; height: 152rpx; }
+.v2-detail__sheet-media-img { width: 100%; height: 100%; border-radius: 16rpx; background: var(--feige-surface-muted); }
+.v2-detail__sheet-media-mask {
+  position: absolute; inset: 0; border-radius: 16rpx;
+  background: rgba(0, 0, 0, 0.5);
+  display: flex; align-items: center; justify-content: center;
+  color: #ffffff; font-size: calc(20rpx * var(--feige-font-scale, 1)); text-align: center;
+}
+.v2-detail__sheet-media-remove {
+  position: absolute; top: -10rpx; right: -10rpx;
+  width: 40rpx; height: 40rpx; border-radius: 50%;
+  background: var(--feige-text); color: var(--feige-bg);
+  display: flex; align-items: center; justify-content: center;
+  line-height: 1; font-size: 28rpx; font-weight: 700;
+}
+.v2-detail__sheet-media-add {
+  width: 152rpx; height: 152rpx; border-radius: 16rpx;
+  border: 2rpx dashed var(--feige-border-strong);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8rpx;
+  color: var(--feige-text-tertiary); font-size: calc(20rpx * var(--feige-font-scale, 1));
+}
+.v2-detail__sheet-media-add-icon { width: 32rpx; height: 32rpx; }
 
 /* ── 回复弹窗（Threads 式全屏 modal：顶栏"取消|回复|发布" + 作者行 + 大输入区 + emoji 面板）── */
 .v2-detail__sheet-mask {
   position: fixed; inset: 0;
   background: var(--feige-bg);
-  z-index: 80;
+  /* 高于 H5 全局底栏（1200）：全屏 modal 打开时底栏不残留其上 */
+  z-index: 1300;
   display: flex; flex-direction: column;
   animation: feige-fade-in 0.18s ease-out;
 }
@@ -1716,6 +2164,11 @@ onMounted(() => {
   width: 100%; flex: 1; min-height: 200rpx;
   font-size: calc(30rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.55;
   background: transparent;
+  /* H5：穿透内层原生 textarea（同发布页根因） */
+  .taro-textarea {
+    background: transparent; border: 0; outline: none; resize: none;
+    width: 100%; font: inherit; color: var(--feige-text); line-height: inherit;
+  }
 }
 /* 全屏 modal 顶栏：取消 | 回复 | 发布（Threads composer 三段式） */
 .v2-detail__sheet-topbar {
@@ -1749,7 +2202,7 @@ onMounted(() => {
 /* 编辑弹层（保留） */
 .v2-detail__editor-mask {
   position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45);
-  display: flex; align-items: center; justify-content: center; z-index: 30; padding: 48rpx;
+  display: flex; align-items: center; justify-content: center; z-index: 1300; padding: 48rpx;
 }
 .v2-detail__editor {
   width: 100%; background: var(--feige-bg); border-radius: 32rpx; padding: 36rpx;

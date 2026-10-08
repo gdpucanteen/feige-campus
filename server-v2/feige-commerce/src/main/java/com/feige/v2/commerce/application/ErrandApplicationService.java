@@ -934,6 +934,16 @@ public class ErrandApplicationService {
         return orders.findAdminPage(tenantId, filter.toPort(), cursor, ListErrands.pageSize(limit));
     }
 
+    /**
+     * 管理端骑手列表（{@code GET /api/v2/admin/errand/riders}）：租户谓词与派生态过滤收进仓储，
+     * keyset 游标由仓储翻译。展示半区（句柄/脱敏号/余额）由交付层按行组装——
+     * 本用例只产出 commerce 域 own 的事实（骑手档案行）。查看单个用户的完整跑腿档案
+     * （含计数与最近订单）仍走 {@link #userProfile}，那里才有查看即审计。
+     */
+    public CursorPage<RiderProfile> ridersForAdmin(long tenantId, RiderProfile.State state, String cursor, int limit) {
+        return riderProfiles.findAdminPage(tenantId, state, time.now(), cursor, ListErrands.pageSize(limit));
+    }
+
     /** 后台救援队列：本校被阻断自动完结的订单，按自动完结截止升序（NULL 最后）。 */
     public CursorPage<ErrandOrder> rescueQueue(long tenantId, String blockReason, String cursor, int limit) {
         return orders.findRescueQueue(tenantId, blockReason, cursor, ListErrands.pageSize(limit));

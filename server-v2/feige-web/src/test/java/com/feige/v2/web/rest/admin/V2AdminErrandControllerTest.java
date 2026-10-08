@@ -93,9 +93,13 @@ class V2AdminErrandControllerTest {
                 new com.feige.v2.commerce.application.ErrandFulfillmentConfigService(
                         configStore, TimeProvider.fixed(V2AdminEndpointHarness.T0),
                         com.feige.v2.kernel.tx.UnitOfWork.passthrough());
+        com.feige.v2.money.application.WalletApplicationService wallets =
+                org.mockito.Mockito.mock(com.feige.v2.money.application.WalletApplicationService.class);
+        com.feige.v2.content.port.AuthorQueryPort authors =
+                org.mockito.Mockito.mock(com.feige.v2.content.port.AuthorQueryPort.class);
         mvc = V2AdminEndpointHarness.mvc(new V2AdminErrandController(errands, evidence, locations, contacts,
                 receiptCodes, configs, slaTasks, V2AdminEndpointHarness.adminAudit(audit),
-                TimeProvider.fixed(V2AdminEndpointHarness.T0)), V2AdminEndpointHarness.tenants());
+                TimeProvider.fixed(V2AdminEndpointHarness.T0), wallets, authors), V2AdminEndpointHarness.tenants());
     }
 
     // ------------------------------------------------------------------ 列表与救援队列

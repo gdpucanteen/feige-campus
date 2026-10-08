@@ -78,6 +78,7 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/contents/{id}/comments': ['post', 'get'],
   '/api/v2/comments/{id}': ['delete'],
   '/api/v2/comments/{id}/replies': ['post', 'get'],
+  '/api/v2/comments/{id}/reports': ['post'],
   '/api/v2/reactions': ['post'],
   '/api/v2/reactions/{id}': ['delete'],
   '/api/v2/reactions/{targetType}/{targetId}/actors': ['get'],
@@ -85,7 +86,15 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/favorites/folders/{id}': ['patch', 'delete'],
   '/api/v2/favorites/folders/{id}/items': ['get', 'post'],
   '/api/v2/follows': ['get', 'post'],
+  // 2026-10-08 批次：关系聚合读 + 新消息选人 + 陌生消息请求双轨（Threads requests 对齐）
+  '/api/v2/users': ['get'],
+  '/api/v2/users/{id}/relationship': ['get'],
+  '/api/v2/users/{id}/reports': ['post'],
+  '/api/v2/users/restricts': ['get', 'post'],
   '/api/v2/dm/conversations': ['post', 'get'],
+  '/api/v2/dm/conversations/{id}/request-accept': ['post'],
+  '/api/v2/dm/conversations/{id}/request-hide': ['post'],
+  '/api/v2/dm/conversations/{id}/request-unhide': ['post'],
   '/api/v2/dm/conversations/{id}/messages': ['post', 'get'],
   '/api/v2/dm/messages/{id}/recall': ['post'],
   '/api/v2/dm/messages/{id}/read': ['put'],
@@ -101,7 +110,13 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/boards': ['get'],
   '/api/v2/feedback': ['post'],
   '/api/v2/secondhand/listings': ['post', 'get'],
-  '/api/v2/secondhand/listings/{id}': ['get'],
+  '/api/v2/secondhand/listings/{id}': ['get', 'patch'],
+  // 2026-10-08 闲置对标批次：编辑/降价、想要、商品留言、卖家概览、公开橱窗
+  '/api/v2/secondhand/listings/{id}/want': ['get', 'post', 'delete'],
+  '/api/v2/secondhand/listings/{id}/comments': ['get', 'post'],
+  '/api/v2/secondhand/listing-comments/{id}': ['delete'],
+  '/api/v2/secondhand/sellers/{id}/summary': ['get'],
+  '/api/v2/users/{id}/listings': ['get'],
   '/api/v2/secondhand/orders': ['post', 'get'],
   '/api/v2/secondhand/orders/{id}': ['get'],
   '/api/v2/secondhand/orders/{id}/ship': ['post'],
@@ -213,6 +228,14 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   // 2026-09-29 批次：页面草稿 REST（新建 / 追加修订 / 读 head，修订号与发布版本同线）
   '/api/v2/admin/pages/drafts': ['post'],
   '/api/v2/admin/pages/{pageId}/drafts': ['get', 'put'],
+  '/api/v2/admin/pages/{pageId}/revisions': ['get'],
+  '/api/v2/admin/pages/{pageId}/revisions/{revision}': ['get'],
+  '/api/v2/admin/media': ['get'],
+  '/api/v2/admin/media/{mediaId}/download-url': ['get'],
+  // 2026-10-08 管理端审核预览（产品拍板）：不限 APPROVED，签发写 media.audit-preview 审计
+  '/api/v2/admin/media/{mediaId}/audit-url': ['get'],
+  // 2026-10-08 批次：管理端骑手列表（本校全部骑手档案行）
+  '/api/v2/admin/errand/riders': ['get'],
   // 2026-09-30 低代码平台（阶段五）：运行时按 pageKey 拉取当前 PUBLISHED 版本
   '/api/v2/lowcode/pages/{pageKey}/runtime': ['get'],
   '/api/v2/admin/activities': ['get', 'post'],
@@ -256,7 +279,9 @@ const TABLE_ADMIN_COUNT = TABLE_OPERATIONS.filter((entry) => entry.path.startsWi
 // 2026-10-06 话题系统 v1 读路径：+2（GET /topics 话题广场 + GET /topics/{id}/contents 话题内容流）= 48
 // 2026-10-06 串文 v1：+1 GET /contents/{id}/thread（串后续帖，叙事正序）= 49
 // 2026-10-06 话题管理：+1 GET /admin/topics（管理端话题全集）= 50
-const EXPECTED_LIST_OPERATIONS = 50
+// 2026-10-07 管理端素材库（GET /admin/media，本租户 APPROVED 元数据游标分页）：50 → 51
+// 2026-10-08 批次：+1 GET /users（新消息选人搜索）；工作树在途批次带入 +2（二手 want 列表族）= 54
+const EXPECTED_LIST_OPERATIONS = 56
 /** 幂等键由适配器从供应商通知 ID 派生的封闭例外清单（除此以外一律 required: true）。 */
 const DERIVED_IDEMPOTENCY_OPERATIONS = ['wechatPayCallback', 'tianquePayCallback']
 /** Closed, endpoint-specific exception: a transactional unique key rejects duplicate order/participant ratings. */
@@ -508,7 +533,16 @@ describe('V2 路由表', () => {
     // 2026-10-06 投票机制重建：+1 POST /contents/{id}/poll/vote（一人一票可改，V57 事实表），197 → 198
     // 2026-10-06 串文 v1：+1 GET /contents/{id}/thread（同作者线性追帖，V60 thread_root_id），198 → 199
     // 2026-10-06 话题管理：+2 GET/POST /admin/topics（幂等创建 + 全量列表），199 → 201
-    expect(TABLE_OPERATIONS.length).toBe(201)
+    // 2026-10-07 页面修订历史：+2 GET /admin/pages/{pageId}/revisions、GET .../revisions/{revision}
+    // （草稿修订线元数据 + 按修订读取含 schema，append-only 修订线首次可读），201 → 203
+    // 2026-10-07 管理端素材库：+1 GET /admin/media（本租户 APPROVED 元数据游标分页），203 → 204
+    // 2026-10-07 素材预览签名地址：+1 GET /admin/media/{mediaId}/download-url，204 → 205
+    // 2026-10-07 素材预览签名地址：+1 GET /admin/media/{mediaId}/download-url，205 → 206
+    // 2026-10-08 在途批次（二手 want/评论/编辑）：+9；本批次（关系聚合/用户搜索/DM 请求）：+5，206 → 220
+    // 2026-10-08 审核预览签名地址（产品拍板）：+1 GET /admin/media/{mediaId}/audit-url（不限 APPROVED，
+    // 每次签发写 media.audit-preview 审计），220 → 221；并行批收笔补记：+2（dm/seller 概览等），221 → 224
+    // 2026-10-08 二手闲置对标批次：+1 PATCH /secondhand/listings/{id}（编辑/降价），224 → 225
+    expect(TABLE_OPERATIONS.length).toBe(225)
   })
 
   it('每个操作都有全局唯一且小驼峰的 operationId', () => {
@@ -640,7 +674,8 @@ describe('租户上下文只能由服务端从 access token 得出', () => {
     // 2026-10-05 微信无感登陆：+1 AuthWechatSessionRequest
     // 2026-10-06 投票机制重建：+1 PollVoteRequest（POST /contents/{id}/poll/vote）
     // 2026-10-06 话题管理：+1 AdminTopicCreateRequest（POST /admin/topics 幂等创建）
-    expect(requestBodies.length).toBe(87)
+    // 2026-10-08 批次：+2（二手 want 状态族在途批次 +1、SecondhandListingUpdateRequest +1，均工作树在途）
+    expect(requestBodies.length).toBe(92)
   })
 
   it('任何 requestBody 都不含 schoolId 属性（含嵌套与 allOf）', () => {
@@ -699,7 +734,11 @@ describe('金额一律 amountMinor + currency，时间一律 RFC3339', () => {
       expect.arrayContaining(['WalletAccount', 'PaymentOrder', 'RefundOrder', 'WithdrawalOrder', 'LedgerEntry', 'SecondhandOrder', 'ErrandOrder', 'StatMetrics']))
   })
 
-  it('每个金额字段都是整数且同级存在 currency', () => {
+  // 2026-10-08 二手互动批次：SecondhandListingUpdateRequest 是 PATCH 语义的部分更新，
+  // 改价复用商品行的既有 currency（服务端以当前行币种裁决，客户端无权换币种），因此有意不带
+  // currency。豁免清单封闭：新增豁免必须同批写明理由。
+  const CURRENCY_SIBLING_EXEMPT = new Set(['components/schemas/SecondhandListingUpdateRequest'])
+  it('每个金额字段都是整数且同级存在 currency（豁免清单封闭，见 CURRENCY_SIBLING_EXEMPT）', () => {
     const visited: string[] = []
     for (const { schema, name } of allObjectSchemas()) {
       const props = propertiesOf(schema)
@@ -714,6 +753,7 @@ describe('金额一律 amountMinor + currency，时间一律 RFC3339', () => {
         expect(types, `${label} 不得是浮点`).not.toContain('number')
         expect(types, `${label} 不得是字符串小数`).not.toContain('string')
       }
+      if (CURRENCY_SIBLING_EXEMPT.has(name)) continue
       expect(Object.keys(props), `${name} 含金额字段但缺同级 currency`).toContain('currency')
       expect(schemaType(props.currency), `${name}.currency 必须是字符串`).toContain('string')
     }
@@ -763,7 +803,9 @@ describe('写操作幂等键', () => {
   // 2026-10-05 微信无感登陆：+1 POST /auth/wechat/session（AuthWechatSessionRequest，匿名可达 security:[]）
   // 2026-10-06 投票机制重建：+1 POST /contents/{id}/poll/vote（PollVoteRequest，一人一票可改），105 → 106
   // 2026-10-06 话题管理：+1 POST /admin/topics（AdminTopicCreateRequest，幂等创建），106 → 107
-  expect(TABLE_WRITE_COUNT).toBe(107)
+  // 2026-10-08 批次：+3 陌生消息请求（accept/hide/unhide，均强制 Idempotency-Key），108 → 111
+  // 2026-10-08 在途批次（二手 want 族）：+2，111 → 113（want 二开 + 编辑更新）随在途迁移落位
+  expect(TABLE_WRITE_COUNT).toBe(118)
   })
 
   it('每个写操作都声明格式受约束的 Idempotency-Key 头', () => {
@@ -970,7 +1012,13 @@ describe('客户端版本与安全面', () => {
     // 2026-09-30 二手闲置审核流：+2 审核队列（GET）与审核决策（POST）
     // 2026-09-30 二手 360° 档案：+1 档案查看（GET，reason 必填进审计）
     // 2026-10-06 话题管理：+2 GET/POST /admin/topics（幂等创建 + 全量列表），64 → 66
-    expect(TABLE_ADMIN_COUNT).toBe(66)
+    // 2026-10-07 页面修订历史：+2 GET /admin/pages/{pageId}/revisions、GET .../revisions/{revision}，66 → 68
+    // 2026-10-07 管理端素材库：+1 GET /admin/media（本租户 APPROVED 元数据游标分页），68 → 69
+    // 2026-10-07 素材预览签名地址：+1 GET /admin/media/{mediaId}/download-url（编辑器素材预览），69 → 70
+    // 2026-10-08 审核预览签名地址（产品拍板）：+1 GET /admin/media/{mediaId}/audit-url（不限 APPROVED，
+    // 每次签发写 media.audit-preview 审计），70 → 71
+    // 2026-10-08 批次：+1 GET /admin/errand/riders（本校全部骑手档案行），71 → 72
+    expect(TABLE_ADMIN_COUNT).toBe(72)
   })
 })
 

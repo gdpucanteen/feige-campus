@@ -29,7 +29,10 @@ public final class LowcodeSchemaPrecheck {
     private static final int MAX_DATA_BINDINGS = 32;
     private static final int MAX_FIELD_MAPPINGS = 16;
     private static final int MAX_REPORTED_ISSUES = 12;
-    private static final String SUPPORTED_VERSION = "3.0";
+    /** 兼容解析器集合：3.1 = 容器节点（nodes 递归）；3.2 = 自由坐标定位。与 TS LOWCODE_SCHEMA_VERSIONS 同步（契约测试守卫）。 */
+    private static final Set<String> SUPPORTED_VERSIONS = Set.of("3.0", "3.1", "3.2");
+    /** 容器嵌套层数上限（region 直属节点为第 1 层）。与 TS LOWCODE_SCHEMA_LIMITS.MAX_NODE_DEPTH 同步。 */
+    private static final int MAX_NODE_DEPTH = 4;
     private static final JsonMapper MAPPER = new JsonMapper();
 
     private static final Pattern PAGE_KEY = Pattern.compile("^[a-z0-9][a-z0-9-]{0,63}$");
@@ -48,8 +51,8 @@ public final class LowcodeSchemaPrecheck {
     private static final Set<String> ROUTE_FIELDS = Set.of("h5", "miniProgram");
     private static final Set<String> REGION_FIELDS = Set.of("id", "layout", "nodes");
     private static final Set<String> LAYOUT_FIELDS = Set.of("type", "gap", "columns");
-    private static final Set<String> NODE_FIELDS = Set.of("id", "componentType", "componentVersion", "props", "style", "events", "visibleWhen");
-    private static final Set<String> STYLE_FIELDS = Set.of("width", "height", "padding", "margin", "backgroundColor", "color", "borderColor", "fontSize", "fontWeight", "textAlign", "borderRadius", "borderWidth", "boxShadow", "opacity", "overflow");
+    private static final Set<String> NODE_FIELDS = Set.of("id", "componentType", "componentVersion", "props", "style", "events", "visibleWhen", "nodes");
+    private static final Set<String> STYLE_FIELDS = Set.of("width", "height", "left", "top", "padding", "margin", "backgroundColor", "color", "borderColor", "fontSize", "fontWeight", "textAlign", "borderRadius", "borderWidth", "boxShadow", "opacity", "overflow");
     private static final Set<String> LENGTH_FIELDS = Set.of("value", "unit");
     private static final Set<String> EVENT_FIELDS = Set.of("event", "actionId");
     private static final Set<String> ACTION_FIELDS = Set.of("id", "actionType", "config");
@@ -134,8 +137,9 @@ public final class LowcodeSchemaPrecheck {
         List<String> issues = new ArrayList<>();
         rejectUnknown(root, ROOT_FIELDS, "", issues);
         requireText(root, "schemaVersion", "schemaVersion", issues);
-        if (!SUPPORTED_VERSION.equals(text(root, "schemaVersion"))) {
-            issues.add("schemaVersion 只支持 " + SUPPORTED_VERSION);
+        String schemaVersionText = text(root, "schemaVersion");
+        if (schemaVersionText == null || !SUPPORTED_VERSIONS.contains(schemaVersionText)) {
+            issues.add("schemaVersion 只支持 " + String.join("/", SUPPORTED_VERSIONS));
         }
         String pageKey = text(root, "pageKey");
         if (pageKey == null || !PAGE_KEY.matcher(pageKey).matches() || !PAGE_ROUTES.containsKey(pageKey)) {
@@ -209,7 +213,7 @@ public final class LowcodeSchemaPrecheck {
             issues.add("regions 必须是 1~" + MAX_REGIONS + " 项数组");
             return;
         }
-        int total = 0;
+        int[] total = {0};
         for (int ri = 0; ri < value.size(); ri++) {
             JsonNode region = value.get(ri);
             String path = "regions[" + ri + "]";
@@ -226,11 +230,10 @@ public final class LowcodeSchemaPrecheck {
                 continue;
             }
             for (int ni = 0; ni < nodes.size(); ni++) {
-                total++;
-                checkNode(nodes.get(ni), path + ".nodes[" + ni + "]", nodeIds, issues);
+                checkNode(nodes.get(ni), path + ".nodes[" + ni + "]", 1, nodeIds, total, issues);
             }
         }
-        if (total > MAX_NODES_TOTAL) issues.add("节点总数超过 " + MAX_NODES_TOTAL);
+        if (total[0] > MAX_NODES_TOTAL) issues.add("节点总数超过 " + MAX_NODES_TOTAL);
     }
 
     private static void checkLayout(JsonNode value, String path, List<String> issues) {
@@ -247,11 +250,13 @@ public final class LowcodeSchemaPrecheck {
         }
     }
 
-    private static void checkNode(JsonNode node, String path, Set<String> nodeIds, List<String> issues) {
+    private static void checkNode(JsonNode node, String path, int depth, Set<String> nodeIds, int[] total,
+                                  List<String> issues) {
         if (node == null || !node.isObject()) {
             issues.add(path + " 必须是对象");
             return;
         }
+        total[0]++;
         rejectUnknown(node, NODE_FIELDS, path, issues);
         String id = text(node, "id");
         if (id == null || !ID.matcher(id).matches() || !nodeIds.add(id)) issues.add(path + ".id 非法或重复");
@@ -271,6 +276,21 @@ public final class LowcodeSchemaPrecheck {
             }
         }
         if (node.has("visibleWhen") && !node.get("visibleWhen").isNull()) checkCondition(node.get("visibleWhen"), path + ".visibleWhen", issues);
+        // 3.1 children：仅 container 可携带（与 TS 注册表 supportsChildren 同步）；递归校验子树
+        JsonNode children = node.get("nodes");
+        if (children != null) {
+            if (!children.isArray() || children.size() > MAX_NODES_PER_REGION) {
+                issues.add(path + ".nodes 必须是不超过 " + MAX_NODES_PER_REGION + " 项数组");
+            } else if (!"container".equals(component)) {
+                if (children.size() > 0) issues.add(path + ".nodes 仅容器（container）可携带子节点");
+            } else if (depth >= MAX_NODE_DEPTH) {
+                issues.add(path + ".nodes 容器嵌套最多 " + MAX_NODE_DEPTH + " 层");
+            } else {
+                for (int ci = 0; ci < children.size(); ci++) {
+                    checkNode(children.get(ci), path + ".nodes[" + ci + "]", depth + 1, nodeIds, total, issues);
+                }
+            }
+        }
     }
 
     private static void checkCondition(JsonNode value, String path, List<String> issues) {

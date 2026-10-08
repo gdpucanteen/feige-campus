@@ -295,7 +295,9 @@ public final class JooqReactionRepository implements ReactionRepository {
         int bounded = Math.max(1, limit);
         // 条目流以 favorite_item 为主表（文件夹成员资格的真源，V47 起带 target_type 维度），
         // 反应事实按"所有者 + 目标 + 类型"join；FAVORITE 反应的 folderId 已知，不需要相关子查询回读。
-        // 评论条目要求评论本体可见（删除/举报折叠的评论不再出现在清单里）；内容条目无此谓词。
+        // 评论条目要求评论本体可见（删除/举报折叠的评论不再出现在清单里）；内容条目无此谓词；
+        // 商品条目（V65）无评论可 join，可见性闸在 FavoriteApplicationService 按
+        // secondhand_listing 现状过滤，这里只负责放行行不落。
         List<Reaction> fetched = dsl.select(FOLDER_COLUMNS)
                 .from(FAVORITE_ITEM.as("i"))
                 .join(REACTION)
@@ -308,6 +310,8 @@ public final class JooqReactionRepository implements ReactionRepository {
                 .on(field(name("c", "id"), byte[].class).eq(field(name("i", "content_id"), byte[].class)))
                 .where(inFolder)
                 .and(field(name("i", "target_type"), String.class).eq(ReactionTargetType.CONTENT.name())
+                        .or(field(name("i", "target_type"), String.class)
+                                .eq(ReactionTargetType.LISTING.name()))
                         .or(field(name("c", "status"), String.class).eq(CommentStatus.VISIBLE.name())))
                 .orderBy(field(name("i", "created_at"), LocalDateTime.class).asc(),
                         field(name("i", "content_id"), byte[].class).asc())

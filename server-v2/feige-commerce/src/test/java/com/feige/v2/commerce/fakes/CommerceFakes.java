@@ -190,12 +190,34 @@ public final class CommerceFakes {
         public synchronized CursorPage<SecondhandOrder> findPageByParty(PartyRole role, long tenantId,
                                                                         PublicId partyId, String cursor,
                                                                         int pageSize) {
-            List<SecondhandOrder> mine = store.values().stream()
+            List<SecondhandOrder> mine = byParty(role, tenantId, partyId, null);
+            return page(mine, SecondhandOrder::orderId, cursor, pageSize);
+        }
+
+        @Override
+        public synchronized CursorPage<SecondhandOrder> findPageByParty(PartyRole role, long tenantId,
+                                                                        PublicId partyId, String cursor,
+                                                                        int pageSize, ListState state) {
+            List<SecondhandOrder> mine = byParty(role, tenantId, partyId, state);
+            return page(mine, SecondhandOrder::orderId, cursor, pageSize);
+        }
+
+        /** 共同过滤：租户 + 角色视角（+ 可选派生状态），与生产 SQL 同口径。 */
+        private List<SecondhandOrder> byParty(PartyRole role, long tenantId, PublicId partyId, ListState state) {
+            return store.values().stream()
                     .filter(order -> order.tenantId() == tenantId)
                     .filter(order -> role == PartyRole.BUYER
                             ? partyId.equals(order.buyerId()) : partyId.equals(order.sellerId()))
+                    .filter(order -> state == null || order.orderState() == toDomainState(state))
                     .toList();
-            return page(mine, SecondhandOrder::orderId, cursor, pageSize);
+        }
+
+        /** ListState（契约端口侧镜像）→ 领域 TradeOrderState：同名直映。 */
+        private static TradeOrderState toDomainState(ListState state) {
+            return java.util.Arrays.stream(TradeOrderState.values())
+                    .filter(domain -> domain.name().equals(state.name()))
+                    .findFirst()
+                    .orElseThrow(() -> new IllegalArgumentException("未知派生状态: " + state));
         }
     }
 
@@ -241,15 +263,70 @@ public final class CommerceFakes {
         }
 
         @Override
-        public synchronized CursorPage<SecondhandListing> findPageByTenantForBrowse(long tenantId, String keyword,
+        public synchronized CursorPage<SecondhandListing> findPageByTenantForBrowse(long tenantId,
+                                                                                   ListingFilter filter,
                                                                                    String cursor, int pageSize) {
+            String keyword = filter == null ? null : filter.keyword();
+            String category = filter == null ? null : filter.category();
+            SecondhandListing.ConditionLevel conditionLevel = filter == null ? null : filter.conditionLevel();
+            Long minPrice = filter == null ? null : filter.minPriceMinor();
+            Long maxPrice = filter == null ? null : filter.maxPriceMinor();
             return page(store.values().stream()
                     .filter(listing -> listing.tenantId() == tenantId)
                     .filter(listing -> listing.state() == SecondhandListing.State.ON_SALE)
                     .filter(listing -> keyword == null || keyword.isBlank()
                             || listing.title().toLowerCase(java.util.Locale.ROOT)
                                     .contains(keyword.trim().toLowerCase(java.util.Locale.ROOT)))
+                    .filter(listing -> category == null || category.isBlank()
+                            || (listing.category() != null && listing.category().toLowerCase(java.util.Locale.ROOT)
+                                    .contains(category.trim().toLowerCase(java.util.Locale.ROOT))))
+                    .filter(listing -> conditionLevel == null || listing.conditionLevel() == conditionLevel)
+                    .filter(listing -> minPrice == null
+                            || listing.price().minor() >= minPrice)
+                    .filter(listing -> maxPrice == null
+                            || listing.price().minor() <= maxPrice)
                     .toList(), SecondhandListing::listingId, cursor, pageSize);
+        }
+
+        /** 橱窗（V65 在途批次）：ON_SALE、非匿名、未软删（内存 fake 无软删行），ID 升序。 */
+        @Override
+        public synchronized CursorPage<SecondhandListing> findPageBySellerForShowcase(long tenantId,
+                                                                                      PublicId sellerId,
+                                                                                      String cursor, int pageSize) {
+            return page(store.values().stream()
+                    .filter(listing -> listing.tenantId() == tenantId && sellerId.equals(listing.sellerId()))
+                    .filter(listing -> listing.state() == SecondhandListing.State.ON_SALE)
+                    .filter(listing -> !listing.anonymous())
+                    .toList(), SecondhandListing::listingId, cursor, pageSize);
+        }
+
+        /** 编辑条件更新（V65 在途批次）：与 compareAndSet 同谓词并覆盖价格。 */
+        @Override
+        public synchronized boolean updateFields(SecondhandListing next, SecondhandListing.State expectedState,
+                                                 long expectVersion) {
+            return compareAndSet(next, expectedState, expectVersion);
+        }
+
+        /** 想要计数批量（内存 fake 无想要事实，恒 0；want 用例用 jOOQ 适配器覆盖）。 */
+        @Override
+        public synchronized java.util.Map<PublicId, Long> wantCountsIn(long tenantId,
+                                                                       java.util.Collection<PublicId> listingIds) {
+            return java.util.Map.of();
+        }
+
+
+        /** 订单卡封面批量（内存 fake 直接取商品 mediaIds 首个；空 mediaIds 或不在清单内的商品不出条目）。 */
+        @Override
+        public synchronized java.util.Map<PublicId, PublicId> coverMediaIdsIn(long tenantId,
+                                                                              java.util.Collection<PublicId> listingIds) {
+            java.util.Map<PublicId, PublicId> covers = new java.util.HashMap<>();
+            for (PublicId listingId : listingIds) {
+                SecondhandListing listing = store.get(listingId);
+                if (listing == null || listing.tenantId() != tenantId) continue;
+                if (listing.mediaIds() == null || listing.mediaIds().isEmpty()) continue;
+                covers.put(listingId, listing.mediaIds().get(0));
+            }
+            return covers;
         }
 
         public synchronized List<SecondhandListing> all() {
@@ -491,6 +568,23 @@ public final class CommerceFakes {
         @Override
         public synchronized Optional<RiderProfile> findByRider(long tenantId, PublicId riderId) {
             return Optional.ofNullable(store.get(riderId)).filter(profile -> profile.tenantId() == tenantId);
+        }
+
+        @Override
+        public synchronized CursorPage<RiderProfile> findAdminPage(long tenantId, RiderProfile.State state,
+                                                                   Instant stateEvaluatedAt, String cursor, int limit) {
+            // fake 的 keyset 分页：account_id 字符串升序 + 严格大于；派生态用 stateAt 在同一时刻判定。
+            java.util.List<RiderProfile> matched = store.values().stream()
+                    .filter(profile -> profile.tenantId() == tenantId)
+                    .filter(profile -> state == null || profile.stateAt(stateEvaluatedAt) == state)
+                    .filter(profile -> cursor == null || cursor.isBlank()
+                            || profile.riderId().value().compareTo(cursor) > 0)
+                    .sorted(java.util.Comparator.comparing(profile -> profile.riderId().value()))
+                    .toList();
+            java.util.List<RiderProfile> items = matched.size() > limit
+                    ? java.util.List.copyOf(matched.subList(0, limit)) : matched;
+            String nextCursor = matched.size() > limit ? items.get(items.size() - 1).riderId().value() : null;
+            return new CursorPage<>(items, nextCursor, matched.size() > limit);
         }
 
         @Override
@@ -1562,5 +1656,153 @@ public final class CommerceFakes {
     public static ErrorCode codeOf(Throwable throwable) {
         return throwable instanceof com.feige.v2.kernel.error.V2Exception failure ? failure.errorCode()
                 : ErrorCode.INTERNAL_ERROR;
+    }
+
+    // ------------------------------------------------------------------ 二手互动批次（V65 在途）
+
+    /**
+     * "想要"事实假件（V65 批次）：与 {@code JooqSecondhandListingWantRepository} 同语义——
+     * (tenant, listing, user) 唯一，重复插入返回 false，取消删行，计数由事实推导。
+     */
+    public static final class SecondhandListingWants
+            implements com.feige.v2.commerce.port.SecondhandListingWantRepository {
+
+        private final Map<String, Instant> store = new ConcurrentHashMap<>();
+
+        private static String key(long tenantId, PublicId listingId, PublicId userId) {
+            return tenantId + ":" + listingId.value() + ":" + userId.value();
+        }
+
+        @Override
+        public synchronized boolean insertWant(long tenantId, PublicId listingId, PublicId userId, Instant at) {
+            return store.putIfAbsent(key(tenantId, listingId, userId), at) == null;
+        }
+
+        @Override
+        public synchronized boolean deleteWant(long tenantId, PublicId listingId, PublicId userId) {
+            return store.remove(key(tenantId, listingId, userId)) != null;
+        }
+
+        @Override
+        public synchronized boolean existsWant(long tenantId, PublicId listingId, PublicId userId) {
+            return store.containsKey(key(tenantId, listingId, userId));
+        }
+
+        @Override
+        public synchronized long countWant(long tenantId, PublicId listingId) {
+            String prefix = tenantId + ":" + listingId.value() + ":";
+            return store.keySet().stream().filter(key -> key.startsWith(prefix)).count();
+        }
+
+        public synchronized int size() {
+            return store.size();
+        }
+    }
+
+    /**
+     * 商品留言假件（V65 批次）：与 jOOQ 适配器同语义——读路径固定 PUBLISHED + 租户谓词，
+     * 软删的 WHERE 限定 PUBLISHED（对已删留言再删影响 0 行返回 false）。
+     */
+    public static final class SecondhandListingComments
+            implements com.feige.v2.commerce.port.SecondhandListingCommentRepository {
+
+        private final Map<PublicId, com.feige.v2.commerce.domain.trade.SecondhandListingComment> store =
+                new ConcurrentHashMap<>();
+
+        public synchronized void put(com.feige.v2.commerce.domain.trade.SecondhandListingComment comment) {
+            store.put(comment.id(), comment);
+        }
+
+        @Override
+        public synchronized boolean insert(com.feige.v2.commerce.domain.trade.SecondhandListingComment comment) {
+            return store.putIfAbsent(comment.id(), comment) == null;
+        }
+
+        @Override
+        public synchronized CursorPage<com.feige.v2.commerce.domain.trade.SecondhandListingComment>
+                findPageByListing(long tenantId, PublicId listingId, String cursor, int pageSize) {
+            return page(store.values().stream()
+                    .filter(comment -> comment.tenantId() == tenantId && comment.listingId().equals(listingId))
+                    .filter(comment -> comment.state()
+                            == com.feige.v2.commerce.domain.trade.SecondhandListingComment.State.PUBLISHED)
+                    .toList(), com.feige.v2.commerce.domain.trade.SecondhandListingComment::id, cursor, pageSize);
+        }
+
+        /** 按主键取行，不限状态（与 jOOQ 适配器同语义：删除用例需要看到 DELETED 行）。 */
+        @Override
+        public synchronized Optional<com.feige.v2.commerce.domain.trade.SecondhandListingComment> findById(
+                PublicId commentId) {
+            return Optional.ofNullable(store.get(commentId));
+        }
+
+        @Override
+        public synchronized boolean softDelete(PublicId commentId, long tenantId, Instant at) {
+            com.feige.v2.commerce.domain.trade.SecondhandListingComment current = store.get(commentId);
+            if (current == null || current.tenantId() != tenantId || current.state()
+                    != com.feige.v2.commerce.domain.trade.SecondhandListingComment.State.PUBLISHED) {
+                return false;
+            }
+            store.put(commentId, new com.feige.v2.commerce.domain.trade.SecondhandListingComment(
+                    current.id(), current.tenantId(), current.listingId(), current.authorId(), current.body(),
+                    current.anonymous(), current.verification(),
+                    com.feige.v2.commerce.domain.trade.SecondhandListingComment.State.DELETED, current.createdAt()));
+            return true;
+        }
+
+        public synchronized List<com.feige.v2.commerce.domain.trade.SecondhandListingComment> all() {
+            return store.values().stream().sorted(Comparator.comparing(
+                    com.feige.v2.commerce.domain.trade.SecondhandListingComment::id, BY_ID)).toList();
+        }
+    }
+
+    /** 卖家概览假件：可编程的成交计数与评分聚合（ROUND(AVG) 语义的均值换算）。 */
+    public static final class SecondhandSellerSummaries
+            implements com.feige.v2.commerce.port.SecondhandSellerSummaryRepository {
+
+        private final Map<String, Long> soldCounts = new ConcurrentHashMap<>();
+        private final Map<String, List<Integer>> ratingScores = new ConcurrentHashMap<>();
+
+        public void putSold(long tenantId, PublicId sellerId, long count) {
+            soldCounts.put(tenantId + ":" + sellerId.value(), count);
+        }
+
+        public void putRating(long tenantId, PublicId rateeId, int score) {
+            ratingScores.computeIfAbsent(tenantId + ":" + rateeId.value(), ignored -> new ArrayList<>()).add(score);
+        }
+
+        @Override
+        public synchronized long countSold(long tenantId, PublicId sellerUserId) {
+            return soldCounts.getOrDefault(tenantId + ":" + sellerUserId.value(), 0L);
+        }
+
+        @Override
+        public synchronized RatingAggregate ratingAggregateFor(long tenantId, PublicId rateeUserId) {
+            List<Integer> scores = ratingScores.getOrDefault(tenantId + ":" + rateeUserId.value(), List.of());
+            if (scores.isEmpty()) {
+                return new RatingAggregate(0L, null);
+            }
+            double average = scores.stream().mapToInt(Integer::intValue).average().orElse(0d);
+            return new RatingAggregate(scores.size(), (int) Math.round(average));
+        }
+    }
+
+    /** 二手用户归属学校假件：可编程的 home_school 映射（缺登记 = 用户不存在；null = 行存在但归属缺失）。 */
+    public static final class SecondhandSellerDirectory
+            implements com.feige.v2.commerce.port.SecondhandSellerDirectoryPort {
+
+        /** home_school_id 允许 NULL（历史脏数据），所以不能用 ConcurrentHashMap。 */
+        private final Map<String, Long> homeSchools = new java.util.HashMap<>();
+
+        public synchronized void put(PublicId userId, Long homeSchoolId) {
+            homeSchools.put(userId.value(), homeSchoolId);
+        }
+
+        @Override
+        public synchronized HomeSchool findHomeSchool(PublicId userId) {
+            if (!homeSchools.containsKey(userId.value())) {
+                return HomeSchool.missing();
+            }
+            return new HomeSchool(true, homeSchools.get(userId.value()));
+        }
     }
 }

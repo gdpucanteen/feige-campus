@@ -50,12 +50,20 @@ describe('组件注册表自检', () => {
     expect(validateComponentRegistry(LOWCODE_COMPONENTS)).toEqual([])
   })
 
-  it('分层规模与手册 §4.2 一致：基础9/布局7/数据6/业务8', () => {
+  it('分层规模与手册 §4.2 一致：基础8/布局8/数据6/业务8（3.1 容器归入布局）', () => {
     const byCategory = (c: string) => LOWCODE_COMPONENTS.filter((m) => m.category === c).length
-    expect(byCategory('basic')).toBe(9)
-    expect(byCategory('layout')).toBe(7)
+    expect(byCategory('basic')).toBe(8)
+    expect(byCategory('layout')).toBe(8)
     expect(byCategory('data')).toBe(6)
     expect(byCategory('business')).toBe(8)
+  })
+
+  it('container 是唯一的 children 容器（supportsChildren + direction 必填）', () => {
+    const childrenCapable = LOWCODE_COMPONENTS.filter((m) => m.supportsChildren === true)
+    expect(childrenCapable.map((m) => m.componentType)).toEqual(['container'])
+    const container = manifestOf('container')
+    expect((container.propsSchema.properties as { direction: unknown }).direction).toBeDefined()
+    expect(container.propsSchema.required).toContain('direction')
   })
 
   it('可完全编排与受控业务组件的标注不变量成立', () => {
@@ -149,9 +157,48 @@ describe('JSON Schema 子集校验器', () => {
     const properties = FULL_STYLE.properties ?? {}
     expect(Object.keys(properties).sort()).toEqual([
       'backgroundColor', 'borderColor', 'borderRadius', 'borderWidth', 'boxShadow',
-      'color', 'fontSize', 'fontWeight', 'height', 'margin', 'opacity', 'overflow',
-      'padding', 'textAlign', 'width',
+      'color', 'fontSize', 'fontWeight', 'height', 'left', 'margin', 'opacity', 'overflow',
+      'padding', 'textAlign', 'top', 'width',
     ].sort())
+  })
+
+  it('自由定位（3.2）：每个登记组件的 styleSchema 都声明 left/top（画布内任意组件可自由拖拽定位）', () => {
+    const missing = LOWCODE_COMPONENTS.filter((manifest) => {
+      const props = manifest.styleSchema.properties ?? {}
+      return !('left' in props) || !('top' in props)
+    })
+    expect(missing.map((m) => m.componentType), '以下组件缺 left/top，无法在 absolute 容器内自由定位').toEqual([])
+  })
+
+  it('关键字段注记运营描述（编辑器属性面板悬浮提示的数据源，不允许清空）', () => {
+    const descriptionOf = (componentType: string, key: string): string | undefined =>
+      manifestOf(componentType).propsSchema.properties?.[key]?.description
+
+    for (const [componentType, key] of [
+      ['text', 'content'], ['badge', 'text'], ['button', 'label'],
+      ['tabs', 'items'], ['swiper-banner', 'slides'], ['data-list', 'items'],
+      ['product-gallery', 'images'], ['native-order-status', 'timeline'],
+    ] as const) {
+      expect(descriptionOf(componentType, key), `${componentType}.${key} 缺少 description`).toBeTruthy()
+    }
+  })
+
+  it('3.1 children：仅 container 可携带子节点，子树递归校验', () => {
+    const ok = schemaOf([
+      node('container', { props: { direction: 'vertical' }, nodes: [node('text', { props: { content: '容器内文本' } })] }),
+    ])
+    expect(blockingCodes(ok)).toEqual([])
+
+    const forbidden = schemaOf([
+      node('text', { props: { content: 'x' }, nodes: [node('text', { props: { content: 'y' } })] }),
+    ])
+    expect(blockingCodes(forbidden)).toContain('COMPONENT_CHILDREN_FORBIDDEN')
+
+    // 子节点自身的 props 违约同样被递归阻断
+    const invalidChild = schemaOf([
+      node('container', { props: { direction: 'vertical' }, nodes: [node('button', { props: {} })] }),
+    ])
+    expect(blockingCodes(invalidChild)).toContain('COMPONENT_PROPS_INVALID')
   })
 })
 

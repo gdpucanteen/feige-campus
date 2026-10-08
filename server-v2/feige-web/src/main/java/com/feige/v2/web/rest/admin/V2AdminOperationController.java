@@ -8,7 +8,11 @@ import java.util.List;
 
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.platform.media.MediaApplicationService;
+import com.feige.v2.platform.media.MediaObject;
 import com.feige.v2.platform.operation.ActivityApplicationService;
 import com.feige.v2.platform.operation.Activity;
 import com.feige.v2.platform.operation.AdminAuditService;
@@ -22,8 +26,10 @@ import com.feige.v2.platform.operation.OperationApplicationService;
 import com.feige.v2.platform.operation.PageModel;
 import com.feige.v2.platform.operation.PagePublisher;
 import com.feige.v2.platform.port.AdminExportJobRepository.ExportJob;
+import com.feige.v2.platform.port.BlobStorageGateway;
 import com.feige.v2.web.error.TraceIdFilter;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
+import com.feige.v2.identity.port.AuditTrailPort;
 import com.feige.v2.identity.port.IdempotentRequestLog;
 import com.feige.v2.web.rest.V2Wire;
 import com.feige.v2.platform.lowcode.LowcodeSchemaPrecheck;
@@ -40,6 +46,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -62,11 +69,14 @@ public class V2AdminOperationController {
     private final AdminAuditService adminAudit;
     private final AdminExportJobWorker exportJobs;
     private final IdempotentRequestLog idempotency;
+    private final MediaApplicationService mediaLibrary;
+    private final AuditTrailPort auditTrail;
 
     public V2AdminOperationController(OperationApplicationService operations, PagePublisher pages,
                                       AdminQueryService adminQueries, BoardApplicationService boards,
                                       ActivityApplicationService activities, AdminAuditService adminAudit,
-                                      AdminExportJobWorker exportJobs, IdempotentRequestLog idempotency) {
+                                      AdminExportJobWorker exportJobs, IdempotentRequestLog idempotency,
+                                      MediaApplicationService mediaLibrary, AuditTrailPort auditTrail) {
         this.operations = operations;
         this.pages = pages;
         this.adminQueries = adminQueries;
@@ -75,6 +85,8 @@ public class V2AdminOperationController {
         this.adminAudit = adminAudit;
         this.exportJobs = exportJobs;
         this.idempotency = idempotency;
+        this.mediaLibrary = mediaLibrary;
+        this.auditTrail = auditTrail;
     }
 
     // ------------------------------------------------------------------ 公告
@@ -274,6 +286,117 @@ public class V2AdminOperationController {
         ActiveTenant admin = V2AdminRequests.administrator(request);
         PagePublisher.DraftSnapshot snapshot = pages.headDraft(admin, requireId(pageId));
         return toDraftView(snapshot, "DRAFT");
+    }
+
+    /**
+     * 草稿修订线（契约 {@code GET /api/v2/admin/pages/{pageId}/revisions}）：
+     * append-only 修订的元数据（不含 schema 大字段），最新在前，上限 100。
+     */
+    @GetMapping("/pages/{pageId}/revisions")
+    public List<PageRevisionSummaryView> listPageRevisions(@PathVariable String pageId, HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        return pages.revisionSummaries(admin, requireId(pageId), 100).stream()
+                .map(item -> new PageRevisionSummaryView(item.revision(), item.createdAt(), item.createdBy().value()))
+                .toList();
+    }
+
+    public record PageRevisionSummaryView(int revision, Instant createdAt, String createdBy) {
+    }
+
+    /**
+     * 读取指定草稿修订（契约 {@code GET /api/v2/admin/pages/{pageId}/revisions/{revision}}）：
+     * schema 全文 + 当前模板头乐观锁版本（编辑器载回历史修订后追加新修订时回填 expectedVersion）。
+     * 修订不存在 404；没有修订线的页面 404。
+     */
+    @GetMapping("/pages/{pageId}/revisions/{revision}")
+    public PageDraftView getPageRevision(@PathVariable String pageId, @PathVariable int revision,
+                                         HttpServletRequest request) {
+        if (revision < 1) {
+            throw ErrorCode.VALIDATION_FAILED.of("revision 从 1 开始");
+        }
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        PublicId templateId = requireId(pageId);
+        PagePublisher.DraftSnapshot head = pages.headDraft(admin, templateId);
+        String schema = pages.revisionSchema(admin, templateId, revision);
+        return new PageDraftView(pageId, revision,
+                AdminStateVocabulary.requireEmitted("PageDraft.state", "DRAFT", templateId),
+                schema, head.template().version(), head.template().updatedAt());
+    }
+
+    /**
+     * 管理端素材库（契约 {@code GET /api/v2/admin/media}）：本租户内审核通过（APPROVED）、
+     * 未隔离、未删除的媒体元数据（游标分页，id 升序）。供低代码编辑器素材选择等场景；
+     * 只出元数据、不含存储定位字段（object_key），内容读取一律走短时效签名 URL 授权。
+     */
+    @GetMapping("/media")
+    public AdminMediaPageView listAdminMedia(@RequestParam(required = false) String cursor,
+                                             @RequestParam(defaultValue = "20") int limit,
+                                             HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        if (limit < 1 || limit > 100) {
+            throw ErrorCode.VALIDATION_FAILED.of("limit 必须在 1~100");
+        }
+        PublicId cursorId = null;
+        if (cursor != null && !cursor.isBlank()) {
+            cursorId = requireId(cursor);
+        }
+        CursorPage<MediaObject> page = mediaLibrary.approvedLibrary(admin, cursorId, limit);
+        List<AdminMediaSummaryView> items = page.items().stream()
+                .map(object -> new AdminMediaSummaryView(object.id().value(), object.mimeType(),
+                        object.byteSize(), object.createdAt()))
+                .toList();
+        return new AdminMediaPageView(items, page.nextCursor(), page.hasMore());
+    }
+
+    public record AdminMediaSummaryView(String id, String mimeType, long sizeBytes, Instant createdAt) {
+    }
+
+    public record AdminMediaPageView(List<AdminMediaSummaryView> items, String nextCursor, boolean hasMore) {
+    }
+
+    /**
+     * 管理端素材预览签名地址（契约 {@code GET /api/v2/admin/media/{mediaId}/download-url}）：
+     * 仅 APPROVED 且未隔离未删除的本租户媒体可签；供低代码编辑器素材预览。
+     * 学生端属主/内容可见性授权语义不变。
+     */
+    @GetMapping("/media/{mediaId}/download-url")
+    public AdminMediaDownloadUrlView adminMediaDownloadUrl(@PathVariable String mediaId, HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        BlobStorageGateway.SignedUrl signed = mediaLibrary.issueAdminPreviewUrl(admin, requireId(mediaId));
+        return new AdminMediaDownloadUrlView(mediaId, signed.url(), signed.expiresAt());
+    }
+
+    public record AdminMediaDownloadUrlView(String mediaId, String url, Instant expiresAt) {
+    }
+
+    /**
+     * 管理端审核预览签名地址（契约 {@code GET /api/v2/admin/media/{mediaId}/audit-url}）：
+     * 不限 APPROVED——待审/已拒/隔离的媒体在审核语境下可看（产品 2026-10-08 拍板）。
+     * 每次签发写 {@code operation_audit}（动作码 {@code media.audit-preview}，含媒体当时审核态）——
+     * "管理员看了未过审的学生媒体"是高敏感动作，必须留痕；已删除（回收流程中）仍 404/409。
+     */
+    @GetMapping("/media/{mediaId}/audit-url")
+    public AdminMediaAuditUrlView adminMediaAuditUrl(@PathVariable String mediaId, HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        PublicId id = requireId(mediaId);
+        Instant now = Instant.now();
+        String traceId = TraceIdFilter.of(request);
+        try {
+            MediaApplicationService.AuditPreview preview = mediaLibrary.issueAdminAuditUrl(admin, id);
+            auditTrail.allow(admin, "media.audit-preview", "media", mediaId,
+                    "moderationState=" + preview.moderationState(), now, traceId);
+            return new AdminMediaAuditUrlView(mediaId, preview.signed().url(), preview.signed().expiresAt(),
+                    AdminStateVocabulary.requireEmitted("AdminMediaAuditUrl.moderationState",
+                            preview.moderationState(), id));
+        } catch (V2Exception ex) {
+            // 拒绝也必须审计（AuditTrailPort 契约）：未授权/已删除的审核预览尝试是攻击面探测信号
+            auditTrail.deny(admin, "media.audit-preview", "media", mediaId,
+                    ex.errorCode().name(), now, traceId);
+            throw ex;
+        }
+    }
+
+    public record AdminMediaAuditUrlView(String mediaId, String url, Instant expiresAt, String moderationState) {
     }
 
     public record PageDraftCreateRequest(@NotBlank @Size(max = 64) String slug,

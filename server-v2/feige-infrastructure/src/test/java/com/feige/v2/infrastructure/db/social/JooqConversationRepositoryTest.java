@@ -21,6 +21,7 @@ import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.social.domain.Conversation;
+import com.feige.v2.social.domain.ConversationListScope;
 
 /**
  * {@link JooqConversationRepository} 的 SQL 与映射断言：参与者对规范化、唯一键显式分类、
@@ -35,9 +36,12 @@ class JooqConversationRepositoryTest {
     private static final Field<LocalDateTime> LAST_MESSAGE_AT = field(name("last_message_at"), LocalDateTime.class);
     private static final Field<LocalDateTime> CREATED_AT = field(name("created_at"), LocalDateTime.class);
     private static final Field<Long> VERSION = field(name("version"), Long.class);
+    private static final Field<Boolean> PENDING_REQUEST = field(name("pending_request"), Boolean.class);
+    private static final Field<Boolean> REQUEST_HIDDEN = field(name("request_hidden"), Boolean.class);
+    private static final Field<byte[]> OPENER_ID = field(name("opener_id"), byte[].class);
 
     private static final Field<?>[] ROW = {ID, TENANT_ID, PARTICIPANT_A, PARTICIPANT_B, LAST_MESSAGE_AT, CREATED_AT,
-            VERSION};
+            VERSION, PENDING_REQUEST, REQUEST_HIDDEN, OPENER_ID};
 
     private static final Instant T0 = Instant.parse("2026-09-19T02:00:00Z");
     private static final LocalDateTime UTC_T0 = LocalDateTime.ofInstant(T0, ZoneOffset.UTC);
@@ -68,8 +72,10 @@ class JooqConversationRepositoryTest {
         Object[] bindings = db.lastBindings();
         assertThat(bindings[2]).isEqualTo(smaller);
         assertThat(bindings[3]).isEqualTo(larger);
+        // V65 起 insert 追加请求态三列（pending/hidden/opener）：opener 即发起方参与者
         assertThat(db.lastBindings()).startsWith(UuidBytes.toBytes(conversation.id().uuid()), TENANT,
-                bindings[2], bindings[3], null, UTC_T0, 1L);
+                bindings[2], bindings[3], null, UTC_T0, 1L, false, false,
+                UuidBytes.toBytes(conversation.firstParticipant().uuid()));
     }
 
     @Test
@@ -93,10 +99,12 @@ class JooqConversationRepositoryTest {
 
         assertThat(db.wherePart()).contains("`id` = ?").contains("`version` = ?");
         Object[] bindings = db.lastBindings();
+        // SET 顺序（V65 起）：last_message_at, pending_request, request_hidden, version
         assertThat(bindings[0]).isEqualTo(LocalDateTime.ofInstant(T0.plusSeconds(5), ZoneOffset.UTC));
-        assertThat(bindings[1]).isEqualTo(expected + 1);
-        assertThat(bindings[2]).isEqualTo(UuidBytes.toBytes(conversation.id().uuid()));
-        assertThat(bindings[3]).isEqualTo(expected);
+        assertThat(bindings[1]).isEqualTo(false);
+        assertThat(bindings[2]).isEqualTo(false);
+        assertThat(bindings[3]).isEqualTo(expected + 1);
+        assertThat(bindings[4]).isEqualTo(UuidBytes.toBytes(conversation.id().uuid()));
 
         db.enqueueUpdateCount(0);
         assertRejected(ErrorCode.OPTIMISTIC_LOCK_CONFLICT, "乐观锁冲突",
@@ -109,7 +117,7 @@ class JooqConversationRepositoryTest {
         Conversation conversation = conversation();
         db.enqueueRows(ROW, new Object[] {UuidBytes.toBytes(conversation.id().uuid()), TENANT,
                 UuidBytes.toBytes(conversation.firstParticipant().uuid()),
-                UuidBytes.toBytes(conversation.secondParticipant().uuid()), null, UTC_T0, 1L});
+                UuidBytes.toBytes(conversation.secondParticipant().uuid()), null, UTC_T0, 1L, false, false, null});
 
         Conversation found = repository.findBetween(conversation.firstParticipant(),
                 conversation.secondParticipant(), TENANT).orElseThrow();
@@ -126,14 +134,23 @@ class JooqConversationRepositoryTest {
     void pageOfUsesKeyset() {
         db.enqueueEmptySelect();
         String cursor = PublicId.random().value();
-        repository.pageOf(PublicId.random(), TENANT, cursor, 5);
+        repository.pageOf(PublicId.random(), TENANT, ConversationListScope.INBOX, java.util.Set.of(), cursor, 5);
 
         String sql = db.last().normalised();
         assertThat(sql).contains("`participant_a` = ?").contains("`participant_b` = ?");
+        // INBOX 视角（V65/V68）：隐藏只影响接收方视图；受限集合为空时不产生限制谓词
+        assertThat(sql).contains("`pending_request`").contains("`request_hidden`").contains("`opener_id`");
+        assertThat(sql).doesNotContain("`user_restrict`");
+
+        // 传入受限集合：peer CASE 表达式 NOT IN (…) 进查询（V68 收件方向过滤）
+        repository.pageOf(PublicId.random(), TENANT, ConversationListScope.INBOX,
+                java.util.Set.of(PublicId.random()), cursor, 5);
+        assertThat(db.last().normalised()).contains("not in");
         assertThat(sql).contains("`conversation`.`id` < ?");
         Object[] bindings = db.lastBindings();
-        assertThat(bindings[3]).as("游标绑定").isEqualTo(UuidBytes.toBytes(PublicId.parse(cursor).uuid()));
-        assertThat(bindings[4]).isEqualTo(6L);
+        assertThat(bindings[bindings.length - 2]).as("游标绑定")
+                .isEqualTo(UuidBytes.toBytes(PublicId.parse(cursor).uuid()));
+        assertThat(bindings[bindings.length - 1]).isEqualTo(6L);
     }
 
     @Test
@@ -143,7 +160,7 @@ class JooqConversationRepositoryTest {
         db.enqueueRows(ROW, new Object[] {UuidBytes.toBytes(conversation.id().uuid()), TENANT,
                 UuidBytes.toBytes(conversation.firstParticipant().uuid()),
                 UuidBytes.toBytes(conversation.secondParticipant().uuid()),
-                LocalDateTime.ofInstant(T0.plusSeconds(9), ZoneOffset.UTC), UTC_T0, 3L});
+                LocalDateTime.ofInstant(T0.plusSeconds(9), ZoneOffset.UTC), UTC_T0, 3L, false, false, null});
 
         Conversation restored = repository.findById(conversation.id()).orElseThrow();
         assertThat(restored.firstParticipant()).isEqualTo(conversation.firstParticipant());

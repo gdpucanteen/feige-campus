@@ -6,6 +6,7 @@ import java.util.Objects;
 
 import com.feige.v2.commerce.application.SecondhandListingApplicationService;
 import com.feige.v2.commerce.domain.trade.SecondhandListing;
+import com.feige.v2.commerce.port.SecondhandListingRepository;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.error.ErrorCode;
@@ -22,6 +23,7 @@ import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -57,11 +59,15 @@ public class V2ListingController {
 
     private final SecondhandListingApplicationService listings;
     private final com.feige.v2.content.port.AuthorQueryPort authors;
+    /** 想要状态用例（V65）：详情/PATCH 的单条 wantCount 出口（列表路径走批量端口，避免 N+1）。 */
+    private final com.feige.v2.commerce.application.SecondhandListingWantApplicationService wants;
 
     public V2ListingController(SecondhandListingApplicationService listings,
-                               com.feige.v2.content.port.AuthorQueryPort authors) {
+                               com.feige.v2.content.port.AuthorQueryPort authors,
+                               com.feige.v2.commerce.application.SecondhandListingWantApplicationService wants) {
         this.listings = Objects.requireNonNull(listings, "listings");
         this.authors = Objects.requireNonNull(authors, "authors");
+        this.wants = Objects.requireNonNull(wants, "wants");
     }
 
     /**
@@ -80,7 +86,31 @@ public class V2ListingController {
                 actor.tenantId(), body.title(), body.description(), conditionOf(body.conditionLevel()),
                 moneyOf(body.priceAmountMinor(), body.currency()), body.category(), mediaIdsOf(body.mediaIds()),
                 contactPolicyOf(body.contactPolicy()), Boolean.TRUE.equals(body.anonymous())), key);
-        return viewOf(published, actor);
+        // 刚发布的商品不可能有"想要"事实：单查一次计数是浪费，0 是构造性事实。
+        return viewOf(published, actor, 0L);
+    }
+
+    /**
+     * 卖家编辑自己的在售商品（契约 {@code PATCH /api/v2/secondhand/listings/{id}}，V65 批次）。
+     *
+     * <p>幂等键必填（契约强制）：虽然编辑本身是条件更新，但"编辑请求没带键"与"编辑成功但响应丢失"
+     * 必须在交付层就区分开。全字段 null 400（PATCH 的"不改"必须显式缺席）；owner/状态/CAS 判定
+     * 全在应用服务里，本层不复制。
+     */
+    @PatchMapping("/{id}")
+    public ListingView updateListing(@PathVariable String id,
+                                     @RequestBody @Valid ListingUpdateRequest body,
+                                     HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        IdempotencyKey key = requireIdempotencyKey(request, "编辑二手商品");
+        SecondhandListing updated = listings.update(actor, new SecondhandListingApplicationService.UpdateListing(
+                actor.tenantId(), requireId(id), body.title(), body.description(),
+                body.conditionLevel() == null ? null : conditionOf(body.conditionLevel()),
+                body.priceAmountMinor(), null, body.category(), body.mediaIds() == null ? null
+                        : mediaIdsOf(body.mediaIds()),
+                body.contactPolicy() == null ? null : contactPolicyOf(body.contactPolicy()),
+                body.anonymous()), key);
+        return viewOf(updated, actor, wants.countFor(actor, updated.listingId()));
     }
 
     /**
@@ -91,37 +121,45 @@ public class V2ListingController {
      */
     @GetMapping("/{id}")
     public ListingView getListing(@PathVariable String id, HttpServletRequest request) {
-        return viewOf(listings.detail(V2Requests.tenant(request), requireId(id)), V2Requests.tenant(request));
+        ActiveTenant actor = V2Requests.tenant(request);
+        SecondhandListing listing = listings.detail(actor, requireId(id));
+        // 可见性已由 detail 裁决，wantCount 是公开计数事实，单查即可（不经 stateOf 再走一遍 detail）。
+        return viewOf(listing, actor, wants.countFor(actor, listing.listingId()));
     }
 
     /** keyword 查询参数与契约 {@code /admin/courses} 的 keyword 同一上限。 */
     private static final int KEYWORD_MAX_LENGTH = 64;
 
+    /** category 与契约 {@code SecondhandListing.category}（V18 列宽 32）同宽。 */
+    private static final int CATEGORY_MAX_LENGTH = 32;
+
     /**
      * 校内在售商品列表（契约 {@code GET /api/v2/secondhand/listings}）。
      *
      * <p>候选只由领域给出：本校 + {@code ON_SALE}（{@code browse}），可见范围不是请求参数；
-     * {@code keyword} 按标题模糊匹配（不区分大小写，% 与 _ 按字面量处理，超过 64 码点 400）。
-     * 游标是商品 ID（UUIDv7），与全域游标分页同口径。
+     * {@code keyword}/{@code category} 按标题/类目模糊匹配（不区分大小写，% 与 _ 按字面量处理，
+     * 超过 64 码点 400），{@code conditionLevel}/{@code minPriceMinor}/{@code maxPriceMinor}
+     * 精确/闭区间（min > max 400）。游标是商品 ID（UUIDv7）。
      */
     @GetMapping
     public ListingPageView listListings(@RequestParam(required = false) String cursor,
                                         @RequestParam(defaultValue = "20") int limit,
                                         @RequestParam(required = false) String keyword,
+                                        @RequestParam(required = false) String category,
+                                        @RequestParam(required = false) ConditionLevel conditionLevel,
+                                        @RequestParam(required = false) Long minPriceMinor,
+                                        @RequestParam(required = false) Long maxPriceMinor,
                                         HttpServletRequest request) {
-        if (keyword != null && keyword.strip().length() > KEYWORD_MAX_LENGTH) {
-            throw ErrorCode.VALIDATION_FAILED.of("keyword 最长 " + KEYWORD_MAX_LENGTH + " 字符，收到 "
-                    + keyword.strip().length());
-        }
+        ActiveTenant actor = V2Requests.tenant(request);
         // 游标是资源 ID：拼错的游标 400，不让脏值透进领域深处炸成 500
-        if (cursor != null && !cursor.isBlank() && !PublicId.isValid(cursor)) {
+        String trimmedCursor = blankToNull(cursor);
+        if (trimmedCursor != null && !PublicId.isValid(trimmedCursor)) {
             throw ErrorCode.VALIDATION_FAILED.of("游标必须是合法的资源 ID");
         }
-        CursorPage<SecondhandListing> page = listings.browse(V2Requests.tenant(request), keyword,
-                new SecondhandListingApplicationService.ListingPage(blankToNull(cursor), limit));
-        ActiveTenant viewer = V2Requests.tenant(request);
-        return new ListingPageView(page.items().stream().map(item -> viewOf(item, viewer)).toList(),
-                page.nextCursor(), page.hasMore());
+        CursorPage<SecondhandListing> page = listings.browse(actor, filterOf(keyword, category, conditionLevel,
+                        minPriceMinor, maxPriceMinor),
+                new SecondhandListingApplicationService.ListingPage(trimmedCursor, limit));
+        return pageView(page, actor);
     }
 
     /** 契约 {@code SecondhandListingListResponse}（游标三件套），items 复用 {@link ListingView}。 */
@@ -139,14 +177,14 @@ public class V2ListingController {
                                           @RequestParam(defaultValue = "20") int limit,
                                           HttpServletRequest request) {
         // 游标是资源 ID：拼错的游标 400，不让脏值透进领域深处炸成 500
-        if (cursor != null && !cursor.isBlank() && !PublicId.isValid(cursor)) {
+        String trimmedCursor = blankToNull(cursor);
+        if (trimmedCursor != null && !PublicId.isValid(trimmedCursor)) {
             throw ErrorCode.VALIDATION_FAILED.of("游标必须是合法的资源 ID");
         }
-        CursorPage<SecondhandListing> page = listings.myListings(V2Requests.tenant(request),
-                new SecondhandListingApplicationService.ListingPage(blankToNull(cursor), limit));
-        ActiveTenant viewer = V2Requests.tenant(request);
-        return new ListingPageView(page.items().stream().map(item -> viewOf(item, viewer)).toList(),
-                page.nextCursor(), page.hasMore());
+        ActiveTenant actor = V2Requests.tenant(request);
+        CursorPage<SecondhandListing> page = listings.myListings(actor,
+                new SecondhandListingApplicationService.ListingPage(trimmedCursor, limit));
+        return pageView(page, actor);
     }
 
     /**
@@ -162,11 +200,39 @@ public class V2ListingController {
         requireIdempotencyKey(request, "下架二手商品");
         SecondhandListing removed = listings.remove(actor, new SecondhandListingApplicationService.RemoveListing(
                 actor.tenantId(), requireId(id), null));
-        return viewOf(removed, actor);
+        return viewOf(removed, actor, wants.countFor(actor, removed.listingId()));
     }
 
     private static String blankToNull(String raw) {
         return raw == null || raw.isBlank() ? null : raw;
+    }
+
+    /** 列表响应组装：wantCount 一条 GROUP BY 批量取（N+1 收口），不在计数表里的商品按 0 兜底。 */
+    private ListingPageView pageView(CursorPage<SecondhandListing> page, ActiveTenant viewer) {
+        java.util.Map<PublicId, Long> counts = listings.wantCountsIn(viewer.tenantId(),
+                page.items().stream().map(SecondhandListing::listingId).toList());
+        return new ListingPageView(page.items().stream()
+                .map(item -> viewOf(item, viewer, counts.getOrDefault(item.listingId(), 0L))).toList(),
+                page.nextCursor(), page.hasMore());
+    }
+
+    /** 浏览过滤组装：keyword/category 超宽 400，游标必须是合法资源 ID（脏值 400 不进领域）。 */
+    private static SecondhandListingRepository.ListingFilter filterOf(String keyword, String category,
+                                                                      ConditionLevel conditionLevel,
+                                                                      Long minPriceMinor, Long maxPriceMinor) {
+        String trimmedKeyword = blankToNull(keyword == null ? null : keyword.strip());
+        if (trimmedKeyword != null && trimmedKeyword.length() > KEYWORD_MAX_LENGTH) {
+            throw ErrorCode.VALIDATION_FAILED.of("keyword 最长 " + KEYWORD_MAX_LENGTH + " 字符，收到 "
+                    + trimmedKeyword.length());
+        }
+        String trimmedCategory = blankToNull(category == null ? null : category.strip());
+        if (trimmedCategory != null && trimmedCategory.length() > CATEGORY_MAX_LENGTH) {
+            throw ErrorCode.VALIDATION_FAILED.of("category 最长 " + CATEGORY_MAX_LENGTH + " 字符，收到 "
+                    + trimmedCategory.length());
+        }
+        return new SecondhandListingRepository.ListingFilter(trimmedKeyword, trimmedCategory,
+                conditionLevel == null ? null : SecondhandListing.ConditionLevel.valueOf(conditionLevel.name()),
+                minPriceMinor, maxPriceMinor);
     }
 
     // ------------------------------------------------------------------ 契约形状（请求）
@@ -177,6 +243,17 @@ public class V2ListingController {
                                        @NotNull ConditionLevel conditionLevel,
                                        @NotNull @PositiveOrZero Long priceAmountMinor,
                                        @NotBlank @Size(min = 3, max = 3) String currency,
+                                       @Size(max = 32) String category,
+                                       @Size(max = 9) List<PublicId> mediaIds,
+                                       ContactPolicy contactPolicy,
+                                       Boolean anonymous) {
+    }
+
+    /** 契约 {@code SecondhandListingUpdateRequest}（PATCH：字段全可选，全 null 由应用服务 400）。 */
+    public record ListingUpdateRequest(@Size(min = 2, max = 80) String title,
+                                       @Size(max = 4000) String description,
+                                       ConditionLevel conditionLevel,
+                                       @PositiveOrZero Long priceAmountMinor,
                                        @Size(max = 32) String category,
                                        @Size(max = 9) List<PublicId> mediaIds,
                                        ContactPolicy contactPolicy,
@@ -195,10 +272,10 @@ public class V2ListingController {
 
     // ------------------------------------------------------------------ 契约形状（响应）
 
-    /** 契约 {@code SecondhandListing}。 */
+    /** 契约 {@code SecondhandListing}。{@code wantCount} 是公开计数（列表与详情均携带）。 */
     public record ListingView(String id, SellerView seller, Boolean anonymous, String title, String description,
                               String conditionLevel, Long priceAmountMinor, String currency, String category,
-                              List<String> mediaIds, String state, String tenantId, Long viewCount,
+                              List<String> mediaIds, String state, String tenantId, Long viewCount, Long wantCount,
                               Instant createdAt, Instant updatedAt) {
     }
 
@@ -225,8 +302,18 @@ public class V2ListingController {
      * <p>匿名口径（执行文档 §1.1）：匿名商品前台以服务端按 (卖家, 学校) 生成的稳定别名出现——
      * {@code seller.authorId} 换成别名、handle 置空，真实作者 ID 不出门；卖家本人与管理员
      * 仍读真实身份（后台实名追溯不受影响）。{@code anonymous} 恒回显：契约字段存在即事实。
+     * {@code wantCount} 由调用方供给（单条 = 单查，列表 = 批量）：本方法不做第二份数据访问。
      */
-    ListingView viewOf(SecondhandListing listing, ActiveTenant viewer) {
+    ListingView viewOf(SecondhandListing listing, ActiveTenant viewer, Long wantCount) {
+        return viewOf(listing, viewer, wantCount, authors);
+    }
+
+    /**
+     * 静态形态：用户橱窗（{@code V2SecondhandInteractionController}）复用同一契约视图，
+     * 不复制一份映射——契约形状改一处，两个出口同步变。
+     */
+    static ListingView viewOf(SecondhandListing listing, ActiveTenant viewer, Long wantCount,
+                              com.feige.v2.content.port.AuthorQueryPort authors) {
         boolean masked = listing.anonymous() && viewer != null && !listing.sellerId().equals(viewer.actorId())
                 && !viewer.role().administrative();
         SellerView seller = masked
@@ -237,7 +324,7 @@ public class V2ListingController {
                 listing.title(), listing.description(), listing.conditionLevel().name(), listing.price().minor(),
                 listing.price().currency(), listing.category(),
                 listing.mediaIds().isEmpty() ? null : listing.mediaIds().stream().map(PublicId::value).toList(),
-                listing.state().name(), V2Wire.tenant(listing.tenantId()), listing.viewCount(),
+                listing.state().name(), V2Wire.tenant(listing.tenantId()), listing.viewCount(), wantCount,
                 listing.createdAt(), listing.updatedAt());
     }
 

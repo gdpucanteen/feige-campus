@@ -21,6 +21,7 @@ import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.social.application.DirectMessageApplicationService;
+import com.feige.v2.social.domain.ConversationListScope;
 import com.feige.v2.social.application.DirectMessageApplicationService.DmConversationView;
 import com.feige.v2.social.application.DirectMessageApplicationService.MessageView;
 import com.feige.v2.social.application.DirectMessageApplicationService.ReadReceiptView;
@@ -62,7 +63,8 @@ class V2DirectMessageControllerTest {
 
     private static DmConversationView conversation() {
         return new DmConversationView(V2MessagingEndpointHarness.CONVERSATION, V2MessagingEndpointHarness.PEER,
-                "同学-0198ab12", V2MessagingEndpointHarness.T1, 3L, V2MessagingEndpointHarness.T0);
+                "同学-0198ab12", "在吗？", V2MessagingEndpointHarness.T1, 3L, true, false,
+                V2MessagingEndpointHarness.T0);
     }
 
     private static MessageView message(String body, boolean revoked, boolean card) {
@@ -77,7 +79,7 @@ class V2DirectMessageControllerTest {
     @Test
     @DisplayName("GET /dm/conversations：游标分页 + 契约字段；limit 原样下传（上限由私信域 clamp）")
     void listsConversations() throws Exception {
-        when(messages.conversationViews(any(), any(), anyInt()))
+        when(messages.conversationViews(any(), any(), any(), anyInt()))
                 .thenReturn(new CursorPage<>(List.of(conversation()), "next-1", true));
 
         mvc.perform(get("/api/v2/dm/conversations").header("Authorization", "Bearer student-token")
@@ -94,7 +96,7 @@ class V2DirectMessageControllerTest {
 
         ArgumentCaptor<SocialCommandContext> ctx = ArgumentCaptor.forClass(SocialCommandContext.class);
         ArgumentCaptor<Integer> limit = ArgumentCaptor.forClass(Integer.class);
-        verify(messages).conversationViews(ctx.capture(), eq("first-1"), limit.capture());
+        verify(messages).conversationViews(ctx.capture(), eq(ConversationListScope.INBOX), eq("first-1"), limit.capture());
         assertThat(limit.getValue()).isEqualTo(500);
         assertThat(ctx.getValue().tenantId()).isEqualTo(V2MessagingEndpointHarness.TENANT);
         assertThat(ctx.getValue().actorId()).isEqualTo(V2MessagingEndpointHarness.STUDENT);
@@ -104,15 +106,17 @@ class V2DirectMessageControllerTest {
     }
 
     @Test
-    @DisplayName("GET /dm/conversations：领域未提供的字段整个键缺席（additionalProperties:false）")
-    void omitsFieldsTheDomainDoesNotHold() throws Exception {
-        when(messages.conversationViews(any(), any(), anyInt()))
+    @DisplayName("GET /dm/conversations：预览/拉黑/请求态取真实值；列表未携带 listingId 时该键缺席")
+    void rendersFieldsTheDomainHolds() throws Exception {
+        when(messages.conversationViews(any(), any(), any(), anyInt()))
                 .thenReturn(new CursorPage<>(List.of(conversation()), null, false));
 
         mvc.perform(get("/api/v2/dm/conversations").header("Authorization", "Bearer student-token"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.items[0].lastMessagePreview").doesNotExist())
-                .andExpect(jsonPath("$.items[0].blocked").doesNotExist())
+                .andExpect(jsonPath("$.items[0].lastMessagePreview").value("在吗？"))
+                .andExpect(jsonPath("$.items[0].blocked").value(true))
+                .andExpect(jsonPath("$.items[0].pendingRequest").value(false))
+                .andExpect(jsonPath("$.items[0].listingId").doesNotExist())
                 .andExpect(jsonPath("$.items[0].tenantId").doesNotExist())
                 .andExpect(jsonPath("$.nextCursor").doesNotExist())
                 .andExpect(jsonPath("$.hasMore").value(false));

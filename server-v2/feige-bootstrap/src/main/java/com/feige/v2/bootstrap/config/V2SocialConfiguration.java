@@ -3,6 +3,7 @@ package com.feige.v2.bootstrap.config;
 import java.time.Duration;
 
 import com.feige.v2.content.application.ContentAccessPolicy;
+import com.feige.v2.content.port.MediaAccessPort;
 import com.feige.v2.infrastructure.db.JooqAuditTrail;
 import com.feige.v2.infrastructure.db.social.JooqCommentRepository;
 import com.feige.v2.infrastructure.db.social.JooqContentModerationAdapter;
@@ -34,6 +35,7 @@ import com.feige.v2.social.application.FollowApplicationService;
 import com.feige.v2.social.application.NotificationApplicationService;
 import com.feige.v2.social.application.ProfilePrivacyApplicationService;
 import com.feige.v2.social.application.UserBlockApplicationService;
+import com.feige.v2.social.application.UserRestrictApplicationService;
 import com.feige.v2.social.application.ReactionApplicationService;
 import com.feige.v2.social.application.ReportApplicationService;
 import com.feige.v2.social.config.SocialConfiguration;
@@ -240,6 +242,12 @@ public class V2SocialConfiguration {
         return new com.feige.v2.infrastructure.db.social.JooqUserBlockRepository(dsl);
     }
 
+    /** 用户限制关系仓储（V68）：DM 收件方向静默过滤 + 限制/解除/清单用例的存储半区。 */
+    @Bean
+    com.feige.v2.social.port.UserRestrictRepository socialUserRestrictRepository(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.social.JooqUserRestrictRepository(dsl);
+    }
+
     @Bean
     SocialConfiguration.PortBundle socialPorts(IdempotentNotificationRepository notifications,
                                                 CommentRepository comments,
@@ -256,14 +264,36 @@ public class V2SocialConfiguration {
                                                 UserProfilePrivacyPort privacy,
                                                 ProfilePrivacySettingsPort profilePrivacy,
                                                 com.feige.v2.social.port.UserBlockRepository userBlocks,
+                                                com.feige.v2.social.port.UserRestrictRepository userRestricts,
                                                 IdempotentCommandRepository idempotency,
                                                 RealtimeDeliveryPort realtime,
                                                 com.feige.v2.social.port.DomainEventPublisher events,
                                                 com.feige.v2.social.port.NotificationMuteQueryPort muteQuery,
+                                                com.feige.v2.social.port.SecondhandListingVisibilityPort listingVisibility,
+                                                com.feige.v2.social.port.CommentMediaPort commentMedia,
                                                 TimeProvider time) {
         return new SocialConfiguration.PortBundle(notifications, comments, reactions, favorites, reports, follows,
                 conversations, messages, contentAccess, contentSummaries, moderation, actors, privacy, profilePrivacy,
-                userBlocks, idempotency, realtime, events, muteQuery, time);
+                userBlocks, userRestricts, idempotency, realtime, events, muteQuery, listingVisibility, commentMedia,
+                time);
+    }
+
+    /**
+     * 二手商品可见性闸（V65）：收藏夹 LISTING 目标的读路径直读 secondhand_listing
+     * （同租户 + ON_SALE + 未软删）。交易事实只读，写入方仍是交易域。
+     */
+    @Bean
+    com.feige.v2.social.port.SecondhandListingVisibilityPort secondhandListingVisibility(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.social.JooqSecondhandListingVisibility(dsl);
+    }
+
+    /**
+     * 评论配图闸（V64）：委托内容上下文的 {@code MediaAccessPort}（同一媒体事实、同一判定）。
+     * 存储未装配时注入的拒绝式实现会让"携带配图的评论"如实失败；无配图路径不触碰媒体能力。
+     */
+    @Bean
+    com.feige.v2.social.port.CommentMediaPort commentMediaPort(MediaAccessPort mediaAccess) {
+        return new com.feige.v2.infrastructure.db.social.JooqCommentMediaAdapter(mediaAccess);
     }
 
     /**
@@ -366,5 +396,10 @@ public class V2SocialConfiguration {
     @Bean
     UserBlockApplicationService socialUserBlockApplicationService(SocialConfiguration.SocialServices services) {
         return services.userBlocks();
+    }
+
+    @Bean
+    UserRestrictApplicationService socialUserRestrictApplicationService(SocialConfiguration.SocialServices services) {
+        return services.userRestricts();
     }
 }

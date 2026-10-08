@@ -322,6 +322,12 @@ public final class PagePublisher {
         return pages.releaseHistory(templateId, limit);
     }
 
+    /** 草稿修订线元数据（最新在前，不含 schema 大字段）；跨租户访问被拒绝。 */
+    public List<PageModel.RevisionSummary> revisionSummaries(ActiveTenant tenant, PublicId templateId, int limit) {
+        tenant.requireSameTenant(loadTemplate(tenant, templateId).tenantId());
+        return pages.revisionSummaries(templateId, limit);
+    }
+
     // ------------------------------------------------------------------ 运行时读取（REST /lowcode/pages/{pageKey}/runtime）
 
     /**

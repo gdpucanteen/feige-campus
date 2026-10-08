@@ -24,6 +24,7 @@ import com.feige.v2.social.port.ContentAccessQueryPort;
 import com.feige.v2.social.port.ContentSummaryQueryPort;
 import com.feige.v2.social.port.FavoriteRepository;
 import com.feige.v2.social.port.ReactionRepository;
+import com.feige.v2.social.port.SecondhandListingVisibilityPort;
 
 /**
  * 收藏夹用例。
@@ -39,6 +40,7 @@ public final class FavoriteApplicationService {
     private final CommentRepository comments;
     private final ContentAccessQueryPort contentAccess;
     private final ContentSummaryQueryPort contentSummaries;
+    private final SecondhandListingVisibilityPort listingVisibility;
     private final ReactionApplicationService reactionService;
     private final java.util.function.Supplier<SocialOperationSettings> settings;
     private final TimeProvider time;
@@ -47,6 +49,7 @@ public final class FavoriteApplicationService {
     public FavoriteApplicationService(FavoriteRepository folders, ReactionRepository reactions,
                                       CommentRepository comments, ContentAccessQueryPort contentAccess,
                                       ContentSummaryQueryPort contentSummaries,
+                                      SecondhandListingVisibilityPort listingVisibility,
                                       ReactionApplicationService reactionService,
                                       java.util.function.Supplier<SocialOperationSettings> settings, TimeProvider time,
                                       UnitOfWork unitOfWork) {
@@ -55,6 +58,7 @@ public final class FavoriteApplicationService {
         this.comments = Objects.requireNonNull(comments, "comments");
         this.contentAccess = Objects.requireNonNull(contentAccess, "contentAccess");
         this.contentSummaries = Objects.requireNonNull(contentSummaries, "contentSummaries");
+        this.listingVisibility = Objects.requireNonNull(listingVisibility, "listingVisibility");
         this.reactionService = Objects.requireNonNull(reactionService, "reactionService");
         this.settings = Objects.requireNonNull(settings, "settings");
         this.time = Objects.requireNonNull(time, "time");
@@ -121,16 +125,17 @@ public final class FavoriteApplicationService {
     /**
      * 收藏任意支持的目标到指定文件夹（契约 {@code FavoriteItemCreateRequest.targetType}）。
      *
-     * <p>契约枚举包含 LISTING / COURSE，但当前反应事实表只建模了 CONTENT / COMMENT 两类目标；
-     * 商品与课程收藏要等交易/课程上下文提供幂等事实表后再放开——静默映射到 CONTENT
-     * 会让"取消收藏商品"误删内容事实，宁可显式 400。
+     * <p>LISTING（V65 批次）经 {@link SecondhandListingVisibilityPort} 走同一"读得到才做得到"
+     * 闸门（同租户 + ON_SALE + 未软删，不可见 404）；课程目标仍无事实可落（课程上下文尚未提供
+     * 幂等事实），显式 503 而不是假装成功——静默映射到 CONTENT 会让"取消收藏"误删他人事实。
      *
      * @param created false = 幂等重放：返回既有收藏事实
      */
     public FavoriteItemView favoriteItem(SocialCommandContext ctx, PublicId folderId,
                                          ReactionTargetType targetType, PublicId targetId) {
-        if (targetType != ReactionTargetType.CONTENT && targetType != ReactionTargetType.COMMENT) {
-            throw ErrorCode.VALIDATION_FAILED.of("暂只支持收藏内容与评论，商品/课程收藏待相应上下文接入");
+        // COURSE 在交付层已 503（契约值仍在）；USER 是账号维度事实，不属于收藏夹语义，同样显式拒绝
+        if (targetType == ReactionTargetType.USER) {
+            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("用户目标不支持收藏：账号事实不属于收藏夹语义");
         }
         return unitOfWork.inTransaction(() -> favoriteItemInTx(ctx, folderId, targetType, targetId));
     }
@@ -183,8 +188,17 @@ public final class FavoriteApplicationService {
                 settings.get().clamp(limit, 100));
         List<FavoriteItemView> items = new ArrayList<>();
         for (Reaction reaction : page.items()) {
-            // 可见性闸门按目标类型分流（论坛审查 2026-10-01 P1-N4③）：评论条目 = 评论本体可见
-            // （删除/举报折叠在仓储层已过滤，这里兜底）且其承载内容对夹主可读；内容条目 = 内容直读。
+            // 可见性闸门按目标类型分流（V65 批次扩到 LISTING）：评论条目 = 评论本体可见
+            // （删除/举报折叠在仓储层已过滤，这里兜底）且其承载内容对夹主可读；内容条目 = 内容直读；
+            // 商品条目 = 商品仍同租户且 ON_SALE 且未软删（已下架/已售出/跨校的条目不占位）。
+            if (reaction.targetType() == ReactionTargetType.LISTING) {
+                if (!listingVisibility.visibleInTenant(viewer.activeTenantId(), reaction.targetId())) {
+                    continue;
+                }
+                items.add(new FavoriteItemView(reaction.reactionId(), folderId, reaction.targetType(),
+                        reaction.targetId(), reaction.createdAt(), true));
+                continue;
+            }
             PublicId contentGateId = reaction.targetId();
             if (reaction.targetType() == ReactionTargetType.COMMENT) {
                 Comment comment = comments.findById(reaction.targetId())

@@ -19,6 +19,7 @@ import com.feige.v2.social.domain.Comment;
 import com.feige.v2.social.domain.CommentStatus;
 import com.feige.v2.social.domain.ContentInteractionVerb;
 import com.feige.v2.social.domain.Notification;
+import com.feige.v2.social.port.CommentMediaPort;
 import com.feige.v2.social.port.CommentRepository;
 import com.feige.v2.social.port.ContentAccessQueryPort;
 import com.feige.v2.social.port.IdempotentCommandRepository;
@@ -33,18 +34,22 @@ import com.feige.v2.social.port.SocialActorQueryPort;
  */
 public final class CommentApplicationService {
 
+    /** 楼中楼回复者预览上限（契约 {@code Comment.replyAuthors} maxItems 同源）。 */
+    private static final int REPLY_PREVIEW_LIMIT = 3;
+
     private final CommentRepository comments;
     private final ContentAccessQueryPort contentAccess;
     private final SocialActorQueryPort actors;
     private final IdempotentCommandRepository idempotency;
     private final NotificationApplicationService notifications;
+    private final CommentMediaPort commentMedia;
     private final java.util.function.Supplier<SocialOperationSettings> settings;
     private final TimeProvider time;
     private final UnitOfWork unitOfWork;
 
     public CommentApplicationService(CommentRepository comments, ContentAccessQueryPort contentAccess,
                                      SocialActorQueryPort actors, IdempotentCommandRepository idempotency,
-                                     NotificationApplicationService notifications,
+                                     NotificationApplicationService notifications, CommentMediaPort commentMedia,
                                      java.util.function.Supplier<SocialOperationSettings> settings, TimeProvider time,
                                      UnitOfWork unitOfWork) {
         this.comments = Objects.requireNonNull(comments, "comments");
@@ -52,6 +57,7 @@ public final class CommentApplicationService {
         this.actors = Objects.requireNonNull(actors, "actors");
         this.idempotency = Objects.requireNonNull(idempotency, "idempotency");
         this.notifications = Objects.requireNonNull(notifications, "notifications");
+        this.commentMedia = Objects.requireNonNull(commentMedia, "commentMedia");
         this.settings = Objects.requireNonNull(settings, "settings");
         this.time = Objects.requireNonNull(time, "time");
         this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
@@ -62,26 +68,45 @@ public final class CommentApplicationService {
      *
      * @param body 已按"内容决策 + 评论状态"三层语义处理过的文本
      * @param denied 该条评论是否因内容策略被丢弃（列表里通常整条不出现）
+     * @param mediaIds 配图引用（契约 {@code Comment.mediaIds}，构造期经媒体闸校验后冻结；
+     *                 空表序列化为缺席）
+     * @param replyAuthors 楼中楼回复者预览（契约 {@code Comment.replyAuthors}，≤3 位可见回复作者，
+     *                     与评论作者同一套匿名别名/脱敏口径）。只在一级评论列表（{@link #thread}）
+     *                     填充：客户端折叠态头像堆叠无需先展开楼层；其余路径为 {@code null}（序列化缺席）。
      */
     public record CommentView(PublicId commentId, PublicId contentId, PublicId parentId, PublicId rootId,
                               String body, PublicId exposedAuthorId, String authorHandle, boolean maskedAuthor,
                               CommentStatus status, boolean denied, ErrorCode denial, int replyCount,
+                              List<PublicId> mediaIds, List<ReplyAuthor> replyAuthors,
                               java.time.Instant createdAt) {
 
         public CommentView {
             if (!denied && body == null) {
                 throw new V2Exception(ErrorCode.VALIDATION_FAILED, "评论视图缺少正文文本");
             }
-            if (denied && exposedAuthorId != null) {
+            if (denied && (exposedAuthorId != null || (replyAuthors != null && !replyAuthors.isEmpty()))) {
                 throw new V2Exception(ErrorCode.CONTENT_VISIBILITY_DENIED, "被拒评论不得披露作者标识");
             }
         }
     }
 
+    /**
+     * 楼中楼回复者预览项（契约 {@code AuthorSnapshotPublic} 的领域侧形状，不含认证状态——
+     * 读取路径不披露认证位，与 {@code CommentView} 作者口径一致）。
+     */
+    public record ReplyAuthor(PublicId authorId, String handle, boolean masked) {
+    }
+
     // ------------------------------------------------------------------ 发表
 
     public CommentView post(SocialCommandContext ctx, PublicId contentId, String body, boolean anonymous) {
-        return write(ctx, contentId, null, body, anonymous, ContentInteractionVerb.COMMENT);
+        return post(ctx, contentId, body, anonymous, null);
+    }
+
+    /** 发表评论（带配图）：媒体闸先裁（存在/归属/AVAILABLE/仅图片/去重/≤9），聚合再冻结引用。 */
+    public CommentView post(SocialCommandContext ctx, PublicId contentId, String body, boolean anonymous,
+                            List<PublicId> mediaIds) {
+        return write(ctx, contentId, null, body, anonymous, mediaIds, ContentInteractionVerb.COMMENT);
     }
 
     public CommentView reply(SocialCommandContext ctx, PublicId contentId, PublicId parentCommentId, String body,
@@ -89,7 +114,16 @@ public final class CommentApplicationService {
         if (parentCommentId == null) {
             throw ErrorCode.VALIDATION_FAILED.of("回复必须指定被回复的评论");
         }
-        return write(ctx, contentId, parentCommentId, body, anonymous, ContentInteractionVerb.REPLY);
+        return reply(ctx, contentId, parentCommentId, body, anonymous, null);
+    }
+
+    /** 楼中楼回复（带配图，与主评论同口径同闸）。 */
+    public CommentView reply(SocialCommandContext ctx, PublicId contentId, PublicId parentCommentId, String body,
+                             boolean anonymous, List<PublicId> mediaIds) {
+        if (parentCommentId == null) {
+            throw ErrorCode.VALIDATION_FAILED.of("回复必须指定被回复的评论");
+        }
+        return write(ctx, contentId, parentCommentId, body, anonymous, mediaIds, ContentInteractionVerb.REPLY);
     }
 
     /**
@@ -98,14 +132,20 @@ public final class CommentApplicationService {
      * "评论挂在 A 内容下、父评论属于 B 内容"的伪造面。
      */
     public CommentView replyTo(SocialCommandContext ctx, PublicId parentCommentId, String body, boolean anonymous) {
+        return replyTo(ctx, parentCommentId, body, anonymous, null);
+    }
+
+    /** 楼中楼回复的 REST 入口（带配图）。 */
+    public CommentView replyTo(SocialCommandContext ctx, PublicId parentCommentId, String body, boolean anonymous,
+                               List<PublicId> mediaIds) {
         Comment parent = load(parentCommentId);
-        return reply(ctx, parent.contentId(), parent.id(), body, anonymous);
+        return reply(ctx, parent.contentId(), parent.id(), body, anonymous, mediaIds);
     }
 
     private CommentView write(SocialCommandContext ctx, PublicId contentId, PublicId parentCommentId, String body,
-                              boolean anonymous, ContentInteractionVerb verb) {
+                              boolean anonymous, List<PublicId> mediaIds, ContentInteractionVerb verb) {
         return unitOfWork.inTransaction(
-                () -> writeInTx(ctx, contentId, parentCommentId, body, anonymous, verb));
+                () -> writeInTx(ctx, contentId, parentCommentId, body, anonymous, mediaIds, verb));
     }
 
     /**
@@ -113,7 +153,8 @@ public final class CommentApplicationService {
      * 异常时整体回滚，占有行随之消失——原先的 catch+abandon 手工补偿被回滚取代。
      */
     private CommentView writeInTx(SocialCommandContext ctx, PublicId contentId, PublicId parentCommentId,
-                                  String body, boolean anonymous, ContentInteractionVerb verb) {
+                                  String body, boolean anonymous, List<PublicId> mediaIds,
+                                  ContentInteractionVerb verb) {
         long contentTenant = contentAccess.tenantOf(contentId)
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("评论内容不存在或已删除"));
         // 评论只能落在当前安全租户的内容下：跨校评论会让"哪所学校的策略生效"变成二义问题。
@@ -142,12 +183,18 @@ public final class CommentApplicationService {
             return replayed;
         }
         idempotency.requireProceed(idempotency.start(scope, ctx.actorId(), action));
+        // 配图闸（没有材料就不要惊动媒体子系统）：校验通过才允许引用进聚合；
+        // 对象存储未装配且携带配图 → 拒绝式实现抛错（如实失败，不静默丢图）。
+        List<PublicId> safeMediaIds = mediaIds == null || mediaIds.isEmpty() ? null : mediaIds;
+        if (safeMediaIds != null) {
+            commentMedia.requireAttachableImages(ctx.tenantId(), ctx.actorId(), safeMediaIds);
+        }
         PublicId pseudonym = anonymous ? actors.pseudonymFor(ctx.actorId(), ctx.tenantId()) : null;
         VerificationStatus frozen = ctx.verification();
         Comment comment;
         if (parentCommentId == null) {
             comment = Comment.post(PublicId.random(), contentId, ctx.tenantId(), ctx.actorId(), anonymous,
-                    pseudonym, frozen, body, time.now());
+                    pseudonym, frozen, body, time.now(), safeMediaIds);
             comments.insert(comment);
         } else {
             Comment parent = load(parentCommentId);
@@ -160,7 +207,7 @@ public final class CommentApplicationService {
                 throw ErrorCode.CONFLICT.of("被回复的评论当前不可回复: " + parent.status());
             }
             comment = Comment.reply(parent, PublicId.random(), ctx.actorId(), anonymous, pseudonym, frozen, body,
-                    time.now());
+                    time.now(), safeMediaIds);
             comments.insert(comment);
             // 刻意不回写父评论（论坛 P1-13）：reply_count 在读侧按 root_id 子查询推导
             // （JooqCommentRepository.REPLY_COUNT），父行没有任何需要持久化的状态；
@@ -197,7 +244,7 @@ public final class CommentApplicationService {
                 settings.get().clamp(limit, settings.get().commentPageSize()), hottest);
         List<CommentView> views = new ArrayList<>(page.items().size());
         for (Comment comment : page.items()) {
-            views.add(view(comment, decision, null));
+            views.add(view(comment, decision, null, replyAuthorsPreview(comment, decision)));
         }
         return new CursorPage<>(List.copyOf(views), page.nextCursor(), page.hasMore());
     }
@@ -340,18 +387,59 @@ public final class CommentApplicationService {
     }
 
     private CommentView view(Comment comment, AccessDecision decision, AuthorSnapshot snapshot) {
+        return view(comment, decision, snapshot, null);
+    }
+
+    private CommentView view(Comment comment, AccessDecision decision, AuthorSnapshot snapshot,
+                             List<ReplyAuthor> replyAuthors) {
         if (!decision.allowed()) {
             return new CommentView(comment.id(), comment.contentId(), comment.parentId(), comment.rootId(),
                     AccessDecision.MASKED_EXCERPT, null, null, true, comment.status(), true,
-                    decision.errorCodeOrDefault(), comment.replyCount(), comment.createdAt());
+                    decision.errorCodeOrDefault(), comment.replyCount(), null, null, comment.createdAt());
         }
         boolean masked = comment.anonymous() || decision.maskAuthor();
-        PublicId exposed = masked ? comment.exposedAuthorId() : comment.authorId();
-        String handle = masked ? "认证用户"
-                : (snapshot != null ? snapshot.handle() : comment.exposedAuthorId().value().substring(0, 8));
+        PublicId exposed = exposedAuthorOf(comment, masked);
+        String handle = handleOf(comment, masked, snapshot);
         return new CommentView(comment.id(), comment.contentId(), comment.parentId(), comment.rootId(),
                 comment.visibleBody(decision), exposed, handle, masked, comment.status(), false, null,
-                comment.replyCount(), comment.createdAt());
+                comment.replyCount(), comment.mediaIds(), replyAuthors, comment.createdAt());
+    }
+
+    /**
+     * 楼中楼回复者预览（契约 {@code Comment.replyAuthors}）：取该楼层<b>最新可见</b>回复的作者，
+     * 与评论正文同一套匿名别名/脱敏口径（{@link #exposedAuthorOf}/{@link #handleOf}）。
+     * 折叠/已删回复不进预览；一条可见的都没有时字段缺席（{@code null}）。
+     *
+     * <p>成本与正确性口径：以<b>真实回复行</b>为预览事实，不信任冗余计数（计数在实现间
+     * 语义有差，漂移时不许把"有回复"渲染成"无回复"）；每条顶层评论一次按 {@code root_id}
+     * 的索引小页查询（预览取 3、多取 2 兜底被治理过滤的尾巴），页大小已被设置钳制。
+     */
+    private List<ReplyAuthor> replyAuthorsPreview(Comment root, AccessDecision decision) {
+        List<ReplyAuthor> authors = new ArrayList<>(REPLY_PREVIEW_LIMIT);
+        for (Comment reply : comments.repliesOf(root.id(), null, REPLY_PREVIEW_LIMIT + 2).items()) {
+            if (!reply.readableByReaders()) {
+                continue;
+            }
+            boolean masked = reply.anonymous() || decision.maskAuthor();
+            authors.add(new ReplyAuthor(exposedAuthorOf(reply, masked), handleOf(reply, masked, null), masked));
+            if (authors.size() == REPLY_PREVIEW_LIMIT) {
+                break;
+            }
+        }
+        return authors.isEmpty() ? null : authors;
+    }
+
+    /** 对外作者标识（匿名/策略脱敏 → 稳定别名）：预览与正文视图必须同源，禁止旁路。 */
+    private static PublicId exposedAuthorOf(Comment comment, boolean masked) {
+        return masked ? comment.exposedAuthorId() : comment.authorId();
+    }
+
+    /** 对外展示名：脱敏固定"认证用户"；发言路径用快照，读取路径用别名前缀（既有口径）。 */
+    private static String handleOf(Comment comment, boolean masked, AuthorSnapshot snapshot) {
+        if (masked) {
+            return "认证用户";
+        }
+        return snapshot != null ? snapshot.handle() : comment.exposedAuthorId().value().substring(0, 8);
     }
 
     private Comment load(PublicId commentId) {

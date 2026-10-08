@@ -13,6 +13,8 @@ import com.feige.v2.social.application.ProfilePrivacyApplicationService;
 import com.feige.v2.social.application.ReactionApplicationService;
 import com.feige.v2.social.application.ReportApplicationService;
 import com.feige.v2.social.application.UserBlockApplicationService;
+import com.feige.v2.social.application.UserRestrictApplicationService;
+import com.feige.v2.social.port.CommentMediaPort;
 import com.feige.v2.social.port.CommentRepository;
 import com.feige.v2.social.port.ContentAccessQueryPort;
 import com.feige.v2.social.port.ContentModerationPort;
@@ -28,6 +30,7 @@ import com.feige.v2.social.port.ProfilePrivacySettingsPort;
 import com.feige.v2.social.port.ReactionRepository;
 import com.feige.v2.social.port.RealtimeDeliveryPort;
 import com.feige.v2.social.port.ReportRepository;
+import com.feige.v2.social.port.SecondhandListingVisibilityPort;
 import com.feige.v2.social.port.SocialActorQueryPort;
 import com.feige.v2.social.port.UserProfilePrivacyPort;
 
@@ -74,12 +77,14 @@ public record SocialConfiguration(java.util.function.Supplier<SocialOperationSet
                 ports.contentAccess(), ports.contentSummaries(), ports.realtime(), ports.events(),
                 ports.muteQuery(), settings, ports.time());
         CommentApplicationService comments = new CommentApplicationService(ports.comments(), ports.contentAccess(),
-                ports.actors(), ports.idempotency(), notifications, settings, ports.time(), unitOfWork);
+                ports.actors(), ports.idempotency(), notifications, ports.commentMedia(), settings, ports.time(),
+                unitOfWork);
         ReactionApplicationService reactions = new ReactionApplicationService(ports.reactions(), ports.comments(),
-                ports.contentAccess(), ports.actors(), notifications, ports.time(), unitOfWork);
+                ports.contentAccess(), ports.actors(), ports.listingVisibility(), notifications, ports.time(),
+                unitOfWork);
         FavoriteApplicationService favorites = new FavoriteApplicationService(ports.favorites(),
-                ports.reactions(), ports.comments(), ports.contentAccess(), ports.contentSummaries(), reactions,
-                settings, ports.time(), unitOfWork);
+                ports.reactions(), ports.comments(), ports.contentAccess(), ports.contentSummaries(),
+                ports.listingVisibility(), reactions, settings, ports.time(), unitOfWork);
         ReportApplicationService reports = new ReportApplicationService(ports.reports(), ports.comments(), comments,
                 ports.contentAccess(), ports.moderation(), ports.actors(), settings, ports.time(), unitOfWork);
         FollowApplicationService follows = new FollowApplicationService(ports.follows(), ports.privacy(),
@@ -91,11 +96,14 @@ public record SocialConfiguration(java.util.function.Supplier<SocialOperationSet
         // 拉黑（V55）在私信之前组装：发送链开头做双向静默守卫（任何写之前拒绝）
         UserBlockApplicationService userBlocks = new UserBlockApplicationService(ports.userBlocks(),
                 ports.time());
+        UserRestrictApplicationService userRestricts = new UserRestrictApplicationService(ports.userRestricts(),
+                ports.time());
         DirectMessageApplicationService messages = new DirectMessageApplicationService(ports.conversations(),
                 ports.messages(), ports.contentAccess(), ports.contentSummaries(), ports.realtime(), ports.actors(),
-                notifications, ports.events(), settings, ports.time(), privacySettings, userBlocks, unitOfWork);
+                notifications, ports.events(), settings, ports.time(), privacySettings, userBlocks,
+                userRestricts, ports.follows(), unitOfWork);
         return new SocialServices(notifications, comments, reactions, favorites, reports, follows, messages,
-                privacySettings, userBlocks);
+                privacySettings, userBlocks, userRestricts);
     }
 
     /** 端口清单：由基础设施层提供实现。 */
@@ -114,10 +122,13 @@ public record SocialConfiguration(java.util.function.Supplier<SocialOperationSet
                              UserProfilePrivacyPort privacy,
                              ProfilePrivacySettingsPort profilePrivacy,
                              com.feige.v2.social.port.UserBlockRepository userBlocks,
+                             com.feige.v2.social.port.UserRestrictRepository userRestricts,
                              IdempotentCommandRepository idempotency,
                              RealtimeDeliveryPort realtime,
                              com.feige.v2.social.port.DomainEventPublisher events,
                              com.feige.v2.social.port.NotificationMuteQueryPort muteQuery,
+                             SecondhandListingVisibilityPort listingVisibility,
+                             CommentMediaPort commentMedia,
                              TimeProvider time) {
 
         public PortBundle {
@@ -136,9 +147,12 @@ public record SocialConfiguration(java.util.function.Supplier<SocialOperationSet
             Objects.requireNonNull(privacy, "privacy");
             Objects.requireNonNull(profilePrivacy, "profilePrivacy");
             Objects.requireNonNull(userBlocks, "userBlocks");
+            Objects.requireNonNull(userRestricts, "userRestricts");
             Objects.requireNonNull(idempotency, "idempotency");
             Objects.requireNonNull(realtime, "realtime");
             Objects.requireNonNull(events, "events");
+            Objects.requireNonNull(listingVisibility, "listingVisibility");
+            Objects.requireNonNull(commentMedia, "commentMedia");
             Objects.requireNonNull(time, "time");
         }
     }
@@ -152,7 +166,8 @@ public record SocialConfiguration(java.util.function.Supplier<SocialOperationSet
                                  FollowApplicationService follows,
                                  DirectMessageApplicationService messages,
                                  ProfilePrivacyApplicationService profilePrivacy,
-                                 UserBlockApplicationService userBlocks) {
+                                 UserBlockApplicationService userBlocks,
+                                 UserRestrictApplicationService userRestricts) {
 
         public SocialServices {
             Objects.requireNonNull(notifications, "notifications");
@@ -164,6 +179,7 @@ public record SocialConfiguration(java.util.function.Supplier<SocialOperationSet
             Objects.requireNonNull(messages, "messages");
             Objects.requireNonNull(profilePrivacy, "profilePrivacy");
             Objects.requireNonNull(userBlocks, "userBlocks");
+            Objects.requireNonNull(userRestricts, "userRestricts");
         }
     }
 }

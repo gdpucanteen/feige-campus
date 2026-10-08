@@ -24,8 +24,10 @@ export type LowcodeSchemaValidation =
   | { ok: false; issues: LowcodeSchemaIssue[] }
 
 export const LOWCODE_SCHEMA_VERSION = '3.0'
-/** 兼容解析器集合：3.0 冻结后新增小版本必须在此登记并实现迁移。 */
-export const LOWCODE_SCHEMA_VERSIONS: readonly string[] = ['3.0']
+/** 兼容解析器集合：3.1 = 容器节点（nodes 递归）；3.2 = 容器自由坐标定位（direction:absolute + style.left/top）。 */
+export const LOWCODE_SCHEMA_VERSIONS: readonly string[] = ['3.0', '3.1', '3.2']
+/** schemaVersion 升级判据：文档中出现任一小版本独有能力时必须升到对应版本（见 upgradeSchemaVersion）。 */
+export const LOWCODE_SCHEMA_LATEST = '3.2'
 
 export const LOWCODE_SCHEMA_LIMITS = {
   MAX_REGIONS: 30,
@@ -39,6 +41,8 @@ export const LOWCODE_SCHEMA_LIMITS = {
   MAX_PARAMS: 16,
   MAX_PROPS_PER_NODE: 32,
   MAX_SCHEMA_BYTES: 262144,
+  /** 容器 nodes 嵌套层数上限：region 直属节点为第 1 层，容器子节点逐层 +1。 */
+  MAX_NODE_DEPTH: 4,
 } as const
 
 /** 与 src/index.ts 的 FORBIDDEN_TENANT_FIELDS 同源并额外覆盖 tenantId：页面参数不得触碰租户上下文。 */
@@ -72,9 +76,9 @@ const PAGE_META_FIELDS: readonly string[] = ['title', 'route', 'templateKey']
 const ROUTE_FIELDS: readonly string[] = ['h5', 'miniProgram']
 const REGION_FIELDS: readonly string[] = ['id', 'layout', 'nodes']
 const LAYOUT_FIELDS: readonly string[] = ['type', 'gap', 'columns']
-const NODE_FIELDS: readonly string[] = ['id', 'componentType', 'componentVersion', 'props', 'style', 'events', 'visibleWhen']
+const NODE_FIELDS: readonly string[] = ['id', 'componentType', 'componentVersion', 'props', 'style', 'events', 'visibleWhen', 'nodes']
 const STYLE_FIELDS: readonly string[] = [
-  'width', 'height', 'padding', 'margin', 'backgroundColor', 'color', 'borderColor',
+  'width', 'height', 'left', 'top', 'padding', 'margin', 'backgroundColor', 'color', 'borderColor',
   'fontSize', 'fontWeight', 'textAlign', 'borderRadius', 'borderWidth', 'boxShadow', 'opacity', 'overflow',
 ]
 const LENGTH_FIELDS: readonly string[] = ['value', 'unit']
@@ -92,16 +96,17 @@ const COMPATIBILITY_FIELDS: readonly string[] = ['minSupportedVersion', 'support
 const FALLBACK_FIELDS: readonly string[] = ['mode', 'message']
 const RELEASE_META_FIELDS: readonly string[] = ['createdBy', 'createdAt']
 
-const ACTION_TYPES: readonly string[] = [
+/** 动作类型白名单；action-registry（编辑器表单派生源）与本清单由契约测试钉住同步。 */
+export const ACTION_TYPES: readonly string[] = [
   'navigate', 'login-gate', 'open-modal', 'copy-text', 'call-phone', 'share', 'track-event', 'native-business-action',
 ]
 
-interface ActionRule {
+export interface ActionRule {
   required: readonly string[]
   allowed: readonly string[]
 }
 
-const ACTION_RULES: Record<string, ActionRule> = {
+export const ACTION_RULES: Record<string, ActionRule> = {
   navigate: { required: ['target'], allowed: ['target', 'pageKey', 'route', 'externalUrl', 'params'] },
   'login-gate': { required: ['continueActionId'], allowed: ['continueActionId'] },
   'open-modal': { required: [], allowed: ['title', 'content'] },
@@ -151,6 +156,49 @@ export function utf8ByteLength(text: string): number {
     } else bytes += 3
   }
   return bytes
+}
+
+const CONTAINER_COMPONENT_TYPE = 'container'
+
+/** 3.0 → 3.1 升级判据：文档中存在容器节点（3.1 独有能力）时 schemaVersion 必须为 3.1。 */
+export function requiresSchema31(schema: LowcodePageSchemaV3): boolean {
+  return (schema.regions ?? []).some((region) =>
+    (region.nodes ?? []).some((node) => hasContainerDescendant(node)))
+}
+
+function hasContainerDescendant(node: { componentType?: unknown; nodes?: unknown }): boolean {
+  if (node.componentType === CONTAINER_COMPONENT_TYPE) return true
+  return (Array.isArray(node.nodes) ? node.nodes : []).some((child) =>
+    hasContainerDescendant(child as { componentType?: unknown; nodes?: unknown }))
+}
+
+/** 3.2 升级判据：含 direction:absolute 容器或任一节点声明 style.left/top（3.2 独有能力）。 */
+export function requiresSchema32(schema: LowcodePageSchemaV3): boolean {
+  return (schema.regions ?? []).some((region) =>
+    (region.nodes ?? []).some((node) => hasAbsoluteFeature(node)))
+}
+
+function hasAbsoluteFeature(node: { componentType?: unknown; props?: unknown; style?: unknown; nodes?: unknown }): boolean {
+  const props = isPlainObject(node.props) ? node.props : {}
+  if (node.componentType === CONTAINER_COMPONENT_TYPE && props['direction'] === 'absolute') return true
+  const style = isPlainObject(node.style) ? node.style : {}
+  if (style['left'] !== undefined || style['top'] !== undefined) return true
+  return (Array.isArray(node.nodes) ? node.nodes : []).some((child) =>
+    hasAbsoluteFeature(child as { componentType?: unknown; props?: unknown; style?: unknown; nodes?: unknown }))
+}
+
+/**
+ * 保存前统一升版：逐级判定独有能力——含 3.2 特征升 3.2，否则含容器升 3.1，
+ * 其余保持不变（纯 3.0 文档字节兼容）。
+ */
+export function upgradeSchemaVersion<T extends { schemaVersion: string }>(schema: T): T {
+  if (schema.schemaVersion !== '3.2' && requiresSchema32(schema as unknown as LowcodePageSchemaV3)) {
+    return { ...schema, schemaVersion: '3.2' }
+  }
+  if (schema.schemaVersion === '3.0' && requiresSchema31(schema as unknown as LowcodePageSchemaV3)) {
+    return { ...schema, schemaVersion: '3.1' }
+  }
+  return schema
 }
 
 /** 全量字符串深扫：props 等开放字段也不允许出现危险协议/脚本注入形态。 */
@@ -224,7 +272,7 @@ function checkStyle(style: unknown, path: string, issues: LowcodeSchemaIssue[]):
       fail(issues, 'STYLE_INVALID', `${path}.${key}`, `${key} 必须是 ${min}~${max} 的数字`)
     }
   }
-  for (const key of ['width', 'height'] as const) {
+  for (const key of ['width', 'height', 'left', 'top'] as const) {
     if (style[key] !== undefined) checkStyleValue(style[key], `${path}.${key}`, issues)
   }
   for (const key of ['padding', 'margin'] as const) {
@@ -414,13 +462,12 @@ interface NodeAccumulator {
 
 function checkNode(
   node: unknown,
-  index: number,
-  regionIndex: number,
+  p: string,
+  depth: number,
   acc: NodeAccumulator,
   actionIds: Set<string>,
   issues: LowcodeSchemaIssue[],
 ): void {
-  const p = `regions[${regionIndex}].nodes[${index}]`
   if (!isPlainObject(node)) {
     fail(issues, 'NODE_STRUCTURE_INVALID', p, '节点必须是对象')
     return
@@ -438,7 +485,7 @@ function checkNode(
     fail(issues, 'COMPONENT_TYPE_INVALID', `${p}.componentType`, 'componentType 必须是小写 kebab-case；是否已注册由发布前组件注册表校验')
   }
   if (typeof node.componentVersion !== 'string' || !SEMVER_RE.test(node.componentVersion)) {
-    fail(issues, 'COMPONENT_VERSION_INVALID', `${p}.componentVersion`, 'componentVersion 必须是 semver（如 1.0.0）')
+    fail(issues, 'NODE_STRUCTURE_INVALID', `${p}.componentVersion`, 'componentVersion 必须是 semver（如 1.0.0）')
   }
   if (node.props !== undefined) {
     if (!isPlainObject(node.props)) {
@@ -470,6 +517,18 @@ function checkNode(
   }
   if (node.visibleWhen !== undefined && node.visibleWhen !== null) {
     checkCondition(node.visibleWhen, `${p}.visibleWhen`, issues)
+  }
+  // 3.1 容器子节点：递归校验；仅形状在此把关，"哪些组件允许携带 children"由注册表交叉校验负责
+  if (node.nodes !== undefined) {
+    if (!Array.isArray(node.nodes) || node.nodes.length > LOWCODE_SCHEMA_LIMITS.MAX_NODES_PER_REGION) {
+      fail(issues, 'NODE_STRUCTURE_INVALID', `${p}.nodes`, `nodes 必须是数组且最多 ${LOWCODE_SCHEMA_LIMITS.MAX_NODES_PER_REGION} 项`)
+    } else if (depth >= LOWCODE_SCHEMA_LIMITS.MAX_NODE_DEPTH) {
+      fail(issues, 'NODE_DEPTH_EXCEEDED', `${p}.nodes`, `容器嵌套最多 ${LOWCODE_SCHEMA_LIMITS.MAX_NODE_DEPTH} 层`)
+    } else {
+      node.nodes.forEach((child, ci) => {
+        checkNode(child, `${p}.nodes[${ci}]`, depth + 1, acc, actionIds, issues)
+      })
+    }
   }
 }
 
@@ -624,7 +683,7 @@ export function validateLowcodePageSchema(input: unknown): LowcodeSchemaValidati
       if (region.nodes.length > LOWCODE_SCHEMA_LIMITS.MAX_NODES_PER_REGION) {
         fail(issues, 'NODE_LIMIT_EXCEEDED', `${rp}.nodes`, `单区域节点数超过上限 ${LOWCODE_SCHEMA_LIMITS.MAX_NODES_PER_REGION}`)
       }
-      region.nodes.forEach((node, ni) => checkNode(node, ni, ri, acc, actionIds, issues))
+      region.nodes.forEach((node, ni) => checkNode(node, `regions[${ri}].nodes[${ni}]`, 1, acc, actionIds, issues))
     })
     if (acc.total > Math.min(maxNodes, LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL_HARD)) {
       fail(issues, 'NODE_LIMIT_EXCEEDED', 'regions', `节点总数 ${acc.total} 超过上限 ${Math.min(maxNodes, LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL_HARD)}`)

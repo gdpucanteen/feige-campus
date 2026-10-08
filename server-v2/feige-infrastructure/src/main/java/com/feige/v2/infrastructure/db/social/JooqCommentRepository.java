@@ -15,7 +15,10 @@ import static org.jooq.impl.DSL.table;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -59,6 +62,12 @@ public final class JooqCommentRepository implements CommentRepository {
 
     private static final Table<?> COMMENT = table(name("content_comment"));
     private static final Table<?> CONTENT = table(name("content"));
+    private static final Table<?> COMMENT_MEDIA = table(name("comment_media"));
+
+    private static final Field<byte[]> CM_COMMENT_ID = field(name("comment_media", "comment_id"), byte[].class);
+    private static final Field<Long> CM_TENANT_ID = field(name("comment_media", "tenant_id"), Long.class);
+    private static final Field<byte[]> CM_MEDIA_ID = field(name("comment_media", "media_id"), byte[].class);
+    private static final Field<Integer> CM_POSITION = field(name("comment_media", "position"), Integer.class);
 
     private static final Field<byte[]> ID = field(name("content_comment", "id"), byte[].class);
     private static final Field<Long> TENANT_ID = field(name("content_comment", "tenant_id"), Long.class);
@@ -150,6 +159,45 @@ public final class JooqCommentRepository implements CommentRepository {
             }
             throw ErrorCode.CONFLICT.of("评论 " + comment.id() + " 已存在：" + duplicateKeyDetail(ex));
         }
+        insertMedia(comment);
+    }
+
+    /** 配图引用按入参顺序落 comment_media（V64）：与主行同事务（调用方 unitOfWork 包裹）。 */
+    private void insertMedia(Comment comment) {
+        List<PublicId> mediaIds = comment.mediaIds();
+        if (mediaIds.isEmpty()) {
+            return;
+        }
+        var insert = dsl.insertInto(COMMENT_MEDIA, CM_COMMENT_ID, CM_TENANT_ID, CM_MEDIA_ID, CM_POSITION);
+        for (int index = 0; index < mediaIds.size(); index += 1) {
+            insert = insert.values(bytes(comment.id()), comment.tenantId(), bytes(mediaIds.get(index)), index);
+        }
+        insert.execute();
+    }
+
+    /**
+     * 批量取评论配图（一次 IN 查询，杜绝页内 N+1）：按 position 升序还原入参顺序。
+     * 查不到配图的评论不出现在 Map 里，映射侧用 {@code media.getOrDefault(id, List.of())}。
+     */
+    private Map<PublicId, List<PublicId>> loadMedia(List<PublicId> commentIds) {
+        if (commentIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<PublicId, List<PublicId>> media = new LinkedHashMap<>();
+        dsl.select(CM_COMMENT_ID, CM_MEDIA_ID).from(COMMENT_MEDIA)
+                .where(CM_COMMENT_ID.in(commentIds.stream().map(PublicId::value).map(this::mediaKey).toList()))
+                .orderBy(CM_COMMENT_ID, CM_POSITION)
+                .fetch(row -> {
+                    media.computeIfAbsent(id(row.get(CM_COMMENT_ID)), ignored -> new ArrayList<>())
+                            .add(id(row.get(CM_MEDIA_ID)));
+                    return null;
+                });
+        return media;
+    }
+
+    /** PublicId → BINARY(16) 键（insert 侧 bytes(PublicId) 的同语义读侧版本）。 */
+    private byte[] mediaKey(String value) {
+        return UuidBytes.toBytes(PublicId.parse(value).uuid());
     }
 
     @Override
@@ -215,11 +263,12 @@ public final class JooqCommentRepository implements CommentRepository {
     public List<Comment> recentOf(PublicId contentId, int limit) {
         Objects.requireNonNull(contentId, "contentId");
         int bounded = Math.max(1, limit);
-        return dsl.select(COLUMNS).from(COMMENT)
+        List<Record> rows = dsl.select(COLUMNS).from(COMMENT)
                 .where(CONTENT_ID.eq(bytes(contentId)))
                 .orderBy(ID.desc())
                 .limit(bounded)
-                .fetch(this::map);
+                .fetch();
+        return withMedia(rows);
     }
 
     private CursorPage<Comment> page(Condition condition, String cursor, int limit,
@@ -229,12 +278,13 @@ public final class JooqCommentRepository implements CommentRepository {
         if (cursor != null && !cursor.isBlank()) {
             keyset = keyset.and(heatKeyset ? heatKeysetPredicate(cursor) : ID.lt(idBytes(cursor)));
         }
-        List<Comment> fetched = dsl.select(COLUMNS).from(COMMENT)
+        List<Record> fetched = dsl.select(COLUMNS).from(COMMENT)
                 .where(keyset)
                 .orderBy(ordering)
                 .limit(bounded + 1)
-                .fetch(this::map);
-        return SocialValues.pageOf(fetched, bounded,
+                .fetch();
+        List<Comment> comments = withMedia(fetched);
+        return SocialValues.pageOf(comments, bounded,
                 heatKeyset ? comment -> comment.replyCount() + ":" + comment.id().value()
                         : comment -> comment.id().value());
     }
@@ -265,11 +315,24 @@ public final class JooqCommentRepository implements CommentRepository {
     }
 
     private Optional<Comment> fetchOne(Condition condition) {
-        return dsl.select(COLUMNS).from(COMMENT).where(condition).limit(1)
-                .fetch(this::map).stream().findFirst();
+        List<Record> rows = dsl.select(COLUMNS).from(COMMENT).where(condition).limit(1).fetch();
+        return rows.stream().findFirst().map(row -> map(row,
+                loadMedia(List.of(id(row.get(ID)))).getOrDefault(id(row.get(ID)), List.of())));
     }
 
+    /** 行集 → 聚合（一次配图批查附加到整页，杜绝 N+1）。 */
+    private List<Comment> withMedia(List<Record> rows) {
+        Map<PublicId, List<PublicId>> media = loadMedia(rows.stream()
+                .map(row -> id(row.get(ID))).toList());
+        return rows.stream().map(row -> map(row, media.getOrDefault(id(row.get(ID)), List.of()))).toList();
+    }
+
+    /** 兼容旧签名（无配图装载）：仅测试/诊断使用。 */
     Comment map(Record row) {
+        return map(row, List.of());
+    }
+
+    Comment map(Record row, List<PublicId> mediaIds) {
         PublicId commentId = requireColumn(id(row.get(ID)), "id", "评论", null);
         return Comment.restore(commentId,
                 requireColumn(id(row.get(CONTENT_ID)), "content_id", "评论", commentId),
@@ -287,7 +350,8 @@ public final class JooqCommentRepository implements CommentRepository {
                 requireInstant(row.get(CREATED_AT), "created_at", "评论", commentId),
                 SocialValues.instant(row.get(DELETED_AT)),
                 row.get(REPLY_COUNT) == null ? 0 : row.get(REPLY_COUNT),
-                requireColumn(row.get(VERSION), "version", "评论", commentId));
+                requireColumn(row.get(VERSION), "version", "评论", commentId),
+                mediaIds);
     }
 
     private byte[] sealBody(Comment comment) {

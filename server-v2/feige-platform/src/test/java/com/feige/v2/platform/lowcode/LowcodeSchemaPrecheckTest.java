@@ -131,4 +131,101 @@ class LowcodeSchemaPrecheckTest {
         }
         assertThat(codeOf(nodes.toString().replace("__NODES__", list.toString()))).isEqualTo(ErrorCode.VALIDATION_FAILED);
     }
+
+    // ---------- 3.1 容器节点 ----------
+
+    private static String v3Page(String schemaVersion, String regionNodes) {
+        return "{\"schemaVersion\":\"" + schemaVersion + "\",\"pageKey\":\"home\",\"target\":[\"h5\",\"mini-program\"]," +
+                "\"pageMeta\":{\"title\":\"Home\",\"route\":{\"h5\":\"/home\",\"miniProgram\":\"/v2/pages/lowcode/index\"},\"templateKey\":\"campus-home-v1\"}," +
+                "\"themeRef\":\"theme-campus-default-v1\",\"regions\":[{\"id\":\"r1\",\"layout\":{\"type\":\"stack\"},\"nodes\":[" + regionNodes + "]}]," +
+                "\"actions\":[],\"dataBindings\":[],\"compatibility\":{\"minSupportedVersion\":\"1.0.0\",\"supportedTargets\":[\"h5\",\"mini-program\"],\"maxNodes\":300,\"maxSchemaBytes\":262144}," +
+                "\"fallback\":{\"mode\":\"page-safe-fallback\",\"message\":\"Unable to load\"}," +
+                "\"releaseMeta\":{\"createdBy\":\"test\",\"createdAt\":\"2026-09-30T00:00:00Z\"}}";
+    }
+
+    private static String textNode(String id, String content) {
+        return "{\"id\":\"" + id + "\",\"componentType\":\"text\",\"componentVersion\":\"1.0.0\"," +
+                "\"props\":{\"content\":\"" + content + "\"},\"style\":{},\"events\":[],\"visibleWhen\":null}";
+    }
+
+    private static String containerNode(String id, String children) {
+        return "{\"id\":\"" + id + "\",\"componentType\":\"container\",\"componentVersion\":\"1.0.0\"," +
+                "\"props\":{\"direction\":\"vertical\"},\"style\":{},\"events\":[],\"visibleWhen\":null" +
+                (children.isEmpty() ? "" : ",\"nodes\":[" + children + "]") + "}";
+    }
+
+    @Test
+    @DisplayName("3.1 容器：container 携带子节点通过预检")
+    void container31Accepted() {
+        assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(
+                v3Page("3.1", containerNode("box", textNode("in1", "容器内文本"))))).doesNotThrowAnyException();
+        // 纯 3.0 文档继续通过
+        assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(v3Page("3.0", textNode("n1", "hi")))).doesNotThrowAnyException();
+    }
+
+    @Test
+    @DisplayName("3.1 children 红线：非容器携带 nodes 拒绝")
+    void nodesOnNonContainerRejected() {
+        String page = v3Page("3.1", textNode("n1", "hi") + "," + containerNode("box", textNode("in1", "x")));
+        assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(page.replace(
+                containerNode("box", textNode("in1", "x")),
+                containerNode("box", textNode("in1", "x")).replace("\"componentType\":\"container\"",
+                        "\"componentType\":\"text\"").replace("\"props\":{\"direction\":\"vertical\"}", "\"props\":{}"))))
+                .hasMessageContaining("仅容器");
+    }
+
+    @Test
+    @DisplayName("3.1 深度上限：容器嵌套 3 层 + 叶子（第 4 层）合法，再包一层拒绝")
+    void containerDepthCapped() {
+        // 合法：box1(d1) → box2(d2) → box3(d3) → leaf(d4)
+        String nodes = textNode("leaf", "深层文本");
+        for (int depth = 3; depth >= 1; depth--) {
+            nodes = containerNode("box" + depth, nodes);
+        }
+        final String legalPage = v3Page("3.1", nodes);
+        assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(legalPage)).doesNotThrowAnyException();
+
+        // box4(d4) 再携带子节点（第 5 层）→ 拒绝
+        final String deepPage = v3Page("3.1", containerNode("box-too-deep", nodes));
+        assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(deepPage))
+                .hasMessageContaining("容器嵌套最多");
+    }
+
+    // ---------- 3.2 自由坐标定位 ----------
+
+    private static String absoluteContainer(String id, String children) {
+        return "{\"id\":\"" + id + "\",\"componentType\":\"container\",\"componentVersion\":\"1.0.0\"," +
+                "\"props\":{\"direction\":\"absolute\"},\"style\":{},\"events\":[],\"visibleWhen\":null" +
+                (children.isEmpty() ? "" : ",\"nodes\":[" + children + "]") + "}";
+    }
+
+    private static String positionedNode(String id) {
+        return "{\"id\":\"" + id + "\",\"componentType\":\"text\",\"componentVersion\":\"1.0.0\"," +
+                "\"props\":{\"content\":\"漂浮\"},\"style\":{\"left\":\"120px\",\"top\":88},\"events\":[],\"visibleWhen\":null}";
+    }
+
+    @Test
+    @DisplayName("3.2 自由坐标：absolute 容器 + 子节点 style.left/top 通过预检")
+    void absolute32Accepted() {
+        assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(
+                v3Page("3.2", absoluteContainer("canvas", positionedNode("free1"))))).doesNotThrowAnyException();
+        // 无 left/top 的 3.2 声明同样合法（版本声明先行）
+        assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(
+                v3Page("3.2", absoluteContainer("canvas", textNode("in1", "hi"))))).doesNotThrowAnyException();
+        // 纯 3.0/3.1 文档不受影响
+        assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(v3Page("3.1", containerNode("box", "")))).doesNotThrowAnyException();
+    }
+
+    @Test
+    @DisplayName("3.2 红线：left/top 是 style 白名单字段，未知样式键与非法版本仍拒绝")
+    void absolute32RedLines() {
+        // style.left 合法；unknown style 键仍拒绝
+        assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(
+                v3Page("3.2", positionedNode("n1")))).doesNotThrowAnyException();
+        assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(v3Page("3.2",
+                positionedNode("n1").replace("\"top\":88", "\"top\":88,\"right\":9"))))
+                .hasMessageContaining("style");
+        // 4.0 未登记版本拒绝
+        assertThat(codeOf(v3Page("4.0", positionedNode("n1")))).isEqualTo(ErrorCode.VALIDATION_FAILED);
+    }
 }

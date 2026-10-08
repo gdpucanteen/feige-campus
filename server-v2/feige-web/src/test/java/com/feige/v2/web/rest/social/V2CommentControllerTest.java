@@ -65,7 +65,7 @@ class V2CommentControllerTest {
 
     private static CommentApplicationService.CommentView comment(PublicId id, PublicId parent) {
         return new CommentApplicationService.CommentView(id, CONTENT_ID, parent, parent == null ? id : parent,
-                "讲得真好", EXPOSED_AUTHOR, "肥哥", false, CommentStatus.VISIBLE, false, null, 2, CREATED_AT);
+                "讲得真好", EXPOSED_AUTHOR, "肥哥", false, CommentStatus.VISIBLE, false, null, 2, null, null, CREATED_AT);
     }
 
     // ------------------------------------------------------------------ GET 评论线
@@ -106,6 +106,41 @@ class V2CommentControllerTest {
     }
 
     @Test
+    @DisplayName("GET 评论线随行下发 replyAuthors 预览：领域暴露口径原样翻译，verification 不填；无预览时缺席")
+    void carriesReplyAuthorsPreview() throws Exception {
+        PublicId replier = PublicId.random();
+        PublicId alias = PublicId.random();
+        CommentApplicationService.CommentView withPreview = new CommentApplicationService.CommentView(
+                COMMENT_ID, CONTENT_ID, null, COMMENT_ID, "讲得真好", EXPOSED_AUTHOR, "肥哥", false,
+                CommentStatus.VISIBLE, false, null, 3, null,
+                List.of(new CommentApplicationService.ReplyAuthor(replier, "回复者甲", false),
+                        new CommentApplicationService.ReplyAuthor(alias, "认证用户", true)),
+                CREATED_AT);
+        when(comments.thread(any(), any(), any(), anyInt(), anyBoolean()))
+                .thenReturn(new CursorPage<>(List.of(withPreview), null, false));
+
+        mvc.perform(get("/api/v2/contents/{id}/comments", CONTENT_ID.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].replyAuthors[0].authorId").value(replier.value()))
+                .andExpect(jsonPath("$.items[0].replyAuthors[0].handle").value("回复者甲"))
+                .andExpect(jsonPath("$.items[0].replyAuthors[0].masked").value(false))
+                // 读取路径没有认证事实：预览作者同样不下发 verification
+                .andExpect(jsonPath("$.items[0].replyAuthors[0].verification").doesNotExist())
+                .andExpect(jsonPath("$.items[0].replyAuthors[1].authorId").value(alias.value()))
+                .andExpect(jsonPath("$.items[0].replyAuthors[1].handle").value("认证用户"))
+                .andExpect(jsonPath("$.items[0].replyAuthors[1].masked").value(true));
+
+        // 无预览（单条/回复路径）：字段整体缺席而不是输出空数组
+        when(comments.thread(any(), any(), any(), anyInt(), anyBoolean()))
+                .thenReturn(new CursorPage<>(List.of(comment(COMMENT_ID, null)), null, false));
+        mvc.perform(get("/api/v2/contents/{id}/comments", CONTENT_ID.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].replyAuthors").doesNotExist());
+    }
+
+    @Test
     @DisplayName("GET /contents/{id}/comments(sort=HOTTEST)：热度序落域（回复数降序），不再 503（论坛审查 Phase 2）")
     void hottestSortIsRefusedHonestly() throws Exception {
         when(comments.thread(any(), any(), any(), anyInt(), anyBoolean()))
@@ -136,7 +171,7 @@ class V2CommentControllerTest {
     @Test
     @DisplayName("POST /contents/{id}/comments：201 + 契约 Comment；上下文由服务端快照与幂等头组装")
     void postsComment() throws Exception {
-        when(comments.post(any(), any(), any(), anyBoolean())).thenReturn(comment(COMMENT_ID, null));
+        when(comments.post(any(), any(), any(), anyBoolean(), isNull())).thenReturn(comment(COMMENT_ID, null));
 
         mvc.perform(post("/api/v2/contents/{id}/comments", CONTENT_ID.value())
                         .header("Authorization", "Bearer student-token")
@@ -154,7 +189,7 @@ class V2CommentControllerTest {
                 .andExpect(jsonPath("$.reactionCount").doesNotExist());
 
         ArgumentCaptor<SocialCommandContext> ctx = ArgumentCaptor.forClass(SocialCommandContext.class);
-        verify(comments).post(ctx.capture(), eq(CONTENT_ID), eq("讲得真好"), eq(false));
+        verify(comments).post(ctx.capture(), eq(CONTENT_ID), eq("讲得真好"), eq(false), isNull());
         assertThat(ctx.getValue().actorId()).isEqualTo(V2SocialEndpointHarness.STUDENT);
         assertThat(ctx.getValue().tenantId()).isEqualTo(V2SocialEndpointHarness.TENANT_A);
         assertThat(ctx.getValue().verificationSchoolId()).isEqualTo(V2SocialEndpointHarness.TENANT_A);
@@ -168,8 +203,8 @@ class V2CommentControllerTest {
     void postsAnonymousComment() throws Exception {
         CommentApplicationService.CommentView masked = new CommentApplicationService.CommentView(
                 COMMENT_ID, CONTENT_ID, null, COMMENT_ID, "匿名吐槽", EXPOSED_AUTHOR, "认证用户", true,
-                CommentStatus.VISIBLE, false, null, 0, CREATED_AT);
-        when(comments.post(any(), any(), any(), anyBoolean())).thenReturn(masked);
+                CommentStatus.VISIBLE, false, null, 0, null, null, CREATED_AT);
+        when(comments.post(any(), any(), any(), anyBoolean(), isNull())).thenReturn(masked);
 
         mvc.perform(post("/api/v2/contents/{id}/comments", CONTENT_ID.value())
                         .header("Authorization", "Bearer student-token")
@@ -181,13 +216,13 @@ class V2CommentControllerTest {
                 .andExpect(jsonPath("$.author.handle").value("认证用户"))
                 .andExpect(jsonPath("$.author.masked").value(true));
 
-        verify(comments).post(any(), eq(CONTENT_ID), eq("匿名吐槽"), eq(true));
+        verify(comments).post(any(), eq(CONTENT_ID), eq("匿名吐槽"), eq(true), isNull());
     }
 
     @Test
     @DisplayName("POST /contents/{id}/comments：内容已删除 → 领域 CONTENT_DELETED 出 410")
     void commentOnDeletedContentIsGone() throws Exception {
-        when(comments.post(any(), any(), any(), anyBoolean()))
+        when(comments.post(any(), any(), any(), anyBoolean(), isNull()))
                 .thenThrow(ErrorCode.CONTENT_DELETED.of("内容已删除，不能再评论"));
 
         mvc.perform(post("/api/v2/contents/{id}/comments", CONTENT_ID.value())
@@ -202,7 +237,7 @@ class V2CommentControllerTest {
     @Test
     @DisplayName("POST /contents/{id}/comments：无权限发言 → 领域 CONTENT_VISIBILITY_DENIED 出 403")
     void deniedViewerKeepsDomainError() throws Exception {
-        when(comments.post(any(), any(), any(), anyBoolean()))
+        when(comments.post(any(), any(), any(), anyBoolean(), isNull()))
                 .thenThrow(ErrorCode.CONTENT_VISIBILITY_DENIED.of("当前身份不能在该内容下发言"));
 
         mvc.perform(post("/api/v2/contents/{id}/comments", CONTENT_ID.value())
@@ -271,7 +306,7 @@ class V2CommentControllerTest {
     @Test
     @DisplayName("POST /comments/{id}/replies：路径父评论 ID 直送 replyTo，内容 ID 由领域反查")
     void repliesToComment() throws Exception {
-        when(comments.replyTo(any(), any(), any(), anyBoolean())).thenReturn(comment(CHILD_ID, PARENT_ID));
+        when(comments.replyTo(any(), any(), any(), anyBoolean(), isNull())).thenReturn(comment(CHILD_ID, PARENT_ID));
 
         mvc.perform(post("/api/v2/comments/{id}/replies", PARENT_ID.value())
                         .header("Authorization", "Bearer student-token")
@@ -283,7 +318,7 @@ class V2CommentControllerTest {
                 .andExpect(jsonPath("$.parentId").value(PARENT_ID.value()))
                 .andExpect(jsonPath("$.rootCommentId").value(PARENT_ID.value()));
 
-        verify(comments).replyTo(any(), eq(PARENT_ID), eq("+1"), eq(false));
+        verify(comments).replyTo(any(), eq(PARENT_ID), eq("+1"), eq(false), isNull());
     }
 
     @Test
@@ -302,7 +337,7 @@ class V2CommentControllerTest {
     @Test
     @DisplayName("POST /comments/{id}/replies：父评论不存在 → 领域 RESOURCE_NOT_FOUND 出 404")
     void missingParentCommentIsNotFound() throws Exception {
-        when(comments.replyTo(any(), any(), any(), anyBoolean()))
+        when(comments.replyTo(any(), any(), any(), anyBoolean(), isNull()))
                 .thenThrow(ErrorCode.RESOURCE_NOT_FOUND.of("评论不存在"));
 
         mvc.perform(post("/api/v2/comments/{id}/replies", PARENT_ID.value())
@@ -388,16 +423,27 @@ class V2CommentControllerTest {
     }
 
     @Test
-    @DisplayName("评论配图：契约允许 mediaIds 但聚合不持有媒体 → 503 而不是静默丢弃图片")
-    void mediaOnCommentsIsRefusedHonestly() throws Exception {
+    @DisplayName("评论配图（V64）：mediaIds 原样透传领域闸，回执按聚合事实携带 mediaIds")
+    void commentMediaFlowsThroughDomain() throws Exception {
+        PublicId mediaId = PublicId.random();
+        when(comments.post(any(), any(), any(), anyBoolean(), any()))
+                .thenReturn(new CommentApplicationService.CommentView(
+                        COMMENT_ID, CONTENT_ID, null, COMMENT_ID, "看图", EXPOSED_AUTHOR, "肥哥", false,
+                        CommentStatus.VISIBLE, false, null, 0, List.of(mediaId), null, CREATED_AT));
+
         mvc.perform(post("/api/v2/contents/{id}/comments", CONTENT_ID.value())
                         .header("Authorization", "Bearer student-token")
                         .header("Idempotency-Key", V2SocialEndpointHarness.IDEMPOTENCY_KEY)
                         .contentType("application/json")
-                        .content("{\"body\":\"看图\",\"mediaIds\":[\"" + PublicId.random().value() + "\"]}"))
-                .andExpect(status().isServiceUnavailable())
-                .andExpect(jsonPath("$.code").value("CAPABILITY_NOT_CONFIGURED"));
-        verifyNoInteractions(comments);
+                        .content("{\"body\":\"看图\",\"mediaIds\":[\"" + mediaId.value() + "\"]}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.mediaIds[0]").value(mediaId.value()));
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<PublicId>> media = ArgumentCaptor.forClass(List.class);
+        verify(comments).post(any(), any(), any(), anyBoolean(), media.capture());
+        org.assertj.core.api.Assertions.assertThat(media.getValue()).extracting(PublicId::value)
+                .containsExactly(mediaId.value());
     }
 
     @Test

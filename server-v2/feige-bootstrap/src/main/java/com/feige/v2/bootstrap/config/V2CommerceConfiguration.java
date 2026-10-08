@@ -301,6 +301,62 @@ public class V2CommerceConfiguration {
         return new com.feige.v2.infrastructure.db.commerce.JooqSecondhandListingReviewRepository(dsl);
     }
 
+    // ------------------------------------------------------------------ 二手互动批次（V65/V66）
+
+    /** "想要"事实（V65）：(tenant, listing, user) 唯一，取消删行。 */
+    @Bean
+    com.feige.v2.commerce.port.SecondhandListingWantRepository commerceSecondhandListingWants(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.commerce.JooqSecondhandListingWantRepository(dsl);
+    }
+
+    /** 商品留言（V66）：正文密文与商品描述同一把 AES 密钥、各自的 AAD 绑行身份。 */
+    @Bean
+    com.feige.v2.commerce.port.SecondhandListingCommentRepository commerceSecondhandListingComments(
+            DSLContext dsl, AesGcmCipher cipher) {
+        return new com.feige.v2.infrastructure.db.commerce.JooqSecondhandListingCommentRepository(dsl, cipher);
+    }
+
+    /** 卖家成交/评价概览（V65）：两条只读聚合，事实源是订单与评价既有表。 */
+    @Bean
+    com.feige.v2.commerce.port.SecondhandSellerSummaryRepository commerceSecondhandSellerSummaries(
+            DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.commerce.JooqSecondhandSellerSummaryRepository(dsl);
+    }
+
+    /** 二手用户归属学校直读（V65）：卖家概览租户闸的事实源，与内容域作者快照同列。 */
+    @Bean
+    com.feige.v2.commerce.port.SecondhandSellerDirectoryPort commerceSecondhandSellerDirectory(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.commerce.JooqSecondhandSellerDirectory(dsl);
+    }
+
+    /** "想要"用例：可见性复用商品详情用例，不复制第二份 403/404 判定。 */
+    @Bean
+    com.feige.v2.commerce.application.SecondhandListingWantApplicationService secondhandListingWantService(
+            SecondhandListingApplicationService listings,
+            com.feige.v2.commerce.port.SecondhandListingWantRepository wants, TimeProvider time) {
+        return new com.feige.v2.commerce.application.SecondhandListingWantApplicationService(listings, wants,
+                time);
+    }
+
+    /** 商品留言用例：认证快照与二手准入策略同源（commerceStudentVerificationSnapshot）。 */
+    @Bean
+    com.feige.v2.commerce.application.SecondhandListingCommentApplicationService secondhandListingCommentService(
+            SecondhandListingApplicationService listings,
+            com.feige.v2.commerce.port.SecondhandListingCommentRepository comments,
+            StudentVerificationSnapshotPort verifications, TimeProvider time) {
+        return new com.feige.v2.commerce.application.SecondhandListingCommentApplicationService(listings,
+                comments, verifications, time);
+    }
+
+    /** 卖家概览用例：租户闸（404/403）在应用服务裁决，交付层不复制。 */
+    @Bean
+    com.feige.v2.commerce.application.SecondhandSellerSummaryApplicationService secondhandSellerSummaryService(
+            com.feige.v2.commerce.port.SecondhandSellerSummaryRepository summaries,
+            com.feige.v2.commerce.port.SecondhandSellerDirectoryPort directory) {
+        return new com.feige.v2.commerce.application.SecondhandSellerSummaryApplicationService(summaries,
+                directory);
+    }
+
     /** 通知模板覆盖端口（阶段 5.10）：读全局设置 notificationTemplates 组,未配置走内置文案。 */
     @Bean
     com.feige.v2.commerce.port.SecondhandNotificationTemplatePort commerceNotificationTemplates(

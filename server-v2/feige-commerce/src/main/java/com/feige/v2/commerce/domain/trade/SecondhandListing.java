@@ -141,11 +141,61 @@ public record SecondhandListing(
         return with(State.ON_SALE, at);
     }
 
-    /** 审核驳回：REVIEWING → REJECTED（终态，重发走新发布）。理由必填，随决策记录落库。 */
+    /**
+     * 审核驳回：REVIEWING → REJECTED（终态，重发走新发布）。理由必填，随决策记录落库。
+     */
     public SecondhandListing rejectReview(String reason, Instant at) {
         Invariant.requireText(reason, ErrorCode.VALIDATION_FAILED, "驳回必须写明理由");
         requireConditional(State.REVIEWING, version, State.REJECTED, "审核驳回");
         return with(State.REJECTED, at);
+    }
+
+    /**
+     * 卖家编辑在售商品（契约 {@code updateSecondhandListing}，V65 批次）。
+     *
+     * <p>只允许 {@code ON_SALE} 商品进入编辑（{@code LOCKED}/终态/审核中一律 {@code CONFLICT}）——
+     * 编辑改变的是"买家此刻看到的价格与文案"，被锁定或已售出的商品没有这个"此刻"。
+     * {@link EditSpec} 的字段全可空：null = 该项不修改，聚合只覆盖显式给出的分量；
+     * 标题/成色/价格/图片等校验不在这里重复——合并结果直接走构造器，同一套不变式自动生效。
+     *
+     * <p>{@code nextState} 是审核开关的裁决结果（{@code ON_SALE} 保持在架，{@code REVIEWING}
+     * 重新过审），由应用服务按租户设置计算；本方法只校验"ON_SALE → nextState"这一条迁移
+     * 合法（{@code canMoveTo} 的编辑重审通道）。与下架/售出同规约：
+     * {@code expectedState + expectVersion} 不匹配即并发失败，不做读—改—写。
+     */
+    public SecondhandListing edit(EditSpec spec, State expectedState, long expectVersion, Instant at) {
+        Objects.requireNonNull(spec, "spec");
+        requireConditional(expectedState, expectVersion, spec.nextState(), "编辑商品");
+        return new SecondhandListing(listingId, tenantId, sellerId,
+                spec.title() != null ? spec.title() : title,
+                spec.description() != null ? spec.description() : description,
+                spec.conditionLevel() != null ? spec.conditionLevel() : conditionLevel,
+                spec.price() != null ? spec.price() : price,
+                spec.category() != null ? spec.category() : category,
+                spec.mediaIds() != null ? spec.mediaIds() : mediaIds,
+                spec.contactPolicy() != null ? spec.contactPolicy() : contactPolicy,
+                spec.anonymous() != null ? spec.anonymous() : anonymous,
+                spec.nextState(), viewCount, createdAt, at, version + 1);
+    }
+
+    /**
+     * 编辑命令：字段全可空（null = 不改），只有 {@code nextState} 必填——
+     * 是否重审不是请求方可表达的选择，而是租户审核开关的裁决输出。
+     */
+    public record EditSpec(String title, String description, ConditionLevel conditionLevel, Money price,
+                           String category, List<PublicId> mediaIds, ContactPolicy contactPolicy,
+                           Boolean anonymous, State nextState) {
+
+        /** 集合分量进聚合前一律复制；null 语义是"不改图片"，与"清空图片"严格区分。 */
+        public EditSpec {
+            mediaIds = mediaIds == null ? null : List.copyOf(mediaIds);
+        }
+
+        /** 除 nextState 外一个字段都没给：编辑必须有可生效的修改，全 null 由应用层 400。 */
+        public boolean changesNothing() {
+            return title == null && description == null && conditionLevel == null && price == null
+                    && category == null && mediaIds == null && contactPolicy == null && anonymous == null;
+        }
     }
 
     private void requireConditional(State expectedState, long expectVersion, State target, String action) {
@@ -201,8 +251,11 @@ public record SecondhandListing(
                 case DRAFT -> target == ON_SALE || target == REMOVED;
                 // 待审核：管理员通过→上架、驳回→拒绝（终态）；卖家可在审核前主动下架撤回
                 case REVIEWING -> target == ON_SALE || target == REJECTED || target == REMOVED;
+                // ON_SALE → ON_SALE 是编辑自环（改价/改文不换态），ON_SALE → REVIEWING 是
+                // 编辑重审通道（V65 批次）：租户开启商品审核后，卖家编辑在售商品会回到审核队列，
+                // 审核通过前校内列表不可见。该迁移只由 edit 用例产生，不影响下架/售出/加锁路径。
                 case ON_SALE, LOCKED -> target == LOCKED || target == SOLD || target == REMOVED
-                        || target == ON_SALE;
+                        || target == ON_SALE || (this == ON_SALE && target == REVIEWING);
                 case SOLD, REMOVED, REJECTED -> false;
             };
         }

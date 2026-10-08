@@ -56,10 +56,65 @@ public interface SecondhandListingRepository {
      * <p>状态过滤固定在端口里而不是交给调用方传参：把"能不能被别人看到"交给请求参数，
      * 就等于让任一次漏传过滤条件的查询把下架/草稿商品推到前台。
      *
-     * @param keyword 标题模糊匹配（不区分大小写子串，% 与 _ 按字面量处理）；null/空白 = 不过滤
+     * @param filter 展示过滤条件（全可空 = 不过滤；min > max 在构造期即 400）
      */
-    CursorPage<SecondhandListing> findPageByTenantForBrowse(long tenantId, String keyword, String cursor,
+    CursorPage<SecondhandListing> findPageByTenantForBrowse(long tenantId, ListingFilter filter, String cursor,
                                                             int pageSize);
+
+    /**
+     * 浏览/橱窗共用的展示过滤（V65 批次）：字段全可空，null = 该维度不过滤。
+     *
+     * <p>{@code keyword} 与 {@code category} 都按不区分大小写子串匹配（% 与 _ 按字面量处理），
+     * {@code conditionLevel} 精确匹配，价格是闭区间。min > max 在构造期即拒绝：
+     * 一个空集语义的区间要么 400 要么返回空页，静默吞掉区间只会让调用方把"筛选无结果"
+     * 当成"库里没货"。
+     */
+    record ListingFilter(String keyword, String category, SecondhandListing.ConditionLevel conditionLevel,
+                         Long minPriceMinor, Long maxPriceMinor) {
+
+        public ListingFilter {
+            if (minPriceMinor != null && maxPriceMinor != null && minPriceMinor > maxPriceMinor) {
+                throw ErrorCode.VALIDATION_FAILED.of("价格区间非法：下限 " + minPriceMinor + " 大于上限 "
+                        + maxPriceMinor);
+            }
+        }
+
+        public boolean isEmpty() {
+            return keyword == null && category == null && conditionLevel == null
+                    && minPriceMinor == null && maxPriceMinor == null;
+        }
+    }
+
+    /**
+     * 用户主页在售橱窗（契约 {@code GET /users/{id}/listings}）：只出 {@code ON_SALE} 且
+     * <b>非匿名</b>且未软删的商品，按 ID 游标升序。
+     *
+     * <p>匿名商品不进橱窗是端口内固定的口径而不是调用方开关：把匿名商品挂回实名主页
+     * 等于去匿名化，破坏匿名承诺——任何一次"忘了传过滤"都不能把它放出来。
+     */
+    CursorPage<SecondhandListing> findPageBySellerForShowcase(long tenantId, PublicId sellerId, String cursor,
+                                                              int pageSize);
+
+    /**
+     * 编辑用条件更新（V65 批次）：与 {@link #compareAndSet} 同一套 CAS 谓词
+     * （{@code id + state + version + deleted_at IS NULL}），但额外覆盖价格列——
+     * 编辑改价（降价）是本用例的核心语义，而 compareAndSet 刻意不含价格（下架不得顺手改价）。
+     * description 密文按同一 AES-GCM 组件重加密（AAD 绑商品 ID，与 insert 同路径）。
+     */
+    boolean updateFields(SecondhandListing next, SecondhandListing.State expectedState, long expectVersion);
+
+    /**
+     * 想要计数批量（列表页 wantCount 的 N+1 收口）：一条 GROUP BY，
+     * 不在清单里的商品不出现（读取方按 0 兜底）。空集合返回空 map，不发查询。
+     */
+    java.util.Map<PublicId, Long> wantCountsIn(long tenantId, java.util.Collection<PublicId> listingIds);
+
+    /**
+     * 订单卡封面批量取（订单视图快照）：listingId → media_ids 首个（封面）。
+     * 未软删过滤固定成立；无图或商品已软删的条目在返回 Map 中缺席——交付层以缺席渲染"无图占位"，
+     * 不编造默认封面。订单列表一页一次批量查询，禁止逐单 N+1。
+     */
+    java.util.Map<PublicId, PublicId> coverMediaIdsIn(long tenantId, java.util.Collection<PublicId> listingIds);
 
     /**
      * 卖家有效在线商品数（配额口径：仅 ON_SALE/LOCKED，未软删）。

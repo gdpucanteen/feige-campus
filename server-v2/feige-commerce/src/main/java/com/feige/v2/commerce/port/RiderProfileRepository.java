@@ -6,6 +6,7 @@ import java.util.Optional;
 import com.feige.v2.commerce.domain.errand.RiderProfile;
 import com.feige.v2.commerce.domain.errand.RiderSelfService;
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
 
 /**
  * 骑手档案仓储端口（{@code errand_rider_profile}）。
@@ -45,4 +46,16 @@ public interface RiderProfileRepository {
      */
     boolean compareAndSet(RiderSelfService next, RiderProfile.State expectedState, long expectVersion,
                           Instant stateEvaluatedAt);
+
+    /**
+     * 管理端骑手列表的分页读取（{@code GET /api/v2/admin/errand/riders}）。
+     *
+     * <p>租户谓词在 SQL 里；{@code state} 是派生条件的 SQL 翻译（与 {@link #compareAndSet} 的
+     * stateGuard 同一语义：待审 = {@code approved_at IS NULL}，停用 = 停用期未过，
+     * 可接单 = 已审批且停用期已过），{@code null} 表示不过滤。keyset 游标钉在
+     * {@code account_id}（主键、稳定）；排序恒为 {@code account_id} 升序。
+     * 读取时刻的状态判定用调用方传入的 {@code stateEvaluatedAt}，与单档读取同一口径。
+     */
+    CursorPage<RiderProfile> findAdminPage(long tenantId, RiderProfile.State state,
+                                           Instant stateEvaluatedAt, String cursor, int limit);
 }

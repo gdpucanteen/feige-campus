@@ -174,6 +174,36 @@ public final class JooqFollowRepository implements FollowRepository {
                 .toList();
     }
 
+    @Override
+    public java.util.Set<PublicId> followingAmong(PublicId followerId, List<PublicId> candidateIds, long tenantId) {
+        Objects.requireNonNull(followerId, "followerId");
+        Objects.requireNonNull(candidateIds, "candidateIds");
+        if (candidateIds.isEmpty()) {
+            return java.util.Set.of();
+        }
+        List<byte[]> candidates = candidateIds.stream().distinct().map(SocialValues::bytes).toList();
+        return dsl.select(FOLLOWEE_ID).from(FOLLOW)
+                .where(FOLLOWER_ID.eq(bytes(followerId)))
+                .and(FOLLOWEE_ID.in(candidates))
+                .and(TENANT_ID.eq(tenantId))
+                .and(REVOKED_AT.isNull())
+                .fetch(FOLLOWEE_ID)
+                .stream()
+                .map(SocialValues::id)
+                .collect(java.util.stream.Collectors.toUnmodifiableSet());
+    }
+
+    @Override
+    public long countActiveFollowers(PublicId targetId, long tenantId) {
+        Objects.requireNonNull(targetId, "targetId");
+        Long count = dsl.selectCount().from(FOLLOW)
+                .where(FOLLOWEE_ID.eq(bytes(targetId)))
+                .and(TENANT_ID.eq(tenantId))
+                .and(REVOKED_AT.isNull())
+                .fetchOne(0, Long.class);
+        return count == null ? 0L : count;
+    }
+
     private CursorPage<FollowFact> pageOf(Field<byte[]> ownerColumn, PublicId ownerId, Field<byte[]> otherColumn,
                                           long tenantId, String cursor, int limit) {
         Condition condition = ownerColumn.eq(bytes(ownerId))

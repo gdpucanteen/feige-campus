@@ -101,6 +101,8 @@ public final class ReportApplicationService {
     /**
      * 举报目标预览（论坛 B1.5 盲裁收口）：被举报评论正文对裁决人解密。
      * 管理员守卫在交付层（administrator 过滤器），租户归属在这里裁决——跨校评论 404。
+     * 配图引用（V64）随评论聚合事实下发：裁决人经管理端媒体预览端点逐张查看
+     * （仅 APPROVED 可签，未过审的图签不出 = 如实不可见）。
      */
     public CommentPreview commentPreview(SocialCommandContext ctx, PublicId commentId) {
         if (!ctx.administrative()) {
@@ -110,12 +112,12 @@ public final class ReportApplicationService {
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("被举报评论不存在"));
         ctx.tenant().requireSameTenant(comment.tenantId());
         return new CommentPreview(comment.id(), comment.contentId(), comment.persistedBodyForStorage(),
-                comment.status(), comment.anonymous(), comment.createdAt());
+                comment.status(), comment.anonymous(), comment.createdAt(), comment.mediaIds());
     }
 
     /** 举报目标预览视图（契约 {@code AdminCommentDetail}）。 */
     public record CommentPreview(PublicId commentId, PublicId contentId, String body, CommentStatus status,
-                                 boolean anonymous, java.time.Instant createdAt) {
+                                 boolean anonymous, java.time.Instant createdAt, List<PublicId> mediaIds) {
     }
 
     /** 管理端举报队列行：裁决理由不回读（走 operation_audit），duplicate 是存储口径（库里无行）。 */
@@ -203,6 +205,7 @@ public final class ReportApplicationService {
             case COMMENT -> comments.findById(targetId)
                     .map(Comment::tenantId)
                     .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("评论不存在"));
+            case LISTING, COURSE -> ctx.tenantId();
             case USER -> ctx.tenantId();
         };
         ctx.tenant().requireSameTenant(tenantId);
@@ -225,7 +228,7 @@ public final class ReportApplicationService {
                 commentService.foldByReport(ctx, targetId);
                 yield true;
             }
-            case USER -> false;
+            case LISTING, COURSE, USER -> false;
         };
     }
 

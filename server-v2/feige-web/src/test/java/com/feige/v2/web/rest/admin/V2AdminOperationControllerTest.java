@@ -15,6 +15,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.time.Instant;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -25,6 +26,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.test.web.servlet.MockMvc;
 
 import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.identity.port.AuditTrailPort;
 import com.feige.v2.identity.port.IdempotentRequestLog;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
@@ -39,6 +41,9 @@ import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.platform.operation.OperationApplicationService;
 import com.feige.v2.platform.operation.PagePublisher;
+import com.feige.v2.platform.media.MediaApplicationService;
+import com.feige.v2.platform.media.MediaObject;
+import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.platform.port.ActivityRepository;
 import com.feige.v2.platform.port.AdminExportJobRepository.ExportJob;
 import com.feige.v2.platform.port.BoardRepository;
@@ -60,6 +65,7 @@ class V2AdminOperationControllerTest {
     private AdminQueryService adminQueries;
     private AdminExportJobWorker exportWorker;
     private IdempotentRequestLog idempotency;
+    private MediaApplicationService mediaLibrary;
     private V2AdminEndpointHarness.RecordingAudit audit;
     private MockMvc mvc;
 
@@ -69,6 +75,7 @@ class V2AdminOperationControllerTest {
         pages = mock(PagePublisher.class);
         adminQueries = mock(AdminQueryService.class);
         exportWorker = mock(AdminExportJobWorker.class);
+        mediaLibrary = mock(MediaApplicationService.class);
         idempotency = new InMemoryIdempotencyLog();
         audit = new V2AdminEndpointHarness.RecordingAudit();
         BoardRepository boardRepo = new FakeBoardRepository();
@@ -78,7 +85,8 @@ class V2AdminOperationControllerTest {
                         new BoardApplicationService(boardRepo, audit, TimeProvider.fixed(V2AdminEndpointHarness.T0)),
                         new ActivityApplicationService(activityRepo, audit,
                                 TimeProvider.fixed(V2AdminEndpointHarness.T0)),
-                        V2AdminEndpointHarness.adminAudit(audit), exportWorker, idempotency),
+                        V2AdminEndpointHarness.adminAudit(audit), exportWorker, idempotency, mediaLibrary,
+                        mock(AuditTrailPort.class)),
                 V2AdminEndpointHarness.tenants());
     }
 
@@ -525,6 +533,93 @@ class V2AdminOperationControllerTest {
         ArgumentCaptor<ActiveTenant> admin = ArgumentCaptor.forClass(ActiveTenant.class);
         verify(pages).createDraft(admin.capture(), eq("home"), eq("首页"), eq(DRAFT_SCHEMA));
         assertThat(admin.getValue().tenantId()).isEqualTo(V2AdminEndpointHarness.TENANT_A);
+    }
+
+    @Test
+    @DisplayName("GET /pages/{id}/revisions：修订线元数据（最新在前，上限 100）")
+    void listsPageRevisions() throws Exception {
+        com.feige.v2.platform.operation.PageModel.RevisionSummary summary =
+                new com.feige.v2.platform.operation.PageModel.RevisionSummary(2, V2AdminEndpointHarness.ADMIN,
+                        V2AdminEndpointHarness.T0);
+        when(pages.revisionSummaries(any(), eq(TEMPLATE_ID), eq(100))).thenReturn(List.of(summary));
+
+        mvc.perform(get("/api/v2/admin/pages/{pageId}/revisions", TEMPLATE_ID.value())
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].revision").value(2))
+                .andExpect(jsonPath("$[0].createdBy").value(V2AdminEndpointHarness.ADMIN.value()));
+
+        verify(pages).revisionSummaries(any(), eq(TEMPLATE_ID), eq(100));
+    }
+
+    @Test
+    @DisplayName("GET /pages/{id}/revisions/{revision}：读取指定修订，携带当前模板头乐观锁版本")
+    void readsPageRevision() throws Exception {
+        when(pages.headDraft(any(), eq(TEMPLATE_ID))).thenReturn(draftSnapshot(3));
+        when(pages.revisionSchema(any(), eq(TEMPLATE_ID), eq(1))).thenReturn(DRAFT_SCHEMA);
+
+        mvc.perform(get("/api/v2/admin/pages/{pageId}/revisions/{revision}", TEMPLATE_ID.value(), 1)
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.pageId").value(TEMPLATE_ID.value()))
+                .andExpect(jsonPath("$.revision").value(1))
+                .andExpect(jsonPath("$.state").value("DRAFT"))
+                .andExpect(jsonPath("$.schema").value(DRAFT_SCHEMA))
+                .andExpect(jsonPath("$.version").value(3));
+
+        verify(pages).revisionSchema(any(), eq(TEMPLATE_ID), eq(1));
+    }
+
+    @Test
+    @DisplayName("GET /media：管理端素材库只出本租户 APPROVED 元数据，游标透传")
+    void listsAdminMediaLibrary() throws Exception {
+        MediaObject mediaObject = new MediaObject(PublicId.random(), V2AdminEndpointHarness.TENANT_A,
+                V2AdminEndpointHarness.ADMIN, "tenant-a/content/m1.png", "image/png", 2048L,
+                "a".repeat(64), "image/png", MediaObject.APPROVED, false, null,
+                V2AdminEndpointHarness.T0, null, 1L);
+        when(mediaLibrary.approvedLibrary(any(), any(), eq(20)))
+                .thenReturn(CursorPage.of(List.of(mediaObject), null));
+
+        mvc.perform(get("/api/v2/admin/media")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value(mediaObject.id().value()))
+                .andExpect(jsonPath("$.items[0].mimeType").value("image/png"))
+                .andExpect(jsonPath("$.items[0].sizeBytes").value(2048))
+                .andExpect(jsonPath("$.hasMore").value(false));
+
+        ArgumentCaptor<ActiveTenant> admin = ArgumentCaptor.forClass(ActiveTenant.class);
+        verify(mediaLibrary).approvedLibrary(admin.capture(), eq(null), eq(20));
+        assertThat(admin.getValue().tenantId()).isEqualTo(V2AdminEndpointHarness.TENANT_A);
+    }
+
+    @Test
+    @DisplayName("GET /media：limit 超界 400")
+    void rejectsAdminMediaLimitOutOfRange() throws Exception {
+        mvc.perform(get("/api/v2/admin/media")
+                        .header("Authorization", "Bearer admin-token")
+                        .param("limit", "101"))
+                .andExpect(status().isBadRequest());
+        verify(mediaLibrary, org.mockito.Mockito.never()).approvedLibrary(any(), any(), org.mockito.ArgumentMatchers.anyInt());
+    }
+
+    @Test
+    @DisplayName("GET /media/{id}/download-url：管理端预览签名地址（仅 APPROVED 可签）")
+    void signsAdminMediaPreviewUrl() throws Exception {
+        PublicId mediaId = PublicId.random();
+        Instant expires = V2AdminEndpointHarness.T0.plusSeconds(600);
+        when(mediaLibrary.issueAdminPreviewUrl(any(), eq(mediaId)))
+                .thenReturn(new com.feige.v2.platform.port.BlobStorageGateway.SignedUrl(
+                        "https://minio.test/signed.png", expires, "acl-v1", "sig"));
+
+        mvc.perform(get("/api/v2/admin/media/{mediaId}/download-url", mediaId.value())
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.mediaId").value(mediaId.value()))
+                .andExpect(jsonPath("$.url").value("https://minio.test/signed.png"))
+                .andExpect(jsonPath("$.expiresAt").exists());
+
+        verify(mediaLibrary).issueAdminPreviewUrl(any(), eq(mediaId));
     }
 
     @Test

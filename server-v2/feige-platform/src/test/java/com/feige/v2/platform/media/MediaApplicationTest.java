@@ -322,6 +322,37 @@ class MediaApplicationTest {
     }
 
     @Test
+    @DisplayName("审核预览（产品 2026-10-08 拍板）：待审媒体可签并回带审核态；跨租户拒绝；已删除仍拒绝")
+    void adminAuditUrlLifecycle() {
+        MediaApplicationService.MediaUploadReceipt receipt = upload(jpeg(20), "audit.jpg", "image/jpeg");
+        assertThat(receipt.moderationState()).isEqualTo(MediaObject.PENDING);
+        ActiveTenant admin = new ActiveTenant(owner, V2PlatformTestFakes.SCHOOL_A, V2PlatformTestFakes.SCHOOL_A,
+                ActorRole.SCHOOL_ADMIN, 1L, java.util.Set.of());
+
+        // 待审（非 APPROVED）即可签，签发结果携带当刻审核态（与契约 AdminMediaAuditUrl.moderationState 对齐）
+        MediaApplicationService.AuditPreview preview = service.issueAdminAuditUrl(admin, receipt.mediaId());
+        assertThat(preview.signed().url()).isNotBlank();
+        assertThat(preview.moderationState()).isEqualTo(MediaObject.PENDING);
+
+        // 跨租户拒绝（本租户约束与普通预览同源）：拒绝路径不产生新签发
+        int issuedBefore = storage.issued.size();
+        ActiveTenant foreignAdmin = new ActiveTenant(owner, V2PlatformTestFakes.SCHOOL_B, V2PlatformTestFakes.SCHOOL_B,
+                ActorRole.SCHOOL_ADMIN, 1L, java.util.Set.of());
+        assertThatThrownBy(() -> service.issueAdminAuditUrl(foreignAdmin, receipt.mediaId()))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.TENANT_MISMATCH);
+        assertThat(storage.issued).hasSize(issuedBefore);
+
+        // 已删除（回收流程中）仍拒绝——审核通道不放行回收对象
+        service.retire(tenant, receipt.mediaId());
+        assertThatThrownBy(() -> service.issueAdminAuditUrl(admin, receipt.mediaId()))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.CONTENT_DELETED);
+    }
+
+    @Test
     @DisplayName("签名下载在应用服务层拒绝跨租户读取")
     void signedUrlRejectsForeignTenantAtServiceBoundary() {
         MediaApplicationService.MediaUploadReceipt receipt = upload(jpeg(12), "foreign.jpg", "image/jpeg");
@@ -493,6 +524,11 @@ class MediaApplicationTest {
 
         @Override
         public CursorPage<MediaObject> listByOwner(long tenantId, PublicId ownerId, PublicId cursor, int limit) {
+            return new CursorPage<>(List.of(), null, false);
+        }
+
+        @Override
+        public CursorPage<MediaObject> pageApprovedWithinTenant(long tenantId, PublicId cursor, int limit) {
             return new CursorPage<>(List.of(), null, false);
         }
 

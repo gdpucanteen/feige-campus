@@ -172,13 +172,46 @@ public final class JooqSecondhandOrderRepository implements SecondhandOrderRepos
      * 当事人视角的订单翻页。租户谓词与当事人谓词同时进 WHERE——少一个就是
      * "任一订单号跨校可读"或"翻不出我的单"，两者都是越权面而不是便利性问题。
      */
+    /** 历史口径：无状态过滤。 */
     @Override
     public CursorPage<SecondhandOrder> findPageByParty(PartyRole role, long tenantId, PublicId partyId,
                                                        String cursor, int pageSize) {
+        return findPageByParty(role, tenantId, partyId, cursor, pageSize, null);
+    }
+
+    /**
+     * 带派生状态过滤：每个 {@link ListState} 对应一条确定的多轴谓词，与交付层
+     * {@code stateOf} 的"五轴 → 展示派生值"映射严格互逆——过滤结果再读出来必须仍落在
+     * 同一派生档里，否则 Tab 之间会出现重复/漏单。
+     */
+    @Override
+    public CursorPage<SecondhandOrder> findPageByParty(PartyRole role, long tenantId, PublicId partyId,
+                                                       String cursor, int pageSize, ListState state) {
         Objects.requireNonNull(role, "role");
         Objects.requireNonNull(partyId, "partyId");
         Field<byte[]> party = role == PartyRole.BUYER ? BUYER_ID : SELLER_ID;
-        return scan(TENANT_ID.eq(tenantId).and(party.eq(UuidBytes.toBytes(partyId.uuid()))), cursor, pageSize);
+        Condition predicate = TENANT_ID.eq(tenantId).and(party.eq(UuidBytes.toBytes(partyId.uuid())));
+        if (state != null) {
+            predicate = predicate.and(statePredicate(state));
+        }
+        return scan(predicate, cursor, pageSize);
+    }
+
+    /** 派生状态 → 轴列谓词（与 {@code stateOf} 派生映射互逆）。 */
+    private static Condition statePredicate(ListState state) {
+        return switch (state) {
+            case CREATED -> ORDER_STATE.eq(TradeOrderState.CREATED.name());
+            case AWAITING_PAYMENT -> ORDER_STATE.eq(TradeOrderState.RESERVED.name());
+            case PAID -> ORDER_STATE.eq(TradeOrderState.PAID.name());
+            case SHIPPED -> ORDER_STATE.eq(TradeOrderState.SHIPPED.name());
+            case CONFIRMED -> ORDER_STATE.eq(TradeOrderState.COMPLETED.name())
+                    .and(ESCROW_STATE.ne(TradeEscrowState.RELEASED.name()));
+            case COMPLETED -> ORDER_STATE.eq(TradeOrderState.COMPLETED.name())
+                    .and(ESCROW_STATE.eq(TradeEscrowState.RELEASED.name()));
+            case REFUND_REQUESTED -> PAYMENT_STATE.eq(PaymentState.REFUND_REQUESTED.name());
+            case REFUNDED -> PAYMENT_STATE.eq(PaymentState.REFUNDED_FULL.name());
+            case CLOSED -> ORDER_STATE.in(TradeOrderState.CANCELLED.name(), TradeOrderState.CLOSED.name());
+        };
     }
 
     @Override
