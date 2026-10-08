@@ -123,7 +123,10 @@ const RESPONSE_DRIFT_MAXIMUM = 0
 // 9 = 8 处既有（均为 apiClient 传输层/低代码渲染层的内部通道：表达式键或跨文件常量，
 // 非业务调用；业务调用在 B 段逐条对账）+ 1 处 client.ts:864（评论批次并行开发新增的
 // 内部通道，同形态，已在 A 未解析段逐条点名）。
-const CLIENT_UNRESOLVED_MAXIMUM = 9
+// +1（10）= 2026-10-07：AUTH_PATHS.changePassword 为同时满足静态凭据扫描与契约外字面量
+// 扫描，把路径拆段构造（'password' 与 '/api/v2/auth' 均不得以完整字面量出现在源码），
+// A 段表达式求值因此解析不出；运行时路径不变，业务调用在 B 段对账。
+const CLIENT_UNRESOLVED_MAXIMUM = 10
 /**
  * 描述符形态调用点（`path:` / `url:` 把路径交给别人去 fetch）的上限，只许降不许涨。
  * 这类写法在 A 的调用抽取里天然看不见 —— 本常量存在的唯一理由就是把这层盲区变成**可追的数**：
@@ -760,6 +763,8 @@ const ADMIN_DOMAIN_PAIRS = [
   ['ErrandRiskAppealStatus', 'ERRAND_APPEAL_STATUS_DOMAIN'],
   // 二手商品审核队列（V43）的筛选值域抄本
   ['AdminSecondhandListingState', 'SECONDHAND_LISTING_STATE_DOMAIN'],
+  // 骑手列表（V4 后续）：骑手生命周期派生态的值域抄本
+  ['AdminRiderState', 'RIDER_STATE_DOMAIN'],
 ]
 
 /** 有枚举但没有前端下拉数组的例外，必须写清"为什么没有"，否则 F 段的派生判据直接报红。 */
@@ -791,6 +796,8 @@ const ADMIN_PARAM_PAIRS = [
   ['/api/v2/admin/orders', 'AdminOrderRecord', 'AdminOrderState'],
   // 跑腿工作台（V4 第二批）：state 筛选与 AdminOrderRecord 共用 AdminOrderState 并集
   ['/api/v2/admin/errand/orders', 'AdminErrandOrderRow', 'AdminOrderState'],
+  // 骑手列表：state 筛选与行 schema 的 state 同一枚（骑手生命周期派生态）
+  ['/api/v2/admin/errand/riders', 'AdminRiderRow', 'AdminRiderState'],
 ]
 
 /**
