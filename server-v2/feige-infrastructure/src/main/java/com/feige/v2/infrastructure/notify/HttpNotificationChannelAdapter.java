@@ -8,7 +8,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import com.feige.v2.infrastructure.http.HttpTransport;
 import com.feige.v2.infrastructure.http.ResilientHttp;
 import com.feige.v2.infrastructure.observability.AdapterMetrics;
@@ -30,7 +30,7 @@ import com.feige.v2.platform.port.NotificationChannelGateway;
  */
 public abstract class HttpNotificationChannelAdapter implements NotificationChannelGateway {
 
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final JsonMapper MAPPER = new JsonMapper();
     private static final Set<Integer> RETRY_STATUSES = Set.of(429, 500, 502, 503, 504);
 
     private final ResilientHttp http;
@@ -77,7 +77,7 @@ public abstract class HttpNotificationChannelAdapter implements NotificationChan
         byte[] body;
         try {
             body = MAPPER.writeValueAsBytes(payloadOf(delivery));
-        } catch (IOException encodingFailure) {
+        } catch (tools.jackson.core.JacksonException encodingFailure) {
             // 负载形状是固定 Map：序列化失败说明形状被改，显式失败而不是静默丢通知
             throw new ChannelException(component() + " 负载序列化失败", encodingFailure, false);
         }

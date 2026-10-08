@@ -165,6 +165,32 @@ TimeProvider time, UnitOfWork unitOfWork) {
         return follows.findActive(followerId, followeeId).isPresent();
     }
 
+    /** 契约 {@code UserRelationship}：读者 → 目标的关注聚合（通知行/名片卡关注按钮初始态与互关文案）。 */
+    public record RelationshipView(PublicId targetUserId, boolean following, boolean followedBy,
+                                   boolean mutualFollow, long followersCount) {
+    }
+
+    /** 关系聚合读（GET /users/{id}/relationship）：无副作用读，粉丝数为真实计数。 */
+    public RelationshipView relationship(ViewerAccess viewer, PublicId targetUserId) {
+        if (viewer.actorId().equals(targetUserId)) {
+            // 自见自：方向性结论无意义恒 false，粉丝数仍真实返回（主页计数同口径）。
+            return new RelationshipView(targetUserId, false, false, false,
+                    follows.countActiveFollowers(targetUserId, viewer.activeTenantId()));
+        }
+        boolean following = follows.findActive(viewer.actorId(), targetUserId).isPresent();
+        boolean followedBy = follows.findActive(targetUserId, viewer.actorId()).isPresent();
+        return new RelationshipView(targetUserId, following, followedBy, following && followedBy,
+                follows.countActiveFollowers(targetUserId, viewer.activeTenantId()));
+    }
+
+    /** 读者对候选操作者的生效关注集合（通知 {@code actors[].following} 批量初始态）。 */
+    public java.util.Set<PublicId> followingAmong(ViewerAccess viewer, List<PublicId> candidates) {
+        if (candidates == null || candidates.isEmpty()) {
+            return java.util.Set.of();
+        }
+        return follows.followingAmong(viewer.actorId(), candidates, viewer.activeTenantId());
+    }
+
     /** 在线状态与历史足迹同处一个隐私结论里：只在这里判一次，接口与展示共用。 */
     public boolean onlineVisibleTo(ViewerAccess viewer, PublicId targetId) {
         return privacy.accessOf(viewer, targetId).onlineVisible();

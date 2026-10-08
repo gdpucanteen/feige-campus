@@ -1,0 +1,803 @@
+/**
+ * 低代码编辑器文档核心（阶段三，工程手册 §5.1）。
+ *
+ * 职责：文档状态、选中态、插入/排序/复制/删除、撤销/重做、
+ * Schema+注册表双校验报告、草稿 JSON 序列化。
+ * 刻意不含 DOM/网络：网络保存由视图层注入（createPageDraft/appendPageDraft）。
+ *
+ * 历史采用结构共享（copy-on-write）：commit 只浅拷贝会被触碰的层级
+ * （doc/pageMeta/route/regions/region/nodes 数组），节点对象在写路径整体替换、
+ * 从不就地修改。撤销栈因此保存对象引用而非 JSON 串：undo/redo 是 O(1) 引用交换，
+ * 大文档（Schema 上限 256KB/300 节点）不再随每次编辑做全量序列化。
+ */
+import { computed, ref } from 'vue'
+import type { components } from '../../../../../../../packages/api-contract/generated/typescript/schema'
+import {
+  checkSchemaAgainstRegistry,
+  resolveComponent,
+} from '../../../../../../../packages/api-contract/src/lowcode/component-registry'
+import { resolveActionType } from '../../../../../../../packages/api-contract/src/lowcode/action-registry'
+import { findDataSource } from '../../../../../../../packages/api-contract/src/lowcode/data-source-registry'
+import {
+  LOWCODE_SCHEMA_LIMITS,
+  upgradeSchemaVersion,
+  utf8ByteLength,
+  validateLowcodePageSchema,
+  type LowcodeSchemaIssue,
+} from '../../../../../../../packages/api-contract/src/lowcode/page-schema-v3'
+import { instantiateTemplate, type LowcodeTemplateInstantiateOptions } from '../../../../../../../packages/api-contract/src/lowcode/templates'
+import { defaultPropsFor } from '../panel'
+
+type LowcodePageSchemaV3 = components['schemas']['LowcodePageSchemaV3']
+type LowcodeComponentNode = components['schemas']['LowcodeComponentNode']
+type LowcodeAction = components['schemas']['LowcodeAction']
+type LowcodeDataBinding = NonNullable<LowcodePageSchemaV3['dataBindings']>[number]
+
+const MAX_HISTORY = 50
+
+export interface LowcodeValidationReport {
+  errors: LowcodeSchemaIssue[]
+  warnings: LowcodeSchemaIssue[]
+}
+
+export interface LowcodePageMetaPatch {
+  title?: string
+  routeH5?: string
+  routeMiniProgram?: string
+}
+
+function clonePage(page: LowcodePageSchemaV3): LowcodePageSchemaV3 {
+  return JSON.parse(JSON.stringify(page)) as LowcodePageSchemaV3
+}
+
+function sameJsonValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  return JSON.stringify(a) === JSON.stringify(b)
+}
+
+function nodeView(node: LowcodeComponentNode): { id: string; componentType: string } {
+  return { id: String(node.id), componentType: String(node.componentType) }
+}
+
+/** 节点树 COW 克隆：复制每一层容器（有 nodes 的节点）的数组，叶子节点共享引用。 */
+function cloneNodeTree(node: LowcodeComponentNode): LowcodeComponentNode {
+  const clone = { ...node }
+  if (Array.isArray(node.nodes)) clone.nodes = node.nodes.map(cloneNodeTree)
+  return clone
+}
+
+/** 编辑前克隆：复制会被写路径触碰的层级（含嵌套容器数组）；dataBindings 无编辑路径，共享引用。 */
+function cloneDocForEdit(doc: LowcodePageSchemaV3): LowcodePageSchemaV3 {
+  const pageMeta = { ...doc.pageMeta }
+  if (pageMeta.route) pageMeta.route = { ...pageMeta.route }
+  const cloned: LowcodePageSchemaV3 = {
+    ...doc,
+    pageMeta,
+    regions: doc.regions.map((region) => ({ ...region, nodes: region.nodes.map(cloneNodeTree) })),
+  }
+  if (doc.actions) cloned.actions = [...doc.actions]
+  if (doc.dataBindings) cloned.dataBindings = [...doc.dataBindings]
+  return cloned
+}
+
+interface NodeSlot {
+  /** 持有该节点的数组（region.nodes 或容器 node.nodes）。 */
+  array: LowcodeComponentNode[]
+  index: number
+  node: LowcodeComponentNode
+}
+
+function forEachNodeDeep(nodes: LowcodeComponentNode[], visit: (node: LowcodeComponentNode, array: LowcodeComponentNode[]) => void): void {
+  for (const node of nodes) {
+    visit(node, nodes)
+    if (Array.isArray(node.nodes)) forEachNodeDeep(node.nodes, visit)
+  }
+}
+
+function findNodeSlot(nodes: LowcodeComponentNode[], nodeId: string): NodeSlot | null {
+  for (const [index, node] of nodes.entries()) {
+    if (String(node.id) === nodeId) return { array: nodes, index, node }
+    if (Array.isArray(node.nodes)) {
+      const found = findNodeSlot(node.nodes, nodeId)
+      if (found) return found
+    }
+  }
+  return null
+}
+
+export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
+  const page = ref<LowcodePageSchemaV3 | null>(initial ? clonePage(initial) : null)
+  const selectedRegionId = ref<string | null>(null)
+  const selectedNodeId = ref<string | null>(null)
+  const dirty = ref(false)
+  const history = ref<LowcodePageSchemaV3[]>([])
+  const future = ref<LowcodePageSchemaV3[]>([])
+  // 最近一次合并提交的键（节点+槽位+字段）：颜色拖动等连续同键修改只占用一条撤销记录
+  let lastCoalesceKey: string | null = null
+  // 最近一次保存/载入/实例化时的文档对象：COW 保证快照不可变，撤销穿越时按引用比对
+  let savedSnapshot: LowcodePageSchemaV3 | null = page.value
+
+  function commit(mutate: (draft: LowcodePageSchemaV3) => void, coalesceKey?: string): void {
+    if (!page.value) return
+    const draft = cloneDocForEdit(page.value)
+    mutate(draft)
+    if (coalesceKey !== undefined && coalesceKey === lastCoalesceKey) {
+      page.value = draft
+      dirty.value = true
+      return
+    }
+    history.value.push(page.value)
+    if (history.value.length > MAX_HISTORY) history.value.shift()
+    future.value = []
+    lastCoalesceKey = coalesceKey ?? null
+    page.value = draft
+    dirty.value = true
+  }
+
+  const canUndo = computed(() => history.value.length > 0)
+  const canRedo = computed(() => future.value.length > 0)
+
+  function syncDirtyFromHistory(): void {
+    dirty.value = savedSnapshot === null || page.value !== savedSnapshot
+  }
+
+  function undo(): void {
+    if (!page.value || history.value.length === 0) return
+    future.value.push(page.value)
+    page.value = history.value.pop()!
+    lastCoalesceKey = null
+    syncDirtyFromHistory()
+  }
+
+  function redo(): void {
+    if (!page.value || future.value.length === 0) return
+    history.value.push(page.value)
+    page.value = future.value.pop()!
+    lastCoalesceKey = null
+    syncDirtyFromHistory()
+  }
+
+  /** 保存成功后由视图层调用：记录快照并清脏。 */
+  function markSaved(): void {
+    savedSnapshot = page.value
+    dirty.value = false
+  }
+
+  function instantiateFromTemplate(templateKey: string, overrides: LowcodeTemplateInstantiateOptions = {}): void {
+    page.value = instantiateTemplate(templateKey, overrides)
+    history.value = []
+    future.value = []
+    lastCoalesceKey = null
+    savedSnapshot = page.value
+    dirty.value = false
+    selectedRegionId.value = page.value.regions[0]?.id ?? null
+    selectedNodeId.value = null
+  }
+
+  function locateNode(nodeId: string): { node: LowcodeComponentNode; parentArray: LowcodeComponentNode[]; index: number } | null {
+    if (!page.value) return null
+    for (const region of page.value.regions) {
+      const found = findNodeSlot(region.nodes, nodeId)
+      if (found) return { node: found.node, parentArray: found.array, index: found.index }
+    }
+    return null
+  }
+
+  function uniqueNodeId(draft: LowcodePageSchemaV3, componentType: string): string {
+    const taken = new Set<string>()
+    for (const region of draft.regions) {
+      forEachNodeDeep(region.nodes, (node) => taken.add(String(node.id)))
+    }
+    if (!taken.has(componentType)) return componentType
+    let seq = 2
+    while (taken.has(`${componentType}-${seq}`)) seq += 1
+    return `${componentType}-${seq}`
+  }
+
+  /**
+   * 插入组件。目标数组按优先级解析：parentNodeId（容器）> regionId > 选中区域 > 首个区域；
+   * beforeNodeId 给出插入锚点（拖到指定位置），找不到锚点或缺省 = 追加到末尾。
+   */
+  function addNode(componentType: string, regionId?: string | null,
+                   beforeNodeId?: string | null, parentNodeId?: string | null): { ok: boolean; message: string } {
+    if (!page.value) return { ok: false, message: '请先从模板新建页面' }
+    const resolution = resolveComponent(componentType)
+    if (resolution.status !== 'ok') return { ok: false, message: `组件 ${componentType} 不在注册表或版本不兼容` }
+    const targetRegionId = regionId ?? selectedRegionId.value ?? page.value.regions[0]?.id ?? null
+    if (!targetRegionId && !parentNodeId) return { ok: false, message: '没有可插入的区域' }
+    let createdId = ''
+    commit((draft) => {
+      let targetArray: LowcodeComponentNode[] | null = null
+      if (parentNodeId) {
+        // 容器父节点：在整个草稿树中定位
+        for (const region of draft.regions) {
+          const slot = findNodeSlot(region.nodes, parentNodeId)
+          if (slot) {
+            if (!Array.isArray(slot.node.nodes)) slot.node.nodes = []
+            targetArray = slot.node.nodes
+            break
+          }
+        }
+        if (!targetArray) return
+      } else {
+        const region = draft.regions.find((r) => r.id === targetRegionId)
+        if (!region) return
+        targetArray = region.nodes
+      }
+      createdId = uniqueNodeId(draft, componentType)
+      const node: LowcodeComponentNode = {
+        id: createdId,
+        componentType,
+        componentVersion: resolution.manifest.componentVersion,
+        props: defaultPropsFor(resolution.manifest),
+        style: {},
+        events: [],
+        visibleWhen: null,
+        ...(resolution.manifest.supportsChildren === true ? { nodes: [] as LowcodeComponentNode[] } : {}),
+      }
+      const insertAt = beforeNodeId
+        ? targetArray.findIndex((candidate) => String(candidate.id) === beforeNodeId)
+        : -1
+      if (insertAt >= 0) targetArray.splice(insertAt, 0, node)
+      else targetArray.push(node)
+    })
+    if (createdId) {
+      selectedNodeId.value = createdId
+      if (!parentNodeId) selectedRegionId.value = targetRegionId
+    }
+    return { ok: createdId !== '', message: createdId ? `已插入 ${createdId}` : '插入失败：目标不存在' }
+  }
+
+  function removeNode(nodeId: string): void {
+    commit((draft) => {
+      for (const region of draft.regions) {
+        const slot = findNodeSlot(region.nodes, nodeId)
+        if (slot) {
+          slot.array.splice(slot.index, 1)
+          return
+        }
+      }
+    })
+    if (selectedNodeId.value === nodeId) selectedNodeId.value = null
+  }
+
+  function duplicateNode(nodeId: string): void {
+    commit((draft) => {
+      for (const region of draft.regions) {
+        const slot = findNodeSlot(region.nodes, nodeId)
+        if (slot) {
+          const copy = JSON.parse(JSON.stringify(slot.node)) as LowcodeComponentNode
+          const taken = new Set<string>()
+          for (const r of draft.regions) forEachNodeDeep(r.nodes, (n) => taken.add(String(n.id)))
+          let candidate = `${nodeView(copy).id}-copy`
+          let seq = 2
+          while (taken.has(candidate)) {
+            candidate = `${nodeView(copy).id}-copy-${seq}`
+            seq += 1
+          }
+          copy.id = candidate
+          if (Array.isArray(copy.nodes)) copy.nodes = copy.nodes.map(cloneNodeTree)
+          slot.array.splice(slot.index + 1, 0, copy)
+          return
+        }
+      }
+    })
+  }
+
+  function moveNode(nodeId: string, delta: -1 | 1): void {
+    commit((draft) => {
+      for (const region of draft.regions) {
+        const slot = findNodeSlot(region.nodes, nodeId)
+        const target = slot ? slot.index + delta : -1
+        if (slot && target >= 0 && target < slot.array.length) {
+          const [node] = slot.array.splice(slot.index, 1)
+          slot.array.splice(target, 0, node)
+          return
+        }
+      }
+    })
+  }
+
+  /**
+   * 拖拽排序/跨容器移动：目标 targetId 可以是区域 id 或容器节点 id，
+   * beforeNodeId 为该目标数组内的锚点（null = 追加到末尾）。
+   * 等价位置在进入历史**之前**拦截返回 false，不产生空撤销记录；成功后选区跟随。
+   */
+  function moveNodeTo(nodeId: string, targetId: string, beforeNodeId: string | null): boolean {
+    if (!page.value) return false
+    const source = locateNode(nodeId)
+    if (!source) return false
+
+    // 目标数组：区域 → region.nodes；容器节点 → 该容器的 nodes
+    let targetArray: LowcodeComponentNode[] | null = null
+    let targetIsContainer = false
+    for (const region of page.value.regions) {
+      if (region.id === targetId) {
+        targetArray = region.nodes
+        break
+      }
+      const slot = findNodeSlot(region.nodes, targetId)
+      if (slot && Array.isArray(slot.node.nodes)) {
+        targetArray = slot.node.nodes
+        targetIsContainer = true
+        break
+      }
+    }
+    if (!targetArray) return false
+
+    // 容器不能移入自身或自身子树：commit 内源被移除后目标不可达，会造成节点丢失
+    if (targetIsContainer) {
+      if (targetId === nodeId) return false
+      const inSubtree = (root: LowcodeComponentNode): boolean =>
+        (Array.isArray(root.nodes) ? root.nodes : []).some(
+          (child) => String(child.id) === targetId || inSubtree(child),
+        )
+      if (inSubtree(source.node)) return false
+    }
+
+    const sameArray = source.parentArray === targetArray
+    if (sameArray) {
+      const afterSelf = source.index + 1 < source.parentArray.length
+        ? String(source.parentArray[source.index + 1].id)
+        : null
+      if (beforeNodeId === nodeId || (beforeNodeId === null && source.index === source.parentArray.length - 1)
+        || (beforeNodeId !== null && afterSelf === beforeNodeId)) {
+        return false
+      }
+    }
+
+    let inserted = false
+    let targetWasRegion = false
+    commit((draft) => {
+      let from: NodeSlot | null = null
+      for (const region of draft.regions) {
+        const slot = findNodeSlot(region.nodes, nodeId)
+        if (slot) {
+          from = slot
+          break
+        }
+      }
+      if (!from) return
+      let target: LowcodeComponentNode[] | null = null
+      for (const region of draft.regions) {
+        if (region.id === targetId) {
+          target = region.nodes
+          targetWasRegion = true
+          break
+        }
+        const slot = findNodeSlot(region.nodes, targetId)
+        if (slot && Array.isArray(slot.node.nodes)) {
+          target = slot.node.nodes
+          break
+        }
+      }
+      if (!target) return
+      const [node] = from.array.splice(from.index, 1)
+      let insertAt = beforeNodeId
+        ? target.findIndex((candidate) => String(candidate.id) === beforeNodeId)
+        : target.length
+      if (insertAt < 0) insertAt = target.length
+      target.splice(insertAt, 0, node)
+      inserted = true
+    })
+    if (inserted) {
+      selectedNodeId.value = nodeId
+      if (targetWasRegion) selectedRegionId.value = targetId
+    }
+    return inserted
+  }
+
+  function updateNodeProps(nodeId: string, key: string, value: unknown): void {
+    const located = locateNode(nodeId)
+    if (!located) return
+    const current = (located.node.props as Record<string, unknown> | undefined)?.[key]
+    if (sameJsonValue(current, value)) return
+    commit((draft) => {
+      for (const region of draft.regions) {
+        const slot = findNodeSlot(region.nodes, nodeId)
+        if (!slot) continue
+        const props: Record<string, unknown> = { ...(slot.node.props as Record<string, unknown> | undefined) }
+        props[key] = value
+        slot.array[slot.index] = { ...slot.node, props }
+        return
+      }
+    }, `${nodeId}:props:${key}`)
+  }
+
+  /** visibleWhen 的 operator 白名单（与契约 LowcodeCondition 枚举同源）。 */
+  const VISIBLE_WHEN_OPERATORS: readonly string[] = ['eq', 'ne', 'exists', 'not_exists']
+  /** fieldPath 形态与契约 FIELD_PATH pattern 同源（受限字段路径，`.` 分层）。 */
+  const VISIBLE_WHEN_FIELD_RE = /^[a-zA-Z0-9_][a-zA-Z0-9_.]{0,63}$/
+
+  /**
+   * 条件显隐（visibleWhen）编辑：condition=null 清除条件，恢复无条件常显。
+   * 白名单守卫：operator 枚举、eq/ne 必带标量 value、fieldPath 受限形态——
+   * 非法入参直接拒绝（不改文档），与 Schema 校验器的 LowcodeCondition 判定同口径。
+   */
+  function updateNodeVisibleWhen(
+    nodeId: string,
+    condition: { fieldPath: string; operator: string; value?: string | number | boolean } | null,
+  ): { ok: boolean; message: string } {
+    const located = locateNode(nodeId)
+    if (!located) return { ok: false, message: '目标节点不存在' }
+    if (condition === null) {
+      if (located.node.visibleWhen === undefined || located.node.visibleWhen === null) return { ok: true, message: '条件未变化' }
+      commit((draft) => {
+        for (const region of draft.regions) {
+          const slot = findNodeSlot(region.nodes, nodeId)
+          if (!slot) continue
+          slot.array[slot.index] = { ...slot.node, visibleWhen: null }
+          return
+        }
+      }, `${nodeId}:visibleWhen:clear`)
+      return { ok: true, message: '已清除显示条件' }
+    }
+    const fieldPath = String(condition.fieldPath ?? '').trim()
+    const operator = String(condition.operator ?? '')
+    if (!VISIBLE_WHEN_FIELD_RE.test(fieldPath)) {
+      return { ok: false, message: '字段路径必须是受限形态（字母/数字开头，`.` 分层）' }
+    }
+    if (!VISIBLE_WHEN_OPERATORS.includes(operator)) {
+      return { ok: false, message: `operator 只允许 ${VISIBLE_WHEN_OPERATORS.join('/')}` }
+    }
+    if ((operator === 'eq' || operator === 'ne') && condition.value === undefined) {
+      return { ok: false, message: 'eq/ne 必须提供比较值' }
+    }
+    if ((operator === 'exists' || operator === 'not_exists') && condition.value !== undefined) {
+      return { ok: false, message: 'exists/not_exists 不允许携带比较值' }
+    }
+    const next = {
+      fieldPath,
+      operator: operator as 'eq' | 'ne' | 'exists' | 'not_exists',
+      ...(condition.value !== undefined ? { value: condition.value } : {}),
+    }
+    const current = located.node.visibleWhen
+    if (current && typeof current === 'object'
+      && (current as { fieldPath?: unknown }).fieldPath === next.fieldPath
+      && (current as { operator?: unknown }).operator === next.operator
+      && sameJsonValue((current as { value?: unknown }).value, next.value)) {
+      return { ok: true, message: '条件未变化' }
+    }
+    commit((draft) => {
+      for (const region of draft.regions) {
+        const slot = findNodeSlot(region.nodes, nodeId)
+        if (!slot) continue
+        slot.array[slot.index] = { ...slot.node, visibleWhen: next }
+        return
+      }
+    }, `${nodeId}:visibleWhen`)
+    return { ok: true, message: '显示条件已更新' }
+  }
+
+  function updateNodeStyle(nodeId: string, key: string, value: unknown): void {
+    const located = locateNode(nodeId)
+    if (!located) return
+    const current = (located.node.style as Record<string, unknown> | undefined)?.[key]
+    if (sameJsonValue(current, value)) return
+    commit((draft) => {
+      for (const region of draft.regions) {
+        const slot = findNodeSlot(region.nodes, nodeId)
+        if (!slot) continue
+        const style: Record<string, unknown> = { ...(slot.node.style as Record<string, unknown> | undefined) }
+        style[key] = value
+        slot.array[slot.index] = { ...slot.node, style }
+        return
+      }
+    }, `${nodeId}:style:${key}`)
+  }
+
+  function updatePageMeta(patch: LowcodePageMetaPatch): void {
+    commit((draft) => {
+      if (patch.title !== undefined) draft.pageMeta.title = patch.title
+      if (patch.routeH5 !== undefined || patch.routeMiniProgram !== undefined) {
+        if (!draft.pageMeta.route) draft.pageMeta.route = {}
+        if (patch.routeH5 !== undefined) draft.pageMeta.route.h5 = patch.routeH5
+        if (patch.routeMiniProgram !== undefined) draft.pageMeta.route.miniProgram = patch.routeMiniProgram
+      }
+    })
+  }
+
+  function updatePageKey(pageKey: string): void {
+    commit((draft) => {
+      draft.pageKey = pageKey
+    })
+  }
+
+  // ---------- 事件与动作编排（表单由 action-registry 派生，约束以校验器为准） ----------
+  const pageActions = computed<LowcodeAction[]>(() => (page.value?.actions ?? []) as LowcodeAction[])
+
+  function uniqueActionId(draft: LowcodePageSchemaV3, actionType: string): string {
+    const taken = new Set((draft.actions ?? []).map((a) => String(a.id)))
+    if (!taken.has(actionType)) return actionType
+    let seq = 2
+    while (taken.has(`${actionType}-${seq}`)) seq += 1
+    return `${actionType}-${seq}`
+  }
+
+  function actionReferencedIn(doc: LowcodePageSchemaV3, actionId: string): boolean {
+    for (const region of doc.regions) {
+      for (const node of region.nodes) {
+        if ((node.events ?? []).some((e) => String(e.actionId) === actionId)) return true
+      }
+    }
+    for (const action of doc.actions ?? []) {
+      if (action.actionType === 'login-gate' && String((action.config as Record<string, unknown>).continueActionId) === actionId) return true
+    }
+    return false
+  }
+
+  /** 事件是否在该组件 manifest 的 eventSchema 白名单内。 */
+  function eventAllowedOnNode(nodeId: string, event: string): boolean {
+    const located = locateNode(nodeId)
+    if (!located) return false
+    const resolution = resolveComponent(String(located.node.componentType), located.node.componentVersion)
+    return resolution.status === 'ok' && resolution.manifest.eventSchema.some((e) => e.event === event)
+  }
+
+  /**
+   * 绑定节点事件：一次提交完成（单条撤销记录）。
+   * action.id 缺省 = 创建新动作并绑定（需 actionType+config）；
+   * 给 action.id = 仅引用已有动作（不动动作本体，编辑走 upsertAction）。
+   */
+  function bindNodeEvent(
+    nodeId: string,
+    event: string,
+    action: { id?: string; actionType?: string; config?: Record<string, unknown> },
+  ): { ok: boolean; message: string; actionId?: string } {
+    if (!page.value) return { ok: false, message: '请先从模板新建页面' }
+    if (!eventAllowedOnNode(nodeId, event)) return { ok: false, message: `事件 ${event} 不在该组件声明的事件白名单内` }
+    if (!action.id && (!action.actionType || resolveActionType(action.actionType).status !== 'ok')) {
+      return { ok: false, message: `动作类型 ${action.actionType ?? ''} 未登记` }
+    }
+    let result: { ok: boolean; message: string; actionId?: string } = { ok: false, message: '绑定失败' }
+    commit((draft) => {
+      let slot: NodeSlot | null = null
+      for (const region of draft.regions) {
+        const found = findNodeSlot(region.nodes, nodeId)
+        if (found) {
+          slot = found
+          break
+        }
+      }
+      if (!slot) return
+      const actions: LowcodeAction[] = [...((draft.actions ?? []) as LowcodeAction[])]
+      let actionId = action.id ?? ''
+      if (actionId) {
+        if (!actions.some((a) => String(a.id) === actionId)) {
+          result = { ok: false, message: `动作 ${actionId} 不存在` }
+          return
+        }
+        // 引用已有：动作本体保持原样
+      } else {
+        actionId = uniqueActionId(draft, action.actionType!)
+        actions.push({ id: actionId, actionType: action.actionType!, config: action.config ?? {} } as LowcodeAction)
+      }
+      draft.actions = actions
+      const events = (slot.node.events ?? []).filter((e) => e.event !== event)
+      events.push({ event, actionId } as NonNullable<LowcodeComponentNode['events']>[number])
+      slot.array[slot.index] = { ...slot.node, events }
+      result = { ok: true, message: `已绑定 ${event} → ${actionId}`, actionId }
+    })
+    return result
+  }
+
+  /** 解绑节点事件（动作本体保留，供其他事件引用）。 */
+  function unbindNodeEvent(nodeId: string, event: string): void {
+    commit((draft) => {
+      for (const region of draft.regions) {
+        const slot = findNodeSlot(region.nodes, nodeId)
+        if (!slot) continue
+        const events = (slot.node.events ?? []).filter((e) => e.event !== event)
+        slot.array[slot.index] = { ...slot.node, events }
+        return
+      }
+    })
+  }
+
+  /** 创建/更新页面动作（不改动事件绑定）。 */
+  function upsertAction(
+    actionType: string,
+    config: Record<string, unknown>,
+    actionId?: string,
+  ): { ok: boolean; message: string; actionId?: string } {
+    if (!page.value) return { ok: false, message: '请先从模板新建页面' }
+    if (resolveActionType(actionType).status !== 'ok') return { ok: false, message: `动作类型 ${actionType} 未登记` }
+    let result: { ok: boolean; message: string; actionId?: string } = { ok: false, message: '保存失败' }
+    commit((draft) => {
+      const actions: LowcodeAction[] = [...((draft.actions ?? []) as LowcodeAction[])]
+      if (actionId) {
+        const index = actions.findIndex((a) => String(a.id) === actionId)
+        if (index < 0) {
+          result = { ok: false, message: `动作 ${actionId} 不存在` }
+          return
+        }
+        actions[index] = { ...actions[index], actionType, config } as LowcodeAction
+        draft.actions = actions
+        result = { ok: true, message: `动作 ${actionId} 已更新`, actionId }
+        return
+      }
+      const id = uniqueActionId(draft, actionType)
+      actions.push({ id, actionType, config } as LowcodeAction)
+      draft.actions = actions
+      result = { ok: true, message: `已创建动作 ${id}`, actionId: id }
+    })
+    return result
+  }
+
+  /** 删除页面动作：仍被事件或其他动作（login-gate 续链）引用时拒绝。 */
+  function removeAction(actionId: string): { ok: boolean; message: string } {
+    if (!page.value) return { ok: false, message: '请先从模板新建页面' }
+    if (!(page.value.actions ?? []).some((a) => String(a.id) === actionId)) return { ok: false, message: `动作 ${actionId} 不存在` }
+    if (actionReferencedIn(page.value, actionId)) return { ok: false, message: `动作 ${actionId} 仍被引用，请先解绑事件` }
+    commit((draft) => {
+      draft.actions = ((draft.actions ?? []) as LowcodeAction[]).filter((a) => String(a.id) !== actionId)
+    })
+    return { ok: true, message: `动作 ${actionId} 已删除` }
+  }
+
+  // ---------- 数据绑定（数据源/字段白名单以 data-source-registry 与组件 manifest 为准） ----------
+  const pageDataBindings = computed<LowcodeDataBinding[]>(
+    () => (page.value?.dataBindings ?? []) as LowcodeDataBinding[],
+  )
+
+  /** 每个目标节点只保留一条绑定：同 targetNodeId 再保存 = 覆盖。 */
+  function upsertDataBinding(
+    targetNodeId: string,
+    sourceId: string,
+    fieldMapping: ReadonlyArray<{ from: string; to: string }>,
+  ): { ok: boolean; message: string } {
+    if (!page.value) return { ok: false, message: '请先从模板新建页面' }
+    const registration = findDataSource(sourceId)
+    if (!registration) return { ok: false, message: `数据源 ${sourceId} 未在白名单登记` }
+    const located = locateNode(targetNodeId)
+    if (!located) return { ok: false, message: `目标节点 ${targetNodeId} 不存在` }
+    const resolution = resolveComponent(String(located.node.componentType), located.node.componentVersion)
+    if (resolution.status !== 'ok') return { ok: false, message: '目标组件未在注册表登记' }
+    const bindingSchema = resolution.manifest.dataBindingSchema
+    if (!bindingSchema) return { ok: false, message: `组件 ${located.node.componentType} 不支持数据绑定` }
+    if (fieldMapping.length === 0) return { ok: false, message: '至少需要一条字段映射' }
+    if (fieldMapping.length > LOWCODE_SCHEMA_LIMITS.MAX_FIELD_MAPPINGS) {
+      return { ok: false, message: `字段映射最多 ${LOWCODE_SCHEMA_LIMITS.MAX_FIELD_MAPPINGS} 条` }
+    }
+    for (const mapping of fieldMapping) {
+      if (!registration.fields.some((f) => String(mapping.from) === f.name || String(mapping.from).startsWith(`${f.name}.`))) {
+        return { ok: false, message: `字段 "${String(mapping.from)}" 不在数据源 ${sourceId} 白名单内` }
+      }
+      if (!bindingSchema.fieldMappingTargets.includes(String(mapping.to))) {
+        return { ok: false, message: `写入目标 "${String(mapping.to)}" 不在组件声明的绑定面 [${bindingSchema.fieldMappingTargets.join(', ')}] 内` }
+      }
+    }
+    commit((draft) => {
+      const bindings: LowcodeDataBinding[] = [...((draft.dataBindings ?? []) as LowcodeDataBinding[])]
+      const binding: LowcodeDataBinding = {
+        sourceId,
+        targetNodeId,
+        fieldMapping: fieldMapping.map((m) => ({ from: m.from, to: m.to })),
+      } as LowcodeDataBinding
+      const index = bindings.findIndex((b) => String(b.targetNodeId) === targetNodeId)
+      if (index >= 0) bindings[index] = binding
+      else bindings.push(binding)
+      draft.dataBindings = bindings
+    })
+    return { ok: true, message: `已绑定 ${targetNodeId} ← ${sourceId}` }
+  }
+
+  function removeDataBinding(targetNodeId: string): { ok: boolean; message: string } {
+    if (!page.value) return { ok: false, message: '请先从模板新建页面' }
+    if (!(page.value.dataBindings ?? []).some((b) => String(b.targetNodeId) === targetNodeId)) {
+      return { ok: false, message: `节点 ${targetNodeId} 没有数据绑定` }
+    }
+    commit((draft) => {
+      draft.dataBindings = ((draft.dataBindings ?? []) as LowcodeDataBinding[])
+        .filter((b) => String(b.targetNodeId) !== targetNodeId)
+    })
+    return { ok: true, message: `已解除 ${targetNodeId} 的数据绑定` }
+  }
+
+  const selectedNode = computed<LowcodeComponentNode | null>(() => {
+    if (!selectedNodeId.value || !page.value) return null
+    return locateNode(selectedNodeId.value)?.node ?? null
+  })
+
+  interface NodeSummaryNode {
+    id: string
+    componentType: string
+    isContainer: boolean
+    nodes: NodeSummaryNode[]
+  }
+
+  const nodeSummaries = computed(() => {
+    if (!page.value) return []
+    const summarize = (node: LowcodeComponentNode): NodeSummaryNode => ({
+      id: String(node.id),
+      componentType: String(node.componentType),
+      isContainer: Array.isArray(node.nodes),
+      nodes: (Array.isArray(node.nodes) ? node.nodes : []).map(summarize),
+    })
+    return page.value.regions.map((region) => ({
+      id: region.id,
+      layoutType: region.layout?.type ?? 'stack',
+      nodes: region.nodes.map(summarize),
+    }))
+  })
+
+  const validationReport = computed<LowcodeValidationReport>(() => {
+    if (!page.value) return { errors: [], warnings: [] }
+    const errors: LowcodeSchemaIssue[] = []
+    // validateLowcodePageSchema 是纯校验（不改输入、value 返回原引用），无需深拷贝防御
+    const structural = validateLowcodePageSchema(page.value)
+    if (!structural.ok) errors.push(...structural.issues)
+    const { blocking, advisories } = checkSchemaAgainstRegistry(page.value)
+    errors.push(...blocking)
+    return { errors, warnings: advisories }
+  })
+
+  const byteSize = computed(() => (page.value ? utf8ByteLength(JSON.stringify(page.value)) : 0))
+
+  function toJson(): string {
+    if (!page.value) throw new Error('页面未初始化：请先从模板新建')
+    // 3.1 升版判据：出现容器节点即声明 3.1，纯 3.0 文档保持原版本（字节兼容）
+    return JSON.stringify(upgradeSchemaVersion(page.value as { schemaVersion: string }))
+  }
+
+  function loadFromJson(text: string): { ok: boolean; message: string } {
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(text)
+    } catch {
+      return { ok: false, message: '草稿不是合法 JSON' }
+    }
+    const result = validateLowcodePageSchema(parsed)
+    if (!result.ok) {
+      return { ok: false, message: `草稿未通过 Schema 校验（${result.issues.length} 个问题），已拒绝载入` }
+    }
+    page.value = clonePage(result.value)
+    history.value = []
+    future.value = []
+    lastCoalesceKey = null
+    savedSnapshot = page.value
+    dirty.value = false
+    selectedRegionId.value = page.value.regions[0]?.id ?? null
+    selectedNodeId.value = null
+    return { ok: true, message: '草稿已载入' }
+  }
+
+  return {
+    page,
+    dirty,
+    selectedRegionId,
+    selectedNodeId,
+    selectedNode,
+    nodeSummaries,
+    validationReport,
+    byteSize,
+    canUndo,
+    canRedo,
+    instantiateFromTemplate,
+    addNode,
+    removeNode,
+    duplicateNode,
+    moveNode,
+    moveNodeTo,
+    updateNodeProps,
+    updateNodeStyle,
+    updateNodeVisibleWhen,
+    updatePageMeta,
+    updatePageKey,
+    pageActions,
+    bindNodeEvent,
+    unbindNodeEvent,
+    upsertAction,
+    removeAction,
+    pageDataBindings,
+    upsertDataBinding,
+    removeDataBinding,
+    undo,
+    redo,
+    markSaved,
+    toJson,
+    loadFromJson,
+  }
+}
+
+export type LowcodeDocumentStore = ReturnType<typeof useLowcodeDocument>

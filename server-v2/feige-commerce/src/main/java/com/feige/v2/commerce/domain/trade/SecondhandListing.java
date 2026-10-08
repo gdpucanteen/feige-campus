@@ -22,6 +22,10 @@ import com.feige.v2.kernel.money.Money;
  *
  * <p>价格是服务端事实：{@link #price()} 是下单时唯一可信的金额来源，客户端金额只用于
  * 与它比对（不一致即 {@code CONFLICT}），绝不被当作交易金额写入订单。
+ *
+ * <p>{@code anonymous} 是展示口径：匿名商品在前台以服务端按 (卖家, 学校) 生成的稳定别名出现，
+ * 真实 {@code sellerId} 只对卖家本人、管理员与后台审计暴露；匿名不改变权限、风控与审计归属
+ * （执行文档 §1.1），因此订单、配额与信用分全部记在真实主体名下。
  */
 public record SecondhandListing(
         PublicId listingId,
@@ -34,6 +38,7 @@ public record SecondhandListing(
         String category,
         List<PublicId> mediaIds,
         ContactPolicy contactPolicy,
+        boolean anonymous,
         State state,
         long viewCount,
         Instant createdAt,
@@ -73,11 +78,16 @@ public record SecondhandListing(
         Invariant.check(version >= 1, ErrorCode.VALIDATION_FAILED, "商品版本必须从 1 起: " + version);
     }
 
-    /** 发布即上架：V2 不开放草稿保存，未发布完成的商品不存在可攻击面。 */
+    /**
+     * 发布：是否先入审核队列由全局设置的审核开关决定（配置驱动，执行文档阶段 5.8）。
+     * 开关关闭 = 发布即上架（V18 以来的行为）；开启 = REVIEWING，等管理员决策。
+     * V2 仍不开放草稿保存：未提交的编辑不存在落库形态，"先发一条 DRAFT 再改"的可探测中间态没有入口。
+     */
     public static SecondhandListing publish(NewListing spec) {
+        State initial = spec.reviewRequired() ? State.REVIEWING : State.ON_SALE;
         return new SecondhandListing(spec.listingId(), spec.tenantId(), spec.sellerId(), spec.title(),
                 spec.description(), spec.conditionLevel(), spec.price(), spec.category(), spec.mediaIds(),
-                spec.contactPolicy(), State.ON_SALE, 0L, spec.createdAt(), spec.createdAt(), 1L);
+                spec.contactPolicy(), spec.anonymous(), initial, 0L, spec.createdAt(), spec.createdAt(), 1L);
     }
 
     public record NewListing(
@@ -91,6 +101,8 @@ public record SecondhandListing(
             String category,
             List<PublicId> mediaIds,
             ContactPolicy contactPolicy,
+            boolean anonymous,
+            boolean reviewRequired,
             Instant createdAt) {
 
         /** 集合分量进聚合前一律复制：商品图片清单是调用方递进来的 ArrayList，不复制就是可被改写的聚合。 */
@@ -120,6 +132,72 @@ public record SecondhandListing(
         return with(State.REMOVED, at);
     }
 
+    /**
+     * 审核通过：REVIEWING → ON_SALE（V43）。条件迁移与下架/售出同一套 CAS 规约，
+     * 并发双审只有一方成功。
+     */
+    public SecondhandListing approveReview(Instant at) {
+        requireConditional(State.REVIEWING, version, State.ON_SALE, "审核通过");
+        return with(State.ON_SALE, at);
+    }
+
+    /**
+     * 审核驳回：REVIEWING → REJECTED（终态，重发走新发布）。理由必填，随决策记录落库。
+     */
+    public SecondhandListing rejectReview(String reason, Instant at) {
+        Invariant.requireText(reason, ErrorCode.VALIDATION_FAILED, "驳回必须写明理由");
+        requireConditional(State.REVIEWING, version, State.REJECTED, "审核驳回");
+        return with(State.REJECTED, at);
+    }
+
+    /**
+     * 卖家编辑在售商品（契约 {@code updateSecondhandListing}，V65 批次）。
+     *
+     * <p>只允许 {@code ON_SALE} 商品进入编辑（{@code LOCKED}/终态/审核中一律 {@code CONFLICT}）——
+     * 编辑改变的是"买家此刻看到的价格与文案"，被锁定或已售出的商品没有这个"此刻"。
+     * {@link EditSpec} 的字段全可空：null = 该项不修改，聚合只覆盖显式给出的分量；
+     * 标题/成色/价格/图片等校验不在这里重复——合并结果直接走构造器，同一套不变式自动生效。
+     *
+     * <p>{@code nextState} 是审核开关的裁决结果（{@code ON_SALE} 保持在架，{@code REVIEWING}
+     * 重新过审），由应用服务按租户设置计算；本方法只校验"ON_SALE → nextState"这一条迁移
+     * 合法（{@code canMoveTo} 的编辑重审通道）。与下架/售出同规约：
+     * {@code expectedState + expectVersion} 不匹配即并发失败，不做读—改—写。
+     */
+    public SecondhandListing edit(EditSpec spec, State expectedState, long expectVersion, Instant at) {
+        Objects.requireNonNull(spec, "spec");
+        requireConditional(expectedState, expectVersion, spec.nextState(), "编辑商品");
+        return new SecondhandListing(listingId, tenantId, sellerId,
+                spec.title() != null ? spec.title() : title,
+                spec.description() != null ? spec.description() : description,
+                spec.conditionLevel() != null ? spec.conditionLevel() : conditionLevel,
+                spec.price() != null ? spec.price() : price,
+                spec.category() != null ? spec.category() : category,
+                spec.mediaIds() != null ? spec.mediaIds() : mediaIds,
+                spec.contactPolicy() != null ? spec.contactPolicy() : contactPolicy,
+                spec.anonymous() != null ? spec.anonymous() : anonymous,
+                spec.nextState(), viewCount, createdAt, at, version + 1);
+    }
+
+    /**
+     * 编辑命令：字段全可空（null = 不改），只有 {@code nextState} 必填——
+     * 是否重审不是请求方可表达的选择，而是租户审核开关的裁决输出。
+     */
+    public record EditSpec(String title, String description, ConditionLevel conditionLevel, Money price,
+                           String category, List<PublicId> mediaIds, ContactPolicy contactPolicy,
+                           Boolean anonymous, State nextState) {
+
+        /** 集合分量进聚合前一律复制；null 语义是"不改图片"，与"清空图片"严格区分。 */
+        public EditSpec {
+            mediaIds = mediaIds == null ? null : List.copyOf(mediaIds);
+        }
+
+        /** 除 nextState 外一个字段都没给：编辑必须有可生效的修改，全 null 由应用层 400。 */
+        public boolean changesNothing() {
+            return title == null && description == null && conditionLevel == null && price == null
+                    && category == null && mediaIds == null && contactPolicy == null && anonymous == null;
+        }
+    }
+
     private void requireConditional(State expectedState, long expectVersion, State target, String action) {
         if (version != expectVersion) {
             throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of(
@@ -135,7 +213,7 @@ public record SecondhandListing(
 
     private SecondhandListing with(State nextState, Instant at) {
         return new SecondhandListing(listingId, tenantId, sellerId, title, description, conditionLevel, price,
-                category, mediaIds, contactPolicy, nextState, viewCount, createdAt,
+                category, mediaIds, contactPolicy, anonymous, nextState, viewCount, createdAt,
                 at == null ? updatedAt : at, version + 1);
     }
 
@@ -161,16 +239,24 @@ public record SecondhandListing(
         return instant.truncatedTo(ChronoUnit.MICROS);
     }
 
-    /** 商品生命周期（契约 {@code SecondhandListing.state}；DRAFT 保留给后续草稿能力，当前无入口）。 */
+    /**
+     * 商品生命周期（契约 {@code SecondhandListing.state}）。DRAFT 保留给后续草稿能力，当前无入口；
+     * REVIEWING/REJECTED 由审核开关（全局设置 moderation.reviewEnabled）驱动的发布路径产生。
+     */
     public enum State {
-        DRAFT, ON_SALE, LOCKED, SOLD, REMOVED;
+        DRAFT, REVIEWING, ON_SALE, LOCKED, SOLD, REMOVED, REJECTED;
 
         public boolean canMoveTo(State target) {
             return switch (this) {
                 case DRAFT -> target == ON_SALE || target == REMOVED;
+                // 待审核：管理员通过→上架、驳回→拒绝（终态）；卖家可在审核前主动下架撤回
+                case REVIEWING -> target == ON_SALE || target == REJECTED || target == REMOVED;
+                // ON_SALE → ON_SALE 是编辑自环（改价/改文不换态），ON_SALE → REVIEWING 是
+                // 编辑重审通道（V65 批次）：租户开启商品审核后，卖家编辑在售商品会回到审核队列，
+                // 审核通过前校内列表不可见。该迁移只由 edit 用例产生，不影响下架/售出/加锁路径。
                 case ON_SALE, LOCKED -> target == LOCKED || target == SOLD || target == REMOVED
-                        || target == ON_SALE;
-                case SOLD, REMOVED -> false;
+                        || target == ON_SALE || (this == ON_SALE && target == REVIEWING);
+                case SOLD, REMOVED, REJECTED -> false;
             };
         }
 
@@ -178,11 +264,17 @@ public record SecondhandListing(
          * 是否属于"校内任何人可读详情"的状态。
          *
          * <p>{@code LOCKED}/{@code SOLD} 仍然公开可读：买家从历史订单点进商品是他自己的事实，
-         * 返回 404 等于告诉他"这单买的东西不存在"。只有从未对外发布过的 {@code DRAFT}
-         * 与卖家主动退出的 {@code REMOVED} 收回到卖家本人（及管理员）。
+         * 返回 404 等于告诉他"这单买的东西不存在"。只有从未对外发布过的 {@code DRAFT}、
+         * 等审核的 {@code REVIEWING}、被驳回的 {@code REJECTED} 与卖家主动退出的
+         * {@code REMOVED} 收回到卖家本人（及管理员）。
          */
         public boolean publiclyVisible() {
-            return this != DRAFT && this != REMOVED;
+            return this != DRAFT && this != REMOVED && this != REVIEWING && this != REJECTED;
+        }
+
+        /** 是否计入卖家在线额度：只有真实在架的两态占额度（审核中/被拒不占，见 V43）。 */
+        public boolean countsTowardQuota() {
+            return this == ON_SALE || this == LOCKED;
         }
     }
 

@@ -24,6 +24,38 @@ export const STUDENT_VERIFY_FAMILY: ReadonlySet<string> = new Set([
 
 export const STUDENT_VERIFY_GUIDE_TEXT = '完成学生认证后可查看'
 
+/** 认证家族：命中即说明"会话缺失/失效"，页面应给"去登录"引导而不是无意义的重试。 */
+const AUTH_FAMILY: ReadonlySet<string> = new Set([
+  'TENANT_CONTEXT_MISSING',
+  'AUTH_TOKEN_MISSING',
+  'AUTH_TOKEN_EXPIRED',
+  'AUTH_TOKEN_REVOKED',
+  'AUTH_REFRESH_REPLAY',
+  'AUTH_INVALID_CREDENTIALS',
+])
+
+export type PageErrorKind = 'auth' | 'error'
+
+/**
+ * 页面错误分类：认证家族返回 kind='auth'（文案固定为登录引导），
+ * 其余保持 errorTextOf 的文案口径。供 FeigeErrorPhase 渲染分支使用。
+ */
+export function describePageError(error: unknown, fallback = '请求失败，请稍后重试'): { text: string; kind: PageErrorKind } {
+  if (error instanceof V2ApiError) {
+    const isAuth = error.httpStatus === 401 || AUTH_FAMILY.has(error.code)
+    if (isAuth) {
+      // TENANT_CONTEXT_MISSING 是"根本没带令牌"的内部口径，原文太术语化；
+      // 其余（如"登录已过期"）透出服务端文案；都没有时用登录引导兜底
+      if (error.code === 'TENANT_CONTEXT_MISSING') {
+        return { text: '登录后即可查看内容，请先登录', kind: 'auth' }
+      }
+      const serverText = error.envelope && error.message ? error.message : ''
+      return { text: serverText || '登录后即可查看内容，请先登录', kind: 'auth' }
+    }
+  }
+  return { text: errorTextOf(error, fallback), kind: 'error' }
+}
+
 /** 按服务端错误码渲染文案：稳定码优先，契约信封 message 兜底，非信封错误保守描述。 */
 export function errorTextOf(error: unknown, fallback = '请求失败，请稍后重试'): string {
   if (error instanceof V2ApiError) {
@@ -66,6 +98,26 @@ export function formatDateTime(value: string | undefined): string {
   if (Number.isNaN(parsed.getTime())) return ''
   const pad = (part: number): string => part.toString().padStart(2, '0')
   return `${parsed.getFullYear()}-${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())} ${pad(parsed.getHours())}:${pad(parsed.getMinutes())}`
+}
+
+/**
+ * Threads 式相对时间（中文口径，2026-10-07 实测 threads.com：`13小时`/`3天`——
+ * 数字与单位间不留空格、不用 h/m/d 拉丁缩写）。7 天内相对化，跨年带年份。
+ * 无法解析的输入如实返回空串。
+ */
+export function relativeTimeCn(value: string | undefined): string {
+  if (!value) return ''
+  const then = Date.parse(value)
+  if (!Number.isFinite(then)) return ''
+  const diff = Date.now() - then
+  if (diff < 60_000) return '刚刚'
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}分钟`
+  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}小时`
+  if (diff < 7 * 86_400_000) return `${Math.floor(diff / 86_400_000)}天`
+  const date = new Date(then)
+  const now = new Date()
+  if (date.getFullYear() === now.getFullYear()) return `${date.getMonth() + 1}月${date.getDate()}日`
+  return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`
 }
 
 /**

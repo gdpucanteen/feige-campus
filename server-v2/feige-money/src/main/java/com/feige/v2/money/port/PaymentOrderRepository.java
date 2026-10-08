@@ -48,4 +48,11 @@ public interface PaymentOrderRepository {
     List<PublicId> findPaidBetween(long tenantId, Instant from, Instant to, int limit);
 
     CursorPage<PaymentOrder> findByUser(long tenantId, PublicId userId, String cursor, int pageSize);
+
+    /**
+     * 同一业务订单（bizType+bizId）名下尚未终结（非 final 态）的支付单，
+     * 受理闸用它拒绝重复下单（fullaudit-20261006 D-FA-012）。bizId 为 null 的业务
+     * （部分充值形态）不在查询范围。
+     */
+    List<PaymentOrder> findLiveByBiz(long tenantId, String bizType, PublicId bizId);
 }

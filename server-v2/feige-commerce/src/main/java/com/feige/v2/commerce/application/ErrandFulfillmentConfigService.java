@@ -69,9 +69,12 @@ public class ErrandFulfillmentConfigService {
         }
 
         private static ErrandEvidenceRequirement requireEnum(String raw) {
+            if (raw == null) {
+                throw ErrorCode.VALIDATION_FAILED.of("证据策略词表非法: null");
+            }
             try {
-                return ErrandEvidenceRequirement.valueOf(Objects.requireNonNull(raw, "requirement"));
-            } catch (IllegalArgumentException | NullPointerException unknown) {
+                return ErrandEvidenceRequirement.valueOf(raw);
+            } catch (IllegalArgumentException unknown) {
                 throw ErrorCode.VALIDATION_FAILED.of("证据策略词表非法: " + raw);
             }
         }

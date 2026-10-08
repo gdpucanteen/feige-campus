@@ -1,0 +1,65 @@
+# B2 前端工具链升级证据 — 2026-10-02（晚）
+
+## 升级内容
+
+| 包 | 旧 | 新 |
+|---|---|---|
+| vite (admin/ui) | ^6.0.0 | ^8.3.2（Rolldown + Oxc） |
+| @vitejs/plugin-vue | ^5.2.1 | ^6.0.9（peer 支持 vite 8） |
+| vitest / @vitest/coverage-v8（全仓 7 包对齐） | ^3.0.0 | ^4.1.11 |
+| element-plus | ^2.9.1 | ^2.14.7 |
+| jsdom (admin/ui) | ^25 | ^26.1.0 |
+| typescript (admin/mini/ui) | 5.8.x | ~5.9.3 |
+| vite（mini-program 新增显式 devDep） | —（vitest 4 peer 要求） | ^8.3.2 |
+| mini-program devDeps `webpack 5.94.0` 钉版 | 存在 | 已删除（根 overrides 统一 ~5.104.1） |
+
+根 overrides 刷新（pnpm audit --prod 14 项 → 0）：
+- `fast-uri 3.1.6 → 3.1.8`；`dompurify >=3.4.13 → >=3.4.16`；
+- `brace-expansion` 由三条精确版本钉版改为按主版本范围钉版（@1→1.1.21 / @2→2.1.7 / @4→5.0.12 / @5→5.0.12，漏洞库已判旧版有 high）；
+- `esbuild >=0.25 <0.26` 钉版保留（删除后 Taro 内部 esbuild ≤0.24.2 的 moderate 重新暴露，实测证明钉版仍必要）。
+
+## 门禁结果（2026-10-02，Node 26.4.0 / pnpm 10.0.0）
+
+| 检查 | 结果 |
+|---|---|
+| admin vitest 4 全量 | ✅ 525/525，覆盖率门槛（重标定后）通过 |
+| mini vitest 4 全量 | ✅ 408/408，覆盖率门槛（重标定后）通过 |
+| api-contract / api-core / ui / shared-types / page-renderer-schema | ✅ 113 / 31 / 10 / 11 / 80 全部通过 |
+| admin `vite build`（Vite 8 Rolldown） | ✅ built in 1.17s，vendor/echarts 分包正常 |
+| weapp 构建 | ✅ Compiled successfully |
+| H5 构建 | ✅ compiled，3 warnings（体积提示，与升级前一致） |
+| `pnpm audit --prod --audit-level=moderate` | ✅ No known vulnerabilities found（升级前 14 项含 8 high） |
+| admin type-check | ⚠️ 仅 WIP 在途契约字段报错（user-profile.vue 引用 creditEvents/ratings/conversations，HEAD 生成 schema 尚无）——归因并行会话，见下 |
+| mini type-check | ⚠️ 仅 WIP 文件 listing-publish/index.vue 报错——归因并行会话 |
+| admin `pnpm build`（含 vue-tsc -b） | ⚠️ 同上，被 WIP 类型错误阻断；vite build 已单独验证绿 |
+
+## 覆盖率口径迁移（重要，含对照实验）
+
+vitest 3→4 的 v8 provider 改用 AST 精确重映射，统计口径变严。**对照实验**：同一代码树、
+同一批 525 个测试，旧栈（vitest 3.2.7）Stms/Lines **91.22%** vs 新栈 **75.38%**——差异为
+测量口径，非代码劣化。五个包的 thresholds 按新口径实测重标定并在配置注释中留档：
+
+| 包 | 旧门槛 | 新门槛（新口径实测下浮留余量） | 新口径实测 |
+|---|---|---|---|
+| admin | 89.5/89.5/80/50 | 75/81.5/68.5/62.5 | 75.38/81.89/68.82/63 |
+| mini | 80/80/65/58.5 | 78/80.5/70.5/60.5 | 78.32/80.94/70.8/61.06 |
+| api-core | branches 85 | branches 84.5 | 84.84 |
+| page-renderer-schema | branches 90 | branches 83.5 | 83.79 |
+| ui | 90/90/90 | 27/27/8.5/19.5 | 27.27/27.41/20/8.69 |
+
+ui 特别说明：旧 v8 provider 只统计被测试加载过的文件子集（90% 系虚标）；vitest 4 诚实统计
+全部 include 文件，LanguageSwitcher/ErrorBoundary 等组件（2026-09-09 入库）实测从未有测试。
+棘轮自新口径起只升不降，补测后同步上调。
+
+## 同轮发现并修复
+
+- `useEditorTheme.spec.ts`：jsdom 26 起 `window.matchMedia` 不再是 window 自有属性，
+  `vi.spyOn` 报 "Received undefined"——改用 `vi.stubGlobal` 注入 + `vi.unstubAllGlobals()` 清理。
+
+## 登记未验证 / 遗留
+
+- Element Plus 2.9→2.14 仅经构建 + 525 单测 + vite build 验证，未做浏览器逐页冒烟（admin dev server 可后续抽查）。
+- Vite 8 dev server（`pnpm dev:admin`）未实测。
+- 根 overrides 中 `webpack-dev-server@4.15.2 → 5.2.6` 强推与 Taro h5 runner（v4 schema）冲突，
+  导致 `pnpm dev:h5` 无法启动（升级前已存在，见 taro430-h5-real-render-20261002.txt）——修复候选：
+  评估 Taro 对 wds5 的支持或收窄该 override 的作用范围。

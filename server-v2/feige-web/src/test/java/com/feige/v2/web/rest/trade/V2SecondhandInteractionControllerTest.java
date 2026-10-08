@@ -1,0 +1,286 @@
+package com.feige.v2.web.rest.trade;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+
+import com.feige.v2.commerce.application.SecondhandListingApplicationService;
+import com.feige.v2.commerce.application.SecondhandListingCommentApplicationService;
+import com.feige.v2.commerce.application.SecondhandListingWantApplicationService;
+import com.feige.v2.commerce.application.SecondhandSellerSummaryApplicationService;
+import com.feige.v2.commerce.domain.trade.SecondhandListing;
+import com.feige.v2.commerce.domain.trade.SecondhandListingComment;
+import com.feige.v2.contracts.access.VerificationStatus;
+import com.feige.v2.contracts.identity.AuthorSnapshot;
+import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.money.Money;
+import com.feige.v2.kernel.pagination.CursorPage;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.test.web.servlet.MockMvc;
+
+/**
+ * 二手互动面（V65 批次）的线上 JSON 形状：want 三态、留言列表/发表/删除、卖家概览、用户橱窗。
+ * 业务规则在应用服务内裁决（应用层测试覆盖），这里证明"线上形状与契约一致"：
+ * {@code tenantId}/{@code listingId} 是十进制/UUID 字符串、匿名留言作者换成稳定别名、
+ * {@code ratingAverage} 无评分时整个键缺席（non_null 序列化）。
+ */
+@DisplayName("二手互动面的 REST 交付面")
+class V2SecondhandInteractionControllerTest {
+
+    private static final String IDEMPOTENT = "interaction-0001";
+
+    private final SecondhandListingWantApplicationService wants =
+            mock(SecondhandListingWantApplicationService.class);
+    private final SecondhandListingCommentApplicationService comments =
+            mock(SecondhandListingCommentApplicationService.class);
+    private final SecondhandSellerSummaryApplicationService sellerSummaries =
+            mock(SecondhandSellerSummaryApplicationService.class);
+    private final SecondhandListingApplicationService listings =
+            mock(SecondhandListingApplicationService.class);
+    private final com.feige.v2.content.port.AuthorQueryPort authors =
+            mock(com.feige.v2.content.port.AuthorQueryPort.class);
+    private MockMvc mvc;
+
+    private final PublicId commenter = PublicId.random();
+    private final PublicId anonymousCommenter = PublicId.random();
+
+    @BeforeEach
+    void setUp() {
+        mvc = V2TradeEndpointHarness.mvc(new V2SecondhandInteractionController(wants, comments, sellerSummaries,
+                listings, authors));
+    }
+
+    /** 指定方法已被调用的次数：400 类失败用例用它断言"交互次数不增长"（Mockito 无按方法计数的现成 API）。 */
+    private static int invocationCount(Object mock, String methodName) {
+        return (int) org.mockito.Mockito.mockingDetails(mock).getInvocations().stream()
+                .filter(invocation -> invocation.getMethod().getName().equals(methodName))
+                .count();
+    }
+
+    @Test
+    @DisplayName("POST want：200 + SecondhandWantState 形状；缺 Idempotency-Key 400")
+    void wantReturnsContractShapeAndRequiresKey() throws Exception {
+        when(wants.want(any(), any())).thenReturn(new SecondhandListingWantApplicationService.WantState(
+                V2TradeEndpointHarness.LISTING, true, 12L));
+
+        mvc.perform(post("/api/v2/secondhand/listings/" + V2TradeEndpointHarness.LISTING.value() + "/want")
+                        .header("Authorization", "Bearer stranger-token")
+                        .header("Idempotency-Key", IDEMPOTENT))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.listingId").value(V2TradeEndpointHarness.LISTING.value()))
+                .andExpect(jsonPath("$.wanted").value(true))
+                .andExpect(jsonPath("$.wantCount").value(12));
+
+        ArgumentCaptor<ActiveTenant> actor = ArgumentCaptor.forClass(ActiveTenant.class);
+        verify(wants).want(actor.capture(), org.mockito.ArgumentMatchers.eq(V2TradeEndpointHarness.LISTING));
+        assertThat(actor.getValue().tenantId()).as("租户取自签名态").isEqualTo(V2TradeEndpointHarness.TENANT);
+
+        // 缺键探测放在成功用例之后也不影响判定：键缺失时交互次数不增长
+        int before = invocationCount(wants, "want");
+        mvc.perform(post("/api/v2/secondhand/listings/" + V2TradeEndpointHarness.LISTING.value() + "/want")
+                        .header("Authorization", "Bearer stranger-token"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        org.mockito.Mockito.verify(wants, org.mockito.Mockito.times(before)).want(any(), any());
+    }
+
+    @Test
+    @DisplayName("GET/DELETE want：同一形状；DELETE 后 wanted=false；非法路径 ID 400 不进领域")
+    void wantStateAndUnwantShareShape() throws Exception {
+        when(wants.stateOf(any(), any())).thenReturn(new SecondhandListingWantApplicationService.WantState(
+                V2TradeEndpointHarness.LISTING, true, 3L));
+        when(wants.unwant(any(), any())).thenReturn(new SecondhandListingWantApplicationService.WantState(
+                V2TradeEndpointHarness.LISTING, false, 2L));
+
+        mvc.perform(get("/api/v2/secondhand/listings/" + V2TradeEndpointHarness.LISTING.value() + "/want")
+                        .header("Authorization", "Bearer stranger-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.wanted").value(true))
+                .andExpect(jsonPath("$.wantCount").value(3));
+
+        mvc.perform(delete("/api/v2/secondhand/listings/" + V2TradeEndpointHarness.LISTING.value() + "/want")
+                        .header("Authorization", "Bearer stranger-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.wanted").value(false))
+                .andExpect(jsonPath("$.wantCount").value(2));
+
+        mvc.perform(get("/api/v2/secondhand/listings/zzz-not-a-uuid/want")
+                        .header("Authorization", "Bearer stranger-token"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    }
+
+    @Test
+    @DisplayName("留言列表：CommentView 契约形状；匿名留言作者换稳定别名且 handle 缺席")
+    void commentListMasksAnonymousAuthor() throws Exception {
+        Instant at = V2TradeEndpointHarness.T0;
+        PublicId pseudonym = PublicId.random();
+        when(comments.list(any(), any(), org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.anyInt()))
+                .thenReturn(new CursorPage<>(List.of(
+                        comment(commenter, "在吗", false, at),
+                        comment(anonymousCommenter, "蹲一个低价", true, at.plusSeconds(60))),
+                        V2TradeEndpointHarness.MEDIA.value(), true));
+        when(authors.findAuthor(commenter)).thenReturn(Optional.of(new AuthorSnapshot(
+                commenter, "张同学", (long) V2TradeEndpointHarness.TENANT, VerificationStatus.VERIFIED, false)));
+        when(authors.pseudonymFor(anonymousCommenter, V2TradeEndpointHarness.TENANT)).thenReturn(pseudonym);
+
+        mvc.perform(get("/api/v2/secondhand/listings/" + V2TradeEndpointHarness.LISTING.value() + "/comments")
+                        .header("Authorization", "Bearer stranger-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").isString())
+                .andExpect(jsonPath("$.items[0].listingId").value(V2TradeEndpointHarness.LISTING.value()))
+                .andExpect(jsonPath("$.items[0].author.authorId").value(commenter.value()))
+                .andExpect(jsonPath("$.items[0].author.handle").value("张同学"))
+                .andExpect(jsonPath("$.items[0].author.verification").value("VERIFIED"))
+                .andExpect(jsonPath("$.items[0].body").value("在吗"))
+                .andExpect(jsonPath("$.items[0].anonymous").value(false))
+                .andExpect(jsonPath("$.items[0].createdAt").value(V2TradeEndpointHarness.ISO_T0))
+                // 匿名留言：真实作者 ID 不出门，handle 整个键缺席（non_null）
+                .andExpect(jsonPath("$.items[1].author.authorId").value(pseudonym.value()))
+                .andExpect(jsonPath("$.items[1].author.handle").doesNotExist())
+                .andExpect(jsonPath("$.items[1].author.verification").value("VERIFIED"))
+                .andExpect(jsonPath("$.items[1].anonymous").value(true))
+                .andExpect(jsonPath("$.nextCursor").value(V2TradeEndpointHarness.MEDIA.value()))
+                .andExpect(jsonPath("$.hasMore").value(true));
+    }
+
+    @Test
+    @DisplayName("POST 留言：201 + 契约形状；缺 Idempotency-Key 400")
+    void createCommentReturns201AndRequiresKey() throws Exception {
+        when(comments.post(any(), any(), org.mockito.ArgumentMatchers.eq("还能再便宜吗"),
+                org.mockito.ArgumentMatchers.eq(false)))
+                .thenReturn(comment(commenter, "还能再便宜吗", false, V2TradeEndpointHarness.T0));
+
+        mvc.perform(post("/api/v2/secondhand/listings/" + V2TradeEndpointHarness.LISTING.value() + "/comments")
+                        .header("Authorization", "Bearer stranger-token")
+                        .header("Idempotency-Key", IDEMPOTENT)
+                        .contentType("application/json")
+                        .content("{\"body\":\"还能再便宜吗\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.body").value("还能再便宜吗"))
+                .andExpect(jsonPath("$.author.authorId").value(commenter.value()))
+                .andExpect(jsonPath("$.listingId").value(V2TradeEndpointHarness.LISTING.value()));
+
+        int before = invocationCount(comments, "post");
+        mvc.perform(post("/api/v2/secondhand/listings/" + V2TradeEndpointHarness.LISTING.value() + "/comments")
+                        .header("Authorization", "Bearer stranger-token")
+                        .contentType("application/json").content("{\"body\":\"x\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        org.mockito.Mockito.verify(comments, org.mockito.Mockito.times(before))
+                .post(any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean());
+    }
+
+    @Test
+    @DisplayName("DELETE 留言：204；应用服务的幂等收口原样可达")
+    void deleteCommentReturns204() throws Exception {
+        mvc.perform(delete("/api/v2/secondhand/listing-comments/" + PublicId.random().value())
+                        .header("Authorization", "Bearer stranger-token"))
+                .andExpect(status().isNoContent());
+
+        verify(comments).delete(any(), any());
+    }
+
+    @Test
+    @DisplayName("卖家概览：SecondhandSellerSummary 形状；无评分时 ratingAverage 键缺席")
+    void sellerSummaryShape() throws Exception {
+        when(sellerSummaries.summaryOf(any(), any())).thenReturn(
+                new SecondhandSellerSummaryApplicationService.SellerSummary(V2TradeEndpointHarness.SELLER,
+                        7L, 88, 2L));
+
+        mvc.perform(get("/api/v2/secondhand/sellers/" + V2TradeEndpointHarness.SELLER.value() + "/summary")
+                        .header("Authorization", "Bearer stranger-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.sellerUserId").value(V2TradeEndpointHarness.SELLER.value()))
+                .andExpect(jsonPath("$.soldCount").value(7))
+                .andExpect(jsonPath("$.ratingAverage").value(88))
+                .andExpect(jsonPath("$.ratingCount").value(2));
+
+        when(sellerSummaries.summaryOf(any(), any())).thenReturn(
+                new SecondhandSellerSummaryApplicationService.SellerSummary(V2TradeEndpointHarness.SELLER,
+                        0L, null, 0L));
+        mvc.perform(get("/api/v2/secondhand/sellers/" + V2TradeEndpointHarness.SELLER.value() + "/summary")
+                        .header("Authorization", "Bearer stranger-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ratingAverage").doesNotExist())
+                .andExpect(jsonPath("$.ratingCount").value(0));
+    }
+
+    @Test
+    @DisplayName("用户橱窗：ListingPage 形状复用（同契约 SecondhandListing），wantCount 批量携带")
+    void userListingsShape() throws Exception {
+        when(authors.findAuthor(V2TradeEndpointHarness.SELLER)).thenReturn(Optional.of(new AuthorSnapshot(
+                V2TradeEndpointHarness.SELLER, "卖家昵称", (long) V2TradeEndpointHarness.TENANT,
+                VerificationStatus.VERIFIED, false)));
+        when(listings.showcase(any(), any(), any())).thenReturn(new CursorPage<>(
+                List.of(listing()), V2TradeEndpointHarness.MEDIA.value(), true));
+
+        mvc.perform(get("/api/v2/users/" + V2TradeEndpointHarness.SELLER.value() + "/listings")
+                        .header("Authorization", "Bearer stranger-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value(V2TradeEndpointHarness.LISTING.value()))
+                .andExpect(jsonPath("$.items[0].seller.authorId").value(V2TradeEndpointHarness.SELLER.value()))
+                .andExpect(jsonPath("$.items[0].seller.handle").value("卖家昵称"))
+                .andExpect(jsonPath("$.items[0].wantCount").value(0))
+                .andExpect(jsonPath("$.nextCursor").value(V2TradeEndpointHarness.MEDIA.value()))
+                .andExpect(jsonPath("$.hasMore").value(true));
+
+        ArgumentCaptor<ActiveTenant> viewer = ArgumentCaptor.forClass(ActiveTenant.class);
+        verify(listings).showcase(viewer.capture(), org.mockito.ArgumentMatchers.eq(V2TradeEndpointHarness.SELLER),
+                any());
+        assertThat(viewer.getValue().tenantId()).as("橱窗只在该租户内取候选").isEqualTo(V2TradeEndpointHarness.TENANT);
+    }
+
+    @Test
+    @DisplayName("用户橱窗的作者闸：作者不存在 404；归属学校与查看者租户不等 403（两者分开答）")
+    void userListingsAuthorGate() throws Exception {
+        when(authors.findAuthor(V2TradeEndpointHarness.SELLER)).thenReturn(Optional.empty());
+        mvc.perform(get("/api/v2/users/" + V2TradeEndpointHarness.SELLER.value() + "/listings")
+                        .header("Authorization", "Bearer stranger-token"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
+
+        when(authors.findAuthor(V2TradeEndpointHarness.SELLER)).thenReturn(Optional.of(new AuthorSnapshot(
+                V2TradeEndpointHarness.SELLER, "外校卖家", 202L, VerificationStatus.VERIFIED, false)));
+        mvc.perform(get("/api/v2/users/" + V2TradeEndpointHarness.SELLER.value() + "/listings")
+                        .header("Authorization", "Bearer stranger-token"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
+        verify(listings, never()).showcase(any(), any(), any());
+    }
+
+    // ------------------------------------------------------------------ 夹具
+
+    private SecondhandListingComment comment(PublicId authorId, String body, boolean anonymous, Instant at) {
+        return new SecondhandListingComment(PublicId.random(), V2TradeEndpointHarness.TENANT,
+                V2TradeEndpointHarness.LISTING, authorId, body, anonymous,
+                new SecondhandListingComment.AuthorVerification(VerificationStatus.VERIFIED,
+                        (long) V2TradeEndpointHarness.TENANT),
+                SecondhandListingComment.State.PUBLISHED, at);
+    }
+
+    private static SecondhandListing listing() {
+        Instant at = V2TradeEndpointHarness.T0;
+        return new SecondhandListing(V2TradeEndpointHarness.LISTING, V2TradeEndpointHarness.TENANT,
+                V2TradeEndpointHarness.SELLER, "橱窗里的商品", "描述", SecondhandListing.ConditionLevel.GOOD,
+                Money.ofCnyMinor(1500L), null, List.of(), SecondhandListing.ContactPolicy.DM_ONLY, false,
+                SecondhandListing.State.ON_SALE, 0L, at, at, 1L);
+    }
+}

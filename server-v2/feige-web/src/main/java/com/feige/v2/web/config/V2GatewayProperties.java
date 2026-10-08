@@ -49,6 +49,7 @@ public record V2GatewayProperties(String minimumClientVersion,
      */
     private static final List<String> DEFAULT_PUBLIC_PATHS = List.of(
             "/api/v2/auth/register", "/api/v2/auth/login", "/api/v2/auth/refresh",
+            "/api/v2/auth/wechat/session",
             "/api/v2/callbacks/", "/api/v2/health/", "/actuator/",
             "/api/v2/ws/chat");
 

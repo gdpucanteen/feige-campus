@@ -45,6 +45,8 @@ class JooqContentSummaryQueryTest {
     private static final Field<byte[]> PSEUDONYM = field(name("author_pseudonym_id"), byte[].class);
     private static final Field<Long> POLICY_VERSION = field(name("policy_version"), Long.class);
     private static final Field<byte[]> BODY = field(name("body_ciphertext"), byte[].class);
+    /** 与主实现 select 的首图子查询同别名：RecordingDatabase 按列名回填。 */
+    private static final Field<byte[]> FIRST_MEDIA = field(name("first_media_id"), byte[].class);
 
     private static final Instant NOW = Instant.parse("2026-09-19T02:00:00Z");
     private static final long TENANT = 100L;
@@ -100,10 +102,10 @@ class JooqContentSummaryQueryTest {
     }
 
     private void enqueueContent(boolean anonymous, byte[] body) {
-        db.enqueueRows(new Field<?>[] {ID, TENANT_ID, AUTHOR_ID, ANONYMOUS, PSEUDONYM, POLICY_VERSION, BODY},
+        db.enqueueRows(new Field<?>[] {ID, TENANT_ID, AUTHOR_ID, ANONYMOUS, PSEUDONYM, POLICY_VERSION, BODY, FIRST_MEDIA},
                 new Object[] {UuidBytes.toBytes(PublicId.random().uuid()), TENANT,
                         UuidBytes.toBytes(PublicId.random().uuid()), anonymous,
-                        anonymous ? UuidBytes.toBytes(PublicId.random().uuid()) : null, 7L, body});
+                        anonymous ? UuidBytes.toBytes(PublicId.random().uuid()) : null, 7L, body, null});
     }
 
     private ViewerAccess viewer() {
@@ -116,9 +118,9 @@ class JooqContentSummaryQueryTest {
     void allowedSummaryReturnsFullBody() {
         PublicId contentId = PublicId.random();
         byte[] body = CIPHER.encrypt("全文正文，不得截断", JooqContentSummaryQuery.contentBodyAad(contentId));
-        db.enqueueRows(new Field<?>[] {ID, TENANT_ID, AUTHOR_ID, ANONYMOUS, PSEUDONYM, POLICY_VERSION, BODY},
+        db.enqueueRows(new Field<?>[] {ID, TENANT_ID, AUTHOR_ID, ANONYMOUS, PSEUDONYM, POLICY_VERSION, BODY, FIRST_MEDIA},
                 new Object[] {UuidBytes.toBytes(contentId.uuid()), TENANT,
-                        UuidBytes.toBytes(PublicId.random().uuid()), false, null, 7L, body});
+                        UuidBytes.toBytes(PublicId.random().uuid()), false, null, 7L, body, null});
 
         ContentSummary summary = queryWith(AccessDecision.allow()).summaryFor(viewer(), contentId);
 
@@ -134,10 +136,10 @@ class JooqContentSummaryQueryTest {
     void anonymousSummaryExposesPseudonym() {
         PublicId contentId = PublicId.random();
         byte[] body = CIPHER.encrypt("匿名正文", JooqContentSummaryQuery.contentBodyAad(contentId));
-        db.enqueueRows(new Field<?>[] {ID, TENANT_ID, AUTHOR_ID, ANONYMOUS, PSEUDONYM, POLICY_VERSION, BODY},
+        db.enqueueRows(new Field<?>[] {ID, TENANT_ID, AUTHOR_ID, ANONYMOUS, PSEUDONYM, POLICY_VERSION, BODY, FIRST_MEDIA},
                 new Object[] {UuidBytes.toBytes(contentId.uuid()), TENANT,
                         UuidBytes.toBytes(PublicId.random().uuid()), true,
-                        UuidBytes.toBytes(PublicId.random().uuid()), 7L, body});
+                        UuidBytes.toBytes(PublicId.random().uuid()), 7L, body, null});
 
         ContentSummary summary = queryWith(AccessDecision.allowWithMask()).summaryFor(viewer(), contentId);
         assertThat(summary.anonymousAuthor()).isTrue();

@@ -5,12 +5,16 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
+import com.feige.v2.commerce.domain.policy.PublishDecision;
+import com.feige.v2.commerce.domain.support.Invariant;
 import com.feige.v2.commerce.domain.support.Invariant;
 import com.feige.v2.commerce.domain.trade.SecondhandListing;
 import com.feige.v2.commerce.port.IdempotentCommandRepository;
 import com.feige.v2.commerce.port.OrderNumberGenerator;
+import com.feige.v2.commerce.domain.support.Invariant;
 import com.feige.v2.commerce.port.ReservationRepository;
 import com.feige.v2.commerce.port.SecondhandListingRepository;
+import com.feige.v2.commerce.port.SecondhandOrderRepository;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.error.ErrorCode;
@@ -54,20 +58,50 @@ public class SecondhandListingApplicationService {
     private static final int MAX_PUBLIC_PAGE_SIZE = 100;
 
     private final SecondhandListingRepository listings;
+    private final com.feige.v2.commerce.port.SecondhandOrderRepository orders;
     private final ReservationRepository reservations;
     private final IdempotentCommandRepository idempotency;
     private final OrderNumberGenerator identifiers;
     private final TimeProvider time;
+    /** 准入与额度策略（认证 + 在线额度）：发布是钱和公开面的入口，判定必须发生在聚合创建之前。 */
+    private final SecondhandPolicyApplicationService policy;
+    /** 观测端口（发布结果计数）；领域模块只见语义事件不见 Micrometer。 */
+    private final com.feige.v2.kernel.observability.V2Metrics metrics;
 
     public SecondhandListingApplicationService(SecondhandListingRepository listings,
+                                               com.feige.v2.commerce.port.SecondhandOrderRepository orders,
                                                ReservationRepository reservations,
                                                IdempotentCommandRepository idempotency,
-                                               OrderNumberGenerator identifiers, TimeProvider time) {
+                                               OrderNumberGenerator identifiers, TimeProvider time,
+                                               SecondhandPolicyApplicationService policy,
+                                               com.feige.v2.kernel.observability.V2Metrics metrics) {
         this.listings = Objects.requireNonNull(listings, "listings");
+        this.orders = Objects.requireNonNull(orders, "orders");
         this.reservations = Objects.requireNonNull(reservations, "reservations");
         this.idempotency = Objects.requireNonNull(idempotency, "idempotency");
         this.identifiers = Objects.requireNonNull(identifiers, "identifiers");
         this.time = Objects.requireNonNull(time, "time");
+        this.policy = Objects.requireNonNull(policy, "policy");
+        this.metrics = Objects.requireNonNull(metrics, "metrics");
+    }
+
+    /**
+     * 商品咨询会话的双方准入（论坛 B2 架构下沉）：卖方本人可与"已就该商品下过单"的对方
+     * 互开咨询会话，其余拒绝——校验原先散在交付层，下沉到应用层后 web 不再直依赖订单仓储。
+     */
+    public void requireConversationParty(com.feige.v2.contracts.tenant.ActiveTenant actor, PublicId listingId,
+                                         PublicId peerUserId) {
+        SecondhandListing listing = detail(actor, listingId);
+        PublicId actorId = actor.actorId();
+        boolean actorIsSeller = listing.sellerId().equals(actorId);
+        boolean peerIsSeller = listing.sellerId().equals(peerUserId);
+        boolean actorIsOrderParty = orders.existsByListingAndParty(actor.tenantId(), listingId, actorId);
+        boolean peerIsOrderParty = orders.existsByListingAndParty(actor.tenantId(), listingId, peerUserId);
+        boolean allowed = actorIsSeller
+                ? !peerIsSeller && peerIsOrderParty
+                : !actorIsSeller && peerIsSeller && actorIsOrderParty;
+        Invariant.check(allowed, ErrorCode.ACCESS_DENIED,
+                "只能就本人发布的商品与交易对方开启会话");
     }
 
     // ------------------------------------------------------------------ 命令与查询入参
@@ -78,7 +112,8 @@ public class SecondhandListingApplicationService {
      */
     public record PublishListing(long tenantId, String title, String description,
                                  SecondhandListing.ConditionLevel conditionLevel, Money price, String category,
-                                 List<PublicId> mediaIds, SecondhandListing.ContactPolicy contactPolicy) {
+                                 List<PublicId> mediaIds, SecondhandListing.ContactPolicy contactPolicy,
+                                 boolean anonymous) {
 
         public PublishListing {
             mediaIds = List.copyOf(mediaIds == null ? List.of() : mediaIds);
@@ -87,6 +122,17 @@ public class SecondhandListingApplicationService {
 
     /** 卖家下架（或管理员违规下架）命令。 */
     public record RemoveListing(long tenantId, PublicId listingId, String approvalRef) {
+    }
+
+    /**
+     * 卖家编辑命令（契约 {@code SecondhandListingUpdateRequest}，V65 批次）：字段全可空，
+     * null = 不改。没有 nextState 字段——是否重审由本服务按租户审核开关计算，
+     * 请求方无权选择"编辑后要不要过审"。
+     */
+    public record UpdateListing(long tenantId, PublicId listingId, String title, String description,
+                                SecondhandListing.ConditionLevel conditionLevel, Long priceAmountMinor,
+                                String currency, String category, java.util.List<PublicId> mediaIds,
+                                SecondhandListing.ContactPolicy contactPolicy, Boolean anonymous) {
     }
 
     /** 游标翻页参数：契约的 {@code limit} 允许 1~100，越界即 400 而不是静默钳制。 */
@@ -131,10 +177,25 @@ public class SecondhandListingApplicationService {
                         command.tenantId(), ACTION_PUBLISH, listingId, now, null)),
                 ErrorCode.CONFLICT, "发布请求正在处理中，请以同一幂等键重试");
 
+        // 准入与额度在占有幂等键之后判定：并发双击只有一个键能占到，超额的这次 abandon 后
+        // 以明确错误码失败——不会留下"占着键但没有商品"的悬挂事实。重放路径（上方）不再复检，
+        // 同一弱网重试永远返回首次那条商品。
+        try {
+            policy.assertCanPublish(actor);
+        } catch (V2Exception e) {
+            // 发布结果计数：准入拒绝按认证/额度分面（观测发布成功率与认证阻断率的直接口径）
+            metrics.secondhandListingPublish(
+                    e.errorCode() == ErrorCode.QUOTA_EXCEEDED ? "quota_exceeded" : "not_certified");
+            idempotency.abandon(scopedKey);
+            throw e;
+        }
+
+        // 审核开关读全局设置（配置驱动）：开启=REVIEWING 等管理员决策，关闭=发布即上架
+        boolean reviewRequired = policy.settings(command.tenantId()).moderation().reviewEnabled();
         SecondhandListing published = SecondhandListing.publish(new SecondhandListing.NewListing(listingId,
                 command.tenantId(), actor.actorId(), command.title(), command.description(),
                 command.conditionLevel(), command.price(), command.category(), command.mediaIds(),
-                command.contactPolicy(), now));
+                command.contactPolicy(), command.anonymous(), reviewRequired, now));
         if (!listings.insert(published)) {
             // 主键撞车只可能是同一次发布被另一个实例抢先落库（ID 由幂等记录预生成），直接返回既有事实。
             SecondhandListing concurrent = load(published.listingId(), command.tenantId());
@@ -143,7 +204,25 @@ public class SecondhandListingApplicationService {
             return concurrent;
         }
         reservations.ensureStock(published.listingId(), command.tenantId(), SINGLE_UNIT_STOCK);
+
+        // V41 并发收口：前置检查(count-then-act)存在窄窗口竞态——同卖家并发双发都拿到
+        // "额度内"的旧计数后双双落库。落库后以服务端口径复核在线额度，超限即把自己
+        // 刚插的这件 CAS 下架(ON_SALE→REMOVED)、放弃幂等占有并以 QUOTA_EXCEEDED 拒绝:
+        // 不变式"在线 ≤ 有效额度"在直接上架路径恒成立;双败保守但安全(边界竞态双方都拒)。
+        // REVIEWING 不计入在线额度,无需补偿。
+        if (published.state() == SecondhandListing.State.ON_SALE) {
+            PublishDecision.Result post = policy.publishPolicy(actor);
+            if (!post.unlimited() && post.onlineCount() > post.effectiveQuota()) {
+                SecondhandListing withdrawn =
+                        published.remove(published.state(), published.version(), time.now());
+                listings.compareAndSet(withdrawn, published.state(), published.version());
+                idempotency.abandon(scopedKey);
+                metrics.secondhandListingPublish("quota_exceeded");
+                throw ErrorCode.QUOTA_EXCEEDED.of("在线商品数已达额度上限（并发保护，请稍后重试）");
+            }
+        }
         idempotency.complete(scopedKey, published.listingId(), time.now());
+        metrics.secondhandListingPublish("ok");
         return published;
     }
 
@@ -173,6 +252,58 @@ public class SecondhandListingApplicationService {
         return removed;
     }
 
+    /**
+     * 卖家编辑自己的在售商品（契约 {@code updateSecondhandListing}，V65 批次）。
+     *
+     * <p>判定次序固定：<b>owner 校验先于状态校验</b>——非 owner 一律 {@code ACCESS_DENIED}（403，
+     * 不开放管理员通道：编辑是卖家本人对商品事实的改写，管理面没有这个入口）；非 {@code ON_SALE}
+     * 商品 {@code CONFLICT}（409）。全字段 null 的命令 400：PATCH 的"不改"必须显式缺席，
+     * 空请求体静默成功会让客户端把"什么都没改"当成"改成功了"。
+     *
+     * <p>编辑是否触发重审是租户审核开关的裁决输出：开启 = 商品回到 {@code REVIEWING}
+     * （校内列表暂不可见，审核通过后再上架），关闭 = 保持 {@code ON_SALE}。写路径走
+     * {@link SecondhandListingRepository#updateFields} 的条件更新，CAS 失败即
+     * {@code OPTIMISTIC_LOCK_CONFLICT}——并发编辑/下架/成交必有一方失败。
+     *
+     * <p>幂等键必填（契约强制），但本用例不再做键占有：编辑是条件更新，同一命令重放要么命中
+     * 同一版本再次生效（同一结果），要么 CAS 失败（409）——不存在"重放产生第二条事实"的形态，
+     * 这与发布（每次执行都造新聚合）必须占键是两种不同的幂等需求。
+     */
+    public SecondhandListing update(ActiveTenant actor, UpdateListing command, IdempotencyKey key) {
+        Objects.requireNonNull(actor, "actor");
+        Objects.requireNonNull(command, "command");
+        Invariant.requireNonNull(key, ErrorCode.VALIDATION_FAILED, "编辑商品必须携带 Idempotency-Key");
+        actor.requireSameTenant(command.tenantId());
+        SecondhandListing current = load(command.listingId(), command.tenantId());
+        Invariant.check(current.sellerId().equals(actor.actorId()), ErrorCode.ACCESS_DENIED, "只能编辑自己的商品");
+        // nextState 先于聚合校验计算：先读开关再进聚合，聚合只认"ON_SALE → nextState"这一条迁移。
+        SecondhandListing.State nextState = policy.settings(command.tenantId()).moderation().reviewEnabled()
+                ? SecondhandListing.State.REVIEWING
+                : SecondhandListing.State.ON_SALE;
+        SecondhandListing edited = current.edit(specOf(current, command, nextState), current.state(),
+                current.version(), time.now());
+        if (!listings.updateFields(edited, current.state(), current.version())) {
+            SecondhandListing concurrent = load(edited.listingId(), command.tenantId());
+            throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("编辑条件更新失败，商品已被并发修改: "
+                    + concurrent.state() + "/v" + concurrent.version());
+        }
+        return edited;
+    }
+
+    /** 命令 → 编辑规格：只覆盖非 null 字段；价格按当前币种（契约更新请求不带 currency，改价即改分值）。 */
+    private static SecondhandListing.EditSpec specOf(SecondhandListing current, UpdateListing command,
+                                                     SecondhandListing.State nextState) {
+        Money price = command.priceAmountMinor() == null ? null
+                : Money.ofMinor(command.priceAmountMinor(),
+                        command.currency() == null ? current.price().currency() : command.currency());
+        SecondhandListing.EditSpec spec = new SecondhandListing.EditSpec(command.title(), command.description(),
+                command.conditionLevel(), price, command.category(), command.mediaIds(), command.contactPolicy(),
+                command.anonymous(), nextState);
+        Invariant.check(!spec.changesNothing(), ErrorCode.VALIDATION_FAILED,
+                "编辑商品至少携带一个待修改字段");
+        return spec;
+    }
+
     // ------------------------------------------------------------------ 查询
 
     /** "我发布的"：租户与卖家两个条件同时进 WHERE，跨校与越权各自被挡住。 */
@@ -183,17 +314,43 @@ public class SecondhandListingApplicationService {
     }
 
     /**
-     * 校内浏览：只返回本校 {@code ON_SALE} 商品，可按标题模糊过滤（不区分大小写，% 与 _
-     * 按字面量处理；超过契约 64 码点由调用方先行 400）。
+     * 校内浏览：只返回本校 {@code ON_SALE} 商品，可按标题/类目/成色/价格区间过滤（V65 扩展：
+     * 过滤条件收进 {@link SecondhandListingRepository.ListingFilter}，keyword 与 category 都是
+     * 不区分大小写子串、% 与 _ 按字面量处理，keyword 超过契约 64 码点由调用方先行 400；
+     * 价格区间 min > max 在 filter 构造期即 400）。
      *
      * <p>没有"跨校浏览"入口，也没有 {@code includeRemoved} 之类的开关：商品的可见范围就是
      * 它的租户加上它自己的状态，两者都不是请求方可表达的参数。
      */
-    public CursorPage<SecondhandListing> browse(ActiveTenant actor, String keyword, ListingPage page) {
+    public CursorPage<SecondhandListing> browse(ActiveTenant actor, SecondhandListingRepository.ListingFilter filter,
+                                                ListingPage page) {
         Objects.requireNonNull(actor, "actor");
         Objects.requireNonNull(page, "page");
-        return listings.findPageByTenantForBrowse(actor.tenantId(),
-                keyword == null || keyword.isBlank() ? null : keyword, page.cursor(), page.limit());
+        Objects.requireNonNull(filter, "filter");
+        return listings.findPageByTenantForBrowse(actor.tenantId(), filter, page.cursor(), page.limit());
+    }
+
+    /**
+     * 用户主页在售橱窗（契约 {@code GET /users/{id}/listings}，V65 批次）：该卖家在本校的
+     * {@code ON_SALE} 且<b>非匿名</b>商品。匿名过滤固定在端口内——把匿名商品挂回实名主页
+     * 等于去匿名化，不是请求方可表达的选项。
+     *
+     * <p>作者存在性与租户归属（404/403 语义）由交付层依据作者事实裁决后进入本查询：
+     * 查询本身只对"同租户 + 橱窗口径"负责。
+     */
+    public CursorPage<SecondhandListing> showcase(ActiveTenant viewer, PublicId sellerUserId, ListingPage page) {
+        Objects.requireNonNull(viewer, "viewer");
+        Objects.requireNonNull(sellerUserId, "sellerUserId");
+        Objects.requireNonNull(page, "page");
+        return listings.findPageBySellerForShowcase(viewer.tenantId(), sellerUserId, page.cursor(), page.limit());
+    }
+
+    /**
+     * 订单视图封面批量取（订单卡缩略图的 N+1 收口）：租户谓词在端口内固定成立，
+     * 交付层每页一次批量查询。无图/已软删的商品在返回 map 中缺席，交付层按"无图占位"渲染。
+     */
+    public java.util.Map<PublicId, PublicId> coverMediaIdsIn(long tenantId, java.util.Collection<PublicId> listingIds) {
+        return listings.coverMediaIdsIn(tenantId, listingIds);
     }
 
     /**
@@ -214,6 +371,14 @@ public class SecondhandListingApplicationService {
                     ErrorCode.ACCESS_DENIED, "该商品当前不对校内公开: " + listing.state());
         }
         return listing;
+    }
+
+    /**
+     * 想要计数批量（V65：列表响应 wantCount 的 N+1 收口）：委托仓储的一条 GROUP BY，
+     * 不在清单里的商品由调用方按 0 兜底。
+     */
+    public java.util.Map<PublicId, Long> wantCountsIn(long tenantId, java.util.Collection<PublicId> listingIds) {
+        return listings.wantCountsIn(tenantId, listingIds);
     }
 
     // ------------------------------------------------------------------ 私有

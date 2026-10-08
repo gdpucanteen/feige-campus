@@ -21,6 +21,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -31,7 +32,8 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 评论与楼中楼（契约 {@code listComments} / {@code createComment} / {@code createCommentReply}）。
+ * 评论与楼中楼（契约 {@code listComments} / {@code listCommentReplies} / {@code createComment} /
+ * {@code createCommentReply} / {@code deleteComment}）。
  *
  * <p>交付层只做三件事：把已验签的 {@link ActiveTenant} 与服务端身份快照组装成
  * {@link SocialCommandContext} / {@link ViewerAccess}、把契约声明的字段绑成 DTO、把领域视图翻成
@@ -46,9 +48,9 @@ import org.springframework.web.bind.annotation.RestController;
  * 因此两侧判定版本一致；选它而不是再发起一次解析，是因为同一次读取同时给出认证状态、认证学校与策略版本，
  * 不会出现"认证状态新鲜、策略版本陈旧"的混搭视图。
  *
- * <p>契约里 {@code Comment.mediaIds} 与 {@code author.verification} 两处的处理见
- * {@link #requireNoMedia} 与 {@link #toView}：领域聚合不持有媒体引用、评论视图不披露作者认证状态，
- * 交付层不编造这两个值。
+ * <p>契约里 {@code Comment.author.verification} 一处的处理见 {@link #toView}：
+ * 领域视图不披露作者认证状态，交付层不编造这个值。评论配图（{@code mediaIds}）由
+ * 聚合经媒体闸（{@code CommentMediaPort}）校验后持久化，交付层只翻译形状。
  */
 @RestController
 @RequestMapping("/api/v2")
@@ -76,12 +78,32 @@ public class V2CommentController {
                                         @RequestParam(defaultValue = "20") int limit,
                                         @RequestParam(defaultValue = "NEWEST") CommentSort sort,
                                         HttpServletRequest request) {
-        if (sort == CommentSort.HOTTEST) {
-            // 领域侧只有"按评论 ID（UUIDv7，时间有序）游标翻页"一种口径，静默按 NEWEST 返回是撒谎。
-            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("评论热度排序未装配：评论域只提供时间有序的游标分页");
-        }
+        // HOTTEST = 回复数降序、id 收尾（论坛审查 Phase 2 落地，替代此前的
+        // CAPABILITY_NOT_CONFIGURED 503）；游标恒为末位 id，热评随回复数变化可能轻微重排，
+        // 客户端按 id 去重（楼中楼同口径）。
         CursorPage<CommentApplicationService.CommentView> page =
-                comments.thread(viewer(request), requireId(id), blankToNull(cursor), limit);
+                comments.thread(viewer(request), requireId(id), blankToNull(cursor), limit,
+                        sort == CommentSort.HOTTEST);
+        return new CommentListView(page.items().stream().map(row -> toView(row, null)).toList(),
+                page.nextCursor(), page.hasMore());
+    }
+
+    // ------------------------------------------------------------------ 读：楼中楼
+
+    /**
+     * 楼中楼回复列表（游标分页，契约 {@code listCommentReplies}）。
+     *
+     * <p>路径 {@code {id}} 是父评论；内容 ID 由领域侧反查（见
+     * {@link CommentApplicationService#replies(ViewerAccess, PublicId, String, int)}），
+     * 可见性口径与 {@link #listComments} 完全一致：无权读者得到空页而不是 403。
+     */
+    @GetMapping("/comments/{id}/replies")
+    public CommentListView listCommentReplies(@PathVariable String id,
+                                              @RequestParam(required = false) String cursor,
+                                              @RequestParam(defaultValue = "20") int limit,
+                                              HttpServletRequest request) {
+        CursorPage<CommentApplicationService.CommentView> page =
+                comments.replies(viewer(request), requireId(id), blankToNull(cursor), limit);
         return new CommentListView(page.items().stream().map(row -> toView(row, null)).toList(),
                 page.nextCursor(), page.hasMore());
     }
@@ -94,9 +116,9 @@ public class V2CommentController {
                                      @RequestBody @Valid CommentCreateRequest body,
                                      HttpServletRequest request) {
         SocialCommandContext ctx = commandContext(request);
-        requireNoMedia(body.mediaIds());
         CommentApplicationService.CommentView posted =
-                comments.post(ctx, requireId(id), body.body(), Boolean.TRUE.equals(body.anonymous()));
+                comments.post(ctx, requireId(id), body.body(), Boolean.TRUE.equals(body.anonymous()),
+                        body.mediaIds());
         return toView(posted, ctx.verification());
     }
 
@@ -116,8 +138,21 @@ public class V2CommentController {
         }
         SocialCommandContext ctx = commandContext(request);
         CommentApplicationService.CommentView posted =
-                comments.replyTo(ctx, parentCommentId, body.body(), Boolean.TRUE.equals(body.anonymous()));
+                comments.replyTo(ctx, parentCommentId, body.body(), Boolean.TRUE.equals(body.anonymous()),
+                        body.mediaIds());
         return toView(posted, ctx.verification());
+    }
+
+    // ------------------------------------------------------------------ 写：治理（本人）
+
+    /**
+     * 删除自己的评论（契约 {@code deleteComment}）：软删事实，读者侧只见"评论已删除"占位。
+     * 作者重复删除幂等收口 204（与撤回表态同口径）；版主治理走 admin 内容治理通道。
+     */
+    @DeleteMapping("/comments/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteComment(@PathVariable String id, HttpServletRequest request) {
+        comments.delete(commandContext(request), requireId(id));
     }
 
     // ------------------------------------------------------------------ 契约形状
@@ -131,6 +166,7 @@ public class V2CommentController {
     /** 契约 {@code CommentReplyRequest}。 */
     public record CommentReplyRequest(@NotBlank @Size(max = 5000) String body,
                                       PublicId replyToCommentId,
+                                      @Size(max = 9) List<PublicId> mediaIds,
                                       Boolean anonymous) {
     }
 
@@ -140,12 +176,15 @@ public class V2CommentController {
 
     /**
      * 契约 {@code Comment}。字段集与 {@code additionalProperties: false} 严格对齐：
-     * {@code mediaIds} / {@code reactionCount} / {@code anonymous} / {@code replyToAuthor} 在领域视图里
+     * {@code reactionCount} / {@code anonymous} / {@code replyToAuthor} 在领域视图里
      * 没有对应事实，一律不出现在响应里（应用配置 {@code default-property-inclusion: non_null} 会省略 null），
-     * 而不是填一个看起来合理的值。
+     * 而不是填一个看起来合理的值。{@code mediaIds} 由聚合事实给出（空表省略）；
+     * {@code replyAuthors} 只在一级评论列表由领域侧填充（见
+     * {@code CommentApplicationService#replyAuthorsPreview}），单条/回复路径自然缺席。
      */
     public record CommentView(String id, String contentId, String parentId, String rootCommentId, Author author,
-                              String body, String state, long replyCount, Instant createdAt) {
+                              String body, List<String> mediaIds, String state, long replyCount,
+                              List<Author> replyAuthors, Instant createdAt) {
     }
 
     /**
@@ -201,8 +240,16 @@ public class V2CommentController {
         Author author = row.exposedAuthorId() == null && row.authorHandle() == null ? null
                 : new Author(text(row.exposedAuthorId()), row.authorHandle(),
                         authorVerification == null ? null : authorVerification.name(), row.maskedAuthor());
+        // 回复者预览与评论作者同一领域口径（别名/脱敏已在应用服务裁决），交付层只翻译形状；
+        // 读取路径没有认证事实，verification 一律不填。
+        List<Author> replyAuthors = row.replyAuthors() == null ? null : row.replyAuthors().stream()
+                .map(reply -> new Author(text(reply.authorId()), reply.handle(), null, reply.masked()))
+                .toList();
+        List<String> mediaIds = row.mediaIds() == null || row.mediaIds().isEmpty() ? null
+                : row.mediaIds().stream().map(PublicId::value).toList();
         return new CommentView(text(row.commentId()), text(row.contentId()), text(row.parentId()),
-                text(row.rootId()), author, row.body(), stateOf(row.status()), row.replyCount(), row.createdAt());
+                text(row.rootId()), author, row.body(), mediaIds, stateOf(row.status()), row.replyCount(),
+                replyAuthors, row.createdAt());
     }
 
     /**
@@ -216,16 +263,6 @@ public class V2CommentController {
             case HIDDEN_BY_REPORT -> "FOLDED";
             case DELETED -> "DELETED";
         };
-    }
-
-    /**
-     * 契约允许 {@code mediaIds}，但 {@code Comment} 聚合根本不持有媒体引用（评论表无 media 列）。
-     * 收下来丢弃 = 用户以为图发上去了，审核看到的是无图评论，这类错只在纠纷里暴露，所以显式 503。
-     */
-    private static void requireNoMedia(List<PublicId> mediaIds) {
-        if (mediaIds != null && !mediaIds.isEmpty()) {
-            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("评论配图尚未接入：评论聚合不持有媒体引用");
-        }
     }
 
     private static PublicId requireId(String raw) {

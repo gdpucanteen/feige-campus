@@ -108,6 +108,19 @@ public final class TestDoubles {
             return rows.values().stream().filter(event -> event.state() == state).count();
         }
 
+        @Override
+        public synchronized int purgePublished(Instant olderThan, int limit) {
+            List<String> toRemove = rows.values().stream()
+                    .filter(event -> event.state() == OutboxState.PUBLISHED)
+                    .filter(event -> event.publishedAt() != null && event.publishedAt().isBefore(olderThan))
+                    .map(OutboxEvent::eventId)
+                    .limit(limit)
+                    .toList();
+            toRemove.forEach(rows::remove);
+            versions.keySet().removeAll(toRemove);
+            return toRemove.size();
+        }
+
         public synchronized List<OutboxEvent> all() {
             return List.copyOf(rows.values());
         }

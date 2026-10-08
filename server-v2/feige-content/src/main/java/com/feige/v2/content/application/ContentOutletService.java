@@ -19,6 +19,7 @@ import com.feige.v2.content.domain.ContentFact;
 import com.feige.v2.content.domain.ContentFactKind;
 import com.feige.v2.content.domain.ContentListQuery;
 import com.feige.v2.content.domain.ContentOutlet;
+import com.feige.v2.content.domain.ContentType;
 import com.feige.v2.content.domain.SearchPolicyFilter;
 import com.feige.v2.content.domain.SearchableContent;
 import com.feige.v2.content.port.AuthorQueryPort;
@@ -28,7 +29,6 @@ import com.feige.v2.content.port.ContentFactRepository;
 import com.feige.v2.content.port.ContentRepository;
 import com.feige.v2.content.port.MediaAccessPort;
 import com.feige.v2.content.port.SearchIndexPort;
-import com.feige.v2.content.port.ShareGrantRepository;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
@@ -48,6 +48,9 @@ import com.feige.v2.kernel.time.TimeProvider;
  */
 public final class ContentOutletService {
 
+    private static final org.slf4j.Logger LOG =
+            org.slf4j.LoggerFactory.getLogger(ContentOutletService.class);
+
     private final ContentRepository contents;
     private final ContentAccessPolicy access;
     private final ContentCacheKeyFactory keys;
@@ -55,29 +58,34 @@ public final class ContentOutletService {
     private final CommentThreadQueryPort commentThread;
     private final MediaAccessPort media;
     private final SearchIndexPort searchIndex;
-    private final ShareGrantRepository shareGrants;
     private final ContentFactRepository facts;
     private final AuthorQueryPort authors;
-    private final ContentPolicyConfiguration settings;
+    private final java.util.function.Supplier<ContentPolicyConfiguration> settings;
     private final TimeProvider time;
     private final V2Metrics metrics;
+    // 可选（V55 后置过滤）：null = 不做拉黑过滤。用户偏好不进 AccessPolicy，见 BlockVisibilityPort 注释。
+    private volatile com.feige.v2.content.port.BlockVisibilityPort blockVisibility;
+    // 可选（话题系统 v1）：null = 不解析话题名，出口回带空列表（纯内容单测环境零感知）。
+    private volatile com.feige.v2.content.port.TopicQueryPort topicQueries;
+    // 可选（投票机制 2026-10-06）：null = 详情不带投票态（纯内容单测环境零感知）。
+    private volatile com.feige.v2.content.port.PollVoteRepository pollVotes;
 
     public ContentOutletService(ContentRepository contents, ContentAccessPolicy access,
                                 ContentCacheKeyFactory keys, ContentCachePort cache,
                                 CommentThreadQueryPort commentThread, MediaAccessPort media,
-                                SearchIndexPort searchIndex, ShareGrantRepository shareGrants,
+                                SearchIndexPort searchIndex,
                                 ContentFactRepository facts, AuthorQueryPort authors,
-                                ContentPolicyConfiguration settings, TimeProvider time) {
-        this(contents, access, keys, cache, commentThread, media, searchIndex, shareGrants, facts, authors,
+                                java.util.function.Supplier<ContentPolicyConfiguration> settings, TimeProvider time) {
+        this(contents, access, keys, cache, commentThread, media, searchIndex, facts, authors,
                 settings, time, V2Metrics.noop());
     }
 
     public ContentOutletService(ContentRepository contents, ContentAccessPolicy access,
                                 ContentCacheKeyFactory keys, ContentCachePort cache,
                                 CommentThreadQueryPort commentThread, MediaAccessPort media,
-                                SearchIndexPort searchIndex, ShareGrantRepository shareGrants,
+                                SearchIndexPort searchIndex,
                                 ContentFactRepository facts, AuthorQueryPort authors,
-                                ContentPolicyConfiguration settings, TimeProvider time, V2Metrics metrics) {
+                                java.util.function.Supplier<ContentPolicyConfiguration> settings, TimeProvider time, V2Metrics metrics) {
         this.contents = Objects.requireNonNull(contents, "contents");
         this.access = Objects.requireNonNull(access, "access");
         this.keys = Objects.requireNonNull(keys, "keys");
@@ -85,12 +93,63 @@ public final class ContentOutletService {
         this.commentThread = Objects.requireNonNull(commentThread, "commentThread");
         this.media = Objects.requireNonNull(media, "media");
         this.searchIndex = Objects.requireNonNull(searchIndex, "searchIndex");
-        this.shareGrants = Objects.requireNonNull(shareGrants, "shareGrants");
         this.facts = Objects.requireNonNull(facts, "facts");
         this.authors = Objects.requireNonNull(authors, "authors");
         this.settings = Objects.requireNonNull(settings, "settings");
         this.time = Objects.requireNonNull(time, "time");
         this.metrics = Objects.requireNonNull(metrics, "metrics");
+    }
+
+    /** V55 拉黑可见性：装配期由 bootstrap 注入；未注入（纯内容单测/无 social 表环境）保持不过滤。 */
+    public void setBlockVisibilityPort(com.feige.v2.content.port.BlockVisibilityPort port) {
+        this.blockVisibility = port;
+    }
+
+    /** 话题名解析（2026-10-06）：装配期注入；未注入时出口的话题字段恒为空列表。 */
+    public void setTopicQueryPort(com.feige.v2.content.port.TopicQueryPort port) {
+        this.topicQueries = port;
+    }
+
+    /** 投票事实端口（2026-10-06）：装配期注入；未注入时详情不带投票态。 */
+    public void setPollVoteRepository(com.feige.v2.content.port.PollVoteRepository repository) {
+        this.pollVotes = repository;
+    }
+
+    /**
+     * 投票帖的读出口状态：选项（含 0 计数）+ 总票数 + 读者当前票。
+     * 每次详情装配现算（3 个点查）——缓存只存共享投影，myVote 是读者维度事实绝不落缓存；
+     * 端口缺席或查询故障返回 null（详情不因展示性投票态失败），非投票帖也返回 null。
+     */
+    public ContentPollState pollStateOf(ViewerAccess viewer, Content content) {
+        if (content.type() != ContentType.POLL || !content.status().published()) {
+            return null;
+        }
+        com.feige.v2.content.port.PollVoteRepository votes = this.pollVotes;
+        if (votes == null) {
+            return null;
+        }
+        try {
+            List<ContentRepository.PollOptionRow> rows = contents.pollOptionsOf(content.id());
+            if (rows.isEmpty()) {
+                return null;
+            }
+            java.util.Map<PublicId, Long> counts = votes.countsByOption(content.tenantId(), content.id());
+            List<ContentPollState.OptionState> options = new ArrayList<>(rows.size());
+            long total = 0;
+            for (ContentRepository.PollOptionRow row : rows) {
+                long count = counts.getOrDefault(row.optionId(), 0L);
+                total += count;
+                options.add(new ContentPollState.OptionState(row.optionId(), row.label(), count));
+            }
+            PublicId myOption = viewer.anonymous() ? null
+                    : votes.findMyOption(content.tenantId(), content.id(), viewer.actorId()).orElse(null);
+            return new ContentPollState(content.id(), options, total, myOption);
+        } catch (RuntimeException ex) {
+            // 降级可观测：静默吞掉等于投票态永远黑盒（2026-10-06 poll=null 排障教训）。
+            LOG.warn("投票态读回失败，详情降级为无投票态 contentId={} type={} status={}",
+                    content.id().value(), content.type(), content.status(), ex);
+            return null;
+        }
     }
 
     // ------------------------------------------------------------------ 出口 1：详情
@@ -131,22 +190,22 @@ public final class ContentOutletService {
             recordDenial(viewer, content);
             OutletProjection denied = OutletProjection.project(ContentOutlet.DETAIL, decision, null,
                     AuthorPresentation.undisclosed(), policyVersion);
-            if (useCache) {
-                // 占位投影同样按 viewerClass 分桶落缓存（只写不读）：命中路径只吃放行值体，
-                // 拒绝信封的错误码必须对当前读者实时复算，不能从加速器里端出来；
-                // 落桶的价值是把"该类别该版本下这是一条占位"固化成可审计的事实。
-                cache.put(cacheKey, new ContentCachePort.CachedProjection(content.id(), policyVersion,
-                        viewerClass.name(), false, false, denied.text(), null, null, null, time.now()),
-                        settings.cacheTtl());
-            }
-            return assemble(content, decision, denied, AuthorPresentation.undisclosed(), CommentPage.EMPTY,
+            // 拒绝投影不落缓存（B2）：占位与放行投影共用同一 viewerClass 桶（缓存键无关系维度），
+            // 落桶会把同桶内好友的放行投影挤成 miss——"只写不读"的审计价值与命中率损失不成比例。
+            return assemble(viewer, content, decision, denied, AuthorPresentation.undisclosed(), CommentPage.EMPTY,
                     List.of(), cacheKey, policyVersion, false);
         }
         metrics.contentRead("detail");
 
+        // 浏览量事实（论坛 P1-12）：只计真实用户读（写回执/审核视角不计；匿名读者无稳定标识，
+        // recordView 内部自行跳过）。缓存命中与否都要过这一步，否则热点内容反而少计。
+        if (purpose == AccessPurpose.USER_READ && useCache) {
+            recordView(viewer, content, decision);
+        }
+
         AuthorPresentation author = projectionAuthor(content, decision).orElse(null);
         if (useCache) {
-            Optional<ContentCachePort.CachedProjection> hit = cache.get(cacheKey)
+            Optional<ContentCachePort.CachedProjection> hit = cacheGetQuietly(cacheKey)
                     .filter(value -> value.consistentWith(policyVersion, viewerClass.name()));
             if (hit.isPresent() && hit.get().allowed()) {
                 var cachedVerification = hit.get().authorVerification() == null ? null
@@ -156,9 +215,10 @@ public final class ContentOutletService {
                 OutletProjection body = new OutletProjection(ContentOutlet.DETAIL, true, null,
                         hit.get().projectedText(), cachedAuthor.exposedAuthorId(), cachedAuthor.handle(),
                         policyVersion);
-                return assemble(content, decision, body, cachedAuthor,
-                        loadComments(content, decision, policyVersion, null),
-                        signFor(content, decision), cacheKey, policyVersion, true);
+                // 评论页 EMPTY（B2）：契约四出口（详情/列表/feed/搜索）均不携带 comments——
+                // 命中路径此前仍白跑一页评论查询（2 条 SQL + ≤20 次解密）再被交付层丢弃。
+                return assemble(viewer, content, decision, body, cachedAuthor,
+                        CommentPage.EMPTY, signFor(content, decision), cacheKey, policyVersion, true);
             }
         }
 
@@ -166,13 +226,13 @@ public final class ContentOutletService {
         OutletProjection body = OutletProjection.project(ContentOutlet.DETAIL, decision,
                 content.redactedBody(decision), resolvedAuthor, policyVersion);
         if (useCache) {
-            cache.put(cacheKey, new ContentCachePort.CachedProjection(content.id(), policyVersion,
+            cachePutQuietly(cacheKey, new ContentCachePort.CachedProjection(content.id(), policyVersion,
                     viewerClass.name(), true, resolvedAuthor.masked(), body.text(),
                     resolvedAuthor.exposedAuthorId(), resolvedAuthor.handle(),
                     resolvedAuthor.verification() == null ? null : resolvedAuthor.verification().name(),
-                    time.now()), settings.cacheTtl());
+                    time.now()), settings.get().cacheTtl());
         }
-        return assemble(content, decision, body, resolvedAuthor,
+        return assemble(viewer, content, decision, body, resolvedAuthor,
                 loadComments(content, decision, policyVersion, null),
                 signFor(content, decision), cacheKey, policyVersion, false);
     }
@@ -188,19 +248,97 @@ public final class ContentOutletService {
     public CursorPage<ContentListItem> toItems(ViewerAccess viewer, ContentListQuery query, CursorPage<Content> page) {
         ContentListAccess listAccess = access.canList(viewer, ContentListQueryContext.of(query, page.items()));
         long policyVersion = access.policyOf(query.tenantId()).policyVersion();
-        List<ContentListItem> items = new ArrayList<>(listAccess.allowed().size());
-        for (Content content : listAccess.allowed()) {
+        List<Content> visible = filterBlocked(viewer, listAccess.allowed());
+        java.util.Map<PublicId, TopicRef> topicNames = resolveTopics(query.tenantId(), visible);
+        List<ContentListItem> items = new ArrayList<>(visible.size());
+        for (Content content : visible) {
             metrics.contentRead("feed");
             AccessDecision decision = listAccess.decisionOf(content.id());
             AuthorPresentation author = access.presentation(content.visibility(), decision,
                     realHandleOf(content, decision));
             items.add(new ContentListItem(content.id(), content.type(), content.status(),
                     OutletProjection.project(ContentOutlet.LIST, decision,
-                            content.summary(decision, settings.searchExcerptCodePoints()), author, policyVersion),
+                            content.summary(decision, settings.get().searchExcerptCodePoints()), author, policyVersion),
                     author, content.redactedTitle(decision), content.boardId(), content.createdAt(),
-                    content.publishedAt(), content.pinned(), policyVersion, content.visibility().visibility()));
+                    content.publishedAt(), content.pinned(), policyVersion, content.visibility().visibility(),
+                    content.mediaRefs().stream().map(ref -> ref.mediaId().value()).toList(),
+                    topicsOf(content, topicNames)));
         }
         return new CursorPage<>(List.copyOf(items), page.nextCursor(), page.hasMore());
+    }
+
+    // ------------------------------------------------------------------ 话题名解析（展示性，失败降级）
+
+    /** 批量解析一页候选的话题名；端口缺席或查询失败返回空映射，读出口不因展示解析而失败。 */
+    private java.util.Map<PublicId, TopicRef> resolveTopics(long tenantId, List<Content> contentsInPage) {
+        com.feige.v2.content.port.TopicQueryPort port = this.topicQueries;
+        if (port == null || contentsInPage.isEmpty()) {
+            return java.util.Map.of();
+        }
+        java.util.Set<PublicId> all = new java.util.LinkedHashSet<>();
+        for (Content content : contentsInPage) {
+            all.addAll(content.topicIds());
+        }
+        if (all.isEmpty()) {
+            return java.util.Map.of();
+        }
+        try {
+            java.util.Map<PublicId, TopicRef> names = new java.util.LinkedHashMap<>();
+            for (com.feige.v2.content.port.TopicQueryPort.TopicSummary summary : port.findActiveByIds(tenantId, all)) {
+                names.put(summary.id(), new TopicRef(summary.id(), summary.name()));
+            }
+            return names;
+        } catch (RuntimeException ex) {
+            return java.util.Map.of();
+        }
+    }
+
+    /** 单条内容的挂载话题投影：死引用（话题已删/停用）静默丢弃，不阻断出口。 */
+    private List<TopicRef> topicsOf(Content content, java.util.Map<PublicId, TopicRef> topicNames) {
+        if (content.topicIds().isEmpty() || topicNames.isEmpty()) {
+            return List.of();
+        }
+        List<TopicRef> refs = new ArrayList<>(content.topicIds().size());
+        for (PublicId id : content.topicIds()) {
+            TopicRef ref = topicNames.get(id);
+            if (ref != null) {
+                refs.add(ref);
+            }
+        }
+        return refs;
+    }
+
+    /**
+     * V55 拉黑后置过滤：与 viewer 存在任一方向拉黑关系的作者，其帖子不再进入列表出口。
+     * 匿名访问 / 未装配端口 / 候选为空时直接放行；port 抛错按降级处理（放行并记日志），
+     * 拉黑是偏好不是安全边界，不能因偏好查询故障把整个 feed 打挂。
+     */
+    private List<Content> filterBlocked(ViewerAccess viewer, List<Content> allowed) {
+        com.feige.v2.content.port.BlockVisibilityPort port = this.blockVisibility;
+        if (port == null || viewer.anonymous() || allowed.isEmpty()) {
+            return allowed;
+        }
+        java.util.Set<PublicId> authors = new java.util.LinkedHashSet<>();
+        for (Content content : allowed) {
+            authors.add(content.authorId());
+        }
+        try {
+            java.util.Set<PublicId> blocked = port.blockedAuthorIds(viewer.activeTenantId(),
+                    viewer.actorId(), authors);
+            if (blocked.isEmpty()) {
+                return allowed;
+            }
+            List<Content> visible = new ArrayList<>(allowed.size());
+            for (Content content : allowed) {
+                if (!blocked.contains(content.authorId())) {
+                    visible.add(content);
+                }
+            }
+            return visible;
+        } catch (RuntimeException ex) {
+            metrics.contentRead("block-filter-degraded");
+            return allowed;
+        }
     }
 
     // ------------------------------------------------------------------ 出口 3：搜索摘要与索引
@@ -214,8 +352,10 @@ public final class ContentOutletService {
             return CursorPage.empty();
         }
         long policyVersion = access.policyOf(query.tenantId()).policyVersion();
+        List<Content> recalled = contents.findByIds(ids);
+        java.util.Map<PublicId, TopicRef> topicNames = resolveTopics(query.tenantId(), recalled);
         List<ContentListItem> items = new ArrayList<>();
-        for (Content content : contents.findByIds(ids)) {
+        for (Content content : recalled) {
             AccessDecision decision = access.canRead(viewer, content, AccessPurpose.USER_READ, null);
             if (!decision.allowed()) {
                 // ES 不可用降级到 SQL 时 filter 可能形同虚设，这里兜住第二条链路。
@@ -227,9 +367,11 @@ public final class ContentOutletService {
                     realHandleOf(content, decision));
             items.add(new ContentListItem(content.id(), content.type(), content.status(),
                     OutletProjection.project(ContentOutlet.SEARCH_SUMMARY, decision,
-                            content.summary(decision, settings.searchExcerptCodePoints()), author, policyVersion),
+                            content.summary(decision, settings.get().searchExcerptCodePoints()), author, policyVersion),
                     author, content.redactedTitle(decision), content.boardId(), content.createdAt(),
-                    content.publishedAt(), content.pinned(), policyVersion, content.visibility().visibility()));
+                    content.publishedAt(), content.pinned(), policyVersion, content.visibility().visibility(),
+                    content.mediaRefs().stream().map(ref -> ref.mediaId().value()).toList(),
+                    topicsOf(content, topicNames)));
         }
         return new CursorPage<>(List.copyOf(items), searchPage.nextCursor(), searchPage.hasMore());
     }
@@ -237,7 +379,7 @@ public final class ContentOutletService {
     public OutletProjection searchSummary(ViewerAccess viewer, PublicId contentId) {
         return project(ContentOutlet.SEARCH_SUMMARY, viewer, contentId,
                 content -> content.summary(access.canRead(viewer, content, AccessPurpose.USER_READ, null),
-                        settings.searchExcerptCodePoints()));
+                        settings.get().searchExcerptCodePoints()));
     }
 
     /**
@@ -259,7 +401,7 @@ public final class ContentOutletService {
                 content.status().name(), snapshot.visibility().name(), snapshot.exposedAuthorId().value(),
                 snapshot.anonymous(), snapshot.authorVerification() == VerificationStatus.VERIFIED,
                 gated, gated ? snapshot.authorVerificationSchoolId() : null,
-                content.summary(strictest, settings.searchExcerptCodePoints()),
+                content.summary(strictest, settings.get().searchExcerptCodePoints()),
                 bodyForStorage.codePointCount(0, bodyForStorage.length()),
                 content.boardId() == null ? null : content.boardId().value(),
                 content.topicIds().stream().map(PublicId::value).toList(), time.now(), content.publishedAt());
@@ -282,23 +424,6 @@ public final class ContentOutletService {
 
     // ------------------------------------------------------------------ 出口 4：分享视图
 
-    /**
-     * 分享兑换：令牌只回答"指向哪条内容"，能否读仍由策略决定。
-     *
-     * <p>令牌可以跨越策略变更存活，所以判定必须用<b>当前</b>版本，而不是签发时的版本。
-     */
-    public ContentDetailView shareView(ViewerAccess viewer, PublicId token) {
-        var grant = shareGrants.findByToken(token)
-                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("分享链接无效"));
-        if (!grant.validAt(time.now())) {
-            throw new V2Exception(ErrorCode.ACCESS_DENIED, "分享链接已失效");
-        }
-        if (grant.tenantId() != viewer.activeTenantId() && !viewer.administrative()) {
-            throw new V2Exception(ErrorCode.TENANT_MISMATCH, "分享链接所属学校与当前浏览学校不一致");
-        }
-        return detail(viewer, grant.contentId(), AccessPurpose.USER_READ, null);
-    }
-
     // ------------------------------------------------------------------ 出口 5~8：评论 / 通知 / WS / AI
 
     public List<ContentDetailView.CommentView> commentThread(ViewerAccess viewer, PublicId contentId, String cursor) {
@@ -318,21 +443,21 @@ public final class ContentOutletService {
     public OutletProjection notificationBody(ViewerAccess viewer, PublicId contentId) {
         return project(ContentOutlet.NOTIFICATION_BODY, viewer, contentId,
                 content -> content.summary(access.canRead(viewer, content, AccessPurpose.USER_READ, null),
-                        settings.searchExcerptCodePoints()));
+                        settings.get().searchExcerptCodePoints()));
     }
 
     /** WebSocket / SSE 推送正文：推送前重新判定，连接建立时的判定不得复用。 */
     public OutletProjection realtimeBody(ViewerAccess viewer, PublicId contentId) {
         return project(ContentOutlet.REALTIME_BODY, viewer, contentId,
                 content -> content.summary(access.canRead(viewer, content, AccessPurpose.USER_READ, null),
-                        settings.searchExcerptCodePoints()));
+                        settings.get().searchExcerptCodePoints()));
     }
 
     /** AI 摘要输入：被拒时把占位文案交给模型，绝不把原文塞进 prompt（否则模型侧成为新出口）。 */
     public OutletProjection aiSummaryInput(ViewerAccess viewer, PublicId contentId) {
         return project(ContentOutlet.AI_SUMMARY, viewer, contentId,
                 content -> content.summary(access.canRead(viewer, content, AccessPurpose.USER_READ, null),
-                        settings.searchExcerptCodePoints()));
+                        settings.get().searchExcerptCodePoints()));
     }
 
     /** 转发附言独立出口：源内容无权时，转发视图里也不出现源正文。 */
@@ -345,18 +470,22 @@ public final class ContentOutletService {
 
     /** 放行才累加；被拒读取落 DENIED_READ（不计数），用于发现绕过尝试。 */
     public void recordView(ViewerAccess viewer, PublicId contentId, AccessDecision decision) {
+        recordView(viewer, load(contentId), decision);
+    }
+
+    /** 详情路径复用已加载的聚合，避免为计一条浏览再查一次主键。 */
+    private void recordView(ViewerAccess viewer, Content content, AccessDecision decision) {
         if (viewer.anonymous()) {
             // 匿名读者没有稳定标识，伪造 actorId 会污染"谁看过"的审计链；PV 由基础设施计数器承担。
             return;
         }
-        Content content = load(contentId);
         ContentFactKind kind = decision.allowed() ? ContentFactKind.VIEW : ContentFactKind.DENIED_READ;
-        String scope = kind.name() + ":" + contentId.value() + ":" + viewer.actorId().value()
+        String scope = kind.name() + ":" + content.id().value() + ":" + viewer.actorId().value()
                 + ":" + time.nowEpochSecond();
         facts.insertIfAbsent(decision.allowed()
-                ? new ContentFact(PublicId.random(), contentId, content.tenantId(), viewer.actorId(), kind,
+                ? new ContentFact(PublicId.random(), content.id(), content.tenantId(), viewer.actorId(), kind,
                 scope, true, time.now())
-                : ContentFact.notCounted(PublicId.random(), contentId, content.tenantId(), viewer.actorId(),
+                : ContentFact.notCounted(PublicId.random(), content.id(), content.tenantId(), viewer.actorId(),
                 kind, scope, time.now()));
     }
 
@@ -386,7 +515,7 @@ public final class ContentOutletService {
             recordDenial(viewer, content);
             return OutletProjection.project(outlet, decision, null, AuthorPresentation.undisclosed(), policyVersion);
         }
-        Optional<ContentCachePort.CachedProjection> hit = cache.get(cacheKey)
+        Optional<ContentCachePort.CachedProjection> hit = cacheGetQuietly(cacheKey)
                 .filter(value -> value.consistentWith(policyVersion, viewerClass.name()) && value.allowed());
         if (hit.isPresent()) {
             return new OutletProjection(outlet, true, null, hit.get().projectedText(),
@@ -395,15 +524,18 @@ public final class ContentOutletService {
         AuthorPresentation author = projectionAuthor(content, decision).orElse(realAuthorPresentation(content));
         OutletProjection projection = OutletProjection.project(outlet, decision, textExtractor.apply(content),
                 author, policyVersion);
-        cache.put(cacheKey, new ContentCachePort.CachedProjection(content.id(), policyVersion, viewerClass.name(),
-                true, author.masked(), projection.text(), author.exposedAuthorId(), author.handle(),
-                author.verification() == null ? null : author.verification().name(), time.now()),
-                settings.cacheTtl());
+        // quiet 变体（B2）：这五个出口（通知正文/WS 推送/AI 摘要/搜索摘要/转发附言）的消费者
+        // 一旦在未配缓存的部署上接线，裸 cache.get/put 会把 CAPABILITY_NOT_CONFIGURED 翻成 503——
+        // 加速器缺席不得改变出口语义（与 detail 路径同一纪律）。
+        cachePutQuietly(cacheKey, new ContentCachePort.CachedProjection(content.id(), policyVersion,
+                viewerClass.name(), true, author.masked(), projection.text(), author.exposedAuthorId(),
+                author.handle(), author.verification() == null ? null : author.verification().name(),
+                time.now()), settings.get().cacheTtl());
         return projection;
     }
 
     private CommentPage loadComments(Content content, AccessDecision decision, long policyVersion, String cursor) {
-        int limit = settings.clampPageSize(settings.commentPageSize());
+        int limit = settings.get().clampPageSize(settings.get().commentPageSize());
         CursorPage<CommentThreadQueryPort.RawComment> page = commentThread.topLevelOf(content.id(), cursor, limit);
         List<ContentDetailView.CommentView> views = page.items().stream()
                 .map(raw -> new ContentDetailView.CommentView(raw.commentId(),
@@ -449,20 +581,23 @@ public final class ContentOutletService {
         return authors.findAuthor(content.visibility().authorId()).map(AuthorSnapshot::handle).orElse(null);
     }
 
-    private ContentDetailView assemble(Content content, AccessDecision decision, OutletProjection body,
+    private ContentDetailView assemble(ViewerAccess viewer, Content content, AccessDecision decision,
+                                       OutletProjection body,
                                        AuthorPresentation author, CommentPage comments,
                                        List<MediaAccessPort.SignedMedia> signedMedia, String cacheKey,
                                        long policyVersion, boolean fromCache) {
         OutletProjection note = content.repostOf() == null ? null
                 : OutletProjection.project(ContentOutlet.REPOST_NOTE, decision,
                         content.redactedRepostNote(decision), author, policyVersion);
+        java.util.Map<PublicId, TopicRef> topicNames = resolveTopics(content.tenantId(), List.of(content));
+        ContentPollState poll = decision.allowed() ? pollStateOf(viewer, content) : null;
         return new ContentDetailView(content.id(), content.tenantId(), content.type(), content.status(),
                 content.revision(), policyVersion, body, note, content.redactedTitle(decision), content.repostOf(),
-                author, signedMedia, new ArrayList<>(content.topicIds()), content.boardId(),
+                author, signedMedia, topicsOf(content, topicNames), content.boardId(),
                 content.pinned(), content.collapsed(),
                 content.createdAt(), content.publishedAt(), decision.allowed() ? content.lostAndFoundInfo() : null,
                 comments.views(), comments.nextCursor(), cacheKey, fromCache,
-                content.visibility().visibility());
+                content.visibility().visibility(), poll, content.threadRootId());
     }
 
     private Content load(PublicId contentId) {
@@ -479,6 +614,52 @@ public final class ContentOutletService {
                 viewer.actorId(), ContentFactKind.DENIED_READ,
                 "denied:" + content.id().value() + ":" + viewer.actorId().value() + ":" + time.nowEpochSecond(),
                 time.now()));
+    }
+
+    // ------------------------------------------------------------------ 缓存能力缺失的读侧降级
+
+    private static final java.util.concurrent.atomic.AtomicBoolean CACHE_UNCONFIGURED_WARNED =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+
+    /**
+     * 读侧对"环境没接 Redis"显式降级（论坛 P1-11）：{@code UnconfiguredContentCacheAdapter}
+     * 的拒绝式实现原样保留（它对自己契约的诚实不打折），但详情是八个读出口里唯一强依赖缓存
+     * 的——出厂配置（不开 {@code feige.v2.cache.enabled}）下，一条已经读到的内容不该因为
+     * "加速器缺席"变成 503。这里只翻译 {@code CAPABILITY_NOT_CONFIGURED} 这一种拒绝
+     * （当作未命中，直查库照常返回），真 Redis 错误照常上抛；WARN 每进程一次 +
+     * 指标里 contentRead 照打，穿透压力可被观测——"显式降级"而不是静默零缓存。
+     */
+    private java.util.Optional<ContentCachePort.CachedProjection> cacheGetQuietly(String key) {
+        try {
+            return cache.get(key);
+        } catch (com.feige.v2.kernel.error.V2Exception refusal) {
+            if (refusal.errorCode() != ErrorCode.CAPABILITY_NOT_CONFIGURED) {
+                throw refusal;
+            }
+            warnCacheUnconfiguredOnce();
+            return java.util.Optional.empty();
+        }
+    }
+
+    private void cachePutQuietly(String key, ContentCachePort.CachedProjection value, java.time.Duration ttl) {
+        try {
+            cache.put(key, value, ttl);
+        } catch (com.feige.v2.kernel.error.V2Exception refusal) {
+            if (refusal.errorCode() != ErrorCode.CAPABILITY_NOT_CONFIGURED) {
+                throw refusal;
+            }
+            warnCacheUnconfiguredOnce();
+        }
+    }
+
+    private static final System.Logger CACHE_UNCONFIGURED_LOG = System.getLogger(ContentOutletService.class.getName());
+
+    private static void warnCacheUnconfiguredOnce() {
+        if (CACHE_UNCONFIGURED_WARNED.compareAndSet(false, true)) {
+            CACHE_UNCONFIGURED_LOG.log(System.Logger.Level.WARNING,
+                    "内容读缓存未配置（feige.v2.cache.enabled 未开启）：详情读已降级为直查库，"
+                            + "热点流量将全部穿透到 MySQL——生产环境请接入 Redis");
+        }
     }
 
     /** 评论页中间结果，避免为承载游标再暴露一个公开视图类型。 */

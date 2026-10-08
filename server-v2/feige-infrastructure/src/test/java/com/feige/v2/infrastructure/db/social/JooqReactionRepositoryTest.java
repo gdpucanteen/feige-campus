@@ -116,6 +116,43 @@ class JooqReactionRepositoryTest {
     }
 
     @Test
+    @DisplayName("撞 uk_reaction 且 FAVORITE 已生效：幂等重放同时补登记收藏条目（删夹→重建，论坛 P1-N4②）")
+    void activeFavoriteReplayReRegistersItem() {
+        PublicId folderId = PublicId.random();
+        Reaction favorite = Reaction.apply(PublicId.random(), PublicId.random(), ReactionTargetType.CONTENT,
+                tenant(), TENANT, PublicId.random(), ReactionKind.FAVORITE, folderId, "k-replay", T0);
+        db.enqueueDuplicateKey("uk_reaction");
+        db.enqueueRows(ROW, rowOf(favorite, null));
+
+        assertThat(repository.insertIfNew(favorite)).isEmpty();
+        assertThat(db.statementCount()).as("insert/重读/条目补登记").isEqualTo(3);
+        assertThat(db.last().normalised()).as("重放路径也必须补写 favorite_item")
+                .startsWith("insert into `favorite_item`");
+    }
+
+    @Test
+    @DisplayName("撞 uk_reaction 且 FAVORITE 已撤销：复活后条目必须回到指定夹（论坛 P1-N4①）")
+    void revokedFavoriteReactivationReRegistersItem() {
+        PublicId folderId = PublicId.random();
+        Reaction favorite = Reaction.apply(PublicId.random(), PublicId.random(), ReactionTargetType.CONTENT,
+                tenant(), TENANT, PublicId.random(), ReactionKind.FAVORITE, folderId, "k-revive", T0);
+        db.enqueueDuplicateKey("uk_reaction");
+        db.enqueueRows(ROW, rowOf(favorite, T0.minusSeconds(30)));
+        db.enqueueUpdateCount(1);
+        // 队列对任何语句都消费：CAS 之后、回读之前的条目 INSERT 要显式喂一个影响行数
+        db.enqueueUpdateCount(1);
+        db.enqueueRows(ROW, rowOf(favorite, null));
+
+        assertThat(repository.insertIfNew(favorite)).isPresent();
+        // 语句序：insert / 重读 / CAS / 条目登记 / 回读——条目登记夹在 CAS 与回读之间
+        assertThat(db.executed().get(3).normalised()).as("复活路径必须补写 favorite_item")
+                .startsWith("insert into `favorite_item`");
+        assertThat(db.executed().get(3).bindings()[0]).as("条目落调用方指定的夹")
+                .isEqualTo(UuidBytes.toBytes(folderId.uuid()));
+        assertThat(db.statementCount()).isEqualTo(5);
+    }
+
+    @Test
     @DisplayName("revoke：CAS 谓词 revoked_at IS NULL，0 行返回 false 且不动收藏条目")
     void revokeIsCasOnActiveState() {
         Reaction active = like();
@@ -166,16 +203,57 @@ class JooqReactionRepositoryTest {
     }
 
     @Test
-    @DisplayName("收藏夹分页：以 favorite_item 为主表 join 反应事实，游标走 content_id")
+    @DisplayName("收藏夹分页：以 favorite_item 为主表 join 反应事实，游标走 (created_at, content_id) 复合 keyset（B2）")
     void pageOfFolderJoinsItemTable() {
         db.enqueueEmptySelect();
-        String cursor = PublicId.random().value();
-        var page = repository.pageOfFolder(PublicId.random(), PublicId.random(), cursor, 5);
+        PublicId folderId = PublicId.random();
+        PublicId tail = PublicId.random();
+        // 收藏时间序与目标 ID 序无关，纯 content_id 游标会漏条目——复合 keyset（B2）
+        String cursor = T0.plusSeconds(5).toEpochMilli() * 1000 + ":" + tail.value();
+        var page = repository.pageOfFolder(folderId, PublicId.random(), cursor, 5);
         assertThat(page.items()).isEmpty();
         String sql = db.last().normalised();
         assertThat(sql).contains("from `favorite_item`").contains("join `content_reaction`");
-        assertThat(sql).contains("`i`.`content_id` > ?");
-        assertThat(db.lastBindings()[db.lastBindings().length - 1]).as("LIMIT 绑定").isEqualTo(6L);
+        assertThat(sql).as("复合 keyset：created_at > ? OR (created_at = ? AND content_id > ?)")
+                .contains("`i`.`created_at` > ?")
+                .contains("`i`.`created_at` = ?")
+                .contains("`i`.`content_id` > ?");
+        Object[] bindings = db.lastBindings();
+        assertThat(bindings[bindings.length - 1]).as("LIMIT 绑定").isEqualTo(6L);
+        // 绑定序按 SQL 渲染顺序（ON 的 actor/target/kind 在 WHERE 前）——按值断言不钉位置
+        assertThat(java.util.Arrays.stream(bindings).anyMatch(
+                (Object b) -> b instanceof byte[] bytes && java.util.Arrays.equals(bytes, UuidBytes.toBytes(folderId.uuid()))))
+                .as("夹归属谓词绑定在列").isTrue();
+        assertThat(java.util.Arrays.stream(bindings).anyMatch(
+                (Object b) -> java.time.LocalDateTime.ofInstant(T0.plusSeconds(5), java.time.ZoneOffset.UTC).equals(b)))
+                .as("游标收藏时间（升序 keyset，绑定两次：< 与 =）").isTrue();
+        assertThat(java.util.Arrays.stream(bindings).anyMatch(
+                (Object b) -> b instanceof byte[] bytes && java.util.Arrays.equals(bytes, UuidBytes.toBytes(tail.uuid()))))
+                .as("游标末位条目 content_id").isTrue();
+    }
+
+    @Test
+    @DisplayName("收藏夹翻页游标 = created_at微秒:contentId——下一页从收藏时间序无缝续传（B2）")
+    void pageOfFolderNextCursorIsComposite() {
+        PublicId first = PublicId.random();
+        PublicId second = PublicId.random();
+        PublicId owner = PublicId.random();
+        PublicId holder = PublicId.random();
+        Reaction r1 = Reaction.apply(PublicId.random(), first, ReactionTargetType.CONTENT,
+                tenant(), TENANT, owner, ReactionKind.FAVORITE, holder, "k-c1", T0);
+        Reaction r2 = Reaction.apply(PublicId.random(), second, ReactionTargetType.CONTENT,
+                tenant(), TENANT, owner, ReactionKind.FAVORITE, holder, "k-c2", T0.plusSeconds(7));
+        Reaction r3 = Reaction.apply(PublicId.random(), PublicId.random(), ReactionTargetType.CONTENT,
+                tenant(), TENANT, owner, ReactionKind.FAVORITE, holder, "k-c3", T0.plusSeconds(9));
+        // cursor null → 不带 keyset 谓词；limit=2 < 行数触发 hasMore，游标取截断前末行
+        db.enqueueRows(ROW, rowOf(r1, null), rowOf(r2, null), rowOf(r3, null));
+
+        var page = repository.pageOfFolder(holder, owner, null, 2);
+
+        assertThat(page.items()).hasSize(2);
+        assertThat(page.hasMore()).isTrue();
+        assertThat(page.nextCursor()).as("游标必须携带截断前末行（r2）的收藏时间")
+                .isEqualTo(T0.plusSeconds(7).toEpochMilli() * 1000 + ":" + second.value());
     }
 
     @Test

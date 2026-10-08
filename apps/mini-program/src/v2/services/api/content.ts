@@ -18,6 +18,7 @@ export type Comment = Schemas['Comment']
 export type DmMessage = Schemas['DmMessage']
 export type DmConversation = Schemas['DmConversation']
 export type Notification = Schemas['Notification']
+export type NotificationPreferenceKind = Schemas['NotificationPreferenceKind']
 
 export const CONTENT_PATHS = {
   collection: '/api/v2/contents',
@@ -27,21 +28,35 @@ export const CONTENT_PATHS = {
   repost: (id: string) => `/api/v2/contents/${seg(id)}/repost`,
   reports: (id: string) => `/api/v2/contents/${seg(id)}/reports`,
   comments: (id: string) => `/api/v2/contents/${seg(id)}/comments`,
+  comment: (id: string) => `/api/v2/comments/${seg(id)}`,
+  commentReports: (id: string) => `/api/v2/comments/${seg(id)}/reports`,
   replies: (id: string) => `/api/v2/comments/${seg(id)}/replies`,
   feed: '/api/v2/feed',
+  topics: '/api/v2/topics',
+  topicContents: (id: string) => `/api/v2/topics/${seg(id)}/contents`,
   userContents: (id: string) => `/api/v2/users/${seg(id)}/contents`,
   searchContents: '/api/v2/search/contents',
   reactions: '/api/v2/reactions',
   reaction: (id: string) => `/api/v2/reactions/${seg(id)}`,
+  reactionActors: (targetType: string, targetId: string) => `/api/v2/reactions/${targetType}/${seg(targetId)}/actors`,
   favoriteFolders: '/api/v2/favorites/folders',
+  favoriteFolder: (id: string) => `/api/v2/favorites/folders/${seg(id)}`,
   favoriteItems: (id: string) => `/api/v2/favorites/folders/${seg(id)}/items`,
   follows: '/api/v2/follows',
+  userRelationship: (id: string) => `/api/v2/users/${seg(id)}/relationship`,
+  usersSearch: '/api/v2/users',
   dmConversations: '/api/v2/dm/conversations',
+  dmRequestAccept: (id: string) => `/api/v2/dm/conversations/${seg(id)}/request-accept`,
+  dmRequestHide: (id: string) => `/api/v2/dm/conversations/${seg(id)}/request-hide`,
+  dmRequestUnhide: (id: string) => `/api/v2/dm/conversations/${seg(id)}/request-unhide`,
   dmMessages: (id: string) => `/api/v2/dm/conversations/${seg(id)}/messages`,
   dmRecall: (id: string) => `/api/v2/dm/messages/${seg(id)}/recall`,
   dmRead: (id: string) => `/api/v2/dm/messages/${seg(id)}/read`,
   notifications: '/api/v2/notifications',
   notificationRead: (id: string) => `/api/v2/notifications/${seg(id)}/read`,
+  notificationReadAll: '/api/v2/notifications/read-all',
+  notificationPreferences: '/api/v2/notification-preferences',
+  forumSettingsClient: '/api/v2/forum-settings/client',
   media: '/api/v2/media',
   mediaComplete: (id: string) => `/api/v2/media/${seg(id)}/complete`,
   mediaDownloadUrl: (id: string) => `/api/v2/media/${seg(id)}/download-url`,
@@ -51,6 +66,29 @@ export const CONTENT_PATHS = {
 
 export function feedPager(query: { cursor?: string; limit?: number; tab?: 'RECOMMEND' | 'FOLLOWING' | 'SCHOOL' } = {}): CursorPager<Content> {
   return apiClient.pager<Content>(CONTENT_PATHS.feed, query as QueryParams)
+}
+
+export type TopicSummary = Schemas['TopicSummary']
+export type ContentPollState = Schemas['ContentPollState']
+
+/** 投票/改票（一人一票，重复投同一选项幂等）：响应即投票后的完整投票态。 */
+export function votePoll(contentId: string, optionId: string, options?: RequestOptions): Promise<ContentPollState> {
+  return apiClient.post<ContentPollState>(`/api/v2/contents/${seg(contentId)}/poll/vote`, { optionId }, options)
+}
+
+/** 串文后续帖（串文 v1）：任意一环传入枚举追加帖（叙事正序）；根帖由详情自携。 */
+export function contentThreadPager(contentId: string, query: { cursor?: string; limit?: number } = {}): CursorPager<Content> {
+  return apiClient.pager<Content>(`/api/v2/contents/${seg(contentId)}/thread`, query as QueryParams)
+}
+
+/** 话题广场：ACTIVE 话题，新创建在前；计数仅展示。 */
+export function topicsPager(query: { cursor?: string; limit?: number } = {}): CursorPager<TopicSummary> {
+  return apiClient.pager<TopicSummary>(CONTENT_PATHS.topics, query as QueryParams)
+}
+
+/** 话题内容流：与 feed 同一套 Content 视图与策略口径。 */
+export function topicContentsPager(topicId: string, query: { cursor?: string; limit?: number } = {}): CursorPager<Content> {
+  return apiClient.pager<Content>(CONTENT_PATHS.topicContents(topicId), query as QueryParams)
 }
 
 export function listFeed(query: { cursor?: string; limit?: number; tab?: 'RECOMMEND' | 'FOLLOWING' | 'SCHOOL' } = {}): Promise<CursorPage<Content>> {
@@ -85,6 +123,11 @@ export function reportContent(contentId: string, body: Schemas['ReportCreateRequ
   return apiClient.post<Schemas['ReportReceipt']>(CONTENT_PATHS.reports(contentId), body, options)
 }
 
+/** 举报评论/楼中楼回复（契约 POST /comments/{id}/reports：回复即评论，同一端点）。 */
+export function reportComment(commentId: string, body: Schemas['ReportCreateRequest'], options?: RequestOptions): Promise<Schemas['ReportReceipt']> {
+  return apiClient.post<Schemas['ReportReceipt']>(CONTENT_PATHS.commentReports(commentId), body, options)
+}
+
 export function userContentsPager(userId: string, query: { cursor?: string; limit?: number } = {}): CursorPager<Content> {
   return apiClient.pager<Content>(CONTENT_PATHS.userContents(userId), query)
 }
@@ -107,6 +150,22 @@ export function replyToComment(commentId: string, body: Schemas['CommentReplyReq
   return apiClient.post<Comment>(CONTENT_PATHS.replies(commentId), body, options)
 }
 
+/**
+ * 删除自己的评论（DELETE /comments/{id}）：软删事实，服务端 204。
+ * 作者重复删除幂等收口，弱网重试安全。
+ */
+export function deleteComment(commentId: string, options?: RequestOptions): Promise<void> {
+  return apiClient.del<void>(CONTENT_PATHS.comment(commentId), options)
+}
+
+/**
+ * 楼中楼回复列表（GET /comments/{id}/replies）：路径 id 为父评论，游标分页，时间倒序。
+ * 内容对读者不可见时服务端与一级评论同口径返回空页（不带游标）。
+ */
+export function listCommentReplies(commentId: string, query: { cursor?: string; limit?: number } = {}): Promise<CursorPage<Comment>> {
+  return apiClient.page<Comment>(CONTENT_PATHS.replies(commentId), query as QueryParams)
+}
+
 // ---------- 表态 / 收藏 / 关注 ----------
 
 export function react(body: Schemas['ReactionCreateRequest'], options?: RequestOptions): Promise<Schemas['Reaction']> {
@@ -123,6 +182,16 @@ export function listFavoriteFolders(query: { cursor?: string; limit?: number } =
 
 export function createFavoriteFolder(body: Schemas['FavoriteFolderCreateRequest'], options?: RequestOptions): Promise<Schemas['FavoriteFolder']> {
   return apiClient.post<Schemas['FavoriteFolder']>(CONTENT_PATHS.favoriteFolders, body, options)
+}
+
+/** 收藏夹改名/改可见性（PATCH 语义：null 不改）。 */
+export function updateFavoriteFolder(folderId: string, body: Schemas['FavoriteFolderUpdateRequest'], options?: RequestOptions): Promise<Schemas['FavoriteFolder']> {
+  return apiClient.patch<Schemas['FavoriteFolder']>(CONTENT_PATHS.favoriteFolder(folderId), body, options)
+}
+
+/** 删除收藏夹（软删，仅本人）。 */
+export function deleteFavoriteFolder(folderId: string, options?: RequestOptions): Promise<void> {
+  return apiClient.del<void>(CONTENT_PATHS.favoriteFolder(folderId), options)
 }
 
 /**
@@ -145,14 +214,88 @@ export function setFollow(body: Schemas['FollowRequest'], options?: RequestOptio
   return apiClient.post<Schemas['FollowState']>(CONTENT_PATHS.follows, body, options)
 }
 
+// ---------- 关系聚合（Threads 会话名片卡/通知行关注按钮） ----------
+
+/** 读者 → 目标的关注聚合：关注按钮初始态、互关文案与真实粉丝数，一次读齐。 */
+export function getUserRelationship(userId: string, options?: RequestOptions): Promise<Schemas['UserRelationship']> {
+  return apiClient.get<Schemas['UserRelationship']>(CONTENT_PATHS.userRelationship(userId), undefined, options)
+}
+
+export type UserSummary = Schemas['UserSummary']
+
+/** 按昵称前缀搜同校用户（新消息选人）：本校 ACTIVE、排除本人。 */
+export function searchUsers(query: { query: string; cursor?: string; limit?: number } = { query: '' }): Promise<CursorPage<UserSummary>> {
+  return apiClient.page<UserSummary>(CONTENT_PATHS.usersSearch, query as QueryParams)
+}
+
+// ---------- 用户限制（V68，DM 作用域 v1；Threads restrict 同型） ----------
+
+/** 我限制的人（ID 倒序游标分页）：被限制方私信不进收件箱、不通知、对方无感知。 */
+export function listUserRestricts(query: { cursor?: string; limit?: number } = {}): Promise<CursorPage<Schemas['UserRestrict']>> {
+  return apiClient.page<Schemas['UserRestrict']>('/api/v2/users/restricts', query as QueryParams)
+}
+
+/**
+ * 限制 / 取消限制（状态设置范式，与拉黑同型幂等）。
+ * 只宣称 DM 收件方向效果；评论审批等站内全域效果不在本批契约。
+ */
+export function setUserRestricted(body: Schemas['UserRestrictRequest'], options?: RequestOptions): Promise<Schemas['UserRestrictState']> {
+  return apiClient.post<Schemas['UserRestrictState']>('/api/v2/users/restricts', body, { skipRetry: true, ...options })
+}
+
+// ---------- 用户举报 ----------
+
+/** 举报用户（会话/主页入口）：受理与去重由举报域完成，回执只带受理状态。 */
+export function reportUser(userId: string, body: Schemas['ReportCreateRequest'], options?: RequestOptions): Promise<Schemas['ReportReceipt']> {
+  return apiClient.post<Schemas['ReportReceipt']>(`/api/v2/users/${seg(userId)}/reports`, body, { skipRetry: true, ...options })
+}
+
+// ---------- 用户拉黑（V55，DM 作用域 v1） ----------
+
+/**
+ * 我拉黑的人（GET /users/blocks，ID 倒序游标分页）。
+ * 拉黑的可见性效果当前只有 DM 禁发（双向静默）；内容 feed 互不可见不在本批建模。
+ */
+export function listBlockedUsers(query: { cursor?: string; limit?: number } = {}): Promise<CursorPage<Schemas['UserBlock']>> {
+  return apiClient.page<Schemas['UserBlock']>('/api/v2/users/blocks', query as QueryParams)
+}
+
+/**
+ * 拉黑 / 解除拉黑（POST /users/blocks，状态设置范式，与 followUser 同型幂等）。
+ * blocked=true 后双向 DM 禁发（65_006 USER_BLOCKED，发送守卫在任何写之前拒绝）；
+ * 不能拉黑自己（400）。Idempotency-Key 必填。
+ */
+export function setUserBlocked(body: Schemas['UserBlockRequest'], options?: RequestOptions): Promise<Schemas['UserBlockState']> {
+  return apiClient.post<Schemas['UserBlockState']>('/api/v2/users/blocks', body, { skipRetry: true, ...options })
+}
+
 // ---------- 私聊 ----------
 
-export function listDmConversations(query: { cursor?: string; limit?: number } = {}): Promise<CursorPage<Schemas['DmConversation']>> {
+/**
+ * 会话列表（scope=INBOX 收件箱 / REQUESTS 陌生消息请求 / HIDDEN 已隐藏请求）。
+ * DmConversation 自 2026-10-08 批次携带 lastMessagePreview/blocked/pendingRequest 真实取值。
+ */
+export function listDmConversations(query: { cursor?: string; limit?: number; scope?: 'INBOX' | 'REQUESTS' | 'HIDDEN' } = {}): Promise<CursorPage<Schemas['DmConversation']>> {
   return apiClient.page<Schemas['DmConversation']>(CONTENT_PATHS.dmConversations, query)
 }
 
-export function listDmConversationsPager(query: { cursor?: string; limit?: number } = {}): CursorPager<Schemas['DmConversation']> {
+export function listDmConversationsPager(query: { cursor?: string; limit?: number; scope?: 'INBOX' | 'REQUESTS' | 'HIDDEN' } = {}): CursorPager<Schemas['DmConversation']> {
   return apiClient.pager<Schemas['DmConversation']>(CONTENT_PATHS.dmConversations, query)
+}
+
+/** 接受陌生消息请求（仅接收方语义生效；幂等）。 */
+export function acceptDmRequest(conversationId: string, options?: RequestOptions): Promise<Schemas['DmConversation']> {
+  return apiClient.post<Schemas['DmConversation']>(CONTENT_PATHS.dmRequestAccept(conversationId), undefined, options)
+}
+
+/** 隐藏陌生消息请求（仅接收方；幂等；scope=HIDDEN 可见）。 */
+export function hideDmRequest(conversationId: string, options?: RequestOptions): Promise<Schemas['DmConversation']> {
+  return apiClient.post<Schemas['DmConversation']>(CONTENT_PATHS.dmRequestHide(conversationId), undefined, options)
+}
+
+/** 取消隐藏（仅接收方；幂等；回到 REQUESTS）。 */
+export function unhideDmRequest(conversationId: string, options?: RequestOptions): Promise<Schemas['DmConversation']> {
+  return apiClient.post<Schemas['DmConversation']>(CONTENT_PATHS.dmRequestUnhide(conversationId), undefined, options)
 }
 
 export function createDmConversation(body: Schemas['DmConversationCreateRequest'], options?: RequestOptions): Promise<Schemas['DmConversation']> {
@@ -191,6 +334,55 @@ export function listNotifications(query: { cursor?: string; limit?: number; unre
 
 export function markNotificationRead(notificationId: string, options?: RequestOptions): Promise<Notification> {
   return apiClient.put<Notification>(CONTENT_PATHS.notificationRead(notificationId), undefined, options)
+}
+
+/** 全部通知标记已读：返回本次实际置读条数（幂等，无未读为 0）。 */
+export function markAllNotificationsRead(options?: RequestOptions): Promise<Schemas['NotificationReadAllReceipt']> {
+  return apiClient.put<Schemas['NotificationReadAllReceipt']>(CONTENT_PATHS.notificationReadAll, undefined, options)
+}
+
+// ---------- 互动明细（作者可见"谁表态过"） ----------
+
+export type ReactionActor = Schemas['ReactionActor']
+
+/**
+ * 目标的表态人游标分页：仅作者可读（非作者 403），撤回即刻出流。
+ * kind 缺省 = 不分档全量；handle 为注销/缺失时的 null，页面按"已注销"渲染。
+ */
+export function listReactionActors(
+  targetType: 'CONTENT' | 'COMMENT',
+  targetId: string,
+  query: { kind?: string; cursor?: string; limit?: number } = {},
+  options?: RequestOptions,
+): Promise<Schemas['ReactionActorPage']> {
+  return apiClient.page<ReactionActor>(
+    CONTENT_PATHS.reactionActors(targetType, targetId),
+    query as QueryParams,
+    options,
+  )
+}
+
+/**
+ * 论坛设置 client 键（B7-2）：表态档位等展示参数。
+ * values 键值混合类型（integer/string），消费方按键自行解释；拉取失败由调用方降级。
+ */
+export function getForumSettingsClient(options?: RequestOptions): Promise<Schemas['ForumSettingsClient']> {
+  return apiClient.get<Schemas['ForumSettingsClient']>(CONTENT_PATHS.forumSettingsClient, undefined, options)
+}
+
+// ---------- 通知退订偏好（论坛 B9） ----------
+
+/** 读当前账号退订集合：空数组 = 全部接收；REPORT/DIRECT_MESSAGE/SYSTEM 不在值域（服务端判定）。 */
+export function getNotificationPreferences(options?: RequestOptions): Promise<Schemas['NotificationPreference']> {
+  return apiClient.get<Schemas['NotificationPreference']>(CONTENT_PATHS.notificationPreferences, undefined, options)
+}
+
+/** 全量替换退订集合：客户端提交完整集合（服务端不做单字段合并），返回保存后的固定顺序投影。 */
+export function updateNotificationPreferences(
+  body: Schemas['NotificationPreferenceUpdateRequest'],
+  options?: RequestOptions,
+): Promise<Schemas['NotificationPreference']> {
+  return apiClient.put<Schemas['NotificationPreference']>(CONTENT_PATHS.notificationPreferences, body, options)
 }
 
 export function createMedia(body: Schemas['MediaCreateRequest'], options?: RequestOptions): Promise<Schemas['Media']> {

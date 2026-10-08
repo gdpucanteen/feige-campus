@@ -149,9 +149,9 @@ const reason = ref('')
 const newComment = ref('')
 
 const dialogTitle = computed(() => {
-  if (activeVerdict.value === 'REMOVED') return '隐藏评价（V2）'
+  if (activeVerdict.value === 'REMOVED') return '隐藏评价'
   if (activeVerdict.value === 'EDITED') return t('admin.v2.ratings.dialogTitleEdit')
-  return '恢复评价（V2）'
+  return '恢复评价'
 })
 
 function openVerdict(row: RatingRow, verdict: Verdict): void {

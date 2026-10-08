@@ -210,7 +210,7 @@ const approvalId = ref('')
 const reason = ref('')
 const amountMinor = ref('')
 
-const dialogTitle = computed(() => `${activeAction.value ? ACTION_LABEL[activeAction.value] : ''}（V2）`)
+const dialogTitle = computed(() => `${activeAction.value ? ACTION_LABEL[activeAction.value] : ''}`)
 const activeNotice = computed(() => {
   const row = activeRow.value
   const action = activeAction.value

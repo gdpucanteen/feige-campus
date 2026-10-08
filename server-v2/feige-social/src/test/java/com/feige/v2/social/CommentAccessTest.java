@@ -51,6 +51,37 @@ class CommentAccessTest {
     }
 
     @Test
+    @DisplayName("已删/折叠父评论不可续楼（B2）：治理绕过口收口")
+    void deletedParentCommentCannotBeReplied() {
+        PublicId topLevel = world.commentService.post(world.verifiedCommenter("delpar0001"), contentId,
+                SocialFixtures.SECRET_COMMENT, false).commentId();
+        world.commentService.delete(world.verifiedCommenter("delpar0001"), topLevel);
+
+        assertThatThrownBy(() -> world.commentService.reply(world.owner("delpar0002"), contentId, topLevel,
+                SocialFixtures.SECRET_REPLY, false))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.CONFLICT);
+    }
+
+    @Test
+    @DisplayName("回复幂等键带父维度（B2）：同键先顶层后回复不再静默串条")
+    void replyIdempotencyScopeIncludesParent() {
+        PublicId topLevel = world.commentService.post(world.verifiedCommenter("idempar01"), contentId,
+                SocialFixtures.SECRET_COMMENT, false).commentId();
+
+        // 同一幂等键：第一次顶层成功；同键改发回复——旧代码命中顶层的重放（静默串条），
+        // B2 后回复作用域带父维度，正常创建为楼层回复
+        world.commentService.post(world.owner("idempar02"), contentId, "第一条", false);
+        CommentApplicationService.CommentView reply = world.commentService.reply(world.owner("idempar02"),
+                contentId, topLevel, "同键回复", false);
+
+        assertThat(reply.commentId()).as("必须创建新楼层而不是串回顶层评论").isNotEqualTo(topLevel);
+        assertThat(reply.parentId()).as("挂在被回复楼层下").isEqualTo(topLevel);
+        assertThat(world.rawComments()).as("回复事实真实落库").hasSize(3);
+    }
+
+    @Test
     @DisplayName("已认证读者可发言，未认证读者既看不到也发不出评论")
     void commentThreadHiddenAndUncommentableForUnverifiedReader() {
         CommentApplicationService.CommentView posted = world.commentService.post(
@@ -86,6 +117,11 @@ class CommentAccessTest {
                 SocialFixtures.SECRET_COMMENT, false).commentId();
         world.commentService.reply(world.owner("replykey0001"), contentId, topLevel, SocialFixtures.SECRET_REPLY,
                 false);
+        // 回归（论坛 P1-13）：回复路径不得触碰父行——reply_count 读侧推导，
+        // 父行 CAS 只会制造热评并发回复的 409 风暴
+        assertThat(world.comments.updateCalls.get())
+                .as("发回复不应触发任何评论行更新")
+                .isEqualTo(0);
 
         assertThat(world.commentService.replies(world.verifiedViewer(), contentId, topLevel, null, 10).items())
                 .hasSize(1);
@@ -94,6 +130,35 @@ class CommentAccessTest {
 
         assertThatThrownBy(() -> world.commentService.reply(world.verifiedCommenter("replykey0002"), contentId,
                 SocialFixtures.id("ce"), "回复一条不存在的评论", false))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.RESOURCE_NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("楼中楼按路径父评论 ID 读取（GET /comments/{id}/replies 口径）：反查内容成功，404 与空页口径同顶层")
+    void repliesByRootCommentIdResolveContent() {
+        // 回归（论坛 P0-1）：契约此前只有 POST /comments/{id}/replies，回复发得出、读不了。
+        // 新增 listCommentReplies 后，读路径只拿得到父评论 ID，内容 ID 必须由父评论事实反查。
+        PublicId topLevel = world.commentService.post(world.verifiedCommenter("rootkey0001"), contentId,
+                SocialFixtures.SECRET_COMMENT, false).commentId();
+        world.commentService.reply(world.owner("rootrep00001"), contentId, topLevel, SocialFixtures.SECRET_REPLY,
+                false);
+
+        CursorPage<CommentApplicationService.CommentView> page =
+                world.commentService.replies(world.verifiedViewer(), topLevel, null, 10);
+        assertThat(page.items()).hasSize(1);
+        assertThat(page.items().get(0).body()).isEqualTo(SocialFixtures.SECRET_REPLY);
+        assertThat(page.items().get(0).rootId()).isEqualTo(topLevel);
+
+        // 无权读者：与 thread 同口径返回空页且不带游标
+        CursorPage<CommentApplicationService.CommentView> denied =
+                world.commentService.replies(world.unverifiedViewer(), topLevel, null, 10);
+        assertThat(denied.items()).isEmpty();
+        assertThat(denied.nextCursor()).isNull();
+
+        // 父评论不存在：404（load 反查时抛），不是静默空页
+        assertThatThrownBy(() -> world.commentService.replies(world.verifiedViewer(), PublicId.random(), null, 10))
                 .isInstanceOf(V2Exception.class)
                 .extracting(ex -> ((V2Exception) ex).errorCode())
                 .isEqualTo(ErrorCode.RESOURCE_NOT_FOUND);
@@ -130,9 +195,48 @@ class CommentAccessTest {
     }
 
     @Test
+    @DisplayName("重复互动各自成通知：同人二评、同父二复都不得被去重键吞掉")
+    void repeatedInteractionsEachNotify() {
+        // 回归（论坛 P1-4/5）：作者通知此前顶层用 contentId、回复用 parentId 当 targetId，
+        // 同一人第二次互动撞出相同 (recipient, actor, action, target) 去重键 → 静默吞掉。
+        PublicId topLevel = world.commentService.post(world.verifiedCommenter("dupcmt0001"), contentId,
+                SocialFixtures.SECRET_COMMENT, false).commentId();
+        world.commentService.reply(world.owner("duprpl00001"), contentId, topLevel, SocialFixtures.SECRET_REPLY,
+                false);
+
+        long afterFirst = world.notifications.size();
+        // 同一人（actor 相同、幂等键不同）对同一内容的第二条评论：
+        // 新幂等键 = 新命令 = 新评论事实，作者通知必须各落一条
+        world.commentService.post(world.verifiedCommenter("dupcmt0002"), contentId, "第二条评论", false);
+        // 同一人对同一父评论的第二条回复
+        world.commentService.reply(world.owner("duprpl00002"), contentId, topLevel, "第二条回复", false);
+
+        assertThat(world.notifications.size())
+                .as("四次互动（1评1复+1评1复）必须各落一条通知事实")
+                .isEqualTo(afterFirst + 2);
+    }
+
+    @Test
+    @DisplayName("DM 逐消息通知（论坛 P1-3 拍板）：同会话第二条消息各自成通知，未读随消息增长")
+    void directMessageNotificationsArePerMessage() {
+        SocialCommandContext firstSend = world.sender("dmpn000001");
+        var first = world.messageService.send(firstSend, SocialFixtures.DM_RECEIVER, "第一条", null);
+        long afterFirst = world.notifications.size();
+
+        // 新幂等键 = 新命令 = 新消息事实（同键会被消息级幂等重放——那也是正确行为）
+        var second = world.messageService.send(world.sender("dmpn000002"), SocialFixtures.DM_RECEIVER, "第二条", null);
+
+        assertThat(world.notifications.size())
+                .as("同会话第二条消息必须再落一条通知（此前被会话级去重键吞掉）")
+                .isEqualTo(afterFirst + 1);
+        assertThat(world.notifications.all())
+                .filteredOn(notification -> notification.action() == com.feige.v2.social.domain.Notification.NotificationAction.DIRECT_MESSAGE)
+                .hasSize(2);
+    }
+
+    @Test
     @DisplayName("通知幂等：同一事件重放只落一条事实，不同操作者不合并")
-    void notificationIdempotencyKeepsActorsApart() {
-        PublicId alice = SocialFixtures.id("d1");
+    void notificationIdempotencyKeepsActorsApart() {        PublicId alice = SocialFixtures.id("d1");
         PublicId bob = SocialFixtures.id("d2");
         world.actors.register(alice, "甲", SocialFixtures.SCHOOL_A, VerificationStatus.VERIFIED);
         world.actors.register(bob, "乙", SocialFixtures.SCHOOL_A, VerificationStatus.VERIFIED);
@@ -191,9 +295,10 @@ class CommentAccessTest {
     void revokeKeepsFactAndOfflineFlushRechecks() {
         SocialCommandContext sender = world.sender("dmkey00004");
         var receipt = world.messageService.send(sender, SocialFixtures.DM_RECEIVER, SocialFixtures.SECRET_DM, null);
+        // B2 语义：回执=受理口径（消息已落库并进入投递计划）；收件人无路由令牌，
+        // 提交后的实际投递进入离线补发队列（OFFLINE_QUEUED 由 afterCommit 投递产生）
         assertThat(receipt.outcome())
-                .as("收件人没有路由令牌，进入离线队列")
-                .isEqualTo(com.feige.v2.social.port.RealtimeDeliveryPort.Outcome.OFFLINE_QUEUED);
+                .isEqualTo(com.feige.v2.social.port.RealtimeDeliveryPort.Outcome.ROUTED_REMOTE);
 
         world.realtime.routeTo(SocialFixtures.DM_RECEIVER, SocialFixtures.OWNER_INSTANCE, 1L);
         SocialCommandContext receiver = world.ctx(SocialFixtures.DM_RECEIVER, ActorRole.STUDENT,
@@ -264,6 +369,95 @@ class CommentAccessTest {
     }
 
     @Test
+    @DisplayName("收藏评论必须成功：契约允许 COMMENT 目标，回读不得依赖 favorite_item 子查询")
+    void favoriteOfCommentSucceeds() {
+        // 回归（论坛 P0-2）：content_reaction 不存收藏夹归属，jOOQ 通用回读靠 favorite_item 子查询
+        // 反推 folderId，而条目表只登记 CONTENT——收藏评论的回读恒拿 null，撞"FAVORITE 必须带
+        // 收藏夹"不变量，整笔事务回滚对外 400。仓储 fake 此前保留了 folderId，缺口从未被测试看见；
+        // 现在 fake 如实建模存储语义（非 CONTENT 的通用回读不带收藏夹），回读必须走调用方给定的夹。
+        SocialCommandContext reader = world.verifiedCommenter("favcm0001");
+        FavoriteFolder folder = world.favoriteService.create(reader, "评论收集");
+        PublicId commentId = world.commentService.post(world.verifiedCommenter("favcm0002"), contentId,
+                SocialFixtures.SECRET_COMMENT, false).commentId();
+
+        FavoriteApplicationService.FavoriteItemView created =
+                world.favoriteService.favoriteItem(reader, folder.folderId(), ReactionTargetType.COMMENT, commentId);
+        assertThat(created.created()).isTrue();
+        assertThat(created.targetType()).isEqualTo(ReactionTargetType.COMMENT);
+        assertThat(created.targetId()).isEqualTo(commentId);
+        assertThat(created.folderId()).isEqualTo(folder.folderId());
+
+        // 幂等重放（新幂等键、同一事实）：同样必须成功，created=false
+        SocialCommandContext readerAgain = world.verifiedCommenter("favcm0003");
+        FavoriteApplicationService.FavoriteItemView replayed =
+                world.favoriteService.favoriteItem(readerAgain, folder.folderId(), ReactionTargetType.COMMENT,
+                        commentId);
+        assertThat(replayed.created()).isFalse();
+        assertThat(replayed.favoriteItemId()).isEqualTo(created.favoriteItemId());
+    }
+
+    @Test
+    @DisplayName("取消收藏→再收藏：条目回到收藏夹（论坛审查 2026-10-01 P1-N4①）")
+    void refavoriteAfterUnfavoriteRestoresItem() {
+        SocialCommandContext reader = world.verifiedCommenter("refav0001");
+        FavoriteFolder folder = world.favoriteService.create(reader, "再收藏");
+        FavoriteApplicationService.FavoriteItemView first =
+                world.favoriteService.favoriteItem(reader, folder.folderId(), ReactionTargetType.CONTENT, contentId);
+        assertThat(first.created()).isTrue();
+        assertThat(world.reactionService.cancelById(reader, first.favoriteItemId())).isTrue();
+
+        FavoriteApplicationService.FavoriteItemView second =
+                world.favoriteService.favoriteItem(reader, folder.folderId(), ReactionTargetType.CONTENT, contentId);
+
+        assertThat(second.created()).as("行复活走 created=true 语义（夹计数同口径回补）").isTrue();
+        var page = world.favoriteService.items(
+                world.newViewer(reader.actorId(), VerificationStatus.VERIFIED, SocialFixtures.SCHOOL_A),
+                folder.folderId(), null, 20);
+        assertThat(page.items()).as("复活的收藏必须重新出现在条目列表（此前永久消失）").hasSize(1);
+        assertThat(page.items().get(0).targetId()).isEqualTo(contentId);
+    }
+
+    @Test
+    @DisplayName("删夹→重建→再收藏同内容：条目静默进新夹（论坛审查 2026-10-01 P1-N4②）")
+    void refavoriteIntoRebuiltFolderRegistersItem() {
+        SocialCommandContext reader = world.verifiedCommenter("refold0001");
+        FavoriteFolder original = world.favoriteService.create(reader, "旧夹");
+        world.favoriteService.favoriteItem(reader, original.folderId(), ReactionTargetType.CONTENT, contentId);
+        world.favoriteService.delete(reader, original.folderId());
+
+        FavoriteFolder rebuilt = world.favoriteService.create(reader, "新夹");
+        FavoriteApplicationService.FavoriteItemView refavorited =
+                world.favoriteService.favoriteItem(reader, rebuilt.folderId(), ReactionTargetType.CONTENT, contentId);
+        assertThat(refavorited.created()).as("reaction 行仍生效 = 幂等重放").isFalse();
+
+        var page = world.favoriteService.items(
+                world.newViewer(reader.actorId(), VerificationStatus.VERIFIED, SocialFixtures.SCHOOL_A),
+                rebuilt.folderId(), null, 20);
+        assertThat(page.items()).as("重放的收藏必须补登记条目，否则 201 谎报成功").hasSize(1);
+        assertThat(page.items().get(0).targetId()).isEqualTo(contentId);
+    }
+
+    @Test
+    @DisplayName("软删收藏夹不可读不可写：items 与再收藏都答 404（论坛审查 2026-10-01 P1-N4④）")
+    void deletedFolderIsNeitherReadableNorWritable() {
+        SocialCommandContext reader = world.verifiedCommenter("delef0001");
+        FavoriteFolder folder = world.favoriteService.create(reader, "将删夹");
+        world.favoriteService.favoriteItem(reader, folder.folderId(), ReactionTargetType.CONTENT, contentId);
+        world.favoriteService.delete(reader, folder.folderId());
+
+        var owner = world.newViewer(reader.actorId(), VerificationStatus.VERIFIED, SocialFixtures.SCHOOL_A);
+        assertThatThrownBy(() -> world.favoriteService.items(owner, folder.folderId(), null, 20))
+                .as("已删夹条目清单此前照常 200 空页")
+                .isInstanceOf(V2Exception.class)
+                .hasMessageContaining("收藏夹不存在");
+        assertThatThrownBy(() -> world.favoriteService.favoriteItem(reader, folder.folderId(),
+                        ReactionTargetType.CONTENT, contentId))
+                .as("向已删夹收藏此前照常 201 且条目落库")
+                .isInstanceOf(V2Exception.class)
+                .hasMessageContaining("收藏夹不存在");
+    }
+
+    @Test
     @DisplayName("举报达到阈值自动折叠评论；内容侧折叠通过端口请求")
     void reportFoldingThreshold() {
         PublicId topLevel = world.commentService.post(world.verifiedCommenter("reportkey01"), contentId,
@@ -316,6 +510,23 @@ class CommentAccessTest {
                 .isEqualTo(Comment.DELETED_PLACEHOLDER);
 
         assertThatThrownBy(() -> world.commentService.delete(world.owner("delkey0003"), topLevel))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.ACCESS_DENIED);
+    }
+
+    @Test
+    @DisplayName("作者重复删除幂等：弱网重试/双击按成功收口，不抛状态机异常")
+    void authorRepeatedDeleteIsIdempotent() {
+        PublicId topLevel = world.commentService.post(world.verifiedCommenter("redeflower01"), contentId,
+                SocialFixtures.SECRET_COMMENT, false).commentId();
+        SocialCommandContext author = world.verifiedCommenter("redeflower01");
+        world.commentService.delete(author, topLevel);
+        // DELETED 是终态：第二次删除必须静默成功而不是 CONTENT_STATE_TRANSITION_DENIED
+        world.commentService.delete(author, topLevel);
+        assertThat(world.comments.findById(topLevel).orElseThrow().status()).isEqualTo(CommentStatus.DELETED);
+        // 非作者对已删评论的删除仍然显式 403
+        assertThatThrownBy(() -> world.commentService.delete(world.owner("redeflower02"), topLevel))
                 .isInstanceOf(V2Exception.class)
                 .extracting(ex -> ((V2Exception) ex).errorCode())
                 .isEqualTo(ErrorCode.ACCESS_DENIED);

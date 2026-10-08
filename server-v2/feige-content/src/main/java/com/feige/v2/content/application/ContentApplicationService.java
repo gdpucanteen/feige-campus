@@ -26,7 +26,6 @@ import com.feige.v2.content.domain.MediaRef;
 import com.feige.v2.content.domain.ReviewRecord;
 import com.feige.v2.content.domain.SchoolAccessPolicy;
 import com.feige.v2.content.domain.SearchableContent;
-import com.feige.v2.content.domain.ShareGrant;
 import com.feige.v2.content.port.AccessPolicyRepository;
 import com.feige.v2.content.port.AuthorQueryPort;
 import com.feige.v2.content.port.ContentCachePort;
@@ -35,7 +34,6 @@ import com.feige.v2.content.port.DomainEventPublisher;
 import com.feige.v2.content.port.IdempotentCommandRepository;
 import com.feige.v2.content.port.MediaAccessPort;
 import com.feige.v2.content.port.NotificationMirrorPort;
-import com.feige.v2.content.port.ShareGrantRepository;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
@@ -57,22 +55,21 @@ public final class ContentApplicationService {
     private final IdempotentCommandRepository idempotency;
     private final DomainEventPublisher events;
     private final NotificationMirrorPort notifications;
-    private final ShareGrantRepository shareGrants;
     private final AccessPolicyRepository policyRepository;
     private final ContentAccessPolicy access;
     private final ContentCacheKeyFactory keys;
     private final ContentCachePort cache;
     private final ContentOutletService outlets;
-    private final ContentPolicyConfiguration settings;
+    private final java.util.function.Supplier<ContentPolicyConfiguration> settings;
     private final TimeProvider time;
     private final UnitOfWork unitOfWork;
 
     public ContentApplicationService(ContentRepository contents, AuthorQueryPort authors, MediaAccessPort media,
                                      IdempotentCommandRepository idempotency, DomainEventPublisher events,
-                                     NotificationMirrorPort notifications, ShareGrantRepository shareGrants,
+                                     NotificationMirrorPort notifications,
                                      AccessPolicyRepository policyRepository, ContentAccessPolicy access,
                                      ContentCacheKeyFactory keys, ContentCachePort cache,
-                                     ContentOutletService outlets, ContentPolicyConfiguration settings,
+                                     ContentOutletService outlets, java.util.function.Supplier<ContentPolicyConfiguration> settings,
                                      TimeProvider time, UnitOfWork unitOfWork) {
         this.contents = Objects.requireNonNull(contents, "contents");
         this.authors = Objects.requireNonNull(authors, "authors");
@@ -80,7 +77,6 @@ public final class ContentApplicationService {
         this.idempotency = Objects.requireNonNull(idempotency, "idempotency");
         this.events = Objects.requireNonNull(events, "events");
         this.notifications = Objects.requireNonNull(notifications, "notifications");
-        this.shareGrants = Objects.requireNonNull(shareGrants, "shareGrants");
         this.policyRepository = Objects.requireNonNull(policyRepository, "policyRepository");
         this.access = Objects.requireNonNull(access, "access");
         this.keys = Objects.requireNonNull(keys, "keys");
@@ -89,6 +85,74 @@ public final class ContentApplicationService {
         this.settings = Objects.requireNonNull(settings, "settings");
         this.time = Objects.requireNonNull(time, "time");
         this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
+    }
+
+    // 可选（话题系统 v1 写侧）：null = 跳过话题存在性校验（纯内容单测环境零感知）。
+    private volatile com.feige.v2.content.port.TopicQueryPort topicQueries;
+
+    /** 话题存在性校验端口：装配期由 bootstrap 注入；未注入时发布/编辑不校验话题引用。 */
+    public void setTopicQueryPort(com.feige.v2.content.port.TopicQueryPort port) {
+        this.topicQueries = port;
+    }
+
+    // 可选（投票机制 2026-10-06）：null = 投票用例按能力未装配显式 503，不伪装成功。
+    private volatile com.feige.v2.content.port.PollVoteRepository pollVotes;
+
+    /** 投票事实端口：装配期由 bootstrap 注入（与出口共享同一实现实例）。 */
+    public void setPollVoteRepository(com.feige.v2.content.port.PollVoteRepository repository) {
+        this.pollVotes = repository;
+    }
+
+    /**
+     * 投票/改票：一人一票由存储唯一键保证，重复投同一选项是幂等空操作。
+     * 交互闸走 VOTE（先能读）；选项必须属于该投票帖——跨帖选项引用一律 400。
+     * 响应是投票后的完整投票态（含计数与本人当前票），客户端无需再拉一次详情。
+     */
+    public ContentPollState votePoll(CommandContext ctx, PublicId contentId, PublicId optionId) {
+        return unitOfWork.inTransaction(() -> {
+            Content content = load(contentId);
+            ctx.tenant().requireSameTenant(content.tenantId());
+            ViewerAccess viewer = ctx.viewerAccess(currentPolicy(content.tenantId()).policyVersion());
+            requireAllowed(access.canInteract(viewer, content, ContentInteractionAction.VOTE),
+                    "当前不可参与该投票");
+            if (content.type() != ContentType.POLL || !content.status().published()) {
+                throw ErrorCode.VALIDATION_FAILED.of("该内容不是进行中的投票帖");
+            }
+            com.feige.v2.content.port.PollVoteRepository votes = this.pollVotes;
+            if (votes == null) {
+                throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("投票能力未装配");
+            }
+            boolean knownOption = contents.pollOptionsOf(contentId).stream()
+                    .anyMatch(row -> row.optionId().equals(optionId));
+            if (!knownOption) {
+                throw ErrorCode.VALIDATION_FAILED.of("投票选项不存在或不属于该内容");
+            }
+            votes.vote(content.tenantId(), contentId, ctx.actorId(), optionId);
+            ContentPollState state = outlets.pollStateOf(viewer, content);
+            if (state == null) {
+                throw ErrorCode.INTERNAL_ERROR.of("投票写入后无法读回投票态");
+            }
+            return state;
+        });
+    }
+
+    /**
+     * 话题引用存在性闸（发布/转发/编辑共用）：任一 ID 非本租户 ACTIVE 话题即 400。
+     * 引用完整性属于写路径事实，不是可见性策略，因此放应用服务而不是 AccessPolicy。
+     */
+    private void requireActiveTopics(long tenantId, java.util.List<PublicId> topicIds) {
+        com.feige.v2.content.port.TopicQueryPort port = this.topicQueries;
+        if (port == null || topicIds == null || topicIds.isEmpty()) {
+            return;
+        }
+        java.util.Set<PublicId> distinct = new java.util.LinkedHashSet<>(topicIds);
+        java.util.Set<PublicId> alive = new java.util.HashSet<>();
+        for (com.feige.v2.content.port.TopicQueryPort.TopicSummary summary : port.findActiveByIds(tenantId, distinct)) {
+            alive.add(summary.id());
+        }
+        if (!alive.containsAll(distinct)) {
+            throw ErrorCode.VALIDATION_FAILED.of("话题不存在或已停用，无法挂载");
+        }
     }
 
     /** 管理动作词表：折叠只影响分发权重，下架会改变可读性，两者不能混成一个开关。 */
@@ -115,6 +179,8 @@ public final class ContentApplicationService {
             if (cmd.type().adminOnly() && !ctx.administrative()) {
                 throw new V2Exception(ErrorCode.ACCESS_DENIED, "内容类型 " + cmd.type() + " 仅管理端可发布");
             }
+            requireActiveTopics(ctx.tenantId(), cmd.topicIds());
+            PublicId threadRoot = requireValidThreadTarget(ctx, cmd.type(), cmd.threadRootId());
             SchoolAccessPolicy policy = currentPolicy(ctx.tenantId());
             PublicId contentId = PublicId.random();
             requireUsable(ctx.tenantId(), ctx.actorId(), cmd.media());
@@ -122,7 +188,8 @@ public final class ContentApplicationService {
                     policy);
             Content content = Content.create(new Content.NewContent(contentId, ctx.tenantId(), ctx.actorId(),
                     cmd.type(), cmd.boardId(), cmd.title(), new LinkedHashSet<>(cmd.topicIds()), cmd.media(),
-                    cmd.body(), null, null, cmd.lostAndFound()), visibility, time);
+                    cmd.body(), null, null, cmd.lostAndFound(), cmd.scheduledAt(), cmd.pollOptions(), threadRoot),
+                    visibility, time);
             contents.insert(content.toRecord());
             idempotency.complete(scope, contentId.value());
             syncAfterWrite(ctx, content, null, "首次提交", false);
@@ -130,6 +197,48 @@ public final class ContentApplicationService {
         } catch (RuntimeException ex) {
             idempotency.abandon(scope);
             throw ex;
+        }
+    }
+
+    /**
+     * 串文归属闸（V60 串文 v1）：追加帖是本作者对自己已发布 POST 的续写；对串中帖追加时
+     * 归一到根（链永远一层扁平）。归属是写路径事实，不进 AccessPolicy。
+     */
+    private PublicId requireValidThreadTarget(CommandContext ctx, ContentType type, PublicId threadRootId) {
+        if (threadRootId == null) {
+            return null;
+        }
+        if (type != ContentType.POST) {
+            throw ErrorCode.VALIDATION_FAILED.of("只有普通帖子可以加入串文");
+        }
+        Content target = load(threadRootId);
+        ctx.tenant().requireSameTenant(target.tenantId());
+        if (!target.authorId().equals(ctx.actorId())) {
+            throw ErrorCode.ACCESS_DENIED.of("只能续写自己的串");
+        }
+        if (target.type() != ContentType.POST || !target.status().published()) {
+            throw ErrorCode.VALIDATION_FAILED.of("串根必须是已发布的普通帖子");
+        }
+        return target.threadRootId() == null ? threadRootId : target.threadRootId();
+    }
+
+    /**
+     * 串文读（契约 {@code listContentThread}）：任意一环进来看整条串的后续帖（根帖由详情自携）。
+     * 先能读：读不到该环正文的人不允许借串枚举兄弟帖。
+     */
+    public CursorPage<ContentListItem> contentThread(ViewerAccess viewer, long tenantId, PublicId contentId,
+                                                     String cursor, int limit) {
+        Content content = load(contentId);
+        ctxGuardTenant(viewer, content);
+        requireAllowed(access.canRead(viewer, content, AccessPurpose.USER_READ, null), "内容当前不可读");
+        PublicId root = content.threadRootId() == null ? contentId : content.threadRootId();
+        return outlets.list(viewer, ContentListQuery.thread(content.tenantId(), root, cursor,
+                settings.get().clampPageSize(limit)));
+    }
+
+    private void ctxGuardTenant(ViewerAccess viewer, Content content) {
+        if (viewer.activeTenantId() != content.tenantId()) {
+            throw ErrorCode.TENANT_MISMATCH.of("串文按浏览者租户收窄");
         }
     }
 
@@ -159,6 +268,7 @@ public final class ContentApplicationService {
                 throw new V2Exception(decision.errorCodeOrDefault(), "源内容当前不可转发");
             }
             activeAuthor(ctx);
+            requireActiveTopics(ctx.tenantId(), cmd.topicIds());
             SchoolAccessPolicy policy = currentPolicy(ctx.tenantId());
             PublicId contentId = PublicId.random();
             requireUsable(ctx.tenantId(), ctx.actorId(), cmd.media());
@@ -166,7 +276,7 @@ public final class ContentApplicationService {
                     policy);
             Content content = Content.create(new Content.NewContent(contentId, ctx.tenantId(), ctx.actorId(),
                     ContentType.REPOST, cmd.boardId(), null, new LinkedHashSet<>(cmd.topicIds()), cmd.media(),
-                    cmd.note(), cmd.sourceContentId(), cmd.note(), null), visibility, time);
+                    cmd.note(), cmd.sourceContentId(), cmd.note(), null, null, List.of()), visibility, time);
             contents.insert(content.toRecord());
             idempotency.complete(scope, contentId.value());
             syncAfterWrite(ctx, content, null, "转发", false);
@@ -226,6 +336,9 @@ public final class ContentApplicationService {
             }
             if (cmd.media() != null) {
                 requireUsable(content.tenantId(), ctx.actorId(), cmd.media());
+            }
+            if (cmd.topicIds() != null) {
+                requireActiveTopics(content.tenantId(), cmd.topicIds());
             }
             ContentStatus before = content.status();
             long expectedLock = content.lockVersion();
@@ -304,6 +417,19 @@ public final class ContentApplicationService {
 
     // ------------------------------------------------------------------ 管理与审核
 
+    /** 审核台查看全文的固定口径：进策略请求（ADMIN_REVIEW 必带审计理由），不重复落审计行——
+     * 查看本身只是处置的前置，随后的治理动作才携带可追责理由并落 operation_audit。 */
+    static final String REVIEW_VIEW_JUSTIFICATION = "管理端审核台查看全文（治理动作前置）";
+
+    /**
+     * 审核视角详情（论坛 P1-9 盲审收口）：走 {@code ADMIN_REVIEW} 用途的详情出口——
+     * 管理员 + 校级作用域 + 审计理由三闸齐全才放行正文，其余读者照常按普通可见性判定。
+     * 此前该出口无任何 REST 消费者，审核员只能看标题与计数就给通过/拒绝结论。
+     */
+    public ContentDetailView reviewDetail(ViewerAccess viewer, PublicId contentId) {
+        return outlets.detail(viewer, contentId, AccessPurpose.ADMIN_REVIEW, REVIEW_VIEW_JUSTIFICATION);
+    }
+
     public ContentOperationResult moderate(CommandContext ctx, PublicId contentId, Moderation moderation,
                                            String reason) {
         return unitOfWork.inTransaction(() -> moderateInTx(ctx, contentId, moderation, reason));
@@ -362,27 +488,77 @@ public final class ContentApplicationService {
         return resultOf(content, policy.policyVersion(), false);
     }
 
+    // ------------------------------------------------------------------ 定时发布（过审持有模型）
+
+    /**
+     * 定时发布扫描的系统操作者：只出现在状态变更事件与缓存失效的"变更人"字段里，
+     * 不参与任何访问判定（可见性结论全部来自策略快照与内容状态机）。
+     */
+    private static final PublicId SCHEDULED_PUBLISH_SYSTEM_ACTOR =
+            PublicId.parse("01900000-0000-7000-8000-0000000000fe");
+
+    /** 到期任务：调度器扫描面（跨租户），处理面见 {@link #applyScheduledPublish}。 */
+    public record ScheduledPublishTask(PublicId contentId, long tenantId, java.time.Instant publishAt) {
+    }
+
+    /** 到期扫描（跨租户）：过审持有中且 publish_at 已到的内容，按 publish_at 升序限量。 */
+    public List<ScheduledPublishTask> dueScheduledPublishes(int limit) {
+        return contents.dueScheduledPublish(time.now(), limit).stream()
+                .map(record -> new ScheduledPublishTask(record.id(), record.tenantId(), record.publishAt()))
+                .toList();
+    }
+
+    /**
+     * 定时发布到期整链（复核 + CAS + 索引/通知/缓存同步）一个工作单元。
+     * 条件不满足（提前手动发布、驳回重提、人工已处理）时干净跳过返回空，
+     * 绝不让调度器的迟到处理覆盖到新状态上（与交易超时扫描同口径）。
+     */
+    public java.util.Optional<Content> applyScheduledPublish(ScheduledPublishTask task, String traceId) {
+        Objects.requireNonNull(task, "task");
+        return unitOfWork.inTransaction(() -> applyScheduledPublishInTx(task, traceId));
+    }
+
+    private java.util.Optional<Content> applyScheduledPublishInTx(ScheduledPublishTask task, String traceId) {
+        Content content = load(task.contentId());
+        if (content.tenantId() != task.tenantId()) {
+            return java.util.Optional.empty();
+        }
+        ContentStatus before = content.status();
+        long expectedLock = content.lockVersion();
+        if (content.publishIfDue(time.now()) == null) {
+            return java.util.Optional.empty();
+        }
+        contents.update(content, expectedLock);
+        // 系统上下文：verification/school/幂等键为非空占位（CommandContext 构造要求），不参与任何可见性判定
+        syncAfterWrite(new CommandContext(com.feige.v2.contracts.tenant.ActiveTenant.of(task.tenantId(),
+                        SCHEDULED_PUBLISH_SYSTEM_ACTOR), com.feige.v2.contracts.access.VerificationStatus.VERIFIED,
+                task.tenantId(), com.feige.v2.contracts.idempotency.IdempotencyKey.of(
+                        "scheduled-publish-" + task.contentId().value()), traceId), content, before,
+                "定时发布到期", false);
+        return java.util.Optional.of(content);
+    }
+
     // ------------------------------------------------------------------ 列表（出口 2 的用例入口）
 
     public CursorPage<ContentListItem> profileFeed(ViewerAccess viewer, long tenantId, PublicId authorId,
                                                    String cursor, int limit) {
         return outlets.list(viewer, ContentListQuery.authorHome(tenantId,
-                Objects.requireNonNull(authorId, "authorId"), cursor, settings.clampPageSize(limit)));
+                Objects.requireNonNull(authorId, "authorId"), cursor, settings.get().clampPageSize(limit)));
     }
 
     public CursorPage<ContentListItem> profileFeed(ViewerAccess viewer, long tenantId, PublicId authorId,
                                                    String cursor, int limit, ContentType kind) {
         return outlets.list(viewer, ContentListQuery.authorHome(tenantId,
-                Objects.requireNonNull(authorId, "authorId"), cursor, settings.clampPageSize(limit), kind));
+                Objects.requireNonNull(authorId, "authorId"), cursor, settings.get().clampPageSize(limit), kind));
     }
 
     public CursorPage<ContentListItem> feed(ViewerAccess viewer, long tenantId, String cursor, int limit) {
-        return outlets.list(viewer, ContentListQuery.feed(tenantId, cursor, settings.clampPageSize(limit)));
+        return outlets.list(viewer, ContentListQuery.feed(tenantId, cursor, settings.get().clampPageSize(limit)));
     }
 
     public CursorPage<ContentListItem> feed(ViewerAccess viewer, long tenantId, String cursor, int limit,
                                             ContentType kind) {
-        return outlets.list(viewer, ContentListQuery.feed(tenantId, cursor, settings.clampPageSize(limit), kind));
+        return outlets.list(viewer, ContentListQuery.feed(tenantId, cursor, settings.get().clampPageSize(limit), kind));
     }
 
     public CursorPage<ContentListItem> followingFeed(ViewerAccess viewer, long tenantId, PublicId viewerId,
@@ -394,13 +570,13 @@ public final class ContentApplicationService {
             throw ErrorCode.TENANT_MISMATCH.of("following feed tenant mismatch");
         }
         return outlets.list(viewer, ContentListQuery.following(tenantId, viewerId, cursor,
-                settings.clampPageSize(limit)));
+                settings.get().clampPageSize(limit)));
     }
 
     /** 审核队列：必须带审计理由；非管理员拿到空页（候选被 canList 整条丢弃）。 */
     public CursorPage<ContentListItem> reviewQueue(ViewerAccess viewer, long tenantId, String cursor, int limit,
                                                    String reviewJustification) {
-        ContentListQuery query = ContentListQuery.reviewQueue(tenantId, cursor, settings.clampPageSize(limit));
+        ContentListQuery query = ContentListQuery.reviewQueue(tenantId, cursor, settings.get().clampPageSize(limit));
         CursorPage<Content> page = contents.list(query);
         ContentListAccess listAccess = access.canList(viewer,
                 ContentListQueryContext.forReview(query, page.items(), reviewJustification));
@@ -411,45 +587,18 @@ public final class ContentApplicationService {
             AuthorPresentation author = access.presentation(content.visibility(), decision, null);
             items.add(new ContentListItem(content.id(), content.type(), content.status(),
                     OutletProjection.project(ContentOutlet.DETAIL, decision,
-                            content.summary(decision, settings.searchExcerptCodePoints()), author, policyVersion),
+                            content.summary(decision, settings.get().searchExcerptCodePoints()), author, policyVersion),
                     author, content.redactedTitle(decision), content.boardId(), content.createdAt(),
-                    content.publishedAt(), content.pinned(), policyVersion, content.visibility().visibility()));
+                    content.publishedAt(), content.pinned(), policyVersion, content.visibility().visibility(),
+                    content.mediaRefs().stream().map(ref -> ref.mediaId().value()).toList(),
+                    List.of()));
         }
         return new CursorPage<>(List.copyOf(items), page.nextCursor(), page.hasMore());
     }
 
-    // ------------------------------------------------------------------ 分享令牌
-
-    /**
-     * 签发分享令牌。
-     *
-     * <p>令牌只承载"指向哪条内容"，不承载权限也不承载正文字节；兑换时必须重新过一次策略。
-     */
-    public ShareGrant issueShare(CommandContext ctx, ContentCommands.ShareIssue cmd) {
-        return unitOfWork.inTransaction(() -> issueShareInTx(ctx, cmd));
-    }
-
-    private ShareGrant issueShareInTx(CommandContext ctx, ContentCommands.ShareIssue cmd) {
-        Content content = load(cmd.contentId());
-        SchoolAccessPolicy policy = currentPolicy(content.tenantId());
-        ViewerAccess viewer = ctx.viewerAccess(policy.policyVersion());
-        requireAllowed(access.canInteract(viewer, content, ContentInteractionAction.SHARE), "当前身份不能分享该内容");
-        Instant now = time.now();
-        Instant expiresAt = now.plus(cmd.ttl() == null ? settings.defaultShareTtl() : cmd.ttl());
-        ShareGrant grant = new ShareGrant(PublicId.random(), PublicId.random(), content.id(), content.tenantId(),
-                ctx.actorId(), policy.policyVersion(), now, expiresAt, null);
-        shareGrants.issue(grant);
-        return grant;
-    }
-
-    public void revokeShare(CommandContext ctx, PublicId grantId) {
-        ShareGrant grant = shareGrants.findById(grantId)
-                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("分享令牌不存在"));
-        if (!grant.createdBy().equals(ctx.actorId()) && !ctx.administrative()) {
-            throw new V2Exception(ErrorCode.ACCESS_DENIED, "只能撤销自己签发的分享令牌");
-        }
-        shareGrants.revoke(grant.grantId(), grant.revokeAt(time.now()));
-    }
+    // 分享令牌全链已删除（论坛执行计划 D2 裁决）：签发/兑换/撤销零 REST/FE 调用，
+    // 分享走微信原生 onShareAppMessage；令牌表（V6 share_grant）留库不 drop，将来
+    // 需要"平台外分享"时连迁移一起重建。
 
     // ------------------------------------------------------------------ 策略变更（事件消费侧）
 
@@ -471,7 +620,7 @@ public final class ContentApplicationService {
             throw new V2Exception(ErrorCode.VALIDATION_FAILED, "策略版本必须递增");
         }
         CursorPage<Content> stale = contents.listStalePolicyVersion(tenantId, newVersion, cursor,
-                settings.clampPageSize(limit));
+                settings.get().clampPageSize(limit));
         List<PublicId> contentIds = stale.items().stream().map(Content::id).toList();
         List<PublicId> exposedAuthorIds = stale.items().stream()
                 .map(content -> content.visibility().exposedAuthorId()).distinct().toList();
@@ -482,9 +631,8 @@ public final class ContentApplicationService {
             emitSearchUpsert(content, null);
             reindexed.add(content.id());
         }
-        int revokedShares = shareGrants.revokeAllForTenant(tenantId, newVersion);
         return new PolicyChange(tenantId, previousVersion, newVersion, evicted.size(), reindexed,
-                stale.nextCursor(), stale.hasMore(), revokedShares);
+                stale.nextCursor(), stale.hasMore());
     }
 
     /**
@@ -504,8 +652,7 @@ public final class ContentApplicationService {
 
     /** @param evictedKeys 已提交的失效 key 数量；nextCursor 供 worker 继续分页 */
     public record PolicyChange(long tenantId, long previousVersion, long newVersion, int evictedKeys,
-                               List<PublicId> reindexedContentIds, String nextCursor, boolean hasMore,
-                               int revokedShareGrants) {
+                               List<PublicId> reindexedContentIds, String nextCursor, boolean hasMore) {
 
         public PolicyChange {
             reindexedContentIds = reindexedContentIds == null ? List.of() : List.copyOf(reindexedContentIds);
@@ -591,7 +738,7 @@ public final class ContentApplicationService {
                 ViewerAccess.anonymous(content.tenantId(), policyVersion), content, AccessPurpose.USER_READ, null);
         notifications.mirror(new NotificationMirrorPort.MirroredContent(content.id(), content.tenantId(),
                 policyVersion, content.visibility().exposedAuthorId(), content.status().name(),
-                content.summary(strictest, settings.searchExcerptCodePoints()), time.now()));
+                content.summary(strictest, settings.get().searchExcerptCodePoints()), time.now()));
     }
 
     /**

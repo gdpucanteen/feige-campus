@@ -37,7 +37,7 @@
             <template #default="{ row }">{{ maskedOrDash(asRow(row).name) }}</template>
           </el-table-column>
           <el-table-column :label="t('admin.v2.pageRelease.colRevision')" width="100">
-            <template #default="{ row }">v{{ asRow(row).version }}</template>
+            <template #default="{ row }">v{{ asRow(row).headRevision }}</template>
           </el-table-column>
           <el-table-column :label="t('admin.v2.common.colState')" width="100">
             <template #default="{ row }">
@@ -64,11 +64,11 @@
 
     <el-dialog v-model="dialogVisible" :title="dialogTitle" width="520px">
       <p class="v2-pages__dialog-fact">
-        {{ t('admin.v2.pageRelease.dialogTemplate') }} {{ activeRow?.key }}（{{ activeRow?.id }}）· {{ t('admin.v2.ratings.dialogCurrent') }} v{{ activeRow?.version }} ·
+        {{ t('admin.v2.pageRelease.dialogTemplate') }} {{ activeRow?.key }}（{{ activeRow?.id }}）· {{ t('admin.v2.ratings.dialogCurrent') }} v{{ activeRow?.publishedRevision ?? '—' }} ·
         {{ t('admin.v2.pageRelease.dialogLockNote') }}
       </p>
       <el-form>
-        <el-form-item :label="targetLabel">
+        <el-form-item v-if="activeAction !== 'OFFLINE'" :label="targetLabel">
           <el-input v-model="targetVersion" :placeholder="t('admin.v2.pageRelease.revisionPlaceholder')" />
         </el-form-item>
         <el-form-item :label="t('admin.v2.pageRelease.labelReason')">
@@ -134,9 +134,9 @@ const targetVersion = ref('')
 const reason = ref('')
 
 const dialogTitle = computed(() => {
-  if (activeAction.value === 'ROLLBACK') return '回滚页面版本（V2）'
-  if (activeAction.value === 'OFFLINE') return '下线页面（V2）'
-  return '发布页面版本（V2）'
+  if (activeAction.value === 'ROLLBACK') return '回滚页面版本'
+  if (activeAction.value === 'OFFLINE') return '下线页面'
+  return '发布页面版本'
 })
 const targetLabel = computed(() => {
   if (activeAction.value === 'ROLLBACK') return '回滚到的修订号（必填）'
@@ -150,14 +150,14 @@ function openAction(row: PageRow, action: PageAction): void {
     ElMessage.warning(`该动作服务端未装配：${blocked}`)
     return
   }
-  if (row.version === undefined) {
+  if (row.version === undefined || row.headRevision === undefined) {
     // 没有乐观锁版本就无法构造合法请求：契约里 expectedVersion 可选，服务端却必填。
     ElMessage.warning('该行没有修订版本号（契约违约），已阻止操作，请刷新列表')
     return
   }
   activeRow.value = row
   activeAction.value = action
-  targetVersion.value = action === 'ROLLBACK' ? '' : String(row.version)
+  targetVersion.value = action === 'PUBLISH' ? String(row.headRevision) : ''
   reason.value = ''
   dialogVisible.value = true
 }
@@ -166,15 +166,19 @@ function prepare(): { ok: true; body: Schemas['PageReleaseRequest'] } | { ok: fa
   const row = activeRow.value
   const action = activeAction.value
   if (!row || !action) return { ok: false as const, warning: '未选中模板' }
-  if (row.version === undefined) return { ok: false as const, warning: '该行没有修订版本号（契约违约），请刷新列表' }
+  if (row.version === undefined || row.headRevision === undefined) return { ok: false as const, warning: '该行缺少模板锁版本或草稿修订号（契约违约），请刷新列表' }
 
-  const raw = targetVersion.value.trim()
-  if (!/^\d+$/.test(raw)) return { ok: false as const, warning: '目标修订号必须是整数字符串' }
-  const target = Number(raw)
-  if (target <= 0) return { ok: false as const, warning: '目标修订号必须为正整数' }
-  if (action === 'PUBLISH' && target === row.version) {
-    return { ok: false as const, warning: `v${target} 已经是当前修订号，无需重复发布` }
+  let target: number | undefined
+  if (action !== 'OFFLINE') {
+    const raw = targetVersion.value.trim()
+    if (!/^\d+$/.test(raw)) return { ok: false as const, warning: '目标修订号必须是整数数字串' }
+    target = Number(raw)
+    if (target <= 0) return { ok: false as const, warning: '目标修订号必须为正整数' }
+    if (action === 'PUBLISH' && target === row.publishedRevision) {
+      return { ok: false as const, warning: `v${target} 已经是当前线上修订号，无需重复发布` }
+    }
   }
+
   const text = reason.value.trim()
   if (text.length > 500) return { ok: false as const, warning: '说明最长 500 个字符' }
 
@@ -183,7 +187,7 @@ function prepare(): { ok: true; body: Schemas['PageReleaseRequest'] } | { ok: fa
     body: {
       pageId: row.id,
       action,
-      targetVersion: target,
+      ...(target !== undefined ? { targetVersion: target } : {}),
       expectedVersion: row.version,
       ...(text !== '' ? { reason: text } : {}),
     },

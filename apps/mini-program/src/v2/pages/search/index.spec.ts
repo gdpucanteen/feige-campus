@@ -6,7 +6,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { V2ApiError } from '../../services/api/client'
 
-const { taro, contentApi } = vi.hoisted(() => ({
+const { taro, contentApi, tradeApi } = vi.hoisted(() => ({
   taro: {
     getCurrentInstance: vi.fn(),
     getStorageSync: vi.fn(),
@@ -14,12 +14,29 @@ const { taro, contentApi } = vi.hoisted(() => ({
     removeStorageSync: vi.fn(),
     showToast: vi.fn(),
     navigateTo: vi.fn(),
+    useReachBottom: vi.fn(),
   },
-  contentApi: { searchContents: vi.fn() },
+  contentApi: { searchContents: vi.fn(), topicsPager: vi.fn(), getMediaDownloadUrl: vi.fn() },
+  tradeApi: { listListings: vi.fn() },
 }))
 
-vi.mock('@tarojs/taro', () => ({ default: taro }))
+vi.mock('@tarojs/taro', () => ({ default: taro, useReachBottom: taro.useReachBottom }))
 vi.mock('../../services/api/content', () => contentApi)
+vi.mock('../../services/api/trade', () => tradeApi)
+
+function goodsListing(id: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id,
+    seller: { authorId: 's-1', handle: '卖家甲', verification: 'VERIFIED' },
+    title: `闲置好物 ${id}`,
+    conditionLevel: 'GOOD',
+    priceAmountMinor: 2500,
+    currency: 'CNY',
+    state: 'ON_SALE',
+    createdAt: '2026-10-01T08:00:00Z',
+    ...overrides,
+  }
+}
 
 function result(id: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -48,9 +65,62 @@ async function mountPage(): Promise<VueWrapper<unknown>> {
 beforeEach(() => {
   vi.clearAllMocks()
   taro.getStorageSync.mockReturnValue('')
+  // 话题入口（话题系统 v1）：默认给空页，个别用例自行覆盖
+  contentApi.topicsPager.mockReturnValue({
+    next: () => Promise.resolve({ items: [], hasMore: false }),
+  })
 })
 
 describe('v2 内容搜索页', () => {
+  it('热门话题入口：未搜索时渲染 #话题 chips，点击进话题流；话题接口失败静默', async () => {
+    contentApi.topicsPager.mockReturnValue({
+      next: () => Promise.resolve({
+        items: [{ id: 't-1', name: '校园树洞', contentCount: 3 }],
+        hasMore: false,
+      }),
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { hotTopics: Array<{ id: string; name: string }>; openTopic: (t: { id: string; name: string }) => void }
+    await flushPromises()
+    expect(vm.hotTopics).toHaveLength(1)
+    expect(wrapper.text()).toContain('热门话题')
+    expect(wrapper.text()).toContain('# 校园树洞')
+
+    vm.openTopic(vm.hotTopics[0])
+    expect(taro.navigateTo).toHaveBeenCalledWith({
+      url: '/v2/pages/topic-feed/index?id=t-1&name=' + encodeURIComponent('校园树洞'),
+    })
+    wrapper.unmount()
+
+    // 结果卡话题 chips（话题系统 v1）：检索命中带 topics 渲染并可跳转
+    contentApi.searchContents.mockResolvedValue({
+      items: [result('c-t', { topics: [{ id: 't-9', name: '考研互助' }] })],
+      nextCursor: null,
+      hasMore: false,
+    })
+    const withTopic = await mountPage()
+    const topicVm = withTopic.vm as unknown as { query: string; handleSearch: () => Promise<void> }
+    topicVm.query = '考研'
+    await topicVm.handleSearch()
+    expect(withTopic.text()).toContain('# 考研互助')
+    withTopic.unmount()
+
+    // 话题接口失败：搜索页本体不受影响，仍可正常搜索
+    contentApi.topicsPager.mockReturnValue({
+      next: () => Promise.reject(new Error('topics down')),
+    })
+    contentApi.searchContents.mockResolvedValue({
+      items: [result('c-1', { title: '考研资料' })],
+      nextCursor: null,
+      hasMore: false,
+    })
+    const fallback = await mountPage()
+    const fallbackVm = fallback.vm as unknown as { query: string; handleSearch: () => Promise<void>; state: string }
+    fallbackVm.query = '考研'
+    await fallbackVm.handleSearch()
+    expect(fallbackVm.state).toBe('success')
+    fallback.unmount()
+  })
   it('初始即 empty（不自动搜索）；空关键词不发请求', async () => {
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as { state: string; query: string; handleSearch: () => Promise<void> }
@@ -148,6 +218,109 @@ describe('v2 内容搜索页', () => {
     await vm.handleSearch()
     expect(contentApi.searchContents).toHaveBeenCalledTimes(2)
     expect(contentApi.searchContents.mock.calls[1][0]).toMatchObject({ q: '关键词' })
+    wrapper.unmount()
+  })
+
+  it('游标分页（论坛 P1-21）：hasMore 时上拉拉第二页按 id 去重拼接，拉完显示到底', async () => {
+    // 回归：此前只拉一页 20 条却文案"上拉加载更多"，第 21 条起永远搜不到
+    contentApi.searchContents
+      .mockResolvedValueOnce({
+        items: [result('c-1'), result('c-dup')],
+        nextCursor: 'cur-2',
+        hasMore: true,
+      })
+      .mockResolvedValueOnce({
+        items: [result('c-2'), result('c-dup')],
+        nextCursor: null,
+        hasMore: false,
+      })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      query: string
+      state: string
+      items: Array<{ id: string }>
+      hasMore: boolean
+      handleSearch: () => Promise<void>
+      loadMore: () => Promise<void>
+    }
+    vm.query = '考研'
+    await vm.handleSearch()
+    expect(vm.state).toBe('success')
+    expect(vm.hasMore).toBe(true)
+
+    await vm.loadMore()
+    expect(contentApi.searchContents).toHaveBeenLastCalledWith({ q: '考研', limit: 20, cursor: 'cur-2' })
+    // 游标边界漂移防护：跨页重复命中的 c-dup 只保留一份
+    expect(vm.items.map((item) => item.id)).toEqual(['c-1', 'c-dup', 'c-2'])
+    expect(vm.hasMore).toBe(false)
+    expect(wrapper.text()).toContain('没有更多结果了')
+    wrapper.unmount()
+  })
+})
+
+describe('v2 搜索页 · 闲置商品域（对标闲鱼全局搜索搜商品）', () => {
+  it('切到闲置域：keyword 走商品标题搜索契约，结果渲染封面/标题/卖家/价格，点击进商品视图', async () => {
+    tradeApi.listListings.mockResolvedValue({
+      items: [goodsListing('g-1', { mediaIds: ['mg-1'] })],
+      nextCursor: null,
+      hasMore: false,
+    })
+    contentApi.getMediaDownloadUrl.mockResolvedValue({ url: 'https://cdn.example.test/g-cover.jpg' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      query: string
+      scope: string
+      switchScope: (next: 'content' | 'goods') => void
+      handleSearch: () => Promise<void>
+      goodsCoverUrlOf: (listing: Record<string, unknown>) => string
+      goodsPriceOf: (listing: Record<string, unknown>) => string
+      openListing: (id: string) => void
+    }
+    vm.switchScope('goods')
+    vm.query = '台灯'
+    await vm.handleSearch()
+    await flushPromises()
+    await flushPromises()
+    expect(tradeApi.listListings).toHaveBeenCalledWith({ keyword: '台灯', limit: 20 })
+    expect(contentApi.searchContents).not.toHaveBeenCalled()
+    expect(vm.scope).toBe('goods')
+    expect(wrapper.text()).toContain('闲置好物 g-1')
+    expect(wrapper.text()).toContain('卖家甲')
+    expect(vm.goodsCoverUrlOf({ mediaIds: ['mg-1'] })).toBe('https://cdn.example.test/g-cover.jpg')
+    expect(vm.goodsPriceOf({ priceAmountMinor: 2500 })).toBe('25')
+
+    vm.openListing('g-1')
+    expect(taro.navigateTo).toHaveBeenCalledWith({
+      url: '/v2/pages-trade/secondhand-order/index?listingId=g-1',
+    })
+    wrapper.unmount()
+  })
+
+  it('商品域空结果与失败：空结果给"没有找到相关闲置"；接口失败如实错误态', async () => {
+    tradeApi.listListings.mockResolvedValue({ items: [], nextCursor: null, hasMore: false })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      query: string
+      scope: string
+      switchScope: (next: 'content' | 'goods') => void
+      handleSearch: () => Promise<void>
+      state: string
+    }
+    vm.switchScope('goods')
+    vm.query = '不存在的东西'
+    await vm.handleSearch()
+    await flushPromises()
+    expect(vm.state).toBe('empty')
+    expect(wrapper.text()).toContain('没有找到相关闲置')
+
+    tradeApi.listListings.mockRejectedValueOnce(new V2ApiError({
+      code: 'INTERNAL_ERROR', number: 10_004, httpStatus: 500, message: '网关异常',
+      traceId: 'trace-search-goods', retryable: false, details: {}, envelope: true,
+    }))
+    vm.query = '台灯'
+    await vm.handleSearch()
+    await flushPromises()
+    expect(vm.state).toBe('error')
     wrapper.unmount()
   })
 })

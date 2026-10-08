@@ -1,0 +1,86 @@
+﻿<template>
+  <image
+    v-if="!failed && resolvedSrc !== ''"
+    class="lowcode-image"
+    :src="resolvedSrc"
+    :mode="mode"
+    :lazy-load="lazy"
+    :aria-label="alt"
+    @error="onError"
+  />
+  <view v-else class="lowcode-image__fallback" :aria-label="alt">
+    <text>{{ alt || '图片加载失败' }}</text>
+  </view>
+</template>
+
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+
+const props = defineProps<{
+  asset?: { assetId: string; alt?: string }
+  fit: string
+  lazy?: boolean
+  resolveAsset?: (assetId: string) => string | Promise<string>
+}>()
+
+const emit = defineEmits<{
+  (e: 'asset-failed', message: string): void
+}>()
+
+const failed = ref(false)
+const resolvedSrc = ref('')
+let requestId = 0
+const alt = computed(() => props.asset?.alt ?? '')
+const mode = computed(() => (props.fit === 'contain' ? 'aspectFit' : props.fit === 'fill' ? 'scaleToFill' : 'aspectFill'))
+
+watch(
+  () => [props.asset?.assetId, props.resolveAsset] as const,
+  async ([assetId, resolver]) => {
+    const currentRequestId = ++requestId
+    failed.value = false
+    resolvedSrc.value = ''
+    if (!assetId || !resolver) {
+      failed.value = true
+      emit('asset-failed', `图片资源解析失败: ${assetId ?? 'unknown'}`)
+      return
+    }
+    try {
+      const value = await resolver(assetId)
+      if (currentRequestId !== requestId) return
+      resolvedSrc.value = typeof value === 'string' ? value : ''
+      if (!resolvedSrc.value) {
+        failed.value = true
+        emit('asset-failed', `图片资源解析失败: ${assetId}`)
+      }
+    } catch {
+      if (currentRequestId !== requestId) return
+      failed.value = true
+      emit('asset-failed', `图片资源解析失败: ${assetId}`)
+    }
+  },
+  { immediate: true },
+)
+
+function onError(): void {
+  failed.value = true
+  emit('asset-failed', `图片资源加载失败: ${props.asset?.assetId ?? 'unknown'}`)
+}
+</script>
+
+<style>
+.lowcode-image {
+  width: 100%;
+  height: 100%;
+}
+.lowcode-image__fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  min-height: 64rpx;
+  background: #f0f2f5;
+  color: #909399;
+  font-size: calc(24rpx * var(--feige-font-scale, 1));
+}
+</style>

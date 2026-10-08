@@ -1,5 +1,6 @@
 package com.feige.v2.social.application;
 
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -18,6 +19,7 @@ import com.feige.v2.social.domain.ReactionTargetType;
 import com.feige.v2.social.port.CommentRepository;
 import com.feige.v2.social.port.ContentAccessQueryPort;
 import com.feige.v2.social.port.ReactionRepository;
+import com.feige.v2.social.port.SecondhandListingVisibilityPort;
 
 /**
  * 反应（点赞/收藏/转发/感谢）用例。
@@ -32,17 +34,23 @@ public final class ReactionApplicationService {
     private final ReactionRepository reactions;
     private final CommentRepository comments;
     private final ContentAccessQueryPort contentAccess;
+    private final com.feige.v2.social.port.SocialActorQueryPort actors;
+    private final SecondhandListingVisibilityPort listingVisibility;
     private final NotificationApplicationService notifications;
     private final TimeProvider time;
     private final UnitOfWork unitOfWork;
 
     public ReactionApplicationService(ReactionRepository reactions, CommentRepository comments,
                                       ContentAccessQueryPort contentAccess,
+                                      com.feige.v2.social.port.SocialActorQueryPort actors,
+                                      SecondhandListingVisibilityPort listingVisibility,
                                       NotificationApplicationService notifications,
                                       TimeProvider time, UnitOfWork unitOfWork) {
         this.reactions = Objects.requireNonNull(reactions, "reactions");
         this.comments = Objects.requireNonNull(comments, "comments");
         this.contentAccess = Objects.requireNonNull(contentAccess, "contentAccess");
+        this.actors = Objects.requireNonNull(actors, "actors");
+        this.listingVisibility = Objects.requireNonNull(listingVisibility, "listingVisibility");
         this.notifications = Objects.requireNonNull(notifications, "notifications");
         this.time = Objects.requireNonNull(time, "time");
         this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
@@ -153,6 +161,62 @@ public final class ReactionApplicationService {
         return reactions.findByTargetAndActor(targetId, targetType, actorId, kind).isPresent();
     }
 
+    // ------------------------------------------------------------------ 互动明细（作者可见）
+
+    /** 互动明细行（契约 {@code ReactionActor}）：档位 + 操作者 + 时刻；handle 为注销/缺失时的 null。 */
+    public record ReactionActorView(PublicId actorId, ReactionKind kind, String handle,
+                                    java.time.Instant createdAt) {
+    }
+
+    /**
+     * 目标的生效表态明细（Threads 式"谁赞过"）：<b>只有目标作者可读</b>。
+     *
+     * <p>表态计数是公开事实，但明细是社交图谱——对非作者开放等于把"谁在看/赞这篇内容"
+     * 变成可枚举名单。目标不存在 404、存在而非作者 403，两个口径分开收口；
+     * 租户口径与写入路径一致（跨租户一律拒绝）。
+     */
+    public com.feige.v2.kernel.pagination.CursorPage<ReactionActorView> pageOfActors(
+            SocialCommandContext ctx, ReactionTargetType targetType, PublicId targetId,
+            ReactionKind kind, String cursor, int limit) {
+        long tenantId = tenantOf(targetType, targetId);
+        ctx.tenant().requireSameTenant(tenantId);
+        if (!ownerOf(targetType, targetId).equals(ctx.actorId())) {
+            throw ErrorCode.ACCESS_DENIED.of("只有作者可以查看互动明细");
+        }
+        com.feige.v2.kernel.pagination.CursorPage<Reaction> page =
+                reactions.pageOfTarget(targetId, targetType, kind, cursor, limit);
+        List<ReactionActorView> items = page.items().stream().map(this::toActorView).toList();
+        return new com.feige.v2.kernel.pagination.CursorPage<>(items, page.nextCursor(), page.hasMore());
+    }
+
+    private long tenantOf(ReactionTargetType targetType, PublicId targetId) {
+        return switch (targetType) {
+            case CONTENT -> contentAccess.tenantOf(targetId)
+                    .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("内容不存在或已删除"));
+            case COMMENT -> comments.findById(targetId)
+                    .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("评论不存在")).tenantId();
+            // LISTING/COURSE/USER 目标不提供互动明细（契约路径值域已限 CONTENT/COMMENT）；此处防御性收口
+            case LISTING, COURSE, USER -> throw ErrorCode.VALIDATION_FAILED.of("该目标类型不提供互动明细");
+        };
+    }
+
+    private PublicId ownerOf(ReactionTargetType targetType, PublicId targetId) {
+        return switch (targetType) {
+            case CONTENT -> contentAccess.ownerForNotification(targetId)
+                    .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("内容不存在或已删除"));
+            case COMMENT -> comments.findById(targetId)
+                    .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("评论不存在")).authorId();
+            case LISTING, COURSE, USER -> throw ErrorCode.VALIDATION_FAILED.of("该目标类型不提供互动明细");
+        };
+    }
+
+    /** handle 用身份快照<b>当时</b>值：注销/缺失如实 null，不伪装成"认证用户"。 */
+    private ReactionActorView toActorView(Reaction reaction) {
+        String handle = actors.findActor(reaction.actorId())
+                .map(com.feige.v2.contracts.identity.AuthorSnapshot::handle).orElse(null);
+        return new ReactionActorView(reaction.actorId(), reaction.kind(), handle, reaction.createdAt());
+    }
+
     // ------------------------------------------------------------------ 内部
 
     private Facts resolve(SocialCommandContext ctx, PublicId targetId, ReactionTargetType targetType,
@@ -160,8 +224,25 @@ public final class ReactionApplicationService {
         return switch (targetType) {
             case CONTENT -> contentFacts(ctx, targetId, kind);
             case COMMENT -> commentFacts(ctx, targetId, kind);
+            // 二手商品（V65 批次）：收藏 LISTING 目标的"读得到才做得到"——同租户 + ON_SALE + 未软删
+            // 不可见即 404（目标不存在/不可见与收藏 CONTENT 的闸门同语义）。收藏不通知作者
+            // （notifyOwner 对 FAVORITE 先行返回）， Facts 不携带卖家身份。
+            case LISTING -> {
+                if (!listingVisibility.visibleInTenant(ctx.tenantId(), targetId)) {
+                    throw ErrorCode.RESOURCE_NOT_FOUND.of("商品不存在或已不可见");
+                }
+                yield new Facts(ctx.tenantId(), true, null, null, null);
+            }
             // 用户主页的"点赞 TA"不指向任何正文，因此没有内容闸门可言；租户由会话上下文决定。
-            case USER -> new Facts(ctx.tenantId(), true, null, targetId, null);
+            // 但目标必须真实存在（B2）：零校验会让人给任意 UUID 点赞并给不存在的"作者"落通知。
+            case USER -> {
+                if (actors.findActor(targetId).isEmpty()) {
+                    throw ErrorCode.RESOURCE_NOT_FOUND.of("用户不存在");
+                }
+                yield new Facts(ctx.tenantId(), true, null, targetId, null);
+            }
+            // 课程目标（收藏目录值域）：课程域尚未落地，fail-closed 拒绝而不是零校验放行。
+            case COURSE -> throw ErrorCode.VALIDATION_FAILED.of("该目标类型不提供互动明细");
         };
     }
 

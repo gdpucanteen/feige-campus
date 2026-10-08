@@ -1,0 +1,36 @@
+# V44 幂等守卫：真实 MySQL 8.4.11 验证证据（已产出）
+
+- captured_at: 2026-09-30T08:30:00+08:00
+- branch: codex/lowcode-platform-foundation
+- 方式：一次性 Docker 容器（mysql:8.4 → 实测 8.4.11），按序执行仓库真实迁移文件
+  V7（页面三表）→ V44（守卫），随后 5 组行为探针（全部 SQL 经 mysql 客户端参数文件管道执行）。
+  验证后容器已销毁，未触碰共享 staging 库（feige-v2-mysql）。
+
+## DDL 证据（SHOW CREATE TABLE page_release 摘录）
+
+```
+`active_token` varchar(8) GENERATED ALWAYS AS ((case when (`state` in (_utf8mb4'PENDING',_utf8mb4'RENDERING')) then _latin1'active' else NULL end)) STORED,
+UNIQUE KEY `uk_page_release_active` (`tenant_id`,`template_id`,`active_token`),
+```
+
+## 行为探针记录
+
+| 探针 | 结果 |
+|---|---|
+| 1. 同模板首个 PENDING | 放行 |
+| 2. 同模板第二条 PENDING | **ERROR 1062 (23000): Duplicate entry '101-…' for key 'page_release.uk_page_release_active'** |
+| 3. PENDING→PUBLISHED 后新 RENDERING | 放行（同刻仅一个进行中） |
+| 4. 终态 ROLLED_BACK 连插两行 | 放行（NULL 不参与唯一约束） |
+| 5. 跨租户/跨模板新 PENDING | 放行 |
+
+## staging 基线（https://localhost，现存旧镜像）
+
+- `GET /api/v2/lowcode/pages/{pageKey}/runtime` → **426**（网关版本门对新客户端路径的标准响应；
+  旧后端镜像尚无该路由）——H5 页面按 §7.4 走「安全兜底」链，失败可见 ✓ 设计行为
+- 旧 H5 dist 深链 /v2/pages/feed/index → 404（旧产物无 SPA 回退或未含该路由，属旧构建基线）
+
+## 状态更新
+
+- 此前登记的「最后一项本环境不可产出证据」**已产出**。IT 文件（docs/lowcode-platform-v44-mysql-it-2026-09-30.md）
+  仍建议放置进套件作为持续回归件（检测器策略放开后随 -Pintegration 运行）。
+- 剩余未验证项收敛为：staging 后端镜像重建部署（含 V44 与运行时端点）后的发布→拉取→换版演练、真机点击/录屏、性能数据。

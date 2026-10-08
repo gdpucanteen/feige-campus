@@ -1,1 +1,307 @@
-﻿@import './v2/shared/design-tokens.scss';
+@import './v2/shared/design-tokens.scss';
+@import './v2/shared/icons.scss';
+
+/* 全局外壳：根组件改为 Taro 官方 options 形态后（见 app.ts 注释），
+   原先 app.vue 外壳 view 的背景/最小高度落到页面根上——weapp: page；H5: body。 */
+page,
+body {
+  min-height: 100vh;
+  background: var(--feige-bg);
+}
+
+/* 手机画布对齐：小程序原生页面滚动无可见滚动条，H5 同样隐藏（内容仍可滚，H5 专属，weapp 不匹配 html） */
+html {
+  scrollbar-width: none;
+}
+html::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+/* scroll-view 横向/纵向滚动条同样隐藏——小程序端本无可见滚动条。
+   Taro 3 类名 .taro-scroll 已淘汰；Taro 4 实测宿主 taro-scroll-view-core 不带修饰类，
+   直接对自定义元素本体收口（兼容 __scroll-x/-y 修饰类存在的版本） */
+.taro-scroll,
+.taro-scroll-view__scroll-x,
+.taro-scroll-view__scroll-y,
+taro-scroll-view-core {
+  scrollbar-width: none;
+}
+.taro-scroll::-webkit-scrollbar,
+.taro-scroll-view__scroll-x::-webkit-scrollbar,
+.taro-scroll-view__scroll-y::-webkit-scrollbar,
+taro-scroll-view-core::-webkit-scrollbar {
+  display: none;
+}
+
+/* 全局按压反馈：可点元素统一轻微下沉 */
+.feige-press {
+  transition: transform 120ms ease;
+}
+.feige-press:active {
+  transform: scale(0.98);
+}
+
+/* ── H5 全局导航（app.ts 注入，所有页面常驻）：Taro 自带 tabBar 全端隐藏 ── */
+/* Taro 4 H5 的 tabBar 外层元素是 <taro-tabbar>（类名 taro-tabbar__tabbar），
+   旧选择器 .taro-tabbar__bar 只匹配 Taro 3——类名失配导致与自绘导航双层叠加 */
+.taro-tabbar__bar,
+taro-tabbar { display: none !important; }
+
+/* 底部导航（<900px 全页面常驻，Threads mobile 式五槽：中间发布） */
+#h5-bottomnav {
+  position: fixed;
+  left: 0; right: 0; bottom: 0;
+  z-index: 1200;
+  display: flex;
+  align-items: stretch;
+  justify-content: space-around;
+  background: var(--feige-bg);
+  border-top: 1PX solid var(--feige-border);
+  padding: 6PX 8PX calc(6PX + env(safe-area-inset-bottom));
+}
+.h5-bottomnav-item {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2PX;
+  padding: 2PX 0;
+  min-width: 48PX;
+  position: relative;
+}
+/* 通知槽未读圆点（Threads 对齐：unread 时通知槽出小红点，进页消失） */
+.h5-nav-dot {
+  display: none;
+  position: absolute;
+  top: 0;
+  right: calc(50% - 16PX);
+  width: 8PX;
+  height: 8PX;
+  border-radius: 50%;
+  background: var(--feige-danger, #e5484d);
+}
+.h5-bottomnav-icon {
+  width: 26PX; height: 26PX;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 100% 100%;
+}
+.h5-bottomnav-label {
+  font-size: 10PX;
+  color: var(--feige-text-tertiary);
+  font-weight: 600;
+  min-height: 12PX;
+}
+.h5-bottomnav-item.is-active .h5-bottomnav-label {
+  color: var(--feige-text);
+  font-weight: 700;
+}
+/* 发布键（用户拍板 2026-10-08：胶囊随主题自适应——浅色浅底深加号、深色深底浅加号；
+   不再恒用文字反色（浅色下恒黑曾被误读为"停留在暗夜模式"） */
+.h5-bottomnav-item--create {
+  background: var(--feige-surface-muted);
+  border: 1PX solid var(--feige-border);
+  border-radius: 16PX;
+  width: 56PX;
+  margin: 4PX auto 0;
+  flex-shrink: 0;
+}
+.h5-bottomnav-item--create .h5-bottomnav-icon {
+  filter: none;
+}
+.h5-bottomnav-item--create .h5-bottomnav-label { display: none; }
+
+/* 左侧图标栏（≥900px，Threads desktop 式） */
+#h5-rail { display: none; }
+
+@media screen and (min-width: 900px) {
+  #h5-bottomnav { display: none !important; }
+  #h5-rail {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    position: fixed;
+    left: 0; top: 0; bottom: 0;
+    width: 88PX;
+    background: var(--feige-bg);
+    border-right: 1PX solid var(--feige-border);
+    z-index: 1100;
+    padding: 20PX 0;
+  }
+  #h5-rail-logo {
+    font-size: 26PX;
+    font-weight: 900;
+    font-style: italic;
+    color: var(--feige-text);
+    padding: 4PX 0 18PX;
+    cursor: pointer;
+  }
+  #h5-rail-icons { display: flex; flex-direction: column; gap: 6PX; }
+  .h5-rail-icon {
+    position: relative;
+    width: 56PX; height: 56PX;
+    background-repeat: no-repeat;
+    background-position: center;
+    background-size: 26PX 26PX;
+    border-radius: 50%;
+    cursor: pointer;
+  }
+  .h5-rail-icon:active { background-color: var(--feige-surface-muted); }
+  .h5-rail-icon--on::before {
+    content: '';
+    position: absolute;
+    left: -16PX; top: 50%;
+    transform: translateY(-50%);
+    width: 3PX; height: 26PX;
+    border-radius: 2PX;
+    background: var(--feige-text);
+  }
+  #h5-rail-foot { margin-top: auto; }
+  #h5-rail-avatar {
+    width: 40PX; height: 40PX;
+    border-radius: 50%;
+    background: var(--feige-surface-muted);
+    color: var(--feige-text-secondary);
+    font-size: 15PX;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+}
+
+/* H5 专属页面返回栏（元素由 app.ts 注入）：Taro H5 不挂载小程序式导航栏，
+   非 tab 页在 H5 上没有标题与返回键。weapp 不注入该元素，样式随 selector 空转。 */
+#h5-page-chrome {
+  display: none;
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 1100;
+  height: 48px;
+  align-items: center;
+  background: var(--feige-glass, rgba(255, 255, 255, 0.86));
+  backdrop-filter: blur(16px) saturate(160%);
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
+  border-bottom: 1px solid var(--feige-border, rgba(16, 24, 40, 0.08));
+}
+
+#h5-page-chrome-back {
+  width: 48px;
+  height: 48px;
+  border: none;
+  background: transparent;
+  font-size: 24px;
+  line-height: 48px;
+  color: var(--feige-text, #1d2939);
+  padding: 0 0 2px;
+  cursor: pointer;
+}
+
+#h5-page-chrome-title {
+  flex: 1;
+  text-align: center;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--feige-text, #1d2939);
+  /* 视觉居中补偿：左侧返回键占位 48px */
+  margin-right: 48px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* 栏出现时把页面内容整体下移，避免首屏被覆盖 */
+body.h5-chrome-on .taro_page {
+  padding-top: 48px;
+  box-sizing: border-box;
+}
+
+/* 指哪打哪（用户拍板 2026-10-08）：切页转场压到 0.001s——视觉瞬时（无"弹窗飞走"），
+   但 animationend 仍触发（保留 router 的换页提交时序；直接 animation:none 会破坏提交）。
+   只作用于页面容器自身，不影响卡片/弹层等内部动效 */
+.taro_page {
+  animation-duration: 0.001s !important;
+  animation-delay: 0s !important;
+  transition: none !important;
+}
+
+/* H5 桌面视口：Threads 式三栏（左导航 + 限宽主栏 + 右侧面板）。
+   小程序 H5 的 rpx/rem 随视口宽度等比缩放，宽屏下需锁定 rem 基准。
+   weapp 真机视口 < 600px，此媒体查询不生效（主目标零影响）。 */
+/* stylelint-disable-next-line */
+@media screen and (min-width: 600px) {
+  html {
+    font-size: 37.5PX !important; /* 锁定 rem 基准：等价 375px 视口 */
+    background: #000000;
+  }
+  body {
+    max-width: none;
+    margin: 0;
+    box-shadow: none;
+    background: #000000;
+  }
+  /* 主内容约束为 Threads 式中间栏（639px ≈ 640），feed 等页面在此基础上各自排版 */
+  .taro_page {
+    max-width: 640PX;
+    margin: 0 auto;
+  }
+  .taro-tabbar__bar,
+  taro-tabbar {
+    max-width: 640PX !important;
+    left: 50% !important;
+    transform: translateX(-50%);
+  }
+  #h5-page-chrome {
+    max-width: 640PX !important;
+    left: 50% !important;
+    transform: translateX(-50%);
+  }
+}
+
+/* ── 编辑器画布/预览宿主（app.ts syncChrome 挂类）：iframe 内只渲染页面本体 ──
+   底栏与返回栏都会污染画布/预览（管理员要的是"这一页在小程序里长什么样"），
+   窄屏给底栏留的 body padding 也一并归还。 */
+body.h5-embed-preview {
+  padding-bottom: 0 !important;
+
+  #h5-bottomnav,
+  #h5-page-chrome,
+  #h5-page-chrome-back {
+    display: none !important;
+  }
+}
+
+/* 窄屏：内容底部给常驻底栏留出空间（含安全区） */
+@media screen and (max-width: 899px) {
+  body { padding-bottom: calc(64PX + env(safe-area-inset-bottom)); }
+}
+
+/* ── 平板三栏（≥900px，Threads 口径）：底部 tabBar 收起，左栏导航（FeigeSideRail）接管 ── */
+@media screen and (min-width: 900px) {
+  .taro-tabbar__bar,
+  taro-tabbar {
+    display: none !important;
+  }
+  /* 中间列避开 88PX 左栏后在剩余空间居中（920 视口下列心与 Threads 一致） */
+  .taro_page {
+    margin-left: calc(44PX + (100vw - 88PX - 640PX) / 2) !important;
+    margin-right: auto;
+  }
+  /* H5 返回栏同步对齐中间列 */
+  #h5-page-chrome {
+    left: calc(44PX + (100vw - 88PX - 640PX) / 2) !important;
+    transform: none !important;
+  }
+}
+
+/* Taro H5 表控影子根内的原生控件默认白底——暗色主题全局穿透修正 */
+taro-textarea-core textarea,
+taro-input-core input {
+  background: transparent !important;
+  color: inherit !important;
+  caret-color: var(--feige-text, '#fff');
+}

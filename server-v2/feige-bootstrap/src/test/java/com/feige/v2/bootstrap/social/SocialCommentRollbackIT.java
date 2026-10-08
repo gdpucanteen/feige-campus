@@ -105,12 +105,13 @@ class SocialCommentRollbackIT {
         idempotency = new JooqSocialIdempotentCommandRepository(dsl, cipher, time, Duration.ofDays(7));
         notificationService = new NotificationApplicationService(new JooqNotificationRepository(dsl),
                 access(), summaries(), realtime(), event -> {
-                }, SocialOperationSettings.productionDefaults(), time);
+                }, (tenantId, recipientId, action) -> false, () -> SocialOperationSettings.productionDefaults(), time);
     }
 
     @BeforeEach
     void reset() {
         explodeOnParentUpdate = false;
+        jdbc.update("DELETE FROM comment_media");
         jdbc.update("DELETE FROM content_comment");
         jdbc.update("DELETE FROM idempotency_record");
         jdbc.update("DELETE FROM notification");
@@ -160,8 +161,9 @@ class SocialCommentRollbackIT {
 
     private CommentApplicationService service(CommentRepository comments) {
         return new CommentApplicationService(comments, access(), actors(), idempotency,
-                notificationService, SocialOperationSettings.productionDefaults(), TimeProvider.system(),
-                unitOfWork);
+                notificationService,
+                new com.feige.v2.infrastructure.db.social.JooqCommentMediaAdapter(new com.feige.v2.infrastructure.storage.JooqMediaAccessAdapter(dsl)),
+                () -> SocialOperationSettings.productionDefaults(), TimeProvider.system(), unitOfWork);
     }
 
     private void seedParent(PublicId contentId, PublicId parentId) {
@@ -186,6 +188,46 @@ class SocialCommentRollbackIT {
     private int countComments() {
         Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM content_comment", Integer.class);
         return count == null ? 0 : count;
+    }
+
+    @Test
+    @DisplayName("评论配图（V64）：media 引用与评论同事务落库，读回按 position 还原；无图评论不占行")
+    void commentMediaRoundTrip() {
+        PublicId contentId = PublicId.random();
+        PublicId parentId = PublicId.random();
+        seedParent(contentId, parentId);
+        Comment parent = plainComments.findById(parentId).orElseThrow();
+        PublicId mediaA = PublicId.random();
+        PublicId mediaB = PublicId.random();
+        Instant now = Instant.now();
+
+        Comment withMedia = Comment.reply(parent, PublicId.random(), authorId, false, null,
+                VerificationStatus.VERIFIED, "带图回复", now, java.util.List.of(mediaA, mediaB));
+        Comment withoutMedia = Comment.post(PublicId.random(), contentId, TENANT, authorId, false, null,
+                VerificationStatus.VERIFIED, "纯文字", now);
+        plainComments.insert(withMedia);
+        plainComments.insert(withoutMedia);
+
+        // 读回：按 position 升序还原入参顺序；无图评论聚合侧同为空表
+        assertThat(plainComments.findById(withMedia.id()).orElseThrow().mediaIds())
+                .containsExactly(mediaA, mediaB);
+        assertThat(plainComments.findById(withoutMedia.id()).orElseThrow().mediaIds()).isEmpty();
+
+        // 行数事实：带图 2 行、无图 0 行（不是"写 null 列"而是"没有引用行"）
+        Integer mediaRows = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM comment_media WHERE comment_id = UNHEX(REPLACE(?, '-', ''))",
+                Integer.class, withMedia.id().value());
+        assertThat(mediaRows).isEqualTo(2);
+        Integer orphanRows = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM comment_media WHERE comment_id = UNHEX(REPLACE(?, '-', ''))",
+                Integer.class, withoutMedia.id().value());
+        assertThat(orphanRows).isZero();
+
+        // 列表读路径（topLevelOf/repliesOf）整页批量装载配图，与 findById 同值
+        assertThat(plainComments.repliesOf(parentId, null, 10).items().get(0).mediaIds())
+                .containsExactly(mediaA, mediaB);
+        assertThat(plainComments.topLevelOf(contentId, null, 10, false).items())
+                .allSatisfy(comment -> assertThat(comment.mediaIds()).isEmpty());
     }
 
     private int countTable(String table) {
@@ -288,20 +330,24 @@ class SocialCommentRollbackIT {
         };
     }
 
-    /** 故障注入装饰器：父评论计数 CAS 上抛注入异常，其余调用原样透传。 */
-    private record ExplodingComments(JooqCommentRepository delegate, boolean failOnUpdate)
+    /**
+     * 故障注入装饰器：子评论 INSERT 上抛注入异常，其余调用原样透传。
+     * P1-13 起回复不再回写父行（reply_count 读侧推导），回复事务里唯一可炸的写就是
+     * 子评论 insert 本身——炸它同样验证"任一写失败 ⇒ 整事务回滚零残留"。
+     */
+    private record ExplodingComments(JooqCommentRepository delegate, boolean failOnInsert)
             implements CommentRepository {
 
         @Override
         public void insert(Comment comment) {
+            if (failOnInsert) {
+                throw new IllegalStateException("IT 注入的子评论落库故障");
+            }
             delegate.insert(comment);
         }
 
         @Override
         public void update(Comment comment, long expectedLockVersion) {
-            if (failOnUpdate) {
-                throw new IllegalStateException("IT 注入的父评论计数故障");
-            }
             delegate.update(comment, expectedLockVersion);
         }
 
@@ -312,8 +358,8 @@ class SocialCommentRollbackIT {
 
         @Override
         public com.feige.v2.kernel.pagination.CursorPage<Comment> topLevelOf(PublicId contentId, String cursor,
-                                                                            int limit) {
-            return delegate.topLevelOf(contentId, cursor, limit);
+                                                                            int limit, boolean hottest) {
+            return delegate.topLevelOf(contentId, cursor, limit, hottest);
         }
 
         @Override

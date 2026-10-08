@@ -144,23 +144,29 @@ public final class JooqCommentThreadQueryAdapter implements CommentThreadQueryPo
         return comments;
     }
 
-    /** 楼中楼计数 = parent_id 指向本条且未删除的行数（一次 GROUP BY，不做 N+1）。 */
+    /**
+     * 楼中楼计数 = root_id 指向本条的回复行数（一次 GROUP BY，不做 N+1）。
+     * 按条目自身的 root_id 汇聚（B2）：两层模型下回复行的 root_id == parent_id 恒成立，
+     * 改按 root_id 复用 V42 的 idx_comment_root——此前按 parent_id 汇聚无前导索引，详情 GET 全表扫；
+     * {@code parent_id IS NOT NULL} 排除顶层行自身（顶层行 root_id 指向自己）。
+     */
     private Map<String, Integer> replyCountsOf(List<Record> rows) {
         if (rows.isEmpty()) {
             return Map.of();
         }
         List<byte[]> ids = rows.stream().map(row -> row.get(COMMENT_ID)).toList();
-        Field<byte[]> parent = field(name("content_comment", "parent_id"), byte[].class);
+        Field<byte[]> root = field(name("content_comment", "root_id"), byte[].class);
         Field<Integer> replyCountField = org.jooq.impl.DSL.count().as("reply_count");
         Map<String, Integer> counts = new HashMap<>();
-        dsl.select(parent, replyCountField)
+        dsl.select(root, replyCountField)
                 .from(COMMENT)
-                .where(parent.in(ids))
+                .where(root.in(ids))
+                .and(PARENT_ID.isNotNull())
                 .and(DELETED_AT.isNull())
                 .and(STATE.ne(STATE_DELETED))
-                .groupBy(parent)
+                .groupBy(root)
                 .fetch()
-                .forEach(row -> counts.put(id(row.get(parent)).value(), row.get(replyCountField)));
+                .forEach(row -> counts.put(id(row.get(root)).value(), row.get(replyCountField)));
         return counts;
     }
 

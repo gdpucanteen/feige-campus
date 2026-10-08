@@ -1,0 +1,145 @@
+docker 29.8.0 可用；产物目录 C:\Users\Admin\AppData\Local\Temp\w8-drill-RJXNeq
+
+[36m▶ D1 建演练库并打满迁移（容器 w8dr-mysql-20260930T190432Z）[0m
+  ✓ binlog/GTID 前置条件 = 1/ON/ROW
+  ✓ 迁移文件应用成功数 = 46
+  ✓ 库内基表数 = 107
+  ✓ 基线行数 = 5
+
+[36m▶ D1 跑 backup-v2.sh 产出全量 + PITR 锚点[0m
+  [33m! docker exec 退出码 3: z
+[19:04:52] PITR 锚点：GTID 集 c59a3d11-bd01-11f1-b6e6-4247a6eb3fdc:1-211（增量段从它之后开始；有 mysqlbinlog 就 --exclude-gtids 取它，
+[19:04:52]   没有则在恢复实例上 START REPLICA UNTIL SQL_AFTER_GTIDS='<事故前一刻>'——见 V2-RECOVERY-DRILL.md）
+[19:04:52] 全量对账通过：107/107 张表，产物进入压缩与校验
+[19:04:52] 全量完成：36226 字节 / 107 张表 sha256=bc0433bab9834d1c6959040a317e8c8408546961812f7545886793388c30882f
+[19:04:52] 结果：本地产物完成，但未上传跨故障域 —— 按定义不计为可用备份
+[0m
+  ✓ 未上传跨故障域时的退出码 = 3
+  ✓ 全量产物字节数 = 36226
+  ✓ dump 内 CREATE TABLE 条数 = 107
+  ✓ dump 内 school 基线 INSERT = 1
+  ✓ sha256 与产物一致 = true
+  ✓ PITR 锚点（dump 自带的 GTID 集） = c59a3d11-bd01-11f1-b6e6-4247a6eb3fdc:1-211
+  · 位点文件全文:
+      gtid=c59a3d11-bd01-11f1-b6e6-4247a6eb3fdc:1-211
+      gtid=unavailable
+      pre_dump_binlog_file=mysql-bin.000003 pre_dump_binlog_pos=176197
+      pitr_gtid_purged=c59a3d11-bd01-11f1-b6e6-4247a6eb3fdc:1-211
+
+[36m▶ D1 变异检验：让 mysqldump 失败，确认脚本不再产出"看起来完整"的备份[0m
+  [33m! docker exec 退出码 4:  Warning: A partial dump from a server that has GTIDs will by default include the GTIDs of all transactions, even those that changed suppressed parts of the database. If you don't want to restore GTIDs, pass --set-gtid-purged=OFF. To make a complete dump, pass --all-databases --triggers --routines --events.  mysqldump: Got error: 1049: Unknown database 'no_such_db_w8' when selecting the database 
+[0m
+  ✓ 导出失败时的退出码 = 4
+  ✓ 失败轮次不留半成品产物 = 0
+
+[36m▶ D2 备份之后继续写，然后人为删库（模拟误操作/误删）[0m
+  ✓ 误删前的 GTID 集 = c59a3d11-bd01-11f1-b6e6-4247a6eb3fdc:1-212
+  ✓ 事故行数 = 0
+  ✓ 重放集合（含增量、排除锚点与事故） = c59a3d11-bd01-11f1-b6e6-4247a6eb3fdc:212
+  · 锚点=c59a3d11-bd01-11f1-b6e6-4247a6eb3fdc:1-211
+  · 事故前一刻=c59a3d11-bd01-11f1-b6e6-4247a6eb3fdc:1-212
+  · 事故后=c59a3d11-bd01-11f1-b6e6-4247a6eb3fdc:1-213
+  · 将要重放=c59a3d11-bd01-11f1-b6e6-4247a6eb3fdc:212
+
+[36m▶ D1+D2 在全新实例上恢复：全量导入 → GTID 复制追到事故前一刻[0m
+  ✓ 全量导入退出码 = 0
+  ✓ 恢复后行数（只到全量时刻） = 5
+  ✓ dump 自带锚点已被恢复实例接受 = 1
+  · 恢复实例 gtid_executed = c59a3d11-bd01-11f1-b6e6-4247a6eb3fdc:1-211, d1bc45ee-bd01-11f1-a522-024c684ef80d:1-5
+  · 恢复实例里的 mysqlbinlog：MISSING（缺失即为本轮改走 GTID 复制的原因）
+  ✓ 镜像内 mysqlbinlog 可用性被如实登记 = true
+  ✓ 源实例容器 IP（恢复实例要连的地址） = 172.17.0.2
+  ✓ 停在事故之前的读取状态 = true
+  ✓ PITR 后的 school 主键集合 = 7301,7302,7303,7304,7305,7306,7307,7308
+
+[36m▶ D2 反证：不加 UNTIL 继续追平，事故会被原样重放一遍[0m
+  ✓ 追平到事故后的行数（8 → 0，事故被重放） = 0
+
+[36m▶ D3 Redis：AOF 跨重启存活、RDB 按设计不存在（容器 w8dr-redis-20260930T190432Z）[0m
+  ✓ 写入后的 dbsize = 52
+  ✓ appendonly 开关（恢复依据） = appendonly yes 
+  ✓ 重启后 dbsize（AOF 重放） = 52
+  ✓ 重启后取回的值 = val42
+  ✓ 数据目录里的 dump.rdb = ls: /data/dump.rdb: No such file or directory
+
+  ✓ 手工 FLUSHALL = ERR unknown command 'FLUSHALL', with args beginning with:
+
+[36m▶ D4 RabbitMQ：仓库 definitions.json 能否单独撑起拓扑（容器 w8dr-rabbit-a-20260930T190432Z）[0m
+  [33m! 首启未就绪（本机 Docker Desktop 上偶发 .erlang.cookie eacces 崩溃），按事实重启一次再判[0m
+  [31m✗ RabbitMQ w8dr-rabbit-a-20260930T190432Z 二次启动 等待超时
+     实测: >90s
+     期望: 在时限内就绪[0m
+  [31m✗ definitions.json 重建出的队列数
+     实测: 0
+     期望: = definitions.json 声明的 16 条[0m
+  [31m✗ money 队列存在（资金不被通知阻塞的前提）
+     实测: false
+     期望: 在列[0m
+  [31m✗ 业务交换机与 DLX 都在
+     实测: false
+     期望: feige.v2.exchange + feige.v2.dlx[0m
+  [31m✗ definitions.json 声明的绑定逐条落地（三元组集合相等）
+     实测: false
+     期望: declared=16 live=0 缺: feige.v2.exchange|feige.v2.money.queue|feige.v2.money.# , feige.v2.exchange|feige.v2.trade.queue|feige.v2.trade.# , feige.v2.exchange|feige.v2.notify.queue|feige.v2.notify.# , feige.v2.exchange|feige.v2.search.queue|feige.v2.search.#[0m
+  ✓ 节点上是否自带应用账号 = false
+  [31m✗ 建号后 vhost 权限
+     实测: false
+     期望: list_permissions 里能看到 feige[0m
+
+[36m▶ D4 持久化与消费面：quorum 队列的消息能否跨重启存活[0m
+  [31m✗ management HTTP 可用 等待超时
+     实测: >60s
+     期望: 在时限内就绪[0m
+  [31m✗ 三条投递全部被 broker 接受
+     实测: 0
+     期望: 3 次 "Message published" —— 实际: Error response from daemon: container a001f896448d1a0b0b43242d8036b652c7377281a6449dcfeab2da027c2b5f2a is not running / Error response from daemon: container a001f896448d1a0b0b43242d8036b652c7377281a6449dcfeab2da027c2b5f2a is not running / Error response from daemon: container a001f896448d1a0b0b43242d8036b652c7377281a6449dcfeab2da027c2b5f2a is not running[0m
+  [31m✗ quorum 统计收敛（money=2） 等待超时
+     实测: >40s
+     期望: 在时限内就绪[0m
+  [31m✗ 重启前 money 队列深度
+     实测: undefined
+     期望: 2[0m
+  [31m✗ RabbitMQ 重启后就绪 等待超时
+     实测: >120s
+     期望: 在时限内就绪[0m
+  [31m✗ 重启后统计收敛 等待超时
+     实测: >40s
+     期望: 在时限内就绪[0m
+  [31m✗ 重启后 money 队列深度
+     实测: undefined
+     期望: 2 —— 持久化 quorum 队列的消息不随进程重启消失[0m
+  [31m✗ 重启后 management HTTP 可用 等待超时
+     实测: >60s
+     期望: 在时限内就绪[0m
+  [31m✗ 重启后仍能取回消息体（notify 队列）
+     实测: false
+     期望: 能读到 payload[0m
+  [31m✗ SAC 队列拒绝 basic.get（这条约束要在手册里）
+     实测: Error response from daemon: container a001f896448d1a0b0b43242d8036b652c7377281a6449dcfeab2da027c2b5f2a is not running
+
+     期望: 405 RESOURCE_LOCKED[0m
+  [31m✗ 重启后应用账号仍在（随节点数据目录存活）
+     实测: false
+     期望: 在 —— 所以"删卷重建节点"才是凭据真正会丢的场景[0m
+
+[36m▶ D4 换全新卷重建节点：拓扑回来了、账号没了（恢复手册要写的就是这两步）[0m
+  [33m! 首启未就绪（本机 Docker Desktop 上偶发 .erlang.cookie eacces 崩溃），按事实重启一次再判[0m
+  [31m✗ RabbitMQ w8dr-rabbit-b-20260930T190432Z 二次启动 等待超时
+     实测: >90s
+     期望: 在时限内就绪[0m
+  ✓ 新节点队列集合与原节点一致 = true
+  ✓ 新节点没有应用账号（必须人工补） = false
+  [31m✗ 新节点 management HTTP 可用 等待超时
+     实测: >60s
+     期望: 在时限内就绪[0m
+  [31m✗ 补号之后新节点可以按绑定路由（重建闭环）
+     实测: false
+     期望: 按 feige.v2.search.# 绑定投得进去[0m
+  [31m✗ 重建后 search 队列统计收敛 等待超时
+     实测: >40s
+     期望: 在时限内就绪[0m
+  [31m✗ 重建后 search 队列真的收到了这条消息
+     实测: 0（等 40s 仍未收敛）
+     期望: 1 —— 若超时仍为 0，说明消息根本没按绑定路由，那才是拓扑缺陷而不是统计滞后[0m
+
+[31m22 条断言失败[0m —— 演练退出码 1

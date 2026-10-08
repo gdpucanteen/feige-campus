@@ -70,7 +70,7 @@ class DeadLetterReplayServiceTest {
     }
 
     @Test
-    @DisplayName("授权 → CAS → DLQ重驱 → Inbox重置：全链成功，行保持 REPLAYING 等消费确认")
+    @DisplayName("授权 → CAS → Inbox重置 → DLQ重驱：全链成功，行保持 REPLAYING 等消费确认")
     void happyPathRequeuesAndResetsInbox() throws Exception {
         DeadLetterEntry entry = durableOpen();
         when(deadLetters.find("id")).thenReturn(Optional.of(entry));
@@ -89,7 +89,22 @@ class DeadLetterReplayServiceTest {
     }
 
     @Test
-    @DisplayName("DLQ 里找不到原件（不可重试类被 ACK，broker 无原件）：如实回退 OPEN")
+    @DisplayName("Inbox 重置必须先于重驱（D-FA-078）：重驱消息毫秒级被消费，迟到重置=立即二次死信")
+    void inboxResetHappensBeforeRedrive() throws Exception {
+        DeadLetterEntry entry = durableOpen();
+        when(deadLetters.find("id")).thenReturn(Optional.of(entry));
+        when(deadLetters.update(any(), eq(1L))).thenReturn(true);
+        when(redrive.requeue(anyString(), anyString(), anyString(), anyInt())).thenReturn(1);
+
+        service.replay("id", APPROVER);
+
+        org.mockito.InOrder inOrder = org.mockito.Mockito.inOrder(inbox, redrive);
+        inOrder.verify(inbox).resetForReplay("evt-1", "group");
+        inOrder.verify(redrive).requeue("feige.v2.money.dlq", "feige.v2.money.queue", "evt-1", 200);
+    }
+
+    @Test
+    @DisplayName("DLQ 里找不到原件（不可重试类被 ACK，broker 无原件）：如实回退 OPEN；Inbox 重置先行，惰性行无害")
     void notInDlqRevertsToOpen() throws Exception {
         DeadLetterEntry entry = durableOpen();
         when(deadLetters.find("id")).thenReturn(Optional.of(entry));
@@ -102,7 +117,9 @@ class DeadLetterReplayServiceTest {
         assertThat(receipt.status()).isEqualTo(DeadLetterReplayService.Status.NOT_IN_DLQ);
         assertThat(entry.state()).isEqualTo(DeadLetterEntry.State.OPEN);
         assertThat(entry.replayedBy()).isNull();
-        verify(inbox, never()).resetForReplay(anyString(), anyString());
+        // 重置先于重驱（D-FA-078）：未命中时 Inbox 只是停在 RECEIVED 无消息在途的惰性行；
+        // 上游修复后重新生产的事件反而拿到全新 attempts 预算。
+        verify(inbox).resetForReplay("evt-1", "group");
     }
 
     @Test

@@ -1,8 +1,8 @@
 package com.feige.v2.web.rest;
 
 import com.feige.v2.web.security.WriteGate;
-import org.springframework.boot.actuate.health.HealthComponent;
-import org.springframework.boot.actuate.health.HealthEndpoint;
+import org.springframework.boot.health.actuate.endpoint.HealthDescriptor;
+import org.springframework.boot.health.actuate.endpoint.HealthEndpoint;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -46,7 +46,7 @@ public final class V2ReadinessController {
      */
     @GetMapping("/ready")
     public ResponseEntity<ReadinessView> ready() {
-        HealthComponent probe = health.healthForPath("readiness");
+        HealthDescriptor probe = health.healthForPath("readiness");
         if (probe == null) {
             // 分组缺失说明 management.endpoint.health.probes.enabled 被改掉：判据本身不可信，按 DOWN 处理。
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)

@@ -28,7 +28,8 @@ public final class JooqContactDirectory implements ContactDirectoryPort {
     private static final Table<?> ACCOUNT = table(name("account"));
 
     private static final Field<byte[]> A_ID = field(name("account", "id"), byte[].class);
-    private static final Field<Long> A_TENANT_ID = field(name("account", "tenant_id"), Long.class);
+    // account 的租户事实列是 home_school_id；tenant_id 列不存在（与 JooqUserProfilePrivacyAdapter 同型修复）
+    private static final Field<Long> A_TENANT_ID = field(name("account", "home_school_id"), Long.class);
     private static final Field<byte[]> A_PHONE = field(name("account", "phone_ciphertext"), byte[].class);
 
     private final DSLContext dsl;

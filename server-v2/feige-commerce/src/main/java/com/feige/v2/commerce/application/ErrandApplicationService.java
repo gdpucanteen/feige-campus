@@ -47,6 +47,7 @@ import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.money.SettlementCommand;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
 import com.feige.v2.kernel.pagination.CursorPage;
@@ -110,6 +111,14 @@ public class ErrandApplicationService {
     private final ErrandPhoneWindowRepository phoneWindows;
     private final RiderProfileRepository riderProfiles;
 
+    /**
+     * 校园服务区域闸（6.1），<b>可空后置注入</b>：{@code null} = 不限制（测试台与存量装配的
+     * 向后兼容口径——构造器签名不动，未配置区域闸的调用点行为不变）。生产装配
+     * （V2CommerceConfiguration）在 compose 之后必须注入；一旦注入，接单时段判定即生效，
+     * 没有区域配置的校园仍然放行（判据在 {@link ErrandCampusZoneService#assertServiceableAt}）。
+     */
+    private volatile ErrandCampusZoneService campusZones;
+
     @SuppressWarnings("parameter-number")
     public ErrandApplicationService(ErrandOrderRepository orders,
                                     SettlementCommandPort settlements,
@@ -147,6 +156,14 @@ public class ErrandApplicationService {
         this.disputes = Objects.requireNonNull(disputes, "disputes");
         this.phoneWindows = Objects.requireNonNull(phoneWindows, "phoneWindows");
         this.riderProfiles = Objects.requireNonNull(riderProfiles, "riderProfiles");
+    }
+
+    /**
+     * 后置注入校园服务区域闸（6.1）：只允许装配根在 compose 之后调用一次；
+     * 传 {@code null} 显式关闭（与未注入同义，测试台向后兼容）。
+     */
+    public void setCampusZoneService(ErrandCampusZoneService campusZoneService) {
+        this.campusZones = campusZoneService;
     }
 
     // ------------------------------------------------------------------ 命令入参
@@ -384,6 +401,12 @@ public class ErrandApplicationService {
             throw ErrorCode.ERRAND_ALREADY_TAKEN.of("订单已有骑手接单: " + order.orderId());
         }
         Instant now = time.now();
+        // 校园服务区域闸（6.1）：接单时刻必须落在订单校园的任一开放时段内。
+        // 未注入闸 = 不限制（测试台向后兼容）；注入后未配置区域的校园同样放行（向后兼容口径）。
+        ErrandCampusZoneService zoneGate = this.campusZones;
+        if (zoneGate != null) {
+            zoneGate.assertServiceableAt(order.tenantId(), order.campusId(), now);
+        }
         Invariant.check(!order.serviceWindowEnd().isBefore(now), ErrorCode.ERRAND_RIDER_NOT_ELIGIBLE,
                 "服务时段已结束，不能再接单");
         RiderEligibility eligibility = riderEligibility.evaluate(new RiderEligibilityPort.Request(
@@ -480,8 +503,22 @@ public class ErrandApplicationService {
                 Supervision replay = Supervision.byParty(actor.actorId(), actor.role(), "收货码完成重放", time.now());
                 return new CompletionResult(order, submitEarning(order, replay, traceId));
             }
-            ErrandReceiptCodeService.Verification verification = receiptCodes.verify(tenantId, orderId, code,
-                    actor.actorId(), idempotencyKey);
+            ErrandReceiptCodeService.Verification verification;
+            try {
+                verification = receiptCodes.verify(tenantId, orderId, code, actor.actorId(), idempotencyKey);
+            } catch (V2Exception failure) {
+                // A competing completion can commit between the initial load and receipt-code verification.
+                // Treat that completed state as an idempotent replay instead of leaking a state-machine
+                // denial from the verification sub-use-case.
+                ErrandOrder current = load(tenantId, orderId);
+                if (failure.errorCode() == ErrorCode.TRADE_STATE_TRANSITION_DENIED
+                        && current.orderState().completed()) {
+                    Supervision replay = Supervision.byParty(actor.actorId(), actor.role(), "收货码完成并发重放",
+                            time.now());
+                    return new CompletionResult(current, submitEarning(current, replay, traceId));
+                }
+                throw failure;
+            }
             Invariant.check(verification.outcome() == ErrandReceiptCodeService.Verification.Outcome.VERIFIED,
                     verification.outcome() == ErrandReceiptCodeService.Verification.Outcome.LOCKED
                             ? ErrorCode.ERRAND_RECEIPT_CODE_LOCKED : ErrorCode.ERRAND_RECEIPT_CODE_INVALID,
@@ -897,6 +934,16 @@ public class ErrandApplicationService {
         return orders.findAdminPage(tenantId, filter.toPort(), cursor, ListErrands.pageSize(limit));
     }
 
+    /**
+     * 管理端骑手列表（{@code GET /api/v2/admin/errand/riders}）：租户谓词与派生态过滤收进仓储，
+     * keyset 游标由仓储翻译。展示半区（句柄/脱敏号/余额）由交付层按行组装——
+     * 本用例只产出 commerce 域 own 的事实（骑手档案行）。查看单个用户的完整跑腿档案
+     * （含计数与最近订单）仍走 {@link #userProfile}，那里才有查看即审计。
+     */
+    public CursorPage<RiderProfile> ridersForAdmin(long tenantId, RiderProfile.State state, String cursor, int limit) {
+        return riderProfiles.findAdminPage(tenantId, state, time.now(), cursor, ListErrands.pageSize(limit));
+    }
+
     /** 后台救援队列：本校被阻断自动完结的订单，按自动完结截止升序（NULL 最后）。 */
     public CursorPage<ErrandOrder> rescueQueue(long tenantId, String blockReason, String cursor, int limit) {
         return orders.findRescueQueue(tenantId, blockReason, cursor, ListErrands.pageSize(limit));
@@ -969,6 +1016,9 @@ public class ErrandApplicationService {
     /** 用户跑腿档案聚合投影（最近订单保留领域形状，出参闸在交付层 {@code rowOf}）。 */
     public record ErrandUserProfile(PublicId userId, RiderSummary rider, UserErrandStats errandStats,
                                     List<ErrandOrder> recentOrders) {
+        public ErrandUserProfile {
+            recentOrders = List.copyOf(recentOrders);
+        }
     }
 
     /** 后台筛选条件（词表 {@code name()}，{@code null} 即不参与谓词）。 */

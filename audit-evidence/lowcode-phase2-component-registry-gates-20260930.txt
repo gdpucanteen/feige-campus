@@ -1,0 +1,39 @@
+# Lowcode Phase2 (Component Registry) Gate Evidence
+
+- captured_at: 2026-09-30T05:25:00+08:00
+- branch: codex/lowcode-platform-foundation
+
+## packages/api-contract 测试
+
+- Test Files 4 passed (4); Tests 80 passed (80)（含 component-registry.spec.ts 22 例）
+
+## apps/mini-program 全量测试（vitest + coverage，棘轮 thresholds lines/statements=80, functions=58.5, branches=65）
+
+- EXIT=0；Test Files 全部通过
+- 新增 2 个测试文件：lowcode/render/__tests__/LowcodeNode.spec.ts（10 tests）、render-engine.spec.ts（13 tests）
+- 覆盖率总览：All files lines 90.44% / branches 80.31% / functions 60.65%
+- 新增目录 `src/v2/lowcode/render`：lines 92.5% / branches 86.82% / functions 88.88%
+- 棘轮全部保持（lines/statements/functions/branches 均高于阈值）
+
+## apps/mini-program type-check (vue-tsc)
+
+- 低代码新文件 0 错误。
+- 既有红（先于本轮，属 errand-v4 未提交 WIP）：`src/v2/pages-trade/listing-publish/index.vue(201,11)` 缺 `anonymous` 必填字段——
+  该字段由 errand 未提交的 openapi/generated 改动引入（HEAD 7 处 anonymous → 工作树 9 处，新增 2 处全在 errand hunks），
+  与 lowcode 无关；此前 turbo type-check 通过为缓存假象（turbo 未把契约包生成物计入该任务输入哈希）。
+
+## taro build --type weapp
+
+- Compiled successfully in 5.67s（跨包 TS 源码导入 packages/api-contract/src/lowcode/* 被 webpack 正常处理）
+
+## assert-v2-only
+
+- mode=v2-tree files_scanned=1495 hits=0 exempted=21 → 通过
+
+## check-contract-sync
+
+- 与阶段一相同：3 项既有红全部为 ErrandHandoffView.*（errand-v4 未提交 WIP），失败文本 lowcode 0 次，本轮无新增差异。
+
+## 后端 Java
+
+- 本轮零 Java 变更，未运行 mvn（按手册 §10.2 条件不触发）。

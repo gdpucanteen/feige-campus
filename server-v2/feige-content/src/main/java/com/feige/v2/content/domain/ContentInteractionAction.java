@@ -14,6 +14,8 @@ public enum ContentInteractionAction {
     COLLECT,
     SHARE,
     REPORT,
+    /** 投票（2026-10-06 投票机制重建）：与其它互动同以"先能读"为前置。 */
+    VOTE,
     EDIT,
     MODERATE;
 

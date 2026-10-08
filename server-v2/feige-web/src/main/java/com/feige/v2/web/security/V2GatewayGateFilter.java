@@ -7,13 +7,13 @@ import com.feige.v2.contracts.api.ApiErrorEnvelope;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.web.error.TraceIdFilter;
 import com.feige.v2.web.observability.V2MetricsFilter;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.MediaType;
 import org.springframework.web.filter.OncePerRequestFilter;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * 发布期闸门：客户端版本下限 + 全局停写。
@@ -28,12 +28,12 @@ public final class V2GatewayGateFilter extends OncePerRequestFilter {
 
     public static final String CLIENT_VERSION_HEADER = "X-Client-Version";
 
-    private final ObjectMapper mapper;
+    private final JsonMapper mapper;
     private final String minimumClientVersion;
     private final WriteGate writeGate;
     private final List<String> exemptPaths;
 
-    public V2GatewayGateFilter(ObjectMapper mapper, String minimumClientVersion, WriteGate writeGate,
+    public V2GatewayGateFilter(JsonMapper mapper, String minimumClientVersion, WriteGate writeGate,
                                List<String> exemptPaths) {
         this.mapper = mapper;
         this.minimumClientVersion = minimumClientVersion == null ? "2.0.0" : minimumClientVersion.trim();

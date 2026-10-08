@@ -66,17 +66,89 @@ class ReportAdjudicationTest {
     }
 
     @Test
-    @DisplayName("本校管理员驳回：评论恢复可见，举报落 UPHELD/REJECTED 结论与裁决人")
+    @DisplayName("举报队列只出待裁决两态：折叠举报在列，裁决后离场；非管理员不可见")
+    void queueListsPendingAndFoldedOnly() {
+        var admin = adminOf(SocialFixtures.SCHOOL_A, "queue00001");
+        var queueStates = java.util.List.of(Report.Status.PENDING, Report.Status.FOLDED);
+
+        var queue = world.reportService.queue(admin, queueStates, null, 20);
+        assertThat(queue.items())
+                .extracting(ReportApplicationService.ReportAdminView::reportId)
+                .as("阈值折叠的举报必须出现在待裁决队列里（这是解封工作台的数据源）")
+                .contains(reportId);
+
+        world.reportService.decide(admin, reportId, Report.Status.REJECTED, "复核不构成违规");
+        var after = world.reportService.queue(admin, queueStates, null, 20);
+        assertThat(after.items())
+                .extracting(ReportApplicationService.ReportAdminView::reportId)
+                .as("已裁决（REJECTED）的举报离开待裁决队列")
+                .doesNotContain(reportId);
+
+        assertThatThrownBy(() -> world.reportService.queue(world.owner("queue00002"), queueStates, null, 20))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.ACCESS_DENIED);
+    }
+
+    @Test
+    @DisplayName("本校管理员驳回：目标上全部未决举报裁完才解封；仍有未决时维持折叠（论坛审查 2026-10-01 P2-7）")
     void rejectingReportRestoresComment() {
+        // 第一份驳回：同目标还有 2 份未决举报，折叠必须维持——此前第 1 份被驳回即解封，
+        // 其余举报"挂着但已解封"
         Report decided = world.reportService.decide(adminOf(SocialFixtures.SCHOOL_A, "decide0001"), reportId,
                 Report.Status.REJECTED, "复核不构成违规");
-
         assertThat(decided.status()).isEqualTo(Report.Status.REJECTED);
+        assertThat(world.comments.findById(commentId).orElseThrow().status())
+                .as("仍有未决举报时不得提前解封")
+                .isEqualTo(CommentStatus.HIDDEN_BY_REPORT);
+
+        // 待裁决队列逐份裁完 → 解封
+        var admin = adminOf(SocialFixtures.SCHOOL_A, "decide0001");
+        var pending = world.reportService.queue(admin,
+                java.util.List.of(Report.Status.PENDING, Report.Status.FOLDED), null, 20).items();
+        for (int index = 0; index < pending.size(); index++) {
+            world.reportService.decide(admin, pending.get(index).reportId(), Report.Status.REJECTED,
+                    "批量复核不构成违规 " + index);
+        }
         assertThat(world.comments.findById(commentId).orElseThrow().status()).isEqualTo(CommentStatus.VISIBLE);
         assertThat(world.commentService.thread(world.verifiedViewer(), SocialFixtures.id("c0"), null, 20).items())
                 .singleElement()
                 .extracting(CommentApplicationService.CommentView::body)
                 .isEqualTo(SocialFixtures.SECRET_COMMENT);
+    }
+
+    @Test
+    @DisplayName("终态守卫：已裁决的举报不可再裁（此前 UPHELD⇄REJECTED 可反复翻转，论坛审查 P2-6）")
+    void decidedReportCannotBeReDecided() {
+        var admin = adminOf(SocialFixtures.SCHOOL_A, "guard00001");
+        world.reportService.decide(admin, reportId, Report.Status.UPHELD, "确认违规内容");
+
+        assertThatThrownBy(() -> world.reportService.decide(admin, reportId, Report.Status.REJECTED, "改判尝试"))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.CONFLICT);
+    }
+
+    @Test
+    @DisplayName("折叠阈值只数未决举报（B2 / D5）：已裁决举报不再贡献阈值，误伤解封不被一人翻案")
+    void decidedReportsDoNotCountTowardThreshold() {
+        // 全部 3 份驳回 → 解封（沿用 P2-7 的批量裁决路径）
+        var admin = adminOf(SocialFixtures.SCHOOL_A, "thresh0001");
+        var pending = world.reportService.queue(admin,
+                java.util.List.of(Report.Status.PENDING, Report.Status.FOLDED), null, 20).items();
+        for (var row : pending) {
+            world.reportService.decide(admin, row.reportId(), Report.Status.REJECTED, "批量复核不构成违规");
+        }
+        assertThat(world.comments.findById(commentId).orElseThrow().status()).isEqualTo(CommentStatus.VISIBLE);
+
+        // 第 4 人一人举报：已裁决的 3 份不计入阈值（阈值 3）——旧口径下立即再次折叠
+        ReportApplicationService.Filing fourth = world.reportService.file(
+                world.verifiedCommenter("thresh0002"), commentId, ReactionTargetType.COMMENT,
+                Report.Reason.SPAM, "个人恩怨举报");
+        assertThat(fourth.foldedByThreshold())
+                .as("已裁决举报不得计入阈值：解封后不该被一个新举报翻回折叠")
+                .isFalse();
+        assertThat(world.comments.findById(commentId).orElseThrow().status()).isEqualTo(CommentStatus.VISIBLE);
     }
 
     @Test

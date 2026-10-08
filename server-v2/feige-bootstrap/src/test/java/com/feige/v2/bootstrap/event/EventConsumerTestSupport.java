@@ -8,8 +8,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 import com.feige.v2.contracts.access.AccessDecision;
 import com.feige.v2.contracts.access.ContentVisibilitySnapshot;
 import com.feige.v2.contracts.access.SchoolAccessPolicyMode;
@@ -46,7 +46,7 @@ import com.feige.v2.platform.search.SearchQuery;
 final class EventConsumerTestSupport {
 
     static final Instant NOW = Instant.parse("2026-06-01T02:00:00Z");
-    static final ObjectMapper MAPPER = new ObjectMapper();
+    static final JsonMapper MAPPER = new JsonMapper();
 
     private EventConsumerTestSupport() {
     }
@@ -124,6 +124,12 @@ final class EventConsumerTestSupport {
         @Override
         public Preference of(PublicId accountId) {
             return new Preference(accountId, mutedKinds, null, null, java.time.ZoneId.of("UTC"), false, false);
+        }
+
+        @Override
+        public void upsertMutedKinds(PublicId accountId, java.util.Set<String> next) {
+            mutedKinds.clear();
+            mutedKinds.addAll(next == null ? java.util.Set.of() : next);
         }
 
         @Override

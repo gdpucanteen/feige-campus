@@ -32,8 +32,9 @@ import com.feige.v2.platform.port.NotificationPreferenceGateway;
  * <p>四条规则（附录B Task 10）：
  * <ol>
  *   <li><b>稳定幂等键</b>：事实的唯一键是 {@code recipient_id + dedupe_key}，
- *       {@code dedupe_key = actor:action:targetType:targetId}。所以重复事件只落 1 条事实、
- *       不同 actor 不合并；键由 {@link NotificationFact#dedupeKeyOf} 单点构造。</li>
+ *       {@code dedupe_key = actor:action:targetType:targetId}（命令携带 {@code dedupeToken} 时
+ *       键尾再拼令牌段，DM 逐消息口径）。所以重复事件只落 1 条事实、不同 actor 不合并；
+ *       键由 {@link NotificationFact#dedupeKeyOf} 单点构造。</li>
  *   <li><b>正文必须先过策略</b>：带 {@code contentId} 的通知，正文/标题一律以
  *       {@link ContentAccessGateway#decide} 对**收件人**的结论为准；被拒即写成占位（{@code masked=1}），
  *       本类不出现"收件人是否认证"的判断。</li>
@@ -95,7 +96,7 @@ public final class NotificationApplicationService {
         PublicId notificationId = Optional.ofNullable(command.notificationId()).orElseGet(PublicId::random);
         NotificationFact fact = new NotificationFact(notificationId, command.tenantId(), command.recipientId(),
                 NotificationFact.dedupeKeyOf(command.actorId(), command.action(), command.targetType(),
-                        command.targetId()),
+                        command.targetId(), command.dedupeToken()),
                 command.kind(), rendered.title(), rendered.body(), rendered.masked(), command.targetType(),
                 command.targetId(), command.sourceEventId(), null, now);
 
@@ -234,6 +235,41 @@ public final class NotificationApplicationService {
         return facts.findBySourceEvent(sourceEventId).size();
     }
 
+    // ------------------------------------------------------------------ 退订偏好（论坛 B9）
+
+    /**
+     * 可退订类型（论坛 B9）：值域即 social 侧 {@code NotificationAction} 的社交互动子集。
+     * REPORT（滥用通道）、DIRECT_MESSAGE（已有私信四档策略管辖）、SYSTEM（账号安全事实）
+     * 不可退订——退订了安全与合规通道等于关闭告警，必须拒绝而不是过滤。
+     */
+    public static final List<String> MUTEABLE_KIND_ORDER =
+            List.of("COMMENT", "REPLY", "LIKE", "COLLECT", "REPOST", "FOLLOW", "MENTION");
+
+    /** 与 {@link #MUTEABLE_KIND_ORDER} 同值的集合判定域。 */
+    public static final Set<String> MUTEABLE_KINDS = Set.copyOf(MUTEABLE_KIND_ORDER);
+
+    /** 收件人当前退订集合（缺失行 = 空集 = 全部接收，与投递读侧同一份事实）；按固定顺序投影。 */
+    public List<String> mutedKindsOf(PublicId accountId) {
+        Set<String> kinds = preferences.of(accountId).kinds();
+        return MUTEABLE_KIND_ORDER.stream().filter(kinds::contains).toList();
+    }
+
+    /**
+     * 全量替换退订集合：未登记的 kind 直接 400（显式拒绝，不做静默过滤——
+     * 客户端提交了服务端不认识的值说明两端值域已经分叉，必须响亮失败）。
+     */
+    public void updateMutedKinds(PublicId accountId, java.util.Collection<String> mutedKinds) {
+        Objects.requireNonNull(accountId, "accountId");
+        Objects.requireNonNull(mutedKinds, "mutedKinds");
+        List<String> unknown = mutedKinds.stream()
+                .filter(kind -> !MUTEABLE_KINDS.contains(kind))
+                .toList();
+        if (!unknown.isEmpty()) {
+            throw ErrorCode.VALIDATION_FAILED.of("不可退订的通知类型: " + String.join(",", unknown));
+        }
+        preferences.upsertMutedKinds(accountId, Set.copyOf(mutedKinds));
+    }
+
     // ------------------------------------------------------------------ 内部
 
     private Set<NotificationDelivery.Channel> selectChannels(NotificationCommand command,
@@ -362,12 +398,26 @@ public final class NotificationApplicationService {
         private final ViewerAccess recipientViewer;
         private final Set<NotificationDelivery.Channel> requestedChannels;
         private final String traceId;
+        private final String dedupeToken;
 
         public NotificationCommand(long tenantId, PublicId recipientId, PublicId actorId, String action,
                                    String kind, String targetType, PublicId targetId, PublicId contentId,
                                    String sourceEventId, String title, String body, PublicId notificationId,
                                    ViewerAccess recipientViewer, Set<NotificationDelivery.Channel> requestedChannels,
                                    String traceId) {
+            this(tenantId, recipientId, actorId, action, kind, targetType, targetId, contentId, sourceEventId,
+                    title, body, notificationId, recipientViewer, requestedChannels, traceId, null);
+        }
+
+        /**
+         * @param dedupeToken 可选去重令牌（论坛 P1-3 逐消息口径）：非空时事实键尾追加该段，
+         *                    使同一 (收件人, 操作者, 动作, 目标) 的每条事实各自成键；其余动作传 null。
+         */
+        public NotificationCommand(long tenantId, PublicId recipientId, PublicId actorId, String action,
+                                   String kind, String targetType, PublicId targetId, PublicId contentId,
+                                   String sourceEventId, String title, String body, PublicId notificationId,
+                                   ViewerAccess recipientViewer, Set<NotificationDelivery.Channel> requestedChannels,
+                                   String traceId, String dedupeToken) {
             this.tenantId = tenantId;
             this.recipientId = recipientId;
             this.actorId = actorId;
@@ -384,6 +434,7 @@ public final class NotificationApplicationService {
             this.requestedChannels = requestedChannels == null
                     ? Set.of() : Set.copyOf(requestedChannels);
             this.traceId = traceId;
+            this.dedupeToken = dedupeToken;
         }
 
         public long tenantId() {
@@ -444,6 +495,10 @@ public final class NotificationApplicationService {
 
         public String traceId() {
             return traceId;
+        }
+
+        public String dedupeToken() {
+            return dedupeToken;
         }
     }
 

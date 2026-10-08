@@ -12,6 +12,9 @@ import com.feige.v2.social.application.NotificationApplicationService;
 import com.feige.v2.social.application.ProfilePrivacyApplicationService;
 import com.feige.v2.social.application.ReactionApplicationService;
 import com.feige.v2.social.application.ReportApplicationService;
+import com.feige.v2.social.application.UserBlockApplicationService;
+import com.feige.v2.social.application.UserRestrictApplicationService;
+import com.feige.v2.social.port.CommentMediaPort;
 import com.feige.v2.social.port.CommentRepository;
 import com.feige.v2.social.port.ContentAccessQueryPort;
 import com.feige.v2.social.port.ContentModerationPort;
@@ -27,6 +30,7 @@ import com.feige.v2.social.port.ProfilePrivacySettingsPort;
 import com.feige.v2.social.port.ReactionRepository;
 import com.feige.v2.social.port.RealtimeDeliveryPort;
 import com.feige.v2.social.port.ReportRepository;
+import com.feige.v2.social.port.SecondhandListingVisibilityPort;
 import com.feige.v2.social.port.SocialActorQueryPort;
 import com.feige.v2.social.port.UserProfilePrivacyPort;
 
@@ -44,8 +48,12 @@ import com.feige.v2.social.port.UserProfilePrivacyPort;
  * <b>只允许 compose 一次</b>再从
  * {@link SocialServices} 逐个取用——各处分别 new 会得到互不相干的服务实例，它们各自握着
  * 同一批仓储却互不共享状态，行为差别要等并发时才会暴露。
+ *
+ * @param settings 运行参数供给器（论坛 B5 二期热更）：每次 {@code get()} 都取当前生效值
+ *                 （生产装配接 ForumSettingsService 的缓存读，admin 保存即失效重读），
+ *                 不再是启动时冻结的快照。
  */
-public record SocialConfiguration(SocialOperationSettings settings) {
+public record SocialConfiguration(java.util.function.Supplier<SocialOperationSettings> settings) {
 
     public SocialConfiguration {
         Objects.requireNonNull(settings, "settings");
@@ -53,7 +61,7 @@ public record SocialConfiguration(SocialOperationSettings settings) {
 
     /** 生产默认值：分页 20/10、评论上限 1000 码点、举报折叠阈值 5、私信撤回窗口 2 分钟、通知保留 90 天。 */
     public static SocialConfiguration defaults() {
-        return new SocialConfiguration(SocialOperationSettings.productionDefaults());
+        return new SocialConfiguration(SocialOperationSettings::productionDefaults);
     }
 
     /**
@@ -66,28 +74,36 @@ public record SocialConfiguration(SocialOperationSettings settings) {
         // 组装顺序即依赖顺序：通知先行（其余四类动作都要借它发通知），评论先于反应与举报
         // （反应按评论存在性校验，举报折叠后要收口评论展示），反应先于收藏（条目登记复用反应事实）。
         NotificationApplicationService notifications = new NotificationApplicationService(ports.notifications(),
-                ports.contentAccess(), ports.contentSummaries(), ports.realtime(), ports.events(), settings,
-                ports.time());
+                ports.contentAccess(), ports.contentSummaries(), ports.realtime(), ports.events(),
+                ports.muteQuery(), settings, ports.time());
         CommentApplicationService comments = new CommentApplicationService(ports.comments(), ports.contentAccess(),
-                ports.actors(), ports.idempotency(), notifications, settings, ports.time(), unitOfWork);
+                ports.actors(), ports.idempotency(), notifications, ports.commentMedia(), settings, ports.time(),
+                unitOfWork);
         ReactionApplicationService reactions = new ReactionApplicationService(ports.reactions(), ports.comments(),
-                ports.contentAccess(), notifications, ports.time(), unitOfWork);
+                ports.contentAccess(), ports.actors(), ports.listingVisibility(), notifications, ports.time(),
+                unitOfWork);
         FavoriteApplicationService favorites = new FavoriteApplicationService(ports.favorites(),
-                ports.reactions(), ports.contentAccess(), ports.contentSummaries(), reactions, settings,
-                ports.time(), unitOfWork);
+                ports.reactions(), ports.comments(), ports.contentAccess(), ports.contentSummaries(),
+                ports.listingVisibility(), reactions, settings, ports.time(), unitOfWork);
         ReportApplicationService reports = new ReportApplicationService(ports.reports(), ports.comments(), comments,
-                ports.contentAccess(), ports.moderation(), settings, ports.time(), unitOfWork);
+                ports.contentAccess(), ports.moderation(), ports.actors(), settings, ports.time(), unitOfWork);
         FollowApplicationService follows = new FollowApplicationService(ports.follows(), ports.privacy(),
                 ports.actors(), notifications, ports.time(), unitOfWork);
         // 隐私设置必须在私信之前组装：会话创建的唯一入口要用收件人的准入策略判放行，
         // 一个只有读写、没有执行点的设置等于把"不接受私信"写成客户端可改的展示文案。
         ProfilePrivacyApplicationService privacySettings = new ProfilePrivacyApplicationService(
                 ports.profilePrivacy(), ports.follows());
+        // 拉黑（V55）在私信之前组装：发送链开头做双向静默守卫（任何写之前拒绝）
+        UserBlockApplicationService userBlocks = new UserBlockApplicationService(ports.userBlocks(),
+                ports.time());
+        UserRestrictApplicationService userRestricts = new UserRestrictApplicationService(ports.userRestricts(),
+                ports.time());
         DirectMessageApplicationService messages = new DirectMessageApplicationService(ports.conversations(),
                 ports.messages(), ports.contentAccess(), ports.contentSummaries(), ports.realtime(), ports.actors(),
-                notifications, ports.events(), settings, ports.time(), privacySettings, unitOfWork);
+                notifications, ports.events(), settings, ports.time(), privacySettings, userBlocks,
+                userRestricts, ports.follows(), unitOfWork);
         return new SocialServices(notifications, comments, reactions, favorites, reports, follows, messages,
-                privacySettings);
+                privacySettings, userBlocks, userRestricts);
     }
 
     /** 端口清单：由基础设施层提供实现。 */
@@ -105,9 +121,14 @@ public record SocialConfiguration(SocialOperationSettings settings) {
                              SocialActorQueryPort actors,
                              UserProfilePrivacyPort privacy,
                              ProfilePrivacySettingsPort profilePrivacy,
+                             com.feige.v2.social.port.UserBlockRepository userBlocks,
+                             com.feige.v2.social.port.UserRestrictRepository userRestricts,
                              IdempotentCommandRepository idempotency,
                              RealtimeDeliveryPort realtime,
-                             DomainEventPublisher events,
+                             com.feige.v2.social.port.DomainEventPublisher events,
+                             com.feige.v2.social.port.NotificationMuteQueryPort muteQuery,
+                             SecondhandListingVisibilityPort listingVisibility,
+                             CommentMediaPort commentMedia,
                              TimeProvider time) {
 
         public PortBundle {
@@ -125,14 +146,18 @@ public record SocialConfiguration(SocialOperationSettings settings) {
             Objects.requireNonNull(actors, "actors");
             Objects.requireNonNull(privacy, "privacy");
             Objects.requireNonNull(profilePrivacy, "profilePrivacy");
+            Objects.requireNonNull(userBlocks, "userBlocks");
+            Objects.requireNonNull(userRestricts, "userRestricts");
             Objects.requireNonNull(idempotency, "idempotency");
             Objects.requireNonNull(realtime, "realtime");
             Objects.requireNonNull(events, "events");
+            Objects.requireNonNull(listingVisibility, "listingVisibility");
+            Objects.requireNonNull(commentMedia, "commentMedia");
             Objects.requireNonNull(time, "time");
         }
     }
 
-    /** 八个用例入口：交付层只允许依赖本记录，不得自行 new 应用服务。 */
+    /** 九个用例入口：交付层只允许依赖本记录，不得自行 new 应用服务。 */
     public record SocialServices(NotificationApplicationService notifications,
                                  CommentApplicationService comments,
                                  ReactionApplicationService reactions,
@@ -140,7 +165,9 @@ public record SocialConfiguration(SocialOperationSettings settings) {
                                  ReportApplicationService reports,
                                  FollowApplicationService follows,
                                  DirectMessageApplicationService messages,
-                                 ProfilePrivacyApplicationService profilePrivacy) {
+                                 ProfilePrivacyApplicationService profilePrivacy,
+                                 UserBlockApplicationService userBlocks,
+                                 UserRestrictApplicationService userRestricts) {
 
         public SocialServices {
             Objects.requireNonNull(notifications, "notifications");
@@ -151,6 +178,8 @@ public record SocialConfiguration(SocialOperationSettings settings) {
             Objects.requireNonNull(follows, "follows");
             Objects.requireNonNull(messages, "messages");
             Objects.requireNonNull(profilePrivacy, "profilePrivacy");
+            Objects.requireNonNull(userBlocks, "userBlocks");
+            Objects.requireNonNull(userRestricts, "userRestricts");
         }
     }
 }

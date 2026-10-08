@@ -4,7 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.Map;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -142,9 +142,21 @@ class V2ContentSocialE2EIT extends V2EndToEndFixture {
         assertThat(reply.status()).as("楼中楼走 replies 入口").isIn(200, 201);
         assertThat(reply.body().path("parentId").asText()).isEqualTo(commentId);
 
+        // 回复必须读得回来（论坛 P0-1）：此前契约只有 POST replies，回复全端不可见。
+        Response replies = author.get("/api/v2/comments/" + commentId + "/replies?limit=20");
+        assertThat(replies.status()).as("楼中楼回复列表 200").isEqualTo(200);
+        assertThat(replies.body().path("items")).as("回复出现在回复列表里").hasSize(1);
+        // path() 只做字面键查找，"items[0].id" 会被当成一个叫这个名字的字段而恒 Missing：
+        // 数组元素用 JSON pointer at() 取。
+        assertThat(replies.body().at("/items/0/id").asText())
+                .as("回复列表返回的就是刚发的那条").isEqualTo(reply.body().path("id").asText());
+        assertThat(replies.body().at("/items/0/rootCommentId").asText()).isEqualTo(commentId);
+
         Response list = author.get("/api/v2/contents/" + contentId + "/comments?limit=20&sort=NEWEST");
         assertThat(list.status()).isEqualTo(200);
         assertThat(list.body().path("items")).as("列表里能看到两条").hasSizeGreaterThanOrEqualTo(1);
+        assertThat(list.body().at("/items/0/replyCount").asInt())
+                .as("顶层评论的回复计数与回复列表一致").isEqualTo(1);
     }
 
     @Test
@@ -201,6 +213,42 @@ class V2ContentSocialE2EIT extends V2EndToEndFixture {
                 com.feige.v2.infrastructure.db.UuidBytes.toBytes(java.util.UUID.fromString(reader.accountId)),
                 com.feige.v2.infrastructure.db.UuidBytes.toBytes(java.util.UUID.fromString(author.accountId))))
                 .as("关注关系必须真的落一行").isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("DM 逐消息通知（论坛 P1-3）：同会话每条消息各落一条通知，未读随消息增长")
+    void directMessageNotificationsArePerMessage() {
+        Session sender = registerAndLogin(SCHOOL_A);
+        Session receiver = registerAndLogin(SCHOOL_A);
+
+        Response opened = sender.post("/api/v2/dm/conversations",
+                body().put("peerUserId", receiver.accountId).put("source", "PROFILE"));
+        assertThat(opened.status()).isEqualTo(201);
+        String conversationId = opened.body().path("id").asText();
+
+        java.util.function.UnaryOperator<String> sendMessage = text -> {
+            Response sent = sender.post("/api/v2/dm/conversations/" + conversationId + "/messages",
+                    body().put("clientMessageId", com.feige.v2.kernel.id.PublicId.random().value())
+                            .put("kind", "TEXT").put("body", text));
+            assertThat(sent.status()).as("发送成功（信封=%s）", sent.body()).isEqualTo(201);
+            return sent.body().path("id").asText();
+        };
+
+        sendMessage.apply("第一条：真库上 V46 的消息维度键要落得进去");
+        long afterFirst = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM notification WHERE recipient_id = ? AND kind = 'DIRECT_MESSAGE'",
+                Integer.class,
+                com.feige.v2.infrastructure.db.UuidBytes.toBytes(java.util.UUID.fromString(receiver.accountId)));
+        assertThat(afterFirst).as("第一条消息落一条 DM 通知").isEqualTo(1);
+
+        sendMessage.apply("第二条：此前被会话级去重键吞掉（论坛 P1-3）");
+        long afterSecond = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM notification WHERE recipient_id = ? AND kind = 'DIRECT_MESSAGE'",
+                Integer.class,
+                com.feige.v2.infrastructure.db.UuidBytes.toBytes(java.util.UUID.fromString(receiver.accountId)));
+        assertThat(afterSecond)
+                .as("同会话第二条消息必须再落一条通知——逐消息口径的真库回归")
+                .isEqualTo(afterFirst + 1);
     }
 
     @Test

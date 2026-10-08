@@ -58,7 +58,7 @@
       "auto_delete": false,
       "arguments": {
         "x-queue-type": "quorum",
-        "x-delivery-limit": 3,
+        "x-delivery-limit": 5,
         "x-dead-letter-exchange": "feige.v2.dlx",
         "x-dead-letter-routing-key": "feige.v2.notify.dlq"
       }
@@ -70,7 +70,7 @@
       "auto_delete": false,
       "arguments": {
         "x-queue-type": "quorum",
-        "x-delivery-limit": 3,
+        "x-delivery-limit": 5,
         "x-dead-letter-exchange": "feige.v2.dlx",
         "x-dead-letter-routing-key": "feige.v2.search.dlq"
       }
@@ -82,7 +82,7 @@
       "auto_delete": false,
       "arguments": {
         "x-queue-type": "quorum",
-        "x-delivery-limit": 3,
+        "x-delivery-limit": 5,
         "x-dead-letter-exchange": "feige.v2.dlx",
         "x-dead-letter-routing-key": "feige.v2.cache.dlq"
       }
@@ -94,7 +94,7 @@
       "auto_delete": false,
       "arguments": {
         "x-queue-type": "quorum",
-        "x-delivery-limit": 3,
+        "x-delivery-limit": 5,
         "x-dead-letter-exchange": "feige.v2.dlx",
         "x-dead-letter-routing-key": "feige.v2.stats.dlq"
       }
@@ -106,7 +106,7 @@
       "auto_delete": false,
       "arguments": {
         "x-queue-type": "quorum",
-        "x-delivery-limit": 3,
+        "x-delivery-limit": 5,
         "x-dead-letter-exchange": "feige.v2.dlx",
         "x-dead-letter-routing-key": "feige.v2.ai.dlq"
       }
@@ -122,6 +122,66 @@
         "x-delivery-limit": 5,
         "x-dead-letter-exchange": "feige.v2.dlx",
         "x-dead-letter-routing-key": "feige.v2.job.dlq"
+      }
+    },
+    {
+      "name": "feige.v2.notify.wait",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-message-ttl": 5000,
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "feige.v2.notify.queue"
+      }
+    },
+    {
+      "name": "feige.v2.search.wait",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-message-ttl": 5000,
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "feige.v2.search.queue"
+      }
+    },
+    {
+      "name": "feige.v2.cache.wait",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-message-ttl": 5000,
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "feige.v2.cache.queue"
+      }
+    },
+    {
+      "name": "feige.v2.stats.wait",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-message-ttl": 5000,
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "feige.v2.stats.queue"
+      }
+    },
+    {
+      "name": "feige.v2.ai.wait",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-message-ttl": 5000,
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "feige.v2.ai.queue"
       }
     },
     {

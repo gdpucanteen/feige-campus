@@ -1,0 +1,44 @@
+# Lowcode Phase5 (Release Pipeline & Runtime Fetch) Gate Evidence
+
+- captured_at: 2026-09-30T06:50:00+08:00
+- branch: codex/lowcode-platform-foundation
+
+## server-v2
+
+- feige-platform：mvn test 210/210 通过（含新增 4 例：publishedRuntimePage 按 pageKey/无发布 404/跨租户拒绝/revisionSchema 预检取数）
+- feige-web：主代码编译通过；**测试执行被并行 WIP 的 `V2ListingControllerTest` 测试编译错误阻断**（找不到符号，非本任务文件；`-pl feige-web -am` 复现，错误清单中无本任务文件）。新增 LowcodeSchemaPrecheckTest（10 例）与 V2LowcodeRuntimeControllerTest（4 例）已编写待执行
+- LowcodeSchemaPrecheck 在过期依赖单独编译（-pl feige-web）下仅 deprecation 警告、无错误
+- 零新表/零迁移（复用 V7 三表）；check-schema-catalog 通过
+
+## 契约
+
+- packages/api-contract：105/105（ROUTE_TABLE 第 169 条操作 + 生成物同步）
+- check-contract-sync：**通过**（A 侧无断链、backend=OK、shape=OK、B2 无处理器 0、未登记差异 0）——新端点四角对齐（openapi/ROUTE_TABLE/服务端控制器/mini client fetchLowcodeRuntimePage）
+- 复用既有错误码 VALIDATION_FAILED，零错误目录变更
+
+## apps/mini-program
+
+- vue-tsc：本任务文件 0 错误（既有红为并行 WIP 的 listing-publish anonymous 与 content-detail commentDeleting，均非本任务文件）
+- 全量测试：360/362 通过，2 个失败均为并行 WIP 的 listing-publish spec；本任务新增 runtime-page-store 6/6 全绿
+- 全量构建：BUILD_EXIT=0
+
+## 门禁
+
+- assert-v2-only / check-gate-runtime：通过
+
+## 未验证项
+
+- feige-web 新测试未执行（见上，待并行 WIP 修复后随套件运行）
+- staging 端到端发布→拉取→换版演练；page.releaseRequested worker 仍缺位（既有事实）；真机拉取链路（阶段六）
+- 发布幂等缺口（page_release 无 (template_id, revision) 唯一键，重复 PUBLISH 产生多行）——既有管道事实，登记为下一批次迁移修复
+
+## 提交状态（2026-09-30T07:05 补记）
+
+- 完整原子已备于 git 暂存区：15 文件 +958/-1（含定向构造的 openapi/schema.d.ts/contract.spec
+  三文件快照：HEAD + 仅阶段五增量，131 表项/161 操作双口一致，类型由暂存 yaml 重生成）
+- 提交被 husky lint-staged 阻断：contract.spec.ts 工作树 L1034 含 \x08 控制字符正则
+  （/schoolId[?]?:/g 处，no-control-regex）——该行为并行会话未提交内容（HEAD 与暂存版均 0 命中）；
+  lint-staged 对工作树文件执行 eslint，故确定性失败
+- 未使用 --no-verify / HUSKY=0 绕过（此前已向用户承诺不经批准不绕过安全钩子）
+- 恢复路径：并行会话修复该行 lint 后直接 git commit（暂存区仍在）；
+  或经用户批准后 HUSKY=0 git commit（暂存内容已验证 eslint 干净）

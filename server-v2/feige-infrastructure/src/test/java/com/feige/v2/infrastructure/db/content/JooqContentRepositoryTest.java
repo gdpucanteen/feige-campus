@@ -55,8 +55,9 @@ class JooqContentRepositoryTest {
 
         repository.insert(record);
 
-        // 语句序：主行 insert → join 表整体重写（先清后插：delete topic/media → insert topic/media）。
-        assertThat(db.statementCount()).isEqualTo(5);
+        // 语句序：主行 insert → join 表整体重写（先清后插：delete topic/media/poll_option → insert topic/media；
+        // 非投票帖的 poll_option 只删不插，故 6 条）。
+        assertThat(db.statementCount()).isEqualTo(6);
         RecordingDatabase.Executed insert = db.executed().get(0);
         assertThat(insert.sql()).containsIgnoringCase("insert into `content`");
         assertThat(insert.sql()).doesNotContainIgnoringCase("on duplicate key");
@@ -71,13 +72,16 @@ class JooqContentRepositoryTest {
         assertThat(openBinding(bindings, JooqContentRepository.repostNoteAad(world.contentId)))
                 .isEqualTo(REPOST_NOTE);
         assertThat(String.valueOf(Arrays.deepToString(bindings))).doesNotContain(BODY);
-        // join 表：先清空旧行再落新行，话题 1 行 + 媒体 1 行（带 position 与 MediaRef 规格）。
+        // join 表：先清空旧行再落新行（V57 起含投票选项表），话题 1 行 + 媒体 1 行（带 position 与 MediaRef 规格）。
         assertThat(db.executed().get(1).sql()).containsIgnoringCase("delete from `content_topic`");
         assertThat(db.executed().get(2).sql()).containsIgnoringCase("delete from `content_media`");
-        assertThat(db.executed().get(3).sql()).containsIgnoringCase("insert into `content_topic`");
-        assertThat(ContentRows.bindingsContainId(db.executed().get(3).bindings(), world.topicId)).isTrue();
-        assertThat(db.executed().get(4).sql()).containsIgnoringCase("insert into `content_media`");
-        assertThat(db.executed().get(4).bindings()).contains("IMAGE", 2048L, 0);
+        assertThat(db.executed().get(3).sql()).containsIgnoringCase("delete from `content_poll_option`");
+        assertThat(db.executed().get(4).sql()).containsIgnoringCase("insert into `content_topic`");
+        assertThat(ContentRows.bindingsContainId(db.executed().get(4).bindings(), world.topicId)).isTrue();
+        assertThat(db.executed().get(5).sql()).containsIgnoringCase("insert into `content_media`");
+        assertThat(db.executed().get(5).bindings()).contains("IMAGE", 2048L, 0);
+        // 非投票帖：语句序里 poll_option 只删除不插入（空列表零插行）
+        assertThat(db.statementCount()).isEqualTo(6);
     }
 
     @Test
@@ -275,20 +279,27 @@ class JooqContentRepositoryTest {
     void kindFilterUsesTenantScopedPredicate() {
         db.enqueueRows(ROW, publishedRow(world, 7L, 3L));
 
-        repository.list(ContentListQuery.feed(TENANT, null, 10, ContentType.POLL));
+        repository.list(ContentListQuery.feed(TENANT, null, 10, ContentType.QUESTION));
 
         assertThat(db.wherePartAt(0)).contains("`tenant_id` = ?").contains("`kind` = ?");
-        assertThat(db.bindingsAt(0)).contains(TENANT, "POLL");
+        assertThat(db.bindingsAt(0)).contains(TENANT, "QUESTION");
     }
 
     @Test
-    @DisplayName("stale 策略重算分页：谓词 policy_version < ? 且按 id 倒序游标化")
+    @DisplayName("stale 策略重算分页：脏集合收敛在镜像侧（镜像版本落后才入选），按 id 倒序游标化")
     void stalePolicyVersionPredicate() {
         db.enqueueRows(ROW, publishedRow(world, 7L, 3L));
 
         CursorPage<Content> page = repository.listStalePolicyVersion(TENANT, 6L, null, 5);
 
-        assertThat(db.wherePartAt(0)).contains("`tenant_id` = ?").contains("`policy_version` < ?");
+        // 论坛 P1-N3：content.policy_version 是不回写的可见性快照，不能当脏谓词（脏集合永不缩小）；
+        // 镜像行重算即改写自身版本，按"镜像版本落后"挑选才能收敛。
+        // 主语句在 at(0)——hydrate 的媒体补查会追加后续语句，last() 不是它
+        String sql = db.at(0).normalised();
+        assertThat(sql).contains("from `content`");
+        assertThat(sql).contains("search_document_content");
+        assertThat(sql).contains("`m`.`policy_version` < ?");
+        assertThat(sql).contains("`content`.`tenant_id` = ?");
         assertThat(db.bindingsAt(0)).contains(TENANT, 6L);
         assertThat(page.items()).hasSize(1);
         assertThat(page.hasMore()).isFalse();

@@ -30,6 +30,8 @@ import com.feige.v2.identity.port.IdempotentRequestLog;
 import com.feige.v2.identity.port.LoginStateRepository;
 import com.feige.v2.identity.port.PasswordHasher;
 import com.feige.v2.identity.port.PasswordVerifier;
+import com.feige.v2.identity.port.WechatBindingRepository;
+import com.feige.v2.identity.port.WechatGateway;
 import com.feige.v2.identity.port.SchoolRepository;
 import com.feige.v2.identity.port.TenantMembershipRepository;
 import com.feige.v2.identity.port.TokenIssuer;
@@ -168,6 +170,119 @@ public class IdentityApplicationService {
             return new RegistrationResult(account.accountId(), credential.credentialId(), membership.membershipId(),
                     account.tenantId(), account.displayName(), false);
         });
+    }
+
+    // ------------------------------------------------------------------ 微信无感登陆（V56）
+
+    /**
+     * 微信登陆通道（装配根后置注入，errand campusZone 同款）：gateway/bindings 缺一即
+     * 渠道不可用——wechatSession 调用时 fail-closed 503，绝不把"没有微信"当"登陆成功"。
+     */
+    private volatile WechatGateway wechatGateway;
+    private volatile WechatBindingRepository wechatBindings;
+    private volatile long wechatDefaultSchoolId;
+
+    public void setWechatLoginChannel(WechatGateway gateway, WechatBindingRepository bindings,
+                                      long defaultSchoolId) {
+        this.wechatGateway = java.util.Objects.requireNonNull(gateway, "gateway");
+        this.wechatBindings = java.util.Objects.requireNonNull(bindings, "bindings");
+        if (defaultSchoolId <= 0) {
+            throw ErrorCode.VALIDATION_FAILED.of("微信注册默认学校非法: " + defaultSchoolId);
+        }
+        this.wechatDefaultSchoolId = defaultSchoolId;
+    }
+
+    public record WechatSessionCommand(String jsCode, String phoneCode, String deviceId,
+                                       String deviceFingerprint) {
+
+        public WechatSessionCommand {
+            DomainGuard.requireText(jsCode, ErrorCode.VALIDATION_FAILED, "jsCode");
+            DomainGuard.requireText(deviceId, ErrorCode.VALIDATION_FAILED, "deviceId");
+            DomainGuard.requireText(deviceFingerprint, ErrorCode.VALIDATION_FAILED, "deviceFingerprint");
+            phoneCode = phoneCode == null || phoneCode.isBlank() ? null : phoneCode;
+        }
+    }
+
+    /** state=LOGIN 老客无感直登；state=REGISTER 新客建号（手机号已随微信授权取到）。 */
+    public record WechatSessionResult(LoginResult login, String state) {
+
+        public WechatSessionResult {
+            Objects.requireNonNull(login, "login");
+            Objects.requireNonNull(state, "state");
+        }
+    }
+
+    /**
+     * 微信无感登陆：老客（openid 已绑定）免密直登；新客 → 409 AUTH_WECHAT_NEED_PHONE，
+     * 客户端拉起微信手机号授权按钮后携 phoneCode 重发（wx.login 重新取 jsCode——单次
+     * code 不可复用）：引用微信手机号授权接口解出真实手机号 → 走既有注册链路建号
+     * （identifier=wx_{openid}，随机口令不可知，默认校）→ 绑定 openid → 签发令牌。
+     * 渠道未配置 503 fail-closed。手机号事实只在账号聚合（2026-10-06 Account.phone
+     * 聚合改造，V59 删 wechat_binding.phone）：register 与口令注册同密级落
+     * phone_ciphertext/phone_hmac_index，绑定表只表达 openid ↔ 账号归属。
+     */
+    public WechatSessionResult wechatSession(WechatSessionCommand cmd, RequestContext ctx) {
+        WechatGateway gateway = this.wechatGateway;
+        if (gateway == null || wechatBindings == null) {
+            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("微信登陆渠道未配置");
+        }
+        String openid = gateway.codeToSession(cmd.jsCode()).openid();
+        var binding = wechatBindings.findByOpenid(openid);
+        if (binding.isPresent()) {
+            return new WechatSessionResult(wechatIssueFor(binding.get().tenantId(),
+                    binding.get().accountId(), cmd, ctx.traceId()), "LOGIN");
+        }
+        if (cmd.phoneCode() == null) {
+            throw ErrorCode.AUTH_WECHAT_NEED_PHONE.of("微信新客需授权手机号完成注册");
+        }
+        String phone = gateway.phoneNumber(cmd.phoneCode());
+        if (credentials.identifierTaken(Credential.normalize(phone))) {
+            // 手机号已被账密账号占用：如实冲突（该用户应走账密登录，微信绑定用例二期）
+            throw ErrorCode.CONFLICT.of("该手机号已注册，请使用账号密码登录");
+        }
+        var created = register(new RegisterCommand(phone, randomSecret(),
+                "微信用户_" + openid.substring(openid.length() - 4), wechatDefaultSchoolId), ctx);
+        wechatBindings.insert(created.homeSchoolId(), created.accountId(), openid);
+        audit.record(new AuditTrailPort.AuditFact(created.accountId(), ActorRole.STUDENT,
+                created.homeSchoolId(), "identity.wechat.bind", "wechat_binding", openid,
+                "微信无感注册并绑定 openid", time.now(), ctx.traceId(), AuditTrailPort.Outcome.ALLOWED));
+        return new WechatSessionResult(wechatIssueFor(created.homeSchoolId(), created.accountId(),
+                cmd, ctx.traceId()), "REGISTER");
+    }
+
+    /** 微信 openid 免密签发链（无口令校验、无失败计数）：按账号取凭据，绑定或注册后共用。 */
+    private LoginResult wechatIssueFor(long tenantId, PublicId accountId, WechatSessionCommand cmd, String traceId) {
+        Instant now = time.now();
+        Credential credential = credentials.findByAccountId(accountId)
+                .orElseThrow(() -> ErrorCode.INTERNAL_ERROR.of("微信绑定缺少凭据: " + accountId));
+        Account account = accounts.findById(credential.accountId())
+                .orElseThrow(() -> ErrorCode.INTERNAL_ERROR.of("凭据缺少对应账号: " + credential.credentialId()));
+        account.requireActive();
+        schools.findBySchoolId(account.tenantId())
+                .orElseThrow(() -> ErrorCode.TENANT_DISABLED.of("账号归属学校不存在"))
+                .requireAcceptsWrites();
+        TenantMembership home = MembershipSelection.select(
+                        memberships.findAllByAccountAndTenant(account.accountId(), account.tenantId()))
+                .orElseThrow(() -> ErrorCode.ACCESS_DENIED.of("账号未归属任何可登录学校"));
+        loginStates.resetOnSuccess(account.accountId());
+        credentials.markUsed(credential.credentialId(), now);
+        DeviceDescriptor device = new DeviceDescriptor(cmd.deviceId(), cmd.deviceFingerprint(), "微信无感登陆");
+        Account touched = accounts.update(account.recordSuccessfulLogin(now), account.version());
+        IssuedTokens tokens = tokenIssuer.openFamily(touched, credential, home, device);
+        audit.record(new AuditTrailPort.AuditFact(touched.accountId(), home.role(), touched.tenantId(),
+                "identity.wechat.login", "device_session", tokens.sessionId().value(), "微信 openid 登陆",
+                now, traceId, AuditTrailPort.Outcome.ALLOWED));
+        return new LoginResult(touched.accountId(), touched.displayName(), touched.tenantId(), home.role(), tokens);
+    }
+
+    private static String randomSecret() {
+        byte[] raw = new byte[16];
+        RANDOM.nextBytes(raw);
+        StringBuilder hex = new StringBuilder(32);
+        for (byte item : raw) {
+            hex.append(String.format("%02x", item));
+        }
+        return hex.toString();
     }
 
     public LoginResult login(LoginCommand cmd, RequestContext ctx) {

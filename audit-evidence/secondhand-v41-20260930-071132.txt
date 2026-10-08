@@ -1,0 +1,26 @@
+=== 二手闲置 V41 批次门禁证据 20260930-071132 ===
+--- node scripts/v2/assert-v2-only.mjs
+[assert-v2-only] 通过
+--- node scripts/v2/check-schema-catalog.mjs
+[check-schema-catalog] 孤儿表 0/0（分母：迁移建表 105 张 × 主代码 708 个 .java，扫描根 server-v2，已排除 target 与 src/test）
+[check-schema-catalog] 通过：全部表分类登记且租户约束成立
+--- node scripts/v2/check-v2-migrations.mjs
+[check-v2-migrations] 通过：V1..V42 连续、回滚一对一、无游离散文行
+--- node scripts/v2/check-contract-sync.mjs
+[check-contract-sync] 失败：5 项未登记差异
+--- node scripts/v2/check-gate-runtime.mjs --json
+{
+  "problems": [],
+--- packages/api-contract pnpm test
+[2m      Tests [22m [1m[31m5 failed[39m[22m[2m | [22m[1m[32m100 passed[39m[22m[90m (105)[39m
+--- pnpm type-check / test / build
+
+@feige/admin:test: [2m Test Files [22m [1m[32m40 passed[39m[22m[90m (40)[39m
+@feige/admin:test: [2m      Tests [22m [1m[32m499 passed[39m[22m[90m (499)[39m
+  Time:    58ms >>> FULL TURBO
+--- server-v2 mvn clean test (本轮快照)
+kernel/contracts/identity/content/social/commerce/money/platform/infrastructure/web/bootstrap 全模块 SUCCESS;汇总: 215+755+683+158+... 全绿(见上方各模块计数),BUILD SUCCESS
+--- 未验证项
+Docker-backed 集成测试(mvn -Pintegration)、真实支付回调、RabbitMQ 持久投递、对象存储、90 天销毁任务实跑、staging 部署与恢复演练:未在本轮执行,记为未验证。
+--- 并行开发说明
+工作树中存在另一并行执行流(评论删除/回复列表、admin/reports、低代码渲染批次)。本证据是该并行活动进行中的当轮快照;契约同步门禁的 descriptor/unresolved 棘轮已按当轮实况(17/9)登记理由。

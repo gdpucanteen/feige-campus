@@ -162,7 +162,7 @@ const activeRow = ref<FeedbackRow | null>(null)
 const activeState = ref<FeedbackState | null>(null)
 const reply = ref('')
 
-const dialogTitle = computed(() => (activeState.value === 'IN_PROGRESS' ? '受理工单（V2）' : '结单（V2）'))
+const dialogTitle = computed(() => (activeState.value === 'IN_PROGRESS' ? '受理工单' : '结单'))
 
 function openAction(row: FeedbackRow, state: FeedbackState): void {
   const allowed = state === 'IN_PROGRESS' ? row.state === 'OPEN' : closable(row)

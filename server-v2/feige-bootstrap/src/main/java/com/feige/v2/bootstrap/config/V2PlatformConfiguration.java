@@ -38,6 +38,7 @@ import com.feige.v2.infrastructure.search.UnavailableSearchAdapter;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.infrastructure.storage.UnconfiguredBlobStorageAdapter;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.money.application.SettlementApplicationService;
 import com.feige.v2.money.port.SettlementRepository;
 import com.feige.v2.platform.ai.AiApplicationService;
@@ -272,8 +273,8 @@ public class V2PlatformConfiguration {
     }
 
     @Bean
-    NotificationPreferenceGateway notificationPreferenceGateway(DSLContext dsl, AesGcmCipher cipher) {
-        return new JooqNotificationPreferenceGateway(dsl, cipher);
+    NotificationPreferenceGateway notificationPreferenceGateway(DSLContext dsl, AesGcmCipher cipher, Clock clock) {
+        return new JooqNotificationPreferenceGateway(dsl, cipher, clock);
     }
 
     /** 结算端口桥接：platform 只声明"投递一笔结算命令"，资金事实在 money 上下文落账。 */
@@ -380,6 +381,27 @@ public class V2PlatformConfiguration {
         return new com.feige.v2.infrastructure.notify.RedisWsNotificationChannelAdapter(redis);
     }
 
+    /**
+     * WS 通知扇出的<b>订阅侧</b>（fullaudit-20261006 D-FA-002）：与发布侧同开关——
+     * 没有订阅者的发布等于把通知记成「已投递」却无人收到。每副本 pattern 订阅
+     * {@code feige.v2.ws.notify.*}，收件人落在本副本连接表才推，其余副本静默忽略。
+     */
+    @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+            prefix = "feige.v2.notification.websocket", name = "enabled", havingValue = "true")
+    org.springframework.data.redis.listener.RedisMessageListenerContainer redisWsNotifyListenerContainer(
+            org.springframework.data.redis.connection.RedisConnectionFactory connectionFactory,
+            com.feige.v2.social.port.RealtimeDeliveryPort realtime) {
+        org.springframework.data.redis.listener.RedisMessageListenerContainer container =
+                new org.springframework.data.redis.listener.RedisMessageListenerContainer();
+        container.setConnectionFactory(connectionFactory);
+        container.addMessageListener(
+                new com.feige.v2.infrastructure.notify.RedisWsNotifySubscriber(realtime),
+                new org.springframework.data.redis.listener.PatternTopic(
+                        com.feige.v2.infrastructure.notify.RedisWsNotificationChannelAdapter.CHANNEL_PREFIX + "*"));
+        return container;
+    }
+
     @Bean
     @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
             prefix = "feige.v2.notification.websocket", name = "enabled", havingValue = "false", matchIfMissing = true)
@@ -478,8 +500,9 @@ public class V2PlatformConfiguration {
     @Bean
     PagePublisher pagePublisher(PageTemplateRepository pages,
                                 com.feige.v2.platform.port.DomainEventPublisher events,
-                                TimeProvider time) {
-        return new PagePublisher(pages, events, time);
+                                TimeProvider time,
+                                UnitOfWork unitOfWork) {
+        return new PagePublisher(pages, events, time, unitOfWork);
     }
 
     @Bean

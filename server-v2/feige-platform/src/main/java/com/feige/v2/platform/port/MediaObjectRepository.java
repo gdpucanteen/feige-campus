@@ -35,6 +35,9 @@ public interface MediaObjectRepository {
 
     CursorPage<MediaObject> listByOwner(long tenantId, PublicId ownerId, PublicId cursor, int limit);
 
+    /** 管理端素材库：本租户内 APPROVED、未隔离、未删除的媒体（游标 keyset 按 id 升序）。 */
+    CursorPage<MediaObject> pageApprovedWithinTenant(long tenantId, PublicId cursor, int limit);
+
     /**
      * 反向查询媒体挂载到哪些内容（{@code content_media} 表）。
      *

@@ -153,10 +153,18 @@ public final class AdminAuditService {
         MODERATION_REJECT(false),
         /** 人工审核升级到上一级 */
         MODERATION_ESCALATE(false),
+        /** 举报裁决成立（维持折叠/下架联动） */
+        REPORT_UPHELD(false),
+        /** 举报裁决驳回（误报，联动解封被折叠评论） */
+        REPORT_REJECTED(false),
         /** 管理员改写评价正文（verdict=EDITED；审计只记"已改写"，原文与改写稿都不落审计——PII） */
         RATING_EDIT(false),
         /** 页面模板下线（线上 release 终止 + 模板归档，产物由渲染 worker 回收） */
         PAGE_OFFLINE(false),
+        /** 页面发布（v1 发布即激活：红线预检通过后 release 同步生效；审计含 releaseId/revision 定位版本） */
+        PAGE_PUBLISH(false),
+        /** 页面回滚（新增 release 指向旧修订；审计含 releaseId/目标 revision） */
+        PAGE_ROLLBACK(false),
         /** 新建板块 */
         BOARD_CREATE(false),
         /** 新建活动 */
@@ -174,7 +182,13 @@ public final class AdminAuditService {
         /** 管理员关闭分层 SLA 救援任务（OPEN→DONE，处置结论即审计理由） */
         SLA_TASK_CLOSE(false),
         /** 管理员裁决风险误判申诉（UPHELD=维持高风险 / OVERTURNED=误判翻案，结论即审计理由） */
-        RISK_APPEAL_RESOLVE(false);
+        RISK_APPEAL_RESOLVE(false),
+        /** 管理员更新二手闲置全局设置（额度/会员/毕业季/IM 保留口径；变更理由必填，随行落 before/after 摘要） */
+        SECONDHAND_SETTINGS_UPDATE(false),
+        /** 管理员审核二手商品（APPROVE=上架 / REJECT=驳回；审核说明必填，审批引用=商品 ID） */
+        SECONDHAND_LISTING_REVIEW(false),
+        /** 管理员敏感查看用户二手 360° 档案（认证/统计/信用/最近商品；理由必填，随访问审计双轨落库） */
+        SECONDHAND_PROFILE_VIEW(false);
 
         private final boolean requiresApproval;
 

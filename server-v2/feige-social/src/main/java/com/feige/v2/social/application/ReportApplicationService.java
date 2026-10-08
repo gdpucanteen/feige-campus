@@ -1,5 +1,6 @@
 package com.feige.v2.social.application;
 
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -7,10 +8,12 @@ import com.feige.v2.contracts.access.AccessDecision;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.social.config.SocialOperationSettings;
 import com.feige.v2.social.domain.Comment;
+import com.feige.v2.social.domain.CommentStatus;
 import com.feige.v2.social.domain.ContentInteractionVerb;
 import com.feige.v2.social.domain.ReactionTargetType;
 import com.feige.v2.social.domain.Report;
@@ -33,20 +36,24 @@ public final class ReportApplicationService {
     private final CommentApplicationService commentService;
     private final ContentAccessQueryPort contentAccess;
     private final ContentModerationPort contentModeration;
-    private final SocialOperationSettings settings;
+    private final com.feige.v2.social.port.SocialActorQueryPort actors;
+    private final java.util.function.Supplier<SocialOperationSettings> settings;
     private final TimeProvider time;
     private final UnitOfWork unitOfWork;
 
     public ReportApplicationService(ReportRepository reports, CommentRepository comments,
                                     CommentApplicationService commentService,
                                     ContentAccessQueryPort contentAccess,
-                                    ContentModerationPort contentModeration, SocialOperationSettings settings,
-TimeProvider time, UnitOfWork unitOfWork) {
+                                    ContentModerationPort contentModeration,
+                                    com.feige.v2.social.port.SocialActorQueryPort actors,
+                                    java.util.function.Supplier<SocialOperationSettings> settings,
+                                    TimeProvider time, UnitOfWork unitOfWork) {
         this.reports = Objects.requireNonNull(reports, "reports");
         this.comments = Objects.requireNonNull(comments, "comments");
         this.commentService = Objects.requireNonNull(commentService, "commentService");
         this.contentAccess = Objects.requireNonNull(contentAccess, "contentAccess");
         this.contentModeration = Objects.requireNonNull(contentModeration, "contentModeration");
+        this.actors = Objects.requireNonNull(actors, "actors");
         this.settings = Objects.requireNonNull(settings, "settings");
         this.time = Objects.requireNonNull(time, "time");
         this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
@@ -74,7 +81,7 @@ TimeProvider time, UnitOfWork unitOfWork) {
             return new Filing(candidate, true, reports.distinctReporters(targetId, targetType), false);
         }
         long reporters = reports.distinctReporters(targetId, targetType);
-        if (reporters < settings.reportFoldThreshold()) {
+        if (reporters < settings.get().reportFoldThreshold()) {
             return new Filing(inserted.get(), false, reporters, false);
         }
         Report folded = inserted.get().folded(time.now());
@@ -91,16 +98,79 @@ TimeProvider time, UnitOfWork unitOfWork) {
         return unitOfWork.inTransaction(() -> decideInTx(ctx, reportId, outcome, reason));
     }
 
+    /**
+     * 举报目标预览（论坛 B1.5 盲裁收口）：被举报评论正文对裁决人解密。
+     * 管理员守卫在交付层（administrator 过滤器），租户归属在这里裁决——跨校评论 404。
+     * 配图引用（V64）随评论聚合事实下发：裁决人经管理端媒体预览端点逐张查看
+     * （仅 APPROVED 可签，未过审的图签不出 = 如实不可见）。
+     */
+    public CommentPreview commentPreview(SocialCommandContext ctx, PublicId commentId) {
+        if (!ctx.administrative()) {
+            throw new V2Exception(ErrorCode.ACCESS_DENIED, "只有管理员可查看举报目标");
+        }
+        Comment comment = comments.findById(commentId)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("被举报评论不存在"));
+        ctx.tenant().requireSameTenant(comment.tenantId());
+        return new CommentPreview(comment.id(), comment.contentId(), comment.persistedBodyForStorage(),
+                comment.status(), comment.anonymous(), comment.createdAt(), comment.mediaIds());
+    }
+
+    /** 举报目标预览视图（契约 {@code AdminCommentDetail}）。 */
+    public record CommentPreview(PublicId commentId, PublicId contentId, String body, CommentStatus status,
+                                 boolean anonymous, java.time.Instant createdAt, List<PublicId> mediaIds) {
+    }
+
+    /** 管理端举报队列行：裁决理由不回读（走 operation_audit），duplicate 是存储口径（库里无行）。 */
+    public record ReportAdminView(PublicId reportId, PublicId targetId, ReactionTargetType targetType,
+                                  PublicId reporterId, Report.Reason reason, String detail, Report.Status status,
+                                  java.time.Instant createdAt, java.time.Instant decidedAt, PublicId decidedBy) {
+    }
+
+    /** 队列页大小上限（管理端读取，配合 SocialOperationSettings 钳制）。 */
+    static final int QUEUE_PAGE_CEILING = 50;
+
+    /**
+     * 举报队列（本校、按状态过滤、时间倒序游标分页）。管理端裁决工作台的数据源：
+     * 待处理 + 已折叠两态是"待裁决"，成立/驳回是历史。折叠后的评论只有走到这里的
+     * REJECTED 裁决才会解封（{@code decideInTx} 的 releaseFold）。
+     */
+    public CursorPage<ReportAdminView> queue(SocialCommandContext ctx, java.util.Collection<Report.Status> states,
+                                             String cursor, int limit) {
+        if (!ctx.administrative()) {
+            throw new V2Exception(ErrorCode.ACCESS_DENIED, "只有管理员可查看举报队列");
+        }
+        CursorPage<Report> page = reports.pageByState(ctx.tenantId(), states, cursor,
+                settings.get().clamp(limit, QUEUE_PAGE_CEILING));
+        List<ReportAdminView> views = page.items().stream()
+                .map(report -> new ReportAdminView(report.reportId(), report.targetId(), report.targetType(),
+                        report.reporterId(), report.reason(), report.detail(), report.status(),
+                        report.createdAt(), report.decidedAt(), report.decidedBy()))
+                .toList();
+        return new CursorPage<>(List.copyOf(views), page.nextCursor(), page.hasMore());
+    }
+
     private Report decideInTx(SocialCommandContext ctx, PublicId reportId, Report.Status outcome, String reason) {
         Report report = reports.findById(reportId)
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("举报不存在"));
         // 裁决是治理写：先确认这条举报属于当前学校，再动被举报对象。少了这一步，
         // 任一管理员拿到别校的举报 ID 就能驳回它并把对方被折叠的评论放出来。
         ctx.tenant().requireSameTenant(report.tenantId());
+        if (report.status() == Report.Status.UPHELD || report.status() == Report.Status.REJECTED) {
+            // 终态守卫（论坛审查 2026-10-01 P2-6）：此前 UPHELD⇄REJECTED 可反复翻转，每次都重复
+            // 触发解封/维持联动与审计行；控制器要求的 Idempotency-Key 只进上下文未消费，
+            // 网关同键重试即翻案。终态拒绝是可靠防线（重试拿到 409"已裁决"而非翻转）。
+            throw ErrorCode.CONFLICT.of("举报已裁决（" + report.status() + "），不可再次裁决");
+        }
         Report decided = report.decide(ctx.actorId(), outcome, reason, time.now());
         reports.update(decided);
         if (outcome == Report.Status.REJECTED) {
-            releaseFold(ctx, decided);
+            // 解封前提：该目标再无其他未决举报（论坛审查 2026-10-01 P2-7）——5 人举报折叠的
+            // 评论不能第 1 份被驳回就解封，其余 4 份"挂着但已解封"。
+            boolean othersUndecided = reports.pendingFor(decided.targetId(), decided.targetType(), 2).stream()
+                    .anyMatch(other -> !other.reportId().equals(decided.reportId()));
+            if (!othersUndecided) {
+                releaseFold(ctx, decided);
+            }
         }
         return decided;
     }
@@ -119,7 +189,11 @@ TimeProvider time, UnitOfWork unitOfWork) {
                         ContentInteractionVerb.REPORT));
             }
             case USER -> {
-                // 用户主页举报不设内容闸门，由隐私端口在举报受理前校验。
+                // 用户主页举报不设内容闸门，由隐私端口在举报受理前校验；但目标必须真实存在
+                // （B2）：零校验会让任意 UUID 都能开出工单，污染管理端裁决队列。
+                if (actors.findActor(targetId).isEmpty()) {
+                    throw ErrorCode.RESOURCE_NOT_FOUND.of("被举报用户不存在");
+                }
             }
         }
     }
@@ -131,6 +205,7 @@ TimeProvider time, UnitOfWork unitOfWork) {
             case COMMENT -> comments.findById(targetId)
                     .map(Comment::tenantId)
                     .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("评论不存在"));
+            case LISTING, COURSE -> ctx.tenantId();
             case USER -> ctx.tenantId();
         };
         ctx.tenant().requireSameTenant(tenantId);
@@ -153,7 +228,7 @@ TimeProvider time, UnitOfWork unitOfWork) {
                 commentService.foldByReport(ctx, targetId);
                 yield true;
             }
-            case USER -> false;
+            case LISTING, COURSE, USER -> false;
         };
     }
 

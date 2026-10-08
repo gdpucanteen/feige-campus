@@ -28,7 +28,7 @@ spec:
                 name: feige-v2-backend
                 port:
                   name: http
-          - path: /ws/v2
+          - path: /api/v2/ws
             pathType: Prefix
             backend:
               service:

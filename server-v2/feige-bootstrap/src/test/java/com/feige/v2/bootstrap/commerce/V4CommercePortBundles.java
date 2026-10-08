@@ -21,6 +21,9 @@ import com.feige.v2.infrastructure.db.commerce.JooqPaymentQuery;
 import com.feige.v2.infrastructure.db.commerce.JooqReservationRepository;
 import com.feige.v2.infrastructure.db.commerce.JooqRiderDocumentRepository;
 import com.feige.v2.infrastructure.db.commerce.JooqRiderEligibility;
+import com.feige.v2.infrastructure.db.commerce.JooqSecondhandCreditRepository;
+import com.feige.v2.infrastructure.db.commerce.JooqSecondhandGlobalSettingRepository;
+import com.feige.v2.infrastructure.db.commerce.JooqSecondhandMembershipEntitlementRepository;
 import com.feige.v2.infrastructure.db.commerce.JooqRiderProfileRepository;
 import com.feige.v2.infrastructure.db.commerce.JooqSecondhandListingRepository;
 import com.feige.v2.infrastructure.db.commerce.JooqSecondhandOrderRepository;
@@ -59,7 +62,7 @@ final class V4CommercePortBundles {
                 new JooqErrandDisputeRepository(dsl),
                 new JooqErrandPhoneWindowRepository(dsl),
                 new JooqReservationRepository(dsl, time, Duration.ofMinutes(15)),
-                new JooqSettlementCommandQueue(dsl, time),
+                new JooqSettlementCommandQueue(dsl, time, Duration.ofSeconds(60), 12),
                 new JooqPaymentQuery(dsl),
                 new JooqRiderEligibility(dsl, time, 10_000, 5),
                 new JooqRiderProfileRepository(dsl),
@@ -69,6 +72,14 @@ final class V4CommercePortBundles {
                 events,
                 new JooqStateMoveAudit(dsl),
                 new JooqOrderNumberAllocator(dsl, time),
-                time);
+                time,
+                // V41 二手闲置批次端口：设置/权益/信用分用真库适配器；认证快照给"任意租户已认证"的
+                // IT 存根——交易链 IT 的发布用例本来就在认证放开的前提下构造。
+                new JooqSecondhandGlobalSettingRepository(dsl),
+                new JooqSecondhandMembershipEntitlementRepository(dsl),
+                (accountId, tenantId) -> new com.feige.v2.commerce.port.StudentVerificationSnapshotPort.Snapshot(
+                        com.feige.v2.contracts.access.VerificationStatus.VERIFIED, tenantId, true),
+                 new JooqSecondhandCreditRepository(dsl),
+                 new com.feige.v2.infrastructure.db.commerce.JooqSecondhandFeeSnapshotRepository(dsl));
     }
 }

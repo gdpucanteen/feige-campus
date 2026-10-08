@@ -6,6 +6,8 @@ metadata:
     nginx.ingress.kubernetes.io/ssl-redirect: "false"   # staging 用自签证书，便于真机联调
     cert-manager.io/cluster-issuer: "feige-v2-selfsigned"
     nginx.ingress.kubernetes.io/limit-rps: "60"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
 spec:
   ingressClassName: nginx
   tls:
@@ -23,7 +25,7 @@ spec:
                 name: feige-v2-backend
                 port:
                   name: http
-          - path: /ws/v2
+          - path: /api/v2/ws
             pathType: Prefix
             backend:
               service:

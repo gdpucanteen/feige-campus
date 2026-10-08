@@ -38,17 +38,52 @@ public interface SecondhandOrderRepository {
     Optional<SecondhandOrder> findByOrderNo(long tenantId, String orderNo);
 
     /**
+     * ?????????????????????????????????????????
+     * ????????????? tenant/listing/party???????????????????
+     */
+    default boolean existsByListingAndParty(long tenantId, PublicId listingId, PublicId partyId) {
+        // ???????????????????/???????????????
+        return false;
+    }
+
+    /**
      * 我参与的二手订单（买家侧"我买到的" / 卖家侧"我卖出的"），按 ID 升序游标翻页
      * （UUIDv7 即创建序；与超时扫描同向，复用同一条 {@code ID > cursor} 游标语义）。
      *
      * <p>租户与当事人两个条件同时进 {@code WHERE}：只按 {@code buyer_id}/{@code seller_id} 查会让
-     * 任一订单号跨校可读，只按租户查又翻不出"我的"。契约的 {@code state} 过滤这里不提供——
-     * 契约的 {@code SecondhandOrderState} 是五轴（订单/支付/发货/担保/结算）的展示派生值
-     * （AWAITING_PAYMENT、CONFIRMED、REFUND_REQUESTED 都不是 {@code order_state} 的取值），
-     * 拿它去谓词 {@code order_state} 会静默返回错集。
+     * 任一订单号跨校可读，只按租户查又翻不出"我的"。
+     */
+
+    /**
+     * 用户二手订单统计（V45 档案）：买家/卖家两视角的累计与完成数。
+     * 聚合口径与 findPageByParty 的租户谓词一致；完成 = orderState=COMPLETED。
+     */
+    OrderStats orderStatsFor(long tenantId, PublicId userId);
+
+    /** 档案统计视图（有界数字，不携带任何行内容）。 */
+    record OrderStats(long buyerTotal, long buyerCompleted, long sellerTotal, long sellerCompleted) {
+    }
+
+    /** 不带状态过滤的历史口径（等价于 {@code state=null}）。 */
+    default CursorPage<SecondhandOrder> findPageByParty(PartyRole role, long tenantId, PublicId partyId,
+                                                        String cursor, int pageSize) {
+        return findPageByParty(role, tenantId, partyId, cursor, pageSize, null);
+    }
+
+    /**
+     * 带派生状态过滤的订单翻页：{@code ListState} 与契约 {@code SecondhandOrderState} 同名，
+     * 谓词按"五轴 → 展示派生值"的同一映射落在轴列上（见实现），null = 不过滤。
      */
     CursorPage<SecondhandOrder> findPageByParty(PartyRole role, long tenantId, PublicId partyId, String cursor,
-                                                int pageSize);
+                                                int pageSize, ListState state);
+
+    /**
+     * 订单列表的状态筛选取值（契约 {@code SecondhandOrderState} 的端口侧镜像）：
+     * 每个取值都对应一条确定的多轴谓词，而不是单个 {@code order_state}。
+     */
+    enum ListState {
+        CREATED, AWAITING_PAYMENT, PAID, SHIPPED, CONFIRMED, COMPLETED, REFUND_REQUESTED, REFUNDED, CLOSED
+    }
 
     /** 订单列表的角色视角：同一条订单在买卖双方各自的时间线不同。 */
     enum PartyRole {

@@ -201,13 +201,40 @@ class JooqCommentRepositoryTest {
 
         db.enqueueEmptySelect();
         String cursor = first.id().value();
-        assertThat(repository.topLevelOf(PublicId.random(), cursor, 20).items()).isEmpty();
+        assertThat(repository.topLevelOf(PublicId.random(), cursor, 20, false).items()).isEmpty();
         RecordingDatabase.Executed executed = db.last();
         assertThat(executed.normalised()).contains("`parent_id` is null");
         assertThat(executed.normalised()).contains("`content_comment`.`id` < ?");
         Object[] bindings = executed.bindings();
         assertThat(bindings[1]).isEqualTo(UuidBytes.toBytes(first.id().uuid()));
         assertThat(bindings[2]).isEqualTo(21L);
+    }
+
+    @Test
+    @DisplayName("topLevelOf hottest：按实时回复数降序、id 降序收尾（论坛审查 Phase 2）")
+    void topLevelOfHottestOrdersByReplyCount() {
+        db.enqueueEmptySelect();
+        assertThat(repository.topLevelOf(PublicId.random(), null, 20, true).items()).isEmpty();
+        String sql = db.last().normalised();
+        int orderBy = sql.indexOf(" order by ");
+        assertThat(orderBy).as("热度序的排序键落在 ORDER BY 里").isPositive();
+        String ordering = sql.substring(orderBy);
+        assertThat(ordering).as("首选排序键 = reply_count 别名（jOOQ 对带别名字段渲染别名，MySQL 语义等价）")
+                .contains("`reply_count` desc, `content_comment`.`id` desc");
+        assertThat(sql.substring(0, orderBy)).as("SELECT 列携带 root_id 实时子查询（原生 SQL 段不带反引号）")
+                .contains("reply.root_id = `content_comment`.`id`")
+                .contains("as `reply_count`");
+    }
+
+    @Test
+    @DisplayName("楼中楼计数口径三出口统一（B2）：作者已删的回复不再计入热度序与计数")
+    void replyCountExcludesDeletedReplies() {
+        db.enqueueEmptySelect();
+        repository.topLevelOf(PublicId.random(), null, 20, true);
+        String sql = db.last().normalised();
+        assertThat(sql).as("SELECT 计数子查询与 WHERE 复合谓词共用同一表达式，口径必须同步")
+                .contains("reply.deleted_at is null")
+                .contains("reply.state <> 'deleted'");
     }
 
     @Test
@@ -227,5 +254,72 @@ class JooqCommentRepositoryTest {
         assertThat(repository.recentOf(PublicId.random(), 5)).isEmpty();
         assertThat(db.last().normalised()).contains("limit ?");
         assertThat(db.lastBindings()[1]).isEqualTo(5L);
+    }
+
+    // ==================== B1.3：HOTTEST 复合 keyset 与楼层显式排序 ====================
+
+    private Object[] topLevelRow(PublicId commentId, int replyCount) {
+        byte[] body = CIPHER.encrypt("正文", JooqCommentRepository.bodyAad(commentId));
+        return new Object[] {UuidBytes.toBytes(commentId.uuid()), 7301L,
+                UuidBytes.toBytes(PublicId.random().uuid()), null, UuidBytes.toBytes(commentId.uuid()),
+                UuidBytes.toBytes(PublicId.random().uuid()), body, false, null, "VERIFIED", "PUBLISHED",
+                UTC_T0, null, 1L, replyCount};
+    }
+
+    @Test
+    @DisplayName("HOTTEST 带游标：复合 keyset (reply_count,id)——只按 id 跳页会整段丢评论（B1.3）")
+    void topLevelOfHottestUsesCompositeKeyset() {
+        PublicId contentId = PublicId.random();
+        PublicId tail = PublicId.random();
+        db.enqueueEmptySelect();
+
+        repository.topLevelOf(contentId, "5:" + tail.value(), 20, true);
+
+        String sql = db.last().normalised();
+        Object[] bindings = db.lastBindings();
+        // WHERE 里不能引用 SELECT 别名：复合谓词必须渲染无别名的同一子查询表达式；
+        // 表达式出现两次（< 与 =），热度值随之绑定两次。
+        assertThat(sql).as("复合谓词第一键：reply_count < ?").contains(" < ? or (");
+        assertThat(sql).as("复合谓词第二键：reply_count = ? and id < ?").contains("= ? and `content_comment`.`id` < ?");
+        assertThat(sql).as("排序仍是热度降序、id 收尾").contains("`reply_count` desc, `content_comment`.`id` desc");
+        assertThat(bindings[0]).isEqualTo(UuidBytes.toBytes(contentId.uuid()));
+        assertThat(bindings[1]).as("复合游标热度值（< 分支）").isEqualTo(5);
+        assertThat(bindings[2]).as("复合游标热度值（= 分支）").isEqualTo(5);
+        assertThat(bindings[3]).as("复合游标末位评论 id").isEqualTo(UuidBytes.toBytes(tail.uuid()));
+        assertThat(bindings[4]).as("limit+1 探测").isEqualTo(21L);
+    }
+
+    @Test
+    @DisplayName("HOTTEST 翻页游标是复合值 replyCount:id——纯 id 游标会把低热度高 id 评论整段丢失（B1.3）")
+    void topLevelOfHottestNextCursorIsComposite() {
+        PublicId first = PublicId.random();
+        PublicId second = PublicId.random();
+        db.enqueueRows(ROW,
+                topLevelRow(first, 9),
+                topLevelRow(second, 7),
+                topLevelRow(PublicId.random(), 1));
+
+        com.feige.v2.kernel.pagination.CursorPage<Comment> page =
+                repository.topLevelOf(PublicId.random(), null, 2, true);
+
+        assertThat(page.items()).hasSize(2);
+        assertThat(page.hasMore()).isTrue();
+        assertThat(page.nextCursor()).as("游标必须携带末行热度值").isEqualTo("7:" + second.value());
+    }
+
+    @Test
+    @DisplayName("楼中楼列表必须有显式 ORDER BY id desc：无序 LIMIT 会重复/漏读（B1.3）")
+    void repliesPageOrdersByIdDesc() {
+        db.enqueueEmptySelect();
+        repository.repliesOf(PublicId.random(), null, 10);
+        assertThat(db.last().normalised()).contains("order by `content_comment`.`id` desc");
+    }
+
+    @Test
+    @DisplayName("byAuthor 列表必须有显式 ORDER BY id desc（B1.3）")
+    void byAuthorOrdersByIdDesc() {
+        db.enqueueEmptySelect();
+        repository.byAuthor(PublicId.random(), 7301L, null, 10);
+        assertThat(db.last().normalised()).contains("order by `content_comment`.`id` desc");
     }
 }

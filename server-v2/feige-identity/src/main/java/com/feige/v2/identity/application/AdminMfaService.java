@@ -8,8 +8,10 @@ import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.identity.domain.Account;
 import com.feige.v2.identity.domain.DomainGuard;
 import com.feige.v2.identity.domain.HighRiskAction;
+import com.feige.v2.identity.domain.LoginLockPolicy;
 import com.feige.v2.identity.port.AccountRepository;
 import com.feige.v2.identity.port.AuditTrailPort;
+import com.feige.v2.identity.port.LoginStateRepository;
 import com.feige.v2.identity.port.OtpPort;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
@@ -33,17 +35,24 @@ public class AdminMfaService {
     private final AuditTrailPort audit;
     private final TimeProvider time;
     private final Duration enrollmentTtl;
+    /** 二次因子失败预算：与登录口令共用 principal_login_state（多实例共享、重启不归零）。 */
+    private final LoginStateRepository loginStates;
+    private final LoginLockPolicy lockPolicy;
 
     public AdminMfaService(AccountRepository accounts,
                            OtpPort otp,
                            AuditTrailPort audit,
                            TimeProvider time,
-                           Duration enrollmentTtl) {
+                           Duration enrollmentTtl,
+                           LoginStateRepository loginStates,
+                           LoginLockPolicy lockPolicy) {
         this.accounts = Objects.requireNonNull(accounts, "accounts");
         this.otp = Objects.requireNonNull(otp, "otp");
         this.audit = Objects.requireNonNull(audit, "audit");
         this.time = Objects.requireNonNull(time, "time");
         this.enrollmentTtl = Objects.requireNonNull(enrollmentTtl, "enrollmentTtl");
+        this.loginStates = Objects.requireNonNull(loginStates, "loginStates");
+        this.lockPolicy = Objects.requireNonNull(lockPolicy, "lockPolicy");
     }
 
     /**
@@ -60,16 +69,28 @@ public class AdminMfaService {
                     "管理员未绑定 MFA，高风险动作被拒绝", now, ctx.traceId());
             throw ErrorCode.AUTH_MFA_REQUIRED.of("管理员必须先绑定 MFA 才能执行 " + action.name());
         }
+        // 6 位 TOTP 是在线可爆破空间，而本方法是高风险动作的唯一二次因子闸：
+        // 失败预算与登录口令同一套持久化锁定（principal_login_state，多实例共享、重启不归零），
+        // 锁定预检直接短路、不再消耗验码调用（fullaudit-20261006 D-FA-021）。
+        if (loginStates.findByAccount(account.accountId())
+                .map(state -> state.isLockedAt(now))
+                .orElse(false)) {
+            audit.deny(actor, "mfa." + action.name(), "account", actor.actorId().value(),
+                    "MFA 校验码连续失败达到 " + lockPolicy.maxFailedAttempts() + " 次，临时锁定", now, ctx.traceId());
+            throw ErrorCode.AUTH_MFA_INVALID.of("MFA 校验码连续错误次数过多，已临时锁定，请稍后重试");
+        }
         if (otpCode == null || otpCode.isBlank()) {
             audit.deny(actor, "mfa." + action.name(), "account", actor.actorId().value(),
                     "缺少一次性校验码", now, ctx.traceId());
             throw ErrorCode.AUTH_MFA_REQUIRED.of("执行 " + action.name() + " 需要 MFA 校验码");
         }
         if (!otp.verify(account.mfaSecretRef(), otpCode, now)) {
+            loginStates.recordFailure(account.accountId(), account.tenantId(), lockPolicy, now);
             audit.deny(actor, "mfa." + action.name(), "account", actor.actorId().value(),
                     "MFA 校验码错误", now, ctx.traceId());
             throw ErrorCode.AUTH_MFA_INVALID.of("MFA 校验码不正确或已使用");
         }
+        loginStates.resetOnSuccess(account.accountId());
         audit.allow(actor, "mfa." + action.name(), "account", actor.actorId().value(),
                 "二次因子通过", now, ctx.traceId());
     }

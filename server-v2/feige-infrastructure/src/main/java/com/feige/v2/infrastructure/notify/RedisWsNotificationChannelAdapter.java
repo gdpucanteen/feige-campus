@@ -4,7 +4,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import com.feige.v2.platform.notification.NotificationDelivery;
 import com.feige.v2.platform.port.NotificationChannelGateway;
 import org.springframework.data.redis.RedisConnectionFailureException;
@@ -26,7 +26,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
  */
 public final class RedisWsNotificationChannelAdapter implements NotificationChannelGateway {
 
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final JsonMapper MAPPER = new JsonMapper();
     public static final String CHANNEL_PREFIX = "feige.v2.ws.notify.";
 
     private final StringRedisTemplate redis;

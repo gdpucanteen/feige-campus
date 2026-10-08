@@ -1036,6 +1036,14 @@ public final class V2PlatformTestFakes {
         }
 
         @Override
+        public void upsertMutedKinds(PublicId accountId, Set<String> mutedKinds) {
+            // 全量替换退订集合；缺失行视为首次配置，其余偏好列按全开默认补齐（与端口契约一致）
+            Preference base = byAccount.getOrDefault(accountId, Preference.allOn(accountId));
+            byAccount.put(accountId, new Preference(accountId, mutedKinds, base.quietStart(),
+                    base.quietEnd(), base.quietZone(), base.smsDisabled(), base.pushDisabled()));
+        }
+
+        @Override
         public Optional<String> pushToken(PublicId accountId) {
             return withoutPhone.contains(accountId) ? Optional.empty() : Optional.of("token-" + accountId);
         }

@@ -135,6 +135,11 @@ public final class JooqRefundOrderRepository implements RefundOrderRepository {
             if (!isDuplicateKey(ex)) {
                 throw ex;
             }
+            if (MoneyValues.duplicateKeyDetail(ex).contains("uk_refund_inflight")) {
+                // 在途唯一（D-B15-004）：并发受理的输家在 DB 层被生成列唯一索引拒绝——
+                // 与受理层在途闸门同一语义、同一错误码，客户端动作一致（带新幂等键稍后重试）。
+                throw ErrorCode.PAYMENT_STATE_TRANSITION_DENIED.of("订单已有在途退款（并发受理被在途唯一约束拒绝）");
+            }
             throw ErrorCode.CONFLICT.of("退款单 " + refund.refundId() + " 已存在："
                     + MoneyValues.duplicateKeyDetail(ex));
         }

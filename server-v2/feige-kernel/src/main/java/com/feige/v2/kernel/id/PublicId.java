@@ -15,6 +15,15 @@ public record PublicId(UUID uuid) {
     private static final long VARIANT_BITS = 0x8000_0000_0000_0000L;
     private static final long VARIANT_MASK = 0xC000_0000_0000_0000L;
 
+    /**
+     * 同毫秒单调序守卫（fullaudit-20261006 D-FA-095）：高 20 位存毫秒时间戳、低 12 位存
+     * 同毫秒递增计数器。同毫秒内第二次调用时 counter+1，保证 rand_a 严格递增 →
+     * 所有 `ORDER BY id` 查询（THREAD 链读叙事序、feed 分页、审计序）在同毫秒双写时
+     * 仍保创建序，不再依赖 rand 位恰好同序的运气。新毫秒自动重置计数器。
+     */
+    private static final java.util.concurrent.atomic.AtomicLong MONOTONIC_STATE =
+            new java.util.concurrent.atomic.AtomicLong();
+
     public PublicId {
         Objects.requireNonNull(uuid, "uuid");
         if (uuid.version() != VERSION) {
@@ -32,11 +41,30 @@ public record PublicId(UUID uuid) {
     public static PublicId random(long createdAtMillis, SecureRandom random) {
         byte[] entropy = new byte[10];
         random.nextBytes(entropy);
-        long randA = ((long) (entropy[0] & 0x0F) << 8) | (entropy[1] & 0xFFL);
         long randB = ((long) (entropy[2] & 0x3F) << 56) | ((long) (entropy[3] & 0xFF) << 48)
                 | ((long) (entropy[4] & 0xFF) << 40) | ((long) (entropy[5] & 0xFF) << 32)
                 | ((long) (entropy[6] & 0xFF) << 24) | ((long) (entropy[7] & 0xFF) << 16)
                 | ((long) (entropy[8] & 0xFF) << 8) | (entropy[9] & 0xFFL);
+
+        // 单调 UUIDv7（fullaudit-20261006 D-FA-095）：同毫秒内 rand_a 递增替代随机，
+        // 消除同毫秒双写时 ORDER BY id 叙事序/分页序随机翻转。rand_a 12 位够 4096 id/ms。
+        long state = MONOTONIC_STATE.get();
+        long prevMs = state >>> 20;
+        long prevCounter = state & 0xFFFFF;
+        long counter;
+        if (createdAtMillis == prevMs) {
+            counter = prevCounter + 1;
+            if (counter > 0x0FFF) {
+                // 同毫秒超 4096 个 id：极罕见，跳毫秒保持单调
+                createdAtMillis++;
+                counter = 0;
+            }
+        } else {
+            counter = 0;
+        }
+        MONOTONIC_STATE.set((createdAtMillis << 20) | counter);
+        long randA = counter & 0x0FFF;
+
         long msb = ((createdAtMillis & 0x0000_FFFF_FFFF_FFFFL) << 16) | 0x7000L | randA;
         long lsb = VARIANT_BITS | randB;
         return new PublicId(new UUID(msb, lsb));

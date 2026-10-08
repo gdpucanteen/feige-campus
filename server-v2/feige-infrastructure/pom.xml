@@ -61,13 +61,13 @@
             <artifactId>spring-boot-starter-amqp</artifactId>
         </dependency>
         <dependency>
-            <groupId>com.fasterxml.jackson.core</groupId>
+            <groupId>tools.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>
         </dependency>
-        <dependency>
-            <groupId>com.fasterxml.jackson.datatype</groupId>
-            <artifactId>jackson-datatype-jsr310</artifactId>
-        </dependency>
+        <!-- Jackson 2 databind 已全仓迁 tools.jackson（B3 收官，2026-10-04）：
+             主+测试零 com.fasterxml 引用（注解包 jackson-annotations 两代共用，
+             经 tools databind 传递保留）。若后续引入 Jackson 2 形态的第三方
+             依赖，再按需显式加回。 -->
         <dependency>
             <groupId>com.auth0</groupId>
             <artifactId>java-jwt</artifactId>

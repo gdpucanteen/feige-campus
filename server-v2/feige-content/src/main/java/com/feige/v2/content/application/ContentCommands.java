@@ -25,13 +25,32 @@ public final class ContentCommands {
     /** 发布/存草稿共用一个命令：草稿态由 {@link ContentType#DRAFT} 表达，而不是一个布尔开关。 */
     public record Publish(ContentType type, PublicId boardId, String title, List<PublicId> topicIds, String body,
                           List<MediaRef> media, Visibility visibility, boolean anonymous,
-                          LostAndFoundInfo lostAndFound) {
+                          LostAndFoundInfo lostAndFound, java.time.Instant scheduledAt, List<String> pollOptions,
+                          PublicId threadRootId) {
+
+        /** 兼容既有调用（不携带投票选项）。 */
+        public Publish(ContentType type, PublicId boardId, String title, List<PublicId> topicIds, String body,
+                       List<MediaRef> media, Visibility visibility, boolean anonymous,
+                       LostAndFoundInfo lostAndFound, java.time.Instant scheduledAt) {
+            this(type, boardId, title, topicIds, body, media, visibility, anonymous, lostAndFound,
+                    scheduledAt, List.of(), null);
+        }
+
+        /** 兼容既有调用（不携带投票选项与串根）。 */
+        public Publish(ContentType type, PublicId boardId, String title, List<PublicId> topicIds, String body,
+                       List<MediaRef> media, Visibility visibility, boolean anonymous,
+                       LostAndFoundInfo lostAndFound, java.time.Instant scheduledAt, List<String> pollOptions) {
+            this(type, boardId, title, topicIds, body, media, visibility, anonymous, lostAndFound,
+                    scheduledAt, pollOptions, null);
+        }
 
         public Publish {
             Objects.requireNonNull(type, "type");
             Objects.requireNonNull(visibility, "visibility");
             topicIds = topicIds == null ? List.of() : List.copyOf(topicIds);
             media = media == null ? List.of() : List.copyOf(media);
+            pollOptions = pollOptions == null ? List.of()
+                    : List.copyOf(pollOptions.stream().map(String::trim).filter(s -> !s.isEmpty()).toList());
             body = body == null ? "" : body;
             if (!type.supportsMedia() && !media.isEmpty()) {
                 throw ErrorCode.MEDIA_REJECTED.of("内容类型 " + type + " 不允许携带媒体");
@@ -47,6 +66,8 @@ public final class ContentCommands {
             if (topicIds.size() > 10) {
                 throw ErrorCode.VALIDATION_FAILED.of("话题数量上限 10");
             }
+            // scheduledAt 的"未来 / ≤30 天 / 仅 requireReview 类型"校验在 Content.create（单一规则源）
+            // 投票选项的 2~4/互异/长度校验同样在 ContentRecord（单一规则源），这里不复制第二份
         }
     }
 
@@ -96,17 +117,6 @@ public final class ContentCommands {
             Objects.requireNonNull(evidenceType, "evidenceType");
             if (reason == null || reason.isBlank()) {
                 throw ErrorCode.VALIDATION_FAILED.of("审核结论必须记录原因");
-            }
-        }
-    }
-
-    /** 分享令牌签发命令。 */
-    public record ShareIssue(PublicId contentId, java.time.Duration ttl) {
-
-        public ShareIssue {
-            Objects.requireNonNull(contentId, "contentId");
-            if (ttl == null || ttl.isZero() || ttl.isNegative()) {
-                throw ErrorCode.VALIDATION_FAILED.of("分享有效期必须为正");
             }
         }
     }

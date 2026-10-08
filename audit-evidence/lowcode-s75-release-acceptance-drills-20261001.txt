@@ -1,0 +1,46 @@
+# §7.5 发布验收三项演练证据（真实后端 + 真实 MySQL，2026-10-01）
+
+- **分支**：`codex/lowcode-platform-foundation`
+- **环境**：feige-campus-v2.jar（含审计/自愈修复）× 一次性 MySQL 8.4.11 / Redis / RabbitMQ
+- **前置**：页面 e2e-home，线上 rev2（E2E V2），草稿 rev3（恶意），模板 version=6
+
+## 演练 1：发布失败不改线上
+
+| 步骤 | 结果 |
+|---|---|
+| 提交恶意草稿 rev3（按钮外链 `javascript:alert(document.cookie)`） | 草稿接受（草稿层不拦，发布层拦——设计如此） |
+| PUBLISH rev3 | **400 VALIDATION_FAILED**「页面 v3 红线校验未通过（2 项）：包含被禁止的内容 "javascript:"；动作 evil-nav 的外链必须 https」 |
+| runtime 拉取 | **仍为 revision 2 / E2E V2**——线上版本零影响 ✓ |
+
+## 演练 2：幂等与孤儿自愈
+
+| 场景 | 结果 |
+|---|---|
+| 孤儿 active 行（rev99 PENDING，前次实验残留）在场时发布 rev2 | **自愈归档 → 发布成功 PUBLISHED**；DB 验证：rev99→ROLLED_BACK(archived)，新 release 落地，旧 PUBLISHED 被取代为 ROLLED_BACK ✓ |
+| （此前会话）发布→换版→回滚→再发布全流程 | 见 lowcode-real-env-verification-20260930.txt ✓ |
+
+**过程中发现并修复的自愈缺陷**：MySQL 8 把 Duplicate entry 消息里的索引名截断（uk_page_release_active 只剩 'page_release'），与主键冲突消息不可区分——按消息文本分支永不触发。修复为**按库状态判别**：冲突后查同模板 active 行，有则归档重试，无则判主键复用报 CONFLICT。FakePages 单测不走 jOOQ 故未暴露，真实 MySQL 演练首触即修复。
+
+## 演练 3：审计留痕（本次补齐的缺口）
+
+**缺口**：PUBLISH/ROLLBACK 此前不写审计（只有 OFFLINE 写）——违反手册 §7.2 第 6 步与 §7.5 验收（审计可定位操作者/页面/版本/结果）。
+
+**修复**：`SensitiveAction` 新增 `PAGE_PUBLISH`/`PAGE_ROLLBACK`（非审批类）；控制器在领域成功后写审计（与 OFFLINE 同纪律），reason 缺省自动补（「页面发布修订 N」/「页面回滚到修订 N」），afterSummary 含 `state/releaseId/revision` 定位版本。
+
+**验证**（真实库查询）：
+
+```
+action        actor_role     target_type    outcome   occurred_at
+PAGE_PUBLISH  SCHOOL_ADMIN   page_template  ALLOWED   2026-10-01 10:14:16
+```
+
+（before/after 摘要为 AES 密文列，解密口径由 AdminAuditService 既有测试覆盖。）
+
+## 回归
+
+feige-platform 217/217 ✓；feige-web compile + V2AdminOperationControllerTest 28/28 ✓
+
+## 附注（工程坑登记）
+
+1. `mvn -pl <mod> install` 后 `mvn -pl bootstrap package`：若旧后端进程锁着 jar 或构件未 clean，打包会内嵌**旧依赖构件**——验证产物必须解压 jar 字节级确认（且不能直接搜压缩 jar 字节）。
+2. 本仓库本地 Maven 仓库为 `~/.m2`（bare mvn）——与 `.mvn-settings-local.xml` 指定的项目内仓库是两套。

@@ -62,6 +62,8 @@
           </el-table-column>
           <el-table-column :label="t('admin.v2.common.colActions')" width="320" fixed="right">
             <template #default="{ row }">
+              <el-button size="small" :disabled="list.busy.value"
+                         @click="openBody(asRow(row))">{{ t('admin.v2.contentReview.viewBody') }}</el-button>
               <el-button
                 v-for="action in actionsFor(asRow(row))"
                 :key="action"
@@ -100,6 +102,25 @@
         <el-button type="primary" :disabled="list.busy.value" @click="confirm">{{ t('admin.v2.contentReview.confirmAction') }}</el-button>
       </template>
     </el-dialog>
+
+    <el-drawer v-model="bodyVisible" :title="t('admin.v2.contentReview.bodyDrawer')" size="560px">
+      <p class="v2-content-review__dialog-fact">
+        {{ t('admin.v2.contentReview.dialogContent') }} {{ bodyRow?.id }} ·
+        {{ t('admin.v2.contentReview.dialogSubmitted') }} {{ formatRfc3339(bodyRow?.createdAt) || t('admin.v2.common.notRecorded') }}
+      </p>
+      <p v-if="bodyLoading" class="v2-content-review__note">{{ t('admin.v2.common.loading') }}</p>
+      <p v-else-if="bodyError" class="v2-content-review__phase--error">{{ bodyError }}</p>
+      <template v-else>
+        <h4 class="v2-content-review__body-title">{{ bodyRow?.title || t('admin.v2.contentReview.noTitle') }}</h4>
+        <p class="v2-content-review__body-text">{{ bodyRow?.body }}</p>
+        <!-- 媒体可见（论坛 B1.5）：带图违规内容必须能人工复核图片；地址按请求短时效签发 -->
+        <div v-if="bodyRow?.media?.length" class="v2-content-review__media">
+          <el-image v-for="item in bodyRow.media" :key="item.mediaId" :src="item.url" fit="cover" lazy
+                    :preview-src-list="[item.url]" hide-on-click-modal
+                    class="v2-content-review__media-item" />
+        </div>
+      </template>
+    </el-drawer>
   </div>
 </template>
 
@@ -124,7 +145,8 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
-import { listAdminContents, moderateContent } from '../../api/admin'
+import { getAdminContent, listAdminContents, moderateContent } from '../../api/admin'
+import type { AdminContentDetail } from '../../api/admin'
 import { capabilityNotice } from '../shared/capability'
 import {
   CONTENT_STATE_DOMAIN,
@@ -240,12 +262,32 @@ function authorText(row: ContentRow): string {
   return author.handle ? `${author.handle}（${author.authorId.slice(0, 8)}…）` : `${author.authorId.slice(0, 8)}…（昵称未下发）`
 }
 
+// ---------- 正文查看（论坛 P1-9 盲审收口）：审核员给结论前先能看到内容 ----------
+const bodyVisible = ref(false)
+const bodyLoading = ref(false)
+const bodyError = ref('')
+const bodyRow = ref<AdminContentDetail | null>(null)
+
+async function openBody(row: ContentRow): Promise<void> {
+  bodyVisible.value = true
+  bodyLoading.value = true
+  bodyError.value = ''
+  bodyRow.value = null
+  try {
+    bodyRow.value = await getAdminContent(row.contentId, { skipCache: true })
+  } catch (cause) {
+    bodyError.value = describeActionFailure(cause)
+  } finally {
+    bodyLoading.value = false
+  }
+}
+
 const dialogVisible = ref(false)
 const activeRow = ref<ContentRow | null>(null)
 const activeAction = ref<ContentAction | null>(null)
 const reason = ref('')
 
-const dialogTitle = computed(() => `${activeAction.value ? ACTION_LABEL[activeAction.value] : ''}（V2）`)
+const dialogTitle = computed(() => `${activeAction.value ? ACTION_LABEL[activeAction.value] : ''}`)
 
 function openAction(row: ContentRow, action: ContentAction): void {
   if (!actionsFor(row).includes(action)) {
@@ -309,6 +351,9 @@ defineExpose({
   activeRow,
   activeAction,
   reason,
+  bodyVisible,
+  bodyRow,
+  openBody,
   actionsFor,
   flagText,
   buttonType,
@@ -357,6 +402,10 @@ onMounted(() => {
   justify-content: center;
   padding-top: 12px;
 }
+.v2-content-review__body-title { margin: 0 0 8px; font-size: 15px; }
+.v2-content-review__body-text { white-space: pre-wrap; word-break: break-word; line-height: 1.7; }
+.v2-content-review__media { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.v2-content-review__media-item { width: 160px; height: 160px; border-radius: 8px; }
 .v2-content-review__dialog-fact {
   margin: 0 0 12px;
   color: #646a73;

@@ -19,6 +19,16 @@ export type SchoolAccessPolicy = Schemas['SchoolAccessPolicy']
 
 export const ADMIN_PATHS = {
   contents: '/api/v2/admin/contents',
+  content: (contentId: string) => `/api/v2/admin/contents/${contentId}`,
+  // 2026-10-06 话题管理：幂等创建 + 全量列表（与 C 端广场同投影）
+  topics: '/api/v2/admin/topics',
+  // 2026-09-30 论坛治理闭环：举报裁决队列 + 裁决（折叠评论的唯一解封通道）
+  reports: '/api/v2/admin/reports',
+  reportDecision: (reportId: string) => `/api/v2/admin/reports/${reportId}/decision`,
+  // 2026-10-02 举报目标预览（B1.5 盲裁收口）：裁决前看被举报评论本体
+  adminComment: (commentId: string) => `/api/v2/admin/comments/${commentId}`,
+  // 2026-10-02 论坛设置中心（B5）：13 键运行参数管理端读写
+  forumSettings: '/api/v2/admin/forum/settings',
   users: '/api/v2/admin/users',
   orders: '/api/v2/admin/orders',
   boards: '/api/v2/admin/boards',
@@ -26,6 +36,11 @@ export const ADMIN_PATHS = {
   pages: '/api/v2/admin/pages',
   pageDrafts: '/api/v2/admin/pages/drafts',
   pageDraft: (pageId: string) => `/api/v2/admin/pages/${pageId}/drafts`,
+  pageRevisions: (pageId: string) => `/api/v2/admin/pages/${pageId}/revisions`,
+  pageRevision: (pageId: string, revision: number) => `/api/v2/admin/pages/${pageId}/revisions/${revision}`,
+  adminMedia: '/api/v2/admin/media',
+  adminMediaDownloadUrl: (mediaId: string) => `/api/v2/admin/media/${mediaId}/download-url`,
+  adminMediaAuditUrl: (mediaId: string) => `/api/v2/admin/media/${mediaId}/audit-url`,
   activities: '/api/v2/admin/activities',
   courses: '/api/v2/admin/courses',
   ratings: '/api/v2/admin/ratings',
@@ -40,6 +55,14 @@ export const ADMIN_PATHS = {
   accessPolicy: (tenantId: string) => `/api/v2/admin/schools/${tenantId}/access-policy`,
   errandOrders: '/api/v2/admin/errand/orders',
   errandConfig: '/api/v2/admin/errand/config',
+  // 2026-09-30 二手闲置 V2 批次：全局设置（额度/会员/毕业季/IM 保留）
+  secondhandSettings: '/api/v2/admin/secondhand/settings',
+  // 2026-09-30 二手闲置审核流（V43）：待审核队列 + 审核决策
+  secondhandListings: '/api/v2/admin/secondhand/listings',
+  secondhandListingReview: (id: string) => `/api/v2/admin/secondhand/listings/${id}/review`,
+  // 2026-09-30 二手 360° 档案（V45）：查看即审计
+  secondhandUserProfile: (id: string) => `/api/v2/admin/secondhand/users/${id}/profile`,
+  secondhandUserLookup: '/api/v2/admin/secondhand/users/lookup',
   errandConfigDrafts: '/api/v2/admin/errand/config/drafts',
   errandConfigPublish: (draftId: string) => `/api/v2/admin/errand/config/drafts/${draftId}/publish`,
   errandConfigRollback: '/api/v2/admin/errand/config/rollback',
@@ -48,6 +71,7 @@ export const ADMIN_PATHS = {
   errandReceiptReset: (orderId: string) => `/api/v2/admin/errand/orders/${orderId}/receipt-code/reset`,
   errandContact: (orderId: string) => `/api/v2/admin/errand/orders/${orderId}/contact`,
   errandRescueQueue: '/api/v2/admin/errand/rescue-queue',
+  adminRiders: '/api/v2/admin/errand/riders',
   media: '/api/v2/media',
   mediaDownloadUrl: (id: string) => `/api/v2/media/${id}/download-url`,
   aiConversations: '/api/v2/ai/conversations',
@@ -70,6 +94,69 @@ export function listAdminContents(query: ListQuery<'adminListContents'> = {}): P
   return apiClient.page<Schemas['AdminContentRecord']>(ADMIN_PATHS.contents, query as QueryParams)
 }
 
+// ---------- 话题管理（2026-10-06）：与 C 端广场同投影；创建幂等（created=false=同名已存在） ----------
+
+export type AdminTopicSummary = Schemas['TopicSummary']
+
+export function listAdminTopics(query: ListQuery<'adminListTopics'> = {}): Promise<CursorPage<Schemas['TopicSummary']>> {
+  return apiClient.page<Schemas['TopicSummary']>(ADMIN_PATHS.topics, query as QueryParams)
+}
+
+export function createAdminTopic(name: string, options?: RequestOptions): Promise<Schemas['AdminTopicCreated']> {
+  return apiClient.post<Schemas['AdminTopicCreated']>(ADMIN_PATHS.topics, { name },
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+/**
+ * 审核台查看全文（论坛 P1-9 盲审收口）：ADMIN_REVIEW 视角详情，正文按当前策略脱敏后下发。
+ * 服务端固定审计理由；处置动作自身才落 operation_audit。
+ */
+export type AdminContentDetail = Schemas['AdminContentDetail']
+
+export function getAdminContent(contentId: string, options?: RequestOptions): Promise<AdminContentDetail> {
+  return apiClient.get<AdminContentDetail>(ADMIN_PATHS.content(contentId), undefined, options)
+}
+
+/**
+ * 举报裁决队列（论坛 P1-7）：服务端固定承载待裁决两态（PENDING + FOLDED），
+ * 页面不提供状态筛选——历史裁决走审计日志检索，不是本队列的职责。
+ * 被阈值折叠的评论只有走到 REJECTED 裁决才会解封，这是治理工作台的入口页。
+ */
+export type AdminReportRow = Schemas['AdminReport']
+
+export function listAdminReports(query: ListQuery<'adminListReports'> = {}): Promise<CursorPage<AdminReportRow>> {
+  return apiClient.page<AdminReportRow>(ADMIN_PATHS.reports, query as QueryParams)
+}
+
+/** 举报裁决（UPHELD 维持联动 / REJECTED 误报解封）：理由必填，落 operation_audit。 */
+export function decideReport(reportId: string, body: Schemas['AdminReportDecisionRequest'],
+                             options?: RequestOptions): Promise<Schemas['AdminActionReceipt']> {
+  return apiClient.post<Schemas['AdminActionReceipt']>(ADMIN_PATHS.reportDecision(reportId), body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+/** 举报目标预览（B1.5 盲裁收口）：被举报评论本体，正文对裁决人解密。 */
+export type AdminCommentDetail = Schemas['AdminCommentDetail']
+
+export function getAdminComment(commentId: string, options?: RequestOptions): Promise<AdminCommentDetail> {
+  return apiClient.get<AdminCommentDetail>(ADMIN_PATHS.adminComment(commentId), undefined, options)
+}
+
+/** 论坛设置读取（B5）：values 键集 = 注册表，整数语义；version 乐观锁依据。 */
+export type AdminForumSettings = Schemas['AdminForumSettings']
+
+export function getForumSettings(options?: RequestOptions): Promise<AdminForumSettings> {
+  return apiClient.get<AdminForumSettings>(ADMIN_PATHS.forumSettings, undefined,
+    { skipCache: true, ...options })
+}
+
+/** 论坛设置保存：expectedVersion 乐观锁 + 理由必填（落 forum_setting.reason 行内审计）。 */
+export function updateForumSettings(body: Schemas['AdminForumSettingsUpdateRequest'],
+                                    options?: RequestOptions): Promise<AdminForumSettings> {
+  return apiClient.put<AdminForumSettings>(ADMIN_PATHS.forumSettings, body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
 export function listAdminUsers(query: ListQuery<'adminListUsers'> = {}): Promise<CursorPage<Schemas['AdminUserRecord']>> {
   return apiClient.page<Schemas['AdminUserRecord']>(ADMIN_PATHS.users, query as QueryParams)
 }
@@ -84,6 +171,58 @@ export function listAdminOrders(query: ListQuery<'adminListOrders'> = {}): Promi
  * 契约 {@code AdminErrandOrderRow}：跑腿列表与救援队列共用的行视图。
  * 证据/争议/轨迹/窗口/收货码防护五段事实只在 {@link getAdminErrandOrder} 的详情里下发。
  */
+export type SecondhandGlobalSettings = Schemas['SecondhandGlobalSettings']
+export type SecondhandGlobalSettingsUpdateRequest = Schemas['SecondhandGlobalSettingsUpdateRequest']
+
+/**
+ * 二手闲置全局设置（GET）：租户从未配置时返回 version=0 的文档默认口径；
+ * 读取失败服务端 fail-closed，这里把异常如实抛给页面。
+ */
+export function getSecondhandGlobalSettings(options?: RequestOptions): Promise<SecondhandGlobalSettings> {
+  return apiClient.get<SecondhandGlobalSettings>(ADMIN_PATHS.secondhandSettings, undefined, options)
+}
+
+/** 更新全局设置（PUT）：expectedVersion 乐观锁（0 = 首次初始化），reason 随操作审计落库。 */
+export function updateSecondhandGlobalSettings(body: SecondhandGlobalSettingsUpdateRequest,
+                                               options?: RequestOptions): Promise<SecondhandGlobalSettings> {
+  return apiClient.put<SecondhandGlobalSettings>(ADMIN_PATHS.secondhandSettings, body, options)
+}
+
+export type SecondhandUserProfile = Schemas['SecondhandUserProfile']
+export type SecondhandUserLookup = Schemas['SecondhandUserLookup']
+
+/** 用户二手 360° 档案（查看即审计）：reason 必填，随访问审计与操作审计落库。 */
+export function getSecondhandUserProfile(id: string, reason: string,
+                                         options?: RequestOptions): Promise<SecondhandUserProfile> {
+  return apiClient.get<SecondhandUserProfile>(
+    ADMIN_PATHS.secondhandUserProfile(id), { reason } as QueryParams, options)
+}
+
+/** 按本校手机号精确定位用户；reason 必填并随请求写入敏感访问审计。 */
+export function lookupSecondhandUserByPhone(phone: string, reason: string,
+                                            options?: RequestOptions): Promise<SecondhandUserLookup> {
+  return apiClient.get<SecondhandUserLookup>(
+    ADMIN_PATHS.secondhandUserLookup, { phone, reason } as QueryParams, { skipCache: true, ...options })
+}
+export type SecondhandListingReviewRequest = Schemas['SecondhandListingReviewRequest']
+
+/** 骑手列表（GET /admin/errand/riders）：本校全部骑手档案行，keyset 游标（account_id 稳定序）。 */
+export function listAdminRiders(query: ListQuery<'adminListRiders'> = {}): Promise<CursorPage<Schemas['AdminRiderRow']>> {
+  return apiClient.page<Schemas['AdminRiderRow']>(ADMIN_PATHS.adminRiders, query as QueryParams)
+}
+
+/** 商品审核队列（GET /admin/secondhand/listings，state 默认 REVIEWING）。 */
+export function listSecondhandReviewQueue(query: ListQuery<'adminListSecondhandListings'> = {},
+                                         options?: RequestOptions): Promise<CursorPage<Schemas['SecondhandListing']>> {
+  return apiClient.page<Schemas['SecondhandListing']>(ADMIN_PATHS.secondhandListings, query as QueryParams, options)
+}
+
+/** 审核决策（POST）：恰好一次由服务端状态 CAS 裁决，重放 409。 */
+export function reviewSecondhandListing(id: string, body: SecondhandListingReviewRequest,
+                                        options?: RequestOptions): Promise<Schemas['SecondhandListing']> {
+  return apiClient.post<Schemas['SecondhandListing']>(ADMIN_PATHS.secondhandListingReview(id), body, options)
+}
+
 export type AdminErrandOrderRow = Schemas['AdminErrandOrderRow']
 export type AdminErrandOrderDetail = Schemas['AdminErrandOrderDetail']
 /** 敏感查看联系方式回执：phone 缺席 = 事实缺失或策略隐藏，不得伪装成"查到了"。 */
@@ -170,6 +309,31 @@ export function createPageDraft(body: Schemas['PageDraftCreateRequest'], options
 
 export function getPageDraft(pageId: string, options?: RequestOptions): Promise<Schemas['PageDraft']> {
   return apiClient.get<Schemas['PageDraft']>(ADMIN_PATHS.pageDraft(pageId), undefined, options)
+}
+
+export function listPageRevisions(pageId: string, options?: RequestOptions): Promise<Schemas['AdminPageRevisionSummary'][]> {
+  return apiClient.get<Schemas['AdminPageRevisionSummary'][]>(ADMIN_PATHS.pageRevisions(pageId), undefined, options)
+}
+
+export function getPageRevision(pageId: string, revision: number, options?: RequestOptions): Promise<Schemas['PageDraft']> {
+  return apiClient.get<Schemas['PageDraft']>(ADMIN_PATHS.pageRevision(pageId, revision), undefined, options)
+}
+
+export function listAdminMedia(query: { cursor?: string; limit?: number } = {}, options?: RequestOptions): Promise<Schemas['AdminMediaSummaryList']> {
+  return apiClient.get<Schemas['AdminMediaSummaryList']>(ADMIN_PATHS.adminMedia, query as QueryParams, options)
+}
+
+/** 管理端素材预览签名地址：仅 APPROVED 且未隔离未删除的本租户媒体可签（学生端属主语义不变）。 */
+export function getAdminMediaDownloadUrl(mediaId: string, options?: RequestOptions): Promise<Schemas['MediaDownloadUrl']> {
+  return apiClient.get<Schemas['MediaDownloadUrl']>(ADMIN_PATHS.adminMediaDownloadUrl(mediaId), undefined, options)
+}
+
+/**
+ * 管理端审核预览签名地址：不限 APPROVED——待审/已拒/隔离的本租户媒体在审核语境下可看
+ * （产品 2026-10-08 拍板）；每次签发由服务端写 media.audit-preview 审计（拒绝也留痕）。
+ */
+export function getAdminMediaAuditUrl(mediaId: string, options?: RequestOptions): Promise<Schemas['AdminMediaAuditUrl']> {
+  return apiClient.get<Schemas['AdminMediaAuditUrl']>(ADMIN_PATHS.adminMediaAuditUrl(mediaId), undefined, options)
 }
 
 export function appendPageDraft(pageId: string, body: Schemas['PageDraftAppendRequest'], options?: RequestOptions): Promise<Schemas['PageDraft']> {

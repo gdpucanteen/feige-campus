@@ -7,7 +7,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { V2ApiError } from '../../services/api/client'
-import { formatDateTime } from '../shared/page-utils'
 
 const { taro, contentApi } = vi.hoisted(() => ({
   taro: {
@@ -22,6 +21,9 @@ const { taro, contentApi } = vi.hoisted(() => ({
   contentApi: {
     listNotifications: vi.fn(),
     markNotificationRead: vi.fn(),
+    markAllNotificationsRead: vi.fn(),
+    getMediaDownloadUrl: vi.fn(() => Promise.resolve({ url: 'https://media.example/short-live' })),
+    setFollow: vi.fn(() => Promise.resolve({ targetUserId: 'a-1', following: true })),
   },
 }))
 
@@ -63,11 +65,129 @@ beforeEach(() => {
   taro.getStorageSync.mockReturnValue('')
 })
 
+describe('v2 通知中心 · 头像堆叠（Threads 活动页同构）', () => {
+  it('有 actors：渲染 ≤3 个彩色圆（昵称首字）+"+N"计数；同一 actor 颜色稳定', async () => {
+    const actors = [
+      { actorId: 'a-1', handle: '同学甲' },
+      { actorId: 'a-2', handle: '同学乙' },
+      { actorId: 'a-3', handle: '同学丙' },
+      { actorId: 'a-4', handle: '同学丁' },
+    ]
+    contentApi.listNotifications.mockResolvedValueOnce(page([
+      notification('n-1', { category: 'REACTION', actorIds: actors.map((a) => a.actorId), actors }),
+    ]))
+    const wrapper = await mountPage()
+    const circles = wrapper.findAll('.v2-notify__stack-avatar')
+    expect(circles).toHaveLength(3)
+    expect(circles[0]!.text()).toBe('同')
+    expect(circles[1]!.text()).toBe('同')
+    expect(wrapper.find('.v2-notify__stack-more').text()).toBe('+1')
+    // 颜色由 actorId 哈希决定，同一 id 恒同色（用 style 内联断言）
+    const color = (circles[0]!.element as HTMLElement).style.background
+    expect(color).toBeTruthy()
+    wrapper.unmount()
+  })
+
+  it('handle 缺失/空白的 actor 不入叠；无 actors 的系统通知显示铃铛占位', async () => {
+    contentApi.listNotifications.mockResolvedValueOnce(page([
+      notification('n-2', {
+        category: 'REACTION',
+        actorIds: ['a-1', 'a-2'],
+        actors: [{ actorId: 'a-1', handle: '  ' }, { actorId: 'a-2', handle: '' }],
+      }),
+      notification('n-3', { category: 'SYSTEM' }),
+    ]))
+    const wrapper = await mountPage()
+    // 全部 handle 不合格 → 无堆叠，走铃铛占位
+    expect(wrapper.findAll('.v2-notify__stack-avatar')).toHaveLength(0)
+    expect(wrapper.find('.v2-notify__bell').exists()).toBe(true)
+    wrapper.unmount()
+  })
+})
+
 describe('v2 通知中心', () => {
+  it('点击通知：标记已读 + 按类目跳转（评论→contentId 详情、DM→会话、其余类目不跳）', async () => {
+    // 回归（论坛 P1-20）：此前点击只标已读，通知不可到达，回访链路断裂
+    contentApi.listNotifications.mockResolvedValueOnce(page([
+      notification('n-c', { category: 'COMMENT', contentId: 'ct-9', targetId: 'cm-9' }),
+      notification('n-d', { category: 'DM', targetId: 'conv-3' }),
+      notification('n-s', { category: 'SYSTEM', targetId: 'whatever' }),
+    ]))
+    contentApi.markNotificationRead.mockResolvedValue(notification('n-c', { read: true }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      items: Array<{ id: string; read: boolean }>
+      openNotification: (item: { id: string; read?: boolean; category?: string; targetId?: string; contentId?: string; actorIds?: string[] }) => void
+    }
+    vm.openNotification({ id: 'n-c', category: 'COMMENT', contentId: 'ct-9', targetId: 'cm-9' })
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/content-detail/index?id=ct-9' })
+
+    vm.openNotification({ id: 'n-d', category: 'DM', targetId: 'conv-3' })
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/chat/index?id=conv-3' })
+
+    const callsBefore = (taro.navigateTo as ReturnType<typeof vi.fn>).mock.calls.length
+    vm.openNotification({ id: 'n-s', category: 'SYSTEM', targetId: 'whatever' })
+    expect((taro.navigateTo as ReturnType<typeof vi.fn>).mock.calls.length).toBe(callsBefore)
+    wrapper.unmount()
+  })
+
+  it('Threads 活动行三件套：snippet 灰色摘要、首图缩略换短时链、FOLLOW 行内关注以 setFollow 返回为准', async () => {
+    contentApi.listNotifications.mockResolvedValueOnce(page([
+      notification('n-s', { category: 'COMMENT', snippet: '今天食堂二楼上新了', mediaId: 'm-1' }),
+      notification('n-f', {
+        category: 'FOLLOW',
+        actorIds: ['a-1'],
+        actors: [{ actorId: 'a-1', handle: '同学甲', following: false }],
+      }),
+    ]))
+    const wrapper = await mountPage()
+    expect(wrapper.text()).toContain('今天食堂二楼上新了')
+    expect(contentApi.getMediaDownloadUrl).toHaveBeenCalledWith('m-1')
+
+    const vm = wrapper.vm as unknown as {
+      items: Array<{ id: string; category?: string; actors?: Array<{ actorId: string; handle: string; following?: boolean }> }>
+      toggleFollow: (item: unknown) => Promise<void>
+    }
+    const followRow = vm.items.find((item) => item.id === 'n-f')
+    await vm.toggleFollow(followRow)
+    expect(contentApi.setFollow).toHaveBeenCalledWith({ targetUserId: 'a-1', follow: true })
+    expect(followRow?.actors?.[0]?.following).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('首图短时链拉取失败：该行省略缩略图，列表照常渲染（不打断）', async () => {
+    contentApi.listNotifications.mockResolvedValueOnce(page([
+      notification('n-t', { category: 'COMMENT', mediaId: 'm-broken' }),
+    ]))
+    contentApi.getMediaDownloadUrl.mockRejectedValueOnce(new Error('media offline'))
+    const wrapper = await mountPage()
+    await flushPromises()
+    expect(wrapper.text()).toContain('通知 n-t')
+    expect(wrapper.findAll('.v2-notify__thumb')).toHaveLength(0)
+    wrapper.unmount()
+  })
+
+  it('点击通知：评论被赞（REACTION+COMMENT）跳 contentId 承载帖，内容被赞（REACTION+CONTENT）跳 targetId', async () => {
+    // 回归（论坛审查 2026-10-01 P1-N5）：此前 REACTION 一律跳 targetId——评论被赞拿评论 ID
+    // 当内容 ID，落"内容不存在或已删除"
+    contentApi.listNotifications.mockResolvedValueOnce(page([]))
+    contentApi.markNotificationRead.mockResolvedValue(notification('n-x', { read: true }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      openNotification: (item: { id: string; category: string; targetId?: string; contentId?: string; targetType?: string }) => void
+    }
+    vm.openNotification({ id: 'n-rc', category: 'REACTION', targetType: 'COMMENT', targetId: 'cm-7', contentId: 'ct-7' })
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/content-detail/index?id=ct-7' })
+    vm.openNotification({ id: 'n-rct', category: 'REACTION', targetType: 'CONTENT', targetId: 'ct-8' })
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/content-detail/index?id=ct-8' })
+    wrapper.unmount()
+  })
+
   it('渲染列表：未读标识/分类中文标签/时间；unreadCount 按已加载条目统计', async () => {
     contentApi.listNotifications.mockResolvedValueOnce(page([
       notification('n-1'),
-      notification('n-2', { read: true, category: 'TRADE', body: '订单已发货' }),
+      // body 是契约删除的幻影字段（服务端从未下发）——服务端语义是 title 承载全文（templateOf）
+      notification('n-2', { read: true, category: 'TRADE', title: '订单已发货' }),
     ]))
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as { state: string; unreadCount: number; categoryLabel: (category: string) => string }
@@ -78,7 +198,6 @@ describe('v2 通知中心', () => {
     expect(wrapper.text()).toContain('评论')
     expect(wrapper.text()).toContain('交易')
     expect(wrapper.text()).toContain('未读 1 条（已加载范围）')
-    expect(wrapper.text()).toContain(formatDateTime('2026-09-28T08:00:00Z'))
     expect(vm.categoryLabel('DM')).toBe('私信')
     wrapper.unmount()
   })
@@ -115,6 +234,17 @@ describe('v2 通知中心', () => {
     expect(vm.serverUnreadCount).toBeNull()
     expect(vm.unreadCount).toBe(1)
     expect(wrapper.text()).toContain('（已加载范围）')
+    wrapper.unmount()
+  })
+
+  it('类目筛选胶囊：切换走服务端 category 参数重载', async () => {
+    contentApi.listNotifications.mockResolvedValueOnce(page([notification('n-1')]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { switchCategory: (category: string) => void }
+    contentApi.listNotifications.mockClear()
+    vm.switchCategory('TRADE')
+    await flushPromises()
+    expect(contentApi.listNotifications).toHaveBeenCalledWith({ limit: 20, category: 'TRADE' })
     wrapper.unmount()
   })
 

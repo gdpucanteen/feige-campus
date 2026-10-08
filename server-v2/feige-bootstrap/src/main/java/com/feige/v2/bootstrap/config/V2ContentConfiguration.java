@@ -18,7 +18,6 @@ import com.feige.v2.content.port.IdempotentCommandRepository;
 import com.feige.v2.content.port.MediaAccessPort;
 import com.feige.v2.content.port.NotificationMirrorPort;
 import com.feige.v2.content.port.SearchIndexPort;
-import com.feige.v2.content.port.ShareGrantRepository;
 import com.feige.v2.infrastructure.cache.UnconfiguredContentCacheAdapter;
 import com.feige.v2.infrastructure.db.content.JooqAuthorQueryAdapter;
 import com.feige.v2.infrastructure.db.content.JooqCommentThreadQueryAdapter;
@@ -27,7 +26,6 @@ import com.feige.v2.infrastructure.db.content.JooqContentFactRepository;
 import com.feige.v2.infrastructure.db.content.JooqContentIdempotentCommandRepository;
 import com.feige.v2.infrastructure.db.content.JooqContentNotificationMirrorAdapter;
 import com.feige.v2.infrastructure.db.content.JooqContentRepository;
-import com.feige.v2.infrastructure.db.content.JooqShareGrantRepository;
 import com.feige.v2.infrastructure.search.MySqlMirrorSearchIndexAdapter;
 import com.feige.v2.platform.port.SearchMirrorStore;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
@@ -71,11 +69,6 @@ public class V2ContentConfiguration {
     }
 
     @Bean
-    ShareGrantRepository shareGrantRepository(DSLContext dsl, TimeProvider time) {
-        return new JooqShareGrantRepository(dsl, time);
-    }
-
-    @Bean
     AccessPolicyRepository accessPolicyRepository(DSLContext dsl) {
         return new JooqContentAccessPolicyRepository(dsl);
     }
@@ -105,6 +98,13 @@ public class V2ContentConfiguration {
         return new JooqContentIdempotentCommandRepository(dsl, cipher, time, retention);
     }
 
+    /** 幂等记录保留期回收调度（论坛 P1-14）：保留期只写不回收会让表无界增长。 */
+    @Bean
+    com.feige.v2.bootstrap.event.ContentIdempotencyPurgeWorker contentIdempotencyPurgeWorker(
+            IdempotentCommandRepository idempotentCommandRepository) {
+        return new com.feige.v2.bootstrap.event.ContentIdempotencyPurgeWorker(idempotentCommandRepository);
+    }
+
     @Bean
     NotificationMirrorPort notificationMirrorPort(DSLContext dsl) {
         return new JooqContentNotificationMirrorAdapter(dsl);
@@ -121,8 +121,8 @@ public class V2ContentConfiguration {
             prefix = "feige.v2.cache", name = "enabled", havingValue = "true")
     ContentCachePort redisContentCachePort(
             org.springframework.data.redis.core.StringRedisTemplate redis,
-            com.fasterxml.jackson.databind.ObjectMapper mapper) {
-        return new com.feige.v2.infrastructure.cache.RedisContentCacheAdapter(redis, mapper.copy());
+            tools.jackson.databind.json.JsonMapper mapper) {
+        return new com.feige.v2.infrastructure.cache.RedisContentCacheAdapter(redis, mapper.rebuild().build());
     }
 
     /**
@@ -147,11 +147,13 @@ public class V2ContentConfiguration {
      * MySQL 镜像（{@code search_document_content} 是事实源，写路径先镜像后索引事件），由
      * {@link MySqlMirrorSearchIndexAdapter} 复用平台侧带策略过滤的镜像 SQL 召回——绝不返回
      * 空列表把"没配置"伪装成"搜不到"。ES 接入后由 ES 侧 {@code SearchPort} 承担召回，
-     * 镜像退为重建事实源（IndexBuildRun 全量重建）。
+     * 镜像退为重建事实源（IndexBuildRun 全量重建）。热度分经 {@code ContentEngagementQuery}
+     * 在 upsert 时点算（论坛审查 Phase 2：此前恒 0，分数排序名存实亡）。
      */
     @Bean
-    SearchIndexPort searchIndexPort(SearchMirrorStore mirror) {
-        return new MySqlMirrorSearchIndexAdapter(mirror);
+    SearchIndexPort searchIndexPort(SearchMirrorStore mirror, org.jooq.DSLContext dsl) {
+        return new MySqlMirrorSearchIndexAdapter(mirror,
+                new com.feige.v2.infrastructure.db.content.JooqContentEngagementQuery(dsl));
     }
 
     /**
@@ -182,15 +184,37 @@ public class V2ContentConfiguration {
 
     // ---------------------------------------------------------------- 组装
 
+    /**
+     * 内容运行参数从设置中心解析（B5）：页大小/缓存 TTL/摘要长度/分享 TTL 等 7 键不再钉死
+     * productionDefaults。B5 二期起为供给器语义：每次取值读 ForumSettingsService 当前缓存，
+     * admin 保存即生效，不再需要重启（与 social 侧同语义）。
+     */
     @Bean
-    ContentPolicyConfiguration contentPolicyConfiguration() {
-        return ContentPolicyConfiguration.productionDefaults();
+    java.util.function.Supplier<com.feige.v2.content.config.ContentPolicyConfiguration> contentPolicyConfiguration(
+            com.feige.v2.platform.operation.ForumSettingsService forumSettings) {
+        return () -> {
+            var values = forumSettings.current().values();
+            return new com.feige.v2.content.config.ContentPolicyConfiguration(
+                    com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
+                            com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_DEFAULT_PAGE_SIZE),
+                    com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
+                            com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_MAX_PAGE_SIZE),
+                    com.feige.v2.platform.operation.ForumSettingRegistry.durationMinutes(values,
+                            com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_CACHE_TTL_MINUTES),
+                    com.feige.v2.platform.operation.ForumSettingRegistry.durationMinutes(values,
+                            com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_LIST_CACHE_TTL_MINUTES),
+                    com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
+                            com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_SEARCH_EXCERPT_CODE_POINTS),
+                    com.feige.v2.platform.operation.ForumSettingRegistry.durationDays(values,
+                            com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_DEFAULT_SHARE_TTL_DAYS),
+                    com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
+                            com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_COMMENT_PAGE_SIZE));
+        };
     }
 
     @Bean
     ContentConfiguration.PortBundle contentPorts(ContentRepository contents,
                                                  ContentFactRepository facts,
-                                                 ShareGrantRepository shareGrants,
                                                  AccessPolicyRepository policies,
                                                  AuthorQueryPort authors,
                                                  CommentThreadQueryPort commentThreads,
@@ -201,7 +225,7 @@ public class V2ContentConfiguration {
                                                  MediaAccessPort media,
                                                  DomainEventPublisher events,
                                                  TimeProvider time) {
-        return new ContentConfiguration.PortBundle(contents, facts, shareGrants, policies, authors, commentThreads,
+        return new ContentConfiguration.PortBundle(contents, facts, policies, authors, commentThreads,
                 idempotency, notifications, cache, searchIndex, media, events, time);
     }
 
@@ -211,7 +235,7 @@ public class V2ContentConfiguration {
      * "写完自己回读"就绕过了写侧的失效逻辑。
      */
     @Bean
-    ContentConfiguration.ContentServices contentServices(ContentPolicyConfiguration settings,
+    ContentConfiguration.ContentServices contentServices(java.util.function.Supplier<com.feige.v2.content.config.ContentPolicyConfiguration> settings,
                                                          ContentConfiguration.PortBundle ports,
                                                          UnitOfWork unitOfWork,
                                                          ObjectProvider<V2Metrics> metrics) {
@@ -220,13 +244,63 @@ public class V2ContentConfiguration {
     }
 
     @Bean
-    ContentApplicationService contentApplicationService(ContentConfiguration.ContentServices services) {
-        return services.contents();
+    ContentApplicationService contentApplicationService(ContentConfiguration.ContentServices services,
+            com.feige.v2.content.port.TopicQueryPort topicQueryPort,
+            com.feige.v2.content.port.PollVoteRepository pollVoteRepository) {
+        ContentApplicationService contents = services.contents();
+        contents.setTopicQueryPort(topicQueryPort);
+        contents.setPollVoteRepository(pollVoteRepository);
+        return contents;
+    }
+
+    /** 定时发布到期扫描（过审持有模型）：多副本重复扫描由 applyScheduledPublish 的 CAS 裁决。 */
+    @Bean
+    com.feige.v2.bootstrap.event.ContentScheduledPublishDispatcher contentScheduledPublishDispatcher(
+            ContentApplicationService contents,
+            @org.springframework.beans.factory.annotation.Value(
+                    "${feige.v2.content.scheduled-publish.batch-size:50}") int batchSize) {
+        return new com.feige.v2.bootstrap.event.ContentScheduledPublishDispatcher(
+                com.feige.v2.bootstrap.event.ContentScheduledPublishDispatcher.ScheduledPublishes.of(contents),
+                batchSize);
     }
 
     @Bean
-    ContentOutletService contentOutletService(ContentConfiguration.ContentServices services) {
-        return services.outlets();
+    ContentOutletService contentOutletService(ContentConfiguration.ContentServices services,
+            com.feige.v2.content.port.BlockVisibilityPort blockVisibility,
+            com.feige.v2.content.port.TopicQueryPort topicQueryPort,
+            com.feige.v2.content.port.PollVoteRepository pollVoteRepository) {
+        ContentOutletService outlets = services.outlets();
+        outlets.setBlockVisibilityPort(blockVisibility);
+        outlets.setTopicQueryPort(topicQueryPort);
+        outlets.setPollVoteRepository(pollVoteRepository);
+        return outlets;
+    }
+
+    /** 投票事实（V57）：content_poll_vote 直查；应用服务与出口共享同一实现实例。 */
+    @Bean
+    com.feige.v2.content.port.PollVoteRepository pollVoteRepository(org.jooq.DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.content.JooqPollVoteRepository(dsl);
+    }
+
+    /** V55 列表出口拉黑过滤：直查 social 的 user_block 表（content 侧只认端口）。 */
+    @Bean
+    com.feige.v2.content.port.BlockVisibilityPort blockVisibilityPort(org.jooq.DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.social.JooqBlockVisibilityAdapter(dsl);
+    }
+
+    /** 话题系统 v1 读路径：topic/content_topic 直查 + 复用共享的列表出口。 */
+    @Bean
+    com.feige.v2.content.application.TopicQueryService topicQueryService(
+            com.feige.v2.content.port.TopicQueryPort topicQueryPort,
+            ContentOutletService contentOutletService,
+            java.util.function.Supplier<com.feige.v2.content.config.ContentPolicyConfiguration> settings) {
+        return new com.feige.v2.content.application.TopicQueryService(topicQueryPort,
+                contentOutletService, settings);
+    }
+
+    @Bean
+    com.feige.v2.content.port.TopicQueryPort topicQueryPort(org.jooq.DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.content.JooqTopicQueryAdapter(dsl);
     }
 
     /** 交付层需要单独做判定时（如新出口接入检查）只允许复用这份实例，不得自行 new。 */

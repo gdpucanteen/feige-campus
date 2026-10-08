@@ -37,6 +37,9 @@ public interface PageTemplateRepository {
 
     List<PageModel.Revision> revisions(PublicId templateId, int limit);
 
+    /** 修订线元数据（不含 schema 解密），最新在前。 */
+    List<PageModel.RevisionSummary> revisionSummaries(PublicId templateId, int limit);
+
     boolean appendRelease(PageModel.Release release);
 
     Optional<PageModel.Release> release(PublicId releaseId);

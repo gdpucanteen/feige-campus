@@ -3,9 +3,9 @@ package com.feige.v2.infrastructure.db.money;
 import java.util.Map;
 import java.util.Objects;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.SerializationFeature;
 
 /**
  * {@code payment_order.checkout_params} 列的编解码（TEXT JSON，键排序保证同一份参数
@@ -14,8 +14,9 @@ import com.fasterxml.jackson.databind.SerializationFeature;
  */
 public final class CheckoutParamsCodec {
 
-    private static final ObjectMapper MAPPER = new ObjectMapper()
-            .enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS);
+    private static final JsonMapper MAPPER = JsonMapper.builder()
+            .enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)
+            .build();
 
     private CheckoutParamsCodec() {
     }
@@ -26,7 +27,7 @@ public final class CheckoutParamsCodec {
         }
         try {
             return MAPPER.writeValueAsString(params);
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             throw new IllegalStateException("收银台参数序列化失败", ex);
         }
     }
@@ -37,10 +38,10 @@ public final class CheckoutParamsCodec {
         }
         try {
             Map<String, String> parsed = MAPPER.readValue(json,
-                    new com.fasterxml.jackson.core.type.TypeReference<Map<String, String>>() {
+                    new tools.jackson.core.type.TypeReference<Map<String, String>>() {
                     });
             return parsed == null ? Map.of() : Map.copyOf(parsed);
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             throw new IllegalStateException("checkout_params 列不是合法 JSON 对象，疑似数据损坏", ex);
         }
     }

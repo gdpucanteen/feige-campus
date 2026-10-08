@@ -44,6 +44,7 @@ const { taro, trade, mediaApi } = vi.hoisted(() => ({
     listErrandOrders: vi.fn(),
     listOpenErrandOrders: vi.fn(),
     openErrandDispute: vi.fn(),
+    payErrandOrder: vi.fn(),
     pickupErrandOrder: vi.fn(),
     recordErrandContactEvent: vi.fn(),
     regenerateErrandReceiptCode: vi.fn(),
@@ -1132,6 +1133,71 @@ describe('v2 跑腿订单页 · ?id= 详情（GET /errand/orders/{id}）', () =>
     expect(vm.feedback).toBe('接单成功')
     expect(vm.heartbeatRunning('eo-1')).toBe(true)
     vm.stopAllHeartbeats()
+    wrapper.unmount()
+  })
+})
+
+describe('v2 跑腿订单页 · 发布者去支付（UNPAID 支付意图）', () => {
+  interface PayVm {
+    publisherOrders: Array<Record<string, unknown>>
+    handlePay: (order: Record<string, unknown>) => Promise<void>
+    feedback: string
+    actionOk: boolean
+    feedbackOrderId: string
+  }
+
+  function unpaidOrder(): Record<string, unknown> {
+    return { id: 'eo-pay-1', state: 'UNPAID', publisher: { authorId: 'u-1' } }
+  }
+
+  async function mountWithUnpaid(): Promise<{ wrapper: VueWrapper<unknown>; vm: PayVm }> {
+    const mod = await import('./index.vue')
+    const wrapper = mount(mod.default, { global: { config: { warnHandler: () => undefined } } })
+    await flushPromises()
+    const vm = wrapper.vm as unknown as PayVm
+    vm.publisherOrders.push(unpaidOrder())
+    await flushPromises()
+    return { wrapper, vm }
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    taro.getStorageSync.mockReturnValue('')
+    taro.getLocation.mockResolvedValue({ latitude: 30.6, longitude: 104.0, accuracy: 20 })
+  })
+
+  it('发起支付成功：payErrandOrder 调用后刷新订单并给正向反馈', async () => {
+    const { wrapper, vm } = await mountWithUnpaid()
+    trade.payErrandOrder.mockResolvedValue({ id: 'po-1', status: 'PAYING' })
+    trade.getErrandOrder.mockResolvedValue({ ...unpaidOrder(), state: 'UNPAID' })
+    await vm.handlePay(vm.publisherOrders[0] ?? {})
+    expect(trade.payErrandOrder).toHaveBeenCalledWith('eo-pay-1')
+    expect(vm.actionOk).toBe(true)
+    expect(trade.getErrandOrder).toHaveBeenCalledWith('eo-pay-1')
+    wrapper.unmount()
+  })
+
+  it('渠道未装配 503：如实提示"托管支付渠道尚未接入"，不伪装成功', async () => {
+    const { wrapper, vm } = await mountWithUnpaid()
+    trade.payErrandOrder.mockRejectedValue(new V2ApiError({
+      code: 'CAPABILITY_NOT_CONFIGURED', number: 10_008, httpStatus: 503,
+      message: '该能力未在当前环境配置', traceId: 't', retryable: false, details: {}, envelope: true,
+    }))
+    await vm.handlePay(vm.publisherOrders[0] ?? {})
+    expect(vm.actionOk).toBe(false)
+    expect(vm.feedback).toContain('托管支付渠道尚未接入')
+    wrapper.unmount()
+  })
+
+  it('状态已变化 409：提示刷新查看最新状态', async () => {
+    const { wrapper, vm } = await mountWithUnpaid()
+    trade.payErrandOrder.mockRejectedValue(new V2ApiError({
+      code: 'TRADE_STATE_TRANSITION_DENIED', number: 10_409, httpStatus: 409,
+      message: '订单当前不可支付', traceId: 't', retryable: false, details: {}, envelope: true,
+    }))
+    await vm.handlePay(vm.publisherOrders[0] ?? {})
+    expect(vm.actionOk).toBe(false)
+    expect(vm.feedback).toContain('订单状态已变化')
     wrapper.unmount()
   })
 })

@@ -1,0 +1,123 @@
+/**
+ * 认证页微信无感登陆分支用例（V56）：NEED_PHONE → 亮出手机号授权按钮；
+ * 授权回调携 phoneCode + fresh jsCode 重发 session 并落令牌；失败静默回落账密表单。
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import type { VueWrapper } from '@vue/test-utils'
+
+const { taro, identity, client, V2ApiErrorStub } = vi.hoisted(() => {
+  class V2ApiError extends Error {
+    code: string
+    httpStatus: number
+    constructor(init: { code: string; httpStatus: number; message: string }) {
+      super(init.message)
+      this.code = init.code
+      this.httpStatus = init.httpStatus
+    }
+  }
+  return {
+    taro: {
+      getCurrentInstance: vi.fn(() => ({ router: { params: {} } })),
+      getStorageSync: vi.fn(() => ''),
+      setStorageSync: vi.fn(),
+      removeStorageSync: vi.fn(),
+      showToast: vi.fn(),
+      showModal: vi.fn(),
+      navigateTo: vi.fn(),
+      login: vi.fn(),
+    },
+    identity: {
+      login: vi.fn(),
+      wechatSession: vi.fn(),
+      logout: vi.fn(),
+      me: vi.fn(),
+      register: vi.fn(),
+      submitVerification: vi.fn(),
+      reissueVerificationEvidenceUploadUrl: vi.fn(),
+      myVerification: vi.fn(),
+      IDENTITY_PATHS: { wechatSession: '/api/v2/auth/wechat/session' },
+    },
+    client: {
+      V2ApiError,
+      apiClient: { clearCache: vi.fn() },
+      createTaroTokenStore: vi.fn(() => ({
+        getAccessToken: vi.fn(() => ''),
+        saveTokens: vi.fn(),
+        clear: vi.fn(),
+      })),
+    },
+    V2ApiErrorStub: V2ApiError,
+  }
+})
+
+vi.mock('@tarojs/taro', () => ({ default: taro }))
+vi.mock('../../services/api/identity', () => identity)
+vi.mock('../../services/api/client', () => client)
+
+async function mountPage(): Promise<VueWrapper<unknown>> {
+  const mod = await import('./index.vue')
+  const wrapper = mount(mod.default, {
+    global: { config: { warnHandler: () => undefined } },
+  })
+  await flushPromises()
+  return wrapper
+}
+
+type AuthVm = {
+  state: string
+  wechatNeedPhone: boolean
+  silentWechatLogin: () => Promise<void>
+  onWechatPhone: (event: { detail?: { code?: string } }) => Promise<void>
+}
+
+describe('认证页 · 微信无感登陆分支（V56）', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    taro.getStorageSync.mockReturnValue('')
+  })
+
+  it('NEED_PHONE：wechatNeedPhone 置位（亮手机号授权按钮），表单仍可用', async () => {
+    identity.wechatSession.mockRejectedValue(new V2ApiErrorStub({
+      code: 'AUTH_WECHAT_NEED_PHONE', httpStatus: 409,
+      message: '微信新客需授权手机号完成注册',
+    }))
+    taro.login.mockResolvedValue({ code: 'wx-code-1' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as AuthVm
+    await vm.silentWechatLogin()
+    expect(identity.wechatSession).toHaveBeenCalledTimes(1)
+    expect(vm.wechatNeedPhone).toBe(true)
+    expect(vm.state).not.toBe('error')
+    wrapper.unmount()
+  })
+
+  it('手机号授权回调：fresh jsCode + phoneCode 重发，令牌落库进会话', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as AuthVm
+    identity.me.mockResolvedValue({ userId: 'u-9', displayName: '小澈' })
+    identity.wechatSession.mockResolvedValue({
+      accessToken: 'at', refreshToken: 'rt', tokenType: 'Bearer', expiresInSeconds: 900,
+      tenantId: '1', tenantVersion: 1, session: { sessionId: 's-1', status: 'ACTIVE' }, state: 'REGISTER',
+    })
+    taro.login.mockResolvedValue({ code: 'wx-code-2' })
+    await vm.onWechatPhone({ detail: { code: 'phone-code-9' } })
+    await flushPromises()
+    expect(identity.wechatSession).toHaveBeenCalledWith('wx-code-2', 'phone-code-9', { skipRetry: true })
+    expect(vm.state).toBe('success')
+  })
+
+  it('渠道未配置 503 等失败：静默回落账密表单，不阻塞登录', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as AuthVm
+    identity.wechatSession.mockRejectedValue(new V2ApiErrorStub({
+      code: 'CAPABILITY_NOT_CONFIGURED', httpStatus: 503,
+      message: '微信登陆渠道未配置',
+    }))
+    taro.login.mockResolvedValue({ code: 'wx-code-3' })
+    await vm.silentWechatLogin()
+    expect(vm.wechatNeedPhone).toBe(false)
+    expect(vm.state).not.toBe('error')
+    wrapper.unmount()
+  })
+})

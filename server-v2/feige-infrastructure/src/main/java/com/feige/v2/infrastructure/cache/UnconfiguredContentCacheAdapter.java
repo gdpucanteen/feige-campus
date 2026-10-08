@@ -16,6 +16,10 @@ import org.slf4j.LoggerFactory;
  * <p>为什么读路径也要抛而不是返回 empty：返回 empty 会让"看起来能跑"的系统在没有 Redis
  * 的环境里静默退化成零缓存——热点学校的信息流每次都穿透到 MySQL，限流与慢查询告警
  * 都会对着一台毫无防备的数据库打。宁可显式 503 说清"该能力未配置"。
+ * <b>2026-09-30 起读侧的最终口径变了（论坛 P1-11）</b>：{@code ContentOutletService} 的详情
+ * 读路径把本类的 {@code CAPABILITY_NOT_CONFIGURED} 翻译成"跳过缓存直查库"的显式降级
+ * （WARN 一次 + 穿透可观测），出厂配置下详情页不再 503；本类的拒绝语义不变，
+ * 其余出口（列表/搜索不经缓存）与真 Redis 错误不受影响。
  *
  * <p>{@link #evict} 是唯一的例外（照 {@code schedulePurge} 先例）：被驱逐的 key 从未被写入过
  * （{@link #put} 抛错），驱逐是安全空操作，不需要为它阻断策略变更流程。

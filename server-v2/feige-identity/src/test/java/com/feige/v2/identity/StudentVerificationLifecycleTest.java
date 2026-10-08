@@ -95,8 +95,10 @@ class StudentVerificationLifecycleTest {
         assertThat(revoked.verifiedAt()).isEqualTo(approved.verifiedAt());
         assertThat(harness.evidence.purgeSchedule()).hasSize(1);
         assertThat(harness.events.countOf(EventKind.STUDENT_VERIFICATION_CHANGED)).isEqualTo(3);
-        // 多出的那条来自 @BeforeEach 里启用策略本身。
-        assertThat(harness.events.countOf(EventKind.ACCESS_POLICY_CHANGED)).isEqualTo(4);
+        // 认证变化不再重发全校 ACCESS_POLICY_CHANGED（论坛审查 2026-10-01 P1-N2）：
+        // 唯一的一条来自 @BeforeEach 里启用策略本身。逐学生全校广播会驱动消费侧重索引
+        // 整个学校并作废全校分享令牌，属于把"一个读者类别变了"放大成"全校事件"。
+        assertThat(harness.events.countOf(EventKind.ACCESS_POLICY_CHANGED)).isEqualTo(1);
         assertThat(harness.audit.withAction("verification.revoke")).hasSize(1);
     }
 

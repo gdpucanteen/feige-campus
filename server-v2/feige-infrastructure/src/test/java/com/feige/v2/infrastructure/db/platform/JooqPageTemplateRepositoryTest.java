@@ -157,19 +157,20 @@ class JooqPageTemplateRepositoryTest {
     }
 
     @Test
-    @DisplayName("repointPublished：新 release + 模板指针版本 CAS + 旧 release 标 ROLLED_BACK；指针冲突即中止")
+    @DisplayName("repointPublished：模板指针版本 CAS + 旧 release 标 ROLLED_BACK（发布行由发布流程预建）；指针冲突即中止")
     void repointPublishedSteps() {
         PageModel.Release newRelease = PageModel.Release.pending(releaseId, 7L, templateId, 2, authorId);
 
+        // 对齐 2f606127：repointPublished 移除重复 appendRelease 后为两步——模板指针 CAS、旧 release 置 ROLLED_BACK
+        db.enqueueUpdateCount(1);
         db.enqueueUpdateCount(1);
         assertThat(repository.repointPublished(newRelease, supersededId, 4L)).isTrue();
-        assertThat(db.executed()).hasSize(3);
-        assertThat(db.at(1).wherePart()).contains("`version` = ?").contains("`tenant_id` = ?");
-        assertThat(db.at(1).bindings()).contains(4L);
-        assertThat(db.at(2).wherePart()).contains("`state` = ?");
+        assertThat(db.executed()).hasSize(2);
+        assertThat(db.at(0).wherePart()).contains("`version` = ?").contains("`tenant_id` = ?");
+        assertThat(db.at(0).bindings()).contains(4L);
+        assertThat(db.at(1).wherePart()).contains("`state` = ?");
 
-        // 指针 CAS 失败：两步后中止，不再标记 ROLLED_BACK。
-        // 第一步是 INSERT（release 行），0 必须喂给第二步的指针 UPDATE 而不是被 INSERT 吃掉。
+        // 指针 CAS 失败：模板指针更新成功（1）后指针 UPDATE 0 行即中止，不再标记 ROLLED_BACK。
         int executedBefore = db.executed().size();
         db.enqueueUpdateCount(1);
         db.enqueueUpdateCount(0);

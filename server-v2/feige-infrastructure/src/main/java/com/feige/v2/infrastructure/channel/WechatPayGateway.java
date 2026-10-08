@@ -23,8 +23,8 @@ import java.util.Objects;
 import java.util.SplittableRandom;
 import java.util.zip.GZIPInputStream;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
@@ -111,7 +111,7 @@ public final class WechatPayGateway implements PaymentGatewayPort {
     private final WechatPayV3Crypto crypto;
     private final HttpTransport transport;
     private final TimeProvider time;
-    private final ObjectMapper mapper;
+    private final JsonMapper mapper;
     private final String appId;
     private final String notifyUrl;
     private final String refundNotifyUrl;
@@ -127,7 +127,7 @@ public final class WechatPayGateway implements PaymentGatewayPort {
         this.crypto = Objects.requireNonNull(crypto, "crypto");
         this.transport = Objects.requireNonNull(transport, "transport");
         this.time = Objects.requireNonNull(time, "time");
-        this.mapper = new ObjectMapper();
+        this.mapper = new JsonMapper();
         this.appId = requireText(appId, "appId");
         this.notifyUrl = requireText(notifyUrl, "notifyUrl");
         this.refundNotifyUrl = refundNotifyUrl == null || refundNotifyUrl.isBlank() ? null : refundNotifyUrl.trim();

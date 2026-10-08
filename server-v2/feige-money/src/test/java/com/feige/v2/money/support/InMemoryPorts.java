@@ -442,6 +442,19 @@ public final class InMemoryPorts {
             return result;
         }
 
+        @Override
+        public synchronized List<PaymentOrder> findLiveByBiz(long tenantId, String bizType, PublicId bizId) {
+            List<PaymentOrder> result = new ArrayList<>();
+            for (PaymentOrder order : orders.values()) {
+                boolean sameBiz = order.tenantId() == tenantId && bizType.equals(order.bizType())
+                        && order.bizId() != null && order.bizId().equals(bizId);
+                if (sameBiz && !order.state().isFinal()) {
+                    result.add(order);
+                }
+            }
+            return result;
+        }
+
         /**
          * 与 {@code JooqPaymentOrderRepository.findByUser} 同语义：租户 + 用户两个谓词，
          * 按 ID（UUIDv7 即创建序）倒序，游标是上一页最后一条的订单号且只取比它更老的记录，

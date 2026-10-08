@@ -218,6 +218,13 @@ public class WalletApplicationService {
     private WithdrawalResult rejectWithdrawalInTx(PublicId withdrawalId, String reason, PublicId operatorId) {
         SettlementRecord record = settlements.requireById(withdrawalId);
         requireWithdrawal(record);
+        // 状态前置断言（D-B15-003）：只在 PENDING 上驳回。落解冻分录之前就拦下越态请求，
+        // 而不是先动账、再让聚合在 save 时拒绝——事务回滚能兜住资金，但那时报出的
+        // LEDGER_INSUFFICIENT_BALANCE 会把人工排查引向余额而非状态机。
+        if (record.state() != SettlementRecord.State.PENDING) {
+            throw ErrorCode.SETTLEMENT_NOT_ELIGIBLE.of("提现 " + withdrawalId + " 状态 " + record.state()
+                    + " 不可驳回（只有 PENDING 可以驳回）");
+        }
         Instant now = time.now();
         LedgerAccount wallet = requireWalletAccount(record.tenantId(), record.payerAccountId(), record.amount());
         ledger.post(record.businessEventId() + ":unfreeze", record.tenantId(),

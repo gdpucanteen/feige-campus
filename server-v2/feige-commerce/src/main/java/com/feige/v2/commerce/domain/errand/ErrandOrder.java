@@ -524,6 +524,32 @@ public record ErrandOrder(
     }
 
     /**
+     * 骑手中转交接（6.1）：双方在 {@code errand_handoff} 上确认后，把订单换到承接骑手名下。
+     * 只允许在 ACCEPTED/PICKED_UP 两个阶段交接——送达之后骑手事实已进入完成/争议链路，换人不重放；
+     * 不能交给发布者本人（与接单同一条反作弊不变量），也不能"交接给自己"。
+     *
+     * <p>授权口径：聚合层面要求执行者必须是管理员或系统执行者——发起（原骑手）与承接（新骑手）
+     * 的当事人资格由应用服务在交接行上校验，聚合只在双方事实齐备后落子，避免"任何持身份者
+     * 都能改写履约人"。{@code timeline.acceptedAt} 保留原值：接单时刻是发布者等待的事实，
+     * 不因换人而重置。版本 +1，旧骑手失权由"rider_id 不再是 from_rider"自然成立。
+     */
+    public ErrandOrder transferTo(PublicId newRiderId, Supervision actor, ErrandOrderState expectedState,
+                                  long expectVersion) {
+        Objects.requireNonNull(newRiderId, "newRiderId");
+        Objects.requireNonNull(actor, "actor");
+        Invariant.check(orderState() == ErrandOrderState.ACCEPTED || orderState() == ErrandOrderState.PICKED_UP,
+                ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                "只有已接单/已取货的订单可以中转交接（当前 " + orderState() + "）");
+        Invariant.check(!newRiderId.equals(publisherId), ErrorCode.ERRAND_RIDER_NOT_ELIGIBLE,
+                "不能把订单中转给发布者本人");
+        Invariant.check(!newRiderId.equals(riderId), ErrorCode.VALIDATION_FAILED, "中转交接的目标必须是另一位骑手");
+        Invariant.check(actor.executedByAdmin(), ErrorCode.ACCESS_DENIED,
+                "骑手中转交接只能由管理员或系统执行者落账（当事人资格由交接行校验）");
+        requireConditional(expectedState, expectVersion, orderState(), "骑手中转交接");
+        return with(orderState(), paymentState(), settlementState(), funds, fulfillment, newRiderId, actor.at());
+    }
+
+    /**
      * 送达：进入待确认，按快照计算自动完结截止时间。
      * 证据策略已在应用服务按快照核验；这里固化"待确认 + 截止时间"事实。
      */

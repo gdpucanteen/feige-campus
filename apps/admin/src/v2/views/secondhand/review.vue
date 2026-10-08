@@ -1,0 +1,203 @@
+<template>
+  <div class="v2-sh-review">
+    <el-card>
+      <template #header>
+        <div class="v2-sh-review__bar">
+          <span class="v2-sh-review__title">二手商品审核</span>
+          <div>
+            <el-radio-group v-model="stateFilter" :disabled="busy" @change="reload">
+              <el-radio-button value="REVIEWING">待审核</el-radio-button>
+              <el-radio-button value="ON_SALE">在售</el-radio-button>
+              <el-radio-button value="REJECTED">已驳回</el-radio-button>
+              <el-radio-button value="REMOVED">已下架</el-radio-button>
+            </el-radio-group>
+            <el-button :disabled="busy" @click="reload">刷新</el-button>
+          </div>
+        </div>
+      </template>
+
+      <el-alert
+        class="v2-sh-review__note"
+        type="info"
+        :closable="false"
+        title="审核开关在「二手闲置设置」的发布审核组：开启后新发布进入待审核队列。决策恰好一次（并发/重放 409）；每次决策落审核记录与操作审计，驳回理由会展示给卖家。"
+      />
+
+      <div v-if="phase === 'loading'" class="v2-sh-review__phase">加载中…</div>
+      <div v-else-if="phase === 'error'" class="v2-sh-review__phase v2-sh-review__phase--error">
+        <p>{{ errorText }}</p>
+        <el-button @click="reload">重试</el-button>
+      </div>
+      <template v-else>
+        <el-table v-loading="busy" :data="rows">
+          <el-table-column label="商品" min-width="220">
+            <template #default="{ row }">
+              <div class="v2-sh-review__item">
+                <span class="v2-sh-review__item-title">{{ row.title }}</span>
+                <span class="v2-sh-review__item-meta">
+                  {{ (row.priceAmountMinor / 100).toFixed(2) }} 元 · {{ row.conditionLevel }}
+                  <el-tag v-if="row.anonymous" size="small" type="info">匿名</el-tag>
+                </span>
+                <span class="v2-sh-review__item-meta">卖家 {{ row.seller?.handle || row.seller?.authorId }}</span>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column prop="state" label="状态" width="110" />
+          <el-table-column prop="createdAt" label="发布时间" min-width="160" />
+          <el-table-column label="操作" width="200">
+            <template #default="{ row }">
+              <template v-if="row.state === 'REVIEWING'">
+                <el-button size="small" type="primary" :disabled="busy" @click="openDecision(row as ListingRow, 'APPROVE')">
+                  通过上架
+                </el-button>
+                <el-button size="small" type="danger" :disabled="busy" @click="openDecision(row as ListingRow, 'REJECT')">
+                  驳回
+                </el-button>
+              </template>
+              <span v-else class="v2-sh-review__done">已处理</span>
+            </template>
+          </el-table-column>
+        </el-table>
+        <div v-if="nextCursor" class="v2-sh-review__more">
+          <el-button :disabled="busy" @click="loadMore">加载更多</el-button>
+        </div>
+        <el-empty v-if="rows.length === 0 && phase === 'ready'" description="该状态下没有商品" />
+      </template>
+    </el-card>
+  </div>
+</template>
+
+<script setup lang="ts">
+/**
+ * 二手商品审核队列（GET /admin/secondhand/listings + POST .../{id}/review，V43）。
+ * 决策恰好一次在服务端（状态 CAS）；审核说明两种决策都必填（驳回理由展示给卖家）。
+ */
+import { onMounted, ref } from 'vue'
+import { ElMessageBox } from 'element-plus'
+import { listSecondhandReviewQueue, reviewSecondhandListing } from '@/v2/api/admin'
+import { presentError } from '@/v2/views/shared/errors'
+
+type ListingRow = {
+  id: string
+  title: string
+  state: string
+  anonymous?: boolean
+  priceAmountMinor: number
+  conditionLevel: string
+  createdAt?: string
+  seller?: { authorId?: string; handle?: string }
+}
+
+function errorTextOf(cause: unknown, fallback: string): string {
+  return presentError(cause).text || fallback
+}
+
+const phase = ref<'loading' | 'ready' | 'error'>('loading')
+const errorText = ref('')
+const busy = ref(false)
+const stateFilter = ref('REVIEWING')
+const rows = ref<ListingRow[]>([])
+const nextCursor = ref<string | null>(null)
+
+async function reload(): Promise<void> {
+  phase.value = 'loading'
+  errorText.value = ''
+  try {
+    const page = await listSecondhandReviewQueue({ limit: 20, state: stateFilter.value as 'REVIEWING' })
+    rows.value = page.items as unknown as ListingRow[]
+    nextCursor.value = page.nextCursor ?? null
+    phase.value = 'ready'
+  } catch (cause) {
+    phase.value = 'error'
+    errorText.value = errorTextOf(cause, '队列加载失败，请重试')
+  }
+}
+
+async function loadMore(): Promise<void> {
+  if (!nextCursor.value || busy.value) return
+  busy.value = true
+  try {
+    const page = await listSecondhandReviewQueue({
+      limit: 20, cursor: nextCursor.value, state: stateFilter.value as 'REVIEWING',
+    })
+    rows.value = [...rows.value, ...(page.items as unknown as ListingRow[])]
+    nextCursor.value = page.nextCursor ?? null
+  } catch (cause) {
+    await ElMessageBox.alert(errorTextOf(cause, '加载更多失败'), '提示')
+  } finally {
+    busy.value = false
+  }
+}
+
+async function openDecision(row: ListingRow, decision: 'APPROVE' | 'REJECT'): Promise<void> {
+  const title = decision === 'APPROVE' ? '通过上架' : '驳回商品'
+  const placeholder = decision === 'APPROVE' ? '例如：成色与描述一致，通过' : '例如：图片与实物不符'
+  let reason: string
+  try {
+    const result = await ElMessageBox.prompt(
+      `商品「${row.title}」。审核说明将随决策落审计记录${decision === 'REJECT' ? '，并展示给卖家' : ''}。`,
+      title,
+      { inputPlaceholder: placeholder, inputPattern: /^.{4,200}$/, inputErrorMessage: '请填写 4~200 字的审核说明' },
+    )
+    reason = String(result.value ?? '').trim()
+  } catch {
+    return
+  }
+  busy.value = true
+  try {
+    await reviewSecondhandListing(row.id, { decision, reason })
+    await ElMessageBox.alert(decision === 'APPROVE' ? '已通过并上架。' : '已驳回。', '决策完成')
+    await reload()
+  } catch (cause) {
+    await ElMessageBox.alert(errorTextOf(cause, '决策失败，请刷新后重试'), '决策失败')
+  } finally {
+    busy.value = false
+  }
+}
+
+onMounted(() => { void reload() })
+
+defineExpose({ phase, errorText, rows, nextCursor, stateFilter, reload, loadMore, openDecision })
+</script>
+
+<style scoped>
+.v2-sh-review__bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.v2-sh-review__title {
+  font-weight: 600;
+}
+.v2-sh-review__note {
+  margin-bottom: 16px;
+}
+.v2-sh-review__phase {
+  padding: 48px 0;
+  text-align: center;
+}
+.v2-sh-review__phase--error {
+  color: #c0392b;
+}
+.v2-sh-review__item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.v2-sh-review__item-title {
+  font-weight: 600;
+}
+.v2-sh-review__item-meta {
+  color: #888;
+  font-size: 12px;
+}
+.v2-sh-review__done {
+  color: #999;
+  font-size: 12px;
+}
+.v2-sh-review__more {
+  margin-top: 12px;
+  text-align: center;
+}
+</style>

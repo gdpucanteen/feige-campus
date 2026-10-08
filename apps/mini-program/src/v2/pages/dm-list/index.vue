@@ -1,76 +1,230 @@
 <template>
+  <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-dm-list">
-    <view v-if="state === 'loading'" class="v2-dm-list__phase">加载中…</view>
-
-    <view v-else-if="state === 'error'" class="v2-dm-list__phase v2-dm-list__phase--error">
-      <text>{{ errorText }}</text>
-      <button class="v2-dm-list__retry" @tap="load">重试</button>
+    <!-- Threads 式页头：大标题 = tab 名「消息」（2026-10-08 实测 /messages 大标题 + 右上动作位） -->
+    <view class="v2-dm-list__header">
+      <text class="v2-dm-list__title">消息</text>
+      <view class="v2-dm-list__compose feige-press" aria-label="新消息" @tap="openDmNew">
+        <view class="feige-i feige-i-edit-gray v2-dm-list__compose-icon" />
+      </view>
     </view>
 
-    <view v-else-if="state === 'empty'" class="v2-dm-list__phase">暂无私信会话</view>
-
-    <view v-else class="v2-dm-list__content">
-      <view class="v2-dm-list__header">
-        <view>
-          <text class="v2-dm-list__eyebrow">INBOX</text>
-          <text class="v2-dm-list__title">私信</text>
-        </view>
-        <text class="v2-dm-list__hint">点按会话继续聊天</text>
-      </view>
-      <view class="v2-dm-list__list">
+    <!-- Threads /messages 双胶囊页签（收件箱/陌生消息）→ 本项目口径：私信/通知。
+         通知走共享 NotificationsPanel（与独立通知中心页同构），消息列表由此聚合
+         IM 会话 + 点赞/评论等提醒。 -->
+    <view class="v2-dm-list__tabs">
       <view
-        v-for="conversation in conversations"
-        :key="conversation.id"
-        class="v2-dm-list__item"
-        @tap="openChat(conversation.id)"
-      >
-        <view class="v2-dm-list__avatar">
-          <text>{{ initialOf(conversation) }}</text>
+        class="v2-dm-list__tab"
+        :class="{ 'v2-dm-list__tab--on': activeTab === 'dm' }"
+        @tap="switchTab('dm')"
+      ><text>私信</text></view>
+      <view
+        class="v2-dm-list__tab"
+        :class="{ 'v2-dm-list__tab--on': activeTab === 'notify' }"
+        @tap="switchTab('notify')"
+      ><text>通知</text></view>
+    </view>
+
+    <!-- ── 私信页签：收件箱/请求/已隐藏 子页签（Threads 收件箱/陌生消息同型）+ 搜索 + 会话列表 ── -->
+    <template v-if="activeTab === 'dm'">
+      <view class="v2-dm-list__scopes">
+        <view
+          v-for="scope in dmScopes"
+          :key="scope.value"
+          class="v2-dm-list__scope"
+          :class="{ 'v2-dm-list__scope--on': activeScope === scope.value }"
+          @tap="switchScope(scope.value)"
+        ><text>{{ scope.label }}</text></view>
+      </view>
+
+      <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>加载中…</text></view>
+
+      <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
+
+      <view v-else-if="state === 'empty'" class="feige-phase">
+        <view class="feige-empty__icon"><view class="feige-i feige-i-comment-gray v2-dm-list__empty-glyph" /></view>
+        <text class="feige-empty__title">{{ emptyTitle }}</text>
+        <text class="feige-empty__copy">{{ activeScope === 'dm' ? '从内容详情或同学主页都可以发起私信。' : '来自未关注同学的私信会先落在这里。' }}</text>
+      </view>
+
+      <view v-else class="v2-dm-list__content">
+        <!-- Threads 式搜索：仅收件箱（按昵称/预览过滤已加载会话） -->
+        <view v-if="activeScope === 'dm'" class="v2-dm-list__search">
+          <view class="feige-i feige-i-search-gray v2-dm-list__search-glyph" />
+          <input v-model="keyword" class="v2-dm-list__search-input" placeholder="搜索" />
         </view>
-        <view class="v2-dm-list__main">
-          <view class="v2-dm-list__row">
-            <text class="v2-dm-list__peer">{{ conversation.peerHandle || '同学' }}</text>
-            <text class="v2-dm-list__time">{{ formatDateTime(conversation.lastMessageAt) }}</text>
-          </view>
-          <view class="v2-dm-list__row">
-            <text class="v2-dm-list__preview">
-              {{ conversation.blocked ? '会话已屏蔽' : conversation.lastMessagePreview || '（无消息内容）' }}
-            </text>
-            <view v-if="conversation.unreadCount > 0" class="v2-dm-list__unread">
-              <text>{{ unreadLabel(conversation.unreadCount) }}</text>
+        <view class="v2-dm-list__list">
+          <view
+            v-for="conversation in filteredConversations"
+            :key="conversation.id"
+            class="v2-dm-list__item"
+            :class="{ 'v2-dm-list__item--unread': conversation.unreadCount > 0 }"
+            @tap="openChat(conversation.id)"
+          >
+            <view class="feige-avatar feige-avatar--lg">
+              <text>{{ initialOf(conversation) }}</text>
+            </view>
+            <view class="v2-dm-list__main">
+              <view class="v2-dm-list__row">
+                <text class="v2-dm-list__peer">{{ conversation.peerHandle || '同学' }}</text>
+                <text class="v2-dm-list__time">{{ relativeTimeCn(conversation.lastMessageAt) }}</text>
+              </view>
+              <view class="v2-dm-list__row">
+                <text class="v2-dm-list__preview">{{ previewOf(conversation) }}</text>
+                <view v-if="conversation.unreadCount > 0" class="feige-badge feige-badge--unread">
+                  <text>{{ unreadLabel(conversation.unreadCount) }}</text>
+                </view>
+              </view>
+              <!-- 请求态行内动作（Threads requests 口径）：接受 → 移入收件箱；隐藏 → 已隐藏 -->
+              <view v-if="activeScope === 'requests'" class="v2-dm-list__req-actions">
+                <view class="feige-pill v2-dm-list__req-btn feige-press" @tap.stop="acceptRequest(conversation.id)">
+                  <text>接受</text>
+                </view>
+                <view class="feige-pill feige-pill--plain v2-dm-list__req-btn feige-press" @tap.stop="hideRequest(conversation.id)">
+                  <text>隐藏</text>
+                </view>
+              </view>
+              <view v-else-if="activeScope === 'hidden'" class="v2-dm-list__req-actions">
+                <view class="feige-pill feige-pill--plain v2-dm-list__req-btn feige-press" @tap.stop="unhideRequest(conversation.id)">
+                  <text>取消隐藏</text>
+                </view>
+              </view>
             </view>
           </view>
         </view>
-      </view>
 
+        <view v-if="loadingMore" class="feige-more">加载中…</view>
+        <view v-else-if="moreError" class="feige-more feige-more--error">{{ moreError }}</view>
+        <view v-else-if="hasMore" class="feige-more" @tap="loadMore">加载更多</view>
       </view>
+    </template>
 
-      <view v-if="loadingMore" class="v2-dm-list__more">加载中…</view>
-      <view v-else-if="moreError" class="v2-dm-list__more v2-dm-list__more--error">{{ moreError }}</view>
-      <view v-else-if="hasMore" class="v2-dm-list__more" @tap="loadMore">加载更多</view>
+    <!-- ── 通知页签：首开才挂载（不点不拉接口），挂载后常驻（来回切换不丢列表与滚动位）── -->
+    <view v-if="notifyEverOpened" v-show="activeTab === 'notify'" class="v2-dm-list__notify">
+      <NotificationsPanel ref="notifyPanel" />
     </view>
   </view>
 </template>
 
 <script setup lang="ts">
+import { useFontScale } from '../../shared/theme'
+
 /**
- * V2 平行实现：私信会话列表（/api/v2/dm/conversations）。
+ * V2 消息 tab（/api/v2/dm/conversations + 共享通知面板）。
+ * Threads 口径（2026-10-08 实测 /messages）：大标题 + 筛选胶囊页签 + 搜索 + 会话列表；
+ * 本项目 tabBar 只有三槽，通知中心（点赞/评论/关注等提醒）并入本 tab 的「通知」页签，
+ * 与独立通知中心页共用 NotificationsPanel（同一数据面，两处入口）。
  * 只读列表 + 进入既有会话详情页；会话的"对方后来收紧私信策略"由后端在 open/send 强制，
  * 列表不预判权限（blocked 会话如实标注但不隐藏——事实如此渲染）。
  * 游标分页走 client pager 封装；超过一页时提供显式"加载更多"。
  */
-import { onMounted, ref } from 'vue'
-import Taro, { useDidShow, usePullDownRefresh } from '@tarojs/taro'
-import { listDmConversationsPager } from '../../services/api/content'
+import { computed, onMounted, ref } from 'vue'
+import Taro, { useDidShow, usePullDownRefresh, useReachBottom } from '@tarojs/taro'
+import {
+  acceptDmRequest,
+  hideDmRequest,
+  listDmConversationsPager,
+  unhideDmRequest,
+} from '../../services/api/content'
 import type { DmConversation } from '../../services/api/content'
-import { errorTextOf, formatDateTime, type PagePhase } from '../shared/page-utils'
+import { errorTextOf, relativeTimeCn, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
+import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
+import NotificationsPanel from '../shared/NotificationsPanel.vue'
+
+// weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
+const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 const state = ref<PagePhase>('loading')
 const errorText = ref('')
+const errorKind = ref<PageErrorKind>('error')
 const moreError = ref('')
 const loadingMore = ref(false)
 const hasMore = ref(false)
 const conversations = ref<DmConversation[]>([])
+/** Threads 式搜索：按昵称/预览过滤（纯客户端，只作用于已加载会话）。 */
+const keyword = ref('')
+const filteredConversations = computed(() => {
+  const kw = keyword.value.trim().toLowerCase()
+  if (!kw) return conversations.value
+  return conversations.value.filter((entry) =>
+    (entry.peerHandle || '').toLowerCase().includes(kw)
+    || (entry.lastMessagePreview || '').toLowerCase().includes(kw))
+})
+
+// ---------- 私信/通知双页签 ----------
+const activeTab = ref<'dm' | 'notify'>('dm')
+const notifyEverOpened = ref(false)
+const notifyPanel = ref<InstanceType<typeof NotificationsPanel> | null>(null)
+
+function switchTab(tab: 'dm' | 'notify'): void {
+  if (activeTab.value === tab) return
+  activeTab.value = tab
+  if (tab === 'notify') notifyEverOpened.value = true
+}
+
+// ---------- 收件箱/请求/已隐藏 子页签（Threads 收件箱/陌生消息同型） ----------
+type DmScope = 'dm' | 'requests' | 'hidden'
+
+const activeScope = ref<DmScope>('dm')
+const dmScopes: Array<{ value: DmScope; label: string }> = [
+  { value: 'dm', label: '收件箱' },
+  { value: 'requests', label: '请求' },
+  { value: 'hidden', label: '已隐藏' },
+]
+const SCOPE_QUERY: Record<DmScope, 'INBOX' | 'REQUESTS' | 'HIDDEN' | undefined> = {
+  dm: 'INBOX',
+  requests: 'REQUESTS',
+  hidden: 'HIDDEN',
+}
+
+const emptyTitle = computed(() => (activeScope.value === 'dm' ? '暂无私信会话'
+  : activeScope.value === 'requests' ? '暂无陌生消息请求' : '没有已隐藏的请求'))
+
+/** 行内预览：拉黑如实标注，其余用服务端最新消息渲染（撤回为占位文案）。 */
+function previewOf(conversation: DmConversation): string {
+  if (conversation.blocked) return '会话已屏蔽'
+  return conversation.lastMessagePreview || '（无消息内容）'
+}
+
+function switchScope(scope: DmScope): void {
+  if (activeScope.value === scope) return
+  activeScope.value = scope
+  keyword.value = ''
+  void load()
+}
+
+function openDmNew(): void {
+  void Taro.navigateTo?.({ url: '/v2/pages/dm-new/index' })
+}
+
+async function acceptRequest(conversationId: string): Promise<void> {
+  try {
+    await acceptDmRequest(conversationId)
+    Taro.showToast({ title: '已移入收件箱', icon: 'none' })
+    void load({ silent: true })
+  } catch (cause) {
+    Taro.showToast({ title: errorTextOf(cause, '接受失败'), icon: 'none' })
+  }
+}
+
+async function hideRequest(conversationId: string): Promise<void> {
+  try {
+    await hideDmRequest(conversationId)
+    void load({ silent: true })
+  } catch (cause) {
+    Taro.showToast({ title: errorTextOf(cause, '隐藏失败'), icon: 'none' })
+  }
+}
+
+async function unhideRequest(conversationId: string): Promise<void> {
+  try {
+    await unhideDmRequest(conversationId)
+    void load({ silent: true })
+  } catch (cause) {
+    Taro.showToast({ title: errorTextOf(cause, '取消隐藏失败'), icon: 'none' })
+  }
+}
 
 let pager: ReturnType<typeof listDmConversationsPager> | null = null
 
@@ -88,6 +242,8 @@ function openChat(conversationId: string): void {
   Taro.navigateTo({ url: `/v2/pages/chat/index?id=${conversationId}` })
 }
 
+let listGeneration = 0
+
 async function load(options?: { silent?: boolean }): Promise<void> {
   const silent = options?.silent === true
   if (!silent) {
@@ -95,7 +251,10 @@ async function load(options?: { silent?: boolean }): Promise<void> {
     errorText.value = ''
   }
   moreError.value = ''
-  pager = listDmConversationsPager({ limit: 50 })
+  // 代际守卫（fullaudit-20261006 D-FA-082）：整页刷新使在途 loadMore 的旧 pager 作废，
+  // 其旧游标页回来时不得拼进刷新后的新列表（重复/错序）。
+  listGeneration += 1
+  pager = listDmConversationsPager({ limit: 50, scope: SCOPE_QUERY[activeScope.value] })
   try {
     const page = await pager.next()
     conversations.value = page?.items ?? []
@@ -103,7 +262,9 @@ async function load(options?: { silent?: boolean }): Promise<void> {
     state.value = conversations.value.length === 0 ? 'empty' : 'success'
   } catch (cause) {
     if (!silent) {
-      errorText.value = errorTextOf(cause, '会话加载失败')
+      const info = describePageError(cause, '会话加载失败')
+      errorText.value = info.text
+      errorKind.value = info.kind
       state.value = 'error'
     }
   }
@@ -111,10 +272,15 @@ async function load(options?: { silent?: boolean }): Promise<void> {
 
 async function loadMore(): Promise<void> {
   if (!pager || loadingMore.value || !hasMore.value || state.value !== 'success') return
+  const generation = listGeneration
+  const activePager = pager
   loadingMore.value = true
   moreError.value = ''
   try {
-    const page = await pager.next()
+    const page = await activePager.next()
+    if (generation !== listGeneration || activePager !== pager) {
+      return // 中途发生了整页刷新：这页属于旧游标，丢弃
+    }
     if (!page) {
       hasMore.value = false
       return
@@ -122,7 +288,9 @@ async function loadMore(): Promise<void> {
     conversations.value = [...conversations.value, ...page.items]
     hasMore.value = page.hasMore
   } catch (cause) {
-    moreError.value = errorTextOf(cause, '加载更多失败')
+    if (generation === listGeneration) {
+      moreError.value = errorTextOf(cause, '加载更多失败')
+    }
   } finally {
     loadingMore.value = false
   }
@@ -135,8 +303,16 @@ defineExpose({
   loadingMore,
   hasMore,
   conversations,
+  activeTab,
+  activeScope,
+  notifyEverOpened,
   load,
+  switchScope,
+  acceptRequest,
+  hideRequest,
+  unhideRequest,
   loadMore,
+  switchTab,
   initialOf,
   unreadLabel,
   openChat,
@@ -146,98 +322,133 @@ onMounted(() => {
   void load()
 })
 
-// tab 页切回静默刷新：从 chat 返回后未读/最新会话立即可见，不闪整页 loading
+// tab 页切回静默刷新：从 chat 返回后未读/最新会话立即可见，不闪整页 loading；
+// 通知页签若处于激活态，面板一并静默刷新（面板自身无页面钩子，由宿主转发）。
 useDidShow(() => {
   if (state.value === 'success' || state.value === 'empty') void load({ silent: true })
+  if (activeTab.value === 'notify') void notifyPanel.value?.load({ silent: true })
+})
+// 自定义 tabBar 激活态同步（weapp）：默认五槽无「消息」位，本页激活态写空串
+useDidShow(() => {
+  const page = Taro.getCurrentInstance()?.page as unknown as { getTabBar?: () => { setData?: (d: Record<string, unknown>) => void } } | undefined
+  page?.getTabBar?.()?.setData?.({ active: '' })
 })
 
-// 下拉刷新：整页重拉并收起下拉动画
+// 下拉刷新：刷新当前激活页签的数据源并收起下拉动画
 usePullDownRefresh(() => {
-  void load().finally(() => {
+  const tasks: Array<Promise<void>> = [load()]
+  if (activeTab.value === 'notify') tasks.push(notifyPanel.value?.load() ?? Promise.resolve())
+  void Promise.all(tasks).finally(() => {
     void Taro.stopPullDownRefresh()
   })
+})
+
+// 触底：私信页签翻会话列表，通知页签翻通知列表
+useReachBottom(() => {
+  if (activeTab.value === 'dm') void loadMore()
+  else void notifyPanel.value?.loadMore()
 })
 </script>
 
 <style lang="scss">
 .v2-dm-list {
   min-height: 100vh;
-  background: var(--feige-bg, #fff);
-  color: var(--feige-text, #0a0a0a);
+  background: var(--feige-bg);
+  color: var(--feige-text);
 
-  &__phase {
-    padding: 160rpx 40rpx;
-    text-align: center;
-    color: var(--feige-text-secondary, #6f6f76);
-    font-size: 28rpx;
-    &--error { color: #d92d4b; }
-  }
-  &__content { padding: 28rpx 24rpx 48rpx; }
+  &__empty-glyph { width: 48rpx; height: 48rpx; opacity: 0.8; }
+  &__retry { margin: 8rpx auto 0; width: 240rpx; }
+  &__content { padding: 8rpx 28rpx calc(48rpx + env(safe-area-inset-bottom)); }
   &__header {
     display: flex;
     align-items: flex-end;
-    justify-content: space-between;
     gap: 20rpx;
-    padding: 20rpx 8rpx 32rpx;
-  }
-  &__eyebrow {
-    display: block;
-    color: var(--feige-text-tertiary, #8f8f96);
-    font-size: 20rpx;
-    font-weight: 700;
-    letter-spacing: 3rpx;
+    padding: 20rpx 28rpx 20rpx;
   }
   &__title {
     display: block;
-    margin-top: 8rpx;
-    color: var(--feige-text, #0a0a0a);
-    font-size: 56rpx;
-    line-height: 1.05;
+    color: var(--feige-text);
+    font-size: calc(48rpx * var(--feige-font-scale, 1));
+    line-height: 1.1;
     font-weight: 700;
-    letter-spacing: -1rpx;
+    letter-spacing: -0.5rpx;
   }
-  &__hint {
-    max-width: 230rpx;
-    color: var(--feige-text-tertiary, #8f8f96);
-    font-size: 22rpx;
-    line-height: 1.45;
-    text-align: right;
+  /* Threads /messages 页签胶囊（2026-10-08 实测）：高 34px、左右 16px、圆角 20px、激活反色 */
+  &__tabs {
+    display: flex;
+    gap: 16rpx;
+    padding: 0 28rpx 8rpx;
   }
+  &__tab {
+    display: flex; align-items: center;
+    height: 68rpx; padding: 0 36rpx; border-radius: 40rpx;
+    background: var(--feige-surface-muted);
+    transition: background-color 120ms ease, color 120ms ease;
+    text { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
+    &--on { background: var(--feige-text); text { color: var(--feige-bg); } }
+  }
+  /* Threads 式搜索胶囊 */
+  &__search {
+    display: flex; align-items: center; gap: 14rpx;
+    height: 76rpx; padding: 0 28rpx;
+    background: var(--feige-surface-muted);
+    border-radius: var(--feige-radius-full);
+    margin: 8rpx 0 20rpx;
+  }
+  &__search-glyph { width: 30rpx; height: 30rpx; }
+  &__search-input { flex: 1; height: 76rpx; font-size: calc(27rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
+  /* Threads 式通栏列表（2026-10-07 实测 threads.com/messages）：无卡片边框，发丝线分隔 */
   &__list {
     overflow: hidden;
-    background: var(--feige-surface, #fff);
-    border: 1rpx solid var(--feige-border, #e9e9ed);
-    border-radius: 28rpx;
   }
   &__item {
     display: flex;
     gap: 20rpx;
-    padding: 28rpx 24rpx;
-    border-bottom: 1rpx solid var(--feige-border, #e9e9ed);
+    padding: 26rpx 8rpx;
+    border-bottom: 1rpx solid var(--feige-border);
     transition: background-color 160ms ease;
     &:last-child { border-bottom: 0; }
-    &:active { background: var(--feige-bg-muted, #f6f6f7); }
+    &:active { background: var(--feige-surface-muted); }
   }
-  &__avatar {
-    width: 88rpx;
-    height: 88rpx;
-    border-radius: 50%;
-    background: var(--feige-text, #0a0a0a);
-    color: var(--feige-surface, #fff);
-    font-size: 30rpx;
-    font-weight: 700;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
+  /* Threads/IG 未读行口径：昵称加粗、预览升为主文字色（2026-10-08） */
+  &__item--unread {
+    .v2-dm-list__peer { font-weight: 700; }
+    .v2-dm-list__preview { color: var(--feige-text); font-weight: 600; }
   }
   &__main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10rpx; }
   &__row { display: flex; align-items: center; gap: 16rpx; min-width: 0; }
-  &__peer { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 30rpx; color: var(--feige-text, #0a0a0a); font-weight: 700; }
-  &__time { margin-left: auto; flex-shrink: 0; font-size: 22rpx; color: var(--feige-text-tertiary, #8f8f96); }
-  &__preview { flex: 1; min-width: 0; font-size: 26rpx; color: var(--feige-text-secondary, #6f6f76); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  &__unread { min-width: 32rpx; background: var(--feige-accent, #0a0a0a); color: var(--feige-accent-contrast, #fff); font-size: 20rpx; line-height: 32rpx; text-align: center; border-radius: 20rpx; padding: 0 8rpx; flex-shrink: 0; }
-  &__more { text-align: center; color: var(--feige-text-secondary, #6f6f76); font-size: 24rpx; padding: 28rpx 0; }
-  &__more--error { color: #d92d4b; }
+  &__peer { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(29rpx * var(--feige-font-scale, 1)); color: var(--feige-text); font-weight: 500; }
+  &__time { margin-left: auto; flex-shrink: 0; font-size: calc(21rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
+  &__preview { flex: 1; min-width: 0; font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* 收件箱/请求/已隐藏 子页签（Threads requests 双胶囊同型） */
+  &__scopes {
+    display: flex;
+    gap: 16rpx;
+    padding: 4rpx 28rpx 12rpx;
+  }
+  &__scope {
+    display: flex; align-items: center;
+    height: 60rpx; padding: 0 30rpx; border-radius: var(--feige-radius-full);
+    background: var(--feige-surface-muted);
+    text { font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); }
+    &--on { background: var(--feige-text); text { color: var(--feige-bg); } }
+  }
+  &__compose {
+    margin-left: auto;
+    width: 72rpx; height: 72rpx; border-radius: 50%;
+    background: var(--feige-surface-muted);
+    display: flex; align-items: center; justify-content: center;
+  }
+  &__compose-icon { width: 34rpx; height: 34rpx; }
+  &__req-actions {
+    display: flex; gap: 16rpx; margin-top: 12rpx;
+  }
+  &__req-btn {
+    height: 56rpx; line-height: 56rpx; padding: 0 30rpx;
+    display: inline-flex; align-items: center;
+    text { line-height: 1; }
+  }
+  /* 嵌入的通知面板：tab 页内不需要 100vh 撑高 */
+  &__notify .v2-notify { min-height: auto; padding-top: 8rpx; }
 }
 </style>

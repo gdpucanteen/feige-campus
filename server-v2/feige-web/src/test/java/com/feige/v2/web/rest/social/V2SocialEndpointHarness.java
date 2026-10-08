@@ -23,10 +23,10 @@ import com.feige.v2.web.error.RestErrorHandler;
 import com.feige.v2.web.error.TraceIdFilter;
 import com.feige.v2.web.security.V2AuthenticationFilter;
 import com.fasterxml.jackson.annotation.JsonInclude;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
-import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.SerializationFeature;
+import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
@@ -70,16 +70,16 @@ final class V2SocialEndpointHarness {
     }
 
     static MockMvc mvc(Object controller, TenantApplicationService tenants) {
-        ObjectMapper viewMapper = new ObjectMapper()
-                .registerModule(new V2ValueJsonModule())
-                .registerModule(new JavaTimeModule())
-                .setSerializationInclusion(JsonInclude.Include.NON_NULL)
-                .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
-        V2AuthenticationFilter authentication = new V2AuthenticationFilter(tenants, new ObjectMapper(),
+        JsonMapper viewMapper = JsonMapper.builder()
+                .addModule(new V2ValueJsonModule())
+                .changeDefaultPropertyInclusion(inc -> inc.withValueInclusion(JsonInclude.Include.NON_NULL))
+                .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+                .build();
+        V2AuthenticationFilter authentication = new V2AuthenticationFilter(tenants, new JsonMapper(),
                 new V2GatewayProperties(null, false, null, null, null).publicPaths());
         return MockMvcBuilders.standaloneSetup(controller)
                 .setControllerAdvice(new RestErrorHandler())
-                .setMessageConverters(new MappingJackson2HttpMessageConverter(viewMapper))
+                .setMessageConverters(new JacksonJsonHttpMessageConverter(viewMapper))
                 .addFilters(new TraceIdFilter(), authentication)
                 .build();
     }

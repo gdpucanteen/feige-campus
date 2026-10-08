@@ -16,7 +16,7 @@ import java.util.regex.Pattern;
 
 import com.feige.v2.infrastructure.db.UuidBytes;
 import com.feige.v2.kernel.id.PublicId;
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.context.DynamicPropertyRegistry;

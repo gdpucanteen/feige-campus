@@ -5,6 +5,7 @@
 import js from '@eslint/js'
 import vue from 'eslint-plugin-vue'
 import tseslint from 'typescript-eslint'
+import globals from 'globals'
 
 export default tseslint.config(
   // 基础 JS 规则
@@ -25,7 +26,7 @@ export default tseslint.config(
       '**/coverage/**',
       '**/*.d.ts',
       // 后端 Java 工程由独立门禁（Maven/SpotBugs）管控，前端 ESLint 不扫描
-      'server/**',
+      'server-v2/**',
       '**/target/**',
       // IDE/工具生成物与根目录临时调试文件
       '.qoder/**',
@@ -33,6 +34,8 @@ export default tseslint.config(
       'test-import.ts',
       'apps/admin/dist/**',
       'apps/mini-program/dist/**',
+      // B12: weapp 构建产物按 TARO_ENV 分离到独立 outputRoot（8e5a21eb）
+      'apps/mini-program/dist-weapp/**',
       // k6 性能测试脚本运行在 k6 运行时（非 Node/浏览器），使用 __ENV/__VU 等全局变量
       'scripts/perf/**',
       // vue-tsc emits this runtime config from vite.config.ts; lint the source only.
@@ -117,8 +120,54 @@ export default tseslint.config(
     files: ['apps/mini-program/**/*.ts', 'apps/mini-program/**/*.vue'],
     languageOptions: {
       globals: {
+        ...globals.browser,
         process: 'readonly',
       },
+    },
+  },
+
+  // 管理后台（浏览器应用）：eslint 10 起不再隐式认识 console/document 等宿主全局
+  {
+    files: ['apps/admin/**/*.ts', 'apps/admin/**/*.vue'],
+    languageOptions: {
+      globals: globals.browser,
+    },
+  },
+
+  // 管理后台的 Node 工具脚本（i18n 提取/生成等 .mjs）
+  {
+    files: ['apps/admin/scripts/**/*.mjs', 'apps/admin/scripts/**/*.cjs'],
+    languageOptions: {
+      globals: globals.node,
+    },
+  },
+
+  // 小程序的 Node 工具脚本（i18n 提取等）
+  {
+    files: ['apps/mini-program/scripts/**/*.mjs', 'apps/mini-program/scripts/**/*.cjs'],
+    languageOptions: {
+      globals: globals.node,
+    },
+  },
+
+  // 共享包的全局声明：eslint 10 起不再隐式认识 console/document 等宿主全局
+  {
+    // Node 运行时（i18n 构建脚本）
+    files: [
+      'packages/i18n/**/*.ts',
+      'packages/i18n/**/*.js',
+      'packages/i18n/**/*.mjs',
+      'packages/i18n/**/*.cjs',
+    ],
+    languageOptions: {
+      globals: globals.node,
+    },
+  },
+  {
+    // 浏览器运行时（ui 组件库）
+    files: ['packages/ui/**/*.ts', 'packages/ui/**/*.vue'],
+    languageOptions: {
+      globals: globals.browser,
     },
   },
 

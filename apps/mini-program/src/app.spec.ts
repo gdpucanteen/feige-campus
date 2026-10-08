@@ -25,16 +25,15 @@ vi.mock('vue', async (importOriginal) => {
   const actual = await importOriginal<typeof import('vue')>()
   return { ...actual, createApp: (component: unknown) => { mockApp.component = component; return mockApp } }
 })
-vi.mock('./app.vue', () => ({ default: { name: 'App' } }))
 vi.mock('@tarojs/taro', () => ({ default: mockTaro }))
 vi.mock('./v2/services/api/client', () => ({ apiClient: mockApiClient }))
 
 describe('app entry', () => {
   beforeEach(() => { vi.clearAllMocks(); vi.resetModules() })
 
-  it('creates the app with app.vue as the root component', async () => {
+  it('creates the app with a Taro-compatible root options object', async () => {
     const app = await import('./app')
-    expect(mockApp.component).toEqual({ name: 'App' })
+    expect(mockApp.component).toEqual({ onShow: expect.any(Function) })
     expect(app.default).toBe(mockApp)
   })
 

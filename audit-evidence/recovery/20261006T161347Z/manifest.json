@@ -1,0 +1,84 @@
+{
+  "schema_version": 1,
+  "kind": "recovery-drill",
+  "run_id": "20261006T161347Z",
+  "started_at": "2026-10-06T16:13:47.437Z",
+  "ended_at": "2026-10-06T16:20:20.636Z",
+  "classification": "FAILED",
+  "verified": false,
+  "dry_run": false,
+  "requested_segments": [
+    "D1",
+    "D2",
+    "D3",
+    "D4"
+  ],
+  "external_dependencies": [
+    "docker daemon",
+    "mysql:8.4",
+    "redis:7.4-alpine",
+    "rabbitmq:4.3-management-alpine"
+  ],
+  "failures": [
+    {
+      "label": "三条投递全部被 broker 接受",
+      "actual": "0",
+      "expected": "3 次 \"Message published\" —— 实际: error: unrecognized subcommand 'exchange=amq.default' / Usage: rabbitmqadmin publish [OPTIONS] [message] / For more information, try '--help'."
+    },
+    {
+      "label": "quorum 统计收敛（money=2） 等待超时",
+      "actual": ">40s",
+      "expected": "在时限内就绪"
+    },
+    {
+      "label": "重启前 money 队列深度",
+      "actual": "0",
+      "expected": "2"
+    },
+    {
+      "label": "重启后统计收敛 等待超时",
+      "actual": ">40s",
+      "expected": "在时限内就绪"
+    },
+    {
+      "label": "重启后 money 队列深度",
+      "actual": "0",
+      "expected": "2 —— 持久化 quorum 队列的消息不随进程重启消失"
+    },
+    {
+      "label": "重启后仍能取回消息体（notify 队列）",
+      "actual": "false",
+      "expected": "能读到 payload"
+    },
+    {
+      "label": "SAC 队列拒绝 basic.get（这条约束要在手册里）",
+      "actual": "error: unrecognized subcommand 'queue=feige.v2.money.queue'\n\nUsage: rabbitmqadmin get [OPTIONS] [message]\n\nFor more information, try '--help'.\n",
+      "expected": "405 RESOURCE_LOCKED"
+    },
+    {
+      "label": "补号之后新节点可以按绑定路由（重建闭环）",
+      "actual": "false",
+      "expected": "按 feige.v2.search.# 绑定投得进去"
+    },
+    {
+      "label": "重建后 search 队列统计收敛 等待超时",
+      "actual": ">40s",
+      "expected": "在时限内就绪"
+    },
+    {
+      "label": "重建后 search 队列真的收到了这条消息",
+      "actual": "0（等 40s 仍未收敛）",
+      "expected": "1 —— 若超时仍为 0，说明消息根本没按绑定路由，那才是拓扑缺陷而不是统计滞后"
+    }
+  ],
+  "remediation": [],
+  "assertion_count": 48,
+  "failure_count": 10,
+  "duration_ms": 393199,
+  "rto_ms": 393199,
+  "rpo_seconds": null,
+  "validation": {
+    "valid": true,
+    "errors": []
+  }
+}

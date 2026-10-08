@@ -1,0 +1,60 @@
+# B4 观测栈升级证据 — 2026-10-02（晚）
+
+## 升级内容（docker-v2/docker-compose.yml，文件 + 运行时均已落地）
+
+| 服务 | 旧 | 新 | 校验 |
+|---|---|---|---|
+| Prometheus | v2.54.0 | **v3.13.0** | promtool check config SUCCESS（含 rules/v2-alerts.yml） |
+| Alertmanager | v0.27.0 | **v0.34.1** | amtool check-config OK |
+| Grafana | 11.3.0 | **12.4.12** | 容器 healthy + /api/health database=ok |
+| node-exporter | v1.8.2 | **v1.12.1** | 容器 up，targets 采集 =1 |
+| pushgateway | v1.10.1 | **v1.11.0** | 容器 up |
+| MinIO | `latest`（违反可复现） | **RELEASE.2025-09-07T16-13-09Z**（镜像 label 实证 + 本地 docker tag 同源） | compose config VALID |
+
+## 运行时演练（staging compose 真实重建，仅观测面）
+
+- `docker compose up -d prometheus alertmanager grafana node-exporter pushgateway`：
+  五容器全部以新镜像运行（alertmanager 因 alertbridge 既有 unhealthy 挡住依赖门，
+  按 `--no-deps` 重建——该 unhealthy 为部署前已知问题，见 staging-deploy-20261002.txt）。
+- Prometheus：`/api/v1/rules` 返回告警组（feige-v2-adapter 等，state inactive=正常）；
+  `/api/v1/query?query=up` 的 node-exporter/cadvisor/rabbitmq 目标全部 =1；容器 healthy。
+- Grafana 12.4.12：`/api/health` → `{"database":"ok","version":"12.4.12"}`。
+- Alertmanager v0.34.1：`/-/ready` → OK。
+- 门禁：`check-metrics-contract` PASS（指标契约、注册与告警引用一致）；
+  `check-gate-runtime --json` 正常（invokedCount 24）。
+
+## 网络限制说明
+
+本环境 Docker Hub 出网被限（hub.docker.com 连接超时），新镜像来自本机既有缓存
+（此前经 docker.m.daocloud.io 镜像源拉取）。因此：
+
+## 登记为变更窗口执行项（镜像未在本机缓存，无法本轮实测）
+
+| 项 | 现状 | 目标 | 备注 |
+|---|---|---|---|
+| RabbitMQ | 3.13-management-alpine | 4.3.x（web 来源称 4.3.6） | 3.x OSS 已停更；需停写排空 + definitions 导出/回滚预案 |
+| Elasticsearch | 8.17.0 | 8.19.x | 8.x 维护至 2027-01-15 |
+| nginx | 1.28-alpine | 当前 stable | 低风险 |
+| ClamAV | 1.4 | 当前 stable | 病毒库链路实测 |
+| cadvisor | v0.49.1 | 当前 | 本地无新版缓存 |
+
+## 未验证项
+
+- RabbitMQ/ES/nginx/ClamAV 的升级未执行（上表）。
+- Grafana 11.3.0 → 12.4.12 的 dashboard 迁移仅验证了服务健康与 DB ok，未逐面板目检。
+
+## 变更窗口准备进展（2026-10-02 晚补记，2026-10-03 更新）
+
+经 docker.m.daocloud.io 镜像源（与并行会话同源）完成预拉与验证：
+- **RabbitMQ 4.3.6-management-alpine 已缓存并打标**；一次性容器冒烟通过
+  （`rabbitmq-diagnostics ping` 成功、版本 4.3.6、日志零 error、容器即弃）。
+- **ClamAV 1.5 已缓存**（clamav/clamav:1.5）。
+- **testcontainers/ryuk:0.14.0 已缓存并打标**（testcontainers 2.x 必需；Docker Hub 不通
+  曾导致集成套件无法启动——镜像源解决，B3 集成验证依赖此项）。
+- **nginx:1.29-alpine 已缓存并打标**（2026-10-03；先前白名单拦截为暂时性，`nginx -v` 可运行）。
+- **迁移彩排完成（2026-10-03，见 b4-rabbitmq43-rehearsal-20261003.txt）**：
+  `load_definitions` 旧键在 4.3 被静默忽略（裸跑+guest 播种，最危险失效模式）；
+  正确组合为 `definitions.import_backend = local_filesystem` + `definitions.local.path`
+  单文件。终态彩排 16 队列全 quorum 装载、feige_v2 账号生效、无 guest。
+  staging broker 为声明式架构（无固定 hostname、容器重建即重导），切换 = conf 改两行
+  + sidecar 渲染合并单文件 + 换镜像 tag 重建，零数据迁移。

@@ -46,7 +46,10 @@ spring:
     default-property-inclusion: non_null
     deserialization:
       fail-on-unknown-properties: true   # 未知字段即失败，防止 Mass Assignment
-    serialization:
+    datetime:
+      # Jackson 3（Boot 4）把日期特性从 SerializationFeature 拆到 DateTimeFeature，
+      # 属性随之迁到 spring.jackson.datetime（旧 serialization 键启动即绑定失败，
+      # 2026-10-03 staging 实测）。语义不变：日期出 ISO-8601 字符串而非时间戳。
       write-dates-as-timestamps: false
   data:
     redis:
@@ -157,6 +160,10 @@ feige:
         max-attempts: 8
         poll-interval: 500ms                       # OutboxDispatcher 的 fixedDelay；上一批完成才开始下一批
         worker-id: ${V2_OUTBOX_WORKER_ID:}         # 多副本租约互斥的署名，必须逐副本互异；留空则启动期随机生成
+        purge:
+          retention-days: 14                       # OutboxPurgeWorker：PUBLISHED 行保留期；DEAD/FAILED 永不自动清理
+          interval-ms: 3600000                     # 回收循环 fixedDelay；上一轮完成才开始下一轮
+          initial-delay-ms: 900000                 # 启动后 15 分钟首跑，避开启动高峰
       jobs:
         batch-size: 20
         lease: 60s                                 # 一次执行的最坏时长上限：租约到期后别的副本才接管
@@ -205,6 +212,13 @@ feige:
       # 内容读缓存（Redis）。缺省 false 走拒绝式实现：详情/投影一律 503，
       # 而不是静默退化成"零缓存全量穿透 MySQL"——见 V2ContentConfiguration.contentCachePort。
       enabled: ${V2_CACHE_ENABLED:false}
+    commerce:
+      settlement:
+        batch-size: 20                             # CommerceSettlementWorker 单轮领取的命令数
+        poll-interval: 2s                          # fixedDelay；上一轮完成才开始下一轮
+        worker-id: ${V2_SETTLEMENT_WORKER_ID:}     # 领取租约署名，逐副本互异；留空则启动期随机生成
+        claim-lease: 60s                           # 租约时长：一次结算的最坏时长上限，到期未终态可被重新领取
+        max-attempts: 12                           # 重试预算：耗尽由 releaseClaim 转 REJECTED 走人工重投
     search:
       enabled: ${ES_ENABLED:false}                           # 需 --profile es 起容器 + 此处 true，双条件
       uris: ${ES_URIS:https://127.0.0.1:9200}

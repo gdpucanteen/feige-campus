@@ -42,7 +42,7 @@ const requestedEvidenceDir = (args.find(a => a.startsWith('--evidence-dir=')) ||
 
 const MYSQL_IMAGE = 'mysql:8.4';
 const REDIS_IMAGE = 'redis:7.4-alpine';
-const RABBIT_IMAGE = 'rabbitmq:3.13-management-alpine';
+const RABBIT_IMAGE = 'rabbitmq:4.3-management-alpine';
 const ROOT_PW = 'Drill-Root-Pw-9';
 const REDIS_PW = 'Drill-Redis-Pw-9';
 const APP_DB = 'feige_campus_v2';
@@ -409,7 +409,14 @@ function rabbitDrill() {
     // 另外 rabbitmqctl 会在结果前打 "Timeout: …" 与 "Listing … for vhost …" 两行横幅，
     // 所以行数一律按 feige. 前缀过滤后再数 —— 实测不过滤会把 16 条队列数成 18 条。
     const rbq = (c, args) => dex(c, `rabbitmqctl ${args} 2>&1`, { allowFail: true }).all;
-    const adm = (c, args) => dex(c, `rabbitmqadmin -u ${USER} -p ${PASS} -N / ${args} 2>&1`, { allowFail: true }).all;
+    // rabbitmqadmin 4.3 起是 v2（Rust 重写，实测 v2.35.0）：顶层不再接受 -u/-p 直传凭据，
+    // 认证条目要先 config_file add_node 写进容器内 ~/.rabbitmqadmin.conf，之后统一 -N 引用；
+    // 3.13 的 key=value 位置参数（publish exchange=… payload=…）也全部改为「message/messages 子命令 + 长选项」。
+    const adm = (c, args) => dex(c, `rabbitmqadmin -N local ${args} 2>&1`, { allowFail: true }).all;
+    const admSetup = c => dex(c,
+        `touch ~/.rabbitmqadmin.conf && rabbitmqadmin config_file add_node -N local -u ${USER} -p ${PASS} -H localhost -P 15672 2>&1`,
+        { allowFail: true });
+    admSetup(C1);
     const defs = JSON.parse(readFileSync(join(RABBIT_DIR, 'definitions.json'), 'utf8'));
     const queueNames = c => rbq(c, 'list_queues -p / name --no-table-headers')
         .split('\n').map(x => x.trim()).filter(x => x.startsWith('feige.'));
@@ -460,12 +467,15 @@ function rabbitDrill() {
     // 所以"取回内容"这一步用不带 SAC 的 notify 队列做，money 只做"数量存活"的断言。
     // 等待管理口真的能应答：刚起/刚重启的节点上 rabbitmqadmin 会连不上，
     // 而"投了三条消息"这件事必须自己作证（实测不验证时，静默失败会伪装成"深度 0"）。
-    waitFor(() => adm(C1, 'list vhosts name').includes('name'), 'management HTTP 可用', 30);
+    // v2 的 list vhosts 不再接受列名位置参数；探活断言改认输出里的默认 vhost 名 `/`。
+    waitFor(() => adm(C1, 'list vhosts').includes('/'), 'management HTTP 可用', 30);
     const published = [
-        adm(C1, 'publish exchange=amq.default routing_key=feige.v2.money.queue payload="money-durable-1"'),
-        adm(C1, 'publish exchange=amq.default routing_key=feige.v2.money.queue payload="money-durable-2"'),
-        adm(C1, 'publish exchange=amq.default routing_key=feige.v2.notify.queue payload="notify-durable-1"'),
+        adm(C1, 'publish message --exchange=amq.default --routing-key=feige.v2.money.queue --payload=money-durable-1'),
+        adm(C1, 'publish message --exchange=amq.default --routing-key=feige.v2.money.queue --payload=money-durable-2'),
+        adm(C1, 'publish message --exchange=amq.default --routing-key=feige.v2.notify.queue --payload=notify-durable-1'),
     ].join('\n');
+    // v2 的成功字样是 "Message published and routed successfully"（unroutable 为 "… but NOT routed"），
+    // 两种都以 "Message published" 开头，计数正则沿用。
     check('三条投递全部被 broker 接受', (published.match(/Message published/g) || []).length, v => v === 3,
         `3 次 "Message published" —— 实际: ${published.split('\n').filter(x => x).slice(-3).join(' / ')}`);
     waitFor(() => depthOf(C1)['feige.v2.money.queue'] === 2, 'quorum 统计收敛（money=2）', 20);
@@ -476,12 +486,12 @@ function rabbitDrill() {
     waitFor(() => depthOf(C1)['feige.v2.money.queue'] === 2, '重启后统计收敛', 20);
     check('重启后 money 队列深度', depthOf(C1)['feige.v2.money.queue'], v => v === 2,
         '2 —— 持久化 quorum 队列的消息不随进程重启消失');
-    waitFor(() => adm(C1, 'list vhosts name').includes('name'), '重启后 management HTTP 可用', 30);
-    const got = adm(C1, 'get queue=feige.v2.notify.queue count=5 ackmode=ack_requeue_false');
+    waitFor(() => adm(C1, 'list vhosts').includes('/'), '重启后 management HTTP 可用', 30);
+    const got = adm(C1, 'get messages --queue=feige.v2.notify.queue --count=5 --ack-mode=ack_requeue_false');
     check('重启后仍能取回消息体（notify 队列）', got.includes('notify-durable-1'), v => v === true,
         '能读到 payload');
     check('SAC 队列拒绝 basic.get（这条约束要在手册里）',
-        adm(C1, 'get queue=feige.v2.money.queue count=1 ackmode=ack_requeue_false'),
+        adm(C1, 'get messages --queue=feige.v2.money.queue --count=1 --ack-mode=ack_requeue_false'),
         v => /RESOURCE_LOCKED|single active consumer/i.test(v), '405 RESOURCE_LOCKED');
     check('重启后应用账号仍在（随节点数据目录存活）', rbq(C1, 'list_users').includes(USER), v => v === true,
         '在 —— 所以"删卷重建节点"才是凭据真正会丢的场景');
@@ -489,15 +499,16 @@ function rabbitDrill() {
     step('D4 换全新卷重建节点：拓扑回来了、账号没了（恢复手册要写的就是这两步）');
     const C2 = P('rabbit-b');
     startRabbit(C2);
+    admSetup(C2);
     const queues2 = queueNames(C2);
     check('新节点队列集合与原节点一致',
         JSON.stringify(queues2.slice().sort()) === JSON.stringify(queues.slice().sort()),
         v => v === true, '完全一致 —— 拓扑事实源足以重建结构');
     check('新节点没有应用账号（必须人工补）', rbq(C2, 'list_users').includes(USER), v => v === false, '没有');
     rbq(C2, `add_user ${USER} ${PASS} && rabbitmqctl set_user_tags ${USER} administrator && rabbitmqctl set_permissions -p / ${USER} ".*" ".*" ".*"`);
-    waitFor(() => adm(C2, 'list vhosts name').includes('name'), '新节点 management HTTP 可用', 30);
+    waitFor(() => adm(C2, 'list vhosts').includes('/'), '新节点 management HTTP 可用', 30);
     check('补号之后新节点可以按绑定路由（重建闭环）',
-        adm(C2, 'publish exchange=feige.v2.exchange routing_key=feige.v2.search.queue payload=routed-after-rebuild').includes('Message published'),
+        adm(C2, 'publish message --exchange=feige.v2.exchange --routing-key=feige.v2.search.queue --payload=routed-after-rebuild').includes('Message published'),
         v => v === true, '按 feige.v2.search.# 绑定投得进去');
     // quorum 队列的 messages 统计是最终一致的，冷启动节点上 1.5s 内常常还是 0——
     // 本文件另外两处深度判据（money 重启前后）都用了 waitFor，这里先前只 sleep 固定时长，
@@ -521,7 +532,10 @@ function startRabbit(name) {
     track(name);
     const run = () => docker(['run', '-d', '--name', name,
         '-v', bind(join(RABBIT_DIR, 'rabbitmq.conf'), '/etc/rabbitmq/rabbitmq.conf:ro'),
-        '-v', bind(join(RABBIT_DIR, 'definitions.json'), '/etc/rabbitmq/definitions.json:ro'),
+        // 挂进 definitions.d 目录（rabbitmq.conf 的 load_definitions 指向这里）——
+        // 挂到旧路径 /etc/rabbitmq/definitions.json 时目录不存在，prelaunch 以
+        // failed_to_prepare_configuration 崩退（本机两次复现；与 compose 的健康形态对齐）
+        '-v', bind(join(RABBIT_DIR, 'definitions.json'), '/etc/rabbitmq/definitions.d/10-topology.json:ro'),
         '-v', bind(join(RABBIT_DIR, 'enabled_plugins'), '/etc/rabbitmq/enabled_plugins:ro'),
         RABBIT_IMAGE]);
     const up = () => dex(name, 'rabbitmqctl status 2>&1', { allowFail: true }).all.includes('Status of node');

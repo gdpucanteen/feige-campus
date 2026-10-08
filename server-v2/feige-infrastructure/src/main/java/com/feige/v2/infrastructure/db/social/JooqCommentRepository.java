@@ -15,7 +15,10 @@ import static org.jooq.impl.DSL.table;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -59,6 +62,12 @@ public final class JooqCommentRepository implements CommentRepository {
 
     private static final Table<?> COMMENT = table(name("content_comment"));
     private static final Table<?> CONTENT = table(name("content"));
+    private static final Table<?> COMMENT_MEDIA = table(name("comment_media"));
+
+    private static final Field<byte[]> CM_COMMENT_ID = field(name("comment_media", "comment_id"), byte[].class);
+    private static final Field<Long> CM_TENANT_ID = field(name("comment_media", "tenant_id"), Long.class);
+    private static final Field<byte[]> CM_MEDIA_ID = field(name("comment_media", "media_id"), byte[].class);
+    private static final Field<Integer> CM_POSITION = field(name("comment_media", "position"), Integer.class);
 
     private static final Field<byte[]> ID = field(name("content_comment", "id"), byte[].class);
     private static final Field<Long> TENANT_ID = field(name("content_comment", "tenant_id"), Long.class);
@@ -80,10 +89,21 @@ public final class JooqCommentRepository implements CommentRepository {
             field(name("content_comment", "deleted_at"), LocalDateTime.class);
     private static final Field<Long> VERSION = field(name("content_comment", "version"), Long.class);
 
-    /** 楼中楼计数实时推导：按 root_id 数回复行，不看 state（删除不回退计数）。 */
+    /**
+     * 楼中楼计数实时推导（B2 口径统一）：按 root_id 数回复行、排除作者已删——与详情出口
+     * （JooqCommentThreadQueryAdapter）和用户直觉"删了就不算"一致；HIDDEN（举报折叠）照算，
+     * 折叠是展示权重不是删除。SELECT 别名形态（ORDER BY/SELECT 用）与 WHERE 复合谓词的
+     * 无别名形态必须保持同一 WHERE 语义——排序、游标、计数三出口同值。
+     */
+    private static final String REPLY_COUNT_WHERE =
+            "where reply.root_id = {0} and reply.parent_id is not null "
+                    + "and reply.deleted_at is null and reply.state <> 'DELETED'";
     private static final Field<Integer> REPLY_COUNT = field(
-            "(select count(*) from content_comment reply where reply.root_id = {0} "
-                    + "and reply.parent_id is not null)", Integer.class, ID).as("reply_count");
+            "(select count(*) from content_comment reply " + REPLY_COUNT_WHERE + ")", Integer.class, ID)
+            .as("reply_count");
+    /** 同一子查询的无别名形态：WHERE 不能引用 SELECT 别名（HOTTEST 复合 keyset 用）。 */
+    private static final Field<Integer> REPLY_COUNT_EXPR = field(
+            "(select count(*) from content_comment reply " + REPLY_COUNT_WHERE + ")", Integer.class, ID);
 
     /** insert 时从内容行继承的访问快照两列（对 content 只读）。 */
     private static final Field<Long> CONTENT_POLICY_VERSION =
@@ -139,6 +159,45 @@ public final class JooqCommentRepository implements CommentRepository {
             }
             throw ErrorCode.CONFLICT.of("评论 " + comment.id() + " 已存在：" + duplicateKeyDetail(ex));
         }
+        insertMedia(comment);
+    }
+
+    /** 配图引用按入参顺序落 comment_media（V64）：与主行同事务（调用方 unitOfWork 包裹）。 */
+    private void insertMedia(Comment comment) {
+        List<PublicId> mediaIds = comment.mediaIds();
+        if (mediaIds.isEmpty()) {
+            return;
+        }
+        var insert = dsl.insertInto(COMMENT_MEDIA, CM_COMMENT_ID, CM_TENANT_ID, CM_MEDIA_ID, CM_POSITION);
+        for (int index = 0; index < mediaIds.size(); index += 1) {
+            insert = insert.values(bytes(comment.id()), comment.tenantId(), bytes(mediaIds.get(index)), index);
+        }
+        insert.execute();
+    }
+
+    /**
+     * 批量取评论配图（一次 IN 查询，杜绝页内 N+1）：按 position 升序还原入参顺序。
+     * 查不到配图的评论不出现在 Map 里，映射侧用 {@code media.getOrDefault(id, List.of())}。
+     */
+    private Map<PublicId, List<PublicId>> loadMedia(List<PublicId> commentIds) {
+        if (commentIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<PublicId, List<PublicId>> media = new LinkedHashMap<>();
+        dsl.select(CM_COMMENT_ID, CM_MEDIA_ID).from(COMMENT_MEDIA)
+                .where(CM_COMMENT_ID.in(commentIds.stream().map(PublicId::value).map(this::mediaKey).toList()))
+                .orderBy(CM_COMMENT_ID, CM_POSITION)
+                .fetch(row -> {
+                    media.computeIfAbsent(id(row.get(CM_COMMENT_ID)), ignored -> new ArrayList<>())
+                            .add(id(row.get(CM_MEDIA_ID)));
+                    return null;
+                });
+        return media;
+    }
+
+    /** PublicId → BINARY(16) 键（insert 侧 bytes(PublicId) 的同语义读侧版本）。 */
+    private byte[] mediaKey(String value) {
+        return UuidBytes.toBytes(PublicId.parse(value).uuid());
     }
 
     @Override
@@ -166,22 +225,30 @@ public final class JooqCommentRepository implements CommentRepository {
     }
 
     @Override
-    public CursorPage<Comment> topLevelOf(PublicId contentId, String cursor, int limit) {
+    public CursorPage<Comment> topLevelOf(PublicId contentId, String cursor, int limit, boolean hottest) {
         Condition condition = CONTENT_ID.eq(bytes(contentId)).and(PARENT_ID.isNull());
-        return page(condition, cursor, limit);
+        // HOTTEST（论坛审查 Phase 2 / 执行计划 B1.3）：回复数降序、id 降序收尾。reply_count 无列、
+        // 由带索引的 root_id 子查询实时推导，候选集是单篇内容的评论，代价可控。
+        // 游标必须是复合 keyset（replyCount:id）：只按 id 跳页会把"热度低于游标但 id 更大"的
+        // 评论整段跳过（重复返回 + 永久不可达）。
+        return page(condition, cursor, limit,
+                hottest ? new org.jooq.OrderField<?>[] {REPLY_COUNT.desc(), ID.desc()}
+                        : new org.jooq.OrderField<?>[] {ID.desc()},
+                hottest);
     }
 
     @Override
     public CursorPage<Comment> repliesOf(PublicId rootCommentId, String cursor, int limit) {
         // 顶层评论自身 parent_id 为 NULL，天然不会混进回复流。
         Condition condition = ROOT_ID.eq(bytes(rootCommentId)).and(PARENT_ID.isNotNull());
-        return page(condition, cursor, limit);
+        // 显式 ORDER BY id desc（B1.3）：无序 LIMIT 的返回顺序由执行计划决定，跨页必重复/漏读。
+        return page(condition, cursor, limit, new org.jooq.OrderField<?>[] {ID.desc()}, false);
     }
 
     @Override
     public CursorPage<Comment> byAuthor(PublicId authorId, long tenantId, String cursor, int limit) {
         Condition condition = AUTHOR_ID.eq(bytes(authorId)).and(TENANT_ID.eq(tenantId));
-        return page(condition, cursor, limit);
+        return page(condition, cursor, limit, new org.jooq.OrderField<?>[] {ID.desc()}, false);
     }
 
     @Override
@@ -196,33 +263,76 @@ public final class JooqCommentRepository implements CommentRepository {
     public List<Comment> recentOf(PublicId contentId, int limit) {
         Objects.requireNonNull(contentId, "contentId");
         int bounded = Math.max(1, limit);
-        return dsl.select(COLUMNS).from(COMMENT)
+        List<Record> rows = dsl.select(COLUMNS).from(COMMENT)
                 .where(CONTENT_ID.eq(bytes(contentId)))
                 .orderBy(ID.desc())
                 .limit(bounded)
-                .fetch(this::map);
+                .fetch();
+        return withMedia(rows);
     }
 
-    private CursorPage<Comment> page(Condition condition, String cursor, int limit) {
+    private CursorPage<Comment> page(Condition condition, String cursor, int limit,
+            org.jooq.OrderField<?>[] ordering, boolean heatKeyset) {
         int bounded = Math.max(1, limit);
         Condition keyset = condition;
         if (cursor != null && !cursor.isBlank()) {
-            keyset = keyset.and(ID.lt(UuidBytes.toBytes(PublicId.parse(cursor).uuid())));
+            keyset = keyset.and(heatKeyset ? heatKeysetPredicate(cursor) : ID.lt(idBytes(cursor)));
         }
-        List<Comment> fetched = dsl.select(COLUMNS).from(COMMENT)
+        List<Record> fetched = dsl.select(COLUMNS).from(COMMENT)
                 .where(keyset)
-                .orderBy(ID.desc())
+                .orderBy(ordering)
                 .limit(bounded + 1)
-                .fetch(this::map);
-        return SocialValues.pageOf(fetched, bounded, comment -> comment.id().value());
+                .fetch();
+        List<Comment> comments = withMedia(fetched);
+        return SocialValues.pageOf(comments, bounded,
+                heatKeyset ? comment -> comment.replyCount() + ":" + comment.id().value()
+                        : comment -> comment.id().value());
+    }
+
+    /**
+     * HOTTEST 复合 keyset 谓词（B1.3）：{@code reply_count < c OR (reply_count = c AND id < x)}。
+     * WHERE 不能引用 SELECT 别名，这里用与 ORDER BY 同一子查询的无别名形态；游标格式
+     * {@code replyCount:commentId} 对客户端不透明，解析失败按 400 拒绝（与内容/搜索游标同口径）。
+     */
+    private static Condition heatKeysetPredicate(String cursor) {
+        int separator = cursor.indexOf(':');
+        if (separator <= 0) {
+            throw ErrorCode.VALIDATION_FAILED.of("评论热度游标格式非法（应为 replyCount:commentId）");
+        }
+        final int heat;
+        try {
+            heat = Integer.parseInt(cursor.substring(0, separator));
+        } catch (NumberFormatException ex) {
+            throw ErrorCode.VALIDATION_FAILED.of("评论热度游标的热度值不是整数");
+        }
+        PublicId tail = PublicId.parse(cursor.substring(separator + 1));
+        return REPLY_COUNT_EXPR.lessThan(heat)
+                .or(REPLY_COUNT_EXPR.eq(heat).and(ID.lt(UuidBytes.toBytes(tail.uuid()))));
+    }
+
+    private static byte[] idBytes(String cursor) {
+        return UuidBytes.toBytes(PublicId.parse(cursor).uuid());
     }
 
     private Optional<Comment> fetchOne(Condition condition) {
-        return dsl.select(COLUMNS).from(COMMENT).where(condition).limit(1)
-                .fetch(this::map).stream().findFirst();
+        List<Record> rows = dsl.select(COLUMNS).from(COMMENT).where(condition).limit(1).fetch();
+        return rows.stream().findFirst().map(row -> map(row,
+                loadMedia(List.of(id(row.get(ID)))).getOrDefault(id(row.get(ID)), List.of())));
     }
 
+    /** 行集 → 聚合（一次配图批查附加到整页，杜绝 N+1）。 */
+    private List<Comment> withMedia(List<Record> rows) {
+        Map<PublicId, List<PublicId>> media = loadMedia(rows.stream()
+                .map(row -> id(row.get(ID))).toList());
+        return rows.stream().map(row -> map(row, media.getOrDefault(id(row.get(ID)), List.of()))).toList();
+    }
+
+    /** 兼容旧签名（无配图装载）：仅测试/诊断使用。 */
     Comment map(Record row) {
+        return map(row, List.of());
+    }
+
+    Comment map(Record row, List<PublicId> mediaIds) {
         PublicId commentId = requireColumn(id(row.get(ID)), "id", "评论", null);
         return Comment.restore(commentId,
                 requireColumn(id(row.get(CONTENT_ID)), "content_id", "评论", commentId),
@@ -240,7 +350,8 @@ public final class JooqCommentRepository implements CommentRepository {
                 requireInstant(row.get(CREATED_AT), "created_at", "评论", commentId),
                 SocialValues.instant(row.get(DELETED_AT)),
                 row.get(REPLY_COUNT) == null ? 0 : row.get(REPLY_COUNT),
-                requireColumn(row.get(VERSION), "version", "评论", commentId));
+                requireColumn(row.get(VERSION), "version", "评论", commentId),
+                mediaIds);
     }
 
     private byte[] sealBody(Comment comment) {

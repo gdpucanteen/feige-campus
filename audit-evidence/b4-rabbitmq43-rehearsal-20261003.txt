@@ -1,0 +1,72 @@
+# B4 变更窗口：RabbitMQ 3.13 → 4.3 迁移彩排证据 — 2026-10-03
+
+## 结论
+
+**4.3.6 可用，但 definitions 装载存在真实破坏性变更，staging 切换必须改 broker 配置**——
+这正是"直接换镜像 tag"会当场炸掉的坑，已在一次性容器彩排中完整暴露并解决。
+
+## 彩排设计（忠实模拟 staging 切换形态）
+
+staging broker 为**声明式架构**（`docker-v2/rabbitmq/definitions.json` 是拓扑唯一事实来源 +
+`mq-definitions` sidecar 渲染用户到 `definitions.d/` + `rabbitmq.conf` 的
+`load_definitions = /etc/rabbitmq/definitions.d` 目录装载；broker 无固定 hostname，容器重建
+即新节点身份，队列消息按设计丢弃、由 outbox 至少一次语义兜底）。因此彩排 = 全新 4.3 容器 +
+staging 真实 definitions 导出 + 生产同款 rabbitmq.conf/enabled_plugins。
+
+彩排过程使用一次性容器（docker create → cp 注入 → start），零接触 staging 本体
+（definitions 导出为只读 `rabbitmqctl export_definitions`）。
+
+## 发现（按严重度）
+
+### 1. `load_definitions` 旧键在 4.3 被**静默忽略**（最危险）
+
+3.13 的 `load_definitions = /etc/rabbitmq/definitions.d`（目录装载）在 4.3.6 上无告警、
+无导入——broker 裸跑：guest 账号播种、0 队列、后端 AMQP 全部被拒。
+**无任何 deprecation 告警**，换镜像后健康检查（ping）照样通过——这是最坏的失效模式。
+
+### 2. 新装载机制需要两个键配套，且后端名是 `local_filesystem`
+
+- 只配 `definitions.local.path` → 启动崩溃：`definition import source is configured but
+  definitions.import_backend is not set`；
+- `definitions.import_backend = local_file`（旧文档值）→ 启动崩溃 `{error,undef}`
+  （镜像内实际模块为 `rabbit_definitions_import_local_filesystem.beam`）；
+- **正确组合**：`definitions.import_backend = local_filesystem` +
+  `definitions.local.path = <单文件>`。
+
+### 3. 终态彩排全绿
+
+`definitions.import_backend = local_filesystem` + `definitions.local.path =
+/etc/rabbitmq/definitions.json`（staging 真实导出的合并单文件，6265 字节）：
+
+- `rabbitmq-diagnostics ping` 成功；
+- **16 条队列全部装载，类型全部 quorum**（money/trade/stats/cache/job/notify/search/ai
+  的 queue+dlq，与 staging 现态一致）；
+- **feige_v2 账号从 definitions 装载（management 标签），无 guest 播种**——
+  compose 注释里"零用户/AMQP 被拒"的历史坑未复现。
+
+### 4. 既有架构的另外两个事实（本轮核实）
+
+- staging broker 无固定 hostname（节点名=容器 ID）：容器重建即新身份，definitions 重导——
+  数据迁移风险**不存在**，切换就是换镜像 + 重建容器；
+- Windows 宿主 bind mount 在本环境对 rabbitmq 镜像**静默失败**（容器内无目标文件、无报错）——
+  彩排中被迫用 docker cp；staging 切换不受影响（compose 的 named volume 不经宿主路径）。
+
+## staging 切换操作清单（更新版）
+
+1. `docker-v2/rabbitmq/rabbitmq.conf`：`load_definitions = ...` 行替换为
+   `definitions.import_backend = local_filesystem` +
+   `definitions.local.path = /etc/rabbitmq/definitions.json`；
+2. definitions 目录→单文件：sidecar 的 `render-users-definition.sh` 渲染产物需与
+   `10-topology.json` 合并为单个 `definitions.json`（渲染脚本小改，或 compose 改挂载合并文件）；
+3. compose 两处镜像 tag：`rabbitmq:3.13-management-alpine` → `rabbitmq:4.3-management-alpine`
+   （broker + sidecar 同源，镜像已缓存 4.3.6）；
+4. 变更窗口内：停写 → `docker compose up -d rabbitmq mq-definitions` → 后端重连 →
+   真实 AMQP 收发/死信/重投回归（feige_v2 认证已由 definitions 装载保证）；
+5. 回滚 = revert 配置 + tag 回 3.13 + 容器重建（声明式架构下零数据迁移负担）。
+
+## 遗留
+
+- `definitions.local.path` 指向**目录**在 4.3 上是否支持未单独测（undef 崩溃发生在
+  local_file 后端值；local_filesystem + 目录未测）——切换单文件方案已绕开；
+- 4.3 队列消息积压迁移语义未测（声明式架构下不适用）；
+- nginx:1.29-alpine 经镜像源拉取并 tag 成功（先前白名单拦截为暂时性），`nginx -v` 可运行。

@@ -1,0 +1,23 @@
+# Lowcode Phase6 (Runtime Page Host) Gate Evidence
+
+- captured_at: 2026-09-30T07:40:00+08:00
+- branch: codex/lowcode-platform-foundation
+
+## apps/mini-program
+
+- 低代码测试 56/56（新增 useLowcodePage 10 例：加载状态机/绑定 overlay/上下文参数/兜底链/动作分发/渲染问题上报/regionStyle/主题解析）
+- vue-tsc：本任务文件 0 错误（既有红为并行 WIP 的 listing-publish/content-detail，均非本任务文件）
+- eslint：新增文件 0 错误
+- 全量测试 EXIT=0；覆盖率（istanbul final）：stmts 87.41%（门槛 80）· funcs 61.37%（58.5）· branches 79.92%（65）—— 棘轮全部保持
+- taro build --type weapp：Compiled successfully（新页面 v2/pages/lowcode/index 参与主包编译）
+- 登记：services/api/lowcode.ts 行覆盖 0%（传输薄封装，jsdom 测试在 store 层 mock）
+
+## 阶段五提交补记
+
+- 阶段五原子已随本批之前落地：1de33b20（含 contract.spec 两处 0x08 退格字节 → \b 词边界的最小意图保全修复）
+
+## 未验证项（阶段六验收矩阵如实登记）
+
+- 真机/H5 点击录屏、三态截图、脱敏响应、性能数据：需要 staging 环境（docker-v2 + 后端 + 真机），本环境不可产出
+- 发布→PUBLISHED 需要 release worker（当前缺位，markResult 无调用方）——staging 验证的前置决策点
+- assetId→URL 对象存储解析器未接线；数据列表条目级动作（3.1）；share 降级引导

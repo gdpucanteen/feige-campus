@@ -18,6 +18,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -83,6 +84,20 @@ public class V2FollowController {
         return new FollowStateView(state.targetUserId().value(), state.following(), state.followedAt());
     }
 
+    /**
+     * 契约 {@code getUserRelationship}：读者 → 目标用户的关注聚合
+     * （通知行/会话名片卡"关注"按钮初始态、互关文案与真实粉丝数）。无副作用读。
+     */
+    @GetMapping("/users/{id}/relationship")
+    public RelationshipView relationship(@PathVariable("id") String id, HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        ViewerAccess viewer = viewer(actor);
+        PublicId target = requireId(id, "id");
+        FollowApplicationService.RelationshipView relationship = follows.relationship(viewer, target);
+        return new RelationshipView(relationship.targetUserId().value(), relationship.following(),
+                relationship.followedBy(), relationship.mutualFollow(), relationship.followersCount());
+    }
+
     // ------------------------------------------------------------------ 契约形状
 
     /** 契约 {@code FollowRequest}：两个字段都必填。 */
@@ -102,6 +117,11 @@ public class V2FollowController {
 
     /** 契约 {@code FollowState}。 */
     public record FollowStateView(String targetUserId, boolean following, Instant followedAt) {
+    }
+
+    /** 契约 {@code UserRelationship}。 */
+    public record RelationshipView(String targetUserId, boolean following, boolean followedBy,
+                                   boolean mutualFollow, long followersCount) {
     }
 
     /** 契约 {@code relation} 查询参数：FOLLOWING=我关注的人，FOLLOWERS=关注我的人。 */

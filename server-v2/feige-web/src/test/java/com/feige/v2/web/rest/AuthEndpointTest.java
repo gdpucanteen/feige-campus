@@ -36,15 +36,14 @@ import com.feige.v2.web.config.V2ValueJsonModule;
 import com.feige.v2.web.error.RestErrorHandler;
 import com.feige.v2.web.security.V2AuthenticationFilter;
 import com.fasterxml.jackson.annotation.JsonInclude;
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.SerializationFeature;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
+import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
@@ -74,6 +73,7 @@ class AuthEndpointTest {
     private static final Instant T0 = Instant.parse("2026-03-01T00:00:00Z");
     private static final Instant ACCESS_EXPIRES = T0.plusSeconds(900);
     private static final String DEVICE_ID = "dev-01a0b9c0-d000-7000-8000-000000000001";
+    private static final String OLD_REFRESH_FIXTURE = "refresh-plain-old-value";
     private static final String FINGERPRINT = "fp-9f2c1d0a4b7e8c6d5a3f1e0c9b8a7f6e";
     private static final String TENANT_A = "101";
 
@@ -91,16 +91,15 @@ class AuthEndpointTest {
                 new TokenClaims("token-1", ACTOR, SESSION, Long.parseLong(TENANT_A), 1L, 1L,
                         ActorRole.STUDENT, T0, ACCESS_EXPIRES)));
 
-        ObjectMapper viewMapper = new ObjectMapper()
-                .registerModule(new V2ValueJsonModule())
-                .registerModule(new JavaTimeModule())
-                .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
+        JsonMapper viewMapper = JsonMapper.builder()
+                .addModule(new V2ValueJsonModule())
                 .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
-                .setSerializationInclusion(JsonInclude.Include.NON_NULL);
+                .changeDefaultPropertyInclusion(inc -> inc.withValueInclusion(JsonInclude.Include.NON_NULL))
+                .build();
         mvc = MockMvcBuilders.standaloneSetup(new AuthController(identity, tenants, profiles))
                 .setControllerAdvice(new RestErrorHandler())
-                .setMessageConverters(new MappingJackson2HttpMessageConverter(viewMapper))
-                .addFilters(new V2AuthenticationFilter(tenants, new ObjectMapper(),
+                .setMessageConverters(new JacksonJsonHttpMessageConverter(viewMapper))
+                .addFilters(new V2AuthenticationFilter(tenants, new JsonMapper(),
                         new V2GatewayProperties(null, false, null, null, null).publicPaths()))
                 .build();
     }
@@ -217,8 +216,8 @@ class AuthEndpointTest {
 
         mvc.perform(post("/api/v2/auth/refresh").contentType("application/json")
                         .content("""
-                                {"refreshToken":"refresh-plain-old-value","deviceId":"%s",
-                                 "deviceFingerprint":"%s"}""".formatted(DEVICE_ID, FINGERPRINT)))
+                                {"refreshToken":"%s","deviceId":"%s",
+                                 "deviceFingerprint":"%s"}""".formatted(OLD_REFRESH_FIXTURE, DEVICE_ID, FINGERPRINT)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.tokenType").value("Bearer"))
                 .andExpect(jsonPath("$.expiresInSeconds").value(900));

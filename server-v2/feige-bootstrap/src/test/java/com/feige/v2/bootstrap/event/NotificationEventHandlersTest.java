@@ -122,6 +122,58 @@ class NotificationEventHandlersTest {
     }
 
     @Test
+    @DisplayName("逐消息 DM 键（4 段+令牌，论坛 P1-3）：每条消息各自成事实并各自触达 WS")
+    void perMessageDirectMessageKeysAreConsumedIndividually() {
+        PublicId recipient = PublicId.random();
+        PublicId actor = PublicId.random();
+        PublicId conversation = PublicId.random();
+        // 键直接用 social 侧单点构造生成（Notification.scopeOf），生产者-消费者同源：
+        // V46 起 DM 键是 5 段，消费侧若仍按"4 段固定"校验，每条 DM 通知都会死信（2026-10-01 审查 P1-N1）
+        String keyOne = Notification.scopeOf(recipient, actor, Notification.NotificationAction.DIRECT_MESSAGE,
+                conversation, PublicId.random().value());
+        String keyTwo = Notification.scopeOf(recipient, actor, Notification.NotificationAction.DIRECT_MESSAGE,
+                conversation, PublicId.random().value());
+
+        for (String key : List.of(keyOne, keyTwo)) {
+            DomainEventEnvelope<?> envelope = EventConsumerTestSupport.envelope(EventKind.NOTIFICATION_ISSUED,
+                    PublicId.random().value(), TENANT, recipient, Map.of(
+                            "recipientId", recipient.value(),
+                            "action", "DIRECT_MESSAGE",
+                            "targetId", conversation.value(),
+                            "scopedIdempotencyKey", key));
+            assertThat(consume("feige.v2.notify.queue", "notification.issued",
+                    social::handleNotificationIssued, envelope))
+                    .as("逐消息键必须在消费侧放行并透传令牌")
+                    .isEqualTo(InboxConsumerTemplate.Result.PROCESSED);
+        }
+
+        assertThat(wiring.facts.rows).as("同会话两条消息 = 两条平台事实（令牌进键，不再被合并）").hasSize(2);
+        assertThat(wiring.websocket.sent).as("每条消息各自触达一次 WS 推送").hasSize(2);
+        assertThat(wiring.facts.rows.values().stream().map(NotificationFact::dedupeKey).distinct().count())
+                .isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("历史 4 段 DM 键（无令牌）仍可消费：在途旧事件不因 V46 变死信")
+    void legacyFourSegmentDirectMessageKeyStillConsumed() {
+        PublicId recipient = PublicId.random();
+        PublicId actor = PublicId.random();
+        PublicId conversation = PublicId.random();
+        DomainEventEnvelope<?> envelope = EventConsumerTestSupport.envelope(EventKind.NOTIFICATION_ISSUED,
+                PublicId.random().value(), TENANT, recipient, Map.of(
+                        "recipientId", recipient.value(),
+                        "action", "DIRECT_MESSAGE",
+                        "targetId", conversation.value(),
+                        "scopedIdempotencyKey",
+                        Notification.scopeOf(recipient, actor, Notification.NotificationAction.DIRECT_MESSAGE,
+                                conversation)));
+
+        assertThat(consume("feige.v2.notify.queue", "notification.issued",
+                social::handleNotificationIssued, envelope)).isEqualTo(InboxConsumerTemplate.Result.PROCESSED);
+        assertThat(wiring.facts.rows).hasSize(1);
+    }
+
+    @Test
     @DisplayName("缺 recipientId：VALIDATION_FAILED 显式死信，不重试不落事实")
     void missingRecipientGoesDead() {
         PublicId actor = PublicId.random();
@@ -475,23 +527,31 @@ class NotificationEventHandlersTest {
     }
 
     @Test
-    @DisplayName("登记表只登记确有处理器支撑的 11 个 (队列, 事件类型)")
+    @DisplayName("登记表只登记确有处理器支撑的 12 个 (队列, 事件类型)")
     void registryRegistersExactlyTheImplementedPairs() {
         StatsCounterEventHandler stats = new StatsCounterEventHandler(
                 new EventConsumerTestSupport.FakeStatsCounters());
         TradePaymentEventHandler payment = new TradePaymentEventHandler(new TradePaymentEventHandlerTest.FakePaymentQuery(),
-                notice -> null, notice -> null);
+                notice -> null, notice -> null, notice -> null);
+        com.feige.v2.bootstrap.event.SecondhandCreditEventHandler credit =
+                new com.feige.v2.bootstrap.event.SecondhandCreditEventHandler(
+                        org.mockito.Mockito.mock(com.feige.v2.commerce.application.SecondhandCreditApplicationService.class));
+        com.feige.v2.bootstrap.event.AccessPolicyChangeHandler accessPolicy =
+                new com.feige.v2.bootstrap.event.AccessPolicyChangeHandler(
+                        org.mockito.Mockito.mock(com.feige.v2.content.application.ContentApplicationService.class));
         InboxEventDispatcher.Registry registry = new com.feige.v2.bootstrap.config.V2EventBusinessHandlerConfiguration()
-                .businessEventConsumerRegistry(social, trade, payment, new SearchIndexMirrorHandler(
+                .businessEventConsumerRegistry(social, trade, payment, credit, new SearchIndexMirrorHandler(
                         new EventConsumerTestSupport.FakeMirror(), new EventConsumerTestSupport.FakeSearchPort(),
-                        "alias"), stats);
+                        "alias"), stats, accessPolicy);
 
         assertThat(registry.registeredEventTypes("feige.v2.notify.queue")).containsExactly("notification.issued");
         assertThat(registry.registeredEventTypes("feige.v2.money.queue")).containsExactly("payment.succeeded");
         assertThat(registry.registeredEventTypes("feige.v2.trade.queue")).containsExactly(
                 "secondhand.shipped", "secondhand.completed", "secondhand.refundFinal", "errand.accepted");
+        // accessPolicy.changed（策略版本变更 → 内容侧失效/重索引）登记后 search 队列共 5 种事件
         assertThat(registry.registeredEventTypes("feige.v2.search.queue")).containsExactly(
-                "search.indexUpsert", "search.indexDelete", "content.published", "content.stateChanged");
+                "search.indexUpsert", "search.indexDelete", "content.published", "content.stateChanged",
+                "accessPolicy.changed");
         assertThat(registry.registeredEventTypes("feige.v2.stats.queue")).containsExactly("stats.counterIncremented");
         // 其余 3 条工作队列保持不注册：chat.messageRouted(send 已同步投递,事件消费=重复投递)/reminder.due(无生产者)/
         // announcement.published(租户扇出待决策)——WARN 继续点名；ai+job+cache 各自 Task 领域；

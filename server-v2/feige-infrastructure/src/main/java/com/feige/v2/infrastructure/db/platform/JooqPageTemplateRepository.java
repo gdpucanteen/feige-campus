@@ -223,31 +223,68 @@ public final class JooqPageTemplateRepository implements PageTemplateRepository 
                 .fetch(this::mapRevision);
     }
 
+    @Override
+    public List<PageModel.RevisionSummary> revisionSummaries(PublicId templateId, int limit) {
+        return dsl.select(R_REVISION, R_CREATED_BY, R_CREATED_AT)
+                .from(REVISION)
+                .where(R_TEMPLATE.eq(bytes(templateId)))
+                .orderBy(R_REVISION.desc())
+                .limit(limit)
+                .fetch(row -> new PageModel.RevisionSummary(
+                        requireColumn(row.get(R_REVISION), "revision", "PageRevision", null),
+                        requireColumn(id(row.get(R_CREATED_BY)), "created_by", "PageRevision", null),
+                        requireInstant(row.get(R_CREATED_AT), "created_at", "PageRevision", null)));
+    }
+
     // ------------------------------------------------------------ release
 
     @Override
     public boolean appendRelease(PageModel.Release release) {
-        Objects.requireNonNull(release, "release");
+        // 注意：不能用 duplicate-key 消息文本区分守卫冲突与主键复用——MySQL 8 会把
+        // Duplicate entry 消息里的索引名截断（uk_page_release_active 只剩 'page_release），
+        // 与主键冲突消息无法区分。改为按库状态判别：冲突后查同模板 active 行，
+        // 有则归档自愈并重试，无则必为主键复用（调用方 bug）。
         try {
-            dsl.insertInto(RELEASE)
-                    .set(P_ID, bytes(release.id()))
-                    .set(P_TENANT, release.tenantId())
-                    .set(P_TEMPLATE, bytes(release.templateId()))
-                    .set(P_REVISION, release.revision())
-                    .set(P_STATE, release.state())
-                    .set(P_PUBLISHED_BY, bytes(release.publishedBy()))
-                    .set(P_PUBLISHED_AT, utc(release.publishedAt()))
-                    .set(P_FAILURE, PlatformValues.truncate(release.failureReason(), 1024))
-                    .set(P_ROLLBACK_OF, bytes(release.rollbackOf()))
-                    .execute();
+            insertReleaseRow(release);
         } catch (RuntimeException ex) {
             if (!isDuplicateKey(ex)) {
                 throw ex;
             }
-            // release 只有主键唯一：冲突只能是发布 id 被复用（调用方 bug）
-            throw ErrorCode.CONFLICT.of("发布记录 id 冲突: " + duplicateKeyDetail(ex));
+            int archived = dsl.update(RELEASE)
+                    .set(P_STATE, PageModel.Release.ROLLED_BACK)
+                    .set(P_FAILURE, PlatformValues.truncate("archived: orphan active release (auto-heal)", 1024))
+                    .where(P_TEMPLATE.eq(bytes(release.templateId())))
+                    .and(P_TENANT.eq(release.tenantId()))
+                    .and(P_STATE.in(PageModel.Release.PENDING, PageModel.Release.RENDERING))
+                    .execute();
+            if (archived > 0) {
+                try {
+                    insertReleaseRow(release);
+                    return true;
+                } catch (RuntimeException retryEx) {
+                    if (!isDuplicateKey(retryEx)) {
+                        throw retryEx;
+                    }
+                }
+            }
+            throw ErrorCode.CONFLICT.of("发布记录写入冲突（同模板存在进行中的发布单且无法归档，或发布 id 被复用）: "
+                    + duplicateKeyDetail(ex));
         }
         return true;
+    }
+
+    private void insertReleaseRow(PageModel.Release release) {
+        dsl.insertInto(RELEASE)
+                .set(P_ID, bytes(release.id()))
+                .set(P_TENANT, release.tenantId())
+                .set(P_TEMPLATE, bytes(release.templateId()))
+                .set(P_REVISION, release.revision())
+                .set(P_STATE, release.state())
+                .set(P_PUBLISHED_BY, bytes(release.publishedBy()))
+                .set(P_PUBLISHED_AT, utc(release.publishedAt()))
+                .set(P_FAILURE, PlatformValues.truncate(release.failureReason(), 1024))
+                .set(P_ROLLBACK_OF, bytes(release.rollbackOf()))
+                .execute();
     }
 
     @Override
@@ -303,12 +340,10 @@ public final class JooqPageTemplateRepository implements PageTemplateRepository 
     public boolean repointPublished(PageModel.Release newRelease, PublicId supersededReleaseId,
                                     long expectedTemplateVersion) {
         Objects.requireNonNull(newRelease, "newRelease");
-        Objects.requireNonNull(supersededReleaseId, "supersededReleaseId");
-        // 1) 新 release 行（历史新增，不改任何旧行的 revision）
-        if (!appendRelease(newRelease)) {
-            return false;
-        }
-        // 2) 模板指针版本 CAS：0 行 = 模板被并发修改，本次发布不得生效
+        // newRelease 已由 publish()/rollback() 通过 appendRelease 插入（PENDING），并由
+        // markResult 通过 updateRelease 推进到 PUBLISHED——此处只做指针 CAS 与旧版取代，
+        // 不重复 INSERT（同一主键重复插入会导致所有发布永久失败——存量缺陷，E2E 实触后修复）。
+        // 1) 模板指针版本 CAS：0 行 = 模板被并发修改，本次发布不得生效
         int repointed = dsl.update(TEMPLATE)
                 .set(T_PUBLISHED, newRelease.revision())
                 .set(T_STATE, PageModel.Template.PUBLISHED)
@@ -320,7 +355,12 @@ public final class JooqPageTemplateRepository implements PageTemplateRepository 
         if (repointed != 1) {
             return false;
         }
-        // 3) 被取代的 release 标记 ROLLED_BACK（只改状态列，revision 不可改）
+        // 2) 被取代的 release 标记 ROLLED_BACK（只改状态列，revision 不可改）。
+        //    首次发布没有被取代者（null），跳过此步——修正前 requireNonNull 使
+        //    "全新页面第一次发布"必然 500（存量缺陷，E2E 首次触发后修复）。
+        if (supersededReleaseId == null) {
+            return true;
+        }
         return dsl.update(RELEASE)
                 .set(P_STATE, PageModel.Release.ROLLED_BACK)
                 .where(P_ID.eq(bytes(supersededReleaseId)))

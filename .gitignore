@@ -124,3 +124,15 @@ apps/admin/tsconfig.tsbuildinfo
 # 审计灾备/推送修复: 本地Maven仓库与备份产物不入库(606MB odc.mv.db曾致GH001推送拒绝)
 .m2/
 backups/
+
+# === QA 临时凭据/令牌/注入脚本（永不入库）===
+.tmp-inject.txt
+.tmp-login.json
+demo-tokens.json
+mp2.log
+.qa-tmp/
+audit-evidence/.*.txt
+audit-evidence/.*.json
+audit-evidence/**/step-3-login.json
+apps/mini-program/dist-weapp/
+apps/mini-program/custom-tab-bar/

@@ -1,0 +1,22 @@
+
+== 注册并登录 viewer A(138000267251) ==
+register: 201 {"accountId":"01a10d6e-c4e5-7329-aae5-1511a4796b74","nickname":"拉黑验收-1791226725","tenantId":"1"}
+login: 200 token=eyJhbGciOiJIUzI1NiIsInR5...
+
+== 基线：A 的 feed ==
+feed 中目标作者(01a1028a-e3ee-710c-a3ba-c7c9ef8b5cd4)出现 3 次；总体积 2330 字节
+
+== A 拉黑目标作者 ==
+block: 200 {"targetUserId":"01a1028a-e3ee-710c-a3ba-c7c9ef8b5cd4","blocked":true,"blockedAt":"2026-10-05T18:58:46.858393736Z"}
+
+== 拉黑后：目标作者帖子应从 A 的 feed 消失 ==
+feed 中目标作者出现 0 次（基线 3）
+FILTER: 目标作者全部滤除 ✓
+
+== 拉黑列表回显 ==
+{"items":[{"userId":"01a1028a-e3ee-710c-a3ba-c7c9ef8b5cd4","blockedAt":"2026-10-05T18:58:46.858394Z"}],"hasMore":false}
+
+== 清理：解除拉黑并确认恢复 ==
+unblock: 200 {"targetUserId":"01a1028a-e3ee-710c-a3ba-c7c9ef8b5cd4","blocked":false}
+feed 中目标作者出现 3 次（基线 3）
+RESTORE: 恢复可见 ✓

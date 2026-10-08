@@ -1,0 +1,40 @@
+# 整树绿归档（AI/重试队列批次合入后）— 2026-10-07
+
+兑现 `reverify-blocked-by-wip-20261007.txt` 与 `head-compile-break-found-20261007.txt`
+的等待承诺：并行批次三落库项（CommerceFakes 适配、死信拓扑断言 21 队列新口径、
+page-editor composable）全部在工作树收口后，整树一次性复验通过。
+
+## 四项门禁实测（2026-10-07 04:47–05:14，`mvn -o -B -ntp`）
+
+| 门禁 | 结果 | 耗时 |
+|---|---|---|
+| ① `clean test` | **2489 / 0 / 0 / 0**（较 10-06 的 2468 增 21 个新用例，含 AI 充值退费、课表、搜索可见性等批次），reactor 12/12 SUCCESS | 01:59 |
+| ② `-Pintegration test` | BUILD SUCCESS；feige-bootstrap 轮 **415 / 0 / 0**（unit+全部 IT，真实 MySQL/Redis/RabbitMQ 容器） | 18:38 |
+| ③ `-Pci verify -DskipTests` | BUILD SUCCESS，12/12 SUCCESS | 01:32 |
+| `pnpm build`（生产构建） | **3/3 tasks successful**（admin/mini-program/ui；page-editor 键入中间态已由其批次修好） | 21s |
+
+插曲如实记录：①首轮 feige-platform 出现一次 surefire fork VM 崩溃
+（"terminated without properly saying goodbye"，崩前最后完成 SearchVisibilityTest/
+ScheduleTest），重试即绿且完整 clean 序列复跑全绿——瞬态资源压力，非代码问题。
+
+## closure gate 当轮
+
+`run-closure-gates.mjs`：**failures 收窄至 `strict-config` 一项**（生产凭据未注入，
+设计内阻断，注入即转绿）；此前 contract-sync 的 2 项已由并行批次修复出清。
+blockers 3 项照旧为外部环境（alert-delivery 生产送达 / payment-sandbox /
+product-acceptance，需 staging base URL 与支付沙箱）。recovery-drill 在 gate 内
+独立复跑 PASS。
+
+## 结论
+
+- **整树（升级栈 × 并行全部已落库批次 + 工作树收口项）四门禁全绿。**
+- `head-compile-break-found` 档案的三个精确落库项已全部解决；其 CommerceFakes /
+  definitions.json / 死信断言的提交仍归其批次（落库后 HEAD 即自洽）。
+- 发布就绪剩余动作不变：生产凭据注入 + §10 签核（对照 release-signoff-readiness 包）。
+
+## 追记：三笔后落库提交的补验（同日 05:35）
+
+`35e565e7`（35 项缺陷修复，05:11 落库）/ `a2c81ab5` / `0b9c28dd`（05:16/05:19 落库）
+三笔的提交时刻晚于上表门禁结束（05:13:55）。因其内容在门禁运行期间即在工作树
+（Maven 编译工作树），实质已被覆盖；为消确定性缺口，另跑一轮完整 `clean test`
+复验三笔：**BUILD SUCCESS，12/12 模块全绿**。HEAD（9d84ad3b）与此轮验证一致。

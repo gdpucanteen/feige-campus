@@ -1,0 +1,31 @@
+# Lowcode Phase3 (Editor & Templates) Gate Evidence
+
+- captured_at: 2026-09-30T05:55:00+08:00
+- branch: codex/lowcode-platform-foundation
+
+## packages/api-contract
+
+- Tests: 89 passed (89)（新增 templates.spec.ts 9 例：模板零阻断/快照隔离/业务入口结构/红线扫描/未知模板显式报错）
+- type-check: 0 错误
+- 本轮契约修正：props schema 增加 additionalProperties: {}（生成类型 Record<string,never> → Record<string,unknown>）；
+  login-gate continueActionId 引用改为收集完成后统一校验（允许前向引用）；
+  6 个数据/业务组件 manifest 的 propsSchema 与绑定写入面对齐（endsAt/images/title/sellingPoints/items/data/state/statusLabel/timeline）
+
+## apps/admin
+
+- vue-tsc type-check：0 错误
+- 全量测试（vitest + coverage）：EXIT=0；新增 page-editor-v3 24 例（panel 6 + composable 13 + 视图交互 5）
+- 覆盖率（istanbul final 汇总）：statements 90.90%（门槛 89.5）· lines 90.90%（89.5）· branches 81.44%（80）· functions 53.92%（50）
+  —— 四项棘轮全部保持；其中 functions 因新增 SFC 未测辅助函数由前值下探（page-editor-v3 目录 functions 36%），仍在门槛之上，登记为阶段四补测项
+- vite build：BUILD_EXIT=0
+- 路由新增 /v2/editor-v3（V2PageEditorV3）
+
+## 门禁
+
+- assert-v2-only：通过（files_scanned 含新增文件，hits=0）
+- check-ledger-intact：通过
+- check-contract-sync：既有红（errand-v4 并行 WIP，ErrandHandoffView 等与 lowcode 无关）；本轮零新增端点/调用面
+
+## 未验证项
+
+- 真实浏览器人工操作、H5 双端预览链路（依赖阶段六 v3 运行时）、发布端到端演练（阶段五）

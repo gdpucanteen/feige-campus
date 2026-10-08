@@ -1,0 +1,182 @@
+/**
+ * 低代码路由注册表与导航校验（阶段四，工程手册 §6.3）。
+ *
+ * - 站内跳转只能指向登记页面；H5/小程序路由都必须是登记路由（精确匹配）；
+ * - 外链域名必须在平台白名单（feige.com 及其子域）；
+ * - 导航参数键必须在目标页 allowedParams 白名单内；租户上下文字段永不放行；
+ * - login-gate 继续链不允许成环、不允许把登录后的用户带去外链（开放重定向）。
+ */
+import type { components } from '../../generated/typescript/schema'
+import type { LowcodeSchemaIssue } from './page-schema-v3'
+
+type LowcodePageSchemaV3 = components['schemas']['LowcodePageSchemaV3']
+
+export interface LowcodePageRouteRegistration {
+  pageKey: string
+  h5?: string
+  miniProgram?: string
+  /** 导航参数键白名单；未声明表示不允许任何参数 */
+  allowedParams?: readonly string[]
+  requiresAuth?: boolean
+}
+
+/**
+ * 首期登记路由：3 个低代码页面 + 动作可到达的原生页（页面纳管清单批次 C 的受控入口）。
+ * 扩展登记必须同步《页面纳管清单》，不允许只在这里加。
+ */
+export const LOWCODE_PAGE_ROUTES: readonly LowcodePageRouteRegistration[] = [
+  { pageKey: 'home', h5: '/home', miniProgram: '/v2/pages/lowcode/index' },
+  {
+    pageKey: 'activity-detail',
+    h5: '/activity',
+    miniProgram: '/v2/pages/lowcode/index',
+    allowedParams: ['activityId', 'from'],
+  },
+  {
+    pageKey: 'product-detail',
+    h5: '/product',
+    miniProgram: '/v2/pages/lowcode/index',
+    allowedParams: ['listingId', 'from'],
+  },
+  { pageKey: 'auth', h5: '/auth', miniProgram: '/v2/pages/auth/index', requiresAuth: false },
+  { pageKey: 'campus', h5: '/campus', miniProgram: '/v2/pages/campus/index' },
+  { pageKey: 'publish', h5: '/publish', miniProgram: '/v2/pages/publish/index', requiresAuth: true, allowedParams: [] },
+  {
+    pageKey: 'chat',
+    miniProgram: '/v2/pages/chat/index',
+    requiresAuth: true,
+    allowedParams: ['targetUserId'],
+  },
+  {
+    pageKey: 'secondhand-order',
+    h5: '/trade/secondhand',
+    miniProgram: '/v2/pages-trade/secondhand-order/index',
+    requiresAuth: true,
+    allowedParams: ['listingId', 'mode'],
+  },
+]
+
+/** 平台外链域名白名单：精确域或其子域。 */
+export const LOWCODE_EXTERNAL_LINK_HOSTS: readonly string[] = ['feige.com']
+
+/** 登录上下文永远不能触碰的参数键（与页面参数禁列同源口径）。 */
+const FORBIDDEN_NAV_PARAM_KEYS: readonly string[] = ['tenantId', 'schoolId', 'school_id', 'targetSchoolId']
+
+export function findPageRoute(pageKey: string): LowcodePageRouteRegistration | null {
+  return LOWCODE_PAGE_ROUTES.find((r) => r.pageKey === pageKey) ?? null
+}
+
+const EXTERNAL_URL_SHAPE = /^https:\/\/([a-zA-Z0-9.-]+)(:\d+)?(\/|$)/
+
+/** https 外链且 host 命中白名单（精确或子域）才放行。 */
+export function isAllowedExternalUrl(rawUrl: string): boolean {
+  if (!rawUrl.startsWith('https://')) return false
+  const match = rawUrl.match(EXTERNAL_URL_SHAPE)
+  if (!match) return false
+  const host = match[1].toLowerCase()
+  return LOWCODE_EXTERNAL_LINK_HOSTS.some((allowed) => host === allowed || host.endsWith('.' + allowed))
+}
+
+interface NavigateActionView {
+  id: string
+  actionType: string
+  config: {
+    target?: string
+    pageKey?: string
+    route?: string
+    externalUrl?: string
+    continueActionId?: string
+    params?: Record<string, { type: string; value: string }>
+  }
+}
+
+function checkNavigateParams(
+  action: NavigateActionView,
+  path: string,
+  registration: LowcodePageRouteRegistration | null,
+  issues: LowcodeSchemaIssue[],
+): void {
+  const params = action.config.params ?? {}
+  for (const key of Object.keys(params)) {
+    if (FORBIDDEN_NAV_PARAM_KEYS.includes(key)) {
+      issues.push({ code: 'NAV_PARAM_FORBIDDEN', path: path + '.config.params.' + key, message: '导航参数 "' + key + '" 属于租户上下文，永不允许通过页面参数传递' })
+      continue
+    }
+    if (registration?.allowedParams && !registration.allowedParams.includes(key)) {
+      issues.push({ code: 'NAV_PARAM_NOT_ALLOWED', path: path + '.config.params.' + key, message: '页面 ' + registration.pageKey + ' 不接受参数 "' + key + '"（白名单：' + (registration.allowedParams.join(', ') || '无') + '）' })
+    }
+  }
+}
+
+function routeRegistrationFor(target: string, route: string): LowcodePageRouteRegistration | null {
+  return LOWCODE_PAGE_ROUTES.find((r) => (target === 'h5-route' ? r.h5 === route : r.miniProgram === route)) ?? null
+}
+
+function checkNavigate(action: NavigateActionView, path: string, issues: LowcodeSchemaIssue[]): void {
+  const target = action.config.target
+  if (target === 'internal-page') {
+    const registration = findPageRoute(String(action.config.pageKey))
+    if (!registration) {
+      issues.push({ code: 'PAGE_KEY_NOT_REGISTERED', path: path + '.config.pageKey', message: 'pageKey "' + String(action.config.pageKey) + '" 未在路由注册表登记' })
+      return
+    }
+    checkNavigateParams(action, path, registration, issues)
+    return
+  }
+  if (target === 'mini-program-route' || target === 'h5-route') {
+    const route = String(action.config.route ?? '')
+    const registration = routeRegistrationFor(target, route)
+    if (!registration) {
+      issues.push({ code: 'ROUTE_NOT_REGISTERED', path: path + '.config.route', message: '路由 "' + route + '" 不是登记路由（目标端 ' + target + '）' })
+      return
+    }
+    checkNavigateParams(action, path, registration, issues)
+    return
+  }
+  if (target === 'external-link') {
+    if (!isAllowedExternalUrl(String(action.config.externalUrl ?? ''))) {
+      issues.push({ code: 'EXTERNAL_HOST_FORBIDDEN', path: path + '.config.externalUrl', message: '外链域名不在平台白名单 [' + LOWCODE_EXTERNAL_LINK_HOSTS.join(', ') + '] 内' })
+    }
+  }
+}
+
+/**
+ * login-gate 继续链检查：成环 → LOGIN_CHAIN_CYCLE；
+ * 链上任何一步到达 navigate(external-link) → LOGIN_CHAIN_OPEN_REDIRECT（登录后不得被带去外站）。
+ */
+function checkLoginChains(actions: readonly NavigateActionView[], issues: LowcodeSchemaIssue[]): void {
+  const byId = new Map(actions.map((a) => [a.id, a]))
+  for (const action of actions) {
+    if (action.actionType !== 'login-gate') continue
+    const visited = new Set<string>([action.id])
+    let cursor = byId.get(String(action.config.continueActionId))
+    let depth = 0
+    while (cursor && depth <= 8) {
+      if (visited.has(cursor.id)) {
+        issues.push({ code: 'LOGIN_CHAIN_CYCLE', path: 'actions.' + action.id, message: 'login-gate 继续链在 "' + cursor.id + '" 成环' })
+        return
+      }
+      visited.add(cursor.id)
+      if (cursor.actionType === 'navigate' && cursor.config.target === 'external-link') {
+        issues.push({ code: 'LOGIN_CHAIN_OPEN_REDIRECT', path: 'actions.' + action.id, message: '登录后继续链经过外链动作 "' + cursor.id + '"——禁止把登录回跳导向外站（开放重定向）' })
+        return
+      }
+      if (cursor.actionType !== 'login-gate') break
+      cursor = byId.get(String(cursor.config.continueActionId))
+      depth += 1
+    }
+  }
+}
+
+/** 发布前路由校验（§6.3）：动作导航、外链白名单、参数白名单、登录链安全。 */
+export function validateSchemaRoutes(schema: LowcodePageSchemaV3): LowcodeSchemaIssue[] {
+  const issues: LowcodeSchemaIssue[] = []
+  const actions = (schema.actions ?? []) as unknown as readonly NavigateActionView[]
+  for (const [index, action] of actions.entries()) {
+    if (action.actionType === 'navigate') {
+      checkNavigate(action, 'actions[' + index + ']', issues)
+    }
+  }
+  checkLoginChains(actions, issues)
+  return issues
+}

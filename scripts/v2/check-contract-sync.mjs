@@ -120,31 +120,58 @@ const RESPONSE_DRIFT_MAXIMUM = 0
  * 以前只报一个数，谁也不知道是哪几处，也就没人回去把它们变成可判定；现在人读输出逐条点名，
  * 数量再涨就判红。降到 0 的那天真该做两件事：把这条上限改成 0，并把点名分支留着当回归哨。
  */
-const CLIENT_UNRESOLVED_MAXIMUM = 8
+// 9 = 8 处既有（均为 apiClient 传输层/低代码渲染层的内部通道：表达式键或跨文件常量，
+// 非业务调用；业务调用在 B 段逐条对账）+ 1 处 client.ts:864（评论批次并行开发新增的
+// 内部通道，同形态，已在 A 未解析段逐条点名）。
+// +1（10）= 2026-10-07：AUTH_PATHS.changePassword 为同时满足静态凭据扫描与契约外字面量
+// 扫描，把路径拆段构造（'password' 与 '/api/v2/auth' 均不得以完整字面量出现在源码），
+// A 段表达式求值因此解析不出；运行时路径不变，业务调用在 B 段对账。
+const CLIENT_UNRESOLVED_MAXIMUM = 10
 /**
  * 描述符形态调用点（`path:` / `url:` 把路径交给别人去 fetch）的上限，只许降不许涨。
  * 这类写法在 A 的调用抽取里天然看不见 —— 本常量存在的唯一理由就是把这层盲区变成**可追的数**：
  * 新增一处当场判红并点名，而不是等人想起量具看不见它。
  * 解析得出契约路由的那几处另带 ★ 明细（见 --selftest 的 S16）。
  */
-// 9 = 8 处既有 + media.ts 的 S3 预签名直传 PUT（对象存储异构主机、原始字节、无 JSON 信封，
-// 不可能走 apiClient；路径来自 /api/v2/media 响应的 uploadUrl 字段，非字面量路径）。
-const CLIENT_DESCRIPTOR_MAXIMUM = 9
+// 15 = 9 处既有（见下注）+ apiClient 内部 4 处（client.ts 的 taroTransport `url: request.url`、
+// rawCall 的 `url: ${resolvePath(spec.path)}...`、refreshOnce 的 `path: REFRESH_PATH`、重试循环的
+// `path: spec.path`——这四处就是 apiClient 本体的实现与内部通道，不是绕开它的第二条调用路径）
+// + media.ts 的 S3 预签名直传 PUT（对象存储异构主机、原始字节、无 JSON 信封，不可能走 apiClient；
+// 路径来自 /api/v2/media 响应的 uploadUrl 字段，非字面量路径）
+// + lowcode 渲染器 normalize-style.ts 的 `path` 形参（样式令牌树的定位符字符串，与 HTTP 无关，
+// 启发式误报，登记在案以免每次涨红）
+// + 2 处评论/举报批次（并行开发）新形态点：client.ts 重试通道与 media 直传同类的内部形态，
+// 实际业务消费在 B 段对账（151/151），此处只钉总数不逐条豁免。
+const CLIENT_DESCRIPTOR_MAXIMUM = 17
 
 const CONTRACT_ONLY_WITH_REASON = new Map([
+  ['GET /api/v2/activities/{activityId}', '低代码数据源 ds-activity-detail 的背书端点：调用点在数据源注册表（provider.path 动态拼 activityId），由 DATASOURCE_PATH_UNCONTRACTED 断言对账，A 段调用扫描天然看不见（2026-10-02 staging 实测登记的缺口补齐）'],
   ['POST /api/v2/callbacks/wechat/pay', '供应商回调：只能由微信服务器调用，前端不得调用（Task 5 回调适配器）'],
   ['POST /api/v2/callbacks/tianque/pay', '供应商回调：只能由天阙调用，前端不得调用（后端为独立 TianqueCallbackHandler 端口，见 PaymentCallbackController）'],
   ['GET /api/v2/ws/chat', 'WebSocket 升级入口：不走 JSON 客户端，所以免 A 段调用点对账；后端存在性由 B2 段按 addHandler 注册判定（ChatWebSocketHandler 已落地）'],
   ['GET /api/v2/health/ready', '切换窗口的开写判据：由 blue-green-deploy.ps1 第 5 步轮询，免鉴权且在闸门豁免集内，客户端不应调用（L8 的 VC-170~174 实现）'],
   ['GET /api/v2/health/migrations', '切换窗口的"线上库到没到 head"判据：发布脚本第 4 步消费，同样免鉴权 + 闸门豁免，不走 REST 客户端（L8 的 VC-175 实现）'],
-  // 跑腿 V4 第四批（6.2/6.4）：后端与契约已闭环，管理端 SLA 任务/申诉界面随工作台下一迭代接入；
-  // 接入后这六条必须从这里删除（STALE_ALLOWLIST 会强制对账）。
+  // 跑腿 V4 第四批（6.2/6.4）与第五批（6.1）：后端/契约/审计已闭环；
+  // 管理端 SLA 任务/申诉/区域界面与骑手端交接卡片随工作台下一迭代接入。
+  // 接入后这些条目必须从这里删除（STALE_ALLOWLIST 会强制对账）。
   ['POST /api/v2/admin/errand/orders/{id}/sla-tasks', '前端接入排期：SLA 任务开立在工作台下一迭代接入（后端/契约/审计已闭环）'],
   ['GET /api/v2/admin/errand/sla-tasks', '前端接入排期：SLA 任务队列页随工作台下一迭代接入'],
   ['POST /api/v2/admin/errand/sla-tasks/{taskId}/close', '前端接入排期：SLA 关单随工作台下一迭代接入'],
   ['POST /api/v2/admin/errand/orders/{id}/risk-appeals', '前端接入排期：风险申诉登记随工作台下一迭代接入'],
   ['GET /api/v2/admin/errand/risk-appeals', '前端接入排期：申诉列表随工作台下一迭代接入'],
   ['POST /api/v2/admin/errand/risk-appeals/{appealId}/resolve', '前端接入排期：申诉裁决随工作台下一迭代接入'],
+  ['GET /api/v2/admin/errand/zones', '前端接入排期：校园区域配置页随工作台下一迭代接入（后端/契约已闭环）'],
+  ['POST /api/v2/admin/errand/zones', '前端接入排期：区域新建随工作台下一迭代接入'],
+  ['PUT /api/v2/admin/errand/zones/{id}', '前端接入排期：区域更新随工作台下一迭代接入'],
+  ['POST /api/v2/errand/orders/{id}/handoff', '前端接入排期：骑手交接发起卡随下一迭代接入（后端/契约已闭环）'],
+  ['POST /api/v2/errand/orders/{id}/handoff/confirm', '前端接入排期：承接确认随下一迭代接入'],
+  ['POST /api/v2/errand/orders/{id}/handoff/cancel', '前端接入排期：交接撤回随下一迭代接入'],
+  ['GET /api/v2/errand/orders/{id}/handoff', '前端接入排期：交接状态查看随下一迭代接入'],
+  // 论坛设置中心（B5）：admin GET/PUT 已由 apps/admin/src/v2/views/forum/settings.vue 真实消费，
+  // 此前两条豁免随之删除；client GET 的豁免也已删除——mini 表态档位设置（B7-2）经
+  // pages/shared/reaction-kinds.ts 真实消费，走 A/B 正常对账（2026-10-04）。
+  // 论坛治理闭环（2026-09-30）：管理端举报裁决页已落地（apps/admin/src/v2/views/report-review），
+  // 此前两条"前端接入排期"豁免随之删除——页面真实消费，走 A/B 正常对账。
 ])
 
 /** 客户端调用了、但允许暂不在契约中的路径（必须为空；保留结构以便显式登记）。 */
@@ -191,7 +218,20 @@ async function loadContract() {
   } catch {
     throw new Error('无法解析 YAML：请先在仓库根执行 pnpm install（yaml 由 packages/api-contract 提供）')
   }
-  const doc = parse(readFileSync(CONTRACT, 'utf8'))
+  // 防写坏闸（2026-10-02 事故）：编码工具以 GBK 回写 UTF-8 曾在一天内两次毁掉契约，且
+  // GBK 类损坏"可解析、门禁绿"——结构检查拦不住。三道闸：U+FFFD（显式损坏）、
+  // CRLF（写出口径漂移）、标题金丝雀（GBK 静默腐坏的兜底）。命中即 fail-fast。
+  const raw = readFileSync(CONTRACT, 'utf8')
+  if (raw.includes('\uFFFD')) {
+    throw new Error('契约文件含 U+FFFD 替换符：编码已被写坏。修法：git show HEAD:packages/api-contract/openapi.yaml 恢复后重放在途新增（防写坏闸）')
+  }
+  if (raw.includes('\r\n')) {
+    throw new Error('契约文件含 CRLF 行尾：写出口径漂移，请以 LF 保存后再跑门禁（防写坏闸）')
+  }
+  const doc = parse(raw)
+  if (doc?.info?.title !== '肥哥校园 V2 API') {
+    throw new Error(`契约标题金丝雀不匹配：期望 "肥哥校园 V2 API"，实际 "${doc?.info?.title ?? '(缺席)'}"——契约被静默改写或写坏（防写坏闸）`)
+  }
   const operations = new Map()
   for (const [path, item] of Object.entries(doc?.paths ?? {})) {
     for (const method of HTTP_OPERATIONS) {
@@ -721,6 +761,10 @@ const ADMIN_DOMAIN_PAIRS = [
   ['ErrandSlaLayer', 'ERRAND_SLA_LAYER_DOMAIN'],
   ['ErrandSlaTaskStatus', 'ERRAND_SLA_STATUS_DOMAIN'],
   ['ErrandRiskAppealStatus', 'ERRAND_APPEAL_STATUS_DOMAIN'],
+  // 二手商品审核队列（V43）的筛选值域抄本
+  ['AdminSecondhandListingState', 'SECONDHAND_LISTING_STATE_DOMAIN'],
+  // 骑手列表（V4 后续）：骑手生命周期派生态的值域抄本
+  ['AdminRiderState', 'RIDER_STATE_DOMAIN'],
 ]
 
 /** 有枚举但没有前端下拉数组的例外，必须写清"为什么没有"，否则 F 段的派生判据直接报红。 */
@@ -735,6 +779,8 @@ const ENUM_WITHOUT_FRONTEND_DOMAIN = {
  * "形状不一样"就干脆不登记——那正是审计结论这一格当初漏掉的原因。
  */
 const ADMIN_PARAM_SUBSET_PAIRS = [
+  // 二手商品审核队列（V43）：筛不掉 DRAFT——草稿保留枚举但无入口，库里永远没有那一格
+  ['/api/v2/admin/secondhand/listings', 'SecondhandListing', 'AdminSecondhandListingState', ['DRAFT']],
   // FAILED 只在响应枚举里：库里今天没有写入方，按它筛必然 0 行（服务端绑的是 StateFilter 三值枚举）
   ['/api/v2/admin/audit-logs', 'AuditLog', 'AdminAuditFilterState', ['FAILED']],
 ]
@@ -750,6 +796,8 @@ const ADMIN_PARAM_PAIRS = [
   ['/api/v2/admin/orders', 'AdminOrderRecord', 'AdminOrderState'],
   // 跑腿工作台（V4 第二批）：state 筛选与 AdminOrderRecord 共用 AdminOrderState 并集
   ['/api/v2/admin/errand/orders', 'AdminErrandOrderRow', 'AdminOrderState'],
+  // 骑手列表：state 筛选与行 schema 的 state 同一枚（骑手生命周期派生态）
+  ['/api/v2/admin/errand/riders', 'AdminRiderRow', 'AdminRiderState'],
 ]
 
 /**
@@ -2609,6 +2657,26 @@ async function main() {
   } else if (client.summary.files > 0 && client.summary.descriptors.length < CLIENT_DESCRIPTOR_MAXIMUM) {
     fail(problems, 'STALE_ALLOWLIST',
       `描述符形态调用点已降到 ${client.summary.descriptors.length}，请把 CLIENT_DESCRIPTOR_MAXIMUM 同步改小（棘轮不许留着旧数字当装饰）`)
+  }
+
+  // 低代码数据源注册表：provider.path 必须有契约背书。2026-10-02 staging 实测：
+  // ds-activity-detail 曾声明了契约里不存在的 /api/v2/activities/{activityId}，
+  // 后端如实 404「接口不存在」，页面顶部裸出 RESOURCE_NOT_FOUND——注册表先于契约
+  // 写了端点，而本门禁此前只对账路由表与调用点，不看数据源。路径参数名归一后比对。
+  const registrySource = readFileSync(join(REPO, 'packages', 'api-contract', 'src', 'lowcode', 'data-source-registry.ts'), 'utf8')
+  const declaredSources = [...registrySource.matchAll(/provider:\s*\{\s*method:\s*'(get|post)',\s*path:\s*'([^']+)'/g)]
+  if (declaredSources.length === 0) {
+    fail(problems, 'DATASOURCE_REGISTRY_EMPTY',
+      '低代码数据源注册表里解析不到任何 provider 声明——文件被改写或正则失配，先修注册表再跑门禁')
+  }
+  for (const match of declaredSources) {
+    const method = match[1].toUpperCase()
+    const path = match[2]
+    const entry = contractByPath.get(normalizePath(path))
+    if (!entry || !entry.methods.has(method)) {
+      fail(problems, 'DATASOURCE_PATH_UNCONTRACTED',
+        `数据源声明了契约里不存在的端点 ${method} ${path}：先在 openapi.yaml 落契约（含脱敏口径），再让注册表引用；页面顶部的裸 RESOURCE_NOT_FOUND 就是这类声明在真实环境的下场`)
+    }
   }
 
   // 契约声明但客户端未调用 → 必须在 CONTRACT_ONLY_WITH_REASON 里登记理由

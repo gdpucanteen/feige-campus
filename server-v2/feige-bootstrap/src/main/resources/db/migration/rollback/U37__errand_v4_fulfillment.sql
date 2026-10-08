@@ -12,12 +12,12 @@
 -- 因此必须先收缩回旧值再撤列依赖；本回滚按此顺序执行）。
 
 -- ---------------------------------------------------------------- 1. 事实表
-DROP TABLE errand_phone_window;
-DROP TABLE errand_dispute;
-DROP TABLE errand_location_track;
-DROP TABLE errand_receipt_code;
-DROP TABLE errand_evidence;
-DROP TABLE errand_completion_fact;
+DROP TABLE IF EXISTS `errand_phone_window`;
+DROP TABLE IF EXISTS `errand_dispute`;
+DROP TABLE IF EXISTS `errand_location_track`;
+DROP TABLE IF EXISTS `errand_receipt_code`;
+DROP TABLE IF EXISTS `errand_evidence`;
+DROP TABLE IF EXISTS `errand_completion_fact`;
 
 -- ---------------------------------------------------------------- 2. 状态词表还原（先于撤列）
 UPDATE errand_order SET order_state = 'DELIVERED' WHERE order_state = 'DELIVERED_AWAITING_CONFIRMATION';

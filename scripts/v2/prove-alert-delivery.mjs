@@ -178,7 +178,9 @@ try {
     const t0 = Date.now();
     while (Date.now() < deadline) {
         await sleep(2000);
-        try { hits = JSON.parse(sh('exec', SINK, 'cat', '/tmp/hits.json')); }
+        // 文件在首个 webhook 到达前不存在：cat 的"can't open"是轮询探活的预期失败，
+        // 静默 stderr，别让它混进证据输出被读成脚本故障。
+        try { hits = JSON.parse(sh('exec', SINK, 'sh', '-c', 'cat /tmp/hits.json 2>/dev/null')); }
         catch (e) { hits = []; }
         if (hits.length >= 2) break;
     }

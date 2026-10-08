@@ -150,11 +150,13 @@ public final class JooqReportRepository implements ReportRepository {
     @Override
     public long distinctReporters(PublicId targetId, ReactionTargetType targetType) {
         Objects.requireNonNull(targetId, "targetId");
-        // 阈值只数"去重后的独立举报人"；重复举报本来就被唯一键挡在库外。
+        // 阈值只数"去重后的独立举报人"且只数未决两态（B2 / D5）：已裁决（UPHELD/REJECTED）
+        // 的举报不再贡献阈值——否则误伤解封后，一个新举报者就能靠历史举报把目标翻回折叠。
         Field<Integer> countDistinct = field("count(distinct {0})", Integer.class, REPORTER_ID);
         Integer count = dsl.select(countDistinct).from(REPORT)
                 .where(TARGET_ID.eq(bytes(targetId)))
                 .and(TARGET_TYPE.eq(targetType.name()))
+                .and(STATE.in(STATE_OPEN, STATE_FOLDED))
                 .fetchOne(countDistinct);
         return count == null ? 0L : count;
     }
@@ -162,13 +164,39 @@ public final class JooqReportRepository implements ReportRepository {
     @Override
     public List<Report> pendingFor(PublicId targetId, ReactionTargetType targetType, int limit) {
         Objects.requireNonNull(targetId, "targetId");
+        // 未决 = PENDING + FOLDED（阈值折叠的举报仍待人工裁决），UPHELD/REJECTED 是终态。
+        // 举报驳回的解封联动据此判断"目标上是否还有未决举报"（论坛审查 2026-10-01 P2-7）：
+        // 只查 PENDING 会把 FOLDED 的其余举报漏掉，第 1 份被驳回即解封的缺陷会原样复发。
         return dsl.select(COLUMNS).from(REPORT)
                 .where(TARGET_ID.eq(bytes(targetId)))
                 .and(TARGET_TYPE.eq(targetType.name()))
-                .and(STATE.eq(STATE_OPEN))
+                .and(STATE.in(STATE_OPEN, STATE_FOLDED))
                 .orderBy(CREATED_AT.asc())
                 .limit(Math.max(1, limit))
                 .fetch(JooqReportRepository::map);
+    }
+
+    @Override
+    public com.feige.v2.kernel.pagination.CursorPage<Report> pageByState(long tenantId,
+                                                                         java.util.Collection<Report.Status> states,
+                                                                         String cursor, int limit) {
+        Objects.requireNonNull(states, "states");
+        if (states.isEmpty()) {
+            return com.feige.v2.kernel.pagination.CursorPage.empty();
+        }
+        int bounded = Math.max(1, limit);
+        Condition condition = TENANT_ID.eq(tenantId).and(STATE.in(states.stream()
+                .map(JooqReportRepository::stateOf).toList()));
+        if (cursor != null && !cursor.isBlank()) {
+            condition = condition.and(ID.lt(com.feige.v2.infrastructure.db.UuidBytes
+                    .toBytes(PublicId.parse(cursor).uuid())));
+        }
+        List<Report> fetched = dsl.select(COLUMNS).from(REPORT)
+                .where(condition)
+                .orderBy(ID.desc())
+                .limit(bounded + 1L)
+                .fetch(JooqReportRepository::map);
+        return SocialValues.pageOf(fetched, bounded, report -> report.reportId().value());
     }
 
     private Optional<Report> fetchOne(Condition condition) {

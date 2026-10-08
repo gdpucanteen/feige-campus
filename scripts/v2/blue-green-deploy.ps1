@@ -113,10 +113,15 @@ function Start-Step {
 
 function Invoke-HttpGet {
     param([string] $Url, [int] $TimeoutSec = 15)
-    if ($AllowInsecureTls) {
-        [System.Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }
-    }
+    # -AllowInsecureTls 的豁免必须按调用即用即还（fullaudit-20261006 D-FA-086）：
+    # ServerCertificateValidationCallback 是进程级全局，赋值后不还原会让本进程内
+    # 后续所有 HTTPS（迁移一致性判据、/health/ready、PromQL 门禁）都接受任意证书——
+    # MITM 可伪造"迁移一致/全部绿"。还原到进入时的回调，而不是想当然的 $null。
+    $previousCallback = [System.Net.ServicePointManager]::ServerCertificateValidationCallback
     try {
+        if ($AllowInsecureTls) {
+            [System.Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }
+        }
         $resp = Invoke-WebRequest -Uri $Url -Method Get -TimeoutSec $TimeoutSec -UseBasicParsing
         return @{ Status = [int] $resp.StatusCode; Body = $resp.Content }
     } catch {
@@ -131,6 +136,8 @@ function Invoke-HttpGet {
             } catch { }
         }
         return @{ Status = $status; Body = $body }
+    } finally {
+        [System.Net.ServicePointManager]::ServerCertificateValidationCallback = $previousCallback
     }
 }
 
@@ -219,7 +226,13 @@ if ($SkipVerify) {
 } elseif ($DryRun) {
     Write-Log 'DryRun：不执行子脚本' 'SKIP'
 } else {
-    & powershell -NoProfile -ExecutionPolicy Bypass -File $verifyScript -Environment $Environment
+    # 生产门禁必须带 -Strict：REPLACE_ME 占位符等"带病清单"只在 Strict 下判 FAIL，
+    # 非严格模式会 SKIP 掉限流/回调白名单的关键校验（fullaudit-20261006 D-FA-085）。
+    if ($Environment -eq 'production') {
+        & powershell -NoProfile -ExecutionPolicy Bypass -File $verifyScript -Environment $Environment -Strict
+    } else {
+        & powershell -NoProfile -ExecutionPolicy Bypass -File $verifyScript -Environment $Environment
+    }
     if ($LASTEXITCODE -ne 0) { Stop-AndHold ("verify-deploy.ps1 退出码 {0}" -f $LASTEXITCODE) 11 }
     Write-Log '清单门禁通过' 'PASS'
 }

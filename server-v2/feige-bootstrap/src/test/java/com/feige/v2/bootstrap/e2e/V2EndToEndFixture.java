@@ -3,6 +3,7 @@ package com.feige.v2.bootstrap.e2e;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 import java.io.IOException;
+import tools.jackson.core.JacksonException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -16,9 +17,9 @@ import java.util.Optional;
 
 import javax.sql.DataSource;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 import com.feige.v2.bootstrap.FeigeV2Application;
 import com.feige.v2.identity.domain.School;
 import com.feige.v2.identity.domain.SchoolAccessPolicy;
@@ -102,7 +103,7 @@ public abstract class V2EndToEndFixture {
     protected DataSource dataSource;
 
     @Autowired
-    protected ObjectMapper json;
+    protected JsonMapper json;
 
     @Autowired
     protected SchoolRepository schoolRepository;
@@ -304,7 +305,7 @@ public abstract class V2EndToEndFixture {
         }
         try {
             return json.readTree(body);
-        } catch (IOException ex) {
+        } catch (JacksonException ex) {
             // 非 JSON 响应体：保留原文，让断言失败时看得见到底返了什么
             ObjectNode wrapper = json.createObjectNode();
             wrapper.put("code", "__NOT_JSON__");

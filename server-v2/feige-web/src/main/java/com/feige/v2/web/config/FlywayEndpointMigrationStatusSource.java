@@ -5,9 +5,9 @@ import java.util.Objects;
 
 import com.feige.v2.web.rest.MigrationStatusSource;
 import org.flywaydb.core.api.MigrationState;
-import org.springframework.boot.actuate.flyway.FlywayEndpoint;
-import org.springframework.boot.actuate.flyway.FlywayEndpoint.FlywayDescriptor;
-import org.springframework.boot.actuate.flyway.FlywayEndpoint.FlywayMigrationDescriptor;
+import org.springframework.boot.flyway.actuate.endpoint.FlywayEndpoint;
+import org.springframework.boot.flyway.actuate.endpoint.FlywayEndpoint.FlywayDescriptor;
+import org.springframework.boot.flyway.actuate.endpoint.FlywayEndpoint.FlywayMigrationDescriptor;
 
 /**
  * 迁移事实来源：把 actuator 的 {@link FlywayEndpoint} 描述符翻译成切换判据要的三个字段。

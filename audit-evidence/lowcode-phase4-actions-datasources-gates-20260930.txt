@@ -1,0 +1,27 @@
+# Lowcode Phase4 (Actions & DataSources & Routes) Gate Evidence
+
+- captured_at: 2026-09-30T06:20:00+08:00
+- branch: codex/lowcode-platform-foundation
+
+## packages/api-contract
+
+- Tests: 105 passed (105)（新增 data-source-registry 5 例 + route-registry 12 例，含 §6.4 恶意用例矩阵）
+- type-check: 0 错误
+- 生成物重同步：api:generate 后与工作树一致（VC-166 同步测试恢复绿）
+- 模板自检升级四重校验（Schema/组件注册表/数据源/路由），商品模板绑定对齐真实 DTO（mediaIds）
+
+## apps/mini-program
+
+- vue-tsc type-check：低代码新文件 0 错误（既有红仅 errand WIP 的 listing-publish anonymous，与本轮无关）
+- 全量测试（vitest + coverage）：EXIT=0；低代码测试 40/40（渲染 23 + 动作执行器 11 + 取数器 6）
+- 覆盖率（istanbul final）：stmts 90.49%（门槛 80）· funcs 61.22%（58.5，较上轮上升）· branches 80.07%（65）—— 棘轮全部保持
+- taro build --type weapp：Compiled successfully（BUILD_EXIT=0）
+
+## 门禁
+
+- assert-v2-only / ledger-intact：通过
+- check-contract-sync：既有红（errand-v4 并行 WIP），本轮零新增端点/调用面
+
+## 未验证项
+
+- 服务端发布前校验执行与审计留痕（阶段五）；v3 页面渲染器接数据源的真实网络链路（阶段六）；真机拨号/分享降级（阶段六）

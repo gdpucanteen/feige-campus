@@ -98,6 +98,10 @@ public final class PageModel {
         }
     }
 
+    /** 修订线元数据（不含 schema 大字段）：修订列表视图用，避免为列表解密全部密文。 */
+    public record RevisionSummary(int revision, PublicId createdBy, Instant createdAt) {
+    }
+
     /** {@code page_release}：一次发布或一次回滚的执行记录。 */
     public record Release(
             PublicId id,

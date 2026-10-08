@@ -26,6 +26,7 @@ import com.feige.v2.infrastructure.db.social.JooqCommentRepository;
 import com.feige.v2.infrastructure.db.social.JooqConversationRepository;
 import com.feige.v2.infrastructure.db.social.JooqDirectMessageRepository;
 import com.feige.v2.infrastructure.db.social.JooqFollowRepository;
+import com.feige.v2.infrastructure.db.social.JooqUserRestrictRepository;
 import com.feige.v2.infrastructure.db.social.JooqNotificationRepository;
 import com.feige.v2.infrastructure.db.social.JooqProfilePrivacySettingsAdapter;
 import com.feige.v2.infrastructure.db.social.JooqReactionRepository;
@@ -135,23 +136,29 @@ class NotificationOutboxIdentityIT {
         DomainEventPublisher events = new OutboxAppenders.ForSocial(appender);
 
         notifications = new NotificationApplicationService(new JooqNotificationRepository(dsl), access(),
-                summaries(), realtime(), events, SocialOperationSettings.productionDefaults(), time);
+                summaries(), realtime(), events, (tenantId, recipientId, action) -> false,
+                () -> SocialOperationSettings.productionDefaults(), time);
         var followRows = new JooqFollowRepository(dsl);
         ProfilePrivacySettingsPort privacyRows = new JooqProfilePrivacySettingsAdapter(dsl, time);
         ProfilePrivacyApplicationService privacyCases = new ProfilePrivacyApplicationService(privacyRows,
                 followRows);
         follows = new FollowApplicationService(followRows, privacy(), actors(), notifications, time, unitOfWork);
+        var userBlocks = new com.feige.v2.social.application.UserBlockApplicationService(
+                new com.feige.v2.infrastructure.db.social.JooqUserBlockRepository(dsl), time);
         directMessages = new DirectMessageApplicationService(new JooqConversationRepository(dsl),
                 new JooqDirectMessageRepository(dsl, cipher), access(), summaries(), realtime(), actors(),
-                notifications, events, SocialOperationSettings.productionDefaults(), time, privacyCases,
-                unitOfWork);
+                notifications, events, () -> SocialOperationSettings.productionDefaults(), time, privacyCases,
+                userBlocks, new com.feige.v2.social.application.UserRestrictApplicationService(
+                        new JooqUserRestrictRepository(dsl), time),
+                new JooqFollowRepository(dsl), unitOfWork);
         commentRows = new JooqCommentRepository(dsl, cipher);
         IdempotentCommandRepository idempotency = new JooqSocialIdempotentCommandRepository(dsl, cipher, time,
                 Duration.ofDays(7));
         comments = new CommentApplicationService(commentRows, access(), actors(), idempotency, notifications,
-                SocialOperationSettings.productionDefaults(), time, unitOfWork);
+                new com.feige.v2.infrastructure.db.social.JooqCommentMediaAdapter(new com.feige.v2.infrastructure.storage.JooqMediaAccessAdapter(dsl)),
+                () -> SocialOperationSettings.productionDefaults(), time, unitOfWork);
         reactions = new ReactionApplicationService(new JooqReactionRepository(dsl), commentRows, access(),
-                notifications, time, unitOfWork);
+                actors(), (tenantId, listingId) -> true, notifications, time, unitOfWork);
     }
 
     @BeforeEach

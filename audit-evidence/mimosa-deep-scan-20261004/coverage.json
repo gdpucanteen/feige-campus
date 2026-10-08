@@ -1,0 +1,59 @@
+{
+  "schemaVersion": "mimosa-security-scan-coverage/v1",
+  "scanId": "scan-2026-10-03T20-24-17.697Z-3aa868cd32aa",
+  "completeness": "partial",
+  "runStatus": "inconclusive",
+  "source": {
+    "limit": 50000,
+    "selectedFiles": 1354,
+    "parsedFiles": 1354,
+    "truncated": false,
+    "omittedAtLeast": 0,
+    "readFailures": 0,
+    "parseFailures": 0
+  },
+  "phases": {
+    "threatModel": {
+      "status": "partial",
+      "observed": {
+        "entryPoints": 0,
+        "principals": 0,
+        "authorizationSurfaces": 0
+      }
+    },
+    "findingDiscovery": {
+      "status": "partial",
+      "observed": {
+        "findings": 3,
+        "businessLogicCandidates": 0
+      }
+    },
+    "validation": {
+      "status": "completed",
+      "observed": {
+        "investigated": 0,
+        "queries": 0
+      }
+    },
+    "pathAnalysis": {
+      "status": "completed",
+      "observed": {
+        "functions": 3622,
+        "callEdges": 4457,
+        "traces": 0
+      }
+    },
+    "reporting": {
+      "status": "completed",
+      "observed": {
+        "semanticArtifacts": 3,
+        "projections": 1
+      }
+    }
+  },
+  "gaps": [
+    "部分分析阶段未能完整覆盖",
+    "调用图部分不完整:部分调用为动态派发或超出分析规模,跨文件可达性可能不完整"
+  ],
+  "openQuestions": []
+}

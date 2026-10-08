@@ -1,11 +1,13 @@
 package com.feige.v2.infrastructure.db.social;
 
+import static com.feige.v2.infrastructure.db.social.SocialValues.id;
 import static com.feige.v2.infrastructure.db.social.SocialValues.requireColumn;
 import static org.jooq.impl.DSL.field;
 import static org.jooq.impl.DSL.name;
 import static org.jooq.impl.DSL.table;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -13,6 +15,7 @@ import com.feige.v2.contracts.access.VerificationStatus;
 import com.feige.v2.contracts.identity.AuthorSnapshot;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.social.port.SocialActorQueryPort;
 import org.jooq.DSLContext;
 import org.jooq.Field;
@@ -87,6 +90,61 @@ public final class JooqSocialActorQuery implements SocialActorQueryPort {
     public PublicId pseudonymFor(PublicId actorId, long schoolId) {
         Objects.requireNonNull(actorId, "actorId");
         return SocialValues.pseudonymOf(actorId, schoolId);
+    }
+
+    private static final java.util.Set<String> ACTIVE_STATUSES = java.util.Set.of("ACTIVE");
+
+    @Override
+    public CursorPage<AuthorSnapshot> searchByDisplayName(long tenantId, String prefix, PublicId excludeId,
+                                                          String cursor, int limit) {
+        Objects.requireNonNull(prefix, "prefix");
+        String trimmed = prefix.strip();
+        if (trimmed.isEmpty() || trimmed.length() > 64) {
+            throw ErrorCode.VALIDATION_FAILED.of("搜索前缀长度必须在 1~64 之间");
+        }
+        int bounded = Math.max(1, limit);
+        // LIKE 转义（' 为 jOOQ 默认转义符）：用户输入里的通配符按字面匹配。
+        String escaped = trimmed.replace("'", "''").replace("%", "\\%").replace("_", "\\_");
+        org.jooq.Condition condition = HOME_SCHOOL_ID.eq(tenantId)
+                .and(STATUS.in(ACTIVE_STATUSES))
+                .and(DISPLAY_NAME.like(escaped + "%", '\\'));
+        if (excludeId != null) {
+            condition = condition.and(ACCOUNT_ID.ne(com.feige.v2.infrastructure.db.UuidBytes.toBytes(excludeId.uuid())));
+        }
+        String handleKey = null;
+        PublicId idKey = null;
+        if (cursor != null && !cursor.isBlank()) {
+            int sep = cursor.lastIndexOf('');
+            if (sep <= 0 || sep == cursor.length() - 1 || !PublicId.isValid(cursor.substring(sep + 1))) {
+                throw ErrorCode.VALIDATION_FAILED.of("游标不合法");
+            }
+            handleKey = cursor.substring(0, sep);
+            idKey = PublicId.parse(cursor.substring(sep + 1));
+            org.jooq.Row2<String, byte[]> read = org.jooq.impl.DSL.row(DISPLAY_NAME, ACCOUNT_ID);
+            org.jooq.Row2<String, byte[]> written = org.jooq.impl.DSL.row(
+                    org.jooq.impl.DSL.val(handleKey),
+                    org.jooq.impl.DSL.val(com.feige.v2.infrastructure.db.UuidBytes.toBytes(idKey.uuid())));
+            condition = condition.and(read.gt(written));
+        }
+        var fetched = dsl.select(ACCOUNT_ID, STATUS, DISPLAY_NAME, HOME_SCHOOL_ID,
+                        LATEST_VERIFICATION_STATUS, LATEST_VERIFICATION_EXPIRES_AT)
+                .from(ACCOUNT)
+                .where(condition)
+                .orderBy(DISPLAY_NAME.asc(), ACCOUNT_ID.asc())
+                .limit(bounded + 1)
+                .fetch();
+        List<AuthorSnapshot> page = new java.util.ArrayList<>(Math.min(bounded, fetched.size()));
+        for (Record row : fetched) {
+            PublicId actorId = requireColumn(id(row.get(ACCOUNT_ID)), "id", "账号", null);
+            String status = requireColumn(row.get(STATUS), "status", "账号", actorId);
+            VerificationStatus verification = effectiveVerification(row.get(LATEST_VERIFICATION_STATUS),
+                    SocialValues.instant(row.get(LATEST_VERIFICATION_EXPIRES_AT)));
+            page.add(new AuthorSnapshot(actorId,
+                    requireColumn(row.get(DISPLAY_NAME), "display_name", "账号", actorId),
+                    row.get(HOME_SCHOOL_ID), verification, !"ACTIVE".equals(status)));
+        }
+        return SocialValues.pageOf(page, bounded,
+                snapshot -> snapshot.handle() + '' + snapshot.authorId().value());
     }
 
     private VerificationStatus effectiveVerification(String latestStatus, Object expiresAt) {

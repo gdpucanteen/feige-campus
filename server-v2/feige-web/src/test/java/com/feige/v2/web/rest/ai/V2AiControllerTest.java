@@ -34,15 +34,14 @@ import com.feige.v2.web.error.RestErrorHandler;
 import com.feige.v2.web.error.TraceIdFilter;
 import com.feige.v2.web.security.V2AuthenticationFilter;
 import com.fasterxml.jackson.annotation.JsonInclude;
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.SerializationFeature;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
+import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
@@ -82,13 +81,12 @@ class V2AiControllerTest {
 
         // JSON 口径照抄 application.yml：non_null（没事实的字段整个键不出现）、
         // fail-on-unknown-properties（防 Mass Assignment）、RFC3339 时间。
-        ObjectMapper viewMapper = new ObjectMapper()
-                .registerModule(new V2ValueJsonModule())
-                .registerModule(new JavaTimeModule())
-                .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
+        JsonMapper viewMapper = JsonMapper.builder()
+                .addModule(new V2ValueJsonModule())
                 .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
-                .setSerializationInclusion(JsonInclude.Include.NON_NULL);
-        V2AuthenticationFilter authentication = new V2AuthenticationFilter(tenants, new ObjectMapper(),
+                .changeDefaultPropertyInclusion(inc -> inc.withValueInclusion(JsonInclude.Include.NON_NULL))
+                .build();
+        V2AuthenticationFilter authentication = new V2AuthenticationFilter(tenants, new JsonMapper(),
                 new V2GatewayProperties(null, false, null, null, null).publicPaths());
         // 会话创建与用量列表两条路由不触碰钱包/认证快照，替身兜底即可
         // （集成合并：V2GatewayProperties 第 5 分量 writeGateFile 来自 L8；控制器 3 参测试便利
@@ -97,7 +95,7 @@ class V2AiControllerTest {
                         mock(WalletApplicationService.class),
                         mock(StudentVerificationApplicationService.class)))
                 .setControllerAdvice(new RestErrorHandler())
-                .setMessageConverters(new MappingJackson2HttpMessageConverter(viewMapper))
+                .setMessageConverters(new JacksonJsonHttpMessageConverter(viewMapper))
                 .addFilters(new TraceIdFilter(), authentication)
                 .build();
     }

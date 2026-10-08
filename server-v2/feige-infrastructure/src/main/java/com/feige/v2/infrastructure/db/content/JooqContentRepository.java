@@ -17,6 +17,7 @@ import static org.jooq.impl.DSL.name;
 import static org.jooq.impl.DSL.selectOne;
 import static org.jooq.impl.DSL.table;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -131,6 +132,10 @@ public final class JooqContentRepository implements ContentRepository {
             field(name("content", "review_policy_version"), Long.class);
     private static final Field<LocalDateTime> PUBLISHED_AT =
             field(name("content", "published_at"), LocalDateTime.class);
+    private static final Field<LocalDateTime> SCHEDULED_AT =
+            field(name("content", "scheduled_at"), LocalDateTime.class);
+    private static final Field<LocalDateTime> PUBLISH_AT =
+            field(name("content", "publish_at"), LocalDateTime.class);
     private static final Field<LocalDateTime> SUBMITTED_AT =
             field(name("content", "submitted_at"), LocalDateTime.class);
     private static final Field<LocalDateTime> CREATED_AT = field(name("content", "created_at"), LocalDateTime.class);
@@ -138,13 +143,15 @@ public final class JooqContentRepository implements ContentRepository {
     private static final Field<LocalDateTime> DELETED_AT = field(name("content", "deleted_at"), LocalDateTime.class);
     private static final Field<byte[]> DELETED_BY = field(name("content", "deleted_by"), byte[].class);
     private static final Field<Long> VERSION = field(name("content", "version"), Long.class);
+    private static final Field<byte[]> THREAD_ROOT_ID =
+            field(name("content", "thread_root_id"), byte[].class);
 
     private static final Field<?>[] COLUMNS = {ID, TENANT_ID, AUTHOR_ID, KIND, STATE, BOARD_ID, TITLE, BODY,
             REPOST_NOTE, LOST_FOUND, LOST_FOUND_ORIENTATION, VISIBILITY, ANONYMOUS, AUTHOR_PSEUDONYM_ID,
             AUTHOR_VERIFICATION, AUTHOR_VERIFICATION_SCHOOL_ID, POLICY_VERSION, PINNED, COLLAPSED,
             REPOST_OF, REVISION, REVIEW_REVIEWER_ID, REVIEW_OUTCOME, REVIEW_REVIEWED_AT, REVIEW_REASON,
-            REVIEW_EVIDENCE_TYPE, REVIEW_POLICY_VERSION, PUBLISHED_AT, SUBMITTED_AT, CREATED_AT, UPDATED_AT,
-            DELETED_AT, DELETED_BY, VERSION};
+            REVIEW_EVIDENCE_TYPE, REVIEW_POLICY_VERSION, PUBLISHED_AT, SCHEDULED_AT, PUBLISH_AT, SUBMITTED_AT,
+            CREATED_AT, UPDATED_AT, DELETED_AT, DELETED_BY, VERSION, THREAD_ROOT_ID};
 
     private static final Field<byte[]> TOPIC_LINK_CONTENT =
             field(name("content_topic", "content_id"), byte[].class);
@@ -152,6 +159,21 @@ public final class JooqContentRepository implements ContentRepository {
             field(name("content_topic", "tenant_id"), Long.class);
     private static final Field<byte[]> TOPIC_LINK_TOPIC =
             field(name("content_topic", "topic_id"), byte[].class);
+
+    // 投票选项（V57）：选项文案为短标签，与 title 同口径存明文；顺序由 option_index 固化。
+    private static final Table<?> CONTENT_POLL_OPTION = table(name("content_poll_option"));
+    private static final Field<byte[]> POLL_OPTION_ID =
+            field(name("content_poll_option", "id"), byte[].class);
+    private static final Field<Long> POLL_OPTION_TENANT =
+            field(name("content_poll_option", "tenant_id"), Long.class);
+    private static final Field<byte[]> POLL_LINK_CONTENT =
+            field(name("content_poll_option", "content_id"), byte[].class);
+    private static final Field<Integer> POLL_OPTION_INDEX =
+            field(name("content_poll_option", "option_index"), Integer.class);
+    private static final Field<String> POLL_OPTION_LABEL =
+            field(name("content_poll_option", "label"), String.class);
+    private static final Field<java.time.LocalDateTime> POLL_OPTION_CREATED_AT =
+            field(name("content_poll_option", "created_at"), java.time.LocalDateTime.class);
 
     private static final Field<byte[]> MEDIA_LINK_CONTENT =
             field(name("content_media", "content_id"), byte[].class);
@@ -222,12 +244,15 @@ public final class JooqContentRepository implements ContentRepository {
                             record.review() == null ? null : record.review().evidenceType().name())
                     .set(REVIEW_POLICY_VERSION, record.review() == null ? null : record.review().policyVersion())
                     .set(PUBLISHED_AT, utc(record.publishedAt()))
+                    .set(SCHEDULED_AT, utc(record.scheduledAt()))
+                    .set(PUBLISH_AT, utc(record.publishAt()))
                     .set(SUBMITTED_AT, utc(record.submittedAt()))
                     .set(CREATED_AT, utc(record.createdAt()))
                     .set(UPDATED_AT, utc(record.updatedAt()))
                     .set(DELETED_AT, utc(record.deletedAt()))
                     .set(DELETED_BY, bytes(record.deletedBy()))
                     .set(VERSION, record.lockVersion())
+                    .set(THREAD_ROOT_ID, bytes(record.threadRootId()))
                     .execute();
         } catch (RuntimeException ex) {
             // 不用 INSERT IGNORE：列宽溢出/非空违规不能被降级成"已存在"，只有 1062 才是冲突。
@@ -268,6 +293,8 @@ public final class JooqContentRepository implements ContentRepository {
                         record.review() == null ? null : record.review().evidenceType().name())
                 .set(REVIEW_POLICY_VERSION, record.review() == null ? null : record.review().policyVersion())
                 .set(PUBLISHED_AT, utc(record.publishedAt()))
+                .set(SCHEDULED_AT, utc(record.scheduledAt()))
+                .set(PUBLISH_AT, utc(record.publishAt()))
                 .set(SUBMITTED_AT, utc(record.submittedAt()))
                 .set(UPDATED_AT, utc(record.updatedAt()))
                 .set(DELETED_AT, utc(record.deletedAt()))
@@ -289,11 +316,60 @@ public final class JooqContentRepository implements ContentRepository {
         rewriteJoins(record);
     }
 
+    /**
+     * 定时发布到期扫描（跨租户）：过审持有中（UNDER_REVIEW + review_outcome=APPROVED）且
+     * publish_at 已到的行，按 publish_at 升序限量返回。多副本重复扫描由调用方的 CAS 裁决。
+     */
+    @Override
+    public List<ContentRecord> dueScheduledPublish(Instant now, int limit) {
+        return hydrate(dsl.select(COLUMNS).from(CONTENT)
+                .where(STATE.eq(ContentStatus.UNDER_REVIEW.name()))
+                .and(REVIEW_OUTCOME.eq(com.feige.v2.content.domain.ReviewRecord.Outcome.APPROVED.name()))
+                .and(PUBLISH_AT.isNotNull())
+                .and(PUBLISH_AT.le(utc(now)))
+                .orderBy(PUBLISH_AT.asc())
+                .limit(Math.max(1, limit))
+                .fetch());
+    }
+
+    @Override
+    public List<PollOptionRow> pollOptionsOf(PublicId contentId) {
+        Objects.requireNonNull(contentId, "contentId");
+        return dsl.select(POLL_OPTION_ID, POLL_OPTION_INDEX, POLL_OPTION_LABEL)
+                .from(CONTENT_POLL_OPTION)
+                .where(POLL_LINK_CONTENT.eq(bytes(contentId)))
+                .orderBy(POLL_OPTION_INDEX.asc())
+                .fetch(row -> new PollOptionRow(
+                        requireColumn(id(row.get(POLL_OPTION_ID)), "id", "投票选项", contentId),
+                        requireColumn(row.get(POLL_OPTION_INDEX), "option_index", "投票选项", contentId),
+                        requireColumn(row.get(POLL_OPTION_LABEL), "label", "投票选项", contentId)));
+    }
+
     /** 话题与媒体 join 表按聚合现状整体重写：只在主行 CAS 成功后调用。 */
     private void rewriteJoins(ContentRecord record) {
         byte[] contentId = bytes(record.id());
+        // 投票选项不是纯 join 行：content_poll_vote.option_id 引用这里的主键，计票按 option_id
+        // 聚合——无脑"删了重插+换新 ID"会把已投的票全部孤儿化（fullaudit-20261006 D-FA-001）。
+        // 非 POLL（选项恒空）保持"一律清空"的旧行为；POLL 在删除前先读旧行，
+        // 按"同 label 保留原 ID"制定重写计划，选项完全未变时整段跳过。
+        List<PlannedPollOption> optionPlan = List.of();
+        boolean pollOptionsChanged = false;
         dsl.deleteFrom(CONTENT_TOPIC).where(TOPIC_LINK_CONTENT.eq(contentId)).execute();
         dsl.deleteFrom(CONTENT_MEDIA).where(MEDIA_LINK_CONTENT.eq(contentId)).execute();
+        if (record.pollOptions().isEmpty()) {
+            dsl.deleteFrom(CONTENT_POLL_OPTION).where(POLL_LINK_CONTENT.eq(contentId)).execute();
+        } else {
+            List<PollOptionRow> existingOptions = pollOptionsOf(record.id());
+            optionPlan = planPollOptionRewrite(existingOptions, record.pollOptions());
+            pollOptionsChanged = optionPlan.size() != existingOptions.size();
+            for (int index = 0; !pollOptionsChanged && index < optionPlan.size(); index += 1) {
+                pollOptionsChanged =
+                        !optionPlan.get(index).optionId().equals(existingOptions.get(index).optionId());
+            }
+            if (pollOptionsChanged) {
+                dsl.deleteFrom(CONTENT_POLL_OPTION).where(POLL_LINK_CONTENT.eq(contentId)).execute();
+            }
+        }
         int position = 0;
         for (PublicId topicId : record.topicIds()) {
             dsl.insertInto(CONTENT_TOPIC)
@@ -301,6 +377,20 @@ public final class JooqContentRepository implements ContentRepository {
                     .set(TOPIC_LINK_CONTENT, contentId)
                     .set(TOPIC_LINK_TOPIC, bytes(topicId))
                     .execute();
+        }
+        if (pollOptionsChanged) {
+            for (PlannedPollOption option : optionPlan) {
+                dsl.insertInto(CONTENT_POLL_OPTION)
+                        // 主键一律 UUIDv7：PublicId 只认 v7（v4 会在读回时炸 IllegalArgumentException）；
+                        // 未变的 label 沿用原 ID，只有新出现的选项才在此处拿新 UUIDv7。
+                        .set(POLL_OPTION_ID, UuidBytes.toBytes(option.optionId().uuid()))
+                        .set(POLL_OPTION_TENANT, record.tenantId())
+                        .set(POLL_LINK_CONTENT, contentId)
+                        .set(POLL_OPTION_INDEX, option.optionIndex())
+                        .set(POLL_OPTION_LABEL, option.label())
+                        .set(POLL_OPTION_CREATED_AT, java.time.LocalDateTime.now(java.time.ZoneOffset.UTC))
+                        .execute();
+            }
         }
         for (MediaRef media : record.media()) {
             dsl.insertInto(CONTENT_MEDIA)
@@ -317,6 +407,27 @@ public final class JooqContentRepository implements ContentRepository {
     }
 
     // ---------------------------------------------------------------- 读取
+
+    /** 重写计划里的一行：{@code optionIndex} 是新序位置，{@code optionId} 按"同 label 保留原 ID"落定。 */
+    record PlannedPollOption(PublicId optionId, int optionIndex, String label) { }
+
+    /**
+     * 选项重写计划（纯函数）：label 是投票选项的稳定身份（领域层选项文本不可变且去重），
+     * 新序列里仍存在的 label 沿用库中原 ID——{@code content_poll_vote.option_id} 的引用与
+     * 按 option_id 的计票因此跨内容更新存活；只有新出现的 label 才拿新 ID。位置随新序重排。
+     */
+    static List<PlannedPollOption> planPollOptionRewrite(List<PollOptionRow> existing, List<String> labels) {
+        Map<String, PublicId> idByLabel = new LinkedHashMap<>();
+        for (PollOptionRow row : existing) {
+            idByLabel.putIfAbsent(row.label(), row.optionId());
+        }
+        List<PlannedPollOption> plan = new ArrayList<>(labels.size());
+        for (int index = 0; index < labels.size(); index += 1) {
+            String label = labels.get(index);
+            plan.add(new PlannedPollOption(idByLabel.getOrDefault(label, PublicId.random()), index, label));
+        }
+        return plan;
+    }
 
     @Override
     public Optional<Content> findById(PublicId id) {
@@ -367,17 +478,28 @@ public final class JooqContentRepository implements ContentRepository {
             case TOPIC -> conditions.add(org.jooq.impl.DSL.exists(selectOne().from(CONTENT_TOPIC)
                     .where(TOPIC_LINK_CONTENT.eq(ID))
                     .and(TOPIC_LINK_TOPIC.eq(bytes(Objects.requireNonNull(query.topicId()))))));
+            // 串文追加帖：thread_root_id 收窄，id 升序（UUIDv7 时间正序——串是叙事顺序）
+            case THREAD -> conditions.add(THREAD_ROOT_ID.eq(bytes(Objects.requireNonNull(query.threadRootId()))));
             case FEED -> { /* 学校信息流：仅租户收窄，逐条策略判定在应用层 */ }
         }
         if (query.kind() != null) {
             conditions.add(KIND.eq(query.kind().name()));
         }
         if (query.cursor() != null) {
-            conditions.add(ID.lt(bytes(decodeCursor(query.cursor()))));
+            // 串文升序游标 = "大于上一页尾"（叙事正序）；其余范围倒序游标 = "小于"（最新在前）
+            conditions.add(query.scope() == ContentListQuery.Scope.THREAD
+                    ? ID.gt(bytes(decodeCursor(query.cursor())))
+                    : ID.lt(bytes(decodeCursor(query.cursor()))));
         }
+        // 串文叙事序 = created_at 升序 + id 决胜（fullaudit-20261006 D-FA-094）：
+        // UUIDv7 同毫秒内 rand 位随机，单靠 id 升序时同毫秒发布的两帖叙事序随机翻转；
+        // created_at 是 DATETIME(6) 微秒精度，正常时钟下严格区分创建次序。
+        List<org.jooq.OrderField<?>> ordering = query.scope() == ContentListQuery.Scope.THREAD
+                ? List.of(CREATED_AT.asc(), ID.asc())
+                : List.of(ID.desc());
         List<Record> rows = dsl.select(COLUMNS).from(CONTENT)
                 .where(conditions)
-                .orderBy(ID.desc())
+                .orderBy(ordering)
                 .limit(query.limit() + 1L)
                 .fetch();
         CursorPage<ContentRecord> page = pageOf(hydrate(rows), query.limit(),
@@ -391,7 +513,16 @@ public final class JooqContentRepository implements ContentRepository {
                                                       int limit) {
         List<Condition> conditions = new ArrayList<>();
         conditions.add(TENANT_ID.eq(tenantId));
-        conditions.add(POLICY_VERSION.lt(beforePolicyVersion));
+        // 脏集合的收敛标记在镜像侧（论坛审查 2026-10-01 P1-N3）：content.policy_version 是
+        // "写入当时的可见性快照"，设计上不回写，拿它当脏谓词会让脏集合永不缩小——每次投递
+        // 全量重算、MAX_PAGES 之后的尾部永远抢不到。镜像行重算时会把自身版本改写为当前版本，
+        // 按"镜像版本落后于目标版本"挑选，处理过的行自然缩出集合，重算可收敛。
+        // 从未进过镜像的行不会被挑中：它们本来就不可被搜索召回，没有需要修复的可见性。
+        conditions.add(org.jooq.impl.DSL.exists(dsl.selectOne()
+                .from(table(name("search_document_content")).as("m"))
+                .where(field(name("m", "tenant_id"), Long.class).eq(field(name("content", "tenant_id"), Long.class)))
+                .and(field(name("m", "content_id"), byte[].class).eq(field(name("content", "id"), byte[].class)))
+                .and(field(name("m", "policy_version"), Long.class).lt(beforePolicyVersion))));
         if (cursor != null) {
             conditions.add(ID.lt(bytes(decodeCursor(cursor))));
         }
@@ -435,16 +566,27 @@ public final class JooqContentRepository implements ContentRepository {
                 .forEach(row -> media.computeIfAbsent(
                                 id(row.get(MEDIA_LINK_CONTENT)).value(), key -> new ArrayList<>())
                         .add(toMediaRef(row)));
+        Map<String, List<String>> pollOptions = new LinkedHashMap<>();
+        dsl.select(POLL_LINK_CONTENT, POLL_OPTION_LABEL)
+                .from(CONTENT_POLL_OPTION)
+                .where(POLL_LINK_CONTENT.in(ids))
+                .orderBy(POLL_OPTION_INDEX.asc())
+                .fetch()
+                .forEach(row -> pollOptions.computeIfAbsent(
+                                id(row.get(POLL_LINK_CONTENT)).value(), key -> new ArrayList<>())
+                        .add(row.get(POLL_OPTION_LABEL)));
         List<ContentRecord> records = new ArrayList<>(rows.size());
         for (Record row : rows) {
             records.add(mapContentRow(row,
                     topics.getOrDefault(id(row.get(ID)).value(), List.of()),
-                    media.getOrDefault(id(row.get(ID)).value(), List.of())));
+                    media.getOrDefault(id(row.get(ID)).value(), List.of()),
+                    pollOptions.getOrDefault(id(row.get(ID)).value(), List.of())));
         }
         return records;
     }
 
-    private ContentRecord mapContentRow(Record row, List<PublicId> topicIds, List<MediaRef> mediaRefs) {
+    private ContentRecord mapContentRow(Record row, List<PublicId> topicIds, List<MediaRef> mediaRefs,
+                                        List<String> pollOptions) {
         PublicId contentId = requireColumn(id(row.get(ID)), "id", "内容", null);
         PublicId repostOf = id(row.get(REPOST_OF));
         byte[] lostFoundBytes = row.get(LOST_FOUND);
@@ -501,7 +643,11 @@ public final class JooqContentRepository implements ContentRepository {
                 instant(row.get(SUBMITTED_AT)),
                 instant(row.get(DELETED_AT)),
                 id(row.get(DELETED_BY)),
-                requireColumn(row.get(VERSION), "version", "内容", contentId));
+                requireColumn(row.get(VERSION), "version", "内容", contentId),
+                instant(row.get(SCHEDULED_AT)),
+                instant(row.get(PUBLISH_AT)),
+                pollOptions,
+                id(row.get(THREAD_ROOT_ID)));
     }
 
     private MediaRef toMediaRef(Record row) {

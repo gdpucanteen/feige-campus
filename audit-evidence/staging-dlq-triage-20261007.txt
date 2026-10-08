@@ -1,0 +1,38 @@
+# staging DLQ/积压死信分诊 — 2026-10-07
+
+承接 `b4-recovery43-staging-smoke-20261006.txt` §4 的归属登记，本轮完成**内容级定性**
+（rabbitmqadmin v2 `get messages --ack-mode=ack_requeue_true` 窥探后放回，原件未动；
+凭据容器内即取即用，未落盘未出域）。
+
+## feige.v2.notify.dlq — 3 条，全部 `chat.messageRouted`
+
+| event-id 前 8 位 | aggregate | occurredAt | 终态原因 | delivery |
+|---|---|---|---|---|
+| `01a1034d` | chat_message | 2026-10-03 11:46Z | delivery_limit（重试耗尽） | 4 |
+| `01a1040f` | chat_message | 2026-10-03 15:18Z | delivery_limit（重试耗尽） | 4 |
+| `01a1099f` | chat_message | 2026-10-04 17:13Z | **rejected（不可重试）** | 4 |
+
+时间窗正落在并行会话通知批次 WIP 与 Jackson 3 迁移重叠期（10-03/04）：
+聊天消息路由事件的 notify 扇出处理器当时的消费失败存量。
+rejected 那 1 条按消费端语义是"负载不符契约（登记表与生产者漂移）"类的不可重试错误
+（`EventPayloads` 的 VALIDATION_FAILED→死信路径），**重放前必须先修 handler/对齐契约**，
+否则重放即再死信。
+
+## feige.v2.cache.queue — 2 条积压，全部 `studentVerification.changed`
+
+occurredAt 2026-10-03 08:20/08:28。缓存失效事件在 staging 未开
+`feige.v2.cache.enabled`（清单 §6：拒绝式实现）期间的存量——处置随缓存开关决策一起定。
+
+## 处置（归聊天/通知与缓存批次归属方）
+
+1. 按 §8：先修 handler 成因，再走 `event_replay_request` 授权重放；
+   DLQ 原件保持不动（重放唯一事实源）。
+2. `chat.messageRouted` ×3：核对 10-03/04 前后 handler 的负载契约改动，
+   rejected 1 条优先（它不是靠重试能活的）。
+3. `studentVerification.changed` ×2：与 §6 缓存开关决策绑定，不是独立缺陷。
+
+## 附带记录
+
+- 整树复验窗口仍关：`V2DeadLetterTopologyTest` 探针 1/4 失败（其 AI/wait 拓扑批次
+  definitions.json 仍在途，断言口径未跟上），见 `reverify-blocked-by-wip-20261007.txt`。
+- 本分诊只读不改：未消费、未重放、未删除任何队列消息。

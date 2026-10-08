@@ -19,8 +19,8 @@ import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 import com.feige.v2.platform.ai.AiGatewayPort;
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
@@ -50,7 +50,7 @@ import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
  */
 public final class HttpAiGatewayAdapter implements AiGatewayPort {
 
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final JsonMapper MAPPER = new JsonMapper();
     private static final Set<Integer> RETRYABLE_STATUSES = Set.of(408, 409, 425, 429, 500, 502, 503, 504);
     private static final int QUEUE_CAPACITY = 64;
     private static final String DONE_DATA = "[DONE]";
@@ -161,11 +161,8 @@ public final class HttpAiGatewayAdapter implements AiGatewayPort {
     }
 
     private static String toJson(Object body) {
-        try {
-            return MAPPER.writeValueAsString(body);
-        } catch (IOException ex) {
-            throw new UncheckedIOException(ex);
-        }
+        // Jackson 3 的序列化异常是非受检的 JacksonException，直接放行给上层统一翻译
+        return MAPPER.writeValueAsString(body);
     }
 
     /** 一次流式回合：读帧虚拟线程 + 有界帧队列。 */

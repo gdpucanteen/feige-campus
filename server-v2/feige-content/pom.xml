@@ -20,5 +20,11 @@
             <groupId>com.feige.v2</groupId>
             <artifactId>feige-contracts</artifactId>
         </dependency>
+        <!-- 出口降级路径的可观测性（pollStateOf 等"失败降级不阻塞出口"的分支）：
+             运行时 slf4j 经 kernel→spring-boot 传递必然在场，这里只是补编译期坐标。 -->
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+        </dependency>
     </dependencies>
 </project>

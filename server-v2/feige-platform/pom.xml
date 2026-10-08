@@ -20,5 +20,12 @@
             <groupId>com.feige.v2</groupId>
             <artifactId>feige-contracts</artifactId>
         </dependency>
+        <!-- 低代码 Page Schema v3 红线预检（com.feige.v2.platform.lowcode）解析 JSON 载荷用；
+             版本由 Spring Boot BOM 管理，web 层因此不再依赖 ObjectMapper（架构门禁口径）。
+             B3 全仓 Jackson 3 统一：tools.jackson 即 SB4 的 Jackson 3 databind。 -->
+        <dependency>
+            <groupId>tools.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+        </dependency>
     </dependencies>
 </project>

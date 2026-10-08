@@ -41,6 +41,17 @@ public final class JooqContentSummaryQuery implements ContentSummaryQueryPort {
     private static final Field<byte[]> PSEUDONYM_ID = field(name("content", "author_pseudonym_id"), byte[].class);
     private static final Field<Long> POLICY_VERSION = field(name("content", "policy_version"), Long.class);
     private static final Field<byte[]> BODY_CIPHERTEXT = field(name("content", "body_ciphertext"), byte[].class);
+    /**
+     * 首图媒体（通知卡片缩略图）：position=0 的配图且媒体本体 APPROVED、未删。
+     * 标量子查询而不是 JOIN，避免多行乘积破坏摘要单行语义；无配图返回 NULL。
+     * 用原生 SQL 字段（name() 会被 jOOQ 当标识符加引号），content.id 引用外层表。
+     */
+    static final Field<byte[]> FIRST_MEDIA_ID = org.jooq.impl.DSL.field(
+            "(select cm0.media_id from content_media cm0"
+                    + " join media_object mo0 on mo0.id = cm0.media_id"
+                    + " and mo0.deleted_at is null and mo0.moderation_state = 'APPROVED'"
+                    + " where cm0.content_id = content.id and cm0.position = 0"
+                    + " order by cm0.media_id asc limit 1)", byte[].class).as("first_media_id");
 
     private final DSLContext dsl;
     private final ContentAccessQueryPort access;
@@ -59,7 +70,7 @@ public final class JooqContentSummaryQuery implements ContentSummaryQueryPort {
         // 端口契约：拒绝必须返回 deny 决策，不得返回 null 让调用方自定默认放行。
         AccessDecision decision = access.decideRead(viewer, contentId);
         Record row = dsl.select(ID, TENANT_ID, AUTHOR_ID, ANONYMOUS, PSEUDONYM_ID, POLICY_VERSION,
-                        BODY_CIPHERTEXT)
+                        BODY_CIPHERTEXT, FIRST_MEDIA_ID)
                 .from(CONTENT)
                 .where(ID.eq(com.feige.v2.infrastructure.db.UuidBytes.toBytes(contentId.uuid())))
                 .limit(1)
@@ -85,7 +96,8 @@ public final class JooqContentSummaryQuery implements ContentSummaryQueryPort {
                 : cipher.decryptToText(row.get(BODY_CIPHERTEXT), contentBodyAad(contentId));
         return new ContentSummary(contentId, tenantId,
                 requireColumn(row.get(POLICY_VERSION), "policy_version", "内容", contentId),
-                text, exposedAuthorId, anonymous, false, false);
+                text, exposedAuthorId, anonymous, false, false,
+                row.get(FIRST_MEDIA_ID) == null ? null : id(row.get(FIRST_MEDIA_ID)));
     }
 
     /**

@@ -5,5 +5,9 @@ public enum ReactionTargetType {
 
     CONTENT,
     COMMENT,
+    /** 二手商品（V65 批次）：收藏夹的 LISTING 目标，可见性由 SecondhandListingVisibilityPort 裁决。 */
+    LISTING,
+    /** 课程（契约 FavoriteItem.targetType 已含 COURSE，收藏服务引用它；可见性随课程域落地收口）。 */
+    COURSE,
     USER
 }

@@ -1,0 +1,2183 @@
+<template>
+  <div class="pe3">
+    <!-- 未建页：固定模板选择（不允许空白页） -->
+    <div v-if="loadingExisting" class="pe3__picker"><p class="pe3__hint">{{ pe('picker.loading') }}</p></div>
+
+    <div v-if="!page && !loadingExisting" class="pe3__picker">
+      <header class="pe3__picker-head">
+        <div class="pe3__picker-badge">
+          <el-icon size="22"><MagicStick /></el-icon>
+        </div>
+        <div class="pe3__picker-head-text">
+          <h2>{{ pe('picker.title') }}</h2>
+          <p class="pe3__hint">{{ pe('picker.hint') }}</p>
+        </div>
+      </header>
+      <div v-if="pendingRestore" class="pe3__restore" data-test="restore-banner">
+        <span>
+          检测到未保存的本地草稿（{{ pendingRestore.savedAt ? pendingRestore.savedAt.replace('T', ' ').slice(0, 16) : '时间未知' }}），可能来自上次意外关闭。
+        </span>
+        <el-button data-test="restore-accept" @click="restoreAutosave">{{ pe('picker.restoreTitle') }}</el-button>
+        <el-button data-test="restore-discard" @click="discardAutosave">{{ pe('picker.discard') }}</el-button>
+      </div>
+      <div class="pe3__templates">
+        <button
+          v-for="tpl in templates"
+          :key="tpl.templateKey"
+          class="pe3__template-card"
+          :data-template="tpl.templateKey"
+          @click="onPickTemplate(tpl.templateKey)"
+        >
+          <span class="pe3__template-icon">
+            <el-icon size="20"><component :is="templateIcon(tpl.templateKey)" /></el-icon>
+          </span>
+          <strong>{{ tpl.displayName }}</strong>
+          <span class="pe3__template-desc">{{ tpl.description }}</span>
+          <span class="pe3__template-meta">
+            <code>{{ tpl.templateKey }}</code>
+            <span>{{ templateStats(tpl) }}</span>
+          </span>
+          <span class="pe3__template-cta">{{ pe('picker.start') }} →</span>
+        </button>
+      </div>
+    </div>
+
+    <div v-else-if="page" class="pe3__workspace">
+      <header class="pe3__toolbar">
+        <label>{{ pe('toolbar.pageKey') }}
+          <el-select v-model="pageKeyDraft" class="pe3__input" data-test="page-key" :placeholder="pe('common.select')" @change="onPageKeyChange">
+            <el-option v-for="registration in pageRoutes" :key="registration.pageKey" :value="registration.pageKey" :label="registration.pageKey" />
+          </el-select>
+        </label>
+        <label>{{ pe('toolbar.title') }} <el-input v-model="titleDraft" class="pe3__input" data-test="page-title" @change="onTitleChange" /></label>
+        <label>H5 路由 <output class="pe3__route" data-test="route-h5">{{ selectedPageRoute?.h5 ?? pe('toolbar.notRegistered') }}</output></label>
+        <label>小程序路由 <output class="pe3__route" data-test="route-mini-program">{{ selectedPageRoute?.miniProgram ?? pe('toolbar.notRegistered') }}</output></label>
+        <span class="pe3__spacer" />
+        <span class="pe3__meta">{{ pe('toolbar.bytes', { n: byteSize }) }}<em v-if="dirty" class="pe3__dirty">未保存</em></span>
+        <el-button :disabled="!canUndo" data-test="undo" @click="undo">{{ pe('toolbar.undo') }}</el-button>
+        <el-button :disabled="!canRedo" data-test="redo" @click="redo">{{ pe('toolbar.redo') }}</el-button>
+        <el-select
+          class="pe3__input"
+          data-test="open-existing"
+          :model-value="''"
+          :placeholder="pe('toolbar.openExisting')"
+          @change="(value: string | number | boolean) => onPickExisting(String(value))"
+        >
+          <el-option v-for="draft in draftOptions" :key="draft.id" :value="draft.id" :label="draft.label" />
+        </el-select>
+        <el-button data-test="save-draft" :disabled="saving || !selectedPageRoute" @click="saveDraft">{{ pe('toolbar.saveDraft') }}</el-button>
+        <label class="pe3__preview-theme">{{ pe('toolbar.previewTheme') }} <el-select v-model="previewTheme" data-test="preview-theme"><el-option value="light" :label="pe('toolbar.themeLight')" /><el-option value="dark" :label="pe('toolbar.themeDark')" /></el-select></label>
+        <el-button data-test="open-h5-preview" @click="openH5Preview">{{ pe('toolbar.openH5Preview') }}</el-button>
+        <el-button type="primary" data-test="save-publish" :disabled="saving || !selectedPageRoute" @click="saveAndPublish">{{ pe('toolbar.savePublish') }}</el-button>
+      </header>
+
+      <div class="pe3__columns">
+        <!-- 左栏：组件面板（选件插入）+ 页面树（结构整理），自上而下 -->
+        <aside class="pe3__left">
+        <!-- 组件面板 -->
+        <section class="pe3__panel">
+          <h3>{{ pe('panel.title') }}</h3>
+          <p class="pe3__hint">{{ pe('panel.hint') }}</p>
+          <div v-for="group in panelGroups" :key="group.category" class="pe3__panel-group">
+            <h4>{{ group.label }}</h4>
+            <button
+              v-for="item in group.items"
+              :key="item.componentType"
+              class="pe3__component-item"
+              :data-component="item.componentType"
+              :title="`${item.displayName} · v${item.componentVersion} · ${item.supportedTargets.join('/')}（点击插入 / 拖到页面树指定位置）`"
+              draggable="true"
+              @click="insert(item.componentType)"
+              @dragstart="onComponentDragStart($event, item.componentType)"
+              @dragend="onDragEnd"
+            >
+              {{ item.displayName }}
+              <em v-if="item.orchestration === 'controlled'">{{ pe('panel.controlled') }}</em>
+            </button>
+          </div>
+        </section>
+
+        <!-- 页面树 -->
+        <section class="pe3__tree">
+          <h3>{{ pe('tree.title') }}</h3>
+          <p class="pe3__shortcut-hint">{{ pe('tree.shortcuts') }}</p>
+          <div v-for="region in nodeSummaries" :key="region.id" class="pe3__region">
+            <div
+              class="pe3__region-row"
+              :class="{ 'is-selected': selectedRegionId === region.id, 'is-drop-append': dropHint?.parentId === region.id && dropHint?.beforeNodeId === null }"
+              @click="selectRegion(region.id)"
+              @dragover.prevent="onRegionDragOver($event, region.id)"
+              @drop.prevent="onDropInto($event, region.id)"
+            >
+              区域 · {{ region.id }}（{{ region.layoutType }}）
+            </div>
+            <div
+              v-for="row in treeRows.filter((candidate) => candidate.regionId === region.id)"
+              :key="row.id"
+              class="pe3__node-row"
+              :class="{
+                'is-selected': selectedNodeId === row.id,
+                'is-drop-before': dropHint?.parentId === row.parentId && dropHint?.beforeNodeId === row.id,
+                'is-drop-into': dropHint?.parentId === row.id && dropHint?.beforeNodeId === null,
+                'is-container-row': row.isContainer,
+              }"
+              :style="{ marginLeft: `${16 + row.depth * 14}px` }"
+              :data-node-id="row.id"
+              :data-node-type="row.componentType"
+              draggable="true"
+              @click.stop="selectNode(row.regionId, row.id)"
+              @dragstart="onNodeDragStart($event, row.id)"
+              @dragend="onDragEnd"
+              @dragover.stop="onRowDragOver($event, row)"
+              @drop.stop.prevent="onDropInto($event, row.parentId)"
+            >
+              <span>{{ (row.isContainer ? pe('tree.containerLabel') : row.componentType) }} · {{ row.id }}</span>
+              <span class="pe3__node-actions">
+                <el-button :title="pe('tree.moveUp')" @click.stop="move(row.id, -1)">↑</el-button>
+                <el-button :title="pe('tree.moveDown')" @click.stop="move(row.id, 1)">↓</el-button>
+                <el-button :title="pe('tree.duplicate')" @click.stop="duplicate(row.id)">⧉</el-button>
+                <el-button :title="pe('tree.remove')" @click.stop="remove(row.id)">✕</el-button>
+              </span>
+            </div>
+          </div>
+        </section>
+        </aside>
+
+        <!-- 画布：同源 iframe 复用预览渲染器，点击节点回传选中 -->
+        <section class="pe3__canvas">
+          <div class="pe3__canvas-head">
+            <h3>{{ pe('canvas.title') }}</h3>
+            <el-button data-test="reload-canvas" :title="pe('canvas.reloadTitle')" @click="reloadCanvas">{{ pe('canvas.reload') }}</el-button>
+          </div>
+          <p class="pe3__hint">{{ pe('canvas.hint') }}</p>
+          <iframe
+            v-if="page"
+            :key="canvasNonce"
+            :src="canvasUrl"
+            class="pe3__canvas-frame"
+            data-test="canvas-frame"
+            title="pe('canvas.aria')"
+          />
+        </section>
+
+        <!-- 属性 + 校验 -->
+        <section class="pe3__props">
+          <h3>{{ pe('props.title') }}</h3>
+          <p v-if="!selectedNode" class="pe3__hint">{{ pe('props.empty') }}</p>
+          <template v-else>
+            <p class="pe3__hint">{{ selectedNode.id }} · {{ selectedNode.componentType }} v{{ selectedNode.componentVersion }}</p>
+            <div v-for="field in propFields" :key="field.key" class="pe3__field">
+              <label>
+                {{ field.key }}<em v-if="field.required">{{ pe('props.required') }}</em>
+                <abbr
+                  v-if="field.description"
+                  class="pe3__field-help"
+                  :title="field.description"
+                  :data-test="`prop-desc-${field.key}`"
+                >?</abbr>
+              </label>
+              <el-select
+                v-if="field.enumValues"
+                :model-value="String(propOf(field.key) ?? '')"
+                :placeholder="pe('common.select')"
+                @change="(value: string | number | boolean) => setProp(field.key, String(value))"
+              >
+                <el-option v-for="opt in field.enumValues" :key="String(opt)" :value="String(opt)" :label="String(opt)" />
+              </el-select>
+              <el-input-number
+                v-else-if="field.type === 'number'"
+                :model-value="Number(propOf(field.key) ?? 0)"
+                @change="(value: number | undefined) => setProp(field.key, Number(value ?? 0))"
+              />
+              <el-switch
+                v-else-if="field.type === 'boolean'"
+                :model-value="propOf(field.key) === true"
+                @change="(value: string | number | boolean) => setProp(field.key, value === true)"
+              />
+              <template v-else-if="field.type === 'array' && field.itemProperties">
+                <div class="pe3__array" :data-test="`prop-array-${field.key}`">
+                  <p v-if="arrayItemsOf(field.key).length === 0" class="pe3__hint">{{ pe('assetPicker.noEntries') }}</p>
+                  <div
+                    v-for="(item, itemIndex) in arrayItemsOf(field.key)"
+                    :key="itemIndex"
+                    class="pe3__array-row"
+                    :data-test="`prop-array-${field.key}-row-${itemIndex}`"
+                  >
+                    <span class="pe3__array-index">{{ itemIndex + 1 }}</span>
+                    <div v-for="itemProp in field.itemProperties" :key="itemProp.key" class="pe3__array-cell">
+                      <label :title="itemProp.description ?? undefined">{{ itemProp.key }}<em v-if="itemProp.required">{{ pe('props.required') }}</em></label>
+                      <el-select
+                        v-if="itemProp.enumValues"
+                        :data-test="`prop-array-${field.key}-${itemIndex}-${itemProp.key}`"
+                        :model-value="String(itemValueOf(item, itemProp.key) ?? '')"
+                        :placeholder="pe('common.select')"
+                        @change="(value: string | number | boolean) => setArrayItemValue(field.key, itemIndex, itemProp.key, String(value))"
+                      >
+                        <el-option v-for="opt in itemProp.enumValues" :key="String(opt)" :value="String(opt)" :label="String(opt)" />
+                      </el-select>
+                      <el-input-number
+                        v-else-if="itemProp.type === 'number'"
+                        :data-test="`prop-array-${field.key}-${itemIndex}-${itemProp.key}`"
+                        :model-value="Number(itemValueOf(item, itemProp.key) ?? 0)"
+                        :min="itemProp.minimum"
+                        :max="itemProp.maximum"
+                        @change="(value: number | undefined) => setArrayItemValue(field.key, itemIndex, itemProp.key, Number(value ?? 0))"
+                      />
+                      <el-switch
+                        v-else-if="itemProp.type === 'boolean'"
+                        :data-test="`prop-array-${field.key}-${itemIndex}-${itemProp.key}`"
+                        :model-value="itemValueOf(item, itemProp.key) === true"
+                        @change="(value: string | number | boolean) => setArrayItemValue(field.key, itemIndex, itemProp.key, value === true)"
+                      />
+                      <el-input
+                        v-else
+                        :data-test="`prop-array-${field.key}-${itemIndex}-${itemProp.key}`"
+                        :model-value="String(itemValueOf(item, itemProp.key) ?? '')"
+                        @change="(value: string) => setArrayItemValue(field.key, itemIndex, itemProp.key, value)"
+                      />
+                      <div v-if="isAssetKey(itemProp.key)" class="pe3__asset-line">
+                        <el-button
+                          :data-test="`asset-preview-${itemIndex}-${itemProp.key}`"
+                          :disabled="assetPreviewOf(itemIndex, itemProp.key)?.status === 'loading'"
+                          @click="onPreviewAsset(field.key, itemIndex, itemProp.key)"
+                        >
+                          {{ assetPreviewOf(itemIndex, itemProp.key)?.status === 'loading' ? pe('assetPicker.previewLoading') : pe('assetPicker.preview') }}
+                        </el-button>
+                        <el-button
+                          :data-test="`asset-pick-${itemIndex}-${itemProp.key}`"
+                          @click="onToggleAssetPicker(field.key, itemIndex, itemProp.key)"
+                        >
+                          {{ pickerOpenFor(field.key, itemIndex, itemProp.key) ? pe('assetPicker.collapse') : pe('assetPicker.pick') }}
+                        </el-button>
+                        <label class="pe3__audit-mode" data-test="asset-audit-mode" :title="pe('assetPicker.auditModeHint')">
+                          <el-switch
+                            v-model="auditPreviewMode"
+                            :data-test="`asset-audit-switch-${itemIndex}-${itemProp.key}`"
+                          />
+                          {{ pe('assetPicker.auditMode') }}
+                        </label>
+                        <img
+                          v-if="assetPreviewOf(itemIndex, itemProp.key)?.status === 'ok'"
+                          :src="assetPreviewOf(itemIndex, itemProp.key)?.url"
+                          class="pe3__asset-thumb"
+                          data-test="asset-thumb"
+                          alt="素材预览"
+                        />
+                        <span
+                          v-if="assetPreviewOf(itemIndex, itemProp.key)?.status === 'ok' && assetPreviewOf(itemIndex, itemProp.key)?.moderationState"
+                          class="pe3__audit-state"
+                          :data-test="`asset-audit-state-${itemIndex}-${itemProp.key}`"
+                        >{{ assetPreviewOf(itemIndex, itemProp.key)?.moderationState }}</span>
+                        <span
+                          v-if="assetPreviewOf(itemIndex, itemProp.key)?.status === 'error'"
+                          class="pe3__field-error"
+                          data-test="asset-preview-error"
+                        >{{ assetPreviewOf(itemIndex, itemProp.key)?.error }}</span>
+                      </div>
+                      <div
+                        v-if="pickerOpenFor(field.key, itemIndex, itemProp.key)"
+                        class="pe3__asset-picker"
+                        :data-test="`asset-picker-${itemIndex}-${itemProp.key}`"
+                      >
+                        <div class="pe3__asset-upload">
+                          <input
+                            ref="assetFileInput"
+                            type="file"
+                            :accept="UPLOAD_ACCEPT"
+                            class="pe3__visually-hidden"
+                            data-test="asset-upload-input"
+                            @change="onUploadFileChange"
+                          />
+                          <el-button
+                            class="pe3__array-add"
+                            data-test="asset-upload-button"
+                            :disabled="assetPicker?.uploading"
+                            @click="assetFileInput?.click()"
+                          >{{ assetPicker?.uploading ? pe('assetPicker.uploading') : pe('assetPicker.upload') }}</el-button>
+                          <span
+                            v-if="assetPicker?.uploadMessage"
+                            class="pe3__hint"
+                            data-test="asset-upload-message"
+                          >{{ assetPicker.uploadMessage }}</span>
+                        </div>
+                        <p v-if="assetPicker?.error" class="pe3__field-error" data-test="asset-picker-error">{{ assetPicker.error }}</p>
+                        <p v-else-if="assetPicker?.items.length === 0 && !assetPicker?.loading" class="pe3__hint">{{ pe('assetPicker.empty') }}</p>
+                        <button
+                          v-for="item in assetPicker?.items ?? []"
+                          :key="item.id"
+                          class="pe3__asset-option"
+                          :data-test="`asset-option-${item.id}`"
+                          :title="`${item.mimeType} · ${Math.max(1, Math.round(item.sizeBytes / 1024))}KB`"
+                          @click="onChooseAsset(item)"
+                        >
+                          <span class="pe3__asset-option-id">{{ item.id.slice(0, 13) }}…</span>
+                          <span class="pe3__asset-option-meta">{{ item.mimeType }}</span>
+                        </button>
+                        <el-button
+                          v-if="assetPicker?.hasMore"
+                          class="pe3__array-add"
+                          :disabled="assetPicker?.loading"
+                          data-test="asset-picker-more"
+                          @click="onLoadMoreAssets"
+                        >{{ assetPicker?.loading ? pe('assetPicker.loading') : pe('assetPicker.loadMore') }}</el-button>
+                      </div>
+                    </div>
+                    <span class="pe3__array-actions">
+                      <el-button :title="pe('tree.moveUp')" :data-test="`prop-array-${field.key}-up-${itemIndex}`" @click="moveArrayItem(field.key, itemIndex, -1)">↑</el-button>
+                      <el-button :title="pe('tree.moveDown')" :data-test="`prop-array-${field.key}-down-${itemIndex}`" @click="moveArrayItem(field.key, itemIndex, 1)">↓</el-button>
+                      <el-button :title="pe('tree.remove')" :data-test="`prop-array-${field.key}-remove-${itemIndex}`" @click="removeArrayItem(field.key, itemIndex)">✕</el-button>
+                    </span>
+                  </div>
+                  <el-button
+                    class="pe3__array-add"
+                    :data-test="`prop-array-${field.key}-add`"
+                    :disabled="field.itemMaxItems !== undefined && arrayItemsOf(field.key).length >= field.itemMaxItems"
+                    @click="addArrayItem(field)"
+                  >{{ pe('assetPicker.addItem') }}</el-button>
+                </div>
+              </template>
+              <el-input
+                v-else-if="field.type === 'array' || field.type === 'object'"
+                type="textarea"
+                class="pe3__json"
+                :spellcheck="false"
+                :data-test="`prop-json-${field.key}`"
+                :model-value="jsonTextOf(field.key)"
+                @change="(value: string) => setJsonProp(field.key, value)"
+              />
+              <el-input
+                v-else
+                :model-value="String(propOf(field.key) ?? '')"
+                @change="(value: string) => setProp(field.key, value)"
+              />
+              <p
+                v-if="jsonFieldErrors[field.key]"
+                class="pe3__field-error"
+                :data-test="`prop-json-${field.key}-error`"
+              >
+                {{ jsonFieldErrors[field.key] }}
+              </p>
+            </div>
+
+            <h4>{{ pe('props.styleTitle') }}</h4>
+            <div v-for="key in editableStyleKeys" :key="key" class="pe3__field">
+              <label>{{ key }}</label>
+              <el-color-picker
+                v-if="isColorKey(key)"
+                class="pe3__color"
+                :model-value="colorSwatchOf(key)"
+                @update:model-value="(value: string | null) => setStyle(key, String(value ?? ''))"
+              />
+              <el-input
+                :model-value="String(styleOf(key) ?? '')"
+                @change="(value: string) => setStyle(key, value)"
+              />
+            </div>
+
+            <h4>{{ pe('props.visibleWhenTitle') }}</h4>
+            <p class="pe3__hint">{{ pe('props.visibleWhenHint') }}</p>
+            <div v-if="!selectedNodeVisibleWhen && !visibleWhenEditing" class="pe3__field">
+              <el-button data-test="visible-when-add" @click="startVisibleWhenEdit">{{ pe('props.visibleWhenAdd') }}</el-button>
+            </div>
+            <template v-else>
+              <div class="pe3__field">
+                <label>{{ pe('props.visibleWhenField') }}</label>
+                <el-input
+                  data-test="visible-when-field"
+                  :model-value="visibleWhenDraft.fieldPath"
+                  :placeholder="'state'"
+                  @update:model-value="(value: string) => { visibleWhenDraft.fieldPath = value; }"
+                />
+              </div>
+              <div class="pe3__field">
+                <label>{{ pe('props.visibleWhenOperator') }}</label>
+                <el-select data-test="visible-when-operator" :model-value="visibleWhenDraft.operator" @change="(value: string | number | boolean) => { visibleWhenDraft.operator = String(value); }">
+                  <el-option value="eq" :label="pe('props.visibleWhenOpEq')" />
+                  <el-option value="ne" :label="pe('props.visibleWhenOpNe')" />
+                  <el-option value="exists" :label="pe('props.visibleWhenOpExists')" />
+                  <el-option value="not_exists" :label="pe('props.visibleWhenOpNotExists')" />
+                </el-select>
+              </div>
+              <div v-if="visibleWhenDraft.operator === 'eq' || visibleWhenDraft.operator === 'ne'" class="pe3__field">
+                <label>{{ pe('props.visibleWhenValue') }}</label>
+                <el-input
+                  data-test="visible-when-value"
+                  :model-value="visibleWhenDraft.value"
+                  :placeholder="'PUBLISHED'"
+                  @update:model-value="(value: string) => { visibleWhenDraft.value = value; }"
+                />
+              </div>
+              <p v-if="visibleWhenError" class="pe3__field-error" data-test="visible-when-error">{{ visibleWhenError }}</p>
+              <div class="pe3__action-actions">
+                <el-button class="pe3__array-add" data-test="visible-when-apply" @click="applyVisibleWhen">{{ pe('props.visibleWhenApply') }}</el-button>
+                <el-button data-test="visible-when-clear" @click="clearVisibleWhen">{{ pe('props.visibleWhenClear') }}</el-button>
+              </div>
+            </template>
+
+            <h4>{{ pe('events.title') }}</h4>
+            <p v-if="selectedNodeEvents.length === 0" class="pe3__hint">
+              未绑定事件。组件支持：{{ selectedEventNames.join(' / ') || '（无）' }}
+            </p>
+            <div v-for="evt in selectedNodeEvents" :key="evt.event" class="pe3__event-row" :data-test="`event-row-${evt.event}`">
+              <span class="pe3__event-name">{{ evt.event }}</span>
+              <span class="pe3__event-target" :data-test="`event-target-${evt.event}`">{{ actionDisplayName(String(evt.actionId)) }}</span>
+              <el-button :data-test="`event-unbind-${evt.event}`" @click="onUnbindEvent(evt.event)">解绑</el-button>
+            </div>
+            <template v-if="addableEventNames.length > 0">
+              <div class="pe3__event-add">
+                <el-select v-model="pendingEvent" data-test="event-add-name" placeholder="选择事件…">
+                  <el-option v-for="name in addableEventNames" :key="name" :value="name" :label="name" />
+                </el-select>
+                <el-select v-model="pendingMode" data-test="event-add-mode">
+                  <el-option value="new" label="新建动作" />
+                  <el-option value="existing" label="引用已有动作" />
+                </el-select>
+                <el-select
+                  v-if="pendingMode === 'existing'"
+                  v-model="pendingExistingActionId"
+                  data-test="event-add-existing"
+                  :placeholder="pe('pageActions.selectAction')"
+                >
+                  <el-option v-for="action in pageActions" :key="String(action.id)" :value="String(action.id)" :label="actionDisplayName(String(action.id))" />
+                </el-select>
+                <el-button
+                  data-test="event-add-submit"
+                  :disabled="!pendingEvent || (pendingMode === 'existing' && !pendingExistingActionId)"
+                  @click="onStartBindEvent"
+                >下一步</el-button>
+              </div>
+            </template>
+            <p v-else-if="selectedNodeEvents.length > 0" class="pe3__hint">该组件声明的事件已全部绑定。</p>
+          </template>
+
+          <h3>{{ pe('validation.title') }}</h3>
+          <p class="pe3__hint">错误 {{ report.errors.length }} · 降级警告 {{ report.warnings.length }}</p>
+          <ul class="pe3__issues">
+            <li v-for="issue in report.errors" :key="`e-${issue.path}-${issue.code}`" class="pe3__issue pe3__issue--error">
+              [{{ issue.code }}] {{ issue.path }}：{{ issue.message }}
+            </li>
+            <li v-for="issue in report.warnings" :key="`w-${issue.path}-${issue.code}`" class="pe3__issue pe3__issue--warn">
+              [{{ issue.code }}] {{ issue.path }}：{{ issue.message }}
+            </li>
+          </ul>
+
+          <h3>{{ pe('pageActions.title') }}</h3>
+          <p class="pe3__hint">{{ pe('pageActions.hint') }}</p>
+          <p v-if="pageActions.length === 0" class="pe3__hint">{{ pe('pageActions.empty') }}</p>
+          <div v-for="action in pageActions" :key="String(action.id)" class="pe3__event-row" :data-test="`action-row-${action.id}`">
+            <span class="pe3__event-target">{{ actionDisplayName(String(action.id)) }}</span>
+            <span class="pe3__node-actions">
+              <el-button :data-test="`action-edit-${action.id}`" :title="pe('pageActions.edit')" @click="onEditAction(String(action.id))">编辑</el-button>
+              <el-button :data-test="`action-remove-${action.id}`" :title="pe('tree.remove')" @click="onDeleteAction(String(action.id))">✕</el-button>
+            </span>
+          </div>
+          <el-button class="pe3__array-add" data-test="action-create" @click="onCreateAction">{{ pe('pageActions.create') }}</el-button>
+
+          <template v-if="actionEdit">
+            <div class="pe3__action-editor" data-test="action-editor">
+              <h4>{{ actionEditHeading }}</h4>
+              <div class="pe3__field">
+                <label>动作类型</label>
+                <el-select
+                  data-test="action-type"
+                  :disabled="actionEdit.purpose === 'edit' && !!actionEdit.actionId"
+                  :model-value="actionEdit.actionType"
+                  @change="(value: string | number | boolean) => onActionTypeChange(String(value))"
+                >
+                  <el-option v-for="m in LOWCODE_ACTION_TYPES" :key="m.actionType" :value="m.actionType" :label="m.displayName" />
+                </el-select>
+              </div>
+              <p class="pe3__hint">{{ actionManifest?.description }}</p>
+              <div v-for="field in actionEditVisibleFields" :key="field.key" class="pe3__field">
+                <label>
+                  {{ field.label }}<em v-if="field.required">{{ pe('props.required') }}</em>
+                  <abbr v-if="field.description" class="pe3__field-help" :title="field.description">?</abbr>
+                </label>
+                <el-select
+                  v-if="field.enumValues"
+                  :data-test="`action-field-${field.key}`"
+                  :model-value="String(actionEdit.config[field.key] ?? '')"
+                  :placeholder="pe('common.select')"
+                  @change="(value: string | number | boolean) => setActionField(field.key, String(value))"
+                >
+                  <el-option v-for="opt in field.enumValues" :key="String(opt)" :value="String(opt)" :label="String(opt)" />
+                </el-select>
+                <el-select
+                  v-else-if="field.type === 'action-ref'"
+                  :data-test="`action-field-${field.key}`"
+                  :model-value="String(actionEdit.config[field.key] ?? '')"
+                  :placeholder="pe('pageActions.selectAction')"
+                  @change="(value: string | number | boolean) => setActionField(field.key, String(value))"
+                >
+                  <el-option v-for="refAction in actionRefOptions" :key="String(refAction.id)" :value="String(refAction.id)" :label="actionDisplayName(String(refAction.id))" />
+                </el-select>
+                <el-select
+                  v-else-if="field.key === 'pageKey'"
+                  :data-test="`action-field-${field.key}`"
+                  :model-value="String(actionEdit.config[field.key] ?? '')"
+                  placeholder="选择已注册页面…"
+                  @change="(value: string | number | boolean) => setActionField(field.key, String(value))"
+                >
+                  <el-option v-for="registration in pageRoutes" :key="registration.pageKey" :value="registration.pageKey" :label="registration.pageKey" />
+                </el-select>
+                <el-input
+                  v-else
+                  :data-test="`action-field-${field.key}`"
+                  :model-value="String(actionEdit.config[field.key] ?? '')"
+                  @change="(value: string) => setActionField(field.key, value)"
+                />
+              </div>
+              <div v-if="actionManifest?.supportsParams" class="pe3__field">
+                <label>params(JSON)</label>
+                <el-input
+                  type="textarea"
+                  class="pe3__json"
+                  data-test="action-params"
+                  :spellcheck="false"
+                  :model-value="actionEdit.paramsText"
+                  @change="(value: string) => onActionParamsInput(value)"
+                />
+              </div>
+              <p v-if="actionEdit.paramsError" class="pe3__field-error" data-test="action-params-error">{{ actionEdit.paramsError }}</p>
+              <div class="pe3__action-actions">
+                <el-button type="primary" data-test="action-save" @click="onSaveActionEdit">保存</el-button>
+                <el-button data-test="action-cancel" @click="actionEdit = null">取消</el-button>
+              </div>
+            </div>
+          </template>
+
+          <h3>{{ pe('bindings.title') }}</h3>
+          <p class="pe3__hint">{{ pe('bindings.hint') }}</p>
+          <p v-if="pageDataBindings.length === 0" class="pe3__hint">{{ pe('bindings.empty') }}</p>
+          <div v-for="binding in pageDataBindings" :key="String(binding.targetNodeId)" class="pe3__event-row" :data-test="`binding-row-${binding.targetNodeId}`">
+            <span class="pe3__event-name">{{ nodeLabel(String(binding.targetNodeId)) }}</span>
+            <span class="pe3__event-target">
+              {{ sourceDisplayName(String(binding.sourceId)) }} · {{ (binding.fieldMapping ?? []).length }} 个字段映射
+            </span>
+            <span class="pe3__node-actions">
+              <el-button :data-test="`binding-edit-${binding.targetNodeId}`" @click="onEditBinding(String(binding.targetNodeId))">编辑</el-button>
+              <el-button :data-test="`binding-remove-${binding.targetNodeId}`" @click="onRemoveBinding(String(binding.targetNodeId))">✕</el-button>
+            </span>
+          </div>
+          <el-button class="pe3__array-add" data-test="binding-create" :disabled="bindingEligibleNodes.length === 0" @click="onCreateBinding">{{ pe('bindings.create') }}</el-button>
+
+          <template v-if="bindingEdit">
+            <div class="pe3__action-editor" data-test="binding-editor">
+              <h4>{{ bindingEditHeading }}</h4>
+              <div class="pe3__field">
+                <label>目标组件<em>{{ pe('props.required') }}</em></label>
+                <el-select data-test="binding-node" :model-value="bindingEdit.targetNodeId" placeholder="选择组件…" @change="(value: string | number | boolean) => onBindingNodeChange(String(value))">
+                  <el-option v-for="node in bindingEligibleNodes" :key="node.id" :value="node.id" :label="node.label" />
+                </el-select>
+              </div>
+              <div class="pe3__field">
+                <label>数据源<em>{{ pe('props.required') }}</em></label>
+                <el-select data-test="binding-source" :model-value="bindingEdit.sourceId" placeholder="选择数据源…" @change="(value: string | number | boolean) => onBindingSourceChange(String(value))">
+                  <el-option v-for="source in LOWCODE_DATA_SOURCES" :key="source.sourceId" :value="source.sourceId" :label="`${source.displayName}（${source.sourceId}）`" />
+                </el-select>
+              </div>
+              <p v-if="bindingSourceRegistration" class="pe3__hint">
+                字段白名单：{{ bindingSourceRegistration.fields.map((f) => f.name).join('、') }}
+              </p>
+              <div v-for="(mapping, mi) in bindingEdit.mappings" :key="mi" class="pe3__binding-mapping" :data-test="`binding-mapping-${mi}`">
+                <el-select :data-test="`binding-from-${mi}`" :model-value="mapping.from" placeholder="来源字段…" @change="(value: string | number | boolean) => setBindingMappingValue(mi, 'from', String(value))">
+                  <el-option v-for="f in bindingSourceRegistration?.fields ?? []" :key="f.name" :value="f.name" :label="f.name" />
+                </el-select>
+                <span class="pe3__binding-arrow">→</span>
+                <el-select :data-test="`binding-to-${mi}`" :model-value="mapping.to" placeholder="写入目标…" @change="(value: string | number | boolean) => setBindingMappingValue(mi, 'to', String(value))">
+                  <el-option v-for="target in bindingMappingTargets" :key="target" :value="target" :label="target" />
+                </el-select>
+                <el-button :data-test="`binding-mapping-remove-${mi}`" @click="bindingEdit.mappings.splice(mi, 1)">✕</el-button>
+              </div>
+              <el-button class="pe3__array-add" data-test="binding-mapping-add" :disabled="bindingEdit.mappings.length >= 16" @click="bindingEdit.mappings.push({ from: '', to: '' })">{{ pe('bindings.addMapping') }}</el-button>
+              <div class="pe3__action-actions">
+                <el-button type="primary" data-test="binding-save" @click="onSaveBinding">保存</el-button>
+                <el-button data-test="binding-cancel" @click="bindingEdit = null">取消</el-button>
+              </div>
+            </div>
+          </template>
+
+          <h3>服务端修订</h3>
+          <p class="pe3__hint">append-only 草稿修订线（服务端事实，跨设备可用）；载回后置脏，保存即新修订。</p>
+          <p v-if="!serverPageId" class="pe3__hint">页面尚未保存到服务端。</p>
+          <p v-else-if="serverRevisionsError" class="pe3__hint" data-test="server-revisions-error">修订列表载入失败，请稍后重试。</p>
+          <p v-else-if="serverRevisions.length === 0" class="pe3__hint">暂无修订。</p>
+          <div v-for="item in serverRevisions" :key="item.revision" class="pe3__event-row" :data-test="`server-revision-${item.revision}`">
+            <span class="pe3__event-name">r{{ item.revision }}</span>
+            <span class="pe3__event-target">{{ String(item.createdAt).replace('T', ' ').slice(0, 19) }}</span>
+            <el-button :data-test="`server-revision-load-${item.revision}`" @click="onLoadServerRevision(item.revision)">载入</el-button>
+          </div>
+
+          <h3>{{ pe('savedPoints.title') }}</h3>
+          <p class="pe3__hint">
+            每次保存草稿在本机留下的快照，可载回编辑器、再保存为新修订（append-only）。仅本机浏览器有效；
+            按修订号直接回滚线上版本请用"页面发布"。
+          </p>
+          <p v-if="!serverPageId" class="pe3__hint">页面尚未保存到服务端。</p>
+          <p v-else-if="savedPoints.length === 0" class="pe3__hint">{{ pe('savedPoints.empty') }}</p>
+          <div v-for="point in savedPoints" :key="point.revision" class="pe3__event-row" :data-test="`saved-point-${point.revision}`">
+            <span class="pe3__event-name">r{{ point.revision }}</span>
+            <span class="pe3__event-target">{{ point.savedAt.replace('T', ' ').slice(0, 19) }}</span>
+            <el-button :data-test="`saved-point-load-${point.revision}`" @click="onLoadSavedPoint(point)">载入</el-button>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+/**
+ * 低代码页面编辑器 V3（阶段三最小闭环）：
+ * 固定模板新建 → 页面树/组件面板/属性面板/校验面板 → 撤销重做 → 草稿保存（复用 PageDraft API）。
+ * 组件面板与属性面板完全由组件注册表派生；本文件刻意不写协议外的硬编码表单。
+ */
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import * as vueRouter from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { HomeFilled, Calendar, ShoppingBag, MagicStick } from '@element-plus/icons-vue'
+import { LOWCODE_TEMPLATES } from '../../../../../../packages/api-contract/src/lowcode/templates'
+import { LOWCODE_PAGE_ROUTES, findPageRoute } from '../../../../../../packages/api-contract/src/lowcode/route-registry'
+import { resolveComponent } from '../../../../../../packages/api-contract/src/lowcode/component-registry'
+import { LOWCODE_ACTION_TYPES, resolveActionType } from '../../../../../../packages/api-contract/src/lowcode/action-registry'
+import { LOWCODE_DATA_SOURCES, findDataSource } from '../../../../../../packages/api-contract/src/lowcode/data-source-registry'
+import { componentPanelGroups, propFieldDescriptors, styleFieldKeys } from './panel'
+import type { PropFieldDescriptor } from './panel'
+import { useLowcodeDocument } from './composables/useLowcodeDocument'
+import { appendPageDraft, completeMediaUpload, createMedia, createPageDraft, getAdminMediaAuditUrl, getAdminMediaDownloadUrl, getPageDraft, getPageRevision, listAdminMedia, listPageRevisions, listPages, releasePage } from '../../api/admin'
+import { createLowcodePreviewChannel, isLowcodePreviewAbsoluteMoveMessage, isLowcodePreviewMoveMessage, isLowcodePreviewResizeMessage, isLowcodePreviewTapMessage } from '../../../../../../packages/api-contract/src/lowcode/preview-channel-v3'
+import { createLowcodePreviewPublisher } from './preview-sync'
+
+const route = vueRouter.useRoute()
+const { t } = useI18n()
+/** 编辑器壳层 i18n 快捷入口：省略 admin.v2.pageEditor 前缀。 */
+const pe = (key: string, params?: Record<string, unknown>) =>
+  t(`admin.v2.pageEditor.${key}`, params ?? {})
+const templates = LOWCODE_TEMPLATES
+
+/** 模板卡片图标：按 templateKey 前缀挑，未登记的回退魔棒。 */
+const TEMPLATE_ICONS: Record<string, unknown> = {
+  'campus-home': HomeFilled,
+  'activity-detail': Calendar,
+  'product-detail': ShoppingBag,
+}
+function templateIcon(templateKey: string): unknown {
+  return TEMPLATE_ICONS[templateKey.replace(/-v\d+$/, '')] ?? MagicStick
+}
+
+/** 模板卡片统计：区域数与组件节点数（只做展示，纯读 schema）。 */
+function templateStats(tpl: { schema: { regions?: ReadonlyArray<{ nodes?: readonly unknown[] }> } }): string {
+  const regions = tpl.schema.regions ?? []
+  let nodes = 0
+  const count = (list: readonly unknown[]): void => {
+    for (const item of list) {
+      nodes += 1
+      const children = (item as { children?: readonly unknown[]; nodes?: readonly unknown[] }) ?? {}
+      if (children.children) count(children.children)
+      if (children.nodes) count(children.nodes)
+    }
+  }
+  for (const region of regions) count(region.nodes ?? [])
+  return `${regions.length} 个区域 · ${nodes} 个组件`
+}
+
+const pageRoutes = LOWCODE_PAGE_ROUTES
+const panelGroups = componentPanelGroups()
+
+const editor = useLowcodeDocument()
+const {
+  page, dirty, selectedRegionId, selectedNodeId, selectedNode,
+  nodeSummaries, validationReport: report, byteSize, canUndo, canRedo,
+  undo, redo, moveNodeTo, markSaved, updateNodeStyle,
+  pageActions, bindNodeEvent, unbindNodeEvent, upsertAction, removeAction,
+  pageDataBindings, upsertDataBinding, removeDataBinding,
+} = editor
+
+const pageKeyDraft = ref('')
+const titleDraft = ref('')
+const saving = ref(false)
+const loadingExisting = ref(false)
+const serverPageId = ref<string | null>(null)
+const serverVersion = ref<number | null>(null)
+const serverRevision = ref<number | null>(null)
+const previewTheme = ref<'light' | 'dark'>('light')
+const selectedPageRoute = computed(() => findPageRoute(pageKeyDraft.value))
+const previewWindow = ref<Window | null>(null)
+const previewSourceId = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+  ? `editor-${crypto.randomUUID()}`
+  : `editor-${Math.random().toString(36).slice(2)}`
+const previewChannel = typeof window !== 'undefined' ? createLowcodePreviewChannel() : null
+const previewPublisher = createLowcodePreviewPublisher({
+  channel: previewChannel,
+  getWindow: () => previewWindow.value,
+  sourceId: previewSourceId,
+})
+
+// ---------- 内嵌画布：同源 iframe 复用预览渲染器；点击节点回传选中，选中变化回推高亮 ----------
+const canvasNonce = ref(0)
+const canvasUrl = computed(() => `/editor-preview-v3?sourceId=${encodeURIComponent(previewSourceId)}&embed=1`)
+
+function reloadCanvas(): void {
+  canvasNonce.value += 1
+  // iframe 重新挂载后通道要重新加入，延迟补发当前选中（命中失败也无害）
+  window.setTimeout(() => previewPublisher.publishSelection(selectedNodeId.value), 300)
+  window.setTimeout(() => previewPublisher.publishSelection(selectedNodeId.value), 900)
+}
+
+function acceptCanvasTap(data: unknown): void {
+  if (isLowcodePreviewTapMessage(data)) {
+    if (data.sourceId !== previewSourceId) return
+    selectNode(data.regionId, data.nodeId)
+    return
+  }
+  // 画布可视化拖排：shell-drop 组装的 move 消息 → 文档核心移动（等价位置/子树守卫在核心内）
+  if (isLowcodePreviewMoveMessage(data)) {
+    if (data.sourceId !== previewSourceId) return
+    const result = moveNodeTo(data.nodeId, data.targetParentId, data.beforeNodeId)
+    if (!result) ElMessage.warning(pe('messages.nodeMoved'))
+    return
+  }
+  // 画布可视化缩放：手柄松手组装的 resize 消息 → style.width/height 落库（px 字符串已过消息守卫）
+  if (isLowcodePreviewResizeMessage(data)) {
+    if (data.sourceId !== previewSourceId) return
+    if (data.width) updateNodeStyle(data.nodeId, 'width', data.width)
+    if (data.height) updateNodeStyle(data.nodeId, 'height', data.height)
+  }
+  // 3.2 自由坐标：absolute 容器内拖拽 → style.left/top 落库（px 字符串已过消息守卫；树序不受影响）
+  if (isLowcodePreviewAbsoluteMoveMessage(data)) {
+    if (data.sourceId !== previewSourceId) return
+    if (data.left) updateNodeStyle(data.nodeId, 'left', data.left)
+    if (data.top) updateNodeStyle(data.nodeId, 'top', data.top)
+  }
+}
+
+function onChannelMessage(event: { data: unknown }): void {
+  acceptCanvasTap(event.data)
+}
+
+function onEditorWindowMessage(event: MessageEvent<unknown>): void {
+  // 无弹窗句柄时（例如浏览器不支持 BroadcastChannel 的降级路径）放宽 source 校验
+  if (previewWindow.value && event.source !== previewWindow.value) return
+  acceptCanvasTap(event.data)
+}
+
+watch(selectedNodeId, (nodeId) => {
+  previewPublisher.publishSelection(nodeId)
+})
+
+// ---------- 打开已有页面：草稿清单 + 未保存确认 ----------
+interface DraftOption {
+  id: string
+  label: string
+}
+const draftOptions = ref<DraftOption[]>([])
+
+async function refreshDraftOptions(): Promise<void> {
+  try {
+    const result = await listPages({ limit: 50 })
+    draftOptions.value = (result.items ?? []).map((item) => ({
+      id: item.id,
+      label: `${item.name || item.key}（${item.key} · ${item.state}）`,
+    }))
+  } catch {
+    draftOptions.value = []
+  }
+}
+
+/** 未保存时弹确认框：resolve=放弃修改继续，reject=留在当前状态。 */
+async function confirmDiscardChanges(): Promise<boolean> {
+  if (!dirty.value) return true
+  try {
+    await ElMessageBox.confirm(pe('messages.unsavedConfirm'), pe('messages.unsavedConfirmTitle'), {
+      type: 'warning',
+      confirmButtonText: pe('messages.unsavedConfirmOk'),
+      cancelButtonText: pe('messages.unsavedConfirmCancel'),
+    })
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function onPickExisting(pageId: string): Promise<void> {
+  if (!pageId) return
+  if (!(await confirmDiscardChanges())) return
+  void loadExistingDraft(pageId)
+}
+
+// ---------- 键盘快捷键：Ctrl/Cmd+Z 撤销、Ctrl/Cmd+Shift+Z 或 Ctrl+Y 重做、Ctrl/Cmd+S 保存、Ctrl/Cmd+D 复制、Delete 删除选中节点 ----------
+function onKeyDown(event: KeyboardEvent): void {
+  const target = event.target as HTMLElement | null
+  const typing = Boolean(target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA'
+    || target.tagName === 'SELECT' || target.isContentEditable))
+  const mod = event.ctrlKey || event.metaKey
+  if (mod && event.key.toLowerCase() === 'z') {
+    if (typing) return
+    event.preventDefault()
+    if (event.shiftKey) redo()
+    else undo()
+    return
+  }
+  if (mod && event.key.toLowerCase() === 'y') {
+    if (typing) return
+    event.preventDefault()
+    redo()
+    return
+  }
+  if (mod && event.key.toLowerCase() === 's') {
+    // 浏览器默认"保存网页"必须拦截；输入焦点中同样允许保存
+    event.preventDefault()
+    if (page.value && !saving.value) void saveDraft()
+    return
+  }
+  if (mod && event.key.toLowerCase() === 'd') {
+    if (typing) return
+    event.preventDefault()
+    if (selectedNodeId.value) duplicate(selectedNodeId.value)
+    return
+  }
+  if ((event.key === 'Delete' || event.key === 'Backspace') && !typing && selectedNodeId.value) {
+    event.preventDefault()
+    remove(selectedNodeId.value)
+  }
+}
+
+// ---------- 未保存离开守卫：刷新/关闭走 beforeunload；应用内路由离开走路由守卫（mock 环境防御式注册） ----------
+function onBeforeUnload(event: BeforeUnloadEvent): void {
+  if (!dirty.value) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+
+function styleSwatch(colorKey: string): string {
+  const value = styleOf(colorKey)
+  return typeof value === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(value) ? value : '#000000'
+}
+
+function syncMetaDrafts(): void {
+  pageKeyDraft.value = page.value?.pageKey ?? ''
+  titleDraft.value = page.value?.pageMeta.title ?? ''
+}
+
+function onPickTemplate(templateKey: string): void {
+  serverPageId.value = null
+  serverVersion.value = null
+  serverRevision.value = null
+  editor.instantiateFromTemplate(templateKey)
+  syncMetaDrafts()
+  refreshSavedPoints()
+  void refreshServerRevisions()
+}
+
+function onPageKeyChange(): void {
+  const registration = findPageRoute(pageKeyDraft.value)
+  if (!registration) {
+    syncMetaDrafts()
+    ElMessage.error(pe('messages.pageKeyNotRegistered'))
+    return
+  }
+  editor.updatePageKey(registration.pageKey)
+  editor.updatePageMeta({
+    routeH5: registration.h5 ?? '',
+    routeMiniProgram: registration.miniProgram ?? '',
+  })
+  syncMetaDrafts()
+}
+function onTitleChange(): void {
+  editor.updatePageMeta({ title: titleDraft.value })
+}
+
+function selectRegion(regionId: string): void {
+  selectedRegionId.value = regionId
+}
+function selectNode(regionId: string, nodeId: string): void {
+  selectedRegionId.value = regionId
+  selectedNodeId.value = nodeId
+}
+
+// ---------- 嵌套树扁平行：深度缩进渲染 + 拖放目标解析（区域 / 容器均可为目标） ----------
+interface TreeRow {
+  id: string
+  componentType: string
+  isContainer: boolean
+  depth: number
+  parentId: string
+  regionId: string
+}
+
+const treeRows = computed<TreeRow[]>(() => {
+  const rows: TreeRow[] = []
+  const walk = (
+    nodes: Array<{ id: string; componentType: string; isContainer: boolean; nodes: never[] }>,
+    depth: number,
+    parentId: string,
+    regionId: string,
+  ): void => {
+    for (const node of nodes) {
+      rows.push({ id: node.id, componentType: node.componentType, isContainer: node.isContainer, depth, parentId, regionId })
+      if (node.isContainer) walk(node.nodes, depth + 1, node.id, regionId)
+    }
+  }
+  for (const region of nodeSummaries.value) {
+    walk(region.nodes as never[], 0, region.id, region.id)
+  }
+  return rows
+})
+
+// ---------- 拖拽：树节点移动（move）+ 组件面板拖入插入（insert，落点即插入位置） ----------
+const dragPayload = ref<{ kind: 'move' | 'insert'; value: string } | null>(null)
+const dropHint = ref<{ kind: 'move' | 'insert'; parentId: string; beforeNodeId: string | null } | null>(null)
+
+function onNodeDragStart(event: DragEvent, nodeId: string): void {
+  dragPayload.value = { kind: 'move', value: nodeId }
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData('text/plain', nodeId)
+  }
+}
+function onComponentDragStart(event: DragEvent, componentType: string): void {
+  dragPayload.value = { kind: 'insert', value: componentType }
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'copy'
+    event.dataTransfer.setData('text/plain', componentType)
+  }
+}
+function onDragEnd(): void {
+  dragPayload.value = null
+  dropHint.value = null
+}
+function siblingAfterId(row: TreeRow): string | null {
+  const index = treeRows.value.findIndex((r) => r.id === row.id)
+  const next = treeRows.value[index + 1]
+  return next && next.parentId === row.parentId ? next.id : null
+}
+function onRowDragOver(event: DragEvent, row: TreeRow): void {
+  if (!dragPayload.value) return
+  event.preventDefault()
+  event.stopPropagation()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = dragPayload.value.kind === 'move' ? 'move' : 'copy'
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  const after = event.clientY > rect.top + rect.height / 2
+  if (after && row.isContainer) {
+    // 下半部落在容器行 = 追加进该容器末尾
+    dropHint.value = { kind: dragPayload.value.kind, parentId: row.id, beforeNodeId: null }
+  } else if (after) {
+    dropHint.value = { kind: dragPayload.value.kind, parentId: row.parentId, beforeNodeId: siblingAfterId(row) }
+  } else {
+    dropHint.value = { kind: dragPayload.value.kind, parentId: row.parentId, beforeNodeId: row.id }
+  }
+}
+function onRegionDragOver(event: DragEvent, regionId: string): void {
+  if (!dragPayload.value) return
+  event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = dragPayload.value.kind === 'move' ? 'move' : 'copy'
+  dropHint.value = { kind: dragPayload.value.kind, parentId: regionId, beforeNodeId: null }
+}
+function onDropInto(event: DragEvent, fallbackParentId: string): void {
+  event.preventDefault()
+  // 只接受编辑器内部 dragstart 设置的负载；外部拖入的文本不做语义猜测
+  const payload = dragPayload.value
+  const hint = dropHint.value
+  // dragover 已解析目标（容器下半部 / 行前插入）；无 hint 时退回调用方给定的父级
+  const parentId = hint?.parentId ?? fallbackParentId
+  const beforeNodeId = hint?.parentId === parentId ? hint.beforeNodeId : null
+  if (!payload) return
+  if (payload.kind === 'insert') editor.addNode(payload.value, null, beforeNodeId, parentId)
+  else moveNodeTo(payload.value, parentId, beforeNodeId)
+  dragPayload.value = null
+  dropHint.value = null
+}
+
+function insert(componentType: string): void {
+  // 选中的是容器 → 面板点击默认插入该容器内
+  const result = selectedNode.value && Array.isArray(selectedNode.value.nodes)
+    ? editor.addNode(componentType, null, null, String(selectedNode.value.id))
+    : editor.addNode(componentType)
+  if (!result.ok) ElMessage.warning(result.message)
+}
+function move(nodeId: string, delta: -1 | 1): void {
+  editor.moveNode(nodeId, delta)
+}
+function duplicate(nodeId: string): void {
+  editor.duplicateNode(nodeId)
+}
+function remove(nodeId: string): void {
+  editor.removeNode(nodeId)
+}
+
+const selectedManifest = computed(() => {
+  const node = selectedNode.value
+  if (!node) return null
+  const resolution = resolveComponent(String(node.componentType), node.componentVersion)
+  return resolution.status === 'ok' ? resolution.manifest : null
+})
+
+const propFields = computed(() => (selectedManifest.value ? propFieldDescriptors(selectedManifest.value) : []))
+
+// ---------- 条件显隐（visibleWhen）编辑：草稿态 + 白名单守卫的应用/清除 ----------
+interface VisibleWhenDraft { fieldPath: string; operator: string; value: string }
+const visibleWhenDraft = ref<VisibleWhenDraft>({ fieldPath: '', operator: 'eq', value: '' })
+const visibleWhenError = ref('')
+const visibleWhenEditing = ref(false)
+
+const selectedNodeVisibleWhen = computed(() => {
+  const node = selectedNode.value
+  if (!node) return null
+  const condition = node.visibleWhen
+  return condition && typeof condition === 'object'
+    ? {
+      fieldPath: String((condition as { fieldPath: unknown }).fieldPath ?? ''),
+      operator: String((condition as { operator: unknown }).operator ?? 'eq'),
+      value: (condition as { value?: unknown }).value !== undefined
+        ? String((condition as { value: unknown }).value)
+        : '',
+    }
+    : null
+})
+
+watch([selectedNodeId, selectedNodeVisibleWhen], () => {
+  // 选中节点变化或文档条件落定：退出编辑态、清草稿与错误
+  visibleWhenEditing.value = false
+  visibleWhenError.value = ''
+  const existing = selectedNodeVisibleWhen.value
+  visibleWhenDraft.value = existing ?? { fieldPath: '', operator: 'eq', value: '' }
+})
+
+function startVisibleWhenEdit(): void {
+  visibleWhenDraft.value = selectedNodeVisibleWhen.value ?? { fieldPath: '', operator: 'eq', value: '' }
+  visibleWhenError.value = ''
+  visibleWhenEditing.value = true
+}
+
+function applyVisibleWhen(): void {
+  const node = selectedNode.value
+  if (!node) return
+  const rawValue = visibleWhenDraft.value.value.trim()
+  const hasValue = visibleWhenDraft.value.operator === 'eq' || visibleWhenDraft.value.operator === 'ne'
+  const result = editor.updateNodeVisibleWhen(String(node.id), {
+    fieldPath: visibleWhenDraft.value.fieldPath.trim(),
+    operator: visibleWhenDraft.value.operator,
+    ...(hasValue ? { value: rawValue } : {}),
+  })
+  if (!result.ok) {
+    visibleWhenError.value = result.message
+    return
+  }
+  visibleWhenError.value = ''
+}
+
+function clearVisibleWhen(): void {
+  const node = selectedNode.value
+  if (!node) return
+  const result = editor.updateNodeVisibleWhen(String(node.id), null)
+  if (!result.ok) {
+    visibleWhenError.value = result.message
+    return
+  }
+  visibleWhenDraft.value = { fieldPath: '', operator: 'eq', value: '' }
+  visibleWhenError.value = ''
+}
+
+const EDITABLE_NUMBER_STYLE_KEYS = ['fontSize', 'width', 'height', 'left', 'top', 'borderRadius', 'borderWidth', 'opacity']
+const EDITABLE_COLOR_STYLE_KEYS = ['color', 'backgroundColor', 'borderColor']
+function isColorKey(key: string): boolean {
+  return EDITABLE_COLOR_STYLE_KEYS.includes(key)
+}
+function colorSwatchOf(colorKey: string): string {
+  return styleSwatch(colorKey)
+}
+const editableStyleKeys = computed(() => {
+  if (!selectedManifest.value) return []
+  const allowed = new Set(styleFieldKeys(selectedManifest.value))
+  return [...EDITABLE_NUMBER_STYLE_KEYS, ...EDITABLE_COLOR_STYLE_KEYS].filter((k) => allowed.has(k))
+})
+
+function propOf(key: string): unknown {
+  const props = selectedNode.value?.props as Record<string, unknown> | undefined
+  return props?.[key]
+}
+function styleOf(key: string): unknown {
+  const style = selectedNode.value?.style as Record<string, unknown> | undefined
+  return style?.[key]
+}
+function setProp(key: string, value: unknown): void {
+  if (selectedNodeId.value) editor.updateNodeProps(selectedNodeId.value, key, value)
+}
+function setStyle(key: string, value: unknown): void {
+  if (selectedNodeId.value) editor.updateNodeStyle(selectedNodeId.value, key, value)
+}
+
+// ---------- 数组/对象属性：JSON 文本编辑（坏 JSON 拒绝写入并就地提示；类型错误交给校验面板） ----------
+// 编辑中的原文保存在 jsonDrafts：解析失败时文本框保留用户输入，不被重渲染按 props 重置。
+const jsonFieldErrors = ref<Record<string, string>>({})
+const jsonDrafts = ref<Record<string, string>>({})
+
+function jsonTextOf(key: string): string {
+  const draft = jsonDrafts.value[key]
+  if (draft !== undefined) return draft
+  const value = propOf(key)
+  if (value === undefined) return ''
+  try {
+    return JSON.stringify(value, null, 2)
+  } catch {
+    return String(value)
+  }
+}
+
+function setJsonProp(key: string, raw: string): void {
+  jsonDrafts.value = { ...jsonDrafts.value, [key]: raw }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch (error) {
+    jsonFieldErrors.value = {
+      ...jsonFieldErrors.value,
+      [key]: pe('messages.jsonInvalid', { reason: error instanceof Error ? error.message : pe('messages.parseFailed') }),
+    }
+    return
+  }
+  const nextErrors = { ...jsonFieldErrors.value }
+  delete nextErrors[key]
+  jsonFieldErrors.value = nextErrors
+  const nextDrafts = { ...jsonDrafts.value }
+  delete nextDrafts[key]
+  jsonDrafts.value = nextDrafts
+  setProp(key, parsed)
+}
+
+watch(selectedNodeId, () => {
+  jsonFieldErrors.value = {}
+  jsonDrafts.value = {}
+  assetPreviews.value = {}
+  assetPicker.value = null
+})
+
+// ---------- 数组字段的结构化编辑（itemSchema 为扁平标量对象时替代 JSON 手写） ----------
+function arrayItemsOf(key: string): Array<Record<string, unknown>> {
+  const value = propOf(key)
+  return Array.isArray(value) ? value as Array<Record<string, unknown>> : []
+}
+
+function itemValueOf(item: unknown, propKey: string): unknown {
+  if (typeof item !== 'object' || item === null) return undefined
+  return (item as Record<string, unknown>)[propKey]
+}
+
+function addArrayItem(field: PropFieldDescriptor): void {
+  const item: Record<string, unknown> = {}
+  for (const itemProp of field.itemProperties ?? []) {
+    if (!itemProp.required) continue
+    if (itemProp.type === 'number') item[itemProp.key] = itemProp.minimum ?? 0
+    else if (itemProp.type === 'boolean') item[itemProp.key] = false
+    else if (itemProp.enumValues?.length) item[itemProp.key] = itemProp.enumValues[0]
+    else item[itemProp.key] = ''
+  }
+  setProp(field.key, [...arrayItemsOf(field.key), item])
+}
+
+function removeArrayItem(key: string, index: number): void {
+  setProp(key, arrayItemsOf(key).filter((_, i) => i !== index))
+}
+
+function moveArrayItem(key: string, index: number, delta: -1 | 1): void {
+  const items = [...arrayItemsOf(key)]
+  const target = index + delta
+  if (target < 0 || target >= items.length) return
+  const [item] = items.splice(index, 1)
+  items.splice(target, 0, item)
+  setProp(key, items)
+}
+
+function setArrayItemValue(key: string, index: number, propKey: string, value: unknown): void {
+  const items = arrayItemsOf(key)
+  if (index < 0 || index >= items.length) return
+  setProp(key, items.map((item, i) => (i === index ? { ...(item as Record<string, unknown>), [propKey]: value } : item)))
+}
+
+// ---------- 素材 ID 预览：换取签名下载地址做存在性验证与缩略图（素材库浏览需后端列表 API，另行立项） ----------
+interface AssetPreviewState {
+  status: 'loading' | 'ok' | 'error'
+  url?: string
+  error?: string
+  /** 审核模式下签发时刻的媒体审核态（audit-url 响应带回，供徽标展示）。 */
+  moderationState?: string
+}
+const assetPreviews = ref<Record<string, AssetPreviewState>>({})
+/** 审核模式（产品 2026-10-08 拍板）：开启后预览走 audit-url——待审/已拒/隔离媒体可看，签发写审计。 */
+const auditPreviewMode = ref(false)
+
+function assetPreviewKey(itemIndex: number, propKey: string): string {
+  return `${itemIndex}:${propKey}`
+}
+
+function assetPreviewOf(itemIndex: number, propKey: string): AssetPreviewState | undefined {
+  return assetPreviews.value[assetPreviewKey(itemIndex, propKey)]
+}
+
+function isAssetKey(key: string): boolean {
+  return key === 'assetId' || key === 'mediaId'
+}
+
+async function onPreviewAsset(fieldKey: string, itemIndex: number, propKey: string): Promise<void> {
+  const id = String(itemValueOf(arrayItemsOf(fieldKey)[itemIndex], propKey) ?? '').trim()
+  const cacheKey = assetPreviewKey(itemIndex, propKey)
+  if (!id) {
+    assetPreviews.value = { ...assetPreviews.value, [cacheKey]: { status: 'error', error: pe('messages.assetPreviewNoId') } }
+    return
+  }
+  assetPreviews.value = { ...assetPreviews.value, [cacheKey]: { status: 'loading' } }
+  try {
+    // 普通预览走管理端签名端点（APPROVED 且本租户即可签，属主授权对学生媒体 403）；
+    // 审核模式走 audit-url——待审/已拒/隔离可看，服务端每次签发写 media.audit-preview 审计
+    if (auditPreviewMode.value) {
+      const audited = await getAdminMediaAuditUrl(id)
+      const auditedUrl = typeof audited.url === 'string' ? audited.url : ''
+      if (!auditedUrl) throw new Error(pe('messages.assetNoDownloadUrl'))
+      const state = typeof audited.moderationState === 'string' ? audited.moderationState : ''
+      assetPreviews.value = { ...assetPreviews.value, [cacheKey]: { status: 'ok', url: auditedUrl, moderationState: state } }
+      return
+    }
+    const result = await getAdminMediaDownloadUrl(id)
+    const url = typeof result.url === 'string' ? result.url : ''
+    if (!url) throw new Error(pe('messages.assetNoDownloadUrl'))
+    assetPreviews.value = { ...assetPreviews.value, [cacheKey]: { status: 'ok', url } }
+  } catch (error) {
+    const record = error as { httpStatus?: unknown; status?: unknown }
+    const httpStatus = typeof record.httpStatus === 'number'
+      ? record.httpStatus
+      : typeof record.status === 'number' ? record.status : undefined
+    const reason = httpStatus === 404
+      ? pe('messages.assetNotFound404')
+      : httpStatus === 409 ? pe('messages.assetPendingReview') : pe('messages.assetPreviewFailed')
+    assetPreviews.value = { ...assetPreviews.value, [cacheKey]: { status: 'error', error: reason } }
+  }
+}
+
+// ---------- 素材库选择器：管理端素材库（本租户 APPROVED）列表，点选回填 assetId ----------
+interface AssetPickerState {
+  fieldKey: string
+  itemIndex: number
+  propKey: string
+  items: Array<{ id: string; mimeType: string; sizeBytes: number; createdAt: string }>
+  nextCursor: string | null
+  hasMore: boolean
+  loading: boolean
+  error: string
+  uploading: boolean
+  uploadMessage: string
+}
+const assetPicker = ref<AssetPickerState | null>(null)
+const assetFileInput = ref<HTMLInputElement | null>(null)
+
+function pickerOpenFor(fieldKey: string, itemIndex: number, propKey: string): boolean {
+  const picker = assetPicker.value
+  return !!picker && picker.fieldKey === fieldKey && picker.itemIndex === itemIndex && picker.propKey === propKey
+}
+
+async function onToggleAssetPicker(fieldKey: string, itemIndex: number, propKey: string): Promise<void> {
+  if (pickerOpenFor(fieldKey, itemIndex, propKey)) {
+    assetPicker.value = null
+    return
+  }
+  assetPicker.value = {
+    fieldKey, itemIndex, propKey, items: [], nextCursor: null, hasMore: false,
+    loading: true, error: '', uploading: false, uploadMessage: '',
+  }
+  await fetchAssetsPage('')
+}
+
+async function fetchAssetsPage(cursor: string): Promise<void> {
+  const picker = assetPicker.value
+  if (!picker) return
+  picker.loading = true
+  picker.error = ''
+  try {
+    const page = await listAdminMedia(cursor ? { cursor, limit: 20 } : { limit: 20 })
+    picker.items = [...picker.items, ...((page.items ?? []).map((item) => ({
+      id: String(item.id),
+      mimeType: String(item.mimeType ?? ''),
+      sizeBytes: Number(item.sizeBytes ?? 0),
+      createdAt: String(item.createdAt ?? ''),
+    })))]
+    picker.nextCursor = page.nextCursor ?? null
+    picker.hasMore = page.hasMore === true
+  } catch {
+    picker.error = pe('messages.assetLibraryLoadFailed')
+  } finally {
+    picker.loading = false
+  }
+}
+
+function onLoadMoreAssets(): void {
+  const picker = assetPicker.value
+  if (picker?.nextCursor) void fetchAssetsPage(picker.nextCursor)
+}
+
+function onChooseAsset(item: { id: string }): void {
+  const picker = assetPicker.value
+  if (!picker) return
+  setArrayItemValue(picker.fieldKey, picker.itemIndex, picker.propKey, item.id)
+  // 旧预览已失效：清掉该槽位的缩略图/错误
+  const cacheKey = assetPreviewKey(picker.itemIndex, picker.propKey)
+  const next = { ...assetPreviews.value }
+  delete next[cacheKey]
+  assetPreviews.value = next
+  assetPicker.value = null
+}
+
+// ---------- 素材上传：createMedia → MinIO 直传 PUT → complete；过审后进素材库 ----------
+const UPLOAD_ACCEPT = 'image/png,image/jpeg,image/webp'
+
+async function onUploadFileChange(event: Event): Promise<void> {
+  const picker = assetPicker.value
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!picker || !file) return
+  picker.uploading = true
+  picker.uploadMessage = ''
+  try {
+    // 兼容无 Blob.arrayBuffer 的旧环境（jsdom/旧 Safari）：FileReader 回退
+    const buffer = await (file.arrayBuffer
+      ? file.arrayBuffer.call(file)
+      : new Promise<ArrayBuffer>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(reader.result as ArrayBuffer)
+        reader.onerror = () => reject(new Error(pe('messages.fileReadFailed')))
+        reader.readAsArrayBuffer(file)
+      }))
+    const digest = await crypto.subtle.digest('SHA-256', buffer)
+    const sha256Hex = Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('')
+    const media = await createMedia({
+      fileName: file.name,
+      mimeType: file.type || 'application/octet-stream',
+      sizeBytes: file.size,
+      checksumSha256: sha256Hex,
+      purpose: 'CONTENT_IMAGE',
+    })
+    if (!media.uploadUrl) throw new Error(pe('messages.uploadNoUrl'))
+    const put = await fetch(media.uploadUrl, { method: 'PUT', body: file })
+    if (!put.ok) throw new Error(pe('messages.uploadPutFailed', { status: put.status }))
+    const completed = await completeMediaUpload(media.id)
+    picker.uploadMessage = completed.state === 'AVAILABLE' && completed.moderationVerdict === 'PASS'
+      ? pe('messages.uploadSuccess')
+      : pe('messages.uploadPendingReview', { state: completed.state })
+    await fetchAssetsPage('')
+  } catch (error) {
+    picker.uploadMessage = error instanceof Error ? pe('messages.uploadFailedWithReason', { reason: error.message }) : pe('messages.uploadFailed')
+  } finally {
+    picker.uploading = false
+    input.value = ''
+  }
+}
+
+// ---------- 事件与动作编排（表单由 action-registry 派生；约束以校验器为准） ----------
+interface ActionEditState {
+  purpose: 'bind' | 'edit'
+  bindEvent?: string
+  actionId: string | null
+  actionType: string
+  config: Record<string, unknown>
+  paramsText: string
+  paramsError: string
+}
+
+const selectedNodeEvents = computed(() =>
+  ((selectedNode.value?.events ?? []) as Array<{ event: string; actionId: string }>),
+)
+const selectedEventNames = computed(() =>
+  (selectedManifest.value?.eventSchema ?? []).map((e) => e.event),
+)
+const addableEventNames = computed(() =>
+  selectedEventNames.value.filter((name) => !selectedNodeEvents.value.some((binding) => binding.event === name)),
+)
+
+const pendingEvent = ref('')
+const pendingMode = ref<'new' | 'existing'>('new')
+const pendingExistingActionId = ref('')
+const actionEdit = ref<ActionEditState | null>(null)
+
+function actionDisplayName(actionId: string): string {
+  const action = pageActions.value.find((a) => String(a.id) === actionId)
+  if (!action) return `${actionId}（未定义）`
+  const manifest = resolveActionType(String(action.actionType))
+  return manifest.status === 'ok' ? `${manifest.manifest.displayName}（${actionId}）` : `${String(action.actionType)}（${actionId}）`
+}
+
+function actionManifestOf(actionType: string) {
+  const resolution = resolveActionType(actionType)
+  return resolution.status === 'ok' ? resolution.manifest : null
+}
+
+const actionManifest = computed(() => (actionEdit.value ? actionManifestOf(actionEdit.value.actionType) : null))
+
+const actionEditVisibleFields = computed(() => {
+  const manifest = actionManifest.value
+  const edit = actionEdit.value
+  if (!manifest || !edit) return []
+  const target = String(edit.config.target ?? '')
+  return manifest.fields.filter((field) => !field.showForTargets || field.showForTargets.includes(target))
+})
+
+const actionRefOptions = computed(() => {
+  const edit = actionEdit.value
+  // login-gate 续链被校验器禁止：候选动作排除 login-gate 自身与当前编辑的动作
+  return pageActions.value.filter((action) => {
+    if (action.actionType === 'login-gate') return false
+    if (edit?.actionId && String(action.id) === edit.actionId) return false
+    return true
+  })
+})
+
+const actionEditHeading = computed(() => {
+  const edit = actionEdit.value
+  if (!edit) return ''
+  if (edit.purpose === 'bind') return pe('messages.actionBindHeading', { event: edit.bindEvent ?? '' })
+  return edit.actionId ? pe('messages.actionEditHeading', { id: edit.actionId }) : pe('messages.actionNewHeading')
+})
+
+function onStartBindEvent(): void {
+  if (!selectedNodeId.value || !pendingEvent.value) return
+  if (pendingMode.value === 'existing') {
+    const result = bindNodeEvent(selectedNodeId.value, pendingEvent.value, { id: pendingExistingActionId.value })
+    if (!result.ok) {
+      ElMessage.warning(result.message)
+      return
+    }
+    ElMessage.success(result.message)
+    pendingEvent.value = ''
+    pendingExistingActionId.value = ''
+    return
+  }
+  const manifest = actionManifestOf('navigate')
+  actionEdit.value = {
+    purpose: 'bind',
+    bindEvent: pendingEvent.value,
+    actionId: null,
+    actionType: 'navigate',
+    config: { ...(manifest?.defaultConfig ?? {}) },
+    paramsText: '{}',
+    paramsError: '',
+  }
+}
+
+function onUnbindEvent(event: string): void {
+  if (selectedNodeId.value) unbindNodeEvent(selectedNodeId.value, event)
+}
+
+function onEditAction(actionId: string): void {
+  const action = pageActions.value.find((a) => String(a.id) === actionId)
+  if (!action) return
+  const manifest = actionManifestOf(String(action.actionType))
+  const config = { ...(action.config as Record<string, unknown>) }
+  const params = manifest?.supportsParams ? config.params : undefined
+  delete config.params
+  actionEdit.value = {
+    purpose: 'edit',
+    actionId,
+    actionType: String(action.actionType),
+    config,
+    paramsText: params ? JSON.stringify(params, null, 2) : '{}',
+    paramsError: '',
+  }
+}
+
+function onCreateAction(): void {
+  const manifest = actionManifestOf('navigate')
+  actionEdit.value = {
+    purpose: 'edit',
+    actionId: null,
+    actionType: 'navigate',
+    config: { ...(manifest?.defaultConfig ?? {}) },
+    paramsText: '{}',
+    paramsError: '',
+  }
+}
+
+function onActionTypeChange(actionType: string): void {
+  const edit = actionEdit.value
+  if (!edit) return
+  const manifest = actionManifestOf(actionType)
+  edit.actionType = actionType
+  edit.config = { ...(manifest?.defaultConfig ?? {}) }
+  edit.paramsText = '{}'
+  edit.paramsError = ''
+}
+
+function setActionField(key: string, value: unknown): void {
+  const edit = actionEdit.value
+  if (!edit) return
+  edit.config[key] = value
+}
+
+function onActionParamsInput(raw: string): void {
+  const edit = actionEdit.value
+  if (!edit) return
+  edit.paramsText = raw
+  edit.paramsError = ''
+}
+
+function onSaveActionEdit(): void {
+  const edit = actionEdit.value
+  if (!edit) return
+  const manifest = actionManifestOf(edit.actionType)
+  if (!manifest) {
+    ElMessage.warning(pe('messages.actionTypeUnregistered', { type: edit.actionType }))
+    return
+  }
+  const config: Record<string, unknown> = { ...edit.config }
+  // navigate 条件字段按 target 裁剪：校验器禁止携带非当前 target 的键
+  for (const field of manifest.fields) {
+    if (field.showForTargets && !field.showForTargets.includes(String(config.target ?? ''))) {
+      delete config[field.key]
+    }
+  }
+  if (manifest.supportsParams) {
+    const text = edit.paramsText.trim()
+    if (text && text !== '{}') {
+      try {
+        const parsed = JSON.parse(text) as unknown
+        if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error(pe('messages.paramsMustBeObject'))
+        config.params = parsed
+      } catch (error) {
+        edit.paramsError = pe('messages.paramsInvalidJson', { reason: error instanceof Error ? error.message : pe('messages.parseFailed') })
+        return
+      }
+    }
+  }
+
+  if (edit.purpose === 'bind') {
+    if (!selectedNodeId.value || !edit.bindEvent) return
+    const result = bindNodeEvent(selectedNodeId.value, edit.bindEvent, { actionType: edit.actionType, config })
+    if (!result.ok) {
+      ElMessage.warning(result.message)
+      return
+    }
+    ElMessage.success(result.message)
+  } else {
+    const result = upsertAction(edit.actionType, config, edit.actionId ?? undefined)
+    if (!result.ok) {
+      ElMessage.warning(result.message)
+      return
+    }
+    ElMessage.success(result.message)
+  }
+  actionEdit.value = null
+  pendingEvent.value = ''
+  pendingExistingActionId.value = ''
+}
+
+function onDeleteAction(actionId: string): void {
+  const result = removeAction(actionId)
+  if (result.ok) ElMessage.success(result.message)
+  else ElMessage.warning(result.message)
+}
+
+// ---------- 数据绑定面板（数据源与字段白名单由 data-source-registry 派生） ----------
+interface BindingEditState {
+  targetNodeId: string
+  sourceId: string
+  mappings: Array<{ from: string; to: string }>
+}
+const bindingEdit = ref<BindingEditState | null>(null)
+
+interface EligibleBindingNode {
+  id: string
+  label: string
+}
+
+const bindingEligibleNodes = computed<EligibleBindingNode[]>(() => {
+  const out: EligibleBindingNode[] = []
+  for (const region of nodeSummaries.value) {
+    for (const node of region.nodes) {
+      const resolution = resolveComponent(node.componentType)
+      if (resolution.status === 'ok' && resolution.manifest.dataBindingSchema) {
+        out.push({ id: node.id, label: `${node.id}（${node.componentType}）` })
+      }
+    }
+  }
+  return out
+})
+
+function nodeLabel(nodeId: string): string {
+  for (const region of nodeSummaries.value) {
+    const node = region.nodes.find((n) => n.id === nodeId)
+    if (node) return `${node.id}（${node.componentType}）`
+  }
+  return nodeId
+}
+
+function sourceDisplayName(sourceId: string): string {
+  return findDataSource(sourceId)?.displayName ?? sourceId
+}
+
+const bindingSourceRegistration = computed(() => (bindingEdit.value ? findDataSource(bindingEdit.value.sourceId) : null))
+
+const bindingMappingTargets = computed(() => {
+  const edit = bindingEdit.value
+  if (!edit?.targetNodeId) return []
+  for (const region of nodeSummaries.value) {
+    const node = region.nodes.find((n) => n.id === edit.targetNodeId)
+    if (!node) continue
+    const resolution = resolveComponent(node.componentType)
+    return resolution.status === 'ok' ? [...(resolution.manifest.dataBindingSchema?.fieldMappingTargets ?? [])] : []
+  }
+  return []
+})
+
+const bindingEditHeading = computed(() => {
+  const edit = bindingEdit.value
+  if (!edit) return ''
+  const exists = pageDataBindings.value.some((b) => String(b.targetNodeId) === edit.targetNodeId)
+  return exists ? pe('messages.bindingEditHeading', { node: nodeLabel(edit.targetNodeId) }) : pe('messages.bindingNewHeading')
+})
+
+function onCreateBinding(): void {
+  const first = bindingEligibleNodes.value[0]
+  if (!first) {
+    ElMessage.warning(pe('messages.bindingNoEligibleNode'))
+    return
+  }
+  bindingEdit.value = {
+    targetNodeId: first.id,
+    sourceId: LOWCODE_DATA_SOURCES[0]?.sourceId ?? '',
+    mappings: [{ from: '', to: '' }],
+  }
+}
+
+function onEditBinding(targetNodeId: string): void {
+  const binding = pageDataBindings.value.find((b) => String(b.targetNodeId) === targetNodeId)
+  if (!binding) return
+  bindingEdit.value = {
+    targetNodeId,
+    sourceId: String(binding.sourceId),
+    mappings: ((binding.fieldMapping ?? []) as Array<{ from: string; to: string }>).map((m) => ({ from: m.from, to: m.to })),
+  }
+}
+
+function onBindingNodeChange(targetNodeId: string): void {
+  if (bindingEdit.value) bindingEdit.value.targetNodeId = targetNodeId
+}
+
+function setBindingMappingValue(mi: number, key: 'from' | 'to', value: string): void {
+  const edit = bindingEdit.value
+  if (!edit) return
+  edit.mappings[mi]![key] = value
+}
+
+function onBindingSourceChange(sourceId: string): void {
+  if (bindingEdit.value) bindingEdit.value.sourceId = sourceId
+}
+
+function onRemoveBinding(targetNodeId: string): void {
+  const result = removeDataBinding(targetNodeId)
+  if (result.ok) ElMessage.success(result.message)
+  else ElMessage.warning(result.message)
+}
+
+function onSaveBinding(): void {
+  const edit = bindingEdit.value
+  if (!edit) return
+  const mappings = edit.mappings.filter((m) => m.from && m.to)
+  const result = upsertDataBinding(edit.targetNodeId, edit.sourceId, mappings)
+  if (!result.ok) {
+    ElMessage.warning(result.message)
+    return
+  }
+  ElMessage.success(result.message)
+  bindingEdit.value = null
+}
+
+let previewTimer: ReturnType<typeof setTimeout> | undefined
+
+function postPreviewState(): void {
+  if (!page.value) return
+  previewPublisher.publish(page.value, previewTheme.value, {
+    pageBackground: previewTheme.value === 'dark' ? '#09090b' : '#f5f6fa',
+    fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+  })
+}
+
+function schedulePreviewBroadcast(): void {
+  if (previewTimer) clearTimeout(previewTimer)
+  previewTimer = setTimeout(postPreviewState, 50)
+}
+
+function openH5Preview(): void {
+  if (typeof window === 'undefined') return
+  const path = '/editor-preview-v3'
+  const joiner = path.includes('?') ? '&' : '?'
+  previewWindow.value = window.open(`${path}${joiner}sourceId=${encodeURIComponent(previewSourceId)}`, 'feige-lowcode-v3-preview', 'popup,width=430,height=860,resizable=yes,scrollbars=yes')
+  postPreviewState()
+  window.setTimeout(postPreviewState, 250)
+  window.setTimeout(postPreviewState, 800)
+}
+
+async function persistDraft(): Promise<{ pageId: string; revision: number; version: number }> {
+  if (!page.value || saving.value) throw new Error('page is not ready')
+  if (!selectedPageRoute.value) {
+    ElMessage.error(pe('messages.pageKeyNotRegisteredShort'))
+    throw new Error('page route is not registered')
+  }
+  const reportNow = report.value
+  if (reportNow.errors.length > 0) {
+    ElMessage.error(pe('messages.validationBlocked', { n: reportNow.errors.length }))
+    throw new Error('schema validation failed')
+  }
+  saving.value = true
+  try {
+    const schema = editor.toJson()
+    const draft = serverPageId.value
+      ? await appendPageDraft(serverPageId.value, {
+        schema,
+        expectedVersion: serverVersion.value ?? 0,
+      })
+      : await createPageDraft({
+        slug: page.value.pageKey,
+        name: page.value.pageMeta.title,
+        schema,
+      })
+    serverPageId.value = draft.pageId
+    serverVersion.value = draft.version ?? draft.revision
+    serverRevision.value = draft.revision
+    markSaved()
+    void refreshDraftOptions()
+    void refreshServerRevisions()
+    recordSavedPoint(draft.pageId, {
+      revision: draft.revision,
+      version: draft.version ?? draft.revision,
+      savedAt: new Date().toISOString(),
+      schema,
+    })
+    return { pageId: draft.pageId, revision: draft.revision, version: draft.version ?? draft.revision }
+  } catch (error) {
+    const errorRecord = error && typeof error === 'object' ? error as { httpStatus?: unknown; status?: unknown } : {}
+    const status = typeof errorRecord.httpStatus === 'number'
+      ? errorRecord.httpStatus
+      : typeof errorRecord.status === 'number' ? errorRecord.status : undefined
+    if (status === 409) {
+      ElMessage.error(pe('messages.draftConflict409'))
+      // 提供一键重读：载入服务端最新 head 草稿（丢弃本地修改）；取消则留在当前状态手工处理
+      try {
+        await ElMessageBox.confirm(pe('messages.draftConflictConfirm'), pe('messages.draftConflictConfirmTitle'), {
+          type: 'warning',
+          confirmButtonText: pe('messages.draftConflictConfirmOk'),
+          cancelButtonText: pe('messages.draftConflictConfirmCancel'),
+        })
+        if (serverPageId.value) await loadExistingDraft(serverPageId.value)
+      } catch {
+        // 保留本地修改，由用户自行合并或另存
+      }
+    } else if (!(error instanceof Error && (error.message === 'schema validation failed' || error.message === 'page route is not registered'))) ElMessage.error(pe('messages.draftSaveFailed'))
+    throw error
+  } finally {
+    saving.value = false
+  }
+}
+
+async function saveDraft(): Promise<void> {
+  if (!page.value || saving.value) return
+  try {
+    const draft = await persistDraft()
+    ElMessage.success(pe('messages.draftSaved', { revision: draft.revision }))
+  } catch {
+    // persistDraft 已展示错误；保留本地修改供用户修复或重试。
+  }
+}
+
+async function saveAndPublish(): Promise<void> {
+  if (!page.value || saving.value) return
+  try {
+    const draft = await persistDraft()
+    const receipt = await releasePage({
+      pageId: draft.pageId,
+      action: 'PUBLISH',
+      targetVersion: draft.revision,
+      expectedVersion: draft.version,
+    })
+    ElMessage.success(`发布已受理（revision ${receipt.revision}，状态 ${receipt.state}）；运行时将按发布事件切换`)
+  } catch {
+    // 草稿可能已经保存成功；发布失败时保留草稿，避免用户误以为内容丢失。
+  }
+}
+async function loadExistingDraft(pageId: string): Promise<void> {
+  loadingExisting.value = true
+  try {
+    const draft = await getPageDraft(pageId)
+    if (!draft.schema) throw new Error(pe('messages.draftSchemaMissing'))
+    const loaded = editor.loadFromJson(draft.schema)
+    if (!loaded.ok) throw new Error(loaded.message)
+    serverPageId.value = draft.pageId
+    serverVersion.value = draft.version ?? draft.revision
+    serverRevision.value = draft.revision
+    syncMetaDrafts()
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : pe('messages.draftLoadFailed'))
+  } finally {
+    loadingExisting.value = false
+    refreshSavedPoints()
+    void refreshServerRevisions()
+  }
+}
+
+watch([page, previewTheme], schedulePreviewBroadcast, { deep: true, immediate: true })
+
+// 应用内导航携带 pageId 时（如从页面发布列表跳转）响应式载入；组件被复用而不重挂载也生效
+watch(() => route.query.pageId, async (value) => {
+  const pageId = typeof value === 'string' ? value.trim() : ''
+  if (!pageId || pageId === serverPageId.value) return
+  if (!(await confirmDiscardChanges())) return
+  void loadExistingDraft(pageId)
+})
+
+// 未保存离开守卫：刷新/关闭走 beforeunload；应用内路由离开走 onBeforeRouteLeave
+vueRouter.onBeforeRouteLeave(async () => confirmDiscardChanges())
+
+// ---------- 本地自动保存：编辑去抖写入 localStorage，意外关闭后可恢复；保存成功即清除 ----------
+const AUTOSAVE_STORAGE_KEY = 'feige-lowcode-v3-autosave'
+// ---------- 本地保存点：每次保存草稿留快照，可载回编辑器（append-only 模型下再存即新修订） ----------
+const SAVED_POINTS_KEY = 'feige-lowcode-v3-saved-points'
+const SAVED_POINTS_LIMIT = 10
+interface SavedPoint {
+  revision: number
+  version: number
+  savedAt: string
+  schema: string
+}
+const savedPoints = ref<SavedPoint[]>([])
+
+function loadSavedPoints(pageId: string): SavedPoint[] {
+  try {
+    const raw = window.localStorage.getItem(SAVED_POINTS_KEY)
+    if (!raw) return []
+    const all = JSON.parse(raw) as Record<string, SavedPoint[]>
+    return Array.isArray(all[pageId]) ? all[pageId] : []
+  } catch {
+    return []
+  }
+}
+
+function persistSavedPoints(pageId: string, points: SavedPoint[]): void {
+  try {
+    const raw = window.localStorage.getItem(SAVED_POINTS_KEY)
+    const all = raw ? (JSON.parse(raw) as Record<string, SavedPoint[]>) : {}
+    all[pageId] = points
+    window.localStorage.setItem(SAVED_POINTS_KEY, JSON.stringify(all))
+  } catch {
+    // 存储不可用时静默：保存点尽力而为
+  }
+}
+
+function recordSavedPoint(pageId: string, point: SavedPoint): void {
+  const points = [...loadSavedPoints(pageId), point].slice(-SAVED_POINTS_LIMIT)
+  persistSavedPoints(pageId, points)
+  savedPoints.value = points
+}
+
+function refreshSavedPoints(): void {
+  savedPoints.value = serverPageId.value ? loadSavedPoints(serverPageId.value) : []
+}
+
+// ---------- 服务端修订线：append-only 修订的元数据与按修订载回（服务端事实，跨设备可用） ----------
+const serverRevisions = ref<Array<{ revision: number; createdAt: string; createdBy: string }>>([])
+const serverRevisionsError = ref(false)
+
+async function refreshServerRevisions(): Promise<void> {
+  if (!serverPageId.value) {
+    serverRevisions.value = []
+    serverRevisionsError.value = false
+    return
+  }
+  try {
+    const items = await listPageRevisions(serverPageId.value)
+    serverRevisions.value = (items ?? []).map((item) => ({
+      revision: Number(item.revision),
+      createdAt: String(item.createdAt ?? ''),
+      createdBy: String(item.createdBy ?? ''),
+    }))
+    serverRevisionsError.value = false
+  } catch {
+    serverRevisions.value = []
+    serverRevisionsError.value = true
+  }
+}
+
+async function onLoadServerRevision(revision: number): Promise<void> {
+  if (!serverPageId.value) return
+  if (dirty.value && !(await confirmDiscardChanges())) return
+  try {
+    const draft = await getPageRevision(serverPageId.value, revision)
+    if (!draft.schema) throw new Error(pe('messages.revisionSchemaMissing'))
+    const loaded = editor.loadFromJson(draft.schema)
+    if (!loaded.ok) throw new Error(loaded.message)
+    // version 是当前模板头乐观锁：载回历史修订后再保存可干净地追加为新修订
+    serverVersion.value = draft.version ?? draft.revision
+    serverRevision.value = revision
+    dirty.value = true
+    syncMetaDrafts()
+    ElMessage.success(pe('messages.revisionLoadSuccess', { revision }))
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : pe('messages.revisionLoadFailed'))
+  }
+}
+
+async function onLoadSavedPoint(point: SavedPoint): Promise<void> {
+  if (!page.value) return
+  if (dirty.value && !(await confirmDiscardChanges())) return
+  const loaded = editor.loadFromJson(point.schema)
+  if (!loaded.ok) {
+    ElMessage.error(loaded.message)
+    return
+  }
+  // 快照携带保存时的乐观锁版本：服务端 head 已前移时，再保存会 409 提示重读
+  serverVersion.value = point.version
+  serverRevision.value = point.revision
+  dirty.value = true
+  syncMetaDrafts()
+  ElMessage.success(pe('messages.restoreSuccess', { revision: point.revision }))
+}
+
+interface AutosavePayload {
+  schema: string
+  serverPageId: string | null
+  serverVersion: number | null
+  serverRevision: number | null
+  savedAt: string
+}
+const pendingRestore = ref<AutosavePayload | null>(null)
+let autosaveTimer: ReturnType<typeof setTimeout> | undefined
+
+function readAutosave(): AutosavePayload | null {
+  try {
+    const raw = window.localStorage.getItem(AUTOSAVE_STORAGE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<AutosavePayload>
+    if (typeof parsed.schema !== 'string' || parsed.schema.length === 0) return null
+    return {
+      schema: parsed.schema,
+      serverPageId: typeof parsed.serverPageId === 'string' ? parsed.serverPageId : null,
+      serverVersion: typeof parsed.serverVersion === 'number' ? parsed.serverVersion : null,
+      serverRevision: typeof parsed.serverRevision === 'number' ? parsed.serverRevision : null,
+      savedAt: typeof parsed.savedAt === 'string' ? parsed.savedAt : '',
+    }
+  } catch {
+    return null
+  }
+}
+
+function clearAutosave(): void {
+  try {
+    window.localStorage.removeItem(AUTOSAVE_STORAGE_KEY)
+  } catch {
+    // 存储不可用时静默：自动保存尽力而为
+  }
+}
+
+function writeAutosave(): void {
+  if (!page.value || !dirty.value) {
+    clearAutosave()
+    return
+  }
+  try {
+    window.localStorage.setItem(AUTOSAVE_STORAGE_KEY, JSON.stringify({
+      schema: editor.toJson(),
+      serverPageId: serverPageId.value,
+      serverVersion: serverVersion.value,
+      serverRevision: serverRevision.value,
+      savedAt: new Date().toISOString(),
+    }))
+  } catch {
+    // 配额满等写失败静默：不阻塞编辑
+  }
+}
+
+function scheduleAutosave(): void {
+  if (autosaveTimer) clearTimeout(autosaveTimer)
+  autosaveTimer = setTimeout(writeAutosave, 1000)
+}
+
+watch([page, dirty], scheduleAutosave, { deep: true })
+
+function restoreAutosave(): void {
+  const autosave = pendingRestore.value
+  if (!autosave) return
+  const loaded = editor.loadFromJson(autosave.schema)
+  if (!loaded.ok) {
+    ElMessage.error(loaded.message)
+    discardAutosave()
+    return
+  }
+  serverPageId.value = autosave.serverPageId
+  serverVersion.value = autosave.serverVersion
+  serverRevision.value = autosave.serverRevision
+  // 恢复的是未保存的工作，置脏提示尽快落库
+  dirty.value = true
+  syncMetaDrafts()
+  refreshSavedPoints()
+  void refreshServerRevisions()
+  pendingRestore.value = null
+  clearAutosave()
+}
+
+function discardAutosave(): void {
+  pendingRestore.value = null
+  clearAutosave()
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', onKeyDown)
+  window.addEventListener('beforeunload', onBeforeUnload)
+  previewChannel?.addEventListener('message', onChannelMessage)
+  window.addEventListener('message', onEditorWindowMessage)
+  void refreshDraftOptions()
+  const pageId = typeof route.query.pageId === 'string' ? route.query.pageId.trim() : ''
+  if (pageId) {
+    void loadExistingDraft(pageId)
+  } else {
+    const autosave = readAutosave()
+    if (autosave) pendingRestore.value = autosave
+  }
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeyDown)
+  window.removeEventListener('beforeunload', onBeforeUnload)
+  previewChannel?.removeEventListener('message', onChannelMessage)
+  window.removeEventListener('message', onEditorWindowMessage)
+  if (previewTimer) clearTimeout(previewTimer)
+  // 卸载时去抖未到期：有未保存修改立即落盘，避免应用内切换丢自动保存
+  if (autosaveTimer) {
+    clearTimeout(autosaveTimer)
+    autosaveTimer = undefined
+    writeAutosave()
+  }
+  previewWindow.value = null
+  previewChannel?.close()
+})
+</script>
+
+<style>
+.pe3 { display: flex; flex-direction: column; gap: 16px; padding: 16px; }
+/* 编辑器面板为白底浅色视觉：全局暗色主题（html.dark）下在作用域内固定 EP light 变量，
+   避免浅色文字落在白底上不可读（2026-10-08 视觉走查修复） */
+.pe3 {
+  color: #1d2433;
+  --el-text-color-primary: #303133;
+  --el-text-color-regular: #606266;
+  --el-text-color-secondary: #909399;
+  --el-text-color-placeholder: #a8abb2;
+  --el-bg-color: #ffffff;
+  --el-bg-color-overlay: #ffffff;
+  --el-fill-color-blank: #ffffff;
+  --el-input-text-color: #606266;
+  --el-input-bg-color: #ffffff;
+  --el-select-input-color: #606266;
+  --el-button-text-color: #606266;
+  --el-button-disabled-text-color: #a8abb2;
+  --el-button-bg-color: #ffffff;
+  --el-border-color: #dcdfe6;
+  --el-border-color-light: #e4e7ed;
+}
+.pe3__hint { color: #909399; font-size: 12px; margin: 4px 0; }
+.pe3__picker-head { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; }
+.pe3__picker-badge { width: 48px; height: 48px; border-radius: 14px; background: linear-gradient(135deg, #4f46e5 0%, #6366f1 100%); color: #fff; display: flex; align-items: center; justify-content: center; box-shadow: 0 6px 16px rgba(79, 70, 229, 0.30); flex-shrink: 0; }
+.pe3__picker-head-text h2 { margin: 0 0 4px; font-size: 20px; font-weight: 700; letter-spacing: -0.3px; }
+.pe3__picker-head-text .pe3__hint { margin: 0; }
+.pe3__templates { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
+.pe3__template-card { position: relative; display: flex; flex-direction: column; gap: 8px; padding: 20px; border: 1px solid #e5e7eb; border-radius: 16px; background: #fff; color: #1d2433; cursor: pointer; text-align: left; transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease; }
+.pe3__template-card:hover { transform: translateY(-2px); border-color: #4f46e5; box-shadow: 0 10px 28px rgba(79, 70, 229, 0.14); }
+.pe3__template-icon { width: 42px; height: 42px; border-radius: 12px; background: rgba(79, 70, 229, 0.10); color: #4f46e5; display: flex; align-items: center; justify-content: center; margin-bottom: 2px; }
+.pe3__template-card strong { font-size: 15px; font-weight: 700; }
+.pe3__template-desc { font-size: 12px; line-height: 1.6; color: #6b7280; }
+.pe3__template-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; }
+.pe3__template-meta code { font-size: 11px; color: #9ca3af; }
+.pe3__template-meta > span { font-size: 11px; color: #6b7280; white-space: nowrap; }
+.pe3__template-cta { margin-top: 6px; padding-top: 10px; border-top: 1px dashed #e5e7eb; font-size: 12px; font-weight: 600; color: #4f46e5; }
+.pe3__workspace { display: flex; flex-direction: column; gap: 12px; }
+.pe3__toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px; border: 1px solid #ebeef5; border-radius: 8px; background: #fff; }
+.pe3__toolbar label { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; }
+.pe3__input.el-input, .pe3__input.el-select { width: 140px; flex: none; }
+.pe3__route { min-width: 140px; padding: 4px 8px; color: #606266; background: #f5f7fa; border: 1px solid #dcdfe6; border-radius: 4px; }
+.pe3__spacer { flex: 1; }
+.pe3__meta { font-size: 12px; color: #606266; }
+.pe3__dirty { color: #e6a23c; margin-left: 6px; font-style: normal; }
+.pe3__preview-theme { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: #606266; }
+.pe3__preview-theme .el-select { width: 96px; }
+.pe3__columns { display: grid; grid-template-columns: 300px minmax(360px, 1fr) 360px; gap: 12px; align-items: start; }
+/* 左栏 = 组件面板 + 页面树 纵向排布（运营动线：先选件、再调结构） */
+.pe3__left { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.pe3__left .pe3__tree { max-height: 52vh; overflow: auto; }
+.pe3__tree, .pe3__panel, .pe3__canvas, .pe3__props { border: 1px solid #ebeef5; border-radius: 8px; padding: 12px; background: #fff; }
+.pe3__canvas { display: flex; flex-direction: column; gap: 6px; align-items: center; }
+.pe3__canvas-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
+.pe3__canvas-head h3 { margin: 0; }
+/* 手机画布：375pt 逻辑宽度的机身壳，让运营所见即小程序端观感 */
+.pe3__canvas-frame { width: 375px; max-width: 100%; height: min(72vh, 812px); border: 10px solid #1f2329; border-radius: 36px; background: #f5f6fa; box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16); box-sizing: content-box; }
+.pe3__restore { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; padding: 10px 12px; border: 1px solid #f3d19e; border-radius: 6px; background: #fdf6ec; font-size: 13px; }
+.pe3__region-row, .pe3__node-row { display: flex; justify-content: space-between; gap: 8px; padding: 4px 8px; border-radius: 4px; cursor: pointer; font-size: 13px; }
+.pe3__region-row { background: #f5f7fa; margin-top: 6px; font-weight: 600; }
+.pe3__node-row { margin: 2px 0 2px 16px; }
+.is-selected { outline: 2px solid #1677ff; }
+.pe3__node-row[draggable='true'] { cursor: grab; }
+.pe3__node-row.is-drop-before { box-shadow: inset 0 2px 0 #1677ff; }
+.pe3__region-row.is-drop-append { box-shadow: inset 0 -2px 0 #1677ff; }
+.pe3__node-row.is-drop-into { outline: 2px dashed #1677ff; outline-offset: -2px; }
+.pe3__node-row.is-container-row > span:first-child { font-weight: 600; }
+.pe3__panel-group h4 { margin: 8px 0 4px; font-size: 13px; }
+.pe3__component-item { display: inline-flex; gap: 4px; align-items: center; margin: 2px 4px 2px 0; padding: 4px 10px; border: 1px solid #dcdfe6; border-radius: 4px; background: #fff; color: #1d2433; cursor: pointer; font-size: 12px; }
+/* EP disabled 按钮在暗色主题下的变量链落到白色半透明，白底不可读：直接覆盖 */
+.pe3 .el-button.is-disabled { color: #a8abb2; background-color: #ffffff; border-color: #ebeef5; }
+.pe3__component-item:hover { border-color: #1677ff; }
+.pe3__component-item em { font-style: normal; color: #e6a23c; }
+.pe3__field { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0; font-size: 13px; }
+.pe3__field label { width: 130px; color: #606266; }
+.pe3__field em { font-style: normal; color: #f56c6c; margin-left: 4px; }
+.pe3__field-help { color: #909399; cursor: help; text-decoration: none; font-size: 11px; margin-left: 2px; border: 1px solid #dcdfe6; border-radius: 50%; width: 14px; height: 14px; display: inline-flex; align-items: center; justify-content: center; }
+/* EP 壳层接管边框/内距；这里只保留布局尺寸 */
+.pe3__field .el-select, .pe3__field .el-input { flex: 1; min-width: 0; }
+.pe3__field .el-input-number { flex: none; width: 140px; }
+.pe3__field .pe3__json { flex: 1 100%; }
+.pe3__field .pe3__json .el-textarea__inner { min-height: 72px; font: 12px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; resize: vertical; }
+.pe3__field-error { flex: 1 100%; margin: 0; color: #f56c6c; font-size: 12px; }
+.pe3__array { flex: 1 100%; display: flex; flex-direction: column; gap: 4px; }
+.pe3__array-row { display: flex; align-items: flex-end; gap: 6px; padding: 4px 6px; border: 1px solid #ebeef5; border-radius: 4px; }
+.pe3__array-index { color: #909399; font-size: 12px; align-self: center; }
+.pe3__array-cell { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.pe3__array-cell label { font-size: 11px; color: #606266; }
+.pe3__array-cell em { font-style: normal; color: #f56c6c; margin-left: 2px; }
+.pe3__array-cell .el-input, .pe3__array-cell .el-input-number, .pe3__array-cell .el-select, .pe3__array-cell .el-switch { width: 100%; }
+.pe3__array-actions { display: flex; gap: 2px; }
+.pe3__array-add.el-button { align-self: flex-start; border-style: dashed; font-size: 12px; }
+.pe3__event-row { display: flex; align-items: center; gap: 8px; margin: 3px 0; padding: 4px 6px; border: 1px solid #ebeef5; border-radius: 4px; font-size: 12px; }
+.pe3__event-name { font-weight: 600; }
+.pe3__event-target { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #606266; }
+.pe3__event-add { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.pe3__event-add .el-select { flex: 1; min-width: 0; }
+.pe3__action-editor { margin-top: 8px; padding: 10px; border: 1px solid #d9ecff; border-radius: 6px; background: #f6fafe; }
+.pe3__action-editor h4 { margin: 0 0 6px; font-size: 13px; }
+.pe3__action-actions { display: flex; gap: 8px; margin-top: 8px; }
+.pe3__asset-line { display: flex; align-items: center; gap: 6px; margin-top: 3px; }
+.pe3__audit-mode { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: #606266; cursor: pointer; white-space: nowrap; }
+.pe3__audit-state { padding: 1px 6px; border: 1px solid #e6a23c; border-radius: 3px; color: #e6a23c; font-size: 11px; font-weight: 600; white-space: nowrap; }
+.pe3__asset-thumb { width: 40px; height: 40px; object-fit: cover; border: 1px solid #ebeef5; border-radius: 4px; }
+.pe3__asset-picker { flex: 1 100%; display: flex; flex-direction: column; gap: 3px; margin-top: 4px; padding: 6px; border: 1px solid #ebeef5; border-radius: 4px; max-height: 220px; overflow: auto; }
+.pe3__asset-option { display: flex; justify-content: space-between; gap: 6px; border: 1px solid #dcdfe6; background: #fff; border-radius: 4px; padding: 3px 8px; cursor: pointer; font-size: 12px; text-align: left; }
+.pe3__asset-option:hover { border-color: #1677ff; }
+.pe3__asset-option-id { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+.pe3__asset-option-meta { color: #909399; }
+.pe3__binding-mapping { display: flex; align-items: center; gap: 6px; margin: 3px 0; }
+.pe3__binding-mapping .el-select { flex: 1; min-width: 0; }
+.pe3__binding-arrow { color: #909399; }
+.pe3__asset-upload { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.pe3__visually-hidden { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.pe3__color.el-color-picker { width: 40px; height: 28px; flex: none; }
+.pe3__shortcut-hint { color: #909399; font-size: 11px; margin: 6px 0 0; }
+.pe3__issues { list-style: none; margin: 0; padding: 0; max-height: 260px; overflow: auto; }
+.pe3__issue { font-size: 12px; padding: 4px 6px; border-radius: 4px; margin: 2px 0; }
+.pe3__issue--error { background: #fef0f0; color: #c45656; }
+.pe3__issue--warn { background: #fdf6ec; color: #b88230; }
+/* 模板选择页头部：暗色主题下补足标题/说明的对比度（卡片本身白底不受影响） */
+html.dark .pe3__picker-head-text h2 { color: #f0f1f3; }
+html.dark .pe3__picker-head-text .pe3__hint { color: #a1a9b8; }
+html.dark .pe3__template-cta { border-top-color: #2c3345; }
+</style>

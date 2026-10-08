@@ -20,6 +20,7 @@ import java.util.List;
 import com.feige.v2.commerce.application.ErrandApplicationService;
 import com.feige.v2.commerce.application.ErrandContactService;
 import com.feige.v2.commerce.application.ErrandEvidenceService;
+import com.feige.v2.commerce.application.ErrandHandoffService;
 import com.feige.v2.commerce.application.ErrandReceiptCodeService;
 import com.feige.v2.commerce.domain.errand.ErrandEvidence;
 import com.feige.v2.commerce.domain.errand.ErrandEvidenceStage;
@@ -51,6 +52,7 @@ class V2ErrandFulfillmentControllerTest {
     private ErrandContactService contacts;
     private ErrandEvidenceService evidence;
     private ErrandReceiptCodeService receiptCodes;
+    private ErrandHandoffService handoffs;
     private AuditTrailPort audit;
     private MockMvc mvc;
 
@@ -60,9 +62,10 @@ class V2ErrandFulfillmentControllerTest {
         contacts = mock(ErrandContactService.class);
         evidence = mock(ErrandEvidenceService.class);
         receiptCodes = mock(ErrandReceiptCodeService.class);
+        handoffs = mock(ErrandHandoffService.class);
         audit = mock(AuditTrailPort.class);
         mvc = V2CommerceEndpointHarness.mvc(
-                new V2ErrandFulfillmentController(errands, contacts, evidence, receiptCodes, audit),
+                new V2ErrandFulfillmentController(errands, contacts, evidence, receiptCodes, handoffs, audit),
                 V2CommerceEndpointHarness.tenants());
     }
 
@@ -280,7 +283,7 @@ class V2ErrandFulfillmentControllerTest {
         mvc.perform(post("/api/v2/errand/orders/{id}/receipt-code/regenerate",
                         V2CommerceEndpointHarness.ORDER.value()))
                 .andExpect(status().isUnauthorized());
-        verifyNoInteractions(errands, contacts, evidence, receiptCodes, audit);
+        verifyNoInteractions(errands, contacts, evidence, receiptCodes, handoffs, audit);
     }
 
     // ------------------------------------------------------------------ 夹具

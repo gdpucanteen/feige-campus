@@ -43,7 +43,6 @@ import com.feige.v2.content.domain.MediaRef;
 import com.feige.v2.content.domain.SearchPolicyFilter;
 import com.feige.v2.content.domain.SearchableContent;
 import com.feige.v2.content.domain.SchoolAccessPolicy;
-import com.feige.v2.content.domain.ShareGrant;
 import com.feige.v2.content.port.AccessPolicyRepository;
 import com.feige.v2.content.port.AuthorQueryPort;
 import com.feige.v2.content.port.CommentThreadQueryPort;
@@ -55,7 +54,6 @@ import com.feige.v2.content.port.IdempotentCommandRepository;
 import com.feige.v2.content.port.MediaAccessPort;
 import com.feige.v2.content.port.NotificationMirrorPort;
 import com.feige.v2.content.port.SearchIndexPort;
-import com.feige.v2.content.port.ShareGrantRepository;
 import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
@@ -83,14 +81,19 @@ public final class ContentFixtures {
 
     public static final class World {
 
-        public final TimeProvider time = TimeProvider.fixed(Instant.parse("2026-09-18T10:00:00Z"));
+        /**
+         * 可前进的时钟（fullaudit-20261006 D-FA-094）：串文链读按 created_at 排叙事序，
+         * 固定时钟让同批发布的 created_at 全等、排序跌回 id 决胜——而 UUIDv7 同毫秒内
+         * rand 位随机不保创建序，测试因此抖红。需要确定叙事序的用例自行 advance。
+         */
+        public final TimeProvider.MutableTimeProvider time =
+                TimeProvider.mutable(Instant.parse("2026-09-18T10:00:00Z"));
         public final InMemoryContentRepository contents = new InMemoryContentRepository();
         public final InMemoryPolicyRepository policies = new InMemoryPolicyRepository(time);
         public final InMemoryAuthorPort authors = new InMemoryAuthorPort();
         public final InMemoryIdempotency idempotency = new InMemoryIdempotency();
         public final RecordingEventPublisher events = new RecordingEventPublisher();
         public final InMemoryCache cache = new InMemoryCache();
-        public final InMemoryShareGrants shares = new InMemoryShareGrants();
         public final FakeMediaAccess media = new FakeMediaAccess();
         public final FakeCommentThread comments = new FakeCommentThread();
         public final FakeSearchIndex search = new FakeSearchIndex(contents);
@@ -105,9 +108,9 @@ public final class ContentFixtures {
         public World() {
             this.accessPolicy = new ContentAccessPolicy(policies, authors, new AccessPolicyEngine(), time);
             this.outlets = new ContentOutletService(contents, accessPolicy, keys, cache, comments, media, search,
-                    shares, facts, authors, settings, time);
+                    facts, authors, () -> settings, time);
             this.service = new ContentApplicationService(contents, authors, media, idempotency, events,
-                    notifications, shares, policies, accessPolicy, keys, cache, outlets, settings, time,
+                    notifications, policies, accessPolicy, keys, cache, outlets, () -> settings, time,
                     UnitOfWork.passthrough());
             this.events.upsertSink = search::upsert;
             this.events.deleteSink = search::delete;
@@ -117,13 +120,33 @@ public final class ContentFixtures {
         public PublicId publishPublished(PublicId authorId, VerificationStatus authorVerification,
                                          Long authorVerificationSchool, boolean anonymous,
                                          ContentVisibilitySnapshot.Visibility visibility, String body) {
+            PublicId contentId = publishUnderReview(authorId, authorVerification, authorVerificationSchool,
+                    anonymous, visibility, body);
+            approve(contentId);
+            return contentId;
+        }
+
+        /** 发布一条待审内容（POST 需审核，止步 UNDER_REVIEW，不送审不通过）。 */
+        public PublicId publishUnderReview(PublicId authorId, VerificationStatus authorVerification,
+                                           Long authorVerificationSchool, boolean anonymous,
+                                           ContentVisibilitySnapshot.Visibility visibility, String body) {
             authors.registerIfAbsent(authorId, "作者-" + authorId.value().substring(24), SCHOOL_A, authorVerification);
             CommandFixture writer = new CommandFixture(authorId, ActorRole.STUDENT, SCHOOL_A, authorVerification,
                     authorVerificationSchool, "publish" + suffix(authorId));
-            PublicId contentId = service.publish(writer.context(), new ContentCommands.Publish(ContentType.POST,
-                    PublicId.parse(BOARD_ID), null, List.of(), body, List.of(), visibility, anonymous, null)).contentId();
-            approve(contentId);
-            return contentId;
+            return service.publish(writer.context(), new ContentCommands.Publish(ContentType.POST,
+                    PublicId.parse(BOARD_ID), null, List.of(), body, List.of(), visibility, anonymous, null,
+                    null)).contentId();
+        }
+
+        /** 发布一条定时内容（POST + 未来 scheduledAt）：止步 UNDER_REVIEW，过审后持有到点。 */
+        public PublicId publishScheduled(PublicId authorId, java.time.Instant scheduledAt, String body) {
+            authors.registerIfAbsent(authorId, "作者-" + authorId.value().substring(24), SCHOOL_A,
+                    VerificationStatus.VERIFIED);
+            CommandFixture writer = new CommandFixture(authorId, ActorRole.STUDENT, SCHOOL_A,
+                    VerificationStatus.VERIFIED, SCHOOL_A, "sched" + suffix(authorId));
+            return service.publish(writer.context(), new ContentCommands.Publish(ContentType.POST,
+                    PublicId.parse(BOARD_ID), null, List.of(), body, List.of(),
+                    ContentVisibilitySnapshot.Visibility.PUBLIC, false, null, scheduledAt)).contentId();
         }
 
         /** 以本校管理员身份通过审核。 */
@@ -180,12 +203,21 @@ public final class ContentFixtures {
     public static final class InMemoryContentRepository implements ContentRepository {
 
         private final Map<String, ContentRecord> rows = new ConcurrentHashMap<>();
+        /** 投票选项（V57）：contentId → (optionId, label)，insert 时按标签生成稳定选项 ID。 */
+        private final Map<String, List<ContentRepository.PollOptionRow>> pollOptions = new ConcurrentHashMap<>();
 
         @Override
         public void insert(ContentRecord record) {
             if (rows.putIfAbsent(record.id().value(), record) != null) {
                 throw ErrorCode.CONFLICT.of("内容已存在: " + record.id());
             }
+            int index = 0;
+            List<ContentRepository.PollOptionRow> optionRows = new ArrayList<>();
+            for (String label : record.pollOptions()) {
+                optionRows.add(new ContentRepository.PollOptionRow(
+                        PublicId.random(), index++, label));
+            }
+            pollOptions.put(record.id().value(), optionRows);
         }
 
         @Override
@@ -211,6 +243,11 @@ public final class ContentFixtures {
         }
 
         @Override
+        public List<ContentRepository.PollOptionRow> pollOptionsOf(PublicId contentId) {
+            return pollOptions.getOrDefault(contentId.value(), List.of());
+        }
+
+        @Override
         public List<Content> findByIds(List<PublicId> ids) {
             return ids.stream().flatMap(id -> findById(id).stream()).toList();
         }
@@ -225,7 +262,16 @@ public final class ContentFixtures {
                     .filter(content -> query.authorId() == null || content.visibility().authorId().equals(query.authorId()))
                     .filter(content -> query.boardId() == null || query.boardId().equals(content.boardId()))
                     .filter(content -> query.topicId() == null || content.topicIds().contains(query.topicId()))
-                    .sorted((left, right) -> PublicId.compare(right.id(), left.id()))
+                    .filter(content -> query.threadRootId() == null
+                            || query.threadRootId().equals(content.threadRootId()))
+                    // 串是叙事顺序：THREAD 范围按 created_at 升序、id 决胜（fullaudit-20261006
+                    // D-FA-094——UUIDv7 同毫秒 rand 位随机，单靠 id 升序叙事序会随机翻转）；
+                    // 其余范围维持倒序
+                    .sorted((left, right) -> query.scope() == ContentListQuery.Scope.THREAD
+                            ? left.createdAt().equals(right.createdAt())
+                                    ? PublicId.compare(left.id(), right.id())
+                                    : left.createdAt().isBefore(right.createdAt()) ? -1 : 1
+                            : PublicId.compare(right.id(), left.id()))
                     .toList();
             return CursorPage.of(matched, null);
         }
@@ -239,6 +285,19 @@ public final class ContentFixtures {
                     .filter(content -> content.visibility().policyVersion() < beforePolicyVersion)
                     .toList();
             return CursorPage.of(stale, null);
+        }
+
+        @Override
+        public List<ContentRecord> dueScheduledPublish(java.time.Instant now, int limit) {
+            return rows.values().stream()
+                    .map(Content::restore)
+                    .filter(content -> content.status() == ContentStatus.UNDER_REVIEW)
+                    .filter(content -> content.review() != null && content.review().approved())
+                    .filter(content -> content.publishAt() != null && !content.publishAt().isAfter(now))
+                    .sorted(java.util.Comparator.comparing(Content::publishAt))
+                    .limit(Math.max(1, limit))
+                    .map(Content::toRecord)
+                    .toList();
         }
 
         public void replace(Content content) {
@@ -342,6 +401,12 @@ public final class ContentFixtures {
         public void abandon(String scopedKey) {
             inFlight.remove(scopedKey);
         }
+
+        /** fake 无过期语义：返回 0，只证明调度链路接通不炸。 */
+        @Override
+        public int purgeExpired(java.time.Instant now) {
+            return 0;
+        }
     }
 
     /** 记录事件并把索引事件真正落到 fake 索引里，这样搜索出口测的是完整链路。 */
@@ -392,59 +457,6 @@ public final class ContentFixtures {
         public void evict(Collection<String> keys) {
             this.evicted.addAll(keys);
             keys.forEach(entries::remove);
-        }
-    }
-
-    public static final class InMemoryShareGrants implements ShareGrantRepository {
-
-        private final Map<String, ShareGrant> byToken = new ConcurrentHashMap<>();
-
-        @Override
-        public void issue(ShareGrant grant) {
-            byToken.put(grant.token().value(), grant);
-        }
-
-        @Override
-        public Optional<ShareGrant> findByToken(PublicId token) {
-            return Optional.ofNullable(byToken.get(token.value()));
-        }
-
-        /** 测试用：按内容取已签发的令牌。 */
-        public PublicId tokenOf(PublicId contentId) {
-            return byToken.values().stream()
-                    .filter(grant -> grant.contentId().equals(contentId))
-                    .map(ShareGrant::token)
-                    .findFirst()
-                    .orElseThrow(() -> new IllegalStateException("未签发分享令牌: " + contentId));
-        }
-
-        @Override
-        public Optional<ShareGrant> findById(PublicId grantId) {
-            return byToken.values().stream().filter(grant -> grant.grantId().equals(grantId)).findFirst();
-        }
-
-        @Override
-        public void revoke(PublicId grantId, ShareGrant revoked) {
-            byToken.put(revoked.token().value(), revoked);
-        }
-
-        @Override
-        public int revokeAllForContent(PublicId contentId, long beforePolicyVersion) {
-            List<ShareGrant> affected = byToken.values().stream()
-                    .filter(grant -> grant.contentId().equals(contentId)).toList();
-            affected.forEach(grant -> byToken.put(grant.token().value(),
-                    grant.revokeAt(Instant.parse("2026-09-18T10:00:00Z"))));
-            return affected.size();
-        }
-
-        @Override
-        public int revokeAllForTenant(long tenantId, long beforePolicyVersion) {
-            List<ShareGrant> affected = byToken.values().stream()
-                    .filter(grant -> grant.tenantId() == tenantId && grant.policyVersionAtIssue() < beforePolicyVersion)
-                    .toList();
-            affected.forEach(grant -> byToken.put(grant.token().value(),
-                    grant.revokeAt(Instant.parse("2026-09-18T10:00:00Z"))));
-            return affected.size();
         }
     }
 

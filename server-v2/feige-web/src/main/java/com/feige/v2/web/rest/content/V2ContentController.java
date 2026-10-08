@@ -17,6 +17,7 @@ import com.feige.v2.content.application.ContentDetailView;
 import com.feige.v2.content.application.ContentListItem;
 import com.feige.v2.content.application.ContentOperationResult;
 import com.feige.v2.content.application.ContentOutletService;
+import com.feige.v2.content.application.ContentPollState;
 import com.feige.v2.content.application.OutletProjection;
 import com.feige.v2.content.domain.ContentListQuery;
 import com.feige.v2.content.domain.ContentStatus;
@@ -68,8 +69,8 @@ import org.springframework.web.bind.annotation.RestController;
  *
  * <p><b>契约与领域的词汇差</b>（映射集中在本类底部，宁可显式折叠也不新造线上取值）：
  * <ul>
- *   <li>{@code kind}：契约 ContentKind 8 值 vs 领域 ContentType 6 值。POST/POLL/REPOST 同名可用；
- *       请求里的 PHOTO/QUESTION/ANSWER/SECONDHAND/ERRAND 在内容域没有对应类型，直接 503；
+ *   <li>{@code kind}：契约 ContentKind 4 值（POST/QUESTION/PHOTO/REPOST）与领域 ContentType
+ *       同名直映；POLL 已随存量核验摘除（2026-10-05），未知 kind 在 Jackson 绑定层 400；
  *       响应里的 LOST_AND_FOUND/ANNOUNCEMENT/DRAFT 在契约里没有枚举位，并入语义最近的
  *       {@code POST}——前端因此无法区分"草稿"与"帖子"，需契约补枚举；</li>
  *   <li>{@code state}：契约 ContentState 5 值缺 DRAFT/ARCHIVED。UNDER_REVIEW→PENDING_REVIEW、
@@ -175,10 +176,23 @@ public class V2ContentController {
     public ContentView createContent(@RequestBody @Valid ContentCreateRequest body, HttpServletRequest request) {
         CommandContext ctx = commandContext(request);
         ContentOperationResult posted = contents.publish(ctx, new ContentCommands.Publish(
-                typeOf(body.kind()), body.boardId(), body.title(), List.of(), body.body(),
+                typeOf(body.kind()), body.boardId(), body.title(), body.topicIds(), body.body(),
                 attachableMedia(ctx, body.mediaIds()),
-                domainVisibility(body.visibility()), Boolean.TRUE.equals(body.anonymous()), null));
+                domainVisibility(body.visibility()), Boolean.TRUE.equals(body.anonymous()), null,
+                body.scheduledAt(), body.pollOptions(), body.threadRootId()));
         return readBack(ctx, posted);
+    }
+
+    /**
+     * 投票/改票（契约 {@code POST /api/v2/contents/{id}/poll/vote}，投票机制 2026-10-06）。
+     * 一人一票由存储唯一键保证：重复投同一选项幂等返回同一状态；响应是投票后的完整投票态。
+     */
+    @PostMapping("/{id}/poll/vote")
+    public ContentPollView votePoll(@PathVariable String id, @RequestBody @Valid PollVoteRequest body,
+                                    HttpServletRequest request) {
+        CommandContext ctx = commandContext(request);
+        ContentPollState state = contents.votePoll(ctx, requireId(id), body.optionId());
+        return pollViewOf(state);
     }
 
     /**
@@ -203,15 +217,15 @@ public class V2ContentController {
     public ContentView updateContent(@PathVariable String id, @RequestBody @Valid ContentUpdateRequest body,
                                      HttpServletRequest request) {
         CommandContext ctx = commandContext(request);
-        if (body.body() == null && body.title() == null && body.mediaIds() == null) {
-            // 三项都缺省就等于一次空写：领域会把"不改写"如实执行，但 revision 仍会推进，
+        if (body.body() == null && body.title() == null && body.mediaIds() == null && body.topicIds() == null) {
+            // 各项都缺省就等于一次空写：领域会把"不改写"如实执行，但 revision 仍会推进，
             // 一次误发的 PATCH 不该让内容多一个版本并重投索引事件。
-            throw ErrorCode.VALIDATION_FAILED.of("body、title、mediaIds 至少给一项：编辑用例只改写正文、标题与媒体");
+            throw ErrorCode.VALIDATION_FAILED.of("body、title、mediaIds、topicIds 至少给一项：编辑用例只改写这些字段");
         }
         // 缺席 = 不改写（领域约定 null）；只有请求真的带来 mediaIds 才解析成媒体事实（含空数组清空）。
         List<MediaRef> media = body.mediaIds() == null ? null : attachableMedia(ctx, body.mediaIds());
         ContentOperationResult edited = contents.edit(ctx, requireId(id),
-                new ContentCommands.Edit(body.body(), media, null, body.title()),
+                new ContentCommands.Edit(body.body(), media, body.topicIds(), body.title()),
                 body.expectedVersion());
         return readBack(ctx, edited);
     }
@@ -254,15 +268,24 @@ public class V2ContentController {
                                        @Size(max = 120) String title,
                                        @NotBlank @Size(max = 20_000) String body,
                                        @Size(max = 9) List<PublicId> mediaIds,
-                                       Visibility visibility, Boolean anonymous) {
+                                       @Size(max = 10) List<PublicId> topicIds,
+                                       @Size(max = 4) List<@Size(max = 64) String> pollOptions,
+                                       PublicId threadRootId,
+                                       Visibility visibility, Boolean anonymous,
+                                       Instant scheduledAt) {
+    }
+
+    /** 契约 {@code PollVoteRequest}：投票/改票共用（一人一票，重复投同一选项幂等）。 */
+    public record PollVoteRequest(@NotNull PublicId optionId) {
     }
 
     /**
      * 契约 {@code ContentUpdateRequest}（{@code expectedVersion} 必填，处理口径见 {@link #updateContent}）。
-     * {@code mediaIds} 缺席 = 保留原媒体，空数组 = 清空，非空 = 整体替换。
+     * {@code mediaIds}/{@code topicIds} 缺席 = 保留原值，空数组 = 清空，非空 = 整体替换。
      */
     public record ContentUpdateRequest(@Size(max = 20_000) String body, @Size(max = 120) String title,
                                        @Size(max = 9) List<PublicId> mediaIds,
+                                       @Size(max = 10) List<PublicId> topicIds,
                                        @NotNull @Positive Long expectedVersion) {
     }
 
@@ -271,9 +294,12 @@ public class V2ContentController {
                                        Visibility visibility) {
     }
 
-    /** 契约 {@code ContentKind}。 */
+    /**
+     * 契约 {@code ContentKind}（论坛 P1-17 收敛后于同日落地 QUESTION/PHOTO：ContentType 已扩列）。
+     * POLL 已随存量核验摘除（2026-10-05）：投票机制从未交付，枚举位不再暴露。
+     */
     public enum ContentKind {
-        POST, POLL, REPOST
+        POST, QUESTION, PHOTO, REPOST, POLL
     }
 
     /** 契约 {@code Visibility}。 */
@@ -299,8 +325,31 @@ public class V2ContentController {
      */
     public record ContentView(String id, String kind, String state, String visibility, String boardId,
                               AuthorView author, String title, String body, String excerpt, List<String> mediaIds,
+                              List<TopicView> topics, ContentPollView poll, String threadRootId,
                               String repostOf, boolean accessGranted, Long policyVersion, Long version,
                               Instant createdAt) {
+    }
+
+    /** 契约 {@code TopicRef}：内容挂载话题的对外投影（话题系统 v1）。 */
+    public record TopicView(String id, String name) {
+    }
+
+    /** 契约 {@code ContentPollState}：投票帖读态（选项含 0 计数；myOptionId 未投缺席）。 */
+    public record ContentPollView(List<PollOptionView> options, long totalVoters, String myOptionId) {
+    }
+
+    /** 契约 {@code ContentPollState.OptionState}。 */
+    public record PollOptionView(String id, String label, long voteCount) {
+    }
+
+    private static ContentPollView pollViewOf(ContentPollState state) {
+        if (state == null) {
+            return null;
+        }
+        return new ContentPollView(state.options().stream()
+                .map(option -> new PollOptionView(option.optionId().value(), option.label(), option.voteCount()))
+                .toList(), state.totalVoters(),
+                state.myOptionId() == null ? null : state.myOptionId().value());
     }
 
     /**
@@ -331,17 +380,28 @@ public class V2ContentController {
         return new ContentView(text(detail.contentId()), kindOf(detail.type()), stateOf(detail.status()),
                 nameOf(detail.visibility()), text(detail.boardId()), authorOf(detail.author()), detail.title(),
                 granted ? projected : null, granted ? null : projected,
-                mediaIdsOf(detail), text(detail.sourceContentId()), granted,
+                mediaIdsOf(detail), topicsOf(detail.topics()), pollViewOf(detail.poll()),
+                text(detail.threadRootId()),
+                text(detail.sourceContentId()), granted,
                 detail.policyVersion(), detail.revision(), detail.createdAt());
     }
 
-    /** 列表项 → 契约 {@code Content}：列表只有摘要出口，因此 {@code body} 恒不出现；标题照常下发。 */
+    /** 列表项 → 契约 {@code Content}：列表只有摘要出口，因此 {@code body} 恒不出现；标题与 mediaIds 照常下发。 */
     public static ContentView viewOf(ContentListItem item) {
         OutletProjection excerpt = item.excerpt();
         return new ContentView(text(item.contentId()), kindOf(item.type()), stateOf(item.status()),
                 nameOf(item.visibility()), text(item.boardId()), authorOf(item.author()), item.title(),
-                null, excerpt == null ? null : excerpt.text(), null, null,
-                excerpt != null && excerpt.allowed(), item.policyVersion(), null, item.createdAt());
+                null, excerpt == null ? null : excerpt.text(),
+                item.mediaIds().isEmpty() ? null : item.mediaIds(), topicsOf(item.topics()), null, null,
+                null, excerpt != null && excerpt.allowed(), item.policyVersion(), null, item.createdAt());
+    }
+
+    /** 话题投影 → 契约形状：空列表省略字段（无话题内容不带空数组噪音）。 */
+    private static List<TopicView> topicsOf(List<com.feige.v2.content.application.TopicRef> topics) {
+        if (topics == null || topics.isEmpty()) {
+            return null;
+        }
+        return topics.stream().map(ref -> new TopicView(ref.id().value(), ref.name())).toList();
     }
 
     // ------------------------------------------------------------------ 私有
@@ -409,10 +469,12 @@ public class V2ContentController {
             return null;
         }
         return switch (type) {
-            // 契约没有这三个枚举位；并入 POST 是"少披露"而不是"错披露"：类型细化需要契约补值。
+            // LOST_AND_FOUND/ANNOUNCEMENT/DRAFT 契约仍无这三个枚举位；并入 POST 是"少披露"而非"错披露"。
             case POST, LOST_AND_FOUND, ANNOUNCEMENT, DRAFT -> "POST";
-            case POLL -> "POLL";
+            case QUESTION -> "QUESTION";
+            case PHOTO -> "PHOTO";
             case REPOST -> "REPOST";
+            case POLL -> "POLL";
         };
     }
 
@@ -437,8 +499,10 @@ public class V2ContentController {
     private static ContentType typeOf(ContentKind kind) {
         return switch (kind) {
             case POST -> ContentType.POST;
-            case POLL -> ContentType.POLL;
+            case QUESTION -> ContentType.QUESTION;
+            case PHOTO -> ContentType.PHOTO;
             case REPOST -> ContentType.REPOST;
+            case POLL -> ContentType.POLL;
         };
     }
 

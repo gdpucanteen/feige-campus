@@ -6,6 +6,12 @@ import java.util.Objects;
 import java.util.UUID;
 
 import com.feige.v2.commerce.application.ErrandApplicationService;
+import com.feige.v2.commerce.domain.errand.RiderProfile;
+import com.feige.v2.kernel.error.V2Exception;
+import com.feige.v2.content.port.AuthorQueryPort;
+import com.feige.v2.contracts.identity.AuthorSnapshot;
+import com.feige.v2.money.application.WalletApplicationService;
+import com.feige.v2.money.domain.wallet.WalletAccount;
 import com.feige.v2.commerce.application.ErrandApplicationService.AdminDisputeDetail;
 import com.feige.v2.commerce.application.ErrandApplicationService.AdminListFilter;
 import com.feige.v2.commerce.application.ErrandContactService;
@@ -72,6 +78,8 @@ public class V2AdminErrandController {
     private final com.feige.v2.commerce.application.ErrandSlaTaskService slaTasks;
     private final AdminAuditService adminAudit;
     private final TimeProvider time;
+    private final WalletApplicationService wallets;
+    private final com.feige.v2.content.port.AuthorQueryPort authors;
 
     public V2AdminErrandController(ErrandApplicationService errands,
                                    ErrandEvidenceService evidence,
@@ -81,7 +89,9 @@ public class V2AdminErrandController {
                                    com.feige.v2.commerce.application.ErrandFulfillmentConfigService configs,
                                    com.feige.v2.commerce.application.ErrandSlaTaskService slaTasks,
                                    AdminAuditService adminAudit,
-                                   TimeProvider time) {
+                                   TimeProvider time,
+                                   WalletApplicationService wallets,
+                                   com.feige.v2.content.port.AuthorQueryPort authors) {
         this.errands = Objects.requireNonNull(errands, "errands");
         this.evidence = Objects.requireNonNull(evidence, "evidence");
         this.locations = Objects.requireNonNull(locations, "locations");
@@ -91,6 +101,8 @@ public class V2AdminErrandController {
         this.slaTasks = Objects.requireNonNull(slaTasks, "slaTasks");
         this.adminAudit = Objects.requireNonNull(adminAudit, "adminAudit");
         this.time = Objects.requireNonNull(time, "time");
+        this.wallets = Objects.requireNonNull(wallets, "wallets");
+        this.authors = Objects.requireNonNull(authors, "authors");
     }
 
     // ------------------------------------------------------------------ 列表与详情
@@ -116,6 +128,55 @@ public class V2AdminErrandController {
                 requireCursor(cursor), limit);
         return new AdminErrandOrderPage(page.items().stream().map(V2AdminErrandController::rowOf).toList(),
                 page.nextCursor(), page.hasMore());
+    }
+
+    /**
+     * 管理端骑手列表（{@code GET /api/v2/admin/errand/riders}）：本校全部骑手档案行，
+     * 携带派生生命周期、资质等级与钱包可用余额（{@code wallet_account} 投影，无钱包读模型
+     * 时余额两列缺省——首笔资金事实才建档，不为列表顺手开户）。展示半区（句柄）按行组装；
+     * 点击身份查完整跑腿档案（查看即审计）走 {@code GET /admin/users/{id}/errand-profile}。
+     */
+    @GetMapping("/riders")
+    public AdminRiderPage listAdminRiders(@RequestParam(required = false) String state,
+                                          @RequestParam(required = false) String cursor,
+                                          @RequestParam(defaultValue = "20") int limit,
+                                          HttpServletRequest request) {
+        ActiveTenant actor = V2AdminRequests.administrator(request);
+        requirePageSize(limit);
+        // state 是可选筛选：缺省 = 不过滤（仓储里派生态的 SQL 翻译对 null 直通）。
+        RiderProfile.State stateFilter = state == null || state.isBlank()
+                ? null
+                : requireEnumValue("state", state, RiderProfile.State.class);
+        CursorPage<RiderProfile> page = errands.ridersForAdmin(actor.tenantId(),
+                stateFilter, requireCursor(cursor), limit);
+        List<AdminRiderRow> items = page.items().stream()
+                .map(profile -> riderRowOf(profile, actor.tenantId()))
+                .toList();
+        return new AdminRiderPage(items, page.nextCursor(), page.hasMore());
+    }
+
+    private AdminRiderRow riderRowOf(RiderProfile profile, long tenantId) {
+        String handle = authors.findAuthor(profile.riderId())
+                .map(AuthorSnapshot::handle).orElse(null);
+        Long walletAvailableMinor = null;
+        String currency = null;
+        try {
+            WalletAccount wallet = wallets.walletOf(tenantId, profile.riderId());
+            walletAvailableMinor = wallet.available().minor();
+            currency = wallet.currency();
+        } catch (V2Exception ex) {
+            // 无钱包读模型 = 首笔资金事实还没发生：余额两列缺省，不是一格"暂时为空的值"。
+        }
+        // 出参枚举格过词表闸（H 段口径）：必发格域外 500、可选格域外省略。
+        // 闸调用必须长在构造实参里——先算后传的写法门禁无法证明值真进了这一次构造。
+        return new AdminRiderRow(profile.riderId().uuid(), handle,
+                AdminStateVocabulary.requireEmitted("AdminRiderRow.state",
+                        profile.stateAt(time.now()).name(), profile.riderId()),
+                profile.qualification() == null ? null
+                        : AdminStateVocabulary.emitOrOmit("AdminRiderRow.qualificationLevel",
+                                profile.qualification().level() == null ? null : profile.qualification().level().name()),
+                profile.qualification() != null ? profile.qualification().suspendedUntil() : null,
+                walletAvailableMinor, currency);
     }
 
     /** 救援队列：本校被阻断自动完结的订单，按自动完结截止升序（NULL 最后），复用列表行形状。 */
@@ -229,6 +290,19 @@ public class V2AdminErrandController {
 
     /** 契约 {@code AdminErrandOrderPage}。 */
     public record AdminErrandOrderPage(List<AdminErrandOrderRow> items, String nextCursor, boolean hasMore) {
+    }
+
+    /** 契约 {@code AdminRiderPage}：骑手列表分页（keyset 游标，{@code account_id} 稳定序）。 */
+    public record AdminRiderPage(List<AdminRiderRow> items, String nextCursor, boolean hasMore) {
+    }
+
+    /**
+     * 契约 {@code AdminRiderRow}：骑手列表行。金额一律 *Minor 整数 + currency；
+     * 余额两列在无钱包读模型时缺省（首笔资金事实才建档）。suspendedUntil 仅 SUSPENDED
+     * 且有期限时携带。handle 缺席 = 无作者快照。
+     */
+    public record AdminRiderRow(UUID userId, String handle, String state, String qualificationLevel,
+                                java.time.Instant suspendedUntil, Long walletAvailableMinor, String currency) {
     }
 
     /** 契约 {@code AdminErrandOrderRow}（列表/救援队列共用）。标识与金额均为原始标量。 */

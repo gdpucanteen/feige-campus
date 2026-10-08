@@ -1,13 +1,12 @@
 <template>
-  <view class="v2-sh-order">
-    <view v-if="state === 'loading'" class="v2-sh-order__phase">加载中…</view>
+  <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
+  <view class="v2-sh-order" :class="{ 'v2-sh-order--h5': isH5 }">
+    <feige-error-phase v-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
-    <view v-else-if="state === 'error'" class="v2-sh-order__phase v2-sh-order__phase--error">
-      <text>{{ errorText }}</text>
-      <button class="v2-sh-order__retry" @tap="load">重试</button>
+    <view v-else-if="state === 'empty'" class="feige-phase">
+      <view class="feige-empty__icon"><view class="feige-i feige-i-tag-indigo v2-sh-order__empty-glyph" /></view>
+      <text class="feige-empty__title">商品不存在或已下架</text>
     </view>
-
-    <view v-else-if="state === 'empty'" class="v2-sh-order__phase">商品不存在或已下架</view>
 
     <!-- 列表浏览：发现（本校在售）/ 我买的 / 我卖的 -->
     <view v-else-if="view === 'tabs'" class="v2-sh-order__body">
@@ -21,75 +20,259 @@
         >{{ tab.label }}</text>
       </view>
 
-      <!-- 发现：本校在售商品（契约 GET /secondhand/listings，keyword 标题子串匹配） -->
+      <!-- 发现：本校在售商品（契约 GET /secondhand/listings，keyword 标题子串匹配）——闲鱼式瀑布流 -->
       <template v-if="activeTab === 'DISCOVER'">
         <view class="v2-sh-order__search">
-          <input
-            v-model="keyword"
-            class="v2-sh-order__input"
-            placeholder="搜索在售商品标题"
-            confirm-type="search"
-            @confirm="searchListings"
-          />
+          <view class="v2-sh-order__field">
+            <view class="feige-i feige-i-search-gray v2-sh-order__search-glyph" />
+            <input
+              v-model="keyword"
+              class="v2-sh-order__search-input"
+              placeholder="搜索在售商品标题"
+              confirm-type="search"
+              @confirm="searchListings"
+            />
+            <text v-if="keyword" class="v2-sh-order__search-clear" @tap="clearKeyword">×</text>
+          </view>
           <button class="v2-sh-order__search-btn" @tap="searchListings">搜索</button>
         </view>
-        <view v-if="listings.length === 0" class="v2-sh-order__empty">本校暂无在售商品</view>
-        <view
-          v-for="item in listings"
-          :key="item.id"
-          class="v2-sh-order__card v2-sh-order__listing"
-          @tap="openListing(item)"
-        >
-          <image
-            v-if="coverUrlOf(item)"
-            class="v2-sh-order__cover"
-            :src="coverUrlOf(item)"
-            mode="aspectFill"
-          />
-          <text class="v2-sh-order__title">{{ item.title }}</text>
-          <text class="v2-sh-order__price">{{ formatMoney(item.priceAmountMinor, item.currency) }}</text>
-          <text class="v2-sh-order__meta">卖家：{{ item.seller?.handle ?? '未知' }} · 成色 {{ CONDITION_LABELS[item.conditionLevel ?? ''] ?? '未知' }}</text>
+        <!-- 快捷搜索：校园高频品类一键填词（keyword=标题子串匹配，不发明服务端能力） -->
+        <scroll-view class="v2-sh-order__quick" scroll-x :show-scrollbar="false">
+          <view class="v2-sh-order__quick-track">
+            <text
+              v-for="word in QUICK_KEYWORDS"
+              :key="word"
+              class="v2-sh-order__quick-chip"
+              :class="{ 'v2-sh-order__quick-chip--active': keyword === word }"
+              @tap="quickSearch(word)"
+            >{{ word }}</text>
+          </view>
+        </scroll-view>
+        <!-- 筛选：分类/成色 chips（点选即查，服务端过滤） + 价格区间（闭区间，min>max 客户端拦截） -->
+        <scroll-view class="v2-sh-order__quick" scroll-x :show-scrollbar="false">
+          <view class="v2-sh-order__quick-track">
+            <text
+              class="v2-sh-order__quick-chip"
+              :class="{ 'v2-sh-order__quick-chip--active': filterCategory === '' }"
+              @tap="setCategoryFilter('')"
+            >全部分类</text>
+            <text
+              v-for="preset in FILTER_CATEGORIES"
+              :key="preset"
+              class="v2-sh-order__quick-chip"
+              :class="{ 'v2-sh-order__quick-chip--active': filterCategory === preset }"
+              @tap="setCategoryFilter(preset)"
+            >{{ preset }}</text>
+          </view>
+        </scroll-view>
+        <scroll-view class="v2-sh-order__quick" scroll-x :show-scrollbar="false">
+          <view class="v2-sh-order__quick-track">
+            <text
+              class="v2-sh-order__quick-chip"
+              :class="{ 'v2-sh-order__quick-chip--active': filterCondition === '' }"
+              @tap="setConditionFilter('')"
+            >全部成色</text>
+            <text
+              v-for="option in CONDITION_FILTERS"
+              :key="option.value"
+              class="v2-sh-order__quick-chip"
+              :class="{ 'v2-sh-order__quick-chip--active': filterCondition === option.value }"
+              @tap="setConditionFilter(option.value)"
+            >{{ option.label }}</text>
+          </view>
+        </scroll-view>
+        <view class="v2-sh-order__price-filter">
+          <input v-model="filterMinPrice" class="v2-sh-order__price-input" type="digit" placeholder="最低价" />
+          <text class="v2-sh-order__price-sep">-</text>
+          <input v-model="filterMaxPrice" class="v2-sh-order__price-input" type="digit" placeholder="最高价" />
+          <button class="v2-sh-order__price-apply" @tap="applyPriceFilter">确定</button>
         </view>
-        <view v-if="listingsMore" class="v2-sh-order__more" @tap="loadMoreListings">
-          {{ listingsLoadingMore ? '正在加载更多…' : '加载更多' }}
+        <!-- 首屏骨架：闲鱼式占位卡，弱网下先给版式再给数据 -->
+        <view v-if="state === 'loading'" class="v2-sh-order__waterfall">
+          <view class="v2-sh-order__col">
+            <view v-for="n in 3" :key="`l-${n}`" class="v2-sh-order__skeleton">
+              <view class="v2-sh-order__skeleton-cover" />
+              <view class="v2-sh-order__skeleton-body">
+                <view class="v2-sh-order__skeleton-line" />
+                <view class="v2-sh-order__skeleton-line v2-sh-order__skeleton-line--short" />
+                <view class="v2-sh-order__skeleton-line v2-sh-order__skeleton-line--price" />
+              </view>
+            </view>
+          </view>
+          <view class="v2-sh-order__col">
+            <view v-for="n in 3" :key="`r-${n}`" class="v2-sh-order__skeleton">
+              <view class="v2-sh-order__skeleton-cover" />
+              <view class="v2-sh-order__skeleton-body">
+                <view class="v2-sh-order__skeleton-line" />
+                <view class="v2-sh-order__skeleton-line v2-sh-order__skeleton-line--short" />
+                <view class="v2-sh-order__skeleton-line v2-sh-order__skeleton-line--price" />
+              </view>
+            </view>
+          </view>
         </view>
-        <view v-else-if="listingsError" class="v2-sh-order__more v2-sh-order__more--error" @tap="searchListings">{{ listingsError }} · 点击重试</view>
+        <template v-else>
+          <view v-if="listings.length === 0" class="v2-sh-order__empty-state">
+            <text class="v2-sh-order__empty-state-title">{{ keyword ? '没找到相关闲置' : '本校暂无在售商品' }}</text>
+            <text class="v2-sh-order__empty-state-hint">{{ keyword ? '换个关键词试试，或把你的闲置挂出来' : '点下方「发布闲置」，挂出第一件好物吧' }}</text>
+          </view>
+          <view v-else class="v2-sh-order__waterfall">
+            <view class="v2-sh-order__col">
+              <view
+                v-for="item in listingColumns.left"
+                :key="item.id"
+                class="v2-sh-order__goods"
+                @tap="openListing(item)"
+              >
+                <view class="v2-sh-order__goods-media">
+                  <image
+                    v-if="coverUrlOf(item)"
+                    class="v2-sh-order__goods-cover"
+                    :src="coverUrlOf(item)"
+                    mode="aspectFill"
+                    lazy-load
+                  />
+                  <view v-else class="v2-sh-order__goods-cover v2-sh-order__goods-cover--ph">
+                    <view class="feige-i feige-i-image-gray v2-sh-order__goods-ph-icon" />
+                  </view>
+                  <view v-if="imageCountOf(item) > 1" class="v2-sh-order__goods-count">{{ imageCountOf(item) }}图</view>
+                </view>
+                <view class="v2-sh-order__goods-body">
+                  <text class="v2-sh-order__goods-title">{{ item.title }}</text>
+                  <view class="v2-sh-order__goods-tags">
+                    <text class="feige-tag">{{ CONDITION_LABELS[item.conditionLevel ?? ''] ?? '成色未知' }}</text>
+                    <text v-if="item.category" class="feige-tag">{{ item.category }}</text>
+                    <text v-if="wantCountTextOfListing(item)" class="v2-sh-order__goods-want">{{ wantCountTextOfListing(item) }}</text>
+                  </view>
+                  <text class="v2-sh-order__goods-price feige-price">¥{{ priceYuanOf(item) }}</text>
+                  <view class="v2-sh-order__goods-seller">
+                    <view class="feige-avatar feige-avatar--sm">{{ (item.seller?.handle ?? '卖').slice(0, 1).toUpperCase() }}</view>
+                    <text class="v2-sh-order__goods-seller-name">{{ item.seller?.handle ?? '未知' }}</text>
+                  </view>
+                </view>
+              </view>
+            </view>
+            <view class="v2-sh-order__col">
+              <view
+                v-for="item in listingColumns.right"
+                :key="item.id"
+                class="v2-sh-order__goods"
+                @tap="openListing(item)"
+              >
+                <view class="v2-sh-order__goods-media">
+                  <image
+                    v-if="coverUrlOf(item)"
+                    class="v2-sh-order__goods-cover"
+                    :src="coverUrlOf(item)"
+                    mode="aspectFill"
+                    lazy-load
+                  />
+                  <view v-else class="v2-sh-order__goods-cover v2-sh-order__goods-cover--ph">
+                    <view class="feige-i feige-i-image-gray v2-sh-order__goods-ph-icon" />
+                  </view>
+                  <view v-if="imageCountOf(item) > 1" class="v2-sh-order__goods-count">{{ imageCountOf(item) }}图</view>
+                </view>
+                <view class="v2-sh-order__goods-body">
+                  <text class="v2-sh-order__goods-title">{{ item.title }}</text>
+                  <view class="v2-sh-order__goods-tags">
+                    <text class="feige-tag">{{ CONDITION_LABELS[item.conditionLevel ?? ''] ?? '成色未知' }}</text>
+                    <text v-if="item.category" class="feige-tag">{{ item.category }}</text>
+                    <text v-if="wantCountTextOfListing(item)" class="v2-sh-order__goods-want">{{ wantCountTextOfListing(item) }}</text>
+                  </view>
+                  <text class="v2-sh-order__goods-price feige-price">¥{{ priceYuanOf(item) }}</text>
+                  <view class="v2-sh-order__goods-seller">
+                    <view class="feige-avatar feige-avatar--sm">{{ (item.seller?.handle ?? '卖').slice(0, 1).toUpperCase() }}</view>
+                    <text class="v2-sh-order__goods-seller-name">{{ item.seller?.handle ?? '未知' }}</text>
+                  </view>
+                </view>
+              </view>
+            </view>
+          </view>
+          <view v-if="listingsMore" class="v2-sh-order__more" @tap="loadMoreListings">
+            {{ listingsLoadingMore ? '正在加载更多…' : '加载更多' }}
+          </view>
+          <view v-else-if="listingsError" class="v2-sh-order__more v2-sh-order__more--error" @tap="searchListings">{{ listingsError }} · 点击重试</view>
+        </template>
       </template>
 
       <!-- 我的在售：卖家自助管理（含已下架/已售出终态；下架终态不可复活，重复下架服务端 409） -->
       <template v-else-if="activeTab === 'MINE'">
-        <view v-if="mineListings.length === 0" class="v2-sh-order__empty">还没有发布过商品，去"我的"页发布闲置吧</view>
-        <view v-for="item in mineListings" :key="item.id" class="v2-sh-order__card v2-sh-order__listing">
-          <view class="v2-sh-order__row v2-sh-order__row--split">
-            <text class="v2-sh-order__title">{{ item.title }}</text>
-            <text class="v2-sh-order__state-chip" :class="{ 'v2-sh-order__state-chip--on': item.state === 'ON_SALE' }">{{ LISTING_STATE_LABELS[item.state] ?? item.state }}</text>
+        <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>加载中…</text></view>
+        <template v-else>
+          <view v-if="mineListings.length === 0" class="v2-sh-order__empty">还没有发布过商品，去"我的"页发布闲置吧</view>
+          <view v-for="item in mineListings" :key="item.id" class="v2-sh-order__card v2-sh-order__listing">
+            <view class="v2-sh-order__row v2-sh-order__row--split">
+              <text class="v2-sh-order__title">{{ item.title }}</text>
+              <text class="v2-sh-order__state-chip" :class="{ 'v2-sh-order__state-chip--on': item.state === 'ON_SALE' }">{{ LISTING_STATE_LABELS[item.state] ?? item.state }}</text>
+            </view>
+            <text class="v2-sh-order__price">{{ formatMoney(item.priceAmountMinor, item.currency) }}</text>
+            <text class="v2-sh-order__meta">成色 {{ CONDITION_LABELS[item.conditionLevel ?? ''] ?? '-' }} · 发布于 {{ formatDateTime(item.createdAt) }}</text>
+            <view v-if="item.state === 'ON_SALE' || item.state === 'LOCKED'" class="v2-sh-order__row">
+              <button
+                v-if="item.state === 'ON_SALE'"
+                class="v2-sh-order__ghost v2-sh-order__ghost--dm v2-sh-order__listing-edit"
+                @tap="editListing(item)"
+              >编辑 / 降价</button>
+              <button
+                class="v2-sh-order__ghost"
+                :disabled="pendingListingId !== ''"
+                @tap="handleDelist(item)"
+              >{{ pendingListingId === item.id ? '处理中…' : '下架' }}</button>
+            </view>
+            <text v-if="listingFeedbackId === item.id" :class="listingFeedbackOk ? 'v2-sh-order__ok' : 'v2-sh-order__error'">{{ listingFeedback }}</text>
           </view>
-          <text class="v2-sh-order__price">{{ formatMoney(item.priceAmountMinor, item.currency) }}</text>
-          <text class="v2-sh-order__meta">成色 {{ CONDITION_LABELS[item.conditionLevel ?? ''] ?? '-' }} · 发布于 {{ formatDateTime(item.createdAt) }}</text>
-          <button
-            v-if="item.state === 'ON_SALE' || item.state === 'LOCKED'"
-            class="v2-sh-order__ghost"
-            :disabled="pendingListingId !== ''"
-            @tap="handleDelist(item)"
-          >{{ pendingListingId === item.id ? '处理中…' : '下架' }}</button>
-          <text v-if="listingFeedbackId === item.id" :class="listingFeedbackOk ? 'v2-sh-order__ok' : 'v2-sh-order__error'">{{ listingFeedback }}</text>
-        </view>
-        <view v-if="mineMore" class="v2-sh-order__more" @tap="loadMoreMine">
-          {{ mineLoadingMore ? '正在加载更多…' : '加载更多' }}
-        </view>
-        <view v-else-if="mineError" class="v2-sh-order__more v2-sh-order__more--error" @tap="switchTab('MINE')">{{ mineError }} · 点击重试</view>
+          <view v-if="mineMore" class="v2-sh-order__more" @tap="loadMoreMine">
+            {{ mineLoadingMore ? '正在加载更多…' : '加载更多' }}
+          </view>
+          <view v-else-if="mineError" class="v2-sh-order__more v2-sh-order__more--error" @tap="switchTab('MINE')">{{ mineError }} · 点击重试</view>
+        </template>
       </template>
 
       <!-- 我买的 / 我卖的：订单卡片按状态渲染动作 -->
       <template v-else>
-        <view v-if="visibleOrders.length === 0" class="v2-sh-order__empty">{{ activeTab === 'BUYER' ? '暂无买入订单' : '暂无卖出订单' }}</view>
-        <view v-for="order in visibleOrders" :key="order.id" class="v2-sh-order__card">
-          <text class="v2-sh-order__state">{{ STATE_LABELS[order.state] ?? order.state }}</text>
-          <text class="v2-sh-order__meta">金额：{{ formatMoney(order.amountMinor, order.currency) }}</text>
-          <text class="v2-sh-order__meta">交易对方：{{ counterpartyHandle(order) }}</text>
-          <text class="v2-sh-order__meta">下单时间：{{ formatDateTime(order.createdAt) }}</text>
-          <text v-if="order.escrowReleased" class="v2-sh-order__meta">担保已放款</text>
-          <text v-if="order.trackingNo" class="v2-sh-order__meta">运单号：{{ order.trackingNo }}</text>
+        <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>加载中…</text></view>
+        <template v-else>
+          <!-- 状态筛选 Tab（对标闲鱼）：全部/待付款/待发货/待收货/已完成/退款中，服务端多轴谓词过滤 -->
+          <scroll-view class="v2-sh-order__quick" scroll-x :show-scrollbar="false">
+            <view class="v2-sh-order__quick-track">
+              <text
+                v-for="tab in ORDER_STATE_TABS"
+                :key="tab.label"
+                class="v2-sh-order__quick-chip"
+                :class="{ 'v2-sh-order__quick-chip--active': orderStateFilter === tab.value }"
+                @tap="setOrderStateFilter(tab.value)"
+              >{{ tab.label }}</text>
+            </view>
+          </scroll-view>
+          <view v-if="visibleOrders.length === 0" class="v2-sh-order__empty-state">
+            <text class="v2-sh-order__empty-state-title">{{ orderStateFilter ? '该状态下暂无订单' : (activeTab === 'BUYER' ? '暂无买入订单' : '暂无卖出订单') }}</text>
+            <text v-if="activeTab === 'BUYER' && !orderStateFilter" class="v2-sh-order__empty-state-hint">去"发现"挑一件心仪的闲置吧</text>
+          </view>
+        <view v-for="order in visibleOrders" :key="order.id" class="v2-sh-order__card v2-sh-order__order-card">
+          <view class="v2-sh-order__order-head">
+            <view class="feige-avatar feige-avatar--sm">{{ counterpartyHandle(order).slice(0, 1).toUpperCase() }}</view>
+            <text class="v2-sh-order__order-peer">{{ counterpartyHandle(order) }}</text>
+            <text class="v2-sh-order__order-state" :class="'v2-sh-order__order-state--' + orderStateToneOf(order.state)">{{ orderStateTextOf(order) }}</text>
+          </view>
+          <!-- 商品行：封面 + 标题快照 + 价格；点按进订单详情（动作按钮在卡底，不冒泡） -->
+          <view class="v2-sh-order__order-goods" @tap="openOrderDetail(order)">
+            <image v-if="orderCoverUrlOf(order)" class="v2-sh-order__order-thumb" :src="orderCoverUrlOf(order)" mode="aspectFill" lazy-load />
+            <view v-else class="v2-sh-order__order-thumb v2-sh-order__order-thumb--ph">
+              <view class="feige-i feige-i-image-gray v2-sh-order__goods-ph-icon" />
+            </view>
+            <view class="v2-sh-order__order-goods-main">
+              <text class="v2-sh-order__order-title">{{ order.listingTitle || '商品信息' }}</text>
+              <text v-if="order.trackingNo" class="v2-sh-order__order-tracking">运单号 {{ order.trackingNo }}</text>
+              <text class="v2-sh-order__order-price feige-price">¥{{ priceYuanMinorOf(order.amountMinor) }}</text>
+            </view>
+          </view>
+          <view class="v2-sh-order__order-foot">
+            <text class="v2-sh-order__order-time">{{ formatDateTime(order.createdAt) }}</text>
+            <text v-if="order.escrowReleased" class="v2-sh-order__order-escrow">担保已放款</text>
+          </view>
+          <!-- 再次购买（闲鱼式终态动作）：拉原商品，在售即进下单视图；非在售如实提示 -->
+          <view v-if="activeTab === 'BUYER' && (order.state === 'COMPLETED' || order.state === 'CLOSED' || order.state === 'REFUNDED')" class="v2-sh-order__order-quick">
+            <text class="v2-sh-order__order-quick-buy" @tap.stop="openOrderListing(order)">再次购买</text>
+          </view>
 
           <!-- 最近一次支付意图（按订单归属展示；契约视图 = PaymentOrder，状态以服务端为准） -->
           <template v-if="paymentOrder && paymentOrder.bizId === order.id">
@@ -195,86 +378,229 @@
             @tap="contactOrderPeer(order)"
           >联系对方</button>
 
+          <view v-if="isRateableOrder(order)" class="v2-sh-order__rating">
+            <text class="v2-sh-order__label">交易评价</text>
+            <text v-if="ratingStateOf(order.id) === 'loading'" class="v2-sh-order__hint">评价状态加载中…</text>
+            <text v-else-if="ratingStateOf(order.id) === 'success'" class="v2-sh-order__ok">已评价</text>
+            <view v-else class="v2-sh-order__rating-form">
+              <text class="v2-sh-order__hint">去评价</text>
+              <view class="v2-sh-order__row">
+                <input v-model.number="ratingFormOf(order.id).score" class="v2-sh-order__input v2-sh-order__rating-input" type="number" placeholder="综合评分 0-100" />
+                <input v-model.number="ratingFormOf(order.id).communication" class="v2-sh-order__input v2-sh-order__rating-input" type="number" placeholder="沟通 0-100" />
+                <input v-model.number="ratingFormOf(order.id).itemAccuracy" class="v2-sh-order__input v2-sh-order__rating-input" type="number" placeholder="描述相符 0-100" />
+                <input v-model.number="ratingFormOf(order.id).handoff" class="v2-sh-order__input v2-sh-order__rating-input" type="number" placeholder="交接履约 0-100" />
+              </view>
+              <textarea v-model="ratingFormOf(order.id).comment" class="v2-sh-order__input v2-sh-order__rating-comment" maxlength="500" placeholder="评价内容（选填，最多500字）" />
+              <button
+                class="v2-sh-order__primary"
+                :disabled="ratingStateOf(order.id) === 'submitting'"
+                @tap="handleRate(order)"
+              >{{ ratingStateOf(order.id) === 'submitting' ? '提交中…' : '提交评价' }}</button>
+              <text v-if="ratingStateOf(order.id) === 'error'" class="v2-sh-order__error">评价失败：{{ ratingErrorOf(order.id) }}</text>
+            </view>
+          </view>
           <text v-if="feedbackOrderId === order.id" :class="actionOk ? 'v2-sh-order__ok' : 'v2-sh-order__error'">{{ feedback }}</text>
         </view>
         <view v-if="ordersMore" class="v2-sh-order__more" @tap="loadMoreOrders">
           {{ ordersLoadingMore ? '正在加载更多…' : '加载更多' }}
         </view>
         <view v-else-if="ordersError" class="v2-sh-order__more v2-sh-order__more--error" @tap="switchTab(activeTab)">{{ ordersError }} · 点击重试</view>
+        </template>
       </template>
     </view>
 
-    <!-- 下单视图：商品摘要 + 下单表单（发现列表点入，或 ?listingId=/?id= 直达） -->
+    <!-- 商品展示 + 下单视图（发现列表点入，或 ?listingId=/?id= 直达）：对标闲鱼详情信息架构 -->
     <view v-else class="v2-sh-order__body">
-      <view v-if="viewingListing" class="v2-sh-order__card">
-        <text class="v2-sh-order__title">{{ viewingListing.title }}</text>
-        <!-- 商品图集：短时效直链就绪即追加；点击全屏预览 -->
-        <view v-if="viewingMediaUrls.length" class="v2-sh-order__gallery">
-          <image
-            v-for="(url, index) in viewingMediaUrls"
-            :key="url"
-            class="v2-sh-order__gallery-image"
-            :src="url"
-            mode="aspectFill"
-            @tap="previewListingMedia(index)"
-          />
+      <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>加载中…</text></view>
+
+      <template v-else>
+        <view v-if="viewingListing" class="v2-sh-order__listing">
+          <!-- 图集轮播：短时效直链就绪即追加；点击全屏预览 -->
+          <view v-if="viewingMediaUrls.length" class="v2-sh-order__gallery">
+            <swiper
+              class="v2-sh-order__gallery-swiper"
+              circular
+              :current="viewingImageIndex"
+              @change="onGalleryChange"
+            >
+              <swiper-item v-for="url in viewingMediaUrls" :key="url">
+                <image
+                  class="v2-sh-order__gallery-image"
+                  :src="url"
+                  mode="aspectFill"
+                  lazy-load
+                  @tap="previewListingMedia(viewingImageIndex)"
+                />
+              </swiper-item>
+            </swiper>
+            <view v-if="viewingMediaUrls.length > 1" class="v2-sh-order__gallery-counter">{{ viewingImageIndex + 1 }}/{{ viewingMediaUrls.length }}</view>
+          </view>
+          <view v-else class="v2-sh-order__gallery v2-sh-order__gallery--ph">
+            <view class="feige-i feige-i-image-gray v2-sh-order__goods-ph-icon" />
+          </view>
+
+          <view class="v2-sh-order__listing-body">
+            <!-- 价格区：价格 + 担保交易标识 + 浏览量（viewCount 为契约字段，缺失即隐藏） -->
+            <view class="v2-sh-order__price-row">
+              <text class="v2-sh-order__price feige-price">¥{{ priceYuanOf(viewingListing) }}</text>
+              <text class="v2-sh-order__trust-badge">担保交易</text>
+              <text v-if="viewCountTextOf(viewingListing)" class="v2-sh-order__views">{{ viewCountTextOf(viewingListing) }}</text>
+            </view>
+            <text class="v2-sh-order__title">{{ viewingListing.title }}</text>
+            <view class="v2-sh-order__goods-tags">
+              <text class="feige-tag">{{ CONDITION_LABELS[viewingListing.conditionLevel ?? ''] ?? '成色未知' }}</text>
+              <text v-if="viewingListing.category" class="feige-tag">{{ viewingListing.category }}</text>
+              <text v-if="wantCountTextOfListing(viewingListing)" class="v2-sh-order__goods-want">{{ wantCountTextOfListing(viewingListing) }}</text>
+            </view>
+
+            <!-- 卖家卡：身份 + 学生认证标识 + 相对发布时间 + 成交/评价概览（#4）；点卡片进卖家橱窗（#3），砍价/验货约时间走 DM（契约 source=LISTING） -->
+            <view class="v2-sh-order__seller" @tap="openSellerProfile">
+              <view class="feige-avatar feige-avatar--sm">{{ (viewingListing.seller?.handle ?? '卖').slice(0, 1).toUpperCase() }}</view>
+              <view class="v2-sh-order__seller-info">
+                <view class="v2-sh-order__seller-name-row">
+                  <text class="v2-sh-order__seller-name">{{ viewingListing.seller?.handle ?? '未知' }}</text>
+                  <text v-if="sellerVerified(viewingListing)" class="v2-sh-order__seller-badge">已认证学生</text>
+                </view>
+                <text v-if="sellerSummaryTextOf()" class="v2-sh-order__seller-meta">{{ sellerSummaryTextOf() }}</text>
+                <text v-else-if="relativeTimeOf(viewingListing.createdAt)" class="v2-sh-order__seller-meta">{{ relativeTimeOf(viewingListing.createdAt) }}发布</text>
+              </view>
+              <button
+                v-if="viewingListing.seller?.authorId"
+                class="v2-sh-order__ghost v2-sh-order__ghost--dm v2-sh-order__seller-contact"
+                @tap.stop="contactListingSeller"
+              >聊一聊</button>
+            </view>
+
+            <view v-if="viewingListing.description" class="v2-sh-order__desc">
+              <text class="v2-sh-order__desc-text">{{ viewingListing.description }}</text>
+            </view>
+
+            <!-- 互动行：想要（#1，Toggle）+ 收藏（#7，默认收藏夹兜底）；自己的商品不出现想要 -->
+            <view v-if="!isViewingOwnListing(viewingListing)" class="v2-sh-order__listing-actions">
+              <view
+                class="v2-sh-order__action-pill"
+                :class="{ 'v2-sh-order__action-pill--active': wantWantedOf(viewingListing) }"
+                @tap="toggleWant"
+              >
+                <text class="v2-sh-order__action-heart">{{ wantWantedOf(viewingListing) ? '❤' : '♡' }}</text>
+                <text>想要<template v-if="wantStates[viewingListing.id]"> · {{ wantStates[viewingListing.id]?.wantCount ?? 0 }}</template></text>
+              </view>
+              <view class="v2-sh-order__action-pill" @tap="favoriteListing">
+                <text class="v2-sh-order__action-heart">☆</text>
+                <text>收藏</text>
+              </view>
+            </view>
+          </view>
         </view>
-        <text class="v2-sh-order__price">{{ formatMoney(viewingListing.priceAmountMinor, viewingListing.currency) }}</text>
-        <text class="v2-sh-order__meta">卖家：{{ viewingListing.seller?.handle ?? '未知' }} · 成色 {{ CONDITION_LABELS[viewingListing.conditionLevel ?? ''] ?? '-' }}</text>
-        <text v-if="viewingListing.description" class="v2-sh-order__meta">{{ viewingListing.description }}</text>
-        <!-- 联系卖家：砍价/验货约时间走 DM（契约 source=LISTING） -->
-        <button
-          v-if="viewingListing.seller?.authorId"
-          class="v2-sh-order__ghost v2-sh-order__ghost--dm"
-          @tap="contactListingSeller"
-        >联系卖家</button>
-      </view>
 
-      <template v-if="!activeOrder">
-        <view class="v2-sh-order__card">
-          <input v-model="pickupAddress" class="v2-sh-order__input" placeholder="自取地点（选填）" />
-          <input v-model="remark" class="v2-sh-order__input" placeholder="给卖家留言（选填）" />
-          <button
-            class="v2-sh-order__primary"
-            :disabled="pendingOrderId !== '' || !viewingListing"
-            @tap="handleCreateOrder"
-          >{{ pendingOrderId !== '' ? '下单中…' : '提交订单' }}</button>
-          <text class="v2-sh-order__hint">下单金额取商品价（amountMinor=商品价），服务端不信任客户端改价。</text>
+        <!-- 商品留言（#6）：时间正序（旧→新），本人留言可删；独立卡片，首屏失败可重试不打断主视图 -->
+        <view v-if="viewingListing" class="v2-sh-order__card">
+          <text class="v2-sh-order__section-title">留言</text>
+          <view v-if="commentsError" class="v2-sh-order__more v2-sh-order__more--error" @tap="loadComments(viewingListing.id)">{{ commentsError }} · 点击重试</view>
+          <view v-else-if="comments.length === 0" class="v2-sh-order__hint">还没有留言，问问成色、价位或约看货时间吧</view>
+          <view v-for="entry in comments" :key="entry.id" class="v2-sh-order__comment">
+            <view class="feige-avatar feige-avatar--sm">{{ (entry.author?.handle ?? '同').slice(0, 1).toUpperCase() }}</view>
+            <view class="v2-sh-order__comment-main">
+              <view class="v2-sh-order__comment-head">
+                <text class="v2-sh-order__comment-author">{{ entry.author?.handle || '同学' }}</text>
+                <text class="v2-sh-order__comment-time">{{ relativeTimeOf(entry.createdAt) }}</text>
+              </view>
+              <text class="v2-sh-order__comment-body">{{ entry.body }}</text>
+            </view>
+            <text v-if="isMyComment(entry)" class="v2-sh-order__comment-del" @tap="removeComment(entry)">删除</text>
+          </view>
+          <view v-if="commentsMore" class="v2-sh-order__more" @tap="loadMoreComments">
+            {{ commentsLoadingMore ? '正在加载…' : '更多留言' }}
+          </view>
+          <view class="v2-sh-order__comment-input-row">
+            <input
+              v-model="commentDraft"
+              class="v2-sh-order__input v2-sh-order__comment-input"
+              placeholder="留言询问成色、价位…"
+              maxlength="500"
+              confirm-type="send"
+              @confirm="submitComment"
+            />
+            <button class="v2-sh-order__search-btn" :disabled="commentPending || !commentDraft.trim()" @tap="submitComment">
+              {{ commentPending ? '发送中…' : '发送' }}
+            </button>
+          </view>
         </view>
-      </template>
 
-      <!-- 已下单：订单状态 + 买家侧动作 -->
-      <view v-else class="v2-sh-order__card">
-        <text class="v2-sh-order__label">订单状态</text>
-        <text class="v2-sh-order__state">{{ STATE_LABELS[activeOrder.state] ?? activeOrder.state }}</text>
-        <text class="v2-sh-order__meta">金额：{{ formatMoney(activeOrder.amountMinor, activeOrder.currency) }}</text>
-        <text v-if="activeOrder.escrowReleased" class="v2-sh-order__meta">担保已放款</text>
+        <!-- 确认订单：金额=商品价（服务端不信任客户端改价），托管担保说明如实呈现 -->
+        <template v-if="!activeOrder">
+          <view v-if="viewingListing" class="v2-sh-order__card v2-sh-order__checkout">
+            <text class="v2-sh-order__section-title">确认订单</text>
+            <view class="v2-sh-order__checkout-summary">
+              <image v-if="coverUrlOf(viewingListing)" class="v2-sh-order__checkout-thumb" :src="coverUrlOf(viewingListing)" mode="aspectFill" />
+              <view v-else class="v2-sh-order__checkout-thumb v2-sh-order__checkout-thumb--ph">
+                <view class="feige-i feige-i-image-gray v2-sh-order__goods-ph-icon" />
+              </view>
+              <view class="v2-sh-order__checkout-info">
+                <text class="v2-sh-order__checkout-name">{{ viewingListing.title }}</text>
+                <text class="v2-sh-order__checkout-condition">{{ CONDITION_LABELS[viewingListing.conditionLevel ?? ''] ?? '成色未知' }}</text>
+              </view>
+              <text class="v2-sh-order__checkout-price feige-price">¥{{ priceYuanOf(viewingListing) }}</text>
+            </view>
+            <input v-model="pickupAddress" class="v2-sh-order__input" placeholder="自取地点（选填，如：宿舍区快递驿站）" />
+            <input v-model="remark" class="v2-sh-order__input" placeholder="给卖家留言（选填，可约定交接时间）" />
+            <view class="v2-sh-order__escrow">
+              <text class="v2-sh-order__escrow-badge">担保交易</text>
+              <text class="v2-sh-order__hint">货款先由平台托管：确认收货且卖家完成放款后，钱才会结算给卖家。</text>
+            </view>
+          </view>
+        </template>
 
-        <button
-          v-if="activeOrder.state === 'AWAITING_PAYMENT'"
-          class="v2-sh-order__primary"
-          :disabled="pendingOrderId !== ''"
-          @tap="handlePay(activeOrder)"
-        >{{ pendingOrderId === activeOrder.id ? '支付发起中…' : '去支付' }}</button>
-        <button
-          v-if="activeOrder.state === 'AWAITING_PAYMENT'"
-          class="v2-sh-order__ghost v2-sh-order__ghost--dm"
-          :disabled="pendingOrderId !== ''"
-          @tap="handleCancel(activeOrder)"
-        >{{ pendingOrderId === activeOrder.id ? '处理中…' : '取消订单' }}</button>
+      <!-- 订单详情：状态头 + 商品卡 + 价格明细 + 订单信息（对标闲鱼 APP 订单详情信息架构） -->
+      <view v-else class="v2-sh-order__card v2-sh-order__order-detail">
+        <view class="v2-sh-order__detail-state">
+          <text class="v2-sh-order__detail-state-text">{{ orderStateTextOf(activeOrder) }}</text>
+          <text v-if="refundAmountTextOf(activeOrder)" class="v2-sh-order__detail-state-money">{{ refundAmountTextOf(activeOrder) }}</text>
+          <text class="v2-sh-order__detail-state-hint">{{ orderStateHintOf(activeOrder.state) }}</text>
+        </view>
+
+        <!-- 商品卡：订单快照（标题冻结 + 封面），点击尝试回商品视图（已下架如实提示） -->
+        <view class="v2-sh-order__order-goods" @tap="openOrderListing(activeOrder)">
+          <image v-if="orderCoverUrlOf(activeOrder)" class="v2-sh-order__order-thumb" :src="orderCoverUrlOf(activeOrder)" mode="aspectFill" lazy-load />
+          <view v-else class="v2-sh-order__order-thumb v2-sh-order__order-thumb--ph">
+            <view class="feige-i feige-i-image-gray v2-sh-order__goods-ph-icon" />
+          </view>
+          <view class="v2-sh-order__order-goods-main">
+            <text class="v2-sh-order__order-title">{{ activeOrder.listingTitle || '商品信息' }}</text>
+            <text v-if="activeOrder.trackingNo" class="v2-sh-order__order-tracking">运单号 {{ activeOrder.trackingNo }}</text>
+            <text class="v2-sh-order__order-price feige-price">¥{{ priceYuanMinorOf(activeOrder.amountMinor) }}</text>
+          </view>
+        </view>
+
+        <view class="v2-sh-order__detail-amount">
+          <text class="v2-sh-order__label">实付款</text>
+          <text class="v2-sh-order__price feige-price">{{ formatMoney(activeOrder.amountMinor, activeOrder.currency) }}</text>
+        </view>
+
+        <view class="v2-sh-order__detail-meta">
+          <view v-if="activeOrder.orderNo" class="v2-sh-order__detail-meta-row">
+            <text class="v2-sh-order__meta">订单编号 {{ activeOrder.orderNo }}</text>
+            <text class="v2-sh-order__detail-copy" @tap="copyOrderNo(activeOrder)">复制</text>
+          </view>
+          <text class="v2-sh-order__meta">下单时间：{{ formatDateTime(activeOrder.createdAt) }}</text>
+          <text v-if="activeOrder.paidAt" class="v2-sh-order__meta">付款时间：{{ formatDateTime(activeOrder.paidAt) }}</text>
+          <text v-if="activeOrder.shippedAt" class="v2-sh-order__meta">发货时间：{{ formatDateTime(activeOrder.shippedAt) }}</text>
+          <text v-if="activeOrder.trackingNo" class="v2-sh-order__meta">运单号：{{ activeOrder.trackingNo }}</text>
+          <text v-if="activeOrder.escrowReleased" class="v2-sh-order__meta">担保已放款</text>
+        </view>
+
+        <!-- 服务保障（对标闲鱼"服务保障"卡）：如实描述我们的担保与仲裁口径 -->
+        <view class="v2-sh-order__detail-guarantee">
+          <text class="v2-sh-order__detail-guarantee-title">服务保障</text>
+          <text class="v2-sh-order__detail-guarantee-body">担保交易：货款由平台托管，确认收货且卖家完成放款后结算给卖家；交易争议可在订单内发起仲裁，由平台介入裁决。</text>
+        </view>
+
         <template v-if="paymentOrder && paymentOrder.bizId === activeOrder.id">
           <text class="v2-sh-order__meta">
             支付意图：{{ PAY_STATUS_LABELS[paymentOrder.status] ?? paymentOrder.status }} · 渠道 {{ PAY_CHANNEL_LABELS[paymentOrder.channel] ?? paymentOrder.channel }} · {{ formatMoney(paymentOrder.amountMinor, paymentOrder.currency) }}
           </text>
           <text v-if="paymentOrder.expiresAt" class="v2-sh-order__meta">支付截止：{{ formatDateTime(paymentOrder.expiresAt) }}</text>
         </template>
-
-        <button
-          v-if="activeOrder.state === 'SHIPPED'"
-          class="v2-sh-order__primary"
-          :disabled="pendingOrderId !== ''"
-          @tap="handleConfirm(activeOrder)"
-        >{{ pendingOrderId === activeOrder.id ? '处理中…' : '确认收货' }}</button>
 
         <!-- 买家退款：与列表卡片同构（理由 + 补充说明） -->
         <view v-if="canRequestRefund(activeOrder)" class="v2-sh-order__actions">
@@ -311,21 +637,77 @@
             {{ pendingOrderId === activeOrder.id ? '处理中…' : '发起仲裁' }}
           </button>
         </view>
+      </view>
+      </template>
 
+      <!-- 订单详情粘性动作栏（对标闲鱼详情底栏）：联系对方在左，各状态主动作在右；
+           表单类（退款/仲裁）留在卡内工作区。买卖视角用"卖家是否是我"裁决 -->
+      <view v-if="activeOrder && view === 'listing'" class="v2-sh-order__detail-bar">
         <button
           v-if="counterpartyId(activeOrder)"
-          class="v2-sh-order__ghost v2-sh-order__ghost--dm"
+          class="v2-sh-order__bar-contact"
           @tap="contactOrderPeer(activeOrder)"
         >联系对方</button>
+        <view class="v2-sh-order__bar-spacer" />
+        <button
+          v-if="activeOrder.state === 'AWAITING_PAYMENT'"
+          class="v2-sh-order__bar-ghost"
+          :disabled="pendingOrderId !== ''"
+          @tap="handleCancel(activeOrder)"
+        >{{ pendingOrderId === activeOrder.id ? '处理中…' : '取消订单' }}</button>
+        <button
+          v-if="activeOrder.state === 'AWAITING_PAYMENT'"
+          class="v2-sh-order__bar-primary"
+          :disabled="pendingOrderId !== ''"
+          @tap="handlePay(activeOrder)"
+        >{{ pendingOrderId === activeOrder.id ? '支付发起中…' : '去支付' }}</button>
+        <button
+          v-if="activeOrder.state === 'SHIPPED'"
+          class="v2-sh-order__bar-primary"
+          :disabled="pendingOrderId !== ''"
+          @tap="handleConfirm(activeOrder)"
+        >{{ pendingOrderId === activeOrder.id ? '处理中…' : '确认收货' }}</button>
+        <button
+          v-if="activeOrder.state === 'CONFIRMED' && isMyOrderSeller(activeOrder)"
+          class="v2-sh-order__bar-primary"
+          :disabled="pendingOrderId !== ''"
+          @tap="handleComplete(activeOrder)"
+        >{{ pendingOrderId === activeOrder.id ? '处理中…' : '完成放款' }}</button>
+        <button
+          v-if="activeOrder.state === 'COMPLETED' || activeOrder.state === 'CLOSED' || activeOrder.state === 'REFUNDED'"
+          class="v2-sh-order__bar-primary"
+          @tap="openOrderListing(activeOrder)"
+        >再次购买</button>
+      </view>
+
+      <!-- 粘性提交栏（移动端边界）：合计 + 立即下单，落在 safe-area 内；下单后随 activeOrder 消失 -->
+      <view v-if="!activeOrder && viewingListing" class="v2-sh-order__checkout-bar">
+        <view class="v2-sh-order__checkout-bar-total">
+          <text class="v2-sh-order__checkout-bar-label">合计</text>
+          <text class="v2-sh-order__checkout-bar-price feige-price">¥{{ priceYuanOf(viewingListing) }}</text>
+        </view>
+        <button
+          class="v2-sh-order__checkout-submit"
+          :disabled="pendingOrderId !== '' || !viewingListing"
+          @tap="handleCreateOrder"
+        >{{ pendingOrderId !== '' ? '下单中…' : '立即下单' }}</button>
       </view>
 
       <view v-if="view === 'listing' && !listingParam" class="v2-sh-order__more" @tap="backToTabs">返回列表</view>
       <text v-if="feedbackOrderId === (activeOrder?.id ?? 'create')" :class="actionOk ? 'v2-sh-order__ok' : 'v2-sh-order__error'">{{ feedback }}</text>
     </view>
+
+    <!-- 闲鱼式中央发布按钮：列表浏览态常驻，直达发布页 -->
+    <view v-if="view === 'tabs'" class="v2-sh-order__fab" @tap="goPublish">
+      <view class="feige-i feige-i-plus-white v2-sh-order__fab-icon" />
+      <text>发布闲置</text>
+    </view>
   </view>
 </template>
 
 <script setup lang="ts">
+import { useFontScale } from '../../shared/theme'
+
 /**
  * V2 平行实现：二手交易页（发现/我买的/我卖的 + 下单视图）。
  * 契约约束：
@@ -340,14 +722,20 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import Taro from '@tarojs/taro'
 import { V2ApiError } from '../../services/api/client'
-import { createDmConversation, getMediaDownloadUrl } from '../../services/api/content'
+import { addFavoriteItem, createDmConversation, createFavoriteFolder, getMediaDownloadUrl, listFavoriteFolders } from '../../services/api/content'
+import { me as fetchCurrentUser } from '../../services/api/identity'
 import {
   TRADE_PATHS,
   cancelSecondhandOrder,
   confirmSecondhandOrder,
+  createListingComment,
   createSecondhandOrder,
+  deleteListingComment,
   getListing,
+  getSellerSummary,
   getSecondhandOrder,
+  getWantState,
+  listListingComments,
   listListings,
   listMyListings,
   listSecondhandOrders,
@@ -357,11 +745,25 @@ import {
   shipSecondhandOrder,
   completeSecondhandOrder,
   paySecondhandOrder,
+  rateSecondhandOrder,
+  listSecondhandOrderRatings,
+  unwantListing,
+  wantListing,
 } from '../../services/api/trade'
-import type { PaymentOrder, SecondhandListing, SecondhandOrder } from '../../services/api/trade'
-import { errorTextOf, formatDateTime, formatMoney, type PagePhase } from '../../pages/shared/page-utils'
+import type { PaymentOrder, SecondhandListing, SecondhandListingComment, SecondhandOrder, SecondhandSellerSummary, SecondhandTransactionRating, SecondhandWantState } from '../../services/api/trade'
+import { errorTextOf, formatDateTime, formatMoney, describePageError, relativeTimeCn, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
+import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
+
+// weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
+const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+// H5 的 tabBar 悬浮在页面视口之上（weapp 原生 tabBar 在页面区外）：粘性栏需抬高一个 tabBar 高度
+const isH5 = process.env.TARO_ENV === 'h5'
+const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 const PAGE_LIMIT = 20
+
+/** 快捷搜索词：校园高频闲置品类，一键填词走既有 keyword 搜索（不发明服务端能力）。 */
+const QUICK_KEYWORDS = ['教材', '自行车', '电动车', '台灯', '数据线', '吹风机', '篮球', '雨伞'] as const
 
 const TABS = [
   { key: 'DISCOVER', label: '发现' },
@@ -373,10 +775,12 @@ type TabKey = (typeof TABS)[number]['key']
 
 const LISTING_STATE_LABELS: Record<string, string> = {
   DRAFT: '草稿',
+  REVIEWING: '审核中',
   ON_SALE: '在售中',
   LOCKED: '交易中',
   SOLD: '已售出',
   REMOVED: '已下架',
+  REJECTED: '审核未通过',
 }
 
 const STATE_LABELS: Record<string, string> = {
@@ -442,6 +846,7 @@ const PAY_CHANNEL_LABELS: Record<string, string> = {
 
 const state = ref<PagePhase>('success')
 const errorText = ref('')
+const errorKind = ref<PageErrorKind>('error')
 const feedback = ref('')
 const actionOk = ref(false)
 const feedbackOrderId = ref('')
@@ -478,6 +883,255 @@ const activeOrder = ref<SecondhandOrder | null>(null)
 const paymentOrder = ref<PaymentOrder | null>(null)
 const pickupAddress = ref('')
 const remark = ref('')
+/** 详情图集轮播的当前页（"n/总数"角标联动）。 */
+const viewingImageIndex = ref(0)
+
+function onGalleryChange(event: { detail?: { current?: number } }): void {
+  viewingImageIndex.value = event?.detail?.current ?? 0
+}
+
+// ---------- 商品互动层（#1 想要 / #7 收藏 / #6 留言 / #4 卖家概览 / #2 编辑入口） ----------
+
+/** 想要状态（按商品 id 缓存）：字段来自契约 SecondhandWantState，拉取失败不占位。 */
+const wantStates = reactive<Record<string, SecondhandWantState>>({})
+const pendingWant = ref(false)
+
+function wantWantedOf(listing: SecondhandListing): boolean {
+  return wantStates[listing.id]?.wanted ?? false
+}
+
+function wantCountTextOfListing(listing: SecondhandListing): string {
+  const count = wantStates[listing.id]?.wantCount ?? listing.wantCount ?? 0
+  return count > 0 ? `${count}人想要` : ''
+}
+
+async function refreshWantState(listingId: string): Promise<void> {
+  try {
+    wantStates[listingId] = await getWantState(listingId)
+  } catch {
+    // 拉不到状态就不渲染计数（按钮点击仍会以服务端裁决为准），不编造"0 人想要"
+    if (!wantStates[listingId]) delete wantStates[listingId]
+  }
+}
+
+/** 想要 Toggle：写动作 skipRetry，409（非在售）/403（自己的商品）如实 toast。 */
+async function toggleWant(): Promise<void> {
+  const listing = viewingListing.value
+  if (!listing || pendingWant.value) return
+  pendingWant.value = true
+  try {
+    const next = wantStates[listing.id]?.wanted
+      ? await unwantListing(listing.id, { skipRetry: true })
+      : await wantListing(listing.id, { skipRetry: true })
+    wantStates[listing.id] = next
+  } catch (cause) {
+    Taro.showToast({ title: errorTextOf(cause, '想要操作失败'), icon: 'none' })
+  } finally {
+    pendingWant.value = false
+  }
+}
+
+const pendingFavorite = ref(false)
+
+/**
+ * 收藏商品（#7）：契约无默认夹语义，沿用内容详情页的兜底口径——取第一个收藏夹，
+ * 没有就建"默认收藏"。重复收藏服务端 409 →"已在收藏夹"如实提示。
+ */
+async function favoriteListing(): Promise<void> {
+  const listing = viewingListing.value
+  if (!listing || pendingFavorite.value) return
+  pendingFavorite.value = true
+  try {
+    const folders = await listFavoriteFolders({ limit: 50 })
+    const folder = folders.items[0] ?? await createFavoriteFolder({ name: '默认收藏' })
+    await addFavoriteItem(folder.id, { targetType: 'LISTING', targetId: listing.id })
+    Taro.showToast({ title: '已收藏', icon: 'success' })
+  } catch (cause) {
+    Taro.showToast({
+      title: cause instanceof V2ApiError && cause.code === 'CONFLICT' ? '已在收藏夹中' : errorTextOf(cause, '收藏失败'),
+      icon: 'none',
+    })
+  } finally {
+    pendingFavorite.value = false
+  }
+}
+
+// ---- 留言（#6）：时间正序（旧→新），最新在底部；只提供本人留言的删除入口 ----
+
+const comments = ref<SecondhandListingComment[]>([])
+const commentsCursor = ref<string | null>(null)
+const commentsMore = ref(false)
+const commentsLoadingMore = ref(false)
+const commentsError = ref('')
+const commentDraft = ref('')
+const commentPending = ref(false)
+/** 当前登录用户 id：仅用于"是否展示删除入口"的本地判断，权限仍由服务端裁决。 */
+const myUserId = ref('')
+
+async function loadMyUserId(): Promise<void> {
+  if (myUserId.value) return
+  try {
+    myUserId.value = (await fetchCurrentUser()).userId
+  } catch {
+    myUserId.value = ''
+  }
+}
+
+function isMyComment(comment: SecondhandListingComment): boolean {
+  return myUserId.value !== '' && comment.author?.authorId === myUserId.value
+}
+
+async function loadComments(listingId: string, cursor?: string): Promise<void> {
+  if (!cursor) commentsError.value = ''
+  try {
+    const page = await listListingComments(listingId, { limit: 20, ...(cursor ? { cursor } : {}) })
+    comments.value = cursor ? [...comments.value, ...page.items] : page.items
+    commentsCursor.value = page.nextCursor
+    commentsMore.value = page.hasMore && page.nextCursor !== null
+  } catch (cause) {
+    if (cursor) commentsError.value = errorTextOf(cause, '留言加载失败')
+    // 首屏留言失败不打断商品主视图：留言区保持空态 + 可重试行
+    else commentsError.value = errorTextOf(cause, '留言加载失败')
+  }
+}
+
+function loadMoreComments(): Promise<void> {
+  const listing = viewingListing.value
+  if (!listing || !commentsCursor.value || commentsLoadingMore.value) return Promise.resolve()
+  commentsLoadingMore.value = true
+  return loadComments(listing.id, commentsCursor.value).finally(() => {
+    commentsLoadingMore.value = false
+  })
+}
+
+async function submitComment(): Promise<void> {
+  const listing = viewingListing.value
+  const body = commentDraft.value.trim()
+  if (!listing || !body || commentPending.value) return
+  commentPending.value = true
+  try {
+    // 匿名留言是契约能力，留言区先以实名为主（作者快照随查看者脱敏），后续可加开关
+    const created = await createListingComment(listing.id, { body, anonymous: false }, { skipRetry: true })
+    commentDraft.value = ''
+    comments.value = [...comments.value, created]
+  } catch (cause) {
+    Taro.showToast({ title: errorTextOf(cause, '留言发表失败'), icon: 'none' })
+  } finally {
+    commentPending.value = false
+  }
+}
+
+async function removeComment(comment: SecondhandListingComment): Promise<void> {
+  if (!isMyComment(comment)) return
+  const confirmed = await Taro.showModal({ title: '删除留言', content: '删除后其他同学将看不到这条留言，确定吗？' })
+  if (!confirmed.confirm) return
+  try {
+    await deleteListingComment(comment.id, { skipRetry: true })
+    comments.value = comments.value.filter((entry) => entry.id !== comment.id)
+  } catch (cause) {
+    Taro.showToast({ title: errorTextOf(cause, '留言删除失败'), icon: 'none' })
+  }
+}
+
+// ---- 卖家概览（#4）与橱窗入口（#3） ----
+
+const sellerSummary = ref<SecondhandSellerSummary | null>(null)
+
+async function loadSellerSummary(listing: SecondhandListing): Promise<void> {
+  sellerSummary.value = null
+  const sellerId = listing.seller?.authorId
+  // 匿名脱敏视图下 authorId 是稳定别名而非真实用户 id，概览必然查不到——不发起请求
+  if (!sellerId || (listing.anonymous && !isViewingOwnListing(listing))) return
+  try {
+    sellerSummary.value = await getSellerSummary(sellerId)
+  } catch {
+    sellerSummary.value = null
+  }
+}
+
+/** 卖家卡概览文案：成交数 + 评分（无评分缺席，不编造）；概览未就绪回落到发布时间。 */
+function sellerSummaryTextOf(): string {
+  const summary = sellerSummary.value
+  if (!summary) return ''
+  const parts: string[] = [`已售出 ${summary.soldCount} 件`]
+  if (typeof summary.ratingAverage === 'number' && summary.ratingCount > 0) {
+    parts.push(`评分 ${summary.ratingAverage}（${summary.ratingCount}条评价）`)
+  }
+  return parts.join(' · ')
+}
+
+function isViewingOwnListing(listing: SecondhandListing): boolean {
+  return myUserId.value !== '' && listing.seller?.authorId === myUserId.value
+}
+
+/** 详情粘性栏视角裁决：完成放款只属于卖家本人（契约 complete 的角色约束）。 */
+function isMyOrderSeller(order: SecondhandOrder): boolean {
+  return myUserId.value !== '' && order.seller?.authorId === myUserId.value
+}
+
+/** 卖家卡点击 → 他人主页橱窗；匿名脱敏视图无真实 userId，不提供入口。 */
+function openSellerProfile(): void {
+  const listing = viewingListing.value
+  if (!listing?.seller?.authorId) return
+  if (listing.anonymous && !isViewingOwnListing(listing)) return
+  void Taro.navigateTo({ url: `/v2/pages/user-profile/index?userId=${listing.seller.authorId}` })
+}
+
+// ---- 编辑入口（#2）：在售商品可进发布页编辑模式（PATCH），审核中/终态不给入口 ----
+
+function editListing(listing: SecondhandListing): void {
+  void Taro.navigateTo({ url: `/v2/pages-trade/listing-publish/index?listingId=${listing.id}` })
+}
+
+// ---------- 发现列表筛选（#5）：分类/成色/价格区间，全部服务端过滤 ----------
+
+const FILTER_CATEGORIES = ['教材教辅', '数码电子', '生活用品', '美妆个护', '服饰鞋包', '运动户外', '乐器', '其他'] as const
+
+const CONDITION_FILTERS = [
+  { value: 'NEW', label: '全新' },
+  { value: 'LIKE_NEW', label: '九成新' },
+  { value: 'GOOD', label: '轻微使用痕迹' },
+  { value: 'FAIR', label: '明显使用痕迹' },
+  { value: 'BROKEN', label: '需要维修' },
+] as const
+
+const filterCategory = ref('')
+const filterCondition = ref('')
+const filterMinPrice = ref('')
+const filterMaxPrice = ref('')
+
+/** 元字符串 → 分（与发布页同一整数字口径）；空串返回 null 表示不筛。 */
+function priceFilterMinorOf(input: string): number | null {
+  const trimmed = input.trim()
+  if (!trimmed) return null
+  if (!/^\d{1,6}(\.\d{1,2})?$/.test(trimmed)) return Number.NaN
+  const [yuanPart, fractionPart = ''] = trimmed.split('.')
+  return Number(yuanPart) * 100 + Number(`${fractionPart}00`.slice(0, 2))
+}
+
+function setCategoryFilter(category: string): void {
+  filterCategory.value = category
+  void searchListings()
+}
+
+function setConditionFilter(condition: string): void {
+  filterCondition.value = condition
+  void searchListings()
+}
+
+function applyPriceFilter(): void {
+  const min = priceFilterMinorOf(filterMinPrice.value)
+  const max = priceFilterMinorOf(filterMaxPrice.value)
+  if (Number.isNaN(min) || Number.isNaN(max)) {
+    Taro.showToast({ title: '价格格式不正确（最多两位小数）', icon: 'none' })
+    return
+  }
+  if (min !== null && max !== null && min > max) {
+    Taro.showToast({ title: '最低价不能高于最高价', icon: 'none' })
+    return
+  }
+  void searchListings()
+}
 
 // 动作表单状态（同一时刻只操作一张卡片）
 const pendingOrderId = ref('')
@@ -488,6 +1142,19 @@ interface RefundFormState { reason: 'NOT_AS_DESCRIBED' | 'DAMAGED' | 'NOT_RECEIV
 const shipForms = reactive<Record<string, ShipFormState>>({})
 const arbForms = reactive<Record<string, ArbFormState>>({})
 const refundForms = reactive<Record<string, RefundFormState>>({})
+type RatingSide = 'BUYER' | 'SELLER'
+type RatingUiState = 'loading' | 'idle' | 'submitting' | 'success' | 'error'
+interface RatingFormState {
+  score: number
+  communication: number
+  itemAccuracy: number
+  handoff: number
+  comment: string
+}
+const ratingForms = reactive<Record<string, RatingFormState>>({})
+const ratingStates = reactive<Record<string, RatingUiState>>({})
+const ratingErrors = reactive<Record<string, string>>({})
+const ratingFacts = reactive<Record<string, SecondhandTransactionRating | undefined>>({})
 function shipFormOf(orderId: string): ShipFormState {
   if (!shipForms[orderId]) shipForms[orderId] = { mode: 'CAMPUS_PICKUP', trackingNo: '', note: '' }
   return shipForms[orderId]
@@ -499,6 +1166,74 @@ function arbFormOf(orderId: string): ArbFormState {
 function refundFormOf(orderId: string): RefundFormState {
   if (!refundForms[orderId]) refundForms[orderId] = { reason: 'CHANGE_MIND', detail: '' }
   return refundForms[orderId]
+}
+
+function ratingSideForView(): RatingSide | null {
+  return activeTab.value === 'BUYER' || activeTab.value === 'SELLER' ? activeTab.value : null
+}
+
+function ratingKey(orderId: string, side = ratingSideForView() ?? 'BUYER'): string {
+  return `${orderId}:${side}`
+}
+
+function ratingFormOf(orderId: string): RatingFormState {
+  const key = ratingKey(orderId)
+  if (!ratingForms[key]) {
+    ratingForms[key] = { score: 0, communication: 0, itemAccuracy: 0, handoff: 0, comment: '' }
+  }
+  return ratingForms[key]
+}
+
+function ratingStateOf(orderId: string): RatingUiState {
+  return ratingStates[ratingKey(orderId)] ?? 'idle'
+}
+
+function ratingErrorOf(orderId: string): string {
+  return ratingErrors[ratingKey(orderId)] ?? ''
+}
+
+function isRateableOrder(order: SecondhandOrder): boolean {
+  return order.state === 'COMPLETED' && ratingSideForView() !== null
+}
+
+/**
+ * 交易评价：仅完成订单允许提交；评分字段在客户端先做边界校验，服务端仍会再次校验。
+ * 评价写入失败保留表单与 error 状态，用户可以修正或重试，不伪造成功。
+ */
+async function handleRate(order: SecondhandOrder): Promise<void> {
+  const side = ratingSideForView()
+  if (side === null || order.state !== 'COMPLETED') return
+  const key = ratingKey(order.id, side)
+  if (ratingStates[key] === 'submitting' || ratingStates[key] === 'success') return
+  const form = ratingFormOf(order.id)
+  const dimensions = [form.score, form.communication, form.itemAccuracy, form.handoff]
+  if (dimensions.some((value) => !Number.isInteger(value) || value < 0 || value > 100)) {
+    ratingStates[key] = 'error'
+    ratingErrors[key] = '评分必须是 0~100 的整数'
+    return
+  }
+  if (form.comment.trim().length > 500) {
+    ratingStates[key] = 'error'
+    ratingErrors[key] = '评价内容最多500字'
+    return
+  }
+  ratingStates[key] = 'submitting'
+  ratingErrors[key] = ''
+  try {
+    const rating = await rateSecondhandOrder(order.id, {
+      score: form.score,
+      communication: form.communication,
+      itemAccuracy: form.itemAccuracy,
+      handoff: form.handoff,
+      ...(form.comment.trim() ? { comment: form.comment.trim() } : {}),
+    }, { skipRetry: true })
+    ratingFacts[key] = rating
+    ratingStates[key] = 'success'
+    setCardFeedback(order.id, true, '评价已提交')
+  } catch (cause) {
+    ratingStates[key] = 'error'
+    ratingErrors[key] = errorTextOf(cause, '评价提交失败，请稍后重试')
+  }
 }
 
 const routerParams = (): Record<string, string | undefined> =>
@@ -516,6 +1251,184 @@ const visibleOrders = computed<SecondhandOrder[]>(() => {
   if (activeTab.value === 'SELLER') return sellerOrders.value
   return []
 })
+
+/** 闲鱼式双列瀑布流：按奇偶交替分列（高度近似均衡，封面比例一致时不严苛）。 */
+const listingColumns = computed<{ left: SecondhandListing[]; right: SecondhandListing[] }>(() => {
+  const left: SecondhandListing[] = []
+  const right: SecondhandListing[] = []
+  listings.value.forEach((item, index) => {
+    (index % 2 === 0 ? left : right).push(item)
+  })
+  return { left, right }
+})
+
+/** minor（分）→ "299" / "299.5" / "299.99"：整数元省略小数，闲鱼式简洁价签。 */
+function priceYuanMinorOf(minor: number): string {
+  const yuan = Math.floor(minor / 100)
+  const cents = minor % 100
+  return cents === 0 ? String(yuan) : `${yuan}.${String(cents).padStart(2, '0')}`
+}
+
+function priceYuanOf(listing: SecondhandListing): string {
+  return priceYuanMinorOf(listing.priceAmountMinor)
+}
+
+/** 订单状态筛选 Tab（对标闲鱼）：value 走契约 state 参数（服务端多轴谓词过滤）。 */
+const ORDER_STATE_TABS = [
+  { value: '', label: '全部' },
+  { value: 'AWAITING_PAYMENT', label: '待付款' },
+  { value: 'PAID', label: '待发货' },
+  { value: 'SHIPPED', label: '待收货' },
+  { value: 'COMPLETED', label: '已完成' },
+  { value: 'REFUND_REQUESTED', label: '退款中' },
+] as const
+const orderStateFilter = ref('')
+
+function setOrderStateFilter(value: string): void {
+  orderStateFilter.value = value
+  // 当前就在买卖 Tab 上：原位重拉（游标归零，过滤口径切换）
+  void switchTab(activeTab.value)
+}
+
+/** 订单状态 → 详情头副文案（如实描述当前阶段，不承诺平台外的赔付口径）。 */
+const ORDER_STATE_META: Record<string, { hint: string; tone: 'warn' | 'info' | 'success' | 'danger' | 'neutral' }> = {
+  CREATED: { hint: '订单创建中', tone: 'neutral' },
+  AWAITING_PAYMENT: { hint: '请尽快完成支付，超时未付订单将自动关闭', tone: 'warn' },
+  PAID: { hint: '已托管担保，卖家将尽快发货或与你约定交接', tone: 'info' },
+  SHIPPED: { hint: '商品已交付，请确认无误后确认收货', tone: 'info' },
+  CONFIRMED: { hint: '已确认收货，等待卖家完成放款', tone: 'info' },
+  REFUND_REQUESTED: { hint: '退款处理中，如需平台裁决可发起仲裁', tone: 'danger' },
+  REFUNDED: { hint: '货款已退回', tone: 'neutral' },
+  COMPLETED: { hint: '交易完成，担保已放款', tone: 'success' },
+  CLOSED: { hint: '订单已关闭，商品已回架', tone: 'neutral' },
+}
+
+function orderStateToneOf(state: string): string {
+  return ORDER_STATE_META[state]?.tone ?? 'neutral'
+}
+
+function orderStateHintOf(state: string): string {
+  return ORDER_STATE_META[state]?.hint ?? ''
+}
+
+/**
+ * 口语化状态行（对标闲鱼："交易成功/交易关闭，有退款/等待见面交易"）：
+ * 派生状态 + 退款事实（refundId）+ 交付方式（发货后可知）共同决定，不发明状态。
+ */
+function orderStateTextOf(order: SecondhandOrder): string {
+  if (order.state === 'COMPLETED') return '交易成功'
+  if (order.state === 'REFUNDED') return '交易关闭，有退款'
+  if (order.state === 'CLOSED') return order.refundId !== undefined ? '交易关闭，有退款' : '交易关闭'
+  if (order.state === 'SHIPPED') {
+    return order.deliveryMode === 'IN_PERSON' || order.deliveryMode === 'CAMPUS_PICKUP'
+      ? '等待见面交易'
+      : '已发货，待确认收货'
+  }
+  if (order.state === 'CONFIRMED') return '已确认，待放款'
+  if (order.state === 'PAID') return '已付款，待发货'
+  if (order.state === 'AWAITING_PAYMENT') return '待付款'
+  if (order.state === 'REFUND_REQUESTED') return '退款处理中'
+  return STATE_LABELS[order.state] ?? order.state
+}
+
+/** 详情头退款金额行（对标闲鱼"¥x 退款已从担保账户退回"）：仅在确有退款事实时出现。 */
+function refundAmountTextOf(order: SecondhandOrder): string {
+  return typeof order.refundAmountMinor === 'number' && order.refundAmountMinor > 0
+    ? `¥${priceYuanMinorOf(order.refundAmountMinor)}退款已从担保账户退回`
+    : ''
+}
+
+/** 商品图集数量：卡片右下"N图"角标（>1 才展示）。 */
+function imageCountOf(listing: SecondhandListing): number {
+  return listing.mediaIds?.length ?? 0
+}
+
+/** 卖家学生认证外显：AuthorSnapshotPublic.verification 的 VERIFIED 才展示徽标。 */
+function sellerVerified(listing: SecondhandListing): boolean {
+  return listing.seller?.verification === 'VERIFIED'
+}
+
+/** 浏览量文案：契约 viewCount 存在且 >0 才展示（"N浏览"），缺失即隐藏不编造。 */
+function viewCountTextOf(listing: SecondhandListing): string {
+  return typeof listing.viewCount === 'number' && listing.viewCount > 0 ? `${listing.viewCount}浏览` : ''
+}
+
+/** 相对发布时间（复用全局 Threads 式中文口径），无法解析返回空串。 */
+function relativeTimeOf(iso: string | undefined): string {
+  return relativeTimeCn(iso)
+}
+
+function clearKeyword(): void {
+  keyword.value = ''
+  void searchListings()
+}
+
+function quickSearch(word: string): void {
+  keyword.value = word
+  void searchListings()
+}
+
+/** 订单卡封面直链：与商品图集同一 mediaId 键空间缓存；coverMediaId 缺席（软删/无图）= 灰底占位。 */
+function orderCoverUrlOf(order: SecondhandOrder): string {
+  const coverId = order.coverMediaId
+  const cached = coverId ? listingMedia[coverId] : undefined
+  return cached && !cached.failed ? cached.url : ''
+}
+
+async function ensureOrderCover(order: SecondhandOrder): Promise<void> {
+  const coverId = order.coverMediaId
+  if (!coverId || listingMedia[coverId]) return
+  listingMedia[coverId] = { url: '', failed: false }
+  try {
+    const download = await getMediaDownloadUrl(coverId)
+    if (listingMedia[coverId]) listingMedia[coverId].url = download.url
+  } catch {
+    // 取链失败按"无图"呈现，不因封面挂掉整卡
+    if (listingMedia[coverId]) listingMedia[coverId].failed = true
+  }
+}
+
+/** 点订单卡 → 订单详情视图（activeOrder 复用既有动作机件；封面直链与我的 id 异步就绪）。 */
+function openOrderDetail(order: SecondhandOrder): void {
+  activeOrder.value = order
+  viewingListing.value = null
+  viewingImageIndex.value = 0
+  view.value = 'listing'
+  state.value = 'success'
+  void ensureOrderCover(order)
+  void loadMyUserId()
+}
+
+/** 详情商品卡/再次购买 → 拉商品并切到商品视图（已下架/无权时如实提示，订单信息仍完整可看）。 */
+async function openOrderListing(order: SecondhandOrder): Promise<void> {
+  if (state.value === 'loading') return
+  try {
+    const listing = await getListing(order.listingId)
+    // 换商品清掉上一家的下单留言/自取地点
+    if (viewingListing.value?.id !== listing.id) {
+      pickupAddress.value = ''
+      remark.value = ''
+    }
+    viewingListing.value = listing
+    activeOrder.value = null
+    viewingImageIndex.value = 0
+    view.value = 'listing'
+    void ensureListingMedia(listing)
+    loadListingInteractions(listing)
+  } catch {
+    Taro.showToast({ title: '商品已下架或当前不可查看', icon: 'none' })
+  }
+}
+
+function copyOrderNo(order: SecondhandOrder): void {
+  if (!order.orderNo) return
+  void Taro.setClipboardData?.({ data: order.orderNo })
+  Taro.showToast({ title: '订单编号已复制', icon: 'none' })
+}
+
+function goPublish(): void {
+  void Taro.navigateTo?.({ url: '/v2/pages-trade/listing-publish/index' })
+}
 
 /**
  * 已支付未发货才展示直接退款；已发货后服务端只认仲裁（TRADE_ALREADY_SHIPPED），
@@ -535,11 +1448,15 @@ function canOpenArbitration(order: SecondhandOrder): boolean {
   return order.state === 'SHIPPED' || order.state === 'REFUND_REQUESTED' || order.state === 'CONFIRMED'
 }
 
-/** 交易对方快照 id：买家看卖家、卖家看买家；快照缺失/脱敏时返回空（不提供 DM 入口）。 */
+/** 交易对方快照 id：买家看卖家、卖家看买家；详情视图以"非我一方"为准（我的 id 未就绪时回落卖家）。
+ *  快照缺失/脱敏时不提供 DM 入口。 */
 function counterpartyId(order: SecondhandOrder): string {
-  const peer = view.value === 'listing'
-    ? (activeTab.value === 'SELLER' ? order.buyer : order.seller)
-    : (activeTab.value === 'BUYER' ? order.seller : order.buyer)
+  if (view.value === 'listing') {
+    const sellerIsMe = myUserId.value !== '' && order.seller?.authorId === myUserId.value
+    const peer = sellerIsMe ? order.buyer : order.seller
+    return peer && !peer.masked && !peer.disabled ? peer.authorId : ''
+  }
+  const peer = activeTab.value === 'BUYER' ? order.seller : order.buyer
   return peer && !peer.masked && !peer.disabled ? peer.authorId : ''
 }
 
@@ -600,7 +1517,16 @@ async function loadDiscover(): Promise<void> {
   listingsError.value = ''
   try {
     const trimmed = keyword.value.trim()
-    const page = await listListings({ limit: PAGE_LIMIT, ...(trimmed ? { keyword: trimmed } : {}) })
+    const minMinor = priceFilterMinorOf(filterMinPrice.value)
+    const maxMinor = priceFilterMinorOf(filterMaxPrice.value)
+    const page = await listListings({
+      limit: PAGE_LIMIT,
+      ...(trimmed ? { keyword: trimmed } : {}),
+      ...(filterCategory.value ? { category: filterCategory.value } : {}),
+      ...(filterCondition.value ? { conditionLevel: filterCondition.value as SecondhandListing['conditionLevel'] } : {}),
+      ...(minMinor !== null && !Number.isNaN(minMinor) ? { minPriceMinor: minMinor } : {}),
+      ...(maxMinor !== null && !Number.isNaN(maxMinor) ? { maxPriceMinor: maxMinor } : {}),
+    })
     if (generation !== viewGeneration) return
     listings.value = page.items
     listingsCursor.value = page.nextCursor
@@ -610,7 +1536,9 @@ async function loadDiscover(): Promise<void> {
   } catch (cause) {
     if (generation !== viewGeneration) return
     // 发现列表接口失败时如实展示错误（后端未就绪/网关异常都直接可见），不伪装成空列表
-    errorText.value = errorTextOf(cause, '在售商品加载失败')
+    const info = describePageError(cause, '在售商品加载失败')
+    errorText.value = info.text
+    errorKind.value = info.kind
     state.value = 'error'
   }
 }
@@ -653,20 +1581,26 @@ async function loadOrders(role: 'BUYER' | 'SELLER', cursor?: string): Promise<vo
   }
   ordersError.value = ''
   try {
-    const page = await listSecondhandOrders({ role, limit: PAGE_LIMIT, ...(cursor ? { cursor } : {}) })
+    const page = await listSecondhandOrders({ role, limit: PAGE_LIMIT,
+      ...(cursor ? { cursor } : {}),
+      ...(orderStateFilter.value ? { state: orderStateFilter.value as SecondhandOrder['state'] } : {}) })
     if (generation !== viewGeneration) return
     if (role === 'BUYER') buyerOrders.value = cursor ? [...buyerOrders.value, ...page.items] : page.items
     else sellerOrders.value = cursor ? [...sellerOrders.value, ...page.items] : page.items
     ordersCursor.value = page.nextCursor
     ordersMore.value = page.hasMore && page.nextCursor !== null
     state.value = 'success'
+    for (const order of page.items) void ensureOrderCover(order)
+    await loadRatingsForOrders(page.items, role, generation)
   } catch (cause) {
     if (generation !== viewGeneration) return
     if (cursor) {
       // 游标加载失败：行内可重试，不把已渲染的列表整个翻成 error 态
       ordersError.value = errorTextOf(cause, '加载更多失败')
     } else {
-      errorText.value = errorTextOf(cause, '订单加载失败')
+      const info = describePageError(cause, '订单加载失败')
+      errorText.value = info.text
+      errorKind.value = info.kind
       state.value = 'error'
     }
   }
@@ -679,6 +1613,25 @@ function loadMoreOrders(): Promise<void> {
   return loadOrders(role, ordersCursor.value).finally(() => {
     ordersLoadingMore.value = false
   })
+}
+
+async function loadRatingsForOrders(orders: SecondhandOrder[], side: RatingSide, generation: number): Promise<void> {
+  await Promise.all(orders.filter((order) => order.state === 'COMPLETED').map(async (order) => {
+    const key = ratingKey(order.id, side)
+    ratingStates[key] = 'loading'
+    ratingErrors[key] = ''
+    try {
+      const ratings = await listSecondhandOrderRatings(order.id, { skipCache: true }) ?? []
+      if (generation !== viewGeneration) return
+      const ownRating = ratings.find((rating) => rating.side === side)
+      if (ownRating) ratingFacts[key] = ownRating
+      ratingStates[key] = ownRating ? 'success' : 'idle'
+    } catch (cause) {
+      if (generation !== viewGeneration) return
+      ratingStates[key] = 'error'
+      ratingErrors[key] = errorTextOf(cause, '评价状态加载失败，请重试')
+    }
+  }))
 }
 
 async function loadMine(cursor?: string): Promise<void> {
@@ -700,7 +1653,9 @@ async function loadMine(cursor?: string): Promise<void> {
     if (cursor) {
       mineError.value = errorTextOf(cause, '加载更多失败')
     } else {
-      errorText.value = errorTextOf(cause, '我的商品加载失败')
+      const info = describePageError(cause, '我的商品加载失败')
+      errorText.value = info.text
+      errorKind.value = info.kind
       state.value = 'error'
     }
   }
@@ -798,12 +1753,30 @@ function switchTab(tab: TabKey): Promise<void> {
   return loadOrders(tab)
 }
 
+/** 进入商品视图时加载互动层事实（想要/留言/卖家概览/我的 id），各自独立失败不打断主视图。 */
+function loadListingInteractions(listing: SecondhandListing): void {
+  void refreshWantState(listing.id)
+  comments.value = []
+  commentsCursor.value = null
+  commentsMore.value = false
+  commentsError.value = ''
+  void loadComments(listing.id)
+  void loadMyUserId().then(() => loadSellerSummary(listing))
+}
+
 async function openListing(listing: SecondhandListing): Promise<void> {
+  // 换商品时清掉上一家的下单留言/自取地点，避免误带给错误卖家
+  if (viewingListing.value?.id !== listing.id) {
+    pickupAddress.value = ''
+    remark.value = ''
+  }
   viewingListing.value = listing
   activeOrder.value = null
+  viewingImageIndex.value = 0
   view.value = 'listing'
   state.value = 'success'
   void ensureListingMedia(listing)
+  loadListingInteractions(listing)
 }
 
 async function loadListing(listingId: string): Promise<void> {
@@ -813,9 +1786,11 @@ async function loadListing(listingId: string): Promise<void> {
     const listing = await getListing(listingId)
     viewingListing.value = listing
     activeOrder.value = null
+    viewingImageIndex.value = 0
     view.value = 'listing'
     state.value = 'success'
     void ensureListingMedia(listing)
+    loadListingInteractions(listing)
   } catch (listingCause) {
     // ?id= 历史上也可能承载订单 id：商品查不到（404）时按订单详情兜底，两者都失败才是"不存在"。
     if (!(listingCause instanceof V2ApiError) || listingCause.httpStatus !== 404) {
@@ -826,8 +1801,10 @@ async function loadListing(listingId: string): Promise<void> {
     try {
       activeOrder.value = await getSecondhandOrder(listingId)
       viewingListing.value = null
+      viewingImageIndex.value = 0
       view.value = 'listing'
       state.value = 'success'
+      void ensureOrderCover(activeOrder.value)
     } catch (orderCause) {
       errorText.value = errorTextOf(orderCause, '商品不存在或已下架')
       state.value = orderCause instanceof V2ApiError && orderCause.httpStatus === 404 ? 'empty' : 'error'
@@ -852,11 +1829,47 @@ async function load(): Promise<void> {
     await loadListing(listingParam.value)
     return
   }
+  // 从聊天/支付等页面返回时：详情/下单视图原位刷新数据，不得把用户踢回 Tab 列表
+  if (view.value === 'listing') {
+    if (viewingListing.value) {
+      const listingId = viewingListing.value.id
+      try {
+        const fresh = await getListing(listingId)
+        if (view.value === 'listing' && viewingListing.value?.id === listingId) {
+          viewingListing.value = fresh
+          void ensureListingMedia(fresh)
+        }
+      } catch {
+        // 刷新失败（商品恰被下架等）保留本地视图，用户仍可返回列表
+      }
+      return
+    }
+    if (activeOrder.value) {
+      const orderId = activeOrder.value.id
+      try {
+        const fresh = await getSecondhandOrder(orderId)
+        if (view.value === 'listing' && activeOrder.value?.id === orderId) replaceOrder(fresh)
+      } catch {
+        // 同上：保留本地视图
+      }
+      return
+    }
+  }
+  // ?tab= 直达（profile「我的二手」入口）：只在首次加载生效——用户手动切 Tab 后返回页面不得被拉回
+  if (!didApplyInitialTab) {
+    didApplyInitialTab = true
+    const wanted = routerParams().tab
+    if (wanted === 'DISCOVER' || wanted === 'BUYER' || wanted === 'SELLER' || wanted === 'MINE') {
+      activeTab.value = wanted
+    }
+  }
   view.value = 'tabs'
   if (activeTab.value === 'DISCOVER') await loadDiscover()
   else if (activeTab.value === 'MINE') await loadMine()
   else await loadOrders(activeTab.value)
 }
+
+let didApplyInitialTab = false
 
 // ---------- 动作 ----------
 
@@ -874,6 +1887,7 @@ async function handleCreateOrder(): Promise<void> {
       ...(remark.value.trim() ? { remark: remark.value.trim() } : {}),
     }, { skipRetry: true })
     setCardFeedback(activeOrder.value.id, true, '订单已创建')
+    void ensureOrderCover(activeOrder.value)
     state.value = 'success'
   } catch (cause) {
     setCardFeedback('create', false, cause instanceof V2ApiError && cause.code === 'CONFLICT'
@@ -1132,7 +2146,67 @@ defineExpose({
   contactListingSeller,
   coverUrlOf,
   viewingMediaUrls,
+  viewingImageIndex,
+  onGalleryChange,
   previewListingMedia,
+  priceYuanOf,
+  imageCountOf,
+  sellerVerified,
+  viewCountTextOf,
+  relativeTimeOf,
+  QUICK_KEYWORDS,
+  clearKeyword,
+  quickSearch,
+  orderCoverUrlOf,
+  ensureOrderCover,
+  openOrderDetail,
+  openOrderListing,
+  copyOrderNo,
+  orderStateToneOf,
+  orderStateHintOf,
+  orderStateTextOf,
+  refundAmountTextOf,
+  priceYuanMinorOf,
+  ORDER_STATE_TABS,
+  orderStateFilter,
+  setOrderStateFilter,
+  wantStates,
+  wantWantedOf,
+  wantCountTextOfListing,
+  toggleWant,
+  pendingWant,
+  refreshWantState,
+  favoriteListing,
+  pendingFavorite,
+  comments,
+  commentsMore,
+  commentsLoadingMore,
+  commentsError,
+  commentDraft,
+  commentPending,
+  loadComments,
+  loadMoreComments,
+  submitComment,
+  removeComment,
+  isMyComment,
+  myUserId,
+  sellerSummary,
+  loadSellerSummary,
+  sellerSummaryTextOf,
+  isViewingOwnListing,
+  isMyOrderSeller,
+  openSellerProfile,
+  editListing,
+  FILTER_CATEGORIES,
+  CONDITION_FILTERS,
+  filterCategory,
+  filterCondition,
+  filterMinPrice,
+  filterMaxPrice,
+  priceFilterMinorOf,
+  setCategoryFilter,
+  setConditionFilter,
+  applyPriceFilter,
   load,
   loadDiscover,
   searchListings,
@@ -1149,6 +2223,11 @@ defineExpose({
   handleShip,
   handleComplete,
   handleArbitration,
+  ratingFormOf,
+  ratingStateOf,
+  ratingErrorOf,
+  isRateableOrder,
+  handleRate,
   TRADE_PATHS,
 })
 
@@ -1172,79 +2251,525 @@ Taro.usePullDownRefresh(() => {
     void Taro.stopPullDownRefresh()
   })
 })
+
+// 触底自动加载（对标闲鱼无限滚动）：按当前视图分发到对应游标；按钮保留作兜底
+Taro.useReachBottom(() => {
+  if (view.value !== 'tabs' || state.value !== 'success') return
+  if (activeTab.value === 'DISCOVER' && listingsMore.value && !listingsLoadingMore.value) {
+    void loadMoreListings()
+  } else if ((activeTab.value === 'BUYER' || activeTab.value === 'SELLER') && ordersMore.value && !ordersLoadingMore.value) {
+    void loadMoreOrders()
+  } else if (activeTab.value === 'MINE' && mineMore.value && !mineLoadingMore.value) {
+    void loadMoreMine()
+  }
+})
 </script>
 
 <style lang="scss">
 .v2-sh-order {
   min-height: 100vh;
-  background: #f5f6fa;
-  padding: 32rpx;
+  background: var(--feige-bg);
+  padding: 28rpx;
+  padding-bottom: calc(240rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 
-  &__phase { padding: 120rpx 0; text-align: center; color: #666; &--error { color: #d03050; } }
+  &__empty-glyph { width: 48rpx; height: 48rpx; opacity: 0.8; }
+  &__retry { margin: 8rpx auto 0; width: 240rpx; }
   &__body { display: flex; flex-direction: column; gap: 24rpx; }
-  &__tabs { display: flex; gap: 16rpx; }
+  &__tabs {
+    display: flex; gap: 6rpx; padding: 6rpx;
+    background: var(--feige-surface-muted); border-radius: var(--feige-radius-full);
+  }
   &__tab {
-    flex: 1; text-align: center; padding: 16rpx 0; border-radius: 12rpx;
-    background: #fff; font-size: 28rpx; color: #4e5969; border: 2rpx solid #e5e6eb;
-    &--active { background: #4f46e5; border-color: #4f46e5; color: #fff; }
+    flex: 1; text-align: center; padding: 16rpx 0; border-radius: var(--feige-radius-full);
+    font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary);
+    transition: color 120ms ease, background-color 120ms ease;
+    &--active { background: var(--feige-surface); color: var(--feige-primary); box-shadow: 0 2rpx 8rpx rgba(16, 24, 40, 0.08); }
   }
   &__search { display: flex; gap: 16rpx; }
+  &__field {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 12rpx;
+    height: 76rpx;
+    padding: 0 26rpx;
+    background: var(--feige-surface);
+    border: 1rpx solid var(--feige-border);
+    border-radius: var(--feige-radius-full);
+  }
+  &__search-glyph { width: 30rpx; height: 30rpx; }
+  &__search-input { flex: 1; height: 76rpx; font-size: calc(27rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
   &__search-btn {
-    width: 160rpx; height: 80rpx; line-height: 80rpx; padding: 0;
-    background: #4f46e5; color: #fff; border-radius: 12rpx; font-size: 26rpx;
-    &[disabled] { opacity: 0.5; }
+    width: 140rpx; height: 76rpx; line-height: 76rpx; padding: 0;
+    background: var(--feige-text); color: var(--feige-bg);
+    border: 0; border-radius: var(--feige-radius-full); font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    &::after { border: 0; }
+    &[disabled] { opacity: 0.45; }
+  }
+  &__search-clear {
+    flex-shrink: 0; width: 44rpx; height: 44rpx; line-height: 40rpx; text-align: center;
+    border-radius: var(--feige-radius-full); background: var(--feige-surface-muted);
+    color: var(--feige-text-tertiary); font-size: calc(26rpx * var(--feige-font-scale, 1));
+  }
+  /* 快捷搜索：横向滚动品类词 */
+  &__quick { width: 100%; white-space: nowrap; }
+  &__quick-track { display: inline-flex; gap: 12rpx; padding: 2rpx; }
+  &__quick-chip {
+    display: inline-block; padding: 10rpx 28rpx; border-radius: var(--feige-radius-full);
+    background: var(--feige-surface); border: 1rpx solid var(--feige-border);
+    color: var(--feige-text-secondary); font-size: calc(24rpx * var(--feige-font-scale, 1));
+    &--active { background: var(--feige-primary-soft); border-color: transparent; color: var(--feige-primary); font-weight: 600; }
+  }
+  /* 闲鱼式双列瀑布流 */
+  &__waterfall { display: flex; gap: 16rpx; align-items: flex-start; }
+  &__col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 16rpx; }
+  /* 首屏骨架：占位卡先给版式 */
+  &__skeleton {
+    background: var(--feige-surface);
+    border: 1rpx solid var(--feige-border);
+    border-radius: var(--feige-radius-lg);
+    overflow: hidden;
+  }
+  &__skeleton-cover {
+    height: 320rpx;
+    background: linear-gradient(100deg, var(--feige-surface-muted) 40%, var(--feige-border) 50%, var(--feige-surface-muted) 60%);
+    background-size: 200% 100%;
+    animation: feige-skeleton-shimmer 1.4s ease infinite;
+  }
+  &__skeleton-body { padding: 18rpx 20rpx 22rpx; display: flex; flex-direction: column; gap: 14rpx; }
+  &__skeleton-line {
+    height: 24rpx; border-radius: 8rpx;
+    background: linear-gradient(100deg, var(--feige-surface-muted) 40%, var(--feige-border) 50%, var(--feige-surface-muted) 60%);
+    background-size: 200% 100%;
+    animation: feige-skeleton-shimmer 1.4s ease infinite;
+    &--short { width: 55%; }
+    &--price { width: 38%; height: 32rpx; }
+  }
+  &__goods {
+    background: var(--feige-surface);
+    border: 1rpx solid var(--feige-border);
+    border-radius: var(--feige-radius-lg);
+    box-shadow: var(--feige-shadow-soft);
+    overflow: hidden;
+    transition: transform 120ms ease;
+    &:active { transform: scale(0.98); }
+  }
+  &__goods-cover { width: 100%; height: 320rpx; background: var(--feige-surface-muted); display: block; }
+  &__goods-cover--ph { display: flex; align-items: center; justify-content: center; }
+  &__goods-ph-icon { width: 56rpx; height: 56rpx; opacity: 0.6; }
+  &__goods-media { position: relative; }
+  &__goods-count {
+    position: absolute; right: 12rpx; bottom: 12rpx;
+    padding: 4rpx 16rpx; border-radius: var(--feige-radius-full);
+    background: rgba(16, 16, 16, 0.55); color: #ffffff;
+    font-size: calc(20rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  &__goods-want {
+    padding: 2rpx 14rpx; border-radius: var(--feige-radius-full);
+    background: var(--feige-danger-bg); color: var(--feige-danger);
+    font-size: calc(20rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  /* 筛选行：价格区间 */
+  &__price-filter { display: flex; align-items: center; gap: 12rpx; }
+  &__price-input {
+    flex: 1; min-width: 0; height: 64rpx; padding: 0 22rpx;
+    background: var(--feige-surface); border: 1rpx solid var(--feige-border); border-radius: var(--feige-radius-full);
+    font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text); box-sizing: border-box;
+  }
+  &__price-sep { color: var(--feige-text-tertiary); font-size: calc(24rpx * var(--feige-font-scale, 1)); }
+  &__price-apply {
+    margin: 0; width: 120rpx; height: 64rpx; line-height: 64rpx; padding: 0;
+    background: var(--feige-surface); border: 1rpx solid var(--feige-border); border-radius: var(--feige-radius-full);
+    color: var(--feige-primary); font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    &::after { border: 0; }
+    &:active { transform: scale(0.96); }
+  }
+  /* 商品互动行：想要 / 收藏 */
+  &__listing-actions { display: flex; gap: 16rpx; }
+  &__action-pill {
+    display: inline-flex; align-items: center; gap: 8rpx;
+    padding: 12rpx 30rpx; border-radius: var(--feige-radius-full);
+    border: 1rpx solid var(--feige-border);
+    color: var(--feige-text-secondary); font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    &:active { transform: scale(0.96); }
+    &--active {
+      background: var(--feige-danger-bg); border-color: transparent; color: var(--feige-danger);
+    }
+  }
+  &__action-heart { font-size: calc(26rpx * var(--feige-font-scale, 1)); }
+  /* 留言区 */
+  &__comment { display: flex; align-items: flex-start; gap: 14rpx; }
+  &__comment .feige-avatar--sm { width: 52rpx; height: 52rpx; font-size: calc(20rpx * var(--feige-font-scale, 1)); flex-shrink: 0; }
+  &__comment-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6rpx; }
+  &__comment-head { display: flex; align-items: baseline; gap: 12rpx; }
+  &__comment-author { font-size: calc(23rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); }
+  &__comment-time { font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__comment-body { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.6; word-break: break-word; }
+  &__comment-del {
+    flex-shrink: 0; font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary);
+    padding: 4rpx 8rpx;
+  }
+  &__comment-input-row { display: flex; gap: 14rpx; align-items: center; margin-top: 4rpx; }
+  &__comment-input { height: 72rpx; border-radius: var(--feige-radius-full); }
+  &__listing-edit { flex: 1; }
+  &__goods-body { padding: 18rpx 20rpx 20rpx; display: flex; flex-direction: column; gap: 12rpx; }
+  &__goods-title {
+    font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); line-height: 1.45;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+  }
+  &__goods-tags { display: flex; flex-wrap: wrap; gap: 8rpx; }
+  &__goods-price { font-size: calc(34rpx * var(--feige-font-scale, 1)); line-height: 1.1; }
+  &__goods-seller { display: flex; align-items: center; gap: 10rpx; min-width: 0; }
+  &__goods-seller .feige-avatar--sm { width: 36rpx; height: 36rpx; font-size: calc(16rpx * var(--feige-font-scale, 1)); }
+  &__goods-seller-name {
+    font-size: calc(21rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  /* 闲鱼式中央发布按钮 */
+  &__fab {
+    position: fixed;
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: calc(40rpx + env(safe-area-inset-bottom));
+    z-index: 30;
+    display: inline-flex;
+    align-items: center;
+    gap: 10rpx;
+    height: 88rpx;
+    padding: 0 48rpx;
+    background: var(--feige-text);
+    color: var(--feige-bg);
+    border-radius: var(--feige-radius-full);
+    font-size: calc(29rpx * var(--feige-font-scale, 1));
+    font-weight: 700;
+    text { color: #ffffff; }
+    &:active { transform: translateX(-50%) scale(0.96); }
+  }
+  &__fab-icon { width: 30rpx; height: 30rpx; }
+  &__input {
+    flex: 1; height: 80rpx; padding: 0 28rpx;
+    background: var(--feige-surface);
+    border: 1rpx solid var(--feige-border); border-radius: var(--feige-radius-md);
+    font-size: calc(27rpx * var(--feige-font-scale, 1)); box-sizing: border-box; color: var(--feige-text);
   }
   &__card {
-    background: #fff; border-radius: 16rpx; padding: 32rpx;
-    display: flex; flex-direction: column; gap: 16rpx;
+    background: var(--feige-surface);
+    border: 1rpx solid var(--feige-border);
+    border-radius: var(--feige-radius-lg);
+    box-shadow: var(--feige-shadow-soft);
+    padding: 30rpx;
+    display: flex; flex-direction: column; gap: 14rpx;
   }
-  &__listing { position: relative; }
-  &__cover { width: 100%; height: 280rpx; border-radius: 12rpx; background: #f0f1f5; }
-  &__gallery { display: flex; gap: 12rpx; overflow-x: auto; }
-  &__gallery-image { width: 300rpx; height: 300rpx; border-radius: 12rpx; background: #f0f1f5; flex-shrink: 0; }
-  &__title { font-size: 34rpx; font-weight: 700; color: #1f2329; }
-  &__price { font-size: 40rpx; font-weight: 700; color: #d03050; }
-  &__label { font-size: 26rpx; color: #646a73; }
-  &__state { font-size: 36rpx; font-weight: 700; color: #1f2329; }
-  &__meta { font-size: 26rpx; color: #646a73; }
-  &__input {
-    height: 80rpx; padding: 0 24rpx;
-    border: 2rpx solid #e5e6eb; border-radius: 12rpx; font-size: 28rpx; box-sizing: border-box;
+  &__listing { transition: transform 120ms ease; &:active { transform: scale(0.99); } }
+  &__cover { width: 100%; height: 300rpx; border-radius: var(--feige-radius-md); background: var(--feige-surface-muted); }
+  /* 商品展示区：图集轮播 + 价格区 + 卖家卡 + 描述（对标闲鱼详情信息架构） */
+  &__listing {
+    background: var(--feige-surface);
+    border: 1rpx solid var(--feige-border);
+    border-radius: var(--feige-radius-lg);
+    box-shadow: var(--feige-shadow-soft);
+    overflow: hidden;
   }
-  &__row { display: flex; flex-wrap: wrap; gap: 16rpx;
+  &__gallery { position: relative; width: 100%; }
+  &__gallery-swiper { width: 100%; height: 640rpx; }
+  &__gallery-image { width: 100%; height: 640rpx; background: var(--feige-surface-muted); display: block; }
+  &__gallery-counter {
+    position: absolute; right: 20rpx; bottom: 20rpx;
+    padding: 6rpx 20rpx; border-radius: var(--feige-radius-full);
+    background: rgba(16, 16, 16, 0.55); color: #ffffff;
+    font-size: calc(22rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  &__gallery--ph {
+    height: 400rpx; display: flex; align-items: center; justify-content: center;
+    background: var(--feige-surface-muted);
+  }
+  &__listing-body { padding: 26rpx 28rpx 30rpx; display: flex; flex-direction: column; gap: 16rpx; }
+  &__price-row { display: flex; align-items: baseline; gap: 16rpx; flex-wrap: wrap; }
+  &__trust-badge {
+    padding: 4rpx 18rpx; border-radius: var(--feige-radius-full);
+    background: var(--feige-success-bg); color: var(--feige-success);
+    font-size: calc(21rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    align-self: center;
+  }
+  &__views {
+    margin-left: auto;
+    font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary);
+    font-variant-numeric: tabular-nums; align-self: center;
+  }
+  &__seller {
+    display: flex; align-items: center; gap: 16rpx;
+    padding: 20rpx; border-radius: var(--feige-radius-md);
+    background: var(--feige-surface-muted);
+  }
+  &__seller .feige-avatar--sm { width: 64rpx; height: 64rpx; font-size: calc(26rpx * var(--feige-font-scale, 1)); }
+  &__seller-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4rpx; }
+  &__seller-name-row { display: flex; align-items: center; gap: 12rpx; min-width: 0; }
+  &__seller-name {
+    font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  &__seller-badge {
+    flex-shrink: 0; padding: 2rpx 14rpx; border-radius: var(--feige-radius-full);
+    background: var(--feige-primary-soft); color: var(--feige-primary);
+    font-size: calc(19rpx * var(--feige-font-scale, 1)); font-weight: 600;
+  }
+  &__seller-meta { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__seller-contact {
+    margin: 0;
+    flex-shrink: 0;
+    /* H5 的 button 默认撑满可用宽度（weapp 是内容宽）：显式收成内容宽，避免挤扁卖家信息列 */
+    width: auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 64rpx;
+    padding: 0 30rpx;
+  }
+  &__desc {
+    padding-top: 4rpx;
+  }
+  &__desc-text {
+    font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.7;
+    white-space: pre-wrap; word-break: break-word;
+  }
+  /* 确认订单卡 */
+  &__section-title { font-size: calc(29rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__checkout-summary { display: flex; align-items: center; gap: 18rpx; }
+  &__checkout-thumb {
+    width: 128rpx; height: 128rpx; border-radius: var(--feige-radius-md);
+    background: var(--feige-surface-muted); flex-shrink: 0;
+    &--ph { display: flex; align-items: center; justify-content: center; }
+  }
+  &__checkout-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8rpx; }
+  &__checkout-name {
+    font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.45;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+  }
+  &__checkout-condition { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__checkout-price { font-size: calc(32rpx * var(--feige-font-scale, 1)); flex-shrink: 0; }
+  &__escrow { display: flex; align-items: flex-start; gap: 12rpx; }
+  &__escrow-badge {
+    flex-shrink: 0; padding: 4rpx 16rpx; border-radius: var(--feige-radius-full);
+    background: var(--feige-success-bg); color: var(--feige-success);
+    font-size: calc(20rpx * var(--feige-font-scale, 1)); font-weight: 600;
+  }
+  /* 订单卡（对标闲鱼列表卡）：对方行 + 商品行 + 时间/担保行 */
+  /* 订单详情粘性动作栏（对标闲鱼详情底栏）：联系对方在左，主动作在右 */
+  &__detail-bar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 25;
+    display: flex;
+    align-items: center;
+    gap: 16rpx;
+    padding: 16rpx 28rpx calc(16rpx + env(safe-area-inset-bottom));
+    background: var(--feige-surface);
+    border-top: 1rpx solid var(--feige-border);
+    box-shadow: 0 -4rpx 16rpx rgba(0, 0, 0, 0.04);
+  }
+  &__bar-contact {
+    margin: 0; flex-shrink: 0; height: 76rpx; line-height: 76rpx; padding: 0 36rpx;
+    background: var(--feige-primary-soft); color: var(--feige-primary);
+    border: 0; border-radius: var(--feige-radius-full);
+    font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    &::after { border: 0; }
+    &:active { transform: scale(0.97); }
+  }
+  &__bar-spacer { flex: 1; }
+  &__bar-ghost {
+    margin: 0; flex-shrink: 0; height: 76rpx; line-height: 76rpx; padding: 0 36rpx;
+    background: var(--feige-surface); color: var(--feige-text-secondary);
+    border: 1rpx solid var(--feige-border-strong); border-radius: var(--feige-radius-full);
+    font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    &::after { border: 0; }
+    &:active { transform: scale(0.97); }
+    &[disabled] { opacity: 0.45; }
+  }
+  &__bar-primary {
+    margin: 0; flex-shrink: 0; height: 76rpx; line-height: 76rpx; padding: 0 52rpx;
+    background: var(--feige-text); color: var(--feige-bg);
+    border: 0; border-radius: var(--feige-radius-full);
+    font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 700;
+    box-shadow: 0 8rpx 20rpx rgba(79, 70, 229, 0.24);
+    &::after { border: 0; }
+    &:active { transform: scale(0.97); }
+    &[disabled] { opacity: 0.45; }
+  }
+  &__order-card { gap: 18rpx; }
+  &__order-head { display: flex; align-items: center; gap: 12rpx; min-width: 0; }
+  &__order-head .feige-avatar--sm { width: 44rpx; height: 44rpx; font-size: calc(18rpx * var(--feige-font-scale, 1)); }
+  &__order-peer {
+    flex: 1; min-width: 0;
+    font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  &__order-state {
+    flex-shrink: 0; font-size: calc(23rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    &--warn { color: var(--feige-warning); }
+    &--info { color: var(--feige-primary); }
+    &--success { color: var(--feige-success); }
+    &--danger { color: var(--feige-danger); }
+    &--neutral { color: var(--feige-text-tertiary); }
+  }
+  &__order-goods { display: flex; gap: 16rpx; }
+  &__order-thumb {
+    width: 152rpx; height: 152rpx; border-radius: var(--feige-radius-md);
+    background: var(--feige-surface-muted); flex-shrink: 0;
+    &--ph { display: flex; align-items: center; justify-content: center; }
+  }
+  &__order-goods-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8rpx; }
+  &__order-title {
+    font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); line-height: 1.45;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+  }
+  &__order-tracking { font-size: calc(21rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__order-price { margin-top: auto; font-size: calc(30rpx * var(--feige-font-scale, 1)); }
+  &__order-foot { display: flex; align-items: center; justify-content: space-between; gap: 12rpx; }
+  &__order-time { font-size: calc(21rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
+  &__order-escrow { font-size: calc(21rpx * var(--feige-font-scale, 1)); color: var(--feige-success); font-weight: 600; }
+  &__order-quick { display: flex; justify-content: flex-end; }
+  &__order-quick-buy {
+    padding: 8rpx 28rpx; border-radius: var(--feige-radius-full);
+    background: var(--feige-primary-soft); color: var(--feige-primary);
+    font-size: calc(23rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    &:active { transform: scale(0.96); }
+  }
+  /* 订单详情：状态头 + 商品卡 + 价格明细 + 订单信息 */
+  &__order-detail { gap: 20rpx; }
+  &__detail-state {
+    display: flex; flex-direction: column; gap: 6rpx;
+    padding-bottom: 18rpx; border-bottom: 1rpx solid var(--feige-border);
+  }
+  &__detail-state-text { font-size: calc(36rpx * var(--feige-font-scale, 1)); font-weight: 800; color: var(--feige-text); }
+  &__detail-state-hint { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.5; }
+  &__detail-state-money {
+    font-size: calc(25rpx * var(--feige-font-scale, 1));
+    color: var(--feige-danger);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  &__detail-guarantee {
+    display: flex;
+    flex-direction: column;
+    gap: 8rpx;
+    padding: 18rpx 20rpx;
+    border-radius: var(--feige-radius-md);
+    background: var(--feige-surface-muted);
+  }
+  &__detail-guarantee-title { font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__detail-guarantee-body { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.6; }
+  &__detail-amount { display: flex; align-items: baseline; justify-content: space-between; gap: 12rpx; }
+  &__detail-meta {
+    display: flex; flex-direction: column; gap: 8rpx;
+    padding-top: 16rpx; border-top: 1rpx solid var(--feige-border);
+  }
+  &__detail-meta-row { display: flex; align-items: center; justify-content: space-between; gap: 12rpx; }
+  &__detail-copy {
+    flex-shrink: 0; padding: 4rpx 18rpx; border-radius: var(--feige-radius-full);
+    background: var(--feige-primary-soft); color: var(--feige-primary);
+    font-size: calc(21rpx * var(--feige-font-scale, 1)); font-weight: 600;
+  }
+  /* 粘性提交栏（移动端边界）：合计 + 主 CTA，safe-area 内 */
+  &__checkout-bar {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 25;
+    display: flex; align-items: center; gap: 20rpx;
+    padding: 16rpx 28rpx calc(16rpx + env(safe-area-inset-bottom));
+    background: var(--feige-surface);
+    border-top: 1rpx solid var(--feige-border);
+    box-shadow: 0 -4rpx 16rpx rgba(0, 0, 0, 0.04);
+  }
+  &__checkout-bar-total { flex: 1; display: flex; align-items: baseline; gap: 12rpx; min-width: 0; }
+  &__checkout-bar-label { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__checkout-bar-price { font-size: calc(36rpx * var(--feige-font-scale, 1)); }
+  &__checkout-submit {
+    margin: 0; flex-shrink: 0; height: 76rpx; line-height: 76rpx; padding: 0 56rpx;
+    background: var(--feige-text); color: var(--feige-bg);
+    border: 0; border-radius: var(--feige-radius-full);
+    font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700;
+    box-shadow: 0 8rpx 20rpx rgba(79, 70, 229, 0.24);
+    &::after { border: 0; }
+    &:active { transform: scale(0.97); }
+    &[disabled] { opacity: 0.45; }
+  }
+  &__title { font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); line-height: 1.4; }
+  &__price { font-size: calc(40rpx * var(--feige-font-scale, 1)); font-weight: 700; color: #ef4444; font-variant-numeric: tabular-nums; }
+  &__label { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); }
+  &__state { font-size: calc(34rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__meta { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.55; }
+  &__row { display: flex; flex-wrap: wrap; gap: 14rpx;
     &--split { justify-content: space-between; align-items: center; }
   }
   &__state-chip {
-    font-size: 22rpx; color: #8f959e; background: #f2f3f5;
-    border-radius: 999rpx; padding: 4rpx 20rpx;
-    &--on { color: #18a058; background: #e8f7ef; }
+    font-size: calc(22rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); background: var(--feige-surface-muted);
+    border-radius: var(--feige-radius-full); padding: 6rpx 22rpx;
+    &--on { color: var(--feige-success); background: var(--feige-success-bg); }
   }
   &__option {
-    padding: 8rpx 28rpx; border-radius: 999rpx; background: #fff;
-    border: 2rpx solid #e5e6eb; font-size: 26rpx; color: #4e5969;
-    &--active { background: #4f46e5; border-color: #4f46e5; color: #fff; }
+    padding: 12rpx 30rpx; border-radius: var(--feige-radius-full);
+    border: 1rpx solid var(--feige-border); font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); background: var(--feige-surface);
+    transition: color 120ms ease, background-color 120ms ease;
+    &--active { background: var(--feige-primary-soft); border-color: transparent; color: var(--feige-primary); font-weight: 600; }
   }
   &__actions { display: flex; flex-direction: column; gap: 16rpx; }
   &__primary {
-    height: 84rpx; line-height: 84rpx; background: #4f46e5; color: #fff;
-    border-radius: 12rpx; font-size: 30rpx;
-    &[disabled] { opacity: 0.5; }
+    height: 84rpx; line-height: 84rpx; background: var(--feige-text); color: var(--feige-bg);
+    border: 0; border-radius: var(--feige-radius-md); font-size: calc(29rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    box-shadow: 0 8rpx 20rpx rgba(79, 70, 229, 0.24);
+    &::after { border: 0; }
+    &:active { transform: scale(0.98); }
+    &[disabled] { opacity: 0.45; }
   }
   &__ghost {
-    height: 84rpx; line-height: 84rpx; background: #fff; color: #d03050;
-    border: 2rpx solid #d03050; border-radius: 12rpx; font-size: 30rpx;
+    height: 84rpx; line-height: 84rpx; background: var(--feige-danger-bg); color: var(--feige-danger);
+    border: 0; border-radius: var(--feige-radius-md); font-size: calc(29rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    &::after { border: 0; }
     &--dm {
-      color: #4f46e5; border-color: #4f46e5;
+      background: var(--feige-primary-soft); color: var(--feige-primary);
     }
+    &[disabled] { opacity: 0.45; }
   }
-  &__empty { text-align: center; color: #8f959e; font-size: 26rpx; padding: 48rpx 0; background: #fff; border-radius: 16rpx; }
-  &__more { padding: 24rpx 0; text-align: center; color: #8f959e; font-size: 24rpx;
-    &--error { color: #d03050; }
+  &__empty {
+    text-align: center; color: var(--feige-text-tertiary); font-size: calc(26rpx * var(--feige-font-scale, 1)); padding: 56rpx 0;
+    background: var(--feige-surface);
+    border: 1rpx dashed var(--feige-border-strong); border-radius: var(--feige-radius-lg);
   }
-  &__error { font-size: 26rpx; color: #d03050; }
-  &__ok { font-size: 26rpx; color: #18a058; }
-  &__hint { font-size: 24rpx; color: #8f959e; }
-  &__retry { margin-top: 16rpx; }
+  /* 发现页空态：标题 + 引导语，转化去发布 */
+  &__empty-state {
+    display: flex; flex-direction: column; align-items: center; gap: 12rpx;
+    text-align: center; padding: 88rpx 40rpx;
+    background: var(--feige-surface);
+    border: 1rpx dashed var(--feige-border-strong); border-radius: var(--feige-radius-lg);
+  }
+  &__empty-state-title { font-size: calc(29rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text-secondary); }
+  &__empty-state-hint { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.6; }
+  &__more { padding: 26rpx 0; text-align: center; color: var(--feige-text-tertiary); font-size: calc(24rpx * var(--feige-font-scale, 1));
+    &--error { color: var(--feige-danger); }
+  }
+  &__rating { margin-top: 8rpx; padding-top: 24rpx; border-top: 1rpx solid var(--feige-border); gap: 16rpx; display: flex; flex-direction: column; }
+  &__rating-form { display: flex; flex-direction: column; gap: 16rpx; }
+  &__rating-input { flex: 1; min-width: 220rpx; }
+  &__rating-comment { min-height: 120rpx; padding-top: 20rpx; height: auto; line-height: 1.6; }
+  &__error { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
+  &__ok { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-success); }
+  &__hint { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.5; }
+}
+
+@keyframes feige-skeleton-shimmer {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
+
+/* H5：tabBar 悬浮于视口底部，粘性栏需抬到 tabBar 之上（weapp 原生 tabBar 在页面区外，无需偏移） */
+.v2-sh-order--h5 {
+  .v2-sh-order__checkout-bar,
+  .v2-sh-order__detail-bar {
+    bottom: 100rpx;
+  }
 }
 </style>

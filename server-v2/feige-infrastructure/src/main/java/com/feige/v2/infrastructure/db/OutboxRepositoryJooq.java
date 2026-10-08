@@ -169,6 +169,18 @@ public final class OutboxRepositoryJooq implements OutboxRepository {
         return counted == null ? 0L : counted;
     }
 
+    @Override
+    public int purgePublished(Instant olderThan, int limit) {
+        // 只删 PUBLISHED 终态且 published_at 已落（状态机保证两者同现，双谓词防历史脏行）；
+        // DEAD/FAILED 是死信重放与审计的事实行，绝不在此清理。LIMIT 由调用方分批循环。
+        return dsl.deleteFrom(OUTBOX)
+                .where(STATUS.eq(OutboxState.PUBLISHED.name()))
+                .and(PUBLISHED_AT.isNotNull())
+                .and(PUBLISHED_AT.le(utc(olderThan)))
+                .limit(limit)
+                .execute();
+    }
+
     private OutboxEvent map(Record row) {
         String eventId = row.get(EVENT_ID);
         EventKind kind = EventKind.resolve(row.get(EVENT_TYPE), row.get(EVENT_VERSION, int.class));

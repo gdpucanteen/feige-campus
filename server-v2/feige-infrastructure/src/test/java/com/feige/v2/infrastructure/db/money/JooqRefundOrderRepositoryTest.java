@@ -62,6 +62,19 @@ class JooqRefundOrderRepositoryTest {
     }
 
     @Test
+    @DisplayName("insert 撞在途唯一索引（D-B15-004）：并发受理输家落 PAYMENT_STATE_TRANSITION_DENIED")
+    void insertInflightDuplicateDeniesTransition() {
+        db.enqueueDuplicateKey("uk_refund_inflight");
+
+        V2Exception thrown = org.assertj.core.api.Assertions.catchThrowableOfType(
+                () -> repository.insert(newRefund()), V2Exception.class);
+
+        assertThat(thrown.errorCode())
+                .as("与受理层在途闸门同一语义，客户端动作一致（带新幂等键稍后重试）")
+                .isEqualTo(ErrorCode.PAYMENT_STATE_TRANSITION_DENIED);
+    }
+
+    @Test
     @DisplayName("save：状态迁移（REQUESTED→PROCESSING）带版本 CAS，同时推进 attempts")
     void saveAdvancesStateWithCas() {
         RefundOrder refund = newRefund().processing(T0.plusSeconds(5));

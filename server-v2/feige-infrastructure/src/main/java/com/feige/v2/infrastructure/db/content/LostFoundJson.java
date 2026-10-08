@@ -4,9 +4,10 @@ import java.io.IOException;
 import java.time.Instant;
 import java.util.Objects;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 import com.feige.v2.content.domain.LostAndFoundInfo;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
@@ -20,7 +21,7 @@ import com.feige.v2.kernel.id.PublicId;
  */
 final class LostFoundJson {
 
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final JsonMapper MAPPER = new JsonMapper();
 
     private LostFoundJson() {
     }
@@ -43,7 +44,7 @@ final class LostFoundJson {
         JsonNode node;
         try {
             node = MAPPER.readTree(json);
-        } catch (IOException ex) {
+        } catch (JacksonException ex) {
             throw ErrorCode.INTERNAL_ERROR.of("内容 " + contentId + " 的失物招领事实 JSON 损坏，拒绝半解读",
                     ex);
         }

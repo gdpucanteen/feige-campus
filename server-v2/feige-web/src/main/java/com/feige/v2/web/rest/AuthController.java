@@ -224,6 +224,46 @@ public class AuthController {
         return AuthSessionTokensView.of(identity.login(body.toCommand(), V2Requests.context(request)));
     }
 
+    /**
+     * 微信无感登陆（契约 {@code POST /api/v2/auth/wechat/session}，V56，weapp 专用）。
+     *
+     * <p>判定全部在 {@code IdentityApplicationService#wechatSession}：老客（openid 已绑定）
+     * 200 直登；新客未带手机号授权码 409 AUTH_WECHAT_NEED_PHONE（客户端拉起微信手机号授权
+     * 按钮后携 phoneCode + 新 jsCode 重发）；微信渠道未配置 503 fail-closed。
+     */
+    @PostMapping("/wechat/session")
+    public WechatSessionView wechatSession(@RequestBody @jakarta.validation.Valid WechatSessionRequest body,
+                                           HttpServletRequest request) {
+        var outcome = identity.wechatSession(body.toCommand(), V2Requests.context(request));
+        return WechatSessionView.of(outcome);
+    }
+
+    /** 契约 {@code AuthWechatSessionRequest}：phoneCode 仅新客注册时随重发请求携带。 */
+    public record WechatSessionRequest(
+            @NotBlank @Size(max = 512) String jsCode,
+            @Size(max = 512) String phoneCode,
+            @NotBlank @Size(max = 128) String deviceId,
+            @NotBlank @Size(max = 128) String deviceFingerprint) {
+
+        IdentityApplicationService.WechatSessionCommand toCommand() {
+            return new IdentityApplicationService.WechatSessionCommand(
+                    jsCode, phoneCode, deviceId, deviceFingerprint);
+        }
+    }
+
+    /** 契约 {@code AuthWechatSessionResponse}：tokens 形状与账密登录完全一致（平铺）+ state 标记。 */
+    public record WechatSessionView(String accessToken, String refreshToken, String tokenType,
+                                    long expiresInSeconds, String tenantId, long tenantVersion,
+                                    AuthSessionView session, String state) {
+
+        static WechatSessionView of(IdentityApplicationService.WechatSessionResult outcome) {
+            AuthSessionTokensView base = AuthSessionTokensView.of(outcome.login());
+            return new WechatSessionView(base.accessToken(), base.refreshToken(), base.tokenType(),
+                    base.expiresInSeconds(), base.tenantId(), base.tenantVersion(), base.session(),
+                    outcome.state());
+        }
+    }
+
     @PostMapping("/refresh")
     public AuthTokensView refresh(@RequestBody @jakarta.validation.Valid RefreshRequest body,
                                   HttpServletRequest request) {

@@ -1,11 +1,9 @@
 <template>
-  <view class="v2-fav">
-    <view v-if="state === 'loading'" class="v2-fav__phase">加载中…</view>
+  <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
+  <view class="v2-fav feige-page">
+    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>加载中…</text></view>
 
-    <view v-else-if="state === 'error'" class="v2-fav__phase v2-fav__phase--error">
-      <text>{{ errorText }}</text>
-      <button class="v2-fav__retry" @tap="load">重试</button>
-    </view>
+    <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
     <view v-else class="v2-fav__body">
       <!-- 新建收藏夹 -->
@@ -32,9 +30,11 @@
           <view class="v2-fav__folder-main">
             <text class="v2-fav__folder-name">{{ folder.name }}</text>
             <text v-if="folder.isDefault" class="v2-fav__folder-badge">默认</text>
+            <text v-if="folder.visibility === 'PUBLIC'" class="v2-fav__folder-badge">公开</text>
           </view>
           <text class="v2-fav__folder-count">{{ folder.itemCount }} 条内容</text>
           <text class="v2-fav__folder-time">{{ formatDateTime(folder.createdAt) }}</text>
+          <text class="v2-fav__folder-manage" @tap.stop="manageFolder(folder)">管理</text>
         </view>
       </view>
 
@@ -44,29 +44,34 @@
           <text class="v2-fav__items-title">{{ selectedFolder.name }} 的条目</text>
           <text class="v2-fav__items-back" @tap="closeFolder">返回收藏夹</text>
         </view>
-        <view v-if="folderItemsLoading" class="v2-fav__more">条目加载中…</view>
-        <view v-else-if="folderItemsError" class="v2-fav__more v2-fav__more--error" @tap="openFolder(selectedFolder)">{{ folderItemsError }} · 点击重试</view>
+        <view v-if="folderItemsLoading" class="feige-more">条目加载中…</view>
+        <view v-else-if="folderItemsError" class="feige-more feige-more--error" @tap="openFolder(selectedFolder)">{{ folderItemsError }} · 点击重试</view>
         <view v-else-if="folderItems.length === 0" class="v2-fav__empty">该收藏夹还没有条目</view>
         <view v-else class="v2-fav__item-list">
           <view v-for="item in folderItems" :key="item.id" class="v2-fav__item">
-            <text class="v2-fav__item-type">{{ TARGET_TYPE_LABELS[item.targetType] ?? item.targetType }}</text>
-            <text class="v2-fav__item-id">目标：{{ item.targetId }}</text>
-            <text class="v2-fav__item-time">收藏于 {{ formatDateTime(item.createdAt) }}</text>
+            <view class="v2-fav__item-main" @tap="openItem(item)">
+              <text class="v2-fav__item-type">{{ TARGET_TYPE_LABELS[item.targetType] ?? item.targetType }}</text>
+              <text class="v2-fav__item-id">目标：{{ item.targetId }}</text>
+              <text class="v2-fav__item-time">收藏于 {{ formatDateTime(item.createdAt) }}</text>
+            </view>
+            <text class="v2-fav__item-remove" @tap="removeItem(item)">取消收藏</text>
           </view>
         </view>
-        <view v-if="folderItemsLoadingMore" class="v2-fav__more">正在加载更多条目…</view>
-        <view v-else-if="folderItemsHasMore" class="v2-fav__more" @tap="loadMoreItems">加载更多条目</view>
+        <view v-if="folderItemsLoadingMore" class="feige-more">正在加载更多条目…</view>
+        <view v-else-if="folderItemsHasMore" class="feige-more" @tap="loadMoreItems">加载更多条目</view>
       </view>
 
-      <view v-if="loadingMore" class="v2-fav__more">正在加载更多…</view>
-      <view v-else-if="moreError" class="v2-fav__more v2-fav__more--error" @tap="loadMore">{{ moreError }} · 点击重试</view>
-      <view v-else-if="hasMore" class="v2-fav__more" @tap="loadMore">加载更多</view>
-      <view v-else-if="folders.length > 0" class="v2-fav__more v2-fav__more--end">没有更多收藏夹了</view>
+      <view v-if="loadingMore" class="feige-more">正在加载更多…</view>
+      <view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} · 点击重试</view>
+      <view v-else-if="hasMore" class="feige-more" @tap="loadMore">加载更多</view>
+      <view v-else-if="folders.length > 0" class="feige-more feige-more--end">没有更多收藏夹了</view>
     </view>
   </view>
 </template>
 
 <script setup lang="ts">
+import { useFontScale } from '../../shared/theme'
+
 /**
  * V2 平行实现：我的收藏（收藏夹 + 夹内条目）。
  * 契约事实：/api/v2/favorites/folders 列表/新建；/favorites/folders/{id}/items 已有
@@ -75,9 +80,15 @@
  * 摘要字段，页面只渲染类型/ID/时间，不发明摘要；空夹与加载失败都如实展示。
  */
 import { onMounted, ref } from 'vue'
-import { createFavoriteFolder, listFavoriteFolders, listFavoriteItems } from '../../services/api/content'
+import Taro from '@tarojs/taro'
+import { createFavoriteFolder, deleteFavoriteFolder, listFavoriteFolders, listFavoriteItems, removeReaction, updateFavoriteFolder } from '../../services/api/content'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
-import { errorTextOf, formatDateTime, type PagePhase } from '../shared/page-utils'
+import { errorTextOf, formatDateTime, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
+import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
+
+// weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
+const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 type FavoriteFolder = components['schemas']['FavoriteFolder']
 type FavoriteItem = components['schemas']['FavoriteItem']
@@ -92,6 +103,7 @@ const TARGET_TYPE_LABELS: Record<string, string> = {
 
 const state = ref<PagePhase>('loading')
 const errorText = ref('')
+const errorKind = ref<PageErrorKind>('error')
 const folders = ref<FavoriteFolder[]>([])
 const nextCursor = ref<string | null>(null)
 const hasMore = ref(false)
@@ -107,6 +119,9 @@ const folderItemsHasMore = ref(false)
 const folderItemsLoading = ref(false)
 const folderItemsLoadingMore = ref(false)
 const folderItemsError = ref('')
+/** 请求代数守卫（论坛 P1-5）：快速切换文件夹时旧响应不得覆盖新文件夹的列表 */
+const folderGeneration = ref(0)
+const removingItemId = ref('')
 
 async function load(): Promise<void> {
   state.value = 'loading'
@@ -118,7 +133,9 @@ async function load(): Promise<void> {
     hasMore.value = page.hasMore && page.nextCursor !== null
     state.value = folders.value.length > 0 ? 'success' : 'empty'
   } catch (cause) {
-    errorText.value = errorTextOf(cause, '收藏夹加载失败')
+    const info = describePageError(cause, '收藏夹加载失败')
+    errorText.value = info.text
+    errorKind.value = info.kind
     state.value = 'error'
   }
 }
@@ -148,15 +165,18 @@ async function openFolder(folder: FavoriteFolder): Promise<void> {
   folderItemsHasMore.value = false
   folderItemsError.value = ''
   folderItemsLoading.value = true
+  const generation = ++folderGeneration.value
   try {
     const page = await listFavoriteItems(folder.id, { limit: 20 })
+    if (generation !== folderGeneration.value) return
     folderItems.value = page.items
     folderItemsCursor.value = page.nextCursor
     folderItemsHasMore.value = page.hasMore && page.nextCursor !== null
   } catch (cause) {
+    if (generation !== folderGeneration.value) return
     folderItemsError.value = errorTextOf(cause, '收藏条目加载失败')
   } finally {
-    folderItemsLoading.value = false
+    if (generation === folderGeneration.value) folderItemsLoading.value = false
   }
 }
 
@@ -165,15 +185,114 @@ async function loadMoreItems(): Promise<void> {
   if (!folder || !folderItemsCursor.value || folderItemsLoadingMore.value) return
   folderItemsLoadingMore.value = true
   folderItemsError.value = ''
+  const generation = folderGeneration.value
   try {
     const page = await listFavoriteItems(folder.id, { limit: 20, cursor: folderItemsCursor.value })
+    if (generation !== folderGeneration.value) return
     folderItems.value = [...folderItems.value, ...page.items]
     folderItemsCursor.value = page.nextCursor
     folderItemsHasMore.value = page.hasMore && page.nextCursor !== null
   } catch (cause) {
+    if (generation !== folderGeneration.value) return
     folderItemsError.value = errorTextOf(cause, '加载更多条目失败')
   } finally {
-    folderItemsLoadingMore.value = false
+    if (generation === folderGeneration.value) folderItemsLoadingMore.value = false
+  }
+}
+
+/**
+ * 条目跳转：CONTENT 进内容详情；LISTING 进二手交易页的商品视图（?listingId= 直达）。
+ * COURSE 等其他类型暂无消费出口，保持点击无动作（不假装跳转）。
+ */
+function openItem(item: FavoriteItem): void {
+  if (item.targetType === 'CONTENT') {
+    void Taro.navigateTo?.({ url: `/v2/pages/content-detail/index?id=${item.targetId}` })
+    return
+  }
+  if (item.targetType === 'LISTING') {
+    void Taro.navigateTo?.({ url: `/v2/pages-trade/secondhand-order/index?listingId=${item.targetId}` })
+  }
+}
+
+/**
+ * 收藏夹管理（论坛 Phase 1：改名/可见性/删除此前只有领域用例、没有任何入口）。
+ * 改名用可编辑弹窗；可见性直接切换；删除二次确认后回列表。成功后就地更新。
+ */
+async function manageFolder(folder: FavoriteFolder): Promise<void> {
+  const isPublic = folder.visibility === 'PUBLIC'
+  const choice = await Taro.showActionSheet({
+    itemList: ['重命名', isPublic ? '设为私密' : '设为公开', '删除收藏夹'],
+  })
+  if (choice.tapIndex === 0) {
+    // editable/placeholderText 是微信端支持的扩展字段，当前 @tarojs/taro 的 Option 类型未收录：
+    // 传参处收窄断言，读取处按返回结构取 content——不改运行时行为，只补类型口径
+    const edited = await Taro.showModal({
+      title: '重命名收藏夹', editable: true, placeholderText: folder.name,
+    } as Taro.showModal.Option)
+    const name = (edited as { content?: string }).content?.trim()
+    if (!edited.confirm || !name || name === folder.name) return
+    try {
+      const updated = await updateFavoriteFolder(folder.id, { name })
+      folders.value = folders.value.map((entry) => (entry.id === folder.id ? updated : entry))
+      if (selectedFolder.value?.id === folder.id) selectedFolder.value = updated
+    } catch (cause) {
+      Taro.showToast({ title: errorTextOf(cause, '重命名失败'), icon: 'none' })
+    }
+    return
+  }
+  if (choice.tapIndex === 1) {
+    try {
+      const updated = await updateFavoriteFolder(folder.id, { visibility: isPublic ? 'PRIVATE' : 'PUBLIC' })
+      folders.value = folders.value.map((entry) => (entry.id === folder.id ? updated : entry))
+      if (selectedFolder.value?.id === folder.id) selectedFolder.value = updated
+    } catch (cause) {
+      Taro.showToast({ title: errorTextOf(cause, '可见性修改失败'), icon: 'none' })
+    }
+    return
+  }
+  if (choice.tapIndex === 2) {
+    const confirmed = await Taro.showModal({
+      title: '删除收藏夹',
+      content: `「${folder.name}」及其中 ${folder.itemCount} 条收藏将被移除`,
+    })
+    if (!confirmed.confirm) return
+    try {
+      await deleteFavoriteFolder(folder.id)
+      folders.value = folders.value.filter((entry) => entry.id !== folder.id)
+      if (selectedFolder.value?.id === folder.id) {
+        selectedFolder.value = null
+        folderItems.value = []
+      }
+      Taro.showToast({ title: '已删除', icon: 'none' })
+    } catch (cause) {
+      Taro.showToast({ title: errorTextOf(cause, '删除失败'), icon: 'none' })
+    }
+  }
+}
+
+/**
+ * 取消收藏：FavoriteItem.id 就是收藏反应事实 ID，走既有 DELETE /reactions/{id}
+ * （幂等撤回 + 条目表同步删除）。成功后就地移除并回扣夹计数。
+ */
+async function removeItem(item: FavoriteItem): Promise<void> {
+  if (removingItemId.value) return
+  const confirmed = await Taro.showModal({ title: '取消收藏', content: '将从该收藏夹移除这条内容' })
+  if (!confirmed.confirm) return
+  removingItemId.value = item.id
+  try {
+    await removeReaction(item.id)
+    folderItems.value = folderItems.value.filter((candidate) => candidate.id !== item.id)
+    const folder = selectedFolder.value
+    if (folder) {
+      selectedFolder.value = { ...folder, itemCount: Math.max(0, (folder.itemCount ?? 1) - 1) }
+      folders.value = folders.value.map((entry) =>
+        entry.id === folder.id ? { ...entry, itemCount: Math.max(0, (entry.itemCount ?? 1) - 1) } : entry)
+    }
+    Taro.showToast({ title: '已取消收藏', icon: 'none' })
+  } catch (cause) {
+    Taro.showToast({ title: errorTextOf(cause, '取消收藏失败'), icon: 'none' })
+  } finally {
+    removingItemId.value = ''
   }
 }
 
@@ -230,55 +349,69 @@ onMounted(() => {
 <style lang="scss">
 .v2-fav {
   min-height: 100vh;
-  background: #f5f6fa;
-  padding: 32rpx;
+  background: var(--feige-bg);
+  padding: 28rpx;
   box-sizing: border-box;
 
-  &__phase {
-    padding: 120rpx 0; text-align: center; color: #666;
-    display: flex; flex-direction: column; gap: 24rpx; align-items: center;
-    &--error { color: #d03050; }
-  }
-  &__body { display: flex; flex-direction: column; gap: 20rpx; }
+  &__retry { margin: 8rpx auto 0; width: 240rpx; }
+  &__body { display: flex; flex-direction: column; gap: 22rpx; }
   &__create { display: flex; gap: 16rpx; }
   &__create-input {
-    flex: 1; height: 76rpx; padding: 0 24rpx;
-    border: 2rpx solid #e5e6eb; border-radius: 12rpx; font-size: 28rpx; box-sizing: border-box;
-    background: #fff;
+    flex: 1; height: 80rpx; padding: 0 28rpx;
+    background: var(--feige-surface);
+    border: 1rpx solid var(--feige-border); border-radius: var(--feige-radius-md);
+    font-size: calc(27rpx * var(--feige-font-scale, 1)); box-sizing: border-box; color: var(--feige-text);
   }
   &__create-btn {
-    width: 200rpx; height: 76rpx; line-height: 76rpx; padding: 0;
-    background: #4f46e5; color: #fff; border-radius: 12rpx; font-size: 26rpx;
-    &[disabled] { opacity: 0.5; }
+    width: 220rpx; height: 80rpx; line-height: 80rpx; padding: 0;
+    background: var(--feige-text); color: var(--feige-bg);
+    border: 0; border-radius: var(--feige-radius-md); font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    &::after { border: 0; }
+    &[disabled] { opacity: 0.45; }
   }
-  &__create-error { font-size: 24rpx; color: #d03050; }
+  &__create-error { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
   &__list { display: flex; flex-direction: column; gap: 16rpx; }
   &__items { display: flex; flex-direction: column; gap: 16rpx; }
   &__items-head { display: flex; justify-content: space-between; align-items: center; gap: 16rpx; }
-  &__items-title { font-size: 30rpx; font-weight: 600; color: #1f2329; }
-  &__items-back { font-size: 24rpx; color: #4f46e5; }
+  &__items-title { font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__items-back { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); font-weight: 600; }
   &__item-list { display: flex; flex-direction: column; gap: 12rpx; }
-  &__item { background: #fff; border-radius: 12rpx; padding: 20rpx 24rpx; display: flex; flex-direction: column; gap: 8rpx; }
-  &__item-type { font-size: 22rpx; color: #4f46e5; }
-  &__item-id { font-size: 28rpx; color: #1f2329; }
-  &__item-time { font-size: 22rpx; color: #8f959e; }
-  &__folder {
-    background: #fff; border-radius: 16rpx; padding: 28rpx 32rpx;
+  &__item {
+    background: var(--feige-surface);
+    border: 1rpx solid var(--feige-border);
+    border-radius: var(--feige-radius-md);
+    padding: 22rpx 26rpx;
     display: flex; align-items: center; gap: 16rpx;
   }
-  &__folder-main { flex: 1; display: flex; align-items: center; gap: 12rpx; min-width: 0; }
-  &__folder-name { font-size: 30rpx; font-weight: 600; color: #1f2329; }
+  &__item-main { flex: 1; display: flex; flex-direction: column; gap: 8rpx; min-width: 0; }
+  &__item-remove { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); padding: 8rpx 0 8rpx 16rpx; flex-shrink: 0; }
+  &__item-type { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); font-weight: 600; }
+  &__item-id { font-size: calc(27rpx * var(--feige-font-scale, 1)); color: var(--feige-text); word-break: break-all; }
+  &__item-time { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__folder {
+    background: var(--feige-surface);
+    border: 1rpx solid var(--feige-border);
+    border-radius: var(--feige-radius-lg);
+    box-shadow: var(--feige-shadow-soft);
+    padding: 30rpx;
+    display: flex; align-items: center; gap: 16rpx;
+    transition: transform 120ms ease;
+    &:active { transform: scale(0.99); }
+  }
+  &__folder-main { flex: 1; display: flex; align-items: center; gap: 12rpx; min-width: 0; flex-wrap: wrap; }
+  &__folder-name { font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__folder-badge {
-    font-size: 20rpx; color: #4f46e5; background: #eef0ff;
-    padding: 2rpx 12rpx; border-radius: 14rpx;
+    font-size: calc(20rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    color: var(--feige-primary); background: var(--feige-primary-soft);
+    padding: 4rpx 16rpx; border-radius: var(--feige-radius-full);
   }
-  &__folder-count { font-size: 24rpx; color: #8f959e; }
-  &__folder-time { font-size: 22rpx; color: #c9cdd4; }
-  &__empty { text-align: center; color: #8f959e; font-size: 26rpx; padding: 48rpx 0; background: #fff; border-radius: 16rpx; }
-  &__more { padding: 24rpx 0; text-align: center; color: #8f959e; font-size: 24rpx;
-    &--error { color: #d03050; }
-    &--end { color: #c9cdd4; }
+  &__folder-count { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__folder-time { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); opacity: 0.8; }
+  &__folder-manage { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); font-weight: 600; padding: 8rpx 0 8rpx 12rpx; flex-shrink: 0; }
+  &__empty {
+    text-align: center; color: var(--feige-text-tertiary); font-size: calc(26rpx * var(--feige-font-scale, 1));
+    padding: 56rpx 0; background: var(--feige-surface);
+    border: 1rpx dashed var(--feige-border-strong); border-radius: var(--feige-radius-lg);
   }
-  &__retry { margin: 0 48rpx; background: #4f46e5; color: #fff; border-radius: 12rpx; font-size: 28rpx; }
 }
 </style>

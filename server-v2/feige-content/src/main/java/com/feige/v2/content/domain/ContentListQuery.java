@@ -13,12 +13,17 @@ import com.feige.v2.kernel.id.PublicId;
  * @param cursor   不透明游标（由 {@code CursorCodec} 签发），禁止 offset
  */
 public record ContentListQuery(Scope scope, long tenantId, PublicId authorId, PublicId boardId,
-                               PublicId topicId, String cursor, int limit, boolean includePinned,
-                               ContentType kind) {
+                               PublicId topicId, PublicId threadRootId, String cursor, int limit,
+                               boolean includePinned, ContentType kind) {
 
     public ContentListQuery(Scope scope, long tenantId, PublicId authorId, PublicId boardId,
                             PublicId topicId, String cursor, int limit, boolean includePinned) {
-        this(scope, tenantId, authorId, boardId, topicId, cursor, limit, includePinned, null);
+        this(scope, tenantId, authorId, boardId, topicId, null, cursor, limit, includePinned, null);
+    }
+
+    public ContentListQuery(Scope scope, long tenantId, PublicId authorId, PublicId boardId,
+                            PublicId topicId, String cursor, int limit, boolean includePinned, ContentType kind) {
+        this(scope, tenantId, authorId, boardId, topicId, null, cursor, limit, includePinned, kind);
     }
 
     public enum Scope {
@@ -29,6 +34,8 @@ public record ContentListQuery(Scope scope, long tenantId, PublicId authorId, Pu
         AUTHOR_HOME,
         BOARD,
         TOPIC,
+        /** 串文追加帖列表（V60 串文 v1）：thread_root_id 收窄，id 升序（UUIDv7 时间正序）。 */
+        THREAD,
         /** 审核队列：仅审核视角可用。 */
         REVIEW_QUEUE
     }
@@ -55,6 +62,18 @@ public record ContentListQuery(Scope scope, long tenantId, PublicId authorId, Pu
         if (scope == Scope.TOPIC && topicId == null) {
             throw ErrorCode.VALIDATION_FAILED.of("话题列表必须指定话题");
         }
+        if (scope == Scope.THREAD && threadRootId == null) {
+            throw ErrorCode.VALIDATION_FAILED.of("串文列表必须指定串根");
+        }
+        if (scope != Scope.THREAD && threadRootId != null) {
+            throw ErrorCode.VALIDATION_FAILED.of("只有串文列表携带串根");
+        }
+    }
+
+    /** 串文追加帖列表（id 升序 = 时间正序，游标为"大于"语义由仓储实现）。 */
+    public static ContentListQuery thread(long tenantId, PublicId threadRootId, String cursor, int limit) {
+        return new ContentListQuery(Scope.THREAD, tenantId, null, null, null, threadRootId,
+                cursor, limit, false, null);
     }
 
     public static ContentListQuery authorHome(long tenantId, PublicId authorId, String cursor, int limit) {
@@ -72,6 +91,12 @@ public record ContentListQuery(Scope scope, long tenantId, PublicId authorId, Pu
 
     public static ContentListQuery feed(long tenantId, String cursor, int limit, ContentType kind) {
         return new ContentListQuery(Scope.FEED, tenantId, null, null, null, cursor, limit, true, kind);
+    }
+
+    /** 话题内容流：候选 = content_topic 关联的本校已发布内容，策略与 feed 同口径。 */
+    public static ContentListQuery topic(long tenantId, PublicId topicId, String cursor, int limit) {
+        return new ContentListQuery(Scope.TOPIC, tenantId, null, null,
+                java.util.Objects.requireNonNull(topicId, "topicId"), cursor, limit, true);
     }
 
     public static ContentListQuery following(long tenantId, PublicId viewerId, String cursor, int limit) {

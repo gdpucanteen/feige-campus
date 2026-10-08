@@ -9,6 +9,8 @@ import com.feige.v2.commerce.domain.errand.ErrandOrder;
 import com.feige.v2.commerce.domain.trade.SecondhandOrder;
 import com.feige.v2.commerce.port.SettlementCommandPort;
 import com.feige.v2.contracts.money.SettlementCommand;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.platform.port.SettlementGateway;
 import org.slf4j.Logger;
@@ -34,8 +36,9 @@ import org.springframework.scheduling.annotation.Scheduled;
  *       由 SETTLEMENT_SUBMIT 超时任务按同一幂等键自然重投；退款命令的拒绝只落队列
  *       REJECTED 并打 ERROR（订单保持 REFUND_REQUESTED，人工通道是管理员以同一工单号
  *       FORCE_REFUND，见 V26 头注）；</li>
- *   <li><b>单命令失败不阻塞整批</b>：异常降级为 ERROR 日志，行保持 PENDING 下轮重试；
- *       持续失败的命令每轮重放一次由资金域幂等吸收，不会产生第二笔资金事实。</li>
+ *   <li><b>单命令失败不阻塞整批</b>：异常降级为 ERROR 日志并归还租约（attempts 已在领取时
+ *       累计），预算未耗尽下轮重试、耗尽转 REJECTED 等人工重投；持续失败的命令由资金域
+ *       幂等吸收，不会产生第二笔资金事实；多副本按租约互斥，不再重复执行同一批行。</li>
  * </ul>
  */
 public final class CommerceSettlementWorker {
@@ -50,6 +53,7 @@ public final class CommerceSettlementWorker {
     private final SettlementGateway gateway;
     private final SecondhandSettlementReceipts secondhand;
     private final ErrandSettlementReceipts errands;
+    private final String workerId;
     private final int batchSize;
 
     /** 二手侧回执入口的结构子集（签名与 {@code TradeApplicationService} 一致）。 */
@@ -100,11 +104,15 @@ public final class CommerceSettlementWorker {
 
     public CommerceSettlementWorker(SettlementCommandPort commands, SettlementGateway gateway,
                                     SecondhandSettlementReceipts secondhand, ErrandSettlementReceipts errands,
-                                    int batchSize) {
+                                    String workerId, int batchSize) {
         this.commands = Objects.requireNonNull(commands, "commands");
         this.gateway = Objects.requireNonNull(gateway, "gateway");
         this.secondhand = Objects.requireNonNull(secondhand, "secondhand");
         this.errands = Objects.requireNonNull(errands, "errands");
+        if (workerId == null || workerId.isBlank()) {
+            throw new IllegalArgumentException("结算 worker 必须有逐副本互异的 worker-id（租约署名）");
+        }
+        this.workerId = workerId;
         if (batchSize < 1) {
             throw new IllegalArgumentException("结算 worker batch-size 必须 >= 1");
         }
@@ -116,16 +124,31 @@ public final class CommerceSettlementWorker {
         return batchSize;
     }
 
-    /** 轮询并处理一批 PENDING 命令。 */
+    /** 轮询并处理一批 PENDING 命令（租约互斥领取，fullaudit-20261006 D-FA-033）。 */
     @Scheduled(fixedDelayString = "${feige.v2.commerce.settlement.poll-interval:2s}")
     public void dispatchPending() {
-        List<SettlementCommand> batch = commands.claimPending(batchSize);
+        List<SettlementCommand> batch = commands.claimPending(workerId, batchSize);
         for (SettlementCommand command : batch) {
             try {
                 process(command);
             } catch (RuntimeException ex) {
-                log.error("结算命令处理失败，保持 PENDING 等待下轮重投 businessEventId={}",
-                        command.businessEventId(), ex);
+                // 失败归还租约（attempts 已在领取时累计）：预算未耗尽清租约待下轮；
+                // 耗尽转 REJECTED——submit 对 REJECTED 行的条件复位是人工重投通道。
+                boolean requeued;
+                try {
+                    requeued = commands.releaseClaim(workerId, command.businessEventId());
+                } catch (RuntimeException releaseFailure) {
+                    // 归还失败只影响重试节奏（租约到期后仍可被重新领取），不得掩盖原始失败。
+                    log.error("结算命令归还租约失败 businessEventId={}", command.businessEventId(), releaseFailure);
+                    requeued = true;
+                }
+                if (requeued) {
+                    log.error("结算命令处理失败，已归还租约等待下轮重投 businessEventId={}",
+                            command.businessEventId(), ex);
+                } else {
+                    log.error("结算命令重试预算耗尽，转 REJECTED 等人工重投 businessEventId={}",
+                            command.businessEventId(), ex);
+                }
             }
         }
     }
@@ -133,29 +156,59 @@ public final class CommerceSettlementWorker {
     private void process(SettlementCommand command) {
         SettlementGateway.SettlementReceipt receipt = gateway.settle(command);
         boolean fundsMoved = receipt.status() != SettlementGateway.Status.REJECTED;
-        boolean marked = fundsMoved
-                ? commands.markApplied(command.businessEventId())
-                : commands.markRejected(command.businessEventId(), "settlement-" + receipt.status().name());
+        boolean marked = routeReceiptThenMark(command, receipt, fundsMoved);
         if (!marked) {
-            log.warn("结算命令终态已被并发处理，跳过回执 businessEventId={} status={}",
+            log.warn("结算命令终态已被并发处理（回执已在标记前送达），跳过标记 businessEventId={} status={}",
                     command.businessEventId(), receipt.status());
-            return;
-        }
-        switch (command.kind()) {
-            case ESCROW_RELEASE -> secondhand.recordSettlementResult(new TradeApplicationService.SettlementReceipt(
-                    command.tenantId(), command.aggregateId(), command.businessEventId(), fundsMoved,
-                    reason(receipt), command.traceId()));
-            case ESCROW_REFUND -> confirmRefund(command, fundsMoved);
-            case RIDER_EARNING, RIDER_DEBIT -> errands.recordSettlementResult(
-                    new ErrandApplicationService.SettlementReceipt(command.tenantId(), command.aggregateId(),
-                            command.businessEventId(), fundsMoved, reason(receipt), command.traceId()));
-            default -> log.error("结算命令类型不属于交易域出口，落队列出站白名单的分支缺失 kind={} businessEventId={}",
-                    command.kind(), command.businessEventId());
         }
         if (!fundsMoved) {
             log.error("结算命令被资金侧可判定拒绝 businessEventId={} kind={} amount={}",
                     command.businessEventId(), command.kind(), command.amount());
         }
+    }
+
+    /**
+     * 先路由回执、后落命令终态（D-B26-002）。旧顺序是先 markApplied/markRejected 再路由：
+     * 崩在两者之间时命令已 APPLIED——{@code claimPending} 不再领取、重投的 SUBMIT 被
+     * DUPLICATE 吸收，回执永久丢失，订单停在待结算且无任何自愈通道。
+     *
+     * <p>新顺序的崩溃窗口全部可收敛：
+     * <ul>
+     *   <li>路由前崩溃 → 命令仍 PENDING，重投重跑（settle 幂等重放）；</li>
+     *   <li>路由后、标记前崩溃 → 命令仍 PENDING，重投后路由重放——回执对订单已终态的
+     *       重放是幂等吸收（{@code SETTLEMENT_ALREADY_DONE}；退款回执天然幂等），随后标记收敛；</li>
+     *   <li>标记被并发 worker 抢先 → 回执已在本轮路由过，跳过标记即可。</li>
+     * </ul>
+     */
+    private boolean routeReceiptThenMark(SettlementCommand command, SettlementGateway.SettlementReceipt receipt,
+                                         boolean fundsMoved) {
+        try {
+            switch (command.kind()) {
+                case ESCROW_RELEASE -> secondhand.recordSettlementResult(
+                        new TradeApplicationService.SettlementReceipt(
+                                command.tenantId(), command.aggregateId(), command.businessEventId(), fundsMoved,
+                                reason(receipt), command.traceId()));
+                case ESCROW_REFUND -> confirmRefund(command, fundsMoved);
+                case RIDER_EARNING, RIDER_DEBIT -> errands.recordSettlementResult(
+                        new ErrandApplicationService.SettlementReceipt(command.tenantId(), command.aggregateId(),
+                                command.businessEventId(), fundsMoved, reason(receipt), command.traceId()));
+                default -> log.error("结算命令类型不属于交易域出口，落队列出站白名单的分支缺失 kind={} businessEventId={}",
+                        command.kind(), command.businessEventId());
+            }
+        } catch (V2Exception replayed) {
+            // 订单已终态 = 同一 businessEventId 的回执在更早一次执行里已成功送达
+            //（本执行是崩溃窗口后的重投重放）：按已送达吸收，让命令标记继续收敛。
+            // 其余错误（瞬时故障、并发版本冲突）原样上抛，命令保持 PENDING 等下轮重投。
+            if (replayed.errorCode() != ErrorCode.SETTLEMENT_ALREADY_DONE
+                    && replayed.errorCode() != ErrorCode.EVENT_ALREADY_CONSUMED) {
+                throw replayed;
+            }
+            log.info("结算回执为重放（订单已终态），按已送达吸收 businessEventId={} kind={}",
+                    command.businessEventId(), command.kind());
+        }
+        return fundsMoved
+                ? commands.markApplied(command.businessEventId())
+                : commands.markRejected(command.businessEventId(), "settlement-" + receipt.status().name());
     }
 
     /** 退款回执：工单号嵌在幂等键尾段（<orderId>:ESCROW_REFUND:<ticketId>），按聚合类型路由。 */

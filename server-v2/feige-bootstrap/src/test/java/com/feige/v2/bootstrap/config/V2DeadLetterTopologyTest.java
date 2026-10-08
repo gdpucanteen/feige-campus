@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
+import tools.jackson.core.JacksonException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -11,10 +12,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 import com.feige.v2.contracts.event.EventKind;
+import com.feige.v2.infrastructure.rabbit.RabbitAckProtocol;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -34,7 +36,12 @@ import org.junit.jupiter.api.Test;
 class V2DeadLetterTopologyTest {
 
     private static final String DLX = "feige.v2.dlx";
-    private static final ObjectMapper JSON = new ObjectMapper();
+    /** 延迟重投启用面（fullaudit-20261006 D-FA-030 后半）：与 V2EventConsumerConfiguration 同口径。 */
+    private static final java.util.Set<String> DELAYED_RETRY_QUEUES = java.util.Set.of(
+            EventKind.Category.NOTIFY.queueName(), EventKind.Category.SEARCH.queueName(),
+            EventKind.Category.CACHE.queueName(), EventKind.Category.STATS.queueName(),
+            EventKind.Category.AI.queueName());
+    private static final JsonMapper JSON = new JsonMapper();
 
     @Test
     @DisplayName("definitions.json：8 个分类各自一条死信路，且 DLX 认路由键")
@@ -97,7 +104,8 @@ class V2DeadLetterTopologyTest {
                 .isEqualTo("direct");
 
         Map<String, JsonNode> queues = indexByName(definitions.withArray("queues"));
-        assertThat(queues).as("队列总数 = 8 工作 + 8 死信").hasSize(2 * EventKind.Category.values().length);
+        assertThat(queues).as("队列总数 = 8 工作 + 8 死信 + 5 退避等待（D-FA-030）")
+                .hasSize(2 * EventKind.Category.values().length + DELAYED_RETRY_QUEUES.size());
 
         List<String> deadLetterBindingKeys = new ArrayList<>();
         for (JsonNode binding : definitions.withArray("bindings")) {
@@ -140,6 +148,51 @@ class V2DeadLetterTopologyTest {
         }
     }
 
+    @Test
+    @DisplayName("退避等待队列（D-FA-030 后半）：五条非 SAC 分类各一条 .wait，TTL+DLX 必须回指自己的工作队列")
+    void waitQueuesParkRetriesAndReturnToTheirWorkQueue() {
+        assertWaitQueueTopology(readShippedDefinitions());
+    }
+
+    @Test
+    @DisplayName("反面自证：把某条 wait 队列的回指键改投他类时，判据必须点名它")
+    void theGuardRejectsAMisroutedWaitQueue() {
+        ObjectNode mutated = readShippedDefinitions().deepCopy();
+        for (JsonNode queue : mutated.withArray("queues")) {
+            if (queue.path("name").asText().equals("feige.v2.notify.wait")) {
+                ((ObjectNode) queue.path("arguments")).put("x-dead-letter-routing-key", "feige.v2.money.queue");
+                break;
+            }
+        }
+        assertThatThrownBy(() -> assertWaitQueueTopology(mutated))
+                .isInstanceOf(AssertionError.class)
+                .hasMessageContaining("feige.v2.notify.wait")
+                .hasMessageContaining("feige.v2.money.queue");
+    }
+
+    /** wait 队列的结构判据：存在性/quorum/正 TTL/DLX 回指自己的工作队列，非启用分类不得声明。 */
+    private static void assertWaitQueueTopology(JsonNode definitions) {
+        Map<String, JsonNode> queues = indexByName(definitions.withArray("queues"));
+        for (EventKind.Category category : EventKind.Category.values()) {
+            String workQueue = category.queueName();
+            String waitQueue = RabbitAckProtocol.toWaitQueueName(workQueue);
+            if (!DELAYED_RETRY_QUEUES.contains(workQueue)) {
+                assertThat(queues).as("分类 %s 不启用延迟重投，不得声明等待队列", category)
+                        .doesNotContainKey(waitQueue);
+                continue;
+            }
+            JsonNode arguments = required(queues.get(waitQueue), waitQueue).path("arguments");
+            assertThat(arguments.path("x-queue-type").asText())
+                    .as("%s 必须是 quorum（与全部拓扑同纪律）", waitQueue).isEqualTo("quorum");
+            assertThat(arguments.path("x-message-ttl").asInt())
+                    .as("%s 的退避 TTL 必须为正（毫秒）", waitQueue).isPositive();
+            assertThat(arguments.path("x-dead-letter-exchange").asText())
+                    .as("%s 经默认交换器按 routing key 回工作队列", waitQueue).isEmpty();
+            assertThat(arguments.path("x-dead-letter-routing-key").asText())
+                    .as("%s 必须回指自己的工作队列，不得错投他类", waitQueue).isEqualTo(workQueue);
+        }
+    }
+
     private static JsonNode required(JsonNode queue, String name) {
         assertThat(queue).as("definitions.json 里没有声明 %s", name).isNotNull();
         return queue;
@@ -164,7 +217,7 @@ class V2DeadLetterTopologyTest {
         Path file = repoFile("docker-v2/rabbitmq/definitions.json");
         try {
             return (ObjectNode) JSON.readTree(file.toFile());
-        } catch (IOException ex) {
+        } catch (JacksonException ex) {
             throw new IllegalStateException("读不到 definitions.json: " + file, ex);
         }
     }

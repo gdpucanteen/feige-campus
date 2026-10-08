@@ -1,13 +1,16 @@
 <template>
+  <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-errand">
-    <view v-if="state === 'loading'" class="v2-errand__phase">加载中…</view>
+    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>加载中…</text></view>
 
-    <view v-else-if="state === 'error'" class="v2-errand__phase v2-errand__phase--error">
-      <text>{{ errorText }}</text>
-      <button class="v2-errand__retry" @tap="load">重试</button>
-    </view>
+    <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
     <view v-else class="v2-errand__body">
+      <!-- 发布入口：POST /errand/orders 已上线（创建 = UNPAID 待支付，支付托管接入前不入接单广场） -->
+      <view class="v2-errand__fab" @tap="goPublish">
+        <view class="feige-i feige-i-plus-white v2-errand__fab-icon" />
+        <text>发布跑腿</text>
+      </view>
       <!-- 列表模式：我发布的 / 我接的；详情模式（?id=）不显示 tab -->
       <view v-if="view === 'list'" class="v2-errand__tabs">
         <text
@@ -69,6 +72,14 @@
 
           <!-- 定位上报连续失败徽标：如实透出，不静默吞掉 -->
           <text v-if="locationReportDegraded(item)" class="v2-errand__error">定位上报异常</text>
+
+          <!-- 发布者：UNPAID 单给"去支付"入口（渠道未装配 503 如实呈现，绝不伪装成功） -->
+          <button
+            v-if="roleFor() === 'PUBLISHER' && item.state === 'UNPAID'"
+            class="v2-errand__primary"
+            :disabled="pendingOrderId !== ''"
+            @tap="handlePay(item)"
+          >{{ pendingOrderId === item.id ? '发起支付中…' : '去支付' }}</button>
 
           <!-- 发布者：未接单前可取消（二次确认；原因按契约枚举固定为发布者取消） -->
           <button
@@ -173,10 +184,12 @@
 </template>
 
 <script setup lang="ts">
+import { useFontScale } from '../../shared/theme'
+
 /**
  * V2 平行实现：跑腿订单（我发布的/我接的/接单广场 + 订单动作），履约 V4 契约。
  * 契约约束：
- *  - 没有"发布跑腿订单"端点：列表展示我发布/我接的单，不做发布入口；
+ *  - 发布入口走 POST /errand/orders（创建 = UNPAID 待支付）：本页 FAB 跳发布页，不内嵌表单；
  *  - 接单广场 = GET /errand/orders/open（本校 state=PAID 待接单池，游标分页，items 复用 ErrandOrder）：
  *    任何登录用户可读，但本页复用骑手 tab 的资格闸门（未入驻先去入驻）；
  *  - 骑手 tab 先查骑手资格（/errand/riders/me/eligibility），未入驻/未通过时如实给出去入驻入口；
@@ -217,6 +230,7 @@ import {
   listErrandOrders,
   listOpenErrandOrders,
   openErrandDispute,
+  payErrandOrder,
   pickupErrandOrder,
   recordErrandContactEvent,
   regenerateErrandReceiptCode,
@@ -230,12 +244,18 @@ import type {
   ErrandOrder,
   RiderEligibility,
 } from '../../services/api/trade'
-import { errorTextOf, formatDateTime, formatMoney, type PagePhase } from '../../pages/shared/page-utils'
+import { errorTextOf, formatDateTime, formatMoney, describePageError, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
+import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
+
+// weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
+const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 type OrderCancelInput = components['schemas']['OrderCancelRequest']
 
 const PAGE_LIMIT = 20
 const RIDER_ONBOARDING_URL = '/v2/pages-trade/rider-onboarding/index'
+const ERRAND_PUBLISH_URL = '/v2/pages-trade/errand-publish/index'
 const PROOF_MAX_COUNT = 3
 const LOCATION_REPORT_INTERVAL_MS = 30_000
 const LOCATION_MAX_CONSECUTIVE_FAILURES = 3
@@ -296,6 +316,7 @@ const EVIDENCE_STATUS_LABELS: Record<string, string> = {
 
 const state = ref<PagePhase>('success')
 const errorText = ref('')
+const errorKind = ref<PageErrorKind>('error')
 const feedback = ref('')
 const actionOk = ref(false)
 const feedbackOrderId = ref('')
@@ -727,7 +748,9 @@ async function loadOrders(roleFilter: 'PUBLISHER' | 'RIDER', nextCursor?: string
       // 游标加载失败：行内可重试，不把已渲染的列表整个翻成 error 态
       moreError.value = errorTextOf(cause, '加载更多失败')
     } else {
-      errorText.value = errorTextOf(cause, '订单加载失败')
+      const info = describePageError(cause, '订单加载失败')
+      errorText.value = info.text
+      errorKind.value = info.kind
       state.value = 'error'
     }
   }
@@ -755,7 +778,9 @@ async function loadOpenOrders(nextCursor?: string): Promise<void> {
     if (nextCursor) {
       moreError.value = errorTextOf(cause, '加载更多失败')
     } else {
-      errorText.value = errorTextOf(cause, '接单广场加载失败')
+      const info = describePageError(cause, '接单广场加载失败')
+      errorText.value = info.text
+      errorKind.value = info.kind
       state.value = 'error'
     }
   }
@@ -789,10 +814,17 @@ async function loadExisting(): Promise<void> {
       order.value = null
       state.value = 'empty'
     } else {
-      errorText.value = errorTextOf(cause, '订单加载失败')
+      const info = describePageError(cause, '订单加载失败')
+      errorText.value = info.text
+      errorKind.value = info.kind
       state.value = 'error'
     }
   }
+}
+
+/** 发布入口：POST /errand/orders 已在契约开放，创建成功为 UNPAID 待支付（发布页如实呈现）。 */
+function goPublish(): void {
+  void Taro.navigateTo({ url: ERRAND_PUBLISH_URL })
 }
 
 function switchTab(tab: TabKey): Promise<void> {
@@ -1028,6 +1060,31 @@ async function handleCancel(target: ErrandOrder): Promise<void> {
   await runAction(target, () => cancelErrandOrder(target.id, body), '订单已取消', '取消失败，请稍后重试')
 }
 
+/**
+ * 去支付（POST /{id}/pay）：建支付意图后如实回显结果；渠道未装配 503 时提示
+ * "托管支付接入后开放"，绝不伪装支付成功。成功（真实渠道场景）后刷新订单状态。
+ */
+async function handlePay(target: ErrandOrder): Promise<void> {
+  if (pendingOrderId.value) return
+  pendingOrderId.value = target.id
+  try {
+    await payErrandOrder(target.id)
+    setCardFeedback(target.id, true, '支付单已创建，请完成支付')
+    const refreshed = await getErrandOrder(target.id)
+    replaceOrder(refreshed)
+  } catch (cause) {
+    if (cause instanceof V2ApiError && cause.httpStatus === 503) {
+      setCardFeedback(target.id, false, '托管支付渠道尚未接入，接入后即可支付')
+    } else if (cause instanceof V2ApiError && cause.code === 'TRADE_STATE_TRANSITION_DENIED') {
+      setCardFeedback(target.id, false, '订单状态已变化，请刷新后查看最新状态')
+    } else {
+      setCardFeedback(target.id, false, errorTextOf(cause, '发起支付失败，请稍后重试'))
+    }
+  } finally {
+    pendingOrderId.value = ''
+  }
+}
+
 // ---------- 送达凭证（真实上传） ----------
 
 /** 选图后立即走 /media 三步直传，拿真实 mediaId；失败如实反馈，绝不进入手填兜底。 */
@@ -1228,6 +1285,7 @@ defineExpose({
   ensureRiderEligibility,
   goRiderOnboarding,
   handleAccept,
+  handlePay,
   handlePickup,
   handleDeliver,
   handleReceiptCode,
@@ -1247,61 +1305,102 @@ onMounted(() => {
 <style lang="scss">
 .v2-errand {
   min-height: 100vh;
-  background: #f5f6fa;
-  padding: 32rpx;
+  background: var(--feige-bg);
+  padding: 28rpx;
+  padding-bottom: calc(180rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 
-  &__phase { padding: 120rpx 0; text-align: center; color: #666; &--error { color: #d03050; } }
+  &__empty-glyph { width: 48rpx; height: 48rpx; opacity: 0.8; }
+  &__fab {
+    position: fixed;
+    left: 50%;
+    transform: translateX(-50%);
+    /* 抬到全局注入底栏（#h5-bottomnav ≈130rpx）上方，避免 FAB 被常驻导航盖住 */
+    bottom: calc(150rpx + env(safe-area-inset-bottom));
+    z-index: 30;
+    display: inline-flex;
+    align-items: center;
+    gap: 10rpx;
+    height: 88rpx;
+    padding: 0 48rpx;
+    background: var(--feige-text);
+    color: var(--feige-bg);
+    border-radius: var(--feige-radius-full);
+    font-size: calc(29rpx * var(--feige-font-scale, 1));
+    font-weight: 700;
+    text { color: #ffffff; }
+    &:active { transform: translateX(-50%) scale(0.96); }
+  }
+  &__fab-icon { width: 30rpx; height: 30rpx; }
   &__body { display: flex; flex-direction: column; gap: 24rpx; }
-  &__tabs { display: flex; gap: 16rpx; }
+  &__tabs {
+    display: flex; gap: 6rpx; padding: 6rpx;
+    background: var(--feige-surface-muted); border-radius: var(--feige-radius-full);
+  }
   &__tab {
-    flex: 1; text-align: center; padding: 16rpx 0; border-radius: 12rpx;
-    background: #fff; font-size: 28rpx; color: #4e5969; border: 2rpx solid #e5e6eb;
-    &--active { background: #4f46e5; border-color: #4f46e5; color: #fff; }
+    flex: 1; text-align: center; padding: 16rpx 0; border-radius: var(--feige-radius-full);
+    font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary);
+    transition: color 120ms ease, background-color 120ms ease;
+    &--active { background: var(--feige-surface); color: var(--feige-primary); box-shadow: 0 2rpx 8rpx rgba(16, 24, 40, 0.08); }
   }
   &__card {
-    background: #fff; border-radius: 16rpx; padding: 32rpx;
+    background: var(--feige-surface);
+    border: 1rpx solid var(--feige-border);
+    border-radius: var(--feige-radius-lg);
+    box-shadow: var(--feige-shadow-soft);
+    padding: 30rpx;
     display: flex; flex-direction: column; gap: 16rpx;
   }
-  &__section { font-size: 32rpx; font-weight: 700; color: #1f2329; }
-  &__state { font-size: 36rpx; font-weight: 700; color: #1f2329; }
-  &__countdown { font-size: 28rpx; font-weight: 600; color: #d97706; }
-  &__meta { font-size: 26rpx; color: #646a73; }
-  &__contact { display: flex; align-items: center; gap: 16rpx; }
+  &__section { font-size: calc(31rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__state { font-size: calc(34rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__countdown { font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-gold); font-variant-numeric: tabular-nums; }
+  &__meta { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.55; }
+  &__contact { display: flex; align-items: center; gap: 16rpx; flex-wrap: wrap; }
   &__input {
-    height: 80rpx; padding: 0 24rpx;
-    border: 2rpx solid #e5e6eb; border-radius: 12rpx; font-size: 28rpx; box-sizing: border-box;
+    height: 80rpx; padding: 0 28rpx;
+    background: var(--feige-surface-muted);
+    border: 2rpx solid transparent; border-radius: var(--feige-radius-md);
+    font-size: calc(27rpx * var(--feige-font-scale, 1)); box-sizing: border-box; color: var(--feige-text);
   }
   &__actions { display: flex; flex-direction: column; gap: 16rpx; }
   &__evidence { display: flex; flex-direction: column; gap: 8rpx; }
   &__evidence-group {
     display: flex; flex-direction: column; gap: 4rpx;
-    padding-left: 16rpx; border-left: 4rpx solid #e5e6eb;
+    padding-left: 18rpx; border-left: 4rpx solid var(--feige-border);
   }
   &__proofs { display: flex; flex-direction: column; gap: 8rpx; }
-  &__proof { font-size: 24rpx; color: #4f46e5; }
+  &__proof { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); }
   &__option-btn {
-    height: 76rpx; line-height: 76rpx; background: #fff; color: #4f46e5;
-    border: 2rpx solid #4f46e5; border-radius: 12rpx; font-size: 28rpx;
-    &[disabled] { opacity: 0.5; }
-    &--inline { height: 56rpx; line-height: 56rpx; padding: 0 24rpx; font-size: 24rpx; }
+    height: 76rpx; line-height: 76rpx; background: var(--feige-primary-soft); color: var(--feige-primary);
+    border: 0; border-radius: var(--feige-radius-md); font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    &::after { border: 0; }
+    &[disabled] { opacity: 0.45; }
+    &--inline { height: 56rpx; line-height: 56rpx; padding: 0 26rpx; font-size: calc(23rpx * var(--feige-font-scale, 1)); border-radius: var(--feige-radius-full); }
   }
   &__primary {
-    height: 84rpx; line-height: 84rpx; background: #4f46e5; color: #fff;
-    border-radius: 12rpx; font-size: 30rpx;
-    &[disabled] { opacity: 0.5; }
+    height: 84rpx; line-height: 84rpx; background: var(--feige-text); color: var(--feige-bg);
+    border: 0; border-radius: var(--feige-radius-md); font-size: calc(29rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    box-shadow: 0 8rpx 20rpx rgba(79, 70, 229, 0.24);
+    &::after { border: 0; }
+    &:active { transform: scale(0.98); }
+    &[disabled] { opacity: 0.45; }
   }
   &__ghost {
-    height: 84rpx; line-height: 84rpx; background: #fff; color: #d03050;
-    border: 2rpx solid #d03050; border-radius: 12rpx; font-size: 30rpx;
-    &[disabled] { opacity: 0.5; }
+    height: 84rpx; line-height: 84rpx; background: var(--feige-danger-bg); color: var(--feige-danger);
+    border: 0; border-radius: var(--feige-radius-md); font-size: calc(29rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    &::after { border: 0; }
+    &[disabled] { opacity: 0.45; }
   }
-  &__empty { text-align: center; color: #8f959e; font-size: 26rpx; padding: 48rpx 0; background: #fff; border-radius: 16rpx; }
-  &__more { padding: 24rpx 0; text-align: center; color: #8f959e; font-size: 24rpx;
-    &--error { color: #d03050; }
+  &__empty {
+    text-align: center; color: var(--feige-text-tertiary); font-size: calc(26rpx * var(--feige-font-scale, 1)); padding: 56rpx 0;
+    background: var(--feige-surface);
+    border: 1rpx dashed var(--feige-border-strong); border-radius: var(--feige-radius-lg);
   }
-  &__error { font-size: 26rpx; color: #d03050; }
-  &__ok { font-size: 26rpx; color: #18a058; }
-  &__retry { margin-top: 16rpx; }
+  &__more { padding: 26rpx 0; text-align: center; color: var(--feige-text-tertiary); font-size: calc(24rpx * var(--feige-font-scale, 1));
+    &--error { color: var(--feige-danger); }
+  }
+  &__error { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
+  &__ok { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-success); }
+  &__retry { margin: 8rpx auto 0; width: 240rpx; }
 }
 </style>

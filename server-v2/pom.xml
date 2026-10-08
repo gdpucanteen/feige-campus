@@ -7,7 +7,7 @@
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>3.5.16</version>
+        <version>4.1.1</version>
         <relativePath/>
     </parent>
 
@@ -41,9 +41,10 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <maven.compiler.encoding>UTF-8</maven.compiler.encoding>
         <!-- V2 版本锁定：任何工程师不得通过升级主框架绕过测试失败（主执行文档 §Tech Stack） -->
-        <java-jwt.version>4.5.2</java-jwt.version>
-        <resilience4j.version>2.3.0</resilience4j.version>
-        <archunit.version>1.4.1</archunit.version>
+        <testcontainers.version>2.0.5</testcontainers.version>
+        <java-jwt.version>4.6.1</java-jwt.version>
+        <resilience4j.version>2.4.0</resilience4j.version>
+        <archunit.version>1.5.1</archunit.version>
         <!-- OWASP Dependency-Check is intentionally pinned: a moving scanner version
              changes the vulnerability database/schema and makes release evidence
              non-reproducible. Update this together with the release checklist. -->
@@ -102,6 +103,13 @@
                 <groupId>com.feige.v2</groupId>
                 <artifactId>feige-web</artifactId>
                 <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.testcontainers</groupId>
+                <artifactId>testcontainers-bom</artifactId>
+                <version>${testcontainers.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
             </dependency>
             <dependency>
                 <groupId>com.auth0</groupId>

@@ -25,6 +25,7 @@ import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.social.domain.FavoriteFolder;
 import com.feige.v2.social.domain.Reaction;
 import com.feige.v2.social.domain.ReactionKind;
+import com.feige.v2.social.domain.ReactionTargetType;
 import com.feige.v2.social.port.FavoriteRepository;
 import org.jooq.Condition;
 import org.jooq.DSLContext;
@@ -127,7 +128,9 @@ public final class JooqFavoriteFolderRepository implements FavoriteRepository {
     @Override
     public Optional<FavoriteFolder> findById(PublicId folderId) {
         Objects.requireNonNull(folderId, "folderId");
-        return fetchOne(ID.eq(bytes(folderId)));
+        // 软删夹一律不可读：ownedBy/update 都带 deleted_at 谓词，findById 是唯一漏网路径，
+        // 导致已删夹 items 照常 200、收藏照常写入（论坛审查 2026-10-01 P1-N4④）。
+        return fetchOne(ID.eq(bytes(folderId)).and(DELETED_AT.isNull()));
     }
 
     @Override
@@ -160,12 +163,14 @@ public final class JooqFavoriteFolderRepository implements FavoriteRepository {
             int moved = dsl.deleteFrom(ITEM)
                     .where(field(name("folder_id"), byte[].class).eq(bytes(fromFolderId)))
                     .and(field(name("content_id"), byte[].class).eq(bytes(reaction.targetId())))
+                    .and(field(name("target_type"), String.class).eq(reaction.targetType().name()))
                     .execute();
             try {
                 dsl.insertInto(ITEM)
                         .set(field(name("folder_id"), byte[].class), bytes(toFolderId))
                         .set(field(name("tenant_id"), Long.class), reaction.tenantId())
                         .set(field(name("content_id"), byte[].class), bytes(reaction.targetId()))
+                        .set(field(name("target_type"), String.class), reaction.targetType().name())
                         .set(field(name("created_at"), LocalDateTime.class), utc(time.now()))
                         .execute();
             } catch (RuntimeException ex) {
@@ -174,7 +179,7 @@ public final class JooqFavoriteFolderRepository implements FavoriteRepository {
                     throw ex;
                 }
             }
-            return moved > 0 || existsItem(toFolderId, reaction.targetId());
+            return moved > 0 || existsItem(toFolderId, reaction.targetId(), reaction.targetType());
         }
         return false;
     }
@@ -195,10 +200,11 @@ public final class JooqFavoriteFolderRepository implements FavoriteRepository {
         }
     }
 
-    private boolean existsItem(PublicId folderId, PublicId contentId) {
+    private boolean existsItem(PublicId folderId, PublicId contentId, ReactionTargetType targetType) {
         return dsl.fetchExists(dsl.selectOne().from(ITEM)
                 .where(field(name("folder_id"), byte[].class).eq(bytes(folderId)))
-                .and(field(name("content_id"), byte[].class).eq(bytes(contentId))));
+                .and(field(name("content_id"), byte[].class).eq(bytes(contentId)))
+                .and(field(name("target_type"), String.class).eq(targetType.name())));
     }
 
     FavoriteFolder map(Record row) {

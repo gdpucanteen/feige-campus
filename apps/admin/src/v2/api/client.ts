@@ -407,6 +407,25 @@ export function createMemoryTokenStore(initial?: { access?: string | null; refre
   }
 }
 
+// ==================== 跨 tab 刷新互斥 ====================
+
+interface CrossTabLockManager {
+  request<R>(name: string, callback: () => Promise<R>): Promise<R>
+}
+
+/**
+ * refreshToken 在 localStorage 里被同源所有标签页共享，而轮换是「读旧值 → POST → 写新值」：
+ * 两个 tab 在同一窗口内各读到同一份旧值时，后提交者按 AUTH_REFRESH_REPLAY 裁决，服务端
+ * 撤销整条会话族——所有 tab 一起被登出。Web Locks 把这段读改写变成跨 tab 原子；等待方
+ * 拿到锁后在锁内重读 store，读到的已是前一个 tab 轮换出的新值，天然不会重放。不可用环境
+ * （无 Web Locks 的老浏览器/非安全上下文）退化为仅本 tab 单飞，与旧行为一致。
+ */
+function withCrossTabRefreshLock<T>(body: () => Promise<T>): Promise<T> {
+  const locks = (globalThis as { navigator?: { locks?: CrossTabLockManager } }).navigator?.locks
+  if (!locks?.request) return body()
+  return locks.request('v2-admin-refresh', body)
+}
+
 // ==================== 默认传输：fetch ====================
 
 async function fetchTransport(request: TransportRequest): Promise<TransportResponse> {
@@ -644,10 +663,11 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
     }
   }
 
-  /** 单飞刷新：并发 401 只会真正刷新一次，其余等待同一个 Promise。 */
+  /** 单飞刷新：并发 401 只会真正刷新一次，其余等待同一个 Promise；跨 tab 由 Web Locks 串行化（防重放撤族）。 */
   async function refreshOnce(): Promise<string | null> {
     if (refreshInFlight) return refreshInFlight
-    refreshInFlight = (async () => {
+    refreshInFlight = withCrossTabRefreshLock(async () => {
+      // refreshToken 必须在锁内重读：等锁期间别的 tab 可能已经轮换过。
       const refreshToken = tokens.getRefreshToken()
       if (!refreshToken) {
         tokens.clear()
@@ -691,7 +711,7 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
         // 不是"会话已死"。保留令牌把 NetworkError 浮出；清会话只发生在服务端明确裁决的分支。
         throw cause instanceof NetworkError ? cause : new NetworkError('刷新请求失败', cause)
       }
-    })().finally(() => {
+    }).finally(() => {
       refreshInFlight = null
     })
     return refreshInFlight

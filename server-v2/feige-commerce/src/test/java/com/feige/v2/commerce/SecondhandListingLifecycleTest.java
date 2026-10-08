@@ -2,6 +2,9 @@ package com.feige.v2.commerce;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.when;
 
 import java.time.Instant;
 import java.util.List;
@@ -12,15 +15,18 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import com.feige.v2.commerce.application.SecondhandListingApplicationService;
+import com.feige.v2.commerce.application.SecondhandPolicyApplicationService;
 import com.feige.v2.commerce.application.SecondhandListingApplicationService.ListingPage;
 import com.feige.v2.commerce.application.SecondhandListingApplicationService.PublishListing;
 import com.feige.v2.commerce.application.SecondhandListingApplicationService.RemoveListing;
+import com.feige.v2.commerce.domain.policy.SecondhandGlobalSettings;
 import com.feige.v2.commerce.domain.trade.SecondhandListing;
 import com.feige.v2.commerce.domain.trade.SecondhandListing.ConditionLevel;
 import com.feige.v2.commerce.domain.trade.SecondhandListing.ContactPolicy;
 import com.feige.v2.commerce.domain.trade.SecondhandListing.State;
 import com.feige.v2.commerce.fakes.CommerceFakes;
 import com.feige.v2.commerce.port.ReservationRepository;
+import com.feige.v2.commerce.port.SecondhandListingRepository;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.contracts.tenant.ActorRole;
@@ -53,8 +59,15 @@ class SecondhandListingLifecycleTest {
     private final CommerceFakes.Reservations reservations = new CommerceFakes.Reservations();
     private final CommerceFakes.Idempotency idempotency = new CommerceFakes.Idempotency();
     private final CommerceFakes.Identifiers identifiers = new CommerceFakes.Identifiers();
+    private final CommerceFakes.SecondhandSettings settings = new CommerceFakes.SecondhandSettings();
+    private final CommerceFakes.MembershipEntitlements entitlements = new CommerceFakes.MembershipEntitlements();
+    private final CommerceFakes.Verifications verifications = new CommerceFakes.Verifications(true);
+    private final CommerceFakes.SecondhandOrders orders = new CommerceFakes.SecondhandOrders();
+    private final SecondhandPolicyApplicationService policy = new SecondhandPolicyApplicationService(listings,
+            settings, entitlements, verifications, time);
     private final SecondhandListingApplicationService service = new SecondhandListingApplicationService(listings,
-            reservations, idempotency, identifiers, time);
+            orders, reservations, idempotency, identifiers, time, policy,
+            com.feige.v2.kernel.observability.V2Metrics.noop());
 
     private final PublicId seller = PublicId.random();
     private final PublicId stranger = PublicId.random();
@@ -107,13 +120,70 @@ class SecondhandListingLifecycleTest {
     @DisplayName("发布落了库存行的商品可直接预占并转 RESERVED（发布→下单闭环）")
     void publishedListingCanBeReservedWithoutManualSeed() {
         CommerceFakes.Reservations isolated = new CommerceFakes.Reservations();
-        SecondhandListingApplicationService fresh = new SecondhandListingApplicationService(listings, isolated,
-                idempotency, identifiers, time);
+        SecondhandListingApplicationService fresh = new SecondhandListingApplicationService(listings, orders,
+                isolated, idempotency, identifiers, time, policy, com.feige.v2.kernel.observability.V2Metrics.noop());
         SecondhandListing published = fresh.publish(sellerTenant(), command("无需手工种库存行的商品"),
                 IdempotencyKey.of("publish-key-no-seed"));
 
         assertThat(isolated.hold(new ReservationRepository.Ticket(published.listingId(), PublicId.random(),
                 TENANT, 1, "hold-after-publish"))).as("缺行=售罄的断链已闭合").isPresent();
+    }
+
+    @Test
+    @DisplayName("并发收口：落库后复核超限 => CAS 自下架+放弃占有+QUOTA_EXCEEDED(不超额占架)")
+    void concurrentOverQuotaCompensates() {
+        // 额度 2;预置 1 件在线。前置检查放行(1<2),模拟竞态:落库后另一并发发布已把计数推到 3>2
+        settings.put(1, new SecondhandGlobalSettings(
+                new SecondhandGlobalSettings.Quota(2, false, true),
+                new SecondhandGlobalSettings.Membership(List.of()),
+                new SecondhandGlobalSettings.GraduationSeason(false, null, null, 20, false, "毕业季清仓", "公告"),
+                new SecondhandGlobalSettings.ImRetention(90, true),
+                new SecondhandGlobalSettings.Moderation(false),
+                new SecondhandGlobalSettings.ExpiryHandling(
+                        SecondhandGlobalSettings.ExpiryHandling.Strategy.KEEP_ALL, 0),
+                new SecondhandGlobalSettings.NotificationTemplates(List.of())));
+        var seededA = listing(TENANT, State.ON_SALE, 1L);
+        var seededB = listing(TENANT, State.ON_SALE, 2L);
+        listings.insert(seededA);
+        listings.insert(seededB);
+        listings.insert(listing(TENANT, State.REMOVED, 1L)); // 不计入在线
+
+        var overDecision = new com.feige.v2.commerce.domain.policy.PublishDecision.Result(
+                com.feige.v2.contracts.access.VerificationStatus.VERIFIED, 3, 0, 2, 2, false, false,
+                null, false, "QUOTA_EXCEEDED");
+        var mockPolicy = org.mockito.Mockito.mock(SecondhandPolicyApplicationService.class);
+        org.mockito.Mockito.when(mockPolicy.settings(TENANT)).thenReturn(
+                new SecondhandGlobalSettings(
+                        new SecondhandGlobalSettings.Quota(2, false, true),
+                        new SecondhandGlobalSettings.Membership(List.of()),
+                        new SecondhandGlobalSettings.GraduationSeason(false, null, null, 20, false, "毕业季清仓", "公告"),
+                        new SecondhandGlobalSettings.ImRetention(90, true),
+                        new SecondhandGlobalSettings.Moderation(false),
+                        new SecondhandGlobalSettings.ExpiryHandling(
+                                SecondhandGlobalSettings.ExpiryHandling.Strategy.KEEP_ALL, 0),
+                        new SecondhandGlobalSettings.NotificationTemplates(List.of())));
+        // 前置检查放行(1<2);竞态注入:落库后复核时计数已被并发发布推到 3>2
+        var withinDecision = new com.feige.v2.commerce.domain.policy.PublishDecision.Result(
+                com.feige.v2.contracts.access.VerificationStatus.VERIFIED, 1, 2, 0, 2, false, false,
+                null, true, "OK");
+        org.mockito.Mockito.when(mockPolicy.assertCanPublish(any())).thenReturn(withinDecision);
+        org.mockito.Mockito.when(mockPolicy.publishPolicy(any())).thenReturn(overDecision);
+        var racing = new SecondhandListingApplicationService(listings, orders, reservations, idempotency,
+                identifiers, time, mockPolicy, com.feige.v2.kernel.observability.V2Metrics.noop());
+
+        var thrown = catchThrowable(() -> racing.publish(sellerTenant(),
+                new PublishListing(TENANT, "竞态第 2 件", "描述正文", ConditionLevel.GOOD, PRICE, null,
+                        List.of(), ContactPolicy.DM_ONLY, false),
+                IdempotencyKey.of("publish-race-compensate")));
+
+        assertThat(thrown).isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.QUOTA_EXCEEDED);
+        // 补偿生效:自己的新行 CAS 自下架,在线回到额度内;幂等占有已放弃(同键可安全重试)
+        assertThat(listings.countOnlineBySeller(TENANT, seller)).isEqualTo(2);
+        assertThat(listings.all().stream()
+                .filter(l -> l.state() == State.REMOVED)).hasSize(2);
+        assertThat(idempotency.size()).as("放弃的占有不留悬挂行").isZero();
     }
 
     @Test
@@ -128,6 +198,7 @@ class SecondhandListingLifecycleTest {
     }
 
     @Test
+
     @DisplayName("浏览只出本校 ON_SALE；我发布的含终态；他校商品即使存在也只表现为 404")
     void browseIsTenantScopedAndOnSaleOnly() {
         SecondhandListing mine = publish(sellerTenant(), "校内可见的商品", PRICE);
@@ -136,7 +207,8 @@ class SecondhandListingLifecycleTest {
         listings.put(foreign);
         listings.put(removed);
 
-        CursorPage<SecondhandListing> browsable = service.browse(sellerTenant(), null, new ListingPage(null, 20));
+        CursorPage<SecondhandListing> browsable = service.browse(sellerTenant(), noFilter(),
+                new ListingPage(null, 20));
         assertThat(browsable.items()).extracting(SecondhandListing::listingId).containsExactly(mine.listingId());
 
         CursorPage<SecondhandListing> own = service.myListings(sellerTenant(), new ListingPage(null, 20));
@@ -216,7 +288,8 @@ class SecondhandListingLifecycleTest {
     void commandGuardsAreUpFront() {
         assertDenied(() -> service.publish(sellerTenant(), command("无幂等键的商品"), null),
                 ErrorCode.VALIDATION_FAILED);
-        assertDenied(() -> service.browse(sellerTenant(), null, new ListingPage(null, 0)), ErrorCode.VALIDATION_FAILED);
+        assertDenied(() -> service.browse(sellerTenant(), noFilter(), new ListingPage(null, 0)),
+                ErrorCode.VALIDATION_FAILED);
         assertDenied(() -> service.myListings(sellerTenant(), new ListingPage(null, 101)),
                 ErrorCode.VALIDATION_FAILED);
     }
@@ -225,7 +298,7 @@ class SecondhandListingLifecycleTest {
     @DisplayName("非 CNY 定价在聚合构造期即拒（商品价是下单比对的唯一可信来源）")
     void onlyCnyPricingIsAccepted() {
         PublishListing usd = new PublishListing(TENANT, "美元定价的商品", "描述正文", ConditionLevel.GOOD,
-                Money.ofMinor(1_000L, "USD"), null, List.of(), ContactPolicy.DM_ONLY);
+                Money.ofMinor(1_000L, "USD"), null, List.of(), ContactPolicy.DM_ONLY, false);
 
         assertDenied(() -> service.publish(sellerTenant(), usd, IdempotencyKey.of("publish-key-usd")),
                 ErrorCode.VALIDATION_FAILED);
@@ -236,19 +309,25 @@ class SecondhandListingLifecycleTest {
 
     private SecondhandListing publish(ActiveTenant actor, String title, Money price) {
         return service.publish(actor, new PublishListing(actor.tenantId(), title, "描述正文", ConditionLevel.NEW,
-                price, null, List.of(), ContactPolicy.DM_ONLY), IdempotencyKey.of("publish-key-" + ++keySequence));
+                price, null, List.of(), ContactPolicy.DM_ONLY, false),
+                IdempotencyKey.of("publish-key-" + ++keySequence));
     }
 
     private PublishListing command(String title) {
         return new PublishListing(TENANT, title, "描述正文", ConditionLevel.GOOD, PRICE, null, List.of(),
-                ContactPolicy.DM_ONLY);
+                ContactPolicy.DM_ONLY, false);
+    }
+
+    /** 无任何维度的浏览过滤（V65 起过滤收进 filter 对象；null 语义由 filter 承担）。 */
+    private static com.feige.v2.commerce.port.SecondhandListingRepository.ListingFilter noFilter() {
+        return new com.feige.v2.commerce.port.SecondhandListingRepository.ListingFilter(null, null, null, null, null);
     }
 
     private SecondhandListing listing(long tenantId, State state, long version) {
         Instant created = T0.plusSeconds(version);
         return new SecondhandListing(PublicId.random(), tenantId, seller, "已存在的商品标题", "描述正文",
-                ConditionLevel.GOOD, PRICE, null, List.of(), ContactPolicy.DM_ONLY, state, 0L, created, created,
-                version);
+                ConditionLevel.GOOD, PRICE, null, List.of(), ContactPolicy.DM_ONLY, false, state, 0L, created,
+                created, version);
     }
 
     private ActiveTenant sellerTenant() {

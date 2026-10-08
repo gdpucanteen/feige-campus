@@ -1,0 +1,253 @@
+<template>
+  <main
+    class="lowcode-preview-v3"
+    :class="{ 'is-embedded': isEmbedded }"
+    :data-editor-theme="theme"
+    :style="pageStyle"
+    aria-live="polite"
+  >
+    <header v-if="schema && !isEmbedded" class="preview-header">
+      <span class="preview-eyebrow">FEIGE CAMPUS</span>
+      <strong>{{ schema.pageMeta.title || pageKey }}</strong>
+      <span class="preview-status">实时预览 · v{{ revision }}</span>
+    </header>
+
+    <section v-if="schema" class="preview-content">
+      <div
+        v-for="region in schema.regions"
+        :key="region.id"
+        class="preview-region"
+        :style="regionStyle(region.layout)"
+        @dragover.prevent
+        @drop.prevent="onRegionDrop(region.id)"
+      >
+        <LowcodeNode
+          v-for="(node, ni) in region.nodes"
+          :key="node.id"
+          :node="node"
+          :theme="themeTokens"
+          :resolve-asset="resolveAsset"
+          :editor-shell="true"
+          :parent-node-id="region.id"
+          :next-sibling-id="region.nodes[ni + 1] ? String(region.nodes[ni + 1].id) : null"
+          :selected-id="selectedNodeId"
+          @action="onAction"
+          @shell-tap="(p) => onShellTap(region.id, p)"
+          @shell-dragstart="(p) => onShellDragStart(p)"
+          @shell-drop="(p) => onShellDrop(region.id, p)"
+          @shell-resize="(p) => onShellResize(p)"
+          @shell-absolute-move="(p) => onShellAbsoluteMove(p)"
+        />
+      </div>
+    </section>
+
+    <section v-else class="preview-empty">
+      <div class="preview-empty__mark">F</div>
+      <h1>请先在 V3 编辑器打开 H5 预览</h1>
+      <p>编辑器会通过同源实时通道推送页面、主题和节点变化。</p>
+    </section>
+
+    <div v-if="actionMessage" class="preview-toast">{{ actionMessage }}</div>
+  </main>
+</template>
+
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import {
+  createLowcodePreviewAbsoluteMoveMessage,
+  createLowcodePreviewChannel,
+  createLowcodePreviewMoveMessage,
+  createLowcodePreviewResizeMessage,
+  createLowcodePreviewTapMessage,
+  getLowcodePreviewState,
+  isLowcodePreviewSelectMessage,
+  type LowcodePreviewMessageEvent,
+  type LowcodePreviewTheme,
+} from '../../../../../../packages/api-contract/src/lowcode/preview-channel-v3'
+import LowcodeNode from '../../lowcode/render/LowcodeNode.vue'
+import { regionStyle } from '../../lowcode/render/region-style'
+import { resolveLowcodeAsset } from '../../services/api/lowcode'
+import { resolveThemeTokens } from '../../lowcode/render/theme'
+import type { LowcodeThemeTokens } from '../../lowcode/render/tokens'
+import type { LowcodePageSchemaV3 } from '../../../../../../packages/api-contract/src/lowcode/page-schema-v3'
+
+const isH5 = typeof window !== 'undefined' && typeof document !== 'undefined'
+const channel = isH5 ? createLowcodePreviewChannel() : null
+const schema = ref<LowcodePageSchemaV3 | null>(null)
+const pageKey = ref('')
+const theme = ref<LowcodePreviewTheme>('light')
+const revision = ref(0)
+const globalTokens = ref<Record<string, unknown>>({})
+const actionMessage = ref('')
+const selectedNodeId = ref<string | null>(null)
+const ownSourceId = readOwnSourceId()
+const isEmbedded = readEmbeddedFlag()
+let actionTimer: ReturnType<typeof setTimeout> | undefined
+
+function readQuery(key: string): string | undefined {
+  if (!isH5) return undefined
+  // hash 路由下 Taro 只认 hash 里的路由与 query：编辑器画布用 path 形式地址进入时，
+  // 预览服务器/网关的跳转壳会把 pathname+query 搬进 hash，所以两处都要找。
+  const fromSearch = new URLSearchParams(window.location.search).get(key)
+  if (fromSearch?.trim()) return fromSearch.trim()
+  const hash = window.location.hash
+  const queryIndex = hash.indexOf('?')
+  if (queryIndex === -1) return undefined
+  return new URLSearchParams(hash.slice(queryIndex + 1)).get(key)?.trim() || undefined
+}
+
+function readOwnSourceId(): string | undefined {
+  return readQuery('sourceId')
+}
+
+function readEmbeddedFlag(): boolean {
+  return readQuery('embed') === '1'
+}
+
+const themeTokens = computed<LowcodeThemeTokens>(() => resolveThemeTokens(schema.value?.themeRef))
+const pageStyle = computed(() => ({
+  '--preview-page-bg': typeof globalTokens.value.pageBackground === 'string'
+    ? globalTokens.value.pageBackground
+    : theme.value === 'dark' ? '#09090b' : '#f5f6fa',
+  '--preview-font': typeof globalTokens.value.fontFamily === 'string'
+    ? globalTokens.value.fontFamily
+    : 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+}))
+
+function acceptMessage(value: unknown): void {
+  const next = getLowcodePreviewState(value, revision.value, ownSourceId)
+  if (!next) return
+  schema.value = next.schema
+  pageKey.value = next.pageKey
+  theme.value = next.theme
+  revision.value = next.revision
+  globalTokens.value = next.global
+}
+
+function acceptSelection(value: unknown): void {
+  if (!isLowcodePreviewSelectMessage(value)) return
+  if (ownSourceId !== undefined && value.sourceId !== ownSourceId) return
+  selectedNodeId.value = value.nodeId
+}
+
+/** 画布点击：把节点回传给绑定会话的编辑器（弹窗打开时才有会话 sourceId）。 */
+function onNodeTap(regionId: string, nodeId: string): void {
+  if (!ownSourceId) return
+  const message = createLowcodePreviewTapMessage({ sourceId: ownSourceId, nodeId, regionId })
+  channel?.postMessage(message)
+  if (isH5 && window.opener) window.opener.postMessage(message, window.location.origin)
+}
+
+// ---------- 画布可视化拖排：壳层 dragstart/drop 组装 move 消息（拖拽交互全部在本文档内） ----------
+let draggedNodeId: string | null = null
+
+function onShellTap(regionId: string, payload: { nodeId: string; parentNodeId: string | null }): void {
+  selectedNodeId.value = payload.nodeId
+  onNodeTap(regionId, payload.nodeId)
+}
+
+function onShellDragStart(payload: { nodeId: string }): void {
+  draggedNodeId = payload.nodeId
+}
+
+function onShellDrop(regionId: string, payload: {
+  nodeId: string
+  targetParentId: string
+  beforeNodeId: string | null
+}): void {
+  void regionId
+  const moved = draggedNodeId
+  draggedNodeId = null
+  if (!moved || moved === payload.nodeId) return
+  if (!ownSourceId) return
+  const message = createLowcodePreviewMoveMessage({
+    sourceId: ownSourceId,
+    nodeId: moved,
+    targetParentId: payload.targetParentId,
+    beforeNodeId: payload.beforeNodeId,
+  })
+  channel?.postMessage(message)
+  if (isH5 && window.opener) window.opener.postMessage(message, window.location.origin)
+}
+
+function onRegionDrop(regionId: string): void {
+  const moved = draggedNodeId
+  draggedNodeId = null
+  if (!moved || !ownSourceId) return
+  const message = createLowcodePreviewMoveMessage({
+    sourceId: ownSourceId,
+    nodeId: moved,
+    targetParentId: regionId,
+    beforeNodeId: null,
+  })
+  channel?.postMessage(message)
+  if (isH5 && window.opener) window.opener.postMessage(message, window.location.origin)
+}
+
+function onShellResize(payload: { nodeId: string; width: string | null; height: string | null }): void {
+  if (!ownSourceId) return
+  const message = createLowcodePreviewResizeMessage({ sourceId: ownSourceId, ...payload })
+  channel?.postMessage(message)
+  if (isH5 && window.opener) window.opener.postMessage(message, window.location.origin)
+}
+
+/** 3.2 自由坐标：absolute 容器内拖拽 → 写 style.left/top（而非树序重排）。 */
+function onShellAbsoluteMove(payload: { nodeId: string; left: string | null; top: string | null }): void {
+  if (!ownSourceId) return
+  const message = createLowcodePreviewAbsoluteMoveMessage({ sourceId: ownSourceId, ...payload })
+  channel?.postMessage(message)
+  if (isH5 && window.opener) window.opener.postMessage(message, window.location.origin)
+}
+
+function onMessage(event: LowcodePreviewMessageEvent): void {
+  acceptMessage(event.data)
+  acceptSelection(event.data)
+}
+function onWindowMessage(event: MessageEvent<unknown>): void {
+  if (window.opener && event.source !== window.opener) return
+  acceptMessage(event.data)
+  acceptSelection(event.data)
+}
+function onAction(payload: { actionId: string }): void {
+  actionMessage.value = `预览动作：${payload.actionId}`
+  if (actionTimer) clearTimeout(actionTimer)
+  actionTimer = setTimeout(() => { actionMessage.value = '' }, 1800)
+}
+function resolveAsset(assetId: string): string | Promise<string> { return resolveLowcodeAsset(assetId) }
+
+onMounted(() => {
+  channel?.addEventListener('message', onMessage)
+  if (isH5) window.addEventListener('message', onWindowMessage)
+})
+
+onBeforeUnmount(() => {
+  channel?.removeEventListener('message', onMessage)
+  if (isH5) window.removeEventListener('message', onWindowMessage)
+  channel?.close()
+  if (actionTimer) clearTimeout(actionTimer)
+})
+</script>
+
+<style>
+:root { color-scheme: light; background: #f5f6fa; }
+html, body, #app { min-height: 100%; margin: 0; }
+body { background: var(--preview-page-bg, #f5f6fa); font-family: var(--preview-font, Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif); }
+.lowcode-preview-v3 { min-height: 100vh; color: #1d2433; background: var(--preview-page-bg, #f5f6fa); transition: background-color 180ms ease, color 180ms ease; }
+.lowcode-preview-v3[data-editor-theme='dark'] { color: #f5f5f7; }
+.preview-header { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 24px; color: inherit; background: color-mix(in srgb, var(--preview-page-bg, #f5f6fa) 86%, transparent); border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent); backdrop-filter: blur(18px); }
+.preview-eyebrow { color: #4f46e5; font-size: 10px; font-weight: 800; letter-spacing: .14em; }
+.preview-header strong { font-size: 15px; }
+.preview-status { margin-left: auto; color: color-mix(in srgb, currentColor 55%, transparent); font-size: 11px; }
+.preview-content { width: min(100%, 920px); margin: 0 auto; padding: 24px 20px 72px; }
+.preview-region { width: 100%; }
+.preview-node-shell { border-radius: 6px; }
+.preview-node-shell.is-editor-selected { outline: 2px dashed #6366f1; outline-offset: 3px; }
+@media (hover: hover) { .preview-node-shell { cursor: pointer; } .preview-node-shell:hover { outline: 2px dashed color-mix(in srgb, #6366f1 45%, transparent); outline-offset: 3px; } }
+.is-embedded .preview-content { width: 100%; max-width: none; padding: 14px 10px 48px; }
+.preview-empty { display: grid; min-height: 100vh; place-content: center; justify-items: center; gap: 10px; padding: 32px; text-align: center; }
+.preview-empty__mark { display: grid; width: 56px; height: 56px; place-items: center; border-radius: 18px; color: #fff; font-size: 26px; font-weight: 800; background: linear-gradient(135deg, #111827, #4f46e5); box-shadow: 0 14px 30px rgba(79, 70, 229, .24); }
+.preview-empty h1 { max-width: 520px; margin: 10px 0 0; font-size: 18px; }
+.preview-empty p { max-width: 520px; margin: 0; color: color-mix(in srgb, currentColor 58%, transparent); font-size: 13px; line-height: 1.6; }
+.preview-toast { position: fixed; right: 18px; bottom: 18px; z-index: 30; padding: 10px 14px; border: 1px solid rgba(79, 70, 229, .24); border-radius: 12px; color: #3730a3; background: rgba(238, 242, 255, .94); box-shadow: 0 12px 30px rgba(15, 23, 42, .12); font-size: 12px; }
+@media (max-width: 640px) { .preview-header { padding: 0 16px; } .preview-status { display: none; } .preview-content { padding: 16px 12px 48px; } }
+</style>

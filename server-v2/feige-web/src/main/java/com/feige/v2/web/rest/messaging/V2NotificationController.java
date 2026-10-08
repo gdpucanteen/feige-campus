@@ -34,12 +34,11 @@ import org.springframework.web.bind.annotation.RestController;
  * 分叉，谁被看到什么就说不清了。所以正文与操作者标识一律原样搬运。
  *
  * <h2>字段缺席的原因（逐项登记）</h2>
- * 契约 {@code Notification} 的 {@code eventId}、{@code targetType}、{@code targetId}、{@code body}
- * 在领域视图里没有对应事实：视图只带 {@code contentId}（评论类通知里它与 targetId 不是同一个东西，
- * 私信类通知里 targetId 是会话 ID），把它改名成 {@code targetId} 会让客户端跳到错误的详情页。
+ * 契约 {@code Notification} 的 {@code eventId}、{@code body} 在领域视图里没有对应事实：
  * 领域渲染的是<b>一句</b>完整展示文案，契约却分 {@code title}/{@code body} 两段——文案落到
  * 必填的 {@code title} 上，{@code body} 缺席；摘要端口明确禁止二次截断，所以也不做"截 120 字"的粉饰
- * （长度口径差异见交付报告）。
+ * （长度口径差异见交付报告）。{@code targetType}/{@code targetId}/{@code contentId} 自论坛 P1-4/5
+ * 修复起投影（见 {@link Notification} 记录注释），{@code eventId} 仍缺席。
  *
  * <h2>幂等头</h2>
  * GET 的 {@code category} 按契约的枚举取值集合以字符串收下，交给领域解释（未知类目 → 400
@@ -52,13 +51,24 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v2/notifications")
 public class V2NotificationController {
 
+    /** 每条通知最多带 5 个操作者展示信息（前端堆叠 3 个 + "+N"计数）。 */
+    private static final int MAX_ACTORS_PER_ITEM = 5;
+    /** 每页去重后最多查 30 个不同操作者（上限防作者查询随页深放大）。 */
+    private static final int MAX_ACTOR_LOOKUPS_PER_PAGE = 30;
+
     private final NotificationApplicationService notifications;
+    private final com.feige.v2.content.port.AuthorQueryPort authors;
     private final StudentVerificationApplicationService profiles;
+    private final com.feige.v2.social.application.FollowApplicationService follows;
 
     public V2NotificationController(NotificationApplicationService notifications,
-                                    StudentVerificationApplicationService profiles) {
+                                    com.feige.v2.content.port.AuthorQueryPort authors,
+                                    StudentVerificationApplicationService profiles,
+                                    com.feige.v2.social.application.FollowApplicationService follows) {
         this.notifications = notifications;
+        this.authors = authors;
         this.profiles = profiles;
+        this.follows = follows;
     }
 
     @GetMapping
@@ -71,8 +81,50 @@ public class V2NotificationController {
         ViewerAccess viewer = ctx.viewerAccess();
         CursorPage<NotificationView> page = notifications.pageOf(viewer, ctx.tenantId(), unreadOnly, category, cursor,
                 limit);
-        return new NotificationListResponse(page.items().stream().map(V2NotificationController::toWire).toList(),
+        List<Notification> items = page.items().stream().map(V2NotificationController::toWire).toList();
+        List<Notification> merged = mergeReactionActorIds(items);
+        return new NotificationListResponse(enrichActors(viewer, merged),
                 page.nextCursor(), page.hasMore(), notifications.unreadCount(viewer, ctx.tenantId()));
+    }
+
+    /**
+     * 同目标 REACTION 相邻行合并 actorIds（论坛 B9 聚合读取， Threads "A、B 等 N 人"同型）：
+     * 每行仍是独立事实（行内审计/分页不动），仅在出口把同一目标的连续 REACTION 行合成一条，
+     * actorIds 汇聚各行的操作者；FE 按 actorIds.size()>1 渲染"等 N 人"。非 REACTION 行不参与合并。
+     */
+    private static List<Notification> mergeReactionActorIds(List<Notification> items) {
+        List<Notification> merged = new java.util.ArrayList<>(items.size());
+        java.util.Map<String, Notification> openReactionByTarget = new java.util.LinkedHashMap<>();
+        for (Notification item : items) {
+            if (item.category() != NotificationCategory.REACTION || item.targetId() == null) {
+                flushOpenReaction(openReactionByTarget, merged);
+                merged.add(item);
+                continue;
+            }
+            String key = item.targetId() + "|" + item.category();
+            Notification open = openReactionByTarget.get(key);
+            if (open == null) {
+                openReactionByTarget.put(key, item);
+                continue;
+            }
+            // 同目标已有打开的 REACTION 行：合并 actorIds，标题取首行
+            java.util.LinkedHashSet<String> actorIds = new java.util.LinkedHashSet<>(
+                    open.actorIds() == null ? List.of() : open.actorIds());
+            if (item.actorIds() != null) {
+                actorIds.addAll(item.actorIds());
+            }
+            openReactionByTarget.put(key, new Notification(open.id(), open.category(),
+                    open.title(), List.copyOf(actorIds), open.targetType(), open.targetId(),
+                    open.contentId(), open.snippet(), open.mediaId(), open.read(), open.createdAt(), null));
+        }
+        flushOpenReaction(openReactionByTarget, merged);
+        return List.copyOf(merged);
+    }
+
+    private static void flushOpenReaction(java.util.Map<String, Notification> open,
+                                          java.util.List<Notification> merged) {
+        merged.addAll(open.values());
+        open.clear();
     }
 
     @PutMapping("/{id}/read")
@@ -81,14 +133,38 @@ public class V2NotificationController {
         return toWire(notifications.markReadView(commandContext(request), notificationId));
     }
 
+    /**
+     * 全部已读（契约 {@code markAllNotificationsRead}）：本校当前账号一次性置读。
+     * 领域按消息行幂等（已读保持已读），无未读时 markedCount=0，重放安全。
+     */
+    @PutMapping("/read-all")
+    public NotificationReadAllReceipt markAllRead(HttpServletRequest request) {
+        SocialCommandContext ctx = commandContext(request);
+        int marked = notifications.markAllRead(ctx, ctx.tenantId());
+        return new NotificationReadAllReceipt(marked);
+    }
+
     /** 契约 {@code NotificationListResponse}：分页三元组 + 未读总数。 */
     public record NotificationListResponse(List<Notification> items, String nextCursor, boolean hasMore,
                                            Long unreadCount) {
     }
 
-    /** 契约 {@code Notification}（仅投影领域视图确实持有的事实）。 */
+    /**
+     * 契约 {@code Notification}（投影领域视图确实持有的事实）。
+     *
+     * <p>{@code targetType/targetId} 回答"点这条通知去哪"：评论类通知的 targetId 是触发通知的
+     * 那条评论（幂等键按互动事实发，论坛 P1-4/5），{@code contentId} 才是承载内容的帖子——
+     * 客户端跳内容详情用 {@code contentId}、锚到具体楼层用 {@code targetId}，两者职责不同，
+     * 不做改名合并。{@code snippet}/{@code mediaId} 是承载内容的正文摘要与首图（Threads 活动
+     * 行"动作句 + 灰色预览 + 缩略图"三件套），标题自 2026-10-08 批次起只承载动作句。
+     */
     public record Notification(String id, NotificationCategory category, String title, List<String> actorIds,
-                               boolean read, Instant createdAt) {
+                               String targetType, String targetId, String contentId, String snippet,
+                               String mediaId, boolean read, Instant createdAt, List<NotificationActor> actors) {
+    }
+
+    /** 契约 {@code NotificationActor}：公开展示别名（匿名内容为稳定别名），不含真实身份。 */
+    public record NotificationActor(String actorId, String handle, Boolean following) {
     }
 
     /** 契约 {@code NotificationCategory} 的取值域。 */
@@ -96,12 +172,87 @@ public class V2NotificationController {
         COMMENT, REPLY, REACTION, FOLLOW, DM, SYSTEM, TRADE, VERIFICATION, REMINDER
     }
 
+    /** 契约 {@code NotificationReadAllReceipt}。 */
+    public record NotificationReadAllReceipt(long markedCount) {
+    }
+
     // ------------------------------------------------------------------ 私有
 
     private static Notification toWire(NotificationView view) {
         return new Notification(view.notificationId().value(), categoryOf(view.action()), view.body(),
-                view.exposedActorId() == null ? null : List.of(view.exposedActorId().value()), view.read(),
-                view.createdAt());
+                view.exposedActorId() == null ? null : List.of(view.exposedActorId().value()),
+                view.targetType() == null ? null : view.targetType().name(),
+                view.targetId() == null ? null : view.targetId().value(),
+                view.contentId() == null ? null : view.contentId().value(),
+                view.snippet(), view.mediaId() == null ? null : view.mediaId().value(),
+                view.read(), view.createdAt(), null);
+    }
+
+    /**
+     * 操作者展示信息（头像堆叠）：对合并后的 actorIds 去重查公开作者别名，
+     * 每条只带前 {@link #MAX_ACTORS_PER_ITEM} 个、每页最多查 {@link #MAX_ACTOR_LOOKUPS_PER_PAGE} 个
+     * 不同操作者。只补展示别名、不改写任何可见性结论——被域内清空 actorIds 的行没有可查的操作者，
+     * actors 整键缺席；查询不到作者的 actor 同样缺席，前端以 actorIds.length 兜底计数。
+     * 关注态（{@code following}）用一次 IN 查询批量判定，供关注类通知的行内按钮初始态。
+     */
+    private List<Notification> enrichActors(ViewerAccess viewer, List<Notification> items) {
+        java.util.LinkedHashSet<String> distinct = new java.util.LinkedHashSet<>();
+        for (Notification item : items) {
+            if (item.actorIds() == null) continue;
+            for (String actorId : item.actorIds()) {
+                if (distinct.size() >= MAX_ACTOR_LOOKUPS_PER_PAGE) break;
+                distinct.add(actorId);
+            }
+            if (distinct.size() >= MAX_ACTOR_LOOKUPS_PER_PAGE) break;
+        }
+        if (distinct.isEmpty()) {
+            return items;
+        }
+        java.util.Map<String, com.feige.v2.contracts.identity.AuthorSnapshot> known = new java.util.HashMap<>();
+        for (String actorId : distinct) {
+            if (!PublicId.isValid(actorId)) continue;
+            authors.findAuthor(PublicId.parse(actorId))
+                    .ifPresent(snapshot -> known.put(actorId, snapshot));
+        }
+        if (known.isEmpty()) {
+            return items;
+        }
+        java.util.Set<String> followedActorIds = new java.util.HashSet<>();
+        try {
+            List<com.feige.v2.kernel.id.PublicId> candidates = known.keySet().stream()
+                    .map(PublicId::parse).toList();
+            for (com.feige.v2.kernel.id.PublicId id : follows.followingAmong(viewer, candidates)) {
+                followedActorIds.add(id.value());
+            }
+        } catch (RuntimeException ex) {
+            // 关注态是增强信息：查询失败按"全未关注"渲染，绝不让列表读整页失败。
+        }
+        List<Notification> enriched = new java.util.ArrayList<>(items.size());
+        for (Notification item : items) {
+            enriched.add(withActors(item, known, followedActorIds));
+        }
+        return List.copyOf(enriched);
+    }
+
+    private static Notification withActors(Notification item,
+                                           java.util.Map<String, com.feige.v2.contracts.identity.AuthorSnapshot> known,
+                                           java.util.Set<String> followedActorIds) {
+        if (item.actorIds() == null || item.actorIds().isEmpty()) {
+            return item;
+        }
+        List<NotificationActor> actors = item.actorIds().stream()
+                .limit(MAX_ACTORS_PER_ITEM)
+                .map(known::get)
+                .filter(java.util.Objects::nonNull)
+                .map(snapshot -> new NotificationActor(snapshot.authorId().value(), snapshot.handle(),
+                        followedActorIds.contains(snapshot.authorId().value())))
+                .toList();
+        if (actors.isEmpty()) {
+            return item;
+        }
+        return new Notification(item.id(), item.category(), item.title(), item.actorIds(),
+                item.targetType(), item.targetId(), item.contentId(), item.snippet(), item.mediaId(),
+                item.read(), item.createdAt(), actors);
     }
 
     /**

@@ -64,13 +64,6 @@ class AnonymousContentMaskingTest {
         assertThat(page.items()).hasSize(1);
         assertThat(page.items().get(0).author().exposedAuthorId()).isEqualTo(pseudonym);
 
-        world.service.issueShare(new ContentFixtures.CommandFixture(ANON_AUTHOR, ActorRole.STUDENT,
-                ContentFixtures.SCHOOL_A, VerificationStatus.VERIFIED, ContentFixtures.SCHOOL_A,
-                "anonsahre01").context(),
-                new ContentCommands.ShareIssue(contentId, java.time.Duration.ofDays(1)));
-        ContentDetailView shared = world.outlets.shareView(reader, firstToken(world, contentId));
-        assertThat(shared.author().exposedAuthorId()).isEqualTo(pseudonym);
-
         // 作者本人视角也必须看到别名：否则"我发的匿名帖"列表会把别名与真实身份同时暴露。
         ContentDetailView ownView = world.outlets.detail(ContentFixtures.viewer(ANON_AUTHOR, ActorRole.STUDENT,
                 ContentFixtures.SCHOOL_A, VerificationStatus.VERIFIED, ContentFixtures.SCHOOL_A), contentId);
@@ -140,9 +133,5 @@ class AnonymousContentMaskingTest {
         assertThat(view.body().text()).isEqualTo(AccessDecision.MASKED_EXCERPT);
         assertThat(view.author().exposedAuthorId()).isNull();
         assertThat(view.comments()).isEmpty();
-    }
-
-    private static PublicId firstToken(ContentFixtures.World world, PublicId contentId) {
-        return world.shares.tokenOf(contentId);
     }
 }

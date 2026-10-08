@@ -40,7 +40,8 @@ class AdminStateContractVocabularyTest {
             "activity", "AdminActivityState",
             "rating", "AdminRatingState",
             "feedback", "AdminFeedbackState",
-            "order", "AdminOrderState");
+            "order", "AdminOrderState",
+            "secondhand_listing", "AdminSecondhandListingState");
 
     /** 管理端行视图 schema → 它的 state 该指向哪枚枚举（筛选侧与响应侧不许两套词汇）。 */
     private static final Map<String, String> ENUM_FOR_RECORD = ordered(
@@ -247,7 +248,8 @@ class AdminStateContractVocabularyTest {
         for (Path dir = cursor, up = null; dir != null && !dir.equals(up); up = dir, dir = dir.getParent()) {
             Path candidate = dir.resolve("packages").resolve("api-contract").resolve("openapi.yaml");
             if (Files.isRegularFile(candidate)) {
-                return Files.readString(candidate);
+                // 行尾归一化：Windows 下并行编辑会把文件写回 CRLF，正则按 \n 定块边界会整体脱靶
+                return Files.readString(candidate).replace("\r\n", "\n");
             }
         }
         throw new AssertionError("找不到 packages/api-contract/openapi.yaml（从 " + cursor

@@ -1,13 +1,12 @@
-﻿<template>
+<template>
+  <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-feed feige-page">
+    <!-- Threads 式极简顶栏：左侧标志字，右侧搜索；H5 底栏已有发布键，发布胶囊仅 weapp（原生 tabbar 尚无发布槽） -->
     <view class="v2-feed__topbar">
-      <view>
-        <text class="v2-feed__eyebrow">FEIGE CAMPUS</text>
-        <text class="v2-feed__headline">今天，校园里有什么新鲜事？</text>
-      </view>
-      <view class="v2-feed__actions">
-        <view class="v2-feed__icon-button" @tap="openSearch">⌕</view>
-        <view class="v2-feed__icon-button" @tap="openPublish">＋</view>
+      <text class="v2-feed__logo">肥哥</text>
+      <view class="v2-feed__topbar-right">
+        <view class="v2-feed__icon-button feige-press" @tap="openSearch"><view class="feige-i feige-i-search-gray v2-feed__icon" /></view>
+        <view v-if="feigeWeappRuntime" class="v2-feed__publish-pill feige-press" @tap="openPublish"><text>＋ 发布</text></view>
       </view>
     </view>
 
@@ -17,82 +16,752 @@
       </view>
     </view>
 
+    <!-- 快捷入口：四板块卡（保留） -->
     <view class="v2-feed__quick-grid">
-      <view class="v2-feed__quick-card" @tap="openErrand"><text class="v2-feed__quick-icon">↗</text><text class="v2-feed__quick-title">校园跑腿</text><text class="v2-feed__quick-hint">帮你省一点时间</text></view>
-      <view class="v2-feed__quick-card" @tap="openSecondhand"><text class="v2-feed__quick-icon">◌</text><text class="v2-feed__quick-title">二手好物</text><text class="v2-feed__quick-hint">让闲置继续流动</text></view>
-      <view class="v2-feed__quick-card" @tap="openSchool"><text class="v2-feed__quick-icon">▦</text><text class="v2-feed__quick-title">切换学校</text><text class="v2-feed__quick-hint">切到你的其他校区</text></view>
+      <view class="v2-feed__quick-card feige-press" @tap="openErrand">
+        <view class="v2-feed__quick-icon v2-feed__quick-icon--indigo"><view class="feige-i feige-i-bolt-indigo v2-feed__quick-glyph" /></view>
+        <text class="v2-feed__quick-title">校园跑腿</text>
+        <text class="v2-feed__quick-hint">帮你省一点时间</text>
+      </view>
+      <view class="v2-feed__quick-card feige-press" @tap="openSecondhand">
+        <view class="v2-feed__quick-icon v2-feed__quick-icon--green"><view class="feige-i feige-i-tag-indigo v2-feed__quick-glyph" /></view>
+        <text class="v2-feed__quick-title">二手好物</text>
+        <text class="v2-feed__quick-hint">让闲置继续流动</text>
+      </view>
+      <view class="v2-feed__quick-card feige-press" @tap="openSchool">
+        <view class="v2-feed__quick-icon v2-feed__quick-icon--orange"><view class="feige-i feige-i-building-indigo v2-feed__quick-glyph" /></view>
+        <text class="v2-feed__quick-title">切换学校</text>
+        <text class="v2-feed__quick-hint">切到你的其他校区</text>
+      </view>
+      <view class="v2-feed__quick-card feige-press" @tap="openTopics">
+        <view class="v2-feed__quick-icon v2-feed__quick-icon--green"><view class="feige-i feige-i-trend-green v2-feed__quick-glyph" /></view>
+        <text class="v2-feed__quick-title">话题广场</text>
+        <text class="v2-feed__quick-hint">看看大家在聊什么</text>
+      </view>
     </view>
 
-    <view v-if="state === 'loading'" class="v2-feed__phase">正在加载校园动态…</view>
-    <view v-else-if="state === 'error'" class="v2-feed__phase v2-feed__phase--error"><text>{{ errorText }}</text><button class="feige-button v2-feed__retry" @tap="load">重新试试</button></view>
-    <view v-else-if="state === 'empty'" class="v2-feed__phase"><text class="v2-feed__empty-title">这里还很安静</text><text class="v2-feed__empty-copy">发布第一条动态，和同校同学打个招呼。</text><button class="feige-button v2-feed__retry" @tap="openPublish">去发布</button></view>
-    <view v-else class="v2-feed__list">
-      <view v-for="item in items" :key="item.id" class="v2-feed__card" @tap="openDetail(item.id)">
-        <view class="v2-feed__card-head"><view class="v2-feed__avatar">{{ (item.author?.handle || '同').slice(0, 1).toUpperCase() }}</view><view class="v2-feed__author-block" @tap.stop="openAuthor(item)"><text class="v2-feed__author" :class="{ 'v2-feed__author--link': canOpenAuthor(item) }">{{ item.author?.handle || '校园同学' }}</text><text class="v2-feed__meta">{{ item.boardName || '校园广场' }} · {{ formatDateTime(item.createdAt) }}</text></view><text v-if="item.author?.verification === 'VERIFIED'" class="v2-feed__verified">✓</text></view>
-        <image v-if="coverUrlOf(item)" class="v2-feed__cover" :src="coverUrlOf(item)" mode="aspectFill" lazy-load />
-        <text v-if="item.title" class="v2-feed__title">{{ item.title }}</text><text class="v2-feed__body">{{ bodyOf(item) }}</text>
-        <view class="v2-feed__card-stats"><text class="v2-feed__stat-btn" @tap.stop="toggleLike(item)">{{ likedOf(item) ? '♥' : '♡' }} {{ item.stats?.reactionCount ?? 0 }}</text><text class="v2-feed__stat-btn" @tap.stop="openDetail(item.id)">◌ {{ item.stats?.commentCount ?? 0 }}</text><text>↗ 分享</text><text class="v2-feed__time">{{ item.stats?.viewCount ?? 0 }} 次浏览</text></view>
-      </view>
-      <view v-if="loadingMore" class="v2-feed__more">正在加载更多…</view><view v-else-if="moreError" class="v2-feed__more v2-feed__more--error" @tap="loadMore">{{ moreError }} · 点击重试</view><view v-else-if="!exhausted" class="v2-feed__more" @tap="loadMore">加载更多</view><view v-else class="v2-feed__more v2-feed__more--end">你已经看到最新了</view>
+    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>正在加载校园动态…</text></view>
+    <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
+    <view v-else-if="state === 'empty'" class="feige-phase">
+      <view class="feige-empty__icon"><view class="feige-i feige-i-comment-gray v2-feed__empty-glyph" /></view>
+      <text class="feige-empty__title">这里还很安静</text>
+      <text class="feige-empty__copy">发布第一条动态，和同校同学打个招呼。</text>
+      <button class="feige-button v2-feed__retry" @tap="openPublish">去发布</button>
     </view>
+    <view v-else class="v2-feed__list">
+      <view
+        v-for="(item, index) in items"
+        :key="item.id"
+        class="v2-feed__post"
+        :class="{ 'v2-feed__post--first': index === 0 }"
+        @longpress="openCardMenu(item)"
+        @tap="openDetail(item.id)"
+      >
+        <view class="v2-feed__post-avatar-col" @tap.stop="openAuthor(item)">
+          <view class="feige-avatar feige-avatar--md">{{ (item.author?.handle || '同').slice(0, 1).toUpperCase() }}</view>
+        </view>
+        <view class="v2-feed__post-main">
+          <view class="v2-feed__post-head">
+            <view class="v2-feed__post-id" @tap.stop="openAuthor(item)">
+              <text class="v2-feed__author">{{ item.author?.handle || '校园同学' }}</text>
+              <view v-if="item.author?.verification === 'VERIFIED'" class="feige-i feige-i-verified-indigo v2-feed__verified" />
+              <text class="v2-feed__post-time">· {{ relativeTimeOf(item.createdAt) }}</text>
+            </view>
+            <view class="v2-feed__post-more" @tap.stop="openCardMenu(item)"><view class="v2-feed__post-more-dot" /><view class="v2-feed__post-more-dot" /><view class="v2-feed__post-more-dot" /></view>
+          </view>
+          <text v-if="item.title" class="v2-feed__post-title">{{ item.title }}</text>
+          <text class="v2-feed__post-body">{{ bodyOf(item) }}</text>
+          <!-- 图片：Threads 布局——1 图大卡 / 2 图双列 / 4 图 2×2 / 其余 3 列（第 5 张起 +N 蒙层） -->
+          <view v-if="coverUrlsOf(item).length === 1" class="v2-feed__post-cover-wrap">
+            <image class="v2-feed__post-cover" :src="coverUrlsOf(item)[0]" mode="aspectFill" lazy-load @tap.stop="openDetail(item.id)" />
+          </view>
+          <view v-else-if="coverUrlsOf(item).length === 2" class="v2-feed__grid v2-feed__grid--two">
+            <image v-for="(url, i) in coverUrlsOf(item)" :key="i" class="v2-feed__grid-img" :src="url" mode="aspectFill" lazy-load @tap.stop="openDetail(item.id)" />
+          </view>
+          <view v-else-if="coverUrlsOf(item).length === 4" class="v2-feed__grid v2-feed__grid--quad">
+            <image v-for="(url, i) in coverUrlsOf(item)" :key="i" class="v2-feed__grid-img" :src="url" mode="aspectFill" lazy-load @tap.stop="openDetail(item.id)" />
+          </view>
+          <view v-else-if="coverUrlsOf(item).length > 4" class="v2-feed__grid v2-feed__grid--trio">
+            <view v-for="(url, i) in coverUrlsOf(item).slice(0, 3)" :key="i" class="v2-feed__grid-cell">
+              <image class="v2-feed__grid-img" :src="url" mode="aspectFill" lazy-load @tap.stop="openDetail(item.id)" />
+              <view v-if="i === 2 && coverUrlsOf(item).length > 3" class="v2-feed__grid-more">
+                <text>+{{ coverUrlsOf(item).length - 3 }}</text>
+              </view>
+            </view>
+          </view>
+          <!-- 话题 chips（话题系统 v1）：列表出口回带解析后的话题名；tap 进话题流 -->
+          <view v-if="(item.topics?.length ?? 0) > 0" class="v2-feed__post-topics" @tap.stop>
+            <text
+              v-for="topic in item.topics"
+              :key="topic.id"
+              class="v2-feed__post-topic feige-press"
+              @tap="openTopic(topic.id, topic.name)"
+            ># {{ topic.name }}</text>
+          </view>
+          <!-- 操作行：Threads 式图标 + 数字，点赞带弹跳动画 -->
+          <view class="v2-feed__post-actions">
+            <view class="v2-feed__act feige-press" @tap.stop="toggleLike(item)" @longpress.stop="openReactionPanel(item)">
+              <view class="feige-i v2-feed__act-icon" :class="[likedOf(item) ? 'feige-i-heart-red' : 'feige-i-heart-gray', { 'v2-feed__act-icon--pop': likedOf(item) }]" />
+              <text v-if="(item.stats?.reactionCount ?? 0) > 0" class="v2-feed__act-count" :class="{ 'v2-feed__act-count--liked': likedOf(item) }">{{ item.stats?.reactionCount }}</text>
+            </view>
+            <view class="v2-feed__act feige-press" @tap.stop="openDetail(item.id)">
+              <view class="feige-i feige-i-comment-gray v2-feed__act-icon" />
+              <text v-if="(item.stats?.commentCount ?? 0) > 0" class="v2-feed__act-count">{{ item.stats?.commentCount }}</text>
+            </view>
+            <!-- 转发（Threads ↻ 同位）：复用 repostContent（引用原帖的转发），失败 toast 如实 -->
+            <view class="v2-feed__act feige-press" @tap.stop="toggleRepost(item)">
+              <view class="feige-i v2-feed__act-icon" :class="repostedOf(item) ? 'feige-i-repost-green' : 'feige-i-repost-gray'" />
+              <text v-if="repostCountOf(item) > 0" class="v2-feed__act-count">{{ repostCountOf(item) }}</text>
+            </view>
+            <!-- 分享：两端统一弹分享面板（微信好友/朋友圈/保存海报/复制链接）。
+                 weapp 的"微信好友"行是面板内 open-type=share 按钮（原生转发卡片携带本帖路径）；
+                 H5 的微信/朋友圈走保存海报路径。图标为纸飞机（无托盘框，Threads 同款） -->
+            <button class="v2-feed__act v2-feed__share-btn" @tap.stop="onShareTap(item)">
+              <view class="feige-i feige-i-send-gray v2-feed__act-icon" />
+            </button>
+          </view>
+        </view>
+      </view>
+      <view v-if="loadingMore" class="feige-more">正在加载更多…</view><view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} · 点击重试</view><view v-else-if="!exhausted" class="feige-more" @tap="loadMore">加载更多</view><view v-else class="feige-more feige-more--end">你已经看到最新了</view>
+    </view>
+
+    <!-- 表态面板（论坛 B7/B7-2 复用详情页组件）：档位集合随论坛设置下发 -->
+    <ReactionPanel
+      :visible="reactionTarget !== null"
+      :active-kinds="reactionActiveKinds"
+      :kinds="panelKinds"
+      @pick="pickReaction"
+      @close="closeReactionPanel"
+    />
+
+    <!-- 宽屏（≥900px）Threads 式右侧面板：搜索 + 校园服务（fixed 贴右，窄屏隐藏） -->
+    <view class="v2-feed__aside">
+      <view class="v2-feed__aside-search" @tap="openSearch">
+        <view class="feige-i feige-i-search-gray v2-feed__aside-search-icon" />
+        <text>搜索</text>
+      </view>
+      <view class="v2-feed__aside-panel">
+        <text class="v2-feed__aside-title">校园服务</text>
+        <view class="v2-feed__aside-item" @tap="openErrand">
+          <view class="v2-feed__aside-ico"><view class="feige-i feige-i-bolt-indigo v2-feed__aside-glyph" /></view>
+          <text>校园跑腿</text>
+        </view>
+        <view class="v2-feed__aside-item" @tap="openSecondhand">
+          <view class="v2-feed__aside-ico"><view class="feige-i feige-i-tag-indigo v2-feed__aside-glyph" /></view>
+          <text>二手好物</text>
+        </view>
+        <view class="v2-feed__aside-item" @tap="goNotifications">
+          <view class="v2-feed__aside-ico"><view class="feige-i feige-i-bell-indigo v2-feed__aside-glyph" /></view>
+          <text>通知中心</text>
+        </view>
+      </view>
+    </view>
+    <feige-action-sheet
+      :visible="menuVisible"
+      :actions="menuActions"
+      @select="onMenuPick"
+      @close="menuVisible = false"
+    />
+
+    <!-- 举报向导（Threads 对齐）：分类 → 确认 → 提交（提交后平台核实处理） -->
+    <FeigeBottomSheet :visible="reportSheetOpen" title="举报这条内容" @close="closeReportSheet">
+      <template v-if="reportPickedReason === null">
+        <view
+          v-for="item in REPORT_REASONS"
+          :key="item.value"
+          class="feige-sheet__item"
+          @tap="reportPickedReason = item.value"
+        >
+          <view class="feige-i feige-i-flag-red feige-sheet__icon" />
+          <text class="feige-sheet__label">{{ item.label }}</text>
+        </view>
+      </template>
+      <template v-else>
+        <text class="v2-feed__report-confirm-text">确定以「{{ reportReasonLabel }}」为由举报这条内容？提交后平台将核实处理。</text>
+        <button
+          class="v2-feed__report-submit"
+          :disabled="reportSubmitting"
+          @tap="submitFeedReport"
+        >{{ reportSubmitting ? '提交中…' : '提交举报' }}</button>
+      </template>
+    </FeigeBottomSheet>
+
+    <!-- 分享海报（H5）：帖子卡 + 二维码（码内容=本帖详情 H5 链接），扫码直达帖子与评论；
+         weapp 不经此弹层——分享钮 open-type=share 直走原生转发卡片 -->
+    <FeigeBottomSheet :visible="shareSheetOpen" title="分享这条帖子" @close="shareSheetOpen = false">
+      <view v-if="shareSheetItem" class="v2-feed__share-wrap">
+        <!-- 用户拍板的三选项结构：微信好友 / 朋友圈 / 保存海报。
+             weapp：微信好友=面板内 open-type=share 原生转发按钮（转发卡片携带本帖路径）；
+             朋友圈=右上角菜单引导（showShareMenu 已开启）；保存海报=canvas 出图存相册。
+             H5：微信/朋友圈统一走"保存海报"路径（海报带帖子二维码，存图后发送/发布即达），
+             如实标注不伪装原生分享。 -->
+        <button v-if="isWeapp" open-type="share" class="feige-sheet__item v2-feed__share-sheet-btn">
+          <view class="feige-i feige-i-message-gray feige-sheet__icon" />
+          <text class="feige-sheet__label">微信好友</text>
+        </button>
+        <view v-else class="feige-sheet__item" @tap="savePosterImage">
+          <view class="feige-i feige-i-message-gray feige-sheet__icon" />
+          <text class="feige-sheet__label">微信好友<text class="v2-feed__share-sub"> · 保存海报后发送</text></text>
+        </view>
+        <view class="feige-sheet__item" @tap="onMomentsTap">
+          <view class="feige-i feige-i-trend-green feige-sheet__icon" />
+          <text class="feige-sheet__label">朋友圈<text class="v2-feed__share-sub"> · {{ isWeapp ? '点右上角「···」→ 分享到朋友圈' : '保存海报后发布' }}</text></text>
+        </view>
+        <view class="feige-sheet__item" @tap="savePosterImage">
+          <view class="feige-i feige-i-image-gray feige-sheet__icon" />
+          <text class="feige-sheet__label">保存海报</text>
+        </view>
+        <view class="feige-sheet__item" @tap="copyShareLink">
+          <view class="feige-i feige-i-share-gray feige-sheet__icon" />
+          <text class="feige-sheet__label">复制链接</text>
+        </view>
+        <!-- weapp 海报：canvas 2d 现画现存（预览即产物）；H5 海报为 data URL 图片 -->
+        <canvas v-if="isWeapp" id="sharePosterCanvas" type="2d" class="v2-feed__share-poster-canvas" />
+        <image v-else-if="sharePosterDataUrl" class="v2-feed__share-poster-img" :src="sharePosterDataUrl" mode="widthFix" />
+        <view v-else class="v2-feed__share-poster-loading">海报生成中…</view>
+      </view>
+    </FeigeBottomSheet>
   </view>
 </template>
 
 <script setup lang="ts">
+import { useFontScale } from '../../shared/theme'
+
 /**
- * V2 首页瀑布流。
+ * V2 首页瀑布流（Threads 式排版：无边框流式帖子 + 图标操作行 + 相对时间）。
  * 互动口径（契约事实）：Content/FeedItem 不携带本人表态状态与表态 ID，
  * 点赞只能乐观更新 + 失败回滚；react 成功返回的 Reaction.id 存在本页会话内，
  * 用于本页会话内的取消赞（removeReaction）。重新进入页面后"已赞"状态以服务端为准（当前无法查询）。
  * 匿名/脱敏作者的 authorId 是稳定别名 ID，不代表真实用户，不提供用户主页跳转。
  */
-import { onMounted, ref } from 'vue'
-import Taro, { useDidShow, usePullDownRefresh, useReachBottom } from '@tarojs/taro'
-import { feedPager, getMediaDownloadUrl, react, removeReaction, type Content } from '../../services/api/content'
+import { computed, onMounted, ref } from 'vue'
+import Taro, { useDidShow, usePullDownRefresh, useReachBottom, useShareAppMessage } from '@tarojs/taro'
+import QRCode from 'qrcode'
+import { addFavoriteItem, createFavoriteFolder, deleteContent, feedPager, getMediaDownloadUrl, listFavoriteFolders, listNotifications, react, removeReaction, repostContent, reportContent, type Content } from '../../services/api/content'
 import type { CursorPager } from '../../services/api/client'
-import { errorTextOf, formatDateTime, STUDENT_VERIFY_GUIDE_TEXT, type PagePhase } from '../shared/page-utils'
+import { me } from '../../services/api/identity'
+import { errorTextOf, relativeTimeCn as relativeTimeOf, STUDENT_VERIFY_GUIDE_TEXT, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
+import { buildShareLink } from '../../shared/share-link'
+import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
+import FeigeActionSheet, { type SheetAction } from '../shared/FeigeActionSheet.vue'
+import FeigeBottomSheet from '../shared/FeigeBottomSheet.vue'
+import { REPORT_REASONS, type ReportReasonValue } from '../shared/report-reasons'
+import ReactionPanel from '../shared/ReactionPanel.vue'
+import { REACTIONS, reactionKey, type ReactionKind } from '../shared/reactions'
+import { loadReactionKindSettings, type ReactionKindSettings, DEFAULT_PUBLIC_KINDS } from '../shared/reaction-kinds'
+
+// weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
+const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 const TABS = [{ key: 'RECOMMEND', label: '为你推荐' }, { key: 'FOLLOWING', label: '关注' }, { key: 'SCHOOL', label: '本校' }] as const
 type TabKey = (typeof TABS)[number]['key']
-const state = ref<PagePhase>('loading'); const errorText = ref(''); const activeTab = ref<TabKey>('RECOMMEND'); const items = ref<Content[]>([]); const loadingMore = ref(false); const moreError = ref(''); const exhausted = ref(false); let pager: CursorPager<Content> | null = null; let loadGeneration = 0
-// 会话内已赞表：contentId → react 返回的 Reaction.id；跨页面/重进后以服务端为准
-const likedReactionIds = new Map<string, string>()
+const state = ref<PagePhase>('loading'); const errorText = ref(''); const errorKind = ref<PageErrorKind>('error'); const activeTab = ref<TabKey>('RECOMMEND'); const items = ref<Content[]>([]); const loadingMore = ref(false); const moreError = ref(''); const exhausted = ref(false); let pager: CursorPager<Content> | null = null; let loadGeneration = 0
+// 会话内反应表：`${contentId}:${kind}` → react 返回的 Reaction.id（LIKE 与四档语义回应同表）；
+// 契约无"我是否表态过"读端点，跨页面/重进后以服务端为准
+const reactionIds = ref<Record<string, string>>({})
 const likeSubmittingIds = new Set<string>()
 const coverUrls = ref<Record<string, string>>({}); let coverGeneration = 0
+const selfUserId = ref('')
+
+/** 卡片管理菜单（Threads 式底部抽屉）：复制链接/收藏/不感兴趣/举报；自己的帖子提供删除。 */
+const menuVisible = ref(false)
+const menuTarget = ref<Content | null>(null)
+const menuActions = computed<SheetAction[]>(() => {
+  const own = menuTarget.value && isOwnPost(menuTarget.value)
+  return [
+    { key: 'copy', label: '复制链接', icon: 'feige-i-share-gray' },
+    { key: 'favorite', label: '收藏', icon: 'feige-i-star-gray' },
+    { key: 'hide', label: '不感兴趣', icon: 'feige-i-warn-gray' },
+    ...(own ? [{ key: 'delete', label: '删除', icon: 'feige-i-trash-red', danger: true }] : [{ key: 'report', label: '举报', icon: 'feige-i-flag-red', danger: true }]),
+  ]
+})
+
+function isOwnPost(item: Content): boolean {
+  return Boolean(selfUserId.value) && !item.author?.anonymous && item.author?.authorId === selfUserId.value
+}
+
+function openCardMenu(item: Content): void {
+  menuTarget.value = item
+  menuVisible.value = true
+}
+
+// ---------- 分享（真分享，两套端各走各的原生能力）----------
+// 两端统一弹分享面板（三选项：微信好友/朋友圈/保存海报）：
+// weapp：「微信好友」= 面板内 open-type=share 按钮（原生转发卡片携带本帖路径，pendingShareItem
+//        在面板打开时记下）；「朋友圈」= 右上角菜单引导；「保存海报」= canvas 2d 出图存相册。
+// H5：没有原生转发——「微信好友/朋友圈/保存海报」统一走 canvas 海报路径（带帖子二维码）+ 复制链接。
+const shareSheetOpen = ref(false)
+const shareSheetItem = ref<Content | null>(null)
+const sharePosterDataUrl = ref('')
+const isWeapp = process.env.TARO_ENV === 'weapp'
+
+function onShareTap(item: Content): void {
+  shareSheetItem.value = item
+  shareSheetOpen.value = true
+  sharePosterDataUrl.value = ''
+  // 微信好友的原生转发卡片按帖携带（onShareAppMessage 读它）
+  pendingShareItem.value = item
+  if (isWeapp) {
+    // 面板 v-if 渲染 canvas 后再取节点绘制
+    Taro.nextTick(() => setTimeout(() => drawWeappPoster(item), 120))
+    return
+  }
+  // 二维码内容=本帖详情的 H5 链接：扫码/识别即打开该帖（含评论）。
+  // 二维码生成失败海报仍出（码区留空、不伪装成功），失败信息只进控制台。
+  const link = buildShareLink(`/v2/pages/content-detail/index?id=${item.id}`)
+  QRCode.toDataURL(link, { margin: 2, width: 360, color: { dark: '#141414', light: '#ffffff' } })
+    .then((qrUrl) => drawSharePoster(item, qrUrl))
+    .catch(() => drawSharePoster(item, ''))
+}
+
+function onMomentsTap(): void {
+  if (isWeapp) {
+    Taro.showToast({ title: '点右上角「···」→ 分享到朋友圈', icon: 'none' })
+    return
+  }
+  savePosterImage()
+}
+
+/** 保存海报分流：H5=data URL 下载；weapp=canvas 出临时图存相册。 */
+function _savePoster(): void {
+  if (isWeapp) saveWeappPoster()
+  else savePosterImage()
+}
+
+/** canvas 2d 绘制共用上下文形状（H5 ctx 与 weapp canvas 2d ctx 的交集，从 DOM 类型取宽容形状）。 */
+type PosterCtx = Pick<
+  CanvasRenderingContext2D,
+  'fillStyle' | 'font' | 'textAlign' | 'fillRect' | 'fillText' | 'measureText' | 'drawImage' | 'scale'
+>
+
+/** 正文自动换行（最多 maxLines 行，末行截断加省略号）。 */
+function wrapPosterBody(ctx: PosterCtx, text: string, maxWidth: number, maxLines: number): string[] {
+  const lines: string[] = []
+  let line = ''
+  let truncated = false
+  for (const ch of text) {
+    if (lines.length >= maxLines) { truncated = true; break }
+    if (ch === '\n') { lines.push(line); line = ''; continue }
+    if (ctx.measureText(line + ch).width > maxWidth) {
+      lines.push(line)
+      line = ch
+      if (lines.length >= maxLines) { truncated = true; break }
+    } else {
+      line += ch
+    }
+  }
+  if (truncated && lines.length === maxLines) lines[maxLines - 1] += '…'
+  else if (line) lines.push(line)
+  return lines
+}
+
+/** 海报共用绘制（两端同布局）：品牌头 + 作者 + 正文摘录；二维码区块由端侧回调绘制。 */
+function paintPoster(ctx: PosterCtx, W: number, H: number, item: Content, drawQr: (c: PosterCtx) => void): void {
+  ctx.fillStyle = '#ffffff'
+  ctx.fillRect(0, 0, W, H)
+  // 品牌条
+  ctx.fillStyle = '#4f46e5'
+  ctx.fillRect(0, 0, W, 10)
+  ctx.font = '700 30px sans-serif'
+  ctx.fillText('肥哥校园', 44, 76)
+  ctx.fillStyle = '#9aa3b5'
+  ctx.font = '400 22px sans-serif'
+  ctx.textAlign = 'right'
+  ctx.fillText('来自 肥哥校园', W - 44, 76)
+  ctx.textAlign = 'left'
+  // 作者
+  ctx.fillStyle = '#141414'
+  ctx.font = '700 32px sans-serif'
+  ctx.fillText(`@${item.author?.handle || '校园同学'}`, 44, 156)
+  // 正文
+  ctx.fillStyle = '#3c3c43'
+  ctx.font = '400 28px sans-serif'
+  wrapPosterBody(ctx, bodyOf(item), W - 88, 13).forEach((l, i) => ctx.fillText(l, 44, 208 + i * 44))
+  drawQr(ctx)
+}
+
+/** 二维码区块 + 引导文案（画在海报左下）。 */
+function drawQrGuide(ctx: PosterCtx, H: number): void {
+  ctx.fillStyle = '#141414'
+  ctx.font = '700 26px sans-serif'
+  ctx.fillText('扫码打开这条帖子', 292, H - 200)
+  ctx.fillStyle = '#9aa3b5'
+  ctx.font = '400 22px sans-serif'
+  ctx.fillText('直达帖子内容与评论', 292, H - 164)
+}
+
+/** canvas 合成分享海报（仅 H5 调用）：品牌头 + 作者 + 正文摘录 + 二维码图片。 */
+function drawSharePoster(item: Content, qrDataUrl: string): void {
+  const W = 600
+  const H = 840
+  const canvas = document.createElement('canvas')
+  canvas.width = W
+  canvas.height = H
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+  const done = (): void => { sharePosterDataUrl.value = canvas.toDataURL('image/png') }
+  const drawQrFallback = (): void => {
+    ctx.fillStyle = '#9aa3b5'
+    ctx.font = '400 24px sans-serif'
+    ctx.fillText('二维码生成失败，可复制链接分享', 44, H - 60)
+    done()
+  }
+  const drawQr = qrDataUrl
+    ? (): void => {
+        const qrImg = new Image()
+        qrImg.onload = () => {
+          ctx.drawImage(qrImg, 44, H - 292, 216, 216)
+          drawQrGuide(ctx, H)
+          done()
+        }
+        qrImg.onerror = drawQrFallback
+        qrImg.src = qrDataUrl
+      }
+    : drawQrFallback
+  paintPoster(ctx, W, H, item, drawQr)
+}
+
+/** weapp：canvas 2d 绘制海报（二维码直接画模块矩阵，QRCode.create 纯 JS 无 DOM 依赖）。 */
+function drawWeappPoster(item: Content): void {
+  Taro.createSelectorQuery()
+    .select('#sharePosterCanvas')
+    .fields({ node: true, size: true })
+    .exec((res) => {
+      const canvas = (res?.[0] as { node?: { width: number; height: number; getContext: (t: '2d') => PosterCtx } } | undefined)?.node
+      if (!canvas) return
+      const W = 600
+      const H = 840
+      const dpr = Taro.getSystemInfoSync().pixelRatio || 2
+      canvas.width = W * dpr
+      canvas.height = H * dpr
+      const ctx = canvas.getContext('2d')
+      ctx.scale(dpr, dpr)
+      const link = buildShareLink(`/v2/pages/content-detail/index?id=${item.id}`)
+      const drawQr = (): void => {
+        try {
+          const qr = QRCode.create(link)
+          const size = qr.modules.size
+          const qrSize = 216
+          const cell = qrSize / size
+          const qrX = 44
+          const qrY = H - 292
+          ctx.fillStyle = '#ffffff'
+          ctx.fillRect(qrX - 8, qrY - 8, qrSize + 16, qrSize + 16)
+          ctx.fillStyle = '#141414'
+          for (let y = 0; y < size; y++) {
+            for (let x = 0; x < size; x++) {
+              if (qr.modules.get(y, x)) ctx.fillRect(qrX + x * cell, qrY + y * cell, Math.ceil(cell), Math.ceil(cell))
+            }
+          }
+          drawQrGuide(ctx, H)
+        } catch {
+          ctx.fillStyle = '#9aa3b5'
+          ctx.font = '400 24px sans-serif'
+          ctx.fillText('二维码生成失败，可复制链接分享', 44, H - 60)
+        }
+      }
+      paintPoster(ctx, W, H, item, drawQr)
+    })
+}
+
+/** weapp：canvas 导出临时图并存相册（相册权限拒绝时如实提示）。 */
+function saveWeappPoster(): void {
+  Taro.createSelectorQuery()
+    .select('#sharePosterCanvas')
+    .fields({ node: true })
+    .exec((res) => {
+      const canvas = (res?.[0] as { node?: unknown } | undefined)?.node
+      if (!canvas) {
+        Taro.showToast({ title: '海报未生成，请重新打开', icon: 'none' })
+        return
+      }
+      Taro.canvasToTempFilePath({ canvas, fileType: 'png' } as never)
+        .then((out) => Taro.saveImageToPhotosAlbum({ filePath: out.tempFilePath }))
+        .then(() => Taro.showToast({ title: '海报已保存到相册', icon: 'none' }))
+        .catch(() => Taro.showToast({ title: '保存失败（需要相册权限）', icon: 'none' }))
+    })
+}
+
+/** 保存海报（仅 H5）：data URL 转 <a download> 触发下载。 */
+function savePosterImage(): void {
+  const url = sharePosterDataUrl.value
+  if (!url || typeof document === 'undefined') return
+  const a = document.createElement('a')
+  a.href = url
+  a.download = 'feige-post-share.png'
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  Taro.showToast({ title: '海报已保存', icon: 'none' })
+}
+
+async function copyShareLink(): Promise<void> {
+  const item = shareSheetItem.value
+  if (!item) return
+  try {
+    await Taro.setClipboardData({ data: buildShareLink(`/v2/pages/content-detail/index?id=${item.id}`) })
+    Taro.showToast({ title: '链接已复制', icon: 'none' })
+    shareSheetOpen.value = false
+  } catch {
+    Taro.showToast({ title: '复制失败', icon: 'none' })
+  }
+}
+
+async function onMenuPick(key: string): Promise<void> {
+  const item = menuTarget.value
+  if (!item) return
+  if (key === 'copy') {
+    // H5 分享路径即内容页路由；weapp 复制完整 H5 链接（无分享卡片 host 配置时不猜短链）。
+    // 构造走 shared/share-link：weapp 没有 location 全局，页面里不能直接引用（D-FA-051）。
+    const path = `/v2/pages/content-detail/index?id=${item.id}`
+    try {
+      await Taro.setClipboardData({ data: buildShareLink(path) })
+      Taro.showToast({ title: '链接已复制', icon: 'none' })
+    } catch {
+      Taro.showToast({ title: '复制失败', icon: 'none' })
+    }
+    return
+  }
+  if (key === 'favorite') {
+    try {
+      const folders = await listFavoriteFolders({ limit: 20 })
+      let folder = folders.items[0]
+      if (!folder) folder = await createFavoriteFolder({ name: '默认收藏' })
+      await addFavoriteItem(folder.id, { targetType: 'CONTENT', targetId: item.id })
+      Taro.showToast({ title: '已收藏', icon: 'none' })
+    } catch (cause) {
+      Taro.showToast({ title: errorTextOf(cause, '收藏失败'), icon: 'none' })
+    }
+    return
+  }
+  if (key === 'hide') {
+    items.value = items.value.filter((entry) => entry.id !== item.id)
+    Taro.showToast({ title: '已减少此类内容', icon: 'none' })
+    return
+  }
+  if (key === 'report') {
+    // Threads 对齐：菜单“举报”→ 打开原因分类向导（不再固定 OTHER 一键即报）
+    reportTargetId.value = item.id
+    reportPickedReason.value = null
+    reportSheetOpen.value = true
+    return
+  }
+  if (key === 'delete') {
+    const confirmed = await Taro.showModal({ title: '删除帖子', content: '删除后不可恢复，确定删除这条内容吗？' })
+    if (!confirmed.confirm) return
+    try {
+      await deleteContent(item.id)
+      items.value = items.value.filter((entry) => entry.id !== item.id)
+      Taro.showToast({ title: '已删除', icon: 'none' })
+    } catch {
+      Taro.showToast({ title: '删除失败', icon: 'none' })
+    }
+    return
+  }
+}
+
+// ---------- 举报向导（Threads 对齐）：分类 → 确认 → 提交 ----------
+const reportSheetOpen = ref(false)
+const reportTargetId = ref('')
+const reportPickedReason = ref<ReportReasonValue | null>(null)
+const reportReasonLabel = computed(() => REPORT_REASONS.find((item) => item.value === reportPickedReason.value)?.label ?? '')
+const reportSubmitting = ref(false)
+
+function closeReportSheet(): void {
+  reportSheetOpen.value = false
+  reportPickedReason.value = null
+}
+
+async function submitFeedReport(): Promise<void> {
+  const reason = reportPickedReason.value
+  if (!reportTargetId.value || !reason || reportSubmitting.value) return
+  reportSubmitting.value = true
+  try {
+    await reportContent(reportTargetId.value, { reason })
+    Taro.showToast({ title: '举报已提交，感谢你的反馈', icon: 'none' })
+    closeReportSheet()
+  } catch (cause) {
+    Taro.showToast({ title: errorTextOf(cause, '举报提交失败'), icon: 'none' })
+  } finally {
+    reportSubmitting.value = false
+  }
+}
+
 function bodyOf(item: Content): string { return item.accessGranted === false ? STUDENT_VERIFY_GUIDE_TEXT : item.excerpt || item.body || '' }
+
 function openDetail(id: string): void { if (id) Taro.navigateTo({ url: `/v2/pages/content-detail/index?id=${id}` }) }
+
+/** 话题 chip → 话题流页（话题系统 v1）：与详情页同一路由口径。 */
+function openTopic(topicId: string, topicName: string): void {
+  if (!topicId) return
+  Taro.navigateTo({ url: `/v2/pages/topic-feed/index?id=${topicId}&name=${encodeURIComponent(topicName)}` })
+}
 function canOpenAuthor(item: Content): boolean { return Boolean(item.author && !item.author.anonymous && !item.author.masked && item.author.authorId) }
 function openAuthor(item: Content): void { if (!canOpenAuthor(item)) return; Taro.navigateTo({ url: `/v2/pages/user-profile/index?userId=${item.author?.authorId ?? ''}` }) }
-function likedOf(item: Content): boolean { return likedReactionIds.has(item.id) }
 function applyStats(id: string, patch: { reactionCount?: number }): void { const target = items.value.find((item) => item.id === id); if (!target) return; target.stats = { ...(target.stats ?? {}), ...patch } }
 /** 卡片首图：mediaIds[0] 换短时效下载链接；失败不渲染首图，不打断信息流。 */
 function coverUrlOf(item: Content): string { const mediaId = item.mediaIds?.[0]; return mediaId ? (coverUrls.value[mediaId] ?? '') : '' }
-async function resolveCovers(list: Content[]): Promise<void> { const generation = ++coverGeneration; await Promise.all(list.map(async (item) => { const mediaId = item.mediaIds?.[0]; if (!mediaId || coverUrls.value[mediaId]) return; try { const download = await getMediaDownloadUrl(mediaId); if (generation === coverGeneration) coverUrls.value = { ...coverUrls.value, [mediaId]: download.url } } catch { /* 封面拉取失败：卡片只渲染文字 */ } })) }
+/** 全部媒体 URL（多图网格用）：取不到的返回空串由模板过滤。 */
+function coverUrlsOf(item: Content): string[] {
+  return (item.mediaIds ?? []).map((mediaId) => coverUrls.value[mediaId] ?? '').filter((url) => url !== '')
+}
+async function resolveCovers(list: Content[]): Promise<void> {
+  const generation = ++coverGeneration
+  await Promise.all(list.map(async (item) => {
+    const ids = item.mediaIds ?? []
+    await Promise.all(ids.map(async (mediaId) => {
+      if (!mediaId || coverUrls.value[mediaId]) return
+      try {
+        const download = await getMediaDownloadUrl(mediaId)
+        if (generation === coverGeneration) coverUrls.value = { ...coverUrls.value, [mediaId]: download.url }
+      } catch { /* 拉取失败：该格渲染占位或省略 */ }
+    }))
+  }))
+}
 async function toggleLike(item: Content): Promise<void> {
+  // B7-2：tap = 主档（论坛设置 reaction.primaryKind，默认 LIKE）
+  const kind = primaryKind.value
   if (!item.id || likeSubmittingIds.has(item.id)) return
   likeSubmittingIds.add(item.id)
   const previousCount = item.stats?.reactionCount ?? 0
-  const reactionId = likedReactionIds.get(item.id)
+  const primaryKey = reactionKey(item.id, kind)
+  const reactionId = reactionIds.value[primaryKey]
   applyStats(item.id, { reactionCount: reactionId ? Math.max(0, previousCount - 1) : previousCount + 1 })
   try {
     if (reactionId) {
       await removeReaction(reactionId)
-      likedReactionIds.delete(item.id)
+      const next = { ...reactionIds.value }
+      delete next[primaryKey]
+      reactionIds.value = next
     } else {
-      const reaction = await react({ targetType: 'CONTENT', targetId: item.id, kind: 'LIKE' })
-      likedReactionIds.set(item.id, reaction.id)
+      const reaction = await react({ targetType: 'CONTENT', targetId: item.id, kind })
+      reactionIds.value = { ...reactionIds.value, [primaryKey]: reaction.id }
     }
   } catch (cause) {
     applyStats(item.id, { reactionCount: previousCount })
-    Taro.showToast({ title: errorTextOf(cause, '点赞失败'), icon: 'none' })
+    Taro.showToast({ title: errorTextOf(cause, kind === 'LIKE' ? '点赞失败' : '表态失败'), icon: 'none' })
+  } finally {
+    likeSubmittingIds.delete(item.id)
+  }
+}
+
+// ---------- 表态面板（论坛 B7/B7-2）：长按点赞键弹出，档位随论坛设置；与详情页同一组件 ----------
+const reactionTarget = ref<Content | null>(null)
+/** 论坛设置下发的档位集合：未加载完成按全默认渲染 */
+const kindSettings = ref<ReactionKindSettings>({ publicKinds: [...DEFAULT_PUBLIC_KINDS], primaryKind: 'LIKE' })
+const panelKinds = computed(() => REACTIONS.filter((entry) => kindSettings.value.publicKinds.includes(entry.kind)))
+const primaryKind = computed<ReactionKind>(() => {
+  const configured = kindSettings.value.primaryKind
+  return kindSettings.value.publicKinds.includes(configured) ? configured : kindSettings.value.publicKinds[0]
+})
+const likedOf = (item: Content): boolean => Boolean(reactionIds.value[reactionKey(item.id, primaryKind.value)])
+
+// ---------- 转发（Threads ↻ 同位）：repostContent 建引用帖，本地会话内记已转状态 ----------
+
+const repostedIds = ref<Set<string>>(new Set())
+const repostSubmittingIds = new Set<string>()
+
+const repostedOf = (item: Content): boolean => repostedIds.value.has(item.id)
+
+function repostCountOf(item: Content): number {
+  const base = item.stats?.repostCount ?? 0
+  return repostedIds.value.has(item.id) ? base + 1 : base
+}
+
+async function toggleRepost(item: Content): Promise<void> {
+  if (!item.id || repostSubmittingIds.has(item.id)) return
+  if (repostedIds.value.has(item.id)) {
+    // 引用帖已建：重复点按不重复转发（撤销需删除引用帖，走内容管理入口）
+    Taro.showToast({ title: '已转发过这条内容', icon: 'none' })
+    return
+  }
+  const confirmed = await Taro.showModal({
+    title: '转发到我的主页',
+    content: '将以引用原帖的方式转发到你的内容流',
+  }).then((res) => res.confirm).catch(() => false)
+  if (!confirmed) return
+  repostSubmittingIds.add(item.id)
+  try {
+    await repostContent(item.id, { rootContentId: item.id })
+    repostedIds.value = new Set([...repostedIds.value, item.id])
+    Taro.showToast({ title: '已转发到我的主页', icon: 'none' })
+  } catch (cause) {
+    Taro.showToast({ title: errorTextOf(cause, '转发失败，请稍后重试'), icon: 'none' })
+  } finally {
+    repostSubmittingIds.delete(item.id)
+  }
+}
+
+function openReactionPanel(item: Content): void {
+  reactionTarget.value = item
+}
+
+function closeReactionPanel(): void {
+  reactionTarget.value = null
+}
+
+const reactionActiveKinds = computed(() => {
+  const targetId = reactionTarget.value?.id ?? ''
+  return Object.fromEntries(REACTIONS.map((r) => [r.kind, Boolean(reactionIds.value[reactionKey(targetId, r.kind)])])) as Record<ReactionKind, boolean>
+})
+
+async function pickReaction(kind: ReactionKind): Promise<void> {
+  const item = reactionTarget.value
+  if (!item || !item.id || likeSubmittingIds.has(item.id)) return
+  likeSubmittingIds.add(item.id)
+  const key = reactionKey(item.id, kind)
+  const reactionId = reactionIds.value[key]
+  const previousCount = item.stats?.reactionCount ?? 0
+  applyStats(item.id, { reactionCount: reactionId ? Math.max(0, previousCount - 1) : previousCount + 1 })
+  try {
+    if (reactionId) {
+      await removeReaction(reactionId)
+      const next = { ...reactionIds.value }
+      delete next[key]
+      reactionIds.value = next
+    } else {
+      const reaction = await react({ targetType: 'CONTENT', targetId: item.id, kind })
+      reactionIds.value = { ...reactionIds.value, [key]: reaction.id }
+    }
+    reactionTarget.value = null
+  } catch (cause) {
+    applyStats(item.id, { reactionCount: previousCount })
+    Taro.showToast({ title: errorTextOf(cause, '表态失败'), icon: 'none' })
   } finally {
     likeSubmittingIds.delete(item.id)
   }
 }
 function openSearch(): void { Taro.navigateTo({ url: '/v2/pages/search/index' }) }
+function goNotifications(): void { Taro.navigateTo({ url: '/v2/pages/notifications/index' }) }
 function openPublish(): void { Taro.navigateTo({ url: '/v2/pages/publish/index' }) }
 function openErrand(): void { Taro.navigateTo({ url: '/v2/pages-trade/errand-order/index' }) }
 function openSecondhand(): void { Taro.navigateTo({ url: '/v2/pages-trade/secondhand-order/index' }) }
 function openSchool(): void { Taro.navigateTo({ url: '/v2/pages/school-switch/index' }) }
+/** 话题广场入口（话题系统 v1）：让 topics 页从孤儿页变为可达。 */
+function openTopics(): void { Taro.navigateTo({ url: '/v2/pages/topics/index' }) }
+// 微信分享（论坛审查 Phase 2）：卡片改为 open-type=share 按钮。
+// 分享卡片按帖携带：tap 时记下待分享帖，onShareAppMessage 读它构造标题与落地路径；
+// 未点过具体帖（右上角菜单转发）回退信息流本页。weapp 另开朋友圈入口（showShareMenu）。
+const pendingShareItem = ref<Content | null>(null)
+useShareAppMessage(() => {
+  const item = pendingShareItem.value
+  if (!item) return { title: '校园圈子', path: '/v2/pages/feed/index' }
+  return {
+    title: (item.title || bodyOf(item) || '校园圈子').slice(0, 40),
+    path: `/v2/pages/content-detail/index?id=${item.id}`,
+  }
+})
+if (process.env.TARO_ENV === 'weapp') {
+  // 朋友圈入口（页面级配置一次）：原生分享面板出现"分享到朋友圈"。
+  // menus 参数微信运行时支持、Taro 类型未跟上——经 unknown 断言到运行时形状再调用。
+  type WeappShareMenuOptions = { withShareTicket?: boolean; menus?: string[] }
+  const showShareMenu = Taro.showShareMenu as unknown as
+    | ((options: WeappShareMenuOptions) => Promise<unknown>)
+    | undefined
+  void Promise.resolve(
+    showShareMenu?.({ withShareTicket: false, menus: ['shareAppMessage', 'shareTimeline'] }),
+  ).catch(() => undefined)
+}
 /**
  * 首屏/切 Tab 加载。`silent` 供 useDidShow 静默刷新：不翻整页 loading、失败保留旧列表，
  * 避免每次切回 tab 都闪一次全屏 loading（本地数据仍在，刷新失败不打断浏览）。
@@ -117,7 +786,9 @@ async function load(options?: { silent?: boolean }): Promise<void> {
   } catch (cause) {
     if (generation !== loadGeneration) return
     if (!silent) {
-      errorText.value = errorTextOf(cause, '内容加载失败')
+      const info = describePageError(cause, '内容加载失败')
+      errorText.value = info.text
+      errorKind.value = info.kind
       state.value = 'error'
     }
   }
@@ -151,6 +822,31 @@ function switchTab(tab: TabKey): void {
 useReachBottom(() => void loadMore())
 
 // 切回 tab 静默刷新：未读数/新内容不过夜。正在加载或出错态不打扰（错误态已有重试按钮）。
+// 自定义 tabBar 激活态同步（weapp）：tab 页 onShow 时把当前槽位写回原生 tabBar 组件
+useDidShow(() => {
+  const page = Taro.getCurrentInstance()?.page as unknown as { getTabBar?: () => { setData?: (d: Record<string, unknown>) => void } } | undefined
+  page?.getTabBar?.()?.setData?.({ active: 'home' })
+})
+// 通知未读红点（weapp 自定义 tabBar）：60 秒节流拉一次未读数，红点状态写回 tabBar 组件
+// （组件纯展示、不带请求逻辑——API base/令牌都在应用层，红点口径与 H5 一致：有未读即亮）
+let notifDotAt = 0
+useDidShow(() => {
+  if (process.env.TARO_ENV !== 'weapp') return
+  const now = Date.now()
+  if (now - notifDotAt < 60000) return
+  notifDotAt = now
+  void (async () => {
+    try {
+      const page = Taro.getCurrentInstance()?.page as unknown as { getTabBar?: () => { setData?: (d: Record<string, unknown>) => void } } | undefined
+      const tabBar = page?.getTabBar?.()
+      if (!tabBar) return
+      const pageData = await listNotifications({ limit: 1 })
+      tabBar.setData?.({ notifDot: (pageData.unreadCount ?? 0) > 0 })
+    } catch {
+      // 未登录/离线：不显示红点（不伪装已核实）
+    }
+  })()
+})
 useDidShow(() => {
   if (state.value === 'success' || state.value === 'empty') void load({ silent: true })
 })
@@ -162,12 +858,233 @@ usePullDownRefresh(() => {
   })
 })
 
-defineExpose({ state, errorText, activeTab, items, loadingMore, moreError, exhausted, likedReactionIds, coverUrls, load, loadMore, switchTab, bodyOf, coverUrlOf, likedOf, canOpenAuthor, openAuthor, openDetail, toggleLike })
+defineExpose({ state, errorText, errorKind, activeTab, items, loadingMore, moreError, exhausted, reactionIds, reactionTarget, coverUrls, selfUserId, openCardMenu, load, loadMore, switchTab, bodyOf, coverUrlOf, likedOf, repostedOf, repostCountOf, canOpenAuthor, openAuthor, openDetail, toggleLike, toggleRepost, openReactionPanel, closeReactionPanel, pickReaction, panelKinds, primaryKind })
 
-onMounted(() => void load())
+onMounted(() => {
+  void load()
+  // 档位设置：渲染不等配置（全默认先行），到达后即时收敛面板与主档
+  void loadReactionKindSettings().then((settings) => { kindSettings.value = settings })
+  void (async () => {
+    try {
+      selfUserId.value = (await me()).userId
+    } catch {
+      selfUserId.value = ''
+    }
+  })()
+})
 </script>
 
 <style lang="scss">
-.v2-feed { padding: 28rpx 28rpx 56rpx; box-sizing: border-box; }
-.v2-feed__topbar { display:flex; align-items:flex-start; justify-content:space-between; padding: 22rpx 0 34rpx; }.v2-feed__eyebrow { display:block; color:var(--feige-text-tertiary); font-size:20rpx; letter-spacing:4rpx; font-weight:700; }.v2-feed__headline { display:block; margin-top:12rpx; color:var(--feige-text); font-size:38rpx; line-height:1.25; font-weight:700; letter-spacing:-1rpx; }.v2-feed__actions { display:flex; gap:12rpx; }.v2-feed__icon-button { width:68rpx; height:68rpx; display:flex; align-items:center; justify-content:center; background:var(--feige-surface); border:1rpx solid var(--feige-border); border-radius:50%; font-size:38rpx; box-shadow:var(--feige-shadow-soft); }.v2-feed__tabs { display:flex; gap:30rpx; margin-bottom:24rpx; }.v2-feed__tab { padding-bottom:14rpx; color:var(--feige-text-tertiary); font-size:27rpx; font-weight:600; border-bottom:4rpx solid transparent; }.v2-feed__tab--active { color:var(--feige-text); border-bottom-color:var(--feige-text); }.v2-feed__quick-grid { display:flex; gap:12rpx; margin-bottom:28rpx; overflow:hidden; }.v2-feed__quick-card { flex:1; min-width:0; padding:20rpx 16rpx; background:var(--feige-surface); border:1rpx solid var(--feige-border); border-radius:20rpx; }.v2-feed__quick-icon { display:block; font-size:30rpx; font-weight:700; }.v2-feed__quick-title { display:block; margin-top:18rpx; font-size:25rpx; font-weight:700; }.v2-feed__quick-hint { display:block; margin-top:6rpx; color:var(--feige-text-tertiary); font-size:19rpx; white-space:nowrap; }.v2-feed__list { display:flex; flex-direction:column; gap:12rpx; }.v2-feed__card { padding:26rpx 4rpx 24rpx; border-bottom:1rpx solid var(--feige-border); }.v2-feed__card-head { display:flex; align-items:center; gap:14rpx; }.v2-feed__avatar { width:64rpx; height:64rpx; display:flex; align-items:center; justify-content:center; border-radius:50%; background:var(--feige-surface-muted); color:var(--feige-text); font-size:25rpx; font-weight:700; }.v2-feed__author-block { flex:1; display:flex; flex-direction:column; gap:4rpx; }.v2-feed__author { font-size:25rpx; font-weight:700; }.v2-feed__author--link { color:var(--feige-text); text-decoration:underline; text-underline-offset:6rpx; }.v2-feed__meta { color:var(--feige-text-tertiary); font-size:20rpx; }.v2-feed__verified { color:var(--feige-success); font-size:26rpx; font-weight:700; }.v2-feed__cover { width:100%; height:340rpx; margin:20rpx 0 0 78rpx; border-radius:16rpx; background:var(--feige-surface-muted); }.v2-feed__title { display:block; margin:20rpx 0 8rpx 78rpx; font-size:30rpx; font-weight:700; }.v2-feed__body { display:block; margin-left:78rpx; color:var(--feige-text-secondary); font-size:27rpx; line-height:1.55; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:4; overflow:hidden; }.v2-feed__card-stats { display:flex; gap:26rpx; margin:20rpx 0 0 78rpx; color:var(--feige-text-tertiary); font-size:21rpx; }.v2-feed__stat-btn { padding:4rpx 0; }.v2-feed__time { margin-left:auto; }.v2-feed__phase { padding:180rpx 0; text-align:center; color:var(--feige-text-secondary); }.v2-feed__empty-title,.v2-feed__empty-copy { display:block; }.v2-feed__empty-title { color:var(--feige-text); font-size:32rpx; font-weight:700; }.v2-feed__empty-copy { margin-top:12rpx; font-size:24rpx; }.v2-feed__retry { margin:28rpx auto 0; width:220rpx; }.v2-feed__more { padding:28rpx 0; text-align:center; color:var(--feige-text-tertiary); font-size:22rpx; }.v2-feed__more--error { color:var(--feige-danger); }
+.v2-feed {
+  padding: 0 0 calc(56rpx + env(safe-area-inset-bottom));
+  box-sizing: border-box;
+}
+/* ── Threads 式极简顶栏 ── */
+.v2-feed__topbar {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 20rpx 32rpx 16rpx;
+}
+.v2-feed__logo {
+  font-size: calc(46rpx * var(--feige-font-scale, 1)); font-weight: 900; font-style: italic;
+  letter-spacing: -2rpx; color: var(--feige-text);
+}
+.v2-feed__topbar-right { display: flex; align-items: center; gap: 20rpx; }
+.v2-feed__icon-button {
+  width: 64rpx; height: 64rpx; display: flex; align-items: center; justify-content: center;
+  border-radius: 50%;
+}
+.v2-feed__icon { width: 34rpx; height: 34rpx; }
+.v2-feed__publish-pill {
+  padding: 14rpx 30rpx; border-radius: var(--feige-radius-full);
+  background: var(--feige-text); color: var(--feige-bg);
+  font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700;
+  text { color: var(--feige-bg); }
+}
+/* ── 极简文字 tab ── */
+.v2-feed__tabs { display: flex; gap: 36rpx; padding: 8rpx 32rpx 0; }
+/* Threads 式选中指示：主文字色下划线贴字宽（2026-10-07 实测 threads.com 顶部双 tab） */
+.v2-feed__tab {
+  position: relative; color: var(--feige-text-tertiary); font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600;
+  padding-bottom: 14rpx; transition: color 120ms ease;
+}
+.v2-feed__tab--active { color: var(--feige-text); font-weight: 800; }
+.v2-feed__tab--active::after {
+  content: '';
+  position: absolute; left: 0; right: 0; bottom: 0;
+  height: 4rpx; border-radius: 2rpx;
+  background: var(--feige-text);
+}
+/* ── 三板块快捷卡（保留）── */
+.v2-feed__quick-grid { display: flex; gap: 14rpx; padding: 16rpx 32rpx 24rpx; }
+/* 宽屏（≥900px）：快捷卡收起——入口已在左侧导航栏与右侧面板，主列只留帖子流 */
+@media screen and (min-width: 900px) {
+  .v2-feed__quick-grid { display: none; }
+}
+.v2-feed__quick-card {
+  flex: 1; min-width: 0; padding: 22rpx 18rpx;
+  background: var(--feige-surface-muted); border-radius: 20rpx;
+}
+.v2-feed__quick-icon {
+  width: 56rpx; height: 56rpx; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--feige-bg);
+  &--green { background: var(--feige-success-bg); }
+  &--orange { background: var(--feige-warning-bg); }
+}
+.v2-feed__quick-glyph { width: 30rpx; height: 30rpx; }
+.v2-feed__quick-title { display: block; margin-top: 16rpx; font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+.v2-feed__quick-hint { display: block; margin-top: 6rpx; color: var(--feige-text-tertiary); font-size: calc(19rpx * var(--feige-font-scale, 1)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* ── Threads 式帖子流：无边框、细分隔线 ── */
+.v2-feed__list { display: flex; flex-direction: column; }
+.v2-feed__post {
+  display: flex; gap: 20rpx;
+  padding: 26rpx 32rpx 22rpx;
+  border-bottom: 1rpx solid var(--feige-border);
+}
+.v2-feed__post--first { padding-top: 16rpx; }
+.v2-feed__post-avatar-col { padding-top: 2rpx; }
+.v2-feed__post-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10rpx; }
+.v2-feed__post-head { display: flex; align-items: center; justify-content: space-between; }
+.v2-feed__post-id { display: flex; align-items: center; gap: 8rpx; min-width: 0; }
+.v2-feed__author {
+  color: var(--feige-text); font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 700;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.v2-feed__verified { width: 26rpx; height: 26rpx; flex-shrink: 0; }
+.v2-feed__post-time { color: var(--feige-text-tertiary); font-size: calc(24rpx * var(--feige-font-scale, 1)); white-space: nowrap; }
+/* ⋯ 菜单钮：三枚实心圆点（Threads 同款紧凑度），点距 4rpx */
+.v2-feed__post-more { display: flex; align-items: center; gap: 4rpx; padding: 8rpx 0 8rpx 16rpx; flex-shrink: 0; margin-left: auto; }
+.v2-feed__post-more-dot { width: 5rpx; height: 5rpx; border-radius: 50%; background: var(--feige-text-tertiary); }
+.v2-feed__post-title { font-size: calc(29rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); line-height: 1.4; }
+.v2-feed__post-body {
+  color: var(--feige-text); font-size: calc(28rpx * var(--feige-font-scale, 1)); line-height: 1.45;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden;
+}
+.v2-feed__post-cover-wrap { margin-top: 4rpx; }
+.v2-feed__post-cover {
+  width: 100%; height: 420rpx;
+  border-radius: 20rpx;
+  background: var(--feige-surface-muted);
+  display: block;
+}
+/* ── 多图网格（Threads 规则）── */
+/* ── 操作行 ── */
+.v2-feed__post-topics { display: flex; flex-wrap: wrap; gap: 12rpx; margin-top: 10rpx; }
+.v2-feed__post-topic {
+  padding: 6rpx 18rpx;
+  background: var(--feige-accent-soft);
+  border-radius: var(--feige-radius-full);
+  font-size: calc(22rpx * var(--feige-font-scale, 1));
+  color: var(--feige-primary);
+  font-weight: 600;
+}
+.v2-feed__post-actions { display: flex; align-items: center; gap: 48rpx; margin-top: 8rpx; }
+.v2-feed__act {
+  display: inline-flex; align-items: center; gap: 10rpx;
+  margin: 0; background: none; border: none; line-height: 1;
+  color: var(--feige-text-tertiary);
+  /* 热区扩展（Threads 60px 圆热区口径的落地折中）：padding 撑命中区、负 margin 抵消，
+     视觉行距不变而点按容错大幅提升 */
+  padding: 16rpx 20rpx;
+  margin: -16rpx -20rpx;
+}
+.v2-feed__grid { display: flex; flex-wrap: wrap; gap: 8rpx; margin-top: 4rpx; }
+.v2-feed__grid--two .v2-feed__grid-img,
+.v2-feed__grid--trio .v2-feed__grid-cell { width: calc(50% - 4rpx); }
+.v2-feed__grid--two .v2-feed__grid-img { height: 340rpx; border-radius: 16rpx; background: var(--feige-surface-muted); }
+.v2-feed__grid--quad .v2-feed__grid-img { width: calc(50% - 4rpx); height: 240rpx; border-radius: 16rpx; background: var(--feige-surface-muted); }
+.v2-feed__grid--trio .v2-feed__grid-cell { position: relative; }
+.v2-feed__grid--trio .v2-feed__grid-cell .v2-feed__grid-img { width: 100%; height: 240rpx; border-radius: 16rpx; background: var(--feige-surface-muted); display: block; }
+.v2-feed__grid-more {
+  position: absolute; inset: 0;
+  background: rgba(0, 0, 0, 0.55);
+  border-radius: 16rpx;
+  display: flex; align-items: center; justify-content: center;
+  text { color: #ffffff; font-size: calc(48rpx * var(--feige-font-scale, 1)); font-weight: 700; }
+}
+/* ── 点赞弹跳动画（Threads 心形 scale 反弹）── */
+.v2-feed__act-icon { width: 36rpx; height: 36rpx; }
+.v2-feed__act-icon--pop { animation: feige-heart-pop 0.35s cubic-bezier(0.28, 1.7, 0.5, 1); }
+@keyframes feige-heart-pop {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.45); }
+  70% { transform: scale(0.85); }
+  100% { transform: scale(1); }
+}
+.v2-feed__act-count { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
+.v2-feed__act-count--liked { color: var(--feige-danger); }
+/* 分享钮是原生 button（open-type=share）：重置 UA 边框/底色/宽度，视觉对齐相邻图标 act */
+.v2-feed__share-btn {
+  font-size: inherit; color: inherit;
+  margin: 0; padding: 0;
+  width: auto; min-width: 0;
+  background: transparent; border: 0; border-radius: 0;
+  line-height: 1;
+  display: flex; align-items: center;
+  &::after { border: 0; }
+}
+.v2-feed__retry { margin: 8rpx auto 0; width: 240rpx; }
+.v2-feed__empty-glyph { width: 48rpx; height: 48rpx; opacity: 0.8; }
+
+/* ── 宽屏 Threads 式右侧面板（窄屏隐藏）── */
+.v2-feed__aside { display: none; }
+@media screen and (min-width: 900px) {
+  .v2-feed__aside {
+    display: flex;
+    flex-direction: column;
+    gap: 24rpx;
+    position: fixed;
+    top: 40px;
+    right: 32px;
+    width: 320px;
+  }
+  .v2-feed__aside-search {
+    display: flex; align-items: center; gap: 14rpx;
+    height: 84rpx; padding: 0 32rpx;
+    background: var(--feige-surface-muted);
+    border-radius: var(--feige-radius-full);
+    text { color: var(--feige-text-tertiary); font-size: 27rpx; }
+  }
+  .v2-feed__aside-search-icon { width: 32rpx; height: 32rpx; }
+  .v2-feed__aside-panel {
+    background: var(--feige-surface-muted);
+    border-radius: 24rpx;
+    padding: 28rpx;
+    display: flex; flex-direction: column; gap: 8rpx;
+  }
+  .v2-feed__aside-title {
+    font-size: 27rpx; font-weight: 800; color: var(--feige-text);
+    padding: 8rpx 16rpx 16rpx;
+  }
+  .v2-feed__aside-item {
+    display: flex; align-items: center; gap: 18rpx;
+    padding: 18rpx 16rpx;
+    border-radius: 16rpx;
+    &:active { background: var(--feige-border); }
+    text { font-size: 26rpx; font-weight: 600; color: var(--feige-text); }
+  }
+  .v2-feed__aside-ico {
+    width: 52rpx; height: 52rpx; border-radius: 50%;
+    background: var(--feige-bg);
+    display: flex; align-items: center; justify-content: center;
+  }
+  .v2-feed__aside-glyph { width: 28rpx; height: 28rpx; }
+}
+
+/* ── 分享海报（H5）：canvas 合成的真图片，可长按/保存 ── */
+.v2-feed__share-wrap { display: flex; flex-direction: column; }
+.v2-feed__share-poster-img {
+  width: 100%;
+  border-radius: 16rpx;
+  border: 1rpx solid var(--feige-border);
+  margin-bottom: 16rpx;
+}
+.v2-feed__share-poster-loading {
+  padding: 120rpx 0;
+  text-align: center;
+  font-size: calc(25rpx * var(--feige-font-scale, 1));
+  color: var(--feige-text-tertiary);
+  margin-bottom: 16rpx;
+}
+.v2-feed__share-sub { font-size: calc(21rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-weight: 400; }
 </style>

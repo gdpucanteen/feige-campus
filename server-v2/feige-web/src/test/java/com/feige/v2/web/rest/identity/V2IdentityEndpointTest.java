@@ -23,9 +23,9 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.SerializationFeature;
 import com.feige.v2.contracts.access.VerificationStatus;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.contracts.tenant.ActorRole;
@@ -83,17 +83,17 @@ class V2IdentityEndpointTest {
         when(tenants.authenticate("admin-token")).thenReturn(new AuthenticatedRequest(
                 new ActiveTenant(ACCOUNT, TENANT, TENANT, ActorRole.SCHOOL_ADMIN, 1L, null),
                 claims(ActorRole.SCHOOL_ADMIN)));
-        ObjectMapper viewMapper = new ObjectMapper()
-                .registerModule(new V2ValueJsonModule())
-                .registerModule(new JavaTimeModule())
-                .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
-        V2AuthenticationFilter authentication = new V2AuthenticationFilter(tenants, new ObjectMapper(),
+        JsonMapper viewMapper = JsonMapper.builder()
+                .addModule(new V2ValueJsonModule())
+                .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+                .build();
+        V2AuthenticationFilter authentication = new V2AuthenticationFilter(tenants, new JsonMapper(),
                 new V2GatewayProperties(null, false, null, null, null).publicPaths());
         mvc = MockMvcBuilders
                 .standaloneSetup(new V2VerificationController(verifications), new V2MfaController(mfa))
                 .setControllerAdvice(new RestErrorHandler())
                 .setMessageConverters(
-                        new org.springframework.http.converter.json.MappingJackson2HttpMessageConverter(viewMapper))
+                        new org.springframework.http.converter.json.JacksonJsonHttpMessageConverter(viewMapper))
                 .addFilters(new TraceIdFilter(), authentication)
                 .build();
     }

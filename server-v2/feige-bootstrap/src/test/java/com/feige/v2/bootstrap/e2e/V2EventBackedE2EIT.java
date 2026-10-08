@@ -3,6 +3,7 @@ package com.feige.v2.bootstrap.e2e;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.IOException;
+import tools.jackson.core.JacksonException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -12,7 +13,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.stream.StreamSupport;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import com.feige.v2.contracts.event.EventKind;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -376,7 +377,7 @@ class V2EventBackedE2EIT extends V2EndToEndFixture {
     @DisplayName("真 broker 读数：每条登记队列有 concurrency 个消费者，消费者通道的 prefetch 等于配置值")
     @Timeout(value = 90, unit = java.util.concurrent.TimeUnit.SECONDS)
     void listenerConsumersCarryConfiguredPrefetchAndConcurrency() {
-        var simple = context.getBean(org.springframework.boot.autoconfigure.amqp.RabbitProperties.class)
+        var simple = context.getBean(org.springframework.boot.amqp.autoconfigure.RabbitProperties.class)
                 .getListener().getSimple();
         assertThat(simple.getPrefetch())
                 .as("前提自证：yml 不给 prefetch 就没有对照面（容器会停在缺省 250，正是 §50.5 的读数）")
@@ -497,7 +498,7 @@ class V2EventBackedE2EIT extends V2EndToEndFixture {
     private JsonNode readDefinitions() {
         try {
             return json.readTree(DEFINITIONS.toFile());
-        } catch (IOException ex) {
+        } catch (JacksonException ex) {
             throw new IllegalStateException("读不到 definitions.json: " + DEFINITIONS, ex);
         }
     }

@@ -1,0 +1,824 @@
+/**
+ * Lowcode Page Schema v3 可执行校验器（阶段一冻结件）。
+ *
+ * 与 openapi.yaml 的 Lowcode* schema 一一对应：
+ *  - 本文件负责运行时/编辑器/契约测试共用的语义校验（引用完整性、按 actionType 的
+ *    必填/禁用字段、节点与体积上限、危险内容深扫）；
+ *  - openapi.yaml 负责形状与生成类型；两侧约束不得分叉，契约测试
+ *    tests/page-schema-v3.spec.ts 中的同步用例守卫这一点。
+ *
+ * 红线（永不放宽）：任意脚本、任意 SQL、任意 URL 接口、任意租户覆盖不得进入 Schema。
+ */
+import type { components } from '../../generated/typescript/schema'
+
+export type LowcodePageSchemaV3 = components['schemas']['LowcodePageSchemaV3']
+
+export interface LowcodeSchemaIssue {
+  code: string
+  path: string
+  message: string
+}
+
+export type LowcodeSchemaValidation =
+  | { ok: true; value: LowcodePageSchemaV3 }
+  | { ok: false; issues: LowcodeSchemaIssue[] }
+
+export const LOWCODE_SCHEMA_VERSION = '3.0'
+/** 兼容解析器集合：3.1 = 容器节点（nodes 递归）；3.2 = 容器自由坐标定位（direction:absolute + style.left/top）。 */
+export const LOWCODE_SCHEMA_VERSIONS: readonly string[] = ['3.0', '3.1', '3.2']
+/** schemaVersion 升级判据：文档中出现任一小版本独有能力时必须升到对应版本（见 upgradeSchemaVersion）。 */
+export const LOWCODE_SCHEMA_LATEST = '3.2'
+
+export const LOWCODE_SCHEMA_LIMITS = {
+  MAX_REGIONS: 30,
+  MAX_NODES_PER_REGION: 100,
+  MAX_NODES_TOTAL: 300,
+  MAX_NODES_TOTAL_HARD: 1000,
+  MAX_ACTIONS: 64,
+  MAX_DATA_BINDINGS: 32,
+  MAX_EVENTS_PER_NODE: 8,
+  MAX_FIELD_MAPPINGS: 16,
+  MAX_PARAMS: 16,
+  MAX_PROPS_PER_NODE: 32,
+  MAX_SCHEMA_BYTES: 262144,
+  /** 容器 nodes 嵌套层数上限：region 直属节点为第 1 层，容器子节点逐层 +1。 */
+  MAX_NODE_DEPTH: 4,
+} as const
+
+/** 与 src/index.ts 的 FORBIDDEN_TENANT_FIELDS 同源并额外覆盖 tenantId：页面参数不得触碰租户上下文。 */
+const FORBIDDEN_PARAM_NAMES: readonly string[] = ['tenantId', 'schoolId', 'school_id', 'targetSchoolId']
+
+const DANGEROUS_SUBSTRINGS: readonly string[] = ['javascript:', 'vbscript:', 'data:text/html', '<script']
+
+const ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/
+const COMPONENT_TYPE_RE = /^[a-z][a-z0-9-]{0,63}$/
+const SEMVER_RE = /^\d+\.\d+\.\d+$/
+const ROUTE_RE = /^\/[a-zA-Z0-9/_-]*$/
+// The low-code mini-program host carries pageKey in the registered query string.
+const MINI_PROGRAM_ROUTE_RE = /^\/[a-zA-Z0-9/_-]*(?:\?[a-zA-Z0-9_-]+=[a-zA-Z0-9._~-]+(?:&[a-zA-Z0-9_-]+=[a-zA-Z0-9._~-]+)*)?$/
+const EXTERNAL_URL_RE = /^https:\/\/[a-zA-Z0-9.-]+(:\d{2,5})?(\/[a-zA-Z0-9./_?&=%-]*)?$/
+const COLOR_RE = /^(#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{8}|token:[a-z0-9][a-z0-9-]{0,39})$/
+const THEME_REF_RE = /^theme-[a-z0-9][a-z0-9-]{0,62}$/
+const RELEASE_ID_RE = /^rel_[a-zA-Z0-9][a-zA-Z0-9_-]{0,60}$/
+const SOURCE_ID_RE = /^ds-[a-z0-9][a-z0-9-]{0,62}$/
+const FIELD_PATH_RE = /^[a-zA-Z0-9_][a-zA-Z0-9_.]{0,63}$/
+const NATIVE_ACTION_RE = /^[a-z0-9]+(:[a-z0-9-]+){1,4}$/
+const EVENT_KEY_RE = /^[a-z0-9_.-]{1,64}$/
+const PHONE_RE = /^[0-9+()-]{5,20}$/
+const STYLE_STRING_RE = /^[a-zA-Z0-9 .%_-]{1,40}$/
+const BOX_SHADOW_RE = /^[a-zA-Z0-9 ,.#()-]*$/
+
+const ROOT_FIELDS: readonly string[] = [
+  'schemaVersion', 'pageKey', 'releaseId', 'target', 'pageMeta', 'themeRef',
+  'regions', 'actions', 'dataBindings', 'compatibility', 'fallback', 'releaseMeta',
+]
+const PAGE_META_FIELDS: readonly string[] = ['title', 'route', 'templateKey']
+const ROUTE_FIELDS: readonly string[] = ['h5', 'miniProgram']
+const REGION_FIELDS: readonly string[] = ['id', 'layout', 'nodes']
+const LAYOUT_FIELDS: readonly string[] = ['type', 'gap', 'columns']
+const NODE_FIELDS: readonly string[] = ['id', 'componentType', 'componentVersion', 'props', 'style', 'events', 'visibleWhen', 'nodes']
+const STYLE_FIELDS: readonly string[] = [
+  'width', 'height', 'left', 'top', 'padding', 'margin', 'backgroundColor', 'color', 'borderColor',
+  'fontSize', 'fontWeight', 'textAlign', 'borderRadius', 'borderWidth', 'boxShadow', 'opacity', 'overflow',
+]
+const LENGTH_FIELDS: readonly string[] = ['value', 'unit']
+const CONDITION_FIELDS: readonly string[] = ['fieldPath', 'operator', 'value']
+const EVENT_FIELDS: readonly string[] = ['event', 'actionId']
+const ACTION_FIELDS: readonly string[] = ['id', 'actionType', 'config']
+const ACTION_CONFIG_FIELDS: readonly string[] = [
+  'target', 'pageKey', 'route', 'externalUrl', 'params', 'continueActionId',
+  'title', 'content', 'text', 'phoneNumber', 'eventKey', 'nativeActionKey',
+]
+const PARAM_VALUE_FIELDS: readonly string[] = ['type', 'value']
+const BINDING_FIELDS: readonly string[] = ['sourceId', 'targetNodeId', 'fieldMapping']
+const MAPPING_FIELDS: readonly string[] = ['from', 'to']
+const COMPATIBILITY_FIELDS: readonly string[] = ['minSupportedVersion', 'supportedTargets', 'maxNodes', 'maxSchemaBytes']
+const FALLBACK_FIELDS: readonly string[] = ['mode', 'message']
+const RELEASE_META_FIELDS: readonly string[] = ['createdBy', 'createdAt']
+
+/** 动作类型白名单；action-registry（编辑器表单派生源）与本清单由契约测试钉住同步。 */
+export const ACTION_TYPES: readonly string[] = [
+  'navigate', 'login-gate', 'open-modal', 'copy-text', 'call-phone', 'share', 'track-event', 'native-business-action',
+]
+
+export interface ActionRule {
+  required: readonly string[]
+  allowed: readonly string[]
+}
+
+export const ACTION_RULES: Record<string, ActionRule> = {
+  navigate: { required: ['target'], allowed: ['target', 'pageKey', 'route', 'externalUrl', 'params'] },
+  'login-gate': { required: ['continueActionId'], allowed: ['continueActionId'] },
+  'open-modal': { required: [], allowed: ['title', 'content'] },
+  'copy-text': { required: ['text'], allowed: ['text'] },
+  'call-phone': { required: ['phoneNumber'], allowed: ['phoneNumber'] },
+  share: { required: [], allowed: ['title'] },
+  'track-event': { required: ['eventKey'], allowed: ['eventKey', 'params'] },
+  'native-business-action': { required: ['nativeActionKey'], allowed: ['nativeActionKey'] },
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function rejectUnknownFields(
+  value: Record<string, unknown>,
+  allowed: readonly string[],
+  path: string,
+  issues: LowcodeSchemaIssue[],
+): void {
+  for (const key of Object.keys(value)) {
+    if (!allowed.includes(key)) {
+      issues.push({
+        code: 'UNKNOWN_FIELD',
+        path: path ? `${path}.${key}` : key,
+        message: `字段 "${key}" 不在 Page Schema v3 白名单内`,
+      })
+    }
+  }
+}
+
+function fail(issues: LowcodeSchemaIssue[], code: string, path: string, message: string): boolean {
+  issues.push({ code, path, message })
+  return false
+}
+
+/** UTF-8 字节数；不依赖 TextEncoder，保证 weapp/H5/Node 行为一致。 */
+export function utf8ByteLength(text: string): number {
+  let bytes = 0
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i)
+    if (c < 0x80) bytes += 1
+    else if (c < 0x800) bytes += 2
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < text.length && text.charCodeAt(i + 1) >= 0xdc00) {
+      bytes += 4
+      i++
+    } else bytes += 3
+  }
+  return bytes
+}
+
+const CONTAINER_COMPONENT_TYPE = 'container'
+
+/** 3.0 → 3.1 升级判据：文档中存在容器节点（3.1 独有能力）时 schemaVersion 必须为 3.1。 */
+export function requiresSchema31(schema: LowcodePageSchemaV3): boolean {
+  return (schema.regions ?? []).some((region) =>
+    (region.nodes ?? []).some((node) => hasContainerDescendant(node)))
+}
+
+function hasContainerDescendant(node: { componentType?: unknown; nodes?: unknown }): boolean {
+  if (node.componentType === CONTAINER_COMPONENT_TYPE) return true
+  return (Array.isArray(node.nodes) ? node.nodes : []).some((child) =>
+    hasContainerDescendant(child as { componentType?: unknown; nodes?: unknown }))
+}
+
+/** 3.2 升级判据：含 direction:absolute 容器或任一节点声明 style.left/top（3.2 独有能力）。 */
+export function requiresSchema32(schema: LowcodePageSchemaV3): boolean {
+  return (schema.regions ?? []).some((region) =>
+    (region.nodes ?? []).some((node) => hasAbsoluteFeature(node)))
+}
+
+function hasAbsoluteFeature(node: { componentType?: unknown; props?: unknown; style?: unknown; nodes?: unknown }): boolean {
+  const props = isPlainObject(node.props) ? node.props : {}
+  if (node.componentType === CONTAINER_COMPONENT_TYPE && props['direction'] === 'absolute') return true
+  const style = isPlainObject(node.style) ? node.style : {}
+  if (style['left'] !== undefined || style['top'] !== undefined) return true
+  return (Array.isArray(node.nodes) ? node.nodes : []).some((child) =>
+    hasAbsoluteFeature(child as { componentType?: unknown; props?: unknown; style?: unknown; nodes?: unknown }))
+}
+
+/**
+ * 保存前统一升版：逐级判定独有能力——含 3.2 特征升 3.2，否则含容器升 3.1，
+ * 其余保持不变（纯 3.0 文档字节兼容）。
+ */
+export function upgradeSchemaVersion<T extends { schemaVersion: string }>(schema: T): T {
+  if (schema.schemaVersion !== '3.2' && requiresSchema32(schema as unknown as LowcodePageSchemaV3)) {
+    return { ...schema, schemaVersion: '3.2' }
+  }
+  if (schema.schemaVersion === '3.0' && requiresSchema31(schema as unknown as LowcodePageSchemaV3)) {
+    return { ...schema, schemaVersion: '3.1' }
+  }
+  return schema
+}
+
+/** 全量字符串深扫：props 等开放字段也不允许出现危险协议/脚本注入形态。 */
+function scanDangerousContent(value: unknown, path: string, issues: LowcodeSchemaIssue[]): void {
+  if (typeof value === 'string') {
+    const lower = value.toLowerCase()
+    for (const needle of DANGEROUS_SUBSTRINGS) {
+      if (lower.includes(needle)) {
+        issues.push({
+          code: 'DANGEROUS_CONTENT',
+          path,
+          message: `包含被禁止的内容 "${needle}"——任意代码/协议注入永不放行`,
+        })
+      }
+    }
+    return
+  }
+  if (Array.isArray(value)) {
+    value.forEach((item, i) => scanDangerousContent(item, `${path}[${i}]`, issues))
+    return
+  }
+  if (isPlainObject(value)) {
+    for (const [key, item] of Object.entries(value)) {
+      scanDangerousContent(item, path ? `${path}.${key}` : key, issues)
+    }
+  }
+}
+
+function checkLengthValue(value: unknown, path: string, issues: LowcodeSchemaIssue[]): boolean {
+  if (!isPlainObject(value)) return fail(issues, 'STYLE_INVALID', path, '长度取值必须是 {value, unit} 对象')
+  rejectUnknownFields(value, LENGTH_FIELDS, path, issues)
+  let ok = true
+  if (typeof value.value !== 'number' || !Number.isFinite(value.value)) {
+    ok = fail(issues, 'STYLE_INVALID', `${path}.value`, '长度值必须是有限数字')
+  }
+  if (value.unit !== 'rpx' && value.unit !== 'px' && value.unit !== 'percent') {
+    ok = fail(issues, 'STYLE_INVALID', `${path}.unit`, '长度单位只允许 rpx/px/percent')
+  }
+  return ok
+}
+
+function checkStyleValue(value: unknown, path: string, issues: LowcodeSchemaIssue[]): boolean {
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) return fail(issues, 'STYLE_INVALID', path, '样式数值必须是有限数字')
+    return true
+  }
+  if (typeof value === 'string') {
+    if (!STYLE_STRING_RE.test(value)) return fail(issues, 'STYLE_INVALID', path, '样式字符串只允许字母/数字/空格/./%/_/-')
+    return true
+  }
+  return fail(issues, 'STYLE_INVALID', path, '样式取值必须是数字或受限字符串')
+}
+
+function checkStyle(style: unknown, path: string, issues: LowcodeSchemaIssue[]): void {
+  if (style === undefined) return
+  if (!isPlainObject(style)) {
+    fail(issues, 'STYLE_INVALID', path, 'style 必须是对象')
+    return
+  }
+  rejectUnknownFields(style, STYLE_FIELDS, path, issues)
+  const ranges: ReadonlyArray<readonly [string, number, number]> = [
+    ['fontSize', 8, 96],
+    ['borderRadius', 0, 200],
+    ['borderWidth', 0, 20],
+    ['opacity', 0, 1],
+  ]
+  for (const [key, min, max] of ranges) {
+    const v = style[key]
+    if (v === undefined) continue
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < min || v > max) {
+      fail(issues, 'STYLE_INVALID', `${path}.${key}`, `${key} 必须是 ${min}~${max} 的数字`)
+    }
+  }
+  for (const key of ['width', 'height', 'left', 'top'] as const) {
+    if (style[key] !== undefined) checkStyleValue(style[key], `${path}.${key}`, issues)
+  }
+  for (const key of ['padding', 'margin'] as const) {
+    if (style[key] !== undefined) checkLengthValue(style[key], `${path}.${key}`, issues)
+  }
+  for (const key of ['backgroundColor', 'color', 'borderColor'] as const) {
+    const v = style[key]
+    if (v === undefined) continue
+    if (typeof v !== 'string' || !COLOR_RE.test(v)) {
+      fail(issues, 'STYLE_INVALID', `${path}.${key}`, '颜色必须是 #RGB/#RRGGBB/#RRGGBBAA 或 token:xxx 引用')
+    }
+  }
+  if (style.fontWeight !== undefined && style.fontWeight !== 'normal' && style.fontWeight !== 'bold') {
+    fail(issues, 'STYLE_INVALID', `${path}.fontWeight`, 'fontWeight 只允许 normal/bold')
+  }
+  if (
+    style.textAlign !== undefined &&
+    style.textAlign !== 'left' && style.textAlign !== 'center' && style.textAlign !== 'right'
+  ) {
+    fail(issues, 'STYLE_INVALID', `${path}.textAlign`, 'textAlign 只允许 left/center/right')
+  }
+  if (style.boxShadow !== undefined) {
+    if (typeof style.boxShadow !== 'string' || !BOX_SHADOW_RE.test(style.boxShadow)) {
+      fail(issues, 'STYLE_INVALID', `${path}.boxShadow`, 'boxShadow 只允许受限字符集')
+    }
+  }
+  if (style.overflow !== undefined && style.overflow !== 'visible' && style.overflow !== 'hidden') {
+    fail(issues, 'STYLE_INVALID', `${path}.overflow`, 'overflow 只允许 visible/hidden')
+  }
+}
+
+function checkCondition(cond: unknown, path: string, issues: LowcodeSchemaIssue[]): boolean {
+  if (!isPlainObject(cond)) return fail(issues, 'CONDITION_INVALID', path, 'visibleWhen 条件必须是对象或 null')
+  rejectUnknownFields(cond, CONDITION_FIELDS, path, issues)
+  let ok = true
+  if (typeof cond.fieldPath !== 'string' || !FIELD_PATH_RE.test(cond.fieldPath)) {
+    ok = fail(issues, 'CONDITION_INVALID', `${path}.fieldPath`, 'fieldPath 必须是受限字段路径')
+  }
+  const operator = cond.operator
+  if (operator === 'eq' || operator === 'ne') {
+    if (cond.value === undefined) {
+      ok = fail(issues, 'CONDITION_INVALID', `${path}.value`, 'eq/ne 必须提供 value')
+    } else if (typeof cond.value !== 'string' && typeof cond.value !== 'number' && typeof cond.value !== 'boolean') {
+      ok = fail(issues, 'CONDITION_INVALID', `${path}.value`, 'value 只允许 string/number/boolean')
+    }
+  } else if (operator === 'exists' || operator === 'not_exists') {
+    if (cond.value !== undefined) {
+      ok = fail(issues, 'CONDITION_INVALID', `${path}.value`, 'exists/not_exists 不允许携带 value')
+    }
+  } else {
+    ok = fail(issues, 'CONDITION_INVALID', `${path}.operator`, 'operator 只允许 eq/ne/exists/not_exists')
+  }
+  return ok
+}
+
+function checkParams(
+  params: unknown,
+  path: string,
+  issues: LowcodeSchemaIssue[],
+): boolean {
+  if (params === undefined) return true
+  if (!isPlainObject(params)) return fail(issues, 'ACTION_CONFIG_INVALID', path, 'params 必须是对象')
+  let ok = true
+  const keys = Object.keys(params)
+  if (keys.length > LOWCODE_SCHEMA_LIMITS.MAX_PARAMS) {
+    ok = fail(issues, 'ACTION_CONFIG_INVALID', path, `params 最多 ${LOWCODE_SCHEMA_LIMITS.MAX_PARAMS} 个`)
+  }
+  for (const key of keys) {
+    const paramPath = `${path}.${key}`
+    if (!FIELD_PATH_RE.test(key)) {
+      ok = fail(issues, 'ACTION_CONFIG_INVALID', paramPath, '参数名必须是受限字段路径')
+      continue
+    }
+    if (FORBIDDEN_PARAM_NAMES.includes(key)) {
+      ok = fail(issues, 'FORBIDDEN_PARAM_FIELD', paramPath, `参数 "${key}" 属于租户上下文字段，页面参数不得触碰`)
+    }
+    const spec = params[key]
+    if (!isPlainObject(spec)) {
+      ok = fail(issues, 'ACTION_CONFIG_INVALID', paramPath, '参数必须是 {type, value} 对象')
+      continue
+    }
+    rejectUnknownFields(spec, PARAM_VALUE_FIELDS, paramPath, issues)
+    if (spec.type !== 'literal') {
+      ok = fail(issues, 'ACTION_CONFIG_INVALID', `${paramPath}.type`, 'v3.0 仅支持 literal 参数')
+    }
+    if (typeof spec.value !== 'string' || spec.value.length > 256) {
+      ok = fail(issues, 'ACTION_CONFIG_INVALID', `${paramPath}.value`, '参数值必须是不超过 256 字符的字符串')
+    }
+  }
+  return ok
+}
+
+function checkAction(
+  action: unknown,
+  index: number,
+  actionIds: Set<string>,
+  actionTypeById: Map<string, string>,
+  path: string,
+  issues: LowcodeSchemaIssue[],
+): boolean {
+  const p = `${path}[${index}]`
+  if (!isPlainObject(action)) return fail(issues, 'ACTION_CONFIG_INVALID', p, 'action 必须是对象')
+  rejectUnknownFields(action, ACTION_FIELDS, p, issues)
+  let ok = true
+  if (typeof action.id !== 'string' || !ID_RE.test(action.id)) {
+    ok = fail(issues, 'ACTION_CONFIG_INVALID', `${p}.id`, 'action id 必须匹配 ^[a-z0-9][a-z0-9-]{0,63}$')
+  }
+  const actionType = action.actionType
+  if (typeof actionType !== 'string' || !ACTION_TYPES.includes(actionType)) {
+    return fail(issues, 'ACTION_TYPE_FORBIDDEN', `${p}.actionType`, `actionType "${String(actionType)}" 不在动作白名单内`) && false
+  }
+  const config = action.config
+  if (!isPlainObject(config)) {
+    return fail(issues, 'ACTION_CONFIG_INVALID', `${p}.config`, 'config 必须是对象') && false
+  }
+  rejectUnknownFields(config, ACTION_CONFIG_FIELDS, `${p}.config`, issues)
+  const rule = ACTION_RULES[actionType]
+  for (const field of rule.required) {
+    if (config[field] === undefined) {
+      ok = fail(issues, 'ACTION_CONFIG_INVALID', `${p}.config.${field}`, `${actionType} 动作必须提供 ${field}`)
+    }
+  }
+  for (const key of Object.keys(config)) {
+    if (!rule.allowed.includes(key)) {
+      ok = fail(issues, 'ACTION_CONFIG_INVALID', `${p}.config.${key}`, `${actionType} 动作不允许携带字段 ${key}`)
+    }
+  }
+  if (actionType === 'navigate') {
+    const target = config.target
+    if (target === 'internal-page') {
+      if (config.route !== undefined || config.externalUrl !== undefined) {
+        ok = fail(issues, 'ACTION_CONFIG_INVALID', `${p}.config`, 'internal-page 只允许 pageKey + params')
+      }
+    } else if (target === 'mini-program-route' || target === 'h5-route') {
+      if (typeof config.route !== 'string' || !ROUTE_RE.test(config.route)) {
+        ok = fail(issues, 'ROUTE_INVALID', `${p}.config.route`, '路由必须是 / 开头的登记路径，查询参数走 params')
+      }
+      if (config.pageKey !== undefined || config.externalUrl !== undefined) {
+        ok = fail(issues, 'ACTION_CONFIG_INVALID', `${p}.config`, `${String(target)} 只允许 route + params`)
+      }
+    } else if (target === 'external-link') {
+      if (typeof config.externalUrl !== 'string' || !EXTERNAL_URL_RE.test(config.externalUrl)) {
+        ok = fail(issues, 'EXTERNAL_LINK_FORBIDDEN', `${p}.config.externalUrl`, '外链必须 https 且形态受限；域名白名单在发布前校验')
+      }
+      if (config.pageKey !== undefined || config.route !== undefined) {
+        ok = fail(issues, 'ACTION_CONFIG_INVALID', `${p}.config`, 'external-link 只允许 externalUrl')
+      }
+    } else {
+      ok = fail(issues, 'ACTION_CONFIG_INVALID', `${p}.config.target`, 'target 只允许 internal-page/mini-program-route/h5-route/external-link')
+    }
+  }
+  if (actionType === 'login-gate') {
+    // continueActionId 的存在性与禁链检查在 actions 收集完成后统一执行（允许前向引用）
+  }
+  if (actionType === 'call-phone') {
+    if (typeof config.phoneNumber === 'string' && !PHONE_RE.test(config.phoneNumber)) {
+      ok = fail(issues, 'ACTION_CONFIG_INVALID', `${p}.config.phoneNumber`, '电话号码形态非法')
+    }
+  }
+  if (actionType === 'track-event') {
+    if (typeof config.eventKey === 'string' && !EVENT_KEY_RE.test(config.eventKey)) {
+      ok = fail(issues, 'ACTION_CONFIG_INVALID', `${p}.config.eventKey`, 'eventKey 形态非法')
+    }
+  }
+  if (actionType === 'native-business-action') {
+    if (typeof config.nativeActionKey === 'string' && !NATIVE_ACTION_RE.test(config.nativeActionKey)) {
+      ok = fail(issues, 'ACTION_CONFIG_INVALID', `${p}.config.nativeActionKey`, 'nativeActionKey 必须是注册动作 key（形如 trade:secondhand:order-create）')
+    }
+  }
+  if (!checkParams(config.params, `${p}.config.params`, issues)) ok = false
+  if (typeof action.id === 'string') {
+    if (actionIds.has(action.id)) {
+      ok = fail(issues, 'ID_DUPLICATED', `${p}.id`, `动作 id "${action.id}" 重复`)
+    } else {
+      actionIds.add(action.id)
+      actionTypeById.set(action.id, actionType)
+    }
+  }
+  return ok
+}
+
+interface NodeAccumulator {
+  total: number
+  nodeIds: Set<string>
+  maxNodes: number
+}
+
+function checkNode(
+  node: unknown,
+  p: string,
+  depth: number,
+  acc: NodeAccumulator,
+  actionIds: Set<string>,
+  issues: LowcodeSchemaIssue[],
+): void {
+  if (!isPlainObject(node)) {
+    fail(issues, 'NODE_STRUCTURE_INVALID', p, '节点必须是对象')
+    return
+  }
+  acc.total += 1
+  rejectUnknownFields(node, NODE_FIELDS, p, issues)
+  if (typeof node.id !== 'string' || !ID_RE.test(node.id)) {
+    fail(issues, 'NODE_STRUCTURE_INVALID', `${p}.id`, '节点 id 必须匹配 ^[a-z0-9][a-z0-9-]{0,63}$')
+  } else if (acc.nodeIds.has(node.id)) {
+    fail(issues, 'ID_DUPLICATED', `${p}.id`, `节点 id "${node.id}" 重复`)
+  } else {
+    acc.nodeIds.add(node.id)
+  }
+  if (typeof node.componentType !== 'string' || !COMPONENT_TYPE_RE.test(node.componentType)) {
+    fail(issues, 'COMPONENT_TYPE_INVALID', `${p}.componentType`, 'componentType 必须是小写 kebab-case；是否已注册由发布前组件注册表校验')
+  }
+  if (typeof node.componentVersion !== 'string' || !SEMVER_RE.test(node.componentVersion)) {
+    fail(issues, 'NODE_STRUCTURE_INVALID', `${p}.componentVersion`, 'componentVersion 必须是 semver（如 1.0.0）')
+  }
+  if (node.props !== undefined) {
+    if (!isPlainObject(node.props)) {
+      fail(issues, 'NODE_STRUCTURE_INVALID', `${p}.props`, 'props 必须是对象')
+    } else if (Object.keys(node.props).length > LOWCODE_SCHEMA_LIMITS.MAX_PROPS_PER_NODE) {
+      fail(issues, 'NODE_STRUCTURE_INVALID', `${p}.props`, `props 最多 ${LOWCODE_SCHEMA_LIMITS.MAX_PROPS_PER_NODE} 个字段`)
+    }
+  }
+  checkStyle(node.style, `${p}.style`, issues)
+  if (node.events !== undefined) {
+    if (!Array.isArray(node.events) || node.events.length > LOWCODE_SCHEMA_LIMITS.MAX_EVENTS_PER_NODE) {
+      fail(issues, 'NODE_STRUCTURE_INVALID', `${p}.events`, `events 必须是数组且最多 ${LOWCODE_SCHEMA_LIMITS.MAX_EVENTS_PER_NODE} 项`)
+    } else {
+      for (const [i, event] of node.events.entries()) {
+        const ep = `${p}.events[${i}]`
+        if (!isPlainObject(event)) {
+          fail(issues, 'NODE_STRUCTURE_INVALID', ep, '事件绑定必须是对象')
+          continue
+        }
+        rejectUnknownFields(event, EVENT_FIELDS, ep, issues)
+        if (event.event !== 'tap' && event.event !== 'long-press') {
+          fail(issues, 'NODE_STRUCTURE_INVALID', `${ep}.event`, '事件只允许 tap/long-press')
+        }
+        if (typeof event.actionId !== 'string' || !actionIds.has(event.actionId)) {
+          fail(issues, 'EVENT_ACTION_UNKNOWN', `${ep}.actionId`, `引用的动作 "${String(event.actionId)}" 未在 actions 中定义`)
+        }
+      }
+    }
+  }
+  if (node.visibleWhen !== undefined && node.visibleWhen !== null) {
+    checkCondition(node.visibleWhen, `${p}.visibleWhen`, issues)
+  }
+  // 3.1 容器子节点：递归校验；仅形状在此把关，"哪些组件允许携带 children"由注册表交叉校验负责
+  if (node.nodes !== undefined) {
+    if (!Array.isArray(node.nodes) || node.nodes.length > LOWCODE_SCHEMA_LIMITS.MAX_NODES_PER_REGION) {
+      fail(issues, 'NODE_STRUCTURE_INVALID', `${p}.nodes`, `nodes 必须是数组且最多 ${LOWCODE_SCHEMA_LIMITS.MAX_NODES_PER_REGION} 项`)
+    } else if (depth >= LOWCODE_SCHEMA_LIMITS.MAX_NODE_DEPTH) {
+      fail(issues, 'NODE_DEPTH_EXCEEDED', `${p}.nodes`, `容器嵌套最多 ${LOWCODE_SCHEMA_LIMITS.MAX_NODE_DEPTH} 层`)
+    } else {
+      node.nodes.forEach((child, ci) => {
+        checkNode(child, `${p}.nodes[${ci}]`, depth + 1, acc, actionIds, issues)
+      })
+    }
+  }
+}
+
+export function validateLowcodePageSchema(input: unknown): LowcodeSchemaValidation {
+  if (!isPlainObject(input)) {
+    return { ok: false, issues: [{ code: 'ROOT_NOT_OBJECT', path: '', message: 'Page Schema 必须是 JSON 对象' }] }
+  }
+  const root = input as Record<string, unknown>
+  const issues: LowcodeSchemaIssue[] = []
+  scanDangerousContent(input, '', issues)
+  rejectUnknownFields(root, ROOT_FIELDS, '', issues)
+
+  if (typeof root.schemaVersion !== 'string' || !LOWCODE_SCHEMA_VERSIONS.includes(root.schemaVersion)) {
+    fail(issues, 'SCHEMA_VERSION_UNSUPPORTED', 'schemaVersion', `只支持 ${LOWCODE_SCHEMA_VERSIONS.join('/')}，收到 "${String(root.schemaVersion)}"；升级必须走 schema migration`)
+  }
+  if (typeof root.pageKey !== 'string' || !ID_RE.test(root.pageKey)) {
+    fail(issues, 'PAGE_KEY_INVALID', 'pageKey', 'pageKey 必须是小写 kebab-case（1~64 字符）')
+  }
+  if (root.releaseId !== undefined) {
+    if (typeof root.releaseId !== 'string' || !RELEASE_ID_RE.test(root.releaseId)) {
+      fail(issues, 'RELEASE_ID_INVALID', 'releaseId', 'releaseId 必须由服务端发布时生成（rel_ 前缀）；草稿中不填')
+    }
+  }
+
+  const targets: string[] = []
+  if (!Array.isArray(root.target) || root.target.length === 0) {
+    fail(issues, 'TARGET_INVALID', 'target', 'target 必须是非空数组')
+  } else {
+    for (const t of root.target) {
+      if (t !== 'h5' && t !== 'mini-program') fail(issues, 'TARGET_INVALID', 'target', `目标端 "${String(t)}" 不受支持`)
+      else if (!targets.includes(t)) targets.push(t)
+    }
+  }
+
+  const pageMeta = root.pageMeta
+  if (!isPlainObject(pageMeta)) {
+    fail(issues, 'MISSING_REQUIRED_FIELD', 'pageMeta', 'pageMeta 必须是对象')
+  } else {
+    rejectUnknownFields(pageMeta, PAGE_META_FIELDS, 'pageMeta', issues)
+    if (typeof pageMeta.title !== 'string' || pageMeta.title.length < 1 || pageMeta.title.length > 60) {
+      fail(issues, 'MISSING_REQUIRED_FIELD', 'pageMeta.title', 'title 必填且不超过 60 字符')
+    }
+    const route = pageMeta.route
+    if (route !== undefined) {
+      if (!isPlainObject(route)) {
+        fail(issues, 'ROUTE_INVALID', 'pageMeta.route', 'route 必须是对象')
+      } else {
+        rejectUnknownFields(route, ROUTE_FIELDS, 'pageMeta.route', issues)
+        for (const key of ROUTE_FIELDS) {
+          const v = route[key]
+          if (v === undefined) {
+            if (targets.includes(key === 'h5' ? 'h5' : 'mini-program')) {
+              fail(issues, 'ROUTE_INVALID', `pageMeta.route.${key}`, `target 声明了 ${key === 'h5' ? 'h5' : 'mini-program'}，必须提供对应路由`)
+            }
+            continue
+          }
+          const routePattern = key === 'miniProgram' ? MINI_PROGRAM_ROUTE_RE : ROUTE_RE
+          if (typeof v !== 'string' || !routePattern.test(v)) {
+            fail(issues, 'ROUTE_INVALID', 'pageMeta.route.' + key, key === 'miniProgram' ? '小程序路由必须是 / 开头的登记路径，查询参数仅允许安全键值对' : '路由必须是 / 开头的登记路径，不允许查询串与协议')
+          }
+        }
+      }
+    } else if (targets.length > 0) {
+      fail(issues, 'ROUTE_INVALID', 'pageMeta.route', 'target 声明了端，必须提供 pageMeta.route')
+    }
+    if (pageMeta.templateKey !== undefined && (typeof pageMeta.templateKey !== 'string' || !ID_RE.test(pageMeta.templateKey))) {
+      fail(issues, 'PAGE_KEY_INVALID', 'pageMeta.templateKey', 'templateKey 形态非法')
+    }
+  }
+
+  if (root.themeRef !== undefined && (typeof root.themeRef !== 'string' || !THEME_REF_RE.test(root.themeRef))) {
+    fail(issues, 'THEME_REF_INVALID', 'themeRef', 'themeRef 必须形如 theme-xxx')
+  }
+
+  const actionIds = new Set<string>()
+  const actionTypeById = new Map<string, string>()
+  if (root.actions !== undefined) {
+    if (!Array.isArray(root.actions)) {
+      fail(issues, 'ACTION_CONFIG_INVALID', 'actions', 'actions 必须是数组')
+    } else {
+      if (root.actions.length > LOWCODE_SCHEMA_LIMITS.MAX_ACTIONS) {
+        fail(issues, 'ACTION_CONFIG_INVALID', 'actions', `actions 最多 ${LOWCODE_SCHEMA_LIMITS.MAX_ACTIONS} 个`)
+      }
+      root.actions.forEach((action, i) => checkAction(action, i, actionIds, actionTypeById, 'actions', issues))
+      // login-gate 引用完整性在全部动作收集完成后统一执行（允许前向引用）
+      root.actions.forEach((action, i) => {
+        if (!isPlainObject(action) || action.actionType !== 'login-gate') return
+        const config = action.config
+        if (!isPlainObject(config)) return
+        const continueId = config.continueActionId
+        const p = `actions[${i}].config.continueActionId`
+        if (typeof continueId !== 'string' || continueId.length === 0) {
+          fail(issues, 'ACTION_CONFIG_INVALID', p, 'login-gate 动作必须提供合法 continueActionId')
+          return
+        }
+        if (!actionIds.has(continueId)) {
+          fail(issues, 'ACTION_CONFIG_INVALID', p, `引用的动作 "${continueId}" 不存在`)
+        } else if (actionTypeById.get(continueId) === 'login-gate') {
+          fail(issues, 'ACTION_CONFIG_INVALID', p, 'login-gate 不允许链接到另一个 login-gate')
+        }
+      })
+    }
+  }
+
+  const regions = root.regions
+  if (!Array.isArray(regions) || regions.length === 0) {
+    fail(issues, 'MISSING_REQUIRED_FIELD', 'regions', 'regions 必须是至少含一个区域的数组')
+  } else {
+    if (regions.length > LOWCODE_SCHEMA_LIMITS.MAX_REGIONS) {
+      fail(issues, 'REGION_LIMIT_EXCEEDED', 'regions', `区域数超过上限 ${LOWCODE_SCHEMA_LIMITS.MAX_REGIONS}`)
+    }
+    const regionIds = new Set<string>()
+    let maxNodes: number = LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL
+    const compatibility = root.compatibility
+    if (isPlainObject(compatibility) && typeof compatibility.maxNodes === 'number') {
+      maxNodes = compatibility.maxNodes
+    }
+    const acc: NodeAccumulator = { total: 0, nodeIds: new Set(), maxNodes }
+    regions.forEach((region, ri) => {
+      const rp = `regions[${ri}]`
+      if (!isPlainObject(region)) {
+        fail(issues, 'NODE_STRUCTURE_INVALID', rp, 'region 必须是对象')
+        return
+      }
+      rejectUnknownFields(region, REGION_FIELDS, rp, issues)
+      if (typeof region.id !== 'string' || !ID_RE.test(region.id)) {
+        fail(issues, 'NODE_STRUCTURE_INVALID', `${rp}.id`, 'region id 形态非法')
+      } else if (regionIds.has(region.id)) {
+        fail(issues, 'ID_DUPLICATED', `${rp}.id`, `区域 id "${region.id}" 重复`)
+      } else {
+        regionIds.add(region.id)
+      }
+      const layout = region.layout
+      if (layout !== undefined) {
+        if (!isPlainObject(layout)) {
+          fail(issues, 'NODE_STRUCTURE_INVALID', `${rp}.layout`, 'layout 必须是对象')
+        } else {
+          rejectUnknownFields(layout, LAYOUT_FIELDS, `${rp}.layout`, issues)
+          if (layout.type !== undefined && layout.type !== 'stack' && layout.type !== 'row' && layout.type !== 'grid') {
+            fail(issues, 'NODE_STRUCTURE_INVALID', `${rp}.layout.type`, '布局只允许 stack/row/grid')
+          }
+          if (layout.gap !== undefined) checkLengthValue(layout.gap, `${rp}.layout.gap`, issues)
+          if (layout.columns !== undefined && (typeof layout.columns !== 'number' || layout.columns < 1 || layout.columns > 6)) {
+            fail(issues, 'NODE_STRUCTURE_INVALID', `${rp}.layout.columns`, 'columns 必须是 1~6 的整数')
+          }
+        }
+      }
+      if (!Array.isArray(region.nodes)) {
+        fail(issues, 'NODE_STRUCTURE_INVALID', `${rp}.nodes`, 'nodes 必须是数组')
+        return
+      }
+      if (region.nodes.length > LOWCODE_SCHEMA_LIMITS.MAX_NODES_PER_REGION) {
+        fail(issues, 'NODE_LIMIT_EXCEEDED', `${rp}.nodes`, `单区域节点数超过上限 ${LOWCODE_SCHEMA_LIMITS.MAX_NODES_PER_REGION}`)
+      }
+      region.nodes.forEach((node, ni) => checkNode(node, `regions[${ri}].nodes[${ni}]`, 1, acc, actionIds, issues))
+    })
+    if (acc.total > Math.min(maxNodes, LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL_HARD)) {
+      fail(issues, 'NODE_LIMIT_EXCEEDED', 'regions', `节点总数 ${acc.total} 超过上限 ${Math.min(maxNodes, LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL_HARD)}`)
+    }
+  }
+
+  if (root.dataBindings !== undefined) {
+    if (!Array.isArray(root.dataBindings)) {
+      fail(issues, 'DATA_SOURCE_INVALID', 'dataBindings', 'dataBindings 必须是数组')
+    } else {
+      if (root.dataBindings.length > LOWCODE_SCHEMA_LIMITS.MAX_DATA_BINDINGS) {
+        fail(issues, 'DATA_SOURCE_INVALID', 'dataBindings', `dataBindings 最多 ${LOWCODE_SCHEMA_LIMITS.MAX_DATA_BINDINGS} 条`)
+      }
+      const nodeIds = new Set<string>()
+      if (Array.isArray(regions)) {
+        for (const region of regions) {
+          if (isPlainObject(region) && Array.isArray(region.nodes)) {
+            for (const node of region.nodes) {
+              if (isPlainObject(node) && typeof node.id === 'string') nodeIds.add(node.id)
+            }
+          }
+        }
+      }
+      root.dataBindings.forEach((binding, i) => {
+        const bp = `dataBindings[${i}]`
+        if (!isPlainObject(binding)) {
+          fail(issues, 'DATA_SOURCE_INVALID', bp, 'dataBinding 必须是对象')
+          return
+        }
+        rejectUnknownFields(binding, BINDING_FIELDS, bp, issues)
+        if (typeof binding.sourceId !== 'string' || !SOURCE_ID_RE.test(binding.sourceId)) {
+          fail(issues, 'DATA_SOURCE_INVALID', `${bp}.sourceId`, 'sourceId 必须形如 ds-xxx；Schema 不允许写 URL，是否已登记由发布前数据源白名单校验')
+        }
+        if (typeof binding.targetNodeId !== 'string' || !nodeIds.has(binding.targetNodeId)) {
+          fail(issues, 'DATA_BINDING_TARGET_UNKNOWN', `${bp}.targetNodeId`, `绑定的目标节点 "${String(binding.targetNodeId)}" 不存在`)
+        }
+        if (!Array.isArray(binding.fieldMapping) || binding.fieldMapping.length > LOWCODE_SCHEMA_LIMITS.MAX_FIELD_MAPPINGS) {
+          fail(issues, 'DATA_SOURCE_INVALID', `${bp}.fieldMapping`, `fieldMapping 必须是数组且最多 ${LOWCODE_SCHEMA_LIMITS.MAX_FIELD_MAPPINGS} 项`)
+        } else {
+          for (const [mi, mapping] of binding.fieldMapping.entries()) {
+            const mp = `${bp}.fieldMapping[${mi}]`
+            if (!isPlainObject(mapping)) {
+              fail(issues, 'DATA_SOURCE_INVALID', mp, 'fieldMapping 项必须是 {from, to}')
+              continue
+            }
+            rejectUnknownFields(mapping, MAPPING_FIELDS, mp, issues)
+            for (const key of MAPPING_FIELDS) {
+              const v = mapping[key]
+              if (typeof v !== 'string' || !FIELD_PATH_RE.test(v)) {
+                fail(issues, 'DATA_SOURCE_INVALID', `${mp}.${key}`, '字段路径形态非法')
+              }
+            }
+          }
+        }
+      })
+    }
+  }
+
+  const compatibility = root.compatibility
+  if (!isPlainObject(compatibility)) {
+    fail(issues, 'COMPATIBILITY_INVALID', 'compatibility', 'compatibility 必须是对象')
+  } else {
+    rejectUnknownFields(compatibility, COMPATIBILITY_FIELDS, 'compatibility', issues)
+    if (typeof compatibility.minSupportedVersion !== 'string' || !SEMVER_RE.test(compatibility.minSupportedVersion)) {
+      fail(issues, 'COMPATIBILITY_INVALID', 'compatibility.minSupportedVersion', 'minSupportedVersion 必须是 semver')
+    }
+    if (
+      !Array.isArray(compatibility.supportedTargets) ||
+      compatibility.supportedTargets.length === 0 ||
+      compatibility.supportedTargets.some((t) => t !== 'h5' && t !== 'mini-program')
+    ) {
+      fail(issues, 'COMPATIBILITY_INVALID', 'compatibility.supportedTargets', 'supportedTargets 只允许 h5/mini-program 的非空组合')
+    }
+    if (compatibility.maxNodes !== undefined) {
+      const v = compatibility.maxNodes
+      if (typeof v !== 'number' || v < 1 || v > LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL_HARD) {
+        fail(issues, 'COMPATIBILITY_INVALID', 'compatibility.maxNodes', `maxNodes 必须是 1~${LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL_HARD}`)
+      }
+    }
+    if (compatibility.maxSchemaBytes !== undefined) {
+      const v = compatibility.maxSchemaBytes
+      if (typeof v !== 'number' || v < 1024 || v > LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES) {
+        fail(issues, 'COMPATIBILITY_INVALID', 'compatibility.maxSchemaBytes', `maxSchemaBytes 必须是 1024~${LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES}`)
+      }
+    }
+  }
+
+  const fallback = root.fallback
+  if (!isPlainObject(fallback)) {
+    fail(issues, 'FALLBACK_INVALID', 'fallback', 'fallback 必须是对象')
+  } else {
+    rejectUnknownFields(fallback, FALLBACK_FIELDS, 'fallback', issues)
+    if (
+      fallback.mode !== 'page-safe-fallback' &&
+      fallback.mode !== 'region-safe-fallback' &&
+      fallback.mode !== 'node-safe-fallback'
+    ) {
+      fail(issues, 'FALLBACK_INVALID', 'fallback.mode', 'mode 只允许 page-safe-fallback/region-safe-fallback/node-safe-fallback')
+    }
+    if (fallback.message !== undefined && (typeof fallback.message !== 'string' || fallback.message.length > 120)) {
+      fail(issues, 'FALLBACK_INVALID', 'fallback.message', 'message 不超过 120 字符')
+    }
+  }
+
+  const releaseMeta = root.releaseMeta
+  if (releaseMeta !== undefined) {
+    if (!isPlainObject(releaseMeta)) {
+      fail(issues, 'RELEASE_ID_INVALID', 'releaseMeta', 'releaseMeta 必须是对象')
+    } else {
+      rejectUnknownFields(releaseMeta, RELEASE_META_FIELDS, 'releaseMeta', issues)
+      if (releaseMeta.createdBy !== undefined && (typeof releaseMeta.createdBy !== 'string' || releaseMeta.createdBy.length > 64)) {
+        fail(issues, 'RELEASE_ID_INVALID', 'releaseMeta.createdBy', 'createdBy 不超过 64 字符')
+      }
+      if (
+        releaseMeta.createdAt !== undefined &&
+        (typeof releaseMeta.createdAt !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.test(releaseMeta.createdAt))
+      ) {
+        fail(issues, 'RELEASE_ID_INVALID', 'releaseMeta.createdAt', 'createdAt 必须是 RFC3339 时间')
+      }
+    }
+  }
+
+  let bytes = 0
+  try {
+    bytes = utf8ByteLength(JSON.stringify(input))
+  } catch {
+    fail(issues, 'ROOT_NOT_SERIALIZABLE', '', 'Schema 必须可 JSON 序列化')
+  }
+  const byteLimit = isPlainObject(compatibility) && typeof compatibility.maxSchemaBytes === 'number'
+    ? Math.min(compatibility.maxSchemaBytes, LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES)
+    : LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES
+  if (bytes > byteLimit) {
+    fail(issues, 'SCHEMA_BYTES_EXCEEDED', '', `Schema 序列化 ${bytes} 字节，超过上限 ${byteLimit}`)
+  }
+
+  if (issues.length > 0) return { ok: false, issues }
+  return { ok: true, value: input as unknown as LowcodePageSchemaV3 }
+}

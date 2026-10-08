@@ -1,0 +1,533 @@
+/**
+ * 低代码编辑器文档核心测试（阶段三，工程手册 §5.1）。
+ * 钉住：模板实例化、插入（带必填骨架与校验引导）、排序/复制/删除、
+ * 撤销/重做、双校验报告（Schema + 注册表）、草稿 JSON 往返与体积。
+ */
+import { describe, expect, it } from 'vitest'
+import { useLowcodeDocument } from './useLowcodeDocument'
+import {
+  instantiateTemplate,
+  LowcodeTemplateNotFoundError,
+} from '../../../../../../../packages/api-contract/src/lowcode/templates'
+
+function freshEditor() {
+  return useLowcodeDocument()
+}
+
+describe('useLowcodeDocument', () => {
+  it('未建页时操作被拒绝并有明确提示', () => {
+    const editor = freshEditor()
+    expect(editor.page.value).toBeNull()
+    const result = editor.addNode('text')
+    expect(result.ok).toBe(false)
+    expect(result.message).toContain('模板')
+    expect(() => editor.toJson()).toThrow('页面未初始化')
+  })
+
+  it('从模板实例化：区域/节点就绪、未脏、选中第一个区域', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    expect(editor.page.value?.pageKey).toBe('home')
+    expect(editor.nodeSummaries.value.length).toBeGreaterThan(3)
+    expect(editor.dirty.value).toBe(false)
+    expect(editor.selectedRegionId.value).toBe(editor.page.value?.regions[0]?.id ?? null)
+  })
+
+  it('插入组件：带必填骨架、被选中、空必填项触发校验错误；补齐后错误消除', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    const inserted = editor.addNode('button')
+    expect(inserted.ok).toBe(true)
+    expect(inserted.message).toContain('已插入')
+
+    const node = editor.selectedNode.value
+    expect(node?.componentType).toBe('button')
+    expect(node?.props).toEqual({ label: '' })
+
+    const withError = editor.validationReport.value.errors.some((i) => i.code === 'COMPONENT_PROPS_INVALID')
+    expect(withError).toBe(true)
+
+    editor.updateNodeProps('button', 'label', '点我')
+    const clean = editor.validationReport.value.errors.every((i) => i.code !== 'COMPONENT_PROPS_INVALID')
+    expect(clean).toBe(true)
+    expect(editor.dirty.value).toBe(true)
+  })
+
+  it('重复插入同类型组件生成唯一 id', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    editor.addNode('badge')
+    editor.addNode('badge')
+    const ids = editor.nodeSummaries.value.flatMap((r) => r.nodes.map((n) => n.id))
+    expect(ids.filter((id) => id.startsWith('badge'))).toEqual(['badge', 'badge-2'])
+  })
+
+  it('复制节点生成唯一副本并紧随其后', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    editor.duplicateNode('home-title')
+    const ids = editor.nodeSummaries.value[0].nodes.map((n) => n.id)
+    expect(ids).toContain('home-title-copy')
+    expect(ids.indexOf('home-title-copy')).toBe(ids.indexOf('home-title') + 1)
+  })
+
+  it('上移/下移交换位置，越界为无操作', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    const before = editor.nodeSummaries.value[0].nodes.map((n) => n.id)
+    editor.moveNode(before[0], -1)
+    expect(editor.nodeSummaries.value[0].nodes.map((n) => n.id)).toEqual(before)
+    editor.moveNode(before[0], 1)
+    const after = editor.nodeSummaries.value[0].nodes.map((n) => n.id)
+    expect(after[0]).toBe(before[1])
+    expect(after[1]).toBe(before[0])
+  })
+
+  it('删除节点并清除选中态', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    editor.selectedNodeId.value = 'home-title'
+    editor.removeNode('home-title')
+    const ids = editor.nodeSummaries.value[0].nodes.map((n) => n.id)
+    expect(ids).not.toContain('home-title')
+    expect(editor.selectedNodeId.value).toBeNull()
+  })
+
+  it('撤销/重做：插入→撤销→节点消失→重做→恢复', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    const countBefore = editor.nodeSummaries.value.reduce((s, r) => s + r.nodes.length, 0)
+    editor.addNode('badge')
+    const countAfter = editor.nodeSummaries.value.reduce((s, r) => s + r.nodes.length, 0)
+    expect(countAfter).toBe(countBefore + 1)
+
+    editor.undo()
+    expect(editor.nodeSummaries.value.reduce((s, r) => s + r.nodes.length, 0)).toBe(countBefore)
+    editor.redo()
+    expect(editor.nodeSummaries.value.reduce((s, r) => s + r.nodes.length, 0)).toBe(countAfter)
+  })
+
+  it('注册表阻断问题进入 errors，端降级进入 warnings', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    // 直接注入未登记组件（模拟脏数据载入），交叉校验应报 COMPONENT_NOT_REGISTERED
+    editor.page.value!.regions[0].nodes.push({
+      id: 'ghost', componentType: 'image-banner', componentVersion: '1.0.0',
+    } as never)
+    expect(editor.validationReport.value.errors.some((i) => i.code === 'COMPONENT_NOT_REGISTERED')).toBe(true)
+  })
+
+  it('页面元信息编辑：标题/路由/pageKey', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('product-detail-v1')
+    editor.updatePageMeta({ title: '我的小店', routeH5: '/shop/item' })
+    editor.updatePageKey('shop-item')
+    expect(editor.page.value?.pageMeta.title).toBe('我的小店')
+    expect(editor.page.value?.pageMeta.route?.h5).toBe('/shop/item')
+    expect(editor.page.value?.pageKey).toBe('shop-item')
+    expect(editor.validationReport.value.errors.some((i) => i.code === 'ROUTE_INVALID')).toBe(false)
+  })
+
+  it('草稿 JSON 往返与体积统计', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('activity-detail-v1')
+    const json = editor.toJson()
+    expect(JSON.parse(json).pageKey).toBe('activity-detail')
+    expect(editor.byteSize.value).toBeGreaterThan(500)
+
+    const other = freshEditor()
+    const load = other.loadFromJson(json)
+    expect(load.ok).toBe(true)
+    expect(other.page.value?.pageKey).toBe('activity-detail')
+
+    const bad = other.loadFromJson('{"schemaVersion":"9.9"}')
+    expect(bad.ok).toBe(false)
+    expect(bad.message).toContain('拒绝载入')
+    const broken = other.loadFromJson('not-json')
+    expect(broken.ok).toBe(false)
+  })
+
+  it('未知模板抛出显式错误', () => {
+    const editor = freshEditor()
+    expect(() => editor.instantiateFromTemplate('ghost-v1')).toThrow(LowcodeTemplateNotFoundError)
+  })
+
+  it('实例化已知模板的等价构造（快照深拷贝不被编辑污染）', () => {
+    const templateSnapshot = JSON.stringify(instantiateTemplate('campus-home-v1'))
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    editor.addNode('badge')
+    editor.updateNodeProps('badge', 'text', '新标签')
+    expect(JSON.stringify(instantiateTemplate('campus-home-v1'))).toBe(templateSnapshot)
+  })
+
+  it('连续修改同一节点同一属性合并为一条撤销记录（回归：颜色连改刷爆历史）', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    editor.addNode('badge')
+
+    // 80 次同键连改超过 MAX_HISTORY(50)：若不合并，插入记录会被挤出历史
+    for (let i = 0; i < 80; i += 1) {
+      editor.updateNodeProps('badge', 'text', `t${i}`)
+    }
+
+    editor.undo()
+    let nodes = editor.page.value!.regions.flatMap((r) => r.nodes)
+    expect(nodes.some((n) => n.id === 'badge')).toBe(true)
+    expect((nodes.find((n) => n.id === 'badge')!.props as { text: string }).text).toBe('')
+
+    editor.undo()
+    nodes = editor.page.value!.regions.flatMap((r) => r.nodes)
+    expect(nodes.some((n) => n.id === 'badge')).toBe(false)
+    expect(editor.canUndo.value).toBe(false)
+  })
+
+  it('值未变化不产生撤销记录；不同键之间不互相合并', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    expect(editor.canUndo.value).toBe(false)
+
+    // 与模板当前值相同的写入不进历史
+    editor.updateNodeProps('home-title', 'content', '飞鸽校园')
+    editor.updateNodeStyle('home-title', 'color', 'token:primary')
+    expect(editor.canUndo.value).toBe(false)
+
+    editor.updateNodeProps('home-title', 'content', '改成新值')
+    editor.updateNodeStyle('home-title', 'color', '#112233')
+    expect(editor.canUndo.value).toBe(true)
+
+    // 一次撤销只回退最近一次有效修改（样式），此前的属性修改保留
+    editor.undo()
+    const title = editor.page.value!.regions[0].nodes.find((n) => n.id === 'home-title')!
+    expect(title.style?.color).toBe('token:primary')
+    expect(title.props).toEqual({ content: '改成新值', lines: 1 })
+  })
+
+  it('条件显隐（visibleWhen）：白名单守卫拒绝非法入参；合法条件落档、清除恢复常显', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+
+    // 白名单守卫：非法 operator / eq 缺值 / 坏 fieldPath —— 拒绝且不改文档
+    expect(editor.updateNodeVisibleWhen('home-title', { fieldPath: 'state', operator: 'bogus' }).ok).toBe(false)
+    expect(editor.updateNodeVisibleWhen('home-title', { fieldPath: 'state', operator: 'eq' }).ok).toBe(false)
+    expect(editor.updateNodeVisibleWhen('home-title', { fieldPath: 'has space', operator: 'exists' }).ok).toBe(false)
+    expect(editor.updateNodeVisibleWhen('home-title', { fieldPath: 'state', operator: 'exists', value: 'x' }).ok).toBe(false)
+    expect(editor.page.value!.regions[0].nodes.find((n) => n.id === 'home-title')!.visibleWhen ?? null).toBeNull()
+    expect(editor.canUndo.value).toBe(false)
+
+    // 合法条件落档（eq 带值），再改 ne、清除
+    expect(editor.updateNodeVisibleWhen('home-title', { fieldPath: 'state', operator: 'eq', value: 'PUBLISHED' }).ok).toBe(true)
+    let condition = editor.page.value!.regions[0].nodes.find((n) => n.id === 'home-title')!.visibleWhen as Record<string, unknown>
+    expect(condition).toEqual({ fieldPath: 'state', operator: 'eq', value: 'PUBLISHED' })
+
+    expect(editor.updateNodeVisibleWhen('home-title', { fieldPath: 'items.state', operator: 'ne', value: 'HIDDEN' }).ok).toBe(true)
+    condition = editor.page.value!.regions[0].nodes.find((n) => n.id === 'home-title')!.visibleWhen as Record<string, unknown>
+    expect(condition).toEqual({ fieldPath: 'items.state', operator: 'ne', value: 'HIDDEN' })
+
+    // 清除恢复常显（visibleWhen=null）
+    expect(editor.updateNodeVisibleWhen('home-title', null).ok).toBe(true)
+    expect(editor.page.value!.regions[0].nodes.find((n) => n.id === 'home-title')!.visibleWhen ?? null).toBeNull()
+  })
+
+  it('结构共享历史：不同节点的编辑互不污染早前快照', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    editor.addNode('badge')
+    editor.updateNodeProps('badge', 'text', '徽标A')
+    editor.updateNodeProps('home-title', 'content', '标题B')
+
+    editor.undo()
+    const find = (id: string) => editor.page.value!.regions.flatMap((r) => r.nodes).find((n) => n.id === id)!
+    // 回退 home-title 编辑：早前 badge 的修改仍在（快照未被 COW 就地修改污染）
+    expect(find('home-title').props).toEqual({ content: '飞鸽校园', lines: 1 })
+    expect(find('badge').props).toEqual({ text: '徽标A' })
+
+    editor.undo()
+    expect(find('badge').props).toEqual({ text: '' })
+
+    // 第三次撤销回到插入前（模板态）
+    editor.undo()
+    expect(editor.page.value!.regions.flatMap((r) => r.nodes).some((n) => n.id === 'badge')).toBe(false)
+    expect(editor.canUndo.value).toBe(false)
+  })
+
+  it('撤销回已保存状态时 dirty 归零，重做离开快照则再次置脏', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    expect(editor.dirty.value).toBe(false)
+
+    editor.updatePageMeta({ title: '第一次修改' })
+    expect(editor.dirty.value).toBe(true)
+    editor.markSaved()
+    expect(editor.dirty.value).toBe(false)
+
+    editor.updatePageMeta({ title: '第二次修改' })
+    expect(editor.dirty.value).toBe(true)
+    editor.undo()
+    expect(editor.page.value?.pageMeta.title).toBe('第一次修改')
+    expect(editor.dirty.value).toBe(false)
+    editor.redo()
+    expect(editor.page.value?.pageMeta.title).toBe('第二次修改')
+    expect(editor.dirty.value).toBe(true)
+  })
+})
+
+describe('useLowcodeDocument · 事件与动作编排', () => {
+  it('新建动作+绑定事件一次提交：撤销一步全退', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    const result = editor.bindNodeEvent('entry-activity', 'tap', { actionType: 'share', config: { title: '分享活动' } })
+    expect(result.ok).toBe(true)
+    expect(result.actionId).toBe('share')
+
+    const node = editor.page.value!.regions.flatMap((r) => r.nodes).find((n) => n.id === 'entry-activity')!
+    expect(node.events?.some((e) => e.event === 'tap' && String(e.actionId) === 'share')).toBe(true)
+    expect(editor.pageActions.value.some((a) => String(a.id) === 'share')).toBe(true)
+
+    editor.undo()
+    expect(editor.pageActions.value.some((a) => String(a.id) === 'share')).toBe(false)
+    const restored = editor.page.value!.regions.flatMap((r) => r.nodes).find((n) => n.id === 'entry-activity')!
+    expect(restored.events?.some((e) => e.event === 'tap' && String(e.actionId) === 'go-activity')).toBe(true)
+  })
+
+  it('引用已有动作：只绑定不动动作本体；事件不在白名单被拒', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    const before = JSON.stringify(editor.pageActions.value)
+
+    const result = editor.bindNodeEvent('entry-announcement', 'tap', { id: 'share-home' })
+    expect(result.ok).toBe(true)
+    expect(editor.pageActions.value.some((a) => String(a.id) === 'share')).toBe(false)
+    expect(JSON.stringify(editor.pageActions.value)).toBe(before)
+
+    const rejected = editor.bindNodeEvent('home-banner', 'long-press', { id: 'share-home' })
+    expect(rejected.ok).toBe(false)
+    expect(rejected.message).toContain('白名单')
+  })
+
+  it('upsertAction：新建生成唯一 id，编辑按 id 原位更新', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+
+    const created = editor.upsertAction('open-modal', { title: '提示', content: '正文' })
+    expect(created.ok).toBe(true)
+    expect(created.actionId).toBe('open-modal')
+
+    const second = editor.upsertAction('open-modal', { title: '第二弹', content: '' })
+    expect(second.actionId).toBe('open-modal-2')
+
+    const updated = editor.upsertAction('share', { title: '新分享标题' }, 'share-home')
+    expect(updated.ok).toBe(true)
+    const shareHome = editor.pageActions.value.find((a) => String(a.id) === 'share-home')
+    expect(shareHome?.actionType).toBe('share')
+    expect((shareHome?.config as Record<string, unknown>).title).toBe('新分享标题')
+    expect(editor.pageActions.value).toHaveLength(7)
+  })
+
+  it('removeAction：被事件或 login-gate 续链引用时拒绝，无引用时可删', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+
+    const created = editor.upsertAction('open-modal', { title: '提示' })
+    expect(created.actionId).toBe('open-modal')
+
+    // 模板动作 go-activity 被 home-banner/activity-list 的事件引用
+    expect(editor.removeAction('go-activity').ok).toBe(false)
+
+    // login-gate 续链也算引用；编辑不存在的动作 id 显式报错（新动作 id 由 actionType 派生）
+    const gated = editor.upsertAction('login-gate', { continueActionId: 'open-modal' })
+    expect(gated.ok).toBe(true)
+    expect(gated.actionId).toBe('login-gate')
+    expect(editor.upsertAction('share', { title: 'x' }, 'ghost').ok).toBe(false)
+    expect(editor.removeAction('open-modal').ok).toBe(false)
+    expect(editor.removeAction('login-gate').ok).toBe(true)
+    expect(editor.removeAction('open-modal').ok).toBe(true)
+    expect(editor.removeAction('ghost').ok).toBe(false)
+  })
+
+  it('事件不在组件 manifest 时被拒绝', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    const result = editor.bindNodeEvent('home-title', 'tap', { actionType: 'share', config: {} })
+    expect(result.ok).toBe(false)
+    expect(result.message).toContain('白名单')
+  })
+
+  it('数据绑定：逐节点覆盖保存，白名单外的来源/目标被拒，撤销恢复', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    expect(editor.pageDataBindings.value).toHaveLength(1)
+
+    // 同节点再保存 = 覆盖；来源字段不在白名单被拒
+    const badFrom = editor.upsertDataBinding('activity-list', 'ds-activity-list', [{ from: 'ghost', to: 'props.items' }])
+    expect(badFrom.ok).toBe(false)
+    expect(badFrom.message).toContain('白名单')
+
+    // 写入目标不在组件绑定面被拒
+    const badTo = editor.upsertDataBinding('activity-list', 'ds-activity-list', [{ from: 'items', to: 'props.title' }])
+    expect(badTo.ok).toBe(false)
+    expect(badTo.message).toContain('绑定面')
+
+    // 不支持绑定的组件被拒
+    const unsupported = editor.upsertDataBinding('home-title', 'ds-activity-list', [{ from: 'items', to: 'props.items' }])
+    expect(unsupported.ok).toBe(false)
+
+    // 未登记数据源被拒
+    const unregistered = editor.upsertDataBinding('activity-list', 'ds-ghost', [{ from: 'items', to: 'props.items' }])
+    expect(unregistered.ok).toBe(false)
+
+    // 合法覆盖 + 子路径来源放行 + 撤销恢复模板绑定
+    const ok = editor.upsertDataBinding('activity-list', 'ds-activity-list', [
+      { from: 'items', to: 'props.items' },
+      { from: 'items.0.title', to: 'props.items' },
+    ])
+    expect(ok.ok).toBe(true)
+    expect(editor.pageDataBindings.value).toHaveLength(1)
+    expect(editor.pageDataBindings.value[0].fieldMapping).toHaveLength(2)
+
+    editor.undo()
+    expect(editor.pageDataBindings.value).toHaveLength(1)
+    expect(editor.pageDataBindings.value[0].fieldMapping).toHaveLength(1)
+
+    // 解除绑定 + 撤销
+    expect(editor.removeDataBinding('activity-list').ok).toBe(true)
+    expect(editor.pageDataBindings.value).toHaveLength(0)
+    editor.undo()
+    expect(editor.pageDataBindings.value).toHaveLength(1)
+    expect(editor.removeDataBinding('ghost').ok).toBe(false)
+  })
+})
+
+describe('useLowcodeDocument · 3.1 嵌套容器', () => {
+  function findNode(editor: ReturnType<typeof freshEditor>, id: string): { nodes: Array<{ id: string }> } {
+    const root = editor.page.value!.regions.flatMap((r) => r.nodes).find((n) => String(n.id) === id)!
+    return root as unknown as { nodes: Array<{ id: string }> }
+  }
+
+  it('插入容器并在其中插入子节点；含容器文档升版 3.1', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    expect(editor.addNode('container').ok).toBe(true)
+    const containerId = editor.selectedNodeId.value!
+    expect(editor.addNode('text', null, null, containerId).ok).toBe(true)
+    expect(findNode(editor, containerId).nodes.map((n) => n.id)).toEqual(['text'])
+    expect(JSON.parse(editor.toJson()).schemaVersion).toBe('3.1')
+
+    // 撤销移除子节点后不再含容器子结构 → 仍声明 3.1（容器本体还在）
+    editor.undo()
+    expect(findNode(editor, containerId).nodes).toHaveLength(0)
+    // 撤销容器插入 → 回到纯 3.0
+    editor.undo()
+    expect(JSON.parse(editor.toJson()).schemaVersion).toBe('3.0')
+  })
+
+  it('嵌套子节点：改属性/移动/删除经 DFS 命中；跨容器移动', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    editor.addNode('container')
+    const box1 = editor.selectedNodeId.value!
+    editor.addNode('text', null, null, box1)
+    editor.addNode('badge', null, null, box1)
+    // 第二个容器（嵌套演示用同层容器）
+    editor.addNode('container')
+    const box2 = editor.selectedNodeId.value!
+
+    // 改属性命中嵌套子节点
+    editor.updateNodeProps('text', 'content', '改了')
+    const nested = editor.page.value!.regions.flatMap((r) => r.nodes).find((n) => String(n.id) === box1)!
+    const nestedText = (nested.nodes as Array<{ id: string; props: { content?: string } }>).find((n) => n.id === 'text')!
+    expect(nestedText.props.content).toBe('改了')
+
+    // 同容器内上移：badge 移到 text 前
+    editor.moveNode('badge', -1)
+    expect(findNode(editor, box1).nodes.map((n) => n.id)).toEqual(['badge', 'text'])
+
+    // 跨容器移动：text 移入 box2 末尾
+    expect(editor.moveNodeTo('text', box2, null)).toBe(true)
+    expect(findNode(editor, box2).nodes.map((n) => n.id)).toEqual(['text'])
+    expect(findNode(editor, box1).nodes.map((n) => n.id)).toEqual(['badge'])
+
+    // 删除嵌套子节点
+    editor.removeNode('text')
+    expect(findNode(editor, box2).nodes).toHaveLength(0)
+  })
+
+  it('生成 id 全树唯一：容器内已有 text 后，区域插入 text 得 text-2', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    editor.addNode('container')
+    const box = editor.selectedNodeId.value!
+    editor.addNode('text', null, null, box)
+    editor.addNode('text')
+    const ids = editor.page.value!.regions.flatMap((r) => r.nodes).map((n) => String(n.id))
+    expect(ids).toContain('container')
+    expect(ids).toContain('text-2')
+  })
+
+  it('容器不能移入自身子树', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    editor.addNode('container')
+    const box1 = editor.selectedNodeId.value!
+    editor.addNode('container', null, null, box1)
+    const box2 = (findNode(editor, box1).nodes as Array<{ id: string }>)[0].id
+    expect(editor.moveNodeTo(box1, box2, null)).toBe(false)
+  })
+})
+
+describe('useLowcodeDocument · 拖拽移动（moveNodeTo）', () => {
+  it('跨区域移动：落到目标区域末尾、选区跟随、撤销恢复原状', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    const page = editor.page.value!
+    const source = page.regions[0]
+    const target = page.regions[1]
+    const nodeId = String(source.nodes[0].id)
+
+    expect(editor.moveNodeTo(nodeId, target.id, null)).toBe(true)
+    const after = editor.page.value!
+    expect(after.regions[0].nodes.some((node) => String(node.id) === nodeId)).toBe(false)
+    expect(after.regions[1].nodes.at(-1)?.id).toBe(nodeId)
+    expect(editor.selectedRegionId.value).toBe(target.id)
+    expect(editor.selectedNodeId.value).toBe(nodeId)
+
+    editor.undo()
+    const restored = editor.page.value!
+    expect(restored.regions[0].nodes[0].id).toBe(nodeId)
+  })
+
+  it('同区重排：放到指定节点之前；等价位置返回 false 且不污染撤销历史', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    const page = editor.page.value!
+    const regionId = page.regions[0].id
+    const firstId = String(page.regions[0].nodes[0].id)
+    const secondId = String(page.regions[0].nodes[1].id)
+
+    // 首节点移到第二节点之前 = 原地不动：拒绝且不产生撤销记录；末节点追加到末尾同理
+    expect(editor.canUndo.value).toBe(false)
+    expect(editor.moveNodeTo(firstId, regionId, firstId)).toBe(false)
+    expect(editor.moveNodeTo(firstId, regionId, secondId)).toBe(false)
+    const lastId = String(page.regions[0].nodes.at(-1)!.id)
+    expect(editor.moveNodeTo(lastId, regionId, null)).toBe(false)
+    expect(editor.canUndo.value).toBe(false)
+    expect(editor.page.value!.regions[0].nodes[0].id).toBe(firstId)
+
+    // 有效重排：第二节点移到首节点之前
+    expect(editor.moveNodeTo(secondId, regionId, firstId)).toBe(true)
+    expect(editor.page.value!.regions[0].nodes[0].id).toBe(secondId)
+  })
+
+  it('插入锚点：addNode 带 beforeNodeId 时新组件插到指定节点之前', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    const page = editor.page.value!
+    const regionId = page.regions[0].id
+    const firstId = String(page.regions[0].nodes[0].id)
+
+    expect(editor.addNode('button', regionId, firstId).ok).toBe(true)
+    const nodes = editor.page.value!.regions[0].nodes
+    expect(nodes[0].componentType).toBe('button')
+    expect(nodes[1].id).toBe(firstId)
+  })
+})

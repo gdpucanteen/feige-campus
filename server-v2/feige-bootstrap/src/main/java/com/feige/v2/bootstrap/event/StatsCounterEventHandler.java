@@ -2,7 +2,7 @@ package com.feige.v2.bootstrap.event;
 
 import java.util.Objects;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import com.feige.v2.contracts.event.DomainEventEnvelope;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.platform.port.StatsCounterGateway;

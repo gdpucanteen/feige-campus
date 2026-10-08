@@ -68,6 +68,20 @@ public final class MicrometerV2Metrics implements V2Metrics {
         onlineSessions.set(Math.max(0, count));
     }
 
+    @Override public void secondhandListingPublish(String outcome) {
+        registry.counter("feige_v2_secondhand_listing_publish_total", "outcome", normalize(outcome)).increment();
+    }
+
+    @Override public void secondhandQuotaGuardDelist(long count) {
+        if (count > 0) {
+            registry.counter("feige_v2_secondhand_quota_guard_delist_total").increment(count);
+        }
+    }
+
+    @Override public void secondhandProfileAccessed() {
+        registry.counter("feige_v2_secondhand_profile_access_total").increment();
+    }
+
     private static String normalize(String value) {
         return value == null || value.isBlank() ? "unknown" : value;
     }

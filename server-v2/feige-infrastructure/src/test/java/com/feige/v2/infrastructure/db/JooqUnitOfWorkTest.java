@@ -77,4 +77,41 @@ class JooqUnitOfWorkTest {
         assertThatExceptionOfType(NullPointerException.class)
                 .isThrownBy(() -> unitOfWork.inTransaction(null));
     }
+
+    @Test
+    @DisplayName("afterCommit 回调彼此隔离：首笔回调抛错不外溢（事务已提交，改写对外结果等于把成功操作报成 500）、后续回调继续执行")
+    void afterCommitCallbacksAreIsolated() {
+        DSLContext dsl = mockDsl();
+        JooqUnitOfWork unitOfWork = new JooqUnitOfWork(dsl);
+        AtomicBoolean secondRan = new AtomicBoolean(false);
+
+        String result = unitOfWork.inTransaction(() -> {
+            unitOfWork.afterCommit(() -> {
+                throw new IllegalStateException("投递时连接抖动");
+            });
+            unitOfWork.afterCommit(() -> secondRan.set(true));
+            return "ok";
+        });
+
+        assertThat(result).as("回调失败不得吞掉已提交事务的返回值").isEqualTo("ok");
+        assertThat(secondRan).as("首个回调的失败不得跳过排在其后的回调").isTrue();
+    }
+
+    @Test
+    @DisplayName("回滚路径丢弃回调：动作抛错后已注册的 afterCommit 不得执行（幽灵副作用比丢失更危险）")
+    void rollbackDiscardsCallbacks() {
+        DSLContext dsl = mockDsl();
+        JooqUnitOfWork unitOfWork = new JooqUnitOfWork(dsl);
+        AtomicBoolean callbackRan = new AtomicBoolean(false);
+        V2Exception conflict = ErrorCode.CONFLICT.of("登录名已被占用");
+
+        assertThatExceptionOfType(V2Exception.class)
+                .isThrownBy(() -> unitOfWork.inTransaction(() -> {
+                    unitOfWork.afterCommit(() -> callbackRan.set(true));
+                    throw conflict;
+                }))
+                .isSameAs(conflict);
+
+        assertThat(callbackRan).isFalse();
+    }
 }

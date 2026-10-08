@@ -35,4 +35,20 @@ public interface ContentRepository {
 
     /** 策略版本变更后按学校批量重算/重索引时使用；实现方必须游标化，禁止一次性全表加载。 */
     CursorPage<Content> listStalePolicyVersion(long tenantId, long beforePolicyVersion, String cursor, int limit);
+
+    /**
+     * 定时发布到期扫描（跨租户）：过审持有中（UNDER_REVIEW + review_outcome=APPROVED）且
+     * publish_at ≤ {@code now} 的行，按 publish_at 升序限量返回；多副本由调用方 CAS 裁决。
+     */
+    List<ContentRecord> dueScheduledPublish(java.time.Instant now, int limit);
+
+    /**
+     * 投票帖的固化选项行（含存储生成的选项 ID，按 option_index 升序）；非投票帖为空列表。
+     * 聚合记录只携带标签文案——选项 ID 是存储层事实，投票与读出口经本方法取用。
+     */
+    List<PollOptionRow> pollOptionsOf(PublicId contentId);
+
+    /** 投票选项的存储投影：{@code optionIndex} 是展示顺序（0 起）。 */
+    record PollOptionRow(PublicId optionId, int optionIndex, String label) {
+    }
 }

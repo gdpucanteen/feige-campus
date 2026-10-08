@@ -50,6 +50,9 @@ public final class JooqUserProfilePrivacyAdapter implements UserProfilePrivacyPo
 
     private static final Field<byte[]> ACCOUNT_ID = field(name("account", "id"), byte[].class);
     private static final Field<String> ACCOUNT_STATUS = field(name("account", "status"), String.class);
+    // account 的租户事实列是 home_school_id（注册校）；tenant_id 列不存在——
+    // 此前按想象中的列名写字段，查询一执行即 SQLSyntaxErrorException（E2E 实测 2026-10-05）
+    private static final Field<Long> ACCOUNT_TENANT_ID = field(name("account", "home_school_id"), Long.class);
 
     private static final Field<byte[]> PRIVACY_ACCOUNT_ID =
             field(name("user_profile_privacy", "account_id"), byte[].class);
@@ -82,7 +85,7 @@ public final class JooqUserProfilePrivacyAdapter implements UserProfilePrivacyPo
     public ProfileAccess accessOf(ViewerAccess viewer, PublicId targetUserId) {
         Objects.requireNonNull(viewer, "viewer");
         Objects.requireNonNull(targetUserId, "targetUserId");
-        Record account = dsl.select(ACCOUNT_STATUS).from(ACCOUNT)
+        Record account = dsl.select(ACCOUNT_STATUS, ACCOUNT_TENANT_ID).from(ACCOUNT)
                 .where(ACCOUNT_ID.eq(bytes(targetUserId)))
                 .limit(1)
                 .fetchOne();
@@ -91,6 +94,12 @@ public final class JooqUserProfilePrivacyAdapter implements UserProfilePrivacyPo
         }
         if (!STATUS_ACTIVE.equals(account.get(ACCOUNT_STATUS))) {
             return ProfileAccess.hidden(ErrorCode.ACCOUNT_DISABLED);
+        }
+        // 跨校硬校验（B2）：目标账号的真实租户以 account 行为准——无偏好行时此前以"读者的
+        // 活动租户"假定同校，外校账号会被当作同校放行（可见/可关注）。fail-closed 全隐藏。
+        Long accountTenantId = account.get(ACCOUNT_TENANT_ID);
+        if (accountTenantId != null && accountTenantId != viewer.activeTenantId()) {
+            return ProfileAccess.hidden(ErrorCode.TENANT_MISMATCH);
         }
         PrivacyPreference preference = loadPreference(targetUserId).orElse(null);
         if (preference != null && preference.tenantId() != viewer.activeTenantId()) {

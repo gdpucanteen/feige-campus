@@ -8,7 +8,6 @@ import com.feige.v2.identity.application.TenantApplicationService;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.web.observability.V2MetricsFilter;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -18,6 +17,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.filter.OncePerRequestFilter;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Bearer 令牌验签并建立 {@link V2Principal}；V2 唯一的认证入口。
@@ -34,10 +34,10 @@ public final class V2AuthenticationFilter extends OncePerRequestFilter {
     private static final String BEARER = "Bearer ";
 
     private final TenantApplicationService tenants;
-    private final ObjectMapper mapper;
+    private final JsonMapper mapper;
     private final List<String> publicPaths;
 
-    public V2AuthenticationFilter(TenantApplicationService tenants, ObjectMapper mapper, List<String> publicPaths) {
+    public V2AuthenticationFilter(TenantApplicationService tenants, JsonMapper mapper, List<String> publicPaths) {
         this.tenants = tenants;
         this.mapper = mapper;
         this.publicPaths = List.copyOf(publicPaths);

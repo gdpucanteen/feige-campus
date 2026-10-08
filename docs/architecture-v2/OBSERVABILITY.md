@@ -105,6 +105,14 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 | `feige_v2_idempotent_replay_total` | Counter | `scope` | `IDEMPOTENT_REPLAY` 命中（幂等生效证据） |
 | `feige_v2_write_frozen` | Gauge | — | 写闸门状态（0 开写 / 1 停写），切换窗口看板用 |
 
+### 3.3.1 二手闲置（交易准入/额度治理）
+
+| 指标 | 类型 | labels | 含义 |
+|---|---|---|---|
+| `feige_v2_secondhand_listing_publish_total` | Counter | `outcome`(ok/not_certified/quota_exceeded) | 发布结果：认证阻断率（not_certified 占比）与额度拦截率（quota_exceeded 占比）的直接口径；执行文档 §5 观测项。告警 `V2SecondhandPublishBlockedRate`（拒绝占比 >50% 持续 15m，warning，不关写入口） |
+| `feige_v2_secondhand_quota_guard_delist_total` | Counter | — | 到期超额处理（DELIST_OLDEST 策略）自动下架件数；>0 即策略已启用且发生回落处理，配合卖家通知（§8.8 不静默删除）。告警 `V2SecondhandQuotaGuardDelisted`（24h 内 >0，warning，不关写入口——下架本身已带卖家通知） |
+| `feige_v2_secondhand_profile_access_total` | Counter | — | 管理员查看二手 360° 档案次数（查看即审计的观测面，与 `secondhand_user_profile_access` 审计表同源不同档：本指标是速率视图，表是明细） |
+
 ### 3.4 实时与外部依赖
 
 | 指标 | 类型 | labels | 含义 |
@@ -167,6 +175,8 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 | V2PaymentCallbackSignatureFailure | 验签失败率 > 1% for 3m | critical | **是** | 核心账务 RPO/RTO | 多为密钥轮换或商户号错配，继续接回调会产生错误事实 |
 | V2TenantMismatchRate | 命中率 > 2% for 5m | critical | **是** | 隐私/租户 P0 | 越权读写的信号，宁可停写取证 |
 | V2ContentVisibilityDeniedRate | 命中率 > 5% for 10m | warning | 否 | 隐私（观察） | 策略发布或缓存未失效的正常波动区间，超界需人工确认 |
+| V2SecondhandPublishBlockedRate | 拒绝占比 > 50% for 15m | warning | 否 | 二手发布可用性(观察) | 认证阻断或额度拦截大面积发生;先查设置中心额度配置与认证服务状态 |
+| V2SecondhandQuotaGuardDelisted | 24h 内 >0 | warning | 否 | 二手到期治理(观察) | 到期超额策略已执行下架;核对卖家通知送达与 §8.8 策略预期 |
 | V2CursorDecodeFailure | > 1/s for 5m | warning | 否 | 可用性 | 前端强更/跨租户游标的早期信号 |
 | V2WsDeliveryLatencyHigh | p99 > 2s for 10m | warning | 否 | 普通内容 RTO 120min | 私信延迟可降级为通知中心补投 |
 | V2WsOnlineDrop | 10 分钟环比跌幅 > 60% | critical | 否 | 可用性 P0 链路 | 路由表/广播故障，需立刻查 Redis 与副本 |

@@ -8,7 +8,9 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -32,12 +34,14 @@ import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.social.domain.ReactionTargetType;
 
 /**
- * 收藏夹交付面行为：{@code GET/POST /api/v2/favorites/folders} 与
+ * 收藏夹交付面行为：{@code GET/POST /api/v2/favorites/folders}、
+ * {@code PATCH/DELETE /api/v2/favorites/folders/{id}} 与
  * {@code POST /api/v2/favorites/folders/{id}/items} 各覆盖 happy path、未认证 401、一条领域错误。
  *
- * <p>另外钉住两件事：可变聚合 {@link FavoriteFolder} 的字段是逐个映射的（契约未声明的
- * {@code visibility/ownerId/updatedAt} 与领域里没有的 {@code isDefault} 都不得出现在响应里），
- * 以及契约允许但领域尚未接入的 LISTING/COURSE 收藏目标以 503 显式拒绝。
+ * <p>另外钉住两件事：可变聚合 {@link FavoriteFolder} 的字段是逐个映射的（契约声明的
+ * {@code visibility} 自 updateFavoriteFolder 起投影；契约未声明的 {@code ownerId/updatedAt}
+ * 与领域里没有的 {@code isDefault} 不得出现在响应里），以及契约允许但领域尚未接入的
+ * COURSE 收藏目标以 503 显式拒绝（LISTING 自 V65 批次起是合法目标）。
  */
 @DisplayName("社交 · 收藏夹")
 class V2FavoriteControllerTest {
@@ -64,6 +68,65 @@ class V2FavoriteControllerTest {
                 V2SocialEndpointHarness.T0.plusSeconds(60), 3L);
     }
 
+    // ------------------------------------------------------------------ PATCH / DELETE 自己的收藏夹
+
+    @Test
+    @DisplayName("PATCH /folders/{id}：改名 200 回新夹（含 visibility 投影），幂等键必带")
+    void renamesFolder() throws Exception {
+        when(favorites.foldersOf(any())).thenReturn(List.of(folder(FOLDER_ID, "考研资料", 4)));
+        when(favorites.rename(any(), eq(FOLDER_ID), eq("考研资料·新"))).thenReturn(folder(FOLDER_ID, "考研资料·新", 4));
+
+        mvc.perform(patch("/api/v2/favorites/folders/{id}", FOLDER_ID.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2SocialEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content("{\"name\":\"考研资料·新\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value("考研资料·新"))
+                .andExpect(jsonPath("$.visibility").value("PRIVATE"));
+
+        verify(favorites).rename(any(), eq(FOLDER_ID), eq("考研资料·新"));
+    }
+
+    @Test
+    @DisplayName("PATCH 别人的收藏夹：预检 404（收藏夹存在性是隐私），领域未触")
+    void patchesForeignFolderNotFound() throws Exception {
+        when(favorites.foldersOf(any())).thenReturn(List.of());
+        mvc.perform(patch("/api/v2/favorites/folders/{id}", FOLDER_ID.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2SocialEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content("{\"name\":\"改你的夹子\"}"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
+        verify(favorites, org.mockito.Mockito.never()).rename(any(), eq(FOLDER_ID), eq("改你的夹子"));
+    }
+
+    @Test
+    @DisplayName("DELETE /folders/{id}：204 软删，幂等键直送领域")
+    void deletesFolder() throws Exception {
+        when(favorites.foldersOf(any())).thenReturn(List.of(folder(FOLDER_ID, "考研资料", 4)));
+
+        mvc.perform(delete("/api/v2/favorites/folders/{id}", FOLDER_ID.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2SocialEndpointHarness.IDEMPOTENCY_KEY))
+                .andExpect(status().isNoContent());
+        verify(favorites).delete(any(), eq(FOLDER_ID));
+    }
+
+    @Test
+    @DisplayName("PATCH 全空请求体：400，不进领域")
+    void emptyPatchRejected() throws Exception {
+        mvc.perform(patch("/api/v2/favorites/folders/{id}", FOLDER_ID.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2SocialEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(favorites);
+    }
+
     // ------------------------------------------------------------------ GET 列表
 
     @Test
@@ -82,7 +145,7 @@ class V2FavoriteControllerTest {
                 .andExpect(jsonPath("$.items[0].itemCount").isNumber())
                 .andExpect(jsonPath("$.items[0].createdAt").value("2026-03-01T00:00:00Z"))
                 .andExpect(jsonPath("$.items[1].id").value(OTHER_FOLDER_ID.value()))
-                .andExpect(jsonPath("$.items[0].visibility").doesNotExist())
+                .andExpect(jsonPath("$.items[0].visibility").value("PRIVATE"))
                 .andExpect(jsonPath("$.items[0].ownerId").doesNotExist())
                 .andExpect(jsonPath("$.items[0].updatedAt").doesNotExist())
                 .andExpect(jsonPath("$.items[0].isDefault").doesNotExist())
@@ -208,16 +271,23 @@ class V2FavoriteControllerTest {
     }
 
     @Test
-    @DisplayName("POST /favorites/folders/{id}/items(targetType=LISTING)：事实表未建模 → 503，不静默写成 CONTENT")
-    void listingFavoriteTargetIsRefusedHonestly() throws Exception {
+    @DisplayName("POST /favorites/folders/{id}/items(targetType=LISTING)：合法目标（V65），按 LISTING 维度落事实")
+    void listingFavoriteTargetIsAccepted() throws Exception {
+        when(favorites.favoriteItem(any(), any(), any(), any())).thenReturn(
+                new FavoriteApplicationService.FavoriteItemView(ITEM_ID, FOLDER_ID, ReactionTargetType.LISTING,
+                        TARGET_ID, V2SocialEndpointHarness.T0, true));
+
         mvc.perform(post("/api/v2/favorites/folders/{id}/items", FOLDER_ID.value())
                         .header("Authorization", "Bearer student-token")
                         .header("Idempotency-Key", V2SocialEndpointHarness.IDEMPOTENCY_KEY)
                         .contentType("application/json")
                         .content("{\"targetType\":\"LISTING\",\"targetId\":\"" + TARGET_ID.value() + "\"}"))
-                .andExpect(status().isServiceUnavailable())
-                .andExpect(jsonPath("$.code").value("CAPABILITY_NOT_CONFIGURED"));
-        verifyNoInteractions(favorites);
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.targetType").value("LISTING"))
+                .andExpect(jsonPath("$.targetId").value(TARGET_ID.value()));
+
+        verify(favorites).favoriteItem(any(), org.mockito.ArgumentMatchers.eq(FOLDER_ID),
+                org.mockito.ArgumentMatchers.eq(ReactionTargetType.LISTING), org.mockito.ArgumentMatchers.eq(TARGET_ID));
     }
 
     @Test

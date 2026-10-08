@@ -6,4 +6,4 @@
 -- 因此删除版本链不会造成数据不一致，只失去"当前发布版本"的来源——服务层会退回内置缺省。
 
 DELETE FROM schema_catalog WHERE created_by_migration = 'V38__errand_fulfillment_config.sql';
-DROP TABLE errand_fulfillment_config;
+DROP TABLE IF EXISTS `errand_fulfillment_config`;

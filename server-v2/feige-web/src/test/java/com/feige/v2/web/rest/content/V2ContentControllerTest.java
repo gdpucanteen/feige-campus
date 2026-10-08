@@ -162,7 +162,7 @@ class V2ContentControllerTest {
     void invalidKindIsRejected() throws Exception {
         mvc.perform(get("/api/v2/contents")
                         .header("Authorization", "Bearer student-token")
-                        .param("kind", "QUESTION"))
+                        .param("kind", "NOT_A_KIND"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
         verifyNoInteractions(contents, outlets);

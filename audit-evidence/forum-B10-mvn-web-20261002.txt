@@ -1,0 +1,146 @@
+[INFO] Scanning for projects...
+[INFO] 
+[INFO] -----------------------< com.feige.v2:feige-web >-----------------------
+[INFO] Building feige-web 2.0.0
+[INFO]   from pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-web ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\Desktop\\feige-campus\\server-v2\\feige-web\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-web ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-web\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-web\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-web ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-web ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-web\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-web ---
+[INFO] Recompiling the module because of changed source code.
+[INFO] Compiling 66 source files with javac [debug parameters release 21] to target\test-classes
+[INFO] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/AdminStateContractVocabularyTest.java: 某些输入文件使用或覆盖了已过时的 API。
+[INFO] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/AdminStateContractVocabularyTest.java: 有关详细信息, 请使用 -Xlint:deprecation 重新编译。
+[INFO] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/PaymentCallbackControllerTest.java: C:\Users\Admin\Desktop\feige-campus\server-v2\feige-web\src\test\java\com\feige\v2\web\rest\PaymentCallbackControllerTest.java使用了未经检查或不安全的操作。
+[INFO] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/PaymentCallbackControllerTest.java: 有关详细信息, 请使用 -Xlint:unchecked 重新编译。
+[INFO] -------------------------------------------------------------
+[WARNING] COMPILATION WARNING : 
+[INFO] -------------------------------------------------------------
+[WARNING] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/PaymentCallbackControllerTest.java:[67,29] org.springframework.http.converter.json 中的 org.springframework.http.converter.json.MappingJackson2HttpMessageConverter 已过时, 且标记为待删除
+[WARNING] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/lowcode/LowcodeSchemaPrecheckTest.java:[29,13] com.feige.v2.web.rest.lowcode 中的 com.feige.v2.web.rest.lowcode.LowcodeSchemaPrecheck 已过时, 且标记为待删除
+[WARNING] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/lowcode/LowcodeSchemaPrecheckTest.java:[39,30] com.feige.v2.web.rest.lowcode 中的 com.feige.v2.web.rest.lowcode.LowcodeSchemaPrecheck 已过时, 且标记为待删除
+[INFO] 3 warnings 
+[INFO] -------------------------------------------------------------
+[INFO] -------------------------------------------------------------
+[ERROR] COMPILATION ERROR : 
+[INFO] -------------------------------------------------------------
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminSecondhandEndpointsTest.java:[38,34] 找不到符号
+  符号:   类 SecondhandUserDirectoryPort
+  位置: 程序包 com.feige.v2.commerce.port
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminOperationControllerTest.java:[778,9] 方法不会覆盖或实现超类型的方法
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminOperationControllerTest.java:[787,9] 方法不会覆盖或实现超类型的方法
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminOperationControllerTest.java:[796,9] 方法不会覆盖或实现超类型的方法
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminSecondhandEndpointsTest.java:[222,9] 找不到符号
+  符号:   类 SecondhandUserDirectoryPort
+  位置: 类 com.feige.v2.web.rest.admin.V2AdminSecondhandEndpointsTest
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminSecondhandEndpointsTest.java:[222,54] 找不到符号
+  符号:   类 SecondhandUserDirectoryPort
+  位置: 类 com.feige.v2.web.rest.admin.V2AdminSecondhandEndpointsTest
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminSecondhandEndpointsTest.java:[224,48] 程序包SecondhandUserDirectoryPort不存在
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminSecondhandEndpointsTest.java:[257,9] 找不到符号
+  符号:   类 SecondhandUserDirectoryPort
+  位置: 类 com.feige.v2.web.rest.admin.V2AdminSecondhandEndpointsTest
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminSecondhandEndpointsTest.java:[257,54] 找不到符号
+  符号:   类 SecondhandUserDirectoryPort
+  位置: 类 com.feige.v2.web.rest.admin.V2AdminSecondhandEndpointsTest
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminSecondhandEndpointsTest.java:[260,68] 程序包SecondhandUserDirectoryPort不存在
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/messaging/V2DirectMessageControllerTest.java:[211,26] 找不到符号
+  符号:   方法 listingIdsForConversations(long,java.util.List<com.feige.v2.kernel.id.PublicId>)
+  位置: 类型为com.feige.v2.social.port.ConversationListingLinkPort的变量 listingLinks
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/messaging/V2DirectMessageControllerTest.java:[213,22] 找不到符号
+  符号:   方法 peerIdForConversation(java.lang.Object,com.feige.v2.kernel.id.PublicId)
+  位置: 类型为com.feige.v2.social.application.DirectMessageApplicationService的变量 messages
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/trade/V2SecondhandPolicyControllerTest.java:[74,16] 无法将记录 com.feige.v2.commerce.domain.policy.PublishDecision.Result中的构造器 Result应用到给定类型;
+  需要: com.feige.v2.contracts.access.VerificationStatus,long,int,int,int,boolean,boolean,com.feige.v2.commerce.port.SecondhandMembershipEntitlementRepository.Entitlement,boolean,java.lang.String
+  找到:    com.feige.v2.contracts.access.VerificationStatus,long,int,int,int,boolean,boolean,java.lang.String,java.lang.String,<nulltype>,boolean,java.lang.String
+  原因: 实际参数列表和形式参数列表长度不同
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/trade/V2SecondhandPolicyControllerTest.java:[97,54] 无法将记录 com.feige.v2.commerce.domain.policy.PublishDecision.Result中的构造器 Result应用到给定类型;
+  需要: com.feige.v2.contracts.access.VerificationStatus,long,int,int,int,boolean,boolean,com.feige.v2.commerce.port.SecondhandMembershipEntitlementRepository.Entitlement,boolean,java.lang.String
+  找到:    com.feige.v2.contracts.access.VerificationStatus,long,int,int,int,boolean,boolean,java.lang.String,java.lang.String,<nulltype>,boolean,java.lang.String
+  原因: 实际参数列表和形式参数列表长度不同
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-web/src/test/java/com/feige/v2/web/ws/ChatWebSocketProtocolTest.java:[341,26] 找不到符号
+  符号:   方法 listingIdsForConversations(long,java.util.List<com.feige.v2.kernel.id.PublicId>)
+  位置: 类型为com.feige.v2.social.port.ConversationListingLinkPort的变量 listingLinks
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-web/src/test/java/com/feige/v2/web/ws/ChatWebSocketProtocolTest.java:[343,22] 找不到符号
+  符号:   方法 peerIdForConversation(com.feige.v2.social.application.SocialCommandContext,com.feige.v2.kernel.id.PublicId)
+  位置: 类型为com.feige.v2.social.application.DirectMessageApplicationService的变量 messages
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-web/src/test/java/com/feige/v2/web/ws/ChatWebSocketProtocolTest.java:[364,26] 找不到符号
+  符号:   方法 listingIdsForConversations(long,java.util.List<com.feige.v2.kernel.id.PublicId>)
+  位置: 类型为com.feige.v2.social.port.ConversationListingLinkPort的变量 listingLinks
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-web/src/test/java/com/feige/v2/web/ws/ChatWebSocketProtocolTest.java:[366,22] 找不到符号
+  符号:   方法 peerIdForConversation(com.feige.v2.social.application.SocialCommandContext,com.feige.v2.kernel.id.PublicId)
+  位置: 类型为com.feige.v2.social.application.DirectMessageApplicationService的变量 messages
+[INFO] 18 errors 
+[INFO] -------------------------------------------------------------
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD FAILURE
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  3.287 s
+[INFO] Finished at: 2026-10-02T08:08:19+08:00
+[INFO] ------------------------------------------------------------------------
+[ERROR] Failed to execute goal org.apache.maven.plugins:maven-compiler-plugin:3.15.0:testCompile (default-testCompile) on project feige-web: Compilation failure: Compilation failure: 
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminSecondhandEndpointsTest.java:[38,34] 找不到符号
+[ERROR]   符号:   类 SecondhandUserDirectoryPort
+[ERROR]   位置: 程序包 com.feige.v2.commerce.port
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminOperationControllerTest.java:[778,9] 方法不会覆盖或实现超类型的方法
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminOperationControllerTest.java:[787,9] 方法不会覆盖或实现超类型的方法
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminOperationControllerTest.java:[796,9] 方法不会覆盖或实现超类型的方法
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminSecondhandEndpointsTest.java:[222,9] 找不到符号
+[ERROR]   符号:   类 SecondhandUserDirectoryPort
+[ERROR]   位置: 类 com.feige.v2.web.rest.admin.V2AdminSecondhandEndpointsTest
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminSecondhandEndpointsTest.java:[222,54] 找不到符号
+[ERROR]   符号:   类 SecondhandUserDirectoryPort
+[ERROR]   位置: 类 com.feige.v2.web.rest.admin.V2AdminSecondhandEndpointsTest
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminSecondhandEndpointsTest.java:[224,48] 程序包SecondhandUserDirectoryPort不存在
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminSecondhandEndpointsTest.java:[257,9] 找不到符号
+[ERROR]   符号:   类 SecondhandUserDirectoryPort
+[ERROR]   位置: 类 com.feige.v2.web.rest.admin.V2AdminSecondhandEndpointsTest
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminSecondhandEndpointsTest.java:[257,54] 找不到符号
+[ERROR]   符号:   类 SecondhandUserDirectoryPort
+[ERROR]   位置: 类 com.feige.v2.web.rest.admin.V2AdminSecondhandEndpointsTest
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/V2AdminSecondhandEndpointsTest.java:[260,68] 程序包SecondhandUserDirectoryPort不存在
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/messaging/V2DirectMessageControllerTest.java:[211,26] 找不到符号
+[ERROR]   符号:   方法 listingIdsForConversations(long,java.util.List<com.feige.v2.kernel.id.PublicId>)
+[ERROR]   位置: 类型为com.feige.v2.social.port.ConversationListingLinkPort的变量 listingLinks
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/messaging/V2DirectMessageControllerTest.java:[213,22] 找不到符号
+[ERROR]   符号:   方法 peerIdForConversation(java.lang.Object,com.feige.v2.kernel.id.PublicId)
+[ERROR]   位置: 类型为com.feige.v2.social.application.DirectMessageApplicationService的变量 messages
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/trade/V2SecondhandPolicyControllerTest.java:[74,16] 无法将记录 com.feige.v2.commerce.domain.policy.PublishDecision.Result中的构造器 Result应用到给定类型;
+[ERROR]   需要: com.feige.v2.contracts.access.VerificationStatus,long,int,int,int,boolean,boolean,com.feige.v2.commerce.port.SecondhandMembershipEntitlementRepository.Entitlement,boolean,java.lang.String
+[ERROR]   找到:    com.feige.v2.contracts.access.VerificationStatus,long,int,int,int,boolean,boolean,java.lang.String,java.lang.String,<nulltype>,boolean,java.lang.String
+[ERROR]   原因: 实际参数列表和形式参数列表长度不同
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/trade/V2SecondhandPolicyControllerTest.java:[97,54] 无法将记录 com.feige.v2.commerce.domain.policy.PublishDecision.Result中的构造器 Result应用到给定类型;
+[ERROR]   需要: com.feige.v2.contracts.access.VerificationStatus,long,int,int,int,boolean,boolean,com.feige.v2.commerce.port.SecondhandMembershipEntitlementRepository.Entitlement,boolean,java.lang.String
+[ERROR]   找到:    com.feige.v2.contracts.access.VerificationStatus,long,int,int,int,boolean,boolean,java.lang.String,java.lang.String,<nulltype>,boolean,java.lang.String
+[ERROR]   原因: 实际参数列表和形式参数列表长度不同
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-web/src/test/java/com/feige/v2/web/ws/ChatWebSocketProtocolTest.java:[341,26] 找不到符号
+[ERROR]   符号:   方法 listingIdsForConversations(long,java.util.List<com.feige.v2.kernel.id.PublicId>)
+[ERROR]   位置: 类型为com.feige.v2.social.port.ConversationListingLinkPort的变量 listingLinks
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-web/src/test/java/com/feige/v2/web/ws/ChatWebSocketProtocolTest.java:[343,22] 找不到符号
+[ERROR]   符号:   方法 peerIdForConversation(com.feige.v2.social.application.SocialCommandContext,com.feige.v2.kernel.id.PublicId)
+[ERROR]   位置: 类型为com.feige.v2.social.application.DirectMessageApplicationService的变量 messages
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-web/src/test/java/com/feige/v2/web/ws/ChatWebSocketProtocolTest.java:[364,26] 找不到符号
+[ERROR]   符号:   方法 listingIdsForConversations(long,java.util.List<com.feige.v2.kernel.id.PublicId>)
+[ERROR]   位置: 类型为com.feige.v2.social.port.ConversationListingLinkPort的变量 listingLinks
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-web/src/test/java/com/feige/v2/web/ws/ChatWebSocketProtocolTest.java:[366,22] 找不到符号
+[ERROR]   符号:   方法 peerIdForConversation(com.feige.v2.social.application.SocialCommandContext,com.feige.v2.kernel.id.PublicId)
+[ERROR]   位置: 类型为com.feige.v2.social.application.DirectMessageApplicationService的变量 messages
+[ERROR] -> [Help 1]
+[ERROR] 
+[ERROR] To see the full stack trace of the errors, re-run Maven with the -e switch.
+[ERROR] Re-run Maven using the -X switch to enable full debug logging.
+[ERROR] 
+[ERROR] For more information about the errors and possible solutions, please read the following articles:
+[ERROR] [Help 1] http://cwiki.apache.org/confluence/display/MAVEN/MojoFailureException

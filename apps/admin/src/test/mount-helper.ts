@@ -34,6 +34,7 @@ const allIconNames = [
   'ShoppingCart','GoldMedal','Money','Trophy','MagicStick','Timer','Ticket','Advertisement',
   'Sunny','DataLine','PieChart','List','CollectionTag','Goods','Checked','Phone','Files',
   'Minus','Picture','PictureFilled','VideoPlay','Pointer','ChatDotRound','ChatLineRound',
+  'Collection','SwitchButton','Avatar',
   'TrophyBase','Switch','Filter','Sort','BackTop','Bottom','Top','Right','Left','Menu',
   'Histogram','Help','Hide','Link','Location','Magnet','Male','Microphone','Minus',
   'MobilePhone','Moon','Mouse','Mute','Notification','OfficeBuilding','Open','Opportunity',

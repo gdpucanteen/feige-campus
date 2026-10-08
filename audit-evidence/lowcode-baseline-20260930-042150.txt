@@ -1,0 +1,96 @@
+# Lowcode Platform Baseline Evidence
+- captured_at: 2026-09-30T04:21:50+08:00
+- branch: codex/lowcode-platform-foundation
+- head: 665cd0b0dde93d205f569034646c4128f85d1211
+
+## git status --short
+ M docs/lowcode-platform-plan-2026-09-30.md
+ M packages/api-contract/generated/typescript/schema.d.ts
+ M packages/api-contract/openapi.yaml
+ M packages/api-contract/tests/contract.spec.ts
+ M server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/config/V2CommerceConfiguration.java
+ M server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/ErrandApplicationService.java
+ M server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/domain/errand/ErrandOrder.java
+ M server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/AdminStateVocabulary.java
+ M server-v2/feige-web/src/main/java/com/feige/v2/web/rest/commerce/V2ErrandFulfillmentController.java
+?? audit-evidence/lowcode-baseline-20260930-042150.txt
+?? docs/lowcode-platform-engineering-runbook-2026-09-30.md
+?? docs/lowcode-platform-pm-review-checklist-2026-09-30.md
+?? docs/lowcode-platform-prd-2026-09-30.md
+?? docs/lowcode-platform-product-blueprint-2026-09-30.md
+?? docs/lowcode-platform-technical-architecture-2026-09-30.md
+?? "docs/\344\272\214\346\211\213\351\227\262\347\275\256PM\350\257\204\345\256\241-\345\257\271\346\240\207\351\227\262\351\261\274\345\205\250\346\227\205\347\250\213-2026-09-30.md"
+?? "docs/\344\272\214\346\211\213\351\227\262\347\275\256PM\350\257\204\345\256\241-\351\227\262\351\261\274\345\257\271\346\240\207\344\270\216\350\267\221\350\205\277\350\201\224\345\212\250-2026-09-30.md"
+?? server-v2/feige-bootstrap/src/main/resources/db/migration/V40__errand_zone_and_handoff.sql
+?? server-v2/feige-bootstrap/src/main/resources/db/migration/rollback/U40__errand_zone_and_handoff.sql
+?? server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/ErrandCampusZoneService.java
+?? server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/ErrandHandoffService.java
+?? server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/port/ErrandCampusZoneRepository.java
+?? server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/port/ErrandHandoffRepository.java
+?? server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/commerce/JooqErrandCampusZoneRepository.java
+?? server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/commerce/JooqErrandHandoffRepository.java
+?? server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminErrandZoneController.java
+
+## git log -5 --oneline
+665cd0b0 feat(mini-program): T-D1 分包落地——交易四页独立分包
+a6742a09 chore: lockfile 与依赖声明对齐 + 低代码规划文档同步
+681f44ac fix: errand v4 batch-4 contract-sync green — appeal list envelope, header-based deduped
+d3bf9323 fix: align batch-4 SLA/appeal shapes to contract — Row+header for create deduped, AdminActionReceipt/Page renames
+07502e55 docs: 低代码平台立项规划（PM 拍板 C 全局页面掌控者）——掌控力三级/三层架构/三阶段/迁移策略/团队需求；PM 决策表回填
+
+## apps/mini-program/src/v2/pages
+auth
+campus
+chat
+content-detail
+dm-list
+editor-preview
+favorites
+feed
+feedback
+notifications
+profile
+publish
+school-switch
+search
+security
+settings
+shared
+user-profile
+
+## apps/admin/src/v2
+apps/admin/src/v2
+apps/admin/src/v2/api
+apps/admin/src/v2/api/admin.ai.spec.ts
+apps/admin/src/v2/api/admin.media.spec.ts
+apps/admin/src/v2/api/admin.ts
+apps/admin/src/v2/api/auth.ts
+apps/admin/src/v2/api/client.spec.ts
+apps/admin/src/v2/api/client.ts
+apps/admin/src/v2/api/contract-shape.spec.ts
+apps/admin/src/v2/api/device.ts
+apps/admin/src/v2/api/session.ts
+apps/admin/src/v2/views
+apps/admin/src/v2/views/access-policy
+apps/admin/src/v2/views/activities
+apps/admin/src/v2/views/ai
+apps/admin/src/v2/views/announcements
+apps/admin/src/v2/views/audit-logs
+apps/admin/src/v2/views/boards
+apps/admin/src/v2/views/content-review
+apps/admin/src/v2/views/courses
+apps/admin/src/v2/views/dashboard
+apps/admin/src/v2/views/errand
+apps/admin/src/v2/views/error
+apps/admin/src/v2/views/feedback
+apps/admin/src/v2/views/import-and-verdict.spec.ts
+apps/admin/src/v2/views/login
+apps/admin/src/v2/views/orders
+apps/admin/src/v2/views/page-editor
+apps/admin/src/v2/views/page-release
+apps/admin/src/v2/views/ratings
+apps/admin/src/v2/views/readonly-queues.spec.ts
+apps/admin/src/v2/views/security
+apps/admin/src/v2/views/shared
+apps/admin/src/v2/views/users
+apps/admin/src/v2/views/verification-review

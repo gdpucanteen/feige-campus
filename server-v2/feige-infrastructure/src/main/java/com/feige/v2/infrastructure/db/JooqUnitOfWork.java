@@ -5,6 +5,8 @@ import java.util.function.Supplier;
 
 import com.feige.v2.kernel.tx.UnitOfWork;
 import org.jooq.DSLContext;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * {@link UnitOfWork} 的 jOOQ 实现：以 {@link DSLContext} 的事务模板包裹应用层动作。
@@ -30,11 +32,21 @@ import org.jooq.DSLContext;
  */
 public final class JooqUnitOfWork implements UnitOfWork {
 
+    private static final Logger log = LoggerFactory.getLogger(JooqUnitOfWork.class);
+
     private final DSLContext dsl;
     private final ThreadLocal<Integer> depth = ThreadLocal.withInitial(() -> 0);
+    /** afterCommit 回调队列：最外层事务提交成功后按注册顺序执行，回滚即丢弃。 */
+    private final ThreadLocal<java.util.List<Runnable>> afterCommitActions =
+            ThreadLocal.withInitial(java.util.ArrayList::new);
 
     public JooqUnitOfWork(DSLContext dsl) {
         this.dsl = Objects.requireNonNull(dsl, "dsl");
+    }
+
+    @Override
+    public boolean inTransaction() {
+        return depth.get() > 0;
     }
 
     @Override
@@ -44,10 +56,39 @@ public final class JooqUnitOfWork implements UnitOfWork {
             return action.get();
         }
         depth.set(1);
+        boolean committed = false;
         try {
-            return dsl.transactionResult(transactionContext -> action.get());
+            T result = dsl.transactionResult(transactionContext -> action.get());
+            committed = true;
+            return result;
         } finally {
+            java.util.List<Runnable> pending = afterCommitActions.get();
+            afterCommitActions.remove();
             depth.remove();
+            // 提交成功才执行回调；回滚路径丢弃（幽灵副作用比丢失副作用更危险）。
+            // 回调彼此隔离且不得外溢（fullaudit-20261006 D-FA-032）：此刻事务已提交，
+            // 回调抛错改写对外结果等于把已成功的操作报成 500；一个回调失败也不能吞掉排在其后的回调。
+            if (committed) {
+                for (Runnable pendingCallback : pending) {
+                    try {
+                        pendingCallback.run();
+                    } catch (RuntimeException callbackFailure) {
+                        log.error("afterCommit 回调失败（事务已提交，仅记录不外溢）；本轮共 {} 个回调",
+                                pending.size(), callbackFailure);
+                    }
+                }
+            }
+        }
+    }
+
+    /** 事务内注册、提交后执行；无活动事务时立即执行（保持无事务调用点语义不变）。 */
+    @Override
+    public void afterCommit(Runnable action) {
+        Objects.requireNonNull(action, "action");
+        if (depth.get() > 0) {
+            afterCommitActions.get().add(action);
+        } else {
+            action.run();
         }
     }
 }

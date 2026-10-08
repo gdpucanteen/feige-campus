@@ -1,0 +1,89 @@
+{
+  "schemaVersion": "mimosa-security-scan-findings/v1",
+  "scanId": "scan-2026-10-04T21-52-07.107Z-25df31a14bbc",
+  "verdictEffect": "none",
+  "findings": [
+    {
+      "findingId": "finding:cd3c46ec575d5bdc6a2c59bd",
+      "occurrenceId": "occurrence:da11cce9380cd52184d0fec0",
+      "identity": {
+        "publicClass": "hardcoded-credential",
+        "anchor": "sha256:4fbbc1d9c5d62b07041d512bfce9af231ed8eceecd3c46ec575d5bdc6a2c59bd",
+        "instance": "sha256:9ba8debee9e5caf0f82a2d9a00fcd47591348415da11cce9380cd52184d0fec0"
+      },
+      "kind": "static",
+      "severity": "high",
+      "title": "硬编码凭据",
+      "message": "password 的凭据值直接写在源码中，提交后可能造成密钥泄露。",
+      "cwe": [
+        "CWE-798"
+      ],
+      "advisory": false,
+      "evidenceState": "static-finding",
+      "verdictEffect": "none",
+      "location": {
+        "path": "apps/admin/src/v2/api/auth.ts",
+        "line": 33,
+        "endLine": 33
+      },
+      "proofGaps": []
+    },
+    {
+      "findingId": "finding:a106cccb7f0d78f58fa1218a",
+      "occurrenceId": "occurrence:324db835e0cd2300043b96b4",
+      "identity": {
+        "publicClass": "weak-crypto",
+        "anchor": "sha256:d98ebabe374c45aa6a39ba461a45c8ec3f622032a106cccb7f0d78f58fa1218a",
+        "instance": "sha256:5b9199153de72c0a1ce8fc17dd576a82283b32f3324db835e0cd2300043b96b4"
+      },
+      "kind": "static",
+      "severity": "high",
+      "title": "弱加密算法",
+      "message": "MD5 等弱哈希存在实用碰撞攻击，不能提供可靠完整性保护",
+      "cwe": [
+        "CWE-328"
+      ],
+      "advisory": false,
+      "evidenceState": "static-finding",
+      "verdictEffect": "none",
+      "location": {
+        "path": "server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/channel/TianqueCodec.java",
+        "line": 172,
+        "endLine": 172
+      },
+      "proofGaps": []
+    },
+    {
+      "findingId": "finding:9caa1f0ebab868d1dfe8dd82",
+      "occurrenceId": "occurrence:4dd4ecc56d9b1d637bad1804",
+      "identity": {
+        "publicClass": "weak-crypto",
+        "anchor": "sha256:ace4fdcb2321ac5cdc477ffcb701dbdd021e29269caa1f0ebab868d1dfe8dd82",
+        "instance": "sha256:42aae9144808797c6c5ceb7aafd56ef8e82753554dd4ecc56d9b1d637bad1804"
+      },
+      "kind": "static",
+      "severity": "high",
+      "title": "弱加密算法",
+      "message": "用了已被攻破的弱算法（MD5/SHA1/DES/ECB），保护无效",
+      "cwe": [
+        "CWE-327"
+      ],
+      "advisory": false,
+      "evidenceState": "static-finding",
+      "verdictEffect": "none",
+      "location": {
+        "path": "server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/security/Totp.java",
+        "line": 111,
+        "endLine": 111
+      },
+      "proofGaps": []
+    }
+  ],
+  "totals": {
+    "high": 3,
+    "medium": 0,
+    "low": 0,
+    "info": 0,
+    "businessLogic": 0
+  }
+}

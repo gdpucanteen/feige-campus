@@ -10,6 +10,8 @@ import type { components } from '../../../../../../packages/api-contract/generat
 type Schemas = components['schemas']
 export type SecondhandListing = Schemas['SecondhandListing']
 export type SecondhandOrder = Schemas['SecondhandOrder']
+export type SecondhandTransactionRating = Schemas['SecondhandTransactionRating']
+export type SecondhandTransactionRatingRequest = Schemas['SecondhandTransactionRatingRequest']
 /** 支付意图视图：POST /secondhand/orders/{id}/pay 返回 PaymentOrder（契约无独立 Payment schema）。 */
 export type PaymentOrder = Schemas['PaymentOrder']
 export type ErrandOrder = Schemas['ErrandOrder']
@@ -25,12 +27,41 @@ export type ErrandEvidenceItem = Schemas['ErrandEvidenceItem']
 export type ErrandEvidenceListResponse = Schemas['ErrandEvidenceListResponse']
 /** 收货码签发回执（V4 二批）：新明文仅下单用户本人可见且只在响应出现一次。 */
 export type ErrandReceiptCodeIssued = Schemas['ErrandReceiptCodeIssued']
+/** 发布资格策略（V41）：certification/quota/canPublish 全部服务端口径，前端不得自行推导额度。 */
+export type SecondhandPublishPolicy = Schemas['SecondhandPublishPolicy']
+/** 会员产品与当前权益（V41）：周期/价格配置驱动。 */
+export type SecondhandMembershipView = Schemas['SecondhandMembershipView']
+export type SecondhandMembershipPlan = Schemas['SecondhandMembershipPlan']
+export type SecondhandMembershipPurchaseRequest = Schemas['SecondhandMembershipPurchaseRequest']
+/** 信用分（V41）：sufficientData=false 时显示"暂无足够交易数据"，不把初始分当满分。 */
+export type SecondhandCreditScore = Schemas['SecondhandCreditScore']
+export type SecondhandExpiryPreview = Schemas['SecondhandExpiryPreview']
+/** 想要状态（#1 想要）：wanted=当前查看者视角，wantCount=公开计数。 */
+export type SecondhandWantState = Schemas['SecondhandWantState']
+/** 卖家成交/评价概览（#4 信用外显）：ratingAverage 无评分时缺席，不编造默认分。 */
+export type SecondhandSellerSummary = Schemas['SecondhandSellerSummary']
+/** 商品留言（#6）：一級平铺，作者快照按查看者脱敏口径下发。 */
+export type SecondhandListingComment = Schemas['SecondhandListingComment']
+export type SecondhandListingCommentCreateRequest = Schemas['SecondhandListingCommentCreateRequest']
+/** 商品编辑（#2）：全字段可选，至少一个；priceAmountMinor 变更即改价。 */
+export type SecondhandListingUpdateRequest = Schemas['SecondhandListingUpdateRequest']
 
 export const TRADE_PATHS = {
   listings: '/api/v2/secondhand/listings',
+  // 2026-09-30 二手闲置 V2 批次：发布资格策略 / 会员 / 信用分（服务端统一解释，前端只渲染）
+  publishPolicy: '/api/v2/secondhand/publish-policy',
+  membership: '/api/v2/secondhand/membership',
+  membershipOrders: '/api/v2/secondhand/membership/orders',
+  creditScore: '/api/v2/secondhand/credit-score',
+  expiryPreview: '/api/v2/secondhand/membership/expiry-preview',
   myListings: '/api/v2/secondhand/listings/mine',
   listing: (id: string) => `/api/v2/secondhand/listings/${id}`,
   listingRemove: (id: string) => `/api/v2/secondhand/listings/${id}/remove`,
+  listingWant: (id: string) => `/api/v2/secondhand/listings/${id}/want`,
+  listingComments: (id: string) => `/api/v2/secondhand/listings/${id}/comments`,
+  listingComment: (id: string) => `/api/v2/secondhand/listing-comments/${id}`,
+  sellerSummary: (id: string) => `/api/v2/secondhand/sellers/${id}/summary`,
+  userListings: (id: string) => `/api/v2/users/${id}/listings`,
   secondhandOrders: '/api/v2/secondhand/orders',
   secondhandOrder: (id: string) => `/api/v2/secondhand/orders/${id}`,
   ship: (id: string) => `/api/v2/secondhand/orders/${id}/ship`,
@@ -39,10 +70,12 @@ export const TRADE_PATHS = {
   orderComplete: (id: string) => `/api/v2/secondhand/orders/${id}/complete`,
   orderCancel: (id: string) => `/api/v2/secondhand/orders/${id}/cancel`,
   secondhandOrderPay: (id: string) => `/api/v2/secondhand/orders/${id}/pay`,
+  orderRating: (id: string) => `/api/v2/secondhand/orders/${id}/rating`,
   arbitration: (id: string) => `/api/v2/secondhand/orders/${id}/arbitration`,
   pay: (id: string) => `/api/v2/secondhand/orders/${id}/pay`,
   errandOrders: '/api/v2/errand/orders',
   errandOrder: (id: string) => `/api/v2/errand/orders/${id}`,
+  errandOrderPay: (id: string) => `/api/v2/errand/orders/${id}/pay`,
   errandOpenOrders: '/api/v2/errand/orders/open',
   errandAccept: (id: string) => `/api/v2/errand/orders/${id}/accept`,
   errandLocation: (id: string) => `/api/v2/errand/orders/${id}/location`,
@@ -62,15 +95,52 @@ export const TRADE_PATHS = {
 // ---------- 二手 ----------
 
 /**
+ * 发布资格策略（GET /secondhand/publish-policy）：弹认证引导 / 额度弹窗的唯一依据。
+ * 未认证也能取到（canPublish=false + reasonCode=NOT_CERTIFIED），配置读取失败服务端 503，
+ * 前端按失败态提示重试而不是放行。
+ */
+export function getPublishPolicy(options?: RequestOptions): Promise<SecondhandPublishPolicy> {
+  return apiClient.get<SecondhandPublishPolicy>(TRADE_PATHS.publishPolicy, undefined, options)
+}
+
+/** 会员产品与当前权益（GET /secondhand/membership）。 */
+export function getMembership(options?: RequestOptions): Promise<SecondhandMembershipView> {
+  return apiClient.get<SecondhandMembershipView>(TRADE_PATHS.membership, undefined, options)
+}
+
+/**
+ * 购买会员（POST /secondhand/membership/orders，201 返回 PaymentOrder 支付意图）：
+ * 是否生效由渠道回调决定，本请求成功不等于已开通；重复回调服务端幂等。
+ */
+export function purchaseMembership(body: SecondhandMembershipPurchaseRequest,
+                                   options?: RequestOptions): Promise<PaymentOrder> {
+  return apiClient.post<PaymentOrder>(TRADE_PATHS.membershipOrders, body, options)
+}
+
+/** 我的信用分（GET /secondhand/credit-score）。 */
+export function getCreditScore(options?: RequestOptions): Promise<SecondhandCreditScore> {
+  return apiClient.get<SecondhandCreditScore>(TRADE_PATHS.creditScore, undefined, options)
+}
+
+/** 到期影响预览（§8.8 提前通知）：只读，不做处理动作。 */
+export function getExpiryPreview(options?: RequestOptions): Promise<SecondhandExpiryPreview> {
+  return apiClient.get<SecondhandExpiryPreview>(TRADE_PATHS.expiryPreview, undefined, options)
+}
+
+/**
  * 校内在售商品列表（服务端按 token 租户过滤本校，只回 ON_SALE 且未软删）。
  * 契约类型是 SecondhandListing（无独立 Listing schema），响应为 SecondhandListingListResponse 游标分页；
- * keyword 按标题子串匹配，超过 64 字符服务端 400。
+ * keyword 按标题子串匹配，category 子串、conditionLevel 精确、价格区间为可选交集筛选，超过 64 字符服务端 400。
  */
-export function listListings(query: { cursor?: string; limit?: number; keyword?: string } = {}): Promise<CursorPage<SecondhandListing>> {
+export function listListings(query: { cursor?: string; limit?: number; keyword?: string;
+  category?: string; conditionLevel?: Schemas['SecondhandListing']['conditionLevel'];
+  minPriceMinor?: number; maxPriceMinor?: number } = {}): Promise<CursorPage<SecondhandListing>> {
   return apiClient.page<SecondhandListing>(TRADE_PATHS.listings, query as QueryParams)
 }
 
-export function listingsPager(query: { cursor?: string; limit?: number; keyword?: string } = {}): CursorPager<SecondhandListing> {
+export function listingsPager(query: { cursor?: string; limit?: number; keyword?: string;
+  category?: string; conditionLevel?: Schemas['SecondhandListing']['conditionLevel'];
+  minPriceMinor?: number; maxPriceMinor?: number } = {}): CursorPager<SecondhandListing> {
   return apiClient.pager<SecondhandListing>(TRADE_PATHS.listings, query as QueryParams)
 }
 
@@ -125,6 +195,14 @@ export function getSecondhandOrder(orderId: string, options?: RequestOptions): P
   return apiClient.get<SecondhandOrder>(TRADE_PATHS.secondhandOrder(orderId), undefined, options)
 }
 
+export function rateSecondhandOrder(orderId: string, body: SecondhandTransactionRatingRequest, options?: RequestOptions): Promise<SecondhandTransactionRating> {
+  return apiClient.post<SecondhandTransactionRating>(TRADE_PATHS.orderRating(orderId), body, { skipRetry: true, ...options })
+}
+
+export function listSecondhandOrderRatings(orderId: string, options?: RequestOptions): Promise<SecondhandTransactionRating[]> {
+  return apiClient.get<SecondhandTransactionRating[]>(TRADE_PATHS.orderRating(orderId), undefined, options)
+}
+
 export function shipSecondhandOrder(orderId: string, body: Schemas['SecondhandShipRequest'], options?: RequestOptions): Promise<SecondhandOrder> {
   return apiClient.post<SecondhandOrder>(TRADE_PATHS.ship(orderId), body, options)
 }
@@ -153,6 +231,59 @@ export function openSecondhandArbitration(orderId: string, body: Schemas['Arbitr
   return apiClient.post<SecondhandOrder>(TRADE_PATHS.arbitration(orderId), body, options)
 }
 
+// ---------- 二手互动层（#1 想要 / #2 编辑降价 / #4 卖家概览 / #6 留言 / #3 橱窗） ----------
+
+/**
+ * 卖家编辑在售商品（PATCH /secondhand/listings/{id}）：仅 ON_SALE、仅本人；
+ * 编辑不伪装成功——400/403/409 直接反馈。开启审核的租户编辑后回 REVIEWING（契约语义）。
+ */
+export function updateListing(listingId: string, body: SecondhandListingUpdateRequest, options?: RequestOptions): Promise<SecondhandListing> {
+  return apiClient.patch<SecondhandListing>(TRADE_PATHS.listing(listingId), body, { skipRetry: true, ...options })
+}
+
+/** 查询当前用户对某商品的"想要"状态（含公开计数）。 */
+export function getWantState(listingId: string, options?: RequestOptions): Promise<SecondhandWantState> {
+  return apiClient.get<SecondhandWantState>(TRADE_PATHS.listingWant(listingId), undefined, options)
+}
+
+/**
+ * 想要（POST）：重复想要幂等返回当前状态；对自己的商品 403、非在售 409。
+ * 写动作不允许静默重试换新 key。
+ */
+export function wantListing(listingId: string, options?: RequestOptions): Promise<SecondhandWantState> {
+  return apiClient.post<SecondhandWantState>(TRADE_PATHS.listingWant(listingId), undefined, { skipRetry: true, ...options })
+}
+
+/** 取消想要（DELETE，幂等）：未想要时取消同样 200 返回当前状态，前端 Toggle 无需先查后删。 */
+export function unwantListing(listingId: string, options?: RequestOptions): Promise<SecondhandWantState> {
+  return apiClient.del<SecondhandWantState>(TRADE_PATHS.listingWant(listingId), { skipRetry: true, ...options })
+}
+
+/** 商品留言列表（时间倒序游标分页）。 */
+export function listListingComments(listingId: string, query: { cursor?: string; limit?: number } = {}): Promise<CursorPage<SecondhandListingComment>> {
+  return apiClient.page<SecondhandListingComment>(TRADE_PATHS.listingComments(listingId), query as QueryParams)
+}
+
+/** 发表商品留言（仅 ON_SALE；卖家可答自己商品的留言）。 */
+export function createListingComment(listingId: string, body: SecondhandListingCommentCreateRequest, options?: RequestOptions): Promise<SecondhandListingComment> {
+  return apiClient.post<SecondhandListingComment>(TRADE_PATHS.listingComments(listingId), body, { skipRetry: true, ...options })
+}
+
+/** 删除自己的商品留言（软删；重复删除 204 幂等）。 */
+export function deleteListingComment(commentId: string, options?: RequestOptions): Promise<void> {
+  return apiClient.del<void>(TRADE_PATHS.listingComment(commentId), { skipRetry: true, ...options })
+}
+
+/** 卖家成交与评价概览（公开口径；ratingAverage 无评分缺席）。 */
+export function getSellerSummary(sellerUserId: string, options?: RequestOptions): Promise<SecondhandSellerSummary> {
+  return apiClient.get<SecondhandSellerSummary>(TRADE_PATHS.sellerSummary(sellerUserId), undefined, options)
+}
+
+/** 用户主页在售商品橱窗（公开口径：只回该用户本校 ON_SALE 且非匿名商品）。 */
+export function listUserListings(userId: string, query: { cursor?: string; limit?: number } = {}): Promise<CursorPage<SecondhandListing>> {
+  return apiClient.page<SecondhandListing>(TRADE_PATHS.userListings(userId), query as QueryParams)
+}
+
 // ---------- 跑腿（V4 履约契约） ----------
 
 export function errandOrdersPager(query: { cursor?: string; limit?: number; role?: 'PUBLISHER' | 'RIDER'; state?: Schemas['ErrandOrderState'] } = {}): CursorPager<ErrandOrder> {
@@ -179,6 +310,26 @@ export function openErrandOrdersPager(query: { cursor?: string; limit?: number }
 /** 单订单聚合视图（GET /errand/orders/{id}）：参与方与管理员可读，非参与方 403、不存在 404。 */
 export function getErrandOrder(orderId: string, options?: RequestOptions): Promise<ErrandOrder> {
   return apiClient.get<ErrandOrder>(TRADE_PATHS.errandOrder(orderId), undefined, options)
+}
+
+/**
+ * 发布跑腿单（POST /errand/orders，契约 201 = UNPAID 待支付）。
+ * 币种锁 CNY（feeAmountMinor 为分且必须为正）；履约策略快照/租户/发布者全部服务端裁决，
+ * 本校未发布履约策略时 503 CAPABILITY_NOT_CONFIGURED（fail-closed，如实向用户呈现）。
+ * Idempotency-Key 必填且不允许静默重试换新 key：同一键重放返回同一订单。
+ */
+export function createErrandOrder(body: Schemas['ErrandOrderCreateRequest'], options?: RequestOptions): Promise<ErrandOrder> {
+  return apiClient.post<ErrandOrder>(TRADE_PATHS.errandOrders, body, { skipRetry: true, ...options })
+}
+
+/**
+ * 发布者为 UNPAID 跑腿单发起支付（POST /errand/orders/{id}/pay，契约 201 = PaymentOrder）。
+ * 与二手同口径：渠道未装配时服务端 503 CAPABILITY_NOT_CONFIGURED（fail-closed，如实呈现）；
+ * Idempotency-Key 必填且不允许静默重试换新键——同一键重放返回首次支付单。
+ */
+export function payErrandOrder(orderId: string, options?: RequestOptions): Promise<Schemas['PaymentOrder']> {
+  return apiClient.post<Schemas['PaymentOrder']>(TRADE_PATHS.errandOrderPay(orderId), undefined,
+    { skipRetry: true, ...options })
 }
 
 export type ErrandAcceptInput = {

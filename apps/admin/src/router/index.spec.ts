@@ -26,8 +26,10 @@ vi.mock('vue-router', () => ({
 
 // Mock lazy imports to prevent actual file loading
 vi.mock('@/layout/index.vue', () => ({ default: { name: 'Layout' } }))
-vi.mock('@/views/error/404.vue', () => ({ default: { name: 'NotFound' } }))
 vi.mock('@/v2/views/login/index.vue', () => ({ default: { name: 'V2Session' } }))
+vi.mock('@/v2/views/overview/index.vue', () => ({ default: { name: 'V2Overview' } }))
+vi.mock('@/v2/views/roles/index.vue', () => ({ default: { name: 'V2Roles' } }))
+vi.mock('@/v2/views/settings/payment.vue', () => ({ default: { name: 'V2PaymentSettings' } }))
 vi.mock('@/v2/views/users/index.vue', () => ({ default: { name: 'V2Users' } }))
 vi.mock('@/v2/views/content-review/index.vue', () => ({ default: { name: 'V2Contents' } }))
 vi.mock('@/v2/views/orders/index.vue', () => ({ default: { name: 'V2Orders' } }))
@@ -69,12 +71,24 @@ describe('router (V2-only)', () => {
   it('应包含 /v2 路由及其全部子页面', () => {
     const v2 = routes.find(r => r.path === '/v2')
     expect(v2).toBeDefined()
-    expect(v2!.redirect).toBe('/v2/session')
+    // 落地页 = 运营概况（左侧第一栏）；匿名访问由守卫弹到会话页
+    expect(v2!.redirect).toBe('/v2/overview')
     const childPaths = v2!.children!.map(c => c.path)
-    for (const p of ['session', 'dashboard', 'security', 'users', 'contents', 'orders', 'verifications', 'pages',
-      'announcements', 'feedback', 'ratings', 'courses', 'boards', 'activities', 'audit-logs', 'ai', 'access-policy']) {
+    for (const p of ['overview', 'dashboard', 'security', 'users', 'roles', 'contents', 'orders', 'verifications', 'pages',
+      'announcements', 'feedback', 'ratings', 'courses', 'boards', 'activities', 'audit-logs', 'ai', 'access-policy',
+      'settings/payment']) {
       expect(childPaths).toContain(p)
     }
+  })
+
+  it('登录页是顶层独立路由（不在后台壳内），匿名守卫的落点', () => {
+    const session = routes.find(r => r.path === '/v2/session')
+    expect(session).toBeDefined()
+    expect(session!.name).toBe('V2Session')
+    expect(session!.meta?.hidden).toBe(true)
+    // /v2 children 里不应再出现 session（登录页不是后台内的一页）
+    const v2 = routes.find(r => r.path === '/v2')!
+    expect(v2.children!.map(c => c.path)).not.toContain('session')
   })
 
   it('不得再出现任何 V1 路由家族', () => {

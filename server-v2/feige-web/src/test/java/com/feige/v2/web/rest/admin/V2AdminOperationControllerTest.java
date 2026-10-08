@@ -14,6 +14,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -22,6 +26,8 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.test.web.servlet.MockMvc;
 
 import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.identity.port.AuditTrailPort;
+import com.feige.v2.identity.port.IdempotentRequestLog;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.time.TimeProvider;
@@ -35,6 +41,9 @@ import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.platform.operation.OperationApplicationService;
 import com.feige.v2.platform.operation.PagePublisher;
+import com.feige.v2.platform.media.MediaApplicationService;
+import com.feige.v2.platform.media.MediaObject;
+import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.platform.port.ActivityRepository;
 import com.feige.v2.platform.port.AdminExportJobRepository.ExportJob;
 import com.feige.v2.platform.port.BoardRepository;
@@ -55,6 +64,8 @@ class V2AdminOperationControllerTest {
     private PagePublisher pages;
     private AdminQueryService adminQueries;
     private AdminExportJobWorker exportWorker;
+    private IdempotentRequestLog idempotency;
+    private MediaApplicationService mediaLibrary;
     private V2AdminEndpointHarness.RecordingAudit audit;
     private MockMvc mvc;
 
@@ -64,6 +75,8 @@ class V2AdminOperationControllerTest {
         pages = mock(PagePublisher.class);
         adminQueries = mock(AdminQueryService.class);
         exportWorker = mock(AdminExportJobWorker.class);
+        mediaLibrary = mock(MediaApplicationService.class);
+        idempotency = new InMemoryIdempotencyLog();
         audit = new V2AdminEndpointHarness.RecordingAudit();
         BoardRepository boardRepo = new FakeBoardRepository();
         ActivityRepository activityRepo = new FakeActivityRepository();
@@ -72,7 +85,8 @@ class V2AdminOperationControllerTest {
                         new BoardApplicationService(boardRepo, audit, TimeProvider.fixed(V2AdminEndpointHarness.T0)),
                         new ActivityApplicationService(activityRepo, audit,
                                 TimeProvider.fixed(V2AdminEndpointHarness.T0)),
-                        V2AdminEndpointHarness.adminAudit(audit), exportWorker),
+                        V2AdminEndpointHarness.adminAudit(audit), exportWorker, idempotency, mediaLibrary,
+                        mock(AuditTrailPort.class)),
                 V2AdminEndpointHarness.tenants());
     }
 
@@ -122,6 +136,28 @@ class V2AdminOperationControllerTest {
                 .andExpect(jsonPath("$.pageId").value(TEMPLATE_ID.value()))
                 .andExpect(jsonPath("$.revision").value(3))
                 .andExpect(jsonPath("$.state").value("PENDING"));
+    }
+
+    @Test
+    @DisplayName("POST /pages/drafts：v3 页面 slug≠schema.pageKey 在创建时即拒绝（运行时按 slug 解析，错位即客户端 404）")
+    void createPageDraftRejectsSlugPageKeyMismatch() throws Exception {
+        String schema = "{\"schemaVersion\":\"3.0\",\"pageKey\":\"home\",\"target\":[\"h5\",\"mini-program\"]," +
+                "\"pageMeta\":{\"title\":\"Home\",\"route\":{\"h5\":\"/home\",\"miniProgram\":\"/v2/pages/lowcode/index\"},\"templateKey\":\"campus-home-v1\"}," +
+                "\"themeRef\":\"theme-campus-default-v1\",\"regions\":[{\"id\":\"r1\",\"layout\":{\"type\":\"stack\"},\"nodes\":[{\"id\":\"n1\",\"componentType\":\"text\",\"componentVersion\":\"1.0.0\",\"props\":{\"content\":\"hi\"},\"style\":{},\"events\":[],\"visibleWhen\":null}]}]," +
+                "\"actions\":[],\"dataBindings\":[],\"compatibility\":{\"minSupportedVersion\":\"1.0.0\",\"supportedTargets\":[\"h5\",\"mini-program\"],\"maxNodes\":300,\"maxSchemaBytes\":262144}," +
+                "\"fallback\":{\"mode\":\"page-safe-fallback\",\"message\":\"x\"}," +
+                "\"releaseMeta\":{\"createdBy\":\"test\",\"createdAt\":\"2026-10-02T00:00:00Z\"}}";
+
+        mvc.perform(post("/api/v2/admin/pages/drafts")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "idem-slug-mismatch")
+                        .contentType("application/json")
+                        .content("{\"slug\":\"staging-home\",\"name\":\"staging\",\"schema\":\""
+                                + schema.replace("\\", "\\\\").replace("\"", "\\\"") + "\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+
+        verifyNoInteractions(pages);
     }
 
     @Test
@@ -258,6 +294,17 @@ class V2AdminOperationControllerTest {
         verifyNoInteractions(adminQueries);
     }
 
+    @Test
+    @DisplayName("POST /exports：IM_MESSAGES 被明确拒绝，且不创建导出任务")
+    void rejectsImMessageExport() throws Exception {
+        mvc.perform(post("/api/v2/admin/exports")
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType("application/json")
+                        .content("{\"resource\":\"IM_MESSAGES\",\"format\":\"CSV\",\"columns\":[\"body\"]}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(adminQueries);
+    }
     @Test
     @DisplayName("POST /boards：建板块回 201（slug→code、state=ACTIVE），落 BOARD_CREATE 审计行")
     void createsBoard() throws Exception {
@@ -489,6 +536,213 @@ class V2AdminOperationControllerTest {
     }
 
     @Test
+    @DisplayName("GET /pages/{id}/revisions：修订线元数据（最新在前，上限 100）")
+    void listsPageRevisions() throws Exception {
+        com.feige.v2.platform.operation.PageModel.RevisionSummary summary =
+                new com.feige.v2.platform.operation.PageModel.RevisionSummary(2, V2AdminEndpointHarness.ADMIN,
+                        V2AdminEndpointHarness.T0);
+        when(pages.revisionSummaries(any(), eq(TEMPLATE_ID), eq(100))).thenReturn(List.of(summary));
+
+        mvc.perform(get("/api/v2/admin/pages/{pageId}/revisions", TEMPLATE_ID.value())
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].revision").value(2))
+                .andExpect(jsonPath("$[0].createdBy").value(V2AdminEndpointHarness.ADMIN.value()));
+
+        verify(pages).revisionSummaries(any(), eq(TEMPLATE_ID), eq(100));
+    }
+
+    @Test
+    @DisplayName("GET /pages/{id}/revisions/{revision}：读取指定修订，携带当前模板头乐观锁版本")
+    void readsPageRevision() throws Exception {
+        when(pages.headDraft(any(), eq(TEMPLATE_ID))).thenReturn(draftSnapshot(3));
+        when(pages.revisionSchema(any(), eq(TEMPLATE_ID), eq(1))).thenReturn(DRAFT_SCHEMA);
+
+        mvc.perform(get("/api/v2/admin/pages/{pageId}/revisions/{revision}", TEMPLATE_ID.value(), 1)
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.pageId").value(TEMPLATE_ID.value()))
+                .andExpect(jsonPath("$.revision").value(1))
+                .andExpect(jsonPath("$.state").value("DRAFT"))
+                .andExpect(jsonPath("$.schema").value(DRAFT_SCHEMA))
+                .andExpect(jsonPath("$.version").value(3));
+
+        verify(pages).revisionSchema(any(), eq(TEMPLATE_ID), eq(1));
+    }
+
+    @Test
+    @DisplayName("GET /media：管理端素材库只出本租户 APPROVED 元数据，游标透传")
+    void listsAdminMediaLibrary() throws Exception {
+        MediaObject mediaObject = new MediaObject(PublicId.random(), V2AdminEndpointHarness.TENANT_A,
+                V2AdminEndpointHarness.ADMIN, "tenant-a/content/m1.png", "image/png", 2048L,
+                "a".repeat(64), "image/png", MediaObject.APPROVED, false, null,
+                V2AdminEndpointHarness.T0, null, 1L);
+        when(mediaLibrary.approvedLibrary(any(), any(), eq(20)))
+                .thenReturn(CursorPage.of(List.of(mediaObject), null));
+
+        mvc.perform(get("/api/v2/admin/media")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value(mediaObject.id().value()))
+                .andExpect(jsonPath("$.items[0].mimeType").value("image/png"))
+                .andExpect(jsonPath("$.items[0].sizeBytes").value(2048))
+                .andExpect(jsonPath("$.hasMore").value(false));
+
+        ArgumentCaptor<ActiveTenant> admin = ArgumentCaptor.forClass(ActiveTenant.class);
+        verify(mediaLibrary).approvedLibrary(admin.capture(), eq(null), eq(20));
+        assertThat(admin.getValue().tenantId()).isEqualTo(V2AdminEndpointHarness.TENANT_A);
+    }
+
+    @Test
+    @DisplayName("GET /media：limit 超界 400")
+    void rejectsAdminMediaLimitOutOfRange() throws Exception {
+        mvc.perform(get("/api/v2/admin/media")
+                        .header("Authorization", "Bearer admin-token")
+                        .param("limit", "101"))
+                .andExpect(status().isBadRequest());
+        verify(mediaLibrary, org.mockito.Mockito.never()).approvedLibrary(any(), any(), org.mockito.ArgumentMatchers.anyInt());
+    }
+
+    @Test
+    @DisplayName("GET /media/{id}/download-url：管理端预览签名地址（仅 APPROVED 可签）")
+    void signsAdminMediaPreviewUrl() throws Exception {
+        PublicId mediaId = PublicId.random();
+        Instant expires = V2AdminEndpointHarness.T0.plusSeconds(600);
+        when(mediaLibrary.issueAdminPreviewUrl(any(), eq(mediaId)))
+                .thenReturn(new com.feige.v2.platform.port.BlobStorageGateway.SignedUrl(
+                        "https://minio.test/signed.png", expires, "acl-v1", "sig"));
+
+        mvc.perform(get("/api/v2/admin/media/{mediaId}/download-url", mediaId.value())
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.mediaId").value(mediaId.value()))
+                .andExpect(jsonPath("$.url").value("https://minio.test/signed.png"))
+                .andExpect(jsonPath("$.expiresAt").exists());
+
+        verify(mediaLibrary).issueAdminPreviewUrl(any(), eq(mediaId));
+    }
+
+    @Test
+    @DisplayName("POST /pages/drafts：同 key 同 body 重放首次草稿且不重复创建")
+    void replaysCreatePageDraftWithoutDuplicateSideEffect() throws Exception {
+        when(pages.createDraft(any(), any(), any(), any())).thenReturn(draftSnapshot(1));
+        when(pages.headDraft(any(), eq(TEMPLATE_ID))).thenReturn(draftSnapshot(1));
+
+        String request = "{\"slug\":\"home\",\"name\":\"首页\",\"schema\":\"" + DRAFT_SCHEMA + "\"}";
+        mvc.perform(post("/api/v2/admin/pages/drafts")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "draft-create-replay")
+                        .contentType("application/json")
+                        .content(request))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.pageId").value(TEMPLATE_ID.value()));
+        mvc.perform(post("/api/v2/admin/pages/drafts")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "draft-create-replay")
+                        .contentType("application/json")
+                        .content(request))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.pageId").value(TEMPLATE_ID.value()));
+
+        verify(pages, org.mockito.Mockito.times(1)).createDraft(any(), eq("home"), eq("首页"), eq(DRAFT_SCHEMA));
+        verify(pages, org.mockito.Mockito.times(1)).headDraft(any(), eq(TEMPLATE_ID));
+    }
+
+    @Test
+    @DisplayName("POST /pages/drafts：同 key 不同 body 返回 IDEMPOTENT_KEY_REUSED")
+    void rejectsCreatePageDraftKeyReuseWithDifferentBody() throws Exception {
+        when(pages.createDraft(any(), any(), any(), any())).thenReturn(draftSnapshot(1));
+        mvc.perform(post("/api/v2/admin/pages/drafts")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "draft-create-reused")
+                        .contentType("application/json")
+                        .content("{\"slug\":\"home\",\"schema\":\"" + DRAFT_SCHEMA + "\"}"))
+                .andExpect(status().isCreated());
+
+        mvc.perform(post("/api/v2/admin/pages/drafts")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "draft-create-reused")
+                        .contentType("application/json")
+                        .content("{\"slug\":\"other\",\"schema\":\"" + DRAFT_SCHEMA + "\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("IDEMPOTENT_KEY_REUSED"));
+
+        verify(pages, org.mockito.Mockito.times(1)).createDraft(any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("POST /pages/drafts：业务失败释放 reservation，原 key 可重试")
+    void retriesCreatePageDraftAfterBusinessFailure() throws Exception {
+        when(pages.createDraft(any(), any(), any(), any()))
+                .thenThrow(ErrorCode.CONFLICT.of("slug 已存在"))
+                .thenReturn(draftSnapshot(1));
+        String request = "{\"slug\":\"retry-home\",\"schema\":\"" + DRAFT_SCHEMA + "\"}";
+
+        mvc.perform(post("/api/v2/admin/pages/drafts")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "draft-create-retry")
+                        .contentType("application/json")
+                        .content(request))
+                .andExpect(status().isConflict());
+        mvc.perform(post("/api/v2/admin/pages/drafts")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "draft-create-retry")
+                        .contentType("application/json")
+                        .content(request))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.pageId").value(TEMPLATE_ID.value()));
+
+        verify(pages, org.mockito.Mockito.times(2)).createDraft(any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("PUT /pages/{pageId}/drafts：同 key 同 body 重放首次追加且不重复写入")
+    void replaysAppendPageDraftWithoutDuplicateSideEffect() throws Exception {
+        when(pages.appendDraft(any(), any(), any(), eq(1L))).thenReturn(draftSnapshot(2));
+        when(pages.headDraft(any(), eq(TEMPLATE_ID))).thenReturn(draftSnapshot(2));
+        String request = "{\"schema\":\"" + DRAFT_SCHEMA + "\",\"expectedVersion\":1}";
+
+        mvc.perform(put("/api/v2/admin/pages/{pageId}/drafts", TEMPLATE_ID.value())
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "draft-append-replay")
+                        .contentType("application/json")
+                        .content(request))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.revision").value(2));
+        mvc.perform(put("/api/v2/admin/pages/{pageId}/drafts", TEMPLATE_ID.value())
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "draft-append-replay")
+                        .contentType("application/json")
+                        .content(request))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.revision").value(2));
+
+        verify(pages, org.mockito.Mockito.times(1)).appendDraft(any(), eq(TEMPLATE_ID), eq(DRAFT_SCHEMA), eq(1L));
+        verify(pages, org.mockito.Mockito.times(1)).headDraft(any(), eq(TEMPLATE_ID));
+    }
+
+    @Test
+    @DisplayName("PUT /pages/{pageId}/drafts：同 key 不同 body 返回 IDEMPOTENT_KEY_REUSED")
+    void rejectsAppendPageDraftKeyReuseWithDifferentBody() throws Exception {
+        when(pages.appendDraft(any(), any(), any(), eq(1L))).thenReturn(draftSnapshot(2));
+        mvc.perform(put("/api/v2/admin/pages/{pageId}/drafts", TEMPLATE_ID.value())
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "draft-append-reused")
+                        .contentType("application/json")
+                        .content("{\"schema\":\"" + DRAFT_SCHEMA + "\",\"expectedVersion\":1}"))
+                .andExpect(status().isOk());
+
+        mvc.perform(put("/api/v2/admin/pages/{pageId}/drafts", TEMPLATE_ID.value())
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "draft-append-reused")
+                        .contentType("application/json")
+                        .content("{\"schema\":\"other-schema\",\"expectedVersion\":1}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("IDEMPOTENT_KEY_REUSED"));
+
+        verify(pages, org.mockito.Mockito.times(1)).appendDraft(any(), any(), any(), eq(1L));
+    }
+    @Test
     @DisplayName("POST /pages/drafts：slug 同校唯一，重复 409")
     void duplicateDraftSlugConflicts() throws Exception {
         when(pages.createDraft(any(), any(), any(), any()))
@@ -608,6 +862,46 @@ class V2AdminOperationControllerTest {
     // ------------------------------------------------------------------ 假仓储
 
     /** 板块仓储替身：只保留插入与按 code 查（同 code 判重的唯一来源就是仓储自己的唯一键语义）。 */
+    private static final class InMemoryIdempotencyLog implements IdempotentRequestLog {
+        private final Map<String, RecordedResult> rows = new LinkedHashMap<>();
+
+        @Override
+        public synchronized Optional<RecordedResult> find(String scopedKey) {
+            return Optional.ofNullable(rows.get(scopedKey));
+        }
+
+        @Override
+        public synchronized boolean tryReserve(String scopedKey, String requestFingerprint, Instant occurredAt) {
+            if (rows.containsKey(scopedKey)) {
+                return false;
+            }
+            rows.put(scopedKey, new RecordedResult(requestFingerprint, null, occurredAt));
+            return true;
+        }
+
+        @Override
+        public synchronized void complete(String scopedKey, String requestFingerprint, String resultRef,
+                                          Instant occurredAt) {
+            RecordedResult current = rows.get(scopedKey);
+            if (current == null || current.resultRef() == null) {
+                rows.put(scopedKey, new RecordedResult(requestFingerprint, resultRef, occurredAt));
+            }
+        }
+
+        @Override
+        public synchronized void abandon(String scopedKey) {
+            RecordedResult current = rows.get(scopedKey);
+            if (current != null && current.resultRef() == null) {
+                rows.remove(scopedKey);
+            }
+        }
+
+        @Override
+        public synchronized void record(String scopedKey, String requestFingerprint, String resultRef,
+                                        Instant occurredAt) {
+            rows.putIfAbsent(scopedKey, new RecordedResult(requestFingerprint, resultRef, occurredAt));
+        }
+    }
     static final class FakeBoardRepository implements BoardRepository {
 
         final java.util.Map<String, com.feige.v2.platform.operation.Board> byCode = new java.util.LinkedHashMap<>();

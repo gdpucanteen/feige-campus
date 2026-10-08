@@ -42,6 +42,10 @@ public final class Content {
     private String body;
     private String repostNote;
     private LostAndFoundInfo lostAndFound;
+    /** 投票帖的固化选项（发布后不可变，编辑不改写）；非 POLL 恒为空列表。 */
+    private List<String> pollOptions;
+    /** 串根帖（V60 串文 v1）：追加帖指向根，根帖自身为 NULL；创建后不可变。 */
+    private PublicId threadRootId;
     private ContentStatus status;
     private ReviewRecord review;
     private long revision;
@@ -53,6 +57,13 @@ public final class Content {
     private Instant deletedAt;
     private PublicId deletedBy;
     private long lockVersion;
+    /** 作者声明的期望发布时刻（定时发布）；null = 非定时。审批通过且未到点时保持 UNDER_REVIEW。 */
+    private Instant scheduledAt;
+    /** 生效发布时刻 = 审批通过时的 max(审批时刻, scheduledAt)；到点由调度扫描翻 PUBLISHED。 */
+    private Instant publishAt;
+
+    /** 定时发布最远可排天数：过远的时间点没有运营意义，且拉长"过审持有"窗口的审计面。 */
+    public static final int MAX_SCHEDULABLE_DAYS = 30;
 
     private Content(ContentRecord record) {
         this.id = record.id();
@@ -69,6 +80,8 @@ public final class Content {
         this.body = record.body();
         this.repostNote = record.repostNote();
         this.lostAndFound = record.lostAndFound();
+        this.pollOptions = record.pollOptions();
+        this.threadRootId = record.threadRootId();
         this.status = record.status();
         this.review = record.review();
         this.revision = record.revision();
@@ -80,6 +93,8 @@ public final class Content {
         this.deletedAt = record.deletedAt();
         this.deletedBy = record.deletedBy();
         this.lockVersion = record.lockVersion();
+        this.scheduledAt = record.scheduledAt();
+        this.publishAt = record.publishAt();
     }
 
     /**
@@ -92,11 +107,23 @@ public final class Content {
         Instant now = Objects.requireNonNull(time, "time").now();
         ContentStatus initial = spec.type().isDraftWorkspace() ? ContentStatus.DRAFT
                 : spec.type().requiresReview() ? ContentStatus.UNDER_REVIEW : ContentStatus.PUBLISHED;
+        if (spec.scheduledAt() != null) {
+            if (!spec.type().requiresReview()) {
+                throw ErrorCode.VALIDATION_FAILED.of("该内容类型无需审核、即时发布，不支持定时");
+            }
+            if (!spec.scheduledAt().isAfter(now)) {
+                throw ErrorCode.VALIDATION_FAILED.of("定时发布时刻必须晚于当前时刻");
+            }
+            if (spec.scheduledAt().isAfter(now.plusSeconds(MAX_SCHEDULABLE_DAYS * 24L * 3600L))) {
+                throw ErrorCode.VALIDATION_FAILED.of("定时发布最远 " + MAX_SCHEDULABLE_DAYS + " 天");
+            }
+        }
         ContentRecord record = new ContentRecord(spec.id(), spec.tenantId(), spec.authorId(), spec.type(),
                 spec.boardId(), spec.title(), spec.topicIds(), spec.media(), spec.body(), spec.repostOf(),
                 spec.repostNote(), spec.lostAndFound(), visibility, initial, null, 1L, false, false,
                 now, now, initial == ContentStatus.PUBLISHED ? now : null,
-                initial == ContentStatus.UNDER_REVIEW ? now : null, null, null, 1L);
+                initial == ContentStatus.UNDER_REVIEW ? now : null, null, null, 1L,
+                spec.scheduledAt(), null, spec.pollOptions(), spec.threadRootId());
         return new Content(record);
     }
 
@@ -105,10 +132,21 @@ public final class Content {
         return new Content(record);
     }
 
+    /** 投票帖的固化选项（发布后不可变）；非投票帖恒为空列表。 */
+    public List<String> pollOptions() {
+        return List.copyOf(pollOptions);
+    }
+
+    /** 串根帖（V60 串文 v1）；根帖或非串内容为 null。 */
+    public PublicId threadRootId() {
+        return threadRootId;
+    }
+
     public ContentRecord toRecord() {
         return new ContentRecord(id, tenantId, authorId, type, boardId, title, topicIds, media, body, repostOf,
                 repostNote, lostAndFound, visibility, status, review, revision, pinned, collapsed,
-                createdAt, updatedAt, publishedAt, submittedAt, deletedAt, deletedBy, lockVersion);
+                createdAt, updatedAt, publishedAt, submittedAt, deletedAt, deletedBy, lockVersion,
+                scheduledAt, publishAt, pollOptions, threadRootId);
     }
 
     // ---------------------------------------------------------------- 状态机
@@ -152,10 +190,38 @@ public final class Content {
             throw ErrorCode.CONFLICT.of("审核结论不是通过");
         }
         this.review = approval;
+        Instant now = time.now();
+        if (scheduledAt != null && scheduledAt.isAfter(now)) {
+            // 定时发布（过审持有）：审核已通过但未到点，保持 UNDER_REVIEW（UNDER_REVIEW 天然不可见，
+            // 读路径零改动）；publish_at = 期望时刻，到点由调度扫描经 publishIfDue 翻 PUBLISHED。
+            publishAt = scheduledAt;
+            touch(time);
+            return this;
+        }
         status = status.requireCanTransitionTo(ContentStatus.PUBLISHED);
-        publishedAt = time.now();
+        publishedAt = now;
         touch(time);
         return this;
+    }
+
+    /**
+     * 定时发布到期（过审持有模型）：审核已通过、到达 publish_at 时由调度扫描翻 PUBLISHED。
+     * 条件不满足返回 null（调度器干净跳过，与交易超时扫描同口径），绝不把迟到扫描覆盖到新状态上。
+     */
+    public Content publishIfDue(Instant now) {
+        if (status != ContentStatus.UNDER_REVIEW || review == null || !review.approved()
+                || publishAt == null || publishAt.isAfter(now)) {
+            return null;
+        }
+        status = status.requireCanTransitionTo(ContentStatus.PUBLISHED);
+        publishedAt = publishAt;
+        touch(time(now));
+        return this;
+    }
+
+    /** publishIfDue 的时间源：调度器传入的统一 now（同一批扫描同一时刻）。 */
+    private TimeProvider time(Instant now) {
+        return () -> now;
     }
 
     /** 驳回回到草稿态：作者仍可编辑并重提，与"下架"（HIDDEN，作者不可见即不可编辑）区分开。 */
@@ -176,7 +242,19 @@ public final class Content {
         return this;
     }
 
+    /**
+     * 恢复公开。需审核类型必须有<b>通过的审核结论</b>才能直接回 PUBLISHED；
+     * 没有的（待审中被下架、结论被清）回 UNDER_REVIEW 重新走审核——
+     * {@code publish()} 的"审核未过不可发布"不变量不能被一次 RESTORE 绕开（论坛 P1-8）。
+     */
     public Content unhide(TimeProvider time) {
+        if (type.requiresReview() && (review == null || !review.approved())) {
+            status = status.requireCanTransitionTo(ContentStatus.UNDER_REVIEW);
+            review = null;
+            submittedAt = time.now();
+            touch(time);
+            return this;
+        }
         status = status.requireCanTransitionTo(ContentStatus.PUBLISHED);
         touch(time);
         return this;
@@ -458,6 +536,16 @@ public final class Content {
         return publishedAt;
     }
 
+    /** 作者声明的期望发布时刻（定时发布）；null = 非定时。 */
+    public Instant scheduledAt() {
+        return scheduledAt;
+    }
+
+    /** 生效发布时刻（过审持有模型：到点翻 PUBLISHED）；null = 非定时或已按普通流程发布。 */
+    public Instant publishAt() {
+        return publishAt;
+    }
+
     public Instant deletedAt() {
         return deletedAt;
     }
@@ -503,7 +591,19 @@ public final class Content {
             String body,
             PublicId repostOf,
             String repostNote,
-            LostAndFoundInfo lostAndFound) {
+            LostAndFoundInfo lostAndFound,
+            Instant scheduledAt,
+            List<String> pollOptions,
+            PublicId threadRootId) {
+
+        /** 兼容既有调用（非串内容）。 */
+        public NewContent(PublicId id, long tenantId, PublicId authorId, ContentType type, PublicId boardId,
+                          String title, Set<PublicId> topicIds, List<MediaRef> media, String body,
+                          PublicId repostOf, String repostNote, LostAndFoundInfo lostAndFound,
+                          Instant scheduledAt, List<String> pollOptions) {
+            this(id, tenantId, authorId, type, boardId, title, topicIds, media, body, repostOf, repostNote,
+                    lostAndFound, scheduledAt, pollOptions, null);
+        }
 
         public NewContent {
             Objects.requireNonNull(id, "id");
@@ -517,6 +617,10 @@ public final class Content {
             }
             topicIds = topicIds == null ? Set.of() : Set.copyOf(new LinkedHashSet<>(topicIds));
             media = media == null ? List.of() : List.copyOf(new ArrayList<>(media));
+            pollOptions = pollOptions == null ? List.of() : List.copyOf(pollOptions);
+            // 写路径的选项单一口径：2~4 项/互异/≤64 码点/仅 POLL 可带（存储恢复不在此闸内，
+            // 见 ContentRecord——读侧对历史行容忍，避免一条坏行毒化全部列表）
+            ContentRecord.normalizePollOptions(type, pollOptions);
             if (type.requiresLostAndFoundInfo() && lostAndFound == null) {
                 throw new V2Exception(ErrorCode.VALIDATION_FAILED, "失物招领必须携带物品事实");
             }

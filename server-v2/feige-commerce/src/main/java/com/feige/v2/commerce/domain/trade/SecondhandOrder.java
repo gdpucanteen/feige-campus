@@ -312,6 +312,16 @@ public record SecondhandOrder(
     }
 
     /**
+     * 有仲裁案还没执行完毕（举证中、已裁决待执行都算）：钱的去向由将来的裁决决定，
+     * 放款必须让它先收敛——否则裁决退款会与已放款两头出账（fullaudit-20261006 D-FA-011）。
+     * 与 {@link #refundClaimUnderArbitration()} 的分工：那条管审核通道让路（要求退款在途），
+     * 这条管放款闸（只看案子本身，FILED 与已裁决未执行都拦）。
+     */
+    public boolean hasUnexecutedArbitration() {
+        return arbitrations.stream().anyMatch(c -> !c.executed());
+    }
+
+    /**
      * 有一笔退款正由仲裁通道负责：案子还没执行（举证中或已裁决待执行），钱的去向由裁决决定。
      *
      * <p>审核通道（卖家审核 / 管理员强制退款 / 卖家未响应超时自动审核）必须对它让路。
@@ -356,6 +366,10 @@ public record SecondhandOrder(
                 "订单未进入申请放款态，不生成放款命令");
         Invariant.check(!refundInFlight(), ErrorCode.SETTLEMENT_NOT_ELIGIBLE,
                 "退款在途不得生成放款命令：在途金额未进 refundedAmount，先放后退会两头出账");
+        // 出账咽喉的第二道闸（D-FA-011）：与 requestEscrowRelease/retrySettlement 的入口守卫同源，
+        // 防未来新增调用方绕过入口直接生成命令。
+        Invariant.check(!hasUnexecutedArbitration(), ErrorCode.SETTLEMENT_NOT_ELIGIBLE,
+                "本单有未执行完毕的仲裁案，资金去向未定，不得生成放款命令");
         Invariant.check(payout != null && !payout.isNegative(), ErrorCode.VALIDATION_FAILED, "放款金额非法: " + payout);
         Invariant.check(!payout.isGreaterThan(heldBalance()), ErrorCode.SETTLEMENT_NOT_ELIGIBLE,
                 "放款金额 " + payout + " 超过在途担保资金 " + heldBalance());
@@ -699,6 +713,8 @@ public record SecondhandOrder(
         requireConditional(expectedState, expectVersion, orderState, "申请放款");
         Invariant.check(paymentRequired(), ErrorCode.SETTLEMENT_NOT_ELIGIBLE, "0 元订单没有担保资金可放款");
         Invariant.check(!settlementState.alreadyDone(), ErrorCode.SETTLEMENT_ALREADY_DONE, "担保资金已放款，不得重复");
+        Invariant.check(!hasUnexecutedArbitration(), ErrorCode.SETTLEMENT_NOT_ELIGIBLE,
+                "本单有未执行完毕的仲裁案，资金去向未定：先让裁决执行收敛再放款（D-FA-011）");
         Invariant.check(shippingState.received(), ErrorCode.SETTLEMENT_NOT_ELIGIBLE,
                 "未确认收货不得放款（当前 " + shippingState + "）");
         Invariant.check(escrowState == TradeEscrowState.RELEASE_READY, ErrorCode.SETTLEMENT_NOT_ELIGIBLE,
@@ -731,6 +747,8 @@ public record SecondhandOrder(
     public SecondhandOrder retrySettlement(Supervision actor, TradeOrderState expectedState, long expectVersion) {
         requireConditional(expectedState, expectVersion, orderState, "重试放款");
         Invariant.check(!settlementState.alreadyDone(), ErrorCode.SETTLEMENT_ALREADY_DONE, "担保资金已放款，无需重试");
+        Invariant.check(!hasUnexecutedArbitration(), ErrorCode.SETTLEMENT_NOT_ELIGIBLE,
+                "本单有未执行完毕的仲裁案，资金去向未定：先让裁决执行收敛再放款（D-FA-011）");
         Invariant.check(escrowState.holdsFunds(), ErrorCode.TRADE_ESCROW_NOT_RELEASED,
                 "担保资金已离开平台（" + escrowState + "），不得重试放款");
         return with(orderState, paymentState, shippingState, TradeEscrowState.RELEASE_READY,
@@ -748,6 +766,14 @@ public record SecondhandOrder(
                                                Supervision executor, List<ArbitrationCase> cases) {
         Money amount = Invariant.requireNonNull(ruled.refundAmount(), ErrorCode.VALIDATION_FAILED,
                 "裁决退款金额为空，案号 " + ruled.caseId());
+        // 担保轴守卫（fullaudit-20261006 D-FA-011）：担保资金已放款（RELEASED/SETTLED）时执行
+        // 裁决退款 = 卖家已拿走净额、买家再拿裁决金额，同一笔担保资金两头出账、差额由共享
+        // 担保池垫付。对照 REFUND_FULL 会走 COMPLETED→CANCELLED 被轴检拦下，只有 PARTIAL 能穿，
+        // 所以这里必须显式判担保轴。遗留的已放款订单纠纷走平台侧赔付，不进本聚合的退款通道。
+        Invariant.check(!settlementState.alreadyDone() && escrowState != TradeEscrowState.RELEASED,
+                ErrorCode.SETTLEMENT_ALREADY_DONE,
+                "担保资金已放款（escrow=" + escrowState + " settlement=" + settlementState
+                        + "），裁决退款不得再执行");
         Invariant.check(paymentState == PaymentState.PAID || paymentState == PaymentState.REFUNDED_PARTIAL
                         || paymentState == PaymentState.REFUND_REQUESTED,
                 ErrorCode.TRADE_STATE_TRANSITION_DENIED, "当前付款态 " + paymentState + " 不可执行裁决退款");

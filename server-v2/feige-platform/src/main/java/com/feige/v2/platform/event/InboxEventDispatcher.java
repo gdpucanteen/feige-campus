@@ -65,6 +65,16 @@ public final class InboxEventDispatcher {
         return template.consume(queue, envelope, decoded.payloadHash(), handler);
     }
 
+    /**
+     * 解码/路由阶段确定性失败的死信入口（D-B26-001）：处理器从未到达、无法走
+     * {@link #consume(DecodedEvent)}，由监听层以事件头/信封里的身份事实直接落
+     * Inbox→死信表并按 DEAD 确认。语义见 {@link InboxConsumerTemplate#deadLetterUnprocessed}。
+     */
+    public InboxConsumerTemplate.Result deadLetterUnprocessed(String queueName, String eventId, String eventType,
+                                                              int eventVersion, String payloadHash, String reason) {
+        return template.deadLetterUnprocessed(queueName, eventId, eventType, eventVersion, payloadHash, reason);
+    }
+
     /** 与传输层解耦的解码产物，便于在无 AMQP 的单测里驱动。 */
     public record DecodedEvent(String queueName, DomainEventEnvelope<?> envelope, String payloadHash) {
 

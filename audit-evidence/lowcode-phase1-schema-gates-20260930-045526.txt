@@ -1,0 +1,55 @@
+# Lowcode Phase1 (Page Schema v3) Gate Evidence
+- captured_at: 2026-09-30T04:55:26+08:00
+- branch: codex/lowcode-platform-foundation
+
+## pnpm -C packages/api-contract api:generate
+openapi-typescript 7.13.0 -> generated/typescript/schema.d.ts (Lowcode 引用 44 处)
+
+## pnpm -C packages/api-contract test
+Test Files 3 passed (3); Tests 59 passed (59)（含 page-schema-v3.spec.ts 21 例）
+
+## pnpm -C packages/api-contract type-check
+tsc --noEmit 通过
+
+## pnpm type-check (turbo 全仓)
+Tasks: 8 successful, 8 total; Cached: 5; EXIT=0
+
+## pnpm test (turbo 全仓)
+Tasks: 8 successful, 8 total; EXIT=0
+
+## assert-v2-only
+[assert-v2-only] mode=v2-tree files_scanned=1480 hits=0 exempted=21
+[assert-v2-only] 通过
+
+## check-schema-catalog
+[check-schema-catalog] 通过：全部表分类登记且租户约束成立
+
+## check-v2-migrations
+[check-v2-migrations] 通过：V1..V40 连续、回滚一对一、无游离散文行
+
+## check-baseline-table
+✓ §2 表格 7 行 × 9 列与 2026-09-21T03:19:36Z 那份 JSON 逐格一致
+
+## check-ledger-intact
+[32m  ✓ 判据成立：判了 2 个文件，上膛的 R0/R1/R2 都没说"少了"（内容改动它不管，那是 review 的事）[0m
+
+## check-metric-emission
+通过：缺口与基线逐名一致（22 个），告警/看板/发布门禁没有清单外的空白指标；33 条告警规则逐条核过，引用缺口的都已标 # INERT；看板 9 面板 / 15 条查询引用的数据源 uid 全部显式声明（feige-v2-prometheus）；0/9 个面板引用空白指标，description 已逐个点名；R10 发布门禁 6 行的 Max 都能在告警表达式里找到同一个数；R11 处置表点的 33 个告警名全部存在于规则文件，33 条规则也都在表里（含 k8s 副本的共用映射）；R12 33 条规则各自的 runbook 指针路径、锚点、落点逐条走通；R13 alertmanager 的 2 个接收器引用、1 个 alertname 匹配器、2 个 severity 值全部落在规则面上；R14 §5 的 4/4 条编号读数全部读进且都落在编号行上、与看板 4 个带档位的面板逐档相等，标题里的比较号也一并核过（红档与规则常数同一口径，0 条无规则指标只提示）
+
+## check-metrics-contract
+结论：PASS —— 指标契约、注册与告警引用三者一致
+
+## check-gate-runtime
+  "invokedCount": 24
+
+## check-contract-sync（既有红，先于本轮存在）
+  ✗ RESPONSE_DRIFT_REGRESSION: 响应体字段漂移从 0 涨到 3：新增/改动的视图必须与契约同名同形
+  ✗ EMIT_CELL_STALE: 出参登记表里的 ErrandHandoffView.stage 在契约里已经不是管理端响应的枚举格了：改名/删格都要同步登记（留着它，闸门会继续为一个不存在的坐标判值域，而真那一格仍然没人管）
+  ✗ EMIT_CELL_STALE: 出参登记表里的 ErrandHandoffView.status 在契约里已经不是管理端响应的枚举格了：改名/删格都要同步登记（留着它，闸门会继续为一个不存在的坐标判值域，而真那一格仍然没人管）
+[check-contract-sync] 失败：3 项未登记差异
+失败项全部为 ErrandHandoffView.*（errand-v4 未提交 WIP 的出参登记漂移）；
+失败文本中 lowcode 出现 0 次；本轮未新增任何 path/Java/登记表改动。
+后端 Java 零变更，未运行 mvn（按手册 §10.2 后端涉及时才运行）。
+
+## pnpm build (turbo 全仓)
+Tasks: 3 successful, 3 total; @feige/admin ✓ built in 5.04s; BUILD_EXIT=0

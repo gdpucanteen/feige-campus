@@ -34,10 +34,10 @@ import com.feige.v2.web.error.RestErrorHandler;
 import com.feige.v2.web.error.TraceIdFilter;
 import com.feige.v2.web.security.V2AuthenticationFilter;
 import com.fasterxml.jackson.annotation.JsonInclude;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
-import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.SerializationFeature;
+import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
@@ -85,16 +85,16 @@ final class V2ContentEndpointHarness {
         // 序列化口径必须与真机一致（application.yml 的 spring.jackson.default-property-inclusion=non_null）：
         // 否则 null 字段会以 `"body":null` 的形式出现在测试看到的 JSON 里，"策略拒绝时不下发正文"
         // 这类断言就成了空断言——省略与下发 null 在契约里是两回事。
-        ObjectMapper viewMapper = new ObjectMapper()
-                .registerModule(new V2ValueJsonModule())
-                .registerModule(new JavaTimeModule())
-                .setSerializationInclusion(JsonInclude.Include.NON_NULL)
-                .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
-        V2AuthenticationFilter authentication = new V2AuthenticationFilter(tenants, new ObjectMapper(),
+        JsonMapper viewMapper = JsonMapper.builder()
+                .addModule(new V2ValueJsonModule())
+                .changeDefaultPropertyInclusion(inc -> inc.withValueInclusion(JsonInclude.Include.NON_NULL))
+                .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+                .build();
+        V2AuthenticationFilter authentication = new V2AuthenticationFilter(tenants, new JsonMapper(),
                 new V2GatewayProperties(null, false, null, null, null).publicPaths());
         return MockMvcBuilders.standaloneSetup(controller)
                 .setControllerAdvice(new RestErrorHandler())
-                .setMessageConverters(new MappingJackson2HttpMessageConverter(viewMapper))
+                .setMessageConverters(new JacksonJsonHttpMessageConverter(viewMapper))
                 .addFilters(new TraceIdFilter(), authentication)
                 .build();
     }
@@ -141,7 +141,7 @@ final class V2ContentEndpointHarness {
     static ContentListItem item(PublicId contentId, ContentType type, ContentStatus status,
                                 AuthorPresentation author, String title) {
         return new ContentListItem(contentId, type, status, allowedListProjection(), author, title, BOARD, T0, T0,
-                false, POLICY_VERSION, ContentVisibilitySnapshot.Visibility.SCHOOL_ONLY);
+                false, POLICY_VERSION, ContentVisibilitySnapshot.Visibility.SCHOOL_ONLY, List.of(), List.of());
     }
 
     static ContentDetailView detail(PublicId contentId, OutletProjection body, AuthorPresentation author) {
@@ -167,7 +167,8 @@ final class V2ContentEndpointHarness {
                                     List<MediaAccessPort.SignedMedia> media, ContentStatus status, String title) {
         return new ContentDetailView(contentId, TENANT_A, ContentType.POST, status, 1L,
                 POLICY_VERSION, body, null, title, null, author, media, List.of(), BOARD, false, false, T0, T0,
-                null, List.of(), null, "outlet:detail", false, ContentVisibilitySnapshot.Visibility.SCHOOL_ONLY);
+                null, List.of(), null, "outlet:detail", false, ContentVisibilitySnapshot.Visibility.SCHOOL_ONLY,
+                null, null);
     }
 
     static AuthorPresentation realAuthor() {

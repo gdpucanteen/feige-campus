@@ -1,0 +1,83 @@
+/**
+ * 低代码节点视图计算（阶段二，纯函数便于双端一致测试）。
+ *
+ * 分发规则：
+ *  - 未登记类型 → unknown-type（渲染受控占位并上报，不允许静默空白）；
+ *  - 版本不兼容 → version-incompatible（同上）；
+ *  - props 违反组件 manifest propsSchema → invalid-props（同上）；
+ *  - 已登记但运行时未实现 → not-implemented（按 manifest fallback 降级并上报）。
+ * 实现状态由 IMPLEMENTED_COMPONENT_TYPES 显式登记，不靠运行时猜测。
+ */
+import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import {
+  resolveComponent,
+  validateAgainstLowcodeJsonSchema,
+  type LowcodeComponentManifest,
+} from '../../../../../../packages/api-contract/src/lowcode/component-registry'
+import type { LowcodeSchemaIssue } from '../../../../../../packages/api-contract/src/lowcode/page-schema-v3'
+import { normalizeLowcodeStyle } from './normalize-style'
+import type { LowcodeThemeTokens } from './tokens'
+
+type LowcodeComponentNode = components['schemas']['LowcodeComponentNode']
+
+/** 阶段二已落地的运行时组件；其余登记组件按 manifest fallback 降级。 */
+export const IMPLEMENTED_COMPONENT_TYPES: ReadonlySet<string> = new Set([
+  'container', 'text', 'rich-text', 'image', 'icon', 'badge', 'button', 'divider', 'spacer',
+  'stack', 'row', 'grid', 'card', 'tabs', 'collapse', 'swiper-banner',
+  'data-list', 'data-card', 'empty-state', 'loading-state', 'error-state', 'load-more',
+  'activity-entry', 'activity-countdown', 'signup-entry', 'product-info', 'product-gallery',
+  'product-purchase-entry', 'login-gate', 'native-order-status',
+])
+
+export type LowcodeNodeViewStatus =
+  | 'ok'
+  | 'unknown-type'
+  | 'version-incompatible'
+  | 'invalid-props'
+  | 'not-implemented'
+
+export interface LowcodeNodeView {
+  status: LowcodeNodeViewStatus
+  manifest?: LowcodeComponentManifest
+  propsIssues: LowcodeSchemaIssue[]
+  style: Record<string, string>
+  styleIssues: string[]
+  /** root 上的 tap/long-press 对应的 actionId（button 自管，不在 root）。 */
+  rootTapActionId?: string
+  rootLongPressActionId?: string
+}
+
+export function computeNodeView(node: LowcodeComponentNode, theme: LowcodeThemeTokens | undefined): LowcodeNodeView {
+  const resolution = resolveComponent(String(node.componentType), node.componentVersion)
+  if (resolution.status === 'unknown-type') {
+    return { status: 'unknown-type', propsIssues: [], style: {}, styleIssues: [] }
+  }
+  if (resolution.status === 'version-incompatible') {
+    return { status: 'version-incompatible', propsIssues: [], style: {}, styleIssues: [] }
+  }
+  const manifest = resolution.manifest
+  const propsIssues: LowcodeSchemaIssue[] = []
+  if (node.props !== undefined) {
+    validateAgainstLowcodeJsonSchema(node.props, manifest.propsSchema, 'props', propsIssues)
+  }
+  if (propsIssues.length > 0) {
+    return { status: 'invalid-props', manifest, propsIssues, style: {}, styleIssues: [] }
+  }
+  const normalized = normalizeLowcodeStyle(node.style, theme)
+  const events = (node.events ?? []) as readonly { event: string; actionId: string }[]
+  const view: LowcodeNodeView = {
+    status: 'ok',
+    manifest,
+    propsIssues,
+    style: normalized.style,
+    styleIssues: normalized.issues,
+  }
+  if (node.componentType !== 'button') {
+    view.rootTapActionId = events.find((e) => e.event === 'tap')?.actionId
+    view.rootLongPressActionId = events.find((e) => e.event === 'long-press')?.actionId
+  }
+  if (!IMPLEMENTED_COMPONENT_TYPES.has(String(node.componentType))) {
+    return { ...view, status: 'not-implemented' }
+  }
+  return view
+}

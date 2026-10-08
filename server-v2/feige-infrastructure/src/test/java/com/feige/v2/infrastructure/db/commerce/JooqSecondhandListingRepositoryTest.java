@@ -14,6 +14,7 @@ import com.feige.v2.commerce.domain.trade.SecondhandListing;
 import com.feige.v2.commerce.domain.trade.SecondhandListing.ConditionLevel;
 import com.feige.v2.commerce.domain.trade.SecondhandListing.ContactPolicy;
 import com.feige.v2.commerce.domain.trade.SecondhandListing.State;
+import com.feige.v2.commerce.port.SecondhandListingRepository;
 import com.feige.v2.infrastructure.db.UuidBytes;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.kernel.error.ErrorCode;
@@ -60,7 +61,7 @@ class JooqSecondhandListingRepositoryTest {
         // 绑定顺序 = insert 的 .set() 顺序：id, tenant, seller, title, description, condition, category,
         // media, contact, price, currency, state, created, updated, version。位置本身不是要测的语义，
         // 要测的是"哪一列拿到哪个值"——错位一次就会把标题写进密文列、把价格写进币种。
-        assertThat(bindings).hasSize(15);
+        assertThat(bindings).hasSize(16);
         assertThat((byte[]) bindings[0]).isEqualTo(UuidBytes.toBytes(listingId.uuid()));
         assertThat(bindings[1]).isEqualTo(1001L);
         assertThat((byte[]) bindings[2]).isEqualTo(UuidBytes.toBytes(SELLER.uuid()));
@@ -75,12 +76,13 @@ class JooqSecondhandListingRepositoryTest {
         assertThat(bindings[6]).isEqualTo("教材");
         assertThat(bindings[7]).isEqualTo(media.value() + "," + media.value());
         assertThat(bindings[8]).isEqualTo("DM_OR_VERIFY");
-        assertThat(bindings[9]).isEqualTo(1_990L);
-        assertThat(bindings[10]).isEqualTo("CNY");
-        assertThat(bindings[11]).isEqualTo("ON_SALE");
-        assertThat(bindings[12]).isEqualTo(UTC_T0);
+        assertThat(bindings[9]).as("V41 起匿名标记随发布落库（默认 false）").isEqualTo(false);
+        assertThat(bindings[10]).isEqualTo(1_990L);
+        assertThat(bindings[11]).isEqualTo("CNY");
+        assertThat(bindings[12]).isEqualTo("ON_SALE");
         assertThat(bindings[13]).isEqualTo(UTC_T0);
-        assertThat(bindings[14]).as("首建版本必须是 1").isEqualTo(1L);
+        assertThat(bindings[14]).isEqualTo(UTC_T0);
+        assertThat(bindings[15]).as("首建版本必须是 1").isEqualTo(1L);
     }
 
     @Test
@@ -139,7 +141,8 @@ class JooqSecondhandListingRepositoryTest {
     @Test
     @DisplayName("浏览页固定带 ON_SALE 与软删过滤；卖家页固定带租户与 seller")
     void scanPredicatesAreBakedIntoThePort() {
-        repository.findPageByTenantForBrowse(1001L, null, null, 20);
+        repository.findPageByTenantForBrowse(1001L, new SecondhandListingRepository.ListingFilter(
+                null, null, null, null, null), null, 20);
         String browse = db.lastSql().toLowerCase(Locale.ROOT);
         assertThat(browse).contains("`state` = ?").contains("`deleted_at` is null").contains("`tenant_id` = ?");
         assertThat(db.lastBindings()).containsExactly(1001L, "ON_SALE", 21L);
@@ -157,7 +160,8 @@ class JooqSecondhandListingRepositoryTest {
     void cursorPageUsesIdKeyset() {
         PublicId cursor = PublicId.random();
 
-        repository.findPageByTenantForBrowse(1001L, null, cursor.value(), 20);
+        repository.findPageByTenantForBrowse(1001L, new SecondhandListingRepository.ListingFilter(
+                null, null, null, null, null), cursor.value(), 20);
 
         String sql = db.lastSql().toLowerCase(Locale.ROOT);
         assertThat(sql).contains("`id` > ?").contains("order by `secondhand_listing`.`id`").contains("limit ?")
@@ -185,6 +189,6 @@ class JooqSecondhandListingRepositoryTest {
                                              List<PublicId> mediaIds) {
         return new SecondhandListing(listingId, 1001L, SELLER, "二手商品标题", "无笔记",
                 ConditionLevel.LIKE_NEW, Money.ofCnyMinor(1_990L), "教材", mediaIds, ContactPolicy.DM_OR_VERIFY,
-                state, 0L, T0, T0, version);
+                false, state, 0L, T0, T0, version);
     }
 }

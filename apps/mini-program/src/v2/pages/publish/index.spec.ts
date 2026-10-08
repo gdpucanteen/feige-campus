@@ -17,7 +17,7 @@ const { taro, contentApi, mediaApi } = vi.hoisted(() => ({
     navigateTo: vi.fn(),
     chooseMedia: vi.fn(),
   },
-  contentApi: { createContent: vi.fn() },
+  contentApi: { createContent: vi.fn(), topicsPager: vi.fn(), listFollows: vi.fn() },
   mediaApi: { uploadMediaFile: vi.fn() },
 }))
 
@@ -38,6 +38,10 @@ function apiError(code: string, message: string): V2ApiError {
     details: {},
     envelope: true,
   })
+}
+
+function vm_form_kind(wrapper: VueWrapper<unknown>, kind: string): void {
+  (wrapper.vm as unknown as { form: { kind: string } }).form.kind = kind
 }
 
 async function mountPage(): Promise<VueWrapper<unknown>> {
@@ -67,6 +71,7 @@ interface PublishVm {
   mediaItems: PublishMediaItem[]
   mediaUploading: boolean
   MAX_MEDIA_COUNT: number
+  scheduledAt: Date | null
   choosePublishImages: () => void
   retryMediaItem: (key: string) => Promise<void>
   removeMediaItem: (key: string) => void
@@ -79,12 +84,153 @@ beforeEach(() => {
   vi.clearAllMocks()
   taro.getCurrentInstance.mockReturnValue({ router: { params: {} } })
   taro.getStorageSync.mockReturnValue('')
+  // 话题选择（话题系统 v1）：默认空页，话题用例自行覆盖
+  contentApi.topicsPager.mockReturnValue({
+    next: () => Promise.resolve({ items: [], hasMore: false }),
+  })
 })
 
 describe('v2 发帖页', () => {
+  it('话题选择：选中话题进 topicIds 载荷；上限 10 拦截第 11 个', async () => {
+    contentApi.topicsPager.mockReturnValue({
+      next: () => Promise.resolve({
+        items: [
+          { id: 't-1', name: '校园树洞', contentCount: 5 },
+          { id: 't-2', name: '二手好物', contentCount: 5 },
+        ],
+        hasMore: false,
+      }),
+    })
+    contentApi.createContent.mockResolvedValue({ id: 'ct-topic', state: 'UNDER_REVIEW' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm & {
+      topicOptions: Array<{ id: string }>
+      selectedTopicIds: string[]
+      toggleTopic: (id: string) => void
+    }
+    await flushPromises()
+    expect(vm.topicOptions).toHaveLength(2)
+
+    vm.form.kind = 'POST'
+    vm.form.body = '带话题的正文'
+    vm.toggleTopic('t-1')
+    vm.toggleTopic('t-2')
+    await vm.handlePublish()
+    await flushPromises()
+    let payload = contentApi.createContent.mock.calls[0][0] as { topicIds?: string[] }
+    expect(payload.topicIds).toEqual(['t-1', 't-2'])
+
+    // 取消选择再提交：载荷不再带该话题（幂等键随载荷变化换新）
+    vm.toggleTopic('t-2')
+    vm.selectedTopicIds = ['t-1']
+    await vm.handlePublish()
+    await flushPromises()
+    payload = contentApi.createContent.mock.calls[1][0] as { topicIds?: string[] }
+    expect(payload.topicIds).toEqual(['t-1'])
+    wrapper.unmount()
+  })
+
+  it('# 内联联想：#前缀按名称过滤，选中改写正文并挂 topicIds，空格断词联想消失', async () => {
+    contentApi.topicsPager.mockReturnValue({
+      next: () => Promise.resolve({
+        items: [
+          { id: 't-1', name: '校园树洞', contentCount: 5 },
+          { id: 't-2', name: '二手好物', contentCount: 5 },
+        ],
+        hasMore: false,
+      }),
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm & {
+      form: { body: string }
+      selectedTopicIds: string[]
+      topicSuggest: Array<{ id: string; name: string }>
+      pickTopicSuggestion: (topic: { id: string; name: string }) => void
+    }
+    await flushPromises()
+
+    // # 前缀 → 按名称过滤
+    vm.form.body = '今天想聊 #校'
+    expect(vm.topicSuggest.map((topic) => topic.id)).toEqual(['t-1'])
+
+    // 选中 → 正文改写为“#名称 ”且 topicIds 挂载
+    vm.pickTopicSuggestion({ id: 't-1', name: '校园树洞' })
+    expect(vm.form.body).toBe('今天想聊 #校园树洞 ')
+    expect(vm.selectedTopicIds).toContain('t-1')
+
+    // 空格断词 → 联想消失
+    vm.form.body = '心情 #校 '
+    expect(vm.topicSuggest).toEqual([])
+    wrapper.unmount()
+  })
+
+  it('@ 提及联想（本地已关注版）：@前缀按 handle 过滤，选中改写正文', async () => {
+    contentApi.listFollows.mockResolvedValue({
+      items: [
+        { userId: 'u-1', handle: 'douyacai30', verification: 'NONE', followedAt: '2026-10-01T00:00:00Z' },
+        { userId: 'u-2', handle: 'jieyieng_1004', verification: 'NONE', followedAt: '2026-10-02T00:00:00Z' },
+      ],
+      hasMore: false,
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm & {
+      form: { body: string }
+      mentionSuggest: Array<{ userId: string; handle: string }>
+      pickMentionSuggestion: (user: { userId: string; handle: string }) => void
+    }
+    await flushPromises()
+
+    // @ 前缀 → 按 handle 过滤（联想为空时先触发 follows 拉取）
+    vm.form.body = '问问 @dou'
+    await flushPromises()
+    expect(vm.mentionSuggest.map((user) => user.handle)).toEqual(['douyacai30'])
+
+    // 选中 → 正文改写为“@handle ”
+    vm.pickMentionSuggestion({ userId: 'u-1', handle: 'douyacai30' })
+    expect(vm.form.body).toBe('问问 @douyacai30 ')
+    wrapper.unmount()
+  })
+
+  it('话题接口失败静默：选择行不出现，发布流程不受影响', async () => {    contentApi.topicsPager.mockReturnValue({
+      next: () => Promise.reject(new Error('topics down')),
+    })
+    contentApi.createContent.mockResolvedValue({ id: 'ct-plain', state: 'UNDER_REVIEW' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm & { topicOptions: unknown[]; state: string }
+    await flushPromises()
+    expect(vm.topicOptions).toEqual([])
+    vm.form.kind = 'POST'
+    vm.form.body = '无话题正文'
+    await vm.handlePublish()
+    await flushPromises()
+    expect(vm.state).toBe('success')
+    wrapper.unmount()
+  })
+  it('定时提交：scheduledAt 以 ISO 进 createContent 载荷；过去时刻被本地拦截', async () => {
+    contentApi.createContent.mockResolvedValue({ id: 'ct-sched', state: 'UNDER_REVIEW' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm
+    vm.form.kind = 'POST'
+    vm.form.body = '定时发布的正文'
+    const future = new Date(Date.now() + 3_600_000)
+    vm.scheduledAt = future
+    await vm.handlePublish()
+    await flushPromises()
+    const payload = contentApi.createContent.mock.calls[0][0] as { scheduledAt?: string }
+    expect(payload.scheduledAt).toBe(future.toISOString())
+
+    // 过去时刻：本地拦截，不发起请求（服务端以服务端时钟为准，这里只挡明显错误）
+    const callsBefore = contentApi.createContent.mock.calls.length
+    vm.scheduledAt = new Date(Date.now() - 60_000)
+    vm.validationText = ''
+    await vm.handlePublish()
+    expect(vm.validationText).toContain('定时时刻已过去')
+    expect(contentApi.createContent.mock.calls.length).toBe(callsBefore)
+    wrapper.unmount()
+  })
   it('storage 中有合法草稿 → 恢复并置 draftRestored，进入就绪态（loading）', async () => {
     taro.getStorageSync.mockReturnValue(JSON.stringify({
-      kind: 'QUESTION',
+      kind: 'POST',
       title: '存档标题',
       body: '存档正文',
       anonymous: true,
@@ -92,7 +238,7 @@ describe('v2 发帖页', () => {
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as PublishVm
     expect(vm.draftRestored).toBe(true)
-    expect(vm.form.kind).toBe('QUESTION')
+    expect(vm.form.kind).toBe('POST')
     expect(vm.form.body).toBe('存档正文')
     expect(vm.state).toBe('loading')
     wrapper.unmount()
@@ -146,13 +292,59 @@ describe('v2 发帖页', () => {
     wrapper.unmount()
   })
 
-  it('标题输入框按契约 maxLength=120 设上限：服务端超长直接 400，不该让人多打', async () => {
+  it('幂等键跨重试复用（论坛 P1-21）：同载荷重试同键，改了载荷换新键', async () => {
+    // 回归：弱网超时但服务端已落库时，"重试发布"换新键会被当成新命令 → 重复帖子
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as PublishVm
-    // 默认类型 POST 没有标题栏：标题只对带标题的类型开放
+
+    // 第一次失败（服务端其实可能已落库）
+    contentApi.createContent.mockRejectedValueOnce(new V2ApiError({
+      code: 'NETWORK', number: 10_000, httpStatus: 0,
+      message: '网络超时', traceId: 't', retryable: true, details: {}, envelope: false,
+    }))
+    vm.form.body = '弱网下的帖子'
+    await vm.handlePublish()
+    await flushPromises()
+    expect(vm.state).toBe('error')
+    const firstKey = (contentApi.createContent.mock.calls[0][1] as { idempotencyKey?: string })?.idempotencyKey
+    expect(firstKey).toBeTruthy()
+
+    // 同载荷重试：同一键（服务端按首次结果幂等重放，不产生第二条帖子）
+    contentApi.createContent.mockResolvedValue({
+      id: 'ct-new', kind: 'POST', state: 'PUBLISHED', visibility: 'PUBLIC', createdAt: '2026-09-19T08:00:00Z',
+    })
+    await vm.handlePublish()
+    await flushPromises()
+    expect(vm.state).toBe('success')
+    const retryKey = (contentApi.createContent.mock.calls[1][1] as { idempotencyKey?: string })?.idempotencyKey
+    expect(retryKey).toBe(firstKey)
+    wrapper.unmount()
+
+    // 改动载荷再提交 = 新命令：必须换新键
+    const second = await mountPage()
+    const vm2 = second.vm as unknown as PublishVm
+    contentApi.createContent.mockResolvedValue({
+      id: 'ct-2', kind: 'POST', state: 'PUBLISHED', visibility: 'PUBLIC', createdAt: '2026-09-19T09:00:00Z',
+    })
+    vm2.form.body = '第一版'
+    await vm2.handlePublish()
+    await flushPromises()
+    vm2.form.body = '改过的正文'
+    await vm2.handlePublish()
+    await flushPromises()
+    const keyA = (contentApi.createContent.mock.calls[2][1] as { idempotencyKey?: string })?.idempotencyKey
+    const keyB = (contentApi.createContent.mock.calls[3][1] as { idempotencyKey?: string })?.idempotencyKey
+    expect(keyA).toBeTruthy()
+    expect(keyB).not.toBe(keyA)
+    second.unmount()
+  })
+
+  it('标题输入框按契约 maxLength=120 设上限：服务端超长直接 400，不该让人多打', async () => {
+    const wrapper = await mountPage()
+    // 默认类型 POST 没有标题栏：标题只对带标题的类型开放（QUESTION/PHOTO）
     expect(wrapper.find('.v2-publish__input').exists()).toBe(false)
 
-    vm.form.kind = 'QUESTION'
+    vm_form_kind(wrapper, 'QUESTION')
     await wrapper.vm.$nextTick()
     expect(wrapper.find('.v2-publish__input').attributes('maxlength')).toBe('120')
     wrapper.unmount()
@@ -165,7 +357,6 @@ describe('v2 发帖页 · 图片类型真实上传', () => {
     const vm = wrapper.vm as unknown as PublishVm
     vm.selectKind('PHOTO')
     await wrapper.vm.$nextTick()
-
     taro.chooseMedia.mockImplementation(({ success }: { success: (result: { tempFiles: { tempFilePath: string }[] }) => void }) => {
       success({ tempFiles: [{ tempFilePath: 'tmp://a.jpg' }, { tempFilePath: 'tmp://b.png' }] })
     })
@@ -218,7 +409,7 @@ describe('v2 发帖页 · 图片类型真实上传', () => {
 
     // 再验证"移除后发布不带 mediaIds"：清空成功图后按纯文字发
     vm.removeMediaItem(vm.mediaItems[0]?.key ?? '')
-    contentApi.createContent.mockResolvedValue({ id: 'ct-text', kind: 'PHOTO', state: 'PUBLISHED', visibility: 'PUBLIC', createdAt: '2026-09-28T08:00:00Z' })
+    contentApi.createContent.mockResolvedValue({ id: 'ct-text', kind: 'POST', state: 'PUBLISHED', visibility: 'PUBLIC', createdAt: '2026-09-28T08:00:00Z' })
     await vm.handlePublish()
     await flushPromises()
     expect(vm.state).toBe('success')
@@ -253,29 +444,124 @@ describe('v2 发帖页 · 图片类型真实上传', () => {
     wrapper.unmount()
   })
 
-  it('非图片类型（POST/QUESTION）不出现媒体区，发布不带 mediaIds；切走 PHOTO 即清空未发布图片', async () => {
+  it('QUESTION keeps image attachments available because the server ContentType supports media', async () => {
     taro.chooseMedia.mockImplementation(({ success }: { success: (result: { tempFiles: { tempFilePath: string }[] }) => void }) => {
-      success({ tempFiles: [{ tempFilePath: 'tmp://c.jpg' }] })
+      success({ tempFiles: [{ tempFilePath: 'tmp://question.jpg' }] })
     })
-    mediaApi.uploadMediaFile.mockResolvedValue({ id: 'md-3' })
+    mediaApi.uploadMediaFile.mockResolvedValue({ id: 'md-question' })
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as PublishVm
 
-    vm.selectKind('PHOTO')
+    vm.selectKind('QUESTION')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.v2-publish__media').exists()).toBe(true)
     vm.choosePublishImages()
     await flushPromises()
     expect(vm.mediaItems).toHaveLength(1)
 
-    vm.selectKind('POST')
-    await wrapper.vm.$nextTick()
-    expect(wrapper.find('.v2-publish__media').exists()).toBe(false)
-    expect(vm.mediaItems).toHaveLength(0)
-
-    vm.form.body = '纯文字'
-    contentApi.createContent.mockResolvedValue({ id: 'ct-post', kind: 'POST', state: 'PUBLISHED', visibility: 'PUBLIC', createdAt: '2026-09-28T08:00:00Z' })
+    vm.form.body = '带图提问'
+    contentApi.createContent.mockResolvedValue({ id: 'ct-question-media', kind: 'QUESTION', state: 'PUBLISHED', visibility: 'PUBLIC', createdAt: '2026-10-01T08:00:00Z' })
     await vm.handlePublish()
     await flushPromises()
-    expect(contentApi.createContent.mock.calls[0][0]).not.toHaveProperty('mediaIds')
+    expect(vm.state).toBe('success')
+    expect(contentApi.createContent.mock.calls[0][0]).toMatchObject({ kind: 'QUESTION', mediaIds: ['md-question'] })
     wrapper.unmount()
   })
+  it('POST keeps image attachments available because the server ContentType supports media', async () => {
+    taro.chooseMedia.mockImplementation(({ success }: { success: (result: { tempFiles: { tempFilePath: string }[] }) => void }) => {
+      success({ tempFiles: [{ tempFilePath: 'tmp://post.jpg' }] })
+    })
+    mediaApi.uploadMediaFile.mockResolvedValue({ id: 'md-post' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm
+
+    expect(wrapper.find('.v2-publish__media').exists()).toBe(true)
+    vm.choosePublishImages()
+    await flushPromises()
+    expect(vm.mediaItems).toHaveLength(1)
+
+    vm.form.body = '带图帖子'
+    contentApi.createContent.mockResolvedValue({ id: 'ct-post-media', kind: 'POST', state: 'PUBLISHED', visibility: 'PUBLIC', createdAt: '2026-10-01T08:00:00Z' })
+    await vm.handlePublish()
+    await flushPromises()
+    expect(vm.state).toBe('success')
+    expect(contentApi.createContent.mock.calls[0][0]).toMatchObject({ kind: 'POST', mediaIds: ['md-post'] })
+    wrapper.unmount()
+  })
+
+  it('投票发布：POLL 类型带 pollOptions（去空白后 2~4 项）进载荷；重复项本地拦截', async () => {
+    contentApi.createContent.mockResolvedValue({ id: 'ct-poll', kind: 'POLL', state: 'UNDER_REVIEW' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm & {
+      pollOptionInputs: string[]
+      addPollOption: () => void
+      removePollOption: (index: number) => void
+    }
+    vm.form.kind = 'POLL'
+    vm.form.body = '夜宵吃啥'
+    // 默认 2 个空输入：填入后提交
+    vm.pollOptionInputs = [' 麻辣烫 ', '烧烤']
+    await vm.handlePublish()
+    await flushPromises()
+    expect(contentApi.createContent.mock.calls[0][0]).toMatchObject({
+      kind: 'POLL',
+      pollOptions: ['麻辣烫', '烧烤'],
+    })
+    wrapper.unmount()
+
+    // 重复项：本地拦截不发请求（同 it 内先清第一段的调用历史再断言）
+    contentApi.createContent.mockClear()
+    const dup = await mountPage()
+    const dupVm = dup.vm as unknown as PublishVm & { pollOptionInputs: string[]; state: string }
+    dupVm.form.kind = 'POLL'
+    dupVm.form.body = '重复项'
+    dupVm.pollOptionInputs = ['奶茶', '奶茶']
+    await dupVm.handlePublish()
+    await flushPromises()
+    expect(dupVm.state).toBe('error')
+    expect(contentApi.createContent).not.toHaveBeenCalled()
+    dup.unmount()
+
+    // 上限 4：第 5 个加不进去
+    const capped = await mountPage()
+    const cappedVm = capped.vm as unknown as PublishVm & { pollOptionInputs: string[]; addPollOption: () => void }
+    cappedVm.pollOptionInputs = ['一', '二', '三', '四']
+    cappedVm.addPollOption()
+    expect(cappedVm.pollOptionInputs).toHaveLength(4)
+    capped.unmount()
+  })
+
+  it('串文续写：路由参数 threadRootId 进载荷（串文 v1）；切走 POST 退出续写模式', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { threadRootId: 'ct-root-1' } } })
+    contentApi.createContent.mockResolvedValue({ id: 'ct-thread', kind: 'POST', state: 'UNDER_REVIEW' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm & {
+      threadRootId: string
+      state: string
+      selectKind: (kind: string) => void
+      pollOptionInputs: string[]
+    }
+    vm.form.kind = 'POST'
+    vm.form.body = '串的第二段'
+    await vm.handlePublish()
+    await flushPromises()
+    expect(contentApi.createContent.mock.calls[0][0]).toMatchObject({
+      kind: 'POST',
+      threadRootId: 'ct-root-1',
+    })
+    expect(vm.state).toBe('success')
+
+    // 切到非 POST 类型即退出续写模式：threadRootId 清空，载荷不再携带
+    contentApi.createContent.mockClear()
+    vm.selectKind('POLL')
+    expect(vm.threadRootId).toBe('')
+    vm.pollOptionInputs = ['甲', '乙']
+    vm.form.body = '投票不该出现在串里'
+    await vm.handlePublish()
+    await flushPromises()
+    const payload = contentApi.createContent.mock.calls[0][0] as { threadRootId?: string }
+    expect(payload.threadRootId).toBeUndefined()
+    wrapper.unmount()
+  })
+
 })

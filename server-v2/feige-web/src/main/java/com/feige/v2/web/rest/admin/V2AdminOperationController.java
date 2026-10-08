@@ -1,11 +1,18 @@
 package com.feige.v2.web.rest.admin;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.List;
 
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.platform.media.MediaApplicationService;
+import com.feige.v2.platform.media.MediaObject;
 import com.feige.v2.platform.operation.ActivityApplicationService;
 import com.feige.v2.platform.operation.Activity;
 import com.feige.v2.platform.operation.AdminAuditService;
@@ -19,9 +26,13 @@ import com.feige.v2.platform.operation.OperationApplicationService;
 import com.feige.v2.platform.operation.PageModel;
 import com.feige.v2.platform.operation.PagePublisher;
 import com.feige.v2.platform.port.AdminExportJobRepository.ExportJob;
+import com.feige.v2.platform.port.BlobStorageGateway;
 import com.feige.v2.web.error.TraceIdFilter;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
+import com.feige.v2.identity.port.AuditTrailPort;
+import com.feige.v2.identity.port.IdempotentRequestLog;
 import com.feige.v2.web.rest.V2Wire;
+import com.feige.v2.platform.lowcode.LowcodeSchemaPrecheck;
 import com.feige.v2.web.security.V2Requests;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -35,6 +46,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -56,11 +68,15 @@ public class V2AdminOperationController {
     private final ActivityApplicationService activities;
     private final AdminAuditService adminAudit;
     private final AdminExportJobWorker exportJobs;
+    private final IdempotentRequestLog idempotency;
+    private final MediaApplicationService mediaLibrary;
+    private final AuditTrailPort auditTrail;
 
     public V2AdminOperationController(OperationApplicationService operations, PagePublisher pages,
                                       AdminQueryService adminQueries, BoardApplicationService boards,
                                       ActivityApplicationService activities, AdminAuditService adminAudit,
-                                      AdminExportJobWorker exportJobs) {
+                                      AdminExportJobWorker exportJobs, IdempotentRequestLog idempotency,
+                                      MediaApplicationService mediaLibrary, AuditTrailPort auditTrail) {
         this.operations = operations;
         this.pages = pages;
         this.adminQueries = adminQueries;
@@ -68,6 +84,9 @@ public class V2AdminOperationController {
         this.activities = activities;
         this.adminAudit = adminAudit;
         this.exportJobs = exportJobs;
+        this.idempotency = idempotency;
+        this.mediaLibrary = mediaLibrary;
+        this.auditTrail = auditTrail;
     }
 
     // ------------------------------------------------------------------ 公告
@@ -131,11 +150,35 @@ public class V2AdminOperationController {
         if (body.expectedVersion() == null) {
             throw ErrorCode.VALIDATION_FAILED.of("页面发布必须携带模板乐观锁版本 expectedVersion");
         }
-        return switch (body.action()) {
-            case PUBLISH -> toView(pages.publish(admin, body.pageId(), body.targetVersion(), body.expectedVersion()));
-            case ROLLBACK -> toView(pages.rollback(admin, body.pageId(), body.targetVersion(), body.expectedVersion()));
+        // v3 页面红线预检（PUBLISH 与 ROLLBACK 都过：不允许旧修订带着危险内容回线上）；
+        // 带 schemaVersion 的内容才校验，存量 v2 block 模型由既有管道负责（见 LowcodeSchemaPrecheck）。
+        String schema = pages.revisionSchema(admin, body.pageId(), body.targetVersion());
+        if (LowcodeSchemaPrecheck.declaresSchemaVersion(schema)) {
+            LowcodeSchemaPrecheck.requireV3Safe(schema);
+        }
+        // 领域成功后写审计（与 OFFLINE 同一纪律）：releaseId/revision 进 afterSummary，
+        // 审计可定位操作者、页面、版本与结果（工程手册 §7.2 第 6 步 / §7.5 验收）。
+        PageModel.Release released = switch (body.action()) {
+            case PUBLISH -> pages.publish(admin, body.pageId(), body.targetVersion(), body.expectedVersion());
+            case ROLLBACK -> pages.rollback(admin, body.pageId(), body.targetVersion(), body.expectedVersion());
             case OFFLINE -> throw new IllegalStateException("OFFLINE 已在上方分支处理");
         };
+        adminAudit.record(admin, body.action() == PageReleaseRequest.PageAction.ROLLBACK
+                ? AdminAuditService.SensitiveAction.PAGE_ROLLBACK
+                : AdminAuditService.SensitiveAction.PAGE_PUBLISH, "page_template",
+                body.pageId(), auditReason(body), null,
+                "revision=" + body.targetVersion(),
+                "state=" + released.state() + " release=" + released.id().value()
+                        + " revision=" + released.revision(),
+                V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+        return toView(released);
+    }
+
+    private static String auditReason(PageReleaseRequest body) {
+        if (body.reason() != null && !body.reason().isBlank()) {
+            return body.reason();
+        }
+        return body.action() == PageReleaseRequest.PageAction.ROLLBACK ? "页面回滚到修订 " + body.targetVersion() : "页面发布修订 " + body.targetVersion();
     }
 
     public record PageReleaseRequest(@NotNull PublicId pageId, PageAction action, Integer targetVersion,
@@ -168,10 +211,29 @@ public class V2AdminOperationController {
     public PageDraftView createPageDraft(@RequestBody @Valid PageDraftCreateRequest body,
                                          HttpServletRequest request) {
         ActiveTenant admin = V2AdminRequests.administrator(request);
-        requireIdempotencyKey(request);
+        IdempotencyKey key = requireIdempotencyKey(request);
         requireSchemaWithinLimit(body.schema());
-        PagePublisher.DraftSnapshot snapshot = pages.createDraft(admin, body.slug(), body.name(), body.schema());
-        return toDraftView(snapshot, "DRAFT");
+        // v3 内容在草稿创建时即 fail-fast（含 slug==pageKey 一致性，见 LowcodeSchemaPrecheck.requireV3Safe 重载）；
+        // 存量 v2 block 模型不带 schemaVersion，仍由发布闸门负责。
+        if (LowcodeSchemaPrecheck.declaresSchemaVersion(body.schema())) {
+            LowcodeSchemaPrecheck.requireV3Safe(body.schema(), body.slug());
+        }
+        String scopedKey = scopedKey(admin, "pages.createDraft", key);
+        String fingerprint = fingerprint("create", body.slug(), body.name(), body.schema());
+        PageDraftView replay = replayDraftIfPresent(admin, scopedKey, fingerprint);
+        if (replay != null) {
+            return replay;
+        }
+        reserveOrReject(scopedKey, fingerprint);
+        try {
+            PagePublisher.DraftSnapshot snapshot = pages.createDraft(admin, body.slug(), body.name(), body.schema());
+            PageDraftView result = toDraftView(snapshot, "DRAFT");
+            idempotency.complete(scopedKey, fingerprint, snapshot.template().id().value(), Instant.now());
+            return result;
+        } catch (RuntimeException ex) {
+            idempotency.abandon(scopedKey);
+            throw ex;
+        }
     }
 
     /**
@@ -185,14 +247,35 @@ public class V2AdminOperationController {
     public PageDraftView appendPageDraft(@PathVariable String pageId, @RequestBody @Valid PageDraftAppendRequest body,
                                          HttpServletRequest request) {
         ActiveTenant admin = V2AdminRequests.administrator(request);
-        requireIdempotencyKey(request);
+        IdempotencyKey key = requireIdempotencyKey(request);
         if (body.expectedVersion() == null) {
             throw ErrorCode.VALIDATION_FAILED.of("追加草稿必须携带模板乐观锁版本 expectedVersion");
         }
         requireSchemaWithinLimit(body.schema());
-        PagePublisher.DraftSnapshot snapshot = pages.appendDraft(admin, requireId(pageId), body.schema(),
-                body.expectedVersion());
-        return toDraftView(snapshot, "DRAFT");
+        PublicId templateId = requireId(pageId);
+        // 与 createDraft 同一口径：v3 修订落库前即 fail-fast。slug 取自模板头（append 的目标必有修订），
+        // 不让 slug≠pageKey 的修订进入 append-only 版本线。
+        if (LowcodeSchemaPrecheck.declaresSchemaVersion(body.schema())) {
+            LowcodeSchemaPrecheck.requireV3Safe(body.schema(),
+                    pages.headDraft(admin, templateId).template().slug());
+        }
+        String scopedKey = scopedKey(admin, "pages.appendDraft:" + templateId.value(), key);
+        String fingerprint = fingerprint("append", templateId.value(), body.schema(), String.valueOf(body.expectedVersion()));
+        PageDraftView replay = replayDraftIfPresent(admin, scopedKey, fingerprint);
+        if (replay != null) {
+            return replay;
+        }
+        reserveOrReject(scopedKey, fingerprint);
+        try {
+            PagePublisher.DraftSnapshot snapshot = pages.appendDraft(admin, templateId, body.schema(),
+                    body.expectedVersion());
+            PageDraftView result = toDraftView(snapshot, "DRAFT");
+            idempotency.complete(scopedKey, fingerprint, snapshot.template().id().value(), Instant.now());
+            return result;
+        } catch (RuntimeException ex) {
+            idempotency.abandon(scopedKey);
+            throw ex;
+        }
     }
 
     /**
@@ -203,6 +286,117 @@ public class V2AdminOperationController {
         ActiveTenant admin = V2AdminRequests.administrator(request);
         PagePublisher.DraftSnapshot snapshot = pages.headDraft(admin, requireId(pageId));
         return toDraftView(snapshot, "DRAFT");
+    }
+
+    /**
+     * 草稿修订线（契约 {@code GET /api/v2/admin/pages/{pageId}/revisions}）：
+     * append-only 修订的元数据（不含 schema 大字段），最新在前，上限 100。
+     */
+    @GetMapping("/pages/{pageId}/revisions")
+    public List<PageRevisionSummaryView> listPageRevisions(@PathVariable String pageId, HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        return pages.revisionSummaries(admin, requireId(pageId), 100).stream()
+                .map(item -> new PageRevisionSummaryView(item.revision(), item.createdAt(), item.createdBy().value()))
+                .toList();
+    }
+
+    public record PageRevisionSummaryView(int revision, Instant createdAt, String createdBy) {
+    }
+
+    /**
+     * 读取指定草稿修订（契约 {@code GET /api/v2/admin/pages/{pageId}/revisions/{revision}}）：
+     * schema 全文 + 当前模板头乐观锁版本（编辑器载回历史修订后追加新修订时回填 expectedVersion）。
+     * 修订不存在 404；没有修订线的页面 404。
+     */
+    @GetMapping("/pages/{pageId}/revisions/{revision}")
+    public PageDraftView getPageRevision(@PathVariable String pageId, @PathVariable int revision,
+                                         HttpServletRequest request) {
+        if (revision < 1) {
+            throw ErrorCode.VALIDATION_FAILED.of("revision 从 1 开始");
+        }
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        PublicId templateId = requireId(pageId);
+        PagePublisher.DraftSnapshot head = pages.headDraft(admin, templateId);
+        String schema = pages.revisionSchema(admin, templateId, revision);
+        return new PageDraftView(pageId, revision,
+                AdminStateVocabulary.requireEmitted("PageDraft.state", "DRAFT", templateId),
+                schema, head.template().version(), head.template().updatedAt());
+    }
+
+    /**
+     * 管理端素材库（契约 {@code GET /api/v2/admin/media}）：本租户内审核通过（APPROVED）、
+     * 未隔离、未删除的媒体元数据（游标分页，id 升序）。供低代码编辑器素材选择等场景；
+     * 只出元数据、不含存储定位字段（object_key），内容读取一律走短时效签名 URL 授权。
+     */
+    @GetMapping("/media")
+    public AdminMediaPageView listAdminMedia(@RequestParam(required = false) String cursor,
+                                             @RequestParam(defaultValue = "20") int limit,
+                                             HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        if (limit < 1 || limit > 100) {
+            throw ErrorCode.VALIDATION_FAILED.of("limit 必须在 1~100");
+        }
+        PublicId cursorId = null;
+        if (cursor != null && !cursor.isBlank()) {
+            cursorId = requireId(cursor);
+        }
+        CursorPage<MediaObject> page = mediaLibrary.approvedLibrary(admin, cursorId, limit);
+        List<AdminMediaSummaryView> items = page.items().stream()
+                .map(object -> new AdminMediaSummaryView(object.id().value(), object.mimeType(),
+                        object.byteSize(), object.createdAt()))
+                .toList();
+        return new AdminMediaPageView(items, page.nextCursor(), page.hasMore());
+    }
+
+    public record AdminMediaSummaryView(String id, String mimeType, long sizeBytes, Instant createdAt) {
+    }
+
+    public record AdminMediaPageView(List<AdminMediaSummaryView> items, String nextCursor, boolean hasMore) {
+    }
+
+    /**
+     * 管理端素材预览签名地址（契约 {@code GET /api/v2/admin/media/{mediaId}/download-url}）：
+     * 仅 APPROVED 且未隔离未删除的本租户媒体可签；供低代码编辑器素材预览。
+     * 学生端属主/内容可见性授权语义不变。
+     */
+    @GetMapping("/media/{mediaId}/download-url")
+    public AdminMediaDownloadUrlView adminMediaDownloadUrl(@PathVariable String mediaId, HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        BlobStorageGateway.SignedUrl signed = mediaLibrary.issueAdminPreviewUrl(admin, requireId(mediaId));
+        return new AdminMediaDownloadUrlView(mediaId, signed.url(), signed.expiresAt());
+    }
+
+    public record AdminMediaDownloadUrlView(String mediaId, String url, Instant expiresAt) {
+    }
+
+    /**
+     * 管理端审核预览签名地址（契约 {@code GET /api/v2/admin/media/{mediaId}/audit-url}）：
+     * 不限 APPROVED——待审/已拒/隔离的媒体在审核语境下可看（产品 2026-10-08 拍板）。
+     * 每次签发写 {@code operation_audit}（动作码 {@code media.audit-preview}，含媒体当时审核态）——
+     * "管理员看了未过审的学生媒体"是高敏感动作，必须留痕；已删除（回收流程中）仍 404/409。
+     */
+    @GetMapping("/media/{mediaId}/audit-url")
+    public AdminMediaAuditUrlView adminMediaAuditUrl(@PathVariable String mediaId, HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        PublicId id = requireId(mediaId);
+        Instant now = Instant.now();
+        String traceId = TraceIdFilter.of(request);
+        try {
+            MediaApplicationService.AuditPreview preview = mediaLibrary.issueAdminAuditUrl(admin, id);
+            auditTrail.allow(admin, "media.audit-preview", "media", mediaId,
+                    "moderationState=" + preview.moderationState(), now, traceId);
+            return new AdminMediaAuditUrlView(mediaId, preview.signed().url(), preview.signed().expiresAt(),
+                    AdminStateVocabulary.requireEmitted("AdminMediaAuditUrl.moderationState",
+                            preview.moderationState(), id));
+        } catch (V2Exception ex) {
+            // 拒绝也必须审计（AuditTrailPort 契约）：未授权/已删除的审核预览尝试是攻击面探测信号
+            auditTrail.deny(admin, "media.audit-preview", "media", mediaId,
+                    ex.errorCode().name(), now, traceId);
+            throw ex;
+        }
+    }
+
+    public record AdminMediaAuditUrlView(String mediaId, String url, Instant expiresAt, String moderationState) {
     }
 
     public record PageDraftCreateRequest(@NotBlank @Size(max = 64) String slug,
@@ -445,10 +639,59 @@ public class V2AdminOperationController {
      * 追加修订尤其不是幂等动作——一次超时重试没有键的约束就会变成两个修订。
      * 缺头 400 让客户端显式带上重试意识，而不是收下之后既不去重也不告知。
      */
-    private static void requireIdempotencyKey(HttpServletRequest request) {
+    private static IdempotencyKey requireIdempotencyKey(HttpServletRequest request) {
         IdempotencyKey key = V2Requests.idempotencyKey(request);
         if (key == null) {
             throw ErrorCode.VALIDATION_FAILED.of("页面草稿写操作必须携带 Idempotency-Key 头");
+        }
+        return key;
+    }
+
+    private String scopedKey(ActiveTenant admin, String action, IdempotencyKey key) {
+        return key.scopedTo(admin.tenantId() + ":" + admin.actorId().value(), action);
+    }
+
+    private void reserveOrReject(String scopedKey, String fingerprint) {
+        if (!idempotency.tryReserve(scopedKey, fingerprint, Instant.now())) {
+            IdempotentRequestLog.RecordedResult existing = idempotency.find(scopedKey).orElse(null);
+            if (existing != null && !existing.requestFingerprint().equals(fingerprint)) {
+                throw ErrorCode.IDEMPOTENT_KEY_REUSED.of("幂等键被不同请求体复用");
+            }
+            throw ErrorCode.IDEMPOTENT_REPLAY.of("同一幂等键的页面草稿请求正在处理，请稍后重试");
+        }
+    }
+
+    private PageDraftView replayDraftIfPresent(ActiveTenant admin, String scopedKey, String fingerprint) {
+        IdempotentRequestLog.RecordedResult existing = idempotency.find(scopedKey).orElse(null);
+        if (existing == null) {
+            return null;
+        }
+        if (!existing.requestFingerprint().equals(fingerprint)) {
+            throw ErrorCode.IDEMPOTENT_KEY_REUSED.of("幂等键被不同请求体复用");
+        }
+        if (existing.resultRef() == null) {
+            throw ErrorCode.IDEMPOTENT_REPLAY.of("同一幂等键的页面草稿请求正在处理，请稍后重试");
+        }
+        PagePublisher.DraftSnapshot snapshot = pages.headDraft(admin, requireId(existing.resultRef()));
+        return toDraftView(snapshot, "DRAFT");
+    }
+
+    private static String fingerprint(String... parts) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            StringBuilder canonical = new StringBuilder();
+            for (String part : parts) {
+                String value = part == null ? "" : part;
+                canonical.append(value.length()).append(":").append(value);
+            }
+            byte[] hash = digest.digest(canonical.toString().getBytes(StandardCharsets.UTF_8));
+            StringBuilder result = new StringBuilder(hash.length * 2);
+            for (byte value : hash) {
+                result.append(String.format(java.util.Locale.ROOT, "%02x", value));
+            }
+            return result.toString();
+        } catch (NoSuchAlgorithmException ex) {
+            throw ErrorCode.INTERNAL_ERROR.of("SHA-256 不可用", ex);
         }
     }
 

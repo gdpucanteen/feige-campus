@@ -495,6 +495,10 @@ export const RATING_STATE_DOMAIN: readonly AdminSchemas['AdminRatingState'][] = 
 ]
 
 /** 两台状态机共用一列：并集，按 bizType 收窄才有意义（值合法但属于另一台机器时就是空集）。 */
+// 二手商品审核队列（V43）的筛选值域抄本：DRAFT 保留枚举但无入口，不在筛选域
+export const SECONDHAND_LISTING_STATE_DOMAIN: readonly AdminSchemas['AdminSecondhandListingState'][] = [
+  'REVIEWING', 'ON_SALE', 'LOCKED', 'SOLD', 'REMOVED', 'REJECTED',
+]
 export const ORDER_STATE_DOMAIN: readonly AdminSchemas['AdminOrderState'][] = [
   'CREATED', 'RESERVED', 'PAID', 'SHIPPED', 'COMPLETED', 'CANCELLED', 'CLOSED',
   'UNPAID', 'ACCEPTED', 'PICKED_UP', 'DELIVERED_AWAITING_CONFIRMATION',
@@ -535,7 +539,14 @@ export const AUDIT_FILTER_STATE_DOMAIN: readonly AdminSchemas['AdminAuditFilterS
  *（契约改值 ⇒ `check:ts` 红）＋用户页的 option 整排相等断言。
  */
 export const VERIFICATION_STATUS_DOMAIN: readonly AdminSchemas['VerificationStatus'][] = [
-  'UNVERIFIED', 'PENDING', 'VERIFIED', 'REJECTED', 'EXPIRED', 'REVOKED',
+    'UNVERIFIED', 'PENDING', 'VERIFIED', 'REJECTED', 'EXPIRED', 'REVOKED',
+]
+
+/** 骑手生命周期派生态（契约 AdminRiderState；骑手列表下拉与状态标签的定义域抄本）。 */
+export const RIDER_STATE_DOMAIN: readonly AdminSchemas['AdminRiderState'][] = [
+    'PENDING',
+    'ACTIVE',
+    'SUSPENDED',
 ]
 
 /* ------------------------------------------------------------------ 跑腿工作台（V4 第二批） */

@@ -12,6 +12,8 @@ import com.feige.v2.commerce.application.TradeApplicationService;
 import com.feige.v2.commerce.config.CommercePolicy;
 import com.feige.v2.commerce.domain.trade.SecondhandOrder;
 import com.feige.v2.commerce.fakes.CommerceFakes;
+import com.feige.v2.commerce.port.StudentVerificationSnapshotPort;
+import com.feige.v2.contracts.access.VerificationStatus;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.contracts.tenant.ActorRole;
@@ -47,6 +49,8 @@ class TradeApplicationServiceTransactionBoundaryTest {
     private final CommerceFakes.Audit audit = new CommerceFakes.Audit();
     private final CommerceFakes.Identifiers identifiers = new CommerceFakes.Identifiers();
     private final RecordingUnitOfWork unitOfWork = new RecordingUnitOfWork();
+    private final StudentVerificationSnapshotPort verifications = (accountId, tenantId) ->
+            new StudentVerificationSnapshotPort.Snapshot(VerificationStatus.VERIFIED, tenantId, true);
 
     private final PublicId buyerId = PublicId.random();
     private final PublicId sellerId = PublicId.random();
@@ -61,8 +65,28 @@ class TradeApplicationServiceTransactionBoundaryTest {
             PublicId.random());
 
     private final TradeApplicationService service = new TradeApplicationService(orders, reservations, settlements,
-            payments, notifications, idempotency, events, audit, identifiers, time, policy, unitOfWork);
+            payments, notifications, idempotency, events, audit, identifiers, time, policy, unitOfWork, verifications);
 
+    @Test
+    @DisplayName("未认证买家下单被拒绝且不创建订单或预占库存")
+    void unverifiedBuyerCannotPlaceOrder() {
+        reservations.stock(listingId, 1);
+        TradeApplicationService unverified = new TradeApplicationService(orders, reservations, settlements,
+                payments, notifications, idempotency, events, audit, identifiers, time, policy, unitOfWork,
+                (accountId, tenantId) -> new StudentVerificationSnapshotPort.Snapshot(
+                        VerificationStatus.UNVERIFIED, null, true));
+
+        Throwable thrown = catchThrowable(() -> unverified.placeOrder(new TradeApplicationService.PlaceSecondhandOrder(
+                        TENANT, listingId, sellerId, buyerId, "未认证商品", PRICE, 1, "t-unverified"),
+                tenant(buyerId, ActorRole.STUDENT), IdempotencyKey.of("tx-unverified")));
+
+        assertThat(thrown).isInstanceOf(com.feige.v2.kernel.error.V2Exception.class);
+        assertThat(((com.feige.v2.kernel.error.V2Exception) thrown).errorCode())
+                .isEqualTo(com.feige.v2.kernel.error.ErrorCode.STUDENT_VERIFICATION_REQUIRED);
+        assertThat(orders.findById(listingId)).isEmpty();
+        assertThat(reservations.available(listingId)).isEqualTo(1);
+        assertThat(unitOfWork.entered.get()).isZero();
+    }
     @Test
     @DisplayName("全部写用例（下单/支付消费/履约/退款/仲裁/放款/取消/关闭/改价/超时）都在显式事务内执行")
     void everyWriteUseCaseRunsInsideExplicitTransaction() {

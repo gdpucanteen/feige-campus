@@ -90,6 +90,12 @@ jobs:
         run: node scripts/v2/check-v2-migrations.mjs
       - name: V2 迁移门禁的判别力自证
         run: node scripts/v2/check-v2-migrations.mjs --self-test
+      # 门禁接线对账（fullaudit-20261006 D-FA-091）：新门禁没被任何 job 调用、--selftest 是空旗标
+      # 这类回归，只有把它接进 CI 才有机器兜底——脚本自己登记的豁免随本条的接入而失效。
+      - name: 门禁接线对账（每个登记的门禁都被某个 job 真实调用）
+        run: node scripts/v2/check-gate-runtime.mjs --json
+      - name: 门禁接线对账自身的判别力自证
+        run: node scripts/v2/check-gate-runtime.mjs --selftest
       - name: 性能基线表逐格核对（表是从 JSON 手抄的，手抄就要有人对着抄）
         run: node scripts/v2/check-baseline-table.mjs
       - name: Performance baseline gate self-test
@@ -201,6 +207,12 @@ jobs:
     name: V2 集成门禁（真实 MySQL / RabbitMQ / Redis）
     runs-on: [self-hosted, linux, docker]
     needs: v2-backend-unit
+    # 自托管 Runner 的集成泳道全局串行（fullaudit-20261006 D-FA-092）：按 ref 分组的
+    # workflow 级并发会让 main 与 PR 的两套 Testcontainers 在同一台 Docker 宿主上互踩
+    # （ENV-004 实测 78 次连接拒绝、7 张假红卡）。集成轮不取消、只排队。
+    concurrency:
+      group: ci-v2-integration
+      cancel-in-progress: false
     defaults:
       run:
         working-directory: server-v2

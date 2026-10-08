@@ -8,6 +8,10 @@ import java.util.Optional;
 import java.util.function.Function;
 
 import com.feige.v2.commerce.config.CommercePolicy;
+import com.feige.v2.commerce.domain.policy.SecondhandFeeCalculator;
+import com.feige.v2.commerce.domain.policy.SecondhandFeeBreakdown;
+import com.feige.v2.commerce.domain.policy.SecondhandFeeSnapshot;
+import com.feige.v2.commerce.domain.policy.SecondhandGlobalSettings;
 import com.feige.v2.commerce.domain.support.ArbitrationCase;
 import com.feige.v2.commerce.domain.support.Invariant;
 import com.feige.v2.commerce.domain.support.OrderTimeoutPolicy;
@@ -26,7 +30,11 @@ import com.feige.v2.commerce.port.OrderNumberGenerator;
 import com.feige.v2.commerce.port.PaymentQueryPort;
 import com.feige.v2.commerce.port.ReservationRepository;
 import com.feige.v2.commerce.port.SecondhandOrderRepository;
+import com.feige.v2.commerce.port.SecondhandFeeSnapshotRepository;
+import com.feige.v2.commerce.port.SecondhandGlobalSettingRepository;
+import com.feige.v2.commerce.port.SecondhandMembershipEntitlementRepository;
 import com.feige.v2.commerce.port.SettlementCommandPort;
+import com.feige.v2.commerce.port.StudentVerificationSnapshotPort;
 import com.feige.v2.contracts.event.DomainEventEnvelope;
 import com.feige.v2.contracts.event.EventKind;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
@@ -89,6 +97,10 @@ public class TradeApplicationService {
     private final TimeProvider time;
     private final CommercePolicy policy;
     private final UnitOfWork unitOfWork;
+    private final StudentVerificationSnapshotPort verifications;
+    private final SecondhandGlobalSettingRepository secondhandSettings;
+    private final SecondhandMembershipEntitlementRepository memberships;
+    private final SecondhandFeeSnapshotRepository feeSnapshots;
 
     public TradeApplicationService(SecondhandOrderRepository orders,
                                    ReservationRepository reservations,
@@ -102,6 +114,46 @@ public class TradeApplicationService {
                                    TimeProvider time,
                                    CommercePolicy policy,
                                    UnitOfWork unitOfWork) {
+        this(orders, reservations, settlements, payments, notifications, idempotency, events, audit, identifiers,
+                time, policy, unitOfWork,
+                (accountId, tenantId) -> new StudentVerificationSnapshotPort.Snapshot(
+                        com.feige.v2.contracts.access.VerificationStatus.VERIFIED, tenantId, true),
+                null, null, null);
+    }
+
+    public TradeApplicationService(SecondhandOrderRepository orders,
+                                   ReservationRepository reservations,
+                                   SettlementCommandPort settlements,
+                                   PaymentQueryPort payments,
+                                   NotificationPort notifications,
+                                   IdempotentCommandRepository idempotency,
+                                   DomainEventPublisher events,
+                                   AuditTrailPort audit,
+                                   OrderNumberGenerator identifiers,
+                                   TimeProvider time,
+                                   CommercePolicy policy,
+                                   UnitOfWork unitOfWork,
+                                   StudentVerificationSnapshotPort verifications) {
+        this(orders, reservations, settlements, payments, notifications, idempotency, events, audit, identifiers,
+                time, policy, unitOfWork, verifications, null, null, null);
+    }
+
+    public TradeApplicationService(SecondhandOrderRepository orders,
+                                   ReservationRepository reservations,
+                                   SettlementCommandPort settlements,
+                                   PaymentQueryPort payments,
+                                   NotificationPort notifications,
+                                   IdempotentCommandRepository idempotency,
+                                   DomainEventPublisher events,
+                                   AuditTrailPort audit,
+                                   OrderNumberGenerator identifiers,
+                                   TimeProvider time,
+                                   CommercePolicy policy,
+                                   UnitOfWork unitOfWork,
+                                   StudentVerificationSnapshotPort verifications,
+                                   SecondhandGlobalSettingRepository secondhandSettings,
+                                   SecondhandMembershipEntitlementRepository memberships,
+                                   SecondhandFeeSnapshotRepository feeSnapshots) {
         this.orders = Objects.requireNonNull(orders, "orders");
         this.reservations = Objects.requireNonNull(reservations, "reservations");
         this.settlements = Objects.requireNonNull(settlements, "settlements");
@@ -114,6 +166,14 @@ public class TradeApplicationService {
         this.time = Objects.requireNonNull(time, "time");
         this.policy = Objects.requireNonNull(policy, "policy");
         this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
+        this.verifications = Objects.requireNonNull(verifications, "verifications");
+        if ((secondhandSettings == null) != (memberships == null)
+                || (memberships == null) != (feeSnapshots == null)) {
+            throw new IllegalArgumentException("???????????????????");
+        }
+        this.secondhandSettings = secondhandSettings;
+        this.memberships = memberships;
+        this.feeSnapshots = feeSnapshots;
     }
 
     // ------------------------------------------------------------------ 命令与查询入参
@@ -225,6 +285,21 @@ public class TradeApplicationService {
     // ------------------------------------------------------------------ 下单与支付
 
     /** 下单：生成订单 → 预占库存 → 条件迁移到 RESERVED，全程受幂等键保护。 */
+    private void requireCertifiedBuyer(ActiveTenant actor) {
+        StudentVerificationSnapshotPort.Snapshot snapshot = verifications.snapshot(actor.actorId(), actor.tenantId());
+        if (snapshot.certifiedAt(actor.tenantId())) {
+            return;
+        }
+        ErrorCode code = switch (snapshot.status()) {
+            case PENDING -> ErrorCode.STUDENT_VERIFICATION_PENDING;
+            case REJECTED -> ErrorCode.STUDENT_VERIFICATION_REJECTED;
+            case EXPIRED -> ErrorCode.STUDENT_VERIFICATION_EXPIRED;
+            case REVOKED -> ErrorCode.STUDENT_VERIFICATION_REVOKED;
+            default -> ErrorCode.STUDENT_VERIFICATION_REQUIRED;
+        };
+        throw code.of("student verification required before buying secondhand item: " + snapshot.status());
+    }
+
     public SecondhandOrder placeOrder(PlaceSecondhandOrder command, ActiveTenant actor, IdempotencyKey idempotencyKey) {
         Objects.requireNonNull(command, "command");
         Objects.requireNonNull(actor, "actor");
@@ -235,6 +310,7 @@ public class TradeApplicationService {
         Invariant.check(command.quantity() > 0, ErrorCode.VALIDATION_FAILED, "购买数量必须为正");
         Invariant.check(command.price() != null && !command.price().isNegative(),
                 ErrorCode.VALIDATION_FAILED, "下单金额非法");
+        requireCertifiedBuyer(actor);
 
         return unitOfWork.inTransaction(() -> placeOrderInTx(command, actor, idempotencyKey));
     }
@@ -255,9 +331,11 @@ public class TradeApplicationService {
                         command.tenantId(), ACTION_PLACE, orderId, now, null)),
                 ErrorCode.CONFLICT, "下单请求正在处理中，请以同一幂等键重试");
 
+        SecondhandFeeBreakdown fees = calculateFees(command, now);
         SecondhandOrder created = SecondhandOrder.open(new SecondhandOrder.NewOrder(orderId, command.tenantId(),
                 identifiers.nextOrderNo(command.tenantId(), OrderNumberGenerator.Channel.SECONDHAND, now),
-                command.listingId(), command.sellerId(), command.buyerId(), command.itemTitle(), command.price(), now));
+                command.listingId(), command.sellerId(), command.buyerId(), command.itemTitle(),
+                fees.buyerTotal(), now));
         Supervision buyer = Supervision.byParty(actor.actorId(), actor.role(), "买家下单", now);
         if (!orders.insert(created)) {
             // 唯一键冲突说明同一订单已被其他实例落库，直接返回既有事实而不是重复执行。
@@ -266,6 +344,7 @@ public class TradeApplicationService {
             return concurrent;
         }
         audit.record(StateMove.of(ACTION_PLACE, created, created, buyer, command.traceId()));
+        freezeFees(command.tenantId(), created.orderId(), fees, now);
 
         Optional<ReservationRepository.Reservation> held = reservations.hold(new ReservationRepository.Ticket(
                 command.listingId(), orderId, command.tenantId(), command.quantity(), scopedKey));
@@ -726,7 +805,7 @@ public class TradeApplicationService {
         Objects.requireNonNull(actor, "actor");
         Objects.requireNonNull(query, "query");
         return orders.findPageByParty(query.role(), actor.tenantId(), actor.actorId(), query.cursor(),
-                query.limit());
+                query.limit(), query.state());
     }
 
     /**
@@ -751,8 +830,9 @@ public class TradeApplicationService {
         return order;
     }
 
-    /** 订单列表查询：角色视角 + 游标 + 页大小。 */
-    public record ListOrders(SecondhandOrderRepository.PartyRole role, String cursor, int limit) {
+    /** 订单列表查询：角色视角 + 可选派生状态过滤 + 游标 + 页大小（state=null = 全部）。 */
+    public record ListOrders(SecondhandOrderRepository.PartyRole role, SecondhandOrderRepository.ListState state,
+                             String cursor, int limit) {
 
         private static final int MAX_PUBLIC_PAGE_SIZE = 100;
 
@@ -778,7 +858,16 @@ public class TradeApplicationService {
             commit(order, moved, ACTION_RELEASE, supervision, traceId);
             requested = moved;
         }
-        Money payout = policy.sellerPayout(requested.heldBalance());
+        Money payout;
+        if (feeSnapshots == null) {
+            payout = policy.sellerPayout(requested.heldBalance());
+        } else {
+            Optional<SecondhandFeeSnapshot> feeSnapshot = feeSnapshots.find(requested.tenantId(), requested.orderId());
+            Invariant.check(feeSnapshot.isPresent(), ErrorCode.VALIDATION_FAILED,
+                    "fee snapshot missing for settlement: " + requested.orderId());
+            // V50 语义：费率冻结于创建时，放款基数 = 已落账退款之后的担保余额
+            payout = feeSnapshot.get().sellerNetOn(requested.heldBalance());
+        }
         PublicId sellerAccount = payments.settlementAccountOf(requested.tenantId(), requested.sellerId());
         SettlementCommand command = requested.escrowReleaseCommand(sellerAccount, payout, time.now(), traceId);
         SettlementSubmission submission = submit(command, traceId, requested);
@@ -793,6 +882,32 @@ public class TradeApplicationService {
     }
 
     /** 放款结果：推进后的订单与投递结果，供超时任务与 HTTP 适配器分别使用。 */
+    private SecondhandFeeBreakdown calculateFees(PlaceSecondhandOrder command, Instant now) {
+        if (feeSnapshots == null) {
+            return new SecondhandFeeBreakdown(command.price(), Money.ZERO_CNY, Money.ZERO_CNY,
+                    command.price(), command.price(), Money.ZERO_CNY);
+        }
+        SecondhandGlobalSettings settings = secondhandSettings.find(command.tenantId())
+                .map(SecondhandGlobalSettingRepository.Saved::settings)
+                .orElseGet(SecondhandGlobalSettings::defaults);
+        boolean member = memberships.findActive(command.tenantId(), command.buyerId(), now).isPresent();
+        return SecondhandFeeCalculator.calculate(command.price(), member, settings.feePolicy());
+    }
+
+    private void freezeFees(long tenantId, PublicId orderId, SecondhandFeeBreakdown fees, Instant now) {
+        if (feeSnapshots == null) {
+            return;
+        }
+        boolean inserted = feeSnapshots.insert(SecondhandFeeSnapshot.of(tenantId, orderId, fees, now));
+        if (!inserted) {
+            SecondhandFeeSnapshot existing = feeSnapshots.find(tenantId, orderId)
+                    .orElseThrow(() -> ErrorCode.CONFLICT.of("????????????????: " + orderId));
+            Invariant.check(existing.buyerTotal().equals(fees.buyerTotal())
+                    && existing.sellerNet().equals(fees.sellerNet()), ErrorCode.CONFLICT,
+                    "????????????????: " + orderId);
+        }
+    }
+
     private record Release(SecondhandOrder order, SettlementSubmission submission) {
     }
 

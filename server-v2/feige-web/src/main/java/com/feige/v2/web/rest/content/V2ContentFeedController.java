@@ -110,6 +110,21 @@ public class V2ContentFeedController {
                 viewer.activeTenantId(), q, null, blankToNull(cursor), limit)));
     }
 
+    /**
+     * 串文追加帖（契约 {@code GET /api/v2/contents/{id}/thread}，串文 v1）：
+     * 任意一环进来看整条串的后续帖（id 升序 = 叙事正序；根帖由详情自携）。
+     * 先能读：读不到该环正文的人不允许借串枚举兄弟帖。
+     */
+    @GetMapping("/contents/{id}/thread")
+    public ContentPage listContentThread(@PathVariable String id,
+                                         @RequestParam(required = false) String cursor,
+                                         @RequestParam(defaultValue = "20") int limit,
+                                         HttpServletRequest request) {
+        ViewerAccess viewer = viewer(request);
+        return V2ContentController.pageOf(contents.contentThread(viewer, viewer.activeTenantId(),
+                requireId(id), blankToNull(cursor), limit));
+    }
+
     // ------------------------------------------------------------------ 契约形状
 
     /** 契约 {@code listFeed.tab} 的取值集合。 */

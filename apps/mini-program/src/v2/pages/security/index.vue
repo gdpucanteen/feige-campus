@@ -1,7 +1,11 @@
 <template>
+  <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-security">
     <view class="v2-security__card">
-      <text class="v2-security__card-title">修改密码</text>
+      <text class="v2-security__card-title">
+        <view class="feige-i feige-i-lock-indigo v2-security__card-title-icon" />
+        <text>修改密码</text>
+      </text>
       <text class="v2-security__card-hint">改密后其它设备会被退出，当前设备继续登录</text>
 
       <view class="v2-security__field">
@@ -41,7 +45,10 @@
 
     <!-- 登录设备：本人全部设备会话（服务端连已撤销/已过期一起下发，用户要看得见"哪台被踢过"） -->
     <view class="v2-security__card">
-      <text class="v2-security__card-title">登录设备</text>
+      <text class="v2-security__card-title">
+        <view class="feige-i feige-i-shield-indigo v2-security__card-title-icon" />
+        <text>登录设备</text>
+      </text>
       <text class="v2-security__card-hint">退出当前设备后需要重新登录；已退出/已过期的设备无需再操作</text>
 
       <text v-if="sessionsState === 'loading'" class="v2-security__card-hint">会话加载中…</text>
@@ -75,6 +82,8 @@
 </template>
 
 <script setup lang="ts">
+import { useFontScale } from '../../shared/theme'
+
 /**
  * V2 平行实现：账号安全（本人改密，/api/v2/auth/password）+ 登录设备会话管理。
  *
@@ -99,6 +108,10 @@ import { changePassword, listSessions, revokeSession } from '../../services/api/
 import { V2ApiError, apiClient, createTaroTokenStore } from '../../services/api/client'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
 import { errorTextOf, formatDateTime } from '../shared/page-utils'
+
+// weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
+const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 type DeviceSession = components['schemas']['AuthSession']
 
@@ -256,57 +269,80 @@ onMounted(() => {
 <style lang="scss">
 .v2-security {
   min-height: 100vh;
-  background: #f5f6fa;
+  background: var(--feige-bg);
+  padding: 24rpx 28rpx calc(48rpx + env(safe-area-inset-bottom));
+  box-sizing: border-box;
 
   &__card {
-    background: #fff;
-    border-radius: 16rpx;
-    margin: 24rpx;
-    padding: 24rpx;
+    background: var(--feige-surface);
+    border: 1rpx solid var(--feige-border);
+    border-radius: var(--feige-radius-lg);
+    box-shadow: var(--feige-shadow-soft);
+    margin-bottom: 22rpx;
+    padding: 30rpx;
     display: flex;
     flex-direction: column;
     gap: 16rpx;
   }
-  &__card-title { font-size: 30rpx; font-weight: 600; color: #1d2129; }
-  &__card-hint { font-size: 22rpx; color: #86909c; }
+  &__card-title { display: flex; align-items: center; gap: 12rpx; font-size: calc(29rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__card-title-icon { width: 32rpx; height: 32rpx; }
+  &__card-hint { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.5; }
   &__field { display: flex; flex-direction: column; gap: 8rpx; }
-  &__label { font-size: 24rpx; color: #4e5969; }
+  &__label { font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); }
   &__input {
-    height: 80rpx;
-    padding: 0 20rpx;
-    border-radius: 12rpx;
-    background: #f7f8fa;
-    font-size: 28rpx;
-    color: #1d2129;
+    height: 84rpx;
+    padding: 0 26rpx;
+    border-radius: var(--feige-radius-md);
+    background: var(--feige-surface-muted);
+    border: 2rpx solid transparent;
+    font-size: calc(28rpx * var(--feige-font-scale, 1));
+    color: var(--feige-text);
+    box-sizing: border-box;
+    display: flex; align-items: center;
+    input {
+      flex: 1; min-width: 0; height: 100%; padding: 0; margin: 0;
+      background: transparent; border: 0; outline: none;
+      font: inherit; color: var(--feige-text);
+      &::placeholder { color: var(--feige-text-tertiary); }
+    }
   }
-  &__field-error { font-size: 22rpx; color: #d03050; }
+  &__field-error { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
   &__submit {
     height: 88rpx;
     line-height: 88rpx;
-    background: #4f46e5;
-    color: #fff;
-    border-radius: 16rpx;
-    font-size: 30rpx;
-    &[disabled] { opacity: 0.5; }
+    background: var(--feige-text);
+    color: var(--feige-bg);
+    border: 0;
+    border-radius: var(--feige-radius-md);
+    font-size: calc(29rpx * var(--feige-font-scale, 1));
+    font-weight: 600;
+    box-shadow: 0 8rpx 20rpx rgba(79, 70, 229, 0.24);
+    &::after { border: 0; }
+    &:active { transform: scale(0.98); }
+    &[disabled] { opacity: 0.45; }
   }
-  &__error { font-size: 24rpx; color: #d03050; }
-  &__hint { font-size: 22rpx; color: #ff7d00; }
-  &__done { font-size: 24rpx; color: #00b42a; }
+  &__error { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
+  &__hint { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-warning); }
+  &__done { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-success); }
   &__sessions { display: flex; flex-direction: column; }
   &__session {
     display: flex; align-items: center; justify-content: space-between; gap: 16rpx;
-    padding: 16rpx 0;
-    & + & { border-top: 2rpx solid #f0f1f5; }
+    padding: 20rpx 0;
+    & + & { border-top: 1rpx solid var(--feige-border); }
   }
-  &__session-main { display: flex; flex-direction: column; gap: 4rpx; min-width: 0; }
-  &__session-name { font-size: 28rpx; color: #1d2129; }
-  &__session-meta { font-size: 22rpx; color: #86909c; }
+  &__session-main { display: flex; flex-direction: column; gap: 6rpx; min-width: 0; }
+  &__session-name { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
+  &__session-meta { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__session-revoke {
     flex-shrink: 0;
-    height: 60rpx; line-height: 60rpx; padding: 0 24rpx;
-    background: #fff; color: #d03050;
-    border: 2rpx solid #d03050; border-radius: 12rpx; font-size: 24rpx;
-    &[disabled] { opacity: 0.5; }
+    margin: 0;
+    /* Taro button-core 默认 width:100%——不重置会独占整行、把会话文字列挤成 0 宽竖排 */
+    width: auto; min-width: 0;
+    height: 60rpx; line-height: 60rpx; padding: 0 26rpx;
+    background: var(--feige-danger-bg); color: var(--feige-danger);
+    border: 0; border-radius: var(--feige-radius-full); font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    &::after { border: 0; }
+    &[disabled] { opacity: 0.45; }
   }
 }
 </style>

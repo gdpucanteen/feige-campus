@@ -21,6 +21,7 @@ import com.feige.v2.commerce.domain.trade.SecondhandListing;
 import com.feige.v2.commerce.domain.trade.SecondhandOrder;
 import com.feige.v2.commerce.domain.trade.TradeEscrowState;
 import com.feige.v2.commerce.domain.trade.TradeOrderState;
+import com.feige.v2.commerce.port.SecondhandOrderRepository;
 import com.feige.v2.commerce.port.SecondhandOrderRepository.PartyRole;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.tenant.ActiveTenant;
@@ -162,10 +163,8 @@ public class V2SecondhandOrderController {
      * 我买到的 / 我卖出的（契约 {@code GET /api/v2/secondhand/orders}）。
      *
      * <p>作用域两把锁都在服务端：租户与当事人 ID 取自已验签的 {@link ActiveTenant}，查询参数只能选
-     * "买方视角还是卖方视角"。{@code state} 参数无法兑现——契约的
-     * {@code SecondhandOrderState} 是五轴的展示派生值（AWAITING_PAYMENT/CONFIRMED/REFUND_REQUESTED
-     * 都不是 {@code order_state} 的取值），仓储没有对应谓词；静默忽略会把用户明确要求排除的状态混着
-     * 返回，所以显式 503。
+     * "买方视角还是卖方视角"。{@code state} 参数按契约 {@code SecondhandOrderState} 同名解析后
+     * 映射为多轴谓词（映射与 {@code stateOf} 派生规则互逆，见仓储实现），非法取值 400。
      */
     @GetMapping
     public SecondhandOrderPage listSecondhandOrders(@RequestParam(required = false) String cursor,
@@ -174,10 +173,12 @@ public class V2SecondhandOrderController {
                                                     @RequestParam(required = false) String state,
                                                     HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
-        requireNoStateFilter(state);
         CursorPage<SecondhandOrder> page = trades.listMine(actor,
-                new ListOrders(partyRole(role), requireCursor(cursor), limit));
-        return new SecondhandOrderPage(page.items().stream().map(this::viewOf).toList(),
+                new ListOrders(partyRole(role), parseListState(state), requireCursor(cursor), limit));
+        // 封面批量收口：一页订单一次查询，禁止逐单 N+1
+        java.util.Map<PublicId, PublicId> covers = listings.coverMediaIdsIn(actor.tenantId(),
+                page.items().stream().map(SecondhandOrder::listingId).toList());
+        return new SecondhandOrderPage(page.items().stream().map(order -> viewOf(order, covers)).toList(),
                 page.nextCursor(), page.hasMore());
     }
 
@@ -442,12 +443,13 @@ public class V2SecondhandOrderController {
      * <p>{@code state} 是五轴（订单/付款/物流/担保/结算）的<b>展示派生值</b>，映射见 {@link #stateOf}：
      * 契约没有 CANCELLED 位，取消中的订单按其付款进度落到 REFUND_REQUESTED / REFUNDED / CLOSED 三档。
      */
-    public record SecondhandOrderView(PublicId id, PublicId listingId, PartyView buyer, PartyView seller,
+    public record SecondhandOrderView(PublicId id, PublicId listingId, String orderNo, String listingTitle,
+                                      PublicId coverMediaId, PartyView buyer, PartyView seller,
                                       State state, Long amountMinor, Long refundAmountMinor, String currency,
                                       PublicId paymentId, PublicId refundId, boolean escrowReleased,
                                       ArbitrationState arbitrationState, String deliveryMode, String trackingNo,
-                                      Long version, Instant createdAt, Instant shippedAt, Instant confirmedAt,
-                                      Instant completedAt) {
+                                      Long version, Instant createdAt, Instant paidAt, Instant shippedAt,
+                                      Instant confirmedAt, Instant completedAt) {
 
         /** 契约 {@code SecondhandOrderState}。 */
         public enum State {
@@ -480,13 +482,23 @@ public class V2SecondhandOrderController {
 
     /** 订单聚合 → 契约视图：只搬事实，派生值只有 {@code state} 与 {@code arbitrationState} 两处。 */
     SecondhandOrderView viewOf(SecondhandOrder order) {
+        return viewOf(order, listings.coverMediaIdsIn(order.tenantId(), java.util.List.of(order.listingId())));
+    }
+
+    /**
+     * 领域订单 → 契约 {@code SecondhandOrder}。订单卡/详情直接展示商品标题快照
+     * （{@code itemTitle}，下单时冻结）与封面（批量取，软删/无图缺席即"无图占位"）——
+     * 买家点开历史订单时不因商品下架而失去"这单买过什么"的事实。
+     */
+    SecondhandOrderView viewOf(SecondhandOrder order, java.util.Map<PublicId, PublicId> covers) {
         Money price = order.price();
-        return new SecondhandOrderView(order.orderId(), order.listingId(), PartyView.of(authors, order.buyerId()),
+        return new SecondhandOrderView(order.orderId(), order.listingId(), order.orderNo(), order.itemTitle(),
+                covers.get(order.listingId()), PartyView.of(authors, order.buyerId()),
                 PartyView.of(authors, order.sellerId()), stateOf(order), price.minor(),
                 order.refundedAmount().isPositive() ? order.refundedAmount().minor() : null, price.currency(),
                 null, null, order.escrowState() == TradeEscrowState.RELEASED, arbitrationStateOf(order),
-                null, null, order.version(), order.createdAt(), order.shippedAt(), order.receivedAt(),
-                order.completedAt());
+                null, null, order.version(), order.createdAt(), order.paidAt(), order.shippedAt(),
+                order.receivedAt(), order.completedAt());
     }
 
     /**
@@ -618,10 +630,18 @@ public class V2SecondhandOrderController {
         }
     }
 
-    private static void requireNoStateFilter(String state) {
-        if (state != null && !state.isBlank()) {
-            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("按状态筛选二手订单未装配：契约的 state 是五轴的"
-                    + "展示派生值，订单仓储没有对应谓词列，静默忽略会返回错集");
+    /**
+     * 契约 {@code state} 查询参数 → 端口派生状态过滤：与 {@code SecondhandOrderState} 同名校验，
+     * 非法取值 400（拼错的 Tab 不能静默变成"全部"）。null/空白 = 不过滤。
+     */
+    private static SecondhandOrderRepository.ListState parseListState(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            return SecondhandOrderRepository.ListState.valueOf(raw.strip());
+        } catch (IllegalArgumentException unknown) {
+            throw ErrorCode.VALIDATION_FAILED.of("state 取值不在契约 SecondhandOrderState 之内: " + raw.strip());
         }
     }
 

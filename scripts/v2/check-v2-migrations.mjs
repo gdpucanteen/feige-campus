@@ -16,6 +16,10 @@
  *      破折号或箭头。MySQL 语句不可能以这些字符开头（标识符要么裸 ASCII 要么反引号，字符串单引号），
  *      而它恰好是本仓真出现过的那一行形状：V27 头注释里有一行以 `——⇒` 开头、丢了 `-- ` 前缀，
  *      那样一行会被 Flyway 原样送去解析、在迁移时直接语法错，而它要等一次十几分钟的集成测试才露头。
+ *   R4 BOM 字节头：文件以 UTF-8 BOM（EF BB BF）开头即违规。MIG-001 的原始输入形状——
+ *      U50 带 BOM，Flyway 会剥但回滚演练（Spring ScriptUtils）不剥，MySQL 收到 `?DELETE FROM …`
+ *      直接语法错、演练中断，而静态门禁当时全绿。V 与 U 都查：R3 只读 V 文件内容，
+ *      U 文件此前在门禁眼里只有文件名。
  *
  * 两条本轮踩在自己身上的教训（都属于"门禁看着在跑、其实在撒谎"）：
  *   · 第一版除了行首判据，还带一条"行首不是 SQL 关键字就报"的分支，在真目录上把
@@ -44,6 +48,11 @@ const ROLLBACK_DIR = join(MIGRATION_DIR, 'rollback');
 /** R3 唯一的判据：CJK 表意文字、破折号 `—`、箭头 `→ ⇒ ≠` 开头的行不可能是 SQL。 */
 const PROSE_FIRST_CHAR = /^[㐀-鿿豈-﫿—→⇒≠]/;
 
+/** R4 唯一的判据：文件头三个字节是 UTF-8 BOM（EF BB BF）。 */
+export function hasUtf8Bom(buffer) {
+    return buffer.length >= 3 && buffer[0] === 0xEF && buffer[1] === 0xBB && buffer[2] === 0xBF;
+}
+
 /**
  * 找出"看起来就不是 SQL"的行。`--` 行注释与块注释里的内容一律跳过——块注释里没有语句，
  * 判它没有意义（V2 那 28 条迁移目前一条块注释都没有，这条分支只为将来留着）。
@@ -68,8 +77,8 @@ export function findProseLines(source) {
     return hits;
 }
 
-/** 纯函数：给定迁移名与回滚名清单，给出三规则的违规清单与分母。 */
-export function checkMigrationSets(migrationNames, rollbackNames, proseOf) {
+/** 纯函数：给定迁移名与回滚名清单，给出四规则的违规清单与分母。 */
+export function checkMigrationSets(migrationNames, rollbackNames, proseOf, bomOf) {
     const problems = [];
     const versionOf = (name) => Number(name.match(/^[VU](\d+)__/)?.[1] ?? NaN);
     const byVersion = new Map();
@@ -109,6 +118,19 @@ export function checkMigrationSets(migrationNames, rollbackNames, proseOf) {
             problems.push({ rule: 'R3', detail: `V${v}（${byVersion.get(v)}）第 ${hit.line} 行不是 SQL 也不是注释：${hit.text}` });
         }
     }
+
+    // R4：V 与 U 都查字节头。U 文件此前在门禁眼里只有文件名（R3 不读回滚内容），
+    // MIG-001 那种"单测/门禁全绿、真库演练才炸"的输入形状由本条堵住。
+    for (const [v, name] of byVersion) {
+        if (bomOf(name)) {
+            problems.push({ rule: 'R4', detail: `V${v}（${name}）以 UTF-8 BOM 开头（EF BB BF）` });
+        }
+    }
+    for (const name of rollbackVersions.values()) {
+        if (bomOf(name)) {
+            problems.push({ rule: 'R4', detail: `回滚 ${name} 以 UTF-8 BOM 开头（EF BB BF）：回滚演练用 Spring ScriptUtils 执行、不剥 BOM，首条语句会收到 \\uFEFF 前缀而语法错` });
+        }
+    }
     return {
         problems,
         counts: {
@@ -131,9 +153,10 @@ function selfTest() {
     const cleanV1 = '-- 基线注释\nALTER TABLE t ADD COLUMN c INT NULL;\n';
     const cleanV2 = '-- x\nCREATE INDEX i ON t (c);\n';
     const cases = [];
-    const run = (label, migrations, rollbacks, expectRules) => {
+    const run = (label, migrations, rollbacks, expectRules, rollbackContents = {}) => {
         const { problems } = checkMigrationSets(Object.keys(migrations), rollbacks,
-            (name) => findProseLines(migrations[name]));
+            (name) => findProseLines(migrations[name]),
+            (name) => (migrations[name] ?? rollbackContents[name] ?? '').codePointAt(0) === 0xFEFF);
         const fired = new Set(problems.map((p) => p.rule));
         const ok = [...expectRules].every((r) => fired.has(r))
             && (expectRules.size > 0 ? fired.size === expectRules.size : fired.size === 0);
@@ -161,6 +184,11 @@ function selfTest() {
     run('R3：注释里的中文不算违规（防误报的边界）',
         { 'V1__a.sql': '-- 所以这一行是注释，合规\n' + cleanV2, 'V2__b.sql': cleanV2 },
         ['U1__a.sql', 'U2__b.sql'], new Set());
+    run('R4：V 文件带 UTF-8 BOM',
+        { 'V1__a.sql': '\uFEFF' + cleanV1, 'V2__b.sql': cleanV2 }, ['U1__a.sql', 'U2__b.sql'], new Set(['R4']));
+    run('R4：回滚文件带 UTF-8 BOM（MIG-001 的真形状：U 文件此前连内容都不被门禁读）',
+        { 'V1__a.sql': cleanV1, 'V2__b.sql': cleanV2 }, ['U1__a.sql', 'U2__b.sql'], new Set(['R4']),
+        { 'U2__b.sql': '\uFEFFDELETE FROM t;\n' });
 
     let failed = 0;
     for (const c of cases) {
@@ -179,17 +207,18 @@ function main() {
     }
     const migrations = readdirSync(MIGRATION_DIR).filter((n) => n.endsWith('.sql'));
     const rollbacks = existsSync(ROLLBACK_DIR) ? readdirSync(ROLLBACK_DIR).filter((n) => n.endsWith('.sql')) : [];
+    const bomOf = (name) => hasUtf8Bom(readFileSync(join(/^U\d+__/.test(name) ? ROLLBACK_DIR : MIGRATION_DIR, name)));
     const { problems, counts } = checkMigrationSets(migrations, rollbacks,
-        (name) => findProseLines(readFileSync(join(MIGRATION_DIR, name), 'utf8')));
+        (name) => findProseLines(readFileSync(join(MIGRATION_DIR, name), 'utf8')), bomOf);
     for (const p of problems) console.log(`[check-v2-migrations] ${p.rule} ${p.detail}`);
     console.log(`[check-v2-migrations] {"migrations":${counts.migrations},"rollbacks":${counts.rollbacks},`
         + `"latest":"V${counts.latest}","ignoredMigrations":${counts.ignoredMigrations},`
         + `"ignoredRollbacks":${counts.ignoredRollbacks},"problems":${problems.length}}`);
     if (problems.length) {
-        console.error(`[check-v2-migrations] 阻断：${problems.length} 条违规（规则见文件头 R1/R2/R3）`);
+        console.error(`[check-v2-migrations] 阻断：${problems.length} 条违规（规则见文件头 R1/R2/R3/R4）`);
         process.exit(1);
     }
-    console.log(`[check-v2-migrations] 通过：V1..V${counts.latest} 连续、回滚一对一、无游离散文行`);
+    console.log(`[check-v2-migrations] 通过：V1..V${counts.latest} 连续、回滚一对一、无游离散文行、V/U 均无 UTF-8 BOM`);
 }
 
 main();

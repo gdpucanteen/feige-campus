@@ -1,0 +1,72 @@
+package com.feige.v2.commerce.port;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+
+import com.feige.v2.commerce.domain.support.Invariant;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
+
+/**
+ * 校园服务区域仓储端口（6.1）。
+ *
+ * <p>一行一个"（租户, 校园, 区域名）"；{@code campusId} 与 {@code errand_order.campus_id}
+ * 同一标识空间（{@link PublicId}）——接单闸按订单校园直取行，不经任何数值换算。
+ * UNIQUE {@code uk_zone (tenant_id, campus_id, name)} 是"同校同区不重名"的落库裁决——
+ * insert 冲突按 false 返回，语义由服务层翻译成 CONFLICT。配置改动走 {@code row_version} CAS：
+ * 两个管理员同时改同一条区域，后写者拿到 0 行 → CONFLICT，而不是悄悄覆盖先写者的时段。
+ * {@code findByCampus} 是接单闸（{@code assertServiceableAt}）的唯一读路径，谓词必须带 tenant_id。
+ */
+public interface ErrandCampusZoneRepository {
+
+    /** false = (tenant_id, campus_id, name) 唯一键冲突（同名区域已存在，含并发创建）。 */
+    boolean insert(ZoneRow row);
+
+    /** CAS：区域配置推进；影响行数为 0 表示已被并发修改，调用方翻译成 CONFLICT。 */
+    boolean compareAndSet(ZoneRow next, long expectRowVersion);
+
+    Optional<ZoneRow> find(long tenantId, PublicId id);
+
+    /**
+     * 一个校园的全部区域行（含 {@code serviceable=0} 的停用行——闸要能区分
+     * "没配置"与"配置了但全停用"，两者都放行，但管理端要能看到差别）。
+     */
+    List<ZoneRow> findByCampus(long tenantId, PublicId campusId);
+
+    /**
+     * 管理端区域列表翻页：{@code campusId=null} = 本租户全部校园；按 {@code (campus_id, id)}
+     * 升序 keyset，游标是本页最后一条的 {@code <campusId>|<id>}。
+     */
+    CursorPage<ZoneRow> page(long tenantId, PublicId campusId, String cursor, int limit);
+
+    /** 区域行（与表列一一对应）。 */
+    record ZoneRow(PublicId id, long tenantId, PublicId campusId, String name, int openMinute, int closeMinute,
+                   boolean serviceable, PublicId createdBy, Instant createdAt, Instant updatedAt,
+                   long rowVersion) {
+
+        public ZoneRow {
+            id = Objects.requireNonNull(id, "id");
+            Invariant.check(tenantId > 0, ErrorCode.TENANT_CONTEXT_MISSING, "服务区域行缺少租户归属");
+            campusId = Objects.requireNonNull(campusId, "campusId");
+            // requireText 已 trim：长度按 trim 后口径与列宽 VARCHAR(64) 对齐
+            name = Invariant.requireText(name, ErrorCode.VALIDATION_FAILED, "区域名必填且长度必须落在 1~64");
+            Invariant.check(name.length() <= 64, ErrorCode.VALIDATION_FAILED, "区域名长度必须落在 1~64");
+            Invariant.check(openMinute >= 0 && openMinute <= 1439, ErrorCode.VALIDATION_FAILED,
+                    "openMinute 必须落在 0~1439（当日分钟），收到 " + openMinute);
+            Invariant.check(closeMinute >= 0 && closeMinute <= 1439, ErrorCode.VALIDATION_FAILED,
+                    "closeMinute 必须落在 0~1439（当日分钟），收到 " + closeMinute);
+            createdBy = Objects.requireNonNull(createdBy, "createdBy");
+        }
+
+        /** 该时刻的当日分钟是否落在开放时段内（close &lt; open 视为跨零点，open == close 为零宽窗口）。 */
+        public boolean coversMinuteOfDay(int minuteOfDay) {
+            if (openMinute <= closeMinute) {
+                return minuteOfDay >= openMinute && minuteOfDay < closeMinute;
+            }
+            return minuteOfDay >= openMinute || minuteOfDay < closeMinute;
+        }
+    }
+}

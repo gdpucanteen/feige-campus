@@ -174,6 +174,15 @@ public class RefundApplicationService {
             throw ErrorCode.VALIDATION_FAILED.of("退款币种 " + command.amount().currency()
                     + " 与支付订单币种 " + order.amount().currency() + " 不一致");
         }
+        // 在途退款闸门（D-B15-002）：订单的已退金额只在退款事实确认后推进（recordRefundSettled），
+        // 在途单（REQUESTED/PROCESSING）占着待退科目却不占可退额度——不拦住它，同一订单换一把
+        // 幂等键就能再次受理；商户共享受付账户余额充足时两笔 reserve 都会落账并各自提交渠道，
+        // 一笔订单被双倍退款。额度校验拦不住它（可退额度没动），只有"订单在途唯一"能拦。
+        Optional<RefundOrder> inFlight = findInFlight(order.orderId());
+        if (inFlight.isPresent()) {
+            throw ErrorCode.PAYMENT_STATE_TRANSITION_DENIED.of("订单 " + order.orderId() + " 已有在途退款 "
+                    + inFlight.get().refundId() + "（" + inFlight.get().state() + "），待其到达终态后再发起新退款");
+        }
         if (command.amount().isGreaterThan(order.remainingRefundable())) {
             throw ErrorCode.REFUND_EXCEEDS_PAID.of("订单 " + order.orderId() + " 可退 " + order.remainingRefundable()
                     + "，申请 " + command.amount());
@@ -545,10 +554,26 @@ public class RefundApplicationService {
                 detail, traceId, at));
     }
 
-    /** 供上层查询"是否已有处理中的退款"，避免重复发起。 */
+    /** 供上层查询"是否已有占着待退科目的退款"，避免重复发起。 */
     public Optional<RefundOrder> findInFlight(PublicId paymentOrderId) {
         return refunds.findByPaymentOrder(paymentOrderId).stream()
-                .filter(refund -> refund.state().holdsReservedFunds())
+                .filter(this::holdsSuspenseFunds)
                 .findFirst();
+    }
+
+    /**
+     * 资金是否仍挂在该笔退款的待退科目上（fullaudit-20261006 D-FA-010）：
+     * 旧实现只认 REQUESTED/PROCESSING——FAILED 不算在途，但 {@link #confirmFailure} 的设计口径
+     * 是失败<b>不红冲</b>、资金继续挂账（防重试二次划转与用户间隙消费），直到人工
+     * {@link #releaseReservation} 红冲划回。而 release 不改退款单状态，行永远停在 FAILED，
+     * 所以"是否仍挂账"只能看红冲分录（{@code restoreBusinessEventId}）是否已落。
+     * SUCCEEDED 的资金已随 payout 出金，不算在途。
+     */
+    private boolean holdsSuspenseFunds(RefundOrder refund) {
+        return switch (refund.state()) {
+            case REQUESTED, PROCESSING -> true;
+            case FAILED -> ledger.postingOf(refund.restoreBusinessEventId()).isEmpty();
+            case SUCCEEDED -> false;
+        };
     }
 }

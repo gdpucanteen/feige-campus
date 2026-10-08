@@ -24,6 +24,7 @@ import com.feige.v2.social.port.ProfileAccess;
 class JooqUserProfilePrivacyAdapterTest {
 
     private static final Field<String> ACCOUNT_STATUS = field(name("status"), String.class);
+    private static final Field<Long> ACCOUNT_TENANT = field(name("tenant_id"), Long.class);
     private static final Field<Long> PRIVACY_TENANT = field(name("tenant_id"), Long.class);
     private static final Field<String> SHOW_HOMEPAGE_TO = field(name("show_homepage_to"), String.class);
     private static final Field<Boolean> SHOW_ONLINE_STATUS = field(name("show_online_status"), Boolean.class);
@@ -33,6 +34,7 @@ class JooqUserProfilePrivacyAdapterTest {
     private final JooqUserProfilePrivacyAdapter adapter = new JooqUserProfilePrivacyAdapter(db.dsl());
 
     private static final long TENANT = 100L;
+    private static final long OTHER_TENANT = 200L;
 
     private ViewerAccess viewer(boolean verified) {
         return new ViewerAccess(PublicId.random(), ActorRole.STUDENT, TENANT,
@@ -41,7 +43,11 @@ class JooqUserProfilePrivacyAdapterTest {
     }
 
     private void enqueueAccount(String status) {
-        db.enqueueRows(new Field<?>[] {ACCOUNT_STATUS}, new Object[] {status});
+        enqueueAccount(status, TENANT);
+    }
+
+    private void enqueueAccount(String status, long tenantId) {
+        db.enqueueRows(new Field<?>[] {ACCOUNT_STATUS, ACCOUNT_TENANT}, new Object[] {status, tenantId});
     }
 
     private void enqueuePrivacy(String homepage, boolean online, String history) {
@@ -77,6 +83,17 @@ class JooqUserProfilePrivacyAdapterTest {
         assertThat(access.historyVisible()).isTrue();
         assertThat(access.followAllowed()).isTrue();
         assertThat(access.denial()).isNull();
+    }
+
+    @Test
+    @DisplayName("跨校硬校验（B2）：外校账号即使无偏好行也全隐藏——不再以读者租户假定同校")
+    void crossSchoolAccountIsHiddenEvenWithoutPreferenceRow() {
+        // account 行真实租户=200（他校）、无偏好行：旧代码假定同校直接放行（红），B2 后 TENANT_MISMATCH
+        enqueueAccount("ACTIVE", OTHER_TENANT);
+        ProfileAccess access = adapter.accessOf(viewer(true), PublicId.random());
+        assertThat(access.profileVisible()).isFalse();
+        assertThat(access.followAllowed()).isFalse();
+        assertThat(access.denial()).isEqualTo(ErrorCode.TENANT_MISMATCH);
     }
 
     @Test

@@ -27,7 +27,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.converter.StringHttpMessageConverter;
-import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
+import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
@@ -64,7 +64,7 @@ class PaymentCallbackControllerTest {
         mvc = MockMvcBuilders.standaloneSetup(new PaymentCallbackController(callbacks, tianque))
                 .setControllerAdvice(new RestErrorHandler())
                 .setMessageConverters(new StringHttpMessageConverter(StandardCharsets.UTF_8),
-                        new MappingJackson2HttpMessageConverter())
+                        new JacksonJsonHttpMessageConverter())
                 .build();
     }
 

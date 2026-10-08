@@ -3,12 +3,14 @@ package com.feige.v2.bootstrap.config;
 import java.time.Duration;
 
 import com.feige.v2.content.application.ContentAccessPolicy;
+import com.feige.v2.content.port.MediaAccessPort;
 import com.feige.v2.infrastructure.db.JooqAuditTrail;
 import com.feige.v2.infrastructure.db.social.JooqCommentRepository;
 import com.feige.v2.infrastructure.db.social.JooqContentModerationAdapter;
 import com.feige.v2.infrastructure.db.social.JooqContentSummaryQuery;
 import com.feige.v2.infrastructure.db.social.JooqConversationRepository;
 import com.feige.v2.infrastructure.db.social.JooqDirectMessageRepository;
+import com.feige.v2.infrastructure.db.social.JooqDirectMessageAdminReadPort;
 import com.feige.v2.infrastructure.db.social.JooqFavoriteFolderRepository;
 import com.feige.v2.infrastructure.db.social.JooqFollowRepository;
 import com.feige.v2.infrastructure.db.social.JooqNotificationRepository;
@@ -32,15 +34,19 @@ import com.feige.v2.social.application.FavoriteApplicationService;
 import com.feige.v2.social.application.FollowApplicationService;
 import com.feige.v2.social.application.NotificationApplicationService;
 import com.feige.v2.social.application.ProfilePrivacyApplicationService;
+import com.feige.v2.social.application.UserBlockApplicationService;
+import com.feige.v2.social.application.UserRestrictApplicationService;
 import com.feige.v2.social.application.ReactionApplicationService;
 import com.feige.v2.social.application.ReportApplicationService;
 import com.feige.v2.social.config.SocialConfiguration;
+import com.feige.v2.social.config.SocialOperationSettings;
 import com.feige.v2.social.port.CommentRepository;
 import com.feige.v2.social.port.ContentAccessQueryPort;
 import com.feige.v2.social.port.ContentModerationPort;
 import com.feige.v2.social.port.ContentSummaryQueryPort;
 import com.feige.v2.social.port.ConversationRepository;
 import com.feige.v2.social.port.DirectMessageRepository;
+import com.feige.v2.social.port.DirectMessageAdminReadPort;
 import com.feige.v2.social.port.FavoriteRepository;
 import com.feige.v2.social.port.FollowRepository;
 import com.feige.v2.social.port.IdempotentCommandRepository;
@@ -110,6 +116,11 @@ public class V2SocialConfiguration {
     @Bean
     ConversationRepository socialConversationRepository(DSLContext dsl) {
         return new JooqConversationRepository(dsl);
+    }
+
+    @Bean
+    DirectMessageAdminReadPort socialDirectMessageAdminRead(DSLContext dsl, AesGcmCipher cipher) {
+        return new JooqDirectMessageAdminReadPort(dsl, cipher);
     }
 
     @Bean
@@ -194,9 +205,15 @@ public class V2SocialConfiguration {
      * （JooqReactionRepository 同款口径——端口注入与具体注入命中同一实例）。
      */
     @Bean
-    InMemoryRealtimeDelivery socialRealtimeDelivery(TimeProvider time, ObjectProvider<V2Metrics> metrics) {
-        return new InMemoryRealtimeDelivery(PublicId.random(), time,
+    InMemoryRealtimeDelivery socialRealtimeDelivery(TimeProvider time, ObjectProvider<V2Metrics> metrics,
+                                                    org.springframework.beans.factory.ObjectProvider<com.feige.v2.social.application.DirectMessageApplicationService> directMessages) {
+        InMemoryRealtimeDelivery delivery = new InMemoryRealtimeDelivery(PublicId.random(), time,
                 128, metrics.getIfAvailable(V2Metrics::noop));
+        // 写失败补发登记（D-B26-004）：连接死亡时投递层回调此口，补记与离线同一条
+        // recordUndelivered 补偿。经 ObjectProvider 延迟解析，规避与 DM 服务的环状构造依赖。
+        delivery.onUndelivered(receipt -> directMessages.ifAvailable(
+                service -> service.recordUndeliveredFromDelivery(receipt)));
+        return delivery;
     }
 
     /**
@@ -215,6 +232,23 @@ public class V2SocialConfiguration {
     // ---------------------------------------------------------------- compose
 
     @Bean
+    com.feige.v2.social.port.NotificationMuteQueryPort socialNotificationMuteQuery(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.platform.JooqNotificationMuteQueryAdapter(dsl);
+    }
+
+    /** 用户拉黑关系仓储（V55）：DM 双向静默守卫 + 拉黑/解除/清单用例的存储半区。 */
+    @Bean
+    com.feige.v2.social.port.UserBlockRepository socialUserBlockRepository(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.social.JooqUserBlockRepository(dsl);
+    }
+
+    /** 用户限制关系仓储（V68）：DM 收件方向静默过滤 + 限制/解除/清单用例的存储半区。 */
+    @Bean
+    com.feige.v2.social.port.UserRestrictRepository socialUserRestrictRepository(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.social.JooqUserRestrictRepository(dsl);
+    }
+
+    @Bean
     SocialConfiguration.PortBundle socialPorts(IdempotentNotificationRepository notifications,
                                                 CommentRepository comments,
                                                 ReactionRepository reactions,
@@ -229,18 +263,83 @@ public class V2SocialConfiguration {
                                                 SocialActorQueryPort actors,
                                                 UserProfilePrivacyPort privacy,
                                                 ProfilePrivacySettingsPort profilePrivacy,
+                                                com.feige.v2.social.port.UserBlockRepository userBlocks,
+                                                com.feige.v2.social.port.UserRestrictRepository userRestricts,
                                                 IdempotentCommandRepository idempotency,
                                                 RealtimeDeliveryPort realtime,
                                                 com.feige.v2.social.port.DomainEventPublisher events,
+                                                com.feige.v2.social.port.NotificationMuteQueryPort muteQuery,
+                                                com.feige.v2.social.port.SecondhandListingVisibilityPort listingVisibility,
+                                                com.feige.v2.social.port.CommentMediaPort commentMedia,
                                                 TimeProvider time) {
         return new SocialConfiguration.PortBundle(notifications, comments, reactions, favorites, reports, follows,
                 conversations, messages, contentAccess, contentSummaries, moderation, actors, privacy, profilePrivacy,
-                idempotency, realtime, events, time);
+                userBlocks, userRestricts, idempotency, realtime, events, muteQuery, listingVisibility, commentMedia,
+                time);
     }
 
+    /**
+     * 二手商品可见性闸（V65）：收藏夹 LISTING 目标的读路径直读 secondhand_listing
+     * （同租户 + ON_SALE + 未软删）。交易事实只读，写入方仍是交易域。
+     */
     @Bean
-    SocialConfiguration socialConfiguration() {
-        return SocialConfiguration.defaults();
+    com.feige.v2.social.port.SecondhandListingVisibilityPort secondhandListingVisibility(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.social.JooqSecondhandListingVisibility(dsl);
+    }
+
+    /**
+     * 评论配图闸（V64）：委托内容上下文的 {@code MediaAccessPort}（同一媒体事实、同一判定）。
+     * 存储未装配时注入的拒绝式实现会让"携带配图的评论"如实失败；无配图路径不触碰媒体能力。
+     */
+    @Bean
+    com.feige.v2.social.port.CommentMediaPort commentMediaPort(MediaAccessPort mediaAccess) {
+        return new com.feige.v2.infrastructure.db.social.JooqCommentMediaAdapter(mediaAccess);
+    }
+
+    /**
+     * 论坛设置存储（V52 {@code forum_setting} 单行）：设置中心的持久化半区。
+     */
+    @Bean
+    com.feige.v2.platform.operation.ForumSettingStore forumSettingStore(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.platform.JooqForumSettingRepository(dsl);
+    }
+
+    /**
+     * 论坛设置解析服务（B5）：compose 时从注册表默认 + 单行覆盖解析出运行参数——
+     * SocialConfiguration 是"只 compose 一次"的架构，设置在组装时读取；管理端保存后
+     * 重启（或重新组装）生效，运行时热更留给服务层 Supplier 化的二期。
+     */
+    @Bean
+    com.feige.v2.platform.operation.ForumSettingsService forumSettingsService(
+            com.feige.v2.platform.operation.ForumSettingStore store, TimeProvider time) {
+        return new com.feige.v2.platform.operation.ForumSettingsService(store, time);
+    }
+
+    /**
+     * 社交运行参数从设置中心解析（B5）：折叠阈值/撤回窗口/分页大小等 6 键不再钉死在
+     * productionDefaults。B5 二期起为供给器语义：每次取值都读 ForumSettingsService 的
+     * 当前缓存（admin 保存即失效重读），设置变更<b>热生效</b>，不再需要重启。
+     */
+    @Bean
+    SocialConfiguration socialConfiguration(
+            com.feige.v2.platform.operation.ForumSettingsService forumSettings) {
+        return new SocialConfiguration(() -> {
+            var values = forumSettings.current().values();
+            return new SocialOperationSettings(
+                    com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
+                            com.feige.v2.platform.operation.ForumSettingRegistry.SOCIAL_COMMENT_PAGE_SIZE),
+                    com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
+                            com.feige.v2.platform.operation.ForumSettingRegistry.SOCIAL_REPLY_PAGE_SIZE),
+                    com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
+                            com.feige.v2.platform.operation.ForumSettingRegistry.SOCIAL_REPORT_FOLD_THRESHOLD),
+                    com.feige.v2.platform.operation.ForumSettingRegistry.durationMinutes(values,
+                            com.feige.v2.platform.operation.ForumSettingRegistry.SOCIAL_REVOKE_WINDOW_MINUTES),
+                    java.time.Duration.ofDays(90),
+                    com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
+                            com.feige.v2.platform.operation.ForumSettingRegistry.SOCIAL_UNDELIVERED_FLUSH_BATCH),
+                    com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
+                            com.feige.v2.platform.operation.ForumSettingRegistry.SOCIAL_MAX_FOLDERS_PER_USER));
+        });
     }
 
     /** 只 compose 一次：八个服务互持（评论/反应/关注/私信借通知服务发通知，举报收口评论展示，私信按隐私设置判准入）。 */
@@ -292,5 +391,15 @@ public class V2SocialConfiguration {
     ProfilePrivacyApplicationService socialProfilePrivacyApplicationService(
             SocialConfiguration.SocialServices services) {
         return services.profilePrivacy();
+    }
+
+    @Bean
+    UserBlockApplicationService socialUserBlockApplicationService(SocialConfiguration.SocialServices services) {
+        return services.userBlocks();
+    }
+
+    @Bean
+    UserRestrictApplicationService socialUserRestrictApplicationService(SocialConfiguration.SocialServices services) {
+        return services.userRestricts();
     }
 }

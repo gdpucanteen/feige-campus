@@ -43,7 +43,11 @@ public final class InMemoryRealtimeDelivery implements RealtimeDeliveryPort, Aut
     /** WS/SSE 连接侧的出口：实现方必须把 payload 写进该收件人的连接。 */
     public interface SessionSink {
 
-        void push(Payload payload);
+        /**
+         * @return true = 已写进活跃连接；false = 连接已死/写失败（D-B26-004）——投递层据此把
+         *         本条按未送达登记补发，并拆除死会话让后续投递改走离线路径，绝不吞掉返回值。
+         */
+        boolean push(Payload payload);
     }
 
     private static final int DEFAULT_QUEUE_CAPACITY = 128;
@@ -157,11 +161,20 @@ public final class InMemoryRealtimeDelivery implements RealtimeDeliveryPort, Aut
         if (!token.instanceId().equals(selfInstanceId)) {
             throw new IllegalArgumentException("只能在本实例上注册本地会话: " + token.instanceId());
         }
-        closeSession(token.recipientId());
-        Session session = new Session(token, sink, queueCapacity, threadSequence.incrementAndGet());
-        session.start();
-        sessions.put(key(token.recipientId()), session);
-        routes.put(key(token.recipientId()), token);
+        String sessionKey = key(token.recipientId());
+        // 顶替必须原子（fullaudit-20261006 D-FA-074）：断线重连风暴里同一收件人两条连接
+        // 并发注册时，先到者的 close→put 与后到者交错会把先 put 的会话整个挤出 map 而
+        // 没人 close——泄漏一条永久阻塞在 take() 上的消费线程。compute 把
+        // "关旧 + 建新 + 落位"锁进同一个 map 桶，竞态在结构上消失。
+        sessions.compute(sessionKey, (ignored, existing) -> {
+            if (existing != null) {
+                existing.close();
+            }
+            Session session = new Session(token, sink, queueCapacity, threadSequence.incrementAndGet());
+            session.start();
+            return session;
+        });
+        routes.put(sessionKey, token);
         metrics.wsOnlineSessions(sessions.size());
     }
 
@@ -207,6 +220,16 @@ public final class InMemoryRealtimeDelivery implements RealtimeDeliveryPort, Aut
                 replacement);
     }
 
+    /**
+     * 登记"写失败/停机丢弃 → 未送达补发"的回调（D-B26-004）：由装配层接回消息域的
+     * {@code recordUndelivered} 口径。不设回调时行为退回旧版（消息仅在历史表），但不抛错。
+     */
+    public void onUndelivered(java.util.function.Consumer<RealtimeDeliveryPort.Receipt> listener) {
+        this.undeliveredListener = Objects.requireNonNull(listener, "listener");
+    }
+
+    private volatile java.util.function.Consumer<RealtimeDeliveryPort.Receipt> undeliveredListener;
+
     private static String key(PublicId recipientId) {
         return recipientId.value().toLowerCase(Locale.ROOT);
     }
@@ -242,19 +265,58 @@ public final class InMemoryRealtimeDelivery implements RealtimeDeliveryPort, Aut
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
             }
+            // 停机/顶替后的队列残留：逐条转未送达登记，绝不静默丢弃（D-B26-004）。
+            flushUndeliveredRemainder();
         }
 
-        private void drain() {
-            try {
-                while (!Thread.currentThread().isInterrupted()) {
-                    QueuedPayload queued = queue.take();
-                    sink.push(queued.payload());
-                    metrics.wsDelivery("realtime", java.time.Duration.between(queued.enqueuedAt(), time.now()));
-                }
-            } catch (InterruptedException closed) {
-                Thread.currentThread().interrupt();
+        private void flushUndeliveredRemainder() {
+            QueuedPayload leftover;
+            while ((leftover = queue.poll()) != null) {
+                markUndelivered(leftover);
             }
         }
+
+    private void drain() {
+        try {
+            while (!Thread.currentThread().isInterrupted()) {
+                QueuedPayload queued = queue.take();
+                if (sink.push(queued.payload())) {
+                    metrics.wsDelivery("realtime", java.time.Duration.between(queued.enqueuedAt(), time.now()));
+                    continue;
+                }
+                // 写失败（D-B26-004）：连接已死。本条按未送达登记（转离线补发口径），并立即
+                // 拆除死会话——后续 deliver() 因此改走 OFFLINE_QUEUED，收件人上线后由补发兜底。
+                // 就地冲刷队列残留（不能调 close()：worker.join 自己会空等停机窗口）。
+                markUndelivered(queued);
+                teardownDeadSession();
+                flushUndeliveredRemainder();
+                return;
+            }
+        } catch (InterruptedException closed) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** 写失败/停机丢弃的统一出口：能重建 Receipt 时回调补发登记方；回调绝不向上抛。 */
+    private void markUndelivered(QueuedPayload queued) {
+        if (undeliveredListener == null) {
+            return;
+        }
+        try {
+            undeliveredListener.accept(new RealtimeDeliveryPort.Receipt(token.recipientId(),
+                    queued.payload().conversationId(), queued.payload().messageId(),
+                    queued.payload().payloadText(), queued.payload().eventId()));
+        } catch (RuntimeException listenerFailed) {
+            // 补发登记失败不得反噬投递线程/停机流程：消息仍在历史表，可由下次进会话兜底。
+        }
+    }
+
+    /** 消费线程就地拆除死会话：路由与会话一起摘除（与 unregister 同一清理口径）。 */
+    private void teardownDeadSession() {
+        routes.remove(key(token.recipientId()), token);
+        sessions.remove(key(token.recipientId()), this);
+        metrics.wsOnlineSessions(sessions.size());
+    }
 
         RealtimeRouteToken token() {
             return token;

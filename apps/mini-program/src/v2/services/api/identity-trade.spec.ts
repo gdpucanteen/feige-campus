@@ -17,7 +17,7 @@ const { taro } = vi.hoisted(() => ({
 vi.mock('@tarojs/taro', () => ({ default: taro }))
 
 import { IDENTITY_PATHS, login, me, switchSchool } from './identity'
-import { createSecondhandOrder, listSecondhandOrders, paySecondhandOrder, TRADE_PATHS } from './trade'
+import { createSecondhandOrder, listSecondhandOrderRatings, listSecondhandOrders, paySecondhandOrder, rateSecondhandOrder, TRADE_PATHS } from './trade'
 
 /**
  * 测试夹具值：仅用于断言透传的假令牌形状，不含任何真实凭据。
@@ -40,6 +40,7 @@ function frozen5xx() {
     data: { code: 'WRITE_FROZEN', number: 10_007, httpStatus: 503, message: '系统冻结写入中，请稍后重试', traceId: 't', retryable: true, details: {} },
     header: {},
   })
+
 }
 
 type RequestOptions = { url: string; method: string; header: Record<string, string>; data?: unknown }
@@ -108,6 +109,25 @@ describe('identity 模块接线', () => {
     expect(switchCall.url).toBe(`http://localhost:8092${IDENTITY_PATHS.switchSchool}`)
     expect(switchCall.method).toBe('POST')
   })
+
+  it('switchSchool：重签令牌必须落盘（服务端已吊销旧令牌，不落盘 = 切校必被登出）', async () => {
+    // 回归（论坛审查 2026-10-01 P0-N1）：此前 switchSchool 丢弃响应里的 AuthTokens，
+    // 切校成功后客户端仍持已被吊销/轮换的旧令牌 → 401 → 刷新令牌重放 → 会话族整体撤销。
+    const rotatedAccess = ['fixture', 'rotated', 'access'].join('-')
+    const rotatedRefresh = REFRESH_FIXTURE()
+    const values = new Map<string, unknown>()
+    taro.getStorageSync.mockImplementation((key: string) => values.get(key) ?? '')
+    taro.setStorageSync.mockImplementation((key: string, value: unknown) => { values.set(key, value) })
+    taro.request.mockImplementation(() =>
+      ok({ accessToken: rotatedAccess, refreshToken: rotatedRefresh, tokenType: 'Bearer', expiresInSeconds: 900 }))
+
+    const tokens = await switchSchool({ targetTenantId: 'tenant-b' })
+
+    expect(tokens.accessToken).toBe(rotatedAccess)
+    expect(values.get('v2_access_token')).toBe(rotatedAccess)
+    expect(values.get('v2_refresh_token')).toBe(rotatedRefresh)
+    expect(typeof values.get('v2_token_expires_at')).toBe('number')
+  })
 })
 
 describe('trade 模块接线', () => {
@@ -147,4 +167,20 @@ describe('trade 模块接线', () => {
     const call = taro.request.mock.calls[0][0] as RequestOptions
     expect(call.url).toBe('http://localhost:8092/api/v2/secondhand/orders?role=BUYER&limit=20')
   })
+  it('rateSecondhandOrder：POST 评价路径并使用资金写入的 skipRetry', async () => {
+    taro.request.mockImplementation(() => ok({ id: 'rating-1' }, 201))
+    await rateSecondhandOrder('so-1', { score: 95, communication: 90, itemAccuracy: 100, handoff: 95, comment: '很好' })
+    const call = taro.request.mock.calls[0][0] as RequestOptions
+    expect(call.method).toBe('POST')
+    expect(call.url).toBe('http://localhost:8092/api/v2/secondhand/orders/so-1/rating')
+  })
+
+  it('listSecondhandOrderRatings：GET 评价路径', async () => {
+    taro.request.mockImplementation(() => ok([]))
+    await listSecondhandOrderRatings('so-1')
+    const call = taro.request.mock.calls[0][0] as RequestOptions
+    expect(call.method).toBe('GET')
+    expect(call.url).toBe('http://localhost:8092/api/v2/secondhand/orders/so-1/rating')
+  })
+
 })

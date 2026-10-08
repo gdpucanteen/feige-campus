@@ -164,6 +164,24 @@ public final class JooqMediaObjectRepository implements MediaObjectRepository {
     }
 
     @Override
+    public CursorPage<MediaObject> pageApprovedWithinTenant(long tenantId, PublicId cursor, int limit) {
+        Condition condition = TENANT_ID.eq(tenantId)
+                .and(MODERATION_STATE.eq(MediaObject.APPROVED))
+                .and(QUARANTINE.isFalse())
+                .and(DELETED_AT.isNull());
+        if (cursor != null) {
+            condition = condition.and(ID.gt(bytes(cursor)));
+        }
+        List<MediaObject> fetched = dsl.select(COLUMNS)
+                .from(MEDIA_OBJECT)
+                .where(condition)
+                .orderBy(ID.asc())
+                .limit(limit + 1)
+                .fetch(this::map);
+        return pageOf(fetched, limit, object -> object.id().value());
+    }
+
+    @Override
     public List<PublicId> linkedContentIds(PublicId mediaId) {
         Objects.requireNonNull(mediaId, "mediaId");
         return dsl.select(CM_CONTENT_ID)

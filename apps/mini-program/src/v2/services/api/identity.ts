@@ -3,7 +3,7 @@
  * 学校上下文一律由服务端从 access token 得出；本模块只提交"意图"字段（如 targetTenantId、schoolCode），
  * 绝不提交 schoolId（客户端会在请求面直接拦下）。
  */
-import { apiClient, type CursorPage, type RequestOptions } from './client'
+import { apiClient, createTaroTokenStore, type CursorPage, type RequestOptions } from './client'
 import { defaultDeviceIdentity } from './device'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
 
@@ -34,6 +34,7 @@ export const IDENTITY_PATHS = {
   sessions: '/api/v2/auth/sessions',
   session: (id: string) => `/api/v2/auth/sessions/${id}`,
   switchSchool: '/api/v2/auth/schools/switch',
+  wechatSession: '/api/v2/auth/wechat/session',
   me: '/api/v2/auth/me',
   verifications: '/api/v2/verifications',
   myVerification: '/api/v2/verifications/me',
@@ -46,6 +47,23 @@ export function login(input: LoginInput, options?: RequestOptions): Promise<Auth
   return apiClient.post<AuthTokens>(IDENTITY_PATHS.login,
     { ...input, deviceId: device.deviceId(), deviceFingerprint: device.deviceFingerprint() },
     { anonymous: true, skipRetry: true, ...options })
+}
+
+/**
+ * 微信无感登陆（weapp 专用，V56）：wx.login(code) → POST /auth/wechat/session。
+ * 老客 200 tokens（state=LOGIN）；新客未带 phoneCode 409 AUTH_WECHAT_NEED_PHONE——
+ * 调用方拉起微信手机号授权按钮（open-type=getPhoneNumber）取 phoneCode、重新
+ * wx.login 后携双码重发（REGISTER）。渠道未配置 503 如实上抛。
+ */
+export async function wechatSession(jsCode: string, phoneCode?: string,
+                                    options?: RequestOptions): Promise<AuthTokens> {
+  const device = defaultDeviceIdentity()
+  const response = await apiClient.post<Schemas['AuthWechatSessionResponse'] & AuthTokens>(
+    IDENTITY_PATHS.wechatSession,
+    { jsCode, phoneCode: phoneCode ?? null, deviceId: device.deviceId(), deviceFingerprint: device.deviceFingerprint() },
+    { anonymous: true, skipRetry: true, ...options })
+  // 平铺响应即 AuthTokens 形状（accessToken/refreshToken/…），state 供调用方区分新客
+  return response as AuthTokens
 }
 
 /** 注册只建立账号，不签发令牌（契约 201 = AuthRegistrationResult）；调用方随后必须再 login 一次。 */
@@ -87,8 +105,15 @@ export function revokeSession(sessionId: string, options?: RequestOptions): Prom
   return apiClient.del<void>(IDENTITY_PATHS.session(sessionId), options)
 }
 
+// 切校重签令牌的落盘出口：Taro storage 是与 apiClient/登录页共享的同一存储介质（键一致）。
+const switchTokenStore = createTaroTokenStore()
+
 export function switchSchool(input: Schemas['SchoolSwitchRequest'], options?: RequestOptions): Promise<AuthTokens> {
   return apiClient.post<AuthTokens>(IDENTITY_PATHS.switchSchool, input, { skipRetry: true, ...options }).then((tokens) => {
+    // 服务端切换成功即吊销旧 access 令牌并轮换刷新凭据：重签令牌必须与登录同口径立即落盘。
+    // 此前只清缓存不落盘 → 下一个请求 401 → 旧刷新令牌命中重放判定 → 会话族整体撤销，
+    // 切校必被登出（论坛审查 2026-10-01 P0-N1）。
+    switchTokenStore.saveTokens(tokens)
     // token 已重签（租户变化），旧租户的读缓存必须整体失效，避免跨校串读
     apiClient.clearCache()
     return tokens

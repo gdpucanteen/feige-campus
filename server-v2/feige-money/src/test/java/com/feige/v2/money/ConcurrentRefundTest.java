@@ -93,8 +93,12 @@ class ConcurrentRefundTest {
         assertThat(results).filteredOn(Outcome::succeeded).hasSize(reserved.size());
         for (Outcome<RefundApplicationService.RefundResult> outcome : results) {
             if (!outcome.succeeded()) {
-                assertThat(outcome.errorCode()).isIn(ErrorCode.OPTIMISTIC_LOCK_CONFLICT,
-                        ErrorCode.LEDGER_INSUFFICIENT_BALANCE, ErrorCode.REFUND_EXCEEDS_PAID);
+                // 在途退款闸门（D-B15-002）生效后，并发第二笔通常在受理层就被
+                // PAYMENT_STATE_TRANSITION_DENIED（"已有在途退款"）拒绝，不再落到
+                // 账本层的余额/版本防线——那两道防线仍在，作为最后一道兜底保留在断言里。
+                assertThat(outcome.errorCode()).isIn(ErrorCode.PAYMENT_STATE_TRANSITION_DENIED,
+                        ErrorCode.OPTIMISTIC_LOCK_CONFLICT, ErrorCode.LEDGER_INSUFFICIENT_BALANCE,
+                        ErrorCode.REFUND_EXCEEDS_PAID);
             }
         }
         // 待退科目的入账分录数必须与受理成功的退款单数一致：不存在"半笔退款事实"。

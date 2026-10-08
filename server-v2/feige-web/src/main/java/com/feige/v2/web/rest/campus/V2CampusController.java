@@ -28,6 +28,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -120,6 +121,20 @@ public class V2CampusController {
         CursorPage<Activity> page = activities.visibleActivities(actor.tenantId(), parseCursor(cursor), limit);
         return new UserActivityPage(page.items().stream().map(V2CampusController::activityView).toList(),
                 page.nextCursor(), page.hasMore());
+    }
+
+    /**
+     * 活动详情（契约 {@code GET /api/v2/activities/{activityId}}）：低代码数据源
+     * ds-activity-detail 的背书端点（2026-10-02 staging 实测登记的缺口）。不可见状态
+     * （DRAFT/CANCELLED）与跨租户 id 由领域 byId 统一 404，不区分「不存在」与「不可见」。
+     */
+    @GetMapping("/activities/{activityId}")
+    public UserActivityView activity(@PathVariable String activityId, HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        if (!PublicId.isValid(activityId)) {
+            throw ErrorCode.VALIDATION_FAILED.of("activityId 不是合法的 UUIDv7 标识");
+        }
+        return activityView(activities.byId(actor, PublicId.parse(activityId)));
     }
 
     /**

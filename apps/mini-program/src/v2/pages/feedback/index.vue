@@ -1,5 +1,6 @@
 <template>
-  <view class="v2-fb">
+  <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
+  <view class="v2-fb feige-page">
     <!-- 提交成功：如实展示受理回执（201 Feedback：刚提交的工单没有 reply/repliedAt 可回） -->
     <view v-if="receipt" class="v2-fb__receipt">
       <text class="v2-fb__receipt-title">反馈已提交</text>
@@ -56,6 +57,8 @@
 </template>
 
 <script setup lang="ts">
+import { useFontScale } from '../../shared/theme'
+
 /**
  * V2 平行实现：提交反馈（POST /api/v2/feedback → 201 Feedback）。
  * 契约事实（packages/api-contract/openapi.yaml）：
@@ -70,6 +73,10 @@
 import { computed, ref } from 'vue'
 import { submitFeedback, type Feedback, type FeedbackCategory } from '../../services/api/campus'
 import { errorTextOf, formatDateTime } from '../shared/page-utils'
+
+// weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
+const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 // 枚举来源：schema FeedbackCreateRequest.category（与 feedback_ticket.kind 词表同源）
 const CATEGORY_OPTIONS: Array<{ value: FeedbackCategory; label: string }> = [
@@ -144,41 +151,66 @@ defineExpose({
 <style lang="scss">
 .v2-fb {
   min-height: 100vh;
-  background: #f5f6fa;
-  padding: 32rpx;
+  background: var(--feige-bg);
+  padding: 28rpx;
+  padding-bottom: calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 
-  &__form { display: flex; flex-direction: column; gap: 16rpx; }
-  &__label { font-size: 26rpx; color: #1f2329; font-weight: 600; margin-top: 12rpx; }
-  &__options { display: flex; flex-wrap: wrap; gap: 16rpx; }
+  &__form {
+    display: flex; flex-direction: column; gap: 16rpx;
+    background: var(--feige-surface);
+    border: 1rpx solid var(--feige-border);
+    border-radius: var(--feige-radius-lg);
+    box-shadow: var(--feige-shadow-soft);
+    padding: 32rpx;
+  }
+  &__label { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); margin-top: 12rpx; }
+  &__options { display: flex; flex-wrap: wrap; gap: 14rpx; }
   &__option {
-    padding: 12rpx 28rpx; border-radius: 28rpx; font-size: 25rpx;
-    border: 2rpx solid #e5e6eb; color: #4e5969; background: #fff;
-    &--active { border-color: #4f46e5; color: #4f46e5; background: #eef0ff; }
+    padding: 14rpx 30rpx; border-radius: var(--feige-radius-full); font-size: calc(25rpx * var(--feige-font-scale, 1));
+    border: 1rpx solid var(--feige-border); color: var(--feige-text-secondary); background: var(--feige-surface);
+    transition: color 120ms ease, background-color 120ms ease;
+    &--active { border-color: transparent; color: var(--feige-primary); background: var(--feige-primary-soft); font-weight: 600; }
   }
   &__textarea {
-    width: 100%; min-height: 320rpx; padding: 24rpx; box-sizing: border-box;
-    border: 2rpx solid #e5e6eb; border-radius: 12rpx; font-size: 28rpx; background: #fff;
+    width: 100%; min-height: 320rpx; padding: 26rpx 28rpx; box-sizing: border-box;
+    background: var(--feige-surface-muted);
+    border: 2rpx solid transparent; border-radius: var(--feige-radius-md);
+    font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.65;
+    /* H5：穿透内层原生 textarea（Taro 外壳类选择器够不到，UA 白底根因同发布页） */
+    .taro-textarea {
+      width: 100%; min-height: inherit; padding: 0; margin: 0;
+      background: transparent; border: 0; outline: none; resize: none;
+      font: inherit; color: var(--feige-text); line-height: inherit;
+      &::placeholder { color: var(--feige-text-tertiary); }
+    }
   }
   &__counter-row { display: flex; justify-content: flex-end; }
-  &__counter { font-size: 22rpx; color: #c9cdd4; }
-  &__error { font-size: 24rpx; color: #d03050; }
+  &__counter { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__error { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
   &__submit {
-    margin-top: 24rpx; height: 88rpx; line-height: 88rpx; padding: 0;
-    background: #4f46e5; color: #fff; border-radius: 12rpx; font-size: 30rpx;
-    &[disabled] { opacity: 0.5; }
+    margin-top: 24rpx; height: 92rpx; line-height: 92rpx; padding: 0;
+    background: var(--feige-text); color: var(--feige-bg);
+    border: 0; border-radius: var(--feige-radius-lg); font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    &::after { border: 0; }
+    &:active { transform: scale(0.98); }
+    &[disabled] { opacity: 0.45; }
   }
   &__receipt {
     display: flex; flex-direction: column; gap: 24rpx; padding-top: 60rpx;
   }
-  &__receipt-title { text-align: center; font-size: 36rpx; font-weight: 700; color: #1f2329; }
+  &__receipt-title { text-align: center; font-size: calc(38rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__receipt-card {
-    background: #fff; border-radius: 16rpx; padding: 28rpx 32rpx;
-    display: flex; flex-direction: column; gap: 20rpx;
+    background: var(--feige-surface);
+    border: 1rpx solid var(--feige-border);
+    border-radius: var(--feige-radius-lg);
+    box-shadow: var(--feige-shadow-soft);
+    padding: 32rpx;
+    display: flex; flex-direction: column; gap: 22rpx;
   }
   &__receipt-row { display: flex; align-items: flex-start; gap: 24rpx; }
-  &__receipt-label { width: 140rpx; flex-shrink: 0; font-size: 25rpx; color: #8f959e; }
-  &__receipt-value { flex: 1; min-width: 0; font-size: 25rpx; color: #1f2329; word-break: break-all; }
-  &__receipt-note { font-size: 24rpx; color: #8f959e; line-height: 1.6; text-align: center; }
+  &__receipt-label { width: 150rpx; flex-shrink: 0; font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__receipt-value { flex: 1; min-width: 0; font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text); word-break: break-all; }
+  &__receipt-note { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.6; text-align: center; }
 }
 </style>

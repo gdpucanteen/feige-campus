@@ -207,8 +207,10 @@ describe('活动列表页（V2）', () => {
     wrapper.vm.createForm.title = '社团之夜'
     wrapper.vm.createForm.capacity = 100
     wrapper.vm.createForm.ticketAmountMinor = 0
-    wrapper.vm.createForm.startsAt = '2026-10-01T12:00:00Z'
-    wrapper.vm.createForm.endsAt = '2026-10-01T18:00:00Z'
+    const futureStart = new Date(Date.now() + 60 * 60 * 1000).toISOString()
+    const futureEnd = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString()
+    wrapper.vm.createForm.startsAt = futureStart
+    wrapper.vm.createForm.endsAt = futureEnd
     await wrapper.vm.submitCreate()
     const body = mockAdminApi.createActivity.mock.calls[0][0]
     expect(body.title).toBe('社团之夜')

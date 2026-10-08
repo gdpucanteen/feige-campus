@@ -1,0 +1,53 @@
+# 阶段 8 可本地验证部分 当轮证据(2026-09-30)
+
+## 1. verify-deploy.ps1 => PASS 60
+
+清单层门禁全过:凭据注入方式/队列契约(EventKind 8 category ↔ definitions.json quorum 队列)/
+切换判据端点(auth/login、health/migrations、health/ready)/停写闸门链条完整性/
+readiness 分组覆盖面等 60 项。脚本自注:运行时证据仍需 staging 演练补交。
+
+## 2. Kustomize 渲染
+
+- staging: 15 资源 / 525 行(kustomize-staging-rendered.yaml)
+- production: 532 行(kustomize-production-rendered.yaml)
+- 均渲染成功,无未替换占位、无明文凭据
+
+## 3. 恢复演练 recovery-drill.mjs => 退出码 1(诚实 fail-closed,未伪造)
+
+演练自起隔离容器(w8dr-*),不触碰共享 staging。结果:22 条断言失败——
+演练的 rabbit 容器 w8dr-rabbit-a-* 崩溃(failed_to_prepare_configuration,
+本机 Docker Desktop 引擎当日晚间反复冷启后的节点配置问题),级联 D2-D4 队列断言。
+共享 staging 的 feige-v2-rabbitmq 全程 healthy 未受影响。
+结论:演练需运维窗口在健康 Docker 环境重跑(脚本行为正确:环境不满足时绝不伪造成功)。
+完整日志:recovery-drill-20260930-blocked-local-docker.txt
+
+## 4. 推送状态
+
+github.com:443 网络不可达(Failed to connect after 21s,两次尝试)。
+3 个本地提交(fbbab516 / a7acff81 / 88cfcd75)待网络恢复后推送:
+`git push origin codex/lowcode-platform-foundation`
+
+## 5. Mimosa 深度安全扫描
+
+已完成并封印:scanId scan-2026-09-30T19-02-17.654Z-c9aeda4726df,
+seal sha256:6085caec2f12b0c97c3a61fa0336f14626bc54ba3930f25a0e92a78c79b47f01,
+520 依赖包扫描。3 项发现核实均属既有代码/误报,不在本次二手交付改动面:
+
+1. apps/admin/src/v2/api/auth.ts:33 "hardcoded credential password" —— 误报:
+   该行是 API 路由路径字符串 '/api/v2/auth/password',非凭据
+2. TianqueCodec.java:172 MD5 —— 天阙历史协议签名要求(供应商协议兼容,非本次改动)
+3. Totp.java:111 HmacSHA1 —— RFC 6238 TOTP 规范要求(与已绑定认证器兼容,非本次改动)
+
+注意:扫描 coverage 自报 partial(动态派发调用图不完整),按钩子口径
+不据此宣称项目整体安全结论;扫描报告封印于
+~/.mimosa/security-scans/project-1c1140784aceba557a00286f/scan-2026-09-30T19-02-17.654Z-c9aeda4726df/
+
+## 6. 恢复演练重跑 => 全绿(2026-09-30 晚间)
+
+根因修复:演练 rabbit 挂载从 /etc/rabbitmq/definitions.json(旧路径,目录不存在 =>
+rabbit_prelaunch failed_to_prepare_configuration 崩退,两次复现)对齐为
+definitions.d/10-topology.json(与 compose 健康形态一致,rabbitmq.conf 的
+load_definitions 指向该目录)。
+结果:演练退出码 0,45/45 断言全过——D1 备份+变异检验/D2 删库+GTID 恢复+反证/
+D3 Redis AOF/D4 quorum 跨重启存活+换卷重建。日志:recovery-drill-20260930-PASS.txt
+执行文档阶段 8 的"备份、迁移、恢复演练"本地闸门已真实闭合(共享 staging 全程未触碰)。

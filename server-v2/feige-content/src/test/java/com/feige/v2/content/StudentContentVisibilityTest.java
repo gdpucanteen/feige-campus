@@ -27,7 +27,6 @@ import com.feige.v2.content.application.OutletProjection;
 import com.feige.v2.content.domain.AccessPurpose;
 import com.feige.v2.content.domain.ContentInteractionAction;
 import com.feige.v2.content.domain.ContentType;
-import com.feige.v2.content.domain.ShareGrant;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
@@ -96,7 +95,6 @@ class StudentContentVisibilityTest {
         assertDetail(world, viewer, contentId, allowed);
         assertList(world, viewer, allowed);
         assertProjection("搜索摘要", world.outlets.searchSummary(viewer, contentId), allowed);
-        assertShare(world, viewer, contentId, allowed);
         assertComments(world, viewer, contentId, allowed);
         assertProjection("通知正文", world.outlets.notificationBody(viewer, contentId), allowed);
         assertProjection("WS 正文", world.outlets.realtimeBody(viewer, contentId), allowed);
@@ -345,7 +343,7 @@ class StudentContentVisibilityTest {
                 ContentFixtures.SCHOOL_A, VerificationStatus.UNVERIFIED, null, "draftscope01").context(),
                 new ContentCommands.Publish(ContentType.POST, PublicId.parse(ContentFixtures.BOARD_ID), null,
                         List.of(), SECRET_TEXT, List.of(), ContentVisibilitySnapshot.Visibility.PUBLIC, false,
-                        null)).contentId();
+                        null, null)).contentId();
         ViewerAccess unauthorized = ContentFixtures.viewer(PLATFORM_ADMIN, ActorRole.PLATFORM_ADMIN,
                 ContentFixtures.SCHOOL_B, VerificationStatus.UNVERIFIED, null);
 
@@ -460,20 +458,6 @@ class StudentContentVisibilityTest {
         CursorPage<ContentListItem> page = world.service.profileFeed(viewer, ContentFixtures.SCHOOL_A, AUTHOR,
                 null, 20);
         assertThat(page.items()).as("列表出口").hasSize(allowed ? 1 : 0);
-    }
-
-    private static void assertShare(ContentFixtures.World world, ViewerAccess viewer, PublicId contentId,
-                                    boolean allowed) {
-        ShareGrant grant = world.service.issueShare(
-                new ContentFixtures.CommandFixture(AUTHOR, ActorRole.STUDENT, ContentFixtures.SCHOOL_A,
-                        VerificationStatus.VERIFIED, ContentFixtures.SCHOOL_A, "shareissue01").context(),
-                new ContentCommands.ShareIssue(contentId, Duration.ofDays(1)));
-        ContentDetailView view = world.outlets.shareView(viewer, grant.token());
-        assertThat(view.body().allowed()).as("分享出口").isEqualTo(allowed);
-        assertThat(view.body().text()).isEqualTo(allowed ? SECRET_TEXT : AccessDecision.MASKED_EXCERPT);
-        if (!allowed) {
-            assertThat(view.body().text()).doesNotContain(SECRET);
-        }
     }
 
     private static void assertComments(ContentFixtures.World world, ViewerAccess viewer, PublicId contentId,

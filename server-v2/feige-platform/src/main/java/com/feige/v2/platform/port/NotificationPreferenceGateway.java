@@ -17,6 +17,13 @@ public interface NotificationPreferenceGateway {
 
     Preference of(PublicId accountId);
 
+    /**
+     * 全量替换退订集合（论坛 B9 设置页写入口）：{@code muted_kinds} 之外的偏好列
+     * （免打扰时段/渠道开关/推送 token）一律原样保留。空集 = 恢复全部接收。
+     * 写入方负责校验 kind 合法性；缺失行视为首次配置并按表默认值补齐其余列。
+     */
+    void upsertMutedKinds(PublicId accountId, Set<String> mutedKinds);
+
     /** 设备级通道 token；缺失表示该渠道不可用，调用方应降级而不是报错。 */
     Optional<String> pushToken(PublicId accountId);
 

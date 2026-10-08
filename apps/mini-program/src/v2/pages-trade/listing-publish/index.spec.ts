@@ -7,7 +7,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { V2ApiError } from '../../services/api/client'
 
-const { taro, trade, mediaApi } = vi.hoisted(() => ({
+const { taro, trade, mediaApi, content } = vi.hoisted(() => ({
   taro: {
     getCurrentInstance: vi.fn(),
     getStorageSync: vi.fn(),
@@ -22,15 +22,23 @@ const { taro, trade, mediaApi } = vi.hoisted(() => ({
   trade: {
     TRADE_PATHS: { listings: '/api/v2/secondhand/listings' },
     createListing: vi.fn(),
+    // V41 起页面挂载即取发布资格：测试默认"已认证 + 额度内"，闸门相关用例单独覆写
+    getPublishPolicy: vi.fn(),
+    getListing: vi.fn(),
+    updateListing: vi.fn(),
   },
   mediaApi: {
     uploadMediaFile: vi.fn(),
+  },
+  content: {
+    getMediaDownloadUrl: vi.fn(),
   },
 }))
 
 vi.mock('@tarojs/taro', () => ({ default: taro }))
 vi.mock('../../services/api/trade', () => trade)
 vi.mock('../../services/api/media', () => mediaApi)
+vi.mock('../../services/api/content', () => content)
 
 function validationError(details: Record<string, unknown> = {}): V2ApiError {
   return new V2ApiError({
@@ -56,6 +64,7 @@ async function mountPage(): Promise<VueWrapper<unknown>> {
 
 type LpVm = {
   title: string
+  anonymous: boolean
   description: string
   conditionLevel: string
   priceYuan: string
@@ -69,6 +78,10 @@ type LpVm = {
   imageError: string
   parseYuanToMinor: (input: string) => number | null
   pickAndUploadImages: () => void
+  pickFromAlbum: () => void
+  retryFailedUploads: () => Promise<void>
+  moveImage: (index: number, offset: -1 | 1) => void
+  removeImage: (index: number) => void
   uploadImages: (filePaths: string[]) => Promise<void>
   validate: () => boolean
   submit: () => Promise<void>
@@ -78,6 +91,13 @@ beforeEach(() => {
   vi.clearAllMocks()
   taro.getCurrentInstance.mockReturnValue({ router: { params: {} } })
   taro.getStorageSync.mockReturnValue('')
+  trade.getPublishPolicy.mockResolvedValue({
+    certification: 'VERIFIED',
+    quota: { onlineCount: 0, freeQuota: 4, memberBonusQuota: 0, effectiveQuota: 4, unlimited: false,
+      graduationSeasonActive: false },
+    membership: null,
+    canPublish: true,
+  })
 })
 
 describe('v2 发布二手商品页', () => {
@@ -128,7 +148,7 @@ describe('v2 发布二手商品页', () => {
     await vm.uploadImages(['tmp://bad.jpg'])
     // 上传失败是普通 Error（非契约信封）→ errorTextOf 保守兜底
     expect(vm.imageError).toBe('图片上传失败，请重试')
-    expect(vm.imageMediaIds).toEqual(['md-1'])
+    expect(vm.imageMediaIds).toEqual(['md-1', ''])
     wrapper.unmount()
   })
 
@@ -142,6 +162,7 @@ describe('v2 发布二手商品页', () => {
     vm.priceYuan = '12.5'
     vm.category = '数码'
     vm.contactPolicy = 'DM_OR_VERIFY'
+    vm.anonymous = true
     vm.imageMediaIds = ['md-1']
 
     await vm.submit()
@@ -155,7 +176,10 @@ describe('v2 发布二手商品页', () => {
       contactPolicy: 'DM_OR_VERIFY',
       category: '数码',
       mediaIds: ['md-1'],
+      anonymous: true,
     }))
+    expect(trade.createListing.mock.calls[0][0]).not.toHaveProperty('sellerId')
+    expect(trade.createListing.mock.calls[0][0]).not.toHaveProperty('userId')
     expect(vm.published).not.toBeNull()
     expect(taro.showToast).toHaveBeenCalled()
     expect(taro.navigateBack).toHaveBeenCalled()
@@ -177,6 +201,209 @@ describe('v2 发布二手商品页', () => {
     expect(vm.serverErrorLines).toContain('参数校验失败')
     expect(vm.serverErrorLines).toContain('title: 标题超过 64 字符')
     expect(vm.serverErrorLines).toContain('fields: priceAmountMinor')
+    wrapper.unmount()
+  })
+  it('camera-first picker requests compressed camera images and keeps an album fallback', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as LpVm
+    taro.chooseMedia.mockReset()
+    vm.pickAndUploadImages()
+    expect(taro.chooseMedia).toHaveBeenLastCalledWith(expect.objectContaining({ sourceType: ['camera'], sizeType: ['compressed'] }))
+    vm.pickFromAlbum()
+    expect(taro.chooseMedia).toHaveBeenLastCalledWith(expect.objectContaining({ sourceType: ['album'], sizeType: ['compressed'] }))
+    wrapper.unmount()
+  })
+
+  it('retains failed image for retry and keeps media IDs paired while reordering and removing images', async () => {
+    mediaApi.uploadMediaFile.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ id: 'md-retried' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as LpVm
+    await vm.uploadImages(['wxfile://retry.jpg'])
+    expect(vm.imagePaths).toEqual(['wxfile://retry.jpg'])
+    expect(vm.imageMediaIds).toEqual([''])
+    await vm.retryFailedUploads()
+    expect(vm.imageMediaIds).toEqual(['md-retried'])
+    vm.imagePaths = ['a.jpg', 'b.jpg']
+    vm.imageMediaIds = ['md-a', 'md-b']
+    vm.moveImage(1, -1)
+    expect(vm.imagePaths).toEqual(['b.jpg', 'a.jpg'])
+    expect(vm.imageMediaIds).toEqual(['md-b', 'md-a'])
+    vm.removeImage(0)
+    expect(vm.imagePaths).toEqual(['a.jpg'])
+    expect(vm.imageMediaIds).toEqual(['md-a'])
+    wrapper.unmount()
+  })
+
+  it('restores and autosaves local drafts including anonymous choice and pending image paths', async () => {
+    taro.getStorageSync.mockReturnValue(JSON.stringify({
+      title: 'draft item', description: 'clean', conditionLevel: 'GOOD', priceYuan: '8.5',
+      category: 'daily', contactPolicy: 'DM_ONLY', anonymous: true,
+      imagePaths: ['wxfile://draft.jpg'], imageMediaIds: [''],
+    }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as LpVm
+    expect(vm.title).toBe('draft item')
+    expect(vm.anonymous).toBe(true)
+    expect(vm.imagePaths).toEqual(['wxfile://draft.jpg'])
+    vm.title = 'updated draft'
+    await flushPromises()
+    expect(taro.setStorageSync).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ title: 'updated draft' }))
+    wrapper.unmount()
+  })
+
+  it('blocks publishing when student certification or configured quota does not allow publishing', async () => {
+    trade.getPublishPolicy.mockResolvedValueOnce({
+      certification: 'UNVERIFIED', quota: { onlineCount: 0, freeQuota: 4, memberBonusQuota: 0, effectiveQuota: 4, unlimited: false, graduationSeasonActive: false },
+      membership: null, canPublish: false, reasonCode: 'NOT_CERTIFIED',
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as LpVm
+    vm.title = 'item'
+    vm.description = 'used'
+    vm.priceYuan = '3'
+    await vm.submit()
+    expect(trade.createListing).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('fails closed while publish policy is still loading and blocks submitting pending uploads', async () => {
+    trade.getPublishPolicy.mockReset().mockReturnValue(new Promise(() => undefined))
+    trade.createListing.mockReset()
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as LpVm
+    vm.title = 'item'
+    vm.description = 'used'
+    vm.priceYuan = '3'
+    await vm.submit()
+    expect(trade.createListing).not.toHaveBeenCalled()
+    wrapper.unmount()
+
+    trade.getPublishPolicy.mockReset().mockResolvedValue({
+      certification: 'VERIFIED', quota: { onlineCount: 0, freeQuota: 4, memberBonusQuota: 0, effectiveQuota: 4, unlimited: false, graduationSeasonActive: false },
+      membership: null, canPublish: true,
+    })
+    const second = await mountPage()
+    const pendingVm = second.vm as unknown as LpVm
+    pendingVm.title = 'item'
+    pendingVm.description = 'used'
+    pendingVm.priceYuan = '3'
+    pendingVm.imagePaths = ['wxfile://failed.jpg']
+    pendingVm.imageMediaIds = ['']
+    await pendingVm.submit()
+    expect(trade.createListing).not.toHaveBeenCalled()
+    second.unmount()
+  })
+
+})
+
+describe('v2 发布二手商品页 · 编辑模式（?listingId=，#2 商品编辑/降价）', () => {
+  function editListing(): Record<string, unknown> {
+    return {
+      id: 'ls-edit-1',
+      seller: { authorId: 'me-1', handle: '我', verification: 'VERIFIED' },
+      title: '九成新山地车',
+      description: '校内自提',
+      conditionLevel: 'LIKE_NEW',
+      priceAmountMinor: 25800,
+      currency: 'CNY',
+      category: '运动户外',
+      mediaIds: ['m-1', 'm-2'],
+      state: 'ON_SALE',
+      anonymous: false,
+      createdAt: '2026-10-01T08:00:00Z',
+    }
+  }
+
+  it('进入编辑模式：以服务端商品回填表单（价格按元回显、图片回 id），不读发布资格也不恢复草稿', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { listingId: 'ls-edit-1' } } })
+    trade.getListing.mockResolvedValue(editListing())
+    content.getMediaDownloadUrl.mockResolvedValue({ url: 'https://cdn.example.test/cover.jpg' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as LpVm & {
+      editing: boolean
+      editState: string
+      editError: string
+      loadForEdit: () => Promise<void>
+    }
+    await flushPromises()
+    expect(vm.editing).toBe(true)
+    expect(vm.editState).toBe('ready')
+    expect(trade.getListing).toHaveBeenCalledWith('ls-edit-1')
+    // 编辑模式不取发布资格（额度口径只对新增发布生效）
+    expect(trade.getPublishPolicy).not.toHaveBeenCalled()
+    expect(vm.title).toBe('九成新山地车')
+    expect(vm.priceYuan).toBe('258')
+    expect(vm.category).toBe('运动户外')
+    expect(vm.imageMediaIds).toEqual(['m-1', 'm-2'])
+    // 服务端不回显 contactPolicy：回落默认值
+    expect(vm.contactPolicy).toBe('DM_ONLY')
+    wrapper.unmount()
+  })
+
+  it('保存修改：提交 PATCH 全量快照（改价生效），成功后返回上一页；发布资格闸门不拦截编辑', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { listingId: 'ls-edit-1' } } })
+    trade.getListing.mockResolvedValue(editListing())
+    content.getMediaDownloadUrl.mockResolvedValue({ url: 'https://cdn.example.test/cover.jpg' })
+    trade.updateListing.mockResolvedValue({ ...editListing(), priceAmountMinor: 20000 })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as LpVm
+    await flushPromises()
+    vm.title = '九成新山地车（降价出）'
+    vm.priceYuan = '200'
+
+    await vm.submit()
+    await flushPromises()
+    expect(trade.updateListing).toHaveBeenCalledWith('ls-edit-1', expect.objectContaining({
+      title: '九成新山地车（降价出）',
+      priceAmountMinor: 20000,
+      conditionLevel: 'LIKE_NEW',
+      mediaIds: ['m-1', 'm-2'],
+    }))
+    expect(trade.createListing).not.toHaveBeenCalled()
+    expect(taro.navigateBack).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('非 ON_SALE 商品不给可编辑表单：如实报错并阻断提交', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { listingId: 'ls-edit-1' } } })
+    trade.getListing.mockResolvedValue({ ...editListing(), state: 'LOCKED' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as LpVm & { editState: string; editError: string }
+    await flushPromises()
+    expect(vm.editState).toBe('error')
+    expect(vm.editError).toContain('在售')
+    await vm.submit()
+    expect(trade.updateListing).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+})
+
+describe('v2 发布二手商品页 · 发布资格闸门引导（V41）', () => {
+  it('未认证：闸门文案 + 去学生认证按钮跳认证页', async () => {
+    trade.getPublishPolicy.mockResolvedValue({
+      certification: 'UNVERIFIED',
+      quota: { onlineCount: 0, freeQuota: 4, memberBonusQuota: 0, effectiveQuota: 4, unlimited: false, graduationSeasonActive: false },
+      membership: null, canPublish: false, reasonCode: 'NOT_CERTIFIED',
+    })
+    const wrapper = await mountPage()
+    const cta = wrapper.findAll('button').find((button) => button.text() === '去学生认证')
+    expect(cta).toBeDefined()
+    await cta!.trigger('tap')
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/auth/index' })
+    wrapper.unmount()
+  })
+
+  it('额度用尽：引导了解会员权益，按钮跳会员页', async () => {
+    trade.getPublishPolicy.mockResolvedValue({
+      certification: 'VERIFIED',
+      quota: { onlineCount: 4, freeQuota: 4, memberBonusQuota: 0, effectiveQuota: 4, unlimited: false, graduationSeasonActive: false },
+      membership: null, canPublish: false, reasonCode: 'MEMBERSHIP_REQUIRED',
+    })
+    const wrapper = await mountPage()
+    const cta = wrapper.findAll('button').find((button) => button.text() === '了解会员权益')
+    expect(cta).toBeDefined()
+    await cta!.trigger('tap')
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages-trade/membership/index' })
     wrapper.unmount()
   })
 })

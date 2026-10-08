@@ -40,6 +40,8 @@ public enum ErrorCode {
     AUTH_MFA_INVALID(20_007, 401, "多因素认证码错误", false),
     ACCOUNT_DISABLED(20_008, 403, "账号已被封禁", false),
     ACCOUNT_NOT_ACTIVE(20_009, 403, "账号未激活", false),
+    /** 微信新客未授权手机号：无感登陆建号必须引用微信手机号授权接口拿到真实手机号。 */
+    AUTH_WECHAT_NEED_PHONE(20_010, 409, "微信新客需授权手机号完成注册", false),
 
     // ---- 授权与租户 (30xxx) ----
     ACCESS_DENIED(30_001, 403, "没有该操作权限", false),
@@ -122,11 +124,15 @@ public enum ErrorCode {
     CONTENT_DELETED(65_003, 410, "内容已删除", false),
     MEDIA_REJECTED(65_004, 400, "媒体文件不符合要求", false),
     MEDIA_QUOTA_EXCEEDED(65_005, 409, "媒体存储配额已满", false),
+    /** 拉黑关系生效中（双向静默）：DM 发送被拒；重试无意义，须先解除拉黑。 */
+    USER_BLOCKED(65_006, 403, "拉黑关系生效中，无法进行该操作", false),
 
     // ---- 限流与配额 (70xxx) ----
     RATE_LIMITED(70_001, 429, "请求过于频繁，请稍后重试", true),
     QUOTA_EXCEEDED(70_002, 409, "配额已用尽", false),
-    AI_TOKEN_INSUFFICIENT(70_003, 409, "AI 额度不足", false);
+    AI_TOKEN_INSUFFICIENT(70_003, 409, "AI 额度不足", false),
+    /** 陌生消息请求 3 条上限（Threads requests 同型）：对方接受前，发起方最多发出 3 条。 */
+    DM_REQUEST_LIMIT(70_004, 403, "对方接受前最多发送 3 条私信", false);
 
     private final int number;
     private final int httpStatus;

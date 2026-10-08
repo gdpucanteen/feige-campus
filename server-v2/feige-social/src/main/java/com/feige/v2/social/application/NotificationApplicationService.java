@@ -41,19 +41,23 @@ public final class NotificationApplicationService {
     private final ContentSummaryQueryPort contentSummaries;
     private final RealtimeDeliveryPort realtime;
     private final DomainEventPublisher events;
-    private final SocialOperationSettings settings;
+    private final com.feige.v2.social.port.NotificationMuteQueryPort muteQuery;
+    private final java.util.function.Supplier<SocialOperationSettings> settings;
     private final TimeProvider time;
 
     public NotificationApplicationService(IdempotentNotificationRepository notifications,
                                           ContentAccessQueryPort contentAccess,
                                           ContentSummaryQueryPort contentSummaries,
                                           RealtimeDeliveryPort realtime, DomainEventPublisher events,
-                                          SocialOperationSettings settings, TimeProvider time) {
+                                          com.feige.v2.social.port.NotificationMuteQueryPort muteQuery,
+                                          java.util.function.Supplier<SocialOperationSettings> settings,
+                                          TimeProvider time) {
         this.notifications = Objects.requireNonNull(notifications, "notifications");
         this.contentAccess = Objects.requireNonNull(contentAccess, "contentAccess");
         this.contentSummaries = Objects.requireNonNull(contentSummaries, "contentSummaries");
         this.realtime = Objects.requireNonNull(realtime, "realtime");
         this.events = Objects.requireNonNull(events, "events");
+        this.muteQuery = Objects.requireNonNull(muteQuery, "muteQuery");
         this.settings = Objects.requireNonNull(settings, "settings");
         this.time = Objects.requireNonNull(time, "time");
     }
@@ -67,7 +71,15 @@ public final class NotificationApplicationService {
      */
     public record Issuance(PublicId recipientId, PublicId actorId, Notification.NotificationAction action,
                            Notification.NotificationTargetType targetType, PublicId targetId, PublicId contentId,
-                           long tenantId, String eventId, PublicId exposedActorId) {
+                           long tenantId, String eventId, PublicId exposedActorId, String dedupeToken) {
+
+        /** 历史口径（无消息维度）的便捷构造：dedupeToken=null，幂等键与既有事实完全同形。 */
+        public Issuance(PublicId recipientId, PublicId actorId, Notification.NotificationAction action,
+                        Notification.NotificationTargetType targetType, PublicId targetId, PublicId contentId,
+                        long tenantId, String eventId, PublicId exposedActorId) {
+            this(recipientId, actorId, action, targetType, targetId, contentId, tenantId, eventId, exposedActorId,
+                    null);
+        }
 
         public Issuance {
             Objects.requireNonNull(recipientId, "recipientId");
@@ -93,16 +105,34 @@ public final class NotificationApplicationService {
         }
     }
 
-    /** 收件人视角的通知呈现结果。 */
+    /**
+     * 收件人视角的通知呈现结果。
+     *
+     * @param snippet 承载内容按读者权限解出的正文摘要（码点截断 120，Threads 活动行灰色预览同型）；
+     *                无权/已删/无正文类目为 {@code null}。标题只承载动作句，摘要在本字段单独下发。
+     * @param mediaId 承载内容首图媒体 ID（APPROVED）；无图或缺席为 {@code null}，客户端经
+     *                既有媒体下载端点换短时链渲染缩略图（与 feed 封面同一通道）。
+     */
     public record NotificationView(PublicId notificationId, Notification.NotificationAction action,
                                    boolean allowed, ErrorCode denial, String body, PublicId exposedActorId,
-                                   PublicId contentId, boolean read, java.time.Instant createdAt,
-                                   java.time.Instant readAt) {
+                                   PublicId contentId, Notification.NotificationTargetType targetType,
+                                   PublicId targetId, boolean read, java.time.Instant createdAt,
+                                   java.time.Instant readAt, String snippet, PublicId mediaId) {
 
         public NotificationView {
             if (!allowed && !AccessDecision.MASKED_EXCERPT.equals(body)) {
                 throw new V2Exception(ErrorCode.CONTENT_VISIBILITY_DENIED, "被拒通知携带了非占位正文，已阻断输出");
             }
+        }
+
+        /** 历史口径便捷构造（无 snippet/首图）：供既有调用与测试逐步迁移。 */
+        public NotificationView(PublicId notificationId, Notification.NotificationAction action,
+                                boolean allowed, ErrorCode denial, String body, PublicId exposedActorId,
+                                PublicId contentId, Notification.NotificationTargetType targetType,
+                                PublicId targetId, boolean read, java.time.Instant createdAt,
+                                java.time.Instant readAt) {
+            this(notificationId, action, allowed, denial, body, exposedActorId, contentId, targetType,
+                    targetId, read, createdAt, readAt, null, null);
         }
 
         public boolean unread() {
@@ -117,9 +147,14 @@ public final class NotificationApplicationService {
             // 自己的动作不通知自己：既省一次扇出，也避免"自己点赞自己也收到"的口径混乱。
             return new Receipt(Receipt.Outcome.SELF_SKIPPED, null, "收件人即操作者");
         }
+        // 退订检查（论坛 B9）：收件人按类型退订后不落站内行、不推渠道。
+        if (muteQuery.isMuted(issuance.tenantId(), issuance.recipientId(), issuance.action())) {
+            return new Receipt(Receipt.Outcome.SELF_SKIPPED, null, "收件人已退订该类通知");
+        }
         Notification candidate = Notification.of(PublicId.random(), issuance.eventId(), issuance.recipientId(),
                 issuance.actorId(), issuance.action(), issuance.targetType(), issuance.targetId(),
-                issuance.contentId(), issuance.tenantId(), issuance.exposedActorId(), time.now());
+                issuance.contentId(), issuance.tenantId(), issuance.exposedActorId(), time.now(),
+                issuance.dedupeToken());
         return notifications.insertIfNew(candidate)
                 .map(inserted -> {
                     publishIssued(inserted);
@@ -144,7 +179,7 @@ public final class NotificationApplicationService {
     public CursorPage<NotificationView> pageOf(ViewerAccess viewer, long tenantId, boolean unreadOnly, String cursor,
                                                int limit) {
         CursorPage<Notification> page = notifications.pageOf(viewer.actorId(), tenantId, unreadOnly, cursor,
-                settings.clamp(limit, 100));
+                settings.get().clamp(limit, 100));
         List<NotificationView> views = new ArrayList<>(page.items().size());
         for (Notification notification : page.items()) {
             views.add(render(viewer, notification));
@@ -191,7 +226,7 @@ public final class NotificationApplicationService {
         }
         java.util.Set<Notification.NotificationAction> actions = actionsOfCategory(category);
         CursorPage<Notification> page = notifications.pageOf(viewer.actorId(), tenantId, unreadOnly, cursor,
-                settings.clamp(limit, 100));
+                settings.get().clamp(limit, 100));
         List<NotificationView> views = new ArrayList<>(page.items().size());
         for (Notification notification : page.items()) {
             if (actions.contains(notification.action())) {
@@ -227,26 +262,30 @@ public final class NotificationApplicationService {
         }
         if (!notification.bodyBearing()) {
             return new NotificationView(notification.notificationId(), notification.action(), true, null,
-                    templateOf(notification, null), notification.exposedActorId(), null, notification.read(),
+                    templateOf(notification), notification.exposedActorId(), null,
+                    notification.targetType(), notification.targetId(), notification.read(),
                     notification.createdAt(), notification.readAt());
         }
         AccessDecision decision = contentAccess.decideReadSafely(viewer, notification.contentId());
         if (!decision.allowed()) {
             return new NotificationView(notification.notificationId(), notification.action(), false,
                     decision.errorCodeOrDefault(), AccessDecision.MASKED_EXCERPT, null, notification.contentId(),
-                    notification.read(), notification.createdAt(), notification.readAt());
+                    notification.targetType(), notification.targetId(), notification.read(),
+                    notification.createdAt(), notification.readAt());
         }
         ContentSummary summary = contentSummaries.summaryFor(viewer, notification.contentId());
         if (summary.gated() || summary.deleted()) {
             // 摘要端口自己也判定了一次无权：两条链路的结论必须一致，否则说明有一侧漏判。
             return new NotificationView(notification.notificationId(), notification.action(), false,
                     ErrorCode.CONTENT_VISIBILITY_DENIED, AccessDecision.MASKED_EXCERPT, null,
-                    notification.contentId(), notification.read(), notification.createdAt(),
-                    notification.readAt());
+                    notification.contentId(), notification.targetType(), notification.targetId(),
+                    notification.read(), notification.createdAt(), notification.readAt());
         }
         return new NotificationView(notification.notificationId(), notification.action(), true, null,
-                templateOf(notification, summary.text()), notification.exposedActorId(), notification.contentId(),
-                notification.read(), notification.createdAt(), notification.readAt());
+                templateOf(notification), notification.exposedActorId(), notification.contentId(),
+                notification.targetType(), notification.targetId(), notification.read(),
+                notification.createdAt(), notification.readAt(),
+                snippetOf(summary.text()), summary.firstMediaId());
     }
 
     // ------------------------------------------------------------------ 实时推送（WS 出口）
@@ -292,11 +331,15 @@ public final class NotificationApplicationService {
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("通知不存在"));
     }
 
-    /** 模板只使用动作词与公开别名，正文由调用侧按权限拼接后传入（可为 null）。 */
-    private String templateOf(Notification notification, String summaryText) {
+    /**
+     * 标题 = 纯动作句（"某某 关注了你"），不再拼接正文摘要：正文摘要自 2026-10-08 批次起
+     * 走 {@link NotificationView#snippet()} 单独下发（Threads 活动行"动作句 + 灰色预览"两段式，
+     * 合一句会让标题与摘要重复展示同一段文本）。模板只使用动作词与公开别名。
+     */
+    private String templateOf(Notification notification) {
         String actor = notification.exposedActorId() == null ? "系统" : "同学 "
                 + notification.exposedActorId().value().substring(0, 8);
-        String head = switch (notification.action()) {
+        return switch (notification.action()) {
             case COMMENT -> actor + " 评论了你发布的内容";
             case REPLY -> actor + " 回复了你的评论";
             case LIKE -> actor + " 赞了你的内容";
@@ -308,7 +351,25 @@ public final class NotificationApplicationService {
             case DIRECT_MESSAGE -> actor + " 给你发来一条私信";
             case SYSTEM -> "系统通知";
         };
-        return summaryText == null ? head : head + "：" + summaryText;
+    }
+
+    /**
+     * 摘要码点截断（契约 Notification.snippet maxLength=120）：119 + 省略号，与标题同一口径；
+     * 空白正文不给 snippet（前端以缺席渲染"无预览"而不是渲染一条空行）。
+     */
+    private static String snippetOf(String text) {
+        if (text == null) {
+            return null;
+        }
+        String trimmed = text.strip();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        if (trimmed.codePointCount(0, trimmed.length()) <= 120) {
+            return trimmed;
+        }
+        return trimmed.codePoints().limit(119)
+                .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append) + "…";
     }
 
     /**

@@ -46,16 +46,16 @@ vi.mock('element-plus', () => ({
 }))
 
 vi.mock('vue-router', () => ({
-  useRoute: () => ({ params: {}, query: {}, path: '/v2/users', meta: { title: '用户管理(V2)' } }),
+  useRoute: () => ({ params: {}, query: {}, path: '/v2/users', meta: { title: '用户管理' } }),
   useRouter: () => mockRouter,
 }))
 
 vi.mock('@/router', () => ({
   routes: [
     { path: '/', redirect: '/v2', meta: { hidden: true } },
-    { path: '/v2', meta: { title: '管理功能(V2)', icon: 'Connection' }, children: [
+    { path: '/v2', meta: { title: '管理功能', icon: 'Connection' }, children: [
       { path: 'session', meta: { title: '会话/登录', icon: 'Key' } },
-      { path: 'users', meta: { title: '用户管理(V2)', icon: 'UserFilled' } },
+      { path: 'users', meta: { title: '用户管理', icon: 'UserFilled' } },
     ] },
   ],
 }))
@@ -141,11 +141,16 @@ describe('Layout 交互测试', () => {
     w.unmount()
   })
 
-  it('menuRoutes 应过滤 hidden 路由', async () => {
+  it('侧边栏按业务模块分组渲染（menu.ts 为唯一菜单事实源）', async () => {
     const w = await mountLayout()
-    const routes = w.vm.menuRoutes
-    expect(routes).toBeDefined()
-    expect(routes.length).toBeGreaterThan(0)
+    // ElSubMenu 测试桩不渲染 #title 插槽，因此断言各组的叶子菜单文案都进了 DOM
+    const html = w.html()
+    expect(html).toContain('运营概况')
+    expect(html).toContain('内容审核')
+    expect(html).toContain('跑腿工作台')
+    expect(html).toContain('商品审核')
+    expect(html).toContain('页面装修编辑器')
+    expect(html).toContain('支付渠道配置')
     w.unmount()
   })
 

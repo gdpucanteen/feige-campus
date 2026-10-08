@@ -9,8 +9,8 @@ import com.feige.v2.kernel.money.Money;
 import com.feige.v2.money.domain.payment.PaymentChannel;
 import com.feige.v2.money.port.CallbackSignatureVerifier;
 import com.feige.v2.money.port.PaymentGatewayPort;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * 天阙渠道回调验签适配器（契约 {@code tianquePayCallback}，
@@ -44,13 +44,13 @@ public final class TianqueCallbackVerifier implements CallbackSignatureVerifier 
 
     private final String merchantId;
     private final String merchantKey;
-    private final ObjectMapper mapper;
+    private final JsonMapper mapper;
 
     public TianqueCallbackVerifier(String merchantId, String merchantKey) {
-        this(merchantId, merchantKey, new ObjectMapper());
+        this(merchantId, merchantKey, new JsonMapper());
     }
 
-    public TianqueCallbackVerifier(String merchantId, String merchantKey, ObjectMapper mapper) {
+    public TianqueCallbackVerifier(String merchantId, String merchantKey, JsonMapper mapper) {
         this.merchantId = requireText(merchantId, "merchantId");
         if (merchantKey == null || merchantKey.isEmpty()) {
             throw new IllegalArgumentException("天阙商户密钥不得为空");
@@ -79,9 +79,7 @@ public final class TianqueCallbackVerifier implements CallbackSignatureVerifier 
         }
         // 全字段（除 sign 本身）重算：与签名生成共用同一套规范化（字典序、空值不参与）。
         Map<String, String> signedFields = new TreeMap<>();
-        var fields = payload.fields();
-        while (fields.hasNext()) {
-            var field = fields.next();
+        for (var field : payload.properties()) {
             JsonNode value = field.getValue();
             if ("sign".equals(field.getKey())) {
                 continue;

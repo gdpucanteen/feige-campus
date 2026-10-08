@@ -48,10 +48,21 @@ public record NotificationFact(
 
     /** 去重键的唯一构造入口，禁止调用方手拼。 */
     public static String dedupeKeyOf(PublicId actorId, String action, String targetType, PublicId targetId) {
+        return dedupeKeyOf(actorId, action, targetType, targetId, null);
+    }
+
+    /**
+     * 带去重令牌的构造（论坛 P1-3 逐消息口径）：令牌非空时键尾再拼一段 {@code ":token"}——
+     * 同一 (收件人, 操作者, 动作, 目标) 内需要逐事实区分的场景（DM 传消息 ID）各自成键、
+     * 各自触达渠道；导航语义仍由 targetId 承担。令牌只进键，不参与任何校验。
+     */
+    public static String dedupeKeyOf(PublicId actorId, String action, String targetType, PublicId targetId,
+                                     String dedupeToken) {
         Objects.requireNonNull(action, "action");
         String actor = actorId == null ? "system" : actorId.value();
         String target = targetId == null ? targetType == null ? "none" : targetType : targetId.value();
-        return actor + ":" + action + ":" + (targetType == null ? "-" : targetType) + ":" + target;
+        String base = actor + ":" + action + ":" + (targetType == null ? "-" : targetType) + ":" + target;
+        return dedupeToken == null ? base : base + ":" + dedupeToken;
     }
 
     public NotificationFact maskedAs(String placeholderTitle, String placeholderBody) {

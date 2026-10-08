@@ -1,0 +1,215 @@
+{
+  "environment" : "closed-loop, single host, Docker Desktop (Windows) + Testcontainers mysql:8.4 / redis:7.4-alpine, same JVM as the test harness, warmup: read=25/write=0, hikari pool=32; 不是生产容量结论",
+  "recordedAt" : "2026-10-06T19:37:56.389987800Z",
+  "runs" : [ {
+    "scenario" : "GET /actuator/health/readiness",
+    "total" : 200,
+    "concurrency" : 1,
+    "wallMillis" : 712,
+    "ok" : 200,
+    "failed" : 0,
+    "p50Ms" : 3.5,
+    "p95Ms" : 4.4,
+    "p99Ms" : 5.2,
+    "maxMs" : 6.2,
+    "requestsPerSecond" : 280.9,
+    "outcomes" : {
+      "200" : 200
+    }
+  }, {
+    "scenario" : "GET /contents/{id} (cache hit)",
+    "total" : 200,
+    "concurrency" : 1,
+    "wallMillis" : 10580,
+    "ok" : 200,
+    "failed" : 0,
+    "p50Ms" : 25.9,
+    "p95Ms" : 189.8,
+    "p99Ms" : 534.4,
+    "maxMs" : 674.0,
+    "requestsPerSecond" : 18.9,
+    "outcomes" : {
+      "200" : 200
+    }
+  }, {
+    "scenario" : "GET /contents?limit=20",
+    "total" : 200,
+    "concurrency" : 1,
+    "wallMillis" : 3618,
+    "ok" : 200,
+    "failed" : 0,
+    "p50Ms" : 17.7,
+    "p95Ms" : 23.5,
+    "p99Ms" : 28.6,
+    "maxMs" : 32.5,
+    "requestsPerSecond" : 55.3,
+    "outcomes" : {
+      "200" : 200
+    }
+  }, {
+    "scenario" : "POST /auth/login (bcrypt)",
+    "total" : 50,
+    "concurrency" : 1,
+    "wallMillis" : 9785,
+    "ok" : 50,
+    "failed" : 0,
+    "p50Ms" : 190.7,
+    "p95Ms" : 208.1,
+    "p99Ms" : 326.1,
+    "maxMs" : 326.1,
+    "requestsPerSecond" : 5.1,
+    "outcomes" : {
+      "200" : 50
+    }
+  }, {
+    "scenario" : "POST /contents",
+    "total" : 100,
+    "concurrency" : 1,
+    "wallMillis" : 3630,
+    "ok" : 100,
+    "failed" : 0,
+    "p50Ms" : 35.4,
+    "p95Ms" : 44.0,
+    "p99Ms" : 47.9,
+    "maxMs" : 48.0,
+    "requestsPerSecond" : 27.5,
+    "outcomes" : {
+      "201" : 100
+    }
+  }, {
+    "scenario" : "GET /contents?limit=20 @concurrency=16",
+    "total" : 200,
+    "concurrency" : 16,
+    "wallMillis" : 1068,
+    "ok" : 200,
+    "failed" : 0,
+    "p50Ms" : 73.3,
+    "p95Ms" : 167.3,
+    "p99Ms" : 169.0,
+    "maxMs" : 174.3,
+    "requestsPerSecond" : 187.3,
+    "outcomes" : {
+      "200" : 200
+    }
+  }, {
+    "scenario" : "POST /wallet/top-up",
+    "total" : 60,
+    "concurrency" : 1,
+    "wallMillis" : 1587,
+    "ok" : 60,
+    "failed" : 0,
+    "p50Ms" : 24.8,
+    "p95Ms" : 32.6,
+    "p99Ms" : 65.2,
+    "maxMs" : 65.2,
+    "requestsPerSecond" : 37.8,
+    "outcomes" : {
+      "201" : 60
+    }
+  }, {
+    "scenario" : "GET /actuator/health/readiness",
+    "total" : 200,
+    "concurrency" : 1,
+    "wallMillis" : 1033,
+    "ok" : 200,
+    "failed" : 0,
+    "p50Ms" : 5.1,
+    "p95Ms" : 6.3,
+    "p99Ms" : 7.2,
+    "maxMs" : 10.7,
+    "requestsPerSecond" : 193.6,
+    "outcomes" : {
+      "200" : 200
+    }
+  }, {
+    "scenario" : "GET /contents/{id} (cache hit)",
+    "total" : 200,
+    "concurrency" : 1,
+    "wallMillis" : 4594,
+    "ok" : 200,
+    "failed" : 0,
+    "p50Ms" : 22.3,
+    "p95Ms" : 28.4,
+    "p99Ms" : 32.1,
+    "maxMs" : 34.5,
+    "requestsPerSecond" : 43.5,
+    "outcomes" : {
+      "200" : 200
+    }
+  }, {
+    "scenario" : "GET /contents?limit=20",
+    "total" : 200,
+    "concurrency" : 1,
+    "wallMillis" : 3035,
+    "ok" : 200,
+    "failed" : 0,
+    "p50Ms" : 15.0,
+    "p95Ms" : 17.7,
+    "p99Ms" : 19.8,
+    "maxMs" : 21.8,
+    "requestsPerSecond" : 65.9,
+    "outcomes" : {
+      "200" : 200
+    }
+  }, {
+    "scenario" : "POST /auth/login (bcrypt)",
+    "total" : 50,
+    "concurrency" : 1,
+    "wallMillis" : 11139,
+    "ok" : 50,
+    "failed" : 0,
+    "p50Ms" : 207.5,
+    "p95Ms" : 273.3,
+    "p99Ms" : 469.2,
+    "maxMs" : 469.2,
+    "requestsPerSecond" : 4.5,
+    "outcomes" : {
+      "200" : 50
+    }
+  }, {
+    "scenario" : "POST /contents",
+    "total" : 100,
+    "concurrency" : 1,
+    "wallMillis" : 3196,
+    "ok" : 100,
+    "failed" : 0,
+    "p50Ms" : 31.6,
+    "p95Ms" : 36.5,
+    "p99Ms" : 49.8,
+    "maxMs" : 90.2,
+    "requestsPerSecond" : 31.3,
+    "outcomes" : {
+      "201" : 100
+    }
+  }, {
+    "scenario" : "GET /contents?limit=20 @concurrency=16",
+    "total" : 200,
+    "concurrency" : 16,
+    "wallMillis" : 875,
+    "ok" : 200,
+    "failed" : 0,
+    "p50Ms" : 54.8,
+    "p95Ms" : 162.5,
+    "p99Ms" : 166.9,
+    "maxMs" : 171.4,
+    "requestsPerSecond" : 228.6,
+    "outcomes" : {
+      "200" : 200
+    }
+  }, {
+    "scenario" : "POST /wallet/top-up",
+    "total" : 60,
+    "concurrency" : 1,
+    "wallMillis" : 1620,
+    "ok" : 60,
+    "failed" : 0,
+    "p50Ms" : 26.1,
+    "p95Ms" : 30.9,
+    "p99Ms" : 40.4,
+    "maxMs" : 40.4,
+    "requestsPerSecond" : 37.0,
+    "outcomes" : {
+      "201" : 60
+    }
+  } ]
+}
