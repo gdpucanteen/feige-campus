@@ -24,7 +24,7 @@ k8s-v2/
 │   ├── backend-service.yaml         # feige-v2-backend / feige-v2-backend-metrics(headless)
 │   ├── backend-hpa.yaml
 │   ├── backend-pdb.yaml
-│   ├── ingress.yaml                 # 只暴露 /api/v2 与 /ws/v2
+│   ├── ingress.yaml                 # 只暴露 /api/v2（含实时通道 /api/v2/ws）
 │   ├── network-policy.yaml          # 默认拒绝入站 + 出站白名单
 │   └── service-monitor.yaml         # ServiceMonitor + PrometheusRule（切换门禁告警）
 └── overlays/

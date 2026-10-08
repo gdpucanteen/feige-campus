@@ -70,6 +70,9 @@
       "dompurify": ">=3.4.16 <4",
       "qs": ">=6.16.0 <7",
       "joi": ">=17.13.6"
+    },
+    "patchedDependencies": {
+      "@tarojs/webpack5-runner@4.3.0": "patches/@tarojs__webpack5-runner@4.3.0.patch"
     }
   }
 }
