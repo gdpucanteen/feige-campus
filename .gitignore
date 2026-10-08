@@ -134,3 +134,5 @@ mp2.log
 audit-evidence/.*.txt
 audit-evidence/.*.json
 audit-evidence/**/step-3-login.json
+apps/mini-program/dist-weapp/
+apps/mini-program/custom-tab-bar/

@@ -298,13 +298,20 @@ onMounted(() => {
     font-size: calc(28rpx * var(--feige-font-scale, 1));
     color: var(--feige-text);
     box-sizing: border-box;
+    display: flex; align-items: center;
+    input {
+      flex: 1; min-width: 0; height: 100%; padding: 0; margin: 0;
+      background: transparent; border: 0; outline: none;
+      font: inherit; color: var(--feige-text);
+      &::placeholder { color: var(--feige-text-tertiary); }
+    }
   }
   &__field-error { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
   &__submit {
     height: 88rpx;
     line-height: 88rpx;
-    background: var(--feige-primary-grad);
-    color: #fff;
+    background: var(--feige-text);
+    color: var(--feige-bg);
     border: 0;
     border-radius: var(--feige-radius-md);
     font-size: calc(29rpx * var(--feige-font-scale, 1));
@@ -329,6 +336,8 @@ onMounted(() => {
   &__session-revoke {
     flex-shrink: 0;
     margin: 0;
+    /* Taro button-core 默认 width:100%——不重置会独占整行、把会话文字列挤成 0 宽竖排 */
+    width: auto; min-width: 0;
     height: 60rpx; line-height: 60rpx; padding: 0 26rpx;
     background: var(--feige-danger-bg); color: var(--feige-danger);
     border: 0; border-radius: var(--feige-radius-full); font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600;

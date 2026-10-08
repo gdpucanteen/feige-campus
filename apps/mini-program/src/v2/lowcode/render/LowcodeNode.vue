@@ -2,10 +2,19 @@
   <view
     v-if="view.status === 'ok'"
     class="lowcode-node"
-    :style="view.style"
+    :class="editorShellClasses"
+    :style="rootStyle"
     :aria-role="ariaRole"
+    :data-node-id="editorShell ? nodeId : undefined"
+    :data-parent-node-id="editorShell ? (parentNodeId ?? '') : undefined"
+    :draggable="(editorShell && !parentAbsolute) || undefined"
     @tap="onRootTap"
     @longpress="onRootLongPress"
+    @click.stop="editorShell ? emitShellTap() : undefined"
+    @dragstart.stop="editorShell && !parentAbsolute ? emitShellDragStart($event) : undefined"
+    @dragover.stop.prevent="editorShell && !parentAbsolute ? emitShellDragOver($event) : undefined"
+    @drop.stop.prevent="editorShell && !parentAbsolute ? emitShellDrop($event) : undefined"
+    @mousedown="editorShell && parentAbsolute ? onNodeMoveStart($event) : undefined"
   >
     <lowcode-text
       v-if="type === 'text'"
@@ -46,7 +55,31 @@
     />
     <lowcode-divider v-else-if="type === 'divider'" :orientation="strProp('orientation') || 'horizontal'" />
     <lowcode-spacer v-else-if="type === 'spacer'" />
-    <view v-else-if="type === 'container'" class="lowcode-layout lowcode-layout--container" />
+    <view
+      v-else-if="type === 'container'"
+      class="lowcode-layout lowcode-layout--container"
+      :class="`lowcode-layout--${strProp('direction') || 'vertical'}`"
+    >
+      <LowcodeNode
+        v-for="(child, ci) in containerChildren"
+        :key="String(child.id)"
+        :node="child"
+        :theme="theme"
+        :resolve-asset="resolveAsset"
+        :editor-shell="editorShell"
+        :parent-node-id="nodeId"
+        :parent-absolute="containerAbsolute"
+        :next-sibling-id="containerChildren[ci + 1] ? String(containerChildren[ci + 1].id) : null"
+        :selected-id="selectedId"
+        @action="(payload) => emit('action', payload)"
+        @render-issue="(payload) => emit('render-issue', payload)"
+        @shell-tap="(payload) => emit('shell-tap', payload)"
+        @shell-dragstart="(payload) => emit('shell-dragstart', payload)"
+        @shell-dragover="(payload) => emit('shell-dragover', payload)"
+        @shell-drop="(payload) => emit('shell-drop', payload)"
+        @shell-absolute-move="(payload) => emit('shell-absolute-move', payload)"
+      />
+    </view>
     <view v-else-if="type === 'stack'" class="lowcode-layout lowcode-layout--stack"><text>纵向堆叠</text></view>
     <view v-else-if="type === 'row'" class="lowcode-layout lowcode-layout--row"><text>横向排列</text></view>
     <view v-else-if="type === 'grid'" class="lowcode-layout lowcode-layout--grid"><text>{{ numProp('columns') || 1 }} 列网格</text></view>
@@ -134,6 +167,16 @@
       <text class="lowcode-order-status__label">{{ strProp('statusLabel') || '订单状态' }}</text>
       <text v-for="(item, index) in orderTimeline" :key="String(item.id ?? index)" class="lowcode-order-status__item">{{ String(item.label ?? item.status ?? '') }}</text>
     </view>
+    <span
+      v-if="showMoveHandle"
+      class="preview-node-move"
+      @mousedown.stop.prevent="onMoveStart"
+    />
+    <span
+      v-if="showResizeHandle"
+      class="preview-node-resize"
+      @mousedown.stop.prevent="onResizeStart"
+    />
   </view>
 
   <view v-else class="lowcode-node__fallback" :data-node-id="nodeId" :data-reason="view.status">
@@ -142,7 +185,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
 import { computeNodeView } from './node-view'
 import type { LowcodeThemeTokens } from './tokens'
@@ -170,16 +213,207 @@ const props = defineProps<{
   node: LowcodeComponentNode
   theme?: LowcodeThemeTokens
   resolveAsset?: (assetId: string) => string | Promise<string>
+  /** 编辑器画布模式：节点渲染可选中/可拖拽壳层；运行时页面不传，零行为变化。 */
+  editorShell?: boolean
+  /** 壳层模式下当前节点的父容器/区域 id。 */
+  parentNodeId?: string | null
+  /** 壳层模式下父容器是否为 direction:absolute（自由坐标）：禁用树序拖放，启用 left/top 移动手柄。 */
+  parentAbsolute?: boolean
+  /** 壳层模式下同層下一个兄弟节点 id（"之后插入"锚点）。 */
+  nextSiblingId?: string | null
+  /** 壳层模式下当前编辑器选中的节点 id（高亮）。 */
+  selectedId?: string | null
 }>()
 
 const emit = defineEmits<{
   (e: 'action', payload: { nodeId: string; actionId: string; event: 'tap' | 'long-press' }): void
   (e: 'render-issue', payload: { nodeId: string; kind: string; message: string }): void
+  (e: 'shell-tap', payload: { nodeId: string; parentNodeId: string | null }): void
+  (e: 'shell-dragstart', payload: { nodeId: string }): void
+  (e: 'shell-dragover', payload: { nodeId: string; parentNodeId: string | null; targetParentId: string; beforeNodeId: string | null }): void
+  (e: 'shell-drop', payload: { nodeId: string; parentNodeId: string | null; targetParentId: string; beforeNodeId: string | null }): void
+  (e: 'shell-resize', payload: { nodeId: string; width: string | null; height: string | null }): void
+  (e: 'shell-absolute-move', payload: { nodeId: string; left: string | null; top: string | null }): void
 }>()
 
 const type = computed(() => String(props.node.componentType))
 const nodeId = computed(() => String(props.node.id))
 const view = computed(() => computeNodeView(props.node, props.theme))
+const containerChildren = computed(() => ((props.node.nodes ?? []) as LowcodeComponentNode[]))
+const containerAbsolute = computed(() => strProp('direction') === 'absolute')
+
+// ---------- 画布缩放（编辑器壳层专用）：右下角手柄拖拽 → shell-resize（width/height px） ----------
+const resizeCapabilities = computed(() => {
+  const properties = view.value.manifest?.styleSchema?.properties ?? {}
+  return { width: 'width' in properties, height: 'height' in properties }
+})
+const showResizeHandle = computed(() => props.editorShell === true && (resizeCapabilities.value.width || resizeCapabilities.value.height))
+const resizeDraft = ref<{ width: string; height: string } | null>(null)
+
+// ---------- 画布自由坐标（3.2，编辑器壳层专用）：左上角手柄拖拽 → shell-absolute-move（left/top px） ----------
+const absoluteCapabilities = computed(() => {
+  const properties = view.value.manifest?.styleSchema?.properties ?? {}
+  return { left: 'left' in properties, top: 'top' in properties }
+})
+const showMoveHandle = computed(() =>
+  props.editorShell === true && props.parentAbsolute === true && (absoluteCapabilities.value.left || absoluteCapabilities.value.top))
+const moveDraft = ref<{ left: string; top: string } | null>(null)
+const rootStyle = computed(() => {
+  if (moveDraft.value) return { ...view.value.style, ...moveDraft.value }
+  return resizeDraft.value ? { ...view.value.style, ...resizeDraft.value } : view.value.style
+})
+
+interface ResizeSession { startX: number; startY: number; baseWidth: number; baseHeight: number }
+let resizeSession: ResizeSession | null = null
+
+interface MoveSession { startX: number; startY: number; baseLeft: number; baseTop: number }
+let moveSession: MoveSession | null = null
+
+function declaredOffset(style: Record<string, unknown>, key: 'left' | 'top'): number {
+  const raw = style[key]
+  const num = typeof raw === 'number' ? raw : typeof raw === 'string' ? parseFloat(raw) : NaN
+  return Number.isFinite(num) ? num : NaN
+}
+
+function onMoveStart(event: MouseEvent): void {
+  beginAbsoluteMove(event, true)
+}
+
+/**
+ * 整节点自由拖拽入口（absolute 容器内的子节点，编辑器壳层）：
+ * 按住节点任意位置即可拖动（不限于移动手柄）；不 preventDefault，
+ * 未发生位移的按下-抬起仍派生原生 click → 走选中链路，拖拽与点选互不挤占。
+ */
+function onNodeMoveStart(event: MouseEvent): void {
+  // 最内层节点接管拖拽：阻止 mousedown 冒泡到外层容器节点，避免嵌套时内外双会话双发
+  event.stopPropagation()
+  beginAbsoluteMove(event, false)
+}
+
+function beginAbsoluteMove(event: MouseEvent, preventDefault: boolean): void {
+  if (props.editorShell !== true || props.parentAbsolute !== true) return
+  const style = (props.node.style as Record<string, unknown> | undefined) ?? {}
+  const host = (event.currentTarget as HTMLElement).closest('.lowcode-node') as HTMLElement | null
+  const el = host ?? (event.currentTarget as HTMLElement)
+  // 基线优先取已声明坐标（不依赖运行时布局），未声明时回退实测 offset（absolute 容器即 offsetParent）
+  moveSession = {
+    startX: event.clientX,
+    startY: event.clientY,
+    baseLeft: Number.isNaN(declaredOffset(style, 'left')) ? el.offsetLeft : declaredOffset(style, 'left'),
+    baseTop: Number.isNaN(declaredOffset(style, 'top')) ? el.offsetTop : declaredOffset(style, 'top'),
+  }
+  const onMove = (move: MouseEvent): void => {
+    if (!moveSession) return
+    const left = absoluteCapabilities.value.left
+      ? `${Math.max(0, Math.round(moveSession.baseLeft + move.clientX - moveSession.startX))}px` : ''
+    const top = absoluteCapabilities.value.top
+      ? `${Math.max(0, Math.round(moveSession.baseTop + move.clientY - moveSession.startY))}px` : ''
+    moveDraft.value = { left, top }
+  }
+  const onUp = (): void => {
+    document.removeEventListener('mousemove', onMove)
+    document.removeEventListener('mouseup', onUp)
+    const draft = moveDraft.value
+    moveSession = null
+    moveDraft.value = null
+    if (!draft) return
+    emit('shell-absolute-move', {
+      nodeId: nodeId.value,
+      left: absoluteCapabilities.value.left && draft.left ? draft.left : null,
+      top: absoluteCapabilities.value.top && draft.top ? draft.top : null,
+    })
+  }
+  document.addEventListener('mousemove', onMove)
+  document.addEventListener('mouseup', onUp)
+  if (preventDefault) event.preventDefault()
+}
+
+function onResizeStart(event: MouseEvent): void {
+  if (props.editorShell !== true) return
+  const style = (props.node.style as Record<string, unknown> | undefined) ?? {}
+  const declared = (key: 'width' | 'height'): number => {
+    const raw = style[key]
+    const num = typeof raw === 'number' ? raw : typeof raw === 'string' ? parseFloat(raw) : NaN
+    return Number.isFinite(num) && num > 0 ? num : NaN
+  }
+  const host = (event.currentTarget as HTMLElement).closest('.lowcode-node') as HTMLElement | null
+  const rect = (host ?? (event.currentTarget as HTMLElement)).getBoundingClientRect()
+  // 基线优先取已声明尺寸（不依赖运行时布局），未声明时回退实测 rect
+  resizeSession = {
+    startX: event.clientX,
+    startY: event.clientY,
+    baseWidth: Number.isNaN(declared('width')) ? rect.width : declared('width'),
+    baseHeight: Number.isNaN(declared('height')) ? rect.height : declared('height'),
+  }
+  const onMove = (move: MouseEvent): void => {
+    if (!resizeSession) return
+    const width = resizeCapabilities.value.width
+      ? `${Math.max(40, Math.round(resizeSession.baseWidth + move.clientX - resizeSession.startX))}px` : ''
+    const height = resizeCapabilities.value.height
+      ? `${Math.max(24, Math.round(resizeSession.baseHeight + move.clientY - resizeSession.startY))}px` : ''
+    resizeDraft.value = { width, height }
+  }
+  const onUp = (): void => {
+    document.removeEventListener('mousemove', onMove)
+    document.removeEventListener('mouseup', onUp)
+    const draft = resizeDraft.value
+    resizeSession = null
+    resizeDraft.value = null
+    if (!draft) return
+    emit('shell-resize', {
+      nodeId: nodeId.value,
+      width: resizeCapabilities.value.width && draft.width ? draft.width : null,
+      height: resizeCapabilities.value.height && draft.height ? draft.height : null,
+    })
+  }
+  document.addEventListener('mousemove', onMove)
+  document.addEventListener('mouseup', onUp)
+  event.preventDefault()
+}
+const isContainerNode = computed(() => Array.isArray(props.node.nodes))
+const editorShellClasses = computed(() => {
+  if (!props.editorShell) return {}
+  return {
+    'preview-node-shell': true,
+    'is-editor-selected': props.selectedId === nodeId.value,
+    'is-drop-into': isContainerNode.value && dropIntoActive.value,
+  }
+})
+const dropIntoActive = ref(false)
+
+function emitShellTap(): void {
+  emit('shell-tap', { nodeId: nodeId.value, parentNodeId: props.parentNodeId ?? null })
+}
+
+function emitShellDragStart(event: DragEvent): void {
+  if (event.dataTransfer) event.dataTransfer.setData('text/plain', nodeId.value)
+  emit('shell-dragstart', { nodeId: nodeId.value })
+}
+
+function shellDropTarget(event: DragEvent): { targetParentId: string; beforeNodeId: string | null } {
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  const after = event.clientY > rect.top + rect.height / 2
+  if (after && isContainerNode.value) {
+    // 下半部落在容器上 = 追加进该容器末尾
+    return { targetParentId: nodeId.value, beforeNodeId: null }
+  }
+  return {
+    targetParentId: props.parentNodeId ?? nodeId.value,
+    beforeNodeId: after ? (props.nextSiblingId ?? null) : nodeId.value,
+  }
+}
+
+function emitShellDragOver(event: DragEvent): void {
+  const target = shellDropTarget(event)
+  dropIntoActive.value = target.beforeNodeId === null
+  emit('shell-dragover', { nodeId: nodeId.value, parentNodeId: props.parentNodeId ?? null, ...target })
+}
+
+function emitShellDrop(event: DragEvent): void {
+  const target = shellDropTarget(event)
+  dropIntoActive.value = false
+  emit('shell-drop', { nodeId: nodeId.value, parentNodeId: props.parentNodeId ?? null, ...target })
+}
 const buttonActionId = computed(() => {
   const events = (props.node.events ?? []) as readonly { event: string; actionId: string }[]
   return events.find((event) => event.event === 'tap')?.actionId
@@ -289,6 +523,15 @@ function reportAssetFailed(message: string): void {
 
 .lowcode-layout, .lowcode-state, .lowcode-load-more, .lowcode-business-entry, .lowcode-order-status { display: flex; flex-direction: column; gap: 8rpx; padding: 20rpx; border-radius: 12rpx; background: #fff; }
 .lowcode-layout--row { flex-direction: row; justify-content: space-between; }
+.lowcode-layout--container { padding: 20rpx; }
+.lowcode-layout--container.lowcode-layout--horizontal { flex-direction: row; align-items: flex-start; }
+.lowcode-layout--container.lowcode-layout--horizontal > .lowcode-node { flex: 1 1 0; min-width: 0; }
+/* 3.2 自由坐标容器：子节点按 style.left/top 绝对定位，容器作为包含块 */
+.lowcode-layout--container.lowcode-layout--absolute { display: block; position: relative; }
+.lowcode-layout--container.lowcode-layout--absolute > .lowcode-node { flex: none; }
+.preview-node-resize { position: absolute; right: -2rpx; bottom: -2rpx; width: 24rpx; height: 24rpx; background: #6366f1; border: 4rpx solid #fff; border-radius: 6rpx 0 12rpx 0; cursor: nwse-resize; }
+.preview-node-move { position: absolute; left: -2rpx; top: -2rpx; width: 24rpx; height: 24rpx; background: #10b981; border: 4rpx solid #fff; border-radius: 12rpx 0 6rpx 0; cursor: move; }
+.lowcode-node.preview-node-shell { position: relative; }
 .lowcode-layout--grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .lowcode-layout--card { box-shadow: 0 4rpx 18rpx rgba(0,0,0,.06); }
 .lowcode-tabs { display: flex; gap: 24rpx; padding: 16rpx 0; }

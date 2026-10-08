@@ -49,50 +49,6 @@ app.config.errorHandler = (error: unknown) => {
 // weapp 构建零影响（TARO_ENV 分支裁剪）。
 if (process.env.TARO_ENV === 'h5') {
   const TAB_PAGES = ['/v2/pages/feed/index', '/v2/pages/dm-list/index', '/v2/pages/profile/index']
-  // 底部导航目的地（通知走 navigateTo，但同为常驻槽、不显示返回栏）
-  const CHROMELESS_PAGES = [...TAB_PAGES, '/v2/pages/notifications/index']
-  const bar = document.createElement('div')
-  bar.id = 'h5-page-chrome'
-  const back = document.createElement('button')
-  back.id = 'h5-page-chrome-back'
-  back.setAttribute('aria-label', '返回')
-  back.textContent = '‹'
-  // 站内路由栈：SPA 会话内见过的 hash。有来路时 history.back()（保留原生页栈语义），
-  // 直达落地（外链/刷新进入）时回首页——history.length 含浏览器全局历史，不可靠。
-  const routeStack: string[] = []
-  let lastSeenHash: string | null = null
-  back.addEventListener('click', () => {
-    if (routeStack.length > 1) history.back()
-    else location.hash = '#/home'
-  })
-  const title = document.createElement('span')
-  title.id = 'h5-page-chrome-title'
-  bar.append(back, title)
-  const syncChrome = () => {
-    const path = location.hash.replace(/^#/, '').split('?')[0]
-    if (location.hash !== lastSeenHash) {
-      if (lastSeenHash !== null) routeStack.push(location.hash)
-      lastSeenHash = location.hash
-    }
-    const isTab = TAB_PAGES.some(p => path.startsWith(p))
-    const chromeless = CHROMELESS_PAGES.some(p => path.startsWith(p))
-    const show = !chromeless && path !== '/'
-    bar.style.display = show ? 'flex' : 'none'
-    document.body.classList.toggle('h5-chrome-on', show)
-    if (show) {
-      title.textContent = document.title || ''
-      // 首屏直达（SPA 会话内无来路）时返回键改为「回首页」语义，仍显示
-      back.style.visibility = 'visible'
-    }
-  }
-  const mount = () => {
-    document.body.prepend(bar)
-    window.addEventListener('hashchange', syncChrome)
-    setInterval(syncChrome, 800)
-    syncChrome()
-  }
-  if (document.body) mount()
-  else document.addEventListener('DOMContentLoaded', mount)
 
   // ── Threads 式全局导航（H5 常驻）：底栏**配置驱动**──
   // 配置由可视化编辑器按版本写入 localStorage['feige_nav_config_v1']（items 1~5，每项超链接到页面路由）；
@@ -102,7 +58,7 @@ if (process.env.TARO_ENV === 'h5') {
   const ICON_PATHS = {
     home: 'M4 10.5 12 4l8 6.5V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19zM9.5 20.5v-6h5v6',
     dm: 'M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4.6a.4.4 0 0 1-.3-.7l1.6-1.9A8.5 8.5 0 1 1 21 11.5z',
-    create: 'M16.4 1.5c-1.6 0-3.2.6-4.4 1.8L3 12.3v4.2h4.2l9-9c1.2-1.2 1.8-2.8 1.8-4.4zM6 15.5H4.5v-2L13 5l2 2z',
+    create: 'M12 5v14M5 12h14',
     notifications: 'M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0',
     profile: 'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4.5 20.5a7.5 7.5 0 0 1 15 0',
     errand: 'M13 2 3 14h9l-1 8 10-12h-9l1-8z',
@@ -146,14 +102,59 @@ if (process.env.TARO_ENV === 'h5') {
   const NAV: NavItemConfig[] = loadNavConfig()
   const iconSvg = (d: string, color: string) =>
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`
-  const toDataUri = (svg: string) => `url("data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(svg)))}`.replace(/`$/, '') + ')'
+  const toDataUri = (svg: string) => `url("data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(svg)))}")`
+  const bar = document.createElement('div')
+  bar.id = 'h5-page-chrome'
+  const back = document.createElement('button')
+  back.id = 'h5-page-chrome-back'
+  back.setAttribute('aria-label', '返回')
+  back.textContent = '‹'
+  // 站内路由栈：SPA 会话内见过的 hash。有来路时 history.back()（保留原生页栈语义），
+  // 直达落地（外链/刷新进入）时回首页——history.length 含浏览器全局历史，不可靠。
+  const routeStack: string[] = []
+  let lastSeenHash: string | null = null
+  back.addEventListener('click', () => {
+    if (routeStack.length > 1) history.back()
+    else location.hash = '#/home'
+  })
+  const title = document.createElement('span')
+  title.id = 'h5-page-chrome-title'
+  bar.append(back, title)
+  const syncChrome = () => {
+    const path = location.hash.replace(/^#/, '').split('?')[0]
+    if (location.hash !== lastSeenHash) {
+      if (lastSeenHash !== null) routeStack.push(location.hash)
+      lastSeenHash = location.hash
+    }
+    // 编辑器画布/预览宿主（/editor-preview-v3）：iframe 里只渲染页面本体，
+    // 应用的底栏与返回栏都会污染画布/预览——挂类交由 app.scss 统一隐藏。
+    document.body.classList.toggle('h5-embed-preview', path.startsWith('/editor-preview-v3'))
+    // 底栏目的地（NAV 驱动，随配置版本走）不显示返回栏
+    const chromeless = NAV.some(n => path.startsWith(n.path)) || TAB_PAGES.some(p => path.startsWith(p))
+    const show = !chromeless && path !== '/' && !path.startsWith('/editor-preview-v3')
+    bar.style.display = show ? 'flex' : 'none'
+    document.body.classList.toggle('h5-chrome-on', show)
+    if (show) {
+      title.textContent = document.title || ''
+      // 首屏直达（SPA 会话内无来路）时返回键改为「回首页」语义，仍显示
+      back.style.visibility = 'visible'
+    }
+  }
+  const mount = () => {
+    document.body.prepend(bar)
+    window.addEventListener('hashchange', syncChrome)
+    setInterval(syncChrome, 800)
+    syncChrome()
+  }
+  if (document.body) mount()
+  else document.addEventListener('DOMContentLoaded', mount)
 
   const rail = document.createElement('nav')
   rail.id = 'h5-rail'
   const railLogo = document.createElement('div')
   railLogo.id = 'h5-rail-logo'
-  railLogo.textContent = '飞鸽'
-  railLogo.addEventListener('click', () => { void Taro.switchTab({ url: '/v2/pages/feed/index' }) })
+  railLogo.textContent = '肥哥'
+  railLogo.addEventListener('click', () => { location.replace('#/v2/pages/feed/index') })
   rail.append(railLogo)
   const railIcons = document.createElement('div')
   railIcons.id = 'h5-rail-icons'
@@ -161,7 +162,7 @@ if (process.env.TARO_ENV === 'h5') {
   const railAvatar = document.createElement('div')
   railAvatar.id = 'h5-rail-avatar'
   railAvatar.textContent = '我'
-  railAvatar.addEventListener('click', () => { void Taro.switchTab({ url: '/v2/pages/profile/index' }) })
+  railAvatar.addEventListener('click', () => { location.replace('#/v2/pages/profile/index') })
   const railFoot = document.createElement('div')
   railFoot.id = 'h5-rail-foot'
   railFoot.append(railAvatar)
@@ -171,19 +172,30 @@ if (process.env.TARO_ENV === 'h5') {
   bottom.id = 'h5-bottomnav'
   const bottomItems: HTMLDivElement[] = []
 
-  const navTo = (path: string, isTab: boolean) => {
-    if (isTab) void Taro.switchTab({ url: path })
-    else void Taro.navigateTo({ url: path })
+  // 底栏槽位=tab 语义（H5 **全部**原地换页）：location.replace 不进页面栈——无返回键、无转场推入、
+  // 旧页立刻销毁（单实例常驻，最省内存）。此前 tab 页走 Taro.switchTab，H5 端它走页面栈切换并带
+  // 转场动画，视觉上"另弹一页"，与非 tab 槽位（原地换）不一致——统一为 replace 后行为一致。
+  // weapp 端无 hash 路由：tab 页仍走 switchTab，其余 redirectTo（替换当前页，同为 tab 语义）。
+  // 已在目的地时无动作，否则同路径 replace 会被 Taro 路由再推一层（双页叠加）。
+  const navTo = (item: { path: string }) => {
+    const current = location.hash.replace(/^#/, '').split('?')[0]
+    if (current.startsWith(item.path)) return
+    if (process.env.TARO_ENV === 'h5') {
+      location.replace(`#${item.path}`)
+    } else if (TAB_PAGES.some(p => item.path.startsWith(p))) {
+      void Taro.switchTab({ url: item.path })
+    } else {
+      void Taro.redirectTo({ url: item.path })
+    }
   }
 
   for (const item of NAV) {
-    const isTab = TAB_PAGES.some(p => item.path.startsWith(p))
-    // 左栏图标（搜索/发布为非 tab，navigateTo）
+    // 左栏图标
     const rIcon = document.createElement('div')
     rIcon.className = 'h5-rail-icon'
     rIcon.dataset.nav = item.key
     rIcon.title = item.label || '发布'
-    rIcon.addEventListener('click', () => navTo(item.path, isTab))
+    rIcon.addEventListener('click', () => navTo(item))
     railIcons.append(rIcon)
     // 底部条目
     const bItem = document.createElement('div')
@@ -202,7 +214,7 @@ if (process.env.TARO_ENV === 'h5') {
       dot.className = 'h5-nav-dot'
       bIcon.append(dot)
     }
-    bItem.addEventListener('click', () => navTo(item.path, isTab))
+    bItem.addEventListener('click', () => navTo(item))
     bottom.append(bItem)
     bottomItems.push(bItem)
   }
@@ -236,12 +248,14 @@ if (process.env.TARO_ENV === 'h5') {
     const mut = dark ? '#777777' : '#999999'
     document.querySelectorAll<HTMLElement>('.h5-rail-icon').forEach((el) => {
       const on = el.classList.contains('h5-rail-icon--on')
-      const d = NAV.find(n => n.key === el.dataset.nav)?.icon ?? ''
+      const name = NAV.find(n => n.key === el.dataset.nav)?.icon ?? ''
+      const d = ICON_PATHS[name as keyof typeof ICON_PATHS] ?? ''
       el.style.backgroundImage = toDataUri(iconSvg(d, on ? fg : mut))
     })
     document.querySelectorAll<HTMLElement>('.h5-bottomnav-item').forEach((el) => {
       const on = el.classList.contains('is-active')
-      const d = NAV.find(n => n.key === el.dataset.nav)?.icon ?? ''
+      const name = NAV.find(n => n.key === el.dataset.nav)?.icon ?? ''
+      const d = ICON_PATHS[name as keyof typeof ICON_PATHS] ?? ''
       const icon = el.querySelector<HTMLElement>('.h5-bottomnav-icon')
       if (icon) icon.style.backgroundImage = toDataUri(iconSvg(d, on ? fg : mut))
     })

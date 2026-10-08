@@ -461,13 +461,12 @@ onMounted(() => {
   &__save {
     height: 92rpx;
     line-height: 92rpx;
-    background: var(--feige-primary-grad);
-    color: #ffffff;
+    background: var(--feige-text);
+    color: var(--feige-bg);
     border: 0;
     border-radius: var(--feige-radius-lg);
     font-size: calc(30rpx * var(--feige-font-scale, 1));
     font-weight: 600;
-    box-shadow: var(--feige-shadow-primary);
     &::after { border: 0; }
     &:active { transform: scale(0.98); }
     &[disabled] { opacity: 0.45; }

@@ -6,7 +6,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { NetworkError, V2ApiError } from '../../services/api/client'
 
-const { taro, moneyApi, identityApi } = vi.hoisted(() => ({
+const { taro, moneyApi, identityApi, contentApi } = vi.hoisted(() => ({
   taro: {
     getCurrentInstance: vi.fn(),
     getStorageSync: vi.fn(),
@@ -24,11 +24,19 @@ const { taro, moneyApi, identityApi } = vi.hoisted(() => ({
     myVerification: vi.fn(),
     getProfilePrivacy: vi.fn(),
   },
+  contentApi: {
+    // 二手对标统计行（收藏/关注/粉丝）：默认空页与空夹，个别用例自行覆盖
+    listFavoriteFolders: vi.fn((): Promise<{ items: { id: string; itemCount: number }[]; nextCursor: null; hasMore: boolean }> =>
+      Promise.resolve({ items: [], nextCursor: null, hasMore: false })),
+    listFollows: vi.fn((): Promise<{ items: unknown[]; nextCursor: null; hasMore: boolean }> =>
+      Promise.resolve({ items: [], nextCursor: null, hasMore: false })),
+  },
 }))
 
 vi.mock('@tarojs/taro', () => ({ default: taro, useDidShow: vi.fn() }))
 vi.mock('../../services/api/money', () => moneyApi)
 vi.mock('../../services/api/identity', () => identityApi)
+vi.mock('../../services/api/content', () => contentApi)
 
 function apiError(code: string, httpStatus: number): V2ApiError {
   return new V2ApiError({
@@ -90,7 +98,6 @@ describe('v2 个人中心', () => {
     expect(vm.bizLabel('SECONDHAND')).toBe('二手')
     expect(wrapper.text()).toContain('小明')
     expect(wrapper.text()).toContain('¥125.00')
-    expect(wrapper.text()).toContain('担保中')
     wrapper.unmount()
   })
 
@@ -159,7 +166,7 @@ describe('v2 个人中心', () => {
     const hiddenVm = hidden.vm as unknown as { walletEntryVisible: boolean; walletError: string }
     expect(hiddenVm.walletEntryVisible).toBe(false)
     expect(hiddenVm.walletError).toBe('')
-    expect(hidden.text()).not.toContain('担保中')
+    expect(hidden.text()).not.toContain('¥125.00')
     hidden.unmount()
 
     identityApi.getProfilePrivacy.mockRejectedValueOnce(new NetworkError('断网'))
@@ -183,6 +190,39 @@ describe('v2 个人中心', () => {
     expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages-trade/rider-onboarding/index' })
     vm.go('/v2/pages/feedback/index')
     expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/feedback/index' })
+    wrapper.unmount()
+  })
+
+  it('统计行与我的交易宫格（二手对标）：收藏/关注/粉丝计数渲染并可跳转', async () => {
+    contentApi.listFavoriteFolders.mockResolvedValue({
+      items: [{ id: 'f-1', itemCount: 3 }, { id: 'f-2', itemCount: 4 }],
+      nextCursor: null, hasMore: false,
+    })
+    contentApi.listFollows
+      .mockResolvedValueOnce({ items: [{}, {}], nextCursor: null, hasMore: false })
+      .mockResolvedValueOnce({ items: [{}, {}, {}, {}, {}], nextCursor: null, hasMore: false })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      state: string
+      favoriteCount: number | null
+      followingCount: number | null
+      followersCount: number | null
+      goFollows: (relation: 'FOLLOWING' | 'FOLLOWERS') => void
+    }
+    await flushPromises()
+    expect(vm.state).toBe('success')
+    // 收藏数 = 各夹 itemCount 求和；关注/粉丝取一页条数
+    expect(vm.favoriteCount).toBe(7)
+    expect(vm.followingCount).toBe(2)
+    expect(vm.followersCount).toBe(5)
+    expect(wrapper.text()).toContain('我的交易')
+    expect(wrapper.text()).toContain('我卖出的')
+    expect(wrapper.text()).toContain('我买到的')
+
+    vm.goFollows('FOLLOWERS')
+    expect(taro.navigateTo).toHaveBeenCalledWith({
+      url: '/v2/pages/follows/index?userId=u-1&relation=FOLLOWERS',
+    })
     wrapper.unmount()
   })
 })

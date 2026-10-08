@@ -19,6 +19,7 @@ import Taro from '@tarojs/taro'
 import { LruCache } from '@feige/api-core'
 import { FORBIDDEN_TENANT_FIELDS } from '../../../../../../packages/api-contract/src/index'
 import { defaultDeviceIdentity, type DeviceIdentity } from './device'
+import { acquireRefreshLease, releaseRefreshLease, waitForCrossTabRefresh } from './refresh-lease'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
 
 export type V2ErrorEnvelope = components['schemas']['Error']
@@ -376,6 +377,15 @@ const ACCESS_KEY = 'v2_access_token'
 const REFRESH_KEY = 'v2_refresh_token'
 const EXPIRY_KEY = 'v2_token_expires_at'
 
+/**
+ * 当前访问令牌（WS 握手子协议用）：与 apiClient 同源（Taro storage 同一键），
+ * 只读不刷新——刷新仍由请求链的 401 单飞负责。
+ */
+export function currentAccessToken(): string | null {
+  const value = Taro.getStorageSync(ACCESS_KEY)
+  return typeof value === 'string' && value.length > 0 ? value : null
+}
+
 export function createTaroTokenStore(): TokenStore {
   return {
     getAccessToken() {
@@ -641,55 +651,74 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
     }
   }
 
-  /** 单飞刷新：并发 401 只真正刷新一次。 */
+  /** 单飞刷新：并发 401 只真正刷新一次。
+   *  跨标签单飞（仅 H5，协调逻辑见 refresh-lease.ts）：双标签同时刷新会触发服务端轮换
+   *  吊销整条会话族——用租约让同一时刻只有一个标签真正刷新，其余复用其写入的新令牌。 */
   function refreshOnce(): Promise<string | null> {
     if (refreshInFlight) return refreshInFlight
     refreshInFlight = (async () => {
-      const refreshToken = tokens.getRefreshToken()
-      if (!refreshToken) {
-        tokens.clear()
-        return null
-      }
-      try {
-        const result = await rawCall({
-          method: 'POST',
-          path: REFRESH_PATH,
-          // 刷新必须带上与签发时同一对设备标识：服务端 sameDevice 不匹配就撤销整条会话族。
-          body: { refreshToken, deviceId: device.deviceId(), deviceFingerprint: device.deviceFingerprint() },
-          access: null,
-          anonymous: true,
-          idempotencyKey: idGenerator(),
-          timeoutMs: resolved.timeoutMs,
-        })
-        const json = result.json
-        // tokenType 在契约里必填且取值固定为 Bearer：出现别的方案说明服务端换了鉴权口径，
-        // 兜底成 'Bearer' 只会让后续每个请求都 401，不如当场判定刷新失败并清干净令牌。
-        if (!isRecord(json) || typeof json.accessToken !== 'string' || typeof json.refreshToken !== 'string'
-          || json.tokenType !== 'Bearer') {
-          tokens.clear()
-          return null
+      if (process.env.TARO_ENV === 'h5') {
+        const prevAccess = tokens.getAccessToken()
+        if (!(await acquireRefreshLease())) {
+          return waitForCrossTabRefresh({ getAccessToken: () => tokens.getAccessToken() }, prevAccess)
         }
-        const rotated: AuthTokens = {
-          accessToken: json.accessToken,
-          refreshToken: json.refreshToken,
-          tokenType: 'Bearer',
-          expiresInSeconds: readNumberField(json, 'expiresInSeconds') ?? 0,
-          tenantId: readStringField(json, 'tenantId'),
-          tenantVersion: readNumberField(json, 'tenantVersion'),
+        try {
+          return await doRefresh(prevAccess)
+        } finally {
+          releaseRefreshLease()
         }
-        tokens.saveTokens(rotated)
-        return rotated.accessToken
-      } catch (cause) {
-        // 走到这里只剩传输层失败（弱网/超时/响应不是 JSON）：这是"这一次没刷成"，
-        // 不是"会话已死"。保留令牌把 NetworkError 浮出让用户重试；清会话只发生在
-        // 服务端明确裁决的分支（上方 tokenType/字段校验与 401 分类），否则地铁里
-        // 一次刷新超时就会把用户静默登出。
-        throw cause instanceof NetworkError ? cause : new NetworkError('刷新请求失败', cause)
       }
+      return doRefresh(null)
     })().finally(() => {
       refreshInFlight = null
     })
     return refreshInFlight
+  }
+
+  /** 真正执行一次刷新请求。prevAccess 用于失败分支的跨标签防误清：若令牌已被
+   *  持租约的标签换新，这里不再 clear（否则会清掉别人刚写进来的新会话）。 */
+  async function doRefresh(_prevAccess: string | null): Promise<string | null> {
+    const refreshToken = tokens.getRefreshToken()
+    if (!refreshToken) {
+      tokens.clear()
+      return null
+    }
+    try {
+      const result = await rawCall({
+        method: 'POST',
+        path: REFRESH_PATH,
+        // 刷新必须带上与签发时同一对设备标识：服务端 sameDevice 不匹配就撤销整条会话族。
+        body: { refreshToken, deviceId: device.deviceId(), deviceFingerprint: device.deviceFingerprint() },
+        access: null,
+        anonymous: true,
+        idempotencyKey: idGenerator(),
+        timeoutMs: resolved.timeoutMs,
+      })
+      const json = result.json
+      // tokenType 在契约里必填且取值固定为 Bearer：出现别的方案说明服务端换了鉴权口径，
+      // 兜底成 'Bearer' 只会让后续每个请求都 401，不如当场判定刷新失败并清干净令牌。
+      if (!isRecord(json) || typeof json.accessToken !== 'string' || typeof json.refreshToken !== 'string'
+        || json.tokenType !== 'Bearer') {
+        tokens.clear()
+        return null
+      }
+      const rotated: AuthTokens = {
+        accessToken: json.accessToken,
+        refreshToken: json.refreshToken,
+        tokenType: 'Bearer',
+        expiresInSeconds: readNumberField(json, 'expiresInSeconds') ?? 0,
+        tenantId: readStringField(json, 'tenantId'),
+        tenantVersion: readNumberField(json, 'tenantVersion'),
+      }
+      tokens.saveTokens(rotated)
+      return rotated.accessToken
+    } catch (cause) {
+      // 走到这里只剩传输层失败（弱网/超时/响应不是 JSON）：这是"这一次没刷成"，
+      // 不是"会话已死"。保留令牌把 NetworkError 浮出让用户重试；清会话只发生在
+      // 服务端明确裁决的分支（上方 tokenType/字段校验与 401 分类），否则地铁里
+      // 一次刷新超时就会把用户静默登出。
+      throw cause instanceof NetworkError ? cause : new NetworkError('刷新请求失败', cause)
+    }
   }
 
   /** 临期主动刷新（T2.12）：距过期不足窗口且持有 refresh token 时，请求前先单飞换新。

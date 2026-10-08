@@ -29,6 +29,7 @@ export const CONTENT_PATHS = {
   reports: (id: string) => `/api/v2/contents/${seg(id)}/reports`,
   comments: (id: string) => `/api/v2/contents/${seg(id)}/comments`,
   comment: (id: string) => `/api/v2/comments/${seg(id)}`,
+  commentReports: (id: string) => `/api/v2/comments/${seg(id)}/reports`,
   replies: (id: string) => `/api/v2/comments/${seg(id)}/replies`,
   feed: '/api/v2/feed',
   topics: '/api/v2/topics',
@@ -42,7 +43,12 @@ export const CONTENT_PATHS = {
   favoriteFolder: (id: string) => `/api/v2/favorites/folders/${seg(id)}`,
   favoriteItems: (id: string) => `/api/v2/favorites/folders/${seg(id)}/items`,
   follows: '/api/v2/follows',
+  userRelationship: (id: string) => `/api/v2/users/${seg(id)}/relationship`,
+  usersSearch: '/api/v2/users',
   dmConversations: '/api/v2/dm/conversations',
+  dmRequestAccept: (id: string) => `/api/v2/dm/conversations/${seg(id)}/request-accept`,
+  dmRequestHide: (id: string) => `/api/v2/dm/conversations/${seg(id)}/request-hide`,
+  dmRequestUnhide: (id: string) => `/api/v2/dm/conversations/${seg(id)}/request-unhide`,
   dmMessages: (id: string) => `/api/v2/dm/conversations/${seg(id)}/messages`,
   dmRecall: (id: string) => `/api/v2/dm/messages/${seg(id)}/recall`,
   dmRead: (id: string) => `/api/v2/dm/messages/${seg(id)}/read`,
@@ -115,6 +121,11 @@ export function repostContent(contentId: string, body: Schemas['ContentRepostReq
 
 export function reportContent(contentId: string, body: Schemas['ReportCreateRequest'], options?: RequestOptions): Promise<Schemas['ReportReceipt']> {
   return apiClient.post<Schemas['ReportReceipt']>(CONTENT_PATHS.reports(contentId), body, options)
+}
+
+/** 举报评论/楼中楼回复（契约 POST /comments/{id}/reports：回复即评论，同一端点）。 */
+export function reportComment(commentId: string, body: Schemas['ReportCreateRequest'], options?: RequestOptions): Promise<Schemas['ReportReceipt']> {
+  return apiClient.post<Schemas['ReportReceipt']>(CONTENT_PATHS.commentReports(commentId), body, options)
 }
 
 export function userContentsPager(userId: string, query: { cursor?: string; limit?: number } = {}): CursorPager<Content> {
@@ -203,6 +214,42 @@ export function setFollow(body: Schemas['FollowRequest'], options?: RequestOptio
   return apiClient.post<Schemas['FollowState']>(CONTENT_PATHS.follows, body, options)
 }
 
+// ---------- 关系聚合（Threads 会话名片卡/通知行关注按钮） ----------
+
+/** 读者 → 目标的关注聚合：关注按钮初始态、互关文案与真实粉丝数，一次读齐。 */
+export function getUserRelationship(userId: string, options?: RequestOptions): Promise<Schemas['UserRelationship']> {
+  return apiClient.get<Schemas['UserRelationship']>(CONTENT_PATHS.userRelationship(userId), undefined, options)
+}
+
+export type UserSummary = Schemas['UserSummary']
+
+/** 按昵称前缀搜同校用户（新消息选人）：本校 ACTIVE、排除本人。 */
+export function searchUsers(query: { query: string; cursor?: string; limit?: number } = { query: '' }): Promise<CursorPage<UserSummary>> {
+  return apiClient.page<UserSummary>(CONTENT_PATHS.usersSearch, query as QueryParams)
+}
+
+// ---------- 用户限制（V68，DM 作用域 v1；Threads restrict 同型） ----------
+
+/** 我限制的人（ID 倒序游标分页）：被限制方私信不进收件箱、不通知、对方无感知。 */
+export function listUserRestricts(query: { cursor?: string; limit?: number } = {}): Promise<CursorPage<Schemas['UserRestrict']>> {
+  return apiClient.page<Schemas['UserRestrict']>('/api/v2/users/restricts', query as QueryParams)
+}
+
+/**
+ * 限制 / 取消限制（状态设置范式，与拉黑同型幂等）。
+ * 只宣称 DM 收件方向效果；评论审批等站内全域效果不在本批契约。
+ */
+export function setUserRestricted(body: Schemas['UserRestrictRequest'], options?: RequestOptions): Promise<Schemas['UserRestrictState']> {
+  return apiClient.post<Schemas['UserRestrictState']>('/api/v2/users/restricts', body, { skipRetry: true, ...options })
+}
+
+// ---------- 用户举报 ----------
+
+/** 举报用户（会话/主页入口）：受理与去重由举报域完成，回执只带受理状态。 */
+export function reportUser(userId: string, body: Schemas['ReportCreateRequest'], options?: RequestOptions): Promise<Schemas['ReportReceipt']> {
+  return apiClient.post<Schemas['ReportReceipt']>(`/api/v2/users/${seg(userId)}/reports`, body, { skipRetry: true, ...options })
+}
+
 // ---------- 用户拉黑（V55，DM 作用域 v1） ----------
 
 /**
@@ -224,12 +271,31 @@ export function setUserBlocked(body: Schemas['UserBlockRequest'], options?: Requ
 
 // ---------- 私聊 ----------
 
-export function listDmConversations(query: { cursor?: string; limit?: number } = {}): Promise<CursorPage<Schemas['DmConversation']>> {
+/**
+ * 会话列表（scope=INBOX 收件箱 / REQUESTS 陌生消息请求 / HIDDEN 已隐藏请求）。
+ * DmConversation 自 2026-10-08 批次携带 lastMessagePreview/blocked/pendingRequest 真实取值。
+ */
+export function listDmConversations(query: { cursor?: string; limit?: number; scope?: 'INBOX' | 'REQUESTS' | 'HIDDEN' } = {}): Promise<CursorPage<Schemas['DmConversation']>> {
   return apiClient.page<Schemas['DmConversation']>(CONTENT_PATHS.dmConversations, query)
 }
 
-export function listDmConversationsPager(query: { cursor?: string; limit?: number } = {}): CursorPager<Schemas['DmConversation']> {
+export function listDmConversationsPager(query: { cursor?: string; limit?: number; scope?: 'INBOX' | 'REQUESTS' | 'HIDDEN' } = {}): CursorPager<Schemas['DmConversation']> {
   return apiClient.pager<Schemas['DmConversation']>(CONTENT_PATHS.dmConversations, query)
+}
+
+/** 接受陌生消息请求（仅接收方语义生效；幂等）。 */
+export function acceptDmRequest(conversationId: string, options?: RequestOptions): Promise<Schemas['DmConversation']> {
+  return apiClient.post<Schemas['DmConversation']>(CONTENT_PATHS.dmRequestAccept(conversationId), undefined, options)
+}
+
+/** 隐藏陌生消息请求（仅接收方；幂等；scope=HIDDEN 可见）。 */
+export function hideDmRequest(conversationId: string, options?: RequestOptions): Promise<Schemas['DmConversation']> {
+  return apiClient.post<Schemas['DmConversation']>(CONTENT_PATHS.dmRequestHide(conversationId), undefined, options)
+}
+
+/** 取消隐藏（仅接收方；幂等；回到 REQUESTS）。 */
+export function unhideDmRequest(conversationId: string, options?: RequestOptions): Promise<Schemas['DmConversation']> {
+  return apiClient.post<Schemas['DmConversation']>(CONTENT_PATHS.dmRequestUnhide(conversationId), undefined, options)
 }
 
 export function createDmConversation(body: Schemas['DmConversationCreateRequest'], options?: RequestOptions): Promise<Schemas['DmConversation']> {

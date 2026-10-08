@@ -7,7 +7,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { V2ApiError } from '../../services/api/client'
 
-const { taro, identity, contentApi } = vi.hoisted(() => ({
+const { taro, identity, contentApi, tradeApi } = vi.hoisted(() => ({
   taro: {
     getCurrentInstance: vi.fn(),
     getStorageSync: vi.fn(),
@@ -30,12 +30,18 @@ const { taro, identity, contentApi } = vi.hoisted(() => ({
     listBlockedUsers: vi.fn((): Promise<{ items: { userId: string; blockedAt: string }[]; nextCursor: null; hasMore: boolean }> =>
       Promise.resolve({ items: [], nextCursor: null, hasMore: false })),
     setUserBlocked: vi.fn(),
+    // 在售橱窗封面取链（#3）：与内容图同一短时效直链机制
+    getMediaDownloadUrl: vi.fn(),
+  },
+  tradeApi: {
+    listUserListings: vi.fn(),
   },
 }))
 
 vi.mock('@tarojs/taro', () => ({ default: taro, useReachBottom: taro.useReachBottom }))
 vi.mock('../../services/api/identity', () => identity)
 vi.mock('../../services/api/content', () => contentApi)
+vi.mock('../../services/api/trade', () => tradeApi)
 
 function makePager(pages: Array<{ items: unknown[]; hasMore: boolean }>): { next: ReturnType<typeof vi.fn> } {
   let call = 0
@@ -79,6 +85,9 @@ beforeEach(() => {
   taro.getCurrentInstance.mockReturnValue({ router: { params: { userId: 'u-9' } } })
   taro.getStorageSync.mockReturnValue('')
   identity.me.mockResolvedValue({ userId: 'self-1', nickname: '本人' })
+  // 在售橱窗默认空页 + 封面直链就绪，橱窗相关用例单独覆写
+  tradeApi.listUserListings.mockResolvedValue({ items: [], nextCursor: null, hasMore: false })
+  contentApi.getMediaDownloadUrl.mockResolvedValue({ url: 'https://cdn.example.test/cover.jpg' })
 })
 
 describe('v2 用户主页', () => {
@@ -212,10 +221,11 @@ describe('v2 用户主页 · 拉黑（V55，DM 作用域 v1）', () => {
     return mountPage()
   }
 
-  it('··· 菜单：打开时查拉黑清单（未拉黑 → 动作为"拉黑"）；选择后 setUserBlocked({blocked:true})', async () => {
+  it('··· 菜单：打开时查拉黑清单（未拉黑 → 动作为"拉黑"）；确认后 setUserBlocked({blocked:true})', async () => {
     const wrapper = await mountWithPeer()
     contentApi.listBlockedUsers.mockResolvedValue({ items: [], nextCursor: null, hasMore: false })
     contentApi.setUserBlocked.mockResolvedValue({ targetUserId: 'u-9', blocked: true })
+    taro.showModal.mockResolvedValue({ confirm: true })
 
     const more = wrapper.findAll('button').filter((button) => button.text() === '···')
     await more[0]!.trigger('tap')
@@ -225,7 +235,27 @@ describe('v2 用户主页 · 拉黑（V55，DM 作用域 v1）', () => {
     const sheet = wrapper.findComponent({ name: 'FeigeActionSheet' })
     await sheet.vm.$emit('select', 'block')
     await flushPromises()
+    expect(taro.showModal).toHaveBeenCalledWith(expect.objectContaining({
+      title: expect.stringContaining('拉黑'),
+      content: expect.stringContaining('无法互发私信'),
+    }))
     expect(contentApi.setUserBlocked).toHaveBeenCalledWith({ targetUserId: 'u-9', blocked: true })
+    wrapper.unmount()
+  })
+
+  it('拉黑确认框点取消 → 不调用 setUserBlocked（Threads 对齐：拉黑有确认框）', async () => {
+    const wrapper = await mountWithPeer()
+    contentApi.listBlockedUsers.mockResolvedValue({ items: [], nextCursor: null, hasMore: false })
+    taro.showModal.mockResolvedValue({ confirm: false })
+
+    const more = wrapper.findAll('button').filter((button) => button.text() === '···')
+    await more[0]!.trigger('tap')
+    await flushPromises()
+    const sheet = wrapper.findComponent({ name: 'FeigeActionSheet' })
+    await sheet.vm.$emit('select', 'block')
+    await flushPromises()
+    expect(taro.showModal).toHaveBeenCalled()
+    expect(contentApi.setUserBlocked).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 
@@ -244,6 +274,98 @@ describe('v2 用户主页 · 拉黑（V55，DM 作用域 v1）', () => {
     await sheet.vm.$emit('select', 'unblock')
     await flushPromises()
     expect(contentApi.setUserBlocked).toHaveBeenCalledWith({ targetUserId: 'u-9', blocked: false })
+    wrapper.unmount()
+  })
+})
+
+describe('v2 用户主页 · 在售橱窗（#3）', () => {
+  function listing(id: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+      id,
+      seller: { authorId: 'u-9', handle: '同学甲', verification: 'VERIFIED' },
+      title: `在售好物 ${id}`,
+      conditionLevel: 'GOOD',
+      priceAmountMinor: 12500,
+      currency: 'CNY',
+      state: 'ON_SALE',
+      createdAt: '2026-10-01T08:00:00Z',
+      ...overrides,
+    }
+  }
+
+  it('橱窗渲染：调 listUserListings，封面取链、标题与简洁价签可见', async () => {
+    tradeApi.listUserListings.mockResolvedValue({
+      items: [listing('ls-1', { mediaIds: ['m-1'] }), listing('ls-2', { priceAmountMinor: 8 })],
+      nextCursor: null,
+      hasMore: false,
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      showcaseItems: Array<{ id: string }>
+      showcaseCoverOf: (item: Record<string, unknown>) => string
+      priceYuanOfListing: (item: Record<string, unknown>) => string
+      openListingDetail: (listingId: string) => void
+    }
+    await flushPromises()
+    expect(tradeApi.listUserListings).toHaveBeenCalledWith('u-9', { limit: 10 })
+    expect(vm.showcaseItems.map((item) => item.id)).toEqual(['ls-1', 'ls-2'])
+    expect(vm.showcaseCoverOf({ mediaIds: ['m-1'] })).toBe('https://cdn.example.test/cover.jpg')
+    expect(vm.priceYuanOfListing({ priceAmountMinor: 12500 })).toBe('125')
+    expect(vm.priceYuanOfListing({ priceAmountMinor: 808 })).toBe('8.08')
+    expect(wrapper.text()).toContain('Ta的在售')
+    expect(wrapper.text()).toContain('在售好物 ls-1')
+
+    vm.openListingDetail?.('ls-1')
+    expect(taro.navigateTo).toHaveBeenCalledWith({
+      url: '/v2/pages-trade/secondhand-order/index?listingId=ls-1',
+    })
+    wrapper.unmount()
+  })
+
+  it('关注/粉丝计数行可点：跳 follows 页并携带关系参数', async () => {
+    const wrapper = await mountPage()
+    await flushPromises()
+    const counts = wrapper.findAll('.v2-user__count')
+    expect(counts.length).toBe(2)
+    await counts[0]!.trigger('tap')
+    await counts[1]!.trigger('tap')
+    expect(taro.navigateTo).toHaveBeenCalledWith({
+      url: '/v2/pages/follows/index?userId=u-9&relation=FOLLOWING',
+    })
+    expect(taro.navigateTo).toHaveBeenCalledWith({
+      url: '/v2/pages/follows/index?userId=u-9&relation=FOLLOWERS',
+    })
+    wrapper.unmount()
+  })
+
+  it('橱窗失败静默降级：listUserListings 拒绝时列表清空、不拖垮主页内容流', async () => {
+    tradeApi.listUserListings.mockRejectedValue(new V2ApiError({
+      code: 'INTERNAL_ERROR', number: 10_004, httpStatus: 500, message: '网关异常',
+      traceId: 'trace-up-1', retryable: false, details: {}, envelope: true,
+    }))
+    const pager = makePager([{ items: [content('c-1')], hasMore: false }])
+    contentApi.userContentsPager.mockReturnValue(pager)
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { showcaseItems: unknown[]; state: string }
+    await flushPromises()
+    expect(vm.showcaseItems).toEqual([])
+    expect(vm.state).toBe('success')
+    expect(wrapper.text()).not.toContain('Ta的在售')
+    wrapper.unmount()
+  })
+
+  it('封面取链失败按"无图"占位：卡片仍有标题与价格', async () => {
+    tradeApi.listUserListings.mockResolvedValue({
+      items: [listing('ls-9', { mediaIds: ['m-broken'] })],
+      nextCursor: null,
+      hasMore: false,
+    })
+    contentApi.getMediaDownloadUrl.mockRejectedValue(new Error('直链失败'))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { showcaseCoverOf: (item: Record<string, unknown>) => string }
+    await flushPromises()
+    expect(vm.showcaseCoverOf({ mediaIds: ['m-broken'] })).toBe('')
+    expect(wrapper.text()).toContain('在售好物 ls-9')
     wrapper.unmount()
   })
 })

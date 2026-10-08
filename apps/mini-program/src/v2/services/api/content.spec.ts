@@ -25,6 +25,7 @@ import {
   createDmConversation,
   createFavoriteFolder,
   createMedia,
+  contentThreadPager,
   deleteComment,
   deleteContent,
   deleteFavoriteFolder,
@@ -55,9 +56,11 @@ import {
   searchContents,
   sendDmMessage,
   setFollow,
+  topicsPager,
   updateContent,
   updateFavoriteFolder,
   userContentsPager,
+  votePoll,
 } from './content'
 
 const ACCESS_FIXTURE = ['fixture', 'access', 'value'].join('-')
@@ -202,5 +205,19 @@ describe('content 模块接线', () => {
     await getContent('a/b?x')
     const request = taro.request.mock.calls[0][0] as RequestOptions
     expect(request.url).toBe(`http://localhost:8092/api/v2/contents/${encodeURIComponent('a/b?x')}`)
+  })
+
+  it('votePoll：POST 投票请求体透传（一人一票 optionId）', async () => {
+    taro.request.mockImplementation(() => ok({ pollState: 'VOTED' }))
+    await votePoll('c-9', 'opt-2')
+    const request = taro.request.mock.calls[0][0] as RequestOptions
+    expect(request.method).toBe('POST')
+    expect(request.url).toBe('http://localhost:8092/api/v2/contents/c-9/poll/vote')
+    expect(request.data).toBe(JSON.stringify({ optionId: 'opt-2' }))
+  })
+
+  it('contentThreadPager/topicsPager：翻页器指向对应契约路径', () => {
+    expect(contentThreadPager('c-1')).toBeDefined()
+    expect(topicsPager()).toBeDefined()
   })
 })

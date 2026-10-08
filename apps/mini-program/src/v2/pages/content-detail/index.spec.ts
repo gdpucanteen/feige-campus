@@ -22,6 +22,7 @@ const { taro, identity, contentApi } = vi.hoisted(() => ({
     navigateBack: vi.fn(),
     redirectTo: vi.fn(),
     switchTab: vi.fn(),
+    chooseMedia: vi.fn(),
   },
   identity: { me: vi.fn() },
   contentApi: {
@@ -38,6 +39,7 @@ const { taro, identity, contentApi } = vi.hoisted(() => ({
     createComment: vi.fn(),
     replyToComment: vi.fn(),
     reportContent: vi.fn(),
+    reportComment: vi.fn(),
     listFavoriteFolders: vi.fn(),
     createFavoriteFolder: vi.fn(),
     addFavoriteItem: vi.fn(),
@@ -54,6 +56,9 @@ const { taro, identity, contentApi } = vi.hoisted(() => ({
 vi.mock('@tarojs/taro', () => ({ default: taro, useShareAppMessage: vi.fn() }))
 vi.mock('../../services/api/identity', () => identity)
 vi.mock('../../services/api/content', () => contentApi)
+
+const mediaApi = vi.hoisted(() => ({ uploadMediaFile: vi.fn() }))
+vi.mock('../../services/api/media', () => mediaApi)
 
 function apiError(code: string, message: string, httpStatus = 403): V2ApiError {
   return new V2ApiError({
@@ -417,7 +422,8 @@ describe('v2 内容详情页', () => {
       repliesByComment: Record<string, Array<{ id: string }>>
       toggleReplies: (comment: { id: string }) => Promise<void>
     }
-    expect(wrapper.text()).toContain('展开 2 条回复')
+    // Threads 对齐：折叠入口文案为"显示回复"（实测 threads.com，无条数/破折号装饰）
+    expect(wrapper.text()).toContain('显示回复')
     await vm.toggleReplies(vm.comments[0])
     await flushPromises()
     expect(contentApi.listCommentReplies).toHaveBeenCalledWith('cm-1', { limit: 20 })
@@ -432,6 +438,186 @@ describe('v2 内容详情页', () => {
     const calls = (contentApi.listCommentReplies as ReturnType<typeof vi.fn>).mock.calls.length
     await vm.toggleReplies(vm.comments[0])
     expect((contentApi.listCommentReplies as ReturnType<typeof vi.fn>).mock.calls.length).toBe(calls)
+    wrapper.unmount()
+  })
+
+  it('楼中楼动作（Threads 对齐）：回复行自带点赞与回复键；点赞直达 COMMENT 目标，回复键提交目标仍是父楼层且 @ 被回复人', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments.mockResolvedValue({
+      items: [comment('cm-1', '主楼层')],
+      nextCursor: null,
+      hasMore: false,
+    })
+    contentApi.listCommentReplies.mockResolvedValue({
+      items: [{
+        ...comment('cm-r1', '这是回复'),
+        parentId: 'cm-1',
+        replyToAuthor: { authorId: 'a-9', handle: '被回复人' },
+        reactionCount: 3,
+      }],
+      nextCursor: null,
+      hasMore: false,
+    })
+    contentApi.react.mockResolvedValue({ id: 'rx-r1', targetType: 'COMMENT', targetId: 'cm-r1', kind: 'LIKE', totalCounter: 4, createdAt: '2026-09-19T08:00:00Z' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      comments: Array<{ id: string }>
+      repliesByComment: Record<string, Array<{ id: string; parentId?: string; reactionCount?: number }>>
+      toggleReplies: (comment: { id: string }) => Promise<void>
+      toggleCommentLike: (comment: { id: string; reactionCount?: number }) => Promise<void>
+      commentLikedReactions: Record<string, string>
+      openReplyToReply: (floor: { id: string }, reply: { id: string }) => void
+      replyTarget: { commentId: string; handle: string; placeholder: string } | null
+      replySheetVisible: boolean
+    }
+    await vm.toggleReplies(vm.comments[0])
+    await flushPromises()
+    const reply = vm.repliesByComment['cm-1'][0]
+    // 回复上的点赞：契约回复即 Comment，react 直达该回复，计数就地收敛（patchComment 覆盖回复列表）
+    await vm.toggleCommentLike(reply)
+    expect(contentApi.react).toHaveBeenCalledWith({ targetType: 'COMMENT', targetId: 'cm-r1', kind: 'LIKE' })
+    expect(vm.commentLikedReactions['cm-r1']).toBe('rx-r1')
+    expect(vm.repliesByComment['cm-1'][0].reactionCount).toBe(4)
+    // 回复键：契约评论树两层，提交目标仍是父楼层 cm-1；@ 展示口径取被回复人快照
+    vm.openReplyToReply(vm.comments[0], reply)
+    expect(vm.replyTarget?.commentId).toBe('cm-1')
+    expect(vm.replyTarget?.handle).toBe('被回复人')
+    expect(vm.replyTarget?.placeholder).toContain('@被回复人')
+    expect(vm.replySheetVisible).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('楼中楼逻辑（Threads 对齐）：删子回复同步父楼层 replyCount、清零自动收起；评论者可进主页（匿名不跳）；回复条占位带主帖作者名', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments.mockResolvedValue({
+      items: [{ ...comment('cm-1', '主楼层'), replyCount: 1 }],
+      nextCursor: null,
+      hasMore: false,
+    })
+    contentApi.listCommentReplies.mockResolvedValue({
+      items: [{ ...comment('cm-r1', '这是回复'), parentId: 'cm-1' }],
+      nextCursor: null,
+      hasMore: false,
+    })
+    contentApi.deleteComment.mockResolvedValue(undefined)
+    taro.showModal.mockResolvedValue({ confirm: true })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      comments: Array<{ id: string; replyCount?: number; author?: { authorId?: string; handle?: string } }>
+      repliesByComment: Record<string, Array<{ id: string; state?: string }>>
+      expandedReplies: Record<string, boolean>
+      toggleReplies: (comment: { id: string }) => Promise<void>
+      removeComment: (comment: { id: string; parentId?: string }) => Promise<void>
+      replyBarPlaceholder: string
+      openCommenter: (comment: { author?: { authorId?: string; anonymous?: boolean; masked?: boolean } | null }) => void
+    }
+    await vm.toggleReplies(vm.comments[0])
+    await flushPromises()
+    // 占位：主帖作者可展示（Threads "回复{作者名}..." 口径）
+    expect(vm.replyBarPlaceholder).toBe('回复 @同学A…')
+    // 评论者点头像/昵称进主页；匿名/脱敏作者（别名 ID）不跳
+    const navCallsBefore = taro.navigateTo.mock.calls.length
+    vm.openCommenter(vm.comments[0])
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/user-profile/index?userId=a-2' })
+    vm.openCommenter({ author: { authorId: 'alias-1', anonymous: true } })
+    expect(taro.navigateTo.mock.calls.length).toBe(navCallsBefore + 1)
+    // 删子回复：楼层回复就地软删 + 父楼层 replyCount -1 + 清零自动收起
+    await vm.removeComment(vm.repliesByComment['cm-1'][0])
+    expect(contentApi.deleteComment).toHaveBeenCalledWith('cm-r1')
+    expect(vm.repliesByComment['cm-1'][0].state).toBe('DELETED')
+    expect(vm.comments[0].replyCount).toBe(0)
+    expect(vm.expandedReplies['cm-1']).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('评论配图（V64）：附件未就绪拦截提交；全就绪载荷携带 mediaIds，成功后清空附件', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.createComment.mockResolvedValue(comment('cm-new', '带图评论'))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      composerDraft: string
+      composerMedia: Array<{ key: string; filePath: string; status: string; mediaId?: string }>
+      submitComposer: () => Promise<void>
+      commentError: string
+    }
+    vm.composerDraft = '看图'
+    // 上传中：拦截（"以为图发了其实没发"的错只在纠纷里暴露）
+    vm.composerMedia = [{ key: 'k1', filePath: 'tmp://a.png', status: 'uploading' }]
+    await vm.submitComposer()
+    await flushPromises()
+    expect(contentApi.createComment).not.toHaveBeenCalled()
+    // 失败：拦截并如实给文案
+    vm.composerMedia = [{ key: 'k1', filePath: 'tmp://a.png', status: 'failed' }]
+    await vm.submitComposer()
+    await flushPromises()
+    expect(contentApi.createComment).not.toHaveBeenCalled()
+    expect(vm.commentError).toContain('上传失败')
+    // 全部就绪：载荷按顺序携带 mediaIds，成功后附件清空（幂等快照随之变化换新键）
+    vm.composerMedia = [
+      { key: 'k1', filePath: 'tmp://a.png', status: 'done', mediaId: 'md-9' },
+      { key: 'k2', filePath: 'tmp://b.png', status: 'done', mediaId: 'md-8' },
+    ]
+    await vm.submitComposer()
+    await flushPromises()
+    expect(contentApi.createComment).toHaveBeenCalledWith(
+      'ct-1', { body: '看图', anonymous: false, mediaIds: ['md-9', 'md-8'] }, expect.anything())
+    expect(vm.composerMedia).toEqual([])
+    wrapper.unmount()
+  })
+
+  it('评论配图上传链（V64）：选图直传完成态产出载荷；失败可重试/移除；列表配图解析失败落占位', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments.mockResolvedValue({
+      items: [{ ...comment('cm-1', '带图评论'), mediaIds: ['md-1', 'md-2'] }],
+      nextCursor: null,
+      hasMore: false,
+    })
+    contentApi.getMediaDownloadUrl
+      .mockResolvedValueOnce({ mediaId: 'md-1', url: 'https://cdn.example.com/md-1', expiresAt: '2026-09-20T09:00:00Z' })
+      .mockRejectedValueOnce(apiError('MEDIA_NOT_FOUND', '不存在', 404))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      comments: Array<{ id: string; mediaIds?: string[] }>
+      chooseComposerMedia: () => void
+      composerMedia: Array<{ key: string; filePath: string; status: string; mediaId?: string; errorText?: string }>
+      composerMediaIds: string[] | undefined
+      retryComposerMedia: (key: string) => void
+      removeComposerMedia: (key: string) => void
+    }
+    // 读侧：列表配图逐个解析签名链接，失败的缺席（渲染占位，不打断评论区）
+    await flushPromises()
+    expect(contentApi.getMediaDownloadUrl).toHaveBeenCalledWith('md-1')
+    expect(contentApi.getMediaDownloadUrl).toHaveBeenCalledWith('md-2')
+
+    // 选图 → 三步直传成功：done 态 + 载荷按顺序产出
+    mediaApi.uploadMediaFile.mockReset()
+    mediaApi.uploadMediaFile.mockResolvedValueOnce({ id: 'md-new' })
+    taro.chooseMedia.mockImplementation((options: { success: (result: object) => void }) => {
+      options.success({ tempFiles: [{ tempFilePath: 'tmp://x.png' }] })
+    })
+    vm.chooseComposerMedia()
+    await flushPromises()
+    expect(mediaApi.uploadMediaFile).toHaveBeenCalledWith({ filePath: 'tmp://x.png', purpose: 'CONTENT_IMAGE' })
+    expect(vm.composerMedia[0]).toMatchObject({ status: 'done', mediaId: 'md-new' })
+    expect(vm.composerMediaIds).toEqual(['md-new'])
+
+    // 直传失败 → errorText 如实标注；重试换队列位重走直传；移除清位
+    mediaApi.uploadMediaFile.mockRejectedValueOnce(new Error('boom'))
+    taro.chooseMedia.mockImplementation((options: { success: (result: object) => void }) => {
+      options.success({ tempFiles: [{ tempFilePath: 'tmp://y.png' }] })
+    })
+    vm.chooseComposerMedia()
+    await flushPromises()
+    const failed = vm.composerMedia.find((item) => item.status === 'failed')
+    expect(failed?.errorText).toContain('上传失败')
+    // 重试 = 移除失败位并换新队列位重走直传：mock 要在触发前排队
+    mediaApi.uploadMediaFile.mockResolvedValueOnce({ id: 'md-retry' })
+    vm.retryComposerMedia(failed!.key)
+    await flushPromises()
+    expect(vm.composerMedia.some((item) => item.status === 'failed')).toBe(false)
+    expect(vm.composerMedia.some((item) => item.mediaId === 'md-retry')).toBe(true)
+    vm.removeComposerMedia(vm.composerMedia[0].key)
+    expect(vm.composerMedia.every((item) => item.mediaId !== 'md-new')).toBe(true)
     wrapper.unmount()
   })
 
@@ -726,30 +912,117 @@ describe('v2 内容详情页', () => {
     wrapper.unmount()
   })
 
-  it('举报：选原因（契约枚举）+ 二次确认后 reportContent', async () => {
+  it('举报向导：选原因 → 确认 → reportContent（契约枚举）', async () => {
     contentApi.getContent.mockResolvedValue(content())
-    taro.showActionSheet.mockResolvedValue({ tapIndex: 0 })
-    taro.showModal.mockResolvedValue({ confirm: true })
     contentApi.reportContent.mockResolvedValue({ reportId: 'rp-1', status: 'RECEIVED', createdAt: '2026-09-20T08:00:00Z' })
     const wrapper = await mountPage()
-    const vm = wrapper.vm as unknown as { reportFlow: () => Promise<void> }
-    await vm.reportFlow()
+    const vm = wrapper.vm as unknown as {
+      reportSheetOpen: boolean
+      openReportSheet: () => void
+      pickReportReason: (value: string) => void
+      submitReport: () => Promise<void>
+    }
+    await vm.openReportSheet()
+    expect(vm.reportSheetOpen).toBe(true)
+    vm.pickReportReason('PORN')
+    await vm.submitReport()
+    await flushPromises()
     expect(contentApi.reportContent).toHaveBeenCalledWith('ct-1', { reason: 'PORN' })
+    expect(vm.reportSheetOpen).toBe(false)
     wrapper.unmount()
   })
 
-  it('举报取消选择 → 不发请求；拒绝确认 → 不发请求', async () => {
+  it('举报取消：未选原因直接关闭 → 不发请求；选中后关闭重置 → 也不发请求', async () => {
     contentApi.getContent.mockResolvedValue(content())
-    taro.showActionSheet.mockRejectedValue({ errMsg: 'showActionSheet:fail cancel' })
     const wrapper = await mountPage()
-    const vm = wrapper.vm as unknown as { reportFlow: () => Promise<void> }
-    await vm.reportFlow()
+    const vm = wrapper.vm as unknown as {
+      reportSheetOpen: boolean
+      reportPickedReason: string | null
+      openReportSheet: () => void
+      pickReportReason: (value: string) => void
+      closeReportSheet: () => void
+      submitReport: () => Promise<void>
+    }
+
+    // 未选原因直接关闭
+    await vm.openReportSheet()
+    vm.closeReportSheet()
+    await vm.submitReport()
+    await flushPromises()
     expect(contentApi.reportContent).not.toHaveBeenCalled()
 
-    taro.showActionSheet.mockResolvedValue({ tapIndex: 2 })
-    taro.showModal.mockResolvedValue({ confirm: false })
-    await vm.reportFlow()
+    // 选中后关闭重置（reason 被清空 → submitReport 幂等拒绝）
+    await vm.openReportSheet()
+    vm.pickReportReason('PORN')
+    vm.closeReportSheet()
+    vm.submitReport()
+    await flushPromises()
     expect(contentApi.reportContent).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('评论举报（契约 POST /comments/{id}/reports）：长按他人评论 → 菜单举报 → 向导按目标分发 reportComment；本人评论菜单给删除', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments.mockResolvedValue({
+      items: [comment('cm-1', '他人评论')],
+      nextCursor: null,
+      hasMore: false,
+    })
+    contentApi.reportComment.mockResolvedValue({ reportId: 'rp-2', status: 'RECEIVED', createdAt: '2026-09-20T08:00:00Z' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      comments: Array<{ id: string }>
+      openCommentMenu: (comment: { id: string }) => void
+      commentMenuVisible: boolean
+      commentMenuActions: Array<{ key: string }>
+      onCommentMenuPick: (key: string) => void
+      reportTarget: { kind: string; id: string } | null
+      pickReportReason: (value: string) => void
+      submitReport: () => Promise<void>
+      isSelfComment: (comment: { author?: { authorId?: string } | null }) => boolean
+    }
+    vm.openCommentMenu(vm.comments[0])
+    expect(vm.commentMenuVisible).toBe(true)
+    // 他人评论：菜单给举报不给删除（本人删除走行内键）
+    expect(vm.commentMenuActions.map((action) => action.key)).toEqual(['report'])
+    vm.onCommentMenuPick('report')
+    expect(vm.commentMenuVisible).toBe(false)
+    expect(vm.reportTarget).toEqual({ kind: 'COMMENT', id: 'cm-1' })
+    vm.pickReportReason('HARASSMENT')
+    await vm.submitReport()
+    await flushPromises()
+    expect(contentApi.reportComment).toHaveBeenCalledWith('cm-1', { reason: 'HARASSMENT' })
+    expect(contentApi.reportContent).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('折叠态迷你头像堆叠：服务端 replyAuthors 预览优先（展开前即可见），无预览回退本地缓存', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments.mockResolvedValue({
+      items: [
+        { ...comment('cm-1', '有预览楼层'), replyCount: 2, replyAuthors: [{ authorId: 'ra-1', handle: '预览甲' }, { authorId: 'ra-2', handle: '认证用户' }] },
+        { ...comment('cm-2', '无预览楼层'), replyCount: 1 },
+      ],
+      nextCursor: null,
+      hasMore: false,
+    })
+    contentApi.listCommentReplies.mockResolvedValue({
+      items: [{ ...comment('cm-r2', '缓存回复'), parentId: 'cm-2' }],
+      nextCursor: null,
+      hasMore: false,
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      miniStackOf: (comment: { id: string; replyAuthors?: Array<{ authorId: string; handle?: string }> | null }) => Array<{ key: string; initial: string }>
+      toggleReplies: (comment: { id: string }) => Promise<void>
+    }
+    const preview = vm.miniStackOf({ id: 'cm-1', replyAuthors: [{ authorId: 'ra-1', handle: '预览甲' }, { authorId: 'ra-2', handle: '认证用户' }] })
+    expect(preview.map((item) => item.initial)).toEqual(['预', '认'])
+    // 无预览：展开缓存回退（服务端预览缺席时不伪造）
+    await vm.toggleReplies({ id: 'cm-2' })
+    await flushPromises()
+    const fallback = vm.miniStackOf({ id: 'cm-2', replyAuthors: null })
+    expect(fallback.map((item) => item.initial)).toEqual(['同'])
     wrapper.unmount()
   })
 
@@ -1031,6 +1304,67 @@ describe('v2 内容详情页', () => {
     const vm = wrapper.vm as unknown as { openDetail: (id: string) => void }
     vm.openDetail('ct-app-2')
     expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/content-detail/index?id=ct-app-2' })
+    wrapper.unmount()
+  })
+
+  it('排序切换与在途加载更多竞态（D-FA-052）：旧序页不得混入新序列表', async () => {
+    // 自洽前置：不依赖前序用例遗留的 mock 实现
+    contentApi.getContent.mockResolvedValue(content())
+    let releaseStalePage: (page: {
+      items: Array<Record<string, unknown>>
+      nextCursor: string | null
+      hasMore: boolean
+    }) => void = () => undefined
+    let listCall = 0
+    // 第 1 次 listComments：HOTTEST 首屏（立即返回，hasMore=true）；
+    // 第 2 次：在途的 HOTTEST 第 2 页（挂住）；第 3 次：切换后的 NEWEST 首屏。
+    contentApi.listComments.mockImplementation((_id: string, _opts: { sort?: string; cursor?: string }) => {
+      listCall += 1
+      if (listCall === 1) {
+        return Promise.resolve({
+          items: [{ id: 'cm-hot-1', body: '热评', author: { authorId: 'u-1' }, likeCount: 9 }],
+          nextCursor: 'cursor-hot-2',
+          hasMore: true,
+        })
+      }
+      if (listCall === 2) {
+        return new Promise((resolve) => {
+          releaseStalePage = resolve
+        })
+      }
+      return Promise.resolve({
+        items: [{ id: 'cm-new-1', body: '最新评论', author: { authorId: 'u-2' }, likeCount: 0 }],
+        nextCursor: null,
+        hasMore: false,
+      })
+    })
+
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      comments: Array<{ id: string }>
+      commentSort: string
+      switchCommentSort: () => void
+      loadMoreComments: () => Promise<void>
+    }
+    expect(vm.comments.map((item) => item.id)).toEqual(['cm-hot-1'])
+
+    const pendingMore = vm.loadMoreComments()
+    await flushPromises()
+    vm.switchCommentSort() // 切到 NEWEST：重载首屏（第 3 次调用）
+    await flushPromises()
+    expect(vm.comments.map((item) => item.id)).toEqual(['cm-new-1'])
+
+    // 在途的 HOTTEST 第 2 页此刻回来：代际守卫必须丢弃
+    releaseStalePage({
+      items: [{ id: 'cm-hot-2', body: '热评第二页', author: { authorId: 'u-3' }, likeCount: 5 }],
+      nextCursor: 'cursor-hot-3',
+      hasMore: false,
+    })
+    await pendingMore
+    await flushPromises()
+
+    expect(vm.comments.map((item) => item.id)).toEqual(['cm-new-1'])
     wrapper.unmount()
   })
 })

@@ -228,7 +228,7 @@ async function submit(): Promise<void> {
   &__error { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); line-height: 1.5; }
   &__submit {
     height: 92rpx; line-height: 92rpx;
-    background: var(--feige-primary-grad); color: #fff;
+    background: var(--feige-text); color: var(--feige-bg);
     border: 0; border-radius: var(--feige-radius-full);
     font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 700;
     box-shadow: 0 12rpx 28rpx rgba(79, 70, 229, 0.32);

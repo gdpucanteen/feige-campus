@@ -7,24 +7,52 @@ import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { NetworkError, V2ApiError } from '../../services/api/client'
 
-const { taro, identity, contentApi } = vi.hoisted(() => ({
-  taro: {
-    getCurrentInstance: vi.fn(),
-    getStorageSync: vi.fn(),
-    setStorageSync: vi.fn(),
-    removeStorageSync: vi.fn(),
-    showToast: vi.fn(),
-    showModal: vi.fn(),
-    navigateTo: vi.fn(),
-  },
-  identity: { me: vi.fn() },
+const { taro, identity, contentApi, sockets } = vi.hoisted(() => {
+  const sockets: { created: Array<{ handlers: Record<string, (payload?: unknown) => void>; task: Record<string, unknown> }> } = { created: [] }
+  return {
+    sockets,
+    taro: {
+      getCurrentInstance: vi.fn(),
+      getStorageSync: vi.fn(),
+      setStorageSync: vi.fn(),
+      removeStorageSync: vi.fn(),
+      showToast: vi.fn(),
+      showModal: vi.fn(),
+      navigateTo: vi.fn(),
+      connectSocket: vi.fn(() => {
+        const handlers: Record<string, (payload?: unknown) => void> = {}
+        const task = {
+          onOpen: (cb: (payload?: unknown) => void) => { handlers.open = cb },
+          onMessage: (cb: (payload?: unknown) => void) => { handlers.message = cb },
+          onError: (cb: (payload?: unknown) => void) => { handlers.error = cb },
+          onClose: (cb: (payload?: unknown) => void) => { handlers.close = cb },
+          send: vi.fn(),
+          close: vi.fn(),
+        }
+        sockets.created.push({ handlers, task })
+        return task
+      }),
+    },
+    identity: { me: vi.fn() },
   contentApi: {
     dmMessagesPager: vi.fn(),
     markDmMessageRead: vi.fn(),
     recallDmMessage: vi.fn(),
     sendDmMessage: vi.fn(),
-  },
-}))
+    // 名片卡依赖（Threads 会话页口径）：反查会话、关系聚合、关注写操作
+    // （默认实现给宽松数组类型，避免 vi.fn 推导把 mockResolvedValue 收窄成 never）
+    listDmConversations: vi.fn(() => Promise.resolve({ items: [] as unknown[] })),
+    getUserRelationship: vi.fn(() => Promise.resolve({ targetUserId: 'peer-u-1', following: false, followedBy: false, mutualFollow: false, followersCount: 0 })),
+    setFollow: vi.fn(() => Promise.resolve({ targetUserId: 'peer-u-1', following: true })),
+    // ⋯ 菜单（Threads 限制/拉黑/举报）：拉黑/限制清单与写操作（V55/V68 状态设置范式）+ 用户举报
+    listBlockedUsers: vi.fn(() => Promise.resolve({ items: [] as unknown[] })),
+    setUserBlocked: vi.fn(() => Promise.resolve({ targetUserId: 'peer-u-1', blocked: true })),
+    listUserRestricts: vi.fn(() => Promise.resolve({ items: [] as unknown[] })),
+    setUserRestricted: vi.fn((body: { targetUserId: string; restricted: boolean }) => Promise.resolve({ targetUserId: body.targetUserId, restricted: body.restricted })),
+    reportUser: vi.fn(() => Promise.resolve({ reportId: 'r-1', status: 'RECEIVED', createdAt: '2026-09-19T08:00:00Z' })),
+    },
+  }
+})
 
 vi.mock('@tarojs/taro', () => ({
   default: { ...taro, stopPullDownRefresh: vi.fn(() => Promise.resolve()) },
@@ -224,6 +252,343 @@ describe('v2 私聊会话页', () => {
     await vm.onRecall(mine)
     expect(contentApi.recallDmMessage).toHaveBeenCalledWith('m-mine')
     expect(vm.messages[0].recalled).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('对方名片卡（Threads 会话页口径）：反查会话得昵称/对端 ID、粉丝数 99+ 口径；关注以 setFollow 返回为准', async () => {
+    contentApi.dmMessagesPager.mockReturnValue(makePager([{ items: [], hasMore: false }]))
+    contentApi.listDmConversations.mockResolvedValue({
+      items: [{
+        id: 'c-1',
+        peerUserId: 'peer-u-1',
+        peerHandle: 'yuki_12_13',
+        lastMessageAt: '2026-09-19T08:00:00Z',
+        unreadCount: 0,
+      }],
+    })
+    // 契约无 total：拉一页 items 计数，满 99 即 "99+"（与 user-profile 同口径）
+    contentApi.getUserRelationship.mockResolvedValue({
+      targetUserId: 'peer-u-1', following: false, followedBy: true, mutualFollow: false, followersCount: 1066,
+    })
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      peerHandle: string
+      peerUserId: string
+      peerFollowersText: string
+      followingPeer: boolean
+      toggleFollowPeer: () => Promise<void>
+    }
+    expect(vm.peerHandle).toBe('yuki_12_13')
+    expect(vm.peerUserId).toBe('peer-u-1')
+    // 粉丝数走关系聚合端点真实计数；互关文案随 followedBy/mutualFollow 投影
+    expect(vm.peerFollowersText).toBe('1066 位粉丝')
+    expect(wrapper.text()).toContain('yuki_12_13')
+    expect(wrapper.text()).toContain('1066 位粉丝')
+    expect(wrapper.text()).toContain('你们没有互相关注')
+
+    await vm.toggleFollowPeer()
+    expect(contentApi.setFollow).toHaveBeenCalledWith({ targetUserId: 'peer-u-1', follow: true })
+    expect(vm.followingPeer).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('实时通道（GET /api/v2/ws/chat）：无令牌兜底轮询；有令牌以子协议握手、推送按 eventId 去重对账、1008 不重连', async () => {
+    // ── 无令牌：通道 fallback，不发起连接 ──
+    const noToken = await mountPage()
+    expect((taro.connectSocket as ReturnType<typeof vi.fn>).mock.calls.length).toBe(0)
+    expect((noToken.vm as unknown as { channelState: string }).channelState).toBe('fallback')
+    noToken.unmount()
+
+    // ── 有令牌：握手参数 + 推送去重对账 ──
+    taro.getStorageSync.mockImplementation((key: string) => (key === 'v2_access_token' ? 'tok-1' : ''))
+    contentApi.dmMessagesPager.mockReturnValue(makePager([
+      { items: [message('m-1', 'peer-1', '推送前消息')], hasMore: false },
+    ]))
+    const wrapper = await mountPage()
+    await flushPromises()
+    expect((taro.connectSocket as ReturnType<typeof vi.fn>).mock.calls[0]?.[0]).toMatchObject({
+      url: 'ws://localhost:8092/api/v2/ws/chat',
+      protocols: ['tok-1'],
+    })
+    const socket = sockets.created.at(-1)!
+    const vm = wrapper.vm as unknown as { channelState: string }
+
+    socket.handlers.open?.()
+    expect(vm.channelState).toBe('open')
+    const pagerCallsAfterOpen = (contentApi.dmMessagesPager as ReturnType<typeof vi.fn>).mock.calls.length
+
+    // 同会话新推送 → 触发一次对账（pager 再取一页 merge）
+    socket.handlers.message?.({ data: JSON.stringify({ type: 'chat.message', eventId: 'e-1', message: { conversationId: 'c-1' } }) })
+    await flushPromises()
+    const callsAfterFirst = (contentApi.dmMessagesPager as ReturnType<typeof vi.fn>).mock.calls.length
+    expect(callsAfterFirst).toBeGreaterThan(pagerCallsAfterOpen)
+
+    // 同 eventId 重复投递 → 不再对账；异会话帧 → 忽略
+    socket.handlers.message?.({ data: JSON.stringify({ type: 'chat.message', eventId: 'e-1', message: { conversationId: 'c-1' } }) })
+    await flushPromises()
+    expect((contentApi.dmMessagesPager as ReturnType<typeof vi.fn>).mock.calls.length).toBe(callsAfterFirst)
+    socket.handlers.message?.({ data: JSON.stringify({ type: 'chat.message', eventId: 'e-2', message: { conversationId: 'other' } }) })
+    await flushPromises()
+    expect((contentApi.dmMessagesPager as ReturnType<typeof vi.fn>).mock.calls.length).toBe(callsAfterFirst)
+
+    // 1008 鉴权关闭：fallback 且不重连（connectSocket 调用数不变）
+    socket.handlers.close?.({ code: 1008 })
+    expect(vm.channelState).toBe('fallback')
+    const callsAtClose = (taro.connectSocket as ReturnType<typeof vi.fn>).mock.calls.length
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect((taro.connectSocket as ReturnType<typeof vi.fn>).mock.calls.length).toBe(callsAtClose)
+    wrapper.unmount()
+
+    // ── 非 1008 关闭（网络断）：按退避调度重连，到点二次握手 ──
+    vi.useFakeTimers()
+    try {
+      const reconnect = await mountPage()
+      await flushPromises()
+      const rSocket = sockets.created.at(-1)!
+      const rCalls = (taro.connectSocket as ReturnType<typeof vi.fn>).mock.calls.length
+      rSocket.handlers.close?.({ code: 1006 })
+      expect((reconnect.vm as unknown as { channelState: string }).channelState).toBe('fallback')
+      vi.advanceTimersByTime(2_000) // 退避 = 1s × 2^generation（首次重连为 2s）
+      await flushPromises()
+      expect((taro.connectSocket as ReturnType<typeof vi.fn>).mock.calls.length).toBe(rCalls + 1)
+      reconnect.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('WS 发送（通道开着）：chat.send 帧 + ack 后经对账落消息并清草稿；error 帧映射文案', async () => {
+    taro.getStorageSync.mockImplementation((key: string) => (key === 'v2_access_token' ? 'tok-1' : ''))
+    contentApi.dmMessagesPager.mockReturnValue(makePager([
+      { items: [message('m-1', 'peer-1', '历史')], hasMore: false },
+    ]))
+    const wrapper = await mountPage()
+    await flushPromises()
+    const socket = sockets.created.at(-1)!
+    socket.handlers.open?.()
+    const vm = wrapper.vm as unknown as {
+      draft: string
+      sendingId: string
+      handleSend: () => Promise<void>
+      messages: Array<Record<string, unknown>>
+    }
+
+    vm.draft = '走通道的消息'
+    const sendPromise = vm.handleSend()
+    // 帧已发出：chat.send + 会话 + clientMessageId(=sendingId) + body
+    expect(sockets.created.at(-1)!.task.send).toHaveBeenCalled()
+    const sentFrame = JSON.parse((sockets.created.at(-1)!.task.send as ReturnType<typeof vi.fn>).mock.calls[0][0].data)
+    expect(sentFrame.type).toBe('chat.send')
+    expect(sentFrame.conversationId).toBe('c-1')
+    expect(sentFrame.clientMessageId).toBe(vm.sendingId)
+    expect(sentFrame.body).toBe('走通道的消息')
+
+    // ack：经 REST 对账落消息、清草稿、清 sendingId
+    socket.handlers.message?.({ data: JSON.stringify({
+      type: 'chat.ack', clientMessageId: sentFrame.clientMessageId, messageId: 'm-ws-1',
+    }) })
+    await sendPromise
+    await flushPromises()
+    expect(vm.draft).toBe('')
+    expect(vm.sendingId).toBe('')
+    wrapper.unmount()
+  })
+
+  it('WS 发送错误帧：ACCESS_DENIED 映射权限文案，草稿与 sendingId 保留可重试', async () => {
+    taro.getStorageSync.mockImplementation((key: string) => (key === 'v2_access_token' ? 'tok-1' : ''))
+    contentApi.dmMessagesPager.mockReturnValue(makePager([{ items: [], hasMore: false }]))
+    const wrapper = await mountPage()
+    await flushPromises()
+    const socket = sockets.created.at(-1)!
+    socket.handlers.open?.()
+    const vm = wrapper.vm as unknown as {
+      draft: string
+      sendingId: string
+      sendError: string
+      handleSend: () => Promise<void>
+    }
+    vm.draft = '会被拒的消息'
+    const sendPromise = vm.handleSend()
+    const sentFrame = JSON.parse((sockets.created.at(-1)!.task.send as ReturnType<typeof vi.fn>).mock.calls[0][0].data)
+    socket.handlers.message?.({ data: JSON.stringify({
+      type: 'chat.error', clientMessageId: sentFrame.clientMessageId,
+      code: 'ACCESS_DENIED', message: '对方设置了私信准入范围',
+    }) })
+    await sendPromise
+    expect(vm.sendError).toBe('对方设置了私信权限，无法发送')
+    expect(vm.draft).toBe('会被拒的消息')
+    expect(vm.sendingId).toBe(sentFrame.clientMessageId)
+    // 确定性拒绝不回退 REST
+    expect(contentApi.sendDmMessage).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('WS 发送超时无 ack：回退 REST 重发（同一 clientMessageId，跨传输去重）', async () => {
+    taro.getStorageSync.mockImplementation((key: string) => (key === 'v2_access_token' ? 'tok-1' : ''))
+    contentApi.dmMessagesPager.mockReturnValue(makePager([{ items: [], hasMore: false }]))
+    contentApi.sendDmMessage.mockResolvedValueOnce(message('m-rest', 'u-me', '超时回退'))
+    const wrapper = await mountPage()
+    await flushPromises()
+    const socket = sockets.created.at(-1)!
+    socket.handlers.open?.()
+    const vm = wrapper.vm as unknown as {
+      draft: string
+      sendingId: string
+      handleSend: () => Promise<void>
+    }
+    vm.draft = '超时回退的消息'
+    const sending = vm.handleSend()
+    // 3s ack 超时（真实等待）→ 回退 REST
+    await new Promise((resolve) => setTimeout(resolve, 3_400))
+    await sending
+    await flushPromises()
+    expect(contentApi.sendDmMessage).toHaveBeenCalledTimes(1)
+    const restBody = contentApi.sendDmMessage.mock.calls[0][1] as { clientMessageId: string }
+    const wsFrame = JSON.parse((sockets.created.at(-1)!.task.send as ReturnType<typeof vi.fn>).mock.calls[0][0].data)
+    // 同一 clientMessageId：服务端跨传输去重，不会产生第二条消息
+    expect(restBody.clientMessageId).toBe(wsFrame.clientMessageId)
+    expect(vm.draft).toBe('')
+    wrapper.unmount()
+  })
+
+  it('⋯ 菜单（Threads 限制/拉黑/举报口径）：拉黑/限制走确认框+状态设置范式；解除立即执行；举报走理由抽屉', async () => {
+    contentApi.dmMessagesPager.mockReturnValue(makePager([{ items: [], hasMore: false }]))
+    contentApi.listDmConversations.mockResolvedValue({
+      items: [{
+        id: 'c-1',
+        peerUserId: 'peer-u-1',
+        peerHandle: 'yuki_12_13',
+        lastMessageAt: '2026-09-19T08:00:00Z',
+        unreadCount: 0,
+      }],
+    })
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      peerBlocked: boolean
+      peerRestricted: boolean
+      reportSheetOpen: boolean
+      menuActions: Array<{ key: string; label: string; danger?: boolean }>
+      onMenuSelect: (key: string) => Promise<void>
+      toggleBlockPeer: (block: boolean) => Promise<void>
+      toggleRestrictPeer: (restrict: boolean) => Promise<void>
+      submitReport: (reason: string) => Promise<void>
+    }
+    expect(vm.peerBlocked).toBe(false)
+    expect(vm.menuActions.map((action) => action.key)).toEqual(['profile', 'follow', 'restrict', 'block', 'report'])
+
+    // 拉黑：确认框取消 → 不写；确认 → setUserBlocked(true) 且状态翻转
+    taro.showModal.mockResolvedValueOnce({ confirm: false })
+    await vm.toggleBlockPeer(true)
+    expect(contentApi.setUserBlocked).not.toHaveBeenCalled()
+    taro.showModal.mockResolvedValueOnce({ confirm: true })
+    await vm.toggleBlockPeer(true)
+    expect(contentApi.setUserBlocked).toHaveBeenCalledWith({ targetUserId: 'peer-u-1', blocked: true })
+    expect(vm.peerBlocked).toBe(true)
+    expect(vm.menuActions.some((action) => action.key === 'unblock')).toBe(true)
+
+    // 解除拉黑：立即执行（无确认框）
+    await vm.toggleBlockPeer(false)
+    expect(contentApi.setUserBlocked).toHaveBeenLastCalledWith({ targetUserId: 'peer-u-1', blocked: false })
+    expect(vm.peerBlocked).toBe(false)
+
+    // 限制（V68）：确认框取消不写；确认后 setUserRestricted(true) 且菜单翻转为"取消限制"
+    expect(vm.menuActions.some((action) => action.key === 'restrict' && action.label === '限制')).toBe(true)
+    taro.showModal.mockResolvedValueOnce({ confirm: true })
+    await vm.toggleRestrictPeer(true)
+    expect(contentApi.setUserRestricted).toHaveBeenCalledWith({ targetUserId: 'peer-u-1', restricted: true })
+    expect(vm.peerRestricted).toBe(true)
+    expect(vm.menuActions.some((action) => action.key === 'restrict' && action.label === '取消限制')).toBe(true)
+
+    // 解除限制：立即执行（无确认框）
+    await vm.toggleRestrictPeer(false)
+    expect(contentApi.setUserRestricted).toHaveBeenLastCalledWith({ targetUserId: 'peer-u-1', restricted: false })
+    expect(vm.peerRestricted).toBe(false)
+
+    // 举报：菜单开理由抽屉；选中理由即提交并回执
+    await vm.onMenuSelect('report')
+    expect(vm.reportSheetOpen).toBe(true)
+    await vm.submitReport('FRAUD')
+    expect(contentApi.reportUser).toHaveBeenCalledWith('peer-u-1', { reason: 'FRAUD' })
+    wrapper.unmount()
+  })
+
+  it('限制/举报失败路径：服务端拒绝如实 toast，状态不翻转、不伪装成功', async () => {
+    contentApi.dmMessagesPager.mockReturnValue(makePager([{ items: [], hasMore: false }]))
+    contentApi.listDmConversations.mockResolvedValue({
+      items: [{
+        id: 'c-1',
+        peerUserId: 'peer-u-1',
+        peerHandle: 'yuki_12_13',
+        lastMessageAt: '2026-09-19T08:00:00Z',
+        unreadCount: 0,
+      }],
+    })
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      peerRestricted: boolean
+      toggleRestrictPeer: (restrict: boolean) => Promise<void>
+      submitReport: (reason: string) => Promise<void>
+    }
+
+    contentApi.setUserRestricted.mockRejectedValueOnce(new V2ApiError({
+      code: 'ACCESS_DENIED', number: 30_001, httpStatus: 403,
+      message: '不能限制自己', traceId: 't', retryable: false, details: {}, envelope: true,
+    }))
+    taro.showModal.mockResolvedValueOnce({ confirm: true })
+    await vm.toggleRestrictPeer(true)
+    expect(taro.showToast).toHaveBeenCalledWith({ title: '不能限制自己', icon: 'none' })
+    expect(vm.peerRestricted).toBe(false)
+
+    contentApi.reportUser.mockRejectedValueOnce(new V2ApiError({
+      code: 'REPORT_FORBIDDEN', number: 30_002, httpStatus: 403,
+      message: '不能重复举报', traceId: 't', retryable: false, details: {}, envelope: true,
+    }))
+    await vm.submitReport('FRAUD')
+    expect(taro.showToast).toHaveBeenCalledWith({ title: '不能重复举报', icon: 'none' })
+    wrapper.unmount()
+  })
+
+  it('陌生消息请求门槛（Threads 口径）：pendingRequest 会话按剩余名额折算，3 条用尽锁发送', async () => {
+    contentApi.dmMessagesPager.mockReturnValue(makePager([{ items: [], hasMore: false }]))
+    contentApi.listDmConversations.mockResolvedValue({
+      items: [{
+        id: 'c-1',
+        peerUserId: 'peer-u-1',
+        peerHandle: 'yuki_12_13',
+        lastMessageAt: '2026-09-19T08:00:00Z',
+        unreadCount: 0,
+        pendingRequest: true,
+      }],
+    })
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      messages: Array<Record<string, unknown>>
+      draft: string
+      sendError: string
+      selfUserId: string
+      pendingOpener: boolean
+      requestRemaining: number
+      handleSend: () => Promise<void>
+    }
+    expect(vm.pendingOpener).toBe(true)
+    // 未发消息：剩余 3
+    expect(vm.requestRemaining).toBe(3)
+
+    // 我已发 3 条（在架）：剩余 0，发送被守卫拦下
+    vm.messages.push(
+      message('m-1', 'u-me', '一'),
+      message('m-2', 'u-me', '二'),
+      message('m-3', 'u-me', '三'),
+    )
+    expect(vm.requestRemaining).toBe(0)
+    vm.draft = '第四条'
+    await vm.handleSend()
+    expect(contentApi.sendDmMessage).not.toHaveBeenCalled()
+    expect(vm.sendError).toBe('已发送 3 条 · 对方接受后才能继续发送')
     wrapper.unmount()
   })
 })

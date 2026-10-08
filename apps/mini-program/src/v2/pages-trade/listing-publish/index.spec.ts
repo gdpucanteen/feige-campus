@@ -7,7 +7,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { V2ApiError } from '../../services/api/client'
 
-const { taro, trade, mediaApi } = vi.hoisted(() => ({
+const { taro, trade, mediaApi, content } = vi.hoisted(() => ({
   taro: {
     getCurrentInstance: vi.fn(),
     getStorageSync: vi.fn(),
@@ -24,15 +24,21 @@ const { taro, trade, mediaApi } = vi.hoisted(() => ({
     createListing: vi.fn(),
     // V41 起页面挂载即取发布资格：测试默认"已认证 + 额度内"，闸门相关用例单独覆写
     getPublishPolicy: vi.fn(),
+    getListing: vi.fn(),
+    updateListing: vi.fn(),
   },
   mediaApi: {
     uploadMediaFile: vi.fn(),
+  },
+  content: {
+    getMediaDownloadUrl: vi.fn(),
   },
 }))
 
 vi.mock('@tarojs/taro', () => ({ default: taro }))
 vi.mock('../../services/api/trade', () => trade)
 vi.mock('../../services/api/media', () => mediaApi)
+vi.mock('../../services/api/content', () => content)
 
 function validationError(details: Record<string, unknown> = {}): V2ApiError {
   return new V2ApiError({
@@ -288,4 +294,116 @@ describe('v2 发布二手商品页', () => {
     second.unmount()
   })
 
+})
+
+describe('v2 发布二手商品页 · 编辑模式（?listingId=，#2 商品编辑/降价）', () => {
+  function editListing(): Record<string, unknown> {
+    return {
+      id: 'ls-edit-1',
+      seller: { authorId: 'me-1', handle: '我', verification: 'VERIFIED' },
+      title: '九成新山地车',
+      description: '校内自提',
+      conditionLevel: 'LIKE_NEW',
+      priceAmountMinor: 25800,
+      currency: 'CNY',
+      category: '运动户外',
+      mediaIds: ['m-1', 'm-2'],
+      state: 'ON_SALE',
+      anonymous: false,
+      createdAt: '2026-10-01T08:00:00Z',
+    }
+  }
+
+  it('进入编辑模式：以服务端商品回填表单（价格按元回显、图片回 id），不读发布资格也不恢复草稿', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { listingId: 'ls-edit-1' } } })
+    trade.getListing.mockResolvedValue(editListing())
+    content.getMediaDownloadUrl.mockResolvedValue({ url: 'https://cdn.example.test/cover.jpg' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as LpVm & {
+      editing: boolean
+      editState: string
+      editError: string
+      loadForEdit: () => Promise<void>
+    }
+    await flushPromises()
+    expect(vm.editing).toBe(true)
+    expect(vm.editState).toBe('ready')
+    expect(trade.getListing).toHaveBeenCalledWith('ls-edit-1')
+    // 编辑模式不取发布资格（额度口径只对新增发布生效）
+    expect(trade.getPublishPolicy).not.toHaveBeenCalled()
+    expect(vm.title).toBe('九成新山地车')
+    expect(vm.priceYuan).toBe('258')
+    expect(vm.category).toBe('运动户外')
+    expect(vm.imageMediaIds).toEqual(['m-1', 'm-2'])
+    // 服务端不回显 contactPolicy：回落默认值
+    expect(vm.contactPolicy).toBe('DM_ONLY')
+    wrapper.unmount()
+  })
+
+  it('保存修改：提交 PATCH 全量快照（改价生效），成功后返回上一页；发布资格闸门不拦截编辑', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { listingId: 'ls-edit-1' } } })
+    trade.getListing.mockResolvedValue(editListing())
+    content.getMediaDownloadUrl.mockResolvedValue({ url: 'https://cdn.example.test/cover.jpg' })
+    trade.updateListing.mockResolvedValue({ ...editListing(), priceAmountMinor: 20000 })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as LpVm
+    await flushPromises()
+    vm.title = '九成新山地车（降价出）'
+    vm.priceYuan = '200'
+
+    await vm.submit()
+    await flushPromises()
+    expect(trade.updateListing).toHaveBeenCalledWith('ls-edit-1', expect.objectContaining({
+      title: '九成新山地车（降价出）',
+      priceAmountMinor: 20000,
+      conditionLevel: 'LIKE_NEW',
+      mediaIds: ['m-1', 'm-2'],
+    }))
+    expect(trade.createListing).not.toHaveBeenCalled()
+    expect(taro.navigateBack).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('非 ON_SALE 商品不给可编辑表单：如实报错并阻断提交', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { listingId: 'ls-edit-1' } } })
+    trade.getListing.mockResolvedValue({ ...editListing(), state: 'LOCKED' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as LpVm & { editState: string; editError: string }
+    await flushPromises()
+    expect(vm.editState).toBe('error')
+    expect(vm.editError).toContain('在售')
+    await vm.submit()
+    expect(trade.updateListing).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+})
+
+describe('v2 发布二手商品页 · 发布资格闸门引导（V41）', () => {
+  it('未认证：闸门文案 + 去学生认证按钮跳认证页', async () => {
+    trade.getPublishPolicy.mockResolvedValue({
+      certification: 'UNVERIFIED',
+      quota: { onlineCount: 0, freeQuota: 4, memberBonusQuota: 0, effectiveQuota: 4, unlimited: false, graduationSeasonActive: false },
+      membership: null, canPublish: false, reasonCode: 'NOT_CERTIFIED',
+    })
+    const wrapper = await mountPage()
+    const cta = wrapper.findAll('button').find((button) => button.text() === '去学生认证')
+    expect(cta).toBeDefined()
+    await cta!.trigger('tap')
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/auth/index' })
+    wrapper.unmount()
+  })
+
+  it('额度用尽：引导了解会员权益，按钮跳会员页', async () => {
+    trade.getPublishPolicy.mockResolvedValue({
+      certification: 'VERIFIED',
+      quota: { onlineCount: 4, freeQuota: 4, memberBonusQuota: 0, effectiveQuota: 4, unlimited: false, graduationSeasonActive: false },
+      membership: null, canPublish: false, reasonCode: 'MEMBERSHIP_REQUIRED',
+    })
+    const wrapper = await mountPage()
+    const cta = wrapper.findAll('button').find((button) => button.text() === '了解会员权益')
+    expect(cta).toBeDefined()
+    await cta!.trigger('tap')
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages-trade/membership/index' })
+    wrapper.unmount()
+  })
 })

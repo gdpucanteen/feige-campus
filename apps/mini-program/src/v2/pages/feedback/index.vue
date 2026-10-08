@@ -177,15 +177,21 @@ defineExpose({
     background: var(--feige-surface-muted);
     border: 2rpx solid transparent; border-radius: var(--feige-radius-md);
     font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.65;
+    /* H5：穿透内层原生 textarea（Taro 外壳类选择器够不到，UA 白底根因同发布页） */
+    .taro-textarea {
+      width: 100%; min-height: inherit; padding: 0; margin: 0;
+      background: transparent; border: 0; outline: none; resize: none;
+      font: inherit; color: var(--feige-text); line-height: inherit;
+      &::placeholder { color: var(--feige-text-tertiary); }
+    }
   }
   &__counter-row { display: flex; justify-content: flex-end; }
   &__counter { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__error { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
   &__submit {
     margin-top: 24rpx; height: 92rpx; line-height: 92rpx; padding: 0;
-    background: var(--feige-primary-grad); color: #fff;
+    background: var(--feige-text); color: var(--feige-bg);
     border: 0; border-radius: var(--feige-radius-lg); font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 600;
-    box-shadow: var(--feige-shadow-primary);
     &::after { border: 0; }
     &:active { transform: scale(0.98); }
     &[disabled] { opacity: 0.45; }

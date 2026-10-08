@@ -14,14 +14,26 @@ const { taro, contentApi } = vi.hoisted(() => ({
     removeStorageSync: vi.fn(),
     showToast: vi.fn(),
     navigateTo: vi.fn(),
+    useReachBottom: vi.fn(),
   },
-  contentApi: { listDmConversationsPager: vi.fn() },
+  contentApi: {
+    listDmConversationsPager: vi.fn(),
+    // 通知页签（共享 NotificationsPanel）依赖：默认空页，页签用例只断言调用时机
+    listNotifications: vi.fn(() => Promise.resolve({ items: [], hasMore: false, nextCursor: null })),
+    markNotificationRead: vi.fn(),
+    markAllNotificationsRead: vi.fn(),
+    // 陌生消息请求（Threads requests 同型）行内动作
+    acceptDmRequest: vi.fn(() => Promise.resolve({ id: 'c-1', pendingRequest: false })),
+    hideDmRequest: vi.fn(() => Promise.resolve({ id: 'c-1', requestHidden: true })),
+    unhideDmRequest: vi.fn(() => Promise.resolve({ id: 'c-1' })),
+  },
 }))
 
 vi.mock('@tarojs/taro', () => ({
   default: { ...taro, stopPullDownRefresh: vi.fn(() => Promise.resolve()) },
   useDidShow: vi.fn(),
   usePullDownRefresh: vi.fn(),
+  useReachBottom: taro.useReachBottom,
 }))
 vi.mock('../../services/api/content', () => contentApi)
 
@@ -194,6 +206,54 @@ describe('v2 私信会话列表', () => {
     await flushPromises()
 
     expect(vm.conversations.map((item) => item.id)).toEqual(['c-fresh'])
+    wrapper.unmount()
+  })
+
+  it('请求双轨（Threads requests 口径）：scope 进查询、接受后静默重拉并提示', async () => {
+    contentApi.listDmConversationsPager.mockReturnValue(makePager([{ items: [], hasMore: false }]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      activeScope: string
+      switchScope: (scope: 'dm' | 'requests' | 'hidden') => void
+      acceptRequest: (id: string) => Promise<void>
+      load: (options?: { silent?: boolean }) => Promise<void>
+    }
+
+    vm.switchScope('requests')
+    await flushPromises()
+    expect(vm.activeScope).toBe('requests')
+    // scope 进 pager 查询（首屏拉取用 REQUESTS）
+    const lastCall = contentApi.listDmConversationsPager.mock.calls.at(-1)?.[0]
+    expect(lastCall).toMatchObject({ scope: 'REQUESTS' })
+
+    await vm.acceptRequest('c-1')
+    expect(contentApi.acceptDmRequest).toHaveBeenCalledWith('c-1')
+    // 接受后静默重拉（列表移出请求页）
+    expect(contentApi.listDmConversationsPager).toHaveBeenCalledTimes(3)
+
+    vm.switchScope('hidden')
+    await vm.load()
+    expect(contentApi.listDmConversationsPager.mock.calls.at(-1)?.[0]).toMatchObject({ scope: 'HIDDEN' })
+    wrapper.unmount()
+  })
+
+  it('消息 tab 双页签（Threads /messages 口径）：通知页签首开才挂载拉取，来回切换常驻不重复请求', async () => {
+    contentApi.listDmConversationsPager.mockReturnValue(makePager([{ items: [], hasMore: false }]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { activeTab: string; switchTab: (tab: 'dm' | 'notify') => void }
+    expect(vm.activeTab).toBe('dm')
+    expect(contentApi.listNotifications).not.toHaveBeenCalled()
+
+    vm.switchTab('notify')
+    await flushPromises()
+    expect(vm.activeTab).toBe('notify')
+    expect(contentApi.listNotifications).toHaveBeenCalledTimes(1)
+
+    vm.switchTab('dm')
+    vm.switchTab('notify')
+    await flushPromises()
+    // 面板挂载后常驻：切回来不复挂、不重复拉接口
+    expect(contentApi.listNotifications).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
 })

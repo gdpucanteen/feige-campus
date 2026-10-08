@@ -68,7 +68,11 @@ export default defineConfig(async (merge) => {
       options: {},
     },
     framework: 'vue3',
-    compiler: 'webpack5',
+    // compiler 用对象形式：仅当 compiler 为对象时 Taro 才读取 compiler.prebundle（Combination.js
+    // getPrebundleOptions）——依赖预打包（prebundle）在 Taro 4.3 + wds5 下产出 webpack 无法解析的
+    // ESM 产物（.taro/h5/prebundle runtime chunk 触发 ModuleParseError，watch 首编即红）。
+    // 关闭后走常规模块编译：首编慢一些，正确性优先（2026-10-08 编辑器画布联调实测）。
+    compiler: { type: 'webpack5', prebundle: { enable: false } },
     // 构建缓存：webpack5 持久化缓存显著加速 watch/重复构建（产物与关闭时一致）
     cache: { enable: true },
     mini: {
@@ -152,10 +156,21 @@ export default defineConfig(async (merge) => {
         chain.output.chunkFilename('js/[name].[contenthash].js')
       },
       // 本地 H5 联调与同源部署同构：请求打到 dev server，由 proxy 转发到本机后端。
+      // 代理目标可用 TARO_APP_PROXY_TARGET 覆盖（默认 8092 = AGENTS.md 本地开发口；
+      // 连 compose staging 后端时用 TARO_APP_PROXY_TARGET=http://localhost:8082）。
       // （若 Taro 版本透传 devServer 配置有变，退路是 TARO_APP_API=http://localhost:8092，
       // 但那要求后端开 CORS——当前 cors.disable()，所以 proxy 是唯一不碰后端的通道。）
       ...(isDev
-        ? { devServer: { proxy: { '/api/v2': { target: 'http://localhost:8092', changeOrigin: true } } } }
+        ? {
+            devServer: {
+              proxy: {
+                '/api/v2': {
+                  target: process.env.TARO_APP_PROXY_TARGET || 'http://localhost:8092',
+                  changeOrigin: true,
+                },
+              },
+            },
+          }
         : {}),
     },
     alias: {
@@ -163,6 +178,11 @@ export default defineConfig(async (merge) => {
       '@feige/api-core': path.resolve(__dirname, '..', '..', '..', 'packages', 'api-core', 'src', 'index.ts'),
       '@feige/page-renderer-schema': path.resolve(__dirname, '..', '..', '..', 'packages', 'page-renderer-schema', 'src', 'index.ts'),
     },
+    // weapp 自定义 tabBar（app.config tabBar.custom=true）：原生四件套原样拷到 dist 根目录
+    // （微信约定 custom-tab-bar 位于产物根）。H5 底栏由 app.ts 注入，无需此拷贝。
+    ...(isWeapp
+      ? { copy: { patterns: [{ from: 'src/custom-tab-bar/', to: 'custom-tab-bar/' }], options: { ignore: ['*.ts'] } } }
+      : {}),
   }
   const environmentConfig = isDev ? devConfig : prodConfig
   return mergeTaroConfig(merge, baseConfig, environmentConfig)

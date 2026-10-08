@@ -9,6 +9,30 @@ body {
   background: var(--feige-bg);
 }
 
+/* 手机画布对齐：小程序原生页面滚动无可见滚动条，H5 同样隐藏（内容仍可滚，H5 专属，weapp 不匹配 html） */
+html {
+  scrollbar-width: none;
+}
+html::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+/* scroll-view 横向/纵向滚动条同样隐藏——小程序端本无可见滚动条。
+   Taro 3 类名 .taro-scroll 已淘汰；Taro 4 实测宿主 taro-scroll-view-core 不带修饰类，
+   直接对自定义元素本体收口（兼容 __scroll-x/-y 修饰类存在的版本） */
+.taro-scroll,
+.taro-scroll-view__scroll-x,
+.taro-scroll-view__scroll-y,
+taro-scroll-view-core {
+  scrollbar-width: none;
+}
+.taro-scroll::-webkit-scrollbar,
+.taro-scroll-view__scroll-x::-webkit-scrollbar,
+.taro-scroll-view__scroll-y::-webkit-scrollbar,
+taro-scroll-view-core::-webkit-scrollbar {
+  display: none;
+}
+
 /* 全局按压反馈：可点元素统一轻微下沉 */
 .feige-press {
   transition: transform 120ms ease;
@@ -18,7 +42,10 @@ body {
 }
 
 /* ── H5 全局导航（app.ts 注入，所有页面常驻）：Taro 自带 tabBar 全端隐藏 ── */
-.taro-tabbar__bar { display: none !important; }
+/* Taro 4 H5 的 tabBar 外层元素是 <taro-tabbar>（类名 taro-tabbar__tabbar），
+   旧选择器 .taro-tabbar__bar 只匹配 Taro 3——类名失配导致与自绘导航双层叠加 */
+.taro-tabbar__bar,
+taro-tabbar { display: none !important; }
 
 /* 底部导航（<900px 全页面常驻，Threads mobile 式五槽：中间发布） */
 #h5-bottomnav {
@@ -41,6 +68,18 @@ body {
   gap: 2PX;
   padding: 2PX 0;
   min-width: 48PX;
+  position: relative;
+}
+/* 通知槽未读圆点（Threads 对齐：unread 时通知槽出小红点，进页消失） */
+.h5-nav-dot {
+  display: none;
+  position: absolute;
+  top: 0;
+  right: calc(50% - 16PX);
+  width: 8PX;
+  height: 8PX;
+  border-radius: 50%;
+  background: var(--feige-danger, #e5484d);
 }
 .h5-bottomnav-icon {
   width: 26PX; height: 26PX;
@@ -58,12 +97,20 @@ body {
   color: var(--feige-text);
   font-weight: 700;
 }
-/* 发布键：与其他槽同形（Threads mobile 口径：笔形描边图标，同尺寸同灰度，无凸起圈） */
-.h5-bottomnav-item--create .h5-bottomnav-icon {
-  width: 26PX; height: 26PX;
-  background-size: 100% 100%;
+/* 发布键（用户拍板 2026-10-08：胶囊随主题自适应——浅色浅底深加号、深色深底浅加号；
+   不再恒用文字反色（浅色下恒黑曾被误读为"停留在暗夜模式"） */
+.h5-bottomnav-item--create {
+  background: var(--feige-surface-muted);
+  border: 1PX solid var(--feige-border);
+  border-radius: 16PX;
+  width: 56PX;
+  margin: 4PX auto 0;
+  flex-shrink: 0;
 }
-.h5-bottomnav-item--create .h5-bottomnav-label { min-height: 0; }
+.h5-bottomnav-item--create .h5-bottomnav-icon {
+  filter: none;
+}
+.h5-bottomnav-item--create .h5-bottomnav-label { display: none; }
 
 /* 左侧图标栏（≥900px，Threads desktop 式） */
 #h5-rail { display: none; }
@@ -114,8 +161,8 @@ body {
   #h5-rail-avatar {
     width: 40PX; height: 40PX;
     border-radius: 50%;
-    background: var(--feige-avatar-grad);
-    color: #fff;
+    background: var(--feige-surface-muted);
+    color: var(--feige-text-secondary);
     font-size: 15PX;
     font-weight: 700;
     display: flex;
@@ -173,6 +220,15 @@ body.h5-chrome-on .taro_page {
   box-sizing: border-box;
 }
 
+/* 指哪打哪（用户拍板 2026-10-08）：切页转场压到 0.001s——视觉瞬时（无"弹窗飞走"），
+   但 animationend 仍触发（保留 router 的换页提交时序；直接 animation:none 会破坏提交）。
+   只作用于页面容器自身，不影响卡片/弹层等内部动效 */
+.taro_page {
+  animation-duration: 0.001s !important;
+  animation-delay: 0s !important;
+  transition: none !important;
+}
+
 /* H5 桌面视口：Threads 式三栏（左导航 + 限宽主栏 + 右侧面板）。
    小程序 H5 的 rpx/rem 随视口宽度等比缩放，宽屏下需锁定 rem 基准。
    weapp 真机视口 < 600px，此媒体查询不生效（主目标零影响）。 */
@@ -193,7 +249,8 @@ body.h5-chrome-on .taro_page {
     max-width: 640PX;
     margin: 0 auto;
   }
-  .taro-tabbar__bar {
+  .taro-tabbar__bar,
+  taro-tabbar {
     max-width: 640PX !important;
     left: 50% !important;
     transform: translateX(-50%);
@@ -205,6 +262,19 @@ body.h5-chrome-on .taro_page {
   }
 }
 
+/* ── 编辑器画布/预览宿主（app.ts syncChrome 挂类）：iframe 内只渲染页面本体 ──
+   底栏与返回栏都会污染画布/预览（管理员要的是"这一页在小程序里长什么样"），
+   窄屏给底栏留的 body padding 也一并归还。 */
+body.h5-embed-preview {
+  padding-bottom: 0 !important;
+
+  #h5-bottomnav,
+  #h5-page-chrome,
+  #h5-page-chrome-back {
+    display: none !important;
+  }
+}
+
 /* 窄屏：内容底部给常驻底栏留出空间（含安全区） */
 @media screen and (max-width: 899px) {
   body { padding-bottom: calc(64PX + env(safe-area-inset-bottom)); }
@@ -212,7 +282,8 @@ body.h5-chrome-on .taro_page {
 
 /* ── 平板三栏（≥900px，Threads 口径）：底部 tabBar 收起，左栏导航（FeigeSideRail）接管 ── */
 @media screen and (min-width: 900px) {
-  .taro-tabbar__bar {
+  .taro-tabbar__bar,
+  taro-tabbar {
     display: none !important;
   }
   /* 中间列避开 88PX 左栏后在剩余空间居中（920 视口下列心与 Threads 一致） */

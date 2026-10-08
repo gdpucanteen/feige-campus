@@ -36,6 +36,15 @@ export type SecondhandMembershipPurchaseRequest = Schemas['SecondhandMembershipP
 /** 信用分（V41）：sufficientData=false 时显示"暂无足够交易数据"，不把初始分当满分。 */
 export type SecondhandCreditScore = Schemas['SecondhandCreditScore']
 export type SecondhandExpiryPreview = Schemas['SecondhandExpiryPreview']
+/** 想要状态（#1 想要）：wanted=当前查看者视角，wantCount=公开计数。 */
+export type SecondhandWantState = Schemas['SecondhandWantState']
+/** 卖家成交/评价概览（#4 信用外显）：ratingAverage 无评分时缺席，不编造默认分。 */
+export type SecondhandSellerSummary = Schemas['SecondhandSellerSummary']
+/** 商品留言（#6）：一級平铺，作者快照按查看者脱敏口径下发。 */
+export type SecondhandListingComment = Schemas['SecondhandListingComment']
+export type SecondhandListingCommentCreateRequest = Schemas['SecondhandListingCommentCreateRequest']
+/** 商品编辑（#2）：全字段可选，至少一个；priceAmountMinor 变更即改价。 */
+export type SecondhandListingUpdateRequest = Schemas['SecondhandListingUpdateRequest']
 
 export const TRADE_PATHS = {
   listings: '/api/v2/secondhand/listings',
@@ -48,6 +57,11 @@ export const TRADE_PATHS = {
   myListings: '/api/v2/secondhand/listings/mine',
   listing: (id: string) => `/api/v2/secondhand/listings/${id}`,
   listingRemove: (id: string) => `/api/v2/secondhand/listings/${id}/remove`,
+  listingWant: (id: string) => `/api/v2/secondhand/listings/${id}/want`,
+  listingComments: (id: string) => `/api/v2/secondhand/listings/${id}/comments`,
+  listingComment: (id: string) => `/api/v2/secondhand/listing-comments/${id}`,
+  sellerSummary: (id: string) => `/api/v2/secondhand/sellers/${id}/summary`,
+  userListings: (id: string) => `/api/v2/users/${id}/listings`,
   secondhandOrders: '/api/v2/secondhand/orders',
   secondhandOrder: (id: string) => `/api/v2/secondhand/orders/${id}`,
   ship: (id: string) => `/api/v2/secondhand/orders/${id}/ship`,
@@ -116,13 +130,17 @@ export function getExpiryPreview(options?: RequestOptions): Promise<SecondhandEx
 /**
  * 校内在售商品列表（服务端按 token 租户过滤本校，只回 ON_SALE 且未软删）。
  * 契约类型是 SecondhandListing（无独立 Listing schema），响应为 SecondhandListingListResponse 游标分页；
- * keyword 按标题子串匹配，超过 64 字符服务端 400。
+ * keyword 按标题子串匹配，category 子串、conditionLevel 精确、价格区间为可选交集筛选，超过 64 字符服务端 400。
  */
-export function listListings(query: { cursor?: string; limit?: number; keyword?: string } = {}): Promise<CursorPage<SecondhandListing>> {
+export function listListings(query: { cursor?: string; limit?: number; keyword?: string;
+  category?: string; conditionLevel?: Schemas['SecondhandListing']['conditionLevel'];
+  minPriceMinor?: number; maxPriceMinor?: number } = {}): Promise<CursorPage<SecondhandListing>> {
   return apiClient.page<SecondhandListing>(TRADE_PATHS.listings, query as QueryParams)
 }
 
-export function listingsPager(query: { cursor?: string; limit?: number; keyword?: string } = {}): CursorPager<SecondhandListing> {
+export function listingsPager(query: { cursor?: string; limit?: number; keyword?: string;
+  category?: string; conditionLevel?: Schemas['SecondhandListing']['conditionLevel'];
+  minPriceMinor?: number; maxPriceMinor?: number } = {}): CursorPager<SecondhandListing> {
   return apiClient.pager<SecondhandListing>(TRADE_PATHS.listings, query as QueryParams)
 }
 
@@ -211,6 +229,59 @@ export function cancelSecondhandOrder(orderId: string, options?: RequestOptions)
 
 export function openSecondhandArbitration(orderId: string, body: Schemas['ArbitrationRequest'], options?: RequestOptions): Promise<SecondhandOrder> {
   return apiClient.post<SecondhandOrder>(TRADE_PATHS.arbitration(orderId), body, options)
+}
+
+// ---------- 二手互动层（#1 想要 / #2 编辑降价 / #4 卖家概览 / #6 留言 / #3 橱窗） ----------
+
+/**
+ * 卖家编辑在售商品（PATCH /secondhand/listings/{id}）：仅 ON_SALE、仅本人；
+ * 编辑不伪装成功——400/403/409 直接反馈。开启审核的租户编辑后回 REVIEWING（契约语义）。
+ */
+export function updateListing(listingId: string, body: SecondhandListingUpdateRequest, options?: RequestOptions): Promise<SecondhandListing> {
+  return apiClient.patch<SecondhandListing>(TRADE_PATHS.listing(listingId), body, { skipRetry: true, ...options })
+}
+
+/** 查询当前用户对某商品的"想要"状态（含公开计数）。 */
+export function getWantState(listingId: string, options?: RequestOptions): Promise<SecondhandWantState> {
+  return apiClient.get<SecondhandWantState>(TRADE_PATHS.listingWant(listingId), undefined, options)
+}
+
+/**
+ * 想要（POST）：重复想要幂等返回当前状态；对自己的商品 403、非在售 409。
+ * 写动作不允许静默重试换新 key。
+ */
+export function wantListing(listingId: string, options?: RequestOptions): Promise<SecondhandWantState> {
+  return apiClient.post<SecondhandWantState>(TRADE_PATHS.listingWant(listingId), undefined, { skipRetry: true, ...options })
+}
+
+/** 取消想要（DELETE，幂等）：未想要时取消同样 200 返回当前状态，前端 Toggle 无需先查后删。 */
+export function unwantListing(listingId: string, options?: RequestOptions): Promise<SecondhandWantState> {
+  return apiClient.del<SecondhandWantState>(TRADE_PATHS.listingWant(listingId), { skipRetry: true, ...options })
+}
+
+/** 商品留言列表（时间倒序游标分页）。 */
+export function listListingComments(listingId: string, query: { cursor?: string; limit?: number } = {}): Promise<CursorPage<SecondhandListingComment>> {
+  return apiClient.page<SecondhandListingComment>(TRADE_PATHS.listingComments(listingId), query as QueryParams)
+}
+
+/** 发表商品留言（仅 ON_SALE；卖家可答自己商品的留言）。 */
+export function createListingComment(listingId: string, body: SecondhandListingCommentCreateRequest, options?: RequestOptions): Promise<SecondhandListingComment> {
+  return apiClient.post<SecondhandListingComment>(TRADE_PATHS.listingComments(listingId), body, { skipRetry: true, ...options })
+}
+
+/** 删除自己的商品留言（软删；重复删除 204 幂等）。 */
+export function deleteListingComment(commentId: string, options?: RequestOptions): Promise<void> {
+  return apiClient.del<void>(TRADE_PATHS.listingComment(commentId), { skipRetry: true, ...options })
+}
+
+/** 卖家成交与评价概览（公开口径；ratingAverage 无评分缺席）。 */
+export function getSellerSummary(sellerUserId: string, options?: RequestOptions): Promise<SecondhandSellerSummary> {
+  return apiClient.get<SecondhandSellerSummary>(TRADE_PATHS.sellerSummary(sellerUserId), undefined, options)
+}
+
+/** 用户主页在售商品橱窗（公开口径：只回该用户本校 ON_SALE 且非匿名商品）。 */
+export function listUserListings(userId: string, query: { cursor?: string; limit?: number } = {}): Promise<CursorPage<SecondhandListing>> {
+  return apiClient.page<SecondhandListing>(TRADE_PATHS.userListings(userId), query as QueryParams)
 }
 
 // ---------- 跑腿（V4 履约契约） ----------

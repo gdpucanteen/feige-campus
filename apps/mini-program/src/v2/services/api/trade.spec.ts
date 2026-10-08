@@ -22,7 +22,10 @@ import {
   cancelSecondhandOrder,
   completeSecondhandOrder,
   confirmSecondhandOrder,
+  createErrandOrder,
   createListing,
+  createListingComment,
+  deleteListingComment,
   deliverErrandOrder,
   errandOrdersPager,
   getCreditScore,
@@ -36,15 +39,21 @@ import {
   getMyRiderProfile,
   getPublishPolicy,
   getSecondhandOrder,
+  getSellerSummary,
+  getWantState,
   listErrandOrders,
+  listListingComments,
   listListings,
   listMyListings,
   listOpenErrandOrders,
+  listUserListings,
   listingsPager,
   openErrandDispute,
   openErrandOrdersPager,
   openSecondhandArbitration,
+  payErrandOrder,
   pickupErrandOrder,
+  purchaseMembership,
   recordErrandContactEvent,
   regenerateErrandReceiptCode,
   removeSecondhandListing,
@@ -55,7 +64,10 @@ import {
   submitErrandReceiptCode,
   submitMyRiderEligibility,
   TRADE_PATHS,
+  unwantListing,
+  updateListing,
   updateMyRiderProfile,
+  wantListing,
 } from './trade'
 
 const ACCESS_FIXTURE = ['fixture', 'access', 'value'].join('-')
@@ -293,5 +305,98 @@ describe('trade 模块补面：骑手档案与翻页器', () => {
     expect(errandOrdersPager()).toBeDefined()
     expect(openErrandOrdersPager()).toBeDefined()
     expect(listingsPager()).toBeDefined()
+  })
+})
+
+describe('trade 模块补面：二手互动层（#1 想要 / #2 编辑降价 / #3 橱窗 / #4 卖家概览 / #6 留言）', () => {
+  it.each([
+    ['getWantState', () => getWantState('l-1'), 'GET', TRADE_PATHS.listingWant('l-1')],
+    ['wantListing', () => wantListing('l-1'), 'POST', TRADE_PATHS.listingWant('l-1')],
+    ['unwantListing', () => unwantListing('l-1'), 'DELETE', TRADE_PATHS.listingWant('l-1')],
+    ['getSellerSummary', () => getSellerSummary('u-1'), 'GET', TRADE_PATHS.sellerSummary('u-1')],
+  ])('%s：%s 契约路径 + Bearer', async (_name, call, method, path) => {
+    taro.request.mockImplementation(() => ok({}))
+    await call()
+    const request = taro.request.mock.calls[0][0] as RequestOptions
+    expect(request.method).toBe(method)
+    expect(request.url).toBe(`http://localhost:8092${path}`)
+    expect(request.header.Authorization).toBe(`Bearer ${ACCESS_FIXTURE}`)
+  })
+
+  it('listListingComments：留言游标分页查询串透传', async () => {
+    taro.request.mockImplementation(() => ok({ items: [], nextCursor: null, hasMore: false }))
+    await listListingComments('l-1', { limit: 20 })
+    const request = taro.request.mock.calls[0][0] as RequestOptions
+    expect(request.url).toContain(`${TRADE_PATHS.listingComments('l-1')}?`)
+    expect(request.url).toContain('limit=20')
+  })
+
+  it('createListingComment：POST 请求体透传（body + anonymous）且携带幂等键', async () => {
+    taro.request.mockImplementation(() => ok({}))
+    await createListingComment('l-1', { body: '成色如何', anonymous: false })
+    const request = taro.request.mock.calls[0][0] as RequestOptions
+    expect(request.method).toBe('POST')
+    expect(request.url).toBe(`http://localhost:8092${TRADE_PATHS.listingComments('l-1')}`)
+    expect(request.data).toBe(JSON.stringify({ body: '成色如何', anonymous: false }))
+    expect(request.header['Idempotency-Key']).toBeTruthy()
+  })
+
+  it('deleteListingComment：DELETE 软删自己的留言', async () => {
+    taro.request.mockImplementation(() => ok(undefined, 204))
+    await deleteListingComment('lc-1')
+    const request = taro.request.mock.calls[0][0] as RequestOptions
+    expect(request.method).toBe('DELETE')
+    expect(request.url).toBe(`http://localhost:8092${TRADE_PATHS.listingComment('lc-1')}`)
+  })
+
+  it('updateListing：PATCH 全量快照透传（改价生效）且携带幂等键', async () => {
+    taro.request.mockImplementation(() => ok({}))
+    await updateListing('l-1', { title: '降价出', priceAmountMinor: 100 })
+    const request = taro.request.mock.calls[0][0] as RequestOptions
+    expect(request.method).toBe('PATCH')
+    expect(request.url).toBe(`http://localhost:8092${TRADE_PATHS.listing('l-1')}`)
+    expect(request.data).toBe(JSON.stringify({ title: '降价出', priceAmountMinor: 100 }))
+    expect(request.header['Idempotency-Key']).toBeTruthy()
+  })
+
+  it('listUserListings：橱窗游标分页查询串透传', async () => {
+    taro.request.mockImplementation(() => ok({ items: [], nextCursor: null, hasMore: false }))
+    await listUserListings('u-9', { limit: 10 })
+    const request = taro.request.mock.calls[0][0] as RequestOptions
+    expect(request.url).toContain(`${TRADE_PATHS.userListings('u-9')}?`)
+    expect(request.url).toContain('limit=10')
+  })
+
+  it('purchaseMembership：会员购买 POST 请求体透传（201 返回支付意图）', async () => {
+    taro.request.mockImplementation(() => ok({ id: 'po-1' }, 201))
+    await purchaseMembership(bodyFixture({ planId: 'plan-semester' }))
+    const request = taro.request.mock.calls[0][0] as RequestOptions
+    expect(request.method).toBe('POST')
+    expect(request.url).toBe(`http://localhost:8092${TRADE_PATHS.membershipOrders}`)
+    expect(request.data).toBe(JSON.stringify({ planId: 'plan-semester' }))
+    expect(request.header['Idempotency-Key']).toBeTruthy()
+  })
+
+  it('createErrandOrder / payErrandOrder：跑腿发布与支付意图路径', async () => {
+    taro.request.mockImplementation(() => ok({ id: 'eo-1' }, 201))
+    await createErrandOrder(bodyFixture({ feeAmountMinor: 300 }))
+    const create = taro.request.mock.calls[0][0] as RequestOptions
+    expect(create.method).toBe('POST')
+    expect(create.url).toBe(`http://localhost:8092${TRADE_PATHS.errandOrders}`)
+    expect(create.header['Idempotency-Key']).toBeTruthy()
+
+    await payErrandOrder('eo-1')
+    const pay = taro.request.mock.calls[1][0] as RequestOptions
+    expect(pay.method).toBe('POST')
+    expect(pay.url).toBe(`http://localhost:8092${TRADE_PATHS.errandOrderPay('eo-1')}`)
+  })
+
+  it('listListings：筛选参数（成色/价格区间）进查询串', async () => {
+    taro.request.mockImplementation(() => ok({ items: [], nextCursor: null, hasMore: false }))
+    await listListings({ conditionLevel: 'LIKE_NEW', minPriceMinor: 1000, maxPriceMinor: 9950 })
+    const request = taro.request.mock.calls[0][0] as RequestOptions
+    expect(request.url).toContain('conditionLevel=LIKE_NEW')
+    expect(request.url).toContain('minPriceMinor=1000')
+    expect(request.url).toContain('maxPriceMinor=9950')
   })
 })

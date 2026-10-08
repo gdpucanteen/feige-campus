@@ -261,22 +261,21 @@ onMounted(() => {
     color: var(--feige-text-tertiary);
     font-size: calc(28rpx * var(--feige-font-scale, 1));
     font-weight: 600;
-    border-bottom: 6rpx solid transparent;
+    border-bottom: 4rpx solid transparent;
     transition: color 120ms ease, border-color 120ms ease;
-    &--active { color: var(--feige-text); border-bottom-color: var(--feige-primary); }
+    /* Threads 口径：选中指示用主文字色下划线（与 feed tab 一致，2026-10-07 实测） */
+    &--active { color: var(--feige-text); border-bottom-color: var(--feige-text); }
   }
   &__retry { margin: 8rpx auto 0; width: 240rpx; }
   &__body { display: flex; flex-direction: column; gap: 18rpx; }
-  &__list { display: flex; flex-direction: column; gap: 18rpx; }
+  /* 列表：Threads 式通栏 + 发丝线分隔（同 dm-list 口径），公告/活动/板块共用 */
+  &__list { display: flex; flex-direction: column; }
   &__card {
-    background: var(--feige-surface);
-    border: 1rpx solid var(--feige-border);
-    border-radius: var(--feige-radius-lg);
-    box-shadow: var(--feige-shadow-soft);
-    padding: 30rpx;
+    border-bottom: 1rpx solid var(--feige-border);
+    border-radius: 0;
+    padding: 26rpx 4rpx;
     display: flex; flex-direction: column; gap: 12rpx;
-    transition: transform 120ms ease;
-    &:active { transform: scale(0.99); }
+    &:last-child { border-bottom: 0; }
   }
   &__card-head { display: flex; align-items: center; gap: 12rpx; }
   &__card-title { flex: 1; min-width: 0; font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }

@@ -21,6 +21,9 @@ const { taro, contentApi } = vi.hoisted(() => ({
   contentApi: {
     listNotifications: vi.fn(),
     markNotificationRead: vi.fn(),
+    markAllNotificationsRead: vi.fn(),
+    getMediaDownloadUrl: vi.fn(() => Promise.resolve({ url: 'https://media.example/short-live' })),
+    setFollow: vi.fn(() => Promise.resolve({ targetUserId: 'a-1', following: true })),
   },
 }))
 
@@ -128,6 +131,42 @@ describe('v2 通知中心', () => {
     wrapper.unmount()
   })
 
+  it('Threads 活动行三件套：snippet 灰色摘要、首图缩略换短时链、FOLLOW 行内关注以 setFollow 返回为准', async () => {
+    contentApi.listNotifications.mockResolvedValueOnce(page([
+      notification('n-s', { category: 'COMMENT', snippet: '今天食堂二楼上新了', mediaId: 'm-1' }),
+      notification('n-f', {
+        category: 'FOLLOW',
+        actorIds: ['a-1'],
+        actors: [{ actorId: 'a-1', handle: '同学甲', following: false }],
+      }),
+    ]))
+    const wrapper = await mountPage()
+    expect(wrapper.text()).toContain('今天食堂二楼上新了')
+    expect(contentApi.getMediaDownloadUrl).toHaveBeenCalledWith('m-1')
+
+    const vm = wrapper.vm as unknown as {
+      items: Array<{ id: string; category?: string; actors?: Array<{ actorId: string; handle: string; following?: boolean }> }>
+      toggleFollow: (item: unknown) => Promise<void>
+    }
+    const followRow = vm.items.find((item) => item.id === 'n-f')
+    await vm.toggleFollow(followRow)
+    expect(contentApi.setFollow).toHaveBeenCalledWith({ targetUserId: 'a-1', follow: true })
+    expect(followRow?.actors?.[0]?.following).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('首图短时链拉取失败：该行省略缩略图，列表照常渲染（不打断）', async () => {
+    contentApi.listNotifications.mockResolvedValueOnce(page([
+      notification('n-t', { category: 'COMMENT', mediaId: 'm-broken' }),
+    ]))
+    contentApi.getMediaDownloadUrl.mockRejectedValueOnce(new Error('media offline'))
+    const wrapper = await mountPage()
+    await flushPromises()
+    expect(wrapper.text()).toContain('通知 n-t')
+    expect(wrapper.findAll('.v2-notify__thumb')).toHaveLength(0)
+    wrapper.unmount()
+  })
+
   it('点击通知：评论被赞（REACTION+COMMENT）跳 contentId 承载帖，内容被赞（REACTION+CONTENT）跳 targetId', async () => {
     // 回归（论坛审查 2026-10-01 P1-N5）：此前 REACTION 一律跳 targetId——评论被赞拿评论 ID
     // 当内容 ID，落"内容不存在或已删除"
@@ -195,6 +234,17 @@ describe('v2 通知中心', () => {
     expect(vm.serverUnreadCount).toBeNull()
     expect(vm.unreadCount).toBe(1)
     expect(wrapper.text()).toContain('（已加载范围）')
+    wrapper.unmount()
+  })
+
+  it('类目筛选胶囊：切换走服务端 category 参数重载', async () => {
+    contentApi.listNotifications.mockResolvedValueOnce(page([notification('n-1')]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { switchCategory: (category: string) => void }
+    contentApi.listNotifications.mockClear()
+    vm.switchCategory('TRADE')
+    await flushPromises()
+    expect(contentApi.listNotifications).toHaveBeenCalledWith({ limit: 20, category: 'TRADE' })
     wrapper.unmount()
   })
 

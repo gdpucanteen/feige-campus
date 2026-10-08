@@ -1,12 +1,12 @@
 <template>
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-feed feige-page">
-    <!-- Threads 式极简顶栏：左侧标志字，右侧搜索 + "发布"胶囊按钮 -->
+    <!-- Threads 式极简顶栏：左侧标志字，右侧搜索；H5 底栏已有发布键，发布胶囊仅 weapp（原生 tabbar 尚无发布槽） -->
     <view class="v2-feed__topbar">
-      <text class="v2-feed__logo">飞鸽</text>
+      <text class="v2-feed__logo">肥哥</text>
       <view class="v2-feed__topbar-right">
         <view class="v2-feed__icon-button feige-press" @tap="openSearch"><view class="feige-i feige-i-search-gray v2-feed__icon" /></view>
-        <view class="v2-feed__publish-pill feige-press" @tap="openPublish"><text>＋ 发布</text></view>
+        <view v-if="feigeWeappRuntime" class="v2-feed__publish-pill feige-press" @tap="openPublish"><text>＋ 发布</text></view>
       </view>
     </view>
 
@@ -67,7 +67,7 @@
               <view v-if="item.author?.verification === 'VERIFIED'" class="feige-i feige-i-verified-indigo v2-feed__verified" />
               <text class="v2-feed__post-time">· {{ relativeTimeOf(item.createdAt) }}</text>
             </view>
-            <view class="v2-feed__post-more" @tap.stop="openCardMenu(item)"><text>···</text></view>
+            <view class="v2-feed__post-more" @tap.stop="openCardMenu(item)"><view class="v2-feed__post-more-dot" /><view class="v2-feed__post-more-dot" /><view class="v2-feed__post-more-dot" /></view>
           </view>
           <text v-if="item.title" class="v2-feed__post-title">{{ item.title }}</text>
           <text class="v2-feed__post-body">{{ bodyOf(item) }}</text>
@@ -113,8 +113,11 @@
               <view class="feige-i v2-feed__act-icon" :class="repostedOf(item) ? 'feige-i-repost-green' : 'feige-i-repost-gray'" />
               <text v-if="repostCountOf(item) > 0" class="v2-feed__act-count">{{ repostCountOf(item) }}</text>
             </view>
-            <button class="v2-feed__act v2-feed__share-btn" open-type="share">
-              <view class="feige-i feige-i-share-gray v2-feed__act-icon" />
+            <!-- 分享：两端统一弹分享面板（微信好友/朋友圈/保存海报/复制链接）。
+                 weapp 的"微信好友"行是面板内 open-type=share 按钮（原生转发卡片携带本帖路径）；
+                 H5 的微信/朋友圈走保存海报路径。图标为纸飞机（无托盘框，Threads 同款） -->
+            <button class="v2-feed__act v2-feed__share-btn" @tap.stop="onShareTap(item)">
+              <view class="feige-i feige-i-send-gray v2-feed__act-icon" />
             </button>
           </view>
         </view>
@@ -182,6 +185,42 @@
         >{{ reportSubmitting ? '提交中…' : '提交举报' }}</button>
       </template>
     </FeigeBottomSheet>
+
+    <!-- 分享海报（H5）：帖子卡 + 二维码（码内容=本帖详情 H5 链接），扫码直达帖子与评论；
+         weapp 不经此弹层——分享钮 open-type=share 直走原生转发卡片 -->
+    <FeigeBottomSheet :visible="shareSheetOpen" title="分享这条帖子" @close="shareSheetOpen = false">
+      <view v-if="shareSheetItem" class="v2-feed__share-wrap">
+        <!-- 用户拍板的三选项结构：微信好友 / 朋友圈 / 保存海报。
+             weapp：微信好友=面板内 open-type=share 原生转发按钮（转发卡片携带本帖路径）；
+             朋友圈=右上角菜单引导（showShareMenu 已开启）；保存海报=canvas 出图存相册。
+             H5：微信/朋友圈统一走"保存海报"路径（海报带帖子二维码，存图后发送/发布即达），
+             如实标注不伪装原生分享。 -->
+        <button v-if="isWeapp" open-type="share" class="feige-sheet__item v2-feed__share-sheet-btn">
+          <view class="feige-i feige-i-message-gray feige-sheet__icon" />
+          <text class="feige-sheet__label">微信好友</text>
+        </button>
+        <view v-else class="feige-sheet__item" @tap="savePosterImage">
+          <view class="feige-i feige-i-message-gray feige-sheet__icon" />
+          <text class="feige-sheet__label">微信好友<text class="v2-feed__share-sub"> · 保存海报后发送</text></text>
+        </view>
+        <view class="feige-sheet__item" @tap="onMomentsTap">
+          <view class="feige-i feige-i-trend-green feige-sheet__icon" />
+          <text class="feige-sheet__label">朋友圈<text class="v2-feed__share-sub"> · {{ isWeapp ? '点右上角「···」→ 分享到朋友圈' : '保存海报后发布' }}</text></text>
+        </view>
+        <view class="feige-sheet__item" @tap="savePosterImage">
+          <view class="feige-i feige-i-image-gray feige-sheet__icon" />
+          <text class="feige-sheet__label">保存海报</text>
+        </view>
+        <view class="feige-sheet__item" @tap="copyShareLink">
+          <view class="feige-i feige-i-share-gray feige-sheet__icon" />
+          <text class="feige-sheet__label">复制链接</text>
+        </view>
+        <!-- weapp 海报：canvas 2d 现画现存（预览即产物）；H5 海报为 data URL 图片 -->
+        <canvas v-if="isWeapp" id="sharePosterCanvas" type="2d" class="v2-feed__share-poster-canvas" />
+        <image v-else-if="sharePosterDataUrl" class="v2-feed__share-poster-img" :src="sharePosterDataUrl" mode="widthFix" />
+        <view v-else class="v2-feed__share-poster-loading">海报生成中…</view>
+      </view>
+    </FeigeBottomSheet>
   </view>
 </template>
 
@@ -197,10 +236,11 @@ import { useFontScale } from '../../shared/theme'
  */
 import { computed, onMounted, ref } from 'vue'
 import Taro, { useDidShow, usePullDownRefresh, useReachBottom, useShareAppMessage } from '@tarojs/taro'
-import { addFavoriteItem, createFavoriteFolder, deleteContent, feedPager, getMediaDownloadUrl, listFavoriteFolders, react, removeReaction, repostContent, reportContent, type Content } from '../../services/api/content'
+import QRCode from 'qrcode'
+import { addFavoriteItem, createFavoriteFolder, deleteContent, feedPager, getMediaDownloadUrl, listFavoriteFolders, listNotifications, react, removeReaction, repostContent, reportContent, type Content } from '../../services/api/content'
 import type { CursorPager } from '../../services/api/client'
 import { me } from '../../services/api/identity'
-import { errorTextOf, STUDENT_VERIFY_GUIDE_TEXT, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
+import { errorTextOf, relativeTimeCn as relativeTimeOf, STUDENT_VERIFY_GUIDE_TEXT, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import { buildShareLink } from '../../shared/share-link'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 import FeigeActionSheet, { type SheetAction } from '../shared/FeigeActionSheet.vue'
@@ -243,6 +283,228 @@ function isOwnPost(item: Content): boolean {
 function openCardMenu(item: Content): void {
   menuTarget.value = item
   menuVisible.value = true
+}
+
+// ---------- 分享（真分享，两套端各走各的原生能力）----------
+// 两端统一弹分享面板（三选项：微信好友/朋友圈/保存海报）：
+// weapp：「微信好友」= 面板内 open-type=share 按钮（原生转发卡片携带本帖路径，pendingShareItem
+//        在面板打开时记下）；「朋友圈」= 右上角菜单引导；「保存海报」= canvas 2d 出图存相册。
+// H5：没有原生转发——「微信好友/朋友圈/保存海报」统一走 canvas 海报路径（带帖子二维码）+ 复制链接。
+const shareSheetOpen = ref(false)
+const shareSheetItem = ref<Content | null>(null)
+const sharePosterDataUrl = ref('')
+const isWeapp = process.env.TARO_ENV === 'weapp'
+
+function onShareTap(item: Content): void {
+  shareSheetItem.value = item
+  shareSheetOpen.value = true
+  sharePosterDataUrl.value = ''
+  // 微信好友的原生转发卡片按帖携带（onShareAppMessage 读它）
+  pendingShareItem.value = item
+  if (isWeapp) {
+    // 面板 v-if 渲染 canvas 后再取节点绘制
+    Taro.nextTick(() => setTimeout(() => drawWeappPoster(item), 120))
+    return
+  }
+  // 二维码内容=本帖详情的 H5 链接：扫码/识别即打开该帖（含评论）。
+  // 二维码生成失败海报仍出（码区留空、不伪装成功），失败信息只进控制台。
+  const link = buildShareLink(`/v2/pages/content-detail/index?id=${item.id}`)
+  QRCode.toDataURL(link, { margin: 2, width: 360, color: { dark: '#141414', light: '#ffffff' } })
+    .then((qrUrl) => drawSharePoster(item, qrUrl))
+    .catch(() => drawSharePoster(item, ''))
+}
+
+function onMomentsTap(): void {
+  if (isWeapp) {
+    Taro.showToast({ title: '点右上角「···」→ 分享到朋友圈', icon: 'none' })
+    return
+  }
+  savePosterImage()
+}
+
+/** 保存海报分流：H5=data URL 下载；weapp=canvas 出临时图存相册。 */
+function _savePoster(): void {
+  if (isWeapp) saveWeappPoster()
+  else savePosterImage()
+}
+
+/** canvas 2d 绘制共用上下文形状（H5 ctx 与 weapp canvas 2d ctx 的交集，从 DOM 类型取宽容形状）。 */
+type PosterCtx = Pick<
+  CanvasRenderingContext2D,
+  'fillStyle' | 'font' | 'textAlign' | 'fillRect' | 'fillText' | 'measureText' | 'drawImage' | 'scale'
+>
+
+/** 正文自动换行（最多 maxLines 行，末行截断加省略号）。 */
+function wrapPosterBody(ctx: PosterCtx, text: string, maxWidth: number, maxLines: number): string[] {
+  const lines: string[] = []
+  let line = ''
+  let truncated = false
+  for (const ch of text) {
+    if (lines.length >= maxLines) { truncated = true; break }
+    if (ch === '\n') { lines.push(line); line = ''; continue }
+    if (ctx.measureText(line + ch).width > maxWidth) {
+      lines.push(line)
+      line = ch
+      if (lines.length >= maxLines) { truncated = true; break }
+    } else {
+      line += ch
+    }
+  }
+  if (truncated && lines.length === maxLines) lines[maxLines - 1] += '…'
+  else if (line) lines.push(line)
+  return lines
+}
+
+/** 海报共用绘制（两端同布局）：品牌头 + 作者 + 正文摘录；二维码区块由端侧回调绘制。 */
+function paintPoster(ctx: PosterCtx, W: number, H: number, item: Content, drawQr: (c: PosterCtx) => void): void {
+  ctx.fillStyle = '#ffffff'
+  ctx.fillRect(0, 0, W, H)
+  // 品牌条
+  ctx.fillStyle = '#4f46e5'
+  ctx.fillRect(0, 0, W, 10)
+  ctx.font = '700 30px sans-serif'
+  ctx.fillText('肥哥校园', 44, 76)
+  ctx.fillStyle = '#9aa3b5'
+  ctx.font = '400 22px sans-serif'
+  ctx.textAlign = 'right'
+  ctx.fillText('来自 肥哥校园', W - 44, 76)
+  ctx.textAlign = 'left'
+  // 作者
+  ctx.fillStyle = '#141414'
+  ctx.font = '700 32px sans-serif'
+  ctx.fillText(`@${item.author?.handle || '校园同学'}`, 44, 156)
+  // 正文
+  ctx.fillStyle = '#3c3c43'
+  ctx.font = '400 28px sans-serif'
+  wrapPosterBody(ctx, bodyOf(item), W - 88, 13).forEach((l, i) => ctx.fillText(l, 44, 208 + i * 44))
+  drawQr(ctx)
+}
+
+/** 二维码区块 + 引导文案（画在海报左下）。 */
+function drawQrGuide(ctx: PosterCtx, H: number): void {
+  ctx.fillStyle = '#141414'
+  ctx.font = '700 26px sans-serif'
+  ctx.fillText('扫码打开这条帖子', 292, H - 200)
+  ctx.fillStyle = '#9aa3b5'
+  ctx.font = '400 22px sans-serif'
+  ctx.fillText('直达帖子内容与评论', 292, H - 164)
+}
+
+/** canvas 合成分享海报（仅 H5 调用）：品牌头 + 作者 + 正文摘录 + 二维码图片。 */
+function drawSharePoster(item: Content, qrDataUrl: string): void {
+  const W = 600
+  const H = 840
+  const canvas = document.createElement('canvas')
+  canvas.width = W
+  canvas.height = H
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+  const done = (): void => { sharePosterDataUrl.value = canvas.toDataURL('image/png') }
+  const drawQrFallback = (): void => {
+    ctx.fillStyle = '#9aa3b5'
+    ctx.font = '400 24px sans-serif'
+    ctx.fillText('二维码生成失败，可复制链接分享', 44, H - 60)
+    done()
+  }
+  const drawQr = qrDataUrl
+    ? (): void => {
+        const qrImg = new Image()
+        qrImg.onload = () => {
+          ctx.drawImage(qrImg, 44, H - 292, 216, 216)
+          drawQrGuide(ctx, H)
+          done()
+        }
+        qrImg.onerror = drawQrFallback
+        qrImg.src = qrDataUrl
+      }
+    : drawQrFallback
+  paintPoster(ctx, W, H, item, drawQr)
+}
+
+/** weapp：canvas 2d 绘制海报（二维码直接画模块矩阵，QRCode.create 纯 JS 无 DOM 依赖）。 */
+function drawWeappPoster(item: Content): void {
+  Taro.createSelectorQuery()
+    .select('#sharePosterCanvas')
+    .fields({ node: true, size: true })
+    .exec((res) => {
+      const canvas = (res?.[0] as { node?: { width: number; height: number; getContext: (t: '2d') => PosterCtx } } | undefined)?.node
+      if (!canvas) return
+      const W = 600
+      const H = 840
+      const dpr = Taro.getSystemInfoSync().pixelRatio || 2
+      canvas.width = W * dpr
+      canvas.height = H * dpr
+      const ctx = canvas.getContext('2d')
+      ctx.scale(dpr, dpr)
+      const link = buildShareLink(`/v2/pages/content-detail/index?id=${item.id}`)
+      const drawQr = (): void => {
+        try {
+          const qr = QRCode.create(link)
+          const size = qr.modules.size
+          const qrSize = 216
+          const cell = qrSize / size
+          const qrX = 44
+          const qrY = H - 292
+          ctx.fillStyle = '#ffffff'
+          ctx.fillRect(qrX - 8, qrY - 8, qrSize + 16, qrSize + 16)
+          ctx.fillStyle = '#141414'
+          for (let y = 0; y < size; y++) {
+            for (let x = 0; x < size; x++) {
+              if (qr.modules.get(y, x)) ctx.fillRect(qrX + x * cell, qrY + y * cell, Math.ceil(cell), Math.ceil(cell))
+            }
+          }
+          drawQrGuide(ctx, H)
+        } catch {
+          ctx.fillStyle = '#9aa3b5'
+          ctx.font = '400 24px sans-serif'
+          ctx.fillText('二维码生成失败，可复制链接分享', 44, H - 60)
+        }
+      }
+      paintPoster(ctx, W, H, item, drawQr)
+    })
+}
+
+/** weapp：canvas 导出临时图并存相册（相册权限拒绝时如实提示）。 */
+function saveWeappPoster(): void {
+  Taro.createSelectorQuery()
+    .select('#sharePosterCanvas')
+    .fields({ node: true })
+    .exec((res) => {
+      const canvas = (res?.[0] as { node?: unknown } | undefined)?.node
+      if (!canvas) {
+        Taro.showToast({ title: '海报未生成，请重新打开', icon: 'none' })
+        return
+      }
+      Taro.canvasToTempFilePath({ canvas, fileType: 'png' } as never)
+        .then((out) => Taro.saveImageToPhotosAlbum({ filePath: out.tempFilePath }))
+        .then(() => Taro.showToast({ title: '海报已保存到相册', icon: 'none' }))
+        .catch(() => Taro.showToast({ title: '保存失败（需要相册权限）', icon: 'none' }))
+    })
+}
+
+/** 保存海报（仅 H5）：data URL 转 <a download> 触发下载。 */
+function savePosterImage(): void {
+  const url = sharePosterDataUrl.value
+  if (!url || typeof document === 'undefined') return
+  const a = document.createElement('a')
+  a.href = url
+  a.download = 'feige-post-share.png'
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  Taro.showToast({ title: '海报已保存', icon: 'none' })
+}
+
+async function copyShareLink(): Promise<void> {
+  const item = shareSheetItem.value
+  if (!item) return
+  try {
+    await Taro.setClipboardData({ data: buildShareLink(`/v2/pages/content-detail/index?id=${item.id}`) })
+    Taro.showToast({ title: '链接已复制', icon: 'none' })
+    shareSheetOpen.value = false
+  } catch {
+    Taro.showToast({ title: '复制失败', icon: 'none' })
+  }
 }
 
 async function onMenuPick(key: string): Promise<void> {
@@ -291,7 +553,7 @@ async function onMenuPick(key: string): Promise<void> {
       await deleteContent(item.id)
       items.value = items.value.filter((entry) => entry.id !== item.id)
       Taro.showToast({ title: '已删除', icon: 'none' })
-    } catch (cause) {
+    } catch {
       Taro.showToast({ title: '删除失败', icon: 'none' })
     }
     return
@@ -326,22 +588,6 @@ async function submitFeedReport(): Promise<void> {
 }
 
 function bodyOf(item: Content): string { return item.accessGranted === false ? STUDENT_VERIFY_GUIDE_TEXT : item.excerpt || item.body || '' }
-
-/** Threads 式相对时间：刚刚 / n 分钟 / n 小时 / n 天 / 具体日期。 */
-function relativeTimeOf(iso: string | undefined): string {
-  if (!iso) return ''
-  const then = Date.parse(iso)
-  if (!Number.isFinite(then)) return ''
-  const diff = Date.now() - then
-  if (diff < 60_000) return '刚刚'
-  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟`
-  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时`
-  if (diff < 7 * 86_400_000) return `${Math.floor(diff / 86_400_000)} 天`
-  const date = new Date(then)
-  const now = new Date()
-  if (date.getFullYear() === now.getFullYear()) return `${date.getMonth() + 1} 月 ${date.getDate()} 日`
-  return `${date.getFullYear()} 年 ${date.getMonth() + 1} 月 ${date.getDate()} 日`
-}
 
 function openDetail(id: string): void { if (id) Taro.navigateTo({ url: `/v2/pages/content-detail/index?id=${id}` }) }
 
@@ -493,8 +739,29 @@ function openSecondhand(): void { Taro.navigateTo({ url: '/v2/pages-trade/second
 function openSchool(): void { Taro.navigateTo({ url: '/v2/pages/school-switch/index' }) }
 /** 话题广场入口（话题系统 v1）：让 topics 页从孤儿页变为可达。 */
 function openTopics(): void { Taro.navigateTo({ url: '/v2/pages/topics/index' }) }
-// 微信分享（论坛审查 Phase 2）：卡片改为 open-type=share 按钮，落地页是信息流本页
-useShareAppMessage(() => ({ title: '校园圈子', path: '/v2/pages/feed/index' }))
+// 微信分享（论坛审查 Phase 2）：卡片改为 open-type=share 按钮。
+// 分享卡片按帖携带：tap 时记下待分享帖，onShareAppMessage 读它构造标题与落地路径；
+// 未点过具体帖（右上角菜单转发）回退信息流本页。weapp 另开朋友圈入口（showShareMenu）。
+const pendingShareItem = ref<Content | null>(null)
+useShareAppMessage(() => {
+  const item = pendingShareItem.value
+  if (!item) return { title: '校园圈子', path: '/v2/pages/feed/index' }
+  return {
+    title: (item.title || bodyOf(item) || '校园圈子').slice(0, 40),
+    path: `/v2/pages/content-detail/index?id=${item.id}`,
+  }
+})
+if (process.env.TARO_ENV === 'weapp') {
+  // 朋友圈入口（页面级配置一次）：原生分享面板出现"分享到朋友圈"。
+  // menus 参数微信运行时支持、Taro 类型未跟上——经 unknown 断言到运行时形状再调用。
+  type WeappShareMenuOptions = { withShareTicket?: boolean; menus?: string[] }
+  const showShareMenu = Taro.showShareMenu as unknown as
+    | ((options: WeappShareMenuOptions) => Promise<unknown>)
+    | undefined
+  void Promise.resolve(
+    showShareMenu?.({ withShareTicket: false, menus: ['shareAppMessage', 'shareTimeline'] }),
+  ).catch(() => undefined)
+}
 /**
  * 首屏/切 Tab 加载。`silent` 供 useDidShow 静默刷新：不翻整页 loading、失败保留旧列表，
  * 避免每次切回 tab 都闪一次全屏 loading（本地数据仍在，刷新失败不打断浏览）。
@@ -555,6 +822,31 @@ function switchTab(tab: TabKey): void {
 useReachBottom(() => void loadMore())
 
 // 切回 tab 静默刷新：未读数/新内容不过夜。正在加载或出错态不打扰（错误态已有重试按钮）。
+// 自定义 tabBar 激活态同步（weapp）：tab 页 onShow 时把当前槽位写回原生 tabBar 组件
+useDidShow(() => {
+  const page = Taro.getCurrentInstance()?.page as unknown as { getTabBar?: () => { setData?: (d: Record<string, unknown>) => void } } | undefined
+  page?.getTabBar?.()?.setData?.({ active: 'home' })
+})
+// 通知未读红点（weapp 自定义 tabBar）：60 秒节流拉一次未读数，红点状态写回 tabBar 组件
+// （组件纯展示、不带请求逻辑——API base/令牌都在应用层，红点口径与 H5 一致：有未读即亮）
+let notifDotAt = 0
+useDidShow(() => {
+  if (process.env.TARO_ENV !== 'weapp') return
+  const now = Date.now()
+  if (now - notifDotAt < 60000) return
+  notifDotAt = now
+  void (async () => {
+    try {
+      const page = Taro.getCurrentInstance()?.page as unknown as { getTabBar?: () => { setData?: (d: Record<string, unknown>) => void } } | undefined
+      const tabBar = page?.getTabBar?.()
+      if (!tabBar) return
+      const pageData = await listNotifications({ limit: 1 })
+      tabBar.setData?.({ notifDot: (pageData.unreadCount ?? 0) > 0 })
+    } catch {
+      // 未登录/离线：不显示红点（不伪装已核实）
+    }
+  })()
+})
 useDidShow(() => {
   if (state.value === 'success' || state.value === 'empty') void load({ silent: true })
 })
@@ -609,9 +901,19 @@ onMounted(() => {
   text { color: var(--feige-bg); }
 }
 /* ── 极简文字 tab ── */
-.v2-feed__tabs { display: flex; gap: 36rpx; padding: 8rpx 32rpx 4rpx; }
-.v2-feed__tab { color: var(--feige-text-tertiary); font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600; transition: color 120ms ease; }
+.v2-feed__tabs { display: flex; gap: 36rpx; padding: 8rpx 32rpx 0; }
+/* Threads 式选中指示：主文字色下划线贴字宽（2026-10-07 实测 threads.com 顶部双 tab） */
+.v2-feed__tab {
+  position: relative; color: var(--feige-text-tertiary); font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600;
+  padding-bottom: 14rpx; transition: color 120ms ease;
+}
 .v2-feed__tab--active { color: var(--feige-text); font-weight: 800; }
+.v2-feed__tab--active::after {
+  content: '';
+  position: absolute; left: 0; right: 0; bottom: 0;
+  height: 4rpx; border-radius: 2rpx;
+  background: var(--feige-text);
+}
 /* ── 三板块快捷卡（保留）── */
 .v2-feed__quick-grid { display: flex; gap: 14rpx; padding: 16rpx 32rpx 24rpx; }
 /* 宽屏（≥900px）：快捷卡收起——入口已在左侧导航栏与右侧面板，主列只留帖子流 */
@@ -650,7 +952,9 @@ onMounted(() => {
 }
 .v2-feed__verified { width: 26rpx; height: 26rpx; flex-shrink: 0; }
 .v2-feed__post-time { color: var(--feige-text-tertiary); font-size: calc(24rpx * var(--feige-font-scale, 1)); white-space: nowrap; }
-.v2-feed__post-more { color: var(--feige-text-tertiary); font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700; line-height: 1; padding: 4rpx 0 4rpx 12rpx; letter-spacing: 1rpx; flex-shrink: 0; margin-left: auto; }
+/* ⋯ 菜单钮：三枚实心圆点（Threads 同款紧凑度），点距 4rpx */
+.v2-feed__post-more { display: flex; align-items: center; gap: 4rpx; padding: 8rpx 0 8rpx 16rpx; flex-shrink: 0; margin-left: auto; }
+.v2-feed__post-more-dot { width: 5rpx; height: 5rpx; border-radius: 50%; background: var(--feige-text-tertiary); }
 .v2-feed__post-title { font-size: calc(29rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); line-height: 1.4; }
 .v2-feed__post-body {
   color: var(--feige-text); font-size: calc(28rpx * var(--feige-font-scale, 1)); line-height: 1.45;
@@ -677,8 +981,12 @@ onMounted(() => {
 .v2-feed__post-actions { display: flex; align-items: center; gap: 48rpx; margin-top: 8rpx; }
 .v2-feed__act {
   display: inline-flex; align-items: center; gap: 10rpx;
-  margin: 0; padding: 0; background: none; border: none; line-height: 1;
+  margin: 0; background: none; border: none; line-height: 1;
   color: var(--feige-text-tertiary);
+  /* 热区扩展（Threads 60px 圆热区口径的落地折中）：padding 撑命中区、负 margin 抵消，
+     视觉行距不变而点按容错大幅提升 */
+  padding: 16rpx 20rpx;
+  margin: -16rpx -20rpx;
 }
 .v2-feed__grid { display: flex; flex-wrap: wrap; gap: 8rpx; margin-top: 4rpx; }
 .v2-feed__grid--two .v2-feed__grid-img,
@@ -705,7 +1013,16 @@ onMounted(() => {
 }
 .v2-feed__act-count { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
 .v2-feed__act-count--liked { color: var(--feige-danger); }
-.v2-feed__share-btn { font-size: inherit; color: inherit; }
+/* 分享钮是原生 button（open-type=share）：重置 UA 边框/底色/宽度，视觉对齐相邻图标 act */
+.v2-feed__share-btn {
+  font-size: inherit; color: inherit;
+  margin: 0; padding: 0;
+  width: auto; min-width: 0;
+  background: transparent; border: 0; border-radius: 0;
+  line-height: 1;
+  display: flex; align-items: center;
+  &::after { border: 0; }
+}
 .v2-feed__retry { margin: 8rpx auto 0; width: 240rpx; }
 .v2-feed__empty-glyph { width: 48rpx; height: 48rpx; opacity: 0.8; }
 
@@ -753,4 +1070,21 @@ onMounted(() => {
   }
   .v2-feed__aside-glyph { width: 28rpx; height: 28rpx; }
 }
+
+/* ── 分享海报（H5）：canvas 合成的真图片，可长按/保存 ── */
+.v2-feed__share-wrap { display: flex; flex-direction: column; }
+.v2-feed__share-poster-img {
+  width: 100%;
+  border-radius: 16rpx;
+  border: 1rpx solid var(--feige-border);
+  margin-bottom: 16rpx;
+}
+.v2-feed__share-poster-loading {
+  padding: 120rpx 0;
+  text-align: center;
+  font-size: calc(25rpx * var(--feige-font-scale, 1));
+  color: var(--feige-text-tertiary);
+  margin-bottom: 16rpx;
+}
+.v2-feed__share-sub { font-size: calc(21rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-weight: 400; }
 </style>

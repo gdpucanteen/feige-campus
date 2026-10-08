@@ -1323,10 +1323,9 @@ onMounted(() => {
     gap: 10rpx;
     height: 88rpx;
     padding: 0 48rpx;
-    background: var(--feige-primary-grad);
-    color: #ffffff;
+    background: var(--feige-text);
+    color: var(--feige-bg);
     border-radius: var(--feige-radius-full);
-    box-shadow: 0 12rpx 28rpx rgba(79, 70, 229, 0.38);
     font-size: calc(29rpx * var(--feige-font-scale, 1));
     font-weight: 700;
     text { color: #ffffff; }
@@ -1379,7 +1378,7 @@ onMounted(() => {
     &--inline { height: 56rpx; line-height: 56rpx; padding: 0 26rpx; font-size: calc(23rpx * var(--feige-font-scale, 1)); border-radius: var(--feige-radius-full); }
   }
   &__primary {
-    height: 84rpx; line-height: 84rpx; background: var(--feige-primary-grad); color: #fff;
+    height: 84rpx; line-height: 84rpx; background: var(--feige-text); color: var(--feige-bg);
     border: 0; border-radius: var(--feige-radius-md); font-size: calc(29rpx * var(--feige-font-scale, 1)); font-weight: 600;
     box-shadow: 0 8rpx 20rpx rgba(79, 70, 229, 0.24);
     &::after { border: 0; }

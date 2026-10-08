@@ -38,18 +38,52 @@
         </view>
       </view>
 
+      <!-- 在售橱窗（#3）：契约只回该用户本校 ON_SALE 且非匿名商品；加载失败静默降级不占位 -->
+      <view v-if="showcaseItems.length > 0" class="v2-user__showcase">
+        <view class="v2-user__showcase-head">
+          <text class="v2-user__showcase-title">Ta的在售</text>
+          <text class="v2-user__showcase-count">{{ showcaseItems.length }} 件</text>
+        </view>
+        <scroll-view class="v2-user__showcase-scroll" scroll-x :show-scrollbar="false">
+          <view class="v2-user__showcase-track">
+            <view
+              v-for="listing in showcaseItems"
+              :key="listing.id"
+              class="v2-user__goods"
+              @tap="openListingDetail(listing.id)"
+            >
+              <image v-if="showcaseCoverOf(listing)" class="v2-user__goods-cover" :src="showcaseCoverOf(listing)" mode="aspectFill" lazy-load />
+              <view v-else class="v2-user__goods-cover v2-user__goods-cover--ph"><text class="v2-user__goods-ph">无图</text></view>
+              <text class="v2-user__goods-title">{{ listing.title }}</text>
+              <text class="v2-user__goods-price feige-price">¥{{ priceYuanOfListing(listing) }}</text>
+            </view>
+          </view>
+        </scroll-view>
+      </view>
+
       <view v-if="items.length === 0" class="v2-user__empty">TA 还没有发布过内容</view>
       <view v-else class="v2-user__list">
         <view v-for="item in items" :key="item.id" class="v2-user__item" @tap="openDetail(item.id)">
           <view class="v2-user__item-head">
             <text class="v2-user__item-author">{{ item.author?.handle ?? '校园同学' }}</text>
-            <text class="v2-user__item-time">{{ item.boardName || '校园广场' }} · {{ formatDateTime(item.createdAt) }}</text>
+            <text class="v2-user__item-time">{{ item.boardName || '校园广场' }} · {{ relativeTimeCn(item.createdAt) }}</text>
           </view>
           <text v-if="item.title" class="v2-user__item-title">{{ item.title }}</text>
           <text class="v2-user__item-body">{{ bodyOf(item) }}</text>
+          <!-- 操作行：与 feed 同一图标语言（Threads 线性图标 + 计数，0 计数隐藏） -->
           <view class="v2-user__item-stats">
-            <text>♡ {{ item.stats?.reactionCount ?? 0 }}</text>
-            <text>💬 {{ item.stats?.commentCount ?? 0 }}</text>
+            <view class="v2-user__item-act">
+              <view class="feige-i feige-i-heart-gray v2-user__item-act-icon" />
+              <text v-if="(item.stats?.reactionCount ?? 0) > 0" class="v2-user__item-act-count">{{ item.stats?.reactionCount }}</text>
+            </view>
+            <view class="v2-user__item-act">
+              <view class="feige-i feige-i-comment-gray v2-user__item-act-icon" />
+              <text v-if="(item.stats?.commentCount ?? 0) > 0" class="v2-user__item-act-count">{{ item.stats?.commentCount }}</text>
+            </view>
+            <view class="v2-user__item-act">
+              <view class="feige-i feige-i-repost-gray v2-user__item-act-icon" />
+              <text v-if="(item.stats?.repostCount ?? 0) > 0" class="v2-user__item-act-count">{{ item.stats?.repostCount }}</text>
+            </view>
           </view>
         </view>
       </view>
@@ -81,13 +115,15 @@ import { useFontScale } from '../../shared/theme'
  * 关注状态契约里没有"查询与某人关系"的读端点：按钮初始一律"关注"，
  * 动作结果以 setFollow 返回的 FollowState.following 为准。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import Taro from '@tarojs/taro'
-import { createDmConversation, listBlockedUsers, listFollows, setFollow, setUserBlocked, userContentsPager } from '../../services/api/content'
+import { createDmConversation, getMediaDownloadUrl, listBlockedUsers, listFollows, setFollow, setUserBlocked, userContentsPager } from '../../services/api/content'
 import type { Content } from '../../services/api/content'
 import type { CursorPager } from '../../services/api/client'
+import { listUserListings } from '../../services/api/trade'
+import type { SecondhandListing } from '../../services/api/trade'
 import { me } from '../../services/api/identity'
-import { errorTextOf, formatDateTime, STUDENT_VERIFY_GUIDE_TEXT, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
+import { errorTextOf, relativeTimeCn, STUDENT_VERIFY_GUIDE_TEXT, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 import FeigeActionSheet from '../shared/FeigeActionSheet.vue'
 
@@ -129,6 +165,14 @@ async function openBlockSheet(): Promise<void> {
 
 async function handleBlockAction(key: string): Promise<void> {
   const blocked = key === 'block'
+  // Threads 对齐：拉黑有确认框（带后果说明）；解除拉黑立即执行
+  if (blocked) {
+    const confirmed = await Taro.showModal({
+      title: `拉黑 @${authorHandle.value}？`,
+      content: '拉黑后双方将无法互发私信；如需恢复，回到本菜单选择“解除拉黑”。',
+    })
+    if (!confirmed?.confirm) return
+  }
   try {
     await setUserBlocked({ targetUserId: userId.value, blocked })
     targetBlocked.value = blocked
@@ -205,6 +249,49 @@ function openFollows(relation: 'FOLLOWING' | 'FOLLOWERS'): void {
 function bodyOf(item: Content): string {
   if (item.accessGranted === false) return STUDENT_VERIFY_GUIDE_TEXT
   return item.excerpt || item.body || ''
+}
+
+// ---------- 在售橱窗（#3）：与帖子流互不阻塞，失败降级为不展示 ----------
+
+const showcaseItems = ref<SecondhandListing[]>([])
+/** 封面直链缓存（mediaId → 短时效 URL），与内容图同一取链机制。 */
+const showcaseMedia = reactive<Record<string, string>>({})
+
+async function loadShowcase(): Promise<void> {
+  if (!userId.value) return
+  try {
+    const page = await listUserListings(userId.value, { limit: 10 })
+    showcaseItems.value = page.items
+    for (const listing of page.items) {
+      const coverId = listing.mediaIds?.[0]
+      if (coverId && !showcaseMedia[coverId]) {
+        try {
+          showcaseMedia[coverId] = (await getMediaDownloadUrl(coverId)).url
+        } catch {
+          // 取链失败按"无图"占位，卡片仍有标题与价格
+        }
+      }
+    }
+  } catch {
+    showcaseItems.value = []
+  }
+}
+
+function showcaseCoverOf(listing: SecondhandListing): string {
+  const coverId = listing.mediaIds?.[0]
+  return coverId ? (showcaseMedia[coverId] ?? '') : ''
+}
+
+/** minor（分）→ 简洁价签：整数元省略小数。 */
+function priceYuanOfListing(listing: SecondhandListing): string {
+  const minor = listing.priceAmountMinor
+  const yuan = Math.floor(minor / 100)
+  const cents = minor % 100
+  return cents === 0 ? String(yuan) : `${yuan}.${String(cents).padStart(2, '0')}`
+}
+
+function openListingDetail(listingId: string): void {
+  if (listingId) void Taro.navigateTo?.({ url: `/v2/pages-trade/secondhand-order/index?listingId=${listingId}` })
 }
 
 async function loadSelf(): Promise<void> {
@@ -302,6 +389,11 @@ defineExpose({
   authorHandle,
   verificationLabel,
   following,
+  showcaseItems,
+  loadShowcase,
+  showcaseCoverOf,
+  priceYuanOfListing,
+  openListingDetail,
   load,
   loadMore,
   openDetail,
@@ -314,6 +406,7 @@ onMounted(() => {
   void load()
   void loadSelf()
   void loadCounts()
+  void loadShowcase()
 })
 </script>
 
@@ -332,7 +425,6 @@ onMounted(() => {
   &__big-avatar {
     width: 168rpx; height: 168rpx;
     font-size: calc(60rpx * var(--feige-font-scale, 1));
-    background: var(--feige-avatar-grad);
   }
   &__actions { display: flex; gap: 14rpx; padding-top: 12rpx; }
   &__self-hint {
@@ -373,6 +465,32 @@ onMounted(() => {
     &::after { border: 0; }
     &[disabled] { opacity: 0.45; }
   }
+  /* 在售橱窗（#3）：横向滚动商品条 */
+  &__showcase { padding: 0 0 8rpx; }
+  &__showcase-head { display: flex; align-items: baseline; gap: 12rpx; padding: 0 32rpx 14rpx; }
+  &__showcase-title { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__showcase-count { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
+  &__showcase-scroll { width: 100%; white-space: nowrap; }
+  &__showcase-track { display: inline-flex; gap: 14rpx; padding: 4rpx 32rpx 12rpx; }
+  &__goods {
+    display: inline-flex; flex-direction: column; gap: 8rpx;
+    width: 200rpx; padding: 12rpx;
+    background: var(--feige-surface); border: 1rpx solid var(--feige-border); border-radius: var(--feige-radius-lg);
+    &:active { transform: scale(0.97); }
+  }
+  &__goods-cover {
+    width: 100%; height: 176rpx; border-radius: var(--feige-radius-md);
+    background: var(--feige-surface-muted); display: block;
+    &--ph { display: flex; align-items: center; justify-content: center; }
+  }
+  &__goods-ph { font-size: calc(20rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__goods-title {
+    width: 100%;
+    font-size: calc(22rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); line-height: 1.4;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+    white-space: normal; box-sizing: border-box;
+  }
+  &__goods-price { font-size: calc(26rpx * var(--feige-font-scale, 1)); }
   /* 帖子流：Threads 式分隔线列表 */
   &__list { display: flex; flex-direction: column; border-top: 1rpx solid var(--feige-border); }
   &__item { padding: 26rpx 32rpx; border-bottom: 1rpx solid var(--feige-border); display: flex; flex-direction: column; gap: 10rpx; }
@@ -384,7 +502,11 @@ onMounted(() => {
     font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.5;
     display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
   }
-  &__item-stats { display: flex; gap: 30rpx; font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
+  /* 操作行：与 feed 同一图标语言（Threads 线性图标 + 计数） */
+  &__item-stats { display: flex; align-items: center; gap: 44rpx; }
+  &__item-act { display: inline-flex; align-items: center; gap: 10rpx; }
+  &__item-act-icon { width: 32rpx; height: 32rpx; }
+  &__item-act-count { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
   &__empty { text-align: center; color: var(--feige-text-tertiary); font-size: calc(26rpx * var(--feige-font-scale, 1)); padding: 56rpx 0; }
 }
 </style>

@@ -101,6 +101,26 @@ export function formatDateTime(value: string | undefined): string {
 }
 
 /**
+ * Threads 式相对时间（中文口径，2026-10-07 实测 threads.com：`13小时`/`3天`——
+ * 数字与单位间不留空格、不用 h/m/d 拉丁缩写）。7 天内相对化，跨年带年份。
+ * 无法解析的输入如实返回空串。
+ */
+export function relativeTimeCn(value: string | undefined): string {
+  if (!value) return ''
+  const then = Date.parse(value)
+  if (!Number.isFinite(then)) return ''
+  const diff = Date.now() - then
+  if (diff < 60_000) return '刚刚'
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}分钟`
+  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}小时`
+  if (diff < 7 * 86_400_000) return `${Math.floor(diff / 86_400_000)}天`
+  const date = new Date(then)
+  const now = new Date()
+  if (date.getFullYear() === now.getFullYear()) return `${date.getMonth() + 1}月${date.getDate()}日`
+  return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`
+}
+
+/**
  * 客户端生成 UUIDv7（时间有序）：用于 DM `clientMessageId` 等契约里的去重 ID。
  * 服务端按它做幂等去重，弱网重发同一条消息不会产生第二条事实。
  */

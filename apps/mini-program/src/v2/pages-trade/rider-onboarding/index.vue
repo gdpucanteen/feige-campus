@@ -424,7 +424,7 @@ onMounted(() => {
   }
   &__doc { display: flex; flex-direction: column; gap: 8rpx; }
   &__primary {
-    height: 88rpx; line-height: 88rpx; background: var(--feige-primary-grad); color: #fff;
+    height: 88rpx; line-height: 88rpx; background: var(--feige-text); color: var(--feige-bg);
     border: 0; border-radius: var(--feige-radius-md); font-size: calc(29rpx * var(--feige-font-scale, 1)); font-weight: 600;
     box-shadow: 0 8rpx 20rpx rgba(79, 70, 229, 0.24);
     &::after { border: 0; }

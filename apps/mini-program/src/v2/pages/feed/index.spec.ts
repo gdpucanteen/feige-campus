@@ -98,8 +98,14 @@ describe('v2 首页瀑布流', () => {
     expect(vm.items).toHaveLength(2)
     expect(vm.bodyOf({ accessGranted: false, body: '机密' })).toBe('完成学生认证后可查看')
     expect(wrapper.text()).not.toContain('机密')
-    // 分享是 open-type=share 的真按钮（论坛审查 Phase 2：此前"↗ 分享"是死文案）
-    expect(wrapper.find('.v2-feed__share-btn').attributes('open-type')).toBe('share')
+    // 分享入口：卡片钮弹分享面板；面板含 微信好友/朋友圈/保存海报/复制链接 四行（论坛审查 Phase 2：此前"↗ 分享"是死文案）
+    await wrapper.find('.v2-feed__share-btn').trigger('tap')
+    await flushPromises()
+    const shareLabels = wrapper.findAll('.feige-sheet__label').map((l) => l.text())
+    expect(shareLabels.some((t) => t.includes('微信好友'))).toBe(true)
+    expect(shareLabels.some((t) => t.includes('朋友圈'))).toBe(true)
+    expect(shareLabels.some((t) => t.includes('保存海报'))).toBe(true)
+    expect(shareLabels.some((t) => t.includes('复制链接'))).toBe(true)
     wrapper.unmount()
   })
 

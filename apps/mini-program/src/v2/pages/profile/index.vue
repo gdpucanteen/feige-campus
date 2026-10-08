@@ -6,9 +6,10 @@
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
     <view v-else class="v2-profile__body">
-      <!-- 身份卡：me() 成功即渲染；认证状态来自 /verifications/me（无记录=未提交，如实显示） -->
+      <!-- 身份区：me() 成功即渲染；认证状态来自 /verifications/me（无记录=未提交，如实显示）。
+           Threads 式扁平排版（2026-10-07 实测口径）：页面底色直出、无渐变卡/光晕/投影，
+           品牌渐变只保留在头像本身（与全站头像同源） -->
       <view class="v2-profile__identity">
-        <view class="v2-profile__identity-glow" />
         <view class="feige-avatar feige-avatar--lg v2-profile__avatar">
           <text>{{ avatarInitial }}</text>
         </view>
@@ -25,8 +26,47 @@
             class="feige-pill v2-profile__identity-btn"
             @tap="goAuth"
           >去认证</button>
-          <button class="feige-pill feige-pill--plain v2-profile__identity-btn" @tap="goSettings">隐私设置</button>
-          <button class="feige-pill feige-pill--plain v2-profile__identity-btn" @tap="goSecurity">账号安全</button>
+        </view>
+      </view>
+
+      <!-- 统计行（对标闲鱼：收藏/关注/粉丝），点击进各自列表；加载失败显示 — 不编造 0 -->
+      <view class="v2-profile__stats">
+        <view class="v2-profile__stat" @tap="go('/v2/pages/favorites/index')">
+          <text class="v2-profile__stat-num feige-num">{{ favoriteCount ?? '—' }}</text>
+          <text class="v2-profile__stat-label">我的收藏</text>
+        </view>
+        <view class="v2-profile__stat" @tap="goFollows('FOLLOWING')">
+          <text class="v2-profile__stat-num feige-num">{{ followingCount ?? '—' }}</text>
+          <text class="v2-profile__stat-label">我的关注</text>
+        </view>
+        <view class="v2-profile__stat" @tap="goFollows('FOLLOWERS')">
+          <text class="v2-profile__stat-num feige-num">{{ followersCount ?? '—' }}</text>
+          <text class="v2-profile__stat-label">粉丝</text>
+        </view>
+      </view>
+
+      <!-- 我的交易宫格（对标闲鱼"我的交易"）：发布 / 卖出 / 买入 / 在售 -->
+      <view class="feige-card v2-profile__card">
+        <view class="v2-profile__card-head">
+          <text class="v2-profile__card-title">我的交易</text>
+        </view>
+        <view class="v2-profile__trade-grid">
+          <view class="v2-profile__trade-item" @tap="go('/v2/pages-trade/listing-publish/index')">
+            <view class="feige-i feige-i-tag-gray v2-profile__trade-glyph" />
+            <text class="v2-profile__trade-label">我发布的</text>
+          </view>
+          <view class="v2-profile__trade-item" @tap="go('/v2/pages-trade/secondhand-order/index?tab=SELLER')">
+            <view class="feige-i feige-i-receipt-gray v2-profile__trade-glyph" />
+            <text class="v2-profile__trade-label">我卖出的</text>
+          </view>
+          <view class="v2-profile__trade-item" @tap="go('/v2/pages-trade/secondhand-order/index?tab=BUYER')">
+            <view class="feige-i feige-i-box-gray v2-profile__trade-glyph" />
+            <text class="v2-profile__trade-label">我买到的</text>
+          </view>
+          <view class="v2-profile__trade-item" @tap="go('/v2/pages-trade/secondhand-order/index?tab=MINE')">
+            <view class="feige-i feige-i-star-gray v2-profile__trade-glyph" />
+            <text class="v2-profile__trade-label">我的在售</text>
+          </view>
         </view>
       </view>
 
@@ -34,7 +74,7 @@
            "公开钱包入口"隐私开关关闭时不渲染该卡（读取失败按开处理：这是本人视角，读不到设置不应隐藏自己的钱包） -->
       <view v-if="walletEntryVisible" class="feige-card v2-profile__card">
         <view class="v2-profile__card-head">
-          <view class="v2-profile__card-chip"><view class="feige-i feige-i-wallet-indigo v2-profile__card-glyph" /></view>
+          <view class="feige-i feige-i-wallet-gray v2-profile__card-glyph" />
           <text class="v2-profile__card-title">钱包</text>
           <text class="v2-profile__card-link feige-press" @tap.stop="openWallet">充值 / 账单 ›</text>
           <text v-if="walletError" class="v2-profile__card-error">{{ walletError }}</text>
@@ -48,14 +88,6 @@
             <text class="v2-profile__amount-value feige-num">{{ formatMoney(wallet.frozenAmountMinor, wallet.currency) }}</text>
             <text class="v2-profile__amount-label">冻结</text>
           </view>
-          <view class="v2-profile__amount">
-            <text class="v2-profile__amount-value feige-num">{{ wallet.escrowHeldAmountMinor ? formatMoney(wallet.escrowHeldAmountMinor, wallet.currency) : '—' }}</text>
-            <text class="v2-profile__amount-label">担保中</text>
-          </view>
-          <view v-if="wallet.pointsBalance !== undefined" class="v2-profile__amount">
-            <text class="v2-profile__amount-value feige-num">{{ wallet.pointsBalance }}</text>
-            <text class="v2-profile__amount-label">积分</text>
-          </view>
         </view>
         <view v-else-if="!walletError" class="v2-profile__muted">尚未开通钱包，首笔充值/交易时自动开户</view>
       </view>
@@ -63,7 +95,7 @@
       <!-- 最近订单卡：只读列表，空/错各自如实 -->
       <view class="feige-card v2-profile__card">
         <view class="v2-profile__card-head">
-          <view class="v2-profile__card-chip"><view class="feige-i feige-i-receipt-indigo v2-profile__card-glyph" /></view>
+          <view class="feige-i feige-i-receipt-gray v2-profile__card-glyph" />
           <text class="v2-profile__card-title">最近订单</text>
           <text v-if="paymentsError" class="v2-profile__card-error">{{ paymentsError }}</text>
         </view>
@@ -81,36 +113,46 @@
         <view v-else-if="!paymentsError" class="v2-profile__muted">暂无订单</view>
       </view>
 
-      <!-- 功能入口：每个入口指向的消费端页面由对应功能提供；入口存在而页面缺失视为缺陷 -->
+      <!-- 功能入口：单色线性图标（与全站图标语言一致，Threads 式极简）；每个入口指向的消费端页面由对应功能提供；入口存在而页面缺失视为缺陷 -->
       <view class="feige-cells">
         <view class="feige-cell" @tap="go('/v2/pages/notifications/index')">
-          <view class="v2-profile__menu-icon"><view class="feige-i feige-i-bell-indigo v2-profile__menu-glyph" /></view>
+          <view class="feige-i feige-i-bell-gray v2-profile__menu-glyph" />
           <text class="feige-cell__label">通知中心</text>
           <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
         </view>
         <view class="feige-cell" @tap="go('/v2/pages/campus/index')">
-          <view class="v2-profile__menu-icon"><view class="feige-i feige-i-building-indigo v2-profile__menu-glyph" /></view>
+          <view class="feige-i feige-i-building-gray v2-profile__menu-glyph" />
           <text class="feige-cell__label">校园公告 · 活动</text>
           <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
         </view>
         <view class="feige-cell" @tap="go('/v2/pages/favorites/index')">
-          <view class="v2-profile__menu-icon"><view class="feige-i feige-i-star-gold v2-profile__menu-glyph" /></view>
+          <view class="feige-i feige-i-star-gray v2-profile__menu-glyph" />
           <text class="feige-cell__label">我的收藏</text>
           <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
         </view>
         <view class="feige-cell" @tap="go('/v2/pages-trade/listing-publish/index')">
-          <view class="v2-profile__menu-icon"><view class="feige-i feige-i-tag-indigo v2-profile__menu-glyph" /></view>
+          <view class="feige-i feige-i-tag-gray v2-profile__menu-glyph" />
           <text class="feige-cell__label">发布二手</text>
           <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
         </view>
         <view class="feige-cell" @tap="go('/v2/pages-trade/rider-onboarding/index')">
-          <view class="v2-profile__menu-icon"><view class="feige-i feige-i-box-indigo v2-profile__menu-glyph" /></view>
+          <view class="feige-i feige-i-box-gray v2-profile__menu-glyph" />
           <text class="feige-cell__label">骑手入驻</text>
           <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
         </view>
         <view class="feige-cell" @tap="go('/v2/pages/feedback/index')">
-          <view class="v2-profile__menu-icon"><view class="feige-i feige-i-comment-indigo v2-profile__menu-glyph" /></view>
+          <view class="feige-i feige-i-comment-gray v2-profile__menu-glyph" />
           <text class="feige-cell__label">提交反馈</text>
+          <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
+        </view>
+        <view class="feige-cell" @tap="goSettings">
+          <view class="feige-i feige-i-gear-gray v2-profile__menu-glyph" />
+          <text class="feige-cell__label">设置</text>
+          <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
+        </view>
+        <view class="feige-cell" @tap="goSecurity">
+          <view class="feige-i feige-i-shield-gray v2-profile__menu-glyph" />
+          <text class="feige-cell__label">账号安全</text>
           <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
         </view>
       </view>
@@ -130,6 +172,7 @@ import { useFontScale } from '../../shared/theme'
 import { computed, onMounted, ref } from 'vue'
 import Taro, { useDidShow } from '@tarojs/taro'
 import { V2ApiError } from '../../services/api/client'
+import { listFavoriteFolders, listFollows } from '../../services/api/content'
 import { getWallet, listPayments, type PaymentOrder, type WalletAccount } from '../../services/api/money'
 import { me, myVerification, getProfilePrivacy } from '../../services/api/identity'
 import type { CurrentUser, StudentVerification } from '../../services/api/identity'
@@ -262,7 +305,7 @@ async function load(options?: { silent?: boolean }): Promise<void> {
   }
   try {
     user.value = await me()
-    await Promise.allSettled([loadVerification(), loadSections()])
+    await Promise.allSettled([loadVerification(), loadSections(), loadTradeStats()])
     state.value = 'success'
   } catch (cause) {
     if (!silent) {
@@ -272,6 +315,32 @@ async function load(options?: { silent?: boolean }): Promise<void> {
       state.value = 'error'
     }
   }
+}
+
+// ---------- 二手对标：统计行（收藏/关注/粉丝），失败显示 — 不编造 0 ----------
+const favoriteCount = ref<number | null>(null)
+const followingCount = ref<number | null>(null)
+const followersCount = ref<number | null>(null)
+
+async function loadTradeStats(): Promise<void> {
+  const userId = user.value?.userId
+  if (!userId) return
+  const [fav, following, followers] = await Promise.allSettled([
+    listFavoriteFolders({ limit: 50 }),
+    listFollows({ userId, relation: 'FOLLOWING', limit: 99 }),
+    listFollows({ userId, relation: 'FOLLOWERS', limit: 99 }),
+  ])
+  if (fav.status === 'fulfilled') {
+    favoriteCount.value = fav.value.items.reduce((sum, folder) => sum + (folder.itemCount ?? 0), 0)
+  }
+  if (following.status === 'fulfilled') followingCount.value = following.value.items.length
+  if (followers.status === 'fulfilled') followersCount.value = followers.value.items.length
+}
+
+function goFollows(relation: 'FOLLOWING' | 'FOLLOWERS'): void {
+  const userId = user.value?.userId
+  if (!userId) return
+  void Taro.navigateTo({ url: `/v2/pages/follows/index?userId=${userId}&relation=${relation}` })
 }
 
 defineExpose({
@@ -286,6 +355,11 @@ defineExpose({
   payments,
   paymentsError,
   bizLabel,
+  favoriteCount,
+  followingCount,
+  followersCount,
+  loadTradeStats,
+  goFollows,
   load,
   goSettings,
   goSecurity,
@@ -299,6 +373,11 @@ onMounted(() => {
 // tab 页切回静默刷新：认证完成/钱包变动后回到"我的"立即看到新事实，不闪整页 loading
 useDidShow(() => {
   if (state.value === 'success' || state.value === 'empty') void load({ silent: true })
+})
+// 自定义 tabBar 激活态同步（weapp）
+useDidShow(() => {
+  const page = Taro.getCurrentInstance()?.page as unknown as { getTabBar?: () => { setData?: (d: Record<string, unknown>) => void } } | undefined
+  page?.getTabBar?.()?.setData?.({ active: 'profile' })
 })
 </script>
 
@@ -314,45 +393,55 @@ useDidShow(() => {
     flex-direction: column;
     gap: 22rpx;
   }
+  /* 统计行（对标闲鱼）：收藏/关注/粉丝 */
+  &__stats {
+    display: flex;
+    padding: 20rpx 32rpx 8rpx;
+  }
+  &__stat {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4rpx;
+    &:active { opacity: 0.7; }
+  }
+  &__stat-num {
+    font-size: calc(34rpx * var(--feige-font-scale, 1));
+    font-weight: 800;
+    color: var(--feige-text);
+  }
+  &__stat-label { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  /* 我的交易宫格（对标闲鱼）：4 列图标入口 */
+  &__trade-grid {
+    display: flex;
+    padding: 8rpx 0 4rpx;
+  }
+  &__trade-item {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10rpx;
+    padding: 12rpx 0;
+    &:active { opacity: 0.7; }
+  }
+  &__trade-glyph { width: 44rpx; height: 44rpx; }
+  &__trade-label { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
   &__identity {
-    position: relative;
-    overflow: hidden;
     display: flex;
     align-items: center;
     gap: 22rpx;
-    padding: 34rpx 30rpx;
-    background: var(--feige-primary-grad);
-    border-radius: var(--feige-radius-xl);
-    box-shadow: 0 16rpx 36rpx rgba(79, 70, 229, 0.30);
-  }
-  &__identity-glow {
-    position: absolute;
-    right: -60rpx;
-    top: -80rpx;
-    width: 280rpx;
-    height: 280rpx;
-    border-radius: 50%;
-    background: rgba(255, 255, 255, 0.14);
-    pointer-events: none;
+    padding: 20rpx 4rpx 0;
   }
   &__avatar {
-    box-shadow: 0 6rpx 16rpx rgba(0, 0, 0, 0.18);
-    background: rgba(255, 255, 255, 0.22);
+    box-shadow: var(--feige-shadow-soft);
   }
   &__identity-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12rpx; }
-  &__nickname { font-size: calc(34rpx * var(--feige-font-scale, 1)); font-weight: 700; color: #ffffff; }
+  &__nickname { font-size: calc(34rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__tags { display: flex; gap: 10rpx; flex-wrap: wrap; }
-  &__tags .feige-tag {
-    background: rgba(255, 255, 255, 0.18);
-    color: #ffffff;
-  }
-  &__tags .feige-tag--green { background: rgba(255, 255, 255, 0.18); color: #d1fae5; }
-  &__tags .feige-tag--orange { background: rgba(255, 255, 255, 0.18); color: #fef3c7; }
   &__identity-actions { display: flex; flex-direction: column; gap: 10rpx; }
   &__identity-btn {
-    background: rgba(255, 255, 255, 0.2);
-    color: #ffffff;
-    box-shadow: none;
     height: 54rpx;
     line-height: 54rpx;
   }
@@ -363,12 +452,8 @@ useDidShow(() => {
     gap: 20rpx;
   }
   &__card-head { display: flex; align-items: center; gap: 14rpx; }
-  &__card-chip {
-    width: 48rpx; height: 48rpx; border-radius: 14rpx;
-    background: var(--feige-primary-soft);
-    display: flex; align-items: center; justify-content: center;
-  }
-  &__card-glyph { width: 26rpx; height: 26rpx; }
+  /* 卡片头图标：单色线性（无底色 chip），与全站图标语言一致 */
+  &__card-glyph { width: 32rpx; height: 32rpx; }
   &__card-title { flex: 1; font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__card-link { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); font-weight: 600; }
   &__card-error { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
@@ -391,12 +476,8 @@ useDidShow(() => {
   &__order-amount { font-weight: 700; color: var(--feige-text); }
   &__order-state { margin-left: auto; color: var(--feige-text-tertiary); font-size: calc(23rpx * var(--feige-font-scale, 1)); }
   &__muted { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
-  &__menu-icon {
-    width: 52rpx; height: 52rpx; border-radius: 16rpx;
-    background: var(--feige-primary-soft);
-    display: flex; align-items: center; justify-content: center;
-  }
-  &__menu-glyph { width: 27rpx; height: 27rpx; }
+  /* 菜单行图标：单色线性裸图标（无 chip 底），尺寸对齐 cell 文字节奏 */
+  &__menu-glyph { width: 34rpx; height: 34rpx; }
   .feige-cell { padding: 26rpx 26rpx; }
   .feige-cell__arrow { width: 26rpx; height: 26rpx; }
 }

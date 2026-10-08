@@ -191,15 +191,16 @@ onMounted(() => {
 .v2-wallet__back { display: flex; padding: 8rpx; }
 .v2-wallet__back-icon { width: 40rpx; height: 40rpx; transform: rotate(180deg); }
 .v2-wallet__title { font-size: 36rpx; font-weight: 700; color: var(--feige-text); }
+/* 余额块：Threads 单色口径——中性底 + 令牌文字色，去品牌渐变/白字硬编码 */
 .v2-wallet__balance {
   margin: 24rpx 32rpx; padding: 36rpx;
-  background: var(--feige-primary-grad); border-radius: var(--feige-radius-lg);
+  background: var(--feige-surface-muted); border-radius: var(--feige-radius-lg);
 }
 .v2-wallet__amount-row { display: flex; gap: 48rpx; }
 .v2-wallet__amount { display: flex; flex-direction: column; gap: 4rpx; }
-.v2-wallet__amount-value { font-size: 34rpx; font-weight: 700; color: #fff; }
-.v2-wallet__amount-label { font-size: 22rpx; color: rgba(255, 255, 255, 0.75); }
-.v2-wallet__balance-error, .v2-wallet__balance-empty { color: rgba(255, 255, 255, 0.85); font-size: 26rpx; }
+.v2-wallet__amount-value { font-size: 34rpx; font-weight: 700; color: var(--feige-text); }
+.v2-wallet__amount-label { font-size: 22rpx; color: var(--feige-text-secondary); }
+.v2-wallet__balance-error, .v2-wallet__balance-empty { color: var(--feige-text-secondary); font-size: 26rpx; }
 .v2-wallet__topup { display: flex; gap: 16rpx; margin: 0 32rpx; }
 .v2-wallet__topup-input {
   flex: 1; height: 76rpx; padding: 0 24rpx;
@@ -208,7 +209,7 @@ onMounted(() => {
 }
 .v2-wallet__topup-btn {
   width: 160rpx; height: 76rpx; line-height: 76rpx; padding: 0;
-  background: var(--feige-primary-grad); color: #fff; border: 0;
+  background: var(--feige-text); color: var(--feige-bg); border: 0;
   border-radius: var(--feige-radius-lg); font-size: 28rpx; font-weight: 600;
   &::after { border: 0; }
   &[disabled] { opacity: 0.45; }

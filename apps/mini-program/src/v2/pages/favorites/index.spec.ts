@@ -235,7 +235,7 @@ describe('v2 我的收藏 · 夹内条目', () => {
     wrapper.unmount()
   })
 
-  it('条目跳转：CONTENT 进详情页；非 CONTENT 不导航（契约无商品/课程详情落地页）', async () => {
+  it('条目跳转：CONTENT 进详情页；LISTING 进二手商品视图；其余类型暂无出口不导航', async () => {
     contentApi.listFavoriteFolders.mockResolvedValue({ items: [folder('f-1')], nextCursor: null, hasMore: false })
     contentApi.listFavoriteItems.mockResolvedValue({
       items: [item('fi-1'), item('fi-2', { targetType: 'LISTING', targetId: 'ls-9' })],
@@ -254,9 +254,13 @@ describe('v2 我的收藏 · 夹内条目', () => {
     expect(rows.length).toBe(2)
     await rows[0]!.trigger('tap')
     await rows[1]!.trigger('tap')
-    expect(taro.navigateTo).toHaveBeenCalledTimes(1)
+    // CONTENT 进内容详情；LISTING 进二手交易页商品视图（#7 收藏商品放开后的落地页）
+    expect(taro.navigateTo).toHaveBeenCalledTimes(2)
     expect(taro.navigateTo).toHaveBeenCalledWith(
       expect.objectContaining({ url: expect.stringContaining('/v2/pages/content-detail/index?id=target-fi-1') }),
+    )
+    expect(taro.navigateTo).toHaveBeenCalledWith(
+      expect.objectContaining({ url: expect.stringContaining('/v2/pages-trade/secondhand-order/index?listingId=ls-9') }),
     )
     expect(contentApi.listFavoriteItems).toHaveBeenCalled()
     wrapper.unmount()

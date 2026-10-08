@@ -1,6 +1,12 @@
 <template>
-  <main class="lowcode-preview-v3" :data-editor-theme="theme" :style="pageStyle" aria-live="polite">
-    <header v-if="schema" class="preview-header">
+  <main
+    class="lowcode-preview-v3"
+    :class="{ 'is-embedded': isEmbedded }"
+    :data-editor-theme="theme"
+    :style="pageStyle"
+    aria-live="polite"
+  >
+    <header v-if="schema && !isEmbedded" class="preview-header">
       <span class="preview-eyebrow">FEIGE CAMPUS</span>
       <strong>{{ schema.pageMeta.title || pageKey }}</strong>
       <span class="preview-status">实时预览 · v{{ revision }}</span>
@@ -12,14 +18,25 @@
         :key="region.id"
         class="preview-region"
         :style="regionStyle(region.layout)"
+        @dragover.prevent
+        @drop.prevent="onRegionDrop(region.id)"
       >
         <LowcodeNode
-          v-for="node in region.nodes"
+          v-for="(node, ni) in region.nodes"
           :key="node.id"
           :node="node"
           :theme="themeTokens"
           :resolve-asset="resolveAsset"
+          :editor-shell="true"
+          :parent-node-id="region.id"
+          :next-sibling-id="region.nodes[ni + 1] ? String(region.nodes[ni + 1].id) : null"
+          :selected-id="selectedNodeId"
           @action="onAction"
+          @shell-tap="(p) => onShellTap(region.id, p)"
+          @shell-dragstart="(p) => onShellDragStart(p)"
+          @shell-drop="(p) => onShellDrop(region.id, p)"
+          @shell-resize="(p) => onShellResize(p)"
+          @shell-absolute-move="(p) => onShellAbsoluteMove(p)"
         />
       </div>
     </section>
@@ -36,7 +53,17 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { createLowcodePreviewChannel, getLowcodePreviewState, type LowcodePreviewMessageEvent, type LowcodePreviewTheme } from '../../../../../../packages/api-contract/src/lowcode/preview-channel-v3'
+import {
+  createLowcodePreviewAbsoluteMoveMessage,
+  createLowcodePreviewChannel,
+  createLowcodePreviewMoveMessage,
+  createLowcodePreviewResizeMessage,
+  createLowcodePreviewTapMessage,
+  getLowcodePreviewState,
+  isLowcodePreviewSelectMessage,
+  type LowcodePreviewMessageEvent,
+  type LowcodePreviewTheme,
+} from '../../../../../../packages/api-contract/src/lowcode/preview-channel-v3'
 import LowcodeNode from '../../lowcode/render/LowcodeNode.vue'
 import { regionStyle } from '../../lowcode/render/region-style'
 import { resolveLowcodeAsset } from '../../services/api/lowcode'
@@ -52,13 +79,29 @@ const theme = ref<LowcodePreviewTheme>('light')
 const revision = ref(0)
 const globalTokens = ref<Record<string, unknown>>({})
 const actionMessage = ref('')
+const selectedNodeId = ref<string | null>(null)
 const ownSourceId = readOwnSourceId()
+const isEmbedded = readEmbeddedFlag()
 let actionTimer: ReturnType<typeof setTimeout> | undefined
 
-function readOwnSourceId(): string | undefined {
+function readQuery(key: string): string | undefined {
   if (!isH5) return undefined
-  const value = new URLSearchParams(window.location.search).get('sourceId')
-  return value?.trim() || undefined
+  // hash 路由下 Taro 只认 hash 里的路由与 query：编辑器画布用 path 形式地址进入时，
+  // 预览服务器/网关的跳转壳会把 pathname+query 搬进 hash，所以两处都要找。
+  const fromSearch = new URLSearchParams(window.location.search).get(key)
+  if (fromSearch?.trim()) return fromSearch.trim()
+  const hash = window.location.hash
+  const queryIndex = hash.indexOf('?')
+  if (queryIndex === -1) return undefined
+  return new URLSearchParams(hash.slice(queryIndex + 1)).get(key)?.trim() || undefined
+}
+
+function readOwnSourceId(): string | undefined {
+  return readQuery('sourceId')
+}
+
+function readEmbeddedFlag(): boolean {
+  return readQuery('embed') === '1'
 }
 
 const themeTokens = computed<LowcodeThemeTokens>(() => resolveThemeTokens(schema.value?.themeRef))
@@ -81,10 +124,89 @@ function acceptMessage(value: unknown): void {
   globalTokens.value = next.global
 }
 
-function onMessage(event: LowcodePreviewMessageEvent): void { acceptMessage(event.data) }
+function acceptSelection(value: unknown): void {
+  if (!isLowcodePreviewSelectMessage(value)) return
+  if (ownSourceId !== undefined && value.sourceId !== ownSourceId) return
+  selectedNodeId.value = value.nodeId
+}
+
+/** 画布点击：把节点回传给绑定会话的编辑器（弹窗打开时才有会话 sourceId）。 */
+function onNodeTap(regionId: string, nodeId: string): void {
+  if (!ownSourceId) return
+  const message = createLowcodePreviewTapMessage({ sourceId: ownSourceId, nodeId, regionId })
+  channel?.postMessage(message)
+  if (isH5 && window.opener) window.opener.postMessage(message, window.location.origin)
+}
+
+// ---------- 画布可视化拖排：壳层 dragstart/drop 组装 move 消息（拖拽交互全部在本文档内） ----------
+let draggedNodeId: string | null = null
+
+function onShellTap(regionId: string, payload: { nodeId: string; parentNodeId: string | null }): void {
+  selectedNodeId.value = payload.nodeId
+  onNodeTap(regionId, payload.nodeId)
+}
+
+function onShellDragStart(payload: { nodeId: string }): void {
+  draggedNodeId = payload.nodeId
+}
+
+function onShellDrop(regionId: string, payload: {
+  nodeId: string
+  targetParentId: string
+  beforeNodeId: string | null
+}): void {
+  void regionId
+  const moved = draggedNodeId
+  draggedNodeId = null
+  if (!moved || moved === payload.nodeId) return
+  if (!ownSourceId) return
+  const message = createLowcodePreviewMoveMessage({
+    sourceId: ownSourceId,
+    nodeId: moved,
+    targetParentId: payload.targetParentId,
+    beforeNodeId: payload.beforeNodeId,
+  })
+  channel?.postMessage(message)
+  if (isH5 && window.opener) window.opener.postMessage(message, window.location.origin)
+}
+
+function onRegionDrop(regionId: string): void {
+  const moved = draggedNodeId
+  draggedNodeId = null
+  if (!moved || !ownSourceId) return
+  const message = createLowcodePreviewMoveMessage({
+    sourceId: ownSourceId,
+    nodeId: moved,
+    targetParentId: regionId,
+    beforeNodeId: null,
+  })
+  channel?.postMessage(message)
+  if (isH5 && window.opener) window.opener.postMessage(message, window.location.origin)
+}
+
+function onShellResize(payload: { nodeId: string; width: string | null; height: string | null }): void {
+  if (!ownSourceId) return
+  const message = createLowcodePreviewResizeMessage({ sourceId: ownSourceId, ...payload })
+  channel?.postMessage(message)
+  if (isH5 && window.opener) window.opener.postMessage(message, window.location.origin)
+}
+
+/** 3.2 自由坐标：absolute 容器内拖拽 → 写 style.left/top（而非树序重排）。 */
+function onShellAbsoluteMove(payload: { nodeId: string; left: string | null; top: string | null }): void {
+  if (!ownSourceId) return
+  const message = createLowcodePreviewAbsoluteMoveMessage({ sourceId: ownSourceId, ...payload })
+  channel?.postMessage(message)
+  if (isH5 && window.opener) window.opener.postMessage(message, window.location.origin)
+}
+
+function onMessage(event: LowcodePreviewMessageEvent): void {
+  acceptMessage(event.data)
+  acceptSelection(event.data)
+}
 function onWindowMessage(event: MessageEvent<unknown>): void {
   if (window.opener && event.source !== window.opener) return
   acceptMessage(event.data)
+  acceptSelection(event.data)
 }
 function onAction(payload: { actionId: string }): void {
   actionMessage.value = `预览动作：${payload.actionId}`
@@ -118,6 +240,10 @@ body { background: var(--preview-page-bg, #f5f6fa); font-family: var(--preview-f
 .preview-status { margin-left: auto; color: color-mix(in srgb, currentColor 55%, transparent); font-size: 11px; }
 .preview-content { width: min(100%, 920px); margin: 0 auto; padding: 24px 20px 72px; }
 .preview-region { width: 100%; }
+.preview-node-shell { border-radius: 6px; }
+.preview-node-shell.is-editor-selected { outline: 2px dashed #6366f1; outline-offset: 3px; }
+@media (hover: hover) { .preview-node-shell { cursor: pointer; } .preview-node-shell:hover { outline: 2px dashed color-mix(in srgb, #6366f1 45%, transparent); outline-offset: 3px; } }
+.is-embedded .preview-content { width: 100%; max-width: none; padding: 14px 10px 48px; }
 .preview-empty { display: grid; min-height: 100vh; place-content: center; justify-items: center; gap: 10px; padding: 32px; text-align: center; }
 .preview-empty__mark { display: grid; width: 56px; height: 56px; place-items: center; border-radius: 18px; color: #fff; font-size: 26px; font-weight: 800; background: linear-gradient(135deg, #111827, #4f46e5); box-shadow: 0 14px 30px rgba(79, 70, 229, .24); }
 .preview-empty h1 { max-width: 520px; margin: 10px 0 0; font-size: 18px; }

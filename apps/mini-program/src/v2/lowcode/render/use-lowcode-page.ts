@@ -8,6 +8,8 @@
 import { computed, ref } from 'vue'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
 import { findDataSource } from '../../../../../../packages/api-contract/src/lowcode/data-source-registry'
+import type { LowcodeVisibleWhenCondition } from '../../../../../../packages/api-contract/src/lowcode/visible-when'
+import { isConditionMet } from '../../../../../../packages/api-contract/src/lowcode/visible-when'
 import { createActionRunner, type ActionPlatform, type ActionResult } from '../action/action-executor'
 import { createDataSourceFetcher, type DataSourceTransport } from '../data/data-source-fetcher'
 import { createRuntimePageStore, type RuntimeTransport } from '../runtime/runtime-page-store'
@@ -59,12 +61,20 @@ export function useLowcodePage(pageKey: string, deps: LowcodePageDeps) {
     return schema.regions.map((region) => ({
       id: region.id,
       layout: region.layout as BoundRegionView['layout'],
-      nodes: region.nodes.map((node) => {
-        const overlay = overlays.get(String(node.id))
-        if (!overlay) return { node }
-        const baseProps = (node.props && typeof node.props === 'object' ? node.props : {}) as Record<string, unknown>
-        return { node: { ...node, props: { ...baseProps, ...overlay } } }
-      }),
+      nodes: region.nodes
+        .map((node) => {
+          const overlay = overlays.get(String(node.id))
+          const baseProps = (node.props && typeof node.props === 'object' ? node.props : {}) as Record<string, unknown>
+          if (!overlay) return { node }
+          const merged = { ...node, props: { ...baseProps, ...overlay } }
+          // visibleWhen（条件显隐）：数据已注入时对合并 props 求值，不成立即从本次渲染剔除。
+          // fail-open 边界：数据未达（overlay 缺席 = 绑定失败/加载中/未绑定）一律保留——
+          // 数据故障不放大成内容缺失（求值语义见 visible-when.ts 模块注释）。
+          const condition = node.visibleWhen as LowcodeVisibleWhenCondition | null | undefined
+          if (!condition) return { node: merged }
+          return isConditionMet(condition, merged.props as Record<string, unknown>) ? { node: merged } : null
+        })
+        .filter((entry): entry is { node: LowcodeComponentNode } => entry !== null),
     }))
   }
 

@@ -6,7 +6,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { V2ApiError } from '../../services/api/client'
 
-const { taro, contentApi } = vi.hoisted(() => ({
+const { taro, contentApi, tradeApi } = vi.hoisted(() => ({
   taro: {
     getCurrentInstance: vi.fn(),
     getStorageSync: vi.fn(),
@@ -16,11 +16,27 @@ const { taro, contentApi } = vi.hoisted(() => ({
     navigateTo: vi.fn(),
     useReachBottom: vi.fn(),
   },
-  contentApi: { searchContents: vi.fn(), topicsPager: vi.fn() },
+  contentApi: { searchContents: vi.fn(), topicsPager: vi.fn(), getMediaDownloadUrl: vi.fn() },
+  tradeApi: { listListings: vi.fn() },
 }))
 
 vi.mock('@tarojs/taro', () => ({ default: taro, useReachBottom: taro.useReachBottom }))
 vi.mock('../../services/api/content', () => contentApi)
+vi.mock('../../services/api/trade', () => tradeApi)
+
+function goodsListing(id: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id,
+    seller: { authorId: 's-1', handle: '卖家甲', verification: 'VERIFIED' },
+    title: `闲置好物 ${id}`,
+    conditionLevel: 'GOOD',
+    priceAmountMinor: 2500,
+    currency: 'CNY',
+    state: 'ON_SALE',
+    createdAt: '2026-10-01T08:00:00Z',
+    ...overrides,
+  }
+}
 
 function result(id: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -238,6 +254,73 @@ describe('v2 内容搜索页', () => {
     expect(vm.items.map((item) => item.id)).toEqual(['c-1', 'c-dup', 'c-2'])
     expect(vm.hasMore).toBe(false)
     expect(wrapper.text()).toContain('没有更多结果了')
+    wrapper.unmount()
+  })
+})
+
+describe('v2 搜索页 · 闲置商品域（对标闲鱼全局搜索搜商品）', () => {
+  it('切到闲置域：keyword 走商品标题搜索契约，结果渲染封面/标题/卖家/价格，点击进商品视图', async () => {
+    tradeApi.listListings.mockResolvedValue({
+      items: [goodsListing('g-1', { mediaIds: ['mg-1'] })],
+      nextCursor: null,
+      hasMore: false,
+    })
+    contentApi.getMediaDownloadUrl.mockResolvedValue({ url: 'https://cdn.example.test/g-cover.jpg' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      query: string
+      scope: string
+      switchScope: (next: 'content' | 'goods') => void
+      handleSearch: () => Promise<void>
+      goodsCoverUrlOf: (listing: Record<string, unknown>) => string
+      goodsPriceOf: (listing: Record<string, unknown>) => string
+      openListing: (id: string) => void
+    }
+    vm.switchScope('goods')
+    vm.query = '台灯'
+    await vm.handleSearch()
+    await flushPromises()
+    await flushPromises()
+    expect(tradeApi.listListings).toHaveBeenCalledWith({ keyword: '台灯', limit: 20 })
+    expect(contentApi.searchContents).not.toHaveBeenCalled()
+    expect(vm.scope).toBe('goods')
+    expect(wrapper.text()).toContain('闲置好物 g-1')
+    expect(wrapper.text()).toContain('卖家甲')
+    expect(vm.goodsCoverUrlOf({ mediaIds: ['mg-1'] })).toBe('https://cdn.example.test/g-cover.jpg')
+    expect(vm.goodsPriceOf({ priceAmountMinor: 2500 })).toBe('25')
+
+    vm.openListing('g-1')
+    expect(taro.navigateTo).toHaveBeenCalledWith({
+      url: '/v2/pages-trade/secondhand-order/index?listingId=g-1',
+    })
+    wrapper.unmount()
+  })
+
+  it('商品域空结果与失败：空结果给"没有找到相关闲置"；接口失败如实错误态', async () => {
+    tradeApi.listListings.mockResolvedValue({ items: [], nextCursor: null, hasMore: false })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      query: string
+      scope: string
+      switchScope: (next: 'content' | 'goods') => void
+      handleSearch: () => Promise<void>
+      state: string
+    }
+    vm.switchScope('goods')
+    vm.query = '不存在的东西'
+    await vm.handleSearch()
+    await flushPromises()
+    expect(vm.state).toBe('empty')
+    expect(wrapper.text()).toContain('没有找到相关闲置')
+
+    tradeApi.listListings.mockRejectedValueOnce(new V2ApiError({
+      code: 'INTERNAL_ERROR', number: 10_004, httpStatus: 500, message: '网关异常',
+      traceId: 'trace-search-goods', retryable: false, details: {}, envelope: true,
+    }))
+    vm.query = '台灯'
+    await vm.handleSearch()
+    await flushPromises()
+    expect(vm.state).toBe('error')
     wrapper.unmount()
   })
 })

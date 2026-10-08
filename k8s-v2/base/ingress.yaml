@@ -1,4 +1,4 @@
-# V2 ingress：只暴露 /api/v2 与 /ws/v2 两个前缀，其余一律 404。
+# V2 ingress：只暴露 /api/v2 一个前缀（含实时通道 /api/v2/ws/chat），其余一律 404。
 # host / TLS secret / ingressClassName 由 overlay 覆盖。
 apiVersion: networking.k8s.io/v1
 kind: Ingress
@@ -36,7 +36,7 @@ spec:
                 name: feige-v2-backend
                 port:
                   name: http
-          - path: /ws/v2
+          - path: /api/v2/ws
             pathType: Prefix
             backend:
               service:

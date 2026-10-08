@@ -14,9 +14,14 @@
     </view>
 
     <view v-else class="v2-publish__panel">
-      <!-- Threads 式顶部操作条：取消 + 类型胶囊 + "发布"实心胶囊 -->
+      <!-- Threads 顶栏（2026-10-07 实测 composer 三段式）：取消 | 标题 | 占位；发布键在底部栏 -->
       <view class="v2-publish__topbar">
-        <text class="v2-publish__cancel" @tap="resetForAnother">取消</text>
+        <text class="v2-publish__cancel" @tap="cancelCompose">取消</text>
+        <text class="v2-publish__title">发帖</text>
+        <view class="v2-publish__topbar-spacer" />
+      </view>
+      <!-- 类型胶囊行：校园场景必要差异（Threads 无类型），标题下独立一行 -->
+      <view class="v2-publish__kinds-row">
         <view class="v2-publish__kinds">
           <text
             v-for="kind in KIND_OPTIONS"
@@ -26,17 +31,17 @@
             @tap="selectKind(kind.value)"
           >{{ kind.label }}</text>
         </view>
-        <button
-          class="v2-publish__post-btn"
-          :disabled="state === 'submitting' || !form.body.trim()"
-          @tap="handlePublish"
-        >{{ state === 'submitting' ? '发布中…' : '发布' }}</button>
       </view>
 
-      <!-- Threads 式作者行：头像 + 昵称 -->
+      <!-- Threads 作者行：头像 + 昵称 + 话题入口（实测"添加话题"在名字行右侧，主文字色文字钮） -->
       <view class="v2-publish__who">
         <view class="feige-avatar feige-avatar--md">{{ authorInitial }}</view>
         <text class="v2-publish__who-name">{{ nickname || '校园同学' }}{{ form.anonymous ? '（匿名）' : '' }}</text>
+        <text
+          v-if="topicOptions.length > 0"
+          class="v2-publish__who-topic feige-press"
+          @tap="scrollToTopics"
+        ># 话题</text>
       </view>
 
       <!--
@@ -108,29 +113,38 @@
 
       <feige-emoji-picker v-if="emojiOpen" @insert="(face) => (form.body += face)" @backspace="form.body = form.body.slice(0, -1)" />
 
-      <view class="v2-publish__toolbar">
-        <view
-          v-if="canAttachMedia && mediaItems.length < MAX_MEDIA_COUNT"
-          class="v2-publish__tool feige-press"
-          :class="{ 'v2-publish__tool--disabled': mediaUploading }"
-          @tap="choosePublishImages"
-        >
-          <view class="feige-i feige-i-image-gray v2-publish__tool-icon" />
-          <text class="v2-publish__tool-label">{{ mediaItems.length }}/{{ MAX_MEDIA_COUNT }}</text>
-        </view>
-        <view class="v2-publish__tool feige-press" @tap="emojiOpen = !emojiOpen">
-          <text class="v2-publish__emoji-toggle">😊</text>
-        </view>
-        <view class="v2-publish__tool feige-press" @tap="form.anonymous = !form.anonymous">
-          <view class="v2-publish__checkbox" :class="{ 'v2-publish__checkbox--on': form.anonymous }">
-            <view v-if="form.anonymous" class="feige-i feige-i-check-white v2-publish__checkbox-icon" />
+      <!-- Threads 式底部固定创作栏（2026-10-07 实测 composer）：左侧工具常驻，右侧发布胶囊（无正文置灰） -->
+      <view class="v2-publish__bottombar" :class="{ 'v2-publish__bottombar--h5nav': h5Runtime }">
+        <view class="v2-publish__toolbar">
+          <view
+            v-if="canAttachMedia && mediaItems.length < MAX_MEDIA_COUNT"
+            class="v2-publish__tool feige-press"
+            :class="{ 'v2-publish__tool--disabled': mediaUploading }"
+            @tap="choosePublishImages"
+          >
+            <view class="feige-i feige-i-image-gray v2-publish__tool-icon" />
+            <text class="v2-publish__tool-label">{{ mediaItems.length }}/{{ MAX_MEDIA_COUNT }}</text>
           </view>
-          <text class="v2-publish__tool-label">匿名发布</text>
+          <view class="v2-publish__tool feige-press" @tap="emojiOpen = !emojiOpen">
+            <view class="feige-i feige-i-smile-gray v2-publish__emoji-toggle" />
+          </view>
+          <view class="v2-publish__tool feige-press" @tap="form.anonymous = !form.anonymous">
+            <view class="v2-publish__checkbox" :class="{ 'v2-publish__checkbox--on': form.anonymous }">
+              <!-- CSS 勾（border 绘制）：消费 --feige-bg，深浅主题自动反色，不依赖固定色图标 -->
+              <view v-if="form.anonymous" class="v2-publish__checkbox-check" />
+            </view>
+            <text class="v2-publish__tool-label">匿名发布</text>
+          </view>
+          <view class="v2-publish__tool feige-press" @tap="scheduleOpen = true">
+            <view class="feige-i feige-i-clock-orange v2-publish__tool-icon" :class="{ 'v2-publish__tool-icon--on': scheduledAt !== null }" />
+            <text class="v2-publish__tool-label" :class="{ 'v2-publish__tool-label--on': scheduledAt !== null }">{{ scheduledAt === null ? '定时' : scheduledAtText }}</text>
+          </view>
         </view>
-        <view class="v2-publish__tool feige-press" @tap="scheduleOpen = true">
-          <view class="feige-i feige-i-clock-orange v2-publish__tool-icon" :class="{ 'v2-publish__tool-icon--on': scheduledAt !== null }" />
-          <text class="v2-publish__tool-label" :class="{ 'v2-publish__tool-label--on': scheduledAt !== null }">{{ scheduledAt === null ? '定时' : scheduledAtText }}</text>
-        </view>
+        <button
+          class="v2-publish__post-btn"
+          :disabled="state === 'submitting' || !form.body.trim()"
+          @tap="handlePublish"
+        >{{ state === 'submitting' ? '发布中…' : '发布' }}</button>
       </view>
 
       <!-- 串文续写提示（串文 v1）：路由参数带入串根时展示 -->
@@ -214,7 +228,7 @@ import { useFontScale } from '../../shared/theme'
  * 不保证跨进程存活），恢复草稿只还原文本。
  */
 import { computed, onMounted, ref, watch } from 'vue'
-import Taro from '@tarojs/taro'
+import Taro, { getCurrentPages } from '@tarojs/taro'
 import { createContent, listFollows, topicsPager, type TopicSummary } from '../../services/api/content'
 import { generateIdempotencyKey } from '../../services/api/client'
 import type { Content } from '../../services/api/content'
@@ -303,12 +317,13 @@ const mentionSuggest = computed(() => {
     .slice(0, MENTION_SUGGEST_LIMIT)
 })
 
-/** 取正文最后一个“@”到结尾的前缀（不含空白）；无“@”、已断词或超长返回 null。 */
+/** 取正文最后一个“@”到结尾的前缀（不含空白）；无“@”、已断词或超长返回 null。
+ *  刚打出“@”时 query 为空串也返回空串（Threads 口径：打 @ 即出联想列表，不必先输字母）。 */
 function mentionQueryOf(body: string): string | null {
   const atAt = body.lastIndexOf('@')
   if (atAt < 0) return null
   const query = body.slice(atAt + 1)
-  if (query.length === 0 || query.length > 20 || /\s/.test(query)) return null
+  if (query.length > 20 || /\s/.test(query)) return null
   return query
 }
 
@@ -359,6 +374,8 @@ let pendingPayloadSnapshot = ''
 
 /** 契约上限：ContentCreateRequest.mediaIds maxItems=9。 */
 const MAX_MEDIA_COUNT = 9
+/* H5 端全局底栏（61PX）避让标记：weapp 无全局底栏不启用 */
+const h5Runtime = process.env.TARO_ENV === 'h5'
 
 /** 单张待发布图片的本地状态：上传中 / 已上传（有真实 mediaId）/ 失败（可重试或移除）。 */
 type PublishMediaItem = {
@@ -671,6 +688,24 @@ function resetForAnother(): void {
   state.value = 'empty'
 }
 
+/** 取消 = 离开编辑器（Threads 口径）：有页面栈（weapp navigateTo 进入）则返回；
+ *  H5 底栏原地换页进入时栈里只有本页，切回 feed。 */
+function cancelCompose(): void {
+  resetForAnother()
+  if (getCurrentPages().length > 1) {
+    void Taro.navigateBack({ delta: 1 }).catch(() => undefined)
+    return
+  }
+  void Taro.switchTab({ url: '/v2/pages/feed/index' })
+}
+
+/** 作者行"话题"入口（Threads"添加话题"同位）：滚到话题选择区，无话题数据时不渲染入口。 */
+function scrollToTopics(): void {
+  if (topicOptions.value.length === 0) return
+  const result = Taro.pageScrollTo?.({ selector: '.v2-publish__topics', duration: 240 })
+  result?.catch?.(() => undefined)
+}
+
 defineExpose({
   state,
   errorText,
@@ -696,26 +731,37 @@ defineExpose({
   min-height: 100vh;
   background: var(--feige-bg);
   padding: 28rpx;
+  /* 底部留白 ≥ 固定创作栏高 + H5 全局底栏抬升量（61PX），滚到底不遮话题 chips */
+  padding-bottom: calc(250rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 
   &__ok-glyph { width: 52rpx; height: 52rpx; }
   &__retry { margin: 8rpx auto 0; width: 260rpx; }
   &__panel { display: flex; flex-direction: column; gap: 24rpx; }
-  /* ── Threads 式顶部操作条 ── */
-  &__topbar { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; margin-bottom: 24rpx; }
-  &__cancel { flex-shrink: 0; font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); }
+  /* ── Threads 顶栏三段式（2026-10-07 实测）：取消(17px 常规) | 标题(16px/700) | 占位 ── */
+  &__topbar { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; margin-bottom: 20rpx; }
+  &__cancel { flex-shrink: 0; font-size: calc(34rpx * var(--feige-font-scale, 1)); font-weight: 400; color: var(--feige-text); }
+  &__title { flex: 1; text-align: center; font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  /* 顶部右侧占位（发布键已按 Threads 口径移至底部栏）：与取消键等宽保持标题居中 */
+  &__topbar-spacer { flex-shrink: 0; width: 68rpx; height: 1rpx; }
+  /* 类型胶囊行：校园场景必要差异，标题下独立一行 */
+  &__kinds-row { display: flex; justify-content: center; margin-bottom: 4rpx; }
   &__post-btn {
     width: auto; flex-shrink: 0;
-    margin: 0; padding: 0 40rpx; height: 64rpx; line-height: 64rpx;
+    margin: 0; padding: 0 44rpx; height: 68rpx; line-height: 68rpx;
     background: var(--feige-text); color: var(--feige-bg);
     border: 0; border-radius: var(--feige-radius-full);
     font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 700;
     white-space: nowrap;
     &::after { border: 0; }
-    &[disabled] { opacity: 0.35; }
+    /* 禁用态不用整钮透明（暗色下浅底浅字一起淡没、"发布"二字不可见）：
+       换灰底、保持字色对比，可读但明显弱于可用态（Threads 禁用钮口径） */
+    &[disabled] { opacity: 1; background: var(--feige-text-tertiary); }
   }
   &__who { display: flex; align-items: center; gap: 16rpx; margin-bottom: 8rpx; }
-  &__who-name { font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__who-name { flex: 1; min-width: 0; font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* 作者行"话题"入口（Threads"添加话题"同位）：主文字色文字钮，无底色胶囊 */
+  &__who-topic { flex-shrink: 0; font-size: calc(30rpx * var(--feige-font-scale, 1)); color: var(--feige-text); font-weight: 400; padding: 4rpx 8rpx; }
   &__textarea {
     width: 100%; min-height: 420rpx; padding: 8rpx 0;
     background: transparent; border: 0;
@@ -757,11 +803,22 @@ defineExpose({
       &::placeholder { color: var(--feige-text-tertiary); }
     }
   }
-  /* ── Threads 式底部工具行 ── */
-  &__toolbar {
-    display: flex; align-items: center; gap: 40rpx;
-    padding: 20rpx 8rpx 0;
+  /* ── Threads 式底部固定创作栏（2026-10-07 实测 composer：工具常驻左下、发布键常驻右下）── */
+  &__bottombar {
+    position: fixed;
+    left: 0; right: 0; bottom: 0;
+    z-index: 20;
+    display: flex; align-items: center; gap: 24rpx;
+    background: var(--feige-bg);
     border-top: 1rpx solid var(--feige-border);
+    padding: 16rpx 28rpx calc(16rpx + env(safe-area-inset-bottom));
+    /* H5 全局底栏（61PX）避让：整条抬到其上方；weapp 不启用 */
+    &--h5nav { bottom: 61PX; }
+  }
+  &__toolbar {
+    flex: 1;
+    min-width: 0;
+    display: flex; align-items: center; gap: 36rpx;
   }
   &__topics {
     display: flex; flex-wrap: wrap; gap: 16rpx;
@@ -809,7 +866,7 @@ defineExpose({
   &__tool-icon--on { filter: none; }
   &__tool-label { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
   &__tool-label--on { color: var(--feige-gold); font-weight: 700; }
-  &__emoji-toggle { font-size: 42rpx; line-height: 1; }
+  &__emoji-toggle { width: 40rpx; height: 40rpx; }
   &__emoji-row {
     display: flex; flex-wrap: wrap; gap: 18rpx;
     padding: 18rpx 8rpx;
@@ -840,11 +897,11 @@ defineExpose({
     border: 0; border-radius: var(--feige-radius-full);
     font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700;
     &::after { border: 0; }
-    &[disabled] { opacity: 0.35; }
+    &[disabled] { opacity: 1; background: var(--feige-text-tertiary); }
   }
 
   &__kinds {
-    flex: 1 1 auto;
+    flex: 0 0 auto;
     display: flex; gap: 6rpx; padding: 6rpx;
     background: var(--feige-surface-muted); border-radius: var(--feige-radius-full);
   }
@@ -871,20 +928,6 @@ defineExpose({
     &::after { border: 0; }
     &[disabled] { opacity: 0.45; }
   }
-  &__input {
-    height: 88rpx; padding: 0 28rpx;
-    display: flex; align-items: center;
-    background: var(--feige-surface); border: 1rpx solid var(--feige-border);
-    border-radius: var(--feige-radius-md); font-size: calc(29rpx * var(--feige-font-scale, 1)); box-sizing: border-box;
-    color: var(--feige-text);
-    input { flex: 1; min-width: 0; height: 100%; background: transparent; border: 0; outline: none; padding: 0; font: inherit; }
-  }
-  &__textarea {
-    width: 100%; height: 380rpx; padding: 26rpx 28rpx;
-    background: var(--feige-surface); border: 1rpx solid var(--feige-border);
-    border-radius: var(--feige-radius-md); font-size: calc(29rpx * var(--feige-font-scale, 1)); box-sizing: border-box;
-    color: var(--feige-text); line-height: 1.65;
-  }
   &__row {
     display: flex; align-items: center; gap: 14rpx;
     font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text);
@@ -893,15 +936,20 @@ defineExpose({
     width: 40rpx; height: 40rpx; border-radius: 12rpx;
     border: 2rpx solid var(--feige-border-strong); background: var(--feige-surface);
     display: flex; align-items: center; justify-content: center;
-    &--on { background: var(--feige-primary-grad); border-color: transparent; }
+    &--on { background: var(--feige-text); border-color: transparent; }
   }
-  &__checkbox-icon { width: 24rpx; height: 24rpx; }
+  &__checkbox-check {
+    width: 20rpx; height: 12rpx;
+    border-left: 4rpx solid var(--feige-bg);
+    border-bottom: 4rpx solid var(--feige-bg);
+    transform: rotate(-45deg);
+    margin-top: -4rpx;
+  }
   &__hint { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__error { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
   &__primary {
-    height: 92rpx; line-height: 92rpx; background: var(--feige-primary-grad); color: #fff;
+    height: 92rpx; line-height: 92rpx; background: var(--feige-text); color: var(--feige-bg);
     border: 0; border-radius: var(--feige-radius-lg); font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 600;
-    box-shadow: var(--feige-shadow-primary);
     &::after { border: 0; }
     &:active { transform: scale(0.98); }
     &[disabled] { opacity: 0.45; }

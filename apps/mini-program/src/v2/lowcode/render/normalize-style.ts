@@ -52,6 +52,12 @@ export function normalizeLowcodeStyle(style: LowcodeStyle | undefined, theme: Lo
   if (width !== undefined) result.width = width
   const height = sizeToCss(style.height, theme, issues, 'style.height')
   if (height !== undefined) result.height = height
+  // 3.2 自由坐标：left/top 相对最近 absolute 容器左上角；出现即注入绝对定位（数字按 rpx 约定换算）
+  const left = sizeToCss(style.left, theme, issues, 'style.left')
+  if (left !== undefined) result.left = left
+  const top = sizeToCss(style.top, theme, issues, 'style.top')
+  if (top !== undefined) result.top = top
+  if (left !== undefined || top !== undefined) result.position = 'absolute'
   if (style.padding !== undefined) result.padding = lengthToCss(style.padding)
   if (style.margin !== undefined) result.margin = lengthToCss(style.margin)
 

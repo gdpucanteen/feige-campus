@@ -134,15 +134,21 @@ onMounted(() => {
   &__value { font-size: calc(36rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__meta { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__input {
-    height: 88rpx; padding: 0 28rpx;
+    height: 88rpx; padding: 0 28rpx; box-sizing: border-box;
+    display: flex; align-items: center;
     background: var(--feige-surface-muted);
     border: 2rpx solid transparent; border-radius: var(--feige-radius-md);
-    font-size: calc(28rpx * var(--feige-font-scale, 1)); box-sizing: border-box; color: var(--feige-text);
+    font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text);
+    input {
+      flex: 1; min-width: 0; height: 100%; padding: 0; margin: 0;
+      background: transparent; border: 0; outline: none;
+      font: inherit; color: var(--feige-text);
+      &::placeholder { color: var(--feige-text-tertiary); }
+    }
   }
   &__primary {
-    height: 88rpx; line-height: 88rpx; background: var(--feige-primary-grad); color: #fff;
+    height: 88rpx; line-height: 88rpx; background: var(--feige-text); color: var(--feige-bg);
     border: 0; border-radius: var(--feige-radius-md); font-size: calc(29rpx * var(--feige-font-scale, 1)); font-weight: 600;
-    box-shadow: 0 8rpx 20rpx rgba(79, 70, 229, 0.24);
     &::after { border: 0; }
     &:active { transform: scale(0.98); }
     &[disabled] { opacity: 0.45; }

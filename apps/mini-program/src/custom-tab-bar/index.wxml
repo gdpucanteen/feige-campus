@@ -1,0 +1,14 @@
+<view class="tabbar {{theme === 'dark' ? 'tabbar--dark' : ''}}">
+  <view
+    wx:for="{{items}}"
+    wx:key="key"
+    class="tabbar__item {{item.raised ? 'tabbar__item--raised' : ''}}"
+    data-key="{{item.key}}"
+    data-path="{{item.path}}"
+    bindtap="onTap"
+  >
+    <view class="tabbar__icon" style="{{item.iconStyle}}"></view>
+    <view wx:if="{{item.label}}" class="tabbar__label {{active === item.key ? 'tabbar__label--on' : ''}}">{{item.label}}</view>
+    <view wx:if="{{item.key === 'notifications' && notifDot}}" class="tabbar__dot"></view>
+  </view>
+</view>

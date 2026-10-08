@@ -200,10 +200,18 @@ async function loadMoreItems(): Promise<void> {
   }
 }
 
-/** 条目跳转：收藏夹条目当前只有内容类（favorite_item 只登记 CONTENT），直接进详情页。 */
+/**
+ * 条目跳转：CONTENT 进内容详情；LISTING 进二手交易页的商品视图（?listingId= 直达）。
+ * COURSE 等其他类型暂无消费出口，保持点击无动作（不假装跳转）。
+ */
 function openItem(item: FavoriteItem): void {
-  if (item.targetType !== 'CONTENT') return
-  void Taro.navigateTo?.({ url: `/v2/pages/content-detail/index?id=${item.targetId}` })
+  if (item.targetType === 'CONTENT') {
+    void Taro.navigateTo?.({ url: `/v2/pages/content-detail/index?id=${item.targetId}` })
+    return
+  }
+  if (item.targetType === 'LISTING') {
+    void Taro.navigateTo?.({ url: `/v2/pages-trade/secondhand-order/index?listingId=${item.targetId}` })
+  }
 }
 
 /**
@@ -356,7 +364,7 @@ onMounted(() => {
   }
   &__create-btn {
     width: 220rpx; height: 80rpx; line-height: 80rpx; padding: 0;
-    background: var(--feige-primary-grad); color: #fff;
+    background: var(--feige-text); color: var(--feige-bg);
     border: 0; border-radius: var(--feige-radius-md); font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600;
     &::after { border: 0; }
     &[disabled] { opacity: 0.45; }

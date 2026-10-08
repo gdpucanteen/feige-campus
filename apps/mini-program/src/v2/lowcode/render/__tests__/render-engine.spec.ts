@@ -68,6 +68,18 @@ describe('normalizeLowcodeStyle', () => {
       opacity: '0.8', overflow: 'hidden', 'font-weight': 'bold', 'text-align': 'center', 'border-radius': '16rpx',
     })
   })
+
+  it('3.2 自由坐标：left/top 归一并自动注入 position:absolute（仅 left 也注入）', () => {
+    const both = normalizeLowcodeStyle({ left: '120px', top: 88 } as never, undefined)
+    expect(both.style).toMatchObject({ left: '120px', top: '88rpx', position: 'absolute' })
+    expect(both.issues).toEqual([])
+
+    const onlyLeft = normalizeLowcodeStyle({ left: 24 } as never, undefined)
+    expect(onlyLeft.style).toMatchObject({ left: '24rpx', position: 'absolute' })
+
+    const none = normalizeLowcodeStyle({ width: 100 } as never, undefined)
+    expect(none.style.position).toBeUndefined()
+  })
 })
 
 describe('computeNodeView', () => {

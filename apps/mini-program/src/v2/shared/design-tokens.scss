@@ -46,6 +46,9 @@ page {
   --feige-info-bg: #f0f9ff;
   --feige-gold: #d97706;
 
+  /* 未读蓝（Threads/IG 未读点与未读徽标口径，深浅色同值；2026-10-08 实测 threads.com） */
+  --feige-unread: #0095f6;
+
   /* 正文字号缩放：settings 五档（0.9/1/1.1/1.2/1.3），全部 font-size 以 calc 消费；
      weapp 由 page-meta page-style 注入页面级覆盖，H5 由 theme.ts 写 documentElement */
   --feige-font-scale: 1;
@@ -98,6 +101,9 @@ page {
   --feige-info-bg: rgba(2, 132, 199, 0.16);
   --feige-gold: #fbbf24;
 
+  /* 未读蓝：深色同值（Threads 深色未读点不变色） */
+  --feige-unread: #0095f6;
+
   --feige-shadow-soft: 0 1rpx 2rpx rgba(0, 0, 0, 0.4);
   --feige-shadow-hover: 0 4rpx 12rpx rgba(0, 0, 0, 0.5);
   --feige-shadow-primary: 0 4rpx 16rpx rgba(0, 0, 0, 0.5);
@@ -145,12 +151,9 @@ page {
 
 /* ─── 基础组件类（全局生效，页面可叠加私有布局） ─── */
 
-/* 卡片 */
+/* 卡片：Threads 口径拍平——页面底色直出，无描边/圆角/阴影（分区靠留白与发丝线） */
 .feige-card {
   background: var(--feige-surface);
-  border: 1rpx solid var(--feige-border);
-  border-radius: var(--feige-radius-lg);
-  box-shadow: var(--feige-shadow-soft);
   box-sizing: border-box;
 }
 
@@ -175,34 +178,31 @@ page {
   font-size: calc(23rpx * var(--feige-font-scale, 1));
 }
 
-/* 主按钮：品牌渐变 + 光晕 */
+/* 主按钮：Threads 单色口径——反色实心（浅色黑底白字 / 深色白底黑字），零渐变零光晕 */
 .feige-button {
   margin: 0;
   border: 0;
   border-radius: var(--feige-radius-full);
-  background: var(--feige-primary-grad);
-  color: #ffffff;
+  background: var(--feige-text);
+  color: var(--feige-bg);
   font-size: calc(27rpx * var(--feige-font-scale, 1));
   font-weight: 600;
   padding: 0 40rpx;
   height: 80rpx;
   line-height: 80rpx;
-  box-shadow: var(--feige-shadow-primary);
   transition: transform 120ms ease, opacity 120ms ease;
 }
 .feige-button::after { border: 0; }
 .feige-button:active { transform: scale(0.97); opacity: 0.92; }
-.feige-button[disabled] { opacity: 0.45; color: #ffffff; }
+.feige-button[disabled] { opacity: 0.35; color: var(--feige-bg); }
 
 .feige-button--soft {
-  background: var(--feige-primary-soft);
-  color: var(--feige-primary);
-  box-shadow: none;
+  background: var(--feige-surface-muted);
+  color: var(--feige-text-secondary);
 }
 .feige-button--plain {
   background: var(--feige-surface-muted);
   color: var(--feige-text-secondary);
-  box-shadow: none;
 }
 .feige-button--ghost {
   background: transparent;
@@ -225,7 +225,7 @@ page {
 .feige-button--lg { height: 92rpx; line-height: 92rpx; font-size: calc(30rpx * var(--feige-font-scale, 1)); }
 .feige-button--block { display: block; width: 100%; }
 
-/* 胶囊小按钮（关注/私信/编辑等行内动作） */
+/* 胶囊小按钮（关注/私信/编辑等行内动作）：反色实心（Threads 同款） */
 .feige-pill {
   margin: 0;
   padding: 0 26rpx;
@@ -233,22 +233,19 @@ page {
   line-height: 58rpx;
   border: 0;
   border-radius: var(--feige-radius-full);
-  background: var(--feige-primary-grad);
-  color: #ffffff;
+  background: var(--feige-text);
+  color: var(--feige-bg);
   font-size: calc(24rpx * var(--feige-font-scale, 1));
   font-weight: 600;
-  box-shadow: 0 4rpx 12rpx rgba(79, 70, 229, 0.22);
 }
 .feige-pill::after { border: 0; }
 .feige-pill--on {
-  background: var(--feige-primary-soft);
-  color: var(--feige-primary);
-  box-shadow: none;
+  background: var(--feige-surface-muted);
+  color: var(--feige-text-secondary);
 }
 .feige-pill--plain {
   background: var(--feige-surface-muted);
   color: var(--feige-text-secondary);
-  box-shadow: none;
 }
 .feige-pill--danger {
   background: var(--feige-surface);
@@ -275,17 +272,17 @@ page {
 .feige-tag--red { color: var(--feige-danger); background: var(--feige-danger-bg); }
 .feige-tag--gold { color: var(--feige-gold); background: rgba(217, 119, 6, 0.12); }
 
-/* 头像（字母占位）：品牌渐变 + 白字 */
+/* 头像（字母占位）：Threads 单色口径——中性灰底 + 次要文字色，无渐变无投影；
+   通知页多头像堆叠用行内色覆盖保持稳定色板（同一操作者永远同色） */
 .feige-avatar {
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
   border-radius: 50%;
-  background: var(--feige-avatar-grad);
-  color: #ffffff;
+  background: var(--feige-surface-muted);
+  color: var(--feige-text-secondary);
   font-weight: 700;
-  box-shadow: 0 4rpx 12rpx rgba(99, 102, 241, 0.25);
 }
 .feige-avatar--sm { width: 56rpx; height: 56rpx; font-size: calc(22rpx * var(--feige-font-scale, 1)); }
 .feige-avatar--md { width: 72rpx; height: 72rpx; font-size: calc(27rpx * var(--feige-font-scale, 1)); }
@@ -305,6 +302,8 @@ page {
   text-align: center;
   box-sizing: border-box;
 }
+/* 消息/通知未读徽标：Threads/IG 未读蓝（IM 未读口径；红色徽标保留给交易/告警类） */
+.feige-badge--unread { background: var(--feige-unread); }
 
 /* 表单控件 */
 .feige-input {
@@ -337,7 +336,7 @@ page {
   font-weight: 600;
 }
 
-/* 下划线式页签 */
+/* 下划线式页签：Threads 口径——选中指示为主文字色下划线（非品牌色） */
 .feige-tabs {
   display: flex;
   gap: 40rpx;
@@ -347,12 +346,12 @@ page {
   color: var(--feige-text-tertiary);
   font-size: calc(28rpx * var(--feige-font-scale, 1));
   font-weight: 600;
-  border-bottom: 6rpx solid transparent;
+  border-bottom: 4rpx solid transparent;
   transition: color 120ms ease, border-color 120ms ease;
 }
 .feige-tab--active {
   color: var(--feige-text);
-  border-bottom-color: var(--feige-primary);
+  border-bottom-color: var(--feige-text);
 }
 
 /* 分段选择器（胶囊组） */
@@ -374,16 +373,13 @@ page {
 }
 .feige-segmented__item--active {
   background: var(--feige-surface);
-  color: var(--feige-primary);
+  color: var(--feige-text);
   box-shadow: 0 2rpx 8rpx rgba(16, 24, 40, 0.08);
 }
 
-/* 单元格列表（设置/菜单类页面） */
+/* 单元格列表（设置/菜单类页面）：Threads 口径通栏 + 发丝线，无卡片容器 */
 .feige-cells {
   background: var(--feige-surface);
-  border: 1rpx solid var(--feige-border);
-  border-radius: var(--feige-radius-lg);
-  box-shadow: var(--feige-shadow-soft);
   overflow: hidden;
 }
 .feige-cell {
@@ -458,7 +454,7 @@ page {
   height: 52rpx;
   border-radius: 50%;
   border: 5rpx solid var(--feige-border-strong);
-  border-top-color: var(--feige-primary);
+  border-top-color: var(--feige-text);
   animation: feige-spin 0.8s linear infinite;
 }
 @keyframes feige-spin {

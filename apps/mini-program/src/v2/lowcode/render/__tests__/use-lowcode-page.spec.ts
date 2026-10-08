@@ -89,6 +89,63 @@ describe('useLowcodePage', () => {
     expect((listNode.node.props as Record<string, unknown>).items).toBeUndefined()
   })
 
+  it('条件显隐：visibleWhen 不成立剔除节点；数据未达 fail-open 保留（2026-10-08 自定义闭环）', async () => {
+    const schema = {
+      schemaVersion: '3.0',
+      pageKey: 'home',
+      target: ['h5', 'mini-program'],
+      pageMeta: { title: 'x', route: { h5: '/home', miniProgram: '/v2/pages/lowcode/index' } },
+      regions: [{
+        id: 'r1',
+        nodes: [
+          {
+            id: 'n-visibility', componentType: 'data-list', componentVersion: '1.0.0',
+            props: { itemLayout: 'plain', showDivider: true },
+            // 字段路径限于组件绑定面（data-list 仅 props.items）：映射把数据源 state 标量投到
+            // props.items，条件 eq 做"状态门"——只有 OPEN 状态才显示该列表
+            visibleWhen: { fieldPath: 'items', operator: 'eq', value: 'OPEN' },
+          },
+          { id: 'n-plain', componentType: 'text', componentVersion: '1.0.0', props: { content: 'always' } },
+        ],
+      }],
+      dataBindings: [{
+        sourceId: 'ds-activity-list', targetNodeId: 'n-visibility',
+        fieldMapping: [{ from: 'state', to: 'props.items' }],
+      }],
+      compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'] },
+      fallback: { mode: 'page-safe-fallback', message: 'x' },
+    }
+    let dataPayload: unknown = { items: [{ state: 'CLOSED' }] }
+    const runtime = {
+      getRuntimePage: async (pageKey: string) => ({
+        pageKey, releaseId: 'rel_vis_1', revision: 1,
+        schema: JSON.stringify(schema), publishedAt: '2026-09-30T00:00:00Z',
+      }),
+    }
+    const page = useLowcodePage('home', buildDeps({
+      runtime,
+      dataGet: async () => dataPayload,
+    }))
+
+    // 场景一：绑定数据投出 items='CLOSED'，eq OPEN 不成立 → 条件节点剔除，无条件节点保留
+    await page.refresh()
+    let ids = page.regions.value[0].nodes.map((n) => n.node.id)
+    expect(ids).toContain('n-plain')
+    expect(ids).not.toContain('n-visibility')
+
+    // 场景二：数据未达（取数失败，无 overlay）→ fail-open：条件节点保留，不把数据故障放大成内容缺失
+    dataPayload = { items: [{ state: 'OPEN' }] }
+    const failing = useLowcodePage('home', buildDeps({
+      runtime,
+      dataGet: async () => { throw new Error('network down') },
+    }))
+    await failing.refresh()
+    ids = failing.regions.value[0].nodes.map((n) => n.node.id)
+    expect(ids).toContain('n-visibility')
+    expect(ids).toContain('n-plain')
+    expect(failing.dataErrors.value.length).toBeGreaterThan(0)
+  })
+
   it('详情上下文：routeContext.activityId 进入取数路径；缺失则数据错误可见', async () => {
     const dataGet = vi.fn(async (_path?: string, _query?: Record<string, string | number | undefined>) => ({ id: 'act-123', title: 'x', endsAt: '2026-10-01T18:00:00+08:00' }))
     const page = useLowcodePage('activity-detail', buildDeps({
