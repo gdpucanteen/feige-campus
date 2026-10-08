@@ -133,3 +133,4 @@ mp2.log
 .qa-tmp/
 audit-evidence/.*.txt
 audit-evidence/.*.json
+audit-evidence/**/step-3-login.json
