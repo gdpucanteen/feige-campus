@@ -1,8 +1,8 @@
 <template>
   <el-container class="layout-container">
-    <!-- 毛玻璃侧边栏 -->
+    <!-- 毛玻璃侧边栏：分组菜单（menu.ts 是唯一事实源） -->
     <el-aside
-      :width="isCollapse ? '72px' : '240px'"
+      :width="isCollapse ? '72px' : '248px'"
       class="layout-sider"
     >
       <div class="sider-logo">
@@ -21,51 +21,53 @@
           >{{ t('admin.appName') }}</span>
         </transition>
       </div>
-      <el-scrollbar>
+      <el-scrollbar class="sider-scrollbar">
         <el-menu
+          ref="menuRef"
           :default-active="activeMenu"
+          :default-openeds="defaultOpeneds"
           :collapse="isCollapse"
           :collapse-transition="false"
           router
           class="sider-menu"
         >
-          <template
-            v-for="route in menuRoutes"
-            :key="route.path"
+          <!-- 一级直达项（运营概况） -->
+          <el-menu-item
+            v-for="leaf in MENU_ROOT_ITEMS"
+            :key="leaf.path"
+            :index="leaf.path"
+            class="sider-menu__root-item"
           >
-            <!-- 单层菜单 -->
+            <el-icon><component :is="iconOf(leaf.icon)" /></el-icon>
+            <span>{{ menuLabel(leaf.i18nKey, leaf.title) }}</span>
+          </el-menu-item>
+          <!-- 业务模块分组 -->
+          <el-sub-menu
+            v-for="group in MENU_GROUPS"
+            :key="group.key"
+            :index="group.key"
+          >
+            <template #title>
+              <el-icon><component :is="iconOf(group.icon)" /></el-icon>
+              <span>{{ menuLabel(group.i18nKey, group.title) }}</span>
+            </template>
             <el-menu-item
-              v-if="route.children?.length === 1 && !route.meta?.title"
-              :index="(route.path === '/' ? '' : route.path) + '/' + route.children[0].path"
+              v-for="child in group.children"
+              :key="child.path"
+              :index="child.path"
             >
-              <el-icon><component :is="route.children[0].meta?.icon" /></el-icon>
-              <span>{{ route.children[0].meta?.i18nKey ? t(route.children[0].meta.i18nKey) : route.children[0].meta?.title }}</span>
+              <el-icon><component :is="iconOf(child.icon)" /></el-icon>
+              <span>{{ menuLabel(child.i18nKey, child.title) }}</span>
             </el-menu-item>
-            <!-- 多层菜单 -->
-            <el-sub-menu
-              v-else-if="route.children?.length"
-              :index="route.path"
-            >
-              <template #title>
-                <el-icon><component :is="route.meta?.icon" /></el-icon>
-                <span>{{ route.meta?.i18nKey ? t(route.meta.i18nKey) : route.meta?.title }}</span>
-              </template>
-              <template
-                v-for="child in route.children"
-                :key="child.path"
-              >
-                <el-menu-item
-                  v-if="!child.meta?.hidden"
-                  :index="route.path + '/' + child.path"
-                >
-                  <el-icon><component :is="child.meta?.icon" /></el-icon>
-                  <span>{{ child.meta?.i18nKey ? t(child.meta.i18nKey) : child.meta?.title }}</span>
-                </el-menu-item>
-              </template>
-            </el-sub-menu>
-          </template>
+          </el-sub-menu>
         </el-menu>
       </el-scrollbar>
+      <div
+        v-show="!isCollapse"
+        class="sider-footer"
+      >
+        <span>{{ t('admin.adminPanel') }}</span>
+      </div>
     </el-aside>
 
     <!-- 主区域 -->
@@ -82,7 +84,7 @@
               <Expand v-else />
             </el-icon>
           </button>
-          <span class="header-title">{{ t('admin.adminPanel') }}</span>
+          <span class="header-title">{{ headerTitle }}</span>
         </div>
         <div class="header-right">
           <!-- 暗色/亮色模式切换：auto → dark → light 循环 -->
@@ -96,7 +98,10 @@
               <Moon v-else />
             </el-icon>
           </button>
-          <LanguageSwitcher variant="dropdown" />
+          <LanguageSwitcher
+            variant="dropdown"
+            @change="onLocaleChange"
+          />
           <el-dropdown @command="handleCommand">
             <div class="user-info">
               <div class="user-avatar">
@@ -152,17 +157,28 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch, type Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { HomeFilled, Fold, Expand, ArrowDown, User, SwitchButton, Sunny, Moon } from '@element-plus/icons-vue'
-import { routes } from '@/router'
+import {
+  HomeFilled, Fold, Expand, ArrowDown, User, SwitchButton, Sunny, Moon,
+  Odometer, ChatDotRound, CircleCheck, Warning, Collection, Grid, Setting,
+  Van, List, ShoppingCart, Stamp, Money, Star, UserFilled, Medal,
+  OfficeBuilding, Iphone, MagicStick, Upload, Notification, Calendar,
+  Reading, Headset, Service, Cpu, TrendCharts, DataAnalysis, Tickets,
+  Lock, Key, Wallet, Avatar,
+} from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { useAppStore } from '@/stores'
 import { LanguageSwitcher } from '@feige/ui'
+// 静态导入 changeLocale：与 main.ts 装的是同一个 i18n 实例。LanguageSwitcher 内部走
+// 动态 import，dev 下依赖重优化后可能解析到第二个实例——那里切了、这里没切，
+// 症状就是"语言切换器显示已切换、页面文案纹丝不动"。@change 在布局侧兜底同实例切换。
+import { changeLocale, type AppLocale } from '@feige/i18n'
 import { createSessionTokenStore, V2_SESSION_PATH } from '@/v2/api/session'
 import { logout, me } from '@/v2/api/auth'
 import { describeActionFailure } from '@/v2/views/shared/errors'
+import { MENU_ROOT_ITEMS, MENU_GROUPS, groupKeyOf } from './menu'
 
 const { t } = useI18n()
 
@@ -178,15 +194,53 @@ watch(() => route.path, () => {
   mainRef.value?.$el?.scrollTo?.({ top: 0 })
 })
 
-// V2-only: 菜单直接来自路由表，不再做前端角色复判（授权由服务端 401/403 裁决）。
-const menuRoutes = computed(() => {
-  return routes
-    .filter(r => !r.meta?.hidden && r.path !== '/login')
-    // 如果父路由的所有子路由都被过滤掉，隐藏整个父菜单
-    .filter(r => !r.children || r.children.length > 0)
-})
+// 图标按名查表：菜单配置里存的是名字，渲染必须用真实组件。
+// 之前用 <component :is="字符串"> 依赖全局注册，图标从未被注册过，侧边栏一直是空的——
+// 这里显式 import 后既修了渲染，也让 tree-shaking 保留用到的这些图标。
+const ICON_MAP: Record<string, Component> = {
+  HomeFilled, Odometer, ChatDotRound, CircleCheck, Warning, Collection, Grid,
+  Setting, Van, List, ShoppingCart, Stamp, Money, Star, UserFilled, User,
+  Medal, OfficeBuilding, Iphone, MagicStick, Upload, Notification, Calendar,
+  Reading, Headset, Service, Cpu, TrendCharts, DataAnalysis, Tickets, Lock,
+  Key, Wallet, Avatar,
+}
+
+function iconOf(name: string): Component {
+  return ICON_MAP[name] ?? Odometer
+}
+
+/** 语言切换：走主应用同一 i18n 实例（见 changeLocale 导入处注释）。 */
+function onLocaleChange(locale: string | number): void {
+  void changeLocale(locale as AppLocale)
+}
+
+/**
+ * 菜单文案：优先 i18nKey，键缺译（t 返回键名本身）时回退中文 title。
+ * 菜单的历史决定是中文 title 直出（router/index.ts 顶部注释）；接 i18n 后
+ * 测试环境的恒等 t() 也自然落到 title，不会把键名裸奔到界面上。
+ */
+function menuLabel(i18nKey: string | undefined, title: string): string {
+  if (!i18nKey) return title
+  const label = t(i18nKey)
+  return label === i18nKey ? title : label
+}
 
 const activeMenu = computed(() => route.path)
+
+/** 分组默认全部展开：运营后台要一眼看到全部入口，收起是管理员的选择而不是初始状态。 */
+const defaultOpeneds: string[] = MENU_GROUPS.map(group => group.key)
+
+/** 导航后确保目标分组展开（管理员手动收起又从别处跳进该组时兜底）。 */
+const menuRef = ref<{ open: (index: string) => void }>()
+watch(() => route.path, (path) => {
+  const key = groupKeyOf(path)
+  if (key) menuRef.value?.open(key)
+})
+
+const headerTitle = computed(() => {
+  const current = route.meta?.title
+  return current ? `${t('admin.adminPanel')} · ${current}` : t('admin.adminPanel')
+})
 
 const v2Tokens = createSessionTokenStore()
 const signingOut = ref(false)
@@ -293,6 +347,10 @@ onMounted(async () => {
   letter-spacing: -0.3px;
 }
 
+.sider-scrollbar {
+  flex: 1;
+}
+
 /* 菜单 */
 .sider-menu {
   border-right: none;
@@ -308,21 +366,21 @@ onMounted(async () => {
   border-radius: var(--feige-radius-lg);
 }
 
-:deep(.el-menu-item) {
+.sider-menu :deep(.el-menu-item) {
   margin: 2px 0;
   border-radius: var(--feige-radius-md);
-  height: 42px;
-  line-height: 42px;
+  height: 40px;
+  line-height: 40px;
   color: var(--feige-text-regular);
   transition: all var(--feige-duration-fast) var(--feige-ease-default);
 }
 
-:deep(.el-menu-item:hover) {
+.sider-menu :deep(.el-menu-item:hover) {
   background: var(--feige-primary-8);
   color: var(--feige-primary);
 }
 
-:deep(.el-menu-item.is-active) {
+.sider-menu :deep(.el-menu-item.is-active) {
   background: var(--feige-primary-15);
   color: var(--feige-primary);
   font-weight: 600;
@@ -330,23 +388,50 @@ onMounted(async () => {
   border-radius: var(--feige-radius-md);
 }
 
-:deep(.el-sub-menu__title) {
+/* 一级直达项（运营概况）：略强一档的字重，与分组项区分 */
+.sider-menu :deep(.sider-menu__root-item) {
+  font-weight: 600;
+  margin-bottom: var(--feige-space-2);
+}
+
+.sider-menu :deep(.el-sub-menu__title) {
   margin: 2px 0;
   border-radius: var(--feige-radius-md);
-  height: 42px;
-  line-height: 42px;
-  color: var(--feige-text-regular);
+  height: 40px;
+  line-height: 40px;
+  color: var(--feige-text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
   transition: all var(--feige-duration-fast) var(--feige-ease-default);
 }
 
-:deep(.el-sub-menu__title:hover) {
+.sider-menu :deep(.el-sub-menu__title:hover) {
   background: var(--feige-primary-8);
   color: var(--feige-primary);
 }
 
-:deep(.el-sub-menu .el-menu-item) {
+.sider-menu :deep(.el-sub-menu.is-active > .el-sub-menu__title) {
+  color: var(--feige-primary);
+}
+
+.sider-menu :deep(.el-sub-menu .el-menu-item) {
   padding-left: 52px !important;
   min-width: auto;
+  font-size: 13px;
+  height: 38px;
+  line-height: 38px;
+}
+
+/* 侧边栏底部标识 */
+.sider-footer {
+  flex-shrink: 0;
+  padding: var(--feige-space-3) var(--feige-space-4);
+  border-top: 1px solid var(--feige-glass-border-subtle);
+  font-size: 12px;
+  color: var(--feige-text-secondary);
+  text-align: center;
+  letter-spacing: 0.3px;
 }
 
 /* ─── 毛玻璃头部 ──────────────────────────────────── */
@@ -398,25 +483,6 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   gap: var(--feige-space-3);
-}
-
-.header-icon-btn {
-  width: 36px;
-  height: 36px;
-  border: none;
-  background: transparent;
-  border-radius: var(--feige-radius-md);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  color: var(--feige-text-secondary);
-  transition: all var(--feige-duration-fast) var(--feige-ease-default);
-}
-
-.header-icon-btn:hover {
-  background: var(--feige-primary-8);
-  color: var(--feige-primary);
 }
 
 /* 用户头像区域 */
@@ -473,6 +539,10 @@ html.dark .sider-logo {
   border-bottom: 1px solid rgba(255, 255, 255, 0.04);
 }
 
+html.dark .sider-footer {
+  border-top: 1px solid rgba(255, 255, 255, 0.04);
+}
+
 html.dark .logo-text {
   background: linear-gradient(135deg, #f0f1f3 0%, #d0d5dd 100%);
   -webkit-background-clip: text;
@@ -480,26 +550,30 @@ html.dark .logo-text {
   background-clip: text;
 }
 
-html.dark :deep(.el-menu-item) {
+html.dark .sider-menu :deep(.el-menu-item) {
   color: #a1a9b8;
 }
 
-html.dark :deep(.el-menu-item:hover) {
+html.dark .sider-menu :deep(.el-menu-item:hover) {
   background: rgba(var(--feige-primary-rgb), 0.12);
   color: var(--feige-primary-lighter);
 }
 
-html.dark :deep(.el-menu-item.is-active) {
+html.dark .sider-menu :deep(.el-menu-item.is-active) {
   background: rgba(var(--feige-primary-rgb), 0.18);
   color: var(--feige-primary-lighter);
 }
 
-html.dark :deep(.el-sub-menu__title) {
-  color: #a1a9b8;
+html.dark .sider-menu :deep(.el-sub-menu__title) {
+  color: #8b95a5;
 }
 
-html.dark :deep(.el-sub-menu__title:hover) {
+html.dark .sider-menu :deep(.el-sub-menu__title:hover) {
   background: rgba(var(--feige-primary-rgb), 0.12);
+  color: var(--feige-primary-lighter);
+}
+
+html.dark .sider-menu :deep(.el-sub-menu.is-active > .el-sub-menu__title) {
   color: var(--feige-primary-lighter);
 }
 
@@ -508,13 +582,11 @@ html.dark .header-title {
   color: #f0f1f3;
 }
 
-html.dark .collapse-btn,
-html.dark .header-icon-btn {
+html.dark .collapse-btn {
   color: #8b95a5;
 }
 
-html.dark .collapse-btn:hover,
-html.dark .header-icon-btn:hover {
+html.dark .collapse-btn:hover {
   background: rgba(var(--feige-primary-rgb), 0.12);
   color: var(--feige-primary-lighter);
 }

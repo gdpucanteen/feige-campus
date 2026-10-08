@@ -539,7 +539,14 @@ export const AUDIT_FILTER_STATE_DOMAIN: readonly AdminSchemas['AdminAuditFilterS
  *（契约改值 ⇒ `check:ts` 红）＋用户页的 option 整排相等断言。
  */
 export const VERIFICATION_STATUS_DOMAIN: readonly AdminSchemas['VerificationStatus'][] = [
-  'UNVERIFIED', 'PENDING', 'VERIFIED', 'REJECTED', 'EXPIRED', 'REVOKED',
+    'UNVERIFIED', 'PENDING', 'VERIFIED', 'REJECTED', 'EXPIRED', 'REVOKED',
+]
+
+/** 骑手生命周期派生态（契约 AdminRiderState；骑手列表下拉与状态标签的定义域抄本）。 */
+export const RIDER_STATE_DOMAIN: readonly AdminSchemas['AdminRiderState'][] = [
+    'PENDING',
+    'ACTIVE',
+    'SUSPENDED',
 ]
 
 /* ------------------------------------------------------------------ 跑腿工作台（V4 第二批） */

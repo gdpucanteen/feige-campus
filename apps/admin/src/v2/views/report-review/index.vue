@@ -92,6 +92,11 @@
           <el-tag size="small" type="warning">{{ targetComment.state }}</el-tag>
         </p>
         <p class="v2-report-review__target-body">{{ targetComment.body }}</p>
+        <!-- 评论配图（V64）：与正文同抽屉复核，点开大图；签名失败的图如实缺席 -->
+        <div v-if="targetCommentMedia.length" class="v2-report-review__media">
+          <el-image v-for="item in targetCommentMedia" :key="item.mediaId" :src="item.url" fit="cover" lazy
+                    :preview-src-list="[item.url]" hide-on-click-modal class="v2-report-review__media-item" />
+        </div>
         <p class="v2-report-review__dialog-fact">
           {{ t('admin.v2.reportReview.targetContent') }}
           <el-button link type="primary" @click="openContent(targetComment.contentId)">{{ targetComment.contentId }}</el-button>
@@ -125,7 +130,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
-import { decideReport, getAdminComment, getAdminContent, listAdminReports } from '../../api/admin'
+import { decideReport, getAdminComment, getAdminContent, getAdminMediaDownloadUrl, listAdminReports } from '../../api/admin'
 import {
   formatRfc3339,
   maskedOrDash,
@@ -195,6 +200,8 @@ const targetLoading = ref(false)
 const targetError = ref('')
 const targetComment = ref<AdminCommentDetail | null>(null)
 const targetContent = ref<AdminContentDetail | null>(null)
+/** 评论配图的签名预览（V64）：逐张走管理端媒体预览端点（仅 APPROVED 可签，失败的图如实缺席）。 */
+const targetCommentMedia = ref<Array<{ mediaId: string; url: string }>>([])
 
 /** 目标预览（B1.5 盲裁收口）：COMMENT 走 /admin/comments/{id}，CONTENT 复用 /admin/contents/{id}。 */
 async function openTarget(row: ReportRow): Promise<void> {
@@ -204,11 +211,13 @@ async function openTarget(row: ReportRow): Promise<void> {
   targetError.value = ''
   targetComment.value = null
   targetContent.value = null
+  targetCommentMedia.value = []
   try {
     if (row.targetType === 'CONTENT') {
       targetContent.value = await getAdminContent(row.targetId, { skipCache: true })
     } else {
       targetComment.value = await getAdminComment(row.targetId, { skipCache: true })
+      targetCommentMedia.value = await loadCommentMedia(targetComment.value)
     }
   } catch (cause) {
     targetError.value = describeActionFailure(cause)
@@ -217,10 +226,20 @@ async function openTarget(row: ReportRow): Promise<void> {
   }
 }
 
+/** 配图签名逐张拉取：单张失败不拖垮整组（未过审图签不出 = 如实不可见）。 */
+async function loadCommentMedia(detail: AdminCommentDetail): Promise<Array<{ mediaId: string; url: string }>> {
+  const ids = detail.mediaIds ?? []
+  const settled = await Promise.allSettled(
+    ids.map(async (mediaId) => ({ mediaId, url: (await getAdminMediaDownloadUrl(mediaId, { skipCache: true })).url })),
+  )
+  return settled.flatMap((entry) => (entry.status === 'fulfilled' ? [entry.value] : []))
+}
+
 /** 从评论预览跳到承载内容的复核（正文+图片同抽屉）。 */
 async function openContent(contentId: string): Promise<void> {
   targetComment.value = null
   targetContent.value = null
+  targetCommentMedia.value = []
   targetLoading.value = true
   try {
     targetContent.value = await getAdminContent(contentId, { skipCache: true })
@@ -232,7 +251,7 @@ async function openContent(contentId: string): Promise<void> {
 }
 
 const dialogTitle = computed(() =>
-  `${activeOutcome.value === 'REJECTED' ? t('admin.v2.reportReview.reject') : t('admin.v2.reportReview.uphold')}（V2）`)
+  `${activeOutcome.value === 'REJECTED' ? t('admin.v2.reportReview.reject') : t('admin.v2.reportReview.uphold')}`)
 
 function openDecision(row: ReportRow, outcome: DecisionOutcome): void {
   activeRow.value = row

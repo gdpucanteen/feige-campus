@@ -270,7 +270,7 @@ const ACTION_LABEL: Record<UserAction, string> = {
   REVOKE_MODERATOR: '回收版主',
 }
 
-const dialogTitle = computed(() => `${activeAction.value ? ACTION_LABEL[activeAction.value] : ''}（V2）`)
+const dialogTitle = computed(() => `${activeAction.value ? ACTION_LABEL[activeAction.value] : ''}`)
 const activeNotice = computed(() => {
   const action = activeAction.value
   if (!action) return ''

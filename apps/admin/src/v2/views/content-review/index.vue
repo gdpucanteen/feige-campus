@@ -287,7 +287,7 @@ const activeRow = ref<ContentRow | null>(null)
 const activeAction = ref<ContentAction | null>(null)
 const reason = ref('')
 
-const dialogTitle = computed(() => `${activeAction.value ? ACTION_LABEL[activeAction.value] : ''}（V2）`)
+const dialogTitle = computed(() => `${activeAction.value ? ACTION_LABEL[activeAction.value] : ''}`)
 
 function openAction(row: ContentRow, action: ContentAction): void {
   if (!actionsFor(row).includes(action)) {

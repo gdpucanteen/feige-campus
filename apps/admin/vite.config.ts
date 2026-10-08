@@ -41,10 +41,28 @@ export default defineConfig({
         target: process.env.V2_ADMIN_PROXY_TARGET ?? 'http://localhost:8082',
         changeOrigin: true,
       },
-      // 低代码编辑器画布/预览宿主页（V3）由小程序 H5 dev server 提供（Taro 默认 10086）：
+      // 低代码编辑器画布/预览宿主页（V3）由小程序 H5 预览服务器提供（默认 10086，
+      // apps/mini-program/scripts/preview-server.mjs，伺服 build:h5 产物）：
       // 不代理时 dev 下画布 iframe/预览弹窗拿到的是 vite 的 404；staging 由 nginx 同域路由。
+      // 目标钉 127.0.0.1：localhost 在 Node 侧可能解析成 ::1，预览服务器单栈监听时
+      // 会出现"curl 通、代理 502"的随机断链。
       '/editor-preview-v3': {
-        target: process.env.V2_LOWCODE_PREVIEW_TARGET ?? 'http://localhost:10086',
+        target: process.env.V2_LOWCODE_PREVIEW_TARGET ?? 'http://127.0.0.1:10086',
+        changeOrigin: true,
+      },
+      // 画布文档同源后，Taro H5 产物的静态资源路径（js/css/static，见 config/index.ts 的
+      // contenthash 产物名）也要跟着同源，否则 iframe 里入口 HTML 拿到了、bundle 全 404，
+      // 画布只剩一个空手机壳。admin dev 自己不占这三个顶层路径。
+      '/js': {
+        target: process.env.V2_LOWCODE_PREVIEW_TARGET ?? 'http://127.0.0.1:10086',
+        changeOrigin: true,
+      },
+      '/css': {
+        target: process.env.V2_LOWCODE_PREVIEW_TARGET ?? 'http://127.0.0.1:10086',
+        changeOrigin: true,
+      },
+      '/static': {
+        target: process.env.V2_LOWCODE_PREVIEW_TARGET ?? 'http://127.0.0.1:10086',
         changeOrigin: true,
       },
     },

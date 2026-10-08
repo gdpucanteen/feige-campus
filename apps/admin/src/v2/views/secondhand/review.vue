@@ -3,7 +3,7 @@
     <el-card>
       <template #header>
         <div class="v2-sh-review__bar">
-          <span class="v2-sh-review__title">二手商品审核（V2）</span>
+          <span class="v2-sh-review__title">二手商品审核</span>
           <div>
             <el-radio-group v-model="stateFilter" :disabled="busy" @change="reload">
               <el-radio-button value="REVIEWING">待审核</el-radio-button>

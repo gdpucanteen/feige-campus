@@ -3,7 +3,7 @@
     <el-card>
       <template #header>
         <div class="v2-errand__bar">
-          <span class="v2-errand__title">跑腿工作台（V2）</span>
+          <span class="v2-errand__title">跑腿工作台</span>
           <el-radio-group v-model="activeTab">
             <el-radio-button value="orders">订单</el-radio-button>
             <el-radio-button value="rescue">救援队列</el-radio-button>

@@ -3,7 +3,7 @@
     <el-card>
       <template #header>
         <div class="v2-errand-config__bar">
-          <span class="v2-errand-config__title">跑腿履约配置中心（V2）</span>
+          <span class="v2-errand-config__title">跑腿履约配置中心</span>
           <el-button :disabled="busy" @click="reload">刷新</el-button>
         </div>
       </template>

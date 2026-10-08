@@ -134,9 +134,9 @@ const targetVersion = ref('')
 const reason = ref('')
 
 const dialogTitle = computed(() => {
-  if (activeAction.value === 'ROLLBACK') return '回滚页面版本（V2）'
-  if (activeAction.value === 'OFFLINE') return '下线页面（V2）'
-  return '发布页面版本（V2）'
+  if (activeAction.value === 'ROLLBACK') return '回滚页面版本'
+  if (activeAction.value === 'OFFLINE') return '下线页面'
+  return '发布页面版本'
 })
 const targetLabel = computed(() => {
   if (activeAction.value === 'ROLLBACK') return '回滚到的修订号（必填）'

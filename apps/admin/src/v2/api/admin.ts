@@ -36,6 +36,11 @@ export const ADMIN_PATHS = {
   pages: '/api/v2/admin/pages',
   pageDrafts: '/api/v2/admin/pages/drafts',
   pageDraft: (pageId: string) => `/api/v2/admin/pages/${pageId}/drafts`,
+  pageRevisions: (pageId: string) => `/api/v2/admin/pages/${pageId}/revisions`,
+  pageRevision: (pageId: string, revision: number) => `/api/v2/admin/pages/${pageId}/revisions/${revision}`,
+  adminMedia: '/api/v2/admin/media',
+  adminMediaDownloadUrl: (mediaId: string) => `/api/v2/admin/media/${mediaId}/download-url`,
+  adminMediaAuditUrl: (mediaId: string) => `/api/v2/admin/media/${mediaId}/audit-url`,
   activities: '/api/v2/admin/activities',
   courses: '/api/v2/admin/courses',
   ratings: '/api/v2/admin/ratings',
@@ -66,6 +71,7 @@ export const ADMIN_PATHS = {
   errandReceiptReset: (orderId: string) => `/api/v2/admin/errand/orders/${orderId}/receipt-code/reset`,
   errandContact: (orderId: string) => `/api/v2/admin/errand/orders/${orderId}/contact`,
   errandRescueQueue: '/api/v2/admin/errand/rescue-queue',
+  adminRiders: '/api/v2/admin/errand/riders',
   media: '/api/v2/media',
   mediaDownloadUrl: (id: string) => `/api/v2/media/${id}/download-url`,
   aiConversations: '/api/v2/ai/conversations',
@@ -200,6 +206,11 @@ export function lookupSecondhandUserByPhone(phone: string, reason: string,
 }
 export type SecondhandListingReviewRequest = Schemas['SecondhandListingReviewRequest']
 
+/** 骑手列表（GET /admin/errand/riders）：本校全部骑手档案行，keyset 游标（account_id 稳定序）。 */
+export function listAdminRiders(query: ListQuery<'adminListRiders'> = {}): Promise<CursorPage<Schemas['AdminRiderRow']>> {
+  return apiClient.page<Schemas['AdminRiderRow']>(ADMIN_PATHS.adminRiders, query as QueryParams)
+}
+
 /** 商品审核队列（GET /admin/secondhand/listings，state 默认 REVIEWING）。 */
 export function listSecondhandReviewQueue(query: ListQuery<'adminListSecondhandListings'> = {},
                                          options?: RequestOptions): Promise<CursorPage<Schemas['SecondhandListing']>> {
@@ -298,6 +309,31 @@ export function createPageDraft(body: Schemas['PageDraftCreateRequest'], options
 
 export function getPageDraft(pageId: string, options?: RequestOptions): Promise<Schemas['PageDraft']> {
   return apiClient.get<Schemas['PageDraft']>(ADMIN_PATHS.pageDraft(pageId), undefined, options)
+}
+
+export function listPageRevisions(pageId: string, options?: RequestOptions): Promise<Schemas['AdminPageRevisionSummary'][]> {
+  return apiClient.get<Schemas['AdminPageRevisionSummary'][]>(ADMIN_PATHS.pageRevisions(pageId), undefined, options)
+}
+
+export function getPageRevision(pageId: string, revision: number, options?: RequestOptions): Promise<Schemas['PageDraft']> {
+  return apiClient.get<Schemas['PageDraft']>(ADMIN_PATHS.pageRevision(pageId, revision), undefined, options)
+}
+
+export function listAdminMedia(query: { cursor?: string; limit?: number } = {}, options?: RequestOptions): Promise<Schemas['AdminMediaSummaryList']> {
+  return apiClient.get<Schemas['AdminMediaSummaryList']>(ADMIN_PATHS.adminMedia, query as QueryParams, options)
+}
+
+/** 管理端素材预览签名地址：仅 APPROVED 且未隔离未删除的本租户媒体可签（学生端属主语义不变）。 */
+export function getAdminMediaDownloadUrl(mediaId: string, options?: RequestOptions): Promise<Schemas['MediaDownloadUrl']> {
+  return apiClient.get<Schemas['MediaDownloadUrl']>(ADMIN_PATHS.adminMediaDownloadUrl(mediaId), undefined, options)
+}
+
+/**
+ * 管理端审核预览签名地址：不限 APPROVED——待审/已拒/隔离的本租户媒体在审核语境下可看
+ * （产品 2026-10-08 拍板）；每次签发由服务端写 media.audit-preview 审计（拒绝也留痕）。
+ */
+export function getAdminMediaAuditUrl(mediaId: string, options?: RequestOptions): Promise<Schemas['AdminMediaAuditUrl']> {
+  return apiClient.get<Schemas['AdminMediaAuditUrl']>(ADMIN_PATHS.adminMediaAuditUrl(mediaId), undefined, options)
 }
 
 export function appendPageDraft(pageId: string, body: Schemas['PageDraftAppendRequest'], options?: RequestOptions): Promise<Schemas['PageDraft']> {

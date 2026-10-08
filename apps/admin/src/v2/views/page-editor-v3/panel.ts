@@ -57,6 +57,18 @@ export function componentPanelGroups(targets: readonly LowcodeTarget[] = ['h5', 
   }))
 }
 
+export interface PropFieldItemPropertyDescriptor {
+  key: string
+  type: 'string' | 'number' | 'boolean'
+  required: boolean
+  minLength?: number
+  maxLength?: number
+  minimum?: number
+  maximum?: number
+  enumValues?: Array<string | number>
+  description?: string
+}
+
 export interface PropFieldDescriptor {
   key: string
   type: 'string' | 'number' | 'boolean' | 'array' | 'object'
@@ -66,6 +78,34 @@ export interface PropFieldDescriptor {
   minimum?: number
   maximum?: number
   enumValues?: Array<string | number>
+  /** manifest propsSchema 注记的运营描述，属性面板悬浮提示透出。 */
+  description?: string
+  /** 数组字段的结构化编辑描述：itemSchema 为含标量属性的扁平对象时给出；否则走 JSON 编辑。 */
+  itemProperties?: PropFieldItemPropertyDescriptor[]
+  itemMaxItems?: number
+}
+
+const SCALAR_ITEM_TYPES: readonly string[] = ['string', 'number', 'boolean']
+
+function itemPropertiesFromSchema(itemsSchema: LowcodeJsonSchemaNode): PropFieldItemPropertyDescriptor[] | undefined {
+  if (itemsSchema.type !== 'object' || !itemsSchema.properties) return undefined
+  const required = new Set(itemsSchema.required ?? [])
+  const props: PropFieldItemPropertyDescriptor[] = []
+  for (const [key, child] of Object.entries(itemsSchema.properties)) {
+    if (!SCALAR_ITEM_TYPES.includes(child.type ?? '')) return undefined
+    props.push({
+      key,
+      type: (child.type ?? 'string') as PropFieldItemPropertyDescriptor['type'],
+      required: required.has(key),
+      minLength: child.minLength,
+      maxLength: child.maxLength,
+      minimum: child.minimum,
+      maximum: child.maximum,
+      enumValues: child.enum ? [...child.enum] : undefined,
+      description: child.description,
+    })
+  }
+  return props.length > 0 ? props : undefined
 }
 
 function descriptorFromSchema(key: string, schema: LowcodeJsonSchemaNode, required: boolean): PropFieldDescriptor {
@@ -78,6 +118,11 @@ function descriptorFromSchema(key: string, schema: LowcodeJsonSchemaNode, requir
     minimum: schema.minimum,
     maximum: schema.maximum,
     enumValues: schema.enum ? [...schema.enum] : undefined,
+    description: schema.description,
+    itemProperties: schema.type === 'array' && schema.items
+      ? itemPropertiesFromSchema(schema.items)
+      : undefined,
+    itemMaxItems: schema.type === 'array' ? schema.maxItems : undefined,
   }
 }
 

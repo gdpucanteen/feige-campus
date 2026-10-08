@@ -310,6 +310,7 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
 
     // 目标数组：区域 → region.nodes；容器节点 → 该容器的 nodes
     let targetArray: LowcodeComponentNode[] | null = null
+    let targetIsContainer = false
     for (const region of page.value.regions) {
       if (region.id === targetId) {
         targetArray = region.nodes
@@ -318,10 +319,21 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
       const slot = findNodeSlot(region.nodes, targetId)
       if (slot && Array.isArray(slot.node.nodes)) {
         targetArray = slot.node.nodes
+        targetIsContainer = true
         break
       }
     }
     if (!targetArray) return false
+
+    // 容器不能移入自身或自身子树：commit 内源被移除后目标不可达，会造成节点丢失
+    if (targetIsContainer) {
+      if (targetId === nodeId) return false
+      const inSubtree = (root: LowcodeComponentNode): boolean =>
+        (Array.isArray(root.nodes) ? root.nodes : []).some(
+          (child) => String(child.id) === targetId || inSubtree(child),
+        )
+      if (inSubtree(source.node)) return false
+    }
 
     const sameArray = source.parentArray === targetArray
     if (sameArray) {
@@ -390,6 +402,71 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
         return
       }
     }, `${nodeId}:props:${key}`)
+  }
+
+  /** visibleWhen 的 operator 白名单（与契约 LowcodeCondition 枚举同源）。 */
+  const VISIBLE_WHEN_OPERATORS: readonly string[] = ['eq', 'ne', 'exists', 'not_exists']
+  /** fieldPath 形态与契约 FIELD_PATH pattern 同源（受限字段路径，`.` 分层）。 */
+  const VISIBLE_WHEN_FIELD_RE = /^[a-zA-Z0-9_][a-zA-Z0-9_.]{0,63}$/
+
+  /**
+   * 条件显隐（visibleWhen）编辑：condition=null 清除条件，恢复无条件常显。
+   * 白名单守卫：operator 枚举、eq/ne 必带标量 value、fieldPath 受限形态——
+   * 非法入参直接拒绝（不改文档），与 Schema 校验器的 LowcodeCondition 判定同口径。
+   */
+  function updateNodeVisibleWhen(
+    nodeId: string,
+    condition: { fieldPath: string; operator: string; value?: string | number | boolean } | null,
+  ): { ok: boolean; message: string } {
+    const located = locateNode(nodeId)
+    if (!located) return { ok: false, message: '目标节点不存在' }
+    if (condition === null) {
+      if (located.node.visibleWhen === undefined || located.node.visibleWhen === null) return { ok: true, message: '条件未变化' }
+      commit((draft) => {
+        for (const region of draft.regions) {
+          const slot = findNodeSlot(region.nodes, nodeId)
+          if (!slot) continue
+          slot.array[slot.index] = { ...slot.node, visibleWhen: null }
+          return
+        }
+      }, `${nodeId}:visibleWhen:clear`)
+      return { ok: true, message: '已清除显示条件' }
+    }
+    const fieldPath = String(condition.fieldPath ?? '').trim()
+    const operator = String(condition.operator ?? '')
+    if (!VISIBLE_WHEN_FIELD_RE.test(fieldPath)) {
+      return { ok: false, message: '字段路径必须是受限形态（字母/数字开头，`.` 分层）' }
+    }
+    if (!VISIBLE_WHEN_OPERATORS.includes(operator)) {
+      return { ok: false, message: `operator 只允许 ${VISIBLE_WHEN_OPERATORS.join('/')}` }
+    }
+    if ((operator === 'eq' || operator === 'ne') && condition.value === undefined) {
+      return { ok: false, message: 'eq/ne 必须提供比较值' }
+    }
+    if ((operator === 'exists' || operator === 'not_exists') && condition.value !== undefined) {
+      return { ok: false, message: 'exists/not_exists 不允许携带比较值' }
+    }
+    const next = {
+      fieldPath,
+      operator: operator as 'eq' | 'ne' | 'exists' | 'not_exists',
+      ...(condition.value !== undefined ? { value: condition.value } : {}),
+    }
+    const current = located.node.visibleWhen
+    if (current && typeof current === 'object'
+      && (current as { fieldPath?: unknown }).fieldPath === next.fieldPath
+      && (current as { operator?: unknown }).operator === next.operator
+      && sameJsonValue((current as { value?: unknown }).value, next.value)) {
+      return { ok: true, message: '条件未变化' }
+    }
+    commit((draft) => {
+      for (const region of draft.regions) {
+        const slot = findNodeSlot(region.nodes, nodeId)
+        if (!slot) continue
+        slot.array[slot.index] = { ...slot.node, visibleWhen: next }
+        return
+      }
+    }, `${nodeId}:visibleWhen`)
+    return { ok: true, message: '显示条件已更新' }
   }
 
   function updateNodeStyle(nodeId: string, key: string, value: unknown): void {
@@ -704,6 +781,7 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
     moveNodeTo,
     updateNodeProps,
     updateNodeStyle,
+    updateNodeVisibleWhen,
     updatePageMeta,
     updatePageKey,
     pageActions,

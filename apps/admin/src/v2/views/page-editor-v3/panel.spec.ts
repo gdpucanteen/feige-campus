@@ -21,7 +21,7 @@ describe('componentPanelGroups', () => {
     const groups = componentPanelGroups()
     expect(groups.map((g) => g.category)).toEqual(['basic', 'layout', 'data', 'business'])
     const counts = Object.fromEntries(groups.map((g) => [g.category, g.items.length]))
-    expect(counts).toEqual({ basic: 9, layout: 7, data: 6, business: 8 })
+    expect(counts).toEqual({ basic: 8, layout: 8, data: 6, business: 8 })
     const business = groups.find((g) => g.category === 'business')!
     expect(business.items.every((i) => i.orchestration === 'controlled')).toBe(true)
   })
@@ -54,7 +54,29 @@ describe('propFieldDescriptors / defaultPropsFor', () => {
     expect(defaultPropsFor(manifestOf('divider'))).toEqual({})
   })
 
-  it('样式白名单派生：icon 只有 color/margin/opacity', () => {
-    expect(styleFieldKeys(manifestOf('icon')).sort()).toEqual(['color', 'margin', 'opacity'])
+  it('样式白名单派生：icon = 视觉四项 + left/top（自由定位是全组件通用能力）', () => {
+    expect(styleFieldKeys(manifestOf('icon')).sort()).toEqual(['color', 'left', 'margin', 'opacity', 'top'])
+  })
+
+  it('字段描述透出：manifest 注记的 description 进入描述符（属性面板悬浮提示）', () => {
+    const fields = propFieldDescriptors(manifestOf('text'))
+    expect(fields.find((f) => f.key === 'content')?.description).toContain('2000')
+    expect(fields.find((f) => f.key === 'ellipsis')?.description).toBeTruthy()
+  })
+
+  it('数组字段结构化描述：扁平标量 itemSchema 透出 itemProperties，looseObj 回退 JSON', () => {
+    const tabsItems = propFieldDescriptors(manifestOf('tabs')).find((f) => f.key === 'items')
+    expect(tabsItems?.description).toBeTruthy()
+    expect(tabsItems?.itemProperties?.map((p) => p.key).sort()).toEqual(['key', 'label'])
+    // obj(properties, maxProperties) 的条目 schema 不带 required 列表，约束走 minLength
+    expect(tabsItems?.itemProperties?.every((p) => !p.required)).toBe(true)
+    expect(tabsItems?.itemProperties?.every((p) => p.minLength === 1)).toBe(true)
+    expect(tabsItems?.itemMaxItems).toBe(6)
+    // 条目级描述也透出（结构化编辑器 cell 悬浮提示）
+    expect(tabsItems?.itemProperties?.find((p) => p.key === 'label')?.description).toBeTruthy()
+
+    const dataListItems = propFieldDescriptors(manifestOf('data-list')).find((f) => f.key === 'items')
+    expect(dataListItems?.itemProperties).toBeUndefined()
+    expect(dataListItems?.description).toBeTruthy()
   })
 })

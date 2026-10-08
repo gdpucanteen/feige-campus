@@ -3,7 +3,7 @@
     <el-card>
       <template #header>
         <div class="v2-sh-settings__bar">
-          <span class="v2-sh-settings__title">二手闲置全局设置（V2）</span>
+          <span class="v2-sh-settings__title">二手闲置全局设置</span>
           <div>
             <el-tag class="v2-sh-settings__version">当前版本 v{{ version }}</el-tag>
             <el-button :disabled="busy" @click="reload">刷新</el-button>
