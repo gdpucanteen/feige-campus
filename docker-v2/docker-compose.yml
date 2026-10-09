@@ -454,24 +454,38 @@ services:
       RSA_PRIVATE_KEY: ${RSA_PRIVATE_KEY:?必须配置 RSA_PRIVATE_KEY}
       SCHOOL_ENCRYPT_AES_KEY: ${SCHOOL_ENCRYPT_AES_KEY:?必须配置 SCHOOL_ENCRYPT_AES_KEY}
       # ---- 支付渠道与回调 ----
+      # 键名权威 = application.yml 的 feige.v2.payment.wechat.*（V2MoneyConfiguration.V2WechatPayProperties）。
+      # @ConfigurationProperties 默认忽略未知键 ⇒ 写错一个名字不报错，只静默拿到 null/false。
+      # V1 遗留的 WECHAT_CERT_PATH / WECHAT_PRIVATE_KEY_PATH 正是这一类：V2 只吃内联 PEM/base64，
+      # 不给容器挂密钥文件，所以那两行已从这里删掉——留着等于让人以为填了证书路径就配好了。
+      WECHAT_PAY_ENABLED: ${WECHAT_PAY_ENABLED:-false}
       WECHAT_APP_ID: ${WECHAT_APP_ID:-}
-      WECHAT_APP_SECRET: ${WECHAT_APP_SECRET:-}
       WECHAT_MCH_ID: ${WECHAT_MCH_ID:-}
       WECHAT_API_V3_KEY: ${WECHAT_API_V3_KEY:-}
       WECHAT_MCH_SERIAL_NO: ${WECHAT_MCH_SERIAL_NO:-}
-      WECHAT_CERT_PATH: ${WECHAT_CERT_PATH:-}
-      WECHAT_PRIVATE_KEY_PATH: ${WECHAT_PRIVATE_KEY_PATH:-}
+      WECHAT_MERCHANT_PRIVATE_KEY_PEM: ${WECHAT_MERCHANT_PRIVATE_KEY_PEM:-}
+      WECHAT_PLATFORM_CERT_PEM: ${WECHAT_PLATFORM_CERT_PEM:-}
       # ---- 小程序无感登陆渠道（V56）----
       # 与支付侧 WECHAT_APP_ID/SECRET 是两套键，分开轮换；留空 = 微信登陆 503 fail-closed
       # （只关微信那条路，H5 账密登录不受影响）。default-school-id 是无感建号的落点学校。
       FEIGE_V2_IDENTITY_WECHAT_APP_ID: ${FEIGE_V2_IDENTITY_WECHAT_APP_ID:-}
       FEIGE_V2_IDENTITY_WECHAT_APP_SECRET: ${FEIGE_V2_IDENTITY_WECHAT_APP_SECRET:-}
       FEIGE_V2_IDENTITY_WECHAT_DEFAULT_SCHOOL_ID: ${FEIGE_V2_IDENTITY_WECHAT_DEFAULT_SCHOOL_ID:-1}
+      # ---- 部署侧词表 ⇄ 后端读的词表 ----
+      # verify-deploy.ps1 与 k8s configmap 断言的是 PAYMENT_CALLBACK_* / TIANQUE_MERCHANT_KEY 这套名字，
+      # 而 application.yml 读的是 WECHAT_NOTIFY_URL / TIANQUE_MCH_KEY。两侧词表原本没有接线：
+      # 照部署清单把 PAYMENT_CALLBACK_* 全填上、verify-deploy 也能过，后端仍读到空串，
+      # 两个 *_PAY_ENABLED 更是根本没人往下传（走 yml 默认 false）。这里做显式映射，一处填值。
       PAYMENT_CALLBACK_URL: ${PAYMENT_CALLBACK_URL:-}
       PAYMENT_CALLBACK_REFUND_URL: ${PAYMENT_CALLBACK_REFUND_URL:-}
       PAYMENT_CALLBACK_TRANSFER_URL: ${PAYMENT_CALLBACK_TRANSFER_URL:-}
       PAYMENT_CALLBACK_IP_WHITELIST: ${PAYMENT_CALLBACK_IP_WHITELIST:-}
+      WECHAT_NOTIFY_URL: ${PAYMENT_CALLBACK_URL:-}
+      WECHAT_REFUND_NOTIFY_URL: ${PAYMENT_CALLBACK_REFUND_URL:-}
       TIANQUE_MERCHANT_KEY: ${TIANQUE_MERCHANT_KEY:-}
+      TIANQUE_PAY_ENABLED: ${TIANQUE_PAY_ENABLED:-false}
+      TIANQUE_MCH_ID: ${TIANQUE_MCH_ID:-}
+      TIANQUE_MCH_KEY: ${TIANQUE_MERCHANT_KEY:-}
       # ---- 边缘与身份 ----
       TRUSTED_PROXY_PREFIXES: ${TRUSTED_PROXY_PREFIXES:?必须配置 TRUSTED_PROXY_PREFIXES（nginx 之后的网段，否则限流按代理 IP 计数）}
       WORKER_ID: ${WORKER_ID:-}
