@@ -28,8 +28,13 @@ import tools.jackson.databind.json.JsonMapper;
  * 取不到就 429 + {@code Retry-After} + 标准 envelope（{@code RATE_LIMITED}，retryable=true）。
  *
  * <p>位置在认证之后（注册序在 {@code springSecurityFilterChain} 之后）：
- * 登录态请求按 actorId 计桶，匿名请求按客户端 IP 计桶——Tomcat 的 RemoteIpValve 已按
- * {@code server.tomcat.remoteip-header} 把 {@code getRemoteAddr()} 还原成可信代理背后的客户端地址。
+ * 登录态请求按 actorId 计桶，匿名请求按客户端 IP 计桶。匿名那一档取的是 {@code getRemoteAddr()}，
+ * 而它的值由 {@code server.forward-headers-strategy: framework} 注册的 {@code ForwardedHeaderFilter}
+ * 按 {@code X-Forwarded-For} 最左项改写而来——该类没有可信代理白名单，头可不可信只取决于边缘有没有覆写它
+ * （缺口与补法见 docs/operations/V2-OPERATIONS.md 第 6 节、第 7 节）。
+ * 别在这里写 {@code server.tomcat.remoteip.*}：那是 {@code native} 策略下的键，本进程没走那条路，
+ * 而在 {@code framework} 下补 {@code remoteip.remote-ip-header} 只会让 Tomcat 另装一个 RemoteIpValve，
+ * 同一份 XFF 被改两轮。
  * 桶 key 一律经 HMAC 摘要（{@code principalHasher}），IP/账号明文不进桶表与日志。
  *
  * <p>失败语义是刻意分档的：

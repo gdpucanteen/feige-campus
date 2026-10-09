@@ -42,7 +42,6 @@ V2 只有两套 Spring profile：`dev`（本地/测试，允许放宽 TLS、开 
 | `TZ` | 是 | ConfigMap | `Asia/Shanghai`，与 DB `default-time-zone='+08:00'` 一致 |
 | `JAVA_OPTS` | 否 | ConfigMap | 需与容器 memory limit 匹配（堆 ≤ limit 的 60%） |
 | `LOG_LEVEL` | 是 | ConfigMap | prod `info`；debug 仍受 PII 禁则约束（OBSERVABILITY.md 2.1） |
-| `SPRINGDOC_ENABLED` | 是 | ConfigMap | prod 必须 `false`（契约由 OpenAPI 导出物提供，不靠线上文档端点） |
 
 ### 3.2 数据库（V2 独立库）
 
@@ -99,7 +98,7 @@ V2 只有两套 Spring profile：`dev`（本地/测试，允许放宽 TLS、开 
 |---|---|---|
 | `JWT_ACCESS_SECRET` / `JWT_REFRESH_SECRET` | 令牌签发 | ≥32 字节且需**足够熵**（V1 审计指出只校验长度；V2 要求生成用 `openssl rand -base64 48`） |
 | `PHONE_HMAC_SECRET` | 手机号 HMAC 索引 | 轮换必须双版本并存，否则 `phone_hmac_index` 全量失效（恢复演练会校验可定位性） |
-| `RSA_PRIVATE_KEY` | 敏感字段传输解密 | Base64(DER)；不落镜像 |
+| `RSA_PRIVATE_KEY` | **当前无消费方**（别当成"敏感字段传输解密已启用"） | Base64(DER)；不落镜像。V2 既无 `rsaPrivateKey` 绑定也无登录侧 RSA 解密路径，唯一的 RSA 用途是微信商户私钥（另一个变量 `WECHAT_MERCHANT_PRIVATE_KEY_PEM`）。实证见 `docs/evidence/L8-exceptions-2026-09-21.md` X-14（注入非法值照样启动）。`application.yml` 里那行假配置 2026-10-10 已删，变量本身仍由 `scripts/v2/verify-deploy.ps1` 列为 prod 必填，摘除与否待拍板（缺口见 V2-OPERATIONS.md 第 7 节） |
 | `SCHOOL_ENCRYPT_AES_KEY` | 学校配置等字段加密 | AES-256 |
 
 ### 3.6 支付渠道与回调
@@ -119,7 +118,7 @@ V2 只有两套 Spring profile：`dev`（本地/测试，允许放宽 TLS、开 
 
 | 变量 | prod 必填 | 说明 |
 |---|---|---|
-| `TRUSTED_PROXY_PREFIXES` | **是** | 逗号分隔 CIDR。不配则 `X-Forwarded-For` 不被采信 → 分层限流按上一跳（nginx/ingress）IP 计数，等于对所有用户同速限流。必须与 `docker-v2/nginx/nginx.conf` 的 `set_real_ip_from` / k8s ingress 的转发头设置同源 |
+| `TRUSTED_PROXY_PREFIXES` | **是**（仅因清单门禁要求，应用侧暂无消费方） | 逗号分隔 CIDR。更正（2026-10-10）：**不配并不会让 `X-Forwarded-For` 不被采信** —— 应用里没有读这个键的代码（`application.yml` 的同名键已删），真实链路是 `server.forward-headers-strategy: framework` 注册的 `ForwardedHeaderFilter`（spring-web 7.0.9 该类无可信代理白名单 setter）**无条件采信 XFF 最左项**，所以匿名限流的桶 key 目前由客户端自己发什么决定。这个变量的现存作用只剩两项：与 `docker-v2/nginx/nginx.conf` 的 `set_real_ip_from` 同源、被 `scripts/v2/verify-deploy.ps1` 的"生产可信代理范围"检查读取。要让"可信代理"成为真闸门，得先在应用侧实现按 CIDR 决定是否采信 XFF（缺口见 V2-OPERATIONS.md 第 7 节） |
 | `FEIGE_V2_WRITE_GATE_FILE` | 是（k8s） | 写闸门文件路径 `/etc/feige/v2/gate/enabled`，来源 ConfigMap `feige-v2-write-gate`；compose 形态由 nginx 的 `gate/write-enabled` 文件承担 |
 | `FEIGE_V2_CUTOVER_PROBE_PATH` | 是 | `/api/v2/health/ready`（只读健康检查，开写判据） |
 | `FEIGE_V2_MIGRATION_PROBE_PATH` | 是 | `/api/v2/admin/migrations/status`（只读迁移状态） |
@@ -173,8 +172,8 @@ V2 只有两套 Spring profile：`dev`（本地/测试，允许放宽 TLS、开 
 | `MYSQL_MONITOR_PASSWORD` + mysqld-exporter | 当前 V2 监控栈**未含** MySQL exporter | 已知缺口：DB 侧指标只能靠 `mysqladmin`/慢日志与 `information_schema` 轮询；RPO-RTO.md 第 3 节把它列为生产必须补项 |
 | `EDU_SYSTEM_*`、`COZE_*`、`SMS_ALIYUN_*`、`OSS_*`、`FEIGE_ADMIN_USER_IDS`、`VITE_API_BASE` | **暂不透传** | 分别属 Task 10/11/12 的上下文实现；本清单只覆盖 Task 13 的部署面，实现时必须回来补进本表与 `.env.example` 对应物，避免"变量存在但无人消费"的 V1 老问题（BUG-20 幽灵变量） |
 | `ES_HOST/ES_PORT/ES_SCHEME` + `ES_URIS` 四份同义变量 | 只保留 `ES_URIS`（+ `ES_ENABLED`） | 减少"改了 host 但 uris 生效"的双写歧义 |
-| `SPRINGDOC_ENABLED` | 语义不变，prod 必须 false | — |
-| `TRUSTED_PROXY_PREFIXES` | 语义不变但**提升为 prod 必填**，并要求与 nginx `set_real_ip_from` 同源 | V1 未配置时限流按代理 IP 计数（AGENTS.md 已记录），V2 在清单里显式化 |
+| `SPRINGDOC_ENABLED` | **移除**（2026-10-10）：V2 无 springdoc 依赖，`springdoc.*` 没有绑定目标，配置与部署面（compose/ConfigMap/`.env.example`）一并摘除 | 运行时文档端点本来就不存在；契约来源只有 `packages/api-contract/openapi.yaml`。留着这一行只会给运维"有个开关在管线上文档"的假印象 |
+| `TRUSTED_PROXY_PREFIXES` | 清单里仍是 prod 必填，但**应用侧无消费方**：V2 的 XFF 采信由 `forward-headers-strategy: framework` 决定且无白名单 | V1 那句"未配置时限流按代理 IP 计数"在 V2 不成立（真实风险是反过来的：伪造 XFF 可换桶）。见 3.7 节更正与 V2-OPERATIONS.md 第 7 节 |
 | `PAYMENT_CALLBACK_IP_WHITELIST` | 语义不变，新增"必须同步到 `docker-v2/nginx/includes/callback-ip.inc`" | 边缘与应用两道闸；两处不一致以更严者为准 |
 
 ## 5. 一致性与漂移防护

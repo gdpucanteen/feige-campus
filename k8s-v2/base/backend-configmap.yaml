@@ -31,14 +31,17 @@ data:
   HTTP_SSL_INSECURE: "false"
 
   # ---- 边缘与限流 ----
-  # ingress-nginx 之后必须声明可信网段，否则 X-Forwarded-For 不被采信，
-  # 分层限流会全部按 ingress 节点 IP 计数（等于失效）。overlay 按集群实际 CIDR 覆盖。
+  # 注意：这个键在应用侧没有消费方（application.yml 里的同名键 2026-10-10 已删，缺口登记在
+  # docs/operations/V2-OPERATIONS.md 第 7 节）。保留是因为 scripts/v2/verify-deploy.ps1 仍把它
+  # 当 prod 必填项并核对与 ingress 全局配置的同源性。
+  # 今天真实的地址还原链是：应用侧 forward-headers-strategy: framework（ForwardedHeaderFilter
+  # 无条件采信 X-Forwarded-For，本身没有可信代理白名单）+ ingress-nginx 控制器是否覆写该头。
+  # 所以"改这里就改变了信任"是假的，overlay 按集群实际 CIDR 覆盖只为清单对账与 nginx 侧同源。
   TRUSTED_PROXY_PREFIXES: "10.244.0.0/16"
   # 渠道回调源 IP：留空 = 应用侧回调过滤器拒绝所有回调（fail-closed）
   PAYMENT_CALLBACK_IP_WHITELIST: ""
 
-  # ---- 文档与调试开关：生产恒为 false ----
-  SPRINGDOC_ENABLED: "false"
+  # ---- 调试开关 ----
   LOG_LEVEL: "info"
 
   # ---- 观测：Prometheus 抓取与指标标签 ----
