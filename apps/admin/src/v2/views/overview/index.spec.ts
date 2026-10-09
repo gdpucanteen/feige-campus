@@ -201,6 +201,32 @@ describe('运营概况页（V2）', () => {
     wrapper.unmount()
   })
 
+  it('待审队列条目：点一条 = 带 contentId 深链到审核台那一条，而不是只跳列表', async () => {
+    const wrapper = await mountPage()
+    // 队列是 Promise.allSettled 之后才翻 phase，一轮 flushPromises 落不到渲染
+    for (let pass = 0; pass < 4; pass += 1) await flushPromises()
+
+    const queueItems = wrapper.findAll('[data-test="queue-item"]')
+    expect(queueItems.length).toBeGreaterThan(0)
+    // 队列数组顺序不是判据，逐条点、认出内容队列那一条
+    let deepLinked = false
+    for (const item of queueItems) {
+      mockRouterPush.mockClear()
+      await item.trigger('click')
+      const hit = mockRouterPush.mock.calls
+        .map((call) => call[0] as unknown)
+        .find((arg) => typeof arg === 'object' && arg !== null
+          && (arg as { path?: string }).path === '/v2/contents'
+          && typeof (arg as { query?: Record<string, string> }).query?.contentId === 'string')
+      if (hit !== undefined) {
+        deepLinked = true
+        break
+      }
+    }
+    expect(deepLinked).toBe(true)
+    wrapper.unmount()
+  })
+
   it('存量计数卡可点击直达对应队列；queues 未下发时显示 — 并显式说明，不编数字', async () => {
     const wrapper = await mountPage()
     await wrapper.findAll('.v2-overview__queue-count')[3].trigger('click')

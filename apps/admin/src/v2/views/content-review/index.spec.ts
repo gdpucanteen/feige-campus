@@ -24,7 +24,11 @@ vi.mock('../../api/admin', () => mockAdminApi)
 
 // 作者联动（V69）：行/正文抽屉的作者都跳 /v2/users?userId=… 的用户档案深链
 const mockRouterPush = vi.fn()
-vi.mock('vue-router', () => ({ useRouter: () => ({ push: mockRouterPush }) }))
+// 页面自己也要读 route.query.contentId（概况待审卡深链）。挂页面不装 router，
+// 少了 useRoute 这一档就是 route===undefined → onMounted 里炸一条 Unhandled Rejection，
+// 而断言全过、只有退出码看得见（users 页已经栽过一次）。
+const mockRoute = { query: {} as Record<string, string> }
+vi.mock('vue-router', () => ({ useRouter: () => ({ push: mockRouterPush }), useRoute: () => mockRoute }))
 
 const mockElMessage = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }
 vi.mock('element-plus', () => ({ ElMessage: mockElMessage }))
@@ -104,6 +108,32 @@ beforeEach(() => {
 })
 
 describe('内容审核与处置页（V2）', () => {
+  it('概况深链 ?contentId=… 一进页面就打开那条正文抽屉（不必先在列表里翻到它）', async () => {
+    mockRoute.query.contentId = '0197cccc-cccc-cccc-cccc-cccccccccccc'
+    try {
+      const wrapper = await mountPage()
+      await flushPromises()
+
+      expect(mockAdminApi.getAdminContent).toHaveBeenCalledWith(
+        '0197cccc-cccc-cccc-cccc-cccccccccccc',
+        { skipCache: true },
+      )
+      expect(wrapper.vm.bodyVisible).toBe(true)
+      wrapper.unmount()
+    } finally {
+      delete mockRoute.query.contentId
+    }
+  })
+
+  it('无深链参数时不自动开抽屉（否则每次进审核台都糊上一个抽屉）', async () => {
+    const wrapper = await mountPage()
+    await flushPromises()
+
+    expect(wrapper.vm.bodyVisible).toBe(false)
+    expect(mockAdminApi.getAdminContent).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
   it('查看全文先请求服务端详情，并把脱敏正文放进抽屉模型', async () => {
     const wrapper = await mountPage()
     await wrapper.vm.openBody(wrapper.vm.list.rows.value[0])

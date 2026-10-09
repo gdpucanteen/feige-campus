@@ -229,7 +229,8 @@
               v-for="item in queue.items"
               :key="item.id"
               class="v2-overview__queue-item"
-              @click="go(queue.path)"
+              data-test="queue-item"
+              @click="goItem(queue, item)"
             >
               <div class="v2-overview__queue-item-main">
                 <span class="v2-overview__queue-item-text">{{ item.primary }}</span>
@@ -306,7 +307,7 @@
  *  - 举报列表没有服务端状态筛选（契约无该参数），PENDING 是本地筛出来的，必须标注；
  *  - 队列之间用 allSettled 隔离：一个队列 403/失败不拖垮整页，各自显示失败与重试。
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import {
@@ -379,6 +380,12 @@ interface QueueView {
   path: string
   phase: Phase
   items: QueueItemView[]
+  /**
+   * 点条目时把 item.id 作为这个 query 键带过去（深链到那一条）。
+   * 只有语义对得上的队列才填：内容队列的 id 就是 contentId，举报/认证/反馈那些 id
+   * 各自另有含义，不共用一个 query 名——留空即维持"跳到该队列列表"的原行为。
+   */
+  itemQueryKey?: string
   /** 本地筛选等必须让管理员看见的口径说明 */
   note: string
   errorText: string
@@ -402,6 +409,16 @@ const welcomeText = computed(() => {
 
 function go(path: string): void {
   void router.push(path)
+}
+
+/** 队列条目：该队列声明了深链 query 键就点到那一条，否则维持跳列表。 */
+function goItem(queue: QueueView, item: QueueItemView): void {
+  const key = queue.itemQueryKey
+  if (!key) {
+    go(queue.path)
+    return
+  }
+  void router.push({ path: queue.path, query: { [key]: item.id } })
 }
 
 // ── KPI：与数据看板同一组 totals 指标 ─────────────────────────
@@ -628,11 +645,13 @@ const REPORT_REASON_TEXT: Record<string, string> = {
   OTHER: '其他',
 }
 
-function makeQueue(key: string, title: string, path: string): QueueView {
-  return { key, title, path, phase: 'loading', items: [], note: '', errorText: '' }
+function makeQueue(key: string, title: string, path: string, itemQueryKey?: string): QueueView {
+  // 必须是 reactive 代理：fillQueue 通过这些模块级 const 写入，普通对象会绕过 ref 内层
+  // 代理，phase/items 不触发重渲染——队列卡停在"加载中…"，直到页面别处恰好引起一次渲染。
+  return reactive({ key, title, path, itemQueryKey, phase: 'loading', items: [], note: '', errorText: '' })
 }
 
-const queueContents = makeQueue('contents', t('admin.v2.overview.queueContents'), '/v2/contents')
+const queueContents = makeQueue('contents', t('admin.v2.overview.queueContents'), '/v2/contents', 'contentId')
 const queueReports = makeQueue('reports', t('admin.v2.overview.queueReports'), '/v2/reports')
 const queueVerifications = makeQueue('verifications', t('admin.v2.overview.queueVerifications'), '/v2/verifications')
 const queueSecondhand = makeQueue('secondhand', t('admin.v2.overview.queueSecondhand'), '/v2/secondhand-review')

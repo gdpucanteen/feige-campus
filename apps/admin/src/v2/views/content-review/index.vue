@@ -195,7 +195,7 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { getAdminContent, listAdminContents, moderateContent } from '../../api/admin'
 import type { AdminContentDetail } from '../../api/admin'
@@ -417,7 +417,7 @@ const bodyLoading = ref(false)
 const bodyError = ref('')
 const bodyRow = ref<AdminContentDetail | null>(null)
 
-async function openBody(row: ContentRow): Promise<void> {
+async function openBody(row: { contentId: string }): Promise<void> {
   bodyVisible.value = true
   bodyLoading.value = true
   bodyError.value = ''
@@ -430,6 +430,28 @@ async function openBody(row: ContentRow): Promise<void> {
     bodyLoading.value = false
   }
 }
+
+/**
+ * 运营概况的待审卡深链：?contentId=… 打开那一条的正文抽屉。
+ * 抽屉按 contentId 直读详情端点，所以即便那条不在当前分页里也能审——这才是"点进去就是这条帖"的意思。
+ * route 缺失时（挂载器没装 router）走 undefined 分支不进抽屉：与 users 页那条 Unhandled 同形，
+ * 判据在 spec 里补了 useRoute stub，不靠页面里加防御。
+ */
+const route = useRoute()
+
+function deepLinkContentId(): string {
+  const raw = route?.query?.contentId
+  const value = Array.isArray(raw) ? raw[0] : raw
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+function followContentDeepLink(): void {
+  const contentId = deepLinkContentId()
+  if (contentId !== '') void openBody({ contentId })
+}
+
+watch(() => route?.query?.contentId, followContentDeepLink)
+onMounted(followContentDeepLink)
 
 const dialogVisible = ref(false)
 const activeRow = ref<ContentRow | null>(null)
