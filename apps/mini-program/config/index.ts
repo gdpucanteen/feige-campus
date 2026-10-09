@@ -176,7 +176,6 @@ export default defineConfig(async (merge) => {
     alias: {
       '@': path.resolve(__dirname, '..', 'src'),
       '@feige/api-core': path.resolve(__dirname, '..', '..', '..', 'packages', 'api-core', 'src', 'index.ts'),
-      '@feige/page-renderer-schema': path.resolve(__dirname, '..', '..', '..', 'packages', 'page-renderer-schema', 'src', 'index.ts'),
     },
     // weapp 自定义 tabBar（app.config tabBar.custom=true）：原生四件套原样拷到 dist 根目录
     // （微信约定 custom-tab-bar 位于产物根）。H5 底栏由 app.ts 注入，无需此拷贝。

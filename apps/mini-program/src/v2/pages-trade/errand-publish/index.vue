@@ -66,7 +66,7 @@ import Taro from '@tarojs/taro'
 import { V2ApiError } from '../../services/api/client'
 import { createErrandOrder } from '../../services/api/trade'
 import type { ErrandOrder } from '../../services/api/trade'
-import { errorTextOf, formatDateTime } from '../../pages/shared/page-utils'
+import { errorTextOf, formatDateTime, parseYuanToMinor } from '../../pages/shared/page-utils'
 import { useFontScale } from '../../shared/theme'
 
 /**
@@ -115,14 +115,7 @@ const windowText = computed(() => {
   return `${formatDateTime(start.toISOString())} ~ ${formatDateTime(end.toISOString())}`
 })
 
-const feeMinor = computed<number | null>(() => {
-  const text = feeYuanText.value.trim()
-  if (!text) return null
-  const yuan = Number(text)
-  if (!Number.isFinite(yuan) || yuan <= 0) return null
-  const minor = Math.round(yuan * 100)
-  return minor >= 1 ? minor : null
-})
+const feeMinor = computed<number | null>(() => parseYuanToMinor(feeYuanText.value))
 
 const feeHint = computed(() => {
   if (feeMinor.value === null) return '金额必须大于 0，最多两位小数'

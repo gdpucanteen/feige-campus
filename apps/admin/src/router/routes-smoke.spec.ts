@@ -99,6 +99,7 @@ vi.mock('echarts/components', () => ({
 }))
 vi.mock('vue-i18n', () => ({
   useI18n: () => ({ t: (key: string) => key, locale: { value: 'zh-CN' } }),
+  createI18n: () => ({ global: { locale: { value: 'zh-CN' } } }),
 }))
 vi.mock('vue-router', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn(), go: vi.fn(), currentRoute: { value: { path: '/' } } }),
