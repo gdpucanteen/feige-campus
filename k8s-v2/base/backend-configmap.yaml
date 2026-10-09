@@ -37,6 +37,13 @@ data:
   # 渠道回调源 IP：留空 = 应用侧回调过滤器拒绝所有回调（fail-closed）
   PAYMENT_CALLBACK_IP_WHITELIST: ""
 
+  # ---- 小程序无感登陆渠道（V56）----
+  # appid 非敏感走 ConfigMap，AppSecret 在 backend-secret.example.yaml。
+  # appid 留空即渠道 503 fail-closed（微信登陆不可用，H5 账密登录不受影响）。
+  FEIGE_V2_IDENTITY_WECHAT_APP_ID: ""
+  # 无感建号的落点学校：必须是真实存在且接受写入的 school_id，填错则微信新客 404
+  FEIGE_V2_IDENTITY_WECHAT_DEFAULT_SCHOOL_ID: "1"
+
   # ---- 文档与调试开关：生产恒为 false ----
   SPRINGDOC_ENABLED: "false"
   LOG_LEVEL: "info"

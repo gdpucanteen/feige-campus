@@ -213,12 +213,17 @@ public class IdentityApplicationService {
     }
 
     /**
-     * 微信无感登陆：老客（openid 已绑定）免密直登；新客 → 409 AUTH_WECHAT_NEED_PHONE，
-     * 客户端拉起微信手机号授权按钮后携 phoneCode 重发（wx.login 重新取 jsCode——单次
-     * code 不可复用）：引用微信手机号授权接口解出真实手机号 → 走既有注册链路建号
-     * （identifier=wx_{openid}，随机口令不可知，默认校）→ 绑定 openid → 签发令牌。
+     * 微信无感登陆：openid 已绑定 → 免密直登（LOGIN）；未绑定且未带 phoneCode →
+     * 409 AUTH_WECHAT_NEED_PHONE，客户端拉起微信手机号授权按钮后重发（wx.login 重新取
+     * jsCode——单次 code 不可复用）。携 phoneCode 时解出微信手机号：
+     * <ul>
+     *   <li>命中既有登录名 → 认领该账号：绑定 openid 后免密直登（LOGIN）。小程序端只有
+     *       微信一条路、没有口令输入位，把人踢回账密等于挡在门外。</li>
+     *   <li>未命中 → 走既有注册链路建号（identifier=手机号、随机口令不可知、默认校）
+     *       → 绑定 openid → 签发令牌（REGISTER）。</li>
+     * </ul>
      * 渠道未配置 503 fail-closed。手机号事实只在账号聚合（2026-10-06 Account.phone
-     * 聚合改造，V59 删 wechat_binding.phone）：register 与口令注册同密级落
+     * 聚合改造，V59 删 wechat_binding.phone）：认领与口令注册读同一份
      * phone_ciphertext/phone_hmac_index，绑定表只表达 openid ↔ 账号归属。
      */
     public WechatSessionResult wechatSession(WechatSessionCommand cmd, RequestContext ctx) {
@@ -236,9 +241,22 @@ public class IdentityApplicationService {
             throw ErrorCode.AUTH_WECHAT_NEED_PHONE.of("微信新客需授权手机号完成注册");
         }
         String phone = gateway.phoneNumber(cmd.phoneCode());
-        if (credentials.identifierTaken(Credential.normalize(phone))) {
-            // 手机号已被账密账号占用：如实冲突（该用户应走账密登录，微信绑定用例二期）
-            throw ErrorCode.CONFLICT.of("该手机号已注册，请使用账号密码登录");
+        Credential existing = credentials.findByIdentifier(Credential.normalize(phone)).orElse(null);
+        if (existing != null) {
+            // 认领既有账号：微信手机号授权即本人持有该号码的证明，绑上 openid 后免密直登。
+            Account claimed = accounts.findById(existing.accountId())
+                    .orElseThrow(() -> ErrorCode.INTERNAL_ERROR.of("凭据缺少对应账号: " + existing.credentialId()));
+            claimed.requireActive();
+            if (wechatBindings.findByAccount(claimed.tenantId(), claimed.accountId()).isPresent()) {
+                // uk_wechat_account：一个账号只认一个微信号，后来的微信号不得免密进同一账号。
+                throw ErrorCode.CONFLICT.of("该手机号已绑定其他微信号，请用原微信号登录");
+            }
+            wechatBindings.insert(claimed.tenantId(), claimed.accountId(), openid);
+            audit.record(new AuditTrailPort.AuditFact(claimed.accountId(), ActorRole.STUDENT, claimed.tenantId(),
+                    "identity.wechat.claim", "wechat_binding", openid, "微信手机号认领既有账号并绑定 openid",
+                    time.now(), ctx.traceId(), AuditTrailPort.Outcome.ALLOWED));
+            return new WechatSessionResult(
+                    wechatIssueFor(claimed.tenantId(), claimed.accountId(), cmd, ctx.traceId()), "LOGIN");
         }
         var created = register(new RegisterCommand(phone, randomSecret(),
                 "微信用户_" + openid.substring(openid.length() - 4), wechatDefaultSchoolId), ctx);

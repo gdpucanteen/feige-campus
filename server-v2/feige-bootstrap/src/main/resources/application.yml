@@ -179,6 +179,17 @@ feige:
         confirm-timeout: ${RABBIT_CONFIRM_TIMEOUT:5s}        # 单条事件等待 broker confirm 的上限；超时=结果未知，可重试
     realtime:
       route-ttl: 24h                # WS 会话路由令牌 TTL：只覆盖"连接还开着、令牌先过期"的漂移，过期退回离线补发
+    identity:
+      # 小程序无感登陆渠道（V56）。与下面的支付渠道是两套独立凭据：支付读 WECHAT_APP_ID，
+      # 登陆读 FEIGE_V2_IDENTITY_WECHAT_APP_ID。同一个 appid 就把同一个值填两处，键名不合并——
+      # 轮换支付侧的配置不应顺带把登陆渠道带下线。
+      # 留空不影响启动：网关每次调用抛 503 CAPABILITY_NOT_CONFIGURED（fail-closed），
+      # 只意味着微信登陆不可用，H5 账密登录不受影响。
+      wechat:
+        app-id: ${FEIGE_V2_IDENTITY_WECHAT_APP_ID:}
+        app-secret: ${FEIGE_V2_IDENTITY_WECHAT_APP_SECRET:}
+        # 微信新客授权手机号后无感建号落在哪所学校（此刻用户还没选校）
+        default-school-id: ${FEIGE_V2_IDENTITY_WECHAT_DEFAULT_SCHOOL_ID:1}
     payment:
       # 这一组键名必须与 V2MoneyConfiguration.V2WechatPayProperties 逐字对应：
       # @ConfigurationProperties 默认忽略未知键，写错一个名字不会报错，只会静默拿到 null/false——

@@ -25,6 +25,17 @@ class WechatSessionLoginTest {
     /** 假网关：code→"openid-"+code；"bad-code" 抛 401（code 单次有效的最小模拟）。 */
     private static final class FakeGateway implements WechatGateway {
 
+        /** phoneCode→手机号 的定点覆盖，其余按 code 派生。 */
+        private final Map<String, String> phonesByCode;
+
+        FakeGateway() {
+            this(Map.of());
+        }
+
+        FakeGateway(Map<String, String> phonesByCode) {
+            this.phonesByCode = phonesByCode;
+        }
+
         @Override
         public WechatOpenId codeToSession(String jsCode) {
             if ("bad-code".equals(jsCode)) {
@@ -35,6 +46,10 @@ class WechatSessionLoginTest {
 
         @Override
         public String phoneNumber(String phoneCode) {
+            String fixed = phonesByCode.get(phoneCode);
+            if (fixed != null) {
+                return fixed;
+            }
             return "+861380" + String.format("%08d", Math.abs(phoneCode.hashCode()) % 100_000_000);
         }
     }
@@ -140,5 +155,55 @@ class WechatSessionLoginTest {
                 .isInstanceOf(V2Exception.class)
                 .hasMessageContaining("code 无效");
         assertThat(bindings.findByOpenid("openid-bad-code")).isEmpty();
+    }
+
+    @Test
+    @DisplayName("老手机号已有账密账号：认领既有账号并绑 openid 免密直登（LOGIN），不踢回口令")
+    void existingPhoneAccountIsClaimedAndBound() {
+        IdentityHarness harness = IdentityHarness.create();
+        harness.seedSchool(1L);
+        FakeBindings bindings = new FakeBindings();
+        // 微信 purePhoneNumber 形态：11 位无国家码，与口令注册的登录名同形
+        harness.services.identity().setWechatLoginChannel(
+                new FakeGateway(Map.of("phone-code-claim", "13800007007")), bindings, 1L);
+
+        var passwordAccount = harness.register("13800007007", 1L);
+
+        var session = harness.services.identity().wechatSession(
+                new IdentityApplicationService.WechatSessionCommand(
+                        "code-claim", "phone-code-claim", "device-wechat-06", "fp-wechat-06"),
+                harness.trace("wechat"));
+
+        assertThat(session.state()).isEqualTo("LOGIN");
+        assertThat(session.login().accountId()).isEqualTo(passwordAccount.accountId());
+        assertThat(bindings.findByAccount(1L, passwordAccount.accountId())).isPresent();
+
+        // 绑定闭环：同一 openid（假网关按 jsCode 派生 openid）再登一次、不带 phoneCode，仍免密落到同一账号
+        var later = harness.services.identity().wechatSession(
+                new IdentityApplicationService.WechatSessionCommand(
+                        "code-claim", null, "device-wechat-07", "fp-wechat-07"),
+                harness.trace("wechat"));
+        assertThat(later.state()).isEqualTo("LOGIN");
+        assertThat(later.login().accountId()).isEqualTo(passwordAccount.accountId());
+    }
+
+    @Test
+    @DisplayName("该手机号已绑另一个微信号：409，不给第二个微信号免密进同一账号（uk_wechat_account）")
+    void accountAlreadyBoundToOtherOpenidIsNotClaimed() {
+        IdentityHarness harness = IdentityHarness.create();
+        harness.seedSchool(1L);
+        FakeBindings bindings = new FakeBindings();
+        harness.services.identity().setWechatLoginChannel(
+                new FakeGateway(Map.of("phone-code-taken", "13800008008")), bindings, 1L);
+        var passwordAccount = harness.register("13800008008", 1L);
+        bindings.insert(1L, passwordAccount.accountId(), "openid-other-wechat");
+
+        assertThatThrownBy(() -> harness.services.identity().wechatSession(
+                new IdentityApplicationService.WechatSessionCommand(
+                        "code-taken", "phone-code-taken", "device-wechat-08", "fp-wechat-08"),
+                harness.trace("wechat")))
+                .isInstanceOf(V2Exception.class)
+                .hasMessageContaining("已绑定其他微信号");
+        assertThat(bindings.findByOpenid("openid-code-taken")).isEmpty();
     }
 }
