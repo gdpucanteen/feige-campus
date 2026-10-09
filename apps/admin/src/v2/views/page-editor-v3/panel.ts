@@ -8,6 +8,10 @@ import {
   type LowcodeJsonSchemaNode,
   type LowcodeTarget,
 } from '../../../../../../packages/api-contract/src/lowcode/component-registry'
+import {
+  LOWCODE_STYLE_FIELDS,
+  type LowcodeStyleFieldSpec,
+} from '../../../../../../packages/api-contract/src/lowcode/style-spec'
 
 export interface ComponentPanelItem {
   componentType: string
@@ -175,4 +179,19 @@ export function defaultPropsFor(manifest: LowcodeComponentManifest): Record<stri
 /** 组件允许的样式字段（styleSchema 白名单）。 */
 export function styleFieldKeys(manifest: LowcodeComponentManifest): string[] {
   return Object.keys(manifest.styleSchema.properties ?? {})
+}
+
+/**
+ * 组件可编辑样式 = 注册表白名单 ∩ style-spec，按表的分组顺序输出。
+ *
+ * 为什么必须有这一层：编辑器原先自己抄了一份"哪些键渲染成什么控件"的清单
+ * （EDITABLE_NUMBER_STYLE_KEYS + EDITABLE_COLOR_STYLE_KEYS，共 11 枚），
+ * 而注册表全量样式有 17 枚 ⇒ padding/margin/fontWeight/textAlign/boxShadow/overflow
+ * 长期没有控件；其中 padding/margin 的合法取值还是 {value, unit} 结构体，
+ * 拿文本框去填只会写进一个校验不过的字符串。现在值域/枚举/控件类别都取自
+ * packages/api-contract/src/lowcode/style-spec.ts，与发布校验同一出处。
+ */
+export function styleFieldDescriptors(manifest: LowcodeComponentManifest): LowcodeStyleFieldSpec[] {
+  const allowed = new Set(styleFieldKeys(manifest))
+  return LOWCODE_STYLE_FIELDS.filter((spec) => allowed.has(spec.key))
 }

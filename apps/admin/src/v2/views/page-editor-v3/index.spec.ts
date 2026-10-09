@@ -92,6 +92,15 @@ vi.mock('vue-i18n', () => ({
 }))
 import { instantiateTemplate } from '../../../../../../packages/api-contract/src/lowcode/templates'
 import { CANVAS_READY_TIMEOUT_MS } from './fallback-canvas'
+import { styleFieldKeys } from './panel'
+import { resolveComponent } from '../../../../../../packages/api-contract/src/lowcode/component-registry'
+
+/** 取登记组件的 manifest（样式覆盖面断言用）；未登记直接抛，别让测试拿着 undefined 空转。 */
+function manifestOf(componentType: string) {
+  const resolution = resolveComponent(componentType)
+  if (resolution.status !== 'ok') throw new Error(`未登记组件 ${componentType}`)
+  return resolution.manifest
+}
 
 const mocks = vi.hoisted(() => ({
   createPageDraft: vi.fn(),
@@ -1344,5 +1353,30 @@ describe('PageEditorV3', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('样式面板真渲染：divider 的 margin 出「数值 + 单位」两段控件（旧 11 键清单里它一个控件都没有）', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await wrapper.find('[data-component="divider"]').trigger('click')
+    // 插入即带出树行 id；点树行选中，右侧属性面板才跟着出样式区
+    await wrapper.find('[data-node-id="divider"]').trigger('click')
+
+    const field = wrapper.find('.pe3__field[data-style-kind="length"]')
+    expect(field.exists()).toBe(true)
+    expect(field.find('label').text()).toBe('margin')
+    // 单位下拉必须给满协议允许的三档（rpx/px/percent）。
+    // 只数个数、不比 text：本套件里 Element Plus 是 stub，option.text() 恒为空串，
+    // 拿它做等值比较既测不到真档位、又对模板变异不敏感（实测过：改掉一档它照样同一句红）。
+    expect(field.findAll('option')).toHaveLength(3)
+
+    // 同一节点上，注册表允许的其它样式键也都必须有控件（面板不许比协议窄）
+    const renderedKeys = wrapper
+      .findAll('.pe3__field[data-style-kind]')
+      .map((entry) => entry.find('label').text())
+    for (const key of styleFieldKeys(manifestOf('divider'))) {
+      expect(renderedKeys, `divider.${key} 没有渲染控件`).toContain(key)
+    }
+    wrapper.unmount()
   })
 })
