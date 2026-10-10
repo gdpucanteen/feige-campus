@@ -16,9 +16,11 @@ data:
   # 自签证书只允许出现在 staging
   HTTP_SSL_INSECURE: "true"
   TRUSTED_PROXY_PREFIXES: "10.244.0.0/16"
-  # staging 不接真实渠道回调：白名单留空 = 回调一律拒绝，靠人工投递演练事件驱动
-  PAYMENT_CALLBACK_IP_WHITELIST: ""
-  LOG_LEVEL: "debug"
+  # 回调源 IP 不设 env：V2 没有 IP 过滤器（V1 PaymentCallbackIpFilter 未迁入，
+  # application.yml prod 段明文说明"配了也没实现读它"）。staging 的演练靠人工投递事件驱动。
+  # 日志级别键名是 V2_LOG_LEVEL：后端唯一的读取点是 application.yml:309
+  # （logging.level.com.feige.v2: ${V2_LOG_LEVEL:INFO}），server-v2 里没有任何 LOG_LEVEL 读取处。
+  V2_LOG_LEVEL: "debug"
   MANAGEMENT_ENDPOINT_HEALTH_SHOW_DETAILS: "always"
   SPRINGDOC_ENABLED: "true"
   # 观察窗口的采样密度在 staging 调高，便于压测告警阈值

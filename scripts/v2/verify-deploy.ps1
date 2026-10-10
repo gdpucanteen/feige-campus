@@ -93,13 +93,23 @@ function Test-ProductionEnvironmentValues {
     if (-not $Strict) { return }
     # 这些值由 KMS/ExternalSecret 注入进进程环境；示例文件和 Compose 默认值
     # 不能作为生产凭据。保留最小但完整的启动阻断集合，渠道开关本身仍由应用配置校验。
+    # 词表口径：这里是 compose 侧的运营填写名（docker-compose.yml 把它们映射成
+    # application.yml 真正读的 WECHAT_NOTIFY_URL / WECHAT_REFUND_NOTIFY_URL / TIANQUE_MCH_KEY）；
+    # 走 k8s envFrom 时没有映射，必须直接填后端读的名字，见 backend-configmap/secret.example。
+    # 不进清单的三项，各自理由：
+    #   WECHAT_APP_SECRET —— V2 后端没有这个属性（小程序登陆口令是 FEIGE_V2_IDENTITY_WECHAT_APP_SECRET，
+    #     留空即该渠道 503 fail-closed，属可选能力，不当必需项）；
+    #   PAYMENT_CALLBACK_IP_WHITELIST —— V1 的 PaymentCallbackIpFilter 未迁入 V2，
+    #     application.yml prod 段明文说明"配了也没有实现读它"，真实控制在 nginx callback-ip.inc；
+    #   PAYMENT_CALLBACK_TRANSFER_URL —— 后端尚无 transfer-notify-url 属性，填了不参与验签路由。
     $required = @(
         'MYSQL_ROOT_PASSWORD', 'FEIGE_APP_PASSWORD', 'REDIS_PASSWORD', 'RABBITMQ_PASSWORD',
         'JWT_ACCESS_SECRET', 'JWT_REFRESH_SECRET', 'PHONE_HMAC_SECRET', 'RSA_PRIVATE_KEY',
-        'SCHOOL_ENCRYPT_AES_KEY', 'WECHAT_APP_ID', 'WECHAT_APP_SECRET', 'WECHAT_MCH_ID',
+        'SCHOOL_ENCRYPT_AES_KEY', 'WECHAT_APP_ID', 'WECHAT_MCH_ID',
         'WECHAT_API_V3_KEY', 'WECHAT_MCH_SERIAL_NO', 'TIANQUE_MERCHANT_KEY',
-        'PAYMENT_CALLBACK_URL', 'PAYMENT_CALLBACK_REFUND_URL', 'PAYMENT_CALLBACK_TRANSFER_URL',
-        'PAYMENT_CALLBACK_IP_WHITELIST', 'TRUSTED_PROXY_PREFIXES', 'GRAFANA_ADMIN_PASSWORD',
+        'WECHAT_MERCHANT_PRIVATE_KEY_PEM', 'WECHAT_PLATFORM_CERT_PEM',
+        'PAYMENT_CALLBACK_URL', 'PAYMENT_CALLBACK_REFUND_URL',
+        'TRUSTED_PROXY_PREFIXES', 'GRAFANA_ADMIN_PASSWORD',
         'OBJECT_STORAGE_URI', 'OBJECT_STORAGE_ACCESS_KEY', 'OBJECT_STORAGE_SECRET_KEY'
     )
     $missing = @()
@@ -311,7 +321,7 @@ if (-not [string]::IsNullOrWhiteSpace($k8sText)) {
     $unreplaced = [regex]::Matches($k8sText, '(?:REPLACE_ME_[A-Z_]+|CHANGE_ME|__FROM_KMS__)')
     if ($unreplaced.Count -gt 0) {
         $placeholderStatus = if ($Strict) { 'FAIL' } else { 'SKIP' }
-        Add-Check 'k8s 非敏感占位待替换' $placeholderStatus ("{0} 处生产占位符（TRUSTED_PROXY_PREFIXES / PAYMENT_CALLBACK_IP_WHITELIST / Secret-KMS 等）必须在部署前替换" -f $unreplaced.Count)
+        Add-Check 'k8s 非敏感占位待替换' $placeholderStatus ("{0} 处生产占位符（TRUSTED_PROXY_PREFIXES / REPLACE_ME_* / Secret-KMS 路径等）必须在部署前替换" -f $unreplaced.Count)
     } else {
         Add-Check 'k8s 非敏感占位待替换' 'PASS' '无未替换占位'
     }
@@ -322,16 +332,18 @@ if (-not [string]::IsNullOrWhiteSpace($k8sText)) {
         $proxyValues = @([regex]::Matches($effectiveConfigText, '(?m)^\s*TRUSTED_PROXY_PREFIXES:\s*["'']?([^"'']*)') | ForEach-Object { $_.Groups[1].Value.Trim() })
         $callbackValues = @([regex]::Matches($effectiveConfigText, '(?m)^\s*PAYMENT_CALLBACK_IP_WHITELIST:\s*["'']?([^"'']*)') | ForEach-Object { $_.Groups[1].Value.Trim() })
         $proxyValue = if ($proxyValues.Count -gt 0) { $proxyValues[-1] } else { '' }
-        $callbackValue = if ($callbackValues.Count -gt 0) { $callbackValues[-1] } else { '' }
         if ([string]::IsNullOrWhiteSpace($proxyValue) -or $proxyValue -match '^(REPLACE_ME|CHANGE_ME|__FROM_KMS__)') {
             Add-Check '生产可信代理范围' 'FAIL' 'TRUSTED_PROXY_PREFIXES 缺失或仍为占位符'
         } else {
             Add-Check '生产可信代理范围' 'PASS' 'TRUSTED_PROXY_PREFIXES 已注入'
         }
-        if ([string]::IsNullOrWhiteSpace($callbackValue) -or $callbackValue -match '^(REPLACE_ME|CHANGE_ME|__FROM_KMS__)') {
-            Add-Check '生产支付回调 CIDR' 'FAIL' 'PAYMENT_CALLBACK_IP_WHITELIST 缺失或仍为占位符'
+        if ($callbackValues.Count -gt 0) {
+            # 这一枚 V2 后端没有读取点（V1 PaymentCallbackIpFilter 未迁入，application.yml prod 段
+            # 明文说明"配了也没有实现读它"）。原来"缺失就 FAIL"是在逼人填一个死键，
+            # 填完还以为回调已经按源 IP 收口了 —— 那是比空值更糟的假安全感。
+            Add-Check '生产支付回调 CIDR' 'INFO' 'PAYMENT_CALLBACK_IP_WHITELIST 无人读取（V2 无 IP 过滤器）；源 IP 收口只能在入口层做：nginx callback-ip.inc / ingress-nginx 白名单注解，应用侧把关是平台证书验签'
         } else {
-            Add-Check '生产支付回调 CIDR' 'PASS' 'PAYMENT_CALLBACK_IP_WHITELIST 已注入'
+            Add-Check '生产支付回调 CIDR' 'INFO' '清单里没有 PAYMENT_CALLBACK_IP_WHITELIST（正确：V2 后端不读它）；源 IP 限制须在 nginx callback-ip.inc 或 ingress 白名单注解上落地，本脚本无法从部署清单验证，须单独取证'
         }
     }
     # env 里不得出现 name: *PASSWORD|SECRET|KEY|TOKEN|DSN + value: 的字面量

@@ -106,14 +106,15 @@ V2 只有两套 Spring profile：`dev`（本地/测试，允许放宽 TLS、开 
 
 | 变量 | prod 必填 | 说明 |
 |---|---|---|
-| `WECHAT_APP_ID` / `WECHAT_APP_SECRET` | 是 | Secret |
-| `WECHAT_MCH_ID` / `WECHAT_MCH_SERIAL_NO` | 是 | 商户身份；回调商户号不一致直接拒（`PAYMENT_CALLBACK_MERCHANT_MISMATCH`） |
+| `WECHAT_PAY_ENABLED` | 是 | 不开即整条渠道 503 fail-closed；compose/k8s 都必须显式传，yml 默认 false |
+| `WECHAT_APP_ID` / `WECHAT_MCH_ID` / `WECHAT_MCH_SERIAL_NO` | 是 | 商户身份；回调商户号不一致直接拒（`PAYMENT_CALLBACK_MERCHANT_MISMATCH`）。`WECHAT_APP_SECRET` 后端**没有**这个属性——小程序无感登陆口令是另一枚 `FEIGE_V2_IDENTITY_WECHAT_APP_SECRET`（本表尚未单列这一行，属文档缺口，键名以 application.yml 的占位符为准） |
 | `WECHAT_API_V3_KEY` | 是 | Secret，32 字节 |
-| `WECHAT_CERT_PATH` / `WECHAT_PRIVATE_KEY_PATH` | 是 | 容器内挂载路径（只读挂载，不进镜像层） |
-| `PAYMENT_CALLBACK_URL` | 是 | **必须指向 V2 边缘的 `/api/v2/callbacks/**` 前缀**；切换窗口内渠道侧一次性改到 V2，无双跑 |
-| `PAYMENT_CALLBACK_REFUND_URL` / `PAYMENT_CALLBACK_TRANSFER_URL` | 是 | 同上 |
-| `PAYMENT_CALLBACK_IP_WHITELIST` | **是** | 逗号分隔 CIDR。prod 为空 = 应用侧回调过滤器拒绝启动/拒绝回调（V1 已有同款校验）。**同时必须写进 `docker-v2/nginx/includes/callback-ip.inc`**，两处不一致时以更严的一侧为准 |
-| `TIANQUE_MERCHANT_KEY` | 启用天阙时 | Secret |
+| `WECHAT_MERCHANT_PRIVATE_KEY_PEM` / `WECHAT_PLATFORM_CERT_PEM` | 是 | **内联 PEM/base64 值**，不是文件路径：V2 不给容器挂密钥文件，`WECHAT_CERT_PATH` / `WECHAT_PRIVATE_KEY_PATH` 是 V1 遗留键名，后端读不到且不会报错（application.yml 有明文警告） |
+| `PAYMENT_CALLBACK_URL` → `WECHAT_NOTIFY_URL` | 是 | **必须指向 V2 边缘的 `/api/v2/callbacks/**` 前缀**；切换窗口内渠道侧一次性改到 V2，无双跑。compose 用运营名 `PAYMENT_CALLBACK_URL` 并映射到后端读的 `WECHAT_NOTIFY_URL`；**k8s envFrom 没有映射能力，ConfigMap 里必须直接写 `WECHAT_NOTIFY_URL`** |
+| `PAYMENT_CALLBACK_REFUND_URL` → `WECHAT_REFUND_NOTIFY_URL` | 是 | 同上 |
+| `PAYMENT_CALLBACK_TRANSFER_URL` | 否 | 后端还没有 transfer-notify-url 属性，填了不参与验签路由（因此不进 verify-deploy 必需清单） |
+| `TIANQUE_PAY_ENABLED` / `TIANQUE_MCH_ID` / `TIANQUE_MCH_KEY` | 启用天阙时 | 天阙只有回调半区（MD5 历史协议）。compose 侧运营名是 `TIANQUE_MERCHANT_KEY`，映射到 `TIANQUE_MCH_KEY`；k8s 直接写 `TIANQUE_MCH_KEY` |
+| ~~`PAYMENT_CALLBACK_IP_WHITELIST`~~ | — | **不存在这条控制**：V1 的 `PaymentCallbackIpFilter` 未迁入 V2，application.yml 的 prod 段明写"配了也没有实现读它"。当前把关只有平台证书验签（未配置即 503，报文不进收件箱）；要按源 IP 收口须在入口层做——compose 侧 nginx `location ~ ^/api/v2/callbacks/` + `callback-ip.inc`，k8s 侧用 ingress-nginx 白名单注解 |
 
 ### 3.7 身份（V71/V72：登录验证码与找回）
 
@@ -188,7 +189,7 @@ V2 只有两套 Spring profile：`dev`（本地/测试，允许放宽 TLS、开 
 |---|---|---|
 | `DB_HOST` / `DB_PORT` / `DB_NAME` / `DB_USER` / `DB_PASSWORD` / `DB_USE_SSL` | **不再由应用拼装**，改为直接给 `SPRING_DATASOURCE_URL/USERNAME/PASSWORD` | V1 靠 `application.yml` 把 5 个变量拼成 URL，任一处漏配就会连到旧库；V2 让 URL 只出现在一处，库名固定 `feige_campus_v2` |
 | `DB_NAME=bbs_feige` | 变为 `feige_campus_v2` | V2 独立库（主执行文档 §7.1） |
-| `WECHAT_NOTIFY_URL` / `WECHAT_REFUND_NOTIFY_URL` / `WECHAT_TRANSFER_NOTIFY_URL` | 改名 `PAYMENT_CALLBACK_URL` / `PAYMENT_CALLBACK_REFUND_URL` / `PAYMENT_CALLBACK_TRANSFER_URL`，路径前缀 `/api/v2/callbacks/*` | V2 协议前缀统一；渠道侧在切换窗口一次性改址 |
+| `WECHAT_NOTIFY_URL` / `WECHAT_REFUND_NOTIFY_URL` / `WECHAT_TRANSFER_NOTIFY_URL` | 运营侧改名为 `PAYMENT_CALLBACK_URL` / `PAYMENT_CALLBACK_REFUND_URL` / `PAYMENT_CALLBACK_TRANSFER_URL`，路径前缀 `/api/v2/callbacks/*` | V2 协议前缀统一；渠道侧在切换窗口一次性改址。**改名只落在运营填写面**：`application.yml` 读的仍是 `WECHAT_NOTIFY_URL` / `WECHAT_REFUND_NOTIFY_URL`，由 compose 做 `WECHAT_NOTIFY_URL: ${PAYMENT_CALLBACK_URL:-}` 映射；k8s envFrom 无映射，ConfigMap 直接写后端读的名。转账那一枚后端暂无属性，只是占位 |
 | `WORKER_ID` | **V2 清单不再注入**（保留变量位） | V2 用 UUIDv7；V1 的 initContainer 取 Pod IP 算 workerId 的编排不再需要 |
 | `SHARDING_CONSISTENCY_CHECK_ENABLED`、`application-sharding.yml` 相关 | 移除 | 分库分表属阶段 7 评估，未启动前不留"看起来已启用"的开关 |
 | `MYSQL_MONITOR_PASSWORD` + mysqld-exporter | 当前 V2 监控栈**未含** MySQL exporter | 已知缺口：DB 侧指标只能靠 `mysqladmin`/慢日志与 `information_schema` 轮询；RPO-RTO.md 第 3 节把它列为生产必须补项 |
@@ -196,7 +197,7 @@ V2 只有两套 Spring profile：`dev`（本地/测试，允许放宽 TLS、开 
 | `ES_HOST/ES_PORT/ES_SCHEME` + `ES_URIS` 四份同义变量 | 只保留 `ES_URIS`（+ `ES_ENABLED`） | 减少"改了 host 但 uris 生效"的双写歧义 |
 | `SPRINGDOC_ENABLED` | 语义不变，prod 必须 false | — |
 | `TRUSTED_PROXY_PREFIXES` | 语义不变但**提升为 prod 必填**，并要求与 nginx `set_real_ip_from` 同源 | V1 未配置时限流按代理 IP 计数（AGENTS.md 已记录），V2 在清单里显式化 |
-| `PAYMENT_CALLBACK_IP_WHITELIST` | 语义不变，新增"必须同步到 `docker-v2/nginx/includes/callback-ip.inc`" | 边缘与应用两道闸；两处不一致以更严者为准 |
+| `PAYMENT_CALLBACK_IP_WHITELIST` | **移除，不是"语义不变"** | V1 的 `PaymentCallbackIpFilter` 未迁入 V2，后端没有任何读取点（application.yml prod 段明写"配了也没有实现读它"，并指旧文档"prod 为空会阻断启动"是假事实）。源 IP 收口只在入口层做：compose 侧 nginx `location ~ ^/api/v2/callbacks/` + `callback-ip.inc`，k8s 侧用 ingress-nginx 白名单注解 |
 
 ## 5. 一致性与漂移防护
 
@@ -204,5 +205,16 @@ V2 只有两套 Spring profile：`dev`（本地/测试，允许放宽 TLS、开 
 * `scripts/v2/verify-deploy.ps1` 目前覆盖：清单结构、探针/副本/资源/PDB、队列契约、Secret 非明文、
   旧环境残留。**尚未覆盖**「本文变量表 ↔ compose 变量集合」的自动比对 —— 该门禁属待补项
   （V1 的 `scripts/check-env-consistency.sh` 承担过同一职责，V2 版需要新建，不能沿用其 V1 路径）。
+  新建时的判据难点（本轮实测）：读侧分母是 `application*.yml` 的 `${NAME}` 占位符（当前 96 枚），
+  而第 4 节里 `DB_HOST`/`WORKER_ID` 这类是**刻意不再注入**的，所以"每个占位符都要在每个面上出现"
+  会一次报出 75 条假红；白名单必须从第 4 节的"不再注入/暂不透传"表取，不能手抄。
+  别名也要单独认：compose 里 `PAYMENT_CALLBACK_URL` 只出现在别人的 `${…}` 取值里，不是死键。
+* 这一轮把三处词表漂移钉回后端读取名（都用 `grep -rn "NAME" server-v2 --include=*.yml` 复核过读取点）：
+  k8s `backend-configmap`/`backend-secret.example` 补齐 `WECHAT_PAY_ENABLED`/`WECHAT_APP_ID`/
+  `WECHAT_MCH_ID`/`WECHAT_MCH_SERIAL_NO`/`WECHAT_NOTIFY_URL`/`WECHAT_REFUND_NOTIFY_URL`/
+  `TIANQUE_PAY_ENABLED`/`TIANQUE_MCH_ID`/`TIANQUE_MCH_KEY`/`WECHAT_MERCHANT_PRIVATE_KEY_PEM`/
+  `WECHAT_PLATFORM_CERT_PEM`，删掉后端不读的 `WECHAT_APP_SECRET`；`LOG_LEVEL` → `V2_LOG_LEVEL`
+  （base + 两个 overlay + compose + `.env.example`，旧名在 server-v2 零读取点，staging 的 debug
+  其实从未生效）；`PAYMENT_CALLBACK_IP_WHITELIST` 从 k8s 两枚 overlay 与 verify-deploy 必需清单里撤下。
 * 新增配置项的准入：必须同时给出 ① 默认值与 fail-closed 行为 ② prod 是否必填 ③ 消费方类名/文件
   ④ 本文表格一行 ⑤ 若在 compose 出现则 `docker-v2/.env.example` 同步。缺任一项不予合入。
