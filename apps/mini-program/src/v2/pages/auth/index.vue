@@ -17,7 +17,7 @@
       </view>
       <view class="feige-card v2-auth__form-card">
         <view
-          v-if="mode !== 'recover'"
+          v-if="!feigeWeappRuntime && mode !== 'recover'"
           class="v2-auth__mode-tabs"
         >
           <text
@@ -32,18 +32,18 @@
           >注册</text>
         </view>
         <text
-          v-else
+          v-else-if="mode === 'recover'"
           class="v2-auth__mode-tab v2-auth__mode-tab--active"
           @tap="switchMode('login')"
         >‹ 返回登录</text>
         <input
-          v-if="mode === 'login'"
+          v-if="credentialFormVisible"
           v-model="identifier"
           class="v2-auth__input"
           placeholder="手机号 / 账号"
         />
         <input
-          v-if="mode === 'login'"
+          v-if="credentialFormVisible"
           v-model="credential"
           class="v2-auth__input"
           :password="true"
@@ -51,7 +51,7 @@
         />
         <!-- 图形验证码（V71，登录必填）：一次性，答错或提交失败后点图重拉 -->
         <view
-          v-if="mode === 'login'"
+          v-if="credentialFormVisible"
           class="v2-auth__captcha"
         >
           <input
@@ -74,24 +74,24 @@
           >…</view>
         </view>
         <button
-          v-if="mode === 'login'"
+          v-if="credentialFormVisible"
           class="v2-auth__primary"
           :disabled="isSubmitting || !canLogin"
           @tap="handleLogin"
         >{{ isSubmitting ? '登录中…' : '登录' }}</button>
         <text
-          v-if="mode === 'login'"
+          v-if="credentialFormVisible"
           class="v2-auth__forgot"
           @tap="switchMode('recover')"
         >忘记密码？</text>
-        <!-- 微信手机号授权（V56，weapp 专用）：无感登陆遇到新客（NEED_PHONE）时显示 -->
+        <!-- 微信登陆（V56，weapp 的唯一入口）：静默尝试没命中老客时，需要用户授权手机号 -->
         <button
-          v-if="feigeWeappRuntime && wechatNeedPhone && mode !== 'recover'"
+          v-if="feigeWeappRuntime && mode === 'login'"
           class="v2-auth__wechat-btn"
           :disabled="wechatBusy"
           open-type="getPhoneNumber"
           @getphonenumber="onWechatPhone"
-        >{{ wechatBusy ? '授权中…' : '微信手机号快捷注册/登录' }}</button>
+        >{{ wechatBusy ? '登录中…' : (wechatNeedPhone ? '微信手机号快捷登录' : '微信一键登录') }}</button>
 
         <!-- 忘记密码（V72）：手机号+全名+验证码 → 密保作答 → 重置 -->
         <template v-if="mode === 'recover'">
@@ -355,6 +355,10 @@ async function loadCaptcha(): Promise<void> {
 // 选校走公开校区列表（listPublicCampuses，匿名可访问）单选 + 「就近校区」haversine 预选；
 // 列表为空或拉取失败才回退手填学校编号（列表不可用态），注册永不因列表故障硬阻塞。
 const mode = ref<'login' | 'register' | 'recover'>('login')
+
+// 账号 + 口令 + 图形验证码只属于 H5。weapp 的登录入口是微信静默登录 + 手机号授权，
+// 表单在本端不渲染——撤的是入口，不是后端能力（/auth/login 仍为 H5 服务）。
+const credentialFormVisible = computed(() => mode.value === 'login' && !feigeWeappRuntime)
 
 // ── 忘记密码（V72）：手机号+全名+验证码 → 密保作答 → 重置 ──
 const recoverForm = ref({ phone: '', fullName: '' })
@@ -796,7 +800,7 @@ async function handleLogin(): Promise<void> {
 const wechatNeedPhone = ref(false)
 const wechatBusy = ref(false)
 
-/** 静默尝试：wx.login → wechatSession。新客 409 NEED_PHONE → 停表单并亮出手机号授权按钮；其余失败静默回落。 */
+/** 静默尝试：wx.login → wechatSession。新客 409 NEED_PHONE → 亮出手机号授权按钮；其余失败按 errorText 如实提示。 */
 async function silentWechatLogin(): Promise<void> {
   try {
     const loginResult = await Taro.login()
@@ -806,8 +810,11 @@ async function silentWechatLogin(): Promise<void> {
   } catch (cause) {
     if (cause instanceof V2ApiError && cause.code === 'AUTH_WECHAT_NEED_PHONE') {
       wechatNeedPhone.value = true
+      return
     }
-    // 其余失败静默：账密表单始终可用，不因微信侧故障阻塞登录
+    // weapp 端没有账密兜底：渠道故障（未配 appid 的 503、网络失败）静默吞掉只会留下一张
+    // 按不动的面板，所以按 errorText 如实呈现；面板保持在 empty，用户仍可点授权按钮重试。
+    errorText.value = errorTextOf(cause, '微信登录暂不可用，请稍后重试')
   }
 }
 
@@ -942,10 +949,13 @@ onMounted(() => {
   if (tokenStore.getAccessToken()) void loadSession()
   else {
     state.value = 'empty'
-    // 图形验证码（V71）：账密表单的必填项，进入表单即拉图
-    void loadCaptcha()
-    // 微信无感登陆（V56，weapp 专用）：静默尝试，失败静默回落账密表单
-    if (feigeWeappRuntime) void silentWechatLogin()
+    if (feigeWeappRuntime) {
+      // 微信无感登陆（V56）：weapp 的唯一登录入口
+      void silentWechatLogin()
+    } else {
+      // 图形验证码（V71）：H5 账密表单的必填项，进入表单即拉图
+      void loadCaptcha()
+    }
   }
 })
 </script>
