@@ -64,7 +64,7 @@ import { useFontScale } from '../../shared/theme'
 import { onMounted, ref } from 'vue'
 import Taro, { useReachBottom } from '@tarojs/taro'
 import { getWallet, ledgerPager, topUp, type LedgerEntry, type WalletAccount } from '../../services/api/money'
-import { errorTextOf, formatDateTime, formatMoney, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
+import { errorTextOf, formatDateTime, formatMoney, parseYuanToMinor, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
 
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
@@ -145,12 +145,18 @@ async function loadMore(): Promise<void> {
 }
 
 async function submitTopUp(): Promise<void> {
-  const yuan = Number(topupYuan.value)
-  if (!yuan || yuan <= 0 || topupBusy.value) return
+  if (topupBusy.value) return
+  const amountMinor = parseYuanToMinor(topupYuan.value)
+  if (amountMinor === null) {
+    // 不静默 return：格式不合要让用户当场看见为什么没发请求
+    topupHint.value = '金额格式不对：最多两位小数，且必须大于 0'
+    topupHintError.value = true
+    return
+  }
   topupBusy.value = true; topupHint.value = ''; topupHintError.value = false
   try {
     const result = await topUp({
-      amountMinor: Math.round(yuan * 100),
+      amountMinor,
       currency: 'CNY',
       channel: 'WECHAT',
     }, { skipRetry: true })

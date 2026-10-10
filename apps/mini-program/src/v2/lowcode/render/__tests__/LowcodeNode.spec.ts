@@ -134,9 +134,6 @@ describe('LowcodeNode', () => {
     const dragoverAt = async (clientY: number): Promise<void> => {
       const event = new Event('dragover', { bubbles: true, cancelable: true })
       Object.defineProperty(event, 'clientY', { value: clientY })
-      shell.element.addEventListener('dragover', (e) => {
-        console.log('[dbg] listener clientY=', (e as unknown as { clientY?: number }).clientY, 'ctor=', e.constructor.name)
-      })
       shell.element.dispatchEvent(event)
       await flushPromises()
     }
@@ -245,7 +242,12 @@ describe('LowcodeNode', () => {
     const childRoot = wrapper.find('[data-node-id="free3"]')
 
     // 按住节点主体拖动（不经手柄）：mousedown 在节点根 → mousemove → mouseup
-    const mouseAt = async (target: Element, type: string, x: number, y: number): Promise<void> => {
+    const mouseAt = async (
+      target: Element | Document,
+      type: string,
+      x: number,
+      y: number,
+    ): Promise<void> => {
       const event = new Event(type, { bubbles: true, cancelable: true })
       Object.defineProperty(event, 'clientX', { value: x })
       Object.defineProperty(event, 'clientY', { value: y })

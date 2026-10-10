@@ -66,8 +66,10 @@ final class V2AdminRequests {
     }
 
     /**
-     * 审计行的来源地址：{@code getRemoteAddr()} 已是 {@code server.tomcat.remoteip.*} 还原后的
-     * 客户端地址（与 {@code V2RateLimitFilter} 同一口径），本值只以 /24 前缀入表（PII 门禁）。
+     * 审计行的来源地址：{@code getRemoteAddr()} 的值已由 {@code ForwardedHeaderFilter}
+     * （{@code server.forward-headers-strategy: framework}）按 {@code X-Forwarded-For} 最左项改写，
+     * 与 {@code V2RateLimitFilter} 同一口径，也因此同样没有可信代理白名单
+     * （见 docs/operations/V2-OPERATIONS.md 第 7 节"可信代理与 XFF 采信"那行）；本值只以 /24 前缀入表（PII 门禁）。
      */
     static String clientIp(HttpServletRequest request) {
         return request.getRemoteAddr();

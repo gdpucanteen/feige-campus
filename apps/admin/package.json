@@ -22,21 +22,12 @@
     "@feige/i18n": "workspace:*",
     "@feige/ui": "workspace:*",
     "@sentry/vue": "^9.0.0",
-    "@types/dompurify": "^3.0.5",
-    "@types/qrcode": "^1.5.6",
-    "@vueuse/core": "^14.3.0",
-    "dayjs": "^1.11.21",
-    "dompurify": "^3.4.13",
     "echarts": "^6.1.0",
     "element-plus": "^2.14.7",
-    "jsencrypt": "^3.3.2",
     "pinia": "^4.0.2",
-    "qrcode": "^1.5.4",
     "vue": "^3.5.40",
-    "vue-echarts": "^8.2.0",
     "vue-i18n": "^11.4.8",
-    "vue-router": "^4.5.0",
-    "vuedraggable": "^4.1.0"
+    "vue-router": "^4.5.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.62.0",

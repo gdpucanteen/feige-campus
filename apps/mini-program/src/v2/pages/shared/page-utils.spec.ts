@@ -3,7 +3,7 @@
  * `formatDateTime` 必须做时区换算：同一时刻的两种 RFC3339 写法（Z 与 +08:00）必须渲染一致。
  */
 import { describe, expect, it, vi } from 'vitest'
-import { diagnosticOf, errorTextOf, formatDateTime, formatMoney, uuidV7 } from './page-utils'
+import { diagnosticOf, errorTextOf, formatDateTime, formatMoney, parseYuanToMinor, uuidV7 } from './page-utils'
 import { NetworkError, V2ApiError } from '../../services/api/client'
 
 const { taro } = vi.hoisted(() => ({
@@ -119,5 +119,33 @@ describe('uuidV7（时间有序去重 ID）', () => {
     }
     expect(uuidV7(1_700_000_000_000, makeRandom())).toBe(uuidV7(1_700_000_000_000, makeRandom()))
     expect(uuidV7(1_700_000_000_001, makeRandom())).not.toBe(uuidV7(1_700_000_000_000, makeRandom()))
+  })
+})
+
+describe('parseYuanToMinor — 用户输入的"元"到分，不许浮点参与', () => {
+  it.each([
+    ['12', 1200],
+    ['12.5', 1250],
+    ['12.50', 1250],
+    ['0.01', 1],
+    [' 12.50 ', 1250],
+  ])('%s → %i 分', (input, expected) => {
+    expect(parseYuanToMinor(input)).toBe(expected)
+  })
+
+  it.each(['', '   ', '0', '0.00', '-1', '1.005', '2.675', '.5', '1.2.3', 'abc', '1e3', '01', '90071992547409.92'])(
+    '%s 判为不合法（null），而不是被静默舍入',
+    (input) => {
+      expect(parseYuanToMinor(input)).toBeNull()
+    },
+  )
+
+  it('钉住旧写法的错处：Number(yuan)*100 会替三位小数编出一个金额，新口径直接拒收', () => {
+    // 本次修复要消灭的行为：旧口径照样返回一个整数（下面两发是实测值），
+    // 于是"最多两位小数"的承诺在 UI 与代码之间不一致；新口径把同样的输入判为 null。
+    expect(Math.round(Number('1.005') * 100)).toBe(100)
+    expect(Math.round(Number('2.675') * 100)).toBe(268)
+    expect(parseYuanToMinor('1.005')).toBeNull()
+    expect(parseYuanToMinor('2.675')).toBeNull()
   })
 })

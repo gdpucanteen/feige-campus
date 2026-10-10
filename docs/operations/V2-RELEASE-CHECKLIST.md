@@ -203,7 +203,11 @@ node scripts/v2/restore-drill.ps1 -SelfTest     # 恢复脚本的只读护栏自
 - prod 只校验密钥形状，**不校验"该启用的是不是真配了"**——所以下面 §6 那一组开关必须逐条人工确认。
 - 回调侧当前没有 IP 白名单实现（V1 的 `PaymentCallbackIpFilter` 未迁入 V2），把关点是平台证书验签；
   这是**已登记缺口**，不是"prod 会阻断启动"。
-- 不配 `TRUSTED_PROXY_PREFIXES` 时 `X-Forwarded-For` 不被信任，限流会按代理 IP 归集（等于全局限流）。
+- 不配 `TRUSTED_PROXY_PREFIXES` **不会**让应用不信任 `X-Forwarded-For`（更正 2026-10-10：应用侧没有这个键的
+  消费方，`application.yml` 的同名键已删）。采信者是 `forward-headers-strategy: framework` 的
+  `ForwardedHeaderFilter`，它取最左项且无可信代理白名单 ⇒ 风险方向是"伪造 XFF 换限流桶"，不是"全局限流"。
+  切换前确认的是**边缘有没有覆写 XFF**（nginx `set_real_ip_from` / ingress-nginx 全局配置），
+  这一条与 `docs/operations/V2-OPERATIONS.md` 第 6、7 节同源。
 
 ## 6. 能力开关：切换前必须逐条有决策记录
 

@@ -44,8 +44,6 @@ const collectStaticNavigationTargets = () => {
   )
 }
 
-// readdirSync 已在顶部导入
-
 describe('mini-program build manifest (V2-only, 分包时代)', () => {
   it('注册的每个页面（主包+分包）都有对应源码文件', () => {
     expect(mainPages.length).toBeGreaterThan(0)
@@ -63,6 +61,11 @@ describe('mini-program build manifest (V2-only, 分包时代)', () => {
   it('不残留 V1 页面注册痕迹', () => {
     expect(appConfigSource).not.toMatch(/package_/)
     expect(appConfigSource).not.toMatch(/'pages\//)
+  })
+
+  it('注册的每个页面都有 index.config.ts（缺则页面标题落到全局默认，导航栏显示应用名）', () => {
+    const missing = allRegisteredPages.filter((page) => !existsSync(resolve(sourceRoot, `${page}.config.ts`)))
+    expect(missing).toEqual([])
   })
 
   it('静态导航目标 /v2/pages** 均已注册且文件存在', () => {

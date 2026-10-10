@@ -20,7 +20,10 @@ data:
   # 生产禁止放宽 TLS 校验
   HTTP_SSL_INSECURE: "false"
 
-  # 必须替换为集群实际 ingress/service CIDR；不配则分层限流按 ingress 节点 IP 计数
+  # 必须替换为集群实际 ingress/service CIDR。注意这个值今天不改应用行为：应用侧没有它的消费方，
+  # XFF 的信任由 forward-headers-strategy: framework（无白名单）+ ingress-nginx 是否覆写该头决定。
+  # 仍要替换是因为 verify-deploy.ps1 以此判断"生产可信代理范围已注入"，并要求与控制器全局配置同源；
+  # 缺口登记见 docs/operations/V2-OPERATIONS.md 第 7 节。
   TRUSTED_PROXY_PREFIXES: "REPLACE_ME_INGRESS_SERVICE_CIDR"
   # 必须替换为渠道公告的回调网段（逗号分隔 CIDR）。
   # 未替换时回调过滤器会因非法 CIDR 全部拒绝 —— 故意的 fail-closed，
@@ -28,7 +31,6 @@ data:
   PAYMENT_CALLBACK_IP_WHITELIST: "REPLACE_ME_PAY_CALLBACK_CIDRS"
 
   LOG_LEVEL: "info"
-  SPRINGDOC_ENABLED: "false"
   MANAGEMENT_ENDPOINT_HEALTH_SHOW_DETAILS: "when_authorized"
   MANAGEMENT_METRICS_TAGS_environment: "production"
   MANAGEMENT_METRICS_TAGS_cluster: "feige-v2-prod"

@@ -467,7 +467,11 @@ services:
       PAYMENT_CALLBACK_IP_WHITELIST: ${PAYMENT_CALLBACK_IP_WHITELIST:-}
       TIANQUE_MERCHANT_KEY: ${TIANQUE_MERCHANT_KEY:-}
       # ---- 边缘与身份 ----
-      TRUSTED_PROXY_PREFIXES: ${TRUSTED_PROXY_PREFIXES:?必须配置 TRUSTED_PROXY_PREFIXES（nginx 之后的网段，否则限流按代理 IP 计数）}
+      # 注意：应用侧今天没有这个键的消费方（application.yml 里那个同名键 2026-10-10 已删，
+      # 缺口见 V2-OPERATIONS.md 第 7 节）。保留这行是因为 scripts/v2/verify-deploy.ps1 仍把它
+      # 列进 prod 必填集；真正决定 XFF 是否可信的是 nginx 的 set_real_ip_from 与应用侧的
+      # forward-headers-strategy，不是这里。
+      TRUSTED_PROXY_PREFIXES: ${TRUSTED_PROXY_PREFIXES:?必须配置 TRUSTED_PROXY_PREFIXES（与 nginx set_real_ip_from 同源，供清单门禁对账）}
       WORKER_ID: ${WORKER_ID:-}
       # ---- 观测 ----
       MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: health,info,metrics,prometheus
@@ -475,7 +479,6 @@ services:
       MANAGEMENT_METRICS_TAGS_application: feige-campus-v2
       MANAGEMENT_METRICS_TAGS_environment: ${SPRING_PROFILES_ACTIVE:-prod}
       LOG_LEVEL: ${LOG_LEVEL:-info}
-      SPRINGDOC_ENABLED: ${SPRINGDOC_ENABLED:-false}
       SENTRY_DSN: ${SENTRY_DSN:-}
       ALERT_DINGTALK_ENABLED: ${ALERT_DINGTALK_ENABLED:-false}
       ALERT_DINGTALK_WEBHOOK_URL: ${ALERT_DINGTALK_WEBHOOK_URL:-}

@@ -46,11 +46,21 @@ spring:
     default-property-inclusion: non_null
     deserialization:
       fail-on-unknown-properties: true   # 未知字段即失败，防止 Mass Assignment
-    datetime:
-      # Jackson 3（Boot 4）把日期特性从 SerializationFeature 拆到 DateTimeFeature，
-      # 属性随之迁到 spring.jackson.datetime（旧 serialization 键启动即绑定失败，
-      # 2026-10-03 staging 实测）。语义不变：日期出 ISO-8601 字符串而非时间戳。
-      write-dates-as-timestamps: false
+    datatype:
+      datetime:
+        # Jackson 3（Boot 4）把日期特性从 SerializationFeature 拆到 DateTimeFeature，绑定落点是
+        # spring.jackson.datatype.datetime（Map<DateTimeFeature,Boolean>，与 SB 4.1.1 的
+        # spring-configuration-metadata.json 核对过）。两种"写错"的失效方式不一样，别混：
+        #   · spring.jackson.serialization.write-dates-as-timestamps —— spring.jackson.serialization
+        #     是以枚举为键的 Map，SerializationFeature 里已删掉 WRITE_DATES_AS_TIMESTAMPS，
+        #     未知枚举键在绑定期就报错 ⇒ 响，启动即失败（2026-10-03 staging 实测到的就是这条）；
+        #     当时据此把键改成 spring.jackson.datetime，但那既不是属性也不是分组，Boot 对未知
+        #     属性名一律静默忽略 ⇒ 哑，配置从未生效过。ISO-8601 输出一直是 Jackson 3 改了默认值
+        #     的结果（DateTimeFeature.WRITE_DATES_AS_TIMESTAMPS 的 enabledByDefault=false，
+        #     jackson-databind 3.1.5 实测），不是这行的功劳。
+        # 现在这行才真的把该语义钉住：默认值恰好等于想要的行为不等于已声明，上游哪天再改默认，
+        # 日期就会静默变成时间戳数字，而契约里的时间字段全是字符串。
+        write-dates-as-timestamps: false
   data:
     redis:
       host: ${REDIS_HOST:127.0.0.1}
@@ -86,7 +96,13 @@ spring:
       mandatory: true
   jooq:
     sql-dialect: MYSQL
-    write-sql-date-timestamp-to-local-date-time: false
+    # write-sql-date-timestamp-to-local-date-time 已删（2026-10-10 兼容性清扫）：
+    # SB 4.1.1 元数据里 spring.jooq 只有 config / sql-dialect 两项，这个键没有绑定目标；
+    # 全仓也没有任何代码读它，main 源码里连 org.jooq.conf.Settings 都没出现过
+    # （V2 无 jOOQ codegen，DSLContext 由自动装配按 sql-dialect + DataSource 给出）。
+    # 它 promise 的"SQL 日期时间戳读成 LocalDateTime"从来不是这行在做的事。
+    # 若真要调 jOOQ Settings，落点是自定义 Configuration/DSLContext Bean，不是这里；
+    # 缺口登记见 docs/operations/V2-OPERATIONS.md 第 7 节。
 
 server:
   # 端口只在这里给"本地缺省值"：docker-v2 与 k8s-v2 都用 SERVER_PORT=8082 注入，
@@ -95,9 +111,19 @@ server:
   # 它是给本机同时跑 V1(8082)/V2(8092) 用的覆盖口。
   port: ${V2_SERVER_PORT:8092}
   shutdown: graceful
+  # 客户端地址还原只有这一条路：framework ⇒ Boot 注册 ForwardedHeaderFilter（spring-web 7.0.9），
+  # getRemoteAddr() 由它按 X-Forwarded-For / Forwarded 给出，匿名限流桶与审计的来源地址就是它
+  # （V2RateLimitFilter#rawPrincipalOf、V2AdminRequests#clientIp）。
+  # 别再补 server.tomcat.remoteip.remote-ip-header：SB 4.1.1 的 TomcatWebServerFactoryCustomizer
+  # 只要看到 remoteip.remote-ip-header / protocol-header 有值就**额外**装一个 RemoteIpValve
+  # （与 strategy 是不是 native 无关），同一份 XFF 于是被改两轮，阀里的 internal-proxies
+  # 白名单判断随后又被 filter 覆盖 —— 只多一个歧义点，不多一层信任边界。
+  # 而被删掉的旧写法 server.tomcat.remoteip-header（少一级 .remoteip.）不是任何属性，
+  # Boot 静默忽略 ⇒ 它承诺的"按 XFF 还原"此前从未由它生效过。
+  # 代价要写明白：ForwardedHeaderFilter 没有可信代理白名单（该类没有对应 setter），
+  # 所以 XFF 可不可信完全取决于边缘有没有覆写它 —— 见 V2-OPERATIONS.md 第 6 节与第 7 节。
   forward-headers-strategy: framework
   tomcat:
-    remoteip-header: X-Forwarded-For
     max-http-form-post-size: 12MB
     threads:
       max: 200
@@ -123,12 +149,33 @@ management:
     tags:
       application: ${spring.application.name}
       version: ${APP_VERSION:unknown}
-  tracing:
-    sampling:
-      probability: ${TRACING_SAMPLE_RATE:0.05}
+  # tracing 整段已删（2026-10-10 兼容性清扫）：SB 4.1.1 的元数据里没有任何 management.tracing.*，
+  # server-v2 的 pom 里也没有 micrometer-tracing / brave / zipkin / opentelemetry 依赖
+  # ⇒ management.tracing.sampling.probability 没有绑定目标，也没有采样器读它，"按比例采样链路"
+  # 这件事从未发生。当前的 traceId 是应用自己造的（TraceIdFilter 读 X-Feige-Trace-Id 或 W3C
+  # traceparent、都没有就自生成，再写进 MDC 供 logging.pattern 的 %X{traceId} 使用），删这段不影响它。
+  # 注意 nginx 发的 X-Request-Id 应用并不读，别把它当成同一条链路的入口。
+  # 真要接分布式追踪，先加 micrometer-tracing-bridge-* 依赖再配这段；缺口登记见 V2-OPERATIONS.md 第 7 节。
 
 feige:
   v2:
+    # 本文件里 feige.v2.* 真正有绑定目标的只有这几段：V2Secrets（prefix=feige.v2.security，
+    # record 分量只有 jwt / crypto）、V2ExternalProperties（feige.v2 下的 search/storage/…）、
+    # V2RateLimitProperties（feige.v2.ratelimit）、V2GatewayProperties（feige.v2.release）
+    # 与支付渠道那几个。@ConfigurationProperties 默认忽略未知键 —— 名字写错不报错，只静默丢，
+    # 所以下面不留任何"看起来像保护但没人读"的键（payment.wechat 段有同一条告诫）。
+    # 2026-10-10 兼容性清扫删掉四个无绑定目标的键，各自的缺口登记在 V2-OPERATIONS.md 第 7 节：
+    #   · security.jwt.rsa-private-key（RSA_PRIVATE_KEY）：V2 既无 rsaPrivateKey 绑定也无登录侧
+    #     RSA 解密路径，唯一的 RSA 用途是微信商户私钥（另一个变量 WECHAT_MERCHANT_PRIVATE_KEY_PEM）。
+    #     已有历史实证：以非法值注入照样启动成功（docs/evidence/L8-exceptions-2026-09-21.md X-14）。
+    #     compose/清单侧暂时仍要求该变量，因为 scripts/v2/verify-deploy.ps1 把它列进 prod 必填集。
+    #   · security.trusted-proxy-prefixes（TRUSTED_PROXY_PREFIXES）：全仓无消费方，
+    #     XFF 到底信不信由上面 server.forward-headers-strategy 那一段决定，与这个键无关。
+    #   · security.require-mfa-for-admin：无绑定。管理员二次因子是
+    #     AdminMfaService#requireSecondFactor 的硬编码判定（高风险动作一律过闸，未绑定即 403），
+    #     所以"保护在"，但"这里有个开关"是假的 —— 想做成可配置得先在 V2Secrets 加分量。
+    #   · tenant.platform-scope-tenant-id：无绑定。平台级哨兵是 Java 常量
+    #     ActiveTenant.PLATFORM_SCOPE = 0L，改这一行不会改行为。
     security:
       jwt:
         access-ttl: 15m
@@ -136,14 +183,9 @@ feige:
         issuer: feige-campus-v2
         access-secret: ${JWT_ACCESS_SECRET:}
         refresh-secret: ${JWT_REFRESH_SECRET:}
-        rsa-private-key: ${RSA_PRIVATE_KEY:}
       crypto:
         school-encrypt-key: ${SCHOOL_ENCRYPT_AES_KEY:}      # AES-256，32 字节 base64
         phone-hmac-key: ${PHONE_HMAC_SECRET:}
-      trusted-proxy-prefixes: ${TRUSTED_PROXY_PREFIXES:}     # 不配则 XFF 不被信任，限流按代理 IP 计
-      require-mfa-for-admin: true
-    tenant:
-      platform-scope-tenant-id: 0
     ratelimit:
       enabled: true                                # 机制总开关；false 时过滤器直通（连桶表都不碰）
       backend: ${RATELIMIT_BACKEND:redis}          # 预留：Redis 热路径尚未接线；当前唯一存储是 rate_limit_bucket 表（JooqRateLimitStore）
@@ -288,9 +330,11 @@ feige:
       # 缺这一行时 patch ConfigMap 完全静默 —— 见 docs/evidence/VC-171/execution.md 的三段链。
       write-gate-file: ${FEIGE_V2_WRITE_GATE_FILE:}
 
-springdoc:
-  api-docs:
-    enabled: ${SPRINGDOC_ENABLED:false}   # V2 契约来源是 packages/api-contract/openapi.yaml，不暴露运行时文档
+# springdoc 段已整体删除（2026-10-10）：server-v2 的 pom 与 Java 里都没有 springdoc / swagger 依赖，
+# 所以 springdoc.api-docs.enabled 从来没有绑定目标，SPRINGDOC_ENABLED 也只是把空环境变量注进进程；
+# 它给运维的"线上文档端点存在、关掉它就行"这个印象是假的。V2 的契约来源是
+# packages/api-contract/openapi.yaml（+ 生成类型与契约测试），不暴露运行时文档端点这一目标
+# 本来就由"没有这个库"达成，不需要一行假配置。真要接 springdoc，先加依赖再配这段。
 
 logging:
   level:
@@ -348,8 +392,8 @@ feige:
     # 这里刻意没有 callback-ip-whitelist：V1 的 PaymentCallbackIpFilter 尚未迁入 V2，
     # 配了也没有实现读它（旧文件写着这一行并声称"prod 下为空会阻断启动"，是假事实）。
     # 回调当前的把关是平台证书验签（未配置即 503，报文不进收件箱），见台账登记。
-    security:
-      require-mfa-for-admin: true
+    # 同理也删了这里的 require-mfa-for-admin: true：它没有绑定目标（V2Secrets 只有 jwt / crypto），
+    # 管理员二次因子实际是 AdminMfaService#requireSecondFactor 无条件过的闸，不存在 prod 开关。
     capabilities:
       # P0-4a：生产缺少必需能力直接拒绝启动；EVENTS_TRANSPORT!=rabbit 亦同。
       # 这两行只允许通过环境变量整体覆盖，生产部署清单不得出现 enforce=false。
@@ -359,6 +403,5 @@ management:
   endpoint:
     health:
       show-details: never
-server:
-  tomcat:
-    remoteip-header: X-Forwarded-For
+# prod 段原有第二行 server.tomcat.remoteip-header: X-Forwarded-For 已删（与默认文档段同一个键、
+# 同一条理由：它不是属性，客户端地址由 forward-headers-strategy: framework 决定，prod 不需要另配一套）。
