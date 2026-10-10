@@ -17,13 +17,8 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createGlobalConfig } from '@/test/mount-helper'
 import { allCapabilityGaps, capabilityGap } from './capability'
 
-// 这张闸按目录动态 import 页面并裸挂载（不装 router），而 users 页在 onMounted 里读
-// route.query.userId 解深链。没有这层 stub 时 useRoute() 拿到 undefined：716 条断言全过，
-// 却留 5 条 Unhandled Rejection 把 vitest 判红——「passed 行数」在这一案上是瞎的。
-vi.mock('vue-router', () => ({
-  useRouter: () => ({ push: vi.fn() }),
-  useRoute: () => ({ query: {}, params: {}, path: '/v2/users' }),
-}))
+// vue-router 的 stub 在本文件下方与其余 mock 同处登记（上游那份），这里不留第二份：
+// 同一 specifier 注册两次时后一份覆盖前一份，两份只会让人改错地方。
 import {
   ACTIVITY_STATE_DOMAIN,
   ANNOUNCEMENT_STATE_DOMAIN,
