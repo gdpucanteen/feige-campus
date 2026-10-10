@@ -20,7 +20,13 @@ public interface WechatBindingRepository {
 
     Optional<WechatBindingView> findByAccount(long tenantId, PublicId accountId);
 
-    /** @return false = 该 openid 已绑定（幂等重放，不产生新行） */
+    /**
+     * 写入一条绑定。
+     *
+     * @return false = 库里已是同一条 (openid, 账号, 学校) 绑定（并发重放，不产生新行），调用方照常签发；
+     *         库里是<b>别人</b>的绑定（该 openid 已归另一账号，或该账号已被另一 openid 占着）抛 CONFLICT。
+     *         两条唯一键谁被撞都由数据库判定，适配器不猜、也不把 1062 抛穿成 500。
+     */
     boolean insert(long tenantId, PublicId accountId, String openid);
 
     /** 绑定视图：归属事实（本端口只服务绑定查询，聚合在 identity 域）。 */

@@ -8,14 +8,18 @@ import org.jooq.Field;
 import org.jooq.Record;
 
 import com.feige.v2.identity.port.WechatBindingRepository;
+import com.feige.v2.infrastructure.db.DuplicateKeys;
 import com.feige.v2.infrastructure.db.UuidBytes;
+import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 
 /**
  * {@code wechat_binding}（V56）的 jOOQ 仓储：openid ↔ 账号绑定（无感登陆）。
  *
  * <p>双向唯一由表约束保证：uk_wechat_openid（一个微信号绑一个账号）、
- * uk_wechat_account（一个账号绑一个微信号）；重复绑定按幂等空操作处理。
+ * uk_wechat_account（一个账号绑一个微信号）。写入是普通 INSERT，冲突只按数据库明确判定的唯一键分类：
+ * 库里已是同一条绑定的并发重放回 {@code false}，归属别处的绑定抛 CONFLICT——都不是 500，
+ * 也不是 {@code INSERT IGNORE}（那会把列宽溢出这类真 bug 一起降级成"已存在"）。
  * phone 列已随 V59 移除（Account.phone 聚合改造）：手机号事实只在账号聚合
  * （phone_ciphertext/phone_hmac_index），本表不再留存明文副本。
  */
@@ -53,13 +57,29 @@ public final class JooqWechatBindingRepository implements WechatBindingRepositor
 
     @Override
     public boolean insert(long tenantId, PublicId accountId, String openid) {
-        return dsl.insertInto(WECHAT_BINDING)
-                .set(ID, UuidBytes.toBytes(PublicId.random().uuid()))
-                .set(TENANT_ID, tenantId)
-                .set(ACCOUNT_ID, UuidBytes.toBytes(accountId.uuid()))
-                .set(OPENID, openid)
-                .set(CREATED_AT, LocalDateTime.now(java.time.ZoneOffset.UTC))
-                .execute() > 0;
+        try {
+            return dsl.insertInto(WECHAT_BINDING)
+                    .set(ID, UuidBytes.toBytes(PublicId.random().uuid()))
+                    .set(TENANT_ID, tenantId)
+                    .set(ACCOUNT_ID, UuidBytes.toBytes(accountId.uuid()))
+                    .set(OPENID, openid)
+                    .set(CREATED_AT, LocalDateTime.now(java.time.ZoneOffset.UTC))
+                    .execute() > 0;
+        } catch (RuntimeException ex) {
+            if (!DuplicateKeys.isDuplicateKey(ex)) {
+                throw ex;   // 列宽/非空这类真 bug 不得伪装成"已存在"
+            }
+            // 撞的是哪条唯一键交给数据库判定，这里只回读那行事实来分「同一条绑定的并发重放」与
+            // 「绑定已归属别处」：前者按端口承诺回 false 让调用方继续签发，后者必须 CONFLICT。
+            // 抛穿成 500 在这一条链上格外贵——weapp 只剩微信这一个登录入口，弱网双击就撞这里。
+            Optional<WechatBindingView> winner = findByOpenid(openid);
+            if (winner.isPresent() && accountId.equals(winner.get().accountId())
+                    && tenantId == winner.get().tenantId()) {
+                return false;
+            }
+            // 文案不带 openid、账号与手机号：认领链路的对端身份不从错误信息里读出来。
+            throw ErrorCode.CONFLICT.of("微信绑定冲突：该微信号或账号已存在另一条绑定");
+        }
     }
 
     private Optional<WechatBindingView> fetchOne(org.jooq.Condition condition) {
