@@ -2610,10 +2610,45 @@ public class OldController {
     },
   }, new Set(['GET /api/v2/profile']), {
     status: 'OK', paths: [responseController], files: 1,
+    // 夹具在临时目录里，不在 server-v2 那棵树里；不给 sourceRoots，索引就只看得到现网源码，
+    // 这条断言比的其实一直是"夹具根本没进视野"——所以必须把夹具根交进去。
+    sourceRoots: [responseRoot],
   })
   say(importedResponse.compared === 1 && importedResponse.unresolved === 0,
       `E 段支持跨模块响应 record（compared=${importedResponse.compared}, unresolved=${importedResponse.unresolved}）`,
       JSON.stringify(importedResponse.notJudged))
+
+  // 同包跨文件没有 import 可跟，现网就有这个形状：V2SecondhandInteractionController 返回
+  // V2ListingController.ListingPageView，两者同在 com.feige.v2.web.rest.trade。
+  // 正向必须"真比上"（把契约多要的必填项判成漂移），负向必须"记比不了"——两条一起才证明
+  // 这一格不是靠"随便兜一个同名记录"蒙过去的。
+  const samePkgRoot = join(root, 'response-same-package')
+  const samePkgController = join(samePkgRoot, 'trade', 'InteractionController.java')
+  selftestWrite(samePkgRoot, {
+    'trade/InteractionController.java': `package com.example.trade;\n@RestController\n@RequestMapping("/api/v2/pbprobe")\npublic class InteractionController {\n  @GetMapping("/detail")\n  public ListingViews.ListingPageView detail() { return null; }\n  @GetMapping("/ghost")\n  public Ghost.Pair ghost() { return null; }\n}\n`,
+    'trade/ListingViews.java': `package com.example.trade;\npublic class ListingViews {\n  public record ListingPageView(String itemId) {}\n}\n`,
+  })
+  const jsonOf = (required, props) => ({
+    type: 'object', required, properties: Object.fromEntries(props.map((p) => [p, { type: 'string' }])),
+  })
+  const samePkgResponse = (schema) => ({
+    get: { responses: { '200': { content: { 'application/json': { schema } } } } },
+  })
+  const samePkg = scanResponseFields({
+    paths: {
+      '/api/v2/pbprobe/detail': samePkgResponse(jsonOf(['itemId', 'absentInBackend'], ['itemId'])),
+      '/api/v2/pbprobe/ghost': samePkgResponse(jsonOf(['anything'], ['anything'])),
+    },
+  }, new Set(['GET /api/v2/pbprobe/detail', 'GET /api/v2/pbprobe/ghost']), {
+    status: 'OK', paths: [samePkgController], files: 1, sourceRoots: [samePkgRoot],
+  })
+  say(samePkg.compared === 1 && samePkg.problems.length === 1
+      && samePkg.problems[0].rule === 'RESPONSE_FIELD_MISSING_IN_BACKEND',
+      `E 段同包跨文件的嵌套 record 真比上了（compared=${samePkg.compared}，判出 ${samePkg.problems.map((p) => p.rule).join(',') || '无'}）`,
+      JSON.stringify({ compared: samePkg.compared, problems: samePkg.problems, notJudged: samePkg.notJudged }))
+  say(samePkg.unresolved === 1 && samePkg.notJudged.some((t) => t.includes('Ghost.Pair')),
+      `E 段钉子：外类既不在同包也不在 import 里 ⇒ 只许记"比不了"（unresolved=${samePkg.unresolved}）`,
+      JSON.stringify(samePkg.notJudged))
 
   rmSync(root, { recursive: true, force: true })
   // 断言条数由计数器给出，不写死 —— 写死的数字每次加用例都会变谎话
@@ -2785,398 +2820,6 @@ async function main() {
   if (backend.status === 'OK' && shapeGaps.length > 0) {
     fail(problems, 'SHAPE_SCAN_LOST', `后端已扫到 ${backend.declared.size} 条 @*Mapping，交付层形状对账却为空 ⇒ 判"输入丢失"而非"无差异"：${shapeGaps.join('；')}`)
   }
-
-/** 顶层逗号切分记录分量（容忍嵌套泛型、注解里的括号与数组）。 */
-function splitComponents(body) {
-  const parts = []
-  let depth = 0
-  let current = ''
-  let quote = null
-  for (const ch of body) {
-    if (quote) {
-      current += ch
-      if (ch === quote) quote = null
-      continue
-    }
-    if (ch === '"' || ch === '\'') { quote = ch; current += ch; continue }
-    if (ch === '(' || ch === '<' || ch === '[') depth += 1
-    else if (ch === ')' || ch === '>' || ch === ']') depth -= 1
-    if (ch === ',' && depth === 0) { parts.push(current.trim()); current = '' } else current += ch
-  }
-  if (current.trim()) parts.push(current.trim())
-  return parts
-}
-
-/** 一个分量声明里最后的标识符就是字段名（`@NotNull @Size(max = 64) String nickname` → nickname）。 */
-function componentSource(src) {
-  const records = new Map()
-  for (const match of src.matchAll(/\brecord\s+(\w+)\s*(?:<[^>]*>)?\s*\(((?:[^()]|\([^()]*\))*)\)/gs)) {
-    const components = splitComponents(match[2]).map((raw) => {
-      const stripped = raw.replace(/@\w+(?:\([^)]*\))?\s*/g, '').trim()
-      const tokens = stripped.split(/\s+/)
-      return {
-        name: tokens[tokens.length - 1],
-        // 必填判定：显式校验注解，或基本类型（基本类型不传就编译不过，天然是必填）
-        required: /@(NotNull|NotBlank|NotEmpty|Nonnull)\b/.test(raw)
-          || /\b(boolean|long|int|short|byte|char|float|double)\s+\w+$/.test(stripped),
-      }
-    }).filter((component) => /^[a-z][A-Za-z0-9]*$/.test(component.name))
-    if (!records.has(match[1])) records.set(match[1], components)
-  }
-  return records
-}
-
-/** 契约里"有 JSON 请求体"的路由索引：D 段的分母从这里来。 */
-function contractBodyIndex(doc) {
-  const index = new Map()
-  for (const [path, item] of Object.entries(doc?.paths ?? {})) {
-    for (const method of HTTP_OPERATIONS) {
-      const op = item?.[method]
-      const schemaRef = op?.requestBody?.content?.['application/json']?.schema?.$ref
-      if (!schemaRef) continue
-      const schema = doc?.components?.schemas?.[schemaRef.split('/').pop()]
-      if (!schema) continue
-      index.set(`${method.toUpperCase()} ${path}`.replace(/\{[^}]*\}/g, '{}'), {
-        schema: schemaRef.split('/').pop(),
-        required: schema.required ?? [],
-        props: Object.keys(schema.properties ?? {}),
-      })
-    }
-  }
-  return index
-}
-
-function scanRequestBodyFields(doc, declared, shape) {
-  const contractBodies = contractBodyIndex(doc)
-  if (shape.status !== 'OK') {
-    return { problems: [], checked: 0, total: contractBodies.size, skipped: [], files: 0, records: 0, handlers: 0, status: 'SKIP' }
-  }
-  const files = shape.paths
-  const records = new Map()
-  const byFile = new Map()
-  const declaredBy = new Map()
-  const handlers = []
-  for (const file of files) {
-    const src = readFileSync(file, 'utf8')
-    const local = new Map()
-    for (const [name, components] of componentSource(src)) {
-      if (!local.has(name)) local.set(name, components)
-      if (!records.has(name)) records.set(name, components)
-      if (!declaredBy.has(name)) declaredBy.set(name, new Set())
-      declaredBy.get(name).add(file)
-    }
-    byFile.set(file, local)
-    const base = (src.match(/@RequestMapping\(\s*(?:value\s*=\s*)?"([^"]*)"/) || [])[1] ?? ''
-    const methodRe = /@(Get|Post|Put|Patch|Delete)Mapping\b(?:\(\s*(?:value\s*=\s*)?"([^"]*)")?/g
-    for (const match of src.matchAll(methodRe)) {
-      const tail = src.slice(match.index, match.index + 1600)
-      const body = tail.match(/@RequestBody\s+(?:\([^)]*\)\s*)?((?:@[\w.]+(?:\([^)]*\))?\s*)*)([A-Za-z0-9_]+)\s+\w+/)
-      if (!body) continue
-      handlers.push({
-        key: `${match[1].toUpperCase()} ${(base + (match[2] ?? '')).replace(/\{[^}]*\}/g, '{}')}`,
-        typeName: body[2],
-        sourceFile: file,
-        file: relative(REPO, file).split(sep).join('/'),
-        line: src.slice(0, match.index).split(/\r?\n/).length,
-      })
-    }
-  }
-
-  // 与 E 段同一口径：同名记录先按声明文件解析，跨文件兜底只允许在全局唯一时生效。
-  const resolveRecord = (name, sourceFile) => {
-    const local = byFile.get(sourceFile)?.get(name)
-    if (local) return local
-    const owners = declaredBy.get(name)
-    if (!owners || owners.size > 1) return undefined
-    return records.get(name)
-  }
-
-  const problems = []
-  let checked = 0
-  // "57 条里比了 52 条"这句本身不告诉任何人少的是哪 5 条 —— 与 A 段同一毛病，同一修法：点名。
-  const skipped = []
-  for (const [key, contract] of contractBodies) {
-    const handler = handlers.find((candidate) => candidate.key === key)
-    if (!handler) {
-      // 后端整条路由都还没映射时，"请求体形状"无从对账——那是 B 段/覆盖率棘轮管的事，
-      // 在这里再判一次只会把同一个缺口报成两种错。但仍然要留名，否则分母是空的还是瞎的没人分得清。
-      if (!declaredCovers(declared, key)) {
-        skipped.push(`${key} —— 后端未映射该路由（归 B 段/覆盖棘轮管）`)
-        continue
-      }
-      if (!REQUEST_BODY_EXEMPTIONS.has(key)) {
-        problems.push({ rule: 'BODY_HANDLER_NOT_FOUND', detail: `${key} 已实现但没绑成记录请求体（契约 ${contract.schema}）` })
-        skipped.push(`${key} —— 已实现但没绑成记录请求体（本条已判红）`)
-        continue
-      }
-      skipped.push(`${key} —— 显式豁免：${REQUEST_BODY_EXEMPTIONS.get(key)}`)
-      continue
-    }
-    const components = resolveRecord(handler.typeName, handler.sourceFile)
-    if (!components) {
-      if (!REQUEST_BODY_EXEMPTIONS.has(key)) {
-        problems.push({ rule: 'BODY_HANDLER_NOT_FOUND', detail: `${key} 的 @RequestBody 类型 ${handler.typeName} 不是可解析的记录（${handler.file}:${handler.line}）` })
-        skipped.push(`${key} —— @RequestBody ${handler.typeName} 不是可解析记录（${handler.file}:${handler.line}，本条已判红）`)
-        continue
-      }
-      skipped.push(`${key} —— 显式豁免（@RequestBody ${handler.typeName} 不是记录，${handler.file}:${handler.line}）：${REQUEST_BODY_EXEMPTIONS.get(key)}`)
-      continue
-    }
-    checked += 1
-    const names = new Set(components.map((component) => component.name))
-    for (const prop of contract.required) {
-      if (!names.has(prop)) {
-        problems.push({ rule: 'BODY_FIELD_MISSING_IN_BACKEND', detail: `${key} 契约必填 ${contract.schema}.${prop}，服务端 ${handler.typeName} 没有该分量（按契约生成的客户端必然 400）` })
-      }
-    }
-    for (const component of components) {
-      if (!contract.props.includes(component.name)) {
-        // 服务端能收、契约没写：客户端类型里就没这个字段，等于该字段永远传不上来
-        // （审核类操作的 expectedVersion/otpCode 就是这样把管理台卡在校验前的）。
-        problems.push({ rule: 'BODY_FIELD_MISSING_IN_CONTRACT', detail: `${key} 服务端分量 ${handler.typeName}.${component.name} 在契约 ${contract.schema} 里没有声明（${handler.file}:${handler.line}）` })
-      }
-    }
-    for (const prop of contract.props) {
-      if (!names.has(prop)) {
-        problems.push({ rule: 'BODY_FIELD_UNKNOWN_TO_BACKEND', detail: `${key} 契约字段 ${contract.schema}.${prop} 服务端记录不接收 ⇒ 全局 fail-on-unknown-properties 会把它拒成 400` })
-      }
-    }
-  }
-  // 豁免项一旦真的绑成了记录，就是过期登记
-  for (const key of REQUEST_BODY_EXEMPTIONS.keys()) {
-    if (contractBodies.has(key) && handlers.some((handler) => handler.key === key
-      && resolveRecord(handler.typeName, handler.sourceFile))) {
-      problems.push({ rule: 'STALE_ALLOWLIST', detail: `${key} 已用记录绑定请求体，请从 REQUEST_BODY_EXEMPTIONS 删除` })
-    }
-  }
-  return { problems, checked, total: contractBodies.size, skipped, files: files.length, records: records.size, handlers: handlers.length, status: 'OK' }
-}
-
-/** 解析契约响应 schema：吃掉 allOf / 数组 / $ref 包装，拿到对象本体。 */
-function resolveSchema(doc, schema, depth = 0) {
-  if (!schema || depth > 6) return null
-  if (schema.$ref) {
-    return resolveSchema(doc, doc?.components?.schemas?.[schema.$ref.split('/').pop()], depth + 1)
-  }
-  if (Array.isArray(schema.allOf)) {
-    const merged = { required: [], properties: {} }
-    for (const part of schema.allOf) {
-      const resolved = resolveSchema(doc, part, depth + 1)
-      if (!resolved) continue
-      merged.required.push(...(resolved.required ?? []))
-      Object.assign(merged.properties, resolved.properties ?? {})
-    }
-    return merged
-  }
-  if (schema.type === 'array' || Array.isArray(schema.items)) {
-    return resolveSchema(doc, Array.isArray(schema.items) ? schema.items[0] : schema.items, depth + 1)
-  }
-  if (schema.items) return resolveSchema(doc, schema.items, depth + 1)
-  return schema.properties ? schema : null
-}
-
-/** 一个分量的类型名（`List<AuthSessionView> items` → List；`PublicId id` → PublicId）。 */
-function componentType(raw) {
-  const stripped = raw.replace(/@\w+(?:\([^)]*\))?\s*/g, '').trim()
-  const tokens = stripped.split(/\s+/)
-  const type = tokens.length > 1 ? tokens[tokens.length - 2] : ''
-  const inner = type.match(/<([A-Za-z0-9_]+)>/)
-  return (inner ? inner[1] : type).replace(/\[\]$/, '')
-}
-
-function mainJavaSourceFiles(extraRoots = []) {
-  const roots = new Set(extraRoots.filter((root) => root && existsSync(root)))
-  const serverRoot = join(REPO, 'server-v2')
-  if (existsSync(serverRoot)) {
-    for (const entry of readdirSync(serverRoot, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue
-      const main = join(serverRoot, entry.name, 'src', 'main', 'java')
-      if (existsSync(main)) roots.add(main)
-    }
-  }
-  return [...roots].flatMap((root) => walkJava(root))
-}
-
-function javaSourceIndex(files) {
-  const index = new Map()
-  for (const file of files) {
-    const source = readFileSync(file, 'utf8')
-    const pkg = (source.match(/^\s*package\s+([\w.]+)\s*;/m) || [])[1]
-    const type = file.split(/[\\/]/).pop()?.replace(/\.java$/, '')
-    if (pkg && type) index.set(`${pkg}.${type}`, file)
-  }
-  return index
-}
-
-function importedTypeSource(handler, source, sourceIndex) {
-  const returnType = handler?.type ?? ''
-  const typeNames = [...returnType.matchAll(/\b([A-Z][A-Za-z0-9_]*)\b/g)].map((match) => match[1])
-  if (typeNames.length === 0) return undefined
-  const imports = [...source.matchAll(/^\s*import\s+(?:static\s+)?([\w.]+)\s*;/gm)].map((match) => match[1])
-  for (const imported of imports) {
-    const parts = imported.split('.')
-    for (let cut = parts.length; cut >= 1; cut -= 1) {
-      const candidate = parts.slice(0, cut).join('.')
-      const outer = parts[cut - 1]
-      if (!typeNames.includes(outer) && !typeNames.includes(parts[parts.length - 1])) continue
-      const file = sourceIndex.get(candidate)
-      if (file) return file
-    }
-  }
-  return undefined
-}
-
-function scanResponseFields(doc, declared, shape) {
-  if (shape.status !== 'OK') {
-    return { problems: [], compared: 0, unresolved: 0, notJudged: [], candidates: 0, files: 0, records: 0, handlers: 0, status: 'SKIP' }
-  }
-  const records = new Map()
-  const byFile = new Map()
-  const declaredBy = new Map()
-  const handlers = new Map()
-  const indexedSources = javaSourceIndex(mainJavaSourceFiles(shape.sourceRoots ?? []))
-  const parsedFiles = new Set()
-  const addRecords = (file) => {
-    if (parsedFiles.has(file)) return
-    parsedFiles.add(file)
-    const source = readFileSync(file, 'utf8')
-    const local = new Map()
-    for (const match of source.matchAll(/\brecord\s+(\w+)\s*(?:<[^>]*>)?\s*\(((?:[^()]|\([^()]*\))*)\)/gs)) {
-      const components = splitComponents(match[2]).map((raw) => ({
-        name: raw.replace(/@\w+(?:\([^)]*\))?\s*/g, '').trim().split(/\s+/).pop(),
-        type: componentType(raw),
-      })).filter((component) => /^[a-z][A-Za-z0-9]*$/.test(component.name))
-      if (!local.has(match[1])) local.set(match[1], components)
-      if (!records.has(match[1])) records.set(match[1], components)
-      if (!declaredBy.has(match[1])) declaredBy.set(match[1], new Set())
-      declaredBy.get(match[1]).add(file)
-    }
-    byFile.set(file, local)
-  }
-  for (const file of shape.paths) {
-    const src = readFileSync(file, 'utf8')
-    addRecords(file)
-    const base = (src.match(/@RequestMapping\(\s*(?:value\s*=\s*)?"([^"]*)"/) || [])[1] ?? ''
-    for (const match of src.matchAll(/@(Get|Post|Put|Patch|Delete)Mapping\b(?:\(\s*(?:value\s*=\s*)?"([^"]*)")?/g)) {
-      const after = src.slice(match.index, match.index + 1600)
-      const signature = after.match(/(?:public|@[\w.]+(?:\([^)]*\))?\s+)*\s*(?:@\w+(?:\([^)]*\))?\s*)*([A-Za-z][\w.<>,\s]*?)\s+\w+\s*\(/)
-      if (!signature) continue
-      const key = `${match[1].toUpperCase()} ${(base + (match[2] ?? '')).replace(/\{[^}]*\}/g, '{}')}`
-      if (!handlers.has(key)) handlers.set(key, { type: signature[1].trim().replace(/\s+/g, ''), file })
-    }
-  }
-  for (const handler of handlers.values()) {
-    const source = readFileSync(handler.file, 'utf8')
-    const imported = importedTypeSource(handler, source, indexedSources)
-    if (imported) addRecords(imported)
-  }
-
-  /**
-   * 记录解析：**先按声明它的那个文件取**。同名记录在多个 Controller 里各有一份是这里的常态
-   * （admin 的 RatingView / FeedbackView / AnnouncementView 与用户侧同名记录的分量根本不同），
-   * 只按 simple name 全局先到先得，就会把 A 文件的分量表套到 B 文件的路由上。
-   * 实测：把 orders 回执的 `auditLogId` 分量整条删掉，旧口径的门禁照绿——因为它比的是
-   * moderation 那份同名记录。跨文件兜底只允许在"全局唯一"时使用，否则判比不了而不是猜。
-   */
-  const resolveRecord = (name, file) => {
-    if (!name) return undefined
-    const local = byFile.get(file)?.get(name)
-    if (local) return local
-    const owners = declaredBy.get(name)
-    if (!owners || owners.size > 1) return undefined
-    return records.get(name)
-  }
-
-  const problems = []
-  let compared = 0
-  let unresolved = 0
-  // 与 D 段同因：`6 条返回类型不是本层记录`只说数量，接手的人不知道该不该管、归谁管。
-  const notJudged = []
-  let candidates = 0
-  for (const [path, item] of Object.entries(doc?.paths ?? {})) {
-    for (const method of HTTP_OPERATIONS) {
-      const op = item?.[method]
-      if (!op) continue
-      const key = `${method.toUpperCase()} ${path}`.replace(/\{[^}]*\}/g, '{}')
-      if (RESPONSE_EXEMPTIONS.has(key) || !declaredCovers(declared, key)) continue
-      const okEntry = Object.entries(op.responses ?? {}).find(([code]) => code.startsWith('2') && code !== '204')
-      const jsonSchema = okEntry?.[1]?.content?.['application/json']?.schema
-      if (!jsonSchema) continue
-      // 走到这里 = 契约有声明、后端已实现、没被豁免 —— E 段本轮**该**比这一条。
-      // 没有这个计数，"一条都该比"与"比了且零漂移"在输出上是同一个形状。
-      candidates += 1
-      const handler = handlers.get(key)
-      const returnType = handler?.type ?? ''
-      const rootName = returnType.match(/([A-Za-z0-9_]+)(?:<([A-Za-z0-9_]+)>)?$/)?.[1]
-      const rootCandidates = [rootName, returnType.match(/<([A-Za-z0-9_]+)>/)?.[1]].filter(Boolean)
-      const rootRecord = rootCandidates.map((name) => resolveRecord(name, handler?.file)).find(Boolean)
-      if (!rootRecord) {
-        // 返回类型不是本层记录（List<String>、别的模块的视图、Map 等）：比不了，如实报数不判错。
-        unresolved += 1
-        notJudged.push(`${key} —— 服务端返回类型 ${returnType || '(没找到 handler)'} 不是本层可解析的记录${handler?.file ? `（${rel(handler.file)}）` : ''}`)
-        continue
-      }
-      const schema = resolveSchema(doc, jsonSchema)
-      if (!schema?.properties) {
-        unresolved += 1
-        notJudged.push(`${key} —— 契约 2xx 响应里解析不出属性对象（返回类型 ${returnType}）`)
-        continue
-      }
-      compared += 1
-      const names = new Set(rootRecord.map((component) => component.name))
-      for (const prop of schema.required ?? []) {
-        if (!names.has(prop)) {
-          problems.push({ rule: 'RESPONSE_FIELD_MISSING_IN_BACKEND', detail: `${key} 契约必填响应字段 ${prop} 不在服务端记录 ${rootRecord === undefined ? '' : rootCandidates.join('/')} 的分量里（客户端按契约读它会拿到 undefined）` })
-        }
-      }
-      for (const component of rootRecord) {
-        if (!Object.keys(schema.properties).includes(component.name)) {
-          problems.push({ rule: 'RESPONSE_FIELD_NOT_IN_CONTRACT', detail: `${key} 服务端下发 ${returnType}.${component.name}，契约响应没声明（additionalProperties:false 下等于自造字段）` })
-        }
-      }
-      // 下一层：分量类型本身是记录、且契约该属性是对象/数组 of 对象时才比。
-      for (const component of rootRecord) {
-        const propSchema = schema.properties?.[component.name]
-        const nestedRecord = resolveRecord(component.type, handler?.file)
-        if (!propSchema || !nestedRecord) continue
-        const nested = resolveSchema(doc, propSchema)
-        if (!nested?.properties) continue
-        const nestedNames = new Set(nestedRecord.map((child) => child.name))
-        for (const prop of nested.required ?? []) {
-          if (!nestedNames.has(prop)) {
-            problems.push({ rule: 'RESPONSE_FIELD_MISSING_IN_BACKEND', detail: `${key} 契约必填响应字段 ${component.name}.` + prop + ` 不在服务端记录 ${component.type} 的分量里` })
-          }
-        }
-        for (const child of nestedRecord) {
-          if (!Object.keys(nested.properties).includes(child.name)) {
-            problems.push({ rule: 'RESPONSE_FIELD_NOT_IN_CONTRACT', detail: `${key} 服务端下发 ${component.name}.` + child.name + `，契约响应没声明` })
-          }
-        }
-      }
-    }
-  }
-  return { problems, compared, unresolved, notJudged, candidates, files: shape.files, records: records.size, handlers: handlers.size, status: 'OK' }
-}
-
-function declaredCovers(declared, key) {
-  if (declared.has(key)) return true
-  const [method, path] = key.split(' ')
-  for (const candidate of declared.keys()) {
-    if (!candidate.startsWith(`${method} `) && !candidate.startsWith('ANY ')) continue
-    const candidatePath = candidate.slice(candidate.indexOf(' ') + 1)
-    if (sameTemplate(candidatePath, path)) return true
-  }
-  return false
-}
-
-function sameTemplate(left, right) {
-  const a = left.split('/')
-  const b = right.split('/')
-  if (a.length !== b.length) return false
-  return a.every((segment, index) => segment === b[index]
-    || (segment.startsWith('{') && segment.endsWith('}'))
-    || (b[index].startsWith('{') && b[index].endsWith('}')))
-}
 
   // 登记项若已被前端使用，属于"过期登记"，同样要报错
   for (const key of CONTRACT_ONLY_WITH_REASON.keys()) {
@@ -3421,6 +3064,410 @@ function sameTemplate(left, right) {
   say(`[check-contract-sync] ${verdict === 'PASS' ? '通过' : '通过但有段未对账'}：A 侧无断链，未登记差异 0；backend=${backend.status} shape=${shape.status}、${b2}` +
       (skipped.length > 0 ? ` ⚠️ 未对账段：${skipped.join('、')}` : '')
       + (queries.skipped ? `；G 查询参数未对账（${queries.reason || 'SKIP'}）` : ''))
+}
+
+/** 顶层逗号切分记录分量（容忍嵌套泛型、注解里的括号与数组）。 */
+function splitComponents(body) {
+  const parts = []
+  let depth = 0
+  let current = ''
+  let quote = null
+  for (const ch of body) {
+    if (quote) {
+      current += ch
+      if (ch === quote) quote = null
+      continue
+    }
+    if (ch === '"' || ch === '\'') { quote = ch; current += ch; continue }
+    if (ch === '(' || ch === '<' || ch === '[') depth += 1
+    else if (ch === ')' || ch === '>' || ch === ']') depth -= 1
+    if (ch === ',' && depth === 0) { parts.push(current.trim()); current = '' } else current += ch
+  }
+  if (current.trim()) parts.push(current.trim())
+  return parts
+}
+
+/** 一个分量声明里最后的标识符就是字段名（`@NotNull @Size(max = 64) String nickname` → nickname）。 */
+function componentSource(src) {
+  const records = new Map()
+  for (const match of src.matchAll(/\brecord\s+(\w+)\s*(?:<[^>]*>)?\s*\(((?:[^()]|\([^()]*\))*)\)/gs)) {
+    const components = splitComponents(match[2]).map((raw) => {
+      const stripped = raw.replace(/@\w+(?:\([^)]*\))?\s*/g, '').trim()
+      const tokens = stripped.split(/\s+/)
+      return {
+        name: tokens[tokens.length - 1],
+        // 必填判定：显式校验注解，或基本类型（基本类型不传就编译不过，天然是必填）
+        required: /@(NotNull|NotBlank|NotEmpty|Nonnull)\b/.test(raw)
+          || /\b(boolean|long|int|short|byte|char|float|double)\s+\w+$/.test(stripped),
+      }
+    }).filter((component) => /^[a-z][A-Za-z0-9]*$/.test(component.name))
+    if (!records.has(match[1])) records.set(match[1], components)
+  }
+  return records
+}
+
+/** 契约里"有 JSON 请求体"的路由索引：D 段的分母从这里来。 */
+function contractBodyIndex(doc) {
+  const index = new Map()
+  for (const [path, item] of Object.entries(doc?.paths ?? {})) {
+    for (const method of HTTP_OPERATIONS) {
+      const op = item?.[method]
+      const schemaRef = op?.requestBody?.content?.['application/json']?.schema?.$ref
+      if (!schemaRef) continue
+      const schema = doc?.components?.schemas?.[schemaRef.split('/').pop()]
+      if (!schema) continue
+      index.set(`${method.toUpperCase()} ${path}`.replace(/\{[^}]*\}/g, '{}'), {
+        schema: schemaRef.split('/').pop(),
+        required: schema.required ?? [],
+        props: Object.keys(schema.properties ?? {}),
+      })
+    }
+  }
+  return index
+}
+
+function scanRequestBodyFields(doc, declared, shape) {
+  const contractBodies = contractBodyIndex(doc)
+  if (shape.status !== 'OK') {
+    return { problems: [], checked: 0, total: contractBodies.size, skipped: [], files: 0, records: 0, handlers: 0, status: 'SKIP' }
+  }
+  const files = shape.paths
+  const records = new Map()
+  const byFile = new Map()
+  const declaredBy = new Map()
+  const handlers = []
+  for (const file of files) {
+    const src = readFileSync(file, 'utf8')
+    const local = new Map()
+    for (const [name, components] of componentSource(src)) {
+      if (!local.has(name)) local.set(name, components)
+      if (!records.has(name)) records.set(name, components)
+      if (!declaredBy.has(name)) declaredBy.set(name, new Set())
+      declaredBy.get(name).add(file)
+    }
+    byFile.set(file, local)
+    const base = (src.match(/@RequestMapping\(\s*(?:value\s*=\s*)?"([^"]*)"/) || [])[1] ?? ''
+    const methodRe = /@(Get|Post|Put|Patch|Delete)Mapping\b(?:\(\s*(?:value\s*=\s*)?"([^"]*)")?/g
+    for (const match of src.matchAll(methodRe)) {
+      const tail = src.slice(match.index, match.index + 1600)
+      const body = tail.match(/@RequestBody\s+(?:\([^)]*\)\s*)?((?:@[\w.]+(?:\([^)]*\))?\s*)*)([A-Za-z0-9_]+)\s+\w+/)
+      if (!body) continue
+      handlers.push({
+        key: `${match[1].toUpperCase()} ${(base + (match[2] ?? '')).replace(/\{[^}]*\}/g, '{}')}`,
+        typeName: body[2],
+        sourceFile: file,
+        file: relative(REPO, file).split(sep).join('/'),
+        line: src.slice(0, match.index).split(/\r?\n/).length,
+      })
+    }
+  }
+
+  // 与 E 段同一口径：同名记录先按声明文件解析，跨文件兜底只允许在全局唯一时生效。
+  const resolveRecord = (name, sourceFile) => {
+    const local = byFile.get(sourceFile)?.get(name)
+    if (local) return local
+    const owners = declaredBy.get(name)
+    if (!owners || owners.size > 1) return undefined
+    return records.get(name)
+  }
+
+  const problems = []
+  let checked = 0
+  // "57 条里比了 52 条"这句本身不告诉任何人少的是哪 5 条 —— 与 A 段同一毛病，同一修法：点名。
+  const skipped = []
+  for (const [key, contract] of contractBodies) {
+    const handler = handlers.find((candidate) => candidate.key === key)
+    if (!handler) {
+      // 后端整条路由都还没映射时，"请求体形状"无从对账——那是 B 段/覆盖率棘轮管的事，
+      // 在这里再判一次只会把同一个缺口报成两种错。但仍然要留名，否则分母是空的还是瞎的没人分得清。
+      if (!declaredCovers(declared, key)) {
+        skipped.push(`${key} —— 后端未映射该路由（归 B 段/覆盖棘轮管）`)
+        continue
+      }
+      if (!REQUEST_BODY_EXEMPTIONS.has(key)) {
+        problems.push({ rule: 'BODY_HANDLER_NOT_FOUND', detail: `${key} 已实现但没绑成记录请求体（契约 ${contract.schema}）` })
+        skipped.push(`${key} —— 已实现但没绑成记录请求体（本条已判红）`)
+        continue
+      }
+      skipped.push(`${key} —— 显式豁免：${REQUEST_BODY_EXEMPTIONS.get(key)}`)
+      continue
+    }
+    const components = resolveRecord(handler.typeName, handler.sourceFile)
+    if (!components) {
+      if (!REQUEST_BODY_EXEMPTIONS.has(key)) {
+        problems.push({ rule: 'BODY_HANDLER_NOT_FOUND', detail: `${key} 的 @RequestBody 类型 ${handler.typeName} 不是可解析的记录（${handler.file}:${handler.line}）` })
+        skipped.push(`${key} —— @RequestBody ${handler.typeName} 不是可解析记录（${handler.file}:${handler.line}，本条已判红）`)
+        continue
+      }
+      skipped.push(`${key} —— 显式豁免（@RequestBody ${handler.typeName} 不是记录，${handler.file}:${handler.line}）：${REQUEST_BODY_EXEMPTIONS.get(key)}`)
+      continue
+    }
+    checked += 1
+    const names = new Set(components.map((component) => component.name))
+    for (const prop of contract.required) {
+      if (!names.has(prop)) {
+        problems.push({ rule: 'BODY_FIELD_MISSING_IN_BACKEND', detail: `${key} 契约必填 ${contract.schema}.${prop}，服务端 ${handler.typeName} 没有该分量（按契约生成的客户端必然 400）` })
+      }
+    }
+    for (const component of components) {
+      if (!contract.props.includes(component.name)) {
+        // 服务端能收、契约没写：客户端类型里就没这个字段，等于该字段永远传不上来
+        // （审核类操作的 expectedVersion/otpCode 就是这样把管理台卡在校验前的）。
+        problems.push({ rule: 'BODY_FIELD_MISSING_IN_CONTRACT', detail: `${key} 服务端分量 ${handler.typeName}.${component.name} 在契约 ${contract.schema} 里没有声明（${handler.file}:${handler.line}）` })
+      }
+    }
+    for (const prop of contract.props) {
+      if (!names.has(prop)) {
+        problems.push({ rule: 'BODY_FIELD_UNKNOWN_TO_BACKEND', detail: `${key} 契约字段 ${contract.schema}.${prop} 服务端记录不接收 ⇒ 全局 fail-on-unknown-properties 会把它拒成 400` })
+      }
+    }
+  }
+  // 豁免项一旦真的绑成了记录，就是过期登记
+  for (const key of REQUEST_BODY_EXEMPTIONS.keys()) {
+    if (contractBodies.has(key) && handlers.some((handler) => handler.key === key
+      && resolveRecord(handler.typeName, handler.sourceFile))) {
+      problems.push({ rule: 'STALE_ALLOWLIST', detail: `${key} 已用记录绑定请求体，请从 REQUEST_BODY_EXEMPTIONS 删除` })
+    }
+  }
+  return { problems, checked, total: contractBodies.size, skipped, files: files.length, records: records.size, handlers: handlers.length, status: 'OK' }
+}
+
+/** 解析契约响应 schema：吃掉 allOf / 数组 / $ref 包装，拿到对象本体。 */
+function resolveShapeSchema(doc, schema, depth = 0) {
+  if (!schema || depth > 6) return null
+  if (schema.$ref) {
+    return resolveShapeSchema(doc, doc?.components?.schemas?.[schema.$ref.split('/').pop()], depth + 1)
+  }
+  if (Array.isArray(schema.allOf)) {
+    const merged = { required: [], properties: {} }
+    for (const part of schema.allOf) {
+      const resolved = resolveShapeSchema(doc, part, depth + 1)
+      if (!resolved) continue
+      merged.required.push(...(resolved.required ?? []))
+      Object.assign(merged.properties, resolved.properties ?? {})
+    }
+    return merged
+  }
+  if (schema.type === 'array' || Array.isArray(schema.items)) {
+    return resolveShapeSchema(doc, Array.isArray(schema.items) ? schema.items[0] : schema.items, depth + 1)
+  }
+  if (schema.items) return resolveShapeSchema(doc, schema.items, depth + 1)
+  return schema.properties ? schema : null
+}
+
+/** 一个分量的类型名（`List<AuthSessionView> items` → List；`PublicId id` → PublicId）。 */
+function componentType(raw) {
+  const stripped = raw.replace(/@\w+(?:\([^)]*\))?\s*/g, '').trim()
+  const tokens = stripped.split(/\s+/)
+  const type = tokens.length > 1 ? tokens[tokens.length - 2] : ''
+  const inner = type.match(/<([A-Za-z0-9_]+)>/)
+  return (inner ? inner[1] : type).replace(/\[\]$/, '')
+}
+
+function mainJavaSourceFiles(extraRoots = []) {
+  const roots = new Set(extraRoots.filter((root) => root && existsSync(root)))
+  const serverRoot = join(REPO, 'server-v2')
+  if (existsSync(serverRoot)) {
+    for (const entry of readdirSync(serverRoot, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue
+      const main = join(serverRoot, entry.name, 'src', 'main', 'java')
+      if (existsSync(main)) roots.add(main)
+    }
+  }
+  return [...roots].flatMap((root) => walkJava(root))
+}
+
+function javaSourceIndex(files) {
+  const index = new Map()
+  for (const file of files) {
+    const source = readFileSync(file, 'utf8')
+    const pkg = (source.match(/^\s*package\s+([\w.]+)\s*;/m) || [])[1]
+    const type = file.split(/[\\/]/).pop()?.replace(/\.java$/, '')
+    if (pkg && type) index.set(`${pkg}.${type}`, file)
+  }
+  return index
+}
+
+function importedTypeSource(handler, source, sourceIndex) {
+  const returnType = handler?.type ?? ''
+  const typeNames = [...returnType.matchAll(/\b([A-Z][A-Za-z0-9_]*)\b/g)].map((match) => match[1])
+  if (typeNames.length === 0) return undefined
+  const imports = [...source.matchAll(/^\s*import\s+(?:static\s+)?([\w.]+)\s*;/gm)].map((match) => match[1])
+  for (const imported of imports) {
+    const parts = imported.split('.')
+    for (let cut = parts.length; cut >= 1; cut -= 1) {
+      const candidate = parts.slice(0, cut).join('.')
+      const outer = parts[cut - 1]
+      if (!typeNames.includes(outer) && !typeNames.includes(parts[parts.length - 1])) continue
+      const file = sourceIndex.get(candidate)
+      if (file) return file
+    }
+  }
+  // 同包跨文件没有 import 语句可跟（Java 的常态）：拿 handler 自己那行的 package 拼 FQN 再查索引。
+  // 现网形状：V2SecondhandInteractionController 返回 V2ListingController.ListingPageView，
+  // 两者同在 com.feige.v2.web.rest.trade —— 没有这半截，E 段就把"比得了"的响应格记成"比不了"，
+  // 而"比不了"在输出上和"没有差异"长得很像（只是不进 compared）。
+  // 只按 pkg.Outer 精确命中，不做 simple-name 兜底：同名嵌套记录跨文件各一份是这函数里写过的坑。
+  const pkg = (source.match(/^\s*package\s+([\w.]+)\s*;/m) || [])[1]
+  if (pkg) {
+    for (const typeName of typeNames) {
+      const file = sourceIndex.get(`${pkg}.${typeName}`)
+      if (file && file !== handler?.file) return file
+    }
+  }
+  return undefined
+}
+
+function scanResponseFields(doc, declared, shape) {
+  if (shape.status !== 'OK') {
+    return { problems: [], compared: 0, unresolved: 0, notJudged: [], candidates: 0, files: 0, records: 0, handlers: 0, status: 'SKIP' }
+  }
+  const records = new Map()
+  const byFile = new Map()
+  const declaredBy = new Map()
+  const handlers = new Map()
+  const indexedSources = javaSourceIndex(mainJavaSourceFiles(shape.sourceRoots ?? []))
+  const parsedFiles = new Set()
+  const addRecords = (file) => {
+    if (parsedFiles.has(file)) return
+    parsedFiles.add(file)
+    const source = readFileSync(file, 'utf8')
+    const local = new Map()
+    for (const match of source.matchAll(/\brecord\s+(\w+)\s*(?:<[^>]*>)?\s*\(((?:[^()]|\([^()]*\))*)\)/gs)) {
+      const components = splitComponents(match[2]).map((raw) => ({
+        name: raw.replace(/@\w+(?:\([^)]*\))?\s*/g, '').trim().split(/\s+/).pop(),
+        type: componentType(raw),
+      })).filter((component) => /^[a-z][A-Za-z0-9]*$/.test(component.name))
+      if (!local.has(match[1])) local.set(match[1], components)
+      if (!records.has(match[1])) records.set(match[1], components)
+      if (!declaredBy.has(match[1])) declaredBy.set(match[1], new Set())
+      declaredBy.get(match[1]).add(file)
+    }
+    byFile.set(file, local)
+  }
+  for (const file of shape.paths) {
+    const src = readFileSync(file, 'utf8')
+    addRecords(file)
+    const base = (src.match(/@RequestMapping\(\s*(?:value\s*=\s*)?"([^"]*)"/) || [])[1] ?? ''
+    for (const match of src.matchAll(/@(Get|Post|Put|Patch|Delete)Mapping\b(?:\(\s*(?:value\s*=\s*)?"([^"]*)")?/g)) {
+      const after = src.slice(match.index, match.index + 1600)
+      const signature = after.match(/(?:public|@[\w.]+(?:\([^)]*\))?\s+)*\s*(?:@\w+(?:\([^)]*\))?\s*)*([A-Za-z][\w.<>,\s]*?)\s+\w+\s*\(/)
+      if (!signature) continue
+      const key = `${match[1].toUpperCase()} ${(base + (match[2] ?? '')).replace(/\{[^}]*\}/g, '{}')}`
+      if (!handlers.has(key)) handlers.set(key, { type: signature[1].trim().replace(/\s+/g, ''), file })
+    }
+  }
+  for (const handler of handlers.values()) {
+    const source = readFileSync(handler.file, 'utf8')
+    const imported = importedTypeSource(handler, source, indexedSources)
+    if (imported) addRecords(imported)
+  }
+
+  /**
+   * 记录解析：**先按声明它的那个文件取**。同名记录在多个 Controller 里各有一份是这里的常态
+   * （admin 的 RatingView / FeedbackView / AnnouncementView 与用户侧同名记录的分量根本不同），
+   * 只按 simple name 全局先到先得，就会把 A 文件的分量表套到 B 文件的路由上。
+   * 实测：把 orders 回执的 `auditLogId` 分量整条删掉，旧口径的门禁照绿——因为它比的是
+   * moderation 那份同名记录。跨文件兜底只允许在"全局唯一"时使用，否则判比不了而不是猜。
+   */
+  const resolveRecord = (name, file) => {
+    if (!name) return undefined
+    const local = byFile.get(file)?.get(name)
+    if (local) return local
+    const owners = declaredBy.get(name)
+    if (!owners || owners.size > 1) return undefined
+    return records.get(name)
+  }
+
+  const problems = []
+  let compared = 0
+  let unresolved = 0
+  // 与 D 段同因：`6 条返回类型不是本层记录`只说数量，接手的人不知道该不该管、归谁管。
+  const notJudged = []
+  let candidates = 0
+  for (const [path, item] of Object.entries(doc?.paths ?? {})) {
+    for (const method of HTTP_OPERATIONS) {
+      const op = item?.[method]
+      if (!op) continue
+      const key = `${method.toUpperCase()} ${path}`.replace(/\{[^}]*\}/g, '{}')
+      if (RESPONSE_EXEMPTIONS.has(key) || !declaredCovers(declared, key)) continue
+      const okEntry = Object.entries(op.responses ?? {}).find(([code]) => code.startsWith('2') && code !== '204')
+      const jsonSchema = okEntry?.[1]?.content?.['application/json']?.schema
+      if (!jsonSchema) continue
+      // 走到这里 = 契约有声明、后端已实现、没被豁免 —— E 段本轮**该**比这一条。
+      // 没有这个计数，"一条都该比"与"比了且零漂移"在输出上是同一个形状。
+      candidates += 1
+      const handler = handlers.get(key)
+      const returnType = handler?.type ?? ''
+      const rootName = returnType.match(/([A-Za-z0-9_]+)(?:<([A-Za-z0-9_]+)>)?$/)?.[1]
+      const rootCandidates = [rootName, returnType.match(/<([A-Za-z0-9_]+)>/)?.[1]].filter(Boolean)
+      const rootRecord = rootCandidates.map((name) => resolveRecord(name, handler?.file)).find(Boolean)
+      if (!rootRecord) {
+        // 返回类型不是本层记录（List<String>、别的模块的视图、Map 等）：比不了，如实报数不判错。
+        unresolved += 1
+        notJudged.push(`${key} —— 服务端返回类型 ${returnType || '(没找到 handler)'} 不是本层可解析的记录${handler?.file ? `（${rel(handler.file)}）` : ''}`)
+        continue
+      }
+      const schema = resolveShapeSchema(doc, jsonSchema)
+      if (!schema?.properties) {
+        unresolved += 1
+        notJudged.push(`${key} —— 契约 2xx 响应里解析不出属性对象（返回类型 ${returnType}）`)
+        continue
+      }
+      compared += 1
+      const names = new Set(rootRecord.map((component) => component.name))
+      for (const prop of schema.required ?? []) {
+        if (!names.has(prop)) {
+          problems.push({ rule: 'RESPONSE_FIELD_MISSING_IN_BACKEND', detail: `${key} 契约必填响应字段 ${prop} 不在服务端记录 ${rootRecord === undefined ? '' : rootCandidates.join('/')} 的分量里（客户端按契约读它会拿到 undefined）` })
+        }
+      }
+      for (const component of rootRecord) {
+        if (!Object.keys(schema.properties).includes(component.name)) {
+          problems.push({ rule: 'RESPONSE_FIELD_NOT_IN_CONTRACT', detail: `${key} 服务端下发 ${returnType}.${component.name}，契约响应没声明（additionalProperties:false 下等于自造字段）` })
+        }
+      }
+      // 下一层：分量类型本身是记录、且契约该属性是对象/数组 of 对象时才比。
+      for (const component of rootRecord) {
+        const propSchema = schema.properties?.[component.name]
+        const nestedRecord = resolveRecord(component.type, handler?.file)
+        if (!propSchema || !nestedRecord) continue
+        const nested = resolveShapeSchema(doc, propSchema)
+        if (!nested?.properties) continue
+        const nestedNames = new Set(nestedRecord.map((child) => child.name))
+        for (const prop of nested.required ?? []) {
+          if (!nestedNames.has(prop)) {
+            problems.push({ rule: 'RESPONSE_FIELD_MISSING_IN_BACKEND', detail: `${key} 契约必填响应字段 ${component.name}.` + prop + ` 不在服务端记录 ${component.type} 的分量里` })
+          }
+        }
+        for (const child of nestedRecord) {
+          if (!Object.keys(nested.properties).includes(child.name)) {
+            problems.push({ rule: 'RESPONSE_FIELD_NOT_IN_CONTRACT', detail: `${key} 服务端下发 ${component.name}.` + child.name + `，契约响应没声明` })
+          }
+        }
+      }
+    }
+  }
+  return { problems, compared, unresolved, notJudged, candidates, files: shape.files, records: records.size, handlers: handlers.size, status: 'OK' }
+}
+
+function declaredCovers(declared, key) {
+  if (declared.has(key)) return true
+  const [method, path] = key.split(' ')
+  for (const candidate of declared.keys()) {
+    if (!candidate.startsWith(`${method} `) && !candidate.startsWith('ANY ')) continue
+    const candidatePath = candidate.slice(candidate.indexOf(' ') + 1)
+    if (sameTemplate(candidatePath, path)) return true
+  }
+  return false
+}
+
+function sameTemplate(left, right) {
+  const a = left.split('/')
+  const b = right.split('/')
+  if (a.length !== b.length) return false
+  return a.every((segment, index) => segment === b[index]
+    || (segment.startsWith('{') && segment.endsWith('}'))
+    || (b[index].startsWith('{') && b[index].endsWith('}')))
 }
 
 // ==================== 自证：坏样本（--selftest） ====================
