@@ -141,7 +141,9 @@ public final class AdminStateVocabulary {
             "feedback", FEEDBACK,
             "order", ORDER_STATE,
             // 二手商品审核队列（V43）：筛的是可筛选值域（无 DRAFT——草稿无入口，库里没有那一格）
-            "secondhand_listing", SECONDHAND_LISTING_FILTER);
+            "secondhand_listing", SECONDHAND_LISTING_FILTER,
+            // 骑手生命周期（契约 AdminRiderState = RiderProfile.State 逐字同序，无 NONE：列表只可能有档案行）
+            "riders", RIDER_STATE);
 
     private AdminStateVocabulary() {
     }

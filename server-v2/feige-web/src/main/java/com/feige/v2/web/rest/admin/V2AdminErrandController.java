@@ -144,9 +144,10 @@ public class V2AdminErrandController {
         ActiveTenant actor = V2AdminRequests.administrator(request);
         requirePageSize(limit);
         // state 是可选筛选：缺省 = 不过滤（仓储里派生态的 SQL 翻译对 null 直通）。
-        RiderProfile.State stateFilter = state == null || state.isBlank()
-                ? null
-                : requireEnumValue("state", state, RiderProfile.State.class);
+        // 值域走登记表而不是就地枚举类：与其余 subject 同一道闸，"哪些值能筛"只有一个出处
+        // （RIDER_STATE 由 RiderProfile.State.values() 派生，所以接受的取值集合与改前逐字相同）。
+        String normalizedState = AdminStateVocabulary.requireState("riders", state);
+        RiderProfile.State stateFilter = normalizedState == null ? null : RiderProfile.State.valueOf(normalizedState);
         CursorPage<RiderProfile> page = errands.ridersForAdmin(actor.tenantId(),
                 stateFilter, requireCursor(cursor), limit);
         List<AdminRiderRow> items = page.items().stream()

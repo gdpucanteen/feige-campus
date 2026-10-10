@@ -37,6 +37,7 @@ import com.feige.v2.commerce.domain.errand.ErrandEvidenceStatus;
 import com.feige.v2.commerce.domain.errand.ErrandOrder;
 import com.feige.v2.commerce.domain.errand.ErrandOrderState;
 import com.feige.v2.commerce.domain.errand.ErrandRiskLevel;
+import com.feige.v2.commerce.domain.errand.RiderProfile;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
 import com.feige.v2.kernel.pagination.CursorPage;
@@ -61,12 +62,14 @@ class V2AdminErrandControllerTest {
     private static final PublicId PUBLISHER_ID = PublicId.random();
     private static final PublicId USER_ID = PublicId.random();
     private static final PublicId APPROVAL_ID = PublicId.random();
+    private static final PublicId RIDER_ID = PublicId.random();
 
     private ErrandApplicationService errands;
     private ErrandEvidenceService evidence;
     private ErrandLocationService locations;
     private ErrandContactService contacts;
     private ErrandReceiptCodeService receiptCodes;
+    private com.feige.v2.money.application.WalletApplicationService wallets;
     private V2AdminEndpointHarness.RecordingAudit audit;
     private MockMvc mvc;
 
@@ -93,13 +96,85 @@ class V2AdminErrandControllerTest {
                 new com.feige.v2.commerce.application.ErrandFulfillmentConfigService(
                         configStore, TimeProvider.fixed(V2AdminEndpointHarness.T0),
                         com.feige.v2.kernel.tx.UnitOfWork.passthrough());
-        com.feige.v2.money.application.WalletApplicationService wallets =
-                org.mockito.Mockito.mock(com.feige.v2.money.application.WalletApplicationService.class);
+        wallets = org.mockito.Mockito.mock(com.feige.v2.money.application.WalletApplicationService.class);
         com.feige.v2.content.port.AuthorQueryPort authors =
                 org.mockito.Mockito.mock(com.feige.v2.content.port.AuthorQueryPort.class);
         mvc = V2AdminEndpointHarness.mvc(new V2AdminErrandController(errands, evidence, locations, contacts,
                 receiptCodes, configs, slaTasks, V2AdminEndpointHarness.adminAudit(audit),
                 TimeProvider.fixed(V2AdminEndpointHarness.T0), wallets, authors), V2AdminEndpointHarness.tenants());
+    }
+
+    // ------------------------------------------------------------------ 骑手列表的 state 筛选
+
+    /**
+     * 词表闸长在登记表上（{@code AdminStateVocabulary.requireState("riders", …)}）而不是就地
+     * {@code Enum.valueOf}：登记表说"这一列可按值筛"，网关就得真的读它，否则契约里的
+     * {@code AdminRiderState} 与仓里的枚举各长各的。这条用例打在真实调用点上——只跑对账用例
+     * 证不了筛选还在。
+     */
+    @Test
+    @DisplayName("GET /riders：登记表内的 state 原样进用例，派生态进行形状")
+    void ridersFilterPassesRegisteredStateThrough() throws Exception {
+        when(errands.ridersForAdmin(anyLong(), any(), any(), anyInt()))
+                .thenReturn(new CursorPage<>(List.of(riderRow(RiderProfile.State.SUSPENDED)), null, false));
+        when(wallets.walletOf(anyLong(), any()))
+                .thenThrow(com.feige.v2.kernel.error.ErrorCode.RESOURCE_NOT_FOUND.of("无钱包读模型"));
+
+        mvc.perform(get("/api/v2/admin/errand/riders")
+                        .header("Authorization", "Bearer admin-token")
+                        .param("state", "SUSPENDED"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].userId").value(RIDER_ID.value()))
+                .andExpect(jsonPath("$.items[0].state").value("SUSPENDED"))
+                .andExpect(jsonPath("$.items[0].walletAvailableMinor").doesNotExist());
+
+        verify(errands).ridersForAdmin(eq(V2AdminEndpointHarness.TENANT_A),
+                eq(RiderProfile.State.SUSPENDED), isNull(), eq(20));
+    }
+
+    @Test
+    @DisplayName("GET /riders：登记表外的 state 当场 400 并点名值域，且不进应用服务")
+    void ridersRejectStateOutsideRegistry() throws Exception {
+        // NONE 是契约刻意排除的那一格（"非骑手"在数据层根本不出现），也是就地 valueOf 会
+        // 抛 IllegalArgumentException 变 500 的那一格——400 且文案念出登记表值域才算走对了闸。
+        MvcResult result = mvc.perform(get("/api/v2/admin/errand/riders")
+                        .header("Authorization", "Bearer admin-token")
+                        .param("state", "NONE"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+                .andReturn();
+
+        String body = result.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        assertThat(body).as("400 文案必须念出登记表给的域，而不是枚举类名").contains("subject riders")
+                .contains("PENDING");
+        verifyNoInteractions(errands);
+    }
+
+    @Test
+    @DisplayName("GET /riders：不带 state = 不过滤，用例收到 null 谓词（空白同义）")
+    void ridersWithoutStatePassesNullPredicate() throws Exception {
+        when(errands.ridersForAdmin(anyLong(), any(), any(), anyInt()))
+                .thenReturn(new CursorPage<>(List.of(), null, false));
+
+        mvc.perform(get("/api/v2/admin/errand/riders").header("Authorization", "Bearer admin-token")
+                        .param("state", "   ")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isArray());
+
+        verify(errands).ridersForAdmin(eq(V2AdminEndpointHarness.TENANT_A), isNull(), isNull(), eq(20));
+    }
+
+    /** 只给这一页要读的三格事实，其余按 Mockito 默认（qualification() = null ⇒ 资质列省略）。 */
+    private RiderProfile riderRow(RiderProfile.State state) {
+        return mock(RiderProfile.class, invocation -> {
+            String accessor = invocation.getMethod().getName();
+            if ("riderId".equals(accessor)) {
+                return RIDER_ID;
+            }
+            if ("stateAt".equals(accessor)) {
+                return state;
+            }
+            return org.mockito.Mockito.RETURNS_DEFAULTS.answer(invocation);
+        });
     }
 
     // ------------------------------------------------------------------ 列表与救援队列
