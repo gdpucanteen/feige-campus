@@ -219,7 +219,7 @@ public class IdentityApplicationService {
      * <ul>
      *   <li>命中既有登录名 → 认领该账号：绑定 openid 后免密直登（LOGIN）。小程序端只有
      *       微信一条路、没有口令输入位，把人踢回账密等于挡在门外。</li>
-     *   <li>未命中 → 走既有注册链路建号（identifier=手机号、随机口令不可知、默认校）
+     *   <li>未命中 → 走既有注册链路建号（identifier=归一化后的手机号、随机口令不可知、默认校）
      *       → 绑定 openid → 签发令牌（REGISTER）。</li>
      * </ul>
      * 渠道未配置 503 fail-closed。手机号事实只在账号聚合（2026-10-06 Account.phone
@@ -240,7 +240,7 @@ public class IdentityApplicationService {
         if (cmd.phoneCode() == null) {
             throw ErrorCode.AUTH_WECHAT_NEED_PHONE.of("微信新客需授权手机号完成注册");
         }
-        String phone = gateway.phoneNumber(cmd.phoneCode());
+        String phone = canonicalAuthorizedPhone(gateway.phoneNumber(cmd.phoneCode()));
         Credential existing = credentials.findByIdentifier(Credential.normalize(phone)).orElse(null);
         if (existing != null) {
             // 认领既有账号：微信手机号授权即本人持有该号码的证明，绑上 openid 后免密直登。
@@ -291,6 +291,25 @@ public class IdentityApplicationService {
                 "identity.wechat.login", "device_session", tokens.sessionId().value(), "微信 openid 登陆",
                 now, traceId, AuditTrailPort.Outcome.ALLOWED));
         return new LoginResult(touched.accountId(), touched.displayName(), touched.tenantId(), home.role(), tokens);
+    }
+
+    /**
+     * 微信手机号形态归一化：{@code getuserphonenumber} 的 {@code purePhoneNumber} 是 11 位裸号，
+     * 而回落取 {@code phoneNumber} 时带国家码。两种形态必须落到同一个登录名，否则同一个人
+     * 查不到既有账号而掉进建号链路（认领失效 + 重复建档）。只剥大陆国家码且余文须为 11 位；
+     * 国际号原样返回，不做猜测。
+     */
+    private static String canonicalAuthorizedPhone(String authorized) {
+        String value = authorized.trim();
+        for (String prefix : new String[] {"+86", "0086"}) {
+            if (value.startsWith(prefix)) {
+                String mainland = value.substring(prefix.length());
+                if (mainland.length() == 11) {
+                    return mainland;
+                }
+            }
+        }
+        return value;
     }
 
     private static String randomSecret() {

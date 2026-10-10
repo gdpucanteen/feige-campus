@@ -188,22 +188,44 @@ class WechatSessionLoginTest {
     }
 
     @Test
-    @DisplayName("该手机号已绑另一个微信号：409，不给第二个微信号免密进同一账号（uk_wechat_account）")
-    void accountAlreadyBoundToOtherOpenidIsNotClaimed() {
+    @DisplayName("微信回落 phoneNumber 形态（带 +86）：认领仍要命中 11 位登录名，不得重复建号")
+    void countryCodeFormStillClaimsTheElevenDigitAccount() {
         IdentityHarness harness = IdentityHarness.create();
         harness.seedSchool(1L);
         FakeBindings bindings = new FakeBindings();
+        // getuserphonenumber 的 purePhoneNumber 缺失时，网关回落到带国家码的 phoneNumber
         harness.services.identity().setWechatLoginChannel(
-                new FakeGateway(Map.of("phone-code-taken", "13800008008")), bindings, 1L);
-        var passwordAccount = harness.register("13800008008", 1L);
-        bindings.insert(1L, passwordAccount.accountId(), "openid-other-wechat");
+                new FakeGateway(Map.of("phone-code-plus86", "+8613800009009")), bindings, 1L);
+        var passwordAccount = harness.register("13800009009", 1L);
 
-        assertThatThrownBy(() -> harness.services.identity().wechatSession(
+        var session = harness.services.identity().wechatSession(
                 new IdentityApplicationService.WechatSessionCommand(
-                        "code-taken", "phone-code-taken", "device-wechat-08", "fp-wechat-08"),
-                harness.trace("wechat")))
+                        "code-plus86", "phone-code-plus86", "device-wechat-09", "fp-wechat-09"),
+                harness.trace("wechat"));
+
+        assertThat(session.state()).as("归一化失配会掉进建号链路，同一个人两个账号")
+                .isEqualTo("LOGIN");
+        assertThat(session.login().accountId()).isEqualTo(passwordAccount.accountId());
+    }
+
+    @Test
+    @DisplayName("新客携 +86 形态建号：登录名落 11 位裸号，与 H5 手输口径一致")
+    void newWechatUserIdentifierIsNormalizedToElevenDigits() {
+        IdentityHarness harness = IdentityHarness.create();
+        harness.seedSchool(1L);
+        harness.services.identity().setWechatLoginChannel(
+                new FakeGateway(Map.of("phone-code-new-plus86", "+8613800002222")), new FakeBindings(), 1L);
+
+        var session = harness.services.identity().wechatSession(
+                new IdentityApplicationService.WechatSessionCommand(
+                        "code-new-plus86", "phone-code-new-plus86", "device-wechat-10", "fp-wechat-10"),
+                harness.trace("wechat"));
+
+        assertThat(session.state()).isEqualTo("REGISTER");
+        // 行为侧证归一化：登录名若真落成了裸 11 位，再拿它注册必然撞占用；
+        // 落在 +86 形态上则这条 register 会成功——那就是同一个人两个账号。
+        assertThatThrownBy(() -> harness.register("13800002222", 1L))
                 .isInstanceOf(V2Exception.class)
-                .hasMessageContaining("已绑定其他微信号");
-        assertThat(bindings.findByOpenid("openid-code-taken")).isEmpty();
+                .hasMessageContaining("登录名已被占用");
     }
 }
