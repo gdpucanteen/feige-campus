@@ -1123,6 +1123,56 @@ describe('PageEditorV3', () => {
     wrapper.unmount()
   })
 
+  it('拖入 iframe 画布：insert 消息按落点插入，区域目标与容器目标分别走两条寻址分支', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    const src = wrapper.find('[data-test="canvas-frame"]').attributes('src') ?? ''
+    const sourceId = new URL(src, window.location.origin).searchParams.get('sourceId') ?? ''
+    expect(sourceId).not.toBe('')
+
+    // 先点选插入一个容器（既有路径），给"插进容器内部"这一分支一个真实落点
+    await wrapper.find('[data-component="container"]').trigger('click')
+    await flushPromises()
+
+    window.dispatchEvent(new MessageEvent('message', {
+      data: {
+        type: 'lowcode-v3-insert', sourceId, componentType: 'badge', componentVersion: '1.0.0',
+        targetParentId: 'banner-region', beforeNodeId: null,
+      },
+    }))
+    await flushPromises()
+    expect(wrapper.find('[data-node-id="badge"]').exists()).toBe(true)
+
+    window.dispatchEvent(new MessageEvent('message', {
+      data: {
+        type: 'lowcode-v3-insert', sourceId, componentType: 'text', componentVersion: '1.0.0',
+        targetParentId: 'container', beforeNodeId: null,
+      },
+    }))
+    await flushPromises()
+    const containerRow = wrapper.find('[data-node-id="container"]')
+    const nestedRow = wrapper.find('[data-node-id="text"]')
+    expect(nestedRow.exists()).toBe(true)
+    // 缩进即深度：text 必须比容器更深，才算落进容器而不是插在它后面
+    // （Vue 写的是 el.style.marginLeft，序列化进 attribute 是 kebab 的 margin-left，
+    //  所以读元素内联样式而不是字符串匹配 attributes）
+    const indent = (row: typeof containerRow): number =>
+      Number.parseFloat(((row.element as HTMLElement).style?.marginLeft ?? '').replace('px', ''))
+    expect(indent(nestedRow)).toBeGreaterThan(indent(containerRow))
+
+    // 非本会话来源的 insert 不许动文档（sourceId 是绑定校验，不是装饰）
+    const badgeCountBefore = wrapper.findAll('[data-node-id]').length
+    window.dispatchEvent(new MessageEvent('message', {
+      data: {
+        type: 'lowcode-v3-insert', sourceId: `${sourceId}-other`, componentType: 'divider',
+        componentVersion: '1.0.0', targetParentId: 'banner-region', beforeNodeId: null,
+      },
+    }))
+    await flushPromises()
+    expect(wrapper.findAll('[data-node-id]').length).toBe(badgeCountBefore)
+    wrapper.unmount()
+  })
+
   it('画布缩放：resize 消息 → style.width/height 落入文档并同步属性面板', async () => {
     const wrapper = await mountEditor()
     await wrapper.find('[data-template="campus-home-v1"]').trigger('click')

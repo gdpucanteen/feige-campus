@@ -741,7 +741,7 @@ import { useLowcodeDocument } from './composables/useLowcodeDocument'
 import FallbackCanvas from './FallbackCanvas.vue'
 import { CANVAS_READY_TIMEOUT_MS, isCanvasLivenessMessage, PREVIEW_ROOT_SELECTOR } from './fallback-canvas'
 import { appendPageDraft, completeMediaUpload, createMedia, createPageDraft, getAdminMediaAuditUrl, getAdminMediaDownloadUrl, getPageDraft, getPageRevision, listAdminMedia, listPageRevisions, listPages, releasePage } from '../../api/admin'
-import { createLowcodePreviewChannel, isLowcodePreviewAbsoluteMoveMessage, isLowcodePreviewMoveMessage, isLowcodePreviewResizeMessage, isLowcodePreviewTapMessage } from '../../../../../../packages/api-contract/src/lowcode/preview-channel-v3'
+import { createLowcodePreviewChannel, isLowcodePreviewAbsoluteMoveMessage, isLowcodePreviewInsertMessage, isLowcodePreviewMoveMessage, isLowcodePreviewResizeMessage, isLowcodePreviewTapMessage } from '../../../../../../packages/api-contract/src/lowcode/preview-channel-v3'
 import { createLowcodePreviewPublisher } from './preview-sync'
 
 const route = vueRouter.useRoute()
@@ -915,6 +915,18 @@ function acceptCanvasTap(data: unknown): void {
     markCanvasAlive()
     const result = moveNodeTo(data.nodeId, data.targetParentId, data.beforeNodeId)
     if (!result) ElMessage.warning(pe('messages.nodeMoved'))
+    return
+  }
+  // 调色板拖入 iframe 画布：画布把落点回传，这里走与点选插入/回退画布拖入同一个文档核心
+  if (isLowcodePreviewInsertMessage(data)) {
+    if (data.sourceId !== previewSourceId) return
+    markCanvasAlive()
+    // targetParentId 既可能是区域 id 也可能是容器节点 id（与 move 同一套语义），按树里有没有这个 id 分流
+    const asContainer = treeRows.value.some((row) => row.id === data.targetParentId)
+    const result = asContainer
+      ? editor.addNode(data.componentType, null, data.beforeNodeId, data.targetParentId)
+      : editor.addNode(data.componentType, data.targetParentId, data.beforeNodeId, null)
+    if (!result.ok) ElMessage.warning(result.message)
     return
   }
   // 画布可视化缩放：手柄松手组装的 resize 消息 → style.width/height 落库（px 字符串已过消息守卫）
@@ -1171,10 +1183,18 @@ function onComponentDragStart(event: DragEvent, componentType: string): void {
     event.dataTransfer.effectAllowed = 'copy'
     event.dataTransfer.setData('text/plain', componentType)
   }
+  // iframe 画布读不到本文档的 dataTransfer（拖拽负载不跨文档），落点要靠画布回传，
+  // 所以先把"正在拖哪个组件"预备给它；拖拽结束一律解除。
+  const resolution = resolveComponent(componentType)
+  previewPublisher.publishArmInsert(
+    resolution.status === 'ok' ? componentType : null,
+    resolution.status === 'ok' ? resolution.manifest.componentVersion : null,
+  )
 }
 function onDragEnd(): void {
   dragPayload.value = null
   dropHint.value = null
+  previewPublisher.publishArmInsert(null, null)
 }
 function siblingAfterId(row: TreeRow): string | null {
   const index = treeRows.value.findIndex((r) => r.id === row.id)

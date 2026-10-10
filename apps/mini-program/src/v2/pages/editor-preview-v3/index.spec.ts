@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { instantiateTemplate } from '../../../../../../packages/api-contract/src/lowcode/templates'
 import {
+  createLowcodePreviewArmInsertMessage,
   createLowcodePreviewMessage,
   createLowcodePreviewSelectMessage,
   LOWCODE_PREVIEW_CHANNEL_NAME,
@@ -160,6 +161,65 @@ describe('editor-preview-v3', () => {
     const moves = pageChannel().sent.filter((m) => (m as { type?: string }).type === 'lowcode-v3-move')
     expect(moves).toEqual([
       { type: 'lowcode-v3-move', sourceId: 'editor-9', nodeId: 'home-title', targetParentId: 'banner-region', beforeNodeId: null },
+    ])
+    wrapper.unmount()
+  })
+
+  it('拖入插入：arm-insert 预备后，没有本文档 dragstart 的 shell-drop 回传 insert 而不是 move', async () => {
+    const wrapper = await mountPreview('?sourceId=editor-9')
+    pushDocument('editor-9', 1)
+    await flushPromises()
+
+    pageChannel().emit(createLowcodePreviewArmInsertMessage({
+      sourceId: 'editor-9', componentType: 'badge', componentVersion: '1.0.0',
+    }))
+    await flushPromises()
+
+    const stub = wrapper.findComponent({ name: 'LowcodeNode' })
+    // 刻意不发 shell-dragstart：本文档没拖任何东西，这次 drop 只可能是父侧调色板拖进来
+    stub.vm.$emit('shell-drop', { nodeId: 'home-banner', targetParentId: 'banner-region', beforeNodeId: 'home-title' })
+    await flushPromises()
+
+    const inserts = pageChannel().sent.filter((m) => (m as { type?: string }).type === 'lowcode-v3-insert')
+    expect(inserts).toEqual([
+      {
+        type: 'lowcode-v3-insert', sourceId: 'editor-9', componentType: 'badge', componentVersion: '1.0.0',
+        targetParentId: 'banner-region', beforeNodeId: 'home-title',
+      },
+    ])
+    // 预备是一次性的：一次拖拽不许插第二个节点
+    stub.vm.$emit('shell-drop', { nodeId: 'home-banner', targetParentId: 'banner-region', beforeNodeId: null })
+    await flushPromises()
+    expect(pageChannel().sent.filter((m) => (m as { type?: string }).type === 'lowcode-v3-insert')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('别的会话的 arm 不生效；空区域的 drop 也认预备（追加到区域末尾）', async () => {
+    const wrapper = await mountPreview('?sourceId=editor-9')
+    pushDocument('editor-9', 1)
+    await flushPromises()
+
+    pageChannel().emit(createLowcodePreviewArmInsertMessage({
+      sourceId: 'editor-2', componentType: 'badge', componentVersion: '1.0.0',
+    }))
+    await flushPromises()
+    const stub = wrapper.findComponent({ name: 'LowcodeNode' })
+    stub.vm.$emit('shell-drop', { nodeId: 'home-banner', targetParentId: 'banner-region', beforeNodeId: null })
+    await flushPromises()
+    expect(pageChannel().sent.filter((m) => (m as { type?: string }).type === 'lowcode-v3-insert')).toEqual([])
+
+    // 本会话预备 + 区域级 drop（空区域/空白处）：目标就是区域 id，锚点 null
+    pageChannel().emit(createLowcodePreviewArmInsertMessage({
+      sourceId: 'editor-9', componentType: 'divider', componentVersion: '1.0.0',
+    }))
+    await wrapper.find('[data-region-id="header-region"]').trigger('drop')
+    await flushPromises()
+    const regionInserts = pageChannel().sent.filter((m) => (m as { type?: string }).type === 'lowcode-v3-insert')
+    expect(regionInserts).toEqual([
+      {
+        type: 'lowcode-v3-insert', sourceId: 'editor-9', componentType: 'divider', componentVersion: '1.0.0',
+        targetParentId: 'header-region', beforeNodeId: null,
+      },
     ])
     wrapper.unmount()
   })

@@ -3,6 +3,8 @@ import { instantiateTemplate } from '../src/lowcode/templates'
 import {
   LOWCODE_PREVIEW_CHANNEL_NAME,
   createLowcodePreviewAbsoluteMoveMessage,
+  createLowcodePreviewArmInsertMessage,
+  createLowcodePreviewInsertMessage,
   createLowcodePreviewMessage,
   createLowcodePreviewMoveMessage,
   createLowcodePreviewResizeMessage,
@@ -10,6 +12,8 @@ import {
   createLowcodePreviewTapMessage,
   getLowcodePreviewState,
   isLowcodePreviewAbsoluteMoveMessage,
+  isLowcodePreviewArmInsertMessage,
+  isLowcodePreviewInsertMessage,
   isLowcodePreviewMessage,
   isLowcodePreviewMoveMessage,
   isLowcodePreviewResizeMessage,
@@ -117,5 +121,34 @@ describe('V3 lowcode preview channel', () => {
     expect(isLowcodePreviewAbsoluteMoveMessage({ ...move, left: -20 })).toBe(false)
     expect(isLowcodePreviewAbsoluteMoveMessage({ ...move, nodeId: '' })).toBe(false)
     expect(isLowcodePreviewAbsoluteMoveMessage({ ...move, type: 'lowcode-v3-resize' })).toBe(false)
+  })
+
+  it('arm-insert message round-trips; 预备/解除都成对，半设置拒收', () => {
+    const armed = createLowcodePreviewArmInsertMessage({
+      sourceId: 'editor-1', componentType: 'badge', componentVersion: '1.0.0',
+    })
+    expect(isLowcodePreviewArmInsertMessage(armed)).toBe(true)
+    expect(isLowcodePreviewArmInsertMessage({ ...armed, componentType: null, componentVersion: null })).toBe(true)
+    // 半设置 = 画布会拿旧版本去插新类型（或反过来），不是合法状态
+    expect(isLowcodePreviewArmInsertMessage({ ...armed, componentType: null })).toBe(false)
+    expect(isLowcodePreviewArmInsertMessage({ ...armed, componentVersion: null })).toBe(false)
+    expect(isLowcodePreviewArmInsertMessage({ ...armed, componentType: '' })).toBe(false)
+    expect(isLowcodePreviewArmInsertMessage({ ...armed, sourceId: '' })).toBe(false)
+    expect(isLowcodePreviewArmInsertMessage({ ...armed, type: 'lowcode-v3-select' })).toBe(false)
+  })
+
+  it('insert message round-trips; 落点语义与 move 同一套（区域 id 或容器节点 id）', () => {
+    const inserted = createLowcodePreviewInsertMessage({
+      sourceId: 'editor-1', componentType: 'badge', componentVersion: '1.0.0',
+      targetParentId: 'banner-region', beforeNodeId: null,
+    })
+    expect(isLowcodePreviewInsertMessage(inserted)).toBe(true)
+    expect(isLowcodePreviewInsertMessage({ ...inserted, targetParentId: 'home-banner', beforeNodeId: 'home-title' })).toBe(true)
+    expect(isLowcodePreviewInsertMessage({ ...inserted, componentType: '' })).toBe(false)
+    expect(isLowcodePreviewInsertMessage({ ...inserted, componentVersion: '' })).toBe(false)
+    expect(isLowcodePreviewInsertMessage({ ...inserted, targetParentId: '' })).toBe(false)
+    // 空串锚点不是"追加末尾"，null 才是：混用会把插入位置读错
+    expect(isLowcodePreviewInsertMessage({ ...inserted, beforeNodeId: '' })).toBe(false)
+    expect(isLowcodePreviewInsertMessage({ ...inserted, type: 'lowcode-v3-move' })).toBe(false)
   })
 })

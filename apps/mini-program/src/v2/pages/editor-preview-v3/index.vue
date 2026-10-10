@@ -17,6 +17,7 @@
         v-for="region in schema.regions"
         :key="region.id"
         class="preview-region"
+        :data-region-id="region.id"
         :style="regionStyle(region.layout)"
         @dragover.prevent
         @drop.prevent="onRegionDrop(region.id)"
@@ -56,10 +57,12 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   createLowcodePreviewAbsoluteMoveMessage,
   createLowcodePreviewChannel,
+  createLowcodePreviewInsertMessage,
   createLowcodePreviewMoveMessage,
   createLowcodePreviewResizeMessage,
   createLowcodePreviewTapMessage,
   getLowcodePreviewState,
+  isLowcodePreviewArmInsertMessage,
   isLowcodePreviewSelectMessage,
   type LowcodePreviewMessageEvent,
   type LowcodePreviewTheme,
@@ -156,6 +159,37 @@ function onNodeTap(regionId: string, nodeId: string): void {
 // ---------- 画布可视化拖排：壳层 dragstart/drop 组装 move 消息（拖拽交互全部在本文档内） ----------
 let draggedNodeId: string | null = null
 
+/**
+ * 编辑器侧正往画布里拖的组件（父侧 arm-insert 预备）。
+ * 拖拽负载不跨文档：本文档收得到 dragover/drop 与坐标，却读不到父文档的 dataTransfer，
+ * 所以落点在这里算，"拖的是什么"由预备消息带进来；没有它时 drop 只可能是本文档内的移动。
+ */
+let armedInsert: { componentType: string; componentVersion: string } | null = null
+
+function acceptArmInsert(value: unknown): void {
+  if (!isLowcodePreviewArmInsertMessage(value)) return
+  if (ownSourceId !== undefined && value.sourceId !== ownSourceId) return
+  armedInsert = value.componentType && value.componentVersion
+    ? { componentType: value.componentType, componentVersion: value.componentVersion }
+    : null
+}
+
+/** 把拖入的组件落到 targetParentId/beforeNodeId：回传给编辑器，由文档核心真正插入。 */
+function emitInsert(targetParentId: string, beforeNodeId: string | null): void {
+  const pending = armedInsert
+  armedInsert = null
+  if (!pending || !ownSourceId) return
+  const message = createLowcodePreviewInsertMessage({
+    sourceId: ownSourceId,
+    componentType: pending.componentType,
+    componentVersion: pending.componentVersion,
+    targetParentId,
+    beforeNodeId,
+  })
+  channel?.postMessage(message)
+  if (isH5 && window.opener) window.opener.postMessage(message, window.location.origin)
+}
+
 function onShellTap(regionId: string, payload: { nodeId: string; parentNodeId: string | null }): void {
   selectedNodeId.value = payload.nodeId
   onNodeTap(regionId, payload.nodeId)
@@ -173,7 +207,12 @@ function onShellDrop(regionId: string, payload: {
   void regionId
   const moved = draggedNodeId
   draggedNodeId = null
-  if (!moved || moved === payload.nodeId) return
+  // 本文档没有发起过拖拽（moved 为空）而父侧预备了组件 = 从调色板拖进来 → 插入
+  if (!moved) {
+    emitInsert(payload.targetParentId, payload.beforeNodeId)
+    return
+  }
+  if (moved === payload.nodeId) return
   if (!ownSourceId) return
   const message = createLowcodePreviewMoveMessage({
     sourceId: ownSourceId,
@@ -188,7 +227,12 @@ function onShellDrop(regionId: string, payload: {
 function onRegionDrop(regionId: string): void {
   const moved = draggedNodeId
   draggedNodeId = null
-  if (!moved || !ownSourceId) return
+  if (!moved) {
+    // 空区域/区域空白处落下：追加到该区域末尾
+    emitInsert(regionId, null)
+    return
+  }
+  if (!ownSourceId) return
   const message = createLowcodePreviewMoveMessage({
     sourceId: ownSourceId,
     nodeId: moved,
@@ -217,11 +261,13 @@ function onShellAbsoluteMove(payload: { nodeId: string; left: string | null; top
 function onMessage(event: LowcodePreviewMessageEvent): void {
   acceptMessage(event.data)
   acceptSelection(event.data)
+  acceptArmInsert(event.data)
 }
 function onWindowMessage(event: MessageEvent<unknown>): void {
   if (window.opener && event.source !== window.opener) return
   acceptMessage(event.data)
   acceptSelection(event.data)
+  acceptArmInsert(event.data)
 }
 function onAction(payload: { actionId: string }): void {
   actionMessage.value = `预览动作：${payload.actionId}`

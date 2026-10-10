@@ -24,7 +24,7 @@ export const PREVIEW_ROOT_SELECTOR = '.lowcode-preview-v3'
 
 /** 画布 → 编辑器的生命周期消息类型：收到任一即视为预览服务存活（握手信号）。 */
 export const CANVAS_LIVENESS_MESSAGE_TYPES: ReadonlySet<string> = new Set([
-  'lowcode-v3-tap', 'lowcode-v3-move', 'lowcode-v3-resize', 'lowcode-v3-absolute-move',
+  'lowcode-v3-tap', 'lowcode-v3-move', 'lowcode-v3-resize', 'lowcode-v3-absolute-move', 'lowcode-v3-insert',
 ])
 
 /** 是否为画布回传消息（不做 sourceId 会话校验，那由 acceptCanvasTap 负责）。 */
