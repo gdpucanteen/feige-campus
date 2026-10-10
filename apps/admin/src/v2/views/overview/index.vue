@@ -7,18 +7,27 @@
         <p class="v2-overview__sub">{{ welcomeText }}</p>
       </div>
       <div class="v2-overview__controls">
-        <el-select
-          v-model="rangeDays"
-          class="v2-overview__range"
+        <el-radio-group
+          v-model="preset"
+          class="v2-overview__presets"
           :disabled="statsPhase === 'loading'"
         >
-          <el-option
-            v-for="days in RANGE_OPTIONS"
-            :key="days"
-            :label="t('admin.v2.dashboard.rangeOption', { n: days })"
-            :value="days"
-          />
-        </el-select>
+          <el-radio-button value="today">今天</el-radio-button>
+          <el-radio-button value="yesterday">昨天</el-radio-button>
+          <el-radio-button value="last7">近7天</el-radio-button>
+          <el-radio-button value="last30">近30天</el-radio-button>
+        </el-radio-group>
+        <el-date-picker
+          v-model="customRange"
+          type="daterange"
+          class="v2-overview__custom"
+          value-format="YYYY-MM-DD"
+          range-separator="~"
+          start-placeholder="自定义开始"
+          end-placeholder="自定义结束"
+          :clearable="true"
+          :disabled="statsPhase === 'loading'"
+        />
         <el-button
           :disabled="reloading"
           @click="reloadAll"
@@ -30,9 +39,7 @@
 
     <!-- 核心指标：与数据看板同一服务端事实（GET /admin/stats/overview），换的是呈现 -->
     <section class="v2-overview__section">
-      <h3 class="v2-overview__section-title">
-        {{ t('admin.v2.overview.kpiTitle', { n: rangeDays }) }}
-      </h3>
+      <h3 class="v2-overview__section-title">核心指标（{{ windowLabel }}）</h3>
       <div
         v-if="statsPhase === 'loading'"
         class="v2-overview__phase"
@@ -74,8 +81,94 @@
             v-if="overview"
             class="v2-overview__meta-text"
           >{{ t('admin.v2.overview.generatedAt') }} {{ formatRfc3339(overview.generatedAt) }}</span>
+          <span
+            v-if="overview?.from"
+            class="v2-overview__meta-text"
+          >统计窗起点 {{ formatRfc3339(overview.from) }}（终点不含）</span>
+        </p>
+
+        <!-- 按天明细：契约约定窗口内没发生事实的日期由前端补 0（超过 92 天的窗口只展示服务端下发的日期） -->
+        <div class="v2-overview__series-head">
+          <span class="v2-overview__series-title">按天明细</span>
+          <span class="v2-overview__note">按 UTC 自然日聚合；窗口内没有事实的日期补 0。</span>
+        </div>
+        <el-table
+          v-if="seriesRows.length > 0"
+          :data="seriesRows"
+          size="small"
+          class="v2-overview__series"
+        >
+          <el-table-column
+            prop="date"
+            label="日期（UTC）"
+            min-width="110"
+          />
+          <el-table-column
+            prop="newContentCount"
+            label="新内容"
+            min-width="80"
+          />
+          <el-table-column
+            prop="newVerificationCount"
+            label="新认证"
+            min-width="80"
+          />
+          <el-table-column
+            prop="newSessionCount"
+            label="新会话"
+            min-width="80"
+          />
+          <el-table-column
+            prop="orderCount"
+            label="订单"
+            min-width="70"
+          />
+          <el-table-column
+            prop="gmvText"
+            label="成交额"
+            min-width="100"
+          />
+        </el-table>
+        <p
+          v-else
+          class="v2-overview__note"
+        >
+          服务端未下发按天序列（series）
         </p>
       </template>
+    </section>
+
+    <!-- 待办存量：计数来自 GET /admin/stats/overview 的 queues（V69），存量口径、不随上方时间窗变化 -->
+    <section class="v2-overview__section">
+      <div class="v2-overview__section-head">
+        <h3 class="v2-overview__section-title">待办存量</h3>
+        <span class="v2-overview__note">各队列当前积压计数（不看时间窗）；点击卡片直达对应队列。</span>
+      </div>
+      <div class="v2-overview__queue-counts">
+        <button
+          v-for="card in queueCountCards"
+          :key="card.key"
+          type="button"
+          class="v2-overview__queue-count"
+          :class="{
+            'v2-overview__queue-count--prominent': card.prominent,
+            'v2-overview__queue-count--danger': card.danger,
+          }"
+          @click="go(card.path)"
+        >
+          <span class="v2-overview__queue-count-label">{{ card.label }}</span>
+          <span
+            class="v2-overview__queue-count-value"
+            :class="{ 'v2-overview__queue-count-value--absent': card.absent }"
+          >{{ card.absent ? '—' : card.count }}</span>
+        </button>
+      </div>
+      <p
+        v-if="statsPhase === 'success' && overview && !overview.queues"
+        class="v2-overview__note"
+      >
+        服务端未下发队列存量计数（queues），上方计数显示为 —
+      </p>
     </section>
 
     <!-- 待办与队列：列表契约只有游标分页、没有总数，所以展示的是"各队列最新条目"而不是编一个数字 -->
@@ -202,10 +295,14 @@
  * V2 运营概况（登录落地页）。
  *
  * 与数据看板的分工：看板页是 stats/overview 的完整契约呈现（含 tenants 表与口径说明）；
- * 本页是运营者的第一屏——同一份指标换成 KPI 卡，加上各待处理队列的最新条目与模块直达入口。
+ * 本页是运营者的第一屏——同一份指标换成 KPI 卡，加上六个待办队列的存量计数、
+ * 最新条目与模块直达入口。
  *
  * 诚实边界（与全仓口径一致）：
- *  - 列表契约只有游标分页（禁止 total），所以待办卡片展示"最新一页条目"，不伪造待办总数；
+ *  - 时间窗（今天/昨天/近7天/近30天/自定义）永远发显式 from/to（V69：契约注明成对给出时
+ *    优先于 rangeDays）；rangeDays 只作为窗口解析失败时的内部回退参数；
+ *  - 待办存量计数来自 stats/overview 的 queues（存量口径，不看时间窗）；未下发显示 —，不编数字；
+ *  - 列表契约只有游标分页（禁止 total），所以待办卡片展示"最新一页条目"，与计数各说各的事实；
  *  - 举报列表没有服务端状态筛选（契约无该参数），PENDING 是本地筛出来的，必须标注；
  *  - 队列之间用 allSettled 隔离：一个队列 403/失败不拖垮整页，各自显示失败与重试。
  */
@@ -238,6 +335,10 @@ type StudentVerification = Schemas['StudentVerification']
 type SecondhandListing = Schemas['SecondhandListing']
 type FeedbackRow = Schemas['Feedback']
 type AdminErrandOrderRow = Schemas['AdminErrandOrderRow']
+type AdminQueuesOverview = Schemas['AdminQueuesOverview']
+type AdminDailySeriesPoint = Schemas['AdminDailySeriesPoint']
+/** statsOverview 的查询参数直接取 API 函数签名的第一参（契约 ListQuery<'adminStatsOverview'>）。 */
+type StatsOverviewQuery = Parameters<typeof statsOverview>[0]
 
 const { t } = useI18n()
 const router = useRouter()
@@ -247,8 +348,19 @@ const QUEUE_LIMIT = 5
 /** 举报没有服务端状态筛选：本地筛 PENDING 的取样窗口。 */
 const REPORT_SAMPLE_LIMIT = 20
 
-/** 契约 rangeDays：minimum 1, maximum 366。 */
-const RANGE_OPTIONS: readonly number[] = [1, 7, 30, 90, 365]
+/** 契约 rangeDays 的边界（minimum 1, maximum 366）：只作为显式 from/to 不可用时的内部回退。 */
+const FALLBACK_RANGE_LIMITS = { min: 1, max: 366 } as const
+const DAY_MS = 86_400_000
+
+/** 时间窗预设：统一落成显式 from/to（契约：成对给出时优先于 rangeDays）。 */
+type WindowPreset = 'today' | 'yesterday' | 'last7' | 'last30'
+
+const WINDOW_PRESET_TEXT: Record<WindowPreset, string> = {
+  today: '今天',
+  yesterday: '昨天',
+  last7: '近7天',
+  last30: '近30天',
+}
 
 type Phase = 'loading' | 'error' | 'success'
 
@@ -275,7 +387,12 @@ interface QueueView {
 const statsPhase = ref<Phase>('loading')
 const statsErrorText = ref('')
 const overview = ref<AdminStatsOverview | null>(null)
-const rangeDays = ref(30)
+/** 默认窗口：近7天。选自定义时置空（预设取消选中）。 */
+const preset = ref<WindowPreset | ''>('last7')
+/** 自定义区间（YYYY-MM-DD，含起止）：起始 00:00 → 结束日 +1 天 00:00（终点不含）。 */
+const customRange = ref<[string, string] | null>(null)
+/** 内部回退参数：只在 from/to 解析失败时兜底发送。 */
+const rangeDays = ref(7)
 
 const adminName = ref('')
 const welcomeText = computed(() => {
@@ -310,11 +427,88 @@ function scopeText(scope: AdminStatsOverview['scope']): string {
   return scope === 'PLATFORM' ? t('admin.v2.overview.scopePlatform') : t('admin.v2.overview.scopeCurrent')
 }
 
+// ── 时间窗：预设/自定义 → 显式 from/to ────────────────────────
+
+/** 本地自然日 00:00 → UTC 时刻（ISO 字符串）。日界按管理员本地时区，时刻本身是绝对瞬间。 */
+function localDayStartISO(year: number, month: number, day: number): string {
+  return new Date(year, month, day).toISOString()
+}
+
+interface StatsWindow {
+  from: string
+  to: string
+}
+
+/**
+ * 显式统计窗：
+ *  - 今天 = 本地今天 00:00 → 现在；昨天 = 昨天 00:00 → 今天 00:00；
+ *  - 近7天/近30天 = 现在 - 7d/30d → 现在；
+ *  - 自定义 = 起始日 00:00 → 结束日 +1 天 00:00（终点不含）。
+ * 解析不出（自定义被清了一半）时返回 null，由调用方回退 rangeDays。
+ */
+const statsWindow = computed<StatsWindow | null>(() => {
+  const now = new Date()
+  const custom = customRange.value
+  if (custom) {
+    const [start, end] = custom
+    if (!start || !end) return null
+    const [sy, sm, sd] = start.split('-').map(Number)
+    const [ey, em, ed] = end.split('-').map(Number)
+    if (!sy || !sm || !sd || !ey || !em || !ed) return null
+    return {
+      from: localDayStartISO(sy, sm - 1, sd),
+      to: localDayStartISO(ey, em - 1, ed + 1),
+    }
+  }
+  switch (preset.value) {
+    case 'today':
+      return {
+        from: localDayStartISO(now.getFullYear(), now.getMonth(), now.getDate()),
+        to: now.toISOString(),
+      }
+    case 'yesterday': {
+      const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+      return {
+        from: localDayStartISO(todayStart.getFullYear(), todayStart.getMonth(), todayStart.getDate() - 1),
+        to: todayStart.toISOString(),
+      }
+    }
+    case 'last7':
+      return { from: new Date(now.getTime() - 7 * DAY_MS).toISOString(), to: now.toISOString() }
+    case 'last30':
+      return { from: new Date(now.getTime() - 30 * DAY_MS).toISOString(), to: now.toISOString() }
+    default:
+      return null
+  }
+})
+
+/** KPI 标题里的窗口文案：自定义给出日期区间，其余给预设名。 */
+const windowLabel = computed(() => {
+  const custom = customRange.value
+  if (custom && custom[0] && custom[1]) return `${custom[0]} ~ ${custom[1]}`
+  return preset.value ? WINDOW_PRESET_TEXT[preset.value] : `近${rangeDays.value}天`
+})
+
+/** rangeDays 仅作为 from/to 不可用时的内部回退参数；跟随所选窗口同步，契约上限 366。 */
+function syncFallbackRangeDays(): void {
+  if (preset.value === 'today' || preset.value === 'yesterday') rangeDays.value = 1
+  else if (preset.value === 'last7') rangeDays.value = 7
+  else if (preset.value === 'last30') rangeDays.value = 30
+  else if (customRange.value?.[0] && customRange.value?.[1]) {
+    const spanMs = Date.parse(`${customRange.value[1]}T00:00:00`) - Date.parse(`${customRange.value[0]}T00:00:00`)
+    const days = Number.isFinite(spanMs) ? Math.round(spanMs / DAY_MS) + 1 : 1
+    rangeDays.value = Math.min(FALLBACK_RANGE_LIMITS.max, Math.max(FALLBACK_RANGE_LIMITS.min, days))
+  }
+}
+
 async function reloadStats(): Promise<void> {
   statsPhase.value = 'loading'
   statsErrorText.value = ''
   try {
-    overview.value = await statsOverview({ rangeDays: rangeDays.value })
+    const windowRange = statsWindow.value
+    // 预设与自定义永远发显式 from/to；rangeDays 只在窗口解析失败时兜底
+    const query: StatsOverviewQuery = windowRange ?? { rangeDays: rangeDays.value }
+    overview.value = await statsOverview(query)
     statsPhase.value = 'success'
   } catch (cause) {
     overview.value = null
@@ -322,6 +516,99 @@ async function reloadStats(): Promise<void> {
     statsPhase.value = 'error'
   }
 }
+
+// ── 待办存量：queues 六格计数（存量口径，不看时间窗） ──────────
+
+interface QueueCountCard {
+  key: keyof AdminQueuesOverview
+  label: string
+  path: string
+  count: number
+  /** 服务端未下发 queues 时的显式缺位：显示 —，不编 0 */
+  absent: boolean
+  /** 已超SLA：计数 > 0 时整卡标红 */
+  danger: boolean
+  /** 内容待审核：首页必须一眼看到的格子 */
+  prominent: boolean
+}
+
+const QUEUE_COUNT_DEFS: readonly {
+  key: QueueCountCard['key']
+  label: string
+  path: string
+  prominent?: boolean
+}[] = [
+  { key: 'pendingContentCount', label: '内容待审核', path: '/v2/contents', prominent: true },
+  { key: 'overdueContentCount', label: '已超SLA', path: '/v2/contents' },
+  { key: 'pendingReportCount', label: '待裁决举报', path: '/v2/reports' },
+  { key: 'pendingVerificationCount', label: '待审核认证', path: '/v2/verifications' },
+  { key: 'pendingSecondhandReviewCount', label: '待审二手商品', path: '/v2/secondhand-review' },
+  { key: 'openFeedbackCount', label: '未结反馈', path: '/v2/feedback' },
+]
+
+const queueCountCards = computed<QueueCountCard[]>(() => {
+  const stock = overview.value?.queues
+  return QUEUE_COUNT_DEFS.map(def => ({
+    key: def.key,
+    label: def.label,
+    path: def.path,
+    count: stock?.[def.key] ?? 0,
+    absent: stock?.[def.key] === undefined,
+    danger: def.key === 'overdueContentCount' && (stock?.[def.key] ?? 0) > 0,
+    prominent: def.prominent === true,
+  }))
+})
+
+// ── 按天明细：series 按 UTC 自然日，窗口内没事实的日期由前端补 0 ──
+
+interface SeriesRow {
+  date: string
+  newContentCount: number
+  newVerificationCount: number
+  newSessionCount: number
+  orderCount: number
+  gmvText: string
+}
+
+/** [startDay, endDayExclusive) 的 UTC 自然日列表；跨度超 366 天或日期不合法返回 null。 */
+function utcDayList(startDay: string, endDayExclusive: string): string[] | null {
+  const start = Date.parse(`${startDay}T00:00:00Z`)
+  const end = Date.parse(`${endDayExclusive}T00:00:00Z`)
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return null
+  if ((end - start) / DAY_MS > 366) return null
+  const days: string[] = []
+  for (let t = start; t < end; t += DAY_MS) days.push(new Date(t).toISOString().slice(0, 10))
+  return days
+}
+
+const seriesRows = computed<SeriesRow[]>(() => {
+  const points: AdminDailySeriesPoint[] | undefined = overview.value?.series
+  if (!points || points.length === 0) return []
+  const currency = overview.value?.totals.currency
+  const toRow = (point: AdminDailySeriesPoint): SeriesRow => ({
+    date: point.date,
+    newContentCount: point.newContentCount,
+    newVerificationCount: point.newVerificationCount,
+    newSessionCount: point.newSessionCount,
+    orderCount: point.orderCount,
+    gmvText: formatMoneyMinor(point.gmvAmountMinor, currency),
+  })
+  const byDate = new Map(points.map(point => [point.date, point]))
+  const windowRange = statsWindow.value
+  const days = windowRange ? utcDayList(windowRange.from.slice(0, 10), windowRange.to.slice(0, 10)) : null
+  // ≤92 天的窗口逐日补 0；更长的窗口只展示服务端下发的日期（升序进来，倒序出去）
+  const source = days && days.length > 0 && days.length <= 92
+    ? days
+    : points.map(point => point.date).sort((a, b) => a.localeCompare(b))
+  return source.slice().reverse().map((day) => {
+    const point = byDate.get(day)
+    return toRow(point ?? {
+      date: day, newContentCount: 0, newVerificationCount: 0, newSessionCount: 0, orderCount: 0, gmvAmountMinor: 0,
+      // 补零日的币种与 totals 同源（缺格时按空串出，金额 0 无币种可声称，展示层仍走 totals）
+      currency: currency ?? '',
+    })
+  })
+})
 
 // ── 待办队列：六路并行，彼此隔离 ───────────────────────────────
 const VERIFICATION_TYPE_TEXT: Record<string, string> = {
@@ -452,8 +739,24 @@ async function reloadAll(): Promise<void> {
 
 const reloading = computed(() => statsPhase.value === 'loading' || queues.value.every(q => q.phase === 'loading'))
 
-// 换窗口只重打指标；队列与窗口无关，不跟着抖动
-watch(rangeDays, () => void reloadStats())
+// 换窗口只重打指标；队列存量/条目与窗口无关，不跟着抖动
+watch(preset, (value) => {
+  if (!value) return // 置空只发生在自定义接管时，由 customRange 侧负责
+  customRange.value = null
+  syncFallbackRangeDays()
+  void reloadStats()
+})
+
+watch(customRange, (value) => {
+  if (value) {
+    preset.value = '' // 自定义生效时预设取消选中
+    syncFallbackRangeDays()
+    void reloadStats()
+    return
+  }
+  // 自定义被清空：回到默认近7天（由 preset watcher 触发重打）
+  if (preset.value === '') preset.value = 'last7'
+})
 
 // ── 功能导航 ──────────────────────────────────────────────────
 interface ShortcutView {
@@ -486,8 +789,10 @@ function iconOf(name: string): unknown {
 }
 
 defineExpose({
-  statsPhase, statsErrorText, overview, rangeDays, queues, reloadStats, reloadQueues, reloadAll,
-  QUEUE_LIMIT, REPORT_SAMPLE_LIMIT, RANGE_OPTIONS, SHORTCUTS,
+  statsPhase, statsErrorText, overview, rangeDays,
+  preset, customRange, statsWindow, windowLabel, queueCountCards, seriesRows,
+  queues, reloadStats, reloadQueues, reloadAll,
+  QUEUE_LIMIT, REPORT_SAMPLE_LIMIT, SHORTCUTS,
 })
 
 onMounted(async () => {
@@ -538,8 +843,12 @@ onMounted(async () => {
   gap: var(--feige-space-2);
 }
 
-.v2-overview__range {
-  width: 150px;
+.v2-overview__presets {
+  flex-shrink: 0;
+}
+
+.v2-overview__custom {
+  width: 260px;
 }
 
 /* ── 分区 ── */
@@ -628,6 +937,96 @@ onMounted(async () => {
   margin: 0;
   font-size: 12px;
   color: var(--feige-text-secondary);
+}
+
+/* ── 待办存量计数卡 ── */
+.v2-overview__queue-counts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: var(--feige-space-3);
+}
+
+.v2-overview__queue-count {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: var(--feige-space-4);
+  border: 1px solid var(--feige-glass-border-subtle);
+  border-radius: var(--feige-radius-xl);
+  background: var(--feige-glass-bg);
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  transition: transform var(--feige-duration-fast) var(--feige-ease-default),
+              box-shadow var(--feige-duration-fast) var(--feige-ease-default),
+              border-color var(--feige-duration-fast) var(--feige-ease-default);
+}
+
+.v2-overview__queue-count:hover {
+  transform: translateY(-2px);
+  border-color: var(--feige-primary);
+  box-shadow: 0 8px 24px rgba(var(--feige-primary-rgb), 0.12);
+}
+
+.v2-overview__queue-count-label {
+  font-size: 12px;
+  color: var(--feige-text-secondary);
+}
+
+.v2-overview__queue-count-value {
+  font-size: 26px;
+  font-weight: 700;
+  color: var(--feige-text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.v2-overview__queue-count-value--absent {
+  color: var(--feige-text-secondary);
+  font-weight: 500;
+}
+
+/* 内容待审核：首页第一眼要看到待审核是多少 */
+.v2-overview__queue-count--prominent {
+  border-color: var(--feige-primary);
+  box-shadow: 0 0 0 1px var(--feige-primary) inset;
+}
+
+.v2-overview__queue-count--prominent .v2-overview__queue-count-label {
+  color: var(--feige-primary);
+  font-weight: 600;
+}
+
+.v2-overview__queue-count--prominent .v2-overview__queue-count-value {
+  color: var(--feige-primary);
+}
+
+/* 已超SLA：计数 > 0 标红 */
+.v2-overview__queue-count--danger {
+  border-color: var(--el-color-danger, #d03050);
+}
+
+.v2-overview__queue-count--danger .v2-overview__queue-count-label,
+.v2-overview__queue-count--danger .v2-overview__queue-count-value {
+  color: var(--el-color-danger, #d03050);
+}
+
+/* ── 按天明细 ── */
+.v2-overview__series-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--feige-space-3);
+  flex-wrap: wrap;
+}
+
+.v2-overview__series-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--feige-text-primary);
+}
+
+.v2-overview__series {
+  width: 100%;
 }
 
 /* ── 待办队列 ── */
@@ -773,6 +1172,7 @@ onMounted(async () => {
 
 /* ── 暗色适配 ── */
 html.dark .v2-overview__kpi,
+html.dark .v2-overview__queue-count,
 html.dark .v2-overview__shortcut {
   background: rgba(255, 255, 255, 0.03);
   border-color: rgba(255, 255, 255, 0.06);
@@ -783,6 +1183,8 @@ html.dark .v2-overview__title,
 html.dark .v2-overview__section-title,
 html.dark .v2-overview__queue-title,
 html.dark .v2-overview__queue-item-text,
+html.dark .v2-overview__series-title,
+html.dark .v2-overview__queue-count-value,
 html.dark .v2-overview__shortcut-title {
   color: #f0f1f3;
 }

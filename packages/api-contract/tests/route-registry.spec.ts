@@ -4,6 +4,9 @@
  * 租户上下文参数、页面白名单外参数、开放重定向登录链、登录链成环。
  */
 import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import {
   findPageRoute,
   isAllowedExternalUrl,
@@ -12,6 +15,46 @@ import {
 } from '../src/lowcode/route-registry'
 import { instantiateTemplate } from '../src/lowcode/templates'
 import type { LowcodePageSchemaV3 } from '../src/lowcode/page-schema-v3'
+
+/** 从小程序 app.config.ts 现读"真实注册过的页面路径全集"（主包 pages + 各分包 root/页）。 */
+function registeredMiniPages(): Set<string> {
+  const path = join(dirname(fileURLToPath(import.meta.url)),
+    '..', '..', '..', 'apps', 'mini-program', 'src', 'app.config.ts')
+  const text = readFileSync(path, 'utf8')
+  // 一律用绝对偏移：数组体与游标都在同一坐标轴上，否则会把主包数组读成分分包内容。
+  const arrayAt = (from: number): { body: string; start: number; end: number } | null => {
+    const open = text.indexOf('[', from)
+    if (open < 0) return null
+    let depth = 0
+    for (let i = open; i < text.length; i++) {
+      if (text[i] === '[') depth++
+      else if (text[i] === ']') {
+        depth--
+        if (depth === 0) return { body: text.slice(open + 1, i), start: open + 1, end: i }
+      }
+    }
+    return null
+  }
+  const quoted = (body: string) => [...body.matchAll(/'([^']+)'/g)].map((m) => m[1])
+  const pages = new Set<string>()
+  const main = arrayAt(text.indexOf('pages:'))
+  if (main) for (const p of quoted(main.body)) pages.add(p)
+  const subAnchor = text.indexOf('subPackages:')
+  const sub = subAnchor < 0 ? null : arrayAt(subAnchor)
+  if (sub) {
+    let cursor = sub.start
+    while (cursor < sub.end) {
+      const rootMatch = /root:\s*'([^']+)'/.exec(text.slice(cursor, sub.end))
+      if (!rootMatch) break
+      const rootAbs = cursor + rootMatch.index
+      const inner = arrayAt(text.indexOf('pages:', rootAbs))
+      if (!inner || inner.end > sub.end) break
+      for (const p of quoted(inner.body)) pages.add(`${rootMatch[1]}/${p}`)
+      cursor = inner.end + 1
+    }
+  }
+  return pages
+}
 
 function schemaWithActions(actions: unknown): LowcodePageSchemaV3 {
   return { actions } as unknown as LowcodePageSchemaV3
@@ -30,6 +73,24 @@ describe('路由注册表', () => {
     expect(findPageRoute('home')?.miniProgram).toBe('/v2/pages/lowcode/index')
     expect(findPageRoute('activity-detail')?.miniProgram).toBe('/v2/pages/lowcode/index')
     expect(findPageRoute('product-detail')?.miniProgram).toBe('/v2/pages/lowcode/index')
+  })
+
+  // 2026-10-10 主包瘦身把 7 个页面搬进 v2/pages-trade 分包，本注册表里的 campus 仍指旧路径：
+  // 低代码页跳过去就是死路由，而 Java 侧发布预检同持旧值 ⇒ 放行死链、拒收正确路径。
+  // 这条判据把"注册表指向的页面真实存在"变成会失败的断言。
+  it('每条登记的 miniProgram 路由都指向 app.config.ts 里真实注册的页面', () => {
+    const registered = registeredMiniPages()
+    // 解析器空转防线：只断"每条都在集合里"时，一个读歪了的集合也能全绿，
+    // 所以先钉住两侧都真的读到了成规模的面（主包 + 分包）。
+    expect([...registered].filter((p) => p.startsWith('v2/pages/')).length, '主包页面数').toBeGreaterThanOrEqual(10)
+    expect([...registered].filter((p) => p.startsWith('v2/pages-trade/')).length, 'pages-trade 分包页面数').toBeGreaterThanOrEqual(8)
+    expect(registered.has('v2/pages-trade/campus/index')).toBe(true)
+    for (const route of LOWCODE_PAGE_ROUTES) {
+      const miniProgram = route.miniProgram ?? ''
+      expect(miniProgram, `${route.pageKey} 没有登记 miniProgram 路径`).not.toBe('')
+      expect(registered.has(miniProgram.replace(/^\//, '')),
+        `${route.pageKey} 指向未注册页面 ${miniProgram}`).toBe(true)
+    }
   })
 
   it('外链白名单：feige.com 及子域放行，其他一律拒绝', () => {

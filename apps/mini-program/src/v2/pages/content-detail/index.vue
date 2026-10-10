@@ -27,7 +27,7 @@
             <view class="v2-detail__author-main">
               <view class="v2-detail__author-id">
                 <text class="v2-detail__author-handle">{{ content?.author?.handle ?? '匿名' }}</text>
-                <view v-if="content?.author?.verification === 'VERIFIED'" class="feige-i feige-i-verified-indigo v2-detail__author-verified" />
+                <view v-if="content?.author?.verification === 'VERIFIED'" class="feige-i feige-i-verified-blue v2-detail__author-verified" />
               </view>
               <text class="v2-detail__author-sub">{{ relativeCreatedAt }}</text>
             </view>
@@ -41,6 +41,10 @@
             >{{ following ? '已关注' : '关注' }}</button>
           </template>
           <button v-if="showAuthorActions" class="v2-detail__dm-btn" :disabled="dmSubmitting" @tap="startDm">私信</button>
+          <!-- 主帖 ⋯（threads.com 实测：更多菜单在帖子右上，收藏/举报/复制链接在此） -->
+          <view class="v2-detail__author-more feige-press" aria-label="更多" @tap.stop="moreSheetVisible = true">
+            <view class="feige-i feige-i-more-gray v2-detail__author-more-icon" />
+          </view>
         </view>
 
         <text v-if="content?.title" class="v2-detail__title">{{ content?.title }}</text>
@@ -83,14 +87,13 @@
         <view v-if="threadItems.length > 0" class="v2-detail__thread">
           <text class="v2-detail__thread-title">本串 · {{ threadItems.length }} 条续写</text>
           <view
-            v-for="(item, index) in threadItems"
+            v-for="item in threadItems"
             :key="item.id"
             class="v2-detail__thread-item feige-press"
             @tap="openDetail(item.id)"
           >
             <view class="v2-detail__thread-avatar-col">
               <view class="feige-avatar feige-avatar--sm v2-detail__thread-avatar">{{ (item.author?.handle || '同').slice(0, 1).toUpperCase() }}</view>
-              <view v-if="index < threadItems.length - 1" class="v2-detail__thread-line" />
             </view>
             <view class="v2-detail__thread-main">
               <text class="v2-detail__thread-author">{{ item.author?.handle || '校园同学' }}</text>
@@ -99,30 +102,71 @@
           </view>
         </view>
 
-        <!-- 媒体：右缩进卡（与头像列对齐），多图双列（Threads 口径）；失败渲染占位 -->
+        <!-- 媒体：右缩进卡（与头像列对齐）；多图为横向轮播（threads.com 实测：单张 ~56% 宽 3:4、
+             下一张露边、首图带 1/N 计数胶囊）；失败渲染占位 -->
         <view v-if="mediaViews.length > 0" class="v2-detail__media" :class="{ 'v2-detail__media--multi': mediaViews.length > 1 }">
-          <template v-for="(media, index) in mediaViews" :key="media.mediaId">
+          <scroll-view v-if="mediaViews.length > 1" class="v2-detail__media-scroll" scroll-x :show-scrollbar="false">
+            <view v-for="(media, index) in mediaViews" :key="media.mediaId" class="v2-detail__media-cell">
+              <image
+                v-if="media.url"
+                class="v2-detail__media-image"
+                :src="media.url"
+                mode="aspectFill"
+                lazy-load
+                @error="onMediaError(index)"
+              />
+              <view v-else class="v2-detail__media-placeholder">
+                <view class="feige-i feige-i-image-gray v2-detail__media-glyph" />
+                <text>{{ media.failed ? '图片加载失败' : '图片加载中…' }}</text>
+              </view>
+              <view v-if="index === 0" class="v2-detail__media-counter">
+                <text>1/{{ mediaViews.length }}</text>
+              </view>
+            </view>
+          </scroll-view>
+          <template v-else>
             <image
-              v-if="media.url"
+              v-if="mediaViews[0]?.url"
               class="v2-detail__media-image"
-              :src="media.url"
+              :src="mediaViews[0]?.url"
               mode="aspectFill"
               lazy-load
-              @error="onMediaError(index)"
+              @error="onMediaError(0)"
             />
             <view v-else class="v2-detail__media-placeholder">
               <view class="feige-i feige-i-image-gray v2-detail__media-glyph" />
-              <text>{{ media.failed ? '图片加载失败' : '图片加载中…' }}</text>
+              <text>{{ mediaViews[0]?.failed ? '图片加载失败' : '图片加载中…' }}</text>
             </view>
           </template>
         </view>
 
+        <!-- 主帖动作行（threads.com 实测：正文下内联、图标+计数；长按点赞键仍弹五档表态面板） -->
+        <view class="v2-detail__actrow">
+          <button
+            class="v2-detail__act"
+            :class="{ 'v2-detail__act--on': primaryActive }"
+            :disabled="likeSubmitting"
+            @tap="likeContent"
+            @longpress="openReactionPanel"
+          >
+            <view class="feige-i v2-detail__act-icon" :class="[primaryActive ? 'feige-i-heart-red' : 'feige-i-heart-gray', { 'v2-detail__act-icon--pop': primaryActive }]" />
+            <text v-if="(content?.stats?.reactionCount ?? 0) > 0" class="v2-detail__act-count" :class="{ 'v2-detail__act-count--on': primaryActive }">{{ formatCount(content?.stats?.reactionCount) }}</text>
+          </button>
+          <button class="v2-detail__act" @tap="focusComposer">
+            <view class="feige-i feige-i-comment-gray v2-detail__act-icon" />
+            <text v-if="(content?.stats?.commentCount ?? 0) > 0" class="v2-detail__act-count">{{ formatCount(content?.stats?.commentCount) }}</text>
+          </button>
+          <button class="v2-detail__act" :disabled="repostSubmitting" @tap="openRepostSheet">
+            <view class="feige-i feige-i-repost-gray v2-detail__act-icon" />
+            <text v-if="(content?.stats?.repostCount ?? 0) > 0" class="v2-detail__act-count">{{ formatCount(content?.stats?.repostCount) }}</text>
+          </button>
+        </view>
+
         <view class="v2-detail__stats">
           <text>{{ createdAtText }}</text>
-          <text v-if="(content?.stats?.viewCount ?? 0) > 0">{{ content?.stats?.viewCount }} 次浏览</text>
-          <!-- 互动明细：作者本人点开看"谁赞过"（非作者点击由服务端 403，如实 toast） -->
-          <text v-if="(content?.stats?.reactionCount ?? 0) > 0" class="v2-detail__stats-actors" @tap="openReactionActors">{{ content?.stats?.reactionCount }} 赞</text>
-          <text v-if="(content?.stats?.repostCount ?? 0) > 0">{{ content?.stats?.repostCount }} 转发</text>
+          <text v-if="(content?.stats?.viewCount ?? 0) > 0">{{ formatCount(content?.stats?.viewCount) }} 次浏览</text>
+          <!-- 互动明细：作者本人点开看"谁赞过"（非作者点击由服务端 403，如实 toast）；计数已在上方动作行 -->
+          <text v-if="(content?.stats?.reactionCount ?? 0) > 0" class="v2-detail__stats-actors" @tap="openReactionActors">查看赞过</text>
         </view>
 
         <!-- 本人内容：编辑（乐观锁）/ 删除（二次确认） -->
@@ -187,7 +231,7 @@
                   :class="{ 'v2-detail__comment-act--on': commentLikedReactions[comment.id] }"
                   @tap="toggleCommentLike(comment)"
                 >
-                  <view class="feige-i v2-detail__comment-act-icon" :class="commentLikedReactions[comment.id] ? 'feige-i-heart-red' : 'feige-i-heart-gray'" />
+                  <view class="feige-i v2-detail__comment-act-icon" :class="[commentLikedReactions[comment.id] ? 'feige-i-heart-red' : 'feige-i-heart-gray', { 'v2-detail__comment-act-icon--pop': commentLikedReactions[comment.id] }]" />
                   <text v-if="(comment.reactionCount ?? 0) > 0" class="v2-detail__comment-act-count">{{ comment.reactionCount }}</text>
                 </view>
                 <!-- 回复键 = 气泡图标 + 回复计数（Threads 同款；契约 replyCount 在手） -->
@@ -225,10 +269,9 @@
           <!-- 楼中楼（Threads 式脊柱）：展开后子回复移出内容列，挂在父头像正下方——
                脊柱从父头像底贯穿到末条子头像中心，子行头像与父头像同轴；不用灰底块 -->
           <view v-if="expandedReplies[comment.id]" class="v2-detail__replies-block">
-            <view v-for="(reply, ri) in repliesByComment[comment.id] ?? []" :key="reply.id" class="v2-detail__reply" @longpress.stop="openCommentMenu(reply)">
+            <view v-for="reply in repliesByComment[comment.id] ?? []" :key="reply.id" class="v2-detail__reply" @longpress.stop="openCommentMenu(reply)">
               <view class="v2-detail__reply-col">
                 <view class="feige-avatar v2-detail__reply-avatar feige-press" @tap="openCommenter(reply)">{{ (reply.author?.handle ?? '匿').slice(0, 1).toUpperCase() }}</view>
-                <view v-if="ri < (repliesByComment[comment.id] ?? []).length - 1" class="v2-detail__reply-line" />
               </view>
               <view class="v2-detail__reply-main">
                 <view class="v2-detail__reply-head">
@@ -258,7 +301,7 @@
                     :class="{ 'v2-detail__comment-act--on': commentLikedReactions[reply.id] }"
                     @tap="toggleCommentLike(reply)"
                   >
-                    <view class="feige-i v2-detail__comment-act-icon" :class="commentLikedReactions[reply.id] ? 'feige-i-heart-red' : 'feige-i-heart-gray'" />
+                    <view class="feige-i v2-detail__comment-act-icon" :class="[commentLikedReactions[reply.id] ? 'feige-i-heart-red' : 'feige-i-heart-gray', { 'v2-detail__comment-act-icon--pop': commentLikedReactions[reply.id] }]" />
                     <text v-if="(reply.reactionCount ?? 0) > 0" class="v2-detail__comment-act-count">{{ reply.reactionCount }}</text>
                   </view>
                   <view class="v2-detail__comment-act feige-press" @tap="openReplyToReply(comment, reply)">
@@ -327,35 +370,15 @@
     <!-- Threads 式底部：胶囊"添加回复"输入栏 + 分隔 + 图标操作行，合一个固定底栏；
          H5 端需抬高避让全局底栏（#h5-bottomnav z-index 更高，bottom:0 会被整条盖住） -->
     <view class="v2-detail__bottombar" :class="{ 'v2-detail__bottombar--h5nav': !feigeWeappRuntime }">
+      <!-- threads.com 实测：串页底栏只有回复胶囊（头像+占位+配图快捷钮），互动全在主帖内联动作行 -->
       <view class="v2-detail__replybar" @tap="focusComposer">
         <view class="feige-avatar v2-detail__replybar-avatar">{{ (selfNickname || '我').slice(0, 1) }}</view>
         <text class="v2-detail__replybar-hint">{{ replyTarget ? `回复 @${replyTarget.handle}…` : replyBarPlaceholder }}</text>
+        <view class="feige-i feige-i-image-gray v2-detail__replybar-quick" />
       </view>
       <view v-if="replyTarget" class="v2-detail__replytarget">
         <text>正在回复 @{{ replyTarget.handle }}</text>
         <text class="v2-detail__replytarget-cancel" @tap="cancelReply">取消</text>
-      </view>
-      <view class="v2-detail__actionbar">
-        <button
-          class="v2-detail__bar-btn"
-          :class="{ 'v2-detail__bar-btn--on': primaryActive }"
-          :disabled="likeSubmitting"
-          @tap="likeContent"
-          @longpress="openReactionPanel"
-        >
-          <view class="feige-i v2-detail__bar-icon" :class="primaryActive ? 'feige-i-heart-red' : 'feige-i-heart-gray'" />
-        </button>
-        <button class="v2-detail__bar-btn" @tap="focusComposer">
-          <view class="feige-i feige-i-comment-gray v2-detail__bar-icon" />
-          <text v-if="(content?.stats?.commentCount ?? 0) > 0" class="v2-detail__bar-count">{{ content?.stats?.commentCount }}</text>
-        </button>
-        <button class="v2-detail__bar-btn" :disabled="repostSubmitting" @tap="repostFlow">
-          <view class="feige-i feige-i-repost-gray v2-detail__bar-icon" />
-          <text v-if="(content?.stats?.repostCount ?? 0) > 0" class="v2-detail__bar-count">{{ content?.stats?.repostCount }}</text>
-        </button>
-        <button class="v2-detail__bar-btn" @tap="moreSheetVisible = true">
-          <view class="v2-detail__bar-more"><view class="v2-detail__bar-more-dot" /><view class="v2-detail__bar-more-dot" /><view class="v2-detail__bar-more-dot" /></view>
-        </button>
       </view>
     </view>
 
@@ -425,6 +448,22 @@
       @pick="pickReaction"
       @close="closeReactionPanel"
     />
+
+    <!-- 转发附言面板（运行后端要求转发必带附言）：Threads 引用式转发口径 -->
+    <FeigeBottomSheet :visible="repostSheetOpen" title="转发到我的主页" @close="repostSheetOpen = false">
+      <textarea
+        v-model="repostComment"
+        class="feige-textarea"
+        :maxlength="2000"
+        placeholder="添加附言…"
+        :disabled="repostSubmitting"
+      />
+      <button
+        class="feige-button feige-button--block v2-detail__repost-submit"
+        :disabled="repostSubmitting || !repostComment.trim()"
+        @tap="confirmRepost"
+      >{{ repostSubmitting ? '转发中…' : '确认转发' }}</button>
+    </FeigeBottomSheet>
 
     <!-- ⋯ 菜单（Threads 对齐）：收藏/举报收进更多面板 -->
     <FeigeActionSheet
@@ -534,7 +573,8 @@ import {
 import { uploadMediaFile } from '../../services/api/media'
 import type { Comment, Content, ReactionActor } from '../../services/api/content'
 import { me } from '../../services/api/identity'
-import { errorTextOf, formatDateTime, relativeTimeCn as relativeTimeOf, STUDENT_VERIFY_GUIDE_TEXT, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
+import { errorTextOf, formatCount, formatDateTime, relativeTimeCn as relativeTimeOf, STUDENT_VERIFY_GUIDE_TEXT, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
+import { buildShareLink } from '../../shared/share-link'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 import FeigeEmojiPicker from '../shared/FeigeEmojiPicker.vue'
 import FeigeActionSheet from '../shared/FeigeActionSheet.vue'
@@ -584,22 +624,8 @@ const contentId = computed(() => {
 
 const createdAtText = computed(() => formatDateTime(content.value?.createdAt))
 
-/** Threads 式相对时间（作者行下方灰字）。 */
-const relativeCreatedAt = computed(() => {
-  const iso = content.value?.createdAt
-  if (!iso) return ''
-  const then = Date.parse(iso)
-  if (!Number.isFinite(then)) return ''
-  const diff = Date.now() - then
-  if (diff < 60_000) return '刚刚'
-  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟`
-  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时`
-  if (diff < 7 * 86_400_000) return `${Math.floor(diff / 86_400_000)} 天`
-  const date = new Date(then)
-  const now = new Date()
-  if (date.getFullYear() === now.getFullYear()) return `${date.getMonth() + 1} 月 ${date.getDate()} 日`
-  return `${date.getFullYear()} 年 ${date.getMonth() + 1} 月 ${date.getDate()} 日`
-})
+/** 作者行下方灰字：与全局同一 Threads 口径（shared relativeTimeCn），不再维护本地副本。 */
+const relativeCreatedAt = computed(() => relativeTimeOf(content.value?.createdAt))
 const authorInitial = computed(() => (content.value?.author?.handle || '匿').slice(0, 1).toUpperCase())
 
 /** 底部回复条占位（Threads 实测"回复{作者名}..."口径）：作者可展示时带名，否则通用文案。 */
@@ -1012,18 +1038,34 @@ function scrollToComments(): void {
   result?.catch?.(() => undefined)
 }
 
-async function repostFlow(): Promise<void> {
+// ── 转发（2026-10-09 实测 threads.com：点 ↻ 弹「转发/引用」菜单，选「转发」立即执行、
+//    无二次确认、留在原页只出 toast。契约仅 repostContent 一个操作，菜单如实单项「转发」；
+//    转发总是挂到根内容：转发转发链时服务端按根聚合（repostRoot））──
+// ── 转发（运行后端要求转发必带附言，2026-10-09 实测「转发必须填写附言」）：
+//    点 ↻ 打开附言面板（Threads 引用式转发口径），确认后带 comment 提交、留在原页只出 toast；
+//    转发总是挂到根内容：转发转发链时服务端按根聚合（repostRoot））──
+const repostSheetOpen = ref(false)
+const repostComment = ref('')
+
+function openRepostSheet(): void {
+  if (repostSubmitting.value) return
+  repostComment.value = ''
+  repostSheetOpen.value = true
+}
+
+async function confirmRepost(): Promise<void> {
+  const comment = repostComment.value.trim()
   if (!contentId.value || repostSubmitting.value) return
-  const confirmed = await Taro.showModal({ title: '转发', content: '把这条内容转发到广场？' })
-  if (!confirmed?.confirm) return
+  if (!comment) {
+    Taro.showToast({ title: '转发必须填写附言', icon: 'none' })
+    return
+  }
   repostSubmitting.value = true
   try {
-    // 转发总是挂到根内容：转发转发链时服务端按根聚合（repostRoot）
     const rootId = content.value?.repostRoot ?? content.value?.id ?? contentId.value
-    const created = await repostContent(contentId.value, { rootContentId: rootId })
+    await repostContent(contentId.value, { rootContentId: rootId, comment })
     Taro.showToast({ title: '转发成功', icon: 'success' })
-    // navigateTo 保留原内容页：redirectTo 会替换栈内当前页，返回键直接跳过被转发的原文，浏览上下文断裂
-    await Taro.navigateTo?.({ url: `/v2/pages/content-detail/index?id=${created.id}` })
+    repostSheetOpen.value = false
   } catch (cause) {
     Taro.showToast({ title: errorTextOf(cause, '转发失败'), icon: 'none' })
   } finally {
@@ -1085,13 +1127,26 @@ async function submitReport(): Promise<void> {
 
 // ---------- ⋯ 菜单（Threads 对齐：收藏/举报收进更多菜单，底栏只留四键） ----------
 const moreSheetVisible = ref(false)
+// ⋯ 菜单（2026-10-09 实测 threads.com 主帖菜单：复制链接/收藏/没兴趣/举报——嵌入代码等端上无意义项不搬）
 const moreSheetActions = computed(() => [
+  { key: 'copy', label: '复制链接', icon: 'feige-i-share-gray' },
   { key: 'favorite', label: favoritedItemId.value ? '取消收藏' : '收藏', icon: 'feige-i-star-gray' },
   { key: 'report', label: '举报', icon: 'feige-i-flag-red', danger: true },
 ])
 function onMoreAction(key: string): void {
-  if (key === 'favorite') void favoriteContent()
+  if (key === 'copy') void copyContentLink()
+  else if (key === 'favorite') void favoriteContent()
   else if (key === 'report') openReportSheet()
+}
+
+/** 复制内容链接（Threads 菜单首项）：H5 链接同分享口径。 */
+async function copyContentLink(): Promise<void> {
+  try {
+    await Taro.setClipboardData({ data: buildShareLink(`/v2/pages/content-detail/index?id=${contentId.value}`) })
+    Taro.showToast({ title: '链接已复制', icon: 'none' })
+  } catch {
+    Taro.showToast({ title: '复制失败', icon: 'none' })
+  }
 }
 
 // ---------- 本人编辑 / 删除 ----------
@@ -1747,7 +1802,8 @@ defineExpose({
   reactionPanelVisible,
   reactionByKind,
   favoriteContent,
-  repostFlow,
+  openRepostSheet,
+  confirmRepost,
   openReportSheet,
   pickReportReason,
   submitReport,
@@ -1801,7 +1857,8 @@ onMounted(() => {
 .v2-detail {
   min-height: 100vh;
   background: var(--feige-bg);
-  padding: 0 0 calc(420rpx + env(safe-area-inset-bottom));
+  /* 底部留白 ≥ 固定回复胶囊栏实际高度（88rpx + 上下 padding + 刘海安全区） */
+  padding: 0 0 calc(260rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
 
@@ -1891,7 +1948,6 @@ onMounted(() => {
 .v2-detail__thread-item { display: flex; align-items: stretch; gap: 16rpx; }
 .v2-detail__thread-avatar-col { display: flex; flex-direction: column; align-items: center; flex-shrink: 0; }
 .v2-detail__thread-avatar { width: 56rpx; height: 56rpx; font-size: 21rpx; }
-.v2-detail__thread-line { flex: 1; width: 4rpx; border-radius: 4rpx; background: var(--feige-border-strong); margin-top: 4rpx; min-height: 20rpx; }
 .v2-detail__thread-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6rpx; padding: 4rpx 0 12rpx; }
 .v2-detail__thread-author { font-size: calc(22rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); }
 .v2-detail__thread-body {
@@ -1933,13 +1989,25 @@ onMounted(() => {
 
 /* 媒体：右缩进（与头像列对齐）圆角卡，Threads 口径 16px 圆角 */
 .v2-detail__media { display: flex; flex-direction: column; gap: 12rpx; margin-left: 90rpx; }
-.v2-detail__media--multi {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8rpx;
+/* 多图轮播（threads.com 实测：overflow-x 横滚，单张 ~56% 宽 3:4、下一张露边、首图 1/N 计数胶囊） */
+.v2-detail__media--multi { display: block; }
+.v2-detail__media-scroll { width: 100%; white-space: nowrap; }
+.v2-detail__media-cell {
+  position: relative;
+  display: inline-block;
+  width: 420rpx; height: 560rpx;
+  margin-right: 12rpx;
+  vertical-align: top;
 }
 .v2-detail__media--multi .v2-detail__media-image,
-.v2-detail__media--multi .v2-detail__media-placeholder { height: 340rpx; }
+.v2-detail__media--multi .v2-detail__media-placeholder { width: 100%; height: 100%; border-radius: 12rpx; }
+.v2-detail__media-counter {
+  position: absolute; right: 12rpx; bottom: 12rpx;
+  padding: 4rpx 16rpx;
+  border-radius: var(--feige-radius-full);
+  background: rgba(0, 0, 0, 0.55);
+  text { color: #ffffff; font-size: calc(20rpx * var(--feige-font-scale, 1)); font-variant-numeric: tabular-nums; }
+}
 .v2-detail__media-glyph { width: 44rpx; height: 44rpx; margin-bottom: 12rpx; }
 .v2-detail__media-image { width: 100%; height: 440rpx; border-radius: 32rpx; background: var(--feige-surface-muted); }
 .v2-detail__media-placeholder {
@@ -1982,39 +2050,35 @@ onMounted(() => {
 /* 热区扩展（同 feed 操作行口径）：padding 撑命中、负 margin 等值抵消，视觉不变 */
 .v2-detail__comment-act { display: inline-flex; align-items: center; gap: 10rpx; color: var(--feige-text-tertiary); padding: 12rpx 16rpx; margin: -12rpx -16rpx; }
 .v2-detail__comment-act-icon { width: 34rpx; height: 34rpx; }
+.v2-detail__comment-act-icon--pop { animation: feige-heart-pop 0.35s cubic-bezier(0.28, 1.7, 0.5, 1); }
 .v2-detail__comment-act-count { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
 .v2-detail__comment-act--on { color: var(--feige-danger); }
 .v2-detail__comment-act--on .v2-detail__comment-act-count { color: var(--feige-danger); }
 .v2-detail__comment-delete { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
 .v2-detail__empty { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); text-align: center; padding: 36rpx 0; }
 
-/* ── 楼中楼（Threads 实测结构）：子回复块挂在父头像正下方、与父头像同轴（56rpx 列）。
-   脊柱线两段拼成连续线：①父头像底 → 首条子回复头像中心（comment::before，展开态）
-   ②相邻子回复头像之间（reply-line 链）。实测 2px 灰 #333636 系 = --feige-border-strong ──
-   线左缘 = 父头像中心 = 头像起点 0 + 半径 28rpx，宽度 4rpx → left 26rpx（comment 盒内坐标） */
+/* ── 楼中楼（2026-10-09 实测 threads.com 串页）：回复列表无竖向连接线，嵌套层级靠缩进表达，
+   行与行之间用发丝线分隔（与 feed 同一 --feige-hairline 口径）；旧"脊柱线"已按实测移除 ── */
 .v2-detail__comment--expanded { position: relative; }
-.v2-detail__comment--expanded::before {
-  content: '';
-  position: absolute;
-  left: 26rpx;
-  top: 60rpx;
-  bottom: 46rpx;
-  width: 4rpx;
-  border-radius: 4rpx;
-  background: var(--feige-border-strong);
-}
 .v2-detail__replies-block {
   margin-top: 8rpx;
-  display: flex; flex-direction: column; gap: 18rpx;
+  display: flex; flex-direction: column;
+  /* 楼中楼展开（Threads/IG 口径）：回复块自上滑入淡现 */
+  animation: feige-replies-open 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes feige-replies-open {
+  from { transform: translateY(-10rpx); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
 }
 /* Threads "显示回复"：主文字色（非灰），无破折号装饰；展开过一次后带迷你头像堆叠（本地缓存渐进增强） */
 .v2-detail__replies-toggle { display: inline-flex; align-items: center; gap: 12rpx; font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); font-weight: 400; }
 .v2-detail__replies-mini { width: 32rpx; height: 32rpx; font-size: 16rpx; box-shadow: 0 0 0 3rpx var(--feige-bg); }
 .v2-detail__replies-mini + .v2-detail__replies-mini { margin-left: -12rpx; }
-.v2-detail__reply { display: flex; align-items: flex-start; gap: 14rpx; }
+/* 回复行（threads.com 实测 36px 头像 + 行间发丝线） */
+.v2-detail__reply { display: flex; align-items: flex-start; gap: 14rpx; padding: 20rpx 0; }
+.v2-detail__reply + .v2-detail__reply { border-top: 1rpx solid var(--feige-hairline); }
 .v2-detail__reply-col { display: flex; flex-direction: column; align-items: center; flex-shrink: 0; }
-.v2-detail__reply-avatar { width: 56rpx; height: 56rpx; font-size: 21rpx; }
-.v2-detail__reply-line { flex: 1; width: 4rpx; border-radius: 4rpx; background: var(--feige-border-strong); margin-top: 4rpx; min-height: 24rpx; }
+.v2-detail__reply-avatar { width: 72rpx; height: 72rpx; font-size: calc(27rpx * var(--feige-font-scale, 1)); }
 .v2-detail__reply-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6rpx; }
 .v2-detail__reply-head { display: flex; align-items: center; gap: 10rpx; }
 .v2-detail__reply-author { font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); font-weight: 400; }
@@ -2059,7 +2123,9 @@ onMounted(() => {
   display: flex; align-items: center; gap: 16rpx; padding: 0 24rpx;
 }
 .v2-detail__replybar-avatar { width: 52rpx; height: 52rpx; font-size: 22rpx; flex-shrink: 0; }
-.v2-detail__replybar-hint { color: var(--feige-text-tertiary); font-size: calc(26rpx * var(--feige-font-scale, 1)); }
+.v2-detail__replybar-hint { color: var(--feige-text-tertiary); font-size: calc(26rpx * var(--feige-font-scale, 1)); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 胶囊尾部配图快捷钮（threads.com 回复胶囊右侧图片钮同位）：点按开回复弹层 */
+.v2-detail__replybar-quick { width: 36rpx; height: 36rpx; flex-shrink: 0; }
 .v2-detail__replytarget {
   display: flex; align-items: center; justify-content: space-between;
   font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary);
@@ -2070,24 +2136,29 @@ onMounted(() => {
 .v2-detail__replytarget-cancel { color: var(--feige-text-secondary); font-weight: 700; padding: 4rpx 8rpx; }
 .v2-detail__emoji-panel { display: flex; flex-wrap: wrap; gap: 16rpx; padding: 8rpx 4rpx; }
 .v2-detail__emoji { font-size: calc(42rpx * var(--feige-font-scale, 1)); line-height: 1.25; }
-.v2-detail__actionbar { display: flex; align-items: center; justify-content: space-around; gap: 8rpx; }
-.v2-detail__bar-btn {
-  display: inline-flex; align-items: center; gap: 8rpx;
-  margin: 0; padding: 16rpx 26rpx;
+/* ── 主帖内联动作行（2026-10-09 实测 threads.com：正文下图标+计数，长按点赞弹表态面板）── */
+.v2-detail__actrow { display: flex; align-items: center; gap: 44rpx; margin-top: 4rpx; }
+.v2-detail__act {
+  display: inline-flex; align-items: center; gap: 10rpx;
+  margin: 0; padding: 14rpx 16rpx;
   background: transparent; border: 0;
   color: var(--feige-text-tertiary);
-  line-height: 1.2;
+  line-height: 1;
   /* 热区扩展：负 margin 与 padding 等值抵消，命中区更大而视觉位不变 */
-  margin: -16rpx -26rpx;
+  margin: -14rpx -16rpx;
   &::after { border: 0; }
   &[disabled] { opacity: 0.5; }
   &--on { color: var(--feige-danger); }
-  &--danger { color: var(--feige-danger); }
 }
-.v2-detail__bar-icon { width: 40rpx; height: 40rpx; }
-/* ⋯ 菜单钮：三枚实心圆点（与 feed 卡片同款紧凑三点） */
-.v2-detail__bar-more { display: flex; align-items: center; gap: 4rpx; }
-.v2-detail__bar-more-dot { width: 5rpx; height: 5rpx; border-radius: 50%; background: var(--feige-text-tertiary); }
+.v2-detail__act-icon { width: 36rpx; height: 36rpx; }
+/* 点赞弹跳（feed 同款，keyframes 全局 feige-heart-pop） */
+.v2-detail__act-icon--pop { animation: feige-heart-pop 0.35s cubic-bezier(0.28, 1.7, 0.5, 1); }
+.v2-detail__act-count { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
+.v2-detail__act-count--on { color: var(--feige-danger); }
+/* 作者行 ⋯（官方三点图标）：更多菜单入口（复制链接/收藏/举报） */
+.v2-detail__author-more { width: 56rpx; height: 56rpx; flex-shrink: 0; display: flex; align-items: center; justify-content: center; margin-left: auto; border-radius: 50%; }
+.v2-detail__author-more-icon { width: 34rpx; height: 34rpx; }
+.v2-detail__repost-submit { margin-top: 20rpx; }
 .v2-detail__report-confirm-text {
   display: block;
   font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.6;
@@ -2101,7 +2172,6 @@ onMounted(() => {
   &::after { border: 0; }
   &[disabled] { opacity: 0.5; }
 }
-.v2-detail__bar-count { font-size: calc(23rpx * var(--feige-font-scale, 1)); font-variant-numeric: tabular-nums; }
 .v2-detail__composer-count { font-size: calc(21rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); align-self: flex-end; }
 .v2-detail__composer-error { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
 
@@ -2192,11 +2262,12 @@ onMounted(() => {
 .v2-detail__sheet-author-sub { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
 .v2-detail__sheet-post {
   margin: 0; padding: 0 44rpx; height: 68rpx; line-height: 68rpx;
-  background: var(--feige-text); color: var(--feige-bg);
+  /* Threads composer 口径：主行动键 CTA 蓝；禁用态灰底灰字（与发帖页发布键同一口径） */
+  background: var(--feige-cta); color: #ffffff;
   border: 0; border-radius: var(--feige-radius-full);
   font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700;
   &::after { border: 0; }
-  &[disabled] { opacity: 0.35; }
+  &[disabled] { opacity: 1; background: var(--feige-surface-muted); color: var(--feige-text-tertiary); }
 }
 
 /* 编辑弹层（保留） */

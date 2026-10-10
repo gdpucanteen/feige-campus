@@ -58,12 +58,14 @@ describe('组件注册表自检', () => {
     expect(byCategory('business')).toBe(8)
   })
 
-  it('container 是唯一的 children 容器（supportsChildren + direction 必填）', () => {
+  it('children 容器族：container + 布局四件套（stack/row/grid/card）声明 supportsChildren', () => {
     const childrenCapable = LOWCODE_COMPONENTS.filter((m) => m.supportsChildren === true)
-    expect(childrenCapable.map((m) => m.componentType)).toEqual(['container'])
+    expect(childrenCapable.map((m) => m.componentType)).toEqual(['container', 'stack', 'row', 'grid', 'card'])
     const container = manifestOf('container')
     expect((container.propsSchema.properties as { direction: unknown }).direction).toBeDefined()
     expect(container.propsSchema.required).toContain('direction')
+    // 网格列数是布局必填能力：children 容器族之外的 grid 仍须携带 columns
+    expect(manifestOf('grid').propsSchema.required).toContain('columns')
   })
 
   it('可完全编排与受控业务组件的标注不变量成立', () => {
@@ -183,9 +185,12 @@ describe('JSON Schema 子集校验器', () => {
     }
   })
 
-  it('3.1 children：仅 container 可携带子节点，子树递归校验', () => {
+  it('3.1 children：children 容器族放行并递归校验，非容器组件仍被阻断', () => {
     const ok = schemaOf([
       node('container', { props: { direction: 'vertical' }, nodes: [node('text', { props: { content: '容器内文本' } })] }),
+      // 布局族（stack/row/grid/card）同样可携带子节点，子树递归校验
+      node('stack', { props: { gap: 8 }, nodes: [node('badge', { props: { text: '角标' } })] }),
+      node('grid', { props: { columns: 3 }, nodes: [node('text', { props: { content: '格子' } })] }),
     ])
     expect(blockingCodes(ok)).toEqual([])
 

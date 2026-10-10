@@ -39,7 +39,7 @@ export const LOWCODE_PAGE_ROUTES: readonly LowcodePageRouteRegistration[] = [
     allowedParams: ['listingId', 'from'],
   },
   { pageKey: 'auth', h5: '/auth', miniProgram: '/v2/pages/auth/index', requiresAuth: false },
-  { pageKey: 'campus', h5: '/campus', miniProgram: '/v2/pages/campus/index' },
+  { pageKey: 'campus', h5: '/campus', miniProgram: '/v2/pages-trade/campus/index' },
   { pageKey: 'publish', h5: '/publish', miniProgram: '/v2/pages/publish/index', requiresAuth: true, allowedParams: [] },
   {
     pageKey: 'chat',

@@ -151,18 +151,12 @@ const CONTRACT_ONLY_WITH_REASON = new Map([
   ['GET /api/v2/ws/chat', 'WebSocket 升级入口：不走 JSON 客户端，所以免 A 段调用点对账；后端存在性由 B2 段按 addHandler 注册判定（ChatWebSocketHandler 已落地）'],
   ['GET /api/v2/health/ready', '切换窗口的开写判据：由 blue-green-deploy.ps1 第 5 步轮询，免鉴权且在闸门豁免集内，客户端不应调用（L8 的 VC-170~174 实现）'],
   ['GET /api/v2/health/migrations', '切换窗口的"线上库到没到 head"判据：发布脚本第 4 步消费，同样免鉴权 + 闸门豁免，不走 REST 客户端（L8 的 VC-175 实现）'],
-  // 跑腿 V4 第四批（6.2/6.4）与第五批（6.1）：后端/契约/审计已闭环；
-  // 管理端 SLA 任务/申诉/区域界面与骑手端交接卡片随工作台下一迭代接入。
-  // 接入后这些条目必须从这里删除（STALE_ALLOWLIST 会强制对账）。
-  ['POST /api/v2/admin/errand/orders/{id}/sla-tasks', '前端接入排期：SLA 任务开立在工作台下一迭代接入（后端/契约/审计已闭环）'],
-  ['GET /api/v2/admin/errand/sla-tasks', '前端接入排期：SLA 任务队列页随工作台下一迭代接入'],
-  ['POST /api/v2/admin/errand/sla-tasks/{taskId}/close', '前端接入排期：SLA 关单随工作台下一迭代接入'],
-  ['POST /api/v2/admin/errand/orders/{id}/risk-appeals', '前端接入排期：风险申诉登记随工作台下一迭代接入'],
-  ['GET /api/v2/admin/errand/risk-appeals', '前端接入排期：申诉列表随工作台下一迭代接入'],
-  ['POST /api/v2/admin/errand/risk-appeals/{appealId}/resolve', '前端接入排期：申诉裁决随工作台下一迭代接入'],
-  ['GET /api/v2/admin/errand/zones', '前端接入排期：校园区域配置页随工作台下一迭代接入（后端/契约已闭环）'],
-  ['POST /api/v2/admin/errand/zones', '前端接入排期：区域新建随工作台下一迭代接入'],
-  ['PUT /api/v2/admin/errand/zones/{id}', '前端接入排期：区域更新随工作台下一迭代接入'],
+  // 跑腿 V4 第四批（6.2/6.4）与第五批（6.1）：后端/契约/审计已闭环。
+  // 2026-10-09：管理端 SLA 任务/申诉列表/区域配置页已落地（apps/admin/src/v2/views/errand/
+  // sla-tasks.vue、risk-appeals.vue、zones.vue），此前八条"前端接入排期"豁免随之删除——
+  // 页面真实消费，走 A/B 正常对账（STALE_ALLOWLIST 强制）。
+  // 仍豁免的两类：申诉"登记"入口在订单处置上下文（本迭代未接）；骑手端交接卡片随下一迭代接入。
+  ['POST /api/v2/admin/errand/orders/{id}/risk-appeals', '前端接入排期：风险申诉登记在工作台订单处置上下文接入（后端/契约/审计已闭环）'],
   ['POST /api/v2/errand/orders/{id}/handoff', '前端接入排期：骑手交接发起卡随下一迭代接入（后端/契约已闭环）'],
   ['POST /api/v2/errand/orders/{id}/handoff/confirm', '前端接入排期：承接确认随下一迭代接入'],
   ['POST /api/v2/errand/orders/{id}/handoff/cancel', '前端接入排期：交接撤回随下一迭代接入'],
@@ -765,6 +759,8 @@ const ADMIN_DOMAIN_PAIRS = [
   ['AdminSecondhandListingState', 'SECONDHAND_LISTING_STATE_DOMAIN'],
   // 骑手列表（V4 后续）：骑手生命周期派生态的值域抄本
   ['AdminRiderState', 'RIDER_STATE_DOMAIN'],
+  // 提现队列（V77）：裁决队列的筛选值域抄本
+  ['AdminWithdrawalState', 'WITHDRAWAL_STATE_DOMAIN'],
 ]
 
 /** 有枚举但没有前端下拉数组的例外，必须写清"为什么没有"，否则 F 段的派生判据直接报红。 */
@@ -798,6 +794,8 @@ const ADMIN_PARAM_PAIRS = [
   ['/api/v2/admin/errand/orders', 'AdminErrandOrderRow', 'AdminOrderState'],
   // 骑手列表：state 筛选与行 schema 的 state 同一枚（骑手生命周期派生态）
   ['/api/v2/admin/errand/riders', 'AdminRiderRow', 'AdminRiderState'],
+  // 提现队列（V77）：typed 控制器直查 settlement_record，state 与行 schema 同一枚
+  ['/api/v2/admin/withdrawals', 'AdminWithdrawalRecord', 'AdminWithdrawalState'],
 ]
 
 /**
@@ -3439,6 +3437,10 @@ const SELF_REL = relative(REPO, SELF_PATH)
 const FIXTURE_SUBTREES = [
   CONTRACT,
   join(REPO, 'packages', 'api-contract', 'package.json'),
+  // 2026-10-10：低代码注册表是 DATASOURCE_PATH_UNCONTRACTED 那条判据的取数处（本文件
+  // readFileSync(.../src/lowcode/data-source-registry.ts)）。夹具没带这一层时， pristine 样本
+  // 在夹具里必然 ENOENT ⇒ 退出码 1 ⇒ 93 条探针全部"没响"，自证整条失去鉴别力。
+  join(REPO, 'packages', 'api-contract', 'src'),
   ...CLIENT_ROOTS,
   BACKEND_ROOT,
 ]
@@ -4348,9 +4350,11 @@ const H_MUTATIONS = {
   },
   /** 闸调用还在、却不再长在这一行的构造点上（换了构造目标）：值仍原样出去。 */
   gateNotOnShape(dir) {
+    // 锚点跟着发射点改名走：V2AdminReadController 里这一行的入参已从 to 变为 resolvedTo，
+    // 锚点写死旧形会命中 0 处 ⇒ 探针把自己判成失效，而不是把漂移判成红。
     editFixture(inFixture(dir, ADMIN_READ_CONTROLLER),
-      'return new StatsOverviewView(to, V2Wire.tenant(actor.tenantId()),',
-      'return new StatsOverviewViewRenamed(to, V2Wire.tenant(actor.tenantId()),',
+      'return new StatsOverviewView(resolvedTo, V2Wire.tenant(actor.tenantId()),',
+      'return new StatsOverviewViewRenamed(resolvedTo, V2Wire.tenant(actor.tenantId()),',
       'stats 的构造目标改了名（record 声明留在原位）')
     return { 闸门不在发射形状上: 'AdminStatsOverview.scope' }
   },

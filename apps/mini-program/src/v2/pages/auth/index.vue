@@ -16,18 +16,26 @@
         <text class="v2-auth__subtitle">和同校同学分享校园生活</text>
       </view>
       <view class="feige-card v2-auth__form-card">
-        <view class="v2-auth__mode-tabs">
+        <view
+          v-if="mode !== 'recover'"
+          class="v2-auth__mode-tabs"
+        >
           <text
             class="v2-auth__mode-tab"
             :class="{ 'v2-auth__mode-tab--active': mode === 'login' }"
-            @tap="mode = 'login'"
+            @tap="switchMode('login')"
           >登录</text>
           <text
             class="v2-auth__mode-tab"
             :class="{ 'v2-auth__mode-tab--active': mode === 'register' }"
-            @tap="mode = 'register'"
+            @tap="switchMode('register')"
           >注册</text>
         </view>
+        <text
+          v-else
+          class="v2-auth__mode-tab v2-auth__mode-tab--active"
+          @tap="switchMode('login')"
+        >‹ 返回登录</text>
         <input
           v-if="mode === 'login'"
           v-model="identifier"
@@ -41,20 +49,123 @@
           :password="true"
           placeholder="登录口令"
         />
+        <!-- 图形验证码（V71，登录必填）：一次性，答错或提交失败后点图重拉 -->
+        <view
+          v-if="mode === 'login'"
+          class="v2-auth__captcha"
+        >
+          <input
+            v-model="captchaCode"
+            class="v2-auth__input v2-auth__captcha-input"
+            :maxlength="8"
+            placeholder="图中 4 位字符"
+          />
+          <image
+            v-if="captcha !== null"
+            class="v2-auth__captcha-image"
+            :src="captcha.imagePngDataUrl"
+            mode="aspectFill"
+            @tap="loadCaptcha"
+          />
+          <view
+            v-else
+            class="v2-auth__captcha-image v2-auth__captcha-loading"
+            @tap="loadCaptcha"
+          >…</view>
+        </view>
         <button
           v-if="mode === 'login'"
           class="v2-auth__primary"
           :disabled="isSubmitting || !canLogin"
           @tap="handleLogin"
         >{{ isSubmitting ? '登录中…' : '登录' }}</button>
+        <text
+          v-if="mode === 'login'"
+          class="v2-auth__forgot"
+          @tap="switchMode('recover')"
+        >忘记密码？</text>
         <!-- 微信手机号授权（V56，weapp 专用）：无感登陆遇到新客（NEED_PHONE）时显示 -->
         <button
-          v-if="feigeWeappRuntime && wechatNeedPhone"
+          v-if="feigeWeappRuntime && wechatNeedPhone && mode !== 'recover'"
           class="v2-auth__wechat-btn"
           :disabled="wechatBusy"
           open-type="getPhoneNumber"
           @getphonenumber="onWechatPhone"
         >{{ wechatBusy ? '授权中…' : '微信手机号快捷注册/登录' }}</button>
+
+        <!-- 忘记密码（V72）：手机号+全名+验证码 → 密保作答 → 重置 -->
+        <template v-if="mode === 'recover'">
+          <text class="v2-auth__section">第 1 步 · 身份核验</text>
+          <input
+            v-model="recoverForm.phone"
+            class="v2-auth__input"
+            type="number"
+            :maxlength="15"
+            placeholder="账号手机号"
+          />
+          <input
+            v-model="recoverForm.fullName"
+            class="v2-auth__input"
+            :maxlength="64"
+            placeholder="账号登记的全名"
+          />
+          <view class="v2-auth__captcha">
+            <input
+              v-model="recoverCaptchaCode"
+              class="v2-auth__input v2-auth__captcha-input"
+              :maxlength="8"
+              placeholder="图中 4 位字符"
+            />
+            <image
+              v-if="recoverCaptcha !== null"
+              class="v2-auth__captcha-image"
+              :src="recoverCaptcha.imagePngDataUrl"
+              mode="aspectFill"
+              @tap="loadRecoverCaptcha"
+            />
+            <view
+              v-else
+              class="v2-auth__captcha-image v2-auth__captcha-loading"
+              @tap="loadRecoverCaptcha"
+            >…</view>
+          </view>
+          <button
+            class="v2-auth__primary"
+            :disabled="recoverBusy"
+            @tap="handleRecoverChallenge"
+          >{{ recoverBusy ? '核验中…' : '获取密保问题' }}</button>
+
+          <template v-if="recoverChallenge !== null">
+            <text class="v2-auth__section">第 2 步 · 作答全部密保问题（答错 {{ recoverChallenge.maxAttempts }} 次须重新发起）</text>
+            <view
+              v-for="question in recoverChallenge.questions"
+              :key="question.key"
+              class="v2-auth__field"
+            >
+              <text class="v2-auth__field-label">{{ question.label }}</text>
+              <input
+                v-model="recoverAnswers[question.key]"
+                class="v2-auth__input"
+                :maxlength="64"
+                :placeholder="'输入「' + question.label + '」的答案'"
+              />
+            </view>
+            <input
+              v-model="recoverNewPassword"
+              class="v2-auth__input"
+              type="text"
+              :password="true"
+              :maxlength="72"
+              placeholder="新密码（至少 8 位）"
+            />
+            <button
+              class="v2-auth__primary"
+              :disabled="recoverBusy"
+              @tap="handleRecoverReset"
+            >{{ recoverBusy ? '重置中…' : '重置密码' }}</button>
+          </template>
+        </template>
+
         <input
           v-if="mode === 'register'"
           v-model="regForm.phone"
@@ -77,13 +188,38 @@
           :password="true"
           placeholder="设置登录口令（至少 8 位）"
         />
-        <input
-          v-if="mode === 'register'"
-          v-model="regForm.homeSchoolId"
-          class="v2-auth__input"
-          type="number"
-          placeholder="学校编号（向学校管理员索取）"
-        />
+        <!-- 注册选校：公开校区列表单选（chip）+「就近校区」haversine 预选；
+             列表为空或拉取失败才回退手填学校编号，注册不因列表故障硬阻塞 -->
+        <template v-if="mode === 'register'">
+          <text class="v2-auth__section">选择校区</text>
+          <text v-if="campusesState === 'loading'" class="v2-auth__campus-hint">校区列表加载中…</text>
+          <template v-else-if="campusesState === 'ready'">
+            <view class="v2-auth__campus-list">
+              <text
+                v-for="campus in campuses"
+                :key="campus.tenantId"
+                class="v2-auth__campus-chip"
+                :class="{ 'v2-auth__campus-chip--active': selectedSchoolId === campus.tenantId }"
+                @tap="selectCampus(campus.tenantId)"
+              >{{ campus.name }}</text>
+            </view>
+            <button
+              class="v2-auth__ghost"
+              :disabled="locating"
+              @tap="handleNearestCampus"
+            >{{ locating ? '定位中…' : '就近校区' }}</button>
+          </template>
+          <template v-else>
+            <text class="v2-auth__campus-hint v2-auth__campus-unavailable">校区列表不可用，请输入学校编号（向学校管理员索取）</text>
+            <input
+              v-model="manualSchoolId"
+              class="v2-auth__input"
+              type="number"
+              placeholder="学校编号（向学校管理员索取）"
+            />
+            <text class="v2-auth__campus-retry" @tap="reloadCampuses">重试获取校区列表</text>
+          </template>
+        </template>
         <button
           v-if="mode === 'register'"
           class="v2-auth__primary"
@@ -159,8 +295,8 @@
 import { useFontScale } from '../../shared/theme'
 
 /**
- * V2 平行实现：登录 + 学生认证状态/提交入口。
- * 只依赖 v2 身份接口与 v2 client（不 import V1 页面/服务）。
+ * V2 平行实现：登录 + 注册选校 + 学生认证状态/提交入口。
+ * 只依赖 v2 身份接口、公开校区列表（campus 服务）与 v2 client（不 import V1 页面/服务）。
  * 租户上下文由服务端从 access token 得出，本页绝不提交 schoolId。
  * 认证材料：提交受理响应可能带一次性上传槽（S3 预签名 PUT，仅 host 参与签名），
  * 页面负责选图并把字节直传过去；槽位缺失/过期时通过重签端点重新获取（PENDING 期间），
@@ -168,9 +304,22 @@ import { useFontScale } from '../../shared/theme'
  */
 import { computed, onMounted, ref } from 'vue'
 import Taro from '@tarojs/taro'
-import { wechatSession } from '../../services/api/identity'
+import { wechatSession, getCaptcha, type AuthCaptchaIssue } from '../../services/api/identity'
+import { listPublicCampuses, type CampusPublicItem } from '../../services/api/campus'
 import { V2ApiError, apiClient, createTaroTokenStore, type AuthTokens } from '../../services/api/client'
-import { IDENTITY_PATHS, login, logout, me, myVerification, register, reissueVerificationEvidenceUploadUrl, submitVerification } from '../../services/api/identity'
+import {
+  IDENTITY_PATHS,
+  login,
+  logout,
+  me,
+  myVerification,
+  passwordResetChallenge,
+  passwordResetConfirm,
+  register,
+  reissueVerificationEvidenceUploadUrl,
+  submitVerification,
+  type PasswordResetChallenge,
+} from '../../services/api/identity'
 import type { CurrentUser, StudentVerification } from '../../services/api/identity'
 import { guessMimeType, putBytesToUploadUrl, readFileBytes } from '../../services/api/media'
 import { errorTextOf, formatDateTime, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
@@ -189,24 +338,235 @@ const verification = ref<StudentVerification | null>(null)
 
 const identifier = ref('')
 const credential = ref('')
+// 图形验证码（V71，登录必填、一次性）：拉图失败不阻塞页面，提交时服务端如实拒绝。
+const captcha = ref<AuthCaptchaIssue | null>(null)
+const captchaCode = ref('')
+
+async function loadCaptcha(): Promise<void> {
+  captchaCode.value = ''
+  try {
+    captcha.value = await getCaptcha()
+  } catch {
+    captcha.value = null
+  }
+}
 
 // 注册模式：契约 AuthRegisterRequest = phone/nickname/credential/homeSchoolId（注册只建档不发令牌）。
-// 学校没有公开列表端点，编号向学校管理员索取；错号服务端 422 如实回显。
-const mode = ref<'login' | 'register'>('login')
-const regForm = ref({ phone: '', nickname: '', credential: '', homeSchoolId: '' })
+// 选校走公开校区列表（listPublicCampuses，匿名可访问）单选 + 「就近校区」haversine 预选；
+// 列表为空或拉取失败才回退手填学校编号（列表不可用态），注册永不因列表故障硬阻塞。
+const mode = ref<'login' | 'register' | 'recover'>('login')
+
+// ── 忘记密码（V72）：手机号+全名+验证码 → 密保作答 → 重置 ──
+const recoverForm = ref({ phone: '', fullName: '' })
+const recoverCaptcha = ref<AuthCaptchaIssue | null>(null)
+const recoverCaptchaCode = ref('')
+const recoverChallenge = ref<PasswordResetChallenge | null>(null)
+const recoverAnswers = ref<Record<string, string>>({})
+const recoverNewPassword = ref('')
+const recoverBusy = ref(false)
+
+/** 切换模式：进 recover 拉一张独立验证码（登录/找回各用各的，互不烧码）；
+ *  进 register 才懒拉公开校区列表（成功后本页会话内复用，失败下次进入自动重试）。 */
+function switchMode(next: 'login' | 'register' | 'recover'): void {
+  mode.value = next
+  recoverChallenge.value = null
+  recoverAnswers.value = {}
+  recoverNewPassword.value = ''
+  void loadCaptcha()
+  if (next === 'recover') void loadRecoverCaptcha()
+  if (next === 'register') void loadCampuses()
+}
+
+async function loadRecoverCaptcha(): Promise<void> {
+  recoverCaptchaCode.value = ''
+  try {
+    recoverCaptcha.value = await getCaptcha()
+  } catch {
+    recoverCaptcha.value = null
+  }
+}
+
+async function handleRecoverChallenge(): Promise<void> {
+  if (recoverBusy.value) return
+  const phone = recoverForm.value.phone.trim()
+  const fullName = recoverForm.value.fullName.trim()
+  if (!phone || !fullName) {
+    errorText.value = '手机号与全名都要填写'
+    state.value = 'empty'
+    return
+  }
+  if (!recoverCaptcha.value || !recoverCaptchaCode.value.trim()) {
+    errorText.value = '请输入图形验证码'
+    state.value = 'empty'
+    return
+  }
+  recoverBusy.value = true
+  try {
+    recoverChallenge.value = await passwordResetChallenge({
+      identifier: phone,
+      fullName,
+      captchaId: recoverCaptcha.value.captchaId,
+      captchaCode: recoverCaptchaCode.value.trim(),
+    }, { skipRetry: true })
+    recoverAnswers.value = {}
+  } catch (cause) {
+    errorText.value = errorTextOf(cause, '身份核验未通过，请检查手机号与全名')
+    state.value = 'empty'
+    // 挑战验证码一次性：失败后重拉。
+    await loadRecoverCaptcha()
+  } finally {
+    recoverBusy.value = false
+  }
+}
+
+async function handleRecoverReset(): Promise<void> {
+  const challenge = recoverChallenge.value
+  if (!challenge || recoverBusy.value) return
+  const answers = challenge.questions.map(question => ({
+    questionKey: question.key,
+    answer: (recoverAnswers.value[question.key] ?? '').trim(),
+  }))
+  if (answers.some(answer => answer.answer === '')) {
+    errorText.value = '请作答全部密保问题'
+    state.value = 'empty'
+    return
+  }
+  if (recoverNewPassword.value.length < 8) {
+    errorText.value = '新密码至少 8 位'
+    state.value = 'empty'
+    return
+  }
+  recoverBusy.value = true
+  try {
+    await passwordResetConfirm({
+      challengeId: challenge.challengeId,
+      answers,
+      newPassword: recoverNewPassword.value,
+    }, { skipRetry: true })
+    recoverNewPassword.value = ''
+    recoverChallenge.value = null
+    identifier.value = recoverForm.value.phone.trim()
+    await Taro.showToast({ title: '密码已重置，请用新密码登录', icon: 'none' })
+    mode.value = 'login'
+    void loadCaptcha()
+  } catch (cause) {
+    errorText.value = errorTextOf(cause, '密保答案不正确或挑战已失效')
+    // 答案错误计入预算，且验证码已随挑战流程走完——重置失败留在当前步让用户重试作答。
+  } finally {
+    recoverBusy.value = false
+  }
+}
+// ── 注册选校：公开校区列表（GET /api/v2/campuses，匿名）+「就近校区」建议 ──
+// lazy：首次切到注册态才拉取；响应条目 tenantId 是契约 TenantId（十进制字符串），latitude/longitude 可能未配置（null）。
+const campuses = ref<CampusPublicItem[]>([])
+type CampusesPhase = 'loading' | 'ready' | 'unavailable'
+const campusesState = ref<CampusesPhase>('loading')
+const selectedSchoolId = ref<string | null>(null)
+const manualSchoolId = ref('')
+const locating = ref(false)
+let campusesLoaded = false
+
+/** 拉公开校区列表：成功且非空 → ready（chip 单选）；空/失败 → unavailable（回退手填编号）。 */
+async function loadCampuses(force = false): Promise<void> {
+  if (campusesLoaded && !force) return
+  campusesState.value = 'loading'
+  try {
+    const list = await listPublicCampuses()
+    campuses.value = Array.isArray(list?.items) ? list.items : []
+    campusesLoaded = true
+    campusesState.value = campuses.value.length > 0 ? 'ready' : 'unavailable'
+  } catch {
+    // 列表不可用不阻塞注册：回退手填学校编号；不置 campusesLoaded，下次进入注册态自动重试
+    campuses.value = []
+    campusesState.value = 'unavailable'
+  }
+}
+
+function selectCampus(tenantId: string): void {
+  selectedSchoolId.value = tenantId
+}
+
+function reloadCampuses(): void {
+  void loadCampuses(true)
+}
+
+/** 球面距离（haversine，公里）：「就近校区」排序依据。 */
+function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const toRad = Math.PI / 180
+  const dLat = (lat2 - lat1) * toRad
+  const dLng = (lng2 - lng1) * toRad
+  const half = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * toRad) * Math.cos(lat2 * toRad) * Math.sin(dLng / 2) ** 2
+  return 2 * 6371 * Math.asin(Math.sqrt(half))
+}
+
+/** 坐标齐全判定（类型谓词：过滤后 latitude/longitude 收窄为 number，供 haversine 直接取用）。 */
+function hasCampusCoords(campus: CampusPublicItem): campus is CampusPublicItem & { latitude: number; longitude: number } {
+  return typeof campus.latitude === 'number' && Number.isFinite(campus.latitude)
+    && typeof campus.longitude === 'number' && Number.isFinite(campus.longitude)
+}
+
+/**
+ * 「就近校区」：wgs84 定位一次，按 haversine 升序重排（无坐标校区按原序垫底）并预选最近者。
+ * 定位被拒/失败 → toast 引导手动选择（不动列表与已选）；所有校区都没配坐标 → toast 如实说明。
+ */
+async function handleNearestCampus(): Promise<void> {
+  if (locating.value || campusesState.value !== 'ready') return
+  locating.value = true
+  try {
+    const location = await Taro.getLocation({ type: 'wgs84' })
+    const ranked = campuses.value
+      .filter(hasCampusCoords)
+      .map((campus) => ({
+        campus,
+        distanceKm: haversineKm(location.latitude, location.longitude, campus.latitude, campus.longitude),
+      }))
+      .sort((a, b) => a.distanceKm - b.distanceKm)
+    if (ranked.length === 0) {
+      await Taro.showToast({ title: '校区坐标未配置，请手动选择', icon: 'none' })
+      return
+    }
+    campuses.value = [
+      ...ranked.map((entry) => entry.campus),
+      ...campuses.value.filter((campus) => !hasCampusCoords(campus)),
+    ]
+    selectedSchoolId.value = ranked[0].campus.tenantId
+  } catch {
+    await Taro.showToast({ title: '未授权定位，请手动选择校区', icon: 'none' })
+  } finally {
+    locating.value = false
+  }
+}
+
+const regForm = ref({ phone: '', nickname: '', credential: '' })
 const registering = ref(false)
 const registerFeedback = ref('')
 const registerOk = ref(false)
+
+// 校区取值：列表可用必须选中一项；列表不可用（含加载中未就绪）走手填编号（1-19 位数字，与旧口径一致）
+const schoolIdReady = computed(() =>
+  campusesState.value === 'ready'
+    ? selectedSchoolId.value !== null
+    : /^[0-9]{1,19}$/.test(manualSchoolId.value.trim()))
 
 const canRegister = computed(() =>
   /^\+?[0-9]{11,15}$/.test(regForm.value.phone.trim())
   && regForm.value.nickname.trim().length > 0
   && regForm.value.credential.length >= 8
-  && /^[0-9]{1,19}$/.test(regForm.value.homeSchoolId.trim()),
-)
+  && schoolIdReady.value)
 
 async function handleRegister(): Promise<void> {
   if (!canRegister.value || registering.value) return
+  // 契约事实：AuthRegisterRequest.homeSchoolId 是 TenantId（string）。手填路径按原始十进制
+  // 字符串直传——过 Number() 会让 >2^53 的 ID 在 JS 侧静默失真（服务端注释同口径）；
+  // 列表路径的 tenantId 与手填路径同为 TenantId 线格式，两条路都原样直传，不做数字往返。
+  const chosenSchoolId = campusesState.value === 'ready'
+    ? selectedSchoolId.value
+    : manualSchoolId.value.trim()
+  if (chosenSchoolId === null || !/^[0-9]+$/.test(chosenSchoolId)) {
+    registerOk.value = false
+    registerFeedback.value = '请先选择校区'
+    return
+  }
   registering.value = true
   registerFeedback.value = ''
   errorText.value = ''
@@ -215,13 +575,15 @@ async function handleRegister(): Promise<void> {
       phone: regForm.value.phone.trim(),
       nickname: regForm.value.nickname.trim(),
       credential: regForm.value.credential,
-      homeSchoolId: regForm.value.homeSchoolId.trim(),
+      homeSchoolId: chosenSchoolId,
     }, { skipRetry: true })
     registerOk.value = true
     registerFeedback.value = '注册成功，请登录'
     identifier.value = regForm.value.phone.trim()
     credential.value = ''
-    regForm.value = { phone: '', nickname: '', credential: '', homeSchoolId: '' }
+    regForm.value = { phone: '', nickname: '', credential: '' }
+    selectedSchoolId.value = null
+    manualSchoolId.value = ''
     mode.value = 'login'
   } catch (cause) {
     registerOk.value = false
@@ -347,9 +709,10 @@ async function chooseAndUploadMaterial(): Promise<void> {
   }
 }
 
-/** 材料类型只有两种可自助提交（契约同名枚举）：学校代码不再由页面提交——提交到哪所学校由令牌决定。 */
-const VERIFICATION_TYPES = ['STUDENT_CARD', 'ENROLLMENT_PROOF'] as const
-const verificationTypeLabels = ['学生证照片', '在读证明']
+/** 材料类型四种可自助提交（契约同名枚举，V69 扩到校园卡/学信网截图）：全部走"上传材料+人工审核"。
+ * 学校代码不再由页面提交——提交到哪所学校由令牌决定。 */
+const VERIFICATION_TYPES = ['STUDENT_CARD', 'CAMPUS_CARD', 'ENROLLMENT_PROOF', 'ACADEMIC_NETWORK'] as const
+const verificationTypeLabels = ['学生证照片', '校园卡照片', '录取通知书·在读证明', '学信网截图']
 const verificationTypeIndex = ref(0)
 
 function onVerificationTypeChange(event: { detail?: { value?: number | string } }): void {
@@ -357,7 +720,8 @@ function onVerificationTypeChange(event: { detail?: { value?: number | string } 
   verificationTypeIndex.value = Number.isNaN(raw) ? 0 : Math.min(Math.max(raw, 0), VERIFICATION_TYPES.length - 1)
 }
 
-const canLogin = computed(() => identifier.value.trim().length > 0 && credential.value.length > 0)
+const canLogin = computed(() => identifier.value.trim().length > 0 && credential.value.length > 0
+  && captchaCode.value.trim().length > 0 && captcha.value !== null)
 /** 模板分支内的 state 已被 vue-tsc 收窄，提交中判定统一走该计算属性避免无交叠比较。 */
 const isSubmitting = computed(() => state.value === 'submitting')
 const canSubmitVerify = computed(() => verifyForm.value.studentNumber.trim().length >= 4)
@@ -414,12 +778,16 @@ async function handleLogin(): Promise<void> {
     const tokens: AuthTokens = await login({
       identifier: identifier.value.trim(),
       credential: credential.value,
+      captchaId: captcha.value?.captchaId ?? '',
+      captchaCode: captchaCode.value.trim(),
     }, { skipRetry: true })
     tokenStore.saveTokens(tokens)
     await loadSession()
   } catch (cause) {
     errorText.value = errorTextOf(cause, '登录失败，请检查账号与口令')
     state.value = 'empty'
+    // 验证码一次性：本次尝试已作废，重拉一张再试。
+    await loadCaptcha()
   }
 }
 
@@ -525,7 +893,31 @@ defineExpose({
   registerFeedback,
   registerOk,
   canRegister,
+  campuses,
+  campusesState,
+  selectedSchoolId,
+  manualSchoolId,
+  locating,
+  schoolIdReady,
+  selectCampus,
+  loadCampuses,
+  reloadCampuses,
+  handleNearestCampus,
   handleRegister,
+  captcha,
+  captchaCode,
+  loadCaptcha,
+  recoverForm,
+  recoverCaptcha,
+  recoverCaptchaCode,
+  recoverChallenge,
+  recoverAnswers,
+  recoverNewPassword,
+  recoverBusy,
+  switchMode,
+  handleRecoverChallenge,
+  handleRecoverReset,
+  loadRecoverCaptcha,
   materialState,
   materialError,
   pendingUploadUrl,
@@ -550,6 +942,8 @@ onMounted(() => {
   if (tokenStore.getAccessToken()) void loadSession()
   else {
     state.value = 'empty'
+    // 图形验证码（V71）：账密表单的必填项，进入表单即拉图
+    void loadCaptcha()
     // 微信无感登陆（V56，weapp 专用）：静默尝试，失败静默回落账密表单
     if (feigeWeappRuntime) void silentWechatLogin()
   }
@@ -606,6 +1000,12 @@ onMounted(() => {
   &__nickname { font-size: calc(34rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__meta { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
   &__section { font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__forgot {
+    text-align: center; font-size: calc(24rpx * var(--feige-font-scale, 1));
+    color: var(--feige-primary, #4f46e5); padding: 4rpx 0;
+  }
+  &__field { display: flex; flex-direction: column; gap: 8rpx; }
+  &__field-label { font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); }
   &__input {
     height: 88rpx; padding: 0 28rpx; box-sizing: border-box;
     /* H5：taro-input-core 是 46px 高盒，行高只有一半会让文字贴顶——flex 垂直居中并穿透内层 input */
@@ -621,6 +1021,16 @@ onMounted(() => {
     }
   }
   &__input--picker { line-height: 88rpx; }
+  &__captcha { display: flex; gap: 16rpx; align-items: center; }
+  &__captcha-input { flex: 1; min-width: 0; }
+  &__captcha-image {
+    width: 220rpx; height: 88rpx; border-radius: var(--feige-radius-md);
+    background: #f3f5f9; flex-shrink: 0;
+  }
+  &__captcha-loading {
+    display: flex; align-items: center; justify-content: center;
+    color: var(--feige-text-tertiary); font-size: calc(26rpx * var(--feige-font-scale, 1));
+  }
   &__primary {
     height: 88rpx; line-height: 88rpx; background: var(--feige-text); color: var(--feige-bg);
     border: 0; border-radius: var(--feige-radius-md); font-size: calc(29rpx * var(--feige-font-scale, 1)); font-weight: 600;
@@ -642,5 +1052,19 @@ onMounted(() => {
   }
   &__error { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
   &__ok { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-success); }
+  /* 注册选校：校区 chip 单选 + 就近建议 + 列表不可用回退 */
+  &__campus-list { display: flex; flex-wrap: wrap; gap: 14rpx; }
+  &__campus-chip {
+    padding: 14rpx 26rpx; border-radius: var(--feige-radius-full);
+    background: var(--feige-surface-muted); border: 2rpx solid transparent;
+    font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary);
+    &--active {
+      background: var(--feige-surface); border-color: var(--feige-primary);
+      color: var(--feige-primary, #4f46e5); font-weight: 600;
+    }
+  }
+  &__campus-hint { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__campus-unavailable { color: var(--feige-danger); }
+  &__campus-retry { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-primary, #4f46e5); }
 }
 </style>

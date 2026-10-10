@@ -5,12 +5,13 @@
         <span class="v2-payment-settings__title">{{ t('admin.v2.paymentSettings.title') }}</span>
       </template>
 
+      <!-- 密钥安全口径：页面只读，不提供在线填写与保存——变量只进部署环境 -->
       <el-alert
         type="warning"
         :closable="false"
         show-icon
         class="v2-payment-settings__alert"
-        :title="t('admin.v2.paymentSettings.intro')"
+        title="出于密钥安全（只从环境变量/密钥服务读取），本页面不提供在线填写与保存；请把变量填入部署环境 docker-v2/.env 后重启服务，本页实时反映配置状态。"
       />
       <el-alert
         type="info"
@@ -20,134 +21,243 @@
         :title="t('admin.v2.paymentSettings.failClosed')"
       />
 
-      <!-- 环境变量清单：只展示变量名与用途，值永远只存在于服务器环境里 -->
-      <h3 class="v2-payment-settings__section">{{ t('admin.v2.paymentSettings.envTitle') }}</h3>
-      <el-table
-        :data="ENV_ITEMS"
-        class="v2-payment-settings__table"
-      >
-        <el-table-column
-          prop="name"
-          :label="t('admin.v2.paymentSettings.colEnvVar')"
-          min-width="240"
-        >
-          <template #default="{ row }">
-            <code class="v2-payment-settings__code">{{ (row as EnvItem).name }}</code>
-          </template>
-        </el-table-column>
-        <el-table-column
-          prop="desc"
-          :label="t('admin.v2.paymentSettings.colEnvDesc')"
-          min-width="320"
-        >
-          <template #default="{ row }">{{ (row as EnvItem).desc }}</template>
-        </el-table-column>
-      </el-table>
+      <div v-if="phase === 'loading'" class="v2-payment-settings__phase">{{ t('admin.v2.common.loading') }}</div>
+      <div v-else-if="phase === 'error'" class="v2-payment-settings__phase v2-payment-settings__phase--error">
+        <p>{{ errorText }}</p>
+        <el-button @click="reload">{{ t('admin.v2.common.retry') }}</el-button>
+      </div>
 
-      <h3 class="v2-payment-settings__section">{{ t('admin.v2.paymentSettings.callbackTitle') }}</h3>
-      <el-table
-        :data="CALLBACK_ITEMS"
-        class="v2-payment-settings__table"
-      >
-        <el-table-column
-          prop="env"
-          :label="t('admin.v2.paymentSettings.colEnvVar')"
-          min-width="280"
+      <template v-else-if="view">
+        <el-card
+          v-for="channel in view.items"
+          :key="channel.channel"
+          class="v2-payment-settings__channel"
+          shadow="never"
         >
-          <template #default="{ row }">
-            <code class="v2-payment-settings__code">{{ (row as CallbackItem).env }}</code>
+          <template #header>
+            <div class="v2-payment-settings__channel-head">
+              <span class="v2-payment-settings__channel-label">{{ channel.label }}</span>
+              <el-tag :type="channel.enabled ? 'success' : 'info'">
+                {{ channel.enabled ? '已启用' : '未启用' }}
+              </el-tag>
+            </div>
           </template>
-        </el-table-column>
-        <el-table-column
-          prop="path"
-          :label="t('admin.v2.paymentSettings.colCallbackPath')"
-          min-width="300"
-        >
-          <template #default="{ row }">
-            <code class="v2-payment-settings__code">{{ (row as CallbackItem).path }}</code>
+
+          <!-- 缺失清单是配置状态的"要办事项"：configured=false 的环境变量名，服务端原样下发 -->
+          <el-alert
+            v-if="channel.missingFields?.length"
+            type="warning"
+            :closable="false"
+            show-icon
+            class="v2-payment-settings__alert"
+            :title="`待补环境变量（${channel.missingFields.length} 项）：${channel.missingFields.join('、')}`"
+            description="填入 docker-v2/.env 后重启服务生效；重启前本页不会变成已配置。"
+          />
+
+          <el-table :data="channel.fields" class="v2-payment-settings__table">
+            <el-table-column label="环境变量" min-width="240">
+              <template #default="{ row }">
+                <code class="v2-payment-settings__code">{{ asField(row).envKey }}</code>
+              </template>
+            </el-table-column>
+            <el-table-column label="说明" min-width="300">
+              <template #default="{ row }">{{ asField(row).label }}</template>
+            </el-table-column>
+            <el-table-column label="配置状态" width="110">
+              <template #default="{ row }">
+                <el-tag :type="asField(row).configured ? 'success' : 'danger'">
+                  {{ asField(row).configured ? '已配置' : '缺失' }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="脱敏值" min-width="140">
+              <template #default="{ row }">
+                <!-- maskedValue 只露尾缀且密钥类恒为 null：null 就如实显示「——」，绝不展示占位假值 -->
+                <span v-if="asField(row).maskedValue" class="v2-payment-settings__masked">{{ asField(row).maskedValue }}</span>
+                <span v-else class="v2-payment-settings__absent">——</span>
+              </template>
+            </el-table-column>
+          </el-table>
+
+          <template v-if="channel.callbacks?.length">
+            <h3 class="v2-payment-settings__section">回调端点（需外网可达）</h3>
+            <el-descriptions :column="1" border>
+              <el-descriptions-item
+                v-for="callback in channel.callbacks"
+                :key="callback.url"
+                :label="callback.label"
+              >
+                <code class="v2-payment-settings__code">{{ callback.url }}</code>
+              </el-descriptions-item>
+            </el-descriptions>
           </template>
-        </el-table-column>
-      </el-table>
 
-      <h3 class="v2-payment-settings__section">{{ t('admin.v2.paymentSettings.stepsTitle') }}</h3>
-      <ol class="v2-payment-settings__steps">
-        <li>{{ t('admin.v2.paymentSettings.step1') }}</li>
-        <li>{{ t('admin.v2.paymentSettings.step2') }}</li>
-        <li>{{ t('admin.v2.paymentSettings.step3') }}</li>
-        <li>{{ t('admin.v2.paymentSettings.step4') }}</li>
-      </ol>
+          <template v-if="channel.merchantRouting?.length">
+            <h3 class="v2-payment-settings__section">商户路由（脱敏）</h3>
+            <el-descriptions :column="2" border>
+              <el-descriptions-item
+                v-for="route in channel.merchantRouting"
+                :key="route.scope"
+                :label="route.scope"
+              >
+                {{ route.valueMasked }}
+              </el-descriptions-item>
+            </el-descriptions>
+          </template>
 
-      <h3 class="v2-payment-settings__section">{{ t('admin.v2.paymentSettings.docsTitle') }}</h3>
-      <ul class="v2-payment-settings__docs">
-        <li><code>docs/operations/V2-RELEASE-CHECKLIST.md</code> — {{ t('admin.v2.paymentSettings.docsRelease') }}</li>
-        <li><code>docs/operations/V2-OPERATIONS.md</code> — {{ t('admin.v2.paymentSettings.docsOps') }}</li>
-      </ul>
+          <h3 class="v2-payment-settings__section">.env 片段</h3>
+          <el-collapse class="v2-payment-settings__collapse">
+            <el-collapse-item title="展开生成可粘贴的 .env 片段（值全部留空）">
+              <pre class="v2-payment-settings__env">{{ envSnippet(channel) }}</pre>
+            </el-collapse-item>
+          </el-collapse>
+          <div class="v2-payment-settings__copy-bar">
+            <el-button @click="copySnippet(channel)">复制 .env 片段</el-button>
+            <span class="v2-payment-settings__copy-note">只复制「变量名 =」骨架，值必须填在服务器环境里</span>
+          </div>
+        </el-card>
+
+        <el-alert
+          type="info"
+          :closable="false"
+          show-icon
+          class="v2-payment-settings__alert"
+          title="回调出口白名单（可选）：PAYMENT_CALLBACK_IP_WHITELIST，留空 = 不启用白名单校验；不在渠道字段清单内，属部署环境可选变量。"
+        />
+
+        <h3 class="v2-payment-settings__section">{{ t('admin.v2.paymentSettings.stepsTitle') }}</h3>
+        <ol class="v2-payment-settings__steps">
+          <li>{{ t('admin.v2.paymentSettings.step1') }}</li>
+          <li>{{ t('admin.v2.paymentSettings.step2') }}</li>
+          <li>{{ t('admin.v2.paymentSettings.step3') }}</li>
+          <li>{{ t('admin.v2.paymentSettings.step4') }}</li>
+        </ol>
+
+        <h3 class="v2-payment-settings__section">{{ t('admin.v2.paymentSettings.docsTitle') }}</h3>
+        <ul class="v2-payment-settings__docs">
+          <li><code>docs/operations/V2-RELEASE-CHECKLIST.md</code> — {{ t('admin.v2.paymentSettings.docsRelease') }}</li>
+          <li><code>docs/operations/V2-OPERATIONS.md</code> — {{ t('admin.v2.paymentSettings.docsOps') }}</li>
+        </ul>
+      </template>
     </el-card>
   </div>
 </template>
 
 <script setup lang="ts">
 /**
- * V2 支付渠道配置（说明页，不是表单）。
+ * V2 支付渠道配置（实时状态页，不是表单）。
  *
  * 为什么没有"保存"按钮：支付密钥是生产凭据，按仓库安全约束只允许从服务器环境变量或
  * 密钥服务注入（docker-v2/.env.example 是唯一模板）；管理后台没有、也不该有把私钥
- * 提交进数据库/浏览器的通道。服务端在未配置时按契约显式失败
+ * 提交进数据库/浏览器的通道。本页消费 GET /api/v2/admin/settings/payment-channels 的只读
+ * 视图（configured/missingFields/maskedValue），服务端在未配置时按契约显式失败
  * （UnconfiguredPaymentGateway / CAPABILITY_NOT_CONFIGURED），不会伪装成功——
- * 本页把该配什么、配在哪、怎么验证讲清楚，宁可少一个按钮也不给一个假按钮。
+ * 页面把"缺哪些变量、填在哪、怎么验证"讲清楚，宁可少一个按钮也不给一个假按钮。
  */
+import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { ElMessage } from 'element-plus'
+import { getPaymentChannelSettings, type PaymentChannelsView } from '../../api/admin'
+import { describeLoadFailure } from '../shared/errors'
+
+type ChannelSettings = PaymentChannelsView['items'][number]
+type ChannelField = ChannelSettings['fields'][number]
+
+type Phase = 'loading' | 'error' | 'success'
 
 const { t } = useI18n()
 
-/** 缺译回退：键没有对应译文（t 返回键名本身）时退回中文 fallback，绝不把键名裸奔到界面。 */
-function tr(tFn: (k: string) => string, key: string, fallback: string): string {
-  const label = tFn(`admin.v2.paymentSettings.${key}`)
-  return label === `admin.v2.paymentSettings.${key}` ? fallback : label
-}
+const phase = ref<Phase>('loading')
+const errorText = ref('')
+const view = ref<PaymentChannelsView | null>(null)
 
-interface EnvItem {
-  name: string
-  desc: string
-}
-
-interface CallbackItem {
-  env: string
-  path: string
+/** el-table 的插槽作用域把行标成 DefaultRow（Element Plus 不泛型化插槽），在这一处收窄。 */
+function asField(row: unknown): ChannelField {
+  return row as ChannelField
 }
 
 /**
- * 变量名照 docker-v2/.env.example 原文；描述走 envDesc_* i18n 键，
- * 缺译时回退中文（与侧边栏菜单同一套回退口径）。
+ * 生成可直接粘贴的 .env 片段：每个变量一行 `KEY=`，值刻意留空，注释行取服务端下发的说明。
+ * 只生成骨架，绝不回显任何已配置的值（maskedValue 也不进片段——那半截尾缀不是密钥，但没理由离开页面）。
  */
-const ENV_ITEMS: EnvItem[] = [
-  { name: 'WECHAT_APP_ID', desc: tr(t, 'envDesc_WECHAT_APP_ID', '微信 AppID（小程序/公众号主体）') },
-  { name: 'WECHAT_APP_SECRET', desc: tr(t, 'envDesc_WECHAT_APP_SECRET', '微信 AppSecret（登录会话用）') },
-  { name: 'WECHAT_MCH_ID', desc: tr(t, 'envDesc_WECHAT_MCH_ID', '微信支付商户号') },
-  { name: 'WECHAT_API_V3_KEY', desc: tr(t, 'envDesc_WECHAT_API_V3_KEY', '微信支付 APIv3 密钥（32 字节）') },
-  { name: 'WECHAT_MCH_SERIAL_NO', desc: tr(t, 'envDesc_WECHAT_MCH_SERIAL_NO', '商户 API 证书序列号') },
-  { name: 'WECHAT_CERT_PATH', desc: tr(t, 'envDesc_WECHAT_CERT_PATH', '微信平台证书路径（容器内挂载路径，如 /run/secrets/wechat_cert.pem）') },
-  { name: 'WECHAT_PRIVATE_KEY_PATH', desc: tr(t, 'envDesc_WECHAT_PRIVATE_KEY_PATH', '商户 API 私钥路径（容器内挂载路径，如 /run/secrets/wechat_key.pem）') },
-  { name: 'TIANQUE_MERCHANT_KEY', desc: tr(t, 'envDesc_TIANQUE_MERCHANT_KEY', '天阙备用渠道商户密钥') },
-  { name: 'PAYMENT_CALLBACK_IP_WHITELIST', desc: tr(t, 'envDesc_WHITELIST', '回调出口白名单（可选；留空 = 不启用白名单校验）') },
-]
+function envSnippet(channel: ChannelSettings): string {
+  return channel.fields
+    .map((field) => `# ${field.label}\n${field.envKey}=`)
+    .join('\n\n')
+}
 
-const CALLBACK_ITEMS: CallbackItem[] = [
-  { env: 'PAYMENT_CALLBACK_URL', path: '/api/v2/callbacks/wechat/pay' },
-  { env: 'PAYMENT_CALLBACK_REFUND_URL', path: '/api/v2/callbacks/wechat/refund' },
-  { env: 'PAYMENT_CALLBACK_TRANSFER_URL', path: '/api/v2/callbacks/wechat/transfer' },
-]
+/** 复制走浏览器剪贴板，值留空；粘贴目标在提示里钉死为部署环境，不引导回浏览器。 */
+async function copySnippet(channel: ChannelSettings): Promise<void> {
+  const text = envSnippet(channel)
+  if (!navigator.clipboard) {
+    ElMessage.error('当前浏览器不可用剪贴板，请手动展开片段复制')
+    return
+  }
+  try {
+    await navigator.clipboard.writeText(text)
+    ElMessage.success(`已复制「${channel.label}」的 .env 片段（值留空，请填入部署环境 docker-v2/.env 后重启服务）`)
+  } catch {
+    ElMessage.error('复制失败：请手动展开片段复制')
+  }
+}
 
-defineExpose({ ENV_ITEMS, CALLBACK_ITEMS })
+async function reload(): Promise<void> {
+  phase.value = 'loading'
+  errorText.value = ''
+  try {
+    view.value = await getPaymentChannelSettings()
+    phase.value = 'success'
+  } catch (cause) {
+    view.value = null
+    errorText.value = describeLoadFailure(cause)
+    phase.value = 'error'
+  }
+}
+
+defineExpose({ phase, errorText, view, reload, envSnippet, copySnippet })
+
+onMounted(() => {
+  void reload()
+})
 </script>
 
 <style scoped>
+.v2-payment-settings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--feige-space-6);
+}
+
 .v2-payment-settings__title {
   font-weight: 600;
 }
 
 .v2-payment-settings__alert {
   margin-bottom: 12px;
+}
+
+.v2-payment-settings__phase {
+  padding: 48px 0;
+  text-align: center;
+  color: var(--feige-text-secondary, #646a73);
+}
+
+.v2-payment-settings__phase--error {
+  color: var(--el-color-danger, #d03050);
+}
+
+.v2-payment-settings__channel {
+  margin-bottom: 16px;
+}
+
+.v2-payment-settings__channel-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.v2-payment-settings__channel-label {
+  font-weight: 600;
 }
 
 .v2-payment-settings__section {
@@ -167,6 +277,42 @@ defineExpose({ ENV_ITEMS, CALLBACK_ITEMS })
   border-radius: 4px;
   padding: 2px 6px;
   word-break: break-all;
+}
+
+.v2-payment-settings__masked {
+  font-family: var(--el-font-family-mono, 'SFMono-Regular', Consolas, monospace);
+  font-size: 12px;
+}
+
+.v2-payment-settings__absent {
+  color: var(--feige-text-secondary, #a8abb2);
+}
+
+.v2-payment-settings__collapse {
+  margin-bottom: 12px;
+}
+
+.v2-payment-settings__env {
+  margin: 0;
+  padding: 12px;
+  font-family: var(--el-font-family-mono, 'SFMono-Regular', Consolas, monospace);
+  font-size: 12px;
+  line-height: 1.7;
+  background: var(--feige-primary-5, rgba(79, 70, 229, 0.05));
+  border-radius: 6px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.v2-payment-settings__copy-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.v2-payment-settings__copy-note {
+  font-size: 12px;
+  color: var(--feige-text-secondary);
 }
 
 .v2-payment-settings__steps {

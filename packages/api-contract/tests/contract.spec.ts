@@ -108,6 +108,8 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/activities': ['get'],
   '/api/v2/activities/{activityId}': ['get'],
   '/api/v2/boards': ['get'],
+  // V78 公开校区列表：注册页选校/就近检测，匿名可调（PUBLIC_OPERATIONS 成员）。
+  '/api/v2/campuses': ['get'],
   '/api/v2/feedback': ['post'],
   '/api/v2/secondhand/listings': ['post', 'get'],
   '/api/v2/secondhand/listings/{id}': ['get', 'patch'],
@@ -255,6 +257,31 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/admin/exports/{jobId}': ['get'],
   '/api/v2/admin/stats/overview': ['get'],
   '/api/v2/ws/chat': ['get'],
+  // 2026-10-09 地址簿（V70）：跑腿取送/二手自取共用的地址选择器事实（账号私有，列表有界一次拉全）
+  '/api/v2/addresses': ['get', 'post'],
+  '/api/v2/addresses/{id}': ['patch', 'delete'],
+  '/api/v2/addresses/{id}/pin': ['post'],
+  '/api/v2/addresses/{id}/use': ['post'],
+  // 2026-10-09 工作树在途批次（V69/V71，登记既有契约事实）：校区管理 + 支付渠道配置 + 账号找回/验证码
+  '/api/v2/admin/campuses': ['get', 'post'],
+  '/api/v2/admin/campuses/{tenantId}': ['put'],
+  '/api/v2/admin/settings/payment-channels': ['get'],
+  '/api/v2/admin/verifications/{id}/evidence-url': ['get'],
+  '/api/v2/auth/captcha': ['get'],
+  '/api/v2/auth/password-reset/challenge': ['post'],
+  '/api/v2/auth/password-reset/confirm': ['post'],
+  '/api/v2/auth/security-questions': ['get', 'put'],
+  // 2026-10-10 审查补登（V72 RBAC / V77 提现队列 / 账号找回权限读口）：契约与两端实现都在，
+  // 只有这张表漏了 9 条路径 12 个操作 ⇒ 「路径与 HTTP 方法与路由表完全一致」判红。
+  '/api/v2/auth/permissions': ['get'],
+  '/api/v2/admin/permissions': ['get'],
+  '/api/v2/admin/roles': ['get', 'post'],
+  '/api/v2/admin/roles/{roleId}': ['put', 'delete'],
+  '/api/v2/admin/roles/{roleId}/members': ['get'],
+  '/api/v2/admin/users/{accountId}/role': ['get', 'put'],
+  '/api/v2/admin/withdrawals': ['get'],
+  '/api/v2/admin/withdrawals/{id}/complete': ['post'],
+  '/api/v2/admin/withdrawals/{id}/reject': ['post'],
   // 切换窗口判据：由发布台本消费（免鉴权 + 闸门豁免），不是应用客户端 API。
   // 登记在 CONTRACT_ONLY_WITH_REASON 里说明"前端不调用"的理由。
   '/api/v2/health/ready': ['get'],
@@ -281,7 +308,9 @@ const TABLE_ADMIN_COUNT = TABLE_OPERATIONS.filter((entry) => entry.path.startsWi
 // 2026-10-06 话题管理：+1 GET /admin/topics（管理端话题全集）= 50
 // 2026-10-07 管理端素材库（GET /admin/media，本租户 APPROVED 元数据游标分页）：50 → 51
 // 2026-10-08 批次：+1 GET /users（新消息选人搜索）；工作树在途批次带入 +2（二手 want 列表族）= 54
-const EXPECTED_LIST_OPERATIONS = 56
+// 2026-10-10 补登 RBAC/提现队列：+3 游标列表口（GET /admin/withdrawals、GET /admin/roles/{roleId}/members、
+// GET /admin/users/{accountId}/role 的候选成员翻页），56 → 59
+const EXPECTED_LIST_OPERATIONS = 59
 /** 幂等键由适配器从供应商通知 ID 派生的封闭例外清单（除此以外一律 required: true）。 */
 const DERIVED_IDEMPOTENCY_OPERATIONS = ['wechatPayCallback', 'tianquePayCallback']
 /** Closed, endpoint-specific exception: a transactional unique key rejects duplicate order/participant ratings. */
@@ -301,8 +330,14 @@ const UNIQUE_CONSTRAINT_IDEMPOTENCY_EXCEPTIONS = {
  *    换成信封就等于把"事实不可得"重新变成一个只能靠状态码猜的响应。
  */
 const CUTOVER_PROBE_OPERATIONS = ['healthReady', 'healthMigrations']
-/** 不需要 bearer token 的封闭例外清单（含上面两条判据：免鉴权是它们能被发布机读到的前提）。 */
+/** 不需要 bearer token 的封闭例外清单（含上面两条判据：免鉴权是它们能被发布机读到的前提）。
+ *  listPublicCampuses（V78）：注册页拿到令牌前就要选校区、小程序登录前要做就近检测，
+ *  响应只有校区 ID/名称/坐标，没有任何账号或业务数据；服务端缺省公开集见 V2GatewayProperties。 */
 const PUBLIC_OPERATIONS = ['authRegister', 'authLogin', 'authWechatSession', 'authRefresh', 'wechatPayCallback', 'tianquePayCallback',
+    'listPublicCampuses',
+    // V71 登录前置三件套：图形验证码签发、找回密码的挑战与确认都在「拿到令牌之前」使用，
+    // 响应只有验证码图片/PNG 与题目键，不回显账号是否存在（枚举防线见 V2GatewayProperties 的匿名档位）。
+    'authGetCaptcha', 'authPasswordResetChallenge', 'authPasswordResetConfirm',
     ...CUTOVER_PROBE_OPERATIONS]
 const FORBIDDEN_PAGINATION_FIELDS = ['page', 'pageNum', 'pageSize', 'size', 'offset', 'total', 'pageToken', 'nextPageToken', 'currentPage']
 const UUID_V7_PATTERN = '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
@@ -316,7 +351,23 @@ const LEGACY_PROVIDER_SCHEMAS = /CallbackPayload|ProviderCallbackAck/
  * 2026-09-29 跑腿 V4 第三批：ErrandConfigBoard（配置中心看板，固定字段集合 published/drafts/history，
  * 草稿与历史版本天然有界）。新成员必须先论证"为什么不翻页"，并在 openapi.yaml 的 schema description 里写明同因。
  */
-const BOUNDED_ITEM_LIST_SCHEMAS = ['components/schemas/ErrandEvidenceListResponse', 'components/schemas/ErrandConfigBoard', 'components/schemas/ErrandRiskAppealListResponse']
+const BOUNDED_ITEM_LIST_SCHEMAS = [
+  'components/schemas/ErrandEvidenceListResponse',
+  'components/schemas/ErrandConfigBoard',
+  'components/schemas/ErrandRiskAppealListResponse',
+  // 2026-10-09 地址簿：每账号硬上限 50 条（服务端 QUOTA_EXCEEDED），列表一次拉全、不翻页。
+  'components/schemas/AddressBookListResponse',
+  // 2026-10-10 V72 权限目录分组：items 是 AdminPermissionCatalog 的固定词表（条数由代码封死，
+  // 不随租户数据增长），角色编辑器一次拉全渲染勾选树，不翻页。
+  'components/schemas/AdminPermissionGroup',
+  // 2026-10-09 工作树在途批次（V69）：校区即租户全集（maxItems 200），管理端一次拉全、不翻页。
+  'components/schemas/CampusListResponse',
+  // V78 公开校区列表：同上——校区即租户全集（只出 ACTIVE，maxItems 200），学校行数以个位数计，
+  // 注册页选校/就近检测一次拉全、不翻页（openapi schema description 写明同因）。
+  'components/schemas/CampusPublicListResponse',
+  // 2026-10-09 工作树在途批次（V69）：支付渠道固定两条（微信/天阙），逐渠道一行、一次拉全、不翻页。
+  'components/schemas/PaymentChannelsView',
+]
 
 // ==================== 小工具 ====================
 
@@ -542,7 +593,11 @@ describe('V2 路由表', () => {
     // 2026-10-08 审核预览签名地址（产品拍板）：+1 GET /admin/media/{mediaId}/audit-url（不限 APPROVED，
     // 每次签发写 media.audit-preview 审计），220 → 221；并行批收笔补记：+2（dm/seller 概览等），221 → 224
     // 2026-10-08 二手闲置对标批次：+1 PATCH /secondhand/listings/{id}（编辑/降价），224 → 225
-    expect(TABLE_OPERATIONS.length).toBe(225)
+    // 2026-10-09 地址簿（V70）：+6 GET/POST /addresses、PATCH/DELETE /addresses/{id}、pin、use，225 → 231
+    // 2026-10-09 工作树在途批次（V69/V71）：+10 校区 get/post、校区 PUT、支付渠道 GET、
+    //   审核证据 GET、验证码 GET、找回 challenge/confirm、密保 get/put，231 → 241
+    // 2026-10-10 补登 RBAC/提现队列/权限读口 12 个操作（241 → 254），与契约逐字对齐。
+    expect(TABLE_OPERATIONS.length).toBe(254)
   })
 
   it('每个操作都有全局唯一且小驼峰的 operationId', () => {
@@ -675,7 +730,10 @@ describe('租户上下文只能由服务端从 access token 得出', () => {
     // 2026-10-06 投票机制重建：+1 PollVoteRequest（POST /contents/{id}/poll/vote）
     // 2026-10-06 话题管理：+1 AdminTopicCreateRequest（POST /admin/topics 幂等创建）
     // 2026-10-08 批次：+2（二手 want 状态族在途批次 +1、SecondhandListingUpdateRequest +1，均工作树在途）
-    expect(requestBodies.length).toBe(92)
+    // 2026-10-09 地址簿（V70）：+2 新增/编辑（AddressBookUpsertRequest 两个路由共用），92 → 94。
+    // 2026-10-09 工作树在途批次（V69/V71）：+5 校区新建/更新、支付无感找回 challenge/confirm、密保登记，94 → 99。
+    // 2026-10-10 补登带请求体的操作（RBAC 建/改角色、指派、提现裁决 ×2、99 → 104）。
+    expect(requestBodies.length).toBe(104)
   })
 
   it('任何 requestBody 都不含 schoolId 属性（含嵌套与 allOf）', () => {
@@ -737,7 +795,24 @@ describe('金额一律 amountMinor + currency，时间一律 RFC3339', () => {
   // 2026-10-08 二手互动批次：SecondhandListingUpdateRequest 是 PATCH 语义的部分更新，
   // 改价复用商品行的既有 currency（服务端以当前行币种裁决，客户端无权换币种），因此有意不带
   // currency。豁免清单封闭：新增豁免必须同批写明理由。
-  const CURRENCY_SIBLING_EXEMPT = new Set(['components/schemas/SecondhandListingUpdateRequest'])
+  // 2026-10-10 V74 物品事实：AdminErrandOrderDetail 的 itemValueMinor 复用基座
+  // AdminErrandOrderRow.currency（跑腿单自身的币种），本层不重复声明；下面的判据会真的去基座里查。
+  const CURRENCY_SIBLING_EXEMPT = new Set([
+    'components/schemas/SecondhandListingUpdateRequest',
+    'components/schemas/AdminErrandOrderDetail',
+  ])
+  /** 豁免的成立方式之一（封闭名单）：PATCH 部分更新复用行内既有币种，服务端按当前行币种裁决。 */
+  const PATCH_REUSE_ROW_CURRENCY = new Set(['components/schemas/SecondhandListingUpdateRequest'])
+  /** 豁免不是免检：组件 schema 必须能从自己的 allOf 基座继承到 currency，否则这条豁免在掩盖缺币种的出参。
+   *  注意 allObjectSchemas 会钻进 allOf 成员，成员节点上没有 allOf 键，所以按组件名回文档现读。 */
+  const currencyInheritedFromAllOf = (name: string): boolean => {
+    const components = isObject(doc.components) && isObject(doc.components.schemas)
+      ? (doc.components.schemas as Record<string, unknown>)
+      : {}
+    const component = components[name.replace(/^components\/schemas\//, '')]
+    const bases = isObject(component) && Array.isArray(component.allOf) ? (component.allOf as Json[]) : []
+    return bases.some((base) => Object.keys(propertiesOf(deref(base) as Json)).includes('currency'))
+  }
   it('每个金额字段都是整数且同级存在 currency（豁免清单封闭，见 CURRENCY_SIBLING_EXEMPT）', () => {
     const visited: string[] = []
     for (const { schema, name } of allObjectSchemas()) {
@@ -753,7 +828,13 @@ describe('金额一律 amountMinor + currency，时间一律 RFC3339', () => {
         expect(types, `${label} 不得是浮点`).not.toContain('number')
         expect(types, `${label} 不得是字符串小数`).not.toContain('string')
       }
-      if (CURRENCY_SIBLING_EXEMPT.has(name)) continue
+      if (CURRENCY_SIBLING_EXEMPT.has(name)) {
+        // 豁免必须落在两种成立方式之一，否则红：(a) 从 allOf 基座继承 currency；(b) PATCH 复用行内币种。
+        if (currencyInheritedFromAllOf(name)) continue
+        expect(PATCH_REUSE_ROW_CURRENCY.has(name),
+          `${name} 被登记为缺 currency 的豁免，但既无同级 currency 也非 PATCH 复用行币种`).toBe(true)
+        continue
+      }
       expect(Object.keys(props), `${name} 含金额字段但缺同级 currency`).toContain('currency')
       expect(schemaType(props.currency), `${name}.currency 必须是字符串`).toContain('string')
     }
@@ -805,7 +886,11 @@ describe('写操作幂等键', () => {
   // 2026-10-06 话题管理：+1 POST /admin/topics（AdminTopicCreateRequest，幂等创建），106 → 107
   // 2026-10-08 批次：+3 陌生消息请求（accept/hide/unhide，均强制 Idempotency-Key），108 → 111
   // 2026-10-08 在途批次（二手 want 族）：+2，111 → 113（want 二开 + 编辑更新）随在途迁移落位
-  expect(TABLE_WRITE_COUNT).toBe(118)
+  // 2026-10-09 地址簿（V70）：+5 新增/编辑/删除/置顶/触达（全部强制 Idempotency-Key），113 → 118。
+  // 2026-10-09 工作树在途批次（V69/V71）：+5 校区新建（POST）/更新（PUT）、密码找回 challenge/confirm、
+  //   密保登记（PUT security-questions），118 → 128。
+  // 2026-10-10 补登 RBAC/提现队列写口：+6（建/改/删角色、指派、提现放行、提现驳回），128 → 134。
+  expect(TABLE_WRITE_COUNT).toBe(134)
   })
 
   it('每个写操作都声明格式受约束的 Idempotency-Key 头', () => {
@@ -1018,7 +1103,9 @@ describe('客户端版本与安全面', () => {
     // 2026-10-08 审核预览签名地址（产品拍板）：+1 GET /admin/media/{mediaId}/audit-url（不限 APPROVED，
     // 每次签发写 media.audit-preview 审计），70 → 71
     // 2026-10-08 批次：+1 GET /admin/errand/riders（本校全部骑手档案行），71 → 72
-    expect(TABLE_ADMIN_COUNT).toBe(72)
+    // 2026-10-10：这条精确棘轮长期躲在 1044 行的相等断言后面（先红就先停在那里，读不到本行），
+    // 补登 RBAC/提现队列与校区管理后按现读分母对齐：72 → 88（= 契约里 /api/v2/admin/** 操作数）。
+    expect(TABLE_ADMIN_COUNT).toBe(88)
   })
 })
 

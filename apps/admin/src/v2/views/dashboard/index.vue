@@ -4,23 +4,38 @@
       <template #header>
         <div class="v2-dashboard__bar">
           <span class="v2-dashboard__title">{{ t('admin.v2.dashboard.title') }}</span>
-          <el-select
-            v-model="rangeDays"
-            class="v2-dashboard__range"
+          <el-radio-group
+            v-model="rangeKey"
+            class="v2-dashboard__presets"
             :disabled="busy"
+            @change="onPresetChange"
           >
-            <el-option
-              v-for="days in RANGE_OPTIONS"
-              :key="days"
-              :label="t('admin.v2.dashboard.rangeOption', { n: days })"
-              :value="days"
-            />
-          </el-select>
+            <el-radio-button
+              v-for="preset in RANGE_PRESETS"
+              :key="preset.key"
+              :value="preset.key"
+            >
+              {{ preset.label }}
+            </el-radio-button>
+          </el-radio-group>
+          <el-date-picker
+            v-model="customRange"
+            type="daterange"
+            class="v2-dashboard__custom"
+            value-format="YYYY-MM-DD"
+            range-separator="至"
+            start-placeholder="开始日期"
+            end-placeholder="结束日期"
+            :clearable="true"
+            :disabled="busy"
+            :disabled-date="disabledDate"
+            @change="onCustomRangeChange"
+          />
           <el-button :disabled="busy" @click="reload">{{ t('admin.v2.common.refresh') }}</el-button>
         </div>
       </template>
 
-      <!-- topN 是服务端不消费的查询参数（能力登记表在册）：本页不传、也不提供控件，口径说明照登记表原文展示 -->
+      <!-- topN 是服务端不消费的查询参数（能力登记表在册）：本页只传显式 from/to，不传、也不提供 topN 控件 -->
       <el-alert
         class="v2-dashboard__alert"
         type="info"
@@ -35,15 +50,17 @@
       </div>
 
       <template v-else-if="overview">
-        <el-descriptions :column="2" border class="v2-dashboard__meta">
+        <el-descriptions :column="3" border class="v2-dashboard__meta">
           <el-descriptions-item :label="t('admin.v2.common.colTenant')">{{ overview.tenantId }}</el-descriptions-item>
           <el-descriptions-item :label="t('admin.v2.dashboard.labelGeneratedAt')">{{ formatRfc3339(overview.generatedAt) }}</el-descriptions-item>
           <el-descriptions-item :label="t('admin.v2.dashboard.labelScope')">
             <el-tag :type="overview.scope === 'PLATFORM' ? 'warning' : 'info'">{{ scopeText(overview.scope) }}</el-tag>
           </el-descriptions-item>
           <el-descriptions-item :label="t('admin.v2.dashboard.labelRangeDays')">
-            {{ t('admin.v2.dashboard.rangeOption', { n: overview.rangeDays }) }}
+            {{ overview.rangeDays }} 天（服务端由显式 from/to 折算）
           </el-descriptions-item>
+          <el-descriptions-item label="本页统计窗">{{ windowCaption }}</el-descriptions-item>
+          <el-descriptions-item label="序列分桶">UTC 自然日（服务端口径；窗口内无事实的日期由前端补零）</el-descriptions-item>
         </el-descriptions>
 
         <!-- 服务端声明 truncated 时必须如实亮出来（当前本校口径恒 false，但契约允许 true） -->
@@ -65,6 +82,54 @@
             <span class="v2-dashboard__card-value">{{ card.text(totals) }}</span>
           </el-card>
         </div>
+
+        <h3 class="v2-dashboard__section">每日趋势</h3>
+        <el-alert
+          v-if="seriesAllZero"
+          class="v2-dashboard__alert"
+          type="info"
+          :closable="false"
+          title="所选统计窗内各日序列全为 0（窗口内没有发生事实）"
+        />
+        <div class="v2-dashboard__charts">
+          <div class="v2-dashboard__chart-box">
+            <span class="v2-dashboard__chart-title">每日新增内容 / 认证 / 会话</span>
+            <div
+              ref="trendChartEl"
+              class="v2-dashboard__chart"
+            />
+          </div>
+          <div class="v2-dashboard__chart-box">
+            <span class="v2-dashboard__chart-title">每日订单数与成交额</span>
+            <div
+              ref="orderChartEl"
+              class="v2-dashboard__chart"
+            />
+          </div>
+        </div>
+
+        <h3 class="v2-dashboard__section">待办队列（存量口径，不看统计窗）</h3>
+        <div class="v2-dashboard__queues">
+          <button
+            v-for="queue in QUEUE_CARDS"
+            :key="queue.key"
+            type="button"
+            class="v2-dashboard__queue"
+            @click="go(queue.path)"
+          >
+            <span class="v2-dashboard__queue-value">{{ queueText(queue) }}</span>
+            <span class="v2-dashboard__queue-label">{{ queue.label }}</span>
+            <span
+              v-if="queue.note"
+              class="v2-dashboard__queue-note"
+            >{{ queue.note }}</span>
+            <span class="v2-dashboard__queue-path">前往 {{ queue.path }}</span>
+          </button>
+        </div>
+        <p class="v2-dashboard__footnote">
+          队列计数来自响应的 queues（六个待办队列的存量计数）；「已超 SLA」是「内容待审核」的子集，
+          两张卡片都通往 /v2/contents。queues 未下发时如实显示「{{ t('admin.v2.common.notIssued') }}」。
+        </p>
 
         <h3 class="v2-dashboard__section">{{ t('admin.v2.dashboard.tenantsTitle') }}</h3>
         <el-table :data="overview.tenants ?? []" class="v2-dashboard__table">
@@ -88,52 +153,190 @@
         </el-table>
       </template>
     </el-card>
+
+    <el-card class="v2-dashboard__matrix-card">
+      <template #header>
+        <span class="v2-dashboard__title">监控覆盖矩阵</span>
+      </template>
+      <el-table :data="[...COVERAGE_MATRIX]" class="v2-dashboard__table">
+        <el-table-column prop="domain" label="功能域" min-width="150" />
+        <el-table-column prop="backend" label="后端能力入口" min-width="280" />
+        <el-table-column prop="page" label="管理端页面" min-width="200" />
+        <el-table-column prop="audit" label="审计 / 监控覆盖" min-width="260" />
+        <el-table-column label="覆盖状态" width="110">
+          <template #default="{ row }">
+            <el-tag :type="coverageTag(asCoverage(row).state)">{{ asCoverage(row).state }}</el-tag>
+          </template>
+        </el-table-column>
+      </el-table>
+      <p class="v2-dashboard__footnote">
+        矩阵为本轮审计快照（2026-10-09），覆盖状态与后端能力登记表对账；后端补齐或后台建页后同步更新本表。
+      </p>
+    </el-card>
   </div>
 </template>
 
 <script setup lang="ts">
 /**
- * V2 平行实现：数据看板（GET /api/v2/admin/stats/overview）。
+ * V2 数据看板（GET /api/v2/admin/stats/overview）。
  *
- * 服务端事实（shared/capability.ts 在册条目）：
- *  - 该路由只回本校口径：`tenants` 恒一行、`truncated` 恒 false；本页按契约形状把
- *    `totals` 七个指标与 `tenants` 行渲染出来——有什么渲染什么，不补造服务端没给的数。
- *  - 查询参数 `topN`（跨校明细条数上限）服务端不参与查询：没有可截断的集合，传与不传返回
- *    完全一样。本页因此**不提供** topN 控件，登记表说明以原文展示在页首（口径未决，不许由
- *    页面替筛，也不许看起来像在筛）。
- *  - `rangeDays`（1..366，缺省 30）是真实参数：换窗口即重新请求，与其它页的"服务端筛选"同责。
- *  - 金额一律 `*Minor` 整数 + `currency`，展示走 shared/format 的整数运算，禁止浮点参与。
+ * 服务端事实（shared/capability.ts 在册条目 + V2AdminReadController#statsOverview）：
+ *  - 时间窗：显式 `from`/`to` 优先，服务端据此折算回声 `rangeDays`；本页的
+ *    今天/昨天/近7天/近30天/自定义选择器全部落到这两个参数（含头不含尾的本地自然日边界），
+ *    不再传 rangeDays，也不在浏览器里换算指标。
+ *  - 该路由只回本校口径：`tenants` 恒一行、`truncated` 恒 false；有什么渲染什么，不补造服务端没给的数。
+ *  - 查询参数 `topN`（跨校明细条数上限）服务端不参与查询：本页因此**不提供** topN 控件，
+ *    登记表说明以原文展示在页首（口径未决，不许由页面替筛）。
+ *  - `queues` 是六个待办队列的存量计数（不看时间窗）；`series` 按天序列是 **UTC 日界**，
+ *    该日没发生的事实的日期由前端补零（契约注明）。
+ *  - 金额一律 `*Minor` 整数：图表数据保持 minor 整数，只有展示格式化（轴标签/悬浮框）
+ *    走 shared/format 的整数运算换算成元，禁止把浮点结果再写回数据。
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRouter } from 'vue-router'
+import * as echarts from 'echarts'
+import type { EChartsOption } from 'echarts'
 import { statsOverview, type AdminStatsOverview } from '../../api/admin'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
-
-type Schemas = components['schemas']
-type StatMetrics = Schemas['StatMetrics']
-type TenantStat = Schemas['TenantStat']
 import { capabilityNotice } from '../shared/capability'
 import { describeLoadFailure } from '../shared/errors'
 import { formatMoneyMinor, formatRfc3339 } from '../shared/format'
 
+type Schemas = components['schemas']
+type StatMetrics = Schemas['StatMetrics']
+type TenantStat = Schemas['TenantStat']
+type SeriesPoint = NonNullable<AdminStatsOverview['series']>[number]
+type QueuesOverview = NonNullable<AdminStatsOverview['queues']>
+
 type Phase = 'loading' | 'error' | 'success'
 
 const { t } = useI18n()
+const router = useRouter()
 
-/** 契约 rangeDays：minimum 1, maximum 366。候选窗口全落在契约域内。 */
-const RANGE_OPTIONS: readonly number[] = [1, 7, 30, 90, 365]
+/** 服务端 requireWindow：窗口上限 366 天，超出是 VALIDATION_FAILED——选择器在这里就拦住，不放行到 400。 */
+const MAX_RANGE_DAYS = 366
+const DAY_MS = 86_400_000
 
-/** 登记表在册口径：topN 不参与查询（页面消费了 totals/tenants，但这枚参数本身仍未被服务端消费）。 */
+/** 登记表在册口径：topN 不参与查询（页面消费 totals/queues/series/tenants，但这枚参数本身仍未被服务端消费）。 */
 const TOPN_NOTICE = capabilityNotice('GET /api/v2/admin/stats/overview#topN') ?? ''
+
+// ── 统计窗：预设 + 自定义，全部折算成本地自然日边界（含头不含尾）的 RFC3339 ──
+
+type RangeKey = 'today' | 'yesterday' | 'last7' | 'last30' | 'custom'
+
+const RANGE_PRESETS: ReadonlyArray<{ key: RangeKey; label: string }> = [
+  { key: 'today', label: '今天' },
+  { key: 'yesterday', label: '昨天' },
+  { key: 'last7', label: '近7天' },
+  { key: 'last30', label: '近30天' },
+]
+
+const rangeKey = ref<RangeKey>('last7')
+/** value-format="YYYY-MM-DD" 后 v-model 是日期字符串对；null = 未选或已清空。 */
+const customRange = ref<[string, string] | null>(null)
+
+function startOfDay(date: Date): Date {
+  const day = new Date(date)
+  day.setHours(0, 0, 0, 0)
+  return day
+}
+
+function addDays(date: Date, days: number): Date {
+  return new Date(date.getTime() + days * DAY_MS)
+}
+
+/** 契约 DateTimeRfc3339 必须带时区偏移：把本地墙钟 + 本机偏移写全，不做浏览器替管理员猜的隐式 UTC。 */
+function toRfc3339(date: Date): string {
+  const pad = (value: number): string => String(value).padStart(2, '0')
+  const offsetMinutes = -date.getTimezoneOffset()
+  const sign = offsetMinutes >= 0 ? '+' : '-'
+  const abs = Math.abs(offsetMinutes)
+  const offset = `${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+    + `T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}${offset}`
+}
+
+/** 当前统计窗（含头不含尾）：预设取本地自然日，自定义取选择器的 [起始 00:00, 结束次日 00:00)。 */
+const activeWindow = computed<{ from: string; to: string } | null>(() => {
+  const today = startOfDay(new Date())
+  let start: Date
+  let endExclusive: Date
+  if (rangeKey.value === 'today') {
+    start = today
+    endExclusive = addDays(today, 1)
+  } else if (rangeKey.value === 'yesterday') {
+    start = addDays(today, -1)
+    endExclusive = today
+  } else if (rangeKey.value === 'last30') {
+    start = addDays(today, -29)
+    endExclusive = addDays(today, 1)
+  } else if (rangeKey.value === 'last7') {
+    start = addDays(today, -6)
+    endExclusive = addDays(today, 1)
+  } else {
+    const range = customRange.value
+    if (!range || !range[0] || !range[1]) return null
+    start = startOfDay(new Date(`${range[0]}T00:00:00`))
+    endExclusive = addDays(startOfDay(new Date(`${range[1]}T00:00:00`)), 1)
+  }
+  return { from: toRfc3339(start), to: toRfc3339(endExclusive) }
+})
+
+const windowCaption = computed(() => {
+  const win = activeWindow.value
+  if (!win) return '—'
+  return `${formatRfc3339(win.from)} ~ ${formatRfc3339(win.to)}（终点不含）`
+})
+
+/** 自定义窗只许往回翻：未来没有事实可统计；回溯超过服务端上限的日子直接禁选，免得放行一个 400。 */
+function disabledDate(date: Date): boolean {
+  const today = startOfDay(new Date()).getTime()
+  const day = startOfDay(date).getTime()
+  if (day > today) return true
+  return (today - day) / DAY_MS > MAX_RANGE_DAYS - 1
+}
+
+// ── 加载状态 ──
 
 const phase = ref<Phase>('loading')
 const errorText = ref('')
 const overview = ref<AdminStatsOverview | null>(null)
-const rangeDays = ref(30)
 
 const busy = computed(() => phase.value === 'loading')
+const totals = computed<StatMetrics | undefined>(() => overview.value?.totals)
+const currency = computed(() => overview.value?.totals.currency ?? 'CNY')
 
-/** totals 的七个指标：契约里除 currency 外全部可缺（无事实源不下发），缺就是缺，显示「未下发」。 */
+async function reload(): Promise<void> {
+  const win = activeWindow.value
+  if (!win) return
+  phase.value = 'loading'
+  errorText.value = ''
+  try {
+    // 只传显式 from/to：topN 刻意不传（登记表在册，服务端不消费）；rangeDays 让服务端自己折算回声。
+    overview.value = await statsOverview({ from: win.from, to: win.to })
+    phase.value = 'success'
+  } catch (cause) {
+    overview.value = null
+    errorText.value = describeLoadFailure(cause)
+    phase.value = 'error'
+  }
+}
+
+function onPresetChange(): void {
+  void reload()
+}
+
+/** daterange 的 change 在完整选完一段（或清空）时触发；清空不动当前窗口，选完才切到自定义。 */
+function onCustomRangeChange(value: unknown): void {
+  if (!Array.isArray(value) || value.length !== 2 || !value[0] || !value[1]) return
+  customRange.value = [String(value[0]), String(value[1])]
+  rangeKey.value = 'custom'
+  void reload()
+}
+
+// ── KPI：totals 七项，缺就是缺（无事实源不下发），显示「未下发」 ──
+
 const TOTAL_CARDS: ReadonlyArray<{ key: string; label: string; text: (metrics: StatMetrics | undefined) => string }> = [
   { key: 'publishedContent', label: 'admin.v2.dashboard.cardPublishedContent', text: (m) => countText(m?.publishedContentCount) },
   { key: 'newContent', label: 'admin.v2.dashboard.cardNewContent', text: (m) => countText(m?.newContentCount) },
@@ -172,43 +375,339 @@ function asTenant(row: unknown): TenantStat {
   return row as TenantStat
 }
 
-const totals = computed<StatMetrics | undefined>(() => overview.value?.totals)
+// ── 每日趋势：UTC 日界补零 + echarts 双图 ──
 
-async function reload(): Promise<void> {
-  phase.value = 'loading'
-  errorText.value = ''
-  try {
-    // topN 刻意不传：登记表在册（服务端不消费），传了等于宣称它会改变返回。
-    overview.value = await statsOverview({ rangeDays: rangeDays.value })
-    phase.value = 'success'
-  } catch (cause) {
-    overview.value = null
-    errorText.value = describeLoadFailure(cause)
-    phase.value = 'error'
+const trendChartEl = ref<HTMLDivElement | null>(null)
+const orderChartEl = ref<HTMLDivElement | null>(null)
+let trendChart: echarts.ECharts | null = null
+let orderChart: echarts.ECharts | null = null
+
+/**
+ * 契约注明：series 按天序列是 UTC 日界，「没发生事实的日期由前端补零」。
+ * 这里按窗口覆盖到的 UTC 自然日补全序列；缺日补全零，绝不把"没这个点"画成断线。
+ */
+const seriesPoints = computed<SeriesPoint[]>(() => {
+  const raw = overview.value?.series ?? []
+  const win = activeWindow.value
+  if (!win) return raw
+  const byDate = new Map(raw.map((point) => [point.date, point]))
+  const toMs = Date.parse(win.to)
+  // 对齐到 from 所在 UTC 自然日的零点，按恒定 86400000ms 步进（UTC 无夏令时）。
+  let cursor = Math.floor(Date.parse(win.from) / DAY_MS) * DAY_MS
+  const filled: SeriesPoint[] = []
+  // 窗口本身受 366 天上限约束；这个硬上限只是防脏数据下的死循环护栏。
+  while (cursor < toMs && filled.length <= MAX_RANGE_DAYS + 1) {
+    const key = new Date(cursor).toISOString().slice(0, 10)
+    const point = byDate.get(key)
+    filled.push(point ?? {
+      date: key, newContentCount: 0, newVerificationCount: 0,
+      newSessionCount: 0, orderCount: 0, gmvAmountMinor: 0,
+      // 补零日也是"该日 GMV=0（本租户币种）"这条事实，币种跟 totals 同源，不在这里另立口径。
+      currency: currency.value,
+    })
+    cursor += DAY_MS
   }
+  return filled
+})
+
+const seriesAllZero = computed(() => seriesPoints.value.every((point) =>
+  point.newContentCount === 0 && point.newVerificationCount === 0 && point.newSessionCount === 0
+    && point.orderCount === 0 && point.gmvAmountMinor === 0))
+
+/** 复用既有实例；error→success 之间容器会被 v-if 重建，绑在旧 DOM 上的实例必须换掉。 */
+function ensureChart(el: HTMLElement, existing: echarts.ECharts | null): echarts.ECharts {
+  if (existing && !existing.isDisposed() && existing.getDom() === el) return existing
+  existing?.dispose()
+  // SVG 渲染器：不依赖 canvas 2d 上下文（无 GPU/jsdom 环境同样可渲染）
+  return echarts.init(el, undefined, { renderer: 'svg' })
 }
 
-/** 换窗口 = 换服务端查询参数，重新打服务端（不是在本地换算）。 */
-watch(rangeDays, () => void reload())
+function renderTrendChart(): void {
+  const el = trendChartEl.value
+  if (!el) return
+  trendChart = ensureChart(el, trendChart)
+  const points = seriesPoints.value
+  const option: EChartsOption = {
+    tooltip: { trigger: 'axis' },
+    legend: { data: ['新增内容', '新增认证', '新增会话'], bottom: 0 },
+    grid: { left: 48, right: 16, top: 16, bottom: 44 },
+    xAxis: { type: 'category', data: points.map((point) => point.date) },
+    yAxis: { type: 'value', minInterval: 1 },
+    series: [
+      { name: '新增内容', type: 'line', smooth: true, showSymbol: points.length <= 32, data: points.map((point) => point.newContentCount) },
+      { name: '新增认证', type: 'line', smooth: true, showSymbol: points.length <= 32, data: points.map((point) => point.newVerificationCount) },
+      { name: '新增会话', type: 'line', smooth: true, showSymbol: points.length <= 32, data: points.map((point) => point.newSessionCount) },
+    ],
+  }
+  trendChart.setOption(option, true)
+}
 
-defineExpose({ phase, errorText, overview, rangeDays, reload, RANGE_OPTIONS, TOPN_NOTICE })
+function renderOrderChart(): void {
+  const el = orderChartEl.value
+  if (!el) return
+  orderChart = ensureChart(el, orderChart)
+  const points = seriesPoints.value
+  const option: EChartsOption = {
+    tooltip: { trigger: 'axis' },
+    legend: { data: ['订单数', '成交额'], bottom: 0 },
+    grid: { left: 56, right: 56, top: 16, bottom: 44 },
+    xAxis: { type: 'category', data: points.map((point) => point.date) },
+    yAxis: [
+      { type: 'value', name: '订单数', minInterval: 1 },
+      {
+        type: 'value',
+        name: '成交额（元）',
+        splitLine: { show: false },
+        // 数据保持 minor 整数，只有轴标签做一次展示换算（÷100）
+        axisLabel: { formatter: (value: number) => (value / 100).toFixed(0) },
+      },
+    ],
+    series: [
+      { name: '订单数', type: 'bar', yAxisIndex: 0, data: points.map((point) => point.orderCount) },
+      {
+        name: '成交额',
+        type: 'line',
+        smooth: true,
+        yAxisIndex: 1,
+        showSymbol: points.length <= 32,
+        data: points.map((point) => point.gmvAmountMinor),
+        // 只有成交额这条线按金额格式化（minor → 元，整数运算）；订单数走默认计数展示
+        tooltip: { valueFormatter: (value) => (typeof value === 'number' ? formatMoneyMinor(value, currency.value) : String(value ?? '—')) },
+      },
+    ],
+  }
+  orderChart.setOption(option, true)
+}
+
+function renderCharts(): void {
+  if (phase.value !== 'success' || !overview.value) return
+  renderTrendChart()
+  renderOrderChart()
+}
+
+function handleResize(): void {
+  trendChart?.resize()
+  orderChart?.resize()
+}
+
+// series 在数据到达/换窗后变化；flush: 'post' 保证图表容器已随 v-else-if 挂载
+watch(seriesPoints, () => renderCharts(), { flush: 'post' })
+
+// ── 待办队列：六个存量计数，点击直达对应队列页 ──
+
+interface QueueCard {
+  key: keyof QueuesOverview
+  label: string
+  path: string
+  note?: string
+}
+
+const QUEUE_CARDS: ReadonlyArray<QueueCard> = [
+  { key: 'pendingContentCount', label: '内容待审核', path: '/v2/contents' },
+  { key: 'overdueContentCount', label: '已超 SLA', path: '/v2/contents', note: '待审核的子集' },
+  { key: 'pendingReportCount', label: '待裁决举报', path: '/v2/reports' },
+  { key: 'pendingVerificationCount', label: '待审核认证', path: '/v2/verifications' },
+  { key: 'pendingSecondhandReviewCount', label: '待审二手商品', path: '/v2/secondhand-review' },
+  { key: 'openFeedbackCount', label: '未结反馈', path: '/v2/feedback' },
+]
+
+function queueText(queue: QueueCard): string {
+  const value = overview.value?.queues?.[queue.key]
+  return value === undefined ? notIssued() : String(value)
+}
+
+function go(path: string): void {
+  void router.push(path)
+}
+
+// ── 监控覆盖矩阵：静态审计快照（curated），与能力登记表对账 ──
+
+type CoverageState = '已覆盖' | '部分覆盖' | '后台未建'
+
+interface CoverageRow {
+  domain: string
+  backend: string
+  page: string
+  audit: string
+  state: CoverageState
+}
+
+const COVERAGE_MATRIX: ReadonlyArray<CoverageRow> = [
+  {
+    domain: '论坛内容与审核',
+    backend: 'GET /api/v2/admin/contents',
+    page: '/v2/contents',
+    audit: 'operation_audit CONTENT_*；机审 + 人工双轨',
+    state: '已覆盖',
+  },
+  {
+    domain: '举报裁决',
+    backend: 'GET /api/v2/admin/reports（裁决前盲裁预览被举报本体）',
+    page: '/v2/reports',
+    audit: '裁决动作落 operation_audit（折叠/解封唯一通道）',
+    state: '已覆盖',
+  },
+  {
+    domain: '学生认证',
+    backend: 'GET /api/v2/admin/verifications',
+    page: '/v2/verifications',
+    audit: 'VERIFICATION_APPROVE / REJECT / REVOKE 审计；凭证原图签名 URL 短时效',
+    state: '已覆盖',
+  },
+  {
+    domain: '校区与租户',
+    backend: 'GET/POST/PUT /api/v2/admin/campuses（V69 已装配）',
+    page: '/v2/campuses',
+    audit: 'school.create/update 审计 + 身份审计双轨',
+    state: '已覆盖',
+  },
+  {
+    domain: '订单与交易',
+    backend: 'GET /api/v2/admin/orders（二手 + 跑腿并集）',
+    page: '/v2/orders',
+    audit: '订单动作（退款/完结/取消）operation_audit 在册',
+    state: '已覆盖',
+  },
+  {
+    domain: '支付渠道',
+    backend: 'GET /api/v2/admin/settings/payment-channels（只读状态）',
+    page: '/v2/settings/payment',
+    audit: '回调处理审计（callbacks）；凭据只从环境变量读取，永不下发',
+    state: '已覆盖',
+  },
+  {
+    domain: '钱包提现',
+    backend: 'C 端 /api/v2/wallet、/api/v2/withdrawals；后台经 POST /api/v2/admin/exports 导出 ledger',
+    page: '/v2/withdrawals',
+    audit: '放款/驳回双轨落审计（operation_audit + 资金侧结算审计）；ledger 导出仍走导出任务',
+    state: '已覆盖',
+  },
+  {
+    domain: '跑腿工作台',
+    backend: '/api/v2/admin/errand/orders、rescue-queue、riders、config',
+    page: '/v2/errand（+/v2/errand-settings、/v2/riders）',
+    audit: '接单/收货码重置/联系等动作审计；救援队列即风控面',
+    state: '已覆盖',
+  },
+  {
+    domain: '跑腿 SLA/申诉',
+    backend: '/api/v2/admin/errand/sla-tasks（队列/开立/关单）、risk-appeals（列表/裁决）',
+    page: '/v2/errand/sla-tasks（+/v2/errand/risk-appeals）',
+    audit: 'SLA 关闭/申诉裁决落审计；到期倒计时与超时高亮在队列页',
+    state: '已覆盖',
+  },
+  {
+    domain: '跑腿区域配置',
+    backend: '/api/v2/admin/errand/zones（列表/新建/更新）',
+    page: '/v2/errand/zones',
+    audit: '区域变更经服务端版本仲裁；写动作携带幂等键',
+    state: '已覆盖',
+  },
+  {
+    domain: '二手闲置',
+    backend: '/api/v2/admin/secondhand/listings、users',
+    page: '/v2/secondhand-review（+/v2/secondhand-settings、用户档案）',
+    audit: '审核决策审计；360° 档案查看即审计',
+    state: '已覆盖',
+  },
+  {
+    domain: '页面发布',
+    backend: '/api/v2/admin/pages',
+    page: '/v2/pages（+/v2/editor-v3 编辑器）',
+    audit: 'PAGE_PUBLISH / ROLLBACK / OFFLINE 审计',
+    state: '已覆盖',
+  },
+  {
+    domain: 'AI 用量',
+    backend: 'GET /api/v2/ai/usage',
+    page: '/v2/ai',
+    audit: 'ai_usage 表留存',
+    state: '已覆盖',
+  },
+  {
+    domain: '账号与角色',
+    backend: '/api/v2/admin/users、roles',
+    page: '/v2/users + /v2/roles',
+    audit: 'ACCOUNT_* 审计；keyword 长期留在本地筛（掩码列不许 LIKE）',
+    state: '已覆盖',
+  },
+  {
+    domain: '操作审计',
+    backend: 'GET /api/v2/admin/audit-logs',
+    page: '/v2/audit-logs',
+    audit: '审计检索本身即监控面（结论筛选域故意少 FAILED：库里无写入方）',
+    state: '已覆盖',
+  },
+  {
+    domain: '反馈工单',
+    backend: '/api/v2/admin/feedback',
+    page: '/v2/feedback',
+    audit: '受理/关单审计（RESOLVED 与 REJECTED 收敛为同一关单事实）',
+    state: '已覆盖',
+  },
+  {
+    domain: '评价申诉',
+    backend: '/api/v2/admin/ratings',
+    page: '/v2/ratings',
+    audit: '隐藏/恢复审计；评价列无申诉事实源（UPHeld 属内容举报单）',
+    state: '已覆盖',
+  },
+  {
+    domain: '话题 / 板块 / 公告 / 活动 / 课程',
+    backend: '/api/v2/admin/topics、boards、announcements、activities、courses',
+    page: '/v2/topics、/v2/boards、/v2/announcements、/v2/activities、/v2/courses',
+    audit: '发布/变更审计在册（活动无写入用例，POST 恒 503 并在册）',
+    state: '已覆盖',
+  },
+]
+
+function asCoverage(row: unknown): CoverageRow {
+  return row as CoverageRow
+}
+
+function coverageTag(state: CoverageState): 'success' | 'warning' | 'info' {
+  if (state === '已覆盖') return 'success'
+  if (state === '部分覆盖') return 'warning'
+  return 'info'
+}
+
+defineExpose({
+  phase, errorText, overview, rangeKey, customRange, activeWindow, seriesPoints,
+  reload, onPresetChange, onCustomRangeChange, disabledDate,
+  RANGE_PRESETS, QUEUE_CARDS, COVERAGE_MATRIX, TOPN_NOTICE, MAX_RANGE_DAYS,
+})
 
 onMounted(() => {
+  window.addEventListener('resize', handleResize)
   void reload()
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', handleResize)
+  trendChart?.dispose()
+  orderChart?.dispose()
+  trendChart = null
+  orderChart = null
 })
 </script>
 
 <style scoped>
+.v2-dashboard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--feige-space-6);
+}
 .v2-dashboard__bar {
   display: flex;
   align-items: center;
   gap: 12px;
+  flex-wrap: wrap;
 }
 .v2-dashboard__title {
   font-weight: 600;
 }
-.v2-dashboard__range {
-  width: 160px;
+.v2-dashboard__custom {
+  width: 260px;
 }
 .v2-dashboard__alert {
   margin-bottom: 12px;
@@ -249,11 +748,95 @@ onMounted(() => {
   font-size: 15px;
   color: #1f2329;
 }
+.v2-dashboard__charts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+  gap: 16px;
+}
+.v2-dashboard__chart-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--feige-glass-border-subtle, rgba(15, 23, 42, 0.08));
+  border-radius: 8px;
+}
+.v2-dashboard__chart-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1f2329;
+}
+.v2-dashboard__chart {
+  width: 100%;
+  height: 280px;
+}
+.v2-dashboard__queues {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 12px;
+}
+.v2-dashboard__queue {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 14px;
+  border: 1px solid var(--feige-glass-border-subtle, rgba(15, 23, 42, 0.08));
+  border-radius: 8px;
+  background: var(--feige-glass-bg, #fff);
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+}
+.v2-dashboard__queue:hover {
+  transform: translateY(-2px);
+  border-color: var(--feige-primary, #4f46e5);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+}
+.v2-dashboard__queue-value {
+  font-size: 24px;
+  font-weight: 600;
+  color: #1f2329;
+  font-variant-numeric: tabular-nums;
+}
+.v2-dashboard__queue-label {
+  font-size: 13px;
+  color: #646a73;
+}
+.v2-dashboard__queue-note {
+  font-size: 11px;
+  color: #a8abb2;
+}
+.v2-dashboard__queue-path {
+  font-size: 11px;
+  color: var(--feige-primary, #4f46e5);
+}
+.v2-dashboard__footnote {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: #a8abb2;
+  line-height: 1.6;
+}
+.v2-dashboard__matrix-card :deep(.el-card__body) {
+  padding-top: 8px;
+}
 .v2-dashboard__table {
   width: 100%;
 }
 .v2-dashboard__absent {
   color: #a8abb2;
   font-size: 12px;
+}
+
+html.dark .v2-dashboard__chart-title,
+html.dark .v2-dashboard__section,
+html.dark .v2-dashboard__card-value,
+html.dark .v2-dashboard__queue-value {
+  color: #f0f1f3;
+}
+html.dark .v2-dashboard__queue {
+  background: rgba(255, 255, 255, 0.03);
+  border-color: rgba(255, 255, 255, 0.06);
 }
 </style>
