@@ -248,6 +248,9 @@ import { onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { createCampus, listCampuses, updateCampus } from '../../api/admin'
 import type { CampusRecord, MemberSwitchPolicy } from '../../api/admin'
+import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+
+type Schemas = components['schemas']
 import { V2ApiError } from '../../api/client'
 import { describeActionFailure, describeLoadFailure } from '../shared/errors'
 import { formatRfc3339 } from '../shared/format'
@@ -362,15 +365,8 @@ async function submitEdit(): Promise<void> {
     return
   }
   const name = editName.value.trim()
-  const body: {
-    name?: string
-    status?: 'ACTIVE' | 'DISABLED'
-    memberSwitchPolicy?: MemberSwitchPolicy
-    latitude?: number
-    longitude?: number
-    expectedVersion: number
-    reason: string
-  } = { expectedVersion: editVersion.value, reason }
+  // 请求体形状交还契约：CampusUpdateRequest（坐标是 [number,'null']，未提供=保持现值）。
+  const body: Schemas['CampusUpdateRequest'] = { expectedVersion: editVersion.value, reason }
   if (name !== '' && name !== row.name) body.name = name
   if (editStatus.value !== row.status) body.status = editStatus.value
   if (editPolicy.value !== row.memberSwitchPolicy) body.memberSwitchPolicy = editPolicy.value

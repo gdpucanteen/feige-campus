@@ -685,16 +685,17 @@ export function listCampuses(options?: RequestOptions): Promise<Schemas['CampusL
     { skipCache: true, ...options })
 }
 
-export function createCampus(body: { name: string; memberSwitchPolicy: MemberSwitchPolicy;
-  latitude?: number; longitude?: number },
+/** 请求体直接取契约形状（CampusCreateRequest/CampusUpdateRequest）：坐标在契约里是
+ * `[number, 'null']`，手写 `latitude?: number` 会把"显式清空坐标"这一档在类型层抹掉，
+ * 也让 openapi 改了字段而这里无声不跟着变。 */
+export function createCampus(body: Schemas['CampusCreateRequest'],
   options?: RequestOptions): Promise<CampusRecord> {
   return apiClient.post<CampusRecord>(ADMIN_PATHS_CAMPUSES.campuses, body,
     { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
 }
 
 export function updateCampus(tenantId: Schemas['TenantId'],
-  body: { name?: string; status?: 'ACTIVE' | 'DISABLED'; memberSwitchPolicy?: MemberSwitchPolicy;
-    latitude?: number; longitude?: number; expectedVersion: number; reason: string },
+  body: Schemas['CampusUpdateRequest'],
   options?: RequestOptions): Promise<CampusRecord> {
   return apiClient.put<CampusRecord>(ADMIN_PATHS_CAMPUSES.campus(tenantId), body,
     { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
