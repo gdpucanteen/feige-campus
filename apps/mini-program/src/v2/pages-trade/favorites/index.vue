@@ -83,8 +83,8 @@ import { onMounted, ref } from 'vue'
 import Taro from '@tarojs/taro'
 import { createFavoriteFolder, deleteFavoriteFolder, listFavoriteFolders, listFavoriteItems, removeReaction, updateFavoriteFolder } from '../../services/api/content'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
-import { errorTextOf, formatDateTime, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
-import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
+import { errorTextOf, formatDateTime, describePageError, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
+import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'

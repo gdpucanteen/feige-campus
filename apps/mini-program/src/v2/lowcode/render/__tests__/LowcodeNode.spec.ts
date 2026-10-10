@@ -134,9 +134,6 @@ describe('LowcodeNode', () => {
     const dragoverAt = async (clientY: number): Promise<void> => {
       const event = new Event('dragover', { bubbles: true, cancelable: true })
       Object.defineProperty(event, 'clientY', { value: clientY })
-      shell.element.addEventListener('dragover', (e) => {
-        console.log('[dbg] listener clientY=', (e as unknown as { clientY?: number }).clientY, 'ctor=', e.constructor.name)
-      })
       shell.element.dispatchEvent(event)
       await flushPromises()
     }
@@ -244,8 +241,8 @@ describe('LowcodeNode', () => {
     )
     const childRoot = wrapper.find('[data-node-id="free3"]')
 
-    // 按住节点主体拖动（不经手柄）：mousedown 在节点根 → mousemove → mouseup
-    const mouseAt = async (target: Element, type: string, x: number, y: number): Promise<void> => {
+    // 按住节点主体拖动（不经手柄）：mousedown 在节点根 → document 级 mousemove/mouseup
+    const mouseAt = async (target: Element | Document, type: string, x: number, y: number): Promise<void> => {
       const event = new Event(type, { bubbles: true, cancelable: true })
       Object.defineProperty(event, 'clientX', { value: x })
       Object.defineProperty(event, 'clientY', { value: y })
@@ -348,5 +345,138 @@ describe('LowcodeNode', () => {
     })
     expect(wrapper.text()).toContain('★')
     expect(wrapper.find('.lowcode-node').attributes('aria-role')).toBe('button')
+  })
+})
+
+describe('LowcodeNode 布局族真实渲染（3.1 起 stack/row/grid/card 承载子节点）', () => {
+  function layoutStyleOf(wrapper: ReturnType<typeof mount>): Record<string, string> {
+    const exposed = wrapper.vm as unknown as { childrenLayoutStyle: Record<string, string> }
+    return exposed.childrenLayoutStyle
+  }
+
+  it('stack：垂直 flex 渲染子节点，gap/align 按 props 内联', () => {
+    const wrapper = mountNode({
+      id: 'st1', componentType: 'stack', componentVersion: '1.0.0',
+      props: { gap: 16, align: 'center' },
+      nodes: [
+        { id: 's1', componentType: 'text', componentVersion: '1.0.0', props: { content: '第一行' } },
+        { id: 's2', componentType: 'text', componentVersion: '1.0.0', props: { content: '第二行' } },
+      ],
+    })
+    const stack = wrapper.find('.lowcode-layout--stack')
+    expect(stack.exists()).toBe(true)
+    expect(stack.element.children).toHaveLength(2)
+    expect(wrapper.text()).toContain('第一行')
+    expect(wrapper.text()).toContain('第二行')
+    expect(layoutStyleOf(wrapper)).toEqual({ gap: '16rpx', 'align-items': 'center' })
+  })
+
+  it('row：水平 flex 渲染子节点，justify/wrap 按 props 内联', () => {
+    const wrapper = mountNode({
+      id: 'rw1', componentType: 'row', componentVersion: '1.0.0',
+      props: { gap: 8, justify: 'between', wrap: true },
+      nodes: [
+        { id: 'r1', componentType: 'text', componentVersion: '1.0.0', props: { content: '左侧' } },
+        { id: 'r2', componentType: 'text', componentVersion: '1.0.0', props: { content: '右侧' } },
+      ],
+    })
+    const row = wrapper.find('.lowcode-layout--row')
+    expect(row.exists()).toBe(true)
+    expect(row.element.children).toHaveLength(2)
+    expect(wrapper.text()).toContain('左侧')
+    expect(layoutStyleOf(wrapper)).toEqual({ gap: '8rpx', 'justify-content': 'space-between', 'flex-wrap': 'wrap' })
+  })
+
+  it('grid：列数跟随 props.columns（回归：不再固定 2 列），子节点平铺为网格直接子元素', () => {
+    const wrapper = mountNode({
+      id: 'gd1', componentType: 'grid', componentVersion: '1.0.0',
+      props: { columns: 3, gap: 12 },
+      nodes: [
+        { id: 'g1', componentType: 'text', componentVersion: '1.0.0', props: { content: '格子一' } },
+        { id: 'g2', componentType: 'text', componentVersion: '1.0.0', props: { content: '格子二' } },
+        { id: 'g3', componentType: 'text', componentVersion: '1.0.0', props: { content: '格子三' } },
+      ],
+    })
+    const grid = wrapper.find('.lowcode-layout--grid')
+    expect(grid.exists()).toBe(true)
+    // 子节点必须是网格元素直接子元素（格子才能落到列轨道上）
+    expect(grid.element.children).toHaveLength(3)
+    expect(wrapper.text()).toContain('格子三')
+    expect(layoutStyleOf(wrapper)['grid-template-columns']).toBe('repeat(3, minmax(0, 1fr))')
+  })
+
+  it('card：可选标题 + 子节点；padded=false 去内距', () => {
+    const wrapper = mountNode({
+      id: 'cd1', componentType: 'card', componentVersion: '1.0.0',
+      props: { headerTitle: '推荐卡片', padded: false },
+      nodes: [{ id: 'c1', componentType: 'text', componentVersion: '1.0.0', props: { content: '卡片内容' } }],
+    })
+    expect(wrapper.find('.lowcode-layout--card').exists()).toBe(true)
+    expect(wrapper.find('.lowcode-layout__title').text()).toBe('推荐卡片')
+    expect(wrapper.text()).toContain('卡片内容')
+    expect(layoutStyleOf(wrapper)).toEqual({ padding: '0' })
+  })
+
+  it('tabs：页头来自 props.items，激活页本地切换，子节点作为激活页内容', async () => {
+    const wrapper = mountNode({
+      id: 'tb1', componentType: 'tabs', componentVersion: '1.0.0',
+      props: { items: [{ key: 'a', label: '简介' }, { key: 'b', label: '详情' }] },
+      nodes: [{ id: 't1', componentType: 'text', componentVersion: '1.0.0', props: { content: '选项卡正文' } }],
+    })
+    const items = wrapper.findAll('.lowcode-tabs__item')
+    expect(items).toHaveLength(2)
+    expect(items[0]!.text()).toBe('简介')
+    // 默认激活第一项；子节点照常渲染
+    expect(items[0]!.classes()).toContain('is-active')
+    expect(wrapper.text()).toContain('选项卡正文')
+
+    await items[1]!.trigger('tap')
+    expect(wrapper.findAll('.lowcode-tabs__item')[1]!.classes()).toContain('is-active')
+    expect(wrapper.findAll('.lowcode-tabs__item')[0]!.classes()).not.toContain('is-active')
+  })
+
+  it('collapse：defaultOpen 展开子节点，点击页头可收起/再展开', async () => {
+    const wrapper = mountNode({
+      id: 'cl1', componentType: 'collapse', componentVersion: '1.0.0',
+      props: { title: '报名须知', defaultOpen: true },
+      nodes: [{ id: 'cs1', componentType: 'text', componentVersion: '1.0.0', props: { content: '须知正文' } }],
+    })
+    expect(wrapper.find('.lowcode-collapse__head').exists()).toBe(true)
+    expect(wrapper.text()).toContain('须知正文')
+
+    await wrapper.find('.lowcode-collapse__head').trigger('tap')
+    expect(wrapper.find('.lowcode-collapse__body').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('须知正文')
+
+    await wrapper.find('.lowcode-collapse__head').trigger('tap')
+    expect(wrapper.find('.lowcode-collapse__body').exists()).toBe(true)
+    expect(wrapper.text()).toContain('须知正文')
+  })
+
+  it('collapse 默认收起（无 defaultOpen）：子节点不渲染，动作/降级机制不受影响', () => {
+    const wrapper = mountNode({
+      id: 'cl2', componentType: 'collapse', componentVersion: '1.0.0',
+      props: { title: '默认收起' },
+      nodes: [{ id: 'cs2', componentType: 'text', componentVersion: '1.0.0', props: { content: '被折叠内容' } }],
+    })
+    expect(wrapper.find('.lowcode-collapse__body').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('被折叠内容')
+    expect(wrapper.emitted('render-issue')).toBeUndefined()
+  })
+
+  it('布局族嵌套：grid 内嵌 card，子树递归渲染', () => {
+    const wrapper = mountNode({
+      id: 'gd2', componentType: 'grid', componentVersion: '1.0.0',
+      props: { columns: 2 },
+      nodes: [
+        {
+          id: 'cell', componentType: 'card', componentVersion: '1.0.0',
+          props: { headerTitle: '格子卡片' },
+          nodes: [{ id: 'deep', componentType: 'text', componentVersion: '1.0.0', props: { content: '深层文本' } }],
+        },
+      ],
+    })
+    expect(wrapper.find('.lowcode-layout--grid .lowcode-layout--card').exists()).toBe(true)
+    expect(wrapper.text()).toContain('深层文本')
   })
 })

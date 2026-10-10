@@ -102,7 +102,6 @@ onMounted(() => { load() })
 </script>
 
 <style lang="scss">
-@import '../../shared/design-tokens.scss';
 
 .v2-topics {
   padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 60rpx);
@@ -118,7 +117,7 @@ onMounted(() => { load() })
 .v2-topics__back { display: flex; padding: 8rpx; }
 /* chevron 基础字形朝右（❯）：返回键转 180° 成 ‹ */
 .v2-topics__back-icon { width: 40rpx; height: 40rpx; transform: rotate(180deg); }
-.v2-topics__title { font-size: 36rpx; font-weight: 700; color: var(--feige-text); }
+.v2-topics__title { font-size: calc(36rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
 
 .v2-topics__empty-glyph { width: 72rpx; height: 72rpx; }
 
@@ -133,12 +132,12 @@ onMounted(() => { load() })
   display: flex; align-items: center; justify-content: center;
   width: 72rpx; height: 72rpx; border-radius: 50%;
   background: var(--feige-accent-soft); color: var(--feige-primary);
-  font-size: 40rpx; font-weight: 700;
+  font-size: calc(40rpx * var(--feige-font-scale, 1)); font-weight: 700;
 }
 
 .v2-topics__row-main { display: flex; flex-direction: column; gap: 4rpx; flex: 1; min-width: 0; }
-.v2-topics__name { font-size: 30rpx; font-weight: 600; color: var(--feige-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.v2-topics__count { font-size: 24rpx; color: var(--feige-text-secondary); }
+.v2-topics__name { font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v2-topics__count { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
 
 .v2-topics__chevron { width: 32rpx; height: 32rpx; opacity: 0.5; }
 </style>

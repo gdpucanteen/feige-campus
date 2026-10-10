@@ -6,36 +6,37 @@
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
     <view v-else class="v2-user__body">
-      <!-- Threads 式个人主页：大头像 + 粗昵称 + 认证标 + 操作按钮行 + 帖子流 -->
+      <!-- Threads 式个人主页（2026-10-09 实测 threads.com/@user）：
+           名字块（大 handle+认证+meta+计数）居左、大头像居右；下方等宽双钮行（关注反色+私信灰底）+ ⋯ 圆钮 -->
       <view class="v2-user__header">
-        <view class="v2-user__avatar-row">
+        <view class="v2-user__top">
+          <view class="v2-user__who">
+            <view class="v2-user__name-row">
+              <text class="v2-user__handle">{{ authorHandle }}</text>
+              <view v-if="authorSnapshot?.verification === 'VERIFIED'" class="feige-i feige-i-verified-blue v2-user__verified" />
+            </view>
+            <text class="v2-user__meta">{{ verificationLabel }}{{ itemTotalText }}</text>
+            <!-- Threads 式计数行：关注/粉丝可点进列表页 -->
+            <view class="v2-user__counts">
+              <text class="v2-user__count" @tap="openFollows('FOLLOWING')"><text class="v2-user__count-num">{{ followingCount }}</text> 关注</text>
+              <text class="v2-user__count" @tap="openFollows('FOLLOWERS')"><text class="v2-user__count-num">{{ followersCount }}</text> 粉丝</text>
+            </view>
+          </view>
           <view class="feige-avatar v2-user__big-avatar"><text>{{ avatarInitial }}</text></view>
-          <view class="v2-user__actions">
-            <template v-if="!isSelf">
-              <button
-                class="v2-user__follow-btn"
-                :class="{ 'v2-user__follow-btn--on': following }"
-                :disabled="followSubmitting"
-                @tap="toggleFollow"
-              >{{ following ? '已关注' : '关注' }}</button>
-              <button class="v2-user__dm-btn" :disabled="dmSubmitting" @tap="startDm">私信</button>
-              <button class="v2-user__more-btn" :disabled="blockLoading" @tap="openBlockSheet">···</button>
-            </template>
-            <view v-else class="v2-user__self-hint"><text>这是你的主页</text></view>
+        </view>
+        <view v-if="!isSelf" class="v2-user__btnrow">
+          <button
+            class="v2-user__follow-btn"
+            :class="{ 'v2-user__follow-btn--on': following }"
+            :disabled="followSubmitting"
+            @tap="toggleFollow"
+          >{{ following ? '已关注' : '关注' }}</button>
+          <button class="v2-user__dm-btn" :disabled="dmSubmitting" @tap="startDm">私信</button>
+          <view class="v2-user__more-btn feige-press" :class="{ 'v2-user__more-btn--loading': blockLoading }" aria-label="更多" @tap="openBlockSheet">
+            <view class="feige-i feige-i-more-gray v2-user__more-icon" />
           </view>
         </view>
-        <view class="v2-user__who">
-          <view class="v2-user__name-row">
-            <text class="v2-user__handle">{{ authorHandle }}</text>
-            <view v-if="authorSnapshot?.verification === 'VERIFIED'" class="feige-i feige-i-verified-indigo v2-user__verified" />
-          </view>
-          <text class="v2-user__meta">{{ verificationLabel }}{{ itemTotalText }}</text>
-          <!-- Threads 式计数行：关注/粉丝可点进列表页 -->
-          <view class="v2-user__counts">
-            <text class="v2-user__count" @tap="openFollows('FOLLOWING')"><text class="v2-user__count-num">{{ followingCount }}</text> 关注</text>
-            <text class="v2-user__count" @tap="openFollows('FOLLOWERS')"><text class="v2-user__count-num">{{ followersCount }}</text> 粉丝</text>
-          </view>
-        </view>
+        <view v-else class="v2-user__self-hint"><text>这是你的主页</text></view>
       </view>
 
       <!-- 在售橱窗（#3）：契约只回该用户本校 ON_SALE 且非匿名商品；加载失败静默降级不占位 -->
@@ -74,15 +75,15 @@
           <view class="v2-user__item-stats">
             <view class="v2-user__item-act">
               <view class="feige-i feige-i-heart-gray v2-user__item-act-icon" />
-              <text v-if="(item.stats?.reactionCount ?? 0) > 0" class="v2-user__item-act-count">{{ item.stats?.reactionCount }}</text>
+              <text v-if="(item.stats?.reactionCount ?? 0) > 0" class="v2-user__item-act-count">{{ formatCount(item.stats?.reactionCount) }}</text>
             </view>
             <view class="v2-user__item-act">
               <view class="feige-i feige-i-comment-gray v2-user__item-act-icon" />
-              <text v-if="(item.stats?.commentCount ?? 0) > 0" class="v2-user__item-act-count">{{ item.stats?.commentCount }}</text>
+              <text v-if="(item.stats?.commentCount ?? 0) > 0" class="v2-user__item-act-count">{{ formatCount(item.stats?.commentCount) }}</text>
             </view>
             <view class="v2-user__item-act">
               <view class="feige-i feige-i-repost-gray v2-user__item-act-icon" />
-              <text v-if="(item.stats?.repostCount ?? 0) > 0" class="v2-user__item-act-count">{{ item.stats?.repostCount }}</text>
+              <text v-if="(item.stats?.repostCount ?? 0) > 0" class="v2-user__item-act-count">{{ formatCount(item.stats?.repostCount) }}</text>
             </view>
           </view>
         </view>
@@ -123,7 +124,7 @@ import type { CursorPager } from '../../services/api/client'
 import { listUserListings } from '../../services/api/trade'
 import type { SecondhandListing } from '../../services/api/trade'
 import { me } from '../../services/api/identity'
-import { errorTextOf, relativeTimeCn, STUDENT_VERIFY_GUIDE_TEXT, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
+import { errorTextOf, formatCount, relativeTimeCn, STUDENT_VERIFY_GUIDE_TEXT, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 import FeigeActionSheet from '../shared/FeigeActionSheet.vue'
 
@@ -243,7 +244,7 @@ async function loadCounts(): Promise<void> {
 
 function openFollows(relation: 'FOLLOWING' | 'FOLLOWERS'): void {
   if (!userId.value) return
-  void Taro.navigateTo?.({ url: `/v2/pages/follows/index?userId=${userId.value}&relation=${relation}` })
+  void Taro.navigateTo?.({ url: `/v2/pages-trade/follows/index?userId=${userId.value}&relation=${relation}` })
 }
 
 function bodyOf(item: Content): string {
@@ -419,8 +420,9 @@ onMounted(() => {
 
   &__retry { margin: 8rpx auto 0; width: 240rpx; }
   &__body { display: flex; flex-direction: column; }
-  /* Threads 式主页头：大头像 + 操作按钮行 */
-  &__header { padding: 32rpx 32rpx 24rpx; display: flex; flex-direction: column; gap: 18rpx; }
+  /* Threads 式主页头（threads.com 实测）：名字块居左、大头像居右、等宽双钮行 */
+  &__header { padding: 32rpx 32rpx 24rpx; display: flex; flex-direction: column; gap: 20rpx; }
+  &__top { display: flex; align-items: flex-start; justify-content: space-between; gap: 24rpx; }
   &__avatar-row { display: flex; align-items: flex-start; justify-content: space-between; }
   &__big-avatar {
     width: 168rpx; height: 168rpx;
@@ -428,11 +430,12 @@ onMounted(() => {
   }
   &__actions { display: flex; gap: 14rpx; padding-top: 12rpx; }
   &__self-hint {
+    align-self: flex-start;
     padding: 10rpx 24rpx; border-radius: var(--feige-radius-full);
     background: var(--feige-surface-muted);
     text { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); font-weight: 600; }
   }
-  &__who { display: flex; flex-direction: column; gap: 8rpx; }
+  &__who { display: flex; flex-direction: column; gap: 8rpx; min-width: 0; }
   &__name-row { display: flex; align-items: center; gap: 10rpx; }
   &__handle { font-size: calc(40rpx * var(--feige-font-scale, 1)); font-weight: 800; color: var(--feige-text); letter-spacing: -0.5rpx; }
   &__verified { width: 32rpx; height: 32rpx; }
@@ -440,31 +443,33 @@ onMounted(() => {
   &__counts { display: flex; gap: 32rpx; padding-top: 6rpx; }
   &__count { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
   &__count-num { font-weight: 800; color: var(--feige-text); }
+  /* 等宽双钮行（threads.com 实测：关注反色 + 私信灰底 + ⋯ 圆钮） */
+  &__btnrow { display: flex; align-items: center; gap: 16rpx; }
   &__follow-btn {
-    margin: 0; padding: 0 40rpx; height: 68rpx; line-height: 68rpx;
+    flex: 1; margin: 0; padding: 0; height: 76rpx; line-height: 76rpx;
     background: var(--feige-text); color: var(--feige-bg);
     border: 0; border-radius: var(--feige-radius-full);
-    font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 700;
+    font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 700;
     &::after { border: 0; }
     &[disabled] { opacity: 0.45; }
   }
   &__follow-btn--on { background: var(--feige-surface-muted); color: var(--feige-text-secondary); }
   &__dm-btn {
-    margin: 0; padding: 0 40rpx; height: 68rpx; line-height: 68rpx;
-    background: transparent; color: var(--feige-text);
-    border: 2rpx solid var(--feige-border-strong); border-radius: var(--feige-radius-full);
-    font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 700;
+    flex: 1; margin: 0; padding: 0; height: 76rpx; line-height: 76rpx;
+    background: var(--feige-surface-muted); color: var(--feige-text);
+    border: 0; border-radius: var(--feige-radius-full);
+    font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 700;
     &::after { border: 0; }
     &[disabled] { opacity: 0.45; }
   }
   &__more-btn {
-    margin: 0; padding: 0 26rpx; height: 68rpx; line-height: 68rpx;
-    background: transparent; color: var(--feige-text-secondary);
-    border: 2rpx solid var(--feige-border-strong); border-radius: var(--feige-radius-full);
-    font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 800; letter-spacing: 2rpx;
-    &::after { border: 0; }
-    &[disabled] { opacity: 0.45; }
+    width: 76rpx; height: 76rpx; flex-shrink: 0;
+    border-radius: 50%;
+    background: var(--feige-surface-muted);
+    display: flex; align-items: center; justify-content: center;
+    &--loading { opacity: 0.45; }
   }
+  &__more-icon { width: 34rpx; height: 34rpx; }
   /* 在售橱窗（#3）：横向滚动商品条 */
   &__showcase { padding: 0 0 8rpx; }
   &__showcase-head { display: flex; align-items: baseline; gap: 12rpx; padding: 0 32rpx 14rpx; }

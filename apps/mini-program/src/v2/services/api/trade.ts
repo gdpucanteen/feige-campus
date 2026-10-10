@@ -45,6 +45,10 @@ export type SecondhandListingComment = Schemas['SecondhandListingComment']
 export type SecondhandListingCommentCreateRequest = Schemas['SecondhandListingCommentCreateRequest']
 /** 商品编辑（#2）：全字段可选，至少一个；priceAmountMinor 变更即改价。 */
 export type SecondhandListingUpdateRequest = Schemas['SecondhandListingUpdateRequest']
+/** 地址簿（V70）：跑腿取送与二手自取共用的地址选择器事实；phoneMasked 是服务端脱敏产出。 */
+export type AddressBookEntry = Schemas['AddressBookEntry']
+export type AddressBookUpsertRequest = Schemas['AddressBookUpsertRequest']
+export type AddressBookListResponse = Schemas['AddressBookListResponse']
 
 export const TRADE_PATHS = {
   listings: '/api/v2/secondhand/listings',
@@ -90,6 +94,11 @@ export const TRADE_PATHS = {
   errandCancel: (id: string) => `/api/v2/errand/orders/${id}/cancel`,
   riderProfile: '/api/v2/errand/riders/me',
   riderEligibility: '/api/v2/errand/riders/me/eligibility',
+  // 地址簿（V70）：跑腿取送/二手自取的地址选择器事实源
+  addresses: '/api/v2/addresses',
+  address: (id: string) => `/api/v2/addresses/${id}`,
+  addressPin: (id: string) => `/api/v2/addresses/${id}/pin`,
+  addressUse: (id: string) => `/api/v2/addresses/${id}/use`,
 } as const
 
 // ---------- 二手 ----------
@@ -495,4 +504,49 @@ export function getMyRiderEligibility(options?: RequestOptions): Promise<RiderEl
 
 export function submitMyRiderEligibility(body: Schemas['RiderEligibilitySubmitRequest'], options?: RequestOptions): Promise<RiderEligibility> {
   return apiClient.put<RiderEligibility>(TRADE_PATHS.riderEligibility, body, options)
+}
+
+// ---------- 地址簿（V70：跑腿取送/二手自取共用的地址选择器） ----------
+
+/**
+ * 我的地址簿（GET /addresses）：每账号上限 50 条，一次拉全、无游标。
+ * 排序是服务端口径（默认在前、最近使用在前），前端只渲染不重排。
+ */
+export function listAddresses(options?: RequestOptions): Promise<AddressBookListResponse> {
+  return apiClient.get<AddressBookListResponse>(TRADE_PATHS.addresses, undefined, options)
+}
+
+/**
+ * 新增地址（POST /addresses，201）：首条自动成为默认；超 50 条 409 QUOTA_EXCEEDED。
+ * phone 可选（5~20 位数字），服务端加密存储、只回 phoneMasked——明文不会出现在任何响应里。
+ * Idempotency-Key 必填且不允许静默重试换新 key。
+ */
+export function createAddress(body: AddressBookUpsertRequest, options?: RequestOptions): Promise<AddressBookEntry> {
+  return apiClient.post<AddressBookEntry>(TRADE_PATHS.addresses, body, { skipRetry: true, ...options })
+}
+
+/**
+ * 编辑地址（PATCH /addresses/{id}）：phone 留空 = 保留原号码（客户端只有脱敏形态可显示）；
+ * 并发编辑后到者 409，提示用户刷新。
+ */
+export function updateAddress(id: string, body: AddressBookUpsertRequest, options?: RequestOptions): Promise<AddressBookEntry> {
+  return apiClient.patch<AddressBookEntry>(TRADE_PATHS.address(id), body, { skipRetry: true, ...options })
+}
+
+/** 删除地址（DELETE /addresses/{id}，204）：软删且幂等，重复删同样成功。 */
+export function deleteAddress(id: string, options?: RequestOptions): Promise<void> {
+  return apiClient.del<void>(TRADE_PATHS.address(id), options)
+}
+
+/** 置顶地址（POST /addresses/{id}/pin）：设为默认地址，其余条目默认位清场。 */
+export function pinAddress(id: string, options?: RequestOptions): Promise<AddressBookEntry> {
+  return apiClient.post<AddressBookEntry>(TRADE_PATHS.addressPin(id), undefined, { skipRetry: true, ...options })
+}
+
+/**
+ * 标记已使用（POST /addresses/{id}/use）：选择器选中即触达，常用地址自然浮前。
+ * 排序事实而已：失败静默吞掉（void），不打断选择主流程。
+ */
+export function useAddress(id: string, options?: RequestOptions): Promise<AddressBookEntry> {
+  return apiClient.post<AddressBookEntry>(TRADE_PATHS.addressUse(id), undefined, { skipRetry: true, ...options })
 }

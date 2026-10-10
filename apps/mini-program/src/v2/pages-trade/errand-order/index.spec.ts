@@ -219,6 +219,69 @@ describe('v2 跑腿订单页 · 列表模式', () => {
     wrapper.unmount()
   })
 
+  it('订单卡渲染物品事实与要求送达时间（V74）；未填的价值声明缺席', async () => {
+    trade.listErrandOrders.mockResolvedValue(page([errandOrder({
+      itemType: 'CATERING',
+      itemDescription: '一杯热奶茶',
+      itemValueMinor: 2500,
+      expectedWindowEnd: '2026-09-19T10:00:00Z',
+    })]))
+    const wrapper = await mountPage()
+    const card = wrapper.find('.v2-errand__card')
+    expect(card.exists()).toBe(true)
+    expect(card.text()).toContain('物品：餐饮外卖 · 一杯热奶茶 · 价值声明')
+    expect(card.text()).toContain('要求送达：')
+    expect(card.text()).toContain('前')
+    // PAID 可接单态：按服务端 serverNow 推导剩余时间（窗口 2 小时 = 剩 2 小时），不用本机时钟
+    expect(card.text()).toContain('剩 2 小时')
+    expect(card.text()).not.toContain('已过要求送达时间')
+
+    // 没填物品描述/价值时对应片段不出现（non-null 口径：缺席即"没填"）
+    trade.listErrandOrders.mockResolvedValue(page([errandOrder({ id: 'eo-bare', itemType: 'DOCUMENT' })]))
+    const bare = await mountPage()
+    const bareCard = bare.find('.v2-errand__card')
+    expect(bareCard.text()).toContain('物品：文件')
+    expect(bareCard.text()).not.toContain('价值声明')
+    bare.unmount()
+  })
+
+  it('送达剩余时间随分钟心跳推进（与自动完结倒计时同口径），不用本机时钟', async () => {
+    trade.listErrandOrders.mockResolvedValue(page([errandOrder({
+      itemType: 'CATERING',
+      expectedWindowEnd: '2026-09-19T10:00:00Z',
+    })]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { minuteTick: number }
+    const card = () => wrapper.find('.v2-errand__card')
+
+    expect(card().text()).toContain('剩 2 小时')
+    // 分钟心跳 +5：剩余时间同步走 5 分钟（serverNow 基准不变，不用本机时钟）
+    vm.minuteTick = 5
+    await flushPromises()
+    expect(card().text()).toContain('剩 1 小时 55 分钟')
+    wrapper.unmount()
+  })
+
+  it('已过要求送达时间如实提示；非履约态（COMPLETED_AUTO）不显示剩余时间', async () => {
+    trade.listErrandOrders.mockResolvedValue(page([errandOrder({
+      itemType: 'DOCUMENT',
+      expectedWindowEnd: '2026-09-19T07:00:00Z',
+    })]))
+    const wrapper = await mountPage()
+    expect(wrapper.find('.v2-errand__card').text()).toContain('已过要求送达时间')
+    wrapper.unmount()
+
+    trade.listErrandOrders.mockResolvedValue(page([errandOrder({
+      id: 'eo-done',
+      state: 'COMPLETED_AUTO',
+      itemType: 'DOCUMENT',
+      expectedWindowEnd: '2026-09-19T10:00:00Z',
+    })]))
+    const done = await mountPage()
+    expect(done.find('.v2-errand__card').text()).not.toContain('剩 2 小时')
+    done.unmount()
+  })
+
   it('骑手 tab 未入驻（eligibility 404）→ 闸门卡片 + 去入驻，不拉"我接的"列表', async () => {
     trade.getMyRiderEligibility.mockRejectedValue(apiError('RESOURCE_NOT_FOUND', '未找到骑手档案', 404))
     const wrapper = await mountPage()

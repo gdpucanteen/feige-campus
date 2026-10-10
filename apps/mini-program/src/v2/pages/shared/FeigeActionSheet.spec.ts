@@ -8,7 +8,7 @@ import FeigeActionSheet from './FeigeActionSheet.vue'
 import type { SheetAction } from './FeigeActionSheet.vue'
 
 const ACTIONS: SheetAction[] = [
-  { key: 'share', label: '分享', icon: 'feige-i-share' },
+  { key: 'share', label: '分享', icon: 'feige-i-share-gray' },
   { key: 'mute', label: '静音' },
   { key: 'block', label: '拉黑', danger: true },
 ]

@@ -43,6 +43,81 @@
       <text v-if="outcomeText" class="v2-security__done">{{ outcomeText }}</text>
     </view>
 
+    <!-- V72：密保问题（忘记密码自助找回的凭据；答案加密存储，登记后无人可读回） -->
+    <view class="v2-security__card">
+      <text class="v2-security__card-title">
+        <view class="feige-i feige-i-lock-indigo v2-security__card-title-icon" />
+        <text>密保问题</text>
+      </text>
+      <text class="v2-security__card-hint">
+        登记后忘记密码可用「手机号 + 全名 + 密保答案」自助重置；答案加密存储，任何人无法读回。每次提交整体替换已登记的题目。
+      </text>
+
+      <text v-if="sqLoadError" class="v2-security__field-error">{{ sqLoadError }}</text>
+      <text v-else class="v2-security__card-hint">
+        {{ sqEnrolledKeys.length >= 2 ? `已登记 ${sqEnrolledKeys.length} 题，找回通道已就绪` : '尚未登记（至少 2 题生效）' }}
+      </text>
+
+      <view class="v2-security__field">
+        <text class="v2-security__label">当前密码（二次确认）</text>
+        <input
+          v-model="sqForm.currentPassword"
+          class="v2-security__input"
+          type="text"
+          :password="true"
+          placeholder="登记需要先输入当前密码"
+          :disabled="sqBusy"
+        >
+      </view>
+
+      <view
+        v-for="(_, index) in sqRows"
+        :key="index"
+        class="v2-security__field"
+      >
+        <text class="v2-security__label">密保问题 {{ index + 1 }}</text>
+        <picker
+          mode="selector"
+          :range="sqLabelsForRow(index)"
+          :disabled="sqBusy"
+          @change="onPickQuestion($event, index)"
+        >
+          <view class="v2-security__input v2-security__picker">
+            <text :class="sqRows[index].key ? '' : 'v2-security__picker-placeholder'">
+              {{ sqRows[index].label || '选择问题' }}
+            </text>
+          </view>
+        </picker>
+        <input
+          v-model="sqRows[index].answer"
+          class="v2-security__input"
+          :placeholder="sqRows[index].key ? '输入答案（不区分大小写）' : '先选择问题'"
+          :disabled="sqBusy || !sqRows[index].key"
+        >
+      </view>
+
+      <view class="v2-security__sq-actions">
+        <button
+          v-if="sqRows.length < 3"
+          class="v2-security__sq-toggle"
+          :disabled="sqBusy"
+          @tap="addSqRow"
+        >加一题</button>
+        <button
+          v-if="sqRows.length > 2"
+          class="v2-security__sq-toggle"
+          :disabled="sqBusy"
+          @tap="removeSqRow"
+        >减一题</button>
+      </view>
+
+      <text v-if="sqError" class="v2-security__field-error">{{ sqError }}</text>
+
+      <button class="v2-security__submit" :disabled="sqBusy" @tap="submitSq">
+        {{ sqBusy ? '提交中…' : '登记密保问题' }}
+      </button>
+    </view>
+
     <!-- 登录设备：本人全部设备会话（服务端连已撤销/已过期一起下发，用户要看得见"哪台被踢过"） -->
     <view class="v2-security__card">
       <text class="v2-security__card-title">
@@ -104,10 +179,16 @@ import { useFontScale } from '../../shared/theme'
  */
 import { computed, onMounted, reactive, ref } from 'vue'
 import Taro from '@tarojs/taro'
-import { changePassword, listSessions, revokeSession } from '../../services/api/identity'
+import {
+  changePassword,
+  enrollSecurityQuestions,
+  getSecurityQuestionStatus,
+  listSessions,
+  revokeSession,
+} from '../../services/api/identity'
 import { V2ApiError, apiClient, createTaroTokenStore } from '../../services/api/client'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
-import { errorTextOf, formatDateTime } from '../shared/page-utils'
+import { errorTextOf, formatDateTime } from '../../pages/shared/page-utils'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
@@ -243,6 +324,87 @@ async function submit(): Promise<void> {
   }
 }
 
+// ==================== V72：密保问题登记 ====================
+
+type SqOption = { key: string; label: string }
+
+const sqCatalog = ref<SqOption[]>([])
+const sqEnrolledKeys = ref<string[]>([])
+const sqLoadError = ref('')
+const sqBusy = ref(false)
+const sqError = ref('')
+const sqForm = reactive({ currentPassword: '' })
+const sqRows = ref<Array<{ key: string; label: string; answer: string }>>([
+  { key: '', label: '', answer: '' },
+  { key: '', label: '', answer: '' },
+])
+
+async function loadSq(): Promise<void> {
+  sqLoadError.value = ''
+  try {
+    const status = await getSecurityQuestionStatus()
+    sqCatalog.value = status.catalog
+    sqEnrolledKeys.value = [...status.enrolledKeys]
+  } catch (cause) {
+    sqLoadError.value = errorTextOf(cause, '密保问题目录加载失败，请稍后重试')
+  }
+}
+
+/** 本行下拉可选项 = 目录 - 其它行已选的键（提交前就挡住"题目重复"）。 */
+function sqLabelsForRow(rowIndex: number): string[] {
+  const picked = new Set(sqRows.value.map((row, index) => (index === rowIndex ? '' : row.key)))
+  return sqCatalog.value
+    .filter(option => !picked.has(option.key))
+    .map(option => option.label)
+}
+
+function onPickQuestion(event: { detail: { value: string | number } }, rowIndex: number): void {
+  const labels = sqLabelsForRow(rowIndex)
+  const label = labels[Number(event.detail.value)] ?? ''
+  const option = sqCatalog.value.find(candidate => candidate.label === label)
+  if (option) sqRows.value[rowIndex] = { key: option.key, label: option.label, answer: sqRows.value[rowIndex].answer }
+}
+
+function addSqRow(): void {
+  sqRows.value = [...sqRows.value, { key: '', label: '', answer: '' }]
+}
+
+function removeSqRow(): void {
+  sqRows.value = sqRows.value.slice(0, -1)
+}
+
+async function submitSq(): Promise<void> {
+  if (sqBusy.value) return
+  sqError.value = ''
+  if (!sqForm.currentPassword) {
+    sqError.value = '登记需要先输入当前密码'
+    return
+  }
+  if (sqRows.value.some(row => !row.key)) {
+    sqError.value = '请为每一行选择问题'
+    return
+  }
+  if (sqRows.value.some(row => !row.answer.trim())) {
+    sqError.value = '请填写全部答案'
+    return
+  }
+  sqBusy.value = true
+  try {
+    await enrollSecurityQuestions({
+      currentPassword: sqForm.currentPassword,
+      answers: sqRows.value.map(row => ({ questionKey: row.key, answer: row.answer.trim() })),
+    })
+    sqForm.currentPassword = ''
+    sqRows.value = sqRows.value.map(row => ({ key: row.key, label: row.label, answer: '' }))
+    await Taro.showToast({ title: '密保问题已登记', icon: 'success' })
+    await loadSq()
+  } catch (cause) {
+    sqError.value = errorTextOf(cause, '密保登记失败，请稍后重试')
+  } finally {
+    sqBusy.value = false
+  }
+}
+
 defineExpose({
   form,
   canSubmit,
@@ -259,10 +421,19 @@ defineExpose({
   sessionActionError,
   loadSessions,
   confirmRevoke,
+  sqCatalog,
+  sqEnrolledKeys,
+  sqRows,
+  sqBusy,
+  loadSq,
+  submitSq,
+  sqLabelsForRow,
+  onPickQuestion,
 })
 
 onMounted(() => {
   void loadSessions()
+  void loadSq()
 })
 </script>
 
@@ -307,6 +478,16 @@ onMounted(() => {
     }
   }
   &__field-error { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
+  &__picker { display: flex; align-items: center; }
+  &__picker-placeholder { color: var(--feige-text-tertiary); }
+  &__sq-actions { display: flex; gap: 16rpx; }
+  &__sq-toggle {
+    width: auto; min-width: 0; height: 60rpx; line-height: 60rpx; padding: 0 30rpx;
+    background: var(--feige-surface-muted); color: var(--feige-text-secondary);
+    border: 0; border-radius: var(--feige-radius-full); font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    &::after { border: 0; }
+    &[disabled] { opacity: 0.45; }
+  }
   &__submit {
     height: 88rpx;
     line-height: 88rpx;

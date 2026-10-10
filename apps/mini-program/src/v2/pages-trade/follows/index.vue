@@ -28,7 +28,7 @@
         <view class="v2-follows__main">
           <view class="v2-follows__name-row">
             <text class="v2-follows__handle">{{ entry.handle }}</text>
-            <view v-if="entry.verification === 'VERIFIED'" class="feige-i feige-i-verified-indigo v2-follows__verified" />
+            <view v-if="entry.verification === 'VERIFIED'" class="feige-i feige-i-verified-blue v2-follows__verified" />
           </view>
           <text class="v2-follows__meta">{{ followTimeOf(entry.followedAt) }}</text>
         </view>
@@ -61,8 +61,8 @@ import type { components } from '../../../../../../packages/api-contract/generat
 import { me } from '../../services/api/identity'
 
 type Follow = components['schemas']['Follow']
-import { errorTextOf, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
-import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
+import { errorTextOf, describePageError, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
+import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
 
 const relation = ref<'FOLLOWING' | 'FOLLOWERS'>('FOLLOWING')
 const state = ref<PagePhase>('loading')
@@ -194,7 +194,7 @@ onMounted(() => {
     display: flex; gap: 40rpx; padding: 20rpx 32rpx 12rpx;
     border-bottom: 1rpx solid var(--feige-border);
   }
-  &__tab { color: var(--feige-text-tertiary); font-size: 28rpx; font-weight: 600; }
+  &__tab { color: var(--feige-text-tertiary); font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600; }
   &__tab--active { color: var(--feige-text); font-weight: 800; }
   &__list { display: flex; flex-direction: column; }
   &__row {
@@ -205,14 +205,14 @@ onMounted(() => {
   }
   &__main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4rpx; }
   &__name-row { display: flex; align-items: center; gap: 8rpx; }
-  &__handle { font-size: 27rpx; font-weight: 700; color: var(--feige-text); }
+  &__handle { font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__verified { width: 26rpx; height: 26rpx; }
-  &__meta { font-size: 22rpx; color: var(--feige-text-tertiary); }
+  &__meta { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__unfollow {
     margin: 0; padding: 0 30rpx; height: 58rpx; line-height: 58rpx;
     background: var(--feige-surface-muted); color: var(--feige-text-secondary);
     border: 0; border-radius: var(--feige-radius-full);
-    font-size: 23rpx; font-weight: 700;
+    font-size: calc(23rpx * var(--feige-font-scale, 1)); font-weight: 700;
     &::after { border: 0; }
     &[disabled] { opacity: 0.45; }
   }

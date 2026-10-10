@@ -20,7 +20,7 @@
         <view class="v2-topic-feed__card-head">
           <view class="feige-avatar feige-avatar--md">{{ (item.author?.handle || '同').slice(0, 1).toUpperCase() }}</view>
           <text class="v2-topic-feed__author">{{ item.author?.handle || '校园同学' }}</text>
-          <view v-if="item.author?.verification === 'VERIFIED'" class="feige-i feige-i-verified-indigo v2-topic-feed__verified" />
+          <view v-if="item.author?.verification === 'VERIFIED'" class="feige-i feige-i-verified-blue v2-topic-feed__verified" />
           <text class="v2-topic-feed__time">· {{ relativeTimeOf(item.createdAt) }}</text>
         </view>
         <text v-if="item.title" class="v2-topic-feed__title">{{ item.title }}</text>
@@ -64,7 +64,7 @@ import { onMounted, ref } from 'vue'
 import Taro, { usePullDownRefresh, useReachBottom } from '@tarojs/taro'
 import { getMediaDownloadUrl, topicContentsPager, type Content } from '../../services/api/content'
 import type { CursorPager } from '../../services/api/client'
-import { errorTextOf, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
+import { errorTextOf, relativeTimeCn as relativeTimeOf, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
@@ -137,22 +137,6 @@ async function resolveCovers(list: Content[]): Promise<void> {
   }))
 }
 
-/** Threads 式相对时间：刚刚 / n 分钟 / n 小时 / n 天 / 具体日期。 */
-function relativeTimeOf(iso: string | undefined): string {
-  if (!iso) return ''
-  const then = Date.parse(iso)
-  if (!Number.isFinite(then)) return ''
-  const diff = Date.now() - then
-  if (diff < 60_000) return '刚刚'
-  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟`
-  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时`
-  if (diff < 7 * 86_400_000) return `${Math.floor(diff / 86_400_000)} 天`
-  const date = new Date(then)
-  const now = new Date()
-  if (date.getFullYear() === now.getFullYear()) return `${date.getMonth() + 1} 月 ${date.getDate()} 日`
-  return `${date.getFullYear()} 年 ${date.getMonth() + 1} 月 ${date.getDate()} 日`
-}
-
 function openDetail(id: string): void { if (id) Taro.navigateTo({ url: `/v2/pages/content-detail/index?id=${id}` }) }
 
 function goBack() {
@@ -174,7 +158,6 @@ onMounted(() => {
 </script>
 
 <style lang="scss">
-@import '../../shared/design-tokens.scss';
 
 .v2-topic-feed {
   padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 60rpx);
@@ -190,7 +173,7 @@ onMounted(() => {
 .v2-topic-feed__back { display: flex; padding: 8rpx; }
 /* chevron 基础字形朝右（❯）：返回键转 180° 成 ‹ */
 .v2-topic-feed__back-icon { width: 40rpx; height: 40rpx; transform: rotate(180deg); }
-.v2-topic-feed__name { font-size: 34rpx; font-weight: 700; color: var(--feige-primary); }
+.v2-topic-feed__name { font-size: calc(34rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-primary); }
 
 .v2-topic-feed__empty-glyph { width: 72rpx; height: 72rpx; }
 
@@ -202,13 +185,13 @@ onMounted(() => {
 }
 
 .v2-topic-feed__card-head { display: flex; align-items: center; gap: 16rpx; }
-.v2-topic-feed__author { font-size: 28rpx; font-weight: 600; color: var(--feige-text); }
+.v2-topic-feed__author { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
 .v2-topic-feed__verified { width: 28rpx; height: 28rpx; }
-.v2-topic-feed__time { font-size: 24rpx; color: var(--feige-text-tertiary); }
+.v2-topic-feed__time { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
 
-.v2-topic-feed__title { font-size: 30rpx; font-weight: 700; color: var(--feige-text); }
+.v2-topic-feed__title { font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
 .v2-topic-feed__body {
-  font-size: 28rpx; line-height: 1.55; color: var(--feige-text);
+  font-size: calc(28rpx * var(--feige-font-scale, 1)); line-height: 1.55; color: var(--feige-text);
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden;
 }
 
@@ -219,5 +202,5 @@ onMounted(() => {
 .v2-topic-feed__actions { display: flex; align-items: center; gap: 40rpx; }
 .v2-topic-feed__act { display: flex; align-items: center; gap: 8rpx; }
 .v2-topic-feed__act-icon { width: 34rpx; height: 34rpx; }
-.v2-topic-feed__act-count { font-size: 24rpx; color: var(--feige-text-secondary); }
+.v2-topic-feed__act-count { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
 </style>

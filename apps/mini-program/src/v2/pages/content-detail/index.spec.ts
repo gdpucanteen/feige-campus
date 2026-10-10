@@ -1026,16 +1026,29 @@ describe('v2 内容详情页', () => {
     wrapper.unmount()
   })
 
-  it('转发：二次确认后 repostContent 按根内容转发，成功跳新内容', async () => {
+  it('转发（运行后端口径：必带附言）：面板填附言确认后带 comment 按根转发，留在原页', async () => {
     contentApi.getContent.mockResolvedValue(content({ repostRoot: 'root-1' }))
-    taro.showModal.mockResolvedValue({ confirm: true })
     contentApi.repostContent.mockResolvedValue(content({ id: 'ct-new', kind: 'REPOST', repostOf: 'ct-1' }))
     const wrapper = await mountPage()
-    const vm = wrapper.vm as unknown as { repostFlow: () => Promise<void> }
-    await vm.repostFlow()
-    expect(contentApi.repostContent).toHaveBeenCalledWith('ct-1', { rootContentId: 'root-1' })
-    // navigateTo（而非 redirectTo）：保留被转发的原内容页，返回键不跳过浏览上下文
-    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/content-detail/index?id=ct-new' })
+    const vm = wrapper.vm as unknown as {
+      openRepostSheet: () => void
+      confirmRepost: () => Promise<void>
+      repostSheetOpen: boolean
+      repostComment: string
+    }
+    // 点 ↻ 只弹附言面板（无二次确认弹窗）
+    vm.openRepostSheet()
+    expect(vm.repostSheetOpen).toBe(true)
+    expect(contentApi.repostContent).not.toHaveBeenCalled()
+    // 空附言：本地拦截（运行后端要求转发必带附言）
+    await vm.confirmRepost()
+    expect(contentApi.repostContent).not.toHaveBeenCalled()
+    // 填附言确认 → 带 comment 按根转发；Threads 口径留在原页只出 toast，不再跳转新帖
+    vm.repostComment = '好帖，帮顶'
+    await vm.confirmRepost()
+    expect(contentApi.repostContent).toHaveBeenCalledWith('ct-1', { rootContentId: 'root-1', comment: '好帖，帮顶' })
+    expect(taro.showToast).toHaveBeenCalledWith(expect.objectContaining({ title: '转发成功' }))
+    expect(taro.navigateTo).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 

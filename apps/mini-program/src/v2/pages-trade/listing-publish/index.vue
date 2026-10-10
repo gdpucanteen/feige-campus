@@ -68,9 +68,9 @@
 
       <view class="v2-lp__section-head">
         <text class="v2-lp__label">标题（必填）</text>
-        <text class="v2-lp__counter">{{ title.length }}/64</text>
+        <text class="v2-lp__counter">{{ title.length }}/80</text>
       </view>
-      <input v-model="title" class="v2-lp__input" placeholder="例如：九成新山地自行车，校内自提" maxlength="64" />
+      <input v-model="title" class="v2-lp__input" placeholder="例如：九成新山地自行车，校内自提" maxlength="80" />
       <text v-if="fieldErrors.title" class="v2-lp__error">{{ fieldErrors.title }}</text>
 
       <view class="v2-lp__section-head">
@@ -104,6 +104,15 @@
         >{{ preset }}</text>
       </view>
       <input v-model="category" class="v2-lp__input" placeholder="或输入自定义分类（最多 32 字）" maxlength="32" />
+
+      <view class="v2-lp__section-head">
+        <text class="v2-lp__label">交易地点（选填）</text>
+      </view>
+      <view class="v2-lp__addr-row">
+        <input v-model="tradeLocation" class="v2-lp__input v2-lp__input--addr" placeholder="如：东区教学楼一层大厅" maxlength="120" />
+        <text class="v2-lp__addr-btn" @tap="addressPickerVisible = true">地址簿</text>
+      </view>
+      <text class="v2-lp__hint">展示给买家作当面交易参考；可从地址簿带入，买家下单时自行确认。</text>
 
       <view class="v2-lp__section-head">
         <text class="v2-lp__label">成色（必填）</text>
@@ -152,6 +161,8 @@
     <button class="v2-lp__primary" :disabled="submitting || (editing && editState !== 'ready')" @tap="submit">
       {{ submitting ? (editing ? '保存中…' : '发布中…') : (editing ? '保存修改' : '发布商品') }}
     </button>
+
+    <FeigeAddressPicker :visible="addressPickerVisible" @close="addressPickerVisible = false" @select="onAddressPicked" />
   </view>
 </template>
 
@@ -175,6 +186,7 @@ import { createListing, getListing, getPublishPolicy, updateListing } from '../.
 import type { SecondhandListing, SecondhandPublishPolicy } from '../../services/api/trade'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
 import { errorTextOf } from '../../pages/shared/page-utils'
+import FeigeAddressPicker from '../../pages/shared/FeigeAddressPicker.vue'
 import { readListingPublishDraft, reorderListingImages, type ListingPublishDraft } from './index.utils'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
@@ -209,7 +221,18 @@ const description = ref('')
 const conditionLevel = ref<ListingCreateInput['conditionLevel']>('GOOD')
 const priceYuan = ref('')
 const category = ref('')
+const tradeLocation = ref('')
 const contactPolicy = ref<ListingCreateInput['contactPolicy']>('DM_ONLY')
+
+// ---- 地址簿（V70）：交易地点从常用地址带入，选中即触达 lastUsedAt（组件内处理） ----
+const addressPickerVisible = ref(false)
+
+function onAddressPicked(tradeLocationEntry: { pointName: string; doorDetail?: string }): void {
+  tradeLocation.value = (tradeLocationEntry.doorDetail
+    ? `${tradeLocationEntry.pointName} ${tradeLocationEntry.doorDetail}`
+    : tradeLocationEntry.pointName).slice(0, 120)
+  addressPickerVisible.value = false
+}
 
 const fieldErrors = ref<Record<string, string>>({})
 const serverErrorLines = ref<string[]>([])
@@ -252,8 +275,10 @@ async function loadForEdit(): Promise<void> {
     conditionLevel.value = (listing.conditionLevel ?? 'GOOD') as ListingCreateInput['conditionLevel']
     priceYuan.value = minorToYuanInput(listing.priceAmountMinor)
     category.value = listing.category ?? ''
-    // 契约不回显 contactPolicy（服务端隐私事实）：编辑态回落默认值，保存时以当前选择覆盖
-    contactPolicy.value = 'DM_ONLY'
+    tradeLocation.value = listing.tradeLocation ?? ''
+    // contactPolicy 由契约回显，编辑态读回当前选择：回落默认值会让"保存一次文案"把
+    // 卖家选过的「可当面验货」静默降回「仅私信」，而 PATCH 体总是带上表单当前值
+    contactPolicy.value = (listing.contactPolicy ?? 'DM_ONLY') as ListingCreateInput['contactPolicy']
     anonymous.value = Boolean(listing.anonymous)
     const ids = listing.mediaIds ?? []
     imageMediaIds.value = [...ids]
@@ -333,7 +358,8 @@ const imageError = ref('')
 const draftFields = (): ListingPublishDraft => ({
   title: title.value, description: description.value, conditionLevel: conditionLevel.value,
   priceYuan: priceYuan.value, category: category.value, contactPolicy: contactPolicy.value,
-  anonymous: anonymous.value, imagePaths: imagePaths.value, imageMediaIds: imageMediaIds.value,
+  anonymous: anonymous.value, tradeLocation: tradeLocation.value,
+  imagePaths: imagePaths.value, imageMediaIds: imageMediaIds.value,
 })
 
 function restoreDraft(): boolean {
@@ -346,12 +372,13 @@ function restoreDraft(): boolean {
   category.value = draft.category
   contactPolicy.value = draft.contactPolicy
   anonymous.value = draft.anonymous
+  tradeLocation.value = draft.tradeLocation
   imagePaths.value = draft.imagePaths
   imageMediaIds.value = draft.imageMediaIds
   return true
 }
 
-watch([title, description, conditionLevel, priceYuan, category, contactPolicy, anonymous, imagePaths, imageMediaIds], () => {
+watch([title, description, conditionLevel, priceYuan, category, contactPolicy, anonymous, tradeLocation, imagePaths, imageMediaIds], () => {
   // 编辑模式不落草稿：商品事实以服务端为真源，本地草稿只服务"新发布"场景
   if (!published.value && !editing.value) Taro.setStorageSync?.(DRAFT_STORAGE_KEY, draftFields())
 }, { deep: true })
@@ -464,6 +491,8 @@ function removeImage(index: number): void {
 function validate(): boolean {
   const errors: Record<string, string> = {}
   if (!title.value.trim()) errors.title = '请填写标题'
+  // 契约 title 是 minLength 2：只查非空会让 1 字标题本地放行、到服务端必 400
+  else if (title.value.trim().length < 2) errors.title = '标题至少 2 个字'
   if (!description.value.trim()) errors.description = '请填写描述'
   const minor = parseYuanToMinor(priceYuan.value)
   if (minor === null) errors.priceYuan = '价格格式不正确（最多两位小数，例如 12.50）'
@@ -504,6 +533,7 @@ async function submit(): Promise<void> {
         ...(imageMediaIds.value.length > 0 ? { mediaIds: imageMediaIds.value } : {}),
         contactPolicy: contactPolicy.value,
         anonymous: anonymous.value,
+        ...(tradeLocation.value.trim() ? { tradeLocation: tradeLocation.value.trim() } : {}),
       })
       Taro.showToast({ title: '修改已保存', icon: 'success' })
       try {
@@ -523,10 +553,15 @@ async function submit(): Promise<void> {
       anonymous: anonymous.value,
       ...(category.value.trim() ? { category: category.value.trim() } : {}),
       ...(imageMediaIds.value.length > 0 ? { mediaIds: imageMediaIds.value } : {}),
+      ...(tradeLocation.value.trim() ? { tradeLocation: tradeLocation.value.trim() } : {}),
     }
     published.value = await createListing(body)
     Taro.removeStorageSync?.(DRAFT_STORAGE_KEY)
-    Taro.showToast({ title: '商品已发布', icon: 'success' })
+    // 开启商品审核时发布落的是 REVIEWING——校内列表看不见它，说"已发布"是骗人
+    Taro.showToast({
+      title: published.value.state === 'REVIEWING' ? '已提交，审核通过后上架' : '商品已发布',
+      icon: 'success',
+    })
     // 分享/扫码直达时本页可能是栈底：navigateBack 失败兜底回首页，别把用户困在已清空的表单页
     try {
       await Taro.navigateBack?.()
@@ -617,6 +652,18 @@ defineExpose({
     background: var(--feige-surface-muted);
     border: 2rpx solid transparent; border-radius: var(--feige-radius-md);
     font-size: calc(28rpx * var(--feige-font-scale, 1)); box-sizing: border-box; color: var(--feige-text);
+  }
+  &__addr-row { display: flex; align-items: center; gap: 14rpx; }
+  &__input--addr { flex: 1; min-width: 0; }
+  &__addr-btn {
+    flex-shrink: 0;
+    padding: 12rpx 24rpx;
+    background: var(--feige-primary-soft);
+    color: var(--feige-primary);
+    border-radius: var(--feige-radius-full);
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
+    font-weight: 600;
+    &:active { opacity: 0.7; }
   }
   &__textarea {
     width: 100%; height: 220rpx; padding: 24rpx 28rpx;

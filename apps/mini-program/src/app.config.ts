@@ -19,20 +19,19 @@ export default defineAppConfig({
     // → 内容 →
     'v2/pages/content-detail/index',
     'v2/pages/publish/index',
-    'v2/pages/search/index',
+    // 2026-10-09 主包瘦身：search/dm-new 移入 pages-trade 分包
     // 话题系统 v1（2026-10-06）：话题广场 + 话题内容流（GET /topics、GET /topics/{id}/contents）
     'v2/pages/topics/index',
     'v2/pages/topic-feed/index',
     // → 私信 →
     'v2/pages/chat/index',
-    'v2/pages/dm-new/index',
-    // → 社区与校园 →
-    'v2/pages/campus/index',
-    'v2/pages/notifications/index',
+    // 2026-10-09 主包瘦身：dm-new 移入 pages-trade 分包
+    // → 校园与校园公告/活动、通知中心、收藏 →
+    // 2026-10-09 主包瘦身（实测主包 2177KB 超 2048 上限）：notifications/campus/favorites
+    // 三个非 tab 页移入 pages-trade 分包，跳转路径全仓同步（/v2/pages-trade/**）。
+    // lowcode/editor-preview-v3 因 customRoutes 与 H5 alias 耦合、auth 因登录入口，均留主包。
     'v2/pages/user-profile/index',
-    // 关注/粉丝列表（Threads 式关系页，user-profile 的计数行进入）
-    'v2/pages/follows/index',
-    'v2/pages/favorites/index',
+    // 关注/粉丝列表（Threads 式关系页，user-profile 的计数行进入）；2026-10-09 移入分包
     // → 低代码运行时（阶段六）：?pageKey=home 等按 pageKey 渲染当前 PUBLISHED 版本 →
     'v2/pages/lowcode/index',
     // → 低代码编辑器画布/预览宿主（V3）：admin 编辑器 iframe/弹窗按 customRoutes 的
@@ -41,12 +40,13 @@ export default defineAppConfig({
     'v2/pages/editor-preview-v3/index',
     // → 账号 →
     'v2/pages/settings/index',
-    'v2/pages/security/index',
+    // 2026-10-09 主包瘦身：security 移入 pages-trade 分包
     'v2/pages/feedback/index',
   ],
   // T-D1 分包：交易四页（低频高价值路径）独立分包，主包留给高频 tab 与内容页。
   // 路由前缀 /v2/pages-trade/**，跳转方已全部同步；tab 三页必须留在主包（微信约束）。
   // 2026-09-30 二手闲置 V2 批次：+membership（会员购买与信用分展示）。
+  // 2026-10-09 主包瘦身：+notifications/campus/favorites/address-book（主包 2177KB 超 2048 上限）。
   subPackages: [
     {
       root: 'v2/pages-trade',
@@ -60,6 +60,17 @@ export default defineAppConfig({
         'membership/index',
         // 钱包页（2026-10-06）：余额 + 充值 + 账单流水
         'wallet/index',
+        // 地址簿（2026-10-09，V70）：跑腿取送/二手自取共用的常用地址管理页
+        'address-book/index',
+        // 2026-10-09 主包瘦身移入：通知中心 / 校园公告·活动 / 我的收藏（均非 tab 页）
+        'notifications/index',
+        'campus/index',
+        'favorites/index',
+        // 同批移入（主包 2177KB 超 2048 上限）：搜索 / 新建私信 / 关注·粉丝 / 安全中心
+        'search/index',
+        'dm-new/index',
+        'follows/index',
+        'security/index',
       ],
     },
   ],

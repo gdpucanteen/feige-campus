@@ -1,4 +1,4 @@
-﻿/** Local-only draft and image-order helpers for the V2 secondhand publish page. */
+/** Local-only draft and image-order helpers for the V2 secondhand publish page. */
 export type ListingPublishDraft = {
   title: string
   description: string
@@ -7,6 +7,8 @@ export type ListingPublishDraft = {
   category: string
   contactPolicy: 'DM_ONLY' | 'DM_OR_VERIFY'
   anonymous: boolean
+  /** V76 交易地点（可选）；旧草稿没有该键，读回为空串。 */
+  tradeLocation: string
   imagePaths: string[]
   /** Same index as imagePaths; empty string means upload is pending and may be retried. */
   imageMediaIds: string[]
@@ -31,7 +33,9 @@ export function readListingPublishDraft(value: unknown): ListingPublishDraft | n
     typeof draft.conditionLevel !== 'string' || !CONDITION_LEVELS.has(draft.conditionLevel) ||
     typeof draft.priceYuan !== 'string' || typeof draft.category !== 'string' ||
     typeof draft.contactPolicy !== 'string' || !CONTACT_POLICIES.has(draft.contactPolicy) ||
-    typeof draft.anonymous !== 'boolean' || !Array.isArray(draft.imagePaths) ||
+    typeof draft.anonymous !== 'boolean' ||
+    (draft.tradeLocation !== undefined && typeof draft.tradeLocation !== 'string') ||
+    !Array.isArray(draft.imagePaths) ||
     !draft.imagePaths.every((path) => typeof path === 'string') ||
     !Array.isArray(draft.imageMediaIds) || !draft.imageMediaIds.every((id) => typeof id === 'string')
   ) return null
@@ -46,6 +50,7 @@ export function readListingPublishDraft(value: unknown): ListingPublishDraft | n
     category: draft.category,
     contactPolicy: draft.contactPolicy as ListingPublishDraft['contactPolicy'],
     anonymous: draft.anonymous,
+    tradeLocation: typeof draft.tradeLocation === 'string' ? draft.tradeLocation : '',
     imagePaths: imagePaths.slice(0, 9),
     imageMediaIds: imagePaths.slice(0, 9).map((_, index) => imageMediaIds[index] ?? ''),
   }

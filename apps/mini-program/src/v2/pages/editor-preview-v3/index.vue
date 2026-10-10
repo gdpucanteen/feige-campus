@@ -52,7 +52,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   createLowcodePreviewAbsoluteMoveMessage,
   createLowcodePreviewChannel,
@@ -113,6 +113,21 @@ const pageStyle = computed(() => ({
     ? globalTokens.value.fontFamily
     : 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
 }))
+
+// 深色预览时同步页面根/body 的颜色方案与背景：否则组件外边缘（body、滚动过滚区）
+// 仍是浅色硬编码，深色画布四周露浅色边。卸载时恢复 body 原状——预览页是独立宿主，
+// 内联残留会污染导航返回后的其它 H5 页面。
+let bodyBackgroundBeforePreview: string | null = null
+
+watch(theme, (next) => {
+  if (!isH5) return
+  const dark = next === 'dark'
+  document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
+  if (dark && bodyBackgroundBeforePreview === null) {
+    bodyBackgroundBeforePreview = document.body.style.background || ''
+  }
+  document.body.style.background = dark ? '#09090b' : bodyBackgroundBeforePreview || ''
+})
 
 function acceptMessage(value: unknown): void {
   const next = getLowcodePreviewState(value, revision.value, ownSourceId)
@@ -222,7 +237,12 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   channel?.removeEventListener('message', onMessage)
-  if (isH5) window.removeEventListener('message', onWindowMessage)
+  if (isH5) {
+    window.removeEventListener('message', onWindowMessage)
+    document.documentElement.style.colorScheme = ''
+    document.body.style.background = bodyBackgroundBeforePreview ?? ''
+    bodyBackgroundBeforePreview = null
+  }
   channel?.close()
   if (actionTimer) clearTimeout(actionTimer)
 })

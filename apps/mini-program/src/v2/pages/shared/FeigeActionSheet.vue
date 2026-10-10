@@ -50,7 +50,7 @@ function close(): void {
   border-radius: 16rpx;
   &:active { background: var(--feige-surface-muted); }
 }
-.feige-sheet__label { font-size: 28rpx; font-weight: 600; color: var(--feige-text); }
+.feige-sheet__label { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
 .feige-sheet__item--danger .feige-sheet__label { color: var(--feige-danger); }
 .feige-sheet__icon { width: 36rpx; height: 36rpx; }
 .feige-sheet__cancel {
@@ -58,6 +58,6 @@ function close(): void {
   padding: 24rpx;
   border-top: 1rpx solid var(--feige-border);
   text-align: center;
-  text { font-size: 27rpx; font-weight: 600; color: var(--feige-text-secondary); }
+  text { font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); }
 }
 </style>

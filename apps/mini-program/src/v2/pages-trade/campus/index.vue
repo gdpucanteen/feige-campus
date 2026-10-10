@@ -92,8 +92,8 @@ import {
   type UserAnnouncement,
 } from '../../services/api/campus'
 import type { CursorPager } from '../../services/api/client'
-import { errorTextOf, formatDateTime, formatMoney, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
-import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
+import { errorTextOf, formatDateTime, formatMoney, describePageError, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
+import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'

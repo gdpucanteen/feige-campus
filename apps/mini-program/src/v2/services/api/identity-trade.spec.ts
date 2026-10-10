@@ -56,7 +56,13 @@ beforeEach(() => {
 describe('identity 模块接线', () => {
   it('login：匿名直发（无 Authorization）+ 合并 deviceId/deviceFingerprint', async () => {
     taro.request.mockImplementation(() => ok(tokensFixture('a')))
-    await login({ identifier: 'user-fixture', credential: ['fixture', 'credential'].join('-') })
+    await login({
+      identifier: 'user-fixture',
+      credential: ['fixture', 'credential'].join('-'),
+      // V71 契约必填的验证码两件套：本用例只对账传输层，哑值过类型即可
+      captchaId: ['fixture', 'captcha', 'id'].join('-'),
+      captchaCode: '1A2B',
+    })
     const call = taro.request.mock.calls[0][0] as RequestOptions
     expect(call.method).toBe('POST')
     expect(call.url).toBe(`http://localhost:8092${IDENTITY_PATHS.login}`)
@@ -73,7 +79,12 @@ describe('identity 模块接线', () => {
       calls += 1
       return frozen5xx()
     })
-    await expect(login({ identifier: 'user-fixture', credential: ['fixture', 'credential'].join('-') }))
+    await expect(login({
+      identifier: 'user-fixture',
+      credential: ['fixture', 'credential'].join('-'),
+      captchaId: ['fixture', 'captcha', 'id'].join('-'),
+      captchaCode: '1A2B',
+    }))
       .rejects.toMatchObject({ code: 'WRITE_FROZEN' })
     expect(calls).toBe(1)
   })

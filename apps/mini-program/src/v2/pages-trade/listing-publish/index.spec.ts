@@ -70,6 +70,8 @@ type LpVm = {
   priceYuan: string
   category: string
   contactPolicy: string
+  tradeLocation: string
+  onAddressPicked: (entry: { pointName: string; doorDetail?: string }) => void
   fieldErrors: Record<string, string>
   serverErrorLines: string[]
   published: Record<string, unknown> | null
@@ -164,6 +166,7 @@ describe('v2 发布二手商品页', () => {
     vm.contactPolicy = 'DM_OR_VERIFY'
     vm.anonymous = true
     vm.imageMediaIds = ['md-1']
+    vm.tradeLocation = '东区教学楼一层大厅'
 
     await vm.submit()
     await flushPromises()
@@ -177,6 +180,7 @@ describe('v2 发布二手商品页', () => {
       category: '数码',
       mediaIds: ['md-1'],
       anonymous: true,
+      tradeLocation: '东区教学楼一层大厅',
     }))
     expect(trade.createListing.mock.calls[0][0]).not.toHaveProperty('sellerId')
     expect(trade.createListing.mock.calls[0][0]).not.toHaveProperty('userId')
@@ -186,11 +190,47 @@ describe('v2 发布二手商品页', () => {
     wrapper.unmount()
   })
 
-  it('服务端 400 校验失败 → 不退页，信封 message + details 字符串逐条展示', async () => {
-    trade.createListing.mockRejectedValue(validationError({ title: '标题超过 64 字符', fields: ['priceAmountMinor'] }))
+  it('交易地点（V76）：地址簿选中即回填输入框；未填时请求体整个缺席该键', async () => {
+    trade.createListing.mockResolvedValue({ id: 'ls-10', state: 'ON_SALE' })
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as LpVm
-    vm.title = 'x'
+    vm.title = '考研真题'
+    vm.description = '无笔记'
+    vm.conditionLevel = 'GOOD'
+    vm.priceYuan = '10'
+    vm.imageMediaIds = ['md-1']
+
+    // 模拟地址簿选中（组件回调同形）：pointName + doorDetail 拼接进输入框
+    vm.onAddressPicked({ pointName: '东区教学楼', doorDetail: '一层大厅' })
+    expect(vm.tradeLocation).toBe('东区教学楼 一层大厅')
+
+    await vm.submit()
+    await flushPromises()
+    expect(trade.createListing.mock.calls[0][0]).toHaveProperty('tradeLocation', '东区教学楼 一层大厅')
+    wrapper.unmount()
+
+    // 未填：请求体不带 tradeLocation 键（契约可选，缺席 = 没声明）
+    const bare = await mountPage()
+    const bareVm = bare.vm as unknown as LpVm
+    bareVm.title = '无地点商品'
+    bareVm.description = '描述'
+    bareVm.conditionLevel = 'GOOD'
+    bareVm.priceYuan = '5'
+    bareVm.imageMediaIds = ['md-1']
+    await bareVm.submit()
+    await flushPromises()
+    const bareBody = trade.createListing.mock.calls.at(-1)?.[0] as Record<string, unknown>
+    expect(bareBody).not.toHaveProperty('tradeLocation')
+    bare.unmount()
+  })
+
+  it('服务端 400 校验失败 → 不退页，信封 message + details 字符串逐条展示', async () => {
+    trade.createListing.mockRejectedValue(validationError({ title: '标题超过 80 字符', fields: ['priceAmountMinor'] }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as LpVm
+    // 标题必须过本地校验才轮到服务端定罪：本地现在按契约 minLength 2 拦 1 字标题，
+    // 用 1 字标题当"能提交出去"的样本会把这条缺口钉成期望
+    vm.title = '九成新山地自行车，校内自提'
     vm.description = 'y'
     vm.priceYuan = '1'
 
@@ -199,7 +239,7 @@ describe('v2 发布二手商品页', () => {
     expect(vm.published).toBeNull()
     expect(taro.navigateBack).not.toHaveBeenCalled()
     expect(vm.serverErrorLines).toContain('参数校验失败')
-    expect(vm.serverErrorLines).toContain('title: 标题超过 64 字符')
+    expect(vm.serverErrorLines).toContain('title: 标题超过 80 字符')
     expect(vm.serverErrorLines).toContain('fields: priceAmountMinor')
     wrapper.unmount()
   })
@@ -310,6 +350,8 @@ describe('v2 发布二手商品页 · 编辑模式（?listingId=，#2 商品编�
       mediaIds: ['m-1', 'm-2'],
       state: 'ON_SALE',
       anonymous: false,
+      // 卖家当初选的是"可当面验货"：契约回显后编辑态必须读回它，否则一次 PATCH 就静默降回 DM_ONLY
+      contactPolicy: 'DM_OR_VERIFY',
       createdAt: '2026-10-01T08:00:00Z',
     }
   }
@@ -335,8 +377,8 @@ describe('v2 发布二手商品页 · 编辑模式（?listingId=，#2 商品编�
     expect(vm.priceYuan).toBe('258')
     expect(vm.category).toBe('运动户外')
     expect(vm.imageMediaIds).toEqual(['m-1', 'm-2'])
-    // 服务端不回显 contactPolicy：回落默认值
-    expect(vm.contactPolicy).toBe('DM_ONLY')
+    // 编辑态读回卖家当前选择的联系方式口径（契约回显）：回落默认值会让"保存一次文案"把它静默降回 DM_ONLY
+    expect(vm.contactPolicy).toBe('DM_OR_VERIFY')
     wrapper.unmount()
   })
 

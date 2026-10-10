@@ -20,6 +20,9 @@ page {
   --feige-text-tertiary: #999999;
   --feige-border: #efefef;
   --feige-border-strong: #dbdbdb;
+  /* 帖子/列表分隔发丝线（2026-10-09 实测 threads.com：每帖 border-top 0.667px；
+     深色实测值 rgba(243,245,247,0.15)，浅色取同构反相 rgba(0,0,0,0.1)） */
+  --feige-hairline: rgba(0, 0, 0, 0.1);
 
   /* 品牌靛蓝仅保留在品牌瞬间（logo/主按钮），不做全局主题色 */
   --feige-primary: #4f46e5;
@@ -48,6 +51,11 @@ page {
 
   /* 未读蓝（Threads/IG 未读点与未读徽标口径，深浅色同值；2026-10-08 实测 threads.com） */
   --feige-unread: #0095f6;
+
+  /* CTA 蓝：Threads composer 发布键/主行动键口径（IG 同源蓝，深浅色同值；
+     信息流图标保持单色，只有"发布/回复提交"这一类主行动用蓝） */
+  --feige-cta: #0095f6;
+  --feige-cta-press: #0088e0;
 
   /* 正文字号缩放：settings 五档（0.9/1/1.1/1.2/1.3），全部 font-size 以 calc 消费；
      weapp 由 page-meta page-style 注入页面级覆盖，H5 由 theme.ts 写 documentElement */
@@ -78,6 +86,8 @@ page {
   --feige-text-tertiary: #666666;
   --feige-border: #262626;
   --feige-border-strong: #363636;
+  /* 分隔发丝线：深色实测值（threads.com） */
+  --feige-hairline: rgba(243, 245, 247, 0.15);
 
   --feige-primary: #818cf8;
   --feige-primary-strong: #6366f1;
@@ -103,6 +113,10 @@ page {
 
   /* 未读蓝：深色同值（Threads 深色未读点不变色） */
   --feige-unread: #0095f6;
+
+  /* CTA 蓝：深色同值（Threads 深色 composer 发布键不变色） */
+  --feige-cta: #0095f6;
+  --feige-cta-press: #33a4f6;
 
   --feige-shadow-soft: 0 1rpx 2rpx rgba(0, 0, 0, 0.4);
   --feige-shadow-hover: 0 4rpx 12rpx rgba(0, 0, 0, 0.5);
@@ -388,7 +402,7 @@ page {
   gap: 20rpx;
   padding: 28rpx 28rpx;
   background: var(--feige-surface);
-  border-bottom: 1rpx solid var(--feige-border);
+  border-bottom: 1rpx solid var(--feige-hairline);
   transition: background-color 120ms ease;
 }
 .feige-cell:last-child { border-bottom: 0; }

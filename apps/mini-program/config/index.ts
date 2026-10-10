@@ -11,6 +11,7 @@ type MiniCssPluginStub = {
 }
 type WebpackChainStub = {
   merge: (config: Record<string, unknown>) => void
+  devtool: (devtool: string | false) => void
   plugins: { get: (name: string) => MiniCssPluginStub | undefined }
   output: {
     filename: (pattern: string) => void
@@ -81,6 +82,12 @@ export default defineConfig(async (merge) => {
         cssModules: { enable: false, config: {} },
       },
       lazyCodeLoading: 'requiredComponents',
+      // 主包体积（2026-10-09 实测）：主包 2177KB 超微信 2048KB 上限。开启官方的
+      // "仅被分包引用的模块自动下沉分包"后，common.js 里只被 pages-trade 使用的部分
+      // 会移入分包，主包回到限内。上传前请以 dist-weapp 复算：主包 = 总大小 - 各分包。
+      optimizeMainPackage: {
+        enable: true,
+      },
       compile: {
         exclude: [],
         include: [
@@ -154,6 +161,13 @@ export default defineConfig(async (merge) => {
         // immutable 缓存会让发版后的浏览器永远拿旧 chunk（本轮多次"改了不生效"的根因）。
         chain.output.filename('js/[name].[contenthash].js')
         chain.output.chunkFilename('js/[name].[contenthash].js')
+        // H5 dev 白屏根因（2026-10-09 定位）：Taro H5 默认 devtool 是 eval 系，而
+        // src/index.html 的 CSP（收敛拍板）不允许 'unsafe-eval' —— webpack runtime
+        // 一执行 eval 就被拦截，#app 永远空、无任何可见报错。dev 下改用 source-map
+        // （产物不内联 eval，重编译稍慢），CSP 不放宽；生产构建保持默认不受影响。
+        if (isDev) {
+          chain.devtool('source-map')
+        }
       },
       // 本地 H5 联调与同源部署同构：请求打到 dev server，由 proxy 转发到本机后端。
       // 代理目标可用 TARO_APP_PROXY_TARGET 覆盖（默认 8092 = AGENTS.md 本地开发口；

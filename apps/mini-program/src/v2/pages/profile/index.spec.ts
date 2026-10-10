@@ -142,7 +142,7 @@ describe('v2 个人中心', () => {
     // 改密入口必须真的在页面上（不只是有个函数）：VC-169 的整条链就靠这一跳被用户走到
     expect(wrapper.text()).toContain('账号安全')
     vm.goSecurity()
-    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/security/index' })
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages-trade/security/index' })
     wrapper.unmount()
   })
 
@@ -178,12 +178,12 @@ describe('v2 个人中心', () => {
   it('功能入口：通知/校园/收藏/发布二手/骑手入驻/反馈 六个入口都可跳转', async () => {
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as { go: (url: string) => void }
-    vm.go('/v2/pages/notifications/index')
-    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/notifications/index' })
-    vm.go('/v2/pages/campus/index')
-    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/campus/index' })
-    vm.go('/v2/pages/favorites/index')
-    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/favorites/index' })
+    vm.go('/v2/pages-trade/notifications/index')
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages-trade/notifications/index' })
+    vm.go('/v2/pages-trade/campus/index')
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages-trade/campus/index' })
+    vm.go('/v2/pages-trade/favorites/index')
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages-trade/favorites/index' })
     vm.go('/v2/pages-trade/listing-publish/index')
     expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages-trade/listing-publish/index' })
     vm.go('/v2/pages-trade/rider-onboarding/index')
@@ -221,7 +221,7 @@ describe('v2 个人中心', () => {
 
     vm.goFollows('FOLLOWERS')
     expect(taro.navigateTo).toHaveBeenCalledWith({
-      url: '/v2/pages/follows/index?userId=u-1&relation=FOLLOWERS',
+      url: '/v2/pages-trade/follows/index?userId=u-1&relation=FOLLOWERS',
     })
     wrapper.unmount()
   })

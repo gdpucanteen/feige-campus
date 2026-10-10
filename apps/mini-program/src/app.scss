@@ -41,6 +41,14 @@ taro-scroll-view-core::-webkit-scrollbar {
   transform: scale(0.98);
 }
 
+/* 点赞心形弹跳（Threads 口径）：feed/详情页点赞图标共用（类上加 --pop 触发一次） */
+@keyframes feige-heart-pop {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.45); }
+  70% { transform: scale(0.85); }
+  100% { transform: scale(1); }
+}
+
 /* ── H5 全局导航（app.ts 注入，所有页面常驻）：Taro 自带 tabBar 全端隐藏 ── */
 /* Taro 4 H5 的 tabBar 外层元素是 <taro-tabbar>（类名 taro-tabbar__tabbar），
    旧选择器 .taro-tabbar__bar 只匹配 Taro 3——类名失配导致与自绘导航双层叠加 */
@@ -304,4 +312,14 @@ taro-input-core input {
   background: transparent !important;
   color: inherit !important;
   caret-color: var(--feige-text, '#fff');
+}
+
+/* H5 输入核自绘文本不做垂直居中（文字顶在框顶）：统一 flex 垂直居中。
+   weapp 端是原生组件，本就地居中，不受影响 */
+taro-input-core {
+  display: flex;
+  align-items: center;
+}
+taro-textarea-core {
+  display: block;
 }

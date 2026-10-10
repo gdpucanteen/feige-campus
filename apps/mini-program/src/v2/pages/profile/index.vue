@@ -31,7 +31,7 @@
 
       <!-- 统计行（对标闲鱼：收藏/关注/粉丝），点击进各自列表；加载失败显示 — 不编造 0 -->
       <view class="v2-profile__stats">
-        <view class="v2-profile__stat" @tap="go('/v2/pages/favorites/index')">
+        <view class="v2-profile__stat" @tap="go('/v2/pages-trade/favorites/index')">
           <text class="v2-profile__stat-num feige-num">{{ favoriteCount ?? '—' }}</text>
           <text class="v2-profile__stat-label">我的收藏</text>
         </view>
@@ -115,17 +115,17 @@
 
       <!-- 功能入口：单色线性图标（与全站图标语言一致，Threads 式极简）；每个入口指向的消费端页面由对应功能提供；入口存在而页面缺失视为缺陷 -->
       <view class="feige-cells">
-        <view class="feige-cell" @tap="go('/v2/pages/notifications/index')">
+        <view class="feige-cell" @tap="go('/v2/pages-trade/notifications/index')">
           <view class="feige-i feige-i-bell-gray v2-profile__menu-glyph" />
           <text class="feige-cell__label">通知中心</text>
           <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
         </view>
-        <view class="feige-cell" @tap="go('/v2/pages/campus/index')">
+        <view class="feige-cell" @tap="go('/v2/pages-trade/campus/index')">
           <view class="feige-i feige-i-building-gray v2-profile__menu-glyph" />
           <text class="feige-cell__label">校园公告 · 活动</text>
           <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
         </view>
-        <view class="feige-cell" @tap="go('/v2/pages/favorites/index')">
+        <view class="feige-cell" @tap="go('/v2/pages-trade/favorites/index')">
           <view class="feige-i feige-i-star-gray v2-profile__menu-glyph" />
           <text class="feige-cell__label">我的收藏</text>
           <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
@@ -138,6 +138,12 @@
         <view class="feige-cell" @tap="go('/v2/pages-trade/rider-onboarding/index')">
           <view class="feige-i feige-i-box-gray v2-profile__menu-glyph" />
           <text class="feige-cell__label">骑手入驻</text>
+          <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
+        </view>
+        <!-- 地址簿（V70）：跑腿取送/二手自取共用的常用地址管理 -->
+        <view class="feige-cell" @tap="go('/v2/pages-trade/address-book/index')">
+          <view class="feige-i feige-i-home-gray v2-profile__menu-glyph" />
+          <text class="feige-cell__label">地址簿</text>
           <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
         </view>
         <view class="feige-cell" @tap="go('/v2/pages/feedback/index')">
@@ -240,7 +246,7 @@ function goSettings(): void {
 }
 
 function goSecurity(): void {
-  Taro.navigateTo({ url: '/v2/pages/security/index' })
+  Taro.navigateTo({ url: '/v2/pages-trade/security/index' })
 }
 
 /** 钱包卡 → 钱包页（余额/充值/账单，pages-trade 子包）。 */
@@ -340,7 +346,7 @@ async function loadTradeStats(): Promise<void> {
 function goFollows(relation: 'FOLLOWING' | 'FOLLOWERS'): void {
   const userId = user.value?.userId
   if (!userId) return
-  void Taro.navigateTo({ url: `/v2/pages/follows/index?userId=${userId}&relation=${relation}` })
+  void Taro.navigateTo({ url: `/v2/pages-trade/follows/index?userId=${userId}&relation=${relation}` })
 }
 
 defineExpose({

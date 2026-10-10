@@ -10,16 +10,25 @@
       >{{ cat.icon }}</text>
     </view>
     <scroll-view class="feige-emoji__grid" scroll-y :scroll-top="0">
-      <view class="feige-emoji__cells">
+      <view v-if="activeCat === 'recent' && recent.length === 0" class="feige-emoji__empty">
+        <text>还没有常用表情，先去下面点几个吧</text>
+      </view>
+      <view v-else class="feige-emoji__cells">
         <text
-          v-for="face in EMOJI_SET[activeCat]"
+          v-for="face in visibleFaces"
           :key="face"
           class="feige-emoji__cell"
-          @tap="emit('insert', face)"
+          @tap="pick(face)"
         >{{ face }}</text>
       </view>
     </scroll-view>
-    <view class="feige-emoji__backspace" @tap="emit('backspace')">
+    <view
+      class="feige-emoji__backspace"
+      @tap="emit('backspace')"
+      @touchstart="startBackspaceRepeat"
+      @touchend="stopBackspaceRepeat"
+      @touchcancel="stopBackspaceRepeat"
+    >
       <view class="feige-i feige-emoji__backspace-icon" :class="'feige-i-' + backspaceIcon" />
     </view>
   </view>
@@ -29,10 +38,15 @@
 /**
  * Threads/IG 式分类 emoji 面板：顶部分类 tab（图标），网格滚动，右下删除键。
  * 只管呈现与插入信号（insert/backspace），草稿由宿主页持有。
+ * - 「最近使用」档：emoji-recent 本地持久化（32 个，去重置顶），IG 面板同位
+ * - 面板入场：上滑淡入（Threads sheet 口径）
+ * - 删除键：点按删一个，长按 400ms 后连删（110ms/个），系统键盘同手感
  */
-import { ref } from 'vue'
+import { computed, onUnmounted, ref } from 'vue'
+import { loadRecentEmojis, pushRecentEmoji } from '../../shared/emoji-recent'
 
 const CATEGORIES = [
+  { key: 'recent', icon: '🕘' },
   { key: 'smileys', icon: '😀' },
   { key: 'people', icon: '👋' },
   { key: 'hearts', icon: '❤️' },
@@ -45,7 +59,7 @@ const CATEGORIES = [
 
 type CatKey = (typeof CATEGORIES)[number]['key']
 
-const EMOJI_SET: Record<CatKey, string[]> = {
+const EMOJI_SET: Record<Exclude<CatKey, 'recent'>, string[]> = {
   smileys: ['😀','😃','😄','😁','😆','😅','🤣','😂','🙂','🙃','😉','😊','😇','🥰','😍','🤩','😘','😗','😚','😙','🥲','😋','😛','😜','🤪','😝','🤑','🤗','🤭','🤫','🤔','🤐','🤨','😐','😑','😶','😏','😒','🙄','😬','😮‍💨','🤥','😌','😔','😪','🤤','😴','😷','🤒','🤕','🤢','🤮','🥵','🥶','🥴','😵','🤯','🤠','🥳','🥸','😎','🤓','🧐','😕','😟','🙁','😮','😯','😲','😳','🥺','😦','😧','😨','😰','😥','😢','😭','😱','😖','😣','😞','😓','😩','😫','🥱','😤','😡','😠','🤬','😈','👿','💀','💩','🤡','👻','👽','🤖'],
   people: ['👋','🤚','✋','🖖','👌','🤌','🤏','✌️','🤞','🤟','🤘','🤙','👈','👉','👆','👇','☝️','👍','👎','✊','👊','🤛','🤜','👏','🙌','👐','🤲','🤝','🙏','💪','🦾','✍️','💅','🤳','👶','🧑','👨','👩','🧓','👴','👵','🙆','🙅','🙋','🧏','🤦','🤷','💆','💇','🧖','💃','🕺','👯','🧑‍🤝‍🧑','👨‍👩‍👧','👫','👬','👭','🤰','🫄','🤱','🙅‍♂️','🙅‍♀️','🙆‍♂️','🙆‍♀️','🙋‍♂️','🙋‍♀️','🤷‍♂️','🤷‍♀️','🤦‍♂️','🤦‍♀️'],
   hearts: ['❤️','🧡','💛','💚','💙','💜','🖤','🤍','🤎','💔','❣️','💕','💞','💓','💗','💖','💘','💝','💟','♥️','💌','🫶','💋','👩‍❤️‍👨','👩‍❤️‍👩','👨‍❤️‍👨','😍','🥰','😘','😗','😙','😚','🤩','🥲','😎','🤗','🫂'],
@@ -58,7 +72,36 @@ const EMOJI_SET: Record<CatKey, string[]> = {
 
 const emit = defineEmits<{ insert: [face: string]; backspace: [] }>()
 const activeCat = ref<CatKey>('smileys')
+const recent = ref<string[]>(loadRecentEmojis())
 const backspaceIcon = 'chevron-gray'
+
+const visibleFaces = computed(() => (activeCat.value === 'recent' ? recent.value : EMOJI_SET[activeCat.value]))
+
+function pick(face: string): void {
+  emit('insert', face)
+  recent.value = pushRecentEmoji(face)
+}
+
+// ---------- 删除键长按连删（touchstart/touchend 口径，weapp/H5 同一事件名） ----------
+const HOLD_DELAY_MS = 400
+const REPEAT_INTERVAL_MS = 110
+let holdTimer: ReturnType<typeof setTimeout> | null = null
+let repeatTimer: ReturnType<typeof setInterval> | null = null
+
+function stopBackspaceRepeat(): void {
+  if (holdTimer !== null) { clearTimeout(holdTimer); holdTimer = null }
+  if (repeatTimer !== null) { clearInterval(repeatTimer); repeatTimer = null }
+}
+
+function startBackspaceRepeat(): void {
+  stopBackspaceRepeat()
+  holdTimer = setTimeout(() => {
+    holdTimer = null
+    repeatTimer = setInterval(() => emit('backspace'), REPEAT_INTERVAL_MS)
+  }, HOLD_DELAY_MS)
+}
+
+onUnmounted(stopBackspaceRepeat)
 </script>
 
 <style lang="scss">
@@ -68,28 +111,51 @@ const backspaceIcon = 'chevron-gray'
   background: var(--feige-bg);
   border-top: 1rpx solid var(--feige-border);
   position: relative;
+  /* 面板入场（Threads sheet 口径）：上滑淡入 */
+  animation: feige-emoji-rise 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes feige-emoji-rise {
+  from { transform: translateY(18%); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
 }
 .feige-emoji__cats {
   display: flex;
-  gap: 8rpx;
-  padding: 12rpx 20rpx 6rpx;
-  border-bottom: 1rpx solid var(--feige-border);
+  gap: 4rpx;
+  padding: 10rpx 20rpx 0;
 }
+/* IG 分类 tab 口径：选中=全不透明 + 短下划线（替代灰底块），未选中半透明 */
 .feige-emoji__cat {
   flex: 1;
   text-align: center;
   font-size: calc(38rpx * var(--feige-font-scale, 1));
-  padding: 8rpx 0;
-  border-radius: 12rpx;
-  opacity: 0.55;
-  transition: opacity 120ms ease, background-color 120ms ease;
+  padding: 8rpx 0 12rpx;
+  opacity: 0.45;
+  position: relative;
+  transition: opacity 120ms ease;
 }
 .feige-emoji__cat--on {
   opacity: 1;
-  background: var(--feige-surface-muted);
+  &::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    bottom: 0;
+    transform: translateX(-50%);
+    width: 40rpx;
+    height: 5rpx;
+    border-radius: 3rpx;
+    background: var(--feige-text);
+  }
 }
 .feige-emoji__grid {
   height: 380rpx;
+}
+.feige-emoji__empty {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text { color: var(--feige-text-tertiary); font-size: calc(24rpx * var(--feige-font-scale, 1)); }
 }
 .feige-emoji__cells {
   display: flex;
@@ -99,9 +165,10 @@ const backspaceIcon = 'chevron-gray'
 .feige-emoji__cell {
   width: 12.5%;
   text-align: center;
-  font-size: calc(46rpx * var(--feige-font-scale, 1));
+  font-size: calc(48rpx * var(--feige-font-scale, 1));
   padding: 8rpx 0;
   line-height: 1.3;
+  transition: transform 120ms ease;
   &:active { transform: scale(1.25); }
 }
 .feige-emoji__backspace {
@@ -115,6 +182,8 @@ const backspaceIcon = 'chevron-gray'
   display: flex;
   align-items: center;
   justify-content: center;
+  transition: transform 120ms ease;
+  &:active { transform: scale(0.92); }
 }
 .feige-emoji__backspace-icon { width: 32rpx; height: 32rpx; transform: rotate(180deg); }
 </style>

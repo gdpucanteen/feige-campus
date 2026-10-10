@@ -30,7 +30,29 @@ export const CAMPUS_PATHS = {
   activities: '/api/v2/activities',
   boards: '/api/v2/boards',
   feedback: '/api/v2/feedback',
+  campuses: '/api/v2/campuses',
 } as const
+
+// ---------- 公开校区列表（注册选校用，匿名可访问） ----------
+
+/**
+ * 公开校区条目：直接取契约生成类型 {@code CampusPublicCampus}（packages/api-contract 已落地，
+ * 与本文件其余类型同一口径，不再手抄形状）。只出 ACTIVE 学校；
+ * 这一格对外叫 {@code tenantId}（契约铁律：响应体不得出现 schoolId）；
+ * latitude/longitude 服务端可能未配置（null 时该格省略），调用方必须按"坐标可选"如实处理。
+ */
+export type CampusPublicItem = Schemas['CampusPublicCampus']
+/** 公开校区列表响应：一次性全量 {items}，不走游标分页封装。 */
+export type CampusPublicList = Schemas['CampusPublicListResponse']
+
+/**
+ * 公开校区列表（GET /api/v2/campuses）：注册选校用，无需登录——anonymous 让 client
+ * 不带 Authorization 头（未登录用户本无令牌，client 对缺令牌的 GET 不会抛错）。
+ * 响应是 {items:[…]} 平铺列表而非 CursorPage，故走 get 而非 page/pager。
+ */
+export function listPublicCampuses(options?: RequestOptions): Promise<CampusPublicList> {
+  return apiClient.get<CampusPublicList>(CAMPUS_PATHS.campuses, undefined, { anonymous: true, ...options })
+}
 
 // ---------- 公告（本校已发布） ----------
 

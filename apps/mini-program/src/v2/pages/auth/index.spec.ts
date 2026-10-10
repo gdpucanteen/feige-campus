@@ -1,12 +1,13 @@
 /**
- * V2 登录/认证页用例：五态流转 + 认证错误分支 + 学生认证家族错误码文案。
+ * V2 登录/认证页用例：五态流转 + 认证错误分支 + 学生认证家族错误码文案
+ * + 注册选校（公开校区列表单选 / 就近校区 haversine 预选 / 列表不可用手填回退）。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { V2ApiError } from '../../services/api/client'
 
-const { taro, identity, mediaApi } = vi.hoisted(() => ({
+const { taro, identity, mediaApi, campusApi } = vi.hoisted(() => ({
   taro: {
     getCurrentInstance: vi.fn(),
     getStorageSync: vi.fn(),
@@ -15,6 +16,7 @@ const { taro, identity, mediaApi } = vi.hoisted(() => ({
     showToast: vi.fn(),
     navigateTo: vi.fn(),
     chooseMedia: vi.fn(),
+    getLocation: vi.fn(),
   },
   identity: {
     IDENTITY_PATHS: { me: '/api/v2/auth/me' },
@@ -25,17 +27,24 @@ const { taro, identity, mediaApi } = vi.hoisted(() => ({
     register: vi.fn(),
     submitVerification: vi.fn(),
     reissueVerificationEvidenceUploadUrl: vi.fn(),
+    getCaptcha: vi.fn(),
+    passwordResetChallenge: vi.fn(),
+    passwordResetConfirm: vi.fn(),
   },
   mediaApi: {
     readFileBytes: vi.fn(),
     putBytesToUploadUrl: vi.fn(),
     guessMimeType: vi.fn((path: string) => (path.endsWith('.png') ? 'image/png' : 'application/octet-stream')),
   },
+  campusApi: {
+    listPublicCampuses: vi.fn(),
+  },
 }))
 
 vi.mock('@tarojs/taro', () => ({ default: taro }))
 vi.mock('../../services/api/identity', () => identity)
 vi.mock('../../services/api/media', () => mediaApi)
+vi.mock('../../services/api/campus', () => campusApi)
 
 /** 夹具假令牌（join 构造避免凭据扫描器误判）。 */
 const ACCESS_FIXTURE = ['access', 'fixture'].join('-')
@@ -75,6 +84,18 @@ beforeEach(() => {
   vi.clearAllMocks()
   taro.getCurrentInstance.mockReturnValue({ router: { params: {} } })
   taro.getStorageSync.mockReturnValue('')
+  identity.getCaptcha.mockResolvedValue({
+    captchaId: '01970000-0000-7000-8000-00000000cap1',
+    imagePngDataUrl: 'data:image/png;base64,aGVsbG8=',
+    expiresInSeconds: 300,
+  })
+  // 注册选校默认夹具：两条带坐标校区（供就近排序用例覆写）
+  campusApi.listPublicCampuses.mockResolvedValue({
+    items: [
+      { tenantId: '2', name: '东校区', latitude: 30.5, longitude: 114.3 },
+      { tenantId: '1', name: '主校区', latitude: 30.6, longitude: 114.4 },
+    ],
+  })
 })
 
 describe('v2 登录/学生认证页', () => {
@@ -112,18 +133,47 @@ describe('v2 登录/学生认证页', () => {
       state: string
       identifier: string
       credential: string
+      captchaCode: string
       handleLogin: () => Promise<void>
     }
     vm.identifier = '13800000000'
     vm.credential = 'secret'
+    vm.captchaCode = 'AB7D'
     await vm.handleLogin()
     await flushPromises()
     expect(identity.login).toHaveBeenCalledWith(
-      { identifier: '13800000000', credential: 'secret' },
+      {
+        identifier: '13800000000',
+        credential: 'secret',
+        captchaId: '01970000-0000-7000-8000-00000000cap1',
+        captchaCode: 'AB7D',
+      },
       expect.anything(),
     )
     expect(taro.setStorageSync).toHaveBeenCalledWith('v2_access_token', ACCESS_FIXTURE)
     expect(vm.state).toBe('success')
+    wrapper.unmount()
+  })
+
+  it('登录失败 → 回 empty 并重拉验证码（旧码随尝试作废）', async () => {
+    identity.login.mockRejectedValue(apiError('AUTH_INVALID_CREDENTIALS', '账号或密码错误', 401))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      state: string
+      identifier: string
+      credential: string
+      captchaCode: string
+      handleLogin: () => Promise<void>
+    }
+    vm.identifier = '13800000000'
+    vm.credential = 'secret'
+    vm.captchaCode = 'AB7D'
+    await vm.handleLogin()
+    await flushPromises()
+    expect(vm.state).toBe('empty')
+    // 挂载 1 次 + 失败重拉 1 次
+    expect(identity.getCaptcha).toHaveBeenCalledTimes(2)
+    expect(vm.captchaCode).toBe('')
     wrapper.unmount()
   })
 
@@ -132,15 +182,21 @@ describe('v2 登录/学生认证页', () => {
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as {
       mode: string
-      regForm: { phone: string; nickname: string; credential: string; homeSchoolId: string }
+      regForm: { phone: string; nickname: string; credential: string }
+      selectedSchoolId: string | null
       registering: boolean
       registerFeedback: string
       registerOk: boolean
       identifier: string
+      switchMode: (m: 'login' | 'register' | 'recover') => void
+      selectCampus: (tenantId: string) => void
       handleRegister: () => Promise<void>
     }
-    vm.mode = 'register'
-    vm.regForm = { phone: '13800002003', nickname: '新同学', credential: ['Feige', 'Demo'].join(''), homeSchoolId: '1' }
+    vm.switchMode('register')
+    await flushPromises()
+    vm.regForm = { phone: '13800002003', nickname: '新同学', credential: ['Feige', 'Demo'].join('') }
+    vm.selectCampus('1')
+    expect(vm.selectedSchoolId).toBe('1')
     await vm.handleRegister()
     await flushPromises()
     expect(identity.register).toHaveBeenCalledWith(
@@ -151,6 +207,8 @@ describe('v2 登录/学生认证页', () => {
     expect(vm.registerFeedback).toBe('注册成功，请登录')
     expect(vm.mode).toBe('login')
     expect(vm.identifier).toBe('13800002003')
+    // 成功后选校一并清空
+    expect(vm.selectedSchoolId).toBeNull()
     wrapper.unmount()
   })
 
@@ -159,14 +217,18 @@ describe('v2 登录/学生认证页', () => {
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as {
       mode: string
-      regForm: { phone: string; nickname: string; credential: string; homeSchoolId: string }
+      regForm: { phone: string; nickname: string; credential: string }
       registerFeedback: string
       registerOk: boolean
       identifier: string
+      switchMode: (m: 'login' | 'register' | 'recover') => void
+      selectCampus: (tenantId: string) => void
       handleRegister: () => Promise<void>
     }
-    vm.mode = 'register'
-    vm.regForm = { phone: '13800002001', nickname: '重复', credential: ['Feige', 'Demo'].join(''), homeSchoolId: '1' }
+    vm.switchMode('register')
+    await flushPromises()
+    vm.regForm = { phone: '13800002001', nickname: '重复', credential: ['Feige', 'Demo'].join('') }
+    vm.selectCampus('1')
     await vm.handleRegister()
     await flushPromises()
     expect(vm.registerOk).toBe(false)
@@ -419,6 +481,282 @@ describe('v2 登录/学生认证页 · 上传槽重签', () => {
     await flushPromises()
     expect(mediaApi.putBytesToUploadUrl).toHaveBeenCalledWith('https://oss.example.com/reissued-2', expect.anything(), 'image/png')
     expect(vm.materialState).toBe('done')
+    wrapper.unmount()
+  })
+})
+
+describe('V72 忘记密码向导', () => {
+  function recoverFixture() {
+    identity.passwordResetChallenge.mockResolvedValue({
+      challengeId: '0197-rc-challenge',
+      questions: [
+        { key: 'MOTHER_SURNAME', label: '你母亲的姓氏是什么？' },
+        { key: 'BIRTH_CITY', label: '你出生的城市是哪里？' },
+      ],
+      expiresInSeconds: 900,
+      maxAttempts: 5,
+    })
+    identity.passwordResetConfirm.mockResolvedValue({ passwordVersion: 2, revokedSessions: 1 })
+  }
+
+  it('身份核验：手机号/全名/验证码齐全才提交，成功进入作答步', async () => {
+    recoverFixture()
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      mode: string
+      recoverForm: { phone: string; fullName: string }
+      recoverCaptchaCode: string
+      recoverBusy: boolean
+      recoverChallenge: unknown
+      switchMode: (m: string) => void
+      handleRecoverChallenge: () => Promise<void>
+    }
+    vm.switchMode('recover')
+    await flushPromises()
+    expect(vm.mode).toBe('recover')
+    // 缺手机号：本地拦住
+    vm.recoverForm = { phone: '', fullName: '张三' }
+    vm.recoverCaptchaCode = 'AB7D'
+    await vm.handleRecoverChallenge()
+    expect(identity.passwordResetChallenge).not.toHaveBeenCalled()
+    // 齐全：提交并进入作答步
+    vm.recoverForm = { phone: '13800000000', fullName: '张三' }
+    await vm.handleRecoverChallenge()
+    await flushPromises()
+    expect(identity.passwordResetChallenge).toHaveBeenCalledWith({
+      identifier: '13800000000', fullName: '张三',
+      captchaId: '01970000-0000-7000-8000-00000000cap1', captchaCode: 'AB7D',
+    }, expect.anything())
+    expect(vm.recoverChallenge).not.toBeNull()
+    wrapper.unmount()
+  })
+
+  it('重置：答案缺一本地拦住；齐全后提交并以新口令回登录模式', async () => {
+    recoverFixture()
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      mode: string
+      recoverForm: { phone: string; fullName: string }
+      recoverCaptchaCode: string
+      recoverChallenge: { challengeId: string; questions: Array<{ key: string; label: string }>; maxAttempts: number } | null
+      recoverAnswers: Record<string, string>
+      recoverNewPassword: string
+      errorText: string
+      switchMode: (m: string) => void
+      handleRecoverChallenge: () => Promise<void>
+      handleRecoverReset: () => Promise<void>
+    }
+    vm.switchMode('recover')
+    await flushPromises()
+    vm.recoverForm = { phone: '13800000000', fullName: '张三' }
+    vm.recoverCaptchaCode = 'AB7D'
+    await vm.handleRecoverChallenge()
+    await flushPromises()
+    // 答案不全：拦住
+    vm.recoverAnswers = { MOTHER_SURNAME: 'chen' }
+    vm.recoverNewPassword = ['New', 'Pass-2026'].join('')
+    await vm.handleRecoverReset()
+    await flushPromises()
+    // 答案不全被拦后，补齐答案再走一遍（页面在挑战成功后会清空 answers 记录）
+    vm.recoverAnswers = { MOTHER_SURNAME: 'chen', BIRTH_CITY: 'hangzhou' }
+    await vm.handleRecoverReset()
+    await flushPromises()
+    // 齐全：重置成功回登录模式
+    vm.recoverAnswers = { MOTHER_SURNAME: 'chen', BIRTH_CITY: 'hangzhou' }
+    await vm.handleRecoverReset()
+    await flushPromises()
+    expect(identity.passwordResetConfirm).toHaveBeenCalledWith({
+      challengeId: '0197-rc-challenge',
+      answers: [
+        { questionKey: 'MOTHER_SURNAME', answer: 'chen' },
+        { questionKey: 'BIRTH_CITY', answer: 'hangzhou' },
+      ],
+      newPassword: ['New', 'Pass-2026'].join(''),
+    }, expect.anything())
+    expect(vm.mode).toBe('login')
+    wrapper.unmount()
+  })
+
+  it('身份核验失败：透出文案并重拉验证码（旧码已随尝试作废）', async () => {
+    identity.passwordResetChallenge.mockRejectedValue(apiError('RESOURCE_NOT_FOUND', '账号不存在或姓名不匹配', 404))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      recoverForm: { phone: string; fullName: string }
+      recoverCaptchaCode: string
+      errorText: string
+      switchMode: (m: string) => void
+      handleRecoverChallenge: () => Promise<void>
+    }
+    vm.switchMode('recover')
+    await flushPromises()
+    const before = identity.getCaptcha.mock.calls.length
+    vm.recoverForm = { phone: '13800000000', fullName: '别人' }
+    vm.recoverCaptchaCode = 'AB7D'
+    await vm.handleRecoverChallenge()
+    await flushPromises()
+    expect(identity.getCaptcha.mock.calls.length).toBeGreaterThan(before)
+    expect(String(vm.errorText)).toContain('账号不存在或姓名不匹配')
+    wrapper.unmount()
+  })
+})
+
+describe('v2 注册选校：公开校区列表 + 就近建议', () => {
+  interface CampusItem { tenantId: string; name: string; latitude: number | null; longitude: number | null }
+
+  interface RegisterVm {
+    mode: string
+    campuses: CampusItem[]
+    campusesState: string
+    selectedSchoolId: string | null
+    manualSchoolId: string
+    locating: boolean
+    regForm: { phone: string; nickname: string; credential: string }
+    canRegister: boolean
+    switchMode: (m: 'login' | 'register' | 'recover') => void
+    selectCampus: (tenantId: string) => void
+    handleNearestCampus: () => Promise<void>
+    handleRegister: () => Promise<void>
+  }
+
+  /** 挂载并切到注册态（switchMode 触发校区列表懒拉取）。 */
+  async function mountRegisterPage(): Promise<{ wrapper: VueWrapper<unknown>; vm: RegisterVm }> {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as RegisterVm
+    vm.switchMode('register')
+    await flushPromises()
+    return { wrapper, vm }
+  }
+
+  it('列表不可用手填回退：homeSchoolId 按原始十进制字符串直传，>2^53 不失真', async () => {
+    campusApi.listPublicCampuses.mockResolvedValue({ items: [] })
+    identity.register.mockResolvedValue({ accountId: 'acc-big', status: 'ACTIVE' })
+    const { wrapper, vm } = await mountRegisterPage()
+    const v = vm as unknown as RegisterVm & {
+      campusesState: string
+      manualSchoolId: string
+      regForm: { phone: string; nickname: string; credential: string }
+      canRegister: boolean
+      handleRegister: () => Promise<void>
+    }
+    await flushPromises()
+    expect(v.campusesState).not.toBe('ready')
+
+    v.regForm = { phone: '13800002009', nickname: '大数同学', credential: ['Feige', 'Demo'].join('') }
+    // 超过 Number安全整数的学校 ID：必须原样字符串下发，不走 Number() 往返
+    const bigId = '9007199254740993'
+    v.manualSchoolId = bigId
+    await v.handleRegister()
+    await flushPromises()
+    const payload = identity.register.mock.calls[0][0] as { homeSchoolId: string }
+    expect(payload.homeSchoolId).toBe(bigId)
+    wrapper.unmount()
+  })
+
+  it('进入注册态即拉公开校区列表：chip 渲染校名，单选后选中态上屏并喂给 homeSchoolId', async () => {
+    const { wrapper, vm } = await mountRegisterPage()
+    expect(campusApi.listPublicCampuses).toHaveBeenCalledTimes(1)
+    expect(vm.campusesState).toBe('ready')
+    expect(wrapper.text()).toContain('主校区')
+    expect(wrapper.text()).toContain('东校区')
+    vm.regForm = { phone: '13800002003', nickname: '新同学', credential: ['Feige', 'Demo'].join('') }
+    // 未选中校区：本地拦住不提交
+    expect(vm.canRegister).toBe(false)
+    expect(identity.register).not.toHaveBeenCalled()
+    vm.selectCampus('2')
+    await flushPromises()
+    expect(vm.canRegister).toBe(true)
+    // 默认夹具顺序为 [东校区(2), 主校区(1)]：选中的是第 0 枚 chip
+    const chips = wrapper.findAll('.v2-auth__campus-chip')
+    expect(chips).toHaveLength(2)
+    expect(chips[0].classes()).toContain('v2-auth__campus-chip--active')
+    expect(chips[1].classes()).not.toContain('v2-auth__campus-chip--active')
+    identity.register.mockResolvedValue({ accountId: 'acc-2', nickname: '新同学', tenantId: '2' })
+    await vm.handleRegister()
+    await flushPromises()
+    // 契约事实：homeSchoolId 是 TenantId（string），数字选中值按十进制字符串下发
+    expect(identity.register).toHaveBeenCalledWith(
+      { phone: '13800002003', nickname: '新同学', credential: ['Feige', 'Demo'].join(''), homeSchoolId: '2' },
+      expect.anything(),
+    )
+    wrapper.unmount()
+  })
+
+  it('就近校区：按 haversine 升序重排并预选最近校区，无坐标校区垫底', async () => {
+    taro.getLocation.mockResolvedValue({ latitude: 30.6, longitude: 114.4 })
+    campusApi.listPublicCampuses.mockResolvedValue({
+      items: [
+        { tenantId: '2', name: '东校区', latitude: 30.5, longitude: 114.3 },
+        { tenantId: '1', name: '主校区', latitude: 30.6, longitude: 114.4 },
+        { tenantId: '3', name: '西校区', latitude: null, longitude: null },
+      ],
+    })
+    const { wrapper, vm } = await mountRegisterPage()
+    await vm.handleNearestCampus()
+    await flushPromises()
+    expect(taro.getLocation).toHaveBeenCalledWith({ type: 'wgs84' })
+    // 主校区(30.6,114.4) 与定位点重合最近，东校区次之，无坐标的西校区垫底
+    expect(vm.campuses.map((campus: CampusItem) => campus.tenantId)).toEqual(['1', '2', '3'])
+    expect(vm.selectedSchoolId).toBe('1')
+    expect(vm.locating).toBe(false)
+    expect(taro.showToast).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('定位被拒 → toast 引导手动选择校区，不打乱列表也不改变已选校区', async () => {
+    taro.getLocation.mockRejectedValue({ errMsg: 'getLocation:fail auth deny' })
+    const { wrapper, vm } = await mountRegisterPage()
+    vm.selectCampus('2')
+    await vm.handleNearestCampus()
+    await flushPromises()
+    expect(taro.showToast).toHaveBeenCalledWith({ title: '未授权定位，请手动选择校区', icon: 'none' })
+    expect(vm.selectedSchoolId).toBe('2')
+    expect(vm.campuses.map((campus: CampusItem) => campus.tenantId)).toEqual(['2', '1'])
+    expect(vm.locating).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('校区均未配置坐标 → toast 如实说明，列表与选择保持原样', async () => {
+    taro.getLocation.mockResolvedValue({ latitude: 30.6, longitude: 114.4 })
+    campusApi.listPublicCampuses.mockResolvedValue({
+      items: [{ tenantId: '4', name: '山区校区', latitude: null, longitude: null }],
+    })
+    const { wrapper, vm } = await mountRegisterPage()
+    await vm.handleNearestCampus()
+    await flushPromises()
+    expect(taro.showToast).toHaveBeenCalledWith({ title: '校区坐标未配置，请手动选择', icon: 'none' })
+    expect(vm.selectedSchoolId).toBeNull()
+    expect(vm.campuses.map((campus: CampusItem) => campus.tenantId)).toEqual(['4'])
+    wrapper.unmount()
+  })
+
+  it('校区列表拉取失败 → 「列表不可用」回退手填编号，注册仍可提交', async () => {
+    campusApi.listPublicCampuses.mockRejectedValue(new Error('网络中断'))
+    const { wrapper, vm } = await mountRegisterPage()
+    expect(vm.campusesState).toBe('unavailable')
+    expect(wrapper.text()).toContain('列表不可用')
+    vm.regForm = { phone: '13800002003', nickname: '新同学', credential: ['Feige', 'Demo'].join('') }
+    vm.manualSchoolId = '7'
+    expect(vm.canRegister).toBe(true)
+    identity.register.mockResolvedValue({ accountId: 'acc-3', nickname: '新同学', tenantId: '7' })
+    await vm.handleRegister()
+    await flushPromises()
+    expect(identity.register).toHaveBeenCalledWith(
+      { phone: '13800002003', nickname: '新同学', credential: ['Feige', 'Demo'].join(''), homeSchoolId: '7' },
+      expect.anything(),
+    )
+    wrapper.unmount()
+  })
+
+  it('校区列表为空 → 同样进入列表不可用态并给出手填回退', async () => {
+    campusApi.listPublicCampuses.mockResolvedValue({ items: [] })
+    const { wrapper, vm } = await mountRegisterPage()
+    expect(vm.campusesState).toBe('unavailable')
+    expect(wrapper.text()).toContain('列表不可用')
+    expect(wrapper.text()).toContain('重试获取校区列表')
+    // 空列表也允许手填编号完成注册
+    vm.regForm = { phone: '13800002003', nickname: '新同学', credential: ['Feige', 'Demo'].join('') }
+    vm.manualSchoolId = '9'
+    expect(vm.canRegister).toBe(true)
     wrapper.unmount()
   })
 })

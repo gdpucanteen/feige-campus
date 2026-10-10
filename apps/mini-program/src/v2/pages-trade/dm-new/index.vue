@@ -1,0 +1,187 @@
+<template>
+  <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
+  <view class="v2-dm-new">
+    <!-- Threads 新消息页头（2026-10-08 实测）：返回在原生导航，页内 = 收件人搜索 + 推荐列表 -->
+    <view class="v2-dm-new__search">
+      <text class="v2-dm-new__label">收件人：</text>
+      <input
+        v-model="keyword"
+        class="v2-dm-new__input"
+        placeholder="搜索"
+        confirm-type="search"
+        @input="onKeywordInput"
+      />
+    </view>
+
+    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>搜索中…</text></view>
+    <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="search" />
+
+    <view v-else-if="state === 'empty'" class="feige-phase">
+      <text class="feige-empty__title">{{ keyword.trim() ? '没有匹配的同学' : '输入名字，发起聊天' }}</text>
+    </view>
+
+    <view v-else class="v2-dm-new__list">
+      <view
+        v-for="user in results"
+        :key="user.userId"
+        class="v2-dm-new__item feige-press"
+        @tap="openWith(user)"
+      >
+        <view class="feige-avatar feige-avatar--lg"><text>{{ initialOf(user) }}</text></view>
+        <view class="v2-dm-new__main">
+          <text class="v2-dm-new__handle">{{ user.handle }}</text>
+        </view>
+        <view class="feige-pill v2-dm-new__action"><text>发消息</text></view>
+      </view>
+      <view v-if="hasMore" class="feige-more" @tap="search">加载更多</view>
+    </view>
+
+    <text v-if="openError" class="v2-dm-new__error">{{ openError }}</text>
+  </view>
+</template>
+
+<script setup lang="ts">
+/**
+ * V2 新消息发起页（Threads /messages/new 同型，2026-10-08 实测）：
+ * 收件人前缀搜索（GET /users?query=，本校 ACTIVE、排除本人）→ 选中即打开会话
+ * （POST /dm/conversations 复用既有会话；source=SEARCH）。会话能否真的互发由服务端
+ * 准入（私信策略 + 陌生请求）强制，本页不预判。
+ */
+import { onMounted, ref } from 'vue'
+import Taro from '@tarojs/taro'
+import { useFontScale } from '../../shared/theme'
+import { createDmConversation, searchUsers, type UserSummary } from '../../services/api/content'
+import { errorTextOf, describePageError, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
+import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
+
+// weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
+const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
+
+const state = ref<PagePhase>('empty')
+const errorText = ref('')
+const errorKind = ref<PageErrorKind>('error')
+const keyword = ref('')
+const results = ref<UserSummary[]>([])
+const hasMore = ref(false)
+const nextCursor = ref<string | null>(null)
+const opening = ref(false)
+const openError = ref('')
+
+function initialOf(user: UserSummary): string {
+  return [...(user.handle || '?')][0]?.toUpperCase() ?? '?'
+}
+
+let searchTimer: ReturnType<typeof setTimeout> | null = null
+
+/** 输入防抖 300ms：前缀搜索是按键路径，不节流会打满限流。 */
+function onKeywordInput(): void {
+  if (searchTimer !== null) clearTimeout(searchTimer)
+  searchTimer = setTimeout(() => {
+    if (keyword.value.trim()) void search()
+    else {
+      results.value = []
+      hasMore.value = false
+      nextCursor.value = null
+      state.value = 'empty'
+    }
+  }, 300)
+}
+
+async function search(): Promise<void> {
+  const prefix = keyword.value.trim()
+  if (!prefix) return
+  state.value = 'loading'
+  errorText.value = ''
+  try {
+    const page = await searchUsers({ query: prefix, cursor: nextCursor.value ?? undefined, limit: 20 })
+    results.value = nextCursor.value ? [...results.value, ...page.items] : page.items
+    nextCursor.value = page.nextCursor
+    hasMore.value = page.hasMore && page.nextCursor !== null
+    state.value = results.value.length > 0 ? 'success' : 'empty'
+  } catch (cause) {
+    const info = describePageError(cause, '搜索失败')
+    errorText.value = info.text
+    errorKind.value = info.kind
+    state.value = 'error'
+  }
+}
+
+/** 选中即开会话（复用既有会话），成功后替换当前页进会话详情。 */
+async function openWith(user: UserSummary): Promise<void> {
+  if (opening.value) return
+  opening.value = true
+  openError.value = ''
+  try {
+    const conversation = await createDmConversation({ peerUserId: user.userId, source: 'SEARCH' })
+    void Taro.redirectTo?.({ url: `/v2/pages/chat/index?id=${conversation.id}` })
+  } catch (cause) {
+    openError.value = errorTextOf(cause, '无法发起私信')
+  } finally {
+    opening.value = false
+  }
+}
+
+onMounted(() => {
+  state.value = 'empty'
+})
+
+defineExpose({
+  state,
+  errorText,
+  keyword,
+  results,
+  hasMore,
+  openError,
+  search,
+  openWith,
+  onKeywordInput,
+})
+</script>
+
+<style lang="scss">
+.v2-dm-new {
+  min-height: 100vh;
+  background: var(--feige-bg);
+  color: var(--feige-text);
+  box-sizing: border-box;
+  padding: 24rpx 28rpx calc(48rpx + env(safe-area-inset-bottom));
+
+  /* 收件人搜索行（Threads：收件人： + 圆角搜索框 + 取消） */
+  &__search {
+    display: flex; align-items: center; gap: 16rpx;
+    padding: 8rpx 0 24rpx;
+  }
+  &__label { flex-shrink: 0; font-size: calc(29rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
+  &__input {
+    flex: 1; height: 76rpx; padding: 0 28rpx;
+    background: var(--feige-surface-muted);
+    border-radius: var(--feige-radius-full);
+    font-size: calc(28rpx * var(--feige-font-scale, 1));
+    color: var(--feige-text);
+    box-sizing: border-box;
+  }
+  &__list { display: flex; flex-direction: column; }
+  &__item {
+    display: flex; align-items: center; gap: 20rpx;
+    padding: 24rpx 4rpx;
+    border-bottom: 1rpx solid var(--feige-border);
+    &:last-child { border-bottom: 0; }
+  }
+  &__main { flex: 1; min-width: 0; }
+  &__handle {
+    display: block;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-size: calc(29rpx * var(--feige-font-scale, 1));
+    font-weight: 600;
+    color: var(--feige-text);
+  }
+  &__action { flex-shrink: 0; }
+  &__error {
+    display: block;
+    padding: 16rpx 8rpx;
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
+    color: var(--feige-danger);
+  }
+}
+</style>

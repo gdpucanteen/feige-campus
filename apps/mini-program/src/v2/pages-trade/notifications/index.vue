@@ -16,9 +16,9 @@
 import { ref } from 'vue'
 import Taro, { usePullDownRefresh, useReachBottom } from '@tarojs/taro'
 import { useFontScale } from '../../shared/theme'
-import NotificationsPanel from '../shared/NotificationsPanel.vue'
+import NotificationsPanel from '../../pages/shared/NotificationsPanel.vue'
 import type { Notification } from '../../services/api/content'
-import type { PagePhase } from '../shared/page-utils'
+import type { PagePhase } from '../../pages/shared/page-utils'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'

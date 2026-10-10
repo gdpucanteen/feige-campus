@@ -1,0 +1,643 @@
+<template>
+  <FeigeBottomSheet :visible="visible" :title="mode === 'form' ? (editingId ? '编辑地址' : '新增地址') : '地址簿'" @close="close">
+    <view class="v2-addr">
+      <!-- 列表态：搜索 + 左滑置顶/删除 + 点选回填（对标美团跑腿"地址簿"面板） -->
+      <template v-if="mode === 'list'">
+        <view class="v2-addr__search">
+          <view class="feige-i feige-i-search-gray v2-addr__search-icon" />
+          <input
+            v-model="search"
+            class="v2-addr__search-input"
+            placeholder="搜索姓名、电话、地址"
+            placeholder-class="v2-addr__ph"
+          />
+        </view>
+
+        <scroll-view scroll-y class="v2-addr__scroll">
+          <view v-if="loadError && entries.length === 0" class="v2-addr__phase">
+            <text class="v2-addr__phase-text">{{ loadError }}</text>
+            <button class="v2-addr__phase-retry" @tap="load">重试</button>
+          </view>
+          <view v-else-if="loading && entries.length === 0" class="v2-addr__phase">
+            <text class="v2-addr__phase-text">地址加载中…</text>
+          </view>
+          <view v-else-if="filtered.length === 0" class="v2-addr__phase">
+            <text class="v2-addr__phase-text">{{ search ? '没有匹配的地址' : '还没有常用地址，新增一个吧' }}</text>
+          </view>
+
+          <template v-else>
+            <text class="v2-addr__tip">左滑可置顶、删除地址；点按即选中</text>
+            <view v-for="entry in filtered" :key="entry.id" class="v2-addr__item">
+              <view class="v2-addr__actions">
+                <text v-if="!entry.isDefault" class="v2-addr__action v2-addr__action--pin" @tap.stop="pin(entry)">置顶</text>
+                <text class="v2-addr__action v2-addr__action--del" @tap.stop="remove(entry)">删除</text>
+              </view>
+              <view
+                class="v2-addr__row"
+                :class="{ 'v2-addr__row--open': swipedId === entry.id }"
+                @touchstart="touchStart"
+                @touchmove="touchMove"
+                @touchend="touchEnd(entry)"
+                @tap="tapRow(entry)"
+              >
+                <view class="v2-addr__avatar">{{ avatarChar(entry) }}</view>
+                <view class="v2-addr__body">
+                  <view class="v2-addr__point-line">
+                    <text class="v2-addr__point">{{ entry.pointName }}</text>
+                    <text v-if="entry.isDefault" class="v2-addr__default">默认</text>
+                  </view>
+                  <text class="v2-addr__sub">{{ subOf(entry) }}</text>
+                </view>
+                <text class="v2-addr__edit" @tap.stop="openEdit(entry)">编辑</text>
+              </view>
+            </view>
+          </template>
+        </scroll-view>
+
+        <button class="v2-addr__add" :disabled="working" @tap="openCreate">＋ 新增地址</button>
+        <button class="v2-addr__manage" :disabled="working" @tap="openManage">管理地址</button>
+      </template>
+
+      <!-- 表单态：地点必填，其余选填；编辑时电话留空 = 保留原号（响应只有脱敏形态） -->
+      <template v-else>
+        <view class="v2-addr-form">
+          <view class="v2-addr-form__field">
+            <text class="v2-addr-form__label">地址<i class="v2-addr-form__req">*</i></text>
+            <input
+              v-model="form.pointName"
+              class="v2-addr-form__input"
+              placeholder="如：海伦堡·青云台8栋 / 一号宿舍楼菜鸟驿站"
+              placeholder-class="v2-addr__ph"
+              :maxlength="120"
+            />
+          </view>
+          <view class="v2-addr-form__field">
+            <text class="v2-addr-form__label">门牌号</text>
+            <input
+              v-model="form.doorDetail"
+              class="v2-addr-form__input"
+              placeholder="单元、楼层、门牌号等，如：2单元1302"
+              placeholder-class="v2-addr__ph"
+              :maxlength="120"
+            />
+          </view>
+          <view class="v2-addr-form__field">
+            <text class="v2-addr-form__label">联系人</text>
+            <input
+              v-model="form.contactName"
+              class="v2-addr-form__input"
+              placeholder="联系人姓名（选填）"
+              placeholder-class="v2-addr__ph"
+              :maxlength="32"
+            />
+          </view>
+          <view class="v2-addr-form__field">
+            <text class="v2-addr-form__label">电话</text>
+            <input
+              v-model="form.phone"
+              class="v2-addr-form__input"
+              type="number"
+              :placeholder="editingId ? '留空保持原号码；输入可替换' : '联系电话（选填）'"
+              placeholder-class="v2-addr__ph"
+              :maxlength="20"
+            />
+          </view>
+          <view class="v2-addr-form__default">
+            <text class="v2-addr-form__default-label">设为默认地址</text>
+            <text
+              class="v2-addr-form__default-toggle"
+              :class="{ 'v2-addr-form__default-toggle--on': form.isDefault }"
+              @tap="form.isDefault = !form.isDefault"
+            >{{ form.isDefault ? '已置顶' : '未置顶' }}</text>
+          </view>
+          <text v-if="formError" class="v2-addr-form__error">{{ formError }}</text>
+          <button class="v2-addr-form__save" :disabled="working" @tap="save">
+            {{ working ? '保存中…' : '保存并使用' }}
+          </button>
+          <button class="v2-addr-form__back" :disabled="working" @tap="backToList">返回地址列表</button>
+        </view>
+      </template>
+    </view>
+  </FeigeBottomSheet>
+</template>
+
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import Taro from '@tarojs/taro'
+import {
+  createAddress,
+  deleteAddress,
+  listAddresses,
+  pinAddress,
+  updateAddress,
+  useAddress,
+  type AddressBookEntry,
+} from '../../services/api/trade'
+import { errorTextOf } from '../../pages/shared/page-utils'
+import FeigeBottomSheet from '../../pages/shared/FeigeBottomSheet.vue'
+
+/**
+ * 地址簿选择器（V70，对标美团跑腿"地址簿"面板的交互骨架，配色/组件走本仓库设计令牌）：
+ *  - 点选行 = 选中该地址（fire useAddress 触达 lastUsedAt，常用地址自然浮前）并 emit 给宿主回填；
+ *  - 行内左滑露出 置顶/删除；置顶 = 设为默认地址；删除软删且幂等；
+ *  - 内联表单承载新增/编辑（保存并使用），电话只显脱敏形态，编辑留空 = 保留原号码；
+ *  - 服务端口径（默认位/上限 50/排序）不在前端复刻，列表按响应顺序原样渲染。
+ */
+const props = defineProps<{ visible: boolean }>()
+const emit = defineEmits<{ close: []; select: [entry: AddressBookEntry] }>()
+
+const entries = ref<AddressBookEntry[]>([])
+const loaded = ref(false)
+const loading = ref(false)
+const loadError = ref('')
+const search = ref('')
+const working = ref(false)
+
+const mode = ref<'list' | 'form'>('list')
+const editingId = ref<string | null>(null)
+const form = ref({ pointName: '', doorDetail: '', contactName: '', phone: '', isDefault: false })
+const formError = ref('')
+
+/** 左滑态：同一时刻至多一行展开；重新打开弹层时收敛。 */
+const swipedId = ref<string | null>(null)
+let touchStartX = 0
+let touchStartY = 0
+let touchDeltaX = 0
+
+const filtered = computed(() => {
+  const keyword = search.value.trim().toLowerCase()
+  if (!keyword) return entries.value
+  return entries.value.filter((entry) =>
+    [entry.pointName, entry.doorDetail, entry.contactName, entry.phoneMasked]
+      .some((field) => (field ?? '').toLowerCase().includes(keyword)))
+})
+
+watch(() => props.visible, (nowVisible) => {
+  if (!nowVisible) return
+  swipedId.value = null
+  backToList()
+  void refresh()
+})
+
+function close(): void {
+  emit('close')
+}
+
+async function refresh(): Promise<void> {
+  loading.value = true
+  loadError.value = ''
+  try {
+    const page = await listAddresses()
+    entries.value = page.items
+    loaded.value = true
+  } catch (cause) {
+    loadError.value = errorTextOf(cause, '地址加载失败，请重试')
+  } finally {
+    loading.value = false
+  }
+}
+
+const load = (): void => {
+  void refresh()
+}
+
+// ---------- 选择与行内动作 ----------
+
+function tapRow(entry: AddressBookEntry): void {
+  // 已展开的行第一击先收起，防止误触选中
+  if (swipedId.value === entry.id) {
+    swipedId.value = null
+    return
+  }
+  select(entry)
+}
+
+function select(entry: AddressBookEntry): void {
+  // 触达 lastUsedAt 是排序事实，失败不影响选择主流程
+  void useAddress(entry.id).catch(() => undefined)
+  swipedId.value = null
+  emit('select', entry)
+}
+
+async function pin(entry: AddressBookEntry): Promise<void> {
+  if (working.value) return
+  working.value = true
+  try {
+    const pinned = await pinAddress(entry.id)
+    entries.value = entries.value.map((item) => (item.id === pinned.id ? pinned
+      : { ...item, isDefault: false }))
+    swipedId.value = null
+  } catch (cause) {
+    formError.value = ''
+    uniShowToast(errorTextOf(cause, '置顶失败，请稍后重试'))
+  } finally {
+    working.value = false
+  }
+}
+
+async function remove(entry: AddressBookEntry): Promise<void> {
+  if (working.value) return
+  const confirmed = await Taro.showModal({
+    title: '删除地址',
+    content: `确定删除「${entry.pointName}」吗？删除后不可恢复。`,
+    confirmText: '删除',
+    cancelText: '再想想',
+    confirmColor: '#ed4956',
+  })
+  if (!confirmed.confirm) return
+  working.value = true
+  try {
+    await deleteAddress(entry.id)
+    entries.value = entries.value.filter((item) => item.id !== entry.id)
+    swipedId.value = null
+  } catch (cause) {
+    uniShowToast(errorTextOf(cause, '删除失败，请稍后重试'))
+  } finally {
+    working.value = false
+  }
+}
+
+// ---------- 左滑手势 ----------
+
+type TouchPoint = { clientX?: number; clientY?: number }
+type TouchLike = { touches?: ArrayLike<TouchPoint> }
+
+function touchStart(event: TouchLike): void {
+  const point = event.touches?.[0]
+  touchStartX = point?.clientX ?? 0
+  touchStartY = point?.clientY ?? 0
+  touchDeltaX = 0
+}
+
+function touchMove(event: TouchLike): void {
+  const point = event.touches?.[0]
+  if (!point) return
+  const deltaX = (point.clientX ?? 0) - touchStartX
+  const deltaY = (point.clientY ?? 0) - touchStartY
+  // 垂直滚动优先：纵向位移大于横向时不劫持手势
+  if (Math.abs(deltaY) > Math.abs(deltaX)) return
+  touchDeltaX = deltaX
+}
+
+function touchEnd(entry: AddressBookEntry): void {
+  if (touchDeltaX < -40) {
+    swipedId.value = entry.id
+  } else if (touchDeltaX > 30) {
+    swipedId.value = null
+  }
+  touchDeltaX = 0
+}
+
+// ---------- 表单 ----------
+
+function openCreate(): void {
+  editingId.value = null
+  form.value = { pointName: '', doorDetail: '', contactName: '', phone: '', isDefault: entries.value.length === 0 }
+  formError.value = ''
+  mode.value = 'form'
+}
+
+/**
+ * 跳独立管理页（地址簿全量管理：搜索/批量置顶删除/编辑）。
+ * 先收起弹层再跳：返回后用户重开弹层时 visible 翻转触发 refresh，拿到管理后的最新列表。
+ */
+function openManage(): void {
+  swipedId.value = null
+  emit('close')
+  void Taro.navigateTo({ url: '/v2/pages-trade/address-book/index' })
+}
+
+function openEdit(entry: AddressBookEntry): void {
+  editingId.value = entry.id
+  // 电话不回填明文（响应只有脱敏形态）：留空 = 保留原号码，placeholder 说明这一点
+  form.value = {
+    pointName: entry.pointName,
+    doorDetail: entry.doorDetail ?? '',
+    contactName: entry.contactName ?? '',
+    phone: '',
+    isDefault: entry.isDefault,
+  }
+  formError.value = ''
+  mode.value = 'form'
+}
+
+function backToList(): void {
+  mode.value = 'list'
+  formError.value = ''
+}
+
+async function save(): Promise<void> {
+  if (working.value) return
+  const pointName = form.value.pointName.trim()
+  if (!pointName) {
+    formError.value = '请填写地点名称'
+    return
+  }
+  const phone = form.value.phone.trim()
+  if (phone && !/^[0-9]{5,20}$/.test(phone)) {
+    formError.value = '联系电话须为 5~20 位数字'
+    return
+  }
+  working.value = true
+  formError.value = ''
+  const body = {
+    pointName,
+    ...(form.value.doorDetail.trim() ? { doorDetail: form.value.doorDetail.trim() } : {}),
+    ...(form.value.contactName.trim() ? { contactName: form.value.contactName.trim() } : {}),
+    ...(phone ? { phone } : {}),
+    isDefault: form.value.isDefault,
+  }
+  try {
+    const saved = editingId.value
+      ? await updateAddress(editingId.value, body)
+      : await createAddress(body)
+    await refresh()
+    mode.value = 'list'
+    // "保存并使用"：保存成功即按选中新地址处理（含 lastUsedAt 触达与回填）
+    select(saved)
+  } catch (cause) {
+    formError.value = saveErrorTextOf(cause)
+  } finally {
+    working.value = false
+  }
+}
+
+function saveErrorTextOf(cause: unknown): string {
+  const text = errorTextOf(cause, '保存失败，请稍后重试')
+  if (text.includes('QUOTA_EXCEEDED')) return '地址簿最多保存 50 条，请先删除不用的地址'
+  if (text.includes('CONFLICT')) return '地址已被修改，请返回列表后重试'
+  return text
+}
+
+function uniShowToast(title: string): void {
+  void Taro.showToast({ title, icon: 'none' })
+}
+
+// ---------- 展示 ----------
+
+function avatarChar(entry: AddressBookEntry): string {
+  return (entry.contactName ?? entry.pointName).trim().charAt(0).toUpperCase() || '址'
+}
+
+function subOf(entry: AddressBookEntry): string {
+  const parts = [entry.contactName, entry.phoneMasked, entry.doorDetail].filter(Boolean)
+  return parts.join('  ')
+}
+</script>
+
+<style lang="scss">
+.v2-addr {
+  display: flex;
+  flex-direction: column;
+  gap: 18rpx;
+  min-height: 480rpx;
+
+  &__search {
+    display: flex;
+    align-items: center;
+    gap: 12rpx;
+    height: 76rpx;
+    padding: 0 26rpx;
+    background: var(--feige-surface-muted);
+    border-radius: var(--feige-radius-full);
+  }
+  &__search-icon { width: 30rpx; height: 30rpx; flex-shrink: 0; }
+  &__search-input {
+    flex: 1;
+    font-size: calc(27rpx * var(--feige-font-scale, 1));
+    color: var(--feige-text);
+  }
+  &__ph { color: var(--feige-text-tertiary); }
+
+  &__scroll { max-height: 56vh; }
+
+  &__tip {
+    display: block;
+    padding: 8rpx 6rpx 0;
+    font-size: calc(22rpx * var(--feige-font-scale, 1));
+    color: var(--feige-text-tertiary);
+  }
+
+  &__item {
+    position: relative;
+    border-radius: var(--feige-radius-md);
+    overflow: hidden;
+    margin-bottom: 14rpx;
+  }
+  &__actions {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    display: flex;
+    align-items: stretch;
+  }
+  &__action {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 118rpx;
+    font-size: calc(25rpx * var(--feige-font-scale, 1));
+    font-weight: 600;
+    /* 软色底口径与论坛动作钮一致（feige-button--danger / chip 同族），不用饱和填充 */
+    &--pin { background: var(--feige-primary-soft); color: var(--feige-primary); }
+    &--del { background: var(--feige-danger-bg); color: var(--feige-danger); }
+  }
+  &__row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 20rpx;
+    padding: 22rpx 20rpx;
+    background: var(--feige-surface);
+    border: 1rpx solid var(--feige-border);
+    border-radius: var(--feige-radius-md);
+    transition: transform 0.18s ease;
+    &--open { transform: translateX(-236rpx); }
+  }
+  &__avatar {
+    width: 76rpx;
+    height: 76rpx;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    /* 论坛头像同款单色口径：中性灰底 + 次要文字色，无渐变无着色 */
+    background: var(--feige-surface-muted);
+    color: var(--feige-text-secondary);
+    font-size: calc(30rpx * var(--feige-font-scale, 1));
+    font-weight: 700;
+  }
+  &__body {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6rpx;
+  }
+  &__point-line { display: flex; align-items: center; gap: 12rpx; min-width: 0; }
+  &__point {
+    font-size: calc(28rpx * var(--feige-font-scale, 1));
+    font-weight: 600;
+    color: var(--feige-text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  &__default {
+    flex-shrink: 0;
+    padding: 2rpx 14rpx;
+    background: var(--feige-primary-soft);
+    color: var(--feige-primary);
+    border-radius: var(--feige-radius-full);
+    font-size: calc(20rpx * var(--feige-font-scale, 1));
+    font-weight: 600;
+  }
+  &__sub {
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
+    color: var(--feige-text-tertiary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  &__edit {
+    flex-shrink: 0;
+    padding: 8rpx 12rpx;
+    font-size: calc(25rpx * var(--feige-font-scale, 1));
+    color: var(--feige-text-secondary);
+  }
+
+  &__phase {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 20rpx;
+    padding: 70rpx 20rpx;
+  }
+  &__phase-text {
+    font-size: calc(26rpx * var(--feige-font-scale, 1));
+    color: var(--feige-text-secondary);
+    text-align: center;
+    line-height: 1.6;
+  }
+  &__phase-retry {
+    margin: 0;
+    padding: 0 48rpx;
+    height: 72rpx;
+    line-height: 72rpx;
+    background: var(--feige-primary-soft);
+    color: var(--feige-primary);
+    border-radius: var(--feige-radius-full);
+    font-size: calc(26rpx * var(--feige-font-scale, 1));
+    font-weight: 600;
+    &::after { border: 0; }
+  }
+
+  &__add {
+    height: 88rpx;
+    line-height: 88rpx;
+    /* 论坛软按钮同款（v2-publish 次级动作口径）：primary 软底 + primary 文字 */
+    background: var(--feige-primary-soft);
+    color: var(--feige-primary);
+    border: 0;
+    border-radius: var(--feige-radius-full);
+    font-size: calc(28rpx * var(--feige-font-scale, 1));
+    font-weight: 700;
+    &::after { border: 0; }
+    &:active { transform: scale(0.97); opacity: 0.92; }
+    &[disabled] { opacity: 0.35; color: var(--feige-primary); }
+  }
+  &__manage {
+    height: 72rpx;
+    line-height: 72rpx;
+    background: transparent;
+    color: var(--feige-text-secondary);
+    border: 0;
+    font-size: calc(25rpx * var(--feige-font-scale, 1));
+    &::after { border: 0; }
+    &:active { opacity: 0.6; }
+  }
+}
+
+.v2-addr-form {
+  display: flex;
+  flex-direction: column;
+  gap: 22rpx;
+  padding-top: 6rpx;
+
+  &__field { display: flex; flex-direction: column; gap: 10rpx; }
+  &__label {
+    font-size: calc(26rpx * var(--feige-font-scale, 1));
+    font-weight: 600;
+    color: var(--feige-text);
+  }
+  &__req {
+    font-style: normal;
+    color: var(--feige-danger);
+    margin-left: 6rpx;
+  }
+  &__input {
+    height: 84rpx;
+    padding: 0 26rpx;
+    background: var(--feige-surface-muted);
+    border: 2rpx solid transparent;
+    border-radius: var(--feige-radius-md);
+    font-size: calc(28rpx * var(--feige-font-scale, 1));
+    box-sizing: border-box;
+    color: var(--feige-text);
+  }
+  &__default {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4rpx 6rpx;
+  }
+  &__default-label {
+    font-size: calc(26rpx * var(--feige-font-scale, 1));
+    color: var(--feige-text);
+  }
+  &__default-toggle {
+    padding: 10rpx 28rpx;
+    background: var(--feige-surface-muted);
+    color: var(--feige-text-secondary);
+    border: 2rpx solid var(--feige-border);
+    border-radius: var(--feige-radius-full);
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
+    font-weight: 600;
+    &--on {
+      background: var(--feige-primary-soft);
+      border-color: var(--feige-primary);
+      color: var(--feige-primary);
+    }
+  }
+  &__error {
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
+    color: var(--feige-danger);
+    line-height: 1.5;
+  }
+  &__save {
+    height: 88rpx;
+    line-height: 88rpx;
+    /* 论坛 composer 发布键同口径：CTA 蓝、零光晕；禁用灰底灰字而不是压透明度 */
+    background: var(--feige-cta);
+    color: #ffffff;
+    border: 0;
+    border-radius: var(--feige-radius-full);
+    font-size: calc(29rpx * var(--feige-font-scale, 1));
+    font-weight: 700;
+    &::after { border: 0; }
+    &:active { transform: scale(0.97); }
+    &[disabled] { opacity: 1; background: var(--feige-surface-muted); color: var(--feige-text-tertiary); transform: none; }
+  }
+  &__back {
+    height: 80rpx;
+    line-height: 80rpx;
+    background: transparent;
+    color: var(--feige-text-secondary);
+    border: 0;
+    font-size: calc(26rpx * var(--feige-font-scale, 1));
+    &::after { border: 0; }
+  }
+}
+</style>

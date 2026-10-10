@@ -15,10 +15,12 @@ export type StudentVerification = Schemas['StudentVerification']
 /** 重签后的一次性认证材料上传位（URL 短时效，过期后可再次重签）。 */
 export type VerificationEvidenceUploadUrl = Schemas['VerificationEvidenceUploadUrl']
 export type ProfilePrivacy = Schemas['ProfilePrivacy']
+export type AuthCaptchaIssue = Schemas['AuthCaptchaIssue']
 
 /**
  * 登录入参：契约里去掉了设备两件套——它们由客户端统一供给（见 {@code ./device.ts}）。
  * 让页面自己传等于把"刷新时被服务端判成另一台设备"的风险摊给每个调用点。
+ * V71：图形验证码两件套（captchaId/captchaCode）改为契约必填，由登录表单供给。
  */
 export type LoginInput = Omit<Schemas['AuthLoginRequest'], 'deviceId' | 'deviceFingerprint'>
 
@@ -36,11 +38,23 @@ export const IDENTITY_PATHS = {
   switchSchool: '/api/v2/auth/schools/switch',
   wechatSession: '/api/v2/auth/wechat/session',
   me: '/api/v2/auth/me',
+  captcha: '/api/v2/auth/captcha',
+  securityQuestions: '/api/v2/auth/security-questions',
+  // 照契约纯字面量登记（check-contract-sync 的 A 侧只解析字面量与表项）；
+  // password-reset 是资源名，不是凭据字段（与 admin 侧同形字面量同口径）。
+  resetChallenge: '/api/v2/auth/password-reset/challenge',
+  resetConfirm: '/api/v2/auth/password-reset/confirm',
   verifications: '/api/v2/verifications',
   myVerification: '/api/v2/verifications/me',
   verificationEvidenceUploadUrl: (id: string) => `/api/v2/verifications/${id}/evidence-upload-url`,
   profilePrivacy: '/api/v2/profile-privacy',
 } as const
+
+/** 拉取图形验证码（GET /auth/captcha，匿名）：PNG data URL 可直接作为 image src。 */
+export function getCaptcha(options?: RequestOptions): Promise<AuthCaptchaIssue> {
+  return apiClient.get<AuthCaptchaIssue>(IDENTITY_PATHS.captcha, undefined,
+    { anonymous: true, skipCache: true, ...options })
+}
 
 export function login(input: LoginInput, options?: RequestOptions): Promise<AuthTokens> {
   const device = defaultDeviceIdentity()
@@ -134,6 +148,39 @@ export function listMyVerifications(query: { cursor?: string; limit?: number; st
 
 export function myVerification(options?: RequestOptions): Promise<StudentVerification> {
   return apiClient.get<StudentVerification>(IDENTITY_PATHS.myVerification, undefined, options)
+}
+
+// ==================== V72：密保问题与忘记密码自助找回 ====================
+
+export type SecurityQuestionStatus = Schemas['SecurityQuestionStatus']
+export type SecurityQuestionEnrollInput = Schemas['SecurityQuestionEnrollRequest']
+export type PasswordResetChallengeInput = Schemas['PasswordResetChallengeRequest']
+export type PasswordResetChallenge = Schemas['PasswordResetChallengeResult']
+export type PasswordResetConfirmInput = Schemas['PasswordResetConfirmRequest']
+export type PasswordResetResult = Schemas['PasswordResetResult']
+
+/** 密保目录 + 本账号登记状态（答案不可读回，只有题目键）。 */
+export function getSecurityQuestionStatus(options?: RequestOptions): Promise<SecurityQuestionStatus> {
+  return apiClient.get<SecurityQuestionStatus>(IDENTITY_PATHS.securityQuestions, undefined, options)
+}
+
+/** 登记/整体替换密保问题（需当前口令二次确认；2-3 题，键取自目录）。 */
+export function enrollSecurityQuestions(input: SecurityQuestionEnrollInput, options?: RequestOptions): Promise<void> {
+  return apiClient.put<void>(IDENTITY_PATHS.securityQuestions, input, { skipRetry: true, ...options })
+}
+
+/** 忘记密码第一步：手机号 + 全名 + 验证码 → 该账号登记的题目列表。 */
+export function passwordResetChallenge(input: PasswordResetChallengeInput,
+  options?: RequestOptions): Promise<PasswordResetChallenge> {
+  return apiClient.post<PasswordResetChallenge>(IDENTITY_PATHS.resetChallenge, input,
+    { anonymous: true, skipRetry: true, ...options })
+}
+
+/** 忘记密码第二步：全部答对 + 新口令 → 重置（预算 5 次，超限须重新发起）。 */
+export function passwordResetConfirm(input: PasswordResetConfirmInput,
+  options?: RequestOptions): Promise<PasswordResetResult> {
+  return apiClient.post<PasswordResetResult>(IDENTITY_PATHS.resetConfirm, input,
+    { anonymous: true, skipRetry: true, ...options })
 }
 
 /**

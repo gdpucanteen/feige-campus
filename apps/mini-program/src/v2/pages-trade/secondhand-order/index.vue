@@ -187,10 +187,12 @@
               </view>
             </view>
           </view>
-          <view v-if="listingsMore" class="v2-sh-order__more" @tap="loadMoreListings">
+          <!-- 翻页失败要先于"加载更多"渲染：能触发翻页的前提是 listingsMore 为真，
+               失败后它仍是真 ⇒ 把错误分支放在 v-else 上等于永远不显示，用户只看到按钮还在 -->
+          <view v-if="listingsError" class="v2-sh-order__more v2-sh-order__more--error" @tap="loadMoreListings">{{ listingsError }} · 点击重试</view>
+          <view v-else-if="listingsMore" class="v2-sh-order__more" @tap="loadMoreListings">
             {{ listingsLoadingMore ? '正在加载更多…' : '加载更多' }}
           </view>
-          <view v-else-if="listingsError" class="v2-sh-order__more v2-sh-order__more--error" @tap="searchListings">{{ listingsError }} · 点击重试</view>
         </template>
       </template>
 
@@ -220,10 +222,10 @@
             </view>
             <text v-if="listingFeedbackId === item.id" :class="listingFeedbackOk ? 'v2-sh-order__ok' : 'v2-sh-order__error'">{{ listingFeedback }}</text>
           </view>
-          <view v-if="mineMore" class="v2-sh-order__more" @tap="loadMoreMine">
+          <view v-if="mineError" class="v2-sh-order__more v2-sh-order__more--error" @tap="loadMoreMine">{{ mineError }} · 点击重试</view>
+          <view v-else-if="mineMore" class="v2-sh-order__more" @tap="loadMoreMine">
             {{ mineLoadingMore ? '正在加载更多…' : '加载更多' }}
           </view>
-          <view v-else-if="mineError" class="v2-sh-order__more v2-sh-order__more--error" @tap="switchTab('MINE')">{{ mineError }} · 点击重试</view>
         </template>
       </template>
 
@@ -340,6 +342,7 @@
               class="v2-sh-order__input"
               placeholder="运单号（快递必填）"
             />
+            <text v-if="shipFormOf(order.id).mode !== 'EXPRESS' && order.pickupAddress" class="v2-sh-order__pickup-hint">买家自取地点：{{ order.pickupAddress }}</text>
             <input v-model="shipFormOf(order.id).note" class="v2-sh-order__input" placeholder="发货留言（选填）" />
             <button class="v2-sh-order__primary" :disabled="pendingOrderId !== ''" @tap="handleShip(order)">
               {{ pendingOrderId === order.id ? '处理中…' : '确认发货' }}
@@ -401,10 +404,10 @@
           </view>
           <text v-if="feedbackOrderId === order.id" :class="actionOk ? 'v2-sh-order__ok' : 'v2-sh-order__error'">{{ feedback }}</text>
         </view>
-        <view v-if="ordersMore" class="v2-sh-order__more" @tap="loadMoreOrders">
+        <view v-if="ordersError" class="v2-sh-order__more v2-sh-order__more--error" @tap="loadMoreOrders">{{ ordersError }} · 点击重试</view>
+        <view v-else-if="ordersMore" class="v2-sh-order__more" @tap="loadMoreOrders">
           {{ ordersLoadingMore ? '正在加载更多…' : '加载更多' }}
         </view>
-        <view v-else-if="ordersError" class="v2-sh-order__more v2-sh-order__more--error" @tap="switchTab(activeTab)">{{ ordersError }} · 点击重试</view>
         </template>
       </template>
     </view>
@@ -452,6 +455,8 @@
               <text v-if="viewingListing.category" class="feige-tag">{{ viewingListing.category }}</text>
               <text v-if="wantCountTextOfListing(viewingListing)" class="v2-sh-order__goods-want">{{ wantCountTextOfListing(viewingListing) }}</text>
             </view>
+            <!-- 交易地点（V76）：卖家声明的当面交易参考点，未声明缺席 -->
+            <text v-if="viewingListing.tradeLocation" class="v2-sh-order__trade-location">交易地点：{{ viewingListing.tradeLocation }}（当面交易请以买卖双方约定为准）</text>
 
             <!-- 卖家卡：身份 + 学生认证标识 + 相对发布时间 + 成交/评价概览（#4）；点卡片进卖家橱窗（#3），砍价/验货约时间走 DM（契约 source=LISTING） -->
             <view class="v2-sh-order__seller" @tap="openSellerProfile">
@@ -542,7 +547,14 @@
               </view>
               <text class="v2-sh-order__checkout-price feige-price">¥{{ priceYuanOf(viewingListing) }}</text>
             </view>
-            <input v-model="pickupAddress" class="v2-sh-order__input" placeholder="自取地点（选填，如：宿舍区快递驿站）" />
+            <view class="v2-sh-order__addr-row">
+              <input v-model="pickupAddress" class="v2-sh-order__input v2-sh-order__input--addr" placeholder="自取地点（选填，如：宿舍区快递驿站）" />
+              <text class="v2-sh-order__addr-btn" @tap="addressPickerVisible = true">地址簿</text>
+            </view>
+            <view v-if="!pickupAddress && viewingListing.tradeLocation" class="v2-sh-order__addr-hint-row">
+              <text class="v2-sh-order__pickup-hint">卖家交易地点：{{ viewingListing.tradeLocation }}</text>
+              <text class="v2-sh-order__addr-use-btn" @tap="pickupAddress = viewingListing.tradeLocation ?? ''">填入</text>
+            </view>
             <input v-model="remark" class="v2-sh-order__input" placeholder="给卖家留言（选填，可约定交接时间）" />
             <view class="v2-sh-order__escrow">
               <text class="v2-sh-order__escrow-badge">担保交易</text>
@@ -583,8 +595,10 @@
             <text class="v2-sh-order__detail-copy" @tap="copyOrderNo(activeOrder)">复制</text>
           </view>
           <text class="v2-sh-order__meta">下单时间：{{ formatDateTime(activeOrder.createdAt) }}</text>
+          <text v-if="activeOrder.pickupAddress" class="v2-sh-order__meta">自取地点：{{ activeOrder.pickupAddress }}</text>
           <text v-if="activeOrder.paidAt" class="v2-sh-order__meta">付款时间：{{ formatDateTime(activeOrder.paidAt) }}</text>
           <text v-if="activeOrder.shippedAt" class="v2-sh-order__meta">发货时间：{{ formatDateTime(activeOrder.shippedAt) }}</text>
+          <text v-if="activeOrder.deliveryMode" class="v2-sh-order__meta">交付方式：{{ DELIVERY_MODE_LABELS[activeOrder.deliveryMode] ?? activeOrder.deliveryMode }}</text>
           <text v-if="activeOrder.trackingNo" class="v2-sh-order__meta">运单号：{{ activeOrder.trackingNo }}</text>
           <text v-if="activeOrder.escrowReleased" class="v2-sh-order__meta">担保已放款</text>
         </view>
@@ -683,14 +697,14 @@
       <!-- 粘性提交栏（移动端边界）：合计 + 立即下单，落在 safe-area 内；下单后随 activeOrder 消失 -->
       <view v-if="!activeOrder && viewingListing" class="v2-sh-order__checkout-bar">
         <view class="v2-sh-order__checkout-bar-total">
-          <text class="v2-sh-order__checkout-bar-label">合计</text>
+          <text class="v2-sh-order__checkout-bar-label">{{ viewingListing.state === 'ON_SALE' ? '合计' : (LISTING_STATE_LABELS[viewingListing.state] ?? '当前不可购买') }}</text>
           <text class="v2-sh-order__checkout-bar-price feige-price">¥{{ priceYuanOf(viewingListing) }}</text>
         </view>
         <button
           class="v2-sh-order__checkout-submit"
-          :disabled="pendingOrderId !== '' || !viewingListing"
+          :disabled="pendingOrderId !== '' || viewingListing.state !== 'ON_SALE'"
           @tap="handleCreateOrder"
-        >{{ pendingOrderId !== '' ? '下单中…' : '立即下单' }}</button>
+        >{{ pendingOrderId !== '' ? '下单中…' : viewingListing.state === 'ON_SALE' ? '立即下单' : '不可下单' }}</button>
       </view>
 
       <view v-if="view === 'listing' && !listingParam" class="v2-sh-order__more" @tap="backToTabs">返回列表</view>
@@ -702,6 +716,8 @@
       <view class="feige-i feige-i-plus-white v2-sh-order__fab-icon" />
       <text>发布闲置</text>
     </view>
+
+    <FeigeAddressPicker :visible="addressPickerVisible" @close="addressPickerVisible = false" @select="onAddressPicked" />
   </view>
 </template>
 
@@ -750,9 +766,10 @@ import {
   unwantListing,
   wantListing,
 } from '../../services/api/trade'
-import type { PaymentOrder, SecondhandListing, SecondhandListingComment, SecondhandOrder, SecondhandSellerSummary, SecondhandTransactionRating, SecondhandWantState } from '../../services/api/trade'
+import type { AddressBookEntry, PaymentOrder, SecondhandListing, SecondhandListingComment, SecondhandOrder, SecondhandSellerSummary, SecondhandTransactionRating, SecondhandWantState } from '../../services/api/trade'
 import { errorTextOf, formatDateTime, formatMoney, describePageError, relativeTimeCn, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
+import FeigeAddressPicker from '../../pages/shared/FeigeAddressPicker.vue'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
@@ -808,6 +825,11 @@ const DELIVERY_MODES = [
   { value: 'EXPRESS', label: '快递' },
   { value: 'IN_PERSON', label: '当面交付' },
 ] as const
+
+/** 交付方式中文名（V73 起随发货 CAS 冻结回显）：复用发货表单 chips 的同一份词表，不另立第二份。 */
+const DELIVERY_MODE_LABELS: Record<string, string> = Object.fromEntries(
+  DELIVERY_MODES.map((mode) => [mode.value, mode.label]),
+)
 
 const CLAIM_TYPES = [
   { value: 'REFUND_FOR_ME', label: '退款给我' },
@@ -883,6 +905,15 @@ const activeOrder = ref<SecondhandOrder | null>(null)
 const paymentOrder = ref<PaymentOrder | null>(null)
 const pickupAddress = ref('')
 const remark = ref('')
+/** 地址簿选择器（V70）：自取地点支持从常用地址带入，选中即触达 lastUsedAt（组件内处理）。 */
+const addressPickerVisible = ref(false)
+
+function onAddressPicked(entry: AddressBookEntry): void {
+  pickupAddress.value = (entry.doorDetail
+    ? `${entry.pointName} ${entry.doorDetail}`
+    : entry.pointName).slice(0, 200)
+  addressPickerVisible.value = false
+}
 /** 详情图集轮播的当前页（"n/总数"角标联动）。 */
 const viewingImageIndex = ref(0)
 
@@ -920,7 +951,10 @@ async function toggleWant(): Promise<void> {
   if (!listing || pendingWant.value) return
   pendingWant.value = true
   try {
-    const next = wantStates[listing.id]?.wanted
+    // 状态没拉到手时（首屏 getWantState 失败）不能把"未知"当成"还没想要"去 POST——
+    // 想要是幂等的，于是已经想过的商品永远取消不掉。先向服务端要一次真实方向。
+    const current = wantStates[listing.id] ?? await getWantState(listing.id)
+    const next = current.wanted
       ? await unwantListing(listing.id, { skipRetry: true })
       : await wantListing(listing.id, { skipRetry: true })
     wantStates[listing.id] = next
@@ -1477,12 +1511,23 @@ async function contactOrderPeer(order: SecondhandOrder): Promise<void> {
   }
 }
 
-/** 联系卖家（商品视图）：契约 source=LISTING。 */
+/** 联系卖家（商品视图）：契约要求 source=LISTING 时 listingId 必填——不带它，服务端的商品准入与会话绑定都不发生。 */
 async function contactListingSeller(): Promise<void> {
-  const sellerId = viewingListing.value?.seller?.authorId
-  if (!sellerId || !viewingListing.value) return
+  const listing = viewingListing.value
+  const sellerId = listing?.seller?.authorId
+  if (!listing || !sellerId) return
+  // 匿名商品的 seller.authorId 是服务端别名，不是可通信的账号：拿它建会话只会打给一个不存在的用户。
+  // 准入只认 (peerUserId, listingId) 成对，后端没有"按商品找卖家"的入口 → 如实引导到公开留言区。
+  if (listing.anonymous && !isViewingOwnListing(listing)) {
+    Taro.showToast({ title: '匿名商品请先在留言区咨询', icon: 'none' })
+    return
+  }
   try {
-    const conversation = await createDmConversation({ peerUserId: sellerId, source: 'LISTING' })
+    const conversation = await createDmConversation({
+      peerUserId: sellerId,
+      source: 'LISTING',
+      listingId: listing.id,
+    })
     await Taro.navigateTo({ url: `/v2/pages/chat/index?id=${conversation.id}` })
   } catch (cause) {
     Taro.showToast({ title: errorTextOf(cause, '私信会话创建失败'), icon: 'none' })
@@ -1510,23 +1555,28 @@ function replaceOrder(updated: SecondhandOrder): void {
 // 不得覆盖新 Tab 的数据（含游标），否则翻页会把 A 角色的游标喂给 B 角色。
 let viewGeneration = 0
 
+/** 发现列表的查询参数：首屏与翻页必须同源——翻页漏带筛选会把"无筛选"的下一页追加进筛选结果。 */
+function discoverQuery(): Parameters<typeof listListings>[0] {
+  const trimmed = keyword.value.trim()
+  const minMinor = priceFilterMinorOf(filterMinPrice.value)
+  const maxMinor = priceFilterMinorOf(filterMaxPrice.value)
+  return {
+    limit: PAGE_LIMIT,
+    ...(trimmed ? { keyword: trimmed } : {}),
+    ...(filterCategory.value ? { category: filterCategory.value } : {}),
+    ...(filterCondition.value ? { conditionLevel: filterCondition.value as SecondhandListing['conditionLevel'] } : {}),
+    ...(minMinor !== null && !Number.isNaN(minMinor) ? { minPriceMinor: minMinor } : {}),
+    ...(maxMinor !== null && !Number.isNaN(maxMinor) ? { maxPriceMinor: maxMinor } : {}),
+  }
+}
+
 async function loadDiscover(): Promise<void> {
   const generation = ++viewGeneration
   state.value = 'loading'
   errorText.value = ''
   listingsError.value = ''
   try {
-    const trimmed = keyword.value.trim()
-    const minMinor = priceFilterMinorOf(filterMinPrice.value)
-    const maxMinor = priceFilterMinorOf(filterMaxPrice.value)
-    const page = await listListings({
-      limit: PAGE_LIMIT,
-      ...(trimmed ? { keyword: trimmed } : {}),
-      ...(filterCategory.value ? { category: filterCategory.value } : {}),
-      ...(filterCondition.value ? { conditionLevel: filterCondition.value as SecondhandListing['conditionLevel'] } : {}),
-      ...(minMinor !== null && !Number.isNaN(minMinor) ? { minPriceMinor: minMinor } : {}),
-      ...(maxMinor !== null && !Number.isNaN(maxMinor) ? { maxPriceMinor: maxMinor } : {}),
-    })
+    const page = await listListings(discoverQuery())
     if (generation !== viewGeneration) return
     listings.value = page.items
     listingsCursor.value = page.nextCursor
@@ -1549,12 +1599,7 @@ async function loadMoreListings(): Promise<void> {
   listingsLoadingMore.value = true
   listingsError.value = ''
   try {
-    const trimmed = keyword.value.trim()
-    const page = await listListings({
-      limit: PAGE_LIMIT,
-      cursor: listingsCursor.value,
-      ...(trimmed ? { keyword: trimmed } : {}),
-    })
+    const page = await listListings({ ...discoverQuery(), cursor: listingsCursor.value })
     if (generation !== viewGeneration) return
     listings.value = [...listings.value, ...page.items]
     listingsCursor.value = page.nextCursor
@@ -1876,6 +1921,12 @@ let didApplyInitialTab = false
 async function handleCreateOrder(): Promise<void> {
   const listing = viewingListing.value
   if (!listing || pendingOrderId.value !== '') return
+  // 只有 ON_SALE 可下单（服务端对非在售一律 409）：深链进来看到"立即下单"是点一个必败的按钮
+  if (listing.state !== 'ON_SALE') {
+    setCardFeedback('create', false,
+      `这件商品当前是「${LISTING_STATE_LABELS[listing.state] ?? listing.state}」，不能下单`)
+    return
+  }
   pendingOrderId.value = 'create'
   feedback.value = ''
   try {
@@ -2454,6 +2505,44 @@ Taro.useReachBottom(() => {
     background: var(--feige-surface);
     border: 1rpx solid var(--feige-border); border-radius: var(--feige-radius-md);
     font-size: calc(27rpx * var(--feige-font-scale, 1)); box-sizing: border-box; color: var(--feige-text);
+  }
+  &__addr-row { display: flex; align-items: center; gap: 14rpx; }
+  &__input--addr { flex: 1; min-width: 0; }
+  &__pickup-hint {
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
+    color: var(--feige-text-tertiary);
+    line-height: 1.5;
+  }
+  &__addr-hint-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14rpx;
+  }
+  &__addr-use-btn {
+    flex-shrink: 0;
+    padding: 8rpx 22rpx;
+    background: var(--feige-primary-soft);
+    color: var(--feige-primary);
+    border-radius: var(--feige-radius-full);
+    font-size: calc(23rpx * var(--feige-font-scale, 1));
+    font-weight: 600;
+    &:active { opacity: 0.7; }
+  }
+  &__trade-location {
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
+    color: var(--feige-text-tertiary);
+    line-height: 1.5;
+  }
+  &__addr-btn {
+    flex-shrink: 0;
+    padding: 12rpx 24rpx;
+    background: var(--feige-primary-soft);
+    color: var(--feige-primary);
+    border-radius: var(--feige-radius-full);
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
+    font-weight: 600;
+    &:active { opacity: 0.7; }
   }
   &__card {
     background: var(--feige-surface);

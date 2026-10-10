@@ -35,6 +35,9 @@
           <text class="v2-errand__meta">服务：{{ SERVICE_LABELS[item.serviceType ?? ''] ?? '跑腿' }} · 悬赏：{{ formatMoney(item.rewardAmountMinor, item.currency) }}</text>
           <text v-if="item.pickupLocation" class="v2-errand__meta">取件：{{ item.pickupLocation }}</text>
           <text v-if="item.dropoffLocation" class="v2-errand__meta">送件：{{ item.dropoffLocation }}</text>
+          <!-- 物品/时限事实（V74）：物品类型必发，描述/价值声明未填缺席；要求送达时间 = 发单时冻结的 serviceWindowEnd -->
+          <text v-if="item.itemType" class="v2-errand__meta">物品：{{ ITEM_TYPE_LABELS[item.itemType] ?? item.itemType }}{{ item.itemDescription ? ` · ${item.itemDescription}` : '' }}<template v-if="item.itemValueMinor != null"> · 价值声明 {{ formatMoney(item.itemValueMinor, item.currency) }}</template></text>
+          <text v-if="item.expectedWindowEnd" class="v2-errand__meta">要求送达：{{ formatDateTime(item.expectedWindowEnd) }} 前<template v-if="deliveryTimeRemaining(item)">（{{ deliveryTimeRemaining(item) }}）</template></text>
 
           <!-- 自动完结倒计时：只按服务端 autoCompleteDeadlineAt - serverNow 推导，不用本机时钟 -->
           <text v-if="autoCompletionCountdown(item)" class="v2-errand__countdown">{{ autoCompletionCountdown(item) }}</text>
@@ -294,6 +297,19 @@ const SERVICE_LABELS: Record<string, string> = {
   OTHER: '其他跑腿',
 }
 
+/** 物品类型词表中文名（契约 ErrandItemType，与发单页网格一致）。 */
+const ITEM_TYPE_LABELS: Record<string, string> = {
+  CATERING: '餐饮外卖',
+  DOCUMENT: '文件',
+  FRESH: '生鲜',
+  CAKE: '蛋糕',
+  FLOWER: '鲜花',
+  DIGITAL: '数码',
+  CLOTHING: '服饰',
+  EXPRESS: '帮取快递',
+  OTHER: '其他',
+}
+
 const PUBLISHER_CANCELLABLE_STATES = ['UNPAID', 'PAID']
 const AWAITING_CONFIRMATION_STATES = ['DELIVERED_AWAITING_CONFIRMATION', 'DISPUTED']
 const AFTER_SALE_STATES = ['COMPLETED_MANUAL', 'COMPLETED_AUTO', 'COMPLETED_ADMIN', 'POST_COMPLETION_DISPUTE']
@@ -466,6 +482,32 @@ function autoCompletionCountdown(target: ErrandOrder): string {
   if (hours > 0) parts.push(`${hours} 小时`)
   if (minutes > 0 || parts.length === 0) parts.push(`${minutes} 分钟`)
   return `距离自动完结 ${parts.join(' ')}`
+}
+
+/**
+ * 骑手视角的"还剩多久送达"：只对可接单/履约中的订单展示（已完成/已取消没有"要求"可言）。
+ * 与自动完结倒计时同一口径——serverNow 为基准 + 分钟心跳推进，不用设备本地时钟。
+ */
+function deliveryTimeRemaining(target: ErrandOrder): string {
+  const deliveryWindowActiveStates = ['PAID', 'ACCEPTED', 'PICKED_UP']
+  if (!deliveryWindowActiveStates.includes(target.state)) return ''
+  if (!target.expectedWindowEnd || !target.serverNow) return ''
+  const deadlineMs = new Date(target.expectedWindowEnd).getTime()
+  const serverNowMs = new Date(target.serverNow).getTime()
+  if (Number.isNaN(deadlineMs) || Number.isNaN(serverNowMs)) return ''
+  const remainingMs = Math.max(0, deadlineMs - serverNowMs - minuteTick.value * 60_000)
+  const remainingMinutes = Math.floor(remainingMs / 60_000)
+  if (remainingMinutes <= 0) return '已过要求送达时间'
+  if (remainingMinutes < 60) return `剩 ${remainingMinutes} 分钟`
+  // 组合格式与 autoCompletionCountdown 同构（天/小时/分钟全给出，不留"1 小时"糊成 1 小时的歧义）
+  const days = Math.floor(remainingMinutes / 1440)
+  const hours = Math.floor((remainingMinutes % 1440) / 60)
+  const minutes = remainingMinutes % 60
+  const parts: string[] = []
+  if (days > 0) parts.push(`${days} 天`)
+  if (hours > 0) parts.push(`${hours} 小时`)
+  if (minutes > 0) parts.push(`${minutes} 分钟`)
+  return `剩 ${parts.join(' ')}`
 }
 
 // ---------- 联系方式（V4 二批 GET /contact + POST /contact-events） ----------

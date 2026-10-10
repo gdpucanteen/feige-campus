@@ -592,3 +592,48 @@ describe('v2 私聊会话页', () => {
     wrapper.unmount()
   })
 })
+
+describe('v2 私聊会话页 · Threads 对齐补充', () => {
+  it('红心快捷发送（IG DM 口径）：未输入时点红心直发 ❤️ 真实消息；有草稿时红心隐藏不抢', async () => {
+    contentApi.dmMessagesPager.mockReturnValue(makePager([{ items: [], hasMore: false }]))
+    contentApi.sendDmMessage.mockResolvedValue(message('m-heart', 'u-me', '❤️'))
+    const wrapper = await mountPage()
+    await flushPromises()
+    expect(wrapper.find('.v2-chat__heart').exists()).toBe(true)
+
+    await wrapper.find('.v2-chat__heart').trigger('tap')
+    await flushPromises()
+    expect(contentApi.sendDmMessage).toHaveBeenCalledWith(
+      'c-1',
+      expect.objectContaining({ kind: 'TEXT', body: '❤️' }),
+      expect.anything(),
+    )
+    const vm = wrapper.vm as unknown as { draft: string; messages: Array<Record<string, unknown>> }
+    expect(vm.draft).toBe('')
+    expect(vm.messages.at(-1)?.body).toBe('❤️')
+    wrapper.unmount()
+
+    // 有草稿：红心隐藏，不抢用户输入
+    const second = await mountPage()
+    await flushPromises()
+    const vm2 = second.vm as unknown as { draft: string }
+    vm2.draft = '先打几个字'
+    await second.vm.$nextTick()
+    expect(second.find('.v2-chat__heart').exists()).toBe(false)
+    second.unmount()
+  })
+
+  it('最新消息气泡挂入场动画标记（仅 newest 一条）', async () => {
+    contentApi.dmMessagesPager.mockReturnValue(makePager([{
+      items: [message('m-1', 'u-peer', '在吗'), message('m-2', 'u-me', '在的')],
+      hasMore: false,
+    }]))
+    const wrapper = await mountPage()
+    await flushPromises()
+    const rows = wrapper.findAll('.v2-chat__bubble-row')
+    expect(rows).toHaveLength(2)
+    expect(rows[0]!.classes()).not.toContain('v2-chat__bubble-row--enter')
+    expect(rows[1]!.classes()).toContain('v2-chat__bubble-row--enter')
+    wrapper.unmount()
+  })
+})

@@ -227,7 +227,7 @@ describe('v2 用户主页 · 拉黑（V55，DM 作用域 v1）', () => {
     contentApi.setUserBlocked.mockResolvedValue({ targetUserId: 'u-9', blocked: true })
     taro.showModal.mockResolvedValue({ confirm: true })
 
-    const more = wrapper.findAll('button').filter((button) => button.text() === '···')
+    const more = wrapper.findAll('.v2-user__more-btn')
     await more[0]!.trigger('tap')
     await flushPromises()
     expect(contentApi.listBlockedUsers).toHaveBeenCalled()
@@ -248,7 +248,7 @@ describe('v2 用户主页 · 拉黑（V55，DM 作用域 v1）', () => {
     contentApi.listBlockedUsers.mockResolvedValue({ items: [], nextCursor: null, hasMore: false })
     taro.showModal.mockResolvedValue({ confirm: false })
 
-    const more = wrapper.findAll('button').filter((button) => button.text() === '···')
+    const more = wrapper.findAll('.v2-user__more-btn')
     await more[0]!.trigger('tap')
     await flushPromises()
     const sheet = wrapper.findComponent({ name: 'FeigeActionSheet' })
@@ -268,7 +268,7 @@ describe('v2 用户主页 · 拉黑（V55，DM 作用域 v1）', () => {
     })
     contentApi.setUserBlocked.mockResolvedValue({ targetUserId: 'u-9', blocked: false })
 
-    await wrapper.findAll('button').filter((button) => button.text() === '···')[0]!.trigger('tap')
+    await wrapper.findAll('.v2-user__more-btn')[0]!.trigger('tap')
     await flushPromises()
     const sheet = wrapper.findComponent({ name: 'FeigeActionSheet' })
     await sheet.vm.$emit('select', 'unblock')
@@ -330,10 +330,10 @@ describe('v2 用户主页 · 在售橱窗（#3）', () => {
     await counts[0]!.trigger('tap')
     await counts[1]!.trigger('tap')
     expect(taro.navigateTo).toHaveBeenCalledWith({
-      url: '/v2/pages/follows/index?userId=u-9&relation=FOLLOWING',
+      url: '/v2/pages-trade/follows/index?userId=u-9&relation=FOLLOWING',
     })
     expect(taro.navigateTo).toHaveBeenCalledWith({
-      url: '/v2/pages/follows/index?userId=u-9&relation=FOLLOWERS',
+      url: '/v2/pages-trade/follows/index?userId=u-9&relation=FOLLOWERS',
     })
     wrapper.unmount()
   })

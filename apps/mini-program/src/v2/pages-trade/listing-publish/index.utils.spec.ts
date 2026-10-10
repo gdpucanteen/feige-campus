@@ -9,6 +9,7 @@ const draft: ListingPublishDraft = {
   category: '数码',
   contactPolicy: 'DM_ONLY',
   anonymous: true,
+  tradeLocation: '东区教学楼一层大厅',
   imagePaths: ['wxfile://a.jpg', 'wxfile://b.jpg'],
   imageMediaIds: ['media-a', ''],
 }
@@ -16,6 +17,12 @@ const draft: ListingPublishDraft = {
 describe('二手发布页专属 helper', () => {
   it('从本地存储恢复有效草稿，保留匿名及未完成上传的图片路径', () => {
     expect(readListingPublishDraft(JSON.stringify(draft))).toEqual(draft)
+  })
+
+  it('旧草稿没有交易地点键：读回为空串而不是丢掉整份草稿', () => {
+    const legacy = JSON.parse(JSON.stringify(draft)) as Record<string, unknown>
+    delete legacy.tradeLocation
+    expect(readListingPublishDraft(JSON.stringify(legacy)))?.toEqual({ ...draft, tradeLocation: '' })
   })
 
   it('忽略损坏或字段不完整的草稿，不把不可信对象恢复进表单', () => {

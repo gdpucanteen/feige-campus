@@ -80,19 +80,72 @@
         @shell-absolute-move="(payload) => emit('shell-absolute-move', payload)"
       />
     </view>
-    <view v-else-if="type === 'stack'" class="lowcode-layout lowcode-layout--stack"><text>纵向堆叠</text></view>
-    <view v-else-if="type === 'row'" class="lowcode-layout lowcode-layout--row"><text>横向排列</text></view>
-    <view v-else-if="type === 'grid'" class="lowcode-layout lowcode-layout--grid"><text>{{ numProp('columns') || 1 }} 列网格</text></view>
-    <view v-else-if="type === 'card'" class="lowcode-layout lowcode-layout--card">
-      <text v-if="strProp('headerTitle')" class="lowcode-layout__title">{{ strProp('headerTitle') }}</text>
-      <text v-else>卡片</text>
-    </view>
-    <view v-else-if="type === 'tabs'" class="lowcode-tabs">
-      <text v-for="item in tabItems" :key="String(item.key)" class="lowcode-tabs__item">{{ String(item.label ?? item.key ?? '') }}</text>
-    </view>
-    <view v-else-if="type === 'collapse'" class="lowcode-collapse">
-      <text class="lowcode-collapse__title">{{ strProp('title') }}</text>
-      <text v-if="boolProp('defaultOpen')" class="lowcode-collapse__state">已展开</text>
+    <!-- 布局族真实渲染：stack/row/grid/card 直接承载子节点；tabs/collapse 提供页头/折叠体面板 -->
+    <view
+      v-else-if="childrenLayout"
+      class="lowcode-layout"
+      :class="childrenLayoutClasses"
+      :style="childrenLayoutStyle"
+    >
+      <text v-if="type === 'card' && strProp('headerTitle')" class="lowcode-layout__title">{{ strProp('headerTitle') }}</text>
+      <!-- 选项卡页头：条目来自 props.items，激活页为本地 UI 态；子节点即当前激活页内容 -->
+      <view v-if="type === 'tabs'" class="lowcode-tabs__bar">
+        <text
+          v-for="item in tabItems"
+          :key="String(item.key ?? '')"
+          class="lowcode-tabs__item"
+          :class="{ 'is-active': String(item.key ?? '') === tabActiveKey }"
+          @tap.stop="tabActiveKeyDraft = String(item.key ?? '')"
+        >{{ String(item.label ?? item.key ?? '') }}</text>
+      </view>
+      <!-- 折叠面板头：点击切换展开/收起（本地 UI 态，defaultOpen 给初值） -->
+      <view v-if="type === 'collapse'" class="lowcode-collapse__head" @tap.stop="collapseOpen = !collapseOpen">
+        <text class="lowcode-collapse__title">{{ strProp('title') }}</text>
+        <text class="lowcode-collapse__state">{{ collapseOpen ? '收起' : '展开' }}</text>
+      </view>
+      <!-- 折叠体单独包一层（收起即不渲染）；其余布局子节点直接平铺——网格的格子必须是网格元素的直接子元素 -->
+      <view v-if="type === 'collapse' && collapseOpen" class="lowcode-collapse__body">
+        <LowcodeNode
+          v-for="(child, ci) in containerChildren"
+          :key="String(child.id)"
+          :node="child"
+          :theme="theme"
+          :resolve-asset="resolveAsset"
+          :editor-shell="editorShell"
+          :parent-node-id="nodeId"
+          :parent-absolute="false"
+          :next-sibling-id="containerChildren[ci + 1] ? String(containerChildren[ci + 1].id) : null"
+          :selected-id="selectedId"
+          @action="(payload) => emit('action', payload)"
+          @render-issue="(payload) => emit('render-issue', payload)"
+          @shell-tap="(payload) => emit('shell-tap', payload)"
+          @shell-dragstart="(payload) => emit('shell-dragstart', payload)"
+          @shell-dragover="(payload) => emit('shell-dragover', payload)"
+          @shell-drop="(payload) => emit('shell-drop', payload)"
+          @shell-absolute-move="(payload) => emit('shell-absolute-move', payload)"
+        />
+      </view>
+      <template v-else-if="type !== 'collapse'">
+        <LowcodeNode
+          v-for="(child, ci) in containerChildren"
+          :key="String(child.id)"
+          :node="child"
+          :theme="theme"
+          :resolve-asset="resolveAsset"
+          :editor-shell="editorShell"
+          :parent-node-id="nodeId"
+          :parent-absolute="false"
+          :next-sibling-id="containerChildren[ci + 1] ? String(containerChildren[ci + 1].id) : null"
+          :selected-id="selectedId"
+          @action="(payload) => emit('action', payload)"
+          @render-issue="(payload) => emit('render-issue', payload)"
+          @shell-tap="(payload) => emit('shell-tap', payload)"
+          @shell-dragstart="(payload) => emit('shell-dragstart', payload)"
+          @shell-dragover="(payload) => emit('shell-dragover', payload)"
+          @shell-drop="(payload) => emit('shell-drop', payload)"
+          @shell-absolute-move="(payload) => emit('shell-absolute-move', payload)"
+        />
+      </template>
     </view>
     <lowcode-swiper-banner
       v-else-if="type === 'swiper-banner'"
@@ -239,8 +292,51 @@ const emit = defineEmits<{
 const type = computed(() => String(props.node.componentType))
 const nodeId = computed(() => String(props.node.id))
 const view = computed(() => computeNodeView(props.node, props.theme))
+/** 容器/布局族共用的子节点列表（schema 未带 nodes 视为空）。 */
 const containerChildren = computed(() => ((props.node.nodes ?? []) as LowcodeComponentNode[]))
 const containerAbsolute = computed(() => strProp('direction') === 'absolute')
+
+// ---------- 布局族真实渲染（3.1 起布局组件承载子节点）：stack/row/grid/card + tabs/collapse 面板体 ----------
+const CHILDREN_LAYOUT_TYPES: ReadonlySet<string> = new Set(['stack', 'row', 'grid', 'card', 'tabs', 'collapse'])
+const childrenLayout = computed(() => (CHILDREN_LAYOUT_TYPES.has(type.value) ? type.value : null))
+const childrenLayoutClasses = computed(() => (childrenLayout.value ? [`lowcode-layout--${childrenLayout.value}`] : []))
+
+const STACK_ALIGN_TO_CSS: Record<string, string> = { start: 'flex-start', center: 'center', end: 'flex-end', stretch: 'stretch' }
+const ROW_JUSTIFY_TO_CSS: Record<string, string> = { start: 'flex-start', center: 'center', end: 'flex-end', between: 'space-between' }
+
+/**
+ * props 驱动的布局内联样式：gap/对齐/列数/卡片内距（node.style 仍由根节点 rootStyle 承载）。
+ * 数值按 schema 约定换算 rpx；网格列数用 repeat(columns, minmax(0,1fr)) 防溢出。
+ */
+const childrenLayoutStyle = computed(() => {
+  const style: Record<string, string> = {}
+  const gap = numProp('gap')
+  if (gap !== undefined) style.gap = `${gap}rpx`
+  if (childrenLayout.value === 'stack') {
+    const align = strProp('align')
+    if (align) style['align-items'] = STACK_ALIGN_TO_CSS[align] ?? align
+  } else if (childrenLayout.value === 'row') {
+    const justify = strProp('justify')
+    if (justify) style['justify-content'] = ROW_JUSTIFY_TO_CSS[justify] ?? justify
+    if (boolProp('wrap')) style['flex-wrap'] = 'wrap'
+  } else if (childrenLayout.value === 'grid') {
+    const columns = numProp('columns')
+    if (columns !== undefined) style['grid-template-columns'] = `repeat(${columns}, minmax(0, 1fr))`
+  } else if (childrenLayout.value === 'card' && propOf('padded') === false) {
+    style.padding = '0'
+  }
+  return style
+})
+
+/** 选项卡激活页（本地 UI 态）：草稿 key 不在条目表内时回退第一项。 */
+const tabActiveKeyDraft = ref('')
+const tabActiveKey = computed(() => {
+  const keys = tabItems.value.map((item) => String(item.key ?? ''))
+  return keys.includes(tabActiveKeyDraft.value) ? tabActiveKeyDraft.value : (keys[0] ?? '')
+})
+
+/** 折叠面板展开态（本地 UI 态）：初值取 props.defaultOpen。 */
+const collapseOpen = ref(boolProp('defaultOpen'))
 
 // ---------- 画布缩放（编辑器壳层专用）：右下角手柄拖拽 → shell-resize（width/height px） ----------
 const resizeCapabilities = computed(() => {
@@ -448,7 +544,7 @@ watch(
   { immediate: true },
 )
 
-defineExpose({ view })
+defineExpose({ view, childrenLayoutStyle })
 
 const ariaRole = computed(() => (view.value.rootTapActionId ? 'button' : undefined))
 
@@ -522,7 +618,7 @@ function reportAssetFailed(message: string): void {
 }
 
 .lowcode-layout, .lowcode-state, .lowcode-load-more, .lowcode-business-entry, .lowcode-order-status { display: flex; flex-direction: column; gap: 8rpx; padding: 20rpx; border-radius: 12rpx; background: #fff; }
-.lowcode-layout--row { flex-direction: row; justify-content: space-between; }
+.lowcode-layout--row { flex-direction: row; }
 .lowcode-layout--container { padding: 20rpx; }
 .lowcode-layout--container.lowcode-layout--horizontal { flex-direction: row; align-items: flex-start; }
 .lowcode-layout--container.lowcode-layout--horizontal > .lowcode-node { flex: 1 1 0; min-width: 0; }
@@ -532,11 +628,17 @@ function reportAssetFailed(message: string): void {
 .preview-node-resize { position: absolute; right: -2rpx; bottom: -2rpx; width: 24rpx; height: 24rpx; background: #6366f1; border: 4rpx solid #fff; border-radius: 6rpx 0 12rpx 0; cursor: nwse-resize; }
 .preview-node-move { position: absolute; left: -2rpx; top: -2rpx; width: 24rpx; height: 24rpx; background: #10b981; border: 4rpx solid #fff; border-radius: 12rpx 0 6rpx 0; cursor: move; }
 .lowcode-node.preview-node-shell { position: relative; }
+/* 网格：列数由 props.columns 内联 repeat(columns, minmax(0,1fr)) 注入；此处只兜底等宽两列 */
 .lowcode-layout--grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.lowcode-layout--card { box-shadow: 0 4rpx 18rpx rgba(0,0,0,.06); }
-.lowcode-tabs { display: flex; gap: 24rpx; padding: 16rpx 0; }
+.lowcode-layout--card { border: 1rpx solid #ebeef5; box-shadow: 0 4rpx 18rpx rgba(0,0,0,.06); }
+.lowcode-layout__title { font-weight: 600; }
+.lowcode-tabs__bar { display: flex; gap: 24rpx; padding-bottom: 8rpx; border-bottom: 1rpx solid #ebeef5; }
 .lowcode-tabs__item { color: #606266; }
-.lowcode-tabs__item:first-child { color: #1677ff; font-weight: 600; }
+.lowcode-tabs__item.is-active { color: #1677ff; font-weight: 600; }
+.lowcode-collapse__head { display: flex; align-items: center; justify-content: space-between; }
+.lowcode-collapse__title { font-weight: 600; }
+.lowcode-collapse__state { color: #909399; }
+.lowcode-collapse__body { display: flex; flex-direction: column; gap: 8rpx; }
 .lowcode-state--empty, .lowcode-load-more { align-items: center; color: #909399; }
 .lowcode-state__title, .lowcode-business-entry__title, .lowcode-order-status__label { font-weight: 600; }
 .lowcode-state__description, .lowcode-order-status__item { color: #606266; }

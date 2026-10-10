@@ -64,30 +64,34 @@
           <view class="v2-feed__post-head">
             <view class="v2-feed__post-id" @tap.stop="openAuthor(item)">
               <text class="v2-feed__author">{{ item.author?.handle || '校园同学' }}</text>
-              <view v-if="item.author?.verification === 'VERIFIED'" class="feige-i feige-i-verified-indigo v2-feed__verified" />
+              <view v-if="item.author?.verification === 'VERIFIED'" class="feige-i feige-i-verified-blue v2-feed__verified" />
               <text class="v2-feed__post-time">· {{ relativeTimeOf(item.createdAt) }}</text>
             </view>
-            <view class="v2-feed__post-more" @tap.stop="openCardMenu(item)"><view class="v2-feed__post-more-dot" /><view class="v2-feed__post-more-dot" /><view class="v2-feed__post-more-dot" /></view>
+            <view class="v2-feed__post-more" @tap.stop="openCardMenu(item)"><view class="feige-i feige-i-more-gray v2-feed__post-more-icon" /></view>
           </view>
           <text v-if="item.title" class="v2-feed__post-title">{{ item.title }}</text>
           <text class="v2-feed__post-body">{{ bodyOf(item) }}</text>
-          <!-- 图片：Threads 布局——1 图大卡 / 2 图双列 / 4 图 2×2 / 其余 3 列（第 5 张起 +N 蒙层） -->
+          <!-- 媒体（2026-10-09 实测 threads.com）：单图全宽卡；多图为横向轮播（每张 ~56% 宽 3:4 圆角、
+               下一张露边、首图带 1/N 计数胶囊）。媒体区双击点赞：单击 280ms 后跳详情，双击表态 + 心形爆裂 -->
           <view v-if="coverUrlsOf(item).length === 1" class="v2-feed__post-cover-wrap">
-            <image class="v2-feed__post-cover" :src="coverUrlsOf(item)[0]" mode="aspectFill" lazy-load @tap.stop="openDetail(item.id)" />
+            <image class="v2-feed__post-cover" :src="coverUrlsOf(item)[0]" mode="aspectFill" lazy-load @tap.stop="onMediaTap(item)" @error="onMediaError(item, 0)" />
+            <view v-if="burstIds.has(item.id)" class="v2-feed__burst"><view class="feige-i feige-i-heart-red v2-feed__burst-heart" /></view>
           </view>
-          <view v-else-if="coverUrlsOf(item).length === 2" class="v2-feed__grid v2-feed__grid--two">
-            <image v-for="(url, i) in coverUrlsOf(item)" :key="i" class="v2-feed__grid-img" :src="url" mode="aspectFill" lazy-load @tap.stop="openDetail(item.id)" />
-          </view>
-          <view v-else-if="coverUrlsOf(item).length === 4" class="v2-feed__grid v2-feed__grid--quad">
-            <image v-for="(url, i) in coverUrlsOf(item)" :key="i" class="v2-feed__grid-img" :src="url" mode="aspectFill" lazy-load @tap.stop="openDetail(item.id)" />
-          </view>
-          <view v-else-if="coverUrlsOf(item).length > 4" class="v2-feed__grid v2-feed__grid--trio">
-            <view v-for="(url, i) in coverUrlsOf(item).slice(0, 3)" :key="i" class="v2-feed__grid-cell">
-              <image class="v2-feed__grid-img" :src="url" mode="aspectFill" lazy-load @tap.stop="openDetail(item.id)" />
-              <view v-if="i === 2 && coverUrlsOf(item).length > 3" class="v2-feed__grid-more">
-                <text>+{{ coverUrlsOf(item).length - 3 }}</text>
+          <view v-else-if="coverUrlsOf(item).length > 1" class="v2-feed__carousel">
+            <scroll-view class="v2-feed__carousel-scroll" scroll-x :show-scrollbar="false">
+              <view
+                v-for="(url, i) in coverUrlsOf(item)"
+                :key="i"
+                class="v2-feed__carousel-cell"
+                @tap.stop="onMediaTap(item)"
+              >
+                <image class="v2-feed__carousel-img" :src="url" mode="aspectFill" lazy-load @error="onMediaError(item, i)" />
+                <view v-if="i === 0" class="v2-feed__carousel-counter">
+                  <text>1/{{ coverUrlsOf(item).length }}</text>
+                </view>
               </view>
-            </view>
+            </scroll-view>
+            <view v-if="burstIds.has(item.id)" class="v2-feed__burst"><view class="feige-i feige-i-heart-red v2-feed__burst-heart" /></view>
           </view>
           <!-- 话题 chips（话题系统 v1）：列表出口回带解析后的话题名；tap 进话题流 -->
           <view v-if="(item.topics?.length ?? 0) > 0" class="v2-feed__post-topics" @tap.stop>
@@ -102,16 +106,16 @@
           <view class="v2-feed__post-actions">
             <view class="v2-feed__act feige-press" @tap.stop="toggleLike(item)" @longpress.stop="openReactionPanel(item)">
               <view class="feige-i v2-feed__act-icon" :class="[likedOf(item) ? 'feige-i-heart-red' : 'feige-i-heart-gray', { 'v2-feed__act-icon--pop': likedOf(item) }]" />
-              <text v-if="(item.stats?.reactionCount ?? 0) > 0" class="v2-feed__act-count" :class="{ 'v2-feed__act-count--liked': likedOf(item) }">{{ item.stats?.reactionCount }}</text>
+              <text v-if="(item.stats?.reactionCount ?? 0) > 0" class="v2-feed__act-count" :class="{ 'v2-feed__act-count--liked': likedOf(item) }">{{ formatCount(item.stats?.reactionCount) }}</text>
             </view>
             <view class="v2-feed__act feige-press" @tap.stop="openDetail(item.id)">
               <view class="feige-i feige-i-comment-gray v2-feed__act-icon" />
-              <text v-if="(item.stats?.commentCount ?? 0) > 0" class="v2-feed__act-count">{{ item.stats?.commentCount }}</text>
+              <text v-if="(item.stats?.commentCount ?? 0) > 0" class="v2-feed__act-count">{{ formatCount(item.stats?.commentCount) }}</text>
             </view>
-            <!-- 转发（Threads ↻ 同位）：复用 repostContent（引用原帖的转发），失败 toast 如实 -->
-            <view class="v2-feed__act feige-press" @tap.stop="toggleRepost(item)">
+            <!-- 转发（Threads ↻ 同位）：点按弹「转发」菜单，选转发立即执行 -->
+            <view class="v2-feed__act feige-press" @tap.stop="openRepostSheet(item)">
               <view class="feige-i v2-feed__act-icon" :class="repostedOf(item) ? 'feige-i-repost-green' : 'feige-i-repost-gray'" />
-              <text v-if="repostCountOf(item) > 0" class="v2-feed__act-count">{{ repostCountOf(item) }}</text>
+              <text v-if="repostCountOf(item) > 0" class="v2-feed__act-count">{{ formatCount(repostCountOf(item)) }}</text>
             </view>
             <!-- 分享：两端统一弹分享面板（微信好友/朋友圈/保存海报/复制链接）。
                  weapp 的"微信好友"行是面板内 open-type=share 按钮（原生转发卡片携带本帖路径）；
@@ -162,6 +166,22 @@
       @select="onMenuPick"
       @close="menuVisible = false"
     />
+
+    <!-- 转发附言面板（运行后端要求转发必带附言）：Threads 引用式转发口径 -->
+    <FeigeBottomSheet :visible="repostSheetOpen" title="转发到我的主页" @close="repostSheetOpen = false">
+      <textarea
+        v-model="repostComment"
+        class="feige-textarea"
+        :maxlength="2000"
+        placeholder="添加附言…"
+        :disabled="repostSubmitting"
+      />
+      <button
+        class="feige-button feige-button--block v2-feed__repost-submit"
+        :disabled="repostSubmitting || !repostComment.trim()"
+        @tap="confirmRepost"
+      >{{ repostSubmitting ? '转发中…' : '确认转发' }}</button>
+    </FeigeBottomSheet>
 
     <!-- 举报向导（Threads 对齐）：分类 → 确认 → 提交（提交后平台核实处理） -->
     <FeigeBottomSheet :visible="reportSheetOpen" title="举报这条内容" @close="closeReportSheet">
@@ -240,7 +260,7 @@ import QRCode from 'qrcode'
 import { addFavoriteItem, createFavoriteFolder, deleteContent, feedPager, getMediaDownloadUrl, listFavoriteFolders, listNotifications, react, removeReaction, repostContent, reportContent, type Content } from '../../services/api/content'
 import type { CursorPager } from '../../services/api/client'
 import { me } from '../../services/api/identity'
-import { errorTextOf, relativeTimeCn as relativeTimeOf, STUDENT_VERIFY_GUIDE_TEXT, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
+import { errorTextOf, formatCount, relativeTimeCn as relativeTimeOf, STUDENT_VERIFY_GUIDE_TEXT, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import { buildShareLink } from '../../shared/share-link'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 import FeigeActionSheet, { type SheetAction } from '../shared/FeigeActionSheet.vue'
@@ -271,7 +291,7 @@ const menuActions = computed<SheetAction[]>(() => {
   return [
     { key: 'copy', label: '复制链接', icon: 'feige-i-share-gray' },
     { key: 'favorite', label: '收藏', icon: 'feige-i-star-gray' },
-    { key: 'hide', label: '不感兴趣', icon: 'feige-i-warn-gray' },
+    { key: 'hide', label: '没兴趣', icon: 'feige-i-warn-gray' },
     ...(own ? [{ key: 'delete', label: '删除', icon: 'feige-i-trash-red', danger: true }] : [{ key: 'report', label: '举报', icon: 'feige-i-flag-red', danger: true }]),
   ]
 })
@@ -591,6 +611,36 @@ function bodyOf(item: Content): string { return item.accessGranted === false ? S
 
 function openDetail(id: string): void { if (id) Taro.navigateTo({ url: `/v2/pages/content-detail/index?id=${id}` }) }
 
+// ---------- 双击点赞（Threads/IG 手势）：媒体区双击 = 主档表态 + 心形爆裂；单击 280ms 后才跳详情 ----------
+const burstIds = ref<Set<string>>(new Set())
+const DOUBLE_TAP_WINDOW_MS = 320
+const MEDIA_NAV_DELAY_MS = 280
+const BURST_LINGER_MS = 700
+let lastMediaTapAt = 0
+let lastMediaTapId = ''
+let mediaNavTimer: ReturnType<typeof setTimeout> | null = null
+
+function onMediaTap(item: Content): void {
+  const now = Date.now()
+  if (item.id === lastMediaTapId && now - lastMediaTapAt < DOUBLE_TAP_WINDOW_MS) {
+    lastMediaTapAt = 0
+    if (mediaNavTimer !== null) { clearTimeout(mediaNavTimer); mediaNavTimer = null }
+    if (!likedOf(item)) void toggleLike(item)
+    burstIds.value = new Set([...burstIds.value, item.id])
+    setTimeout(() => {
+      burstIds.value = new Set([...burstIds.value].filter((id) => id !== item.id))
+    }, BURST_LINGER_MS)
+    return
+  }
+  lastMediaTapAt = now
+  lastMediaTapId = item.id
+  if (mediaNavTimer !== null) clearTimeout(mediaNavTimer)
+  mediaNavTimer = setTimeout(() => {
+    mediaNavTimer = null
+    openDetail(item.id)
+  }, MEDIA_NAV_DELAY_MS)
+}
+
 /** 话题 chip → 话题流页（话题系统 v1）：与详情页同一路由口径。 */
 function openTopic(topicId: string, topicName: string): void {
   if (!topicId) return
@@ -603,7 +653,10 @@ function applyStats(id: string, patch: { reactionCount?: number }): void { const
 function coverUrlOf(item: Content): string { const mediaId = item.mediaIds?.[0]; return mediaId ? (coverUrls.value[mediaId] ?? '') : '' }
 /** 全部媒体 URL（多图网格用）：取不到的返回空串由模板过滤。 */
 function coverUrlsOf(item: Content): string[] {
-  return (item.mediaIds ?? []).map((mediaId) => coverUrls.value[mediaId] ?? '').filter((url) => url !== '')
+  return (item.mediaIds ?? [])
+    .filter((mediaId) => !failedMedia.value[mediaId])
+    .map((mediaId) => coverUrls.value[mediaId] ?? '')
+    .filter((url) => url !== '')
 }
 async function resolveCovers(list: Content[]): Promise<void> {
   const generation = ++coverGeneration
@@ -656,10 +709,22 @@ const primaryKind = computed<ReactionKind>(() => {
 })
 const likedOf = (item: Content): boolean => Boolean(reactionIds.value[reactionKey(item.id, primaryKind.value)])
 
-// ---------- 转发（Threads ↻ 同位）：repostContent 建引用帖，本地会话内记已转状态 ----------
+// ---------- 媒体加载失败优雅降级（Threads 口径：坏图安静消失，不留裂图）----------
+const failedMedia = ref<Record<string, true>>({})
+function onMediaError(item: Content, index: number): void {
+  const mediaId = item.mediaIds?.[index]
+  if (!mediaId || failedMedia.value[mediaId]) return
+  failedMedia.value = { ...failedMedia.value, [mediaId]: true }
+}
 
+// ---------- 转发（运行后端要求转发必带附言，2026-10-09 实测「转发必须填写附言」）：
+// 点 ↻ 打开附言面板（Threads 引用式转发口径），确认后 repostContent 带 comment 提交 ----------
 const repostedIds = ref<Set<string>>(new Set())
 const repostSubmittingIds = new Set<string>()
+const repostSheetOpen = ref(false)
+const repostSheetTarget = ref<Content | null>(null)
+const repostComment = ref('')
+const repostSubmitting = computed(() => repostSubmittingIds.has(repostSheetTarget.value?.id ?? ''))
 
 const repostedOf = (item: Content): boolean => repostedIds.value.has(item.id)
 
@@ -668,22 +733,33 @@ function repostCountOf(item: Content): number {
   return repostedIds.value.has(item.id) ? base + 1 : base
 }
 
-async function toggleRepost(item: Content): Promise<void> {
+function openRepostSheet(item: Content): void {
   if (!item.id || repostSubmittingIds.has(item.id)) return
   if (repostedIds.value.has(item.id)) {
     // 引用帖已建：重复点按不重复转发（撤销需删除引用帖，走内容管理入口）
     Taro.showToast({ title: '已转发过这条内容', icon: 'none' })
     return
   }
-  const confirmed = await Taro.showModal({
-    title: '转发到我的主页',
-    content: '将以引用原帖的方式转发到你的内容流',
-  }).then((res) => res.confirm).catch(() => false)
-  if (!confirmed) return
+  repostSheetTarget.value = item
+  repostComment.value = ''
+  repostSheetOpen.value = true
+}
+
+async function confirmRepost(): Promise<void> {
+  const item = repostSheetTarget.value
+  const comment = repostComment.value.trim()
+  if (!item?.id || repostSubmittingIds.has(item.id)) return
+  if (!comment) {
+    Taro.showToast({ title: '转发必须填写附言', icon: 'none' })
+    return
+  }
   repostSubmittingIds.add(item.id)
   try {
-    await repostContent(item.id, { rootContentId: item.id })
+    await repostContent(item.id, { rootContentId: item.id, comment })
     repostedIds.value = new Set([...repostedIds.value, item.id])
+    repostSheetOpen.value = false
+    repostSheetTarget.value = null
+    repostComment.value = ''
     Taro.showToast({ title: '已转发到我的主页', icon: 'none' })
   } catch (cause) {
     Taro.showToast({ title: errorTextOf(cause, '转发失败，请稍后重试'), icon: 'none' })
@@ -731,8 +807,8 @@ async function pickReaction(kind: ReactionKind): Promise<void> {
     likeSubmittingIds.delete(item.id)
   }
 }
-function openSearch(): void { Taro.navigateTo({ url: '/v2/pages/search/index' }) }
-function goNotifications(): void { Taro.navigateTo({ url: '/v2/pages/notifications/index' }) }
+function openSearch(): void { Taro.navigateTo({ url: '/v2/pages-trade/search/index' }) }
+function goNotifications(): void { Taro.navigateTo({ url: '/v2/pages-trade/notifications/index' }) }
 function openPublish(): void { Taro.navigateTo({ url: '/v2/pages/publish/index' }) }
 function openErrand(): void { Taro.navigateTo({ url: '/v2/pages-trade/errand-order/index' }) }
 function openSecondhand(): void { Taro.navigateTo({ url: '/v2/pages-trade/secondhand-order/index' }) }
@@ -858,7 +934,7 @@ usePullDownRefresh(() => {
   })
 })
 
-defineExpose({ state, errorText, errorKind, activeTab, items, loadingMore, moreError, exhausted, reactionIds, reactionTarget, coverUrls, selfUserId, openCardMenu, load, loadMore, switchTab, bodyOf, coverUrlOf, likedOf, repostedOf, repostCountOf, canOpenAuthor, openAuthor, openDetail, toggleLike, toggleRepost, openReactionPanel, closeReactionPanel, pickReaction, panelKinds, primaryKind })
+defineExpose({ state, errorText, errorKind, activeTab, items, loadingMore, moreError, exhausted, reactionIds, reactionTarget, coverUrls, selfUserId, openCardMenu, load, loadMore, switchTab, bodyOf, coverUrlOf, likedOf, repostedOf, repostCountOf, canOpenAuthor, openAuthor, openDetail, toggleLike, openRepostSheet, confirmRepost, openReactionPanel, closeReactionPanel, pickReaction, panelKinds, primaryKind })
 
 onMounted(() => {
   void load()
@@ -934,13 +1010,14 @@ onMounted(() => {
 .v2-feed__quick-glyph { width: 30rpx; height: 30rpx; }
 .v2-feed__quick-title { display: block; margin-top: 16rpx; font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
 .v2-feed__quick-hint { display: block; margin-top: 6rpx; color: var(--feige-text-tertiary); font-size: calc(19rpx * var(--feige-font-scale, 1)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* ── Threads 式帖子流：无边框、细分隔线 ── */
+/* ── Threads 式帖子流：无边框，帖与帖之间 border-top 发丝线（2026-10-09 实测 threads.com：
+      每帖 border-top 0.667px，首帖无线；首帖无线靠相邻选择器天然成立，末帖也不再拖线） ── */
 .v2-feed__list { display: flex; flex-direction: column; }
 .v2-feed__post {
   display: flex; gap: 20rpx;
   padding: 26rpx 32rpx 22rpx;
-  border-bottom: 1rpx solid var(--feige-border);
 }
+.v2-feed__post + .v2-feed__post { border-top: 1rpx solid var(--feige-hairline); }
 .v2-feed__post--first { padding-top: 16rpx; }
 .v2-feed__post-avatar-col { padding-top: 2rpx; }
 .v2-feed__post-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10rpx; }
@@ -952,15 +1029,15 @@ onMounted(() => {
 }
 .v2-feed__verified { width: 26rpx; height: 26rpx; flex-shrink: 0; }
 .v2-feed__post-time { color: var(--feige-text-tertiary); font-size: calc(24rpx * var(--feige-font-scale, 1)); white-space: nowrap; }
-/* ⋯ 菜单钮：三枚实心圆点（Threads 同款紧凑度），点距 4rpx */
-.v2-feed__post-more { display: flex; align-items: center; gap: 4rpx; padding: 8rpx 0 8rpx 16rpx; flex-shrink: 0; margin-left: auto; }
-.v2-feed__post-more-dot { width: 5rpx; height: 5rpx; border-radius: 50%; background: var(--feige-text-tertiary); }
+/* ⋯ 菜单钮：官方三点图标（threads.com path），点距与热区保持原口径 */
+.v2-feed__post-more { display: flex; align-items: center; padding: 8rpx 0 8rpx 16rpx; flex-shrink: 0; margin-left: auto; }
+.v2-feed__post-more-icon { width: 36rpx; height: 36rpx; }
 .v2-feed__post-title { font-size: calc(29rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); line-height: 1.4; }
 .v2-feed__post-body {
   color: var(--feige-text); font-size: calc(28rpx * var(--feige-font-scale, 1)); line-height: 1.45;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden;
 }
-.v2-feed__post-cover-wrap { margin-top: 4rpx; }
+.v2-feed__post-cover-wrap { position: relative; margin-top: 4rpx; }
 .v2-feed__post-cover {
   width: 100%; height: 420rpx;
   border-radius: 20rpx;
@@ -988,31 +1065,50 @@ onMounted(() => {
   padding: 16rpx 20rpx;
   margin: -16rpx -20rpx;
 }
-.v2-feed__grid { display: flex; flex-wrap: wrap; gap: 8rpx; margin-top: 4rpx; }
-.v2-feed__grid--two .v2-feed__grid-img,
-.v2-feed__grid--trio .v2-feed__grid-cell { width: calc(50% - 4rpx); }
-.v2-feed__grid--two .v2-feed__grid-img { height: 340rpx; border-radius: 16rpx; background: var(--feige-surface-muted); }
-.v2-feed__grid--quad .v2-feed__grid-img { width: calc(50% - 4rpx); height: 240rpx; border-radius: 16rpx; background: var(--feige-surface-muted); }
-.v2-feed__grid--trio .v2-feed__grid-cell { position: relative; }
-.v2-feed__grid--trio .v2-feed__grid-cell .v2-feed__grid-img { width: 100%; height: 240rpx; border-radius: 16rpx; background: var(--feige-surface-muted); display: block; }
-.v2-feed__grid-more {
-  position: absolute; inset: 0;
-  background: rgba(0, 0, 0, 0.55);
-  border-radius: 16rpx;
-  display: flex; align-items: center; justify-content: center;
-  text { color: #ffffff; font-size: calc(48rpx * var(--feige-font-scale, 1)); font-weight: 700; }
+/* ── 多图轮播（2026-10-09 实测 threads.com）：overflow-x 横滚，每张 ~56% 宽（210px@375）、
+      3:4 圆角、下一张露边；首图右下 1/N 计数胶囊 ── */
+.v2-feed__carousel { position: relative; margin-top: 4rpx; }
+.v2-feed__carousel-scroll { width: 100%; white-space: nowrap; }
+.v2-feed__carousel-cell {
+  position: relative;
+  display: inline-block;
+  width: 420rpx; height: 560rpx;
+  margin-right: 12rpx;
+  vertical-align: top;
 }
-/* ── 点赞弹跳动画（Threads 心形 scale 反弹）── */
+.v2-feed__carousel-img { width: 100%; height: 100%; border-radius: 12rpx; background: var(--feige-surface-muted); display: block; }
+.v2-feed__carousel-counter {
+  position: absolute; right: 12rpx; bottom: 12rpx;
+  padding: 4rpx 16rpx;
+  border-radius: var(--feige-radius-full);
+  background: rgba(0, 0, 0, 0.55);
+  text { color: #ffffff; font-size: calc(20rpx * var(--feige-font-scale, 1)); font-variant-numeric: tabular-nums; }
+}
+.v2-feed__repost-submit { margin-top: 20rpx; }
+/* ── 点赞弹跳动画（Threads 心形 scale 反弹；keyframes 见 app.scss 全局）── */
 .v2-feed__act-icon { width: 36rpx; height: 36rpx; }
 .v2-feed__act-icon--pop { animation: feige-heart-pop 0.35s cubic-bezier(0.28, 1.7, 0.5, 1); }
-@keyframes feige-heart-pop {
-  0% { transform: scale(1); }
-  40% { transform: scale(1.45); }
-  70% { transform: scale(0.85); }
-  100% { transform: scale(1); }
-}
 .v2-feed__act-count { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
 .v2-feed__act-count--liked { color: var(--feige-danger); }
+/* ── 双击点赞心形爆裂（Threads/IG 手势反馈）── */
+.v2-feed__burst {
+  position: absolute; inset: 0;
+  display: flex; align-items: center; justify-content: center;
+  pointer-events: none;
+  z-index: 2;
+}
+.v2-feed__burst-heart {
+  width: 120rpx; height: 120rpx;
+  filter: drop-shadow(0 8rpx 24rpx rgba(0, 0, 0, 0.35));
+  animation: feige-heart-burst 0.7s cubic-bezier(0.17, 0.89, 0.32, 1.49) forwards;
+}
+@keyframes feige-heart-burst {
+  0% { transform: scale(0.2) rotate(-12deg); opacity: 0; }
+  30% { transform: scale(1.15) rotate(4deg); opacity: 1; }
+  55% { transform: scale(0.95) rotate(0deg); opacity: 1; }
+  75% { transform: scale(1.05); opacity: 1; }
+  100% { transform: scale(1.35); opacity: 0; }
+}
 /* 分享钮是原生 button（open-type=share）：重置 UA 边框/底色/宽度，视觉对齐相邻图标 act */
 .v2-feed__share-btn {
   font-size: inherit; color: inherit;

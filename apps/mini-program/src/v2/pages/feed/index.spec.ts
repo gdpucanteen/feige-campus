@@ -127,7 +127,7 @@ describe('v2 首页瀑布流', () => {
     wrapper.unmount()
   })
 
-  it('转发：确认后调 repostContent(rootContentId)，本地记已转状态并 +1 计数', async () => {
+  it('转发（运行后端口径：必带附言）：↻ 弹附言面板，空附言拦截，带附言确认后立即执行', async () => {
     contentApi.feedPager.mockReturnValue(makePager([
       { items: [content('c-r')], hasMore: false },
     ]))
@@ -135,15 +135,27 @@ describe('v2 首页瀑布流', () => {
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as {
       items: Array<{ id: string }>
-      toggleRepost: (item: { id: string }) => Promise<void>
+      openRepostSheet: (item: { id: string }) => void
+      confirmRepost: () => Promise<void>
+      repostSheetOpen: boolean
+      repostComment: string
       repostedOf: (item: { id: string }) => boolean
     }
-    taro.showModal.mockResolvedValue({ confirm: true })
-    await vm.toggleRepost(vm.items[0] ?? { id: 'c-r' })
-    expect(contentApi.repostContent).toHaveBeenCalledWith('c-r', { rootContentId: 'c-r' })
+    // 第一步：点 ↻ 弹附言面板，不发请求
+    vm.openRepostSheet(vm.items[0] ?? { id: 'c-r' })
+    expect(vm.repostSheetOpen).toBe(true)
+    expect(contentApi.repostContent).not.toHaveBeenCalled()
+    // 空附言确认：本地拦截（运行后端要求转发必带附言）
+    await vm.confirmRepost()
+    expect(contentApi.repostContent).not.toHaveBeenCalled()
+    // 第二步：填附言后确认 → 带 comment 提交
+    vm.repostComment = '好帖，帮顶'
+    await vm.confirmRepost()
+    expect(contentApi.repostContent).toHaveBeenCalledWith('c-r', { rootContentId: 'c-r', comment: '好帖，帮顶' })
     expect(vm.repostedOf(vm.items[0] ?? {})).toBe(true)
-    // 重复点按：不重复转发
-    await vm.toggleRepost(vm.items[0] ?? {})
+    // 已转再点 ↻：直接 toast，不弹面板不重复转发
+    vm.openRepostSheet(vm.items[0] ?? {})
+    expect(vm.repostSheetOpen).toBe(false)
     expect(contentApi.repostContent).toHaveBeenCalledTimes(1)
     expect(taro.showToast).toHaveBeenCalledWith(expect.objectContaining({ title: '已转发过这条内容' }))
     wrapper.unmount()
@@ -422,6 +434,55 @@ describe('v2 首页瀑布流', () => {
     const vm = wrapper.vm as unknown as { openDetail: (id: string) => void }
     vm.openDetail('c-1')
     expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/content-detail/index?id=c-1' })
+    wrapper.unmount()
+  })
+
+  it('媒体区双击点赞（Threads 手势）：双击 = 主档表态 + 心形爆裂且不跳详情；单击延迟跳详情', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([
+      { items: [content('c-media', { mediaIds: ['m-1'] })], hasMore: false },
+    ]))
+    contentApi.getMediaDownloadUrl.mockResolvedValue({ mediaId: 'm-1', url: 'https://cdn.example.com/m-1?sig=1', expiresAt: '2026-09-20T09:00:00Z' })
+    contentApi.react.mockResolvedValue({ id: 'r-1', kind: 'LIKE' })
+    const wrapper = await mountPage()
+    await flushPromises()
+    const cover = wrapper.find('.v2-feed__post-cover')
+    expect(cover.exists()).toBe(true)
+      // 双击（同一窗口内两连击）：立即表态 + 爆裂动画，不跳详情
+      await cover.trigger('tap')
+      await cover.trigger('tap')
+      expect(wrapper.find('.v2-feed__burst').exists()).toBe(true)
+      await flushPromises()
+      expect(contentApi.react).toHaveBeenCalledWith({ targetType: 'CONTENT', targetId: 'c-media', kind: 'LIKE' })
+      expect(taro.navigateTo).not.toHaveBeenCalled()
+      // 爆裂 700ms 后自动消散
+      await new Promise((resolve) => setTimeout(resolve, 760))
+      expect(wrapper.find('.v2-feed__burst').exists()).toBe(false)
+      wrapper.unmount()
+
+    // 单击：280ms 延迟后跳详情（双击窗口内的第二次点击会取消跳转）
+    const single = await mountPage()
+    await single.find('.v2-feed__post-cover').trigger('tap')
+    await new Promise((resolve) => setTimeout(resolve, 320))
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/content-detail/index?id=c-media' })
+    single.unmount()
+  })
+
+  it('坏图优雅降级（Threads 口径）：error 后该图从轮播与计数中消失', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([
+      { items: [content('c-err', { mediaIds: ['m-1', 'm-2'] })], hasMore: false },
+    ]))
+    contentApi.getMediaDownloadUrl
+      .mockResolvedValueOnce({ mediaId: 'm-1', url: 'https://cdn.example.com/m-1', expiresAt: '2026-09-20T09:00:00Z' })
+      .mockResolvedValueOnce({ mediaId: 'm-2', url: 'https://cdn.example.com/m-2', expiresAt: '2026-09-20T09:00:00Z' })
+    const wrapper = await mountPage()
+    await flushPromises()
+    expect(wrapper.findAll('.v2-feed__carousel-cell')).toHaveLength(2)
+    expect(wrapper.find('.v2-feed__carousel-counter').text()).toBe('1/2')
+    // 第一张加载失败：轮播自动降级为单图全宽卡（设计系统分支），计数胶囊消失
+    await wrapper.findAll('.v2-feed__carousel-img')[0]!.trigger('error')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.v2-feed__carousel').exists()).toBe(false)
+    expect(wrapper.find('.v2-feed__post-cover').exists()).toBe(true)
     wrapper.unmount()
   })
 

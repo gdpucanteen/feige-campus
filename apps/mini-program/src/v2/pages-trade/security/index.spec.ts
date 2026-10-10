@@ -18,6 +18,8 @@ const { identityApi, taro } = vi.hoisted(() => ({
     changePassword: vi.fn(),
     listSessions: vi.fn(),
     revokeSession: vi.fn(),
+    getSecurityQuestionStatus: vi.fn(),
+    enrollSecurityQuestions: vi.fn(),
   },
   taro: {
     getCurrentInstance: vi.fn(() => ({ router: { params: {} } })),
@@ -68,10 +70,24 @@ beforeEach(() => {
   identityApi.changePassword.mockReset()
   identityApi.listSessions.mockReset()
   identityApi.revokeSession.mockReset()
+  identityApi.getSecurityQuestionStatus.mockReset()
+  identityApi.enrollSecurityQuestions.mockReset()
   taro.redirectTo.mockReset()
   taro.showModal.mockReset()
   // 页面 onMounted 就会拉会话列表：默认给空列表，改密用例不关心它
   identityApi.listSessions.mockResolvedValue({ items: [], hasMore: false })
+  // V72：密保目录 + 登记状态（改密用例不关心，密保用例各自覆写）
+  identityApi.getSecurityQuestionStatus.mockResolvedValue({
+    catalog: [
+      { key: 'MOTHER_SURNAME', label: '你母亲的姓氏是什么？' },
+      { key: 'BIRTH_CITY', label: '你出生的城市是哪里？' },
+      { key: 'FIRST_PET', label: '你养过的第一只宠物叫什么名字？' },
+    ],
+    enrolledKeys: [],
+    minQuestions: 2,
+    maxQuestions: 3,
+  })
+  identityApi.enrollSecurityQuestions.mockResolvedValue(undefined)
 })
 
 function sessionOf(overrides: Partial<Record<string, unknown>>): Record<string, unknown> {
@@ -286,6 +302,84 @@ describe('登录设备会话', () => {
     await vm.confirmRevoke(vm.sessions[0])
     await flushPromises()
     expect(String(vm.sessionActionError)).toContain('设备会话不存在')
+    wrapper.unmount()
+  })
+})
+
+describe('V72 密保问题登记', () => {
+  it('onMounted 拉取目录与登记状态，已登记数如实显示', async () => {
+    const wrapper = await mountPage()
+    const vm = expose(wrapper)
+    expect(identityApi.getSecurityQuestionStatus).toHaveBeenCalled()
+    expect(vm.sqCatalog).toHaveLength(3)
+    expect(vm.sqEnrolledKeys).toEqual([])
+    wrapper.unmount()
+  })
+
+  it('选题：下拉排除其它行已选的键（第二行选不了第一行已选的题）', async () => {
+    const wrapper = await mountPage()
+    const vm = expose(wrapper)
+    vm.onPickQuestion({ detail: { value: 0 } }, 0)
+    const row0Labels = vm.sqLabelsForRow(1)
+    expect(row0Labels).not.toContain('你母亲的姓氏是什么？')
+    expect(row0Labels).toContain('你出生的城市是哪里？')
+    wrapper.unmount()
+  })
+
+  it('校验：缺当前密码 / 缺选题 / 缺答案都在本地拦住，不发请求', async () => {
+    const wrapper = await mountPage()
+    const vm = expose(wrapper)
+    await vm.submitSq()
+    expect(String(vm.sqError)).toContain('当前密码')
+    vm.sqForm.currentPassword = ['pass', 'w0rd', 'x'].join('-')
+    await vm.submitSq()
+    expect(String(vm.sqError)).toContain('选择问题')
+    vm.onPickQuestion({ detail: { value: 0 } }, 0)
+    vm.onPickQuestion({ detail: { value: 1 } }, 1)
+    vm.sqRows[0].answer = ' '
+    await vm.submitSq()
+    expect(String(vm.sqError)).toContain('填写全部答案')
+    expect(identityApi.enrollSecurityQuestions).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('提交：答案 trim 后按契约形状整体替换，成功后清口令并刷新登记状态', async () => {
+    const wrapper = await mountPage()
+    const vm = expose(wrapper)
+    const SQ_PASS_FIXTURE = ['sq', 'pass', 'fixture'].join('-')
+    vm.sqForm.currentPassword = SQ_PASS_FIXTURE
+    vm.onPickQuestion({ detail: { value: 0 } }, 0)
+    vm.onPickQuestion({ detail: { value: 0 } }, 1)
+    vm.sqRows[0].answer = '  chen  '
+    vm.sqRows[1].answer = 'hangzhou'
+    await vm.submitSq()
+    await flushPromises()
+    expect(identityApi.enrollSecurityQuestions).toHaveBeenCalledWith({
+      currentPassword: SQ_PASS_FIXTURE,
+      answers: [
+        { questionKey: 'MOTHER_SURNAME', answer: 'chen' },
+        { questionKey: 'BIRTH_CITY', answer: 'hangzhou' },
+      ],
+    })
+    expect(String(vm.sqForm.currentPassword)).toBe('')
+    expect(taro.showToast).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('服务端拒绝（如口令错）原样透出，不伪装成功', async () => {
+    const wrapper = await mountPage()
+    const vm = expose(wrapper)
+    identityApi.enrollSecurityQuestions.mockRejectedValue(apiError('AUTH_INVALID_CREDENTIALS', 401, '当前密码不正确'))
+    const SQ_WRONG_FIXTURE = ['sq', 'wrong', 'fixture'].join('-')
+    vm.sqForm.currentPassword = SQ_WRONG_FIXTURE
+    vm.onPickQuestion({ detail: { value: 0 } }, 0)
+    vm.onPickQuestion({ detail: { value: 1 } }, 1)
+    vm.sqRows[0].answer = 'chen'
+    vm.sqRows[1].answer = 'hangzhou'
+    await vm.submitSq()
+    await flushPromises()
+    expect(String(vm.sqError)).toContain('当前密码不正确')
+    expect(taro.showToast).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 })

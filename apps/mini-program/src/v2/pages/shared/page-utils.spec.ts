@@ -3,7 +3,7 @@
  * `formatDateTime` 必须做时区换算：同一时刻的两种 RFC3339 写法（Z 与 +08:00）必须渲染一致。
  */
 import { describe, expect, it, vi } from 'vitest'
-import { diagnosticOf, errorTextOf, formatDateTime, formatMoney, uuidV7 } from './page-utils'
+import { diagnosticOf, errorTextOf, formatCount, formatDateTime, formatMoney, relativeTimeCn, uuidV7 } from './page-utils'
 import { NetworkError, V2ApiError } from '../../services/api/client'
 
 const { taro } = vi.hoisted(() => ({
@@ -119,5 +119,36 @@ describe('uuidV7（时间有序去重 ID）', () => {
     }
     expect(uuidV7(1_700_000_000_000, makeRandom())).toBe(uuidV7(1_700_000_000_000, makeRandom()))
     expect(uuidV7(1_700_000_000_001, makeRandom())).not.toBe(uuidV7(1_700_000_000_000, makeRandom()))
+  })
+})
+
+describe('formatCount（threads.com 中文计数口径）', () => {
+  it('万以内千分位：1,161 / 7,889；0 与 undefined 如实空串', () => {
+    expect(formatCount(1161)).toBe('1,161')
+    expect(formatCount(7889)).toBe('7,889')
+    expect(formatCount(231)).toBe('231')
+    expect(formatCount(0)).toBe('')
+    expect(formatCount(undefined)).toBe('')
+  })
+
+  it('过万折算「N万」一位小数：12,345 → 1.2万；1,211,000 → 121.1万；≥1 亿取整万', () => {
+    expect(formatCount(12_345)).toBe('1.2万')
+    expect(formatCount(1_211_000)).toBe('121.1万')
+    expect(formatCount(10_000)).toBe('1万')
+    expect(formatCount(123_456_789)).toBe('12346万')
+  })
+})
+
+describe('relativeTimeCn（threads.com 中文时间口径，2026-10-09 复测）', () => {
+  it('1 小时内分钟、24 小时内小时，均不带「前」', () => {
+    const now = Date.now()
+    expect(relativeTimeCn(new Date(now - 30_000).toISOString())).toBe('刚刚')
+    expect(relativeTimeCn(new Date(now - 16 * 60_000).toISOString())).toBe('16分钟')
+    expect(relativeTimeCn(new Date(now - 5 * 3_600_000).toISOString())).toBe('5小时')
+  })
+
+  it('跨天一律全日期 YYYY-M-D（含年份，无「N天」档）', () => {
+    expect(relativeTimeCn('2026-06-27T08:00:00Z')).toBe('2026-6-27')
+    expect(relativeTimeCn('2025-12-31T23:59:59Z')).toBe('2025-12-31')
   })
 })

@@ -10,22 +10,27 @@ import { V2ApiError } from '../../services/api/client'
 const { taro, contentApi, mediaApi } = vi.hoisted(() => ({
   taro: {
     getCurrentInstance: vi.fn(),
+    getCurrentPages: vi.fn(() => [] as unknown[]),
     getStorageSync: vi.fn(),
     setStorageSync: vi.fn(),
     removeStorageSync: vi.fn(),
     showToast: vi.fn(),
     navigateTo: vi.fn(),
+    navigateBack: vi.fn(() => Promise.resolve()),
+    switchTab: vi.fn(() => Promise.resolve()),
     chooseMedia: vi.fn(),
   },
   contentApi: { createContent: vi.fn(), topicsPager: vi.fn(), listFollows: vi.fn() },
   mediaApi: { uploadMediaFile: vi.fn() },
 }))
 
-vi.mock('@tarojs/taro', () => ({ default: taro }))
+vi.mock('@tarojs/taro', () => ({ default: taro, getCurrentPages: taro.getCurrentPages }))
 vi.mock('../../services/api/content', () => contentApi)
 vi.mock('../../services/api/media', () => mediaApi)
 
 const DRAFT_KEY = 'v2_publish_draft_v2'
+/** 发帖页正文产品上限（字数环分母；契约 body maxLength=20000） */
+const BODY_MAX = 5000
 
 function apiError(code: string, message: string): V2ApiError {
   return new V2ApiError({
@@ -91,6 +96,35 @@ beforeEach(() => {
 })
 
 describe('v2 发帖页', () => {
+  it('可见范围：默认 SCHOOL_ONLY 进载荷；选 VERIFIED_ONLY/PUBLIC 跟随切换（V69）', async () => {
+    contentApi.createContent.mockResolvedValue({ id: 'ct-vis', state: 'UNDER_REVIEW' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm & {
+      form: { body: string; visibility: string }
+      handlePublish: () => Promise<void>
+    }
+    await flushPromises()
+
+    vm.form.body = '可见范围默认本校'
+    await vm.handlePublish()
+    await flushPromises()
+    let payload = contentApi.createContent.mock.calls[0][0] as { visibility?: string }
+    expect(payload.visibility).toBe('SCHOOL_ONLY')
+
+    vm.form.visibility = 'VERIFIED_ONLY'
+    await vm.handlePublish()
+    await flushPromises()
+    payload = contentApi.createContent.mock.calls[1][0] as { visibility?: string }
+    expect(payload.visibility).toBe('VERIFIED_ONLY')
+
+    vm.form.visibility = 'PUBLIC'
+    await vm.handlePublish()
+    await flushPromises()
+    payload = contentApi.createContent.mock.calls[2][0] as { visibility?: string }
+    expect(payload.visibility).toBe('PUBLIC')
+    wrapper.unmount()
+  })
+
   it('话题选择：选中话题进 topicIds 载荷；上限 10 拦截第 11 个', async () => {
     contentApi.topicsPager.mockReturnValue({
       next: () => Promise.resolve({
@@ -347,6 +381,125 @@ describe('v2 发帖页', () => {
     vm_form_kind(wrapper, 'QUESTION')
     await wrapper.vm.$nextTick()
     expect(wrapper.find('.v2-publish__input').attributes('maxlength')).toBe('120')
+    wrapper.unmount()
+  })
+
+  it('字数进度环（Threads composer 口径）：随正文消耗，>80% 金色、>95% 红色，余量 ≤500 出数字', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm & {
+      form: { body: string }
+      bodyLength: number
+      bodyRemaining: number
+      ringToneClass: string
+      ringBackground: string
+    }
+    // 无正文：不出环
+    expect(vm.bodyLength).toBe(0)
+    vm.form.body = '你好世界'
+    await wrapper.vm.$nextTick()
+    expect(vm.bodyLength).toBe(4)
+    expect(vm.bodyRemaining).toBe(BODY_MAX - 4)
+    expect(vm.ringToneClass).toBe('')
+    expect(vm.ringBackground).toContain('conic-gradient')
+
+    vm.form.body = 'x'.repeat(4200)
+    expect(vm.ringToneClass).toBe('v2-publish__ring--warn')
+    vm.form.body = 'x'.repeat(4800)
+    expect(vm.ringToneClass).toBe('v2-publish__ring--danger')
+    expect(vm.bodyRemaining).toBe(BODY_MAX - 4800)
+    wrapper.unmount()
+  })
+
+  it('发布成功页「完成」：栈>1 navigateBack 返回；栈底 switchTab 回 feed（Threads 发完即走）', async () => {
+    contentApi.createContent.mockResolvedValue({ id: 'ct-done', state: 'PUBLISHED' })
+    taro.getCurrentPages.mockReturnValue([{}, {}])
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm & { form: { body: string }; finishToFeed: () => void }
+    vm.form.body = '完成键正文'
+    await vm.handlePublish()
+    await flushPromises()
+    expect(vm.state).toBe('success')
+    vm.finishToFeed()
+    expect(taro.navigateBack).toHaveBeenCalledWith({ delta: 1 })
+    wrapper.unmount()
+
+    // H5 底栏原地换页进入：栈里只有本页 → switchTab 回信息流
+    taro.getCurrentPages.mockReturnValue([])
+    const second = await mountPage()
+    const vm2 = second.vm as unknown as PublishVm & { form: { body: string }; finishToFeed: () => void }
+    vm2.form.body = '栈底正文'
+    await vm2.handlePublish()
+    await flushPromises()
+    vm2.finishToFeed()
+    expect(taro.switchTab).toHaveBeenCalledWith({ url: '/v2/pages/feed/index' })
+    second.unmount()
+  })
+
+  it('渲染层（Threads 对齐）：字数环随正文出现、emoji 面板停靠底栏、成功页出「完成」键', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm & {
+      form: { body: string }
+      emojiOpen: boolean
+      state: string
+    }
+    // 无正文：无字数环；发布键禁用
+    expect(wrapper.find('.v2-publish__ring').exists()).toBe(false)
+    expect(wrapper.find('.v2-publish__post-btn').attributes('disabled')).toBeDefined()
+
+    // 有正文：字数环出现（余量 >500 不出数字）
+    vm.form.body = '环渲染正文'
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.v2-publish__ring').exists()).toBe(true)
+    expect(wrapper.find('.v2-publish__ring-num').exists()).toBe(false)
+
+    // emoji 面板：打开后停靠在底部创作栏内（IG 键盘同位）
+    expect(wrapper.find('.feige-emoji').exists()).toBe(false)
+    vm.emojiOpen = true
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.v2-publish__bottombar .feige-emoji').exists()).toBe(true)
+    expect(wrapper.findAll('.feige-emoji__cat')).toHaveLength(9)
+    vm.emojiOpen = false
+    await wrapper.vm.$nextTick()
+
+    // 成功态：出「完成」主行动 + 「再发一篇」次行动
+    vm.state = 'success'
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.v2-publish__done').text()).toBe('完成')
+    expect(wrapper.find('.v2-publish__retry').text()).toBe('再发一篇')
+    wrapper.unmount()
+  })
+
+  it('渲染层（图片附件缩略图网格）：上传中/失败蒙层 + 移除钮，随状态切换', async () => {
+    taro.chooseMedia.mockImplementation(({ success }: { success: (result: { tempFiles: { tempFilePath: string }[] }) => void }) => {
+      success({ tempFiles: [{ tempFilePath: 'tmp://render-a.jpg' }] })
+    })
+    let resolveUpload: (value: { id: string }) => void = () => undefined
+    mediaApi.uploadMediaFile.mockImplementation(() => new Promise((resolve) => { resolveUpload = resolve }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm
+    vm.choosePublishImages()
+    await flushPromises()
+    // 上传中：缩略图 + 蒙层（spinner），无移除... 移除钮常驻（IG 口径：上传中也可移除）
+    expect(wrapper.find('.v2-publish__media-thumb').exists()).toBe(true)
+    expect(wrapper.find('.v2-publish__media-mask').exists()).toBe(true)
+    expect(wrapper.find('.v2-publish__media-remove').exists()).toBe(true)
+
+    resolveUpload({ id: 'md-render' })
+    await flushPromises()
+    expect(wrapper.find('.v2-publish__media-mask').exists()).toBe(false)
+
+    // 失败态：蒙层文案「失败·点击重试」；点击蒙层触发重试
+    mediaApi.uploadMediaFile.mockRejectedValue(new Error('boom'))
+    await vm.retryMediaItem(vm.mediaItems[0]?.key ?? '')
+    await flushPromises()
+    expect(wrapper.find('.v2-publish__media-mask').text()).toContain('失败·点击重试')
+    await wrapper.find('.v2-publish__media-mask').trigger('tap')
+    await flushPromises()
+    // 移除后网格清空（容器仍在：契约允许 POST/QUESTION 挂图）
+    vm.removeMediaItem(vm.mediaItems[0]?.key ?? '')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.v2-publish__media-thumb').exists()).toBe(false)
+    expect(wrapper.find('.v2-publish__media').exists()).toBe(true)
     wrapper.unmount()
   })
 })

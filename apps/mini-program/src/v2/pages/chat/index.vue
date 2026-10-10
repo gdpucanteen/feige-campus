@@ -49,11 +49,14 @@
           <view v-if="row.type === 'divider'" class="v2-chat__time">
             <text>{{ row.label }}</text>
           </view>
-          <view
-            v-else
-            class="v2-chat__bubble-row"
-            :class="{ 'v2-chat__bubble-row--self': isSelf(row.message) }"
-          >
+        <view
+          v-else
+          class="v2-chat__bubble-row"
+          :class="{
+            'v2-chat__bubble-row--self': isSelf(row.message),
+            'v2-chat__bubble-row--enter': row.message.id === newestMessageId,
+          }"
+        >
             <view class="v2-chat__bubble-wrap">
               <view
                 class="v2-chat__bubble"
@@ -97,6 +100,18 @@
         <view class="v2-chat__composer">
           <view class="feige-i feige-i-smile-gray v2-chat__emoji-toggle feige-press" @tap="emojiOpen = !emojiOpen" />
           <input v-model="draft" class="v2-chat__input" placeholder="发消息…" :disabled="state === 'submitting'" confirm-type="send" @confirm="handleSend" />
+          <!-- IG DM 同款红心快捷键：一键把 ❤️ 作为真实消息发出（未输入时生效；不打断已输入草稿） -->
+          <view
+            v-if="!draft.trim()"
+            class="v2-chat__heart feige-press"
+            aria-label="发送红心"
+            @tap="sendQuickHeart"
+          >
+            <view
+              class="feige-i v2-chat__heart-icon"
+              :class="[heartPopping ? 'feige-i-heart-red' : 'feige-i-heart-gray', { 'v2-chat__heart-icon--pop': heartPopping }]"
+            />
+          </view>
           <button
             class="v2-chat__send"
             :disabled="state === 'submitting' || !draft.trim()"
@@ -108,6 +123,8 @@
         </view>
         <text v-if="sendError" class="v2-chat__error">{{ sendError }}</text>
       </template>
+      <!-- 滚动锚：新消息/发送后滚到列表底部（Threads 会话贴底口径） -->
+      <view class="v2-chat__end" />
     </view>
 
     <!-- ⋯ 菜单（Threads 会话页实测：限制/拉黑/举报，V68 起全部为真实能力） -->
@@ -116,7 +133,7 @@
     <!-- 举报理由抽屉（Threads 举报选项同型的中文投影；选中即提交） -->
     <feige-action-sheet
       :visible="reportSheetOpen"
-      :actions="reportReasons.map((reason) => ({ key: reason.key, label: reason.label }))"
+      :actions="reportReasons"
       @select="(key: string) => submitReport(key as ReportReasonCode)"
       @close="reportSheetOpen = false"
     />
@@ -136,7 +153,7 @@ import { useFontScale } from '../../shared/theme'
  * 自己消息的已读状态来自服务端 readStatus/readAt（对端置读后回填），未读如实展示。
  * 幂等：每条消息生成 clientMessageId（UUIDv7），发送失败重试复用同一 ID，服务端按 ID 去重。
  */
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import Taro, { usePullDownRefresh } from '@tarojs/taro'
 import { V2ApiError } from '../../services/api/client'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
@@ -355,6 +372,38 @@ const hasEarlier = ref(false)
 const loadingEarlier = ref(false)
 const readMessageIds = new Set<string>()
 
+/** 最新一条消息 id：入场动画只挂 newest 气泡（新消息滑入，整列表不齐动）。 */
+const newestMessageId = computed(() => messages.value[messages.value.length - 1]?.id ?? '')
+
+// ── 红心快捷发送（IG DM 口径）：未输入时 ❤️ 一键直发真实文本消息；输入中不抢草稿 ──
+const heartPopping = ref(false)
+let heartPopTimer: ReturnType<typeof setTimeout> | null = null
+
+function sendQuickHeart(): void {
+  if (draft.value.trim() || state.value === 'submitting') return
+  if (peerBlocked.value || (pendingOpener.value && requestRemaining.value <= 0)) return
+  heartPopping.value = true
+  if (heartPopTimer !== null) clearTimeout(heartPopTimer)
+  heartPopTimer = setTimeout(() => { heartPopping.value = false }, 450)
+  draft.value = '❤️'
+  void handleSend()
+}
+
+// ── 新消息贴底（Threads 会话口径）：装载/收发/轮询合并后滚到列表末尾 ──
+function scrollToEnd(): void {
+  if (process.env.TARO_ENV === 'h5') {
+    if (typeof document === 'undefined') return
+    const container = document.querySelector('.v2-chat__messages')
+    container?.scrollTo({ top: container.scrollHeight, behavior: 'smooth' })
+    return
+  }
+  void Taro.pageScrollTo?.({ selector: '.v2-chat__end', duration: 240 })?.catch?.(() => undefined)
+}
+
+watch(() => messages.value.length, () => {
+  void nextTick(() => scrollToEnd())
+})
+
 let pager: ReturnType<typeof dmMessagesPager> | null = null
 let pollTimer: ReturnType<typeof setInterval> | null = null
 
@@ -380,9 +429,6 @@ const peerFollowersText = ref('')
 const mutualText = ref('')
 const followingPeer = ref(false)
 const followSubmitting = ref(false)
-/** 会话级请求态与我对它的角色：来自会话列表反查（DmConversation.pendingRequest + 发起方事实）。 */
-const conversationPending = ref(false)
-const selfIsOpener = ref(false)
 const peerInitial = computed(() => ([...peerHandle.value][0] ?? '?'))
 /**
  * 陌生消息请求（Threads 口径）：会话在"我的收件箱"里且 pendingRequest=true → 我就是发起方
@@ -444,15 +490,15 @@ const peerBlocked = ref(false)
 const blockSubmitting = ref(false)
 
 /** 举报理由（契约 ReportCreateRequest.reason 8 值，Threads 举报选项同型的中文投影）。 */
-const reportReasons: Array<{ key: string; label: string }> = [
-  { key: 'HARASSMENT', label: '骚扰辱骂' },
-  { key: 'FRAUD', label: '欺诈诈骗' },
-  { key: 'PORN', label: '色情低俗' },
-  { key: 'VIOLENCE', label: '暴力血腥' },
-  { key: 'POLITICAL', label: '违法违规' },
-  { key: 'PRIVACY_LEAK', label: '隐私泄露' },
-  { key: 'ADVERTISEMENT', label: '广告营销' },
-  { key: 'OTHER', label: '其他问题' },
+const reportReasons: Array<{ key: string; label: string; icon: string }> = [
+  { key: 'HARASSMENT', label: '骚扰辱骂', icon: 'feige-i-flag-red' },
+  { key: 'FRAUD', label: '欺诈诈骗', icon: 'feige-i-flag-red' },
+  { key: 'PORN', label: '色情低俗', icon: 'feige-i-flag-red' },
+  { key: 'VIOLENCE', label: '暴力血腥', icon: 'feige-i-flag-red' },
+  { key: 'POLITICAL', label: '违法违规', icon: 'feige-i-flag-red' },
+  { key: 'PRIVACY_LEAK', label: '隐私泄露', icon: 'feige-i-flag-red' },
+  { key: 'ADVERTISEMENT', label: '广告营销', icon: 'feige-i-flag-red' },
+  { key: 'OTHER', label: '其他问题', icon: 'feige-i-flag-red' },
 ]
 const reportSheetOpen = ref(false)
 const reportSubmitting = ref(false)
@@ -462,13 +508,13 @@ const reportSubmitting = ref(false)
  * 限制态与拉黑态都从"我的清单"反查（清单短，100 条封顶）。
  */
 const menuActions = computed(() => ([
-  { key: 'profile', label: '查看个人主页' },
-  { key: 'follow', label: followingPeer.value ? '取消关注' : '关注' },
-  { key: 'restrict', label: peerRestricted.value ? '取消限制' : '限制' },
+  { key: 'profile', label: '查看个人主页', icon: 'feige-i-user-gray' },
+  { key: 'follow', label: followingPeer.value ? '取消关注' : '关注', icon: 'feige-i-plus-indigo' },
+  { key: 'restrict', label: peerRestricted.value ? '取消限制' : '限制', icon: 'feige-i-shield-gray' },
   peerBlocked.value
-    ? { key: 'unblock', label: '解除拉黑' }
-    : { key: 'block', label: '拉黑', danger: true },
-  { key: 'report', label: '举报', danger: true },
+    ? { key: 'unblock', label: '解除拉黑', icon: 'feige-i-lock-gray' }
+    : { key: 'block', label: '拉黑', icon: 'feige-i-lock-gray', danger: true },
+  { key: 'report', label: '举报', icon: 'feige-i-flag-red', danger: true },
 ]))
 
 async function onMenuSelect(key: string): Promise<void> {
@@ -864,6 +910,7 @@ onMounted(() => {
 onUnmounted(() => {
   stopPolling()
   stopRealtime()
+  if (heartPopTimer !== null) clearTimeout(heartPopTimer)
 })
 
 // 下拉刷新：立即拉最新并收起下拉动画
@@ -945,6 +992,14 @@ usePullDownRefresh(() => {
     display: flex;
     &--self { justify-content: flex-end; }
   }
+  /* 新消息入场（Threads 会话口径）：仅 newest 气泡滑入淡现，整列表不齐动 */
+  &__bubble-row--enter .v2-chat__bubble {
+    animation: feige-msg-in 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  @keyframes feige-msg-in {
+    from { transform: translateY(10rpx) scale(0.97); opacity: 0; }
+    to { transform: translateY(0) scale(1); opacity: 1; }
+  }
   &__bubble-wrap {
     max-width: 76%;
     display: flex;
@@ -986,16 +1041,16 @@ usePullDownRefresh(() => {
     font-weight: 600;
     padding: 8rpx 0;
   }
-  &__emoji-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 18rpx;
-    padding: 18rpx 28rpx;
-    background: var(--feige-surface);
-    border-top: 1rpx solid var(--feige-border);
-  }
-  &__emoji { font-size: calc(44rpx * var(--feige-font-scale, 1)); line-height: 1.2; }
   &__emoji-toggle { width: 44rpx; height: 44rpx; flex-shrink: 0; }
+  /* 红心快捷键（IG DM 同位）：未输入草稿时一键直发 ❤️，点按弹跳转红 */
+  &__heart {
+    width: 68rpx; height: 68rpx; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center;
+  }
+  &__heart-icon { width: 44rpx; height: 44rpx; }
+  &__heart-icon--pop { animation: feige-heart-pop 0.45s cubic-bezier(0.28, 1.7, 0.5, 1); }
+  /* 贴底滚动锚 */
+  &__end { height: 2rpx; flex-shrink: 0; }
   // 陌生请求态提示条：名额未用完时可正常打字发送，此条只如实说明剩余名额
   &__request-banner {
     text-align: center;

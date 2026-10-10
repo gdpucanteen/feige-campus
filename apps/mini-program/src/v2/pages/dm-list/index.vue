@@ -195,7 +195,7 @@ function switchScope(scope: DmScope): void {
 }
 
 function openDmNew(): void {
-  void Taro.navigateTo?.({ url: '/v2/pages/dm-new/index' })
+  void Taro.navigateTo?.({ url: '/v2/pages-trade/dm-new/index' })
 }
 
 async function acceptRequest(conversationId: string): Promise<void> {
@@ -405,7 +405,7 @@ useReachBottom(() => {
     display: flex;
     gap: 20rpx;
     padding: 26rpx 8rpx;
-    border-bottom: 1rpx solid var(--feige-border);
+    border-bottom: 1rpx solid var(--feige-hairline);
     transition: background-color 160ms ease;
     &:last-child { border-bottom: 0; }
     &:active { background: var(--feige-surface-muted); }

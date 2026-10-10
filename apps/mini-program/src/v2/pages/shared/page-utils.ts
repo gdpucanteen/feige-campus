@@ -101,8 +101,8 @@ export function formatDateTime(value: string | undefined): string {
 }
 
 /**
- * Threads 式相对时间（中文口径，2026-10-07 实测 threads.com：`13小时`/`3天`——
- * 数字与单位间不留空格、不用 h/m/d 拉丁缩写）。7 天内相对化，跨年带年份。
+ * Threads 式相对时间（中文口径；2026-10-09 复测 threads.com：`4小时`/`5小时` 不带「前」，
+ * 更早一律全日期 `2026-6-27`（含年份、数字连字符）——无「N天」档，跨天即日期）。
  * 无法解析的输入如实返回空串。
  */
 export function relativeTimeCn(value: string | undefined): string {
@@ -113,11 +113,21 @@ export function relativeTimeCn(value: string | undefined): string {
   if (diff < 60_000) return '刚刚'
   if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}分钟`
   if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}小时`
-  if (diff < 7 * 86_400_000) return `${Math.floor(diff / 86_400_000)}天`
   const date = new Date(then)
-  const now = new Date()
-  if (date.getFullYear() === now.getFullYear()) return `${date.getMonth() + 1}月${date.getDate()}日`
-  return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`
+  return `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`
+}
+
+/**
+ * 计数格式化（2026-10-09 实测 threads.com 中文口径）：万以内千分位（`1,161`、`7,889`），
+ * 过万折算「N万」一位小数（`121.1万`；≥1 亿取整万）。0/undefined 返回空串
+ * （调用方模板本就按 >0 才渲染计数）。
+ */
+export function formatCount(value: number | undefined): string {
+  if (!value || value <= 0) return ''
+  if (value < 10_000) return value.toLocaleString('en-US')
+  const wan = value / 10_000
+  const text = wan >= 10_000 ? `${Math.round(wan)}` : `${Math.floor(wan * 10) / 10}`
+  return `${text}万`
 }
 
 /**

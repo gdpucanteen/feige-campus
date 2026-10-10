@@ -109,7 +109,7 @@
 <script setup lang="ts">
 /**
  * 通知列表面板（Threads /activity 同构，2026-10-08 实测口径）。
- * 同时服务两处宿主：独立页 /v2/pages/notifications 与 消息 tab（dm-list）的「通知」页签，
+ * 同时服务两处宿主：独立页 /v2/pages-trade/notifications 与 消息 tab（dm-list）的「通知」页签，
  * 因此页面级能力（useReachBottom / usePullDownRefresh / page-meta）全部留在宿主页面，
  * 本组件只暴露 load/loadMore 等方法供宿主转发。
  * 契约事实：

@@ -1,5 +1,5 @@
 <template>
-  <view v-if="visible" class="feige-sheet-mask" @tap="close">
+  <view v-if="visible" class="feige-sheet-mask" @tap="close" @touchmove.stop.prevent>
     <view class="feige-sheet" :class="{ 'feige-sheet--raised': raised }" @tap.stop>
       <view class="feige-sheet__grip" />
       <text v-if="title" class="feige-sheet__title">{{ title }}</text>
@@ -14,9 +14,41 @@
  * 所有移动端弹层的统一容器（实测：Threads 移动端一切弹层均为 bottom sheet）。
  * 内容用默认插槽自由组合；纯动作列表场景请直接用 FeigeActionSheet（内部即本壳）。
  * raised：H5 端面板内含底部操作钮时抬高避让全局底栏（publish 定时抽屉场景）。
+ * 滚动穿透双端修复：weapp 靠 mask 的 catchtouchmove（面板内 scroll-view 滚动不受影响）；
+ * H5 靠弹层期间锁定 body 滚动（计数式加锁，关闭/卸载恢复，多弹层叠加不提前解锁）。
  */
-defineProps<{ visible: boolean; title?: string; raised?: boolean }>()
+import { onUnmounted, watch } from 'vue'
+
+const props = defineProps<{ visible: boolean; title?: string; raised?: boolean }>()
 const emit = defineEmits<{ close: [] }>()
+
+let h5LockCount = 0
+
+function lockH5Scroll(): void {
+  if (process.env.TARO_ENV !== 'h5') return
+  h5LockCount += 1
+  if (typeof document !== 'undefined' && document.body) {
+    document.body.style.overflow = 'hidden'
+  }
+}
+
+function unlockH5Scroll(): void {
+  if (process.env.TARO_ENV !== 'h5') return
+  h5LockCount = Math.max(0, h5LockCount - 1)
+  if (h5LockCount === 0 && typeof document !== 'undefined' && document.body) {
+    document.body.style.overflow = ''
+  }
+}
+
+watch(
+  () => props.visible,
+  (nowVisible) => {
+    if (nowVisible) lockH5Scroll()
+    else unlockH5Scroll()
+  },
+)
+
+onUnmounted(unlockH5Scroll)
 
 function close(): void {
   emit('close')
@@ -57,7 +89,7 @@ function close(): void {
 .feige-sheet__grip { align-self: center; width: 72rpx; height: 8rpx; border-radius: 8rpx; background: var(--feige-border-strong); margin-bottom: 12rpx; }
 .feige-sheet__title {
   align-self: center;
-  font-size: 27rpx;
+  font-size: calc(27rpx * var(--feige-font-scale, 1));
   font-weight: 700;
   color: var(--feige-text);
   margin-bottom: 8rpx;

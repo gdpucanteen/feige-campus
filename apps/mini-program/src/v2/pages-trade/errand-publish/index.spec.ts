@@ -58,11 +58,16 @@ type ErrandPublishVm = {
   distanceMeters: number
 }
 
+/**
+ * 新表单（V74 物品事实）输入顺序：[0]取货 [1]送达 [2]物品描述 [3]价值声明 [4]悬赏金额；
+ * 物品类型是 chip 网格（词表第一项 = 餐饮外卖），单独点选。
+ */
 async function fillForm(wrapper: VueWrapper<unknown>, feeYuan = '12.5'): Promise<void> {
   const inputs = wrapper.findAll('input')
   await inputs[0]?.setValue('一号宿舍楼驿站')
   await inputs[1]?.setValue('图书馆自习区')
-  await inputs[2]?.setValue(feeYuan)
+  await wrapper.find('.v2-epub__chip').trigger('tap')
+  await inputs[4]?.setValue(feeYuan)
 }
 
 describe('发布跑腿单页', () => {
@@ -83,6 +88,19 @@ describe('发布跑腿单页', () => {
     expect(trade.createErrandOrder).not.toHaveBeenCalled()
   })
 
+  it('物品类型必填：路线和金额都填了但没选类型，本地拦截不发起请求', async () => {
+    const wrapper = await mountPage()
+    const inputs = wrapper.findAll('input')
+    await inputs[0]?.setValue('一号宿舍楼驿站')
+    await inputs[1]?.setValue('图书馆自习区')
+    await inputs[4]?.setValue('12.5')
+    await wrapper.find('.v2-epub__submit').trigger('tap')
+    await flushPromises()
+
+    expect(wrapper.find('.v2-epub__error').text()).toContain('请选择物品类型')
+    expect(trade.createErrandOrder).not.toHaveBeenCalled()
+  })
+
   it('非法金额（0 元）被本地拦截：不发起请求', async () => {
     const wrapper = await mountPage()
     await fillForm(wrapper as unknown as VueWrapper<unknown>, '0')
@@ -93,7 +111,17 @@ describe('发布跑腿单页', () => {
     expect(trade.createErrandOrder).not.toHaveBeenCalled()
   })
 
-  it('发布成功：金额换算为分、服务时段为 ISO 区间，跳转订单详情如实展示', async () => {
+  it('低于起送价 ¥2 被本地拦截：不发起请求', async () => {
+    const wrapper = await mountPage()
+    await fillForm(wrapper as unknown as VueWrapper<unknown>, '1')
+    await wrapper.find('.v2-epub__submit').trigger('tap')
+    await flushPromises()
+
+    expect(wrapper.find('.v2-epub__error').text()).toContain('起送价')
+    expect(trade.createErrandOrder).not.toHaveBeenCalled()
+  })
+
+  it('发布成功：金额换算为分、物品事实与送达时限随单提交，跳转订单详情如实展示', async () => {
     vi.useFakeTimers()
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as ErrandPublishVm
@@ -101,6 +129,9 @@ describe('发布跑腿单页', () => {
     vm.windowHours = 4
     await flushPromises()
     await fillForm(wrapper as unknown as VueWrapper<unknown>, '12.5')
+    const inputs = wrapper.findAll('input')
+    await inputs[2]?.setValue('一杯热奶茶')
+    await inputs[3]?.setValue('25')
 
     trade.createErrandOrder.mockResolvedValue({ id: 'order-epub-1', state: 'UNPAID' })
     await wrapper.find('.v2-epub__submit').trigger('tap')
@@ -111,6 +142,10 @@ describe('发布跑腿单页', () => {
     expect(body.campusId).toBe('01900000-0000-7000-8000-000000000001')
     expect(body.pickUpPoint).toBe('一号宿舍楼驿站')
     expect(body.deliverToPoint).toBe('图书馆自习区')
+    // 物品事实（V74）：类型随 chip 选择进请求，描述/价值声明换算随单
+    expect(body.itemType).toBe('CATERING')
+    expect(body.itemDescription).toBe('一杯热奶茶')
+    expect(body.itemValueMinor).toBe(2500)
     // 元 → 分：12.5 元 = 1250 分（币种锁 CNY，服务端裁决）
     expect(body.feeAmountMinor).toBe(1250)
     expect(body.distanceMeters).toBe(1000)
@@ -124,6 +159,21 @@ describe('发布跑腿单页', () => {
     expect(taro.redirectTo).toHaveBeenCalledWith(
       expect.objectContaining({ url: expect.stringContaining('/v2/pages-trade/errand-order/index?id=order-epub-1') }),
     )
+  })
+
+  it('距离档选择随单上报：切到 2 公里后 distanceMeters=2000', async () => {
+    const wrapper = await mountPage()
+    await fillForm(wrapper as unknown as VueWrapper<unknown>)
+    // chips 顺序：物品类型(9) → 送达时限(4) → 预估距离(4)；2 公里 = 第 16 个
+    const chips = wrapper.findAll('.v2-epub__chip')
+    await chips[15]!.trigger('tap')
+
+    trade.createErrandOrder.mockResolvedValue({ id: 'order-epub-2', state: 'UNPAID' })
+    await wrapper.find('.v2-epub__submit').trigger('tap')
+    await flushPromises()
+
+    const body = trade.createErrandOrder.mock.calls[0]?.[0] as Record<string, unknown>
+    expect(body.distanceMeters).toBe(2000)
   })
 
   it('本校未发布履约策略 503：如实提示尚未开通，不伪装成功', async () => {
@@ -148,5 +198,40 @@ describe('发布跑腿单页', () => {
 
     expect(wrapper.find('.v2-epub__error').text()).toContain('重新登录')
     expect(trade.createErrandOrder).toHaveBeenCalledTimes(1)
+  })
+
+  it('本地草稿：输入自动保存，重进页面恢复；发布成功即清除', async () => {
+    // 第一趟：填写 → 触发 watch 自动落草稿
+    const first = await mountPage()
+    await fillForm(first as unknown as VueWrapper<unknown>, '8')
+    await flushPromises()
+    expect(taro.setStorageSync).toHaveBeenCalled()
+    const savedKey = taro.setStorageSync.mock.calls[0]?.[0] as string
+    const saved = JSON.parse(taro.setStorageSync.mock.calls.at(-1)?.[1] as string) as Record<string, unknown>
+    expect(savedKey).toBe('v2:errand:publish:draft')
+    expect(saved.pickUpPoint).toBe('一号宿舍楼驿站')
+    expect(saved.itemType).toBe('CATERING')
+    first.unmount()
+
+    // 第二趟：重进页面恢复草稿（不再依赖外部 mock 返回——storage 读回刚存的内容）
+    taro.getStorageSync.mockReturnValue(JSON.stringify(saved))
+    const second = await mountPage()
+    const vm = second.vm as unknown as ErrandPublishVm
+    expect(vm.pickUpPoint).toBe('一号宿舍楼驿站')
+    expect(vm.feeYuanText).toBe('8')
+    const itemTypeVm = second.vm as unknown as { itemType: string }
+    expect(itemTypeVm.itemType).toBe('CATERING')
+
+    // 发布成功：草稿清除（removeStorageSync 被调），重进不再恢复
+    trade.createErrandOrder.mockResolvedValue({ id: 'order-draft-1', state: 'UNPAID' })
+    await second.find('.v2-epub__submit').trigger('tap')
+    await flushPromises()
+    expect(taro.removeStorageSync).toHaveBeenCalledWith('v2:errand:publish:draft')
+    second.unmount()
+
+    taro.getStorageSync.mockReturnValue('')
+    const third = await mountPage()
+    expect((third.vm as unknown as ErrandPublishVm).pickUpPoint).toBe('')
+    third.unmount()
   })
 })

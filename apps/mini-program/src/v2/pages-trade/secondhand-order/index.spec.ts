@@ -345,7 +345,24 @@ describe('v2 二手交易页 · 下单视图（?listingId=/?id= 直达）', () =
     // 已发货订单不得提供必败的直接退款按钮；救济路径是仲裁
     expect(orderVm.canRequestRefund(orderVm.activeOrder ?? {})).toBe(false)
     expect(orderVm.canOpenArbitration(orderVm.activeOrder ?? {})).toBe(true)
+
+    // 自取地点（V76 起落库回显）：订单详情信息区展示，未填缺席
+    const detailText = order.find('.v2-sh-order__detail-meta').text()
+    expect(detailText).not.toContain('自取地点')
     order.unmount()
+
+    trade.getSecondhandOrder.mockResolvedValueOnce(shOrder({
+      state: 'SHIPPED',
+      pickupAddress: '宿舍区 5 栋快递驿站',
+      deliveryMode: 'IN_PERSON',
+    }))
+    const withAddress = await mountPage()
+    const withAddrMeta = withAddress.find('.v2-sh-order__detail-meta').text()
+    expect(withAddrMeta).toContain('自取地点：宿舍区 5 栋快递驿站')
+    // 交付方式（V73 起随发货 CAS 冻结回显）：当面交付不带运单号
+    expect(withAddrMeta).toContain('交付方式：当面交付')
+    expect(withAddrMeta).not.toContain('运单号')
+    withAddress.unmount()
 
     trade.getSecondhandOrder.mockRejectedValueOnce(apiError('RESOURCE_NOT_FOUND', '订单不存在', 404))
     const none = await mountPage()
@@ -825,8 +842,33 @@ describe('v2 二手交易页 · 退款理由与买卖沟通', () => {
     const vm = wrapper.vm as unknown as ShVm
     await vm.contactListingSeller()
     await flushPromises()
-    expect(content.createDmConversation).toHaveBeenCalledWith({ peerUserId: 's-1', source: 'LISTING' })
+    // 契约要求 source=LISTING 必带 listingId：不带它，服务端的商品准入与会话绑定都不会发生
+    expect(content.createDmConversation).toHaveBeenCalledWith({
+      peerUserId: 's-1', source: 'LISTING', listingId: 'ls-1',
+    })
     expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/chat/index?id=dm-1' })
+    wrapper.unmount()
+  })
+
+  it('匿名商品的 seller.authorId 是服务端别名，不拿来当私信对象', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { listingId: 'ls-1' } } })
+    trade.getListing.mockResolvedValue(listing({ anonymous: true, seller: { authorId: 'alias-1' } }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ShVm
+    await vm.contactListingSeller()
+    await flushPromises()
+    expect(content.createDmConversation).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('非 ON_SALE 商品（已售出）不给下单出口：本地拦住，不发出必败的 createSecondhandOrder', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { listingId: 'ls-1' } } })
+    trade.getListing.mockResolvedValue(listing({ state: 'SOLD' }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ShVm
+    await vm.handleCreateOrder()
+    await flushPromises()
+    expect(trade.createSecondhandOrder).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 

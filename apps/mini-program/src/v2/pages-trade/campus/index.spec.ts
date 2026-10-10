@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { NetworkError, V2ApiError } from '../../services/api/client'
-import { formatDateTime } from '../shared/page-utils'
+import { formatDateTime } from '../../pages/shared/page-utils'
 
 const { taro, campusApi } = vi.hoisted(() => ({
   taro: {
