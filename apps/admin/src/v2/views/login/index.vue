@@ -326,6 +326,7 @@ import {
   type PasswordResetResult,
 } from '../../api/auth'
 import { createSessionTokenStore, type AuthTokens } from '../../api/client'
+import { reloadPermissions, resetPermissions } from '../../shared/permissions'
 import { actorRoleText, maskedOrDash, verificationStatusText } from '../shared/format'
 import { describeActionFailure, describeLoadFailure } from '../shared/errors'
 
@@ -409,6 +410,10 @@ async function signIn(): Promise<void> {
     credential.value = ''
     captchaCode.value = ''
     await refresh()
+    // 有效权限是同页签一份单例：换账号必须强刷。非 force 时模块已 loaded=true 会直接早退，
+    // 进来的就还是**上一个账号**的菜单（服务端仍逐端点兜底，不构成越权，但后台看着是错人的界面）。
+    // reloadPermissions 承诺永不 reject，所以放在 try 里也不会把已成功的登录打回表单。
+    await reloadPermissions(true)
   } catch (cause) {
     phase.value = 'anonymous'
     // 验证码一次性：无论失败原因是什么，旧码都已作废，重拉一张再试。
@@ -432,6 +437,9 @@ async function signOut(): Promise<void> {
   } finally {
     // 服务端撤销失败也要清本地：留着一个服务端已不认的令牌只会让后续每个请求都 401
     store.clear()
+    // 与 layout 那条登出路径同一口径：权限键随令牌一起清，否则下一个账号复用本页登录
+    // 会先看到上一个账号的菜单（这条是第二个出口，之前只清了令牌）。
+    resetPermissions()
     user.value = null
     phase.value = 'anonymous'
     signingOut.value = false

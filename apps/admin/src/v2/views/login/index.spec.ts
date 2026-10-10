@@ -29,6 +29,11 @@ vi.mock('../../api/auth', () => mockAuthApi)
 const mockElMessage = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }
 vi.mock('element-plus', () => ({ ElMessage: mockElMessage }))
 
+// 有效权限是"同页签一份单例"（V72）：换账号必须随登录强刷、随登出清掉，
+// 否则登录成功后进的是**上一个账号**的菜单。这里只观察这两件事有没有发生。
+const mockPermissions = { reloadPermissions: vi.fn(), resetPermissions: vi.fn() }
+vi.mock('../../shared/permissions', () => mockPermissions)
+
 // 页面文案已接 vue-i18n（admin.v2.*）；测试挂载器不装真 i18n，按全仓惯例 mock 成恒等 t()
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
 
@@ -96,6 +101,7 @@ beforeEach(() => {
     maxAttempts: 5,
   })
   mockAuthApi.passwordResetConfirm.mockResolvedValue({ passwordVersion: 2, revokedSessions: 1 })
+  mockPermissions.reloadPermissions.mockResolvedValue(undefined)
 })
 
 describe('V2 会话入口页', () => {
@@ -135,6 +141,29 @@ describe('V2 会话入口页', () => {
     expect(localStorage.getItem('v2_refresh_token')).toBe('refresh-token-value')
     expect(wrapper.vm.credential).toBe('')
     expect(wrapper.vm.phase).toBe('authenticated')
+    wrapper.unmount()
+  })
+
+  it('登录成功要强刷有效权限（同页签换账号不许看到上一个账号的菜单）', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.identifier = '13800001111'
+    wrapper.vm.credential = 'Passw0rd' + '-2026'
+    wrapper.vm.captchaCode = 'ab7d'
+    await wrapper.vm.signIn()
+    await flushPromises()
+    // 必须是 force：非 force 时单例已 loaded=true 会直接早退，留下的就是旧账号的键集合
+    expect(mockPermissions.reloadPermissions).toHaveBeenCalledWith(true)
+    wrapper.unmount()
+  })
+
+  it('登录页登出：权限缓存随令牌一起清（layout 那条早就清了，这一条是第二个出口）', async () => {
+    sessionStorage.setItem('v2_access_token', 'preset-token')
+    const wrapper = await mountPage()
+    expect(wrapper.vm.phase).toBe('authenticated')
+    await wrapper.vm.signOut()
+    await flushPromises()
+    expect(mockPermissions.resetPermissions).toHaveBeenCalled()
+    expect(sessionStorage.getItem('v2_access_token')).toBeNull()
     wrapper.unmount()
   })
 
