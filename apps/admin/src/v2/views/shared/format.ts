@@ -764,3 +764,44 @@ function durationText(millis: number): string {
   if (minutes > 0) return `${minutes}分钟`
   return '不足1分钟'
 }
+
+/* ------------------------------------------------------------------ 提现队列（V77 裁决台） */
+
+/**
+ * 提现单状态（契约 AdminWithdrawalState，逐字同序）：settlement_record.state 的 WITHDRAWAL 子集。
+ * 这份抄本被 scripts/v2/check-contract-sync.mjs 的 F 段对账——契约改值/改序 ⇒ 闸门红，
+ * 页面照它渲染下拉与状态列，不会各说各话。
+ */
+export const WITHDRAWAL_STATE_DOMAIN: readonly AdminSchemas['AdminWithdrawalState'][] = [
+  'PENDING', 'SETTLED', 'FAILED', 'REVERSED',
+]
+
+/**
+ * 提现单状态中文标签：下拉与状态列共用一张表（键集由 WITHDRAWAL_STATE_DOMAIN 的类型钉住）。
+ * FAILED 在管理端队列里的语义就是"驳回"（解冻回可用余额，不出款）；REVERSED 是出款后的红冲。
+ */
+export const WITHDRAWAL_STATE_LABEL: Record<AdminSchemas['AdminWithdrawalState'], string> = {
+  PENDING: '待处理',
+  SETTLED: '已放款',
+  FAILED: '已驳回',
+  REVERSED: '已红冲',
+}
+
+/**
+ * V74 物品类型中文标签（契约 ErrandItemType，逐字同序）：跑腿处置详情的物品类型格共用。
+ */
+export const ERRAND_ITEM_TYPE_LABEL: Record<string, string> = {
+  CATERING: '餐饮外卖',
+  DOCUMENT: '文件',
+  FRESH: '生鲜',
+  CAKE: '蛋糕',
+  FLOWER: '鲜花',
+  DIGITAL: '数码',
+  CLOTHING: '服饰',
+  EXPRESS: '帮取快递',
+  OTHER: '其他',
+}
+
+export function errandItemTypeText(itemType: string | undefined): string {
+  return itemType ? ERRAND_ITEM_TYPE_LABEL[itemType] ?? itemType : '—'
+}

@@ -22,6 +22,10 @@ const mockAdminApi = {
 }
 vi.mock('../../api/admin', () => mockAdminApi)
 
+// 作者联动（V69）：行/正文抽屉的作者都跳 /v2/users?userId=… 的用户档案深链
+const mockRouterPush = vi.fn()
+vi.mock('vue-router', () => ({ useRouter: () => ({ push: mockRouterPush }) }))
+
 const mockElMessage = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }
 vi.mock('element-plus', () => ({ ElMessage: mockElMessage }))
 
@@ -72,6 +76,11 @@ async function mountPage() {
         props: { modelValue: Boolean, title: String, size: String },
         emits: ['update:modelValue'],
         template: '<aside class="el-drawer-stub"><slot /></aside>',
+      }),
+      // 作者联动链接（V69）：测试台架只关心可点与跳转参数，链接本体渲染成原生 a
+      ElLink: defineComponent({
+        inheritAttrs: false,
+        template: '<a v-bind="$attrs"><slot /></a>',
       }),
     },
   }))
@@ -247,6 +256,94 @@ describe('内容审核与处置页（V2）', () => {
     mockAdminApi.listAdminContents.mockResolvedValue(pageBody([row({ submittedAt: undefined as unknown as string })]))
     const wrapper = await mountPage()
     expect(wrapper.text()).toContain('admin.v2.common.notRecorded') // 恒等 t() 下渲染 key；zh-CN 资源里该 key 的文案即「未记录」
+    wrapper.unmount()
+  })
+
+  // ---------- V69：机审 / SLA / 可见性 / 作者联动 ----------
+
+  it('机审列：PASS/RISKY/ERROR/null 各自的文案与颜色（machineReason 只进 tooltip，不进列）', async () => {
+    const wrapper = await mountPage()
+    expect(wrapper.vm.machineText('PASS')).toBe('机审通过')
+    expect(wrapper.vm.machineTag('PASS')).toBe('success')
+    expect(wrapper.vm.machineText('RISKY')).toBe('机审转人工')
+    expect(wrapper.vm.machineTag('RISKY')).toBe('warning')
+    expect(wrapper.vm.machineText('ERROR')).toBe('机审降级')
+    expect(wrapper.vm.machineTag('ERROR')).toBe('info')
+    // 机审未接入（null/缺席）＝一个事实，显示 — 不补值
+    expect(wrapper.vm.machineText(undefined)).toBe('—')
+    wrapper.unmount()
+  })
+
+  it('审核时限（SLA）：超时红色、剩不足 1 小时橙色、其余常规色；非待审行与缺 due 行不参与', async () => {
+    const wrapper = await mountPage()
+    // 冻结"现在"：倒计时是 Date.parse 差值，锚一个确定时刻才能断言文案
+    wrapper.vm.now = Date.parse('2026-09-18T06:00:00Z')
+    expect(wrapper.vm.slaCell(row({ reviewDueAt: '2026-09-18T05:00:00Z' })))
+      .toMatchObject({ type: 'danger', text: '已超时 1 小时' })
+    // 超时不足 1 小时也要说得出量级（一位小数），不许出现"已超时 0 小时"
+    expect(wrapper.vm.slaCell(row({ reviewDueAt: '2026-09-18T05:30:00Z' })))
+      .toMatchObject({ type: 'danger', text: '已超时 0.5 小时' })
+    expect(wrapper.vm.slaCell(row({ reviewDueAt: '2026-09-18T06:30:00Z' })))
+      .toMatchObject({ type: 'warning', text: '剩 30 分钟' })
+    expect(wrapper.vm.slaCell(row({ reviewDueAt: '2026-09-18T08:00:00Z' })))
+      .toMatchObject({ type: 'primary', text: '剩 2 小时' })
+    // SLA 只对待审行有意义：出了 UNDER_REVIEW 就回 '—'
+    expect(wrapper.vm.slaCell(row({ state: 'PUBLISHED', reviewDueAt: '2026-09-18T08:00:00Z' }))).toBeNull()
+    expect(wrapper.vm.slaCell(row({ reviewDueAt: undefined }))).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('可见性列：五格文案/颜色与缺席时的 —', async () => {
+    const wrapper = await mountPage()
+    expect(wrapper.vm.visibilityText('PUBLIC')).toBe('公开')
+    expect(wrapper.vm.visibilityText('SCHOOL_ONLY')).toBe('仅本校')
+    expect(wrapper.vm.visibilityText('PRIVATE')).toBe('私密')
+    expect(wrapper.vm.visibilityText('FRIENDS_ONLY')).toBe('仅关注')
+    expect(wrapper.vm.visibilityText('VERIFIED_ONLY')).toBe('仅认证用户')
+    expect(wrapper.vm.visibilityText(undefined)).toBe('—')
+    wrapper.unmount()
+  })
+
+  it('作者联动：行作者与正文抽屉作者都跳 /v2/users?userId=…；快照脱敏时不发跳转', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.goAuthor(wrapper.vm.list.rows.value[0])
+    expect(mockRouterPush).toHaveBeenCalledWith({
+      path: '/v2/users',
+      query: { userId: '0197dddd-7bbb-7ccc-8ddd-eeeeffff00b1' },
+    })
+
+    // 无作者快照（匿名/未下发）：没有事实就不跳
+    mockRouterPush.mockClear()
+    wrapper.vm.goAuthor(row({ author: undefined as unknown as ContentRow['author'] }))
+    expect(mockRouterPush).not.toHaveBeenCalled()
+
+    // 正文抽屉里的作者同链（详情视图 authorId 在手时）
+    mockAdminApi.getAdminContent.mockResolvedValue({
+      id: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001',
+      kind: 'POST',
+      moderationState: 'UNDER_REVIEW',
+      title: '完整标题',
+      body: '完整正文内容',
+      media: [],
+      createdAt: '2026-09-18T02:30:00Z',
+      author: { authorId: '0197dddd-7bbb-7ccc-8ddd-eeeeffff00b1', handle: 'xiaoming', masked: false },
+    })
+    await wrapper.vm.openBody(wrapper.vm.list.rows.value[0])
+    await flushPromises()
+    mockRouterPush.mockClear()
+    wrapper.vm.goBodyAuthor(wrapper.vm.bodyRow!)
+    expect(mockRouterPush).toHaveBeenCalledWith({
+      path: '/v2/users',
+      query: { userId: '0197dddd-7bbb-7ccc-8ddd-eeeeffff00b1' },
+    })
+    wrapper.unmount()
+  })
+
+  it('驳回弹窗把"理由会通知作者"说明白（notifyAuthor 契约缺省 true，不给开关）', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openAction(wrapper.vm.list.rows.value[0], 'REJECT')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.text()).toContain('驳回原因将通知作者（默认 notifyAuthor=true）')
     wrapper.unmount()
   })
 })

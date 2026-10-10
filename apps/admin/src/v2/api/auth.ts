@@ -24,6 +24,14 @@ export type MfaVerifyInput = Schemas['MfaVerifyRequest']
 export type SchoolSwitchInput = Schemas['SchoolSwitchRequest']
 export type ChangePasswordInput = Schemas['ChangePasswordRequest']
 export type ChangePasswordResult = Schemas['ChangePasswordResult']
+export type AuthCaptchaIssue = Schemas['AuthCaptchaIssue']
+export type SecurityQuestionOption = Schemas['SecurityQuestionOption']
+export type SecurityQuestionStatus = Schemas['SecurityQuestionStatus']
+export type SecurityQuestionEnrollInput = Schemas['SecurityQuestionEnrollRequest']
+export type PasswordResetChallengeInput = Schemas['PasswordResetChallengeRequest']
+export type PasswordResetChallenge = Schemas['PasswordResetChallengeResult']
+export type PasswordResetConfirmInput = Schemas['PasswordResetConfirmRequest']
+export type PasswordResetResult = Schemas['PasswordResetResult']
 
 export const AUTH_PATHS = {
   register: '/api/v2/auth/register',
@@ -39,6 +47,13 @@ export const AUTH_PATHS = {
   session: (id: string) => `/api/v2/auth/sessions/${id}`,
   switchSchool: '/api/v2/auth/schools/switch',
   me: '/api/v2/auth/me',
+  captcha: '/api/v2/auth/captcha',
+  securityQuestions: '/api/v2/auth/security-questions',
+  myPermissions: '/api/v2/auth/permissions',
+  // 两条匿名找回路由照契约纯字面量登记（check-contract-sync 的 A 侧只解析字面量与表项）：
+  // 路径里的 password-reset 是资源名，不是凭据字段。
+  passwordResetChallenge: '/api/v2/auth/password-reset/challenge',
+  passwordResetConfirm: '/api/v2/auth/password-reset/confirm',
 } as const
 
 /** 注册只建立账号，不签发令牌（契约 201 = AuthRegistrationResult）；调用方随后必须再 login 一次。 */
@@ -98,4 +113,47 @@ export function switchSchool(input: SchoolSwitchInput, options?: RequestOptions)
 
 export function me(options?: RequestOptions): Promise<CurrentUser> {
   return apiClient.get<CurrentUser>(AUTH_PATHS.me, undefined, options)
+}
+
+/**
+ * 拉取图形验证码（GET /api/v2/auth/captcha，契约 authGetCaptcha）。
+ * 匿名端点：不附带令牌，也走单飞缓存之外（每次调用签发新码）。
+ */
+export function getCaptcha(options?: RequestOptions): Promise<AuthCaptchaIssue> {
+  return apiClient.get<AuthCaptchaIssue>(AUTH_PATHS.captcha, undefined,
+    { anonymous: true, skipCache: true, ...options })
+}
+
+/** 查询密保目录与登记状态（登录态；答案不可读回，只有题目键）。 */
+export function getSecurityQuestionStatus(options?: RequestOptions): Promise<SecurityQuestionStatus> {
+  return apiClient.get<SecurityQuestionStatus>(AUTH_PATHS.securityQuestions, undefined, options)
+}
+
+/**
+ * 登记/整体替换密保问题（PUT，需当前口令二次确认）。
+ * 高危写：失败（含 401 口令错、409 失败锁定）立即反馈表单，不做退避重试。
+ */
+export function enrollSecurityQuestions(input: SecurityQuestionEnrollInput, options?: RequestOptions): Promise<void> {
+  return apiClient.put<void>(AUTH_PATHS.securityQuestions, input, { skipRetry: true, ...options })
+}
+
+/** 发起忘记密码挑战（匿名）：手机号 + 全名 + 图形验证码 → 题目列表。 */
+export function passwordResetChallenge(input: PasswordResetChallengeInput,
+                                        options?: RequestOptions): Promise<PasswordResetChallenge> {
+  return apiClient.post<PasswordResetChallenge>(AUTH_PATHS.passwordResetChallenge, input,
+    { anonymous: true, skipRetry: true, ...options })
+}
+
+/** 提交密保答案并重置口令（匿名）：全部答对即旋转，失败预算 5 次。 */
+export function passwordResetConfirm(input: PasswordResetConfirmInput, options?: RequestOptions): Promise<PasswordResetResult> {
+  return apiClient.post<PasswordResetResult>(AUTH_PATHS.passwordResetConfirm, input,
+    { anonymous: true, skipRetry: true, ...options })
+}
+
+/** 有效权限点集合（V72）：内置 = 固定集；自定义 = 角色键。菜单过滤的数据源。 */
+export type MyPermissions = Schemas['AuthPermissionsView']
+
+export function myPermissions(options?: RequestOptions): Promise<MyPermissions> {
+  return apiClient.get<MyPermissions>(AUTH_PATHS.myPermissions, undefined,
+    { skipCache: true, ...options })
 }

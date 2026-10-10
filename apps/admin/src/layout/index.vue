@@ -33,7 +33,7 @@
         >
           <!-- 一级直达项（运营概况） -->
           <el-menu-item
-            v-for="leaf in MENU_ROOT_ITEMS"
+            v-for="leaf in visibleRootItems"
             :key="leaf.path"
             :index="leaf.path"
             class="sider-menu__root-item"
@@ -41,9 +41,9 @@
             <el-icon><component :is="iconOf(leaf.icon)" /></el-icon>
             <span>{{ menuLabel(leaf.i18nKey, leaf.title) }}</span>
           </el-menu-item>
-          <!-- 业务模块分组 -->
+          <!-- 业务模块分组（组内叶子按权限过滤；全组不可见即整组隐藏） -->
           <el-sub-menu
-            v-for="group in MENU_GROUPS"
+            v-for="group in visibleGroups"
             :key="group.key"
             :index="group.key"
           >
@@ -98,6 +98,39 @@
               <Moon v-else />
             </el-icon>
           </button>
+          <!-- 校区切换：列表来自 /admin/campuses（首次打开才拉）；非平台管理员拿不到列表 → 整体隐藏 -->
+          <el-dropdown
+            v-if="schoolSwitcherVisible"
+            trigger="click"
+            @command="onSchoolSwitchCommand"
+            @visible-change="onSchoolSwitcherVisibleChange"
+          >
+            <button
+              class="school-switcher__trigger"
+              :title="`当前校区：${currentSchoolLabel}`"
+            >
+              <el-icon size="16"><Switch /></el-icon>
+              <span class="school-switcher__label">{{ currentSchoolLabel }}</span>
+            </button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item
+                  v-if="schoolListLoading"
+                  disabled
+                >校区列表加载中…</el-dropdown-item>
+                <el-dropdown-item
+                  v-for="campus in schoolCampuses"
+                  :key="campus.tenantId"
+                  :command="campus.tenantId"
+                  :disabled="campus.status === 'DISABLED'"
+                >
+                  <span :class="{ 'school-switcher__current': isCurrentCampus(campus) }">
+                    {{ campus.name }}（{{ campus.tenantId }}）{{ isCurrentCampus(campus) ? '（当前）' : '' }}
+                  </span>
+                </el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
           <LanguageSwitcher
             variant="dropdown"
             @change="onLocaleChange"
@@ -166,9 +199,9 @@ import {
   Van, List, ShoppingCart, Stamp, Money, Star, UserFilled, Medal,
   OfficeBuilding, Iphone, MagicStick, Upload, Notification, Calendar,
   Reading, Headset, Service, Cpu, TrendCharts, DataAnalysis, Tickets,
-  Lock, Key, Wallet, Avatar,
+  Lock, Key, Wallet, Avatar, School, Switch,
 } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { useAppStore } from '@/stores'
 import { LanguageSwitcher } from '@feige/ui'
 // 静态导入 changeLocale：与 main.ts 装的是同一个 i18n 实例。LanguageSwitcher 内部走
@@ -176,15 +209,33 @@ import { LanguageSwitcher } from '@feige/ui'
 // 症状就是"语言切换器显示已切换、页面文案纹丝不动"。@change 在布局侧兜底同实例切换。
 import { changeLocale, type AppLocale } from '@feige/i18n'
 import { createSessionTokenStore, V2_SESSION_PATH } from '@/v2/api/session'
-import { logout, me } from '@/v2/api/auth'
-import { describeActionFailure } from '@/v2/views/shared/errors'
-import { MENU_ROOT_ITEMS, MENU_GROUPS, groupKeyOf } from './menu'
+import { logout, me, switchSchool } from '@/v2/api/auth'
+import { listCampuses, type CampusRecord } from '@/v2/api/admin'
+import { describeActionFailure, describeFailure } from '@/v2/views/shared/errors'
+import { MENU_ROOT_ITEMS, MENU_GROUPS, groupKeyOf, type MenuLeaf, type MenuGroup } from './menu'
+import { usePermissions } from '@/v2/shared/permissions'
 
 const { t } = useI18n()
 
 const route = useRoute()
 const router = useRouter()
 const appStore = useAppStore()
+
+// V72 细粒度 RBAC：按有效权限键过滤菜单（展示层；强制在服务端拦截器）。
+// 未加载/拉取失败时 usePermissions.has 恒 true——宁可多点一次 403，不藏整个侧边栏。
+const { has: hasPermission, reloadPermissions: reloadPerms, resetPermissions: resetPerms } = usePermissions()
+
+const visibleRootItems = computed<readonly MenuLeaf[]>(() =>
+  MENU_ROOT_ITEMS.filter(leaf => hasPermission(leaf.permission)))
+
+const visibleGroups = computed<readonly MenuGroup[]>(() =>
+  MENU_GROUPS
+    .map(group => ({ ...group, children: group.children.filter(leaf => hasPermission(leaf.permission)) }))
+    .filter(group => group.children.length > 0))
+
+// 权限数据随布局挂载刷新；登出（令牌清理）后必须清掉，否则下一个账号看到上一个的菜单。
+void reloadPerms()
+watch(() => route.path, () => { void reloadPerms() })
 
 const isCollapse = computed(() => appStore.sidebarCollapsed)
 
@@ -202,7 +253,7 @@ const ICON_MAP: Record<string, Component> = {
   Setting, Van, List, ShoppingCart, Stamp, Money, Star, UserFilled, User,
   Medal, OfficeBuilding, Iphone, MagicStick, Upload, Notification, Calendar,
   Reading, Headset, Service, Cpu, TrendCharts, DataAnalysis, Tickets, Lock,
-  Key, Wallet, Avatar,
+  Key, Wallet, Avatar, School,
 }
 
 function iconOf(name: string): Component {
@@ -249,6 +300,68 @@ const adminName = ref('')
 const adminUser = computed(() => adminName.value || t('admin.administrator'))
 const adminInitial = computed(() => adminUser.value.slice(0, 1).toUpperCase())
 
+// ---------- 顶栏校区切换（校区即租户） ----------
+// 当前租户只从 me() 读（令牌里的 tenantId 是唯一事实源）；列表来自 /admin/campuses，
+// 首次打开才拉（懒加载）。列表接口仅平台管理员可见：403 时把切校器整体收起，不留死按钮。
+
+const currentTenantId = ref('')
+const currentTenantName = ref('')
+const schoolSwitcherAvailable = ref(true)
+const schoolListLoaded = ref(false)
+const schoolListLoading = ref(false)
+const schoolCampuses = ref<CampusRecord[]>([])
+const switchingSchool = ref(false)
+
+const currentSchoolLabel = computed(() =>
+  currentTenantName.value || (currentTenantId.value !== '' ? `校区 ${currentTenantId.value}` : '选择校区'))
+const schoolSwitcherVisible = computed(() => schoolSwitcherAvailable.value && currentTenantId.value !== '')
+
+function isCurrentCampus(campus: CampusRecord): boolean {
+  return String(campus.tenantId) === currentTenantId.value
+}
+
+async function onSchoolSwitcherVisibleChange(visible: boolean): Promise<void> {
+  if (!visible || schoolListLoaded.value || schoolListLoading.value) return
+  schoolListLoading.value = true
+  try {
+    const data = await listCampuses()
+    schoolCampuses.value = data.items
+    schoolListLoaded.value = true
+  } catch {
+    // 非平台管理员（或接口不可用）：优雅降级为不展示，不给一个点开必失败的入口
+    schoolSwitcherAvailable.value = false
+  } finally {
+    schoolListLoading.value = false
+  }
+}
+
+async function onSchoolSwitchCommand(command: string | number | object): Promise<void> {
+  const targetTenantId = String(command)
+  if (switchingSchool.value || targetTenantId === '' || targetTenantId === currentTenantId.value) return
+  try {
+    await ElMessageBox.confirm(
+      `切换到校区 ${targetTenantId}？切换后将重新签发登录态。`,
+      '切换校区',
+      { type: 'warning', confirmButtonText: '确认切换', cancelButtonText: '取消' },
+    )
+  } catch {
+    return // 用户取消
+  }
+  switchingSchool.value = true
+  try {
+    const tokens = await switchSchool({ targetTenantId })
+    // switchSchool 只返回新令牌、不落存储（与 login 同一口径：调用方负责持久化）。
+    // 必须先落再整页刷新，否则重载后会话直接丢。
+    v2Tokens.saveTokens(tokens)
+    window.location.reload()
+  } catch (cause) {
+    // 403 / TENANT_SWITCH_NOT_ALLOWED 等：服务端原话（含 code · trace）透出
+    ElMessage.error(describeFailure(cause))
+  } finally {
+    switchingSchool.value = false
+  }
+}
+
 const themeToggleTitle = computed(() => {
   const pref = appStore.themePreference
   if (pref === 'dark') return '当前暗色 → 切亮色'
@@ -275,6 +388,8 @@ const signOut = async () => {
     ElMessage.warning(`撤销会话未完成，本地令牌已清除：${describeActionFailure(cause)}`)
   } finally {
     v2Tokens.clear()
+    // 权限键缓存同令牌一起清：残留会让下一个登录账号看到上一账号的菜单。
+    resetPerms()
     signingOut.value = false
     router.push(V2_SESSION_PATH)
   }
@@ -285,8 +400,13 @@ onMounted(async () => {
   try {
     const user = await me({ skipCache: true })
     adminName.value = user.nickname
+    // 切校器需要当前租户身份；me() 失败时保持隐藏（没有"当前是哪校"就没有切校入口）
+    currentTenantId.value = user.tenantId === undefined || user.tenantId === null ? '' : String(user.tenantId)
+    currentTenantName.value = user.tenantName ?? ''
   } catch {
     adminName.value = ''
+    currentTenantId.value = ''
+    currentTenantName.value = ''
   }
   // BUG-6修复: 不在卸载时调用 appStore.destroyTheme()。
   // 主题监听由 App.vue（根组件，只挂载一次）在 onMounted 中 initTheme 注册，
@@ -477,6 +597,46 @@ onMounted(async () => {
   font-weight: 600;
   color: var(--feige-text-primary);
   letter-spacing: -0.2px;
+}
+
+/* 校区切换触发按钮：宽随文案，超长省略 */
+.school-switcher__trigger {
+  max-width: 220px;
+  height: 36px;
+  border: none;
+  background: transparent;
+  border-radius: var(--feige-radius-md);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  cursor: pointer;
+  color: var(--feige-text-regular);
+  transition: all var(--feige-duration-fast) var(--feige-ease-default);
+}
+
+.school-switcher__trigger:hover {
+  background: var(--feige-primary-8);
+  color: var(--feige-primary);
+}
+
+.school-switcher__label {
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.school-switcher__trigger:focus-visible {
+  outline: none;
+  background: var(--feige-primary-8);
+  color: var(--feige-primary);
+}
+
+:global(.school-switcher__current) {
+  color: var(--feige-primary);
+  font-weight: 600;
 }
 
 .header-right {

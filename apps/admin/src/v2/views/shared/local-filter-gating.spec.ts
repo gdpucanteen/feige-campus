@@ -139,6 +139,17 @@ vi.mock('element-plus', () => ({
   ElMessage: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
 }))
 
+// 与 users/index.spec.ts 同一套 vue-router mock 口径：用户页 onMounted 链上要读
+// route.query.userId 解深链（档案抽屉），没有路由上下文时 useRoute() 返回 undefined，
+// 那一次 TypeError 会从 onMounted 的异步链里飘成 unhandled rejection —— 用例照样绿、
+// 进程退出码却是 1。这里缺省 query 为空 = 没有深链，正合本文件只测筛选的口径。
+const mockRouterPush = vi.fn()
+const mockRoute = { query: {} as Record<string, unknown> }
+vi.mock('vue-router', () => ({
+  useRouter: () => ({ push: mockRouterPush }),
+  useRoute: () => mockRoute,
+}))
+
 const EMPTY_PAGE = { items: [], nextCursor: null, hasMore: false }
 
 describe('本地筛选开关（登记表驱动）', () => {

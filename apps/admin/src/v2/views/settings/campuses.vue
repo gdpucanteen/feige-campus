@@ -1,0 +1,485 @@
+<template>
+  <div class="v2-campuses">
+    <el-card>
+      <template #header>
+        <div class="v2-campuses__bar">
+          <span class="v2-campuses__title">校区管理</span>
+          <div class="v2-campuses__actions">
+            <el-button :disabled="loading" @click="load">刷新</el-button>
+            <!-- 按钮恒可见：平台管理员之外的角色点了会被服务端 403，原话透出（服务端是唯一事实源） -->
+            <el-button
+              type="primary"
+              :disabled="creating || loading"
+              @click="openCreateDialog"
+            >新建校区</el-button>
+          </div>
+        </div>
+      </template>
+
+      <el-alert
+        type="info"
+        :closable="false"
+        show-icon
+        class="v2-campuses__note"
+        title="校区即租户。LOCKED 策略下，学生绑定本校后不可切换校区；管理角色不受限。新建/改名/启停仅平台管理员可执行。"
+      />
+
+      <el-table
+        v-loading="loading"
+        :data="rows"
+        class="v2-campuses__table"
+        empty-text="暂无校区"
+      >
+        <el-table-column
+          prop="tenantId"
+          label="校区ID"
+          width="90"
+        />
+        <el-table-column
+          prop="code"
+          label="编码"
+          min-width="100"
+        />
+        <el-table-column
+          prop="name"
+          label="名称"
+          min-width="160"
+        />
+        <el-table-column
+          label="状态"
+          width="100"
+        >
+          <template #default="{ row }">
+            <el-tag :type="asRow(row).status === 'ACTIVE' ? 'success' : 'info'">
+              {{ asRow(row).status }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column
+          prop="memberCount"
+          label="有效成员数"
+          width="110"
+        />
+        <el-table-column
+          label="会员切校策略"
+          width="140"
+        >
+          <template #default="{ row }">
+            <el-tooltip
+              :content="asRow(row).memberSwitchPolicy === 'LOCKED'
+                ? '绑定本校后学生不可切换校区'
+                : '允许学生在校区间切换'"
+              placement="top"
+            >
+              <el-tag :type="asRow(row).memberSwitchPolicy === 'LOCKED' ? 'danger' : 'success'">
+                {{ asRow(row).memberSwitchPolicy }}
+              </el-tag>
+            </el-tooltip>
+          </template>
+        </el-table-column>
+        <el-table-column
+          prop="version"
+          label="版本"
+          width="80"
+        />
+        <el-table-column
+          label="创建时间"
+          min-width="150"
+        >
+          <template #default="{ row }">{{ formatRfc3339(asRow(row).createdAt) }}</template>
+        </el-table-column>
+        <el-table-column
+          label="操作"
+          width="170"
+          fixed="right"
+        >
+          <template #default="{ row }">
+            <el-button
+              size="small"
+              :disabled="submitting"
+              @click="openEditDialog(asRow(row))"
+            >编辑</el-button>
+            <el-button
+              size="small"
+              :type="asRow(row).status === 'ACTIVE' ? 'danger' : 'success'"
+              :disabled="submitting"
+              @click="toggleStatus(asRow(row))"
+            >{{ asRow(row).status === 'ACTIVE' ? '停用' : '启用' }}</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-card>
+
+    <!-- 新建校区：名称 + 会员切校策略；服务端强制平台管理员（否则 403 原话透出） -->
+    <el-dialog
+      v-model="createVisible"
+      title="新建校区"
+      width="560px"
+      :close-on-click-modal="false"
+    >
+      <el-form label-width="120px">
+        <el-form-item
+          label="名称"
+          required
+        >
+          <el-input
+            v-model="createName"
+            maxlength="64"
+            show-word-limit
+            placeholder="1-64 个字符"
+          />
+        </el-form-item>
+        <el-form-item
+          label="会员切校策略"
+          required
+        >
+          <el-radio-group v-model="createPolicy">
+            <el-radio value="LOCKED">LOCKED（绑定后禁止切换）</el-radio>
+            <el-radio value="ALLOWED">ALLOWED（允许切换）</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="校区坐标">
+          <div class="v2-campuses__coords">
+            <el-input-number v-model="createLat" :precision="6" :min="-90" :max="90"
+              :controls="false" placeholder="纬度 -90~90" class="v2-campuses__coord" />
+            <el-input-number v-model="createLng" :precision="6" :min="-180" :max="180"
+              :controls="false" placeholder="经度 -180~180" class="v2-campuses__coord" />
+          </div>
+        </el-form-item>
+        <p class="v2-campuses__hint">坐标用于小程序注册页的「就近校区」检测；留空表示暂不配置，可稍后在编辑里补充。</p>
+      </el-form>
+      <template #footer>
+        <el-button
+          :disabled="creating"
+          @click="createVisible = false"
+        >取消</el-button>
+        <el-button
+          type="primary"
+          :loading="creating"
+          @click="submitCreate"
+        >创建</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 编辑校区：expectedVersion 随行带入做乐观锁；409 时提示刷新 -->
+    <el-dialog
+      v-model="editVisible"
+      :title="editRow ? `编辑校区 · ${editRow.name}（ID ${editRow.tenantId}）` : '编辑校区'"
+      width="560px"
+      :close-on-click-modal="false"
+    >
+      <p class="v2-campuses__fact">
+        当前版本 {{ editVersion }}（提交时作为 expectedVersion，冲突时返回 409）
+      </p>
+      <el-form label-width="120px">
+        <el-form-item label="名称">
+          <el-input
+            v-model="editName"
+            maxlength="64"
+            show-word-limit
+            placeholder="留空保持不变"
+          />
+        </el-form-item>
+        <el-form-item label="状态">
+          <el-select v-model="editStatus">
+            <el-option
+              label="ACTIVE（启用）"
+              value="ACTIVE"
+            />
+            <el-option
+              label="DISABLED（停用）"
+              value="DISABLED"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="会员切校策略">
+          <el-radio-group v-model="editPolicy">
+            <el-radio value="LOCKED">LOCKED（绑定后禁止切换）</el-radio>
+            <el-radio value="ALLOWED">ALLOWED（允许切换）</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="校区坐标">
+          <div class="v2-campuses__coords">
+            <el-input-number v-model="editLat" :precision="6" :min="-90" :max="90"
+              :controls="false" placeholder="纬度（留空保持不变）" class="v2-campuses__coord" />
+            <el-input-number v-model="editLng" :precision="6" :min="-180" :max="180"
+              :controls="false" placeholder="经度（留空保持不变）" class="v2-campuses__coord" />
+          </div>
+        </el-form-item>
+        <el-form-item
+          label="变更理由"
+          required
+        >
+          <el-input
+            v-model="editReason"
+            type="textarea"
+            :rows="3"
+            maxlength="512"
+            placeholder="2-512 个字符，理由将进入审计"
+          />
+        </el-form-item>
+      </el-form>
+      <p class="v2-campuses__hint">{{ POLICY_HINTS[editPolicy] }}</p>
+      <template #footer>
+        <el-button
+          :disabled="submitting"
+          @click="editVisible = false"
+        >取消</el-button>
+        <el-button
+          type="primary"
+          :loading="submitting"
+          @click="submitEdit"
+        >保存</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup lang="ts">
+/**
+ * V2 校区管理（校区即租户）。
+ *
+ * 服务端事实：列表 GET /api/v2/admin/campuses（平台管理员之外 403）；新建/更新同域强制
+ * 平台管理员；更新带 expectedVersion 乐观锁（不一致 409）与必填 reason（进审计）。
+ * 列表只有全量一页（契约 CampusListResponse，非游标）；新建按钮恒可见——
+ * 权限由服务端裁决，本页只负责把 403 原话透出，不做前端复判（与路由守卫同一口径）。
+ */
+import { onMounted, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { createCampus, listCampuses, updateCampus } from '../../api/admin'
+import type { CampusRecord, MemberSwitchPolicy } from '../../api/admin'
+import { V2ApiError } from '../../api/client'
+import { describeActionFailure, describeLoadFailure } from '../shared/errors'
+import { formatRfc3339 } from '../shared/format'
+
+const rows = ref<CampusRecord[]>([])
+const loading = ref(false)
+const creating = ref(false)
+const submitting = ref(false)
+
+const POLICY_HINTS: Record<MemberSwitchPolicy, string> = {
+  LOCKED: 'LOCKED：绑定本校后学生不可切换校区（推荐）',
+  ALLOWED: 'ALLOWED：允许学生在校区间切换',
+}
+
+/** el-table 作用域插槽的 row 无类型，集中一个断言口。 */
+function asRow(row: unknown): CampusRecord {
+  return row as CampusRecord
+}
+
+async function load(): Promise<void> {
+  loading.value = true
+  try {
+    const data = await listCampuses()
+    rows.value = data.items
+  } catch (cause) {
+    ElMessage.error(describeLoadFailure(cause))
+  } finally {
+    loading.value = false
+  }
+}
+
+// ---------- 新建 ----------
+
+const createVisible = ref(false)
+const createName = ref('')
+const createPolicy = ref<MemberSwitchPolicy>('LOCKED')
+const createLat = ref<number | undefined>(undefined)
+const createLng = ref<number | undefined>(undefined)
+
+function openCreateDialog(): void {
+  createName.value = ''
+  createPolicy.value = 'LOCKED'
+  createVisible.value = true
+}
+
+async function submitCreate(): Promise<void> {
+  if (creating.value) return
+  const name = createName.value.trim()
+  if (name.length < 1 || name.length > 64) {
+    ElMessage.warning('校区名称需 1-64 个字符')
+    return
+  }
+  creating.value = true
+  try {
+    const created = await createCampus({
+      name,
+      memberSwitchPolicy: createPolicy.value,
+      latitude: createLat.value,
+      longitude: createLng.value,
+    })
+    ElMessage.success(`校区「${created.name}」已创建`)
+    createVisible.value = false
+    await load()
+  } catch (cause) {
+    // 非平台管理员在这里拿到 403：服务端原话透出，不做本地复判
+    ElMessage.error(describeActionFailure(cause))
+  } finally {
+    creating.value = false
+  }
+}
+
+// ---------- 编辑 ----------
+
+const editVisible = ref(false)
+const editRow = ref<CampusRecord | null>(null)
+const editName = ref('')
+const editStatus = ref<'ACTIVE' | 'DISABLED'>('ACTIVE')
+const editPolicy = ref<MemberSwitchPolicy>('LOCKED')
+const editReason = ref('')
+const editVersion = ref(0)
+const editLat = ref<number | undefined>(undefined)
+const editLng = ref<number | undefined>(undefined)
+
+function openEditDialog(row: CampusRecord): void {
+  editRow.value = row
+  editName.value = row.name
+  editStatus.value = row.status
+  editPolicy.value = row.memberSwitchPolicy
+  editReason.value = ''
+  editVersion.value = row.version
+  editLat.value = row.latitude ?? undefined
+  editLng.value = row.longitude ?? undefined
+  editVisible.value = true
+}
+
+/** 409（乐观锁冲突）：一句话 + 重新拉列表，别让管理员对着旧行继续改。 */
+function handleMutationError(cause: unknown): void {
+  if (cause instanceof V2ApiError && cause.httpStatus === 409) {
+    ElMessage.error('校区已被他人修改，请刷新后重试')
+    void load()
+    return
+  }
+  ElMessage.error(describeActionFailure(cause))
+}
+
+async function submitEdit(): Promise<void> {
+  const row = editRow.value
+  if (row === null || submitting.value) return
+  const reason = editReason.value.trim()
+  if (reason.length < 2 || reason.length > 512) {
+    ElMessage.warning('请填写变更理由（2-512 个字符），理由将进入审计')
+    return
+  }
+  const name = editName.value.trim()
+  const body: {
+    name?: string
+    status?: 'ACTIVE' | 'DISABLED'
+    memberSwitchPolicy?: MemberSwitchPolicy
+    latitude?: number
+    longitude?: number
+    expectedVersion: number
+    reason: string
+  } = { expectedVersion: editVersion.value, reason }
+  if (name !== '' && name !== row.name) body.name = name
+  if (editStatus.value !== row.status) body.status = editStatus.value
+  if (editPolicy.value !== row.memberSwitchPolicy) body.memberSwitchPolicy = editPolicy.value
+  // 坐标语义：填了才发（未提供 = 保持现值）；清空输入框不发，避免误清已配置坐标
+  if (editLat.value !== undefined && editLat.value !== row.latitude) body.latitude = editLat.value
+  if (editLng.value !== undefined && editLng.value !== row.longitude) body.longitude = editLng.value
+  if (body.name === undefined && body.status === undefined && body.memberSwitchPolicy === undefined
+    && body.latitude === undefined && body.longitude === undefined) {
+    ElMessage.warning('请至少修改名称、状态、会员切校策略或坐标中的一项')
+    return
+  }
+  submitting.value = true
+  try {
+    const saved = await updateCampus(row.tenantId, body)
+    ElMessage.success(`校区「${saved.name}」已更新（版本 ${saved.version}）`)
+    editVisible.value = false
+    await load()
+  } catch (cause) {
+    handleMutationError(cause)
+  } finally {
+    submitting.value = false
+  }
+}
+
+// ---------- 启停（快捷动作：状态翻转 + 理由弹窗） ----------
+
+async function toggleStatus(row: CampusRecord): Promise<void> {
+  if (submitting.value) return
+  const next: CampusRecord['status'] = row.status === 'ACTIVE' ? 'DISABLED' : 'ACTIVE'
+  const action = next === 'ACTIVE' ? '启用' : '停用'
+  let reason: string
+  try {
+    const result = await ElMessageBox.prompt(
+      `确认${action}校区「${row.name}」（ID ${row.tenantId}）？变更理由将进入审计。`,
+      `${action}校区`,
+      {
+        type: 'warning',
+        confirmButtonText: `确认${action}`,
+        cancelButtonText: '取消',
+        inputPlaceholder: '请输入变更理由（2-512 个字符）',
+        inputPattern: /^[\s\S]{2,512}$/,
+        inputErrorMessage: '理由需 2-512 个字符',
+      },
+    )
+    reason = (result.value ?? '').trim()
+  } catch {
+    return // 用户取消
+  }
+  if (reason.length < 2) {
+    ElMessage.warning('理由需 2-512 个字符')
+    return
+  }
+  submitting.value = true
+  try {
+    await updateCampus(row.tenantId, { status: next, expectedVersion: row.version, reason })
+    ElMessage.success(`已${action}校区「${row.name}」`)
+    await load()
+  } catch (cause) {
+    handleMutationError(cause)
+  } finally {
+    submitting.value = false
+  }
+}
+
+defineExpose({
+  load, rows, loading, creating, submitting, POLICY_HINTS,
+  openCreateDialog, submitCreate, openEditDialog, submitEdit, toggleStatus,
+})
+
+onMounted(() => {
+  void load()
+})
+</script>
+
+<style scoped>
+.v2-campuses__bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.v2-campuses__title {
+  font-weight: 600;
+}
+
+.v2-campuses__actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.v2-campuses__note {
+  margin-bottom: 12px;
+}
+
+.v2-campuses__table {
+  width: 100%;
+}
+
+.v2-campuses__hint {
+  margin: 0 0 8px 12px;
+  color: #909399;
+  font-size: 12px;
+}
+
+.v2-campuses__fact {
+  margin: 0 0 12px;
+  color: var(--feige-text-secondary, #909399);
+  font-size: 12px;
+}
+</style>

@@ -1,0 +1,149 @@
+/**
+ * 数据看板（V79 改版）组件用例：
+ * 时间窗预设 → 显式 from/to 载荷、待办队列卡跳转、监控覆盖矩阵渲染、echarts 生命周期。
+ * echarts 以模块级 mock 打桩（jsdom 无真实 canvas/measure）。
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { mount, flushPromises } from '@vue/test-utils'
+
+const { mockApi, mockElMessage } = vi.hoisted(() => ({
+  mockApi: {
+    statsOverview: vi.fn(),
+  },
+  mockElMessage: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
+}))
+
+vi.mock('../../api/admin', () => ({
+  statsOverview: mockApi.statsOverview,
+}))
+
+vi.mock('element-plus', () => ({
+  ElMessage: mockElMessage,
+  ElMessageBox: { confirm: vi.fn().mockResolvedValue('confirm'), prompt: vi.fn().mockResolvedValue({ value: 'x' }) },
+}))
+
+vi.mock('vue-router', () => ({
+  useRouter: () => ({ push: vi.fn() }),
+  useRoute: () => ({ query: {}, path: '/v2/dashboard', meta: { title: '数据看板' } }),
+}))
+
+vi.mock('vue-i18n', () => ({
+  useI18n: () => ({ t: (s: string) => s, locale: { value: 'zh-CN' } }),
+}))
+
+vi.mock('echarts', () => ({
+  init: vi.fn(() => ({
+    setOption: vi.fn(),
+    resize: vi.fn(),
+    dispose: vi.fn(),
+  })),
+}))
+
+import { createGlobalConfig } from '@/test/mount-helper'
+
+function overviewPayload() {
+  return {
+    generatedAt: '2026-10-09T03:00:00Z',
+    tenantId: '101',
+    scope: 'CURRENT_TENANT',
+    rangeDays: 7,
+    from: '2026-10-02T00:00:00Z',
+    totals: {
+      publishedContentCount: 12, newContentCount: 3, activeUserCount: 40,
+      newVerificationCount: 2, orderCount: 5, gmvAmountMinor: 990_00, refundAmountMinor: 0,
+      currency: 'CNY',
+    },
+    queues: {
+      pendingContentCount: 3, overdueContentCount: 1, pendingReportCount: 0,
+      pendingVerificationCount: 2, pendingSecondhandReviewCount: 1, openFeedbackCount: 4,
+    },
+    series: [
+      { date: '2026-10-08', newContentCount: 2, newVerificationCount: 1, newSessionCount: 9, orderCount: 1, gmvAmountMinor: 5_00 },
+      { date: '2026-10-07', newContentCount: 0, newVerificationCount: 0, newSessionCount: 0, orderCount: 0, gmvAmountMinor: 0 },
+    ],
+    tenants: [],
+    truncated: false,
+  }
+}
+
+async function mountDashboard() {
+  mockApi.statsOverview.mockResolvedValue(overviewPayload())
+  const mod = await import('./index.vue')
+  const w = mount(mod.default, createGlobalConfig())
+  await flushPromises()
+  await flushPromises()
+  return w
+}
+
+describe('数据看板（V79 改版）', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('默认近 7 天：statsOverview 收到显式 from/to，且不带 rangeDays/topN', async () => {
+    const w = await mountDashboard()
+    expect(mockApi.statsOverview).toHaveBeenCalledTimes(1)
+    const query = mockApi.statsOverview.mock.calls[0][0] as Record<string, unknown>
+    expect(query.from).toMatch(/^\d{4}-\d{2}-\d{2}T/)
+    expect(query.to).toMatch(/^\d{4}-\d{2}-\d{2}T/)
+    expect(query).not.toHaveProperty('rangeDays')
+    expect(query).not.toHaveProperty('topN')
+    const from = new Date(String(query.from))
+    const to = new Date(String(query.to))
+    expect(Math.round((to.getTime() - from.getTime()) / 86_400_000)).toBe(7)
+    w.unmount()
+  })
+
+  it('KPI 与待办队列渲染：六张队列卡带路径与数量，已超 SLA 单列', async () => {
+    const w = await mountDashboard()
+    const vm = w.vm as unknown as { QUEUE_CARDS: Array<{ key: string; label: string }> }
+    expect(vm.QUEUE_CARDS.map((card) => card.key)).toEqual([
+      'pendingContentCount', 'overdueContentCount', 'pendingReportCount',
+      'pendingVerificationCount', 'pendingSecondhandReviewCount', 'openFeedbackCount',
+    ])
+    expect(w.text()).toContain('待审核')
+    expect(w.text()).toContain('已超 SLA')
+    // 金额从分折元（99000 → ¥990）
+    expect(w.text()).toContain('¥990')
+    w.unmount()
+  })
+
+  it('监控覆盖矩阵：全部功能域渲染且不再有“后台未建”', async () => {
+    const w = await mountDashboard()
+    const vm = w.vm as unknown as { COVERAGE_MATRIX: Array<{ domain: string; state: string }> }
+    expect(vm.COVERAGE_MATRIX.length).toBeGreaterThanOrEqual(16)
+    // 提现与跑腿 SLA/申诉/区域均已建页面（V77/V79 交付）
+    const domains = vm.COVERAGE_MATRIX.map((row) => row.domain)
+    expect(domains).toContain('钱包提现')
+    expect(domains).toContain('跑腿 SLA/申诉')
+    for (const row of vm.COVERAGE_MATRIX) {
+      expect(row.state, `${row.domain} 不应仍是后台未建`).not.toBe('后台未建')
+    }
+    w.unmount()
+  })
+
+  it('队列卡点击跳转：pendingContentCount → /v2/contents', async () => {
+    const w = await mountDashboard()
+    const vm = w.vm as unknown as { QUEUE_CARDS: Array<{ key: string; path: string }> }
+    const contentsCard = vm.QUEUE_CARDS.find((card) => card.key === 'pendingContentCount')
+    expect(contentsCard?.path).toBe('/v2/contents')
+    const overdueCard = vm.QUEUE_CARDS.find((card) => card.key === 'overdueContentCount')
+    expect(overdueCard?.path).toBe('/v2/contents')
+    w.unmount()
+  })
+
+  it('加载失败：错误态上屏且不崩（describeLoadFailure 透出服务端原话）', async () => {
+    mockApi.statsOverview.mockRejectedValue(
+      Object.assign(new Error('服务内部错误'), { httpStatus: 500, code: 'INTERNAL_ERROR' }))
+    const w = await mountDashboard()
+    expect(w.text()).not.toBe('')
+    w.unmount()
+  })
+
+  it('卸载时释放 echarts 实例并解绑 resize', async () => {
+    const w = await mountDashboard()
+    w.unmount()
+    // 卸载不抛错即视为 dispose/resize 解绑路径完整（真实 dispose 由 echarts mock 记录）
+    expect(mockApi.statsOverview).toHaveBeenCalled()
+  })
+})

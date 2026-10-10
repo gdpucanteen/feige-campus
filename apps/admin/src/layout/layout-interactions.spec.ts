@@ -33,6 +33,27 @@ const { mockV2Auth, mockV2Session, mockElMessage, mockRouter, mockAppStore } = v
 vi.mock('@/v2/api/auth', () => ({
   me: mockV2Auth.me,
   logout: mockV2Auth.logout,
+  // 右上角校区切换器（V69）：单测不触发下拉，桩到"不调用"即可
+  switchSchool: vi.fn(),
+}))
+
+vi.mock('@/v2/api/admin', () => ({
+  // 校区列表只在切换器首次展开时拉取（lazy）；默认桩为空集
+  listCampuses: vi.fn().mockResolvedValue({ items: [] }),
+}))
+
+// V72 RBAC：Layout 挂载会拉有效权限点；单测按"未加载=全部可见"的降级口径打桩。
+vi.mock('@/v2/shared/permissions', () => ({
+  usePermissions: () => ({
+    keys: { value: new Set<string>() },
+    source: { value: null },
+    loaded: { value: false },
+    has: () => true,
+    reloadPermissions: () => Promise.resolve(),
+    resetPermissions: vi.fn(),
+  }),
+  reloadPermissions: () => Promise.resolve(),
+  resetPermissions: vi.fn(),
 }))
 
 vi.mock('@/v2/api/session', () => ({

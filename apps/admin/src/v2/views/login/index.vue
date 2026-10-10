@@ -74,8 +74,37 @@
             show-password
             data-test="login-credential"
             :placeholder="t('admin.v2.login.credentialPlaceholder')"
-            @keyup.enter="signIn"
           />
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.login.captchaLabel')">
+          <div class="v2-login-page__captcha">
+            <el-input
+              v-model="captchaCode"
+              class="v2-login-page__captcha-input"
+              maxlength="8"
+              data-test="login-captcha"
+              :placeholder="t('admin.v2.login.captchaPlaceholder')"
+              @keyup.enter="signIn"
+            />
+            <button
+              type="button"
+              class="v2-login-page__captcha-image"
+              data-test="login-captcha-image"
+              :title="t('admin.v2.login.captchaRefreshTitle')"
+              :disabled="captcha === null"
+              @click="loadCaptcha"
+            >
+              <img
+                v-if="captcha !== null"
+                :src="captcha.imagePngDataUrl"
+                alt="captcha"
+              >
+              <span
+                v-else
+                class="v2-login-page__captcha-loading"
+              >…</span>
+            </button>
+          </div>
         </el-form-item>
         <el-form-item :label="t('admin.v2.login.labelDevice')">
           <el-input
@@ -100,9 +129,159 @@
           >
             {{ t('admin.v2.login.signIn') }}
           </el-button>
+          <el-button
+            link
+            type="primary"
+            data-test="forgot-password"
+            @click="openForgotDialog"
+          >
+            {{ t('admin.v2.login.forgotLink') }}
+          </el-button>
         </el-form-item>
       </el-form>
     </el-card>
+
+    <!-- ── 忘记密码向导：身份核验 → 密保作答 → 完成 ────────────────── -->
+    <el-dialog
+      v-model="forgotVisible"
+      :title="t('admin.v2.login.forgotTitle')"
+      width="520px"
+      :close-on-click-modal="false"
+      @closed="resetForgotDialog"
+    >
+      <el-steps
+        :active="forgotStep"
+        align-center
+        finish-status="success"
+        class="v2-login-page__steps"
+      >
+        <el-step :title="t('admin.v2.login.forgotStepIdentity')" />
+        <el-step :title="t('admin.v2.login.forgotStepAnswers')" />
+        <el-step :title="t('admin.v2.login.forgotStepDone')" />
+      </el-steps>
+
+      <!-- 第 1 步：手机号 + 全名 + 图形验证码 -->
+      <el-form
+        v-if="forgotStep === 0"
+        label-width="120px"
+      >
+        <el-form-item :label="t('admin.v2.login.forgotIdentifierLabel')">
+          <el-input
+            v-model="forgotIdentifier"
+            data-test="forgot-identifier"
+            :placeholder="t('admin.v2.login.forgotIdentifierPlaceholder')"
+          />
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.login.forgotFullNameLabel')">
+          <el-input
+            v-model="forgotFullName"
+            data-test="forgot-full-name"
+            :placeholder="t('admin.v2.login.forgotFullNamePlaceholder')"
+          />
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.login.captchaLabel')">
+          <div class="v2-login-page__captcha">
+            <el-input
+              v-model="forgotCaptchaCode"
+              class="v2-login-page__captcha-input"
+              maxlength="8"
+              data-test="forgot-captcha"
+              :placeholder="t('admin.v2.login.captchaPlaceholder')"
+            />
+            <button
+              type="button"
+              class="v2-login-page__captcha-image"
+              :title="t('admin.v2.login.captchaRefreshTitle')"
+              :disabled="forgotCaptcha === null"
+              @click="loadForgotCaptcha"
+            >
+              <img
+                v-if="forgotCaptcha !== null"
+                :src="forgotCaptcha.imagePngDataUrl"
+                alt="captcha"
+              >
+              <span
+                v-else
+                class="v2-login-page__captcha-loading"
+              >…</span>
+            </button>
+          </div>
+        </el-form-item>
+      </el-form>
+
+      <!-- 第 2 步：作答全部密保问题 + 设置新密码 -->
+      <el-form
+        v-else-if="forgotStep === 1"
+        label-width="120px"
+      >
+        <p class="v2-login-page__hint">{{ t('admin.v2.login.forgotAnswersNote', { max: forgotChallenge?.maxAttempts ?? 5 }) }}</p>
+        <el-form-item
+          v-for="(question, index) in forgotChallenge?.questions ?? []"
+          :key="question.key"
+          :label="question.label"
+        >
+          <el-input
+            v-model="forgotAnswers[index]"
+            :data-test="`forgot-answer-${question.key}`"
+            maxlength="64"
+            :placeholder="t('admin.v2.login.forgotAnswerPlaceholder')"
+          />
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.login.forgotNewPasswordLabel')">
+          <el-input
+            v-model="forgotNewPassword"
+            type="password"
+            show-password
+            data-test="forgot-new-password"
+            :placeholder="t('admin.v2.login.credentialPlaceholder')"
+          />
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.login.forgotConfirmPasswordLabel')">
+          <el-input
+            v-model="forgotConfirmPassword"
+            type="password"
+            show-password
+            data-test="forgot-confirm-password"
+            :placeholder="t('admin.v2.login.credentialPlaceholder')"
+          />
+        </el-form-item>
+      </el-form>
+
+      <!-- 第 3 步：完成 -->
+      <el-result
+        v-else
+        icon="success"
+        :title="t('admin.v2.login.forgotDoneTitle')"
+        :sub-title="t('admin.v2.login.forgotDoneMessage', { revoked: forgotResult?.revokedSessions ?? 0 })"
+      />
+
+      <template #footer>
+        <el-button
+          data-test="forgot-cancel"
+          @click="forgotVisible = false"
+        >
+          {{ t('admin.v2.login.forgotClose') }}
+        </el-button>
+        <el-button
+          v-if="forgotStep === 0"
+          type="primary"
+          data-test="forgot-submit-identity"
+          :loading="forgotBusy"
+          @click="submitForgotIdentity"
+        >
+          {{ t('admin.v2.login.forgotSubmitIdentity') }}
+        </el-button>
+        <el-button
+          v-if="forgotStep === 1"
+          type="primary"
+          data-test="forgot-submit-reset"
+          :loading="forgotBusy"
+          @click="submitForgotReset"
+        >
+          {{ t('admin.v2.login.forgotSubmitReset') }}
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -118,9 +297,16 @@
  * 守卫弹到这里；登录成功后直接进运营概况（/v2/overview），已登录时本页提供身份展示
  * 与「进入运营后台」入口，不再让管理员停在登录页里找不到去路。
  *
+ * V71 追加：
+ *  - 图形验证码（GET /auth/captcha）：匿名签发，4 位、一次性（答错也作废），因此每次
+ *    登录失败后都重新拉图并清空输入，绝不复用上一张图重试；
+ *  - 忘记密码向导：手机号 + 全名 + 图形验证码 → 服务端返回该账号登记的密保问题 →
+ *    全部答对 + 新口令 → 重置。未登记密保/账号或姓名不匹配等服务端拒绝原样透出，
+ *    不在前端伪造"成功"。
+ *
  * 契约要点：
  *  - 登录请求体设备两件套由 `api/device.ts` 统一注入（客户端自己记，不交给表单）；
- *  - 登录是写操作 ⇒ 客户端补 Idempotency-Key，重试复用同键；
+ *  - 登录/挑战/重置都是写操作 ⇒ 客户端补 Idempotency-Key，重试复用同键；
  *  - `POST /auth/logout` 只撤销**当前令牌所属会话**，不接受"替别人撤销"。
  */
 import { onMounted, ref } from 'vue'
@@ -128,7 +314,17 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { HomeFilled } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
-import { login, logout, me } from '../../api/auth'
+import {
+  getCaptcha,
+  login,
+  logout,
+  me,
+  passwordResetChallenge,
+  passwordResetConfirm,
+  type AuthCaptchaIssue,
+  type PasswordResetChallenge,
+  type PasswordResetResult,
+} from '../../api/auth'
 import { createSessionTokenStore, type AuthTokens } from '../../api/client'
 import { actorRoleText, maskedOrDash, verificationStatusText } from '../shared/format'
 import { describeActionFailure, describeLoadFailure } from '../shared/errors'
@@ -146,6 +342,8 @@ const user = ref<Awaited<ReturnType<typeof me>> | null>(null)
 const identifier = ref('')
 const credential = ref('')
 const deviceName = ref('')
+const captcha = ref<AuthCaptchaIssue | null>(null)
+const captchaCode = ref('')
 
 const store = createSessionTokenStore()
 
@@ -153,11 +351,22 @@ function hasSession(): boolean {
   return store.getAccessToken() !== null
 }
 
+/** 拉一张新验证码：签发即计时，失败清空旧图让占位可见。 */
+async function loadCaptcha(): Promise<void> {
+  captchaCode.value = ''
+  try {
+    captcha.value = await getCaptcha()
+  } catch {
+    captcha.value = null
+  }
+}
+
 async function refresh(): Promise<void> {
   errorText.value = ''
   if (!hasSession()) {
     user.value = null
     phase.value = 'anonymous'
+    void loadCaptcha()
     return
   }
   phase.value = 'loading'
@@ -170,6 +379,7 @@ async function refresh(): Promise<void> {
     user.value = null
     errorText.value = describeLoadFailure(cause)
     phase.value = 'anonymous'
+    void loadCaptcha()
     ElMessage.warning(errorText.value)
   }
 }
@@ -178,7 +388,11 @@ async function signIn(): Promise<void> {
   const id = identifier.value.trim()
   const secret = credential.value
   if (id === '' || secret === '') {
-    ElMessage.warning('手机号/账号与口令都不能为空')
+    ElMessage.warning(t('admin.v2.login.identifierCredentialRequired'))
+    return
+  }
+  if (captchaCode.value.trim() === '') {
+    ElMessage.warning(t('admin.v2.login.captchaRequired'))
     return
   }
   phase.value = 'submitting'
@@ -186,14 +400,19 @@ async function signIn(): Promise<void> {
     const tokens: AuthTokens = await login({
       identifier: id,
       credential: secret,
+      captchaId: captcha.value?.captchaId ?? '',
+      captchaCode: captcha.value === null ? '' : captchaCode.value.trim(),
       ...(deviceName.value.trim() === '' ? {} : { deviceName: deviceName.value.trim() }),
     })
     store.saveTokens(tokens)
     identifier.value = ''
     credential.value = ''
+    captchaCode.value = ''
     await refresh()
   } catch (cause) {
     phase.value = 'anonymous'
+    // 验证码一次性：无论失败原因是什么，旧码都已作废，重拉一张再试。
+    await loadCaptcha()
     ElMessage.error(describeActionFailure(cause))
     return
   }
@@ -216,6 +435,118 @@ async function signOut(): Promise<void> {
     user.value = null
     phase.value = 'anonymous'
     signingOut.value = false
+    void loadCaptcha()
+  }
+}
+
+// ── 忘记密码向导 ─────────────────────────────────────────────
+const forgotVisible = ref(false)
+const forgotStep = ref(0)
+const forgotBusy = ref(false)
+const forgotIdentifier = ref('')
+const forgotFullName = ref('')
+const forgotCaptcha = ref<AuthCaptchaIssue | null>(null)
+const forgotCaptchaCode = ref('')
+const forgotChallenge = ref<PasswordResetChallenge | null>(null)
+const forgotAnswers = ref<string[]>([])
+const forgotNewPassword = ref('')
+const forgotConfirmPassword = ref('')
+const forgotResult = ref<PasswordResetResult | null>(null)
+
+async function loadForgotCaptcha(): Promise<void> {
+  forgotCaptchaCode.value = ''
+  try {
+    forgotCaptcha.value = await getCaptcha()
+  } catch {
+    forgotCaptcha.value = null
+  }
+}
+
+function openForgotDialog(): void {
+  forgotVisible.value = true
+  forgotStep.value = 0
+  void loadForgotCaptcha()
+}
+
+function resetForgotDialog(): void {
+  forgotStep.value = 0
+  forgotBusy.value = false
+  forgotIdentifier.value = ''
+  forgotFullName.value = ''
+  forgotCaptcha.value = null
+  forgotCaptchaCode.value = ''
+  forgotChallenge.value = null
+  forgotAnswers.value = []
+  forgotNewPassword.value = ''
+  forgotConfirmPassword.value = ''
+  forgotResult.value = null
+}
+
+async function submitForgotIdentity(): Promise<void> {
+  if (forgotBusy.value) return
+  const id = forgotIdentifier.value.trim()
+  const name = forgotFullName.value.trim()
+  if (id === '' || name === '') {
+    ElMessage.warning(t('admin.v2.login.forgotIdentityRequired'))
+    return
+  }
+  if (forgotCaptchaCode.value.trim() === '' || forgotCaptcha.value === null) {
+    ElMessage.warning(t('admin.v2.login.captchaRequired'))
+    return
+  }
+  forgotBusy.value = true
+  try {
+    forgotChallenge.value = await passwordResetChallenge({
+      identifier: id,
+      fullName: name,
+      captchaId: forgotCaptcha.value.captchaId,
+      captchaCode: forgotCaptchaCode.value.trim(),
+    })
+    forgotAnswers.value = new Array(forgotChallenge.value.questions.length).fill('')
+    forgotStep.value = 1
+  } catch (cause) {
+    // 验证码已随本次尝试作废：重拉一张。
+    await loadForgotCaptcha()
+    ElMessage.error(describeActionFailure(cause))
+  } finally {
+    forgotBusy.value = false
+  }
+}
+
+async function submitForgotReset(): Promise<void> {
+  const challenge = forgotChallenge.value
+  if (challenge === null || forgotBusy.value) return
+  const answers = challenge.questions.map((question, index) => ({
+    questionKey: question.key,
+    answer: (forgotAnswers.value[index] ?? '').trim(),
+  }))
+  if (answers.some((answer) => answer.answer === '')) {
+    ElMessage.warning(t('admin.v2.login.forgotAnswersIncomplete'))
+    return
+  }
+  const next = forgotNewPassword.value
+  if (next.length < 8 || next.length > 72) {
+    ElMessage.warning(t('admin.v2.security.passwordLength'))
+    return
+  }
+  if (next !== forgotConfirmPassword.value) {
+    ElMessage.warning(t('admin.v2.login.forgotPasswordMismatch'))
+    return
+  }
+  forgotBusy.value = true
+  try {
+    forgotResult.value = await passwordResetConfirm({
+      challengeId: challenge.challengeId,
+      answers,
+      newPassword: next,
+    })
+    forgotNewPassword.value = ''
+    forgotConfirmPassword.value = ''
+    forgotStep.value = 2
+  } catch (cause) {
+    ElMessage.error(describeActionFailure(cause))
+  } finally {
+    forgotBusy.value = false
   }
 }
 
@@ -223,7 +554,13 @@ function enterConsole(): void {
   void router.push('/v2/overview')
 }
 
-defineExpose({ phase, signingOut, errorText, user, identifier, credential, deviceName, refresh, signIn, signOut, hasSession, enterConsole })
+defineExpose({
+  phase, signingOut, errorText, user, identifier, credential, deviceName,
+  captcha, captchaCode, loadCaptcha, refresh, signIn, signOut, hasSession, enterConsole,
+  forgotVisible, forgotStep, forgotIdentifier, forgotFullName, forgotCaptcha, forgotCaptchaCode,
+  forgotChallenge, forgotAnswers, forgotNewPassword, forgotResult,
+  openForgotDialog, submitForgotIdentity, submitForgotReset, loadForgotCaptcha,
+})
 
 onMounted(() => {
   void refresh()
@@ -314,5 +651,43 @@ onMounted(() => {
 
 .v2-login-page__submit {
   min-width: 160px;
+}
+
+.v2-login-page__captcha {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.v2-login-page__captcha-input {
+  flex: 1;
+}
+
+.v2-login-page__captcha-image {
+  width: 132px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid var(--feige-glass-border-subtle, rgba(0, 0, 0, 0.12));
+  border-radius: 6px;
+  background: #f3f5f9;
+  cursor: pointer;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.v2-login-page__captcha-image img {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.v2-login-page__captcha-loading {
+  color: var(--feige-text-secondary, #646a73);
+  font-size: 12px;
+}
+
+.v2-login-page__steps {
+  margin-bottom: 20px;
 }
 </style>

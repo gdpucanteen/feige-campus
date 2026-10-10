@@ -10,6 +10,25 @@ import { createGlobalConfig, createIconMock } from '@/test/mount-helper'
 vi.mock('@/v2/api/auth', () => ({
   me: vi.fn().mockResolvedValue({ nickname: 'admin' }),
   logout: vi.fn().mockResolvedValue(undefined),
+  // V72 RBAC / V69 校区切换器：Layout 挂载依赖的其余 auth 出口按"不调用"打桩
+  myPermissions: vi.fn().mockResolvedValue({ source: 'BUILTIN', keys: [] }),
+  switchSchool: vi.fn(),
+}))
+vi.mock('@/v2/api/admin', () => ({
+  // 校区列表只在切换器首次展开时拉取（lazy）；挂载测试桩为空集
+  listCampuses: vi.fn().mockResolvedValue({ items: [] }),
+}))
+vi.mock('@/v2/shared/permissions', () => ({
+  usePermissions: () => ({
+    keys: { value: new Set<string>() },
+    source: { value: null },
+    loaded: { value: false },
+    has: () => true,
+    reloadPermissions: () => Promise.resolve(),
+    resetPermissions: vi.fn(),
+  }),
+  reloadPermissions: () => Promise.resolve(),
+  resetPermissions: vi.fn(),
 }))
 vi.mock('@/v2/api/session', () => ({
   createSessionTokenStore: () => ({ clear: vi.fn(), saveTokens: vi.fn(), getAccessToken: vi.fn(() => null), getRefreshToken: vi.fn(() => null) }),

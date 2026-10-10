@@ -226,6 +226,31 @@ describe('跑腿工作台（V2）', () => {
     wrapper.unmount()
   })
 
+  it('详情抽屉渲染 V74 物品与路线事实（取送地点/物品类型/价值声明/要求送达）', async () => {
+    // V74 事实随 getAdminErrandOrder 的 mock 响应进入 detail（openDetail 只用 row.id）
+    const fixture = detail({
+      pickupPoint: '一号宿舍楼菜鸟驿站',
+      deliverToPoint: '图书馆二楼自习区',
+      itemType: 'CATERING',
+      itemDescription: '一杯热奶茶',
+      itemValueMinor: 2500,
+      serviceWindowEnd: '2026-09-19T04:00:00Z',
+    })
+    mockAdminApi.getAdminErrandOrder.mockResolvedValue(fixture)
+    const wrapper = await mountPage()
+    wrapper.vm.openDetail(row())
+    await flushPromises()
+    // el-drawer 传送门渲染挂 body：V74 字段经 detail 状态流入抽屉，按状态断言
+    const d = wrapper.vm.detail as Record<string, unknown> | undefined
+    expect(d?.pickupPoint).toBe('一号宿舍楼菜鸟驿站')
+    expect(d?.deliverToPoint).toBe('图书馆二楼自习区')
+    expect(d?.itemType).toBe('CATERING')
+    expect(d?.itemDescription).toBe('一杯热奶茶')
+    expect(d?.itemValueMinor).toBe(2500)
+    expect(d?.serviceWindowEnd).toBe('2026-09-19T04:00:00Z')
+    wrapper.unmount()
+  })
+
   it('详情读取失败进错误相位并带 traceId，可重试', async () => {
     mockAdminApi.getAdminErrandOrder.mockRejectedValueOnce(failure('INTERNAL_ERROR', '服务内部错误', 500))
     const wrapper = await mountPage()

@@ -78,7 +78,17 @@
         <section class="pe3__panel">
           <h3>{{ pe('panel.title') }}</h3>
           <p class="pe3__hint">{{ pe('panel.hint') }}</p>
-          <div v-for="group in panelGroups" :key="group.category" class="pe3__panel-group">
+          <el-input
+            v-model="paletteSearch"
+            class="pe3__palette-search"
+            data-test="palette-search"
+            placeholder="搜索组件（名称/类型）"
+            clearable
+          />
+          <p v-if="paletteSearch.trim() && filteredPanelGroups.length === 0" class="pe3__hint" data-test="palette-empty">
+            没有匹配的组件
+          </p>
+          <div v-for="group in filteredPanelGroups" :key="group.category" class="pe3__panel-group">
             <h4>{{ group.label }}</h4>
             <button
               v-for="item in group.items"
@@ -143,20 +153,40 @@
         </section>
         </aside>
 
-        <!-- 画布：同源 iframe 复用预览渲染器，点击节点回传选中 -->
+        <!-- 画布：同源 iframe 复用预览渲染器，点击节点回传选中；预览服务不可达时回退内置画布 -->
         <section class="pe3__canvas">
           <div class="pe3__canvas-head">
             <h3>{{ pe('canvas.title') }}</h3>
+            <span v-if="canvasMode === 'fallback'" class="pe3__canvas-badge" data-test="canvas-mode-badge">内置画布</span>
             <el-button data-test="reload-canvas" :title="pe('canvas.reloadTitle')" @click="reloadCanvas">{{ pe('canvas.reload') }}</el-button>
           </div>
           <p class="pe3__hint">{{ pe('canvas.hint') }}</p>
+          <div v-if="canvasMode === 'fallback' && !fallbackBannerDismissed" class="pe3__fb-banner" data-test="fallback-banner">
+            <span class="pe3__fb-banner-text">预览服务未连接，已切换内置画布（保存/发布不受影响）</span>
+            <el-button data-test="fallback-retry" @click="retryCanvasConnection">重试连接</el-button>
+            <button type="button" class="pe3__fb-banner-close" data-test="fallback-banner-dismiss" title="关闭提示" @click="fallbackBannerDismissed = true">✕</button>
+          </div>
           <iframe
-            v-if="page"
+            v-if="page && canvasMode === 'iframe'"
+            ref="canvasFrameRef"
             :key="canvasNonce"
             :src="canvasUrl"
             class="pe3__canvas-frame"
             data-test="canvas-frame"
             title="pe('canvas.aria')"
+          />
+          <FallbackCanvas
+            v-else-if="page"
+            class="pe3__canvas-frame"
+            :regions="fallbackRegions"
+            :selected-id="selectedNodeId"
+            :drag-payload="dragPayload"
+            @select="selectNode"
+            @duplicate="duplicate"
+            @remove="remove"
+            @node-dragstart="onFallbackNodeDragStart"
+            @node-dragend="onDragEnd"
+            @drop-at="onFallbackDropAt"
           />
         </section>
 
@@ -165,7 +195,17 @@
           <h3>{{ pe('props.title') }}</h3>
           <p v-if="!selectedNode" class="pe3__hint">{{ pe('props.empty') }}</p>
           <template v-else>
-            <p class="pe3__hint">{{ selectedNode.id }} · {{ selectedNode.componentType }} v{{ selectedNode.componentVersion }}</p>
+            <p class="pe3__hint pe3__breadcrumb" data-test="selected-breadcrumb">
+              <template v-for="(crumb, index) in selectedBreadcrumb" :key="crumb.id">
+                <span v-if="index > 0" class="pe3__breadcrumb-sep">›</span>
+                <a
+                  class="pe3__breadcrumb-item"
+                  :class="{ 'is-current': index === selectedBreadcrumb.length - 1 }"
+                  :data-test="`breadcrumb-${crumb.id}`"
+                  @click="selectBreadcrumb(crumb)"
+                >{{ crumb.label }}</a>
+              </template>
+            </p>
             <div v-for="field in propFields" :key="field.key" class="pe3__field">
               <label>
                 {{ field.key }}<em v-if="field.required">{{ pe('props.required') }}</em>
@@ -642,9 +682,11 @@ import { LOWCODE_PAGE_ROUTES, findPageRoute } from '../../../../../../packages/a
 import { resolveComponent } from '../../../../../../packages/api-contract/src/lowcode/component-registry'
 import { LOWCODE_ACTION_TYPES, resolveActionType } from '../../../../../../packages/api-contract/src/lowcode/action-registry'
 import { LOWCODE_DATA_SOURCES, findDataSource } from '../../../../../../packages/api-contract/src/lowcode/data-source-registry'
-import { componentPanelGroups, propFieldDescriptors, styleFieldKeys } from './panel'
+import { componentPanelGroups, propFieldDescriptors, searchPanelItems, styleFieldKeys } from './panel'
 import type { PropFieldDescriptor } from './panel'
 import { useLowcodeDocument } from './composables/useLowcodeDocument'
+import FallbackCanvas from './FallbackCanvas.vue'
+import { CANVAS_READY_TIMEOUT_MS, isCanvasLivenessMessage, PREVIEW_ROOT_SELECTOR } from './fallback-canvas'
 import { appendPageDraft, completeMediaUpload, createMedia, createPageDraft, getAdminMediaAuditUrl, getAdminMediaDownloadUrl, getPageDraft, getPageRevision, listAdminMedia, listPageRevisions, listPages, releasePage } from '../../api/admin'
 import { createLowcodePreviewChannel, isLowcodePreviewAbsoluteMoveMessage, isLowcodePreviewMoveMessage, isLowcodePreviewResizeMessage, isLowcodePreviewTapMessage } from '../../../../../../packages/api-contract/src/lowcode/preview-channel-v3'
 import { createLowcodePreviewPublisher } from './preview-sync'
@@ -685,11 +727,15 @@ function templateStats(tpl: { schema: { regions?: ReadonlyArray<{ nodes?: readon
 const pageRoutes = LOWCODE_PAGE_ROUTES
 const panelGroups = componentPanelGroups()
 
+// ---------- 组件面板搜索：过滤逻辑收编到 panel.ts 纯函数 searchPanelItems（类目标签一并匹配，含单测） ----------
+const paletteSearch = ref('')
+const filteredPanelGroups = computed(() => searchPanelItems(panelGroups, paletteSearch.value))
+
 const editor = useLowcodeDocument()
 const {
   page, dirty, selectedRegionId, selectedNodeId, selectedNode,
   nodeSummaries, validationReport: report, byteSize, canUndo, canRedo,
-  undo, redo, moveNodeTo, markSaved, updateNodeStyle,
+  undo, redo, moveNodeTo, markSaved, updateNodeStyle, pasteNode,
   pageActions, bindNodeEvent, unbindNodeEvent, upsertAction, removeAction,
   pageDataBindings, upsertDataBinding, removeDataBinding,
 } = editor
@@ -718,22 +764,102 @@ const previewPublisher = createLowcodePreviewPublisher({
 const canvasNonce = ref(0)
 const canvasUrl = computed(() => `/editor-preview-v3?sourceId=${encodeURIComponent(previewSourceId)}&embed=1`)
 
-function reloadCanvas(): void {
+// ---------- 画布存活探测：预览服务未启动时 iframe 空白、编辑器不可用，必须显式回退 ----------
+// 判定：iframe 挂载后 CANVAS_READY_TIMEOUT_MS 内收到画布回传消息（tap/move/resize/absolute-move）
+// 或 DOM 探针命中预览宿主根节点 → 存活；否则切换内置画布（结构渲染 + 点选/拖放，保存发布不受影响）。
+const canvasFrameRef = ref<HTMLIFrameElement | null>(null)
+const canvasAlive = ref(false)
+const canvasMode = ref<'iframe' | 'fallback'>('iframe')
+const fallbackBannerDismissed = ref(false)
+let canvasProbeTimer: ReturnType<typeof setTimeout> | undefined
+
+/** DOM 探针：同源 iframe 内是否真的渲染出预览宿主（错误页/空白页判定）。 */
+function previewFrameReachable(): boolean {
+  try {
+    const doc = canvasFrameRef.value?.contentDocument
+    return !!doc && doc.querySelector(PREVIEW_ROOT_SELECTOR) !== null
+  } catch {
+    // 跨源等异常一律视为不可达：回退是安全方向
+    return false
+  }
+}
+
+function armCanvasProbe(): void {
+  if (canvasProbeTimer) clearTimeout(canvasProbeTimer)
+  canvasAlive.value = false
+  canvasProbeTimer = setTimeout(() => {
+    canvasProbeTimer = undefined
+    if (canvasAlive.value || previewFrameReachable()) return
+    canvasMode.value = 'fallback'
+    fallbackBannerDismissed.value = false
+  }, CANVAS_READY_TIMEOUT_MS)
+}
+
+/** 画布回传消息 = 预览服务存活；回退态收到即自动回切 iframe 并补发文档/选中。 */
+function markCanvasAlive(): void {
+  canvasAlive.value = true
+  if (canvasProbeTimer) {
+    clearTimeout(canvasProbeTimer)
+    canvasProbeTimer = undefined
+  }
+  if (canvasMode.value !== 'fallback') return
+  canvasMode.value = 'iframe'
   canvasNonce.value += 1
-  // iframe 重新挂载后通道要重新加入，延迟补发当前选中（命中失败也无害）
+  window.setTimeout(postPreviewState, 250)
+  window.setTimeout(() => previewPublisher.publishSelection(selectedNodeId.value), 400)
+}
+
+function reloadCanvas(): void {
+  canvasMode.value = 'iframe'
+  fallbackBannerDismissed.value = false
+  canvasNonce.value += 1
+  // iframe 重新挂载后通道要重新加入：补发文档与当前选中（延迟双发，命中失败也无害）
+  window.setTimeout(postPreviewState, 250)
+  window.setTimeout(postPreviewState, 900)
   window.setTimeout(() => previewPublisher.publishSelection(selectedNodeId.value), 300)
-  window.setTimeout(() => previewPublisher.publishSelection(selectedNodeId.value), 900)
+}
+
+/** 顶栏"重试连接"：回切 iframe 并重挂（探测随后重新武装）。 */
+function retryCanvasConnection(): void {
+  reloadCanvas()
+}
+
+// 文档变化时内置画布的数据源（区域树直读文档；visibleWhen 属运行时语义，编辑态全量可见）
+const fallbackRegions = computed(() => (page.value?.regions ?? []).map((region) => ({
+  id: region.id,
+  layoutType: String(region.layout?.type ?? 'stack'),
+  nodes: region.nodes,
+})))
+
+// 内置画布的拖拽负载与页面树/调色板共用 dragPayload：画布内只解析落点，执行仍在文档核心
+function onFallbackNodeDragStart(nodeId: string): void {
+  dragPayload.value = { kind: 'move', value: nodeId }
+}
+
+function onFallbackDropAt(target: { parentId: string; beforeNodeId: string | null }): void {
+  const payload = dragPayload.value
+  dragPayload.value = null
+  dropHint.value = null
+  if (!payload) return
+  if (payload.kind === 'insert') {
+    const result = editor.addNode(payload.value, null, target.beforeNodeId, target.parentId)
+    if (!result.ok) ElMessage.warning(result.message)
+    return
+  }
+  if (!moveNodeTo(payload.value, target.parentId, target.beforeNodeId)) ElMessage.warning(pe('messages.nodeMoved'))
 }
 
 function acceptCanvasTap(data: unknown): void {
   if (isLowcodePreviewTapMessage(data)) {
     if (data.sourceId !== previewSourceId) return
+    markCanvasAlive()
     selectNode(data.regionId, data.nodeId)
     return
   }
   // 画布可视化拖排：shell-drop 组装的 move 消息 → 文档核心移动（等价位置/子树守卫在核心内）
   if (isLowcodePreviewMoveMessage(data)) {
     if (data.sourceId !== previewSourceId) return
+    markCanvasAlive()
     const result = moveNodeTo(data.nodeId, data.targetParentId, data.beforeNodeId)
     if (!result) ElMessage.warning(pe('messages.nodeMoved'))
     return
@@ -741,15 +867,19 @@ function acceptCanvasTap(data: unknown): void {
   // 画布可视化缩放：手柄松手组装的 resize 消息 → style.width/height 落库（px 字符串已过消息守卫）
   if (isLowcodePreviewResizeMessage(data)) {
     if (data.sourceId !== previewSourceId) return
+    markCanvasAlive()
     if (data.width) updateNodeStyle(data.nodeId, 'width', data.width)
     if (data.height) updateNodeStyle(data.nodeId, 'height', data.height)
   }
   // 3.2 自由坐标：absolute 容器内拖拽 → style.left/top 落库（px 字符串已过消息守卫；树序不受影响）
   if (isLowcodePreviewAbsoluteMoveMessage(data)) {
     if (data.sourceId !== previewSourceId) return
+    markCanvasAlive()
     if (data.left) updateNodeStyle(data.nodeId, 'left', data.left)
     if (data.top) updateNodeStyle(data.nodeId, 'top', data.top)
   }
+  // 非本会话来源但确为画布回传形态：同样证明预览服务在跑（存活判定与会话校验解耦）
+  if (!canvasAlive.value && isCanvasLivenessMessage(data)) markCanvasAlive()
 }
 
 function onChannelMessage(event: { data: unknown }): void {
@@ -764,6 +894,11 @@ function onEditorWindowMessage(event: MessageEvent<unknown>): void {
 
 watch(selectedNodeId, (nodeId) => {
   previewPublisher.publishSelection(nodeId)
+})
+
+// iframe（重）挂载即武装存活探测：文档就绪/重试连接/画布回切都会经 canvasNonce 触发
+watch([page, canvasNonce], () => {
+  if (page.value && canvasMode.value === 'iframe') armCanvasProbe()
 })
 
 // ---------- 打开已有页面：草稿清单 + 未保存确认 ----------
@@ -835,6 +970,13 @@ function onKeyDown(event: KeyboardEvent): void {
     if (typing) return
     event.preventDefault()
     if (selectedNodeId.value) duplicate(selectedNodeId.value)
+    return
+  }
+  // Ctrl/Cmd+V：内部剪贴板粘贴（追加到选中区域末尾）；空剪贴板静默忽略（与主流编辑器一致）
+  if (mod && event.key.toLowerCase() === 'v') {
+    if (typing) return
+    event.preventDefault()
+    void pasteNode(null, null, selectedRegionId.value)
     return
   }
   if ((event.key === 'Delete' || event.key === 'Backspace') && !typing && selectedNodeId.value) {
@@ -924,6 +1066,40 @@ const treeRows = computed<TreeRow[]>(() => {
   }
   return rows
 })
+
+/**
+ * 选中节点的祖先链（区域 → 各层容器 → 自身）：嵌套容器（3.1）场景的层级定位面包屑。
+ * 深层节点在画布/属性面板里看不到"自己在哪"，链上每一环可点即跳（P1 层级导航）。
+ */
+const selectedBreadcrumb = computed<Array<{ id: string; label: string; kind: 'region' | 'node' }>>(() => {
+  const target = selectedNodeId.value
+  if (!target) return []
+  let found: Array<{ id: string; label: string; kind: 'region' | 'node' }> | null = null
+  const walk = (
+    nodes: Array<{ id: string; componentType: string; isContainer: boolean; nodes: never[] }>,
+    trail: Array<{ id: string; label: string; kind: 'region' | 'node' }>,
+  ): void => {
+    for (const node of nodes) {
+      if (found) return
+      const next = [...trail, { id: node.id, label: `${node.componentType} · ${node.id}`, kind: 'node' as const }]
+      if (node.id === target) {
+        found = next
+        return
+      }
+      if (node.isContainer) walk(node.nodes as never[], next)
+    }
+  }
+  for (const region of nodeSummaries.value) {
+    if (found) break
+    walk(region.nodes as never[], [{ id: region.id, label: `区域 · ${region.id}`, kind: 'region' }])
+  }
+  return found ?? []
+})
+
+function selectBreadcrumb(crumb: { id: string; kind: 'region' | 'node' }): void {
+  if (crumb.kind === 'region') selectRegion(crumb.id)
+  else selectNode(selectedRegionId.value ?? '', crumb.id)
+}
 
 // ---------- 拖拽：树节点移动（move）+ 组件面板拖入插入（insert，落点即插入位置） ----------
 const dragPayload = ref<{ kind: 'move' | 'insert'; value: string } | null>(null)
@@ -2053,6 +2229,7 @@ onBeforeUnmount(() => {
   }
   previewWindow.value = null
   previewChannel?.close()
+  if (canvasProbeTimer) clearTimeout(canvasProbeTimer)
 })
 </script>
 
@@ -2079,6 +2256,10 @@ onBeforeUnmount(() => {
   --el-border-color-light: #e4e7ed;
 }
 .pe3__hint { color: #909399; font-size: 12px; margin: 4px 0; }
+.pe3__breadcrumb-sep { color: #909399; margin: 0 4px; }
+.pe3__breadcrumb-item { cursor: pointer; color: #4f46e5; }
+.pe3__breadcrumb-item:hover { text-decoration: underline; }
+.pe3__breadcrumb-item.is-current { color: #909399; cursor: default; font-weight: 600; }
 .pe3__picker-head { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; }
 .pe3__picker-badge { width: 48px; height: 48px; border-radius: 14px; background: linear-gradient(135deg, #4f46e5 0%, #6366f1 100%); color: #fff; display: flex; align-items: center; justify-content: center; box-shadow: 0 6px 16px rgba(79, 70, 229, 0.30); flex-shrink: 0; }
 .pe3__picker-head-text h2 { margin: 0 0 4px; font-size: 20px; font-weight: 700; letter-spacing: -0.3px; }
@@ -2113,6 +2294,35 @@ onBeforeUnmount(() => {
 .pe3__canvas-head h3 { margin: 0; }
 /* 手机画布：375pt 逻辑宽度的机身壳，让运营所见即小程序端观感 */
 .pe3__canvas-frame { width: 375px; max-width: 100%; height: min(72vh, 812px); border: 10px solid #1f2329; border-radius: 36px; background: #f5f6fa; box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16); box-sizing: content-box; }
+/* 画布模式徽标 + 回退横幅：预览服务未连接的显式降级提示（保存/发布不受影响） */
+.pe3__canvas-badge { padding: 1px 8px; border: 1px solid #e6a23c; border-radius: 3px; color: #e6a23c; font-size: 11px; font-weight: 600; white-space: nowrap; }
+.pe3__fb-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; border: 1px solid #f3d19e; border-radius: 6px; background: #fdf6ec; font-size: 12px; }
+.pe3__fb-banner-text { flex: 1; min-width: 0; color: #b88230; }
+.pe3__fb-banner-close { flex: none; width: 22px; height: 22px; border: none; border-radius: 4px; background: transparent; color: #b88230; cursor: pointer; font-size: 12px; }
+.pe3__fb-banner-close:hover { background: rgba(184, 130, 48, 0.12); }
+/* 内置回退画布：结构 chip + 主文案/图片占位 + 子树缩进；点选高亮与页面树同视觉 */
+.pe3__fb { display: flex; flex-direction: column; gap: 10px; width: 355px; max-width: 100%; height: min(72vh, 792px); padding: 10px; overflow: auto; background: #f5f6fa; border-radius: 26px; box-sizing: border-box; }
+.pe3__fb-region { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px dashed #c0c8d8; border-radius: 8px; background: #fff; }
+.pe3__fb-region-label { color: #909399; font-size: 11px; font-weight: 600; }
+.pe3__fb-empty { margin: 0; color: #909399; font-size: 12px; }
+.pe3__fb-node { position: relative; display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; border: 1px solid #ebeef5; border-radius: 6px; background: #fff; cursor: pointer; }
+.pe3__fb-node:hover { border-color: #1677ff; }
+.pe3__fb-node.is-selected { outline: 2px solid #1677ff; outline-offset: 1px; }
+.pe3__fb-node.is-drop-before { box-shadow: inset 0 2px 0 #1677ff; }
+.pe3__fb-node.is-drop-into { outline: 2px dashed #1677ff; outline-offset: -2px; }
+.pe3__fb-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.pe3__fb-chip { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 10px; background: #eef2ff; color: #4f46e5; font-size: 11px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pe3__fb-actions { display: flex; gap: 2px; opacity: 0; transition: opacity 0.12s ease; }
+.pe3__fb-node:hover .pe3__fb-actions, .pe3__fb-node.is-selected .pe3__fb-actions { opacity: 1; }
+.pe3__fb-actions button { width: 22px; height: 22px; padding: 0; border: 1px solid #dcdfe6; border-radius: 4px; background: #fff; color: #606266; cursor: pointer; font-size: 12px; line-height: 1; }
+.pe3__fb-actions button:hover { border-color: #1677ff; color: #1677ff; }
+.pe3__fb-text { font-size: 13px; color: #303133; word-break: break-word; }
+.pe3__fb-img { display: flex; align-items: center; justify-content: center; min-height: 56px; border: 1px dashed #c0c8d8; border-radius: 6px; color: #909399; font-size: 12px; }
+.pe3__fb-children { display: flex; flex-direction: column; gap: 6px; margin-left: 12px; padding-left: 8px; border-left: 2px solid #eef2ff; }
+/* 组件面板搜索 */
+.pe3__palette-search { margin: 6px 0 2px; }
+/* 拖拽负载视觉：内置画布节点可拖动 */
+.pe3__fb-node[draggable='true'] { cursor: grab; }
 .pe3__restore { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; padding: 10px 12px; border: 1px solid #f3d19e; border-radius: 6px; background: #fdf6ec; font-size: 13px; }
 .pe3__region-row, .pe3__node-row { display: flex; justify-content: space-between; gap: 8px; padding: 4px 8px; border-radius: 4px; cursor: pointer; font-size: 13px; }
 .pe3__region-row { background: #f5f7fa; margin-top: 6px; font-weight: 600; }

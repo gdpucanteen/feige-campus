@@ -6,6 +6,7 @@ import {
   componentPanelGroups,
   defaultPropsFor,
   propFieldDescriptors,
+  searchPanelItems,
   styleFieldKeys,
 } from './panel'
 import { LOWCODE_COMPONENTS, resolveComponent } from '../../../../../../packages/api-contract/src/lowcode/component-registry'
@@ -30,6 +31,36 @@ describe('componentPanelGroups', () => {
     const groups = componentPanelGroups(['mini-program'])
     const total = groups.reduce((sum, g) => sum + g.items.length, 0)
     expect(total).toBe(LOWCODE_COMPONENTS.filter((m) => m.supportedTargets.includes('mini-program')).length)
+  })
+})
+
+describe('searchPanelItems（P0 组件检索）', () => {
+  const groups = componentPanelGroups()
+
+  it('空关键词原样返回全量分组', () => {
+    expect(searchPanelItems(groups, '')).toEqual(groups)
+    expect(searchPanelItems(groups, '   ')).toEqual(groups)
+  })
+
+  it('按显示名中文匹配（如"轮播"命中 swiper-banner）', () => {
+    const hit = searchPanelItems(groups, '轮播')
+    expect(hit).toHaveLength(1)
+    expect(hit[0]!.items.map((i) => i.componentType)).toContain('swiper-banner')
+  })
+
+  it('按类型 key 英文大小写不敏感匹配（如 DATA 命中 data-list）', () => {
+    const flattened = searchPanelItems(groups, 'data-list').flatMap((g) => g.items)
+    expect(flattened.map((i) => i.componentType)).toContain('data-list')
+  })
+
+  it('按类目中文标签匹配整组（如"布局"命中 layout 全组）', () => {
+    const hit = searchPanelItems(groups, '布局')
+    expect(hit).toHaveLength(1)
+    expect(hit[0]!.category).toBe('layout')
+  })
+
+  it('无命中返回空数组（不保留空分组）', () => {
+    expect(searchPanelItems(groups, '不存在的组件')).toEqual([])
   })
 })
 

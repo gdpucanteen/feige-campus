@@ -9,6 +9,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { defineComponent } from 'vue'
 import { createGlobalConfig } from '@/test/mount-helper'
 import { V2ApiError } from '../../api/client'
 import type { components } from '../../../../../packages/api-contract/generated/typescript/schema'
@@ -26,6 +27,10 @@ const mockAdminApi = {
   getAdminContent: vi.fn(),
 }
 vi.mock('../../api/admin', () => mockAdminApi)
+
+// 被举报帖作者联动（V69）：目标预览里的作者跳 /v2/users?userId=… 的用户档案深链
+const mockRouterPush = vi.fn()
+vi.mock('vue-router', () => ({ useRouter: () => ({ push: mockRouterPush }) }))
 
 const mockElMessage = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }
 vi.mock('element-plus', () => ({ ElMessage: mockElMessage }))
@@ -49,7 +54,15 @@ function report(overrides: Partial<ReportRow> = {}): ReportRow {
 
 async function mountPage() {
   const mod = await import('./index.vue')
-  const wrapper = mount(mod.default, createGlobalConfig())
+  const wrapper = mount(mod.default, createGlobalConfig({
+    stubs: {
+      // 被举报帖作者联动链接（V69）：测试只关心跳转参数，链接本体渲染成原生 a
+      ElLink: defineComponent({
+        inheritAttrs: false,
+        template: '<a v-bind="$attrs"><slot /></a>',
+      }),
+    },
+  }))
   await flushPromises()
   return wrapper
 }
@@ -69,6 +82,7 @@ type PageVm = {
   targetContent: { title?: string | null } | null
   openTarget: (row: ReportRow) => Promise<void>
   openContent: (contentId: string) => Promise<void>
+  goTargetAuthor: (detail: unknown) => void
 }
 
 beforeEach(() => {
@@ -178,6 +192,31 @@ describe('v2 举报裁决工作台', () => {
     await vm.confirm()
     await flushPromises()
     expect(mockElMessage.error).toHaveBeenCalledWith(expect.stringContaining('并发方已先行裁决'))
+    wrapper.unmount()
+  })
+
+  it('被举报帖作者联动（V69）：详情快照带 authorId 时跳用户档案；脱敏快照（无 authorId）不跳', async () => {
+    mockAdminApi.getAdminContent.mockResolvedValue({
+      id: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0004', kind: 'POST', moderationState: 'PUBLISHED',
+      title: '被举报帖', body: '被举报正文', media: [], createdAt: '2026-09-30T01:00:00Z',
+      author: { authorId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0009', handle: 'author-1', masked: false },
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PageVm
+    await vm.openTarget({ ...report(), targetType: 'CONTENT', targetId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0004' })
+    await flushPromises()
+    expect(vm.targetContent?.title).toBe('被举报帖')
+
+    vm.goTargetAuthor(vm.targetContent)
+    expect(mockRouterPush).toHaveBeenCalledWith({
+      path: '/v2/users',
+      query: { userId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0009' },
+    })
+
+    // AdminReport 行本身不带作者；详情脱敏时 authorId 缺席 → 没有事实就不跳
+    mockRouterPush.mockClear()
+    vm.goTargetAuthor({ author: { handle: 'someone', masked: true } })
+    expect(mockRouterPush).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 })

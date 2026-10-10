@@ -91,6 +91,7 @@ vi.mock('vue-i18n', () => ({
   }),
 }))
 import { instantiateTemplate } from '../../../../../../packages/api-contract/src/lowcode/templates'
+import { CANVAS_READY_TIMEOUT_MS } from './fallback-canvas'
 
 const mocks = vi.hoisted(() => ({
   createPageDraft: vi.fn(),
@@ -1052,6 +1053,20 @@ describe('PageEditorV3', () => {
     const errorTexts = wrapper.findAll('.pe3__issue--error').map((issue) => issue.text())
     expect(errorTexts.length).toBeGreaterThan(0)
     expect(errorTexts.every((text) => text.includes('COMPONENT_PROPS_INVALID'))).toBe(true)
+
+    // 层级面包屑（P1）：选中容器内子节点后，属性面板出现祖先链（区域 › 容器 › 子节点），
+    // 点击容器环即跳选容器（嵌套场景的层级定位）
+    const badgeRow = wrapper.findAll('.pe3__node-row').find((row) => row.attributes('data-node-id') === 'badge')!
+    await badgeRow.trigger('click')
+    await flushPromises()
+    const breadcrumb = wrapper.find('[data-test="selected-breadcrumb"]')
+    expect(breadcrumb.exists()).toBe(true)
+    expect(breadcrumb.text()).toContain('区域 · header-region')
+    expect(breadcrumb.text()).toContain('container · container')
+    expect(breadcrumb.text()).toContain('badge · badge')
+    await wrapper.find('[data-test="breadcrumb-container"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.vm.selectedNodeId).toBe('container')
     wrapper.unmount()
   })
 
@@ -1195,5 +1210,139 @@ describe('PageEditorV3', () => {
     })
     expect(mockElMessage.success).toHaveBeenCalledWith(expect.stringContaining('发布已受理'))
     wrapper.unmount()
+  })
+
+  it('组件面板搜索：按名称/类型过滤（大小写不敏感），清空恢复全量', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    const search = wrapper.find('[data-test="palette-search"]')
+    const visibleItems = () => wrapper.findAll('.pe3__component-item').map((item) => item.attributes('data-component'))
+
+    // 展示名命中：分组保留，仅剩命中的网格
+    await search.setValue('网格')
+    expect(wrapper.findAll('.pe3__panel-group')).toHaveLength(1)
+    expect(visibleItems()).toEqual(['grid'])
+
+    // 类型命中不区分大小写
+    await search.setValue('DATA-LIST')
+    expect(visibleItems()).toEqual(['data-list'])
+
+    // 无命中给出空态提示
+    await search.setValue('不存在的东西')
+    expect(visibleItems()).toEqual([])
+    expect(wrapper.find('[data-test="palette-empty"]').exists()).toBe(true)
+
+    // 清空恢复全量 30 项
+    await search.setValue('')
+    expect(wrapper.find('[data-test="palette-empty"]').exists()).toBe(false)
+    expect(visibleItems()).toHaveLength(30)
+    wrapper.unmount()
+  })
+
+  it('组件面板搜索后的插入动线保持可用', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await wrapper.find('[data-test="palette-search"]').setValue('标签')
+    await wrapper.find('[data-component="badge"]').trigger('click')
+    expect(wrapper.find('[data-node-id="badge"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('预览服务未连接：超时无回传消息自动切换内置画布，点选/复制走原有编辑链路', async () => {
+    vi.useFakeTimers()
+    try {
+      const wrapper = await mountEditor()
+      await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+      expect(wrapper.find('[data-test="canvas-frame"]').exists()).toBe(true)
+
+      await vi.advanceTimersByTimeAsync(CANVAS_READY_TIMEOUT_MS + 100)
+      expect(wrapper.find('[data-test="canvas-frame"]').exists()).toBe(false)
+      expect(wrapper.find('[data-test="fallback-canvas"]').exists()).toBe(true)
+      expect(wrapper.find('[data-test="canvas-mode-badge"]').exists()).toBe(true)
+      expect(wrapper.find('[data-test="fallback-banner"]').text()).toContain('预览服务未连接')
+
+      // 点选内置画布节点 → 右侧属性面板跟随（"属性没办法选中"的根因回归钉）
+      await wrapper.find('[data-test="fallback-canvas"] [data-node-id="home-banner"]').trigger('click')
+      expect(wrapper.find('.pe3__props').text()).toContain('home-banner')
+
+      // 快捷复制/删除与文档核心同一写路径
+      await wrapper.find('[data-test="fb-duplicate-home-banner"]').trigger('click')
+      expect(wrapper.find('[data-node-id="home-banner-copy"]').exists()).toBe(true)
+      await wrapper.find('[data-test="fb-remove-home-banner-copy"]').trigger('click')
+      expect(wrapper.find('[data-node-id="home-banner-copy"]').exists()).toBe(false)
+
+      // 横幅可关闭；关闭只是隐藏提示，不改变回退态
+      await wrapper.find('[data-test="fallback-banner-dismiss"]').trigger('click')
+      expect(wrapper.find('[data-test="fallback-banner"]').exists()).toBe(false)
+      expect(wrapper.find('[data-test="fallback-canvas"]').exists()).toBe(true)
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('预览服务已连接：窗口期内收到画布回传消息则保持 iframe', async () => {
+    vi.useFakeTimers()
+    try {
+      const wrapper = await mountEditor()
+      await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+      const src = wrapper.find('[data-test="canvas-frame"]').attributes('src') ?? ''
+      const sourceId = new URL(src, window.location.origin).searchParams.get('sourceId') ?? ''
+      window.dispatchEvent(new MessageEvent('message', {
+        data: { type: 'lowcode-v3-tap', sourceId, nodeId: 'home-banner', regionId: 'banner-region' },
+      }))
+      await vi.advanceTimersByTimeAsync(CANVAS_READY_TIMEOUT_MS + 100)
+
+      expect(wrapper.find('[data-test="canvas-frame"]').exists()).toBe(true)
+      expect(wrapper.find('[data-test="fallback-canvas"]').exists()).toBe(false)
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('重试连接：回切 iframe 并重新武装探测（预览仍不可达则再次回退并重出横幅）', async () => {
+    vi.useFakeTimers()
+    try {
+      const wrapper = await mountEditor()
+      await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+      await vi.advanceTimersByTimeAsync(CANVAS_READY_TIMEOUT_MS + 100)
+      expect(wrapper.find('[data-test="fallback-canvas"]').exists()).toBe(true)
+
+      await wrapper.find('[data-test="fallback-retry"]').trigger('click')
+      expect(wrapper.find('[data-test="canvas-frame"]').exists()).toBe(true)
+      expect(wrapper.find('[data-test="fallback-banner"]').exists()).toBe(false)
+
+      await vi.advanceTimersByTimeAsync(CANVAS_READY_TIMEOUT_MS + 100)
+      expect(wrapper.find('[data-test="fallback-canvas"]').exists()).toBe(true)
+      expect(wrapper.find('[data-test="fallback-banner"]').exists()).toBe(true)
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('内置画布拖入：调色板拖拽负载经 drop-at 插入到落点容器', async () => {
+    vi.useFakeTimers()
+    try {
+      const wrapper = await mountEditor()
+      await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+
+      // 先插入一个容器（supportsChildren → 画布内按容器渲染）并切到回退画布
+      await wrapper.find('[data-component="container"]').trigger('click')
+      await vi.advanceTimersByTimeAsync(CANVAS_READY_TIMEOUT_MS + 100)
+      expect(wrapper.find('[data-test="fallback-canvas"]').exists()).toBe(true)
+
+      // 调色板 badge 拖到容器节点下半部 = 追加进容器（jsdom 零尺寸矩形，clientY=10 命中下半）
+      await wrapper.find('[data-component="badge"]').trigger('dragstart')
+      await wrapper.find('[data-test="fallback-canvas"] [data-node-id="container"]').trigger('dragover', { clientY: 10 })
+      await wrapper.find('[data-test="fallback-canvas"] [data-node-id="container"]').trigger('drop', { clientY: 10 })
+      await flushPromises()
+
+      expect(wrapper.find('[data-children-for="container"] [data-node-id="badge"]').exists()).toBe(true)
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

@@ -9,18 +9,30 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { defineComponent } from 'vue'
 import { createGlobalConfig } from '@/test/mount-helper'
 import { V2ApiError } from '../../api/client'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
 
 type Schemas = components['schemas']
 type UserRow = Schemas['AdminUserRecord']
+type ContentRow = Schemas['AdminContentRecord']
 
 const mockAdminApi = {
   listAdminUsers: vi.fn(),
   actOnUser: vi.fn(),
+  listAdminContents: vi.fn(),
+  getAdminContent: vi.fn(),
 }
 vi.mock('../../api/admin', () => mockAdminApi)
+
+// 档案抽屉（V69）：/v2/users?userId=… 深链进来开抽屉；抽屉内「去审核」跳 /v2/contents
+const mockRouterPush = vi.fn()
+const mockRoute = { query: {} as Record<string, unknown> }
+vi.mock('vue-router', () => ({
+  useRouter: () => ({ push: mockRouterPush }),
+  useRoute: () => mockRoute,
+}))
 
 /** 页面拉 /auth/me 只为认出"本人那一行"（服务端拒绝对自己封禁/解封）；不 mock 就是在测试里真发一次请求。 */
 const mockAuthApi = { me: vi.fn() }
@@ -71,7 +83,16 @@ function failure(code: string, message: string): V2ApiError {
 
 async function mountPage() {
   const mod = await import('./index.vue')
-  const wrapper = mount(mod.default, createGlobalConfig())
+  const wrapper = mount(mod.default, createGlobalConfig({
+    stubs: {
+      // 档案抽屉按 modelValue 条件渲染：关着时不往 DOM 里漏按钮，既有按住/放开断言才不被污染
+      ElDrawer: defineComponent({
+        props: { modelValue: Boolean, title: String, size: String },
+        emits: ['update:modelValue'],
+        template: '<aside v-if="modelValue" class="el-drawer-stub"><slot /></aside>',
+      }),
+    },
+  }))
   await flushPromises()
   return wrapper
 }
@@ -80,8 +101,23 @@ beforeEach(() => {
   // resetAllMocks 而不是 clearAllMocks：一次性的 mockResolvedValueOnce 队列会跨用例泄漏，
   // 上一个用例没消费完的队列会把下一个用例的失败注入变成成功。
   vi.resetAllMocks()
+  mockRoute.query = {}
   mockAdminApi.listAdminUsers.mockResolvedValue(pageBody([row()]))
   mockAdminApi.actOnUser.mockResolvedValue(receipt())
+  mockAdminApi.listAdminContents.mockResolvedValue({
+    items: [] as ContentRow[],
+    nextCursor: null,
+    hasMore: false,
+  })
+  mockAdminApi.getAdminContent.mockResolvedValue({
+    id: '0197cccc-7bbb-7ccc-8ddd-eeeeffff0003',
+    kind: 'POST',
+    moderationState: 'UNDER_REVIEW',
+    title: '帖子全文标题',
+    body: '帖子全文正文',
+    media: [],
+    createdAt: '2026-09-18T02:30:00Z',
+  })
   // 缺省让"当前登录者"是另一个账号，免得既有用例被 self 闸门按住
   mockAuthApi.me.mockResolvedValue({ userId: ADMIN_ID })
 })
@@ -293,6 +329,80 @@ describe('用户管理页（V2）', () => {
     const wrapper = await mountPage()
     expect(wrapper.vm.canIssueRoles).toBe(false)
     expectHeldBack(wrapper, '授予版主')
+    wrapper.unmount()
+  })
+
+  // ---------- 用户档案抽屉（V69）：内容审核台作者深链的落点 ----------
+
+  it('无深链时档案抽屉不打开（既有列表行为不变）', async () => {
+    const wrapper = await mountPage()
+    expect(wrapper.vm.detailVisible).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('深链 /v2/users?userId=…：开档案抽屉，档案取当前页行，帖子按契约 authorId 直查服务端', async () => {
+    mockRoute.query = { userId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001' }
+    mockAdminApi.listAdminContents.mockResolvedValue({
+      items: [{
+        contentId: '0197cccc-7bbb-7ccc-8ddd-eeeeffff0003',
+        tenantId: '101',
+        kind: 'POST',
+        state: 'UNDER_REVIEW',
+        title: '深链作者的帖子',
+        submittedAt: '2026-09-18T02:30:00Z',
+        pinned: false,
+        collapsed: false,
+        machineDecision: 'RISKY',
+      }] as unknown as ContentRow[],
+      nextCursor: null,
+      hasMore: false,
+    })
+    const wrapper = await mountPage()
+    expect(wrapper.vm.detailVisible).toBe(true)
+    expect(wrapper.vm.detailUserId).toBe('0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001')
+    // 档案事实来自当前页行（昵称是行里的"小明"，不是编出来的）
+    expect(wrapper.vm.detailUser?.nickname).toBe('小明')
+    expect(mockAdminApi.listAdminContents).toHaveBeenCalledWith({
+      authorId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001',
+      limit: 20,
+    })
+    expect(wrapper.vm.authorPosts).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('深链用户不在当前页：抽屉仍打开并亮出该 ID 与搜索提示；帖子检索照发（服务端直查不依赖本地行）', async () => {
+    mockRoute.query = { userId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0999' }
+    const wrapper = await mountPage()
+    expect(wrapper.vm.detailVisible).toBe(true)
+    expect(wrapper.vm.detailUser).toBeNull()
+    expect(mockAdminApi.listAdminContents).toHaveBeenCalledWith({
+      authorId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0999',
+      limit: 20,
+    })
+    expect(wrapper.text()).toContain('0197aaaa-7bbb-7ccc-8ddd-eeeeffff0999')
+    wrapper.unmount()
+  })
+
+  it('深链 userId 形状非法：开抽屉但不发帖子查询（契约注明非法 UUIDv7 服务端 400）', async () => {
+    mockRoute.query = { userId: 'not-a-uuid' }
+    const wrapper = await mountPage()
+    expect(wrapper.vm.detailVisible).toBe(true)
+    expect(mockAdminApi.listAdminContents).not.toHaveBeenCalled()
+    expect(wrapper.vm.postsError).toContain('形状不合法')
+    wrapper.unmount()
+  })
+
+  it('档案内查看正文：与审核台同一 /admin/contents/{id} 详情；「去审核」跳内容审核台', async () => {
+    mockRoute.query = { userId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001' }
+    const wrapper = await mountPage()
+    await wrapper.vm.openPostBody({ contentId: '0197cccc-7bbb-7ccc-8ddd-eeeeffff0003' } as ContentRow)
+    await flushPromises()
+    expect(mockAdminApi.getAdminContent).toHaveBeenCalledWith('0197cccc-7bbb-7ccc-8ddd-eeeeffff0003', { skipCache: true })
+    expect(wrapper.vm.postBodyVisible).toBe(true)
+    expect(wrapper.vm.postBody?.body).toBe('帖子全文正文')
+
+    wrapper.vm.goReviewQueue()
+    expect(mockRouterPush).toHaveBeenCalledWith('/v2/contents')
     wrapper.unmount()
   })
 })

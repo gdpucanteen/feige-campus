@@ -104,6 +104,14 @@
       </template>
       <template v-else-if="targetContent">
         <h4 class="v2-report-review__target-title">{{ targetContent.title || t('admin.v2.contentReview.noTitle') }}</h4>
+        <!-- 被举报帖的作者联动（V69）：详情快照未脱敏时给跳用户档案的链接；
+             AdminReport 行本身不带作者，评论目标（AdminCommentDetail）也不下发作者——缺事实就不渲染。 -->
+        <p class="v2-report-review__dialog-fact">
+          作者：
+          <el-link v-if="targetContent.author?.authorId" type="primary" :underline="false"
+                   @click="goTargetAuthor(targetContent)">{{ targetContent.author.handle || targetContent.author.authorId }}</el-link>
+          <span v-else>—（快照脱敏或未下发）</span>
+        </p>
         <p class="v2-report-review__target-body">{{ targetContent.body }}</p>
         <div v-if="targetContent.media?.length" class="v2-report-review__media">
           <el-image v-for="item in targetContent.media" :key="item.mediaId" :src="item.url" fit="cover" lazy
@@ -129,6 +137,7 @@
  */
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { decideReport, getAdminComment, getAdminContent, getAdminMediaDownloadUrl, listAdminReports } from '../../api/admin'
 import {
@@ -165,6 +174,15 @@ const REASON_LABEL: Record<ReportRow['reason'], string> = {
 
 function asRow(row: unknown): ReportRow {
   return row as ReportRow
+}
+
+/** 被举报帖作者 → 用户档案：authorId 在详情快照里且未脱敏才有事实可跳。 */
+const router = useRouter()
+
+function goTargetAuthor(detail: AdminContentDetail): void {
+  const authorId = detail.author?.authorId
+  if (!authorId) return
+  void router.push({ path: '/v2/users', query: { userId: authorId } })
 }
 
 function targetText(row: ReportRow | null): string {
@@ -306,6 +324,7 @@ defineExpose({
   targetContent,
   openTarget,
   openContent,
+  goTargetAuthor,
 })
 
 onMounted(() => {

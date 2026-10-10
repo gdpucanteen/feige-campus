@@ -20,6 +20,7 @@ const mockAdminApi = {
   approveVerification: vi.fn(),
   rejectVerification: vi.fn(),
   revokeVerification: vi.fn(),
+  getVerificationEvidenceUrl: vi.fn(),
 }
 vi.mock('../../api/admin', () => mockAdminApi)
 
@@ -359,6 +360,72 @@ describe('学生认证审核页（V2）', () => {
     expect(wrapper.vm.phase).toBe('error')
     expect(wrapper.vm.errorText).toContain('ACCESS_DENIED')
     expect(wrapper.vm.errorText).toContain('trace-3')
+    wrapper.unmount()
+  })
+
+  // ---------- V69：凭证原图 / 认证类型文案 / 认证截止倒计时 / 驳回枚举口径 ----------
+
+  it('认证类型文案：V69 的六格（新增校园卡，学信网截图与录取通知书的说法对齐材料本体）', async () => {
+    const wrapper = await mountPage()
+    expect(wrapper.vm.verificationTypeText('CAMPUS_CARD')).toBe('校园卡')
+    expect(wrapper.vm.verificationTypeText('ACADEMIC_NETWORK')).toBe('学信网截图')
+    expect(wrapper.vm.verificationTypeText('ENROLLMENT_PROOF')).toBe('录取通知书/在读证明')
+    expect(wrapper.vm.verificationTypeText('STUDENT_CARD')).toBe('学生证')
+    expect(wrapper.vm.verificationTypeText('EDU_EMAIL')).toBe('教育邮箱')
+    expect(wrapper.vm.verificationTypeText('OFFLINE_COUNTER')).toBe('线下窗口')
+    expect(wrapper.vm.verificationTypeText(undefined)).toBe('—')
+    wrapper.unmount()
+  })
+
+  it('认证截止倒计时：超时红色 / 剩不足 24 小时橙色 / 其余常规色；行上无 deadline 不参与', async () => {
+    const wrapper = await mountPage()
+    // 冻结"现在"：倒计时是 Date.parse 差值，锚一个确定时刻才能断言分层
+    wrapper.vm.now = Date.parse('2026-09-18T00:00:00Z')
+    expect(wrapper.vm.deadlineCell(row({ reviewDeadlineAt: '2026-09-16T12:00:00Z' })))
+      .toMatchObject({ type: 'danger', text: expect.stringContaining('已超时') })
+    expect(wrapper.vm.deadlineCell(row({ reviewDeadlineAt: '2026-09-18T20:00:00Z' })))
+      .toMatchObject({ type: 'warning', text: expect.stringContaining('剩') })
+    expect(wrapper.vm.deadlineCell(row({ reviewDeadlineAt: '2026-09-25T00:00:00Z' })))
+      .toMatchObject({ type: 'info', text: expect.stringContaining('剩') })
+    expect(wrapper.vm.deadlineCell(row({ reviewDeadlineAt: undefined }))).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('凭证原图：hasEvidence 行按请求签短时签名 URL，地址与有效期进弹窗模型', async () => {
+    const withEvidence = row({ hasEvidence: true })
+    mockAdminApi.listAdminVerifications.mockResolvedValue(pageBody([withEvidence]))
+    mockAdminApi.getVerificationEvidenceUrl.mockResolvedValue({
+      url: 'https://signed.example/verification/evidence/1',
+      expiresAt: '2026-09-18T03:00:00Z',
+    })
+    const wrapper = await mountPage()
+    await wrapper.vm.openEvidence(wrapper.vm.rows[0])
+    await flushPromises()
+    expect(mockAdminApi.getVerificationEvidenceUrl).toHaveBeenCalledWith(withEvidence.id, { skipCache: true })
+    expect(wrapper.vm.evidenceVisible).toBe(true)
+    expect(wrapper.vm.evidenceUrl).toBe('https://signed.example/verification/evidence/1')
+    expect(wrapper.vm.evidenceExpiresAt).toBe('2026-09-18T03:00:00Z')
+    wrapper.unmount()
+  })
+
+  it('凭证打不开（404/403/任何失败）：关弹窗并提示"该记录没有可读的凭证材料"，不区分码', async () => {
+    mockAdminApi.getVerificationEvidenceUrl.mockRejectedValue(new V2ApiError({
+      code: 'NOT_FOUND', number: 40_404, httpStatus: 404,
+      message: 'evidence not readable', traceId: 'trace-ev-1', retryable: false, details: {}, envelope: true,
+    }))
+    const wrapper = await mountPage()
+    await wrapper.vm.openEvidence(wrapper.vm.rows[0])
+    await flushPromises()
+    expect(mockElMessage.error).toHaveBeenCalledWith('该记录没有可读的凭证材料')
+    expect(wrapper.vm.evidenceVisible).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('驳回弹窗亮出封闭枚举口径：材料不清 / 非本校学生 / 重复提交 / 材料过期 / 其他', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openAction(wrapper.vm.rows[0], 'REJECT')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.text()).toContain('材料不清 / 非本校学生 / 重复提交 / 材料过期 / 其他')
     wrapper.unmount()
   })
 })

@@ -31,6 +31,15 @@
           <el-table-column :label="t('admin.v2.verification.colType')" width="110">
             <template #default="{ row }">{{ verificationTypeText(asRow(row).verificationType) }}</template>
           </el-table-column>
+          <el-table-column label="凭证" width="110">
+            <!-- V69：hasEvidence=true 才有可读的凭证材料（一次性上传槽）；免材料通道与 V69 之前的历史行
+                 恒为 false——显示 '—' 是事实，不是缺功能。 -->
+            <template #default="{ row }">
+              <el-button v-if="asRow(row).hasEvidence" size="small"
+                         :disabled="phase === 'submitting'" @click="openEvidence(asRow(row))">查看原图</el-button>
+              <span v-else class="v2-verification-review__noop">—</span>
+            </template>
+          </el-table-column>
           <el-table-column :label="t('admin.v2.common.colState')" width="100">
             <template #default="{ row }">
               <el-tag :type="verificationStatusTag(asRow(row).status)">{{ verificationStatusText(asRow(row).status) }}</el-tag>
@@ -44,7 +53,14 @@
             <template #default="{ row }">{{ formatRfc3339(asRow(row).submittedAt) }}</template>
           </el-table-column>
           <el-table-column :label="t('admin.v2.verification.colDeadline')" min-width="140">
-            <template #default="{ row }">{{ formatRfc3339(asRow(row).reviewDeadlineAt) || '—' }}</template>
+            <!-- 认证审核 SLA 到期（服务端下发，默认 14 天窗口）：超时红色、剩不足 24 小时橙色、
+                 其余常规色。倒计时按 now 重算（60s 步进），时刻仅供参考——列表响应没有 serverTime。 -->
+            <template #default="{ row }">
+              <el-tag v-if="deadlineCell(asRow(row))" :type="deadlineCell(asRow(row))?.type ?? 'info'">
+                {{ deadlineCell(asRow(row))?.text ?? '—' }}
+              </el-tag>
+              <span v-else class="v2-verification-review__noop">—</span>
+            </template>
           </el-table-column>
           <el-table-column :label="t('admin.v2.verification.colVersion')" width="70">
             <template #default="{ row }">{{ asRow(row).version ?? '—' }}</template>
@@ -98,6 +114,10 @@
           <el-select v-model="form.reason" class="v2-verification-review__reason">
             <el-option v-for="item in REJECT_REASONS" :key="item.value" :label="item.label" :value="item.value" />
           </el-select>
+          <!-- reason 是封闭枚举：把五个候选值摆出来，避免"为什么只有这几项"的猜测 -->
+          <p class="v2-verification-review__dialog-note">
+            驳回原因（封闭枚举）：材料不清 / 非本校学生 / 重复提交 / 材料过期 / 其他
+          </p>
         </el-form-item>
 
         <el-form-item v-if="activeAction === 'REVOKE'" :label="t('admin.v2.verification.labelRevokeReason')">
@@ -118,6 +138,19 @@
       <template #footer>
         <el-button :disabled="phase === 'submitting'" @click="cancelAction">{{ t('admin.v2.common.cancel') }}</el-button>
         <el-button type="primary" :disabled="phase === 'submitting'" @click="confirmAction">{{ confirmButtonText }}</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 凭证原图（V69）：短时签名 URL 按请求签发；点大图预览，有效期如实展示，绝不把 URL 落日志 -->
+    <el-dialog v-model="evidenceVisible" title="认证凭证原图" width="520px">
+      <p v-if="evidenceLoading" class="v2-verification-review__note">{{ t('admin.v2.common.loading') }}</p>
+      <template v-else-if="evidenceUrl">
+        <el-image :src="evidenceUrl" fit="contain" :preview-src-list="[evidenceUrl]" hide-on-click-modal
+                  class="v2-verification-review__evidence" />
+        <p class="v2-verification-review__dialog-note">签名 URL 有效期至 {{ formatRfc3339(evidenceExpiresAt) }}</p>
+      </template>
+      <template #footer>
+        <el-button :disabled="evidenceLoading" @click="evidenceVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -142,14 +175,15 @@
  * 租户上下文取会话（access token），本页不接受任何 schoolId 入参（客户端会直接拒绝）；
  * 幂等键由 V2 客户端生成并在重试中复用，同一动作不会二次提交。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
-import { approveVerification, listAdminVerifications, rejectVerification, revokeVerification } from '../../api/admin'
+import { approveVerification, getVerificationEvidenceUrl, listAdminVerifications, rejectVerification, revokeVerification } from '../../api/admin'
 import type { StudentVerification } from '../../api/admin'
 import { V2ApiError } from '../../api/client'
 import { capabilityGap } from '../shared/capability'
 import { formatRfc3339, verificationStatusTag, verificationStatusText } from '../shared/format'
+import type { TagType } from '../shared/format'
 import { describeFailure, describeLoadFailure } from '../shared/errors'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
 
@@ -166,10 +200,10 @@ const { t } = useI18n()
 const EXPIRES_AT_GAP = capabilityGap('POST /api/v2/admin/verifications/approve#expiresAt')
 
 const REJECT_REASONS: Array<{ value: RejectReason; label: string }> = [
-  { value: 'MATERIAL_UNCLEAR', label: '材料不清晰' },
+  { value: 'MATERIAL_UNCLEAR', label: '材料不清' },
   { value: 'NOT_STUDENT_OF_SCHOOL', label: '非本校学生' },
   { value: 'DUPLICATED', label: '重复提交' },
-  { value: 'STALE_PROOF', label: '材料已过期' },
+  { value: 'STALE_PROOF', label: '材料过期' },
   { value: 'OTHER', label: '其他' },
 ]
 
@@ -183,10 +217,12 @@ const REVOKE_REASONS: Array<{ value: RevokeReason; label: string }> = [
 
 const VERIFICATION_TYPE_TEXT: Record<string, string> = {
   STUDENT_CARD: '学生证',
-  ENROLLMENT_PROOF: '录取证明',
+  // V69 新增：校园卡自助上传，与学信网截图同批
+  CAMPUS_CARD: '校园卡',
+  ENROLLMENT_PROOF: '录取通知书/在读证明',
   OFFLINE_COUNTER: '线下窗口',
   EDU_EMAIL: '教育邮箱',
-  ACADEMIC_NETWORK: '学信网核验',
+  ACADEMIC_NETWORK: '学信网截图',
 }
 
 function verificationTypeText(value: string | undefined): string {
@@ -197,6 +233,70 @@ function verificationTypeText(value: string | undefined): string {
 /** 审核结论列：撤销原因（枚举）/ 驳回原因（枚举）/ 审核备注，按事实出现顺序展示。 */
 function reviewOutcomeText(row: StudentVerification): string {
   return row.revokeReason ?? row.rejectReason ?? row.reviewNote ?? '—'
+}
+
+// ---------- 认证截止倒计时：deadline 由服务端下发（默认 14 天审核窗口） ----------
+
+/**
+ * "现在"取浏览器时钟（列表响应没有 serverTime），60s 推进一步让倒计时跟着走。
+ * 分层：超时红色、剩不足 24 小时橙色、其余常规色；行上没有 deadline 就不参与（渲染 '—'）。
+ */
+const now = ref(Date.now())
+let deadlineTimer: ReturnType<typeof setInterval> | undefined
+
+onMounted(() => {
+  deadlineTimer = setInterval(() => {
+    now.value = Date.now()
+  }, 60_000)
+})
+
+onBeforeUnmount(() => {
+  if (deadlineTimer !== undefined) clearInterval(deadlineTimer)
+})
+
+/** 天/小时/分钟的短口径（14 天窗口用小时级粒度足够，分钟只在最后一段出现）。 */
+function spanText(millis: number): string {
+  const totalMinutes = Math.floor(millis / 60_000)
+  const days = Math.floor(totalMinutes / 1_440)
+  const hours = Math.floor((totalMinutes % 1_440) / 60)
+  const minutes = totalMinutes % 60
+  if (days > 0) return `${days}天${hours}小时`
+  if (hours > 0) return `${hours}小时${minutes}分`
+  return `${Math.max(1, minutes)}分钟`
+}
+
+function deadlineCell(row: StudentVerification): { text: string; type: TagType } | null {
+  if (!row.reviewDeadlineAt) return null
+  const millis = Date.parse(row.reviewDeadlineAt) - now.value
+  if (!Number.isFinite(millis)) return null
+  if (millis <= 0) return { text: `已超时 ${spanText(-millis)}`, type: 'danger' }
+  if (millis < 24 * 3_600_000) return { text: `剩 ${spanText(millis)}`, type: 'warning' }
+  return { text: `剩 ${spanText(millis)}`, type: 'info' }
+}
+
+// ---------- 凭证原图（V69）：短时签名 URL 按请求签发，绝不进日志 ----------
+
+const evidenceVisible = ref(false)
+const evidenceLoading = ref(false)
+const evidenceUrl = ref('')
+const evidenceExpiresAt = ref('')
+
+async function openEvidence(row: StudentVerification): Promise<void> {
+  evidenceVisible.value = true
+  evidenceLoading.value = true
+  evidenceUrl.value = ''
+  evidenceExpiresAt.value = ''
+  try {
+    const view = await getVerificationEvidenceUrl(row.id, { skipCache: true })
+    evidenceUrl.value = view.url
+    evidenceExpiresAt.value = view.expiresAt
+  } catch {
+    // 404/403 同一个事实：这条记录没有可读的凭证材料（免材料通道、过期清理或越权），不区分码
+    evidenceVisible.value = false
+    ElMessage.error('该记录没有可读的凭证材料')
+  } finally {
+    evidenceLoading.value = false
+  }
 }
 
 type Phase = 'loading' | 'empty' | 'error' | 'success' | 'submitting'
@@ -462,6 +562,14 @@ defineExpose({
   openAction,
   cancelAction,
   confirmAction,
+  verificationTypeText,
+  deadlineCell,
+  openEvidence,
+  evidenceVisible,
+  evidenceLoading,
+  evidenceUrl,
+  evidenceExpiresAt,
+  now,
 })
 
 onMounted(() => {
@@ -505,5 +613,10 @@ onMounted(() => {
   margin: 0 0 12px;
   color: #646a73;
   font-size: 13px;
+}
+.v2-verification-review__evidence {
+  width: 100%;
+  max-height: 420px;
+  border-radius: 8px;
 }
 </style>

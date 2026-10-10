@@ -17,7 +17,32 @@ const { mockRouter, mockV2Session } = vi.hoisted(() => {
 vi.mock('@/v2/api/session', () => ({
   hasV2SessionToken: () => mockV2Session.has,
   V2_SESSION_PATH: '/v2/session',
+  // V72：权限守卫的动态 import 会把 api/auth→api/client→session 链拉进来，
+  // client 模块初始化要 createSessionTokenStore——mock 必须补齐，否则守卫的
+  // 权限层永远加载失败（fail-open 虽不炸页面，但权限复判分支就测不到了）。
+  createSessionTokenStore: () => ({
+    getAccessToken: () => null,
+    saveTokens: vi.fn(),
+    clear: vi.fn(),
+  }),
 }))
+
+// 权限模块 mock：守卫动态 import 的是这份，三个用例各自覆盖其返回值。
+const mockPermModule = {
+  reloadPermissions: vi.fn(() => Promise.resolve()),
+  resetPermissions: vi.fn(),
+  usePermissions: vi.fn(() => ({
+    keys: { value: new Set<string>() },
+    source: { value: null },
+    loaded: { value: false },
+    has: () => true,
+    reloadPermissions: mockPermModule_reload,
+    resetPermissions: mockPermModule_reset,
+  })),
+}
+function mockPermModule_reload(force = false) { return mockPermModule.reloadPermissions(force) }
+function mockPermModule_reset() { return mockPermModule.resetPermissions() }
+vi.mock('@/v2/shared/permissions', () => mockPermModule)
 
 vi.mock('vue-router', () => ({
   createRouter: vi.fn(() => mockRouter),
@@ -48,6 +73,7 @@ vi.mock('@/v2/views/access-policy/index.vue', () => ({ default: { name: 'V2Acces
 vi.mock('@/v2/views/security/index.vue', () => ({ default: { name: 'V2Security' } }))
 
 import { routes, default as router } from './index'
+import { allMenuLeaves } from '../layout/menu'
 
 describe('router (V2-only)', () => {
   it('应导出 routes 数组', () => {
@@ -143,17 +169,102 @@ describe('router (V2-only)', () => {
       expect(next).toHaveBeenCalledWith('/v2/session')
     })
 
-    it('有 V2 会话应放行业务页', () => {
+    it('有 V2 会话应放行业务页（权限层尚未加载时 fail-open，服务端 403 兜底）', async () => {
       mockV2Session.has = true
       const next = vi.fn()
-      guard({ path: '/v2/audit-logs', name: 'V2AuditLogs' }, {}, next)
+      await guard({ path: '/v2/audit-logs', name: 'V2AuditLogs' }, {}, next)
       expect(next).toHaveBeenCalledWith()
     })
 
-    it('角色授权不再由前端复判：有会话就放行（服务端 401/403 裁决）', () => {
+    it('V72 权限复判：有会话但未持有该页权限键 → 重定向到运营概况', async () => {
       mockV2Session.has = true
+      mockPermModule.usePermissions.mockReturnValue({
+        keys: { value: new Set(['overview.read']) },
+        source: { value: 'BUILTIN' },
+        loaded: { value: true },
+        has: (key: string | undefined) => key === undefined || key === 'overview.read',
+        reloadPermissions: mockPermModule.reloadPermissions,
+        resetPermissions: mockPermModule.resetPermissions,
+      } as never)
       const next = vi.fn()
-      guard({ path: '/v2/users', meta: {} }, {}, next)
+      await guard({ path: '/v2/users', name: 'V2Users' }, {}, next)
+      expect(next).toHaveBeenCalledWith('/v2/overview')
+      // 有权限的页面照常放行
+      const nextOk = vi.fn()
+      await guard({ path: '/v2/overview', name: 'V2Overview' }, {}, nextOk)
+      expect(nextOk).toHaveBeenCalledWith()
+    })
+
+    it('V72 概况自身也无权（MODERATOR：只有 forum.*）：落点不许是自指向的 /v2/overview → /v2/overview', async () => {
+      mockV2Session.has = true
+      // 内置角色 MODERATOR 的有效键集（AdminPermissionCatalog.MODERATOR_KEYS）：四枚 forum.*，
+      // 不含 overview.read ⇒ 守卫旧写法会把 /v2/overview 重定向到 /v2/overview（prod 无熔断，卡死）。
+      const forumKeys = new Set(['forum.contents', 'forum.reports', 'forum.topics', 'forum.boards'])
+      mockPermModule.usePermissions.mockReturnValue({
+        keys: { value: forumKeys },
+        source: { value: 'BUILTIN' },
+        loaded: { value: true },
+        has: (key: string | undefined) => key === undefined || forumKeys.has(key),
+        reloadPermissions: mockPermModule.reloadPermissions,
+        resetPermissions: mockPermModule.resetPermissions,
+      } as never)
+
+      // 无权页 → 概况（这一段照旧）
+      const nextUsers = vi.fn()
+      await guard({ path: '/v2/users', name: 'V2Users' }, {}, nextUsers)
+      expect(nextUsers).toHaveBeenCalledWith('/v2/overview')
+
+      // 概况（登录页的固定落点）→ 该账号第一个有权限的菜单叶子，且绝不等于自己
+      const nextOverview = vi.fn()
+      await guard({ path: '/v2/overview', name: 'V2Overview' }, {}, nextOverview)
+      expect(nextOverview).toHaveBeenCalledWith('/v2/contents')
+      const redirectTarget = nextOverview.mock.calls[0][0]
+      expect(redirectTarget, '概况无权时仍重定向到概况 = 自指向死循环').not.toBe('/v2/overview')
+      // 落点必须是该账号真持有权限的菜单叶子（下一跳守卫会放行，因此不成环）
+      const landingLeaf = allMenuLeaves().find(leaf => leaf.path === redirectTarget)
+      expect(landingLeaf?.permission, `落点 ${redirectTarget} 不是菜单叶子`).toBeDefined()
+      expect(forumKeys.has(landingLeaf!.permission!), '落点这一页该账号根本无权').toBe(true)
+      const nextLanding = vi.fn()
+      await guard({ path: redirectTarget }, {}, nextLanding)
+      expect(nextLanding).toHaveBeenCalledWith()
+    })
+
+    it('V72 一枚菜单权限键都没有：不重定向、放行概况（服务端拦截器才是裁决者）', async () => {
+      mockV2Session.has = true
+      mockPermModule.usePermissions.mockReturnValue({
+        keys: { value: new Set<string>() },
+        source: { value: 'BUILTIN' },
+        loaded: { value: true },
+        has: (key: string | undefined) => key === undefined,
+        reloadPermissions: mockPermModule.reloadPermissions,
+        resetPermissions: mockPermModule.resetPermissions,
+      } as never)
+      const next = vi.fn()
+      await guard({ path: '/v2/overview', name: 'V2Overview' }, {}, next)
+      expect(next).toHaveBeenCalledWith()
+    })
+
+    it('V72 持有 overview.read 的账号（PLATFORM_ADMIN 等）仍落 /v2/overview', async () => {
+      mockV2Session.has = true
+      const keys = new Set(['overview.read', 'forum.contents'])
+      mockPermModule.usePermissions.mockReturnValue({
+        keys: { value: keys },
+        source: { value: 'BUILTIN' },
+        loaded: { value: true },
+        has: (key: string | undefined) => key === undefined || keys.has(key),
+        reloadPermissions: mockPermModule.reloadPermissions,
+        resetPermissions: mockPermModule.resetPermissions,
+      } as never)
+      const next = vi.fn()
+      await guard({ path: '/v2/overview', name: 'V2Overview' }, {}, next)
+      expect(next).toHaveBeenCalledWith()
+    })
+
+    it('V72 权限层加载失败仍放行（fail-open，与 store 同一口径）', async () => {
+      mockV2Session.has = true
+      mockPermModule.reloadPermissions.mockRejectedValueOnce(new Error('boom'))
+      const next = vi.fn()
+      await guard({ path: '/v2/users', name: 'V2Users' }, {}, next)
       expect(next).toHaveBeenCalledWith()
     })
   })

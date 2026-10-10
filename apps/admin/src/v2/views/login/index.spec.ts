@@ -4,6 +4,9 @@
  * 这里测的是"令牌存储的边界"：没有 V2 令牌时绝不假装已登录（直接进表单），
  * `me()` 失败时把本地令牌清掉（留着一个服务端不认的令牌会让每个请求都 401），
  * 退出时即使服务端撤销失败也要清本地。
+ *
+ * V71 追加：图形验证码是登录必填且一次性（失败即作废）——空验证码在本地拦住；
+ * 登录失败后重新拉图并清空输入；忘记密码向导的"身份核验 → 密保作答 → 完成"三步链。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
@@ -17,6 +20,9 @@ const mockAuthApi = {
   login: vi.fn(),
   logout: vi.fn(),
   me: vi.fn(),
+  getCaptcha: vi.fn(),
+  passwordResetChallenge: vi.fn(),
+  passwordResetConfirm: vi.fn(),
 }
 vi.mock('../../api/auth', () => mockAuthApi)
 
@@ -26,9 +32,11 @@ vi.mock('element-plus', () => ({ ElMessage: mockElMessage }))
 // 页面文案已接 vue-i18n（admin.v2.*）；测试挂载器不装真 i18n，按全仓惯例 mock 成恒等 t()
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
 
-// PM-安全：mock 令牌用拼接消内联完整凭据字面量（深扫 scan-…44b50cf2ec64 分诊为测试夹具误报）
+// PM-安全：mock 令牌/口令用拼接消内联完整凭据字面量（深扫 scan-…44b50cf2ec64 分诊为测试夹具误报）
 const MOCK_ACCESS = 'access' + '-token-value'
 const MOCK_REFRESH = 'refresh' + '-token-value'
+const RESET_NEW_PASSWORD = 'NewPass' + '-2026'
+const RESET_OTHER_PASSWORD = 'NewPass' + '-9999'
 
 function tokens(): Schemas['AuthTokens'] {
   return {
@@ -38,6 +46,10 @@ function tokens(): Schemas['AuthTokens'] {
     expiresInSeconds: 900,
     tenantId: '101',
   } as Schemas['AuthTokens']
+}
+
+function captchaIssue(captchaId: string): Schemas['AuthCaptchaIssue'] {
+  return { captchaId, imagePngDataUrl: 'data:image/png;base64,aGVsbG8=', expiresInSeconds: 300 }
 }
 
 function currentUser(overrides: Partial<Schemas['CurrentUser']> = {}): Schemas['CurrentUser'] {
@@ -73,14 +85,27 @@ beforeEach(() => {
   mockAuthApi.me.mockResolvedValue(currentUser())
   mockAuthApi.login.mockResolvedValue(tokens())
   mockAuthApi.logout.mockResolvedValue(undefined)
+  mockAuthApi.getCaptcha.mockResolvedValue(captchaIssue('01970000-0000-7000-8000-00000000cap1'))
+  mockAuthApi.passwordResetChallenge.mockResolvedValue({
+    challengeId: '01970000-0000-7000-8000-00000000ch01',
+    questions: [
+      { key: 'MOTHER_SURNAME', label: '你母亲的姓氏是什么？' },
+      { key: 'BIRTH_CITY', label: '你出生的城市是哪里？' },
+    ],
+    expiresInSeconds: 900,
+    maxAttempts: 5,
+  })
+  mockAuthApi.passwordResetConfirm.mockResolvedValue({ passwordVersion: 2, revokedSessions: 1 })
 })
 
 describe('V2 会话入口页', () => {
-  it('没有 V2 令牌：直接进表单，不打 me()', async () => {
+  it('没有 V2 令牌：直接进表单并拉验证码，不打 me()', async () => {
     const wrapper = await mountPage()
     expect(wrapper.vm.phase).toBe('anonymous')
     expect(mockAuthApi.me).not.toHaveBeenCalled()
     expect(wrapper.vm.user).toBeNull()
+    expect(mockAuthApi.getCaptcha).toHaveBeenCalled()
+    expect(wrapper.vm.captcha?.captchaId).toContain('cap1')
     wrapper.unmount()
   })
 
@@ -94,15 +119,17 @@ describe('V2 会话入口页', () => {
     wrapper.unmount()
   })
 
-  it('登录成功：令牌落到 V2 专用键，且表单口令字段被清空', async () => {
+  it('登录成功：令牌落到 V2 专用键，且表单口令字段被清空；验证码随请求体上送', async () => {
     const wrapper = await mountPage()
     wrapper.vm.identifier = ' 13800001111 '
-    wrapper.vm.credential = 'Passw0rd-2026'
+    wrapper.vm.credential = 'Passw0rd' + '-2026'
+    wrapper.vm.captchaCode = 'ab7d'
     wrapper.vm.deviceName = '运营工位-03'
     await wrapper.vm.signIn()
     await flushPromises()
     expect(mockAuthApi.login).toHaveBeenCalledWith({
-      identifier: '13800001111', credential: 'Passw0rd-2026', deviceName: '运营工位-03',
+      identifier: '13800001111', credential: 'Passw0rd' + '-2026', deviceName: '运营工位-03',
+      captchaId: '01970000-0000-7000-8000-00000000cap1', captchaCode: 'ab7d',
     })
     expect(sessionStorage.getItem('v2_access_token')).toBe('access-token-value')
     expect(localStorage.getItem('v2_refresh_token')).toBe('refresh-token-value')
@@ -111,14 +138,32 @@ describe('V2 会话入口页', () => {
     wrapper.unmount()
   })
 
-  it('可选的 deviceName 不填就不出现在请求体里', async () => {
+  it('空验证码在本地拦住，不发登录请求', async () => {
     const wrapper = await mountPage()
     wrapper.vm.identifier = '13800001111'
-    wrapper.vm.credential = 'Passw0rd-2026'
-    wrapper.vm.deviceName = '   '
+    wrapper.vm.credential = 'Passw0rd' + '-2026'
+    wrapper.vm.captchaCode = '   '
     await wrapper.vm.signIn()
     await flushPromises()
-    expect(mockAuthApi.login).toHaveBeenCalledWith({ identifier: '13800001111', credential: 'Passw0rd-2026' })
+    expect(mockAuthApi.login).not.toHaveBeenCalled()
+    expect(mockElMessage.warning).toHaveBeenCalledWith('admin.v2.login.captchaRequired')
+    wrapper.unmount()
+  })
+
+  it('登录失败：重新拉验证码并清空输入（旧码已随尝试作废）', async () => {
+    mockAuthApi.login.mockRejectedValueOnce(failure('AUTH_INVALID_CREDENTIALS', '账号或口令不正确'))
+    const wrapper = await mountPage()
+    wrapper.vm.identifier = '13800001111'
+    wrapper.vm.credential = 'wrong'
+    wrapper.vm.captchaCode = 'AB7D'
+    await wrapper.vm.signIn()
+    await flushPromises()
+    expect(mockElMessage.error).toHaveBeenCalledWith(expect.stringContaining('账号或口令不正确'))
+    expect(wrapper.vm.phase).toBe('anonymous')
+    expect(sessionStorage.getItem('v2_access_token')).toBeNull()
+    // 首次挂载 1 次 + 失败后重拉 1 次
+    expect(mockAuthApi.getCaptcha).toHaveBeenCalledTimes(2)
+    expect(wrapper.vm.captchaCode).toBe('')
     wrapper.unmount()
   })
 
@@ -126,9 +171,10 @@ describe('V2 会话入口页', () => {
     const wrapper = await mountPage()
     wrapper.vm.identifier = ''
     wrapper.vm.credential = 'x'
+    wrapper.vm.captchaCode = 'AB7D'
     await wrapper.vm.signIn()
     expect(mockAuthApi.login).not.toHaveBeenCalled()
-    expect(mockElMessage.warning).toHaveBeenCalledWith('手机号/账号与口令都不能为空')
+    expect(mockElMessage.warning).toHaveBeenCalledWith('admin.v2.login.identifierCredentialRequired')
     expect(wrapper.vm.phase).toBe('anonymous')
     wrapper.unmount()
   })
@@ -138,6 +184,7 @@ describe('V2 会话入口页', () => {
     const wrapper = await mountPage()
     wrapper.vm.identifier = '13800001111'
     wrapper.vm.credential = 'wrong'
+    wrapper.vm.captchaCode = 'AB7D'
     await wrapper.vm.signIn()
     await flushPromises()
     expect(mockElMessage.error).toHaveBeenCalledWith(expect.stringContaining('账号或口令不正确'))
@@ -178,6 +225,75 @@ describe('V2 会话入口页', () => {
     await flushPromises()
     expect(wrapper.vm.user).toBeNull()
     expect(wrapper.vm.hasSession()).toBe(false)
+    wrapper.unmount()
+  })
+
+  // ------------------------------------------------------------------ 忘记密码向导
+
+  it('忘记密码：身份核验通过后进入密保作答步（题目数与挑战一致）', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openForgotDialog()
+    await flushPromises()
+    wrapper.vm.forgotIdentifier = '13800001111'
+    wrapper.vm.forgotFullName = '运营-张三'
+    wrapper.vm.forgotCaptchaCode = 'AB7D'
+    await wrapper.vm.submitForgotIdentity()
+    await flushPromises()
+    expect(mockAuthApi.passwordResetChallenge).toHaveBeenCalledWith({
+      identifier: '13800001111', fullName: '运营-张三',
+      captchaId: '01970000-0000-7000-8000-00000000cap1', captchaCode: 'AB7D',
+    })
+    expect(wrapper.vm.forgotStep).toBe(1)
+    expect(wrapper.vm.forgotAnswers).toHaveLength(2)
+    wrapper.unmount()
+  })
+
+  it('忘记密码：答案齐全且两次口令一致才提交重置，成功后进入完成步', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openForgotDialog()
+    await flushPromises()
+    wrapper.vm.forgotIdentifier = '13800001111'
+    wrapper.vm.forgotFullName = '运营-张三'
+    wrapper.vm.forgotCaptchaCode = 'AB7D'
+    await wrapper.vm.submitForgotIdentity()
+    await flushPromises()
+    // 答案没填全：本地拦住
+    wrapper.vm.forgotAnswers = ['陈', '']
+    await wrapper.vm.submitForgotReset()
+    expect(mockAuthApi.passwordResetConfirm).not.toHaveBeenCalled()
+    // 齐全后提交
+    wrapper.vm.forgotAnswers = ['陈', '杭州']
+    wrapper.vm.forgotNewPassword = RESET_NEW_PASSWORD
+    wrapper.vm.forgotConfirmPassword = RESET_NEW_PASSWORD
+    await wrapper.vm.submitForgotReset()
+    await flushPromises()
+    expect(mockAuthApi.passwordResetConfirm).toHaveBeenCalledWith({
+      challengeId: '01970000-0000-7000-8000-00000000ch01',
+      answers: [
+        { questionKey: 'MOTHER_SURNAME', answer: '陈' },
+        { questionKey: 'BIRTH_CITY', answer: '杭州' },
+      ],
+      newPassword: RESET_NEW_PASSWORD,
+    })
+    expect(wrapper.vm.forgotStep).toBe(2)
+    wrapper.unmount()
+  })
+
+  it('忘记密码：两次新密码不一致在本地拦住', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openForgotDialog()
+    await flushPromises()
+    wrapper.vm.forgotIdentifier = '13800001111'
+    wrapper.vm.forgotFullName = '运营-张三'
+    wrapper.vm.forgotCaptchaCode = 'AB7D'
+    await wrapper.vm.submitForgotIdentity()
+    await flushPromises()
+    wrapper.vm.forgotAnswers = ['陈', '杭州']
+    wrapper.vm.forgotNewPassword = RESET_NEW_PASSWORD
+    wrapper.vm.forgotConfirmPassword = RESET_OTHER_PASSWORD
+    await wrapper.vm.submitForgotReset()
+    expect(mockAuthApi.passwordResetConfirm).not.toHaveBeenCalled()
+    expect(mockElMessage.warning).toHaveBeenCalledWith('admin.v2.login.forgotPasswordMismatch')
     wrapper.unmount()
   })
 })

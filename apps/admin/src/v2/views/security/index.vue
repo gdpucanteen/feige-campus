@@ -1,5 +1,32 @@
 <template>
   <div class="v2-security">
+    <!-- ── 我的有效权限（V72：自助可见，被指派角色的人据此核对生效权限）── -->
+    <el-card class="v2-security__card">
+      <template #header>
+        <div class="v2-security__bar">
+          <span class="v2-security__title">{{ t('admin.v2.security.myPermsTitle') }}</span>
+          <el-tag
+            size="small"
+            :type="permSource === 'CUSTOM' ? 'success' : 'info'"
+          >{{ permSource === 'CUSTOM' ? t('admin.v2.security.myPermsCustom') : t('admin.v2.security.myPermsBuiltIn') }}</el-tag>
+        </div>
+      </template>
+      <p class="v2-security__note">{{ t('admin.v2.security.myPermsNote') }}</p>
+      <div
+        v-if="permKeys.size === 0"
+        class="v2-security__phase"
+      >{{ t('admin.v2.security.myPermsEmpty') }}</div>
+      <div v-else>
+        <el-tag
+          v-for="perm in permLabels"
+          :key="perm.key"
+          class="v2-security__perm-tag"
+          type="info"
+          effect="plain"
+        >{{ perm.label }}</el-tag>
+      </div>
+    </el-card>
+
     <!-- ── 改密 ─────────────────────────────────────────────── -->
     <el-card class="v2-security__card">
       <template #header>
@@ -108,6 +135,83 @@
       </template>
     </el-card>
 
+    <!-- ── 密保问题（V71：忘记密码自助找回的凭据）────────────── -->
+    <el-card class="v2-security__card">
+      <template #header>
+        <span class="v2-security__title">{{ t('admin.v2.security.sqTitle') }}</span>
+      </template>
+      <p class="v2-security__note">{{ t('admin.v2.security.sqNote') }}</p>
+
+      <p class="v2-security__note">
+        {{ t('admin.v2.security.sqEnrolledCount', { count: sqEnrolledKeys.length, min: sqStatus?.minQuestions ?? 2 }) }}
+        <el-tag
+          v-if="sqEnrolledKeys.length >= (sqStatus?.minQuestions ?? 2)"
+          type="success"
+          size="small"
+        >{{ t('admin.v2.security.sqReadyTag') }}</el-tag>
+        <el-tag
+          v-else
+          type="warning"
+          size="small"
+        >{{ t('admin.v2.security.sqIncompleteTag') }}</el-tag>
+      </p>
+
+      <el-form label-width="220px" class="v2-security__form">
+        <el-form-item :label="t('admin.v2.security.labelCurrentPassword')">
+          <el-input
+            v-model="sqCurrentPassword"
+            type="password"
+            show-password
+            autocomplete="current-password"
+            :placeholder="t('admin.v2.security.passwordPlaceholder')"
+          />
+        </el-form-item>
+        <el-form-item
+          v-for="(_, index) in sqPicks"
+          :key="index"
+          :label="t('admin.v2.security.sqItemLabel', { index: index + 1 })"
+        >
+          <div class="v2-security__sq-row">
+            <el-select
+              v-model="sqPicks[index]"
+              :placeholder="t('admin.v2.security.sqPickPlaceholder')"
+              :data-test="`sq-question-${index}`"
+            >
+              <el-option
+                v-for="option in selectableCatalog(index)"
+                :key="option.key"
+                :label="option.label"
+                :value="option.key"
+              />
+            </el-select>
+            <el-input
+              v-model="sqAnswers[index]"
+              maxlength="64"
+              :placeholder="t('admin.v2.security.sqAnswerPlaceholder')"
+              :data-test="`sq-answer-${index}`"
+            />
+          </div>
+        </el-form-item>
+        <el-form-item>
+          <el-button
+            :disabled="sqPicks.length >= (sqStatus?.maxQuestions ?? 3) || sqBusy"
+            @click="addSqRow"
+          >{{ t('admin.v2.security.sqAddRow') }}</el-button>
+          <el-button
+            :disabled="sqPicks.length <= (sqStatus?.minQuestions ?? 2)"
+            @click="removeSqRow"
+          >{{ t('admin.v2.security.sqRemoveRow') }}</el-button>
+          <el-button
+            type="primary"
+            :loading="sqBusy"
+            data-test="sq-submit"
+            @click="onEnrollQuestions"
+          >{{ t('admin.v2.security.sqSubmit') }}</el-button>
+        </el-form-item>
+      </el-form>
+      <p v-if="sqError !== ''" class="v2-security__error">{{ sqError }}</p>
+    </el-card>
+
     <!-- ── 设备会话 ─────────────────────────────────────────── -->
     <el-card class="v2-security__card">
       <template #header>
@@ -194,12 +298,14 @@
  *  - 会话列表 GET /api/v2/auth/sessions（游标分页），撤销 DELETE /api/v2/auth/sessions/{id}；
  *    撤销当前会话会被登出——确认弹窗里如实说明，不替管理员做决定。
  */
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   changePassword,
   enrollMfa,
+  enrollSecurityQuestions,
+  getSecurityQuestionStatus,
   listSessions,
   revokeSession,
   verifyMfa,
@@ -207,12 +313,24 @@ import {
   type ChangePasswordResult,
   type MfaEnrollChallenge,
   type MfaVerifyResult,
+  type SecurityQuestionOption,
+  type SecurityQuestionStatus,
 } from '../../api/auth'
 import { describeActionFailure } from '../shared/errors'
 import { formatRfc3339, maskedOrDash, type TagType } from '../shared/format'
 import { useCursorList } from '../shared/useCursorList'
+import { usePermissions } from '../../shared/permissions'
 
 const { t } = useI18n()
+
+// V72：本页是自助能力（人人可达），顺手把当前有效权限亮出来——
+// 被指派了自定义角色的人可以在这里核对自己的权限真实生效（数据源同菜单过滤）。
+const { keys: permKeys, labels: permLabelMap, source: permSource, reloadPermissions: reloadPerms } = usePermissions()
+const permLabels = computed(() => [...permKeys.value].map(key => ({
+  key,
+  label: permLabelMap.value[key] ?? key,
+})))
+void reloadPerms()
 
 /** 契约 MfaVerifyRequest.code 的 pattern：^[0-9A-Za-z\-]{4,16}$（照契约抄，不自造值域）。 */
 const MFA_CODE_PATTERN = /^[0-9A-Za-z-]{4,16}$/
@@ -319,6 +437,79 @@ function onDiscardMfa(): void {
   mfaError.value = ''
 }
 
+// ── 密保问题（V71：忘记密码自助找回的凭据）─────────────────
+const sqStatus = ref<SecurityQuestionStatus | null>(null)
+const sqEnrolledKeys = ref<string[]>([])
+const sqCurrentPassword = ref('')
+const sqPicks = ref<string[]>(['', ''])
+const sqAnswers = ref<string[]>(['', ''])
+const sqBusy = ref(false)
+const sqError = ref('')
+
+async function loadSecurityQuestions(): Promise<void> {
+  try {
+    const status = await getSecurityQuestionStatus()
+    sqStatus.value = status
+    sqEnrolledKeys.value = [...status.enrolledKeys]
+  } catch (cause) {
+    sqError.value = describeActionFailure(cause)
+  }
+}
+
+/** 已选过的题目不再出现在其它下拉里，避免提交时才撞"题目重复"。 */
+function selectableCatalog(rowIndex: number): SecurityQuestionOption[] {
+  const catalog = sqStatus.value?.catalog ?? []
+  return catalog.filter((option) => option.key === sqPicks.value[rowIndex]
+    || !sqPicks.value.includes(option.key))
+}
+
+function addSqRow(): void {
+  sqPicks.value = [...sqPicks.value, '']
+  sqAnswers.value = [...sqAnswers.value, '']
+}
+
+function removeSqRow(): void {
+  sqPicks.value = sqPicks.value.slice(0, -1)
+  sqAnswers.value = sqAnswers.value.slice(0, -1)
+}
+
+async function enrollQuestionsAction(): Promise<void> {
+  if (sqBusy.value) return
+  const pairs = sqPicks.value.map((key, index) => ({ key, answer: (sqAnswers.value[index] ?? '').trim() }))
+  if (pairs.some((pair) => pair.key === '')) {
+    ElMessage.warning(t('admin.v2.security.sqPickRequired'))
+    return
+  }
+  if (pairs.some((pair) => pair.answer === '')) {
+    ElMessage.warning(t('admin.v2.security.sqAnswerRequired'))
+    return
+  }
+  if (sqCurrentPassword.value === '') {
+    ElMessage.warning(t('admin.v2.security.sqPasswordRequired'))
+    return
+  }
+  sqBusy.value = true
+  sqError.value = ''
+  try {
+    await enrollSecurityQuestions({
+      currentPassword: sqCurrentPassword.value,
+      answers: pairs.map((pair) => ({ questionKey: pair.key, answer: pair.answer })),
+    })
+    ElMessage.success(t('admin.v2.security.sqSuccess'))
+    sqCurrentPassword.value = ''
+    sqAnswers.value = sqAnswers.value.map(() => '')
+    await loadSecurityQuestions()
+  } catch (cause) {
+    sqError.value = describeActionFailure(cause)
+  } finally {
+    sqBusy.value = false
+  }
+}
+
+function onEnrollQuestions(): void {
+  void enrollQuestionsAction()
+}
+
 // ── 设备会话 ─────────────────────────────────────────────────
 const sessions = useCursorList<AuthSession, Record<string, never>>({
   fetchPage: (query) => listSessions(query).then((page) => ({
@@ -371,11 +562,14 @@ defineExpose({
   currentPassword, newPassword, confirmPassword, changing,
   mfaChallenge, mfaResult, mfaCode, mfaEnrolling, mfaVerifying, mfaError,
   sessions, MFA_CODE_PATTERN,
+  sqStatus, sqEnrolledKeys, sqPicks, sqAnswers, sqBusy,
   changePasswordAction, enrollMfaAction, verifyMfaAction, onDiscardMfa, revoke,
+  enrollQuestionsAction, loadSecurityQuestions,
 })
 
 onMounted(() => {
   void sessions.reload()
+  void loadSecurityQuestions()
 })
 </script>
 
@@ -441,5 +635,19 @@ onMounted(() => {
   display: flex;
   justify-content: center;
   padding-top: 12px;
+}
+.v2-security__sq-row {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+}
+.v2-security__sq-row .el-select {
+  flex: 3;
+}
+.v2-security__sq-row .el-input {
+  flex: 2;
+}
+.v2-security__perm-tag {
+  margin: 0 6px 6px 0;
 }
 </style>

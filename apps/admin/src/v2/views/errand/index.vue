@@ -153,6 +153,10 @@
                        @click="openProfile('rider')">档案</el-button>
           </el-descriptions-item>
           <el-descriptions-item label="创建时间">{{ formatRfc3339(detail.createdAt) }}</el-descriptions-item>
+          <el-descriptions-item label="要求送达">
+            <template v-if="detail.serviceWindowEnd">{{ formatRfc3339(detail.serviceWindowEnd) }}</template>
+            <template v-else>—（历史单无此事实）</template>
+          </el-descriptions-item>
           <el-descriptions-item label="送达时间">{{ formatRfc3339(detail.deliveredAt) || '—' }}</el-descriptions-item>
           <el-descriptions-item label="完成时间">{{ formatRfc3339(detail.completedAt) || '—' }}</el-descriptions-item>
           <el-descriptions-item label="自动完结截止">
@@ -164,6 +168,24 @@
           </el-descriptions-item>
           <el-descriptions-item label="乐观锁版本">{{ detail.version }}</el-descriptions-item>
           <el-descriptions-item label="订单 ID">{{ detail.id }}</el-descriptions-item>
+        </el-descriptions>
+
+        <!-- V74 物品与路线事实（跑腿单的处置上下文：送的是什么、从哪到哪、值多少） -->
+        <h4 class="v2-errand__section">物品与路线（V74）</h4>
+        <el-descriptions :column="2" border>
+          <el-descriptions-item label="取货地点">{{ detail.pickupPoint ?? '—' }}</el-descriptions-item>
+          <el-descriptions-item label="送达地点">{{ detail.deliverToPoint ?? '—' }}</el-descriptions-item>
+          <el-descriptions-item label="物品类型">
+            <template v-if="detail.itemType">{{ errandItemTypeText(detail.itemType) }}</template>
+            <template v-else>—</template>
+          </el-descriptions-item>
+          <el-descriptions-item label="物品描述">{{ detail.itemDescription ?? '—' }}</el-descriptions-item>
+          <el-descriptions-item label="价值声明">
+            <template v-if="detail.itemValueMinor != null">
+              {{ formatMoneyMinor(detail.itemValueMinor, detail.currency) }}（仅作丢损参考，不提供保价）
+            </template>
+            <template v-else>—（未声明）</template>
+          </el-descriptions-item>
         </el-descriptions>
 
         <h4 class="v2-errand__section">阶段证据（管理员视角：含全部状态）</h4>
@@ -375,6 +397,7 @@ import {
   evidenceStageText,
   evidenceStatusTag,
   evidenceStatusText,
+  errandItemTypeText,
   formatMoneyMinor,
   formatRfc3339,
   locationStatusTag,

@@ -63,7 +63,7 @@
               <span v-else class="v2-users__absent">{{ t('admin.v2.common.notIssued') }}</span>
             </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.common.colActions')" width="260" fixed="right">
+          <el-table-column :label="t('admin.v2.common.colActions')" width="330" fixed="right">
             <template #default="{ row }">
               <el-tooltip :content="SELF_NOTICE" :disabled="!isSelf(asRow(row))">
                 <el-button
@@ -73,6 +73,16 @@
                   @click="openAction(asRow(row), asRow(row).status === 'DISABLED' ? 'ENABLE' : 'DISABLE')"
                 >{{ asRow(row).status === 'DISABLED' ? t('admin.v2.users.enable') : t('admin.v2.users.disable') }}</el-button>
               </el-tooltip>
+              <!-- V72：指派入口按 roles.assign 显隐（无权用户按钮不可见，服务端拦截器兜底） -->
+              <el-button
+                v-if="canAssignRoles"
+                size="small"
+                type="primary"
+                plain
+                data-test="assign-role"
+                :disabled="list.busy.value"
+                @click="openRoleAssign(asRow(row))"
+              >{{ t('admin.v2.security.rbac.assignRole') }}</el-button>
               <el-tooltip
                 v-for="action in LIVE_ACTIONS"
                 :key="action.action"
@@ -132,6 +142,155 @@
         <el-button type="primary" :disabled="list.busy.value" @click="confirm">{{ t('admin.v2.contentReview.confirmAction') }}</el-button>
       </template>
     </el-dialog>
+
+    <!-- 分配角色（V72）：一人一自定义角色；解除指派即回退内置权限集。
+         服务端强制：目标账号本校、角色 ACTIVE、防提权（角色键集 ⊆ 操作者有效权限）。 -->
+    <el-dialog v-model="roleAssignVisible" :title="t('admin.v2.security.rbac.assignRole')" width="520px">
+      <p class="v2-users__dialog-fact">
+        {{ t('admin.v2.users.dialogAccount') }} {{ roleAssignTarget?.userId }} ·
+        {{ maskedOrDash(roleAssignTarget?.nickname) }} · {{ t('admin.v2.common.colRole') }}
+        {{ actorRoleText(roleAssignTarget?.role) }}
+      </p>
+      <p class="v2-users__dialog-note">{{ t('admin.v2.security.rbac.assignNote') }}</p>
+      <p
+        v-if="roleAssignCurrentName !== ''"
+        class="v2-users__dialog-note"
+      >{{ t('admin.v2.security.rbac.assignCurrent', { name: roleAssignCurrentName }) }}</p>
+      <el-form>
+        <el-form-item :label="t('admin.v2.security.rbac.colRole')">
+          <el-select
+            v-model="roleAssignPick"
+            data-test="assign-role-select"
+            :placeholder="t('admin.v2.security.rbac.assignPickPlaceholder')"
+            :loading="roleAssignLoading"
+            style="width: 100%"
+          >
+            <el-option
+              :label="t('admin.v2.security.rbac.assignClearOption')"
+              data-test="assign-role-clear"
+              value=""
+            />
+            <el-option
+              v-for="role in assignableRoles"
+              :key="role.roleId"
+              :label="role.name"
+              :value="role.roleId"
+            />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button :disabled="roleAssignSaving" @click="roleAssignVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button
+          type="primary"
+          :loading="roleAssignSaving"
+          data-test="assign-role-submit"
+          @click="confirmRoleAssign"
+        >{{ t('admin.v2.security.rbac.assignSubmit') }}</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 用户档案抽屉（V69）：内容审核台的作者链接落到这里；列表按页加载，
+         本页没有按 userId 直查的服务端路由，所以档案数据只在当前已加载行里找，
+         找不到就如实给出该 ID 与搜索提示，绝不编一份档案。 -->
+    <el-drawer v-model="detailVisible" title="用户档案" size="560px">
+      <template v-if="detailUser">
+        <el-descriptions :column="1" border>
+          <el-descriptions-item label="昵称">{{ maskedOrDash(detailUser.nickname) }}</el-descriptions-item>
+          <el-descriptions-item label="用户 ID">{{ detailUser.userId }}</el-descriptions-item>
+          <el-descriptions-item label="手机号">{{ maskedOrDash(detailUser.phone) }}</el-descriptions-item>
+          <el-descriptions-item label="角色">{{ actorRoleText(detailUser.role) }}</el-descriptions-item>
+          <el-descriptions-item label="认证">{{ verificationStatusText(detailUser.verification) }}</el-descriptions-item>
+          <el-descriptions-item label="状态">
+            <el-tag :type="accountStatusTag(detailUser.status)">{{ accountStatusText(detailUser.status) }}</el-tag>
+          </el-descriptions-item>
+          <el-descriptions-item label="注册时间">{{ formatRfc3339(detailUser.registeredAt) }}</el-descriptions-item>
+          <el-descriptions-item label="租户">{{ detailUser.tenantId }}</el-descriptions-item>
+        </el-descriptions>
+
+        <div class="v2-users__detail-actions">
+          <el-tooltip :content="SELF_NOTICE" :disabled="!isSelf(detailUser)">
+            <el-button
+              size="small"
+              :type="detailUser.status === 'DISABLED' ? 'success' : 'danger'"
+              :disabled="list.busy.value || isSelf(detailUser)"
+              @click="openAction(detailUser, detailUser.status === 'DISABLED' ? 'ENABLE' : 'DISABLE')"
+            >{{ detailUser.status === 'DISABLED' ? t('admin.v2.users.enable') : t('admin.v2.users.disable') }}</el-button>
+          </el-tooltip>
+          <el-tooltip
+            v-for="action in LIVE_ACTIONS"
+            :key="action.action"
+            :content="ROLE_GATE_NOTICE"
+            :disabled="!action.platformOnly || canIssueRoles"
+          >
+            <el-button
+              size="small"
+              :disabled="list.busy.value || (action.platformOnly && !canIssueRoles)"
+              @click="openAction(detailUser, action.action)"
+            >{{ action.label }}</el-button>
+          </el-tooltip>
+        </div>
+        <p class="v2-users__note">动作与列表行共用同一对话框与闸门；处置成功后档案随列表刷新自动更新。</p>
+      </template>
+      <p v-else class="v2-users__note">
+        当前已加载的列表里没有用户 {{ detailUserId }}。列表按页加载，请回到表格用关键字 / 认证筛选找到该用户后，
+        再从那一行进入档案；下面「他发布的帖子」仍按该 ID 直查服务端。
+      </p>
+
+      <el-divider />
+
+      <h4 class="v2-users__posts-title">他发布的帖子</h4>
+      <p v-if="postsLoading" class="v2-users__note">{{ t('admin.v2.common.loading') }}</p>
+      <p v-else-if="postsError" class="v2-users__phase--error">{{ postsError }}</p>
+      <el-empty v-else-if="authorPosts.length === 0" description="该作者近期没有可展示的帖子" />
+      <el-table v-else :data="authorPosts" class="v2-users__posts-table">
+        <el-table-column label="标题" min-width="140">
+          <template #default="{ row }">{{ maskedOrDash(asPost(row).title) }}</template>
+        </el-table-column>
+        <el-table-column label="类型" width="90">
+          <template #default="{ row }">{{ contentKindText(asPost(row).kind) }}</template>
+        </el-table-column>
+        <el-table-column label="状态" width="100">
+          <template #default="{ row }">
+            <el-tag :type="contentStateTag(asPost(row).state)">{{ contentStateText(asPost(row).state) }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="送审时间" min-width="130">
+          <template #default="{ row }">{{ formatRfc3339(asPost(row).submittedAt) || '—' }}</template>
+        </el-table-column>
+        <el-table-column label="机审" width="100">
+          <template #default="{ row }">
+            <el-tag v-if="asPost(row).machineDecision" :type="postMachineTag(asPost(row).machineDecision)">
+              {{ postMachineText(asPost(row).machineDecision) }}
+            </el-tag>
+            <span v-else class="v2-users__absent">—</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="160" fixed="right">
+          <template #default="{ row }">
+            <el-button size="small" :disabled="postBodyLoading" @click="openPostBody(asPost(row))">查看正文</el-button>
+            <el-button size="small" type="primary" @click="goReviewQueue">去审核</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-drawer>
+
+    <!-- 档案内的正文查看：与内容审核台同一 /admin/contents/{id} 详情，正文+媒体一并复核 -->
+    <el-dialog v-model="postBodyVisible" title="查看正文" width="520px">
+      <p v-if="postBodyLoading" class="v2-users__note">{{ t('admin.v2.common.loading') }}</p>
+      <p v-else-if="postBodyError" class="v2-users__phase--error">{{ postBodyError }}</p>
+      <template v-else>
+        <h4 class="v2-users__post-title">{{ postBody?.title || '（无标题）' }}</h4>
+        <p class="v2-users__post-body">{{ postBody?.body }}</p>
+        <div v-if="postBody?.media?.length" class="v2-users__media">
+          <el-image v-for="item in postBody.media" :key="item.mediaId" :src="item.url" fit="cover" lazy
+                    :preview-src-list="[item.url]" hide-on-click-modal class="v2-users__media-item" />
+        </div>
+      </template>
+      <template #footer>
+        <el-button :disabled="postBodyLoading" @click="postBodyVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -155,8 +314,10 @@
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { actOnUser, listAdminUsers } from '../../api/admin'
+import { actOnUser, getAdminContent, listAdminContents, listAdminUsers, assignAccountRole, getAccountRole, listAdminRoles, type AdminRoleViewRow } from '../../api/admin'
+import type { AdminContentDetail } from '../../api/admin'
 import { me } from '../../api/auth'
 import { capabilityGap, capabilityNotice } from '../shared/capability'
 import {
@@ -164,19 +325,32 @@ import {
   accountStatusTag,
   accountStatusText,
   actorRoleText,
+  contentKindText,
+  contentStateTag,
+  contentStateText,
   formatRfc3339,
+  isUuidV7,
   maskedOrDash,
   verificationStatusText,
 } from '../shared/format'
+import type { TagType } from '../shared/format'
 import { describeActionFailure } from '../shared/errors'
 import { useCursorList } from '../shared/useCursorList'
+import { usePermissions } from '../../shared/permissions'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
 
 type Schemas = components['schemas']
 type UserRow = Schemas['AdminUserRecord']
 type UserAction = Schemas['AdminUserActionRequest']['action']
+type ContentRow = Schemas['AdminContentRecord']
 
 const { t } = useI18n()
+
+// V72：指派入口按有效权限显隐（roles.assign）。
+const { has: hasPermission, reloadPermissions } = usePermissions()
+
+const route = useRoute()
+const router = useRouter()
 
 const SELF_NOTICE = capabilityNotice('POST /api/v2/admin/users#DISABLE@SELF') ?? ''
 /** 真进程复现：未绑定 MFA 的管理员执行封禁 → 403 AUTH_MFA_REQUIRED；码在同一个 30 秒步内只用一次。 */
@@ -352,7 +526,165 @@ function receiptText(receipt: Schemas['AdminActionReceipt']): string {
   return `${statePart}；${auditPart}`
 }
 
+// ---------- 用户档案抽屉（V69）：承接内容审核台的作者深链 ----------
+
+const detailVisible = ref(false)
+/** 档案锚定的 userId：detailUser 永远从已加载行里现查，列表刷新后档案自动跟上最新事实。 */
+const detailUserId = ref('')
+const detailUser = computed<UserRow | null>(() => {
+  if (detailUserId.value === '') return null
+  return list.loaded.value.find((user) => user.userId === detailUserId.value) ?? null
+})
+
+/** el-table 插槽行收窄（帖子小表），与主表 asRow 同一理由。 */
+function asPost(row: unknown): ContentRow {
+  return row as ContentRow
+}
+
+const POST_MACHINE_TEXT: Record<string, string> = {
+  PASS: '机审通过',
+  RISKY: '机审转人工',
+  ERROR: '机审降级',
+}
+
+function postMachineText(value: ContentRow['machineDecision']): string {
+  return value ? POST_MACHINE_TEXT[value] ?? value : '—'
+}
+
+function postMachineTag(value: ContentRow['machineDecision']): TagType {
+  if (value === 'PASS') return 'success'
+  if (value === 'RISKY') return 'warning'
+  if (value === 'ERROR') return 'info'
+  return 'info'
+}
+
+// ---------- 他发布的帖子：listAdminContents 的契约 authorId 过滤直查服务端 ----------
+
+const authorPosts = ref<ContentRow[]>([])
+const postsLoading = ref(false)
+const postsError = ref('')
+
+async function loadAuthorPosts(userId: string): Promise<void> {
+  postsLoading.value = true
+  postsError.value = ''
+  authorPosts.value = []
+  try {
+    const page = await listAdminContents({ authorId: userId, limit: 20 })
+    authorPosts.value = page.items
+  } catch (cause) {
+    // 非法 userId 服务端 400；档案抽屉不因此关掉，错误就地呈现
+    postsError.value = describeActionFailure(cause)
+  } finally {
+    postsLoading.value = false
+  }
+}
+
+/** 打开档案：列表里有没有这一行都要开（帖子检索不依赖本地行），找不到时抽屉里如实提示。 */
+function openDetail(userId: string): void {
+  detailUserId.value = userId
+  detailVisible.value = true
+  postBodyVisible.value = false
+  postBody.value = null
+  if (!isUuidV7(userId)) {
+    // 契约注明非法 UUIDv7 直接 400：形状不对就不发请求，把话说明白
+    postsError.value = '链接里的 userId 形状不合法（契约 UuidV7），已跳过「他发布的帖子」查询'
+    authorPosts.value = []
+    postsLoading.value = false
+    return
+  }
+  void loadAuthorPosts(userId)
+}
+
+/** 内容审核台/举报台深链入口：route.query.userId 在手即开档案。 */
+function deepLinkUserId(): string {
+  const raw = route.query.userId
+  const value = Array.isArray(raw) ? raw[0] : raw
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+// ---------- 档案内的正文查看：与内容审核台同一详情端点 ----------
+
+const postBodyVisible = ref(false)
+const postBodyLoading = ref(false)
+const postBodyError = ref('')
+const postBody = ref<AdminContentDetail | null>(null)
+
+async function openPostBody(row: ContentRow): Promise<void> {
+  postBodyVisible.value = true
+  postBodyLoading.value = true
+  postBodyError.value = ''
+  postBody.value = null
+  try {
+    postBody.value = await getAdminContent(row.contentId, { skipCache: true })
+  } catch (cause) {
+    postBodyError.value = describeActionFailure(cause)
+  } finally {
+    postBodyLoading.value = false
+  }
+}
+
+/** 从档案直达审核台：处置动作仍在队列页做，档案只负责把人送到现场。 */
+function goReviewQueue(): void {
+  void router.push('/v2/contents')
+}
+
+// ── 分配角色（V72）──────────────────────────────────────────
+const roleAssignVisible = ref(false)
+const roleAssignLoading = ref(false)
+const roleAssignSaving = ref(false)
+const roleAssignTarget = ref<{ userId: string; nickname?: string; role?: string } | null>(null)
+const roleAssignPick = ref('')
+const roleAssignCurrentName = ref('')
+const assignableRoles = ref<AdminRoleViewRow[]>([])
+/** 指派入口显隐：未加载/拉取失败时 fail-open（同 permissions store 口径），服务端兜底。 */
+const canAssignRoles = ref(true)
+
+async function openRoleAssign(row: { userId: string; nickname?: string; role?: string }): Promise<void> {
+  roleAssignTarget.value = row
+  roleAssignPick.value = ''
+  roleAssignCurrentName.value = ''
+  roleAssignVisible.value = true
+  roleAssignLoading.value = true
+  try {
+    // 回显与可选项并行取：当前指派决定预选（未指派 = 空选项，生效内置权限集）。
+    const [page, current] = await Promise.all([
+      listAdminRoles({ skipCache: true }),
+      getAccountRole(row.userId),
+    ])
+    assignableRoles.value = page.items.filter(role => !role.builtIn)
+    if (current.roleId !== undefined && current.roleId !== null) {
+      roleAssignPick.value = current.roleId
+      roleAssignCurrentName.value = current.roleName ?? ''
+    }
+  } catch (cause) {
+    ElMessage.error(describeActionFailure(cause))
+  } finally {
+    roleAssignLoading.value = false
+  }
+}
+
+async function confirmRoleAssign(): Promise<void> {
+  const target = roleAssignTarget.value
+  if (target === null || roleAssignSaving.value) return
+  roleAssignSaving.value = true
+  try {
+    await assignAccountRole(target.userId, { roleId: roleAssignPick.value === '' ? null : roleAssignPick.value })
+    ElMessage.success(t('admin.v2.security.rbac.assignSuccess'))
+    roleAssignVisible.value = false
+  } catch (cause) {
+    // 403 防提权 / 404 角色不属于目标学校：原样透出。
+    ElMessage.error(describeActionFailure(cause))
+  } finally {
+    roleAssignSaving.value = false
+  }
+}
+
 defineExpose({
+  openRoleAssign,
+  confirmRoleAssign,
+  roleAssignVisible,
+  roleAssignPick,
+  assignableRoles,
   list,
   LOCAL_FILTER,
   VERIFICATION_OPTIONS,
@@ -373,18 +705,41 @@ defineExpose({
   LIVE_ACTIONS,
   ROLE_GATE_NOTICE,
   canIssueRoles,
+  detailVisible,
+  detailUserId,
+  detailUser,
+  openDetail,
+  deepLinkUserId,
+  authorPosts,
+  postsLoading,
+  postsError,
+  loadAuthorPosts,
+  openPostBody,
+  postBodyVisible,
+  postBody,
+  goReviewQueue,
 })
 
 onMounted(() => {
-  void list.reload()
+  // 先把首页拿到手再解深链：档案是否"在当前页"只有在列表落地后才有答案
+  void (async () => {
+    await list.reload()
+    const userId = deepLinkUserId()
+    if (userId !== '') openDetail(userId)
+  })()
   // 两个用途：把"自己那一行"的按钮按住；把"只有平台管理员能做"的版主动作按住。
   // 失败不阻塞列表，但角色闸必须退回最小心（canIssueRoles 保持 false）。
   me().then((user) => {
     selfId.value = user.userId
     canIssueRoles.value = user.role === 'PLATFORM_ADMIN'
+    // V72：指派按钮按有效权限键显隐（持有 roles.assign 才可见；服务端拦截器兜底）。
+    void reloadPermissions().then(() => {
+      canAssignRoles.value = hasPermission('roles.assign')
+    })
   }).catch(() => {
     selfId.value = ''
     canIssueRoles.value = false
+    canAssignRoles.value = false
   })
 })
 </script>
@@ -438,5 +793,38 @@ onMounted(() => {
 }
 .v2-users__alert {
   margin-bottom: 12px;
+}
+.v2-users__detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.v2-users__posts-title {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+.v2-users__posts-table {
+  margin-top: 4px;
+}
+.v2-users__post-title {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+.v2-users__post-body {
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.7;
+}
+.v2-users__media {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.v2-users__media-item {
+  width: 140px;
+  height: 140px;
+  border-radius: 8px;
 }
 </style>

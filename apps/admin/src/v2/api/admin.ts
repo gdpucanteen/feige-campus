@@ -52,6 +52,8 @@ export const ADMIN_PATHS = {
   verificationApprove: (id: string) => `/api/v2/admin/verifications/${id}/approve`,
   verificationReject: (id: string) => `/api/v2/admin/verifications/${id}/reject`,
   verificationRevoke: (id: string) => `/api/v2/admin/verifications/${id}/revoke`,
+  // V69：凭证原图短时签名 URL（审核台查看学生上传材料）
+  verificationEvidence: (id: string) => `/api/v2/admin/verifications/${id}/evidence-url`,
   accessPolicy: (tenantId: string) => `/api/v2/admin/schools/${tenantId}/access-policy`,
   errandOrders: '/api/v2/admin/errand/orders',
   errandConfig: '/api/v2/admin/errand/config',
@@ -72,6 +74,18 @@ export const ADMIN_PATHS = {
   errandContact: (orderId: string) => `/api/v2/admin/errand/orders/${orderId}/contact`,
   errandRescueQueue: '/api/v2/admin/errand/rescue-queue',
   adminRiders: '/api/v2/admin/errand/riders',
+  // 2026-10-09 跑腿 V4 第四/五批：SLA 救援任务、风险误判申诉、校园取送区域
+  errandSlaTasks: '/api/v2/admin/errand/sla-tasks',
+  errandOrderSlaTasks: (orderId: string) => `/api/v2/admin/errand/orders/${orderId}/sla-tasks`,
+  errandSlaTaskClose: (taskId: string) => `/api/v2/admin/errand/sla-tasks/${taskId}/close`,
+  errandRiskAppeals: '/api/v2/admin/errand/risk-appeals',
+  errandRiskAppealResolve: (appealId: string) => `/api/v2/admin/errand/risk-appeals/${appealId}/resolve`,
+  errandZones: '/api/v2/admin/errand/zones',
+  errandZone: (zoneId: string) => `/api/v2/admin/errand/zones/${zoneId}`,
+  // 2026-10-09 提现队列（V77）：裁决放款/驳回（只有 PENDING 可动，终态再动 409）
+  adminWithdrawals: '/api/v2/admin/withdrawals',
+  adminWithdrawalComplete: (id: string) => `/api/v2/admin/withdrawals/${id}/complete`,
+  adminWithdrawalReject: (id: string) => `/api/v2/admin/withdrawals/${id}/reject`,
   media: '/api/v2/media',
   mediaDownloadUrl: (id: string) => `/api/v2/media/${id}/download-url`,
   aiConversations: '/api/v2/ai/conversations',
@@ -360,7 +374,7 @@ export function listAuditLogs(query: { cursor?: string; limit?: number; actorId?
   return apiClient.page<AuditLog>(ADMIN_PATHS.auditLogs, query as QueryParams)
 }
 
-export function statsOverview(query: { rangeDays?: number; topN?: number } = {}, options?: RequestOptions): Promise<AdminStatsOverview> {
+export function statsOverview(query: ListQuery<'adminStatsOverview'> = {}, options?: RequestOptions): Promise<AdminStatsOverview> {
   return apiClient.get<AdminStatsOverview>(ADMIN_PATHS.statsOverview, query as QueryParams, { skipCache: true, ...options })
 }
 
@@ -650,4 +664,226 @@ export async function streamAiMessage(
 
 export function listAiUsage(query: { cursor?: string; limit?: number; conversationId?: string } = {}): Promise<CursorPage<Schemas['AiUsageRecord']>> {
   return apiClient.page<Schemas['AiUsageRecord']>(ADMIN_PATHS.aiUsage, query as QueryParams)
+}
+
+// ---------- V69：校区（学校/租户）管理 + 支付渠道状态 + 认证凭证原图 ----------
+
+/**
+ * 校区即租户：响应里的 tenantId 是契约 TenantId（十进制字符串，BIGINT 走 JSON number 会在
+ * 2^53 以上静默失真；铁律禁止这一格叫 schoolId），version 是行乐观锁（更新要回填 expectedVersion）。
+ */
+export type CampusRecord = Schemas['CampusRecord']
+export type MemberSwitchPolicy = Schemas['MemberSwitchPolicy']
+
+export const ADMIN_PATHS_CAMPUSES = {
+  campuses: '/api/v2/admin/campuses',
+  campus: (tenantId: Schemas['TenantId']) => `/api/v2/admin/campuses/${tenantId}`,
+} as const
+
+export function listCampuses(options?: RequestOptions): Promise<Schemas['CampusListResponse']> {
+  return apiClient.get<Schemas['CampusListResponse']>(ADMIN_PATHS_CAMPUSES.campuses, undefined,
+    { skipCache: true, ...options })
+}
+
+export function createCampus(body: { name: string; memberSwitchPolicy: MemberSwitchPolicy;
+  latitude?: number; longitude?: number },
+  options?: RequestOptions): Promise<CampusRecord> {
+  return apiClient.post<CampusRecord>(ADMIN_PATHS_CAMPUSES.campuses, body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+export function updateCampus(tenantId: Schemas['TenantId'],
+  body: { name?: string; status?: 'ACTIVE' | 'DISABLED'; memberSwitchPolicy?: MemberSwitchPolicy;
+    latitude?: number; longitude?: number; expectedVersion: number; reason: string },
+  options?: RequestOptions): Promise<CampusRecord> {
+  return apiClient.put<CampusRecord>(ADMIN_PATHS_CAMPUSES.campus(tenantId), body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+/** 支付渠道配置状态（只读）：凭据本体永不下发，页面按 configured/missingFields 渲染缺失清单。 */
+export type PaymentChannelsView = Schemas['PaymentChannelsView']
+
+export const ADMIN_PATHS_PAYMENT_CHANNELS = '/api/v2/admin/settings/payment-channels'
+
+export function getPaymentChannelSettings(options?: RequestOptions): Promise<PaymentChannelsView> {
+  return apiClient.get<PaymentChannelsView>(ADMIN_PATHS_PAYMENT_CHANNELS, undefined,
+    { skipCache: true, ...options })
+}
+
+/** 凭证原图短时签名 URL：url 是 bearer 凭证，只在内存中转手给 <img>，绝不落日志/存储。 */
+export type EvidenceUrlView = Schemas['EvidenceUrlView']
+
+export function getVerificationEvidenceUrl(verificationId: string,
+  options?: RequestOptions): Promise<EvidenceUrlView> {
+  return apiClient.get<EvidenceUrlView>(ADMIN_PATHS.verificationEvidence(verificationId), undefined,
+    { skipCache: true, ...options })
+}
+
+// ── 细粒度 RBAC（V72）：权限目录 / 自定义角色 / 账号指派 ──────────────
+
+export type AdminPermissionOption = Schemas['AdminPermissionOption']
+export type AdminPermissionGroup = Schemas['AdminPermissionGroup']
+export type AdminPermissionCatalogView = Schemas['AdminPermissionCatalog']
+export type AdminRoleViewRow = Schemas['AdminRoleView']
+export type AdminRolePage = Schemas['AdminRoleListResponse']
+export type AdminRoleUpsertInput = Schemas['AdminRoleUpsertRequest']
+export type AdminRoleAssignInput = Schemas['AdminRoleAssignRequest']
+export type AdminRoleAssignResult = Schemas['AdminRoleAssignResult']
+export type AdminAccountRoleView = Schemas['AdminAccountRoleView']
+export type AdminRoleMember = Schemas['AdminRoleMember']
+export type AdminRoleMemberPage = Schemas['AdminRoleMemberListResponse']
+
+export const ADMIN_RBAC_PATHS = {
+  permissions: '/api/v2/admin/permissions',
+  roles: '/api/v2/admin/roles',
+  role: (roleId: string) => `/api/v2/admin/roles/${roleId}`,
+  roleMembers: (roleId: string) => `/api/v2/admin/roles/${roleId}/members`,
+  assignRole: (accountId: string) => `/api/v2/admin/users/${accountId}/role`,
+} as const
+
+/** 权限点目录（按权限集分组）：角色编辑器的勾选树数据源。 */
+export function getPermissionCatalog(options?: RequestOptions): Promise<AdminPermissionCatalogView> {
+  return apiClient.get<AdminPermissionCatalogView>(ADMIN_RBAC_PATHS.permissions, undefined,
+    { skipCache: true, ...options })
+}
+
+/** 本校角色列表（内置只读 + 自定义），角色数量有限、一次取全。 */
+export function listAdminRoles(options?: RequestOptions): Promise<AdminRolePage> {
+  return apiClient.get<AdminRolePage>(ADMIN_RBAC_PATHS.roles, { limit: 100 }, options)
+}
+
+/** 创建自定义角色：服务端强制"权限集 ⊆ 操作者本人有效权限"（越权 403 点名键）。 */
+export function createAdminRole(input: AdminRoleUpsertInput, options?: RequestOptions): Promise<AdminRoleViewRow> {
+  return apiClient.post<AdminRoleViewRow>(ADMIN_RBAC_PATHS.roles, input, { skipRetry: true, ...options })
+}
+
+/** 修改自定义角色（名称/描述/权限集整体替换）；内置角色 409。 */
+export function updateAdminRole(roleId: string, input: AdminRoleUpsertInput,
+  options?: RequestOptions): Promise<AdminRoleViewRow> {
+  return apiClient.put<AdminRoleViewRow>(ADMIN_RBAC_PATHS.role(roleId), input, { skipRetry: true, ...options })
+}
+
+/** 删除自定义角色：仍有在册成员时 409，需先在用户管理解除指派。 */
+export function deleteAdminRole(roleId: string, options?: RequestOptions): Promise<void> {
+  return apiClient.del<void>(ADMIN_RBAC_PATHS.role(roleId), { skipRetry: true, ...options })
+}
+
+/** 角色在册成员分页（游标；用户管理解除指派后此列表随之缩短）。 */
+export function listRoleMembers(roleId: string, query: { cursor?: string; limit?: number } = {},
+  options?: RequestOptions): Promise<AdminRoleMemberPage> {
+  return apiClient.get<AdminRoleMemberPage>(ADMIN_RBAC_PATHS.roleMembers(roleId), query, options)
+}
+
+/** 账号当前指派回显（roleId/roleName 省略 = 未指派，当前生效内置权限集）。 */
+export function getAccountRole(accountId: string, options?: RequestOptions): Promise<AdminAccountRoleView> {
+  return apiClient.get<AdminAccountRoleView>(ADMIN_RBAC_PATHS.assignRole(accountId), undefined,
+    { skipCache: true, ...options })
+}
+
+/** 给账号指派自定义角色（roleId=null 解除指派，回退内置权限集）。 */
+export function assignAccountRole(accountId: string, input: AdminRoleAssignInput,
+  options?: RequestOptions): Promise<AdminRoleAssignResult> {
+  return apiClient.put<AdminRoleAssignResult>(ADMIN_RBAC_PATHS.assignRole(accountId), input,
+    { skipRetry: true, ...options })
+}
+
+// ---------- 跑腿 V4 第四/五批：SLA 救援任务（6.2）、风险误判申诉（6.4）、校园取送区域（6.1） ----------
+
+export type AdminErrandSlaTaskRow = Schemas['AdminErrandSlaTaskRow']
+export type ErrandSlaTaskCreateRequest = Schemas['ErrandSlaTaskCreateRequest']
+export type ErrandSlaTaskCloseRequest = Schemas['ErrandSlaTaskCloseRequest']
+export type AdminErrandRiskAppealRow = Schemas['AdminErrandRiskAppealRow']
+export type ErrandRiskAppealResolveRequest = Schemas['ErrandRiskAppealResolveRequest']
+export type ErrandZoneRow = Schemas['ErrandZoneRow']
+export type ErrandZoneUpsertRequest = Schemas['ErrandZoneUpsertRequest']
+
+/**
+ * SLA 任务队列（GET /admin/errand/sla-tasks）：本校任务按到期升序（NULLS LAST），
+ * status/layer/kind 全部服务端筛选，keyset 游标。
+ */
+export function listErrandSlaTasks(query: ListQuery<'listErrandSlaTasks'> = {}): Promise<CursorPage<AdminErrandSlaTaskRow>> {
+  return apiClient.page<AdminErrandSlaTaskRow>(ADMIN_PATHS.errandSlaTasks, query as QueryParams)
+}
+
+/**
+ * 开立分层 SLA 救援任务（POST /admin/errand/orders/{id}/sla-tasks）：
+ * 同租户同订单同 kind 只有一条 OPEN 任务——重复告警按唯一键幂等去重，不静默重试。
+ */
+export function createErrandSlaTask(orderId: string, body: ErrandSlaTaskCreateRequest,
+                                   options?: RequestOptions): Promise<AdminErrandSlaTaskRow> {
+  return apiClient.post<AdminErrandSlaTaskRow>(ADMIN_PATHS.errandOrderSlaTasks(orderId), body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+/** 关闭 SLA 任务（POST /admin/errand/sla-tasks/{taskId}/close）：result 处置结论必填（审计）；只有 OPEN 可关，终态再动 409。 */
+export function closeErrandSlaTask(taskId: string, body: ErrandSlaTaskCloseRequest,
+                                  options?: RequestOptions): Promise<Schemas['AdminActionReceipt']> {
+  return apiClient.post<Schemas['AdminActionReceipt']>(ADMIN_PATHS.errandSlaTaskClose(taskId), body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+/** 风险误判申诉列表（GET /admin/errand/risk-appeals）：低频人工面，有界 ≤200，非游标，status 服务端筛选。 */
+export function listErrandRiskAppeals(query: ListQuery<'listErrandRiskAppeals'> = {},
+                                     options?: RequestOptions): Promise<Schemas['ErrandRiskAppealListResponse']> {
+  return apiClient.get<Schemas['ErrandRiskAppealListResponse']>(ADMIN_PATHS.errandRiskAppeals,
+    query as QueryParams, options)
+}
+
+/** 裁决申诉（POST /admin/errand/risk-appeals/{appealId}/resolve）：uphold=true 维持 / false 误判翻案；并发裁决 CAS 单胜，败方 409。 */
+export function resolveErrandRiskAppeal(appealId: string, body: ErrandRiskAppealResolveRequest,
+                                       options?: RequestOptions): Promise<Schemas['AdminActionReceipt']> {
+  return apiClient.post<Schemas['AdminActionReceipt']>(ADMIN_PATHS.errandRiskAppealResolve(appealId), body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+/** 校园取送区域列表（GET /admin/errand/zones）：campusId 缺省 = 当前租户全部校区，keyset 游标。 */
+export function listErrandZones(query: ListQuery<'listErrandZones'> = {}): Promise<CursorPage<ErrandZoneRow>> {
+  return apiClient.page<ErrandZoneRow>(ADMIN_PATHS.errandZones, query as QueryParams)
+}
+
+/**
+ * 新建校园取送区域（POST /admin/errand/zones）：openMinute/closeMinute 是当日分钟数（0–1439），
+ * close < open 表示跨零点营业窗口；同幂等键重放返回首次结果。
+ */
+export function createErrandZone(body: ErrandZoneUpsertRequest,
+                                options?: RequestOptions): Promise<ErrandZoneRow> {
+  return apiClient.post<ErrandZoneRow>(ADMIN_PATHS.errandZones, body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+/** 更新区域（PUT /admin/errand/zones/{id}）：请求形状与新建一致；行 version 供服务端并发裁决，冲突 409。 */
+export function updateErrandZone(zoneId: string, body: ErrandZoneUpsertRequest,
+                                options?: RequestOptions): Promise<ErrandZoneRow> {
+  return apiClient.put<ErrandZoneRow>(ADMIN_PATHS.errandZone(zoneId), body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+// ---------- 提现队列（V77）：裁决（放款 = 出款给用户；驳回 = 解冻回可用余额） ----------
+
+export type AdminWithdrawalRecord = Schemas['AdminWithdrawalRecord']
+export type AdminWithdrawalView = Schemas['AdminWithdrawalView']
+
+/**
+ * 提现队列（GET /admin/withdrawals）：本校全部用户的 WITHDRAWAL 结算单，
+ * 创建序倒序 keyset 游标；state 服务端筛选，缺省返回全部状态。
+ */
+export function listAdminWithdrawals(query: ListQuery<'adminListWithdrawals'> = {}): Promise<CursorPage<AdminWithdrawalRecord>> {
+  return apiClient.page<AdminWithdrawalRecord>(ADMIN_PATHS.adminWithdrawals, query as QueryParams)
+}
+
+/**
+ * 放款（POST /admin/withdrawals/{id}/complete）：解冻槽位出款给用户，领域内 CAS；
+ * reason 必填并双轨落审计（operation_audit + 资金侧结算审计）。只有 PENDING 可动，终态再动 409。
+ */
+export function completeAdminWithdrawal(id: string, reason: string,
+                                        options?: RequestOptions): Promise<AdminWithdrawalView> {
+  return apiClient.post<AdminWithdrawalView>(ADMIN_PATHS.adminWithdrawalComplete(id), { reason },
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+/** 驳回（POST /admin/withdrawals/{id}/reject）：解冻回用户可用余额（不出款）；理由必填，双轨落审计。 */
+export function rejectAdminWithdrawal(id: string, reason: string,
+                                      options?: RequestOptions): Promise<AdminWithdrawalView> {
+  return apiClient.post<AdminWithdrawalView>(ADMIN_PATHS.adminWithdrawalReject(id), { reason },
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
 }

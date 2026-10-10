@@ -62,13 +62,50 @@ describe('useLowcodeDocument', () => {
     expect(ids.filter((id) => id.startsWith('badge'))).toEqual(['badge', 'badge-2'])
   })
 
-  it('复制节点生成唯一副本并紧随其后', () => {
+  it('复制节点生成唯一副本并紧随其后，选中态接管到副本', () => {
     const editor = freshEditor()
     editor.instantiateFromTemplate('campus-home-v1')
     editor.duplicateNode('home-title')
     const ids = editor.nodeSummaries.value[0].nodes.map((n) => n.id)
     expect(ids).toContain('home-title-copy')
     expect(ids.indexOf('home-title-copy')).toBe(ids.indexOf('home-title') + 1)
+    // 复制后选中新副本：用户紧接着改副本文案/拖位是主路径
+    expect(editor.selectedNodeId.value).toBe('home-title-copy')
+  })
+
+  it('剪贴板：空剪贴板粘贴被拒；复制→粘贴生成独立子树（id 重生成、props 深拷贝互不影响）', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+
+    // 空剪贴板直接粘贴被拒
+    const empty = editor.pasteNode(null, null, 'home-region')
+    expect(empty.ok).toBe(false)
+    expect(empty.message).toContain('剪贴板为空')
+
+    // 复制容器节点 → 粘贴到同区域
+    editor.copyNode('home-title')
+    const pasted = editor.pasteNode(null, null, 'header-region')
+    expect(pasted.ok).toBe(true)
+    expect(pasted.nodeId).toBeDefined()
+    const ids = editor.nodeSummaries.value[0].nodes.map((n) => n.id)
+    expect(ids).toContain(pasted.nodeId!)
+    // 子树/兄弟 id 不与剪贴板源冲突（pasteCloneTree 全量重生成）
+    expect(new Set(ids).size).toBe(ids.length)
+
+    // 深拷贝独立：改副本 props 不影响源节点
+    editor.updateNodeProps(pasted.nodeId!, 'content', '副本内容')
+    const source = editor.page.value!.regions[0].nodes.find((n) => n.id === 'home-title')!
+    expect((source.props as { content: string }).content).not.toBe('副本内容')
+    const copyNodeInDoc = editor.page.value!.regions[0].nodes.find((n) => n.id === pasted.nodeId)!
+    expect((copyNodeInDoc.props as { content: string }).content).toBe('副本内容')
+
+    // 撤销链：第一步回退 props 修改（副本仍在），第二步移除粘贴副本（剪贴板仍可再粘贴，Figma 式语义）
+    editor.undo()
+    expect(editor.nodeSummaries.value[0].nodes.some((n) => n.id === pasted.nodeId)).toBe(true)
+    editor.undo()
+    expect(editor.nodeSummaries.value[0].nodes.some((n) => n.id === pasted.nodeId)).toBe(false)
+    const again = editor.pasteNode(null, null, 'header-region')
+    expect(again.ok).toBe(true)
   })
 
   it('上移/下移交换位置，越界为无操作', () => {
@@ -201,6 +238,27 @@ describe('useLowcodeDocument', () => {
     const title = editor.page.value!.regions[0].nodes.find((n) => n.id === 'home-title')!
     expect(title.style?.color).toBe('token:primary')
     expect(title.props).toEqual({ content: '改成新值', lines: 1 })
+  })
+
+  it('保存后同键微调可一步撤销回保存点（回归：markSaved 未清合并键导致撤销跨过保存点）', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+
+    // 改颜色 → 保存 → 继续拖同一颜色滑块（同键合并链不推历史）
+    editor.updateNodeStyle('home-title', 'color', '#111111')
+    editor.markSaved()
+    const savedJson = editor.toJson()
+
+    editor.updateNodeStyle('home-title', 'color', '#222222')
+    editor.updateNodeStyle('home-title', 'color', '#333333')
+    expect(editor.dirty.value).toBe(true)
+
+    // 一步撤销应回到保存时刻（#111111），而不是跨过保存点回到模板初始 token:primary
+    editor.undo()
+    const title = editor.page.value!.regions[0].nodes.find((n) => n.id === 'home-title')!
+    expect(title.style?.color).toBe('#111111')
+    expect(editor.toJson()).toBe(savedJson)
+    expect(editor.dirty.value).toBe(false)
   })
 
   it('条件显隐（visibleWhen）：白名单守卫拒绝非法入参；合法条件落档、清除恢复常显', () => {
@@ -384,6 +442,16 @@ describe('useLowcodeDocument · 事件与动作编排', () => {
     expect(ok.ok).toBe(true)
     expect(editor.pageDataBindings.value).toHaveLength(1)
     expect(editor.pageDataBindings.value[0].fieldMapping).toHaveLength(2)
+
+    // 与现存绑定完全相同的再保存：不产生撤销记录（口径对齐 updateNodeProps 的 sameValue 守卫）
+    const canUndoBefore = editor.canUndo.value
+    const same = editor.upsertDataBinding('activity-list', 'ds-activity-list', [
+      { from: 'items.0.title', to: 'props.items' },
+      { from: 'items', to: 'props.items' },
+    ])
+    expect(same.ok).toBe(true)
+    expect(same.message).toContain('未变化')
+    expect(editor.canUndo.value).toBe(canUndoBefore)
 
     editor.undo()
     expect(editor.pageDataBindings.value).toHaveLength(1)

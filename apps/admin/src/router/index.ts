@@ -1,5 +1,9 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import { hasV2SessionToken, V2_SESSION_PATH } from '@/v2/api/session'
+import { allMenuLeaves } from '../layout/menu'
+
+/** 登录后的落地页（menu.ts 的根入口；无权直连页面的重定向目标）。 */
+const OVERVIEW_PATH = '/v2/overview'
 
 const Layout = () => import('@/layout/index.vue')
 
@@ -103,6 +107,24 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '跑腿工作台', icon: 'Van', i18nKey: 'admin.menu.errand' },
       },
       {
+        path: 'errand/sla-tasks',
+        name: 'V2ErrandSlaTasks',
+        component: () => import('@/v2/views/errand/sla-tasks.vue'),
+        meta: { title: '跑腿救援队列', icon: 'Warning' },
+      },
+      {
+        path: 'errand/risk-appeals',
+        name: 'V2ErrandRiskAppeals',
+        component: () => import('@/v2/views/errand/risk-appeals.vue'),
+        meta: { title: '跑腿风险申诉', icon: 'ChatDotRound' },
+      },
+      {
+        path: 'errand/zones',
+        name: 'V2ErrandZones',
+        component: () => import('@/v2/views/errand/zones.vue'),
+        meta: { title: '跑腿区域配置', icon: 'Grid' },
+      },
+      {
         path: 'riders',
         name: 'V2Riders',
         component: () => import('@/v2/views/riders/index.vue'),
@@ -175,6 +197,12 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '评价申诉', icon: 'Star' },
       },
       {
+        path: 'withdrawals',
+        name: 'V2Withdrawals',
+        component: () => import('@/v2/views/settings/withdrawals.vue'),
+        meta: { title: '提现队列', icon: 'Money' },
+      },
+      {
         path: 'courses',
         name: 'V2Courses',
         component: () => import('@/v2/views/courses/index.vue'),
@@ -210,6 +238,12 @@ export const routes: RouteRecordRaw[] = [
         component: () => import('@/v2/views/settings/payment.vue'),
         meta: { title: '支付渠道配置', icon: 'Wallet' },
       },
+      {
+        path: 'campuses',
+        name: 'V2Campuses',
+        component: () => import('@/v2/views/settings/campuses.vue'),
+        meta: { title: '校区管理', icon: 'School' },
+      },
     ],
   },
   // 404 兜底路由 — 访问不存在的路径时显示 404 页面而非空白
@@ -227,9 +261,12 @@ const router = createRouter({
 })
 
 // 路由守卫 — V2 会话门（V2-only 收敛后的唯一守卫）。
-// 角色判定交给服务端（401/403）：这里只把"有没有 V2 会话"当门，
-// RBAC/schoolId 的前端复判随 V1 登录态一起删除——留下第二套真相只会和令牌打架。
-router.beforeEach((to, _from, next) => {
+// 角色判定交给服务端（401/403）：这里把"有没有 V2 会话"当门；
+// V72 起补上菜单可见性的前端复判——直连 URL 的无权页面被引到概况落地页，
+// 而不是渲染一个每个接口都会 403 的空壳；概况本身也无权时改引到该账号第一个
+// 有权限的菜单叶子（绝不引向自己，那在 prod 下是无人熔断的死循环）。
+// 真正的强制始终在服务端拦截器。
+router.beforeEach(async (to, _from, next) => {
   if (to.path === V2_SESSION_PATH) {
     next()
     return
@@ -237,6 +274,40 @@ router.beforeEach((to, _from, next) => {
   if (!hasV2SessionToken()) {
     next(V2_SESSION_PATH)
     return
+  }
+  // 权限守卫：会话有效才拉权限；未命中菜单权限键的页面重定向到概况。
+  // 刻意动态 import：router 模块图不背 api/client→session 的静态依赖（会话门在
+  // 未登录时就要跑起来）。加载/拉取失败一律放行——与权限 store 的 fail-open 同一口径：
+  // 前端藏不起菜单只是体验损失，服务端拦截器才是裁决者，403 由错误页兜底。
+  try {
+    const { reloadPermissions, usePermissions } = await import('@/v2/shared/permissions')
+    await reloadPermissions()
+    const permissions = usePermissions()
+    const permission = allMenuLeaves().find(item => item.path === to.path)?.permission
+    if (permission !== undefined && !permissions.has(permission)) {
+      if (to.path !== OVERVIEW_PATH) {
+        next(OVERVIEW_PATH)
+        return
+      }
+      // 落地页自己也在 RBAC 管辖内（menu.ts 给 /v2/overview 挂了 overview.read，内置角色
+      // MODERATOR 恰好不含它，而登录页固定 push('/v2/overview')）。此时再 next(OVERVIEW_PATH)
+      // 就是 /v2/overview → /v2/overview 的自指向重定向：vue-router 4 的 30 次熔断只在 dev 计数
+      // （prod 分支被 NODE_ENV 条件排除），prod 下该账号登录后彻底卡死。改落该账号真持有
+      // 权限的那一格——取第一个有权限的菜单叶子（叶子必然过得了这道守卫，因此不会成环）。
+      const fallback = allMenuLeaves().find(
+        item => item.path !== OVERVIEW_PATH && item.permission !== undefined && permissions.has(item.permission),
+      )
+      // 一枚有权限的叶子都没有：放行概况。服务端拦截器才是裁决者，
+      // 前端宁可多渲染一页再由 403 兜底，也不能把人锁在守卫里（与本文件既有 fail-open 同一口径）。
+      if (fallback === undefined) {
+        next()
+        return
+      }
+      next(fallback.path)
+      return
+    }
+  } catch {
+    // fail-open：见上。
   }
   next()
 })

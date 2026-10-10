@@ -6,10 +6,10 @@
           <span class="v2-sh-review__title">二手商品审核</span>
           <div>
             <el-radio-group v-model="stateFilter" :disabled="busy" @change="reload">
-              <el-radio-button value="REVIEWING">待审核</el-radio-button>
-              <el-radio-button value="ON_SALE">在售</el-radio-button>
-              <el-radio-button value="REJECTED">已驳回</el-radio-button>
-              <el-radio-button value="REMOVED">已下架</el-radio-button>
+              <!-- 值域从契约派生的 domain 渲染：手写按钮会漏态（LOCKED/SOLD 就这样漏过） -->
+              <el-radio-button v-for="value in SECONDHAND_LISTING_STATE_DOMAIN" :key="value" :value="value">
+                {{ STATE_LABELS[value] ?? value }}
+              </el-radio-button>
             </el-radio-group>
             <el-button :disabled="busy" @click="reload">刷新</el-button>
           </div>
@@ -35,14 +35,16 @@
               <div class="v2-sh-review__item">
                 <span class="v2-sh-review__item-title">{{ row.title }}</span>
                 <span class="v2-sh-review__item-meta">
-                  {{ (row.priceAmountMinor / 100).toFixed(2) }} 元 · {{ row.conditionLevel }}
+                  {{ (row.priceAmountMinor / 100).toFixed(2) }} 元 · {{ CONDITION_LABELS[row.conditionLevel] ?? row.conditionLevel }}
                   <el-tag v-if="row.anonymous" size="small" type="info">匿名</el-tag>
                 </span>
                 <span class="v2-sh-review__item-meta">卖家 {{ row.seller?.handle || row.seller?.authorId }}</span>
               </div>
             </template>
           </el-table-column>
-          <el-table-column prop="state" label="状态" width="110" />
+          <el-table-column label="状态" width="110">
+            <template #default="{ row }">{{ STATE_LABELS[row.state] ?? row.state }}</template>
+          </el-table-column>
           <el-table-column prop="createdAt" label="发布时间" min-width="160" />
           <el-table-column label="操作" width="200">
             <template #default="{ row }">
@@ -76,6 +78,7 @@ import { onMounted, ref } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { listSecondhandReviewQueue, reviewSecondhandListing } from '@/v2/api/admin'
 import { presentError } from '@/v2/views/shared/errors'
+import { SECONDHAND_LISTING_STATE_DOMAIN } from '@/v2/views/shared/format'
 
 type ListingRow = {
   id: string
@@ -96,6 +99,13 @@ const phase = ref<'loading' | 'ready' | 'error'>('loading')
 const errorText = ref('')
 const busy = ref(false)
 const stateFilter = ref('REVIEWING')
+/** 状态与成色都不把后端枚原本样摊给运营：词表与筛选值域同源，改枚举时这里红而不是静默外显。 */
+const STATE_LABELS: Record<string, string> = {
+  REVIEWING: '待审核', ON_SALE: '在售', LOCKED: '交易中', SOLD: '已售出', REMOVED: '已下架', REJECTED: '已驳回',
+}
+const CONDITION_LABELS: Record<string, string> = {
+  NEW: '全新', LIKE_NEW: '几乎全新', GOOD: '成色良好', FAIR: '有使用痕迹', BROKEN: '故障/配件',
+}
 const rows = ref<ListingRow[]>([])
 const nextCursor = ref<string | null>(null)
 

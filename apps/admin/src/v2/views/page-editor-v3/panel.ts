@@ -57,6 +57,31 @@ export function componentPanelGroups(targets: readonly LowcodeTarget[] = ['h5', 
   }))
 }
 
+/**
+ * 组件面板搜索（P0：30 组件的检索底线）：按显示名/类型 key/类目中文标签的
+ * 大小写不敏感包含匹配过滤，保持注册表顺序与原分组结构。
+ * 空关键词 = 全量（即 componentPanelGroups 的原样输出）。
+ */
+export function searchPanelItems(
+  groups: ComponentPanelGroup[],
+  keyword: string,
+): ComponentPanelGroup[] {
+  // 运行时容错：el-input 的测试替身/受控绑定可能传入非字符串（数字/Event），归一后再匹配
+  const needle = String(keyword ?? '').trim().toLowerCase()
+  if (!needle) return groups
+  return groups
+    .map((group) => {
+      // 类目标签在分组层匹配（ComponentPanelItem 不携带 category——它属于分组）
+      const groupLabel = (CATEGORY_LABELS[group.category] ?? group.category).toLowerCase()
+      const items = group.items.filter((item) =>
+        item.displayName.toLowerCase().includes(needle)
+        || item.componentType.toLowerCase().includes(needle)
+        || groupLabel.includes(needle))
+      return { ...group, items }
+    })
+    .filter((group) => group.items.length > 0)
+}
+
 export interface PropFieldItemPropertyDescriptor {
   key: string
   type: 'string' | 'number' | 'boolean'

@@ -90,6 +90,9 @@
           <el-table-column prop="role" label="角色" width="100" />
           <el-table-column prop="state" label="状态" width="140" />
           <el-table-column prop="amountMinor" label="金额（分）" width="120" />
+          <el-table-column prop="pickupAddress" label="自取地点" min-width="180" />
+          <el-table-column prop="carrierCode" label="承运方式" width="110" />
+          <el-table-column prop="trackingNo" label="运单号" width="140" />
           <el-table-column prop="createdAt" label="创建时间" min-width="180" />
         </el-table>
 
@@ -98,6 +101,10 @@
           <el-table-column prop="id" label="订单 ID" min-width="220" />
           <el-table-column prop="role" label="角色" width="110" />
           <el-table-column prop="state" label="状态" width="150" />
+          <el-table-column prop="itemType" label="物品类型" width="110" />
+          <el-table-column prop="pickupPoint" label="取货点" min-width="160" />
+          <el-table-column prop="deliverToPoint" label="送达点" min-width="160" />
+          <el-table-column prop="itemValueMinor" label="价值声明（分）" width="130" />
           <el-table-column prop="createdAt" label="创建时间" min-width="180" />
         </el-table>
 

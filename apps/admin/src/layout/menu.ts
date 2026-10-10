@@ -8,6 +8,11 @@
  *
  * 新增页面 = 路由表登记一条 + 在这里挑一个组挂一条，两处都不需要动渲染逻辑；
  * 两者不一致会被 layout-menu.spec 的「菜单路径必须能落在真实路由上」拦住。
+ *
+ * V72 细粒度 RBAC：每个叶子挂 permission（AdminPermissionCatalog 目录键），
+ * 布局按 GET /auth/permissions 的有效键集过滤显隐——展示层而已，真正的强制在服务端
+ * AdminPermissionInterceptor（路径+方法 → 键注册表）。键与注册表的对应关系必须与
+ * 服务端一致，改服务端注册表时同步改这里。
  */
 export interface MenuLeaf {
   /** 与路由表一致的完整路径；el-menu router 模式下 index = 跳转目标 = 高亮判据 */
@@ -17,6 +22,8 @@ export interface MenuLeaf {
   readonly icon: string
   /** `admin.menu.*` 键；布局渲染用 t(i18nKey)，键缺译时回退 title */
   readonly i18nKey?: string
+  /** V72：进入该页所需权限键；undefined = 不受 RBAC 管（如纯自助页） */
+  readonly permission?: string
 }
 
 export interface MenuGroup {
@@ -30,7 +37,7 @@ export interface MenuGroup {
 
 /** 不分组的一级入口（渲染成普通菜单项，排在所有分组之前）。 */
 export const MENU_ROOT_ITEMS: readonly MenuLeaf[] = [
-  { path: '/v2/overview', title: '运营概况', icon: 'Odometer', i18nKey: 'admin.menu.overview' },
+  { path: '/v2/overview', title: '运营概况', icon: 'Odometer', i18nKey: 'admin.menu.overview', permission: 'overview.read' },
 ]
 
 export const MENU_GROUPS: readonly MenuGroup[] = [
@@ -40,11 +47,11 @@ export const MENU_GROUPS: readonly MenuGroup[] = [
     i18nKey: 'admin.menu.group_forum',
     icon: 'ChatDotRound',
     children: [
-      { path: '/v2/contents', title: '内容审核', icon: 'CircleCheck', i18nKey: 'admin.menu.contents' },
-      { path: '/v2/reports', title: '举报裁决', icon: 'Warning', i18nKey: 'admin.menu.reports' },
-      { path: '/v2/topics', title: '话题管理', icon: 'Collection', i18nKey: 'admin.menu.topics' },
-      { path: '/v2/boards', title: '板块列表', icon: 'Grid', i18nKey: 'admin.menu.boards' },
-      { path: '/v2/forum-settings', title: '论坛设置中心', icon: 'Setting', i18nKey: 'admin.menu.forumSettings' },
+      { path: '/v2/contents', title: '内容审核', icon: 'CircleCheck', i18nKey: 'admin.menu.contents', permission: 'forum.contents' },
+      { path: '/v2/reports', title: '举报裁决', icon: 'Warning', i18nKey: 'admin.menu.reports', permission: 'forum.reports' },
+      { path: '/v2/topics', title: '话题管理', icon: 'Collection', i18nKey: 'admin.menu.topics', permission: 'forum.topics' },
+      { path: '/v2/boards', title: '板块列表', icon: 'Grid', i18nKey: 'admin.menu.boards', permission: 'forum.boards' },
+      { path: '/v2/forum-settings', title: '论坛设置中心', icon: 'Setting', i18nKey: 'admin.menu.forumSettings', permission: 'forum.settings' },
     ],
   },
   {
@@ -53,9 +60,13 @@ export const MENU_GROUPS: readonly MenuGroup[] = [
     i18nKey: 'admin.menu.group_errand',
     icon: 'Van',
     children: [
-      { path: '/v2/riders', title: '骑手列表', icon: 'User', i18nKey: 'admin.menu.riders' },
-      { path: '/v2/errand', title: '跑腿工作台', icon: 'List', i18nKey: 'admin.menu.errand' },
-      { path: '/v2/errand-settings', title: '跑腿配置中心', icon: 'Setting', i18nKey: 'admin.menu.errandSettings' },
+      { path: '/v2/riders', title: '骑手列表', icon: 'User', i18nKey: 'admin.menu.riders', permission: 'errand.riders' },
+      { path: '/v2/errand', title: '跑腿工作台', icon: 'List', i18nKey: 'admin.menu.errand', permission: 'errand.orders' },
+      // 2026-10-09 V4 第四/五批：SLA 救援任务与风险申诉同 errand.orders 权限域；区域挂在配置域（拦截器 zones** → errand.settings）
+      { path: '/v2/errand/sla-tasks', title: '跑腿救援队列', icon: 'Warning', permission: 'errand.orders' },
+      { path: '/v2/errand/risk-appeals', title: '跑腿风险申诉', icon: 'ChatDotRound', permission: 'errand.orders' },
+      { path: '/v2/errand/zones', title: '跑腿区域配置', icon: 'Grid', permission: 'errand.settings' },
+      { path: '/v2/errand-settings', title: '跑腿配置中心', icon: 'Setting', i18nKey: 'admin.menu.errandSettings', permission: 'errand.settings' },
     ],
   },
   {
@@ -64,9 +75,9 @@ export const MENU_GROUPS: readonly MenuGroup[] = [
     i18nKey: 'admin.menu.group_secondhand',
     icon: 'ShoppingCart',
     children: [
-      { path: '/v2/secondhand-review', title: '商品审核', icon: 'Stamp', i18nKey: 'admin.menu.secondhandReview' },
-      { path: '/v2/secondhand-user-profile', title: '用户档案', icon: 'User', i18nKey: 'admin.menu.secondhandProfile' },
-      { path: '/v2/secondhand-settings', title: '交易设置', icon: 'Setting', i18nKey: 'admin.menu.secondhandSettings' },
+      { path: '/v2/secondhand-review', title: '商品审核', icon: 'Stamp', i18nKey: 'admin.menu.secondhandReview', permission: 'secondhand.review' },
+      { path: '/v2/secondhand-user-profile', title: '用户档案', icon: 'User', i18nKey: 'admin.menu.secondhandProfile', permission: 'secondhand.profile' },
+      { path: '/v2/secondhand-settings', title: '交易设置', icon: 'Setting', i18nKey: 'admin.menu.secondhandSettings', permission: 'secondhand.settings' },
     ],
   },
   {
@@ -75,8 +86,9 @@ export const MENU_GROUPS: readonly MenuGroup[] = [
     i18nKey: 'admin.menu.group_trade',
     icon: 'Money',
     children: [
-      { path: '/v2/orders', title: '订单管理', icon: 'ShoppingCart', i18nKey: 'admin.menu.orders' },
-      { path: '/v2/ratings', title: '评价申诉', icon: 'Star', i18nKey: 'admin.menu.ratings' },
+      { path: '/v2/orders', title: '订单管理', icon: 'ShoppingCart', i18nKey: 'admin.menu.orders', permission: 'trade.orders' },
+      { path: '/v2/ratings', title: '评价申诉', icon: 'Star', i18nKey: 'admin.menu.ratings', permission: 'trade.ratings' },
+      { path: '/v2/withdrawals', title: '提现队列', icon: 'Money', permission: 'finance.withdrawals' },
     ],
   },
   {
@@ -85,10 +97,10 @@ export const MENU_GROUPS: readonly MenuGroup[] = [
     i18nKey: 'admin.menu.group_users',
     icon: 'UserFilled',
     children: [
-      { path: '/v2/users', title: '用户管理', icon: 'UserFilled', i18nKey: 'admin.menu.users' },
-      { path: '/v2/roles', title: '角色与权限', icon: 'Avatar', i18nKey: 'admin.menu.roles' },
-      { path: '/v2/verifications', title: '认证审核', icon: 'Medal', i18nKey: 'admin.menu.verifications' },
-      { path: '/v2/access-policy', title: '访问策略', icon: 'OfficeBuilding', i18nKey: 'admin.menu.accessPolicy' },
+      { path: '/v2/users', title: '用户管理', icon: 'UserFilled', i18nKey: 'admin.menu.users', permission: 'users.read' },
+      { path: '/v2/roles', title: '角色与权限', icon: 'Avatar', i18nKey: 'admin.menu.roles', permission: 'roles.read' },
+      { path: '/v2/verifications', title: '认证审核', icon: 'Medal', i18nKey: 'admin.menu.verifications', permission: 'verifications.review' },
+      { path: '/v2/access-policy', title: '访问策略', icon: 'OfficeBuilding', i18nKey: 'admin.menu.accessPolicy', permission: 'access.policy' },
     ],
   },
   {
@@ -97,11 +109,11 @@ export const MENU_GROUPS: readonly MenuGroup[] = [
     i18nKey: 'admin.menu.group_miniapp',
     icon: 'Iphone',
     children: [
-      { path: '/v2/editor-v3', title: '页面装修编辑器', icon: 'MagicStick', i18nKey: 'admin.menu.editor' },
-      { path: '/v2/pages', title: '页面发布', icon: 'Upload', i18nKey: 'admin.menu.pages' },
-      { path: '/v2/announcements', title: '公告管理', icon: 'Notification', i18nKey: 'admin.menu.announcements' },
-      { path: '/v2/activities', title: '活动管理', icon: 'Calendar', i18nKey: 'admin.menu.activities' },
-      { path: '/v2/courses', title: '课程管理', icon: 'Reading', i18nKey: 'admin.menu.courses' },
+      { path: '/v2/editor-v3', title: '页面装修编辑器', icon: 'MagicStick', i18nKey: 'admin.menu.editor', permission: 'miniapp.editor' },
+      { path: '/v2/pages', title: '页面发布', icon: 'Upload', i18nKey: 'admin.menu.pages', permission: 'miniapp.pages' },
+      { path: '/v2/announcements', title: '公告管理', icon: 'Notification', i18nKey: 'admin.menu.announcements', permission: 'miniapp.announcements' },
+      { path: '/v2/activities', title: '活动管理', icon: 'Calendar', i18nKey: 'admin.menu.activities', permission: 'miniapp.activities' },
+      { path: '/v2/courses', title: '课程管理', icon: 'Reading', i18nKey: 'admin.menu.courses', permission: 'miniapp.courses' },
     ],
   },
   {
@@ -110,7 +122,7 @@ export const MENU_GROUPS: readonly MenuGroup[] = [
     i18nKey: 'admin.menu.group_service',
     icon: 'Headset',
     children: [
-      { path: '/v2/feedback', title: '反馈工单', icon: 'ChatLineRound', i18nKey: 'admin.menu.feedback' },
+      { path: '/v2/feedback', title: '反馈工单', icon: 'ChatLineRound', i18nKey: 'admin.menu.feedback', permission: 'feedback.manage' },
     ],
   },
   {
@@ -119,7 +131,7 @@ export const MENU_GROUPS: readonly MenuGroup[] = [
     i18nKey: 'admin.menu.group_ai',
     icon: 'Cpu',
     children: [
-      { path: '/v2/ai', title: 'AI 助手', icon: 'Service', i18nKey: 'admin.menu.ai' },
+      { path: '/v2/ai', title: 'AI 助手', icon: 'Service', i18nKey: 'admin.menu.ai', permission: 'ai.use' },
     ],
   },
   {
@@ -128,8 +140,10 @@ export const MENU_GROUPS: readonly MenuGroup[] = [
     i18nKey: 'admin.menu.group_monitor',
     icon: 'TrendCharts',
     children: [
-      { path: '/v2/dashboard', title: '数据看板', icon: 'DataAnalysis', i18nKey: 'admin.menu.dashboard' },
-      { path: '/v2/audit-logs', title: '操作审计', icon: 'Tickets', i18nKey: 'admin.menu.auditLogs' },
+      { path: '/v2/dashboard', title: '数据看板', icon: 'DataAnalysis', i18nKey: 'admin.menu.dashboard', permission: 'overview.read' },
+      { path: '/v2/audit-logs', title: '操作审计', icon: 'Tickets', i18nKey: 'admin.menu.auditLogs', permission: 'monitor.audit' },
+      // 账号安全是自助能力（本人会话/改密/密保登记），不挂权限键——
+      // 被限制的账号恰恰是最需要"自己改密、登记密保找回"的人群。
       { path: '/v2/security', title: '账号安全', icon: 'Lock', i18nKey: 'admin.menu.security' },
     ],
   },
@@ -139,7 +153,8 @@ export const MENU_GROUPS: readonly MenuGroup[] = [
     i18nKey: 'admin.menu.group_settings',
     icon: 'Setting',
     children: [
-      { path: '/v2/settings/payment', title: '支付渠道配置', icon: 'Wallet', i18nKey: 'admin.menu.paymentSettings' },
+      { path: '/v2/settings/payment', title: '支付渠道配置', icon: 'Wallet', i18nKey: 'admin.menu.paymentSettings', permission: 'settings.payment' },
+      { path: '/v2/campuses', title: '校区管理', icon: 'School', permission: 'access.policy' },
       // 会话/登录是独立的顶层全屏路由（/v2/session，不在后台壳内），因此不进分组菜单；
       // 已登录的管理员从右上角头像菜单进入该页做身份查看与退出。
     ],

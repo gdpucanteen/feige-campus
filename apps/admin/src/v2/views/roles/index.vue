@@ -1,213 +1,559 @@
 <template>
   <div class="v2-roles">
-    <el-alert
-      type="info"
-      :closable="false"
-      show-icon
-      class="v2-roles__alert"
-      :title="tr('alert', FALLBACK.alert)"
-    />
-
-    <!-- 角色词表 -->
-    <section class="v2-roles__section">
-      <h3 class="v2-roles__section-title">{{ tr('sectionVocab', FALLBACK.sectionVocab) }}</h3>
-      <div class="v2-roles__cards">
-        <div
-          v-for="role in ROLE_CARDS"
-          :key="role.value"
-          class="v2-roles__card"
-          :class="{ 'v2-roles__card--admin': role.admin }"
-        >
-          <span class="v2-roles__card-name">{{ tr(role.labelKey, role.label) }}</span>
-          <code class="v2-roles__card-value">{{ role.value }}</code>
-          <p class="v2-roles__card-desc">{{ tr(role.descKey, role.desc) }}</p>
+    <!-- ── 角色列表 ──────────────────────────────────────────── -->
+    <el-card class="v2-roles__card">
+      <template #header>
+        <div class="v2-roles__bar">
+          <span class="v2-roles__title">{{ t('admin.v2.security.rbac.rolesTitle') }}</span>
+          <!-- V72：写入口按 roles.manage 显隐（无权用户按钮不可见，服务端拦截器兜底） -->
+          <el-button
+            v-if="canManageRoles"
+            type="primary"
+            data-test="role-create"
+            @click="openCreate"
+          >{{ t('admin.v2.security.rbac.newRole') }}</el-button>
         </div>
-      </div>
-      <p class="v2-roles__note">
-        {{ tr('yourRole', FALLBACK.yourRole) }}
-        <el-tag
-          size="small"
-          type="primary"
-        >{{ currentRoleText }}</el-tag>
-        {{ tr('roleActionHint', FALLBACK.roleActionHint) }}
-      </p>
-      <el-button
-        type="primary"
-        @click="goUsers"
-      >
-        {{ tr('gotoUsers', FALLBACK.gotoUsers) }}
-      </el-button>
-    </section>
+      </template>
 
-    <!-- 权限矩阵：照契约 x-roles 汇总（packages/api-contract/openapi.yaml），服务端按令牌角色裁决 -->
-    <section class="v2-roles__section">
-      <h3 class="v2-roles__section-title">{{ tr('sectionMatrix', FALLBACK.sectionMatrix) }}</h3>
-      <p class="v2-roles__note">{{ tr('matrixNote', FALLBACK.matrixNote) }}</p>
+      <div
+        v-if="phase === 'loading'"
+        class="v2-roles__phase"
+      >{{ t('admin.v2.common.loading') }}</div>
+      <div
+        v-else-if="phase === 'error'"
+        class="v2-roles__phase v2-roles__phase--error"
+      >
+        <p>{{ errorText }}</p>
+        <el-button @click="load">{{ t('admin.v2.common.retry') }}</el-button>
+      </div>
+
       <el-table
-        :data="MATRIX"
-        class="v2-roles__table"
+        v-else
+        :data="roles"
+        data-test="role-table"
       >
         <el-table-column
-          prop="domainKey"
-          :label="tr('colDomain', FALLBACK.colDomain)"
-          min-width="200"
-        >
-          <template #default="{ row }">{{ tr((row as MatrixRow).domainKey, DOMAIN_FALLBACK[(row as MatrixRow).domainKey] ?? '') }}</template>
-        </el-table-column>
-        <el-table-column
-          :label="tr('colPaths', FALLBACK.colPaths)"
-          min-width="280"
+          :label="t('admin.v2.security.rbac.colRole')"
+          min-width="180"
         >
           <template #default="{ row }">
-            <code class="v2-roles__code">{{ (row as MatrixRow).paths }}</code>
+            <el-link
+              type="primary"
+              :underline="false"
+              data-test="role-detail"
+              @click="openDetail(asRole(row))"
+            >{{ asRole(row).name ?? '—' }}</el-link>
+            <el-tag
+              :type="asRole(row).builtIn ? 'info' : 'success'"
+              size="small"
+              class="v2-roles__tag"
+            >{{ asRole(row).builtIn ? t('admin.v2.security.rbac.builtIn') : t('admin.v2.security.rbac.custom') }}</el-tag>
+            <el-tag
+              v-if="asRole(row).status === 'DISABLED'"
+              type="danger"
+              size="small"
+              class="v2-roles__tag"
+            >{{ t('admin.v2.security.rbac.disabledTag') }}</el-tag>
           </template>
         </el-table-column>
         <el-table-column
-          :label="tr('colMinRole', FALLBACK.colMinRole)"
-          min-width="220"
+          :label="t('admin.v2.security.rbac.colDesc')"
+          min-width="200"
+        >
+          <template #default="{ row }">{{ asRole(row).description ?? '—' }}</template>
+        </el-table-column>
+        <el-table-column
+          :label="t('admin.v2.security.rbac.colPerms')"
+          width="100"
+        >
+          <template #default="{ row }">{{ asRole(row).permissionKeys?.length ?? 0 }}</template>
+        </el-table-column>
+        <el-table-column
+          :label="t('admin.v2.security.rbac.colMembers')"
+          width="150"
         >
           <template #default="{ row }">
-            <el-tag
-              v-for="r in (row as MatrixRow).roles"
-              :key="r"
-              size="small"
-              :type="r === 'MODERATOR' ? 'warning' : r === 'FINANCE_OPERATOR' ? 'danger' : 'info'"
-              class="v2-roles__tag"
-            >
-              {{ tr(`role_${r}`, ROLE_TEXT[r] ?? r) }}
-            </el-tag>
+            <template v-if="!asRole(row).builtIn">
+              <span>{{ asRole(row).memberCount ?? 0 }}</span>
+              <el-button
+                link
+                type="primary"
+                size="small"
+                data-test="role-members"
+                @click="openMembers(asRole(row))"
+              >{{ t('admin.v2.security.rbac.viewMembers') }}</el-button>
+            </template>
+            <span v-else>—</span>
+          </template>
+        </el-table-column>
+        <el-table-column
+          :label="t('admin.v2.common.colActions')"
+          width="240"
+          fixed="right"
+        >
+          <template #default="{ row }">
+            <template v-if="asRole(row).roleId && !asRole(row).builtIn && canManageRoles">
+              <el-button
+                size="small"
+                data-test="role-edit"
+                @click="openEdit(asRole(row))"
+              >{{ t('admin.v2.security.rbac.editRole') }}</el-button>
+              <el-button
+                size="small"
+                :type="asRole(row).status === 'DISABLED' ? 'success' : 'warning'"
+                plain
+                data-test="role-toggle-status"
+                @click="toggleStatus(asRole(row))"
+              >{{ asRole(row).status === 'DISABLED' ? t('admin.v2.security.rbac.enableRole') : t('admin.v2.security.rbac.disableRole') }}</el-button>
+              <el-button
+                size="small"
+                type="danger"
+                plain
+                data-test="role-delete"
+                @click="removeRole(asRole(row))"
+              >{{ t('admin.v2.security.rbac.deleteRole') }}</el-button>
+            </template>
+            <span
+              v-else
+              class="v2-roles__builtin-hint"
+            >{{ t('admin.v2.security.rbac.builtInHint') }}</span>
           </template>
         </el-table-column>
       </el-table>
-    </section>
+    </el-card>
 
-    <!-- 能力边界 -->
-    <section class="v2-roles__section">
-      <h3 class="v2-roles__section-title">{{ tr('sectionBounds', FALLBACK.sectionBounds) }}</h3>
-      <ul class="v2-roles__list">
-        <li>{{ tr('boundAccount', FALLBACK.boundAccount) }}</li>
-        <li>{{ tr('boundAdmin', FALLBACK.boundAdmin) }}</li>
-        <li>{{ tr('boundRole', FALLBACK.boundRole) }}</li>
-        <li>{{ tr('boundCredential', FALLBACK.boundCredential) }}</li>
-      </ul>
-    </section>
+    <!-- ── 权限目录（只读） ───────────────────────────────────── -->
+    <el-card class="v2-roles__card">
+      <template #header>
+        <span class="v2-roles__title">{{ t('admin.v2.security.rbac.catalogTitle') }}</span>
+      </template>
+      <p class="v2-roles__note">{{ t('admin.v2.security.rbac.catalogNote') }}</p>
+      <div
+        v-for="group in catalog"
+        :key="group.key"
+        class="v2-roles__group"
+      >
+        <div class="v2-roles__group-title">{{ group.label }}</div>
+        <el-tag
+          v-for="option in group.items"
+          :key="option.key"
+          class="v2-roles__perm-tag"
+          type="info"
+          effect="plain"
+        >{{ option.label }}</el-tag>
+      </div>
+    </el-card>
+
+    <!-- ── 角色编辑器 ────────────────────────────────────────── -->
+    <el-dialog
+      v-model="editorVisible"
+      :title="editingRoleId === null ? t('admin.v2.security.rbac.newRole') : t('admin.v2.security.rbac.editRole')"
+      width="720px"
+      :close-on-click-modal="false"
+    >
+      <el-form label-width="96px">
+        <el-form-item :label="t('admin.v2.security.rbac.editorName')">
+          <el-input
+            v-model="editorName"
+            maxlength="64"
+            data-test="role-name"
+          />
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.security.rbac.editorDesc')">
+          <el-input
+            v-model="editorDescription"
+            maxlength="256"
+            data-test="role-description"
+          />
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.security.rbac.editorPerms')">
+          <div class="v2-roles__editor-groups">
+            <div
+              v-for="group in catalog"
+              :key="group.key"
+              class="v2-roles__editor-group"
+            >
+              <div class="v2-roles__editor-group-title">
+                <el-checkbox
+                  :model-value="groupFullyPicked(group)"
+                  :indeterminate="groupPartiallyPicked(group)"
+                  @change="toggleGroup(group, $event as boolean)"
+                >
+                  {{ group.label }}
+                </el-checkbox>
+              </div>
+              <el-checkbox-group
+                v-model="editorPicked"
+                class="v2-roles__editor-options"
+                data-test="role-permissions"
+              >
+                <el-checkbox
+                  v-for="option in group.items"
+                  :key="option.key"
+                  :value="option.key"
+                >{{ option.label }}</el-checkbox>
+              </el-checkbox-group>
+            </div>
+          </div>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="editorVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button
+          type="primary"
+          :loading="saving"
+          data-test="role-save"
+          @click="saveRole"
+        >{{ t('admin.v2.security.rbac.save') }}</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- ── 权限明细抽屉：任意角色（含内置）的有效键一目了然 ─────────── -->
+    <el-drawer
+      v-model="detailVisible"
+      :title="t('admin.v2.security.rbac.detailTitle', { name: detailRole?.name ?? '' })"
+      size="480px"
+    >
+      <template v-if="detailRole">
+        <p class="v2-roles__note">{{ detailRole.description ?? t('admin.v2.security.rbac.noDescription') }}</p>
+        <div
+          v-for="group in catalog"
+          :key="group.key"
+          class="v2-roles__group"
+        >
+          <div class="v2-roles__group-title">{{ group.label }}</div>
+          <el-tag
+            v-for="option in group.items"
+            :key="option.key"
+            class="v2-roles__perm-tag"
+            :type="detailKeys.has(option.key) ? 'success' : 'info'"
+            :effect="detailKeys.has(option.key) ? 'dark' : 'plain'"
+          >{{ option.label }}</el-tag>
+        </div>
+      </template>
+    </el-drawer>
+
+    <!-- ── 在册成员对话框 ──────────────────────────────────────── -->
+    <el-dialog
+      v-model="membersVisible"
+      :title="t('admin.v2.security.rbac.membersTitle', { name: membersRole?.name ?? '' })"
+      width="560px"
+    >
+      <el-empty
+        v-if="members.length === 0 && !membersLoading"
+        :description="t('admin.v2.security.rbac.membersEmpty')"
+      />
+      <el-table
+        v-else
+        :data="members"
+        data-test="member-table"
+      >
+        <el-table-column
+          :label="t('admin.v2.users.colNickname')"
+          min-width="130"
+        >
+          <template #default="{ row }">{{ maskedOrDash((row as { nickname?: string }).nickname) }}</template>
+        </el-table-column>
+        <el-table-column
+          label="ID"
+          min-width="240"
+        >
+          <template #default="{ row }">
+            <span class="v2-roles__member-id">{{ (row as { accountId: string }).accountId }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column
+          :label="t('admin.v2.security.rbac.colAssignedAt')"
+          min-width="150"
+        >
+          <template #default="{ row }">{{ formatRfc3339((row as { assignedAt?: string | null }).assignedAt ?? undefined) }}</template>
+        </el-table-column>
+        <el-table-column
+          :label="t('admin.v2.common.colActions')"
+          width="120"
+          fixed="right"
+        >
+          <template #default="{ row }">
+            <el-button
+              size="small"
+              type="danger"
+              plain
+              :disabled="!canManageRoles"
+              data-test="member-remove"
+              @click="removeMember(asMember(row))"
+            >{{ t('admin.v2.security.rbac.removeAssignment') }}</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <div
+        v-if="membersHasMore"
+        class="v2-roles__more"
+      >
+        <el-button
+          :loading="membersLoading"
+          @click="loadMembers(true)"
+        >{{ t('admin.v2.common.loadMore') }}</el-button>
+      </div>
+      <p class="v2-roles__note">{{ t('admin.v2.security.rbac.membersNote') }}</p>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
 /**
- * 角色与权限中心（文档 + 入口页，不是表单）。
+ * 角色与权限中心（V72）：自定义角色的全生命周期 + 权限目录展示。
  *
- * 为什么不做"角色管理表单"：契约（openapi.yaml）里管理端对账号只有六格动作
- * （DISABLE / ENABLE / RESET_CREDENTIAL / REVOKE_SESSIONS / GRANT_MODERATOR / REVOKE_MODERATOR），
- * 角色词表固定、建号端点不存在。本页把词表、真实权限矩阵（x-roles 摘要）与能力边界
- * 讲清楚，并把可执行的动作深链到用户管理页——宁可少一个按钮也不给一个假按钮。
+ * 契约事实（packages/api-contract/openapi.yaml）：
+ *  - GET  /admin/permissions：权限点目录（服务端固定、按权限集分组），编辑器勾选树的数据源；
+ *  - GET  /admin/roles：本校角色（内置只读 + 自定义），hasMore 恒 false 一次取全；
+ *  - POST/PUT/DELETE /admin/roles：自定义角色 CRUD，服务端强制"权限集 ⊆ 操作者本人有效权限"，
+ *    越权 403 会点名键——原样透出，不粉饰；
+ *  - DELETE 的 409 = 仍有在册成员，引导去用户管理解除指派（这里不隐藏该事实）。
  *
- * 文案走 admin.v2.roles.* i18n 键；tr() 在键缺译时回退中文（DOMAIN_FALLBACK / 字面量），
- * 与侧边栏菜单同一套回退口径——绝不把键名裸奔到界面上。
+ * 授权说明：本页 GET 走 roles.read、写动作走 roles.manage——没这两个权限的账号菜单里
+ * 根本看不到本页（菜单过滤），直连 URL 会被服务端拦截器 403。
  */
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRouter } from 'vue-router'
-import { me } from '../../api/auth'
-import { actorRoleText } from '../shared/format'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import {
+  assignAccountRole,
+  createAdminRole,
+  deleteAdminRole,
+  getPermissionCatalog,
+  listAdminRoles,
+  listRoleMembers,
+  updateAdminRole,
+  type AdminPermissionGroup,
+  type AdminRoleMember,
+  type AdminRoleViewRow,
+} from '../../api/admin'
+import { describeActionFailure, describeLoadFailure } from '../shared/errors'
+import { formatRfc3339, maskedOrDash } from '../shared/format'
+import { usePermissions } from '../../shared/permissions'
 
-interface MatrixRow {
-  domainKey: string
-  paths: string
-  roles: string[]
-}
+type Phase = 'loading' | 'ready' | 'error'
 
-const ROLE_CARDS = [
-  { value: 'PLATFORM_ADMIN', label: '平台管理员', labelKey: 'role_PLATFORM_ADMIN', admin: true, desc: '跨校视野（跨校只读需显式范围并落审计）；管理角色签发的源头。', descKey: 'roleDesc_PLATFORM_ADMIN' },
-  { value: 'SCHOOL_ADMIN', label: '校方管理员', labelKey: 'role_SCHOOL_ADMIN', admin: true, desc: '本校全部运营：内容、认证、交易、页面、配置与审计。', descKey: 'roleDesc_SCHOOL_ADMIN' },
-  { value: 'MODERATOR', label: '版主', labelKey: 'role_MODERATOR', admin: true, desc: '论坛治理：内容审核、举报裁决、评论与板块。', descKey: 'roleDesc_MODERATOR' },
-  { value: 'FINANCE_OPERATOR', label: '财务操作员', labelKey: 'role_FINANCE_OPERATOR', admin: true, desc: '资金域：订单处置、跑腿财务、导出。', descKey: 'roleDesc_FINANCE_OPERATOR' },
-  { value: 'STUDENT', label: '学生（C 端）', labelKey: 'role_STUDENT', admin: false, desc: '小程序普通角色；以学生身份打开管理端只会收到 403。', descKey: 'roleDesc_STUDENT' },
-] as const
+const { t } = useI18n()
 
-const ROLE_TEXT: Record<string, string> = {
-  PLATFORM_ADMIN: '平台管理员',
-  SCHOOL_ADMIN: '校方管理员',
-  MODERATOR: '版主',
-  FINANCE_OPERATOR: '财务操作员',
-}
+// V72：写入口按有效权限显隐（roles.manage）；未加载时 fail-open，服务端拦截器兜底。
+const { has: hasPermission } = usePermissions()
+const canManageRoles = computed(() => hasPermission('roles.manage'))
 
-/** 矩阵域名的中文回退（i18n 键缺译时显示）。 */
-const DOMAIN_FALLBACK: Record<string, string> = {
-  dom_contents: '内容治理（审核 / 举报 / 评论 / 板块）',
-  dom_topics: '话题与论坛设置',
-  dom_verifications: '学生认证审核',
-  dom_users: '用户与账号动作',
-  dom_access: '访问策略（跨校/脱敏）',
-  dom_pages: '小程序页面（装修 / 发布）',
-  dom_ops: '公告 / 活动 / 课程',
-  dom_secondhand: '二手闲置（审核 / 设置 / 档案）',
-  dom_orders: '订单与交易处置',
-  dom_errand: '跑腿工作台与配置',
-  dom_exports: '数据导出',
-  dom_common: '评价 / 反馈 / 数据看板 / 操作审计',
-}
+const phase = ref<Phase>('loading')
+const errorText = ref('')
+const roles = ref<AdminRoleViewRow[]>([])
+const catalog = ref<AdminPermissionGroup[]>([])
 
-/** 中文回退文案（tr 的第二参数源）。 */
-const FALLBACK = {
-  alert: '角色是服务端固定词表（平台管理员 / 校方管理员 / 版主 / 财务操作员 / 学生），不支持在后台自定义新角色；账号由小程序端注册与微信登录产生，管理后台不提供「新建账号」。要扩展角色或账号管理能力，必须走契约与服务端演进，本页如实呈现现状。',
-  sectionVocab: '角色词表（服务端 Vocabulary）',
-  sectionMatrix: '后台功能 × 最低角色（契约 x-roles 摘要）',
-  sectionBounds: '当前做不到的事（诚实边界）',
-  yourRole: '你的当前角色：',
-  roleActionHint: '授予/回收版主等角色动作在「用户管理」页的行内动作里（会落操作审计；封号/重置口令/撤销会话属于危险动作，服务端可能要求二次因子）。',
-  gotoUsers: '前往用户管理执行角色与账号动作',
-  matrixNote: '授权由服务端裁决（401/403），前端只做呈现：无权页面照样可点，进去看到的是服务端的拒绝原文。矩阵按管理域归并，同域内读写要求可能更细（如强制退款需要审批单）。',
-  colDomain: '功能域',
-  colPaths: '契约路径（/api/v2/admin/**）',
-  colMinRole: '最低角色',
-  boundAccount: '「新增用户」：契约没有管理端建号端点——账号只能从小程序端注册（POST /api/v2/auth/register）或微信登录产生；管理后台只对既有账号做动作。',
-  boundAdmin: '「新增管理员」：仅支持对既有账号授予/回收「版主」（GRANT_MODERATOR / REVOKE_MODERATOR）；校级/平台/财务角色由平台管理员在服务端签发，网页端没有入口。',
-  boundRole: '「新增角色」：角色词表写死在服务端（STUDENT / MODERATOR / SCHOOL_ADMIN / PLATFORM_ADMIN / FINANCE_OPERATOR），自定义角色需要契约 + 服务端 + 迁移一并演进。',
-  boundCredential: '「重置用户密码」：能力登记表在册——服务端没有向用户投递临时凭据的出站通道，管理员设新密码等于造一个没人能登录的账号，因此该动作在界面上被显式禁用。',
-}
+const editorVisible = ref(false)
+const editingRoleId = ref<string | null>(null)
+const editorName = ref('')
+const editorDescription = ref('')
+const editorPicked = ref<string[]>([])
+const saving = ref(false)
 
-/** 照 openapi.yaml 各 admin 路由的 x-roles 归并（2026-10-08 提取）；服务端演进后需同步本表。 */
-const MATRIX: MatrixRow[] = [
-  { domainKey: 'dom_contents', paths: 'contents · comments · reports · boards', roles: ['MODERATOR', 'SCHOOL_ADMIN', 'PLATFORM_ADMIN'] },
-  { domainKey: 'dom_topics', paths: 'topics · forum', roles: ['SCHOOL_ADMIN', 'PLATFORM_ADMIN'] },
-  { domainKey: 'dom_verifications', paths: 'verifications', roles: ['SCHOOL_ADMIN', 'PLATFORM_ADMIN'] },
-  { domainKey: 'dom_users', paths: 'users', roles: ['SCHOOL_ADMIN', 'PLATFORM_ADMIN'] },
-  { domainKey: 'dom_access', paths: 'schools/{id}/access-policy', roles: ['SCHOOL_ADMIN', 'PLATFORM_ADMIN'] },
-  { domainKey: 'dom_pages', paths: 'pages · media', roles: ['SCHOOL_ADMIN', 'PLATFORM_ADMIN'] },
-  { domainKey: 'dom_ops', paths: 'announcements · activities · courses', roles: ['SCHOOL_ADMIN', 'PLATFORM_ADMIN'] },
-  { domainKey: 'dom_secondhand', paths: 'secondhand', roles: ['SCHOOL_ADMIN', 'PLATFORM_ADMIN'] },
-  { domainKey: 'dom_orders', paths: 'orders', roles: ['FINANCE_OPERATOR', 'SCHOOL_ADMIN', 'PLATFORM_ADMIN'] },
-  { domainKey: 'dom_errand', paths: 'errand', roles: ['FINANCE_OPERATOR', 'SCHOOL_ADMIN', 'PLATFORM_ADMIN'] },
-  { domainKey: 'dom_exports', paths: 'exports', roles: ['FINANCE_OPERATOR', 'SCHOOL_ADMIN', 'PLATFORM_ADMIN'] },
-  { domainKey: 'dom_common', paths: 'ratings · feedback · stats · audit-logs', roles: ['SCHOOL_ADMIN', 'PLATFORM_ADMIN'] },
-]
-
-const { t: tRoles } = useI18n()
-const router = useRouter()
-const currentRoleText = ref('—')
-const currentRoleRaw = computed(() => currentRoleText.value)
-
-/** 缺译回退：键没有译文（t 返回键名本身）时退回中文 fallback，绝不把键名裸奔到界面。 */
-function tr(key: string, fallback: string): string {
-  const label = tRoles(`admin.v2.roles.${key}`)
-  return label === `admin.v2.roles.${key}` ? fallback : label
-}
-
-function goUsers(): void {
-  void router.push('/v2/users')
-}
-
-defineExpose({ ROLE_CARDS, MATRIX, currentRoleText, currentRoleRaw, goUsers })
-
-onMounted(async () => {
+async function load(): Promise<void> {
+  phase.value = 'loading'
+  errorText.value = ''
   try {
-    const user = await me({ skipCache: true })
-    currentRoleText.value = actorRoleText(user.role)
-  } catch {
-    currentRoleText.value = '—'
+    const [rolePage, catalogView] = await Promise.all([
+      listAdminRoles({ skipCache: true }),
+      getPermissionCatalog(),
+    ])
+    roles.value = rolePage.items
+    catalog.value = catalogView.groups
+    phase.value = 'ready'
+  } catch (cause) {
+    errorText.value = describeLoadFailure(cause)
+    phase.value = 'error'
   }
+}
+
+function asRole(row: unknown): AdminRoleViewRow {
+  return row as AdminRoleViewRow
+}
+
+// ── 编辑器 ───────────────────────────────────────────────────
+function openCreate(): void {
+  editingRoleId.value = null
+  editorName.value = ''
+  editorDescription.value = ''
+  editorPicked.value = []
+  editorVisible.value = true
+}
+
+function openEdit(role: AdminRoleViewRow): void {
+  editingRoleId.value = role.roleId
+  editorName.value = role.name
+  editorDescription.value = role.description ?? ''
+  editorPicked.value = [...role.permissionKeys]
+  editorVisible.value = true
+}
+
+// ── 状态切换 / 明细 / 成员 ────────────────────────────────────
+/** 停用/启用：名称与权限集原样回传，只改状态（整体替换语义下的最小改动）。 */
+async function toggleStatus(role: AdminRoleViewRow): Promise<void> {
+  const next = role.status === 'DISABLED' ? 'ACTIVE' : 'DISABLED'
+  try {
+    await updateAdminRole(role.roleId, {
+      name: role.name,
+      description: role.description ?? undefined,
+      status: next,
+      permissionKeys: [...role.permissionKeys],
+    })
+    ElMessage.success(next === 'DISABLED'
+      ? t('admin.v2.security.rbac.successDisabled')
+      : t('admin.v2.security.rbac.successEnabled'))
+    await load()
+  } catch (cause) {
+    ElMessage.error(describeActionFailure(cause))
+  }
+}
+
+const detailVisible = ref(false)
+const detailRole = ref<AdminRoleViewRow | null>(null)
+
+/** 权限明细抽屉：内置角色也能看（它的键集来自目录固定集）。 */
+const detailKeys = ref<ReadonlySet<string>>(new Set())
+
+function openDetail(role: AdminRoleViewRow): void {
+  detailRole.value = role
+  detailKeys.value = new Set(role.permissionKeys)
+  detailVisible.value = true
+}
+
+const membersVisible = ref(false)
+const membersRole = ref<AdminRoleViewRow | null>(null)
+const members = ref<AdminRoleMember[]>([])
+const membersHasMore = ref(false)
+const membersLoading = ref(false)
+let membersCursor: string | null = null
+
+async function loadMembers(append: boolean): Promise<void> {
+  const role = membersRole.value
+  if (role === null || membersLoading.value) return
+  membersLoading.value = true
+  try {
+    const page = await listRoleMembers(role.roleId,
+      append && membersCursor ? { cursor: membersCursor, limit: 20 } : { limit: 20 })
+    members.value = append ? [...members.value, ...page.items] : page.items
+    membersCursor = page.nextCursor ?? null
+    membersHasMore.value = page.hasMore
+  } catch (cause) {
+    ElMessage.error(describeActionFailure(cause))
+  } finally {
+    membersLoading.value = false
+  }
+}
+
+function openMembers(role: AdminRoleViewRow): void {
+  membersRole.value = role
+  members.value = []
+  membersCursor = null
+  membersHasMore.value = false
+  membersVisible.value = true
+  void loadMembers(false)
+}
+
+function asMember(row: unknown): AdminRoleMember {
+  return row as AdminRoleMember
+}
+
+/** 成员行直接解除指派（与用户管理的解除同一条接口）；成功后刷新成员与角色列表。 */
+async function removeMember(member: AdminRoleMember): Promise<void> {
+  const confirmed = await ElMessageBox.confirm(
+    t('admin.v2.security.rbac.removeAssignConfirm'),
+    t('admin.v2.security.rbac.removeAssignment'),
+    { type: 'warning' },
+  ).then(() => true).catch(() => false)
+  if (!confirmed) return
+  try {
+    await assignAccountRole(member.accountId, { roleId: null })
+    ElMessage.success(t('admin.v2.security.rbac.assignSuccess'))
+    await loadMembers(false)
+    await load()
+  } catch (cause) {
+    ElMessage.error(describeActionFailure(cause))
+  }
+}
+
+function groupPickedKeys(group: AdminPermissionGroup): string[] {
+  const picked = new Set(editorPicked.value)
+  return group.items.filter(option => picked.has(option.key)).map(option => option.key)
+}
+
+function groupFullyPicked(group: AdminPermissionGroup): boolean {
+  return groupPickedKeys(group).length === group.items.length
+}
+
+function groupPartiallyPicked(group: AdminPermissionGroup): boolean {
+  const picked = groupPickedKeys(group).length
+  return picked > 0 && picked < group.items.length
+}
+
+function toggleGroup(group: AdminPermissionGroup, checked: boolean): void {
+  const rest = editorPicked.value.filter(key => !group.items.some(option => option.key === key))
+  editorPicked.value = checked ? [...rest, ...group.items.map(option => option.key)] : rest
+}
+
+async function saveRole(): Promise<void> {
+  if (saving.value) return
+  const name = editorName.value.trim()
+  if (name.length < 2) {
+    ElMessage.warning(t('admin.v2.security.rbac.nameRequired'))
+    return
+  }
+  if (editorPicked.value.length === 0) {
+    ElMessage.warning(t('admin.v2.security.rbac.permsRequired'))
+    return
+  }
+  saving.value = true
+  try {
+    const body = { name, description: editorDescription.value.trim(), permissionKeys: [...editorPicked.value] }
+    if (editingRoleId.value === null) {
+      await createAdminRole(body)
+      ElMessage.success(t('admin.v2.security.rbac.successCreated'))
+    } else {
+      await updateAdminRole(editingRoleId.value, body)
+      ElMessage.success(t('admin.v2.security.rbac.successUpdated'))
+    }
+    editorVisible.value = false
+    await load()
+  } catch (cause) {
+    // 403 防提权会点名越界键、409 角色名冲突：原样透出服务端语义。
+    ElMessage.error(describeActionFailure(cause))
+  } finally {
+    saving.value = false
+  }
+}
+
+async function removeRole(role: AdminRoleViewRow): Promise<void> {
+  const confirmed = await ElMessageBox.confirm(
+    t('admin.v2.security.rbac.deleteConfirm', { name: role.name }),
+    t('admin.v2.security.rbac.deleteRole'),
+    { type: 'warning' },
+  ).then(() => true).catch(() => false)
+  if (!confirmed) return
+  try {
+    await deleteAdminRole(role.roleId)
+    ElMessage.success(t('admin.v2.security.rbac.successDeleted'))
+    await load()
+  } catch (cause) {
+    // 409 = 仍有在册成员：提示去用户管理解除指派。
+    ElMessage.error(describeActionFailure(cause))
+  }
+}
+
+defineExpose({
+  phase, errorText, roles, catalog, canManageRoles,
+  editorVisible, editingRoleId, editorName, editorDescription, editorPicked, saving,
+  detailVisible, detailRole, detailKeys, membersVisible, membersRole, members, membersHasMore,
+  load, openCreate, openEdit, saveRole, removeRole, toggleStatus, openDetail, openMembers,
+  loadMembers, groupFullyPicked, toggleGroup,
+})
+
+onMounted(() => {
+  void load()
 })
 </script>
 
@@ -215,104 +561,75 @@ onMounted(async () => {
 .v2-roles {
   display: flex;
   flex-direction: column;
-  gap: var(--feige-space-6, 24px);
 }
-
-.v2-roles__alert {
-  margin-bottom: 4px;
-}
-
-.v2-roles__section {
-  display: flex;
-  flex-direction: column;
-  gap: var(--feige-space-3, 12px);
-}
-
-.v2-roles__section-title {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--feige-text-primary, #1f2329);
-}
-
-.v2-roles__cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: var(--feige-space-3, 12px);
-}
-
 .v2-roles__card {
+  margin-bottom: 16px;
+}
+.v2-roles__bar {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: var(--feige-space-4, 16px);
-  border: 1px solid var(--feige-glass-border-subtle, rgba(0, 0, 0, 0.08));
-  border-radius: var(--feige-radius-xl, 16px);
-  background: var(--feige-glass-bg, #fff);
+  align-items: center;
+  justify-content: space-between;
 }
-
-.v2-roles__card--admin {
-  border-color: rgba(var(--feige-primary-rgb), 0.35);
-}
-
-.v2-roles__card-name {
-  font-size: 14px;
+.v2-roles__title {
   font-weight: 600;
-  color: var(--feige-text-primary, #1f2329);
 }
-
-.v2-roles__card-value {
-  font-size: 11px;
-  color: var(--feige-text-secondary, #646a73);
-  width: fit-content;
-}
-
-.v2-roles__card-desc {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--feige-text-secondary, #646a73);
-}
-
 .v2-roles__note {
-  margin: 0;
+  margin: 0 0 12px;
+  color: var(--feige-text-secondary, #646a73);
   font-size: 12px;
-  line-height: 1.7;
+}
+.v2-roles__phase {
+  padding: 48px 0;
+  text-align: center;
   color: var(--feige-text-secondary, #646a73);
 }
-
-.v2-roles__table {
-  width: 100%;
+.v2-roles__phase--error {
+  color: var(--feige-danger, #d03050);
 }
-
-.v2-roles__code {
-  font-size: 12px;
-  word-break: break-all;
-}
-
 .v2-roles__tag {
-  margin-right: 6px;
+  margin-left: 8px;
 }
-
-.v2-roles__list {
-  margin: 0;
-  padding-left: 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+.v2-roles__builtin-hint {
+  color: var(--feige-text-tertiary, #a8abb2);
+  font-size: 12px;
+}
+.v2-roles__group {
+  margin-bottom: 12px;
+}
+.v2-roles__group-title {
+  font-weight: 600;
   font-size: 13px;
-  line-height: 1.7;
-  color: var(--feige-text-regular, #4e5969);
+  margin-bottom: 6px;
 }
-
-/* ── 暗色适配 ── */
-html.dark .v2-roles__card {
-  background: rgba(255, 255, 255, 0.03);
-  border-color: rgba(255, 255, 255, 0.06);
+.v2-roles__perm-tag {
+  margin: 0 6px 6px 0;
 }
-
-html.dark .v2-roles__section-title,
-html.dark .v2-roles__card-name {
-  color: #f0f1f3;
+.v2-roles__editor-groups {
+  width: 100%;
+  max-height: 46vh;
+  overflow: auto;
+  border: 1px solid var(--feige-glass-border-subtle, rgba(0, 0, 0, 0.08));
+  border-radius: 8px;
+  padding: 8px 12px;
+}
+.v2-roles__editor-group {
+  margin-bottom: 8px;
+}
+.v2-roles__editor-group-title {
+  font-weight: 600;
+}
+.v2-roles__editor-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.v2-roles__more {
+  display: flex;
+  justify-content: center;
+  padding-top: 8px;
+}
+.v2-roles__member-id {
+  word-break: break-all;
+  font-size: 12px;
+  color: var(--feige-text-secondary, #646a73);
 }
 </style>

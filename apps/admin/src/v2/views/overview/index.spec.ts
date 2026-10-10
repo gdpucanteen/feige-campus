@@ -1,14 +1,17 @@
 /**
  * 运营概况页（V2）交互测试。
  *
- * 重点钉住三件诚实性事实：
- * 1. 各待办队列的查询参数必须与契约一致（reviewOnly/status/state 都是真实服务端参数）；
- * 2. 举报没有服务端状态筛选，PENDING 是本地筛的，note 必须跟着出现；
- * 3. 队列之间用 allSettled 隔离——一个队列失败不能拖垮整页。
+ * 重点钉住这些诚实性事实：
+ * 1. 时间窗预设/自定义永远发显式 from/to（本地日界换 UTC 时刻，契约注明成对给出时优先于 rangeDays）；
+ * 2. 待办存量计数来自 stats/overview 的 queues，六格对齐契约字段；未下发显示 —，不编数字；
+ * 3. 各待办队列的查询参数必须与契约一致（reviewOnly/status/state 都是真实服务端参数）；
+ * 4. 举报没有服务端状态筛选，PENDING 是本地筛的，note 必须跟着出现；
+ * 5. 队列之间用 allSettled 隔离——一个队列失败不能拖垮整页。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createGlobalConfig } from '@/test/mount-helper'
+import { isRfc3339 } from '../shared/format'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
 
 type Schemas = components['schemas']
@@ -33,12 +36,13 @@ vi.mock('vue-router', () => ({ useRouter: () => ({ push: mockRouterPush }) }))
 
 const ID = '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001'
 
-function statsBody(): Schemas['AdminStatsOverview'] {
+function statsBody(overrides: Partial<Schemas['AdminStatsOverview']> = {}): Schemas['AdminStatsOverview'] {
   return {
     tenantId: '101',
     scope: 'CURRENT_TENANT',
-    rangeDays: 30,
+    rangeDays: 7,
     generatedAt: '2026-10-08T03:00:00Z',
+    from: '2026-10-01T16:00:00.000Z',
     truncated: false,
     totals: {
       publishedContentCount: 120,
@@ -50,6 +54,19 @@ function statsBody(): Schemas['AdminStatsOverview'] {
       currency: 'CNY',
     },
     tenants: [],
+    queues: {
+      pendingContentCount: 12,
+      overdueContentCount: 3,
+      pendingReportCount: 4,
+      pendingVerificationCount: 5,
+      pendingSecondhandReviewCount: 6,
+      openFeedbackCount: 7,
+    },
+    series: [
+      { date: '2026-10-07', newContentCount: 3, newVerificationCount: 1, newSessionCount: 40, orderCount: 8, gmvAmountMinor: 15000 },
+      { date: '2026-10-06', newContentCount: 0, newVerificationCount: 0, newSessionCount: 0, orderCount: 0, gmvAmountMinor: 0 },
+    ],
+    ...overrides,
   }
 }
 
@@ -89,6 +106,11 @@ async function mountPage() {
   const wrapper = mount(mod.default, createGlobalConfig())
   await flushPromises()
   return wrapper
+}
+
+function lastStatsQuery(): { from?: string; to?: string; rangeDays?: number } {
+  const calls = mockAdminApi.statsOverview.mock.calls
+  return calls[calls.length - 1][0]
 }
 
 beforeEach(() => {
@@ -138,9 +160,14 @@ beforeEach(() => {
 })
 
 describe('运营概况页（V2）', () => {
-  it('首屏并发拉取指标与六个待办队列，查询参数逐一对齐契约', async () => {
+  it('首屏默认近7天：显式 from/to 优先于 rangeDays，六路队列参数逐一对齐契约', async () => {
     const wrapper = await mountPage()
-    expect(mockAdminApi.statsOverview).toHaveBeenCalledWith({ rangeDays: 30 })
+    expect(mockAdminApi.statsOverview).toHaveBeenCalledTimes(1)
+    const query = lastStatsQuery()
+    expect(Object.keys(query).sort()).toEqual(['from', 'to'])
+    expect(isRfc3339(query.from)).toBe(true)
+    expect(isRfc3339(query.to)).toBe(true)
+    expect(Date.parse(query.to)).toBeGreaterThanOrEqual(Date.parse(query.from))
     expect(mockAdminApi.listAdminContents).toHaveBeenCalledWith({ reviewOnly: true, limit: 5 })
     expect(mockAdminApi.listAdminReports).toHaveBeenCalledWith({ limit: 20 })
     expect(mockAdminApi.listAdminVerifications).toHaveBeenCalledWith({ status: 'PENDING', limit: 5 })
@@ -157,6 +184,52 @@ describe('运营概况页（V2）', () => {
       .toEqual(['activeUsers', 'newContent', 'publishedContent', 'newVerifications', 'orders', 'gmv', 'refund'])
     expect(wrapper.vm.kpiCards[0].value).toBe('456')
     expect(wrapper.vm.kpiCards[6].value).toBe('admin.v2.common.notIssued')
+    wrapper.unmount()
+  })
+
+  it('待办存量六格对齐 queues 契约字段：内容待审核最显眼，已超SLA>0 标红', async () => {
+    const wrapper = await mountPage()
+    const cards = wrapper.vm.queueCountCards
+    expect(cards.map((c: { key: string }) => c.key)).toEqual([
+      'pendingContentCount', 'overdueContentCount', 'pendingReportCount',
+      'pendingVerificationCount', 'pendingSecondhandReviewCount', 'openFeedbackCount',
+    ])
+    expect(cards.map((c: { count: number }) => c.count)).toEqual([12, 3, 4, 5, 6, 7])
+    expect(cards[0].prominent).toBe(true)
+    expect(cards[1].danger).toBe(true)
+    expect(cards[2].danger).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('存量计数卡可点击直达对应队列；queues 未下发时显示 — 并显式说明，不编数字', async () => {
+    const wrapper = await mountPage()
+    await wrapper.findAll('.v2-overview__queue-count')[3].trigger('click')
+    expect(mockRouterPush).toHaveBeenCalledWith('/v2/verifications')
+    wrapper.unmount()
+
+    mockAdminApi.statsOverview.mockResolvedValue(statsBody({ queues: undefined, series: undefined }))
+    const degraded = await mountPage()
+    expect(degraded.vm.queueCountCards.every((c: { absent: boolean }) => c.absent)).toBe(true)
+    expect(degraded.vm.seriesRows).toEqual([])
+    expect(degraded.text()).toContain('未下发')
+    degraded.unmount()
+  })
+
+  it('按天明细：窗口内没发生事实的日期由前端补 0（契约约定）', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.customRange = ['2026-10-05', '2026-10-09']
+    await flushPromises()
+    const rows = wrapper.vm.seriesRows
+    const dates = rows.map((r: { date: string }) => r.date)
+    // 起止两天固定落在窗口内，2026-10-08 没有服务端事实，必须补 0
+    expect(dates).toContain('2026-10-07')
+    const zeroed = rows.find((r: { date: string }) => r.date === '2026-10-08')
+    expect(zeroed).toBeDefined()
+    expect(zeroed.newContentCount).toBe(0)
+    expect(zeroed.gmvText).toBe('¥0.00')
+    const hit = rows.find((r: { date: string }) => r.date === '2026-10-07')
+    expect(hit.newContentCount).toBe(3)
+    expect(hit.gmvText).toBe('¥150.00')
     wrapper.unmount()
   })
 
@@ -190,7 +263,60 @@ describe('运营概况页（V2）', () => {
     wrapper.unmount()
   })
 
-  it('刷新按钮重打指标与全部队列；切统计窗口只重打指标', async () => {
+  it('昨天 = 昨天 00:00 → 今天 00:00（本地日界转 UTC 时刻）', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.preset = 'yesterday'
+    await flushPromises()
+    const query = lastStatsQuery()
+    expect(Object.keys(query).sort()).toEqual(['from', 'to'])
+    const to = new Date(query.to)
+    expect(query.to).toBe(new Date(to.getFullYear(), to.getMonth(), to.getDate()).toISOString())
+    expect(query.from).toBe(new Date(to.getFullYear(), to.getMonth(), to.getDate() - 1).toISOString())
+    wrapper.unmount()
+  })
+
+  it('今天 = 本地今天 00:00 → 现在；切窗口只重打指标、不动队列', async () => {
+    const wrapper = await mountPage()
+    mockAdminApi.statsOverview.mockClear()
+    mockAdminApi.listAdminContents.mockClear()
+    wrapper.vm.preset = 'today'
+    await flushPromises()
+    const query = lastStatsQuery()
+    expect(Object.keys(query).sort()).toEqual(['from', 'to'])
+    expect(Math.abs(Date.parse(query.to) - Date.now())).toBeLessThan(5_000)
+    const to = new Date(query.to)
+    expect(query.from).toBe(new Date(to.getFullYear(), to.getMonth(), to.getDate()).toISOString())
+    expect(mockAdminApi.listAdminContents).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('自定义区间：起始 00:00 → 结束日 +1 天 00:00（终点不含），预设取消选中', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.customRange = ['2026-09-01', '2026-09-03']
+    await flushPromises()
+    expect(wrapper.vm.preset).toBe('')
+    const query = lastStatsQuery()
+    expect(query.from).toBe(new Date(2026, 8, 1).toISOString())
+    expect(query.to).toBe(new Date(2026, 8, 4).toISOString())
+    wrapper.unmount()
+  })
+
+  it('清空自定义回到默认近7天；预设与自定义都为空时回退内部 rangeDays', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.customRange = ['2026-09-01', '2026-09-03']
+    await flushPromises()
+    wrapper.vm.customRange = null
+    await flushPromises()
+    expect(wrapper.vm.preset).toBe('last7')
+    expect(Object.keys(lastStatsQuery()).sort()).toEqual(['from', 'to'])
+
+    wrapper.vm.preset = ''
+    await wrapper.vm.reloadStats()
+    expect(mockAdminApi.statsOverview).toHaveBeenLastCalledWith({ rangeDays: 7 })
+    wrapper.unmount()
+  })
+
+  it('刷新按钮重打指标与全部队列；切预设只重打指标', async () => {
     const wrapper = await mountPage()
     mockAdminApi.statsOverview.mockClear()
     mockAdminApi.listAdminContents.mockClear()
@@ -200,9 +326,9 @@ describe('运营概况页（V2）', () => {
 
     mockAdminApi.statsOverview.mockClear()
     mockAdminApi.listAdminContents.mockClear()
-    wrapper.vm.rangeDays = 7
+    wrapper.vm.preset = 'last30'
     await flushPromises()
-    expect(mockAdminApi.statsOverview).toHaveBeenCalledWith({ rangeDays: 7 })
+    expect(Object.keys(lastStatsQuery()).sort()).toEqual(['from', 'to'])
     expect(mockAdminApi.listAdminContents).not.toHaveBeenCalled()
     wrapper.unmount()
   })
