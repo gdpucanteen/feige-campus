@@ -77,7 +77,7 @@ class TradeApplicationServiceTransactionBoundaryTest {
                         VerificationStatus.UNVERIFIED, null, true));
 
         Throwable thrown = catchThrowable(() -> unverified.placeOrder(new TradeApplicationService.PlaceSecondhandOrder(
-                        TENANT, listingId, sellerId, buyerId, "未认证商品", PRICE, 1, "t-unverified"),
+                        TENANT, listingId, sellerId, buyerId, "未认证商品", PRICE, 1, "t-unverified", null),
                 tenant(buyerId, ActorRole.STUDENT), IdempotencyKey.of("tx-unverified")));
 
         assertThat(thrown).isInstanceOf(com.feige.v2.kernel.error.V2Exception.class);
@@ -94,7 +94,7 @@ class TradeApplicationServiceTransactionBoundaryTest {
         reservations.stock(listingId, 5);
         int before = unitOfWork.entered.get();
         SecondhandOrder placed = service.placeOrder(new TradeApplicationService.PlaceSecondhandOrder(
-                        TENANT, listingId, sellerId, buyerId, "事务边界夹具商品", PRICE, 1, "t"),
+                        TENANT, listingId, sellerId, buyerId, "事务边界夹具商品", PRICE, 1, "t", null),
                 tenant(buyerId, ActorRole.STUDENT), IdempotencyKey.of("tx-place"));
         assertEnteredOnce("placeOrder", before);
         var facts = payments.recordPayment(PublicId.random(), placed.orderId(), TENANT, PRICE,

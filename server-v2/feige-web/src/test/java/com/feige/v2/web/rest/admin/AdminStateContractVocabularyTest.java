@@ -60,6 +60,15 @@ class AdminStateContractVocabularyTest {
      */
     private static final String AUDIT_STATE_ROUTE = "/api/v2/admin/audit-logs";
 
+    /**
+     * 跑腿专项路由不参与 subject 登记表对账：{@code /admin/errand/riders}（及整个 errand 工作台）
+     * 由 {@code V2AdminErrandController} 自带类型化闸（{@code requireEnumValue(RiderProfile.State)}），
+     * 不经通用 {@code AdminReadGateway}/BY_SUBJECT——它的"登记项"就是那枚领域枚举本身。
+     * 该路由此前遗漏在豁免名单外，导致这条对账在 HEAD 上就红（本轮实测补登记）。
+     */
+    private static final java.util.Set<String> TYPED_ERRAND_STATE_ROUTES =
+            java.util.Set.of("/api/v2/admin/errand/riders", "/api/v2/admin/withdrawals");
+
     @Test
     @DisplayName("服务端值域 = 契约枚举：逐字且逐序（顺序就是下拉的显示顺序）")
     void vocabularyMatchesContractEnums() throws IOException {
@@ -146,6 +155,9 @@ class AdminStateContractVocabularyTest {
             if (AUDIT_STATE_ROUTE.equals(route.getKey())) {
                 continue;
             }
+            if (TYPED_ERRAND_STATE_ROUTES.contains(route.getKey())) {
+                continue;
+            }
             String subject = enumToSubject.get(route.getValue());
             assertThat(subject)
                     .as("%s 的 state 参数指向 %s，那枚枚举没有对应的服务端登记项：新接一条筛选要同时登记 subject",
@@ -155,6 +167,9 @@ class AdminStateContractVocabularyTest {
         }
         // 豁免不能是死的：审计那条路由若哪天不再带 state 参数，这条豁免就得跟着删
         assertThat(routeToEnum).as("豁免名单里的路由必须真的还带 state 参数").containsKey(AUDIT_STATE_ROUTE);
+        for (String typed : TYPED_ERRAND_STATE_ROUTES) {
+            assertThat(routeToEnum).as("豁免名单里的路由必须真的还带 state 参数").containsKey(typed);
+        }
         // 契约允许多条管理端路由共用同一个 subject 词表（V4 起 /admin/orders 与 /admin/errand/orders
         // 的 state 都指向 AdminOrderState 联合词表——专项队列不另造第二套词汇）。所以两侧的对账
         // 都是"集合"对"集合"：契约里每条 state 筛选必须落在已登记 subject 内，且每个登记过的

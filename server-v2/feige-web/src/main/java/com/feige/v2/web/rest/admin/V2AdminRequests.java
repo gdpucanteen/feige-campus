@@ -27,10 +27,24 @@ final class V2AdminRequests {
     /** 管理端全部路由的公共前置：未登录 401（由 {@link V2Requests#tenant} 抛出），非管理角色 403。 */
     static ActiveTenant administrator(HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
-        if (!actor.role().administrative()) {
+        if (!administratorEnough(actor, request)) {
             throw ErrorCode.ACCESS_DENIED.of("管理端接口需要管理角色，当前角色: " + actor.role());
         }
         return actor;
+    }
+
+    /**
+     * V72 细粒度 RBAC 的衔接点：被指派自定义角色的账号基础角色可能是 STUDENT——
+     * 细闸（{@code AdminPermissionInterceptor}）已按"路径 → 权限键"放行并在请求上打标，
+     * 粗闸对持标请求让路，功能面由细闸裁决；未打标（内置角色/未注册路径）维持旧口径，
+     * 不放大任何一条旧规则。
+     */
+    private static boolean administratorEnough(ActiveTenant actor, HttpServletRequest request) {
+        if (actor.role().administrative()) {
+            return true;
+        }
+        return Boolean.TRUE.equals(request.getAttribute(
+                com.feige.v2.web.security.AdminPermissionInterceptor.ATTR_CUSTOM_ROLE));
     }
 
     /**
@@ -41,7 +55,7 @@ final class V2AdminRequests {
         ActiveTenant actor = V2Requests.tenant(request);
         // ActorRole 上没有 schoolAdministrator() 方法（主线预存编译破损，VC-157 rebase 实测）；
         // canReviewVerification() 的角色集恰为 SCHOOL_ADMIN/PLATFORM_ADMIN，与下方文案一致。
-        if (!actor.role().canReviewVerification()) {
+        if (!actor.role().canReviewVerification() && !administratorEnough(actor, request)) {
             throw ErrorCode.ACCESS_DENIED.of("该动作仅 SCHOOL_ADMIN/PLATFORM_ADMIN 可执行，当前角色: "
                     + actor.role());
         }
@@ -51,7 +65,7 @@ final class V2AdminRequests {
     /** 订单/导出等资金敏感队列：契约 x-roles 不含 MODERATOR，比 {@link #administrator} 更窄。 */
     static ActiveTenant moneyOperator(HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
-        if (!actor.role().canOperateMoney()) {
+        if (!actor.role().canOperateMoney() && !administratorEnough(actor, request)) {
             throw ErrorCode.ACCESS_DENIED.of("该队列需要 SCHOOL_ADMIN/PLATFORM_ADMIN/FINANCE_OPERATOR，当前角色: "
                     + actor.role());
         }

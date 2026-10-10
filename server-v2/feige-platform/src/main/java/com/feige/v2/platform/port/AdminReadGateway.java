@@ -48,24 +48,30 @@ public interface AdminReadGateway {
      * 域外的值在进 SQL 之前就成了 400。网关只保证"筛不中就是空集"，不保证"进来的值有意义"——
      * 把编造的状态值筛成空页，和把它收下当没看见，是同一件事的两种做法。
      */
-    record AdminFilter(String state, String keyword, String bizType, Boolean reviewOnly, String verification) {
+    record AdminFilter(String state, String keyword, String bizType, Boolean reviewOnly, String verification,
+                       String authorId) {
 
         public static AdminFilter none() {
-            return new AdminFilter(null, null, null, null, null);
+            return new AdminFilter(null, null, null, null, null, null);
         }
 
         /** 只按 state 筛的简写：五条只声明了这一个参数的路由仍在用。 */
         public AdminFilter(String state) {
-            this(state, null, null, null, null);
+            this(state, null, null, null, null, null);
         }
 
         /** 认证维度只有 user 路由会传；其余调用方用这一支，不必在每个调用点补一枚 null。 */
         public AdminFilter(String state, String keyword, String bizType, Boolean reviewOnly) {
-            this(state, keyword, bizType, reviewOnly, null);
+            this(state, keyword, bizType, reviewOnly, null, null);
+        }
+
+        public AdminFilter(String state, String keyword, String bizType, Boolean reviewOnly, String verification) {
+            this(state, keyword, bizType, reviewOnly, verification, null);
         }
 
         public AdminFilter {
             reviewOnly = Boolean.TRUE.equals(reviewOnly) ? Boolean.TRUE : null;
+            authorId = authorId == null || authorId.isBlank() ? null : authorId.trim();
         }
 
         public boolean hasState() {
@@ -82,6 +88,10 @@ public interface AdminReadGateway {
 
         public boolean hasVerification() {
             return verification != null && !verification.isBlank();
+        }
+
+        public boolean hasAuthorId() {
+            return authorId != null && !authorId.isBlank();
         }
     }
 
@@ -110,6 +120,32 @@ public interface AdminReadGateway {
      * @param to   窗口终点（不含）
      */
     List<AdminStatRow> overviewMetrics(TenantScoped scope, Instant from, Instant to);
+
+    /**
+     * 待办队列计数（V69，存量口径不看时间窗）：运营概况/数据看板的"每个队列还有多少条"一格。
+     * 名字与契约 {@code AdminStatsOverview.queues} 一一对应；实现必须在 SQL 内收窄到 scope。
+     */
+    QueuesOverview queueOverview(TenantScoped scope, Instant now);
+
+    /**
+     * 按天时间序列（V69，[from,to) 窗口，UTC 日界）：运营概况/数据看板的趋势图数据源。
+     * 没有事实的日期不出行（前端按日期轴补零），一行一个自然日一个指标。
+     */
+    List<DailySeriesRow> dailySeries(TenantScoped scope, Instant from, Instant to);
+
+    /** @param date UTC 自然日（yyyy-MM-dd） */
+    record DailySeriesRow(String date, String metric, long value) {
+    }
+
+    /**
+     * 六个待办队列的存量计数（V69）。
+     * {@code overdueContentCount} 是 UNDER_REVIEW 且 review_due_at 已过的子集——
+     * "待审核"与"已超时"是包含关系，页面分别渲染，不在这里合并。
+     */
+    record QueuesOverview(long pendingContentCount, long overdueContentCount, long pendingReportCount,
+                          long pendingVerificationCount, long pendingSecondhandReviewCount,
+                          long openFeedbackCount) {
+    }
 
     /** 统计：按租户分组返回，绝不允许返回未收窄的总量。 */
     List<AdminStatRow> stats(TenantScoped scope, String subjectType, Instant from, Instant to);

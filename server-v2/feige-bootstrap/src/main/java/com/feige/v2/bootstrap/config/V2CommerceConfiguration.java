@@ -309,6 +309,19 @@ public class V2CommerceConfiguration {
         return new com.feige.v2.infrastructure.db.commerce.JooqSecondhandListingWantRepository(dsl);
     }
 
+    /** 地址簿（V70）：电话密文在持久化边界加解密，AAD 绑行身份（address:<id>:phone）。 */
+    @Bean
+    com.feige.v2.commerce.port.AddressBookRepository commerceAddressBook(DSLContext dsl, AesGcmCipher cipher) {
+        return new com.feige.v2.infrastructure.db.commerce.JooqAddressBookRepository(dsl, cipher);
+    }
+
+    /** 地址簿用例（V70）：跑腿取送与二手自取共用的地址选择器事实，订单侧只存文本快照。 */
+    @Bean
+    com.feige.v2.commerce.application.AddressBookApplicationService addressBookService(
+            com.feige.v2.commerce.port.AddressBookRepository addresses, TimeProvider time, UnitOfWork unitOfWork) {
+        return new com.feige.v2.commerce.application.AddressBookApplicationService(addresses, time, unitOfWork);
+    }
+
     /** 商品留言（V66）：正文密文与商品描述同一把 AES 密钥、各自的 AAD 绑行身份。 */
     @Bean
     com.feige.v2.commerce.port.SecondhandListingCommentRepository commerceSecondhandListingComments(
@@ -343,9 +356,10 @@ public class V2CommerceConfiguration {
     com.feige.v2.commerce.application.SecondhandListingCommentApplicationService secondhandListingCommentService(
             SecondhandListingApplicationService listings,
             com.feige.v2.commerce.port.SecondhandListingCommentRepository comments,
-            StudentVerificationSnapshotPort verifications, TimeProvider time) {
+            StudentVerificationSnapshotPort verifications, IdempotentCommandRepository idempotency,
+            TimeProvider time, UnitOfWork unitOfWork) {
         return new com.feige.v2.commerce.application.SecondhandListingCommentApplicationService(listings,
-                comments, verifications, time);
+                comments, verifications, idempotency, time, unitOfWork);
     }
 
     /** 卖家概览用例：租户闸（404/403）在应用服务裁决，交付层不复制。 */
@@ -427,9 +441,9 @@ public class V2CommerceConfiguration {
     com.feige.v2.commerce.application.SecondhandListingReviewApplicationService secondhandListingReviewService(
             SecondhandListingRepository listings,
             com.feige.v2.commerce.port.SecondhandListingReviewRepository reviews,
-            TimeProvider time) {
+            TimeProvider time, UnitOfWork unitOfWork) {
         return new com.feige.v2.commerce.application.SecondhandListingReviewApplicationService(listings, reviews,
-                time);
+                time, unitOfWork);
     }
 
     /** 会话 ↔ 商品绑定：二手咨询会话在 conversation.listing_id 登记商品归属。 */

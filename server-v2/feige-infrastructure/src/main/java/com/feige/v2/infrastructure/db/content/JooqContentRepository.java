@@ -145,13 +145,22 @@ public final class JooqContentRepository implements ContentRepository {
     private static final Field<Long> VERSION = field(name("content", "version"), Long.class);
     private static final Field<byte[]> THREAD_ROOT_ID =
             field(name("content", "thread_root_id"), byte[].class);
+    private static final Field<LocalDateTime> REVIEW_DUE_AT =
+            field(name("content", "review_due_at"), LocalDateTime.class);
+    private static final Field<String> MACHINE_DECISION =
+            field(name("content", "machine_decision"), String.class);
+    private static final Field<LocalDateTime> MACHINE_SCANNED_AT =
+            field(name("content", "machine_scanned_at"), LocalDateTime.class);
+    private static final Field<String> MACHINE_REASON =
+            field(name("content", "machine_reason"), String.class);
 
     private static final Field<?>[] COLUMNS = {ID, TENANT_ID, AUTHOR_ID, KIND, STATE, BOARD_ID, TITLE, BODY,
             REPOST_NOTE, LOST_FOUND, LOST_FOUND_ORIENTATION, VISIBILITY, ANONYMOUS, AUTHOR_PSEUDONYM_ID,
             AUTHOR_VERIFICATION, AUTHOR_VERIFICATION_SCHOOL_ID, POLICY_VERSION, PINNED, COLLAPSED,
             REPOST_OF, REVISION, REVIEW_REVIEWER_ID, REVIEW_OUTCOME, REVIEW_REVIEWED_AT, REVIEW_REASON,
             REVIEW_EVIDENCE_TYPE, REVIEW_POLICY_VERSION, PUBLISHED_AT, SCHEDULED_AT, PUBLISH_AT, SUBMITTED_AT,
-            CREATED_AT, UPDATED_AT, DELETED_AT, DELETED_BY, VERSION, THREAD_ROOT_ID};
+            CREATED_AT, UPDATED_AT, DELETED_AT, DELETED_BY, VERSION, THREAD_ROOT_ID,
+            REVIEW_DUE_AT, MACHINE_DECISION, MACHINE_SCANNED_AT, MACHINE_REASON};
 
     private static final Field<byte[]> TOPIC_LINK_CONTENT =
             field(name("content_topic", "content_id"), byte[].class);
@@ -253,6 +262,10 @@ public final class JooqContentRepository implements ContentRepository {
                     .set(DELETED_BY, bytes(record.deletedBy()))
                     .set(VERSION, record.lockVersion())
                     .set(THREAD_ROOT_ID, bytes(record.threadRootId()))
+                    .set(REVIEW_DUE_AT, utc(record.reviewDueAt()))
+                    .set(MACHINE_DECISION, record.machineDecision() == null ? null : record.machineDecision().name())
+                    .set(MACHINE_SCANNED_AT, utc(record.machineScannedAt()))
+                    .set(MACHINE_REASON, record.machineReason())
                     .execute();
         } catch (RuntimeException ex) {
             // 不用 INSERT IGNORE：列宽溢出/非空违规不能被降级成"已存在"，只有 1062 才是冲突。
@@ -300,6 +313,10 @@ public final class JooqContentRepository implements ContentRepository {
                 .set(DELETED_AT, utc(record.deletedAt()))
                 .set(DELETED_BY, bytes(record.deletedBy()))
                 .set(VERSION, expectedLockVersion + 1)
+                .set(REVIEW_DUE_AT, utc(record.reviewDueAt()))
+                .set(MACHINE_DECISION, record.machineDecision() == null ? null : record.machineDecision().name())
+                .set(MACHINE_SCANNED_AT, utc(record.machineScannedAt()))
+                .set(MACHINE_REASON, record.machineReason())
                 // CAS 谓词落在 WHERE：不匹配时 0 行，绝不整行覆盖别人的事实。
                 .where(ID.eq(bytes(record.id())))
                 .and(VERSION.eq(expectedLockVersion))
@@ -647,7 +664,13 @@ public final class JooqContentRepository implements ContentRepository {
                 instant(row.get(SCHEDULED_AT)),
                 instant(row.get(PUBLISH_AT)),
                 pollOptions,
-                id(row.get(THREAD_ROOT_ID)));
+                id(row.get(THREAD_ROOT_ID)),
+                instant(row.get(REVIEW_DUE_AT)),
+                row.get(MACHINE_DECISION) == null ? null
+                        : enumOf(com.feige.v2.content.domain.MachineDecision.class,
+                                row.get(MACHINE_DECISION), "machine_decision", contentId),
+                instant(row.get(MACHINE_SCANNED_AT)),
+                row.get(MACHINE_REASON));
     }
 
     private MediaRef toMediaRef(Record row) {

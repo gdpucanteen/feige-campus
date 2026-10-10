@@ -93,11 +93,32 @@ public class V2AdminVerificationController {
     /**
      * {@code version} 是审核命令的乐观锁前提（契约请求体未携带，客户端必须从本视图回填），
      * 其余字段对齐契约 {@code StudentVerification}。
+     * V69 增格 {@code hasEvidence}：审核台据此决定要不要渲染"查看凭证原图"入口——
+     * 历史行/免材料通道（EDU_EMAIL/OFFLINE_COUNTER）没有这一格的事实。
      */
     public record VerificationView(String id, String status, String studentNumberMasked, String verificationType,
                                    String tenantId,
                                    Instant submittedAt, Instant reviewedAt, String reviewerId, String reviewNote,
-                                   String rejectReason, String revokeReason, long version) {
+                                   String rejectReason, String revokeReason, long version, boolean hasEvidence) {
+    }
+
+    /**
+     * 凭证原图签名 URL（契约 {@code GET /admin/verifications/{id}/evidence-url}，V69）：
+     * 真正的读闸在 {@code EvidenceAccessRule}——只有本校有审核权的管理员（及显式平台范围）
+     * 能拿到短时签名 URL；每次签发先落一行 ALLOWED 审计（谁在何时看了谁的材料）。
+     * {@code url} 是 bearer 凭证，只在本响应出现，绝不进日志。
+     */
+    @GetMapping("/verifications/{id}/evidence-url")
+    public EvidenceUrlView evidenceUrl(@PathVariable String id, HttpServletRequest request) {
+        ActiveTenant reviewer = V2AdminRequests.administrator(request);
+        var signed = verifications.openEvidence(reviewer, V2Requests.context(request),
+                new com.feige.v2.identity.application.StudentVerificationApplicationService.EvidenceQueryCommand(
+                        parseId(id), "ADMIN_REVIEW"))
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("该认证记录没有可读的凭证材料"));
+        return new EvidenceUrlView(signed.url(), signed.expiresAt());
+    }
+
+    public record EvidenceUrlView(String url, Instant expiresAt) {
     }
 
     @PostMapping("/verifications/{id}/approve")
@@ -227,7 +248,7 @@ public class V2AdminVerificationController {
                         v.verificationType() == null ? null : v.verificationType().name()),
                 V2Wire.tenant(v.schoolId()), v.submittedAt(), v.reviewedAt(),
                 v.reviewerId() == null ? null : v.reviewerId().value(), v.reviewReason(), null,
-                v.revokeReason(), v.version());
+                v.revokeReason(), v.version(), v.evidenceRef() != null);
     }
 
     private static AccessPolicyView toView(SchoolAccessPolicy policy) {

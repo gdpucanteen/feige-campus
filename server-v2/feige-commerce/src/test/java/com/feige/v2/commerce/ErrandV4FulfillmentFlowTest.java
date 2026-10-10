@@ -373,8 +373,8 @@ class ErrandV4FulfillmentFlowTest {
 
     private ErrandOrder placed() {
         return service.placeOrder(new PlaceErrandOrder(TENANT, campusId, 1, 800,
-                T0.minus(Duration.ofHours(1)), T0.plus(Duration.ofHours(6)), "一号宿舍楼", "图书馆", FEE,
-                V4_POLICY, "t"), publisher, key("place"));
+                T0.minus(Duration.ofHours(1)), T0.plus(Duration.ofHours(6)), "一号宿舍楼", "图书馆",
+                "CATERING", null, null, FEE, V4_POLICY, "t"), publisher, key("place"));
     }
 
     private ErrandOrder paid(ErrandOrder order) {

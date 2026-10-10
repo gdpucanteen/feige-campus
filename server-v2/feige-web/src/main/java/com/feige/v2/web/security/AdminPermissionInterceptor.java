@@ -1,0 +1,360 @@
+package com.feige.v2.web.security;
+
+import java.util.List;
+import java.util.regex.Pattern;
+
+import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.identity.application.AdminPermissionService;
+import com.feige.v2.kernel.error.ErrorCode;
+
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.web.servlet.HandlerInterceptor;
+
+/**
+ * 管理端细粒度权限闸（V72）：路径+方法 → 权限键注册表，逐请求强制。
+ *
+ * <p>与 {@code V2AdminRequests} 的分工是刻意的：那条是"是不是管理角色"的粗闸（认证 + 角色族），
+ * 本类是"这个功能这个角色能不能碰"的细闸。内置角色过固定权限集（与旧粗闸等价或更细），
+ * 被指派自定义角色的账号只放行其角色键集——这就是"不同的人看到/能操作的内容不一样"的强制点。
+ * 展示层（菜单过滤）只是体验优化，这里才是裁决者。
+ *
+ * <p>注册表规则：<b>更具体的模式在前，首个命中生效</b>（如 {@code /admin/users/{id}/role}
+ * 必须排在 {@code /admin/users/**} 之前，否则角色指派会被用户处置键吃掉）。
+ * 键一律取自 {@code AdminPermissionCatalog}；注册表与目录的对应关系由
+ * {@code AdminPermissionRegistryTest} 钉住（每条规则键必须真实存在于目录）。
+ */
+public final class AdminPermissionInterceptor implements HandlerInterceptor {
+
+    /**
+     * 细闸放行标记（请求属性）：持有自定义角色的账号基础角色可能是 STUDENT——细闸按角色键集
+     * 放行后，由 {@code V2AdminRequests} 的粗闸读到本标记让路，否则"指派了角色也进不了管理端"。
+     * 只有 source=CUSTOM 时打标；内置角色路径为走既有粗闸口径。
+     */
+    public static final String ATTR_CUSTOM_ROLE = "v2.admin.custom-role-passed";
+
+    /** 一条注册规则：方法为 null 表示不限方法（同键读写）；pattern 是 Ant 风格。 */
+    private record Rule(String method, String pattern, String permissionKey) {
+    }
+
+    private static final List<Rule> RULES = List.of(
+            // ---- 角色管理（必须排在 /admin/users/** 之前：/users/{accountId}/role 是角色指派，不是用户处置）
+            new Rule("PUT", "/api/v2/admin/users/*/role", "roles.assign"),
+            new Rule("GET", "/api/v2/admin/users/*/role", "roles.read"),
+            new Rule(null, "/api/v2/admin/permissions", "roles.read"),
+            new Rule("GET", "/api/v2/admin/roles/**", "roles.read"),
+            new Rule(null, "/api/v2/admin/roles/**", "roles.manage"),
+
+            // ---- 用户与认证
+            new Rule("GET", "/api/v2/admin/users", "users.read"),
+            new Rule("GET", "/api/v2/admin/users/*/errand-profile", "users.read"),
+            new Rule(null, "/api/v2/admin/users/**", "users.act"),
+            new Rule(null, "/api/v2/admin/verifications/**", "verifications.review"),
+            new Rule(null, "/api/v2/admin/schools/*/access-policy", "access.policy"),
+            new Rule(null, "/api/v2/admin/campuses**", "access.policy"),
+
+            // ---- 论坛社区（media 审计属于内容处置面）
+            new Rule(null, "/api/v2/admin/contents**", "forum.contents"),
+            new Rule(null, "/api/v2/admin/comments/**", "forum.contents"),
+            new Rule(null, "/api/v2/admin/media/**", "forum.contents"),
+            new Rule(null, "/api/v2/admin/reports**", "forum.reports"),
+            new Rule(null, "/api/v2/admin/topics**", "forum.topics"),
+            new Rule(null, "/api/v2/admin/boards**", "forum.boards"),
+            new Rule(null, "/api/v2/admin/forum/**", "forum.settings"),
+
+            // ---- 跑腿配送（riders 先于工作台；config/zones 是配置面）
+            new Rule(null, "/api/v2/admin/errand/riders**", "errand.riders"),
+            new Rule(null, "/api/v2/admin/errand/config/**", "errand.settings"),
+            new Rule(null, "/api/v2/admin/errand/zones**", "errand.settings"),
+            new Rule(null, "/api/v2/admin/errand/**", "errand.orders"),
+
+            // ---- 二手闲置
+            new Rule(null, "/api/v2/admin/secondhand/listings**", "secondhand.review"),
+            new Rule(null, "/api/v2/admin/secondhand/users/**", "secondhand.profile"),
+            new Rule(null, "/api/v2/admin/secondhand/settings", "secondhand.settings"),
+
+            // ---- 交易与订单
+            new Rule(null, "/api/v2/admin/orders**", "trade.orders"),
+            new Rule(null, "/api/v2/admin/ratings**", "trade.ratings"),
+            // 提现队列与裁决（V77）：资金面单列，财务运营/校级/平台按目录授权
+            new Rule(null, "/api/v2/admin/withdrawals**", "finance.withdrawals"),
+
+            // ---- 小程序运营（drafts/revisions 是装修面，发布面单列）
+            new Rule("GET", "/api/v2/admin/pages", "miniapp.pages"),
+            new Rule(null, "/api/v2/admin/pages/**", "miniapp.editor"),
+            new Rule(null, "/api/v2/admin/announcements**", "miniapp.announcements"),
+            new Rule(null, "/api/v2/admin/activities**", "miniapp.activities"),
+            new Rule(null, "/api/v2/admin/courses**", "miniapp.courses"),
+
+            // ---- 客服 / AI / 监控 / 设置
+            new Rule(null, "/api/v2/admin/feedback**", "feedback.manage"),
+            new Rule(null, "/api/v2/admin/audit-logs**", "monitor.audit"),
+            new Rule(null, "/api/v2/admin/exports**", "monitor.exports"),
+            new Rule(null, "/api/v2/admin/stats/**", "overview.read"),
+            new Rule(null, "/api/v2/admin/settings/**", "settings.payment"));
+
+    private final AdminPermissionService permissions;
+    private final com.feige.v2.identity.port.AuditTrailPort audit;
+    private final com.feige.v2.kernel.time.TimeProvider time;
+
+    public AdminPermissionInterceptor(AdminPermissionService permissions,
+                                      com.feige.v2.identity.port.AuditTrailPort audit,
+                                      com.feige.v2.kernel.time.TimeProvider time) {
+        this.permissions = permissions;
+        this.audit = audit;
+        this.time = time;
+    }
+
+    @Override
+    public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
+        Scope scope = resolveScope(request);
+        Rule matched = scope.rule();
+        if (matched == null) {
+            // 注册表未覆盖的管理端路径：继续走既有粗闸（V2AdminRequests），不在细闸里放行。
+            // resolveScope 只对"原始 URI 不含编码字符的普通未命中"返回 null；
+            // 畸形转义与带 %/; 却没命中的可疑形状在它内部就已经拒绝。
+            return true;
+        }
+        ActiveTenant actor = V2Requests.tenant(request);
+        var effective = permissions.effectivePermissions(actor);
+        if (!effective.keys().contains(matched.permissionKey())) {
+            // 拒绝必留痕：合法用户点错是噪音，但"持管理会话反复撞无权接口"是账号被盗最直接的信号，
+            // 没有这条 DENY 行，入侵排查只能靠访问日志倒推。
+            // 审计记的是规范化后的路径——排查者要看到的是"他其实在撞哪条规则"，不是编码噪声。
+            deny(request, actor, scope.path(), "缺少权限: " + matched.permissionKey());
+        }
+        if ("CUSTOM".equals(effective.source())) {
+            request.setAttribute(ATTR_CUSTOM_ROLE, Boolean.TRUE);
+        }
+        return true;
+    }
+
+    /** 取坐标的结果：path 为解码并折叠后的规范化路径，rule 为 null 表示注册表未覆盖。 */
+    private record Scope(String path, Rule rule) {
+    }
+
+    /**
+     * 把请求翻成"细闸眼中的那条路径"并按注册表取规则。
+     *
+     * <p>两条不再 fail-open 的分支：
+     * <ol>
+     *   <li>{@link #canonicalize} 解不开（畸形 % 转义或 % 后面不是合法 UTF-8）——此时容器把请求
+     *       路由到哪条 handler 我们无法确定，放行等于让解码器替权限闸做决定；</li>
+     *   <li>原始 URI 含 {@code %} 或 {@code ;} 而规范化后仍未命中——出现了规则表没覆盖的可疑
+     *       编码形状（走私者正在试探哪种编码能绕开某条规则），拒绝并按 ACCESS_DENIED 留痕。</li>
+     * </ol>
+     * 不含编码字符的普通未命中路径维持既有口径：返回 null 交回 {@code V2AdminRequests} 粗闸，
+     * 否则未登记路径会被一律打红。
+     */
+    private Scope resolveScope(HttpServletRequest request) {
+        String rawPath = request.getRequestURI();
+        String path;
+        try {
+            path = canonicalize(rawPath);
+        } catch (IllegalArgumentException malformed) {
+            deny(request, currentActor(request), rawPath,
+                    "路径编码畸形，细闸拒绝解析: " + clip(rawPath), malformed);
+            return new Scope(rawPath, null); // 不可达：deny 必抛
+        }
+        Rule matched = match(request.getMethod(), path);
+        if (matched != null || !hasEncodedShape(rawPath)) {
+            return new Scope(path, matched);
+        }
+        deny(request, currentActor(request), path,
+                "编码路径未命中权限注册表，拒绝按未登记路径放行: " + clip(rawPath));
+        return new Scope(path, null); // 不可达：deny 必抛
+    }
+
+    /**
+     * 显式拒绝：留痕（有登录态时）+ 抛 ACCESS_DENIED。
+     * 无登录态的编码探测不伪造审计主体——粗闸那条链本来就会把它按 TENANT_CONTEXT_MISSING 拒掉，
+     * 这里只保证"绝不因为规则表没命中就静默放行"。
+     */
+    private void deny(HttpServletRequest request, ActiveTenant actor, String path, String reason) {
+        deny(request, actor, path, reason, null);
+    }
+
+    private void deny(HttpServletRequest request, ActiveTenant actor, String path, String reason, Throwable cause) {
+        if (actor != null) {
+            audit.deny(actor, "identity.permission.denied", "admin_route", path, reason, time.now(),
+                    com.feige.v2.web.error.TraceIdFilter.of(request));
+        }
+        throw cause == null ? ErrorCode.ACCESS_DENIED.of(reason) : ErrorCode.ACCESS_DENIED.of(reason, cause);
+    }
+
+    /** 拒绝留痕用的主体；未认证时为 null（{@code V2Requests.tenant} 会抛，而这里要先拒再说）。 */
+    private static ActiveTenant currentActor(HttpServletRequest request) {
+        return V2Principal.from(request).map(V2Principal::tenant).orElse(null);
+    }
+
+    /** 原始 URI 是否带百分号转义或段参数——反走私分支的输入，只看未解码的那串。 */
+    private static boolean hasEncodedShape(String rawPath) {
+        return rawPath != null && (rawPath.indexOf('%') >= 0 || rawPath.indexOf(';') >= 0);
+    }
+
+    /** AuditFact 对 reason 有 500 字符硬校验；超限会把拒绝变成校验错，先夹住。 */
+    private static String clip(String value) {
+        if (value == null) {
+            return "";
+        }
+        return value.length() <= 380 ? value : value.substring(0, 380) + "…";
+    }
+
+    /**
+     * 路径规范化：取到与 MVC 路由<b>同一个坐标</b>，并折叠混淆形状。
+     *
+     * <p>步骤：按<b>原始</b>串切 {@code '/'} → 逐段丢弃矩阵参数（第一个 {@code ;} 之后的内容）→
+     * 对未解码的段名套用 {@code "."}/{@code ".."}/空段折叠 → 剩下的段名做 UTF-8 百分号解码。
+     * 容器侧 {@code PathContainer} 就是"切原始段 → 剥段参数 → 折原始点段 → 拿解码值比模式"，
+     * 这四步同序才能保证两边看到的是同一条路径。
+     *
+     * <p>为什么要解码：Spring MVC 用 {@code PathPatternParser} 找 handler 时比的是<b>解码后且剥掉
+     * 段参数</b>的路径段，而 {@code request.getRequestURI()} 是未解码的原始串。坐标不一致时
+     * {@code /api/v2/admin/%72oles}（{@code %72}='r'）与 {@code /api/v2/admin/roles;x=1}
+     * 都匹配不上注册表（未命中＝细闸放行），而请求照常落到 /admin/roles 的 handler 上——
+     * 只有 forum.* 四枚键的版主就能这样读走角色表。规范化到解码坐标后，这类形状命中的
+     * 正是它真实目标那条规则。
+     *
+     * <p>为什么切分必须在解码之前：先解码再切分的话 {@code %2F} 会变成一个新的段边界，
+     * 等于让请求方往路径里注入分隔符；按原始串切分时 {@code /api/v2/admin/%2Froles} 仍是一段，
+     * 收敛结果是匹配不上任何规则（并由 {@link #resolveScope} 的反走私分支直接拒绝）。
+     *
+     * <p>Tomcat 通常在连接器层就拒绝了路径穿越和编码分隔符，但防御不能只依赖容器的
+     * 默认配置——一个 `ALLOW_DOUBLE_SLASHES=true` 或反向代理的路径重写就能让
+     * `/api/v2/admin//roles` 绕过 `/api/v2/admin/roles/**` 的模式匹配。
+     * 规范化后合法路径不变、混淆路径收敛到真实目标。
+     *
+     * @throws IllegalArgumentException 百分号转义畸形，或解码结果不是合法 UTF-8；调用方必须拒绝
+     */
+    static String canonicalize(String raw) {
+        if (raw == null || raw.isEmpty()) {
+            return raw;
+        }
+        String[] segments = raw.split("/", -1);
+        java.util.ArrayDeque<String> stack = new java.util.ArrayDeque<>();
+        for (String rawSegment : segments) {
+            // 段参数在容器侧不进路径匹配：先丢弃第一个 ';' 之后的内容，剩下的才是这一段的名字。
+            int matrix = rawSegment.indexOf(';');
+            String name = matrix < 0 ? rawSegment : rawSegment.substring(0, matrix);
+            // 折叠按"未解码的段名"判定，与容器一致：容器也是对原始 '.'/'..' 做回退的。
+            // 若先解码再折，%2E%2E 会被当成真的回退一级，细闸就数出比 MVC 更少的段、
+            // 落到一条权限更弱的规则上（正是本方法要避免的坐标错位）。
+            if (name.isEmpty() || ".".equals(name)) {
+                continue;
+            }
+            if ("..".equals(name)) {
+                if (!stack.isEmpty()) {
+                    stack.pollLast();
+                }
+                continue;
+            }
+            stack.addLast(decodePercent(name));
+        }
+        if (stack.isEmpty()) {
+            return "/";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (java.util.Iterator<String> it = stack.iterator(); it.hasNext(); ) {
+            sb.append('/').append(it.next());
+        }
+        return sb.toString();
+    }
+
+    /**
+     * 段内百分号解码（严格 UTF-8）。
+     *
+     * <p>刻意不用 {@link java.net.URLDecoder}：它按表单语义把 {@code +} 读成空格，而路径段里的
+     * {@code +} 是字面量——用错就等于细闸和容器各读出另一条路径。
+     */
+    private static String decodePercent(String segment) {
+        if (segment.indexOf('%') < 0) {
+            return segment;
+        }
+        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream(segment.length());
+        int literalStart = 0;
+        for (int index = 0; index < segment.length(); index++) {
+            if (segment.charAt(index) != '%') {
+                continue;
+            }
+            if (index + 2 >= segment.length()) {
+                throw malformedSegment(segment);
+            }
+            int high = Character.digit(segment.charAt(index + 1), 16);
+            int low = Character.digit(segment.charAt(index + 2), 16);
+            if (high < 0 || low < 0) {
+                throw malformedSegment(segment);
+            }
+            appendLiteral(segment, literalStart, index, bytes);
+            bytes.write((high << 4) | low);
+            index += 2;
+            literalStart = index + 1;
+        }
+        appendLiteral(segment, literalStart, segment.length(), bytes);
+        try {
+            return java.nio.charset.StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                    .decode(java.nio.ByteBuffer.wrap(bytes.toByteArray())).toString();
+        } catch (java.nio.charset.CharacterCodingException ex) {
+            throw malformedSegment(segment);
+        }
+    }
+
+    /** 未转义的片段按 UTF-8 落进同一个字节缓冲，这样跨转义拆开的多字节序列也能整体解回来。 */
+    private static void appendLiteral(String segment, int from, int to, java.io.ByteArrayOutputStream bytes) {
+        if (to > from) {
+            bytes.writeBytes(segment.substring(from, to).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+    }
+
+    private static IllegalArgumentException malformedSegment(String segment) {
+        return new IllegalArgumentException("路径段百分号编码畸形: " + clip(segment));
+    }
+
+    /** 供测试与启动期自检使用：规则表 + 键目录的可见性。 */
+    static List<String> registeredRules() {
+        return RULES.stream().map(rule -> rule.method() + " " + rule.pattern() + " -> " + rule.permissionKey())
+                .toList();
+    }
+
+    static java.util.Set<String> registeredKeys() {
+        return RULES.stream().map(Rule::permissionKey).collect(java.util.stream.Collectors.toSet());
+    }
+
+    /** 包级可见供守恒/覆盖测试复用同一套匹配语义（生产路径只经 {@link #preHandle}）。 */
+    static Rule match(String method, String path) {
+        for (Rule rule : RULES) {
+            if (rule.method() != null && !rule.method().equalsIgnoreCase(method)) {
+                continue;
+            }
+            if (pathMatches(rule.pattern(), path)) {
+                return rule;
+            }
+        }
+        return null;
+    }
+
+    /** 该操作所需的权限键；null = 注册表未覆盖（交回既有粗闸）。覆盖测试按契约逐条断言非 null。 */
+    static String requiredKey(String method, String path) {
+        Rule matched = match(method, path);
+        return matched == null ? null : matched.permissionKey();
+    }
+
+    /**
+     * Ant 风格匹配（自实现，避免为本闸引入路径匹配器依赖语义漂移）：
+     * 结尾 {@code /**} 吞掉分隔符边界（/users/** 同时命中 /users 本身与 /users/a/b），
+     * 单个 {@code *} 匹配段内任意、不跨段。
+     */
+    static boolean pathMatches(String pattern, String path) {
+        // 先把通配符换成控制字符占位符（Pattern.quote 不动它们），最后才展开成正则片段——
+        // 展开片段里自带的 * . ? 不会再被后续替换误伤，也不用和 \Q\E 引用区纠缠。
+        String regex = Pattern.quote(pattern)
+                .replace("/**", "\u0001")
+                .replace("**", "\u0002")
+                .replace("*", "\u0003")
+                .replace("\u0001", "\\E(?:/.*)?\\Q")
+                .replace("\u0002", "\\E.*\\Q")
+                .replace("\u0003", "\\E[^/]+\\Q");
+        return path.matches(regex);
+    }
+}

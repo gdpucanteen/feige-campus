@@ -179,7 +179,8 @@ public class TradeApplicationService {
     // ------------------------------------------------------------------ 命令与查询入参
 
     public record PlaceSecondhandOrder(long tenantId, PublicId listingId, PublicId sellerId, PublicId buyerId,
-                                       String itemTitle, Money price, int quantity, String traceId) {
+                                       String itemTitle, Money price, int quantity, String traceId,
+                                       String pickupAddress) {
     }
 
     /** 支付到账通知：由支付上下文（验签 + 复核）投递；本服务仍会回查支付事实，通知本身不作为事实来源。 */
@@ -335,7 +336,7 @@ public class TradeApplicationService {
         SecondhandOrder created = SecondhandOrder.open(new SecondhandOrder.NewOrder(orderId, command.tenantId(),
                 identifiers.nextOrderNo(command.tenantId(), OrderNumberGenerator.Channel.SECONDHAND, now),
                 command.listingId(), command.sellerId(), command.buyerId(), command.itemTitle(),
-                fees.buyerTotal(), now));
+                fees.buyerTotal(), now, command.pickupAddress()));
         Supervision buyer = Supervision.byParty(actor.actorId(), actor.role(), "买家下单", now);
         if (!orders.insert(created)) {
             // 唯一键冲突说明同一订单已被其他实例落库，直接返回既有事实而不是重复执行。
@@ -432,13 +433,19 @@ public class TradeApplicationService {
 
     /** 发货整链（CAS + 审计 + Outbox 事件 + 通知）一个工作单元。 */
     private SecondhandOrder shipInTx(ShipOrder command, ActiveTenant actor) {
+        // 模式判据（EXPRESS 必须有运单号；当面交付/校内自取允许无单号）是交易域的交付口径，
+        // 留在应用服务：领域 ShipmentProof 只认"方式必有、单号可选"，不认识模式词表。
+        if ("EXPRESS".equals(command.carrierCode())
+                && (command.trackingNo() == null || command.trackingNo().isBlank())) {
+            throw ErrorCode.VALIDATION_FAILED.of("EXPRESS 发货必须提供运单号（快递单号）");
+        }
         SecondhandOrder order = load(command.tenantId(), command.orderId());
         Supervision supervision = supervisionFor(actor, "卖家发货", command.approvalRef());
         SecondhandOrder shipped = order.markShipped(new SecondhandOrder.ShipmentProof(command.carrierCode(),
                 command.trackingNo(), time.now()), supervision, order.orderState(), order.version());
         commit(order, shipped, ACTION_SHIP, supervision, command.traceId());
         publish(EventKind.SECONDHAND_SHIPPED, shipped, command.traceId(),
-                new ShippedPayload(shipped.orderId(), shipped.buyerId(), shipped.sellerId(), command.trackingNo()));
+                new ShippedPayload(shipped.orderId(), shipped.buyerId(), shipped.sellerId(), shipped.trackingNo()));
         notify(shipped.buyerId(), shipped, "secondhand.order.shipped");
         return shipped;
     }
@@ -865,7 +872,7 @@ public class TradeApplicationService {
             Optional<SecondhandFeeSnapshot> feeSnapshot = feeSnapshots.find(requested.tenantId(), requested.orderId());
             Invariant.check(feeSnapshot.isPresent(), ErrorCode.VALIDATION_FAILED,
                     "fee snapshot missing for settlement: " + requested.orderId());
-            // V50 语义：费率冻结于创建时，放款基数 = 已落账退款之后的担保余额
+            // V50 语义：费率冻结于创建时，放款按未退款比例切冻结的卖家净额（买家服务费不进卖家账户）
             payout = feeSnapshot.get().sellerNetOn(requested.heldBalance());
         }
         PublicId sellerAccount = payments.settlementAccountOf(requested.tenantId(), requested.sellerId());

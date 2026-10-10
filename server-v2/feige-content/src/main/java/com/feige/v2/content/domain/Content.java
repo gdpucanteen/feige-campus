@@ -61,9 +61,17 @@ public final class Content {
     private Instant scheduledAt;
     /** 生效发布时刻 = 审批通过时的 max(审批时刻, scheduledAt)；到点由调度扫描翻 PUBLISHED。 */
     private Instant publishAt;
+    /** 人工审核到期时刻：进入 UNDER_REVIEW 时固化 now+SLA，出审核态清空；运营超时计数按它。 */
+    private Instant reviewDueAt;
+    private MachineDecision machineDecision;
+    private Instant machineScannedAt;
+    private String machineReason;
 
     /** 定时发布最远可排天数：过远的时间点没有运营意义，且拉长"过审持有"窗口的审计面。 */
     public static final int MAX_SCHEDULABLE_DAYS = 30;
+
+    /** 人工审核 SLA：送审后 4 小时内必须出结论，超时即运营概况的"已超时"计数（V69）。 */
+    public static final java.time.Duration REVIEW_SLA = java.time.Duration.ofHours(4);
 
     private Content(ContentRecord record) {
         this.id = record.id();
@@ -95,6 +103,10 @@ public final class Content {
         this.lockVersion = record.lockVersion();
         this.scheduledAt = record.scheduledAt();
         this.publishAt = record.publishAt();
+        this.reviewDueAt = record.reviewDueAt();
+        this.machineDecision = record.machineDecision();
+        this.machineScannedAt = record.machineScannedAt();
+        this.machineReason = record.machineReason();
     }
 
     /**
@@ -123,7 +135,9 @@ public final class Content {
                 spec.repostNote(), spec.lostAndFound(), visibility, initial, null, 1L, false, false,
                 now, now, initial == ContentStatus.PUBLISHED ? now : null,
                 initial == ContentStatus.UNDER_REVIEW ? now : null, null, null, 1L,
-                spec.scheduledAt(), null, spec.pollOptions(), spec.threadRootId());
+                spec.scheduledAt(), null, spec.pollOptions(), spec.threadRootId(),
+                initial == ContentStatus.UNDER_REVIEW ? now.plus(REVIEW_SLA) : null,
+                null, null, null);
         return new Content(record);
     }
 
@@ -146,7 +160,8 @@ public final class Content {
         return new ContentRecord(id, tenantId, authorId, type, boardId, title, topicIds, media, body, repostOf,
                 repostNote, lostAndFound, visibility, status, review, revision, pinned, collapsed,
                 createdAt, updatedAt, publishedAt, submittedAt, deletedAt, deletedBy, lockVersion,
-                scheduledAt, publishAt, pollOptions, threadRootId);
+                scheduledAt, publishAt, pollOptions, threadRootId,
+                reviewDueAt, machineDecision, machineScannedAt, machineReason);
     }
 
     // ---------------------------------------------------------------- 状态机
@@ -160,6 +175,7 @@ public final class Content {
         status = status.requireCanTransitionTo(ContentStatus.UNDER_REVIEW);
         review = null;
         submittedAt = time.now();
+        reviewDueAt = submittedAt.plus(REVIEW_SLA);
         touch(time);
         return this;
     }
@@ -191,6 +207,7 @@ public final class Content {
         }
         this.review = approval;
         Instant now = time.now();
+        this.reviewDueAt = null;
         if (scheduledAt != null && scheduledAt.isAfter(now)) {
             // 定时发布（过审持有）：审核已通过但未到点，保持 UNDER_REVIEW（UNDER_REVIEW 天然不可见，
             // 读路径零改动）；publish_at = 期望时刻，到点由调度扫描经 publishIfDue 翻 PUBLISHED。
@@ -231,6 +248,7 @@ public final class Content {
             throw ErrorCode.CONFLICT.of("审核结论不是驳回");
         }
         this.review = rejection;
+        this.reviewDueAt = null;
         status = status.requireCanTransitionTo(ContentStatus.DRAFT);
         touch(time);
         return this;
@@ -252,6 +270,7 @@ public final class Content {
             status = status.requireCanTransitionTo(ContentStatus.UNDER_REVIEW);
             review = null;
             submittedAt = time.now();
+            reviewDueAt = submittedAt.plus(REVIEW_SLA);
             touch(time);
             return this;
         }
@@ -339,6 +358,7 @@ public final class Content {
             this.status = ContentStatus.UNDER_REVIEW;
             this.review = null;
             this.submittedAt = time.now();
+            this.reviewDueAt = this.submittedAt.plus(REVIEW_SLA);
         }
         touch(time);
         return this;
@@ -413,6 +433,44 @@ public final class Content {
 
     public boolean hasTextFor(AccessDecision decision) {
         return decision != null && decision.allowed() && body != null && !body.isBlank();
+    }
+
+    // ---------------------------------------------------------------- 机审事实（V69）
+
+    /**
+     * 记录一次机审扫描结论。<b>只在首次落库前调用</b>（初始状态即 UNDER_REVIEW 的新内容）：
+     * 机审与创建是同一次写入，因此本方法不 bump lockVersion、不改 updatedAt——
+     * 新增路径的仓储约束（version 必须 = 1）与 CAS 语义都不被它扰动。
+     * 已出审核态的内容不回填机审事实，否则"机审说 PASS"会出现在一条人工早已驳回的内容上。
+     */
+    public Content markMachineScan(MachineDecision decision, Instant scannedAt, String reason) {
+        Objects.requireNonNull(decision, "decision");
+        Objects.requireNonNull(scannedAt, "scannedAt");
+        if (status != ContentStatus.UNDER_REVIEW) {
+            throw ErrorCode.CONTENT_STATE_TRANSITION_DENIED.of("只有审核中的内容可补记机审结论，当前 " + status);
+        }
+        this.machineDecision = decision;
+        this.machineScannedAt = scannedAt;
+        this.machineReason = reason == null || reason.isBlank() ? null : reason.trim();
+        return this;
+    }
+
+    /** 人工审核到期时刻；从未进入审核态（或已出审核态）为 null。 */
+    public Instant reviewDueAt() {
+        return reviewDueAt;
+    }
+
+    public MachineDecision machineDecision() {
+        return machineDecision;
+    }
+
+    public Instant machineScannedAt() {
+        return machineScannedAt;
+    }
+
+    /** 机审标签/降级原因（不含正文），供审核台解释"当时为什么放行/为什么转人工"。 */
+    public String machineReason() {
+        return machineReason;
     }
 
     // ---------------------------------------------------------------- 校验与工具

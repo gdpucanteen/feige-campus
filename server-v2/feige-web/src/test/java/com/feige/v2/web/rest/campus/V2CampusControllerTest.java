@@ -15,6 +15,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 
@@ -23,7 +24,10 @@ import com.feige.v2.contracts.tenant.ActorRole;
 import com.feige.v2.identity.application.StudentVerificationApplicationService;
 import com.feige.v2.identity.application.TenantApplicationService;
 import com.feige.v2.identity.application.TenantApplicationService.AuthenticatedRequest;
+import com.feige.v2.identity.domain.School;
+import com.feige.v2.identity.domain.SchoolStatus;
 import com.feige.v2.identity.domain.TokenClaims;
+import com.feige.v2.identity.application.CampusAdminService;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
@@ -53,12 +57,13 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 /**
- * 校园公共信息用户侧交付面（契约 {@code listAnnouncements} / {@code listActivities} /
- * {@code listBoards} / {@code submitFeedback}）。
+ * 校园公共信息用户侧交付面（契约 {@code listPublicCampuses} / {@code listAnnouncements} /
+ * {@code listActivities} / {@code listBoards} / {@code submitFeedback}）。
  *
  * <p>最值钱的三条断言：<b>租户只来自签名态</b>（schoolId 参数进不了任何查询）、
  * <b>响应就是契约形状</b>（non_null 序列化下没有"编出来的字段"）、
  * <b>写路径必须有幂等键</b>（feedback 缺键 400，重放由服务层唯一键仲裁）。
+ * 公开校区列表是唯一例外：匿名可调（注册页选校/就近检测），但公开 ≠ 忽略令牌。
  */
 @DisplayName("校园信息用户侧交付面（公告/活动/板块只读 + 反馈提交）")
 class V2CampusControllerTest {
@@ -73,6 +78,7 @@ class V2CampusControllerTest {
     private OperationApplicationService operations;
     private ActivityApplicationService activities;
     private BoardApplicationService boards;
+    private CampusAdminService campuses;
     private MockMvc mvc;
 
     @BeforeEach
@@ -89,12 +95,15 @@ class V2CampusControllerTest {
                 new ActiveTenant(ACCOUNT, OTHER_TENANT, OTHER_TENANT, ActorRole.STUDENT, 1L, null),
                 new TokenClaims("token-2", ACCOUNT, PublicId.random(), OTHER_TENANT, 1L, OTHER_TENANT,
                         ActorRole.STUDENT, T0, T0.plusSeconds(900))));
+        when(tenants.authenticate("bad-token"))
+                .thenThrow(ErrorCode.AUTH_TOKEN_REVOKED.of("访问令牌无法验签，请按未登录处理"));
         StudentVerificationApplicationService profiles = mock(StudentVerificationApplicationService.class);
         // 读者快照（公告读路径用它判同校）：平台侧真实口径由 identity 侧用例负责，这里给一个未认证快照
         when(profiles.snapshotFor(any(PublicId.class), org.mockito.ArgumentMatchers.anyLong())).thenReturn(
                 new StudentVerificationApplicationService.VerificationSnapshot(
                         ACCOUNT, TENANT, com.feige.v2.contracts.access.VerificationStatus.UNVERIFIED, null,
                         com.feige.v2.contracts.access.SchoolAccessPolicyMode.OFF, 7L, null));
+        campuses = mock(CampusAdminService.class);
 
         JsonMapper viewMapper = JsonMapper.builder()
                 .addModule(new V2ValueJsonModule())
@@ -103,11 +112,52 @@ class V2CampusControllerTest {
                 .build();
         V2AuthenticationFilter authentication = new V2AuthenticationFilter(tenants, new JsonMapper(),
                 new V2GatewayProperties(null, false, null, null, null).publicPaths());
-        mvc = MockMvcBuilders.standaloneSetup(new V2CampusController(operations, activities, boards, profiles))
+        mvc = MockMvcBuilders.standaloneSetup(
+                        new V2CampusController(operations, activities, boards, profiles, campuses))
                 .setControllerAdvice(new RestErrorHandler())
                 .setMessageConverters(new JacksonJsonHttpMessageConverter(viewMapper))
                 .addFilters(new TraceIdFilter(), authentication)
                 .build();
+    }
+
+    // ------------------------------------------------------------------ 公开校区
+
+    @Test
+    @DisplayName("GET /campuses 匿名 200：只出 ACTIVE 校区按 tenantId 升序，坐标原样带出")
+    void publicCampusesAreAnonymousActiveOnlyAndOrdered() throws Exception {
+        // 应用服务只回 ACTIVE 校区（ACTIVE 过滤在 publicDirectory 内）：桩按领域 schoolId 升序给，
+        // 控制器不重排、不二次过滤——休眠校区不出现在目录里是服务的事。
+        when(campuses.publicDirectory()).thenReturn(List.of(
+                new CampusAdminService.PublicCampus(3L, "望麓校区",
+                        new BigDecimal("30.5"), new BigDecimal("114.0879")),
+                new CampusAdminService.PublicCampus(7L, "未测校区", null, null)));
+
+        mvc.perform(get("/api/v2/campuses"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(2))
+                // TenantId 是十进制字符串线格式：jsonPath 的 value() 会把 3 与 "3" 判等，
+                // 所以这里必须额外钉住"这一格真的是字符串"，否则 BIGINT 回退成 number 也测不出来。
+                .andExpect(jsonPath("$.items[0].tenantId").isString())
+                .andExpect(jsonPath("$.items[0].tenantId").value("3"))
+                .andExpect(jsonPath("$.items[0].name").value("望麓校区"))
+                .andExpect(jsonPath("$.items[0].latitude").value(30.5))
+                .andExpect(jsonPath("$.items[0].longitude").value(114.0879))
+                .andExpect(jsonPath("$.items[1].tenantId").isString())
+                .andExpect(jsonPath("$.items[1].tenantId").value("7"))
+                .andExpect(jsonPath("$.items[1].latitude").doesNotExist())
+                .andExpect(jsonPath("$.items[1].longitude").doesNotExist());
+
+        // 公开路由不依赖任何登录态，也不碰运营读模型。
+        verifyNoInteractions(operations, activities, boards);
+    }
+
+    @Test
+    @DisplayName("公开 ≠ 忽略令牌：带了坏令牌的 /campuses 仍 401，仓储不被触达")
+    void publicCampusesRejectInvalidToken() throws Exception {
+        mvc.perform(get("/api/v2/campuses").header("Authorization", "Bearer bad-token"))
+                .andExpect(status().isUnauthorized());
+
+        verifyNoInteractions(campuses);
     }
 
     // ------------------------------------------------------------------ 公告

@@ -89,6 +89,84 @@ public class V2IdentityConfiguration {
         return new JooqStudentVerificationRepository(dsl, cipher);
     }
 
+    /** 图形验证码一次性事实表（V71）：登录与忘记密码挑战共用，多实例共享同一张表。 */
+    @Bean
+    com.feige.v2.identity.port.CaptchaStore captchaStore(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.identity.JooqCaptchaStore(dsl);
+    }
+
+    /** 账号密保问答（V71）：整体替换写，事务边界由应用层的 UnitOfWork 决定。 */
+    @Bean
+    com.feige.v2.identity.port.SecurityQuestionRepository securityQuestionRepository(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.identity.JooqSecurityQuestionRepository(dsl);
+    }
+
+    /** 忘记密码挑战（V71）：状态迁移按期望态 CAS。 */
+    @Bean
+    com.feige.v2.identity.port.PasswordResetChallengeStore passwordResetChallengeStore(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.identity.JooqPasswordResetChallengeStore(dsl);
+    }
+
+    /** 自定义角色与指派（V72）：CAS 更新 + 权限集整组替换。 */
+    @Bean
+    com.feige.v2.identity.port.AdminRoleRepository adminRoleRepository(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.identity.JooqAdminRoleRepository(dsl);
+    }
+
+    /**
+     * 细粒度 RBAC 服务（V72）：有效权限解析（30s 本机缓存）+ 角色 CRUD + 指派。
+     * 管理端拦截器与 GET /auth/permissions 共用这一个实例，解析口径只有一份。
+     */
+    @Bean
+    com.feige.v2.identity.application.AdminPermissionService adminPermissionService(
+            com.feige.v2.identity.port.AdminRoleRepository adminRoles,
+            AccountRepository accounts,
+            AuditTrailPort audit,
+            TimeProvider time,
+            UnitOfWork unitOfWork) {
+        return new com.feige.v2.identity.application.AdminPermissionService(
+                adminRoles, accounts, audit, time, unitOfWork);
+    }
+
+    /**
+     * 图形验证码服务（V71）：交付面匿名自动化门禁（与限流同类）。BCrypt 摘要落库、
+     * 明文只在签发瞬间存在；一次校验尝试即作废。
+     */
+    @Bean
+    com.feige.v2.identity.application.CaptchaService captchaService(
+            com.feige.v2.identity.port.CaptchaStore captchaStore,
+            PasswordHasher passwordHasher,
+            PasswordVerifier passwordVerifier,
+            TimeProvider time) {
+        return new com.feige.v2.identity.application.CaptchaService(captchaStore, passwordHasher,
+                passwordVerifier, time, new java.security.SecureRandom());
+    }
+
+    /**
+     * 账号找回服务（V71）：密保登记与忘记密码挑战/确认。口令策略取自
+     * {@link IdentityConfiguration} 的同一份 {@code IdentityPolicy}——找回通道与登录通道
+     * 不允许出现两套口令边界。
+     */
+    @Bean
+    com.feige.v2.identity.application.AccountRecoveryService accountRecoveryService(
+            AccountRepository accounts,
+            CredentialRepository credentials,
+            com.feige.v2.identity.port.SecurityQuestionRepository securityQuestions,
+            com.feige.v2.identity.port.PasswordResetChallengeStore resetChallenges,
+            com.feige.v2.identity.application.CaptchaService captchaService,
+            PasswordHasher passwordHasher,
+            PasswordVerifier passwordVerifier,
+            DeviceSessionRepository deviceSessions,
+            LoginStateRepository loginStates,
+            AuditTrailPort audit,
+            IdentityConfiguration identityConfiguration,
+            TimeProvider time,
+            UnitOfWork unitOfWork) {
+        return new com.feige.v2.identity.application.AccountRecoveryService(accounts, credentials,
+                securityQuestions, resetChallenges, captchaService, passwordHasher, passwordVerifier,
+                deviceSessions, loginStates, audit, identityConfiguration.policy(), time, unitOfWork);
+    }
+
     /**
      * 认证材料端口：对象存储已接入（{@code feige.v2.storage.enabled=true}）时注册 S3 真实现
      * ——stage=预签名 PUT、seal=封存标记、signForRead 要求已封存且 ACL 版本随封存变化；
@@ -141,6 +219,18 @@ public class V2IdentityConfiguration {
     @Bean
     IdentityConfiguration identityConfiguration() {
         return IdentityConfiguration.defaults();
+    }
+
+    /** 校区（租户）管理用例（V69）：管理端"校区管理"页与右上角学校切换器的后端。 */
+    @Bean
+    com.feige.v2.identity.application.CampusAdminService campusAdminService(
+            SchoolRepository schools,
+            TenantMembershipRepository memberships,
+            AuditTrailPort audit,
+            TimeProvider time) {
+        // DomainEventFactory 只是"时间源 + UUIDv7 生成器"的薄壳，与 compose 内那份互不共享状态没有语义。
+        return new com.feige.v2.identity.application.CampusAdminService(schools, memberships, audit,
+                new com.feige.v2.identity.application.DomainEventFactory(time), time);
     }
 
     /**

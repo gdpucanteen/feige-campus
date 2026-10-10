@@ -28,6 +28,7 @@ import org.jooq.DSLContext;
 import org.jooq.Field;
 import org.jooq.Record;
 import org.jooq.Table;
+import org.jooq.impl.DSL;
 
 /**
  * {@code tenant_membership} 的 jOOQ 仓储：切校授权与 viewScope 的事实来源。
@@ -107,6 +108,17 @@ public final class JooqTenantMembershipRepository implements TenantMembershipRep
                 .orderBy(ID.asc())
                 .limit(Math.max(1, limit))
                 .fetch(JooqTenantMembershipRepository::map);
+    }
+
+    @Override
+    public long countActiveBySchool(long schoolId) {
+        Number rows = dsl.select(DSL.count()).from(MEMBERSHIP)
+                .where(TENANT_ID.eq(schoolId))
+                // 生效 = 撤销事实（V13 后的 status 列 + 旧 revoked_at 列）都不存在
+                .and(REVOKED_AT.isNull())
+                .and(STATUS.isNull().or(STATUS.ne("REVOKED")))
+                .fetchOne(0, Number.class);
+        return rows == null ? 0L : rows.longValue();
     }
 
     @Override

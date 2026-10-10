@@ -1,6 +1,7 @@
 package com.feige.v2.web.rest.admin;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -63,9 +64,14 @@ public class V2AdminReadController {
                                          @RequestParam(defaultValue = "20") int limit,
                                          @RequestParam(required = false) String state,
                                          @RequestParam(required = false) Boolean reviewOnly,
+                                         @RequestParam(required = false) String authorId,
                                          HttpServletRequest request) {
-        CursorPage<AdminRow> page = page("content", cursor, limit,
-                new AdminFilter(state, null, null, reviewOnly), request);
+        // authorId（V69）：用户档案页"看这个人的帖子"按 SQL 下推过滤，不再拉全量内存筛。
+        // 形状守卫：非法 UUIDv7 在 AdminFilter 构造后的网关谓词里就地 400。
+        AdminFilter filter = authorId == null || authorId.isBlank()
+                ? new AdminFilter(state, null, null, reviewOnly)
+                : new AdminFilter(state, null, null, reviewOnly, null, authorId);
+        CursorPage<AdminRow> page = page("content", cursor, limit, filter, request);
         return new AdminContentListView(page.items().stream().map(this::contentView).toList(),
                 page.nextCursor(), page.hasMore());
     }
@@ -75,6 +81,8 @@ public class V2AdminReadController {
      * submittedAt 是 V22 落列的送审时刻（历史行为 null，non_null 序列化省略）；authorId 是作者账号 ID；
      * pinned/collapsed 是 V1/V12 的两个标志位列——它们不是状态，审核台只有单独拿到它们，
      * 才知道该给「折叠」还是「取消折叠」、给「置顶」还是「取消置顶」。
+     * V69 增格：reviewDueAt（人工审核 SLA 到期时刻）、machineDecision/machineReason（机审结论与标签）、
+     * visibility（帖级可见性，含 VERIFIED_ONLY）、createdAt（行创建时刻）。
      */
     public record AdminContentListView(List<AdminContentView> items, String nextCursor, boolean hasMore) {
     }
@@ -85,7 +93,9 @@ public class V2AdminReadController {
 
     public record AdminContentView(String contentId, String tenantId, String kind, String state,
                                    Instant submittedAt, String title, AuthorSnapshotPublicView author,
-                                   String boardId, boolean pinned, boolean collapsed) {
+                                   String boardId, boolean pinned, boolean collapsed,
+                                   Instant reviewDueAt, String machineDecision, String machineReason,
+                                   String visibility, Instant createdAt) {
     }
 
     private AdminContentView contentView(AdminRow row) {
@@ -95,7 +105,13 @@ public class V2AdminReadController {
                 instant(row, "submittedAt"), field(row, "title"),
                 authorSnapshot(field(row, "authorId")), field(row, "boardId"),
                 Boolean.TRUE.equals(boolField(row, "pinned")),
-                Boolean.TRUE.equals(boolField(row, "collapsed")));
+                Boolean.TRUE.equals(boolField(row, "collapsed")),
+                instant(row, "reviewDueAt"),
+                AdminStateVocabulary.emitOrOmit("AdminContentRecord.machineDecision",
+                        field(row, "machineDecision")),
+                field(row, "machineReason"),
+                AdminStateVocabulary.emitOrOmit("AdminContentRecord.visibility", field(row, "visibility")),
+                row.createdAt());
     }
 
     /**
@@ -533,33 +549,107 @@ public class V2AdminReadController {
 
     // ------------------------------------------------------------------ 统计总览
 
+    /** 显式时间窗上限（天）：与服务侧 requireWindow 同一闸，超过一律 400。 */
+    private static final int MAX_RANGE_DAYS = 366;
+
     /**
      * 统计总览：本校口径（{@code scope=CURRENT_TENANT}）。跨校明细必须显式走
      * {@code CrossTenantReadGateway} 的专用入口并落 CROSS_TENANT_READ 审计——
      * 本路由不接收任何学校集合参数，客户端无法借它跨校。
+     *
+     * <p>时间窗（V69）：{@code from}/{@code to}（UTC Instant）显式给出时优先；
+     * 都缺省时按 {@code rangeDays} 回溯。运营概况页的"今天/昨天/近7天/近30天/自定义"
+     * 选择器最终都落到这两个参数上， presets 不再各自造第二套口径。
      */
     @GetMapping("/stats/overview")
-    public StatsOverviewView statsOverview(@RequestParam(defaultValue = "30") int rangeDays,
+    public StatsOverviewView statsOverview(@RequestParam(required = false) Integer rangeDays,
+                                           @RequestParam(required = false) Instant from,
+                                           @RequestParam(required = false) Instant to,
                                            @RequestParam(defaultValue = "20") int topN,
                                            HttpServletRequest request) {
         ActiveTenant actor = V2AdminRequests.administrator(request);
-        Instant to = Instant.now();
-        Instant from = to.minus(java.time.Duration.ofDays(rangeDays));
+        Instant resolvedTo = to != null ? to : Instant.now();
+        Instant resolvedFrom;
+        int effectiveRangeDays;
+        if (from != null) {
+            if (!resolvedTo.isAfter(from)) {
+                throw ErrorCode.VALIDATION_FAILED.of("统计时间窗非法：to 必须晚于 from");
+            }
+            resolvedFrom = from;
+            effectiveRangeDays = (int) Math.max(1,
+                    java.time.Duration.between(from, resolvedTo).toDays());
+            if (effectiveRangeDays > MAX_RANGE_DAYS) {
+                throw ErrorCode.VALIDATION_FAILED.of("统计时间窗不得超过 " + MAX_RANGE_DAYS + " 天");
+            }
+        } else {
+            effectiveRangeDays = rangeDays == null ? 30 : rangeDays;
+            if (effectiveRangeDays < 1 || effectiveRangeDays > MAX_RANGE_DAYS) {
+                throw ErrorCode.VALIDATION_FAILED.of("rangeDays 必须在 1~" + MAX_RANGE_DAYS);
+            }
+            resolvedFrom = resolvedTo.minus(java.time.Duration.ofDays(effectiveRangeDays));
+        }
         Map<String, Long> metrics = new LinkedHashMap<>();
-        for (AdminReadGateway.AdminStatRow row : adminQueries.overviewWithinTenant(actor, from, to)) {
+        for (AdminReadGateway.AdminStatRow row : adminQueries.overviewWithinTenant(actor, resolvedFrom, resolvedTo)) {
             metrics.merge(row.metric(), row.value(), Long::sum);
         }
         StatMetrics totals = new StatMetrics(metrics.get("publishedContentCount"), metrics.get("newContentCount"),
                 metrics.get("activeUserCount"), metrics.get("newVerificationCount"), metrics.get("orderCount"),
                 metrics.get("gmvAmountMinor"), metrics.get("refundAmountMinor"), "CNY");
-        return new StatsOverviewView(to, V2Wire.tenant(actor.tenantId()),
+        AdminReadGateway.QueuesOverview queues = adminQueries.queuesWithinTenant(actor, resolvedTo);
+        List<SeriesPoint> series = dailySeriesView(
+                adminQueries.dailySeriesWithinTenant(actor, resolvedFrom, resolvedTo), totals.currency());
+        return new StatsOverviewView(resolvedTo, V2Wire.tenant(actor.tenantId()),
                 AdminStateVocabulary.requireEmitted("AdminStatsOverview.scope", "CURRENT_TENANT"),
-                rangeDays, totals,
+                effectiveRangeDays, resolvedFrom, totals, toQueueView(queues), series,
                 List.of(new TenantStat(V2Wire.tenant(actor.tenantId()), null, totals)), false);
     }
 
+    private static List<SeriesPoint> dailySeriesView(List<AdminReadGateway.DailySeriesRow> rows, String currency) {
+        Map<String, Map<String, Long>> byDate = new LinkedHashMap<>();
+        for (AdminReadGateway.DailySeriesRow row : rows) {
+            byDate.computeIfAbsent(row.date(), key -> new LinkedHashMap<>()).put(row.metric(), row.value());
+        }
+        List<SeriesPoint> points = new ArrayList<>();
+        for (Map.Entry<String, Map<String, Long>> entry : byDate.entrySet()) {
+            Map<String, Long> values = entry.getValue();
+            points.add(new SeriesPoint(entry.getKey(),
+                    values.getOrDefault("newContentCount", 0L),
+                    values.getOrDefault("newVerificationCount", 0L),
+                    values.getOrDefault("newSessionCount", 0L),
+                    values.getOrDefault("orderCount", 0L),
+                    values.getOrDefault("gmvAmountMinor", 0L), currency));
+        }
+        return List.copyOf(points);
+    }
+
+    private static QueuesView toQueueView(AdminReadGateway.QueuesOverview queues) {
+        return new QueuesView(queues.pendingContentCount(), queues.overdueContentCount(),
+                queues.pendingReportCount(), queues.pendingVerificationCount(),
+                queues.pendingSecondhandReviewCount(), queues.openFeedbackCount());
+    }
+
+    /**
+     * 契约 {@code AdminStatsOverview}（V69 扩展）：from/queues/series 三格新增，
+     * totals/tenants/truncated 保持既有口径不变。
+     */
     public record StatsOverviewView(Instant generatedAt, String tenantId, String scope, int rangeDays,
-                                    StatMetrics totals, List<TenantStat> tenants, boolean truncated) {
+                                    Instant from, StatMetrics totals, QueuesView queues,
+                                    List<SeriesPoint> series, List<TenantStat> tenants, boolean truncated) {
+    }
+
+    /**
+     * 六个待办队列的存量计数（存量口径不看时间窗）。
+     * pendingContentCount 与 overdueContentCount 是包含关系（超时 ⊆ 待审核）。
+     */
+    public record QueuesView(long pendingContentCount, long overdueContentCount, long pendingReportCount,
+                             long pendingVerificationCount, long pendingSecondhandReviewCount,
+                             long openFeedbackCount) {
+    }
+
+    /** 按天序列点（UTC 日界）；没发生事实的日期由前端补零。 */
+    public record SeriesPoint(String date, long newContentCount, long newVerificationCount,
+                              long newSessionCount, long orderCount, long gmvAmountMinor,
+                              String currency) {
     }
 
     public record StatMetrics(Long publishedContentCount, Long newContentCount, Long activeUserCount,

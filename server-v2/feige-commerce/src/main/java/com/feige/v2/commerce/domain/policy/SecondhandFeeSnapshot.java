@@ -40,18 +40,24 @@ public record SecondhandFeeSnapshot(
     }
 
     /**
-     * 结算放款（V50 语义）：费率在创建时冻结，但放款基数按<b>已落账退款之后</b>的担保余额算——
-     * 放款 = 余额 − 余额 × (冻结卖家佣金 / 冻结商品额)，佣金取整口径 HALF_UP 与费率计算器一致。
-     * 例：10000 分订单、2% 佣金、部分退款 3000 后 → (10000−3000) × 98% = 6860。
+     * 结算放款（V50 语义）：费率在创建时冻结，放款额按<b>未退款比例</b>切冻结的卖家净额——
+     * 放款 = 卖家净额 × (担保余额 / 买家实付)，取整口径 HALF_UP 与费率计算器一致。
+     *
+     * <p>基数刻意不是担保余额：进担保户的是 {@code buyerTotal = 货款 + 买家服务费}，而买家服务费
+     * 从设计上就是平台收入，不属于卖家。按余额扣佣（旧口径）会把服务费里按比例的那一份放给卖家
+     * ——10000 货款 / 500 服务费 / 1000 佣金放出 9450 而不是 9000，佣金为 0 时更是把整笔服务费
+     * 连货款一起放走。退款只减少比例、不改变"谁该拿哪一份"：
+     * 例 10000 货款、2% 佣金、无买家服务费、部分退款 3000 → 9800 × 7000/10000 = 6860。
      */
     public Money sellerNetOn(Money heldBalance) {
-        if (itemAmount.minor() <= 0 || sellerCommission.minor() == 0) {
-            return heldBalance;
+        if (buyerTotal.minor() <= 0) {
+            // 零金额订单：担保户本来就没进钱，余额为 0 时放款也是 0（不能拿 0 做除数）。
+            return new Money(0L, heldBalance.currency());
         }
-        long commissionOnBalance = java.math.BigDecimal.valueOf(heldBalance.minor())
-                .multiply(java.math.BigDecimal.valueOf(sellerCommission.minor()))
-                .divide(java.math.BigDecimal.valueOf(itemAmount.minor()), 0, java.math.RoundingMode.HALF_UP)
+        long payout = java.math.BigDecimal.valueOf(sellerNet.minor())
+                .multiply(java.math.BigDecimal.valueOf(heldBalance.minor()))
+                .divide(java.math.BigDecimal.valueOf(buyerTotal.minor()), 0, java.math.RoundingMode.HALF_UP)
                 .longValueExact();
-        return heldBalance.subtract(new Money(commissionOnBalance, heldBalance.currency()));
+        return new Money(payout, heldBalance.currency());
     }
 }

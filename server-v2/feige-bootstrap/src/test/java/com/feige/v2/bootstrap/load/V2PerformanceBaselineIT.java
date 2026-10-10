@@ -69,7 +69,9 @@ class V2PerformanceBaselineIT extends V2EndToEndFixture {
                         .put("identifier", phone)
                         .put("credential", PASSWORD)
                         .put("deviceId", "dev-baseline")
-                        .put("deviceFingerprint", "fp-baseline")).status()));
+                        .put("deviceFingerprint", "fp-baseline")
+                        .put("captchaId", "it-perf-captcha-id-01")
+                        .put("captchaCode", "0000")).status()));
 
         // 5) 写路径：发布一条动态（内容 + 事实投影 + outbox + 缓存写）
         report(harness.run("POST /contents", 1, 100,

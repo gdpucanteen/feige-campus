@@ -140,6 +140,27 @@ public class V2WebConfiguration {
         return new FlywayEndpointMigrationStatusSource(new FlywayEndpoint(context));
     }
 
+    /**
+     * 管理端细粒度权限闸（V72）：只挂 /api/v2/admin/**。MVC 拦截器跑在过滤器链之后
+     * （认证过滤器已把租户上下文放进请求属性），未命中注册表的管理端路径继续走
+     * {@code V2AdminRequests} 粗闸——细闸不放大任何旧口径。
+     */
+    @Bean
+    org.springframework.web.servlet.config.annotation.WebMvcConfigurer v2AdminPermissionInterceptorConfigurer(
+            com.feige.v2.identity.application.AdminPermissionService adminPermissions,
+            com.feige.v2.identity.port.AuditTrailPort audit,
+            com.feige.v2.kernel.time.TimeProvider time) {
+        return new org.springframework.web.servlet.config.annotation.WebMvcConfigurer() {
+            @Override
+            public void addInterceptors(
+                    org.springframework.web.servlet.config.annotation.InterceptorRegistry registry) {
+                registry.addInterceptor(new com.feige.v2.web.security.AdminPermissionInterceptor(
+                                adminPermissions, audit, time))
+                        .addPathPatterns("/api/v2/admin/**");
+            }
+        };
+    }
+
     @Bean
     SecurityFilterChain v2FilterChain(HttpSecurity http,
                                       V2GatewayProperties gateway,

@@ -144,6 +144,30 @@ public final class JooqSettlementRepository implements SettlementRepository {
     }
 
     @Override
+    public CursorPage<SettlementRecord> findWithdrawalsByTenant(long tenantId, String cursor, int pageSize,
+                                                                Set<SettlementRecord.State> states) {
+        Objects.requireNonNull(states, "states");
+        if (pageSize < 1) {
+            throw ErrorCode.VALIDATION_FAILED.of("分页尺寸必须为正");
+        }
+        Condition condition = TENANT.eq(tenantId)
+                .and(KIND.eq(SettlementCommand.SettlementKind.WITHDRAWAL.name()));
+        if (!states.isEmpty()) {
+            condition = condition.and(STATE.in(states.stream().map(Enum::name).toList()));
+        }
+        if (cursor != null && !cursor.isBlank()) {
+            PublicId cursorId = PublicId.parse(decodeCursor(cursors, cursor, time.now()));
+            condition = condition.and(ID.lt(bytes(cursorId)));
+        }
+        List<SettlementRecord> fetched = dsl.select(COLUMNS).from(SETTLEMENT)
+                .where(condition)
+                .orderBy(ID.desc())
+                .limit(pageSize + 1)
+                .fetch(this::map);
+        return pageOf(fetched, pageSize, record -> encodeCursor(cursors, record.settlementId().value(), time.now()));
+    }
+
+    @Override
     public Optional<SettlementRecord> findById(PublicId settlementId) {
         Objects.requireNonNull(settlementId, "settlementId");
         return fetchOne(ID.eq(UuidBytes.toBytes(settlementId.uuid())));

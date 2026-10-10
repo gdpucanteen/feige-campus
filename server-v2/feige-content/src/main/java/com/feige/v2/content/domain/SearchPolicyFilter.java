@@ -15,22 +15,32 @@ import com.feige.v2.contracts.access.ViewerAccess;
  * @param requiredVerificationSchoolId VERIFIED_SAME_SCHOOL 时要求的认证学校，其余为 null
  */
 public record SearchPolicyFilter(long tenantId, long policyVersion, boolean excludeGated,
-                                 Long requiredVerificationSchoolId, boolean publicIndexOnly) {
+                                 Long requiredVerificationSchoolId, boolean publicIndexOnly,
+                                 boolean viewerVerified) {
+
+    /** 兼容既有调用/测试：未显式携带读者认证态时按"未认证"的保守口径。 */
+    public SearchPolicyFilter(long tenantId, long policyVersion, boolean excludeGated,
+                              Long requiredVerificationSchoolId, boolean publicIndexOnly) {
+        this(tenantId, policyVersion, excludeGated, requiredVerificationSchoolId, publicIndexOnly, false);
+    }
 
     public static SearchPolicyFilter forViewer(ViewerAccess viewer, SchoolAccessPolicy policy) {
         SchoolAccessPolicyMode mode = policy.mode();
         if (!mode.enabled()) {
-            return new SearchPolicyFilter(policy.tenantId(), policy.policyVersion(), false, null, true);
+            // 策略 OFF 不等于无闸：帖级 VERIFIED_ONLY（V69）在镜像里按"读者已认证"放行，
+            // 其余被闸文档（PRIVATE/FRIENDS_ONLY）任何搜索读者都不可见。
+            return new SearchPolicyFilter(policy.tenantId(), policy.policyVersion(), false, null, true,
+                    viewer.verified());
         }
         Long requiredSchool = mode == SchoolAccessPolicyMode.VERIFIED_SAME_SCHOOL && viewer.verified()
                 ? viewer.verificationSchoolId() : null;
         return new SearchPolicyFilter(policy.tenantId(), policy.policyVersion(),
-                !satisfiesGate(viewer, mode, policy.tenantId()), requiredSchool, true);
+                !satisfiesGate(viewer, mode, policy.tenantId()), requiredSchool, true, viewer.verified());
     }
 
     /** 被过滤掉的命中数也不得回传：任何"还有 N 条你看不到"都是内容存在性探针。 */
     public static SearchPolicyFilter denyAll(long tenantId, long policyVersion) {
-        return new SearchPolicyFilter(tenantId, policyVersion, true, null, true);
+        return new SearchPolicyFilter(tenantId, policyVersion, true, null, true, false);
     }
 
     private static boolean satisfiesGate(ViewerAccess viewer, SchoolAccessPolicyMode mode, long tenantId) {

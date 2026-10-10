@@ -67,6 +67,11 @@ public final class AdminStateVocabulary {
      */
     public static final List<String> PAGE_DRAFT_STATE = List.of(PageModel.Template.DRAFT);
 
+    /** 出处：V72 自定义角色的启停状态（{@code AdminRole} 聚合的两个终态常量；内置行恒发 ACTIVE）。 */
+    public static final List<String> ROLE_STATUS =
+            List.of(com.feige.v2.identity.domain.AdminRole.STATUS_ACTIVE,
+                    com.feige.v2.identity.domain.AdminRole.STATUS_DISABLED);
+
     /** 出处：契约 {@code AdminMediaAuditUrl.moderationState} 的封闭枚举（媒体对象审核态，顺序即契约）。 */
     public static final List<String> MEDIA_MODERATION_STATE =
             List.of(MediaObject.PENDING_UPLOAD, MediaObject.PENDING, MediaObject.APPROVED, MediaObject.REJECTED);
@@ -113,6 +118,10 @@ public final class AdminStateVocabulary {
     /** 出处：{@link com.feige.v2.commerce.domain.trade.SecondhandListing.ConditionLevel} 全部枚举。 */
     public static final List<String> SECONDHAND_LISTING_CONDITION =
             names(com.feige.v2.commerce.domain.trade.SecondhandListing.ConditionLevel.values());
+
+    /** 出处：{@link com.feige.v2.commerce.domain.trade.SecondhandListing.ContactPolicy} 全部枚举。 */
+    public static final List<String> SECONDHAND_LISTING_CONTACT_POLICY =
+            names(com.feige.v2.commerce.domain.trade.SecondhandListing.ContactPolicy.values());
 
     /** 出处：联合派生表里那两枚常量（{@code JooqAdminReadGateway} 的 {@code order} 登记项）。 */
     public static final List<String> ORDER_BIZ_TYPE = List.of("SECONDHAND", "ERRAND");
@@ -323,6 +332,10 @@ public final class AdminStateVocabulary {
     public static final List<String> ERRAND_CLOSE_KIND = List.of("USER_CANCEL", "ADMIN_CANCEL",
             "EXPIRED_NO_PAYMENT", "EXPIRED_NO_RIDER", "RIDER_DEFAULT");
 
+    /** 出处：契约 {@code ErrandOrderCreateRequest.itemType} / {@code AdminErrandOrderRow.itemType} 九格（V74 物品类型，逐字同序）。 */
+    public static final List<String> ERRAND_ITEM_TYPE = List.of("CATERING", "DOCUMENT", "FRESH", "CAKE",
+            "FLOWER", "DIGITAL", "CLOTHING", "EXPRESS", "OTHER");
+
     /** 出处：{@link com.feige.v2.commerce.domain.errand.ErrandSlaTaskKind} 六格（6.2 任务类型）。 */
     public static final List<String> ERRAND_SLA_KIND =
             names(com.feige.v2.commerce.domain.errand.ErrandSlaTaskKind.values());
@@ -338,6 +351,28 @@ public final class AdminStateVocabulary {
     /** 出处：{@link com.feige.v2.commerce.port.ErrandRiskAppealRepository.AppealStatus} 三格（申诉结论）。 */
     public static final List<String> ERRAND_APPEAL_STATUS =
             names(com.feige.v2.commerce.port.ErrandRiskAppealRepository.AppealStatus.values());
+
+    /** 出处：{@link com.feige.v2.content.domain.MachineDecision} 三格（V69 机审结论，msg_sec_check 映射）。 */
+    public static final List<String> MACHINE_DECISION =
+            names(com.feige.v2.content.domain.MachineDecision.values());
+
+    /** 出处：{@link com.feige.v2.contracts.access.ContentVisibilitySnapshot.Visibility} 五格（V69 增 VERIFIED_ONLY）。 */
+    public static final List<String> CONTENT_VISIBILITY =
+            names(com.feige.v2.contracts.access.ContentVisibilitySnapshot.Visibility.values());
+
+    /** 出处：{@link com.feige.v2.identity.domain.School.MemberSwitchPolicy} 两格（V69 会员切校策略）。 */
+    public static final List<String> MEMBER_SWITCH_POLICY =
+            names(com.feige.v2.identity.domain.School.MemberSwitchPolicy.values());
+
+    /** 出处：{@link com.feige.v2.identity.domain.SchoolStatus} 两格（校区启停）。 */
+    public static final List<String> CAMPUS_STATUS = names(com.feige.v2.identity.domain.SchoolStatus.values());
+
+    /** 出处：契约 {@code PaymentChannelSettings.channel} 两格（V69 支付渠道状态）。 */
+    public static final List<String> PAYMENT_CHANNEL = List.of("WECHAT", "TIANQUE");
+
+    /** 出处：{@link com.feige.v2.money.domain.settlement.SettlementRecord.State} 四格（V77 提现队列）。 */
+    public static final List<String> WITHDRAWAL_STATE =
+            names(com.feige.v2.money.domain.settlement.SettlementRecord.State.values());
 
     /**
      * 出参枚举格登记表：键是<b>契约里的行 schema 名 + 属性名</b>，值是那一格的可发值。
@@ -364,6 +399,8 @@ public final class AdminStateVocabulary {
             Map.entry("AdminUserRecord.role", ROLE),
             Map.entry("AdminUserRecord.status", ACCOUNT_STATUS),
             Map.entry("AdminUserRecord.verification", VERIFICATION),
+            // V72 细粒度 RBAC：角色行的启停状态（内置恒 ACTIVE；停用角色的指派保留但解析回退内置）
+            Map.entry("AdminRoleView.status", ROLE_STATUS),
             Map.entry("AdminOrderRecord.bizType", ORDER_BIZ_TYPE),
             Map.entry("AdminOrderRecord.state", ORDER_STATE),
             Map.entry("AdminRiderRow.state", RIDER_STATE),
@@ -398,12 +435,15 @@ public final class AdminStateVocabulary {
             // 二手商品（V41/V43 审核流）：管理端队列与决策回执共用 C 端商品行形状
             Map.entry("SecondhandListing.state", SECONDHAND_LISTING_STATE),
             Map.entry("SecondhandListing.conditionLevel", SECONDHAND_LISTING_CONDITION),
+            Map.entry("SecondhandListing.contactPolicy", SECONDHAND_LISTING_CONTACT_POLICY),
             // 二手用户 360° 档案（V45）：认证快照格与最近商品行状态格
             Map.entry("SecondhandUserProfile.verification", VERIFICATION),
             Map.entry("AdminErrandOrderRow.riskLevel", ERRAND_RISK),
             Map.entry("AdminErrandOrderRow.disputeStatus", ERRAND_DISPUTE),
             Map.entry("AdminErrandOrderRow.completionMethod", ERRAND_COMPLETION),
             Map.entry("AdminErrandOrderRow.closeKind", ERRAND_CLOSE_KIND),
+            // V74 物品类型（跑腿行视图可选格：历史单省略）
+            Map.entry("AdminErrandOrderRow.itemType", ERRAND_ITEM_TYPE),
             // 配置中心（E08）：行视图 status 与 payload 两个策略枚举格
             Map.entry("ErrandFulfillmentConfigView.status", CONFIG_STATUS),
             Map.entry("ErrandFulfillmentConfigPayload.pickupEvidenceReq", EVIDENCE_REQUIREMENT),
@@ -413,6 +453,17 @@ public final class AdminStateVocabulary {
             Map.entry("AdminErrandSlaTaskRow.layer", ERRAND_SLA_LAYER),
             Map.entry("AdminErrandSlaTaskRow.status", ERRAND_SLA_TASK_STATUS),
             Map.entry("AdminErrandRiskAppealRow.status", ERRAND_APPEAL_STATUS),
+            // V69：内容机审结论/帖级可见性（可选格，emitOrOmit）
+            Map.entry("AdminContentRecord.machineDecision", MACHINE_DECISION),
+            Map.entry("AdminContentRecord.visibility", CONTENT_VISIBILITY),
+            // V69：校区管理（必发格，requireEmitted）
+            Map.entry("CampusRecord.status", CAMPUS_STATUS),
+            Map.entry("CampusRecord.memberSwitchPolicy", MEMBER_SWITCH_POLICY),
+            // V69：支付渠道状态（必发格，requireEmitted）
+            Map.entry("PaymentChannelSettings.channel", PAYMENT_CHANNEL),
+            // V77：提现队列状态（必发格，requireEmitted）
+            Map.entry("AdminWithdrawalRecord.state", WITHDRAWAL_STATE),
+            Map.entry("AdminWithdrawalView.state", WITHDRAWAL_STATE),
             Map.entry("ExportJob.state", EXPORT_JOB_STATE));
 
     /**

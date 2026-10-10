@@ -177,6 +177,9 @@ public class ErrandApplicationService {
             Instant serviceWindowEnd,
             String pickUpPoint,
             String deliverToPoint,
+            String itemType,
+            String itemDescription,
+            Long itemValueMinor,
             Money fee,
             ErrandFulfillmentPolicy fulfillmentPolicy,
             String traceId) {
@@ -299,6 +302,13 @@ public class ErrandApplicationService {
 
     // ------------------------------------------------------------------ 下单与支付
 
+    /**
+     * 起送价（平台口径，¥2）：悬赏模式下发单人自主定价，低于起送价的悬赏不进接单广场——
+     * 骑手搬送一趟的保底报酬。常数而非履约策略配置：起送价是全平台交易底线性事实，
+     * 不随校园运营配置漂移；如需按校差异化再进 {@link ErrandFulfillmentPolicy}。
+     */
+    public static final long MIN_FEE_MINOR = 200;
+
     public ErrandOrder placeOrder(PlaceErrandOrder command, ActiveTenant actor, IdempotencyKey idempotencyKey) {
         Objects.requireNonNull(command, "command");
         Objects.requireNonNull(actor, "actor");
@@ -306,6 +316,8 @@ public class ErrandApplicationService {
         actor.requireSameTenant(command.tenantId());
         Invariant.check(command.fee() != null && command.fee().isPositive(), ErrorCode.VALIDATION_FAILED,
                 "跑腿费必须为正");
+        Invariant.check(command.fee().minor() >= MIN_FEE_MINOR, ErrorCode.VALIDATION_FAILED,
+                "跑腿费低于起送价 ¥" + MIN_FEE_MINOR / 100);
 
         return unitOfWork.inTransaction(() -> placeOrderInTx(command, actor, idempotencyKey));
     }
@@ -330,7 +342,8 @@ public class ErrandApplicationService {
                 identifiers.nextOrderNo(command.tenantId(), OrderNumberGenerator.Channel.ERRAND, now),
                 actor.actorId(), command.campusId(), command.requiredRiderTier(), command.distanceMeters(),
                 command.serviceWindowStart(), command.serviceWindowEnd(), command.pickUpPoint(),
-                command.deliverToPoint(), command.fee(), command.fulfillmentPolicy(), now));
+                command.deliverToPoint(), command.itemType(), command.itemDescription(), command.itemValueMinor(),
+                command.fee(), command.fulfillmentPolicy(), now));
         Supervision publisher = Supervision.byParty(actor.actorId(), actor.role(), "用户下单跑腿", now);
         if (!orders.insert(created)) {
             ErrandOrder concurrent = load(command.tenantId(), orderId);

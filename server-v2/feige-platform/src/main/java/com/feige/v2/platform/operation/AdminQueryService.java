@@ -87,6 +87,22 @@ public final class AdminQueryService {
                 from, to);
     }
 
+    /** 待办队列计数（V69）：存量口径不看时间窗，收窄与总览同一条 self 规则。 */
+    public AdminReadGateway.QueuesOverview queuesWithinTenant(ActiveTenant tenant, Instant now) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(now, "now");
+        return read.queueOverview(AdminReadGateway.TenantScoped.self(tenant.tenantId(), tenant.actorId()), now);
+    }
+
+    /** 按天时间序列（V69）：窗口校验与总览同一闸（≤366 天）。 */
+    public List<AdminReadGateway.DailySeriesRow> dailySeriesWithinTenant(ActiveTenant tenant,
+                                                                        Instant from, Instant to) {
+        Objects.requireNonNull(tenant, "tenant");
+        requireWindow(from, to);
+        return read.dailySeries(AdminReadGateway.TenantScoped.self(tenant.tenantId(), tenant.actorId()),
+                from, to);
+    }
+
     /** 单个 subject 的行数统计（按租户分组）。 */
     public List<AdminReadGateway.AdminStatRow> statsWithinTenant(ActiveTenant tenant, String subjectType,
                                                                  Instant from, Instant to) {

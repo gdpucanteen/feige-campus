@@ -64,7 +64,11 @@ public final class LowcodeSchemaPrecheck {
     private static final Set<String> FALLBACK_FIELDS = Set.of("mode", "message");
     private static final Set<String> RELEASE_META_FIELDS = Set.of("createdBy", "createdAt");
     private static final Set<String> ACTION_TYPES = Set.of("navigate", "login-gate", "open-modal", "copy-text", "call-phone", "share", "track-event", "native-business-action");
-    private static final Set<String> COMPONENT_TYPES = Set.of(
+        /** 可携带子节点的组件（与 packages/api-contract lowcode component-registry supportsChildren 逐字同步）。 */
+    private static final java.util.Set<String> CHILD_BEARING_TYPES =
+            java.util.Set.of("container", "stack", "row", "grid", "card");
+
+private static final Set<String> COMPONENT_TYPES = Set.of(
             "container", "text", "rich-text", "image", "icon", "divider", "spacer", "badge", "button", "stack", "row", "grid", "card", "tabs", "collapse", "swiper-banner", "data-list", "data-card", "empty-state", "loading-state", "error-state", "load-more", "activity-entry", "activity-countdown", "signup-entry", "product-info", "product-gallery", "product-purchase-entry", "login-gate", "native-order-status");
     private static final Set<String> FORBIDDEN_PARAM_KEYS = Set.of("tenantId", "schoolId", "school_id", "targetSchoolId");
 
@@ -75,7 +79,7 @@ public final class LowcodeSchemaPrecheck {
             Map.entry("activity-detail", new PageRoute("/activity", "/v2/pages/lowcode/index", Set.of("activityId", "from"))),
             Map.entry("product-detail", new PageRoute("/product", "/v2/pages/lowcode/index", Set.of("listingId", "from"))),
             Map.entry("auth", new PageRoute("/auth", "/v2/pages/auth/index", Set.of())),
-            Map.entry("campus", new PageRoute("/campus", "/v2/pages/campus/index", Set.of())),
+            Map.entry("campus", new PageRoute("/campus", "/v2/pages-trade/campus/index", Set.of())),
             Map.entry("publish", new PageRoute("/publish", "/v2/pages/publish/index", Set.of())),
             Map.entry("chat", new PageRoute(null, "/v2/pages/chat/index", Set.of("targetUserId"))),
             Map.entry("secondhand-order", new PageRoute("/trade/secondhand", "/v2/pages-trade/secondhand-order/index", Set.of("listingId", "mode"))));
@@ -276,13 +280,14 @@ public final class LowcodeSchemaPrecheck {
             }
         }
         if (node.has("visibleWhen") && !node.get("visibleWhen").isNull()) checkCondition(node.get("visibleWhen"), path + ".visibleWhen", issues);
-        // 3.1 children：仅 container 可携带（与 TS 注册表 supportsChildren 同步）；递归校验子树
+        // 3.1 children：布局族与 container 可携带（与 TS 注册表 supportsChildren 同步：V69 起
+        // stack/row/grid/card 也是真容器——编辑器与运行时都已按 children 渲染）；递归校验子树
         JsonNode children = node.get("nodes");
         if (children != null) {
             if (!children.isArray() || children.size() > MAX_NODES_PER_REGION) {
                 issues.add(path + ".nodes 必须是不超过 " + MAX_NODES_PER_REGION + " 项数组");
-            } else if (!"container".equals(component)) {
-                if (children.size() > 0) issues.add(path + ".nodes 仅容器（container）可携带子节点");
+            } else if (!CHILD_BEARING_TYPES.contains(component)) {
+                if (children.size() > 0) issues.add(path + ".nodes 仅容器类组件可携带子节点");
             } else if (depth >= MAX_NODE_DEPTH) {
                 issues.add(path + ".nodes 容器嵌套最多 " + MAX_NODE_DEPTH + " 层");
             } else {

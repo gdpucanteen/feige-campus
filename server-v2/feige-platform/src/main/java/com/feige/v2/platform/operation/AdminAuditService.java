@@ -188,7 +188,15 @@ public final class AdminAuditService {
         /** 管理员审核二手商品（APPROVE=上架 / REJECT=驳回；审核说明必填，审批引用=商品 ID） */
         SECONDHAND_LISTING_REVIEW(false),
         /** 管理员敏感查看用户二手 360° 档案（认证/统计/信用/最近商品；理由必填，随访问审计双轨落库） */
-        SECONDHAND_PROFILE_VIEW(false);
+        SECONDHAND_PROFILE_VIEW(false),
+        /** 平台管理员新建校区（租户本身；名称与切校策略随审计落库） */
+        SCHOOL_CREATE(false),
+        /** 校区信息/切校策略变更（名称、启停、会员切校锁定；变更摘要落 after_summary） */
+        SCHOOL_UPDATE(false),
+        /** 提现放款（解冻槽位出款给用户；理由必填，资金侧另有结算审计双轨） */
+        WITHDRAWAL_RELEASE(false),
+        /** 提现驳回（解冻回可用余额；驳回理由必填，与身份侧 WITHDRAWAL_REJECTED 审计双轨） */
+        WITHDRAWAL_REJECT(false);
 
         private final boolean requiresApproval;
 

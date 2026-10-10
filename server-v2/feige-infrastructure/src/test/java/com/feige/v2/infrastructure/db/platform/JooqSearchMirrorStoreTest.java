@@ -53,10 +53,11 @@ class JooqSearchMirrorStoreTest {
     private static final Field<Long> ENGAGEMENT_SCORE = field(name("engagement_score"), Long.class);
     private static final Field<LocalDateTime> PUBLISHED_AT = field(name("published_at"), LocalDateTime.class);
     private static final Field<LocalDateTime> INDEXED_AT = field(name("indexed_at"), LocalDateTime.class);
+    private static final Field<String> VISIBILITY = field(name("visibility"), String.class);
 
     private static final Field<?>[] ROW = {CONTENT_ID, TENANT_ID, AUTHOR_ID, AUTHOR_VERIFICATION,
             AUTHOR_SCHOOL_ID, POLICY_VERSION, ANONYMOUS, SEARCHABLE_TEXT, EXCERPT_IF_DENIED, BOARD_ID,
-            TOPIC_IDS, STATE, ENGAGEMENT_SCORE, PUBLISHED_AT, INDEXED_AT};
+            TOPIC_IDS, STATE, ENGAGEMENT_SCORE, PUBLISHED_AT, INDEXED_AT, VISIBILITY};
 
     private static final Function<PublicId, byte[]> BYTES = id ->
             com.feige.v2.infrastructure.db.UuidBytes.toBytes(id.uuid());
@@ -77,13 +78,13 @@ class JooqSearchMirrorStoreTest {
     private SearchDocument document() {
         return new SearchDocument(contentId, 1L, authorId, VerificationStatus.VERIFIED, 77L, 3L, false,
                 "失物招领 蓝色书包", "内容需认证后查看", null, List.of("topic-a", "topic-b"),
-                "PUBLISHED", 12L, T0, T0);
+                "PUBLISHED", 12L, T0, T0, "PUBLIC");
     }
 
     private Object[] row() {
         return new Object[] {BYTES.apply(contentId), 1L, BYTES.apply(authorId), "VERIFIED", 77L, 3L,
                 false, "失物招领 蓝色书包", "内容需认证后查看", null, "topic-a,topic-b", "PUBLISHED", 12L,
-                UTC_T0, UTC_T0};
+                UTC_T0, UTC_T0, "PUBLIC"};
     }
 
     @Test
@@ -170,14 +171,43 @@ class JooqSearchMirrorStoreTest {
     }
 
     @Test
+    void modeOffUnverifiedReaderExcludesVerifiedOnlyDocs() {
+        // V75 修复：策略 OFF 时此前不加任何闸条件，VERIFIED_ONLY 文档带占位摘要进召回（存在性探针）。
+        // 未认证读者：被闸文档一律不可召回，VERIFIED_ONLY 也不例外。
+        PolicyFilter filter = new PolicyFilter(1L, 3L, Set.of(), false, false, false, null,
+                null, Set.of());
+        store.query(new PolicyFilteredQuery(filter, "x", null, null, 5,
+                new ContentGate(false, null, 3L, false)));
+
+        assertThat(db.wherePart()).contains("`author_school_id` is null",
+                "`visibility` is null", "`visibility` in (?, ?)");
+        // 公开面白名单：PRIVATE/FRIENDS_ONLY（及 VERIFIED_ONLY）对未认证读者连占位摘要都不出现
+        assertThat(db.lastBindings()).contains("PUBLIC", "SCHOOL_ONLY");
+        assertThat(db.wherePart()).doesNotContain("`visibility` <> ?");
+    }
+
+    @Test
+    void modeOffVerifiedReaderSeesVerifiedOnlyDocsButNeverPrivateFamily() {
+        // 已认证读者：VERIFIED_ONLY 精确放行；PRIVATE/FRIENDS_ONLY（visibility 其余取值）仍被排除。
+        PolicyFilter filter = new PolicyFilter(1L, 3L, Set.of(), false, false, false, null,
+                null, Set.of());
+        store.query(new PolicyFilteredQuery(filter, "x", null, null, 5,
+                new ContentGate(false, null, 3L, true)));
+
+        assertThat(db.wherePart()).contains("`author_school_id` is null", "`visibility` in (?, ?, ?)");
+        assertThat(db.lastBindings()).contains("PUBLIC", "SCHOOL_ONLY", "VERIFIED_ONLY");
+        assertThat(db.wherePart()).doesNotContain("`visibility` <> ?");
+    }
+
+    @Test
     void contentQueryIncludesPublicAndSameSchoolGatedWithoutWideningTenant() {
         PolicyFilter filter = new PolicyFilter(1L, 3L, Set.of(), false, true, false, null,
                 null, Set.of());
         store.query(new PolicyFilteredQuery(filter, "x", null, null, 5, new ContentGate(false, 77L, 3L)));
 
         assertThat(db.wherePart()).contains("`tenant_id` = ?", "`author_school_id` is null",
-                "`author_school_id` = ?");
-        assertThat(db.lastBindings()).contains(1L, 77L);
+                "`author_school_id` = ?", "`visibility` not in (?, ?)");
+        assertThat(db.lastBindings()).contains(1L, 77L, "PRIVATE", "FRIENDS_ONLY");
     }
 
     @Test
@@ -186,14 +216,16 @@ class JooqSearchMirrorStoreTest {
                 null, Set.of());
         PublicId board = PublicId.random();
         PublicId cursor = PublicId.random();
+        // V75 语义修正：策略 OFF 不再"无闸全放"（那会把 PRIVATE/FRIENDS_ONLY/VERIFIED_ONLY
+        // 连占位摘要一起召回）。已认证读者：非闸文档 + 帖级 VERIFIED_ONLY 可召回。
         store.query(new PolicyFilteredQuery(filter, "x", board, "12:" + cursor.value(), 5,
-                new ContentGate(false, null, 3L)));
+                new ContentGate(false, null, 3L, true)));
 
         assertThat(db.wherePart()).contains("`tenant_id` = ?", "`policy_version` = ?", "`board_id` = ?",
-                "`engagement_score` < ?", "`content_id` < ?");
-        assertThat(db.wherePart()).doesNotContain("`author_school_id` is null",
-                "`author_verification` = ?");
-        assertThat(db.lastBindings()).contains(BYTES.apply(board), BYTES.apply(cursor));
+                "`engagement_score` < ?", "`content_id` < ?",
+                "`author_school_id` is null", "`visibility` in (?, ?, ?)");
+        assertThat(db.wherePart()).doesNotContain("`author_verification` = ?");
+        assertThat(db.lastBindings()).contains(BYTES.apply(board), BYTES.apply(cursor), "VERIFIED_ONLY");
         assertThat(db.lastSql()).contains("order by `engagement_score` desc, `content_id` desc");
     }
 

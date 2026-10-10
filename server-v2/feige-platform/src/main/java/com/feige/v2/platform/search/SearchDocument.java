@@ -40,7 +40,19 @@ public record SearchDocument(
         String state,
         long engagementScore,
         Instant publishedAt,
-        Instant indexedAt) {
+        Instant indexedAt,
+        String visibility) {
+
+    /** 兼容既有调用（平台侧检索不消费帖级可见性）：V75 起内容镜像写入携带该格。 */
+    public SearchDocument(PublicId contentId, long tenantId, PublicId authorId,
+                          VerificationStatus authorVerification, Long authorSchoolId, long policyVersion,
+                          boolean anonymous, String searchableText, String excerptIfDenied, PublicId boardId,
+                          List<String> topicIds, String state, long engagementScore, Instant publishedAt,
+                          Instant indexedAt) {
+        this(contentId, tenantId, authorId, authorVerification, authorSchoolId, policyVersion, anonymous,
+                searchableText, excerptIfDenied, boardId, topicIds, state, engagementScore, publishedAt,
+                indexedAt, null);
+    }
 
     /** 与列宽 VARCHAR(2048) 对齐；超长按索引噪声处理，直接拒绝而不是截断（截断会静默丢可检索性）。 */
     public static final int MAX_SEARCHABLE_LENGTH = 2048;

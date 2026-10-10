@@ -98,7 +98,7 @@ class CommercePlaceOrderAtomicityIT {
 
         assertThatThrownBy(() -> trades.placeOrder(new TradeApplicationService.PlaceSecondhandOrder(
                         TENANT, listingId, PublicId.random(), buyer, "测试商品", Money.ofCnyMinor(2_500L), 1,
-                        "trace-it"), actor(buyer), IdempotencyKey.of(idempotencyKeyValue)))
+                        "trace-it", null), actor(buyer), IdempotencyKey.of(idempotencyKeyValue)))
                 .isInstanceOf(V2Exception.class)
                 .extracting(error -> ((V2Exception) error).errorCode())
                 .isEqualTo(ErrorCode.QUOTA_EXCEEDED);
@@ -126,7 +126,7 @@ class CommercePlaceOrderAtomicityIT {
                         TENANT, "真库发布闭环商品", "发布→下单→售罄全程走真实链路",
                         com.feige.v2.commerce.domain.trade.SecondhandListing.ConditionLevel.GOOD,
                         price, null, java.util.List.of(),
-                        com.feige.v2.commerce.domain.trade.SecondhandListing.ContactPolicy.DM_ONLY, false),
+                        com.feige.v2.commerce.domain.trade.SecondhandListing.ContactPolicy.DM_ONLY, false, null),
                 IdempotencyKey.of("it-publish-" + seller.value().substring(0, 8)));
         PublicId listingId = published.listingId();
         assertThat(jdbc.queryForObject(
@@ -134,7 +134,7 @@ class CommercePlaceOrderAtomicityIT {
                 Integer.class, listingId.value())).as("发布后立即可售").isEqualTo(1);
 
         var placed = trades.placeOrder(new TradeApplicationService.PlaceSecondhandOrder(
-                        TENANT, listingId, seller, buyer, published.title(), price, 1, "trace-it"),
+                        TENANT, listingId, seller, buyer, published.title(), price, 1, "trace-it", null),
                 actor(buyer), IdempotencyKey.of("it-success-" + listingId.value().substring(0, 8)));
 
         assertThat(placed.orderState().name()).isEqualTo("RESERVED");
@@ -151,7 +151,7 @@ class CommercePlaceOrderAtomicityIT {
         // 单件模型：库存归零后第二个买家必须 QUOTA_EXCEEDED——真库售罄路径。
         PublicId lateBuyer = PublicId.random();
         assertThatThrownBy(() -> trades.placeOrder(new TradeApplicationService.PlaceSecondhandOrder(
-                        TENANT, listingId, seller, lateBuyer, published.title(), price, 1, "trace-it"),
+                        TENANT, listingId, seller, lateBuyer, published.title(), price, 1, "trace-it", null),
                 actor(lateBuyer), IdempotencyKey.of("it-soldout-" + listingId.value().substring(0, 8))))
                 .isInstanceOf(V2Exception.class)
                 .extracting(error -> ((V2Exception) error).errorCode())

@@ -4,6 +4,10 @@
 -- conversation.listing_id 回 NULL、direct_message.destroyed_at 回 NULL；
 -- 写侧自 V41 起依赖这些列/表，回滚后写路径会撞 Unknown column——即本迁移之前的形态。
 
+-- 目录登记与表同生同灭：V41 给这 5 张表登记过数据分类行，只 DROP TABLE 会把幽灵表名留在
+-- schema_catalog 里（对照 U66/U67/U49 的配对口径）。
+DELETE FROM schema_catalog WHERE created_by_migration = 'V41__secondhand_quota_membership_credit.sql';
+
 DROP TABLE IF EXISTS `secondhand_im_destroy_audit`;
 DROP TABLE IF EXISTS `secondhand_credit_event`;
 DROP TABLE IF EXISTS `secondhand_credit_score`;

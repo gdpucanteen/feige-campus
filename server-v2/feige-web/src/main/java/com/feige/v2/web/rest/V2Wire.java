@@ -27,6 +27,24 @@ public final class V2Wire {
     }
 
     /**
+     * {@code TenantId} 线格式 → 服务端 long（{@link #tenant(long)} 的反向）。
+     *
+     * <p>路径/查询参数上收的租户标识必须是这一形：非法值按 VALIDATION_FAILED 判 400，
+     * 而不是让 {@code NumberFormatException} 冒成 500；19 位以上溢出的十进制串同样拒。
+     */
+    public static long tenantId(String raw) {
+        String trimmed = raw == null ? "" : raw.trim();
+        if (!trimmed.matches("[0-9]{1,19}")) {
+            throw com.feige.v2.kernel.error.ErrorCode.VALIDATION_FAILED.of("租户标识必须是十进制整数字符串");
+        }
+        try {
+            return Long.parseLong(trimmed);
+        } catch (NumberFormatException overflow) {
+            throw com.feige.v2.kernel.error.ErrorCode.VALIDATION_FAILED.of("租户标识超出可表示范围");
+        }
+    }
+
+    /**
      * 契约 {@code Rating.scoreBps} 的口径：评分 ×1000 的整数（4.5 → 4500），禁止浮点上线。
      *
      * <p>放在这里而不是各控制器各写一遍：评价列表走通用读模型、处置详情走领域对象，两条路都在发同一枚

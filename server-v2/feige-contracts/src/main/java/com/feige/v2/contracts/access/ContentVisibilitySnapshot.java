@@ -24,7 +24,9 @@ public record ContentVisibilitySnapshot(
         long policyVersion) {
 
     public enum Visibility {
-        PUBLIC, SCHOOL_ONLY, PRIVATE, FRIENDS_ONLY
+        PUBLIC, SCHOOL_ONLY, PRIVATE, FRIENDS_ONLY,
+        /** 仅认证用户可见：作者写入时必须已认证；读者必须持有效认证（任一学校）。 */
+        VERIFIED_ONLY
     }
 
     public boolean authorVerifiedAt(long schoolId) {

@@ -1,0 +1,174 @@
+package com.feige.v2.identity.application;
+
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+import com.feige.v2.contracts.tenant.ActorRole;
+
+/**
+ * 管理端权限点目录（V72，代码即事实源）。
+ *
+ * <p>三条设计决定：
+ * <ol>
+ *   <li>目录是静态常量而不是表：键集合必须随代码里的功能一起评审、一起上线——
+ *       "先加键再加功能"会让键名与实现对不上；键一经发布即对外契约，只允许追加、不得改名；</li>
+ *   <li>内置角色的权限集也在这里：{@code ActorRole} 是令牌里的既定事实，内置角色不落库、
+ *       不可改——要更细的控制就走自定义角色（{@code admin_role}），不在内置角色上开例外；</li>
+ *   <li>分组（权限集）与侧边栏菜单分组同语义：授权的人按"他能看见哪些菜单"来理解权限，
+ *       目录结构必须跟得上导航结构，否则勾选界面就是一锅无意义的键名。</li>
+ * </ol>
+ */
+public final class AdminPermissionCatalog {
+
+    /** 单个权限点：key 是稳定键，label 是默认展示文案（客户端可按键做本地化）。 */
+    public record Option(String key, String label) {
+
+        public Option {
+            if (key == null || key.isBlank()) {
+                throw new IllegalArgumentException("权限键不得为空");
+            }
+            if (label == null || label.isBlank()) {
+                throw new IllegalArgumentException("权限文案不得为空");
+            }
+        }
+    }
+
+    /** 权限集：一组同业务域的权限点（与侧边栏菜单分组同语义）。 */
+    public record Group(String key, String label, List<Option> items) {
+
+        public Group {
+            if (key == null || key.isBlank()) {
+                throw new IllegalArgumentException("权限集键不得为空");
+            }
+            if (label == null || label.isBlank()) {
+                throw new IllegalArgumentException("权限集文案不得为空");
+            }
+            items = List.copyOf(items);
+        }
+    }
+
+    // ------------------------------------------------------------------ 权限集（与菜单分组同序）
+
+    public static final Group GROUP_OVERVIEW = new Group("overview", "运营概况", List.of(
+            new Option("overview.read", "运营概况与数据看板")));
+
+    public static final Group GROUP_MONITOR = new Group("monitor", "监控与审计", List.of(
+            new Option("monitor.audit", "操作审计"),
+            new Option("monitor.exports", "数据导出")));
+    // 刻意没有 monitor.security：账号安全页（本人会话/改密/密保登记）是**自助能力**，
+    // 任何登录账号都需要它（尤其被限制的账号要能自助登记密保找回），
+    // 不作为可分配的权限点存在——RBAC 管的是"管别人的事"，不管"管自己的事"。
+
+    public static final Group GROUP_FORUM = new Group("forum", "论坛社区", List.of(
+            new Option("forum.contents", "内容审核"),
+            new Option("forum.reports", "举报裁决"),
+            new Option("forum.topics", "话题管理"),
+            new Option("forum.boards", "板块管理"),
+            new Option("forum.settings", "论坛设置中心")));
+
+    public static final Group GROUP_ERRAND = new Group("errand", "跑腿配送", List.of(
+            new Option("errand.riders", "骑手列表"),
+            new Option("errand.orders", "跑腿工作台（订单/处置/救援队列/风险申诉）"),
+            new Option("errand.settings", "跑腿配置中心")));
+
+    public static final Group GROUP_SECONDHAND = new Group("secondhand", "二手闲置", List.of(
+            new Option("secondhand.review", "商品审核"),
+            new Option("secondhand.profile", "用户档案"),
+            new Option("secondhand.settings", "交易设置")));
+
+    public static final Group GROUP_TRADE = new Group("trade", "交易与订单", List.of(
+            new Option("trade.orders", "订单管理"),
+            new Option("trade.ratings", "评价申诉"),
+            new Option("finance.withdrawals", "提现队列与裁决")));
+
+    public static final Group GROUP_USERS = new Group("users", "用户与认证", List.of(
+            new Option("users.read", "用户管理（查看/档案）"),
+            new Option("users.act", "用户处置（封禁/重置凭据/吊销会话）"),
+            new Option("verifications.review", "学生认证审核"),
+            new Option("access.policy", "学校访问策略"),
+            new Option("roles.read", "角色与权限查看"),
+            new Option("roles.manage", "角色管理（创建/修改/删除）"),
+            new Option("roles.assign", "给账号分配角色")));
+
+    public static final Group GROUP_MINIAPP = new Group("miniapp", "小程序运营", List.of(
+            new Option("miniapp.editor", "页面装修编辑器"),
+            new Option("miniapp.pages", "页面发布"),
+            new Option("miniapp.announcements", "公告管理"),
+            new Option("miniapp.activities", "活动管理"),
+            new Option("miniapp.courses", "课程管理")));
+
+    public static final Group GROUP_SERVICE = new Group("service", "客服与反馈", List.of(
+            new Option("feedback.manage", "反馈工单")));
+
+    public static final Group GROUP_AI = new Group("ai", "AI 能力", List.of(
+            new Option("ai.use", "AI 助手")));
+
+    public static final Group GROUP_SETTINGS = new Group("settings", "系统设置", List.of(
+            new Option("settings.payment", "支付渠道配置")));
+
+    /** 固定目录（顺序稳定）。 */
+    private static final List<Group> CATALOG = List.of(
+            GROUP_OVERVIEW, GROUP_FORUM, GROUP_ERRAND, GROUP_SECONDHAND, GROUP_TRADE,
+            GROUP_USERS, GROUP_MINIAPP, GROUP_SERVICE, GROUP_AI, GROUP_MONITOR, GROUP_SETTINGS);
+
+    /** 全部权限键 → 目录项（判"键在不在目录里"的唯一依据）。 */
+    private static final Map<String, Option> INDEX = CATALOG.stream()
+            .flatMap(group -> group.items().stream())
+            .collect(Collectors.toMap(Option::key, Function.identity()));
+
+    // ------------------------------------------------------------------ 内置角色固定权限集
+
+    /** 平台管理员：全部权限点（跨校语义由既有租户判定管，这里只管功能面）。 */
+    private static final Set<String> PLATFORM_ADMIN_KEYS = Set.copyOf(INDEX.keySet());
+
+    /** 校级管理员：功能面全量（本校范围由既有租户判定管）。 */
+    private static final Set<String> SCHOOL_ADMIN_KEYS = Set.copyOf(INDEX.keySet());
+
+    /** 内容版主：论坛社区的功能面。 */
+    private static final Set<String> MODERATOR_KEYS = Set.of(
+            "forum.contents", "forum.reports", "forum.topics", "forum.boards");
+
+    /** 财务运营：订单、提现裁决、导出与概况读取。 */
+    private static final Set<String> FINANCE_OPERATOR_KEYS = Set.of(
+            "overview.read", "trade.orders", "finance.withdrawals", "monitor.exports");
+
+    private AdminPermissionCatalog() {
+    }
+
+    public static List<Group> catalog() {
+        return CATALOG;
+    }
+
+    /** 键在目录里才返回目录项；自定义角色的键必须全部落在目录内。 */
+    public static Option findByKey(String key) {
+        return INDEX.get(key);
+    }
+
+    public static boolean isKnownKey(String key) {
+        return INDEX.containsKey(key);
+    }
+
+    /** 内置角色的固定权限集；非管理角色（STUDENT 等）为空集。 */
+    public static Set<String> builtInKeys(ActorRole role) {
+        return switch (role) {
+            case PLATFORM_ADMIN -> PLATFORM_ADMIN_KEYS;
+            case SCHOOL_ADMIN -> SCHOOL_ADMIN_KEYS;
+            case MODERATOR -> MODERATOR_KEYS;
+            case FINANCE_OPERATOR -> FINANCE_OPERATOR_KEYS;
+            default -> Set.of();
+        };
+    }
+
+    /** 归一化提交的键集合：trim + 小写，去重保持顺序。 */
+    public static List<String> normalizeKeys(List<String> keys) {
+        return keys.stream()
+                .filter(key -> key != null && !key.isBlank())
+                .map(key -> key.trim().toLowerCase(Locale.ROOT))
+                .distinct()
+                .toList();
+    }
+}

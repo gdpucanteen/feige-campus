@@ -61,7 +61,7 @@ class SecondhandFeeSnapshotApplicationTest {
                 verified(), settings, memberships, snapshots);
 
         TradeApplicationService.PlaceSecondhandOrder command = new TradeApplicationService.PlaceSecondhandOrder(
-                TENANT, listing, seller, buyer, "二手教材", Money.ofCnyMinor(10_000), 1, "fee-freeze");
+                TENANT, listing, seller, buyer, "二手教材", Money.ofCnyMinor(10_000), 1, "fee-freeze", null);
         var placed = service.placeOrder(command, tenant(buyer), IdempotencyKey.of("fee-freeze-key"));
 
         assertThat(placed.price()).isEqualTo(Money.ofCnyMinor(10_500));

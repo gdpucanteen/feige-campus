@@ -42,13 +42,15 @@ import org.springframework.web.bind.annotation.RestController;
  *
  * <h2>契约与领域的词汇差（映射集中在类底部）</h2>
  * <ul>
- *   <li>{@code seller}：契约是 {@code AuthorSnapshotPublic}（authorId/handle/verification），
- *       但交易域的商品聚合<b>只持有卖家 ID</b>，V18 也没有把昵称/认证状态抄进商品行（那是身份上下文的事实，
- *       抄过来就是第二真源）。因此响应里只有 {@code authorId}，{@code handle} 与
- *       {@code verification} 一律省略——{@code default-property-inclusion: non_null} 让键都不出现，
- *       而不是填一个"多半已认证"。补全需要给交易域加一个作者快照查询端口，见交付报告；</li>
- *   <li>{@code contactPolicy}：契约只在<b>请求</b>里出现、响应里没有这一字段，所以它落库但不回显。
- *       这不是遗漏：联系方式披露口径是服务端判定用的隐私事实，客户端不需要读回它；</li>
+ *   <li>{@code seller}：契约是 {@code AuthorSnapshotPublic}（authorId/handle/verification）。交易域的
+ *       商品聚合<b>只持有卖家 ID</b>，昵称与认证状态是身份上下文的事实，因此由
+ *       {@link com.feige.v2.content.port.AuthorQueryPort} 现读补齐：非匿名卖家回真实 handle 与认证状态，
+ *       匿名卖家回脱敏展示名（{@code ContentAccessPolicy.MASKED_AUTHOR_HANDLE}）+ 该账号的认证状态，
+ *       真实作者 ID 与真实昵称都不出门。账号行读不到时 {@code handle}/{@code verification} 整个键缺席——
+ *       那是"没有事实"，不是"事实为空"，宁缺毋假（与内容域同一口径）；</li>
+ *   <li>{@code contactPolicy}：请求与响应都带。它是卖家自己商品的一个可编辑属性，编辑页要靠它把当前
+ *       选择回填进表单——不回显的后果不是"少一格数据"，而是卖家改一次文案就把"可当面验货"静默降回
+ *       "仅私信"（PATCH 体总是带上当前表单值），而用户完全无感。披露判定本身仍在服务端裁决；</li>
  *   <li>{@code viewCount}：来自 V18 新列，当前恒为 0——浏览计数由读路径批量推进（见列注释），
  *       V2 还没有那条计数管道。这里如实返回 0 而不是省略，因为它是"存在且确实为零"的事实。</li>
  * </ul>
@@ -61,13 +63,17 @@ public class V2ListingController {
     private final com.feige.v2.content.port.AuthorQueryPort authors;
     /** 想要状态用例（V65）：详情/PATCH 的单条 wantCount 出口（列表路径走批量端口，避免 N+1）。 */
     private final com.feige.v2.commerce.application.SecondhandListingWantApplicationService wants;
+    /** 媒体归属核验（与内容发帖同一端口）：商品图片 ID 是客户端可任意填写的标识，不核验就是越权入口。 */
+    private final com.feige.v2.content.port.MediaAccessPort mediaAccess;
 
     public V2ListingController(SecondhandListingApplicationService listings,
                                com.feige.v2.content.port.AuthorQueryPort authors,
-                               com.feige.v2.commerce.application.SecondhandListingWantApplicationService wants) {
+                               com.feige.v2.commerce.application.SecondhandListingWantApplicationService wants,
+                               com.feige.v2.content.port.MediaAccessPort mediaAccess) {
         this.listings = Objects.requireNonNull(listings, "listings");
         this.authors = Objects.requireNonNull(authors, "authors");
         this.wants = Objects.requireNonNull(wants, "wants");
+        this.mediaAccess = Objects.requireNonNull(mediaAccess, "mediaAccess");
     }
 
     /**
@@ -84,8 +90,10 @@ public class V2ListingController {
         IdempotencyKey key = requireIdempotencyKey(request, "发布二手商品");
         SecondhandListing published = listings.publish(actor, new SecondhandListingApplicationService.PublishListing(
                 actor.tenantId(), body.title(), body.description(), conditionOf(body.conditionLevel()),
-                moneyOf(body.priceAmountMinor(), body.currency()), body.category(), mediaIdsOf(body.mediaIds()),
-                contactPolicyOf(body.contactPolicy()), Boolean.TRUE.equals(body.anonymous())), key);
+                moneyOf(body.priceAmountMinor(), body.currency()), body.category(),
+                attachableImages(actor, body.mediaIds()),
+                contactPolicyOf(body.contactPolicy()), Boolean.TRUE.equals(body.anonymous()),
+                body.tradeLocation()), key);
         // 刚发布的商品不可能有"想要"事实：单查一次计数是浪费，0 是构造性事实。
         return viewOf(published, actor, 0L);
     }
@@ -107,9 +115,9 @@ public class V2ListingController {
                 actor.tenantId(), requireId(id), body.title(), body.description(),
                 body.conditionLevel() == null ? null : conditionOf(body.conditionLevel()),
                 body.priceAmountMinor(), null, body.category(), body.mediaIds() == null ? null
-                        : mediaIdsOf(body.mediaIds()),
+                        : attachableImages(actor, body.mediaIds()),
                 body.contactPolicy() == null ? null : contactPolicyOf(body.contactPolicy()),
-                body.anonymous()), key);
+                body.anonymous(), body.tradeLocation()), key);
         return viewOf(updated, actor, wants.countFor(actor, updated.listingId()));
     }
 
@@ -221,14 +229,19 @@ public class V2ListingController {
                                                                       ConditionLevel conditionLevel,
                                                                       Long minPriceMinor, Long maxPriceMinor) {
         String trimmedKeyword = blankToNull(keyword == null ? null : keyword.strip());
-        if (trimmedKeyword != null && trimmedKeyword.length() > KEYWORD_MAX_LENGTH) {
+        // 上限按码点数判（契约与本方法所在类的注释都写"64 码点"）：emoji 占两个 UTF-16 code unit，
+        // 按 length() 判会让带表情的关键词提前一半就被拒
+        int keywordCodePoints = trimmedKeyword == null ? 0 : trimmedKeyword.codePointCount(0, trimmedKeyword.length());
+        if (keywordCodePoints > KEYWORD_MAX_LENGTH) {
             throw ErrorCode.VALIDATION_FAILED.of("keyword 最长 " + KEYWORD_MAX_LENGTH + " 字符，收到 "
-                    + trimmedKeyword.length());
+                    + keywordCodePoints);
         }
         String trimmedCategory = blankToNull(category == null ? null : category.strip());
-        if (trimmedCategory != null && trimmedCategory.length() > CATEGORY_MAX_LENGTH) {
+        int categoryCodePoints = trimmedCategory == null ? 0
+                : trimmedCategory.codePointCount(0, trimmedCategory.length());
+        if (categoryCodePoints > CATEGORY_MAX_LENGTH) {
             throw ErrorCode.VALIDATION_FAILED.of("category 最长 " + CATEGORY_MAX_LENGTH + " 字符，收到 "
-                    + trimmedCategory.length());
+                    + categoryCodePoints);
         }
         return new SecondhandListingRepository.ListingFilter(trimmedKeyword, trimmedCategory,
                 conditionLevel == null ? null : SecondhandListing.ConditionLevel.valueOf(conditionLevel.name()),
@@ -246,7 +259,8 @@ public class V2ListingController {
                                        @Size(max = 32) String category,
                                        @Size(max = 9) List<PublicId> mediaIds,
                                        ContactPolicy contactPolicy,
-                                       Boolean anonymous) {
+                                       Boolean anonymous,
+                                       @Size(max = 120) String tradeLocation) {
     }
 
     /** 契约 {@code SecondhandListingUpdateRequest}（PATCH：字段全可选，全 null 由应用服务 400）。 */
@@ -257,7 +271,8 @@ public class V2ListingController {
                                        @Size(max = 32) String category,
                                        @Size(max = 9) List<PublicId> mediaIds,
                                        ContactPolicy contactPolicy,
-                                       Boolean anonymous) {
+                                       Boolean anonymous,
+                                       @Size(max = 120) String tradeLocation) {
     }
 
     /** 契约 {@code SecondhandListing.conditionLevel}。 */
@@ -275,13 +290,14 @@ public class V2ListingController {
     /** 契约 {@code SecondhandListing}。{@code wantCount} 是公开计数（列表与详情均携带）。 */
     public record ListingView(String id, SellerView seller, Boolean anonymous, String title, String description,
                               String conditionLevel, Long priceAmountMinor, String currency, String category,
-                              List<String> mediaIds, String state, String tenantId, Long viewCount, Long wantCount,
-                              Instant createdAt, Instant updatedAt) {
+                              String contactPolicy, List<String> mediaIds, String state, String tenantId,
+                              Long viewCount, Long wantCount, Instant createdAt, Instant updatedAt,
+                              String tradeLocation) {
     }
 
     /**
-     * 契约 {@code AuthorSnapshotPublic} 的可交付子集：交易域只持有卖家 ID，
-     * 昵称与认证状态属于身份上下文，没有查询端口就没有事实可回（详见类注释）。
+     * 契约 {@code AuthorSnapshotPublic} 的可交付形状：{@code handle} 与 {@code verification} 由身份侧
+     * 作者快照供给，读不到账号行时整个键缺席（宁缺毋假，见类注释）。
      */
     public record SellerView(String authorId, String handle, String verification) {
 
@@ -291,6 +307,24 @@ public class V2ListingController {
                     .map(snapshot -> new SellerView(sellerId.value(), snapshot.handle(),
                             snapshot.verification().name()))
                     .orElseGet(() -> new SellerView(sellerId.value(), null, null));
+        }
+
+        /**
+         * 匿名卖家的对外身份：稳定别名 + 脱敏展示名（{@code ContentAccessPolicy.MASKED_AUTHOR_HANDLE}，
+         * 与内容域同一常量）+ 该账号<b>真实</b>的认证状态。
+         *
+         * <p>认证状态刻意不写死：匿名只承诺隐藏"是谁"，不承诺把没认证的人说成已认证。按
+         * "校内卖家多半已认证"填一个 {@code VERIFIED} 会给买家一个平台没有依据的信任信号，
+         * 而认证状态本来就是内容域对匿名作者照常披露的那一格。
+         */
+        public static SellerView masked(com.feige.v2.content.port.AuthorQueryPort authors, PublicId sellerId,
+                                        long tenantId) {
+            return authors.findAuthor(sellerId)
+                    .map(snapshot -> new SellerView(authors.pseudonymFor(sellerId, tenantId).value(),
+                            com.feige.v2.content.application.ContentAccessPolicy.MASKED_AUTHOR_HANDLE,
+                            snapshot.verification().name()))
+                    .orElseGet(() -> new SellerView(authors.pseudonymFor(sellerId, tenantId).value(),
+                            com.feige.v2.content.application.ContentAccessPolicy.MASKED_AUTHOR_HANDLE, null));
         }
     }
 
@@ -317,15 +351,14 @@ public class V2ListingController {
         boolean masked = listing.anonymous() && viewer != null && !listing.sellerId().equals(viewer.actorId())
                 && !viewer.role().administrative();
         SellerView seller = masked
-                ? new SellerView(authors.pseudonymFor(listing.sellerId(), listing.tenantId()).value(), null,
-                        "VERIFIED")
+                ? SellerView.masked(authors, listing.sellerId(), listing.tenantId())
                 : SellerView.of(authors, listing.sellerId());
         return new ListingView(listing.listingId().value(), seller, listing.anonymous(),
                 listing.title(), listing.description(), listing.conditionLevel().name(), listing.price().minor(),
-                listing.price().currency(), listing.category(),
+                listing.price().currency(), listing.category(), listing.contactPolicy().name(),
                 listing.mediaIds().isEmpty() ? null : listing.mediaIds().stream().map(PublicId::value).toList(),
                 listing.state().name(), V2Wire.tenant(listing.tenantId()), listing.viewCount(), wantCount,
-                listing.createdAt(), listing.updatedAt());
+                listing.createdAt(), listing.updatedAt(), listing.tradeLocation());
     }
 
     // ------------------------------------------------------------------ 私有
@@ -352,8 +385,20 @@ public class V2ListingController {
         return Money.ofMinor(amountMinor, currency.strip().toUpperCase(java.util.Locale.ROOT));
     }
 
-    private static List<PublicId> mediaIdsOf(List<PublicId> mediaIds) {
-        return mediaIds == null ? List.of() : List.copyOf(mediaIds);
+    /**
+     * 契约 {@code mediaIds} → 已核验的图片事实。非空时逐条过媒体上下文（存在、属主是当前操作者、
+     * 可用未隔离、确为图片），任一不过即 400；缺席/空表不触碰端口（文字商品不因"环境没接对象存储"而 503）。
+     *
+     * <p>不核验的后果不是"图裂"：mediaId 是请求体里客户端可任意填写的标识，挂上他人或他校的媒体
+     * 等于替别人公开它的私有上传件，也等于让机审未过、已被隔离的图借商品页重新出现在校内。
+     * 发布商品与内容发帖是同一类入口，因此复用内容域的同一个端口，不另立口径。
+     */
+    private List<PublicId> attachableImages(ActiveTenant actor, List<PublicId> mediaIds) {
+        if (mediaIds == null || mediaIds.isEmpty()) {
+            return List.of();
+        }
+        mediaAccess.requireAttachableImages(actor.tenantId(), actor.actorId(), mediaIds);
+        return List.copyOf(mediaIds);
     }
 
     private static PublicId requireId(String raw) {

@@ -69,12 +69,25 @@ public class AuthController {
     private final IdentityApplicationService identity;
     private final TenantApplicationService tenants;
     private final StudentVerificationApplicationService profiles;
+    private final com.feige.v2.identity.application.CaptchaService captcha;
+    /**
+     * 验证码闸开关，默认<b>强制</b>。唯一合法的关闭场景是 Docker-backed 集成测试台架
+     * （E2E 台架读不出图片里的 4 位码——这正是"明文不出服务"的设计结果），由测试配置
+     * 显式置 {@code feige.v2.identity.captcha-required=false} 并随哑值字段过契约校验。
+     * 生产/staging 配置缺失时按 true 收紧，不存在"忘配了就裸奔"的通道。
+     */
+    private final boolean captchaRequired;
 
     public AuthController(IdentityApplicationService identity, TenantApplicationService tenants,
-                          StudentVerificationApplicationService profiles) {
+                          StudentVerificationApplicationService profiles,
+                          com.feige.v2.identity.application.CaptchaService captcha,
+                          @org.springframework.beans.factory.annotation.Value(
+                                  "${feige.v2.identity.captcha-required:true}") boolean captchaRequired) {
         this.identity = identity;
         this.tenants = tenants;
         this.profiles = profiles;
+        this.captcha = captcha;
+        this.captchaRequired = captchaRequired;
     }
 
     // ------------------------------------------------------------------ 请求体（字段名一律取契约，见类注释）
@@ -98,12 +111,17 @@ public class AuthController {
     /**
      * 契约 {@code AuthLoginRequest}。设备两件套必填：{@code DeviceSession#sameDevice} 在刷新时比对
      * "同一个 deviceId 且同一个指纹"，不匹配即撤销整条会话族——登录时不登记设备，第一次刷新就把自己踢下线。
+     *
+     * <p>图形验证码两件套必填（V71）：答案在服务端只有 BCrypt 摘要，校验在 {@link #login} 里
+     * 先于口令校验；一次尝试即作废，答错客户端必须重新拉图。
      */
     public record LoginRequest(@NotBlank @Size(max = 64) String identifier,
                                @NotBlank @Size(max = 128) String credential,
                                @NotBlank @Size(max = 128) String deviceId,
                                @NotBlank @Size(max = 128) String deviceFingerprint,
-                               @Size(max = 64) String deviceName) {
+                               @Size(max = 64) String deviceName,
+                               @NotBlank @Size(max = 64) String captchaId,
+                               @NotBlank @Size(max = 8) String captchaCode) {
 
         LoginCommand toCommand() {
             return new LoginCommand(identifier, credential,
@@ -221,7 +239,23 @@ public class AuthController {
     @PostMapping("/login")
     public AuthSessionTokensView login(@RequestBody @jakarta.validation.Valid LoginRequest body,
                                        HttpServletRequest request) {
+        // 匿名自动化门禁先于身份用例：验证码不过，口令校验不发生（也不计登录失败——
+        // 失败计数语义属于"真人口令输错"，脚本撞闸走限流与验证码成本）。
+        if (captchaRequired) {
+            captcha.requireValid(com.feige.v2.identity.domain.CaptchaChallenge.PURPOSE_AUTH,
+                    body.captchaId(), body.captchaCode());
+        }
         return AuthSessionTokensView.of(identity.login(body.toCommand(), V2Requests.context(request)));
+    }
+
+    /** 契约 {@code AuthCaptchaIssue}：图片以 PNG data URL 表达，客户端直接作为 img src。 */
+    public record AuthCaptchaView(String captchaId, String imagePngDataUrl, long expiresInSeconds) {
+    }
+
+    @GetMapping("/captcha")
+    public AuthCaptchaView captcha() {
+        com.feige.v2.identity.application.CaptchaService.IssuedCaptcha issued = captcha.issue();
+        return new AuthCaptchaView(issued.captchaId(), issued.imagePngDataUrl(), issued.expiresInSeconds());
     }
 
     /**

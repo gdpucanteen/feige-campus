@@ -90,6 +90,8 @@ public class V2SecondhandInteractionController {
     /** 取消"想要"（契约 {@code DELETE}）：幂等，未想要时同样 200 返回当前状态。 */
     @DeleteMapping("/secondhand/listings/{id}/want")
     public WantStateView unwantListing(@PathVariable String id, HttpServletRequest request) {
+        // 契约在这一枚参数上写的是 required: true 的 Idempotency-Key，与 POST 同口径，不校验就是交付层漏读
+        requireIdempotencyKey(request, "取消想要");
         return toView(wants.unwant(V2Requests.tenant(request), requireId(id)));
     }
 
@@ -121,9 +123,12 @@ public class V2SecondhandInteractionController {
                                      @RequestBody @Valid CommentCreateRequest body,
                                      HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
-        requireIdempotencyKey(request, "发表商品留言");
+        // 键不只验"在不在"，还要交给用例占住：留言没有 (商品,作者,正文) 唯一约束，
+        // 弱网重试同键两次会落下两条公开留言（契约对 Idempotency-Key 的承诺是"重放返回首次结果"）
+        com.feige.v2.contracts.idempotency.IdempotencyKey key =
+                requireIdempotencyKey(request, "发表商品留言");
         SecondhandListingComment posted = comments.post(actor, requireId(id), body.body(),
-                Boolean.TRUE.equals(body.anonymous()));
+                Boolean.TRUE.equals(body.anonymous()), key);
         return toCommentView(posted, actor);
     }
 
@@ -131,6 +136,8 @@ public class V2SecondhandInteractionController {
     @DeleteMapping("/secondhand/listing-comments/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void deleteComment(@PathVariable String id, HttpServletRequest request) {
+        // 同 DELETE /want：契约声明 required: true 的 Idempotency-Key
+        requireIdempotencyKey(request, "删除商品留言");
         comments.delete(V2Requests.tenant(request), requireId(id));
     }
 
@@ -195,9 +202,9 @@ public class V2SecondhandInteractionController {
     /**
      * 契约 {@code SecondhandListingComment}。{@code author} 是
      * {@code AuthorSnapshotPublic} 形状（authorId/handle/verification）：匿名留言以
-     * 服务端按 (作者, 学校) 生成的稳定别名出现（{@code authors.pseudonymFor} 口径），
-     * 真实作者 ID 不出门；非匿名留言的 handle/verification 取作者当前快照，
-     * 读不到快照时留空而不是编造。
+     * 服务端按 (作者, 学校) 生成的稳定别名 + 脱敏展示名出现（{@code authors.pseudonymFor} 口径），
+     * 真实作者 ID 不出门；{@code verification} 无论匿名与否都取发言时冻结进列的那一格快照，
+     * {@code handle} 才是现读的身份侧事实。
      */
     public record CommentView(String id, String listingId, Author author, String body, boolean anonymous,
                               Instant createdAt) {
@@ -217,31 +224,40 @@ public class V2SecondhandInteractionController {
         return new WantStateView(state.listingId().value(), state.wanted(), state.wantCount());
     }
 
-    /** 留言视图：作者快照脱敏口径与商品匿名卖家一致（别名稳定、真实 ID 不出门）。 */
+    /**
+     * 留言视图：认证状态一律取留言落库时冻结的那一格，展示名（handle）才是"当前"事实。
+     *
+     * <p>匿名留言的对外身份是稳定别名 + 脱敏展示名（{@code ContentAccessPolicy.MASKED_AUTHOR_HANDLE}，
+     * 与内容域同一常量）；写死 {@code VERIFIED} 等于替平台给一个没认证过的账号背书信任信号，
+     * 而 {@code AuthorQueryPort} 的口径明写"读取路径不得用它反推作者当前状态"——V67 把认证快照
+     * 抄进列里的目的正是让作者事后掉认证不改变历史留言的展示事实。
+     */
     private CommentView toCommentView(SecondhandListingComment row, ActiveTenant viewer) {
         boolean masked = row.anonymous() && viewer != null && !row.authorId().equals(viewer.actorId())
                 && !viewer.role().administrative();
+        String verification = row.verification().verification().name();
         Author author = masked
-                ? new Author(authors.pseudonymFor(row.authorId(), row.tenantId()).value(), null, "VERIFIED")
-                : nonMaskedAuthor(row.authorId());
+                ? new Author(authors.pseudonymFor(row.authorId(), row.tenantId()).value(),
+                        com.feige.v2.content.application.ContentAccessPolicy.MASKED_AUTHOR_HANDLE, verification)
+                : new Author(row.authorId().value(), liveHandleOf(row.authorId()), verification);
         return new CommentView(row.id().value(), row.listingId().value(), author, row.body(), row.anonymous(),
                 row.createdAt());
     }
 
-    /** 非匿名作者：真实 authorId + 身份侧展示事实（读不到快照的键留空，不编造"多半已认证"）。 */
-    private Author nonMaskedAuthor(PublicId authorId) {
-        return authors.findAuthor(authorId)
-                .map(snapshot -> new Author(authorId.value(), snapshot.handle(),
-                        snapshot.verification() == null ? null : snapshot.verification().name()))
-                .orElseGet(() -> new Author(authorId.value(), null, null));
+    /** 展示名现读身份侧当前快照；账号行读不到就没有这个键（宁缺毋假，不填一个看起来合理的昵称）。 */
+    private String liveHandleOf(PublicId authorId) {
+        return authors.findAuthor(authorId).map(AuthorSnapshot::handle).orElse(null);
     }
 
     // ------------------------------------------------------------------ 私有
 
-    private static void requireIdempotencyKey(HttpServletRequest request, String action) {
-        if (V2Requests.idempotencyKey(request) == null) {
+    private static com.feige.v2.contracts.idempotency.IdempotencyKey requireIdempotencyKey(HttpServletRequest request,
+                                                                                          String action) {
+        com.feige.v2.contracts.idempotency.IdempotencyKey key = V2Requests.idempotencyKey(request);
+        if (key == null) {
             throw ErrorCode.VALIDATION_FAILED.of(action + "必须携带 Idempotency-Key 头");
         }
+        return key;
     }
 
     private static PublicId requireId(String raw) {

@@ -47,8 +47,10 @@ public class V2VerificationController {
     private static final int MAX_PAGE = 100;
 
     /** 新提交可用的两种方式：都要上传材料，因此来源固定为 {@code MANUAL_REVIEW}（ApplyCommand 的不变量）。 */
+    /** 自助提交的四种方式：都要求上传材料（ApplyCommand 的 MANUAL_REVIEW 不变量），来源固定人工审核。 */
     private static final List<VerificationType> SELF_SERVICE_TYPES =
-            List.of(VerificationType.STUDENT_CARD, VerificationType.ENROLLMENT_PROOF);
+            List.of(VerificationType.STUDENT_CARD, VerificationType.CAMPUS_CARD,
+                    VerificationType.ENROLLMENT_PROOF, VerificationType.ACADEMIC_NETWORK);
 
     private final StudentVerificationApplicationService verifications;
 

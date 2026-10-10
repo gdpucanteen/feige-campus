@@ -22,6 +22,7 @@ import com.feige.v2.content.domain.ContentListQuery;
 import com.feige.v2.content.domain.ContentOutlet;
 import com.feige.v2.content.domain.ContentStatus;
 import com.feige.v2.content.domain.ContentType;
+import com.feige.v2.content.domain.MachineDecision;
 import com.feige.v2.content.domain.MediaRef;
 import com.feige.v2.content.domain.ReviewRecord;
 import com.feige.v2.content.domain.SchoolAccessPolicy;
@@ -103,6 +104,21 @@ public final class ContentApplicationService {
         this.pollVotes = repository;
     }
 
+    // 可选（V69 机审）：null 或 available()=false = 微信内容安全未配置，发布主链路显式降级进人工队列。
+    private volatile com.feige.v2.content.port.ContentSecurityScanPort securityScan;
+
+    /** 机审端口：装配期由 bootstrap 在微信凭据齐备时注入。 */
+    public void setSecurityScanPort(com.feige.v2.content.port.ContentSecurityScanPort port) {
+        this.securityScan = port;
+    }
+
+    /**
+     * 机审系统操作者：机审通过时以 AUTO_MODEL 证据落 APPROVED 审核行，
+     * 与定时发布的系统操作者同一哨兵形态——只出现在事实行里，不参与访问判定。
+     */
+    static final PublicId MACHINE_REVIEW_SYSTEM_ACTOR =
+            PublicId.parse("01900000-0000-7000-8000-0000000000fd");
+
     /**
      * 投票/改票：一人一票由存储唯一键保证，重复投同一选项是幂等空操作。
      * 交互闸走 VOTE（先能读）；选项必须属于该投票帖——跨帖选项引用一律 400。
@@ -163,10 +179,52 @@ public final class ContentApplicationService {
     // ------------------------------------------------------------------ 发布
 
     public ContentOperationResult publish(CommandContext ctx, ContentCommands.Publish cmd) {
-        return unitOfWork.inTransaction(() -> publishInTx(ctx, cmd));
+        // 机审在事务外完成（一次微信 RTT 不应拉长库事务）；结果随首次落库一次性写入。
+        com.feige.v2.content.port.ContentSecurityScanPort.ScanResult scan =
+                scanForPublish(ctx, cmd.type(), cmd.title(), cmd.body());
+        return unitOfWork.inTransaction(() -> publishInTx(ctx, cmd, scan));
     }
 
-    private ContentOperationResult publishInTx(CommandContext ctx, ContentCommands.Publish cmd) {
+    private com.feige.v2.content.port.ContentSecurityScanPort.ScanResult scanForPublish(
+            CommandContext ctx, ContentType type, String title, String body) {
+        com.feige.v2.content.port.ContentSecurityScanPort port = this.securityScan;
+        if (port == null || !port.available() || !type.requiresReview()
+                || body == null || body.isBlank()) {
+            return null;
+        }
+        String text = (title == null || title.isBlank() ? "" : title + "\n") + body;
+        try {
+            return port.scanText(ctx.tenantId(), ctx.actorId(), text);
+        } catch (RuntimeException failure) {
+            // 扫描通道故障不阻断发布主链路：显式记 ERROR 降级进人工队列，绝不静默放行。
+            return com.feige.v2.content.port.ContentSecurityScanPort.ScanResult.error("scan-failed");
+        }
+    }
+
+    /**
+     * 机审结论落内容（V69）：PASS → 以 AUTO_MODEL 证据自动发布（定时帖保持过审持有）；
+     * RISKY/ERROR → 留在人工队列并留下解释标签。草稿与免审类型不进机审。
+     */
+    private void applyMachineOutcome(Content content,
+                                     com.feige.v2.content.port.ContentSecurityScanPort.ScanResult scan) {
+        if (scan == null || content.status() != ContentStatus.UNDER_REVIEW) {
+            return;
+        }
+        Instant now = time.now();
+        switch (scan.verdict()) {
+            case PASS -> {
+                content.markMachineScan(MachineDecision.PASS, now, scan.detail());
+                content.approve(ReviewRecord.approved(MACHINE_REVIEW_SYSTEM_ACTOR, now,
+                        "机审通过（微信内容安全 msg_sec_check）", ReviewRecord.EvidenceType.AUTO_MODEL,
+                        currentPolicy(content.tenantId()).policyVersion()), time);
+            }
+            case RISKY -> content.markMachineScan(MachineDecision.RISKY, now, scan.detail());
+            case ERROR -> content.markMachineScan(MachineDecision.ERROR, now, scan.detail());
+        }
+    }
+
+    private ContentOperationResult publishInTx(CommandContext ctx, ContentCommands.Publish cmd,
+                                               com.feige.v2.content.port.ContentSecurityScanPort.ScanResult scan) {
         String action = "content.publish";
         String scope = ctx.scopedIdempotencyKey(action);
         ContentOperationResult replay = replayOf(scope, ctx);
@@ -179,6 +237,7 @@ public final class ContentApplicationService {
             if (cmd.type().adminOnly() && !ctx.administrative()) {
                 throw new V2Exception(ErrorCode.ACCESS_DENIED, "内容类型 " + cmd.type() + " 仅管理端可发布");
             }
+            requireVerifiedVisibility(ctx, cmd.visibility());
             requireActiveTopics(ctx.tenantId(), cmd.topicIds());
             PublicId threadRoot = requireValidThreadTarget(ctx, cmd.type(), cmd.threadRootId());
             SchoolAccessPolicy policy = currentPolicy(ctx.tenantId());
@@ -190,13 +249,28 @@ public final class ContentApplicationService {
                     cmd.type(), cmd.boardId(), cmd.title(), new LinkedHashSet<>(cmd.topicIds()), cmd.media(),
                     cmd.body(), null, null, cmd.lostAndFound(), cmd.scheduledAt(), cmd.pollOptions(), threadRoot),
                     visibility, time);
+            applyMachineOutcome(content, scan);
             contents.insert(content.toRecord());
             idempotency.complete(scope, contentId.value());
-            syncAfterWrite(ctx, content, null, "首次提交", false);
+            syncAfterWrite(ctx, content, null,
+                    content.machineDecision() == MachineDecision.PASS ? "首次提交（机审通过自动发布）" : "首次提交",
+                    false);
             return resultOf(content, policy.policyVersion(), false);
         } catch (RuntimeException ex) {
             idempotency.abandon(scope);
             throw ex;
+        }
+    }
+
+    /**
+     * 帖级"仅认证用户可见"（V69）：只有写入时已认证的作者可以选择——
+     * 未认证账号发 VERIFIED_ONLY 等于给自己造一个谁都看不到的帖子，还在队列里占人工审核位。
+     */
+    private static void requireVerifiedVisibility(CommandContext ctx,
+                                                  ContentVisibilitySnapshot.Visibility visibility) {
+        if (visibility == ContentVisibilitySnapshot.Visibility.VERIFIED_ONLY
+                && !ctx.verification().verified()) {
+            throw ErrorCode.VALIDATION_FAILED.of("仅认证用户可见的内容必须由已认证用户发布");
         }
     }
 
@@ -244,10 +318,13 @@ public final class ContentApplicationService {
 
     /** 转发：先过源内容的策略，再固化转发者自己的可见性快照。 */
     public ContentOperationResult repost(CommandContext ctx, ContentCommands.Repost cmd) {
-        return unitOfWork.inTransaction(() -> repostInTx(ctx, cmd));
+        com.feige.v2.content.port.ContentSecurityScanPort.ScanResult scan =
+                scanForPublish(ctx, ContentType.REPOST, null, cmd.note());
+        return unitOfWork.inTransaction(() -> repostInTx(ctx, cmd, scan));
     }
 
-    private ContentOperationResult repostInTx(CommandContext ctx, ContentCommands.Repost cmd) {
+    private ContentOperationResult repostInTx(CommandContext ctx, ContentCommands.Repost cmd,
+                                              com.feige.v2.content.port.ContentSecurityScanPort.ScanResult scan) {
         String action = "content.repost";
         String scope = ctx.scopedIdempotencyKey(action);
         ContentOperationResult replay = replayOf(scope, ctx);
@@ -268,6 +345,7 @@ public final class ContentApplicationService {
                 throw new V2Exception(decision.errorCodeOrDefault(), "源内容当前不可转发");
             }
             activeAuthor(ctx);
+            requireVerifiedVisibility(ctx, cmd.visibility());
             requireActiveTopics(ctx.tenantId(), cmd.topicIds());
             SchoolAccessPolicy policy = currentPolicy(ctx.tenantId());
             PublicId contentId = PublicId.random();
@@ -277,6 +355,7 @@ public final class ContentApplicationService {
             Content content = Content.create(new Content.NewContent(contentId, ctx.tenantId(), ctx.actorId(),
                     ContentType.REPOST, cmd.boardId(), null, new LinkedHashSet<>(cmd.topicIds()), cmd.media(),
                     cmd.note(), cmd.sourceContentId(), cmd.note(), null, null, List.of()), visibility, time);
+            applyMachineOutcome(content, scan);
             contents.insert(content.toRecord());
             idempotency.complete(scope, contentId.value());
             syncAfterWrite(ctx, content, null, "转发", false);
@@ -313,11 +392,40 @@ public final class ContentApplicationService {
 
     public ContentOperationResult edit(CommandContext ctx, PublicId contentId, ContentCommands.Edit cmd,
                                        Long expectedRevision) {
-        return unitOfWork.inTransaction(() -> editInTx(ctx, contentId, cmd, expectedRevision));
+        // 编辑把已发布内容打回 UNDER_REVIEW 时机审必须重扫（V69 补口）：旧结论对应的是旧正文，
+        // 带着上一轮的 machineDecision=PASS 进人工队列会误导审核员。扫描在事务外，与发布同口径。
+        com.feige.v2.content.port.ContentSecurityScanPort.ScanResult scan =
+                scanForEdit(ctx, cmd);
+        return unitOfWork.inTransaction(() -> editInTx(ctx, contentId, cmd, expectedRevision, scan));
+    }
+
+    private com.feige.v2.content.port.ContentSecurityScanPort.ScanResult scanForEdit(
+            CommandContext ctx, ContentCommands.Edit cmd) {
+        com.feige.v2.content.port.ContentSecurityScanPort port = this.securityScan;
+        if (port == null || !port.available()) {
+            return null;
+        }
+        String body = cmd.body();
+        String title = cmd.title();
+        // 部分更新语义：正文与标题都没动时文本事实不变，沿用既有机审结论。
+        if ((body == null || body.isBlank()) && title == null) {
+            return null;
+        }
+        String text = (title == null || title.isBlank() ? "" : title + '\n')
+                + (body == null ? "" : body);
+        if (text.isBlank()) {
+            return null;
+        }
+        try {
+            return port.scanText(ctx.tenantId(), ctx.actorId(), text);
+        } catch (RuntimeException failure) {
+            return com.feige.v2.content.port.ContentSecurityScanPort.ScanResult.error("scan-failed");
+        }
     }
 
     private ContentOperationResult editInTx(CommandContext ctx, PublicId contentId, ContentCommands.Edit cmd,
-                                             Long expectedRevision) {
+                                             Long expectedRevision,
+                                             com.feige.v2.content.port.ContentSecurityScanPort.ScanResult scan) {
         // 幂等动作名带上内容 ID：同一幂等键改投别的内容必须被识别为键复用。
         String action = "content.edit:" + contentId.value();
         String scope = ctx.scopedIdempotencyKey(action);
@@ -343,6 +451,8 @@ public final class ContentApplicationService {
             ContentStatus before = content.status();
             long expectedLock = content.lockVersion();
             content.editContent(cmd.body(), cmd.media(), cmd.topicIds(), cmd.title(), time);
+            // 打回审核才补记机审；草稿态编辑不进机审（applyMachineOutcome 内有 UNDER_REVIEW 守卫）。
+            applyMachineOutcome(content, scan);
             contents.update(content, expectedLock);
             idempotency.complete(scope, content.id().value());
             syncAfterWrite(ctx, content, before, "作者编辑", true);

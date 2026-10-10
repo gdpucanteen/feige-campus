@@ -45,6 +45,13 @@ public interface SettlementRepository {
     CursorPage<SettlementRecord> findWithdrawalsByPayerAccount(long tenantId, PublicId payerAccountId, String cursor,
                                                                int pageSize, Set<SettlementRecord.State> states);
 
+    /**
+     * 管理端提现队列（V77）：本校全部用户的 WITHDRAWAL 结算单，按 ID（UUIDv7 创建序）倒序翻页。
+     * 状态谓词必须先于 limit 执行，空集合表示不筛选。
+     */
+    CursorPage<SettlementRecord> findWithdrawalsByTenant(long tenantId, String cursor, int pageSize,
+                                                         Set<SettlementRecord.State> states);
+
     Optional<SettlementRecord> findById(PublicId settlementId);
 
     default SettlementRecord requireById(PublicId settlementId) {

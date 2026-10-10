@@ -96,7 +96,7 @@ class ErrandRiderIncomeNullContractIT {
         ErrandOrder fresh = ErrandOrder.open(new ErrandOrder.NewErrandOrder(PublicId.random(), 9512L,
                 "VC150-W-" + UUID.randomUUID(), PublicId.random(), PublicId.random(), 1, 800,
                 now.minusSeconds(60), now.plusSeconds(3600), "一号宿舍楼", "图书馆",
-                Money.ofMinor(1200, "CNY"), policy, now));
+                "CATERING", null, null, Money.ofMinor(1200, "CNY"), policy, now));
 
         boolean persisted = errands.insert(fresh);
 

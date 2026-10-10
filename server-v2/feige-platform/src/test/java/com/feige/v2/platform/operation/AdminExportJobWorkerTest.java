@@ -90,6 +90,17 @@ class AdminExportJobWorkerTest {
         }
 
         @Override
+        public AdminReadGateway.QueuesOverview queueOverview(TenantScoped scope, java.time.Instant now) {
+            return new AdminReadGateway.QueuesOverview(0, 0, 0, 0, 0, 0);
+        }
+
+        @Override
+        public java.util.List<AdminReadGateway.DailySeriesRow> dailySeries(TenantScoped scope,
+                java.time.Instant from, java.time.Instant to) {
+            return java.util.List.of();
+        }
+
+        @Override
         public java.util.List<AdminStatRow> overviewMetrics(TenantScoped scope, java.time.Instant from,
                                                             java.time.Instant to) {
             return java.util.List.of();

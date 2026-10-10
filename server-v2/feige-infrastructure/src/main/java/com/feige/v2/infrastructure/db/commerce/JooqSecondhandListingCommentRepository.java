@@ -135,6 +135,26 @@ public final class JooqSecondhandListingCommentRepository implements SecondhandL
                 .findFirst();
     }
 
+    /**
+     * 租户谓词下推到 SQL，不用端口的默认实现（默认是"按主键取行→解密正文→再在内存里 filter 判租户"）。
+     *
+     * <p>差别不是性能而是事实：默认路径会为一条不属于当前租户的留言把 {@code body_ciphertext}
+     * 解成明文并构造出完整聚合，越权的读取已经在进程里发生了，随后的 filter 只是把它扔掉——
+     * 日志、异常信息或调试器里都可能留下那份明文。谓词进 WHERE 后，跨租户的行根本不会被取出。
+     */
+    @Override
+    public Optional<SecondhandListingComment> findByIdInTenant(PublicId commentId, long tenantId) {
+        Objects.requireNonNull(commentId, "commentId");
+        return dsl.select(COLUMNS)
+                .from(COMMENTS)
+                .where(ID.eq(UuidBytes.toBytes(commentId.uuid())))
+                .and(TENANT_ID.eq(tenantId))
+                .limit(1)
+                .fetch(this::map)
+                .stream()
+                .findFirst();
+    }
+
     @Override
     public boolean softDelete(PublicId commentId, long tenantId, java.time.Instant at) {
         Objects.requireNonNull(commentId, "commentId");

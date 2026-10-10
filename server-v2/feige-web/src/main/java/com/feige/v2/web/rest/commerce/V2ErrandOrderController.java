@@ -166,8 +166,19 @@ public class V2ErrandOrderController {
                 body.distanceMeters() == null ? 0 : body.distanceMeters(),
                 body.serviceWindowStart(), body.serviceWindowEnd(),
                 body.pickUpPoint().trim(), body.deliverToPoint().trim(),
+                requireItemType(body.itemType()), body.itemDescription(), body.itemValueMinor(),
                 Money.ofMinor(body.feeAmountMinor(), body.currency()), policy, TraceIdFilter.of(request)), actor, key);
         return viewOf(placed);
+    }
+
+    /** 物品类型词表闸：契约外取值 400（词表是公开词表，直接点名不合法值）。 */
+    private static String requireItemType(String raw) {
+        try {
+            return ErrandOrderCreateRequest.ItemType.valueOf(raw.trim().toUpperCase(Locale.ROOT)).name();
+        } catch (IllegalArgumentException unknown) {
+            throw ErrorCode.VALIDATION_FAILED.of("itemType 不在契约词表内: " + raw
+                    + "（可选 CATERING/DOCUMENT/FRESH/CAKE/FLOWER/DIGITAL/CLOTHING/EXPRESS/OTHER）");
+        }
     }
 
     /**
@@ -313,7 +324,11 @@ public class V2ErrandOrderController {
 
     // ------------------------------------------------------------------ 契约形状（请求）
 
-    /** 契约 {@code ErrandOrderCreateRequest}：campusId 领域必填；币种必须 CNY（feeAmountMinor 为分）。 */
+    /**
+     * 契约 {@code ErrandOrderCreateRequest}：campusId 领域必填；币种必须 CNY（feeAmountMinor 为分，
+     * 起送价 ¥2 由服务端强制）；物品类型必填（受控词表），价值声明选填——只是丢损参考，平台不提供保价。
+     * serviceWindowEnd 即"要求送达时间"（下单时冻结的绝对时限）。
+     */
     public record ErrandOrderCreateRequest(@NotNull PublicId campusId,
                                            @Min(1) Integer requiredRiderTier,
                                            @Min(0) Integer distanceMeters,
@@ -321,8 +336,16 @@ public class V2ErrandOrderController {
                                            @NotNull Instant serviceWindowEnd,
                                            @NotBlank @Size(max = 120) String pickUpPoint,
                                            @NotBlank @Size(max = 120) String deliverToPoint,
+                                           @NotBlank String itemType,
+                                           @Size(max = 120) String itemDescription,
+                                           @Min(0) @Max(500000) Long itemValueMinor,
                                            @NotNull @Positive Long feeAmountMinor,
                                            @NotBlank @Size(max = 8) String currency) {
+
+        /** 契约 {@code ErrandItemType} 词表：校园场景九类，与前端物品网格一一对应。 */
+        public enum ItemType {
+            CATERING, DOCUMENT, FRESH, CAKE, FLOWER, DIGITAL, CLOTHING, EXPRESS, OTHER
+        }
     }
 
     /** 契约 {@code ErrandAcceptRequest}：定位同意 + 首点。 */
@@ -378,9 +401,12 @@ public class V2ErrandOrderController {
 
     /**
      * 契约 {@code ErrandOrder}（V4）。{@code state} 直接是 11 值词表；{@code rider} 未接单时整个省略。
+     * 物品事实（V74）：{@code itemType} 必发（新单）；{@code itemDescription}/{@code itemValueMinor}
+     * 选填缺席即"没填"；{@code expectedWindowEnd} 即发单时冻结的"要求送达时间"。
      */
     public record ErrandOrderView(PublicId id, PartyView publisher, PartyView rider, String serviceType,
                                   ErrandOrderState state, String pickupLocation, String dropoffLocation,
+                                  String itemType, String itemDescription, Long itemValueMinor,
                                   Long rewardAmountMinor, Long riderEarningAmountMinor, String currency,
                                   Instant autoCompleteDeadlineAt, String autoCompletionBlockReason,
                                   String riskLevel, String closeKind, String disputeStatus,
@@ -409,7 +435,9 @@ public class V2ErrandOrderController {
     ErrandOrderView viewOf(ErrandOrder order) {
         return new ErrandOrderView(order.orderId(), PartyView.of(authors, order.publisherId()),
                 order.riderId() == null ? null : PartyView.of(authors, order.riderId()), null,
-                order.orderState(), order.pickUpPoint(), order.deliverToPoint(), order.fee().minor(),
+                order.orderState(), order.pickUpPoint(), order.deliverToPoint(),
+                order.itemType(), order.itemDescription(), order.itemValueMinor(),
+                order.fee().minor(),
                 order.riderEarning() == null ? null : order.riderEarning().minor(), order.fee().currency(),
                 order.autoCompleteDeadlineAt(), order.blockReason().name(), order.riskLevel().name(),
                 order.closeKind() == null ? null : order.closeKind().name(), order.dispute().status().name(),

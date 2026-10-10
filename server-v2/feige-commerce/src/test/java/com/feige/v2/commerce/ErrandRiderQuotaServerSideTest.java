@@ -212,7 +212,7 @@ class ErrandRiderQuotaServerSideTest {
     private ErrandOrder placed(long tenantId, PublicId publisherId) {
         Instant now = time.now();
         return service.placeOrder(new PlaceErrandOrder(tenantId, campus, 1, 800, now.minus(Duration.ofHours(1)),
-                now.plus(Duration.ofHours(6)), "一号宿舍楼", "图书馆", FEE, V4_POLICY, "place"),
+                now.plus(Duration.ofHours(6)), "一号宿舍楼", "图书馆", "CATERING", null, null, FEE, V4_POLICY, "place"),
                 actor(publisherId, tenantId), key());
     }
 

@@ -1805,4 +1805,134 @@ public final class CommerceFakes {
             return new HomeSchool(true, homeSchools.get(userId.value()));
         }
     }
+
+    /**
+     * 地址簿假件（V70）：与 jOOQ 适配器同语义——(tenant, account) 双键私有、读路径恒过滤软删行、
+     * CAS 更新按版本判定、电话"密文"只是原样持有（假件不做真加密，加解密纪律由 jOOQ 适配器测试负责）。
+     * 列表排序与 SQL 一致：默认在前、最近使用在前、其余按创建时间倒序。
+     */
+    public static final class AddressBookEntries
+            implements com.feige.v2.commerce.port.AddressBookRepository {
+
+        private final Map<PublicId, com.feige.v2.commerce.domain.address.AddressBookEntry> store =
+                new ConcurrentHashMap<>();
+
+        public synchronized void put(com.feige.v2.commerce.domain.address.AddressBookEntry entry) {
+            store.put(entry.id(), entry);
+        }
+
+        public synchronized int size() {
+            return store.size();
+        }
+
+        @Override
+        public synchronized List<com.feige.v2.commerce.domain.address.AddressBookEntry> listActive(
+                long tenantId, PublicId accountId) {
+            java.util.Comparator<com.feige.v2.commerce.domain.address.AddressBookEntry> ordering =
+                    (left, right) -> {
+                        if (left.isDefault() != right.isDefault()) {
+                            return left.isDefault() ? -1 : 1;
+                        }
+                        int byUsed = java.util.Comparator.nullsLast(
+                                        java.util.Comparator.<Instant>naturalOrder())
+                                .compare(right.lastUsedAt(), left.lastUsedAt());
+                        if (byUsed != 0) {
+                            return byUsed;
+                        }
+                        return right.createdAt().compareTo(left.createdAt());
+                    };
+            return store.values().stream()
+                    .filter(entry -> entry.tenantId() == tenantId
+                            && entry.accountId().equals(accountId) && entry.active())
+                    .sorted(ordering)
+                    .toList();
+        }
+
+        @Override
+        public synchronized java.util.Optional<com.feige.v2.commerce.domain.address.AddressBookEntry> findActive(
+                long tenantId, PublicId accountId, PublicId id) {
+            com.feige.v2.commerce.domain.address.AddressBookEntry entry = store.get(id);
+            if (entry == null || entry.tenantId() != tenantId || !entry.accountId().equals(accountId)
+                    || !entry.active()) {
+                return java.util.Optional.empty();
+            }
+            return java.util.Optional.of(entry);
+        }
+
+        @Override
+        public synchronized void insert(com.feige.v2.commerce.domain.address.AddressBookEntry entry) {
+            store.put(entry.id(), entry);
+        }
+
+        @Override
+        public synchronized boolean update(com.feige.v2.commerce.domain.address.AddressBookEntry entry,
+                                           long expectedVersion) {
+            com.feige.v2.commerce.domain.address.AddressBookEntry existing = store.get(entry.id());
+            if (existing == null || existing.version() != expectedVersion || !existing.active()) {
+                return false;
+            }
+            store.put(entry.id(), entry);
+            return true;
+        }
+
+        @Override
+        public synchronized void clearDefaultsExcept(long tenantId, PublicId accountId, PublicId exceptId,
+                                                     Instant at) {
+            store.values().forEach(entry -> {
+                if (entry.tenantId() == tenantId && entry.accountId().equals(accountId)
+                        && entry.active() && !entry.id().equals(exceptId) && entry.isDefault()) {
+                    store.put(entry.id(), withDefault(entry, false, entry.version()));
+                }
+            });
+        }
+
+        @Override
+        public synchronized void promoteFirstToDefault(long tenantId, PublicId accountId, Instant at) {
+            List<com.feige.v2.commerce.domain.address.AddressBookEntry> survivors = listActive(tenantId, accountId);
+            if (survivors.isEmpty() || survivors.get(0).isDefault()) {
+                return;
+            }
+            com.feige.v2.commerce.domain.address.AddressBookEntry first = survivors.get(0);
+            store.put(first.id(), withDefault(first, true, first.version()));
+        }
+
+        @Override
+        public synchronized void touchUsed(long tenantId, PublicId accountId, PublicId id, Instant at) {
+            com.feige.v2.commerce.domain.address.AddressBookEntry entry = store.get(id);
+            if (entry != null && entry.tenantId() == tenantId && entry.accountId().equals(accountId)
+                    && entry.active()) {
+                store.put(id, new com.feige.v2.commerce.domain.address.AddressBookEntry(
+                        entry.id(), entry.tenantId(), entry.accountId(), entry.pointName(), entry.doorDetail(),
+                        entry.contactName(), entry.phone(), entry.isDefault(), at, entry.version(),
+                        entry.createdAt(), entry.updatedAt(), entry.deletedAt()));
+            }
+        }
+
+        @Override
+        public synchronized boolean softDelete(long tenantId, PublicId accountId, PublicId id, Instant at) {
+            com.feige.v2.commerce.domain.address.AddressBookEntry entry = store.get(id);
+            if (entry == null || entry.tenantId() != tenantId || !entry.accountId().equals(accountId)
+                    || !entry.active()) {
+                return false;
+            }
+            store.put(id, new com.feige.v2.commerce.domain.address.AddressBookEntry(
+                    entry.id(), entry.tenantId(), entry.accountId(), entry.pointName(), entry.doorDetail(),
+                    entry.contactName(), entry.phone(), false, entry.lastUsedAt(), entry.version(),
+                    entry.createdAt(), at, at));
+            return true;
+        }
+
+        @Override
+        public synchronized long countActive(long tenantId, PublicId accountId) {
+            return listActive(tenantId, accountId).size();
+        }
+
+        private static com.feige.v2.commerce.domain.address.AddressBookEntry withDefault(
+                com.feige.v2.commerce.domain.address.AddressBookEntry entry, boolean isDefault, long version) {
+            return new com.feige.v2.commerce.domain.address.AddressBookEntry(
+                    entry.id(), entry.tenantId(), entry.accountId(), entry.pointName(), entry.doorDetail(),
+                    entry.contactName(), entry.phone(), isDefault, entry.lastUsedAt(), version,
+                    entry.createdAt(), entry.updatedAt(), entry.deletedAt());
+        }
+    }
 }

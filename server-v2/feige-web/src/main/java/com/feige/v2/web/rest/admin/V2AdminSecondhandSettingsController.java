@@ -82,7 +82,10 @@ public class V2AdminSecondhandSettingsController {
                         body.graduationSeason().startsAt(), body.graduationSeason().endsAt(),
                         body.graduationSeason().quota(), body.graduationSeason().unlimited(),
                         body.graduationSeason().title(), body.graduationSeason().announcement()),
-                new SecondhandGlobalSettings.ImRetention(90, true),
+                // 原样下传：写死 (90, true) 会把请求里的其它取值静默覆盖成"保存成功"，
+                // 而聚合的 validate() 本来就会把域外配置拒成 400——透传才让拒绝真正发生
+                new SecondhandGlobalSettings.ImRetention(body.imRetention().retentionDays(),
+                        body.imRetention().destroyEnabled()),
                 new SecondhandGlobalSettings.Moderation(body.moderation().reviewEnabled()),
                 new SecondhandGlobalSettings.ExpiryHandling(
                         SecondhandGlobalSettings.ExpiryHandling.Strategy.valueOf(
@@ -140,9 +143,15 @@ public class V2AdminSecondhandSettingsController {
     }
 
     public record PlanPayload(@NotBlank String planCode, boolean enabled, @NotNull Long priceAmountMinor,
+                              @NotBlank @Size(min = 3, max = 3) String currency,
                               @NotNull Integer bonusQuota, @NotNull Integer durationDays) {
 
         SecondhandGlobalSettings.Plan toDomain() {
+            // 二手全链路只支持 CNY（商品聚合与费用明细都在构造期钉死币种）：契约把 currency 列进
+            // required，收下再丢弃等于让管理员以为设成了别的币种——显式 400 才不伪装成功
+            if (!com.feige.v2.kernel.money.Money.CNY.equals(currency())) {
+                throw ErrorCode.VALIDATION_FAILED.of("会员计划当前只支持 CNY 定价，收到 " + currency());
+            }
             return new SecondhandGlobalSettings.Plan(SecondhandGlobalSettings.PlanCode.parse(planCode()), enabled(),
                     priceAmountMinor(), bonusQuota(), durationDays());
         }
@@ -188,7 +197,7 @@ public record FeePolicyPayload(@NotNull @Min(0) @Max(10_000) Integer buyerServic
                         global.quota().membershipTriggerEnabled()),
                 new MembershipPayload(global.membership().plans().stream()
                         .map(plan -> new PlanPayload(plan.planCode().name(), plan.enabled(), plan.priceAmountMinor(),
-                                plan.bonusQuota(), plan.durationDays())).toList()),
+                                com.feige.v2.kernel.money.Money.CNY, plan.bonusQuota(), plan.durationDays())).toList()),
                 new GraduationSeasonPayload(global.graduationSeason().enabled(),
                         global.graduationSeason().startsAt(), global.graduationSeason().endsAt(),
                         global.graduationSeason().quota(), global.graduationSeason().unlimited(),

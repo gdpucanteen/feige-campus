@@ -4,6 +4,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -64,6 +65,11 @@ class V2AdminReadControllerTest {
     void setUp() {
         adminQueries = mock(AdminQueryService.class);
         adminAudit = mock(AdminAuditService.class);
+        // V69 统计总览新增的两个聚合入口：默认按"空窗"打桩，单个用例可覆写
+        lenient().when(adminQueries.queuesWithinTenant(any(), any()))
+                .thenReturn(new AdminReadGateway.QueuesOverview(0, 0, 0, 0, 0, 0));
+        lenient().when(adminQueries.dailySeriesWithinTenant(any(), any(), any()))
+                .thenReturn(List.of());
         mvc = V2AdminEndpointHarness.mvc(
                 new V2AdminReadController(adminQueries, adminAudit, authors()),
                 V2AdminEndpointHarness.tenants());
@@ -332,7 +338,29 @@ class V2AdminReadControllerTest {
                 .andExpect(jsonPath("$.rangeDays").value(7))
                 .andExpect(jsonPath("$.totals.orderCount").value(42))
                 .andExpect(jsonPath("$.totals.gmvAmountMinor").value(99000))
-                .andExpect(jsonPath("$.tenants[0].tenantId").value("101"));
+                .andExpect(jsonPath("$.tenants[0].tenantId").value("101"))
+                // V69：队列存量与序列点在响应里各有自己的坐标
+                .andExpect(jsonPath("$.queues.pendingContentCount").value(0))
+                .andExpect(jsonPath("$.series").isArray());
+    }
+
+    @Test
+    @DisplayName("V69：显式 from/to 优先于 rangeDays，队列存量按服务端口径回传")
+    void statsOverviewAcceptsExplicitWindowAndQueues() throws Exception {
+        when(adminQueries.overviewWithinTenant(any(), any(), any())).thenReturn(List.of());
+        when(adminQueries.queuesWithinTenant(any(), any()))
+                .thenReturn(new AdminReadGateway.QueuesOverview(3, 1, 2, 4, 5, 6));
+        when(adminQueries.dailySeriesWithinTenant(any(), any(), any())).thenReturn(List.of(
+                new AdminReadGateway.DailySeriesRow("2026-10-08", "newContentCount", 7L)));
+
+        mvc.perform(get("/api/v2/admin/stats/overview?from=2026-10-01T00:00:00Z&to=2026-10-09T00:00:00Z")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.from").value("2026-10-01T00:00:00Z"))
+                .andExpect(jsonPath("$.queues.pendingContentCount").value(3))
+                .andExpect(jsonPath("$.queues.overdueContentCount").value(1))
+                .andExpect(jsonPath("$.series[0].date").value("2026-10-08"))
+                .andExpect(jsonPath("$.series[0].newContentCount").value(7));
     }
 
     @Test

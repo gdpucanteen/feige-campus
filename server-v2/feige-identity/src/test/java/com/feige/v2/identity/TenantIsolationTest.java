@@ -74,6 +74,40 @@ class TenantIsolationTest {
     }
 
     @Test
+    @DisplayName("V69：LOCKED 校区禁止非管理角色切出；管理角色不受限")
+    void lockedSchoolDeniesStudentSwitchButNotAdmin() {
+        IdentityHarness locked = IdentityHarness.create();
+        locked.seedSchool(501L, com.feige.v2.identity.domain.School.MemberSwitchPolicy.LOCKED);
+        locked.seedSchool(502L);
+        locked.register("stu-lock", 501L);
+        LoginResult student = locked.login("stu-lock");
+        IdentityHarness.ManagedAdmin root = locked.managedAdmin("root-lock", 501L, ActorRole.PLATFORM_ADMIN);
+
+        // 学生拿到邻校关系也切不出去：绑定即锁定
+        locked.services.tenants().grantMembership(root.tenant(), root.context(),
+                new GrantMembershipCommand(student.accountId(), 502L, ActorRole.STUDENT, "试探切校",
+                        IdentityHarness.VALID_OTP));
+        AuthenticatedRequest request = locked.authenticate(student);
+        assertRejectedWithDetail(ErrorCode.TENANT_SWITCH_NOT_ALLOWED, "已绑定",
+                () -> locked.services.tenants().switchTenant(request,
+                        request.toContext(locked.traceId("switch")),
+                        new SwitchTenantCommand(502L, "试探切校")));
+        // 拒绝不打掉既有登录态
+        assertThat(locked.authenticate(student).tenant().tenantId()).isEqualTo(501L);
+
+        // 管理角色豁免：平台管理员可从 LOCKED 学校切出（运营必须能跨校工作）
+        IdentityHarness.ManagedAdmin admin = locked.managedAdmin("admin-lock", 501L, ActorRole.PLATFORM_ADMIN);
+        locked.services.tenants().grantMembership(admin.tenant(), admin.context(),
+                new GrantMembershipCommand(admin.login().accountId(), 502L, ActorRole.SCHOOL_ADMIN, "运营跨校",
+                        IdentityHarness.VALID_OTP));
+        AuthenticatedRequest adminRequest = locked.authenticate(
+                locked.login("admin-lock"));
+        TenantSwitchResult switched = locked.services.tenants().switchTenant(adminRequest,
+                adminRequest.toContext(locked.traceId("switch")), new SwitchTenantCommand(502L, "运营跨校"));
+        assertThat(switched.tenant().tenantId()).isEqualTo(502L);
+    }
+
+    @Test
     @DisplayName("授权后切校成功，旧 access 令牌与旧租户一起失效")
     void grantedMembershipAllowsSwitchAndKillsOldAccessToken() {
         harness.register("stu-a", SCHOOL_A);

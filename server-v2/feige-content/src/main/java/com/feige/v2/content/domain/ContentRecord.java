@@ -45,7 +45,11 @@ public record ContentRecord(
         Instant scheduledAt,
         Instant publishAt,
         List<String> pollOptions,
-        PublicId threadRootId) {
+        PublicId threadRootId,
+        Instant reviewDueAt,
+        MachineDecision machineDecision,
+        Instant machineScannedAt,
+        String machineReason) {
 
     /**
      * 投票帖的选项数下限（Threads 口径：2 项起才有选择意义）。
@@ -96,6 +100,8 @@ public record ContentRecord(
         if (id.equals(threadRootId)) {
             threadRootId = null;
         }
+        // 机审标签只是给人看的解释文本，空白串与"没有事实"同义。
+        machineReason = machineReason == null || machineReason.isBlank() ? null : machineReason.trim();
         // 全空白标题等同于没有标题：契约把 title 定为可选，客户端清空输入框不该留下一个空格串。
         title = title == null || title.isBlank() ? null : title;
         if (title != null && title.codePointCount(0, title.length()) > MAX_TITLE_STORAGE_CHARS) {

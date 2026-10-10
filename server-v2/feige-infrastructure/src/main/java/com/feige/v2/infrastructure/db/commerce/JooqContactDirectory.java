@@ -48,10 +48,10 @@ public final class JooqContactDirectory implements ContactDirectoryPort {
                         StandardCharsets.UTF_8));
     }
 
-    /** 服务端产出的脱敏号：11 位保留前 3 后 4（138****5678），其余长度保留前 3 后 2，过短全遮。 */
+    /** 服务端产出的脱敏号：规则收敛在 {@code PhoneMask}（11 位留前 3 后 4，过短全遮）。 */
     @Override
     public Optional<String> maskedPhone(long tenantId, PublicId accountId) {
-        return realPhone(tenantId, accountId).map(JooqContactDirectory::mask);
+        return realPhone(tenantId, accountId).map(com.feige.v2.kernel.text.PhoneMask::mask);
     }
 
     @Override
@@ -87,17 +87,5 @@ public final class JooqContactDirectory implements ContactDirectoryPort {
 
     private static String aad(PublicId accountId) {
         return "account:" + accountId.value() + ":phone";
-    }
-
-    private static String mask(String plain) {
-        int length = plain.length();
-        if (length == 11) {
-            return plain.substring(0, 3) + "****" + plain.substring(7);
-        }
-        if (length >= 6) {
-            return plain.substring(0, 3) + "****" + plain.substring(length - 2);
-        }
-        // 过短号码遮无可遮：全掩码比"露出大半"诚实。
-        return "***";
     }
 }

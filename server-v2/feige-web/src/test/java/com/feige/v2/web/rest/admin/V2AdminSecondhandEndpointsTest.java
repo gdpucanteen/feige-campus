@@ -89,7 +89,7 @@ class V2AdminSecondhandEndpointsTest {
     private SecondhandListing listing(SecondhandListing.State state) {
         return new SecondhandListing(PublicId.random(), TENANT, PublicId.random(), "审核队列商品", "描述",
                 SecondhandListing.ConditionLevel.GOOD, Money.ofCnyMinor(2_500L), "教材", List.of(),
-                SecondhandListing.ContactPolicy.DM_ONLY, false, state, 0L, T0, T0, 1L);
+                SecondhandListing.ContactPolicy.DM_ONLY, false, state, 0L, T0, T0, 1L, null);
     }
 
     // ------------------------------------------------------------------ 审核队列
@@ -194,19 +194,28 @@ class V2AdminSecondhandEndpointsTest {
     // ------------------------------------------------------------------ 360° 档案
 
     @Test
-    @DisplayName("PUT settings：即使请求体尝试关闭 IM 销毁，服务端仍强制固定 90 天自动销毁")
-    void imRetentionCannotBeOverriddenByAdminPayload() throws Exception {
-        String body = "{\"expectedVersion\":0,\"reason\":\"验证 IM 固定安全策略\",\"quota\":"
-                + "{\"freeListingQuota\":4,\"freeUnlimited\":false,\"membershipTriggerEnabled\":true},"
-                + "\"membership\":{\"plans\":[]},"
-                + "\"graduationSeason\":{\"enabled\":false,\"quota\":20,\"unlimited\":false,"
-                + "\"title\":\"毕业季\",\"announcement\":\"公告\"},"
-                + "\"imRetention\":{\"retentionDays\":30,\"destroyEnabled\":false},"
-                + "\"moderation\":{\"reviewEnabled\":false},"
-                + "\"expiryHandling\":{\"overQuotaStrategy\":\"KEEP_ALL\",\"keepRecentN\":0},"
-                + "\"feePolicy\":{\"buyerServiceFeeBps\":0,\"sellerCommissionBps\":0,"
-                + "\"memberServiceFeeDiscountBps\":0,\"memberCommissionDiscountBps\":0},"
-                + "\"notificationTemplates\":[]}";
+    @DisplayName("PUT settings：请求体试图改 IM 保留策略 ⇒ 400 而不是被静默覆盖成 90 天后报 200")
+    void imRetentionOutsideThePolicyIsRefusedNotOverwritten() throws Exception {
+        SecondhandGlobalSettings fixed = SecondhandGlobalSettings.defaults();
+        when(policy.settings(TENANT)).thenReturn(fixed);
+        when(settingsService.find(TENANT)).thenReturn(Optional.of(
+                new SecondhandSettingsApplicationService.Saved(1, fixed, PublicId.random(), T0)));
+
+        settingsMvc.perform(put("/api/v2/admin/secondhand/settings")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "sh-settings-fixed-im-0001")
+                        .contentType("application/json")
+                        .content(settingsBody("{\"retentionDays\":30,\"destroyEnabled\":false}")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+
+        // 拒绝必须发生在写之前：先落库再"覆盖成 90"就是把伪装成功换成伪装拒绝
+        Mockito.verifyNoInteractions(settingsService);
+    }
+
+    @Test
+    @DisplayName("PUT settings：合规的固定 IM 策略原样下传并回显 90 天/自动销毁开启")
+    void compliantImRetentionIsPassedThroughAndEchoed() throws Exception {
         SecondhandGlobalSettings fixed = SecondhandGlobalSettings.defaults();
         when(settingsService.save(eq(TENANT), any(), any(), eq(0), any()))
                 .thenReturn(Optional.of(new SecondhandSettingsApplicationService.Saved(
@@ -217,9 +226,9 @@ class V2AdminSecondhandEndpointsTest {
 
         settingsMvc.perform(put("/api/v2/admin/secondhand/settings")
                         .header("Authorization", "Bearer admin-token")
-                        .header("Idempotency-Key", "sh-settings-fixed-im-0001")
+                        .header("Idempotency-Key", "sh-settings-fixed-im-0002")
                         .contentType("application/json")
-                        .content(body))
+                        .content(settingsBody("{\"retentionDays\":90,\"destroyEnabled\":true}")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.imRetention.retentionDays").value(90))
                 .andExpect(jsonPath("$.imRetention.destroyEnabled").value(true));
@@ -228,6 +237,21 @@ class V2AdminSecondhandEndpointsTest {
         Mockito.verify(settingsService).save(eq(TENANT), captured.capture(), any(), eq(0), any());
         org.assertj.core.api.Assertions.assertThat(captured.getValue().imRetention().retentionDays()).isEqualTo(90);
         org.assertj.core.api.Assertions.assertThat(captured.getValue().imRetention().destroyEnabled()).isTrue();
+    }
+
+    /** 管理端设置全量请求体，只有 imRetention 一格由用例给出（其余组保持默认口径）。 */
+    private static String settingsBody(String imRetentionJson) {
+        return "{\"expectedVersion\":0,\"reason\":\"验证 IM 固定安全策略\",\"quota\":"
+                + "{\"freeListingQuota\":4,\"freeUnlimited\":false,\"membershipTriggerEnabled\":true},"
+                + "\"membership\":{\"plans\":[]},"
+                + "\"graduationSeason\":{\"enabled\":false,\"quota\":20,\"unlimited\":false,"
+                + "\"title\":\"毕业季\",\"announcement\":\"公告\"},"
+                + "\"imRetention\":" + imRetentionJson + ","
+                + "\"moderation\":{\"reviewEnabled\":false},"
+                + "\"expiryHandling\":{\"overQuotaStrategy\":\"KEEP_ALL\",\"keepRecentN\":0},"
+                + "\"feePolicy\":{\"buyerServiceFeeBps\":0,\"sellerCommissionBps\":0,"
+                + "\"memberServiceFeeDiscountBps\":0,\"memberCommissionDiscountBps\":0},"
+                + "\"notificationTemplates\":[]}";
     }
     @Test
     @DisplayName("GET 档案:reason 必填;返回聚合形状并写访问审计")

@@ -70,7 +70,7 @@ import org.springframework.web.bind.annotation.RestController;
  * <h2>动作路由调的是哪个用例</h2>
  * <ul>
  *   <li>{@code /ship} → {@link TradeApplicationService#ship}（承运商编码取交付层传来的
- *       {@code deliveryMode}，运单号必须有——见方法注释）；</li>
+ *       {@code deliveryMode}；EXPRESS 必须有运单号，当面交付/校内自取无运单——见方法注释）；</li>
  *   <li>{@code /confirm} → {@link TradeApplicationService#confirmReceipt}；</li>
  *   <li>{@code /refund} → {@link TradeApplicationService#requestRefund}（未发货才是买家的合法退款入口，
  *       已发货由领域抛 {@code TRADE_ALREADY_SHIPPED} 409，指向仲裁）；</li>
@@ -89,10 +89,9 @@ import org.springframework.web.bind.annotation.RestController;
  * 应用配置 {@code spring.jackson.default-property-inclusion=non_null}，以下字段因领域无对应事实而一律不下发：
  * <ul>
  *   <li>{@code paymentId}／{@code refundId}：订单聚合只固化"实付金额 + 付款/持有账户"，
- *       渠道支付号与退款工单号不作为订单事实保留（工单号只进结算命令的幂等键），无事实可回；</li>
- *   <li>{@code deliveryMode}／{@code trackingNo}：{@code ShipmentProof} 的承运商与运单号在
- *       {@code markShipped} 里只用于校验，落到订单上的物流事实只有"已发货 + 发货时刻"，
- *       运单本体在 {@code logistics_event}（当前无写入口）；</li>
+ *       渠道支付号与退款工单号不作为订单事实保留（工单号只进结算命令的幂等键），无事实可回；
+ *       {@code deliveryMode}／{@code trackingNo} 自 V73 起随发货 CAS 冻结进订单（无运单交付
+ *       trackingNo 为 NULL，未发货两键都缺席）；</li>
  *   <li>{@code buyer}/{@code seller} 的 {@code handle} 与 {@code verification}：身份域没有
  *       "按账号 ID 批量取展示名/认证态"的出口（{@code GET /profile} 那条在途），
  *       因此当事人快照只带 {@code authorId} 这一个真事实。</li>
@@ -138,9 +137,9 @@ public class V2SecondhandOrderController {
      *
      * <p>{@code quantity} 固定为 1：二手商品是一物一单（{@code SecondhandListing} 没有"多件库存"的
      * 事实，V14 的 {@code secondhand_listing_stock} 由 {@code ReservationRepository} 按件扣减，
-     * 但契约的下单体里没有数量位）。契约的 {@code pickupAddress} 与 {@code remark}
-     * 在订单聚合与 {@code secondhand_order} 表里<b>都没有列</b>，因此被接受但不落库也不回显——
-     * 需要保留必须先补字段与迁移（见交付报告）。
+     * 但契约的下单体里没有数量位）。契约的 {@code pickupAddress} 自 V70 起随单落库为文本快照
+     * （买家自取地点，可选；地址簿条目的后续改动不影响已成立订单），{@code remark} 仍只是
+     * 留言通道不落库。
      */
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
@@ -153,7 +152,7 @@ public class V2SecondhandOrderController {
         requireClientPriceMatchesListing(body, listing);
         SecondhandOrder placed = trades.placeOrder(new PlaceSecondhandOrder(actor.tenantId(), listing.listingId(),
                 listing.sellerId(), actor.actorId(), listing.title(), listing.price(), SINGLE_UNIT,
-                TraceIdFilter.of(request)), actor, key);
+                TraceIdFilter.of(request), body.pickupAddress()), actor, key);
         return viewOf(placed);
     }
 
@@ -198,14 +197,13 @@ public class V2SecondhandOrderController {
     /**
      * 卖家发货（契约 {@code POST /api/v2/secondhand/orders/{id}/ship}）。
      *
-     * <p>契约的 {@code deliveryMode} 落到领域的 {@code carrierCode}（同一个事实：这一单按什么方式交付）。
-     * {@code note} 在领域里没有落点（物流备注属于 {@code logistics_event}，当前无写入口），
-     * 因此收下但不向领域传任何一处——不落库也不回显。
+     * <p>契约的 {@code deliveryMode} 落到领域的 {@code carrierCode}（同一个事实：这一单按什么方式交付），
+     * 随发货 CAS 冻结进订单并在视图中回显。{@code note} 在领域里没有落点（物流备注属于
+     * {@code logistics_event}，当前无写入口），因此收下但不向领域传任何一处——不落库也不回显。
      *
-     * <p>领域只建模"有运单号的交付凭证"（{@code ShipmentProof} 要求承运商与运单号都非空）：
-     * {@code EXPRESS} 缺运单号是客户端缺陷 → 400；{@code CAMPUS_PICKUP}/{@code IN_PERSON} 这类
-     * 无运单交付在领域里无法表达，只能 503 并说明缺什么——逼客户端填一个假运单号，等于让售后争议
-     * 建立在一个编造出来的单号上。
+     * <p>交付凭证口径（V73 起）：{@code EXPRESS} 必须带运单号（客户端缺陷 → 400）；
+     * {@code CAMPUS_PICKUP}/{@code IN_PERSON} 是无运单交付，运单号可省——配合 V70 的
+     * 买家自取地点（{@code pickupAddress}）构成校园当面交付闭环，不逼客户端填假单号。
      */
     @PostMapping("/{id}/ship")
     public SecondhandOrderView shipSecondhandOrder(@PathVariable String id,
@@ -215,7 +213,8 @@ public class V2SecondhandOrderController {
         requireIdempotencyKey(request);
         requireTrackedDelivery(body);
         SecondhandOrder shipped = trades.ship(new ShipOrder(actor.tenantId(), requireId(id),
-                body.deliveryMode().name(), body.trackingNo().trim(), null, TraceIdFilter.of(request)), actor);
+                body.deliveryMode().name(), body.trackingNo() == null ? null : body.trackingNo().trim(),
+                null, TraceIdFilter.of(request)), actor);
         return viewOf(shipped);
     }
 
@@ -449,7 +448,7 @@ public class V2SecondhandOrderController {
                                       PublicId paymentId, PublicId refundId, boolean escrowReleased,
                                       ArbitrationState arbitrationState, String deliveryMode, String trackingNo,
                                       Long version, Instant createdAt, Instant paidAt, Instant shippedAt,
-                                      Instant confirmedAt, Instant completedAt) {
+                                      Instant confirmedAt, Instant completedAt, String pickupAddress) {
 
         /** 契约 {@code SecondhandOrderState}。 */
         public enum State {
@@ -497,8 +496,8 @@ public class V2SecondhandOrderController {
                 PartyView.of(authors, order.sellerId()), stateOf(order), price.minor(),
                 order.refundedAmount().isPositive() ? order.refundedAmount().minor() : null, price.currency(),
                 null, null, order.escrowState() == TradeEscrowState.RELEASED, arbitrationStateOf(order),
-                null, null, order.version(), order.createdAt(), order.paidAt(), order.shippedAt(),
-                order.receivedAt(), order.completedAt());
+                order.carrierCode(), order.trackingNo(), order.version(), order.createdAt(), order.paidAt(),
+                order.shippedAt(), order.receivedAt(), order.completedAt(), order.pickupAddress());
     }
 
     /**
@@ -645,15 +644,12 @@ public class V2SecondhandOrderController {
         }
     }
 
+    /** EXPRESS 必须有运单号；当面交付/校内自取无运单，运单号可省（V73 起随 CAS 落库并回显）。 */
     private static void requireTrackedDelivery(SecondhandShipRequest body) {
-        if (body.deliveryMode() == SecondhandShipRequest.DeliveryMode.EXPRESS) {
-            if (body.trackingNo() == null || body.trackingNo().isBlank()) {
-                throw ErrorCode.VALIDATION_FAILED.of("EXPRESS 发货必须提供运单号（快递单号）");
-            }
-            return;
+        if (body.deliveryMode() == SecondhandShipRequest.DeliveryMode.EXPRESS
+                && (body.trackingNo() == null || body.trackingNo().isBlank())) {
+            throw ErrorCode.VALIDATION_FAILED.of("EXPRESS 发货必须提供运单号（快递单号）");
         }
-        throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("无运单交付（" + body.deliveryMode() + "）未装配：领域只建模"
-                + "\"有承运商 + 有运单号\"的交付凭证，校内自取/当面交付需先在物流事实里支持无单号交付");
     }
 
     private static void requireNoRefundEvidence(List<PublicId> evidenceMediaIds) {

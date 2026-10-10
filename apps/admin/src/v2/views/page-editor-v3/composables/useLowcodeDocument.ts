@@ -10,7 +10,7 @@
  * 从不就地修改。撤销栈因此保存对象引用而非 JSON 串：undo/redo 是 O(1) 引用交换，
  * 大文档（Schema 上限 256KB/300 节点）不再随每次编辑做全量序列化。
  */
-import { computed, ref } from 'vue'
+import { computed, ref, shallowRef } from 'vue'
 import type { components } from '../../../../../../../packages/api-contract/generated/typescript/schema'
 import {
   checkSchemaAgainstRegistry,
@@ -157,10 +157,13 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
     syncDirtyFromHistory()
   }
 
-  /** 保存成功后由视图层调用：记录快照并清脏。 */
+  /** 保存成功后由视图层调用：记录快照并清脏。同时清合并键——否则保存后继续
+   *  同键微调（如拖同一颜色滑块）会沿用保存前的合并链，撤销将一步跨过保存点，
+   *  回不到"保存时刻"的状态。 */
   function markSaved(): void {
     savedSnapshot = page.value
     dirty.value = false
+    lastCoalesceKey = null
   }
 
   function instantiateFromTemplate(templateKey: string, overrides: LowcodeTemplateInstantiateOptions = {}): void {
@@ -248,6 +251,85 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
     return { ok: createdId !== '', message: createdId ? `已插入 ${createdId}` : '插入失败：目标不存在' }
   }
 
+  // shallowRef：剪贴板是整体替换语义（无深层响应式需求）；ref 的 UnwrapRef 会把
+  // visibleWhen 的 { value } 形状误判为嵌套 Ref 递归解包，产出与 LowcodeComponentNode
+  // 不兼容的变体类型（TS2345 的真实根因）。
+  const clipboard = shallowRef<LowcodeComponentNode | null>(null)
+
+  /** 复制节点入内部剪贴板（深拷贝快照；跨 loadFromJson/保存保留——Figma 式剪贴板语义）。 */
+  function copyNode(nodeId: string): { ok: boolean; message: string } {
+    const located = locateNode(nodeId)
+    if (!located) return { ok: false, message: '目标节点不存在' }
+    clipboard.value = JSON.parse(JSON.stringify(located.node)) as LowcodeComponentNode
+    return { ok: true, message: '已复制' }
+  }
+
+  /** 副本子树 id 全部重新生成：剪贴板可能来自另一文档，不得与现存 id 冲突。 */
+  function pasteCloneTree(node: LowcodeComponentNode, draft: LowcodePageSchemaV3): LowcodeComponentNode {
+    const regen = (source: LowcodeComponentNode): LowcodeComponentNode => {
+      const copy = JSON.parse(JSON.stringify(source)) as LowcodeComponentNode
+      copy.id = uniqueNodeId(draft, source.componentType)
+      if (Array.isArray(copy.nodes)) copy.nodes = copy.nodes.map(regen)
+      return copy
+    }
+    return regen(node)
+  }
+
+  /**
+   * 粘贴剪贴板节点：目标解析与 addNode 同优先级（parentNodeId > regionId > 选中区域 > 首个区域）；
+   * beforeNodeId 锚点缺省 = 追加末尾。粘贴后选区接管新副本。剪贴板本体不变（可反复粘贴）。
+   */
+  function pasteNode(
+    targetParentId?: string | null,
+    beforeNodeId?: string | null,
+    targetRegionId?: string | null,
+  ): { ok: boolean; message: string; nodeId?: string } {
+    if (!page.value) return { ok: false, message: '请先从模板新建页面' }
+    if (!clipboard.value) return { ok: false, message: '剪贴板为空：请先复制节点' }
+    // 收窄落局部 const：ref.value 的属性收窄跨 commit 回调闭包失效（TS2345 的真实根因）
+    const clipboardNode: LowcodeComponentNode = clipboard.value
+    const resolution = resolveComponent(String(clipboardNode.componentType), clipboardNode.componentVersion)
+    if (resolution.status !== 'ok') return { ok: false, message: '剪贴板组件类型未在注册表登记' }
+    const resolvedRegionId = targetRegionId ?? selectedRegionId.value ?? page.value.regions[0]?.id ?? null
+    if (!resolvedRegionId && !targetParentId) return { ok: false, message: '没有可粘贴的区域' }
+
+    let pastedId = ''
+    commit((draft) => {
+      let targetArray: LowcodeComponentNode[] | null = null
+      if (targetParentId) {
+        for (const region of draft.regions) {
+          const slot = findNodeSlot(region.nodes, targetParentId)
+          if (slot) {
+            if (!Array.isArray(slot.node.nodes)) slot.node.nodes = []
+            targetArray = slot.node.nodes
+            break
+          }
+        }
+        if (!targetArray) return
+      } else {
+        const region = draft.regions.find((r) => r.id === resolvedRegionId)
+        if (!region) return
+        targetArray = region.nodes
+      }
+      const pasted = pasteCloneTree(clipboardNode, draft)
+      const insertAt = beforeNodeId
+        ? targetArray.findIndex((candidate) => String(candidate.id) === beforeNodeId)
+        : -1
+      if (insertAt >= 0) targetArray.splice(insertAt, 0, pasted)
+      else targetArray.push(pasted)
+      pastedId = pasted.id
+    })
+    if (pastedId) {
+      selectedNodeId.value = pastedId
+      if (!targetParentId) selectedRegionId.value = resolvedRegionId
+    }
+    return {
+      ok: pastedId !== '',
+      message: pastedId ? `已粘贴 ${pastedId}` : '粘贴失败：目标不存在',
+      nodeId: pastedId || undefined,
+    }
+  }
+
   function removeNode(nodeId: string): void {
     commit((draft) => {
       for (const region of draft.regions) {
@@ -261,7 +343,9 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
     if (selectedNodeId.value === nodeId) selectedNodeId.value = null
   }
 
+  /** 复制节点：副本紧随原节点之后并**接管选中态**（复制后用户紧接着改文案/拖位是主路径）。 */
   function duplicateNode(nodeId: string): void {
+    let duplicatedId = ''
     commit((draft) => {
       for (const region of draft.regions) {
         const slot = findNodeSlot(region.nodes, nodeId)
@@ -278,10 +362,12 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
           copy.id = candidate
           if (Array.isArray(copy.nodes)) copy.nodes = copy.nodes.map(cloneNodeTree)
           slot.array.splice(slot.index + 1, 0, copy)
+          duplicatedId = candidate
           return
         }
       }
     })
+    if (duplicatedId) selectedNodeId.value = duplicatedId
   }
 
   function moveNode(nodeId: string, delta: -1 | 1): void {
@@ -498,6 +584,7 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
   }
 
   function updatePageKey(pageKey: string): void {
+    if (page.value && page.value.pageKey === pageKey) return
     commit((draft) => {
       draft.pageKey = pageKey
     })
@@ -640,13 +727,21 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
     () => (page.value?.dataBindings ?? []) as LowcodeDataBinding[],
   )
 
-  /** 每个目标节点只保留一条绑定：同 targetNodeId 再保存 = 覆盖。 */
+  /** 每个目标节点只保留一条绑定：同 targetNodeId 再保存 = 覆盖；与现存绑定完全相同时不产生撤销记录。
+   *  映射按集合语义比较（逐条 from/to 匹配，顺序无关）——用户在面板里调整行序不产生冗余撤销记录。 */
   function upsertDataBinding(
     targetNodeId: string,
     sourceId: string,
     fieldMapping: ReadonlyArray<{ from: string; to: string }>,
   ): { ok: boolean; message: string } {
     if (!page.value) return { ok: false, message: '请先从模板新建页面' }
+    const normalized = fieldMapping.map((m) => ({ from: m.from, to: m.to }))
+    const existing = (page.value.dataBindings ?? []).find((b) => String(b.targetNodeId) === targetNodeId)
+    if (existing && existing.sourceId === sourceId
+      && existing.fieldMapping.length === normalized.length
+      && normalized.every((m) => existing.fieldMapping.some((e) => e.from === m.from && e.to === m.to))) {
+      return { ok: true, message: '绑定未变化' }
+    }
     const registration = findDataSource(sourceId)
     if (!registration) return { ok: false, message: `数据源 ${sourceId} 未在白名单登记` }
     const located = locateNode(targetNodeId)
@@ -777,6 +872,8 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
     addNode,
     removeNode,
     duplicateNode,
+    copyNode,
+    pasteNode,
     moveNode,
     moveNodeTo,
     updateNodeProps,

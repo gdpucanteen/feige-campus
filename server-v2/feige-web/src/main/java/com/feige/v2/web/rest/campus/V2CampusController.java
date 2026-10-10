@@ -1,5 +1,6 @@
 package com.feige.v2.web.rest.campus;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
@@ -42,8 +43,10 @@ import org.springframework.web.bind.annotation.RestController;
  *
  * <p>管理端能建公告/活动/板块（{@code POST /api/v2/admin/*}），这一侧是它们的<b>读出口</b>：
  * <ul>
- *   <li>租户一律取服务端签发的 {@link V2Requests#tenant}（activeTenantId 即本校），
- *       四条路由都不接收任何 schoolId 参数——"看哪个学校"不是请求方可表达的事；</li>
+ *   <li>公告/活动/板块/反馈四条路由的租户一律取服务端签发的 {@link V2Requests#tenant}
+ *       （activeTenantId 即本校），都不接收任何 schoolId 参数——"看哪个学校"不是请求方可表达的事；
+ *       唯一例外是 {@code GET /api/v2/campuses}（V78 公开校区列表）：匿名可调，
+ *       原因与暴露面见 {@link #publicCampuses()}；</li>
  *   <li>可见集合在应用服务/适配器里固定：公告只出 PUBLISHED 且在有效期（{@code listLive}），
  *       活动排除 DRAFT/CANCELLED（{@code visibleActivities}），板块只出 active
  *       （{@code activeBoards}）——"哪些状态对客户端可见"不是请求参数；</li>
@@ -62,15 +65,56 @@ public class V2CampusController {
     private final ActivityApplicationService activities;
     private final BoardApplicationService boards;
     private final StudentVerificationApplicationService profiles;
+    private final com.feige.v2.identity.application.CampusAdminService campuses;
 
     public V2CampusController(OperationApplicationService operations,
                               ActivityApplicationService activities,
                               BoardApplicationService boards,
-                              StudentVerificationApplicationService profiles) {
+                              StudentVerificationApplicationService profiles,
+                              com.feige.v2.identity.application.CampusAdminService campuses) {
         this.operations = Objects.requireNonNull(operations, "operations");
         this.activities = Objects.requireNonNull(activities, "activities");
         this.boards = Objects.requireNonNull(boards, "boards");
         this.profiles = Objects.requireNonNull(profiles, "profiles");
+        this.campuses = Objects.requireNonNull(campuses, "campuses");
+    }
+
+    // ------------------------------------------------------------------ 公开校区
+
+    /**
+     * 公开校区列表（契约 {@code GET /api/v2/campuses}，V78）。
+     *
+     * <p>这是本类唯一不取 {@link V2Requests#tenant} 的路由：注册页在用户拿到令牌<b>之前</b>就要
+     * 选校区，小程序"定位到校"要在登录前做就近匹配。匿名可接受的原因：返回的只有校区 ID/名称/坐标，
+     * 用于注册页选校区与就近检测——没有任何账号、成员关系或业务数据，学校清单本就是
+     * "这个平台服务哪些学校"的公开事实（与 {@code /api/v2/auth/register} 同属公开集，
+     * 在 {@code V2GatewayProperties.DEFAULT_PUBLIC_PATHS} 里逐条登记，带了坏令牌照样 401）。
+     *
+     * <p>只出 ACTIVE 校区、按领域 {@code School.schoolId} 升序（这一格对外叫 {@code tenantId}，
+     * 契约铁律不在响应体里说 schoolId；
+     * {@code findAll} 的固定排序，学校行数以个位数计，
+     * 不需要游标分页）；{@code latitude}/{@code longitude} 为 null 时响应里不发该格
+     * （NON_NULL 序列化），客户端按"无坐标不参与就近检测"降级。
+     */
+    @GetMapping("/campuses")
+    public CampusPublicListResponse publicCampuses() {
+        List<CampusPublicCampusView> items = campuses.publicDirectory().stream()
+                .map(c -> new CampusPublicCampusView(V2Wire.tenant(c.schoolId()), c.name(), c.latitude(), c.longitude()))
+                .toList();
+        return new CampusPublicListResponse(items);
+    }
+
+    /**
+     * 契约 {@code CampusPublicCampus}：只有公开事实三件套——校区是谁、叫什么、在哪。
+     *
+     * <p>对外键名与线格式都是契约的 {@code tenantId}（铁律：响应体不得出现 {@code schoolId}；
+     * {@code TenantId} 是十进制字符串，BIGINT 直接进 JSON number 会在 2^53 以上静默失真）；
+     * 值取自领域 {@code CampusAdminService.PublicCampus.schoolId()}，那一侧的访问器不改名。
+     */
+    public record CampusPublicCampusView(String tenantId, String name, BigDecimal latitude, BigDecimal longitude) {
+    }
+
+    public record CampusPublicListResponse(List<CampusPublicCampusView> items) {
     }
 
     // ------------------------------------------------------------------ 公告

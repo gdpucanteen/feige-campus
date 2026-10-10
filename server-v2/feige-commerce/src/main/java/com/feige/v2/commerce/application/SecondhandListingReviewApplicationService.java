@@ -33,13 +33,16 @@ public class SecondhandListingReviewApplicationService {
     private final SecondhandListingRepository listings;
     private final SecondhandListingReviewRepository reviews;
     private final TimeProvider time;
+    private final com.feige.v2.kernel.tx.UnitOfWork unitOfWork;
 
     public SecondhandListingReviewApplicationService(SecondhandListingRepository listings,
                                                      SecondhandListingReviewRepository reviews,
-                                                     TimeProvider time) {
+                                                     TimeProvider time,
+                                                     com.feige.v2.kernel.tx.UnitOfWork unitOfWork) {
         this.listings = Objects.requireNonNull(listings, "listings");
         this.reviews = Objects.requireNonNull(reviews, "reviews");
         this.time = Objects.requireNonNull(time, "time");
+        this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
     }
 
     /**
@@ -74,6 +77,15 @@ public class SecondhandListingReviewApplicationService {
             case APPROVE -> current.approveReview(time.now());
             case REJECT -> current.rejectReview(command.reason(), time.now());
         };
+        // 商品状态迁移与审核决策行必须同提交同回滚：分成两条自动提交时，
+        // "CAS 赢了、决策行没落"就是一条商品已上架而库里查不到谁批的、为什么批的事实，
+        // 而且没有任何一处能自愈（重放会撞 CAS 而不是补上审计）。
+        return unitOfWork.inTransaction(() -> decide(target, current, admin, command));
+    }
+
+    /** 审核落库段（CAS + 决策记录）：整段在一个工作单元里，失败即整体回滚。 */
+    private SecondhandListing decide(SecondhandListing target, SecondhandListing current, ActiveTenant admin,
+                                     ReviewCommand command) {
         // CAS 裁决"恰好一次"：并发双审/事件重放只有一方成功
         Invariant.check(listings.compareAndSet(target, current.state(), current.version()),
                 ErrorCode.CONFLICT, "商品已被并发处理，请刷新后重试");

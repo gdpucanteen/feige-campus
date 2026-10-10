@@ -43,7 +43,8 @@ public record SecondhandListing(
         long viewCount,
         Instant createdAt,
         Instant updatedAt,
-        long version) {
+        long version,
+        String tradeLocation) {
 
     public static final String AGGREGATE_TYPE = "secondhand_listing";
 
@@ -62,6 +63,9 @@ public record SecondhandListing(
         category = normalizeCategory(category);
         mediaIds = List.copyOf(mediaIds == null ? List.of() : mediaIds);
         contactPolicy = contactPolicy == null ? ContactPolicy.DM_ONLY : contactPolicy;
+        // 交易地点（V76）：卖家声明的校内交易/自提参考点，选填；历史行 NULL 如实保留。
+        // 长度上限由契约（120）与发布/编辑命令归一，构造器只做"空白折叠成 null"。
+        tradeLocation = tradeLocation == null || tradeLocation.isBlank() ? null : tradeLocation.trim();
         state = Objects.requireNonNull(state, "state");
         // 库列是 DATETIME(6)，只保留到微秒：带纳秒尾数的 Instant 写进去会被 MySQL 截断，
         // 于是"聚合里的值"与"读回来的值"不再相等，投影回读检查会莫名其妙地失败（上一轮踩过）。
@@ -87,7 +91,8 @@ public record SecondhandListing(
         State initial = spec.reviewRequired() ? State.REVIEWING : State.ON_SALE;
         return new SecondhandListing(spec.listingId(), spec.tenantId(), spec.sellerId(), spec.title(),
                 spec.description(), spec.conditionLevel(), spec.price(), spec.category(), spec.mediaIds(),
-                spec.contactPolicy(), spec.anonymous(), initial, 0L, spec.createdAt(), spec.createdAt(), 1L);
+                spec.contactPolicy(), spec.anonymous(), initial, 0L, spec.createdAt(), spec.createdAt(), 1L,
+                spec.tradeLocation());
     }
 
     public record NewListing(
@@ -103,7 +108,8 @@ public record SecondhandListing(
             ContactPolicy contactPolicy,
             boolean anonymous,
             boolean reviewRequired,
-            Instant createdAt) {
+            Instant createdAt,
+            String tradeLocation) {
 
         /** 集合分量进聚合前一律复制：商品图片清单是调用方递进来的 ArrayList，不复制就是可被改写的聚合。 */
         public NewListing {
@@ -165,7 +171,20 @@ public record SecondhandListing(
      */
     public SecondhandListing edit(EditSpec spec, State expectedState, long expectVersion, Instant at) {
         Objects.requireNonNull(spec, "spec");
-        requireConditional(expectedState, expectVersion, spec.nextState(), "编辑商品");
+        // 编辑的入口条件由聚合自己钉死，不交给调用方：expectedState 曾是调用方递进来的当前态，
+        // 于是"非 ON_SALE 一律 409"只剩 canMoveTo 一条守卫——而 LOCKED → ON_SALE 是合法的
+        // （订单取消要把商品放回在售），卖家改一行描述就能替买家解锁一件已被订单锁定的商品，
+        // 同一件东西随后可二次成交。REVIEWING 同理：审核开关事后关闭时 nextState 会算成 ON_SALE，
+        // 卖家编辑即免审上架，绕过管理员还没做的决策。
+        if (state != State.ON_SALE) {
+            throw ErrorCode.CONFLICT.of("编辑商品要求商品状态 ON_SALE，实际 " + state);
+        }
+        // 编辑结果只能是"保持在架"或"回到审核队列"，其余目标态都不是编辑能产生的
+        State next = spec.nextState();
+        if (next != State.ON_SALE && next != State.REVIEWING) {
+            throw ErrorCode.CONFLICT.of("编辑结果只能是 ON_SALE 或 REVIEWING，收到 " + next);
+        }
+        requireConditional(expectedState, expectVersion, next, "编辑商品");
         return new SecondhandListing(listingId, tenantId, sellerId,
                 spec.title() != null ? spec.title() : title,
                 spec.description() != null ? spec.description() : description,
@@ -175,7 +194,8 @@ public record SecondhandListing(
                 spec.mediaIds() != null ? spec.mediaIds() : mediaIds,
                 spec.contactPolicy() != null ? spec.contactPolicy() : contactPolicy,
                 spec.anonymous() != null ? spec.anonymous() : anonymous,
-                spec.nextState(), viewCount, createdAt, at, version + 1);
+                spec.nextState(), viewCount, createdAt, at, version + 1,
+                spec.tradeLocation() != null ? spec.tradeLocation() : tradeLocation);
     }
 
     /**
@@ -184,7 +204,7 @@ public record SecondhandListing(
      */
     public record EditSpec(String title, String description, ConditionLevel conditionLevel, Money price,
                            String category, List<PublicId> mediaIds, ContactPolicy contactPolicy,
-                           Boolean anonymous, State nextState) {
+                           Boolean anonymous, State nextState, String tradeLocation) {
 
         /** 集合分量进聚合前一律复制；null 语义是"不改图片"，与"清空图片"严格区分。 */
         public EditSpec {
@@ -194,7 +214,8 @@ public record SecondhandListing(
         /** 除 nextState 外一个字段都没给：编辑必须有可生效的修改，全 null 由应用层 400。 */
         public boolean changesNothing() {
             return title == null && description == null && conditionLevel == null && price == null
-                    && category == null && mediaIds == null && contactPolicy == null && anonymous == null;
+                    && category == null && mediaIds == null && contactPolicy == null && anonymous == null
+                    && tradeLocation == null;
         }
     }
 
@@ -214,12 +235,15 @@ public record SecondhandListing(
     private SecondhandListing with(State nextState, Instant at) {
         return new SecondhandListing(listingId, tenantId, sellerId, title, description, conditionLevel, price,
                 category, mediaIds, contactPolicy, anonymous, nextState, viewCount, createdAt,
-                at == null ? updatedAt : at, version + 1);
+                at == null ? updatedAt : at, version + 1, tradeLocation);
     }
 
     private static String requireTitle(String title) {
         String normalized = title == null ? "" : title.strip();
-        Invariant.check(normalized.length() >= 2 && normalized.length() <= 80, ErrorCode.VALIDATION_FAILED,
+        // 按码点数而不是 UTF-16 长度：emoji 是两个 code unit，按 length() 判会让带表情的标题
+        // 提前一半就被拒，而留言侧同一链路用的是 codePointCount（口径必须一致）
+        int codePoints = normalized.codePointCount(0, normalized.length());
+        Invariant.check(codePoints >= 2 && codePoints <= 80, ErrorCode.VALIDATION_FAILED,
                 "商品标题必须为 2~80 字");
         return normalized;
     }
@@ -230,8 +254,9 @@ public record SecondhandListing(
             return null;
         }
         String normalized = category.strip();
-        Invariant.check(normalized.length() <= MAX_CATEGORY_CHARS, ErrorCode.VALIDATION_FAILED,
-                "商品类目最多 " + MAX_CATEGORY_CHARS + " 字，收到 " + normalized.length());
+        int codePoints = normalized.codePointCount(0, normalized.length());
+        Invariant.check(codePoints <= MAX_CATEGORY_CHARS, ErrorCode.VALIDATION_FAILED,
+                "商品类目最多 " + MAX_CATEGORY_CHARS + " 字，收到 " + codePoints);
         return normalized;
     }
 

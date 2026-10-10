@@ -71,7 +71,8 @@ class AuthSessionEndpointTest {
         V2AuthenticationFilter authentication = new V2AuthenticationFilter(tenants, viewMapper,
                 new V2GatewayProperties(null, false, null, null, null).publicPaths());
 
-        mvc = MockMvcBuilders.standaloneSetup(new AuthController(identity, tenants, profiles))
+        mvc = MockMvcBuilders.standaloneSetup(new AuthController(identity, tenants, profiles,
+                mock(com.feige.v2.identity.application.CaptchaService.class), true))
                 .setControllerAdvice(new RestErrorHandler())
                 .setMessageConverters(new JacksonJsonHttpMessageConverter(viewMapper))
                 .addFilters(new TraceIdFilter(), authentication)

@@ -785,22 +785,7 @@ public class IdentityApplicationService {
 
     /** 口令边界：BCrypt 只吃前 72 字节，超长的"长口令"实际强度会被截断，因此上限收在 64。 */
     private void requireAcceptablePassword(String raw, String identifier) {
-        // 这一条刻意写成裸 if：DomainGuard.requireState 的抛出不被静态分析看见，
-        // 后面每个 raw.length()/raw.chars() 都会被报成可能的空解引用。密码校验正是
-        // 不能被"分析器没看懂"糊过去的地方，所以把非空判定留在原地。
-        if (raw == null || raw.isBlank()) {
-            throw ErrorCode.VALIDATION_FAILED.of("密码不得为空");
-        }
-        int length = raw.length();
-        DomainGuard.requireState(length >= policy.minPasswordLength(), ErrorCode.VALIDATION_FAILED,
-                "密码长度不得少于 " + policy.minPasswordLength());
-        DomainGuard.requireState(length <= policy.maxPasswordLength(), ErrorCode.VALIDATION_FAILED,
-                "密码长度不得超过 " + policy.maxPasswordLength());
-        DomainGuard.requireState(!raw.equalsIgnoreCase(identifier), ErrorCode.VALIDATION_FAILED,
-                "密码不得与登录名相同");
-        boolean hasLetter = raw.chars().anyMatch(Character::isLetter);
-        boolean hasDigit = raw.chars().anyMatch(Character::isDigit);
-        DomainGuard.requireState(hasLetter && hasDigit, ErrorCode.VALIDATION_FAILED, "密码需同时包含字母与数字");
+        PasswordAcceptance.requireAcceptable(policy, raw, identifier);
     }
 
     public record RegisterCommand(String identifier, String password, String displayName, long homeSchoolId) {

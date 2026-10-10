@@ -98,16 +98,24 @@ public class V2AdminSecondhandProfileController {
         }
     }
 
-    public record OrderView(String id, String orderNo, String role, String state, long amountMinor, Instant createdAt) {
+    /** 契约 {@code orders} 行：V70 自取地点 / V73 交付事实随行透出（处置争议的上下文；历史单省略）。 */
+    public record OrderView(String id, String orderNo, String role, String state, long amountMinor, Instant createdAt,
+                            String pickupAddress, String carrierCode, String trackingNo) {
         static OrderView of(SecondhandAdminProfileReadPort.Order order) {
             return new OrderView(order.id().value(), order.orderNo(), order.role(), order.state(),
-                    order.amountMinor(), order.createdAt());
+                    order.amountMinor(), order.createdAt(), order.pickupAddress(), order.carrierCode(),
+                    order.trackingNo());
         }
     }
 
-    public record ErrandView(String id, String role, String state, Instant createdAt) {
+    /** 契约 {@code errandOrders} 行：V74 物品与路线事实随行透出（历史单省略）。 */
+    public record ErrandView(String id, String role, String state, Instant createdAt,
+                             String pickupPoint, String deliverToPoint, String itemType,
+                             String itemDescription, Long itemValueMinor) {
         static ErrandView of(SecondhandAdminProfileReadPort.Errand errand) {
-            return new ErrandView(errand.id().value(), errand.role(), errand.state(), errand.createdAt());
+            return new ErrandView(errand.id().value(), errand.role(), errand.state(), errand.createdAt(),
+                    errand.pickupPoint(), errand.deliverToPoint(), errand.itemType(),
+                    errand.itemDescription(), errand.itemValueMinor());
         }
     }
 

@@ -76,15 +76,18 @@ class AuthEndpointTest {
     private static final String OLD_REFRESH_FIXTURE = "refresh-plain-old-value";
     private static final String FINGERPRINT = "fp-9f2c1d0a4b7e8c6d5a3f1e0c9b8a7f6e";
     private static final String TENANT_A = "101";
+    private static final String CAPTCHA_ID = "01960000-0000-7000-8000-0000000abc01";
 
     private IdentityApplicationService identity;
     private TenantApplicationService tenants;
+    private com.feige.v2.identity.application.CaptchaService captcha;
     private MockMvc mvc;
 
     @BeforeEach
     void setUp() {
         identity = mock(IdentityApplicationService.class);
         tenants = mock(TenantApplicationService.class);
+        captcha = mock(com.feige.v2.identity.application.CaptchaService.class);
         StudentVerificationApplicationService profiles = mock(StudentVerificationApplicationService.class);
         when(tenants.authenticate("good-token")).thenReturn(new AuthenticatedRequest(
                 new ActiveTenant(ACTOR, Long.parseLong(TENANT_A), Long.parseLong(TENANT_A), ActorRole.STUDENT, 1L, null),
@@ -96,7 +99,7 @@ class AuthEndpointTest {
                 .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
                 .changeDefaultPropertyInclusion(inc -> inc.withValueInclusion(JsonInclude.Include.NON_NULL))
                 .build();
-        mvc = MockMvcBuilders.standaloneSetup(new AuthController(identity, tenants, profiles))
+        mvc = MockMvcBuilders.standaloneSetup(new AuthController(identity, tenants, profiles, captcha, true))
                 .setControllerAdvice(new RestErrorHandler())
                 .setMessageConverters(new JacksonJsonHttpMessageConverter(viewMapper))
                 .addFilters(new V2AuthenticationFilter(tenants, new JsonMapper(),
@@ -167,8 +170,9 @@ class AuthEndpointTest {
                         .header("Idempotency-Key", "auth-login-000001")
                         .content("""
                                 {"identifier":"+8613800001111","credential":"Passw0rd-2026",
-                                 "deviceId":"%s","deviceFingerprint":"%s","deviceName":"iPhone"}"""
-                                .formatted(DEVICE_ID, FINGERPRINT)))
+                                 "deviceId":"%s","deviceFingerprint":"%s","deviceName":"iPhone",
+                                 "captchaId":"%s","captchaCode":"ab7d"}"""
+                                .formatted(DEVICE_ID, FINGERPRINT, CAPTCHA_ID)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.accessToken").value("access-plain"))
                 .andExpect(jsonPath("$.refreshToken").value("refresh-plain"))
@@ -205,6 +209,42 @@ class AuthEndpointTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
         verifyNoInteractions(identity);
+    }
+
+    @Test
+    @DisplayName("POST /auth/login：验证码闸先于身份用例——captcha 校验失败 400，且 identity 不被触碰")
+    void loginRequiresCaptchaBeforeIdentity() throws Exception {
+        org.mockito.Mockito.doThrow(ErrorCode.AUTH_CAPTCHA_INVALID.of("图形验证码不正确或已过期，请刷新后重试"))
+                .when(captcha).requireValid(any(), any(), any());
+
+        mvc.perform(post("/api/v2/auth/login").contentType("application/json")
+                        .header("Idempotency-Key", "auth-login-000002")
+                        .content("""
+                                {"identifier":"+8613800001111","credential":"Passw0rd-2026",
+                                 "deviceId":"%s","deviceFingerprint":"%s",
+                                 "captchaId":"%s","captchaCode":"XXXX"}"""
+                                .formatted(DEVICE_ID, FINGERPRINT, CAPTCHA_ID)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("AUTH_CAPTCHA_INVALID"));
+        verifyNoInteractions(identity);
+
+        org.mockito.Mockito.verify(captcha).requireValid(
+                eq(com.feige.v2.identity.domain.CaptchaChallenge.PURPOSE_AUTH), eq(CAPTCHA_ID), eq("XXXX"));
+    }
+
+    @Test
+    @DisplayName("GET /auth/captcha：匿名签发 data URL 图片与有效期（契约 AuthCaptchaIssue 形状）")
+    void captchaIssuesContractShape() throws Exception {
+        org.mockito.Mockito.when(captcha.issue()).thenReturn(
+                new com.feige.v2.identity.application.CaptchaService.IssuedCaptcha(
+                        CAPTCHA_ID, "data:image/png;base64,aGVsbG8=", 300));
+
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .get("/api/v2/auth/captcha"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.captchaId").value(CAPTCHA_ID))
+                .andExpect(jsonPath("$.imagePngDataUrl").value("data:image/png;base64,aGVsbG8="))
+                .andExpect(jsonPath("$.expiresInSeconds").value(300));
     }
 
     // ------------------------------------------------------------------ 刷新

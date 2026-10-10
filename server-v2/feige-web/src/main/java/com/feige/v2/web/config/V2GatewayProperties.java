@@ -32,7 +32,8 @@ public record V2GatewayProperties(String minimumClientVersion,
 
     /**
      * 缺省公开集与契约里那份"封闭例外清单"一一对应（{@code contract.spec.ts} 的
-     * {@code PUBLIC_OPERATIONS}：register / login / refresh / 两个支付回调）。
+     * {@code PUBLIC_OPERATIONS}：register / login / refresh / 两个支付回调 /
+     * listPublicCampuses / 两个健康探针）。
      * 刻意不写 {@code /api/v2/auth/}：那会把 me、改密、会话管理一起变成免验签。
      *
      * <p>{@code /actuator/} 必须在公开集里：K8s 的 liveness/readiness 探针与 ServiceMonitor
@@ -46,10 +47,20 @@ public record V2GatewayProperties(String minimumClientVersion,
      * {@code Sec-WebSocket-Protocol} 子协议完成（缺/坏令牌 401、非学生 403），语义不变：
      * 公开 ≠ 忽略令牌。SSE 两条流式路由不在公开集——它们由流式 fetch 发起，能带
      * {@code Authorization} 头，走常规认证。
+     *
+     * <p>{@code /api/v2/campuses}（V78 公开校区列表）：注册页在拿到令牌之前就要选校区、
+     * 小程序登录前要做"定位到校"就近匹配。返回只有校区 ID/名称/坐标，没有任何账号或
+     * 业务数据——匿名可接受，带了坏令牌仍被认证过滤器拒（公开 ≠ 忽略令牌）。
      */
     private static final List<String> DEFAULT_PUBLIC_PATHS = List.of(
             "/api/v2/auth/register", "/api/v2/auth/login", "/api/v2/auth/refresh",
             "/api/v2/auth/wechat/session",
+            // V71 匿名自助找回通道：图形验证码签发与密码重置挑战/确认。确认端点的安全
+            // 依赖"挑战 + 全部密保答案 + 一次性预算"，不是登录态——公开 ≠ 忽略判定。
+            "/api/v2/auth/captcha", "/api/v2/auth/password-reset/challenge",
+            "/api/v2/auth/password-reset/confirm",
+            // V78 公开校区列表：注册页选校区 + 就近校区检测（见类注）。
+            "/api/v2/campuses",
             "/api/v2/callbacks/", "/api/v2/health/", "/actuator/",
             "/api/v2/ws/chat");
 

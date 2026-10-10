@@ -101,14 +101,22 @@ public final class IdentityHarness {
                 new LoginLockPolicy(maxAttempts, lockFor), base.minPasswordLength(), base.maxPasswordLength()));
     }
 
+    /** 测试台预置的学校一律 ALLOWED：模拟 V69 之前的存量行（迁移默认值），锁定行为单独建校验证。 */
     public School seedSchool(long schoolId) {
-        return schoolStore.insert(School.open(schoolId, nextId(), "学校-" + schoolId, null, clock.now()));
+        return schoolStore.insert(School.open(schoolId, nextId(), "学校-" + schoolId, null,
+                School.MemberSwitchPolicy.ALLOWED, clock.now()));
     }
 
     public School seedSchool(long schoolId, SchoolStatus status) {
         School opened = seedSchool(schoolId);
         return schoolStore.update(opened.changeStatus(status, nextId(), "测试台预置状态", clock.now()),
                 opened.version());
+    }
+
+    /** V69：按指定切校策略建校（LOCKED 行为用例的入口）。 */
+    public School seedSchool(long schoolId, School.MemberSwitchPolicy memberSwitchPolicy) {
+        return schoolStore.insert(School.open(schoolId, nextId(), "学校-" + schoolId, null,
+                memberSwitchPolicy, clock.now()));
     }
 
     public RegistrationResult register(String identifier, long homeSchoolId) {

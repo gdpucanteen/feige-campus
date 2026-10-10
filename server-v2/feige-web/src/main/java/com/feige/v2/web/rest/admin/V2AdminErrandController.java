@@ -228,7 +228,12 @@ public class V2AdminErrandController {
                 evidenceItems, dispute, new AdminLocationView(location.status(), location.anomalyReason(),
                 location.displayLatitude(), location.displayLongitude(), location.lastReportAt(),
                 location.firstCapturedAt(), location.retentionExpiresAt(), location.consented()),
-                phoneWindow, receipt);
+                phoneWindow, receipt,
+                order.pickUpPoint(), order.deliverToPoint(),
+                // 值域登记在 Row 格坐标（Detail allOf 复用 AdminErrandOrderRow 的字段集）
+                AdminStateVocabulary.emitOrOmit("AdminErrandOrderRow.itemType",
+                        order.itemType() == null ? null : order.itemType()),
+                order.itemDescription(), order.itemValueMinor(), order.serviceWindowEnd());
     }
 
     // ------------------------------------------------------------------ 敏感动作
@@ -310,10 +315,11 @@ public class V2AdminErrandController {
                                       String blockReason, String riskLevel, String disputeStatus,
                                       Instant autoCompleteDeadlineAt, Instant deliveredAt, Instant completedAt,
                                       UUID publisherId, UUID riderId, Long rewardAmountMinor, String currency,
-                                      String closeKind, Instant createdAt, long version) {
+                                      String closeKind, Instant createdAt, long version,
+                                      String pickupPoint, String deliverToPoint, String itemType) {
     }
 
-    /** 契约 {@code AdminErrandOrderDetail}：行全字段 + 五段事实。 */
+    /** 契约 {@code AdminErrandOrderDetail}：行全字段 + 五段事实 + V74 物品事实（详情全量）。 */
     public record AdminErrandOrderDetail(UUID id, String orderNo, String state, String completionMethod,
                                          String blockReason, String riskLevel, String disputeStatus,
                                          Instant autoCompleteDeadlineAt, Instant deliveredAt, Instant completedAt,
@@ -321,7 +327,9 @@ public class V2AdminErrandController {
                                          String closeKind, Instant createdAt, long version,
                                          List<AdminEvidenceItem> evidence, AdminDisputeView dispute,
                                          AdminLocationView location, AdminPhoneWindowView phoneWindow,
-                                         AdminReceiptView receipt) {
+                                         AdminReceiptView receipt,
+                                         String pickupPoint, String deliverToPoint, String itemType,
+                                         String itemDescription, Long itemValueMinor, Instant serviceWindowEnd) {
     }
 
     /** 契约 {@code AdminErrandEvidenceItem}：管理员可见全量（含拒绝原因与上传人）。 */
@@ -382,7 +390,10 @@ public class V2AdminErrandController {
                 order.fee().currency(),
                 AdminStateVocabulary.emitOrOmit("AdminErrandOrderRow.closeKind",
                         order.closeKind() == null ? null : order.closeKind().name()),
-                order.createdAt(), order.version());
+                order.createdAt(), order.version(),
+                order.pickUpPoint(), order.deliverToPoint(),
+                AdminStateVocabulary.emitOrOmit("AdminErrandOrderRow.itemType",
+                        order.itemType() == null ? null : order.itemType()));
     }
 
     /** 完成方式取权威完成事实；未完成整格省略（镜像列只用于 SQL 筛选）。 */

@@ -88,6 +88,11 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
             field(name("errand_order", "pickup_point"), String.class);
     private static final Field<String> DELIVER_TO_POINT =
             field(name("errand_order", "deliver_to_point"), String.class);
+    /** V74 物品事实：类型（受控词表）/描述（选填）/价值声明（分，选填）；历史行为 NULL。 */
+    private static final Field<String> ITEM_TYPE = field(name("errand_order", "item_type"), String.class);
+    private static final Field<String> ITEM_DESCRIPTION =
+            field(name("errand_order", "item_description"), String.class);
+    private static final Field<Long> ITEM_VALUE_MINOR = field(name("errand_order", "item_value_minor"), Long.class);
     private static final Field<Long> FEE_MINOR = field(name("errand_order", "fee_minor"), Long.class);
     private static final Field<String> CURRENCY = field(name("errand_order", "currency"), String.class);
     private static final Field<Long> PAID_MINOR = field(name("errand_order", "paid_minor"), Long.class);
@@ -190,6 +195,7 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
     /** 显式类型化投影，列顺序即 map() 的读取顺序。 */
     private static final Field<?>[] COLUMNS = {ID, TENANT_ID, ORDER_NO, PUBLISHER_ID, RIDER_ID, CAMPUS_ID,
             REQUIRED_TIER, DISTANCE_METERS, WINDOW_START, WINDOW_END, PICKUP_POINT, DELIVER_TO_POINT,
+            ITEM_TYPE, ITEM_DESCRIPTION, ITEM_VALUE_MINOR,
             FEE_MINOR, CURRENCY, PAID_MINOR, REFUNDED_MINOR, PAYER_ACCOUNT, HOLDING_ACCOUNT,
             RIDER_INCOME_MINOR, RIDER_DEBIT_MINOR,
             ORDER_STATE, PAYMENT_STATE, SETTLEMENT_STATE,
@@ -237,6 +243,9 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
                     .set(WINDOW_END, utc(order.serviceWindowEnd()))
                     .set(PICKUP_POINT, order.pickUpPoint())
                     .set(DELIVER_TO_POINT, order.deliverToPoint())
+                    .set(ITEM_TYPE, order.itemType())
+                    .set(ITEM_DESCRIPTION, order.itemDescription())
+                    .set(ITEM_VALUE_MINOR, order.itemValueMinor())
                     .set(field(name("service_type"), String.class), SERVICE_TYPE_OTHER)
                     .set(FEE_MINOR, order.fee().minor())
                     .set(CURRENCY, order.fee().currency())
@@ -407,7 +416,14 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
         return scan(TENANT_ID.eq(tenantId).and(party.eq(UuidBytes.toBytes(partyId.uuid()))), cursor, pageSize);
     }
 
-    /** 接单广场谓词：本校 + 已支付（PAID）+ 尚无骑手。租户必须在谓词里，跨校订单绝不下发。 */
+    /**
+     * 接单广场（本校 PAID 且无骑手的待接单池）。租户必须在谓词里，跨校订单绝不下发。
+     *
+     * <p>排序是 <b>ID 正序（FIFO，最旧优先）</b>，不是疏忽：游标分页要求排序键唯一且稳定
+     * （{@code ID.gt} 即游标水位），而 FIFO 对骑手也是公平口径——先发的单先被接走，
+     * 不会出现"老单永远沉底"。紧迫度判断交给骑手（订单卡展示要求送达时间与剩余时间），
+     * 超时未接的单由超时任务按 {@code EXPIRED_NO_RIDER} 关单出池，不靠排序过滤。
+     */
     @Override
     public CursorPage<ErrandOrder> findOpenPool(long tenantId, String cursor, int pageSize) {
         return scan(TENANT_ID.eq(tenantId)
@@ -634,6 +650,9 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
                 requireInstant(row.get(WINDOW_END), "service_window_end", "跑腿订单", orderId),
                 requireColumn(row.get(PICKUP_POINT), "pickup_point", "跑腿订单", orderId),
                 requireColumn(row.get(DELIVER_TO_POINT), "deliver_to_point", "跑腿订单", orderId),
+                row.get(ITEM_TYPE),
+                row.get(ITEM_DESCRIPTION),
+                row.get(ITEM_VALUE_MINOR),
                 new ErrandOrder.Funds(
                         money(row, FEE_MINOR, CURRENCY, orderId),
                         money(row, PAID_MINOR, CURRENCY, orderId),

@@ -46,6 +46,9 @@ public class V2AdminSecondhandReviewController {
     private final com.feige.v2.content.port.AuthorQueryPort authors;
     private final AdminAuditService adminAudit;
 
+    /** 契约 {@code Limit.maximum}。 */
+    private static final int MAX_PAGE_SIZE = 100;
+
     public V2AdminSecondhandReviewController(SecondhandListingReviewApplicationService reviews,
                                              com.feige.v2.content.port.AuthorQueryPort authors,
                                              AdminAuditService adminAudit) {
@@ -66,6 +69,10 @@ public class V2AdminSecondhandReviewController {
                 (normalized == null ? "REVIEWING" : normalized));
         if (cursor != null && !cursor.isBlank() && !PublicId.isValid(cursor)) {
             throw ErrorCode.VALIDATION_FAILED.of("游标必须是合法的资源 ID");
+        }
+        // 契约 Limit 的 1~100 是闸而不是建议：不钳的话 ?limit=99999 会把整队列一次拉进内存
+        if (limit < 1 || limit > MAX_PAGE_SIZE) {
+            throw ErrorCode.VALIDATION_FAILED.of("分页尺寸必须落在 1~" + MAX_PAGE_SIZE + "，收到 " + limit);
         }
         CursorPage<SecondhandListing> page = reviews.queue(admin.tenantId(), stateFilter,
                 cursor == null || cursor.isBlank() ? null : cursor, limit);
@@ -101,8 +108,8 @@ public class V2AdminSecondhandReviewController {
     /** 契约 {@code SecondhandListing}（管理端形状：seller 恒为真实作者快照，匿名不掩码）。 */
     public record ListingView(String id, SellerView seller, Boolean anonymous, String title, String description,
                               String conditionLevel, Long priceAmountMinor, String currency, String category,
-                              List<String> mediaIds, String state, String tenantId, Long viewCount,
-                              Instant createdAt, Instant updatedAt) {
+                              String contactPolicy, List<String> mediaIds, String state, String tenantId,
+                              Long viewCount, Instant createdAt, Instant updatedAt) {
     }
 
     /** 契约 {@code AuthorSnapshotPublic} 的可交付子集（与 V2ListingController 同口径）。 */
@@ -145,6 +152,8 @@ public class V2AdminSecondhandReviewController {
                 AdminStateVocabulary.emitOrOmit("SecondhandListing.conditionLevel",
                         listing.conditionLevel().name()),
                 listing.price().minor(), listing.price().currency(), listing.category(),
+                AdminStateVocabulary.emitOrOmit("SecondhandListing.contactPolicy",
+                        listing.contactPolicy().name()),
                 listing.mediaIds().isEmpty() ? null : listing.mediaIds().stream().map(PublicId::value).toList(),
                 AdminStateVocabulary.requireEmitted("SecondhandListing.state",
                         listing.state().name(), listing.listingId()),

@@ -73,7 +73,7 @@ class SecondhandListingUpdateTest {
         time.set(T0.plusSeconds(60));
 
         SecondhandListing updated = service.update(sellerTenant(), new UpdateListing(TENANT, published.listingId(),
-                "降价急出的考研真题", null, null, 9_900L, null, null, null, null, null),
+                "降价急出的考研真题", null, null, 9_900L, null, null, null, null, null, null),
                 IdempotencyKey.of("update-key-" + ++keySequence));
 
         assertThat(updated.price()).isEqualTo(Money.ofCnyMinor(9_900L));
@@ -92,7 +92,7 @@ class SecondhandListingUpdateTest {
     void nonOwnerIsDenied() {
         var thrown = catchThrowable(() -> service.update(tenantOf(stranger),
                 new UpdateListing(TENANT, published.listingId(), "被冒改的标题", null, null, 1L, null, null,
-                        null, null, null),
+                        null, null, null, null),
                 IdempotencyKey.of("update-key-stranger")));
 
         assertThat(thrown).isInstanceOf(V2Exception.class);
@@ -108,11 +108,46 @@ class SecondhandListingUpdateTest {
                 new SecondhandListingApplicationService.RemoveListing(TENANT, published.listingId(), null));
 
         var thrown = catchThrowable(() -> service.update(sellerTenant(), new UpdateListing(TENANT,
-                removed.listingId(), null, null, null, 1_000L, null, null, null, null, null),
+                removed.listingId(), null, null, null, 1_000L, null, null, null, null, null, null),
                 IdempotencyKey.of("update-key-removed")));
 
         assertThat(thrown).isInstanceOf(V2Exception.class);
         assertThat(((V2Exception) thrown).errorCode()).isEqualTo(ErrorCode.CONFLICT);
+    }
+
+    @Test
+    @DisplayName("LOCKED 商品编辑 409：订单锁定的商品没有\"此刻在卖\"可改，改文案不得把它解锁回在售")
+    void lockedListingCannotBeEdited() {
+        SecondhandListing locked = withState(published, State.LOCKED);
+        listings.put(locked);
+
+        assertDenied(() -> service.update(sellerTenant(), new UpdateListing(TENANT, locked.listingId(),
+                null, "改了描述想重新上架", null, null, null, null, null, null, null, null),
+                IdempotencyKey.of("update-key-locked")), ErrorCode.CONFLICT);
+
+        SecondhandListing stillLocked = listings.findById(locked.listingId()).orElseThrow();
+        assertThat(stillLocked.state()).as("编辑不得把 LOCKED 解锁回 ON_SALE（否则同一商品可二次成交）")
+                .isEqualTo(State.LOCKED);
+        assertThat(stillLocked.description()).isEqualTo(locked.description());
+    }
+
+    @Test
+    @DisplayName("REVIEWING 商品编辑 409：审核开关事后关闭也不等于卖家可以自己把商品放上架")
+    void reviewingListingCannotBeEditedEvenWhenReviewTurnedOff() {
+        settings.put(1, settingsWithReview(true));
+        SecondhandListing reviewing = service.publish(sellerTenant(), publishCommand(),
+                IdempotencyKey.of("update-key-seed-reviewing"));
+        assertThat(reviewing.state()).isEqualTo(State.REVIEWING);
+
+        // 管理员尚未决策，租户这刻把审核开关关了：nextState 会算成 ON_SALE，
+        // 但"待审核商品被卖家自己编辑即上架"绕过的正是那道还没做的决策。
+        settings.put(1, settingsWithReview(false));
+        assertDenied(() -> service.update(sellerTenant(), new UpdateListing(TENANT, reviewing.listingId(),
+                null, "改了描述", null, null, null, null, null, null, null, null),
+                IdempotencyKey.of("update-key-reviewing")), ErrorCode.CONFLICT);
+
+        assertThat(listings.findById(reviewing.listingId()).orElseThrow().state())
+                .as("编辑被拒后商品必须仍留在审核队列里").isEqualTo(State.REVIEWING);
     }
 
     @Test
@@ -129,7 +164,7 @@ class SecondhandListingUpdateTest {
                 new SecondhandGlobalSettings.NotificationTemplates(List.of())));
 
         SecondhandListing edited = service.update(sellerTenant(), new UpdateListing(TENANT, published.listingId(),
-                null, "改了描述需要重审", null, null, null, null, null, null, null),
+                null, "改了描述需要重审", null, null, null, null, null, null, null, null),
                 IdempotencyKey.of("update-key-review"));
 
         assertThat(edited.state()).isEqualTo(State.REVIEWING);
@@ -142,24 +177,44 @@ class SecondhandListingUpdateTest {
     @DisplayName("全字段 null 的编辑 400；缺幂等键 400；负价格与非 CNY 在聚合构造期被拒")
     void commandGuardsAreUpFront() {
         assertDenied(() -> service.update(sellerTenant(), new UpdateListing(TENANT, published.listingId(),
-                null, null, null, null, null, null, null, null, null), IdempotencyKey.of("update-key-empty")),
+                null, null, null, null, null, null, null, null, null, null), IdempotencyKey.of("update-key-empty")),
                 ErrorCode.VALIDATION_FAILED);
         assertDenied(() -> service.update(sellerTenant(), new UpdateListing(TENANT, published.listingId(),
-                "带价格的标题", null, null, 1_000L, null, null, null, null, null), null),
+                "带价格的标题", null, null, 1_000L, null, null, null, null, null, null), null),
                 ErrorCode.VALIDATION_FAILED);
         assertDenied(() -> service.update(sellerTenant(), new UpdateListing(TENANT, published.listingId(),
-                null, null, null, -1L, null, null, null, null, null), IdempotencyKey.of("update-key-negative")),
+                null, null, null, -1L, null, null, null, null, null, null), IdempotencyKey.of("update-key-negative")),
                 ErrorCode.VALIDATION_FAILED);
         assertDenied(() -> service.update(sellerTenant(), new UpdateListing(TENANT, published.listingId(),
-                null, null, null, 1_000L, "USD", null, null, null, null), IdempotencyKey.of("update-key-usd")),
+                null, null, null, 1_000L, "USD", null, null, null, null, null), IdempotencyKey.of("update-key-usd")),
                 ErrorCode.VALIDATION_FAILED);
     }
 
     // ------------------------------------------------------------------ 夹具
 
+    /** 同一条商品的另一状态副本（ID/版本/时间全部保持，只换 state）：用于种 LOCKED 这类由订单产生的形态。 */
+    private static SecondhandListing withState(SecondhandListing source, State state) {
+        return new SecondhandListing(source.listingId(), source.tenantId(), source.sellerId(), source.title(),
+                source.description(), source.conditionLevel(), source.price(), source.category(),
+                source.mediaIds(), source.contactPolicy(), source.anonymous(), state, source.viewCount(),
+                source.createdAt(), source.updatedAt(), source.version(), source.tradeLocation());
+    }
+
+    private static SecondhandGlobalSettings settingsWithReview(boolean reviewEnabled) {
+        return new SecondhandGlobalSettings(
+                new SecondhandGlobalSettings.Quota(10, false, true),
+                new SecondhandGlobalSettings.Membership(List.of()),
+                new SecondhandGlobalSettings.GraduationSeason(false, null, null, 20, false, "毕业季清仓", "公告"),
+                new SecondhandGlobalSettings.ImRetention(90, true),
+                new SecondhandGlobalSettings.Moderation(reviewEnabled),
+                new SecondhandGlobalSettings.ExpiryHandling(
+                        SecondhandGlobalSettings.ExpiryHandling.Strategy.KEEP_ALL, 0),
+                new SecondhandGlobalSettings.NotificationTemplates(List.of()));
+    }
+
     private PublishListing publishCommand() {
         return new PublishListing(TENANT, "九成新考研英语真题", "无笔记", ConditionLevel.LIKE_NEW, PRICE, null,
-                List.of(), ContactPolicy.DM_ONLY, false);
+                List.of(), ContactPolicy.DM_ONLY, false, null);
     }
 
     private static SecondhandListingRepository.ListingFilter noFilter() {

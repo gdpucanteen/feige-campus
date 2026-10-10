@@ -45,11 +45,14 @@ class V2ListingControllerTest {
     private final SecondhandListingApplicationService listings = mock(SecondhandListingApplicationService.class);
     private final com.feige.v2.commerce.application.SecondhandListingWantApplicationService wants =
             mock(com.feige.v2.commerce.application.SecondhandListingWantApplicationService.class);
+    /** 媒体归属核验端口：默认放行（mock 返回 null，交付层不取返回值），逐条核验在媒体上下文里。 */
+    private final com.feige.v2.content.port.MediaAccessPort mediaAccess =
+            mock(com.feige.v2.content.port.MediaAccessPort.class);
     private MockMvc mvc;
 
     @BeforeEach
     void setUp() {
-        mvc = V2TradeEndpointHarness.mvc(new V2ListingController(listings, authors(), wants));
+        mvc = V2TradeEndpointHarness.mvc(new V2ListingController(listings, authors(), wants, mediaAccess));
     }
 
     @Test
@@ -85,7 +88,7 @@ class V2ListingControllerTest {
     }
 
     @Test
-    @DisplayName("响应不带领域没有事实的键：seller.handle / seller.verification / contactPolicy 全部缺席")
+    @DisplayName("账号行读不到 ⇒ seller.handle/verification 整个键缺席（宁缺毋假）；contactPolicy 恒回显")
     void responseOmitsFactsTheDomainDoesNotHold() throws Exception {
         when(listings.publish(any(), any(), any())).thenReturn(listing(SecondhandListing.State.ON_SALE, List.of()));
 
@@ -97,9 +100,85 @@ class V2ListingControllerTest {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.seller.handle").doesNotExist())
                 .andExpect(jsonPath("$.seller.verification").doesNotExist())
-                .andExpect(jsonPath("$.contactPolicy").doesNotExist())
+                // 联系方式口径是卖家自己的商品属性，编辑页要靠它回填表单——不回显会让一次编辑静默降回 DM_ONLY
+                .andExpect(jsonPath("$.contactPolicy").value("DM_ONLY"))
                 // 空图片清单不是"零张图"的报文，而是"这一项没有"——non_null 让键整个消失。
                 .andExpect(jsonPath("$.mediaIds").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("匿名卖家的对外身份：别名 + 脱敏展示名 + 该账号真实的认证状态（不给没认证的人背书 VERIFIED）")
+    void anonymousSellerKeepsRealVerificationInsteadOfFabricatingIt() throws Exception {
+        PublicId pseudonym = PublicId.random();
+        // 一个从未提交过认证的账号发匿名商品：买家读到的认证状态必须是 UNVERIFIED
+        com.feige.v2.content.port.AuthorQueryPort unverifiedAuthor = unverifiedAuthorStub(pseudonym);
+        MockMvc asStranger = V2TradeEndpointHarness.mvc(
+                new V2ListingController(listings, unverifiedAuthor, wants, mediaAccess));
+        when(listings.detail(any(), any())).thenReturn(listing(SecondhandListing.State.ON_SALE, List.of(), true));
+        when(wants.countFor(any(), any())).thenReturn(0L);
+
+        asStranger.perform(get("/api/v2/secondhand/listings/" + V2TradeEndpointHarness.LISTING.value())
+                        .header("Authorization", "Bearer stranger-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.anonymous").value(true))
+                .andExpect(jsonPath("$.seller.authorId").value(pseudonym.value()))
+                .andExpect(jsonPath("$.seller.authorId")
+                        .value(org.hamcrest.Matchers.not(V2TradeEndpointHarness.SELLER.value())))
+                .andExpect(jsonPath("$.seller.handle")
+                        .value(com.feige.v2.content.application.ContentAccessPolicy.MASKED_AUTHOR_HANDLE))
+                .andExpect(jsonPath("$.seller.verification").value("UNVERIFIED"));
+
+        // 卖家本人读同一条匿名商品仍拿到真实昵称——匿名只对外人改展示口径，不改归属事实
+        MockMvc asSeller = V2TradeEndpointHarness.mvc(
+                new V2ListingController(listings, unverifiedAuthor, wants, mediaAccess));
+        asSeller.perform(get("/api/v2/secondhand/listings/" + V2TradeEndpointHarness.LISTING.value())
+                        .header("Authorization", "Bearer seller-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.seller.authorId").value(V2TradeEndpointHarness.SELLER.value()))
+                .andExpect(jsonPath("$.seller.handle").value("真实昵称"));
+    }
+
+    /** 身份侧桩：账号存在但未认证，别名按 (作者, 学校) 稳定给出。 */
+    private static com.feige.v2.content.port.AuthorQueryPort unverifiedAuthorStub(PublicId pseudonym) {
+        return new com.feige.v2.content.port.AuthorQueryPort() {
+            @Override public java.util.Optional<com.feige.v2.contracts.identity.AuthorSnapshot> findAuthor(
+                    com.feige.v2.kernel.id.PublicId authorId) {
+                return java.util.Optional.of(new com.feige.v2.contracts.identity.AuthorSnapshot(authorId,
+                        "真实昵称", V2TradeEndpointHarness.TENANT,
+                        com.feige.v2.contracts.access.VerificationStatus.UNVERIFIED, false));
+            }
+
+            @Override public com.feige.v2.kernel.id.PublicId pseudonymFor(
+                    com.feige.v2.kernel.id.PublicId authorId, long schoolId) {
+                return pseudonym;
+            }
+
+            @Override public boolean connected(com.feige.v2.kernel.id.PublicId left,
+                    com.feige.v2.kernel.id.PublicId right) {
+                return false;
+            }
+        };
+    }
+
+    @Test
+    @DisplayName("媒体核验不过（他人/他校/被隔离的图）⇒ 400，且不进商品写路径")
+    void unattachableMediaIsRejectedBeforePublish() throws Exception {
+        when(mediaAccess.requireAttachableImages(org.mockito.ArgumentMatchers.anyLong(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                .thenThrow(ErrorCode.VALIDATION_FAILED.of("媒体不属于当前用户"));
+
+        mvc.perform(post("/api/v2/secondhand/listings")
+                        .header("Authorization", "Bearer seller-token")
+                        .header("Idempotency-Key", IDEMPOTENT)
+                        .contentType("application/json")
+                        .content("""
+                                {"title":"最简可发布的商品","description":"正文","conditionLevel":"GOOD",
+                                 "priceAmountMinor":100,"currency":"CNY","mediaIds":["%s"]}
+                                """.formatted(V2TradeEndpointHarness.MEDIA.value())))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+
+        verify(listings, never()).publish(any(), any(), any());
     }
 
     @Test
@@ -415,6 +494,45 @@ class V2ListingControllerTest {
         assertThat(captor.getValue().category()).isNull();
         assertThat(captor.getValue().mediaIds()).isNull();
         assertThat(captor.getValue().currency()).isNull();
+        assertThat(captor.getValue().tradeLocation()).isNull();
+    }
+
+    @Test
+    @DisplayName("交易地点（V76）：发布/编辑随命令进用例并在视图回显；未声明缺席")
+    void tradeLocationRoundTripsThroughPublishAndPatch() throws Exception {
+        when(listings.publish(any(), any(), any())).thenReturn(listing(SecondhandListing.State.ON_SALE, List.of()));
+
+        mvc.perform(post("/api/v2/secondhand/listings")
+                        .header("Authorization", "Bearer seller-token")
+                        .header("Idempotency-Key", IDEMPOTENT)
+                        .contentType("application/json")
+                        .content("""
+                                {"title":"九成新高数教材","description":"无笔记",
+                                 "conditionLevel":"LIKE_NEW","priceAmountMinor":1500,"currency":"CNY",
+                                 "tradeLocation":"东区教学楼一层大厅"}
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.tradeLocation").value("东区教学楼一层大厅"));
+
+        ArgumentCaptor<SecondhandListingApplicationService.PublishListing> captor =
+                ArgumentCaptor.forClass(SecondhandListingApplicationService.PublishListing.class);
+        verify(listings).publish(any(), captor.capture(), any());
+        assertThat(captor.getValue().tradeLocation()).isEqualTo("东区教学楼一层大厅");
+
+        // 编辑：null = 不改；显式新值随命令进用例
+        when(listings.update(any(), any(), any())).thenReturn(listing(SecondhandListing.State.ON_SALE, List.of()));
+        mvc.perform(patch("/api/v2/secondhand/listings/" + V2TradeEndpointHarness.LISTING.value())
+                        .header("Authorization", "Bearer seller-token")
+                        .header("Idempotency-Key", IDEMPOTENT)
+                        .contentType("application/json")
+                        .content("""
+                                {"tradeLocation":"图书馆门口自提柜"}"""))
+                .andExpect(status().isOk());
+
+        ArgumentCaptor<SecondhandListingApplicationService.UpdateListing> updateCaptor =
+                ArgumentCaptor.forClass(SecondhandListingApplicationService.UpdateListing.class);
+        verify(listings).update(any(), updateCaptor.capture(), any());
+        assertThat(updateCaptor.getValue().tradeLocation()).isEqualTo("图书馆门口自提柜");
     }
 
     @Test
@@ -474,11 +592,16 @@ class V2ListingControllerTest {
     }
 
     private static SecondhandListing listing(SecondhandListing.State state, List<PublicId> mediaIds) {
+        return listing(state, mediaIds, false);
+    }
+
+    private static SecondhandListing listing(SecondhandListing.State state, List<PublicId> mediaIds,
+                                             boolean anonymous) {
         Instant at = V2TradeEndpointHarness.T0;
         return new SecondhandListing(V2TradeEndpointHarness.LISTING, V2TradeEndpointHarness.TENANT,
                 V2TradeEndpointHarness.SELLER, "九成新高数教材", "无笔记", SecondhandListing.ConditionLevel.LIKE_NEW,
-                Money.ofCnyMinor(1500L), "教材", mediaIds, SecondhandListing.ContactPolicy.DM_ONLY, false, state, 0L,
-                at, at, 1L);
+                Money.ofCnyMinor(1500L), "教材", mediaIds, SecondhandListing.ContactPolicy.DM_ONLY, anonymous, state,
+                0L, at, at, 1L, "东区教学楼一层大厅");
     }
 
     private static com.feige.v2.content.port.AuthorQueryPort authors() {

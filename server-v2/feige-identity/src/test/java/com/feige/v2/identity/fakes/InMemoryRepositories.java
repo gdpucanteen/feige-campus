@@ -359,6 +359,18 @@ public final class InMemoryRepositories {
         }
 
         @Override
+        public List<School> findAll() {
+            return rows.values().stream()
+                    .sorted(java.util.Comparator.comparingLong(School::schoolId))
+                    .toList();
+        }
+
+        @Override
+        public long nextSchoolId() {
+            return rows.keySet().stream().max(Long::compare).orElse(0L) + 1;
+        }
+
+        @Override
         public School insert(School school) {
             if (rows.putIfAbsent(school.schoolId(), school) != null) {
                 throw ErrorCode.CONFLICT.of("学校已存在");
@@ -443,6 +455,13 @@ public final class InMemoryRepositories {
                     .sorted(Comparator.comparing(TenantMembership::membershipId, PublicId::compare))
                     .limit(limit)
                     .toList();
+        }
+
+        @Override
+        public long countActiveBySchool(long schoolId) {
+            return rows.values().stream().filter(m -> m.schoolId() == schoolId)
+                    .filter(m -> m.status().grantsAccess())
+                    .count();
         }
 
         @Override

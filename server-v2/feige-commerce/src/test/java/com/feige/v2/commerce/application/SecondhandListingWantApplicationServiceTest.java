@@ -162,14 +162,14 @@ class SecondhandListingWantApplicationServiceTest {
 
     private PublishListing publishCommand() {
         return new PublishListing(TENANT, "九成新考研英语真题", "无笔记", ConditionLevel.LIKE_NEW, PRICE, null,
-                List.of(), ContactPolicy.DM_ONLY, false);
+                List.of(), ContactPolicy.DM_ONLY, false, null);
     }
 
     private SecondhandListing listing(long tenantId, State state, long version) {
         Instant created = T0.plusSeconds(version);
         return new SecondhandListing(PublicId.random(), tenantId, seller, "已存在的商品标题", "描述正文",
                 ConditionLevel.GOOD, PRICE, null, List.of(), ContactPolicy.DM_ONLY, false, state, 0L, created,
-                created, version);
+                created, version, null);
     }
 
     /** 同一商品 ID 的终态副本（内存 fake 覆盖行），模拟订单生命周期把商品推到 SOLD。 */
@@ -177,7 +177,7 @@ class SecondhandListingWantApplicationServiceTest {
         return new SecondhandListing(origin.listingId(), origin.tenantId(), origin.sellerId(), origin.title(),
                 origin.description(), origin.conditionLevel(), origin.price(), origin.category(),
                 origin.mediaIds(), origin.contactPolicy(), origin.anonymous(), State.SOLD, origin.viewCount(),
-                origin.createdAt(), origin.updatedAt(), origin.version() + 1);
+                origin.createdAt(), origin.updatedAt(), origin.version() + 1, origin.tradeLocation());
     }
 
     private ActiveTenant tenantOf(PublicId actor) {

@@ -59,9 +59,9 @@ class JooqSecondhandListingRepositoryTest {
                 .contains("`contact_policy`").contains("`description_ciphertext`");
         Object[] bindings = db.lastBindings();
         // 绑定顺序 = insert 的 .set() 顺序：id, tenant, seller, title, description, condition, category,
-        // media, contact, price, currency, state, created, updated, version。位置本身不是要测的语义，
-        // 要测的是"哪一列拿到哪个值"——错位一次就会把标题写进密文列、把价格写进币种。
-        assertThat(bindings).hasSize(16);
+        // trade_location, media, contact, anonymous, price, currency, state, created, updated, version。
+        // 位置本身不是要测的语义，要测的是"哪一列拿到哪个值"——错位一次就会把标题写进密文列、把价格写进币种。
+        assertThat(bindings).hasSize(17);
         assertThat((byte[]) bindings[0]).isEqualTo(UuidBytes.toBytes(listingId.uuid()));
         assertThat(bindings[1]).isEqualTo(1001L);
         assertThat((byte[]) bindings[2]).isEqualTo(UuidBytes.toBytes(SELLER.uuid()));
@@ -74,15 +74,16 @@ class JooqSecondhandListingRepositoryTest {
                 () -> cipher.decrypt(ciphertext, JooqSecondhandListingRepository.aad(PublicId.random())));
         assertThat(bindings[5]).isEqualTo("LIKE_NEW");
         assertThat(bindings[6]).isEqualTo("教材");
-        assertThat(bindings[7]).isEqualTo(media.value() + "," + media.value());
-        assertThat(bindings[8]).isEqualTo("DM_OR_VERIFY");
-        assertThat(bindings[9]).as("V41 起匿名标记随发布落库（默认 false）").isEqualTo(false);
-        assertThat(bindings[10]).isEqualTo(1_990L);
-        assertThat(bindings[11]).isEqualTo("CNY");
-        assertThat(bindings[12]).isEqualTo("ON_SALE");
-        assertThat(bindings[13]).isEqualTo(UTC_T0);
+        assertThat(bindings[7]).as("交易地点随 V73 落库；夹具未填即 NULL").isNull();
+        assertThat(bindings[8]).isEqualTo(media.value() + "," + media.value());
+        assertThat(bindings[9]).isEqualTo("DM_OR_VERIFY");
+        assertThat(bindings[10]).as("V41 起匿名标记随发布落库（默认 false）").isEqualTo(false);
+        assertThat(bindings[11]).isEqualTo(1_990L);
+        assertThat(bindings[12]).isEqualTo("CNY");
+        assertThat(bindings[13]).isEqualTo("ON_SALE");
         assertThat(bindings[14]).isEqualTo(UTC_T0);
-        assertThat(bindings[15]).as("首建版本必须是 1").isEqualTo(1L);
+        assertThat(bindings[15]).isEqualTo(UTC_T0);
+        assertThat(bindings[16]).as("首建版本必须是 1").isEqualTo(1L);
     }
 
     @Test
@@ -102,7 +103,9 @@ class JooqSecondhandListingRepositoryTest {
         assertThat(bindings[bindings.length - 3]).isEqualTo(UuidBytes.toBytes(listingId.uuid()));
         assertThat(bindings[bindings.length - 2]).isEqualTo("ON_SALE");
         assertThat(bindings[bindings.length - 1]).isEqualTo(3L);
-        assertThat(bindings[8]).isEqualTo(4L);
+        // SET 序：title, description, condition, category, trade_location, media, contact, state,
+        // updated_at, version（V73 起 trade_location 插在 category 后，版本后移一位）
+        assertThat(bindings[9]).isEqualTo(4L);
     }
 
     @Test
@@ -171,6 +174,24 @@ class JooqSecondhandListingRepositoryTest {
     }
 
     @Test
+    @DisplayName("用户橱窗按契约「时间倒序」：ID < 游标 + ORDER BY ID DESC；校内浏览仍是升序")
+    void showcasePagesNewestFirstWhileBrowseStaysOldestFirst() {
+        PublicId cursor = PublicId.random();
+        repository.findPageBySellerForShowcase(1001L, PublicId.random(), cursor.value(), 20);
+
+        String showcase = db.lastSql().toLowerCase(Locale.ROOT);
+        assertThat(showcase).contains("order by `secondhand_listing`.`id` desc").contains("`id` < ?");
+        // 橱窗口径三件套：匿名不进橱窗、只在售、软删不进（与契约 listUserListings 同口径）
+        assertThat(showcase).contains("anonymous").contains("`state` = ?").contains("`deleted_at` is null");
+
+        // 正对照：升序仍是 browse/mine 的口径，改动不能把三条路一起翻成倒序
+        repository.findPageByTenantForBrowse(1001L, new SecondhandListingRepository.ListingFilter(
+                null, null, null, null, null), cursor.value(), 20);
+        assertThat(db.lastSql().toLowerCase(Locale.ROOT)).contains("`id` > ?")
+                .doesNotContain("order by `secondhand_listing`.`id` desc");
+    }
+
+    @Test
     @DisplayName("正文为 NULL 的历史行不炸列表：读成空描述，其余列照旧")
     void missingDescriptionReadsBackAsEmpty() {
         // 这一条不预置行：真库行为由集成测试覆盖，这里只锁定"密文缺失不是错误"的实现取向。
@@ -189,6 +210,6 @@ class JooqSecondhandListingRepositoryTest {
                                              List<PublicId> mediaIds) {
         return new SecondhandListing(listingId, 1001L, SELLER, "二手商品标题", "无笔记",
                 ConditionLevel.LIKE_NEW, Money.ofCnyMinor(1_990L), "教材", mediaIds, ContactPolicy.DM_OR_VERIFY,
-                false, state, 0L, T0, T0, version);
+                false, state, 0L, T0, T0, version, null);
     }
 }

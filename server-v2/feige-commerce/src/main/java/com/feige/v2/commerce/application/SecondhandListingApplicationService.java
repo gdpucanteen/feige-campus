@@ -113,7 +113,7 @@ public class SecondhandListingApplicationService {
     public record PublishListing(long tenantId, String title, String description,
                                  SecondhandListing.ConditionLevel conditionLevel, Money price, String category,
                                  List<PublicId> mediaIds, SecondhandListing.ContactPolicy contactPolicy,
-                                 boolean anonymous) {
+                                 boolean anonymous, String tradeLocation) {
 
         public PublishListing {
             mediaIds = List.copyOf(mediaIds == null ? List.of() : mediaIds);
@@ -132,7 +132,8 @@ public class SecondhandListingApplicationService {
     public record UpdateListing(long tenantId, PublicId listingId, String title, String description,
                                 SecondhandListing.ConditionLevel conditionLevel, Long priceAmountMinor,
                                 String currency, String category, java.util.List<PublicId> mediaIds,
-                                SecondhandListing.ContactPolicy contactPolicy, Boolean anonymous) {
+                                SecondhandListing.ContactPolicy contactPolicy, Boolean anonymous,
+                                String tradeLocation) {
     }
 
     /** 游标翻页参数：契约的 {@code limit} 允许 1~100，越界即 400 而不是静默钳制。 */
@@ -195,7 +196,7 @@ public class SecondhandListingApplicationService {
         SecondhandListing published = SecondhandListing.publish(new SecondhandListing.NewListing(listingId,
                 command.tenantId(), actor.actorId(), command.title(), command.description(),
                 command.conditionLevel(), command.price(), command.category(), command.mediaIds(),
-                command.contactPolicy(), command.anonymous(), reviewRequired, now));
+                command.contactPolicy(), command.anonymous(), reviewRequired, now, command.tradeLocation()));
         if (!listings.insert(published)) {
             // 主键撞车只可能是同一次发布被另一个实例抢先落库（ID 由幂等记录预生成），直接返回既有事实。
             SecondhandListing concurrent = load(published.listingId(), command.tenantId());
@@ -280,7 +281,7 @@ public class SecondhandListingApplicationService {
         SecondhandListing.State nextState = policy.settings(command.tenantId()).moderation().reviewEnabled()
                 ? SecondhandListing.State.REVIEWING
                 : SecondhandListing.State.ON_SALE;
-        SecondhandListing edited = current.edit(specOf(current, command, nextState), current.state(),
+        SecondhandListing edited = current.edit(specOf(current, command, nextState), SecondhandListing.State.ON_SALE,
                 current.version(), time.now());
         if (!listings.updateFields(edited, current.state(), current.version())) {
             SecondhandListing concurrent = load(edited.listingId(), command.tenantId());
@@ -298,7 +299,7 @@ public class SecondhandListingApplicationService {
                         command.currency() == null ? current.price().currency() : command.currency());
         SecondhandListing.EditSpec spec = new SecondhandListing.EditSpec(command.title(), command.description(),
                 command.conditionLevel(), price, command.category(), command.mediaIds(), command.contactPolicy(),
-                command.anonymous(), nextState);
+                command.anonymous(), nextState, command.tradeLocation());
         Invariant.check(!spec.changesNothing(), ErrorCode.VALIDATION_FAILED,
                 "编辑商品至少携带一个待修改字段");
         return spec;

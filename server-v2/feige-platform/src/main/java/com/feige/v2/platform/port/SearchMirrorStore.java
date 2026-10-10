@@ -80,7 +80,13 @@ public interface SearchMirrorStore {
 
     /** 带策略条件的镜像查询：条件与 ES 查询完全同构。 */
     /** Content search uses the same mirror but has a separate gate from platform/AI school scoping. */
-    record ContentGate(boolean excludeGated, Long requiredVerificationSchoolId, long policyVersion) {
+    record ContentGate(boolean excludeGated, Long requiredVerificationSchoolId, long policyVersion,
+                       boolean viewerVerified) {
+
+        /** 兼容既有调用：未携带读者认证态按"未认证"保守处理（帖级 VERIFIED_ONLY 不可召回）。 */
+        public ContentGate(boolean excludeGated, Long requiredVerificationSchoolId, long policyVersion) {
+            this(excludeGated, requiredVerificationSchoolId, policyVersion, false);
+        }
     }
 
     record PolicyFilteredQuery(PolicyFilter filter, String keyword, PublicId boardId, String cursor,

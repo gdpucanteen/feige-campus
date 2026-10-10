@@ -108,6 +108,8 @@ class V2SecondhandOrderControllerTest {
         assertThat(command.getValue().price()).isEqualTo(V2CommerceEndpointHarness.PRICE);
         assertThat(command.getValue().quantity()).isEqualTo(1);
         assertThat(command.getValue().tenantId()).isEqualTo(V2CommerceEndpointHarness.TENANT_A);
+        assertThat(command.getValue().pickupAddress()).as("自取地点随命令进用例（V70 起落库）")
+                .isEqualTo("宿舍区 5 栋快递驿站");
         assertThat(actor.getValue().actorId()).isEqualTo(V2CommerceEndpointHarness.STUDENT);
         assertThat(key.getValue().value()).isEqualTo(V2CommerceEndpointHarness.IDEMPOTENCY_KEY);
     }
@@ -359,16 +361,40 @@ class V2SecondhandOrderControllerTest {
     }
 
     @Test
-    @DisplayName("POST /{id}/ship：无运单交付（IN_PERSON/CAMPUS_PICKUP）⇒ 503，不逼客户端填假单号")
-    void shipWithoutTrackingNumberIsRefused() throws Exception {
+    @DisplayName("POST /{id}/ship：无运单交付（IN_PERSON）⇒ 200，运单号缺省即以 NULL 进凭证（不逼客户端填假单号）")
+    void shipInPersonWithoutTrackingNumber() throws Exception {
+        when(trades.ship(any(), any())).thenReturn(V2CommerceEndpointHarness.paidOrder());
+
         mvc.perform(post("/api/v2/secondhand/orders/{id}/ship", V2CommerceEndpointHarness.ORDER.value())
                         .header("Authorization", "Bearer student-token")
                         .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
                         .contentType("application/json")
                         .content("{\"deliveryMode\":\"IN_PERSON\"}"))
-                .andExpect(status().isServiceUnavailable())
-                .andExpect(jsonPath("$.code").value("CAPABILITY_NOT_CONFIGURED"));
-        verifyNoInteractions(trades);
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(V2CommerceEndpointHarness.ORDER.value()));
+
+        ArgumentCaptor<ShipOrder> command = ArgumentCaptor.forClass(ShipOrder.class);
+        verify(trades).ship(command.capture(), any());
+        assertThat(command.getValue().carrierCode()).isEqualTo("IN_PERSON");
+        assertThat(command.getValue().trackingNo()).as("无运单交付不得编造单号").isNull();
+    }
+
+    @Test
+    @DisplayName("POST /{id}/ship：CAMPUS_PICKUP 可带自取交接码进运单号位（选填事实原样透传）")
+    void shipCampusPickupWithOptionalHandoffCode() throws Exception {
+        when(trades.ship(any(), any())).thenReturn(V2CommerceEndpointHarness.paidOrder());
+
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/ship", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content("{\"deliveryMode\":\"CAMPUS_PICKUP\",\"trackingNo\":\"A栋-103\"}"))
+                .andExpect(status().isOk());
+
+        ArgumentCaptor<ShipOrder> command = ArgumentCaptor.forClass(ShipOrder.class);
+        verify(trades).ship(command.capture(), any());
+        assertThat(command.getValue().carrierCode()).isEqualTo("CAMPUS_PICKUP");
+        assertThat(command.getValue().trackingNo()).isEqualTo("A栋-103");
     }
 
     @Test
@@ -750,7 +776,8 @@ class V2SecondhandOrderControllerTest {
 
     private static String createJson() {
         return "{\"listingId\":\"" + V2CommerceEndpointHarness.LISTING.value()
-                + "\",\"amountMinor\":12800,\"currency\":\"CNY\",\"remark\":\"明天能发吗\"}";
+                + "\",\"amountMinor\":12800,\"currency\":\"CNY\",\"remark\":\"明天能发吗\","
+                + "\"pickupAddress\":\"宿舍区 5 栋快递驿站\"}";
     }
 
     private static com.feige.v2.content.port.AuthorQueryPort authors() {

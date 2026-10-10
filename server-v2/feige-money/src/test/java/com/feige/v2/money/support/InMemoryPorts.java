@@ -583,6 +583,25 @@ public final class InMemoryPorts {
         }
 
         @Override
+        public synchronized CursorPage<SettlementRecord> findWithdrawalsByTenant(long tenantId, String cursor,
+                                                                                 int pageSize,
+                                                                                 Set<SettlementRecord.State> states) {
+            PublicId after = cursor == null || cursor.isBlank() ? null : PublicId.parse(cursor);
+            List<SettlementRecord> newestFirst = byId.values().stream()
+                    .filter(record -> record.tenantId() == tenantId)
+                    .filter(record -> record.kind() == SettlementCommand.SettlementKind.WITHDRAWAL)
+                    .filter(record -> states.isEmpty() || states.contains(record.state()))
+                    .sorted(Comparator.comparing(SettlementRecord::settlementId,
+                            PublicId::compare).reversed())
+                    .filter(record -> after == null || PublicId.compare(record.settlementId(), after) < 0)
+                    .toList();
+            boolean hasMore = newestFirst.size() > pageSize;
+            List<SettlementRecord> items = List.copyOf(newestFirst.subList(0, Math.min(pageSize, newestFirst.size())));
+            return new CursorPage<>(items, hasMore ? items.get(items.size() - 1).settlementId().value() : null,
+                    hasMore);
+        }
+
+        @Override
         public synchronized Optional<SettlementRecord> findById(PublicId settlementId) {
             return Optional.ofNullable(byId.get(settlementId));
         }

@@ -45,11 +45,38 @@
             <template #default="{ row }">{{ maskedOrDash(asRow(row).title) }}</template>
           </el-table-column>
           <el-table-column :label="t('admin.v2.contentReview.colAuthor')" min-width="150">
-            <!-- 作者快照来自身份侧：handle 拿不到时显示账号 ID 前缀，不猜昵称 -->
-            <template #default="{ row }">{{ authorText(asRow(row)) }}</template>
+            <!-- 作者快照来自身份侧：handle 拿不到时显示账号 ID 前缀，不猜昵称。
+                 authorId 在手时渲染成跳用户档案的链接（V69 用户档案页入口），缺了就退回纯文本。 -->
+            <template #default="{ row }">
+              <el-link v-if="asRow(row).author" type="primary" :underline="false"
+                       @click="goAuthor(asRow(row))">{{ authorText(asRow(row)) }}</el-link>
+              <span v-else>{{ authorText(asRow(row)) }}</span>
+            </template>
           </el-table-column>
           <el-table-column :label="t('admin.v2.contentReview.colVerification')" width="90">
             <template #default="{ row }">{{ verificationStatusText(asRow(row).author?.verification) }}</template>
+          </el-table-column>
+          <el-table-column label="机审" width="110">
+            <!-- V69 机审结论：PASS 已自动发布、RISKY 转人工（本页队列主力）、ERROR 显式降级。
+                 machineReason 是机审标签/降级原因，挂 tooltip——列宽放不下也不许把它藏没了。 -->
+            <template #default="{ row }">
+              <el-tooltip :disabled="!asRow(row).machineReason" :content="asRow(row).machineReason ?? ''" placement="top">
+                <el-tag v-if="asRow(row).machineDecision" :type="machineTag(asRow(row).machineDecision)">
+                  {{ machineText(asRow(row).machineDecision) }}
+                </el-tag>
+                <span v-else class="v2-content-review__noop">—</span>
+              </el-tooltip>
+            </template>
+          </el-table-column>
+          <el-table-column label="审核时限" width="130">
+            <!-- V69 人工审核 SLA（进入 UNDER_REVIEW 起 4 小时）：只对待审行有意义，
+                 出审该行就回 '—'。倒计时按 now 重算，now 由 60s 定时器推进（不承诺逐秒走针）。 -->
+            <template #default="{ row }">
+              <el-tag v-if="slaCell(asRow(row))" :type="slaCell(asRow(row))?.type ?? 'info'">
+                {{ slaCell(asRow(row))?.text ?? '—' }}
+              </el-tag>
+              <span v-else class="v2-content-review__noop">—</span>
+            </template>
           </el-table-column>
           <el-table-column :label="t('admin.v2.common.colTenant')" min-width="120">
             <template #default="{ row }">{{ asRow(row).tenantName ?? asRow(row).tenantId }}</template>
@@ -57,8 +84,21 @@
           <el-table-column :label="t('admin.v2.contentReview.colReported')" width="80">
             <template #default="{ row }">{{ asRow(row).reportedCount ?? t('admin.v2.common.notIssued') }}</template>
           </el-table-column>
+          <el-table-column label="可见性" width="110">
+            <!-- V69 帖级可见性：审核处置前必须知道这条内容的可见范围（VERIFIED_ONLY=仅认证可见）。 -->
+            <template #default="{ row }">
+              <el-tag v-if="asRow(row).visibility" :type="visibilityTag(asRow(row).visibility)">
+                {{ visibilityText(asRow(row).visibility) }}
+              </el-tag>
+              <span v-else class="v2-content-review__noop">—</span>
+            </template>
+          </el-table-column>
           <el-table-column :label="t('admin.v2.contentReview.colSubmittedAt')" min-width="140">
             <template #default="{ row }">{{ formatRfc3339(asRow(row).submittedAt) || t('admin.v2.common.notRecorded') }}</template>
+          </el-table-column>
+          <el-table-column label="创建时间" min-width="140">
+            <!-- V69 下发的行创建时刻：submittedAt 是"最近一次送审"，通过后仍会变；createdAt 才是行的年龄。 -->
+            <template #default="{ row }">{{ formatRfc3339(asRow(row).createdAt) || '—' }}</template>
           </el-table-column>
           <el-table-column :label="t('admin.v2.common.colActions')" width="320" fixed="right">
             <template #default="{ row }">
@@ -93,6 +133,10 @@
           <el-input v-model="reason" type="textarea" :rows="3" maxlength="500" :placeholder="t('admin.v2.contentReview.reasonPlaceholder')" />
         </el-form-item>
       </el-form>
+      <!-- 驳回是唯一会把理由送达作者的处置：提交前把这句话明说，别让管理员以为 reason 只进审计 -->
+      <p v-if="activeAction === 'REJECT'" class="v2-content-review__dialog-note">
+        驳回原因将通知作者（默认 notifyAuthor=true）
+      </p>
       <p class="v2-content-review__dialog-note">
         notifyAuthor {{ NOTIFY_NOTICE || t('admin.v2.contentReview.notifyConsumed') }}；{{ t('admin.v2.contentReview.dialogNote') }}
       </p>
@@ -112,6 +156,13 @@
       <p v-else-if="bodyError" class="v2-content-review__phase--error">{{ bodyError }}</p>
       <template v-else>
         <h4 class="v2-content-review__body-title">{{ bodyRow?.title || t('admin.v2.contentReview.noTitle') }}</h4>
+        <!-- 详情作者也保持可跳：正文复核到处置之间的"去看这个人还发过什么"不该断链 -->
+        <p class="v2-content-review__dialog-fact">
+          作者：
+          <el-link v-if="bodyRow?.author?.authorId" type="primary" :underline="false"
+                   @click="goBodyAuthor(bodyRow)">{{ bodyRow.author.handle || bodyRow.author.authorId }}</el-link>
+          <span v-else>—（快照脱敏或未下发）</span>
+        </p>
         <p class="v2-content-review__body-text">{{ bodyRow?.body }}</p>
         <!-- 媒体可见（论坛 B1.5）：带图违规内容必须能人工复核图片；地址按请求短时效签发 -->
         <div v-if="bodyRow?.media?.length" class="v2-content-review__media">
@@ -142,8 +193,9 @@
  *  - 回执的 auditLogId 服务端现在会回填（W1 §27.3.3；真进程复现：APPROVE/TOP 都带审计行 ID），
  *    字段仍按可缺失处理 ⇒ 缺失时文案如实标注"未回填"。
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { getAdminContent, listAdminContents, moderateContent } from '../../api/admin'
 import type { AdminContentDetail } from '../../api/admin'
@@ -157,6 +209,7 @@ import {
   maskedOrDash,
   verificationStatusText,
 } from '../shared/format'
+import type { TagType } from '../shared/format'
 import { describeActionFailure } from '../shared/errors'
 import { useCursorList } from '../shared/useCursorList'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
@@ -262,6 +315,102 @@ function authorText(row: ContentRow): string {
   return author.handle ? `${author.handle}（${author.authorId.slice(0, 8)}…）` : `${author.authorId.slice(0, 8)}…（昵称未下发）`
 }
 
+// ---------- 作者联动（V69）：审核台 ↔ 用户档案 双向可达 ----------
+
+const router = useRouter()
+
+/** 行作者跳用户档案：author 快照在场才给链接；跳转失败不打断审核台本身。 */
+function goAuthor(row: ContentRow): void {
+  const authorId = row.author?.authorId
+  if (!authorId) return
+  void router.push({ path: '/v2/users', query: { userId: authorId } })
+}
+
+/** 正文抽屉里的作者跳转：详情视图的 author 是脱敏投影，authorId 可能缺席（masked=true）。 */
+function goBodyAuthor(detail: AdminContentDetail): void {
+  const authorId = detail.author?.authorId
+  if (!authorId) return
+  void router.push({ path: '/v2/users', query: { userId: authorId } })
+}
+
+// ---------- 机审结论（V69）：PASS 已自动发布 / RISKY 转人工 / ERROR 显式降级 ----------
+
+const MACHINE_TEXT: Record<string, string> = {
+  PASS: '机审通过',
+  RISKY: '机审转人工',
+  ERROR: '机审降级',
+}
+
+function machineText(value: ContentRow['machineDecision']): string {
+  return value ? MACHINE_TEXT[value] ?? value : '—'
+}
+
+function machineTag(value: ContentRow['machineDecision']): TagType {
+  if (value === 'PASS') return 'success'
+  if (value === 'RISKY') return 'warning'
+  if (value === 'ERROR') return 'info'
+  return 'info'
+}
+
+// ---------- 审核时限（V69 SLA）：进入 UNDER_REVIEW 起 4 小时，出审即清空 ----------
+
+/**
+ * "现在"只能取浏览器时钟（列表响应没有 serverTime 字段），60s 推进一步给倒计时续算。
+ * 文案口径：已超时红色、剩不足 1 小时橙色、其余常规色；非待审行不参与（渲染 '—'）。
+ */
+const now = ref(Date.now())
+let slaTimer: ReturnType<typeof setInterval> | undefined
+
+onMounted(() => {
+  slaTimer = setInterval(() => {
+    now.value = Date.now()
+  }, 60_000)
+})
+
+onBeforeUnmount(() => {
+  if (slaTimer !== undefined) clearInterval(slaTimer)
+})
+
+/** 超时小时数保留一位小数（超时 90 分钟显示 1.5 小时而不是"已超时 1 小时"这种骗话）。 */
+function overdueHours(millis: number): string {
+  return String(Math.max(0.1, Math.round((millis / 3_600_000) * 10) / 10))
+}
+
+function slaCell(row: ContentRow): { text: string; type: TagType } | null {
+  if (row.state !== 'UNDER_REVIEW' || !row.reviewDueAt) return null
+  const millis = Date.parse(row.reviewDueAt) - now.value
+  if (!Number.isFinite(millis)) return null
+  if (millis <= 0) return { text: `已超时 ${overdueHours(-millis)} 小时`, type: 'danger' }
+  if (millis < 3_600_000) return { text: `剩 ${Math.max(1, Math.floor(millis / 60_000))} 分钟`, type: 'warning' }
+  return { text: `剩 ${Math.floor(millis / 3_600_000)} 小时`, type: 'primary' }
+}
+
+// ---------- 可见性（V69）：帖级可见范围在处置前必须可见 ----------
+
+const VISIBILITY_TEXT: Record<string, string> = {
+  PUBLIC: '公开',
+  SCHOOL_ONLY: '仅本校',
+  PRIVATE: '私密',
+  FRIENDS_ONLY: '仅关注',
+  VERIFIED_ONLY: '仅认证用户',
+}
+
+const VISIBILITY_TAG: Record<string, TagType> = {
+  PUBLIC: 'success',
+  SCHOOL_ONLY: 'primary',
+  PRIVATE: 'info',
+  FRIENDS_ONLY: 'warning',
+  VERIFIED_ONLY: 'success',
+}
+
+function visibilityText(value: ContentRow['visibility']): string {
+  return value ? VISIBILITY_TEXT[value] ?? value : '—'
+}
+
+function visibilityTag(value: ContentRow['visibility']): TagType {
+  return value ? VISIBILITY_TAG[value] ?? 'info' : 'info'
+}
+
 // ---------- 正文查看（论坛 P1-9 盲审收口）：审核员给结论前先能看到内容 ----------
 const bodyVisible = ref(false)
 const bodyLoading = ref(false)
@@ -358,6 +507,14 @@ defineExpose({
   flagText,
   buttonType,
   authorText,
+  goAuthor,
+  goBodyAuthor,
+  machineText,
+  machineTag,
+  slaCell,
+  visibilityText,
+  visibilityTag,
+  now,
   openAction,
   confirm,
   receiptText,

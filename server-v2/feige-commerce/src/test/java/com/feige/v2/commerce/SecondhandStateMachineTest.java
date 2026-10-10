@@ -287,7 +287,7 @@ class SecondhandStateMachineTest {
                 SettlementState.SETTLED, t0, t0, t0, t0, t0, null, null, 1L,
                 List.of(new ArbitrationCase(caseId, buyerId, sellerId, "收货后才发现质量问题",
                         ArbitrationCase.State.FILED, null, null, t0, t0.plus(Duration.ofDays(7)),
-                        null, null, null, List.of(), 1L)), null);
+                        null, null, null, List.of(), 1L)), null, null, null, null);
         orders.put(settledWithCase);
 
         service.ruleArbitration(new RuleArbitration(TENANT, settledWithCase.orderId(), caseId,
@@ -397,7 +397,7 @@ class SecondhandStateMachineTest {
                 buyerId, "免费送", Money.ZERO_CNY, Money.ZERO_CNY, Money.ZERO_CNY, null, null,
                 TradeOrderState.RESERVED, PaymentState.UNPAID, TradeShippingState.NOT_SHIPPED,
                 TradeEscrowState.HELD, SettlementState.NOT_SETTLED, T0, null, null, null, null, null, null, 1L,
-                List.of(), null), ErrorCode.TRADE_STATE_TRANSITION_DENIED);
+                List.of(), null, null, null, null), ErrorCode.TRADE_STATE_TRANSITION_DENIED);
     }
 
     @Test
@@ -437,7 +437,7 @@ class SecondhandStateMachineTest {
     void placementAndPaymentAreIdempotent() {
         reservations.stock(listingId, 3);
         PlaceSecondhandOrder command = new PlaceSecondhandOrder(TENANT, listingId, sellerId, buyerId, "考研资料",
-                PRICE, 1, "t");
+                PRICE, 1, "t", null);
         IdempotencyKey key = IdempotencyKey.of("place-key-0001");
         SecondhandOrder first = service.placeOrder(command, buyer, key);
         SecondhandOrder replay = service.placeOrder(command, buyer, key);
@@ -886,7 +886,7 @@ class SecondhandStateMachineTest {
     private SecondhandOrder placed(Money amount) {
         reservations.stock(listingId, 1);
         return service.placeOrder(new PlaceSecondhandOrder(TENANT, listingId, sellerId, buyerId, "九成新材料",
-                amount, 1, "t"), buyer, IdempotencyKey.of(String.format("place-%06d", sequence.incrementAndGet())));
+                amount, 1, "t", null), buyer, IdempotencyKey.of(String.format("place-%06d", sequence.incrementAndGet())));
     }
 
     private SecondhandOrder pay(SecondhandOrder order) {
@@ -907,6 +907,36 @@ class SecondhandStateMachineTest {
 
     private ShipOrder shipCmd(SecondhandOrder order) {
         return new ShipOrder(TENANT, order.orderId(), "SF", "SF-" + sequence.incrementAndGet(), null, "t");
+    }
+
+    @Test
+    @DisplayName("无运单交付（V73）：当面交付/校内自取无需运单号即可发货，交付事实随 CAS 冻结；EXPRESS 缺单号 400")
+    void untrackedDeliveryShipsWithoutTrackingNumber() {
+        SecondhandOrder paid = pay(placed(PRICE));
+
+        // EXPRESS 缺运单号：客户端缺陷，400 且订单不迁移
+        assertDenied(() -> service.ship(new ShipOrder(TENANT, paid.orderId(), "EXPRESS", "  ", null, "t"), seller),
+                ErrorCode.VALIDATION_FAILED);
+        assertThat(service.findForActor(seller, paid.orderId()).shippingState())
+                .as("被拒的发货不得推进物流轴")
+                .isEqualTo(TradeShippingState.NOT_SHIPPED);
+
+        // 当面交付：无运单号发货成功，交付事实（方式 + 空单号）留在聚合上
+        SecondhandOrder shipped = service.ship(new ShipOrder(TENANT, paid.orderId(), "IN_PERSON", null, null, "t"),
+                seller);
+        assertThat(shipped.shippingState()).isEqualTo(TradeShippingState.SHIPPED);
+        assertThat(shipped.carrierCode()).isEqualTo("IN_PERSON");
+        assertThat(shipped.trackingNo()).as("无运单交付如实存 NULL").isNull();
+    }
+
+    @Test
+    @DisplayName("快递发货：运单号随发货冻结，视图/事件口径与聚合一致")
+    void expressShipFreezesTrackingNumber() {
+        SecondhandOrder paid = pay(placed(PRICE));
+        SecondhandOrder shipped = service.ship(
+                new ShipOrder(TENANT, paid.orderId(), "EXPRESS", "SF-77", null, "t"), seller);
+        assertThat(shipped.carrierCode()).isEqualTo("EXPRESS");
+        assertThat(shipped.trackingNo()).isEqualTo("SF-77");
     }
 
     private ConfirmReceipt receipt(SecondhandOrder order) {

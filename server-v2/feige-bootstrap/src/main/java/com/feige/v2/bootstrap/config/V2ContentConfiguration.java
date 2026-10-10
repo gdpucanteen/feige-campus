@@ -246,11 +246,49 @@ public class V2ContentConfiguration {
     @Bean
     ContentApplicationService contentApplicationService(ContentConfiguration.ContentServices services,
             com.feige.v2.content.port.TopicQueryPort topicQueryPort,
-            com.feige.v2.content.port.PollVoteRepository pollVoteRepository) {
+            com.feige.v2.content.port.PollVoteRepository pollVoteRepository,
+            org.springframework.beans.factory.ObjectProvider<com.feige.v2.content.port.ContentSecurityScanPort> securityScan) {
         ContentApplicationService contents = services.contents();
         contents.setTopicQueryPort(topicQueryPort);
         contents.setPollVoteRepository(pollVoteRepository);
+        // 机审端口缺席（切片装配/显式排除）= 未接入，按"未配置"降级，不阻断上下文启动。
+        com.feige.v2.content.port.ContentSecurityScanPort scan = securityScan.getIfAvailable();
+        if (scan != null) {
+            contents.setSecurityScanPort(scan);
+        }
         return contents;
+    }
+
+    /**
+     * 微信内容安全机审（V69）：appid/secret 任一缺失时 available()=false，发布链路按
+     * "未配置"显式降级进人工队列；配置齐备后每次发布对文本调 msg_sec_check v2，
+     * pass 自动发布、疑似转人工。HTTP 出口与身份侧微信网关同一模式：内联 JdkHttpTransport；
+     * openid 绑定仓储缺席（切片装配）时直接不出端口——按"未接入"降级，不阻断上下文启动。
+     */
+    @Bean
+    com.feige.v2.content.port.ContentSecurityScanPort contentSecurityScanPort(
+            org.springframework.beans.factory.ObjectProvider<com.feige.v2.identity.port.WechatBindingRepository> wechatBindings,
+            @org.springframework.beans.factory.annotation.Value(
+                    "${feige.v2.identity.wechat.app-id:}") String appId,
+            @org.springframework.beans.factory.annotation.Value(
+                    "${feige.v2.identity.wechat.app-secret:}") String appSecret) {
+        com.feige.v2.identity.port.WechatBindingRepository bindings = wechatBindings.getIfAvailable();
+        if (bindings == null) {
+            return new com.feige.v2.content.port.ContentSecurityScanPort() {
+                @Override
+                public boolean available() {
+                    return false;
+                }
+
+                @Override
+                public com.feige.v2.content.port.ContentSecurityScanPort.ScanResult scanText(long tenantId, com.feige.v2.kernel.id.PublicId authorId, String text) {
+                    return ScanResult.error("wechat-not-configured");
+                }
+            };
+        }
+        return new com.feige.v2.infrastructure.content.WxContentSecurityScanner(
+                new com.feige.v2.infrastructure.http.JdkHttpTransport(java.time.Duration.ofSeconds(5), false),
+                bindings, appId, appSecret);
     }
 
     /** 定时发布到期扫描（过审持有模型）：多副本重复扫描由 applyScheduledPublish 的 CAS 裁决。 */

@@ -1115,6 +1115,16 @@ public final class V2PlatformTestFakes {
         }
 
         @Override
+        public AdminReadGateway.QueuesOverview queueOverview(TenantScoped scope, Instant now) {
+            return new AdminReadGateway.QueuesOverview(0, 0, 0, 0, 0, 0);
+        }
+
+        @Override
+        public List<AdminReadGateway.DailySeriesRow> dailySeries(TenantScoped scope, Instant from, Instant to) {
+            return List.of();
+        }
+
+        @Override
         public List<AdminStatRow> overviewMetrics(TenantScoped scope, Instant from, Instant to) {
             receivedScopes.add(scope);
             return overview.stream().filter(row -> scope.contains(row.tenantId())).toList();

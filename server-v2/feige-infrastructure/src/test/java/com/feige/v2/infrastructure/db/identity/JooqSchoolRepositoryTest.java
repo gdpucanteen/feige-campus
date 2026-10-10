@@ -3,6 +3,7 @@ package com.feige.v2.infrastructure.db.identity;
 import static com.feige.v2.infrastructure.db.identity.V2Rejections.assertRejected;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -34,20 +35,25 @@ class JooqSchoolRepositoryTest {
     private static final Field<byte[]> AGGREGATE_ID = field(name("aggregate_id"), byte[].class);
     private static final Field<LocalDateTime> CREATED_AT = field(name("created_at"), LocalDateTime.class);
     private static final Field<LocalDateTime> UPDATED_AT = field(name("updated_at"), LocalDateTime.class);
+    private static final Field<String> MEMBER_SWITCH_POLICY =
+            field(name("member_switch_policy"), String.class);
     private static final Field<Long> VERSION = field(name("version"), Long.class);
     private static final Field<String> CODE = field(name("code"), String.class);
+    private static final Field<BigDecimal> LATITUDE = field(name("latitude"), BigDecimal.class);
+    private static final Field<BigDecimal> LONGITUDE = field(name("longitude"), BigDecimal.class);
 
     private static final Instant T0 = Instant.parse("2026-09-19T02:00:00Z");
     private static final LocalDateTime UTC_T0 = LocalDateTime.ofInstant(T0, ZoneOffset.UTC);
 
-    /** 正常一行：带 V10 才有的 version 列。 */
-    private static final Field<?>[] ROW = {ID, NAME, STATUS, AGGREGATE_ID, CREATED_AT, UPDATED_AT, VERSION};
+    /** 正常一行：带 V10 才有的 version 列、V69 的切校策略列与 V78 的坐标列。 */
+    private static final Field<?>[] ROW = {ID, NAME, STATUS, AGGREGATE_ID, CREATED_AT, UPDATED_AT, VERSION,
+            MEMBER_SWITCH_POLICY, LATITUDE, LONGITUDE};
 
     private final RecordingDatabase db = new RecordingDatabase(SQLDialect.MYSQL);
     private final JooqSchoolRepository repository = new JooqSchoolRepository(db.dsl());
 
     private static School school(long schoolId, PublicId aggregateId, SchoolStatus status, String suffix) {
-        return new School(schoolId, aggregateId, "肥哥大学", status, suffix, T0, T0, 1L);
+        return new School(schoolId, aggregateId, "肥哥大学", status, suffix, T0, T0, 1L, null, null, null);
     }
 
     @Test
@@ -55,7 +61,7 @@ class JooqSchoolRepositoryTest {
     void findBySchoolIdMapsRow() {
         PublicId aggregateId = PublicId.random();
         db.enqueueRows(ROW, new Object[] {41L, "肥哥大学", "ACTIVE", UuidBytes.toBytes(aggregateId.uuid()),
-                UTC_T0, UTC_T0, 3L});
+                UTC_T0, UTC_T0, 3L, null, null, null});
 
         School loaded = repository.findBySchoolId(41L).orElseThrow();
 
@@ -77,8 +83,10 @@ class JooqSchoolRepositoryTest {
         PublicId first = PublicId.random();
         PublicId second = PublicId.random();
         db.enqueueRows(ROW,
-                new Object[] {51L, "A 校", "ACTIVE", UuidBytes.toBytes(first.uuid()), UTC_T0, UTC_T0, 1L},
-                new Object[] {52L, "B 校", "ARCHIVED", UuidBytes.toBytes(second.uuid()), UTC_T0, UTC_T0, 2L});
+                new Object[] {51L, "A 校", "ACTIVE", UuidBytes.toBytes(first.uuid()), UTC_T0, UTC_T0, 1L, null,
+                        null, null},
+                new Object[] {52L, "B 校", "ARCHIVED", UuidBytes.toBytes(second.uuid()), UTC_T0, UTC_T0, 2L, null,
+                        null, null});
 
         List<School> loaded = repository.findBySchoolIds(List.of(52L, 51L));
 
@@ -94,7 +102,7 @@ class JooqSchoolRepositoryTest {
     void nullVersionColumnFailsLoudly() {
         PublicId aggregateId = PublicId.random();
         db.enqueueRows(ROW, new Object[] {42L, "肥哥大学", "ACTIVE", UuidBytes.toBytes(aggregateId.uuid()), UTC_T0,
-                UTC_T0, null});
+                UTC_T0, null, null, null, null});
 
         assertRejected(ErrorCode.INTERNAL_ERROR, "V10", () -> repository.findBySchoolId(42L));
     }
@@ -109,7 +117,7 @@ class JooqSchoolRepositoryTest {
 
         assertThat(db.lastSql()).containsIgnoringCase("insert into `school`");
         assertThat(db.lastBindings()).containsExactly(43L, "S43", "肥哥大学", "ACTIVE",
-                UuidBytes.toBytes(aggregateId.uuid()), UTC_T0, UTC_T0, 1L);
+                UuidBytes.toBytes(aggregateId.uuid()), UTC_T0, UTC_T0, 1L, "ALLOWED", null, null);
     }
 
     @Test
@@ -130,7 +138,7 @@ class JooqSchoolRepositoryTest {
         assertRejected(ErrorCode.INTERNAL_ERROR, "domain_suffix_ciphertext", insert);
         assertRejected(ErrorCode.INTERNAL_ERROR, "domain_suffix_ciphertext",
                 () -> repository.update(new School(45L, PublicId.random(), "肥哥大学", SchoolStatus.ACTIVE,
-                        "edu.cn", T0, T0, 2L), 1L));
+                        "edu.cn", T0, T0, 2L, null, null, null), 1L));
         assertThat(db.statementCount()).as("拒绝发生在发语句之前").isZero();
     }
 
@@ -140,12 +148,14 @@ class JooqSchoolRepositoryTest {
         PublicId aggregateId = PublicId.random();
         db.enqueueUpdateCount(1);
 
-        repository.update(new School(46L, aggregateId, "更名的学校", SchoolStatus.DISABLED, null, T0, T0, 3L), 2L);
+        repository.update(new School(46L, aggregateId, "更名的学校", SchoolStatus.DISABLED, null, T0, T0, 3L, null,
+                null, null), 2L);
 
         assertThat(db.setPart()).doesNotContain("`code`").doesNotContain("`aggregate_id`")
                 .contains("`status` = ?").contains("`version` = ?");
         assertThat(db.wherePart()).contains("`id` = ?").contains("`version` = ?");
-        assertThat(db.lastBindings()).containsExactly("更名的学校", "DISABLED", UTC_T0, 3L, 46L, 2L);
+        assertThat(db.lastBindings()).containsExactly("更名的学校", "DISABLED", UTC_T0, 3L, "ALLOWED", null, null,
+                46L, 2L);
     }
 
     @Test
@@ -156,7 +166,7 @@ class JooqSchoolRepositoryTest {
 
         assertRejected(ErrorCode.OPTIMISTIC_LOCK_CONFLICT, "学校 47",
                 () -> repository.update(new School(47L, aggregateId, "肥哥大学", SchoolStatus.ACTIVE, null, T0, T0,
-                        2L), 1L));
+                        2L, null, null, null), 1L));
     }
 
     @Test
@@ -184,8 +194,40 @@ class JooqSchoolRepositoryTest {
     void nullRequiredColumnFailsLoudly() {
         PublicId aggregateId = PublicId.random();
         db.enqueueRows(ROW, new Object[] {48L, "肥哥大学", null, UuidBytes.toBytes(aggregateId.uuid()), UTC_T0,
-                UTC_T0, 1L});
+                UTC_T0, 1L, null, null, null});
 
         assertRejected(ErrorCode.INTERNAL_ERROR, "status", () -> repository.findBySchoolId(48L));
+    }
+
+    @Test
+    @DisplayName("V78 坐标列随读写往返：insert/update 写进绑定，读回按 DECIMAL(9,6) 同刻度带出")
+    void coordinatesRoundTrip() {
+        PublicId aggregateId = PublicId.random();
+        db.enqueueUpdateCount(1);
+        School withCoordinates = School.open(49L, aggregateId, "坐标大学", null,
+                School.MemberSwitchPolicy.LOCKED, new BigDecimal("30.5"), new BigDecimal("-114.0879"), T0);
+
+        repository.insert(withCoordinates);
+
+        // 聚合层归一到 DECIMAL(9,6) 同刻度：绑定里是 30.500000 / -114.087900，不是浮点字面量。
+        assertThat(db.lastBindings()).containsExactly(49L, "S49", "坐标大学", "ACTIVE",
+                UuidBytes.toBytes(aggregateId.uuid()), UTC_T0, UTC_T0, 1L, "LOCKED",
+                new BigDecimal("30.500000"), new BigDecimal("-114.087900"));
+
+        db.enqueueRows(ROW, new Object[] {49L, "坐标大学", "ACTIVE", UuidBytes.toBytes(aggregateId.uuid()),
+                UTC_T0, UTC_T0, 1L, "LOCKED", new BigDecimal("30.500000"), new BigDecimal("-114.087900")});
+
+        School loaded = repository.findBySchoolId(49L).orElseThrow();
+
+        assertThat(loaded.latitude()).isEqualByComparingTo("30.5");
+        assertThat(loaded.longitude()).isEqualByComparingTo("-114.0879");
+
+        // 越界坐标在聚合边界就被拒（VALIDATION_FAILED），到不了 SQL。
+        V2Rejections.assertRejected(ErrorCode.VALIDATION_FAILED, "纬度",
+                () -> School.open(50L, PublicId.random(), "越界大学", null,
+                        School.MemberSwitchPolicy.LOCKED, new BigDecimal("90.000001"), null, T0));
+        V2Rejections.assertRejected(ErrorCode.VALIDATION_FAILED, "经度",
+                () -> School.open(50L, PublicId.random(), "越界大学", null,
+                        School.MemberSwitchPolicy.LOCKED, null, new BigDecimal("180.5"), T0));
     }
 }

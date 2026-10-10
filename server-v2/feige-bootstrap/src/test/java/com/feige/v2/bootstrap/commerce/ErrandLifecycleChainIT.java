@@ -178,7 +178,7 @@ class ErrandLifecycleChainIT {
         Instant now = Instant.now();
         ErrandOrder placed = errands.placeOrder(new ErrandApplicationService.PlaceErrandOrder(tenant,
                 PublicId.random(), 1, 800, now.minusSeconds(60), now.plusSeconds(3_600),
-                "一号宿舍楼", "图书馆", FEE, V4_POLICY, "trace-it"), publisherActor,
+                "一号宿舍楼", "图书馆", "CATERING", null, null, FEE, V4_POLICY, "trace-it"), publisherActor,
                 IdempotencyKey.of("it-elp-" + UUID.randomUUID()));
         assertThat(placed.orderState().name()).isEqualTo("UNPAID");
 

@@ -31,6 +31,13 @@ import org.junit.jupiter.api.Test;
  */
 class SecondhandListingCommentApplicationServiceTest {
 
+    private int postKeySequence;
+
+    /** 每次发言一把新键：同键重放是另一条被测路径，不能共用一把键把用例串起来。 */
+    private IdempotencyKey freshKey() {
+        return IdempotencyKey.of("comment-post-" + ++postKeySequence);
+    }
+
     private static final long TENANT = 101L;
     private static final Instant T0 = Instant.parse("2026-09-19T08:00:00Z");
     private static final Money PRICE = Money.ofCnyMinor(19_900L);
@@ -51,7 +58,8 @@ class SecondhandListingCommentApplicationServiceTest {
             listings, orders, reservations, idempotency, identifiers, time, policy,
             com.feige.v2.kernel.observability.V2Metrics.noop());
     private final SecondhandListingCommentApplicationService service =
-            new SecondhandListingCommentApplicationService(listingService, comments, verifications, time);
+            new SecondhandListingCommentApplicationService(listingService, comments, verifications, idempotency,
+                    time, com.feige.v2.kernel.tx.UnitOfWork.passthrough());
 
     private final PublicId seller = PublicId.random();
     private final PublicId buyer = PublicId.random();
@@ -68,8 +76,8 @@ class SecondhandListingCommentApplicationServiceTest {
     @Test
     @DisplayName("发表留言：作者认证快照随发言冻结（VERIFIED + 本校），卖家可留言自己的商品")
     void postFreezesVerificationSnapshotAndAllowsSellerSelfReply() {
-        var byBuyer = service.post(tenantOf(buyer), published.listingId(), "还在吗？可以刀一点吗", false);
-        var bySeller = service.post(tenantOf(seller), published.listingId(), "在的，小刀可以", false);
+        var byBuyer = service.post(tenantOf(buyer), published.listingId(), "还在吗？可以刀一点吗", false, freshKey());
+        var bySeller = service.post(tenantOf(seller), published.listingId(), "在的，小刀可以", false, freshKey());
 
         assertThat(byBuyer.body()).isEqualTo("还在吗？可以刀一点吗");
         assertThat(byBuyer.verification().verification()).isEqualTo(VerificationStatus.VERIFIED);
@@ -84,14 +92,14 @@ class SecondhandListingCommentApplicationServiceTest {
     @DisplayName("正文上限是 500 码点：501 个 BMP 字符被拒；250 个增补字符（500 UTF-16 单元）合法")
     void bodyLimitIsFiveHundredCodePoints() {
         var thrown = catchThrowable(() -> service.post(tenantOf(buyer), published.listingId(),
-                "x".repeat(501), false));
+                "x".repeat(501), false, freshKey()));
         assertThat(thrown).isInstanceOf(V2Exception.class);
         assertThat(((V2Exception) thrown).errorCode()).isEqualTo(ErrorCode.VALIDATION_FAILED);
 
-        var astral = service.post(tenantOf(buyer), published.listingId(), "🎓".repeat(250), false);
+        var astral = service.post(tenantOf(buyer), published.listingId(), "🎓".repeat(250), false, freshKey());
         assertThat(astral.body().codePointCount(0, astral.body().length())).isEqualTo(250);
 
-        var blank = catchThrowable(() -> service.post(tenantOf(buyer), published.listingId(), "   ", false));
+        var blank = catchThrowable(() -> service.post(tenantOf(buyer), published.listingId(), "   ", false, freshKey()));
         assertThat(blank).isInstanceOf(V2Exception.class);
     }
 
@@ -102,16 +110,16 @@ class SecondhandListingCommentApplicationServiceTest {
                 new SecondhandListingApplicationService.RemoveListing(TENANT, published.listingId(), null));
 
         // 卖家可见自己的已下架商品（详情 403 口径放行 owner），409 由"必须 ON_SALE"把守
-        var removed = catchThrowable(() -> service.post(tenantOf(seller), published.listingId(), "重新挂前答疑", false));
+        var removed = catchThrowable(() -> service.post(tenantOf(seller), published.listingId(), "重新挂前答疑", false, freshKey()));
         assertThat(removed).isInstanceOf(V2Exception.class);
         assertThat(((V2Exception) removed).errorCode()).isEqualTo(ErrorCode.CONFLICT);
 
         // 同校他人读已下架商品：详情口径 403 先行
-        var hidden = catchThrowable(() -> service.post(tenantOf(buyer), published.listingId(), "还能买吗", false));
+        var hidden = catchThrowable(() -> service.post(tenantOf(buyer), published.listingId(), "还能买吗", false, freshKey()));
         assertThat(hidden).isInstanceOf(V2Exception.class);
         assertThat(((V2Exception) hidden).errorCode()).isEqualTo(ErrorCode.ACCESS_DENIED);
 
-        var unknown = catchThrowable(() -> service.post(tenantOf(buyer), PublicId.random(), "随便问问", false));
+        var unknown = catchThrowable(() -> service.post(tenantOf(buyer), PublicId.random(), "随便问问", false, freshKey()));
         assertThat(unknown).isInstanceOf(V2Exception.class);
         assertThat(((V2Exception) unknown).errorCode()).isEqualTo(ErrorCode.RESOURCE_NOT_FOUND);
     }
@@ -119,8 +127,8 @@ class SecondhandListingCommentApplicationServiceTest {
     @Test
     @DisplayName("留言列表：旧→新、只含未删除；作者软删后从列表消失")
     void listReturnsPublishedOnlyInIdOrder() {
-        service.post(tenantOf(buyer), published.listingId(), "第一条", false);
-        var second = service.post(tenantOf(stranger), published.listingId(), "第二条", true);
+        service.post(tenantOf(buyer), published.listingId(), "第一条", false, freshKey());
+        var second = service.post(tenantOf(stranger), published.listingId(), "第二条", true, freshKey());
         service.delete(tenantOf(stranger), second.id());
 
         var page = service.list(tenantOf(buyer), published.listingId(), null, 20);
@@ -133,7 +141,7 @@ class SecondhandListingCommentApplicationServiceTest {
     @Test
     @DisplayName("删除：作者本人可删（软删事实保留），他人 403，未知/跨校 404，重复删幂等")
     void deleteIsAuthorOnlyAndIdempotent() {
-        var comment = service.post(tenantOf(buyer), published.listingId(), "来删着玩的", false);
+        var comment = service.post(tenantOf(buyer), published.listingId(), "来删着玩的", false, freshKey());
 
         var strangerDelete = catchThrowable(() -> service.delete(tenantOf(stranger), comment.id()));
         assertThat(strangerDelete).isInstanceOf(V2Exception.class);
@@ -153,11 +161,79 @@ class SecondhandListingCommentApplicationServiceTest {
         assertThat(((V2Exception) unknown).errorCode()).isEqualTo(ErrorCode.RESOURCE_NOT_FOUND);
     }
 
+    @Test
+    @DisplayName("同键重放返回首次那条留言，商品页不落下第二条公开事实")
+    void sameKeyReplayReturnsFirstCommentInsteadOfDuplicatingIt() {
+        IdempotencyKey key = IdempotencyKey.of("comment-replay-0001");
+        var first = service.post(tenantOf(buyer), published.listingId(), "还在吗？可以刀一点吗", false, key);
+        var replay = service.post(tenantOf(buyer), published.listingId(), "还在吗？可以刀一点吗", false, key);
+
+        assertThat(replay.id()).isEqualTo(first.id());
+        assertThat(comments.findPageByListing(TENANT, published.listingId(), null, 10).items())
+                .as("弱网同键重试两次只能留下一条留言（(商品,作者,正文) 没有唯一约束，只靠这把键）")
+                .hasSize(1);
+
+        // 换一把键就是新的一次发言：幂等是"同键重放"的幂等，不是"同一句话只能发一次"
+        var again = service.post(tenantOf(buyer), published.listingId(), "还在吗？可以刀一点吗", false, freshKey());
+        assertThat(again.id()).isNotEqualTo(first.id());
+        assertThat(comments.findPageByListing(TENANT, published.listingId(), null, 10).items()).hasSize(2);
+    }
+
     // ------------------------------------------------------------------ 夹具
+
+    @Test
+    @DisplayName("发言落库段在显式工作单元内：键重放/快照/留言行/结算同边界；可见性闸与读用例不开事务")
+    void commentWritesShareOneTransactionBoundary() {
+        RecordingUnitOfWork tx = new RecordingUnitOfWork();
+        SecondhandListingCommentApplicationService guarded =
+                new SecondhandListingCommentApplicationService(listingService, comments, verifications, idempotency,
+                        time, tx);
+
+        // 边界外拒绝（不写任何东西，因此一次事务都不该开）：缺键 400、非 ON_SALE 409
+        assertThat(catchThrowable(() -> guarded.post(tenantOf(buyer), published.listingId(), "缺键", false, null)))
+                .isInstanceOf(V2Exception.class);
+        listingService.remove(tenantOf(seller),
+                new SecondhandListingApplicationService.RemoveListing(TENANT, published.listingId(), null));
+        assertThat(catchThrowable(() -> guarded.post(tenantOf(buyer), published.listingId(), "下架了", false,
+                freshKey()))).isInstanceOf(V2Exception.class);
+        assertThat(tx.entered.get()).as("前置闸拒绝不得进入事务边界").isZero();
+
+        // 边界内失败：正文非法由聚合在落库段抛出，异常必须原样逃出边界（生产实现据此回滚键占有）
+        SecondhandListing onSale = listingService.publish(tenantOf(seller), publishCommand(),
+                IdempotencyKey.of("boundary-seed-2"));
+        assertThat(catchThrowable(() -> guarded.post(tenantOf(buyer), onSale.listingId(), "   ", false, freshKey())))
+                .isInstanceOf(V2Exception.class);
+        assertThat(tx.entered.get()).as("正文非法在边界内才被发现：占有与留言行同属一个工作单元").isEqualTo(1);
+
+        int before = tx.entered.get();
+        assertThat(guarded.post(tenantOf(buyer), onSale.listingId(), "还在吗", false, freshKey()).state())
+                .isEqualTo(SecondhandListingComment.State.PUBLISHED);
+        assertThat(tx.entered.get()).as("一次成功发言恰好一个工作单元").isEqualTo(before + 1);
+
+        // 读路径与软删（单条条件更新）都不该开写事务
+        guarded.list(tenantOf(buyer), onSale.listingId(), null, 20);
+        var mine = guarded.post(tenantOf(buyer), onSale.listingId(), "稍后删", false, freshKey());
+        before = tx.entered.get();
+        guarded.delete(tenantOf(buyer), mine.id());
+        assertThat(tx.entered.get()).as("列表读与单写删除不构成跨表原子事实，不该占用工作单元").isEqualTo(before);
+    }
+
+    /** 记录进入事务边界的次数，动作原样执行（与 kernel 的 Passthrough 同语义）。 */
+    private static final class RecordingUnitOfWork implements com.feige.v2.kernel.tx.UnitOfWork {
+
+        private final java.util.concurrent.atomic.AtomicInteger entered =
+                new java.util.concurrent.atomic.AtomicInteger();
+
+        @Override
+        public <T> T inTransaction(java.util.function.Supplier<T> action) {
+            entered.incrementAndGet();
+            return action.get();
+        }
+    }
 
     private PublishListing publishCommand() {
         return new PublishListing(TENANT, "九成新考研英语真题", "无笔记", ConditionLevel.LIKE_NEW, PRICE, null,
-                List.of(), ContactPolicy.DM_ONLY, false);
+                List.of(), ContactPolicy.DM_ONLY, false, null);
     }
 
     private ActiveTenant tenantOf(PublicId actor) {

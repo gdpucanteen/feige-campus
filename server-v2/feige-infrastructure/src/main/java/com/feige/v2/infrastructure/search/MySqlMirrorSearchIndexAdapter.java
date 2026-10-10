@@ -60,7 +60,8 @@ public final class MySqlMirrorSearchIndexAdapter implements SearchIndexPort {
         List<SearchDocument> rows = mirror.query(new SearchMirrorStore.PolicyFilteredQuery(
                 platformFilter, query.keyword(), query.boardId(), query.cursor(), query.limit() + 1,
                 new SearchMirrorStore.ContentGate(filter.excludeGated(),
-                        filter.excludeGated() ? null : filter.requiredVerificationSchoolId(), filter.policyVersion())));
+                        filter.excludeGated() ? null : filter.requiredVerificationSchoolId(),
+                        filter.policyVersion(), filter.viewerVerified())));
         boolean more = rows.size() > query.limit();
         List<SearchDocument> visible = rows.subList(0, Math.min(query.limit(), rows.size()));
         String next = more ? new SearchMirrorStore.SearchCursor(visible.get(visible.size() - 1).engagementScore(),
@@ -85,6 +86,7 @@ public final class MySqlMirrorSearchIndexAdapter implements SearchIndexPort {
                 document.requiredVerificationSchoolId(), document.policyVersion(), document.anonymousAuthor(),
                 document.excerpt(), document.excerpt(),
                 document.boardId() == null ? null : PublicId.parse(document.boardId()),
-                document.topicIds(), document.status(), score, document.publishedAt(), document.indexedAt());
+                document.topicIds(), document.status(), score, document.publishedAt(), document.indexedAt(),
+                document.visibility());
     }
 }

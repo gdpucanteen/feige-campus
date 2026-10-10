@@ -93,7 +93,7 @@ class CommerceV18AdaptersIT {
         SecondhandListing listing = SecondhandListing.publish(new SecondhandListing.NewListing(
                 PublicId.random(), tenant, seller, "真库IT二手自行车", "八成新，前后刹车都灵",
                 SecondhandListing.ConditionLevel.LIKE_NEW, Money.ofCnyMinor(2500), "sports", media,
-                SecondhandListing.ContactPolicy.DM_OR_VERIFY, false, false, now));
+                SecondhandListing.ContactPolicy.DM_OR_VERIFY, false, false, now, null));
 
         assertThat(listings.insert(listing)).as("首次发布必须插入成功").isTrue();
 
@@ -198,7 +198,7 @@ class CommerceV18AdaptersIT {
                 listing.title(), "CAS 赢家的新描述", SecondhandListing.ConditionLevel.GOOD,
                 Money.ofCnyMinor(9999), "books", List.of(PublicId.random()),
                 SecondhandListing.ContactPolicy.DM_ONLY, false, SecondhandListing.State.SOLD, 0L,
-                listing.createdAt(), Instant.now().truncatedTo(ChronoUnit.MICROS), 2L);
+                listing.createdAt(), Instant.now().truncatedTo(ChronoUnit.MICROS), 2L, null);
         assertThat(listings.compareAndSet(winner, SecondhandListing.State.ON_SALE, 1L)).isTrue();
         var readBack = listings.findById(listing.listingId()).orElseThrow();
         assertThat(readBack.state()).isEqualTo(SecondhandListing.State.SOLD);
@@ -420,7 +420,7 @@ class CommerceV18AdaptersIT {
         return new SecondhandListing(id, tenant, seller, "真库IT商品", "真库 IT 描述正文",
                 SecondhandListing.ConditionLevel.GOOD, Money.ofCnyMinor(1200), "books",
                 List.of(PublicId.random()), SecondhandListing.ContactPolicy.DM_ONLY, false, spec.state(), 0L,
-                now, now, spec.version());
+                now, now, spec.version(), null);
     }
 
     private static RiderSelfService selfService(PublicId rider, long tenant, List<String> areas, long version) {

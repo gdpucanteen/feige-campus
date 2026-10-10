@@ -1,7 +1,6 @@
 package com.feige.v2.commerce.port;
 
 import com.feige.v2.commerce.domain.trade.SecondhandListingComment;
-import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
 import java.time.Instant;
@@ -31,12 +30,9 @@ public interface SecondhandListingCommentRepository {
 
     /** 租户内读取：跨校留言必须表现为"不存在"（与商品端口同口径）。 */
     default Optional<SecondhandListingComment> findByIdInTenant(PublicId commentId, long tenantId) {
-        return findById(commentId).filter(comment -> {
-            if (comment.tenantId() != tenantId) {
-                throw ErrorCode.TENANT_MISMATCH.of("留言 " + commentId + " 不属于租户 " + tenantId);
-            }
-            return true;
-        });
+        // 这里抛 TENANT_MISMATCH（403）会把"别校有这么一条留言"变成可枚举探测的事实，
+        // 也与本方法自己的契约注释相左：不在租户内就当没有，由应用服务收口成 404。
+        return findById(commentId).filter(comment -> comment.tenantId() == tenantId);
     }
 
     /**

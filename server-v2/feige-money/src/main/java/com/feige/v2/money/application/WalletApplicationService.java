@@ -200,9 +200,18 @@ public class WalletApplicationService {
     }
 
     /** 提现出款：以冻结槽位为付款来源，落 WITHDRAWAL 结算分录。 */
+    /**
+     * 提现出款：以冻结槽位为付款来源，落 WITHDRAWAL 结算分录。
+     * 只有 PENDING 可放款（V77 显式前置闸）：FAILED/REVERSED 单的解冻已在驳回时完成，
+     * 走 settle 只会撞冻结槽位缺失而留下一笔噪音失败行——直接以 SETTLEMENT_NOT_ELIGIBLE 拒绝。
+     */
     public WithdrawalResult completeWithdrawal(PublicId withdrawalId, PublicId operatorId) {
         SettlementRecord record = settlements.requireById(withdrawalId);
         requireWithdrawal(record);
+        if (record.state() != SettlementRecord.State.PENDING) {
+            throw ErrorCode.SETTLEMENT_NOT_ELIGIBLE.of("提现 " + withdrawalId + " 状态 " + record.state()
+                    + " 不可放款（只有 PENDING 可以放款）");
+        }
         SettlementCommand payout = payoutCommand(record);
         SettlementApplicationService.SettlementResult settled =
                 settleUseCase.settle(payout, operatorId, LedgerBalanceSlot.FROZEN);
@@ -213,6 +222,28 @@ public class WalletApplicationService {
     /** 提现被拒：解冻回到 AVAILABLE，并把结算记录置 FAILED（不出款）。 */
     public WithdrawalResult rejectWithdrawal(PublicId withdrawalId, String reason, PublicId operatorId) {
         return unitOfWork.inTransaction(() -> rejectWithdrawalInTx(withdrawalId, reason, operatorId));
+    }
+
+    /**
+     * 管理端提现队列（V77）：本校全部用户的 WITHDRAWAL 单，租户收窄后整表翻页。
+     * 读取不判角色——角色闸在 Web 边界（moneyOperator），本方法只负责"只看到本校"。
+     */
+    public CursorPage<SettlementRecord> withdrawalQueueInTenant(long tenantId, String cursor, int pageSize,
+                                                                java.util.Set<SettlementRecord.State> states) {
+        return settlements.findWithdrawalsByTenant(tenantId, cursor, pageSize, states);
+    }
+
+    /**
+     * 管理端裁决前的事实读取：必须是 WITHDRAWAL 单且属于本校，否则与不存在同答 404
+     * （不向邻校管理员泄漏他校提现单的存在性）。
+     */
+    public SettlementRecord requireWithdrawalInTenant(long tenantId, PublicId withdrawalId) {
+        SettlementRecord record = settlements.requireById(withdrawalId);
+        requireWithdrawal(record);
+        if (record.tenantId() != tenantId) {
+            throw ErrorCode.RESOURCE_NOT_FOUND.of("提现单不存在: " + withdrawalId);
+        }
+        return record;
     }
 
     private WithdrawalResult rejectWithdrawalInTx(PublicId withdrawalId, String reason, PublicId operatorId) {

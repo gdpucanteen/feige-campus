@@ -67,6 +67,9 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
     private static final Field<String> CONDITION_LEVEL =
             field(name("secondhand_listing", "condition_level"), String.class);
     private static final Field<String> CATEGORY = field(name("secondhand_listing", "category"), String.class);
+    /** V76：卖家声明的校内交易/自提地点（选填；历史行 NULL）。 */
+    private static final Field<String> TRADE_LOCATION =
+            field(name("secondhand_listing", "trade_location"), String.class);
     private static final Field<String> MEDIA_IDS = field(name("secondhand_listing", "media_ids"), String.class);
     private static final Field<String> CONTACT_POLICY =
             field(name("secondhand_listing", "contact_policy"), String.class);
@@ -86,7 +89,7 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
 
     private static final Field<?>[] COLUMNS = {ID, TENANT_ID, SELLER_ID, TITLE, DESCRIPTION, CONDITION_LEVEL, CATEGORY,
             MEDIA_IDS, CONTACT_POLICY, ANONYMOUS, VIEW_COUNT, PRICE_MINOR, CURRENCY, STATE, CREATED_AT, UPDATED_AT,
-            VERSION};
+            VERSION, TRADE_LOCATION};
 
     private final DSLContext dsl;
     private final AesGcmCipher cipher;
@@ -120,6 +123,7 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
                             aad(listing.listingId())))
                     .set(CONDITION_LEVEL, listing.conditionLevel().name())
                     .set(CATEGORY, listing.category())
+                    .set(TRADE_LOCATION, listing.tradeLocation())
                     .set(MEDIA_IDS, mediaCsv)
                     .set(CONTACT_POLICY, listing.contactPolicy().name())
                     .set(ANONYMOUS, listing.anonymous())
@@ -160,6 +164,7 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
                         aad(next.listingId())))
                 .set(CONDITION_LEVEL, next.conditionLevel().name())
                 .set(CATEGORY, next.category())
+                .set(TRADE_LOCATION, next.tradeLocation())
                 .set(MEDIA_IDS, mediaCsv)
                 .set(CONTACT_POLICY, next.contactPolicy().name())
                 .set(STATE, next.state().name())
@@ -211,7 +216,7 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
         return scan(predicate, cursor, pageSize);
     }
 
-    /** 用户主页橱窗（V65 批次）：ON_SALE + 非匿名 + 未软删，匿名过滤固定在端口内。 */
+    /** 用户主页橱窗（V65 批次）：ON_SALE + 非匿名 + 未软删，匿名过滤固定在端口内；契约要求时间倒序。 */
     @Override
     public CursorPage<SecondhandListing> findPageBySellerForShowcase(long tenantId, PublicId sellerId,
                                                                      String cursor, int pageSize) {
@@ -220,7 +225,7 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
                 .and(SELLER_ID.eq(UuidBytes.toBytes(sellerId.uuid())))
                 .and(STATE.eq(SecondhandListing.State.ON_SALE.name()))
                 .and(ANONYMOUS.isFalse());
-        return scan(predicate, cursor, pageSize);
+        return scanDesc(predicate, cursor, pageSize);
     }
 
     /**
@@ -244,6 +249,7 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
                 .set(PRICE_MINOR, next.price().minor())
                 .set(CURRENCY, next.price().currency())
                 .set(CATEGORY, next.category())
+                .set(TRADE_LOCATION, next.tradeLocation())
                 .set(MEDIA_IDS, mediaCsv)
                 .set(CONTACT_POLICY, next.contactPolicy().name())
                 .set(ANONYMOUS, next.anonymous())
@@ -424,6 +430,24 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
         return pageOf(fetched, limit, listing -> listing.listingId().value());
     }
 
+    /**
+     * 倒序键集翻页（契约 {@code listUserListings} 的"时间倒序"）：游标谓词必须跟着翻成
+     * {@code ID < cursor}，只把 ORDER BY 改成 DESC 而留着 {@code ID > cursor} 会自相矛盾——
+     * 第一页之后的每一页都返回空集。UUIDv7 的字节序就是时间序，DESC 即"新的在前"。
+     */
+    private CursorPage<SecondhandListing> scanDesc(Condition predicate, String cursor, int limit) {
+        Condition condition = cursor == null || cursor.isBlank()
+                ? predicate
+                : predicate.and(ID.lt(UuidBytes.toBytes(PublicId.parse(cursor).uuid())));
+        List<SecondhandListing> fetched = dsl.select(COLUMNS)
+                .from(LISTINGS)
+                .where(condition.and(DELETED_AT.isNull()))
+                .orderBy(ID.desc())
+                .limit(limit + 1)
+                .fetch(this::map);
+        return pageOf(fetched, limit, listing -> listing.listingId().value());
+    }
+
     private Optional<SecondhandListing> fetchOne(Condition condition) {
         return dsl.select(COLUMNS)
                 .from(LISTINGS)
@@ -456,7 +480,8 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
                 requireColumn(row.get(VIEW_COUNT), "view_count", "二手商品", listingId),
                 requireInstant(row.get(CREATED_AT), "created_at", "二手商品", listingId),
                 requireInstant(row.get(UPDATED_AT), "updated_at", "二手商品", listingId),
-                requireColumn(row.get(VERSION), "version", "二手商品", listingId));
+                requireColumn(row.get(VERSION), "version", "二手商品", listingId),
+                row.get(TRADE_LOCATION));
     }
 
     /**

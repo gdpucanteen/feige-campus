@@ -346,7 +346,8 @@ class ErrandHandoffServiceTest {
         PublicId orderId = PublicId.random();
         ErrandOrder open = ErrandOrder.open(new ErrandOrder.NewErrandOrder(orderId, TENANT,
                 "E" + orderId.value().substring(0, 13), PUBLISHER, CAMPUS, 1, 800,
-                T0.minusSeconds(3_600), T0.plusSeconds(21_600), "一号宿舍楼", "图书馆", FEE, POLICY, T0));
+                T0.minusSeconds(3_600), T0.plusSeconds(21_600), "一号宿舍楼", "图书馆",
+                "CATERING", null, null, FEE, POLICY, T0));
         ErrandOrder paid = open.confirmPayment(new ErrandOrder.PaymentConfirmation(PublicId.random(), FEE,
                 PublicId.random(), PublicId.random(), T0), systemSupervision(), ErrandOrderState.UNPAID, 1);
         Instant acceptedAt = T0;

@@ -4,4 +4,7 @@
 -- 审核中的商品在删除本表后仍保持 REVIEWING 状态——状态语义在聚合里，写侧自 V43 起依赖本表
 -- 落决策行，回滚后审核动作会撞 Unknown table，即本迁移之前的形态（开关关闭=发布即上架）。
 
+-- 目录登记与表同生同灭（对照 U66/U67 的配对口径）：只 DROP TABLE 会让 schema_catalog 留着幽灵行。
+DELETE FROM schema_catalog WHERE created_by_migration = 'V43__secondhand_listing_review.sql';
+
 DROP TABLE IF EXISTS `secondhand_listing_review`;

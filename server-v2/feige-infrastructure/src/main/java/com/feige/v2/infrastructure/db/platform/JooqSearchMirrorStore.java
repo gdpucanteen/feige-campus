@@ -80,6 +80,8 @@ public final class JooqSearchMirrorStore implements SearchMirrorStore {
     private static final Field<Long> ENGAGEMENT_SCORE = field(name("engagement_score"), Long.class);
     private static final Field<LocalDateTime> PUBLISHED_AT = field(name("published_at"), LocalDateTime.class);
     private static final Field<LocalDateTime> INDEXED_AT = field(name("indexed_at"), LocalDateTime.class);
+    /** V75：帖级可见性（VERIFIED_ONLY 精确放行用）；历史行 NULL 按"非 VERIFIED_ONLY"保守处理。 */
+    private static final Field<String> VISIBILITY = field(name("visibility"), String.class);
 
     private static final Field<byte[]> HW_ID = field(name("id"), byte[].class);
     private static final Field<Long> HW_TENANT_ID = field(name("tenant_id"), Long.class);
@@ -100,7 +102,7 @@ public final class JooqSearchMirrorStore implements SearchMirrorStore {
 
     private static final Field<?>[] COLUMNS = {CONTENT_ID, TENANT_ID, AUTHOR_ID, AUTHOR_VERIFICATION,
             AUTHOR_SCHOOL_ID, POLICY_VERSION, ANONYMOUS, SEARCHABLE_TEXT, EXCERPT_IF_DENIED, BOARD_ID,
-            TOPIC_IDS, STATE, ENGAGEMENT_SCORE, PUBLISHED_AT, INDEXED_AT};
+            TOPIC_IDS, STATE, ENGAGEMENT_SCORE, PUBLISHED_AT, INDEXED_AT, VISIBILITY};
 
     private static final int HOT_WORD_LIMIT_DEFAULT = 50;
 
@@ -147,6 +149,7 @@ public final class JooqSearchMirrorStore implements SearchMirrorStore {
                 .set(ENGAGEMENT_SCORE, document.engagementScore())
                 .set(PUBLISHED_AT, utc(document.publishedAt()))
                 .set(INDEXED_AT, indexedAt)
+                .set(VISIBILITY, document.visibility())
                 .onDuplicateKeyUpdate()
                 .set(TENANT_ID, document.tenantId())
                 .set(AUTHOR_ID, bytes(document.authorId()))
@@ -164,6 +167,7 @@ public final class JooqSearchMirrorStore implements SearchMirrorStore {
                 .set(ENGAGEMENT_SCORE, document.engagementScore())
                 .set(PUBLISHED_AT, utc(document.publishedAt()))
                 .set(INDEXED_AT, indexedAt)
+                .set(VISIBILITY, document.visibility())
                 .execute();
     }
 
@@ -212,10 +216,24 @@ public final class JooqSearchMirrorStore implements SearchMirrorStore {
             SearchMirrorStore.ContentGate gate = query.contentGate();
             condition = condition.and(POLICY_VERSION.eq(gate.policyVersion()));
             if (gate.excludeGated()) {
-                condition = condition.and(AUTHOR_SCHOOL_ID.isNull());
+                // 读者整体过不了闸：被闸文档（含帖级 VERIFIED_ONLY/PRIVATE/FRIENDS_ONLY）对他一律
+                // "不存在"——占位摘要召回本身就是存在性探针（SearchPolicyFilter 明令禁止）。
+                condition = condition.and(AUTHOR_SCHOOL_ID.isNull())
+                        .and(visibilityNotPrivateOrFriends());
             } else if (gate.requiredVerificationSchoolId() != null) {
+                // VERIFIED_SAME_SCHOOL：非闸公开文档 + 本校认证闸文档（PRIVATE/FRIENDS 永不进搜索）+ VERIFIED_ONLY。
                 condition = condition.and(AUTHOR_SCHOOL_ID.isNull()
-                        .or(AUTHOR_SCHOOL_ID.eq(gate.requiredVerificationSchoolId())));
+                        .and(visibilityNotPrivateOrFriends())
+                        .or(AUTHOR_SCHOOL_ID.eq(gate.requiredVerificationSchoolId())
+                                .and(visibilityNotPrivateOrFriends()))
+                        .or(visibilityVerifiedOnly()));
+            } else {
+                // 策略 OFF：可见性白名单逐文档判定（V75/V79 修 existence 探针泄漏）——
+                // 未认证读者只召回公开面（PUBLIC/SCHOOL_ONLY）；已认证读者额外放行帖级 VERIFIED_ONLY；
+                // PRIVATE/FRIENDS_ONLY 对任何搜索读者都不可召回（作者看自己的帖子走主页信息流，不走搜索框）。
+                condition = condition.and(gate.viewerVerified()
+                        ? AUTHOR_SCHOOL_ID.isNull().and(visibilityVerifiedSearchable())
+                        : AUTHOR_SCHOOL_ID.isNull().and(visibilityPublicReachable()));
             }
         } else {
             if (filter.sameSchoolOnly()) {
@@ -344,6 +362,27 @@ public final class JooqSearchMirrorStore implements SearchMirrorStore {
                 requireColumn(row.get(STATE), "state", "SearchDocument", contentKey),
                 row.get(ENGAGEMENT_SCORE) == null ? 0L : row.get(ENGAGEMENT_SCORE),
                 instant(row.get(PUBLISHED_AT)),
-                instant(row.get(INDEXED_AT)));
+                instant(row.get(INDEXED_AT)),
+                row.get(VISIBILITY));
+    }
+
+
+    /** 帖级"仅认证可见"文档格（V75 列；历史行 NULL 视为非 VERIFIED_ONLY）。 */
+    private static Condition visibilityVerifiedOnly() {
+        return VISIBILITY.eq("VERIFIED_ONLY");
+    }
+
+    /** 公开面：历史行（NULL）+ PUBLIC + SCHOOL_ONLY（本租户内对一切读者可读）。 */
+    private static Condition visibilityPublicReachable() {
+        return VISIBILITY.isNull().or(VISIBILITY.in("PUBLIC", "SCHOOL_ONLY"));
+    }
+
+    /** 已认证读者的可搜索面：公开面 + 帖级 VERIFIED_ONLY；PRIVATE/FRIENDS_ONLY 永不进搜索。 */
+    private static Condition visibilityVerifiedSearchable() {
+        return VISIBILITY.isNull().or(VISIBILITY.in("PUBLIC", "SCHOOL_ONLY", "VERIFIED_ONLY"));
+    }
+
+    private static Condition visibilityNotPrivateOrFriends() {
+        return VISIBILITY.isNull().or(VISIBILITY.notIn("PRIVATE", "FRIENDS_ONLY"));
     }
 }

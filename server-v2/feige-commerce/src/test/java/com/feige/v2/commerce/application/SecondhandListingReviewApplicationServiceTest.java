@@ -49,7 +49,8 @@ class SecondhandListingReviewApplicationServiceTest {
                     new CommerceFakes.Reservations(), idempotency,
                     identifiers, time, policy, com.feige.v2.kernel.observability.V2Metrics.noop());
     private final SecondhandListingReviewApplicationService service =
-            new SecondhandListingReviewApplicationService(listings, reviews, time);
+            new SecondhandListingReviewApplicationService(listings, reviews, time,
+                    com.feige.v2.kernel.tx.UnitOfWork.passthrough());
 
     private ActiveTenant admin;
     private ActiveTenant seller;
@@ -75,7 +76,7 @@ class SecondhandListingReviewApplicationServiceTest {
     private SecondhandListing publishUnderCurrentSwitch() {
         return publishService.publish(seller, new SecondhandListingApplicationService.PublishListing(
                 TENANT, "审核流测试商品", "描述正文", SecondhandListing.ConditionLevel.GOOD, PRICE, null,
-                List.of(), SecondhandListing.ContactPolicy.DM_ONLY, false),
+                List.of(), SecondhandListing.ContactPolicy.DM_ONLY, false, null),
                 IdempotencyKey.of("review-flow-" + identifiers.hashCode() + "-" + reviews.all().size()
                         + "-" + listings.all().size()));
     }
@@ -153,5 +154,77 @@ class SecondhandListingReviewApplicationServiceTest {
         ReviewRecord record = reviews.all().get(0);
         assertThat(record.reviewerId()).isEqualTo(admin.actorId());
         assertThat(record.decision()).isEqualTo(Decision.APPROVE);
+    }
+
+    @Test
+    @DisplayName("审核落库段在显式工作单元内：权限/理由/状态闸在边界外拒（0 次），CAS+决策行在边界内（1 次）")
+    void reviewWritesShareOneTransactionBoundary() {
+        enableReview(true);
+        RecordingUnitOfWork tx = new RecordingUnitOfWork();
+        SecondhandListingReviewApplicationService guarded =
+                new SecondhandListingReviewApplicationService(listings, reviews, time, tx);
+        SecondhandListing listing = publishUnderCurrentSwitch();
+
+        // 边界外拒绝：三条前置闸都不该惊动事务——它们不写任何东西。
+        // 这一发同时证明探针有牙：把边界提到校验之前就会在这里红。
+        assertThat(catchThrowable(() -> guarded.review(seller,
+                new SecondhandListingReviewApplicationService.ReviewCommand(TENANT, listing.listingId(),
+                        Decision.APPROVE, "自审自过")))).isInstanceOf(V2Exception.class);
+        assertThat(catchThrowable(() -> guarded.review(admin,
+                new SecondhandListingReviewApplicationService.ReviewCommand(TENANT, listing.listingId(),
+                        Decision.REJECT, "  ")))).isInstanceOf(V2Exception.class);
+        assertThat(catchThrowable(() -> guarded.review(admin,
+                new SecondhandListingReviewApplicationService.ReviewCommand(TENANT, PublicId.random(),
+                        Decision.APPROVE, "不存在的商品")))).isInstanceOf(V2Exception.class);
+        assertThat(tx.entered.get()).as("前置闸拒绝不得进入事务边界").isZero();
+
+        // 边界内拒绝：CAS 输了同样是"进了事务之后失败"，必须原样抛出（不许被包装成框架异常）
+        SecondhandListing approved = guarded.review(admin,
+                new SecondhandListingReviewApplicationService.ReviewCommand(TENANT, listing.listingId(),
+                        Decision.APPROVE, "通过"));
+        assertThat(approved.state()).isEqualTo(SecondhandListing.State.ON_SALE);
+        assertThat(tx.entered.get()).as("一次成功审核恰好一个工作单元").isEqualTo(1);
+
+        Throwable second = catchThrowable(() -> guarded.review(admin,
+                new SecondhandListingReviewApplicationService.ReviewCommand(TENANT, listing.listingId(),
+                        Decision.REJECT, "重复审核")));
+        assertThat(((V2Exception) second).errorCode()).isEqualTo(ErrorCode.CONFLICT);
+        assertThat(tx.entered.get()).as("重放审核在边界外就被状态闸挡住，不会白开一个事务").isEqualTo(1);
+
+        // 决策行写入抛错必须原样穿透边界（生产实现据此回滚 CAS）
+        RecordingUnitOfWork counting = new RecordingUnitOfWork();
+        SecondhandListingReviewApplicationService broken = new SecondhandListingReviewApplicationService(
+                listings, new InsertFails(), time, counting);
+        SecondhandListing pending = publishUnderCurrentSwitch();
+        IllegalStateException boom = (IllegalStateException) catchThrowable(() -> broken.review(admin,
+                new SecondhandListingReviewApplicationService.ReviewCommand(TENANT, pending.listingId(),
+                        Decision.APPROVE, "决策行为何失败")));
+        assertThat(boom).hasMessage("审核决策行落不下去");
+        assertThat(counting.entered.get()).as("异常从边界内逃出：CAS 与决策行同属一个工作单元").isEqualTo(1);
+    }
+
+    // ------------------------------------------------------------------ 夹具
+
+    /** 记录进入事务边界的次数，动作原样执行（与 kernel 的 Passthrough 同语义）。 */
+    private static final class RecordingUnitOfWork implements com.feige.v2.kernel.tx.UnitOfWork {
+
+        private final java.util.concurrent.atomic.AtomicInteger entered =
+                new java.util.concurrent.atomic.AtomicInteger();
+
+        @Override
+        public <T> T inTransaction(java.util.function.Supplier<T> action) {
+            entered.incrementAndGet();
+            return action.get();
+        }
+    }
+
+    /** 只留痕的端口只有一个写方法，失败替身因此不需要委托真假件。 */
+    private static final class InsertFails
+            implements com.feige.v2.commerce.port.SecondhandListingReviewRepository {
+
+        @Override
+        public void insert(ReviewRecord record) {
+            throw new IllegalStateException("审核决策行落不下去");
+        }
     }
 }

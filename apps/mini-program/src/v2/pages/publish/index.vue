@@ -10,7 +10,9 @@
     <view v-else-if="state === 'success'" class="feige-phase">
       <view class="feige-empty__icon"><view class="feige-i feige-i-check-green v2-publish__ok-glyph" /></view>
       <text class="feige-empty__title">发布成功</text>
-      <button class="feige-button v2-publish__retry" @tap="resetForAnother">再发一篇</button>
+      <!-- Threads"发完即走"口径：完成键回信息流（主行动），再发一篇降为次行动 -->
+      <button class="feige-button v2-publish__done" @tap="finishToFeed">完成</button>
+      <button class="feige-pill feige-pill--plain v2-publish__retry" @tap="resetForAnother">再发一篇</button>
     </view>
 
     <view v-else class="v2-publish__panel">
@@ -45,29 +47,21 @@
       </view>
 
       <!--
-        图片附件：契约 ContentCreateRequest.mediaIds 已开放（maxItems 9，用途固定
-        purpose=CONTENT_IMAGE），POST 即可携带（ContentType#supportsMedia=true）。
+        图片附件（Threads/IG composer 缩略图网格口径）：契约 ContentCreateRequest.mediaIds
+        已开放（maxItems 9，用途固定 purpose=CONTENT_IMAGE），POST 即可携带（ContentType#supportsMedia=true）。
         选图 → 逐张 /media 三步直传拿真实 mediaId，提交时随 createContent 请求体带上；
         失败可重试/移除，绝不伪造 mediaId。
       -->
       <view v-if="canAttachMedia" class="v2-publish__media">
         <view v-for="item in mediaItems" :key="item.key" class="v2-publish__media-item">
-          <text class="v2-publish__media-name">{{ fileName(item.filePath) }}</text>
-          <text :class="item.status === 'failed' ? 'v2-publish__error' : 'v2-publish__hint'">
-            {{ item.status === 'uploading' ? '上传中…' : item.status === 'done' ? '已上传' : `上传失败：${item.errorText}` }}
-          </text>
-          <view class="v2-publish__media-actions">
-            <text
-              v-if="item.status === 'failed'"
-              class="v2-publish__media-btn"
-              @tap="retryMediaItem(item.key)"
-            >重试</text>
-            <text
-              v-if="item.status !== 'uploading'"
-              class="v2-publish__media-btn v2-publish__media-btn--danger"
-              @tap="removeMediaItem(item.key)"
-            >移除</text>
+          <image class="v2-publish__media-thumb" :src="item.filePath" mode="aspectFill" />
+          <view v-if="item.status === 'uploading'" class="v2-publish__media-mask">
+            <view class="feige-spinner v2-publish__media-spinner" />
           </view>
+          <view v-else-if="item.status === 'failed'" class="v2-publish__media-mask" @tap="retryMediaItem(item.key)">
+            <text>失败·点击重试</text>
+          </view>
+          <view class="v2-publish__media-remove feige-press" @tap="removeMediaItem(item.key)"><text>×</text></view>
         </view>
       </view>
 
@@ -81,7 +75,7 @@
       <textarea
         v-model="form.body"
         class="v2-publish__textarea"
-        placeholder="分享点什么…"
+        placeholder="有什么新鲜事？"
         :maxlength="5000"
         :focus="false"
       />
@@ -111,40 +105,52 @@
         </view>
       </view>
 
-      <feige-emoji-picker v-if="emojiOpen" @insert="(face) => (form.body += face)" @backspace="form.body = form.body.slice(0, -1)" />
-
-      <!-- Threads 式底部固定创作栏（2026-10-07 实测 composer）：左侧工具常驻，右侧发布胶囊（无正文置灰） -->
+      <!-- Threads 式底部固定创作栏（2026-10-07 实测 composer）：左侧工具常驻，右侧字数环 + 发布胶囊（无正文置灰）。
+           emoji 面板停靠在工具行上方（IG composer 键盘同位），不再混入页面滚动流 -->
       <view class="v2-publish__bottombar" :class="{ 'v2-publish__bottombar--h5nav': h5Runtime }">
-        <view class="v2-publish__toolbar">
-          <view
-            v-if="canAttachMedia && mediaItems.length < MAX_MEDIA_COUNT"
-            class="v2-publish__tool feige-press"
-            :class="{ 'v2-publish__tool--disabled': mediaUploading }"
-            @tap="choosePublishImages"
-          >
-            <view class="feige-i feige-i-image-gray v2-publish__tool-icon" />
-            <text class="v2-publish__tool-label">{{ mediaItems.length }}/{{ MAX_MEDIA_COUNT }}</text>
-          </view>
-          <view class="v2-publish__tool feige-press" @tap="emojiOpen = !emojiOpen">
-            <view class="feige-i feige-i-smile-gray v2-publish__emoji-toggle" />
-          </view>
-          <view class="v2-publish__tool feige-press" @tap="form.anonymous = !form.anonymous">
-            <view class="v2-publish__checkbox" :class="{ 'v2-publish__checkbox--on': form.anonymous }">
-              <!-- CSS 勾（border 绘制）：消费 --feige-bg，深浅主题自动反色，不依赖固定色图标 -->
-              <view v-if="form.anonymous" class="v2-publish__checkbox-check" />
+        <feige-emoji-picker
+          v-if="emojiOpen"
+          class="v2-publish__emoji-dock"
+          @insert="(face) => (form.body += face)"
+          @backspace="form.body = form.body.slice(0, -1)"
+        />
+        <view class="v2-publish__bottombar-row">
+          <view class="v2-publish__toolbar">
+            <view
+              v-if="canAttachMedia && mediaItems.length < MAX_MEDIA_COUNT"
+              class="v2-publish__tool feige-press"
+              :class="{ 'v2-publish__tool--disabled': mediaUploading }"
+              @tap="choosePublishImages"
+            >
+              <view class="feige-i feige-i-image-gray v2-publish__tool-icon" />
+              <text class="v2-publish__tool-label">{{ mediaItems.length }}/{{ MAX_MEDIA_COUNT }}</text>
             </view>
-            <text class="v2-publish__tool-label">匿名发布</text>
+            <view class="v2-publish__tool feige-press" @tap="emojiOpen = !emojiOpen">
+              <view class="feige-i feige-i-smile-gray v2-publish__emoji-toggle" />
+            </view>
+            <view class="v2-publish__tool feige-press" @tap="form.anonymous = !form.anonymous">
+              <view class="v2-publish__checkbox" :class="{ 'v2-publish__checkbox--on': form.anonymous }">
+                <!-- CSS 勾（border 绘制）：消费 --feige-bg，深浅主题自动反色，不依赖固定色图标 -->
+                <view v-if="form.anonymous" class="v2-publish__checkbox-check" />
+              </view>
+              <text class="v2-publish__tool-label">匿名发布</text>
+            </view>
+            <view class="v2-publish__tool feige-press" @tap="scheduleOpen = true">
+              <view class="feige-i feige-i-clock-orange v2-publish__tool-icon" :class="{ 'v2-publish__tool-icon--on': scheduledAt !== null }" />
+              <text class="v2-publish__tool-label" :class="{ 'v2-publish__tool-label--on': scheduledAt !== null }">{{ scheduledAt === null ? '定时' : scheduledAtText }}</text>
+            </view>
           </view>
-          <view class="v2-publish__tool feige-press" @tap="scheduleOpen = true">
-            <view class="feige-i feige-i-clock-orange v2-publish__tool-icon" :class="{ 'v2-publish__tool-icon--on': scheduledAt !== null }" />
-            <text class="v2-publish__tool-label" :class="{ 'v2-publish__tool-label--on': scheduledAt !== null }">{{ scheduledAt === null ? '定时' : scheduledAtText }}</text>
+          <!-- 字数进度环（Threads composer 口径）：随剩余字数消耗；近上限变金色/红色并显示余量数字 -->
+          <view v-if="bodyLength > 0" class="v2-publish__ring" :class="ringToneClass" :style="{ background: ringBackground }">
+            <view class="v2-publish__ring-mask" />
+            <text v-if="bodyRemaining <= RING_NUM_THRESHOLD" class="v2-publish__ring-num">{{ bodyRemaining }}</text>
           </view>
+          <button
+            class="v2-publish__post-btn"
+            :disabled="state === 'submitting' || !form.body.trim()"
+            @tap="handlePublish"
+          >{{ state === 'submitting' ? '发布中…' : '发布' }}</button>
         </view>
-        <button
-          class="v2-publish__post-btn"
-          :disabled="state === 'submitting' || !form.body.trim()"
-          @tap="handlePublish"
-        >{{ state === 'submitting' ? '发布中…' : '发布' }}</button>
       </view>
 
       <!-- 串文续写提示（串文 v1）：路由参数带入串根时展示 -->
@@ -163,6 +169,20 @@
         >
           <text># {{ topic.name }}</text>
         </view>
+      </view>
+
+      <!-- 可见范围（V69）：PUBLIC / SCHOOL_ONLY / VERIFIED_ONLY；默认仅本校（服务端同口径） -->
+      <view class="v2-publish__visibility">
+        <view
+          v-for="option in VISIBILITY_OPTIONS"
+          :key="option.value"
+          class="v2-publish__visibility-chip feige-press"
+          :class="{ 'v2-publish__visibility-chip--on': form.visibility === option.value }"
+          @tap="form.visibility = option.value"
+        >
+          <text>{{ option.label }}</text>
+        </view>
+        <text class="v2-publish__visibility-hint">{{ currentVisibilityHint }}</text>
       </view>
 
       <!-- 投票选项编辑器（投票机制 2026-10-06）：仅 POLL 类型出现；2~4 项，发布后不可变 -->
@@ -415,14 +435,28 @@ const errorText = ref('')
 const validationText = ref('')
 const draftRestored = ref(false)
 const published = ref<Content | null>(null)
-const form = ref<{ kind: ContentKind; title: string; body: string; anonymous: boolean }>({
+const form = ref<{ kind: ContentKind; title: string; body: string; anonymous: boolean;
+  visibility: ContentVisibility }>({
   kind: 'POST',
   title: '',
   body: '',
   anonymous: false,
+  // 可见范围默认"仅本校"（服务端同口径缺省）；"仅认证用户可见"由服务端校验作者认证状态。
+  visibility: 'SCHOOL_ONLY',
 })
+
+/** 帖级可见范围（契约 Visibility）：VERIFIED_ONLY 需作者已认证，服务端有终审。 */
+type ContentVisibility = 'PUBLIC' | 'SCHOOL_ONLY' | 'VERIFIED_ONLY'
+const VISIBILITY_OPTIONS: Array<{ value: ContentVisibility; label: string; hint: string }> = [
+  { value: 'PUBLIC', label: '所有人可见', hint: '公开内容，跨校访客也可能看到' },
+  { value: 'SCHOOL_ONLY', label: '仅本校可见', hint: '只有本校同学能看到这条帖子' },
+  { value: 'VERIFIED_ONLY', label: '仅认证用户可见', hint: '发布后仅通过学生认证的同学可见（你需已完成认证）' },
+]
 const mediaItems = ref<PublishMediaItem[]>([])
 let mediaKeySeq = 0
+
+const currentVisibilityHint = computed(() =>
+  VISIBILITY_OPTIONS.find((option) => option.value === form.value.visibility)?.hint ?? '')
 
 // @ 联想触发（本地已关注版）：正文出现“@前缀”时按需拉取已关注列表
 watch(() => form.value.body, (body) => {
@@ -436,10 +470,30 @@ function canAttachMediaForKind(kind: ContentKind): boolean {
 const canAttachMedia = computed(() => canAttachMediaForKind(form.value.kind))
 const mediaUploading = computed(() => mediaItems.value.some((item) => item.status === 'uploading'))
 
-function fileName(path: string): string {
-  const slash = path.lastIndexOf('/')
-  return slash >= 0 ? path.slice(slash + 1) : path
-}
+// ---------- 字数进度环（Threads composer 口径，2026-10-07 实测）----------
+// 契约 ContentCreateRequest.body maxLength=20000，本页产品上限 5000；环消耗 = 已用/上限，
+// 用量 >80% 转金色、>95% 转红色（Threads 近上限口径），余量 ≤500 时环内显示数字。
+const BODY_MAX_LENGTH = 5000
+const RING_WARN_RATIO = 0.8
+const RING_DANGER_RATIO = 0.95
+const RING_NUM_THRESHOLD = 500
+const bodyLength = computed(() => form.value.body.length)
+const bodyRemaining = computed(() => Math.max(0, BODY_MAX_LENGTH - bodyLength.value))
+const ringToneClass = computed(() => {
+  const used = bodyLength.value / BODY_MAX_LENGTH
+  if (used > RING_DANGER_RATIO) return 'v2-publish__ring--danger'
+  if (used > RING_WARN_RATIO) return 'v2-publish__ring--warn'
+  return ''
+})
+const ringBackground = computed(() => {
+  const remainingPercent = (bodyRemaining.value / BODY_MAX_LENGTH) * 100
+  const tone = ringToneClass.value === 'v2-publish__ring--danger'
+    ? 'var(--feige-danger)'
+    : ringToneClass.value === 'v2-publish__ring--warn'
+      ? 'var(--feige-gold)'
+      : 'var(--feige-text-tertiary)'
+  return `conic-gradient(${tone} ${remainingPercent.toFixed(2)}%, var(--feige-surface-muted) 0)`
+})
 
 watch(form, () => {
   if (state.value === 'success') return
@@ -465,8 +519,10 @@ function restoreDraft(): void {
         parsed !== null && typeof parsed === 'object'
         && 'kind' in parsed && 'title' in parsed && 'body' in parsed && 'anonymous' in parsed
       ) {
-        const draft = parsed as { kind: ContentKind; title: string; body: string; anonymous: boolean }
-        form.value = draft
+        const draft = parsed as { kind: ContentKind; title: string; body: string; anonymous: boolean;
+          visibility?: ContentVisibility }
+        // 旧草稿无 visibility 字段（上线前的草稿落盘）：恢复时补服务端同口径缺省
+        form.value = { ...draft, visibility: draft.visibility ?? 'SCHOOL_ONLY' }
         draftRestored.value = form.value.body.trim().length > 0
       }
     }
@@ -623,6 +679,7 @@ async function handlePublish(): Promise<void> {
       kind: form.value.kind,
       body: form.value.body,
       anonymous: form.value.anonymous,
+      visibility: form.value.visibility,
     }
     if (form.value.title.trim().length > 0) payload.title = form.value.title.trim()
     const mediaIds = mediaItems.value
@@ -679,7 +736,7 @@ function retryPublish(): void {
 }
 
 function resetForAnother(): void {
-  form.value = { kind: 'POST', title: '', body: '', anonymous: false }
+  form.value = { kind: 'POST', title: '', body: '', anonymous: false, visibility: 'SCHOOL_ONLY' }
   mediaItems.value = []
   draftRestored.value = false
   published.value = null
@@ -688,15 +745,24 @@ function resetForAnother(): void {
   state.value = 'empty'
 }
 
-/** 取消 = 离开编辑器（Threads 口径）：有页面栈（weapp navigateTo 进入）则返回；
+/** 离开编辑器（Threads"发完即走"口径）：有页面栈（weapp navigateTo 进入）则返回；
  *  H5 底栏原地换页进入时栈里只有本页，切回 feed。 */
-function cancelCompose(): void {
-  resetForAnother()
+function leaveComposer(): void {
   if (getCurrentPages().length > 1) {
     void Taro.navigateBack({ delta: 1 }).catch(() => undefined)
     return
   }
   void Taro.switchTab({ url: '/v2/pages/feed/index' })
+}
+
+function cancelCompose(): void {
+  resetForAnother()
+  leaveComposer()
+}
+
+/** 发布成功页"完成"：直接回信息流（草稿已在成功时清除，无需重置表单）。 */
+function finishToFeed(): void {
+  leaveComposer()
 }
 
 /** 作者行"话题"入口（Threads"添加话题"同位）：滚到话题选择区，无话题数据时不渲染入口。 */
@@ -716,12 +782,15 @@ defineExpose({
   mediaItems,
   mediaUploading,
   MAX_MEDIA_COUNT,
+  emojiOpen,
+  scheduleOpen,
   choosePublishImages,
   retryMediaItem,
   removeMediaItem,
   handlePublish,
   restoreDraft,
   selectKind,
+  finishToFeed,
   DRAFT_KEY,
 })
 </script>
@@ -731,13 +800,19 @@ defineExpose({
   min-height: 100vh;
   background: var(--feige-bg);
   padding: 28rpx;
-  /* 底部留白 ≥ 固定创作栏高 + H5 全局底栏抬升量（61PX），滚到底不遮话题 chips */
-  padding-bottom: calc(250rpx + env(safe-area-inset-bottom));
+  /* 底部留白 ≥ 固定创作栏实际高度（工具行 + 可见范围选择行 + 刘海安全区），
+     滚动到底时最后的内容行不被底栏遮挡 */
+  padding-bottom: calc(320rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 
   &__ok-glyph { width: 52rpx; height: 52rpx; }
-  &__retry { margin: 8rpx auto 0; width: 260rpx; }
-  &__panel { display: flex; flex-direction: column; gap: 24rpx; }
+  &__done { margin: 8rpx auto 0; width: 260rpx; }
+  &__retry { margin: 6rpx auto 0; }
+  /* composer 入场（Threads 弹层口径）：内容上滑淡现，底部创作栏从屏幕外升入 */
+  &__panel {
+    display: flex; flex-direction: column; gap: 24rpx;
+    animation: feige-composer-in 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+  }
   /* ── Threads 顶栏三段式（2026-10-07 实测）：取消(17px 常规) | 标题(16px/700) | 占位 ── */
   &__topbar { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; margin-bottom: 20rpx; }
   &__cancel { flex-shrink: 0; font-size: calc(34rpx * var(--feige-font-scale, 1)); font-weight: 400; color: var(--feige-text); }
@@ -746,18 +821,39 @@ defineExpose({
   &__topbar-spacer { flex-shrink: 0; width: 68rpx; height: 1rpx; }
   /* 类型胶囊行：校园场景必要差异，标题下独立一行 */
   &__kinds-row { display: flex; justify-content: center; margin-bottom: 4rpx; }
+  /* 发布键（Threads composer 口径）：可用态 CTA 蓝；禁用态灰底灰字（浅 #EFEFEF/#999、深 #262626/#666），
+     可读但明显弱于可用态 */
   &__post-btn {
     width: auto; flex-shrink: 0;
     margin: 0; padding: 0 44rpx; height: 68rpx; line-height: 68rpx;
-    background: var(--feige-text); color: var(--feige-bg);
+    background: var(--feige-cta); color: #ffffff;
     border: 0; border-radius: var(--feige-radius-full);
     font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 700;
     white-space: nowrap;
+    transition: transform 120ms ease;
+    &:active { transform: scale(0.97); }
     &::after { border: 0; }
-    /* 禁用态不用整钮透明（暗色下浅底浅字一起淡没、"发布"二字不可见）：
-       换灰底、保持字色对比，可读但明显弱于可用态（Threads 禁用钮口径） */
-    &[disabled] { opacity: 1; background: var(--feige-text-tertiary); }
+    &[disabled] { opacity: 1; background: var(--feige-surface-muted); color: var(--feige-text-tertiary); transform: none; }
   }
+  /* 字数进度环（Threads composer 口径）：conic-gradient 随余量消耗，近上限换色并显示数字 */
+  &__ring {
+    position: relative;
+    flex-shrink: 0;
+    width: 52rpx; height: 52rpx; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+  }
+  &__ring-mask {
+    position: absolute; inset: 5rpx; border-radius: 50%;
+    background: var(--feige-bg);
+  }
+  &__ring-num {
+    position: relative;
+    font-size: calc(18rpx * var(--feige-font-scale, 1));
+    color: var(--feige-text-secondary);
+    font-variant-numeric: tabular-nums;
+  }
+  &__ring--warn .v2-publish__ring-num { color: var(--feige-gold); }
+  &__ring--danger .v2-publish__ring-num { color: var(--feige-danger); font-weight: 700; }
   &__who { display: flex; align-items: center; gap: 16rpx; margin-bottom: 8rpx; }
   &__who-name { flex: 1; min-width: 0; font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* 作者行"话题"入口（Threads"添加话题"同位）：主文字色文字钮，无底色胶囊 */
@@ -790,31 +886,44 @@ defineExpose({
   &__topic-suggest-icon { width: 32rpx; height: 32rpx; }
   &__topic-suggest-name { flex: 1; font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
   &__topic-suggest-count { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
+  /* 标题（选填，仅非 POST 类型）：Threads 无框输入口径——透明底、无边框，与正文同排版 */
   &__input {
-    height: 88rpx; padding: 0 28rpx;
-    display: flex; align-items: center;
-    background: var(--feige-surface-muted);
-    border: 2rpx solid transparent; border-radius: var(--feige-radius-md);
-    font-size: calc(29rpx * var(--feige-font-scale, 1)); box-sizing: border-box; color: var(--feige-text);
+    width: 100%; padding: 8rpx 0;
+    background: transparent; border: 0;
+    font-size: calc(30rpx * var(--feige-font-scale, 1)); box-sizing: border-box; color: var(--feige-text);
+    font-weight: 600;
     /* H5：穿透原生 input 的 UA 样式（同 textarea） */
     input {
       flex: 1; min-width: 0; height: 100%; background: transparent; border: 0; outline: none; padding: 0;
       font: inherit; color: var(--feige-text);
-      &::placeholder { color: var(--feige-text-tertiary); }
+      &::placeholder { color: var(--feige-text-tertiary); font-weight: 400; }
     }
   }
-  /* ── Threads 式底部固定创作栏（2026-10-07 实测 composer：工具常驻左下、发布键常驻右下）── */
+  /* ── Threads 式底部固定创作栏：工具行常驻左下、字数环 + 发布键常驻右下；
+        emoji 面板停靠在工具行上方并通栏（IG 键盘同位）；入场从屏幕外升入 ── */
   &__bottombar {
     position: fixed;
     left: 0; right: 0; bottom: 0;
     z-index: 20;
-    display: flex; align-items: center; gap: 24rpx;
+    display: flex; flex-direction: column; gap: 8rpx;
     background: var(--feige-bg);
     border-top: 1rpx solid var(--feige-border);
-    padding: 16rpx 28rpx calc(16rpx + env(safe-area-inset-bottom));
+    padding: 12rpx 28rpx calc(12rpx + env(safe-area-inset-bottom));
+    animation: feige-composer-bar-in 0.3s cubic-bezier(0.22, 1, 0.36, 1);
     /* H5 全局底栏（61PX）避让：整条抬到其上方；weapp 不启用 */
     &--h5nav { bottom: 61PX; }
   }
+  @keyframes feige-composer-in {
+    from { transform: translateY(14rpx); opacity: 0; }
+    to { transform: translateY(0); opacity: 1; }
+  }
+  @keyframes feige-composer-bar-in {
+    from { transform: translateY(100%); opacity: 0; }
+    to { transform: translateY(0); opacity: 1; }
+  }
+  /* emoji 面板通栏：抵消 bottombar 左右 padding，与系统键盘同宽 */
+  &__emoji-dock { margin: 0 -28rpx; }
+  &__bottombar-row { display: flex; align-items: center; gap: 20rpx; }
   &__toolbar {
     flex: 1;
     min-width: 0;
@@ -846,6 +955,32 @@ defineExpose({
     color: var(--feige-primary);
     font-weight: 600;
   }
+  &__visibility {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12rpx;
+    align-items: center;
+    padding: 20rpx 8rpx 0;
+  }
+  &__visibility-chip {
+    padding: 10rpx 24rpx;
+    background: var(--feige-surface-muted);
+    border: 1rpx solid var(--feige-border);
+    border-radius: var(--feige-radius-full);
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
+    color: var(--feige-text-secondary);
+  }
+  &__visibility-chip--on {
+    background: var(--feige-primary-soft);
+    border-color: var(--feige-primary-lighter);
+    color: var(--feige-primary);
+    font-weight: 600;
+  }
+  &__visibility-hint {
+    width: 100%;
+    font-size: calc(22rpx * var(--feige-font-scale, 1));
+    color: var(--feige-text-tertiary);
+  }
   &__poll {
     display: flex; flex-direction: column; gap: 16rpx;
     padding: 20rpx 8rpx 0;
@@ -864,15 +999,9 @@ defineExpose({
   &__tool--disabled { opacity: 0.45; }
   &__tool-icon { width: 40rpx; height: 40rpx; }
   &__tool-icon--on { filter: none; }
-  &__tool-label { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
+  &__tool-label { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; white-space: nowrap; }
   &__tool-label--on { color: var(--feige-gold); font-weight: 700; }
   &__emoji-toggle { width: 40rpx; height: 40rpx; }
-  &__emoji-row {
-    display: flex; flex-wrap: wrap; gap: 18rpx;
-    padding: 18rpx 8rpx;
-    border-top: 1rpx solid var(--feige-border);
-  }
-  &__emoji { font-size: calc(44rpx * var(--feige-font-scale, 1)); line-height: 1.25; }
 
   /* ── 定时发布抽屉（壳与动画走 FeigeBottomSheet，此处只留内容件） ── */
   &__schedule-note { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); margin-bottom: 18rpx; }
@@ -893,11 +1022,11 @@ defineExpose({
   &__schedule-save {
     align-self: flex-end;
     margin: 0; padding: 0 44rpx; height: 68rpx; line-height: 68rpx;
-    background: var(--feige-text); color: var(--feige-bg);
+    background: var(--feige-cta); color: #ffffff;
     border: 0; border-radius: var(--feige-radius-full);
     font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700;
     &::after { border: 0; }
-    &[disabled] { opacity: 1; background: var(--feige-text-tertiary); }
+    &[disabled] { opacity: 1; background: var(--feige-surface-muted); color: var(--feige-text-tertiary); }
   }
 
   &__kinds {
@@ -906,22 +1035,41 @@ defineExpose({
     background: var(--feige-surface-muted); border-radius: var(--feige-radius-full);
   }
   &__kind {
-    flex: 1; text-align: center; padding: 14rpx 0; border-radius: var(--feige-radius-full);
-    white-space: nowrap;
+    flex: 1; text-align: center; padding: 14rpx 22rpx; border-radius: var(--feige-radius-full);
+    box-sizing: border-box; white-space: nowrap;
     font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary);
     transition: color 120ms ease, background-color 120ms ease;
     &--active { background: var(--feige-surface); color: var(--feige-primary); box-shadow: 0 2rpx 8rpx rgba(16, 24, 40, 0.08); }
   }
-  &__media { display: flex; flex-direction: column; gap: 14rpx; }
+  /* ── 图片附件缩略图网格（Threads/IG composer 口径，与详情页回复弹层同一形态）── */
+  &__media { display: flex; flex-wrap: wrap; gap: 14rpx; }
   &__media-item {
-    background: var(--feige-surface); border: 1rpx solid var(--feige-border);
-    border-radius: var(--feige-radius-md); box-shadow: var(--feige-shadow-soft);
-    padding: 20rpx 26rpx; display: flex; flex-direction: column; gap: 10rpx;
+    position: relative;
+    width: 132rpx; height: 132rpx;
+    border-radius: var(--feige-radius-md);
+    overflow: hidden;
+    background: var(--feige-surface-muted);
   }
-  &__media-name { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text); font-weight: 600; word-break: break-all; }
-  &__media-actions { display: flex; gap: 26rpx; }
-  &__media-btn { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); font-weight: 600;
-    &--danger { color: var(--feige-danger); } }
+  &__media-thumb { width: 100%; height: 100%; display: block; }
+  &__media-mask {
+    position: absolute; inset: 0;
+    background: rgba(0, 0, 0, 0.45);
+    display: flex; align-items: center; justify-content: center;
+    text { color: #ffffff; font-size: calc(20rpx * var(--feige-font-scale, 1)); }
+  }
+  &__media-spinner {
+    width: 40rpx; height: 40rpx;
+    border-width: 4rpx;
+    border-color: rgba(255, 255, 255, 0.35);
+    border-top-color: #ffffff;
+  }
+  &__media-remove {
+    position: absolute; top: 4rpx; right: 4rpx;
+    width: 40rpx; height: 40rpx; border-radius: 50%;
+    background: rgba(0, 0, 0, 0.55);
+    display: flex; align-items: center; justify-content: center;
+    text { color: #ffffff; font-size: 30rpx; line-height: 1; margin-top: -4rpx; }
+  }
   &__option-btn {
     height: 80rpx; line-height: 80rpx; background: var(--feige-primary-soft); color: var(--feige-primary);
     border: 0; border-radius: var(--feige-radius-md); font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600;

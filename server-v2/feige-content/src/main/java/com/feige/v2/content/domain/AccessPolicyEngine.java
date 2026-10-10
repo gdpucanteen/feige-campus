@@ -81,6 +81,11 @@ public final class AccessPolicyEngine {
                     ? AccessDecision.allow()
                     : AccessDecision.deny(ErrorCode.ACCESS_DENIED);
             case PRIVATE -> AccessDecision.deny(ErrorCode.ACCESS_DENIED);
+            // 帖级"仅认证用户可见"：读闸只看读者的有效认证，与学校策略闸门解耦——
+            // 作者选择这条可见性时就已把受众收缩到认证学生，不再叠加校园开关。
+            case VERIFIED_ONLY -> viewer.verified()
+                    ? AccessDecision.allow()
+                    : AccessDecision.deny(snapshot.denialCode());
         };
     }
 

@@ -164,6 +164,17 @@ class LowcodeSchemaPrecheckTest {
     }
 
     @Test
+    @DisplayName("V69：布局族（stack/row/grid/card）携带子节点通过预检；text 仍拒绝")
+    void layoutFamilyCarriesChildren() {
+        for (String layout : new String[]{"stack", "row", "grid", "card"}) {
+            String layoutNode = containerNode("lay-" + layout, textNode("in-" + layout, "x"))
+                    .replace("\"componentType\":\"container\"", "\"componentType\":\"" + layout + "\"");
+            assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(v3Page("3.1", layoutNode)))
+                    .as("布局组件 %s 应可携带子节点", layout).doesNotThrowAnyException();
+        }
+    }
+
+    @Test
     @DisplayName("3.1 children 红线：非容器携带 nodes 拒绝")
     void nodesOnNonContainerRejected() {
         String page = v3Page("3.1", textNode("n1", "hi") + "," + containerNode("box", textNode("in1", "x")));

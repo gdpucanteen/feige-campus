@@ -65,6 +65,9 @@ import org.testcontainers.junit.jupiter.Testcontainers;
         "feige.v2.events.transport=memory",
         "feige.v2.events.outbox.poll-interval=3600s",
         "feige.v2.events.jobs.poll-interval=3600s",
+        // 台架读不出图片里的 4 位码（明文不出服务是设计结果），验证码闸在此显式关闭、
+        // 登录体带哑值字段过契约校验；生产/staging 默认强制（feige.v2.identity.captcha-required 缺省 true）。
+        "feige.v2.identity.captcha-required=false",
         "spring.rabbitmq.listener.simple.auto-startup=false",
         // 本台架按设计不依赖 broker（transport=memory，Rabbit 容器懒启动给 V2EventBackedE2EIT 专用），
         // 但 V2EventOperationsConfiguration 无条件要一个 ConnectionFactory —— Boot 因此注册了 rabbit
@@ -179,7 +182,11 @@ public abstract class V2EndToEndFixture {
     /** 注册要求 school 行存在且 ACTIVE（IdentityApplicationService#register）；重复调用幂等。 */
     protected void seedSchool(long schoolId, String name) {
         if (schoolRepository.findBySchoolId(schoolId).isEmpty()) {
-            schoolRepository.insert(School.open(schoolId, PublicId.random(), name, null, Instant.now()));
+            // 测试世界按 V69 前的存量口径种 ALLOWED：切校锁定是按校区 opt-in 的策略
+            // （管理端 LOCKED + TenantApplicationService 的角色闸），不是全局默认；
+            // 该闸的端到端行为由身份域单测与 V72 权限面分别钉住。
+            schoolRepository.insert(School.open(schoolId, PublicId.random(), name, null,
+                    School.MemberSwitchPolicy.ALLOWED, Instant.now()));
         }
         if (schoolAccessPolicyRepository.findBySchoolId(schoolId).isEmpty()) {
             schoolAccessPolicyRepository.insert(SchoolAccessPolicy.initial(schoolId, Instant.now()));
@@ -433,7 +440,10 @@ public abstract class V2EndToEndFixture {
                 .put("credential", PASSWORD)
                 .put("deviceId", deviceId)
                 .put("deviceFingerprint", "fp-" + deviceId)
-                .put("deviceName", "E2E 台架"));
+                .put("deviceName", "E2E 台架")
+                // 契约必填的验证码两件套：闸已在台架配置中显式关闭，哑值只为过请求体校验。
+                .put("captchaId", "it-e2e-captcha-id-0001")
+                .put("captchaCode", "0000"));
         if (response.status() != 200) {
             throw new IllegalStateException("登录失败 " + phone + ": " + response.status() + " " + response.body());
         }

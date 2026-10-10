@@ -64,7 +64,8 @@ public final class JooqSecondhandAdminProfileReadPort implements SecondhandAdmin
                 var page = orders.findPageByParty(role, tenantId, userId, cursor, 100);
                 page.items().forEach(x -> {
                     orderRows.add(new Order(x.orderId(), x.orderNo(), role.name(),
-                            x.orderState().name(), x.paidAmount().minor(), x.createdAt()));
+                            x.orderState().name(), x.paidAmount().minor(), x.createdAt(),
+                            x.pickupAddress(), x.carrierCode(), x.trackingNo()));
                     linkedListingIds.add(x.listingId());
                 });
                 cursor = page.nextCursor();
@@ -77,7 +78,9 @@ public final class JooqSecondhandAdminProfileReadPort implements SecondhandAdmin
             do {
                 var page = errands.findPageByParty(role, tenantId, userId, cursor, 100);
                 page.items().forEach(x -> errandRows.add(new Errand(x.orderId(), role.name(),
-                        x.status().orderState().name(), x.createdAt())));
+                        x.status().orderState().name(), x.createdAt(),
+                        x.pickUpPoint(), x.deliverToPoint(), x.itemType(),
+                        x.itemDescription(), x.itemValueMinor())));
                 cursor = page.nextCursor();
             } while (cursor != null);
         }

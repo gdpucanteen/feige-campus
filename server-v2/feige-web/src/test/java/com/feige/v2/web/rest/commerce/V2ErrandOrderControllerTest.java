@@ -554,9 +554,28 @@ class V2ErrandOrderControllerTest {
         assertThat(command.getValue().campusId()).isEqualTo(CAMPUS);
         assertThat(command.getValue().fee()).isEqualTo(Money.ofMinor(1_200L, "CNY"));
         assertThat(command.getValue().fulfillmentPolicy()).isSameAs(policy);
+        // 物品事实（V74）：类型过词表闸归一为大写、描述/价值声明随命令进用例
+        assertThat(command.getValue().itemType()).isEqualTo("CATERING");
+        assertThat(command.getValue().itemDescription()).isEqualTo("一杯热奶茶");
+        assertThat(command.getValue().itemValueMinor()).isEqualTo(1_500L);
         // 缺省值在交付层补齐：等级 1、距离 0；客户端没有策略/租户/发布者注入面
         assertThat(command.getValue().requiredRiderTier()).isEqualTo(1);
         assertThat(command.getValue().distanceMeters()).isZero();
+    }
+
+    @Test
+    @DisplayName("POST /errand/orders：itemType 词表外 ⇒ 400，不进用例")
+    void unknownItemTypeIsRejected() throws Exception {
+        when(fulfillmentConfigs.publishedPolicy(V2CommerceEndpointHarness.TENANT_A))
+                .thenReturn(Optional.of(disabledEvidencePolicy()));
+        mvc.perform(post("/api/v2/errand/orders")
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content(createBody().replace("\"itemType\":\"CATERING\"", "\"itemType\":\"DIAMOND\"")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verify(errands, never()).placeOrder(any(), any(), any());
     }
 
     @Test
@@ -758,6 +777,7 @@ class V2ErrandOrderControllerTest {
 
     private static String createBody() {
         return "{\"campusId\":\"" + CAMPUS + "\",\"pickUpPoint\":\"一号宿舍楼\",\"deliverToPoint\":\"图书馆\","
+                + "\"itemType\":\"CATERING\",\"itemDescription\":\"一杯热奶茶\",\"itemValueMinor\":1500,"
                 + "\"serviceWindowStart\":\"2026-03-01T00:00:00Z\","
                 + "\"serviceWindowEnd\":\"2026-03-01T01:00:00Z\","
                 + "\"feeAmountMinor\":1200,\"currency\":\"CNY\"}";

@@ -278,8 +278,8 @@ class ErrandSettlementIdempotencyTest {
     @DisplayName("资质不符的骑手接不到单；伪造或陈旧资质凭证也被聚合拒绝")
     void ineligibleRiderCannotTakeTheOrder() {
         ErrandOrder highBar = service.placeOrder(new PlaceErrandOrder(TENANT, campusId, 9, 800,
-                T0.minus(Duration.ofHours(1)), T0.plus(Duration.ofHours(6)), "九号宿舍楼", "体育馆", FEE,
-                V4_POLICY, "t"), publisher, key("place-highbar"));
+                T0.minus(Duration.ofHours(1)), T0.plus(Duration.ofHours(6)), "九号宿舍楼", "体育馆",
+                "CATERING", null, null, FEE, V4_POLICY, "t"), publisher, key("place-highbar"));
         riders.decide(riderId, Decision.ELIGIBLE);
         ErrandOrder paidHighBar = paid(highBar);
         assertDenied(() -> service.accept(new AcceptErrand(TENANT, paidHighBar.orderId(), 0, consent(), "t"),
@@ -539,8 +539,8 @@ class ErrandSettlementIdempotencyTest {
 
     private ErrandOrder placed() {
         return service.placeOrder(new PlaceErrandOrder(TENANT, campusId, 1, 800,
-                T0.minus(Duration.ofHours(1)), T0.plus(Duration.ofHours(6)), "一号宿舍楼", "图书馆", FEE,
-                V4_POLICY, "t"), publisher, key("place"));
+                T0.minus(Duration.ofHours(1)), T0.plus(Duration.ofHours(6)), "一号宿舍楼", "图书馆",
+                "CATERING", null, null, FEE, V4_POLICY, "t"), publisher, key("place"));
     }
 
     private ErrandOrder paid(ErrandOrder order) {

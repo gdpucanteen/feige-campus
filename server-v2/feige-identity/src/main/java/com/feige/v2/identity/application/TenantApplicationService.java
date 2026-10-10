@@ -178,6 +178,15 @@ public class TenantApplicationService {
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("账号不存在"));
         Credential credential = credentials.findByAccountId(account.accountId())
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("账号缺少登录凭据"));
+        // 校区绑定策略（V69）：LOCKED 的学校禁止非管理角色切出——一个学校的学生不应来回看别的学校。
+        // 管理角色（校级及以上）不受限：运营本身必须能跨校工作。拒绝先落 DENIED 审计。
+        School homeSchool = requireSchool(current.tenantId());
+        if (homeSchool.memberSwitchLocked() && !current.isAdmin()) {
+            audit.deny(current, "tenant.switch", "school", String.valueOf(cmd.targetSchoolId()),
+                    "学校已锁定会员切校（member_switch_policy=LOCKED）", now, ctx.traceId());
+            throw ErrorCode.TENANT_SWITCH_NOT_ALLOWED.of(
+                    "已绑定 " + homeSchool.name() + "，校区绑定后不可切换；如有疑问请联系学校管理员");
+        }
         // 切入哪条关系必须与 authenticate/refresh 的选择规则一致，否则切入后令牌 claim
         // 的 tenantVersion 对不上另一条关系行，下一次校验即被误判为"版本已变更"。
         TenantMembership target = MembershipSelection.select(

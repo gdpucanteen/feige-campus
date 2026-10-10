@@ -67,7 +67,7 @@ class SecondhandQuotaGuardApplicationServiceTest {
             listings.insert(new SecondhandListing(PublicId.random(), TENANT, seller.actorId(),
                     "在线商品" + index, "描述", SecondhandListing.ConditionLevel.GOOD, PRICE, null,
                     List.of(), SecondhandListing.ContactPolicy.DM_ONLY, false, state, 0L,
-                    createdAt, createdAt, 1L));
+                    createdAt, createdAt, 1L, null));
             sequence++;
         }
     }

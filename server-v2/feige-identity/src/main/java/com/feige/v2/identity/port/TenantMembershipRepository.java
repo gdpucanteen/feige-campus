@@ -29,6 +29,9 @@ public interface TenantMembershipRepository {
 
     List<TenantMembership> listBySchool(long schoolId, int limit);
 
+    /** 本校生效中的关系条数（含同校多角色的重复账号）：校区管理列表的规模一格，非精确活跃数。 */
+    long countActiveBySchool(long schoolId);
+
     TenantMembership insert(TenantMembership membership);
 
     TenantMembership update(TenantMembership next, long expectedVersion);

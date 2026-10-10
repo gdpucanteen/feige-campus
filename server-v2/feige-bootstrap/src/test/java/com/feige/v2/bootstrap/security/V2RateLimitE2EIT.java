@@ -40,7 +40,8 @@ class V2RateLimitE2EIT extends V2EndToEndFixture {
         for (int attempt = 0; attempt < 12; attempt++) {
             statuses.add(post("/api/v2/auth/login", null, newKey("rl"), body()
                     .put("identifier", phone).put("credential", "Wrong-Passw0rd-" + attempt)
-                    .put("deviceId", "dev-rl").put("deviceFingerprint", "fp-rl")).status());
+                    .put("deviceId", "dev-rl").put("deviceFingerprint", "fp-rl")
+                    .put("captchaId", "it-rl-captcha-id-0001").put("captchaCode", "0000")).status());
         }
         assertThat(statuses).as("12 次尝试里必须出现限流（档位 login=5/min），实际=%s", statuses).contains(429);
         // 正向对照：第一次尝试不该就被限流。少了这一句，"路由本身对谁都返 429"和
@@ -52,7 +53,8 @@ class V2RateLimitE2EIT extends V2EndToEndFixture {
 
         Response limited = post("/api/v2/auth/login", null, newKey("rl"), body()
                 .put("identifier", phone).put("credential", "Wrong-Passw0rd-x")
-                .put("deviceId", "dev-rl").put("deviceFingerprint", "fp-rl"));
+                .put("deviceId", "dev-rl").put("deviceFingerprint", "fp-rl")
+                .put("captchaId", "it-rl-captcha-id-0001").put("captchaCode", "0000"));
         assertThat(limited.code()).isEqualTo("RATE_LIMITED");
         assertThat(limited.header("Retry-After")).as("429 必须带 Retry-After，否则客户端只能瞎猜")
                 .isNotBlank();

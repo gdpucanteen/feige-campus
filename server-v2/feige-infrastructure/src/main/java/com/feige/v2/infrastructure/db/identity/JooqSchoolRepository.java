@@ -10,6 +10,7 @@ import static org.jooq.impl.DSL.field;
 import static org.jooq.impl.DSL.name;
 import static org.jooq.impl.DSL.table;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
@@ -27,6 +28,7 @@ import org.jooq.DSLContext;
 import org.jooq.Field;
 import org.jooq.Record;
 import org.jooq.Table;
+import org.jooq.impl.DSL;
 
 /**
  * {@code school} 的 jOOQ 仓储：主键是 BIGINT 的数字租户 ID，聚合标识另有 {@code aggregate_id}（V9）。
@@ -66,13 +68,20 @@ public final class JooqSchoolRepository implements SchoolRepository {
     private static final Field<LocalDateTime> UPDATED_AT = field(name("updated_at"), LocalDateTime.class);
     private static final Field<Long> VERSION = field(name("version"), Long.class);
     /** V10 补的列：域名后缀决定"哪些邮箱属于本校"，明文落库等于把招生规则交给任何读权限方。 */
+    /** V69 补的列：会员切校策略（ALLOWED/LOCKED），切校动作在 TenantApplicationService 执行它。 */
+    private static final Field<String> MEMBER_SWITCH_POLICY =
+            field(name("member_switch_policy"), String.class);
+    /** V78 补的列：校区坐标（小程序就近校区检测）；NULL = 未配置，DECIMAL(9,6) 与聚合层同刻度。 */
+    private static final Field<BigDecimal> LATITUDE = field(name("latitude"), BigDecimal.class);
+    private static final Field<BigDecimal> LONGITUDE = field(name("longitude"), BigDecimal.class);
 
 
     /**
      * 显式投影：内联表没有列元数据，用 {@code *} 读回来的 DATETIME(6) 会以 {@code java.sql.Timestamp}
      * 出现，类型化读取就抛 ClassCastException。声明列类型让 jOOQ 负责转换。
      */
-    private static final Field<?>[] COLUMNS = {ID, NAME, STATUS, AGGREGATE_ID, CREATED_AT, UPDATED_AT, VERSION};
+    private static final Field<?>[] COLUMNS = {ID, NAME, STATUS, AGGREGATE_ID, CREATED_AT, UPDATED_AT, VERSION,
+            MEMBER_SWITCH_POLICY, LATITUDE, LONGITUDE};
 
     /** V1 的跨环境稳定编码前缀。 */
     static final String CODE_PREFIX = "S";
@@ -103,6 +112,17 @@ public final class JooqSchoolRepository implements SchoolRepository {
     }
 
     @Override
+    public List<School> findAll() {
+        return dsl.select(COLUMNS).from(SCHOOL).orderBy(ID.asc()).fetch(JooqSchoolRepository::map);
+    }
+
+    @Override
+    public long nextSchoolId() {
+        Long max = dsl.select(DSL.max(ID)).from(SCHOOL).fetchOne(0, Long.class);
+        return (max == null ? 0L : max) + 1;
+    }
+
+    @Override
     public School insert(School school) {
         Objects.requireNonNull(school, "school");
         requireFreshVersion(school.version(), "学校", school.schoolId());
@@ -117,6 +137,9 @@ public final class JooqSchoolRepository implements SchoolRepository {
                     .set(CREATED_AT, utc(school.createdAt()))
                     .set(UPDATED_AT, utc(school.updatedAt()))
                     .set(VERSION, school.version())
+                    .set(MEMBER_SWITCH_POLICY, school.memberSwitchPolicy().name())
+                    .set(LATITUDE, school.latitude())
+                    .set(LONGITUDE, school.longitude())
                     .execute();
         } catch (RuntimeException ex) {
             // INSERT IGNORE 会把列宽溢出、非空违规这类真 bug 一起降级成 warning，
@@ -139,6 +162,9 @@ public final class JooqSchoolRepository implements SchoolRepository {
                 .set(STATUS, next.status().name())
                 .set(UPDATED_AT, utc(next.updatedAt()))
                 .set(VERSION, expectedVersion + 1)
+                .set(MEMBER_SWITCH_POLICY, next.memberSwitchPolicy().name())
+                .set(LATITUDE, next.latitude())
+                .set(LONGITUDE, next.longitude())
                 .where(ID.eq(next.schoolId()))
                 // code 不在 SET 里（见类注释）；版本谓词用列值本身，不 SELECT-then-UPDATE。
                 .and(VERSION.eq(expectedVersion))
@@ -166,6 +192,7 @@ public final class JooqSchoolRepository implements SchoolRepository {
         Long schoolId = requireColumn(row.get(ID), "id", "学校", null);
         byte[] aggregateId = requireColumn(row.get(AGGREGATE_ID), "aggregate_id", "学校", schoolId);
         String status = requireColumn(row.get(STATUS), "status", "学校", schoolId);
+        String switchPolicy = row.get(MEMBER_SWITCH_POLICY);
         return new School(schoolId,
                 PublicId.of(UuidBytes.fromBytes(aggregateId)),
                 requireColumn(row.get(NAME), "name", "学校", schoolId),
@@ -173,7 +200,11 @@ public final class JooqSchoolRepository implements SchoolRepository {
                 null,
                 requireInstant(row.get(CREATED_AT), "created_at", "学校", schoolId),
                 requireInstant(row.get(UPDATED_AT), "updated_at", "学校", schoolId),
-                readVersion(row, schoolId));
+                readVersion(row, schoolId),
+                switchPolicy == null || switchPolicy.isBlank() ? null
+                        : School.MemberSwitchPolicy.valueOf(switchPolicy.trim().toUpperCase(Locale.ROOT)),
+                row.get(LATITUDE),
+                row.get(LONGITUDE));
     }
 
     private static void rejectDomainSuffix(School school) {

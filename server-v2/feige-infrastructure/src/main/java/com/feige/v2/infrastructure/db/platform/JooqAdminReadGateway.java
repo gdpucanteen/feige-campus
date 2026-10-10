@@ -156,11 +156,16 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
      */
     private record Filterable(Field<String> stateColumn, List<Field<String>> keywordColumns,
                               Field<String> bizTypeColumn, String reviewQueueState,
-                              Field<String> verificationColumn) {
+                              Field<String> verificationColumn, Field<byte[]> authorIdColumn) {
 
         Filterable(Field<String> stateColumn, List<Field<String>> keywordColumns,
                    Field<String> bizTypeColumn, String reviewQueueState) {
-            this(stateColumn, keywordColumns, bizTypeColumn, reviewQueueState, null);
+            this(stateColumn, keywordColumns, bizTypeColumn, reviewQueueState, null, null);
+        }
+
+        Filterable(Field<String> stateColumn, List<Field<String>> keywordColumns,
+                   Field<String> bizTypeColumn, String reviewQueueState, Field<String> verificationColumn) {
+            this(stateColumn, keywordColumns, bizTypeColumn, reviewQueueState, verificationColumn, null);
         }
     }
 
@@ -170,8 +175,10 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
                     field(name("ord", "biz_type"), String.class), null),
             "course", new Filterable(null, List.of(F_NAME, F_CODE), null, null),
             // content 的 state 是真实列；"只看送审队列"= state = UNDER_REVIEW（ContentStatus 的唯一队列态，
-            // 出处 feige-content/ContentStatus#submitForReview；真库复现见 AdminReadModelIT 的 reviewOnly 段）
-            "content", new Filterable(F_STATE, List.of(), null, "UNDER_REVIEW"),
+            // 出处 feige-content/ContentStatus#submitForReview；真库复现见 AdminReadModelIT 的 reviewOnly 段）。
+            // V69 起登记 authorId：用户档案页"看这个人的帖子"按下推过滤取队列，不再拉全量内存筛。
+            "content", new Filterable(F_STATE, List.of(), null, "UNDER_REVIEW", null,
+                    field(name("author_id"), byte[].class)),
             // user 的 state（= account.status）与认证状态是两件事：前者可按值筛的是账号状态列，
             // 后者是下面那枚推导表达式。两格各登记各的，谁也不替谁。
             "user", new Filterable(field(name("status"), String.class), List.of(), null, null,
@@ -297,7 +304,16 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
                                 // 审核台只有拿到它们，才知道该给「折叠」还是「取消折叠」按钮
                                 new FieldProjection(field(name("pinned"), Boolean.class), "pinned", false),
                                 new FieldProjection(field(name("collapsed"), Boolean.class), "collapsed", false),
-                                new FieldProjection(field(name("board_id"), byte[].class), "boardId", false)))),
+                                new FieldProjection(field(name("board_id"), byte[].class), "boardId", false),
+                                // V69：人工审核到期时刻与机审结论——SLA 倒计时列与"机审/人审"标签的事实源
+                                new FieldProjection(field(name("review_due_at"), LocalDateTime.class),
+                                        "reviewDueAt", false),
+                                new FieldProjection(field(name("machine_decision"), String.class),
+                                        "machineDecision", false),
+                                new FieldProjection(field(name("machine_reason"), String.class),
+                                        "machineReason", false),
+                                new FieldProjection(field(name("visibility"), String.class),
+                                        "visibility", false)))),
                 // ---- 资金 / 认证 / 审计导出主体（契约 ExportCreateRequest 剩下的四个取值）----
                 // payment_order：支付意图与渠道状态。payer 出现的是账号 id（伪标识，与 order 主体同一口径），
                 // 渠道流水号 out_trade_no 是商户侧定位键不是 PII。
@@ -427,6 +443,69 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
         return List.copyOf(metrics);
     }
 
+    @Override
+    public QueuesOverview queueOverview(TenantScoped scope, Instant now) {
+        long tenant = scope.tenantId();
+        Condition inScope = inTenant(scope, "tenant_id");
+        LocalDateTime nowUtc = LocalDateTime.ofInstant(now, ZoneOffset.UTC);
+        long pendingContent = count(table(name("content")),
+                inScope.and(text("state").eq("UNDER_REVIEW")));
+        long overdueContent = count(table(name("content")),
+                inScope.and(text("state").eq("UNDER_REVIEW"))
+                        .and(field(name("review_due_at"), LocalDateTime.class).isNotNull()
+                                .and(field(name("review_due_at"), LocalDateTime.class).lt(nowUtc))));
+        long pendingReports = count(table(name("content_report")), inScope.and(text("state").eq("OPEN")));
+        long pendingVerifications = count(table(name("student_verification")),
+                inScope.and(text("status").eq("PENDING")));
+        long pendingSecondhandReviews = count(table(name("secondhand_listing")),
+                // 软删过滤必须跟着：审核队列的列表读路径（JooqSecondhandListingRepository.scan）
+                // 固定加 deleted_at IS NULL，这里不加就是"卡片数字 > 点进去的条数"
+                inScope.and(text("state").eq("REVIEWING"))
+                        .and(field(name("deleted_at"), LocalDateTime.class).isNull()));
+        long openFeedback = count(table(name("feedback_ticket")), inScope.and(text("state").eq("OPEN")));
+        return new QueuesOverview(pendingContent, overdueContent, pendingReports, pendingVerifications,
+                pendingSecondhandReviews, openFeedback);
+    }
+
+    @Override
+    public List<DailySeriesRow> dailySeries(TenantScoped scope, Instant from, Instant to) {
+        List<DailySeriesRow> rows = new ArrayList<>();
+        // 每个指标一条 GROUP BY DATE(时刻列) 的独立查询：行数量级是"天数 × 指标数"，
+        // 比一条六表大 JOIN 便宜也好核对；实现必须在 SQL 内收窄租户（与 overviewMetrics 同一规则）。
+        rows.addAll(dailyCount(scope, "newContentCount", table(name("content")), "created_at", from, to));
+        rows.addAll(dailyCount(scope, "newVerificationCount", table(name("student_verification")),
+                "applied_at", from, to));
+        rows.addAll(dailyCount(scope, "newSessionCount", table(name("device_session")),
+                "issued_at", from, to));
+        rows.addAll(dailyCount(scope, "orderCount", ORDERS, "created_at", from, to));
+        rows.addAll(dailySum(scope, "gmvAmountMinor", ORDERS, "created_at", from, to));
+        return List.copyOf(rows);
+    }
+
+    private List<DailySeriesRow> dailyCount(TenantScoped scope, String metric, Table<?> target,
+                                            String momentColumn, Instant from, Instant to) {
+        Field<LocalDateTime> moment = field(name(momentColumn), LocalDateTime.class);
+        Field<String> day = DSL.field("date_format({0}, '%Y-%m-%d')", String.class, moment);
+        return dsl.select(day, DSL.count())
+                .from(target)
+                .where(inTenant(scope, "tenant_id").and(window(momentColumn, from, to)))
+                .groupBy(day)
+                .fetch(row -> new DailySeriesRow(row.get(day), metric, ((Number) row.get(1)).longValue()));
+    }
+
+    private List<DailySeriesRow> dailySum(TenantScoped scope, String metric, Table<?> target,
+                                          String momentColumn, Instant from, Instant to) {
+        Field<LocalDateTime> moment = field(name(momentColumn), LocalDateTime.class);
+        Field<String> day = DSL.field("date_format({0}, '%Y-%m-%d')", String.class, moment);
+        return dsl.select(day, DSL.sum(field(name("amount_minor"), Long.class)))
+                .from(target)
+                .where(inTenant(scope, "tenant_id").and(window(momentColumn, from, to)))
+                .and(text("payment_state").eq("PAID"))
+                .groupBy(day)
+                .fetch(row -> new DailySeriesRow(row.get(day), metric,
+                        row.get(1) == null ? 0L : ((Number) row.get(1)).longValue()));
+    }
+
     /** 租户收窄：与列表路径同一套谓词——总览数字同样只能在 scope 里数。 */
     private static Condition inTenant(TenantScoped scope, String column) {
         return field(name(column), Long.class).in(scope.tenantFilter());
@@ -528,6 +607,14 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
             }
             condition = condition.and(capable.stateColumn().eq(capable.reviewQueueState()));
         }
+        if (filter.hasAuthorId()) {
+            if (capable.authorIdColumn() == null) {
+                throw ErrorCode.VALIDATION_FAILED.of("subject " + subjectType
+                        + " 没有作者维度的事实列，不能按 authorId 过滤");
+            }
+            condition = condition.and(capable.authorIdColumn()
+                    .eq(com.feige.v2.infrastructure.db.UuidBytes.toBytes(parseAuthor(filter.authorId()).uuid())));
+        }
         if (filter.hasVerification()) {
             if (capable.verificationColumn() == null) {
                 throw ErrorCode.VALIDATION_FAILED.of("subject " + subjectType
@@ -538,6 +625,15 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
             condition = condition.and(capable.verificationColumn().eq(filter.verification().trim()));
         }
         return condition;
+    }
+
+    /** authorId 必须是合法 UUIDv7：拼错的值在进 SQL 前就 400，不落一次注定空集的查询。 */
+    private static PublicId parseAuthor(String raw) {
+        try {
+            return PublicId.parse(raw);
+        } catch (IllegalArgumentException malformed) {
+            throw ErrorCode.VALIDATION_FAILED.of("authorId 必须是合法的 UUIDv7");
+        }
     }
 
     /**

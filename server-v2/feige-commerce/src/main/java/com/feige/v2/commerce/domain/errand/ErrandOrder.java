@@ -42,6 +42,9 @@ public record ErrandOrder(
         Instant serviceWindowEnd,
         String pickUpPoint,
         String deliverToPoint,
+        String itemType,
+        String itemDescription,
+        Long itemValueMinor,
         Funds funds,
         Status status,
         Fulfillment fulfillment,
@@ -58,6 +61,8 @@ public record ErrandOrder(
         campusId = Objects.requireNonNull(campusId, "campusId");
         pickUpPoint = Invariant.requireText(pickUpPoint, ErrorCode.VALIDATION_FAILED, "取货点不能为空");
         deliverToPoint = Invariant.requireText(deliverToPoint, ErrorCode.VALIDATION_FAILED, "送达点不能为空");
+        // 物品事实：V74 前的历史单没有这三列（NULL = 没有这个事实，如实保留不编造）；
+        // 新单的"物品类型必填"在 open() 以 spec 判定。价值声明允许 NULL（选填），但不得为负。
         funds = Objects.requireNonNull(funds, "funds");
         status = Objects.requireNonNull(status, "status");
         fulfillment = Objects.requireNonNull(fulfillment, "fulfillment");
@@ -223,6 +228,9 @@ public record ErrandOrder(
             Instant serviceWindowEnd,
             String pickUpPoint,
             String deliverToPoint,
+            String itemType,
+            String itemDescription,
+            Long itemValueMinor,
             Money fee,
             ErrandFulfillmentPolicy policy,
             Instant createdAt) {
@@ -295,10 +303,18 @@ public record ErrandOrder(
                 "骑手资质等级下限非法: " + spec.requiredRiderTier());
         Invariant.check(!spec.serviceWindowEnd().isBefore(spec.serviceWindowStart()), ErrorCode.VALIDATION_FAILED,
                 "服务时段结束早于开始");
+        // 物品事实（V74）：新单必须声明物品类型；价值声明选填但不得为负/超上限（平台不提供保价，
+        // 超过 ¥5000 的物品本就不应委托配送，声明上限与契约一致）。
+        Invariant.requireText(spec.itemType(), ErrorCode.VALIDATION_FAILED, "请选择物品类型");
+        Invariant.check(spec.itemValueMinor() == null || spec.itemValueMinor() >= 0,
+                ErrorCode.VALIDATION_FAILED, "物品价值声明不得为负");
+        Invariant.check(spec.itemValueMinor() == null || spec.itemValueMinor() <= 500_000,
+                ErrorCode.VALIDATION_FAILED, "价值声明不得超过 ¥5000（贵重物品请勿委托配送）");
         Objects.requireNonNull(spec.policy(), "policy：开单必须冻结履约策略快照");
         return new ErrandOrder(spec.orderId(), spec.tenantId(), spec.orderNo(), spec.publisherId(), null,
                 spec.campusId(), spec.requiredRiderTier(), spec.distanceMeters(), spec.serviceWindowStart(),
                 spec.serviceWindowEnd(), spec.pickUpPoint(), spec.deliverToPoint(),
+                spec.itemType().trim(), trimmedOrNull(spec.itemDescription()), spec.itemValueMinor(),
                 new Funds(spec.fee(), Money.ZERO_CNY, Money.ZERO_CNY, null, null, null, null),
                 new Status(ErrandOrderState.UNPAID, PaymentState.UNPAID, SettlementState.NOT_SETTLED),
                 Fulfillment.fresh(spec.policy()),
@@ -307,6 +323,15 @@ public record ErrandOrder(
 
     public ErrandOrderState orderState() {
         return status.orderState();
+    }
+
+    /** 选填自由文本的归一：空白折叠成 {@code null}（空串与"没填"必须是同一种状态）。 */
+    private static String trimmedOrNull(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String trimmed = raw.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
     public PaymentState paymentState() {
@@ -1012,7 +1037,8 @@ public record ErrandOrder(
                         || nextFulfillment.completion().equals(fulfillment.completion()),
                 ErrorCode.TRADE_ALREADY_COMPLETED, "完成事实不可改写");
         return new ErrandOrder(orderId, tenantId, orderNo, publisherId, nextRider, campusId, requiredRiderTier,
-                distanceMeters, serviceWindowStart, serviceWindowEnd, pickUpPoint, deliverToPoint, nextFunds,
+                distanceMeters, serviceWindowStart, serviceWindowEnd, pickUpPoint, deliverToPoint,
+                itemType, itemDescription, itemValueMinor, nextFunds,
                 new Status(nextOrder, nextPayment, nextSettlement),
                 nextFulfillment,
                 new Timeline(timeline.createdAt(),
