@@ -18,6 +18,11 @@
 | 改了 `spring.rabbitmq.listener.simple.prefetch/concurrency` 但 broker 侧读数没变 | §2.4（这两项自台账 §58 起有消费方；判据是 `rabbitmqctl list_consumers`，不是 Java 侧。`acknowledge-mode` **仍然不是开关**，生效点在 `V2EventConsumerConfiguration:104`）|
 | 副本重启后 outbox 里的行不动了 | §1.5 租约与 worker-id |
 | 管理端写操作 403 `AUTH_MFA_REQUIRED` | §1.6 那个管理员没绑 TOTP，与策略/DB/网络无关 |
+| 登录 400 `AUTH_CAPTCHA_INVALID` | 图形验证码错了或已作废（**答对答错都一次性**，答错必须重新拉图）。生产报这个就是用户输错；若台架报，查 `feige.v2.identity.captcha-required` 是否误开 |
+| 忘记密码 409 `AUTH_SECURITY_QUESTION_REQUIRED` | 该账号没登记密保，自助通道对它**设计上不可用**——引导走管理员代重置（`POST /admin/users#RESET_CREDENTIAL`），不是故障 |
+| 忘记密码 401 `AUTH_RESET_CHALLENGE_INVALID` | 挑战过期（15 分钟）或答案连错 5 次作废——重新发起即可，不是故障 |
+| 管理端接口 403 `ACCESS_DENIED` 且 audit 有 `identity.permission.denied` | V72 细粒度权限拒绝：该账号的自定义角色/内置角色不含此功能键。给权限 = 在「角色与权限」改角色键集或在用户管理重新指派，服务端 ≤30s 生效 |
+| 权限/角色改了但有的管理员还是旧菜单 | 前端菜单在刷新页面后更新、服务端缓存 ≤30s——先确认是否真的等过这两个窗口，再查是否指派/停用操作没落库 |
 | 学生认证提交恒 503、审核队列永远空 | §1.7 对象存储未接，自助认证在现网**本就不可用** |
 | 需要以管理员身份跑一次操作/测试，但没地方登录 | §1.8 V2 没有管理员登录入口，只能升 `tenant_membership` |
 | 后台任务把某条动作"吞了"，日志里没有 | §2.1 孤儿 `durable_job` |
@@ -394,6 +399,7 @@ rabbitmqctl set_permissions -p / "$RABBIT_USER" ".*" ".*" ".*"
 - [V2-RELEASE-CHECKLIST.md](./V2-RELEASE-CHECKLIST.md) — 上线检查清单（门禁、开关、回滚判据）
 - [V2-RECOVERY-DRILL.md](./V2-RECOVERY-DRILL.md) — 恢复演练：可执行脚本 + 本轮实测输出
 - [../architecture-v2/OBSERVABILITY.md](../architecture-v2/OBSERVABILITY.md) — 指标与告警契约
+- [../architecture-v2/RBAC-AND-RECOVERY.md](../architecture-v2/RBAC-AND-RECOVERY.md) — 细粒度权限与密保找回契约（V71/V72）
 - [../architecture-v2/RPO-RTO.md](../architecture-v2/RPO-RTO.md) — 恢复目标与依据
 - [../architecture-v2/CONFIGURATION.md](../architecture-v2/CONFIGURATION.md) — 配置项事实源
 - [../architecture-v2/PERFORMANCE-BASELINE.md](../architecture-v2/PERFORMANCE-BASELINE.md) — 性能基线与口径

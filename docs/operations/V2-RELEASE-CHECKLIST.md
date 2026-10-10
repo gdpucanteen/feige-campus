@@ -215,10 +215,14 @@ node scripts/v2/restore-drill.ps1 -SelfTest     # 恢复脚本的只读护栏自
 | `spring.rabbitmq.listener.simple.acknowledge-mode`（**这不是开关**） | — | 唯一被代码钉住的一项：`V2EventConsumerConfiguration:104` 的 `setAcknowledgeMode(MANUAL)`（`cf4700c9`）覆盖 yml，因为监听器自己按 `RabbitAckProtocol` ack/nack——AUTO 下每条消息都会被容器再 ack 一次，broker 以 406 `unknown delivery tag` 关通道。写这行 yml 只为让读配置的人看到"这里期望 manual"，改它不会改变行为（`V2EventConsumerConfigurationTest` 用"AUTO 工厂也必须改回 MANUAL"钉住这一点） |
 | `feige.v2.search.enabled` | `false` | 搜索是双条件（容器 + 此键）。只起容器不开此键 → 搜索 503 |
 | `feige.v2.ratelimit.rules` | `[]` | `enabled=true` 但规则为空 = 不过滤任何路径（只保留机制）。上线要显式配档位；配错 scope 会在首个请求上显式报错 |
+| **（V71 必须配的限流规则）** | — | 以下端点**必须**在 `rules` 里配限流，否则验证码 BCrypt DoS（每请求 ~100ms CPU）和密保挑战刷表是真攻击面：`/api/v2/auth/captcha`→`login` 档位；`/api/v2/auth/password-reset/challenge`→`login`；`/api/v2/auth/password-reset/confirm`→`login`；`/api/v2/auth/security-questions`→`admin-write`。参考：`/api/v2/auth/login`→`login`（`V2RateLimitE2EIT` 有实测）。**没有这些规则 = 验证码/找回在现网裸奔给暴力穷举** |
 | `feige.v2.payment.wechat.enabled` | `false` | 置 true 时五项缺一即启动失败；`merchant-tenants` 与 `tenant-merchants` 两向不一致时装配期失败（`MerchantRouting`） |
 | `feige.v2.payment.wechat.*` 键名 | — | 必须与 `V2MoneyConfiguration.V2WechatPayProperties` 逐字对应：`@ConfigurationProperties` 默认忽略未知键，写错不报错、只静默拿 null |
 | `feige.v2.release.minimum-client-version` | `2.0.0` | 低于此版本的客户端拿 426 `CLIENT_UPGRADE_REQUIRED` |
 | `feige.v2.release.write-frozen` | `false` | 切换窗口冻结写入的总开关（k8s 形态的停写依赖 Java 侧闸门实现，见 `k8s-v2/README.md` 第 6 节） |
+| `feige.v2.identity.captcha-required`（V71） | `true` | 登录图形验证码闸。**生产/staging 保持缺省 true**；置 false 的唯一合法场景是集成测试台架（`V2EndToEndFixture`，台架读不出图里的码）。误关的后果：登录接口对自动脚本裸奔（仍有限流兜底，但少了人机判定） |
+| **（V71 密保找回）** | — | 不是开关而是流程：V71 三张表（`auth_captcha`/`account_security_question`/`auth_reset_challenge`）上线后，用户先在「账号安全 → 密保问题」登记 2-3 题，之后才能自助重置。**未登记密保的账号走找回会得到 409**（显式引导找管理员，不是故障）。管理员代重置仍走 `POST /admin/users#RESET_CREDENTIAL` |
+| **（V72 细粒度 RBAC）** | — | 上线即生效：内置角色权限集固定（`SCHOOL_ADMIN`/`PLATFORM_ADMIN` 全量、`MODERATOR` 论坛 4 键、`FINANCE_OPERATOR` 3 键）；自定义角色由各校管理员在「角色与权限」页自建。切换前决策：是否为既有管理账号指派自定义角色（不指派 = 维持内置全量，无行为变化）。权限变更服务端 ≤30s 生效（缓存），前端菜单刷新页面后更新；越权尝试看 `operation_audit` 的 `identity.permission.denied` DENY 行 |
 | **（没有这个开关）** 学生认证材料存储 | — | 自助认证不是"开关没开"：`VerificationEvidencePort` 装配里唯一的实现是拒绝式类（`V2IdentityConfiguration#verificationEvidencePort`），两条自助方式都要求上传材料 → `POST /api/v2/verifications` 恒 503、审核队列恒空、**现网没有任何账号能成为 `VERIFIED`**，`VERIFIED_ONLY`/`VERIFIED_SAME_SCHOOL` 等价关闭。要开放它缺的是真实适配器（`@Primary`）+ 桶与 ACL，不是配置项（实测见运维手册 §1.7） |
 | 管理员二次因子 | 无密钥可配 | 高风险动作未绑定 TOTP 即 403 `AUTH_MFA_REQUIRED`。切换前逐个确认待用的管理账号已完成 `mfa/enroll → mfa/verify`，否则上线第一天所有审核/封禁/策略动作全红 |
 

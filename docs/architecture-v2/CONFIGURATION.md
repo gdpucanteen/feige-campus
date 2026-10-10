@@ -115,7 +115,28 @@ V2 只有两套 Spring profile：`dev`（本地/测试，允许放宽 TLS、开 
 | `PAYMENT_CALLBACK_IP_WHITELIST` | **是** | 逗号分隔 CIDR。prod 为空 = 应用侧回调过滤器拒绝启动/拒绝回调（V1 已有同款校验）。**同时必须写进 `docker-v2/nginx/includes/callback-ip.inc`**，两处不一致时以更严的一侧为准 |
 | `TIANQUE_MERCHANT_KEY` | 启用天阙时 | Secret |
 
-### 3.7 边缘与限流
+### 3.7 身份（V71/V72：登录验证码与找回）
+
+| 变量 | 缺省 | 说明 |
+|---|---|---|
+| `feige.v2.identity.captcha-required` | `true` | 登录图形验证码闸。生产/staging 保持缺省；唯一合法 false 场景是集成测试台架（`V2EndToEndFixture`）。验证码一次性（答对答错都作废），存储 `auth_captcha`（V71）。compose `.env` 不需要变量——Spring 缺省即 true，**加一行 false 才是显式决策** |
+
+密保找回无开关：`account_security_question` / `auth_reset_challenge`（V71）随迁移生效；未登记密保的账号
+走找回得 409 `AUTH_SECURITY_QUESTION_REQUIRED`（显式引导找管理员）。细粒度 RBAC 表（V72）同理无开关，
+模型/扩展/运维见 `RBAC-AND-RECOVERY.md`。
+
+### 3.8 边缘与限流
+
+| 变量 | 缺省 | 说明 |
+|---|---|---|
+| `feige.v2.identity.captcha-required` | `true` | 登录图形验证码闸。生产/staging 保持缺省；唯一合法 false 场景是集成测试台架（`V2EndToEndFixture`）。验证码一次性（答对答错都作废），存储 `auth_captcha`（V71） |
+| `feige.v2.identity.wechat.app-id` / `app-secret` | 空 | 微信登陆渠道；缺失时 `wechatSession` 503 fail-closed（与找回无关，列出防混淆） |
+
+密保找回无开关：`account_security_question` / `auth_reset_challenge`（V71）随迁移生效；未登记密保的账号
+走找回得 409 `AUTH_SECURITY_QUESTION_REQUIRED`（显式引导找管理员）。细粒度 RBAC 表（V72）同理无开关，
+见 `RBAC-AND-RECOVERY.md`。
+
+### 3.8 边缘与限流
 
 | 变量 | prod 必填 | 说明 |
 |---|---|---|
@@ -139,7 +160,7 @@ V2 只有两套 Spring profile：`dev`（本地/测试，允许放宽 TLS、开 
 放行 + WARN（限流兜底不可用不拖垮全站）。桶 key 一律是主体 HMAC（`PHONE_HMAC_SECRET` + `rate-limit`
 域前缀），IP/账号明文不进桶表。
 
-### 3.8 观测与告警
+### 3.9 观测与告警
 
 | 变量 | 说明 |
 |---|---|
@@ -151,7 +172,7 @@ V2 只有两套 Spring profile：`dev`（本地/测试，允许放宽 TLS、开 
 | `ALERT_DINGTALK_ENABLED` / `_WEBHOOK_URL` / `_SECRET` | 告警出口；token 只进 alertmanager 桥接容器的挂载配置，不进清单 |
 | `SENTRY_DSN` | 可选；`send-default-pii` 必须保持 false |
 
-### 3.9 备份与灾备
+### 3.10 备份与灾备
 
 | 变量 | 说明 |
 |---|---|
