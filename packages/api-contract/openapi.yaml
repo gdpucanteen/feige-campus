@@ -8287,7 +8287,7 @@ components:
       required: [deliveryMode]
       additionalProperties: false
       properties:
-        deliveryMode: { type: string, enum: [CAMPUS_PICKUP, EXPRESS, IN_PERSON], description: EXPRESS 必带运单号；CAMPUS_PICKUP/IN_PERSON 为无运单交付，trackingNo 可省 }
+        deliveryMode: { type: string, enum: [CAMPUS_PICKUP, EXPRESS, IN_PERSON], description: EXPRESS 必带运单号；CAMPUS_PICKUP/IN_PERSON 为无运单交付，trackingNo 必须缺省或空白（非空即 400——自取交接点位写 pickupAddress，运单号位只放真实快递单号） }
         trackingNo: { type: string, maxLength: 64 }
         note: { type: string, maxLength: 200, description: 发货留言；当前收下不落库不回显（物流备注无写入口） }
     SecondhandRefundRequest:

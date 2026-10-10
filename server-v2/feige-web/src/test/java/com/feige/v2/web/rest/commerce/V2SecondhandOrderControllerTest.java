@@ -380,21 +380,37 @@ class V2SecondhandOrderControllerTest {
     }
 
     @Test
-    @DisplayName("POST /{id}/ship：CAMPUS_PICKUP 可带自取交接码进运单号位（选填事实原样透传）")
-    void shipCampusPickupWithOptionalHandoffCode() throws Exception {
+    @DisplayName("POST /{id}/ship：无运单交付却带运单号 ⇒ 400（自取点位走 pickupAddress，不占运单号位）")
+    void shipRejectsTrackingNumberForUntrackedDelivery() throws Exception {
         when(trades.ship(any(), any())).thenReturn(V2CommerceEndpointHarness.paidOrder());
 
+        // 反方向必须一起拦：V70 起自取交接点位有 pickup_address 自己的列，控制器注释也写着
+        // "不逼客户端填假单号"。此前只有 EXPRESS 一条单向闸，任何客户端都能把 "A栋-103" 这类
+        // 字符串写进 tracking_no，而小程序与管理端档案都按"运单号"显示它——运营会去追一条不存在的快递。
         mvc.perform(post("/api/v2/secondhand/orders/{id}/ship", V2CommerceEndpointHarness.ORDER.value())
                         .header("Authorization", "Bearer student-token")
                         .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
                         .contentType("application/json")
                         .content("{\"deliveryMode\":\"CAMPUS_PICKUP\",\"trackingNo\":\"A栋-103\"}"))
-                .andExpect(status().isOk());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/ship", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content("{\"deliveryMode\":\"IN_PERSON\",\"trackingNo\":\"SF-9\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
 
-        ArgumentCaptor<ShipOrder> command = ArgumentCaptor.forClass(ShipOrder.class);
-        verify(trades).ship(command.capture(), any());
-        assertThat(command.getValue().carrierCode()).isEqualTo("CAMPUS_PICKUP");
-        assertThat(command.getValue().trackingNo()).isEqualTo("A栋-103");
+        // 对照（闸不是反向打死自取流程）：空白单号按"没填"处理，仍放行。
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/ship", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content("{\"deliveryMode\":\"CAMPUS_PICKUP\",\"trackingNo\":\"  \"}"))
+                .andExpect(status().isOk());
+        // 恰好一次 ship() 调用 ⇒ 上面两发假单号都没进用例（不是"报了 400 但仍然发货"）。
+        verify(trades).ship(any(), any());
     }
 
     @Test

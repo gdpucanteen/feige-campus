@@ -644,11 +644,23 @@ public class V2SecondhandOrderController {
         }
     }
 
-    /** EXPRESS 必须有运单号；当面交付/校内自取无运单，运单号可省（V73 起随 CAS 落库并回显）。 */
+    /**
+     * EXPRESS 必须有运单号；当面交付/校内自取无运单，运单号可省（V73 起随 CAS 落库并回显）。
+     *
+     * <p>反向也拒：无运单交付携带非空单号 ⇒ 400。自取交接点位自 V70 起有 {@code pickup_address} 自己的列
+     * （见 {@link #create} 的注释"不逼客户端填假单号"），把别的字符串塞进 {@code tracking_no} 会被
+     * 小程序与管理端档案按"运单号"显示，运营据此去追一条并不存在的快递；列注释与
+     * {@code SecondhandOrder.ShipmentProof} 的口径都是"无运单交付保持 NULL"。
+     */
     private static void requireTrackedDelivery(SecondhandShipRequest body) {
         if (body.deliveryMode() == SecondhandShipRequest.DeliveryMode.EXPRESS
                 && (body.trackingNo() == null || body.trackingNo().isBlank())) {
             throw ErrorCode.VALIDATION_FAILED.of("EXPRESS 发货必须提供运单号（快递单号）");
+        }
+        if (body.deliveryMode() != SecondhandShipRequest.DeliveryMode.EXPRESS
+                && body.trackingNo() != null && !body.trackingNo().isBlank()) {
+            throw ErrorCode.VALIDATION_FAILED.of(body.deliveryMode() + " 是无运单交付，不能填运单号："
+                    + "自取交接点位请写 pickupAddress，写进 trackingNo 会被显示成快递单号");
         }
     }
 

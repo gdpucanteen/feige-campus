@@ -6611,7 +6611,7 @@ export interface components {
         };
         SecondhandShipRequest: {
             /**
-             * @description EXPRESS 必带运单号；CAMPUS_PICKUP/IN_PERSON 为无运单交付，trackingNo 可省
+             * @description EXPRESS 必带运单号；CAMPUS_PICKUP/IN_PERSON 为无运单交付，trackingNo 必须缺省或空白（非空即 400——自取交接点位写 pickupAddress，运单号位只放真实快递单号）
              * @enum {string}
              */
             deliveryMode: "CAMPUS_PICKUP" | "EXPRESS" | "IN_PERSON";
