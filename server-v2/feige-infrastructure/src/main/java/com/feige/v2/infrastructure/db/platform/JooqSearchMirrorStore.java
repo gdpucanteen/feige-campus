@@ -218,8 +218,10 @@ public final class JooqSearchMirrorStore implements SearchMirrorStore {
             if (gate.excludeGated()) {
                 // 读者整体过不了闸：被闸文档（含帖级 VERIFIED_ONLY/PRIVATE/FRIENDS_ONLY）对他一律
                 // "不存在"——占位摘要召回本身就是存在性探针（SearchPolicyFilter 明令禁止）。
+                // 因此这里必须是公开面**白名单**（NULL + PUBLIC + SCHOOL_ONLY），不能用
+                // not in ('PRIVATE','FRIENDS_ONLY') 那种黑名单——后者把 VERIFIED_ONLY 又放了回来。
                 condition = condition.and(AUTHOR_SCHOOL_ID.isNull())
-                        .and(visibilityNotPrivateOrFriends());
+                        .and(visibilityPublicReachable());
             } else if (gate.requiredVerificationSchoolId() != null) {
                 // VERIFIED_SAME_SCHOOL：非闸公开文档 + 本校认证闸文档（PRIVATE/FRIENDS 永不进搜索）+ VERIFIED_ONLY。
                 condition = condition.and(AUTHOR_SCHOOL_ID.isNull()

@@ -168,6 +168,12 @@ class JooqSearchMirrorStoreTest {
                 "`author_school_id` is null", "`state` not in (?)");
         assertThat(db.wherePart()).doesNotContain("`author_verification` = ?");
         assertThat(db.lastBindings()).contains(1L, 3L);
+        // excludeGated 的自家注释写的是"被闸文档（含帖级 VERIFIED_ONLY/PRIVATE/FRIENDS_ONLY）对他一律不存在"，
+        // 但这一支此前用的是 `visibility` not in ('PRIVATE','FRIENDS_ONLY') —— VERIFIED_ONLY 照样进召回，
+        // 而占位摘要本身就是存在性探针。这里必须钉成公开面白名单（NULL + PUBLIC + SCHOOL_ONLY）。
+        assertThat(db.wherePart()).contains("`visibility` is null", "`visibility` in (?, ?)");
+        assertThat(db.wherePart()).doesNotContain("`visibility` not in");
+        assertThat(db.lastBindings()).contains("PUBLIC", "SCHOOL_ONLY");
     }
 
     @Test
