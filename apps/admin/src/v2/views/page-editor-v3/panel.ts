@@ -195,3 +195,13 @@ export function styleFieldDescriptors(manifest: LowcodeComponentManifest): Lowco
   const allowed = new Set(styleFieldKeys(manifest))
   return LOWCODE_STYLE_FIELDS.filter((spec) => allowed.has(spec.key))
 }
+
+/**
+ * 协议里有、但这个组件不开放的样式键。
+ * 面板把它们渲染成禁用行：运营看到"padding 存在但对本组件不吃"，
+ * 而不是控件凭空少了几条、读成编辑器坏了（面板标题已声明"组件白名单内"）。
+ */
+export function lockedStyleDescriptors(manifest: LowcodeComponentManifest): LowcodeStyleFieldSpec[] {
+  const allowed = new Set(styleFieldKeys(manifest))
+  return LOWCODE_STYLE_FIELDS.filter((spec) => !allowed.has(spec.key))
+}

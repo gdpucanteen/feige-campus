@@ -5,12 +5,14 @@ import { describe, expect, it } from 'vitest'
 import {
   componentPanelGroups,
   defaultPropsFor,
+  lockedStyleDescriptors,
   propFieldDescriptors,
   searchPanelItems,
   styleFieldDescriptors,
   styleFieldKeys,
 } from './panel'
 import { LOWCODE_COMPONENTS, resolveComponent } from '../../../../../../packages/api-contract/src/lowcode/component-registry'
+import { LOWCODE_STYLE_KEYS } from '../../../../../../packages/api-contract/src/lowcode/style-spec'
 
 function manifestOf(componentType: string) {
   const resolution = resolveComponent(componentType)
@@ -125,6 +127,22 @@ describe('propFieldDescriptors / defaultPropsFor', () => {
  * 从此加键只改 style-spec + 注册表白名单，面板不可能再悄悄漏。
  */
 describe('styleFieldDescriptors（面板控件覆盖注册表允许的全部样式键）', () => {
+  it('每个登记组件：可用键与禁用键互斥，并起来正好是协议全集（面板不留没人认领的键）', () => {
+    for (const manifest of LOWCODE_COMPONENTS) {
+      const open = styleFieldDescriptors(manifest).map((s) => s.key)
+      const locked = lockedStyleDescriptors(manifest).map((s) => s.key)
+      expect(locked.filter((key) => open.includes(key))).toEqual([])
+      expect([...open, ...locked].sort()).toEqual([...LOWCODE_STYLE_KEYS].sort())
+    }
+    // 至少有一个"存在禁用键"的组件，否则禁用侧的分母是空转的
+    expect(LOWCODE_COMPONENTS.some((m) => lockedStyleDescriptors(m).length > 0)).toBe(true)
+    // icon 是已知窄白名单：尺寸走 props.size ⇒ width/fontSize 落在禁用侧，color 仍在可用侧
+    const iconLocked = lockedStyleDescriptors(manifestOf('icon')).map((s) => s.key)
+    expect(iconLocked).toContain('width')
+    expect(iconLocked).toContain('fontSize')
+    expect(iconLocked).not.toContain('color')
+  })
+
   it('每个登记组件：允许的样式键与拿到的控件描述逐一对应，且都不少于 1 枚', () => {
     for (const manifest of LOWCODE_COMPONENTS) {
       const keys = styleFieldKeys(manifest)

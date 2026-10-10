@@ -1098,6 +1098,31 @@ describe('PageEditorV3', () => {
     wrapper.unmount()
   })
 
+  it('样式面板把"本组件不开放的协议键"显示成禁用行，而不是让控件凭空消失', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await flushPromises()
+    await wrapper.find('[data-component="icon"]').trigger('click')
+    await flushPromises()
+    await wrapper.find('[data-node-id="icon"]').trigger('click')
+
+    const lockedRows = wrapper.findAll('[data-test^="style-locked-"]')
+    expect(lockedRows.length).toBeGreaterThan(0)
+    const lockedKeys = lockedRows.map((row) => (row.attributes('data-test') ?? '').replace('style-locked-', ''))
+    // icon 的尺寸走 props.size ⇒ width/fontSize 归到禁用侧；color/margin 是它自己开放的
+    expect(lockedKeys).toContain('width')
+    expect(lockedKeys).toContain('fontSize')
+    expect(lockedKeys).not.toContain('color')
+    expect(lockedKeys).not.toContain('margin')
+    expect(lockedRows[0]!.find('input').attributes('disabled')).toBeDefined()
+
+    // 可写侧没被污染：禁用的不是 .pe3__field，width 不会出现在可写控件里
+    const openLabels = wrapper.findAll('.pe3__field label').map((label) => label.text())
+    expect(openLabels).toContain('color')
+    expect(openLabels).not.toContain('width')
+    wrapper.unmount()
+  })
+
   it('画布缩放：resize 消息 → style.width/height 落入文档并同步属性面板', async () => {
     const wrapper = await mountEditor()
     await wrapper.find('[data-template="campus-home-v1"]').trigger('click')

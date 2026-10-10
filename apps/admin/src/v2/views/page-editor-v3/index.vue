@@ -455,6 +455,18 @@
               />
             </div>
 
+            <!-- 协议里有、本组件不开放的键：显示为禁用行，让"这条样式不吃"看得见，
+                 而不是控件凭空少掉被读成编辑器坏了。 -->
+            <div
+              v-for="field in lockedStyleFields"
+              :key="`locked-${field.key}`"
+              class="pe3__locked"
+              :data-test="`style-locked-${field.key}`"
+            >
+              <label :title="field.hint ?? field.label">{{ field.key }}</label>
+              <el-input disabled :model-value="''" />
+            </div>
+
             <h4>{{ pe('props.visibleWhenTitle') }}</h4>
             <p class="pe3__hint">{{ pe('props.visibleWhenHint') }}</p>
             <div v-if="!selectedNodeVisibleWhen && !visibleWhenEditing" class="pe3__field">
@@ -723,7 +735,7 @@ import { LOWCODE_PAGE_ROUTES, findPageRoute } from '../../../../../../packages/a
 import { resolveComponent } from '../../../../../../packages/api-contract/src/lowcode/component-registry'
 import { LOWCODE_ACTION_TYPES, resolveActionType } from '../../../../../../packages/api-contract/src/lowcode/action-registry'
 import { LOWCODE_DATA_SOURCES, findDataSource } from '../../../../../../packages/api-contract/src/lowcode/data-source-registry'
-import { componentPanelGroups, propFieldDescriptors, searchPanelItems, styleFieldDescriptors } from './panel'
+import { componentPanelGroups, lockedStyleDescriptors, propFieldDescriptors, searchPanelItems, styleFieldDescriptors } from './panel'
 import type { PropFieldDescriptor } from './panel'
 import { useLowcodeDocument } from './composables/useLowcodeDocument'
 import FallbackCanvas from './FallbackCanvas.vue'
@@ -1305,6 +1317,12 @@ function clearVisibleWhen(): void {
 const styleFields = computed(() => {
   const manifest = selectedManifest.value
   return manifest ? styleFieldDescriptors(manifest) : []
+})
+
+/** 协议内、本组件不开放的键：面板以禁用行显示，见 panel.lockedStyleDescriptors。 */
+const lockedStyleFields = computed(() => {
+  const manifest = selectedManifest.value
+  return manifest ? lockedStyleDescriptors(manifest) : []
 })
 
 function colorSwatchOf(colorKey: string): string {
@@ -2421,6 +2439,10 @@ onBeforeUnmount(() => {
 .pe3__field .pe3__json { flex: 1 100%; }
 .pe3__field .pe3__json .el-textarea__inner { min-height: 72px; font: 12px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; resize: vertical; }
 .pe3__field-error { flex: 1 100%; margin: 0; color: #f56c6c; font-size: 12px; }
+/* 本组件不开放的协议键：独立类名，不复用 .pe3__field（既有用例按 .pe3__field input 取值） */
+.pe3__locked { display: flex; align-items: center; gap: 8px; margin: 4px 0; font-size: 13px; opacity: 0.55; }
+.pe3__locked label { width: 130px; color: #606266; text-decoration: line-through; text-decoration-thickness: 1px; }
+.pe3__locked .el-input { flex: 1; min-width: 0; }
 .pe3__array { flex: 1 100%; display: flex; flex-direction: column; gap: 4px; }
 .pe3__array-row { display: flex; align-items: flex-end; gap: 6px; padding: 4px 6px; border: 1px solid #ebeef5; border-radius: 4px; }
 .pe3__array-index { color: #909399; font-size: 12px; align-self: center; }
