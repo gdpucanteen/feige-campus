@@ -116,6 +116,22 @@ function Test-ProductionEnvironmentValues {
     }
 }
 
+# 微信登录渠道词表：V2 后端读 FEIGE_V2_IDENTITY_WECHAT_APP_ID/APP_SECRET，不读支付侧的
+# WECHAT_APP_SECRET（两套凭据分开轮换是刻意的）。不合进上面的阻断集——渠道未配置时应用侧
+# 本就 503 fail-closed，把它变成部署阻断会逼操作员为一条暂不启用的小程序登录链路造凭据。
+# 但操作员必须在部署前看得见这一层，否则"WECHAT_APP_SECRET 填了小程序仍不可用"要查半天。
+function Test-WechatLoginChannelVocabulary {
+    $appId = [Environment]::GetEnvironmentVariable('FEIGE_V2_IDENTITY_WECHAT_APP_ID')
+    $appSecret = [Environment]::GetEnvironmentVariable('FEIGE_V2_IDENTITY_WECHAT_APP_SECRET')
+    if ([string]::IsNullOrWhiteSpace($appId) -or [string]::IsNullOrWhiteSpace($appSecret)) {
+        Add-Check '微信登录渠道' 'INFO' '未注入 FEIGE_V2_IDENTITY_WECHAT_APP_ID/APP_SECRET ⇒ 小程序微信登录不可用（应用侧 503 fail-closed），H5 账密登录不受影响'
+        return
+    }
+    $school = [Environment]::GetEnvironmentVariable('FEIGE_V2_IDENTITY_WECHAT_DEFAULT_SCHOOL_ID')
+    if ([string]::IsNullOrWhiteSpace($school)) { $school = '1（yml 默认，须为真实存在的学校，否则微信新客建号 404）' }
+    Add-Check '微信登录渠道' 'PASS' ("appid/secret 已注入；无感建号默认校 {0}" -f $school)
+}
+
 Write-Host '=========================================='
 Write-Host ("  V2 部署清单校验  环境: {0}" -f $Environment)
 Write-Host ("  仓库根: {0}" -f $Root)
@@ -135,6 +151,7 @@ if ($script:Failed -gt 0) {
 }
 
 Test-ProductionEnvironmentValues
+Test-WechatLoginChannelVocabulary
 
 # ---------------------------------------------------------------- 1. compose 渲染
 $composeText = ''
