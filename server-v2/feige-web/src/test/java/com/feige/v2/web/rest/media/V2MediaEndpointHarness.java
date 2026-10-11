@@ -27,6 +27,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.SerializationFeature;
+import org.springframework.http.converter.ByteArrayHttpMessageConverter;
 import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -76,7 +77,9 @@ final class V2MediaEndpointHarness {
                 new V2GatewayProperties(null, false, null, null, null).publicPaths());
         return MockMvcBuilders.standaloneSetup(controller)
                 .setControllerAdvice(new RestErrorHandler())
-                .setMessageConverters(new JacksonJsonHttpMessageConverter(viewMapper))
+                // standalone 设置会替换默认转换器：除 JSON 外还要保留 byte[]（application/octet-stream）
+                // 绑定能力，否则同源代理上传端点在本台架下会 415，测不到真实行为。
+                .setMessageConverters(new ByteArrayHttpMessageConverter(), new JacksonJsonHttpMessageConverter(viewMapper))
                 .addFilters(new TraceIdFilter(), authentication)
                 .build();
     }

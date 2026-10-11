@@ -13,9 +13,10 @@ import com.feige.v2.kernel.id.PublicId;
  * 二手商品"想要"用例（契约 {@code getSecondhandWantState} / {@code wantSecondhandListing} /
  * {@code unwantSecondhandListing}，V65 批次）。
  *
- * <p>"想要"是交易意图事实：想要/取消/查询三条用例的第一步都是商品详情可见性校验
- * （复用 {@link SecondhandListingApplicationService#detail} 的 403/404 口径——跨校 404、
- * 同校不可见 403），可见性判定不在这里复述第二份。
+ * <p>"想要"是交易意图事实：同租户校验复用 {@link SecondhandListingApplicationService} 的
+ * 404 口径——想要/查询要求商品对校内公开可见（走 {@code detail}，跨校 404、同校不可见 403），
+ * 而取消想要只要求"本校存在"（走 {@code requireExists}，已下架也允许收回想取消），
+ * 可见性判定不在这里复述第二份。
  *
  * <p>三条不可让的口径：
  * <ol>
@@ -70,7 +71,9 @@ public class SecondhandListingWantApplicationService {
     public WantState unwant(ActiveTenant actor, PublicId listingId) {
         Objects.requireNonNull(actor, "actor");
         Objects.requireNonNull(listingId, "listingId");
-        listings.detail(actor, listingId);
+        // 取消只要"本校存在"：商品已被下架（REMOVED）/进入审核也不该挡住收回想要
+        // （不走 detail 的公开可见性，否则本校非卖家访客会被 403 永久卡住）。
+        listings.requireExists(actor, listingId);
         wants.deleteWant(actor.tenantId(), listingId, actor.actorId());
         return new WantState(listingId, false, wants.countWant(actor.tenantId(), listingId));
     }

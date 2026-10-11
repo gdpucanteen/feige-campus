@@ -119,6 +119,9 @@ public final class JooqSecondhandOrderRepository implements SecondhandOrderRepos
     /** V73：交付方式与运单号（发货 CAS 时冻结；无运单交付 tracking_no 为 NULL，历史行为 NULL）。 */
     private static final Field<String> CARRIER_CODE = field(name("secondhand_order", "carrier_code"), String.class);
     private static final Field<String> TRACKING_NO = field(name("secondhand_order", "tracking_no"), String.class);
+    /** V80：交接留言快照（下单 remark / 发货 ship_note），选填，未填为 NULL。 */
+    private static final Field<String> REMARK = field(name("secondhand_order", "remark"), String.class);
+    private static final Field<String> SHIP_NOTE = field(name("secondhand_order", "ship_note"), String.class);
 
     /** 显式类型化投影：星号读回来的 DATETIME(6) 会是 Timestamp，类型化字段直接 ClassCastException。 */
     private static final Field<?>[] COLUMNS = {ID, TENANT_ID, ORDER_NO, LISTING_ID, SELLER_ID, BUYER_ID, ITEM_TITLE,
@@ -126,7 +129,7 @@ public final class JooqSecondhandOrderRepository implements SecondhandOrderRepos
             ORDER_STATE, PAYMENT_STATE, SHIPPING_STATE, ESCROW_STATE, SETTLEMENT_STATE,
             PAID_AT, SHIPPED_AT, RECEIVED_AT, COMPLETED_AT, CANCELLED_AT, CLOSED_AT, PENDING_REFUND_TICKET,
             CREATED_AT, UPDATED_AT, VERSION, DOC_CIPHERTEXT.as(ARBITRATIONS_CIPHERTEXT), PICKUP_ADDRESS,
-            CARRIER_CODE, TRACKING_NO};
+            REMARK, CARRIER_CODE, TRACKING_NO, SHIP_NOTE};
 
     private final DSLContext dsl;
     private final AesGcmCipher cipher;
@@ -254,8 +257,10 @@ public final class JooqSecondhandOrderRepository implements SecondhandOrderRepos
                     .set(CLOSED_AT, utc(order.closedAt()))
                     .set(PENDING_REFUND_TICKET, bytes(order.pendingRefundTicket()))
                     .set(PICKUP_ADDRESS, order.pickupAddress())
+                    .set(REMARK, order.remark())
                     .set(CARRIER_CODE, order.carrierCode())
                     .set(TRACKING_NO, order.trackingNo())
+                    .set(SHIP_NOTE, order.shipNote())
                     .set(CREATED_AT, utc(order.createdAt()))
                     .set(UPDATED_AT, utc(order.createdAt()))
                     .set(VERSION, order.version())
@@ -294,8 +299,10 @@ public final class JooqSecondhandOrderRepository implements SecondhandOrderRepos
                 .set(CLOSED_AT, utc(next.closedAt()))
                 .set(PENDING_REFUND_TICKET, bytes(next.pendingRefundTicket()))
                 .set(PICKUP_ADDRESS, next.pickupAddress())
+                .set(REMARK, next.remark())
                 .set(CARRIER_CODE, next.carrierCode())
                 .set(TRACKING_NO, next.trackingNo())
+                .set(SHIP_NOTE, next.shipNote())
                 .set(UPDATED_AT, utc(latestFact(next)))
                 .set(VERSION, expectVersion + 1)
                 .where(ID.eq(UuidBytes.toBytes(next.orderId().uuid())))
@@ -426,8 +433,10 @@ public final class JooqSecondhandOrderRepository implements SecondhandOrderRepos
                 arbitrations,
                 id(row.get(PENDING_REFUND_TICKET)),
                 row.get(PICKUP_ADDRESS),
+                row.get(REMARK),
                 row.get(CARRIER_CODE),
-                row.get(TRACKING_NO));
+                row.get(TRACKING_NO),
+                row.get(SHIP_NOTE));
     }
 
     private static Money money(Record row, Field<Long> minor, Field<String> currency, PublicId orderId) {

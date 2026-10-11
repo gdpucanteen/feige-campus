@@ -110,6 +110,8 @@ class V2SecondhandOrderControllerTest {
         assertThat(command.getValue().tenantId()).isEqualTo(V2CommerceEndpointHarness.TENANT_A);
         assertThat(command.getValue().pickupAddress()).as("自取地点随命令进用例（V70 起落库）")
                 .isEqualTo("宿舍区 5 栋快递驿站");
+        assertThat(command.getValue().remark()).as("V80 下单留言随命令进用例（随下单冻结，V74 起是'收下即丢'）")
+                .isEqualTo("明天能发吗");
         assertThat(actor.getValue().actorId()).isEqualTo(V2CommerceEndpointHarness.STUDENT);
         assertThat(key.getValue().value()).isEqualTo(V2CommerceEndpointHarness.IDEMPOTENCY_KEY);
     }
@@ -355,6 +357,8 @@ class V2SecondhandOrderControllerTest {
         verify(trades).ship(command.capture(), any());
         assertThat(command.getValue().carrierCode()).isEqualTo("EXPRESS");
         assertThat(command.getValue().trackingNo()).isEqualTo("SF1234567890");
+        assertThat(command.getValue().note()).as("V80 发货留言随凭证进用例（随发货冻结并在订单视图回显）")
+                .isEqualTo("周末发");
         assertThat(command.getValue().approvalRef()).isNull();
         assertThat(command.getValue().tenantId()).isEqualTo(V2CommerceEndpointHarness.TENANT_A);
         assertThat(command.getValue().orderId()).isEqualTo(V2CommerceEndpointHarness.ORDER);
@@ -486,7 +490,7 @@ class V2SecondhandOrderControllerTest {
     }
 
     @Test
-    @DisplayName("POST /{id}/refund：提交证据 ⇒ 503（退款主张没有证据槽位），空 detail 时理由仍带枚举名")
+    @DisplayName("POST /{id}/refund：契约不再声明 evidenceMediaIds——老客户端带上它 ⇒ 400，绝不静默收下再丢掉")
     void refundWithEvidenceIsRefused() throws Exception {
         mvc.perform(post("/api/v2/secondhand/orders/{id}/refund", V2CommerceEndpointHarness.ORDER.value())
                         .header("Authorization", "Bearer student-token")
@@ -494,8 +498,8 @@ class V2SecondhandOrderControllerTest {
                         .contentType("application/json")
                         .content("{\"refundAmountMinor\":100,\"currency\":\"CNY\",\"reason\":\"DAMAGED\","
                                 + "\"evidenceMediaIds\":[\"" + V2CommerceEndpointHarness.LISTING.value() + "\"]}"))
-                .andExpect(status().isServiceUnavailable())
-                .andExpect(jsonPath("$.code").value("CAPABILITY_NOT_CONFIGURED"));
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
         verifyNoInteractions(trades);
 
         when(trades.requestRefund(any(), any())).thenReturn(V2CommerceEndpointHarness.paidOrder());
@@ -600,7 +604,7 @@ class V2SecondhandOrderControllerTest {
     }
 
     @Test
-    @DisplayName("POST /{id}/arbitration：立案即交证据 ⇒ 503（举证是立案之后的独立用例）；描述过短 ⇒ 400")
+    @DisplayName("POST /{id}/arbitration：契约不再声明 evidenceMediaIds ⇒ 400；描述过短 ⇒ 400")
     void arbitrationShapeGuards() throws Exception {
         mvc.perform(post("/api/v2/secondhand/orders/{id}/arbitration", V2CommerceEndpointHarness.ORDER.value())
                         .header("Authorization", "Bearer student-token")
@@ -608,8 +612,8 @@ class V2SecondhandOrderControllerTest {
                         .contentType("application/json")
                         .content("{\"claimType\":\"COMPENSATION\",\"description\":\"请赔偿我的损失\","
                                 + "\"evidenceMediaIds\":[\"" + V2CommerceEndpointHarness.LISTING.value() + "\"]}"))
-                .andExpect(status().isServiceUnavailable())
-                .andExpect(jsonPath("$.code").value("CAPABILITY_NOT_CONFIGURED"));
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
         mvc.perform(post("/api/v2/secondhand/orders/{id}/arbitration", V2CommerceEndpointHarness.ORDER.value())
                         .header("Authorization", "Bearer student-token")
                         .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
@@ -617,6 +621,52 @@ class V2SecondhandOrderControllerTest {
                         .content("{\"claimType\":\"COMPENSATION\",\"description\":\"太短\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(trades);
+    }
+
+    @Test
+    @DisplayName("POST /{id}/arbitration/{caseId}/evidence：201，案号与文件引用进命令；空引用 ⇒ 400")
+    void submitArbitrationEvidenceSubmitsFileReference() throws Exception {
+        PublicId caseId = PublicId.random();
+        when(trades.submitArbitrationEvidence(any(), any())).thenReturn(V2CommerceEndpointHarness.paidOrder());
+        when(trades.findForActor(any(), any())).thenReturn(V2CommerceEndpointHarness.paidOrder());
+
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/arbitration/{caseId}/evidence",
+                        V2CommerceEndpointHarness.ORDER.value(), caseId.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content("{\"fileReference\":\"blob://evidence/1\",\"description\":\"开箱视频\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(V2CommerceEndpointHarness.ORDER.value()));
+
+        ArgumentCaptor<TradeApplicationService.SubmitArbitrationEvidence> command =
+                ArgumentCaptor.forClass(TradeApplicationService.SubmitArbitrationEvidence.class);
+        verify(trades).submitArbitrationEvidence(command.capture(), any());
+        assertThat(command.getValue().orderId()).isEqualTo(V2CommerceEndpointHarness.ORDER);
+        assertThat(command.getValue().caseId()).isEqualTo(caseId);
+        assertThat(command.getValue().fileReference()).isEqualTo("blob://evidence/1");
+        assertThat(command.getValue().description()).isEqualTo("开箱视频");
+
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/arbitration/{caseId}/evidence",
+                        V2CommerceEndpointHarness.ORDER.value(), caseId.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content("{\"fileReference\":\"\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    }
+
+    @Test
+    @DisplayName("POST /{id}/arbitration/{caseId}/evidence：缺 Idempotency-Key ⇒ 400，且不得碰到用例")
+    void submitArbitrationEvidenceRequiresIdempotencyKey() throws Exception {
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/arbitration/{caseId}/evidence",
+                        V2CommerceEndpointHarness.ORDER.value(), PublicId.random().value())
+                        .header("Authorization", "Bearer student-token")
+                        .contentType("application/json")
+                        .content("{\"fileReference\":\"blob://evidence/1\"}"))
+                .andExpect(status().isBadRequest());
         verifyNoInteractions(trades);
     }
 

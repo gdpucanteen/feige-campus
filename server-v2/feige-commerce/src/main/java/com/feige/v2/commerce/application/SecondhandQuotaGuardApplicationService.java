@@ -41,13 +41,16 @@ public class SecondhandQuotaGuardApplicationService {
     private final PublicId systemOperatorId;
     private final TimeProvider time;
     private final com.feige.v2.kernel.observability.V2Metrics metrics;
+    /** 单卖家"下架多件 + 一条通知"必须同事务（不静默删除）。 */
+    private final com.feige.v2.kernel.tx.UnitOfWork unitOfWork;
 
     public SecondhandQuotaGuardApplicationService(SecondhandListingRepository listings,
                                                   SecondhandGlobalSettingRepository settingsStore,
                                                   SecondhandMembershipEntitlementRepository entitlements,
                                                   NotificationPort notifications,
                                                   PublicId systemOperatorId, TimeProvider time,
-                                                  com.feige.v2.kernel.observability.V2Metrics metrics) {
+                                                  com.feige.v2.kernel.observability.V2Metrics metrics,
+                                                  com.feige.v2.kernel.tx.UnitOfWork unitOfWork) {
         this.listings = Objects.requireNonNull(listings, "listings");
         this.settingsStore = Objects.requireNonNull(settingsStore, "settingsStore");
         this.entitlements = Objects.requireNonNull(entitlements, "entitlements");
@@ -55,10 +58,12 @@ public class SecondhandQuotaGuardApplicationService {
         this.systemOperatorId = Objects.requireNonNull(systemOperatorId, "systemOperatorId");
         this.time = Objects.requireNonNull(time, "time");
         this.metrics = Objects.requireNonNull(metrics, "metrics");
+        this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
     }
 
-    /** 单轮处理结果（观测口径）。 */
-    public record RoundSummary(int sellersScanned, int sellersOverQuota, int listingsDelisted) {
+    /** 单轮处理结果（观测口径）；{@code truncated=true} 表示本轮达单轮卖家上限、仍有卖家未扫到。 */
+    public record RoundSummary(int sellersScanned, int sellersOverQuota, int listingsDelisted,
+                               boolean truncated) {
     }
 
     /** 对一个租户执行一轮到期超额处理。 */
@@ -66,19 +71,25 @@ public class SecondhandQuotaGuardApplicationService {
         SecondhandGlobalSettings settings = readSettings(tenantId);
         var handling = settings.expiryHandling();
         if (handling.overQuotaStrategy() != SecondhandGlobalSettings.ExpiryHandling.Strategy.DELIST_OLDEST) {
-            return new RoundSummary(0, 0, 0);
+            return new RoundSummary(0, 0, 0, false);
         }
-        SecondhandGlobalSettings.GraduationSeason graduation = settings.graduationSeason();
-        int freeQuota = graduation.activeAt(time.now()) ? graduation.quota()
-                : settings.quota().freeListingQuota();
-        int retained = freeQuota + Math.max(0, handling.keepRecentN());
+        SecondhandGlobalSettings.EffectiveQuota effective = settings.effectiveQuotaAt(time.now());
+        // "免费不限制"（freeUnlimited 或 freeListingQuota==0）与毕业季活动不限制口径下不存在超额：
+        // 发布闸放行任意数量，守卫必须整租户跳过——否则会把"承诺不限制"的租户在线商品批量下架为 REMOVED。
+        if (effective.unlimited()) {
+            return new RoundSummary(0, 0, 0, false);
+        }
+        int retained = effective.freeQuota() + Math.max(0, handling.keepRecentN());
 
         List<SellerOnlineCount> counts = listings.countOnlineGroupBySeller(tenantId);
         int scanned = 0;
         int overSellers = 0;
         int delisted = 0;
+        boolean truncated = false;
         for (SellerOnlineCount count : counts) {
             if (scanned >= MAX_SELLERS_PER_ROUND) {
+                // 单轮卖家上限：超出的卖家本轮不处理，必须显式暴露（避免静默漏处理造成长期饥饿）。
+                truncated = true;
                 break;
             }
             scanned++;
@@ -90,9 +101,11 @@ public class SecondhandQuotaGuardApplicationService {
                 continue;
             }
             overSellers++;
-            delisted += delistOldestBeyond(tenantId, count.sellerId(), count.onlineCount(), retained);
+            // 单卖家"下架多件 + 一条卖家通知"同一事务：下架必有通知（不静默删除是硬边界）。
+            delisted += unitOfWork.inTransaction(
+                    () -> delistOldestBeyond(tenantId, count.sellerId(), count.onlineCount(), retained));
         }
-        return new RoundSummary(scanned, overSellers, delisted);
+        return new RoundSummary(scanned, overSellers, delisted, truncated);
     }
 
     // ------------------------------------------------------------------ 内部

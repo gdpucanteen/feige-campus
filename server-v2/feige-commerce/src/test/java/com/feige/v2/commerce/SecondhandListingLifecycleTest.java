@@ -67,7 +67,8 @@ class SecondhandListingLifecycleTest {
             settings, entitlements, verifications, time);
     private final SecondhandListingApplicationService service = new SecondhandListingApplicationService(listings,
             orders, reservations, idempotency, identifiers, time, policy,
-            com.feige.v2.kernel.observability.V2Metrics.noop());
+            com.feige.v2.kernel.observability.V2Metrics.noop(),
+            com.feige.v2.kernel.tx.UnitOfWork.passthrough());
 
     private final PublicId seller = PublicId.random();
     private final PublicId stranger = PublicId.random();
@@ -121,7 +122,8 @@ class SecondhandListingLifecycleTest {
     void publishedListingCanBeReservedWithoutManualSeed() {
         CommerceFakes.Reservations isolated = new CommerceFakes.Reservations();
         SecondhandListingApplicationService fresh = new SecondhandListingApplicationService(listings, orders,
-                isolated, idempotency, identifiers, time, policy, com.feige.v2.kernel.observability.V2Metrics.noop());
+                isolated, idempotency, identifiers, time, policy, com.feige.v2.kernel.observability.V2Metrics.noop(),
+                com.feige.v2.kernel.tx.UnitOfWork.passthrough());
         SecondhandListing published = fresh.publish(sellerTenant(), command("无需手工种库存行的商品"),
                 IdempotencyKey.of("publish-key-no-seed"));
 
@@ -169,7 +171,8 @@ class SecondhandListingLifecycleTest {
         org.mockito.Mockito.when(mockPolicy.assertCanPublish(any())).thenReturn(withinDecision);
         org.mockito.Mockito.when(mockPolicy.publishPolicy(any())).thenReturn(overDecision);
         var racing = new SecondhandListingApplicationService(listings, orders, reservations, idempotency,
-                identifiers, time, mockPolicy, com.feige.v2.kernel.observability.V2Metrics.noop());
+                identifiers, time, mockPolicy, com.feige.v2.kernel.observability.V2Metrics.noop(),
+                com.feige.v2.kernel.tx.UnitOfWork.passthrough());
 
         var thrown = catchThrowable(() -> racing.publish(sellerTenant(),
                 new PublishListing(TENANT, "竞态第 2 件", "描述正文", ConditionLevel.GOOD, PRICE, null,

@@ -40,18 +40,22 @@ public class SecondhandMembershipApplicationService {
     private final IdempotentCommandRepository idempotency;
     private final OrderNumberGenerator identifiers;
     private final TimeProvider time;
+    /** 显式事务边界：占键 → insert 权益 → 结算键必须同提交同回滚。 */
+    private final com.feige.v2.kernel.tx.UnitOfWork unitOfWork;
 
     public SecondhandMembershipApplicationService(SecondhandPolicyApplicationService policy,
                                                   SecondhandGlobalSettingRepository settingsStore,
                                                   SecondhandMembershipEntitlementRepository entitlements,
                                                   IdempotentCommandRepository idempotency,
-                                                  OrderNumberGenerator identifiers, TimeProvider time) {
+                                                  OrderNumberGenerator identifiers, TimeProvider time,
+                                                  com.feige.v2.kernel.tx.UnitOfWork unitOfWork) {
         this.policy = Objects.requireNonNull(policy, "policy");
         this.settingsStore = Objects.requireNonNull(settingsStore, "settingsStore");
         this.entitlements = Objects.requireNonNull(entitlements, "entitlements");
         this.idempotency = Objects.requireNonNull(idempotency, "idempotency");
         this.identifiers = Objects.requireNonNull(identifiers, "identifiers");
         this.time = Objects.requireNonNull(time, "time");
+        this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
     }
 
     // ------------------------------------------------------------------ 查询
@@ -88,30 +92,34 @@ public class SecondhandMembershipApplicationService {
         }
 
         String scopedKey = idempotencyKey.scopedTo(actor.actorId(), ACTION_PURCHASE);
-        Optional<IdempotentCommandRepository.Claim> existing = idempotency.lookup(scopedKey);
-        if (existing.isPresent()) {
-            Invariant.check(existing.get().completed(), ErrorCode.CONFLICT,
-                    "同一幂等键的购买仍在执行中，请稍后以同一键重试");
-            return loadOwn(actor, existing.get().resultId());
-        }
+        // 占键 → insert PENDING 权益 → 结算键是三步写：任一半独立提交都会留下"占着键却没有权益"
+        // （幂等键永久卡"执行中"，同一键再也买不了会员）。整段共用一个事务。
+        return unitOfWork.inTransaction(() -> {
+            Optional<IdempotentCommandRepository.Claim> existing = idempotency.lookup(scopedKey);
+            if (existing.isPresent()) {
+                Invariant.check(existing.get().completed(), ErrorCode.CONFLICT,
+                        "同一幂等键的购买仍在执行中，请稍后以同一键重试");
+                return loadOwn(actor, existing.get().resultId());
+            }
 
-        PublicId entitlementId = identifiers.nextPublicId();
-        Instant now = time.now();
-        Invariant.check(idempotency.tryClaim(new IdempotentCommandRepository.Claim(scopedKey, actor.actorId(),
-                        actor.tenantId(), ACTION_PURCHASE, entitlementId, now, null)),
-                ErrorCode.CONFLICT, "购买请求正在处理中，请以同一幂等键重试");
+            PublicId entitlementId = identifiers.nextPublicId();
+            Instant now = time.now();
+            Invariant.check(idempotency.tryClaim(new IdempotentCommandRepository.Claim(scopedKey, actor.actorId(),
+                            actor.tenantId(), ACTION_PURCHASE, entitlementId, now, null)),
+                    ErrorCode.CONFLICT, "购买请求正在处理中，请以同一幂等键重试");
 
-        SecondhandMembershipEntitlementRepository.Entitlement pending =
-                SecondhandMembershipEntitlementRepository.Entitlement.pending(entitlementId, actor.tenantId(),
-                        actor.actorId(),
-                        new SecondhandMembershipEntitlementRepository.Entitlement.Plan(plan.planCode(),
-                                plan.durationDays()),
-                        plan.priceAmountMinor(), "CNY", plan.bonusQuota(), now);
-        if (!entitlements.insert(pending)) {
-            throw ErrorCode.CONFLICT.of("会员权益登记冲突，请以同一幂等键重试");
-        }
-        idempotency.complete(scopedKey, entitlementId, time.now());
-        return pending;
+            SecondhandMembershipEntitlementRepository.Entitlement pending =
+                    SecondhandMembershipEntitlementRepository.Entitlement.pending(entitlementId, actor.tenantId(),
+                            actor.actorId(),
+                            new SecondhandMembershipEntitlementRepository.Entitlement.Plan(plan.planCode(),
+                                    plan.durationDays()),
+                            plan.priceAmountMinor(), "CNY", plan.bonusQuota(), now);
+            if (!entitlements.insert(pending)) {
+                throw ErrorCode.CONFLICT.of("会员权益登记冲突，请以同一幂等键重试");
+            }
+            idempotency.complete(scopedKey, entitlementId, time.now());
+            return pending;
+        });
     }
 
     /**

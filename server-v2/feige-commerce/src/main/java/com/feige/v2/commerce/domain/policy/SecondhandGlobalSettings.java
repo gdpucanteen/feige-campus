@@ -77,6 +77,27 @@ public record SecondhandGlobalSettings(Quota quota, Membership membership,
                 FeePolicy.defaults());
     }
 
+    /**
+     * 有效免费额度解析（单一事实源）：毕业季窗口内用活动额度与活动"免费不限制"口径，
+     * 窗口外回落普通配置。发布闸（{@link PublishDecision}）、到期下架守卫
+     * （{@code SecondhandQuotaGuardApplicationService}）与到期预览
+     * （{@code SecondhandPolicyApplicationService#expiryPreview}）必须共用本方法——
+     * 三处曾各算一遍，其中两处漏读 {@code unlimited} 导致"承诺不限制却被下架/被虚报下架"。
+     *
+     * <p>{@code unlimited=true} 时 {@code freeQuota} 仍如实统计（供展示），但不构成额度天花板。
+     */
+    public EffectiveQuota effectiveQuotaAt(Instant now) {
+        Objects.requireNonNull(now, "now");
+        boolean graduationActive = graduationSeason.activeAt(now);
+        int freeQuota = graduationActive ? graduationSeason.quota() : quota.freeListingQuota();
+        boolean unlimited = graduationActive ? graduationSeason.unlimited() : quota.unlimited();
+        return new EffectiveQuota(freeQuota, unlimited, graduationActive);
+    }
+
+    /** 有效免费额度三要素；{@code unlimited=true} 表示免费在线数不受限（发布闸放行、下架守卫跳过）。 */
+    public record EffectiveQuota(int freeQuota, boolean unlimited, boolean graduationActive) {
+    }
+
     /** Configurable secondhand transaction fees in basis points (10000 = 100%). */
     public record FeePolicy(
             int buyerServiceFeeBps,

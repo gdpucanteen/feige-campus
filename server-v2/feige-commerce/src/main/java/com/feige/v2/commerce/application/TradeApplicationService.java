@@ -171,7 +171,7 @@ public class TradeApplicationService {
         this.verifications = Objects.requireNonNull(verifications, "verifications");
         if ((secondhandSettings == null) != (memberships == null)
                 || (memberships == null) != (feeSnapshots == null)) {
-            throw new IllegalArgumentException("???????????????????");
+            throw new IllegalArgumentException("二手设置、会员与费率快照三项必须同时提供或同时缺省");
         }
         this.secondhandSettings = secondhandSettings;
         this.memberships = memberships;
@@ -182,7 +182,7 @@ public class TradeApplicationService {
 
     public record PlaceSecondhandOrder(long tenantId, PublicId listingId, PublicId sellerId, PublicId buyerId,
                                        String itemTitle, Money price, int quantity, String traceId,
-                                       String pickupAddress) {
+                                       String pickupAddress, String remark) {
     }
 
     /** 支付到账通知：由支付上下文（验签 + 复核）投递；本服务仍会回查支付事实，通知本身不作为事实来源。 */
@@ -191,7 +191,7 @@ public class TradeApplicationService {
     }
 
     public record ShipOrder(long tenantId, PublicId orderId, String carrierCode, String trackingNo,
-                            String approvalRef, String traceId) {
+                            String note, String approvalRef, String traceId) {
     }
 
     public record ConfirmReceipt(long tenantId, PublicId orderId, String approvalRef, String reason, String traceId) {
@@ -338,7 +338,7 @@ public class TradeApplicationService {
         SecondhandOrder created = SecondhandOrder.open(new SecondhandOrder.NewOrder(orderId, command.tenantId(),
                 identifiers.nextOrderNo(command.tenantId(), OrderNumberGenerator.Channel.SECONDHAND, now),
                 command.listingId(), command.sellerId(), command.buyerId(), command.itemTitle(),
-                fees.buyerTotal(), now, command.pickupAddress()));
+                fees.buyerTotal(), now, command.pickupAddress(), command.remark()));
         Supervision buyer = Supervision.byParty(actor.actorId(), actor.role(), "买家下单", now);
         if (!orders.insert(created)) {
             // 唯一键冲突说明同一订单已被其他实例落库，直接返回既有事实而不是重复执行。
@@ -470,7 +470,7 @@ public class TradeApplicationService {
         SecondhandOrder order = load(command.tenantId(), command.orderId());
         Supervision supervision = supervisionFor(actor, "卖家发货", command.approvalRef());
         SecondhandOrder shipped = order.markShipped(new SecondhandOrder.ShipmentProof(command.carrierCode(),
-                command.trackingNo(), time.now()), supervision, order.orderState(), order.version());
+                command.trackingNo(), command.note(), time.now()), supervision, order.orderState(), order.version());
         commit(order, shipped, ACTION_SHIP, supervision, command.traceId());
         publish(EventKind.SECONDHAND_SHIPPED, shipped, command.traceId(),
                 new ShippedPayload(shipped.orderId(), shipped.buyerId(), shipped.sellerId(), shipped.trackingNo()));
@@ -936,10 +936,10 @@ public class TradeApplicationService {
         boolean inserted = feeSnapshots.insert(SecondhandFeeSnapshot.of(tenantId, orderId, fees, now));
         if (!inserted) {
             SecondhandFeeSnapshot existing = feeSnapshots.find(tenantId, orderId)
-                    .orElseThrow(() -> ErrorCode.CONFLICT.of("????????????????: " + orderId));
+                    .orElseThrow(() -> ErrorCode.CONFLICT.of("费用快照写入冲突但读取不到既有行: " + orderId));
             Invariant.check(existing.buyerTotal().equals(fees.buyerTotal())
                     && existing.sellerNet().equals(fees.sellerNet()), ErrorCode.CONFLICT,
-                    "????????????????: " + orderId);
+                    "费用快照与既有记录不一致: " + orderId);
         }
     }
 

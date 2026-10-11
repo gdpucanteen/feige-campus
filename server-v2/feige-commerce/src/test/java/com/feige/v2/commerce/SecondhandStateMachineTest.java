@@ -287,7 +287,7 @@ class SecondhandStateMachineTest {
                 SettlementState.SETTLED, t0, t0, t0, t0, t0, null, null, 1L,
                 List.of(new ArbitrationCase(caseId, buyerId, sellerId, "收货后才发现质量问题",
                         ArbitrationCase.State.FILED, null, null, t0, t0.plus(Duration.ofDays(7)),
-                        null, null, null, List.of(), 1L)), null, null, null, null);
+                        null, null, null, List.of(), 1L)), null, null, null, null, null, null);
         orders.put(settledWithCase);
 
         service.ruleArbitration(new RuleArbitration(TENANT, settledWithCase.orderId(), caseId,
@@ -397,7 +397,7 @@ class SecondhandStateMachineTest {
                 buyerId, "免费送", Money.ZERO_CNY, Money.ZERO_CNY, Money.ZERO_CNY, null, null,
                 TradeOrderState.RESERVED, PaymentState.UNPAID, TradeShippingState.NOT_SHIPPED,
                 TradeEscrowState.HELD, SettlementState.NOT_SETTLED, T0, null, null, null, null, null, null, 1L,
-                List.of(), null, null, null, null), ErrorCode.TRADE_STATE_TRANSITION_DENIED);
+                List.of(), null, null, null, null, null, null), ErrorCode.TRADE_STATE_TRANSITION_DENIED);
     }
 
     @Test
@@ -405,7 +405,7 @@ class SecondhandStateMachineTest {
     void conditionalMoveAndVersionCasAreEnforced() {
         SecondhandOrder placed = placed(PRICE);
         Supervision sellerSupervision = Supervision.byParty(sellerId, ActorRole.STUDENT, "发货", time.now());
-        SecondhandOrder.ShipmentProof proof = new SecondhandOrder.ShipmentProof("SF", "SF-0", time.now());
+        SecondhandOrder.ShipmentProof proof = new SecondhandOrder.ShipmentProof("SF", "SF-0", null, time.now());
 
         assertDenied(() -> placed.markShipped(proof, sellerSupervision, TradeOrderState.PAID, placed.version()),
                 ErrorCode.TRADE_STATE_TRANSITION_DENIED);
@@ -417,13 +417,14 @@ class SecondhandStateMachineTest {
 
         // 并发抢写：两个写入者基于同一快照迁移，只有 CAS 成功者能落库
         SecondhandOrder paid = pay(placed);
-        SecondhandOrder winner = paid.markShipped(new SecondhandOrder.ShipmentProof("SF", "SF-win", time.now()),
+        SecondhandOrder winner = paid.markShipped(new SecondhandOrder.ShipmentProof("SF", "SF-win", null, time.now()),
                 sellerSupervision, TradeOrderState.PAID, paid.version());
         assertThat(orders.compareAndSet(winner, TradeOrderState.PAID, paid.version())).isTrue();
-        SecondhandOrder loser = paid.markShipped(new SecondhandOrder.ShipmentProof("SF", "SF-lose", time.now()),
+        SecondhandOrder loser = paid.markShipped(new SecondhandOrder.ShipmentProof("SF", "SF-lose", null, time.now()),
                 sellerSupervision, TradeOrderState.PAID, paid.version());
         assertThat(orders.compareAndSet(loser, TradeOrderState.PAID, paid.version())).isFalse();
-        assertDenied(() -> service.ship(new ShipOrder(TENANT, paid.orderId(), "SF", "SF-late", null, "t"), seller),
+        assertDenied(() -> service.ship(new ShipOrder(TENANT, paid.orderId(), "SF", "SF-late", null, null, "t"),
+                seller),
                 ErrorCode.TRADE_STATE_TRANSITION_DENIED);
 
         SecondhandOrder stored = orders.findById(paid.orderId()).orElseThrow();
@@ -437,7 +438,7 @@ class SecondhandStateMachineTest {
     void placementAndPaymentAreIdempotent() {
         reservations.stock(listingId, 3);
         PlaceSecondhandOrder command = new PlaceSecondhandOrder(TENANT, listingId, sellerId, buyerId, "考研资料",
-                PRICE, 1, "t", null);
+                PRICE, 1, "t", null, null);
         IdempotencyKey key = IdempotencyKey.of("place-key-0001");
         SecondhandOrder first = service.placeOrder(command, buyer, key);
         SecondhandOrder replay = service.placeOrder(command, buyer, key);
@@ -495,7 +496,7 @@ class SecondhandStateMachineTest {
         assertDenied(() -> service.approveRefund(new ApproveRefund(TENANT, forced.orderId(),
                 PublicId.random(), PRICE, "TICKET-9528", "直接退", "t"), admin), ErrorCode.TRADE_ALREADY_SHIPPED);
 
-        assertDenied(() -> service.ship(new ShipOrder(43L, forced.orderId(), "SF", "SF9", "AP", "t"), admin),
+        assertDenied(() -> service.ship(new ShipOrder(43L, forced.orderId(), "SF", "SF9", null, "AP", "t"), admin),
                 ErrorCode.TENANT_MISMATCH);
         assertDenied(() -> orders.findByIdInTenant(forced.orderId(), 43L).orElseThrow(), ErrorCode.TENANT_MISMATCH);
     }
@@ -920,7 +921,7 @@ class SecondhandStateMachineTest {
     private SecondhandOrder placed(Money amount) {
         reservations.stock(listingId, 1);
         return service.placeOrder(new PlaceSecondhandOrder(TENANT, listingId, sellerId, buyerId, "九成新材料",
-                amount, 1, "t", null), buyer, IdempotencyKey.of(String.format("place-%06d", sequence.incrementAndGet())));
+                amount, 1, "t", null, null), buyer, IdempotencyKey.of(String.format("place-%06d", sequence.incrementAndGet())));
     }
 
     private SecondhandOrder pay(SecondhandOrder order) {
@@ -940,7 +941,7 @@ class SecondhandStateMachineTest {
     }
 
     private ShipOrder shipCmd(SecondhandOrder order) {
-        return new ShipOrder(TENANT, order.orderId(), "SF", "SF-" + sequence.incrementAndGet(), null, "t");
+        return new ShipOrder(TENANT, order.orderId(), "SF", "SF-" + sequence.incrementAndGet(), null, null, "t");
     }
 
     @Test
@@ -949,15 +950,16 @@ class SecondhandStateMachineTest {
         SecondhandOrder paid = pay(placed(PRICE));
 
         // EXPRESS 缺运单号：客户端缺陷，400 且订单不迁移
-        assertDenied(() -> service.ship(new ShipOrder(TENANT, paid.orderId(), "EXPRESS", "  ", null, "t"), seller),
+        assertDenied(() -> service.ship(new ShipOrder(TENANT, paid.orderId(), "EXPRESS", "  ", null, null, "t"),
+                seller),
                 ErrorCode.VALIDATION_FAILED);
         assertThat(service.findForActor(seller, paid.orderId()).shippingState())
                 .as("被拒的发货不得推进物流轴")
                 .isEqualTo(TradeShippingState.NOT_SHIPPED);
 
         // 当面交付：无运单号发货成功，交付事实（方式 + 空单号）留在聚合上
-        SecondhandOrder shipped = service.ship(new ShipOrder(TENANT, paid.orderId(), "IN_PERSON", null, null, "t"),
-                seller);
+        SecondhandOrder shipped = service.ship(
+                new ShipOrder(TENANT, paid.orderId(), "IN_PERSON", null, null, null, "t"), seller);
         assertThat(shipped.shippingState()).isEqualTo(TradeShippingState.SHIPPED);
         assertThat(shipped.carrierCode()).isEqualTo("IN_PERSON");
         assertThat(shipped.trackingNo()).as("无运单交付如实存 NULL").isNull();
@@ -968,7 +970,7 @@ class SecondhandStateMachineTest {
     void expressShipFreezesTrackingNumber() {
         SecondhandOrder paid = pay(placed(PRICE));
         SecondhandOrder shipped = service.ship(
-                new ShipOrder(TENANT, paid.orderId(), "EXPRESS", "SF-77", null, "t"), seller);
+                new ShipOrder(TENANT, paid.orderId(), "EXPRESS", "SF-77", null, null, "t"), seller);
         assertThat(shipped.carrierCode()).isEqualTo("EXPRESS");
         assertThat(shipped.trackingNo()).isEqualTo("SF-77");
     }

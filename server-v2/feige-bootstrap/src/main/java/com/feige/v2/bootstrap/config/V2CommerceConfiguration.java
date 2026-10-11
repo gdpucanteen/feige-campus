@@ -661,9 +661,11 @@ public class V2CommerceConfiguration {
             NotificationPort notifications,
             CommerceConfiguration configuration,
             TimeProvider time,
+            UnitOfWork unitOfWork,
             com.feige.v2.kernel.observability.V2Metrics metrics) {
         return new com.feige.v2.commerce.application.SecondhandQuotaGuardApplicationService(listings, settingsStore,
-                membershipEntitlements, notifications, configuration.policy().systemOperatorId(), time, metrics);
+                membershipEntitlements, notifications, configuration.policy().systemOperatorId(), time, metrics,
+                unitOfWork);
     }
 
     /**
@@ -673,8 +675,9 @@ public class V2CommerceConfiguration {
     @Bean
     com.feige.v2.bootstrap.event.SecondhandQuotaGuardWorker secondhandQuotaGuardWorker(
             com.feige.v2.commerce.application.SecondhandQuotaGuardApplicationService guard,
-            SecondhandListingRepository listings) {
-        return new com.feige.v2.bootstrap.event.SecondhandQuotaGuardWorker(guard, listings);
+            SecondhandListingRepository listings,
+            com.feige.v2.kernel.observability.V2Metrics metrics) {
+        return new com.feige.v2.bootstrap.event.SecondhandQuotaGuardWorker(guard, listings, metrics);
     }
 
     /** 二手全局设置用例：管理端读写的唯一入口（web 层不依赖 *Repository 端口）。 */

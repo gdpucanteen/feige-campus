@@ -94,9 +94,18 @@ public interface SecondhandMembershipEntitlementRepository {
                     bonusQuota, starts, expires, paymentOrderId, paidAt, createdAt, version + 1);
         }
 
+        /**
+         * 生效判定（与真仓储 {@code JooqSecondhandMembershipEntitlementRepository.findActive} 同口径）：
+         * {@code ACTIVE} 且 {@code expires_at > now}。
+         *
+         * <p><b>不含 {@code starts_at} 下界</b>：续费叠加（{@link #activate}）会把新权益的
+         * {@code starts_at} 放在旧权益到期之后，而"当前生效的权益"按 {@code expires_at} 最大者取
+         * （仓储 {@code ORDER BY expires_at DESC LIMIT 1}），故 {@code starts_at} 只作展示/续期对齐用，
+         * 不参与生效过滤——内存实现必须与真仓储一致，否则同一个用户在两套实现下会员权益不同。
+         */
         public boolean effectiveAt(Instant now) {
-            return state == State.ACTIVE && startsAt != null && expiresAt != null
-                    && !startsAt.isAfter(now) && expiresAt.isAfter(now);
+            Objects.requireNonNull(now, "now");
+            return state == State.ACTIVE && expiresAt != null && expiresAt.isAfter(now);
         }
 
         /** 激活/绑定的前置：只有待支付权益还能推进。 */

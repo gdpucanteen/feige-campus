@@ -53,7 +53,8 @@ class SecondhandListingUpdateTest {
             settings, entitlements, verifications, time);
     private final SecondhandListingApplicationService service = new SecondhandListingApplicationService(listings,
             orders, reservations, idempotency, identifiers, time, policy,
-            com.feige.v2.kernel.observability.V2Metrics.noop());
+            com.feige.v2.kernel.observability.V2Metrics.noop(),
+            com.feige.v2.kernel.tx.UnitOfWork.passthrough());
 
     private final PublicId seller = PublicId.random();
     private final PublicId stranger = PublicId.random();

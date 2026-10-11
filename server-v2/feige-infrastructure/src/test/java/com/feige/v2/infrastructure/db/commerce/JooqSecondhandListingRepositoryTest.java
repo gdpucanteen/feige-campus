@@ -159,7 +159,7 @@ class JooqSecondhandListingRepositoryTest {
     }
 
     @Test
-    @DisplayName("游标翻页渲染成 ID > 绑定值并按 ID 升序 limit n+1，绝不用 offset")
+    @DisplayName("浏览页游标渲染成 ID < 绑定值并按 ID 倒序 limit n+1，绝不用 offset")
     void cursorPageUsesIdKeyset() {
         PublicId cursor = PublicId.random();
 
@@ -167,15 +167,15 @@ class JooqSecondhandListingRepositoryTest {
                 null, null, null, null, null), cursor.value(), 20);
 
         String sql = db.lastSql().toLowerCase(Locale.ROOT);
-        assertThat(sql).contains("`id` > ?").contains("order by `secondhand_listing`.`id`").contains("limit ?")
+        assertThat(sql).contains("`id` < ?").contains("order by `secondhand_listing`.`id` desc").contains("limit ?")
                 .doesNotContain(" offset ");
-        // 绑定顺序：租户、状态、游标（ID > ?）、limit —— 游标在第三位而不是第二位。
+        // 绑定顺序：租户、状态、游标（ID < ?）、limit —— 游标在第三位而不是第二位。
         assertThat(db.lastBindings()[2]).isEqualTo(UuidBytes.toBytes(cursor.uuid()));
     }
 
     @Test
-    @DisplayName("用户橱窗按契约「时间倒序」：ID < 游标 + ORDER BY ID DESC；校内浏览仍是升序")
-    void showcasePagesNewestFirstWhileBrowseStaysOldestFirst() {
+    @DisplayName("C 端三处（橱窗 / 我的发布 / 校内浏览）统一时间倒序：ID < 游标 + ORDER BY ID DESC")
+    void clientSurfacesPageNewestFirst() {
         PublicId cursor = PublicId.random();
         repository.findPageBySellerForShowcase(1001L, PublicId.random(), cursor.value(), 20);
 
@@ -184,11 +184,32 @@ class JooqSecondhandListingRepositoryTest {
         // 橱窗口径三件套：匿名不进橱窗、只在售、软删不进（与契约 listUserListings 同口径）
         assertThat(showcase).contains("anonymous").contains("`state` = ?").contains("`deleted_at` is null");
 
-        // 正对照：升序仍是 browse/mine 的口径，改动不能把三条路一起翻成倒序
+        // 我的发布：同一倒序口径（契约 listMySecondhandListings 声明「最新发布的排在最前」）
+        repository.findPageBySeller(1001L, PublicId.random(), cursor.value(), 20);
+        assertThat(db.lastSql().toLowerCase(Locale.ROOT)).contains("`id` < ?")
+                .contains("order by `secondhand_listing`.`id` desc");
+
+        // 校内浏览：同样倒序——三处共用 scanDesc，改动不能漏掉这一路
         repository.findPageByTenantForBrowse(1001L, new SecondhandListingRepository.ListingFilter(
                 null, null, null, null, null), cursor.value(), 20);
-        assertThat(db.lastSql().toLowerCase(Locale.ROOT)).contains("`id` > ?")
-                .doesNotContain("order by `secondhand_listing`.`id` desc");
+        assertThat(db.lastSql().toLowerCase(Locale.ROOT)).contains("`id` < ?")
+                .contains("order by `secondhand_listing`.`id` desc");
+    }
+
+    @Test
+    @DisplayName("管理端审核队列刻意相反：ID > 游标 + ORDER BY ID 升序（FIFO，最久等待的先处理）")
+    void adminReviewQueueStaysFifo() {
+        PublicId cursor = PublicId.random();
+
+        repository.findPageByState(1001L, State.REVIEWING, cursor.value(), 20);
+
+        String queue = db.lastSql().toLowerCase(Locale.ROOT);
+        assertThat(queue).contains("`id` > ?").contains("`state` = ?").contains("`deleted_at` is null")
+                .contains("order by `secondhand_listing`.`id`")
+                // 只在 ORDER BY 处判方向：投影列里有 description_ciphertext，整串搜 "desc" 会误判。
+                .doesNotContain("`id` desc");
+        // 绑定顺序：租户、状态、游标、limit —— 与倒序三处结构相同，只是方向相反。
+        assertThat(db.lastBindings()[2]).isEqualTo(UuidBytes.toBytes(cursor.uuid()));
     }
 
     @Test

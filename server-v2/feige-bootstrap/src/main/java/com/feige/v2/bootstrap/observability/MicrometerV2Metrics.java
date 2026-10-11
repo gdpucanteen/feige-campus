@@ -78,6 +78,10 @@ public final class MicrometerV2Metrics implements V2Metrics {
         }
     }
 
+    @Override public void secondhandQuotaGuardFailure() {
+        registry.counter("feige_v2_secondhand_quota_guard_failure_total").increment();
+    }
+
     @Override public void secondhandProfileAccessed() {
         registry.counter("feige_v2_secondhand_profile_access_total").increment();
     }

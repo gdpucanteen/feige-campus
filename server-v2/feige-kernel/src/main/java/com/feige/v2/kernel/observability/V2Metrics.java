@@ -31,6 +31,9 @@ public interface V2Metrics {
     /** 到期超额处理自动下架件数（DELIST_OLDEST 策略，KEEP_ALL 恒不发）。 */
     void secondhandQuotaGuardDelist(long count);
 
+    /** 到期超额处理单租户处理失败计数（原先异常只落日志、无告警面）。 */
+    void secondhandQuotaGuardFailure();
+
     /** 二手 360° 档案查看（查看即审计的观测面，与访问审计表同源）。 */
     void secondhandProfileAccessed();
 
@@ -47,6 +50,7 @@ public interface V2Metrics {
             @Override public void wsOnlineSessions(int count) { }
             @Override public void secondhandListingPublish(String outcome) { }
             @Override public void secondhandQuotaGuardDelist(long count) { }
+            @Override public void secondhandQuotaGuardFailure() { }
             @Override public void secondhandProfileAccessed() { }
         };
     }

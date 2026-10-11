@@ -90,11 +90,14 @@ import org.springframework.web.bind.annotation.RestController;
  * <ul>
  *   <li>{@code paymentId}／{@code refundId}：订单聚合只固化"实付金额 + 付款/持有账户"，
  *       渠道支付号与退款工单号不作为订单事实保留（工单号只进结算命令的幂等键），无事实可回；
+ *       <b>契约已同步移除这两格</b>（见各 schema 注释），不再"声明了却永远缺席"；
+ *       前端判"是否退过款"改用 {@code refundAmountMinor}（聚合里真实落账的退款额）。
  *       {@code deliveryMode}／{@code trackingNo} 自 V73 起随发货 CAS 冻结进订单（无运单交付
  *       trackingNo 为 NULL，未发货两键都缺席）；</li>
  *   <li>{@code buyer}/{@code seller} 的 {@code handle} 与 {@code verification}：身份域没有
  *       "按账号 ID 批量取展示名/认证态"的出口（{@code GET /profile} 那条在途），
- *       因此当事人快照只带 {@code authorId} 这一个真事实。</li>
+ *       因此当事人快照只带 {@code authorId} 这一个真事实；<b>契约已把这两格从 required 移出</b>，
+ *       契约因此与实现同口径，而不是让门禁走"判不了"通道。</li>
  * </ul>
  */
 @RestController
@@ -138,8 +141,9 @@ public class V2SecondhandOrderController {
      * <p>{@code quantity} 固定为 1：二手商品是一物一单（{@code SecondhandListing} 没有"多件库存"的
      * 事实，V14 的 {@code secondhand_listing_stock} 由 {@code ReservationRepository} 按件扣减，
      * 但契约的下单体里没有数量位）。契约的 {@code pickupAddress} 自 V70 起随单落库为文本快照
-     * （买家自取地点，可选；地址簿条目的后续改动不影响已成立订单），{@code remark} 仍只是
-     * 留言通道不落库。
+     * （买家自取地点，可选；地址簿条目的后续改动不影响已成立订单）；{@code remark}（给卖家的交接
+     * 留言）自 V80 起同样随单冻结落库并在订单视图回显——在此之前它是"收下即丢弃"，
+     * 买家填了以为卖家看得到，实际两端都读不到。
      */
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
@@ -152,7 +156,7 @@ public class V2SecondhandOrderController {
         requireClientPriceMatchesListing(body, listing);
         SecondhandOrder placed = trades.placeOrder(new PlaceSecondhandOrder(actor.tenantId(), listing.listingId(),
                 listing.sellerId(), actor.actorId(), listing.title(), listing.price(), SINGLE_UNIT,
-                TraceIdFilter.of(request), body.pickupAddress()), actor, key);
+                TraceIdFilter.of(request), body.pickupAddress(), body.remark()), actor, key);
         return viewOf(placed);
     }
 
@@ -198,8 +202,8 @@ public class V2SecondhandOrderController {
      * 卖家发货（契约 {@code POST /api/v2/secondhand/orders/{id}/ship}）。
      *
      * <p>契约的 {@code deliveryMode} 落到领域的 {@code carrierCode}（同一个事实：这一单按什么方式交付），
-     * 随发货 CAS 冻结进订单并在视图中回显。{@code note} 在领域里没有落点（物流备注属于
-     * {@code logistics_event}，当前无写入口），因此收下但不向领域传任何一处——不落库也不回显。
+     * 随发货 CAS 冻结进订单并在视图中回显。{@code note}（发货留言）自 V80 起同样随发货冻结落库并
+     * 在订单视图回显——在此之前它"收下但不向领域传任何一处"，卖家写了以为买家看得到。
      *
      * <p>交付凭证口径（V73 起）：{@code EXPRESS} 必须带运单号（客户端缺陷 → 400）；
      * {@code CAMPUS_PICKUP}/{@code IN_PERSON} 是无运单交付，运单号可省——配合 V70 的
@@ -214,7 +218,7 @@ public class V2SecondhandOrderController {
         requireTrackedDelivery(body);
         SecondhandOrder shipped = trades.ship(new ShipOrder(actor.tenantId(), requireId(id),
                 body.deliveryMode().name(), body.trackingNo() == null ? null : body.trackingNo().trim(),
-                null, TraceIdFilter.of(request)), actor);
+                body.note(), null, TraceIdFilter.of(request)), actor);
         return viewOf(shipped);
     }
 
@@ -267,8 +271,10 @@ public class V2SecondhandOrderController {
      * 重放就能对同一笔可退余额投出两条退款命令。工单号不回出现在响应里（订单不持有工单事实），
      * 因此也不存在"泄露给对手方"的问题。
      *
-     * <p>{@code evidenceMediaIds} 非空一律 503：退款申请在领域里没有证据槽位（举证只属于仲裁案），
-     * 收下即丢弃——用户以为凭证已提交，卖家与管理员看到的却是一句理由。
+     * <p>{@code evidenceMediaIds} 已从契约的退款请求体移除（V80 契约修正）：退款申请在领域里
+     * 没有证据槽位，举证只属于仲裁案。契约此前声明了这两格而实现一律 503，等于"声明即承诺"的
+     * 反面——用户以为凭证已提交，卖家看到的却只有一句理由。要带凭证请先立案再走
+     * {@code POST /{id}/arbitration/{caseId}/evidence}，那是唯一有证据槽位的入口。
      */
     @PostMapping("/{id}/refund")
     @ResponseStatus(HttpStatus.ACCEPTED)
@@ -277,7 +283,6 @@ public class V2SecondhandOrderController {
                                                        HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
         requireIdempotencyKey(request);
-        requireNoRefundEvidence(body.evidenceMediaIds());
         SecondhandOrder requested = trades.requestRefund(new RequestRefund(actor.tenantId(), requireId(id),
                 PublicId.random(), money(body.refundAmountMinor(), body.currency()), refundReason(body), null,
                 TraceIdFilter.of(request)), actor);
@@ -309,8 +314,8 @@ public class V2SecondhandOrderController {
      * 那会让任一方把第三人拖进一场与自己无关的争议。 {@code claimType} 与 {@code claimedAmountMinor}
      * 是<b>诉求</b>，领域里主张只有 {@code claim} 一段文本，因此把类型并进主张前缀原样留痕；
      * 裁决金额由管理员在 {@code ruleArbitration} 处独立给出，绝不由申索赔的数决定。
-     * {@code evidenceMediaIds} 同退款：立案时没有证据槽位（举证是 {@code submitArbitrationEvidence}
-     * 那一步、需要案号），非空即 503。
+     * 立案时没有证据槽位：举证是立案之后的独立用例 {@code submitArbitrationEvidence}
+     * （契约 {@code POST /{id}/arbitration/{caseId}/evidence}），见 {@link #submitArbitrationEvidence}。
      */
     @PostMapping("/{id}/arbitration")
     @ResponseStatus(HttpStatus.ACCEPTED)
@@ -319,13 +324,44 @@ public class V2SecondhandOrderController {
                                                          HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
         requireIdempotencyKey(request);
-        requireNoArbitrationEvidence(body.evidenceMediaIds());
         PublicId orderId = requireId(id);
         SecondhandOrder order = trades.findForActor(actor, orderId);
         PublicId respondent = order.buyerId().equals(actor.actorId()) ? order.sellerId() : order.buyerId();
         SecondhandOrder filed = trades.fileArbitration(new FileArbitration(actor.tenantId(), orderId, respondent,
                 body.claimType().name() + "：" + body.description(), TraceIdFilter.of(request)), actor);
         return viewOf(filed);
+    }
+
+    /**
+     * 提交仲裁证据（契约 {@code POST /api/v2/secondhand/orders/{id}/arbitration/{caseId}/evidence}）。
+     *
+     * <p>这是纠纷闭环里此前缺掉的一环：立案入口自始可用，但"立案之后怎么举证"没有任何端点——
+     * 立案/退款的 503 文案却叫用户"先立案再提交证据"，指向一个并不存在的路由。本端点补上它，
+     * 并把契约里那两处"声明了却永远 503"的 {@code evidenceMediaIds} 一并移除（见各类注释）。
+     *
+     * <p>访问控制三段语义全部由领域给出、本类不改写：案号不属于本单 → 404（{@code requireCase}）；
+     * 跨校订单 → 404（{@code findForActor}）；非本案当事人或举证窗口已关 → 403/409
+     * （{@code submitArbitrationEvidence} 的当事人判定与 {@code evidenceClosed} 校验）。
+     * 证据正文按密文落案卷，PII 不进日志。
+     *
+     * <p>证据<b>不另建一张物流事件表</b>：它属于仲裁案卷的加密值列表，一旦拆成独立表，
+     * "这一条证据属于哪一个案、举证窗口是否已关"就要靠两张表对账才能判——而案号与窗口
+     * 恰恰是判定能否举证的唯一依据。真要落地物流轨迹事实，请按"迁移 + 读写路径一起交付"
+     * 成体系地建，不要在这里顺手写一行。
+     */
+    @PostMapping("/{id}/arbitration/{caseId}/evidence")
+    @ResponseStatus(HttpStatus.CREATED)
+    public SecondhandOrderView submitArbitrationEvidence(@PathVariable String id,
+                                                         @PathVariable String caseId,
+                                                         @RequestBody @Valid ArbitrationEvidenceRequest body,
+                                                         HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        requireIdempotencyKey(request);
+        PublicId orderId = requireId(id);
+        SecondhandOrder updated = trades.submitArbitrationEvidence(
+                new TradeApplicationService.SubmitArbitrationEvidence(actor.tenantId(), orderId, requireId(caseId),
+                        body.fileReference(), body.description(), TraceIdFilter.of(request)), actor);
+        return viewOf(trades.findForActor(actor, updated.orderId()));
     }
 
     // ------------------------------------------------------------------ 支付编排
@@ -408,8 +444,7 @@ public class V2SecondhandOrderController {
     /** 契约 {@code SecondhandRefundRequest}。 */
     public record SecondhandRefundRequest(@NotNull @PositiveOrZero Long refundAmountMinor,
                                           @NotNull @Pattern(regexp = "^[A-Z]{3}$") String currency,
-                                          @NotNull RefundReason reason, @Size(max = 1000) String detail,
-                                          @Size(max = 9) List<PublicId> evidenceMediaIds) {
+                                          @NotNull RefundReason reason, @Size(max = 1000) String detail) {
 
         /** 契约 {@code SecondhandRefundRequest.reason}。 */
         public enum RefundReason {
@@ -417,10 +452,9 @@ public class V2SecondhandOrderController {
         }
     }
 
-    /** 契约 {@code ArbitrationRequest}。 */
+    /** 契约 {@code ArbitrationRequest}；举证不在立案里，见 {@link #submitArbitrationEvidence}。 */
     public record ArbitrationRequest(@NotNull ClaimType claimType,
                                      @NotNull @Size(min = 5, max = 2000) String description,
-                                     @Size(max = 18) List<PublicId> evidenceMediaIds,
                                      @PositiveOrZero Long claimedAmountMinor,
                                      @Pattern(regexp = "^[A-Z]{3}$") String currency) {
 
@@ -428,6 +462,11 @@ public class V2SecondhandOrderController {
         public enum ClaimType {
             REFUND_FOR_ME, REFUND_FOR_SELLER, SPLIT, COMPENSATION
         }
+    }
+
+    /** 契约 {@code ArbitrationEvidenceRequest}。 */
+    public record ArbitrationEvidenceRequest(@NotNull @Size(min = 1, max = 512) String fileReference,
+                                             @Size(max = 500) String description) {
     }
 
     // ------------------------------------------------------------------ 契约形状（响应）
@@ -445,8 +484,9 @@ public class V2SecondhandOrderController {
     public record SecondhandOrderView(PublicId id, PublicId listingId, String orderNo, String listingTitle,
                                       PublicId coverMediaId, PartyView buyer, PartyView seller,
                                       State state, Long amountMinor, Long refundAmountMinor, String currency,
-                                      PublicId paymentId, PublicId refundId, boolean escrowReleased,
-                                      ArbitrationState arbitrationState, String deliveryMode, String trackingNo,
+                                      boolean escrowReleased, ArbitrationState arbitrationState,
+                                      PublicId arbitrationCaseId, String deliveryMode, String trackingNo,
+                                      String remark, String shipNote,
                                       Long version, Instant createdAt, Instant paidAt, Instant shippedAt,
                                       Instant confirmedAt, Instant completedAt, String pickupAddress) {
 
@@ -495,9 +535,19 @@ public class V2SecondhandOrderController {
                 covers.get(order.listingId()), PartyView.of(authors, order.buyerId()),
                 PartyView.of(authors, order.sellerId()), stateOf(order), price.minor(),
                 order.refundedAmount().isPositive() ? order.refundedAmount().minor() : null, price.currency(),
-                null, null, order.escrowState() == TradeEscrowState.RELEASED, arbitrationStateOf(order),
-                order.carrierCode(), order.trackingNo(), order.version(), order.createdAt(), order.paidAt(),
+                order.escrowState() == TradeEscrowState.RELEASED, arbitrationStateOf(order),
+                latestArbitrationCaseId(order), order.carrierCode(), order.trackingNo(),
+                order.remark(), order.shipNote(), order.version(), order.createdAt(), order.paidAt(),
                 order.shippedAt(), order.receivedAt(), order.completedAt(), order.pickupAddress());
+    }
+
+    /**
+     * 最近一件争议案的 ID：举证与裁决都要按它寻址，而契约此前只给了 {@code arbitrationState} 这一个
+     * 派生枚举，客户端拿到"OPEN"却无处可提交证据。无争议时返回 null（non_null 序列化下整键缺席）。
+     */
+    static PublicId latestArbitrationCaseId(SecondhandOrder order) {
+        List<ArbitrationCase> cases = order.arbitrations();
+        return cases.isEmpty() ? null : cases.get(cases.size() - 1).caseId();
     }
 
     /**
@@ -661,20 +711,6 @@ public class V2SecondhandOrderController {
                 && body.trackingNo() != null && !body.trackingNo().isBlank()) {
             throw ErrorCode.VALIDATION_FAILED.of(body.deliveryMode() + " 是无运单交付，不能填运单号："
                     + "自取交接点位请写 pickupAddress，写进 trackingNo 会被显示成快递单号");
-        }
-    }
-
-    private static void requireNoRefundEvidence(List<PublicId> evidenceMediaIds) {
-        if (evidenceMediaIds != null && !evidenceMediaIds.isEmpty()) {
-            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("退款申请没有证据槽位：举证只属于仲裁案，"
-                    + "先走 /arbitration 立案再提交证据，否则用户以为已提交而卖家只看到一句理由");
-        }
-    }
-
-    private static void requireNoArbitrationEvidence(List<PublicId> evidenceMediaIds) {
-        if (evidenceMediaIds != null && !evidenceMediaIds.isEmpty()) {
-            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("立案时不能同时提交证据：举证是立案之后的独立用例"
-                    + "（需要返回的案号），当前未装配该入口");
         }
     }
 

@@ -5,6 +5,7 @@ import java.util.Objects;
 import java.util.Optional;
 
 import com.feige.v2.contracts.access.AccessDecision;
+import com.feige.v2.contracts.identity.AuthorSnapshot;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
@@ -189,8 +190,9 @@ public final class ReportApplicationService {
                         ContentInteractionVerb.REPORT));
             }
             case USER -> {
-                // 用户主页举报不设内容闸门，由隐私端口在举报受理前校验；但目标必须真实存在
-                // （B2）：零校验会让任意 UUID 都能开出工单，污染管理端裁决队列。
+                // 用户主页举报不设内容闸门，但目标必须真实存在（B2）：零校验会让任意 UUID 都能
+                // 开出工单，污染管理端裁决队列。归属学校校验落在 tenantOf 的 USER 分支（取目标账号
+                // 的 homeSchoolId 再 requireSameTenant）——论坛审查 2026-10-12 P2-2。
                 if (actors.findActor(targetId).isEmpty()) {
                     throw ErrorCode.RESOURCE_NOT_FOUND.of("被举报用户不存在");
                 }
@@ -206,7 +208,17 @@ public final class ReportApplicationService {
                     .map(Comment::tenantId)
                     .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("评论不存在"));
             case LISTING, COURSE -> ctx.tenantId();
-            case USER -> ctx.tenantId();
+            // 用户目标的租户 = 目标账号的归属学校（论坛审查 2026-10-12 P2-2）：此前直接返回
+            // ctx.tenantId()，让下面的 requireSameTenant 恒真——A 校可对 B 校用户开举报工单并落入
+            // A 校队列（A 校管理员可见 B 校用户 PublicId），404/201 差异还构成全局账号存在性预言机。
+            case USER -> {
+                AuthorSnapshot target = actors.findActor(targetId)
+                        .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("被举报用户不存在"));
+                if (target.homeSchoolId() == null) {
+                    throw new V2Exception(ErrorCode.TENANT_MISMATCH, "被举报用户没有归属学校，无法受理");
+                }
+                yield target.homeSchoolId();
+            }
         };
         ctx.tenant().requireSameTenant(tenantId);
         return tenantId;

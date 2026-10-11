@@ -121,7 +121,7 @@ class SecondhandWriteAtomicityIT {
                 new JooqOrderNumberAllocator(dsl, time), time,
                 new SecondhandPolicyApplicationService(listings, new JooqSecondhandGlobalSettingRepository(dsl),
                         new JooqSecondhandMembershipEntitlementRepository(dsl), verifications(), time),
-                com.feige.v2.kernel.observability.V2Metrics.noop());
+                com.feige.v2.kernel.observability.V2Metrics.noop(), unitOfWork);
     }
 
     @BeforeEach

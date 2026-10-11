@@ -31,11 +31,11 @@ public final class PublishDecision {
 
         SecondhandGlobalSettings.Quota quota = settings.quota();
         SecondhandGlobalSettings.GraduationSeason graduation = settings.graduationSeason();
-        boolean graduationActive = graduation.activeAt(now);
-
-        // 毕业季覆盖普通额度：窗口内用活动额度与活动"免费不限制"口径
-        int freeQuota = graduationActive ? graduation.quota() : quota.freeListingQuota();
-        boolean unlimited = graduationActive ? graduation.unlimited() : quota.unlimited();
+        // 有效额度口径与到期下架守卫、到期预览共用同一解析，避免三处漂移
+        SecondhandGlobalSettings.EffectiveQuota effective = settings.effectiveQuotaAt(now);
+        boolean graduationActive = effective.graduationActive();
+        int freeQuota = effective.freeQuota();
+        boolean unlimited = effective.unlimited();
 
         int memberBonus = membership == null ? 0 : membership.bonusQuota();
         int effectiveQuota = freeQuota + memberBonus;

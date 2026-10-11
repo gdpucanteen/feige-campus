@@ -112,12 +112,13 @@ public class SecondhandPolicyApplicationService {
         Instant expiresAt = entitlement == null ? Instant.EPOCH : entitlement.expiresAt();
         long onlineCount = onlineCount(actor);
 
-        SecondhandGlobalSettings.GraduationSeason graduation = settings.graduationSeason();
-        int freeQuotaAfter = graduation.activeAt(now) ? graduation.quota() : settings.quota().freeListingQuota();
+        SecondhandGlobalSettings.EffectiveQuota effective = settings.effectiveQuotaAt(now);
+        int freeQuotaAfter = effective.freeQuota();
         var handling = settings.expiryHandling();
         boolean delist = handling.overQuotaStrategy() == SecondhandGlobalSettings.ExpiryHandling.Strategy.DELIST_OLDEST;
         int retained = freeQuotaAfter + (delist ? handling.keepRecentN() : 0);
-        long over = Math.max(0, onlineCount - retained);
+        // "免费不限制"口径下没有回落、没有超额：预览受影响清单必须为空（与下架守卫同一口径）。
+        long over = effective.unlimited() ? 0 : Math.max(0, onlineCount - retained);
 
         // 契约口径：KEEP_ALL(全部保留豁免)恒为空——只有 DELIST_OLDEST 才有"将受影响清单"
         List<ExpiryAffected> affected = over == 0 || !delist ? List.of()

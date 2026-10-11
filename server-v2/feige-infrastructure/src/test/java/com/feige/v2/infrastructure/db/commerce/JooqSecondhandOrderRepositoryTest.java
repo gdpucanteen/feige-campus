@@ -79,8 +79,10 @@ class JooqSecondhandOrderRepositoryTest {
             field(name("version"), Long.class),
             field(name("arbitrations_ciphertext"), byte[].class),
             field(name("pickup_address"), String.class),
+            field(name("remark"), String.class),
             field(name("carrier_code"), String.class),
-            field(name("tracking_no"), String.class)};
+            field(name("tracking_no"), String.class),
+            field(name("ship_note"), String.class)};
 
     private static final byte[] KEY_32 = "0123456789abcdef0123456789abcdef".getBytes(StandardCharsets.UTF_8);
     private static final Instant T0 = Instant.parse("2026-09-19T02:00:00Z");
@@ -93,7 +95,7 @@ class JooqSecondhandOrderRepositoryTest {
     private final JooqSecondhandOrderRepository repository = new JooqSecondhandOrderRepository(db.dsl(), cipher);
 
     @Test
-    @DisplayName("insert 绑定全部聚合事实：28 个绑定值含五轴状态、在途退款工单与 version=1")
+    @DisplayName("insert 绑定全部聚合事实：33 个绑定值含五轴状态、在途退款工单、交接留言与 version=1")
     void insertBindsEveryAggregateFact() {
         PublicId orderId = PublicId.random();
         SecondhandOrder order = newOrder(orderId);
@@ -103,9 +105,9 @@ class JooqSecondhandOrderRepositoryTest {
         String sql = db.lastSql().toLowerCase(Locale.ROOT);
         assertThat(sql).startsWith("insert into `secondhand_order`");
         assertThat(sql).contains("`order_no`").contains("`item_title`").contains("`paid_minor`")
-                .contains("`escrow_state`").contains("`settlement_state`");
+                .contains("`escrow_state`").contains("`settlement_state`").contains("`remark`").contains("`ship_note`");
         Object[] bindings = db.lastBindings();
-        assertThat(bindings).hasSize(31);
+        assertThat(bindings).hasSize(33);
         assertThat((byte[]) bindings[0]).isEqualTo(UuidBytes.toBytes(orderId.uuid()));
         assertThat(bindings[1]).isEqualTo(1001L);
         assertThat(bindings[2]).isEqualTo("SH-1001-20260919-00000001");
@@ -119,12 +121,14 @@ class JooqSecondhandOrderRepositoryTest {
         assertThat(bindings[17]).isEqualTo("NOT_SETTLED");
         // 第 24 位是在途退款工单（V26 新列）：新开单没有退款，必须是 NULL 而不是全零字节。
         assertThat(bindings[24]).isNull();
-        // V73 发货三列：取件地址随开单事实落库，承运商/单号未发货为 NULL。
+        // V73 发货三列与 V80 交接留言：取件地址/下单留言随开单事实落库，承运商/单号/发货留言未发货为 NULL。
         assertThat(bindings[25]).isEqualTo("宿舍区 5 栋快递驿站");
-        assertThat(bindings[26]).isNull();
+        assertThat(bindings[26]).as("V80 下单留言随开单事实落库").isEqualTo("周日下午在图书馆门口交易");
         assertThat(bindings[27]).isNull();
-        assertThat(bindings[28]).isEqualTo(UTC_T0);
-        assertThat(bindings[30]).isEqualTo(1L);
+        assertThat(bindings[28]).isNull();
+        assertThat(bindings[29]).as("V80 发货留言未发货为 NULL").isNull();
+        assertThat(bindings[30]).isEqualTo(UTC_T0);
+        assertThat(bindings[32]).isEqualTo(1L);
     }
 
     @Test
@@ -150,7 +154,8 @@ class JooqSecondhandOrderRepositoryTest {
                 order.shippingState(), order.escrowState(), order.settlementState(), order.createdAt(),
                 order.paidAt(), order.shippedAt(), order.receivedAt(), order.completedAt(), order.cancelledAt(),
                 order.closedAt(), 2L, order.arbitrations(), order.pendingRefundTicket(),
-                order.pickupAddress(), order.carrierCode(), order.trackingNo())))
+                order.pickupAddress(), order.remark(), order.carrierCode(), order.trackingNo(),
+                order.shipNote())))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("version 必须为 1");
     }
@@ -178,18 +183,19 @@ class JooqSecondhandOrderRepositoryTest {
                 .contains("`paid_minor` = ?").contains("`escrow_state` = ?");
         assertThat(cas.wherePart()).contains("`id` = ?").contains("`order_state` = ?").contains("`version` = ?");
         Object[] bindings = cas.bindings();
-        // CAS 语句的绑定：SET 22 个（V73 发货三列插在 pending_refund 之后；最后是 version=3），
+        // CAS 语句的绑定：SET 24 个（V80 起 remark/ship_note 随同落库；最后是 version=3），
         // WHERE 3 个（id、期望态 RESERVED、期望版本 2）。
-        assertThat(bindings).hasSize(25);
+        assertThat(bindings).hasSize(27);
         assertThat(bindings[5]).isEqualTo("PAID");
         assertThat(bindings[9]).isEqualTo("NOT_SETTLED");
         assertThat(bindings[16]).as("已付款但无在途退款命令：绑 NULL，不能留上一次的工单").isNull();
         assertThat(bindings[10]).isEqualTo(LocalDateTime.ofInstant(T0.plusSeconds(60), ZoneOffset.UTC));
         assertThat(bindings[17]).isEqualTo("宿舍区 5 栋快递驿站");
-        assertThat(bindings[21]).isEqualTo(3L);
-        assertThat((byte[]) bindings[22]).isEqualTo(UuidBytes.toBytes(orderId.uuid()));
-        assertThat(bindings[23]).isEqualTo("RESERVED");
-        assertThat(bindings[24]).isEqualTo(reserved.version());
+        assertThat(bindings[18]).as("V80 下单留言在每次 CAS 原样回写").isEqualTo("周日下午在图书馆门口交易");
+        assertThat(bindings[23]).isEqualTo(3L);
+        assertThat((byte[]) bindings[24]).isEqualTo(UuidBytes.toBytes(orderId.uuid()));
+        assertThat(bindings[25]).isEqualTo("RESERVED");
+        assertThat(bindings[26]).isEqualTo(reserved.version());
         // 仲裁密文（第二条语句，onDuplicateKeyUpdate 前后的密文是同一份字节）必须能解回空列表。
         Object[] docBindings = db.executed().get(1).bindings();
         byte[] doc = (byte[]) docBindings[2];
@@ -358,7 +364,7 @@ class JooqSecondhandOrderRepositoryTest {
     private static SecondhandOrder newOrder(PublicId orderId) {
         return SecondhandOrder.open(new SecondhandOrder.NewOrder(orderId, 1001L, "SH-1001-20260919-00000001",
                 PublicId.random(), PublicId.random(), PublicId.random(), "九成新机械键盘",
-                Money.ofCnyMinor(5000), T0, "宿舍区 5 栋快递驿站"));
+                Money.ofCnyMinor(5000), T0, "宿舍区 5 栋快递驿站", "周日下午在图书馆门口交易"));
     }
 
     private static SecondhandOrder confirmPaid(SecondhandOrder created) {
@@ -380,7 +386,7 @@ class JooqSecondhandOrderRepositoryTest {
                 LocalDateTime.ofInstant(T0.plusSeconds(60), ZoneOffset.UTC),
                 null, null, null, null, null, null,
                 UTC_T0, LocalDateTime.ofInstant(T0.plusSeconds(60), ZoneOffset.UTC), 3L, null,
-                null, null, null};
+                null, null, null, null, null};
     }
 
     private static Object[] awaitingPaymentRow(PublicId orderId) {
@@ -389,6 +395,6 @@ class JooqSecondhandOrderRepositoryTest {
                 UuidBytes.toBytes(PublicId.random().uuid()), "九成新机械键盘", 5000L, "CNY", 0L, 0L,
                 null, null, "RESERVED", "UNPAID", "NOT_SHIPPED", "NONE", "NOT_SETTLED",
                 null, null, null, null, null, null, null,
-                UTC_T0, UTC_T0, 1L, null, null, null, null};
+                UTC_T0, UTC_T0, 1L, null, null, null, null, null, null};
     }
 }

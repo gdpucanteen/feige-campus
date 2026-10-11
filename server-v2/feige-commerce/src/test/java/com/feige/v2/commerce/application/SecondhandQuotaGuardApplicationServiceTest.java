@@ -39,7 +39,8 @@ class SecondhandQuotaGuardApplicationServiceTest {
 
     private final SecondhandQuotaGuardApplicationService service =
             new SecondhandQuotaGuardApplicationService(listings, settings, entitlements, notifications,
-                    systemOperator, time, com.feige.v2.kernel.observability.V2Metrics.noop());
+                    systemOperator, time, com.feige.v2.kernel.observability.V2Metrics.noop(),
+                    com.feige.v2.kernel.tx.UnitOfWork.passthrough());
 
     private ActiveTenant seller;
     private long sequence;
@@ -50,14 +51,23 @@ class SecondhandQuotaGuardApplicationServiceTest {
     }
 
     private void configure(SecondhandGlobalSettings.ExpiryHandling.Strategy strategy, int keepRecentN) {
-        settings.put(1, new SecondhandGlobalSettings(
-                new SecondhandGlobalSettings.Quota(2, false, true),
+        configure(new SecondhandGlobalSettings.Quota(2, false, true), noGraduation(), strategy, keepRecentN);
+    }
+
+    private void configure(SecondhandGlobalSettings.Quota quota,
+                           SecondhandGlobalSettings.GraduationSeason graduation,
+                           SecondhandGlobalSettings.ExpiryHandling.Strategy strategy, int keepRecentN) {
+        settings.put(1, new SecondhandGlobalSettings(quota,
                 new SecondhandGlobalSettings.Membership(List.of()),
-                new SecondhandGlobalSettings.GraduationSeason(false, null, null, 20, false, "毕业季清仓", "公告"),
+                graduation,
                 new SecondhandGlobalSettings.ImRetention(90, true),
                 new SecondhandGlobalSettings.Moderation(false),
                 new SecondhandGlobalSettings.ExpiryHandling(strategy, keepRecentN),
                 new SecondhandGlobalSettings.NotificationTemplates(java.util.List.of())));
+    }
+
+    private static SecondhandGlobalSettings.GraduationSeason noGraduation() {
+        return new SecondhandGlobalSettings.GraduationSeason(false, null, null, 20, false, "毕业季清仓", "公告");
     }
 
     /** 免费额度 2：发布 4 件在线（不同创建时刻，旧→新）。 */
@@ -136,5 +146,93 @@ class SecondhandQuotaGuardApplicationServiceTest {
 
         assertThat(summary.listingsDelisted()).isEqualTo(1);
         assertThat(listings.countOnlineBySeller(TENANT, seller.actorId())).isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("免费不限制（freeUnlimited）：DELIST_OLDEST 整租户跳过，绝不下架")
+    void freeUnlimitedNeverDelists() {
+        configure(new SecondhandGlobalSettings.Quota(2, true, true), noGraduation(),
+                SecondhandGlobalSettings.ExpiryHandling.Strategy.DELIST_OLDEST, 0);
+        seedOnline(6, SecondhandListing.State.ON_SALE);
+
+        var summary = service.enforceTenant(TENANT);
+
+        assertThat(summary.sellersScanned()).isZero();
+        assertThat(summary.listingsDelisted()).isZero();
+        assertThat(notifications.all()).isEmpty();
+        assertThat(listings.countOnlineBySeller(TENANT, seller.actorId())).isEqualTo(6);
+    }
+
+    @Test
+    @DisplayName("免费额度 0 即等价不限制：不得把在线商品清空")
+    void zeroFreeQuotaMeansUnlimitedNeverDelists() {
+        configure(new SecondhandGlobalSettings.Quota(0, false, true), noGraduation(),
+                SecondhandGlobalSettings.ExpiryHandling.Strategy.DELIST_OLDEST, 0);
+        seedOnline(6, SecondhandListing.State.ON_SALE);
+
+        var summary = service.enforceTenant(TENANT);
+
+        assertThat(summary.listingsDelisted()).isZero();
+        assertThat(listings.countOnlineBySeller(TENANT, seller.actorId())).isEqualTo(6);
+    }
+
+    @Test
+    @DisplayName("毕业季活动不限制：窗口内守卫跳过")
+    void graduationUnlimitedSkipsWithinWindow() {
+        configure(new SecondhandGlobalSettings.Quota(2, false, true),
+                new SecondhandGlobalSettings.GraduationSeason(true, T0.minusSeconds(3600), T0.plusSeconds(3600),
+                        2, true, "毕业季清仓", "公告"),
+                SecondhandGlobalSettings.ExpiryHandling.Strategy.DELIST_OLDEST, 0);
+        seedOnline(6, SecondhandListing.State.ON_SALE);
+
+        var summary = service.enforceTenant(TENANT);
+
+        assertThat(summary.listingsDelisted()).isZero();
+        assertThat(listings.countOnlineBySeller(TENANT, seller.actorId())).isEqualTo(6);
+    }
+
+    @Test
+    @DisplayName("毕业季窗口外回落普通额度：unlimited 只覆盖窗口内，窗口外仍按额度下架")
+    void graduationWindowPassedFallsBackToFiniteQuota() {
+        configure(new SecondhandGlobalSettings.Quota(2, false, true),
+                new SecondhandGlobalSettings.GraduationSeason(true, T0.minusSeconds(7200), T0.minusSeconds(3600),
+                        20, true, "毕业季清仓", "公告"),
+                SecondhandGlobalSettings.ExpiryHandling.Strategy.DELIST_OLDEST, 0);
+        seedOnline(5, SecondhandListing.State.ON_SALE);
+
+        var summary = service.enforceTenant(TENANT);
+
+        // 窗口已结束：回落免费额度 2，在线 5 → 下架 3
+        assertThat(summary.listingsDelisted()).isEqualTo(3);
+        assertThat(listings.countOnlineBySeller(TENANT, seller.actorId())).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("卖家数超单轮上限：truncated=true（显式暴露，不静默漏处理）")
+    void tooManySellersMarksTruncated() {
+        configure(SecondhandGlobalSettings.ExpiryHandling.Strategy.DELIST_OLDEST, 0);
+        // 201 个卖家，每个 1 件在线（≤ 额度 2，均不超额）；单轮上限 200 → 第 201 个被截断
+        for (int index = 0; index < 201; index++) {
+            PublicId otherSeller = PublicId.random();
+            Instant createdAt = T0.minusSeconds(60);
+            listings.insert(new SecondhandListing(PublicId.random(), TENANT, otherSeller,
+                    "商品" + index, "描述", SecondhandListing.ConditionLevel.GOOD, PRICE, null,
+                    List.of(), SecondhandListing.ContactPolicy.DM_ONLY, false, SecondhandListing.State.ON_SALE,
+                    0L, createdAt, createdAt, 1L, null));
+        }
+
+        var summary = service.enforceTenant(TENANT);
+
+        assertThat(summary.sellersScanned()).isEqualTo(200);
+        assertThat(summary.truncated()).isTrue();
+    }
+
+    @Test
+    @DisplayName("卖家数未超上限：truncated=false")
+    void underCapIsNotTruncated() {
+        configure(SecondhandGlobalSettings.ExpiryHandling.Strategy.DELIST_OLDEST, 0);
+        seedOnline(3, SecondhandListing.State.ON_SALE);
+
+        assertThat(service.enforceTenant(TENANT).truncated()).isFalse();
     }
 }

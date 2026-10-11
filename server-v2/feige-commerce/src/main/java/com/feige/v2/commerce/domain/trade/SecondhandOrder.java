@@ -68,8 +68,10 @@ public record SecondhandOrder(
         List<ArbitrationCase> arbitrations,
         PublicId pendingRefundTicket,
         String pickupAddress,
+        String remark,
         String carrierCode,
-        String trackingNo) implements StateAxes {
+        String trackingNo,
+        String shipNote) implements StateAxes {
 
     public static final String AGGREGATE_TYPE = "secondhand_order";
 
@@ -90,6 +92,9 @@ public record SecondhandOrder(
         settlementState = Objects.requireNonNull(settlementState, "settlementState");
         createdAt = Objects.requireNonNull(createdAt, "createdAt");
         arbitrations = List.copyOf(Objects.requireNonNull(arbitrations, "arbitrations"));
+        // 交接留言是选填文本快照：空白折叠成 null（空串与"没填"必须是同一种状态，见 trimmedOrNull）。
+        remark = trimmedOrNull(remark);
+        shipNote = trimmedOrNull(shipNote);
         checkInvariants(orderId, tenantId, price, paidAmount, refundedAmount, payerAccountId, holdingAccountId,
                 orderState, paymentState, shippingState, escrowState, settlementState, paidAt, shippedAt, receivedAt,
                 completedAt, cancelledAt, closedAt, version, arbitrations, pendingRefundTicket);
@@ -219,7 +224,7 @@ public record SecondhandOrder(
                 TradeOrderState.CREATED, PaymentState.UNPAID, TradeShippingState.NOT_SHIPPED,
                 TradeEscrowState.NONE, SettlementState.NOT_SETTLED,
                 spec.createdAt(), null, null, null, null, null, null, 1L, List.of(), null,
-                trimmedOrNull(spec.pickupAddress()), null, null);
+                trimmedOrNull(spec.pickupAddress()), spec.remark(), null, null, null);
     }
 
     public record NewOrder(
@@ -232,7 +237,8 @@ public record SecondhandOrder(
             String itemTitle,
             Money price,
             Instant createdAt,
-            String pickupAddress) {
+            String pickupAddress,
+            String remark) {
     }
 
     /** 自取地点快照：空白折叠成 {@code null}（选填事实，空串与"没填"必须是同一种状态）。 */
@@ -267,11 +273,12 @@ public record SecondhandOrder(
      * （当面交付/校内自取）允许缺省（trim 后为空即 {@code null}），"该不该有单号"的
      * 模式判定在应用服务（EXPRESS 缺单号 400），领域不认识模式词表。
      */
-    public record ShipmentProof(String carrierCode, String trackingNo, Instant at) {
+    public record ShipmentProof(String carrierCode, String trackingNo, String note, Instant at) {
 
         public ShipmentProof {
             carrierCode = Invariant.requireText(carrierCode, ErrorCode.VALIDATION_FAILED, "发货缺少承运商编码");
             trackingNo = trackingNo == null || trackingNo.isBlank() ? null : trackingNo.trim();
+            note = trimmedOrNull(note);
             at = Objects.requireNonNull(at, "at");
         }
     }
@@ -469,7 +476,7 @@ public record SecondhandOrder(
                 "重复发货被拒绝");
         return with(TradeOrderState.SHIPPED, paymentState, TradeShippingState.SHIPPED, escrowState, settlementState,
                 paidAmount, refundedAmount, payerAccountId, holdingAccountId, proof.at(), arbitrations,
-                price, pendingRefundTicket, proof.carrierCode(), proof.trackingNo());
+                price, pendingRefundTicket, proof.carrierCode(), proof.trackingNo(), proof.note());
     }
 
     /**
@@ -545,7 +552,7 @@ public record SecondhandOrder(
         requireRefundable(ticket.amount());
         return with(orderState, PaymentState.REFUND_REQUESTED, shippingState, escrowState, settlementState,
                 paidAmount, refundedAmount, payerAccountId, holdingAccountId, actor.at(), arbitrations,
-                price, ticket.ticketId(), carrierCode, trackingNo);
+                price, ticket.ticketId(), carrierCode, trackingNo, shipNote);
     }
 
     /** 退款回执：资金上下文实际退出款项后，订单才落到部分/全额退款。金额以回执为准但仍受实付上限约束。 */
@@ -602,7 +609,7 @@ public record SecondhandOrder(
                 "取消派生的在途退款必须登记工单号（命令要按它取，回执要按它对）");
         return with(TradeOrderState.CANCELLED, nextPayment, shippingState, escrowState, settlementState,
                 paidAmount, refundedAmount, payerAccountId, holdingAccountId, actor.at(), arbitrations, price,
-                refundBornHere ? refundTicketId : pendingRefundTicket, carrierCode, trackingNo);
+                refundBornHere ? refundTicketId : pendingRefundTicket, carrierCode, trackingNo, shipNote);
     }
 
     /** 未成交关闭：只在没有捕获资金时可用，有在途资金必须走退款。 */
@@ -808,7 +815,7 @@ public record SecondhandOrder(
                 "本单已有一条在途退款命令（工单 " + pendingRefundTicket + "），裁决执行不得再投一条");
         return with(targetOrder, PaymentState.REFUND_REQUESTED, shippingState, escrowState, settlementState,
                 paidAmount, refundedAmount, payerAccountId, holdingAccountId, executor.at(), cases,
-                price, ruled.caseId(), carrierCode, trackingNo);
+                price, ruled.caseId(), carrierCode, trackingNo, shipNote);
     }
 
     private SecondhandOrder applyRefund(Money amount, Instant at, List<ArbitrationCase> cases,
@@ -823,7 +830,7 @@ public record SecondhandOrder(
                 ? TradeEscrowState.REFUNDED : escrowState;
         // 回执落地 ⇒ 在途命令被消费，工单号随之释放：下一笔退款可以重新申请、重新审核。
         return with(targetOrder, nextPayment, shippingState, nextEscrow, settlementState, paidAmount, refunded,
-                payerAccountId, holdingAccountId, at, cases, price, null, carrierCode, trackingNo);
+                payerAccountId, holdingAccountId, at, cases, price, null, carrierCode, trackingNo, shipNote);
     }
 
     private void requireRefundable(Money amount) {
@@ -895,7 +902,7 @@ public record SecondhandOrder(
                                  SettlementState nextSettlement, Money nextPaid, Money nextRefunded,
                                  PublicId nextPayer, PublicId nextHolding, Instant at, List<ArbitrationCase> cases) {
         return with(nextOrder, nextPayment, nextShipping, nextEscrow, nextSettlement, nextPaid, nextRefunded,
-                nextPayer, nextHolding, at, cases, price, pendingRefundTicket, carrierCode, trackingNo);
+                nextPayer, nextHolding, at, cases, price, pendingRefundTicket, carrierCode, trackingNo, shipNote);
     }
 
     /** 只换价格的收敛点：在途退款工单原样带过去。 */
@@ -905,7 +912,7 @@ public record SecondhandOrder(
                                  PublicId nextPayer, PublicId nextHolding, Instant at, List<ArbitrationCase> cases,
                                  Money nextPrice) {
         return with(nextOrder, nextPayment, nextShipping, nextEscrow, nextSettlement, nextPaid, nextRefunded,
-                nextPayer, nextHolding, at, cases, nextPrice, pendingRefundTicket, carrierCode, trackingNo);
+                nextPayer, nextHolding, at, cases, nextPrice, pendingRefundTicket, carrierCode, trackingNo, shipNote);
     }
 
     /**
@@ -918,7 +925,7 @@ public record SecondhandOrder(
                                  SettlementState nextSettlement, Money nextPaid, Money nextRefunded,
                                  PublicId nextPayer, PublicId nextHolding, Instant at, List<ArbitrationCase> cases,
                                  Money nextPrice, PublicId nextPendingRefundTicket,
-                                 String nextCarrierCode, String nextTrackingNo) {
+                                 String nextCarrierCode, String nextTrackingNo, String nextShipNote) {
         requireAxis(nextOrder == orderState || orderState.canMoveTo(nextOrder), "主流程", orderState, nextOrder);
         requireAxis(nextPayment == paymentState || paymentState.canMoveTo(nextPayment), "付款", paymentState,
                 nextPayment);
@@ -937,7 +944,8 @@ public record SecondhandOrder(
                 completedAt != null ? completedAt : (nextOrder == TradeOrderState.COMPLETED ? at : null),
                 cancelledAt != null ? cancelledAt : (nextOrder == TradeOrderState.CANCELLED ? at : null),
                 closedAt != null ? closedAt : (nextOrder == TradeOrderState.CLOSED ? at : null),
-                version + 1, cases, nextPendingRefundTicket, pickupAddress, nextCarrierCode, nextTrackingNo);
+                version + 1, cases, nextPendingRefundTicket, pickupAddress, remark, nextCarrierCode, nextTrackingNo,
+                nextShipNote);
     }
 
     private static void requireAxis(boolean legal, String axisName, Object from, Object to) {

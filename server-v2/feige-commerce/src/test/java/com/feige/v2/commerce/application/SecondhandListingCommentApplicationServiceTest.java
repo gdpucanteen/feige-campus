@@ -56,7 +56,8 @@ class SecondhandListingCommentApplicationServiceTest {
             settings, entitlements, verifications, time);
     private final SecondhandListingApplicationService listingService = new SecondhandListingApplicationService(
             listings, orders, reservations, idempotency, identifiers, time, policy,
-            com.feige.v2.kernel.observability.V2Metrics.noop());
+            com.feige.v2.kernel.observability.V2Metrics.noop(),
+            com.feige.v2.kernel.tx.UnitOfWork.passthrough());
     private final SecondhandListingCommentApplicationService service =
             new SecondhandListingCommentApplicationService(listingService, comments, verifications, idempotency,
                     time, com.feige.v2.kernel.tx.UnitOfWork.passthrough());

@@ -132,10 +132,10 @@ public record CommerceConfiguration(CommercePolicy policy) {
                 ports.membershipEntitlements(), ports.feeSnapshots());
         SecondhandListingApplicationService listings = new SecondhandListingApplicationService(
                 ports.secondhandListings(), ports.secondhandOrders(), ports.reservations(), ports.idempotency(),
-                ports.identifiers(), ports.time(), policy, metrics);
+                ports.identifiers(), ports.time(), policy, metrics, unitOfWork);
         SecondhandMembershipApplicationService membership = new SecondhandMembershipApplicationService(
                 policy, ports.secondhandSettings(), ports.membershipEntitlements(), ports.idempotency(),
-                ports.identifiers(), ports.time());
+                ports.identifiers(), ports.time(), unitOfWork);
         SecondhandCreditApplicationService credit = new SecondhandCreditApplicationService(ports.creditStore(),
                 ports.time());
         RiderApplicationService riders = new RiderApplicationService(ports.riderProfiles(), ports.riderDocuments(),

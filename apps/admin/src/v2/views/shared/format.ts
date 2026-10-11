@@ -481,7 +481,13 @@ export const PAGE_STATE_DOMAIN: readonly AdminSchemas['AdminPageState'][] = [
   'DRAFT', 'PUBLISHED', 'ARCHIVED',
 ]
 
-/** 活动没有任何写入用例（`POST /admin/activities` 恒 503），这张队列在生产里必然为空。 */
+/**
+ * 活动状态词表。
+ * （2026-10-12 全维度审查修正：这里原写"活动没有任何写入用例，`POST /admin/activities` 恒 503，
+ * 这张队列在生产里必然为空"——**与事实相反**。`V2AdminOperationController#POST /activities`
+ * 走 `ActivityApplicationService` 已装配，capability.ts 的 action 登记也早已摘除。
+ * 同一句过时声明当时同时存在于本文件、dashboard 的覆盖矩阵、capability.ts 三处用户可见面。）
+ */
 export const ACTIVITY_STATE_DOMAIN: readonly AdminSchemas['AdminActivityState'][] = [
   'DRAFT', 'OPEN', 'FULL', 'CLOSED', 'CANCELLED', 'SETTLED',
 ]

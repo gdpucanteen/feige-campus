@@ -126,10 +126,10 @@ public class SecondhandUserProfileApplicationService {
         Instant now = time.now();
 
         if (directory == null) {
-            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("??????????????????");
+            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("用户目录查找能力未配置");
         }
         SecondhandUserDirectoryPort.Identity identity = directory.findByUserId(admin.tenantId(), subjectId)
-                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("?????????"));
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("用户不存在: " + subjectId));
         StudentVerificationSnapshotPort.Snapshot verification =
                 verifications.snapshot(subjectId, admin.tenantId());
         SecondhandListingRepository.ListingStats listingStats = listings.listingStatsFor(admin.tenantId(),

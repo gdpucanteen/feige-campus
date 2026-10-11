@@ -782,9 +782,14 @@ class V2AdminReadControllerTest {
     }
 
     /**
-     * 反面半边：账号行在 ⇒ 三格齐发，且 verification 走的是 {@code AuthorSnapshotPublic.verification}
-     * 这一枚登记格（值出自身份侧枚举，今天与契约逐格同集）。这一条与上一条合起来才把
+     * 反面半边：账号行在 ⇒ author 整块发出且 authorId/handle/verification 三格都有值，
+     * verification 走的是 {@code AuthorSnapshotPublic.verification} 这一枚登记格
+     * （值出自身份侧枚举，今天与契约逐格同集）。这一条与上一条合起来才把
      * "要么整块缺席、要么整块齐"钉住——只留一条，改回发半空对象的那一手没人挡。
+     *
+     * <p>注：契约自 2026-10-12 起把该格的 required 收窄到只剩 authorId，verification 改为可选格
+     * （身份侧读不到时整键缺席）。这里仍能断言到 "VERIFIED"，是因为桩给了确定的认证态；
+     * 它钉住的是"有值时不丢"，而不是"无值时必发"。
      */
     @Test
     @DisplayName("作者快照有事实 ⇒ author 三格齐发，verification 过 AuthorSnapshotPublic 那一枚登记格")

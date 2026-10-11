@@ -69,6 +69,8 @@ const SHAPE_ROOT = join(BACKEND_ROOT, 'com', 'feige', 'v2', 'web')
 const HTTP_OPERATIONS = ['get', 'post', 'put', 'patch', 'delete']
 const METHOD_ALIASES = {
   get: 'GET', post: 'POST', put: 'PUT', patch: 'PATCH', del: 'DELETE', delete: 'DELETE',
+  // 原始字节 POST（H5 同源代理上传）：动词是 POST，只是体不做 JSON 序列化
+  postBytes: 'POST',
   // 游标分页封装都是 GET 语义
   page: 'GET', nextPage: 'GET', pager: 'GET', collectPages: 'GET',
   request: 'REQUEST',
@@ -161,6 +163,12 @@ const CONTRACT_ONLY_WITH_REASON = new Map([
   ['POST /api/v2/errand/orders/{id}/handoff/confirm', '前端接入排期：承接确认随下一迭代接入'],
   ['POST /api/v2/errand/orders/{id}/handoff/cancel', '前端接入排期：交接撤回随下一迭代接入'],
   ['GET /api/v2/errand/orders/{id}/handoff', '前端接入排期：交接状态查看随下一迭代接入'],
+  // 二手仲裁闭环（2026-10-12）：立案 POST /{id}/arbitration 与裁决/执行
+  // POST /api/v2/admin/orders（RULE_ARBITRATION / EXECUTE_ARBITRATION）后端+契约+审计已闭环，
+  // 举证端点也已在后端落地（B2 段：契约 257 个操作无处理器 0）。前端争议页尚未接举证卡片，
+  // 按同表惯例登记"前端接入排期"而不是留成无理由的僵尸路由；页面接入后请删除本条，
+  // 让它回到 A/B 正常对账（STALE_ALLOWLIST 会反过来强制）。
+  ['POST /api/v2/secondhand/orders/{id}/arbitration/{caseId}/evidence', '前端接入排期：仲裁举证（当事人向已立案的仲裁案提交凭证）尚未接入（后端与契约已闭环）'],
   // 论坛设置中心（B5）：admin GET/PUT 已由 apps/admin/src/v2/views/forum/settings.vue 真实消费，
   // 此前两条豁免随之删除；client GET 的豁免也已删除——mini 表态档位设置（B7-2）经
   // pages/shared/reaction-kinds.ts 真实消费，走 A/B 正常对账（2026-10-04）。
@@ -382,12 +390,13 @@ function resolvePathExpression(expression, tables, consts) {
 
 /**
  * 抓取调用点：`apiClient.get('/api/v2/x')` / `client.post(PATHS.key, body)` / `client.request('PUT', path)`。
- * 支持泛型实参 `client.get<Foo>(...)`；`page/pager/nextPage/collectPages` 是游标分页封装（GET 语义）。
+ * 支持泛型实参 `client.get<Foo>(...)`；`page/pager/nextPage/collectPages` 是游标分页封装（GET 语义）；
+ * `postBytes` 是原始字节 POST（H5 同源代理上传），动词仍是 POST。
  */
 function extractClientCalls(source, tables, consts) {
   const calls = []
   const pattern =
-    /\b(?:apiClient|client|http|v2)\.(get|post|put|patch|del|pager|nextPage|collectPages|page|request)(?:<[^()\n]*>)?\s*\(/g
+    /\b(?:apiClient|client|http|v2)\.(get|post|postBytes|put|patch|del|pager|nextPage|collectPages|page|request)(?:<[^()\n]*>)?\s*\(/g
   for (const match of source.matchAll(pattern)) {
     const verb = match[1]
     const argsStart = match.index + match[0].length

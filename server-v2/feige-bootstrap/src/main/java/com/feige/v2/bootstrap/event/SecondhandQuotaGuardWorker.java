@@ -27,11 +27,14 @@ public final class SecondhandQuotaGuardWorker {
 
     private final SecondhandQuotaGuardApplicationService guard;
     private final SecondhandListingRepository listings;
+    private final com.feige.v2.kernel.observability.V2Metrics metrics;
 
     public SecondhandQuotaGuardWorker(SecondhandQuotaGuardApplicationService guard,
-                                      SecondhandListingRepository listings) {
+                                      SecondhandListingRepository listings,
+                                      com.feige.v2.kernel.observability.V2Metrics metrics) {
         this.guard = Objects.requireNonNull(guard, "guard");
         this.listings = Objects.requireNonNull(listings, "listings");
+        this.metrics = Objects.requireNonNull(metrics, "metrics");
     }
 
     @Scheduled(fixedDelayString = "${feige.v2.commerce.quota-guard.interval-ms:3600000}",
@@ -40,12 +43,14 @@ public final class SecondhandQuotaGuardWorker {
         for (Long tenantId : listings.tenantsWithOnline()) {
             try {
                 var summary = guard.enforceTenant(tenantId);
-                if (summary.listingsDelisted() > 0) {
-                    log.info("quota guard: tenant={} scanned={} overQuota={} delisted={}",
+                if (summary.listingsDelisted() > 0 || summary.truncated()) {
+                    log.info("quota guard: tenant={} scanned={} overQuota={} delisted={} truncated={}",
                             tenantId, summary.sellersScanned(), summary.sellersOverQuota(),
-                            summary.listingsDelisted());
+                            summary.listingsDelisted(), summary.truncated());
                 }
             } catch (RuntimeException failure) {
+                // 失败计数指标：原先异常只落日志，没有任何告警面可挂（P3-15）。
+                metrics.secondhandQuotaGuardFailure();
                 log.error("quota guard pass failed for tenant {}", tenantId, failure);
             }
         }

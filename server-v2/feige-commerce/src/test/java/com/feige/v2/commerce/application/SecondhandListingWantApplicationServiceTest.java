@@ -50,7 +50,8 @@ class SecondhandListingWantApplicationServiceTest {
             settings, entitlements, verifications, time);
     private final SecondhandListingApplicationService listingService = new SecondhandListingApplicationService(
             listings, orders, reservations, idempotency, identifiers, time, policy,
-            com.feige.v2.kernel.observability.V2Metrics.noop());
+            com.feige.v2.kernel.observability.V2Metrics.noop(),
+            com.feige.v2.kernel.tx.UnitOfWork.passthrough());
     private final SecondhandListingWantApplicationService service =
             new SecondhandListingWantApplicationService(listingService, wants, time);
 

@@ -77,7 +77,7 @@ class TradeApplicationServiceTransactionBoundaryTest {
                         VerificationStatus.UNVERIFIED, null, true));
 
         Throwable thrown = catchThrowable(() -> unverified.placeOrder(new TradeApplicationService.PlaceSecondhandOrder(
-                        TENANT, listingId, sellerId, buyerId, "未认证商品", PRICE, 1, "t-unverified", null),
+                        TENANT, listingId, sellerId, buyerId, "未认证商品", PRICE, 1, "t-unverified", null, null),
                 tenant(buyerId, ActorRole.STUDENT), IdempotencyKey.of("tx-unverified")));
 
         assertThat(thrown).isInstanceOf(com.feige.v2.kernel.error.V2Exception.class);
@@ -94,7 +94,7 @@ class TradeApplicationServiceTransactionBoundaryTest {
         reservations.stock(listingId, 5);
         int before = unitOfWork.entered.get();
         SecondhandOrder placed = service.placeOrder(new TradeApplicationService.PlaceSecondhandOrder(
-                        TENANT, listingId, sellerId, buyerId, "事务边界夹具商品", PRICE, 1, "t", null),
+                        TENANT, listingId, sellerId, buyerId, "事务边界夹具商品", PRICE, 1, "t", null, null),
                 tenant(buyerId, ActorRole.STUDENT), IdempotencyKey.of("tx-place"));
         assertEnteredOnce("placeOrder", before);
         var facts = payments.recordPayment(PublicId.random(), placed.orderId(), TENANT, PRICE,
@@ -104,7 +104,7 @@ class TradeApplicationServiceTransactionBoundaryTest {
                 new TradeApplicationService.PaymentSucceededNotice(TENANT, placed.orderId(), facts.paymentId(),
                         PRICE, "tx-msg-1", "t")));
         inBoundary("ship", () -> service.ship(new TradeApplicationService.ShipOrder(TENANT, placed.orderId(),
-                "SF", "SF-TX-1", null, "t"), tenant(sellerId, ActorRole.STUDENT)));
+                "SF", "SF-TX-1", null, null, "t"), tenant(sellerId, ActorRole.STUDENT)));
         inBoundary("requestRefund", () -> service.requestRefund(new TradeApplicationService.RequestRefund(
                 TENANT, placed.orderId(), PublicId.random(), PRICE, "不想要了", null, "t"),
                 tenant(buyerId, ActorRole.STUDENT)));

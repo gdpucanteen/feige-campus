@@ -449,7 +449,7 @@ describe('v2 二手交易页 · 列表浏览', () => {
   it('我买的 tab：role=BUYER 拉单；SHIPPED 单走仲裁不走直接退款；已退款单不可再申请退款', async () => {
     trade.listSecondhandOrders.mockResolvedValue(page([
       shOrder({ id: 'so-shipped', state: 'SHIPPED' }),
-      shOrder({ id: 'so-refunded', state: 'REFUNDED', refundId: 'rf-1' }),
+      shOrder({ id: 'so-refunded', state: 'REFUNDED', refundAmountMinor: 25800 }),
     ]))
     trade.confirmSecondhandOrder.mockResolvedValue(shOrder({ id: 'so-shipped', state: 'CONFIRMED' }))
     const wrapper = await mountPage()
@@ -461,7 +461,7 @@ describe('v2 二手交易页 · 列表浏览', () => {
     // 已发货：直接退款是服务端必拒（TRADE_ALREADY_SHIPPED），入口收敛到仲裁
     expect(vm.canRequestRefund({ state: 'SHIPPED' })).toBe(false)
     expect(vm.canOpenArbitration({ state: 'SHIPPED', arbitrationState: 'NONE' })).toBe(true)
-    expect(vm.canRequestRefund({ state: 'SHIPPED', refundId: 'rf-1' })).toBe(false)
+    expect(vm.canRequestRefund({ state: 'SHIPPED', refundAmountMinor: 25800 })).toBe(false)
     expect(vm.canRequestRefund({ state: 'PAID' })).toBe(true)
 
     const shipped = vm.visibleOrders.find((order) => order.id === 'so-shipped')
@@ -1300,7 +1300,7 @@ describe('v2 订单详情粘性动作栏（对标闲鱼详情底栏）', () => {
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as ShVm & {
       openOrderDetail: (order: Record<string, unknown>) => void
-      orderStateTextOf: (order: { state?: unknown; refundId?: unknown; deliveryMode?: unknown }) => string
+      orderStateTextOf: (order: { state?: unknown; refundAmountMinor?: unknown; deliveryMode?: unknown }) => string
     }
     await flushPromises()
     vm.openOrderDetail(shOrder({ id: 'so-bar', state: 'AWAITING_PAYMENT', orderNo: 'SH-1', listingTitle: '山地车', seller: { authorId: 's-9', handle: '卖家九', verification: 'VERIFIED' } }))
@@ -1314,7 +1314,7 @@ describe('v2 订单详情粘性动作栏（对标闲鱼详情底栏）', () => {
     // 主按钮只存在于粘性栏，卡内不再重复
     expect(wrapper.findAll('button').filter((button) => button.text() === '去支付').length).toBe(1)
     // 口语化状态行映射：退款事实/交付方式参与文案
-    expect(vm.orderStateTextOf(shOrder({ state: 'CLOSED', refundId: 'r-1' }))).toBe('交易关闭，有退款')
+    expect(vm.orderStateTextOf(shOrder({ state: 'CLOSED', refundAmountMinor: 1 }))).toBe('交易关闭，有退款')
     expect(vm.orderStateTextOf(shOrder({ state: 'CLOSED' }))).toBe('交易关闭')
     expect(vm.orderStateTextOf(shOrder({ state: 'COMPLETED' }))).toBe('交易成功')
     expect(vm.orderStateTextOf(shOrder({ state: 'SHIPPED', deliveryMode: 'IN_PERSON' }))).toBe('等待见面交易')

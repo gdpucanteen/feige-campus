@@ -47,7 +47,8 @@ class SecondhandListingReviewApplicationServiceTest {
     private final SecondhandListingApplicationService publishService =
             new SecondhandListingApplicationService(listings, new CommerceFakes.SecondhandOrders(),
                     new CommerceFakes.Reservations(), idempotency,
-                    identifiers, time, policy, com.feige.v2.kernel.observability.V2Metrics.noop());
+                    identifiers, time, policy, com.feige.v2.kernel.observability.V2Metrics.noop(),
+                    com.feige.v2.kernel.tx.UnitOfWork.passthrough());
     private final SecondhandListingReviewApplicationService service =
             new SecondhandListingReviewApplicationService(listings, reviews, time,
                     com.feige.v2.kernel.tx.UnitOfWork.passthrough());

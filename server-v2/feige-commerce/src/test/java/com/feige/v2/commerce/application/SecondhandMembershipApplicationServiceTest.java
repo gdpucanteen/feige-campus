@@ -44,7 +44,8 @@ class SecondhandMembershipApplicationServiceTest {
     private final SecondhandPolicyApplicationService policy = new SecondhandPolicyApplicationService(listings,
             settings, entitlements, verifications, time);
     private final SecondhandMembershipApplicationService service = new SecondhandMembershipApplicationService(
-            policy, settings, entitlements, idempotency, identifiers, time);
+            policy, settings, entitlements, idempotency, identifiers, time,
+            com.feige.v2.kernel.tx.UnitOfWork.passthrough());
 
     private ActiveTenant actor;
 
@@ -69,7 +70,8 @@ class SecondhandMembershipApplicationServiceTest {
         SecondhandPolicyApplicationService unverified = new SecondhandPolicyApplicationService(listings, settings,
                 entitlements, new Verifications(false), time);
         SecondhandMembershipApplicationService gated = new SecondhandMembershipApplicationService(unverified,
-                settings, entitlements, idempotency, identifiers, time);
+                settings, entitlements, idempotency, identifiers, time,
+                com.feige.v2.kernel.tx.UnitOfWork.passthrough());
 
         Throwable thrown = catchThrowable(() -> gated.openPurchase(actor, SecondhandGlobalSettings.PlanCode.MONTHLY,
                 IdempotencyKey.of("member-buy-unverified")));
