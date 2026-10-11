@@ -78,7 +78,7 @@ async function serveStatic(res, pathname) {
     const type = MIME[extname(filePath).toLowerCase()] ?? 'application/octet-stream'
     const headers = { 'Content-Type': type }
     // 指纹资源长缓存；入口 HTML 不缓存（与 docker-v2 nginx mini-h5 conf 同策略）
-    if (/\-[0-9a-f]{8,}\.(js|css|png|jpg|svg|woff2?)$/i.test(filePath)) {
+    if (/-[0-9a-f]{8,}\.(js|css|png|jpg|svg|woff2?)$/i.test(filePath)) {
       headers['Cache-Control'] = 'public, max-age=2592000, immutable'
     } else if (filePath.endsWith('.html')) {
       headers['Cache-Control'] = 'no-cache'

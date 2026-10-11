@@ -153,11 +153,11 @@ export function listingsPager(query: { cursor?: string; limit?: number; keyword?
   return apiClient.pager<SecondhandListing>(TRADE_PATHS.listings, query as QueryParams)
 }
 
-export function listSecondhandOrders(query: { cursor?: string; limit?: number; role?: 'BUYER' | 'SELLER'; state?: Schemas['SecondhandOrderState'] } = {}): Promise<CursorPage<SecondhandOrder>> {
+export function listSecondhandOrders(query: { cursor?: string; limit?: number; role?: 'BUYER' | 'SELLER'; state?: Schemas['SecondhandOrderListState'] } = {}): Promise<CursorPage<SecondhandOrder>> {
   return apiClient.page<SecondhandOrder>(TRADE_PATHS.secondhandOrders, query as QueryParams)
 }
 
-export function secondhandOrdersPager(query: { cursor?: string; limit?: number; role?: 'BUYER' | 'SELLER'; state?: Schemas['SecondhandOrderState'] } = {}): CursorPager<SecondhandOrder> {
+export function secondhandOrdersPager(query: { cursor?: string; limit?: number; role?: 'BUYER' | 'SELLER'; state?: Schemas['SecondhandOrderListState'] } = {}): CursorPager<SecondhandOrder> {
   return apiClient.pager<SecondhandOrder>(TRADE_PATHS.secondhandOrders, query as QueryParams)
 }
 

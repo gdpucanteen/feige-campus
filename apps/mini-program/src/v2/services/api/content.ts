@@ -59,13 +59,14 @@ export const CONTENT_PATHS = {
   forumSettingsClient: '/api/v2/forum-settings/client',
   media: '/api/v2/media',
   mediaComplete: (id: string) => `/api/v2/media/${seg(id)}/complete`,
+  mediaBytes: (id: string) => `/api/v2/media/${seg(id)}/bytes`,
   mediaDownloadUrl: (id: string) => `/api/v2/media/${seg(id)}/download-url`,
 } as const
 
 // ---------- 内容 ----------
 
-export function feedPager(query: { cursor?: string; limit?: number; tab?: 'RECOMMEND' | 'FOLLOWING' | 'SCHOOL' } = {}): CursorPager<Content> {
-  return apiClient.pager<Content>(CONTENT_PATHS.feed, query as QueryParams)
+export function feedPager(query: { cursor?: string; limit?: number; tab?: 'RECOMMEND' | 'FOLLOWING' | 'SCHOOL' } = {}, options?: RequestOptions): CursorPager<Content> {
+  return apiClient.pager<Content>(CONTENT_PATHS.feed, query as QueryParams, options)
 }
 
 export type TopicSummary = Schemas['TopicSummary']
@@ -82,13 +83,13 @@ export function contentThreadPager(contentId: string, query: { cursor?: string; 
 }
 
 /** 话题广场：ACTIVE 话题，新创建在前；计数仅展示。 */
-export function topicsPager(query: { cursor?: string; limit?: number } = {}): CursorPager<TopicSummary> {
-  return apiClient.pager<TopicSummary>(CONTENT_PATHS.topics, query as QueryParams)
+export function topicsPager(query: { cursor?: string; limit?: number } = {}, options?: RequestOptions): CursorPager<TopicSummary> {
+  return apiClient.pager<TopicSummary>(CONTENT_PATHS.topics, query as QueryParams, options)
 }
 
 /** 话题内容流：与 feed 同一套 Content 视图与策略口径。 */
-export function topicContentsPager(topicId: string, query: { cursor?: string; limit?: number } = {}): CursorPager<Content> {
-  return apiClient.pager<Content>(CONTENT_PATHS.topicContents(topicId), query as QueryParams)
+export function topicContentsPager(topicId: string, query: { cursor?: string; limit?: number } = {}, options?: RequestOptions): CursorPager<Content> {
+  return apiClient.pager<Content>(CONTENT_PATHS.topicContents(topicId), query as QueryParams, options)
 }
 
 export function listFeed(query: { cursor?: string; limit?: number; tab?: 'RECOMMEND' | 'FOLLOWING' | 'SCHOOL' } = {}): Promise<CursorPage<Content>> {
@@ -391,6 +392,23 @@ export function createMedia(body: Schemas['MediaCreateRequest'], options?: Reque
 
 export function completeMediaUpload(mediaId: string, options?: RequestOptions): Promise<Schemas['Media']> {
   return apiClient.post<Schemas['Media']>(CONTENT_PATHS.mediaComplete(mediaId), undefined, { longRunning: true, ...options })
+}
+
+/**
+ * H5 同源代理上传：把字节 POST 到 /api/v2/media/{id}/bytes，由服务端代写对象存储。
+ * 用于浏览器直传被页面 CSP（connect-src 'self'）拦截的场景；写入后仍须 completeMediaUpload 复核。
+ */
+export function uploadMediaBytes(
+  mediaId: string,
+  bytes: ArrayBuffer,
+  mimeType: string,
+  options?: RequestOptions,
+): Promise<Schemas['Media']> {
+  return apiClient.postBytes<Schemas['Media']>(CONTENT_PATHS.mediaBytes(mediaId), bytes, {
+    longRunning: true,
+    headers: { 'Content-Type': mimeType },
+    ...options,
+  })
 }
 
 export function getMediaDownloadUrl(mediaId: string, options?: RequestOptions): Promise<Schemas['MediaDownloadUrl']> {

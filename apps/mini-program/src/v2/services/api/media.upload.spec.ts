@@ -1,15 +1,17 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { apiClient } from './client'
 import { CONTENT_PATHS } from './content'
-import { putBytesToUploadUrl, sha256Hex, uploadMediaFile } from './media'
+import { putBytesToUploadUrl, readFileBytes, sha256Hex, uploadMediaFile } from './media'
 
 const mockRequest = vi.fn()
 const mockReadFile = vi.fn()
+// 默认返回可读文件系统（weapp 形态）；H5 用例用 mockReturnValueOnce(undefined) 模拟"无文件系统"。
+const mockGetFileSystemManager = vi.fn(() => ({ readFile: mockReadFile }) as { readFile: typeof mockReadFile } | undefined)
 
 vi.mock('@tarojs/taro', () => ({
   default: {
     request: (...args: unknown[]) => mockRequest(...args),
-    getFileSystemManager: () => ({ readFile: mockReadFile }),
+    getFileSystemManager: () => mockGetFileSystemManager(),
     getStorageSync: vi.fn(),
     setStorageSync: vi.fn(),
     removeStorageSync: vi.fn(),
@@ -149,5 +151,84 @@ describe('uploadMediaFile', () => {
     )
     expect(post).not.toHaveBeenCalled()
     post.mockRestore()
+  })
+})
+
+describe('readFileBytes（H5 读取降级）', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    mockReadFile.mockReset()
+    mockGetFileSystemManager.mockClear()
+  })
+
+  it('优先使用调用方传入的 File/Blob，不触碰小程序文件系统', async () => {
+    // jsdom 的 Blob 没有 arrayBuffer()：用最小替身验证"传入 Blob 时优先走它"这条分支
+    const file = { arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer } as unknown as Blob
+    const bytes = await readFileBytes('blob:http://localhost/abc', file)
+    expect([...new Uint8Array(bytes)]).toEqual([1, 2, 3, 4])
+    expect(mockReadFile).not.toHaveBeenCalled()
+  })
+
+  it('没有小程序文件系统（H5）时，回退到取 tempFilePath 的字节', async () => {
+    mockGetFileSystemManager.mockReturnValueOnce(undefined)
+    const fetcher = vi.fn(async () => ({ ok: true, arrayBuffer: async () => arrayBufferOf('h5-bytes') }))
+    vi.stubGlobal('fetch', fetcher)
+
+    const bytes = await readFileBytes('blob:http://localhost/xyz')
+
+    expect(fetcher).toHaveBeenCalledWith('blob:http://localhost/xyz')
+    expect(new TextDecoder().decode(bytes)).toBe('h5-bytes')
+    expect(mockReadFile).not.toHaveBeenCalled()
+  })
+
+  it('回退取字节失败时给可读错误，而不是静默返回空', async () => {
+    mockGetFileSystemManager.mockReturnValueOnce(undefined)
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 404 })))
+    await expect(readFileBytes('blob:http://localhost/missing')).rejects.toThrow(/读取文件失败/)
+  })
+})
+
+describe('uploadMediaFile（H5 同源代理上传）', () => {
+  const previousEnv = process.env.TARO_ENV
+  afterEach(() => {
+    process.env.TARO_ENV = previousEnv
+    mockRequest.mockReset()
+    mockReadFile.mockReset()
+    vi.restoreAllMocks()
+  })
+
+  it('H5 走同源 /media/{id}/bytes 代理，不做跨域直传，且不要求 uploadUrl', async () => {
+    process.env.TARO_ENV = 'h5'
+    mockReadFile.mockImplementation(({ success }: { success: (res: { data: ArrayBuffer }) => void }) =>
+      success({ data: arrayBufferOf('picture-bytes') }),
+    )
+    const post = vi.spyOn(apiClient, 'post')
+      .mockResolvedValueOnce({
+        id: 'media-1',
+        state: 'PENDING_UPLOAD',
+        mimeType: 'image/png',
+        sizeBytes: 13,
+        createdAt: '2026-09-28T00:00:00Z',
+      } as never)
+      .mockResolvedValueOnce({
+        id: 'media-1',
+        state: 'SCANNING',
+        mimeType: 'image/png',
+        sizeBytes: 13,
+        createdAt: '2026-09-28T00:00:00Z',
+      } as never)
+    const postBytes = vi.spyOn(apiClient, 'postBytes').mockResolvedValue({ id: 'media-1' } as never)
+
+    const done = await uploadMediaFile({ filePath: 'blob:http://localhost/pic.png', purpose: 'CONTENT_IMAGE' })
+
+    expect(done.id).toBe('media-1')
+    expect(postBytes).toHaveBeenCalledWith(
+      '/api/v2/media/media-1/bytes',
+      expect.anything(),
+      expect.objectContaining({ longRunning: true, headers: { 'Content-Type': 'image/png' } }),
+    )
+    expect(mockRequest).not.toHaveBeenCalled()
+    post.mockRestore()
+    postBytes.mockRestore()
   })
 })
