@@ -881,6 +881,40 @@ class SecondhandStateMachineTest {
         assertThat(settlements.acceptedOf(SettlementKind.ESCROW_REFUND)).hasSize(1);
     }
 
+    @Test
+    @DisplayName("订单关闭后又收到支付成功通知：不迁移状态，但落一条可捞的孤儿到账审计；同 messageId 重投不刷第二条")
+    void paymentArrivingAfterTerminalOrderIsRecordedNotSwallowed() {
+        SecondhandOrder unpaid = placed(PRICE);
+        SecondhandOrder closed = service.close(new CloseOrder(TENANT, unpaid.orderId(), null, "买家不要了", "t"),
+                buyer);
+        assertThat(closed.terminal()).isTrue();
+
+        PublicId paymentId = PublicId.random();
+        payments.recordPayment(paymentId, closed.orderId(), TENANT, closed.price(), payerAccount, holdingAccount,
+                time.now());
+        int auditBefore = audit.all().size();
+
+        SecondhandOrder after = service.consumePaymentSucceeded(new PaymentSucceededNotice(TENANT,
+                closed.orderId(), paymentId, closed.price(), "payment-orphan-1", "t"));
+
+        assertThat(after.orderState()).as("孤儿到账不得偷偷把订单改回待履约").isEqualTo(TradeOrderState.CLOSED);
+        assertThat(after.paymentState().fundsArrived()).as("钱没被担保确认，付款轴保持未到账").isFalse();
+
+        var moves = audit.all().subList(auditBefore, audit.all().size());
+        assertThat(moves).extracting(StateMove::action)
+                .as("动作名是运营捞单的检索键，名单必须与实现同字面").containsExactly("secondhand.payment-orphan");
+        StateMove orphan = moves.get(0);
+        assertThat(orphan.aggregateId()).isEqualTo(closed.orderId());
+        assertThat(orphan.tenantId()).isEqualTo(TENANT);
+        assertThat(orphan.orderStateTo()).as("只登记事实：前后值必须相同，本用例不改状态")
+                .isEqualTo(orphan.orderStateFrom());
+
+        // 同一 messageId 再投：按 messageId 占键，不得刷出第二条审计
+        service.consumePaymentSucceeded(new PaymentSucceededNotice(TENANT, closed.orderId(), paymentId,
+                closed.price(), "payment-orphan-1", "t"));
+        assertThat(audit.all()).as("重投不放大成审计噪声").hasSize(auditBefore + 1);
+    }
+
     // ------------------------------------------------------------------ 夹具
 
     private SecondhandOrder placed(Money amount) {

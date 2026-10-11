@@ -53,15 +53,12 @@ import com.feige.v2.money.port.DurableJobPort;
 import com.feige.v2.money.port.DomainEventPublisher;
 import com.feige.v2.money.port.PaymentGatewayPort;
 import com.feige.v2.testutil.V2TestSchemas;
-import org.jooq.SQLDialect;
-import org.jooq.impl.DSL;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -103,10 +100,13 @@ class PaymentBizRefIT {
 
     @BeforeAll
     static void wireAgainstRealDatabase() {
-        DriverManagerDataSource dataSource = V2TestSchemas.dataSource(MYSQL);
+        // 池化 + ThreadLocalTransactionProvider：与生产 V2JooqTransactionConfiguration 同构。
+        // 本类那条"拒收必须发生在落库前：不留半张订单"在空边界装配下才会真红，改回
+        // DSL.using(dataSource, dialect) 会让装配自证先让整个类起不来（见 V2TestSchemas）。
+        javax.sql.DataSource dataSource = V2TestSchemas.pooledDataSource(MYSQL);
         assertThat(V2TestSchemas.migrate(dataSource)).as("Flyway 必须真的跑过").isPositive();
         jdbc = new JdbcTemplate(dataSource);
-        var dsl = DSL.using(dataSource, SQLDialect.MYSQL);
+        var dsl = V2TestSchemas.transactionalDsl(dataSource);
         TimeProvider time = TimeProvider.system();
         var unitOfWork = new JooqUnitOfWork(dsl);
         AesGcmCipher cipher = new AesGcmCipher(CIPHER_KEY);
@@ -139,6 +139,8 @@ class PaymentBizRefIT {
                 new JooqMoneyAuditTrail(dsl, cipher), unitOfWork, time, ids);
         worker = new MoneyDurableJobWorker(jobs, payments, refunds, statements, reconciliations,
                 MoneyPolicy.defaults(), time);
+        // 装配自证：本类"拒收必须发生在落库前：不留半张订单"这类断言，空边界下只会看到真的没留。
+        V2TestSchemas.assertUnitOfWorkBoundaryIsLive(dataSource, dsl, unitOfWork, "probe_payment_boundary");
     }
 
     /** 四个用例租户各自登记商户号：路由表缺位的租户过不了资金校验。 */

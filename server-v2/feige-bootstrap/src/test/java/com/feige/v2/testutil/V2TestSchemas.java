@@ -6,6 +6,9 @@ import org.flywaydb.core.Flyway;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.testcontainers.containers.MySQLContainer;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
 /**
  * 集成测试共用的 MySQL 容器与迁移装载。
  *
@@ -73,6 +76,66 @@ public final class V2TestSchemas {
                 .set(org.jooq.SQLDialect.MYSQL)
                 .set(new org.jooq.impl.ThreadLocalTransactionProvider(
                         new org.jooq.impl.DataSourceConnectionProvider(dataSource))));
+    }
+
+    /**
+     * 装配自证：这条 IT 的工作单元<b>真的</b>会回滚——在 {@code @BeforeAll} 里调用，边界是空的那一类
+     * 直接让整个类起不来，而不是让类里那一堆"要么全成要么全无"的断言静默空转。
+     *
+     * <p>两向都给读数，缺一个就什么都没判：
+     * <ul>
+     *   <li><b>正对照</b>：边界内正常提交 ⇒ 另一条连接必须数到 1 行。少了这条，下面那个 0
+     *       只会被读成"根本没插进去"；</li>
+     *   <li><b>否定面</b>：边界内插一行再抛 ⇒ 另一条连接必须数到 0 行。
+     *       {@code DSL.using(dataSource, dialect)} 那种装配在这里数到的是 <b>1</b>——
+     *       实测它并非"没有事务提供者"，jOOQ 会补一个 {@code DefaultTransactionProvider}，
+     *       边界真开、真提交，只是语句走的是{@code DataSourceConnectionProvider} 每次新取的连接，
+     *       一条都不在那个边界里。所以"看着像事务"的空边界无法靠"有没有 provider"识破，
+     *       只能靠数行。</li>
+     * </ul>
+     *
+     * @param scratchTable 只供本探针建表用的表名（小写字母数字下划线，不能与迁移里的表同名）
+     */
+    public static void assertUnitOfWorkBoundaryIsLive(DataSource dataSource, org.jooq.DSLContext dsl,
+                                                      com.feige.v2.kernel.tx.UnitOfWork unitOfWork,
+                                                      String scratchTable) {
+        if (!scratchTable.matches("[a-z][a-z0-9_]{2,63}")) {
+            throw new IllegalArgumentException("探针表名只允许小写字母数字下划线（要拼进 DDL）：" + scratchTable);
+        }
+        dsl.execute("DROP TABLE IF EXISTS `" + scratchTable + "`");
+        dsl.execute("CREATE TABLE `" + scratchTable + "` (id INT PRIMARY KEY)");
+        try {
+            unitOfWork.inTransaction(() -> dsl.execute("INSERT INTO `" + scratchTable + "` (id) VALUES (1001)"));
+            assertThat(countFromAnotherConnection(dataSource, scratchTable))
+                    .as("正对照：边界内提交必须真落一行（否则下面那个 0 只会被读成「什么都没插」）")
+                    .isEqualTo(1);
+            dsl.execute("DELETE FROM `" + scratchTable + "`");
+
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> unitOfWork.inTransaction(() -> {
+                dsl.execute("INSERT INTO `" + scratchTable + "` (id) VALUES (2002)");
+                throw new IllegalStateException("boundary-probe");
+            })).isInstanceOf(IllegalStateException.class).hasMessageContaining("boundary-probe");
+
+            assertThat(countFromAnotherConnection(dataSource, scratchTable))
+                    .as("边界内插一行再抛后，从另一条连接数必须是 0；数到 1 就是空边界"
+                            + "（这一类 IT 里所有「要么全成要么全无」的断言都在空转）")
+                    .isZero();
+        } finally {
+            dsl.execute("DROP TABLE IF EXISTS `" + scratchTable + "`");
+        }
+    }
+
+    private static int countFromAnotherConnection(DataSource dataSource, String table) {
+        try (java.sql.Connection connection = dataSource.getConnection();
+             java.sql.PreparedStatement statement =
+                     connection.prepareStatement("SELECT COUNT(*) FROM `" + table + "`")) {
+            try (java.sql.ResultSet rows = statement.executeQuery()) {
+                rows.next();
+                return rows.getInt(1);
+            }
+        } catch (java.sql.SQLException failure) {
+            throw new IllegalStateException("探针数行失败：" + table, failure);
+        }
     }
 
     /** 安装全部 V*.* 迁移；返回实际执行条数，调用方可以据此断言"迁移真的跑了"。 */

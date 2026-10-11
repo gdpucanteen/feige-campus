@@ -208,6 +208,21 @@ Hikari 显式钉 `TRANSACTION_READ_COMMITTED`。改回 MySQL 默认的 `REPEATAB
   要全局退回"一队列一消费者"就把 `RABBIT_CONCURRENCY` 配成 1；
   反过来要**改队列参数本身**（含 SAC）才需要维护窗口删队列重建，见 §4.5。
 
+### 2.5 订单已终态而钱到账（孤儿支付）
+
+买家在超时关闭后再从旧支付页付款，渠道会把"支付成功"投到一笔 `CLOSED`/`CANCELLED` 的订单上。
+交易域**不改订单状态、不认领这笔钱**，但会在 `trade_order_move` 落一条 `action='secondhand.payment-orphan'`
+的审计（`reason='payment.succeeded:<messageId>'`，前后五轴同值），同一 `messageId` 重投不会再刷第二条。
+
+```sql
+SELECT HEX(aggregate_id) AS order_id, tenant_id, reason, approval_ref, moved_at
+  FROM trade_order_move
+ WHERE action = 'secondhand.payment-orphan' ORDER BY moved_at DESC LIMIT 50;
+```
+
+查出来的每一笔都是"钱在担保持有账户里而没有订单指向它"，处置只有开退款工单一条路——回调不会自动退款，
+自动退会绕过退款闸与仲裁态约束。判据：`SecondhandStateMachineTest#paymentArrivingAfterTerminalOrderIsRecordedNotSwallowed`。
+
 ## 3. 构建与门禁（这台机器上会反复咬人的几件事）
 
 ### 3.1 共用 `~/.m2` 造成的"找不到符号"

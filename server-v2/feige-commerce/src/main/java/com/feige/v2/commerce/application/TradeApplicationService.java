@@ -67,6 +67,8 @@ public class TradeApplicationService {
     static final String ACTION_PLACE = "secondhand.place";
     static final String ACTION_RESERVE = "secondhand.reserve";
     static final String ACTION_PAYMENT = "secondhand.payment-consumed";
+    /** 支付成功但订单已终态（孤儿到账）：动作名单独一条，运营据此从 {@code trade_order_move} 捞单退款。 */
+    static final String ACTION_PAYMENT_ORPHAN = "secondhand.payment-orphan";
     static final String ACTION_SHIP = "secondhand.ship";
     static final String ACTION_RETURN = "secondhand.return";
     static final String ACTION_RECEIPT = "secondhand.confirm-receipt";
@@ -373,10 +375,36 @@ public class TradeApplicationService {
         SecondhandOrder order = load(notice.tenantId(), notice.orderId());
         // fundsArrived 而不是 capturesFunds：退款在途的订单钱已经记过一次账，
         // 重投的通知必须按重放返回，否则它会把在履约的订单当成"未付款首投"处理。
-        if (order.paymentState().fundsArrived() || order.terminal()) {
+        if (order.paymentState().fundsArrived()) {
             return order;
         }
+        if (order.terminal()) {
+            // 订单已终态而钱到账（超时关闭后旧支付页又付了一次）：这笔钱此刻挂在担保持有账户里，
+            // 而没有任何订单状态指向它。按"无事发生"返回就等于让它在对账里凭空消失——
+            // 至少落一条可查询的事实，退款要走工单，不由消费回调私自发起。
+            return unitOfWork.inTransaction(() -> recordOrphanedPayment(notice, order));
+        }
         return unitOfWork.inTransaction(() -> consumePaymentSucceededInTx(notice));
+    }
+
+    /**
+     * 只登记事实、不迁移任何状态：同一 {@code messageId} 重投不会刷出第二条审计（按 messageId 占键）。
+     * 不在此处自动退款——退款金额与工单口径由运营裁决，回调私自发起退款会绕过退款闸与仲裁态约束。
+     */
+    private SecondhandOrder recordOrphanedPayment(PaymentSucceededNotice notice, SecondhandOrder order) {
+        String scopedKey = ACTION_PAYMENT + ":" + notice.messageId();
+        if (idempotency.lookup(scopedKey).isPresent()) {
+            return order;
+        }
+        if (!idempotency.tryClaim(new IdempotentCommandRepository.Claim(scopedKey, notice.paymentId(),
+                order.tenantId(), ACTION_PAYMENT_ORPHAN, order.orderId(), time.now(), null))) {
+            return order;
+        }
+        Supervision channel = Supervision.bySystem(policy.systemOperatorId(),
+                "payment.succeeded:" + notice.messageId(), notice.messageId(), time.now());
+        audit.record(StateMove.of(ACTION_PAYMENT_ORPHAN, order, order, channel, notice.traceId()));
+        idempotency.complete(scopedKey, order.orderId(), time.now());
+        return order;
     }
 
     /** 支付事件消费整链（幂等占有 + 事实复核 + 状态 CAS + 预占消耗 + 审计）一个工作单元。 */

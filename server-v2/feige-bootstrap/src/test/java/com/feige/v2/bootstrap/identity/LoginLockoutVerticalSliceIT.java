@@ -53,14 +53,12 @@ import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.testutil.V2TestSchemas;
-import org.jooq.impl.DSL;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -94,10 +92,13 @@ class LoginLockoutVerticalSliceIT {
 
     @BeforeAll
     void wireAgainstRealDatabase() {
-        DriverManagerDataSource dataSource = V2TestSchemas.dataSource(MYSQL);
+        // 池化 + ThreadLocalTransactionProvider：与生产 V2JooqTransactionConfiguration 同构。
+        // 换成 DSL.using(dataSource, dialect) 会让整个类起不来——V2TestSchemas 里那条装配自证
+        // 实测那种装配"边界真开真提交，但语句不在里面"，本类的锁定/清零断言就全成空转。
+        javax.sql.DataSource dataSource = V2TestSchemas.pooledDataSource(MYSQL);
         assertThat(V2TestSchemas.migrate(dataSource)).as("迁移必须真的执行过").isPositive();
         jdbc = new JdbcTemplate(dataSource);
-        var dsl = DSL.using(dataSource, org.jooq.SQLDialect.MYSQL);
+        var dsl = V2TestSchemas.transactionalDsl(dataSource);
 
         var cipher = new AesGcmCipher(new byte[32]);
         var index = new StudentIdentifierIndex(HMAC_KEY);
@@ -135,6 +136,8 @@ class LoginLockoutVerticalSliceIT {
         services = IdentityConfiguration.defaults()
                 .withLoginLock(new LoginLockPolicy(MAX_ATTEMPTS, LOCK_FOR))
                 .compose(ports, new JooqLoginStateRepository(dsl), unitOfWork);
+        // 装配自证：本类的"锁定清零 / 成功清零 / 失败不留半提交"全都要靠工作单元真回滚才成立。
+        V2TestSchemas.assertUnitOfWorkBoundaryIsLive(dataSource, dsl, unitOfWork, "probe_lockout_boundary");
     }
 
     @Test
