@@ -12,15 +12,18 @@
     "type-check": "vue-tsc --noEmit",
     "check-missing": "node scripts/check-missing.mjs",
     "check-modules": "node scripts/check-modules.mjs",
+    "check-placeholders": "node scripts/check-translation-placeholders.mjs",
     "aggregate": "node scripts/aggregate-locales.cjs",
-    "verify-all": "node scripts/aggregate-locales.cjs && node scripts/check-missing.mjs && node scripts/check-modules.mjs"
+    "verify-all": "node scripts/aggregate-locales.cjs && node scripts/check-missing.mjs && node scripts/check-modules.mjs && node scripts/check-translation-placeholders.mjs",
+    "test": "node scripts/aggregate-locales.cjs && node scripts/check-missing.mjs && node scripts/check-modules.mjs && node scripts/check-translation-placeholders.mjs"
   },
   "dependencies": {
-    "vue-i18n": "^11.4.8",
-    "vue": "^3.5.40"
+    "vue": "^3.5.40",
+    "vue-i18n": "^11.4.8"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
+    "opencc-js": "^1.4.2",
     "typescript": "^5.8.2",
     "vue-tsc": "^3.3.8"
   }

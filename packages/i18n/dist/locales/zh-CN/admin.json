@@ -1332,7 +1332,8 @@
                     "notRegistered": "未注册",
                     "unregistered": "未注册",
                     "start": "从模板开始",
-                    "restoreUnknownTime": "时间未知"
+                    "restoreUnknownTime": "时间未知",
+                    "stats": "{regions} 个区域 · {nodes} 个组件"
                 },
                 "tree": {
                     "title": "页面树",
@@ -1342,7 +1343,8 @@
                     "moveUp": "上移",
                     "moveDown": "下移",
                     "duplicate": "复制",
-                    "remove": "删除"
+                    "remove": "删除",
+                    "regionCrumb": "区域 · {id}"
                 },
                 "panel": {
                     "title": "组件面板",
@@ -1381,7 +1383,8 @@
                     "refAction": "引用已有动作",
                     "selectAction": "选择动作…",
                     "next": "下一步",
-                    "allBound": "该组件声明的事件已全部绑定。"
+                    "allBound": "该组件声明的事件已全部绑定。",
+                    "none": "（无）"
                 },
                 "canvas": {
                     "title": "画布",
@@ -1412,7 +1415,8 @@
                     "save": "保存",
                     "cancel": "取消",
                     "paramsLabel": "params(JSON)",
-                    "selectPage": "选择已注册页面…"
+                    "selectPage": "选择已注册页面…",
+                    "undefinedAction": "{id}（未定义）"
                 },
                 "bindings": {
                     "title": "数据绑定",
@@ -1529,7 +1533,33 @@
                     "uploadNoUrl": "未获得直传地址",
                     "uploadPutFailed": "直传失败（{status}）",
                     "draftSchemaMissing": "草稿响应缺少 schema",
-                    "draftLoadFailed": "页面草稿加载失败"
+                    "draftLoadFailed": "页面草稿加载失败",
+                    "nodeNotFound": "目标节点不存在",
+                    "nodeCopied": "已复制",
+                    "clipboardEmpty": "剪贴板为空：请先复制节点",
+                    "clipboardTypeUnregistered": "剪贴板组件类型未在注册表登记",
+                    "noPasteRegion": "没有可粘贴的区域",
+                    "pasted": "已粘贴 {id}",
+                    "pasteFailed": "粘贴失败：目标不存在",
+                    "conditionUnchanged": "条件未变化",
+                    "conditionCleared": "已清除显示条件",
+                    "conditionFieldInvalid": "字段路径必须是受限形态（字母/数字开头，`.` 分层）",
+                    "conditionOperatorInvalid": "operator 只允许 {ops}",
+                    "conditionValueRequired": "eq/ne 必须提供比较值",
+                    "conditionValueForbidden": "exists/not_exists 不允许携带比较值",
+                    "conditionUpdated": "显示条件已更新",
+                    "bindFailed": "绑定失败",
+                    "actionSaveFailed": "保存失败",
+                    "bindingUnchanged": "绑定未变化",
+                    "bindingSourceUnknown": "数据源 {source} 未在白名单登记",
+                    "bindingTargetNodeMissing": "目标节点 {node} 不存在",
+                    "bindingComponentUnregistered": "目标组件未在注册表登记",
+                    "bindingUnsupported": "组件 {type} 不支持数据绑定",
+                    "bindingTooManyMappings": "字段映射最多 {max} 条",
+                    "bindingNotFound": "节点 {node} 没有数据绑定",
+                    "draftNotJson": "草稿不是合法 JSON",
+                    "draftSchemaRejected": "草稿未通过 Schema 校验（{n} 个问题），已拒绝载入",
+                    "draftLoaded": "草稿已载入"
                 },
                 "revisions": {
                     "title": "服务端修订",

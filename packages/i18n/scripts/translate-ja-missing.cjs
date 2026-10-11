@@ -3,12 +3,11 @@
  * 翻译风格对齐既有 ja-JP 条目（です/ます体、片假名术语）。
  * 用法：node scripts/translate-ja-missing.cjs（在 packages/i18n 目录下）
  */
-const fs = require('fs');
-const path = require('path');
+const fs = require('fs')
+const path = require('path')
 
-const zhAdmin = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'src', 'locales', 'zh-CN', 'admin.json'), 'utf8'));
-const jaAdminPath = path.join(__dirname, '..', 'src', 'locales', 'ja-JP', 'admin.json');
-const jaAdmin = JSON.parse(fs.readFileSync(jaAdminPath, 'utf8'));
+const jaAdminPath = path.join(__dirname, '..', 'src', 'locales', 'ja-JP', 'admin.json')
+const jaAdmin = JSON.parse(fs.readFileSync(jaAdminPath, 'utf8'))
 
 // 日文翻译表：key → 日文值（与 zh-CN 源一一对应）
 const JA = {
@@ -180,21 +179,21 @@ const JA = {
     revokeCurrentWarning: 'これは現在のセッションです：取り消すとログアウトされます。',
     revokeSuccess: 'セッションを取り消しました'
   }
-};
+}
 
 // 合入 jaAdmin
-let merged = 0;
+let merged = 0
 for (const [section, values] of Object.entries(JA)) {
-  if (!jaAdmin.admin) jaAdmin.admin = {};
-  if (!jaAdmin.admin.v2) jaAdmin.admin.v2 = {};
-  if (!jaAdmin.admin.v2[section]) jaAdmin.admin.v2[section] = {};
+  if (!jaAdmin.admin) jaAdmin.admin = {}
+  if (!jaAdmin.admin.v2) jaAdmin.admin.v2 = {}
+  if (!jaAdmin.admin.v2[section]) jaAdmin.admin.v2[section] = {}
   for (const [key, value] of Object.entries(values)) {
     if (jaAdmin.admin.v2[section][key] === undefined) {
-      jaAdmin.admin.v2[section][key] = value;
-      merged++;
+      jaAdmin.admin.v2[section][key] = value
+      merged++
     }
   }
 }
 
-fs.writeFileSync(jaAdminPath, JSON.stringify(jaAdmin, null, 2) + '\n', 'utf8');
-console.log(`ja-JP admin.json: ${merged} 键追加完了`);
+fs.writeFileSync(jaAdminPath, JSON.stringify(jaAdmin, null, 2) + '\n', 'utf8')
+console.log(`ja-JP admin.json: ${merged} 键追加完了`)

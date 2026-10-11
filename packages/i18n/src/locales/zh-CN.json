@@ -1759,7 +1759,15 @@
           "themeDark": "深色",
           "openH5Preview": "打开 H5 预览",
           "bytes": "{n} / 262144 字节",
-          "notRegistered": "未注册"
+          "notRegistered": "未注册",
+          "jsonExport": "导出 JSON",
+          "jsonImport": "导入 JSON",
+          "history": "历史",
+          "help": "快捷键",
+          "zoom": "画布缩放",
+          "zoomOut": "缩小画布",
+          "zoomIn": "放大画布",
+          "zoomReset": "重置为 100%"
         },
         "picker": {
           "title": "新建低码页面",
@@ -1770,22 +1778,28 @@
           "restoreHint": "发现未保存的本地草稿（{time}），可能来自上次异常退出。",
           "notRegistered": "未注册",
           "unregistered": "未注册",
-          "start": "从模板开始"
+          "start": "从模板开始",
+          "restoreUnknownTime": "时间未知",
+          "stats": "{regions} 个区域 · {nodes} 个组件"
         },
         "tree": {
           "title": "页面树",
-          "shortcuts": "Ctrl/Cmd+Z 撤销 · Ctrl/Cmd+Shift+Z 重做 · Delete 删除选中",
+          "shortcuts": "Ctrl/Cmd+Z 撤销 · Ctrl/Cmd+Shift+Z 重做 · Delete 删除 · ↑↓ 移序 · Esc 取消选中 · ? 全部快捷键",
           "region": "区域 · {id}（{type}）",
           "containerLabel": "容器",
           "moveUp": "上移",
           "moveDown": "下移",
           "duplicate": "复制",
-          "remove": "删除"
+          "remove": "删除",
+          "regionCrumb": "区域 · {id}"
         },
         "panel": {
           "title": "组件面板",
           "hint": "点击插入到选中区域；受控业务组件只能引用注册动作。",
-          "controlled": "受控"
+          "controlled": "受控",
+          "searchPlaceholder": "搜索组件（名称/类型）",
+          "emptySearch": "没有匹配的组件",
+          "itemHint": "{name} · v{version} · {targets}（点击插入 / 拖到页面树指定位置）"
         },
         "props": {
           "title": "属性面板",
@@ -1803,7 +1817,9 @@
           "visibleWhenOpNotExists": "无值",
           "visibleWhenValue": "比较值",
           "visibleWhenApply": "应用条件",
-          "visibleWhenClear": "清除条件"
+          "visibleWhenClear": "清除条件",
+          "searchPlaceholder": "搜索属性…",
+          "noMatch": "没有匹配的属性"
         },
         "events": {
           "title": "事件与动作",
@@ -1814,19 +1830,25 @@
           "refAction": "引用已有动作",
           "selectAction": "选择动作…",
           "next": "下一步",
-          "allBound": "该组件声明的事件已全部绑定。"
+          "allBound": "该组件声明的事件已全部绑定。",
+          "none": "（无）"
         },
         "canvas": {
           "title": "画布",
           "reload": "↻ 重载",
           "reloadTitle": "重新加载画布并同步当前选中",
           "hint": "点击画布节点选中并编辑属性；画布与 H5 预览实时同步。",
-          "aria": "低代码页面画布"
+          "aria": "低代码页面画布",
+          "fallbackBadge": "内置画布",
+          "fallbackBanner": "预览服务未连接，已切换内置画布（保存/发布不受影响）",
+          "fallbackRetry": "重试连接",
+          "fallbackDismiss": "关闭提示"
         },
         "validation": {
           "title": "校验面板",
           "errors": "错误 {n}",
-          "warnings": "降级警告 {n}"
+          "warnings": "降级警告 {n}",
+          "locate": "定位"
         },
         "pageActions": {
           "title": "页面动作",
@@ -1839,7 +1861,9 @@
           "actionType": "动作类型",
           "save": "保存",
           "cancel": "取消",
-          "paramsLabel": "params(JSON)"
+          "paramsLabel": "params(JSON)",
+          "selectPage": "选择已注册页面…",
+          "undefinedAction": "{id}（未定义）"
         },
         "bindings": {
           "title": "数据绑定",
@@ -1858,13 +1882,15 @@
           "removeMapping": "移除",
           "addMapping": "+ 字段映射",
           "save": "保存",
-          "cancel": "取消"
+          "cancel": "取消",
+          "mappingCount": "{n} 个字段映射"
         },
         "savedPoints": {
           "title": "保存点（本机）",
           "notSaved": "页面尚未保存到服务端。",
           "empty": "暂无保存点。",
-          "load": "载入"
+          "load": "载入",
+          "hint": "每次保存草稿在本机留下的快照，可载回编辑器、再保存为新修订（append-only）。仅本机浏览器有效；按修订号直接回滚线上版本请用“页面发布”。"
         },
         "assetPicker": {
           "preview": "预览",
@@ -1880,7 +1906,8 @@
           "uploading": "上传中…",
           "noEntries": "暂无条目，点击下方按钮添加。",
           "addItem": "+ 添加条目",
-          "selectPlaceholder": "请选择"
+          "selectPlaceholder": "请选择",
+          "previewAlt": "素材预览"
         },
         "common": {
           "select": "请选择",
@@ -1953,7 +1980,73 @@
           "uploadNoUrl": "未获得直传地址",
           "uploadPutFailed": "直传失败（{status}）",
           "draftSchemaMissing": "草稿响应缺少 schema",
-          "draftLoadFailed": "页面草稿加载失败"
+          "draftLoadFailed": "页面草稿加载失败",
+          "nodeNotFound": "目标节点不存在",
+          "nodeCopied": "已复制",
+          "clipboardEmpty": "剪贴板为空：请先复制节点",
+          "clipboardTypeUnregistered": "剪贴板组件类型未在注册表登记",
+          "noPasteRegion": "没有可粘贴的区域",
+          "pasted": "已粘贴 {id}",
+          "pasteFailed": "粘贴失败：目标不存在",
+          "conditionUnchanged": "条件未变化",
+          "conditionCleared": "已清除显示条件",
+          "conditionFieldInvalid": "字段路径必须是受限形态（字母/数字开头，`.` 分层）",
+          "conditionOperatorInvalid": "operator 只允许 {ops}",
+          "conditionValueRequired": "eq/ne 必须提供比较值",
+          "conditionValueForbidden": "exists/not_exists 不允许携带比较值",
+          "conditionUpdated": "显示条件已更新",
+          "bindFailed": "绑定失败",
+          "actionSaveFailed": "保存失败",
+          "bindingUnchanged": "绑定未变化",
+          "bindingSourceUnknown": "数据源 {source} 未在白名单登记",
+          "bindingTargetNodeMissing": "目标节点 {node} 不存在",
+          "bindingComponentUnregistered": "目标组件未在注册表登记",
+          "bindingUnsupported": "组件 {type} 不支持数据绑定",
+          "bindingTooManyMappings": "字段映射最多 {max} 条",
+          "bindingNotFound": "节点 {node} 没有数据绑定",
+          "draftNotJson": "草稿不是合法 JSON",
+          "draftSchemaRejected": "草稿未通过 Schema 校验（{n} 个问题），已拒绝载入",
+          "draftLoaded": "草稿已载入"
+        },
+        "revisions": {
+          "title": "服务端修订",
+          "hint": "append-only 草稿修订线（服务端事实，跨设备可用）；载回后置脏，保存即新修订。",
+          "loadFailed": "修订列表载入失败，请稍后重试。",
+          "empty": "暂无修订。",
+          "load": "载入",
+          "notSaved": "页面尚未保存到服务端。"
+        },
+        "history": {
+          "title": "编辑历史",
+          "hint": "点击任意一步回到该状态；之后的步骤会进入重做栈。",
+          "current": "当前",
+          "close": "收起"
+        },
+        "shortcuts": {
+          "title": "快捷键",
+          "close": "关闭",
+          "undo": "撤销",
+          "redo": "重做",
+          "save": "保存草稿",
+          "duplicate": "复制选中节点",
+          "copy": "复制节点到剪贴板",
+          "paste": "粘贴剪贴板节点",
+          "delete": "删除选中节点",
+          "deselect": "取消选中",
+          "moveUp": "上移一位",
+          "moveDown": "下移一位",
+          "moveTop": "移到最前",
+          "moveBottom": "移到最后",
+          "zoom": "画布缩放",
+          "help": "显示/隐藏本帮助"
+        },
+        "json": {
+          "exportTitle": "导出页面草稿 JSON",
+          "importTitle": "导入页面草稿 JSON",
+          "importPlaceholder": "粘贴页面草稿 JSON（导入前会跑 Schema 校验）",
+          "importEmpty": "请先粘贴 JSON 内容",
+          "importOk": "草稿已导入",
+          "exportFailed": "导出失败，请稍后重试"
         }
       },
       "roles": {

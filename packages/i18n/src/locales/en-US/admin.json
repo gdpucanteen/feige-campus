@@ -1312,7 +1312,15 @@
           "themeDark": "Dark",
           "openH5Preview": "Open H5 Preview",
           "bytes": "{n} / 262144 bytes",
-          "notRegistered": "Not registered"
+          "notRegistered": "Not registered",
+          "jsonExport": "Export JSON",
+          "jsonImport": "Import JSON",
+          "history": "History",
+          "help": "Shortcuts",
+          "zoom": "Canvas zoom",
+          "zoomOut": "Zoom out canvas",
+          "zoomIn": "Zoom in canvas",
+          "zoomReset": "Reset to 100%"
         },
         "picker": {
           "title": "New Low-code Page",
@@ -1323,22 +1331,28 @@
           "restoreHint": "Unsaved local draft found ({time}), possibly from a previous crash.",
           "notRegistered": "Not registered",
           "unregistered": "Not registered",
-          "start": "Start from template"
+          "start": "Start from template",
+          "restoreUnknownTime": "unknown time",
+          "stats": "{regions} region(s) · {nodes} component(s)"
         },
         "tree": {
           "title": "Page Tree",
-          "shortcuts": "Ctrl/Cmd+Z Undo · Ctrl/Cmd+Shift+Z Redo · Delete Remove",
+          "shortcuts": "Ctrl/Cmd+Z undo · Ctrl/Cmd+Shift+Z redo · Delete remove · ↑↓ reorder · Esc deselect · ? all shortcuts",
           "region": "Region · {id} ({type})",
           "containerLabel": "Container",
           "moveUp": "Move Up",
           "moveDown": "Move Down",
           "duplicate": "Duplicate",
-          "remove": "Remove"
+          "remove": "Remove",
+          "regionCrumb": "Region · {id}"
         },
         "panel": {
           "title": "Components",
           "hint": "Click to insert into the selected region; controlled components can only reference registered actions.",
-          "controlled": "Controlled"
+          "controlled": "Controlled",
+          "searchPlaceholder": "Search components (name/type)",
+          "emptySearch": "No matching component",
+          "itemHint": "{name} · v{version} · {targets} (click to insert / drag into the page tree)"
         },
         "props": {
           "title": "Properties",
@@ -1356,7 +1370,9 @@
           "visibleWhenOpNotExists": "no value",
           "visibleWhenValue": "Compare value",
           "visibleWhenApply": "Apply condition",
-          "visibleWhenClear": "Clear condition"
+          "visibleWhenClear": "Clear condition",
+          "searchPlaceholder": "Search properties…",
+          "noMatch": "No matching property"
         },
         "events": {
           "title": "Events & Actions",
@@ -1367,19 +1383,25 @@
           "refAction": "Reference existing",
           "selectAction": "Select action…",
           "next": "Next",
-          "allBound": "All declared events are bound."
+          "allBound": "All declared events are bound.",
+          "none": "(none)"
         },
         "canvas": {
           "title": "Canvas",
           "reload": "↻ Reload",
           "reloadTitle": "Reload canvas and sync current selection",
           "hint": "Click a node on the canvas to select and edit its properties; canvas syncs with H5 preview in real time.",
-          "aria": "Low-code page canvas"
+          "aria": "Low-code page canvas",
+          "fallbackBadge": "Built-in canvas",
+          "fallbackBanner": "Preview service unreachable — switched to the built-in canvas (save/publish unaffected)",
+          "fallbackRetry": "Retry",
+          "fallbackDismiss": "Dismiss"
         },
         "validation": {
           "title": "Validation",
           "errors": "{n} errors",
-          "warnings": "{n} warnings"
+          "warnings": "{n} warnings",
+          "locate": "Locate"
         },
         "pageActions": {
           "title": "Page Actions",
@@ -1392,7 +1414,9 @@
           "actionType": "Action Type",
           "save": "Save",
           "cancel": "Cancel",
-          "paramsLabel": "params(JSON)"
+          "paramsLabel": "params(JSON)",
+          "selectPage": "Select a registered page…",
+          "undefinedAction": "{id} (undefined)"
         },
         "bindings": {
           "title": "Data Bindings",
@@ -1411,13 +1435,15 @@
           "removeMapping": "Remove",
           "addMapping": "+ Field Mapping",
           "save": "Save",
-          "cancel": "Cancel"
+          "cancel": "Cancel",
+          "mappingCount": "{n} field mappings"
         },
         "savedPoints": {
           "title": "Saved Points (Local)",
           "notSaved": "Page not yet saved to server.",
           "empty": "No saved points.",
-          "load": "Load"
+          "load": "Load",
+          "hint": "Snapshots saved locally on every draft save. Load one back and save it as a new revision (append-only). Only available in this browser; to roll the live version back by revision, use “Page release”."
         },
         "assetPicker": {
           "preview": "Preview",
@@ -1433,7 +1459,8 @@
           "uploading": "Uploading…",
           "noEntries": "No entries yet. Click the button below to add.",
           "addItem": "+ Add Item",
-          "selectPlaceholder": "Select"
+          "selectPlaceholder": "Select",
+          "previewAlt": "Asset preview"
         },
         "common": {
           "select": "Select",
@@ -1506,7 +1533,73 @@
           "uploadNoUrl": "No direct-upload URL granted",
           "uploadPutFailed": "Direct upload failed ({status})",
           "draftSchemaMissing": "Draft response is missing schema",
-          "draftLoadFailed": "Failed to load the page draft"
+          "draftLoadFailed": "Failed to load the page draft",
+          "nodeNotFound": "Target node not found",
+          "nodeCopied": "Copied",
+          "clipboardEmpty": "Clipboard is empty: copy a node first",
+          "clipboardTypeUnregistered": "Clipboard component type is not registered",
+          "noPasteRegion": "No region available to paste into",
+          "pasted": "Pasted {id}",
+          "pasteFailed": "Paste failed: target does not exist",
+          "conditionUnchanged": "Condition unchanged",
+          "conditionCleared": "Display condition cleared",
+          "conditionFieldInvalid": "Field path must be a restricted form (start with a letter/digit, `.` for nesting)",
+          "conditionOperatorInvalid": "operator allows only {ops}",
+          "conditionValueRequired": "eq/ne requires a comparison value",
+          "conditionValueForbidden": "exists/not_exists must not carry a comparison value",
+          "conditionUpdated": "Display condition updated",
+          "bindFailed": "Binding failed",
+          "actionSaveFailed": "Save failed",
+          "bindingUnchanged": "Binding unchanged",
+          "bindingSourceUnknown": "Data source {source} is not in the whitelist",
+          "bindingTargetNodeMissing": "Target node {node} does not exist",
+          "bindingComponentUnregistered": "Target component is not registered",
+          "bindingUnsupported": "Component {type} does not support data binding",
+          "bindingTooManyMappings": "At most {max} field mappings",
+          "bindingNotFound": "Node {node} has no data binding",
+          "draftNotJson": "Draft is not valid JSON",
+          "draftSchemaRejected": "Draft failed schema validation ({n} issues); load rejected",
+          "draftLoaded": "Draft loaded"
+        },
+        "revisions": {
+          "title": "Server revisions",
+          "hint": "Append-only draft revision line (server truth, available across devices); loading one back marks the document dirty, saving appends a new revision.",
+          "loadFailed": "Failed to load the revision list. Please retry later.",
+          "empty": "No revisions yet.",
+          "load": "Load",
+          "notSaved": "The page has not been saved to the server yet."
+        },
+        "history": {
+          "title": "Edit history",
+          "hint": "Click any step to return to that state; the steps after it move to the redo stack.",
+          "current": "Current",
+          "close": "Collapse"
+        },
+        "shortcuts": {
+          "title": "Keyboard shortcuts",
+          "close": "Close",
+          "undo": "Undo",
+          "redo": "Redo",
+          "save": "Save draft",
+          "duplicate": "Duplicate selected node",
+          "copy": "Copy node to clipboard",
+          "paste": "Paste clipboard node",
+          "delete": "Delete selected node",
+          "deselect": "Deselect",
+          "moveUp": "Move up",
+          "moveDown": "Move down",
+          "moveTop": "Move to top",
+          "moveBottom": "Move to bottom",
+          "zoom": "Canvas zoom",
+          "help": "Toggle this help panel"
+        },
+        "json": {
+          "exportTitle": "Export page draft JSON",
+          "importTitle": "Import page draft JSON",
+          "importPlaceholder": "Paste page draft JSON (schema validation runs before import)",
+          "importEmpty": "Paste the JSON content first",
+          "importOk": "Draft imported",
+          "exportFailed": "Export failed. Please retry later."
         }
       },
       "roles": {
