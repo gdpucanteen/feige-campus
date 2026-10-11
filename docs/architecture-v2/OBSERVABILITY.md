@@ -203,7 +203,7 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 | V2AdapterFailRateHigh | `sum by (component)(rate(feige_v2_adapter_calls_total{outcome="fail"}[10m])) > 0.5` for 5m | critical | 否（先隔离/降级） | 外部依赖可用性 | 适配器持续失败说明供应商或凭据链路不可用，先隔离故障组件，避免扩大影响 |
 | V2AdapterFailureRatioHigh | 失败调用占全部调用 > 20% for 10m | warning | 否 | 外部依赖可用性 | 低流量场景用失败占比发现整体不可用，按组件检查网络、凭据和配额 |
 | V2AdapterLatencyHigh | 平均适配器时延 > 5s for 10m | warning | 否 | 外部依赖 RTO | 外部调用逼近超时预算，先查供应商限流/降速并评估降级 |
-| V2ContentReviewSlaBreached | `sum(feige_v2_content_review_overdue_count) > 0` for 5m | warning | 否（运营时效，不影响资金事实） | 普通内容 RTO 120min | 4 小时不是拍的：`Content.REVIEW_SLA` 就是产品对作者的承诺，`review_due_at` 在进入 UNDER_REVIEW 时按它固化，所以判据只能是"有没有一条已经破"（`> 0`），而不是"积压够多了再喊"。`for: 5m` 只要盖过两轮 15s 刷新，避开一次探针抖动；相对 4 小时可忽略。**注意出口是 severity=warning ⇒ 落入 `v2-default` 接收器，且后端 readiness 告警活跃期间会被抑制规则一起抑制（第 8 节那格 `equal: []`）** |
+| V2ContentReviewSlaBreached | `sum(feige_v2_content_review_overdue_count) > 0` for 5m | warning | 否（运营时效，不影响资金事实） | 运营时效：`Content.REVIEW_SLA` = 4h（**不是** RPO/RTO 灾备目标，`RPO-RTO.md` 里没有这一格） | 4 小时不是拍的：`Content.REVIEW_SLA` 就是产品对作者的承诺，`review_due_at` 在进入 UNDER_REVIEW 时按它固化，所以判据只能是"有没有一条已经破"（`> 0`），而不是"积压够多了再喊"。`for: 5m` 只要盖过两轮 15s 刷新，避开一次探针抖动；相对 4 小时可忽略。**注意出口是 severity=warning ⇒ 落入 `v2-default` 接收器，且后端 readiness 告警活跃期间会被抑制规则一起抑制（第 8 节那格 `equal: []`）** |
 
 
 **最后 5 行是 W7 补的**（此前它们会响、会进 IM，却在处置表里一行都没有）。
