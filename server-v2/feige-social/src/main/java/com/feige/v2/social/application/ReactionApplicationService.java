@@ -116,6 +116,21 @@ public final class ReactionApplicationService {
     }
 
     /**
+     * 取消收藏<b>不需要</b>在这里回扣收藏夹计数——别再补回来（论坛审查 2026-10-12 P2-3 更正）。
+     *
+     * <p>夹内计数不是存在 {@code favorite_folder} 上的冗余副本：该表<b>没有 item_count 列</b>
+     * （V1 建表即如此），jOOQ 仓储的 {@code ITEM_COUNT} 是对 {@code favorite_item} 的
+     * <b>实时子查询</b>。取消收藏时 {@code JooqReactionRepository.revoke} 会连带清掉
+     * {@code favorite_item} 行（条目随事实撤销），计数因此自动回退——
+     * 这是"计数只由事实派生"这条不变式在收藏夹上的体现。
+     *
+     * <p>曾在此处按 {@code FavoriteFolder.removeItem} + {@code update} 回扣过一次，实测为
+     * <b>空操作</b>：{@code JooqFavoriteFolderRepository.update} 只写 name/visibility/version，
+     * 聚合上的 itemCount 增量根本不落库；副作用是每次取消收藏多一条 UPDATE 并推进乐观锁版本，
+     * 与并发改名撞车时会给出假的 409。故回退，并在这里留档防止后人照旧结论重加。
+     */
+
+    /**
      * 按事实 ID 撤回表态（契约 {@code DELETE /api/v2/reactions/{id}}）。
      *
      * <p>只能撤回<b>自己</b>的生效事实：按 (actorId, tenantId) 定位，别人的事实 ID 与不存在同样 404，

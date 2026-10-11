@@ -270,6 +270,8 @@ public final class DirectMessageApplicationService {
     public PublicId peerIdForConversation(SocialCommandContext ctx, PublicId conversationId) {
         Conversation conversation = loadConversation(conversationId);
         conversation.requireParticipant(ctx.actorId());
+        // 租户闸：同 thread/revoke/markRead（D-FA-020 的逐处补闸漏掉了本方法，论坛审查 2026-10-12 P3-10）
+        ctx.tenant().requireSameTenant(conversation.tenantId());
         return conversation.otherParticipant(ctx.actorId());
     }
 
@@ -473,6 +475,10 @@ public final class DirectMessageApplicationService {
     public int flushUndelivered(SocialCommandContext ctx, PublicId conversationId) {
         Conversation conversation = loadConversation(conversationId);
         conversation.requireParticipant(ctx.actorId());
+        // 租户闸：同 thread/revoke/markRead（D-FA-020 的逐处补闸漏掉了本方法，论坛审查 2026-10-12 P3-10）——
+        // 该方法此前生产无入口（仅测试调用），此闸是防御性收口，避免未来接线（重连补发端点）时
+        // 出现"切校令牌读旧校会话"的越权面。
+        ctx.tenant().requireSameTenant(conversation.tenantId());
         List<DirectMessage> pending = messages.undeliveredFor(ctx.actorId(), settings.get().undeliveredFlushBatch());
         int delivered = 0;
         for (DirectMessage message : pending) {

@@ -25,11 +25,14 @@ import com.feige.v2.social.application.SocialCommandContext;
 public final class UserBlockApplicationService {
 
     private final UserBlockRepository blocks;
+    private final com.feige.v2.social.port.SocialActorQueryPort actors;
     private final com.feige.v2.kernel.time.TimeProvider time;
 
     public UserBlockApplicationService(UserBlockRepository blocks,
+                                       com.feige.v2.social.port.SocialActorQueryPort actors,
                                        com.feige.v2.kernel.time.TimeProvider time) {
         this.blocks = Objects.requireNonNull(blocks, "blocks");
+        this.actors = Objects.requireNonNull(actors, "actors");
         this.time = Objects.requireNonNull(time, "time");
     }
 
@@ -39,6 +42,10 @@ public final class UserBlockApplicationService {
         Objects.requireNonNull(targetId, "targetId");
         if (ctx.actorId().equals(targetId)) {
             throw ErrorCode.VALIDATION_FAILED.of("不能拉黑自己");
+        }
+        // 目标必须真实存在（论坛审查 2026-10-12 P3-1）：此前零校验，任意 UUIDv7 都能建关系行并返回 201。
+        if (actors.findActor(targetId).isEmpty()) {
+            throw ErrorCode.RESOURCE_NOT_FOUND.of("用户不存在");
         }
         Optional<UserBlock> existing = blocks.findDirection(ctx.tenantId(), ctx.actorId(), targetId);
         if (existing.isPresent()) {

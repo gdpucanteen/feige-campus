@@ -104,6 +104,10 @@ public class V2WebConfiguration {
     @Bean
     Gauge writeFrozenGauge(MeterRegistry registry, WriteGate writeGate) {
         return Gauge.builder("feige.v2.write.frozen", writeGate, gate -> gate.frozen() ? 1d : 0d)
+                // strongReference：Gauge.builder 默认对被测对象持**弱引用**，referent 一旦被 GC
+                // 回收读数即变 NaN（告警规则读到 NaN 等于失效）。生产里 writeGate 是单例 Bean 不会被回收，
+                // 但把"指标可读"寄托在容器生命周期上是隐性耦合——显式持有强引用，任何装配下都不退化。
+                .strongReference(true)
                 .description("V2 写闸门状态：1=停写，0=开写")
                 .register(registry);
     }

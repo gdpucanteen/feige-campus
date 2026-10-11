@@ -86,6 +86,15 @@ class RestErrorHandlerTest {
     }
 
     @Test
+    @DisplayName("缺少必填 query 参数 → 400 VALIDATION_FAILED（论坛审查 2026-10-12 P3-2：此前落 500）")
+    void missingRequiredParamIsValidationFailed() throws Exception {
+        mvc.perform(get("/v2-probe/required"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.message").value("缺少必填参数 keyword"));
+    }
+
+    @Test
     @DisplayName("领域异常按 ErrorCode 自带的 HTTP 状态分档，traceId 必带")
     void domainErrorKeepsItsOwnStatus() throws Exception {
         mvc.perform(get("/v2-probe/thing").param("failWith", "tenant"))
@@ -162,6 +171,11 @@ class RestErrorHandlerTest {
                 throw ErrorCode.IDEMPOTENT_KEY_REUSED.of("幂等键被不同请求体复用");
             }
             return ResponseEntity.ok("limit=" + limit);
+        }
+
+        @GetMapping("/v2-probe/required")
+        ResponseEntity<String> required(@RequestParam String keyword) {
+            return ResponseEntity.ok(keyword);
         }
 
         @PostMapping("/v2-probe/thing")

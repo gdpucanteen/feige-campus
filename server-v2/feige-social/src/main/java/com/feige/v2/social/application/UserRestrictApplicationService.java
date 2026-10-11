@@ -26,11 +26,14 @@ import com.feige.v2.social.port.UserRestrictRepository;
 public final class UserRestrictApplicationService {
 
     private final UserRestrictRepository restricts;
+    private final com.feige.v2.social.port.SocialActorQueryPort actors;
     private final com.feige.v2.kernel.time.TimeProvider time;
 
     public UserRestrictApplicationService(UserRestrictRepository restricts,
+                                          com.feige.v2.social.port.SocialActorQueryPort actors,
                                           com.feige.v2.kernel.time.TimeProvider time) {
         this.restricts = Objects.requireNonNull(restricts, "restricts");
+        this.actors = Objects.requireNonNull(actors, "actors");
         this.time = Objects.requireNonNull(time, "time");
     }
 
@@ -40,6 +43,10 @@ public final class UserRestrictApplicationService {
         Objects.requireNonNull(targetId, "targetId");
         if (ctx.actorId().equals(targetId)) {
             throw ErrorCode.VALIDATION_FAILED.of("不能限制自己");
+        }
+        // 目标必须真实存在（论坛审查 2026-10-12 P3-1）：此前零校验，任意 UUIDv7 都能建关系行并返回 201。
+        if (actors.findActor(targetId).isEmpty()) {
+            throw ErrorCode.RESOURCE_NOT_FOUND.of("用户不存在");
         }
         Optional<UserRestrict> existing = restricts.findDirection(ctx.tenantId(), ctx.actorId(), targetId);
         if (existing.isPresent()) {

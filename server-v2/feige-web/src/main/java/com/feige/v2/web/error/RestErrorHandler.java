@@ -18,6 +18,7 @@ import org.springframework.validation.FieldError;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
@@ -81,6 +82,17 @@ public class RestErrorHandler {
         // 不回显提交值：参数值可能是手机号/令牌片段，且值本身对排障无用（缺的是字段名与目标类型）。
         return envelope(ErrorCode.VALIDATION_FAILED,
                 "参数 " + ex.getName() + " 不是合法取值", request, Map.of());
+    }
+
+    /**
+     * 缺少必填 query 参数必须是 400（论坛审查 2026-10-12 P3-2）：此前无此处理器，它会落进
+     * {@link #onUnexpected} 被翻成 500 INTERNAL_ERROR——客户端少传一个参数就成了"服务端故障"，
+     * 既污染 5xx 告警阈值，也让本可自纠的请求看起来需要我们排查。只回参数名，不回提交值。
+     */
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    public ResponseEntity<ApiErrorEnvelope> onMissingParameter(MissingServletRequestParameterException ex,
+                                                               HttpServletRequest request) {
+        return envelope(ErrorCode.VALIDATION_FAILED, "缺少必填参数 " + ex.getParameterName(), request, Map.of());
     }
 
     @ExceptionHandler(NoHandlerFoundException.class)

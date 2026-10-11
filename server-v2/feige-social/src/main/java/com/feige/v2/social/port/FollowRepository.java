@@ -38,4 +38,12 @@ public interface FollowRepository {
 
     /** 目标的真实粉丝数（生效关系计数；关系聚合端点与会话名片卡口径）。 */
     long countActiveFollowers(PublicId targetId, long tenantId);
+
+    /**
+     * 目标真实关注的人数（生效关系计数；与 {@link #countActiveFollowers} 同口径）。
+     *
+     * <p>契约 {@code FollowListResponse.total} 需要它：此前列表响应不带总数，主页"关注数"只能
+     * 按一页 items 长度近似，超过一页恒显示 "99+"（论坛审查 2026-10-12 P3-8）。
+     */
+    long countActiveFollowing(PublicId targetId, long tenantId);
 }

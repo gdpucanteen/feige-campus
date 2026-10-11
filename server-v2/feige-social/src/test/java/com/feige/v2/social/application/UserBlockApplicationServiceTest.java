@@ -82,4 +82,17 @@ class UserBlockApplicationServiceTest {
         assertThat(world.userBlockService.unblock(ctx(alice, "unblk-key-2"), bob)).isFalse();
         assertThat(world.userBlockService.blockedBetween(SocialFixtures.SCHOOL_A, alice, bob)).isFalse();
     }
+
+    @Test
+    @DisplayName("拉黑不存在的目标 → 404（论坛审查 2026-10-12 P3-1：此前任意 UUID 都建关系行并 201）")
+    void blockNonExistentTargetIsNotFound() {
+        SocialFixtures.World world = new SocialFixtures.World();
+        PublicId alice = PublicId.random();
+        world.actors.register(alice, "alice", SocialFixtures.SCHOOL_A, VerificationStatus.VERIFIED);
+
+        assertThatThrownBy(() -> world.userBlockService.block(ctx(alice, "blk-ghost-01"), PublicId.random()))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(com.feige.v2.kernel.error.ErrorCode.RESOURCE_NOT_FOUND);
+    }
 }

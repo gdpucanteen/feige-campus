@@ -80,8 +80,8 @@ public record SocialConfiguration(java.util.function.Supplier<SocialOperationSet
                 ports.actors(), ports.idempotency(), notifications, ports.commentMedia(), settings, ports.time(),
                 unitOfWork);
         ReactionApplicationService reactions = new ReactionApplicationService(ports.reactions(), ports.comments(),
-                ports.contentAccess(), ports.actors(), ports.listingVisibility(), notifications, ports.time(),
-                unitOfWork);
+                ports.contentAccess(), ports.actors(), ports.listingVisibility(), notifications,
+                ports.time(), unitOfWork);
         FavoriteApplicationService favorites = new FavoriteApplicationService(ports.favorites(),
                 ports.reactions(), ports.comments(), ports.contentAccess(), ports.contentSummaries(),
                 ports.listingVisibility(), reactions, settings, ports.time(), unitOfWork);
@@ -95,9 +95,9 @@ public record SocialConfiguration(java.util.function.Supplier<SocialOperationSet
                 ports.profilePrivacy(), ports.follows());
         // 拉黑（V55）在私信之前组装：发送链开头做双向静默守卫（任何写之前拒绝）
         UserBlockApplicationService userBlocks = new UserBlockApplicationService(ports.userBlocks(),
-                ports.time());
+                ports.actors(), ports.time());
         UserRestrictApplicationService userRestricts = new UserRestrictApplicationService(ports.userRestricts(),
-                ports.time());
+                ports.actors(), ports.time());
         DirectMessageApplicationService messages = new DirectMessageApplicationService(ports.conversations(),
                 ports.messages(), ports.contentAccess(), ports.contentSummaries(), ports.realtime(), ports.actors(),
                 notifications, ports.events(), settings, ports.time(), privacySettings, userBlocks,

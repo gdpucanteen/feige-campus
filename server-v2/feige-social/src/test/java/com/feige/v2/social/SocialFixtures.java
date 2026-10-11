@@ -118,7 +118,8 @@ public final class SocialFixtures {
         public final InMemoryActorPort actors = new InMemoryActorPort();
         public final InMemoryCommentRepository comments = new InMemoryCommentRepository();
         public final InMemoryReactionRepository reactions = new InMemoryReactionRepository();
-        public final InMemoryFavoriteRepository folders = new InMemoryFavoriteRepository();
+        // 收藏夹 fake 需要看到条目表才能派生计数（与 DB 同口径）：条目由 reactions 侧登记/清理
+        public final InMemoryFavoriteRepository folders = new InMemoryFavoriteRepository(reactions);
         public final InMemoryReportRepository reports = new InMemoryReportRepository();
         public final InMemoryFollowRepository follows = new InMemoryFollowRepository();
         public final InMemoryUserRestrictRepository restricts = new InMemoryUserRestrictRepository();
@@ -161,7 +162,8 @@ public final class SocialFixtures {
                     // 领域面这里只验收"引用冻结进聚合并随视图出栈"）
                     (tenantId, actorId, mediaIds) -> { }, settingsSupplier, time, UnitOfWork.passthrough());
             this.reactionService = new ReactionApplicationService(reactions, comments, contentAccess,
-                    actors, (tenantId, listingId) -> true, notificationService, time, UnitOfWork.passthrough());
+                    actors, (tenantId, listingId) -> true, notificationService, time,
+                    UnitOfWork.passthrough());
             this.favoriteService = new FavoriteApplicationService(folders, reactions, comments, contentAccess,
                     contentSummaries, (tenantId, listingId) -> true, reactionService, settingsSupplier, time,
                     UnitOfWork.passthrough());
@@ -170,8 +172,8 @@ public final class SocialFixtures {
             this.followService = new FollowApplicationService(follows, privacy, actors, notificationService, time,
                     UnitOfWork.passthrough());
             this.privacySettingsService = new ProfilePrivacyApplicationService(profilePrivacy, follows);
-            this.userBlockService = new UserBlockApplicationService(userBlocks, time);
-            this.restrictService = new UserRestrictApplicationService(restricts, time);
+            this.userBlockService = new UserBlockApplicationService(userBlocks, actors, time);
+            this.restrictService = new UserRestrictApplicationService(restricts, actors, time);
             this.messageService = new DirectMessageApplicationService(conversations, messages, contentAccess,
                     contentSummaries, realtime, actors, notificationService, events, settingsSupplier, time,
                     privacySettingsService, userBlockService, restrictService, follows, UnitOfWork.passthrough());
@@ -648,6 +650,18 @@ public final class SocialFixtures {
             return true;
         }
 
+        /**
+         * 夹内条目计数——与生产库<b>同口径的派生值</b>：{@code favorite_folder} 表没有 item_count 列，
+         * 仓储读的是 {@code favorite_item} 的实时 COUNT。内存 fake 此前把 itemCount 当聚合状态存，
+         * 于是"取消收藏不回扣"在 fake 世界成立、在 DB 世界不成立（论坛审查 2026-10-12 P2-3 更正）。
+         * 这里改成派生后，fake 与 DB 的行为才一致。
+         */
+        int countItemsInFolder(PublicId folderId) {
+            return (int) folderSlots.values().stream()
+                    .filter(reaction -> reaction.folderId() != null && reaction.folderId().equals(folderId))
+                    .count();
+        }
+
         @Override
         public boolean existsInFolder(PublicId folderId, PublicId targetId, ReactionTargetType targetType,
                                       PublicId actorId) {
@@ -704,6 +718,7 @@ public final class SocialFixtures {
 
     public static final class InMemoryFavoriteRepository implements FavoriteRepository {
 
+        private final InMemoryReactionRepository reactions;
         private final Map<String, FavoriteFolder> rows = new ConcurrentHashMap<>();
         /** 软删标记：生产库软删（deleted_at 置位、行保留），findById/ownedBy 必须过滤——
          * 此前 fake 直接丢行，"软删夹仍可读"（论坛审查 2026-10-01 P1-N4④）在 fake 世界不可见。 */
@@ -713,6 +728,20 @@ public final class SocialFixtures {
          *  内存里存的是同一个可变聚合引用，聚合在调用 update 前就已自增 lockVersion，
          *  直接读 stored.lockVersion() 会把一次正常更新误判成并发冲突。 */
         private final Map<String, Long> versions = new ConcurrentHashMap<>();
+
+        InMemoryFavoriteRepository(InMemoryReactionRepository reactions) {
+            this.reactions = Objects.requireNonNull(reactions, "reactions");
+        }
+
+        /**
+         * 读出口一律派生 itemCount（与生产库同口径：{@code favorite_folder} 无 item_count 列）。
+         * 聚合上的 {@code addItem/removeItem} 只影响内存对象、不落库，因此读值必须由条目表现状决定。
+         */
+        private FavoriteFolder withDerivedCount(FavoriteFolder folder) {
+            return FavoriteFolder.restore(folder.folderId(), folder.ownerId(), folder.tenantId(), folder.name(),
+                    folder.visibility(), reactions.countItemsInFolder(folder.folderId()), folder.createdAt(),
+                    folder.updatedAt(), folder.lockVersion());
+        }
 
         @Override
         public void insert(FavoriteFolder folder) {
@@ -741,13 +770,15 @@ public final class SocialFixtures {
         @Override
         public Optional<FavoriteFolder> findById(PublicId folderId) {
             return Optional.ofNullable(rows.get(folderId.value()))
-                    .filter(folder -> !deleted.contains(folder.folderId().value()));
+                    .filter(folder -> !deleted.contains(folder.folderId().value()))
+                    .map(this::withDerivedCount);
         }
 
         @Override
         public List<FavoriteFolder> ownedBy(PublicId ownerId, long tenantId) {
             return rows.values().stream().filter(folder -> folder.ownerId().equals(ownerId)
-                    && !deleted.contains(folder.folderId().value())).toList();
+                    && !deleted.contains(folder.folderId().value()))
+                    .map(this::withDerivedCount).toList();
         }
 
         @Override
@@ -877,6 +908,13 @@ public final class SocialFixtures {
         public long countActiveFollowers(PublicId targetId, long tenantId) {
             return active.values().stream()
                     .filter(fact -> fact.followeeId().equals(targetId) && fact.tenantId() == tenantId)
+                    .count();
+        }
+
+        @Override
+        public long countActiveFollowing(PublicId targetId, long tenantId) {
+            return active.values().stream()
+                    .filter(fact -> fact.followerId().equals(targetId) && fact.tenantId() == tenantId)
                     .count();
         }
 

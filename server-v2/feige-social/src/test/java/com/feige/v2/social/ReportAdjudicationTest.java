@@ -198,4 +198,20 @@ class ReportAdjudicationTest {
         world.commentService.unfold(adminOf(SocialFixtures.SCHOOL_A, "unfold0002"), commentId);
         assertThat(world.comments.findById(commentId).orElseThrow().status()).isEqualTo(CommentStatus.VISIBLE);
     }
+
+    @Test
+    @DisplayName("用户目标举报按归属学校收口：本校可开单，跨校被租户闸拒绝（论坛审查 2026-10-12 P2-2）")
+    void reportingUserIsTenantScopedByTargetHomeSchool() {
+        // A 校学生举报 A 校用户（homeSchoolId == 当前租户）：受理，duplicate=false
+        ReportApplicationService.Filing same = world.reportService.file(world.owner("userrpt0001"),
+                SocialFixtures.VERIFIED_COMMENTER, ReactionTargetType.USER, Report.Reason.HARASSMENT, "骚扰");
+        assertThat(same.duplicate()).as("本校用户举报应被受理而不是当重复").isFalse();
+
+        // A 校学生举报 B 校用户（homeSchoolId=B ≠ 当前租户 A）：被拒，不得跨校建单
+        assertThatThrownBy(() -> world.reportService.file(world.owner("userrpt0002"),
+                SocialFixtures.OTHER_SCHOOL_READER, ReactionTargetType.USER, Report.Reason.HARASSMENT, "骚扰"))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.TENANT_MISMATCH);
+    }
 }
