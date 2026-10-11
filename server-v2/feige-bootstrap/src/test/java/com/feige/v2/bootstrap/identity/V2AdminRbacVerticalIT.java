@@ -46,7 +46,6 @@ import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.testutil.V2TestSchemas;
-import org.jooq.impl.DSL;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
@@ -86,6 +85,7 @@ class V2AdminRbacVerticalIT {
     private TimeProvider.MutableTimeProvider clock;
     private AdminPermissionService rbac;
     private AdminRoleRepository roleStore;
+    private JooqUnitOfWork unitOfWork;
     private IdentityConfiguration.IdentityServices identity;
 
     private ActiveTenant schoolAdmin;
@@ -96,7 +96,11 @@ class V2AdminRbacVerticalIT {
         DriverManagerDataSource dataSource = V2TestSchemas.dataSource(MYSQL);
         assertThat(V2TestSchemas.migrate(dataSource)).as("迁移必须真的执行过（含 V72）").isPositive();
         jdbc = new JdbcTemplate(dataSource);
-        var dsl = DSL.using(dataSource, org.jooq.SQLDialect.MYSQL);
+        // 池化 + ThreadLocalTransactionProvider，与生产唯一出处逐字同构（见 V2TestSchemas.transactionalDsl
+        // 里那四种装配的实测表）。旧写法 `DSL.using(dataSource, MYSQL)` 根本没有事务提供者，
+        // `JooqUnitOfWork.inTransaction` 在这里是空边界——本类所有"要么全成、要么全无"的承诺都只在替身
+        // 上成立（§81.4 第 9 行），所以补了 assignmentTwoStepWrite* 那一对实测用例。
+        var dsl = V2TestSchemas.transactionalDsl(V2TestSchemas.pooledDataSource(MYSQL));
 
         var cipher = new AesGcmCipher(new byte[32]);
         clock = TimeProvider.mutable(Instant.parse("2026-10-09T00:00:00Z"));
@@ -130,8 +134,10 @@ class V2AdminRbacVerticalIT {
         identity = IdentityConfiguration.defaults().compose(ports);
 
         roleStore = new JooqAdminRoleRepository(dsl);
-        rbac = new AdminPermissionService(roleStore, accounts, new JooqAuditTrail(dsl, cipher), time,
-                new JooqUnitOfWork(dsl));
+        // 与 rbac 共用同一个实例：JooqUnitOfWork 的深度记在本实例的 ThreadLocal 上，
+        // 两个实例各自记账，嵌套时都会以为自己是外层（该类注释把这条约束写死了）。
+        unitOfWork = new JooqUnitOfWork(dsl);
+        rbac = new AdminPermissionService(roleStore, accounts, new JooqAuditTrail(dsl, cipher), time, unitOfWork);
 
         // 一名校级管理员 + 一名被指派者（真账号行，成员 join 的昵称才有事实）。
         // 账号 ID 直接取注册结果（登录名是 HMAC 索引列，测试没必要绕道反查）。
@@ -171,8 +177,13 @@ class V2AdminRbacVerticalIT {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM admin_role WHERE name = '工单客服'",
                 Integer.class)).isEqualTo(1);
         assertThat(jdbc.queryForObject(
-                "SELECT COUNT(*) FROM admin_role_permission WHERE permission_key = 'feedback.manage'",
-                Integer.class)).isEqualTo(1);
+                "SELECT COUNT(*) FROM admin_role_permission WHERE role_id = ? AND permission_key = 'feedback.manage'",
+                Integer.class, UuidBytes.toBytes(created.roleId().uuid())))
+                // 原写法按 permission_key 数全表（"COUNT(*) WHERE permission_key='feedback.manage' = 1"），
+                // 那是在数"整张表里恰好有一个角色背这个键"——多一个用例就红，且红了也说不清是谁的行。
+                // 按 role_id 收窄才是本用例真正要钉的那件事：这个角色的权限子表里有这一行。
+                .as("权限行必须归属于刚建的角色，而不是数全表")
+                .isEqualTo(1);
         // 目录键集合可从库里完整读回（整组替换的读路径）。
         assertThat(roleStore.permissionKeysOf(created.roleId()))
                 .containsExactlyInAnyOrder("feedback.manage", "users.read");
@@ -279,5 +290,76 @@ class V2AdminRbacVerticalIT {
                 .toList();
         assertThat(keys).doesNotHaveDuplicates();
         assertThat(keys).allSatisfy(AdminPermissionCatalog::isKnownKey);
+    }
+
+    // ------------------------------------------------------ 两步写的真库原子性（§81.4 第 5/9 行）
+
+    /** 建两个角色并把 member 指派到第一个（走生产路径：服务内已有工作单元）。 */
+    private PublicId[] seedTwoRolesAndAssignFirst(PublicId member) {
+        // 角色名必须逐例唯一（uk_admin_role_tenant_name）：UUIDv7 的**前 8 个字符是时间前缀**，
+        // 同一秒内注册的成员会撞在一起，所以整串拿来做后缀，别截断。
+        var first = rbac.createRole(schoolAdmin, com.feige.v2.identity.application.RequestContext.of("it-rb-1"),
+                UpsertCommand.of("回滚甲-" + member.value(), null, List.of("users.read"))).roleId();
+        var second = rbac.createRole(schoolAdmin, com.feige.v2.identity.application.RequestContext.of("it-rb-2"),
+                UpsertCommand.of("回滚乙-" + member.value(), null, List.of("feedback.manage"))).roleId();
+        rbac.assignRole(schoolAdmin, com.feige.v2.identity.application.RequestContext.of("it-rb-a"), member, first);
+        return new PublicId[]{first, second};
+    }
+
+    private int assignmentRowsFromAnotherConnection(PublicId member) {
+        // jdbc 挂在另一个 DriverManagerDataSource 上（与池化那组连接彼此独立），
+        // 这一读就是 V2TestSchemas 实测表里那句"从**另一条**连接数"。
+        Integer counted = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM admin_account_role WHERE tenant_id = ? AND account_id = ?",
+                Integer.class, SCHOOL, UuidBytes.toBytes(member.uuid()));
+        return counted == null ? -1 : counted;
+    }
+
+    @Test
+    @DisplayName("真库边界有牙：改派的两步写失败后，旧指派行仍在（另一条连接读到甲角色）")
+    void assignmentTwoStepWriteRollsBackOnRealDatabase() {
+        var member = registerMember("13800007406", "成员己");
+        var roles = seedTwoRolesAndAssignFirst(member);
+        var first = roles[0];
+        var second = roles[1];
+
+        assertThatThrownBy(() -> unitOfWork.inTransaction(() -> {
+            roleStore.assign(SCHOOL, member, second, schoolAdmin.actorId(), clock.now());
+            // 生产上的失败点是"并发指派撞 uk_admin_account_role"或"角色被并发删除"，单线程造不出那个交错；
+            // 要判定的不是异常从哪儿来，而是边界有没有把前面那条 DELETE 一起撤销。
+            throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("模拟两步写之后的失败");
+        })).isInstanceOf(V2Exception.class);
+
+        assertThat(roleStore.assignedRoleId(SCHOOL, member))
+                .as("回滚后账号应仍指向甲角色（不是乙、也不是空）")
+                .contains(first);
+        assertThat(assignmentRowsFromAnotherConnection(member))
+                .as("另一条连接上仍恰好 1 行 ⇒ 边界内的两条语句一起消失了")
+                .isEqualTo(1);
+        assertThat(roleStore.countMembers(second)).as("乙角色不该留下在册成员").isZero();
+    }
+
+    @Test
+    @DisplayName("对照：同一形状不带边界 ⇒ 旧指派真的消失（改前生产形状，两例读数相反才证明判据测的是边界）")
+    void sameShapeWithoutBoundaryHalfCommits() {
+        var member = registerMember("13800007407", "成员庚");
+        var roles = seedTwoRolesAndAssignFirst(member);
+        var first = roles[0];
+        var second = roles[1];
+
+        assertThatThrownBy(() -> {
+            roleStore.assign(SCHOOL, member, second, schoolAdmin.actorId(), clock.now());
+            throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("同样在两步写之后失败");
+        }).isInstanceOf(V2Exception.class);
+
+        // 这一例必须读到与上一例**相反**的结果：DELETE 已 autocommit、INSERT 也已 autocommit，
+        // 失败只发生在这两条都落下之后 ⇒ 账号被改派到乙、甲那行没了，而对外是一个错误响应。
+        assertThat(roleStore.assignedRoleId(SCHOOL, member))
+                .as("无边界时乙角色那行留下了（半提交）")
+                .contains(second);
+        assertThat(roleStore.assignedRoleId(SCHOOL, member))
+                .as("甲角色那行已经 autocommit 删掉，回滚救不回来")
+                .get().isNotEqualTo(first);
+        assertThat(roleStore.countMembers(second)).as("半提交在真库里是可数的").isEqualTo(1);
     }
 }
