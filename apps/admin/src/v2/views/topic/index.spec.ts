@@ -1,5 +1,9 @@
 /**
- * 管理端话题管理页用例：挂载即拉列表、创建走幂等回执（created 两种文案）、失败报错不打断页面。
+ * 管理端话题管理页用例：挂载即拉列表（游标分页，首屏不带游标）、加载更多携带 nextCursor、
+ * 创建走幂等回执（created 两种文案）、失败报错不打断页面。
+ *
+ * 分页用例是论坛审查 2026-10-12 P2-9 的回归钉子：此前本页写死 limit:100 且无游标/加载更多，
+ * 第 100 条之后的话题在治理台不可达，且旧断言把该行为锁死。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
@@ -15,6 +19,16 @@ const { adminApi, elMessage } = vi.hoisted(() => ({
 vi.mock('@/v2/api/admin', () => adminApi)
 vi.mock('element-plus', () => ({ ElMessage: elMessage }))
 vi.mock('../shared/errors', () => ({ describeActionFailure: (cause: unknown) => `失败:${String(cause)}` }))
+
+interface ListVm {
+  list: {
+    rows: { value: Array<{ id: string; name: string; contentCount: number }> }
+    loadMore: () => Promise<void>
+  }
+  name: string
+  creating: boolean
+  submit: () => Promise<void>
+}
 
 async function mountPage(): Promise<ReturnType<typeof mount>> {
   const mod = await import('./index.vue')
@@ -33,11 +47,24 @@ beforeEach(() => {
 })
 
 describe('v2 管理端话题管理页', () => {
-  it('挂载即拉列表并填充行数据（el-table 异步渲染，断言走组件态）', async () => {
+  it('挂载即拉列表并填充行数据（首屏不带游标）', async () => {
     const wrapper = await mountPage()
-    expect(adminApi.listAdminTopics).toHaveBeenCalledWith({ limit: 100 })
-    const vm = wrapper.vm as unknown as { items: Array<{ id: string; name: string; contentCount: number }> }
-    expect(vm.items).toEqual([{ id: 't-1', name: '校园树洞', contentCount: 5 }])
+    expect(adminApi.listAdminTopics).toHaveBeenCalledWith({ limit: 20 })
+    const vm = wrapper.vm as unknown as ListVm
+    expect(vm.list.rows.value).toEqual([{ id: 't-1', name: '校园树洞', contentCount: 5 }])
+    wrapper.unmount()
+  })
+
+  it('加载更多：携带服务端返回的 nextCursor 并追加新页', async () => {
+    adminApi.listAdminTopics
+      .mockResolvedValueOnce({ items: [{ id: 't-1', name: '校园树洞', contentCount: 5 }], nextCursor: 'cur-2', hasMore: true })
+      .mockResolvedValueOnce({ items: [{ id: 't-2', name: '考研互助', contentCount: 1 }], nextCursor: null, hasMore: false })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ListVm
+    await vm.list.loadMore()
+    await flushPromises()
+    expect(adminApi.listAdminTopics).toHaveBeenLastCalledWith({ limit: 20, cursor: 'cur-2' })
+    expect(vm.list.rows.value.map((item) => item.id)).toEqual(['t-1', 't-2'])
     wrapper.unmount()
   })
 
@@ -47,10 +74,7 @@ describe('v2 管理端话题管理页', () => {
       created: true,
     })
     const wrapper = await mountPage()
-    const vm = wrapper.vm as unknown as {
-      name: string
-      submit: () => Promise<void>
-    }
+    const vm = wrapper.vm as unknown as ListVm
     vm.name = '考研互助'
     await vm.submit()
     await flushPromises()
@@ -67,7 +91,7 @@ describe('v2 管理端话题管理页', () => {
       created: false,
     })
     const wrapper = await mountPage()
-    const vm = wrapper.vm as unknown as { name: string; submit: () => Promise<void> }
+    const vm = wrapper.vm as unknown as ListVm
     vm.name = '校园树洞'
     await vm.submit()
     await flushPromises()
@@ -79,7 +103,7 @@ describe('v2 管理端话题管理页', () => {
   it('创建失败：报错文案且不清空输入', async () => {
     adminApi.createAdminTopic.mockRejectedValue(new Error('boom'))
     const wrapper = await mountPage()
-    const vm = wrapper.vm as unknown as { name: string; submit: () => Promise<void>; creating: boolean }
+    const vm = wrapper.vm as unknown as ListVm
     vm.name = '会失败的'
     await vm.submit()
     await flushPromises()

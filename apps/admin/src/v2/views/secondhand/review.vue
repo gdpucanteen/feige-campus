@@ -108,34 +108,51 @@ const CONDITION_LABELS: Record<string, string> = {
 }
 const rows = ref<ListingRow[]>([])
 const nextCursor = ref<string | null>(null)
+/**
+ * 请求代次令牌：reload/loadMore 共用。快速切筛选时，先发的旧档响应会**迟到**——
+ * 无令牌就会按到达顺序覆盖 rows，出现「列表是旧档、标签已是新档」的错档渲染，
+ * 运营可能对错档商品点"通过上架"。令牌保证只有最新一次请求的结果被采纳。
+ */
+let reloadGeneration = 0
 
 async function reload(): Promise<void> {
+  const generation = ++reloadGeneration
   phase.value = 'loading'
   errorText.value = ''
+  // 置 busy：筛选按钮与刷新按钮据此禁用，杜绝在途时的第二次并发 reload。
+  busy.value = true
   try {
     const page = await listSecondhandReviewQueue({ limit: 20, state: stateFilter.value as 'REVIEWING' })
+    if (generation !== reloadGeneration) return
     rows.value = page.items as unknown as ListingRow[]
     nextCursor.value = page.nextCursor ?? null
     phase.value = 'ready'
   } catch (cause) {
+    if (generation !== reloadGeneration) return
     phase.value = 'error'
     errorText.value = errorTextOf(cause, '队列加载失败，请重试')
+  } finally {
+    if (generation === reloadGeneration) busy.value = false
   }
 }
 
 async function loadMore(): Promise<void> {
   if (!nextCursor.value || busy.value) return
+  const generation = reloadGeneration
   busy.value = true
   try {
     const page = await listSecondhandReviewQueue({
       limit: 20, cursor: nextCursor.value, state: stateFilter.value as 'REVIEWING',
     })
+    // 期间发生过 reload（切了筛选）=> 本页是旧档的续页，丢弃，不能追加到新档列表上。
+    if (generation !== reloadGeneration) return
     rows.value = [...rows.value, ...(page.items as unknown as ListingRow[])]
     nextCursor.value = page.nextCursor ?? null
   } catch (cause) {
+    if (generation !== reloadGeneration) return
     await ElMessageBox.alert(errorTextOf(cause, '加载更多失败'), '提示')
   } finally {
-    busy.value = false
+    if (generation === reloadGeneration) busy.value = false
   }
 }
 

@@ -158,12 +158,23 @@ const actions: OrderAction[] = ['FORCE_REFUND', 'FORCE_RELEASE_ESCROW', 'FORCE_C
 
 const { t } = useI18n()
 
+/**
+ * 七格动作的文案全量登记（契约 {@code AdminOrderActionRequest.action} 七值）。
+ *
+ * <b>仲裁裁决 / 执行刻意不进上面渲染的 {@code actions}</b>：后端（V2AdminOrderController 的
+ * {@code RULE_ARBITRATION} / {@code EXECUTE_ARBITRATION}）已装配，但这两格另需 {@code caseId}
+ * 与 {@code ruling}（退款类裁决还要 {@code amountMinor}），本页弹窗目前只有审批号/理由/金额
+ * 三个输入——把按钮放出去就是两个点了必然 400 的假按钮。等弹窗补上案号与裁决结论两格再接入，
+ * 那时一并撤掉本注释里这句"刻意不进"。
+ */
 const ACTION_LABEL: Record<OrderAction, string> = {
   FORCE_REFUND: '强制退款',
   FORCE_RELEASE_ESCROW: '放款',
   FORCE_COMPLETE: '强制完成',
   FORCE_CANCEL: '强制取消',
   CLOSE: '关单',
+  RULE_ARBITRATION: '仲裁裁决',
+  EXECUTE_ARBITRATION: '执行裁决',
 }
 
 /** 契约/服务端都不接受浮点分：这条正则在输入框层面先把非整数拦掉。 */
