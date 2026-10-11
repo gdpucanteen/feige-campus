@@ -477,6 +477,43 @@ describe('游标分页', () => {
   })
 })
 
+describe('列表读缓存失效（P2-8）', () => {
+  it('写操作成功后清空同 scope 的 GET 缓存：列表立刻回源', async () => {
+    const state = harness((request) => (request.method === 'GET'
+      ? json(200, page([{ id: 'c-1' }], null, false))
+      : json(201, { id: 'c-9' })))
+    const { client } = makeClient(state)
+    await client.get('/api/v2/feed', { limit: 10 })
+    await client.get('/api/v2/feed', { limit: 10 })
+    expect(state.requests).toHaveLength(1)
+    await client.post('/api/v2/contents', { title: 'x' })
+    await client.get('/api/v2/feed', { limit: 10 })
+    expect(state.requests.filter((request) => request.method === 'GET')).toHaveLength(2)
+  })
+
+  it('翻页器首页默认吃读缓存，调用方显式 skipCache 时必须回源', async () => {
+    const state = harness(() => json(200, page([{ id: 'c-1' }], null, false)))
+    const { client } = makeClient(state)
+    // 默认：首页命中缓存，第二次新建翻页器不再打网络
+    await client.pager<{ id: string }>('/api/v2/feed', { limit: 10 }).next()
+    await client.pager<{ id: string }>('/api/v2/feed', { limit: 10 }).next()
+    expect(state.requests).toHaveLength(1)
+    // 显式 skipCache：首页强制回源（下拉刷新语义，此前被无条件覆盖而失效）
+    await client.pager<{ id: string }>('/api/v2/feed', { limit: 10 }, { skipCache: true }).next()
+    expect(state.requests).toHaveLength(2)
+  })
+
+  it('后续页一律 skipCache：不会用同一快照反复前进', async () => {
+    const state = harness(() => json(200, page([{ id: 'c-1' }], 'C2', true)))
+    const { client } = makeClient(state)
+    const pager = client.pager<{ id: string }>('/api/v2/feed', { limit: 10 })
+    await pager.next()
+    await pager.next()
+    expect(state.requests).toHaveLength(2)
+    expect(state.requests[1].url).toContain('cursor=C2')
+  })
+})
+
 describe('Taro 存储与传输适配', () => {
   it('createTaroTokenStore 读写 Taro storage', () => {
     const values = new Map<string, string>()

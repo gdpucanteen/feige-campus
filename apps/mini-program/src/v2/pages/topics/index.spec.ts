@@ -62,7 +62,7 @@ describe('v2 话题广场', () => {
     expect(vm.state).toBe('success')
     expect(wrapper.text()).toContain('校园树洞')
     expect(wrapper.text()).toContain('12 条内容')
-    expect(contentApi.topicsPager).toHaveBeenCalledWith({ limit: 20 })
+    expect(contentApi.topicsPager).toHaveBeenCalledWith({ limit: 20 }, undefined)
 
     vm.openTopic(vm.items[1])
     expect(taro.navigateTo).toHaveBeenCalledWith({
@@ -152,6 +152,8 @@ describe('v2 话题广场', () => {
     await refresh()
     expect(taro.stopPullDownRefresh).toHaveBeenCalled()
     expect(pager.next).toHaveBeenCalledTimes(2)
+    // P2-8：下拉刷新这一次必须显式要求回源，否则首页命中 5 秒读缓存＝假刷新
+    expect(contentApi.topicsPager).toHaveBeenLastCalledWith({ limit: 20 }, { skipCache: true })
     expect((wrapper.vm as unknown as { state: string }).state).toBe('success')
     wrapper.unmount()
   })

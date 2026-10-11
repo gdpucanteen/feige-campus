@@ -293,7 +293,8 @@ describe('v2 内容详情页', () => {
     await flushPromises()
     expect(vm.comments.map((item) => item.id)).toEqual(['cm-1', 'cm-2'])
     expect(vm.hasMoreComments).toBe(false)
-    expect(contentApi.listComments).toHaveBeenLastCalledWith('ct-1', { limit: 20, cursor: 'cur-2' })
+    // 翻页必须沿用首屏的排序口径（论坛 P1-1）：默认热度序，故翻页携带 sort: 'HOTTEST'
+    expect(contentApi.listComments).toHaveBeenLastCalledWith('ct-1', { limit: 20, sort: 'HOTTEST', cursor: 'cur-2' })
     wrapper.unmount()
   })
 
@@ -855,43 +856,45 @@ describe('v2 内容详情页', () => {
     wrapper.unmount()
   })
 
-  it('收藏：无收藏夹时先建「默认收藏」再以 targetType=CONTENT 加条目', async () => {
+  it('收藏（P3-5 选夹）：点收藏只打开选夹面板不落盘，选定目标夹后才以 targetType=CONTENT 写入', async () => {
     contentApi.getContent.mockResolvedValue(content())
-    contentApi.listFavoriteFolders.mockResolvedValue({ items: [], nextCursor: null, hasMore: false })
-    contentApi.createFavoriteFolder.mockResolvedValue({ id: 'folder-1', name: '默认收藏', isDefault: true, itemCount: 0, createdAt: '2026-09-20T08:00:00Z' })
     contentApi.addFavoriteItem.mockResolvedValue({ id: 'fi-1', folderId: 'folder-1', targetType: 'CONTENT', targetId: 'ct-1', createdAt: '2026-09-20T08:00:00Z' })
     const wrapper = await mountPage()
-    const vm = wrapper.vm as unknown as { favoriteContent: () => Promise<void> }
+    const vm = wrapper.vm as unknown as {
+      favoriteContent: () => Promise<void>
+      favoriteSheetOpen: boolean
+      onFavoriteFolderSelected: (folderId: string, folderName: string) => Promise<void>
+    }
     await vm.favoriteContent()
-    expect(contentApi.createFavoriteFolder).toHaveBeenCalledWith({ name: '默认收藏' })
+    expect(vm.favoriteSheetOpen).toBe(true)
+    expect(contentApi.addFavoriteItem).not.toHaveBeenCalled()
+
+    await vm.onFavoriteFolderSelected('folder-1', '默认收藏')
+    expect(vm.favoriteSheetOpen).toBe(false)
     expect(contentApi.addFavoriteItem).toHaveBeenCalledWith('folder-1', { targetType: 'CONTENT', targetId: 'ct-1' })
     wrapper.unmount()
   })
 
-  it('收藏：已有收藏夹直接加入，不再新建', async () => {
+  it('收藏：写入失败时不置已藏态、面板已关闭（服务端文案弹 toast）', async () => {
     contentApi.getContent.mockResolvedValue(content())
-    contentApi.listFavoriteFolders.mockResolvedValue({
-      items: [{ id: 'folder-0', name: '默认收藏', itemCount: 3, createdAt: '2026-09-01T08:00:00Z' }],
-      nextCursor: null,
-      hasMore: false,
-    })
-    contentApi.addFavoriteItem.mockResolvedValue({ id: 'fi-2', folderId: 'folder-0', targetType: 'CONTENT', targetId: 'ct-1', createdAt: '2026-09-20T08:00:00Z' })
+    contentApi.addFavoriteItem.mockRejectedValue(new Error('boom'))
     const wrapper = await mountPage()
-    const vm = wrapper.vm as unknown as { favoriteContent: () => Promise<void> }
+    const vm = wrapper.vm as unknown as {
+      favoriteContent: () => Promise<void>
+      favoriteSheetOpen: boolean
+      favoritedItemId: string
+      onFavoriteFolderSelected: (folderId: string, folderName: string) => Promise<void>
+    }
     await vm.favoriteContent()
-    expect(contentApi.createFavoriteFolder).not.toHaveBeenCalled()
-    expect(contentApi.addFavoriteItem).toHaveBeenCalledWith('folder-0', { targetType: 'CONTENT', targetId: 'ct-1' })
+    await vm.onFavoriteFolderSelected('folder-0', '默认收藏')
+    expect(vm.favoriteSheetOpen).toBe(false)
+    expect(vm.favoritedItemId).toBe('')
     wrapper.unmount()
   })
 
   it('取消收藏：收藏后持 reaction 事实 ID，再点走 DELETE /reactions/{id} 且计数回落', async () => {
     // 回归（论坛 P1-7/18）：收藏此前只进不出，全端没有任何取消入口
     contentApi.getContent.mockResolvedValue(content())
-    contentApi.listFavoriteFolders.mockResolvedValue({
-      items: [{ id: 'folder-0', name: '默认收藏', itemCount: 3, createdAt: '2026-09-01T08:00:00Z' }],
-      nextCursor: null,
-      hasMore: false,
-    })
     contentApi.addFavoriteItem.mockResolvedValue({ id: 'fi-2', folderId: 'folder-0', targetType: 'CONTENT', targetId: 'ct-1', createdAt: '2026-09-20T08:00:00Z' })
     contentApi.removeReaction.mockResolvedValue(undefined)
     const wrapper = await mountPage()
@@ -899,8 +902,10 @@ describe('v2 内容详情页', () => {
       favoriteContent: () => Promise<void>
       favoritedItemId: string
       content: { stats?: { favoriteCount?: number } } | null
+      onFavoriteFolderSelected: (folderId: string, folderName: string) => Promise<void>
     }
     await vm.favoriteContent()
+    await vm.onFavoriteFolderSelected('folder-0', '默认收藏')
     expect(vm.favoritedItemId).toBe('fi-2')
     expect(vm.content?.stats?.favoriteCount).toBe(1)
 

@@ -78,7 +78,7 @@ describe('v2 话题内容流', () => {
     ]))
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as { state: string; topicName: string }
-    expect(contentApi.topicContentsPager).toHaveBeenCalledWith('t-1', { limit: 20 })
+    expect(contentApi.topicContentsPager).toHaveBeenCalledWith('t-1', { limit: 20 }, undefined)
     expect(vm.topicName).toBe('校园树洞')
     expect(vm.state).toBe('success')
     expect(wrapper.text()).toContain('#校园树洞')
@@ -184,6 +184,8 @@ describe('v2 话题内容流', () => {
     await refresh()
     expect(taro.stopPullDownRefresh).toHaveBeenCalled()
     expect(pager.next).toHaveBeenCalledTimes(2)
+    // P2-8：下拉刷新这一次必须显式要求回源，否则首页命中 5 秒读缓存＝假刷新
+    expect(contentApi.topicContentsPager).toHaveBeenLastCalledWith('t-1', { limit: 20 }, { skipCache: true })
     expect((wrapper.vm as unknown as { state: string }).state).toBe('success')
     wrapper.unmount()
   })

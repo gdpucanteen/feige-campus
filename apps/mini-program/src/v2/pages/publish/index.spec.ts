@@ -20,7 +20,7 @@ const { taro, contentApi, mediaApi } = vi.hoisted(() => ({
     switchTab: vi.fn(() => Promise.resolve()),
     chooseMedia: vi.fn(),
   },
-  contentApi: { createContent: vi.fn(), topicsPager: vi.fn(), listFollows: vi.fn() },
+  contentApi: { createContent: vi.fn(), getMediaDownloadUrl: vi.fn(), topicsPager: vi.fn(), listFollows: vi.fn() },
   mediaApi: { uploadMediaFile: vi.fn() },
 }))
 
@@ -29,6 +29,7 @@ vi.mock('../../services/api/content', () => contentApi)
 vi.mock('../../services/api/media', () => mediaApi)
 
 const DRAFT_KEY = 'v2_publish_draft_v2'
+const DRAFT_MEDIA_KEY = 'v2_publish_draft_media_v2'
 /** 发帖页正文产品上限（字数环分母；契约 body maxLength=20000） */
 const BODY_MAX = 5000
 
@@ -63,6 +64,7 @@ interface PublishMediaItem {
   filePath: string
   status: 'uploading' | 'done' | 'failed'
   mediaId?: string
+  remoteUrl?: string
   errorText?: string
 }
 
@@ -671,7 +673,9 @@ describe('v2 发帖页 · 图片类型真实上传', () => {
     dupVm.pollOptionInputs = ['奶茶', '奶茶']
     await dupVm.handlePublish()
     await flushPromises()
-    expect(dupVm.state).toBe('error')
+    // 论坛审查 2026-10-12 P2-5：重复项校验失败应就地提示、留在编辑器，不得落进空白错误页
+    expect(dupVm.validationText).toBe('投票选项不能重复')
+    expect(dupVm.state).not.toBe('error')
     expect(contentApi.createContent).not.toHaveBeenCalled()
     dup.unmount()
 
@@ -717,4 +721,106 @@ describe('v2 发帖页 · 图片类型真实上传', () => {
     wrapper.unmount()
   })
 
+})
+
+describe('v2 发帖：附件草稿（论坛 P2-6）', () => {
+  it('上传成功即把 mediaId 落入附件草稿（只落 done 且带 mediaId 的项）', async () => {
+    taro.chooseMedia.mockImplementation(
+      ({ success }: { success: (result: { tempFiles: { tempFilePath: string }[] }) => void }) => {
+        success({ tempFiles: [{ tempFilePath: 'tmp://draft-a.jpg' }] })
+      },
+    )
+    mediaApi.uploadMediaFile.mockResolvedValue({ id: 'm-9' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm
+    vm.form.kind = 'PHOTO'
+    vm.choosePublishImages()
+    await flushPromises()
+
+    const written = taro.setStorageSync.mock.calls.filter((call) => call[0] === DRAFT_MEDIA_KEY)
+    expect(written.length).toBeGreaterThan(0)
+    expect(JSON.parse(String(written[written.length - 1][1]))).toEqual([{ key: expect.any(String), mediaId: 'm-9' }])
+    wrapper.unmount()
+  })
+
+  it('重进还原：附件草稿里的图不再需要重选重传，缩略图按 mediaId 现取', async () => {
+    const store = new Map<string, string>([
+      [DRAFT_KEY, JSON.stringify({ kind: 'PHOTO', title: '', body: '存档正文', anonymous: false })],
+      [DRAFT_MEDIA_KEY, JSON.stringify([{ key: 'k-1', mediaId: 'm-1' }])],
+    ])
+    taro.getStorageSync.mockImplementation((key: string) => store.get(key) ?? '')
+    contentApi.getMediaDownloadUrl.mockResolvedValue({
+      mediaId: 'm-1', url: 'https://cdn.example.com/m-1?sig=1', expiresAt: '2026-09-20T09:00:00Z',
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm
+    await flushPromises()
+
+    expect(vm.draftRestored).toBe(true)
+    expect(vm.mediaItems.map((item) => [item.status, item.mediaId, item.filePath]))
+      .toEqual([['done', 'm-1', '']])
+    expect(contentApi.getMediaDownloadUrl).toHaveBeenCalledWith('m-1')
+    expect(vm.mediaItems[0].remoteUrl).toBe('https://cdn.example.com/m-1?sig=1')
+    wrapper.unmount()
+  })
+
+  it('还原项取不到缩略图（如仍在审核）不阻断发布：格子降级为占位，载荷仍带 mediaId', async () => {
+    const store = new Map<string, string>([
+      [DRAFT_KEY, JSON.stringify({ kind: 'PHOTO', title: '', body: '存档正文', anonymous: false })],
+      [DRAFT_MEDIA_KEY, JSON.stringify([{ key: 'k-1', mediaId: 'm-1' }])],
+    ])
+    taro.getStorageSync.mockImplementation((key: string) => store.get(key) ?? '')
+    contentApi.getMediaDownloadUrl.mockRejectedValue(apiError('CONTENT_REVIEW_REQUIRED', '尚未通过审核'))
+    contentApi.createContent.mockResolvedValue({
+      id: 'ct-draft', kind: 'PHOTO', state: 'PUBLISHED', visibility: 'PUBLIC', createdAt: '2026-09-19T08:00:00Z',
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm
+    await flushPromises()
+    expect(vm.mediaItems[0].remoteUrl).toBeUndefined()
+
+    await vm.handlePublish()
+    await flushPromises()
+    expect(vm.state).toBe('success')
+    expect(contentApi.createContent.mock.calls[0][0]).toMatchObject({ mediaIds: ['m-1'] })
+    expect(vm.mediaItems.some((item) => item.status === 'failed')).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('发布成功清掉附件草稿；正文为空但有附件时同样置 draftRestored', async () => {
+    const store = new Map<string, string>([
+      [DRAFT_KEY, JSON.stringify({ kind: 'PHOTO', title: '', body: '', anonymous: false })],
+      [DRAFT_MEDIA_KEY, JSON.stringify([{ key: 'k-1', mediaId: 'm-1' }])],
+    ])
+    taro.getStorageSync.mockImplementation((key: string) => store.get(key) ?? '')
+    contentApi.getMediaDownloadUrl.mockRejectedValue(apiError('CONTENT_REVIEW_REQUIRED', '尚未通过审核'))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm
+    await flushPromises()
+    expect(vm.draftRestored).toBe(true)
+
+    vm.form.body = '正文'
+    contentApi.createContent.mockResolvedValue({
+      id: 'ct-2', kind: 'PHOTO', state: 'PUBLISHED', visibility: 'PUBLIC', createdAt: '2026-09-19T08:00:00Z',
+    })
+    await vm.handlePublish()
+    await flushPromises()
+    expect(vm.state).toBe('success')
+    expect(taro.removeStorageSync).toHaveBeenCalledWith(DRAFT_MEDIA_KEY)
+    wrapper.unmount()
+  })
+
+  it('附件草稿损坏（非数组 / 缺 mediaId）→ 按空列表处理，不阻塞发布', async () => {
+    taro.getStorageSync.mockImplementation((key: string) => {
+      if (key === DRAFT_KEY) return JSON.stringify({ kind: 'POST', title: '', body: '正文', anonymous: false })
+      if (key === DRAFT_MEDIA_KEY) return JSON.stringify([{ key: 'k-1' }, null, 'x', { key: 'k-2', mediaId: '' }])
+      return ''
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm
+    await flushPromises()
+    expect(vm.mediaItems).toEqual([])
+    expect(vm.draftRestored).toBe(true)
+    wrapper.unmount()
+  })
 })

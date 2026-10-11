@@ -503,4 +503,72 @@ describe('v2 首页瀑布流', () => {
     expect(noMedia.find('.v2-feed__post-cover').exists()).toBe(false)
     noMedia.unmount()
   })
+
+  it('P2-7：同一媒体挂在多条内容上只取一次链（扇出前跨卡片去重）', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([
+      { items: [content('c-1', { mediaIds: ['m-1'] }), content('c-2', { mediaIds: ['m-1'] })], hasMore: false },
+    ]))
+    contentApi.getMediaDownloadUrl.mockResolvedValue({ mediaId: 'm-1', url: 'https://cdn.example.com/m-1?sig=1', expiresAt: '2026-09-20T09:00:00Z' })
+    const wrapper = await mountPage()
+    await flushPromises()
+    expect(contentApi.getMediaDownloadUrl).toHaveBeenCalledTimes(1)
+    expect(wrapper.findAll('.v2-feed__post-cover').length).toBe(2)
+    wrapper.unmount()
+  })
+
+  it('P2-7：取链扇出受在飞上限约束，单次在飞不超过 6', async () => {
+    const ids = Array.from({ length: 8 }, (_, index) => `m-${index + 1}`)
+    contentApi.feedPager.mockReturnValue(makePager([
+      { items: [content('c-1', { mediaIds: ids })], hasMore: false },
+    ]))
+    let inFlight = 0
+    let peak = 0
+    contentApi.getMediaDownloadUrl.mockImplementation(async (mediaId: string) => {
+      inFlight += 1
+      peak = Math.max(peak, inFlight)
+      await new Promise((resolve) => { setTimeout(resolve, 0) })
+      inFlight -= 1
+      return { mediaId, url: `https://cdn.example.com/${mediaId}?sig=1`, expiresAt: '2026-09-20T09:00:00Z' }
+    })
+    const wrapper = await mountPage()
+    await flushPromises()
+    await new Promise((resolve) => { setTimeout(resolve, 0) })
+    await flushPromises()
+    expect(contentApi.getMediaDownloadUrl).toHaveBeenCalledTimes(8)
+    expect(peak).toBeLessThanOrEqual(6)
+    wrapper.unmount()
+  })
+})
+
+describe('v2 首页瀑布流：下拉刷新绕过读缓存（P2-8）', () => {
+  it('下拉刷新：首页用 skipCache 建翻页器（否则被 5 秒读缓存吞成假刷新）', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([{ items: [content('c-1')], hasMore: false }]))
+    const wrapper = await mountPage()
+
+    // 首屏（onMounted）不强制回源：默认吃读缓存
+    expect(contentApi.feedPager).toHaveBeenCalledTimes(1)
+    expect(contentApi.feedPager.mock.calls[0][1]).toBeUndefined()
+
+    const refresh = taro.usePullDownRefresh.mock.calls[0][0] as () => Promise<void>
+    await refresh()
+    await flushPromises()
+
+    // 刷新这一次必须显式声明 skipCache: true，且只影响这一次建的翻页器
+    expect(contentApi.feedPager).toHaveBeenCalledTimes(2)
+    expect(contentApi.feedPager.mock.calls[1][1]).toEqual({ skipCache: true })
+    expect(taro.stopPullDownRefresh).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('静默刷新（useDidShow）不强制回源：5 秒 TTL 就是它的新鲜度上界', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([{ items: [content('c-1')], hasMore: false }]))
+    const wrapper = await mountPage()
+    // 页面注册了多个 useDidShow（tabBar 激活态 / 未读红点 / 静默刷新），逐个触发
+    for (const call of taro.useDidShow.mock.calls) {
+      if (typeof call[0] === 'function') (call[0] as () => void)()
+    }
+    await flushPromises()
+    expect(contentApi.feedPager.mock.calls.every((call) => call[1] === undefined)).toBe(true)
+    wrapper.unmount()
+  })
 })

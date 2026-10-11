@@ -189,7 +189,8 @@ export interface TransportRequest {
   url: string
   method: V2Method
   headers: Record<string, string>
-  body?: string
+  /** 请求体：JSON 走字符串；上传类走 ArrayBuffer（Taro H5 request 对非对象体原样交给 fetch）。 */
+  body?: string | ArrayBuffer
   timeoutMs: number
 }
 
@@ -244,6 +245,8 @@ export interface V2Client {
   request<T>(method: V2Method, path: string, options?: RequestOptions, query?: QueryParams, body?: unknown): Promise<T>
   get<T>(path: string, query?: QueryParams, options?: RequestOptions): Promise<T>
   post<T>(path: string, body?: unknown, options?: RequestOptions, query?: QueryParams): Promise<T>
+  /** POST 原始字节（上传）：不 JSON 序列化，Content-Type 由 options.headers 指定，仍复用鉴权/刷新/幂等管线。 */
+  postBytes<T>(path: string, bytes: ArrayBuffer, options?: RequestOptions): Promise<T>
   put<T>(path: string, body?: unknown, options?: RequestOptions, query?: QueryParams): Promise<T>
   patch<T>(path: string, body?: unknown, options?: RequestOptions, query?: QueryParams): Promise<T>
   del<T>(path: string, options?: RequestOptions, query?: QueryParams): Promise<T>
@@ -475,7 +478,10 @@ async function taroTransport(request: TransportRequest): Promise<TransportRespon
 
 // ==================== 客户端主体 ====================
 
-/** 游标翻页器：首页带缓存，后续页强制 skipCache，避免用同一快照反复前进。 */
+/**
+ * 游标翻页器：首页带缓存，后续页强制 skipCache，避免用同一快照反复前进。
+ * 调用方可在 options 里声明 `skipCache: true` 让首页也回源（下拉刷新等按需刷新用）。
+ */
 class CursorPagerImpl<T> implements CursorPager<T> {
   private cursor: string | null = null
   private started = false
@@ -499,7 +505,12 @@ class CursorPagerImpl<T> implements CursorPager<T> {
 
   async next(): Promise<CursorPage<T> | null> {
     if (this.done) return null
-    const envelope = await this.client.request<unknown>('GET', this.path, { ...this.options, skipCache: this.started }, withCursor(this.query, this.started ? this.cursor : undefined))
+    // 后续页必须 skipCache（同一快照反复前进会翻错页）。但这里此前写成无条件
+    // `skipCache: this.started`，把调用方在 options 里显式声明的 skipCache 一并覆盖掉——
+    // 于是「下拉刷新」这种按需回源在首页仍会命中 5 秒读缓存，用户看到"刷新了但列表没变"
+    // （论坛 P2-8）。显式声明优先，与 request(options) 的语义保持一致。
+    const skipCache = this.started || this.options?.skipCache === true
+    const envelope = await this.client.request<unknown>('GET', this.path, { ...this.options, skipCache }, withCursor(this.query, this.started ? this.cursor : undefined))
     const page = normalizePage<T>(envelope)
     this.started = true
     this.bucket.push(...page.items)
@@ -625,18 +636,21 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
     path: string
     query?: QueryParams
     body?: unknown
+    /** 二进制体（上传）：优先于 body，且不参与 JSON 序列化 / 不自动补 JSON Content-Type。 */
+    binaryBody?: ArrayBuffer
     access: string | null
     anonymous?: boolean
     idempotencyKey?: string
     extra?: Record<string, string>
     timeoutMs: number
   }): Promise<{ status: number; json: unknown | undefined; error?: V2ApiError; raw: string }> {
-    const hasBody = spec.body !== undefined && spec.body !== null
+    const hasBinary = spec.binaryBody !== undefined
+    const hasBody = spec.binaryBody !== undefined || (spec.body !== undefined && spec.body !== null)
     const response = await transport({
       url: `${resolvePath(spec.path)}${buildQuery(spec.query)}`,
       method: spec.method,
-      headers: headersFor(spec.access, { anonymous: spec.anonymous, idempotencyKey: spec.idempotencyKey, extra: spec.extra, json: hasBody }),
-      body: hasBody ? JSON.stringify(spec.body) : undefined,
+      headers: headersFor(spec.access, { anonymous: spec.anonymous, idempotencyKey: spec.idempotencyKey, extra: spec.extra, json: hasBody && !hasBinary }),
+      body: hasBinary ? spec.binaryBody : hasBody ? JSON.stringify(spec.body) : undefined,
       timeoutMs: spec.timeoutMs,
     })
     if (response.status >= 400) {
@@ -740,6 +754,7 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
     path: string
     query?: QueryParams
     body?: unknown
+    binaryBody?: ArrayBuffer
     options?: RequestOptions
   }): Promise<T> {
     // async 边界内校验，违约以 rejected Promise 呈现
@@ -785,6 +800,7 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
             path: spec.path,
             query: spec.query,
             body: spec.body,
+            binaryBody: spec.binaryBody,
             access,
             anonymous: spec.options?.anonymous,
             idempotencyKey,
@@ -868,6 +884,9 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
     },
     post<T>(path: string, body?: unknown, options?: RequestOptions, query?: QueryParams) {
       return execute<T>({ method: 'POST', path, query, body, options })
+    },
+    postBytes<T>(path: string, bytes: ArrayBuffer, options?: RequestOptions) {
+      return execute<T>({ method: 'POST', path, binaryBody: bytes, options })
     },
     put<T>(path: string, body?: unknown, options?: RequestOptions, query?: QueryParams) {
       return execute<T>({ method: 'PUT', path, query, body, options })

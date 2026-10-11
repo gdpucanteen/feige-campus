@@ -449,6 +449,13 @@
       @close="closeReactionPanel"
     />
 
+    <!-- 收藏选夹面板（P3-5）：收藏前显式选目标夹/新建，不再静默落进第一个夹 -->
+    <FavoriteFolderSheet
+      :visible="favoriteSheetOpen"
+      @close="favoriteSheetOpen = false"
+      @select="onFavoriteFolderSelected"
+    />
+
     <!-- 转发附言面板（运行后端要求转发必带附言）：Threads 引用式转发口径 -->
     <FeigeBottomSheet :visible="repostSheetOpen" title="转发到我的主页" @close="repostSheetOpen = false">
       <textarea
@@ -550,7 +557,6 @@ import {
   CONTENT_PATHS,
   createComment,
   createDmConversation,
-  createFavoriteFolder,
   deleteComment,
   deleteContent,
   getContent,
@@ -559,7 +565,6 @@ import {
   getMediaDownloadUrl,
   listComments,
   listCommentReplies,
-  listFavoriteFolders,
   listReactionActors,
   react,
   removeReaction,
@@ -579,6 +584,7 @@ import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 import FeigeEmojiPicker from '../shared/FeigeEmojiPicker.vue'
 import FeigeActionSheet from '../shared/FeigeActionSheet.vue'
 import FeigeBottomSheet from '../shared/FeigeBottomSheet.vue'
+import FavoriteFolderSheet from '../shared/FavoriteFolderSheet.vue'
 import ReactionPanel from '../shared/ReactionPanel.vue'
 import { REACTIONS, type ReactionKind } from '../shared/reactions'
 import { REPORT_REASONS } from '../shared/report-reasons'
@@ -798,6 +804,8 @@ const likeSubmitting = ref(false)
 const favoriteSubmitting = ref(false)
 /** 会话内已藏态（FavoriteItem.id = 收藏反应事实 ID）：有值即可取消收藏 */
 const favoritedItemId = ref('')
+/** 收藏选夹面板（P3-5）：收藏前显式选目标夹/新建，不再静默落进第一个夹 */
+const favoriteSheetOpen = ref(false)
 const repostSubmitting = ref(false)
 
 function patchStats(patch: Partial<NonNullable<Content['stats']>>): void {
@@ -1000,16 +1008,21 @@ async function favoriteContent(): Promise<void> {
     await unfavoriteContent()
     return
   }
+  // P3-5：收藏前弹选夹面板（此前静默落进第一个收藏夹，多夹用户看到错误落点）
+  favoriteSheetOpen.value = true
+}
+
+/** 选夹回调：面板选定了目标夹才真正写入；已藏态与计数在写入成功后才更新。 */
+async function onFavoriteFolderSelected(folderId: string, folderName: string): Promise<void> {
+  favoriteSheetOpen.value = false
+  if (!contentId.value || favoriteSubmitting.value) return
   favoriteSubmitting.value = true
   try {
-    const foldersPage = await listFavoriteFolders({ limit: 20 })
-    let folder = foldersPage.items[0]
-    if (!folder) folder = await createFavoriteFolder({ name: '默认收藏' })
-    const item = await addFavoriteItem(folder.id, { targetType: 'CONTENT', targetId: contentId.value })
+    const item = await addFavoriteItem(folderId, { targetType: 'CONTENT', targetId: contentId.value })
     // FavoriteItem.id 即收藏反应事实 ID：持有它才有取消能力（论坛 P1-7 此前只进不出）
     favoritedItemId.value = item.id
     patchStats({ favoriteCount: (content.value?.stats?.favoriteCount ?? 0) + 1 })
-    Taro.showToast({ title: `已收藏到「${folder.name}」`, icon: 'none' })
+    Taro.showToast({ title: `已收藏到「${folderName}」`, icon: 'none' })
   } catch (cause) {
     Taro.showToast({ title: errorTextOf(cause, '收藏失败'), icon: 'none' })
   } finally {
@@ -1472,7 +1485,9 @@ async function loadMoreComments(): Promise<void> {
   const generation = commentGeneration
   state.value = 'submitting'
   try {
-    const page = await listComments(contentId.value, { limit: 20, cursor: nextCursor.value })
+    // 翻页必须携带同一排序口径（论坛 P1-1）：漏传 sort 会回落契约默认 NEWEST，
+    // 与热度序首屏游标不同域 → 第二页与第一页混序。
+    const page = await listComments(contentId.value, { limit: 20, sort: commentSort.value, cursor: nextCursor.value })
     if (generation !== commentGeneration) return // 排序已切换：旧序页不得混入新序列表（D-FA-052）
     // 热度序翻页可能因回复数变化轻微重排（服务端游标仍是末位 id）：按 id 去重合并（楼中楼同口径）
     const merged = new Map(comments.value.map((item) => [item.id, item]))
@@ -1838,6 +1853,8 @@ defineExpose({
   removeComment,
   commentDeleting,
   favoritedItemId,
+  favoriteSheetOpen,
+  onFavoriteFolderSelected,
   onMediaError,
   CONTENT_PATHS,
 })

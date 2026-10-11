@@ -167,6 +167,13 @@
       @close="menuVisible = false"
     />
 
+    <!-- 收藏选夹面板（P3-5）：收藏前显式选目标夹/新建，不再静默落进第一个夹 -->
+    <FavoriteFolderSheet
+      :visible="favoriteSheetOpen"
+      @close="favoriteSheetOpen = false"
+      @select="onFavoriteFolderSelected"
+    />
+
     <!-- 转发附言面板（运行后端要求转发必带附言）：Threads 引用式转发口径 -->
     <FeigeBottomSheet :visible="repostSheetOpen" title="转发到我的主页" @close="repostSheetOpen = false">
       <textarea
@@ -246,6 +253,7 @@
 
 <script setup lang="ts">
 import { useFontScale } from '../../shared/theme'
+import { mapWithConcurrency, uniqueInOrder } from '../../shared/concurrency'
 
 /**
  * V2 首页瀑布流（Threads 式排版：无边框流式帖子 + 图标操作行 + 相对时间）。
@@ -257,7 +265,7 @@ import { useFontScale } from '../../shared/theme'
 import { computed, onMounted, ref } from 'vue'
 import Taro, { useDidShow, usePullDownRefresh, useReachBottom, useShareAppMessage } from '@tarojs/taro'
 import QRCode from 'qrcode'
-import { addFavoriteItem, createFavoriteFolder, deleteContent, feedPager, getMediaDownloadUrl, listFavoriteFolders, listNotifications, react, removeReaction, repostContent, reportContent, type Content } from '../../services/api/content'
+import { addFavoriteItem, deleteContent, feedPager, getMediaDownloadUrl, listNotifications, react, removeReaction, repostContent, reportContent, type Content } from '../../services/api/content'
 import type { CursorPager } from '../../services/api/client'
 import { me } from '../../services/api/identity'
 import { errorTextOf, formatCount, relativeTimeCn as relativeTimeOf, STUDENT_VERIFY_GUIDE_TEXT, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
@@ -265,10 +273,12 @@ import { buildShareLink } from '../../shared/share-link'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 import FeigeActionSheet, { type SheetAction } from '../shared/FeigeActionSheet.vue'
 import FeigeBottomSheet from '../shared/FeigeBottomSheet.vue'
+import FavoriteFolderSheet from '../shared/FavoriteFolderSheet.vue'
 import { REPORT_REASONS, type ReportReasonValue } from '../shared/report-reasons'
 import ReactionPanel from '../shared/ReactionPanel.vue'
 import { REACTIONS, reactionKey, type ReactionKind } from '../shared/reactions'
 import { loadReactionKindSettings, type ReactionKindSettings, DEFAULT_PUBLIC_KINDS } from '../shared/reaction-kinds'
+import { hideContentId, loadHiddenContentIds } from '../shared/hidden-contents'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
@@ -276,6 +286,8 @@ const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 const TABS = [{ key: 'RECOMMEND', label: '为你推荐' }, { key: 'FOLLOWING', label: '关注' }, { key: 'SCHOOL', label: '本校' }] as const
 type TabKey = (typeof TABS)[number]['key']
 const state = ref<PagePhase>('loading'); const errorText = ref(''); const errorKind = ref<PageErrorKind>('error'); const activeTab = ref<TabKey>('RECOMMEND'); const items = ref<Content[]>([]); const loadingMore = ref(false); const moreError = ref(''); const exhausted = ref(false); let pager: CursorPager<Content> | null = null; let loadGeneration = 0
+// 「没兴趣」本地隐藏集合（P3-4）：加载/追加时按它过滤，刷新不再复现；设备本地、上限 300 条
+const hiddenIds = ref<Set<string>>(new Set())
 // 会话内反应表：`${contentId}:${kind}` → react 返回的 Reaction.id（LIKE 与四档语义回应同表）；
 // 契约无"我是否表态过"读端点，跨页面/重进后以服务端为准
 const reactionIds = ref<Record<string, string>>({})
@@ -543,18 +555,13 @@ async function onMenuPick(key: string): Promise<void> {
     return
   }
   if (key === 'favorite') {
-    try {
-      const folders = await listFavoriteFolders({ limit: 20 })
-      let folder = folders.items[0]
-      if (!folder) folder = await createFavoriteFolder({ name: '默认收藏' })
-      await addFavoriteItem(folder.id, { targetType: 'CONTENT', targetId: item.id })
-      Taro.showToast({ title: '已收藏', icon: 'none' })
-    } catch (cause) {
-      Taro.showToast({ title: errorTextOf(cause, '收藏失败'), icon: 'none' })
-    }
+    // P3-5：不再静默落进第一个收藏夹——先弹选夹面板，落点由用户显式选择
+    pendingFavoriteId.value = item.id
+    favoriteSheetOpen.value = true
     return
   }
   if (key === 'hide') {
+    hiddenIds.value = hideContentId(item.id)
     items.value = items.value.filter((entry) => entry.id !== item.id)
     Taro.showToast({ title: '已减少此类内容', icon: 'none' })
     return
@@ -573,10 +580,28 @@ async function onMenuPick(key: string): Promise<void> {
       await deleteContent(item.id)
       items.value = items.value.filter((entry) => entry.id !== item.id)
       Taro.showToast({ title: '已删除', icon: 'none' })
-    } catch {
-      Taro.showToast({ title: '删除失败', icon: 'none' })
+    } catch (cause) {
+      Taro.showToast({ title: errorTextOf(cause, '删除失败'), icon: 'none' })
     }
     return
+  }
+}
+
+// ---------- 收藏选夹（P3-5）：菜单「收藏」先弹面板，选定目标夹后才写入 ----------
+const favoriteSheetOpen = ref(false)
+const pendingFavoriteId = ref('')
+
+async function onFavoriteFolderSelected(folderId: string, folderName: string): Promise<void> {
+  const targetId = pendingFavoriteId.value
+  favoriteSheetOpen.value = false
+  if (!targetId) return
+  try {
+    await addFavoriteItem(folderId, { targetType: 'CONTENT', targetId })
+    Taro.showToast({ title: `已收藏到「${folderName}」`, icon: 'none' })
+  } catch (cause) {
+    Taro.showToast({ title: errorTextOf(cause, '收藏失败'), icon: 'none' })
+  } finally {
+    pendingFavoriteId.value = ''
   }
 }
 
@@ -658,18 +683,23 @@ function coverUrlsOf(item: Content): string[] {
     .map((mediaId) => coverUrls.value[mediaId] ?? '')
     .filter((url) => url !== '')
 }
+/** 首图取链的在飞上限：单屏最坏 10 卡片 × 9 图 = 90 个带鉴权请求，
+ *  一次性扇出会在弱网上互相争抢（首图更慢）并把瞬时压力全打给服务端（论坛 P2-7）。 */
+const COVER_RESOLVE_CONCURRENCY = 6
+
 async function resolveCovers(list: Content[]): Promise<void> {
   const generation = ++coverGeneration
-  await Promise.all(list.map(async (item) => {
-    const ids = item.mediaIds ?? []
-    await Promise.all(ids.map(async (mediaId) => {
-      if (!mediaId || coverUrls.value[mediaId]) return
-      try {
-        const download = await getMediaDownloadUrl(mediaId)
-        if (generation === coverGeneration) coverUrls.value = { ...coverUrls.value, [mediaId]: download.url }
-      } catch { /* 拉取失败：该格渲染占位或省略 */ }
-    }))
-  }))
+  // 先跨卡片去重：同一媒体挂在多条内容上时只取一次链（原实现只在"已解析"时跳过，
+  // 同一批扇出里重复的 mediaId 仍会各发一次请求）。
+  const missing = uniqueInOrder(
+    list.flatMap((item) => (item.mediaIds ?? []).filter((mediaId) => !coverUrls.value[mediaId])),
+  )
+  await mapWithConcurrency(missing, COVER_RESOLVE_CONCURRENCY, async (mediaId) => {
+    const download = await getMediaDownloadUrl(mediaId)
+    if (generation === coverGeneration) coverUrls.value = { ...coverUrls.value, [mediaId]: download.url }
+    return mediaId
+  })
+  // 单项取链失败（rejected）就是"该格少一张图"，不打断其余项，也不改页面态。
 }
 async function toggleLike(item: Content): Promise<void> {
   // B7-2：tap = 主档（论坛设置 reaction.primaryKind，默认 LIKE）
@@ -842,8 +872,11 @@ if (process.env.TARO_ENV === 'weapp') {
  * 首屏/切 Tab 加载。`silent` 供 useDidShow 静默刷新：不翻整页 loading、失败保留旧列表，
  * 避免每次切回 tab 都闪一次全屏 loading（本地数据仍在，刷新失败不打断浏览）。
  */
-async function load(options?: { silent?: boolean }): Promise<void> {
+async function load(options?: { silent?: boolean; fresh?: boolean }): Promise<void> {
   const silent = options?.silent === true
+  // fresh 只给「下拉刷新」这类显式姿态用：翻页器首页默认吃 5 秒读缓存，
+  // 用户主动下拉时若命中缓存，等于提交了刷新动作却什么都没发生（论坛 P2-8）。
+  const fresh = options?.fresh === true
   const generation = ++loadGeneration
   if (!silent) {
     state.value = 'loading'
@@ -851,11 +884,12 @@ async function load(options?: { silent?: boolean }): Promise<void> {
   }
   moreError.value = ''
   exhausted.value = false
-  pager = feedPager({ tab: activeTab.value, limit: 10 })
+  pager = feedPager({ tab: activeTab.value, limit: 10 }, fresh ? { skipCache: true } : undefined)
   try {
     const page = await pager.next()
     if (generation !== loadGeneration) return
-    items.value = page?.items ?? []
+    hiddenIds.value = loadHiddenContentIds()
+    items.value = (page?.items ?? []).filter((entry) => !hiddenIds.value.has(entry.id))
     exhausted.value = !page?.hasMore
     state.value = items.value.length ? 'success' : 'empty'
     void resolveCovers(items.value)
@@ -878,7 +912,7 @@ async function loadMore(): Promise<void> {
   try {
     const page = await pager.next()
     if (generation !== loadGeneration || !page) return
-    items.value = [...items.value, ...page.items]
+    items.value = [...items.value, ...page.items.filter((entry) => !hiddenIds.value.has(entry.id))]
     exhausted.value = !page.hasMore
     void resolveCovers(page.items)
   } catch (cause) {
@@ -924,17 +958,19 @@ useDidShow(() => {
   })()
 })
 useDidShow(() => {
+  // 静默刷新不动用 fresh：这里只做"不过夜"的兜底，读缓存的 5 秒 TTL 本身就是它的新鲜度上界；
+  // 强制回源会让首次进入（onMounted 之后紧跟一次 onShow）把同一首页多拉一次。
   if (state.value === 'success' || state.value === 'empty') void load({ silent: true })
 })
 
-// 下拉刷新：整页重新拉取，结束时收起下拉动画
+// 下拉刷新：整页重新拉取（绕过读缓存），结束时收起下拉动画
 usePullDownRefresh(() => {
-  void load().finally(() => {
+  void load({ fresh: true }).finally(() => {
     void Taro.stopPullDownRefresh()
   })
 })
 
-defineExpose({ state, errorText, errorKind, activeTab, items, loadingMore, moreError, exhausted, reactionIds, reactionTarget, coverUrls, selfUserId, openCardMenu, load, loadMore, switchTab, bodyOf, coverUrlOf, likedOf, repostedOf, repostCountOf, canOpenAuthor, openAuthor, openDetail, toggleLike, openRepostSheet, confirmRepost, openReactionPanel, closeReactionPanel, pickReaction, panelKinds, primaryKind })
+defineExpose({ state, errorText, errorKind, activeTab, items, hiddenIds, loadingMore, moreError, exhausted, reactionIds, reactionTarget, coverUrls, selfUserId, favoriteSheetOpen, pendingFavoriteId, onFavoriteFolderSelected, openCardMenu, load, loadMore, switchTab, bodyOf, coverUrlOf, likedOf, repostedOf, repostCountOf, canOpenAuthor, openAuthor, openDetail, toggleLike, openRepostSheet, confirmRepost, openReactionPanel, closeReactionPanel, pickReaction, panelKinds, primaryKind })
 
 onMounted(() => {
   void load()
