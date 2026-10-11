@@ -151,6 +151,12 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 | `v2_backup_size_bytes` | Gauge | `job`, `instance` | 最近一次备份产物的字节数。**当前没有告警或看板读它**（留着做容量趋势）；要删就连同脚本的 printf 一起删，别只删一行 |
 | `v2_restore_drill_last_success_timestamp_seconds` | Gauge | `job`, `instance` | 最近一次恢复演练 PASS 的 Unix 秒（`restore-drill.ps1` 只在 `-not $DryRun` 且 verdict=PASS 且配了 Pushgateway 时才推）。消费方只有 `V2RestoreDrillOverdue`（`> 3888000` = 45 天，`for: 6h`，warning）—— 它原先**没有 `absent()` 伴生**，于是"演练从没成功跑过"与"演练成功但推送没配"在看板上长得一样（都是不响）。C11 现在盯这条形状：时效类外源告警必须有同名的 `absent()` 伙伴 |
 
+### 3.7 运营审核 SLA（人审超时）
+
+| 指标 | 类型 | labels | 含义 |
+|---|---|---|---|
+| `feige_v2_content_review_overdue_count` | Gauge | —（整表一个数） | 进入人工审核队列已超过 SLA（送审 + `Content.REVIEW_SLA` = 4 小时，V69 的 `content.review_due_at`）仍未出结论的条数。发射点 `ContentReviewSlaGauges`（`feige-bootstrap`，每 15s 由 `ContentReviewSlaRefresher` 拉一次 `JooqContentReviewSlaProbe`）。**跨租户整表**：按第 3 节开头的命名规则，租户维度不进 label，要看某一校的数字走 SQL 对账。口径与 `JooqAdminReadGateway#queueOverview` 的 `overdueContentCount`（管理端概况卡片"已超时"）同源，两处共用 `ContentReviewSlaSql`，不会各说一个数。启动后第一轮刷新前读 0，含义是"还没测过"而不是"没有超时"；探针异常时保留上次快照并 ERROR（同 3.1 那组 Gauge 的纪律）。告警见第 4 节 `V2ContentReviewSlaBreached` |
+
 ## 4. 告警阈值 ↔ RPO/RTO 对应关系
 
 <a id="v2-alert-runbook"></a>
@@ -197,6 +203,8 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 | V2AdapterFailRateHigh | `sum by (component)(rate(feige_v2_adapter_calls_total{outcome="fail"}[10m])) > 0.5` for 5m | critical | 否（先隔离/降级） | 外部依赖可用性 | 适配器持续失败说明供应商或凭据链路不可用，先隔离故障组件，避免扩大影响 |
 | V2AdapterFailureRatioHigh | 失败调用占全部调用 > 20% for 10m | warning | 否 | 外部依赖可用性 | 低流量场景用失败占比发现整体不可用，按组件检查网络、凭据和配额 |
 | V2AdapterLatencyHigh | 平均适配器时延 > 5s for 10m | warning | 否 | 外部依赖 RTO | 外部调用逼近超时预算，先查供应商限流/降速并评估降级 |
+| V2ContentReviewSlaBreached | `sum(feige_v2_content_review_overdue_count) > 0` for 5m | warning | 否（运营时效，不影响资金事实） | 普通内容 RTO 120min | 4 小时不是拍的：`Content.REVIEW_SLA` 就是产品对作者的承诺，`review_due_at` 在进入 UNDER_REVIEW 时按它固化，所以判据只能是"有没有一条已经破"（`> 0`），而不是"积压够多了再喊"。`for: 5m` 只要盖过两轮 15s 刷新，避开一次探针抖动；相对 4 小时可忽略。**注意出口是 severity=warning ⇒ 落入 `v2-default` 接收器，且后端 readiness 告警活跃期间会被抑制规则一起抑制（第 8 节那格 `equal: []`）** |
+
 
 **最后 5 行是 W7 补的**（此前它们会响、会进 IM，却在处置表里一行都没有）。
 补的只有能机械核对的部分：判据、`for`、severity 三列**逐字取自 `docker-v2/monitoring/rules/v2-alerts.yml`**；
@@ -224,6 +232,7 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 * `V2AdapterFailRateHigh`：按组件导出失败样本、凭据/配额/网络证据；先隔离或降级故障组件，确认恢复后再解除告警。
 * `V2AdapterFailureRatioHigh`：核对全部 outcome 的分母是否稳定，排除低流量假象后按组件执行失败率处置，不得把单次重试当作成功。
 * `V2AdapterLatencyHigh`：检查适配器 `_sum/_count` 平均时延、供应商限流与线程池占用，必要时收紧超时或切换降级路径。
+* `V2ContentReviewSlaBreached`：先看管理端运营概况的"已超时"数（与本告警同一 SQL 口径），点进队列逐条处置——条目可深链直达该帖正文；处置完这条 Gauge 会在下一轮刷新（15s 级）自己归零。若读数长期不减而队列是空的，先查 `feige-bootstrap` 的"人审超时探针失败"ERROR 日志：那说明 Gauge 冻在上一次快照上，不是"没有超时"。
 
 两条规则门禁一起把这张表与规则文件绑成**双向可达**：R11 管"表里点的名字规则里要有"，
 R12 管"每条规则的 `annotations.runbook_url` 要指得到本节（锚点 `#v2-alert-runbook`），
