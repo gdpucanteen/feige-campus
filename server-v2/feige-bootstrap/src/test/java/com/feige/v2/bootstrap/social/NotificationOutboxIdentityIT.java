@@ -144,12 +144,12 @@ class NotificationOutboxIdentityIT {
                 followRows);
         follows = new FollowApplicationService(followRows, privacy(), actors(), notifications, time, unitOfWork);
         var userBlocks = new com.feige.v2.social.application.UserBlockApplicationService(
-                new com.feige.v2.infrastructure.db.social.JooqUserBlockRepository(dsl), time);
+                new com.feige.v2.infrastructure.db.social.JooqUserBlockRepository(dsl), actors(), time);
         directMessages = new DirectMessageApplicationService(new JooqConversationRepository(dsl),
                 new JooqDirectMessageRepository(dsl, cipher), access(), summaries(), realtime(), actors(),
                 notifications, events, () -> SocialOperationSettings.productionDefaults(), time, privacyCases,
                 userBlocks, new com.feige.v2.social.application.UserRestrictApplicationService(
-                        new JooqUserRestrictRepository(dsl), time),
+                        new JooqUserRestrictRepository(dsl), actors(), time),
                 new JooqFollowRepository(dsl), unitOfWork);
         commentRows = new JooqCommentRepository(dsl, cipher);
         IdempotentCommandRepository idempotency = new JooqSocialIdempotentCommandRepository(dsl, cipher, time,
@@ -158,7 +158,8 @@ class NotificationOutboxIdentityIT {
                 new com.feige.v2.infrastructure.db.social.JooqCommentMediaAdapter(new com.feige.v2.infrastructure.storage.JooqMediaAccessAdapter(dsl)),
                 () -> SocialOperationSettings.productionDefaults(), time, unitOfWork);
         reactions = new ReactionApplicationService(new JooqReactionRepository(dsl), commentRows, access(),
-                actors(), (tenantId, listingId) -> true, notifications, time, unitOfWork);
+                actors(), (tenantId, listingId) -> true, notifications,
+                time, unitOfWork);
     }
 
     @BeforeEach
