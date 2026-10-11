@@ -34,8 +34,10 @@ data:
   # ingress-nginx 之后必须声明可信网段，否则 X-Forwarded-For 不被采信，
   # 分层限流会全部按 ingress 节点 IP 计数（等于失效）。overlay 按集群实际 CIDR 覆盖。
   TRUSTED_PROXY_PREFIXES: "10.244.0.0/16"
-  # 渠道回调源 IP：留空 = 应用侧回调过滤器拒绝所有回调（fail-closed）
-  PAYMENT_CALLBACK_IP_WHITELIST: ""
+  # 渠道回调源 IP：V2 后端没有 IP 过滤器（application.yml prod 段有明文说明），
+  # 这一控制实际落在 nginx 的 `include /etc/nginx/v2/callback-ip.inc`（见 docker-v2/nginx）
+  # 与 ingress 白名单注解上；别再往这里填值——后端读不到，填了只是让人以为已经拦住了。
+  # （V1 的 PaymentCallbackIpFilter 未迁入 V2。）
 
   # ---- 小程序无感登陆渠道（V56）----
   # appid 非敏感走 ConfigMap，AppSecret 在 backend-secret.example.yaml。
@@ -44,9 +46,25 @@ data:
   # 无感建号的落点学校：必须是真实存在且接受写入的 school_id，填错则微信新客 404
   FEIGE_V2_IDENTITY_WECHAT_DEFAULT_SCHOOL_ID: "1"
 
+  # ---- 支付渠道开关与非敏感标识 ----
+  # 这里的键名必须逐字等于 server-v2 application.yml 的 ${...} 占位符：envFrom 没有
+  # compose 那套 `WECHAT_NOTIFY_URL: ${PAYMENT_CALLBACK_URL:-}` 别名映射能力，写错一个
+  # 字母不会报错——@ConfigurationProperties 忽略未知键，enabled 取 yml 默认 false，
+  # 表现是渠道下单/回调恒 503 fail-closed，而清单上看着"都配了"。
+  # 证书/私钥/商户密钥走 backend-secret.example.yaml，不在这里。
+  WECHAT_PAY_ENABLED: "false"
+  WECHAT_APP_ID: ""
+  WECHAT_MCH_ID: ""
+  WECHAT_MCH_SERIAL_NO: ""
+  WECHAT_NOTIFY_URL: ""
+  WECHAT_REFUND_NOTIFY_URL: ""
+  TIANQUE_PAY_ENABLED: "false"
+  TIANQUE_MCH_ID: ""
+
   # ---- 文档与调试开关：生产恒为 false ----
   SPRINGDOC_ENABLED: "false"
-  LOG_LEVEL: "info"
+  # 日志级别：后端唯一读取点是 application.yml:309 的 ${V2_LOG_LEVEL}，LOG_LEVEL 没人读
+  V2_LOG_LEVEL: "info"
 
   # ---- 观测：Prometheus 抓取与指标标签 ----
   MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: "health,info,metrics,prometheus"

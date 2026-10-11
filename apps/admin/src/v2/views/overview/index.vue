@@ -154,7 +154,7 @@
             'v2-overview__queue-count--prominent': card.prominent,
             'v2-overview__queue-count--danger': card.danger,
           }"
-          @click="go(card.path)"
+          @click="go(card.path, card.query)"
         >
           <span class="v2-overview__queue-count-label">{{ card.label }}</span>
           <span
@@ -229,7 +229,8 @@
               v-for="item in queue.items"
               :key="item.id"
               class="v2-overview__queue-item"
-              @click="go(queue.path)"
+              data-test="queue-item"
+              @click="goItem(queue, item)"
             >
               <div class="v2-overview__queue-item-main">
                 <span class="v2-overview__queue-item-text">{{ item.primary }}</span>
@@ -306,7 +307,7 @@
  *  - 举报列表没有服务端状态筛选（契约无该参数），PENDING 是本地筛出来的，必须标注；
  *  - 队列之间用 allSettled 隔离：一个队列 403/失败不拖垮整页，各自显示失败与重试。
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import {
@@ -379,6 +380,12 @@ interface QueueView {
   path: string
   phase: Phase
   items: QueueItemView[]
+  /**
+   * 点条目时把 item.id 作为这个 query 键带过去（深链到那一条）。
+   * 只有语义对得上的队列才填：内容队列的 id 就是 contentId，举报/认证/反馈那些 id
+   * 各自另有含义，不共用一个 query 名——留空即维持"跳到该队列列表"的原行为。
+   */
+  itemQueryKey?: string
   /** 本地筛选等必须让管理员看见的口径说明 */
   note: string
   errorText: string
@@ -400,8 +407,18 @@ const welcomeText = computed(() => {
   return base
 })
 
-function go(path: string): void {
-  void router.push(path)
+function go(path: string, query?: Record<string, string>): void {
+  void router.push(query === undefined ? path : { path, query })
+}
+
+/** 队列条目：该队列声明了深链 query 键就点到那一条，否则维持跳列表。 */
+function goItem(queue: QueueView, item: QueueItemView): void {
+  const key = queue.itemQueryKey
+  if (!key) {
+    go(queue.path)
+    return
+  }
+  void router.push({ path: queue.path, query: { [key]: item.id } })
 }
 
 // ── KPI：与数据看板同一组 totals 指标 ─────────────────────────
@@ -523,6 +540,7 @@ interface QueueCountCard {
   key: keyof AdminQueuesOverview
   label: string
   path: string
+  query?: Record<string, string>
   count: number
   /** 服务端未下发 queues 时的显式缺位：显示 —，不编 0 */
   absent: boolean
@@ -536,10 +554,25 @@ const QUEUE_COUNT_DEFS: readonly {
   key: QueueCountCard['key']
   label: string
   path: string
+  /** 带上就按条件进队列，不带就是原来的整串列表 */
+  query?: Record<string, string>
   prominent?: boolean
 }[] = [
-  { key: 'pendingContentCount', label: '内容待审核', path: '/v2/contents', prominent: true },
-  { key: 'overdueContentCount', label: '已超SLA', path: '/v2/contents' },
+  {
+    key: 'pendingContentCount',
+    label: '内容待审核',
+    path: '/v2/contents',
+    query: { state: 'UNDER_REVIEW' },
+    prominent: true,
+  },
+  // 服务端没有"只看超时"这个过滤参数（属契约改动，台账 §81.12 留了口径），
+  // 所以这枚只能把人送到待审队列——那一列自己会把"已超时 X 小时"标红，不再让他在全量里翻。
+  {
+    key: 'overdueContentCount',
+    label: '已超SLA',
+    path: '/v2/contents',
+    query: { state: 'UNDER_REVIEW' },
+  },
   { key: 'pendingReportCount', label: '待裁决举报', path: '/v2/reports' },
   { key: 'pendingVerificationCount', label: '待审核认证', path: '/v2/verifications' },
   { key: 'pendingSecondhandReviewCount', label: '待审二手商品', path: '/v2/secondhand-review' },
@@ -552,6 +585,7 @@ const queueCountCards = computed<QueueCountCard[]>(() => {
     key: def.key,
     label: def.label,
     path: def.path,
+    query: def.query,
     count: stock?.[def.key] ?? 0,
     absent: stock?.[def.key] === undefined,
     danger: def.key === 'overdueContentCount' && (stock?.[def.key] ?? 0) > 0,
@@ -628,11 +662,13 @@ const REPORT_REASON_TEXT: Record<string, string> = {
   OTHER: '其他',
 }
 
-function makeQueue(key: string, title: string, path: string): QueueView {
-  return { key, title, path, phase: 'loading', items: [], note: '', errorText: '' }
+function makeQueue(key: string, title: string, path: string, itemQueryKey?: string): QueueView {
+  // 必须是 reactive 代理：fillQueue 通过这些模块级 const 写入，普通对象会绕过 ref 内层
+  // 代理，phase/items 不触发重渲染——队列卡停在"加载中…"，直到页面别处恰好引起一次渲染。
+  return reactive({ key, title, path, itemQueryKey, phase: 'loading', items: [], note: '', errorText: '' })
 }
 
-const queueContents = makeQueue('contents', t('admin.v2.overview.queueContents'), '/v2/contents')
+const queueContents = makeQueue('contents', t('admin.v2.overview.queueContents'), '/v2/contents', 'contentId')
 const queueReports = makeQueue('reports', t('admin.v2.overview.queueReports'), '/v2/reports')
 const queueVerifications = makeQueue('verifications', t('admin.v2.overview.queueVerifications'), '/v2/verifications')
 const queueSecondhand = makeQueue('secondhand', t('admin.v2.overview.queueSecondhand'), '/v2/secondhand-review')

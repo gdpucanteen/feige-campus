@@ -16,6 +16,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createGlobalConfig } from '@/test/mount-helper'
 import { allCapabilityGaps, capabilityGap } from './capability'
+
+// vue-router 的 stub 在本文件下方与其余 mock 同处登记（上游那份），这里不留第二份：
+// 同一 specifier 注册两次时后一份覆盖前一份，两份只会让人改错地方。
 import {
   ACTIVITY_STATE_DOMAIN,
   ANNOUNCEMENT_STATE_DOMAIN,

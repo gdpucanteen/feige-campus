@@ -408,7 +408,7 @@ describe('学生认证审核页（V2）', () => {
     wrapper.unmount()
   })
 
-  it('凭证打不开（404/403/任何失败）：关弹窗并提示"该记录没有可读的凭证材料"，不区分码', async () => {
+  it('凭证打不开（404/403）：关弹窗并提示"该记录没有可读的凭证材料"，两类码不区分', async () => {
     mockAdminApi.getVerificationEvidenceUrl.mockRejectedValue(new V2ApiError({
       code: 'NOT_FOUND', number: 40_404, httpStatus: 404,
       message: 'evidence not readable', traceId: 'trace-ev-1', retryable: false, details: {}, envelope: true,
@@ -428,4 +428,43 @@ describe('学生认证审核页（V2）', () => {
     expect(wrapper.text()).toContain('材料不清 / 非本校学生 / 重复提交 / 材料过期 / 其他')
     wrapper.unmount()
   })
+  it('凭证原图进的是 DOM：img 的 src 就是那条签名地址（只断视图模型会给绑定错位打掩护）', async () => {
+    mockAdminApi.listAdminVerifications.mockResolvedValue(pageBody([row({ hasEvidence: true })]))
+    mockAdminApi.getVerificationEvidenceUrl.mockResolvedValue({
+      url: 'https://signed.example/verification/evidence/42',
+      expiresAt: '2026-09-18T03:00:00Z',
+    })
+    const wrapper = await mountPage()
+    await wrapper.vm.openEvidence(wrapper.vm.rows[0])
+    await flushPromises()
+
+    // 模板里是 <el-image :src="evidenceUrl">；挂载器把 ElImage stub 成单个 <img />，
+    // 非 prop 属性按 Vue 的 fallthrough 落到那个 img 上。这里读的是渲染结果，不是 wrapper.vm 的 ref——
+    // 上一版只断 vm.evidenceUrl，等于把"地址到了弹窗模型"当成"管理员看得见图"。
+    // 状态到了还要等一次渲染：flushPromises 只保证 await 的那条链跑完，DOM 上的 v-else-if 分支
+    // 是下一次 tick 才挂上去的（少这一步就会读出"0 个 img"，看着像没数据，其实是没渲染）。
+    await wrapper.vm.$nextTick()
+    const img = wrapper.find('img')
+    if (!img.exists()) throw new Error('弹窗里没有渲染出凭证图片元素（find("img") 读到 0 个）')
+    expect(img.attributes('src')).toBe('https://signed.example/verification/evidence/42')
+    wrapper.unmount()
+  })
+
+  it('503 CAPABILITY_NOT_CONFIGURED 不许冒充"这条记录没有材料"：那是本环境没有出口', async () => {
+    mockAdminApi.getVerificationEvidenceUrl.mockRejectedValue(new V2ApiError({
+      code: 'CAPABILITY_NOT_CONFIGURED', number: 50_300, httpStatus: 503,
+      message: 'blob storage not configured', traceId: 'trace-ev-503', retryable: false, details: {}, envelope: true,
+    }))
+    const wrapper = await mountPage()
+    await wrapper.vm.openEvidence(wrapper.vm.rows[0])
+    await flushPromises()
+
+    // 默认部署就是这一格（OSS_ENABLED 缺省 false ⇒ 服务端显式 503）。把它并进"没有可读的凭证材料"，
+    // 管理员会去追问学生"你到底传没传"，而事实是这套环境根本没有对象存储。
+    const spoken = mockElMessage.error.mock.calls.at(-1)?.[0] as string
+    expect(spoken).toContain('CAPABILITY_NOT_CONFIGURED')
+    expect(spoken).not.toContain('没有可读的凭证材料')
+    wrapper.unmount()
+  })
 })
+

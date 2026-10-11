@@ -17,6 +17,8 @@ import {
   utf8ByteLength,
   validateLowcodePageSchema,
 } from '../src/lowcode/page-schema-v3'
+import { FULL_STYLE } from '../src/lowcode/component-registry'
+import { LOWCODE_STYLE_FIELDS, LOWCODE_STYLE_KEYS } from '../src/lowcode/style-spec'
 
 type Json = Record<string, unknown>
 
@@ -420,5 +422,130 @@ describe('openapi.yaml Lowcode* 与校验器同步', () => {
       expect.arrayContaining(['schemaVersion', 'pageKey', 'target', 'pageMeta', 'regions', 'compatibility', 'fallback']),
     )
     expect(v3.additionalProperties).toBe(false)
+  })
+})
+
+/**
+ * style-spec ⇄ checkStyle 的边界探针。
+ *
+ * 为什么单独一档：checkStyle 原先把值域/枚举写在函数体里，而编辑器面板另抄一份控件清单——
+ * 两侧一致性没有任何东西判过（本文件此前只有 2 条样式断言，全在 left/top 那一刀）。
+ * 现在规则住在 LOWCODE_STYLE_FIELDS 里，这两侧共读一张表，所以这里必须"每个 kind 都能红"：
+ * 只写合法值用例等于没写——表被改坏时它照样绿。每条都配一对（界内必绿 / 越界必红）。
+ */
+describe('style-spec 表驱动校验（每类控件都有双向牙）', () => {
+  /**
+   * 取码不能复用本文件的 codesOf——它第 88 行先断言 result.ok === false，是专给反例用的，
+   * 喂合法值会先炸在那条内部断言上（读起来像"合法值被判红"，其实是量具用错方向）。
+   */
+  function codesForStyle(style: Json): string[] {
+    const schema = baseSchema()
+    schema.schemaVersion = '3.2'
+    ;(((schema.regions as Json[])[0].nodes as Json[])[0] as Json).style = style
+    const result = validateLowcodePageSchema(schema)
+    if (result.ok) return []
+    return (result as { ok: false; issues: Array<{ code: string }> }).issues.map((issue) => issue.code)
+  }
+  const invalid = (style: Json): void => {
+    expect(codesForStyle(style)).toContain('STYLE_INVALID')
+  }
+  const valid = (style: Json): void => {
+    expect(codesForStyle(style)).not.toContain('STYLE_INVALID')
+  }
+
+  it('number 类：上下界各自含端点通过、越界一位判红、字符串数字判红（值域取自表，不手写）', () => {
+    const numbered = LOWCODE_STYLE_FIELDS.filter((s) => s.kind === 'number')
+    // 分母自检：表里少了这一类，这个循环就空转成绿 ⇒ 必须先断言有东西在跑
+    expect(numbered.length).toBeGreaterThan(0)
+    for (const spec of numbered) {
+      const min = spec.minimum
+      const max = spec.maximum
+      expect(typeof min).toBe('number')
+      expect(typeof max).toBe('number')
+      valid({ [spec.key]: min })
+      valid({ [spec.key]: max })
+      invalid({ [spec.key]: (min as number) - 1 })
+      invalid({ [spec.key]: (max as number) + 1 })
+      invalid({ [spec.key]: String(min) })
+    }
+  })
+
+  it('enum 类：表内每个值都放行、表外一名判红（枚举只存在于表里这一处）', () => {
+    const enums = LOWCODE_STYLE_FIELDS.filter((s) => s.kind === 'enum')
+    expect(enums.length).toBeGreaterThanOrEqual(3)
+    for (const spec of enums) {
+      const allowed = spec.enumValues ?? []
+      expect(allowed.length).toBeGreaterThan(0)
+      for (const value of allowed) valid({ [spec.key]: value })
+      invalid({ [spec.key]: `${allowed[0]}X` })
+      invalid({ [spec.key]: 1 })
+    }
+  })
+
+  it('length 类（padding/margin）：{value,unit} 放行；裸串、缺 unit、单位表外都判红', () => {
+    const lengths = LOWCODE_STYLE_FIELDS.filter((s) => s.kind === 'length')
+    expect(lengths.map((s) => s.key).sort()).toEqual(['margin', 'padding'])
+    for (const spec of lengths) {
+      valid({ [spec.key]: { value: 12, unit: 'rpx' } })
+      valid({ [spec.key]: { value: 0, unit: 'percent' } })
+      invalid({ [spec.key]: '12px' })
+      invalid({ [spec.key]: { value: 12 } })
+      invalid({ [spec.key]: { value: 12, unit: 'em' } })
+      invalid({ [spec.key]: { value: '12', unit: 'px' } })
+    }
+  })
+
+  it('color 类：#RGB/#RRGGBB/#RRGGBBAA 与 token: 引用放行，颜色名与空串判红', () => {
+    const colors = LOWCODE_STYLE_FIELDS.filter((s) => s.kind === 'color')
+    expect(colors.length).toBe(3)
+    for (const spec of colors) {
+      valid({ [spec.key]: '#fff' })
+      valid({ [spec.key]: '#ff0000' })
+      valid({ [spec.key]: '#ff000080' })
+      valid({ [spec.key]: 'token:brand' })
+      invalid({ [spec.key]: 'red' })
+      invalid({ [spec.key]: '' })
+      invalid({ [spec.key]: 16711680 })
+    }
+  })
+
+  it('pattern 类（boxShadow）：受限字符集内放行；带分号/括号判红（不许把 CSS 注入当样式）', () => {
+    const patterns = LOWCODE_STYLE_FIELDS.filter((s) => s.kind === 'pattern')
+    expect(patterns.length).toBe(1)
+    const key = patterns[0].key
+    valid({ [key]: '0 4px 12px -2px' })
+    invalid({ [key]: '0 4px 12px; color red' })
+    invalid({ [key]: '0 4px 12px rgba(0 0 0 / 0.2)' })
+    invalid({ [key]: 8 })
+  })
+
+  it('styleValue 类（width/height/left/top）：数字与受限串放行，布尔判红', () => {
+    const free = LOWCODE_STYLE_FIELDS.filter((s) => s.kind === 'styleValue')
+    expect(free.map((s) => s.key).sort()).toEqual(['height', 'left', 'top', 'width'])
+    for (const spec of free) {
+      valid({ [spec.key]: 120 })
+      valid({ [spec.key]: '120px' })
+      valid({ [spec.key]: '50%' })
+      invalid({ [spec.key]: true })
+      invalid({ [spec.key]: null })
+    }
+  })
+
+  it('表 ⇄ 注册表全量样式键：两侧各数一遍，任一侧漏键就红', () => {
+    const registryKeys = Object.keys(FULL_STYLE.properties ?? {})
+    expect(registryKeys.length).toBe(LOWCODE_STYLE_KEYS.length)
+    for (const key of LOWCODE_STYLE_KEYS) expect(registryKeys).toContain(key)
+    for (const key of registryKeys) expect(LOWCODE_STYLE_KEYS).toContain(key)
+  })
+
+  it('表自身不许出现无 kind 归属或重复键的条目（新增键忘了分类就是这里红）', () => {
+    const seen = new Set<string>()
+    for (const spec of LOWCODE_STYLE_FIELDS) {
+      expect(spec.key).toBeTruthy()
+      expect(['number', 'styleValue', 'length', 'color', 'enum', 'pattern']).toContain(spec.kind)
+      expect(spec.label).toBeTruthy()
+      expect(seen.has(spec.key)).toBe(false)
+      seen.add(spec.key)
+    }
   })
 })

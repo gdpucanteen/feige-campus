@@ -394,3 +394,19 @@ groups:
           runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
           summary: "{{ $labels.component }} 适配器平均时延超过 5 秒（持续 10 分钟）"
           description: "5 分钟窗口内 {{ $labels.component }} 的平均时延（_sum/_count 加权）超过 5 秒，正常水位为亚秒~2 秒。平均 5 秒说明大量请求逼近超时预算，会拖垮调用方线程池；先查该组件供应商侧的限流/降速公告，再评估是否调小超时或降级。"
+
+  - name: feige-v2-content-operations
+    rules:
+      # 人工审核 4 小时 SLA（V69 的 content.review_due_at，时刻由 Content.REVIEW_SLA 固化）已破。
+      # 发射点：ContentReviewSlaGauges（每 15s 整表刷新一次，跨租户）——与管理端概况卡片的
+      # "已超时"是同一个 SQL 口径（ContentReviewSlaSql），两处不会各说一个数。
+      # 阈值 >0 而不是"积压够多了再喊"：SLA 是每条内容各自的承诺，破一条就是破一次。
+      - alert: V2ContentReviewSlaBreached
+        expr: sum(feige_v2_content_review_overdue_count) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
+          summary: "{{ $value }} 条内容进入人工审核已超过 4 小时仍未出结论"
+          description: "管理端运营概况的\"已超时\"队列逐条处置（点条目深链直达该帖）；本读数按整表跨租户聚合，租户维度走 SQL 对账，不在 label 里。"

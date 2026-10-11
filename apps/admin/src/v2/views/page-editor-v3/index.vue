@@ -400,18 +400,71 @@
             </div>
 
             <h4>{{ pe('props.styleTitle') }}</h4>
-            <div v-for="key in editableStyleKeys" :key="key" class="pe3__field">
-              <label>{{ key }}</label>
+            <!-- 控件类别由 style-spec 的 kind 决定：颜色用取色器、数字用带值域的步进框、
+                 枚举用下拉、padding/margin 用「数值 + 单位」两段、其余走文本。
+                 label 仍显示原始键名（画布缩放/自由坐标的既有用例按 label==='width' 定位输入框）。 -->
+            <div v-for="field in styleFields" :key="field.key" class="pe3__field" :data-style-kind="field.kind">
+              <label :title="field.hint ?? field.label">{{ field.key }}</label>
               <el-color-picker
-                v-if="isColorKey(key)"
+                v-if="field.kind === 'color'"
                 class="pe3__color"
-                :model-value="colorSwatchOf(key)"
-                @update:model-value="(value: string | null) => setStyle(key, String(value ?? ''))"
+                :model-value="colorSwatchOf(field.key)"
+                @update:model-value="(value: string | null) => setStyle(field.key, String(value ?? ''))"
               />
+              <el-input-number
+                v-else-if="field.kind === 'number'"
+                :model-value="numberStyleOf(field.key)"
+                :min="field.minimum"
+                :max="field.maximum"
+                :step="field.step ?? 1"
+                @update:model-value="(value: number | null | undefined) => setNumberStyle(field.key, value)"
+              />
+              <el-select
+                v-else-if="field.kind === 'enum'"
+                clearable
+                :model-value="String(styleOf(field.key) ?? '')"
+                @update:model-value="(value: string) => setStyle(field.key, value === '' ? undefined : value)"
+              >
+                <el-option
+                  v-for="option in enumValuesOf(field.key)"
+                  :key="option"
+                  :label="option"
+                  :value="option"
+                />
+              </el-select>
+              <div v-else-if="field.kind === 'length'" class="pe3__length-pair" :data-test="`style-length-${field.key}`">
+                <el-input-number
+                  :model-value="lengthOf(field.key).value"
+                  :min="0"
+                  :max="2000"
+                  @update:model-value="(value: number | null | undefined) => setLengthPart(field.key, { value: value ?? undefined })"
+                />
+                <el-select
+                  :model-value="lengthOf(field.key).unit ?? ''"
+                  @update:model-value="(value: string) => setLengthPart(field.key, { unit: value || undefined })"
+                >
+                  <el-option label="rpx" value="rpx" />
+                  <el-option label="px" value="px" />
+                  <el-option label="percent" value="percent" />
+                </el-select>
+              </div>
               <el-input
-                :model-value="String(styleOf(key) ?? '')"
-                @change="(value: string) => setStyle(key, value)"
+                v-else
+                :model-value="String(styleOf(field.key) ?? '')"
+                @change="(value: string) => setStyle(field.key, value)"
               />
+            </div>
+
+            <!-- 协议里有、本组件不开放的键：显示为禁用行，让"这条样式不吃"看得见，
+                 而不是控件凭空少掉被读成编辑器坏了。 -->
+            <div
+              v-for="field in lockedStyleFields"
+              :key="`locked-${field.key}`"
+              class="pe3__locked"
+              :data-test="`style-locked-${field.key}`"
+            >
+              <label :title="field.hint ?? field.label">{{ field.key }}</label>
+              <el-input disabled :model-value="''" />
             </div>
 
             <h4>{{ pe('props.visibleWhenTitle') }}</h4>
@@ -682,13 +735,13 @@ import { LOWCODE_PAGE_ROUTES, findPageRoute } from '../../../../../../packages/a
 import { resolveComponent } from '../../../../../../packages/api-contract/src/lowcode/component-registry'
 import { LOWCODE_ACTION_TYPES, resolveActionType } from '../../../../../../packages/api-contract/src/lowcode/action-registry'
 import { LOWCODE_DATA_SOURCES, findDataSource } from '../../../../../../packages/api-contract/src/lowcode/data-source-registry'
-import { componentPanelGroups, propFieldDescriptors, searchPanelItems, styleFieldKeys } from './panel'
+import { componentPanelGroups, lockedStyleDescriptors, propFieldDescriptors, searchPanelItems, styleFieldDescriptors } from './panel'
 import type { PropFieldDescriptor } from './panel'
 import { useLowcodeDocument } from './composables/useLowcodeDocument'
 import FallbackCanvas from './FallbackCanvas.vue'
 import { CANVAS_READY_TIMEOUT_MS, isCanvasLivenessMessage, PREVIEW_ROOT_SELECTOR } from './fallback-canvas'
 import { appendPageDraft, completeMediaUpload, createMedia, createPageDraft, getAdminMediaAuditUrl, getAdminMediaDownloadUrl, getPageDraft, getPageRevision, listAdminMedia, listPageRevisions, listPages, releasePage } from '../../api/admin'
-import { createLowcodePreviewChannel, isLowcodePreviewAbsoluteMoveMessage, isLowcodePreviewMoveMessage, isLowcodePreviewResizeMessage, isLowcodePreviewTapMessage } from '../../../../../../packages/api-contract/src/lowcode/preview-channel-v3'
+import { createLowcodePreviewChannel, isLowcodePreviewAbsoluteMoveMessage, isLowcodePreviewInsertMessage, isLowcodePreviewMoveMessage, isLowcodePreviewResizeMessage, isLowcodePreviewTapMessage } from '../../../../../../packages/api-contract/src/lowcode/preview-channel-v3'
 import { createLowcodePreviewPublisher } from './preview-sync'
 
 const route = vueRouter.useRoute()
@@ -862,6 +915,18 @@ function acceptCanvasTap(data: unknown): void {
     markCanvasAlive()
     const result = moveNodeTo(data.nodeId, data.targetParentId, data.beforeNodeId)
     if (!result) ElMessage.warning(pe('messages.nodeMoved'))
+    return
+  }
+  // 调色板拖入 iframe 画布：画布把落点回传，这里走与点选插入/回退画布拖入同一个文档核心
+  if (isLowcodePreviewInsertMessage(data)) {
+    if (data.sourceId !== previewSourceId) return
+    markCanvasAlive()
+    // targetParentId 既可能是区域 id 也可能是容器节点 id（与 move 同一套语义），按树里有没有这个 id 分流
+    const asContainer = treeRows.value.some((row) => row.id === data.targetParentId)
+    const result = asContainer
+      ? editor.addNode(data.componentType, null, data.beforeNodeId, data.targetParentId)
+      : editor.addNode(data.componentType, data.targetParentId, data.beforeNodeId, null)
+    if (!result.ok) ElMessage.warning(result.message)
     return
   }
   // 画布可视化缩放：手柄松手组装的 resize 消息 → style.width/height 落库（px 字符串已过消息守卫）
@@ -1118,10 +1183,18 @@ function onComponentDragStart(event: DragEvent, componentType: string): void {
     event.dataTransfer.effectAllowed = 'copy'
     event.dataTransfer.setData('text/plain', componentType)
   }
+  // iframe 画布读不到本文档的 dataTransfer（拖拽负载不跨文档），落点要靠画布回传，
+  // 所以先把"正在拖哪个组件"预备给它；拖拽结束一律解除。
+  const resolution = resolveComponent(componentType)
+  previewPublisher.publishArmInsert(
+    resolution.status === 'ok' ? componentType : null,
+    resolution.status === 'ok' ? resolution.manifest.componentVersion : null,
+  )
 }
 function onDragEnd(): void {
   dragPayload.value = null
   dropHint.value = null
+  previewPublisher.publishArmInsert(null, null)
 }
 function siblingAfterId(row: TreeRow): string | null {
   const index = treeRows.value.findIndex((r) => r.id === row.id)
@@ -1255,19 +1328,56 @@ function clearVisibleWhen(): void {
   visibleWhenError.value = ''
 }
 
-const EDITABLE_NUMBER_STYLE_KEYS = ['fontSize', 'width', 'height', 'left', 'top', 'borderRadius', 'borderWidth', 'opacity']
-const EDITABLE_COLOR_STYLE_KEYS = ['color', 'backgroundColor', 'borderColor']
-function isColorKey(key: string): boolean {
-  return EDITABLE_COLOR_STYLE_KEYS.includes(key)
-}
+/**
+ * 样式控件清单：注册表白名单 ∩ style-spec，按表的顺序输出。
+ * 原先这里抄了一份 11 键硬清单（8 数字 + 3 颜色），而注册表全量样式 17 枚 ⇒
+ * padding/margin/fontWeight/textAlign/boxShadow/overflow 六枚没有控件，
+ * 且 width/height/left/top 用文本框、数字键也不带值域，填越界了要到发布才发现。
+ */
+const styleFields = computed(() => {
+  const manifest = selectedManifest.value
+  return manifest ? styleFieldDescriptors(manifest) : []
+})
+
+/** 协议内、本组件不开放的键：面板以禁用行显示，见 panel.lockedStyleDescriptors。 */
+const lockedStyleFields = computed(() => {
+  const manifest = selectedManifest.value
+  return manifest ? lockedStyleDescriptors(manifest) : []
+})
+
 function colorSwatchOf(colorKey: string): string {
   return styleSwatch(colorKey)
 }
-const editableStyleKeys = computed(() => {
-  if (!selectedManifest.value) return []
-  const allowed = new Set(styleFieldKeys(selectedManifest.value))
-  return [...EDITABLE_NUMBER_STYLE_KEYS, ...EDITABLE_COLOR_STYLE_KEYS].filter((k) => allowed.has(k))
-})
+
+/** 数字类样式（fontSize/borderRadius/borderWidth/opacity）：非数字一律按未设置显示。 */
+function numberStyleOf(key: string): number | undefined {
+  const value = styleOf(key)
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+}
+
+function setNumberStyle(key: string, value: number | null | undefined): void {
+  setStyle(key, value ?? undefined)
+}
+
+/**
+ * padding/margin 的合法形状是 {value, unit}——所以面板给两段。
+ * 半截（只填了值没选单位）也照原样写进文档：发布校验会点名 STYLE_INVALID，
+ * 比悄悄补一个用户没选过的单位诚实。
+ */
+function lengthOf(key: string): { value?: number, unit?: string } {
+  const value = styleOf(key)
+  return typeof value === 'object' && value !== null ? value as { value?: number, unit?: string } : {}
+}
+
+function setLengthPart(key: string, patch: { value?: number, unit?: string }): void {
+  setStyle(key, { ...lengthOf(key), ...patch })
+}
+
+/** enum 类（fontWeight/textAlign/overflow）：候选值来自表，与校验器同一出处。 */
+function enumValuesOf(key: string): readonly string[] {
+  const field = styleFields.value.find((candidate) => candidate.key === key)
+  return field?.enumValues ?? []
+}
 
 function propOf(key: string): unknown {
   const props = selectedNode.value?.props as Record<string, unknown> | undefined
@@ -2349,6 +2459,10 @@ onBeforeUnmount(() => {
 .pe3__field .pe3__json { flex: 1 100%; }
 .pe3__field .pe3__json .el-textarea__inner { min-height: 72px; font: 12px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; resize: vertical; }
 .pe3__field-error { flex: 1 100%; margin: 0; color: #f56c6c; font-size: 12px; }
+/* 本组件不开放的协议键：独立类名，不复用 .pe3__field（既有用例按 .pe3__field input 取值） */
+.pe3__locked { display: flex; align-items: center; gap: 8px; margin: 4px 0; font-size: 13px; opacity: 0.55; }
+.pe3__locked label { width: 130px; color: #606266; text-decoration: line-through; text-decoration-thickness: 1px; }
+.pe3__locked .el-input { flex: 1; min-width: 0; }
 .pe3__array { flex: 1 100%; display: flex; flex-direction: column; gap: 4px; }
 .pe3__array-row { display: flex; align-items: flex-end; gap: 6px; padding: 4px 6px; border: 1px solid #ebeef5; border-radius: 4px; }
 .pe3__array-index { color: #909399; font-size: 12px; align-self: center; }

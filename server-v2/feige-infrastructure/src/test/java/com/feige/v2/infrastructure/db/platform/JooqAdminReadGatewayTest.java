@@ -259,4 +259,32 @@ class JooqAdminReadGatewayTest {
         assertThat(db.lastBindings()).as("多出来的那一枚绑定就是值（两端空白先 trim）")
                 .hasSize(withoutFilter + 1).contains("VERIFIED").doesNotContain("  VERIFIED  ");
     }
+
+    /**
+     * 概况卡片的"已超时"与值班告警那条 Gauge（{@code JooqContentReviewSlaProbe}）必须同口径。
+     *
+     * <p>两处各写一遍谓词时，卡片说 0 条而告警说 3 条（或反过来）谁都不会红，而这两个数在同一个
+     * 屏上并排展示、在处置表里指向同一个动作。断言清单与探针那条用例逐格相同（状态、
+     * {@code IS NOT NULL}、已过 UTC now），任何一侧改了口径就有一侧先红。
+     * 语句按谓词自定位，不按执行序号取——顺序变了要报"找不到/不止一条"，而不是安静地读到别的查询上。
+     */
+    @Test
+    @DisplayName("queueOverview：\"已超时\"那一条只数 UNDER_REVIEW + 到期时刻非空 + 到期时刻已过")
+    void queueOverviewOverdueSharesTheSlaCaliber() {
+        java.time.Instant now = java.time.Instant.parse("2026-10-11T06:00:00Z");
+
+        gateway.queueOverview(TenantScoped.self(7L, requesterId), now);
+
+        List<RecordingDatabase.Executed> dueStatements = db.executed().stream()
+                .filter(statement -> statement.wherePart().contains("review_due_at"))
+                .toList();
+        assertThat(dueStatements).as("六张队列里只该有一条按到期时刻计数").hasSize(1);
+        RecordingDatabase.Executed overdue = dueStatements.get(0);
+        assertThat(overdue.wherePart()).contains("`state` =");
+        assertThat(overdue.wherePart()).contains("`review_due_at` is not null");
+        assertThat(overdue.wherePart()).contains("`review_due_at` <");
+        assertThat(overdue.bindings())
+                .contains(com.feige.v2.content.domain.ContentStatus.UNDER_REVIEW.name(),
+                        LocalDateTime.ofInstant(now, ZoneOffset.UTC));
+    }
 }

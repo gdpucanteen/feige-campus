@@ -262,3 +262,25 @@ tests:
       - eval_time: 13m
         alertname: V2AdapterLatencyHigh
         exp_alerts: []
+
+  # ---------- 内容运营：人审 4 小时 SLA（Gauge 每 15s 整表刷新，这里给静态值） ----------
+  # 两条用例是真分叉：值从 0 跳到 3 之后必须"再等满 5 分钟才响"，且到点必须响。
+  # 只有"会响"那一条的话，把 for 删掉也测不出来；只有"不会响"那一条的话，表达式写反也测不出来。
+  - interval: 1m
+    input_series:
+      - series: 'feige_v2_content_review_overdue_count'
+        values: '0 0 3 3 3 3 3 3 3 3'
+    alert_rule_test:
+      # 条件从第 2 分钟起为真，for: 5m ⇒ 第 7 分钟才转 firing；第 6 分钟仍在 pending
+      - eval_time: 6m
+        alertname: V2ContentReviewSlaBreached
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: V2ContentReviewSlaBreached
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
+              summary: '3 条内容进入人工审核已超过 4 小时仍未出结论'
+              description: '管理端运营概况的"已超时"队列逐条处置（点条目深链直达该帖）；本读数按整表跨租户聚合，租户维度走 SQL 对账，不在 label 里。'

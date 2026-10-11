@@ -5,11 +5,14 @@ import { describe, expect, it } from 'vitest'
 import {
   componentPanelGroups,
   defaultPropsFor,
+  lockedStyleDescriptors,
   propFieldDescriptors,
   searchPanelItems,
+  styleFieldDescriptors,
   styleFieldKeys,
 } from './panel'
 import { LOWCODE_COMPONENTS, resolveComponent } from '../../../../../../packages/api-contract/src/lowcode/component-registry'
+import { LOWCODE_STYLE_KEYS } from '../../../../../../packages/api-contract/src/lowcode/style-spec'
 
 function manifestOf(componentType: string) {
   const resolution = resolveComponent(componentType)
@@ -109,5 +112,75 @@ describe('propFieldDescriptors / defaultPropsFor', () => {
     const dataListItems = propFieldDescriptors(manifestOf('data-list')).find((f) => f.key === 'items')
     expect(dataListItems?.itemProperties).toBeUndefined()
     expect(dataListItems?.description).toBeTruthy()
+  })
+})
+
+/**
+ * 样式面板的覆盖面。
+ *
+ * 背景（实测，不是推测）：编辑器原先抄了一份 11 枚键的硬清单，
+ * 而注册表里 **margin 被 11 个组件允许**却一个控件都没有——它的合法形状是
+ * `{value, unit}` 结构体，文本框写进去必然过不了发布校验。反过来旧清单里的
+ * borderColor/borderWidth 当时没有任何组件允许（对着空集渲染的死控件）。
+ *
+ * 这一档钉的是"注册表允许的每一枚样式键都必须有控件类别"，
+ * 从此加键只改 style-spec + 注册表白名单，面板不可能再悄悄漏。
+ */
+describe('styleFieldDescriptors（面板控件覆盖注册表允许的全部样式键）', () => {
+  it('每个登记组件：可用键与禁用键互斥，并起来正好是协议全集（面板不留没人认领的键）', () => {
+    for (const manifest of LOWCODE_COMPONENTS) {
+      const open = styleFieldDescriptors(manifest).map((s) => s.key)
+      const locked = lockedStyleDescriptors(manifest).map((s) => s.key)
+      expect(locked.filter((key) => open.includes(key))).toEqual([])
+      expect([...open, ...locked].sort()).toEqual([...LOWCODE_STYLE_KEYS].sort())
+    }
+    // 至少有一个"存在禁用键"的组件，否则禁用侧的分母是空转的
+    expect(LOWCODE_COMPONENTS.some((m) => lockedStyleDescriptors(m).length > 0)).toBe(true)
+    // icon 是已知窄白名单：尺寸走 props.size ⇒ width/fontSize 落在禁用侧，color 仍在可用侧
+    const iconLocked = lockedStyleDescriptors(manifestOf('icon')).map((s) => s.key)
+    expect(iconLocked).toContain('width')
+    expect(iconLocked).toContain('fontSize')
+    expect(iconLocked).not.toContain('color')
+  })
+
+  it('每个登记组件：允许的样式键与拿到的控件描述逐一对应，且都不少于 1 枚', () => {
+    for (const manifest of LOWCODE_COMPONENTS) {
+      const keys = styleFieldKeys(manifest)
+      const specs = styleFieldDescriptors(manifest)
+      // 分母自检：一个组件允许 0 枚样式时，下面两条循环都是空转的绿
+      expect(keys.length, `${manifest.componentType} 未声明任何样式键`).toBeGreaterThan(0)
+      expect(specs.map((s) => s.key).sort()).toEqual([...keys].sort())
+      for (const spec of specs) {
+        expect(['number', 'styleValue', 'length', 'color', 'enum', 'pattern']).toContain(spec.kind)
+        expect(spec.label).toBeTruthy()
+        if (spec.kind === 'number') {
+          expect(typeof spec.minimum).toBe('number')
+          expect(typeof spec.maximum).toBe('number')
+        }
+        if (spec.kind === 'enum') expect((spec.enumValues ?? []).length).toBeGreaterThan(0)
+      }
+    }
+  })
+
+  it('margin 有控件且是 {value, unit} 那一段（旧 11 键清单漏的就是它）', () => {
+    const divider = styleFieldDescriptors(manifestOf('divider'))
+    const margin = divider.find((spec) => spec.key === 'margin')
+    expect(margin).toBeDefined()
+    expect(margin?.kind).toBe('length')
+  })
+
+  it('注册表没开白名单的样式键不许凭空出现在面板里（防止面板比协议宽）', () => {
+    const allowedByAnyone = new Set(LOWCODE_COMPONENTS.flatMap((m) => styleFieldKeys(m)))
+    const paddingAllowed = allowedByAnyone.has('padding')
+    for (const manifest of LOWCODE_COMPONENTS) {
+      for (const spec of styleFieldDescriptors(manifest)) {
+        expect(allowedByAnyone.has(spec.key)).toBe(true)
+      }
+    }
+    // 记下今天的事实：padding/textAlign/fontWeight/boxShadow/overflow 没有任何组件开白名单，
+    // 面板显示不出来不是面板的锅，要动的是注册表 + 渲染端 + 发布校验（另卡，别在面板里硬塞）
+    if (!paddingAllowed) {
+      expect([...allowedByAnyone]).not.toContain('padding')
+    }
   })
 })

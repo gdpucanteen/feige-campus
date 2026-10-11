@@ -302,6 +302,48 @@ public class V2ContentConfiguration {
                 batchSize);
     }
 
+    // ---------------------------------------------------------------- 人审超时可观测性
+
+    /**
+     * 人审 SLA 超时探针（OBSERVABILITY §3.7 的 Gauge 数据源）。整表聚合、不带租户谓词，
+     * 与 {@code EventBacklogProbe} 同口径；超时口径向 {@code ContentReviewSlaSql} 要，
+     * 与管理端概况卡片是同一个谓词。
+     */
+    @Bean
+    com.feige.v2.content.port.ContentReviewSlaProbe contentReviewSlaProbe(DSLContext dsl,
+            com.feige.v2.kernel.time.TimeProvider time) {
+        return new com.feige.v2.infrastructure.db.content.JooqContentReviewSlaProbe(dsl, time);
+    }
+
+    @Bean
+    com.feige.v2.bootstrap.event.ContentReviewSlaGauges contentReviewSlaGauges(
+            com.feige.v2.content.port.ContentReviewSlaProbe probe,
+            io.micrometer.core.instrument.MeterRegistry registry) {
+        return new com.feige.v2.bootstrap.event.ContentReviewSlaGauges(probe, registry);
+    }
+
+    /** 独立 Bean 承载 @Scheduled，便于单测直接调 refresh 而不起调度（同 EventBacklogRefresher）。 */
+    @Bean
+    ContentReviewSlaRefresher contentReviewSlaRefresher(
+            com.feige.v2.bootstrap.event.ContentReviewSlaGauges gauges) {
+        return new ContentReviewSlaRefresher(gauges);
+    }
+
+    static final class ContentReviewSlaRefresher {
+
+        private final com.feige.v2.bootstrap.event.ContentReviewSlaGauges gauges;
+
+        ContentReviewSlaRefresher(com.feige.v2.bootstrap.event.ContentReviewSlaGauges gauges) {
+            this.gauges = java.util.Objects.requireNonNull(gauges, "gauges");
+        }
+
+        @org.springframework.scheduling.annotation.Scheduled(
+                fixedDelayString = "${feige.v2.content.review-sla.poll-interval:15s}")
+        public void refresh() {
+            gauges.refresh();
+        }
+    }
+
     @Bean
     ContentOutletService contentOutletService(ContentConfiguration.ContentServices services,
             com.feige.v2.content.port.BlockVisibilityPort blockVisibility,

@@ -98,6 +98,16 @@ class CommerceContextWiringTest {
         com.feige.v2.platform.port.SearchMirrorStore searchMirrorStore() {
             return org.mockito.Mockito.mock(com.feige.v2.platform.port.SearchMirrorStore.class);
         }
+
+        /**
+         * 人审 SLA Gauge 随 {@code V2ContentConfiguration} 一并入场（本类把内容装配也拉进来了），
+         * 它硬依赖 {@code MeterRegistry}；真应用由 actuator 装配提供，本上下文不起 Micrometer
+         * ⇒ 补一个空注册中心，否则本类五条断言全成空转。
+         */
+        @Bean
+        io.micrometer.core.instrument.MeterRegistry meterRegistry() {
+            return new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
+        }
     }
 
     private ApplicationContextRunner runner() {

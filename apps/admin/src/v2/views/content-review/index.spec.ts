@@ -24,7 +24,11 @@ vi.mock('../../api/admin', () => mockAdminApi)
 
 // 作者联动（V69）：行/正文抽屉的作者都跳 /v2/users?userId=… 的用户档案深链
 const mockRouterPush = vi.fn()
-vi.mock('vue-router', () => ({ useRouter: () => ({ push: mockRouterPush }) }))
+// 页面自己也要读 route.query.contentId（概况待审卡深链）。挂页面不装 router，
+// 少了 useRoute 这一档就是 route===undefined → onMounted 里炸一条 Unhandled Rejection，
+// 而断言全过、只有退出码看得见（users 页已经栽过一次）。
+const mockRoute = { query: {} as Record<string, string> }
+vi.mock('vue-router', () => ({ useRouter: () => ({ push: mockRouterPush }), useRoute: () => mockRoute }))
 
 const mockElMessage = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }
 vi.mock('element-plus', () => ({ ElMessage: mockElMessage }))
@@ -104,6 +108,58 @@ beforeEach(() => {
 })
 
 describe('内容审核与处置页（V2）', () => {
+  it('概况深链 ?state=UNDER_REVIEW：首屏那一次请求就带上它（打在真实调用点上，不只断下拉值）', async () => {
+    mockRoute.query.state = 'UNDER_REVIEW'
+    try {
+      const wrapper = await mountPage()
+      expect(wrapper.vm.stateFilter).toBe('UNDER_REVIEW')
+      expect(mockAdminApi.listAdminContents)
+        .toHaveBeenCalledWith(expect.objectContaining({ state: 'UNDER_REVIEW' }))
+      wrapper.unmount()
+    } finally {
+      delete mockRoute.query.state
+    }
+  })
+
+  it('深链 ?state= 给的是域外值：一律当"没带"，不把脏值下发给服务端', async () => {
+    mockRoute.query.state = 'NOT_A_STATE'
+    try {
+      const wrapper = await mountPage()
+      expect(wrapper.vm.stateFilter).toBe('')
+      const sent = mockAdminApi.listAdminContents.mock.calls.at(-1)?.[0] as { state?: string }
+      expect(sent?.state).toBeUndefined()
+      wrapper.unmount()
+    } finally {
+      delete mockRoute.query.state
+    }
+  })
+
+  it('概况深链 ?contentId=… 一进页面就打开那条正文抽屉（不必先在列表里翻到它）', async () => {
+    mockRoute.query.contentId = '0197cccc-cccc-cccc-cccc-cccccccccccc'
+    try {
+      const wrapper = await mountPage()
+      await flushPromises()
+
+      expect(mockAdminApi.getAdminContent).toHaveBeenCalledWith(
+        '0197cccc-cccc-cccc-cccc-cccccccccccc',
+        { skipCache: true },
+      )
+      expect(wrapper.vm.bodyVisible).toBe(true)
+      wrapper.unmount()
+    } finally {
+      delete mockRoute.query.contentId
+    }
+  })
+
+  it('无深链参数时不自动开抽屉（否则每次进审核台都糊上一个抽屉）', async () => {
+    const wrapper = await mountPage()
+    await flushPromises()
+
+    expect(wrapper.vm.bodyVisible).toBe(false)
+    expect(mockAdminApi.getAdminContent).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
   it('查看全文先请求服务端详情，并把脱敏正文放进抽屉模型', async () => {
     const wrapper = await mountPage()
     await wrapper.vm.openBody(wrapper.vm.list.rows.value[0])

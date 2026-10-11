@@ -85,6 +85,17 @@ class ContentContextWiringTest {
             return new com.feige.v2.platform.operation.ForumSettingsService(store,
                     () -> java.time.Instant.parse("2026-10-02T08:00:00Z"));
         }
+
+        /**
+         * 人审 SLA Gauge（{@code contentReviewSlaGauges}）硬依赖 {@code MeterRegistry}：真应用由
+         * actuator + micrometer-registry-prometheus 装配提供，本测试是精简上下文，不起 Micrometer
+         * ⇒ 补一个空注册中心（同 {@code ContentReviewSlaGaugesTest} 的 SimpleMeterRegistry）。
+         * 不提供它，本类的上下文刷新会直接失败，五条断言全成空转。
+         */
+        @Bean
+        io.micrometer.core.instrument.MeterRegistry meterRegistry() {
+            return new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
+        }
     }
 
     private ApplicationContextRunner runner() {

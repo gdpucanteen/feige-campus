@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Objects;
 
 import com.feige.v2.infrastructure.db.UuidBytes;
+import com.feige.v2.infrastructure.db.content.ContentReviewSlaSql;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
@@ -447,13 +448,10 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
     public QueuesOverview queueOverview(TenantScoped scope, Instant now) {
         long tenant = scope.tenantId();
         Condition inScope = inTenant(scope, "tenant_id");
-        LocalDateTime nowUtc = LocalDateTime.ofInstant(now, ZoneOffset.UTC);
         long pendingContent = count(table(name("content")),
-                inScope.and(text("state").eq("UNDER_REVIEW")));
+                inScope.and(ContentReviewSlaSql.awaitingHumanReview()));
         long overdueContent = count(table(name("content")),
-                inScope.and(text("state").eq("UNDER_REVIEW"))
-                        .and(field(name("review_due_at"), LocalDateTime.class).isNotNull()
-                                .and(field(name("review_due_at"), LocalDateTime.class).lt(nowUtc))));
+                inScope.and(ContentReviewSlaSql.overdue(now)));
         long pendingReports = count(table(name("content_report")), inScope.and(text("state").eq("OPEN")));
         long pendingVerifications = count(table(name("student_verification")),
                 inScope.and(text("status").eq("PENDING")));

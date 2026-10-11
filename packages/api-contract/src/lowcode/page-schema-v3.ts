@@ -10,6 +10,7 @@
  * 红线（永不放宽）：任意脚本、任意 SQL、任意 URL 接口、任意租户覆盖不得进入 Schema。
  */
 import type { components } from '../../generated/typescript/schema'
+import { LOWCODE_STYLE_FIELDS, LOWCODE_STYLE_KEYS } from './style-spec'
 
 export type LowcodePageSchemaV3 = components['schemas']['LowcodePageSchemaV3']
 
@@ -77,10 +78,9 @@ const ROUTE_FIELDS: readonly string[] = ['h5', 'miniProgram']
 const REGION_FIELDS: readonly string[] = ['id', 'layout', 'nodes']
 const LAYOUT_FIELDS: readonly string[] = ['type', 'gap', 'columns']
 const NODE_FIELDS: readonly string[] = ['id', 'componentType', 'componentVersion', 'props', 'style', 'events', 'visibleWhen', 'nodes']
-const STYLE_FIELDS: readonly string[] = [
-  'width', 'height', 'left', 'top', 'padding', 'margin', 'backgroundColor', 'color', 'borderColor',
-  'fontSize', 'fontWeight', 'textAlign', 'borderRadius', 'borderWidth', 'boxShadow', 'opacity', 'overflow',
-]
+// 样式键的拒绝清单取自 style-spec（唯一出处）：加一枚样式键只改那张表，
+// 校验器、注册表 allowlist、编辑器面板三侧同时跟着动。
+const STYLE_FIELDS: readonly string[] = LOWCODE_STYLE_KEYS
 const LENGTH_FIELDS: readonly string[] = ['value', 'unit']
 const CONDITION_FIELDS: readonly string[] = ['fieldPath', 'operator', 'value']
 const EVENT_FIELDS: readonly string[] = ['event', 'actionId']
@@ -252,6 +252,12 @@ function checkStyleValue(value: unknown, path: string, issues: LowcodeSchemaIssu
   return fail(issues, 'STYLE_INVALID', path, '样式取值必须是数字或受限字符串')
 }
 
+/**
+ * 样式校验按 style-spec 的 kind 分派。值域/枚举/键清单都来自那张表，本函数不再自带数字——
+ * 原实现把 fontSize 8~96、fontWeight 三枚枚举这些规则写死在这里，而编辑器面板另抄了一份控件清单，
+ * 抄漏的键就没有控件（padding/margin 还必须是 {value,unit} 结构体）。现在两侧读同一张表，
+ * 边界探针在 tests/page-schema-v3.spec.ts 里逐 kind 钉住。
+ */
 function checkStyle(style: unknown, path: string, issues: LowcodeSchemaIssue[]): void {
   if (style === undefined) return
   if (!isPlainObject(style)) {
@@ -259,48 +265,45 @@ function checkStyle(style: unknown, path: string, issues: LowcodeSchemaIssue[]):
     return
   }
   rejectUnknownFields(style, STYLE_FIELDS, path, issues)
-  const ranges: ReadonlyArray<readonly [string, number, number]> = [
-    ['fontSize', 8, 96],
-    ['borderRadius', 0, 200],
-    ['borderWidth', 0, 20],
-    ['opacity', 0, 1],
-  ]
-  for (const [key, min, max] of ranges) {
-    const v = style[key]
-    if (v === undefined) continue
-    if (typeof v !== 'number' || !Number.isFinite(v) || v < min || v > max) {
-      fail(issues, 'STYLE_INVALID', `${path}.${key}`, `${key} 必须是 ${min}~${max} 的数字`)
+  for (const spec of LOWCODE_STYLE_FIELDS) {
+    const value = style[spec.key]
+    if (value === undefined) continue
+    const at = `${path}.${spec.key}`
+    switch (spec.kind) {
+      case 'number': {
+        const min = spec.minimum ?? 0
+        const max = spec.maximum ?? 0
+        if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
+          fail(issues, 'STYLE_INVALID', at, `${spec.key} 必须是 ${min}~${max} 的数字`)
+        }
+        break
+      }
+      case 'styleValue':
+        checkStyleValue(value, at, issues)
+        break
+      case 'length':
+        checkLengthValue(value, at, issues)
+        break
+      case 'color': {
+        if (typeof value !== 'string' || !COLOR_RE.test(value)) {
+          fail(issues, 'STYLE_INVALID', at, '颜色必须是 #RGB/#RRGGBB/#RRGGBBAA 或 token:xxx 引用')
+        }
+        break
+      }
+      case 'enum': {
+        const allowed = spec.enumValues ?? []
+        if (typeof value !== 'string' || !allowed.includes(value)) {
+          fail(issues, 'STYLE_INVALID', at, `${spec.key} 只允许 ${allowed.join('/')}`)
+        }
+        break
+      }
+      case 'pattern': {
+        if (typeof value !== 'string' || !BOX_SHADOW_RE.test(value)) {
+          fail(issues, 'STYLE_INVALID', at, 'boxShadow 只允许受限字符集')
+        }
+        break
+      }
     }
-  }
-  for (const key of ['width', 'height', 'left', 'top'] as const) {
-    if (style[key] !== undefined) checkStyleValue(style[key], `${path}.${key}`, issues)
-  }
-  for (const key of ['padding', 'margin'] as const) {
-    if (style[key] !== undefined) checkLengthValue(style[key], `${path}.${key}`, issues)
-  }
-  for (const key of ['backgroundColor', 'color', 'borderColor'] as const) {
-    const v = style[key]
-    if (v === undefined) continue
-    if (typeof v !== 'string' || !COLOR_RE.test(v)) {
-      fail(issues, 'STYLE_INVALID', `${path}.${key}`, '颜色必须是 #RGB/#RRGGBB/#RRGGBBAA 或 token:xxx 引用')
-    }
-  }
-  if (style.fontWeight !== undefined && style.fontWeight !== 'normal' && style.fontWeight !== 'bold') {
-    fail(issues, 'STYLE_INVALID', `${path}.fontWeight`, 'fontWeight 只允许 normal/bold')
-  }
-  if (
-    style.textAlign !== undefined &&
-    style.textAlign !== 'left' && style.textAlign !== 'center' && style.textAlign !== 'right'
-  ) {
-    fail(issues, 'STYLE_INVALID', `${path}.textAlign`, 'textAlign 只允许 left/center/right')
-  }
-  if (style.boxShadow !== undefined) {
-    if (typeof style.boxShadow !== 'string' || !BOX_SHADOW_RE.test(style.boxShadow)) {
-      fail(issues, 'STYLE_INVALID', `${path}.boxShadow`, 'boxShadow 只允许受限字符集')
-    }
-  }
-  if (style.overflow !== undefined && style.overflow !== 'visible' && style.overflow !== 'hidden') {
-    fail(issues, 'STYLE_INVALID', `${path}.overflow`, 'overflow 只允许 visible/hidden')
   }
 }
 

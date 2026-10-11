@@ -195,7 +195,7 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { getAdminContent, listAdminContents, moderateContent } from '../../api/admin'
 import type { AdminContentDetail } from '../../api/admin'
@@ -256,7 +256,22 @@ const ACTION_BY_STATE: Record<Schemas['AdminContentState'], readonly ContentActi
 /** 折叠/置顶在哪两态才有意义：草稿没进任何出口、已下架与终态上摆它们只是噪音（服务端不拒，但会误点）。 */
 const FLAGGABLE_STATES: readonly Schemas['AdminContentState'][] = ['UNDER_REVIEW', 'PUBLISHED']
 
-const stateFilter = ref('')
+const route = useRoute()
+
+/**
+ * 深链收窄：运营概况的「内容待审核 / 已超SLA」两枚计数卡带 `?state=`。
+ * 白名单向域本身要（CONTENT_STATE_DOMAIN），不另抄一份枚举；域外一律当"没带"——
+ * 把脏值原样下发给服务端，管理员看到的是一个谁都筛不出来的条件配一张空列表。
+ */
+function stateFromQuery(): string {
+  const raw = route?.query?.state
+  const value = Array.isArray(raw) ? raw[0] : raw
+  return typeof value === 'string' && (CONTENT_STATE_DOMAIN as readonly string[]).includes(value)
+    ? value
+    : ''
+}
+
+const stateFilter = ref(stateFromQuery())
 /**
  * 切片三把 state/reviewOnly 接进 SQL 之后，能力登记表里那条 `GET /api/v2/admin/contents#state`
  * 已整条删除 ⇒ 本页不再有本地谓词，也没有 `localLabel` 那句"本地筛选"的口径说明。
@@ -417,7 +432,7 @@ const bodyLoading = ref(false)
 const bodyError = ref('')
 const bodyRow = ref<AdminContentDetail | null>(null)
 
-async function openBody(row: ContentRow): Promise<void> {
+async function openBody(row: { contentId: string }): Promise<void> {
   bodyVisible.value = true
   bodyLoading.value = true
   bodyError.value = ''
@@ -430,6 +445,26 @@ async function openBody(row: ContentRow): Promise<void> {
     bodyLoading.value = false
   }
 }
+
+/**
+ * 运营概况的待审卡深链：?contentId=… 打开那一条的正文抽屉。
+ * 抽屉按 contentId 直读详情端点，所以即便那条不在当前分页里也能审——这才是"点进去就是这条帖"的意思。
+ * route 缺失时（挂载器没装 router）走 undefined 分支不进抽屉：与 users 页那条 Unhandled 同形，
+ * 判据在 spec 里补了 useRoute stub，不靠页面里加防御。
+ */
+function deepLinkContentId(): string {
+  const raw = route?.query?.contentId
+  const value = Array.isArray(raw) ? raw[0] : raw
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+function followContentDeepLink(): void {
+  const contentId = deepLinkContentId()
+  if (contentId !== '') void openBody({ contentId })
+}
+
+watch(() => route?.query?.contentId, followContentDeepLink)
+onMounted(followContentDeepLink)
 
 const dialogVisible = ref(false)
 const activeRow = ref<ContentRow | null>(null)

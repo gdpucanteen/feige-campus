@@ -240,6 +240,86 @@ export function isLowcodePreviewAbsoluteMoveMessage(value: unknown): value is Lo
   return leftOk && topOk && (value.left !== null || value.top !== null)
 }
 
+/**
+ * 编辑器 → 画布：调色板正拖着一个组件进画布（null = 拖拽已取消/结束）。
+ *
+ * 为什么需要这一枚：HTML5 拖拽的 dataTransfer 不跨文档——拖拽由顶层文档发起时，
+ * iframe 内的文档只收得到几何事件（dragover/drop 与 clientY），读不到被拖的东西是什么。
+ * 所以父侧在 dragstart 时把"正在拖哪个组件"显式交给画布，画布据它决定 drop 是
+ * 插入新节点还是移动既有节点（见 lowcode-v3-insert）。
+ */
+export interface LowcodePreviewArmInsertMessage {
+  type: 'lowcode-v3-arm-insert'
+  sourceId: string
+  componentType: string | null
+  componentVersion: string | null
+}
+
+/**
+ * 画布 → 编辑器：拖入的组件落在这里，请在 targetParentId（区域 id 或容器节点 id）
+ * 的 beforeNodeId 前插入该组件（null = 追加末尾）。目标语义与 lowcode-v3-move 同一套。
+ */
+export interface LowcodePreviewInsertMessage {
+  type: 'lowcode-v3-insert'
+  sourceId: string
+  componentType: string
+  componentVersion: string
+  targetParentId: string
+  beforeNodeId: string | null
+}
+
+export function createLowcodePreviewArmInsertMessage(input: {
+  sourceId: string
+  componentType: string | null
+  componentVersion: string | null
+}): LowcodePreviewArmInsertMessage {
+  return {
+    type: 'lowcode-v3-arm-insert',
+    sourceId: input.sourceId,
+    componentType: input.componentType,
+    componentVersion: input.componentVersion,
+  }
+}
+
+export function createLowcodePreviewInsertMessage(input: {
+  sourceId: string
+  componentType: string
+  componentVersion: string
+  targetParentId: string
+  beforeNodeId: string | null
+}): LowcodePreviewInsertMessage {
+  return {
+    type: 'lowcode-v3-insert',
+    sourceId: input.sourceId,
+    componentType: input.componentType,
+    componentVersion: input.componentVersion,
+    targetParentId: input.targetParentId,
+    beforeNodeId: input.beforeNodeId,
+  }
+}
+
+export function isLowcodePreviewArmInsertMessage(value: unknown): value is LowcodePreviewArmInsertMessage {
+  if (!isRecord(value) || value.type !== 'lowcode-v3-arm-insert') return false
+  if (typeof value.sourceId !== 'string' || value.sourceId.length === 0) return false
+  // 解除预备 = 两个字段同时为 null；只清一个是半 setState，不接受
+  if (value.componentType === null || value.componentVersion === null) {
+    return value.componentType === null && value.componentVersion === null
+  }
+  return typeof value.componentType === 'string'
+    && value.componentType.length > 0
+    && typeof value.componentVersion === 'string'
+    && value.componentVersion.length > 0
+}
+
+export function isLowcodePreviewInsertMessage(value: unknown): value is LowcodePreviewInsertMessage {
+  return isRecord(value) && value.type === 'lowcode-v3-insert'
+    && typeof value.sourceId === 'string' && value.sourceId.length > 0
+    && typeof value.componentType === 'string' && value.componentType.length > 0
+    && typeof value.componentVersion === 'string' && value.componentVersion.length > 0
+    && typeof value.targetParentId === 'string' && value.targetParentId.length > 0
+    && (value.beforeNodeId === null || (typeof value.beforeNodeId === 'string' && value.beforeNodeId.length > 0))
+}
+
 type BroadcastChannelConstructor = new (name: string) => LowcodePreviewChannel
 
 function getBroadcastChannelConstructor(): BroadcastChannelConstructor | undefined {

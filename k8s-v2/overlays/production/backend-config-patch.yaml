@@ -22,12 +22,12 @@ data:
 
   # 必须替换为集群实际 ingress/service CIDR；不配则分层限流按 ingress 节点 IP 计数
   TRUSTED_PROXY_PREFIXES: "REPLACE_ME_INGRESS_SERVICE_CIDR"
-  # 必须替换为渠道公告的回调网段（逗号分隔 CIDR）。
-  # 未替换时回调过滤器会因非法 CIDR 全部拒绝 —— 故意的 fail-closed，
-  # 宁可回调排队重投，也不能对全网开放回调入口。
-  PAYMENT_CALLBACK_IP_WHITELIST: "REPLACE_ME_PAY_CALLBACK_CIDRS"
-
-  LOG_LEVEL: "info"
+  # 回调源 IP 不走 env：V2 后端没有 IP 过滤器（V1 PaymentCallbackIpFilter 未迁入，
+  # application.yml prod 段明文说明"配了也没有实现读它"），原来这段"未替换时回调过滤器
+  # 全部拒绝 —— 故意的 fail-closed"是假事实。当前的把关只有平台证书验签（未配置即 503，
+  # 报文不进收件箱）；要按源 IP 收口得在入口层做——compose 侧 nginx 有 callback-ip.inc 的
+  # include，k8s 侧对应 ingress-nginx 的白名单注解，本清单不再提供这一枚 env。
+  V2_LOG_LEVEL: "info"
   SPRINGDOC_ENABLED: "false"
   MANAGEMENT_ENDPOINT_HEALTH_SHOW_DETAILS: "when_authorized"
   MANAGEMENT_METRICS_TAGS_environment: "production"
