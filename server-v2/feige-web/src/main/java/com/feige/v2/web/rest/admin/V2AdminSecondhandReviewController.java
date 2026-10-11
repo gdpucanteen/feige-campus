@@ -116,14 +116,18 @@ public class V2AdminSecondhandReviewController {
     public record SellerView(String authorId, String handle, String verification) {
 
         static SellerView of(com.feige.v2.content.port.AuthorQueryPort authors, PublicId sellerId) {
-            // 每个构造点各自过闸：verification 是必发格，作者快照缺失 = 数据异常（fail-closed）
+            // verification 是**可选格**：身份侧读不到该账号行、或读不到认证态时，整键缺席（不是 null，
+            // 更不是 500）。契约把 AuthorSnapshotPublic 的 required 收窄到只剩 authorId，正是为了不让
+            // "这一格没说"反过来把整页审核队列打死——fail-closed 只对必发格成立。
             return authors.findAuthor(sellerId)
                     .map(snapshot -> new SellerView(sellerId.value(), snapshot.handle(),
-                            AdminStateVocabulary.requireEmitted("AuthorSnapshotPublic.verification",
-                                    snapshot.verification().name(), sellerId)))
+                            AdminStateVocabulary.emitOrOmit("AuthorSnapshotPublic.verification",
+                                    snapshot.verification() == null ? null : snapshot.verification().name())))
+                    // 缺席分支同样过闸（emitOrOmit(null) 仍返回 null）：闸是这一枚格的唯一出口，
+                    // 契约哪天把它改回必发，require 的收口就在 AdminStateVocabulary 一处，
+                    // 而不会出现"有的构造点接了闸、有的原样把值放出去"的半边状态。
                     .orElseGet(() -> new SellerView(sellerId.value(), null,
-                            AdminStateVocabulary.requireEmitted("AuthorSnapshotPublic.verification",
-                                    null, sellerId)));
+                            AdminStateVocabulary.emitOrOmit("AuthorSnapshotPublic.verification", null)));
         }
     }
 
@@ -140,13 +144,12 @@ public class V2AdminSecondhandReviewController {
 
     private ListingView viewOf(SecondhandListing listing) {
         // 枚举格出闸：闸调用内联进构造参数（与 V2AdminReadController 同形）。
-        // verification 是必发格：快照缺失本身就是数据异常，require 对 null 一并拒绝（fail-closed）；
-        // conditionLevel 是可选格：值域外的存量值走省略而不是让一行脏数据打死整页。
+        // verification 与 conditionLevel 同为可选格：值域外的存量值走省略，而不是让一行脏数据打死整页。
         SellerView sellerView = SellerView.of(authors, listing.sellerId());
         return new ListingView(listing.listingId().value(),
                 new SellerView(sellerView.authorId(), sellerView.handle(),
-                        AdminStateVocabulary.requireEmitted("AuthorSnapshotPublic.verification",
-                                sellerView.verification(), listing.listingId())),
+                        AdminStateVocabulary.emitOrOmit("AuthorSnapshotPublic.verification",
+                                sellerView.verification())),
                 listing.anonymous(),
                 listing.title(), listing.description(),
                 AdminStateVocabulary.emitOrOmit("SecondhandListing.conditionLevel",

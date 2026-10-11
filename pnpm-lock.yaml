@@ -311,6 +311,9 @@ importers:
       '@types/node':
         specifier: ^22.0.0
         version: 22.20.1
+      opencc-js:
+        specifier: ^1.4.2
+        version: 1.4.2
       typescript:
         specifier: ^5.8.2
         version: 5.8.2
@@ -5323,6 +5326,9 @@ packages:
     peerDependencies:
       typescript: ^5.x
 
+  opencc-js@1.4.2:
+    resolution: {integrity: sha512-EdcspgdROiCCZDM+jZR6Pa670xW+EW2QhctPBQ8gRjg6lrx4IHEl+2s+kt5izk/TkxVRgdWuFgaGkaEdIUfdaw==}
+
   optionator@0.9.4:
     resolution: {integrity: sha512-6IpQ7mKUxRcZNLIObR0hz7lxsapSSIYNZJwXPGeF0mTVqGKFIXj1DQcMoT22S3ROcLyY/rz0PWaWZ9ayWmad9g==}
     engines: {node: '>= 0.8.0'}
@@ -9638,7 +9644,7 @@ snapshots:
       obug: 2.2.1
       std-env: 4.3.0
       tinyrainbow: 3.2.0
-      vitest: 4.1.11(@types/node@22.20.1)(@vitest/coverage-v8@4.1.11)(jsdom@26.1.0)(vite@8.3.2(@types/node@22.20.1)(esbuild@0.25.12)(jiti@2.7.0)(less@4.7.0)(sass@1.102.0)(stylus@0.64.0)(terser@5.51.2)(yaml@2.9.1))
+      vitest: 4.1.11(@types/node@22.20.1)(@vitest/coverage-v8@4.1.11)(jsdom@26.1.0)(vite@8.3.2(@types/node@22.20.1)(esbuild@0.25.12)(jiti@2.7.0)(less@4.7.0)(sass@1.102.0)(stylus@0.64.0)(terser@5.51.2)(yaml@2.9.0))
 
   '@vitest/expect@4.1.11':
     dependencies:
@@ -12748,6 +12754,8 @@ snapshots:
       supports-color: 10.2.2
       typescript: 5.8.2
       yargs-parser: 21.1.1
+
+  opencc-js@1.4.2: {}
 
   optionator@0.9.4:
     dependencies:

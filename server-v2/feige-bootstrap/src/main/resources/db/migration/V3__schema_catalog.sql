@@ -52,7 +52,6 @@ INSERT INTO schema_catalog (table_name, classification, tenant_column, owner_col
 ('arbitration_case',              'TENANT_OWNED',  'tenant_id',   NULL,             0, 'evidence_json_ciphertext',                    2555, NULL, 'commerce', 'V1__v2_baseline.sql'),
 ('errand_order',                  'TENANT_OWNED',  'tenant_id',   NULL,             0, 'pickup_code',                                 2555, NULL, 'commerce', 'V1__v2_baseline.sql'),
 ('errand_rider_profile',          'TENANT_OWNED',  'tenant_id',   NULL,             0, NULL,                                          NULL, NULL, 'commerce', 'V1__v2_baseline.sql'),
-('logistics_event',               'TENANT_OWNED',  'tenant_id',   NULL,             1, 'tracking_no_ciphertext',                      730,  NULL, 'commerce', 'V1__v2_baseline.sql'),
 -- ---- V2 账务 / 审计 ----
 ('ledger_account',                'GLOBAL',        NULL,          'owner_id',       0, NULL,                                          NULL, '平台担保池/收入户无学校归属，tenant_id 只做审计归属', 'money', 'V2__v2_money_and_audit.sql'),
 ('money_ledger_entry',            'GLOBAL',        NULL,          NULL,             1, NULL,                                          NULL, '分录跟随账户，平台级分录无租户；tenant_id 只做审计归属', 'money', 'V2__v2_money_and_audit.sql'),

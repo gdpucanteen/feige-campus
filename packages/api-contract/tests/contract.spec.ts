@@ -57,6 +57,8 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/verifications/me': ['get'],
   // 2026-09-29 批次：PENDING 认证的材料上传位重签（对象存储未装配 503）
   '/api/v2/verifications/{id}/evidence-upload-url': ['post'],
+  // 2026-10-12 H5 同源代理写入认证材料（浏览器直传被页面 CSP 拦，服务端代写同一 evidenceRef）
+  '/api/v2/verifications/{id}/evidence-bytes': ['post'],
   '/api/v2/admin/verifications': ['get'],
   '/api/v2/admin/verifications/{id}/approve': ['post'],
   '/api/v2/admin/verifications/{id}/reject': ['post'],
@@ -191,6 +193,8 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/search/contents': ['get'],
   '/api/v2/media': ['post'],
   '/api/v2/media/{id}/complete': ['post'],
+  // 2026-10-12 H5 同源代理上传：浏览器直传被页面 CSP(connect-src 'self') 拦，改由服务端代写
+  '/api/v2/media/{id}/bytes': ['post'],
   '/api/v2/media/{id}/download-url': ['get'],
   '/api/v2/ai/conversations': ['post'],
   '/api/v2/ai/conversations/{id}/messages': ['post'],
@@ -597,7 +601,9 @@ describe('V2 路由表', () => {
     // 2026-10-09 工作树在途批次（V69/V71）：+10 校区 get/post、校区 PUT、支付渠道 GET、
     //   审核证据 GET、验证码 GET、找回 challenge/confirm、密保 get/put，231 → 241
     // 2026-10-10 补登 RBAC/提现队列/权限读口 12 个操作（241 → 254），与契约逐字对齐。
-    expect(TABLE_OPERATIONS.length).toBe(254)
+    // 2026-10-12 H5 同源代理上传：+2 POST /media/{id}/bytes 与 /verifications/{id}/evidence-bytes
+    //（浏览器直传被 CSP 拦，服务端代写同源通道），254 → 256
+    expect(TABLE_OPERATIONS.length).toBe(256)
   })
 
   it('每个操作都有全局唯一且小驼峰的 operationId', () => {
@@ -733,7 +739,9 @@ describe('租户上下文只能由服务端从 access token 得出', () => {
     // 2026-10-09 地址簿（V70）：+2 新增/编辑（AddressBookUpsertRequest 两个路由共用），92 → 94。
     // 2026-10-09 工作树在途批次（V69/V71）：+5 校区新建/更新、支付无感找回 challenge/confirm、密保登记，94 → 99。
     // 2026-10-10 补登带请求体的操作（RBAC 建/改角色、指派、提现裁决 ×2、99 → 104）。
-    expect(requestBodies.length).toBe(104)
+    // 2026-10-12 H5 同源代理上传：+2 POST /media/{id}/bytes 与 /verifications/{id}/evidence-bytes
+    //（均 application/octet-stream 二进制体），104 → 106。
+    expect(requestBodies.length).toBe(106)
   })
 
   it('任何 requestBody 都不含 schoolId 属性（含嵌套与 allOf）', () => {
@@ -890,7 +898,9 @@ describe('写操作幂等键', () => {
   // 2026-10-09 工作树在途批次（V69/V71）：+5 校区新建（POST）/更新（PUT）、密码找回 challenge/confirm、
   //   密保登记（PUT security-questions），118 → 128。
   // 2026-10-10 补登 RBAC/提现队列写口：+6（建/改/删角色、指派、提现放行、提现驳回），128 → 134。
-  expect(TABLE_WRITE_COUNT).toBe(134)
+  // 2026-10-12 H5 同源代理上传：+2 POST /media/{id}/bytes 与 /verifications/{id}/evidence-bytes
+  //（均强制 Idempotency-Key），134 → 136。
+  expect(TABLE_WRITE_COUNT).toBe(136)
   })
 
   it('每个写操作都声明格式受约束的 Idempotency-Key 头', () => {

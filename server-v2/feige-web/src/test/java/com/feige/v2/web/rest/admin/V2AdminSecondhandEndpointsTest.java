@@ -75,7 +75,9 @@ class V2AdminSecondhandEndpointsTest {
     @BeforeEach
     void setUp() {
         Mockito.reset(listings, reviewService, authors, adminAudit, policy, settingsService);
-        // 作者快照桩:审核回执要过 AuthorSnapshotPublic.verification 出参闸,快照缺失=500
+        // 作者快照桩:审核回执要过 AuthorSnapshotPublic.verification 出参闸。
+        // 该格自 2026-10-12 起是**可选格**(契约 required 只剩 authorId),读不到时就整键缺席——
+        // 不再像从前那样 fail-closed 成 500。这里始终桩一份 VERIFIED 快照,是为了固定住"有值"那半边。
         when(authors.findAuthor(any())).thenReturn(java.util.Optional.of(new AuthorSnapshot(
                 PublicId.random(), "卖家甲", TENANT,
                 com.feige.v2.contracts.access.VerificationStatus.VERIFIED, false)));

@@ -451,14 +451,7 @@ CREATE TABLE errand_rider_profile (
 -- errand_settlement_fact 已移除（Agent E 孤儿表清零 2026-09-22）：同 secondhand_settlement_fact，
 -- 骑手结算事实落在 settlement_record + commerce_settlement_command，本表零读写方。
 
-CREATE TABLE logistics_event (
-    id                BINARY(16)   NOT NULL,
-    tenant_id         BIGINT   NOT NULL,
-    order_id          BINARY(16)   NOT NULL,
-    provider          VARCHAR(32)  NOT NULL,
-    tracking_no_ciphertext VARBINARY(512) NULL,
-    event_code        VARCHAR(32)  NOT NULL,
-    occurred_at       DATETIME(6)  NOT NULL,
-    PRIMARY KEY (id),
-    KEY idx_logistics_order (order_id, occurred_at)
-) ENGINE = InnoDB COMMENT 'TENANT_OWNED append-only';
+-- logistics_event 已移除（孤儿表清零 2026-10-12）：全仓主代码零读写方。此前唯一"引用"是
+-- V2SecondhandOrderController 里一句提到它的 Javadoc——schema-catalog 门禁把注释也算作引用，
+-- 才让它在账面上一直不是孤儿；那句注释随 remark 改为随单冻结落库一起重写后被删，真实状态才暴露。
+-- 物流轨迹事实若日后要落地，请按"迁移 + 读写路径一起交付"重新建表，不要只补回一句注释。
