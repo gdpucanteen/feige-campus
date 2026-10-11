@@ -1,0 +1,285 @@
+# 低代码页面编辑器 V3 — 全维度深度检查 · PM 审查 · 优化记录
+
+- **审查对象**：`apps/admin/src/v2/views/page-editor-v3/`
+- **审查日期**：2026-10-12
+- **审查范围**：功能完整性、健壮性/边界、国际化、交互体验（对标同类顶尖编辑器）、可测性
+- **结论**：核心链路扎实；本轮补齐了 i18n 收口、若干真实缺陷与一批“顶尖编辑器该有”的体验缺口，全部通过门禁验证。
+
+---
+
+## 1. 审查方法与基线
+
+| 维度 | 手段 |
+| --- | --- |
+| 静态 | 通读 `index.vue` / `useLowcodeDocument.ts` / `panel.ts` / `fallback-canvas.ts` / `preview-sync.ts` |
+| 契约 | 对照 `packages/api-contract/src/lowcode/{page-schema-v3,component-registry,templates}.ts` |
+| 文档 | `docs/architecture-v2/LOWCODE-EDITOR.md`、`LOWCODE-EDITOR-REMAINING-WORK.md` |
+| 动态 | `vitest`、`vue-tsc --noEmit`、`eslint`、i18n parity 门禁 |
+
+基线与终态（编辑器套件）：
+
+| 指标 | 本轮开始 | 本轮结束 |
+| --- | --- | --- |
+| 编辑器测试用例 | 122 | **126** |
+| admin 全量用例 | — | **741 / 54 文件全绿** |
+| i18n 键一致（4 语言） | 通过 | **通过（新增 4 键已对齐）** |
+| vue-tsc / eslint | 通过 | **通过** |
+
+---
+
+## 2. 发现的问题（按严重度）
+
+### P0 — 功能性缺陷（阻断或误导用户）
+
+| # | 问题 | 影响 | 状态 |
+| --- | --- | --- | --- |
+| 1 | **JSON 导入对话框缺失**：脚本定义了 `jsonImportOpen/jsonImportText/onImportJson`，工具栏按钮也接了 `jsonImportOpen = true`，但模板里**没有对应 `el-dialog`** ⇒ `onImportJson` 悬空、导入功能完全不可达 | 宣称的“导入 JSON”是死功能 | ✅ 已修复 |
+| 2 | **复制容器节点产生重复子 id**：`duplicateNode` 只给根节点换 id，子树 id 原样复制 ⇒ 容器副本与源子树 id 冲突，后续定位/绑定错乱 | 结构损坏 | ✅ 已修复（`regenSubtreeIds` 全量重生成，供 `duplicateNode` 与 `pasteCloneTree` 共用）|
+
+### P1 — 健壮性 / 数据正确性
+
+| # | 问题 | 影响 | 状态 |
+| --- | --- | --- | --- |
+| 3 | 素材库“加载更多”空 cursor 也走追加 ⇒ 上传后刷新把第一页再拼一遍（列表重复） | 列表脏数据 | ✅ 已修复（空 cursor 视为“从头拉取并重置”）|
+| 4 | 时间戳直接切 UTC ISO 串展示（非本地时间） | 运营困惑 | ✅ 已修复（`formatLocalTime` 按本机时区）|
+| 5 | 本地保存点按“每页 10 条”裁剪，但**页面数无上限** ⇒ 长期使用吃满 5MB 配额，写入静默失败、保存点整体失效 | 功能慢性失效 | ✅ 已修复（`pruneSavedPointPages` 按最近编辑时间淘汰旧页面）|
+| 6 | 校验错误**只能看不能跳**：报错节点在深层容器里时无法定位 | 排障成本高 | ✅ 已修复（新增“定位”按钮，见 §3.3）|
+| 7 | `iframe` 的 `title` 为字面量（无障碍/工具提示） | a11y | ✅ 已修复（改用 `pe('canvas.aria')`）|
+
+### P2 — 国际化（视图层硬编码中文）
+
+| # | 问题 | 影响 | 状态 |
+| --- | --- | --- | --- |
+| 8 | 视图层约 40+ 处硬编码中文（面板标题、按钮、placeholder、提示、动作/绑定/修订/保存点区块等） | 非中文用户界面混杂中文 | ✅ 已修复（全部走 `pe()`）|
+| 9 | 散落字面量：模板卡统计 `N 个区域 · M 个组件`、面包屑 `区域 · id`、动作名兜底 `（未定义）`、事件兜底 `（无）` | 同上 | ✅ 已修复（新增 `picker.stats`/`tree.regionCrumb`/`pageActions.undefinedAction`/`events.none`）|
+| 10 | 发布成功提示是内联中文字符串（未走键） | 同上 | ✅ 已修复（改用 `messages.publishAccepted`）|
+
+### P3 — 体验缺口（对比同类顶尖编辑器）
+
+| # | 缺口 | 说明 | 状态 |
+| --- | --- | --- | --- |
+| 11 | 快捷键不全 | 缺 Ctrl+C、智能落点 Ctrl+V、Esc、↑↓、Alt+↑↓、`?` | ✅ 已补齐 |
+| 12 | 无画布缩放 | 大页面/精细对齐不可用 | ✅ 已加（0.5×–2×，外层布局 + 内层 scale 分离，避免双重缩放）|
+| 13 | 无编辑历史面板 | 只能撤销，不能“跳回某一步” | ✅ 已加（含“当前”标记与任意步跳转）|
+| 14 | 无草稿 JSON 导入导出 | 跨环境迁移/手工备份无处可做 | ✅ 已加（导入走 Schema 门禁）|
+| 15 | 属性面板无搜索 | 字段多的组件要滚动找 | ✅ 已加 |
+| 16 | `image.asset` 等对象字段要手写 JSON | 选图是最高频操作 | ✅ 已加（对象字段按“单行”走素材库选择 + 预览）|
+
+---
+
+## 3. 本轮实施的修复与优化（逐条）
+
+### 3.1 i18n 收口（`index.vue` 模板 + 脚本）
+
+- 事件区：`events.empty/unbind/selectEvent/newAction/refAction/next/allBound/none`
+- 页面动作区：`pageActions.selectPage/paramsLabel/save/cancel/edit/undefinedAction`
+- 数据绑定区：`bindings.targetNode/selectNode/source/selectSource/fieldWhitelist/fromPlaceholder/toPlaceholder/save/cancel/mappingCount`
+- 服务端修订 / 保存点：`revisions.*`、`savedPoints.*`
+- 校验计数：`validation.errors/warnings`（带 `{n}` 插值）
+- 模板卡统计 `picker.stats`、面包屑 `tree.regionCrumb`、发布提示 `messages.publishAccepted`
+
+四语言（zh-CN / en-US / ja-JP / zh-TW）同步新增 4 键，并在 `packages/i18n` 重新聚合 + 重建 `dist`。
+
+### 3.2 JSON 导入对话框补全（`index.vue`）
+
+新增 `el-dialog`（`data-test="json-import-dialog"`），textarea 绑定 `jsonImportText`，footer 的“导入/取消”分别调用 `onImportJson` / 关闭。导入路径沿用 `editor.loadFromJson(text)` 的 **Schema 校验门禁**：非法输入报错且**对话框不关**（可改后重试），合法输入成功提示并关闭。
+
+### 3.3 校验问题一键定位（`index.vue`）
+
+新增 `resolveIssueLocation / nodeIdFromIssuePath / locateIssue`：
+
+- 两个校验器（`validateLowcodePageSchema` 与 `checkSchemaAgainstRegistry`）的 `path` **统一是数组下标**（`regions[0].nodes[1].props.x`），**不含节点 id**；
+- 按同一套下标逐层走当前 schema，解析出问题所在**区域**与**最深节点** id（区域靠 `layout` 标识、节点靠 `componentType` 标识）；
+- 解析得出节点才渲染“定位”按钮，点击即 `selectNode(regionId, nodeId)`，属性面板直接落到问题处；**解析不出就不给按钮**——不猜、不误跳。
+
+### 3.4 交互与结构能力（承前，本轮验证）
+
+- 快捷键：撤销/重做/保存/复制/粘贴（智能落点：选中节点之后，否则区域末尾）/删除/Esc 取消选中/↑↓ 移序/Alt+↑↓ 到首末/`?` 帮助浮层；
+- 画布缩放控件（`--pe3-zoom`，外层 stage 承担布局尺寸、内层 scaler 只做 `transform: scale`）；
+- 编辑历史面板（`historyEntries` + `restoreTo`，跳过的变更转重做栈）；
+- 属性搜索（`propsSearch` / `filteredPropFields`）。
+
+---
+
+## 4. 验证证据（全部为当轮命令输出）
+
+| 门禁 | 命令 | 结果 |
+| --- | --- | --- |
+| 编辑器测试 | `vitest run src/v2/views/page-editor-v3` | **126 passed (5 files)** |
+| admin 全量 | `vitest run`（apps/admin） | **741 passed (54 files)** |
+| 类型 | `vue-tsc --noEmit`（apps/admin） | 无错误 |
+| 规范 | `eslint src/v2/views/page-editor-v3/` | 无告警/错误 |
+| i18n 键一致性 | `node packages/i18n/scripts/check-missing.mjs` | ✅ 所有语言包 key 一致 |
+| i18n 模块一致性 | `node packages/i18n/scripts/check-modules.mjs` | ✅ 所有语言模块文件 key 一致 |
+
+本轮新增测试（4 例）：
+
+1. `草稿 JSON 导入：非法 JSON 拒绝且对话框保留，合法草稿过 Schema 门禁载入文档`
+2. `校验问题定位：节点级错误渲染「定位」按钮，点击选中出错节点`
+3. `编辑历史：点击较早一步回退文档（跳过的变更转重做栈）`
+4. `复制容器节点：子树 id 全量重生成，不与源子树冲突（回归）`
+
+---
+
+## 5. PM 对标分析（vs 同类顶尖低代码编辑器）
+
+| 能力 | 同类顶尖产品 | 本编辑器（本轮后） |
+| --- | --- | --- |
+| 拖动/嵌套容器/自由坐标 | ✅ | ✅（3.1 嵌套、3.2 absolute）|
+| 撤销/重做 + **历史跳转** | ✅ | ✅（含幂等合并键，历史面板可跳任意步）|
+| 复制/粘贴（智能落点） | ✅ | ✅ |
+| 画布缩放 | ✅ | ✅ |
+| 校验 + **问题定位** | ✅ | ✅ |
+| 素材选择 + 预览（含审核态） | ✅ | ✅（含 audit-url 审核模式）|
+| 草稿乐观锁 / 自动保存 / 保存点 / 服务端修订线 | 部分 | ✅（全具备，append-only 修订线明确）|
+| 事件-动作编排 + 数据绑定（注册表驱动） | ✅ | ✅（表单完全由注册表派生，无协议外硬编码表单）|
+| 多语言 | ✅ | ✅ 视图层已收口（见 §6 遗留）|
+
+**产品判断**：编辑器“能做的事”已对齐同类顶尖水平；主要差距落在**翻译资源的完整度**（属 §6 的工程化收尾，不影响功能正确性），核心层与视图层文案均已键化收口。
+
+---
+
+## 6. 剩余工作 / 已知债务（诚实边界）
+
+1. ~~ja-JP / zh-TW 的 `pageEditor` 值仍有 zh-CN 占位（预存在）~~ —— **已修复（见 §8）**；`zh-TW` **非编辑器**命名空间的简体残留也已全量清掉（见 §10）。`ja-JP` 179 键、`zh-TW` 185 键已补规范译文；en-US 本就完整（0 处 CJK）。
+
+2. ~~核心组合式函数 `useLowcodeDocument` 的 `result.message` 仍返回原始中文~~ —— **已修复（见 §9）**。核心所有返回已带 `code`（+可选 `params`），视图层经 `coreMsg()` 统一按键翻译；脆弱的“剪贴板为空”字符串比较已改为按 `code` 判定。
+
+3. **保存点 / 自动保存为本机 localStorage 语义**：只在本浏览器有效、不跨设备（UI 已在文案中明示）；跨设备恢复依赖“服务端修订线”，二者职责已在界面上区分。
+
+4. `docker-v2` 单副本、k8s staging/production 等**部署与运行环境证据不在本轮范围**；本报告只覆盖编辑器前后端代码与门禁，不构成 staging/生产可用性结论。
+
+---
+
+## 7. 变更文件清单
+
+```
+apps/admin/src/v2/views/page-editor-v3/index.vue                 # i18n 收口、JSON 导入对话框、校验定位、发布提示键化
+apps/admin/src/v2/views/page-editor-v3/index.spec.ts             # +3 用例、新增 ElDialog 局部桩
+apps/admin/src/v2/views/page-editor-v3/composables/useLowcodeDocument.spec.ts  # +1 容器复制 id 回归用例
+packages/i18n/src/locales/{zh-CN,en-US,ja-JP,zh-TW}/admin.json   # +4 键（events.none / picker.stats / tree.regionCrumb / pageActions.undefinedAction）
+packages/i18n/src/locales/{zh-CN,en-US,ja-JP,zh-TW}.json         # aggregate-locales 同步
+packages/i18n/dist/locales/**                                    # tsc 重建（运行时由 dist 加载）
+```
+
+> 承前（同一轮早期，已在工作树）：`useLowcodeDocument.ts`（`regenSubtreeIds`、历史标签体系、`restoreTo/locateNode`）、`panel.ts`（`objectPropertiesFromSchema`）。
+
+---
+
+## 8. 第二轮：i18n 占位治理（编辑器命名空间全量翻译）
+
+**问题定位方法**：写脚本对 `zh-CN` 与各语言做逐键比对，用“值是否**一字不差等于** zh-CN”判定占位；并区分“英文含 CJK”与“日语整句与中文相同”两类信号。
+
+**结论（改动前）**：
+
+| 语言 | 编辑器命名空间占位 | 说明 |
+| --- | --- | --- |
+| en-US | **0** | 英文本就完整译好（用“含 CJK”判定）|
+| ja-JP | **179** | 全部落在 `admin.v2.pageEditor.*`（含 `messages` 66）|
+| zh-TW | **185** | 同上（繁简共用汉字，“相同”需人工判别，不能直接当占位）|
+
+**已实施**：
+
+1. **ja-JP 179 键 / zh-TW 185 键补规范译文**（`toolbar / picker / tree / panel / props / events / canvas / validation / pageActions / bindings / savedPoints / assetPicker / common / messages / revisions / history / shortcuts / json`）。术语按目标语言习惯（日：コンポーネント/バインディング/リビジョン…；繁中：元件/綁定/修訂…），占位变量 `{id}/{n}/{event}` 原样保留。
+2. **顺带修掉 ja-JP 的 3 处编辑器外占位**：`admin.v2.riders.profileStatsValue`、`profileRecentHint`（跑腿档案统计与提示）——由新门禁发现。
+3. **新增翻译占位门禁** `packages/i18n/scripts/check-translation-placeholders.mjs`（补 `check-missing` 只看键、不看值的盲区），规则：
+   - **en-US**：值里出现 CJK ⇒ 报错（英文译文不该有汉字/假名/谚文）；
+   - **ja-JP**：值与 zh-CN **完全相同**、含汉字、**不含假名**、且**汉字数 ≥ 6** ⇒ 报错（整句没翻）；
+   - **zh-TW**：不判定（繁简共用汉字，“相同”非诊断信号，判定会大量误报）——在输出里显式说明。**（第四轮变更：改用「s2tw 不动点」判定 zh-TW 简体残留，见 §10。）**
+   - 已接入 `packages/i18n` 的 `verify-all` 与独立 `check-placeholders` 脚本。
+4. 重新 `aggregate-locales` + `tsc` 重建 `dist`。
+
+**验证**：三条 i18n 门禁（`check-missing` / `check-modules` / `check-translation-placeholders`）全绿；admin 全量测试无回归。
+
+> 说明：ja-JP 译后仍有 6 处、zh-TW 仍有 24 处“与 zh-CN 相同”，均为**合法同形**（如日语 `保存/判定/未保存`、繁中 `重做/深色/容器`），非占位——这正是门禁采用“汉字数 + 假名 + 语言分级”而非粗暴等值判定的原因。
+
+---
+
+## 9. 第三轮：核心层 `result.message` 键化（彻底 i18n）
+
+**动机**：视图层模板早已 i18n 化，但文档核心 `useLowcodeDocument` 的返回仍是硬编码中文 `message`，切到 en/ja/繁中时操作提示（复制/粘贴/绑定/条件/草稿校验…）仍显示中文——这是编辑器多语言的最后一块“漏网”。
+
+**实施（双轨、零回归）**：
+
+1. **核心层结果类型扩展**：所有 `{ ok, message }` 结果类型增加 `code?: string`、`params?: Record<string, unknown>`；`actionId` / `nodeId` 变体同步扩展。
+2. **核心层批量补 `code`（+`params`）**：脚本对 `useLowcodeDocument.ts` 的 **45 处**返回逐一加 `code: 'messages.xxx'`，带参的补 `params`（如 `{ event, actionId }`、`{ node }`、`{ max }`、`{ n }`…）。**保留原 `message` 中文串**以兼容既有 34 条核心断言（双轨：既有断言不受影响，运行时优先走 `code`）。
+3. **四语言各 +26 个 `admin.v2.pageEditor.messages.*` 核心键**（nodeNotFound / clipboardEmpty / pasted / condition* / bindFailed / actionSaveFailed / binding* / draft* …）；连同既有键，核心实际用到 **40 个 code**，逐键比对确认四语言 **0 缺失**、**全部带参键的占位符四语言一致**。
+4. **视图层收口**：`index.vue` 新增
+   ```ts
+   const coreMsg = (result: { code?: string; params?: Record<string, unknown>; message: string }): string =>
+     result.code ? pe(result.code, result.params ?? {}) : result.message
+   ```
+   并将全部 **22 处** `ElMessage.*(result.message)` / `visibleWhenError.value = result.message` 改为 `coreMsg(result)`。
+5. **消除脆弱耦合**：`pasteAtAnchor` 里“剪贴板为空静音”的判断由
+   `result.message !== '剪贴板为空：请先复制节点'` 改为 `result.code !== 'messages.clipboardEmpty'`——文案可改、可翻译，逻辑不再被文案绑死。
+
+**验证（全部当轮实测）**：
+
+| 项 | 结果 |
+| --- | --- |
+| 核心 code ↔ 四语言键一致性脚本 | 40 code × 4 语言，缺失 0 |
+| 带参占位符一致性脚本 | 四语言全一致 |
+| i18n `aggregate` + 三闸 | 全绿 |
+| i18n `dist` 重建（tsc） | 成功，`messages` 92 键 |
+| 编辑器测试 `page-editor-v3` | **126 passed**（5 文件）|
+| admin 全量测试 | **741 passed**（54 文件）|
+| `vue-tsc --noEmit` | 干净（exit 0）|
+| `eslint src/v2/views/page-editor-v3` | 干净（exit 0）|
+
+**变更文件（第三轮新增）**：
+```
+apps/admin/src/v2/views/page-editor-v3/composables/useLowcodeDocument.ts   # 结果类型 + code/params（45 处）
+apps/admin/src/v2/views/page-editor-v3/index.vue                          # coreMsg() + 22 处收口 + 按 code 静音
+packages/i18n/src/locales/{zh-CN,en-US,ja-JP,zh-TW}/admin.json            # messages.* 核心键
+packages/i18n/{src,dist}/locales/**                                       # aggregate + tsc 重建
+```
+
+---
+
+## 10. 第四轮：zh-TW 全包简体残留清理 + 繁体门禁
+
+**问题定位（比预想更严重）**：第三轮后编辑器命名空间已干净，但 `zh-TW` 的**非编辑器**命名空间仍是大面积问题——不只是"整键等于 zh-CN"，而是**半简半繁的混合串**（例：`请輸入用戶名`、`须在 8–72 个字符之间`、`系统资源的告警`）。这类串既与 zh-CN 不同、又含简体字，界面在繁中下会中英/简繁混杂。
+
+**量化（脚本扫描 11 个模块）**：
+
+| 指标 | 数值 |
+| --- | --- |
+| zh-TW 与 zh-CN 完全相同的键 | 738（其中含简体字、可修 **444**）|
+| 半简半繁（≠ zh-CN 但含简体字） | 约 **364** |
+| 合计需转换 | **约 808 键** |
+
+**实施**：
+
+1. **引入 OpenCC**（`opencc-js`，作为 `@feige/i18n` 的 devDependency）做简体→台湾繁体（`s2twp`）转换。
+2. **全量归一化** zh-TW 的 11 个模块文件：对每个值跑 `s2twp`，一步同时修好"整键未翻"与"半简半繁"两类。
+3. **定点回正 OpenCC 的三处不当映射**（`s2twp` 在若干术语上不符台湾习惯）：
+   - `許可權 → 權限`（permission：台湾标准作「權限」）
+   - `釋出 → 發佈`（publish：台湾多用「發佈」，`釋出` 仅用于软件发布语境）
+   - `稽核 → 審核`（内容审核场景作「審核」）
+4. **手工兜底一处 OpenCC 边界漏网**：`服務端沒有向用戶投遞…`（`向用戶` 未被短语表命中）→ 改为 `向使用者`。
+
+**结果（脚本验证）**：
+
+| 校验 | 结果 |
+| --- | --- |
+| zh-TW 含简体字的键 | **0** |
+| zh-TW 与 zh-CN 相同但含简体字（真占位） | **0**（剩余 294 个"相同"键均为简繁同形，如「草稿/取消/文本」，属正常）|
+| 术语一致性 | `權限` 27 / `許可權` 0；`發佈` 44 / `釋出` 0；`審核` 37 / `稽核` 0；`使用者` 39 / `用戶` 0；`元件` 37 / `組件` 0 |
+
+**新增回归门禁**：扩写 `check-translation-placeholders.mjs`，为 zh-TW 增加"**s2tw 不动点**"判定——任何值若经 `s2tw` 后发生变化，即含简体字残留，判为占位。因 `s2tw` 是上下文感知的，`准入/批准/公里/平台` 等简繁同形词不会被误伤（负向测试已确认：注入 `退出登录` 即报错 exit 1，还原后 exit 0）。至此四语言占位均有门禁（en-US：无 CJK；ja-JP：无整句中文；zh-TW：无简体残留）。
+
+**接入 CI**：三条 i18n 门禁此前**不在 CI 里**（只在包内手动脚本）。本轮给 `@feige/i18n` 补 `test` 脚本（= aggregate + 三闸），使根 `pnpm test` → `turbo test` 会自动执行；并加 `packages/i18n/turbo.json`（`outputs: []`）消除 turbo 的 "no output files" 告警（仿 `packages/api-contract/turbo.json` 先例）。`turbo run test --filter=@feige/i18n` 实测执行且 exit 0。
+
+**验证**：`pnpm --filter @feige/i18n verify-all` 全绿；`tsc` 重建 dist；admin 全量 **741 passed**；mini-program 全量 **767 passed**。
+
+**变更文件**：
+```
+packages/i18n/src/locales/zh-TW/{11 个模块}.json      # s2twp 全量归一化（约 808 键）+ 3 处术语回正
+packages/i18n/src/locales/zh-TW.json                  # aggregate 同步
+packages/i18n/dist/locales/**                         # tsc 重建
+packages/i18n/scripts/check-translation-placeholders.mjs  # + zh-TW「s2tw 不动点」规则
+packages/i18n/scripts/translate-ja-missing.cjs            # 顺带修掉遗留 eslint 红（未用变量 + 分号风格）
+packages/i18n/package.json                            # + devDependency opencc-js、+ test 脚本
+packages/i18n/turbo.json                              # 新增（test.outputs=[]）
+pnpm-lock.yaml                                        # 锁文件同步
+```
