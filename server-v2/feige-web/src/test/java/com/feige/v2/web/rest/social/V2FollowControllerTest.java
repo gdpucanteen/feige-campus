@@ -64,8 +64,10 @@ class V2FollowControllerTest {
     @Test
     @DisplayName("GET /follows：缺省 relation=FOLLOWING、target=当前用户，条目翻成契约 Follow")
     void listsMyFollowing() throws Exception {
+        // total 与 items 长度刻意不等：隐私过滤会让人不进 items，但关系仍计入总数（论坛 P3-8）
         when(follows.entries(any(), any(), eq(false), isNull(), anyInt()))
-                .thenReturn(new CursorPage<>(List.of(entry(TARGET_ID, "肥哥")), null, false));
+                .thenReturn(new FollowApplicationService.FollowListResult(List.of(entry(TARGET_ID, "肥哥")),
+                        null, false, 137));
 
         mvc.perform(get("/api/v2/follows")
                         .header("Authorization", "Bearer student-token"))
@@ -78,7 +80,9 @@ class V2FollowControllerTest {
                 .andExpect(jsonPath("$.items[0].followedAt").isString())
                 .andExpect(jsonPath("$.items[0].avatarUrl").doesNotExist())
                 .andExpect(jsonPath("$.nextCursor").doesNotExist())
-                .andExpect(jsonPath("$.hasMore").value(false));
+                .andExpect(jsonPath("$.hasMore").value(false))
+                .andExpect(jsonPath("$.total").value(137))
+                .andExpect(jsonPath("$.total").isNumber());
 
         ArgumentCaptor<ViewerAccess> viewer = ArgumentCaptor.forClass(ViewerAccess.class);
         verify(follows).entries(viewer.capture(), eq(V2SocialEndpointHarness.STUDENT), eq(false), isNull(), eq(20));
@@ -92,8 +96,8 @@ class V2FollowControllerTest {
     @DisplayName("GET /follows?relation=FOLLOWERS&userId=…：查他人粉丝集合时 target 取查询参数")
     void listsFollowersOfAnotherUser() throws Exception {
         when(follows.entries(any(), any(), eq(true), any(), anyInt()))
-                .thenReturn(new CursorPage<>(List.of(entry(V2SocialEndpointHarness.STUDENT, "我自己")), "cursor-2",
-                        true));
+                .thenReturn(new FollowApplicationService.FollowListResult(
+                        List.of(entry(V2SocialEndpointHarness.STUDENT, "我自己")), "cursor-2", true, 2048));
 
         mvc.perform(get("/api/v2/follows")
                         .header("Authorization", "Bearer student-token")
@@ -104,7 +108,8 @@ class V2FollowControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].userId").value(V2SocialEndpointHarness.STUDENT.value()))
                 .andExpect(jsonPath("$.nextCursor").value("cursor-2"))
-                .andExpect(jsonPath("$.hasMore").value(true));
+                .andExpect(jsonPath("$.hasMore").value(true))
+                .andExpect(jsonPath("$.total").value(2048));
 
         verify(follows).entries(any(), eq(TARGET_ID), eq(true), eq("cursor-1"), eq(50));
     }

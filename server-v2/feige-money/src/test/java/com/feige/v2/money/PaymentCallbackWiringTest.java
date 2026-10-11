@@ -252,6 +252,7 @@ class PaymentCallbackWiringTest {
         @Override public void wsOnlineSessions(int count) { }
         @Override public void secondhandListingPublish(String outcome) { }
         @Override public void secondhandQuotaGuardDelist(long count) { }
+        @Override public void secondhandQuotaGuardFailure() { }
         @Override public void secondhandProfileAccessed() { }
     }
 

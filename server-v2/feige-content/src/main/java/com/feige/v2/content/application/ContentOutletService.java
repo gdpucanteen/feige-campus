@@ -239,6 +239,13 @@ public final class ContentOutletService {
 
     // ------------------------------------------------------------------ 出口 2：列表 / 用户主页
 
+    /**
+     * 列表出口<b>不做读缓存</b>（2026-10-12 核实并留档）：投影依赖"按人"的拉黑过滤
+     * （{@link #filterBlocked}）与按人可见性判定，而 {@code ContentCacheKeyFactory.list()}
+     * 的读者维度只到类别级，用它缓存会把同桶内一名用户的过滤结果发给另一名用户。
+     * 列表的陈旧问题由客户端承担：小程序游标翻页器首页带 5 秒 LruCache，写操作后由
+     * {@code invalidateScope} 清空，显式下拉刷新则声明 {@code skipCache} 强制回源。
+     */
     public CursorPage<ContentListItem> list(ViewerAccess viewer, ContentListQuery query) {
         CursorPage<Content> page = contents.list(query);
         return toItems(viewer, query, page);

@@ -63,6 +63,17 @@ public final class ContentCacheKeyFactory {
     /**
      * 列表/信息流 key：查询条件序列化后进入 key，分页游标也计入，
      * 否则不同 cursor 会共用同一 key 导致翻页错页。
+     *
+     * <p><b>当前生产读路径不使用该 key</b>（2026-10-12 核实）：{@code ContentOutletService.list()}
+     * 与 {@code toItems()} 只做"判定 + 投影"，全文没有 cache.get/put——列表出口是<b>刻意不缓存</b>的。
+     * 原因是下面的读者维度只到"类别"（{@code VERIFIED_SAME_SCHOOL} 等）：同一学校的两名已认证
+     * 用户会落进同一个桶，而 V55 拉黑后置过滤（{@code BlockVisibilityPort}）是<b>按人</b>生效的，
+     * 两个同桶用户的候选集并不相同。一旦按本方法缓存列表投影，A 的过滤结果会被发给 B——
+     * 那不是缓存陈旧，而是可见性越界。若日后要开列缓存，必须先把"按人"维度（或把拉黑过滤
+     * 提到缓存之外每次现算）与失效面的枚举方案一并定下来，不能只补 key。
+     *
+     * <p>因此 {@link #policyChangeKeys} 展开出来的 {@code ...:list:{contentId}} 系列是给
+     * 详情族出口留的确定性失效面（内容维度），并<b>不代表</b>列表已有缓存需要同步失效。
      */
     public String list(long tenantId, long policyVersion, ViewerAccess viewer, ContentListQuery query,
                        PublicId exposedAuthorId) {
