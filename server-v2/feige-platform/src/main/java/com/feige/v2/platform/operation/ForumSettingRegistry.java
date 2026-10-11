@@ -137,8 +137,13 @@ public final class ForumSettingRegistry {
 
     /** client 键子集（下发小程序的只有无敏感值的展示参数）。 */
     public static Map<String, Object> clientView(Map<String, Object> resolved) {
+        // 2026-10-12 修复：此前是 toUnmodifiableMap(Entry::key, resolved::get)——valueMapper 收到的
+        // 是 Entry 元素本身，resolved.get(Entry) 恒为 null，toUnmodifiableMap 拒绝 null 值直接抛 NPE，
+        // 使 GET /api/v2/forum-settings/client 对任何请求都 500（小程序 content.ts:59 正在消费）。
+        // valueMapper 必须显式取 Entry.key() 再回查 resolved。
         return ENTRIES.stream().filter(Entry::client)
-                .collect(java.util.stream.Collectors.toUnmodifiableMap(Entry::key, resolved::get));
+                .collect(java.util.stream.Collectors.toUnmodifiableMap(Entry::key,
+                        entry -> resolved.get(entry.key())));
     }
 
     public static int intValue(Map<String, Object> resolved, String key) {

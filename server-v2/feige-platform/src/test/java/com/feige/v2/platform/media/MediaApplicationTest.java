@@ -129,6 +129,57 @@ class MediaApplicationTest {
     }
 
     @Test
+    @DisplayName("H5 同源代理上传：服务端代写字节后 complete 可复核通过（直传的等价通道）")
+    void proxiedUploadThenCompleteVerifies() {
+        byte[] payload = jpeg(18);
+        MediaApplicationService.UploadPreparation prepared = service.prepareUpload(tenant,
+                new MediaApplicationService.MediaUploadPreparation(owner, "photo.jpg", "image/jpeg",
+                        payload.length, MediaApplicationService.sha256Hex(payload)));
+
+        service.storeProxiedUpload(tenant, prepared.mediaId(), payload);
+
+        assertThat(storage.blobs).containsKey(repository.rows.get(prepared.mediaId()).objectKey());
+        MediaApplicationService.MediaUploadReceipt receipt = service.completeUpload(tenant, prepared.mediaId());
+        assertThat(receipt.reused()).isFalse();
+        assertThat(receipt.quarantined()).isFalse();
+        assertThat(repository.rows.get(prepared.mediaId()).moderationState())
+                .as("复核通过即离开 PENDING_UPLOAD（后续审核由审核队列推进）")
+                .isEqualTo(MediaObject.PENDING);
+    }
+
+    @Test
+    @DisplayName("H5 同源代理上传：非归属人不能代写，且不触碰对象存储")
+    void proxiedUploadRejectsForeignOwner() {
+        byte[] payload = jpeg(18);
+        MediaApplicationService.UploadPreparation prepared = service.prepareUpload(tenant,
+                new MediaApplicationService.MediaUploadPreparation(owner, "photo.jpg", "image/jpeg",
+                        payload.length, MediaApplicationService.sha256Hex(payload)));
+        ActiveTenant intruder = new ActiveTenant(otherOwner, V2PlatformTestFakes.SCHOOL_A,
+                V2PlatformTestFakes.SCHOOL_A, ActorRole.STUDENT, 1L, java.util.Set.of());
+
+        assertThatThrownBy(() -> service.storeProxiedUpload(intruder, prepared.mediaId(), payload))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.ACCESS_DENIED);
+        assertThat(storage.blobs).as("越权尝试不得写入任何对象").isEmpty();
+    }
+
+    @Test
+    @DisplayName("H5 同源代理上传：字节数与登记值不一致时拒绝")
+    void proxiedUploadRejectsSizeMismatch() {
+        byte[] payload = jpeg(18);
+        MediaApplicationService.UploadPreparation prepared = service.prepareUpload(tenant,
+                new MediaApplicationService.MediaUploadPreparation(owner, "photo.jpg", "image/jpeg",
+                        payload.length, MediaApplicationService.sha256Hex(payload)));
+
+        assertThatThrownBy(() -> service.storeProxiedUpload(tenant, prepared.mediaId(), jpeg(64)))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.MEDIA_REJECTED);
+        assertThat(storage.blobs).isEmpty();
+    }
+
+    @Test
     @DisplayName("直传完成以真实字节校验并解除隔离")
     void completeUploadVerifiesAndReleasesCleanObject() {
         byte[] payload = jpeg(18);

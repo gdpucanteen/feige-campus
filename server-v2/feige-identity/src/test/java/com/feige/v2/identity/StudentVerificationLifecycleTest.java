@@ -447,6 +447,65 @@ class StudentVerificationLifecycleTest {
     }
 
     @Test
+    @DisplayName("H5 同源代理补传材料：本人 PENDING 可写、写完留 allow 审计")
+    void proxiedEvidenceUploadWritesForSubjectWhilePending() {
+        enablePolicy(SchoolAccessPolicyMode.VERIFIED_ONLY);
+        ApplicationReceipt receipt = apply(STUDENT_NUMBER);
+        byte[] payload = "fake-png-bytes".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+
+        harness.services.verifications().storeProxiedEvidence(harness.authenticate(student).tenant(), studentCtx,
+                receipt.verificationId(), payload);
+
+        // 走的是材料槽覆盖写，不是重新 stage：不新增封存引用，只把字节写进同一 evidenceRef。
+        assertThat(harness.evidence.writtenRefs()).containsExactly(
+                harness.verificationStore.findById(receipt.verificationId()).orElseThrow().evidenceRef());
+        assertThat(harness.evidence.sealedRefs()).hasSize(1);
+        assertThat(harness.audit.withAction("verification.evidence.proxy-upload"))
+                .singleElement()
+                .satisfies(fact -> {
+                    assertThat(fact.outcome())
+                            .isEqualTo(com.feige.v2.identity.port.AuditTrailPort.Outcome.ALLOWED);
+                    assertThat(fact).isInstanceOfSatisfying(
+                            com.feige.v2.identity.port.AuditTrailPort.AuditFact.class,
+                            written -> assertThat(written.targetId()).isEqualTo(receipt.verificationId().value()));
+                });
+    }
+
+    @Test
+    @DisplayName("H5 同源代理补传材料：非本人按不存在处理，且一个字节都不落盘")
+    void proxiedEvidenceUploadHidesForeignRecord() {
+        enablePolicy(SchoolAccessPolicyMode.VERIFIED_ONLY);
+        ApplicationReceipt receipt = apply(STUDENT_NUMBER);
+        harness.register("intruder", SCHOOL_A);
+        LoginResult intruder = harness.login("intruder");
+        RequestContext intruderCtx = harness.context(intruder).context();
+
+        assertRejected(ErrorCode.RESOURCE_NOT_FOUND, () -> harness.services.verifications().storeProxiedEvidence(
+                harness.authenticate(intruder).tenant(), intruderCtx, receipt.verificationId(),
+                "stolen".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+
+        assertThat(harness.evidence.writtenRefs()).isEmpty();
+        assertThat(harness.audit.withAction("verification.evidence.proxy-upload")).isEmpty();
+    }
+
+    @Test
+    @DisplayName("H5 同源代理补传材料：非 PENDING 与空载荷都拒")
+    void proxiedEvidenceUploadGatesOnStatusAndPayload() {
+        enablePolicy(SchoolAccessPolicyMode.VERIFIED_ONLY);
+        ApplicationReceipt receipt = apply(STUDENT_NUMBER);
+        byte[] payload = "pdf-bytes".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        com.feige.v2.contracts.tenant.ActiveTenant studentActor = harness.authenticate(student).tenant();
+
+        assertRejected(ErrorCode.VALIDATION_FAILED, () -> harness.services.verifications()
+                .storeProxiedEvidence(studentActor, studentCtx, receipt.verificationId(), new byte[0]));
+
+        review(receipt.verificationId(), ReviewDecision.APPROVE, 1L);
+        assertRejected(ErrorCode.CONFLICT, () -> harness.services.verifications()
+                .storeProxiedEvidence(studentActor, studentCtx, receipt.verificationId(), payload));
+        assertThat(harness.evidence.writtenRefs()).isEmpty();
+    }
+
+    @Test
     @DisplayName("证明材料：本人可读、无关管理员不可读、被拒读者留审计")
     void evidenceAclAllowsSubjectAndSameSchoolReviewerOnly() {
         enablePolicy(SchoolAccessPolicyMode.VERIFIED_ONLY);

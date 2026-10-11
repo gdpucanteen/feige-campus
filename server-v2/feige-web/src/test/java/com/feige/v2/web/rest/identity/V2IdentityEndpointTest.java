@@ -9,6 +9,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -93,6 +94,9 @@ class V2IdentityEndpointTest {
                 .standaloneSetup(new V2VerificationController(verifications), new V2MfaController(mfa))
                 .setControllerAdvice(new RestErrorHandler())
                 .setMessageConverters(
+                        // octet-stream 的 byte[] 请求体必须有 ByteArrayHttpMessageConverter，
+                        // 否则 standalone MockMvc 只挂 Jackson 会回 415 而不是真的读字节。
+                        new org.springframework.http.converter.ByteArrayHttpMessageConverter(),
                         new org.springframework.http.converter.json.JacksonJsonHttpMessageConverter(viewMapper))
                 .addFilters(new TraceIdFilter(), authentication)
                 .build();
@@ -329,6 +333,43 @@ class V2IdentityEndpointTest {
                         .header("Authorization", "Bearer student-token"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(verifications);
+    }
+
+    // ------------------------------------------------------------------ 材料同源代理写入
+
+    @Test
+    @DisplayName("POST /{id}/evidence-bytes：字节原样进领域，204 无体，H5 不必再走预签名直传")
+    void proxiesEvidenceBytesSameOrigin() throws Exception {
+        mvc.perform(post("/api/v2/verifications/{id}/evidence-bytes", VERIFICATION.value())
+                        .header("Authorization", "Bearer student-token")
+                        .contentType("application/octet-stream")
+                        .content("png-bytes".getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+                .andExpect(status().isNoContent())
+                .andExpect(content().string(""));
+
+        ArgumentCaptor<byte[]> payload = ArgumentCaptor.forClass(byte[].class);
+        verify(verifications).storeProxiedEvidence(any(), any(), eq(VERIFICATION), payload.capture());
+        org.assertj.core.api.Assertions.assertThat(new String(payload.getValue(),
+                java.nio.charset.StandardCharsets.UTF_8)).isEqualTo("png-bytes");
+    }
+
+    @Test
+    @DisplayName("POST /{id}/evidence-bytes：未认证 401、路径 ID 非 UUIDv7 400，请求都不进领域")
+    void proxiedEvidenceBytesGatesStayAtTheEdge() throws Exception {
+        mvc.perform(post("/api/v2/verifications/{id}/evidence-bytes", VERIFICATION.value())
+                        .contentType("application/octet-stream")
+                        .content("x".getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
+
+        mvc.perform(post("/api/v2/verifications/{id}/evidence-bytes", "not-a-uuid")
+                        .header("Authorization", "Bearer student-token")
+                        .contentType("application/octet-stream")
+                        .content("x".getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+
         verifyNoInteractions(verifications);
     }
 

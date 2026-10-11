@@ -103,6 +103,7 @@ public final class RecordingPorts {
         private final Map<String, String> sealed = new LinkedHashMap<>();
         private final Map<String, Instant> purged = new LinkedHashMap<>();
         private final List<String> signed = new ArrayList<>();
+        private final List<String> written = new ArrayList<>();
         private int staged;
 
         @Override
@@ -144,6 +145,21 @@ public final class RecordingPorts {
         @Override
         public void schedulePurge(String evidenceRef, Instant purgeAt, String reason) {
             purged.put(evidenceRef, purgeAt);
+        }
+
+        @Override
+        public void putBytes(String evidenceRef, byte[] payload) {
+            if (purged.containsKey(evidenceRef)) {
+                throw ErrorCode.ACCESS_DENIED.of("材料已排程清除，拒绝写入");
+            }
+            if (payload == null || payload.length == 0) {
+                throw ErrorCode.VALIDATION_FAILED.of("材料内容为空");
+            }
+            written.add(evidenceRef);
+        }
+
+        public List<String> writtenRefs() {
+            return List.copyOf(written);
         }
 
         public int stagedCount() {

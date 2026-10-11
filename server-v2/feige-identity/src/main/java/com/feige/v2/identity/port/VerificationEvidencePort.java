@@ -31,6 +31,19 @@ public interface VerificationEvidencePort {
      */
     SignedEvidenceUrl reissueUpload(String evidenceRef, PublicId actorId, Instant now, Duration uploadWindow);
 
+    /**
+     * 同源代理写入：把客户端字节直接写进既有 {@code evidenceRef} 对象。
+     *
+     * <p>为浏览器端（H5）准备：页面 CSP（{@code connect-src 'self'}）拦掉对对象存储预签名地址的
+     * 直传 PUT，改由服务端经同源 {@code /api/v2} 代写。语义与直传一致：允许覆盖（补传写同一 key），
+     * 已排程清除的引用拒绝写入；{@code seal} 标记是独立对象，不受影响。
+     *
+     * <p>默认拒绝（fail-closed）：未装配对象存储的实现不提供该能力。
+     */
+    default void putBytes(String evidenceRef, byte[] payload) {
+        throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("认证材料存储不提供字节写入能力");
+    }
+
     /** 封存：认证记录落库后调用，之后对象不可覆盖，防止"审核通过后再换图"。 */
     void seal(String evidenceRef, PublicId sealedBy, Instant now);
 

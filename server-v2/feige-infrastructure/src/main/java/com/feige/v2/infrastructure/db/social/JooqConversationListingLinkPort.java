@@ -56,7 +56,7 @@ public final class JooqConversationListingLinkPort implements ConversationListin
                     .and(TENANT_ID.eq(tenantId)));
             if (!conversationExists) {
                 throw com.feige.v2.kernel.error.ErrorCode.RESOURCE_NOT_FOUND
-                        .of("?????????");
+                        .of("会话不存在或不属于当前租户: " + conversationId);
             }
 
             boolean listingExists = tx.fetchExists(tx.selectOne()
@@ -66,7 +66,7 @@ public final class JooqConversationListingLinkPort implements ConversationListin
                     .and(LISTING_DELETED_AT.isNull()));
             if (!listingExists) {
                 throw com.feige.v2.kernel.error.ErrorCode.RESOURCE_NOT_FOUND
-                        .of("???????????????");
+                        .of("商品不存在或不属于当前租户: " + listingId);
             }
 
             int inserted = tx.insertInto(table(name("conversation_listing_link")))
@@ -78,7 +78,7 @@ public final class JooqConversationListingLinkPort implements ConversationListin
                     .onDuplicateKeyIgnore()
                     .execute();
 
-            // ??????????????????????????? link ????
+            // 绑定 link 行的同时把会话主列的 listing_id 补上（仅当为空，幂等）
             tx.update(table(name("conversation")))
                     .set(LISTING_ID, listingKey)
                     .where(CONVERSATION_ID.eq(conversationKey))

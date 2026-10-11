@@ -21,6 +21,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -65,6 +66,24 @@ public class V2MediaController {
         return new MediaView(mediaId.value(), mediaState(object), object.mimeType(), object.byteSize(), object.sha256(),
                 null, null, null, moderationVerdict(object),
                 MediaObject.REJECTED.equals(object.moderationState()) ? "媒体校验未通过" : null, object.createdAt());
+    }
+
+    /**
+     * 同源代理上传（H5）：客户端把字节 POST 到本端点，由服务端代写对象存储。
+     *
+     * <p>原因：浏览器直传存储签名地址会被 H5 页面 CSP（{@code connect-src 'self'}）拦下。
+     * 本端点让上传走同源 {@code /api/v2}，不扩大 CSP、不需要存储桶 CORS。写入完成后由客户端
+     * 照常调用 {@code /complete} 复核——三步契约不变，仅"上传"这一步换了执行者。
+     */
+    @PostMapping(value = "/{id}/bytes", consumes = MediaType.APPLICATION_OCTET_STREAM_VALUE)
+    public MediaView uploadMediaBytes(@PathVariable String id, @RequestBody byte[] payload,
+                                      HttpServletRequest request) {
+        ActiveTenant tenant = V2Requests.tenant(request);
+        PublicId mediaId = requireId(id);
+        media.storeProxiedUpload(tenant, mediaId, payload);
+        MediaObject object = media.require(mediaId);
+        return new MediaView(mediaId.value(), mediaState(object), object.mimeType(), object.byteSize(), object.sha256(),
+                null, null, null, moderationVerdict(object), null, object.createdAt());
     }
 
     @GetMapping("/{id}/download-url")

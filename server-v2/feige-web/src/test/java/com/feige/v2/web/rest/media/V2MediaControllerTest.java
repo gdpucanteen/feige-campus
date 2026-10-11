@@ -241,4 +241,51 @@ class V2MediaControllerTest {
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
     }
+
+    // ------------------------------------------------------------------ POST /media/{id}/bytes
+
+    @Test
+    @DisplayName("同源代理上传（H5）：字节交给服务端代写，返回当前媒体状态且不外泄签名材料")
+    void proxiedUploadStoresBytesServerSide() throws Exception {
+        when(media.require(V2MediaEndpointHarness.MEDIA)).thenReturn(V2MediaEndpointHarness.pendingUpload());
+
+        mvc.perform(post("/api/v2/media/{id}/bytes", V2MediaEndpointHarness.MEDIA.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", "media-bytes-0001")
+                        .contentType("application/octet-stream")
+                        .content(new byte[] {1, 2, 3, 4}))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(V2MediaEndpointHarness.MEDIA.value()))
+                .andExpect(jsonPath("$.state").value("PENDING_UPLOAD"))
+                .andExpect(jsonPath("$.uploadUrl").doesNotExist())
+                .andExpect(jsonPath("$.signature").doesNotExist())
+                .andExpect(jsonPath("$.aclVersion").doesNotExist());
+
+        verify(media).storeProxiedUpload(any(), eq(V2MediaEndpointHarness.MEDIA), any());
+    }
+
+    @Test
+    @DisplayName("同源代理上传：非法媒体 ID 在进入服务层前返回 400")
+    void proxiedUploadRejectsMalformedId() throws Exception {
+        mvc.perform(post("/api/v2/media/{id}/bytes", "not-a-uuid")
+                        .header("Authorization", "Bearer student-token")
+                        .contentType("application/octet-stream")
+                        .content(new byte[] {1}))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+
+        verify(media, never()).storeProxiedUpload(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("同源代理上传要求登录：匿名 401，不落进代写")
+    void proxiedUploadRequiresAuthentication() throws Exception {
+        mvc.perform(post("/api/v2/media/{id}/bytes", V2MediaEndpointHarness.MEDIA.value())
+                        .contentType("application/octet-stream")
+                        .content(new byte[] {1}))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
+
+        verify(media, never()).storeProxiedUpload(any(), any(), any());
+    }
 }

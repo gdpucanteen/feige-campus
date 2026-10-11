@@ -71,6 +71,25 @@ public final class S3VerificationEvidenceAdapter implements VerificationEvidence
         return new SignedEvidenceUrl(evidenceRef, upload.url(), expiresAt);
     }
 
+    /**
+     * 同源代理写入（H5）：把字节写进既有 evidenceRef 对象。
+     *
+     * <p>用 {@code overwrite}（不带 if-none-match）而不是 {@code put}：直传的预签名 PUT 允许覆盖，
+     * "补传写同一 key、后传覆盖先传"是端口既定语义；{@code put} 的内容寻址不可覆盖会把补传挡死。
+     * 已排程清除的引用拒绝写入，与 {@code reissueUpload} 一致，杜绝绕过清除。
+     */
+    @Override
+    public void putBytes(String evidenceRef, byte[] payload) {
+        requireRef(evidenceRef);
+        if (payload == null || payload.length == 0) {
+            throw ErrorCode.VALIDATION_FAILED.of("材料内容为空");
+        }
+        if (storage.exists(purgeMarkerOf(evidenceRef))) {
+            throw ErrorCode.ACCESS_DENIED.of("材料已排程清除，拒绝写入: " + evidenceRef);
+        }
+        storage.overwrite(evidenceRef, payload);
+    }
+
     @Override
     public void seal(String evidenceRef, PublicId sealedBy, Instant now) {
         requireRef(evidenceRef);
