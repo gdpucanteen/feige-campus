@@ -9,6 +9,7 @@ import com.feige.v2.commerce.application.ErrandApplicationService.ApproveRefund;
 import com.feige.v2.commerce.application.ErrandApplicationService.CancelErrand;
 import com.feige.v2.commerce.application.ErrandApplicationService.CompletionResult;
 import com.feige.v2.commerce.domain.errand.ErrandCloseKind;
+import com.feige.v2.commerce.domain.support.ArbitrationCase;
 import com.feige.v2.commerce.application.SettlementSubmission;
 import com.feige.v2.commerce.application.TradeApplicationService;
 import com.feige.v2.commerce.domain.errand.ErrandOrder;
@@ -83,14 +84,16 @@ public class V2AdminOrderController {
 
     public record OrderActionRequest(@NotNull PublicId orderId, BizType bizType, OrderAction action,
                                      @NotBlank @Size(min = 2, max = 500) String reason, PublicId approvalId,
-                                     Long amountMinor, String currency) {
+                                     Long amountMinor, String currency, PublicId caseId,
+                                     ArbitrationCase.Ruling ruling) {
 
         public enum BizType {
             SECONDHAND, ERRAND
         }
 
         public enum OrderAction {
-            FORCE_REFUND, FORCE_RELEASE_ESCROW, FORCE_COMPLETE, FORCE_CANCEL, CLOSE
+            FORCE_REFUND, FORCE_RELEASE_ESCROW, FORCE_COMPLETE, FORCE_CANCEL, CLOSE,
+            RULE_ARBITRATION, EXECUTE_ARBITRATION
         }
     }
 
@@ -113,6 +116,15 @@ public class V2AdminOrderController {
             case CLOSE -> tradeReceipt(body, operator, traceId, ip,
                     trades.close(new TradeApplicationService.CloseOrder(tenantId, body.orderId(),
                             requireApprovalText(body), body.reason(), traceId), operator));
+            // 仲裁裁决：裁决金额由管理员独立给出（绝不由申请人诉求决定）；非退款类裁决
+            // （继续履行/放款/驳回）不得携带 amountMinor，带了就是"顺手多退一笔"。
+            case RULE_ARBITRATION -> tradeReceipt(body, operator, traceId, ip,
+                    trades.ruleArbitration(new TradeApplicationService.RuleArbitration(tenantId, body.orderId(),
+                            requireCaseId(body), requireRuling(body), requireRulingAmount(body),
+                            requireApprovalText(body), body.reason(), traceId), operator));
+            case EXECUTE_ARBITRATION -> arbitrationExecuteReceipt(body, operator, traceId, ip,
+                    trades.executeArbitration(new TradeApplicationService.ExecuteArbitration(tenantId, body.orderId(),
+                            requireCaseId(body), body.reason(), traceId), operator));
         };
     }
 
@@ -136,6 +148,9 @@ public class V2AdminOrderController {
             case FORCE_RELEASE_ESCROW -> settlementReceipt(body, operator, traceId, ip, "errand_order",
                     errands.releaseEarning(new ErrandApplicationService.ReleaseEarning(tenantId, body.orderId(),
                             requireApprovalText(body), body.reason(), traceId), operator));
+            // 跑腿域没有仲裁用例（ErrandApplicationService 无任何 arbitration 方法）：明拒而不是静默走空。
+            case RULE_ARBITRATION, EXECUTE_ARBITRATION -> throw ErrorCode.VALIDATION_FAILED.of(
+                    "仲裁裁决/执行只适用于二手订单（bizType=SECONDHAND），跑腿域当前没有仲裁用例");
         };
     }
 
@@ -147,6 +162,8 @@ public class V2AdminOrderController {
             case FORCE_COMPLETE -> AdminAuditService.SensitiveAction.ORDER_FORCE_COMPLETE;
             case FORCE_CANCEL -> AdminAuditService.SensitiveAction.ORDER_FORCE_CANCEL;
             case CLOSE -> AdminAuditService.SensitiveAction.ORDER_CLOSE;
+            case RULE_ARBITRATION -> AdminAuditService.SensitiveAction.ARBITRATION_RULE;
+            case EXECUTE_ARBITRATION -> AdminAuditService.SensitiveAction.ARBITRATION_EXECUTE;
         };
     }
 
@@ -240,6 +257,20 @@ public class V2AdminOrderController {
                 "settlement=" + submission.outcome());
     }
 
+    /**
+     * 执行裁决的回执：退款类裁决会投递退款命令（走结算回执 ACCEPTED/DUPLICATE/REJECTED）；
+     * 继续履行/放款/驳回类不产生退款命令（{@code Optional.empty}），此时按"已执行、无退款"回执。
+     * 两种结局都落审计——"什么都没退"同样是管理员的一次真实处置。
+     */
+    private ActionReceipt arbitrationExecuteReceipt(OrderActionRequest body, ActiveTenant operator, String traceId,
+                                                    String ip, java.util.Optional<SettlementSubmission> submission) {
+        if (submission.isEmpty()) {
+            return receipt(body, operator, traceId, ip, "secondhand_order", "APPLIED",
+                    "裁决已执行（不产生退款命令）", "arbitration=executed-no-refund");
+        }
+        return settlementReceipt(body, operator, traceId, ip, "secondhand_order", submission.get());
+    }
+
     private ActionReceipt tradeReceipt(OrderActionRequest body, ActiveTenant operator, String traceId, String ip,
                                        SecondhandOrder order) {
         return receipt(body, operator, traceId, ip, "secondhand_order", "APPLIED", order.orderState().name(),
@@ -268,6 +299,35 @@ public class V2AdminOrderController {
             throw ErrorCode.VALIDATION_FAILED.of("强制退款必须携带 amountMinor（不得超过订单可退余额）");
         }
         return Money.ofMinor(body.amountMinor(), body.currency() == null ? "CNY" : body.currency());
+    }
+
+    /** 仲裁相关动作必须点名案号：不点名就只能对"某一单"操作，而一单可能有多起争议。 */
+    private static PublicId requireCaseId(OrderActionRequest body) {
+        if (body.caseId() == null) {
+            throw ErrorCode.VALIDATION_FAILED.of("仲裁裁决/执行必须携带 caseId（取自订单视图 arbitrationCaseId）");
+        }
+        return body.caseId();
+    }
+
+    private static ArbitrationCase.Ruling requireRuling(OrderActionRequest body) {
+        if (body.ruling() == null) {
+            throw ErrorCode.VALIDATION_FAILED.of("RULE_ARBITRATION 必须携带 ruling（裁决结论）");
+        }
+        return body.ruling();
+    }
+
+    /**
+     * 裁决退款额：退款类裁决（REFUND_FULL/REFUND_PARTIAL）必须给金额；其余（继续履行/放款/驳回）
+     * 不得携带——否则一次裁决就会顺带退一笔合同里不存在的钱。
+     */
+    private static Money requireRulingAmount(OrderActionRequest body) {
+        if (body.ruling().requiresRefund()) {
+            return requireAmount(body);
+        }
+        if (body.amountMinor() != null) {
+            throw ErrorCode.VALIDATION_FAILED.of(body.ruling() + " 不产生退款，不得携带 amountMinor");
+        }
+        return Money.ZERO_CNY;
     }
 
     private static PublicId requireApproval(OrderActionRequest body) {

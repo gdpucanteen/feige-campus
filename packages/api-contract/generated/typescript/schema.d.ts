@@ -474,6 +474,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/verifications/{id}/evidence-bytes": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 资源 ID */
+                id: components["parameters"]["ResourceIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 同源代理写入认证材料字节（H5 绕过浏览器直传的 CSP/CORS 限制）
+         * @description H5 页面 CSP 为 connect-src 'self'，浏览器无法把字节 PUT 到跨域的对象存储预签名地址。
+         *     本端点让客户端把字节 POST 到同源 /api/v2，由服务端代写既有 evidenceRef 对象（补传覆盖同一 key）。
+         *     守卫与 evidence-upload-url 一致：非本人/他校 404，非 PENDING 409，无材料槽 409。
+         */
+        post: operations["uploadVerificationEvidenceBytes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/admin/verifications": {
         parameters: {
             query?: never;
@@ -1275,7 +1303,10 @@ export interface paths {
          */
         get: operations["listFavoriteItems"];
         put?: never;
-        /** 收藏到指定文件夹 */
+        /**
+         * 收藏到指定文件夹
+         * @description 移动语义——同一内容（或评论）在同一用户手里只属于一个收藏夹。把它收藏到另一个夹时， 该目标在原夹里的条目随之迁移到请求的夹；不会同时出现在两个夹，也不会留下计数看得见而列表读不到的条目。 重复收藏到同一个夹是幂等的（同 IdempotencyKey 重放同结果）。取消收藏（DELETE /reactions/{id}） 清掉该目标在本人所有夹里的条目。
+         */
         post: operations["addFavoriteItem"];
         delete?: never;
         options?: never;
@@ -1606,6 +1637,9 @@ export interface paths {
         /**
          * 校内在售二手商品列表
          * @description 只返回本校 ON_SALE 且未软删的商品；keyword 按标题不区分大小写子串匹配（% 与 _ 按字面量处理，超过 64 字符 400）。
+         *     **排序口径：按商品 ID（UUIDv7，时间序）倒序——最新发布的排在最前**，与卖家橱窗
+         *     （GET /secondhand/users/{id}/listings）同口径；游标即"上一页最后一条的 ID"，
+         *     向后翻页即时间上更旧。二手是"最新优先"的市场，越翻越新会与用户预期相反。
          */
         get: operations["listSecondhandListings"];
         put?: never;
@@ -1662,6 +1696,8 @@ export interface paths {
          * @description 只返回当前登录卖家在本校发布的商品：卖家身份取自 accessToken（请求体/查询参数不可指定卖家），
          *     含 REMOVED/SOLD 终态——"我发过的所有东西"是卖家自己的事实，管理在售与追溯历史都需要全量。
          *     游标为商品 ID（UUIDv7），与全域游标分页同口径。
+         *     **排序口径：按商品 ID 倒序（最新发布的排在最前）**，与校内浏览列表、卖家橱窗同口径——
+         *     "我发布的"主要用途是管理当前在售，把刚发的排在底部会让卖家每次都要翻到最后。
          */
         get: operations["listMySecondhandListings"];
         put?: never;
@@ -2025,9 +2061,12 @@ export interface paths {
         put?: never;
         /**
          * 卖家发货
-         * @description 交付事实（deliveryMode + trackingNo）随发货 CAS 冻结进订单并在订单视图回显（V73 起）。
+         * @description 交付事实（deliveryMode + trackingNo + note）随发货 CAS 冻结进订单并在订单视图回显（V73 起）。
          *     EXPRESS 必须带运单号（缺 → 400）；CAMPUS_PICKUP/IN_PERSON 是无运单交付，trackingNo 可省
          *     （配合订单的 pickupAddress 自取地点构成校园当面交付闭环），不要求也不接受编造的单号。
+         *     note（发货留言，给买家的交接说明）自 V80 起随发货落库并回显，不再是"收下即丢弃"。
+         *     幂等语义：**状态迁移型**——键用于入口防重复提交，恰好一次由发货 CAS 保证；对已发货订单
+         *     重放返回 409 CONFLICT，不返回首次结果。
          */
         post: operations["shipSecondhandOrder"];
         delete?: never;
@@ -2051,7 +2090,12 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 买家确认收货（不直接放款，放款由 complete 触发结算命令） */
+        /**
+         * 买家确认收货（不直接放款，放款由 complete 触发结算命令）
+         * @description 仅买方、仅已发货（SHIPPED）：确认收货把担保推进到"可放款"，不在此放款。
+         *     幂等语义：**状态迁移型**——键用于入口防重复提交，恰好一次由确认收货 CAS 保证；
+         *     对已确认/已完成的订单重放返回 409 CONFLICT，不返回首次结果。
+         */
         post: operations["confirmSecondhandOrder"];
         delete?: never;
         options?: never;
@@ -2103,7 +2147,16 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 申请退款（已发货订单不得绕过担保直接退款） */
+        /**
+         * 申请退款（已发货订单不得绕过担保直接退款）
+         * @description 仅未发货订单（shippingState=NOT_SHIPPED）可由买卖任一方发起；已发货订单必须走仲裁
+         *     （POST /{id}/arbitration），对已发货单调用本端点一律 409 TRADE_ALREADY_SHIPPED。
+         *     退款工单号由服务端现造（契约不提交），幂等键为 `<orderId>:ESCROW_REFUND:<ticketId>`，
+         *     避免"换个工单号"的重放对同一笔可退余额投出两条退款命令。
+         *     幂等语义：**状态迁移型**——重放返回 409 CONFLICT，不返回首次结果。
+         *     **退款申请不接受证据**：举证只属于仲裁案（本请求体已无 evidenceMediaIds），
+         *     要带凭证请先立案再走 POST /{id}/arbitration/{caseId}/evidence。
+         */
         post: operations["requestSecondhandRefund"];
         delete?: never;
         options?: never;
@@ -2126,7 +2179,13 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 完成订单并投递 ESCROW_RELEASE 结算命令 */
+        /**
+         * 完成订单并投递 ESCROW_RELEASE 结算命令
+         * @description 推进担保/结算两轴并投递 ESCROW_RELEASE 结算命令；响应里的 escrowReleased 在刚投递的那一刻
+         *     仍可能为 false，真实到账由资金上下文回执（settlementState → SETTLED）决定。
+         *     幂等语义：**状态迁移型**——键用于入口防重复提交，恰好一次由状态机 CAS 保证；
+         *     对已放款订单重放返回 409 CONFLICT，不返回首次结果。
+         */
         post: operations["completeSecondhandOrder"];
         delete?: never;
         options?: never;
@@ -2149,8 +2208,46 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 发起仲裁 */
+        /**
+         * 发起仲裁
+         * @description 由当事人一方发起（被申请人由服务端从订单事实取：申请人必须是买家或卖家，对方即被申请人，
+         *     不接受客户端指名第三人）。立案后案号在订单视图的 arbitrationCaseId 回显，
+         *     **举证是立案之后的独立用例**：POST /{id}/arbitration/{caseId}/evidence。
+         *     裁决与执行由管理端 POST /api/v2/admin/orders（RULE_ARBITRATION / EXECUTE_ARBITRATION）驱动。
+         *     幂等语义：**状态迁移型**——重放返回 409 CONFLICT，不返回首次结果。
+         */
         post: operations["openSecondhandArbitration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/secondhand/orders/{id}/arbitration/{caseId}/evidence": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 订单 ID */
+                orderId: components["parameters"]["OrderIdPath"];
+                /** @description 仲裁案 ID，取自订单视图的 arbitrationCaseId */
+                caseId: components["schemas"]["UuidV7"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 提交仲裁证据（当事人举证）
+         * @description 立案之后的举证入口：申请人、被申请人双方都可提交，证据落在争议案上（PII 密文存储，
+         *     不进日志）。举证窗口随案卷的 evidenceClosed 收敛——窗口关闭后提交一律 409。
+         *     只有本案当事人可提交：第三方 403；案号不属于本单 404。
+         *     幂等语义：**命令型**（新增证据行，非状态迁移）；同一 Idempotency-Key 重放返回首次结果。
+         */
+        post: operations["submitSecondhandArbitrationEvidence"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2327,6 +2424,8 @@ export interface paths {
          * 商品审核队列（按状态筛选）
          * @description 管理端商品列表：state 默认 REVIEWING（待审核队列），可查任意状态；租户谓词取自令牌。
          *     游标为商品 ID（UUIDv7），与全域游标分页同口径。
+         *     **排序口径：按商品 ID 升序（最早的排在最前）**——审核队列是 FIFO 工作队列，最久等待的
+         *     先处理，管理员刷新时头部不该被新提交顶掉。此**刻意与 C 端浏览列表的倒序相反**。
          */
         get: operations["adminListSecondhandListings"];
         put?: never;
@@ -3340,6 +3439,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/media/{id}/bytes": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 媒体 ID */
+                mediaId: components["parameters"]["MediaIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 同源代理上传媒体字节（H5 绕过浏览器直传的 CSP/CORS 限制）
+         * @description H5 页面 CSP 为 connect-src 'self'，浏览器无法把字节 PUT 到跨域的对象存储直传地址。本端点让客户端把字节 POST 到同源 /api/v2，由服务端代写对象存储；写入后仍须调用 POST /api/v2/media/{id}/complete 复核（三步契约不变，仅"上传"这一步换了执行者）。
+         */
+        post: operations["uploadMediaBytes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/media/{id}/download-url": {
         parameters: {
             query?: never;
@@ -4003,8 +4128,11 @@ export interface paths {
         get: operations["adminListOrders"];
         put?: never;
         /**
-         * 强制退款/放款/关闭等管理动作
+         * 强制退款/放款/关闭/仲裁裁决与执行等管理动作
          * @description 强制动作必须经同一状态机的强制迁移方法，并进入审批与审计（`ADMIN_ACTION_REQUIRES_APPROVAL`）。
+         *     仲裁裁决与执行也走本端点：action=RULE_ARBITRATION（需 caseId + ruling，退款类还需
+         *     amountMinor/currency）与 action=EXECUTE_ARBITRATION（需 caseId）。裁决金额由管理员独立给出，
+         *     绝不由申请人诉求的数额决定；执行按裁决金额投递退款命令（继续履行/放款/驳回类不产生退款）。
          */
         post: operations["adminActOnOrder"];
         delete?: never;
@@ -5233,6 +5361,14 @@ export interface components {
         /** @enum {string} */
         SecondhandOrderState: "CREATED" | "AWAITING_PAYMENT" | "PAID" | "SHIPPED" | "CONFIRMED" | "REFUND_REQUESTED" | "REFUNDED" | "COMPLETED" | "CLOSED";
         /**
+         * @description 订单列表筛选词表（服务端 SecondhandOrderRepository.ListState，逐字同序）。与 SecondhandOrderState
+         *     取值同域但**语义不同、拆成两个 schema**：本词表是"筛选谓词"，服务端把它映射为订单/付款/物流/
+         *     担保/结算的多轴 SQL 谓词（映射与响应的状态派生规则互逆）；而响应的 state 是五轴派生的展示值。
+         *     两者刻意不互相 $ref——合二为一会让"改筛选口径"和"改展示口径"变成同一处改动。
+         * @enum {string}
+         */
+        SecondhandOrderListState: "CREATED" | "AWAITING_PAYMENT" | "PAID" | "SHIPPED" | "CONFIRMED" | "REFUND_REQUESTED" | "REFUNDED" | "COMPLETED" | "CLOSED";
+        /**
          * @description 跑腿订单状态词表 V4（feige-commerce ErrandOrderState，逐字同序）：UNPAID 已下单待支付；PAID 已支付待接单（接单广场池）；ACCEPTED 已接单履约中；PICKED_UP 已取货；DELIVERED_AWAITING_CONFIRMATION 已送达待确认；COMPLETED_MANUAL 收货码完成；COMPLETED_AUTO 到期自动完结；COMPLETED_ADMIN 管理员人工完结；CANCELLED 已取消（关单方式见 closeKind）；DISPUTED 待确认期异议（阻断自动完结）；POST_COMPLETION_DISPUTE 售后期争议（不改写完成事实）。三种完成态与 CANCELLED 是终态；售后期争议不是终态，必须还原到原完成态。V3 的 CREATED/AWAITING_PAYMENT/OPEN/DELIVERED/COMPLETED/EXPIRED 派生词全部废止
          * @enum {string}
          */
@@ -5637,12 +5773,21 @@ export interface components {
             /** @description 角色开启 MFA 时必填的一次性口令 */
             otpCode?: string;
         };
+        /**
+         * @description 作者公开快照。只有 authorId 是恒在的真事实；handle/verification/avatarUrl 取决于身份域能否按
+         *     账号 ID 读到该行（应用按 `default-property-inclusion: non_null` 序列化，读不到即整键**缺席**，
+         *     不是 null）。因此它们**不列为 required**：客户端必须容忍缺席并按"未知"降级渲染，
+         *     不得按必填写死取值——尤其不得用"交易对手多半已认证"之类猜测补一个 verification。
+         */
         AuthorSnapshotPublic: {
             /** @description 匿名内容下是稳定别名 ID，绝不携带真实用户 ID */
             authorId: components["schemas"]["UuidV7"];
-            handle: string;
+            /** @description 展示名；身份域读不到该账号行时缺席 */
+            handle?: string;
+            /** @description 头像地址；无头像或读不到时缺席 */
             avatarUrl?: string;
-            verification: components["schemas"]["VerificationStatus"];
+            /** @description 认证态；身份域读不到该账号行时缺席 */
+            verification?: components["schemas"]["VerificationStatus"];
             anonymous?: boolean;
             /** @description 是否被访问策略脱敏 */
             masked?: boolean;
@@ -5961,6 +6106,11 @@ export interface components {
             items: components["schemas"]["Follow"][];
             nextCursor?: components["schemas"]["CursorOrNull"];
             hasMore: components["schemas"]["HasMore"];
+            /**
+             * Format: int64
+             * @description 该关系的真实总数（FOLLOWING=目标关注的人数，FOLLOWERS=目标的粉丝数），按生效事实 COUNT。 它不等于"你能翻到的条目数"：隐私设置不可见的人不出现在 items 里，但仍计入关系总数—— 计数表达的是"关注了/被关注了多少人"，不是"你能看见多少"。
+             */
+            total: number;
         };
         FollowRequest: {
             targetUserId: components["schemas"]["UuidV7"];
@@ -6619,7 +6769,7 @@ export interface components {
              */
             deliveryMode: "CAMPUS_PICKUP" | "EXPRESS" | "IN_PERSON";
             trackingNo?: string;
-            /** @description 发货留言；当前收下不落库不回显（物流备注无写入口） */
+            /** @description 发货留言（给买家的交接说明）；V80 起随发货冻结进订单并在订单视图回显 */
             note?: string;
         };
         SecondhandRefundRequest: {
@@ -6628,15 +6778,21 @@ export interface components {
             /** @enum {string} */
             reason: "NOT_AS_DESCRIBED" | "DAMAGED" | "NOT_RECEIVED" | "CHANGE_MIND" | "SELLER_CANCEL" | "OTHER";
             detail?: string;
-            evidenceMediaIds?: components["schemas"]["UuidV7"][];
         };
+        /** @description 立案请求。举证不在立案里——立案后用 POST /{id}/arbitration/{caseId}/evidence 单独提交。 */
         ArbitrationRequest: {
             /** @enum {string} */
             claimType: "REFUND_FOR_ME" | "REFUND_FOR_SELLER" | "SPLIT" | "COMPENSATION";
             description: string;
-            evidenceMediaIds?: components["schemas"]["UuidV7"][];
+            /** @description 诉求金额（仅作留痕参考）；裁决金额由管理员独立给出，绝不由它决定 */
             claimedAmountMinor?: components["schemas"]["MoneyMinor"];
             currency?: components["schemas"]["CurrencyCode"];
+        };
+        ArbitrationEvidenceRequest: {
+            /** @description 证据文件引用（媒体 ID 或受控存储路径）；内容按密文落案卷，PII 不进日志 */
+            fileReference: string;
+            /** @description 证据说明（这份材料证明什么） */
+            description?: string;
         };
         SecondhandOrder: {
             id: components["schemas"]["UuidV7"];
@@ -6652,15 +6808,19 @@ export interface components {
             amountMinor: components["schemas"]["MoneyMinor"];
             refundAmountMinor?: components["schemas"]["MoneyMinor"];
             currency: components["schemas"]["CurrencyCode"];
-            paymentId?: components["schemas"]["UuidV7"];
-            refundId?: components["schemas"]["UuidV7"];
             /** @description 担保是否已放款；未放款不得标记完成 */
             escrowReleased?: boolean;
             /** @enum {string} */
             arbitrationState?: "NONE" | "OPEN" | "RESOLVED" | "REJECTED";
+            /** @description 最近一件争议案的 ID（举证入口 /arbitration/{caseId}/evidence 与裁决都要按它寻址）；从无争议时缺席 */
+            arbitrationCaseId?: components["schemas"]["UuidV7"];
             /** @enum {string} */
             deliveryMode?: "CAMPUS_PICKUP" | "EXPRESS" | "IN_PERSON";
             trackingNo?: string;
+            /** @description 买家下单留言（给卖家的交接说明，V80 起随单冻结落库）；未填缺席 */
+            remark?: string;
+            /** @description 卖家发货留言（V80 起随发货冻结落库）；未填或未发货缺席 */
+            shipNote?: string;
             /** Format: int64 */
             version?: number;
             createdAt: components["schemas"]["DateTimeRfc3339"];
@@ -7595,14 +7755,26 @@ export interface components {
             /** @enum {string} */
             bizType: "SECONDHAND" | "ERRAND";
             /** @enum {string} */
-            action: "FORCE_REFUND" | "FORCE_RELEASE_ESCROW" | "FORCE_COMPLETE" | "FORCE_CANCEL" | "CLOSE";
+            action: "FORCE_REFUND" | "FORCE_RELEASE_ESCROW" | "FORCE_COMPLETE" | "FORCE_CANCEL" | "CLOSE" | "RULE_ARBITRATION" | "EXECUTE_ARBITRATION";
+            /** @description 动作理由；仲裁裁决/执行的 reason 同时进案卷案由与审计 */
             reason: string;
             /** @description 二次确认审批单；缺失时返回 409 ADMIN_ACTION_REQUIRES_APPROVAL */
             approvalId?: components["schemas"]["UuidV7"];
-            /** @description 强制退款额，不得超过可退余额 */
+            /** @description 强制退款额 / RULE_ARBITRATION 的裁决退款额，不得超过可退余额 */
             amountMinor?: components["schemas"]["MoneyMinor"];
             currency?: components["schemas"]["CurrencyCode"];
+            /** @description 仲裁案 ID；action=RULE_ARBITRATION/EXECUTE_ARBITRATION 时必填（取自订单视图 arbitrationCaseId） */
+            caseId?: components["schemas"]["UuidV7"];
+            /** @description action=RULE_ARBITRATION 时必填；REFUND_FULL/REFUND_PARTIAL 必须同时给 amountMinor */
+            ruling?: components["schemas"]["ArbitrationRuling"];
         };
+        /**
+         * @description 仲裁裁决词表（feige-commerce ArbitrationCase.Ruling，逐字同序）：CONTINUE_PERFORMANCE 继续履行、
+         *     不得退款；REFUND_FULL 全额退款给买家；REFUND_PARTIAL 部分退款、剩余仍可放款；
+         *     RELEASE_ESCROW 直接放款给卖家；DISMISS_CLAIM 驳回申请。前四个之外只有 DISMISS_CLAIM 是"驳回"。
+         * @enum {string}
+         */
+        ArbitrationRuling: "CONTINUE_PERFORMANCE" | "REFUND_FULL" | "REFUND_PARTIAL" | "RELEASE_ESCROW" | "DISMISS_CLAIM";
         AdminReport: {
             id: components["schemas"]["UuidV7"];
             /** @enum {string} */
@@ -9293,7 +9465,16 @@ export interface components {
     parameters: {
         /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
         ClientVersion: string;
-        /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+        /**
+         * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+         *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+         *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+         *       重放返回首次结果，HTTP 与首次一致；
+         *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+         *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+         *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+         *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+         */
         IdempotencyKey: string;
         /** @description 仅供应商回调路由使用：正常由适配器从供应商通知 ID 派生，压测/演练时可显式提供。 */
         IdempotencyKeyOptional: string;
@@ -9340,7 +9521,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -9381,7 +9571,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -9413,7 +9612,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -9494,7 +9702,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -9524,7 +9741,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -9557,7 +9783,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -9590,7 +9825,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -9621,7 +9865,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -9650,7 +9903,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -9682,7 +9944,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -9714,7 +9985,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -9803,7 +10083,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -9831,7 +10120,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -9943,7 +10241,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -10000,7 +10307,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -10020,6 +10336,50 @@ export interface operations {
                     "application/json": components["schemas"]["VerificationEvidenceUploadUrl"];
                 };
             };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    uploadVerificationEvidenceBytes: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description 资源 ID */
+                id: components["parameters"]["ResourceIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description 已写入（无响应体） */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
@@ -10063,7 +10423,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -10099,7 +10468,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -10135,7 +10513,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -10229,7 +10616,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -10300,7 +10696,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -10362,7 +10767,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -10392,7 +10806,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -10429,7 +10852,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -10495,7 +10927,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -10561,7 +11002,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -10597,7 +11047,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -10753,7 +11212,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -10850,7 +11318,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -10914,7 +11391,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -11007,7 +11493,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -11044,7 +11539,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -11074,7 +11578,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -11145,7 +11658,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -11181,7 +11703,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -11215,7 +11746,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -11309,7 +11849,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -11341,7 +11890,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -11370,7 +11928,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -11440,7 +12007,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -11510,7 +12086,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -11572,7 +12157,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -11639,7 +12233,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -11676,7 +12279,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -11707,7 +12319,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -11738,7 +12359,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -11769,7 +12399,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -11801,7 +12440,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -11863,7 +12511,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -11894,7 +12551,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -11945,7 +12611,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -12000,7 +12675,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -12073,7 +12757,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -12135,7 +12828,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -12203,7 +12905,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -12265,7 +12976,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -12297,7 +13017,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -12362,7 +13091,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -12399,7 +13137,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -12516,7 +13263,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -12548,7 +13304,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -12576,7 +13341,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -12612,7 +13386,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -12643,7 +13426,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -12676,7 +13468,8 @@ export interface operations {
                 limit?: components["parameters"]["Limit"];
                 /** @description BUYER=我买到的，SELLER=我卖出的 */
                 role?: "BUYER" | "SELLER";
-                state?: components["schemas"]["SecondhandOrderState"];
+                /** @description 按状态筛选；服务端映射为多轴谓词（与响应 state 的派生规则互逆），非法取值 400 */
+                state?: components["schemas"]["SecondhandOrderListState"];
             };
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
@@ -12705,7 +13498,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -12767,7 +13569,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -12804,7 +13615,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -12836,7 +13656,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -12869,7 +13698,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -12906,7 +13744,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -12938,7 +13785,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -12969,13 +13825,70 @@ export interface operations {
             409: components["responses"]["Conflict"];
         };
     };
+    submitSecondhandArbitrationEvidence: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description 订单 ID */
+                orderId: components["parameters"]["OrderIdPath"];
+                /** @description 仲裁案 ID，取自订单视图的 arbitrationCaseId */
+                caseId: components["schemas"]["UuidV7"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArbitrationEvidenceRequest"];
+            };
+        };
+        responses: {
+            /** @description 证据已登记 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecondhandOrder"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
     paySecondhandOrder: {
         parameters: {
             query?: never;
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -13059,7 +13972,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -13175,7 +14097,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -13369,7 +14300,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -13434,7 +14374,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -13526,7 +14475,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -13560,7 +14518,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -13598,7 +14565,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -13635,7 +14611,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -13673,7 +14658,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -13711,7 +14705,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -13750,7 +14753,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -13787,7 +14799,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -13856,7 +14877,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -13921,7 +14951,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -13983,7 +15022,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -14021,7 +15069,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -14053,7 +15110,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -14110,7 +15176,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -14166,7 +15241,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -14224,7 +15308,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -14347,7 +15440,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -14569,7 +15671,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -14603,7 +15714,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -14615,6 +15735,53 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description 媒体复核结果 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Media"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    uploadMediaBytes: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description 媒体 ID */
+                mediaId: components["parameters"]["MediaIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description 代理写入后的媒体记录（通常仍为 PENDING_UPLOAD，待 complete 复核） */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -14666,7 +15833,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -14699,7 +15875,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -14911,7 +16096,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -15031,7 +16225,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -15095,7 +16298,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -15131,7 +16343,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -15192,7 +16413,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -15224,7 +16454,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -15340,7 +16579,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -15373,7 +16621,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -15409,7 +16666,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -15466,7 +16732,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -15567,7 +16842,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -15665,7 +16949,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -15766,7 +17059,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -15803,7 +17105,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -15840,7 +17151,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -15912,7 +17232,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -15948,7 +17277,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -16012,7 +17350,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -16136,7 +17483,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -16170,7 +17526,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -16207,7 +17572,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -16273,7 +17647,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -16306,7 +17689,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -16374,7 +17766,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -16438,7 +17839,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -16502,7 +17912,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -16535,7 +17954,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -16596,7 +18024,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -16809,7 +18246,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -16874,7 +18320,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -16962,7 +18417,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -17049,7 +18513,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -17117,7 +18590,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -17182,7 +18664,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -17251,7 +18742,16 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
-                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;

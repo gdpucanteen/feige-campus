@@ -494,9 +494,14 @@ public class V2AdminOperationController {
      * 全部 400 "未登记主体"——一个完全合法的请求换来一句"你的请求不合法"。收型之后：词表由类型保证，
      * 映射只在这里发生一处，读不到的主体按能力未配置显式拒绝（见 {@link ExportResource}）。
      *
-     * <p>{@code format} 与 {@code piiMode} 收型但**不改变行为**：今天没有任何一种格式会真的产出文件
-     * （没有 worker、契约也没有取件路由），所以两者只作为事实记进任务的 filterSummary。
-     * 刻意不给 XLSX 单独报错——那会让人以为 CSV 这条路是通的。
+     * <p>{@code format} 与 {@code piiMode} 收型但**不改变行为**：今天只有 CSV 一种产出格式，
+     * 所以两者只作为事实记进任务的 filterSummary。刻意不给 XLSX 单独报错——那会让人以为
+     * XLSX 这条路是通的。（2026-10-12 全维度审查修正：此处原写"没有任何一种格式会真的产出文件
+     * （没有 worker、契约也没有取件路由）"，**三处都与事实相反**——worker 是
+     * {@code AdminExportJobWorker}（342 行、{@code V2PlatformConfiguration} 装配、
+     * {@code AdminExportJobDispatcher} 每 5 秒调度），取件路由是
+     * {@code GET /api/v2/admin/exports/{jobId}}，实现就在本文件下方的
+     * {@code exportJobs.download(...)}。删掉的是那半句理由，前半句"收型但不改变行为"经核对仍然成立。）
      */
     public record ExportCreateRequest(@NotNull ExportResource resource, @NotNull ExportFormat format,
                                       Instant from, Instant to,

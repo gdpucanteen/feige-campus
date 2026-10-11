@@ -81,13 +81,16 @@ describe('反馈工单页（V2）', () => {
     wrapper.unmount()
   })
 
-  it('成功文案只说状态推进，不谎称"已回复用户"', async () => {
+  it('成功文案同时说状态推进与说明已保存（V36 起 reply 有落点，不再声称"不落库"）', async () => {
     const wrapper = await mountPage()
     wrapper.vm.openAction(wrapper.vm.list.rows.value[0], 'IN_PROGRESS')
     wrapper.vm.reply = '已受理'
     await wrapper.vm.confirm()
     await flushPromises()
-    expect(mockElMessage.success).toHaveBeenCalledWith('工单状态已推进为 处理中（处置说明当前不落库）')
+    expect(mockElMessage.success).toHaveBeenCalledWith('工单状态已推进为 处理中，处置说明已保存')
+    // 回归守卫：旧文案"（处置说明当前不落库）"与同页渲染的 repliedAt 列自相矛盾
+    // （列表「回复时间」列只在回复入库后才被填充），说"不落库"会诱导管理员敷衍填写。
+    expect(mockElMessage.success.mock.calls[0][0]).not.toContain('不落库')
     expect(mockAdminApi.listFeedback).toHaveBeenCalledTimes(2)
     wrapper.unmount()
   })

@@ -68,7 +68,12 @@ public final class AdminAuditService {
      * {@code mfa.<动作名>} 与 {@code mfa.enrollment.confirm} 更是<b>同一个动作码既写拒绝又写通过</b>，只能靠 reason
      * 文案读。V28 补了这列、{@code JooqAuditTrail} 写值，读侧也把它下发成契约的
      * {@code AuditLog.state}（ALLOWED→APPLIED / DENIED→DENIED / 列为 NULL→UNKNOWN）——台账 §49 收写侧、§52 收读侧。
-     * 仍然没做的一件事：{@code /admin/audit-logs} 没有 {@code state} 筛选参数，"只查被拒的"还做不到。
+     * 已经补齐的一件事：{@code /admin/audit-logs} 有 {@code state} 筛选参数（契约 {@code openapi.yaml}
+     * 的 {@code state} 查询参数 + {@code V2AdminReadController} 把它收进 {@code AuditFilter}），
+     * "只查被拒的"可以做到——该参数按上面那套三态取值（APPLIED / DENIED / UNKNOWN），
+     * 由 {@code operation_audit.outcome} 落值，不是客户端自己判的。
+     * （2026-10-12 全维度审查修正：此处原写"没有 {@code state} 筛选参数，'只查被拒的'还做不到"，
+     * 与契约和读侧实现都相反；这类"登记说没有、实际有"的注释会劝退使用者，已按代码校正。）
      *
      * <p><b>{@code requiresApproval} 只标在资金类动作上，这是按契约定的而不是按"看着严重"定的</b>：
      * 全仓契约请求体里只有一个审批引用字段（{@code openapi.yaml} 全文 {@code approvalId} 命中 1 处、
@@ -95,6 +100,10 @@ public final class AdminAuditService {
         ORDER_FORCE_CANCEL(true),
         /** 管理员关闭未成交订单 */
         ORDER_CLOSE(true),
+        /** 仲裁裁决（给出裁决结论与裁决退款额，直接决定资金的去向） */
+        ARBITRATION_RULE(true),
+        /** 执行仲裁裁决（按裁决金额投递退款命令；可能真实出账） */
+        ARBITRATION_EXECUTE(true),
         /** 账号封禁 */
         ACCOUNT_BAN(false),
         /** 账号解封 */

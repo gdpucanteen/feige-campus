@@ -54,7 +54,17 @@
       -->
       <view v-if="canAttachMedia" class="v2-publish__media">
         <view v-for="item in mediaItems" :key="item.key" class="v2-publish__media-item">
-          <image class="v2-publish__media-thumb" :src="item.filePath" mode="aspectFill" />
+          <image
+            v-if="item.filePath || item.remoteUrl"
+            class="v2-publish__media-thumb"
+            :src="item.filePath || item.remoteUrl"
+            mode="aspectFill"
+          />
+          <!-- 草稿还原项：本地临时路径已失效，缩略图还没取回来时用"已上传"占位，
+               不让用户看到裂图，也不让格子从列表里消失 -->
+          <view v-else class="v2-publish__media-thumb v2-publish__media-thumb--placeholder">
+            <text>已上传</text>
+          </view>
           <view v-if="item.status === 'uploading'" class="v2-publish__media-mask">
             <view class="feige-spinner v2-publish__media-spinner" />
           </view>
@@ -228,7 +238,7 @@
         </button>
       </FeigeBottomSheet>
 
-      <text v-if="draftRestored" class="v2-publish__hint">已恢复上次未发布的草稿（图片附件需重新添加）</text>
+      <text v-if="draftRestored" class="v2-publish__hint">已恢复上次未发布的草稿（已上传的图片已一并保留）</text>
       <text v-if="validationText" class="v2-publish__error">{{ validationText }}</text>
     </view>
   </view>
@@ -244,12 +254,13 @@ import { useFontScale } from '../../shared/theme'
  * "图片"类型：契约 ContentCreateRequest.mediaIds（maxItems 9，purpose 固定 CONTENT_IMAGE）
  * 承接媒体——选图后逐张走 /media 三步直传（uploadMediaFile），成功收集 mediaId，
  * 提交时放进 createContent 请求体；上传失败/仍在上传的图片不允许混进发布结果，
- * 必须重试或移除，避免"以为图发了其实没发"。图片附件不落草稿（小程序临时路径
- * 不保证跨进程存活），恢复草稿只还原文本。
+ * 必须重试或移除，避免"以为图发了其实没发"。图片附件里**已上传成功的那批**随草稿落
+ * mediaId（服务端事实，跨进程存活），提交失败重进即还原、不必重传（论坛 P2-6）；
+ * 只有本地临时路径、还没传完的那批仍从空列表开始（小程序临时路径不保证跨进程存活）。
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import Taro, { getCurrentPages } from '@tarojs/taro'
-import { createContent, listFollows, topicsPager, type TopicSummary } from '../../services/api/content'
+import { createContent, getMediaDownloadUrl, listFollows, topicsPager, type TopicSummary } from '../../services/api/content'
 import { generateIdempotencyKey } from '../../services/api/client'
 import type { Content } from '../../services/api/content'
 import { uploadMediaFile } from '../../services/api/media'
@@ -388,6 +399,13 @@ type ContentKind = components['schemas']['ContentKind']
 type ContentCreateInput = components['schemas']['ContentCreateRequest']
 
 const DRAFT_KEY = 'v2_publish_draft_v2'
+/**
+ * 附件草稿（论坛 P2-6）：只落"已上传成功"的那部分——`mediaId` 是**服务端事实**，
+ * 跨进程存活；而本地 `filePath`（小程序临时路径）不保证存活，所以不落。此前附件整块
+ * 不进草稿，直传已经成功的图在提交失败后全部白费，用户重进只能重选重传，服务端则留下
+ * 一批再也没人引用的孤儿媒体。落 mediaId 后：重进即还原这批图，提交失败不必重传。
+ */
+const DRAFT_MEDIA_KEY = 'v2_publish_draft_media_v2'
 /** 待提交的幂等键与其载荷快照：失败重试同载荷复用同键（论坛 P1-21），载荷变化即换键。 */
 let pendingIdempotencyKey = ''
 let pendingPayloadSnapshot = ''
@@ -403,6 +421,8 @@ type PublishMediaItem = {
   filePath: string
   status: 'uploading' | 'done' | 'failed'
   mediaId?: string
+  /** 草稿还原项的缩略图：`filePath` 只在本次会话内有效，还原后按 mediaId 现取短时效下载地址。 */
+  remoteUrl?: string
   errorText?: string
 }
 
@@ -500,6 +520,59 @@ watch(form, () => {
   Taro.setStorageSync(DRAFT_KEY, JSON.stringify(form.value))
 }, { deep: true })
 
+/**
+ * 附件草稿随 mediaItems 落盘：只留 {@code status==='done' && mediaId} 的项。
+ * 上传中/失败的项没有服务端事实可留（只有一个本次会话有效的临时路径），落盘也没法还原。
+ */
+watch(mediaItems, (items) => {
+  if (state.value === 'success') return
+  const uploaded = items
+    .filter((item) => item.status === 'done' && item.mediaId)
+    .map((item) => ({ key: item.key, mediaId: item.mediaId as string }))
+  try {
+    if (uploaded.length === 0) Taro.removeStorageSync(DRAFT_MEDIA_KEY)
+    else Taro.setStorageSync(DRAFT_MEDIA_KEY, JSON.stringify(uploaded))
+  } catch {
+    // 落盘失败不阻塞发布：附件草稿是尽力而为，正文草稿不受影响
+  }
+}, { deep: true })
+
+/** 还原"已上传成功"的附件为 done 态（filePath 留空，缩略图另取），损坏时按空列表处理。 */
+function restoreDraftMedia(): PublishMediaItem[] {
+  try {
+    const raw = Taro.getStorageSync(DRAFT_MEDIA_KEY)
+    if (typeof raw !== 'string' || raw.length === 0) return []
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    const restored: PublishMediaItem[] = []
+    for (const entry of parsed) {
+      if (entry === null || typeof entry !== 'object') continue
+      const candidate = entry as { key?: unknown; mediaId?: unknown }
+      if (typeof candidate.key !== 'string' || typeof candidate.mediaId !== 'string') continue
+      if (!candidate.mediaId) continue
+      restored.push({ key: candidate.key, filePath: '', status: 'done', mediaId: candidate.mediaId })
+      if (restored.length >= MAX_MEDIA_COUNT) break
+    }
+    return restored
+  } catch {
+    Taro.removeStorageSync(DRAFT_MEDIA_KEY)
+    return []
+  }
+}
+
+/** 还原项的缩略图（尽力而为）：取不到（如仍在审核）保留"已上传"占位，绝不因此阻断发布。 */
+async function resolveDraftMediaThumbs(): Promise<void> {
+  for (const item of [...mediaItems.value]) {
+    if (!item.mediaId || item.filePath || item.remoteUrl) continue
+    try {
+      const download = await getMediaDownloadUrl(item.mediaId)
+      updateItem(item.key, { remoteUrl: download.url })
+    } catch {
+      // 取不到预览地址：格子显示"已上传"，发布时服务端仍会做终审
+    }
+  }
+}
+
 function selectKind(kind: ContentKind): void {
   if (form.value.kind === kind) return
   form.value.kind = kind
@@ -530,8 +603,12 @@ function restoreDraft(): void {
     // 草稿损坏时按空草稿处理，绝不阻塞发帖
     Taro.removeStorageSync(DRAFT_KEY)
   }
-  // 图片附件不落草稿：临时文件跨进程不保证存活，恢复后一律从空列表开始
-  mediaItems.value = []
+  // 附件：已上传成功的那批（有 mediaId）还原为 done 态，缩略图按 mediaId 现取；
+  // 只有本地 path、还没传完的那批无法跨进程还原，仍从空列表开始（论坛 P2-6）。
+  mediaItems.value = restoreDraftMedia()
+  if (mediaItems.value.length > 0) void resolveDraftMediaThumbs()
+  // 附件也算草稿内容：正文为空但图还在时同样要提示，否则用户以为什么都没恢复
+  draftRestored.value = draftRestored.value || mediaItems.value.length > 0
 }
 
 // ---------- 图片上传（CONTENT_IMAGE → mediaIds） ----------
@@ -593,6 +670,17 @@ function validate(): string {
   if (canAttachMedia.value) {
     if (mediaUploading.value) return '图片上传中，请稍候再发布'
     if (mediaItems.value.some((item) => item.status === 'failed')) return '有图片未上传成功，请重试或移除后再发布'
+  }
+  // 投票选项本地先按契约口径校验（2~4 项非空互异），与 handlePublish 构造载荷同口径（论坛审查
+  // 2026-10-12 P2-5）：这段校验原先放在 state='submitting' 之后、失败即置 state='error'，而 error
+  // 分支只渲染 errorText（此处为空串）→ 用户落进无原因、无返回编辑入口的空白错误页。改到校验链里，
+  // 与"正文不能为空"同路径：validationText 就地显示，编辑器保持可见。
+  if (form.value.kind === 'POLL') {
+    const options = pollOptionInputs.value.map((option) => option.trim()).filter(Boolean)
+    if (options.length < MIN_POLL_OPTIONS || options.length > MAX_POLL_OPTIONS) {
+      return `投票需要 ${MIN_POLL_OPTIONS}~${MAX_POLL_OPTIONS} 个选项`
+    }
+    if (new Set(options).size !== options.length) return '投票选项不能重复'
   }
   return ''
 }
@@ -690,20 +778,10 @@ async function handlePublish(): Promise<void> {
     if (scheduledAt.value) payload.scheduledAt = scheduledAt.value.toISOString()
     // 串文续写（串文 v1）：路由参数携带的串根进载荷（服务端校验同作者/POST/已发布并归一根）
     if (threadRootId.value) payload.threadRootId = threadRootId.value
-    // 投票选项（POLL 专属）：本地先按契约口径校验（2~4 项非空互异），服务端 ContentRecord 同口径兜底
+    // 投票选项（POLL 专属）：口径已在 validate() 校验通过，这里只按契约口径构造载荷
+    // （2~4 项、去空白）；服务端 ContentRecord 同口径兜底。
     if (form.value.kind === 'POLL') {
-      const options = pollOptionInputs.value.map((option) => option.trim()).filter(Boolean)
-      if (options.length < MIN_POLL_OPTIONS || options.length > MAX_POLL_OPTIONS) {
-        validationText.value = `投票需要 ${MIN_POLL_OPTIONS}~${MAX_POLL_OPTIONS} 个选项`
-        state.value = 'error'
-        return
-      }
-      if (new Set(options).size !== options.length) {
-        validationText.value = '投票选项不能重复'
-        state.value = 'error'
-        return
-      }
-      payload.pollOptions = options
+      payload.pollOptions = pollOptionInputs.value.map((option) => option.trim()).filter(Boolean)
     }
 
     // 幂等键跨重试复用（论坛 P1-21）：弱网下请求超时但服务端已落库时，"重试发布"若换新键
@@ -720,6 +798,7 @@ async function handlePublish(): Promise<void> {
     pendingIdempotencyKey = ''
     pendingPayloadSnapshot = ''
     Taro.removeStorageSync(DRAFT_KEY)
+    Taro.removeStorageSync(DRAFT_MEDIA_KEY)
     if (scheduledAt.value) {
       // 定时语义如实呈现：审核通过但未到点前内容不可见，到点由平台调度自动发布
       void Taro.showToast({ title: `已定时 ${scheduledAtText.value}，过审后到点自动发布`, icon: 'none', duration: 3000 })
@@ -738,6 +817,7 @@ function retryPublish(): void {
 function resetForAnother(): void {
   form.value = { kind: 'POST', title: '', body: '', anonymous: false, visibility: 'SCHOOL_ONLY' }
   mediaItems.value = []
+  Taro.removeStorageSync(DRAFT_MEDIA_KEY)
   draftRestored.value = false
   published.value = null
   pendingIdempotencyKey = ''
@@ -1051,6 +1131,12 @@ defineExpose({
     background: var(--feige-surface-muted);
   }
   &__media-thumb { width: 100%; height: 100%; display: block; }
+  /* 草稿还原项的占位：本地路径已失效、缩略图未取回时的兜底，不能让格子空成裂图 */
+  &__media-thumb--placeholder {
+    display: flex; align-items: center; justify-content: center;
+    font-size: 20rpx; color: var(--feige-text-tertiary);
+    background: var(--feige-surface-muted);
+  }
   &__media-mask {
     position: absolute; inset: 0;
     background: rgba(0, 0, 0, 0.45);

@@ -87,7 +87,10 @@ public class V2AdminReadController {
     public record AdminContentListView(List<AdminContentView> items, String nextCursor, boolean hasMore) {
     }
 
-    /** 契约 {@code AuthorSnapshotPublic} 的形状（authorId/handle/verification 必填）。 */
+    /**
+     * 契约 {@code AuthorSnapshotPublic} 的形状：只有 {@code authorId} 是恒在的真事实，
+     * {@code handle}/{@code verification} 都随身份域能否按账号 ID 读到该行而定（可选格）。
+     */
     public record AuthorSnapshotPublicView(String authorId, String handle, String verification) {
     }
 
@@ -115,14 +118,19 @@ public class V2AdminReadController {
     }
 
     /**
-     * 作者快照：契约 {@code AuthorSnapshotPublic} 把 authorId/handle/verification 三格都写进 required，
-     * 所以这里只发"身份侧确实有这一行"的快照。账号行取不到时<b>整个 author 缺席</b>
+     * 作者快照：只有 authorId 是恒在的真事实。账号行取不到时<b>整个 author 缺席</b>
      * （{@code AdminContentRecord.author} 本就可选），而不是发一枚只有别名 ID 的空壳——
-     * 页面的标签表按 required 建，收到空壳会把"身份侧没说"显示成"这一格是空的"，
+     * 页面的标签表按契约建，收到空壳会把"身份侧没说"显示成"这一格是空的"，
      * 而"没这个人"与"这个人没认证"在审核台上是两种不同的事实。
      *
-     * <p>verification 过出参闸而不是直接 {@code .name()}：出处是身份侧的 VerificationStatus 枚举，
-     * 今天与契约同集，但枚举加一格而契约忘改时，这一格会先在这里红，而不是悄悄发给页面。
+     * <p>{@code verification} 在契约里是<b>可选格</b>（身份域读不到该账号行时整键缺席，不是 null），
+     * 所以只能走 {@code emitOrOmit}：身份侧没给就真的不发，让客户端按"未知"降级渲染。
+     * 此处若用 {@code requireEmitted}（必发格口径），一行读不到认证态的数据会把整页打死，
+     * 而出参门禁正是为拦住这种"可选格报错"才把它判红的。
+     *
+     * <p>仍要过出参闸而不是直接 {@code .name()}：出处是身份侧的 VerificationStatus 枚举，
+     * 今天与契约同集，但枚举加一格而契约忘改时，这一格会被闸悄悄抹成"缺席"——
+     * 这正是可选格该有的退化方向（比必发格的"整页 500"温和，但同样不该被引入）。
      */
     private AuthorSnapshotPublicView authorSnapshot(String accountId) {
         if (accountId == null) {
@@ -131,8 +139,8 @@ public class V2AdminReadController {
         PublicId authorId = PublicId.parse(accountId);
         return authorQuery.findAuthor(authorId)
                 .map(snapshot -> new AuthorSnapshotPublicView(accountId, snapshot.handle(),
-                        AdminStateVocabulary.requireEmitted("AuthorSnapshotPublic.verification",
-                                snapshot.verification().name(), authorId)))
+                        AdminStateVocabulary.emitOrOmit("AuthorSnapshotPublic.verification",
+                                snapshot.verification() == null ? null : snapshot.verification().name())))
                 .orElse(null);
     }
 

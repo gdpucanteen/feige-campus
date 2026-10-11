@@ -42,11 +42,21 @@ const GAPS: CapabilityGap[] = [
   // 消费——登记的是参数，不是页面，见下面的登记与 local-filter-gating.spec 的认领清单）。
   {
     // 台账 §41：会话吊销与版主授予/回收已装配（各落一行 operation_audit），三条登记同步摘掉。
+    //
+    // RESET_CREDENTIAL：本动作**已完整实现**（V2AdminModerationController#resetCredentialReceipt
+    // → identity.adminResetCredential，含 HighRiskAction.CREDENTIAL_RESET 的 MFA，临时密码经
+    // SMS 网关投递、响应绝不回显）。留登记的原因**不是"没做"**，而是它按**运行时**渠道能力
+    // fail-closed：SMS 未接线时在任何状态变更之前抛 CAPABILITY_NOT_CONFIGURED（identity 用例
+    // 零调用），客户端无从预知接线情况，所以按钮按住、文案说明真实原因。
+    // 旧的文案写过"没有出站通道""设了新密码等于造僵尸账号"——**两句都已被实现推翻**，
+    // 属负向误导（劝退一个可用动作），2026-10-12 全维度审查时校正。
     key: 'POST /api/v2/admin/users#RESET_CREDENTIAL',
     kind: 'action',
-    notice: '唯一的改密入口是本人自助 changePassword（要求当前密码）；'
-      + '服务端没有向用户投递临时凭据的出站通道，管理员设一个新密码等于造一个没人能登录的账号',
-    evidence: 'V2AdminModerationController#actOnUser',
+    notice: '一次性临时密码只经短信投递，需要 SMS 渠道已接线：通道未装配时服务端在任何状态变更之前'
+      + '返回 503 CAPABILITY_NOT_CONFIGURED（不会旋转凭据，也不会造出无人能登录的账号）；'
+      + '目标账号未绑定手机号则 400 且重置不执行',
+    evidence: 'V2AdminModerationController#resetCredentialReceipt → requireWiredSmsChannel'
+      + '（NotificationChannelGateway#externallyWired 运行时判定）',
   },
   {
     key: 'POST /api/v2/admin/users#durationMinutes',
@@ -66,12 +76,11 @@ const GAPS: CapabilityGap[] = [
     notice: 'notifyAuthor 服务端收下但不参与裁决（内容处置不据此发通知），一律按契约缺省 true 发送',
     evidence: 'V2AdminModerationController#ContentModerationRequest（全仓无读取方）',
   },
-  {
-    key: 'POST /api/v2/admin/feedback#reply',
-    kind: 'field',
-    notice: '回复正文当前没有落点（FeedbackTicket 无回复列），服务端只推进处理状态',
-    evidence: 'V2AdminOperationController#replyFeedback',
-  },
+  // feedback#reply 整条摘除（2026-10-12 全维度审查）：V36 已给 feedback_ticket 补
+  // reply / replied_at / idempotency_key 三格，replyFeedback 把 body.reply() 传进
+  // startHandlingFeedback / closeFeedback，FeedbackView 也下发 reply 与 repliedAt。
+  // 原先"回复没有落点、只推进处理状态"的登记已不成立，页面据此显示的"处置说明当前不落库"
+  // 是反向误导（管理员可能因此不填回复，而回复其实入库了）。
   {
     key: 'POST /api/v2/admin/feedback#state',
     kind: 'field',

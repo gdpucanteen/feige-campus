@@ -386,6 +386,43 @@ public class StudentVerificationApplicationService {
                 reissued.url(), reissued.expiresAt(), false);
     }
 
+    /** 同源代理写入上限：证据照片远小于此；设上限只为挡住把整段请求内存吃满的异常请求。 */
+    private static final int MAX_PROXIED_EVIDENCE_BYTES = 20 * 1024 * 1024;
+
+    /**
+     * 同源代理写入（H5）：把客户端字节写进本人 PENDING 认证的既有材料槽。
+     *
+     * <p>守卫与 {@link #reissueEvidenceUpload} 完全一致（先归属后状态），不放大任何写入口径：
+     * 非本人/非本校 → 404（不泄存在性）；非 PENDING → 409；无材料槽 → 409。写入等价于对预签名
+     * 地址的直传 PUT（补传覆盖同一 key）。动作落审计。
+     */
+    public void storeProxiedEvidence(ActiveTenant actor, RequestContext ctx, PublicId verificationId,
+                                     byte[] payload) {
+        Objects.requireNonNull(actor, "actor");
+        if (payload == null || payload.length == 0) {
+            throw ErrorCode.VALIDATION_FAILED.of("材料内容为空");
+        }
+        if (payload.length > MAX_PROXIED_EVIDENCE_BYTES) {
+            throw ErrorCode.VALIDATION_FAILED.of("材料超过 " + (MAX_PROXIED_EVIDENCE_BYTES / (1024 * 1024))
+                    + "MB 上限");
+        }
+        Instant now = time.now();
+        StudentVerification target = requireVerification(verificationId);
+        if (!target.ownedBy(actor.actorId()) || target.schoolId() != actor.tenantId()) {
+            throw ErrorCode.RESOURCE_NOT_FOUND.of("学生认证记录不存在");
+        }
+        VerificationStatus effective = target.effectiveStatus(now);
+        if (effective != VerificationStatus.PENDING) {
+            throw ErrorCode.CONFLICT.of("认证记录当前状态为 " + effective + "，只有待审核（PENDING）的认证可以补传材料");
+        }
+        if (target.evidenceRef() == null) {
+            throw ErrorCode.CONFLICT.of("该认证类型不携带上传材料，没有可写入的材料槽");
+        }
+        evidence.putBytes(target.evidenceRef(), payload);
+        audit.allow(actor, "verification.evidence.proxy-upload", "student_verification",
+                target.verificationId().value(), target.verificationType().name(), now, ctx.traceId());
+    }
+
     /** 认证状态快照：内容/搜索上下文按此组装 {@code ViewerAccess}，不读认证记录本身。 */
     public VerificationSnapshot snapshotFor(PublicId accountId, long schoolId) {
         Instant now = time.now();

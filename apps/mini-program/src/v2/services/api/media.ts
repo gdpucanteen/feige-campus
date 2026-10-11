@@ -13,7 +13,7 @@
  * 分块处理无必要）。
  */
 import Taro from '@tarojs/taro'
-import { createMedia, completeMediaUpload } from './content'
+import { createMedia, completeMediaUpload, uploadMediaBytes } from './content'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
 
 type Schemas = components['schemas']
@@ -99,19 +99,46 @@ export function fileNameFromPath(path: string): string {
   return slash >= 0 ? path.slice(slash + 1) : path
 }
 
-export function readFileBytes(filePath: string): Promise<ArrayBuffer> {
-  return new Promise((resolve, reject) => {
-    const fs = Taro.getFileSystemManager?.()
-    if (!fs) {
-      reject(new Error('当前环境不支持文件读取'))
-      return
-    }
-    fs.readFile({
-      filePath,
-      success: (res) => resolve(res.data as ArrayBuffer),
-      fail: (err) => reject(new Error(`读取文件失败：${err?.errMsg ?? '未知原因'}`)),
+/**
+ * 读取待上传文件的字节。
+ *
+ * 三个来源按可用性降级（H5 与小程序共用一份编排）：
+ *  1. 调用方直接给出的浏览器 `File`/`Blob`（H5 `chooseMedia` 的 `originalFileObj`）——最可靠；
+ *  2. 小程序文件系统 `getFileSystemManager().readFile`（weapp 唯一路径）；
+ *  3. H5 兜底：没有小程序文件系统时，`chooseMedia` 返回的 `tempFilePath` 是 `blob:`/`data:`
+ *     URL，直接取字节（`blob:`/`data:` 不受 CSP `connect-src 'self'` 约束，也不需要 CORS）。
+ *
+ * 此前实现只走第 2 条，而 Taro 4.3 H5 的 `getFileSystemManager` 是 `temporarilyNotSupport`，
+ * 于是 H5 上每次上传都在这里抛错，发布配图/认证材料/送达凭证全链中断。
+ */
+export function readFileBytes(filePath: string, file?: Blob): Promise<ArrayBuffer> {
+  // 老 Safari 的 Blob 没有 arrayBuffer()：特性检测，缺失时降级到按 filePath 取字节。
+  if (file && typeof file.arrayBuffer === 'function') {
+    return file.arrayBuffer()
+  }
+  const fs = Taro.getFileSystemManager?.()
+  if (fs && typeof fs.readFile === 'function') {
+    return new Promise((resolve, reject) => {
+      fs.readFile({
+        filePath,
+        success: (res) => resolve(res.data as ArrayBuffer),
+        fail: (err) => reject(new Error(`读取文件失败：${err?.errMsg ?? '未知原因'}`)),
+      })
     })
-  })
+  }
+  return readBytesFromUrl(filePath)
+}
+
+async function readBytesFromUrl(url: string): Promise<ArrayBuffer> {
+  try {
+    const response = await fetch(url)
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`)
+    }
+    return await response.arrayBuffer()
+  } catch (cause) {
+    throw new Error(`读取文件失败：${cause instanceof Error ? cause.message : '未知原因'}`, { cause })
+  }
 }
 
 /** 把字节 PUT 到直传地址（对象存储签名 URL，短时效；非 2xx 视为失败）。 */
@@ -132,6 +159,11 @@ export async function putBytesToUploadUrl(uploadUrl: string, bytes: ArrayBuffer,
 export type UploadMediaInput = {
   filePath: string
   purpose: MediaPurpose
+  /**
+   * H5：`chooseMedia` 返回的 `originalFileObj`（浏览器 File/Blob）。
+   * 提供时直接 `arrayBuffer()` 取字节，最可靠；缺省时按 filePath 的来源自动降级。
+   */
+  file?: Blob
   fileName?: string
   mimeType?: string
   width?: number
@@ -144,7 +176,7 @@ export type UploadMediaInput = {
  * AVAILABLE/REJECTED 以服务端复核为准，调用方不应假定拿到即AVAILABLE）。
  */
 export async function uploadMediaFile(input: UploadMediaInput, options?: { idempotencyKey?: string }): Promise<MediaRecord> {
-  const bytes = await readFileBytes(input.filePath)
+  const bytes = await readFileBytes(input.filePath, input.file)
   if (bytes.byteLength === 0) throw new Error('文件内容为空，无法上传')
   if (bytes.byteLength > 1073741824) throw new Error('文件超过 1GB 上限')
 
@@ -162,9 +194,15 @@ export async function uploadMediaFile(input: UploadMediaInput, options?: { idemp
     },
     options,
   )
-  if (!created.uploadUrl) {
-    throw new Error('服务端未返回直传地址，上传中止')
+  if (process.env.TARO_ENV === 'h5') {
+    // 浏览器直传会撞页面 CSP（connect-src 'self'）且对象存储还要单独配 CORS：
+    // H5 改走同源 POST /api/v2/media/{id}/bytes，由服务端代写，再走同一套 complete 复核。
+    await uploadMediaBytes(created.id, bytes, mimeType, options)
+  } else {
+    if (!created.uploadUrl) {
+      throw new Error('服务端未返回直传地址，上传中止')
+    }
+    await putBytesToUploadUrl(created.uploadUrl, bytes, mimeType)
   }
-  await putBytesToUploadUrl(created.uploadUrl, bytes, mimeType)
   return completeMediaUpload(created.id, options)
 }

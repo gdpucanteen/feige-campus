@@ -598,4 +598,20 @@ describe('useLowcodeDocument · 拖拽移动（moveNodeTo）', () => {
     expect(nodes[0].componentType).toBe('button')
     expect(nodes[1].id).toBe(firstId)
   })
+
+  it('复制容器节点：子树 id 全量重生成，不与源子树冲突（回归：容器副本曾产生重复子 id）', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    editor.addNode('container')
+    const containerId = editor.selectedNodeId.value!
+    // 容器内再放一个子节点，构成需要重生成的多级子树
+    editor.addNode('text', null, null, containerId)
+
+    editor.duplicateNode(containerId)
+
+    const collect = (nodes: Array<{ id: string; nodes: Array<{ id: string }> }>): string[] =>
+      nodes.flatMap((n) => [n.id, ...collect(n.nodes as never[])])
+    const allIds = editor.nodeSummaries.value.flatMap((r) => collect(r.nodes as never[]))
+    expect(new Set(allIds).size).toBe(allIds.length)
+  })
 })

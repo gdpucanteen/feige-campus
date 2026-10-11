@@ -75,14 +75,15 @@ const items = ref<Content[]>([]); const loadingMore = ref(false); const moreErro
 let pager: CursorPager<Content> | null = null
 let loadGeneration = 0
 
-async function load() {
+async function load(options?: { fresh?: boolean }) {
   if (!topicId.value) {
     state.value = 'error'; errorText.value = '缺少话题参数'; errorKind.value = 'error'
     return
   }
   const generation = ++loadGeneration
   state.value = 'loading'; moreError.value = ''; exhausted.value = false
-  pager = topicContentsPager(topicId.value, { limit: 20 })
+  // fresh：下拉刷新要真回源，不能被翻页器首页的 5 秒读缓存吞掉（论坛 P2-8）。
+  pager = topicContentsPager(topicId.value, { limit: 20 }, options?.fresh ? { skipCache: true } : undefined)
   try {
     const page = await pager.next()
     if (generation !== loadGeneration) return
@@ -144,7 +145,7 @@ function goBack() {
 }
 
 usePullDownRefresh(async () => {
-  await load()
+  await load({ fresh: true })
   Taro.stopPullDownRefresh()
 })
 useReachBottom(() => { loadMore() })

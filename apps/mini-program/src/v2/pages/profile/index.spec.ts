@@ -28,8 +28,9 @@ const { taro, moneyApi, identityApi, contentApi } = vi.hoisted(() => ({
     // 二手对标统计行（收藏/关注/粉丝）：默认空页与空夹，个别用例自行覆盖
     listFavoriteFolders: vi.fn((): Promise<{ items: { id: string; itemCount: number }[]; nextCursor: null; hasMore: boolean }> =>
       Promise.resolve({ items: [], nextCursor: null, hasMore: false })),
-    listFollows: vi.fn((): Promise<{ items: unknown[]; nextCursor: null; hasMore: boolean }> =>
-      Promise.resolve({ items: [], nextCursor: null, hasMore: false })),
+    // P3-8：total 是契约 FollowListResponse 的必填真实总数，计数行改读它
+    listFollows: vi.fn((): Promise<{ items: unknown[]; nextCursor: null; hasMore: boolean; total: number }> =>
+      Promise.resolve({ items: [], nextCursor: null, hasMore: false, total: 0 })),
   },
 }))
 
@@ -198,9 +199,10 @@ describe('v2 个人中心', () => {
       items: [{ id: 'f-1', itemCount: 3 }, { id: 'f-2', itemCount: 4 }],
       nextCursor: null, hasMore: false,
     })
+    // 关注/粉丝计数取契约 total，而不是一页 items 长度（items 刻意给不同长度以钉住这一点）
     contentApi.listFollows
-      .mockResolvedValueOnce({ items: [{}, {}], nextCursor: null, hasMore: false })
-      .mockResolvedValueOnce({ items: [{}, {}, {}, {}, {}], nextCursor: null, hasMore: false })
+      .mockResolvedValueOnce({ items: [{}], nextCursor: null, hasMore: false, total: 2 })
+      .mockResolvedValueOnce({ items: [{}, {}], nextCursor: null, hasMore: false, total: 5 })
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as {
       state: string

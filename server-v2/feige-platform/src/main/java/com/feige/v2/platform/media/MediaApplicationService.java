@@ -223,6 +223,39 @@ public final class MediaApplicationService {
         return prepared;
     }
 
+    /**
+     * 同源代理上传：把客户端字节经应用进程写入已登记 PENDING_UPLOAD 对象的存储 key。
+     *
+     * <p>为浏览器端（H5）准备的独立通道。浏览器直传对象存储签名地址会被页面 CSP
+     * （{@code connect-src 'self'}）拦下，且还要额外给存储桶配 CORS；由服务端代写则完全
+     * 走同源 {@code /api/v2}，不触碰任何跨域面。写入完成后由调用方继续走
+     * {@link #completeUpload} 复核（三步契约不变，仅"上传"这一步换了执行者）。
+     *
+     * <p>幂等：对象已上传或已处理时直接返回，不重复写入；重试命中内容寻址同 key 时也视为已写入。
+     */
+    public void storeProxiedUpload(ActiveTenant tenant, PublicId mediaId, byte[] payload) {
+        Objects.requireNonNull(tenant, "tenant");
+        require(payload != null && payload.length > 0, ErrorCode.VALIDATION_FAILED, "上传内容为空");
+        MediaObject object = require(mediaId);
+        tenant.requireSameTenant(object.tenantId());
+        if (tenant.actorId() == null || !tenant.actorId().equals(object.ownerId())) {
+            throw ErrorCode.ACCESS_DENIED.of("只有媒体所有者可以上传");
+        }
+        if (!MediaObject.PENDING_UPLOAD.equals(object.moderationState())) {
+            // 已上传/已在扫描/已复核：重复调用无副作用，交由 complete 幂等处理
+            return;
+        }
+        if (payload.length != object.byteSize()) {
+            throw ErrorCode.MEDIA_REJECTED.of("上传字节数与登记值不一致：登记 " + object.byteSize()
+                    + "，实际 " + payload.length);
+        }
+        try {
+            storage.put(object.objectKey(), payload);
+        } catch (BlobStorageGateway.StorageConflictException alreadyStored) {
+            // 内容寻址不允许覆盖：重试时对象已在，视为已写入，交由 complete 复核
+        }
+    }
+
     /** 上传完成回调：以对象存储中的真实字节为准，完成哈希、魔数和病毒扫描校验。 */
     public MediaUploadReceipt completeUpload(ActiveTenant tenant, PublicId mediaId) {
         Objects.requireNonNull(tenant, "tenant");

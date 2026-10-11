@@ -1347,12 +1347,14 @@ function orderStateHintOf(state: string): string {
 
 /**
  * 口语化状态行（对标闲鱼："交易成功/交易关闭，有退款/等待见面交易"）：
- * 派生状态 + 退款事实（refundId）+ 交付方式（发货后可知）共同决定，不发明状态。
+ * 派生状态 + 退款事实（refundAmountMinor，服务端已落账的退款额）+ 交付方式（发货后可知）共同决定，
+ * 不发明状态。用退款**金额**而不是工单号：契约不声明工单号（领域只把工单号当结算命令的幂等键），
+ * 而"退过多少钱"才是订单聚合里的真事实。
  */
 function orderStateTextOf(order: SecondhandOrder): string {
   if (order.state === 'COMPLETED') return '交易成功'
   if (order.state === 'REFUNDED') return '交易关闭，有退款'
-  if (order.state === 'CLOSED') return order.refundId !== undefined ? '交易关闭，有退款' : '交易关闭'
+  if (order.state === 'CLOSED') return order.refundAmountMinor !== undefined ? '交易关闭，有退款' : '交易关闭'
   if (order.state === 'SHIPPED') {
     return order.deliveryMode === 'IN_PERSON' || order.deliveryMode === 'CAMPUS_PICKUP'
       ? '等待见面交易'
@@ -1466,10 +1468,11 @@ function goPublish(): void {
 
 /**
  * 已支付未发货才展示直接退款；已发货后服务端只认仲裁（TRADE_ALREADY_SHIPPED），
- * 客户端不渲染保证失败的按钮，改由仲裁入口承接。是否真的可退以服务端退款事实（refundId）为准。
+ * 客户端不渲染保证失败的按钮，改由仲裁入口承接。是否真的可退以服务端退款事实为准
+ * （refundAmountMinor：订单聚合已落账的退款额；部分退款同样不该再开一次"直接退款"）。
  */
 function canRequestRefund(order: SecondhandOrder): boolean {
-  if (order.refundId !== undefined) return false
+  if (order.refundAmountMinor !== undefined) return false
   return order.state === 'PAID'
 }
 
@@ -1964,7 +1967,9 @@ async function handlePay(order: SecondhandOrder): Promise<void> {
     // 回读订单刷新本地状态；回读失败不掩盖"意图已创建"这一服务端事实
     await getSecondhandOrder(order.id).then(replaceOrder).catch(() => undefined)
     const cashier = cashierParamsOf(intent)
-    if (cashier) {
+    // H5 没有可用的收银台（Taro H5 的 requestPayment 未实现，小程序 JSAPI 参数在浏览器里调不起来）：
+    // 不伪造调起，如实告知"意图已创建 + 去哪付款"，订单状态仍以服务端为准（下面 success 分支不误报已支付）。
+    if (cashier && !isH5) {
       try {
         await Taro.requestPayment(cashier)
         await getSecondhandOrder(order.id).then(replaceOrder).catch(() => undefined)
@@ -1978,7 +1983,9 @@ async function handlePay(order: SecondhandOrder): Promise<void> {
     setCardFeedback(
       order.id,
       true,
-      `支付意图已创建：${PAY_STATUS_LABELS[intent.status] ?? intent.status} · 渠道 ${PAY_CHANNEL_LABELS[intent.channel] ?? intent.channel}，支付结果以服务端状态为准`,
+      isH5
+        ? `支付意图已创建（${PAY_STATUS_LABELS[intent.status] ?? intent.status} · 渠道 ${PAY_CHANNEL_LABELS[intent.channel] ?? intent.channel}）。网页端暂不支持直接调起支付，请在微信小程序内打开本订单完成付款（或与卖家线下结算）；支付结果以服务端订单状态为准。`
+        : `支付意图已创建：${PAY_STATUS_LABELS[intent.status] ?? intent.status} · 渠道 ${PAY_CHANNEL_LABELS[intent.channel] ?? intent.channel}，支付结果以服务端状态为准`,
     )
   } catch (cause) {
     if (cause instanceof V2ApiError && (cause.code === 'CAPABILITY_NOT_CONFIGURED' || cause.httpStatus === 503)) {

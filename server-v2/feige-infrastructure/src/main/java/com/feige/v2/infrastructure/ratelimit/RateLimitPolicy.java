@@ -38,6 +38,13 @@ public record RateLimitPolicy(String scope, int capacity, double refillPerSecond
                 new RateLimitPolicy("publish", 10, 10.0 / 60, 1),
                 new RateLimitPolicy("search", 60, 1.0, 1),
                 new RateLimitPolicy("feed", 120, 2.0, 1),
+                // 论坛互动档位（2026-10-12 补齐）：此前目录里没有 comment/reaction/report，
+                // 运维即便想在 ratelimit.rules 里给评论/表态/举报挂档也"无档可挂"。
+                // 只登记档位、不代注册规则——挂不挂、挂哪条仍是逐档位的运维灰度动作
+                // （见 V2RateLimitProperties 关于"不允许升级版本顺手全站限流打开"的约束）。
+                new RateLimitPolicy("comment", 20, 20.0 / 60, 1),
+                new RateLimitPolicy("reaction", 60, 1.0, 1),
+                new RateLimitPolicy("report", 10, 10.0 / 60, 1),
                 new RateLimitPolicy("pay", 10, 10.0 / 60, 1),
                 new RateLimitPolicy("refund", 5, 5.0 / 300, 1),
                 new RateLimitPolicy("withdraw", 3, 3.0 / 600, 1),

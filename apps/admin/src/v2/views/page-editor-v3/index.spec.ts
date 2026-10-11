@@ -61,6 +61,13 @@ const editorEpStubs = {
     emits: ['update:modelValue'],
     template: `<input v-bind="$attrs" type="color" :value="modelValue" @input="$emit('update:modelValue', $event.target.value)" />`,
   }),
+  // 共享桩的 ElDialog 只渲染默认插槽；编辑器 JSON 导入对话框的按钮在 footer 插槽，这里补齐。
+  ElDialog: defineComponent({
+    inheritAttrs: false,
+    props: { modelValue: { type: Boolean, default: false }, title: { type: String, default: '' } },
+    emits: ['update:modelValue'],
+    template: `<div v-if="modelValue" class="el-dialog" v-bind="$attrs"><slot /><slot name="footer" /></div>`,
+  }),
 }
 
 // vue-i18n mock: 用真实 zh-CN 消息解析，保证中文断言不漂移
@@ -357,8 +364,12 @@ describe('PageEditorV3', () => {
     expect(openSpy).toHaveBeenCalledWith(
       expect.stringMatching(/^\/editor-preview-v3\?sourceId=editor-/),
       'feige-lowcode-v3-preview',
-      'popup,width=430,height=860,resizable=yes,scrollbars=yes',
+      expect.stringMatching(/^(?:[^,]*,)*noopener(?:,[^,]*)*$/),
     )
+    // 回归守卫：features 串必须含 noopener。预览窗口承载的是小程序 H5 产物（可被学生侧
+    // 输入影响渲染），而管理端令牌在同 origin 的 Web Storage 里；没有 noopener 时
+    // window.opener 回到管理端页面，H5 侧脚本可读走令牌。
+    expect(openSpy.mock.calls[0][2]).toContain('noopener')
     openSpy.mockRestore()
     wrapper.unmount()
   })
@@ -1452,6 +1463,62 @@ describe('PageEditorV3', () => {
     for (const key of styleFieldKeys(manifestOf('divider'))) {
       expect(renderedKeys, `divider.${key} 没有渲染控件`).toContain(key)
     }
+    wrapper.unmount()
+  })
+
+  it('草稿 JSON 导入：非法 JSON 拒绝且对话框保留，合法草稿过 Schema 门禁载入文档', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await wrapper.find('[data-test="json-import"]').trigger('click')
+    expect(wrapper.find('[data-test="json-import-dialog"]').exists()).toBe(true)
+
+    // 非法 JSON：报错、对话框不关（用户可改后重试）
+    await wrapper.find('[data-test="json-import-text"]').setValue('{ not json')
+    await wrapper.find('[data-test="json-import-confirm"]').trigger('click')
+    await flushPromises()
+    expect(mockElMessage.error).toHaveBeenCalled()
+    expect(wrapper.find('[data-test="json-import-dialog"]').exists()).toBe(true)
+
+    // 合法草稿：成功提示、对话框关闭（载入走 loadFromJson 的 Schema 校验门禁）
+    const schema = JSON.stringify(instantiateTemplate('campus-home-v1'))
+    await wrapper.find('[data-test="json-import-text"]').setValue(schema)
+    await wrapper.find('[data-test="json-import-confirm"]').trigger('click')
+    await flushPromises()
+    expect(mockElMessage.success).toHaveBeenCalled()
+    expect(wrapper.find('[data-test="json-import-dialog"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('校验问题定位：节点级错误渲染「定位」按钮，点击选中出错节点', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await wrapper.find('[data-component="badge"]').trigger('click')
+    // 再插一个组件把选中态挪走，确保后面的断言确实由「定位」改变了选中
+    await wrapper.find('[data-component="divider"]').trigger('click')
+    await flushPromises()
+
+    const locate = wrapper.find('[data-test="issue-locate-badge"]')
+    expect(locate.exists()).toBe(true)
+    expect(wrapper.find('[data-node-id="badge"]').classes()).not.toContain('is-selected')
+    await locate.trigger('click')
+    expect(wrapper.find('[data-node-id="badge"]').classes()).toContain('is-selected')
+    wrapper.unmount()
+  })
+
+  it('编辑历史：点击较早一步回退文档（跳过的变更转重做栈）', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await wrapper.find('[data-component="badge"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-node-id="badge"]').exists()).toBe(true)
+
+    await wrapper.find('[data-test="toggle-history"]').trigger('click')
+    const steps = wrapper.findAll('[data-test^="history-step-"]')
+    expect(steps.length).toBeGreaterThan(1)
+    // 最后一步 = 最早状态（新建模板时，不含 badge）；点它应回退掉 badge
+    await steps[steps.length - 1].trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-node-id="badge"]').exists()).toBe(false)
     wrapper.unmount()
   })
 })

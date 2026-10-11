@@ -112,12 +112,16 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
   const dirty = ref(false)
   const history = ref<LowcodePageSchemaV3[]>([])
   const future = ref<LowcodePageSchemaV3[]>([])
+  // 与 history/future 平行的操作摘要标签（历史面板列出"每一步做了什么"，支持跳转）。
+  // 序列语义：states = history + [page]（共 history.length+1 个），stateLabels[i] 描述"产生第 i 个状态的操作"。
+  const stateLabels = ref<string[]>(['初始状态'])
+  const futureLabels = ref<string[]>([])
   // 最近一次合并提交的键（节点+槽位+字段）：颜色拖动等连续同键修改只占用一条撤销记录
   let lastCoalesceKey: string | null = null
   // 最近一次保存/载入/实例化时的文档对象：COW 保证快照不可变，撤销穿越时按引用比对
   let savedSnapshot: LowcodePageSchemaV3 | null = page.value
 
-  function commit(mutate: (draft: LowcodePageSchemaV3) => void, coalesceKey?: string): void {
+  function commit(mutate: (draft: LowcodePageSchemaV3) => void, coalesceKey?: string, label?: string): void {
     if (!page.value) return
     const draft = cloneDocForEdit(page.value)
     mutate(draft)
@@ -127,8 +131,13 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
       return
     }
     history.value.push(page.value)
-    if (history.value.length > MAX_HISTORY) history.value.shift()
+    stateLabels.value.push(label ?? '编辑')
+    if (history.value.length > MAX_HISTORY) {
+      history.value.shift()
+      stateLabels.value.shift()
+    }
     future.value = []
+    futureLabels.value = []
     lastCoalesceKey = coalesceKey ?? null
     page.value = draft
     dirty.value = true
@@ -137,6 +146,22 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
   const canUndo = computed(() => history.value.length > 0)
   const canRedo = computed(() => future.value.length > 0)
 
+  /** 历史面板条目（旧→新）；撤销穿越/保存/载入后 selectedNodeId 可能指向已不存在的节点，统一修剪。 */
+  const historyEntries = computed<Array<{ index: number; label: string; current: boolean }>>(() => {
+    const total = history.value.length + 1
+    const out: Array<{ index: number; label: string; current: boolean }> = []
+    for (let i = 0; i < total; i += 1) {
+      out.push({ index: i, label: stateLabels.value[i] ?? `步骤 ${i + 1}`, current: i === history.value.length })
+    }
+    return out
+  })
+
+  /** 选中节点在当前文档中已不存在（撤销穿越/历史跳转/载入）时清除，避免属性面板错位。 */
+  function pruneSelection(): void {
+    if (!selectedNodeId.value) return
+    if (!locateNode(selectedNodeId.value)) selectedNodeId.value = null
+  }
+
   function syncDirtyFromHistory(): void {
     dirty.value = savedSnapshot === null || page.value !== savedSnapshot
   }
@@ -144,16 +169,38 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
   function undo(): void {
     if (!page.value || history.value.length === 0) return
     future.value.push(page.value)
+    futureLabels.value.push(stateLabels.value[stateLabels.value.length - 1] ?? '编辑')
     page.value = history.value.pop()!
+    stateLabels.value.pop()
     lastCoalesceKey = null
+    pruneSelection()
     syncDirtyFromHistory()
   }
 
   function redo(): void {
     if (!page.value || future.value.length === 0) return
     history.value.push(page.value)
+    stateLabels.value.push(futureLabels.value.pop() ?? '编辑')
     page.value = future.value.pop()!
     lastCoalesceKey = null
+    pruneSelection()
+    syncDirtyFromHistory()
+  }
+
+  /** 跳转到历史序列中的任意状态（index 语义同 historyEntries）：跳过的前方状态转入 redo 栈。 */
+  function restoreTo(index: number): void {
+    if (!page.value) return
+    const total = history.value.length + 1
+    if (index < 0 || index >= total || index === history.value.length) return
+    // splice(index+1) 带走目标之后的所有状态及其标签（含当前状态的标签），与 movedStates 一一对应
+    const movedStates = history.value.splice(index + 1)
+    const movedLabels = stateLabels.value.splice(index + 1)
+    movedStates.push(page.value)
+    future.value = movedStates.reverse()
+    futureLabels.value = movedLabels.reverse()
+    page.value = history.value[index]!
+    lastCoalesceKey = null
+    pruneSelection()
     syncDirtyFromHistory()
   }
 
@@ -170,6 +217,8 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
     page.value = instantiateTemplate(templateKey, overrides)
     history.value = []
     future.value = []
+    stateLabels.value = ['从模板新建']
+    futureLabels.value = []
     lastCoalesceKey = null
     savedSnapshot = page.value
     dirty.value = false
@@ -197,17 +246,26 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
     return `${componentType}-${seq}`
   }
 
+  /** 子树 id 全量重生成（跨文档粘贴/容器复制共用）：逐节点换新 id，结构深拷贝。
+   *  容器复制若沿用子节点原 id，文档内出现两个同 id 节点——选中/定位/校验全部错乱。 */
+  function regenSubtreeIds(node: LowcodeComponentNode, draft: LowcodePageSchemaV3): LowcodeComponentNode {
+    const copy = JSON.parse(JSON.stringify(node)) as LowcodeComponentNode
+    copy.id = uniqueNodeId(draft, node.componentType)
+    if (Array.isArray(copy.nodes)) copy.nodes = copy.nodes.map((child) => regenSubtreeIds(child, draft))
+    return copy
+  }
+
   /**
    * 插入组件。目标数组按优先级解析：parentNodeId（容器）> regionId > 选中区域 > 首个区域；
    * beforeNodeId 给出插入锚点（拖到指定位置），找不到锚点或缺省 = 追加到末尾。
    */
   function addNode(componentType: string, regionId?: string | null,
-                   beforeNodeId?: string | null, parentNodeId?: string | null): { ok: boolean; message: string } {
-    if (!page.value) return { ok: false, message: '请先从模板新建页面' }
+                   beforeNodeId?: string | null, parentNodeId?: string | null): { ok: boolean; message: string; code?: string; params?: Record<string, unknown> } {
+    if (!page.value) return { ok: false, message: '请先从模板新建页面', code: 'messages.noTemplate' }
     const resolution = resolveComponent(componentType)
-    if (resolution.status !== 'ok') return { ok: false, message: `组件 ${componentType} 不在注册表或版本不兼容` }
+    if (resolution.status !== 'ok') return { ok: false, message: `组件 ${componentType} 不在注册表或版本不兼容`, code: 'messages.unregistered', params: { type: componentType } }
     const targetRegionId = regionId ?? selectedRegionId.value ?? page.value.regions[0]?.id ?? null
-    if (!targetRegionId && !parentNodeId) return { ok: false, message: '没有可插入的区域' }
+    if (!targetRegionId && !parentNodeId) return { ok: false, message: '没有可插入的区域', code: 'messages.noRegion' }
     let createdId = ''
     commit((draft) => {
       let targetArray: LowcodeComponentNode[] | null = null
@@ -243,12 +301,12 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
         : -1
       if (insertAt >= 0) targetArray.splice(insertAt, 0, node)
       else targetArray.push(node)
-    })
+    }, undefined, `插入 ${componentType}`)
     if (createdId) {
       selectedNodeId.value = createdId
       if (!parentNodeId) selectedRegionId.value = targetRegionId
     }
-    return { ok: createdId !== '', message: createdId ? `已插入 ${createdId}` : '插入失败：目标不存在' }
+    return { ok: createdId !== '', message: createdId ? `已插入 ${createdId}` : '插入失败：目标不存在', code: createdId ? 'messages.inserted' : 'messages.insertFailed', params: createdId ? { id: createdId } : undefined }
   }
 
   // shallowRef：剪贴板是整体替换语义（无深层响应式需求）；ref 的 UnwrapRef 会把
@@ -257,22 +315,16 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
   const clipboard = shallowRef<LowcodeComponentNode | null>(null)
 
   /** 复制节点入内部剪贴板（深拷贝快照；跨 loadFromJson/保存保留——Figma 式剪贴板语义）。 */
-  function copyNode(nodeId: string): { ok: boolean; message: string } {
+  function copyNode(nodeId: string): { ok: boolean; message: string; code?: string; params?: Record<string, unknown> } {
     const located = locateNode(nodeId)
-    if (!located) return { ok: false, message: '目标节点不存在' }
+    if (!located) return { ok: false, message: '目标节点不存在', code: 'messages.nodeNotFound' }
     clipboard.value = JSON.parse(JSON.stringify(located.node)) as LowcodeComponentNode
-    return { ok: true, message: '已复制' }
+    return { ok: true, message: '已复制', code: 'messages.nodeCopied' }
   }
 
   /** 副本子树 id 全部重新生成：剪贴板可能来自另一文档，不得与现存 id 冲突。 */
   function pasteCloneTree(node: LowcodeComponentNode, draft: LowcodePageSchemaV3): LowcodeComponentNode {
-    const regen = (source: LowcodeComponentNode): LowcodeComponentNode => {
-      const copy = JSON.parse(JSON.stringify(source)) as LowcodeComponentNode
-      copy.id = uniqueNodeId(draft, source.componentType)
-      if (Array.isArray(copy.nodes)) copy.nodes = copy.nodes.map(regen)
-      return copy
-    }
-    return regen(node)
+    return regenSubtreeIds(node, draft)
   }
 
   /**
@@ -283,15 +335,15 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
     targetParentId?: string | null,
     beforeNodeId?: string | null,
     targetRegionId?: string | null,
-  ): { ok: boolean; message: string; nodeId?: string } {
-    if (!page.value) return { ok: false, message: '请先从模板新建页面' }
-    if (!clipboard.value) return { ok: false, message: '剪贴板为空：请先复制节点' }
+  ): { ok: boolean; message: string; code?: string; params?: Record<string, unknown>; nodeId?: string } {
+    if (!page.value) return { ok: false, message: '请先从模板新建页面', code: 'messages.noTemplate' }
+    if (!clipboard.value) return { ok: false, message: '剪贴板为空：请先复制节点', code: 'messages.clipboardEmpty' }
     // 收窄落局部 const：ref.value 的属性收窄跨 commit 回调闭包失效（TS2345 的真实根因）
     const clipboardNode: LowcodeComponentNode = clipboard.value
     const resolution = resolveComponent(String(clipboardNode.componentType), clipboardNode.componentVersion)
-    if (resolution.status !== 'ok') return { ok: false, message: '剪贴板组件类型未在注册表登记' }
+    if (resolution.status !== 'ok') return { ok: false, message: '剪贴板组件类型未在注册表登记', code: 'messages.clipboardTypeUnregistered' }
     const resolvedRegionId = targetRegionId ?? selectedRegionId.value ?? page.value.regions[0]?.id ?? null
-    if (!resolvedRegionId && !targetParentId) return { ok: false, message: '没有可粘贴的区域' }
+    if (!resolvedRegionId && !targetParentId) return { ok: false, message: '没有可粘贴的区域', code: 'messages.noPasteRegion' }
 
     let pastedId = ''
     commit((draft) => {
@@ -318,14 +370,14 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
       if (insertAt >= 0) targetArray.splice(insertAt, 0, pasted)
       else targetArray.push(pasted)
       pastedId = pasted.id
-    })
+    }, undefined, '粘贴节点')
     if (pastedId) {
       selectedNodeId.value = pastedId
       if (!targetParentId) selectedRegionId.value = resolvedRegionId
     }
     return {
       ok: pastedId !== '',
-      message: pastedId ? `已粘贴 ${pastedId}` : '粘贴失败：目标不存在',
+      message: pastedId ? `已粘贴 ${pastedId}` : '粘贴失败：目标不存在', code: pastedId ? 'messages.pasted' : 'messages.pasteFailed', params: pastedId ? { id: pastedId } : undefined,
       nodeId: pastedId || undefined,
     }
   }
@@ -339,34 +391,35 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
           return
         }
       }
-    })
+    }, undefined, '删除节点')
     if (selectedNodeId.value === nodeId) selectedNodeId.value = null
   }
 
-  /** 复制节点：副本紧随原节点之后并**接管选中态**（复制后用户紧接着改文案/拖位是主路径）。 */
+  /** 复制节点：副本紧随原节点之后并**接管选中态**（复制后用户紧接着改文案/拖位是主路径）。
+   *  子树 id 全量重生成：容器复制不得把子节点原 id 带进文档（否则与源子树 id 冲突，
+   *  选中/定位/校验全部错乱——2026-10-12 回归修复）。 */
   function duplicateNode(nodeId: string): void {
     let duplicatedId = ''
     commit((draft) => {
       for (const region of draft.regions) {
         const slot = findNodeSlot(region.nodes, nodeId)
-        if (slot) {
-          const copy = JSON.parse(JSON.stringify(slot.node)) as LowcodeComponentNode
-          const taken = new Set<string>()
-          for (const r of draft.regions) forEachNodeDeep(r.nodes, (n) => taken.add(String(n.id)))
-          let candidate = `${nodeView(copy).id}-copy`
-          let seq = 2
-          while (taken.has(candidate)) {
-            candidate = `${nodeView(copy).id}-copy-${seq}`
-            seq += 1
-          }
-          copy.id = candidate
-          if (Array.isArray(copy.nodes)) copy.nodes = copy.nodes.map(cloneNodeTree)
-          slot.array.splice(slot.index + 1, 0, copy)
-          duplicatedId = candidate
-          return
+        if (!slot) continue
+        const taken = new Set<string>()
+        for (const r of draft.regions) forEachNodeDeep(r.nodes, (n) => taken.add(String(n.id)))
+        let candidate = `${nodeView(slot.node).id}-copy`
+        let seq = 2
+        while (taken.has(candidate)) {
+          candidate = `${nodeView(slot.node).id}-copy-${seq}`
+          seq += 1
         }
+        // regenSubtreeIds 已深拷贝并重生成全部子 id；根 id 再覆盖为 -copy 命名（运营可读）
+        const copy = regenSubtreeIds(slot.node, draft)
+        copy.id = candidate
+        slot.array.splice(slot.index + 1, 0, copy)
+        duplicatedId = candidate
+        return
       }
-    })
+    }, undefined, '复制节点')
     if (duplicatedId) selectedNodeId.value = duplicatedId
   }
 
@@ -381,7 +434,7 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
           return
         }
       }
-    })
+    }, undefined, '移动节点')
   }
 
   /**
@@ -465,7 +518,7 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
       if (insertAt < 0) insertAt = target.length
       target.splice(insertAt, 0, node)
       inserted = true
-    })
+    }, undefined, '移动节点')
     if (inserted) {
       selectedNodeId.value = nodeId
       if (targetWasRegion) selectedRegionId.value = targetId
@@ -487,7 +540,7 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
         slot.array[slot.index] = { ...slot.node, props }
         return
       }
-    }, `${nodeId}:props:${key}`)
+    }, `${nodeId}:props:${key}`, `修改属性 ${key}`)
   }
 
   /** visibleWhen 的 operator 白名单（与契约 LowcodeCondition 枚举同源）。 */
@@ -503,11 +556,11 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
   function updateNodeVisibleWhen(
     nodeId: string,
     condition: { fieldPath: string; operator: string; value?: string | number | boolean } | null,
-  ): { ok: boolean; message: string } {
+  ): { ok: boolean; message: string; code?: string; params?: Record<string, unknown> } {
     const located = locateNode(nodeId)
-    if (!located) return { ok: false, message: '目标节点不存在' }
+    if (!located) return { ok: false, message: '目标节点不存在', code: 'messages.nodeNotFound' }
     if (condition === null) {
-      if (located.node.visibleWhen === undefined || located.node.visibleWhen === null) return { ok: true, message: '条件未变化' }
+      if (located.node.visibleWhen === undefined || located.node.visibleWhen === null) return { ok: true, message: '条件未变化', code: 'messages.conditionUnchanged' }
       commit((draft) => {
         for (const region of draft.regions) {
           const slot = findNodeSlot(region.nodes, nodeId)
@@ -515,22 +568,22 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
           slot.array[slot.index] = { ...slot.node, visibleWhen: null }
           return
         }
-      }, `${nodeId}:visibleWhen:clear`)
-      return { ok: true, message: '已清除显示条件' }
+      }, `${nodeId}:visibleWhen:clear`, '清除显示条件')
+      return { ok: true, message: '已清除显示条件', code: 'messages.conditionCleared' }
     }
     const fieldPath = String(condition.fieldPath ?? '').trim()
     const operator = String(condition.operator ?? '')
     if (!VISIBLE_WHEN_FIELD_RE.test(fieldPath)) {
-      return { ok: false, message: '字段路径必须是受限形态（字母/数字开头，`.` 分层）' }
+      return { ok: false, message: '字段路径必须是受限形态（字母/数字开头，`.` 分层）', code: 'messages.conditionFieldInvalid' }
     }
     if (!VISIBLE_WHEN_OPERATORS.includes(operator)) {
-      return { ok: false, message: `operator 只允许 ${VISIBLE_WHEN_OPERATORS.join('/')}` }
+      return { ok: false, message: `operator 只允许 ${VISIBLE_WHEN_OPERATORS.join('/')}`, code: 'messages.conditionOperatorInvalid', params: { ops: VISIBLE_WHEN_OPERATORS.join('/') } }
     }
     if ((operator === 'eq' || operator === 'ne') && condition.value === undefined) {
-      return { ok: false, message: 'eq/ne 必须提供比较值' }
+      return { ok: false, message: 'eq/ne 必须提供比较值', code: 'messages.conditionValueRequired' }
     }
     if ((operator === 'exists' || operator === 'not_exists') && condition.value !== undefined) {
-      return { ok: false, message: 'exists/not_exists 不允许携带比较值' }
+      return { ok: false, message: 'exists/not_exists 不允许携带比较值', code: 'messages.conditionValueForbidden' }
     }
     const next = {
       fieldPath,
@@ -542,17 +595,17 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
       && (current as { fieldPath?: unknown }).fieldPath === next.fieldPath
       && (current as { operator?: unknown }).operator === next.operator
       && sameJsonValue((current as { value?: unknown }).value, next.value)) {
-      return { ok: true, message: '条件未变化' }
+      return { ok: true, message: '条件未变化', code: 'messages.conditionUnchanged' }
     }
     commit((draft) => {
       for (const region of draft.regions) {
         const slot = findNodeSlot(region.nodes, nodeId)
         if (!slot) continue
         slot.array[slot.index] = { ...slot.node, visibleWhen: next }
-        return
-      }
-    }, `${nodeId}:visibleWhen`)
-    return { ok: true, message: '显示条件已更新' }
+          return
+        }
+      }, `${nodeId}:visibleWhen`, '修改显示条件')
+    return { ok: true, message: '显示条件已更新', code: 'messages.conditionUpdated' }
   }
 
   function updateNodeStyle(nodeId: string, key: string, value: unknown): void {
@@ -569,7 +622,7 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
         slot.array[slot.index] = { ...slot.node, style }
         return
       }
-    }, `${nodeId}:style:${key}`)
+    }, `${nodeId}:style:${key}`, `修改样式 ${key}`)
   }
 
   function updatePageMeta(patch: LowcodePageMetaPatch): void {
@@ -580,14 +633,14 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
         if (patch.routeH5 !== undefined) draft.pageMeta.route.h5 = patch.routeH5
         if (patch.routeMiniProgram !== undefined) draft.pageMeta.route.miniProgram = patch.routeMiniProgram
       }
-    })
+    }, undefined, '修改页面信息')
   }
 
   function updatePageKey(pageKey: string): void {
     if (page.value && page.value.pageKey === pageKey) return
     commit((draft) => {
       draft.pageKey = pageKey
-    })
+    }, undefined, '修改页面标识')
   }
 
   // ---------- 事件与动作编排（表单由 action-registry 派生，约束以校验器为准） ----------
@@ -630,13 +683,13 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
     nodeId: string,
     event: string,
     action: { id?: string; actionType?: string; config?: Record<string, unknown> },
-  ): { ok: boolean; message: string; actionId?: string } {
-    if (!page.value) return { ok: false, message: '请先从模板新建页面' }
-    if (!eventAllowedOnNode(nodeId, event)) return { ok: false, message: `事件 ${event} 不在该组件声明的事件白名单内` }
+  ): { ok: boolean; message: string; code?: string; params?: Record<string, unknown>; actionId?: string } {
+    if (!page.value) return { ok: false, message: '请先从模板新建页面', code: 'messages.noTemplate' }
+    if (!eventAllowedOnNode(nodeId, event)) return { ok: false, message: `事件 ${event} 不在该组件声明的事件白名单内`, code: 'messages.eventNotAllowed', params: { event } }
     if (!action.id && (!action.actionType || resolveActionType(action.actionType).status !== 'ok')) {
-      return { ok: false, message: `动作类型 ${action.actionType ?? ''} 未登记` }
+      return { ok: false, message: `动作类型 ${action.actionType ?? ''} 未登记`, code: 'messages.actionTypeUnregistered', params: { type: action.actionType ?? '' } }
     }
-    let result: { ok: boolean; message: string; actionId?: string } = { ok: false, message: '绑定失败' }
+    let result: { ok: boolean; message: string; code?: string; params?: Record<string, unknown>; actionId?: string } = { ok: false, message: '绑定失败', code: 'messages.bindFailed' }
     commit((draft) => {
       let slot: NodeSlot | null = null
       for (const region of draft.regions) {
@@ -651,7 +704,7 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
       let actionId = action.id ?? ''
       if (actionId) {
         if (!actions.some((a) => String(a.id) === actionId)) {
-          result = { ok: false, message: `动作 ${actionId} 不存在` }
+          result = { ok: false, message: `动作 ${actionId} 不存在`, code: 'messages.actionNotFound', params: { id: actionId } }
           return
         }
         // 引用已有：动作本体保持原样
@@ -663,8 +716,8 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
       const events = (slot.node.events ?? []).filter((e) => e.event !== event)
       events.push({ event, actionId } as NonNullable<LowcodeComponentNode['events']>[number])
       slot.array[slot.index] = { ...slot.node, events }
-      result = { ok: true, message: `已绑定 ${event} → ${actionId}`, actionId }
-    })
+      result = { ok: true, message: `已绑定 ${event} → ${actionId}`, code: 'messages.bound', params: { event, actionId }, actionId }
+    }, undefined, `绑定事件 ${event}`)
     return result
   }
 
@@ -678,7 +731,7 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
         slot.array[slot.index] = { ...slot.node, events }
         return
       }
-    })
+    }, undefined, `解绑事件 ${event}`)
   }
 
   /** 创建/更新页面动作（不改动事件绑定）。 */
@@ -686,40 +739,40 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
     actionType: string,
     config: Record<string, unknown>,
     actionId?: string,
-  ): { ok: boolean; message: string; actionId?: string } {
-    if (!page.value) return { ok: false, message: '请先从模板新建页面' }
-    if (resolveActionType(actionType).status !== 'ok') return { ok: false, message: `动作类型 ${actionType} 未登记` }
-    let result: { ok: boolean; message: string; actionId?: string } = { ok: false, message: '保存失败' }
+  ): { ok: boolean; message: string; code?: string; params?: Record<string, unknown>; actionId?: string } {
+    if (!page.value) return { ok: false, message: '请先从模板新建页面', code: 'messages.noTemplate' }
+    if (resolveActionType(actionType).status !== 'ok') return { ok: false, message: `动作类型 ${actionType} 未登记`, code: 'messages.actionTypeUnregistered', params: { type: actionType } }
+    let result: { ok: boolean; message: string; code?: string; params?: Record<string, unknown>; actionId?: string } = { ok: false, message: '保存失败', code: 'messages.actionSaveFailed' }
     commit((draft) => {
       const actions: LowcodeAction[] = [...((draft.actions ?? []) as LowcodeAction[])]
       if (actionId) {
         const index = actions.findIndex((a) => String(a.id) === actionId)
         if (index < 0) {
-          result = { ok: false, message: `动作 ${actionId} 不存在` }
+          result = { ok: false, message: `动作 ${actionId} 不存在`, code: 'messages.actionNotFound', params: { id: actionId } }
           return
         }
         actions[index] = { ...actions[index], actionType, config } as LowcodeAction
         draft.actions = actions
-        result = { ok: true, message: `动作 ${actionId} 已更新`, actionId }
+        result = { ok: true, message: `动作 ${actionId} 已更新`, code: 'messages.actionUpdated', params: { id: actionId }, actionId }
         return
       }
       const id = uniqueActionId(draft, actionType)
       actions.push({ id, actionType, config } as LowcodeAction)
       draft.actions = actions
-      result = { ok: true, message: `已创建动作 ${id}`, actionId: id }
-    })
+      result = { ok: true, message: `已创建动作 ${id}`, code: 'messages.actionCreated', params: { id }, actionId: id }
+    }, undefined, actionId ? '保存动作' : '新建动作')
     return result
   }
 
   /** 删除页面动作：仍被事件或其他动作（login-gate 续链）引用时拒绝。 */
-  function removeAction(actionId: string): { ok: boolean; message: string } {
-    if (!page.value) return { ok: false, message: '请先从模板新建页面' }
-    if (!(page.value.actions ?? []).some((a) => String(a.id) === actionId)) return { ok: false, message: `动作 ${actionId} 不存在` }
-    if (actionReferencedIn(page.value, actionId)) return { ok: false, message: `动作 ${actionId} 仍被引用，请先解绑事件` }
+  function removeAction(actionId: string): { ok: boolean; message: string; code?: string; params?: Record<string, unknown> } {
+    if (!page.value) return { ok: false, message: '请先从模板新建页面', code: 'messages.noTemplate' }
+    if (!(page.value.actions ?? []).some((a) => String(a.id) === actionId)) return { ok: false, message: `动作 ${actionId} 不存在`, code: 'messages.actionNotFound', params: { id: actionId } }
+    if (actionReferencedIn(page.value, actionId)) return { ok: false, message: `动作 ${actionId} 仍被引用，请先解绑事件`, code: 'messages.actionReferenced', params: { id: actionId } }
     commit((draft) => {
       draft.actions = ((draft.actions ?? []) as LowcodeAction[]).filter((a) => String(a.id) !== actionId)
-    })
-    return { ok: true, message: `动作 ${actionId} 已删除` }
+    }, undefined, '删除动作')
+    return { ok: true, message: `动作 ${actionId} 已删除`, code: 'messages.actionDeleted', params: { id: actionId } }
   }
 
   // ---------- 数据绑定（数据源/字段白名单以 data-source-registry 与组件 manifest 为准） ----------
@@ -733,33 +786,33 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
     targetNodeId: string,
     sourceId: string,
     fieldMapping: ReadonlyArray<{ from: string; to: string }>,
-  ): { ok: boolean; message: string } {
-    if (!page.value) return { ok: false, message: '请先从模板新建页面' }
+  ): { ok: boolean; message: string; code?: string; params?: Record<string, unknown> } {
+    if (!page.value) return { ok: false, message: '请先从模板新建页面', code: 'messages.noTemplate' }
     const normalized = fieldMapping.map((m) => ({ from: m.from, to: m.to }))
     const existing = (page.value.dataBindings ?? []).find((b) => String(b.targetNodeId) === targetNodeId)
     if (existing && existing.sourceId === sourceId
       && existing.fieldMapping.length === normalized.length
       && normalized.every((m) => existing.fieldMapping.some((e) => e.from === m.from && e.to === m.to))) {
-      return { ok: true, message: '绑定未变化' }
+      return { ok: true, message: '绑定未变化', code: 'messages.bindingUnchanged' }
     }
     const registration = findDataSource(sourceId)
-    if (!registration) return { ok: false, message: `数据源 ${sourceId} 未在白名单登记` }
+    if (!registration) return { ok: false, message: `数据源 ${sourceId} 未在白名单登记`, code: 'messages.bindingSourceUnknown', params: { source: sourceId } }
     const located = locateNode(targetNodeId)
-    if (!located) return { ok: false, message: `目标节点 ${targetNodeId} 不存在` }
+    if (!located) return { ok: false, message: `目标节点 ${targetNodeId} 不存在`, code: 'messages.bindingTargetNodeMissing', params: { node: targetNodeId } }
     const resolution = resolveComponent(String(located.node.componentType), located.node.componentVersion)
-    if (resolution.status !== 'ok') return { ok: false, message: '目标组件未在注册表登记' }
+    if (resolution.status !== 'ok') return { ok: false, message: '目标组件未在注册表登记', code: 'messages.bindingComponentUnregistered' }
     const bindingSchema = resolution.manifest.dataBindingSchema
-    if (!bindingSchema) return { ok: false, message: `组件 ${located.node.componentType} 不支持数据绑定` }
-    if (fieldMapping.length === 0) return { ok: false, message: '至少需要一条字段映射' }
+    if (!bindingSchema) return { ok: false, message: `组件 ${located.node.componentType} 不支持数据绑定`, code: 'messages.bindingUnsupported', params: { type: located.node.componentType } }
+    if (fieldMapping.length === 0) return { ok: false, message: '至少需要一条字段映射', code: 'messages.bindingNoMapping' }
     if (fieldMapping.length > LOWCODE_SCHEMA_LIMITS.MAX_FIELD_MAPPINGS) {
-      return { ok: false, message: `字段映射最多 ${LOWCODE_SCHEMA_LIMITS.MAX_FIELD_MAPPINGS} 条` }
+      return { ok: false, message: `字段映射最多 ${LOWCODE_SCHEMA_LIMITS.MAX_FIELD_MAPPINGS} 条`, code: 'messages.bindingTooManyMappings', params: { max: LOWCODE_SCHEMA_LIMITS.MAX_FIELD_MAPPINGS } }
     }
     for (const mapping of fieldMapping) {
       if (!registration.fields.some((f) => String(mapping.from) === f.name || String(mapping.from).startsWith(`${f.name}.`))) {
-        return { ok: false, message: `字段 "${String(mapping.from)}" 不在数据源 ${sourceId} 白名单内` }
+        return { ok: false, message: `字段 "${String(mapping.from)}" 不在数据源 ${sourceId} 白名单内`, code: 'messages.bindingFieldForbidden', params: { field: String(mapping.from), source: sourceId } }
       }
       if (!bindingSchema.fieldMappingTargets.includes(String(mapping.to))) {
-        return { ok: false, message: `写入目标 "${String(mapping.to)}" 不在组件声明的绑定面 [${bindingSchema.fieldMappingTargets.join(', ')}] 内` }
+        return { ok: false, message: `写入目标 "${String(mapping.to)}" 不在组件声明的绑定面 [${bindingSchema.fieldMappingTargets.join(', ')}] 内`, code: 'messages.bindingTargetInvalid', params: { target: String(mapping.to), targets: bindingSchema.fieldMappingTargets.join(', ') } }
       }
     }
     commit((draft) => {
@@ -773,20 +826,20 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
       if (index >= 0) bindings[index] = binding
       else bindings.push(binding)
       draft.dataBindings = bindings
-    })
-    return { ok: true, message: `已绑定 ${targetNodeId} ← ${sourceId}` }
+    }, undefined, '保存数据绑定')
+    return { ok: true, message: `已绑定 ${targetNodeId} ← ${sourceId}`, code: 'messages.bindingSaved', params: { node: targetNodeId, source: sourceId } }
   }
 
-  function removeDataBinding(targetNodeId: string): { ok: boolean; message: string } {
-    if (!page.value) return { ok: false, message: '请先从模板新建页面' }
+  function removeDataBinding(targetNodeId: string): { ok: boolean; message: string; code?: string; params?: Record<string, unknown> } {
+    if (!page.value) return { ok: false, message: '请先从模板新建页面', code: 'messages.noTemplate' }
     if (!(page.value.dataBindings ?? []).some((b) => String(b.targetNodeId) === targetNodeId)) {
-      return { ok: false, message: `节点 ${targetNodeId} 没有数据绑定` }
+      return { ok: false, message: `节点 ${targetNodeId} 没有数据绑定`, code: 'messages.bindingNotFound', params: { node: targetNodeId } }
     }
     commit((draft) => {
       draft.dataBindings = ((draft.dataBindings ?? []) as LowcodeDataBinding[])
         .filter((b) => String(b.targetNodeId) !== targetNodeId)
-    })
-    return { ok: true, message: `已解除 ${targetNodeId} 的数据绑定` }
+    }, undefined, '解除数据绑定')
+    return { ok: true, message: `已解除 ${targetNodeId} 的数据绑定`, code: 'messages.bindingRemoved', params: { node: targetNodeId } }
   }
 
   const selectedNode = computed<LowcodeComponentNode | null>(() => {
@@ -835,26 +888,28 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
     return JSON.stringify(upgradeSchemaVersion(page.value as { schemaVersion: string }))
   }
 
-  function loadFromJson(text: string): { ok: boolean; message: string } {
+  function loadFromJson(text: string): { ok: boolean; message: string; code?: string; params?: Record<string, unknown> } {
     let parsed: unknown
     try {
       parsed = JSON.parse(text)
     } catch {
-      return { ok: false, message: '草稿不是合法 JSON' }
+      return { ok: false, message: '草稿不是合法 JSON', code: 'messages.draftNotJson' }
     }
     const result = validateLowcodePageSchema(parsed)
     if (!result.ok) {
-      return { ok: false, message: `草稿未通过 Schema 校验（${result.issues.length} 个问题），已拒绝载入` }
+      return { ok: false, message: `草稿未通过 Schema 校验（${result.issues.length} 个问题），已拒绝载入`, code: 'messages.draftSchemaRejected', params: { n: result.issues.length } }
     }
     page.value = clonePage(result.value)
     history.value = []
     future.value = []
+    stateLabels.value = ['载入草稿']
+    futureLabels.value = []
     lastCoalesceKey = null
     savedSnapshot = page.value
     dirty.value = false
     selectedRegionId.value = page.value.regions[0]?.id ?? null
     selectedNodeId.value = null
-    return { ok: true, message: '草稿已载入' }
+    return { ok: true, message: '草稿已载入', code: 'messages.draftLoaded' }
   }
 
   return {
@@ -868,6 +923,9 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
     byteSize,
     canUndo,
     canRedo,
+    historyEntries,
+    restoreTo,
+    locateNode,
     instantiateFromTemplate,
     addNode,
     removeNode,

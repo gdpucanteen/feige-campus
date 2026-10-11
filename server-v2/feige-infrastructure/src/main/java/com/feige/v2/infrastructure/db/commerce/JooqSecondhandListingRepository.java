@@ -178,11 +178,19 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
         return affected > 0;
     }
 
+    /**
+     * "我发布的"：倒序（最新发布的在最前），与校内浏览、卖家橱窗同口径。
+     *
+     * <p>此前这里与浏览列表都走升序 {@code scan}：UUIDv7 是时间序，升序即"最早发布的排在最前"，
+     * 签约口径（openapi {@code listMySecondhandListings}）里"管理当前在售"的主用途要求新发在前，
+     * 越翻越旧才合理。倒序的游标谓词必须同步翻成 {@code ID < cursor}（见 {@link #scanDesc}）。
+     */
     @Override
     public CursorPage<SecondhandListing> findPageBySeller(long tenantId, PublicId sellerId, String cursor,
                                                           int pageSize) {
         Objects.requireNonNull(sellerId, "sellerId");
-        return scan(TENANT_ID.eq(tenantId).and(SELLER_ID.eq(UuidBytes.toBytes(sellerId.uuid()))), cursor, pageSize);
+        return scanDesc(TENANT_ID.eq(tenantId).and(SELLER_ID.eq(UuidBytes.toBytes(sellerId.uuid()))), cursor,
+                pageSize);
     }
 
     @Override
@@ -213,7 +221,7 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
         if (effective.maxPriceMinor() != null) {
             predicate = predicate.and(PRICE_MINOR.le(effective.maxPriceMinor()));
         }
-        return scan(predicate, cursor, pageSize);
+        return scanDesc(predicate, cursor, pageSize);
     }
 
     /** 用户主页橱窗（V65 批次）：ON_SALE + 非匿名 + 未软删，匿名过滤固定在端口内；契约要求时间倒序。 */
@@ -379,7 +387,7 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
         return new SecondhandListingRepository.ListingStats(total, onSale, reviewing, rejected, sold);
     }
 
-    /** 管理端按状态分页（V43 审核队列）：租户+状态进 WHERE，软删过滤与 scan 同一口径。 */
+    /** 管理端按状态分页（V43 审核队列）：租户+状态进 WHERE，软删过滤与 scan 同一口径；升序=FIFO 队列。 */
     @Override
     public CursorPage<SecondhandListing> findPageByState(long tenantId, SecondhandListing.State state,
                                                          String cursor, int pageSize) {
@@ -417,6 +425,13 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
 
     // ------------------------------------------------------------------ 内部
 
+    /**
+     * 升序键集翻页：**只给管理端审核队列用**（{@link #findPageByState}）。
+     *
+     * <p>审核队列是"工作队列"，口径是 FIFO——最久等待的那条先处理，管理员刷新时看到的头部
+     * 不应被新提交的条目顶掉（否则队列越长越插队）。这与 C 端三处"最新优先"的倒序刻意不同：
+     * 同一条 SQL 换个 ORDER BY 是两套业务语义，不是一个可以随手统一的排序。
+     */
     private CursorPage<SecondhandListing> scan(Condition predicate, String cursor, int limit) {
         Condition condition = cursor == null || cursor.isBlank()
                 ? predicate
@@ -431,9 +446,9 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
     }
 
     /**
-     * 倒序键集翻页（契约 {@code listUserListings} 的"时间倒序"）：游标谓词必须跟着翻成
-     * {@code ID < cursor}，只把 ORDER BY 改成 DESC 而留着 {@code ID > cursor} 会自相矛盾——
-     * 第一页之后的每一页都返回空集。UUIDv7 的字节序就是时间序，DESC 即"新的在前"。
+     * 倒序键集翻页（校内浏览 / 我的发布 / 用户橱窗三处共用）：契约三处都声明"时间倒序"，
+     * 游标谓词必须跟着翻成 {@code ID < cursor}——只把 ORDER BY 改成 DESC 而留着 {@code ID > cursor}
+     * 会自相矛盾：第一页之后的每一页都返回空集。UUIDv7 的字节序就是时间序，DESC 即"新的在前"。
      */
     private CursorPage<SecondhandListing> scanDesc(Condition predicate, String cursor, int limit) {
         Condition condition = cursor == null || cursor.isBlank()

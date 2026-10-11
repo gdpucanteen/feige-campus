@@ -137,6 +137,16 @@ function itemPropertiesFromSchema(itemsSchema: LowcodeJsonSchemaNode): PropField
   return props.length > 0 ? props : undefined
 }
 
+/**
+ * 对象字段的结构化描述（如 image.asset = { assetId, alt, widthRatio }）：
+ * 标量子属性全量可编辑时给出，让最常用的"选图"走素材库选择 + 预览，
+ * 而不是让运营手写 JSON（2026-10-12 深度优化）。含非标量子属性时回退 JSON 编辑。
+ */
+function objectPropertiesFromSchema(schema: LowcodeJsonSchemaNode): PropFieldItemPropertyDescriptor[] | undefined {
+  if (schema.type !== 'object' || !schema.properties) return undefined
+  return itemPropertiesFromSchema(schema)
+}
+
 function descriptorFromSchema(key: string, schema: LowcodeJsonSchemaNode, required: boolean): PropFieldDescriptor {
   return {
     key,
@@ -150,7 +160,7 @@ function descriptorFromSchema(key: string, schema: LowcodeJsonSchemaNode, requir
     description: schema.description,
     itemProperties: schema.type === 'array' && schema.items
       ? itemPropertiesFromSchema(schema.items)
-      : undefined,
+      : objectPropertiesFromSchema(schema),
     itemMaxItems: schema.type === 'array' ? schema.maxItems : undefined,
   }
 }
