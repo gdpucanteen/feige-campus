@@ -1587,6 +1587,10 @@ paths:
       operationId: addFavoriteItem
       tags: [social]
       summary: 收藏到指定文件夹
+      description: 移动语义——同一内容（或评论）在同一用户手里只属于一个收藏夹。把它收藏到另一个夹时，
+        该目标在原夹里的条目随之迁移到请求的夹；不会同时出现在两个夹，也不会留下计数看得见而列表读不到的条目。
+        重复收藏到同一个夹是幂等的（同 IdempotencyKey 重放同结果）。取消收藏（DELETE /reactions/{id}）
+        清掉该目标在本人所有夹里的条目。
       x-roles: [STUDENT]
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'

@@ -65,10 +65,18 @@ public final class JooqReactionRepository implements ReactionRepository {
     private static final Field<LocalDateTime> REVOKED_AT =
             field(name("content_reaction", "revoked_at"), LocalDateTime.class);
 
-    /** FAVORITE 反应回读收藏夹归属：必须按所有者过滤，否则会把别人文件夹里的同名内容算进来。 */
+    /**
+     * FAVORITE 反应回读收藏夹归属：必须按所有者过滤，否则会把别人文件夹里的同名内容算进来。
+     *
+     * <p>{@code order by} 是**承重**的，不是修饰：{@code favorite_item} 里同一目标可能因历史数据
+     * 残留多行（换夹收藏旧缺陷，T8），没有排序的 {@code limit 1} 让归属变成 MySQL 的执行计划巧合——
+     * 同一份数据两次读可以归到不同夹，取消收藏删哪一行也随之不定。移动语义把不变量收窄成
+     * "本人该目标只有一行"之后，这一条排序是残留数据下的兜底确定性。
+     */
     private static final Field<byte[]> FOLDER_ID = field(
             "(select i.folder_id from favorite_item i join favorite_folder f on f.id = i.folder_id "
-                    + "and f.account_id = {0} where i.content_id = {1} limit 1)", byte[].class, ACCOUNT_ID,
+                    + "and f.account_id = {0} where i.content_id = {1} "
+                    + "order by i.created_at desc, i.folder_id desc limit 1)", byte[].class, ACCOUNT_ID,
             TARGET_ID).as("folder_id");
 
     private static final Field<?>[] COLUMNS = {TENANT_ID, ACCOUNT_ID, TARGET_TYPE, TARGET_ID, KIND,
@@ -152,6 +160,11 @@ public final class JooqReactionRepository implements ReactionRepository {
         if (reaction.folderId() == null) {
             return;
         }
+        // 移动语义（T8）：`uk_reaction` 不含 folder_id ⇒ 一个用户的一个目标只有一条生效 FAVORITE 事实，
+        // 而条目表 PK 含 folder_id。不清旧夹就登记新夹，条目会变成"2 行 / 1 条事实"，取消收藏只删得掉
+        // 一行，剩下那行既不在任何事实名下、又因为 existsInFolder 要求生效事实而永远删不掉。
+        deleteFavoriteItems(reaction.actorId(), reaction.targetId(), reaction.targetType(),
+                bytes(reaction.folderId()));
         try {
             dsl.insertInto(FAVORITE_ITEM)
                     .set(field(name("folder_id"), byte[].class), bytes(reaction.folderId()))
@@ -234,14 +247,34 @@ public final class JooqReactionRepository implements ReactionRepository {
     }
 
     private void unregisterFavoriteItem(Reaction revoked) {
-        if (revoked.folderId() == null) {
+        if (!revoked.kind().requiresFolder()) {
             return;
         }
-        dsl.deleteFrom(FAVORITE_ITEM)
-                .where(field(name("folder_id"), byte[].class).eq(bytes(revoked.folderId())))
-                .and(field(name("content_id"), byte[].class).eq(bytes(revoked.targetId())))
-                .and(field(name("target_type"), String.class).eq(revoked.targetType().name()))
-                .execute();
+        // 取消收藏按"本人 + 该目标"清，而不是按回读到的那一个 folder 清：回读的归属来自相关子查询，
+        // 旧数据里同一个目标可能已经残留多行（T8），只删一行就是把孤儿留在夹里。全清同时也是自愈：
+        // 修法上线前留下的孤儿，用户点一次"取消收藏"就干净了。
+        deleteFavoriteItems(revoked.actorId(), revoked.targetId(), revoked.targetType(), null);
+    }
+
+    /**
+     * 清掉该所有者在某一目标上的收藏条目；{@code keepFolderId} 非空时保留该夹（移动语义只清"其它夹"）。
+     *
+     * <p>必须经 {@code favorite_folder.account_id} 定位归属：{@code favorite_item} 没有 account_id 列，
+     * 少了这层 join，删除条件就会命中**别人**收藏同一内容的那一行——那是越权删，不是清理。
+     */
+    private void deleteFavoriteItems(PublicId actorId, PublicId targetId, ReactionTargetType targetType,
+                                     byte[] keepFolderId) {
+        Field<byte[]> itemFolder = field(name("favorite_item", "folder_id"), byte[].class);
+        Table<?> ownerFolder = table(name("favorite_folder")).as("f");
+        Condition owned = itemFolder.in(dsl.select(field(name("f", "id"), byte[].class)).from(ownerFolder)
+                .where(field(name("f", "account_id"), byte[].class).eq(bytes(actorId))));
+        Condition predicate = field(name("favorite_item", "content_id"), byte[].class).eq(bytes(targetId))
+                .and(field(name("favorite_item", "target_type"), String.class).eq(targetType.name()))
+                .and(owned);
+        if (keepFolderId != null) {
+            predicate = predicate.and(itemFolder.ne(keepFolderId));
+        }
+        dsl.deleteFrom(FAVORITE_ITEM).where(predicate).execute();
     }
 
     @Override

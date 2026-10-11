@@ -1,0 +1,24 @@
+探针读数（从 GBK 控制台转录；数字为 ASCII，无歧义。权威产物是同目录的 surefire XML/TXT）
+
+第一次收藏 created      = true
+换夹收藏 created        = false          ← 走"幂等重放 + 补登记"分支
+favorite_item 行数      = 2（期望 1）     ← 两行条目 / 一条事实：缺陷成立
+  其中在 A 夹 = 1，在 B 夹 = 1
+事实回读 folderId       == A ? false ; == B ? true ; 为 null ? false
+  ← FAVORITE 事实的"归属夹"是靠 favorite_item 的 `limit 1`（无 order by）子查询回读的，
+    本次命中 B；即归属不确定，且与"事实表存 folder_id"的直觉相反
+取消收藏 revoke 返回    = true
+取消后残留行数          = 1（期望 0）
+  残留分布：A = 1，B = 0    ← 删掉的是回读命中的那一行（B），留下的孤儿在 A
+再点一次取消返回        = false          ← 事实已撤销 ⇒ 残留行再也删不掉
+existsInFolder(残留夹 A) = false          ← "成员资格"查询不认这行（它 join 生效事实）
+断言（期望 0）失败      = expected: 0 but was: 1   ← 缺陷的真库红灯
+
+环境：Docker 29.8.0；Testcontainers MySQLContainer（V2TestSchemas.mysql()）；
+Flyway 迁移实跑（V2TestSchemas.migrate 返回值 > 0 已断言）；
+树：fg-threads-ui @ 64f95910（server-v2 源码 = 母本 d7f96837，未改动一行）；
+命令：mvn -B -ntp -o -Pintegration -pl feige-bootstrap -am test
+        -Dtest=FavoriteFolderSwitchProbeIT -Dsurefire.failIfNoSpecifiedTests=false
+       → Tests run: 1, Failures: 1, Errors: 0, Skipped: 0, Time elapsed: 22.41 s
+
+探针文件已删除，不入链（不能把红灯留在 CI 上）。复现蓝本见 FINDINGS.txt 的"判据"一节。

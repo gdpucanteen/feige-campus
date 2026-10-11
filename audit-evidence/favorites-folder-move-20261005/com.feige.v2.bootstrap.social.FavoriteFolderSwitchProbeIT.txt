@@ -1,0 +1,11 @@
+-------------------------------------------------------------------------------
+Test set: com.feige.v2.bootstrap.social.FavoriteFolderSwitchProbeIT
+-------------------------------------------------------------------------------
+Tests run: 1, Failures: 1, Errors: 0, Skipped: 0, Time elapsed: 22.41 s <<< FAILURE! -- in com.feige.v2.bootstrap.social.FavoriteFolderSwitchProbeIT
+com.feige.v2.bootstrap.social.FavoriteFolderSwitchProbeIT.probe -- Time elapsed: 0.675 s <<< FAILURE!
+org.opentest4j.AssertionFailedError: 
+[取消收藏后不应留下任何 favorite_item 行：留一行就是无生效事实支撑的孤儿条目] 
+expected: 0
+ but was: 1
+	at com.feige.v2.bootstrap.social.FavoriteFolderSwitchProbeIT.probe(FavoriteFolderSwitchProbeIT.java:107)
+

@@ -1,0 +1,379 @@
+Threads UI 泳道（fg-threads-ui）验证记录 — 2026-10-04
+母本：`git worktree add -b fg-threads-ui ../feige-campus-threads-ui d7f96837`
+母本读数：`HEAD is now at d7f96837`，开树后 `git status --porcelain | wc -l` = 0（干净树）
+本轮不做逐像素搬运，只用 Threads 的信息架构与交互口径，样式走本仓 `--feige-*` 令牌。
+研究底稿见同目录 threads-interaction-study.md。
+
+────────────────────────────────────────────────────────
+0. 前置事实：提交链不自足（阻塞任何"这版能构建"的说法）
+
+`git ls-files apps/mini-program/src/v2/pages/shared/` 只有
+  ReactionPanel.vue / page-utils.ts / page-utils.spec.ts / reactions.ts
+但已提交的 feed/index.vue:155 写着 `import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'`，
+且从 page-utils 里 import 了 committed 版本不存在的 `describePageError` / `PageErrorKind`。
+⇒ 首轮 `npx vitest run src/v2/pages/feed/index.spec.ts` 真实报错：
+   `Error: Failed to resolve import "../shared/FeigeErrorPhase.vue" from "src/v2/pages/feed/index.vue". Does the file exist?`
+   该轮结果：20 例全红（连跑都跑不起来），不是"我的改动写坏了"。
+`git check-ignore -v` 对 FeigeErrorPhase.vue / FeigeActionSheet.vue / FeigeEmojiPicker.vue /
+  shared/icons.scss / pages/follows/index.vue 全部无匹配 ⇒ 不是被 .gitignore 吃掉，是从来没 `git add`。
+同一类的还有：
+  pages-trade/listing-publish/index.utils.ts（committed 页 import 它，文件不在链上）
+  services/api/trade.ts 的 rateSecondhandOrder / listSecondhandOrderRatings / SecondhandTransactionRating
+  services/api/lowcode.ts 的 resolveLowcodeAsset
+影响面：b4630393 / 9ddbf8d2 / 94c25a45 / d7f96837 这几笔提交不可能独立构建，
+        任何针对它们的 "pnpm build / pnpm test 已验证" 结论都需重跑才算。
+
+借道清单（拷进泳道只为能编译，**一笔都没提交**，全部留在未跟踪/本地修改态）：
+  src/v2/pages/shared/FeigeErrorPhase.vue, FeigeActionSheet.vue, FeigeEmojiPicker.vue
+  src/v2/shared/icons.scss
+  src/v2/pages-trade/listing-publish/index.utils.ts
+  src/v2/services/api/trade.ts, src/v2/services/api/lowcode.ts
+  src/v2/pages/shared/page-utils.ts（取自主树 WIP，补 describePageError/PageErrorKind）
+  src/v2/services/api/content.ts **没有**覆盖——本轮代码仍按 committed 版 API 层写，
+  以免把并行流的接口形状当成自己的依据。
+
+────────────────────────────────────────────────────────
+1. 先红（新用例先打红）
+
+`npx vitest run src/v2/pages/feed/index.spec.ts`  → `Tests  7 failed | 13 passed (20)`
+  红的正是新增 7 条（转发位/转发链/引用下发/空按语与超长/取消与失败回滚/ActionSheet 取消/在飞重复）
+实现后同一条命令 → `Tests  21 passed (21)`（13 条既有用例在 TARO_ENV=weapp 下仍全绿）
+`npx vitest run src/v2/pages/content-detail/index.spec.ts` → `Tests  40 passed (40)`（含新增 4 条排序条用例）
+
+2. 存量红的对照复跑（证明不是我带进来的）
+
+把这 4 个文件回退到 d7f96837（feed/index.vue+spec、content-detail/index.vue+spec，先整体备份再 cp 还原），
+单跑当时失败的三个 spec：
+  `npx vitest run src/app.spec.ts src/v2/pages-trade/listing-publish/index.spec.ts src/v2/pages/publish/index.spec.ts`
+  → `Tests  7 failed | 11 passed (18)`
+红点名称与带改动全量运行逐字相同 ⇒ 存量红。随后 cp 还原我的版本，重跑两页 60 例全绿。
+
+3. 全量与静态闸（带改动）
+
+  `npx vitest run`（apps/mini-program）        → `Tests  3 failed | 482 passed (485)`
+      3 条存量红：src/app.spec.ts / pages-trade/listing-publish(选图) / pages/publish(标题 maxLength)
+      —— 都在本轮未触碰的文件里
+  `npx vue-tsc --noEmit`                       → 1 处 error TS，位于 src/v2/pages/lowcode/index.vue（存量）
+      本轮改动的 4 个文件 0 error
+  `npx eslint <4 files>`                        → exit 0
+  `node scripts/v2/assert-v2-only.mjs`          → 通过（mode=v2-tree files_scanned=1636 hits=0 exempted=21）
+  `node scripts/v2/check-contract-sync.mjs`     → 通过（A 侧无断链，未登记差异 0；backend=OK shape=OK）
+
+4. 构建与产物回看（只有真构建能验模板/样式）
+
+  `npx taro build --type weapp` → `Compiled successfully in 1.55s`
+  `node ../../audit-evidence/threads-ui-20261004/ui-lookback.mjs`（在 apps/mini-program 下跑）
+    → 分母 14 条（含 1 条阳性对照：不存在的类名必须判假），红 0 条
+    覆盖：feed 转发键 class/glyph ↻/repostFromFeed/引用档文案/repostCount/`.v2-feed__act-glyph` 规则；
+          detail 排序条 class/热门·近期文案/HOTTEST/listComments 带 sort/`.v2-detail__sort-item--active` 规则；
+          `/repost` 端点在共用分片 common.js 可达（页面分片里没有该字面量——CONTENT_PATHS 被打包进 common.js）
+    注：v-for 节点的 class 与文案编译后落在页面 JS 的 vnode 里而不是 wxml 字面量，
+        所以探针按"转义/非转义两种形态都认"，并在首轮就靠这条判据把"我以为在 wxml 里"的错误预期打红过。
+
+5. 未验证（不得当成已验证）
+
+  微信真机/开发者工具未跑：本机无设备，`project.config.json` 的 appid 仍是 touristappid 占位。
+  H5 构建本轮未跑（只跑了 weapp）。引用转发依赖 showModal 的 editable，
+    @tarojs/taro-h5 4.3.0 的 modal.js 实测 0 处 input/textarea ⇒ H5 不提供引用档，点转发即直转（有用例钉住）。
+  后端零改动，故未跑 mvn 测试与集成；staging/生产不可达，未验证。
+  转发键用排版符号 ↻ 而不是 `.feige-i-*` 掩膜：icons.scss 不在提交链上，
+    等并行流把它 add 之后可一行替换成掩膜图标（现在造新类名会和他们的表分叉）。
+
+6. T1 feed 媒体等高胶片条 + 时间戳链接（2026-10-04 深夜，红测先行；HEAD 起点 9b15ef46）
+
+  改前红（新用例先复现旧错误）：
+    × 五图卡片 → 一条横向胶片条含全部五格（AssertionError: expected [] to have a length of 5）
+    × 两图卡片 → 走同一条胶片条且两格都在（expected [] to have a length of 2）
+    × 点时间戳进原帖详情（navigateTo 实际收到 user-profile 的 URL）
+    ✓ 单图卡片 → 不进胶片条（回归钉，改前即绿，用来钉住"单图不并进条里"）
+  实现（只动 src/v2/pages/feed/index.vue + index.spec.ts）：
+    单图：`.v2-feed__post-cover` 限高不限宽 460rpx、**去掉 20rpx 圆角**（规格 §3 实测列 650 上高 430）
+    ≥2 图：`<scroll-view scroll-x>` 单行不折行、格等高 300rpx、定宽 228rpx、间隔 8rpx、无圆角；
+      **1/2/4/5+ 的三套宫格分支与 `+N` 蒙层整体删除**（规格 §12 更正 2 的落地）
+    时间戳：`.v2-feed__post-time` 挂 `@tap.stop="openDetail(item.id)"` + `.feige-press`
+  读数（node v22.23.3，在 apps/mini-program 下）：
+    feed 页 spec             25 passed（21 → 25，+4）
+    全量 vitest              3 failed | 493 passed (496)
+      三条红逐条 = src/app.spec.ts、src/v2/pages-trade/listing-publish/index.spec.ts、
+        src/v2/pages/publish/index.spec.ts（并行流的 page/spec 脱钩，本卡只碰 feed/* 两文件，
+        改动文件之外不可归因）；分母 492 → 496 正是新增 4 例，无新红。
+    vue-tsc                  仅 1 条存量 error（src/v2/pages/lowcode/index.vue:29，非本次文件）
+    eslint（两个改动文件）    exit 0
+    taro build --type weapp  Compiled successfully in 1.88s
+    产物回看 ui-lookback.mjs 分母 30 条（含 3 条阳性对照），红 0 条
+      新增判据：strip 轨 class / strip 格 class / 格等高 300rpx / 单图 460rpx 且该规则体内无 border-radius /
+               轨是**原生 scroll-view 组件** / 旧宫格类·+N 蒙层类·旧宫格样式三处"必须已从产物消失"
+    判据能不能红（可证伪实测）：
+      往 dist/v2/pages/feed/index.js 末尾注入 `v2-feed__grid v2-feed__grid-more`
+        → FAIL 旧宫格类已从页面 JS 消失、FAIL 旧 +N 蒙层类已从页面 JS 消失（分母 29，红 2）
+      还原备份后 → 红 0，且 `cmp` 备份与产物**字节一致**（变异只打在构建产物上，源码不动）
+      scroll-view 那条的"改前必红"改用源码侧证据钉：
+        git show HEAD:apps/mini-program/src/v2/pages/feed/index.vue | grep -c scroll-view = 0
+      hasRule 自带反向自证：拿旧规则 `height: 420rpx` 试 `460rpx` 必须判假
+        （防"选择器在场就算真"的空转——这是 [[feedback-verify-own-audit-instrument]] 里"0 命中四种故障"的一种）
+  契约缺口（显式降级，不摆假形状）：
+    Media / MediaDownloadUrl 不返回宽高（openapi.yaml:6848-6871 只有 mimeType/sizeBytes）
+    ⇒ 规格 §3 的"宽按原比例"客户端做不到，本卡降级为"等高 + 定宽 228rpx"；
+      要真按比例，得给 Media 补 width/height（服务端上传期量一次并落库），
+      或前端对每张图 Taro.getImageInfo（要下载域名白名单、每图多一次往返、首屏抖动）——两条都已登记在 plan §3.1 T1 修正项。
+  仍未验：微信真机（无设备、appid 仍是 touristappid）、H5 构建（本轮只跑 weapp）。
+
+7. T3 发帖页「存为草稿？」离开确认（2026-10-05，泳道 feige-campus-threads-ui，node v22.23.3）
+  改前现状（读代码得出的缺陷，非猜）：pages/publish/index.vue 的 取消 直连 resetForAnother，
+  而 watch(form) 每次变更都把表单写回 storage ⇒ 取消 = 静默把草稿覆盖成空，正文不可恢复，且不问。
+  红测先行：新增 7 例（describe「v2 发帖页 · 离开确认（存为草稿？）」）
+    取消（正文非空）→ 弹三按钮确认，内容不清、不退页
+    「保存」→ 草稿留在 storage 且退回上一页（清表单的隐式写不许覆盖它）
+    「不保存」→ 清 storage 与表单后退回，且不再有补写
+    sheet 里的「取消」只收面板：不穿透成页面取消，草稿原样留着
+    点遮罩 = 留在面板（层级取消不穿透）
+    空正文时取消不问，直接退页
+    navigateBack 失败（直进本页无历史）→ 留在原地且已保存的草稿不被抹掉
+    —— 首跑读数：Tests 8 failed | 9 passed (17) = 本卡 7 条全红（红因都是"面板不存在"这一条第一红因）
+       + 1 条存量红（publish 标题门禁，见本节末"存量红的归属"）
+  实现后读数：
+    单文件 vitest            16 passed | 1 failed (17)   ← 那 1 条是存量红，见下
+    全量 vitest              500 passed | 3 failed (503)  ← 与 T1 那三条同名同因，无新红
+    vue-tsc                  仅 1 条存量 error（src/v2/pages/lowcode/index.vue:29，非本次文件）
+    eslint（两个改动文件）    exit 0
+    taro build --type weapp  Compiled successfully in 2.20s
+    产物回看 ui-lookback.mjs 分母 41 条（判据 35 + 阳性对照 6），红 0 条
+      本卡新增判据：遮罩 class / 三枚整宽按钮 class / 「存为草稿？」文案 / 保存·不保存·取消三文案 /
+                   navigateBack 调用在场 / 遮罩 position:fixed / 卡 560rpx / 按钮 width:100%
+  判据能不能红（变异实测，只打在 dist 产物上，源码不动）：
+    抹掉 v2-publish__leave-mask      → 红 1 条，且正是"遮罩 class"那条
+    确认卡 width:560rpx → 600rpx     → 红 1 条，且正是"560rpx 定宽"那条
+    navigateBack → navigateXXX       → 红 1 条，且正是"离开动作真的调了 navigateBack"那条
+    还原后两文件 readFileSync().equals() 均一致，复跑分母 41 红 0
+    跑具：apps/mini-program/probe-t3.mjs（一次性，读完读数后删除；不留在链上免得 CI 依赖 dist）
+  量具自己有两处被这次改动打回原形（先修量具再报绿）：
+    1) ruleBody 只按 indexOf 定位选择器 ⇒ `.v2-publish__leave` 会读到 `.v2-publish__leave-mask`
+       的规则体，一条本来成立的判据假红。改成"选择器后必须紧跟 { 或 ,"定界，并补一条阳性对照
+       （合成 css `.a-b{width:999rpx}.a{width:560rpx}` 读 .a 必须拿到 560rpx）证明边界真的有牙。
+    2) 我一开始写的两条"页面 WXML 里必须看得见 class"是假覆盖：Taro 的页面 wxml 只有
+       `<import src="../../../base.wxml"/>` + `<template is="taro_tmpl">` 两行（实测 83 字节，
+       grep -c leave = 0），节点树在页面 JS 里 ⇒ 那条"必须判假"的阳性对照永远绿。
+       两条判据合并成页面 JS 版，WXML 自证换成 JS 自证；分母从 42 收到 41。
+  能力边界（不许当成已验）：
+    "@tap.stop 拦住层级穿透"这条只在单测里钉（点 sheet 内取消/点遮罩都不退页、不清 storage）；
+    产物侧看不到它——grep catch:tap / catchtap 在 dist/v2/pages/publish/index.{js,wxml} 均 0 命中，
+    所以这条不能靠产物回看背书。真机手势与 H5 仍无设备/未跑。
+  存量红的归属（本卡不重复改，避免与并行流撞车）：
+    三条红 src/app.spec.ts、pages-trade/listing-publish、pages/publish 标题门禁
+    = 主树工作区里正在改的同一批文件（git status 显示并行流已把这三处标 M），
+    且我用"把 HEAD 那两个 blob 拷到 src/v2/pages/__pbcheck__/ 现跑"证明了
+    publish 标题那条在**未改动的 HEAD 上就红**（1 failed | 9 passed，10 例）——不是我引入的。
+    该测试的期望（"标题栏常驻"）与代码（v-if="form.kind !== 'POST'"）相反，
+    并行流的 WIP 已把测试改成"默认 POST 无标题栏，QUESTION 才有"，即门禁方向由他们定 ⇒ 泳道跟主树版本。
+
+8. T11-favorites 取消收藏「即时生效 + 撤销横幅」（2026-10-05，泳道树，node v22.23.3）
+  改前形状：pages/favorites/index.vue:271 先弹 showModal 确认再撤回；撤回后没有任何反悔通道，
+  而且**这一族此前一条测试都没有**（spec 里 removeItem / showModal 的覆盖是 0，removeReaction 连 mock 都没挂）。
+  红测先行：新增 6 例（describe「v2 我的收藏 · 取消收藏可撤销」）
+    点「取消收藏」→ 立即撤回、不弹确认框、横幅给出撤销入口
+    点「撤销」→ 用同一夹 + 原目标重放，成功后重取条目并收起横幅
+    撤销失败 → 横幅如实报错且保留入口，不假装已恢复
+    收起横幅之后不再有撤销入口，条目也不被自动补回
+    换到别的夹之后仍可撤销：目标夹取横幅里记下的那个，当前视图不被拽走
+    撤回请求本身失败 → 不出横幅（没做成的事不给"撤销"）
+    —— 首跑读数：Tests 6 failed | 6 passed (12)，6 条全红（红因：横幅不存在 / addFavoriteItem 没被调）
+  实现后读数：
+    单文件 vitest            12 passed (12)
+    全量 vitest              506 passed | 3 failed (509)  ← 还是 §7 那三条存量红，逐条点名核过
+                            （app.spec 根组件、publish 标题门禁、listing-publish 索引对齐）；分母 503→509 = 本卡 6 例
+    vue-tsc                  仅 1 条存量 error（pages/lowcode/index.vue:29，非本次文件）
+    eslint（两个改动文件）    exit 0
+    taro build --type weapp  Compiled successfully in 2.03s
+    产物回看 ui-lookback.mjs 分母 53 条（判据 44 + 阳性对照 9），红 0 条
+      本卡新增判据：撤销横幅容器 / 撤销动作键 / 关闭键 / 「撤销 ↔ 恢复中…」两态 / 「撤销失败：」把错误讲在横幅上 /
+                   重放端点段 /items 与撤回端点段 reactions 在共用分片可达 / 横幅 display:flex 落页面 wxss /
+                   **旧"先弹确认框"的文案必须已从产物消失**（否定判据，改前它是红的；靶在改前那份 blob 里 grep=1）
+      对照补三条：fav 类名不存在必须判假 / .v2-fav__undo 里 999rpx 必须判假 /
+                   **真产物上也不许串门**——`.v2-fav__undo-text` 规则体里没有 display:flex（这条不是空转：
+                   该选择器在 wxss 里 grep=1，所以它"没有某值"是真读数，不是选择器缺失）
+  判据能不能红（变异实测，三把刀各一次，跑完逐字节还原）：
+    吞掉撤销错误（undoError 写空串）         → 红 1，点名"撤销失败 → 横幅如实报错"那条
+    撤销改按"当前视图"的夹而非横幅记的目标夹   → 红 1，点名"换到别的夹之后仍可撤销"那条
+    撤销成功后不重取条目                     → 红 1，点名"重放并收起横幅"那条
+    还原 sha 9a130a5def75 → 9a130a5def75，复跑选例 12 红 0
+  两件量具自己的事故（都是"再跑一遍"才现形，记下来因为它们是同一族）：
+    ① **探针第一跑中途抛错，把一发变异留在了文件里**：解析 vitest 的 JSON 输出时按"整段都是 JSON"解，
+       而 json reporter 之后还会往同一条流里打别的行 ⇒ Unexpected non-whitespace，异常穿出循环、还原没执行。
+       第二次跑"基线（未变异）红 1 条"**当场抓住**——这条基线闸就是它的解药。
+       补三道：JSON 只取**括号配对完整的第一对象**；起手对每把刀做"当前文件里锚点必须恰好命中 1 次"体检
+       （命中 0 = 文件还带着上一轮的刀，直接拒跑）；`process.on('exit', restore)` + try/finally 双保险 + 还原后 sha 对账。
+       另加一条同向的牙：`numTotalTests` 为 0 直接 throw（跑具没起来 ≠ 判据全绿），
+       并把 `numFailedTests` 与逐条 status=fail 的条数**互相核对**，不等就拒出数。
+    ② **无效变异第 7 次实录**：第二把刀第一次打下去**红 0 条**——不是判据松，是我那条测试只做了 closeFolder()，
+       此时 selectedFolder 为 null，`selectedFolder?.id ?? pending.folderId` 与原式**语义等价** ⇒ 这刀没有靶。
+       改成"退回夹列表 → 进**另一个夹** → 再点撤销"（横幅是常驻的，用户真会这么走），并断言当前视图不被拽走，
+       这一刀才落红。⇒ 归零判据先问"这发改的分支，在测试的真实路径上到底走不走得到"。
+  能力边界（不许当成已验）：
+    撤销走既有 POST /favorites/folders/{id}/items 的**同夹重放**，其后端保证由 JooqReactionRepositoryTest:104/134
+    （P1-N4①②）钉着，而那是**断言 SQL 形状**的单测、不是真库 IT ⇒ 本卡只接上客户端这条反向通道，
+    没有新跑真库证明；T8 那条"换夹留孤儿"仍未修、与本卡无关（本卡的撤销永远回到同一个夹，正好绕开 T8 的缺陷面）。
+    真机 / H5 未验。
+
+9. T11 落链后复验（2026-10-05 01:49，在**提交后那份字节**上重跑，不是复用 8 节的读数）
+  动机：这笔提交走了 lint-staged（eslint --fix 会改我提交前刚测过的字节），
+        而 8 节的 dist 产物 mtime 01:40:56 **早于**源文件 mtime 01:44:13（探针还原重新落盘）——
+        单看时间戳无法证明"产物就是被测那份"，所以不靠推论，重建一遍。
+  字节对账：git status 只有 .swc 那个未跟踪构建二进制 ⇒ 工作树 == HEAD(7322974c)；
+        sha256 src/v2/pages/favorites/index.vue = 9a130a5def75…，与 8 节探针还原 sha **逐字相同**
+        ⇒ eslint --fix 实际没动这两个文件，测过的就是链上的。
+  选例：npx vitest run src/v2/pages/favorites/index.spec.ts → 12 passed (12)。
+  重建：npx taro build --type weapp → Compiled successfully in 437.63ms（dist/v2/pages/favorites/index.js 新 mtime 01:49:38）。
+  产物回看：ui-lookback.mjs 在新 dist 上 分母 53 条（判据 44 + 阳性对照 9），红 0 条。
+  ⇒ 至此 T11 的绿灯是"链上字节 → 现建产物 → 现跑探针"一圈，不再依赖提交前的那一份 dist。
+
+12. T8 修法 A（移动语义）落地 + 真库判据（2026-10-05 03:0x，业主授权代拍 A/B）
+  拍板依据：B 要改 `uk_reaction`（迁移）并把 FAVORITE 从"一目标一事实"变成"一目标一夹一事实"，
+  `tally`/`publicCountable`/`existsInFolder`/`pageOfFolder` 与通知扇出语义全部要重判；A 无迁移、
+  与现有 DB 不变量同向（条目表 PK 含 folder_id 而事实槽唯一 ⇒ 本来就只能有一个夹）。
+
+  下手前提先量过（不是印象）：主树那五个反应文件的 hunk **全是纯插入**——
+  `JooqReactionRepository @@ -320,0`、`ReactionApplicationService @@ -2,0 / -158,0`、
+  `port/ReactionRepository @@ -51,0`、`V2ReactionController @@ -80,0 / -124,0`，
+  `SocialFixtures` 只有 `@@ -147` 是改行（`NotificationApplicationService` 多一个构造参数）。
+  我改的是 `FOLDER_ID`(:69–72)、`registerFavoriteItem`、`unregisterFavoriteItem` 与新增 `deleteFavoriteItems`，
+  与他们逐条错开 ⇒ 两棵树可以各写各的，合并时是不同 hunk。
+
+  改动三处：
+    ① 登记新夹之前先清"本人在其它夹的同一目标条目"（移动语义）。删除条件必须经
+       `favorite_folder.account_id` join 定位——`favorite_item` 没有所有者列，少这层就是越权删。
+    ② 取消收藏改成按"本人 + 该目标"全清，不再按回读到的那一个 folder 删（旧数据里的孤儿因此自愈）；
+       闸门由 `folderId == null` 换成 `kind().requiresFolder()`（语义而非巧合）。
+    ③ `FOLDER_ID` 相关子查询补 `order by i.created_at desc, i.folder_id desc`——§3 实测的"归属不确定"就出在
+       `limit 1` 没有排序。
+  另补契约文案（A 的代价）：`POST /api/v2/favorites/folders/{id}/items` 明写"同一目标只属于一个夹、
+  换夹即迁移、重复收藏幂等、取消收藏清本人在该目标上的全部条目"；纯 description，
+  `node scripts/v2/check-contract-sync.mjs` 退出码 0。
+
+  判据与读数（Docker 29.8.0 / MySQL 8.4 Testcontainers / node 无关；surefire 报告为准）：
+    新 IT `feige-bootstrap/.../FavoriteFolderMoveIT`（6 例）
+      **改前**：Tests run 5，红 3 条 —— `favorite_item` 行数 expected 1L **but was 2L**；
+        revoke 后 expected 0L **but was 1L**（删不掉的孤儿，和 §3 一次性探针的读数对上）；
+        归属连读 20 次不全是 B（不确定的 limit 1）。
+      **改后**：Tests run 6，Failures 0，BUILD SUCCESS。
+      两条 P1-N4 回归钉（重放补登记 / 复活回指定夹）**改前改后都绿** ⇒ 没有把旧修复改掉。
+      新增的第 6 例是**给我自己的新删除语句配的越权删钉**：另一个账号收藏同一内容的那一行，
+      在本人的两次换夹之后必须原样在场（该条不属于"红测先行"——旧代码根本不删，所以它改前也绿；
+      它的身份是"新写的删除条件不许过界"的回归钉，别记成缺陷复现）。
+    SQL 形状单测 `JooqReactionRepositoryTest`：随语句序更新（登记 2→3、重放 3→4、复活 5→6，
+      复活路径要给新的 DELETE 多喂一个影响行数，否则队列错位、回读拿不到行），
+      并加钉 DELETE 里带 `favorite_folder`/`account_id`/`folder_id <> ?` 且"保留的正是请求夹"。**12 例全绿**。
+    `mvn -o -pl feige-social test`：**44 例全绿**（`SocialFixtures` 内存替身同步走移动语义 `registerIntoFolder`）。
+    同族真库旁路回归 `ProfilePrivacyReadPathsIT`（也碰 favorite）：**6 例全绿**。
+
+  归因（一条不是我引入的红）：`JooqNotificationPreferenceGatewayTest.upsertReplacesMutedKindsOnly`
+  全量跑时红（expected "LIKE,MENTION" / was "MENTION,LIKE"，集合序依赖），**单跑绿**。
+  定罪方法：临时树 `git worktree add --detach ../feige-t8-attr HEAD` 上跑**全量** feige-infrastructure
+  ⇒ 同一红点逐字复现（777 跑 1 红）；而 `git log d7f96837..HEAD -- <gateway 主/测两文件>` **为空**
+  ⇒ 泳道一行没动过它，归主树 B9 那条链。临时树用完已 `git worktree remove --force` 删除
+  （里面只有 target/ 构建产物，`git status --porcelain` 排除 target/ 后为空可证）。
+  ⚠ 顺带一条量具教训：第一次归因用 `-pl feige-infrastructure` **不带 `-am`**，在临时树里编译失败——
+  那**不是**测试结果，别把"构建挂了"读成"这条红不是我"。归因必须看得到 `Tests run:` 行才算数。
+
+  本轮另一处自己的假红（第 5 次同族）：给新 DELETE 写绑定时用了
+  `assertThat(bindings).anyMatch(v -> v.equals(UuidBytes.toBytes(...)))` —— `byte[]` 的 `equals` 是**引用相等**，
+  于是"保留的正是请求指定的那个夹"这条恒假。改成按下标 + AssertJ 的深比较（`isEqualTo` 对数组按内容比）。
+  ⇒ 拿数组当绑定值断言时，先问"这条比较有没有牙"。
+
+  仍未验（不许当成已验）：同一个人**并发**换夹（A→B 与 A→C 同时发生）没有压测，本轮只在单线程序列上证语义；
+  staging/生产没有迁移所以无迁移演练，但**存量孤儿数据**要靠"用户点一次取消收藏"自愈，没有后台清理任务；
+  真机与 H5 浏览器渲染的口径不变（见 §11）。复跑命令：
+  `mvn -B -ntp -o -Pintegration -pl feige-bootstrap -am test -Dtest=FavoriteFolderMoveIT -Dsurefire.failIfNoSpecifiedTests=false`
+
+10. 链上依赖自足性审计（2026-10-05 02:0x，新跑具 `chain-import-audit.mjs`）
+  问题不是"页面渲染对不对"，而是"**那一笔提交单独拉出来还构不构得起来**"——本泳道踩过一次实伤：
+  共享件被已提交页面 import，却从未 `git add`。工作树里文件在 ⇒ 构建照过、测试照绿，谁都没察觉；
+  干净检出（CI、别人、发布机）第一次构建就崩。⇒ 判据坐标必须是**提交树**（`git ls-tree`），
+  用 `fs.existsSync` 在这一案上是瞎的（它量的是工作树）。
+  跑具口径：扫 `<ref>` 上 `apps/mini-program/src` 下 `.vue/.ts/.scss`，从**那一棵树自己的**
+  `config/index.ts` 现读 alias 表（`@`、`@feige/api-core`、`@feige/page-renderer-schema`），
+  把 `from/require/import/@import` 的说明符逐个解析成"该树是否跟踪该文件"；外部裸包名单列，不算缺失。
+  两条"解析器空转"闸：`说明符 0 条` 与 `本地解析成功 0 条` 都直接 throw——否则"缺失 0 处"
+  长得和"什么都没认出来"一模一样。
+
+  读数量（node v22.23.3）：
+    自证 --selftest：分母 13 条，红 0 条（含 2 条"该红必须红"的缺失样例与 1 条 .d.ts 命中钉）
+    d7f96837（合并目标尖端）  跟踪 2588 / 扫描 124 / 说明符 373 / 本地解析 232 / 外部 123 ⇒ **缺失 18 处，退出码 1**
+    db3bc31b（泳道第一笔功能提交）同上 ⇒ 缺失 18 处
+    622975c3（T0 补链）           跟踪 2593 / 本地解析 251 ⇒ **缺失 0 处**
+    fg-threads-ui（本泳道 HEAD）  跟踪 2600 / 本地解析 253 ⇒ **缺失 0 处**
+  18 处按目标去重：`../shared/FeigeErrorPhase.vue` 13 处 + `../../pages/shared/FeigeErrorPhase.vue` 4 处
+  + `./index.utils`（`pages-trade/listing-publish/index.vue`）1 处。
+
+  ⇒ **结论（这是别人家的问题，不是泳道的）**：合并目标 `codex/lowcode-platform-foundation` 的尖端
+  `d7f96837` **自身不自足**——`FeigeErrorPhase.vue` 与 `listing-publish/index.utils.ts` 从未进链，
+  却被链上 17 处 import 指着。主树此刻能构得起来，只是因为这两个文件躺在**未跟踪**状态。
+  干净检出、CI 从零构建、或谁把那笔提交单独 cherry-pick 出来，都会在解析阶段就失败。
+  泳道 T0 已补齐**同内容**的两份（§5 的 sha 对账：`e07537e82500`、`583e99e124e7` 与主树工作树逐字节相同），
+  所以合 `fg-threads-ui` 会顺带修好它；若他们先 `git add` 这两个文件，也是同一份内容，两条路都行。
+  旁证（同一条 grep 的正负对照）：`git ls-tree -r d7f96837` 里 `errorphase`/`index.utils` **0 命中**，
+  而 `pages/shared` 目录本身看得见 `ReactionPanel.vue`/`page-utils.spec.ts` ⇒ 不是搜索姿势瞎；
+  同一条 grep 在 `fg-threads-ui` 上两个文件都命中。
+
+  量具本轮两处自伤（都是"先按旧口径跑一遍"才现形）：
+    ① 第一跑直接崩：`git grep -E` 吃的是 **POSIX ERE**，我把 JS 正则的 `(?:…)` 原样塞进去 ⇒
+       `Invalid preceding regular expression`。这条是响亮的失败，算好事。
+       顺带钉住另一条：`git grep` **零命中时退出码是 1**，execFileSync 会抛 ⇒ 必须接住并落到
+       "说明符 0 条 ⇒ 结论作废"那条闸，绝不能把崩溃误读成"审计通过"。
+    ② 更危险的一条是**静默假红**：扩展名表漏 `.d.ts`，于是 `…/generated/typescript/schema`
+       （真文件 `schema.d.ts`，且它**是跟踪文件**）在链上 HEAD 上报出 **24 处"缺失"**。
+       差点被我写成"链上依赖不齐"。⇒ 整批同类缺失先怀疑解析表而不是被检对象；已在自证里补一条
+       "省略扩展名要能命中 .d.ts"的钉（现跑自证分母 12 → 13，红 0）。
+    ③ 三条"不许把空转读成干净"的闸都**现场打过实弹**，不是只写在代码里：
+       不带 ref 参数 ⇒ 打印用法并退出码 **1**（实测）；
+       把根提交 `a368e648`（那会儿还没有 `apps/mini-program/src`）当被审树 ⇒ 打印
+       "跟踪 1 个 / 扫描 0 / 说明符 0"后 **throw**，报的是"一条说明符都没抓到 ⇒ 本次结论作废"，
+       **不是**"缺失 0 处"（实测）。⇒ 这三条是防"0 命中长得像干净"的，判据本身宁可红也不要沉默。
+  判据已可复跑：`node audit-evidence/threads-ui-20261004/chain-import-audit.mjs <ref>`，退出码 0 才算自足。
+
+11. H5 端产物回看（2026-10-05 02:2x，新跑具 `h5-lookback.mjs` + `h5-lookback-mutate.mjs`）
+  动机：规格 §19 有一条一直挂着——**H5 从没构建过**。四张卡（T6 chips / T1 胶片条 / T3 离开确认 /
+  T11 撤销横幅）过去只在 weapp 产物上验，H5 侧连"编不编得出来"都不知道。
+
+  构建读数：`npx taro build --type h5` → `webpack 5.104.1 compiled with 5 warnings in 11281 ms`，无 error。
+  5 条 warning 全是体积（`js/app.js` 454 KiB、`chunk/442.js` 539 KiB、`js/737.js` 360 KiB，entrypoint 848 KiB）
+  ——登记，不是本轮判据。
+
+  **撞到一条真坑（不是判据，是复跑姿势）**：H5 与 weapp **共用 `outputRoot = dist`**，H5 构建把 weapp
+  产物整片覆掉（`dist/app-origin.wxss`、`dist/common.js`、`dist/v2/pages/*/index.{js,wxss}` 全没了）。
+  这条顺带成了一发**免费对照**：weapp 产物没了之后 `ui-lookback.mjs` 报 `ENOENT … dist\v2\pages\feed\index.js`
+  且退出码 1——**响亮地失败，没有静默报绿**（实测）。⇒ 复跑必须先各留一份：构建 H5 → 快照 → 再构建 weapp。
+  快照位置 `/tmp/feige-h5-pristine` 与 `/tmp/feige-h5-dist`（各 62 文件、23 个 css 分片），
+  重建 weapp dist（434.81ms）后 `ui-lookback.mjs` 回到 **分母 53 条、红 0**。
+
+  `h5-lookback.mjs` 读数（node v22.23.3）：**分母 16 条（判据 11 + 阳性对照 5），红 0 条**。
+    H5 选择器 906 个、与 weapp 同名 139 个；`rpx→rem` 因子**中位 40.000000**（= 1rpx : 0.025rem），
+    可配平 469 对、比不了 47 处（同选择器同属性多义声明，只作提示不判红）。
+    在场判据：`.v2-notify__chips` 容器、`.v2-feed__strip` 仍 `white-space:nowrap`、
+    `.v2-publish__leave-mask` 仍 `position:fixed`、`.v2-publish__leave` 仍 `flex-direction:column`、
+    `.v2-fav__undo` 仍 `display:flex` + `.v2-fav__undo-action` 在场、
+    「存为草稿？」与「恢复中」两段文案进了 H5 的 js 分片、旧宫格类已从 H5 产物消失（否定判据）。
+  有牙验证 `h5-lookback-mutate.mjs`（只打在 /tmp 副本上，仓库源文件一个字节不碰）：
+    基线闸 退出码 0 / FAIL 0；三发刀各 **FAIL 1 条且点名该点名的那条**
+      掩膜 `position:fixed`→`relative` → 红「T3 离开确认掩膜」
+      胶片条格 `7.5rem`→`8rem`      → 红「rpx→rem 因子」（并打印偏离的选择器）
+      抹掉「恢复中」               → 红「T11 撤销横幅文案」
+    还原后复跑 退出码 0 / FAIL 0；还原判据用 **62 个文件的内容 sha256 指纹**，
+    另用 `diff -r pristine live` 独立复验一次：**退出码 0、差异 0 字节**。
+
+  量具本轮四处自伤（全是"红因归错地方"那一族，逐条记）：
+    ① `collect()` 少收 `.wxss` ⇒ weapp 侧**所有页面级选择器都读不到**，胶片条那条判据报红。
+       红是对的，但红因在清单少一档（与 §10 的漏 `.d.ts` 同族，第 2 次）。修后补一条肯定性对照
+       「weapp 页面级 wxss 必须在场」钉住它。
+    ② 因子配平按"取第一条同名的配"，遇上 `.v2-publish__input` 这种**一个选择器两条 `border`**
+       （基态 2rpx + 覆盖态 1rpx）配错档 ⇒ 因子 20 vs 中位 40 的**假红**（1470 对里约 1000 对是这种多义配出来的）。
+       改成"两侧各只声明一条才配平"，其余归**比不了**（只提示）。
+       ⇒ 配平对数从 1470 变 469、另计出 47 处比不了；**这两个分母不同源**（旧口径是"逐条乘法配"，
+       一个选择器两条 `border` 就能乘出好几对；新口径按"选择器 × 属性"三态归类），
+       所以 1470 − 469 不等于"丢了 1001 条判据"，别拿差值说话（本轮差点在这里写出一条假事实）。
+    ③ 对照循环一开始用"真值即红"的**整体反转**，可其中两条（不许串门、形状闸必须抛）希望的是真值
+       ⇒ 两条好对照被印成 FAIL。改成每条自带 `want`。
+    ④ 还原基准一开始写的是**尺寸**指纹——同字节数的改写躲得过 ⇒ 升级为内容 sha，并加 `diff -r` 独立复验。
+  仍未验（不许当成已验）：真机（iOS/Android 微信客户端）、浏览器里跑起来点一遍（H5 只到"编得出来 +
+  产物对得上"这一层）、H5 的 tabbar/路由壳——并行流在 `app.scss`/`app.ts` 上有 H5 全局导航的**未提交** WIP
+  （`主树新增、泳道没有`的那 155 行就是它），本泳道不接手也不替它背书。
+

@@ -562,10 +562,7 @@ public final class SocialFixtures {
             if (active != null) {
                 // 幂等重放（行仍生效）与修复后的 jOOQ 同口径：删夹→重建→再收藏时条目表已空，
                 // 重放路径补登记条目（论坛审查 2026-10-01 P1-N4②）；条目仍在时等价于 upsert no-op。
-                if (reaction.folderId() != null) {
-                    folderSlots.put(folderKey(reaction.folderId(), reaction.targetType(), reaction.targetId(),
-                            reaction.actorId()), reaction);
-                }
+                registerIntoFolder(reaction);
                 return Optional.empty();
             }
             // 唯一键撞上已撤销行 = 状态 CAS 复活：条目随之补登记（论坛审查 2026-10-01 P1-N4①）。
@@ -574,12 +571,25 @@ public final class SocialFixtures {
                     : new Reaction(revoked.reactionId(), revoked.targetId(), revoked.targetType(),
                             revoked.tenantId(), revoked.actorId(), revoked.kind(), true, reaction.folderId(),
                             revoked.scopedIdempotencyKey(), revoked.createdAt(), null);
-            if (stored.folderId() != null) {
-                folderSlots.put(folderKey(stored.folderId(), stored.targetType(), stored.targetId(),
-                        stored.actorId()), stored);
-            }
+            registerIntoFolder(stored);
             activeSlots.put(slot, stored);
             return Optional.of(stored);
+        }
+
+        /** 登记条目，并与生产 jOOQ 同口径走移动语义（T8）：本人该目标在**其它夹**里的条目先清掉。 */
+        private void registerIntoFolder(Reaction reaction) {
+            if (reaction.folderId() == null) {
+                return;
+            }
+            String keep = folderKey(reaction.folderId(), reaction.targetType(), reaction.targetId(),
+                    reaction.actorId());
+            folderSlots.entrySet().removeIf(entry -> {
+                Reaction held = entry.getValue();
+                return !entry.getKey().equals(keep) && held.actorId().equals(reaction.actorId())
+                        && held.targetId().equals(reaction.targetId())
+                        && held.targetType() == reaction.targetType();
+            });
+            folderSlots.put(keep, reaction);
         }
 
         @Override
