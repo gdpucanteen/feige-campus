@@ -108,6 +108,32 @@ beforeEach(() => {
 })
 
 describe('内容审核与处置页（V2）', () => {
+  it('概况深链 ?state=UNDER_REVIEW：首屏那一次请求就带上它（打在真实调用点上，不只断下拉值）', async () => {
+    mockRoute.query.state = 'UNDER_REVIEW'
+    try {
+      const wrapper = await mountPage()
+      expect(wrapper.vm.stateFilter).toBe('UNDER_REVIEW')
+      expect(mockAdminApi.listAdminContents)
+        .toHaveBeenCalledWith(expect.objectContaining({ state: 'UNDER_REVIEW' }))
+      wrapper.unmount()
+    } finally {
+      delete mockRoute.query.state
+    }
+  })
+
+  it('深链 ?state= 给的是域外值：一律当"没带"，不把脏值下发给服务端', async () => {
+    mockRoute.query.state = 'NOT_A_STATE'
+    try {
+      const wrapper = await mountPage()
+      expect(wrapper.vm.stateFilter).toBe('')
+      const sent = mockAdminApi.listAdminContents.mock.calls.at(-1)?.[0] as { state?: string }
+      expect(sent?.state).toBeUndefined()
+      wrapper.unmount()
+    } finally {
+      delete mockRoute.query.state
+    }
+  })
+
   it('概况深链 ?contentId=… 一进页面就打开那条正文抽屉（不必先在列表里翻到它）', async () => {
     mockRoute.query.contentId = '0197cccc-cccc-cccc-cccc-cccccccccccc'
     try {

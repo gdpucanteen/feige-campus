@@ -154,7 +154,7 @@
             'v2-overview__queue-count--prominent': card.prominent,
             'v2-overview__queue-count--danger': card.danger,
           }"
-          @click="go(card.path)"
+          @click="go(card.path, card.query)"
         >
           <span class="v2-overview__queue-count-label">{{ card.label }}</span>
           <span
@@ -407,8 +407,8 @@ const welcomeText = computed(() => {
   return base
 })
 
-function go(path: string): void {
-  void router.push(path)
+function go(path: string, query?: Record<string, string>): void {
+  void router.push(query === undefined ? path : { path, query })
 }
 
 /** 队列条目：该队列声明了深链 query 键就点到那一条，否则维持跳列表。 */
@@ -540,6 +540,7 @@ interface QueueCountCard {
   key: keyof AdminQueuesOverview
   label: string
   path: string
+  query?: Record<string, string>
   count: number
   /** 服务端未下发 queues 时的显式缺位：显示 —，不编 0 */
   absent: boolean
@@ -553,10 +554,25 @@ const QUEUE_COUNT_DEFS: readonly {
   key: QueueCountCard['key']
   label: string
   path: string
+  /** 带上就按条件进队列，不带就是原来的整串列表 */
+  query?: Record<string, string>
   prominent?: boolean
 }[] = [
-  { key: 'pendingContentCount', label: '内容待审核', path: '/v2/contents', prominent: true },
-  { key: 'overdueContentCount', label: '已超SLA', path: '/v2/contents' },
+  {
+    key: 'pendingContentCount',
+    label: '内容待审核',
+    path: '/v2/contents',
+    query: { state: 'UNDER_REVIEW' },
+    prominent: true,
+  },
+  // 服务端没有"只看超时"这个过滤参数（属契约改动，台账 §81.12 留了口径），
+  // 所以这枚只能把人送到待审队列——那一列自己会把"已超时 X 小时"标红，不再让他在全量里翻。
+  {
+    key: 'overdueContentCount',
+    label: '已超SLA',
+    path: '/v2/contents',
+    query: { state: 'UNDER_REVIEW' },
+  },
   { key: 'pendingReportCount', label: '待裁决举报', path: '/v2/reports' },
   { key: 'pendingVerificationCount', label: '待审核认证', path: '/v2/verifications' },
   { key: 'pendingSecondhandReviewCount', label: '待审二手商品', path: '/v2/secondhand-review' },
@@ -569,6 +585,7 @@ const queueCountCards = computed<QueueCountCard[]>(() => {
     key: def.key,
     label: def.label,
     path: def.path,
+    query: def.query,
     count: stock?.[def.key] ?? 0,
     absent: stock?.[def.key] === undefined,
     danger: def.key === 'overdueContentCount' && (stock?.[def.key] ?? 0) > 0,

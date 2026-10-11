@@ -227,6 +227,16 @@ describe('运营概况页（V2）', () => {
     wrapper.unmount()
   })
 
+  it('待审/已超SLA 两枚计数卡带 state 收窄：点进去就是待审队列，不是全量列表', async () => {
+    const wrapper = await mountPage()
+    await wrapper.findAll('.v2-overview__queue-count')[0].trigger('click')
+    expect(mockRouterPush).toHaveBeenCalledWith({ path: '/v2/contents', query: { state: 'UNDER_REVIEW' } })
+    mockRouterPush.mockClear()
+    await wrapper.findAll('.v2-overview__queue-count')[1].trigger('click')
+    expect(mockRouterPush).toHaveBeenCalledWith({ path: '/v2/contents', query: { state: 'UNDER_REVIEW' } })
+    wrapper.unmount()
+  })
+
   it('存量计数卡可点击直达对应队列；queues 未下发时显示 — 并显式说明，不编数字', async () => {
     const wrapper = await mountPage()
     await wrapper.findAll('.v2-overview__queue-count')[3].trigger('click')

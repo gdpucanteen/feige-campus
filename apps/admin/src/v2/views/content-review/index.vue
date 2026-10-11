@@ -256,7 +256,22 @@ const ACTION_BY_STATE: Record<Schemas['AdminContentState'], readonly ContentActi
 /** 折叠/置顶在哪两态才有意义：草稿没进任何出口、已下架与终态上摆它们只是噪音（服务端不拒，但会误点）。 */
 const FLAGGABLE_STATES: readonly Schemas['AdminContentState'][] = ['UNDER_REVIEW', 'PUBLISHED']
 
-const stateFilter = ref('')
+const route = useRoute()
+
+/**
+ * 深链收窄：运营概况的「内容待审核 / 已超SLA」两枚计数卡带 `?state=`。
+ * 白名单向域本身要（CONTENT_STATE_DOMAIN），不另抄一份枚举；域外一律当"没带"——
+ * 把脏值原样下发给服务端，管理员看到的是一个谁都筛不出来的条件配一张空列表。
+ */
+function stateFromQuery(): string {
+  const raw = route?.query?.state
+  const value = Array.isArray(raw) ? raw[0] : raw
+  return typeof value === 'string' && (CONTENT_STATE_DOMAIN as readonly string[]).includes(value)
+    ? value
+    : ''
+}
+
+const stateFilter = ref(stateFromQuery())
 /**
  * 切片三把 state/reviewOnly 接进 SQL 之后，能力登记表里那条 `GET /api/v2/admin/contents#state`
  * 已整条删除 ⇒ 本页不再有本地谓词，也没有 `localLabel` 那句"本地筛选"的口径说明。
@@ -437,8 +452,6 @@ async function openBody(row: { contentId: string }): Promise<void> {
  * route 缺失时（挂载器没装 router）走 undefined 分支不进抽屉：与 users 页那条 Unhandled 同形，
  * 判据在 spec 里补了 useRoute stub，不靠页面里加防御。
  */
-const route = useRoute()
-
 function deepLinkContentId(): string {
   const raw = route?.query?.contentId
   const value = Array.isArray(raw) ? raw[0] : raw
