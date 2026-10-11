@@ -47,8 +47,11 @@ export function loadReactionKindSettings(): Promise<ReactionKindSettings> {
         return cached
       })
       .catch(() => {
-        cached = { ...DEFAULTS, publicKinds: [...DEFAULT_PUBLIC_KINDS] }
-        return cached
+        // 拉取失败不写缓存（论坛审查 2026-10-12 P3-7）：此前把默认值写进 cached 后整个会话永不重试，
+        // 一次瞬时故障会让面板/主按钮永久停留在默认档位。这里只对本次调用降级，并清掉 inflight 让下一次
+        // 调用重新拉取；reactionKindSettings() 的 `cached ?? 默认` 兜底保证本次渲染照常。
+        inflight = null
+        return { ...DEFAULTS, publicKinds: [...DEFAULT_PUBLIC_KINDS] }
       })
   }
   return inflight

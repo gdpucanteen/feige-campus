@@ -117,8 +117,8 @@ import { useFontScale } from '../../shared/theme'
  * 动作结果以 setFollow 返回的 FollowState.following 为准。
  */
 import { computed, onMounted, reactive, ref } from 'vue'
-import Taro from '@tarojs/taro'
-import { createDmConversation, getMediaDownloadUrl, listBlockedUsers, listFollows, setFollow, setUserBlocked, userContentsPager } from '../../services/api/content'
+import Taro, { usePullDownRefresh } from '@tarojs/taro'
+import { createDmConversation, getMediaDownloadUrl, getUserRelationship, listBlockedUsers, listFollows, setFollow, setUserBlocked, userContentsPager } from '../../services/api/content'
 import type { Content } from '../../services/api/content'
 import type { CursorPager } from '../../services/api/client'
 import { listUserListings } from '../../services/api/trade'
@@ -222,24 +222,35 @@ const verificationLabel = computed(() => {
 /** 帖子小计（Threads 主页的 "N 帖子" 行）。 */
 const itemTotalText = computed(() => (items.value.length > 0 ? ` · ${items.value.length} 帖子` : ''))
 
-// 关注/粉丝计数（GET /follows 拉一页读 items 数；契约无 total 字段，超过一页按"99+"口径）
+// 关注/粉丝计数（论坛 P3-8）。
+// 粉丝数：走 GET /users/{id}/relationship 的 followersCount —— 契约里**已经存在**的字段
+//   （required，后端 FollowApplicationService 走真实 COUNT），零契约改动。
+// 关注数：走 GET /follows 的 total（本轮为 P3-8 补进契约 FollowListResponse 的必填字段，
+//   后端按生效事实 COUNT）。此前契约没有 total，只能按一页 items 长度近似，超过一页恒 "99+"。
+// 两个口径都是"关系的真实总数"，不等于能翻到的条目数：隐私不可见的人不进 items 但仍在总数内。
 const followingCount = ref('0')
 const followersCount = ref('0')
 
+/** 精确计数展示：0 显示 "0"（不能像 formatCount 那样返回空串，否则" 粉丝"前面没有数字）。 */
+function exactCount(value: unknown): string {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return '0'
+  return value < 10_000 ? String(value) : formatCount(value)
+}
+
 async function loadCounts(): Promise<void> {
   if (!userId.value) return
-  const results = await Promise.allSettled([
-    listFollows({ userId: userId.value, relation: 'FOLLOWING', limit: 99 }),
-    listFollows({ userId: userId.value, relation: 'FOLLOWERS', limit: 99 }),
+  const [relationship, followingPage] = await Promise.allSettled([
+    getUserRelationship(userId.value),
+    // limit 取 1：只为拿 total 计数，不需要真的拉一页条目（契约 total 与分页无关）
+    listFollows({ userId: userId.value, relation: 'FOLLOWING', limit: 1 }),
   ])
-  const fmt = (n: number) => (n >= 99 ? '99+' : String(n))
-  // 形状守卫：响应缺 items 视为读取失败，计数保持 0（不因畸形响应把页面拖进未处理拒绝）
-  const countOf = (entry: PromiseSettledResult<{ items: unknown[] }> | undefined): string => {
-    const items = entry?.status === 'fulfilled' ? entry.value?.items : undefined
-    return Array.isArray(items) ? fmt(items.length) : '0'
-  }
-  followingCount.value = countOf(results[0])
-  followersCount.value = countOf(results[1])
+  // 形状守卫：读取失败保持 0（不因畸形响应把页面拖进未处理拒绝）
+  followersCount.value = relationship.status === 'fulfilled'
+    ? exactCount(relationship.value?.followersCount)
+    : '0'
+  followingCount.value = followingPage.status === 'fulfilled'
+    ? exactCount(followingPage.value?.total)
+    : '0'
 }
 
 function openFollows(relation: 'FOLLOWING' | 'FOLLOWERS'): void {
@@ -390,6 +401,9 @@ defineExpose({
   authorHandle,
   verificationLabel,
   following,
+  followingCount,
+  followersCount,
+  loadCounts,
   showcaseItems,
   loadShowcase,
   showcaseCoverOf,
@@ -401,6 +415,13 @@ defineExpose({
   toggleFollow,
   startDm,
   bodyOf,
+})
+
+// 下拉刷新：主页三块数据（内容流 / 关注粉丝计数 / 在售橱窗）一起重拉（论坛 P3-8）。
+usePullDownRefresh(() => {
+  void Promise.all([load(), loadCounts(), loadShowcase()]).finally(() => {
+    void Taro.stopPullDownRefresh()
+  })
 })
 
 onMounted(() => {

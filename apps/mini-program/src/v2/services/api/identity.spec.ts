@@ -30,6 +30,7 @@ import {
   revokeSession,
   submitVerification,
   updateProfilePrivacy,
+  uploadVerificationEvidenceBytes,
   verifyMfa,
 } from './identity'
 
@@ -114,6 +115,17 @@ describe('identity 模块补面', () => {
     expect(request.method).toBe('POST')
     expect(request.url).toBe(`http://localhost:8092${IDENTITY_PATHS.verificationEvidenceUploadUrl('ver-1')}`)
     expect(request.header['Idempotency-Key']).toMatch(/^[A-Za-z0-9_-]{8,64}$/)
+  })
+
+  it('uploadVerificationEvidenceBytes：POST 原始字节到同源代理路径（Content-Type 指定、不 JSON 序列化）', async () => {
+    taro.request.mockImplementation(() => ok('', 204))
+    await uploadVerificationEvidenceBytes('ver-1', new Uint8Array([1, 2, 3]).buffer, 'image/png')
+    const request = taro.request.mock.calls[0][0] as RequestOptions
+    expect(request.method).toBe('POST')
+    expect(request.url).toBe(`http://localhost:8092${IDENTITY_PATHS.verificationEvidenceBytes('ver-1')}`)
+    expect(request.header['Content-Type']).toBe('image/png')
+    expect(request.header['Idempotency-Key']).toMatch(/^[A-Za-z0-9_-]{8,64}$/)
+    expect((request.data as ArrayBuffer).byteLength).toBe(3)
   })
 
   it('updateProfilePrivacy：PUT 契约路径 + 请求体透传', async () => {

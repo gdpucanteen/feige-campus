@@ -47,6 +47,7 @@ export const IDENTITY_PATHS = {
   verifications: '/api/v2/verifications',
   myVerification: '/api/v2/verifications/me',
   verificationEvidenceUploadUrl: (id: string) => `/api/v2/verifications/${id}/evidence-upload-url`,
+  verificationEvidenceBytes: (id: string) => `/api/v2/verifications/${id}/evidence-bytes`,
   profilePrivacy: '/api/v2/profile-privacy',
 } as const
 
@@ -194,6 +195,24 @@ export function reissueVerificationEvidenceUploadUrl(verificationId: string, opt
     undefined,
     { skipRetry: true, ...options },
   )
+}
+
+/**
+ * H5 同源代理写入认证材料：把字节 POST 到 /api/v2/verifications/{id}/evidence-bytes，
+ * 由服务端代写既有 evidenceRef（浏览器直传对象存储被页面 CSP 拦时的同源通道）。
+ * 守卫与 evidence-upload-url 一致（本人 + PENDING）；服务端返回 204。
+ */
+export function uploadVerificationEvidenceBytes(
+  verificationId: string,
+  bytes: ArrayBuffer,
+  mimeType: string,
+  options?: RequestOptions,
+): Promise<void> {
+  return apiClient.postBytes<void>(IDENTITY_PATHS.verificationEvidenceBytes(verificationId), bytes, {
+    longRunning: true,
+    headers: { 'Content-Type': mimeType },
+    ...options,
+  })
 }
 
 export function getProfilePrivacy(options?: RequestOptions): Promise<ProfilePrivacy> {

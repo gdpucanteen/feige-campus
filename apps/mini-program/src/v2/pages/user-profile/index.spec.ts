@@ -16,7 +16,9 @@ const { taro, identity, contentApi, tradeApi } = vi.hoisted(() => ({
     showToast: vi.fn(),
     showModal: vi.fn(),
     navigateTo: vi.fn(),
+    stopPullDownRefresh: vi.fn(() => Promise.resolve()),
     useReachBottom: vi.fn(),
+    usePullDownRefresh: vi.fn(),
   },
   identity: { me: vi.fn() },
   contentApi: {
@@ -24,12 +26,19 @@ const { taro, identity, contentApi, tradeApi } = vi.hoisted(() => ({
     setFollow: vi.fn(),
     createDmConversation: vi.fn(),
     // 关注/粉丝计数行进入 follows 页（2026-10-05）：主页 loadCounts 会调用，给默认空页避免未处理拒绝
-    listFollows: vi.fn((): Promise<{ items: unknown[]; nextCursor: null; hasMore: boolean }> =>
-      Promise.resolve({ items: [], nextCursor: null, hasMore: false })),
+    // 关注/粉丝计数行（P3-8）：total 是本轮补进契约 FollowListResponse 的必填真实总数
+    listFollows: vi.fn((): Promise<{ items: unknown[]; nextCursor: string | null; hasMore: boolean; total: number }> =>
+      Promise.resolve({ items: [], nextCursor: null, hasMore: false, total: 0 })),
     // 拉黑（V55，DM 作用域 v1）：··· 菜单打开时拉清单、动作时设置状态
     listBlockedUsers: vi.fn((): Promise<{ items: { userId: string; blockedAt: string }[]; nextCursor: null; hasMore: boolean }> =>
       Promise.resolve({ items: [], nextCursor: null, hasMore: false })),
     setUserBlocked: vi.fn(),
+    // 关注/粉丝聚合（P3-8）：主页粉丝数改走关系端点的真实计数（契约既有 required 字段）
+    getUserRelationship: vi.fn((): Promise<{
+      targetUserId: string; following: boolean; followedBy: boolean; mutualFollow: boolean; followersCount: number
+    }> => Promise.resolve({
+      targetUserId: 'u-9', following: false, followedBy: false, mutualFollow: false, followersCount: 0,
+    })),
     // 在售橱窗封面取链（#3）：与内容图同一短时效直链机制
     getMediaDownloadUrl: vi.fn(),
   },
@@ -38,7 +47,7 @@ const { taro, identity, contentApi, tradeApi } = vi.hoisted(() => ({
   },
 }))
 
-vi.mock('@tarojs/taro', () => ({ default: taro, useReachBottom: taro.useReachBottom }))
+vi.mock('@tarojs/taro', () => ({ default: { ...taro, stopPullDownRefresh: taro.stopPullDownRefresh }, useReachBottom: taro.useReachBottom, usePullDownRefresh: taro.usePullDownRefresh }))
 vi.mock('../../services/api/identity', () => identity)
 vi.mock('../../services/api/content', () => contentApi)
 vi.mock('../../services/api/trade', () => tradeApi)
@@ -366,6 +375,82 @@ describe('v2 用户主页 · 在售橱窗（#3）', () => {
     await flushPromises()
     expect(vm.showcaseCoverOf({ mediaIds: ['m-broken'] })).toBe('')
     expect(wrapper.text()).toContain('在售好物 ls-9')
+    wrapper.unmount()
+  })
+})
+
+describe('v2 用户主页 · 计数与下拉刷新（论坛 P3-8）', () => {
+  // 计数与刷新用例只关心头部数据：内容流给一页最小成功响应，避免 load() 落到 error 态干扰断言
+  beforeEach(() => {
+    contentApi.userContentsPager.mockReturnValue(makePager([{ items: [content('c-1')], hasMore: false }]))
+    tradeApi.listUserListings.mockResolvedValue({ items: [], nextCursor: null, hasMore: false })
+  })
+
+  it('粉丝数走关系端点的真实计数，不再被一页 items 上限压缩成 "99+"', async () => {
+    contentApi.getUserRelationship.mockResolvedValue({
+      targetUserId: 'u-9', following: false, followedBy: false, mutualFollow: false, followersCount: 137,
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { followersCount: string; followingCount: string }
+    await flushPromises()
+    expect(contentApi.getUserRelationship).toHaveBeenCalledWith('u-9')
+    expect(vm.followersCount).toBe('137')
+    // 关注数同样走精确总数（默认 mock total=0）
+    expect(vm.followingCount).toBe('0')
+    wrapper.unmount()
+  })
+
+  it('粉丝数上万走"万"口径；关系端点失败时保持 "0" 而不是把页面拖进错误态', async () => {
+    contentApi.getUserRelationship.mockResolvedValue({
+      targetUserId: 'u-9', following: false, followedBy: false, mutualFollow: false, followersCount: 12_340,
+    })
+    const big = await mountPage()
+    await flushPromises()
+    expect((big.vm as unknown as { followersCount: string }).followersCount).toBe('1.2万')
+    big.unmount()
+
+    contentApi.getUserRelationship.mockRejectedValue(new Error('boom'))
+    const failed = await mountPage()
+    await flushPromises()
+    expect((failed.vm as unknown as { followersCount: string }).followersCount).toBe('0')
+    expect((failed.vm as unknown as { state: string }).state).toBe('success')
+    failed.unmount()
+  })
+
+  it('关注数走契约 total 的精确值：一页装不下也不再退化成 "99+"', async () => {
+    // 契约口径：total 是关系总数，与 items 长度无关（隐私不可见的人不进 items 但仍计入）
+    contentApi.listFollows.mockImplementation(() => Promise.resolve({
+      items: Array.from({ length: 1 }, (_, index) => ({ userId: `u-${index}` })),
+      nextCursor: 'C2', hasMore: true, total: 2048,
+    }))
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as { followingCount: string }
+    expect(vm.followingCount).toBe('2048')
+    // 只为取计数：不需要拉一页条目
+    expect(contentApi.listFollows).toHaveBeenCalledWith({ userId: 'u-9', relation: 'FOLLOWING', limit: 1 })
+    wrapper.unmount()
+  })
+
+  it('关注数端点失败或 total 缺失 → 保持 "0"，不把页面拖进错误态', async () => {
+    contentApi.listFollows.mockRejectedValue(new Error('boom'))
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as { followingCount: string; state: string }
+    expect(vm.followingCount).toBe('0')
+    expect(vm.state).toBe('success')
+    wrapper.unmount()
+  })
+
+  it('下拉刷新：内容流与计数一起重拉，并收起刷新态', async () => {
+    const wrapper = await mountPage()
+    await flushPromises()
+    const callsBefore = contentApi.getUserRelationship.mock.calls.length
+    const refresh = taro.usePullDownRefresh.mock.calls[0][0] as () => Promise<void>
+    await refresh()
+    await flushPromises()
+    expect(contentApi.getUserRelationship.mock.calls.length).toBe(callsBefore + 1)
+    expect(taro.stopPullDownRefresh).toHaveBeenCalled()
     wrapper.unmount()
   })
 })

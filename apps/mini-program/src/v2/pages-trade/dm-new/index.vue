@@ -73,6 +73,8 @@ function initialOf(user: UserSummary): string {
 }
 
 let searchTimer: ReturnType<typeof setTimeout> | null = null
+/** 当前结果集对应的查询词：换词即新查询，必须丢弃旧词的游标与结果。 */
+const loadedQuery = ref<string | null>(null)
 
 /** 输入防抖 300ms：前缀搜索是按键路径，不节流会打满限流。 */
 function onKeywordInput(): void {
@@ -80,6 +82,7 @@ function onKeywordInput(): void {
   searchTimer = setTimeout(() => {
     if (keyword.value.trim()) void search()
     else {
+      loadedQuery.value = null
       results.value = []
       hasMore.value = false
       nextCursor.value = null
@@ -91,15 +94,26 @@ function onKeywordInput(): void {
 async function search(): Promise<void> {
   const prefix = keyword.value.trim()
   if (!prefix) return
+  // 换词 = 新查询：先清空旧结果与游标，否则新关键词的首页会被当作"旧词的续页"追加到旧结果上
+  // （旧词还有下一页时 nextCursor 非空，append 分支就命中）。
+  if (loadedQuery.value !== prefix) {
+    loadedQuery.value = prefix
+    results.value = []
+    nextCursor.value = null
+    hasMore.value = false
+  }
   state.value = 'loading'
   errorText.value = ''
   try {
     const page = await searchUsers({ query: prefix, cursor: nextCursor.value ?? undefined, limit: 20 })
+    // 响应可能晚于输入的再次变化：只在仍是同一查询时采纳，避免迟到结果覆盖/污染新查询。
+    if (loadedQuery.value !== prefix) return
     results.value = nextCursor.value ? [...results.value, ...page.items] : page.items
     nextCursor.value = page.nextCursor
     hasMore.value = page.hasMore && page.nextCursor !== null
     state.value = results.value.length > 0 ? 'success' : 'empty'
   } catch (cause) {
+    if (loadedQuery.value !== prefix) return
     const info = describePageError(cause, '搜索失败')
     errorText.value = info.text
     errorKind.value = info.kind

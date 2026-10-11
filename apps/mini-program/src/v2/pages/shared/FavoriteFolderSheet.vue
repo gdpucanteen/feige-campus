@@ -1,0 +1,148 @@
+<template>
+  <FeigeBottomSheet :visible="visible" title="收藏到" @close="emit('close')">
+    <view class="ff-sheet">
+      <view v-if="loading" class="ff-sheet__hint">正在加载收藏夹…</view>
+      <template v-else>
+        <view v-if="error" class="ff-sheet__error">{{ error }}</view>
+        <view v-if="!folders.length && !creating" class="ff-sheet__hint">还没有收藏夹，新建一个吧</view>
+        <view
+          v-for="folder in folders"
+          :key="folder.id"
+          class="ff-sheet__row"
+          @tap="pick(folder.id, folder.name)"
+        >
+          <text class="ff-sheet__name">{{ folder.name }}</text>
+          <text class="ff-sheet__count">{{ folder.itemCount }}</text>
+        </view>
+        <view v-if="!creating" class="ff-sheet__row ff-sheet__row--action" @tap="creating = true">
+          <text class="ff-sheet__name">＋ 新建收藏夹</text>
+        </view>
+        <view v-else class="ff-sheet__create">
+          <input
+            v-model="newName"
+            class="ff-sheet__input"
+            type="text"
+            :maxlength="32"
+            placeholder="收藏夹名称"
+          />
+          <view class="ff-sheet__create-actions">
+            <view class="ff-sheet__btn" @tap="cancelCreate">取消</view>
+            <view
+              class="ff-sheet__btn ff-sheet__btn--primary"
+              :class="{ 'ff-sheet__btn--disabled': submitting || !newName.trim() }"
+              @tap="confirmCreate"
+            >
+              创建并收藏
+            </view>
+          </view>
+        </view>
+      </template>
+    </view>
+  </FeigeBottomSheet>
+</template>
+
+<script setup lang="ts">
+/**
+ * 收藏夹选择面板（审计 P3-5）：此前「收藏」直接落进第一个收藏夹、无选夹入口，
+ * 多收藏夹用户看到的是静默的错误落点。本面板在收藏前显式让用户选夹或新建。
+ *
+ * <p>纯展示 + 取数：不直接发起「加入收藏」，由调用方在 {@code select} 回调里执行，
+ * 这样两个入口（feed 卡片 / 内容详情）能复用同一面板而各自持有自己的目标 id 与统计更新。
+ */
+import { ref, watch } from 'vue'
+import FeigeBottomSheet from './FeigeBottomSheet.vue'
+import { createFavoriteFolder, listFavoriteFolders } from '../../services/api/content'
+import { errorTextOf } from './page-utils'
+
+interface Folder { id: string; name: string; itemCount: number; isDefault?: boolean }
+
+const props = defineProps<{ visible: boolean }>()
+const emit = defineEmits<{ close: []; select: [folderId: string, folderName: string] }>()
+
+const loading = ref(false)
+const error = ref('')
+const folders = ref<Folder[]>([])
+const creating = ref(false)
+const newName = ref('')
+const submitting = ref(false)
+
+async function reload(): Promise<void> {
+  loading.value = true
+  error.value = ''
+  try {
+    const page = await listFavoriteFolders({ limit: 50 })
+    folders.value = page.items as Folder[]
+  } catch (cause) {
+    error.value = errorTextOf(cause, '收藏夹加载失败')
+  } finally {
+    loading.value = false
+  }
+}
+
+watch(
+  () => props.visible,
+  (nowVisible) => {
+    if (!nowVisible) return
+    creating.value = false
+    newName.value = ''
+    void reload()
+  },
+)
+
+function pick(folderId: string, folderName: string): void {
+  if (submitting.value) return
+  emit('select', folderId, folderName)
+}
+
+function cancelCreate(): void {
+  creating.value = false
+  newName.value = ''
+}
+
+async function confirmCreate(): Promise<void> {
+  const name = newName.value.trim()
+  if (!name || submitting.value) return
+  submitting.value = true
+  error.value = ''
+  try {
+    const folder = await createFavoriteFolder({ name })
+    emit('select', folder.id, folder.name)
+    creating.value = false
+    newName.value = ''
+  } catch (cause) {
+    error.value = errorTextOf(cause, '创建收藏夹失败')
+  } finally {
+    submitting.value = false
+  }
+}
+
+defineExpose({ loading, error, folders, creating, newName, submitting, reload, pick, confirmCreate, cancelCreate })
+</script>
+
+<style lang="scss">
+.ff-sheet { display: flex; flex-direction: column; gap: 8rpx; padding-top: 8rpx; }
+.ff-sheet__hint { padding: 24rpx 8rpx; color: var(--feige-text-weak); font-size: calc(25rpx * var(--feige-font-scale, 1)); }
+.ff-sheet__error { padding: 16rpx 8rpx; color: var(--feige-danger, #e54d42); font-size: calc(25rpx * var(--feige-font-scale, 1)); }
+.ff-sheet__row {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 26rpx 12rpx; border-radius: 16rpx;
+  &:active { background: var(--feige-bg-weak); }
+}
+.ff-sheet__row--action .ff-sheet__name { color: var(--feige-primary); font-weight: 600; }
+.ff-sheet__name { font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
+.ff-sheet__count { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-weak); }
+.ff-sheet__create { display: flex; flex-direction: column; gap: 16rpx; padding: 8rpx 12rpx 4rpx; }
+.ff-sheet__input {
+  height: 76rpx; padding: 0 20rpx; border-radius: 16rpx;
+  background: var(--feige-bg-weak); color: var(--feige-text);
+  font-size: calc(28rpx * var(--feige-font-scale, 1));
+}
+.ff-sheet__create-actions { display: flex; gap: 16rpx; }
+.ff-sheet__btn {
+  flex: 1; text-align: center; padding: 22rpx 0; border-radius: 16rpx;
+  background: var(--feige-bg-weak); color: var(--feige-text);
+  font-size: calc(28rpx * var(--feige-font-scale, 1));
+}
+.ff-sheet__btn--primary { background: var(--feige-primary); color: #fff; font-weight: 600; }
+.ff-sheet__btn--disabled { opacity: 0.5; }
+</style>

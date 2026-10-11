@@ -63,4 +63,18 @@ describe('reaction-kinds 档位设置', () => {
     expect(settings.publicKinds).toEqual([...DEFAULT_PUBLIC_KINDS])
     expect(settings.primaryKind).toBe('LIKE')
   })
+
+  it('端点失败不写缓存：下一次调用会重试并采用真实配置（论坛审查 2026-10-12 P3-7）', async () => {
+    contentApi.getForumSettingsClient.mockRejectedValueOnce(new Error('offline'))
+    await loadReactionKindSettings()
+    expect(reactionKindSettings().primaryKind).toBe('LIKE') // 本次故障按默认降级，渲染不受影响
+
+    contentApi.getForumSettingsClient.mockResolvedValue({
+      values: { 'reaction.publicKinds': 'SAD,FUNNY', 'reaction.primaryKind': 'SAD' },
+    })
+    const retried = await loadReactionKindSettings()
+    expect(contentApi.getForumSettingsClient).toHaveBeenCalledTimes(2)
+    expect(retried.publicKinds).toEqual(['SAD', 'FUNNY'])
+    expect(retried.primaryKind).toBe('SAD')
+  })
 })

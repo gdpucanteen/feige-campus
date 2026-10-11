@@ -318,6 +318,7 @@ import {
   register,
   reissueVerificationEvidenceUploadUrl,
   submitVerification,
+  uploadVerificationEvidenceBytes,
   type PasswordResetChallenge,
 } from '../../services/api/identity'
 import type { CurrentUser, StudentVerification } from '../../services/api/identity'
@@ -327,6 +328,8 @@ import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+// H5：材料直传对象存储会被页面 CSP（connect-src 'self'）拦下，改走服务端同源代理写入
+const feigeH5Runtime = process.env.TARO_ENV === 'h5'
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 const tokenStore = createTaroTokenStore()
@@ -703,7 +706,15 @@ async function chooseAndUploadMaterial(): Promise<void> {
   materialState.value = 'uploading'
   try {
     const bytes = await readFileBytes(filePath)
-    await putBytesToUploadUrl(uploadUrl, bytes, guessMimeType(filePath))
+    const mimeType = guessMimeType(filePath)
+    if (feigeH5Runtime) {
+      // H5：直传对象存储预签名地址被页面 CSP 拦，改由服务端同源代写同一 evidenceRef
+      const verificationId = verification.value?.id
+      if (!verificationId) throw new Error('认证记录缺失，无法上传材料，请刷新页面后重试')
+      await uploadVerificationEvidenceBytes(verificationId, bytes, mimeType)
+    } else {
+      await putBytesToUploadUrl(uploadUrl, bytes, mimeType)
+    }
     materialState.value = 'done'
     verifyOk.value = true
     verifyFeedback.value = '材料已上传，等待学校审核'
