@@ -500,6 +500,28 @@ describe('v2 二手交易页 · 列表浏览', () => {
     wrapper.unmount()
   })
 
+  it('我卖的 tab：校内自取的请求体里根本没有 trackingNo 键（即便输入框里有字）', async () => {
+    // 服务端把"无运单交付不能带运单号"当硬闸（自取点位有 pickupAddress 自己的列，
+    // 单号位只放真实快递单号）。这里钉的是本端不会自己撞那条 400：
+    // 用精确对象匹配，多一个 trackingNo 键就红。
+    trade.listSecondhandOrders.mockResolvedValue(page([shOrder({ id: 'so-paid', state: 'PAID' })]))
+    trade.shipSecondhandOrder.mockResolvedValue(shOrder({ id: 'so-paid', state: 'SHIPPED', deliveryMode: 'CAMPUS_PICKUP' }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ShVm
+    await vm.switchTab('SELLER')
+    await flushPromises()
+
+    const shipForm = vm.shipFormOf('so-paid')
+    shipForm.mode = 'CAMPUS_PICKUP'
+    shipForm.trackingNo = 'A栋-103'
+    await vm.handleShip(vm.visibleOrders[0] ?? {})
+    await flushPromises()
+
+    expect(trade.shipSecondhandOrder).toHaveBeenCalledWith('so-paid', { deliveryMode: 'CAMPUS_PICKUP' }, expect.anything())
+    expect(vm.actionOk).toBe(true)
+    wrapper.unmount()
+  })
+
   it('我卖的 tab：CONFIRMED 托管单 → 完成放款（二次确认）；REFUND_REQUESTED → 发起仲裁需说明', async () => {
     trade.listSecondhandOrders.mockResolvedValue(page([
       shOrder({ id: 'so-escrow', state: 'CONFIRMED', escrowReleased: false }),

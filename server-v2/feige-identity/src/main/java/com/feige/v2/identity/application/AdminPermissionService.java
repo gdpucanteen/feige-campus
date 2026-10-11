@@ -334,7 +334,12 @@ public class AdminPermissionService {
         }
         // 防提权：指派即授予，角色键集必须不超出操作者本人有效权限。
         requireNoEscalation(actor, roles.permissionKeysOf(roleId), "指派角色");
-        roles.assign(target.tenantId(), accountId, roleId, actor.actorId(), now);
+        // 实现的 assign 是"删旧行 + 插新行"两条语句，端口注释要求调用方同界：不包边界则两条语句
+        // 各自 autocommit，插新行撞唯一键/外键时旧指派已消失——账号静默回退内置权限集而对外只有错误。
+        unitOfWork.inTransaction(() -> {
+            roles.assign(target.tenantId(), accountId, roleId, actor.actorId(), now);
+            return null;
+        });
         invalidate(accountId);
         audit.allow(actor, "identity.role.assign", "account", accountId.value(),
                 "指派自定义角色 " + role.name(), now, ctx.traceId());

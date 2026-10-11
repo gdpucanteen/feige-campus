@@ -2484,7 +2484,7 @@ export interface paths {
          * 发布跑腿单（下单）
          * @description 用户发布跑腿单：租户与发布者只取令牌，履约策略快照由服务端按本校已发布配置冻结
          *     （客户端没有策略注入面）；本校尚未发布履约策略时 503 CAPABILITY_NOT_CONFIGURED（fail-closed）。
-         *     币种锁 CNY，feeAmountMinor 为分且必须为正（0 元不在担保交易范围）。
+         *     币种锁 CNY，feeAmountMinor 为分且必须不低于起送价 ¥2（200 分）；0 元与低于起送价的悬赏都按 400 VALIDATION_FAILED 拒绝。
          *     创建成功 = UNPAID 待支付：支付渠道接入前订单不会进入接单广场（仅 PAID 入池），
          *     客户端必须把 UNPAID 如实呈现为待支付，不得伪装成可接单。
          *     Idempotency-Key 必填：同一键重放返回同一订单（幂等占有与审计同事务落库）。
@@ -6611,7 +6611,7 @@ export interface components {
         };
         SecondhandShipRequest: {
             /**
-             * @description EXPRESS 必带运单号；CAMPUS_PICKUP/IN_PERSON 为无运单交付，trackingNo 可省
+             * @description EXPRESS 必带运单号；CAMPUS_PICKUP/IN_PERSON 为无运单交付，trackingNo 必须缺省或空白（非空即 400——自取交接点位写 pickupAddress，运单号位只放真实快递单号）
              * @enum {string}
              */
             deliveryMode: "CAMPUS_PICKUP" | "EXPRESS" | "IN_PERSON";
@@ -6759,7 +6759,7 @@ export interface components {
             itemValueMinor?: number;
             /**
              * Format: int64
-             * @description 跑腿费/悬赏金额（分）；必须为正且不低于起送价 ¥2（200 分）
+             * @description 跑腿费/悬赏金额（分）；必须为正且不低于起送价 ¥2（200 分）——服务端 ErrandApplicationService.MIN_FEE_MINOR 同数强制，低于 400 VALIDATION_FAILED
              */
             feeAmountMinor: number;
             /**

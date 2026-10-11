@@ -65,7 +65,12 @@ public interface AdminRoleRepository {
     /** 账号当前指派的角色 ID；无指派返回 empty（回退内置权限集）。 */
     Optional<PublicId> assignedRoleId(long tenantId, PublicId accountId);
 
-    /** 指派/改派（upsert 到唯一键 (tenant_id, account_id)）。 */
+    /**
+     * 指派/改派（唯一键 {@code (tenant_id, account_id)}）。
+     *
+     * <p>jOOQ 实现是"删旧行 + 插新行"两条语句，调用方必须在 {@code UnitOfWork} 边界内调用：
+     * 边界外两条语句各自 autocommit，插新行失败时旧指派已经消失。
+     */
     void assign(long tenantId, PublicId accountId, PublicId roleId, PublicId assignedBy, Instant now);
 
     /** 解除指派（删行）。行不存在静默返回。 */
