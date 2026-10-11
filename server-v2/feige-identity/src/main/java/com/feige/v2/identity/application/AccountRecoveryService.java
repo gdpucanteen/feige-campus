@@ -45,7 +45,10 @@ import com.feige.v2.kernel.tx.UnitOfWork;
  *       显式区分的分支（409 {@code AUTH_SECURITY_QUESTION_REQUIRED}）——因为补救动作不同
  *       （联系管理员），把用户蒙在鼓里等于让工作人员手工排查；</li>
  *   <li>作答必须与登记集<b>集合相等</b>：多答（提交未登记的题）与少答都是失败，计入同一
- *       预算；预算 5 次耗尽挑战作废，须带新验证码重新发起；</li>
+ *       预算；挑战内 5 次耗尽该张作废，须带新验证码重新发起。<b>另有一层账号级预算</b>：每次错答
+ *       同时计入 {@code principal_login_state}（与登录错口令同一个桶），账号在锁定期内
+ *       {@link #challenge} 不再签发新挑战——否则"重新发起"就是把 5 次额度还原一次，
+ *       锁定期本身不是可对外区分的状态，签不出时退与"账号不存在"逐字相同的 404；</li>
  *   <li>答案归一化（trim、小写、折叠空白）后 BCrypt 比对：两侧同一归一化函数，大小写与
  *       多余空格不制造假失败，也不给攻击者枚举空间；</li>
  *   <li>重置成功 = 口令旋转（passwordVersion +1）+ 撤销全部设备会话 + 清零登录失败计数 +
@@ -215,6 +218,15 @@ public class AccountRecoveryService {
         if (account.status() != AccountStatus.ACTIVE || !nameMatches(cmd.fullName(), account.displayName())) {
             throw ErrorCode.RESOURCE_NOT_FOUND.of("账号不存在或姓名不匹配");
         }
+        // 账号级预算：密保错答与登录错口令记在同一个 principal_login_state 上（见 confirm 的
+        // onWrongAnswer）。锁定期内不再签发新挑战，否则"每份挑战 5 次"等于"无限份挑战 × 5 次"，
+        // 密保答案可以无限猜。文案与"账号不存在/姓名不匹配"同一档：锁定期不是可对外区分的状态，
+        // 与登录侧"锁定与否不靠 401 文案区分"是同一套反枚举纪律。
+        if (loginStates.findByAccount(account.accountId())
+                .map(state -> state.isLockedAt(now))
+                .orElse(false)) {
+            throw ErrorCode.RESOURCE_NOT_FOUND.of("账号不存在或姓名不匹配");
+        }
         List<AccountSecurityQuestion> enrolled = securityQuestions.findByAccount(account.accountId());
         if (enrolled.isEmpty()) {
             // 唯一显式区分的拒绝分支：补救动作不同（登记过的人重试即可，没登记的必须找管理员）。
@@ -243,6 +255,10 @@ public class AccountRecoveryService {
         Instant now = time.now();
         PasswordResetChallenge challenge = findAnswerable(cmd.challengeId());
         PublicId accountId = challenge.accountId();
+        // 账号在读答案之前就取出来：错答要计入的是<b>账号级</b>持久预算，需要它的 tenantId。
+        // 账号行缺失与"挑战失效"同一条错误（旧实现只在答案全对之后才读账号，读到的也是同一个码）。
+        Account account = accounts.findById(accountId)
+                .orElseThrow(() -> ErrorCode.AUTH_RESET_CHALLENGE_INVALID.of("重置挑战不存在或已失效，请重新发起"));
         List<AccountSecurityQuestion> enrolled = securityQuestions.findByAccount(accountId);
         if (enrolled.isEmpty()) {
             // 挑战签发后密保被管理员清空：挑战随之失效，不能放行。
@@ -252,7 +268,7 @@ public class AccountRecoveryService {
         }
         if (!answerKeysMatch(cmd.answers(), enrolled)) {
             // 键集合与登记集不相等（少答/多答/答错题）与"答案错误"同一预算、同一文案。
-            throw onWrongAnswer(challenge, now);
+            throw onWrongAnswer(challenge, account, now);
         }
         for (Answer answer : cmd.answers()) {
             String expected = enrolled.stream()
@@ -261,13 +277,11 @@ public class AccountRecoveryService {
                     .orElseThrow()
                     .answerHash();
             if (!verifier.matches(normalizeAnswer(answer.answer()), expected)) {
-                throw onWrongAnswer(challenge, now);
+                throw onWrongAnswer(challenge, account, now);
             }
         }
         // 口令策略与自助改密同一条（密码长度、含字母与数字、不等于登录名）。
         Credential credential = credentials.findByAccountId(accountId)
-                .orElseThrow(() -> ErrorCode.AUTH_RESET_CHALLENGE_INVALID.of("重置挑战不存在或已失效，请重新发起"));
-        Account account = accounts.findById(accountId)
                 .orElseThrow(() -> ErrorCode.AUTH_RESET_CHALLENGE_INVALID.of("重置挑战不存在或已失效，请重新发起"));
         PasswordAcceptance.requireAcceptable(policy, cmd.newPassword(), credential.identifier());
         // 挑战消费先行：并发 confirm 只有一个能通过 CAS，输家在旋转口令前就被拒。
@@ -308,7 +322,11 @@ public class AccountRecoveryService {
     }
 
     /** 答案错误：预算内退 401 AUTH_SECURITY_ANSWER_MISMATCH；预算耗尽挑战作废并退失效错误。 */
-    private RuntimeException onWrongAnswer(PasswordResetChallenge challenge, Instant now) {
+    private RuntimeException onWrongAnswer(PasswordResetChallenge challenge, Account account, Instant now) {
+        // 账号级预算（与登录错口令、enroll 错当前口令同一条持久化路径，HANDOFF §2.1 / §81.4 第 2 行）：
+        // 挑战行上的 5 次只是"这一份挑战"的额度，重新签发一张就把计数还原了，密保答案因此可以无限猜。
+        // 记在这里而不是调用方：三条错答支路（键集合不符、单题不符、并发输家）必须无一漏计。
+        loginStates.recordFailure(account.accountId(), account.tenantId(), policy.loginLockPolicy(), now);
         String reason = "密保答案错误";
         PasswordResetChallenge next = challenge.afterFailure(now, reason);
         if (!challenges.replaceIfStatus(challenge.challengeId(), PasswordResetChallenge.STATUS_PENDING, next)) {

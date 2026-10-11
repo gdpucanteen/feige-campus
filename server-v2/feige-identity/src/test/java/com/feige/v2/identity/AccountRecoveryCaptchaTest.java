@@ -245,6 +245,87 @@ class AccountRecoveryCaptchaTest {
         assertRejected(ErrorCode.RESOURCE_NOT_FOUND, () -> challengeDefault());
     }
 
+    // ---------------------------------------------------------- 账号级预算（§81.4 第 2 行）
+
+    /**
+     * 烧掉一份挑战的 5 次预算（前 4 次退"答案错误"，第 5 次退"挑战失效"）。
+     * 逐次点名错误码：如果计数只活在挑战行上，这个 helper 之后重新签发还能拿到第二份 5 次。
+     */
+    private void burnChallengeBudget() {
+        AccountRecoveryService.ResetChallenge challenge = challengeDefault();
+        for (int attempt = 1; attempt <= 4; attempt++) {
+            assertRejected(ErrorCode.AUTH_SECURITY_ANSWER_MISMATCH,
+                    () -> confirmWith(challenge, "wrong", "wrong", "NewPass-2026x"));
+        }
+        assertRejected(ErrorCode.AUTH_RESET_CHALLENGE_INVALID,
+                () -> confirmWith(challenge, "wrong", "wrong", "NewPass-2026x"));
+    }
+
+    @Test
+    @DisplayName("密保错答计入账号级持久计数：4 次后 failedAttempts=4 且未锁，第 5 次让账号进入锁定期")
+    void wrongAnswersCountAgainstTheAccountNotOnlyTheChallenge() {
+        enrollDefault();
+        var accountId = harness.actorOf(harness.login(PHONE)).actorId();
+        AccountRecoveryService.ResetChallenge challenge = challengeDefault();
+        for (int attempt = 1; attempt <= 4; attempt++) {
+            assertRejected(ErrorCode.AUTH_SECURITY_ANSWER_MISMATCH,
+                    () -> confirmWith(challenge, "wrong", "wrong", "NewPass-2026x"));
+        }
+        var state = harness.loginStateStore.findByAccount(accountId).orElseThrow(
+                () -> new AssertionError("密保错答必须计入 principal_login_state——只记挑战内的 5 次，"
+                        + "那么重新签发一张就把预算还原了，密保答案等于可以无限猜"));
+        org.assertj.core.api.Assertions.assertThat(state.failedAttempts())
+                .as("4 次错答应累计在账号上").isEqualTo(4);
+        org.assertj.core.api.Assertions.assertThat(state.lockedUntil()).as("未达阈值不得锁定").isNull();
+
+        assertRejected(ErrorCode.AUTH_RESET_CHALLENGE_INVALID,
+                () -> confirmWith(challenge, "wrong", "wrong", "NewPass-2026x"));
+        org.assertj.core.api.Assertions.assertThat(
+                        harness.loginStateStore.findByAccount(accountId).orElseThrow().isLockedAt(harness.clock.now()))
+                .as("第 5 次错答与登录错口令同一档：账号进入锁定期").isTrue();
+    }
+
+    @Test
+    @DisplayName("锁定期内带全新验证码也签不出第二张挑战；期满后立即恢复（守卫不是永久封）")
+    void lockedAccountGetsNoFreshChallengeUntilLockExpires() {
+        enrollDefault();
+        burnChallengeBudget();
+
+        assertRejected(ErrorCode.RESOURCE_NOT_FOUND, this::challengeDefault);
+
+        harness.advance(java.time.Duration.ofMinutes(16));
+        org.assertj.core.api.Assertions.assertThat(challengeDefault().questions()).hasSize(2);
+    }
+
+    @Test
+    @DisplayName("两个入口共用一个桶：登录错口令烧完预算，同样签不出找回挑战")
+    void loginFailuresAlsoBlockRecoveryIssue() {
+        enrollDefault();
+        for (int attempt = 0; attempt < 5; attempt++) {
+            harness.loginWithWrongPassword(PHONE);
+        }
+        assertRejected(ErrorCode.RESOURCE_NOT_FOUND, this::challengeDefault);
+    }
+
+    @Test
+    @DisplayName("锁定期不构成可对外区分的第二档：与「账号不存在」同错误码、逐字同文案")
+    void lockedAccountIsIndistinguishableFromUnknownAccount() {
+        enrollDefault();
+        burnChallengeBudget();
+        Throwable locked = org.assertj.core.api.Assertions.catchThrowable(this::challengeDefault);
+        Throwable unknown = org.assertj.core.api.Assertions.catchThrowable(() -> recovery.challenge(
+                new AccountRecoveryService.ChallengeCommand("13999999999", FULL_NAME,
+                        seedCaptcha(CAPTCHA_CODE), CAPTCHA_CODE), harness.trace("challenge")));
+
+        org.assertj.core.api.Assertions.assertThat(locked)
+                .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class);
+        org.assertj.core.api.Assertions.assertThat(locked.getClass()).isEqualTo(unknown.getClass());
+        org.assertj.core.api.Assertions.assertThat(((com.feige.v2.kernel.error.V2Exception) locked).errorCode())
+                .as("锁定期不能靠错误码枚举出来").isEqualTo(((com.feige.v2.kernel.error.V2Exception) unknown).errorCode());
+        org.assertj.core.api.Assertions.assertThat(locked.getMessage())
+                .as("锁定期不能靠文案枚举出来").isEqualTo(unknown.getMessage());
+    }
+
     // ------------------------------------------------------------------ 忘记密码：确认重置
 
     private AccountRecoveryService.ResetResult confirmWith(AccountRecoveryService.ResetChallenge challenge,
