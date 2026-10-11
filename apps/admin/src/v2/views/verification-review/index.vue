@@ -184,7 +184,7 @@ import { V2ApiError } from '../../api/client'
 import { capabilityGap } from '../shared/capability'
 import { formatRfc3339, verificationStatusTag, verificationStatusText } from '../shared/format'
 import type { TagType } from '../shared/format'
-import { describeFailure, describeLoadFailure } from '../shared/errors'
+import { describeFailure, describeLoadFailure, presentError } from '../shared/errors'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
 
 type Schemas = components['schemas']
@@ -290,10 +290,16 @@ async function openEvidence(row: StudentVerification): Promise<void> {
     const view = await getVerificationEvidenceUrl(row.id, { skipCache: true })
     evidenceUrl.value = view.url
     evidenceExpiresAt.value = view.expiresAt
-  } catch {
-    // 404/403 同一个事实：这条记录没有可读的凭证材料（免材料通道、过期清理或越权），不区分码
+  } catch (cause) {
     evidenceVisible.value = false
-    ElMessage.error('该记录没有可读的凭证材料')
+    if (presentError(cause).kind === 'capability') {
+      // 503 说的是这套房没有对象存储出口（默认部署 OSS_ENABLED=false 就落在这一格），
+      // 不是"这条记录没有材料"。并到后面那句，管理员会去追问学生到底传没传。
+      ElMessage.error('凭证原图取不到：本环境未装配该能力（CAPABILITY_NOT_CONFIGURED），与这条记录有没有材料无关')
+    } else {
+      // 404/403 同一个事实：这条记录没有可读的凭证材料（免材料通道、过期清理或越权），不区分码
+      ElMessage.error('该记录没有可读的凭证材料')
+    }
   } finally {
     evidenceLoading.value = false
   }
