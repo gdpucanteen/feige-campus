@@ -49,8 +49,7 @@ class JooqFavoriteFolderRepositoryTest {
 
     private final RecordingDatabase db = new RecordingDatabase(SQLDialect.MYSQL);
     private final TimeProvider time = TimeProvider.fixed(T0);
-    private final JooqFavoriteFolderRepository repository = new JooqFavoriteFolderRepository(db.dsl(),
-            new JooqReactionRepository(db.dsl()), time);
+    private final JooqFavoriteFolderRepository repository = new JooqFavoriteFolderRepository(db.dsl(), time);
 
     private FavoriteFolder folder() {
         return FavoriteFolder.create(PublicId.random(),
@@ -130,40 +129,6 @@ class JooqFavoriteFolderRepositoryTest {
         assertThatExceptionOfType(V2Exception.class)
                 .isThrownBy(() -> repository.delete(folder.folderId()))
                 .satisfies(error -> assertThat(error.errorCode()).isEqualTo(ErrorCode.RESOURCE_NOT_FOUND));
-    }
-
-    @Test
-    @DisplayName("moveToFolder：反应解析不到（目标夹为空）返回 false，不写任何行")
-    void moveToFolderReturnsFalseWhenReactionNotFound() {
-        db.enqueueEmptySelect();
-        assertThat(repository.moveToFolder(PublicId.random(), PublicId.random(), PublicId.random())).isFalse();
-        assertThat(db.statementCount()).as("解析 SELECT 后即返回").isEqualTo(1);
-    }
-
-    @Test
-    @DisplayName("moveToFolder：解析到反应后 按 (from, content) 删 + (to, content) 插")
-    void moveToFolderMovesItemRow() {
-        PublicId fromFolder = PublicId.random();
-        PublicId toFolder = PublicId.random();
-        PublicId owner = PublicId.random();
-        PublicId content = PublicId.random();
-        // favoritesInFolder 的投影顺序 = 反应事实 8 列（无 folder 子查询列）
-        db.enqueueRows(new Field<?>[] {TENANT_ID, field(name("account_id"), byte[].class),
-                        field(name("target_type"), String.class), field(name("target_id"), byte[].class),
-                        field(name("kind"), String.class), field(name("idempotency_key"), String.class),
-                        field(name("created_at"), LocalDateTime.class), field(name("revoked_at"), LocalDateTime.class)},
-                new Object[] {TENANT, UuidBytes.toBytes(owner.uuid()), "CONTENT", UuidBytes.toBytes(content.uuid()),
-                        "FAVORITE", "actor:react:favorite:key-1", UTC_T0, null});
-        db.enqueueUpdateCount(1);
-        db.enqueueUpdateCount(1);
-
-        PublicId reactionId = SocialValues.syntheticId("social-reaction:" + owner.value() + ":FAVORITE:"
-                + content.value(), T0);
-        boolean moved = repository.moveToFolder(reactionId, fromFolder, toFolder);
-
-        assertThat(moved).isTrue();
-        assertThat(db.executed().get(1).normalised()).startsWith("delete from `favorite_item`");
-        assertThat(db.executed().get(2).normalised()).startsWith("insert into `favorite_item`");
     }
 
     @Test

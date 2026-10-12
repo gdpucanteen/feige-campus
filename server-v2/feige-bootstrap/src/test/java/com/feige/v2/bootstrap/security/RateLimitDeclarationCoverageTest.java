@@ -236,7 +236,11 @@ class RateLimitDeclarationCoverageTest {
             throw new IllegalStateException("rules 只认流式内联形态（[] 或 [{path-prefix: …, scope: …}]），"
                     + "读到的是：" + inline);
         }
-        Matcher entry = Pattern.compile("\\{\\s*path-prefix:\\s*([^,}]+)\\s*,\\s*scope:\\s*([^}]+)\\s*}")
+        // 路径捕获允许出现 {param}：早先用 [^,}]+ 会匹配不到 /api/v2/contents/{id}/comments 这类
+        // 带路径参数的端点，整条被静默跳过——配置看着生效、对账却只数到无参数那几条。
+        // 〔2026-10-13〕RateLimitShippedRulesTest 修同一处；那条的断言依赖条数，本条依赖缺口集合。
+        Matcher entry = Pattern
+                .compile("\\{\\s*path-prefix:\\s*([^,}]+(?:\\{[^}]*\\}[^,}]*)*)\\s*,\\s*scope:\\s*([^}]+)\\s*}")
                 .matcher(inline);
         while (entry.find()) {
             rules.add(new ShippedRule(entry.group(1).trim(), entry.group(2).trim()));

@@ -274,14 +274,6 @@ class JooqReactionRepositoryTest {
                 .isEqualTo(T0.plusSeconds(7).toEpochMilli() * 1000 + ":" + second.value());
     }
 
-    @Test
-    @DisplayName("favoritesInFolder：为条目移动提供的有界解析（LIMIT + 所有者子查询）")
-    void favoritesInFolderIsBounded() {
-        db.enqueueEmptySelect();
-        assertThat(repository.favoritesInFolder(PublicId.random(), 500)).isEmpty();
-        assertThat(db.lastBindings()[db.lastBindings().length - 1]).isEqualTo(500L);
-    }
-
     private Object[] rowOf(Reaction reaction, Instant revokedAt) {
         return new Object[] {reaction.tenantId(), UuidBytes.toBytes(reaction.actorId().uuid()),
                 reaction.targetType().name(), UuidBytes.toBytes(reaction.targetId().uuid()),

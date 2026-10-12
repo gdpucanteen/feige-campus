@@ -415,27 +415,6 @@ public final class JooqReactionRepository implements ReactionRepository {
     private static final Field<?>[] FOLDER_COLUMNS = {TENANT_ID, ACCOUNT_ID, TARGET_TYPE, TARGET_ID, KIND,
             IDEMPOTENCY_KEY, CREATED_AT, REVOKED_AT};
 
-    /**
-     * 包级可见：收藏夹"条目移动"用——解析指定夹（按所有者过滤）内条目对应的生效 FAVORITE 反应。
-     * 有界：夹的条目数天然受限，再以 limit 硬兜底，绝不无界扫描。
-     */
-    java.util.List<Reaction> favoritesInFolder(PublicId folderId, int limit) {
-        Objects.requireNonNull(folderId, "folderId");
-        byte[] folder = bytes(folderId);
-        return dsl.select(FOLDER_COLUMNS).from(REACTION)
-                .where(ACCOUNT_ID.eq(field("(select f.account_id from favorite_folder f where f.id = {0})",
-                        byte[].class, folder)))
-                .and(KIND.eq(ReactionKind.FAVORITE.name()))
-                .and(REVOKED_AT.isNull())
-                .andExists(dsl.selectOne().from(FAVORITE_ITEM)
-                        .where(field(name("folder_id"), byte[].class).eq(folder))
-                        .and(field(name("content_id"), byte[].class).eq(TARGET_ID))
-                        .and(field(name("target_type"), String.class).eq(TARGET_TYPE)))
-                .orderBy(CREATED_AT.asc())
-                .limit(Math.max(1, limit))
-                .fetch(row -> mapWithFolder(row, folderId));
-    }
-
     private Reaction mapWithFolder(Record row, PublicId folderId) {
         return map(row, folderId);
     }

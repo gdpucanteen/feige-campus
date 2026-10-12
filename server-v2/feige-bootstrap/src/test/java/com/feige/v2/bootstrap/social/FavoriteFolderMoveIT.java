@@ -80,7 +80,7 @@ class FavoriteFolderMoveIT {
         dsl = DSL.using(jooqConfig);
 
         reactions = new JooqReactionRepository(dsl);
-        folders = new JooqFavoriteFolderRepository(dsl, reactions, TIME);
+        folders = new JooqFavoriteFolderRepository(dsl, TIME);
     }
 
     @BeforeEach

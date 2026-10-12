@@ -8,8 +8,13 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * 限流过滤器配置（{@code feige.v2.ratelimit.*}）。
  *
  * <p>{@code enabled} 是机制总开关，{@code rules} 是"哪条路径用哪个限流档位"的映射。
- * 默认 {@code rules} 为空：机制装好但不过滤任何路径——限流是逐档位灰度启用的运维动作，
- * 不允许"升级一次版本顺手把全站限流打开"。
+ *
+ * <p>〔2026-10-13〕出厂 {@code rules} 原为空的灰度姿态已按用户拍板收口：论坛域 6 条端点
+ * （publish / feed / search / comment / reaction / report，档位值见 {@link RateLimitPolicy#defaults}）。
+ * 注意它们**全部是精确路径或带路径参数的精确端点**，没有一条以 {@code /} 结尾的目录前缀：
+ * 一旦挂成 {@code /api/v2/} 整目录，管理端与资金线的端点会一并被卷进来，那就变成
+ * "升级一次版本顺手把全站限流打开"——超出授权范围，也是本注释原来的提醒所指。
+ * 新增限流仍应逐端点登记：契约里该端点要先声明 429，登记表与档位同批落地。
  *
  * @param enabled 总开关；缺省 true。false 时过滤器直通（连仓储都不碰），用于存储故障时的人工逃生门
  * @param rules   命中即限流的规则清单；每条是 路径前缀 + 档位名

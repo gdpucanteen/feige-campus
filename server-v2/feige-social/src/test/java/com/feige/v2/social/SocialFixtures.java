@@ -782,11 +782,6 @@ public final class SocialFixtures {
         }
 
         @Override
-        public boolean moveToFolder(PublicId reactionId, PublicId fromFolderId, PublicId toFolderId) {
-            return true;
-        }
-
-        @Override
         public void delete(PublicId folderId) {
             deleted.add(folderId.value());
         }

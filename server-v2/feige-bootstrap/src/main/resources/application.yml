@@ -147,10 +147,19 @@ feige:
     ratelimit:
       enabled: true                                # 机制总开关；false 时过滤器直通（连桶表都不碰）
       backend: ${RATELIMIT_BACKEND:redis}          # 预留：Redis 热路径尚未接线；当前唯一存储是 rate_limit_bucket 表（JooqRateLimitStore）
-      rules: []                                    # 命中才限流，默认空=不过滤任何路径（只留机制）。
-                                                   # 每条形如 {path-prefix: /api/v2/auth/login, scope: login}：
-                                                   # 前缀以 / 结尾按目录匹配，否则精确路径；scope 必须在
-                                                   # RateLimitPolicy 档位目录内，配错会在首个请求上显式报错
+      # 命中才限流。每条形如 {path-prefix: /api/v2/contents, scope: publish}：前缀以 / 结尾按目录匹配，
+      # 否则精确路径；scope 必须在 RateLimitPolicy 档位目录内，配错会在首个请求上显式报错。
+      #
+      # 〔2026-10-13 用户拍板启用，原为 []〕原为空是"机制装好但不过滤任何路径"的灰度姿态；
+      # 本轮按 RateLimitPolicy 出厂档位为论坛域登记 7 条端点（档位值见 RateLimitPolicy.defaults()）：
+      #   publish 10/min（POST /api/v2/contents 发帖）、feed 120/2s（信息流读）、search 60/1s（搜索）、
+      #   comment 20/min、reaction 60/1s、report 10/min（内容举报与评论举报各一条，同档）。
+      # 全为精确路径或带路径参数的精确端点，没有一条以 / 结尾的目录前缀：整目录一挂就会把
+      # 管理端与资金线一并卷进来，那是"升级一次版本顺手打开全站限流"，超出本次授权范围。
+      # 登录态按 actorId 计桶，匿名按客户端 IP。
+      # ⚠ 必须保持**单行**：RateLimitDeclarationCoverageTest.shippedRules 只解析 rules 所在的那一行，
+      #   写成 YAML 流式续行（跨多行）会让它只读到第 1 条——配置看着生效、对账却只看见一条。
+      rules: [{ path-prefix: /api/v2/contents, scope: publish }, { path-prefix: /api/v2/feed, scope: feed }, { path-prefix: /api/v2/search/contents, scope: search }, { path-prefix: /api/v2/contents/{id}/comments, scope: comment }, { path-prefix: /api/v2/reactions, scope: reaction }, { path-prefix: /api/v2/contents/{id}/reports, scope: report }, { path-prefix: /api/v2/comments/{id}/reports, scope: report }]
     events:
       transport: ${EVENTS_TRANSPORT:memory}        # memory|rabbit。memory 仅供本地/单机（投递即成功、重启即丢），
                                                    # 多副本/生产必须 rabbit（持久化 + mandatory，V2InfrastructureConfiguration 装配）

@@ -23,9 +23,6 @@ import com.feige.v2.infrastructure.db.UuidBytes;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.social.domain.FavoriteFolder;
-import com.feige.v2.social.domain.Reaction;
-import com.feige.v2.social.domain.ReactionKind;
-import com.feige.v2.social.domain.ReactionTargetType;
 import com.feige.v2.social.port.FavoriteRepository;
 import org.jooq.Condition;
 import org.jooq.DSLContext;
@@ -148,13 +145,6 @@ public final class JooqFavoriteFolderRepository implements FavoriteRepository {
         if (affected == 0) {
             throw ErrorCode.RESOURCE_NOT_FOUND.of("收藏夹 " + folderId + " 不存在或已删除");
         }
-    }
-
-    private boolean existsItem(PublicId folderId, PublicId contentId, ReactionTargetType targetType) {
-        return dsl.fetchExists(dsl.selectOne().from(ITEM)
-                .where(field(name("folder_id"), byte[].class).eq(bytes(folderId)))
-                .and(field(name("content_id"), byte[].class).eq(bytes(contentId)))
-                .and(field(name("target_type"), String.class).eq(targetType.name())));
     }
 
     FavoriteFolder map(Record row) {

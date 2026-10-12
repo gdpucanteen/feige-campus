@@ -22,8 +22,5 @@ public interface FavoriteRepository {
 
     List<FavoriteFolder> ownedBy(PublicId ownerId, long tenantId);
 
-    /** 条目移动：把 FAVORITE 反应挂到目标收藏夹；重复移动是幂等的。 */
-    boolean moveToFolder(PublicId reactionId, PublicId fromFolderId, PublicId toFolderId);
-
     void delete(PublicId folderId);
 }

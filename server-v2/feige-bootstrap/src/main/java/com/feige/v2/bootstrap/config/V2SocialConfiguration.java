@@ -83,9 +83,16 @@ public class V2SocialConfiguration {
     }
 
     /**
-     * 收藏夹仓储的构造需要<b>具体</b>反应仓储（条目在收藏夹间搬移直接操作 reaction 行），
-     * 因此本 Bean 以具体类型声明：端口注入（{@code ReactionRepository}）与具体注入
+     * 反应仓储以具体类型声明，使端口注入（{@code ReactionRepository}）与具体注入
      * （{@code JooqReactionRepository}）命中的都是这一个实例，不存在第二真源。
+     *
+     * <p>〔2026-10-13 订正〕本注释原写「收藏夹仓储的构造需要<b>具体</b>反应仓储——条目在收藏夹间
+     * 搬移直接操作 reaction 行」，该前提已被删除：{@code FavoriteRepository.moveToFolder} 端口 +
+     * jOOQ 实现 + 测试齐备但<b>生产零调用者</b>，且 P2-4 落地<strong>移动语义</strong>后「跨夹移动」
+     * 本身不成立——同一内容换夹走的是 {@code favoriteItemInTx} → {@code insertIfNew}（登记新夹时清掉
+     * 本人在其它夹里的同目标条目），全程不经过收藏夹仓储。故该能力连同 {@code MOVE_SCAN_LIMIT}
+     * 有界扫描、以及只服务于它的 {@code JooqReactionRepository#favoritesInFolder} 一并删除，
+     * 本 Bean 不再为它保留具体类型的理由（保留具体类型本身无害：端口注入仍命中同一实例）。
      */
     @Bean
     JooqReactionRepository socialReactionRepository(DSLContext dsl) {
@@ -93,9 +100,8 @@ public class V2SocialConfiguration {
     }
 
     @Bean
-    FavoriteRepository socialFavoriteFolderRepository(DSLContext dsl, JooqReactionRepository reactions,
-                                                      TimeProvider time) {
-        return new JooqFavoriteFolderRepository(dsl, reactions, time);
+    FavoriteRepository socialFavoriteFolderRepository(DSLContext dsl, TimeProvider time) {
+        return new JooqFavoriteFolderRepository(dsl, time);
     }
 
     @Bean
