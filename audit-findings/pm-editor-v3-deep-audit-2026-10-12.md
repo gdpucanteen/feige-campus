@@ -141,7 +141,7 @@
 
 ## 6. 剩余工作 / 已知债务（诚实边界）
 
-1. ~~ja-JP / zh-TW 的 `pageEditor` 值仍有 zh-CN 占位（预存在）~~ —— **已修复（见 §8）**；`zh-TW` **非编辑器**命名空间的简体残留也已全量清掉（见 §10）。`ja-JP` 179 键、`zh-TW` 185 键已补规范译文；en-US 本就完整（0 处 CJK）。
+1. ~~ja-JP / zh-TW 的 `pageEditor` 值仍有 zh-CN 占位（预存在）~~ —— **已修复（见 §8）**；`zh-TW` **非编辑器**命名空间的简体残留也已全量清掉（见 §10）。`ja-JP` 179 键、`zh-TW` 185 键已补规范译文；en-US 本就完整（0 处 CJK）。**占位门禁自身的两处盲区也已补上**：ja-JP 判据原放过 8 处「X成功」动补结构（见 §11）、且抓不到「含假名的中文词残留」（见 §12）。
 
 2. ~~核心组合式函数 `useLowcodeDocument` 的 `result.message` 仍返回原始中文~~ —— **已修复（见 §9）**。核心所有返回已带 `code`（+可选 `params`），视图层经 `coreMsg()` 统一按键翻译；脆弱的“剪贴板为空”字符串比较已改为按 `code` 判定。
 
@@ -283,3 +283,115 @@ packages/i18n/package.json                            # + devDependency opencc-j
 packages/i18n/turbo.json                              # 新增（test.outputs=[]）
 pnpm-lock.yaml                                        # 锁文件同步
 ```
+
+---
+
+## 11. 第五轮：占位门禁补盲（ja-JP 动补结构漏网）
+
+**来源**：第十九轮审计（PC 后台全维度）对 `check-translation-placeholders.mjs` 提出 P3——ja-JP 判据的 `汉字数 ≥ 6` 阈值放过了 **8 处「X成功」动补结构**（多为 4 字），它们与 zh-CN **逐字相同**、无假名，却没被判定。危害=界面不地道（非错语言）。
+
+**根因**：该阈值本意是豁免「保存 / 判定 / 未保存」这类**中日同形的短名词**——短词做不出可靠判别。但「操作成功 / 保存成功 / 更新成功」不是名词，而是中文的**「动 + 结果」补结构**，日语不这样表达（应作「保存しました」「更新に失敗しました」）。动补结构无论多短都是漏译，不该享受短词豁免。
+
+**实施**：
+
+1. **加严 ja-JP 规则**：`tv === zh-CN && 含汉字 && 无假名` 且满足其一即判占位——(a) 汉字数 ≥ 6（原规则）；(b) **以「成功 / 失败 / 完成」结尾且汉字数 ≥ 3**（新增）。`≥ 3` 下限用于保护单字词（如「成功」本身是合法日语词）。
+2. **定向修正 8 处 ja-JP 译文**为地道日语（与编辑器 `messages` 既有「〜しました」文风一致）：
+
+   | 键 | 原（= zh-CN） | 现（ja-JP） |
+   | --- | --- | --- |
+   | `common.success` | 操作成功 | 操作が完了しました |
+   | `common.saveSuccess` | 保存成功 | 保存しました |
+   | `common.updateSuccess` | 更新成功 | 更新しました |
+   | `common.operationSuccess` | 操作成功 | 操作が完了しました |
+   | `user.banSuccess` | 操作成功 | 操作が完了しました |
+   | `admin.announcement.updateSuccess` | 更新成功 | 更新しました |
+   | `admin.config.saveSuccess` | 保存成功 | 保存しました |
+   | `admin.school.updateSuccess` | 更新成功 | 更新しました |
+
+**刻意未动**（避免"过度统一"）：全包另有 **28 个以 成功 结尾、34 个以 失敗 结尾**的 ja 值，但其构词为 `ログイン成功 / 支払い成功 / 削除失敗 / 読み込み失敗`——**用繁体「敗」或含假名，与 zh-CN 不同形**，是地道日语复合词，非漏译。门禁只命中「与 zh-CN 逐字相同」的 8 处，正是这一区分生效的证明。
+
+**验证（当轮实测）**：
+
+| 项 | 结果 |
+| --- | --- |
+| 门禁负向验证（改规则后、改译文前） | 精确报出 8 处、**零误伤**，exit 1 |
+| 定向修正脚本 | 8 处写入；含"值不匹配即拒绝误改"守卫 |
+| `git diff --stat` 改动面 | **8 行**（+8/-8），无任何无关 diff（靠 `JSON.stringify(...,2)+'\n'` 往返一致）|
+| `aggregate-locales` + `tsc` 重建 dist | 成功，`src` 与 `dist` 三文件校验 SAME |
+| i18n 三闸（missing / modules / placeholders） | **全绿** |
+| `eslint` 门禁脚本 | 干净（exit 0）|
+| admin 全量测试 | **749 passed**（55 文件，含并行会话新增用例）|
+
+**变更文件（第五轮）**：
+```
+packages/i18n/scripts/check-translation-placeholders.mjs   # ja-JP 判据 + 动补结构尾（VERB_RESULT_TAIL）
+packages/i18n/src/locales/ja-JP/{common,user,admin}.json   # 8 处译文修正
+packages/i18n/src/locales/ja-JP.json                       # aggregate 同步
+packages/i18n/dist/locales/ja-JP/**                        # tsc 重建
+```
+
+---
+
+## 12. 第六轮：ja-JP 中文词残留清理 + 「简体专有字」门禁
+
+**动机**：§11 之后 ja-JP 的门禁有两条判据（与 zh-CN 逐字相同 / 无假名长串），但两者都要求**不含假名**。于是「含假名、与 zh-CN 并非逐字相同、却夹带中文词」的漏译可以完全绕过——例如 `跑腿配達`（`跑腿` 是中文词，日语该作「お使い／代行」）、`権限セットごとに分组`。
+
+**定位过程（含一次方法纠偏）**：先用 OpenCC `s2jp` 做全量扫描，得 33 处。但逐字符对账后确认 **`s2jp` 并不可靠**——它把日语**标准字形**也改了：
+
+| s2jp 报的改动 | 出现 | 判定 |
+| --- | --- | --- |
+| `注→註` | 31 | **假阳性**：`注文` 是日语标准写法 |
+| `携→攜` | 2 | **假阳性**：`連携` 是日语标准写法 |
+| `布→佈` | 1 | **假阳性**：`分布` 是日语标准写法 |
+| `组→組` | 1 | **真阳性**：`分组` 是中文词 |
+
+⇒ 结论：`s2jp` 是「简体→繁体（含少量日式字形）」而非「简体→日语汉字集」，**不能当不动点判据**。改用 **人工核验过的「简体专有字」表**（日语另有标准字形、或该字不见于日语汉字表）作探针，并**以语料反证**剔除假阳性字（首轮即剔除了 `称`——`名称` 是日语标准词）。
+
+**结果（脚本验证）**：真阳性共 **10 处**（9 处 `跑腿` + 1 处 `分组`），已全部修正：
+
+| 键 | 原（中文词残留） | 现 |
+| --- | --- | --- |
+| `admin.menu.group_errand` | 跑腿配達 | お使い配送 |
+| `admin.menu.errandSettings` | 跑腿設定 | お使い設定 |
+| `admin.v2.overview.queueRescue` | 跑腿救援キュー | お使い救援キュー |
+| `admin.v2.overview.scOrdersDesc` | 中古・跑腿注文の照会と処理 | 中古・お使い注文の照会と処理 |
+| `admin.v2.roles.roleDesc_FINANCE_OPERATOR` | …注文処理、跑腿財務、… | …注文処理、お使いの財務、… |
+| `admin.v2.roles.dom_errand` | 跑腿ワークベンチと設定 | お使いワークベンチと設定 |
+| `admin.v2.riders.profileTitle` | ユーザー跑腿プロファイル… | ユーザーのお使いプロファイル… |
+| `admin.v2.riders.profileStats` | 跑腿統計（累計） | お使い統計（累計） |
+| `admin.v2.riders.profileRecentHint` | …「跑腿ワークベンチ」で… | …「お使いワークベンチ」で… |
+| `admin.v2.security.rbac.catalogNote` | …権限セットごとに分组… | …権限セットごとに分類… |
+
+> **术语依据**：ja 中该业务域既有称法是 **「お使い」**（`errand.*` 8 处 + `admin.menu.errand = "お使い物デスク"`），en-US 亦统一译作 *errand*（`Errands` / `Errand settings`）；故采「お使い」而非「代行」，与既有语料一致。
+
+**门禁加严（第三道探针）**：`check-translation-placeholders.mjs` 新增
+```js
+const cnOnly = [...new Set(tv.split('').filter((c) => SIMPLIFIED_ONLY_CHARS.has(c)))]
+if (cnOnly.length > 0) { /* 报错并**指名**具体字，如「跑腿」「组」 */ }
+```
+`SIMPLIFIED_ONLY_CHARS` 为**经验性高置信表**，脚本注释写明维护约定：新增条目后必须跑门禁确认对现存语料零误报。
+
+**验证（当轮实测）**：
+
+| 项 | 结果 |
+| --- | --- |
+| 门禁负向验证（注入 `跑腿統計（累計）`） | exit 1，且**精确指名**「跑腿」；还原后 exit 0 |
+| `git diff` 值改动面 | ja-JP 三模块 **18 处**（4+1+13），零无关 diff |
+| `aggregate-locales` + `tsc` 重建 dist | 成功，src/dist 校验 SAME |
+| i18n 三闸 | 全绿 |
+| `eslint` 门禁脚本 | 干净（exit 0）|
+| admin 全量测试 | **755 passed**（55 文件）|
+| 小程序全量测试 | **794 passed**（69 文件）|
+| `node scripts/check-frontend-bugs.mjs` | exit 0 |
+
+**变更文件（第六轮）**：
+```
+packages/i18n/scripts/check-translation-placeholders.mjs   # + SIMPLIFIED_ONLY_CHARS + 第三道探针
+packages/i18n/src/locales/ja-JP/admin.json                 # 10 处中文词修正（+13 行含 §11 的 3 处）
+packages/i18n/src/locales/ja-JP.json                       # aggregate 同步
+packages/i18n/dist/locales/ja-JP/**                        # tsc 重建
+```
+
+**方法教训**：用第三方转换器（OpenCC `s2jp`）当"译语纯度"判据前，**必须先验证它对目标语言是幂等的**——它对 `注文`/`連携`/`分布` 的改写证明它实为「简体→繁体+少量日式字形」，直接当判据会制造 34 处假阳性、淹没 1 处真阳性。**任何自动判据上门前都要先做「负向 + 正向」双向抽验。**
+
+

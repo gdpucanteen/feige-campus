@@ -38,7 +38,7 @@
       "paymentSettings": "決済チャネル設定",
       "group_overview": "運営概況",
       "group_forum": "フォーラム",
-      "group_errand": "跑腿配達",
+      "group_errand": "お使い配送",
       "group_secondhand": "中古市場",
       "group_trade": "取引と注文",
       "group_users": "ユーザーと認証",
@@ -47,7 +47,7 @@
       "group_ai": "AI",
       "group_monitor": "監視と監査",
       "group_settings": "システム設定",
-      "errandSettings": "跑腿設定",
+      "errandSettings": "お使い設定",
       "riders": "ライダー一覧"
     },
     "login": {
@@ -165,7 +165,7 @@
       "publishBtn": "公開",
       "enterTitle": "タイトルを入力",
       "enterContent": "内容を入力",
-      "updateSuccess": "更新成功",
+      "updateSuccess": "更新しました",
       "publishSuccess": "公開成功",
       "deleteConfirm": "このお知らせを削除しますか？",
       "deleteConfirmTitle": "削除確認",
@@ -205,7 +205,7 @@
       "loadFailed": "設定の読み込みに失敗",
       "enterConfigKey": "設定キーを入力",
       "deleteConfigConfirm": "設定を削除",
-      "saveSuccess": "保存成功"
+      "saveSuccess": "保存しました"
     },
     "school": {
       "manage": "学校管理",
@@ -221,7 +221,7 @@
       "cancel": "キャンセル",
       "save": "保存",
       "enterSchoolName": "学校名を入力",
-      "updateSuccess": "更新成功",
+      "updateSuccess": "更新しました",
       "createSuccess": "作成成功",
       "saveFailed": "保存失敗、再試行してください",
       "deleteConfirm": "学校を削除",
@@ -683,7 +683,7 @@
         "queueVerifications": "認証審査",
         "queueSecondhand": "中古商品審査",
         "queueFeedback": "未処理フィードバック",
-        "queueRescue": "跑腿救援キュー",
+        "queueRescue": "お使い救援キュー",
         "shortcutTitle": "クイックナビゲーション",
         "scEditor": "ページビルダーエディタ",
         "scEditorDesc": "各ページのコンポーネントとスタイルを視覚的に編集、公開で反映",
@@ -696,7 +696,7 @@
         "scCourses": "講座管理",
         "scCoursesDesc": "講座データの取り込みと管理",
         "scOrders": "注文管理",
-        "scOrdersDesc": "中古・跑腿注文の照会と処理",
+        "scOrdersDesc": "中古・お使い注文の照会と処理",
         "scUsers": "ユーザー管理",
         "scUsersDesc": "ユーザー検索、BAN / 解除、認証プロファイル",
         "scAccess": "アクセスポリシー",
@@ -1262,7 +1262,7 @@
           "custom": "カスタム",
           "builtInHint": "組み込みロールは変更できません",
           "catalogTitle": "権限カタログ",
-          "catalogNote": "カタログはサーバー側で固定（権限セットごとに分组）：機能ごとに 1 つの権限キー。ロールに選択できるキーは自分の有効権限の範囲内までです（範囲超過はサーバーが 403 でキーを指名して拒否します）。",
+          "catalogNote": "カタログはサーバー側で固定（権限セットごとに分類）：機能ごとに 1 つの権限キー。ロールに選択できるキーは自分の有効権限の範囲内までです（範囲超過はサーバーが 403 でキーを指名して拒否します）。",
           "editorName": "ロール名",
           "editorDesc": "説明",
           "editorPerms": "権限セット",
@@ -1616,7 +1616,7 @@
         "roleDesc_PLATFORM_ADMIN": "他校横断の可視性（横断読み取りには明示的スコープと監査が必要）；管理ロール発行の起点。",
         "roleDesc_SCHOOL_ADMIN": "自校の全運営：コンテンツ、認証、取引、ページ、設定と監査。",
         "roleDesc_MODERATOR": "フォーラムガバナンス：コンテンツ審査、通報裁定、コメントと板。",
-        "roleDesc_FINANCE_OPERATOR": "資金ドメイン：注文処理、跑腿財務、エクスポート。",
+        "roleDesc_FINANCE_OPERATOR": "資金ドメイン：注文処理、お使いの財務、エクスポート。",
         "roleDesc_STUDENT": "ミニプログラムの一般ロール；学生として管理コンソールを開くと 403 のみ。",
         "yourRole": "現在のロール：",
         "roleActionHint": "モデレーター付与/解除などのロール操作は「ユーザー管理」ページの行アクションにあります（操作監査に記録；BAN / パスワードリセット / セッション取消は危険操作のため二要素が求められる場合があります）。",
@@ -1638,7 +1638,7 @@
         "dom_ops": "お知らせ / イベント / 講座",
         "dom_secondhand": "中古（審査 / 設定 / プロファイル）",
         "dom_orders": "注文と取引処理",
-        "dom_errand": "跑腿ワークベンチと設定",
+        "dom_errand": "お使いワークベンチと設定",
         "dom_exports": "データエクスポート",
         "dom_common": "レビュー / フィードバック / ダッシュボード / 操作監査"
       },
@@ -1652,16 +1652,16 @@
         "noWallet": "未開設",
         "viewProfile": "プロファイル",
         "empty": "本校にはまだライダープロファイルがありません",
-        "profileTitle": "ユーザー跑腿プロファイル（閲覧は監査対象）",
+        "profileTitle": "ユーザーのお使いプロファイル（閲覧は監査対象）",
         "profileReasonHint": "閲覧理由は必須（2〜200 文字）で操作監査（ERRAND_PROFILE_VIEW）に記録されます。レスポンスの電話番号はマスク済みで、実番号は注文連絡専用チャネルからのみ取得できます。",
         "profileReasonPlaceholder": "例：ライダーからの申し立て対応のため、資格と直近注文を確認",
         "profileOpen": "プロファイルを開く",
         "profileRider": "ライダー",
         "profilePhone": "電話番号（マスク済み）",
-        "profileStats": "跑腿統計（累計）",
+        "profileStats": "お使い統計（累計）",
         "profileAudited": "監査時刻",
         "profileStatsValue": "掲載 {published} · 受注 {ridden} · ライダー完了 {completedRider} · 掲載者完了 {completedPublisher} · 係争 {disputes}",
-        "profileRecentHint": "最近の注文と対応に必要な全量の事実（エビデンス/係争/軌跡/受取コード保護）は「跑腿ワークベンチ」で注文ごとに確認してください。"
+        "profileRecentHint": "最近の注文と対応に必要な全量の事実（エビデンス/係争/軌跡/受取コード保護）は「お使いワークベンチ」で注文ごとに確認してください。"
       }
     }
   }

@@ -36,7 +36,7 @@
         "mute": "ミュート",
         "unmute": "ミュート解除",
         "banConfirm": "ユーザーを{action}しますか",
-        "banSuccess": "操作成功",
+        "banSuccess": "操作が完了しました",
         "roleManage": "ロール管理",
         "newRole": "新規ロール",
         "roleName": "ロール名",
