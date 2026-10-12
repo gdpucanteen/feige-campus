@@ -15,6 +15,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.feige.v2.commerce.domain.errand.RiderEligibility;
+import com.feige.v2.commerce.domain.errand.RiderStanding;
 import com.feige.v2.commerce.port.RiderEligibilityPort;
 import com.feige.v2.infrastructure.db.UuidBytes;
 import com.feige.v2.kernel.error.ErrorCode;
@@ -31,13 +32,27 @@ import static org.jooq.impl.DSL.table;
  */
 class JooqRiderEligibilityTest {
 
+    /** {@code evaluate} 的投影：qualification_level / tenant_id / active_from / active_to /
+     *  suspended_until / approved_at / denied_at（V81 补最后一列）。 */
     private static final Field<?>[] PROFILE_ROW = {
             field(name("qualification_level"), String.class),
             field(name("tenant_id"), Long.class),
             field(name("active_from"), LocalTime.class),
             field(name("active_to"), LocalTime.class),
             field(name("suspended_until"), LocalDateTime.class),
-            field(name("approved_at"), LocalDateTime.class)};
+            field(name("approved_at"), LocalDateTime.class),
+            field(name("denied_at"), LocalDateTime.class)};
+
+    /** {@code evaluateStanding} 的投影比 {@code evaluate} 多一列驳回理由。 */
+    private static final Field<?>[] STANDING_ROW = {
+            field(name("qualification_level"), String.class),
+            field(name("tenant_id"), Long.class),
+            field(name("active_from"), LocalTime.class),
+            field(name("active_to"), LocalTime.class),
+            field(name("suspended_until"), LocalDateTime.class),
+            field(name("approved_at"), LocalDateTime.class),
+            field(name("denied_at"), LocalDateTime.class),
+            field(name("denied_reason"), String.class)};
 
     private static final Instant T0 = Instant.parse("2026-09-19T02:00:00Z");
     private static final LocalDateTime APPROVED_AT =
@@ -99,11 +114,40 @@ class JooqRiderEligibilityTest {
                 .as("接单核验：账号事实先于校园归属")
                 .isEqualTo(RiderEligibility.Decision.RIDER_BANNED);
 
-        db.enqueueRows(PROFILE_ROW, profile("PRO", 999L, null, null, suspendedUntil));
+        db.enqueueRows(STANDING_ROW, standingRow("PRO", 999L, null, null, suspendedUntil, APPROVED_AT, null, null));
         assertThat(eligibility.evaluateStanding(new RiderEligibilityPort.StandingRequest(RIDER, 1001L, T0, 0))
                 .decision())
                 .as("「我现在能不能接单」与接单核验必须给出同一原因，否则页面归因与真实拒绝原因不一致")
                 .isEqualTo(RiderEligibility.Decision.RIDER_BANNED);
+    }
+
+    @Test
+    @DisplayName("被管理员驳回的档案：RIDER_DENIED 而不是 RIDER_INACTIVE（否则骑手只看到「未审批」、看不到驳回原因）")
+    void deniedRiderIsDeniedNotInactive() {
+        LocalDateTime deniedAt = LocalDateTime.ofInstant(T0.plusSeconds(600), ZoneOffset.UTC);
+        db.enqueueRows(PROFILE_ROW, deniedProfile("VERIFIED", 1001L, deniedAt));
+
+        RiderEligibility result = eligibility.evaluate(request(800, 0));
+
+        assertThat(result.decision())
+                .as("approved_at 为空同时 denied_at 非空：必须答「被驳回」，不能与「尚未审批」混为一谈")
+                .isEqualTo(RiderEligibility.Decision.RIDER_DENIED);
+        assertThat(result.describe()).contains("驳回");
+    }
+
+    @Test
+    @DisplayName("standing 的驳回态带上驳回理由：页面要能原样展示管理员写的原因")
+    void standingCarriesDenialReason() {
+        LocalDateTime deniedAt = LocalDateTime.ofInstant(T0.plusSeconds(600), ZoneOffset.UTC);
+        db.enqueueRows(STANDING_ROW, standingRow("VERIFIED", 1001L, null, null, null, null, deniedAt,
+                "学生证照片模糊，请重传"));
+
+        RiderStanding standing = eligibility.evaluateStanding(
+                new RiderEligibilityPort.StandingRequest(RIDER, 1001L, T0, 0));
+
+        assertThat(standing.decision()).isEqualTo(RiderEligibility.Decision.RIDER_DENIED);
+        assertThat(standing.deniedReason()).isEqualTo("学生证照片模糊，请重传");
+        assertThat(standing.detail()).contains("学生证照片模糊，请重传");
     }
 
     @Test
@@ -150,6 +194,23 @@ class JooqRiderEligibilityTest {
 
     private static Object[] profile(String level, long tenantId, LocalTime from, LocalTime to,
                                     LocalDateTime suspendedUntil) {
-        return new Object[] {level, tenantId, from, to, suspendedUntil, APPROVED_AT};
+        return profileRow(level, tenantId, from, to, suspendedUntil, APPROVED_AT, null);
+    }
+
+    /** 已通过审批、但被管理员驳回的档案：approved_at 为空、denied_at 非空（P0-1 的驳回态）。 */
+    private static Object[] deniedProfile(String level, long tenantId, LocalDateTime deniedAt) {
+        return profileRow(level, tenantId, null, null, null, null, deniedAt);
+    }
+
+    private static Object[] profileRow(String level, long tenantId, LocalTime from, LocalTime to,
+                                       LocalDateTime suspendedUntil, LocalDateTime approvedAt,
+                                       LocalDateTime deniedAt) {
+        return new Object[] {level, tenantId, from, to, suspendedUntil, approvedAt, deniedAt};
+    }
+
+    private static Object[] standingRow(String level, long tenantId, LocalTime from, LocalTime to,
+                                        LocalDateTime suspendedUntil, LocalDateTime approvedAt,
+                                        LocalDateTime deniedAt, String deniedReason) {
+        return new Object[] {level, tenantId, from, to, suspendedUntil, approvedAt, deniedAt, deniedReason};
     }
 }

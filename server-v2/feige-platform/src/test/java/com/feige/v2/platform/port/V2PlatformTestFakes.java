@@ -806,6 +806,19 @@ public final class V2PlatformTestFakes {
         }
 
         @Override
+        public CursorPage<ModerationItem> listOpenByTargetType(long tenantId, String targetType,
+                                                               ModerationItem.Machine machine, PublicId cursor,
+                                                               int limit) {
+            List<ModerationItem> items = rows.values().stream()
+                    .filter(row -> row.tenantId() == tenantId && row.open())
+                    .filter(row -> row.targetType().equals(targetType))
+                    .filter(row -> machine == null || row.machineDecision() == machine)
+                    .limit(limit)
+                    .toList();
+            return new CursorPage<>(items, null, false);
+        }
+
+        @Override
         public long countOpen(long tenantId) {
             return rows.values().stream().filter(row -> row.tenantId() == tenantId && row.open()).count();
         }

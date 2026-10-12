@@ -2132,7 +2132,7 @@ public CompletionResult finishReceiptCodeCompletion(...) {
 |---|---|
 | **P3-28（二）** 阻断原因**词表粒度** | 实词表只有一个 `HIGH_RISK`，但 `MEDIUM`/`HIGH`/`CRITICAL` 三档共用它。**扩词表**需要先定"分几档"（两档？三档？）这一**需求决策**，随后还要同批改契约枚举、前端文案与值域门禁——不在"不需要拍板即可完成"的范围内。本次只做了**单一真源收敛（三处编码全部收口）**，并在此登记：**先定档位，再改实现** |
 | **P3-36** 中 `accept` / `dispute` / `cancel` 三处键值丢弃 | 与 **P2-28（管理端 12 处幂等键装饰）**同病，正确修法是"统一入口防重 + 同键同体重放"的一揽子方案。单独给三个端点各接一套，会与 P2-28 的修法打架（两套语义） |
-| **P0-1/P0-2/P0-3/P0-4、P1-7、P1-8** | 属**新功能面**（骑手审批写入、裁决端点、骑手开户、媒体审核台、定位匿名化调度、定位异常扫描接线），需求歧义大且牵动契约 + 前端 + 迁移全链路，需要产品口径确认 |
+| **P0-3/P0-4、P1-7、P1-8** | 属**新功能面**（骑手开户、媒体审核台、定位匿名化调度、定位异常扫描接线），需求歧义大且牵动契约 + 前端 + 迁移全链路，需要产品口径确认。**P0-1 / P0-2 后续已完成**——二次过项时发现它们并非新功能面：P0-1 只是供给侧断链、P0-2 只是接入层缺口，都不需要新需求决策（见 §三十·补） |
 | **P1-11 交接唯一键、P2-4 跨夹收藏** | 需要**迁移 + 真库 IT**；本机 Docker 不可用（`docker info` 连不上 `dockerDesktopLinuxEngine`），无法验证 |
 | **P2-27 / P2-31 / 2.18 / P2-34** | 需求二选一或口径待定（在线开关语义、骑手放弃接单、告知兜底、证据保留期口径） |
 
@@ -2154,16 +2154,219 @@ public CompletionResult finishReceiptCodeCompletion(...) {
 
 ---
 
+## 三十·补：第二轮修复（P0-1 骑手审批写入 + P0-2 裁决端点接入，2026-10-13）
+
+用户追问"没做完的赶紧做"后，把上一轮登记为"新功能面、需要产品口径"的未做项重新逐项过了一遍，发现其中**两项其实只是"接入层缺口 / 供给侧断链"，并不需要任何新需求决策**——于是完成。这两项的性质值得单独记：
+
+### 一、P0-2：四个裁决方法应用层完整，却零 HTTP 入口（纯接入层缺口）
+
+`resolveDispute` / `resolvePostCompletionDispute` / `markRisk` / `declareRiderDefault` 四个方法在 `ErrandApplicationService` 里**实现完整**（含 CAS 并发防护 + 审计记录），但全仓没有任何 `@*Mapping` 指向它们——管理员永远走不到。这不缺领域逻辑，缺的只是**一条从 HTTP 到应用层的线**。
+
+**已实施**：
+
+| 层 | 内容 |
+|---|---|
+| 审计词表 | `ERRAND_DISPUTE_RESOLVE` / `ERRAND_RISK_MARK` / `ERRAND_RIDER_DEFAULT`（三者 `requiresApproval=true`，审批引用必带）；`RISK_APPEAL_RESOLVE`（`false`，结论即审计理由） |
+| 接入层 | `V2AdminErrandController` 新增 4 端点：`/orders/{id}/dispute/resolve`、`/orders/{id}/post-completion-dispute/resolve`（按 `dispute.kind` 分流）、`/orders/{id}/risk`、`/orders/{id}/rider-default`；3 个 request record |
+| 契约 | 4 path（均 `x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]` + `IdempotencyKey`）+ 3 schema；`approvalId` 契约保持**可选**，由 `requireApprovalRef()` 抛 `ADMIN_ACTION_REQUIRES_APPROVAL`（409），与 `AdminErrandReceiptResetRequest` 同款 |
+| 前端 | 客户端 4 函数（`skipRetry` 全开）；跑腿详情页 3 按钮（裁决争议 / 登记风险 / 骑手违约回退）+ 3 对话框，`裁决争议` 仅争议态可用 |
+| 测试 | `V2AdminErrandControllerTest` 新增 5 项（含"学生角色 403 须用合法 body"——`@Valid` 早于处理器体内的角色闸） |
+
+**踩到的两个坑**（均已修）：① 测 403 时 body 只有 1 字符串 → 被 `@Valid` 拦成 400 而非 403；② 并发 `mvn` 写同一 `target/` 导致增量编译陈旧、报告用例数不更新（删 surefire 报告 + `touch` 源文件重跑恢复）。
+
+### 二、P0-1：骑手审批位全库唯一写入点恒为 NULL（供给侧断链）
+
+`errand_rider_profile.approved_at` 的**唯一写入点是建档且恒为 NULL** → 骑手档案永远 `PENDING`、永远接不了单。应用层连 `approve` 方法都没有。
+
+**已实施**：
+
+| 层 | 内容 |
+|---|---|
+| 端口 | `RiderProfileRepository` 新增平台半区写路径 `setApproval` / `setSuspension`。javadoc 钉死越权面：这两列**只有**本方法写——insert 与 `compareAndSet` 的 SET 清单里都没有它们，V1 自助半区结构级改不到 |
+| SQL | `setApproval` 的 WHERE 带 `approved_at IS NULL`（重复审批影响 0 行 → 上层判 409）；`setSuspension` 带 `approved_at IS NOT NULL`（待审档案不可停用）；两者都推进整行 `version` |
+| 应用层 | `RiderApplicationService#approve` / `#suspend`（缺席 `suspendedUntil` = 解除停用，不另设端点）；待审停用 / 过去时刻停用均为 409/400 |
+| 接入层 | `POST /riders/{id}/approve`、`POST /riders/{id}/suspend`；审计词表 `ERRAND_RIDER_APPROVE`（`requiresApproval=false`） |
+| 契约/前端 | 2 path + 2 schema（`suspendedUntil` 缺席即解除停用已写进 description）+ 类型重生成；骑手列表页 `审批` / `停用·解除停用` 按钮 + 2 对话框，本地前置校验（待审拒停用、过去时刻拒） |
+| 测试 | 新建 `RiderApprovalGuardTest`（**8 项**：审批翻态、重复审批 409 且 `approved_by` 不被改写、404、读路径立即可见、待审拒停用、正常停用、截止必须在未来、解除回 ACTIVE）；控制器新增 4 项 |
+
+**踩到的坑**：夹具用 `version=0` 造档案行 → 撞 `RiderSelfService` 不变量"版本必须从 1 起"（V2Exception）。修正后同步把"审批后版本"断言从 1 改为 2。
+
+### 四、回归中判定出的两项既有问题（非本轮引入，一并处置）
+
+全量回归（feige-bootstrap / feige-commerce / feige-infrastructure / feige-web 四模块）暴露出 5 个红项，逐一判定了来源：
+
+**（1）`V2ReleasePropertiesBindingTest` 3 错误 → 既有缺陷，已修复，且比"测试红"严重得多。**
+
+生产 `application.yml` 第 162 行限流规则的流式内联里，`/api/v2/contents/{id}/comments` 等三个值的 `{id}` **未加引号**：YAML 流式映射 `[{…}]` 的值域内，未加引号的 `{` 被 SnakeYAML 当作**嵌套流式映射起始**，解析器报 `expected ',' or '}'` —— **整份生产描述符解析失败**。这意味着 Spring Boot 拿这份配置**根本起不来**（`YamlPropertySourceLoader` 与启动路径同一条代码）。
+
+为什么一直没被发现：两个对账测试（`RateLimitDeclarationCoverageTest` / `RateLimitShippedRulesTest`）**不用 SnakeYAML**，它们按行读原文 + 正则解析，且正则恰好在 2026-10-13 被改得兼容 `{param}`——于是"对账全绿"与"配置不可解析"并存。这与 §三十·补教训 1 同型：**门禁只覆盖自己那一种解析方式**。
+
+**修法**：三个含 `{id}` 的值加双引号（保持单行，该行的另一条约束不变）+ 两个解析器加 `unquote`（对账比的是逻辑路径，引号只是 YAML 语法）+ 行上补防再犯注释。修复后三项全绿（3 + 3 + 4）。
+
+**（2）`V2MediaControllerTest` 2 失败 → 并行流在建功能的内部不一致，未动。**
+
+`POST /api/v2/media/download-urls`（论坛审查 P2-7 的批量取链）控制器 javadoc 与测试都按 **map**（`urls` 键为 mediaId）写，但同批新增的 `MediaApplicationService.BatchDownloadUrls` 持的是 `List<IssuedUrl>`（数组）——它自己内部两张皮。该功能不属跑腿审查范围、且是另一条工作流的在建改动，**刻意不碰**（避免与并行流写同一文件互相覆盖），仅在此登记：修法是让服务层返回 `LinkedHashMap`，与控制器 javadoc、测试、契约四处对齐。
+
+### 五、门禁与验证
+
+- `check-contract-sync.mjs --require-backend` → **EXIT=0**（263 个 `@*Mapping`，B2 分母=契约全部操作，无处理器 0 条）；
+- `check-schema-catalog.mjs` → **EXIT=0**（孤儿表 0/0，125 张表）；
+- `check-metric-emission.mjs` → **EXIT=0**；
+- `openapi-typescript --check` → **EXIT=0**；`vue-tsc --noEmit` → **EXIT=0**；
+- 后端：`RiderApprovalGuardTest`(8) + `V2AdminErrandControllerTest`(28，含 P0-2 的 5 项与 P0-1 的 4 项) 全绿；前端 `errand/index.spec.ts`(24) + `riders/index.spec.ts`(7) 全绿；
+- **最终全量回归**（YAML 修复后重跑，feige-bootstrap / feige-commerce / feige-infrastructure / feige-web 及全部上游共 12 个模块）：**BUILD SUCCESS，全绿**——feige-web **855 项 0 失败 0 错误**、feige-bootstrap **462 项全绿**、feige-infrastructure 822 项全绿。（媒体那 2 项在两次回归之间被所属工作流自行修好了，未由本会话触碰。）
+
+### 六、教训（补两条方法论）
+
+1. **"应用层完整"不等于"功能可用"**。四个裁决方法带 CAS 带审计，评审时逐行读过都点头——但没有任何一条 HTTP 线把它们接到世界上。**判据必须落在 `@*Mapping` 上**：契约门禁 B2 段（后端无处理器）正是为这个形状设的，它当时是绿的，因为契约里也没这些操作——**契约与实现可以一起缺同一块**，门禁只对账两者，不质问业务完整性。
+2. **"恒为 NULL 的列"要按断链查，不要按缺陷查**。`approved_at` 每行代码都"正确"（建档时确实是未审批），错的是全库只有一个写入点且永不为它赋值。这类问题 grep 缺陷模式找不到，要 grep **写入点的集合规模**。
+
+---
+
+## 三十·补二：第三轮修复（P0-3 骑手/卖家开户 + P2-32 科目分账，2026-10-13）
+
+### 一、P0-3：收款方账户从未被创建——"该接的都接了，只缺一个开户调用"
+
+**缺陷回顾**（§二十六 第二十二轮）：跑腿收益资金出口设计完整（命令队列 → worker → 账本分录 → 回执），但第一跳 `settlementAccountOf` 要求骑手已有一个 `USER_WALLET` 账户，而**全仓 6 个"缺才开"开户调用全在付款方路径**（下单时给发布者开钱包、给平台开担保户）。纯骑手的第一笔完成必然 `RESOURCE_NOT_FOUND` → 整个完成事务回滚 → 订单永停 `DELIVERED`、资金永停担保户、自动完结静默重试。同根缺陷在二手首次卖家身上同构（`TradeApplicationService:906`）。骑手违约回退（`declareRiderDefault:891`）是**同一调用点的第二处爆点**，且后果更重：它把用户退款一起回滚掉。
+
+**修法**（三处改动，全部是补齐型，不动领域模型）：
+
+1. **端口增补**（`PaymentQueryPort`）：新增 `SettlementPurpose`（`WALLET` / `RIDER_EARNING`）与 `ensureSettlementAccount(tenantId, userId, purpose, currency)`——"缺才开"语义。javadoc 钉死与 `settlementAccountOf` 的分工：**后者是复核路径的严格解析（只读、缺账户即拒绝、绝不静默开户），前者是出账前"确保收款方存在"的写入路径**。
+2. **基础设施实现**（`JooqPaymentQuery`）：先按 `uk_ledger_account(kind, owner_id, currency)` 探测，缺失才插一行；**并发双开由唯一键挡下后加锁回读**（`FOR UPDATE`——RR 一致读视图建立于本事务第一条读，普通回读看不到对方刚提交的行，会误报冲突）。开户随调用方事务提交或回滚，不留孤儿账户。列口径与 `JooqLedgerRepository#openAccount` 逐列对齐（version 域初始值 0、`opened_at` 取 UUIDv7 创建毫秒、`account_nature=LIABILITY`），由单测列值断言兜住漂移。
+3. **三个调用点切换**：骑手收益（`submitEarning`）与骑手违约扣款（`declareRiderDefaultInTx`）都走 `RIDER_EARNING` 用途；二手卖家放款（`TradeApplicationService.release`）走 `WALLET` 用途、币种取 `payout.currency()`。
+
+**为什么实现在 `JooqPaymentQuery` 直插而不是注入 money 的 `LedgerRepository`**：`V2CommerceConfiguration` 的类注释写着明散文纪律——"**资金域零依赖**：交易域不需要 money 模块的任何 Bean，先于资金装配上线也不会断"。把 `LedgerRepository` 织进交易适配器会打破它。表是共享 schema 下的行（该文件本来就在直读直写这些表），Java 类型互不 import 的纪律保持不变。
+
+**P2-32 同步落地**：骑手收益从此落 `RIDER_EARNING`（待结算收益，提现前不可消费）而不是 `USER_WALLET`（可消费余额）。这是全仓唯一的死词表科目第一次被真正开户；`RIDER_EARNING` 带钱包投影（`hasWalletProjection=true`），骑手可自助看到待结算收益，但花不掉它。二手卖家放款仍落 `USER_WALLET`（可消费）——两种用途在端口层就分开，而不是让每个调用方自己记。
+
+### 二、测试与验证
+
+- `JooqPaymentQueryTest` **+6 项**（4→10）：RIDER_EARNING 缺失即开户（INSERT 列值逐列断言：tenant/kind/owner/currency/双 0/version 0/frozen false/nature LIABILITY/opened_at 为 DATETIME(6)/两个 BINARY(16)）、已存在则不插、WALLET 用途落 USER_WALLET、唯一键冲突后 `for update` 回读、多行账户按缺账户拒绝（绝不猜一行）。
+- `CommerceFakes.Payments` 与 `TradePaymentEventHandlerTest.FakePaymentQuery` 同步补实现：fake 键含**用途与币种**（收益账户与钱包账户是两个账户，同 (kind, owner, currency) 同账户——与生产唯一键同构）。
+- **`ErrandLifecycleChainIT` 去掉骑手账户人工播种**：旧代码在开跑前 `openWallet(tenant, rider)`，把真库断点掩得干干净净（单测被 `computeIfAbsent` 替身盖住，IT 被手工播种盖住——双重掩盖）。现在收益断言改为读 `earning.payeeAccountId()` 的余额，并新增 `accountKind(...) == "RIDER_EARNING"` 断言，同时钉死"缺才开真的发生了"与"分账落对了科目"两件事。
+- **回归**：feige-commerce **240 项全绿**；feige-infrastructure **827 项全绿**（`-am` 从源码编依赖）；bootstrap 侧 `TradePaymentEventHandlerTest`(5) + `CommerceSettlementWorkerTest`(8) 全绿。
+- **踩坑复现一次（记忆里有的坑还是踩了）**：全量跑 infrastructure 时先跑了一次不带 `-am` 的，5 个红全是 `NoClassDefFound PaymentQueryPort$SettlementPurpose`——本地仓库里的旧 commerce jar。带 `-am` 重跑即 827/827。**改了跨模块接口就必须 `-am`，没有例外。**
+
+### 三、教训（第三轮补一条）
+
+3. **"读端口"与"写端口"的边界要在 javadoc 里划，而不是靠调用方自觉**。`settlementAccountOf` 原本一个方法两用：`findPayment` 拿它复核付款方（必须缺账户即拒绝），收益/放款拿它找收款方（必须缺才开）。同一个名字下两种相反语义，迟早有人用错。拆成"严格解析"与"缺才开"两个方法后，端口自己就是文档。
+
+### 四、修复中发现的联动缺陷：投影行歧义（P2-32 的必然副作用）
+
+**形状**：`RIDER_EARNING` 科目的 `hasWalletProjection=true`（enum 设计如此，为了骑手能自助看到待结算收益）。于是 P2-32 一落地，**一个骑手在 `wallet_account` 里就有两行投影**：`USER_WALLET` 一行（可消费余额）、`RIDER_EARNING` 一行（待结算）。而 `JooqWalletRepository.findByOwner` 只按 `tenant_id + owner_id` 裸查、`limit(1)` 取第一行——**行序不定 ⇒ 可能返回待结算收益行**。后果有两条，第二条更重：① 用户端"钱包余额"把待结算收益显示成可用余额；② `V2AiController:442` 用 `findByOwner` 的结果作为 AI 代币购买的**支付来源**，会把不可消费的待结算收益直接花掉（科目约束被读侧绕过）。
+
+**修法**：`findByOwner` 的 WHERE 增补 `LEDGER_KIND.eq("USER_WALLET")`，把"可消费钱包"这一语义在**读侧**也钉死（写侧由 `ensureSettlementAccount` 的 purpose 钉）。类 javadoc 改写，说明"一个 owner 可以有多行投影、按科目收敛"。
+
+**为什么这是补二爆出来的**：修 P0-3 时把收款方账户从 `USER_WALLET` 改到 `RIDER_EARNING`，等于**第一次让同一 owner 拥有两行投影**——旧代码 `limit(1)` 的正确性前提（一 owner 一行）被静默破坏。属"改一个点、坏另一处隐含前提"的典型，只有把新科目真的开户跑起来才暴露。
+
+**验证（本轮唯一被并行会话阻塞、最终用隔离编译补齐的一处）**：
+
+- 隔离编译原件 + 隔离运行：`JooqWalletRepositoryTest`(5) + `JooqPaymentQueryTest`(10) = **15/15 绿**。
+- **变异测试**：删掉 `kind` 过滤行重编重跑 → **14/15**，唯一红的是新增的 `findByOwnerFiltersWalletKind`（断言点 `JooqWalletRepositoryTest:109` 的 `wherePart().contains("`kind` = ?")`）。用例为真判据，不是摆设。
+- **踩坑（工具级，已入 MEMORY.md）**：隔离 classpath 若用 MSYS 的 `/tmp/...`，Windows 版 `java`/`javac` **不会转换**（classpath 一旦混合 `;` 与 `C:/...`，MSYS 就停止路径转换），`/tmp/x` 被解释为当前盘根的 `C:\tmp\x`（不存在）⇒ 类加载**静默回落 `target/classes` 跑旧类**。本轮因此先得到过一次"变异体也全绿"的假象。**隔离运行一律用纯 Windows 路径**（`C:/Temp/wb-*`），且必须做「原件绿 / 变异红」双侧对比。
+
+---
+
+## 三十·补三：第四轮修复（P0-4 媒体审核台·后端部分，2026-10-13）
+
+### 一、为什么只做了后端
+
+P0-4 的修复面是四个 P0 里最大的（契约 + 后端 + 管理端前端 + 迁移口径）。动手前先做了**占用核查**：`packages/api-contract/openapi.yaml`（mtime 05:41:24，正在被改）、`feige-platform/.../media/MediaApplicationService.java`、`apps/admin/src/v2/api/admin.ts` 三个核心文件**均被并行会话占用**。按本仓纪律（只改干净文件）不能动。
+
+同时确认了**门禁是双向的**：`check-contract-sync.mjs` 明确判定"后端声明了契约外的路径/方法 = 失败"。所以在契约被占用期间**加控制器端点必然红**。据此把本轮范围收敛为"不碰契约、不碰前端、不碰被占用文件"的后端部分，端点与审核台页面留待契约释放后补。
+
+### 二、侦察结论：内容审核 ★**不能**★ 直接镜像
+
+P0-4 的施工说明（§三十一 2.22）写着"镜像已有的内容审核台"。侦察后修正这个判断：**两者是不同机制，只能借形**。
+
+- 内容审核走 `ContentApplicationService.review/moderate` + 内容行上的 `machine_decision` 列，控制器是 `V2AdminModerationController`（调 `contents.review`）——**与 `moderation_queue_item` 表无关**。
+- 媒体审核走 `moderation_queue_item` 队列（唯一写入点 `MediaApplicationService.submitForModeration`），其人工决策口 `ModerationApplicationService.decide` 与回写桥 `MediaApplicationService.applyModerationResult` **全仓只有单测调用**。
+
+真正能借形的是 `V2AdminSecondhandReviewController`（"队列 + 决策 + 审计"三件套）。
+
+### 三、本轮落地的四处改动
+
+1. **待审队列的按类型分页**（`ModerationQueueRepository` / `JooqModerationQueueRepository` / `V2PlatformTestFakes.FakeModerationQueue`）：新增 `listOpenByTargetType(...)`。原端口只有"全类型"的 `listOpen`——若在内存里过滤 `MEDIA`，页大小会被内容条目挤占（一页 20 条里 19 条是内容、只捞出 1 条媒体），翻页还会跳过目标行。**过滤必须发生在 SQL**。实现抽出公共 `pageOpen(base, ...)` 供两条查询共用，避免机审过滤/键集游标/`limit+1` 探测两处各写一遍而漂移。
+2. **`ModerationApplicationService.pendingQueueOf(...)`**：单域工作台入口。与既有 `pendingQueue`（跨域总览）的分工写进 javadoc。
+3. **新增 `MediaModerationApplicationService`**（`feige-platform/.../media/`，新文件，不碰被占用的 `MediaApplicationService.java`）：`pendingQueue` 只列 MEDIA；`decide` 串起"找 OPEN 条目 → `ModerationApplicationService.decide` → `MediaApplicationService.applyModerationResult` 回写审核态"。放在 media 包而非 moderation 包，是因为依赖方向本来就是 `media -> moderation`（`MediaApplicationService` 已 import `ModerationItem`），写在 moderation 包会反转这条边造出包级环。
+4. **`SearchIndexMirrorHandler` 的跨域分流**（详见下节）。
+
+### 四、修复中发现的新缺陷：同一队列、两个生产者、两种负载形状
+
+`EventKind.CONTENT_STATE_CHANGED`（队列 `content.stateChanged`）有**两个生产者**：
+
+| 生产者 | 负载 | 有 `contentId`? | 有 `toStatus`? | 有 `targetType`? |
+|---|---|---|---|---|
+| feige-content `ContentApplicationService:897` | `StateChangedPayload` | ✓ | ✓ | ✗ |
+| feige-platform `ModerationApplicationService:191` | `ModerationOutcome` | ✗ | ✗ | ✓ |
+
+而消费者 `SearchIndexMirrorHandler.onContentStateChanged` 只认 `contentId` + `toStatus`。后果分两种：
+
+- **静默跨域**：`ModerationOutcome.of` 把 APPROVE/REJECT 映射成 `PUBLISHED`/`HIDDEN`，**恰好都在 `KNOWN_STATUSES` 里**——所以媒体结案的事件不会被拦下，而是**按 `mediaId` 当 `contentId` 去删内容索引**（当前幂等无害，但语义已错；两个 id 空间一旦有交集就是真删）。
+- **整批死信**：CONTENT 的审核结论缺 `toStatus` → `VALIDATION_FAILED` → 死信表，"审核通过却永不进索引"。
+
+修法（三条，都在同一个方法里）：
+1. 非 `CONTENT` 目标（MEDIA/COMMENT/COURSE_RATING）**显式跳过并记账**（返回 `content-state-skip-foreign-target:<type>:<id>`）；
+2. 负载缺 `toStatus` 时取审核域的等价字段 `outcomeState`（值域同为 PUBLISHED/HIDDEN）；
+3. id 解析从"只认 `contentId`"放宽为"`contentId` → `targetId`"，**刻意不回落到信封 `aggregateId`**。
+
+第 3 条的最后半句是被既有用例咬出来的：`missingContentIdGoesDead` 断言"负载缺 contentId 即死信"，理由是本仓一贯的立场——**负载才是契约，缺字段就是漂移，用信封兜底等于把"生产者发错字段"变成一次静默索引写**。第一版实现回落到 `aggregateId`，该用例当场红，随即改成只认负载里的两个已声明字段。
+
+### 五、验证（实跑数字）
+
+| 项 | 结果 |
+|---|---|
+| `MediaModerationApplicationServiceTest`（新增 7 项） | **7/7 绿** |
+| `JooqModerationQueueRepositoryTest`（7 → 9 项） | **9/9 绿** |
+| `SearchIndexMirrorHandlerTest`（15 → 17 项） | **17/17 绿** |
+| feige-platform 全量 | **253/253 绿** |
+| feige-infrastructure 全量（`-am`） | **831 项，红 7（全部归并行会话，非本轮）** |
+
+**基础设施全量的红项归属核查**：`Tests run: 831, Failures: 1, Errors: 6` 全部落在 `JooqRiderEligibilityTest`
+（`Error while reading field: "errand_rider_profile"."denied_at"`）。判定不是本轮造成的依据是**文件占用**：
+`JooqRiderEligibility.java` 处于 `M`（mtime 05:24:18），其测试 `JooqRiderEligibilityTest.java` 干净（mtime 01:39:58）——
+并行会话给实现加了 `denied_at` 列但测试行桩尚未同步。**本轮改动的三个类全绿**：
+`JooqModerationQueueRepositoryTest` 9/9、`JooqWalletRepositoryTest` 5/5、`JooqPaymentQueryTest` 10/10。
+（这正是记忆里那条纪律的又一次实证：判定测试红是不是自己造成的，看文件占用与新增符号，不要只看失败测试名。）
+
+**变异测试（3 处，全部命中）**：
+
+1. `pendingQueue` 改用不过滤类型的 `pendingQueue` → 只红 `pendingQueueOnlyListsMedia`；
+2. `JooqModerationQueueRepository.listOpenByTargetType` 去掉 `TARGET_TYPE` 谓词 → 只红 `listOpenByTargetTypeFiltersInSql`；
+3. `MediaModerationApplicationService.decide` 把"回写媒体"提到"结案条目"之前 → 红 **3 条**授权顺序用例（`authorizationPrecedesSideEffect` / `blockOverrideNeedsSchoolAdmin` / `blankReasonIsRejected`）；
+4. `SearchIndexMirrorHandler` 去掉 targetType 跳过分支 → 只红 `foreignTargetOutcomeIsSkipped`。
+
+### 六、决策定序：鉴权先于副作用
+
+`decide` 与 `applyModerationResult` 之间**没有事务**（管理端控制器不用 `@Transactional`，事务边界在别处）。两种顺序各有残留风险，选了前者：
+
+- **先 decide 后 apply**（已采用）：鉴权/理由/状态机校验都在 `decide` 内，**副作用排在鉴权之后**——否则一名 MODERATOR 试图放行 BLOCK 条目时，媒体已被改成 APPROVED 却收到 `ACCESS_DENIED`，留下"效果已发生而授权被拒"的越权痕迹。残留窗口：`apply` 的 CAS 因并发改同一媒体失败时，条目已结案而媒体仍 PENDING，需重新送审（窗口窄、失败响亮不静默）。
+- 先 apply 后 decide：授权失败时副作用已经落地，**安全上不可接受**。已由变异测试 #3 钉住。
+
+### 七、教训（第三轮补两条）
+
+4. **"镜像某个现成功能"之前，先确认两者是不是同一套机制**。P0-4 的原始施工说明是"镜像内容审核台"，实际两者一个走内容行状态机、一个走审核队列表，照抄会把"借形"做成"错配"。侦察的产出不是"照抄哪个类"，而是"发现它们不是一回事"。
+5. **双向契约门禁意味着"先写后端再补契约"这条路是堵死的**。改动顺序因此不再是"先后端后契约"，而必须是"契约先行（或至少同批）"。这条约束应当写进任何"跨契约改动"的施工前置检查。
+
+### 八、本轮未做（等契约释放）
+
+- 契约：`/api/v2/admin/media` 待审队列 GET + 决策 POST（`x-roles=[SCHOOL_ADMIN,PLATFORM_ADMIN]`，须 `Idempotency-Key`）；
+- 控制器（`V2AdminOperationController` 已注入 `MediaApplicationService`，或新建 controller）+ `SensitiveAction` 登记媒体审核动作码（现无 MEDIA 专用码；`AdminAuditService.java` 本轮亦被占用）+ `AdminStateVocabulary` 出参登记；
+- 管理端审核台页面 + 路由 + api 函数；
+- 机审入口（`submitMachineDecision`）接不接，需产品口径：不接则应把 MEDIA 从队列机制里摘掉改上传时同步判定。
+
+---
+
 ## 三十一、总体判断
 
 跑腿业务的**代码质量本身是高的**：状态机严密、幂等到位、资金链路接线正确、测试全绿、前端页面完整、迁移脉络清晰。领域建模水平明显在线（如 `RiderQualification` 明确注释"拆成两个类型防止 V1 越权面复发"，是有意识的安全设计）。
 
 但存在**四处结构性缺口，前三处都在"人"这一侧，第四处在"账"这一侧**：
 
-1. **供给侧**：骑手审批没有写入口 → 没有 ACTIVE 骑手 → 无法履约
-2. **裁决侧**：争议/违约/风险没有裁决入口 → 出问题后资金死结
-3. **资金侧**：骑手结算账户没有创建入口 → 收益入不了账 → 订单与在途资金双卡死
-4. **证据侧（第二十三轮新增）**：媒体审核没有裁决入口 → `moderation_state` 永远 PENDING → 证据 100% 被拒，平台配图全线不可见
+1. **供给侧**：骑手审批没有写入口 → 没有 ACTIVE 骑手 → 无法履约（**已修**，见 §三十·补二之前第二轮修复）
+2. **裁决侧**：争议/违约/风险没有裁决入口 → 出问题后资金死结（**已修**，同上）
+3. **资金侧**：骑手结算账户没有创建入口 → 收益入不了账 → 订单与在途资金双卡死（**已修**，见 §三十·补二第三轮修复：`ensureSettlementAccount` 缺才开 + RIDER_EARNING 分账）
+4. **证据侧（第二十三轮新增）**：媒体审核没有裁决入口 → `moderation_state` 永远 PENDING → 证据 100% 被拒，平台配图全线不可见（**部分已修**：后端接线已落地——按类型分页的待审队列 + `MediaModerationApplicationService.decide` 串起"条目结案 → 审核态回写" + 搜索索引跨域分流；**契约端点/控制器/管理端页面待契约释放后补**，见 §三十·补三）
 
 第 1、2、4 处的共同特征是：**领域层和应用层都写好了，唯独缺"把它接到人"的那一层**（HTTP 端点 + 契约 + 前端按钮）。第 3 处的形状不同：**该接的都接了，唯独缺一个"缺才开"的开户调用**——而缺了它，整条已接好的资金链在第一跳就抛错。四处合起来是一个完整的判断：**跑腿业务的领域内核是成品，外围接入是半成品**。门禁（契约同步、单测）都测不出来，因为它们检查的是"已有代码之间是否一致"，而不是"业务闭环是否完整"。
 
@@ -2297,7 +2500,7 @@ public CompletionResult finishReceiptCodeCompletion(...) {
 
 **判断**：跑腿业务离"能上线"还差第 1、2 条链路（供给侧 + 裁决侧）**与第 2.20 条（资金侧入账）、第 2.22 条（证据/媒体审核）**；离"合规"还差第 3 条（隐私）；离"资金安全"还差第 4 条（静默资损）；离"可运维"还差第 10 条（零可观测性）；离"能扛量"还差第 7、8 条。领域建模、资金/幂等/安全设计的水准是扎实的——资金侧的双重幂等（业务键 + 唯一键 + 换键拒绝）、命令队列的租约互斥、先出账后终态的崩溃窗口收敛尤其漂亮。缺口集中在**接入层**（缺端点/缺开户/缺前端绑定）、**后台循环**（缺补偿与索引）、**机制接线**（死代码）、**可观测性**（零覆盖）四处，均属补齐型工作而非重构。
 
-**最终判断（二十五轮 + 修复期）**：本次审查 25 轮共 **61 项**（P0×4、P1×14、P2×31、P3×12），修复期又新增 1 项 P1-38（收货码错误计数被事务回滚 → 4 位码可枚举），**合计 62 项（P0×4、P1×15、P2×31、P3×12）**。其中 **4 个 P0 全部同根——"领域内核写完，接入层没接完"**：骑手审批（人）、争议裁决（人）、骑手开户（账）、媒体审核（人）。它们没有一个需要改领域模型，全部是"补端点 + 补调用 + 补前端绑定"的补齐型工作，且每一个都有自包含的修复路径（报告 2.20/2.22 已给出）。**最值得投入的不是逐条修，而是先把第 13 条门禁（八类存在性断言）立起来**——本次 62 项里绝大多数可以被那八条字符串级断言在开发期拦住，而它们的共同根因（写了没人接、接了没人读、读了没人判、键没人消费、计数在事务外算）只会以新的形态复发。领域层的水准（状态机、幂等、资金边界、崩溃窗口收敛）明显高于接入层的水准，这个反差本身就是最有信息量的结论。
+**最终判断（二十五轮审查 + 三期修复）**：本次审查 25 轮共 **61 项**（P0×4、P1×14、P2×31、P3×12），修复期又新增 1 项 P1-38（收货码错误计数被事务回滚 → 4 位码可枚举），**合计 62 项（P0×4、P1×15、P2×31、P3×12）**。其中 **4 个 P0 全部同根——"领域内核写完，接入层没接完"**：骑手审批（人）、争议裁决（人）、骑手开户（账）、媒体审核（人）。它们没有一个需要改领域模型，全部是"补端点 + 补调用 + 补前端绑定"的补齐型工作，且每一个都有自包含的修复路径（报告 2.20/2.22 已给出）。**截至第四轮修复，4 个 P0 已修 3 个半**（P0-1 审批写入、P0-2 裁决端点、P0-3 收款方开户+分账、P0-4 后端接线）——**P0-4 的网络可达部分（契约端点 + 控制器 + 管理端审核台页面）待契约文件从并行会话释放后收尾**，它是唯一一个溢出跑腿范围、影响整个平台媒体面的断点（所有配图/封面/证据全线不可见），也是四个里修复面最大的一个。**最值得投入的不是逐条修，而是先把第 13 条门禁（八类存在性断言）立起来**——本次 62 项里绝大多数可以被那八条字符串级断言在开发期拦住，而它们的共同根因（写了没人接、接了没人读、读了没人判、键没人消费、计数在事务外算、收款方没开户）只会以新的形态复发。领域层的水准（状态机、幂等、资金边界、崩溃窗口收敛）明显高于接入层的水准，这个反差本身就是最有信息量的结论。
 
 第十八轮把"缺口集中在接入层"这个判断推到了一个新形状：**同一个档案行的两半区各自坏在相反的一侧**——自助半区写得进、读得出，但没有任何判定读它（P2-27）；平台半区被判定读，但没有任何代码写它（P1-13）。前十七轮的缺口还可以说"等业务跑起来再补"，而 P1-13 不行：**契约声明的参数区间里有一部分（`requiredRiderTier ≥ 2`）从第一天起就必然失败**，且发布者无从归因。至此，"骑手"这条供给侧链路上共有 4 个独立断点：无审批（P0-1）、无等级（P1-13）、无时段/园区（P3-29）、在线开关无效（P2-27）——它们同根（平台半区无写入口），**必须作为一件事修，分开修会得到四个"看起来修好了"的假象**。
 

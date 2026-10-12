@@ -122,6 +122,79 @@ class JooqPaymentQueryTest {
         assertRejected(ErrorCode.RESOURCE_NOT_FOUND, "USER_WALLET", () -> query.settlementAccountOf(1001L, userId));
     }
 
+    @Test
+    @DisplayName("ensureSettlementAccount：RIDER_EARNING 缺失即开户，列值与 JooqLedgerRepository 同口径")
+    void ensureRiderEarningAccountOpensWhenMissing() {
+        PublicId userId = PublicId.random();
+        db.enqueueEmptySelect();
+
+        PublicId opened = query.ensureSettlementAccount(1001L, userId,
+                PaymentQueryPort.SettlementPurpose.RIDER_EARNING, "CNY");
+
+        assertThat(opened).isNotNull();
+        // 先探测后插入：恰好两条语句，第二条才是 INSERT。
+        assertThat(db.statementCount()).isEqualTo(2);
+        assertThat(db.executed().get(1).normalised()).startsWith("insert into `ledger_account`");
+        assertThat(Arrays.asList(db.lastBindings())).contains(1001L, "RIDER_EARNING", "CNY", 0L, 0L, 0L, false,
+                "LIABILITY");
+        assertThat(db.lastBindings()).as("opened_at 必须是 DATETIME(6) 而不是 null").anyMatch(
+                binding -> binding instanceof LocalDateTime);
+        assertThat(db.lastBindings()).as("开户id 与 owner 都以 BINARY(16) 落库").filteredOn(
+                binding -> binding instanceof byte[]).hasSize(2);
+    }
+
+    @Test
+    @DisplayName("ensureSettlementAccount：已存在则原样返回，绝不再插一行")
+    void ensureExistingAccountIsReturnedAsIs() {
+        PublicId userId = PublicId.random();
+        PublicId accountId = PublicId.random();
+        db.enqueueRows(new Field<?>[] {ACCOUNT_ID}, new Object[] {UuidBytes.toBytes(accountId.uuid())});
+
+        assertThat(query.ensureSettlementAccount(1001L, userId,
+                PaymentQueryPort.SettlementPurpose.RIDER_EARNING, "CNY")).isEqualTo(accountId);
+
+        assertThat(db.statementCount()).as("命中唯一键即返回，不得追加开户").isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("ensureSettlementAccount：WALLET 用途落 USER_WALLET 科目（卖家放款/退款与骑手收益分账）")
+    void ensureWalletAccountUsesWalletKind() {
+        PublicId userId = PublicId.random();
+        db.enqueueEmptySelect();
+
+        query.ensureSettlementAccount(1001L, userId, PaymentQueryPort.SettlementPurpose.WALLET, "CNY");
+
+        assertThat(Arrays.asList(db.lastBindings())).contains("USER_WALLET", "LIABILITY");
+    }
+
+    @Test
+    @DisplayName("ensureSettlementAccount：唯一键冲突（并发双开）后加锁回读既有行，不误报冲突")
+    void duplicateKeyFallsBackToLockingReRead() {
+        PublicId userId = PublicId.random();
+        PublicId racer = PublicId.random();
+        db.enqueueEmptySelect();
+        db.enqueueDuplicateKey("uk_ledger_account");
+        db.enqueueRows(new Field<?>[] {ACCOUNT_ID}, new Object[] {UuidBytes.toBytes(racer.uuid())});
+
+        assertThat(query.ensureSettlementAccount(1001L, userId,
+                PaymentQueryPort.SettlementPurpose.RIDER_EARNING, "CNY")).isEqualTo(racer);
+
+        assertThat(db.lastSql()).as("冲突后必须加锁回读：RR 读视图看不到对方刚提交的行").contains("for update");
+    }
+
+    @Test
+    @DisplayName("ensureSettlementAccount：同一 (kind, owner, currency) 出现多行按缺账户拒绝，绝不猜一行")
+    void duplicateRowsAreRejected() {
+        PublicId userId = PublicId.random();
+        db.enqueueRows(new Field<?>[] {ACCOUNT_ID},
+                new Object[] {UuidBytes.toBytes(PublicId.random().uuid())},
+                new Object[] {UuidBytes.toBytes(PublicId.random().uuid())});
+
+        assertRejected(ErrorCode.RESOURCE_NOT_FOUND, "多笔",
+                () -> query.ensureSettlementAccount(1001L, userId,
+                        PaymentQueryPort.SettlementPurpose.RIDER_EARNING, "CNY"));
+    }
+
     private static Object[] paymentRow(PublicId paymentId, PublicId orderId, PublicId payerId, String state) {
         return new Object[] {UuidBytes.toBytes(paymentId.uuid()), 1001L, UuidBytes.toBytes(orderId.uuid()),
                 PaymentBizType.SECONDHAND.name(), 5000L, "CNY", state, UuidBytes.toBytes(payerId.uuid()),

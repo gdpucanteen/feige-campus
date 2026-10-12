@@ -756,7 +756,13 @@ paths:
       operationId: adminUpdateSchoolAccessPolicy
       tags: [verification]
       summary: 更新学校内容访问策略
-      description: 策略变更必须递增 policyVersion 并投递 accessPolicy.changed 事件用于缓存与索引重建。
+      description: |
+        策略变更必须递增 policyVersion 并投递 accessPolicy.changed 事件用于缓存与索引重建。
+
+        本操作**真正的输入只有 `mode`**：`reason` 必填（@NotBlank，进审计）、
+        `otpCode` 在高风险二次因子开启时必填；`studentVerificationEnabled` 由 mode 推导，
+        `expectedVersion` 当前不参与裁决。详见请求 schema 的说明。
+
       x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -2587,6 +2593,36 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/v2/secondhand/orders/{id}/return-goods:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/OrderIdPath'
+    post:
+      operationId: returnSecondhandGoods
+      tags: [trade]
+      summary: 卖家登记退货（裁决全额退款的物理前提）
+      description: |
+        货回到卖家手里才算数：登记后 shippingState → RETURNED，管理端才对 REFUND_FULL 裁决放行——
+        EXECUTE_ARBITRATION 对全额退款硬性要求先完成退货登记，否则 409 TRADE_ALREADY_SHIPPED。
+        买家拒收后退回同样由卖家走本端点登记（"拒收退回也算"）。
+        只有**卖家本人**可调用（买家/第三人 403）；未发货、或已取消/已关闭的订单 409。
+        请求体无可提交字段：登记的是物理事实，不留客户端文本（留痕由操作审计承担）。
+        幂等语义：**状态迁移型**——键用于入口防重复提交，恰好一次由 CAS 保证；
+        对已登记退货的订单重放返回 409 CONFLICT，不返回首次结果。
+      x-roles: [STUDENT]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: 迁移后的订单
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecondhandOrder' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /api/v2/secondhand/orders/{id}/confirm:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -3147,7 +3183,7 @@ paths:
       description: |
         用户发布跑腿单：租户与发布者只取令牌，履约策略快照由服务端按本校已发布配置冻结
         （客户端没有策略注入面）；本校尚未发布履约策略时 503 CAPABILITY_NOT_CONFIGURED（fail-closed）。
-        币种锁 CNY，feeAmountMinor 为分且必须不低于起送价 ¥2（200 分）；0 元与低于起送价的悬赏都按 400 VALIDATION_FAILED 拒绝。
+        币种锁 CNY，feeAmountMinor 为分且必须落在起送价 ¥2（200 分）到上限 ¥100000（10000000 分）之间；越界按 400 VALIDATION_FAILED 拒绝（上限防止天文数字进入金额运算后溢出，使订单永远无法完成）。
         创建成功 = UNPAID 待支付：支付渠道接入前订单不会进入接单广场（仅 PAID 入池），
         客户端必须把 UNPAID 如实呈现为待支付，不得伪装成可接单。
         Idempotency-Key 必填：同一键重放返回同一订单（幂等占有与审计同事务落库）。
@@ -4113,6 +4149,51 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /api/v2/media/download-urls:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/IdempotencyKey'
+    post:
+      operationId: listMediaDownloadUrls
+      tags: [platform]
+      summary: 批量换取短时效签名下载地址
+      description: |
+        信息流首屏的 N 个媒体逐个调 `GET /media/{id}/download-url` 会打出 N 条串行/并发请求
+        （论坛审查 2026-10-12 P2-7：首图取链风暴）。本端点一次换多个。
+
+        **校验语义与单条完全一致**：租户归属、已删除、未过审/隔离、可见性逐条判定，
+        复用 `GET /media/{id}/download-url` 的同一套规则，不因批量而放宽。
+
+        **部分失败不拖垮整批**：单条校验不通过的媒体，其条目不出现在 `urls` 里，
+        而是进 `rejected`（带错误码与原因），其余条目照常签发。这样首屏上一张
+        已删除/未过审的图不会让整批取链失败——客户端对缺失项显示占位即可。
+
+        **上限 50 条**：超出按 400 VALIDATION_FAILED 拒绝。批量请求按登录态 actorId
+        计桶；单条仍走 `GET /media/{id}/download-url`（单条端点保留，不废弃）。
+      x-roles: [STUDENT, MODERATOR, SCHOOL_ADMIN, PLATFORM_ADMIN, FINANCE_OPERATOR]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mediaIds]
+              properties:
+                mediaIds:
+                  type: array
+                  minItems: 1
+                  maxItems: 50
+                  description: 待换取下载地址的媒体 ID 列表（UUIDv7）。可去重，重复 ID 只签发一次。
+                  items: { type: string }
+      responses:
+        '200':
+          description: 批量签发结果（成功的进 urls，失败的进 rejected）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MediaDownloadUrlBatch' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /api/v2/ai/conversations:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -5251,6 +5332,130 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/v2/admin/errand/orders/{id}/dispute/resolve:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/OrderIdPath'
+    post:
+      operationId: resolveErrandDispute
+      tags: [admin]
+      summary: 裁决待确认期异议（upholdUser=true 支持用户 → 回到待确认；并发裁决单胜）
+      description: |
+        P0-2：补上争议的**裁决侧**入口——此前只有 C 端发起侧（openErrandDispute），
+        应用层 resolveDispute 实现完整却零 HTTP 入口，争议订单永久停在 DISPUTED。
+        upholdUser=true → 订单回到待确认（自动完结截止不变，用户可继续确认）；
+        false → 维持原判，订单继续自动完结。理由 + 审批引用 + operation_audit 强制。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ErrandDisputeResolveRequest' }
+      responses:
+        '200':
+          description: 裁决回执（含审计日志 ID）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminActionReceipt' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v2/admin/errand/orders/{id}/post-completion-dispute/resolve:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/OrderIdPath'
+    post:
+      operationId: resolveErrandPostCompletionDispute
+      tags: [admin]
+      summary: 裁决售后期争议（还原到原完成态，完成方式不可改写；并发裁决单胜）
+      description: |
+        P0-2：售后期争议（kind=POST_SALE）的裁决入口，与待确认期裁决同一形状，
+        落在另一条争议明细行。理由 + 审批引用 + operation_audit 强制。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ErrandDisputeResolveRequest' }
+      responses:
+        '200':
+          description: 裁决回执（含审计日志 ID）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminActionReceipt' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v2/admin/errand/orders/{id}/risk:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/OrderIdPath'
+    post:
+      operationId: markErrandRisk
+      tags: [admin]
+      summary: 登记订单风险等级（中高风险阻断自动完结；也是申诉翻案后解除风险的唯一通道）
+      description: |
+        P0-2：markRisk 的 HTTP 入口。risk 取 ErrandRiskLevel 词表（域外 400）；
+        中高风险（MEDIUM/HIGH/CRITICAL）直接阻断自动完结（blocksAutoCompletion 单一真源），
+        LOW 解除阻断。理由 + 审批引用 + operation_audit 强制。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ErrandRiskMarkRequest' }
+      responses:
+        '200':
+          description: 风险登记回执（含审计日志 ID）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminActionReceipt' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v2/admin/errand/orders/{id}/rider-default:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/OrderIdPath'
+    post:
+      operationId: declareErrandRiderDefault
+      tags: [admin]
+      summary: 判定骑手违约回退（订单过期 + 用户全额退款 + 对骑手投递扣款命令）
+      description: |
+        P0-2：declareRiderDefault 的 HTTP 入口。罚金由履约策略派生（不信任调用方传数），
+        校验仅限进行中订单且必须有骑手。这是"骑手接单后不履约"的资金出口之一。
+        理由 + 审批引用 + operation_audit 强制。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ErrandRiderDefaultRequest' }
+      responses:
+        '200':
+          description: 违约回退回执（含审计日志 ID）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminActionReceipt' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /api/v2/admin/errand/rescue-queue:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -5310,6 +5515,113 @@ paths:
               schema: { $ref: '#/components/schemas/AdminRiderListResponse' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v2/admin/errand/riders/{id}/approve:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - name: id
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/UuidV7' }
+    post:
+      operationId: approveErrandRider
+      tags: [admin]
+      summary: 审批骑手资质（待审 → 可接单）
+      description: |
+        P0-1：跑腿供给侧断链的最后一环补上——此前库里 approved_at 的唯一写入点是建档且恒为 NULL，
+        骑手**永远停在 PENDING、永远接不了单**。审批落 approved_at/approved_by，派生态随之变 ACTIVE。
+        重复审批（或并发第二次审批）由仓储谓词 approved_at IS NULL 挡住 → 409，
+        不会"审批成功"两次，也不会让审计记下一次从未发生的审批。
+        理由 + 审批引用 + operation_audit 强制。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ErrandRiderApproveRequest' }
+      responses:
+        '200':
+          description: 审批回执（含审计日志 ID）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminActionReceipt' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v2/admin/errand/riders/{id}/suspend:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - name: id
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/UuidV7' }
+    post:
+      operationId: suspendErrandRider
+      tags: [admin]
+      summary: 停用骑手（suspendedUntil 缺席即解除停用）
+      description: |
+        P0-1：骑手停用的管理端入口。suspendedUntil 缺席/null = **解除停用**（不另设解除端点——
+        两个端点会各自演化出一半的语义）。停用只能作用于已审批档案：待审档案直接 409 提示先审批
+        （否则会写出一条"停用中"而 stateAt 仍判 PENDING 的隐形事实，解除时无从下手）。
+        理由 + 审批引用 + operation_audit 强制。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ErrandRiderSuspendRequest' }
+      responses:
+        '200':
+          description: 停用回执（含审计日志 ID）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminActionReceipt' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/v2/admin/errand/riders/{id}/deny:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - name: id
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/UuidV7' }
+    post:
+      operationId: denyErrandRider
+      tags: [admin]
+      summary: 驳回骑手（denied_at 非空即驳回，可补件后重新审核）
+      description: |
+        P0-1：骑手驳回的管理端入口。驳回只能作用于待审档案（approved_at IS NULL AND denied_at IS NULL）；
+        已审批档案直接 409 提示先停用/撤销，已驳回档案幂等返回 DENIED（不重复落审计）。
+        驳回后骑手处于 DENIED 态、不可接单，补交材料重新提交即清掉 denied_at 回到 PENDING 重新审核。
+        理由 + 审批引用 + operation_audit 强制（denied_by 记入审计备注）。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ErrandRiderDenyRequest' }
+      responses:
+        '200':
+          description: 驳回回执（含审计日志 ID）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminActionReceipt' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
 
   /api/v2/admin/errand/config:
     parameters:
@@ -7218,25 +7530,42 @@ components:
       type: object
       required: [tenantId, mode, policyVersion, updatedAt]
       additionalProperties: false
+      description: |
+        学校准入策略读视图。
+
+        **本接口能改的只有 `mode` 一格**（外加审计用 `reason` 与二次因子 `otpCode`）：
+        `studentVerificationEnabled` 不是独立开关，由 mode 推导
+        （`V2AdminVerificationController` 写的是 `body.mode() != OFF`）；
+        曾经的 `anonymousPublishAllowed` / `externalViewerAllowed` 已从契约删除——
+        身份域 `SchoolAccessPolicy` 记录里根本没有这两格，请求体收下后无人读取、
+        响应侧 `AccessPolicyView` 也从不下发（登记见 docs/operations/V2-OPERATIONS.md）。
       properties:
         tenantId: { $ref: '#/components/schemas/TenantId' }
         mode: { type: string, enum: [OFF, VERIFIED_ONLY, VERIFIED_SAME_SCHOOL], description: SchoolAccessPolicyMode }
-        anonymousPublishAllowed: { type: boolean }
-        externalViewerAllowed: { type: boolean, description: 是否允许未认证校友读取 PUBLIC 内容 }
-        studentVerificationEnabled: { type: boolean, description: 本校是否开启学生认证闸门；策略读接口下发，页面据此决定要不要显示认证相关开关 }
+        studentVerificationEnabled: { type: boolean, description: 本校是否开启学生认证闸门；由 mode 推导（mode != OFF），不是独立开关 }
         policyVersion: { type: integer, format: int64, description: 每次变更递增，缓存 key 必须包含 }
         updatedBy: { $ref: '#/components/schemas/UuidV7' }
         updatedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
     SchoolAccessPolicyUpdateRequest:
       type: object
-      required: [mode, expectedVersion]
+      required: [mode, reason]
       additionalProperties: false
+      description: |
+        学校准入策略变更请求。
+
+        - `reason` 必填：交付层 `AccessPolicyUpdateRequest.reason` 是
+          `@NotBlank @Size(max=512)`，缺位即 400（不是"可选进审计"，是"没有它请求根本不成立"）。
+        - `otpCode` 条件必填：`changePolicy` 会走
+          `AdminMfaService#requireSecondFactor(HighRiskAction.ACCESS_POLICY_CHANGE)`——
+          管理员角色开了 MFA 就必须带上，缺码 403 `AUTH_MFA_REQUIRED`。
+        - `expectedVersion` **当前不参与任何裁决**：`ChangePolicyCommand` 里没有这一格，
+          `changePolicy` 是先从库里读出行再按 `before.policyVersion()` CAS。
+          保留声明（可选）只为不制造新的漂移，客户端不得把它当成并发安全的依据。
+        - 曾声明的 `anonymousPublishAllowed` / `externalViewerAllowed` 已删除：服务端收下后无人读取。
       properties:
         mode: { type: string, enum: [OFF, VERIFIED_ONLY, VERIFIED_SAME_SCHOOL] }
-        anonymousPublishAllowed: { type: boolean }
-        externalViewerAllowed: { type: boolean }
-        expectedVersion: { type: integer, format: int64, description: 乐观锁版本，不一致返回 409 OPTIMISTIC_LOCK_CONFLICT }
-        reason: { type: string, maxLength: 512, description: 变更原因，进审计 }
+        expectedVersion: { type: integer, format: int64, description: 已加载行的 policyVersion；服务端当前不读取它（CAS 在库内按行版本自比对），发送无害但**不是**并发判决依据 }
+        reason: { type: string, minLength: 1, maxLength: 512, description: 变更原因（必填，进审计） }
         otpCode: { type: string, maxLength: 16, description: 角色开启 MFA 时必填的一次性口令 }
 
     # ---------- 内容 ----------
@@ -8210,6 +8539,7 @@ components:
               pickupAddress: { type: string, maxLength: 200, description: 自取地点（V70 物品事实随单快照）；历史单省略 }
               carrierCode: { type: string, description: 交付方式（V73：EXPRESS/CAMPUS_PICKUP/IN_PERSON）；历史单省略 }
               trackingNo: { type: string, maxLength: 64, description: 运单号；仅快递交付携带 }
+              arbitrationCaseId: { $ref: '#/components/schemas/UuidV7', description: 最近一件仲裁案 ID（管理端裁决/执行与当事人举证都按它寻址）；无争议时省略 }
               createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
         errandOrders:
           type: array
@@ -8582,7 +8912,7 @@ components:
         itemType: { type: string, enum: [CATERING, DOCUMENT, FRESH, CAKE, FLOWER, DIGITAL, CLOTHING, EXPRESS, OTHER], description: 物品类型（受控词表，必填）：餐饮/文件/生鲜/蛋糕/鲜花/数码/服饰/帮取快递/其他；词表外 400 }
         itemDescription: { type: string, maxLength: 120, description: 物品描述（选填，如“一杯热奶茶，请勿倒置”） }
         itemValueMinor: { type: integer, format: int64, minimum: 0, maximum: 500000, description: 价值声明（分，CNY，选填）；仅作丢损参考，平台不提供保价，超过 ¥5000 的物品请勿委托 }
-        feeAmountMinor: { type: integer, format: int64, minimum: 200, description: 跑腿费/悬赏金额（分）；必须为正且不低于起送价 ¥2（200 分）——服务端 ErrandApplicationService.MIN_FEE_MINOR 同数强制，低于 400 VALIDATION_FAILED }
+        feeAmountMinor: { type: integer, format: int64, minimum: 200, maximum: 10000000, description: 跑腿费/悬赏金额（分）；必须为正且不低于起送价 ¥2（200 分）、不超过上限 ¥100000（10000000 分）——服务端 ErrandApplicationService.MIN_FEE_MINOR / MAX_FEE_MINOR 同数强制，越界 400 VALIDATION_FAILED（无上限时天文数字会让完成时的金额运算溢出，订单永远无法完成） }
         currency: { type: string, enum: [CNY], default: CNY, description: 币种；V2 跑腿费只支持 CNY，非 CNY 400（VALIDATION_FAILED） }
       example:
         pickUpPoint: 一号宿舍楼
@@ -8601,9 +8931,9 @@ components:
       properties:
         consentVersion: { type: integer, minimum: 1, description: 骑手同意的定位采集条款版本号；小于 1 或缺省 422（ERRAND_LOCATION_CONSENT_REQUIRED） }
         consentTextVersion: { type: string, minLength: 1, maxLength: 32, description: 同意的条款文本版本标识，随同意事实留档备查 }
-        latitude: { type: number, format: double, description: 首点纬度（设备定位原值，服务端只按展示精度取整后外发） }
-        longitude: { type: number, format: double, description: 首点经度 }
-        accuracyMeters: { type: integer, description: 定位精度（米）；超过租户配置上限按 ERRAND_LOCATION_REJECTED 422 拒绝采信 }
+        latitude: { type: number, format: double, minimum: -90, maximum: 90, description: 首点纬度（设备定位原值，服务端只按展示精度取整后外发）；范围外或 NaN 按 ERRAND_LOCATION_REJECTED 422 }
+        longitude: { type: number, format: double, minimum: -180, maximum: 180, description: 首点经度；范围外或 NaN 按 ERRAND_LOCATION_REJECTED 422 }
+        accuracyMeters: { type: integer, minimum: 0, description: 定位精度（米）；负数或超过租户配置上限按 ERRAND_LOCATION_REJECTED 422 拒绝采信 }
         capturedAt: { $ref: '#/components/schemas/DateTimeRfc3339', description: 定位采集时刻；与服务端时间偏差超限按 ERRAND_LOCATION_REJECTED 422（疑似设备时间作弊） }
       example:
         consentVersion: 2
@@ -8618,9 +8948,9 @@ components:
       additionalProperties: false
       description: 履约期定位上报（V4）。providerEventId 是请求体幂等键：同一事件重复上报返回当前轨迹，不追加新点。
       properties:
-        latitude: { type: number, format: double, description: 纬度 }
-        longitude: { type: number, format: double, description: 经度 }
-        accuracyMeters: { type: integer, description: 定位精度（米）；超过租户配置上限按 ERRAND_LOCATION_REJECTED 422 }
+        latitude: { type: number, format: double, minimum: -90, maximum: 90, description: 纬度；范围外或 NaN 按 ERRAND_LOCATION_REJECTED 422 }
+        longitude: { type: number, format: double, minimum: -180, maximum: 180, description: 经度；范围外或 NaN 按 ERRAND_LOCATION_REJECTED 422 }
+        accuracyMeters: { type: integer, minimum: 0, description: 定位精度（米）；负数或超过租户配置上限按 ERRAND_LOCATION_REJECTED 422 }
         capturedAt: { $ref: '#/components/schemas/DateTimeRfc3339', description: 定位采集时刻；与服务端时间偏差超限按 ERRAND_LOCATION_REJECTED 422 }
         providerEventId: { type: string, minLength: 1, maxLength: 64, description: 定位提供方事件 ID（幂等键）；重放同一事件不产生第二个轨迹点 }
         networkUnavailable: { type: boolean, description: 骑手端断网补报标记；true 时该点按离线补报口径入库，缺省视为 false }
@@ -8838,7 +9168,7 @@ components:
       additionalProperties: false
       properties:
         userId: { $ref: '#/components/schemas/UuidV7' }
-        state: { type: string, enum: [NONE, PENDING, ACTIVE, SUSPENDED] }
+        state: { type: string, enum: [NONE, PENDING, ACTIVE, SUSPENDED, DENIED] }
         online: { type: boolean }
         serviceAreas: { type: array, maxItems: 20, items: { type: string, maxLength: 64 } }
         vehicleType: { type: string, enum: [ON_FOOT, BICYCLE, ELECTRIC, CAR] }
@@ -8868,6 +9198,7 @@ components:
           type: string
           maxLength: 32
           description: 平台当前骑手条款版本（配置 feige.v2.errand.rider-terms-version）。submitMyRiderEligibility 的 acceptedTermsVersion 必须等于本字段，否则 400。
+        deniedReason: { type: string, maxLength: 512, description: 被平台驳回的理由（仅 decision=RIDER_DENIED 时出现；驳回态骑手据此补件重新提交审核） }
         evaluatedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
     RiderEligibilitySubmitRequest:
       type: object
@@ -9108,6 +9439,37 @@ components:
         mediaId: { $ref: '#/components/schemas/UuidV7' }
         url: { type: string, maxLength: 2048 }
         expiresAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+    MediaDownloadUrlBatch:
+      type: object
+      required: [urls, rejected]
+      additionalProperties: false
+      description: |
+        批量签发结果（论坛审查 2026-10-12 P2-7）。
+
+        `urls` 与 `rejected` **互斥且穷尽**：请求里的每个去重 ID 必落在其中之一，
+        不允许"既不在 urls 也不在 rejected"的静默丢失——客户端据此判断是否重试。
+        单条失败的条目带错误码，客户端可据此决定显示占位还是提示原因。
+      properties:
+        urls:
+          type: object
+          description: 成功签发的媒体：mediaId → {url, expiresAt}。键为去重后的媒体 ID。
+          additionalProperties:
+            type: object
+            required: [url, expiresAt]
+            additionalProperties: false
+            properties:
+              url: { type: string, maxLength: 2048 }
+              expiresAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        rejected:
+          type: array
+          description: 校验未通过的媒体（租户不符 / 已删除 / 未过审 / 隔离 / 无可见性）。
+          items:
+            type: object
+            required: [mediaId, errorCode]
+            additionalProperties: false
+            properties:
+              mediaId: { $ref: '#/components/schemas/UuidV7' }
+              errorCode: { $ref: '#/components/schemas/ErrorCode' }
     AdminMediaAuditUrl:
       type: object
       required: [mediaId, url, expiresAt, moderationState]
@@ -9783,6 +10145,58 @@ components:
       properties:
         uphold: { type: boolean, description: true=维持风险标注（UPHELD）；false=误判翻案（OVERTURNED） }
         resolution: { type: string, minLength: 2, maxLength: 500, description: 裁决结论（审计必填） }
+    ErrandDisputeResolveRequest:
+      type: object
+      required: [upholdUser, resolutionNote, reason]
+      additionalProperties: false
+      description: 跑腿争议裁决请求（P0-2）；待确认期与售后期裁决共用一形。
+      properties:
+        upholdUser: { type: boolean, description: true=支持用户（订单回到待确认 / 还原完成态）；false=维持原判 }
+        resolutionNote: { type: string, minLength: 2, maxLength: 500, description: 裁决结论（审计必填） }
+        approvalId: { $ref: '#/components/schemas/UuidV7' }
+        reason: { type: string, minLength: 2, maxLength: 500, description: 处置理由（审计必填；与 AdminAuditService 最小理由长度一致） }
+    ErrandRiskMarkRequest:
+      type: object
+      required: [risk, reason]
+      additionalProperties: false
+      description: 跑腿订单风险等级登记请求（P0-2）；中高风险阻断自动完结。
+      properties:
+        risk: { type: string, enum: [LOW, MEDIUM, HIGH, CRITICAL], description: 目标风险等级（ErrandRiskLevel 词表） }
+        approvalId: { $ref: '#/components/schemas/UuidV7' }
+        reason: { type: string, minLength: 2, maxLength: 500, description: 调整理由（审计必填） }
+    ErrandRiderDefaultRequest:
+      type: object
+      required: [reason]
+      additionalProperties: false
+      description: 骑手违约回退请求（P0-2）；罚金由履约策略派生，不接受调用方传数。
+      properties:
+        approvalId: { $ref: '#/components/schemas/UuidV7' }
+        reason: { type: string, minLength: 2, maxLength: 500, description: 判定理由（审计必填） }
+    ErrandRiderApproveRequest:
+      type: object
+      required: [reason]
+      additionalProperties: false
+      description: 骑手资质审批请求（P0-1）。
+      properties:
+        approvalId: { $ref: '#/components/schemas/UuidV7' }
+        reason: { type: string, minLength: 2, maxLength: 500, description: 审批理由（审计必填） }
+    ErrandRiderSuspendRequest:
+      type: object
+      required: [reason]
+      additionalProperties: false
+      description: 骑手停用请求（P0-1）；suspendedUntil 缺席即解除停用。
+      properties:
+        suspendedUntil: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        approvalId: { $ref: '#/components/schemas/UuidV7' }
+        reason: { type: string, minLength: 2, maxLength: 500, description: 停用/解除理由（审计必填） }
+    ErrandRiderDenyRequest:
+      type: object
+      required: [reason]
+      additionalProperties: false
+      description: 骑手驳回请求（P0-1）；approvalId 缺失 = 无审批引用的驳回一律 400（审计强制）。
+      properties:
+        approvalId: { $ref: '#/components/schemas/UuidV7' }
+        reason: { type: string, minLength: 2, maxLength: 500, description: 驳回理由（审计必填） }
     AdminErrandSlaTaskRow:
       type: object
       required: [id, orderId, kind, layer, status, createdBy, createdAt, updatedAt, version]
@@ -9954,7 +10368,7 @@ components:
         auditedAt: { $ref: '#/components/schemas/DateTimeRfc3339', description: 本次查看的审计时刻 }
     AdminRiderState:
       type: string
-      enum: [PENDING, ACTIVE, SUSPENDED]
+      enum: [PENDING, ACTIVE, SUSPENDED, DENIED]
       description: |
         骑手生命周期派生态（与 RiderProfile.State 逐字同序）。刻意没有 NONE：列表只可能有档案行，
         "非骑手"在数据层就是不出现。
@@ -10245,13 +10659,17 @@ components:
         publishedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
     PageReleaseRequest:
       type: object
-      required: [pageId, action]
+      # expectedVersion 必填：服务端 releasePage 在 OFFLINE 分支（:135）与 PUBLISH/ROLLBACK 分支
+      # （:150）都无条件校验，三种动作缺位皆 400。此前契约写成可选 —— 与实现相左。
+      # targetVersion 仍为可选：OFFLINE 在 :134 提前返回，服务端不读该分量（下线的是当前线上
+      # 版本，不是某个指定修订），若强行放进 required 会逼 OFFLINE 调用方传一枚无意义的值。
+      required: [pageId, action, expectedVersion]
       additionalProperties: false
       properties:
         pageId: { $ref: '#/components/schemas/UuidV7' }
         action: { type: string, enum: [PUBLISH, OFFLINE, ROLLBACK] }
-        targetVersion: { type: integer, format: int64, description: ROLLBACK 时必填 }
-        expectedVersion: { type: integer, format: int64 }
+        targetVersion: { type: integer, format: int64, description: 'PUBLISH 与 ROLLBACK 必填（PUBLISH=要发布的修订号，ROLLBACK=回退到的修订号）；OFFLINE 不需要该分量' }
+        expectedVersion: { type: integer, format: int64, description: 模板头的乐观锁版本；PUBLISH/OFFLINE/ROLLBACK 三种动作都必填（缺位即 400） }
         reason: { type: string, maxLength: 500 }
     LowcodeLengthValue:
       type: object
@@ -10743,14 +11161,17 @@ components:
         hasMore: { $ref: '#/components/schemas/HasMore' }
     ExportCreateRequest:
       type: object
-      required: [resource, format]
+      # columns 必填：服务端 createExport 首行即 `columns == null || isEmpty()` → 400
+      # （"导出必须登记列清单：哪些列被脱敏是 PII 门禁静态校验的前提"）。
+      # 此前契约把它写成可选 —— 客户端按契约合法省略，换回的是必然 400。
+      required: [resource, format, columns]
       additionalProperties: false
       properties:
         resource: { type: string, enum: [CONTENTS, USERS, ORDERS, PAYMENTS, LEDGER, VERIFICATIONS, RATINGS, FEEDBACK, AUDIT_LOGS] }
         format: { type: string, enum: [CSV, XLSX], default: CSV }
         from: { $ref: '#/components/schemas/DateTimeRfc3339' }
         to: { $ref: '#/components/schemas/DateTimeRfc3339' }
-        columns: { type: array, maxItems: 40, items: { type: string, maxLength: 32 } }
+        columns: { type: array, minItems: 1, maxItems: 40, items: { type: string, maxLength: 32 }, description: 导出列清单（非空）；PII 脱敏静态校验以它为输入，缺位或空数组即 400 }
         piiMode: { type: string, enum: [MASKED, ENCRYPTED], default: MASKED, description: 导出不允许明文 PII }
     ExportJob:
       type: object

@@ -39,9 +39,12 @@ import org.jooq.Table;
  * {@code wallet_projection_receipt} 主键 {@code (account_id, business_event_id)} 保证同一业务事实
  * 对同一钱包只投影一次，投影在分录提交后崩溃重放时能准确续做且只做一次。
  *
- * <p>owner 归属不落 {@code wallet_account} 列：钱包与 {@code ledger_account(kind=USER_WALLET)}
- * 一对一，归属者是账户主数据的事实，读取时经 {@code wallet_ledger_id} 连接取回，
- * 不在两处存同一事实。
+ * <p>owner 归属不落 {@code wallet_account} 列：归属者是账户主数据的事实，读取时经
+ * {@code wallet_ledger_id} 连接取回，不在两处存同一事实。<b>一个 owner 可以有多行</b>——
+ * 每个建投影的科目一行（{@code USER_WALLET} 可消费余额、{@code RIDER_EARNING} 待结算收益，
+ * P2-32 起骑手两者都有）。所以"可消费钱包"的读取必须带 {@code kind='USER_WALLET'} 谓词
+ * （见 {@link #findByOwner}）；按 owner 裸查 {@code limit(1)} 会随机落到收益行上，
+ * 让不可消费的待结算收益冒充余额、甚至被花掉。
  */
 public final class JooqWalletRepository implements WalletRepository {
 
@@ -64,6 +67,7 @@ public final class JooqWalletRepository implements WalletRepository {
 
     private static final Field<byte[]> LEDGER_OWNER_ID =
             field(name("ledger_account", "owner_id"), byte[].class);
+    private static final Field<String> LEDGER_KIND = field(name("ledger_account", "kind"), String.class);
     private static final Field<String> LEDGER_CURRENCY =
             field(name("ledger_account", "currency"), String.class);
 
@@ -107,7 +111,11 @@ public final class JooqWalletRepository implements WalletRepository {
     @Override
     public Optional<WalletAccount> findByOwner(long tenantId, PublicId ownerId) {
         Objects.requireNonNull(ownerId, "ownerId");
+        // 必须按 kind=USER_WALLET 收敛：P2-32 起骑手收益落 RIDER_EARNING，该科目同样建钱包投影
+        // （enum 设计如此），一个骑手会有两行 wallet_account。少了这个过滤，limit(1) 会随机返回
+        // 其中一行——用户端"钱包余额"可能显示待结算收益，AI 代币购买更会直接花掉不可消费的收益。
         return walletJoin().where(TENANT.eq(tenantId)).and(LEDGER_OWNER_ID.eq(bytes(ownerId)))
+                .and(LEDGER_KIND.eq("USER_WALLET"))
                 .limit(1)
                 .fetch(this::map).stream().findFirst();
     }

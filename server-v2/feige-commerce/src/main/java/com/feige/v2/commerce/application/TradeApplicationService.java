@@ -903,7 +903,10 @@ public class TradeApplicationService {
             // V50 语义：费率冻结于创建时，放款按未退款比例切冻结的卖家净额（买家服务费不进卖家账户）
             payout = feeSnapshot.get().sellerNetOn(requested.heldBalance());
         }
-        PublicId sellerAccount = payments.settlementAccountOf(requested.tenantId(), requested.sellerId());
+        // 卖家收款账户"缺才开"（P0-3 同根）：全仓开户调用只在付款方路径，首次卖家的第一笔
+        // 放款在旧口径下必然 RESOURCE_NOT_FOUND → 整个放款事务回滚、担保资金卡死。
+        PublicId sellerAccount = payments.ensureSettlementAccount(requested.tenantId(), requested.sellerId(),
+                PaymentQueryPort.SettlementPurpose.WALLET, payout.currency());
         SettlementCommand command = requested.escrowReleaseCommand(sellerAccount, payout, time.now(), traceId);
         SettlementSubmission submission = submit(command, traceId, requested);
         if (submission.outcome() == SettlementCommandPort.Outcome.REJECTED) {

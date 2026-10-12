@@ -13,6 +13,7 @@ import com.feige.v2.contracts.event.EventKind;
 import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.platform.event.EventBusMetrics;
 import com.feige.v2.platform.event.InboxConsumerTemplate;
 import com.feige.v2.platform.event.InboxEventDispatcher;
 import com.feige.v2.platform.port.SearchMirrorStore;
@@ -46,7 +47,7 @@ class SearchIndexMirrorHandlerTest {
         handler = new SearchIndexMirrorHandler(mirror, port, ALIAS);
         deadLetters = new InMemoryDeadLetters();
         template = new InboxConsumerTemplate(new InMemoryInbox(), deadLetters,
-                TimeProvider.mutable(EventConsumerTestSupport.NOW), 5);
+                TimeProvider.mutable(EventConsumerTestSupport.NOW), 5, EventBusMetrics.noop());
     }
 
     private InboxConsumerTemplate.Result consume(String eventType,
@@ -297,5 +298,52 @@ class SearchIndexMirrorHandlerTest {
         InboxConsumerTemplate.Result result = consume("content.stateChanged", handler::onContentStateChanged, envelope);
 
         assertThat(result).isEqualTo(InboxConsumerTemplate.Result.DEAD);
+    }
+
+    @Test
+    @DisplayName("审核域负载（ModerationOutcome）：非 CONTENT 目标跳过，绝不拿 mediaId 当 contentId 动内容索引")
+    void foreignTargetOutcomeIsSkipped() throws Exception {
+        PublicId mediaId = PublicId.random();
+        // 审核域 ModerationOutcome 的形状：没有 contentId、没有 toStatus，只有 targetType/targetId/outcomeState。
+        DomainEventEnvelope<?> envelope = EventConsumerTestSupport.envelope(EventKind.CONTENT_STATE_CHANGED,
+                PublicId.random().value(), TENANT, mediaId, Map.of(
+                        "tenantId", TENANT, "targetType", "MEDIA", "targetId", mediaId.value(),
+                        "policyCode", "media.image", "decision", "APPROVE",
+                        "outcomeState", "PUBLISHED", "reason", "看到真图了"));
+
+        String summary = handler.onContentStateChanged(envelope);
+
+        assertThat(summary).startsWith("content-state-skip-foreign-target:MEDIA:").endsWith(mediaId.value());
+        assertThat(port.deleted)
+                .as("mediaId 不是内容 id：按内容索引处理就是跨域写别人的索引")
+                .isEmpty();
+        assertThat(port.indexed).isEmpty();
+    }
+
+    @Test
+    @DisplayName("审核域负载（ModerationOutcome）：CONTENT 目标按 outcomeState 收敛，id 取 targetId")
+    void contentTargetOutcomeConvergesViaOutcomeState() throws Exception {
+        PublicId contentId = PublicId.random();
+        SearchDocument stored = EventConsumerTestSupport.document(contentId, TENANT);
+        mirror.put(stored);
+        DomainEventEnvelope<?> approved = EventConsumerTestSupport.envelope(EventKind.CONTENT_STATE_CHANGED,
+                PublicId.random().value(), TENANT, contentId, Map.of(
+                        "tenantId", TENANT, "targetType", "CONTENT", "targetId", contentId.value(),
+                        "policyCode", "spam.v1", "decision", "APPROVE",
+                        "outcomeState", "PUBLISHED", "reason", "复核通过"));
+
+        assertThat(handler.onContentStateChanged(approved))
+                .isEqualTo("content-state-published:index-upsert:" + contentId.value());
+        assertThat(port.indexed).containsExactly(stored);
+
+        DomainEventEnvelope<?> rejected = EventConsumerTestSupport.envelope(EventKind.CONTENT_STATE_CHANGED,
+                PublicId.random().value(), TENANT, contentId, Map.of(
+                        "tenantId", TENANT, "targetType", "CONTENT", "targetId", contentId.value(),
+                        "policyCode", "spam.v1", "decision", "REJECT",
+                        "outcomeState", "HIDDEN", "reason", "确认违规"));
+
+        assertThat(handler.onContentStateChanged(rejected))
+                .isEqualTo("content-state-delete:HIDDEN:" + contentId.value());
+        assertThat(port.deleted).containsExactly(contentId);
     }
 }

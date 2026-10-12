@@ -607,6 +607,34 @@ public final class CommerceFakes {
             return true;
         }
 
+        @Override
+        public synchronized boolean setApproval(long tenantId, PublicId riderId, PublicId approvedBy,
+                                                Instant approvedAt, long expectVersion) {
+            RiderProfile current = store.get(riderId);
+            if (current == null || current.tenantId() != tenantId || current.version() != expectVersion
+                    // 与生产谓词同口径：approved_at IS NULL —— 已审批的行不再受影响（重复审批 409）
+                    || current.qualification().approvedAt() != null) {
+                return false;
+            }
+            store.put(riderId, new RiderProfile(withVersion(current.selfService(), current.version() + 1),
+                    approved(current.qualification(), approvedAt, current.qualification().suspendedUntil())));
+            return true;
+        }
+
+        @Override
+        public synchronized boolean setSuspension(long tenantId, PublicId riderId, Instant suspendedUntil,
+                                                  long expectVersion) {
+            RiderProfile current = store.get(riderId);
+            if (current == null || current.tenantId() != tenantId || current.version() != expectVersion
+                    // 与生产谓词同口径：approved_at IS NOT NULL —— 待审档案不可停用
+                    || current.qualification().approvedAt() == null) {
+                return false;
+            }
+            store.put(riderId, new RiderProfile(withVersion(current.selfService(), current.version() + 1),
+                    approved(current.qualification(), current.qualification().approvedAt(), suspendedUntil)));
+            return true;
+        }
+
         private synchronized void update(PublicId riderId, java.util.function.UnaryOperator<RiderProfile> mutation,
                                          boolean bumpVersion) {
             RiderProfile current = store.get(riderId);
@@ -632,6 +660,43 @@ public final class CommerceFakes {
             return new RiderQualification(qualification.level(), qualification.allowedZone(),
                     qualification.activeFrom(), qualification.activeTo(), approvedAt, PublicId.random(),
                     suspendedUntil);
+        }
+
+        @Override
+        public synchronized boolean setDenial(long tenantId, PublicId riderId, PublicId deniedBy,
+                                              String deniedReason, Instant deniedAt, long expectVersion) {
+            RiderProfile current = store.get(riderId);
+            if (current == null || current.tenantId() != tenantId || current.version() != expectVersion
+                    // 与生产谓词同口径：approved_at IS NULL AND denied_at IS NULL —— 已审批/已驳回的行不再受影响
+                    || current.qualification().approvedAt() != null
+                    || current.qualification().deniedAt() != null) {
+                return false;
+            }
+            store.put(riderId, new RiderProfile(withVersion(current.selfService(), current.version() + 1),
+                    denied(current.qualification(), deniedAt, deniedBy, deniedReason)));
+            return true;
+        }
+
+        @Override
+        public synchronized boolean clearDenial(long tenantId, PublicId riderId, Instant clearedAt,
+                                                long expectVersion) {
+            RiderProfile current = store.get(riderId);
+            if (current == null || current.tenantId() != tenantId || current.version() != expectVersion
+                    // 与生产谓词同口径：denied_at IS NOT NULL —— 未驳回档案本就 0 行
+                    || current.qualification().deniedAt() == null) {
+                return false;
+            }
+            store.put(riderId, new RiderProfile(withVersion(current.selfService(), current.version() + 1),
+                    denied(current.qualification(), null, null, null)));
+            return true;
+        }
+
+        private static RiderQualification denied(RiderQualification qualification, Instant deniedAt,
+                                                 PublicId deniedBy, String deniedReason) {
+            return new RiderQualification(qualification.level(), qualification.allowedZone(),
+                    qualification.activeFrom(), qualification.activeTo(),
+                    qualification.approvedAt(), qualification.approvedBy(), qualification.suspendedUntil(),
+                    deniedAt, deniedBy, deniedReason);
         }
     }
 
@@ -1076,12 +1141,30 @@ public final class CommerceFakes {
 
         @Override
         public PublicId settlementAccountOf(long tenantId, PublicId userId) {
-            return settlementAccounts.computeIfAbsent(tenantId + ":" + userId.value(),
+            // 复核路径只认钱包科目、CNY（与生产 JooqPaymentQuery 同口径）。
+            return accountOf(tenantId, userId, SettlementPurpose.WALLET, Money.CNY);
+        }
+
+        @Override
+        public PublicId ensureSettlementAccount(long tenantId, PublicId userId, SettlementPurpose purpose,
+                                                String currency) {
+            return accountOf(tenantId, userId, purpose, currency);
+        }
+
+        /**
+         * 键含用途与币种：收益账户与钱包账户是两个不同的账户（P2-32 分账），
+         * 且同一 (kind, owner, currency) 在库里唯一—— fake 必须同键同账户。
+         */
+        private PublicId accountOf(long tenantId, PublicId userId, SettlementPurpose purpose, String currency) {
+            return settlementAccounts.computeIfAbsent(
+                    tenantId + ":" + userId.value() + ":" + purpose.name() + ":" + currency,
                     key -> PublicId.random());
         }
 
         public void bindAccount(long tenantId, PublicId userId, PublicId accountId) {
-            settlementAccounts.put(tenantId + ":" + userId.value(), accountId);
+            settlementAccounts.put(
+                    tenantId + ":" + userId.value() + ":" + SettlementPurpose.WALLET.name() + ":" + Money.CNY,
+                    accountId);
         }
     }
 
@@ -1099,6 +1182,12 @@ public final class CommerceFakes {
 
         public void decide(PublicId riderId, RiderEligibility.Decision decision) {
             decisions.put(riderId, decision);
+        }
+
+        /** 内存台架无并发，行锁无语义（生产实现 JooqRiderEligibility 真取 FOR UPDATE）。 */
+        @Override
+        public void lockForAccept(PublicId riderId) {
+            // no-op：无行级锁的台架
         }
 
         @Override
@@ -1119,7 +1208,7 @@ public final class CommerceFakes {
                     RiderEligibility.Decision.ELIGIBLE);
             return new RiderStanding(request.riderId(), request.tenantId(), true, decision, riderTier,
                     null, null, true, request.acceptedCountToday(), 10, maxDistanceMeters,
-                    null, null,
+                    null, null, null,
                     decision == RiderEligibility.Decision.ELIGIBLE ? null : "测试注入的资质判定",
                     request.serviceAt());
         }
@@ -1467,8 +1556,11 @@ public final class CommerceFakes {
                     || current.attempts() != expectedAttempts || current.version() != expectVersion) {
                 return false;
             }
+            // 与 JooqErrandReceiptCodeRepository 同口径：本次触顶锁定即清零计数（P2-25），
+            // 锁定期满后是一整轮新机会，而不是「解锁即再锁」。
+            int nextAttempts = lockedUntil == null ? expectedAttempts + 1 : 0;
             store.put(orderId, new ReceiptCode(orderId, tenantId, current.hash(), current.saltVersion(),
-                    current.displayCiphertext(), current.maxAttempts(), expectedAttempts + 1, lockedUntil,
+                    current.displayCiphertext(), current.maxAttempts(), nextAttempts, lockedUntil,
                     current.resetCount(), at, current.generatedAt(), expectVersion + 1));
             return true;
         }

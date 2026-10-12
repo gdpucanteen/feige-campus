@@ -12,6 +12,7 @@ import java.util.Optional;
 import com.feige.v2.commerce.application.ErrandApplicationService;
 import com.feige.v2.commerce.application.TradeApplicationService;
 import com.feige.v2.commerce.port.PaymentQueryPort;
+import com.feige.v2.commerce.port.PaymentQueryPort.SettlementPurpose;
 import com.feige.v2.contracts.event.DomainEventEnvelope;
 import com.feige.v2.contracts.event.EventKind;
 import com.feige.v2.contracts.money.PaymentBizType;
@@ -151,6 +152,12 @@ class TradePaymentEventHandlerTest {
         @Override
         public PublicId settlementAccountOf(long tenantId, PublicId userId) {
             throw new UnsupportedOperationException("支付路由不解析结算账户");
+        }
+
+        @Override
+        public PublicId ensureSettlementAccount(long tenantId, PublicId userId, SettlementPurpose purpose,
+                                                String currency) {
+            throw new UnsupportedOperationException("支付路由不开结算账户");
         }
     }
 

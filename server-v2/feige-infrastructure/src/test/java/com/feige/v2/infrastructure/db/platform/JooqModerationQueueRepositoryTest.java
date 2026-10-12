@@ -182,6 +182,39 @@ class JooqModerationQueueRepositoryTest {
     }
 
     @Test
+    @DisplayName("listOpenByTargetType：targetType 谓词必须进 SQL——内存过滤会让非目标类型挤占页大小并跳过目标行")
+    void listOpenByTargetTypeFiltersInSql() {
+        db.enqueueRows(ROW, row(ModerationItem.queued(itemId, 1L, "MEDIA", targetId, "media.image",
+                ModerationItem.Machine.REVIEW, T0)));
+
+        CursorPage<ModerationItem> page = repository.listOpenByTargetType(1L, "MEDIA", null, null, 10);
+
+        assertThat(page.items()).hasSize(1);
+        assertThat(db.wherePart())
+                .as("媒体待审队列必须由 SQL 收敛 target_type，否则一页会被内容条目挤满")
+                .contains("`target_type` = ?")
+                .contains("`tenant_id` = ?")
+                .contains("`state` = ?");
+        assertThat(db.lastBindings()).contains("MEDIA", "OPEN");
+    }
+
+    @Test
+    @DisplayName("listOpenByTargetType：机审过滤与键集游标与 listOpen 同形（共用同一段 shape）")
+    void listOpenByTargetTypeKeepsMachineAndCursor() {
+        PublicId cursorId = PublicId.random();
+        db.enqueueRows(ROW);
+
+        repository.listOpenByTargetType(1L, "MEDIA", ModerationItem.Machine.REVIEW, cursorId, 5);
+
+        assertThat(db.wherePart()).contains("`machine_decision` = ?").contains("`id` > ?");
+        assertThat(db.lastBindings()).contains("REVIEW", BYTES.apply(cursorId));
+
+        assertThatThrownBy(() -> repository.listOpenByTargetType(1L, null, null, null, 5))
+                .as("targetType 是这条查询的语义本身，缺失即调用方 bug")
+                .isInstanceOf(NullPointerException.class);
+    }
+
+    @Test
     @DisplayName("findOpenByTarget：只找 OPEN 待办；countOpen 按租户数 OPEN")
     void findOpenByTargetOnlyOpen() {
         db.enqueueRows(ROW);

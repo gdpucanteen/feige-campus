@@ -70,7 +70,10 @@ const editorEpStubs = {
   }),
 }
 
-// vue-i18n mock: 用真实 zh-CN 消息解析，保证中文断言不漂移
+// vue-i18n mock: 用真实 zh-CN 消息解析，保证中文断言不漂移。
+// probe 模式（默认关）：t 一律返回 «键»、te 一律为真——用来观察「渲染出的是 i18n 键路径
+// 还是注册表原文」，钉住 index.vue 里动态拼键（propFieldDescs/propItemDescs/actionFieldDescs）的拼接正确性。
+const probe = vi.hoisted(() => ({ i18nProbeMode: false, teDenyPrefix: '' as string }))
 function resolveKey(key: string): string {
   const parts = key.split('.')
   let val: unknown = adminZh
@@ -87,6 +90,10 @@ function resolveKey(key: string): string {
 vi.mock('vue-i18n', () => ({
   useI18n: () => ({
     t: (key: string, params?: Record<string, unknown>) => {
+      if (probe.i18nProbeMode) return `«${key}»`
+      // 与 te 保持一致：被 teDenyPrefix 判定为缺失的键，t 也返回裸键
+      // （贴合 vue-i18n 真实行为——缺失键回退成键名本身，如此才能验证 issueMsg 的兜底分支）
+      if (probe.teDenyPrefix && key.startsWith(probe.teDenyPrefix)) return key
       let resolved = resolveKey(key)
       if (params) {
         for (const [pk, pv] of Object.entries(params)) {
@@ -95,8 +102,13 @@ vi.mock('vue-i18n', () => ({
       }
       return resolved
     },
-    // te 用于注册表派生标签的「键存在性」判定（见 index.vue registryLabel）
-    te: (key: string) => resolveKey(key) !== key,
+    // te 用于注册表派生标签的「键存在性」判定（见 index.vue registryLabel / issueMsg）。
+    // teDenyPrefix：把某前缀下的键强制判为「不存在」，用于覆盖键缺失时的兜底分支
+    // （模拟前后端版本错开：服务端回传的 messageKey 客户端 bundle 里没有）。
+    te: (key: string) => {
+      if (probe.teDenyPrefix && key.startsWith(probe.teDenyPrefix)) return false
+      return probe.i18nProbeMode ? true : resolveKey(key) !== key
+    },
   }),
 }))
 import { instantiateTemplate } from '../../../../../../packages/api-contract/src/lowcode/templates'
@@ -470,6 +482,98 @@ describe('PageEditorV3', () => {
     expect((wrapper.find('[data-test="prop-array-items-0-key"]').element as HTMLInputElement).value).toBe('a')
     expect(wrapper.findAll('.pe3__issue--error')).toHaveLength(0)
     wrapper.unmount()
+  })
+
+  it('描述文本走 i18n 动态键（探针模式：属性/条目/动作字段三类键拼接正确）', async () => {
+    // 探针模式下 te 恒真、t 返回 «键»——渲染出 «…» 才说明走了 i18n 键而不是注册表原文兜底；
+    // 键路径写错会连兜底都绕不开（te 恒真），从而把拼错暴露成断言失败。
+    probe.i18nProbeMode = true
+    try {
+      const wrapper = await mountEditor()
+      await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+
+      // ① 顶层属性说明：propFieldDescs.<组件>.<字段>
+      await wrapper.find('[data-component="text"]').trigger('click')
+      expect(wrapper.find('[data-test="prop-desc-content"]').attributes('title'))
+        .toBe('«admin.v2.pageEditor.propFieldDescs.text.content»')
+
+      // ② 数组条目子属性说明：propItemDescs.<组件>.<字段>.<子键>
+      await wrapper.find('[data-component="tabs"]').trigger('click')
+      await wrapper.find('[data-test="prop-array-items-add"]').trigger('click')
+      await flushPromises()
+      expect(wrapper.find('[data-test="prop-item-desc-items-key"]').attributes('title'))
+        .toBe('«admin.v2.pageEditor.propItemDescs.tabs.items.key»')
+
+      // ③ 动作字段说明：actionFieldDescs.<动作>.<字段>
+      await wrapper.find('[data-test="action-create"]').trigger('click')
+      expect(wrapper.find('[data-test="action-field-desc-pageKey"]').attributes('title'))
+        .toBe('«admin.v2.pageEditor.actionFieldDescs.navigate.pageKey»')
+      wrapper.unmount()
+    } finally {
+      probe.i18nProbeMode = false
+    }
+  })
+
+  it('校验问题走 i18n 动态键（探针模式：validationMsgs 键前缀拼装正确）', async () => {
+    probe.i18nProbeMode = true
+    try {
+      const wrapper = await mountEditor()
+      await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+      await wrapper.find('[data-component="tabs"]').trigger('click')
+      // items 填成字符串 → 通用 JSON Schema 校验报「必须是数组」，且该站点带插值参数
+      await wrapper.find('[data-test="prop-array-items-add"]').trigger('click')
+      await flushPromises()
+      await wrapper.find('[data-test="prop-array-items-0-key"]').setValue('')
+      await wrapper.find('[data-test="prop-array-items-0-key"]').trigger('change')
+
+      const texts = wrapper.findAll('.pe3__issue--error').map((n) => n.text())
+      // 渲染出 «键» 说明走了 i18n 键而不是把 message 原文硬渲染出来
+      expect(texts.some((text) => text.includes('«admin.v2.pageEditor.validationMsgs.jsonSchemaMinLength»')))
+        .toBe(true)
+      wrapper.unmount()
+    } finally {
+      probe.i18nProbeMode = false
+    }
+  })
+
+  it('校验问题按当前语言解析，且插值参数被替换（不留 {min} 裸占位）', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await wrapper.find('[data-component="tabs"]').trigger('click')
+    await wrapper.find('[data-test="prop-array-items-add"]').trigger('click')
+    await flushPromises()
+    await wrapper.find('[data-test="prop-array-items-0-key"]').setValue('')
+    await wrapper.find('[data-test="prop-array-items-0-key"]').trigger('change')
+
+    const texts = wrapper.findAll('.pe3__issue--error').map((n) => n.text())
+    const hit = texts.find((text) => text.includes('长度不得小于'))
+    expect(hit).toBeTruthy()
+    expect(hit).toContain('长度不得小于 1')
+    expect(hit).not.toContain('{min}')
+    wrapper.unmount()
+  })
+
+  it('messageKey 在当前语言缺失时回退源语言 message，不把裸键漏到界面', async () => {
+    // 模拟版本错开：validationMsgs.* 全部判定为「键不存在」
+    probe.teDenyPrefix = 'admin.v2.pageEditor.validationMsgs.'
+    try {
+      const wrapper = await mountEditor()
+      await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+      await wrapper.find('[data-component="tabs"]').trigger('click')
+      await wrapper.find('[data-test="prop-array-items-add"]').trigger('click')
+      await flushPromises()
+      await wrapper.find('[data-test="prop-array-items-0-key"]').setValue('')
+      await wrapper.find('[data-test="prop-array-items-0-key"]').trigger('change')
+
+      const texts = wrapper.findAll('.pe3__issue--error').map((n) => n.text())
+      expect(texts.length).toBeGreaterThan(0)
+      // 兜底后应渲染校验器给的原文；绝不能出现 validationMsgs.xxx 这种裸键
+      expect(texts.some((text) => text.includes('长度不得小于'))).toBe(true)
+      expect(texts.some((text) => text.includes('validationMsgs.'))).toBe(false)
+      wrapper.unmount()
+    } finally {
+      probe.teDenyPrefix = ''
+    }
   })
 
   it('保存成功后刷新“打开已有页面”草稿清单', async () => {

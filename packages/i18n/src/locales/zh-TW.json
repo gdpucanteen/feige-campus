@@ -1220,7 +1220,10 @@
         "reloadButton": "還原為已載入版本",
         "saveButton": "儲存策略",
         "optimisticNote": "儲存以已載入的 policyVersion 作為 expectedVersion（樂觀鎖）；版本過期返回 409 時本頁自動重新讀取，剛才那次修改不會生效。",
-        "saveSuccess": "策略已儲存，新版本 {version}"
+        "saveSuccess": "策略已儲存，新版本 {version}",
+        "labelReason": "變更理由",
+        "reasonPlaceholder": "填寫本次變更的理由（會記入稽核）",
+        "reasonRequired": "變更理由不能為空"
       },
       "security": {
         "passwordTitle": "修改口令",
@@ -2181,6 +2184,217 @@
           "padding": "數值與單位兩段都要填",
           "margin": "數值與單位兩段都要填",
           "boxShadow": "只允許字母/數字/空白與 . % _ -（受限字元集）"
+        },
+        "propFieldDescs": {
+          "container": {
+            "direction": "子節點排列方向；absolute = 自由座標定位（3.2），子節點依 style.left/top 擺放"
+          },
+          "text": {
+            "content": "顯示的文字內容，最多 2000 字",
+            "lines": "固定行數，超出以行數截斷",
+            "ellipsis": "超出時顯示省略號"
+          },
+          "badge": {
+            "text": "角標文案",
+            "tone": "配色語意"
+          },
+          "button": {
+            "label": "按鈕文案",
+            "size": "尺寸",
+            "tone": "配色語意",
+            "disabled": "置灰禁點"
+          },
+          "tabs": {
+            "items": "選項卡條目列表"
+          },
+          "swiper-banner": {
+            "autoplay": "自動輪播",
+            "intervalMs": "切換間隔（毫秒）",
+            "height": "高度（rpx）",
+            "slides": "輪播圖條目列表，最多 8 張"
+          },
+          "data-list": {
+            "items": "資料繫結寫入的列表條目；鍵開放、單條最多 32 個欄位"
+          },
+          "product-gallery": {
+            "showThumbs": "顯示縮圖欄",
+            "autoplay": "自動輪播",
+            "images": "商品圖集，最多 9 張"
+          },
+          "native-order-status": {
+            "showTimeline": "顯示狀態時間軸",
+            "statusLabel": "狀態文案覆蓋",
+            "timeline": "資料繫結寫入的狀態時間軸；鍵開放、單條最多 8 個欄位"
+          }
+        },
+        "propItemDescs": {
+          "tabs": {
+            "items": {
+              "key": "條目唯一識別碼",
+              "label": "選項卡顯示文案"
+            }
+          },
+          "swiper-banner": {
+            "slides": {
+              "assetId": "素材庫資源 ID",
+              "alt": "無障礙描述／載入失敗提示"
+            }
+          },
+          "product-gallery": {
+            "images": {
+              "assetId": "素材庫資源 ID",
+              "alt": "無障礙描述／載入失敗提示"
+            }
+          }
+        },
+        "actionFieldDescs": {
+          "navigate": {
+            "pageKey": "internal-page 時必填，須在路由註冊表內",
+            "route": "以 / 開頭的登記路徑",
+            "externalUrl": "必須 https 且網域在白名單"
+          },
+          "login-gate": {
+            "continueActionId": "參照本頁其他動作；不允許指向另一個登入動作"
+          },
+          "call-phone": {
+            "phoneNumber": "5~20 位數字/+/()-"
+          },
+          "track-event": {
+            "eventKey": "小寫字母/數字/._-，1~64 字元"
+          },
+          "native-business-action": {
+            "nativeActionKey": "形如 trade:secondhand:order-create"
+          }
+        },
+        "validationMsgs": {
+          "styleValueShape": "長度取值必須是 {'{'}value, unit{'}'} 物件",
+          "styleValueNumber": "長度值必須是有限數字",
+          "styleValueUnit": "長度單位只允許 rpx/px/percent",
+          "styleNumberFinite": "樣式數值必須是有限數字",
+          "styleStringCharset": "樣式字串只允許字母/數字/空格/./%/_/-",
+          "styleValueType": "樣式取值必須是數字或受限字串",
+          "styleObject": "style 必須是物件",
+          "styleSpecRange": "{key} 必須是 {min}~{max} 的數字",
+          "styleColorFormat": "顏色必須是 #RGB/#RRGGBB/#RRGGBBAA 或 token:xxx 參照",
+          "styleSpecEnum": "{key} 只允許 {allowed}",
+          "styleBoxShadow": "boxShadow 只允許受限字元集",
+          "conditionObject": "visibleWhen 條件必須是物件或 null",
+          "conditionFieldPath": "fieldPath 必須是受限欄位路徑",
+          "conditionValueRequired": "eq/ne 必須提供 value",
+          "conditionValueType": "value 只允許 string/number/boolean",
+          "conditionValueForbidden": "exists/not_exists 不允許攜帶 value",
+          "conditionOperator": "operator 只允許 eq/ne/exists/not_exists",
+          "paramsObject": "params 必須是物件",
+          "paramsMax": "params 最多 {max} 個",
+          "paramNamePath": "參數名必須是受限欄位路徑",
+          "paramForbiddenTenant": "參數 \"{name}\" 屬於租戶上下文字段，頁面參數不得觸碰",
+          "paramShape": "參數必須是 {'{'}type, value{'}'} 物件",
+          "paramLiteralOnly": "v3.0 僅支援 literal 參數",
+          "paramValueLength": "參數值必須是不超過 256 字元的字串",
+          "actionObject": "action 必須是物件",
+          "actionIdFormat": "action id 必須符合 ^[a-z0-9][a-z0-9-]{'{'}0,63{'}'}$",
+          "actionTypeWhitelist": "actionType \"{type}\" 不在動作白名單內",
+          "configObject": "config 必須是物件",
+          "actionFieldRequired": "{type} 動作必須提供 {field}",
+          "actionFieldForbidden": "{type} 動作不允許攜帶欄位 {field}",
+          "internalPageFields": "internal-page 只允許 pageKey + params",
+          "routeRegistered": "路由必須是 / 開頭的登記路徑，查詢參數走 params",
+          "targetRouteFields": "{target} 只允許 route + params",
+          "externalLinkHttps": "外鏈必須 https 且形態受限；網域白名單在發布前校驗",
+          "externalLinkFields": "external-link 只允許 externalUrl",
+          "targetWhitelist": "target 只允許 internal-page/mini-program-route/h5-route/external-link",
+          "phoneShape": "電話號碼形態非法",
+          "eventKeyShape": "eventKey 形態非法",
+          "nativeActionKeyShape": "nativeActionKey 必須是註冊動作 key（形如 trade:secondhand:order-create）",
+          "actionIdDuplicated": "動作 id \"{id}\" 重複",
+          "nodeObject": "節點必須是物件",
+          "nodeIdFormat": "節點 id 必須符合 ^[a-z0-9][a-z0-9-]{'{'}0,63{'}'}$",
+          "nodeIdDuplicated": "節點 id \"{id}\" 重複",
+          "componentTypeFormat": "componentType 必須是小寫 kebab-case；是否已登錄由發布前元件登錄檔校驗",
+          "versionSemver": "componentVersion 必須是 semver（如 1.0.0）",
+          "propsObject": "props 必須是物件",
+          "propsMax": "props 最多 {max} 個欄位",
+          "eventsArrayMax": "events 必須是陣列且最多 {max} 項",
+          "eventBindingObject": "事件綁定必須是物件",
+          "eventWhitelist": "事件只允許 tap/long-press",
+          "eventActionUnknown": "參照的動作 \"{id}\" 未在 actions 中定義",
+          "nodesArrayMax": "nodes 必須是陣列且最多 {max} 項",
+          "nodeDepthMax": "容器巢狀最多 {max} 層",
+          "schemaVersionUnsupported": "只支援 {versions}，收到 \"{actual}\"；升級必須走 schema migration",
+          "pageKeyFormat": "pageKey 必須是小寫 kebab-case（1~64 字元）",
+          "releaseIdServerGenerated": "releaseId 必須由服務端發布時產生（rel_ 前綴）；草稿中不填",
+          "targetArray": "target 必須是非空陣列",
+          "targetUnsupported": "目標端 \"{target}\" 不支援",
+          "pageMetaObject": "pageMeta 必須是物件",
+          "titleRequired": "title 必填且不超過 60 字元",
+          "routeObject": "route 必須是物件",
+          "routeTargetMissing": "target 宣告了 {target}，必須提供對應路由",
+          "routeMissing": "target 宣告了端，必須提供 pageMeta.route",
+          "templateKeyShape": "templateKey 形態非法",
+          "themeRefShape": "themeRef 必須形如 theme-xxx",
+          "actionsArray": "actions 必須是陣列",
+          "actionsMax": "actions 最多 {max} 個",
+          "loginGateContinue": "login-gate 動作必須提供合法 continueActionId",
+          "loginGateTargetMissing": "參照的動作 \"{id}\" 不存在",
+          "loginGateChain": "login-gate 不允許連結到另一個 login-gate",
+          "regionsNonEmpty": "regions 必須是至少含一個區域的陣列",
+          "regionsMax": "區域數超過上限 {max}",
+          "regionObject": "region 必須是物件",
+          "regionIdShape": "region id 形態非法",
+          "regionIdDuplicated": "區域 id \"{id}\" 重複",
+          "layoutObject": "layout 必須是物件",
+          "layoutWhitelist": "佈局只允許 stack/row/grid",
+          "columnsRange": "columns 必須是 1~6 的整數",
+          "nodesArray": "nodes 必須是陣列",
+          "nodesPerRegionMax": "單區域節點數超過上限 {max}",
+          "nodesTotalMax": "節點總數 {total} 超過上限 {max}",
+          "dataBindingsArray": "dataBindings 必須是陣列",
+          "dataBindingsMax": "dataBindings 最多 {max} 條",
+          "dataBindingObject": "dataBinding 必須是物件",
+          "sourceIdShape": "sourceId 必須形如 ds-xxx；Schema 不允許寫 URL，是否已登錄由發布前資料來源白名單校驗",
+          "bindingTargetMissing": "綁定的目標節點 \"{node}\" 不存在",
+          "fieldMappingMax": "fieldMapping 必須是陣列且最多 {max} 項",
+          "fieldMappingShape": "fieldMapping 項必須是 {'{'}from, to{'}'}",
+          "fieldPathShape": "欄位路徑形態非法",
+          "compatibilityObject": "compatibility 必須是物件",
+          "minSupportedVersionSemver": "minSupportedVersion 必須是 semver",
+          "supportedTargets": "supportedTargets 只允許 h5/mini-program 的非空組合",
+          "maxNodesRange": "maxNodes 必須是 1~{max}",
+          "maxSchemaBytesRange": "maxSchemaBytes 必須是 1024~{max}",
+          "fallbackObject": "fallback 必須是物件",
+          "fallbackMode": "mode 只允許 page-safe-fallback/region-safe-fallback/node-safe-fallback",
+          "fallbackMessageLength": "message 不超過 120 字元",
+          "releaseMetaObject": "releaseMeta 必須是物件",
+          "createdByLength": "createdBy 不超過 64 字元",
+          "createdAtFormat": "createdAt 必須是 RFC3339 時間",
+          "rootSerializable": "Schema 必須可 JSON 序列化",
+          "schemaBytesExceeded": "Schema 序列化 {bytes} 位元組，超過上限 {limit}",
+          "componentNotRegistered": "元件 \"{type}\" 未在登錄檔登記",
+          "componentVersionIncompatible": "請求 {requested} 與登錄檔 {registered} 不相容（主版本一致且登錄檔 ≥ 請求）",
+          "componentTargetUnsupported": "業務元件 \"{type}\" 不支援端 {target}，且不允許以 fallback 頂替業務入口",
+          "componentTargetFallback": "元件 \"{type}\" 在端 {target} 將依 fallback（{mode}）渲染",
+          "eventNotAllowed": "元件 \"{type}\" 未宣告事件 {event}",
+          "childrenForbidden": "元件 \"{type}\" 不支援子節點（nodes 僅容器類元件可攜帶）",
+          "dataBindingNotAllowed": "元件 \"{type}\" 未宣告資料繫結能力",
+          "dataBindingTargetInvalid": "寫入目標 \"{target}\" 不在元件宣告的綁定面 [{targets}] 內",
+          "jsonSchemaMustBeObject": "必須是物件",
+          "jsonSchemaRequiredMissing": "必填欄位 \"{field}\" 缺失",
+          "jsonSchemaFieldNotAllowed": "欄位 \"{field}\" 不在該元件 props 白名單內",
+          "jsonSchemaMaxProperties": "最多 {max} 個欄位",
+          "jsonSchemaMustBeArray": "必須是陣列",
+          "jsonSchemaMaxItems": "最多 {max} 項",
+          "jsonSchemaMustBeString": "必須是字串",
+          "jsonSchemaMinLength": "長度不得小於 {min}",
+          "jsonSchemaMaxLength": "長度不得超過 {max}",
+          "jsonSchemaMustBeNumber": "必須是有限數字",
+          "jsonSchemaMinimum": "不得小於 {min}",
+          "jsonSchemaMaximum": "不得大於 {max}",
+          "jsonSchemaMustBeBoolean": "必須是布林值",
+          "jsonSchemaEnum": "必須是 {values}",
+          "dataSourceNotRegistered": "資料來源 \"{source}\" 未在白名單登記；Schema 不允許參照 URL 或未登記資料來源",
+          "dataSourceFieldForbidden": "欄位 \"{field}\" 不在資料來源 {source} 白名單 [{fields}] 內",
+          "routeMiniProgram": "小程序路由必須是 / 開頭的登記路徑，查詢參數僅允許安全鍵值對",
+          "routeWeb": "路由必須是 / 開頭的登記路徑，不允許查詢串與協定"
         },
         "historySteps": {
           "edit": "編輯",

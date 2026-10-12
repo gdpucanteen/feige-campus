@@ -155,7 +155,26 @@ public final class JooqModerationQueueRepository implements ModerationQueueRepos
     @Override
     public CursorPage<ModerationItem> listOpen(long tenantId, ModerationItem.Machine machineDecision,
                                                PublicId cursor, int limit) {
-        Condition condition = TENANT_ID.eq(tenantId).and(STATE.eq(ModerationItem.STATE_OPEN));
+        return pageOpen(TENANT_ID.eq(tenantId).and(STATE.eq(ModerationItem.STATE_OPEN)),
+                machineDecision, cursor, limit);
+    }
+
+    @Override
+    public CursorPage<ModerationItem> listOpenByTargetType(long tenantId, String targetType,
+                                                           ModerationItem.Machine machineDecision,
+                                                           PublicId cursor, int limit) {
+        Objects.requireNonNull(targetType, "targetType");
+        // targetType 谓词必须进 SQL：见端口 javadoc——内存过滤会让非目标类型挤占页大小并跳过目标行。
+        return pageOpen(TENANT_ID.eq(tenantId)
+                        .and(STATE.eq(ModerationItem.STATE_OPEN))
+                        .and(TARGET_TYPE.eq(targetType)),
+                machineDecision, cursor, limit);
+    }
+
+    /** 待办页的公共形状：机审过滤 + 键集游标 + FIFO 排序 + 多取一行判有无下一页。 */
+    private CursorPage<ModerationItem> pageOpen(Condition base, ModerationItem.Machine machineDecision,
+                                                PublicId cursor, int limit) {
+        Condition condition = base;
         if (machineDecision != null) {
             condition = condition.and(MACHINE_DECISION.eq(machineDecision.name()));
         }

@@ -170,6 +170,20 @@ public final class ModerationApplicationService {
         return queue.listOpen(tenant.tenantId(), machine, cursor, limit);
     }
 
+    /**
+     * 按审核对象类型过滤的待办队列（单域审核台用：媒体审核台只要 {@code MEDIA} 的待办）。
+     *
+     * <p>与 {@link #pendingQueue} 的分工是"跨域总览"与"单域工作台"：后者若在内存里过滤，
+     * 页大小会被其他类型挤占并跳过目标行——过滤必须发生在 SQL（见端口 javadoc）。
+     */
+    public CursorPage<ModerationItem> pendingQueueOf(ActiveTenant tenant, String targetType,
+                                                     ModerationItem.Machine machine, PublicId cursor, int limit) {
+        Objects.requireNonNull(tenant, "tenant");
+        require(targetType != null && !targetType.isBlank(), ErrorCode.VALIDATION_FAILED, "审核对象类型缺失");
+        require(limit > 0 && limit <= 200, ErrorCode.VALIDATION_FAILED, "分页大小必须在 1~200");
+        return queue.listOpenByTargetType(tenant.tenantId(), targetType, machine, cursor, limit);
+    }
+
     public Optional<ModerationItem> itemOf(String targetType, PublicId targetId) {
         return queue.findOpenByTarget(targetType, targetId);
     }

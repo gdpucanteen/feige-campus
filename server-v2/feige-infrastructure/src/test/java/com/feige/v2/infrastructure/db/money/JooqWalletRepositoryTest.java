@@ -95,6 +95,21 @@ class JooqWalletRepositoryTest {
         assertThat(wallet.version()).isEqualTo(2L);
     }
 
+    @Test
+    @DisplayName("findByOwner 必须带 kind='USER_WALLET' 谓词：骑手收益行不得冒充可消费钱包（P2-32）")
+    void findByOwnerFiltersWalletKind() {
+        PublicId ownerId = PublicId.random();
+        db.enqueueRows(WALLET_COLUMNS, new Object[] {UuidBytes.toBytes(PublicId.random().uuid()), TENANT,
+                UuidBytes.toBytes(ownerId.uuid()), "CNY", 0L, 0L, 1L,
+                java.time.LocalDateTime.ofInstant(T0, java.time.ZoneOffset.UTC), null});
+
+        assertThat(repository.findByOwner(TENANT, ownerId)).isPresent();
+
+        assertThat(db.wherePart()).as("按 owner 裸查会随机落到 RIDER_EARNING 收益行上")
+                .contains("`kind` = ?").contains("`owner_id` = ?");
+        assertThat(Arrays.asList(db.lastBindings())).contains("USER_WALLET");
+    }
+
     private static WalletAccount wallet(PublicId accountId, long version) {
         return new WalletAccount(accountId, TENANT, PublicId.random(), "CNY",
                 Money.ofCnyMinor(300L), Money.ofCnyMinor(0L), version, T0, "evt-1");

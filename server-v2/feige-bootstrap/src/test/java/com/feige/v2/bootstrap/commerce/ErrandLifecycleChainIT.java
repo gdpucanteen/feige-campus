@@ -76,6 +76,9 @@ import com.feige.v2.testutil.V2TestSchemas;
  *
  * <p>幂等性质同步钉死：同一完成命令重复投递，队列只落一行、回执重放版本不变。
  * 单元层 {@code ErrandSettlementIdempotencyTest} 已穷举权限与状态机；本类补真库跨上下文闭环。
+ *
+ * <p><b>骑手账户不预置</b>（P0-3 回归点）：完成事务必须自己把骑手的"待结算收益"账户开出来。
+ * 修复前本类在这里手工 {@code openWallet(tenant, rider)}，真库断点被替身与播种双双掩住。
  */
 @Tag("integration")
 @Testcontainers
@@ -167,7 +170,8 @@ class ErrandLifecycleChainIT {
         ActiveTenant riderActor = actor(rider, ActorRole.STUDENT);
         ActiveTenant adminActor = actor(PublicId.random(), ActorRole.SCHOOL_ADMIN);
         LedgerAccount publisherWallet = openWallet(tenant, publisher);
-        LedgerAccount riderWallet = openWallet(tenant, rider);
+        // 骑手账户刻意不预置：完成事务必须自己"缺才开"出收款方账户（P0-3 回归点）。
+        // 旧代码在这里 openWallet(tenant, rider)，把缺陷掩得干干净净。
         LedgerAccount escrow = openPlatformEscrow(tenant);
         openPlatformCash(tenant);
         seedRiderProfile(tenant, rider);
@@ -205,7 +209,7 @@ class ErrandLifecycleChainIT {
         ErrandOrder.LocationConsent consent = new ErrandOrder.LocationConsent(1, "rider-consent-it",
                 acceptAt, 30.658601D, 104.063361D, 20, acceptAt);
         ErrandOrder accepted = errands.accept(new ErrandApplicationService.AcceptErrand(tenant,
-                placed.orderId(), 0, consent, "t"), riderActor);
+                placed.orderId(), consent, "t"), riderActor);
         assertThat(accepted.orderState().name()).isEqualTo("ACCEPTED");
         errands.markPickedUp(new ErrandApplicationService.RecordPickup(tenant, placed.orderId(),
                 "PICKUP-1", null, "t"), riderActor);
@@ -226,10 +230,13 @@ class ErrandLifecycleChainIT {
                 "SELECT COUNT(*) FROM commerce_settlement_command WHERE business_event_id = ?", Integer.class,
                 earning.businessEventId())).as("收益命令真实落库队列表").isEqualTo(1);
 
-        // ⑥ 资金域消费收益命令：骑手钱包到账净收益，escrow 余额留存佣金。
+        // ⑥ 资金域消费收益命令：骑手待结算收益账户到账净收益，escrow 余额留存佣金。
+        // payeeAccountId 即完成事务"缺才开"出来的那个账户（本 IT 未给骑手预置任何账户）。
         SettlementApplicationService.SettlementResult result = moneySettlements.settle(earning, PublicId.random());
         assertThat(result.fundsMovedNow()).as("收益真实出账一次").isTrue();
-        assertThat(balance(riderWallet.accountId())).as("骑手钱包到账净收益").isEqualTo(earning.amount());
+        assertThat(balance(earning.payeeAccountId())).as("骑手待结算收益账户到账净收益").isEqualTo(earning.amount());
+        assertThat(accountKind(earning.payeeAccountId())).as("收益落待结算收益科目，不落可消费钱包（P2-32 分账）")
+                .isEqualTo("RIDER_EARNING");
         assertThat(balance(escrow.accountId())).as("escrow 扣收益后留存佣金余额")
                 .isEqualTo(FEE.subtract(earning.amount()));
 
@@ -282,6 +289,11 @@ class ErrandLifecycleChainIT {
                         accountId, LedgerBalanceSlot.AVAILABLE)))
                 .get(new com.feige.v2.money.domain.ledger.AccountSlot(accountId, LedgerBalanceSlot.AVAILABLE))
                 .balance();
+    }
+
+    private String accountKind(PublicId accountId) {
+        return jdbc.queryForObject("SELECT kind FROM ledger_account WHERE id = UNHEX(REPLACE(?, '-', ''))",
+                String.class, accountId.value());
     }
 
     /** 真库之外的唯一替身：渠道是外部系统，这里只脚本化"受理"。 */
