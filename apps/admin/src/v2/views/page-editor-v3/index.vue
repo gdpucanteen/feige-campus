@@ -103,7 +103,7 @@
               :disabled="entry.current"
               @click="onRestoreHistory(entry.index)"
             >
-              <span class="pe3__history-label">{{ entry.label }}</span>
+              <span class="pe3__history-label">{{ historyLabelOf(entry.label) }}</span>
               <em v-if="entry.current" class="pe3__history-current">{{ pe('history.current') }}</em>
             </button>
           </li>
@@ -854,6 +854,7 @@ import { LOWCODE_DATA_SOURCES, findDataSource } from '../../../../../../packages
 import { componentPanelGroups, lockedStyleDescriptors, propFieldDescriptors, searchPanelItems, styleFieldDescriptors } from './panel'
 import type { PropFieldDescriptor } from './panel'
 import { useLowcodeDocument } from './composables/useLowcodeDocument'
+import type { HistoryStepLabel } from './composables/useLowcodeDocument'
 import FallbackCanvas from './FallbackCanvas.vue'
 import { CANVAS_READY_TIMEOUT_MS, isCanvasLivenessMessage, PREVIEW_ROOT_SELECTOR } from './fallback-canvas'
 import { appendPageDraft, completeMediaUpload, createMedia, createPageDraft, getAdminMediaAuditUrl, getAdminMediaDownloadUrl, getPageDraft, getPageRevision, listAdminMedia, listPageRevisions, listPages, releasePage } from '../../api/admin'
@@ -925,6 +926,16 @@ function styleLabelOf(styleKey: string, fallback: string): string {
 /** 样式字段取值说明；规格未注记 hint 时回退标签。 */
 function styleTitleOf(styleKey: string, hint: string | undefined, label: string): string {
   return hint ? registryLabel(`styleHints.${styleKey}`, hint) : styleLabelOf(styleKey, label)
+}
+
+/**
+ * 历史步骤标签：核心层只带 **键**（与操作结果的 code 同口径），此处按当前语言解析。
+ * 键未命中时回退核心层给的原文——历史步骤标签不像注册表标签那样有"契约原文"可兜，
+ * 故回退值由核心层随标签一起给出（`HistoryStepLabel.text`）。
+ */
+function historyLabelOf(label: HistoryStepLabel): string {
+  const full = `admin.v2.pageEditor.${label.code}`
+  return te(full) ? t(full, label.params ?? {}) : label.text
 }
 
 /**

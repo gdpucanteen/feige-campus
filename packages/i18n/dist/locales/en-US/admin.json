@@ -1417,7 +1417,8 @@
                     "cancel": "Cancel",
                     "paramsLabel": "params(JSON)",
                     "selectPage": "Select a registered page…",
-                    "undefinedAction": "{id} (undefined)"
+                    "undefinedAction": "{id} (undefined)",
+                    "selectAction": "Select an action…"
                 },
                 "bindings": {
                     "title": "Data Bindings",
@@ -1733,6 +1734,31 @@
                     "padding": "Both the value and the unit are required",
                     "margin": "Both the value and the unit are required",
                     "boxShadow": "Only letters, digits, spaces and . % _ - are allowed (restricted character set)"
+                },
+                "historySteps": {
+                    "edit": "Edit",
+                    "initial": "Initial state",
+                    "step": "Step {n}",
+                    "insert": "Insert {type}",
+                    "paste": "Paste node",
+                    "remove": "Delete node",
+                    "duplicate": "Duplicate node",
+                    "move": "Move node",
+                    "updateProps": "Update prop {key}",
+                    "clearVisibleWhen": "Clear visibility condition",
+                    "setVisibleWhen": "Update visibility condition",
+                    "updateStyle": "Update style {key}",
+                    "updatePageMeta": "Update page info",
+                    "updatePageKey": "Update page key",
+                    "bindEvent": "Bind event {event}",
+                    "unbindEvent": "Unbind event {event}",
+                    "saveAction": "Save action",
+                    "newAction": "Create action",
+                    "removeAction": "Delete action",
+                    "saveBinding": "Save data binding",
+                    "removeBinding": "Remove data binding",
+                    "fromTemplate": "New from template",
+                    "loadDraft": "Load draft"
                 }
             },
             "roles": {

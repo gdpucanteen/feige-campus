@@ -62,6 +62,39 @@ describe('useLowcodeDocument', () => {
     expect(ids.filter((id) => id.startsWith('badge'))).toEqual(['badge', 'badge-2'])
   })
 
+  /**
+   * 历史步骤标签**只带 i18n 键，不带定稿文案**（与操作结果的 code 同口径）。
+   * 为什么钉这条：标签直接渲染在编辑历史面板上，若核心层写死中文，
+   * en/ja/tw 下整列历史都会显示简体中文——而语言包侧的四道门禁都是"从语言包出发"，
+   * 看不出源码里根本没有引用这些键。
+   */
+  it('历史步骤标签携带 i18n 键（不是定稿中文），参数与回退原文一并给出', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    editor.addNode('badge')
+    editor.removeNode('badge')
+
+    const entries = editor.historyEntries.value
+    const codes = entries.map((e) => e.label.code)
+    // 每个步骤都有键，且键属于 historySteps 命名空间（可被 check-editor-keys 门禁反查）
+    expect(codes.every((c) => c.startsWith('historySteps.'))).toBe(true)
+    expect(codes).toContain('historySteps.fromTemplate')
+    expect(codes).toContain('historySteps.insert')
+    expect(codes).toContain('historySteps.remove')
+
+    // 参数化的标签：协议 key 作为参数传递（语言无关，不需要再本地化）
+    const insertEntry = entries.find((e) => e.label.code === 'historySteps.insert')!
+    expect(insertEntry.label.params).toEqual({ type: 'badge' })
+
+    // 回退原文仍在（键未命中语言包时用它兜底，绝不把裸键漏到界面上）
+    const removeEntry = entries.find((e) => e.label.code === 'historySteps.remove')!
+    expect(removeEntry.label.text).toBe('删除节点')
+
+    // 初始状态也有键，不是 '初始状态' 这种写死文案
+    expect(entries[0].label.code).toBe('historySteps.fromTemplate')
+    expect(entries[0].label.text).toBe('从模板新建')
+  })
+
   it('复制节点生成唯一副本并紧随其后，选中态接管到副本', () => {
     const editor = freshEditor()
     editor.instantiateFromTemplate('campus-home-v1')

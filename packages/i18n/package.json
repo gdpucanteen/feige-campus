@@ -15,9 +15,10 @@
     "check-placeholders": "node scripts/check-translation-placeholders.mjs",
     "check-params": "node scripts/check-params.mjs",
     "check-registry-labels": "node scripts/check-registry-labels.mjs",
+    "check-editor-keys": "node scripts/check-editor-keys.mjs",
     "aggregate": "node scripts/aggregate-locales.cjs",
-    "verify-all": "node scripts/aggregate-locales.cjs && node scripts/check-missing.mjs && node scripts/check-modules.mjs && node scripts/check-translation-placeholders.mjs && node scripts/check-params.mjs && node scripts/check-registry-labels.mjs",
-    "test": "node scripts/aggregate-locales.cjs && node scripts/check-missing.mjs && node scripts/check-modules.mjs && node scripts/check-translation-placeholders.mjs && node scripts/check-params.mjs && node scripts/check-registry-labels.mjs"
+    "verify-all": "node scripts/aggregate-locales.cjs && node scripts/check-missing.mjs && node scripts/check-modules.mjs && node scripts/check-translation-placeholders.mjs && node scripts/check-params.mjs && node scripts/check-registry-labels.mjs && node scripts/check-editor-keys.mjs",
+    "test": "node scripts/aggregate-locales.cjs && node scripts/check-missing.mjs && node scripts/check-modules.mjs && node scripts/check-translation-placeholders.mjs && node scripts/check-params.mjs && node scripts/check-registry-labels.mjs && node scripts/check-editor-keys.mjs"
   },
   "dependencies": {
     "vue": "^3.5.40",

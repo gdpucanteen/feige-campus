@@ -1417,7 +1417,8 @@
           "cancel": "取消",
           "paramsLabel": "params(JSON)",
           "selectPage": "选择已注册页面…",
-          "undefinedAction": "{id}（未定义）"
+          "undefinedAction": "{id}（未定义）",
+          "selectAction": "选择动作…"
         },
         "bindings": {
           "title": "数据绑定",
@@ -1733,6 +1734,31 @@
           "padding": "数值与单位两段都要填",
           "margin": "数值与单位两段都要填",
           "boxShadow": "只允许字母/数字/空格与 . % _ -（受限字符集）"
+        },
+        "historySteps": {
+          "edit": "编辑",
+          "initial": "初始状态",
+          "step": "步骤 {n}",
+          "insert": "插入 {type}",
+          "paste": "粘贴节点",
+          "remove": "删除节点",
+          "duplicate": "复制节点",
+          "move": "移动节点",
+          "updateProps": "修改属性 {key}",
+          "clearVisibleWhen": "清除显示条件",
+          "setVisibleWhen": "修改显示条件",
+          "updateStyle": "修改样式 {key}",
+          "updatePageMeta": "修改页面信息",
+          "updatePageKey": "修改页面标识",
+          "bindEvent": "绑定事件 {event}",
+          "unbindEvent": "解绑事件 {event}",
+          "saveAction": "保存动作",
+          "newAction": "新建动作",
+          "removeAction": "删除动作",
+          "saveBinding": "保存数据绑定",
+          "removeBinding": "解除数据绑定",
+          "fromTemplate": "从模板新建",
+          "loadDraft": "载入草稿"
         }
       },
       "roles": {

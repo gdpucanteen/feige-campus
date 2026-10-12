@@ -1875,7 +1875,8 @@
                     "cancel": "キャンセル",
                     "paramsLabel": "params(JSON)",
                     "selectPage": "登録済みページを選択…",
-                    "undefinedAction": "{id}（未定義）"
+                    "undefinedAction": "{id}（未定義）",
+                    "selectAction": "アクションを選択…"
                 },
                 "bindings": {
                     "title": "データバインディング",
@@ -2191,6 +2192,31 @@
                     "padding": "数値と単位の両方を入力してください",
                     "margin": "数値と単位の両方を入力してください",
                     "boxShadow": "英数字、空白、および . % _ - のみ使用できます（制限付き文字集合）"
+                },
+                "historySteps": {
+                    "edit": "編集",
+                    "initial": "初期状態",
+                    "step": "ステップ {n}",
+                    "insert": "{type} を挿入",
+                    "paste": "ノードを貼り付け",
+                    "remove": "ノードを削除",
+                    "duplicate": "ノードを複製",
+                    "move": "ノードを移動",
+                    "updateProps": "プロパティ {key} を変更",
+                    "clearVisibleWhen": "表示条件をクリア",
+                    "setVisibleWhen": "表示条件を変更",
+                    "updateStyle": "スタイル {key} を変更",
+                    "updatePageMeta": "ページ情報を変更",
+                    "updatePageKey": "ページ識別子を変更",
+                    "bindEvent": "イベント {event} をバインド",
+                    "unbindEvent": "イベント {event} のバインドを解除",
+                    "saveAction": "アクションを保存",
+                    "newAction": "アクションを作成",
+                    "removeAction": "アクションを削除",
+                    "saveBinding": "データバインディングを保存",
+                    "removeBinding": "データバインディングを解除",
+                    "fromTemplate": "テンプレートから作成",
+                    "loadDraft": "下書きを読み込み"
                 }
             },
             "roles": {

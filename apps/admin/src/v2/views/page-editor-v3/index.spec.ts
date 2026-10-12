@@ -1517,6 +1517,12 @@ describe('PageEditorV3', () => {
     await wrapper.find('[data-test="toggle-history"]').trigger('click')
     const steps = wrapper.findAll('[data-test^="history-step-"]')
     expect(steps.length).toBeGreaterThan(1)
+    // 历史步骤标签由视图层按键解析：渲染的是文案，不是 historySteps.* 裸键
+    // （倒序展示：最新一步在最前）
+    const labels = wrapper.findAll('.pe3__history-label').map((el) => el.text())
+    expect(labels[0]).toBe('插入 badge')
+    expect(labels).toContain('从模板新建')
+    expect(labels.some((l) => l.includes('historySteps'))).toBe(false)
     // 最后一步 = 最早状态（新建模板时，不含 badge）；点它应回退掉 badge
     await steps[steps.length - 1].trigger('click')
     await flushPromises()

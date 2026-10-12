@@ -46,6 +46,51 @@ export interface LowcodePageMetaPatch {
   routeMiniProgram?: string
 }
 
+/**
+ * 历史步骤标签：与操作结果（code/params/message）同一口径——
+ * 携带 **i18n 键** 而非定稿文案，由视图层按键取当前语言；`text` 是键未命中时的回退原文。
+ *
+ * 为什么必须带键：历史面板把每一步列给运营看（"编辑历史：点击任意一步跳回该状态"），
+ * 这些标签是**编辑器壳层 UI**，不是契约文案。原先直接写死中文，
+ * 于是 en/ja/tw 下历史列表整列显示简体中文——§9 只键化了操作结果的 message，漏了这一族。
+ */
+export interface HistoryStepLabel {
+  /** 相对 `admin.v2.pageEditor` 的键。 */
+  code: string
+  params?: Record<string, unknown>
+  /** 回退文案（zh-CN）；与操作结果的 message 同一定位，别当"展示文案"直接渲染。 */
+  text: string
+}
+
+/** 无参数步骤标签。** {@link stepLabel} 用于带参数的。 */
+const STEP_LABEL = {
+  edit: { code: 'historySteps.edit', text: '编辑' },
+  initial: { code: 'historySteps.initial', text: '初始状态' },
+  paste: { code: 'historySteps.paste', text: '粘贴节点' },
+  remove: { code: 'historySteps.remove', text: '删除节点' },
+  duplicate: { code: 'historySteps.duplicate', text: '复制节点' },
+  move: { code: 'historySteps.move', text: '移动节点' },
+  clearVisibleWhen: { code: 'historySteps.clearVisibleWhen', text: '清除显示条件' },
+  setVisibleWhen: { code: 'historySteps.setVisibleWhen', text: '修改显示条件' },
+  updatePageMeta: { code: 'historySteps.updatePageMeta', text: '修改页面信息' },
+  updatePageKey: { code: 'historySteps.updatePageKey', text: '修改页面标识' },
+  saveAction: { code: 'historySteps.saveAction', text: '保存动作' },
+  newAction: { code: 'historySteps.newAction', text: '新建动作' },
+  removeAction: { code: 'historySteps.removeAction', text: '删除动作' },
+  saveBinding: { code: 'historySteps.saveBinding', text: '保存数据绑定' },
+  removeBinding: { code: 'historySteps.removeBinding', text: '解除数据绑定' },
+  fromTemplate: { code: 'historySteps.fromTemplate', text: '从模板新建' },
+  loadDraft: { code: 'historySteps.loadDraft', text: '载入草稿' },
+} satisfies Record<string, HistoryStepLabel>
+
+/**
+ * 带参数的步骤标签。参数值一律是**协议 key**（componentType / props key / style key / 事件名），
+ * 语言无关，故不需要再本地化——与页面树按 `row.componentType` 显示是同一取舍。
+ */
+function stepLabel(code: string, text: string, params: Record<string, unknown>): HistoryStepLabel {
+  return { code, text, params }
+}
+
 function clonePage(page: LowcodePageSchemaV3): LowcodePageSchemaV3 {
   return JSON.parse(JSON.stringify(page)) as LowcodePageSchemaV3
 }
@@ -114,14 +159,14 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
   const future = ref<LowcodePageSchemaV3[]>([])
   // 与 history/future 平行的操作摘要标签（历史面板列出"每一步做了什么"，支持跳转）。
   // 序列语义：states = history + [page]（共 history.length+1 个），stateLabels[i] 描述"产生第 i 个状态的操作"。
-  const stateLabels = ref<string[]>(['初始状态'])
-  const futureLabels = ref<string[]>([])
+  const stateLabels = ref<HistoryStepLabel[]>([STEP_LABEL.initial])
+  const futureLabels = ref<HistoryStepLabel[]>([])
   // 最近一次合并提交的键（节点+槽位+字段）：颜色拖动等连续同键修改只占用一条撤销记录
   let lastCoalesceKey: string | null = null
   // 最近一次保存/载入/实例化时的文档对象：COW 保证快照不可变，撤销穿越时按引用比对
   let savedSnapshot: LowcodePageSchemaV3 | null = page.value
 
-  function commit(mutate: (draft: LowcodePageSchemaV3) => void, coalesceKey?: string, label?: string): void {
+  function commit(mutate: (draft: LowcodePageSchemaV3) => void, coalesceKey?: string, label?: HistoryStepLabel): void {
     if (!page.value) return
     const draft = cloneDocForEdit(page.value)
     mutate(draft)
@@ -131,7 +176,7 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
       return
     }
     history.value.push(page.value)
-    stateLabels.value.push(label ?? '编辑')
+    stateLabels.value.push(label ?? STEP_LABEL.edit)
     if (history.value.length > MAX_HISTORY) {
       history.value.shift()
       stateLabels.value.shift()
@@ -147,11 +192,16 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
   const canRedo = computed(() => future.value.length > 0)
 
   /** 历史面板条目（旧→新）；撤销穿越/保存/载入后 selectedNodeId 可能指向已不存在的节点，统一修剪。 */
-  const historyEntries = computed<Array<{ index: number; label: string; current: boolean }>>(() => {
+  const historyEntries = computed<Array<{ index: number; label: HistoryStepLabel; current: boolean }>>(() => {
     const total = history.value.length + 1
-    const out: Array<{ index: number; label: string; current: boolean }> = []
+    const out: Array<{ index: number; label: HistoryStepLabel; current: boolean }> = []
     for (let i = 0; i < total; i += 1) {
-      out.push({ index: i, label: stateLabels.value[i] ?? `步骤 ${i + 1}`, current: i === history.value.length })
+      out.push({
+        index: i,
+        // 兜底（序列被裁剪后缺标签）：按序号命名，同样带键
+        label: stateLabels.value[i] ?? stepLabel('historySteps.step', `步骤 ${i + 1}`, { n: i + 1 }),
+        current: i === history.value.length,
+      })
     }
     return out
   })
@@ -169,7 +219,7 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
   function undo(): void {
     if (!page.value || history.value.length === 0) return
     future.value.push(page.value)
-    futureLabels.value.push(stateLabels.value[stateLabels.value.length - 1] ?? '编辑')
+    futureLabels.value.push(stateLabels.value[stateLabels.value.length - 1] ?? STEP_LABEL.edit)
     page.value = history.value.pop()!
     stateLabels.value.pop()
     lastCoalesceKey = null
@@ -180,7 +230,7 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
   function redo(): void {
     if (!page.value || future.value.length === 0) return
     history.value.push(page.value)
-    stateLabels.value.push(futureLabels.value.pop() ?? '编辑')
+    stateLabels.value.push(futureLabels.value.pop() ?? STEP_LABEL.edit)
     page.value = future.value.pop()!
     lastCoalesceKey = null
     pruneSelection()
@@ -217,7 +267,7 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
     page.value = instantiateTemplate(templateKey, overrides)
     history.value = []
     future.value = []
-    stateLabels.value = ['从模板新建']
+    stateLabels.value = [STEP_LABEL.fromTemplate]
     futureLabels.value = []
     lastCoalesceKey = null
     savedSnapshot = page.value
@@ -301,7 +351,7 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
         : -1
       if (insertAt >= 0) targetArray.splice(insertAt, 0, node)
       else targetArray.push(node)
-    }, undefined, `插入 ${componentType}`)
+    }, undefined, stepLabel('historySteps.insert', `插入 ${componentType}`, { type: componentType }))
     if (createdId) {
       selectedNodeId.value = createdId
       if (!parentNodeId) selectedRegionId.value = targetRegionId
@@ -370,7 +420,7 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
       if (insertAt >= 0) targetArray.splice(insertAt, 0, pasted)
       else targetArray.push(pasted)
       pastedId = pasted.id
-    }, undefined, '粘贴节点')
+    }, undefined, STEP_LABEL.paste)
     if (pastedId) {
       selectedNodeId.value = pastedId
       if (!targetParentId) selectedRegionId.value = resolvedRegionId
@@ -391,7 +441,7 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
           return
         }
       }
-    }, undefined, '删除节点')
+    }, undefined, STEP_LABEL.remove)
     if (selectedNodeId.value === nodeId) selectedNodeId.value = null
   }
 
@@ -419,7 +469,7 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
         duplicatedId = candidate
         return
       }
-    }, undefined, '复制节点')
+    }, undefined, STEP_LABEL.duplicate)
     if (duplicatedId) selectedNodeId.value = duplicatedId
   }
 
@@ -434,7 +484,7 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
           return
         }
       }
-    }, undefined, '移动节点')
+    }, undefined, STEP_LABEL.move)
   }
 
   /**
@@ -518,7 +568,7 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
       if (insertAt < 0) insertAt = target.length
       target.splice(insertAt, 0, node)
       inserted = true
-    }, undefined, '移动节点')
+    }, undefined, STEP_LABEL.move)
     if (inserted) {
       selectedNodeId.value = nodeId
       if (targetWasRegion) selectedRegionId.value = targetId
@@ -540,7 +590,7 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
         slot.array[slot.index] = { ...slot.node, props }
         return
       }
-    }, `${nodeId}:props:${key}`, `修改属性 ${key}`)
+    }, `${nodeId}:props:${key}`, stepLabel('historySteps.updateProps', `修改属性 ${key}`, { key }))
   }
 
   /** visibleWhen 的 operator 白名单（与契约 LowcodeCondition 枚举同源）。 */
@@ -568,7 +618,7 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
           slot.array[slot.index] = { ...slot.node, visibleWhen: null }
           return
         }
-      }, `${nodeId}:visibleWhen:clear`, '清除显示条件')
+      }, `${nodeId}:visibleWhen:clear`, STEP_LABEL.clearVisibleWhen)
       return { ok: true, message: '已清除显示条件', code: 'messages.conditionCleared' }
     }
     const fieldPath = String(condition.fieldPath ?? '').trim()
@@ -604,7 +654,7 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
         slot.array[slot.index] = { ...slot.node, visibleWhen: next }
           return
         }
-      }, `${nodeId}:visibleWhen`, '修改显示条件')
+      }, `${nodeId}:visibleWhen`, STEP_LABEL.setVisibleWhen)
     return { ok: true, message: '显示条件已更新', code: 'messages.conditionUpdated' }
   }
 
@@ -622,7 +672,7 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
         slot.array[slot.index] = { ...slot.node, style }
         return
       }
-    }, `${nodeId}:style:${key}`, `修改样式 ${key}`)
+    }, `${nodeId}:style:${key}`, stepLabel('historySteps.updateStyle', `修改样式 ${key}`, { key }))
   }
 
   function updatePageMeta(patch: LowcodePageMetaPatch): void {
@@ -633,14 +683,14 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
         if (patch.routeH5 !== undefined) draft.pageMeta.route.h5 = patch.routeH5
         if (patch.routeMiniProgram !== undefined) draft.pageMeta.route.miniProgram = patch.routeMiniProgram
       }
-    }, undefined, '修改页面信息')
+    }, undefined, STEP_LABEL.updatePageMeta)
   }
 
   function updatePageKey(pageKey: string): void {
     if (page.value && page.value.pageKey === pageKey) return
     commit((draft) => {
       draft.pageKey = pageKey
-    }, undefined, '修改页面标识')
+    }, undefined, STEP_LABEL.updatePageKey)
   }
 
   // ---------- 事件与动作编排（表单由 action-registry 派生，约束以校验器为准） ----------
@@ -717,7 +767,7 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
       events.push({ event, actionId } as NonNullable<LowcodeComponentNode['events']>[number])
       slot.array[slot.index] = { ...slot.node, events }
       result = { ok: true, message: `已绑定 ${event} → ${actionId}`, code: 'messages.bound', params: { event, actionId }, actionId }
-    }, undefined, `绑定事件 ${event}`)
+    }, undefined, stepLabel('historySteps.bindEvent', `绑定事件 ${event}`, { event }))
     return result
   }
 
@@ -731,7 +781,7 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
         slot.array[slot.index] = { ...slot.node, events }
         return
       }
-    }, undefined, `解绑事件 ${event}`)
+    }, undefined, stepLabel('historySteps.unbindEvent', `解绑事件 ${event}`, { event }))
   }
 
   /** 创建/更新页面动作（不改动事件绑定）。 */
@@ -760,7 +810,7 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
       actions.push({ id, actionType, config } as LowcodeAction)
       draft.actions = actions
       result = { ok: true, message: `已创建动作 ${id}`, code: 'messages.actionCreated', params: { id }, actionId: id }
-    }, undefined, actionId ? '保存动作' : '新建动作')
+    }, undefined, actionId ? STEP_LABEL.saveAction : STEP_LABEL.newAction)
     return result
   }
 
@@ -771,7 +821,7 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
     if (actionReferencedIn(page.value, actionId)) return { ok: false, message: `动作 ${actionId} 仍被引用，请先解绑事件`, code: 'messages.actionReferenced', params: { id: actionId } }
     commit((draft) => {
       draft.actions = ((draft.actions ?? []) as LowcodeAction[]).filter((a) => String(a.id) !== actionId)
-    }, undefined, '删除动作')
+    }, undefined, STEP_LABEL.removeAction)
     return { ok: true, message: `动作 ${actionId} 已删除`, code: 'messages.actionDeleted', params: { id: actionId } }
   }
 
@@ -826,7 +876,7 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
       if (index >= 0) bindings[index] = binding
       else bindings.push(binding)
       draft.dataBindings = bindings
-    }, undefined, '保存数据绑定')
+    }, undefined, STEP_LABEL.saveBinding)
     return { ok: true, message: `已绑定 ${targetNodeId} ← ${sourceId}`, code: 'messages.bindingSaved', params: { node: targetNodeId, source: sourceId } }
   }
 
@@ -838,7 +888,7 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
     commit((draft) => {
       draft.dataBindings = ((draft.dataBindings ?? []) as LowcodeDataBinding[])
         .filter((b) => String(b.targetNodeId) !== targetNodeId)
-    }, undefined, '解除数据绑定')
+    }, undefined, STEP_LABEL.removeBinding)
     return { ok: true, message: `已解除 ${targetNodeId} 的数据绑定`, code: 'messages.bindingRemoved', params: { node: targetNodeId } }
   }
 
@@ -902,7 +952,7 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
     page.value = clonePage(result.value)
     history.value = []
     future.value = []
-    stateLabels.value = ['载入草稿']
+    stateLabels.value = [STEP_LABEL.loadDraft]
     futureLabels.value = []
     lastCoalesceKey = null
     savedSnapshot = page.value

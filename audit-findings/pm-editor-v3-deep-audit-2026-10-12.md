@@ -576,3 +576,108 @@ apps/admin/src/layout/layout-interactions.spec.ts              # 替身补 te（
 apps/admin/src/layout/layout-views.spec.ts                     # 替身补 te（加固）
 audit-findings/pm-editor-v3-deep-audit-2026-10-12.md           # 本文 §14
 ```
+
+---
+
+## 15. 第九轮：编辑历史步骤标签本地化 + 第六道门禁（`check-editor-keys.mjs`）
+
+### 15.1 缺口：§9 键化了「操作结果」，漏了「历史步骤」
+
+收尾时对编辑器目录做了一次**源码侧**扫描（模板区 + 脚本区的中文字符串字面量），
+发现最后一类漏网：**编辑历史面板的步骤标签**。
+
+`useLowcodeDocument` 的 `stateLabels` 直接写死中文——`'编辑'`、`'初始状态'`、
+`` `步骤 ${i + 1}` ``、`'删除节点'`、`'复制节点'`、`'移动节点'`、
+`` `修改属性 ${key}` ``、`'载入草稿'` 等共 **23 条**，经 `historyEntries` 渲染到
+"编辑历史：点击任意一步跳回该状态"面板（index.vue）。en/ja/tw 下整列历史显示简体中文。
+
+为什么前八轮没抓到：§9 只把**操作结果的 `message`** 键化了（`code` + `params`），
+而 `commit()` 的第三个参数 `label` 是另一族字串——它长得像"内部摘要"，实则**直接进 UI**。
+
+### 15.2 实现
+
+沿用 §9 已确立的口径（**核心层只带键，视图层按键解析**），不另起一套：
+
+- `useLowcodeDocument` 新增 `HistoryStepLabel = { code, params?, text }`
+  ——与操作结果的 `code`/`params`/`message` 三元组同构：`code` 是 i18n 键，
+  `text` 是键未命中时的回退原文（历史标签不像注册表标签有契约原文可兜，故由核心层随标签给出）。
+- 23 条标签改为 `STEP_LABEL.*` 常量 / `stepLabel(code, text, params)` 调用（18 处 `commit` 接入点）。
+- `historyEntries` 暴露 `label: HistoryStepLabel`；`index.vue` 新增 `historyLabelOf()`
+  按 `te()` 判定后取译文，否则回退 `label.text`。
+- 参数值一律是**协议 key**（componentType / props key / style key / 事件名），语言无关，
+  与页面树按 `row.componentType` 显示是同一取舍，不再二次本地化。
+- zh-CN 值与原中文**逐字一致** ⇒ 既有断言不漂移。
+
+**键位**：`admin.v2.pageEditor.historySteps.*`（23 键 × 4 语言）。
+
+### 15.3 第六道门禁：`check-editor-keys.mjs`（从源码出发）
+
+前五道门禁全部是**从语言包出发**检查（键齐不齐、有没有真译、参数一不一致、注册表对不对齐），
+**没有一道从源码出发**——于是"源码引用了一个不存在的键"可以全绿通过：
+`pe('history.removeNode')`（真实键是 `historySteps.remove`）时，`te()` 判定为假、
+回退到中文原文，结果是 en/ja/tw 静默显示中文，且**现象上与"真的没翻"无法区分**，没有任何东西报错。
+
+新门禁补上这个方向：扫描编辑器目录源码里的**静态键引用**——
+`pe('<key>'`、`code: '<key>'`（核心层结果码，同命名空间）、`stepLabel('<key>'`——
+逐一断言 `admin.v2.pageEditor.<key>` 在**四语言**都存在。带三类命中数的分母自检
+（pe ≥ 150 / code ≥ 50 / stepLabel ≥ 5），防止扫描规则或目录路径失效后空转全绿。
+动态拼键（`registryLabel(\`componentNames.${type}\`)`）不归它管，由 `check-registry-labels` 从注册表侧反向钉住。
+
+### 15.4 门禁当场咬出的真实缺陷（不是自查出来的，是跑出来的）
+
+`pageActions.selectAction`：index.vue **两处** `el-select` 的 `:placeholder`
+（`event-add-existing` 的下拉、`action-ref` 类型动作字段的下拉）引用了该键，
+而四语言**都不存在**。后果不是"漏译"，而是 **vue-i18n 返回完整键路径、界面显示
+`admin.v2.pageEditor.pageActions.selectAction`**——**包括 zh-CN 在内全部语言**，
+是用户看得见的坏界面。已补键（zh「选择动作…」/ en「Select an action…」/ ja「アクションを選択…」/ tw「選擇動作…」）。
+
+> 这条缺陷存在的时长无法从 git 追溯（键从未存在过），但它是"从源码出发"这一方向
+> 曾经**完全缺失**的直接证据——语言包侧的门禁再多，也照不出它。
+
+### 15.5 验证（当轮实测）
+
+| 项 | 结果 |
+| --- | --- |
+| 六道 i18n 门禁串联 | 全绿（键一致 / 模块一致 / 无占位 / 参数一致 / 注册表 96 键对齐 / **源码 275 个唯一键全部存在**）|
+| 编辑器测试 | **131 passed**（6 文件，新增 2 例）|
+| admin 全量测试 | **786 passed / 0 failed**（57 文件）|
+| `vue-tsc --noEmit` | exit 0 |
+| `eslint`（改动的 4 个文件 + 新门禁脚本）| exit 0 |
+| `aggregate-locales` + `tsc` 重建 dist | 成功 |
+
+**负向验证（`check-editor-keys`，两例全 exit 1，还原后 exit 0）**：
+
+| 注入 | 门禁输出 |
+| --- | --- |
+| 源码 `pe('canvas.reloadTitle')` 改成 `…reloadTitleTypo` | 四语言各一行「源码引用了不存在的键（index.vue）」 |
+| 删掉 en-US `historySteps.remove`（源码仍引用） | `[en-US] … 源码引用了不存在的键（composables\useLowcodeDocument.ts）` |
+
+> 还原依旧用**文件备份 + `cp`**。另做了一次键序复原（删除再写回会把键挪到对象末尾）。
+
+**新增测试**：
+
+- `useLowcodeDocument.spec.ts` +1 例：历史步骤标签**携带 i18n 键而非定稿中文**——
+  每条都有 `historySteps.*` 键、参数化标签的 `params` 正确（`{ type: 'badge' }`）、
+  回退 `text` 仍在（`'删除节点'`）。
+- `index.spec.ts` 历史用例补断言：面板渲染的是**解析后的文案**（`['插入 badge', '从模板新建']`），
+  且**不含 `historySteps`**（裸键漏渲染 = 本轮改造引入的真实风险）。
+
+### 15.6 剩余（与 §14.7 同一批，未变）
+
+层 B 撰写态散文、其余 53 处硬编码中文（他线在途文件）、
+`check-editor-keys` 目前只覆盖编辑器目录（推广到整个 admin 是下一步，
+需先确认其它视图的键引用写法是否同样规整）。
+
+**变更文件（第九轮）**：
+```
+packages/i18n/scripts/check-editor-keys.mjs                    # 新增：源码引用的键必须存在（第六道）
+packages/i18n/package.json                                     # + check-editor-keys，verify-all/test 追加
+packages/i18n/src/locales/{zh-CN,en-US,ja-JP,zh-TW}/admin.json  # + historySteps.* 23 键、+ pageActions.selectAction
+packages/i18n/src/locales/{zh-CN,en-US,ja-JP,zh-TW}.json       # aggregate 同步
+packages/i18n/dist/locales/**                                  # tsc 重建
+apps/admin/src/v2/views/page-editor-v3/composables/useLowcodeDocument.ts     # HistoryStepLabel + 18 处接入
+apps/admin/src/v2/views/page-editor-v3/composables/useLowcodeDocument.spec.ts # +1 例（标签带键）
+apps/admin/src/v2/views/page-editor-v3/index.vue                # historyLabelOf + 类型导入
+apps/admin/src/v2/views/page-editor-v3/index.spec.ts            # 历史面板标签断言
+audit-findings/pm-editor-v3-deep-audit-2026-10-12.md            # 本文 §15
+```

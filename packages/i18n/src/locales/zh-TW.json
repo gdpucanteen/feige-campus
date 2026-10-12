@@ -1864,7 +1864,8 @@
           "cancel": "取消",
           "paramsLabel": "params(JSON)",
           "selectPage": "選擇已註冊頁面…",
-          "undefinedAction": "{id}（未定義）"
+          "undefinedAction": "{id}（未定義）",
+          "selectAction": "選擇動作…"
         },
         "bindings": {
           "title": "資料繫結",
@@ -2180,6 +2181,31 @@
           "padding": "數值與單位兩段都要填",
           "margin": "數值與單位兩段都要填",
           "boxShadow": "只允許字母/數字/空白與 . % _ -（受限字元集）"
+        },
+        "historySteps": {
+          "edit": "編輯",
+          "initial": "初始狀態",
+          "step": "步驟 {n}",
+          "insert": "插入 {type}",
+          "paste": "貼上節點",
+          "remove": "刪除節點",
+          "duplicate": "複製節點",
+          "move": "移動節點",
+          "updateProps": "修改屬性 {key}",
+          "clearVisibleWhen": "清除顯示條件",
+          "setVisibleWhen": "修改顯示條件",
+          "updateStyle": "修改樣式 {key}",
+          "updatePageMeta": "修改頁面資訊",
+          "updatePageKey": "修改頁面識別碼",
+          "bindEvent": "綁定事件 {event}",
+          "unbindEvent": "解除綁定事件 {event}",
+          "saveAction": "儲存動作",
+          "newAction": "新增動作",
+          "removeAction": "刪除動作",
+          "saveBinding": "儲存資料綁定",
+          "removeBinding": "解除資料綁定",
+          "fromTemplate": "從範本建立",
+          "loadDraft": "載入草稿"
         }
       },
       "roles": {
