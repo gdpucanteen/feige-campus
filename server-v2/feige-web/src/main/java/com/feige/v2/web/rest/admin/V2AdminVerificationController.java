@@ -26,6 +26,7 @@ import com.feige.v2.web.security.V2Requests;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -208,8 +209,21 @@ public class V2AdminVerificationController {
                                    long policyVersion, String updatedBy, Instant updatedAt) {
     }
 
-    public record AccessPolicyUpdateRequest(SchoolAccessPolicyMode mode, Boolean anonymousPublishAllowed,
-                                            Boolean externalViewerAllowed, Long expectedVersion,
+    /**
+     * 契约 {@code SchoolAccessPolicyUpdateRequest}。
+     *
+     * <p>本操作真正的输入只有三格：{@code mode}、{@code reason}、{@code otpCode}。
+     * {@code expectedVersion} 保留声明只为不制造新的漂移——{@code ChangePolicyCommand} 没有这一格，
+     * {@code changePolicy} 是从库里读出行再按 {@code before.policyVersion()} CAS，客户端传什么都不参与判定。
+     *
+     * <p><b>2026-10-12 删除了两个幽灵分量</b>：曾经声明的 {@code anonymousPublishAllowed} /
+     * {@code externalViewerAllowed} 在身份域 {@code SchoolAccessPolicy} 记录里根本不存在——
+     * 请求体收下后无人读取、响应侧 {@code AccessPolicyView} 也从不下发。留着的效果是给管理端两个
+     * "点得动、提交 200、什么都没变"的开关，比不给更糟。既然契约侧已删除（客户端按生成类型
+     * 就编不出来），这里也一并删掉：谁再发这两个字段，按全局 fail-on-unknown-properties 收 400，
+     * 比静默丢弃更容易定位。登记与取舍见 docs/operations/V2-OPERATIONS.md §1.7。
+     */
+    public record AccessPolicyUpdateRequest(@NotNull SchoolAccessPolicyMode mode, Long expectedVersion,
                                             @NotBlank @Size(max = 512) String reason, String otpCode) {
     }
 

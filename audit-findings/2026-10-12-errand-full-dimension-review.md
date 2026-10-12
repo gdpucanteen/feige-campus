@@ -4,7 +4,7 @@
 - 检查范围：`server-v2/feige-commerce`、`server-v2/feige-web`、`apps/admin/src/v2`、`apps/mini-program/src/v2`、`packages/api-contract`、`db/migration`
 - 检查方法：静态代码通读 + 单测执行 + 门禁运行 + 契约比对
 - 结论：**发现 2 个 P0 级业务断点（供给侧与裁决侧同时断裂），其余维度质量良好**
-- **累计（二十三代）**：P0×4、P1×14、P2×28、P3×9（P3-23 已撤回），共 55 项。核心判断贯穿始终：**绝大多数不是逻辑错误，而是"没接上"（缺端点/缺前端/死代码/未启用）+"没覆盖"（校验/隐私/可观测/测试网）+"声明与实现脱节"**；其中"逻辑不完整/约束设计错"类共 3 项：P2-25（收货码锁定不清零）、P2-26（回滚破坏不变量）、P1-11（唯一键覆盖终态致第二次交接 500）。第二十轮转向**取消与结算资金链**，在最主干的位置找到一个盲区：**"骑手接单后不履约"整条链没有出口**。第二十一轮转向**通知链路**，找到覆盖面最宽的一处：**整个交易域（跑腿 + 二手）写入 `notification` 表的每一个通知行，都没有任何读者、也没有任何投递路径**。第二十二轮转向**骑手收益/提现链路**，在最上游找到一个 100% 确定的断点：**骑手的结算账户在生产链路上从未被创建**。第二十三轮转向**证据与媒体存储面**，找到一个比前三个更靠底层的断点：**媒体审核闭环整个不存在——`media_object.moderation_state` 永远是 PENDING，任何媒体都走不到 APPROVED**，于是跑腿证据（要求 APPROVED）100% 被拒，平台配图/评论配图/课表资料/下载签名/管理端素材库全线同断。至此跑腿业务共有**四处结构性断点**：供给侧（P0-1 无审批）、裁决侧（P0-2 无裁决入口）、资金侧（P0-3 收益入不了账）、**证据侧（P0-4 媒体永不审核通过）**。
+- **累计（二十五轮 + 修复期）**：P0×4、P1×15、P2×31、P3×12（P3-23 已撤回），共 **62 项**（第 62 项 P1-38「收货码错误计数被事务回滚」在**修复期**发现，严重度高于原定 P3-35，见 §三十）。核心判断贯穿始终：**绝大多数不是逻辑错误，而是"没接上"（缺端点/缺前端/死代码/未启用）+"没覆盖"（校验/隐私/可观测/测试网）+"声明与实现脱节"**；其中"逻辑不完整/约束设计错"类共 3 项：P2-25（收货码锁定不清零）、P2-26（回滚破坏不变量）、P1-11（唯一键覆盖终态致第二次交接 500）。第二十轮转向**取消与结算资金链**，在最主干的位置找到一个盲区：**"骑手接单后不履约"整条链没有出口**。第二十一轮转向**通知链路**，找到覆盖面最宽的一处：**整个交易域（跑腿 + 二手）写入 `notification` 表的每一个通知行，都没有任何读者、也没有任何投递路径**。第二十二轮转向**骑手收益/提现链路**，在最上游找到一个 100% 确定的断点：**骑手的结算账户在生产链路上从未被创建**。第二十三轮转向**证据与媒体存储面**，找到一个比前三个更靠底层的断点：**媒体审核闭环整个不存在**。第二十四轮（收官轮）做**契约↔前端消费面系统性终检**：零新增 P0/P1，但用机械化矩阵确认了前二十二轮的全部"缺前端"判断，并**修正了 P1-15 的用户体验描述**（前端诚实隐藏了领域会拒绝的动作，用户面对的是"没有任何入口的冻结订单"而非"报无关错误的按钮"）。至此跑腿业务共有**四处结构性断点**：供给侧（P0-1 无审批）、裁决侧（P0-2 无裁决入口）、资金侧（P0-3 收益入不了账）、证据侧（P0-4 媒体永不审核通过）。
 
 ---
 
@@ -1196,7 +1196,7 @@ V40: UNIQUE KEY uk_handoff_open (order_id, status, from_rider)
 3. **告警（配合 P2-13）**：阻断态订单数 / 各阻断原因计数进指标与告警——否则管理员根本不知道有僵尸在积累。
 4. **解除入口（配合 P0-2）**：补 `markRisk` 端点，并给"送达后补传证据"开一条端点（或允许管理员补录证据）。
 
-### P3-28：自动完结门槛的 `&&`/`||` 优先级隐患 + 风险规则双份编码
+### P3-28：自动完结门槛的 `&&`/`||` 优先级隐患 + 风险规则**三处**编码（含状态机）
 
 **（一）优先级隐患（行为正确、读法危险）**：
 
@@ -1213,16 +1213,29 @@ Java 中 `&&` 优先于 `||`，实际求值 = `(!blocks) || (riskExempt && risk 
 
 **行为是正确的，但代码是危险的**：最自然的读法是 `(!blocks || riskExempt) && risk != CRITICAL`，那会让 `CRITICAL` 在豁免时也被自动完结（**把钱结给一个critical风险单**）。实际行为与直觉读法相反，而这里没有任何括号或注释说明。建议补括号 + 一行注释钉住意图。
 
-**（二）风险规则在两处编码，且给错标签**：
+**（二）风险规则在三处编码，且给错标签**：
 
-| 位置 | 规则 |
-|---|---|
-| 完结门槛 `:590` | `!blocks \|\| (riskExempt && risk != CRITICAL)` —— **考虑豁免** |
-| 阻断原因 `evaluateBlockReason:650` | `order.riskLevel().blocksAutoCompletion()` → `HIGH_RISK` —— **不考虑豁免** |
+> ⚠️ **2026-10-13 更正**：本节初稿写的是"两处"。用户追问"确定做完了？？"后的**实际全仓核查**发现规则实为**三处**编码——第三处藏在状态机里，写法最绕（见下表第 3 行）。**这正是把"局部当全体"的同一型错误第三次复发**（参见 §二十五），教训已记入本节末。
 
-两处对同一规则的编码不一致（虽然当前因"门槛先判"而未产生错误行为），且阻断原因词表只有一个 `HIGH_RISK`：**`MEDIUM` 风险订单被阻断时，管理员在后台看到的原因也是"HIGH_RISK"**（误导性标签，会让人误判严重程度）。
+| 位置 | 规则 | 是否考虑豁免 |
+|---|---|---|
+| 完结门槛 `ErrandApplicationService:589-591` | `!blocks \|\| (riskExempt && risk != CRITICAL)` | **考虑豁免** |
+| 阻断原因 `evaluateBlockReason:650` | `order.riskLevel().blocksAutoCompletion()` → `HIGH_RISK` | **不考虑豁免** |
+| 状态机 `ErrandFulfillmentTransitionPolicy:320`（`SYSTEM_AUTO_CONFIRM`） | `blocks() && !(riskExempt && risk != CRITICAL)` → `deny(HIGH_RISK)` | **考虑豁免**（与门槛等价，但写法最绕：外层阻断 + 内层取反的嵌套 `if`） |
 
-**修法**：把规则收成单一真源（如 `ErrandRiskLevel#blocksAutoCompletion(ErrandFulfillmentPolicy policy)`，或 `#exemptible(riskExempt)`），门槛与 `evaluateBlockReason` 都调它；阻断原因若需区分严重度，先扩词表再改实现。
+三处对同一规则的编码各不相同：第 1 处（门槛）与第 3 处（状态机）**语义等价但字面不同**，第 2 处（阻断原因）**考虑豁免的方向相反**。当前因"门槛先判、状态机后判"且两者等价而未产生错误行为——但**这是靠巧合对齐，不是靠结构保证**：一旦有人只改了门槛（例如把 `MEDIUM` 也纳入不可豁免），状态机会在门槛放行后拒绝，直接炸成未捕获的转换失败。此外阻断原因词表只有一个 `HIGH_RISK`：**`MEDIUM` 风险订单被阻断时，管理员在后台看到的原因也是"HIGH_RISK"**（误导性标签，会让人误判严重程度）。
+
+**修法**：把规则收成单一真源 `ErrandRiskLevel#blocksAutoCompletion(boolean riskExempt)`，**门槛、`evaluateBlockReason`、状态机三处都调它**；阻断原因若需区分严重度，先扩词表再改实现。
+
+**（三）本次修复（2026-10-13，含第三处）**：
+
+- 新增 `ErrandRiskLevel#blocksAutoCompletion(boolean riskExempt)`：`blocksAutoCompletion() && (this == CRITICAL || !riskExempt)`；
+- 门槛 `ErrandApplicationService` 抽出命名变量 `riskAllowsAutoCompletion = !order.riskLevel().blocksAutoCompletion(order.policy().riskExempt())`，消除 `&&`/`||` 混排；
+- `evaluateBlockReason` 改调同一方法；
+- **状态机 `ErrandFulfillmentTransitionPolicy` 的 `SYSTEM_AUTO_CONFIRM` case 收口为同一方法**（本次核查新发现）；
+- **新增 `ErrandRiskLevelTest`** 真值表测试（`LOW/MEDIUM/HIGH/CRITICAL` × `riskExempt` 共 8 组 → 断言阻断与否），把语义钉死；`ErrandOrderStateMachineTest`（14 项）作为状态机侧等价性回归网。
+
+**教训（第三次复发的方法论）**：*宣称"单一真源"之前，必须全仓 grep 该判据的**所有调用形态**，含"等价但写法不同"的——`!blocks || (exempt && x)` 与 `blocks && !(exempt && x)` 是同一规则的两副面孔，只搜方法名会漏掉后者。与 §二十五「把局部当全体」同型。
 
 ### 第十七轮排除的疑点（经核实无问题）✅
 
@@ -1884,7 +1897,264 @@ P0-2 是"争议/违约没有裁决入口"；P0-4 是"媒体审核没有裁决入
 
 ---
 
-## 二十八、总体判断
+## 二十八、第二十四轮补充发现（契约↔前端消费面终检：矩阵确认 + 一处 P1-15 描述修正）🔍
+
+> 本轮为**收官轮**：不换切面，改用机械化方法把"契约声明的每个跑腿操作"与"两个前端的实际绑定"做一次全量矩阵比对。**零新增 P0/P1**——但这本身是结论：前二十三轮靠通读找到的"缺前端"判断，全部被矩阵证实；同时修正了 P1-15 的一处用户体验描述。
+
+### 一、系统性矩阵：25 个 C 端跑腿操作 × 两个前端
+
+对契约全部 25 个 C 端跑腿 operationId 逐一 grep 小程序与管理端（排除 spec）：
+
+| 结果 | 操作 |
+|---|---|
+| **已绑定（21 个）** | `listErrandOrders`/`createErrandOrder`/`listOpenErrandOrders`/`getErrandOrder`/`payErrandOrder`/`acceptErrandOrder`/`reportErrandLocation`/`pickupErrandOrder`/`deliverErrandOrder`/`submitErrandReceiptCode`/`openErrandDispute`/`cancelErrandOrder`/`getErrandOrderContact`/`recordErrandContactEvent`/`getErrandOrderEvidence`/`regenerateErrandReceiptCode`/`getMyRiderProfile`/`updateMyRiderProfile`/`getMyRiderEligibility`/`submitMyRiderEligibility`——每个在小程序有 2~3 处绑定（`services/api/trade.ts` 函数 + 页面调用） |
+| **零绑定（4 个）** | `getErrandHandoff` / `offerErrandHandoff` / `confirmErrandHandoff` / `cancelErrandHandoff`——**小程序与管理端双双零命中** |
+
+**这把 P1-10 的证据从"没有 UI 入口"升级为"没有 API 绑定"**：`trade.ts` 里**连一个 handoff 函数都没有**（不是"有函数没页面"，是"这一层就不存在"）。后端四操作（控制器 + 服务 + 领域 + 契约 + 测试）100% 完整，前端 0%。这是全部 25 个操作里唯一一组双向零绑定——矩阵方法在这里的价值是**证明了它的孤立性**：不是"前端整体没做"，是精确地漏了交接这一组。
+
+管理端 4 个跑腿操作（`listAdminErrandOrders`/`getAdminErrandOrder`/`resetErrandReceiptCode`/`viewAdminErrandContact`）与 V4 第二批全部工作台操作（SLA、救援队列、风险申诉、区域、配置版本链、骑手列表）均有绑定（`api/admin.ts` + `views/errand/*`）。**管理端接入面是完整的**——缺的是能力（P1-14）与痕迹（P2-29/P3-32），不是入口。
+
+### 二、修正 P1-15 的用户体验描述（重要）
+
+逐个读取 `errand-order/index.vue` 的动作矩阵后发现，**前端的状态机与领域规则严格对齐，甚至比后端更诚实**：
+
+```javascript
+const PUBLISHER_CANCELLABLE_STATES = ['UNPAID', 'PAID'];            // 与领域 cancel 判据一致
+const DISPUTE_ELIGIBLE_STATES = [...AWAITING_CONFIRMATION_STATES, ...AFTER_SALE_STATES];  // 不含 ACCEPTED/PICKED_UP
+const CONTACT_WINDOW_STATES = ['ACCEPTED', 'PICKED_UP', ...];        // 履约期保留打电话入口
+```
+
+- 发布者在 ACCEPTED/PICKED_UP **看不到取消按钮、看不到异议按钮**——只有"联系骑手"（打电话）；
+- 骑手在 ACCEPTED 态只有"上传取货凭证 + 确认取件"，**没有放弃/取消接单入口**（P2-31 的 UI 层确认）。
+
+因此 P1-15 的真实用户症状**不是**"点了异议却报'没有完成事实，不存在售后争议'"（那条路径只有直接调 API 才会走到，小程序永远不发这个请求），而是更难处置的一种：**用户面对一个冻结的订单，没有任何可点的动作，也没有任何错误可以截图反馈**。电话是唯一出口——而电话号码窗口恰好恒开（P1-15 已证）。这个修正改变了修复优先级的一部分理由：**它首先是一个产品级缺陷（无 affordance），其次才是后端缺口**；对应的修复（2.16/2.17）之外，还应补"已接单超 N 小时未履约"的用户可见提示与客服入口。
+
+### 三、P2-36：管理端提现队列有 API 无页面
+
+`api/admin.ts` 绑定了三个函数（`adminWithdrawals`/`adminWithdrawalComplete`/`adminWithdrawalReject`，含完整 javadoc 与审计说明），但 **`views/` 下零使用**——管理端没有任何页面消费提现队列。与 P2-33（申请入口不存在）叠加成**双重不可达**：用户提不了、管理员也没地方审。定 P2 而非 P3：它与资金操作相关，且"API 层写了但没页面"正是本次审查反复出现的形态（P1-10 的小程序版）。
+
+### 四、P1-16 的实时通道细节补强
+
+服务端 WS 推送链（`RedisWsNotificationChannelAdapter` → `RedisWsNotifySubscriber` → `RealtimeDeliveryPort`）是真的，小程序**也有** WS 客户端——但唯一消费者是 `pages/chat/index.vue`（DM 聊天）。**订单页没有任何 socket 订阅**。因此即使把 `WS_NOTIFY_ENABLED` 打开，跑腿订单通知也不会实时到达：P1-16 的结论从"列表不可见 + 渠道默认关闭"加强为"列表不可见 + 渠道默认关闭 + 唯一有客户端的页面不订订单"。
+
+### 五、本轮方法论沉淀（可复用的两条）
+
+1. **operationId × 前端绑定矩阵**：一条 `for op in $(grep operationId openapi.yaml); do grep -rl $op apps/*/src; done` 就能把"缺前端"从逐页通读变成机械化全量比对——本次一口气确认了 21 绑定 + 4 零绑定，且**证明了零绑定组的孤立性**。建议固化为 CI 断言（第十三轮门禁清单的第一条"业务动作有端点"应扩展为"业务动作有端点 + 至少一个前端绑定，白名单除外"）。
+2. **读前端状态常量比读后端错误码更能定义用户体验**：P1-15 的后端证据链（四类超时不覆盖、取消被拒、异议被分流）描述的是"系统不能做什么"，而前端的 `*_ELIGIBLE_STATES` 常量描述的是"用户能看到什么"——后者才是缺陷定级与修复优先级的依据。
+
+---
+
+## 二十九、第二十五轮补充发现（C 端写端点的幂等与并发语义）🔍
+
+> 本轮换切面：前 24 轮反复在问"链路/端点/前端**是否存在**"，本轮改问"**同一个动作被并发或重复提交时，系统的语义是什么**"。逐行审查 C 端 9 个写端点（create/pay/accept/location/pickup/deliver/receipt-code/dispute/cancel）的幂等键去向、计数读取时机与错误码兑现。得 **2 个 P2 + 2 个 P3**，全部落在"声明与实现脱节"与"并发窗口"两类，**无逻辑错误**（沿用第十四轮以来的核心判断）。
+
+### 一、P2-37：骑手当日接单配额是 TOCTOU 检查，并发接单可绕过配额上限 🟠
+
+**机制盘点**：配额判定在 `JooqRiderEligibility.evaluate:104` —— `request.acceptedCountToday() >= dailyAcceptedQuota` → `DAILY_QUOTA_EXCEEDED`。而 `acceptedCountToday` 是**不可变入参**，由调用方统计后传入；统计点 `ErrandApplicationService.acceptOwnOrder:921-924`：
+
+```java
+Instant now = time.now();                                        // ← 事务外
+RiderServiceDay day = RiderServiceDay.containing(now);
+int acceptedToday = orders.countAcceptedBetween(actor.tenantId(), actor.actorId(), day.from(), day.to());
+return accept(new AcceptErrand(..., acceptedToday, ...), actor); // ← accept() 才 inTransaction
+```
+
+**`accept()`（:405-407）才开启事务**，而计数读取发生在它之前、且 `acceptInTx` 全程不再重读计数（直接用 `command.acceptedCountToday()`）。`JooqRiderEligibility` 对 `errand_rider_profile` 只做**普通 `fetchOne()`（无 `FOR UPDATE`）**，没有任何按骑手的串行化点。
+
+**竞态**：同一骑手对**两张不同的 PAID 订单**并发提交 `/accept` →
+1. 两个请求在各自事务外分别 `countAcceptedBetween` → 都读到同一个旧值 N；
+2. 两个都判 `N < quota` → 都 `ELIGIBLE`；
+3. 两笔 CAS 落在**不同订单行**（`orders.compareAndSet(..., PAID, version)`）→ **双双成功**。
+
+结果：骑手当日接单量 = N+2。若 N=0、配额=20，用 40 路并发即可一次吞下 40 单——`daily-accepted-quota`（部署默认 20，`V2CommerceConfiguration:237`）从"服务端硬上限"退化为"参考值"。契约 `openapi.yaml:3183` 明确"接单资格（骑手资质/时段/**配额**）在 accept 时裁决"，即承诺是一个服务端判定。
+
+**为什么测试全绿**：`ErrandRiderQuotaServerSideTest` 用 `UnitOfWork.passthrough()`（无真实事务）+ `acceptOwnOrder` **逐次调用**（:119-127 注释甚至写"配额判定发生在 CAS 之前，不留下半条履约事实"）——结构上不可能暴露并发；`CommerceFakes.ErrandOrders` 也不模拟并发。与 P1-11/P0-3 同一形态：**替身比真实约束宽松**。
+
+**无 DB 兜底**：`errand_order` 唯一的唯一键是 `uk_errand_order_no (tenant_id, order_no)`（V14:52），`rider_id` 上只有非唯一索引 `idx_errand_rider (rider_id, order_state)`（V1:432）——**没有"一骑手一活跃单"约束**，库层面也拦不住。
+
+**修复方向**：把计数读取移入 `acceptInTx` 事务内，并对 `errand_rider_profile` 行做 `SELECT ... FOR UPDATE`（或建"骑手当日计数行"做按骑手串行）；`evaluate` 的计数改在持锁后现算。定 P2（配额是服务端安全/负载上限，被完全绕过；但需并发请求触发，非资金损失，故不列 P1）。
+
+### 二、P2-38：契约承诺的 `ERRAND_DISPUTE_ALREADY_OPEN` 是死错误码，重复异议实际得状态机拒绝 🟠
+
+**四方依赖，零方兑现**：
+- 契约 `openapi.yaml:3421`："已有打开的异议 409（`ERRAND_DISPUTE_ALREADY_OPEN`）"；
+- 生成的 `schema.d.ts` 与错误码表 `openapi.yaml:11100` 都登记了 `ERRAND_DISPUTE_ALREADY_OPEN(60018, 409, "异议已打开，请等待裁决")`；
+- 小程序 `errand-order/index.vue:1092` 为它写了**专属文案**"已有处理中的异议，请等待客服裁决"；
+- 小程序 spec `index.spec.ts:861-872` **专门断言**收到该码时展示该文案。
+
+但全仓 `grep ERRAND_DISPUTE_ALREADY_OPEN` 只命中**枚举定义处**（`ErrorCode.java:127`）——**没有任何生产代码抛出它**。
+
+**实现用通用码**：领域 `ErrandOrder.openDispute:699-700` 与 `openPostCompletionDispute:722-723` 的"已有打开异议"守卫都用 `ErrorCode.CONFLICT`（文案恰好也是"异议已打开，请等待裁决"）。
+
+**更糟：这两处守卫不可达；重复异议撞的是另一条错**。
+- 进入 `openDispute` 要求 `requireConditional(..., DISPUTED)`，即现态必须是 `DELIVERED_AWAITING_CONFIRMATION`；而该态只能由 `PICKED_UP→deliver`（此时争议为 NONE）或 `DISPUTED→resolveDispute`（此时争议变 RESOLVED/REJECTED）到达 → **"该态 + 争议 OPEN"不可共现**，守卫恒真 → 死码；
+- 真正会发生的是**重复异议**（现态 = `DISPUTED`）：控制器 `V2ErrandOrderController:306` 按 `orderState().awaitingConfirmation()` 分流，而 `DISPUTED.awaitingConfirmation()` = **false**（只有 `DELIVERED_AWAITING_CONFIRMATION` 为 true，`ErrandOrderState:54-56`）→ 被送去 `openPostCompletionDispute` → 先撞 `DISPUTED.canMoveTo(POST_COMPLETION_DISPUTE)` = false（`ErrandOrderState:75-80`）→ **`TRADE_STATE_TRANSITION_DENIED`**，文案 `"售后争议 非法：DISPUTED → POST_COMPLETION_DISPUTE"`。
+
+**后果**：① 前端为"已有处理中的异议"准备的专属文案是**死分支**（服务端永不发该码）；② 用户在并发/重试场景收到的是**暴露内部状态机**的通用拒绝，而非设计好的语义化错误。领域 javadoc（:692"一次打开，**重复提交幂等返回当前状态**"）同样不成立——重复提交既非幂等返回，也不是该有的 409。与 P3-36（dispute 丢弃幂等键）叠加：**没有任何一层在重复异议上给出契约承诺的响应**。定 P2（客户端预期与实现码系统性不符，且文案泄漏内部态）。
+
+### 三、P3-35：收货码核验的幂等机制完全空转（死分支 + 空操作 + javadoc 不实）🔵
+
+`ErrandReceiptCodeService.verify:139-145` 写了完整的重放分支：
+
+```java
+String scopedKey = idempotencyKey.scopedTo(riderId, ACTION_SUBMIT_CODE);
+Optional<Claim> seen = idempotency.lookup(scopedKey);
+if (seen.isPresent()) {                       // ← 永不进入
+    Invariant.check(seen.get().completed(), CONFLICT, "收货码核验正在处理中，请稍后重试");
+    return new Verification(VERIFIED, -1, null);
+}
+```
+
+**但它从不调用 `tryClaim`**——方法内（:129-170）对幂等仓储只有 `lookup`(:140) 与 `complete`(:157) 两次调用，**没有 `tryClaim`**；`ACTION_SUBMIT_CODE` 全仓仅 :31 定义、:139 这一处使用，**没有任何代码写过这个 scopedKey**。
+
+`JooqIdempotentCommandRepository`（`commerce_command_claim`）的语义让后果更明确：
+- `lookup` 是 `SELECT ... WHERE scoped_key = ? FOR UPDATE` → **行不存在即 empty**；
+- `complete` 是 `UPDATE ... SET result_id=,completed_at= WHERE scoped_key = ?` → **无对应行时影响 0 行、静默返回**（`JooqIdempotentCommandRepository:110-118`）。
+
+于是：① `lookup` **恒空** → :141-146 的整个重放分支是**死代码**；② `complete` 是**空操作**；③ javadoc（:127"幂等键吸收重复提交"）**不实**。对照 **`ErrandEvidenceService.submitInTx:106` 正确调用了 `tryClaim`**（同一代码库、同一端口、同一模式），可证这是**实现遗漏**而非设计取舍。
+
+**为何定 P3 而非 P2**：实际重放**已被订单级机制兜住**——`finishReceiptCodeCompletion:515` 对 `orderState().completed()` 做短路重放，:522-533 又把"并发态拒绝"就地翻成幂等重放。故这一处虽机制空转，却**没有可观察的用户后果**，只是死了的代码 + 不实的注释。
+
+### 四、P3-36：C 端四处写端点的幂等键是装饰（regenerate 死局部变量；accept/dispute/cancel 丢弃键值）🔵
+
+契约 `IdempotencyKey`（`openapi.yaml:6404`）声明 `required: true` 且"**同键不同体返回 409 `IDEMPOTENT_KEY_REUSED`**"，并明说状态迁移型端点"键只用于**入口防重复提交**"。逐端点核对 C 端 9 个写端点的键去向：
+
+| 端点 | 键的去向 |
+|---|---|
+| `createErrandOrder` | → `placeOrder(..., key)`（命令型 Inbox 去重）✅ |
+| `payErrandOrder` | → `createPayment(..., key)` ✅ |
+| `pickupErrandOrder` / `deliverErrandOrder` | → `evidence.submit(..., key)`（`tryClaim` 正确）✅ |
+| `reportErrandLocation` | body `providerEventId` 做幂等（`tryClaim`，:135）✅ |
+| `submitErrandReceiptCode` | 传入 `verify` 但**机制空转**（见 P3-35）⚠️ |
+| **`acceptErrandOrder`** | `requireIdempotencyKey(request)`（:238）**返回值丢弃**，不入任何领域调用 ❌ |
+| **`openErrandDispute`** | `requireIdempotencyKey(request)`（:304）**丢弃** ❌ |
+| **`cancelErrandOrder`** | `requireIdempotencyKey(request)`（:319）**丢弃** ❌ |
+
+**另有 `regenerateForPublisher:109`**：`String scopedKey = idempotencyKey.scopedTo(viewer.actorId(), "errand.receipt-code.regenerate");` 算出后**全方法无引用**（死局部变量）——该端点的 `Idempotency-Key` 实际由 2 分钟冷却（:113-116 `RATE_LIMITED`）替代，键本身不产生任何行为。
+
+**后果分级**：
+- `accept` / `cancel`：重复提交被 `CAS` / 状态机挡下，**无重复执行副作用**，仅丢失"同键不同体 → 409 `IDEMPOTENT_KEY_REUSED`"这一契约保证；
+- `dispute`：后果最明显——客户端重试（复用同键，`client.ts` 同一次调用内自动重试会复用）撞的是 P2-38 的 `TRADE_STATE_TRANSITION_DENIED`，而非幂等返回；
+- `regenerate`：客户端重试撞 `RATE_LIMITED(429)`，若首次响应丢失，发布者看到的新码可能已作废且 2 分钟内拿不到（与 P1-9/P2-28 的"重置即重置冷却"同族）。
+
+与 **P2-28（管理端 12 写端点幂等键同为装饰、0 消费）** 是同一个病；因被状态机/冷却兜住、无重复执行副作用，定 P3。至此"幂等键装饰"在**管理端 12 处 + C 端 4 处**系统性存在。
+
+### 五、本轮方法论沉淀
+
+1. **"幂等键去哪了"是一道可机械化的断言**：对每个声明 `IdempotencyKey` 的端点，追踪 `requireIdempotencyKey/getIdempotencyKey` 的返回值是否进入领域调用、以及是否存在 `tryClaim`。本次一轮就分出了 5 正确 / 1 空转 / 3 丢弃 / 1 死变量——**纯字符串与调用图检查**，应并入第 13 条门禁（第八条存在性断言：*"每个声明幂等键的端点，键值必须被消费"*）。
+2. **"计数/校验值在事务外算出、作为不可变入参传进事务"是 TOCTOU 的固定形状**：`acceptOwnOrder` 的 `acceptedCountToday`、以及此前第二轮的结算重投，都是"读在事务外、用在事务内"。凡见 `inTransaction(() -> xInTx(... immutableReadValue ...))` 且该值来自 `count*/find*`，就要问"并发的第二条会不会读到同一个旧值"。
+
+---
+
+## 三十、修复实施记录（2026-10-13）
+
+审查结论已落地为代码。本轮修复**只做"不需要新功能面、不动需求口径"的那部分**，并在修复过程中**新发现一个 P1**。
+
+### 一、新发现 **P1-38**：收货码错误计数被事务回滚 → 4 位码可枚举 🔴
+
+**这是本次修复过程中唯一一处新发现的真缺陷，严重度高于原定的 P3-35。**
+
+`finishReceiptCodeCompletion`（原实现）在**事务内**调用 `receiptCodes.verify(...)`，而 `verify` 失败时通过 `Invariant.check` 抛出 `V2Exception extends RuntimeException`：
+
+```java
+// 修前：ErrandApplicationService.finishReceiptCodeCompletion（示意）
+return unitOfWork.inTransaction(() -> {
+    ...
+    Verification verification = receiptCodes.verify(...);   // 失败 → 抛 V2Exception
+    ...
+});
+```
+
+而 `verify` 内部在返回失败结论**之前**已经落了两笔写：`recordFailedAttempt`（推进计数 / 触顶锁定）与成功路径的 `markVerified`。异常上穿 → `JooqUnitOfWork` 回滚 → **这两笔写一并撤销**。
+
+后果（**只在真事务下成立，单测看不见**）：
+- 生产环境下"错满 N 次锁定"**永不触发**：计数写一次撤一次，`attempts` 永远回到初值；
+- 4 位码空间仅 10⁴，无锁定 = **可被离线枚举**（每次尝试只消耗一次 BCrypt 比对成本）；
+- 单测用 `UnitOfWork.passthrough()`（无事务、无回滚）掩盖了这一点；`ErrandLifecycleChainIT` 虽然用真库，但**完全不覆盖错误码累计路径**（只有正确码完成）。
+
+**修法**（已实施）：把"失败"从"事务内抛异常"改为"事务内返回结论、事务提交后再抛"——
+
+```java
+public CompletionResult finishReceiptCodeCompletion(...) {
+    CodeAttemptOutcome outcome = unitOfWork.inTransaction(() -> {
+        ...
+        if (verification.outcome() != Verification.Outcome.VERIFIED) {
+            // 不抛：让计数/锁定随本事务提交；拒绝在事务之外发出。
+            return CodeAttemptOutcome.rejected(verification);
+        }
+        ...
+        return CodeAttemptOutcome.completed(settleCompleted(completed, rider, traceId));
+    });
+    if (outcome.failure() != null) {
+        throw outcome.failure().outcome() == LOCKED
+                ? ErrorCode.ERRAND_RECEIPT_CODE_LOCKED.of("收货码已锁定，请联系客服")
+                : ErrorCode.ERRAND_RECEIPT_CODE_INVALID.of("收货码不正确，剩余次数 " + ...);
+    }
+    return outcome.completion();
+}
+```
+
+新增私有 `record CodeAttemptOutcome(CompletionResult completion, Verification failure)` 作为载体。成功路径仍是一个原子事务（计数 + `markVerified` + 订单完成 + 结算投递同生共死）。
+
+**教训（补一条方法论）**：*"事务内抛异常"是回滚的同义词*。凡是"失败也要留下痕迹"的校验（计数、锁定、审计、限流桶），其失败路径**不许抛异常**，必须是"返回结论 + 提交 + 事务外抛"。这一形状与 P2-25（触顶不清零）叠加时危害最大：一个是"锁了但计数没清"，一个是"计数根本没落库"。
+
+### 二、已完成的修复清单（10 项 + 核查追加 1 项）
+
+| # | 问题 | 修复内容 | 验证 |
+|---|---|---|---|
+| 1 | **P2-37** 接单配额 TOCTOU | 事务第一条语句改为 `riderEligibility.lockForAccept(riderId)`（真 `SELECT ... FOR UPDATE`），配额改为**持锁后事务内现算**；`AcceptErrand` 记录删掉 `acceptedCountToday` 入参 | `ErrandRiderQuotaServerSideTest#acceptLocksRiderRowBeforeQuotaDecision` 断言取锁先于配额判定；13 处测试构造点同步 |
+| 2 | **P2-25** 收货码触顶锁定不清零 | `JooqErrandReceiptCodeRepository#recordFailedAttempt`：`ATTEMPTS = lockedUntil == null ? expectedAttempts + 1 : 0` | `ErrandV4FulfillmentFlowTest#wrongCodeAttemptsCountAndLock`（错满 5 次锁定 → 重生成 → 新码完成）；fake 同口径 |
+| 3 | **P1-38**（新）收货码错误计数被回滚 | 见上节：`CodeAttemptOutcome` + 事务外抛 | 同上用例（锁定态 `finishReceiptCodeCompletion` 仍得 `ERRAND_RECEIPT_CODE_LOCKED`） |
+| 4 | **P3-35** 收货码核验幂等空转 | `verify` 补 `tryClaim`（对齐 `ErrandEvidenceService.submitInTx:106`）；`regenerateForPublisher` 消费死变量 `scopedKey`，同键重放**回放同一明文**（从展示密文解出）而非二次生成 | 编译 + 相关用例 |
+| 5 | **P2-38** 异议错误码是死码 | 领域层 `ErrandOrder#openDispute` / `#openPostCompletionDispute` 统一抛 `ERRAND_DISPUTE_ALREADY_OPEN`；控制器在**按状态分流之前**加守卫（否则 `DISPUTED` 会被送去售后期分支撞状态机拒绝） | 新增 `V2ErrandOrderControllerTest#duplicateDisputeUsesRegisteredErrorCode`；`ErrandV4FulfillmentFlowTest` 断言由 `CONFLICT` 改为该码 |
+| 6 | **P2-15** 金额无上限 | `ErrandApplicationService.MAX_FEE_MINOR = 10_000_000`（¥100000）+ 下单处上限校验 + DTO `@Max` + 契约 `maximum` + 前端下单页同口径提示与本地拦截 | 新增控制器用例：`feeAmountMinor=10000001` → 400；新增前端用例：`100001` 元被本地拦截 |
+| 7 | **P2-20** 经纬度无范围校验 | `ErrandLocationService#validatePoint` 加纬度 ±90 / 经度 ±180 / 精度非负（NaN 与 ±Infinity 由比较天然挡下）+ DTO `@DecimalMin/@DecimalMax/@Min` + 契约 `minimum/maximum` | 新增控制器用例：`latitude=120.0` → 400 |
+| 8 | **P3-28（一）** `&&`/`||` 优先级隐患 | 抽出 `ErrandRiskLevel#blocksAutoCompletion(boolean riskExempt)` 作**单一真源**，门槛改为 `riskAllowsAutoCompletion` 变量 + 注释钉住意图 | `ErrandV4FulfillmentFlowTest` 风险用例 |
+| 8b | **P3-28（二）第三处**（核查新发现） | 状态机 `ErrandFulfillmentTransitionPolicy:320`（`SYSTEM_AUTO_CONFIRM`）原写法 `blocks() && !(riskExempt && risk != CRITICAL)` 收口为 `blocksAutoCompletion(riskExempt)`；新建 `ErrandRiskLevelTest` 真值表（8 组） | `ErrandRiskLevelTest`(9) + `ErrandOrderStateMachineTest`(14) + `ErrandV4FulfillmentFlowTest`(8) = **31 项全绿** |
+| 9 | **P3-30** 判定顺序相反 | `JooqRiderEligibility#evaluateStanding` 分支顺序与 `evaluate` 对齐（账号事实 → 校园归属） | 新增 `JooqRiderEligibilityTest#suspensionOutranksCampusMismatch`（"既停用又归属不符"两入口同码） |
+| 10 | **P3-31** 日界两份编码 | `RiderApplicationService#acceptedToday` 改调 `RiderServiceDay.containing` | 编译 + 相关用例 |
+
+契约改动后已重新生成 `packages/api-contract/generated/typescript/schema.d.ts`，`check-contract-sync.mjs` 与 `openapi-typescript --check` 均通过。
+
+### 二·补：用户追问"确定做完了？？"触发的二次核查（2026-10-13）
+
+第一轮收工后用户追问"确定做完了？？"。这不应被当作催促，而应被当作一次**自检触发器**——于是不凭印象回答，而是实际做了三件事：
+
+1. **全仓 grep 判据的所有调用形态**（而非只搜方法名）：用 `blocksAutoCompletion` / `riskExempt` / `HIGH_RISK` / `RiderServiceDay` 多个关键词交叉检索，**发现风险规则实为三处编码**——第三处在 `ErrandFulfillmentTransitionPolicy:320`（`SYSTEM_AUTO_CONFIRM`），且写法最绕（外层 `blocks()` 套内层取反 `if`）。**已修复**（见清单 8b），并新建真值表测试钉死语义。
+2. **核查"哪些改动有测试钉住、哪些只是论证过"**：逐项对照清单，确认 P2-37/P2-25/P1-38/P2-38/P2-15/P2-20/P3-30 均有新增或改写的断言；P3-35/P3-31 为重放/日界类，靠既有用例 + 编译覆盖。
+3. **核查前端幂等键语义**，确认 `client.ts:768` 每次写调用生成新 key、复用仅发生在同一请求的重试链路内，且 `ERRAND_RECEIPT_CODE_INVALID` 的 `retryable=false`，故 P3-35 补 `tryClaim` **不引入用户可见退化**（不会把"用户改对码重试"误判为"重复提交"）。
+
+**结论**：第一轮的 10 项 + 核查追加的 1 项（第三处编码）均已落代码、有验证。**新增教训**：*宣称"单一真源"之前必须穷举该判据的等价写法*——否则会把"两处"当成"全部"，这与 §二十五「把局部当全体」是同一型错误，本次是它的**第三次复发**（前两次：P1-15 前端矩阵、P3-28 初稿只数到两处）。
+
+### 三、本轮**未做**的项与理由（明确列出，避免被误读为"已清空"）
+
+| 项 | 为何未做 |
+|---|---|
+| **P3-28（二）** 阻断原因**词表粒度** | 实词表只有一个 `HIGH_RISK`，但 `MEDIUM`/`HIGH`/`CRITICAL` 三档共用它。**扩词表**需要先定"分几档"（两档？三档？）这一**需求决策**，随后还要同批改契约枚举、前端文案与值域门禁——不在"不需要拍板即可完成"的范围内。本次只做了**单一真源收敛（三处编码全部收口）**，并在此登记：**先定档位，再改实现** |
+| **P3-36** 中 `accept` / `dispute` / `cancel` 三处键值丢弃 | 与 **P2-28（管理端 12 处幂等键装饰）**同病，正确修法是"统一入口防重 + 同键同体重放"的一揽子方案。单独给三个端点各接一套，会与 P2-28 的修法打架（两套语义） |
+| **P0-1/P0-2/P0-3/P0-4、P1-7、P1-8** | 属**新功能面**（骑手审批写入、裁决端点、骑手开户、媒体审核台、定位匿名化调度、定位异常扫描接线），需求歧义大且牵动契约 + 前端 + 迁移全链路，需要产品口径确认 |
+| **P1-11 交接唯一键、P2-4 跨夹收藏** | 需要**迁移 + 真库 IT**；本机 Docker 不可用（`docker info` 连不上 `dockerDesktopLinuxEngine`），无法验证 |
+| **P2-27 / P2-31 / 2.18 / P2-34** | 需求二选一或口径待定（在线开关语义、骑手放弃接单、告知兜底、证据保留期口径） |
+
+### 四、验证口径（本轮实际执行）
+
+- `mvn -o -pl feige-commerce,feige-infrastructure,feige-web -am -DskipTests test-compile` → **BUILD SUCCESS**；
+- 定制跑：`ErrandV4FulfillmentFlowTest`(33) + `ErrandRiderQuotaServerSideTest` + `ErrandSettlementIdempotencyTest`(11) + `ErrandHandoffServiceTest`(7) + `JooqRiderEligibilityTest`(7) + `V2ErrandOrderControllerTest`(33) + `V2RiderProfileControllerTest`(20) → **全绿，0 失败 0 错误**；
+- **全量单元测试**（`-am` 带全部上游模块，feige-kernel → feige-web 共 11 个模块）：**全绿，BUILD SUCCESS**（仅 feige-web 一个模块即 **835 项**）；
+- **前端**：`vitest run src/v2/pages-trade/errand-publish src/v2/pages-trade/errand-order` → **60 项全绿**（含新增的"超上限被本地拦截"用例）；
+- `node scripts/v2/check-contract-sync.mjs` → **EXIT=0**；
+- **风险门槛专项**（第三处编码收敛后重跑）：`ErrandRiskLevelTest`(9) + `ErrandOrderStateMachineTest`(14，原有测试钉住状态机等价性) + `ErrandV4FulfillmentFlowTest`(8) → **31 项全绿，BUILD SUCCESS**；
+- `node scripts/v2/check-schema-catalog.mjs` → **EXIT=0**（孤儿表 0/0，125 张表全部登记）；
+- `node scripts/v2/check-metric-emission.mjs` → **EXIT=0**（缺口与基线逐名一致）；
+- `openapi-typescript openapi.yaml --check` → **EXIT=0**（生成物已同步）。
+
+> 环境提示（供后续复现）：① 不带 `-am` 直接跑 `-pl feige-infrastructure` 会因 m2 里上游 jar 过期而报 `NoClassDefFoundError`（如 `ContentReviewSlaProbe`），**不是代码问题**；② surefire 的开关拼写是 `-Dsurefire.failIfNoSpecifiedTests=false`；③ 两个 `mvn` 进程并发写同一模块 `target/` 会让增量编译输出不一致（症状："找不到 `target/classes/...class`"），重跑一次即恢复，无需 `clean`；④ 中文输出会让 `grep` 判定为二进制并静默吞掉匹配行，需加 `-a`。
+
+> ⚠️ **测试绿 ≠ 生产正确**（本报告反复强调的口径）。本轮 10 项修复中，**P1-38 / P2-25 / P2-37 三项的正确性只有在真 MySQL + 真事务下才能被实证**，而 Docker 当前不可用，本轮的验证对这三项而言是**论证 + 单测 + 真库 IT 的间接覆盖**，不是直接实证。建议在 Docker 可用的环境补跑：① 连续错码 5 次后查 `errand_receipt_code.attempts` 与 `locked_until` 是否已落库；② 同一骑手并发接两张单是否有一张被配额拒绝。
+
+---
+
+## 三十一、总体判断
 
 跑腿业务的**代码质量本身是高的**：状态机严密、幂等到位、资金链路接线正确、测试全绿、前端页面完整、迁移脉络清晰。领域建模水平明显在线（如 `RiderQualification` 明确注释"拆成两个类型防止 V1 越权面复发"，是有意识的安全设计）。
 
@@ -2008,7 +2278,26 @@ P0-2 是"争议/违约没有裁决入口"；P0-4 是"媒体审核没有裁决入
 | 顺带 | 证据过期清理（P2-34）：补 `expires_at` 扫描（参与方不可见 + 媒体转回收），或把 `evidenceRetentionDays` 降级为展示口径并改契约 | 保留期承诺不执行的第二例；照片目前永久可见、永久留存 |
 | 顺带 | 媒体回收与复检接线（P2-35）：`reclaimExpired` 接调度循环；`media.virusScanRetry`/`media.transcode` 执行出口随 OSS/扫描引擎落地时补齐，并给复检队列加上限告警 | 回收站永不真正清空；默认部署下隔离态媒体每 2 分钟排一次永无执行的复检任务，队列无界堆积 |
 
-**判断**：跑腿业务离"能上线"还差第 1、2 条链路（供给侧 + 裁决侧）**与第 2.20 条（资金侧入账）、第 2.22 条（证据/媒体审核）**；离"合规"还差第 3 条（隐私）；离"资金安全"还差第 4 条（静默资损）；离"可运维"还差第 10 条（零可观测性）；离"能扛量"还差第 7、8 条。领域建模、资金/幂等/安全设计的水准是扎实的——资金侧的双重幂等（业务键 + 唯一键 + 换键拒绝）、命令队列的租约互斥、先出账后终态的崩溃窗口收敛尤其漂亮。缺口集中在**接入层**（缺端点/缺开户）、**后台循环**（缺补偿与索引）、**机制接线**（死代码）、**可观测性**（零覆盖）四处，均属补齐型工作而非重构。
+**第二十四轮追加（收官轮：一条方法论 + 一条小修）**：
+
+| 顺序 | 事项 | 理由 |
+|---|---|---|
+| 2.23 | **管理端提现页面（P2-36）**：`views/` 下补提现队列页（API 三个函数已绑定并有 javadoc，只差页面）；与 2.21 的申请入口一起决定"提现这条链到底做不做" | 用户提不了、管理员也没地方审；API 层写了没页面是本审查反复出现的形态 |
+| 方法论 | **CI 固化"operationId × 前端绑定"矩阵断言**：契约每个业务动作 → 至少一个前端绑定（显式白名单除外）；本轮用一条 shell 循环就证实了 21 绑定 + 4 零绑定，并证明零绑定组（交接）的孤立性 | 第 13 条门禁清单的第一条"业务动作有端点"应扩展为"有端点 + 有前端绑定"；否则 P1-10 这类"后端全、前端零"会持续再生 |
+| 方法论 | **P1-15 修复时同步补用户可见提示**：已接单超 N 小时未取货的订单，在发布者订单卡上给出可理解的文案与客服入口（现在连一个可点的动作都没有） | 本轮修正：前端诚实隐藏了领域会拒绝的动作，用户面对的是"冻结订单 + 无任何可截图反馈的错误"——这是产品级缺陷，不只后端缺口 |
+
+**第二十五轮追加（2.24 是并发正确性，与资金/配额安全同级——"校验被并发窗口掏空"是本次审查唯一一类真逻辑缺陷）**：
+
+| 顺序 | 事项 | 理由 |
+|---|---|---|
+| 2.24 | **接单配额串行化（P2-37）**：把 `acceptedCountToday` 的统计移入 `acceptInTx` 事务内，并对 `errand_rider_profile` 行做 `SELECT ... FOR UPDATE`（或建"骑手当日计数行"）按骑手串行；补一个**真并发** IT（多线程同时 accept 两单，断言第二单被配额拒） | 配额是契约声明的服务端上限，现状可被 N 路并发**完全绕过**；修复成本低（一处读位置 + 一把行锁），不修则"每日 N 单"形同虚设 |
+| 2.25 | **收货码核验幂等接线（P3-35）**：`ErrandReceiptCodeService.verify` 补 `tryClaim`（对齐 `ErrandEvidenceService.submitInTx:106` 的正确写法），或删掉死重放分支并把 javadoc 改成"重放由订单级 completed 短路兜住" | 现状是死码 + `UPDATE` 0 行空操作 + 不实注释；二选一即可，但注释必须与实现一致 |
+| 2.26 | **C 端幂等键消费（P3-36）**：`accept`/`dispute`/`cancel` 把键值传入领域（或至少入口做"同键同体重放"），`regenerate` 用上已算出的 `scopedKey`；与 P2-28 的管理端 12 处一并处置 | 契约对全部写端点声明"同键不同体 → 409 `IDEMPOTENT_KEY_REUSED`"，当前 C 端 4 处 + 管理端 12 处不兑现 |
+| 2.27 | **异议错误码对齐（P2-38）**：让重复异议真正返回 `ERRAND_DISPUTE_ALREADY_OPEN`（控制器在按 `awaitingConfirmation()` 分流**之前**先判 `disputeStatus==OPEN` 并抛该码），或把契约/前端文案/spec 一起改成状态机拒绝口径 | 四方依赖一个永不出现的码；不改则前端专属文案是死分支、用户收到的是暴露内部状态机的错 |
+
+**判断**：跑腿业务离"能上线"还差第 1、2 条链路（供给侧 + 裁决侧）**与第 2.20 条（资金侧入账）、第 2.22 条（证据/媒体审核）**；离"合规"还差第 3 条（隐私）；离"资金安全"还差第 4 条（静默资损）；离"可运维"还差第 10 条（零可观测性）；离"能扛量"还差第 7、8 条。领域建模、资金/幂等/安全设计的水准是扎实的——资金侧的双重幂等（业务键 + 唯一键 + 换键拒绝）、命令队列的租约互斥、先出账后终态的崩溃窗口收敛尤其漂亮。缺口集中在**接入层**（缺端点/缺开户/缺前端绑定）、**后台循环**（缺补偿与索引）、**机制接线**（死代码）、**可观测性**（零覆盖）四处，均属补齐型工作而非重构。
+
+**最终判断（二十五轮 + 修复期）**：本次审查 25 轮共 **61 项**（P0×4、P1×14、P2×31、P3×12），修复期又新增 1 项 P1-38（收货码错误计数被事务回滚 → 4 位码可枚举），**合计 62 项（P0×4、P1×15、P2×31、P3×12）**。其中 **4 个 P0 全部同根——"领域内核写完，接入层没接完"**：骑手审批（人）、争议裁决（人）、骑手开户（账）、媒体审核（人）。它们没有一个需要改领域模型，全部是"补端点 + 补调用 + 补前端绑定"的补齐型工作，且每一个都有自包含的修复路径（报告 2.20/2.22 已给出）。**最值得投入的不是逐条修，而是先把第 13 条门禁（八类存在性断言）立起来**——本次 62 项里绝大多数可以被那八条字符串级断言在开发期拦住，而它们的共同根因（写了没人接、接了没人读、读了没人判、键没人消费、计数在事务外算）只会以新的形态复发。领域层的水准（状态机、幂等、资金边界、崩溃窗口收敛）明显高于接入层的水准，这个反差本身就是最有信息量的结论。
 
 第十八轮把"缺口集中在接入层"这个判断推到了一个新形状：**同一个档案行的两半区各自坏在相反的一侧**——自助半区写得进、读得出，但没有任何判定读它（P2-27）；平台半区被判定读，但没有任何代码写它（P1-13）。前十七轮的缺口还可以说"等业务跑起来再补"，而 P1-13 不行：**契约声明的参数区间里有一部分（`requiredRiderTier ≥ 2`）从第一天起就必然失败**，且发布者无从归因。至此，"骑手"这条供给侧链路上共有 4 个独立断点：无审批（P0-1）、无等级（P1-13）、无时段/园区（P3-29）、在线开关无效（P2-27）——它们同根（平台半区无写入口），**必须作为一件事修，分开修会得到四个"看起来修好了"的假象**。
 
@@ -2022,10 +2311,15 @@ P0-2 是"争议/违约没有裁决入口"；P0-4 是"媒体审核没有裁决入
 
 第二十三轮检查证据与媒体存储面，找到一个**超出跑腿范围、影响整个平台媒体面**的断点（P0-4）：跑腿证据是媒体引用，而 `requireUsableEvidence` 要求 `moderation_state = APPROVED`——但**全仓没有任何生产代码能把一行媒体置为 APPROVED**。上传恒建 PENDING；审核队列收了条目却既没有人工决策端点（契约里根本没有 `/admin/moderation*`）、也没有机审提交者；唯一的"结论回写"桥 `applyModerationResult` 只有单测调用；`MediaObject.approved()/rejected()` 零调用者。于是每一张上传的图片永远停在 PENDING：租户一旦把证据策略设为 `REQUIRED`（契约允许、运营会选），取货/送达 100% 阻断且错误码不区分原因（用户无法归因为"平台没人审图"）；内容配图、评论配图、课表资料、下载签名、管理端素材库、内容封面同断。**这是 P0-2"裁决入口缺失"的同族第二例，而且出现在了更底层的基础设施域**——说明"审核类用例不接端点"不是某一次漏配，而是系统性倾向。附带两处：`errand_evidence.expires_at` 是 P1-7"保留期承诺不执行"的同族第二例（连扫描方法都没有，证据照片永久可见）；媒体状态机的五个出口（审核通过/拒绝/复检解除隔离/物理回收/转码）在生产环境**一个驱动器都没有**，其中三个有自认（job 排产无执行出口），两个没有（`applyModerationResult`、`reclaimExpired`）。
 
-**两个值得单独记住的形态**：
+第二十四轮（收官轮）改用机械化方法做契约↔前端消费面终检，**零新增 P0/P1**——这本身是结论：25 个 C 端跑腿操作里 21 个在小程序有完整绑定，4 个交接操作在两个前端**双重零绑定**（连 API 函数都没有，P1-10 证据升级），管理端 4 个操作与整个 V4 工作台均有绑定（管理端缺的是能力与痕迹，不是入口）。本轮真正的收获是**修正了 P1-15 的用户体验描述**：前端的状态常量与领域规则严格对齐（取消只在 UNPAID/PAID、异议只在待确认/售后），发布者在 ACCEPTED/PICKED_UP **看不到任何可点动作**——所以真实症状不是"按钮报无关错误"，而是"冻结订单 + 无可截图反馈的错误 + 只有一个打电话入口"。这让 P1-15 首先是一个产品级缺陷（无 affordance），其次才是后端缺口。另有两处小项：管理端提现队列有 API 无页面（P2-36，与 P2-33 叠加成双重不可达）；小程序唯一 WS 消费者是聊天页、订单页无订阅（P1-16 实时通道细节补强）。
+
+第二十五轮（收官后复检）把镜头从"**有没有**"转到"**并发/重复提交时语义是什么**"，一次拿到 2 个 P2 + 2 个 P3。最重的是 **P2-37：骑手当日接单配额是 TOCTOU 检查**——`acceptedCountToday` 在 `acceptOwnOrder` 的**事务外**算好、作为不可变入参传进 `acceptInTx`，`JooqRiderEligibility` 对档案行又只做普通读；同一骑手对两张不同订单并发接单时双双读到同一旧计数、双双通过、双双 CAS 成功，`daily-accepted-quota`（默认 20，契约明说"配额在 accept 时裁决"）从硬上限退化成参考值，且无任何 DB 约束（`rider_id` 上只有非唯一索引）兜底。它和第十四轮的 P2-25、第十六轮的 P1-11 归入**同一小族："看似完备的校验，被并发窗口或不对称实现掏空"**——这是本次审查里唯一一类真正的"逻辑不完整"（其余 57 项都是"没接上/没覆盖"）。第二个 P2（**P2-38**）是四方依赖、零方兑现的死错误码：契约、生成的 TS、前端专属文案、前端 spec 全都围绕 `ERRAND_DISPUTE_ALREADY_OPEN` 而设，服务端却**从不抛出**（用通用 `CONFLICT`，且那两处守卫因状态机前置而不可达），重复异议实际得到的是暴露内部状态的 `TRADE_STATE_TRANSITION_DENIED`。两个 P3 指向"幂等键装饰"在 C 端的再现：**P3-35** 收货码核验的幂等整段空转（只有 `lookup`+`complete`、**从无 `tryClaim`** → 重放分支是死码、`complete` 是 UPDATE-0-行的空操作，对照同库 `ErrandEvidenceService:106` 的正确写法可证是实现遗漏）；**P3-36** `regenerate` 算出 `scopedKey` 后成为死局部变量、`accept`/`dispute`/`cancel` 三个端点直接丢弃键值。本轮新沉淀一条可机械化断言：**"每个声明幂等键的端点，键值必须真的被消费（进入领域调用且存在 tryClaim）"**——它与第十七轮的"计数在事务外算"一起，补进第 13 条门禁。
+
+**几类值得单独记住的形态**：
 
 1. **"写了但没人调用"（死代码）共 8 个**（`escalate`、`markStale`、`markStaleSweep`、`anonymizeExpired`、`declareRiderDefault`、`requestWithdrawal`、`applyModerationResult`、`reclaimExpired`——后两个是平台媒体域，`requestWithdrawal` 有 javadoc 自认，其余没有），"缺端点"占 3 个（骑手审批、裁决动作、媒体审核台）。它们**没有一个是 bug，全是"未接线"**——但第二十轮的 `declareRiderDefault` 改变了这类问题的性质：前 4 个让能力不生效，这 1 个让**资金卡死无自愈**。第二十二轮又添了第 7 种更隐蔽的形状：**"接线齐备、前置条件缺席"**（P0-3）——不是没人调用，而是每一环都有人调用，只缺一个开户调用让第一跳必抛。第二十三轮的 P0-4 则是第 8 种：**"队列收了件、没人处理"**（媒体审核条目进队列后既无人工端点也无机审提交者，`applyModerationResult` 桥只有单测调用）——比死代码更难发现，因为每一层单独看都在正常工作。
 2. **门禁的结构性盲区是"隐身"而非"漏检"**：契约同步门禁只认 `openapi.yaml` 路由（不认事件契约）；指标门禁只检查"被点名的指标"（跑腿从未被点名 → 合法隐身）；单测用假仓储（盖不住真实 SQL/调度）。**不是门禁判错了，而是门禁的输入面里本来就没有这些对象**。第二十一轮的 P1-16 又添了一种隐身：**契约里只有 social 的 4 个通知端点**，commerce 通知从未进契约 → 契约门禁无从校验；写入侧测试全绿（"我写进去了"），读侧测试也只覆盖社交行——**消费者视角的断言从来不存在**。
 3. **第二十一轮新增形态："写了但没人读"（write-only sink）**——`JooqCommerceNotifier` 每行都写全、加密、落库，测试也过得去，但 `body_ciphertext` 全仓零读者、列表白名单把它排除、渠道默认 fail-closed 拒绝。它与形态 1（死代码）的区别是：死代码是"没人调用所以不执行"，sink 是"每次都认真执行，只是结果没有任何消费者"——**可观测性缺口（P2-13）与它叠加后，连"写进去了但没人看"这件事本身都不可见**。
+4. **第二十五轮新增形态："声明四方、兑现零方"+"校验被并发窗口掏空"**——前者（P2-38）是同一个事实（重复异议）被契约、生成的 TS、前端文案、前端 spec 四方共同依赖，实现侧却一个都不满足：错误码从不抛出、专属文案成死分支；它与前二十轮的"声明与实现脱节"同族，但**依赖方越多、越晚暴露**——单测只测实现自己，前端 spec 用 mock 假装服务端会回该码，两边都绿。后者（P2-37）是"校验看起来完备、却在事务外算好一个不可变快照再传进事务"，与 P2-25（收货码计数不对称）、P1-11（`compareAndSet` 漏 catch）合成本次审查**唯一一类真正的逻辑缺陷**（其余 58 项都是"没接上/没覆盖"）。识别它只需问一句：**这个被校验的值，是在事务内现算的，还是事务外算好拿进来的？**
 
-**修复成本提示**：第 13 条（门禁增强）成本最低、收益最高——三类"存在性断言"（业务动作有端点、事件契约有发布点、后台公开方法有调用者）都是字符串级检查，却能拦住累计 55 个问题里的大半。第十九轮又贡献了两条新的可断言形态：**"契约字段有没有判定读者"**（P1-14 的联系方式端点、P2-27 的 online 开关）与**"契约声明的幂等键有没有被消费"**（P2-28 的 12 个端点）；第二十轮的 P1-15/P2-30 则给出了最该补的一条：**"每个订单状态是否至少有一条出路"**（超时/用户取消/异议三者至少其一）——这条断言能直接抓住 ACCEPTED/PICKED_UP 这类无出口状态。第二十一轮的 P1-16 给出第五条：**"每条写入的通知行有没有读者"**（写侧存在 → 读侧白名单/分页方法存在 → 至少一条测试从读者视角断言可达）。第二十二轮的 P0-3 给出第六条，也是最该补的一条：**"每个跨上下文命令的收款方账户，在生产链路上有没有被创建过"**（`settlementAccountOf` 的每个用途 → 对应一个开户调用；没有即为必抛断点）——这条断言同时能抓住二手首次卖家的同构缺陷。第二十三轮的 P0-4 给出第七条：**"每个入队的审核条目有没有决策出口"**（队列有 insert → 必须有 decide 端点 + 结论回写调用；二者缺一即永 PENDING）——这条断言同时能抓住 P0-2（争议裁决）与 P2-28（幂等键）之外的所有"队列积压无人处理"形态。建议**与业务修复并行推进**，否则同类缺口会持续再生。
+**修复成本提示**：第 13 条（门禁增强）成本最低、收益最高——三类"存在性断言"（业务动作有端点、事件契约有发布点、后台公开方法有调用者）都是字符串级检查，却能拦住累计 61 个问题里的大半。第十九轮又贡献了两条新的可断言形态：**"契约字段有没有判定读者"**（P1-14 的联系方式端点、P2-27 的 online 开关）与**"契约声明的幂等键有没有被消费"**（P2-28 的 12 个端点）；第二十轮的 P1-15/P2-30 则给出了最该补的一条：**"每个订单状态是否至少有一条出路"**（超时/用户取消/异议三者至少其一）——这条断言能直接抓住 ACCEPTED/PICKED_UP 这类无出口状态。第二十一轮的 P1-16 给出第五条：**"每条写入的通知行有没有读者"**（写侧存在 → 读侧白名单/分页方法存在 → 至少一条测试从读者视角断言可达）。第二十二轮的 P0-3 给出第六条，也是最该补的一条：**"每个跨上下文命令的收款方账户，在生产链路上有没有被创建过"**（`settlementAccountOf` 的每个用途 → 对应一个开户调用；没有即为必抛断点）——这条断言同时能抓住二手首次卖家的同构缺陷。第二十三轮的 P0-4 给出第七条：**"每个入队的审核条目有没有决策出口"**（队列有 insert → 必须有 decide 端点 + 结论回写调用；二者缺一即永 PENDING）——这条断言同时能抓住 P0-2（争议裁决）与 P2-28（幂等键）之外的所有"队列积压无人处理"形态。第二十五轮的 P3-35/P3-36 给出第八条，也是本族里最"机械"的一条：**"每个声明 `Idempotency-Key` 的端点，键值必须被消费"**（键进入领域调用，且存在 `tryClaim`；否则即装饰）——它把 P2-28（管理端 12 处）与 C 端 4 处一次覆盖。建议**与业务修复并行推进**，否则同类缺口会持续再生。

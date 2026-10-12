@@ -28,6 +28,11 @@ export interface ComponentPanelGroup {
   items: ComponentPanelItem[]
 }
 
+/**
+ * 类目标签的**兜底**中文：查 i18n 的调用方应传入 labelOf（见 componentPanelGroups）。
+ * 这里保留一份是为了纯函数单测与非 Vue 消费方（脚本/未来运行时）不必依赖 i18n。
+ * 注册表侧不存在类目清单，故此处即 zh-CN 的出处；check-registry-labels.mjs 会与本文件对表。
+ */
 const CATEGORY_LABELS: Record<string, string> = {
   basic: '基础展示',
   layout: '布局',
@@ -35,10 +40,18 @@ const CATEGORY_LABELS: Record<string, string> = {
   business: '业务（受控）',
 }
 
+/** 类目标签解析器：由调用方注入本地化实现（编辑器传 i18n，单测/脚本用默认中文）。 */
+export type ComponentCategoryLabelResolver = (category: string) => string
+
+const defaultCategoryLabel: ComponentCategoryLabelResolver = (category) => CATEGORY_LABELS[category] ?? category
+
 const CATEGORY_ORDER = ['basic', 'layout', 'data', 'business'] as const
 
 /** 按目标端过滤后的组件面板分组；未支持当前端的组件不出现（不允许渲染不可用项）。 */
-export function componentPanelGroups(targets: readonly LowcodeTarget[] = ['h5', 'mini-program']): ComponentPanelGroup[] {
+export function componentPanelGroups(
+  targets: readonly LowcodeTarget[] = ['h5', 'mini-program'],
+  labelOf: ComponentCategoryLabelResolver = defaultCategoryLabel,
+): ComponentPanelGroup[] {
   const grouped = new Map<string, ComponentPanelItem[]>()
   for (const manifest of LOWCODE_COMPONENTS) {
     if (!manifest.supportedTargets.some((t) => targets.includes(t))) continue
@@ -56,15 +69,18 @@ export function componentPanelGroups(targets: readonly LowcodeTarget[] = ['h5', 
   }
   return CATEGORY_ORDER.filter((c) => grouped.has(c)).map((category) => ({
     category,
-    label: CATEGORY_LABELS[category] ?? category,
+    label: labelOf(category),
     items: grouped.get(category)!,
   }))
 }
 
 /**
- * 组件面板搜索（P0：30 组件的检索底线）：按显示名/类型 key/类目中文标签的
- * 大小写不敏感包含匹配过滤，保持注册表顺序与原分组结构。
+ * 组件面板搜索（P0：30 组件的检索底线）：按显示名/类型 key/类目（key 与当前语言标签）
+ * 的大小写不敏感包含匹配过滤，保持注册表顺序与原分组结构。
  * 空关键词 = 全量（即 componentPanelGroups 的原样输出）。
+ *
+ * 类目匹配走 `group.category`（协议 key，语言无关）**与** `group.label`（调用方已本地化的标签），
+ * 于是「布局」「layout」两种输入都能命中——不再回头查本模块的中文兜底表。
  */
 export function searchPanelItems(
   groups: ComponentPanelGroup[],
@@ -76,11 +92,11 @@ export function searchPanelItems(
   return groups
     .map((group) => {
       // 类目标签在分组层匹配（ComponentPanelItem 不携带 category——它属于分组）
-      const groupLabel = (CATEGORY_LABELS[group.category] ?? group.category).toLowerCase()
+      const groupKeys = `${group.category} ${group.label}`.toLowerCase()
       const items = group.items.filter((item) =>
         item.displayName.toLowerCase().includes(needle)
         || item.componentType.toLowerCase().includes(needle)
-        || groupLabel.includes(needle))
+        || groupKeys.includes(needle))
       return { ...group, items }
     })
     .filter((group) => group.items.length > 0)

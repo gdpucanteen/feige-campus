@@ -41,11 +41,6 @@ import org.jooq.Table;
  *
  * <p>删除是软删（deleted_at），条目指针随夹清空——favorite_item 的行只在夹语义内有效，
  * 留着它们会让"已删除收藏夹"仍可通过历史内容引用被探测。
- *
- * <p>{@link #moveToFolder}：favorite_item 没有反应引用列，因此先经
- * {@link JooqReactionRepository#favoritesInFolder}（有界：条目数 + 批次上限）解析出该反应指向的内容，
- * 再以 (from, content) DELETE + (to, content) INSERT 完成"移动"，PK 撞行即目标夹已含该条目，
- * 幂等返回 true。
  */
 public final class JooqFavoriteFolderRepository implements FavoriteRepository {
 
@@ -70,17 +65,12 @@ public final class JooqFavoriteFolderRepository implements FavoriteRepository {
             VERSION, ITEM_COUNT};
 
     static final int NAME_WIDTH = 64;
-    /** 单次移动解析的反应扫描上限：收藏夹条目远达不到这个量，超出即拒绝而不是悄悄扫全表。 */
-    static final int MOVE_SCAN_LIMIT = 500;
 
     private final DSLContext dsl;
-    private final JooqReactionRepository reactions;
     private final com.feige.v2.kernel.time.TimeProvider time;
 
-    public JooqFavoriteFolderRepository(DSLContext dsl, JooqReactionRepository reactions,
-                                        com.feige.v2.kernel.time.TimeProvider time) {
+    public JooqFavoriteFolderRepository(DSLContext dsl, com.feige.v2.kernel.time.TimeProvider time) {
         this.dsl = Objects.requireNonNull(dsl, "dsl");
-        this.reactions = Objects.requireNonNull(reactions, "reactions");
         this.time = Objects.requireNonNull(time, "time");
     }
 
@@ -142,46 +132,6 @@ public final class JooqFavoriteFolderRepository implements FavoriteRepository {
                 .and(DELETED_AT.isNull())
                 .orderBy(ID.asc())
                 .fetch(this::map);
-    }
-
-    @Override
-    public boolean moveToFolder(PublicId reactionId, PublicId fromFolderId, PublicId toFolderId) {
-        Objects.requireNonNull(reactionId, "reactionId");
-        Objects.requireNonNull(fromFolderId, "fromFolderId");
-        Objects.requireNonNull(toFolderId, "toFolderId");
-        if (fromFolderId.equals(toFolderId)) {
-            return true;
-        }
-        // 有界解析：该夹（所有者）条目对应的 FAVORITE 反应，批次上限见 MOVE_SCAN_LIMIT。
-        for (Reaction reaction : reactions.favoritesInFolder(fromFolderId, MOVE_SCAN_LIMIT)) {
-            if (!reactionId.equals(reaction.reactionId())) {
-                continue;
-            }
-            if (!reaction.active()) {
-                return false;
-            }
-            int moved = dsl.deleteFrom(ITEM)
-                    .where(field(name("folder_id"), byte[].class).eq(bytes(fromFolderId)))
-                    .and(field(name("content_id"), byte[].class).eq(bytes(reaction.targetId())))
-                    .and(field(name("target_type"), String.class).eq(reaction.targetType().name()))
-                    .execute();
-            try {
-                dsl.insertInto(ITEM)
-                        .set(field(name("folder_id"), byte[].class), bytes(toFolderId))
-                        .set(field(name("tenant_id"), Long.class), reaction.tenantId())
-                        .set(field(name("content_id"), byte[].class), bytes(reaction.targetId()))
-                        .set(field(name("target_type"), String.class), reaction.targetType().name())
-                        .set(field(name("created_at"), LocalDateTime.class), utc(time.now()))
-                        .execute();
-            } catch (RuntimeException ex) {
-                // 目标夹已含该内容 = 移动幂等成立；其余写入失败照抛。
-                if (!isDuplicateKey(ex)) {
-                    throw ex;
-                }
-            }
-            return moved > 0 || existsItem(toFolderId, reaction.targetId(), reaction.targetType());
-        }
-        return false;
     }
 
     @Override

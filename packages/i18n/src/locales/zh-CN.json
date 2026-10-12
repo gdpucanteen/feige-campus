@@ -1842,7 +1842,8 @@
           "fallbackBadge": "内置画布",
           "fallbackBanner": "预览服务未连接，已切换内置画布（保存/发布不受影响）",
           "fallbackRetry": "重试连接",
-          "fallbackDismiss": "关闭提示"
+          "fallbackDismiss": "关闭提示",
+          "regionEmpty": "该区域暂无组件：从左侧面板点击或拖入插入"
         },
         "validation": {
           "title": "校验面板",
@@ -2047,6 +2048,138 @@
           "importEmpty": "请先粘贴 JSON 内容",
           "importOk": "草稿已导入",
           "exportFailed": "导出失败，请稍后重试"
+        },
+        "componentNames": {
+          "container": "容器",
+          "text": "文本",
+          "rich-text": "富文本（受限 Markdown）",
+          "image": "图片",
+          "icon": "图标",
+          "divider": "分割线",
+          "spacer": "占位",
+          "badge": "标签",
+          "button": "按钮",
+          "stack": "纵向堆叠",
+          "row": "横向排列",
+          "grid": "网格",
+          "card": "卡片",
+          "tabs": "选项卡",
+          "collapse": "折叠面板",
+          "swiper-banner": "轮播 Banner",
+          "data-list": "数据列表",
+          "data-card": "数据卡片",
+          "empty-state": "空态",
+          "loading-state": "加载态",
+          "error-state": "错误态",
+          "load-more": "加载更多",
+          "activity-entry": "活动入口",
+          "activity-countdown": "活动倒计时",
+          "signup-entry": "报名入口",
+          "product-info": "商品信息",
+          "product-gallery": "商品图集",
+          "product-purchase-entry": "原生购买入口",
+          "login-gate": "登录闸门",
+          "native-order-status": "原生订单状态"
+        },
+        "componentCategories": {
+          "basic": "基础展示",
+          "layout": "布局",
+          "data": "数据",
+          "business": "业务（受控）"
+        },
+        "actionNames": {
+          "navigate": "页面跳转",
+          "login-gate": "登录后继续",
+          "open-modal": "弹出提示",
+          "copy-text": "复制文本",
+          "call-phone": "拨打电话",
+          "share": "分享",
+          "track-event": "埋点上报",
+          "native-business-action": "原生业务动作"
+        },
+        "actionDescs": {
+          "navigate": "跳转到登记的内部页面、小程序/H5 路由或受限外链",
+          "login-gate": "未登录先登录，登录后继续执行另一动作",
+          "open-modal": "弹出标题+正文的内容提示框",
+          "copy-text": "把指定文本复制到剪贴板",
+          "call-phone": "唤起拨号盘拨打指定号码",
+          "share": "唤起分享面板",
+          "track-event": "上报一个行为事件（可带 literal 参数）",
+          "native-business-action": "打开受控原生业务流程（如二手发布）"
+        },
+        "actionFieldLabels": {
+          "navigate": {
+            "target": "跳转目标类型",
+            "pageKey": "页面标识",
+            "route": "路由",
+            "externalUrl": "外链地址"
+          },
+          "login-gate": {
+            "continueActionId": "登录后继续的动作"
+          },
+          "open-modal": {
+            "title": "标题",
+            "content": "正文"
+          },
+          "copy-text": {
+            "text": "复制的文本"
+          },
+          "call-phone": {
+            "phoneNumber": "电话号码"
+          },
+          "share": {
+            "title": "分享标题"
+          },
+          "track-event": {
+            "eventKey": "事件 key"
+          },
+          "native-business-action": {
+            "nativeActionKey": "注册动作 key"
+          }
+        },
+        "dataSources": {
+          "ds-activity-list": "活动列表",
+          "ds-activity-detail": "活动详情",
+          "ds-product-summary": "商品详情摘要",
+          "ds-product-list": "在售商品列表"
+        },
+        "templateNames": {
+          "campus-home-v1": "校园首页",
+          "activity-detail-v1": "活动详情",
+          "product-detail-v1": "商品详情"
+        },
+        "templateDescs": {
+          "campus-home-v1": "头部、Banner、快捷入口、活动列表、底部操作",
+          "activity-detail-v1": "封面、标题、时间与倒计时、富文本、报名入口、推荐",
+          "product-detail-v1": "图集、标题与卖点、服务承诺、详情、推荐、原生购买入口"
+        },
+        "styleLabels": {
+          "width": "宽度",
+          "height": "高度",
+          "left": "横向位置",
+          "top": "纵向位置",
+          "padding": "内边距",
+          "margin": "外边距",
+          "backgroundColor": "背景色",
+          "color": "文字色",
+          "borderColor": "边框色",
+          "fontSize": "字号",
+          "fontWeight": "字重",
+          "textAlign": "对齐",
+          "borderRadius": "圆角",
+          "borderWidth": "边框粗细",
+          "boxShadow": "阴影",
+          "opacity": "透明度",
+          "overflow": "溢出"
+        },
+        "styleHints": {
+          "width": "数字或 100% / 200rpx / 12px 之类受限串",
+          "height": "数字或 100% / 200rpx / 12px 之类受限串",
+          "left": "自由定位用；画布拖拽会写回这里",
+          "top": "自由定位用；画布拖拽会写回这里",
+          "padding": "数值与单位两段都要填",
+          "margin": "数值与单位两段都要填",
+          "boxShadow": "只允许字母/数字/空格与 . % _ -（受限字符集）"
         }
       },
       "roles": {

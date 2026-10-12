@@ -37,7 +37,7 @@ vi.mock('@/v2/api/session', () => ({
 vi.mock('element-plus', () => ({ ElMessage: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }, ElMessageBox: { confirm: vi.fn().mockResolvedValue('confirm'), alert: vi.fn().mockResolvedValue('ok') } }))
 vi.mock('vue-router', () => ({ useRoute: () => ({ params: {}, query: {}, path: '/v2/users', meta: { title: '用户管理' } }), useRouter: () => ({ push: vi.fn() }), createRouter: vi.fn(() => ({ beforeEach: vi.fn() })), createWebHistory: vi.fn(), RouterView: { template: '<div class="router-view" />' } }))
 vi.mock('@/router', () => ({ routes: [{ path: '/v2', meta: { title: '管理功能', icon: 'Connection' }, children: [{ path: 'users', meta: { title: '用户管理', icon: 'UserFilled' } }] }] }))
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s, locale: { value: 'zh-CN' } }) }))
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s, te: () => false, locale: { value: 'zh-CN' } }) }))
 vi.mock('@/stores', () => ({ useAppStore: () => ({ darkMode: false, toggleDarkMode: vi.fn(), initTheme: vi.fn(), destroyTheme: vi.fn(), sidebarCollapsed: false, toggleSidebar: vi.fn(), fontSize: 14, unreadCount: 0, setUnreadCount: vi.fn() }) }))
 vi.mock('@feige/ui', () => ({ ErrorBoundary: { template: '<div class="error-boundary"><slot /></div>' }, LanguageSwitcher: { template: '<div class="language-switcher" />' } }))
 vi.mock('@feige/i18n', () => ({ default: { global: { locale: { value: 'zh-CN' } } }, initLocaleModules: vi.fn().mockResolvedValue({ initialized: true }), syncLocaleToBackend: vi.fn() }))

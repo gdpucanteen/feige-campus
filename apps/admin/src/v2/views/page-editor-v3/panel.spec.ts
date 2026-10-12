@@ -62,6 +62,19 @@ describe('searchPanelItems（P0 组件检索）', () => {
     expect(hit[0]!.category).toBe('layout')
   })
 
+  it('类目标签由调用方注入（i18n 出口），搜索按注入后的标签与语言无关的 key 双路命中', () => {
+    const localized = componentPanelGroups(undefined, (category) => `X-${category}`)
+    expect(localized.map((g) => g.label)).toEqual(['X-basic', 'X-layout', 'X-data', 'X-business'])
+    // 注入的标签参与匹配：日文/英文界面下输入本地化类目名也能命中整组
+    const byLabel = searchPanelItems(localized, 'X-DATA')
+    expect(byLabel).toHaveLength(1)
+    expect(byLabel[0]!.category).toBe('data')
+    // 协议 key 也参与匹配（语言无关）：输入 layout 命中 layout 全组
+    const byKey = searchPanelItems(localized, 'layout')
+    expect(byKey).toHaveLength(1)
+    expect(byKey[0]!.category).toBe('layout')
+  })
+
   it('无命中返回空数组（不保留空分组）', () => {
     expect(searchPanelItems(groups, '不存在的组件')).toEqual([])
   })

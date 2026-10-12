@@ -310,6 +310,15 @@ class V2ErrandOrderControllerTest {
                         .content(acceptBody()))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        // 坐标越界（P2-20）：契约、DTO、应用层、领域层原先四层全缺，任意 double（含 NaN/±Infinity）
+        // 都能作为"可信首点"落库；现在 DTO 层就拦下，请求不进入应用服务。
+        mvc.perform(post("/api/v2/errand/orders/{id}/accept", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content(acceptBody().replace("\"latitude\":30.6586", "\"latitude\":120.0")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
         mvc.perform(post("/api/v2/errand/orders/{id}/accept", V2CommerceEndpointHarness.ORDER.value())
                         .contentType("application/json")
                         .content(acceptBody()))
@@ -476,6 +485,30 @@ class V2ErrandOrderControllerTest {
     }
 
     @Test
+    @DisplayName("POST /{id}/dispute：重复异议 → 409 ERRAND_DISPUTE_ALREADY_OPEN（分流前拦下，不暴露状态机拒绝）")
+    void duplicateDisputeUsesRegisteredErrorCode() throws Exception {
+        // 订单已处于 DISPUTED：不再是 awaitingConfirmation，若不做前置守卫会被分流到售后期分支，
+        // 在那里撞上 DISPUTED → POST_COMPLETION_DISPUTE 的状态机拒绝（P2-38）。
+        ErrandOrder disputed = V2CommerceEndpointHarness.errandOrder(ErrandOrderState.DISPUTED,
+                V2CommerceEndpointHarness.STUDENT, V2CommerceEndpointHarness.RIDER, null);
+        when(disputed.dispute()).thenReturn(new ErrandOrder.Dispute(
+                com.feige.v2.commerce.domain.errand.ErrandDisputeStatus.OPEN, "NOT_DELIVERED", "没收到货",
+                V2CommerceEndpointHarness.STUDENT, V2CommerceEndpointHarness.T0, null, null));
+        when(errands.findForParticipant(anyLong(), any(), any())).thenReturn(disputed);
+
+        mvc.perform(post("/api/v2/errand/orders/{id}/dispute", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content("{\"category\":\"NOT_DELIVERED\",\"description\":\"再提一次\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("ERRAND_DISPUTE_ALREADY_OPEN"));
+
+        verify(errands, never()).openDispute(any(OpenDispute.class), any());
+        verify(errands, never()).openPostCompletionDispute(any(OpenDispute.class), any());
+    }
+
+    @Test
     @DisplayName("POST /{id}/cancel：取消原因与备注合成一句主张文本，closeKind 固定 USER_CANCEL")
     void cancelPublisherOrder() throws Exception {
         when(errands.cancel(any(), any())).thenReturn(V2CommerceEndpointHarness.errandOrder(
@@ -619,6 +652,15 @@ class V2ErrandOrderControllerTest {
                                 + "\"serviceWindowStart\":\"2026-03-01T00:00:00Z\","
                                 + "\"serviceWindowEnd\":\"2026-03-01T01:00:00Z\","
                                 + "\"feeAmountMinor\":1200,\"currency\":\"CNY\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        // 上限（P2-15）：天文数字会让完成时的金额运算溢出、订单再也无法完成，入口就必须拦下。
+        // 除 fee 外全部合法（直接复用 createBody 只换金额），确保拒绝来自 upper bound 本身。
+        mvc.perform(post("/api/v2/errand/orders")
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content(createBody().replace("\"feeAmountMinor\":1200", "\"feeAmountMinor\":10000001")))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
         mvc.perform(post("/api/v2/errand/orders")

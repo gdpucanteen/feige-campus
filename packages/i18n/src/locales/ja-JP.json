@@ -1853,7 +1853,8 @@
           "fallbackBadge": "内蔵キャンバス",
           "fallbackBanner": "プレビューサービス未接続のため内蔵キャンバスへ切替（保存/公開は影響なし）",
           "fallbackRetry": "再接続",
-          "fallbackDismiss": "閉じる"
+          "fallbackDismiss": "閉じる",
+          "regionEmpty": "このエリアにはまだコンポーネントがありません。左のパネルからクリックまたはドラッグして挿入してください"
         },
         "validation": {
           "title": "検証パネル",
@@ -2058,6 +2059,138 @@
           "importEmpty": "先に JSON を貼り付けてください",
           "importOk": "下書きを読み込みました",
           "exportFailed": "書き出しに失敗しました。後で再試行してください。"
+        },
+        "componentNames": {
+          "container": "コンテナ",
+          "text": "テキスト",
+          "rich-text": "リッチテキスト（制限付き Markdown）",
+          "image": "画像",
+          "icon": "アイコン",
+          "divider": "区切り線",
+          "spacer": "スペーサー",
+          "badge": "バッジ",
+          "button": "ボタン",
+          "stack": "縦積み",
+          "row": "横並び",
+          "grid": "グリッド",
+          "card": "カード",
+          "tabs": "タブ",
+          "collapse": "アコーディオン",
+          "swiper-banner": "カルーセルバナー",
+          "data-list": "データリスト",
+          "data-card": "データカード",
+          "empty-state": "空状態",
+          "loading-state": "読み込み中",
+          "error-state": "エラー状態",
+          "load-more": "さらに読み込む",
+          "activity-entry": "イベント導線",
+          "activity-countdown": "イベント残り時間",
+          "signup-entry": "申し込み導線",
+          "product-info": "商品情報",
+          "product-gallery": "商品ギャラリー",
+          "product-purchase-entry": "ネイティブ購入導線",
+          "login-gate": "ログインゲート",
+          "native-order-status": "ネイティブ注文状況"
+        },
+        "componentCategories": {
+          "basic": "基本表示",
+          "layout": "レイアウト",
+          "data": "データ",
+          "business": "ビジネス（制御あり）"
+        },
+        "actionNames": {
+          "navigate": "ページ遷移",
+          "login-gate": "ログイン後に続行",
+          "open-modal": "ダイアログ表示",
+          "copy-text": "テキストをコピー",
+          "call-phone": "電話をかける",
+          "share": "シェア",
+          "track-event": "イベント送信",
+          "native-business-action": "ネイティブ業務アクション"
+        },
+        "actionDescs": {
+          "navigate": "登録済みの内部ページ、ミニプログラム/H5 ルート、または許可された外部リンクへ遷移します",
+          "login-gate": "未ログインならログインを挟み、ログイン後に別のアクションを続行します",
+          "open-modal": "タイトルと本文のダイアログを表示します",
+          "copy-text": "指定したテキストをクリップボードにコピーします",
+          "call-phone": "発信画面を開いて指定の番号に電話します",
+          "share": "共有パネルを開きます",
+          "track-event": "行動イベントを送信します（literal パラメータ可）",
+          "native-business-action": "制御されたネイティブ業務フローを開きます（例：中古出品）"
+        },
+        "actionFieldLabels": {
+          "navigate": {
+            "target": "遷移先の種類",
+            "pageKey": "ページ識別子",
+            "route": "ルート",
+            "externalUrl": "外部リンク URL"
+          },
+          "login-gate": {
+            "continueActionId": "ログイン後に続行するアクション"
+          },
+          "open-modal": {
+            "title": "タイトル",
+            "content": "本文"
+          },
+          "copy-text": {
+            "text": "コピーするテキスト"
+          },
+          "call-phone": {
+            "phoneNumber": "電話番号"
+          },
+          "share": {
+            "title": "シェアタイトル"
+          },
+          "track-event": {
+            "eventKey": "イベント key"
+          },
+          "native-business-action": {
+            "nativeActionKey": "登録アクション key"
+          }
+        },
+        "dataSources": {
+          "ds-activity-list": "イベント一覧",
+          "ds-activity-detail": "イベント詳細",
+          "ds-product-summary": "商品詳細サマリー",
+          "ds-product-list": "出品中商品一覧"
+        },
+        "templateNames": {
+          "campus-home-v1": "キャンパスホーム",
+          "activity-detail-v1": "イベント詳細",
+          "product-detail-v1": "商品詳細"
+        },
+        "templateDescs": {
+          "campus-home-v1": "ヘッダー、バナー、クイック導線、イベント一覧、下部アクション",
+          "activity-detail-v1": "カバー、タイトル、日時と残り時間、リッチテキスト、申し込み導線、おすすめ",
+          "product-detail-v1": "ギャラリー、タイトルとセールスポイント、サービス保証、詳細、おすすめ、ネイティブ購入導線"
+        },
+        "styleLabels": {
+          "width": "幅",
+          "height": "高さ",
+          "left": "横位置",
+          "top": "縦位置",
+          "padding": "内側の余白",
+          "margin": "外側の余白",
+          "backgroundColor": "背景色",
+          "color": "文字色",
+          "borderColor": "枠線色",
+          "fontSize": "文字サイズ",
+          "fontWeight": "文字の太さ",
+          "textAlign": "文字揃え",
+          "borderRadius": "角丸",
+          "borderWidth": "枠線の太さ",
+          "boxShadow": "影",
+          "opacity": "不透明度",
+          "overflow": "はみ出し"
+        },
+        "styleHints": {
+          "width": "数値、または 100% / 200rpx / 12px のような制限付き文字列",
+          "height": "数値、または 100% / 200rpx / 12px のような制限付き文字列",
+          "left": "自由配置用。キャンバスのドラッグ結果がここに書き戻されます",
+          "top": "自由配置用。キャンバスのドラッグ結果がここに書き戻されます",
+          "padding": "数値と単位の両方を入力してください",
+          "margin": "数値と単位の両方を入力してください",
+          "boxShadow": "英数字、空白、および . % _ - のみ使用できます（制限付き文字集合）"
         }
       },
       "roles": {

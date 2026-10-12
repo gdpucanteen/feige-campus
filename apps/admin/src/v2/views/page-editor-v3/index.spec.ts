@@ -95,6 +95,8 @@ vi.mock('vue-i18n', () => ({
       }
       return resolved
     },
+    // te 用于注册表派生标签的「键存在性」判定（见 index.vue registryLabel）
+    te: (key: string) => resolveKey(key) !== key,
   }),
 }))
 import { instantiateTemplate } from '../../../../../../packages/api-contract/src/lowcode/templates'

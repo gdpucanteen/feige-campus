@@ -1395,7 +1395,8 @@
                     "fallbackBadge": "Built-in canvas",
                     "fallbackBanner": "Preview service unreachable — switched to the built-in canvas (save/publish unaffected)",
                     "fallbackRetry": "Retry",
-                    "fallbackDismiss": "Dismiss"
+                    "fallbackDismiss": "Dismiss",
+                    "regionEmpty": "No components in this region yet — click or drag from the left panel to insert"
                 },
                 "validation": {
                     "title": "Validation",
@@ -1600,6 +1601,138 @@
                     "importEmpty": "Paste the JSON content first",
                     "importOk": "Draft imported",
                     "exportFailed": "Export failed. Please retry later."
+                },
+                "componentNames": {
+                    "container": "Container",
+                    "text": "Text",
+                    "rich-text": "Rich text (restricted Markdown)",
+                    "image": "Image",
+                    "icon": "Icon",
+                    "divider": "Divider",
+                    "spacer": "Spacer",
+                    "badge": "Badge",
+                    "button": "Button",
+                    "stack": "Vertical stack",
+                    "row": "Horizontal row",
+                    "grid": "Grid",
+                    "card": "Card",
+                    "tabs": "Tabs",
+                    "collapse": "Collapse panel",
+                    "swiper-banner": "Carousel banner",
+                    "data-list": "Data list",
+                    "data-card": "Data card",
+                    "empty-state": "Empty state",
+                    "loading-state": "Loading state",
+                    "error-state": "Error state",
+                    "load-more": "Load more",
+                    "activity-entry": "Activity entry",
+                    "activity-countdown": "Activity countdown",
+                    "signup-entry": "Sign-up entry",
+                    "product-info": "Product info",
+                    "product-gallery": "Product gallery",
+                    "product-purchase-entry": "Native purchase entry",
+                    "login-gate": "Login gate",
+                    "native-order-status": "Native order status"
+                },
+                "componentCategories": {
+                    "basic": "Basic display",
+                    "layout": "Layout",
+                    "data": "Data",
+                    "business": "Business (controlled)"
+                },
+                "actionNames": {
+                    "navigate": "Navigate",
+                    "login-gate": "Continue after login",
+                    "open-modal": "Show dialog",
+                    "copy-text": "Copy text",
+                    "call-phone": "Call phone",
+                    "share": "Share",
+                    "track-event": "Track event",
+                    "native-business-action": "Native business action"
+                },
+                "actionDescs": {
+                    "navigate": "Jump to a registered internal page, mini-program/H5 route, or an allowlisted external link",
+                    "login-gate": "Require login first, then continue with another action",
+                    "open-modal": "Show a dialog with a title and a body",
+                    "copy-text": "Copy the given text to the clipboard",
+                    "call-phone": "Open the dialer to call the given number",
+                    "share": "Open the share sheet",
+                    "track-event": "Report a behavior event (optionally with literal params)",
+                    "native-business-action": "Open a controlled native business flow (e.g. secondhand listing)"
+                },
+                "actionFieldLabels": {
+                    "navigate": {
+                        "target": "Target type",
+                        "pageKey": "Page key",
+                        "route": "Route",
+                        "externalUrl": "External URL"
+                    },
+                    "login-gate": {
+                        "continueActionId": "Action to continue with"
+                    },
+                    "open-modal": {
+                        "title": "Title",
+                        "content": "Body"
+                    },
+                    "copy-text": {
+                        "text": "Text to copy"
+                    },
+                    "call-phone": {
+                        "phoneNumber": "Phone number"
+                    },
+                    "share": {
+                        "title": "Share title"
+                    },
+                    "track-event": {
+                        "eventKey": "Event key"
+                    },
+                    "native-business-action": {
+                        "nativeActionKey": "Registered action key"
+                    }
+                },
+                "dataSources": {
+                    "ds-activity-list": "Activity list",
+                    "ds-activity-detail": "Activity detail",
+                    "ds-product-summary": "Product detail summary",
+                    "ds-product-list": "On-sale product list"
+                },
+                "templateNames": {
+                    "campus-home-v1": "Campus home",
+                    "activity-detail-v1": "Activity detail",
+                    "product-detail-v1": "Product detail"
+                },
+                "templateDescs": {
+                    "campus-home-v1": "Header, banner, quick entries, activity list, bottom actions",
+                    "activity-detail-v1": "Cover, title, time and countdown, rich text, sign-up entry, recommendations",
+                    "product-detail-v1": "Gallery, title and selling points, service promises, details, recommendations, native purchase entry"
+                },
+                "styleLabels": {
+                    "width": "Width",
+                    "height": "Height",
+                    "left": "Horizontal position",
+                    "top": "Vertical position",
+                    "padding": "Padding",
+                    "margin": "Margin",
+                    "backgroundColor": "Background color",
+                    "color": "Text color",
+                    "borderColor": "Border color",
+                    "fontSize": "Font size",
+                    "fontWeight": "Font weight",
+                    "textAlign": "Text align",
+                    "borderRadius": "Corner radius",
+                    "borderWidth": "Border width",
+                    "boxShadow": "Shadow",
+                    "opacity": "Opacity",
+                    "overflow": "Overflow"
+                },
+                "styleHints": {
+                    "width": "A number, or a restricted string such as 100% / 200rpx / 12px",
+                    "height": "A number, or a restricted string such as 100% / 200rpx / 12px",
+                    "left": "Used for free positioning; canvas drags write back here",
+                    "top": "Used for free positioning; canvas drags write back here",
+                    "padding": "Both the value and the unit are required",
+                    "margin": "Both the value and the unit are required",
+                    "boxShadow": "Only letters, digits, spaces and . % _ - are allowed (restricted character set)"
                 }
             },
             "roles": {

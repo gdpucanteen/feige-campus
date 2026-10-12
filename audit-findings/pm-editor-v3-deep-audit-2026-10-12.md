@@ -437,3 +437,142 @@ packages/i18n/package.json                  # + check-params、verify-all/test �
 
 
 
+
+---
+
+## 14. 第八轮：注册表派生标签本地化 + 第五道门禁（`check-registry-labels.mjs`）
+
+### 14.1 缺口
+
+前七轮把**编辑器自己写的文案**全部键化了（`pe('…')`），但有一类字串不在编辑器里、却**直接渲染在编辑器 UI 上**——
+它们由 `packages/api-contract/src/lowcode/*` 的注册表携带，全部是**硬编码中文**：
+
+| 出处 | 条目 | 渲染在哪里 |
+| --- | --- | --- |
+| `component-registry.ts` | 30 个 `displayName` | 组件面板项名、面板悬浮提示、`FallbackNode` 类型 chip |
+| `panel.ts` `CATEGORY_LABELS` | 4 个类目标签 | 组件面板分组标题 |
+| `action-registry.ts` | 8 个 `displayName` + 8 条 `description` + 12 个字段 `label` | 动作类型下拉、类型说明行、动作表单字段标签 |
+| `data-source-registry.ts` | 4 个 `displayName` | 数据源下拉、绑定行 |
+| `templates.ts` | 3 个 `displayName` + 3 条 `description` | 模板卡片 |
+| `style-spec.ts` | 17 个 `label` + 7 条 `hint` | 样式面板 label 的悬浮提示 |
+
+**合计 96 条**。en-US / ja-JP / zh-TW 下它们一律显示简体中文——键门禁全绿，用户却看到错语言。
+这是 i18n 线**唯一一类系统性缺口**：不是"某个键没翻"，而是"整类字串压根没进语言包"。
+
+### 14.2 分层决策（先划边界，再动手）
+
+注册表里的中文有两类，处置方式**必须分开**，否则会把契约搞坏：
+
+| 层 | 内容 | 处置 | 理由 |
+| --- | --- | --- | --- |
+| **A 选择名 / 控件标签** | 组件名、类目、动作名与说明、数据源名、模板名与描述、样式标签与提示 | **本轮本地化（96 键）** | 运营**按名字点选**；语言不对就点错 |
+| **B 撰写态散文** | `propsSchema.description`（属性面板 `?` 悬浮提示）、动作/数据源字段 `description`、发布校验消息 | **保留中文，另立卡** | 这些是**契约注记**（发布校验器、运行时降级文案共用同一出处），按语言分叉会让"同一约束的两种表述"并存；且量大（数百条），草率机翻**比准确的中文注记更糟**——与本项目"宁可中文，不要假译文"的门禁哲学冲突 |
+
+层 A 的 zh-CN 值**逐字等于注册表原文**，因此既有中文断言一行不漂（实测 130 个编辑器用例零改动即绿）。
+
+### 14.3 实现
+
+**`index.vue`**：新增 `registryLabel(key, fallback)`——`te()` 命中则取译文，否则回退注册表原文
+（历史草稿可能含未登记键 / 新增组件未同步 i18n 时不把 `componentNames.xxx` 裸键漏到界面）。
+其上派生 9 个出口：`componentNameOf` / `componentCategoryOf` / `actionNameOf` / `actionDescOf` /
+`actionFieldLabelOf` / `dataSourceNameOf` / `templateNameOf` / `templateDescOf` / `styleTitleOf`。
+`FallbackNode.vue` 的 chip 同口径（键缺失回退 `fallbackDisplayName`）。
+
+**`panel.ts`**：`componentPanelGroups(targets, labelOf?)` 新增类目标签解析器参数——纯函数不依赖 i18n，
+由调用方注入（编辑器传 i18n，单测/脚本用默认中文）。`searchPanelItems` 不再回头查模块内的中文兜底表，
+改为匹配 `group.category`（协议 key，语言无关）**与** `group.label`（已本地化）双路——
+于是「布局」与 `layout` 两种输入都能命中；日文/英文界面下输入本地化类目名也能命中整组。
+
+**`style-spec.ts`**：`padding` / `margin` 的 hint 由 `'{值, 单位} 两段都要填'` 改为 `'数值与单位两段都要填'`。
+原写法里的 `{值, 单位}` 会**与 vue-i18n 的插值语法撞车**（被当作插值占位符编译）——
+这个隐患只在"字串要进语言包"之后才暴露，留在契约里不进 i18n 时看不出来。
+
+**键位**（`admin.v2.pageEditor.*`）：`componentNames.<type>`、`componentCategories.<category>`、
+`actionNames.<type>`、`actionDescs.<type>`、`actionFieldLabels.<type>.<field>`（字段 key 仅在动作内唯一，故按动作限定）、
+`dataSources.<sourceId>`、`templateNames.<key>`、`templateDescs.<key>`、`styleLabels.<key>`、`styleHints.<key>`。
+
+### 14.4 第五道门禁：`check-registry-labels.mjs`
+
+键加了，还会有**下一次**"注册表新增组件、i18n 没跟上"。所以补一道**双向钉住**的门禁：
+
+- (a) 注册表里的每条标签，在**四语言** `admin.json` 的 `admin.v2.pageEditor.<键>` 都必须存在；
+- (b) **zh-CN 的值必须与注册表中文逐字相同**——中文只能改注册表一处，改完本门禁要求同步 i18n；
+  反向（只改 i18n 不改注册表）同样当场判红。
+- en/ja/tw 的"是否真译"仍由 `check-translation-placeholders` 负责，两道门禁职责不重叠。
+- **六类分母自检**：组件 30 / 动作 8 / 数据源 4 / 模板 3 / 样式 17 / 类目 4，任何一类抽不到预期条数即报错——
+  防止正则解析规则悄悄失效后"空转全绿"。
+- 用正则读 `.ts` 源码（不引入编译器依赖），按「起始标记切块」解析，跨行书写也不会把相邻对象串起来。
+
+接线：`package.json` 新增 `check-registry-labels`，并追加进 `verify-all` 与 `test`。
+
+### 14.5 验证（当轮实测）
+
+| 项 | 结果 |
+| --- | --- |
+| 五道 i18n 门禁串联 | 全绿（键一致 / 模块一致 / 无占位 / 参数一致 / **96 键 × 4 语言逐字对齐**）|
+| 编辑器测试 | **130 passed**（6 文件，含新增 4 例）|
+| admin 全量测试 | **780 passed / 2 failed**（详见 14.7）|
+| `vue-tsc --noEmit` | exit 0 |
+| `eslint`（改动的 12 个文件）| exit 0 |
+| `aggregate-locales` + `tsc` 重建 dist | 成功，`dist/locales/*/admin.json` 抽查四语言均已生效 |
+| `check-frontend-bugs` BUG-4 | 编辑器目录 **0 处**（全仓 58 → 53，清掉的正是编辑器这 5 处）|
+
+**负向验证（三例，全部 exit 1，还原后 exit 0）**：
+
+| 注入 | 门禁输出 |
+| --- | --- |
+| zh-CN `componentNames.container` 改为 `容器X` | 「与注册表不一致 → i18n「容器X」≠ 注册表「容器」」 |
+| en-US 删掉 `actionNames.share` 与 `styleHints.margin` | 两行「缺键」 |
+| 注册表 `原生订单状态` 改为 `原生订单状态（新）` | 「i18n「原生订单状态」≠ 注册表「原生订单状态（新）」」 |
+
+> 还原方式沿用 §12 教训：**文件备份 + `cp`**，不用 `git checkout --`。
+
+**新增测试**：
+
+- `registry-labels.spec.ts`（新文件，3 例）：把 vue-i18n 替身换成「可切换键存在性 + 可辨识返回值」的探针，
+  钉住两条接线——键存在时取译文（不夹带注册表中文）；键缺失时**回退注册表原文**，
+  断言文本**不含 `componentNames`**（裸键漏渲染是本轮引入的真实风险，必须有牙）；未登记类型回退类型 key 本身。
+- `panel.spec.ts` +1 例：类目标签由调用方注入（`labelOf` 生效），且搜索对「注入后的本地化标签」
+  与「语言无关的协议 key」**双路命中**。
+
+### 14.6 附加修复：`te` 缺失导致冒烟测试红
+
+`index.vue` / `FallbackNode.vue` 开始用 `te()`，而三处 vue-i18n 替身只提供了 `t`：
+`routes-smoke.spec.ts` 挂载编辑器即 `te is not a function`。已给三处替身补 `te`
+（`routes-smoke` / `layout-interactions` / `layout-views`；后两处为同类加固——它们的替身也无 `te`）。
+另给 `index.spec.ts` 的替身补 `te`（用真实 zh-CN 判定键存在性）。
+
+### 14.7 已登记、未处置（越界 / 在途冲突，交对应线）
+
+1. **层 B 散文**（见 14.2 表）：`propsSchema.description`、动作/数据源字段 `description`、发布校验消息。
+   量数百条，需与契约侧一起定"是否按语言分叉"的策略，不是纯前端能拍的板。
+2. **其余 53 处硬编码中文**（BUG-4）：分布在 `errand/*`、`dashboard`、`users`、`orders`、`feedback` 等**其他 v2 视图**。
+   其中多数文件（`errand/index.vue`、`errand/settings.vue`、`errand/zones.vue`、`secondhand/user-profile.vue` 等）
+   **当前工作区已有未提交的在途改动**，本轮再动会与那条线相互踩踏；且共享 `mount-helper` 把 `t` 替身为恒等函数
+   （`t: (s) => s`），一并改造会波及约 150 个既有用例的中文断言。**先不动，交该视图的本地化线。**
+3. **本轮实测中不属于本线的既有失败**（与我无关，录此备查）：
+   - `packages/api-contract` `tests/contract.spec.ts` 4 例（`adminOps` 92≠88 等）——
+     成因是工作区里 `openapi.yaml` / `generated/schema.d.ts` / `contract.spec.ts` 已被另一条在途改动改过；
+   - `apps/admin` 2 例（`errand/index.spec.ts` 争议裁决路由、`secondhand/user-profile.spec.ts` 案号 UUID 数据漂移）——
+     对应 `.vue` 与 spec 均属在途改动；`access-policy/index.spec.ts` 的乐观锁重读用例**间歇性失败**（单跑通过）。
+
+**变更文件（第八轮）**：
+
+```
+packages/i18n/scripts/check-registry-labels.mjs               # 新增：注册表派生标签一致性门禁（第五道）
+packages/i18n/package.json                                    # + check-registry-labels、verify-all/test 追加该闸
+packages/i18n/src/locales/{zh-CN,en-US,ja-JP,zh-TW}/admin.json  # + 96 键 × 4 语言
+packages/i18n/src/locales/{zh-CN,en-US,ja-JP,zh-TW}.json      # aggregate 同步
+packages/i18n/dist/locales/**                                 # tsc 重建
+packages/api-contract/src/lowcode/style-spec.ts                # padding/margin hint 去花括号（i18n 插值冲突）
+apps/admin/src/v2/views/page-editor-v3/index.vue               # registryLabel + 9 个出口 + 8 处接入
+apps/admin/src/v2/views/page-editor-v3/FallbackNode.vue        # chip 走 i18n，键缺失回退注册表
+apps/admin/src/v2/views/page-editor-v3/panel.ts                # labelOf 注入；搜索双路匹配
+apps/admin/src/v2/views/page-editor-v3/panel.spec.ts           # +1 例（注入与双路命中）
+apps/admin/src/v2/views/page-editor-v3/registry-labels.spec.ts # 新增：接线/回退探针 3 例
+apps/admin/src/v2/views/page-editor-v3/index.spec.ts           # 替身补 te
+apps/admin/src/router/routes-smoke.spec.ts                     # 替身补 te
+apps/admin/src/layout/layout-interactions.spec.ts              # 替身补 te（加固）
+apps/admin/src/layout/layout-views.spec.ts                     # 替身补 te（加固）
+audit-findings/pm-editor-v3-deep-audit-2026-10-12.md           # 本文 §14
+```

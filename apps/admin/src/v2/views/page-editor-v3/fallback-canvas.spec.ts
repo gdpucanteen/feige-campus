@@ -2,9 +2,10 @@
  * 内置回退画布测试：纯函数（样式映射/落点解析/预览文案）+ 画布组件（渲染/点选/拖放/增删事件）。
  * 钉住：结构可视化语义、与页面树同规则的落点解析、无拖拽负载时 drop 被忽略。
  */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import adminZh from '../../../../../../packages/i18n/src/locales/zh-CN/admin.json'
 import FallbackCanvas from './FallbackCanvas.vue'
 import {
   fallbackAssetId,
@@ -14,6 +15,35 @@ import {
   fallbackStyleToCss,
   resolveFallbackDropTarget,
 } from './fallback-canvas'
+
+// vue-i18n mock：与 index.spec 同款——用真实 zh-CN 消息解析，保证中文断言不漂移。
+function resolveKey(key: string): string {
+  const parts = key.split('.')
+  let val: unknown = adminZh
+  for (const part of parts) {
+    if (val && typeof val === 'object' && part in (val as Record<string, unknown>)) {
+      val = (val as Record<string, unknown>)[part]
+    } else {
+      return key
+    }
+  }
+  return typeof val === 'string' ? val : key
+}
+
+vi.mock('vue-i18n', () => ({
+  useI18n: () => ({
+    t: (key: string, params?: Record<string, unknown>) => {
+      let resolved = resolveKey(key)
+      if (params) {
+        for (const [pk, pv] of Object.entries(params)) {
+          resolved = resolved.split('{' + pk + '}').join(String(pv))
+        }
+      }
+      return resolved
+    },
+    te: (key: string) => resolveKey(key) !== key,
+  }),
+}))
 
 type LowcodeComponentNode = components['schemas']['LowcodeComponentNode']
 
@@ -133,6 +163,10 @@ describe('FallbackCanvas 组件', () => {
     expect(wrapper.find('[data-children-for="stack"] [data-node-id="title-in"]').exists()).toBe(true)
     expect(wrapper.find('[data-node-id="title"]').classes()).toContain('is-selected')
     expect(wrapper.find('[data-region-id="region-2"]').text()).toContain('该区域暂无组件')
+    // 区域标签与空态提示走 i18n（tree.region / canvas.regionEmpty）：键被删则 mock 返回裸键，断言即失败
+    expect(wrapper.find('[data-region-id="region-1"] .pe3__fb-region-label').text()).toBe('区域 · region-1（stack）')
+    expect(wrapper.find('[data-region-id="region-2"] .pe3__fb-empty').text())
+      .toBe('该区域暂无组件：从左侧面板点击或拖入插入')
     // node.style 映射进内联样式
     expect(wrapper.find('[data-node-id="title"]').attributes('style')).toContain('color')
   })
@@ -149,6 +183,9 @@ describe('FallbackCanvas 组件', () => {
     await wrapper.find('[data-test="fb-remove-title"]').trigger('click')
     expect(wrapper.emitted('duplicate')).toEqual([['title']])
     expect(wrapper.emitted('remove')).toEqual([['title']])
+    // 悬浮说明走 i18n（tree.duplicate / tree.remove，与页面树按钮同键同文案），不是硬编码中文
+    expect(wrapper.find('[data-test="fb-duplicate-title"]').attributes('title')).toBe('复制')
+    expect(wrapper.find('[data-test="fb-remove-title"]').attributes('title')).toBe('删除')
   })
 
   it('节点拖拽 → dragstart/dragend 事件（负载由 index.vue 统一持有）', async () => {

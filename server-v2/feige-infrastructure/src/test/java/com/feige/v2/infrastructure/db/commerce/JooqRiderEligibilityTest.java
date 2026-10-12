@@ -89,6 +89,24 @@ class JooqRiderEligibilityTest {
     }
 
     @Test
+    @DisplayName("停用期优先于归属租户：「既停用又归属不符」在两个入口都判 RIDER_BANNED（P3-30）")
+    void suspensionOutranksCampusMismatch() {
+        // 档案归属别的学校（999L ≠ 订单租户 1001L），且停用期未过 —— 两个入口都必须先答账号事实。
+        LocalDateTime suspendedUntil = LocalDateTime.ofInstant(T0.plusSeconds(3600), ZoneOffset.UTC);
+
+        db.enqueueRows(PROFILE_ROW, profile("PRO", 999L, null, null, suspendedUntil));
+        assertThat(eligibility.evaluate(request(800, 5)).decision())
+                .as("接单核验：账号事实先于校园归属")
+                .isEqualTo(RiderEligibility.Decision.RIDER_BANNED);
+
+        db.enqueueRows(PROFILE_ROW, profile("PRO", 999L, null, null, suspendedUntil));
+        assertThat(eligibility.evaluateStanding(new RiderEligibilityPort.StandingRequest(RIDER, 1001L, T0, 0))
+                .decision())
+                .as("「我现在能不能接单」与接单核验必须给出同一原因，否则页面归因与真实拒绝原因不一致")
+                .isEqualTo(RiderEligibility.Decision.RIDER_BANNED);
+    }
+
+    @Test
     @DisplayName("服务时刻不在骑手可服务时段：OUT_OF_SERVICE_WINDOW")
     void serviceWindowIsChecked() {
         db.enqueueRows(PROFILE_ROW, profile("VERIFIED", 1001L, LocalTime.of(8, 0), LocalTime.of(10, 0), null));

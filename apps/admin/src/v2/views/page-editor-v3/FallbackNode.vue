@@ -20,8 +20,8 @@
     <span class="pe3__fb-head">
       <span class="pe3__fb-chip">{{ displayName }} · {{ nodeId }}</span>
       <span class="pe3__fb-actions">
-        <button type="button" :data-test="`fb-duplicate-${nodeId}`" title="复制节点" @click.stop="actions.duplicate(nodeId)">⧉</button>
-        <button type="button" :data-test="`fb-remove-${nodeId}`" title="删除节点" @click.stop="actions.remove(nodeId)">✕</button>
+        <button type="button" :data-test="`fb-duplicate-${nodeId}`" :title="pe('tree.duplicate')" @click.stop="actions.duplicate(nodeId)">⧉</button>
+        <button type="button" :data-test="`fb-remove-${nodeId}`" :title="pe('tree.remove')" @click.stop="actions.remove(nodeId)">✕</button>
       </span>
     </span>
     <span v-if="previewText" class="pe3__fb-text" :data-test="`fb-text-${nodeId}`">{{ previewText }}</span>
@@ -47,6 +47,7 @@
  * 编辑态不按 visibleWhen 过滤——隐藏节点必须可见可改；动作/降级等运行时语义不在画布内模拟。
  */
 import { computed, inject, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
 import {
   FALLBACK_CANVAS_ACTIONS_KEY,
@@ -60,6 +61,11 @@ import {
 } from './fallback-canvas'
 
 type LowcodeComponentNode = components['schemas']['LowcodeComponentNode']
+
+const { t, te } = useI18n()
+/** 编辑器壳层 i18n 快捷入口：省略 admin.v2.pageEditor 前缀（与 index.vue 同口径）。 */
+const pe = (key: string, params?: Record<string, unknown>) =>
+  t(`admin.v2.pageEditor.${key}`, params ?? {})
 
 const props = defineProps<{
   node: LowcodeComponentNode
@@ -83,7 +89,14 @@ const actions = inject<FallbackCanvasActions>(FALLBACK_CANVAS_ACTIONS_KEY, {
 
 const componentType = computed(() => String(props.node.componentType))
 const nodeId = computed(() => String(props.node.id))
-const displayName = computed(() => fallbackDisplayName(componentType.value))
+/**
+ * 类型 chip：优先取 i18n 里的组件名（与组件面板同一份键），
+ * 键缺失（草稿含未登记键）时回退注册表原文，绝不把 `componentNames.x` 裸键渲染出去。
+ */
+const displayName = computed(() => {
+  const key = `admin.v2.pageEditor.componentNames.${componentType.value}`
+  return te(key) ? t(key) : fallbackDisplayName(componentType.value)
+})
 const hasChildren = computed(() => fallbackHasChildren(props.node))
 const childNodes = computed(() => (Array.isArray(props.node.nodes) ? props.node.nodes : []))
 const inlineStyle = computed(() => fallbackStyleToCss(props.node.style))

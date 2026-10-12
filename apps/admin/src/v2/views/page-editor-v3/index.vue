@@ -31,8 +31,8 @@
           <span class="pe3__template-icon">
             <el-icon size="20"><component :is="templateIcon(tpl.templateKey)" /></el-icon>
           </span>
-          <strong>{{ tpl.displayName }}</strong>
-          <span class="pe3__template-desc">{{ tpl.description }}</span>
+          <strong>{{ templateNameOf(tpl) }}</strong>
+          <span class="pe3__template-desc">{{ templateDescOf(tpl) }}</span>
           <span class="pe3__template-meta">
             <code>{{ tpl.templateKey }}</code>
             <span>{{ templateStats(tpl) }}</span>
@@ -157,13 +157,13 @@
               :key="item.componentType"
               class="pe3__component-item"
               :data-component="item.componentType"
-              :title="pe('panel.itemHint', { name: item.displayName, version: item.componentVersion, targets: item.supportedTargets.join('/') })"
+              :title="pe('panel.itemHint', { name: componentNameOf(item.componentType), version: item.componentVersion, targets: item.supportedTargets.join('/') })"
               draggable="true"
               @click="insert(item.componentType)"
               @dragstart="onComponentDragStart($event, item.componentType)"
               @dragend="onDragEnd"
             >
-              {{ item.displayName }}
+              {{ componentNameOf(item.componentType) }}
               <em v-if="item.orchestration === 'controlled'">{{ pe('panel.controlled') }}</em>
             </button>
           </div>
@@ -514,7 +514,7 @@
                  枚举用下拉、padding/margin 用「数值 + 单位」两段、其余走文本。
                  label 仍显示原始键名（画布缩放/自由坐标的既有用例按 label==='width' 定位输入框）。 -->
             <div v-for="field in styleFields" :key="field.key" class="pe3__field" :data-style-kind="field.kind">
-              <label :title="field.hint ?? field.label">{{ field.key }}</label>
+              <label :title="styleTitleOf(field.key, field.hint, field.label)">{{ field.key }}</label>
               <el-color-picker
                 v-if="field.kind === 'color'"
                 class="pe3__color"
@@ -573,7 +573,7 @@
               class="pe3__locked"
               :data-test="`style-locked-${field.key}`"
             >
-              <label :title="field.hint ?? field.label">{{ field.key }}</label>
+              <label :title="styleTitleOf(field.key, field.hint, field.label)">{{ field.key }}</label>
               <el-input disabled :model-value="''" />
             </div>
 
@@ -696,13 +696,13 @@
                   :model-value="actionEdit.actionType"
                   @change="(value: string | number | boolean) => onActionTypeChange(String(value))"
                 >
-                  <el-option v-for="m in LOWCODE_ACTION_TYPES" :key="m.actionType" :value="m.actionType" :label="m.displayName" />
+                  <el-option v-for="m in LOWCODE_ACTION_TYPES" :key="m.actionType" :value="m.actionType" :label="actionNameOf(m.actionType)" />
                 </el-select>
               </div>
-              <p class="pe3__hint">{{ actionManifest?.description }}</p>
+              <p class="pe3__hint">{{ actionEdit ? actionDescOf(actionEdit.actionType) : '' }}</p>
               <div v-for="field in actionEditVisibleFields" :key="field.key" class="pe3__field">
                 <label>
-                  {{ field.label }}<em v-if="field.required">{{ pe('props.required') }}</em>
+                  {{ actionEdit ? actionFieldLabelOf(actionEdit.actionType, field.key, field.label) : field.label }}<em v-if="field.required">{{ pe('props.required') }}</em>
                   <abbr v-if="field.description" class="pe3__field-help" :title="field.description">?</abbr>
                 </label>
                 <el-select
@@ -785,7 +785,7 @@
               <div class="pe3__field">
                 <label>{{ pe('bindings.source') }}<em>{{ pe('props.required') }}</em></label>
                 <el-select data-test="binding-source" :model-value="bindingEdit.sourceId" :placeholder="pe('bindings.selectSource')" @change="(value: string | number | boolean) => onBindingSourceChange(String(value))">
-                  <el-option v-for="source in LOWCODE_DATA_SOURCES" :key="source.sourceId" :value="source.sourceId" :label="`${source.displayName}（${source.sourceId}）`" />
+                  <el-option v-for="source in LOWCODE_DATA_SOURCES" :key="source.sourceId" :value="source.sourceId" :label="`${dataSourceNameOf(source.sourceId, source.displayName)}（${source.sourceId}）`" />
                 </el-select>
               </div>
               <p v-if="bindingSourceRegistration" class="pe3__hint">
@@ -861,10 +861,71 @@ import { createLowcodePreviewChannel, isLowcodePreviewAbsoluteMoveMessage, isLow
 import { createLowcodePreviewPublisher } from './preview-sync'
 
 const route = vueRouter.useRoute()
-const { t } = useI18n()
+const { t, te } = useI18n()
 /** 编辑器壳层 i18n 快捷入口：省略 admin.v2.pageEditor 前缀。 */
 const pe = (key: string, params?: Record<string, unknown>) =>
   t(`admin.v2.pageEditor.${key}`, params ?? {})
+
+/**
+ * 注册表派生标签的本地化出口。
+ *
+ * 背景：组件/动作/数据源/模板/样式规格的 displayName / label 由 api-contract 注册表携带，
+ * 是**契约里的中文**（发布校验、运行时降级文案共用同一出处，不该按语言分叉）。
+ * 但它们在编辑器里是运营**点选的名字**——en/ja/tw 下直接渲染中文即漏语言。
+ * 故展示层改为：优先取 pageEditor.* 的译文，键缺失时回退注册表原文。
+ *
+ * 键缺失=注册表新增了条目而 i18n 未跟上。该情形由门禁 check-registry-labels.mjs 拦截；
+ * 运行时仍回退（历史草稿可能带未登记键），不会把 `componentNames.xxx` 这种裸键漏到界面上。
+ */
+function registryLabel(key: string, fallback: string): string {
+  const full = `admin.v2.pageEditor.${key}`
+  return te(full) ? t(full) : fallback
+}
+/** 组件显示名（组件面板 / 面板悬浮提示 / 回退画布 chip）。 */
+function componentNameOf(componentType: string): string {
+  const resolution = resolveComponent(componentType)
+  const fallback = resolution.status === 'ok' ? resolution.manifest.displayName : componentType
+  return registryLabel(`componentNames.${componentType}`, fallback)
+}
+/** 组件面板类目标签（基础展示 / 布局 / 数据 / 业务（受控））。 */
+function componentCategoryOf(category: string): string {
+  return registryLabel(`componentCategories.${category}`, category)
+}
+/** 动作类型显示名（动作下拉 / 事件目标标签）。 */
+function actionNameOf(actionType: string): string {
+  const resolution = resolveActionType(actionType)
+  const fallback = resolution.status === 'ok' ? resolution.manifest.displayName : actionType
+  return registryLabel(`actionNames.${actionType}`, fallback)
+}
+/** 动作类型说明（动作类型选择器下方的提示行）。 */
+function actionDescOf(actionType: string): string {
+  const resolution = resolveActionType(actionType)
+  if (resolution.status !== 'ok') return ''
+  return registryLabel(`actionDescs.${actionType}`, resolution.manifest.description)
+}
+/** 动作字段标签（跳转目标类型 / 页面标识 / …）。字段 key 仅在动作内唯一，故按动作限定。 */
+function actionFieldLabelOf(actionType: string, fieldKey: string, fallback: string): string {
+  return registryLabel(`actionFieldLabels.${actionType}.${fieldKey}`, fallback)
+}
+/** 数据源显示名。 */
+function dataSourceNameOf(sourceId: string, fallback: string): string {
+  return registryLabel(`dataSources.${sourceId}`, fallback)
+}
+/** 模板名 / 模板描述。 */
+function templateNameOf(tpl: { templateKey: string; displayName: string }): string {
+  return registryLabel(`templateNames.${tpl.templateKey}`, tpl.displayName)
+}
+function templateDescOf(tpl: { templateKey: string; description: string }): string {
+  return registryLabel(`templateDescs.${tpl.templateKey}`, tpl.description)
+}
+/** 样式字段标签（样式面板 label 的悬浮提示）。 */
+function styleLabelOf(styleKey: string, fallback: string): string {
+  return registryLabel(`styleLabels.${styleKey}`, fallback)
+}
+/** 样式字段取值说明；规格未注记 hint 时回退标签。 */
+function styleTitleOf(styleKey: string, hint: string | undefined, label: string): string {
+  return hint ? registryLabel(`styleHints.${styleKey}`, hint) : styleLabelOf(styleKey, label)
+}
 
 /**
  * 文档核心返回结果的本地化出口：核心层已在 code 里带上 i18n 键（+可选 params），
@@ -901,11 +962,12 @@ function templateStats(tpl: { schema: { regions?: ReadonlyArray<{ nodes?: readon
 }
 
 const pageRoutes = LOWCODE_PAGE_ROUTES
-const panelGroups = componentPanelGroups()
+// 类目标签走 i18n（labelOf 注入）；computed 以跟随语言切换重算
+const panelGroups = computed(() => componentPanelGroups(undefined, componentCategoryOf))
 
 // ---------- 组件面板搜索：过滤逻辑收编到 panel.ts 纯函数 searchPanelItems（类目标签一并匹配，含单测） ----------
 const paletteSearch = ref('')
-const filteredPanelGroups = computed(() => searchPanelItems(panelGroups, paletteSearch.value))
+const filteredPanelGroups = computed(() => searchPanelItems(panelGroups.value, paletteSearch.value))
 
 const editor = useLowcodeDocument()
 const {
@@ -2064,8 +2126,10 @@ const actionEdit = ref<ActionEditState | null>(null)
 function actionDisplayName(actionId: string): string {
   const action = pageActions.value.find((a) => String(a.id) === actionId)
   if (!action) return pe('pageActions.undefinedAction', { id: actionId })
-  const manifest = resolveActionType(String(action.actionType))
-  return manifest.status === 'ok' ? `${manifest.manifest.displayName}（${actionId}）` : `${String(action.actionType)}（${actionId}）`
+  const type = String(action.actionType)
+  const resolution = resolveActionType(type)
+  // 未登记动作类型：中文契约没有它的名字，回退类型 key（原行为）
+  return resolution.status === 'ok' ? `${actionNameOf(type)}（${actionId}）` : `${type}（${actionId}）`
 }
 
 function actionManifestOf(actionType: string) {
@@ -2272,7 +2336,7 @@ function nodeLabel(nodeId: string): string {
 }
 
 function sourceDisplayName(sourceId: string): string {
-  return findDataSource(sourceId)?.displayName ?? sourceId
+  return dataSourceNameOf(sourceId, findDataSource(sourceId)?.displayName ?? sourceId)
 }
 
 const bindingSourceRegistration = computed(() => (bindingEdit.value ? findDataSource(bindingEdit.value.sourceId) : null))

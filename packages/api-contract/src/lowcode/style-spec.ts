@@ -56,8 +56,10 @@ export const LOWCODE_STYLE_FIELDS: readonly LowcodeStyleFieldSpec[] = [
   { key: 'height', kind: 'styleValue', label: '高度', hint: '数字或 100% / 200rpx / 12px 之类受限串', group: 'size' },
   { key: 'left', kind: 'styleValue', label: '横向位置', hint: '自由定位用；画布拖拽会写回这里', group: 'position' },
   { key: 'top', kind: 'styleValue', label: '纵向位置', hint: '自由定位用；画布拖拽会写回这里', group: 'position' },
-  { key: 'padding', kind: 'length', label: '内边距', hint: '{值, 单位} 两段都要填', group: 'box' },
-  { key: 'margin', kind: 'length', label: '外边距', hint: '{值, 单位} 两段都要填', group: 'box' },
+  // 注：hint 文案不得出现 `{...}`——它会与 vue-i18n 的插值语法撞车（`{值, 单位}` 会被当作
+  // 插值占位符编译）。故此处用自然语言描述两段结构。
+  { key: 'padding', kind: 'length', label: '内边距', hint: '数值与单位两段都要填', group: 'box' },
+  { key: 'margin', kind: 'length', label: '外边距', hint: '数值与单位两段都要填', group: 'box' },
   { key: 'backgroundColor', kind: 'color', label: '背景色', group: 'color' },
   { key: 'color', kind: 'color', label: '文字色', group: 'color' },
   { key: 'borderColor', kind: 'color', label: '边框色', group: 'color' },

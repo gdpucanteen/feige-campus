@@ -14,9 +14,10 @@
     "check-modules": "node scripts/check-modules.mjs",
     "check-placeholders": "node scripts/check-translation-placeholders.mjs",
     "check-params": "node scripts/check-params.mjs",
+    "check-registry-labels": "node scripts/check-registry-labels.mjs",
     "aggregate": "node scripts/aggregate-locales.cjs",
-    "verify-all": "node scripts/aggregate-locales.cjs && node scripts/check-missing.mjs && node scripts/check-modules.mjs && node scripts/check-translation-placeholders.mjs && node scripts/check-params.mjs",
-    "test": "node scripts/aggregate-locales.cjs && node scripts/check-missing.mjs && node scripts/check-modules.mjs && node scripts/check-translation-placeholders.mjs && node scripts/check-params.mjs"
+    "verify-all": "node scripts/aggregate-locales.cjs && node scripts/check-missing.mjs && node scripts/check-modules.mjs && node scripts/check-translation-placeholders.mjs && node scripts/check-params.mjs && node scripts/check-registry-labels.mjs",
+    "test": "node scripts/aggregate-locales.cjs && node scripts/check-missing.mjs && node scripts/check-modules.mjs && node scripts/check-translation-placeholders.mjs && node scripts/check-params.mjs && node scripts/check-registry-labels.mjs"
   },
   "dependencies": {
     "vue": "^3.5.40",

@@ -8,7 +8,7 @@
       @dragover.prevent="onRegionDragOver"
       @drop.prevent="onRegionDrop(region.id)"
     >
-      <div class="pe3__fb-region-label">区域 · {{ region.id }}（{{ region.layoutType }}）</div>
+      <div class="pe3__fb-region-label">{{ pe('tree.region', { id: region.id, type: region.layoutType }) }}</div>
       <FallbackNode
         v-for="(node, ni) in region.nodes"
         :key="String(node.id)"
@@ -18,7 +18,7 @@
         :next-sibling-id="region.nodes[ni + 1] ? String(region.nodes[ni + 1].id) : null"
         :selected-id="selectedId"
       />
-      <p v-if="region.nodes.length === 0" class="pe3__fb-empty">该区域暂无组件：从左侧面板点击或拖入插入</p>
+      <p v-if="region.nodes.length === 0" class="pe3__fb-empty">{{ pe('canvas.regionEmpty') }}</p>
     </div>
   </div>
 </template>
@@ -31,12 +31,18 @@
  * 拖拽负载沿用 index.vue 的 dragPayload（调色板/树拖入共用一份状态）。
  */
 import { provide } from 'vue'
+import { useI18n } from 'vue-i18n'
 import FallbackNode from './FallbackNode.vue'
 import {
   FALLBACK_CANVAS_ACTIONS_KEY,
   type FallbackDropTarget,
   type FallbackRegion,
 } from './fallback-canvas'
+
+const { t } = useI18n()
+/** 编辑器壳层 i18n 快捷入口：省略 admin.v2.pageEditor 前缀（与 index.vue 同口径）。 */
+const pe = (key: string, params?: Record<string, unknown>) =>
+  t(`admin.v2.pageEditor.${key}`, params ?? {})
 
 const props = defineProps<{
   regions: FallbackRegion[]

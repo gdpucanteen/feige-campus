@@ -2,7 +2,7 @@
  * V2 小程序客户端核心用例：401 单飞刷新、请求去重、幂等键复用、426 强更、
  * 游标翻页、retryable 退避重试不重复提交写操作，以及 Taro 存储/传输适配。
  */
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   ClientUpgradeRequiredError,
   NetworkError,
@@ -313,6 +313,91 @@ describe('401 单飞刷新队列', () => {
     expect(tokens.getAccessToken()).toBe(jwt('tenant-a'))
     expect(tokens.getRefreshToken()).toBe('still-valid-refresh-token')
     expect(onUnauthorized).not.toHaveBeenCalled()
+  })
+})
+
+describe('跨标签刷新（P2-2，仅 H5）', () => {
+  const LEASE_KEY = 'feige_refresh_lease'
+
+  function memoryStorage() {
+    const map = new Map<string, string>()
+    return {
+      getItem: (k: string) => (map.has(k) ? (map.get(k) as string) : null),
+      setItem: (k: string, v: string) => void map.set(k, String(v)),
+      removeItem: (k: string) => void map.delete(k),
+      clear: () => map.clear(),
+    }
+  }
+
+  beforeEach(() => {
+    vi.stubEnv('TARO_ENV', 'h5')
+    vi.stubGlobal('window', { addEventListener: vi.fn(), removeEventListener: vi.fn() })
+    vi.stubGlobal('localStorage', memoryStorage())
+    vi.stubGlobal('sessionStorage', memoryStorage())
+  })
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  })
+
+  it('持租约的标签已死（租约过期）→ 本标签接手自己刷，会话不被登出', async () => {
+    // 原实现：等满 5 秒就返回 null → 上层直接 reLaunch 登录页。租约 TTL 是 10s，
+    // 也就是说持有者往往还"活着"就被判死刑。现在等到租约真过期后由等待方接手。
+    ;(localStorage as Storage).setItem(LEASE_KEY, JSON.stringify({ tab: 'tab-dead', startedAt: Date.now() - 9600 }))
+    let refreshed = false
+    const state = harness((request) => {
+      if (request.url === REFRESH_URL) {
+        refreshed = true
+        return json(200, { accessToken: jwt('tenant-a', 'b'), refreshToken: REFRESH_ROTATED_FIXTURE, tokenType: 'Bearer', expiresInSeconds: 900, tenantId: 'tenant-a' })
+      }
+      if (!refreshed) return json(401, envelope({ code: 'AUTH_TOKEN_EXPIRED', number: 20_002, httpStatus: 401, retryable: true }))
+      return json(200, { ok: (request.headers.Authorization ?? '').includes('sig-b') })
+    })
+    const onUnauthorized = vi.fn()
+    const tokens = createMemoryTokenStore({ access: jwt('tenant-a'), refresh: 'stale-refresh-token' })
+    const client = createV2Client({
+      baseUrl: 'http://api.test',
+      clientVersion: '2.0.1',
+      transport: state.transport,
+      tokens,
+      onUnauthorized,
+    })
+    await expect(client.get('/api/v2/wallet')).resolves.toMatchObject({ ok: true })
+    expect(onUnauthorized).not.toHaveBeenCalled()
+    expect(tokens.getRefreshToken()).toBe(REFRESH_ROTATED_FIXTURE)
+  })
+
+  it('持租约标签一直心跳却不产出令牌 → 判 unavailable：保留令牌、不回调 onUnauthorized', async () => {
+    // 这是最容易被写成"登出"的分支。会话好不好跟刷新拿不拿得到租约是两件事：
+    // 拿不到新令牌只说明"这一轮刷不成"，页面该看到原 401 而不是被踢回登录页。
+    vi.useFakeTimers()
+    // 先占上租约（另一标签），再让心跳一直续期——否则首抢会成功，本用例就变成"自己刷自己"了
+    ;(localStorage as Storage).setItem(LEASE_KEY, JSON.stringify({ tab: 'tab-alive', startedAt: Date.now() }))
+    const other = setInterval(
+      () => (localStorage as Storage).setItem(LEASE_KEY, JSON.stringify({ tab: 'tab-alive', startedAt: Date.now() })),
+      3000,
+    )
+    const onUnauthorized = vi.fn()
+    const state = harness(() => json(401, envelope({ code: 'AUTH_TOKEN_EXPIRED', number: 20_002, httpStatus: 401, retryable: true })))
+    const tokens = createMemoryTokenStore({ access: jwt('tenant-a'), refresh: 'still-valid-refresh-token' })
+    const client = createV2Client({
+      baseUrl: 'http://api.test',
+      clientVersion: '2.0.1',
+      transport: state.transport,
+      tokens,
+      onUnauthorized,
+    })
+    const pending = client.get('/api/v2/wallet')
+    const assertion = expect(pending).rejects.toMatchObject({ code: 'AUTH_TOKEN_EXPIRED' })
+    await vi.advanceTimersByTimeAsync(16000)
+    await assertion
+    clearInterval(other)
+    expect(onUnauthorized).not.toHaveBeenCalled()
+    expect(tokens.getAccessToken()).toBe(jwt('tenant-a'))
+    expect(tokens.getRefreshToken()).toBe('still-valid-refresh-token')
+    // 一次都没能真正刷新（租约始终被另一标签占着）
+    expect(state.requests.filter((request) => request.url === REFRESH_URL)).toHaveLength(0)
   })
 })
 

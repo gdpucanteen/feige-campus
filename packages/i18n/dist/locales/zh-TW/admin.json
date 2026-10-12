@@ -1395,7 +1395,8 @@
                     "fallbackBadge": "內建畫布",
                     "fallbackBanner": "預覽服務未連線，已切換內建畫布（儲存/發布不受影響）",
                     "fallbackRetry": "重試連線",
-                    "fallbackDismiss": "關閉提示"
+                    "fallbackDismiss": "關閉提示",
+                    "regionEmpty": "該區域尚無元件：從左側面板點選或拖入插入"
                 },
                 "validation": {
                     "title": "驗證面板",
@@ -1600,6 +1601,138 @@
                     "importEmpty": "請先貼上 JSON 內容",
                     "importOk": "草稿已匯入",
                     "exportFailed": "匯出失敗，請稍後重試"
+                },
+                "componentNames": {
+                    "container": "容器",
+                    "text": "文字",
+                    "rich-text": "富文字（受限 Markdown）",
+                    "image": "圖片",
+                    "icon": "圖示",
+                    "divider": "分隔線",
+                    "spacer": "佔位",
+                    "badge": "標籤",
+                    "button": "按鈕",
+                    "stack": "縱向堆疊",
+                    "row": "橫向排列",
+                    "grid": "網格",
+                    "card": "卡片",
+                    "tabs": "索引標籤",
+                    "collapse": "摺疊面板",
+                    "swiper-banner": "輪播 Banner",
+                    "data-list": "資料列表",
+                    "data-card": "資料卡片",
+                    "empty-state": "空狀態",
+                    "loading-state": "載入狀態",
+                    "error-state": "錯誤狀態",
+                    "load-more": "載入更多",
+                    "activity-entry": "活動入口",
+                    "activity-countdown": "活動倒數",
+                    "signup-entry": "報名入口",
+                    "product-info": "商品資訊",
+                    "product-gallery": "商品圖集",
+                    "product-purchase-entry": "原生購買入口",
+                    "login-gate": "登入閘門",
+                    "native-order-status": "原生訂單狀態"
+                },
+                "componentCategories": {
+                    "basic": "基礎展示",
+                    "layout": "版面配置",
+                    "data": "資料",
+                    "business": "業務（受控）"
+                },
+                "actionNames": {
+                    "navigate": "頁面跳轉",
+                    "login-gate": "登入後繼續",
+                    "open-modal": "彈出提示",
+                    "copy-text": "複製文字",
+                    "call-phone": "撥打電話",
+                    "share": "分享",
+                    "track-event": "埋點上報",
+                    "native-business-action": "原生業務動作"
+                },
+                "actionDescs": {
+                    "navigate": "跳轉到已登記的內部頁面、小程式/H5 路由或受限制外連",
+                    "login-gate": "未登入先登入，登入後繼續執行另一個動作",
+                    "open-modal": "彈出標題與內容的提示框",
+                    "copy-text": "將指定文字複製到剪貼簿",
+                    "call-phone": "喚起撥號盤撥打指定號碼",
+                    "share": "喚起分享面板",
+                    "track-event": "上報一個行為事件（可帶 literal 參數）",
+                    "native-business-action": "開啟受控原生業務流程（如二手刊登）"
+                },
+                "actionFieldLabels": {
+                    "navigate": {
+                        "target": "跳轉目標類型",
+                        "pageKey": "頁面識別碼",
+                        "route": "路由",
+                        "externalUrl": "外連網址"
+                    },
+                    "login-gate": {
+                        "continueActionId": "登入後繼續的動作"
+                    },
+                    "open-modal": {
+                        "title": "標題",
+                        "content": "內容"
+                    },
+                    "copy-text": {
+                        "text": "欲複製的文字"
+                    },
+                    "call-phone": {
+                        "phoneNumber": "電話號碼"
+                    },
+                    "share": {
+                        "title": "分享標題"
+                    },
+                    "track-event": {
+                        "eventKey": "事件 key"
+                    },
+                    "native-business-action": {
+                        "nativeActionKey": "已登記動作 key"
+                    }
+                },
+                "dataSources": {
+                    "ds-activity-list": "活動列表",
+                    "ds-activity-detail": "活動詳情",
+                    "ds-product-summary": "商品詳情摘要",
+                    "ds-product-list": "在售商品列表"
+                },
+                "templateNames": {
+                    "campus-home-v1": "校園首頁",
+                    "activity-detail-v1": "活動詳情",
+                    "product-detail-v1": "商品詳情"
+                },
+                "templateDescs": {
+                    "campus-home-v1": "頁首、Banner、快捷入口、活動列表、底部操作",
+                    "activity-detail-v1": "封面、標題、時間與倒數、富文字、報名入口、推薦",
+                    "product-detail-v1": "圖集、標題與賣點、服務承諾、詳情、推薦、原生購買入口"
+                },
+                "styleLabels": {
+                    "width": "寬度",
+                    "height": "高度",
+                    "left": "橫向位置",
+                    "top": "縱向位置",
+                    "padding": "內距",
+                    "margin": "外距",
+                    "backgroundColor": "背景色",
+                    "color": "文字顏色",
+                    "borderColor": "邊框顏色",
+                    "fontSize": "字級",
+                    "fontWeight": "字重",
+                    "textAlign": "對齊",
+                    "borderRadius": "圓角",
+                    "borderWidth": "邊框粗細",
+                    "boxShadow": "陰影",
+                    "opacity": "透明度",
+                    "overflow": "溢出"
+                },
+                "styleHints": {
+                    "width": "數字或 100% / 200rpx / 12px 之類受限字串",
+                    "height": "數字或 100% / 200rpx / 12px 之類受限字串",
+                    "left": "供自由定位用；畫布拖曳會寫回這裡",
+                    "top": "供自由定位用；畫布拖曳會寫回這裡",
+                    "padding": "數值與單位兩段都要填",
+                    "margin": "數值與單位兩段都要填",
+                    "boxShadow": "只允許字母/數字/空白與 . % _ -（受限字元集）"
                 }
             },
             "roles": {
