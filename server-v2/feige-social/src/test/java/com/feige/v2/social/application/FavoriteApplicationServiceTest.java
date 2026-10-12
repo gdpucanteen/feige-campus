@@ -132,6 +132,99 @@ class FavoriteApplicationServiceTest {
     }
 
     @Test
+    @DisplayName("同名重放：重复创建返回既有夹，绝不建出第二个（F0 基线 P0 双夹风险）")
+    void creatingFolderWithSameNameReplaysExistingOne() {
+        SocialCommandContext ctx = world.verifiedCommenter("favor0010");
+        FavoriteFolder first = world.favoriteService.create(ctx, "默认夹");
+
+        FavoriteFolder replay = world.favoriteService.create(ctx, "默认夹");
+
+        assertThat(replay.folderId()).as("重放回同一夹，客户端超时重试是安全的").isEqualTo(first.folderId());
+        assertThat(world.folders.ownedBy(SocialFixtures.VERIFIED_COMMENTER, SocialFixtures.SCHOOL_A))
+                .as("同名只允许一个夹：重试/双击不制造双夹").hasSize(1);
+    }
+
+    @Test
+    @DisplayName("同名重放优先于配额：夹已满时重试既有名字仍返回该夹，新名字才 QUOTA_EXCEEDED")
+    void replayWinsOverQuotaButNewNamesStillBounded() {
+        SocialCommandContext ctx = world.verifiedCommenter("favor0011");
+        int cap = world.settings.maxFoldersPerUser();
+        for (int index = 0; index < cap; index++) {
+            world.favoriteService.create(ctx, "夹" + index);
+        }
+
+        FavoriteFolder replayed = world.favoriteService.create(ctx, "夹0");
+
+        assertThat(replayed.name()).isEqualTo("夹0");
+        assertThat(world.folders.ownedBy(SocialFixtures.VERIFIED_COMMENTER, SocialFixtures.SCHOOL_A))
+                .as("重放不新增行，夹数保持在上限量").hasSize(cap);
+        assertThatThrownBy(() -> world.favoriteService.create(ctx, "超出的那个"))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.QUOTA_EXCEEDED);
+    }
+
+    @Test
+    @DisplayName("同名判定按 trim 口径（与聚合 requireName 一致）：' 默认夹 ' 与 '默认夹' 是同一个夹")
+    void sameNameAfterTrimIsTheSameFolder() {
+        SocialCommandContext ctx = world.verifiedCommenter("favor0012");
+        FavoriteFolder first = world.favoriteService.create(ctx, " 默认夹 ");
+
+        FavoriteFolder second = world.favoriteService.create(ctx, "默认夹");
+
+        assertThat(second.folderId()).isEqualTo(first.folderId());
+        assertThat(world.folders.ownedBy(SocialFixtures.VERIFIED_COMMENTER, SocialFixtures.SCHOOL_A)).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("同名判重只在本人的夹内：他人同名夹是两个独立的夹")
+    void sameNameAcrossUsersAreDistinctFolders() {
+        SocialCommandContext mine = world.verifiedCommenter("favor0013");
+        SocialCommandContext theirs = world.owner("favor0014");
+
+        FavoriteFolder myFolder = world.favoriteService.create(mine, "共享名");
+        FavoriteFolder theirFolder = world.favoriteService.create(theirs, "共享名");
+
+        assertThat(theirFolder.folderId()).isNotEqualTo(myFolder.folderId());
+        assertThat(theirFolder.ownerId()).isNotEqualTo(myFolder.ownerId());
+    }
+
+    @Test
+    @DisplayName("改名到已存在的同名夹：409 明确拒绝，不静默造出两个同名夹")
+    void renamingToAnExistingNameIsConflict() {
+        SocialCommandContext ctx = world.verifiedCommenter("favor0020");
+        PublicId first = world.favoriteService.create(ctx, "第一个夹").folderId();
+        PublicId second = world.favoriteService.create(ctx, "第二个夹").folderId();
+
+        assertThatThrownBy(() -> world.favoriteService.rename(ctx, second, "第一个夹"))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .as("rename 是显式动作不是重试：没有可重放的动作，明确拒绝而不是静默改名")
+                .isEqualTo(ErrorCode.CONFLICT);
+        assertThat(world.folders.findById(second).orElseThrow().name())
+                .as("被拒后名字保持原样").isEqualTo("第二个夹");
+        assertThat(world.folders.ownedBy(SocialFixtures.VERIFIED_COMMENTER, SocialFixtures.SCHOOL_A))
+                .extracting(FavoriteFolder::name)
+                .as("绝不出现两个同名夹").containsExactlyInAnyOrder("第一个夹", "第二个夹");
+    }
+
+    @Test
+    @DisplayName("改成自己的原名不是冲突（自指排除），trim 口径与创建一致")
+    void renamingToItsOwnCurrentNameIsAllowed() {
+        SocialCommandContext ctx = world.verifiedCommenter("favor0021");
+        PublicId folderId = world.favoriteService.create(ctx, " 我的夹 ").folderId();
+        world.favoriteService.create(ctx, "别人的夹");
+
+        FavoriteFolder renamed = world.favoriteService.rename(ctx, folderId, "我的夹");
+
+        assertThat(renamed.name()).isEqualTo("我的夹");
+        assertThatThrownBy(() -> world.favoriteService.rename(ctx, folderId, "别人的夹"))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.CONFLICT);
+    }
+
+    @Test
     @DisplayName("条目按当前读者重新判定：内容被删后条目不占位")
     void itemsSkipTargetsTheViewerCanNoLongerRead() {
         SocialCommandContext ctx = world.verifiedCommenter("favor0007");

@@ -503,10 +503,12 @@ public final class JooqContentRepository implements ContentRepository {
             conditions.add(KIND.eq(query.kind().name()));
         }
         if (query.cursor() != null) {
+            // 游标绑定租户+作用域+排序版本（F1）：跨流/跨租户回传在解码处即拒，进不了 SQL
+            PublicId cursorId = decodeCursor(query.cursor(), query.tenantId(), query.scope());
             // 串文升序游标 = "大于上一页尾"（叙事正序）；其余范围倒序游标 = "小于"（最新在前）
             conditions.add(query.scope() == ContentListQuery.Scope.THREAD
-                    ? ID.gt(bytes(decodeCursor(query.cursor())))
-                    : ID.lt(bytes(decodeCursor(query.cursor()))));
+                    ? ID.gt(bytes(cursorId))
+                    : ID.lt(bytes(cursorId)));
         }
         // 串文叙事序 = created_at 升序 + id 决胜（fullaudit-20261006 D-FA-094）：
         // UUIDv7 同毫秒内 rand 位随机，单靠 id 升序时同毫秒发布的两帖叙事序随机翻转；
@@ -520,7 +522,7 @@ public final class JooqContentRepository implements ContentRepository {
                 .limit(query.limit() + 1L)
                 .fetch();
         CursorPage<ContentRecord> page = pageOf(hydrate(rows), query.limit(),
-                record -> encodeCursor(record.id()));
+                record -> encodeCursor(query.tenantId(), query.scope(), record.id()));
         return new CursorPage<>(page.items().stream().map(Content::restore).toList(),
                 page.nextCursor(), page.hasMore());
     }
@@ -541,14 +543,18 @@ public final class JooqContentRepository implements ContentRepository {
                 .and(field(name("m", "content_id"), byte[].class).eq(field(name("content", "id"), byte[].class)))
                 .and(field(name("m", "policy_version"), Long.class).lt(beforePolicyVersion))));
         if (cursor != null) {
-            conditions.add(ID.lt(bytes(decodeCursor(cursor))));
+            // 内部巡检流也绑流键：与内容列表同一套游标规则，不接受别的流的游标
+            conditions.add(ID.lt(bytes(ContentValues.decodeStreamed(cursor,
+                    ContentValues.stalePolicyStreamKey(tenantId)))));
         }
         List<Record> rows = dsl.select(COLUMNS).from(CONTENT)
                 .where(conditions)
                 .orderBy(ID.desc())
                 .limit(limit + 1L)
                 .fetch();
-        CursorPage<ContentRecord> page = pageOf(hydrate(rows), limit, record -> encodeCursor(record.id()));
+        CursorPage<ContentRecord> page = pageOf(hydrate(rows), limit,
+                record -> ContentValues.encodeStreamed(
+                        ContentValues.stalePolicyStreamKey(tenantId), record.id()));
         return new CursorPage<>(page.items().stream().map(Content::restore).toList(),
                 page.nextCursor(), page.hasMore());
     }

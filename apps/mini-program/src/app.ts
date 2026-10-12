@@ -3,6 +3,11 @@ import Taro from '@tarojs/taro'
 import './app.scss'
 import { initFontScale, initTheme } from './v2/shared/theme'
 import { recordCrash } from './v2/shared/crash-buffer'
+import { subscribeShellChanges } from './v2/shared/shell-events'
+import { installH5PullRefresh } from './v2/shared/pull-refresh-gesture'
+// 从 config/ 引入而不是 src/：同一份常量要同时喂给 Taro 的 customRoutes 与本文件的
+// chromeless 判定；Taro 的 config 加载器走 CJS，常量只能落在 config/ 下（见 config/index.ts 注释）。
+import { H5_EDITOR_PREVIEW_ALIAS, H5_LOWCODE_ALIASES } from '../config/h5-routes'
 import { apiClient } from './v2/services/api/client'
 
 initTheme()
@@ -54,6 +59,10 @@ if (process.env.TARO_ENV === 'h5') {
   // 配置由可视化编辑器按版本写入 localStorage['feige_nav_config_v1']（items 1~5，每项超链接到页面路由）；
   // 非法/缺失回退 DEFAULT_NAV（Threads 实测五槽：首页/私信/发布/通知/我的）。搜索走 feed 顶栏圆钮。
   // 每项：key/label/icon(内置名)/path；raised=凸起胶囊(发布槽)；badge='unread'=未读红点(通知槽)。
+  // F1 任务 1：五槽固定为 广场 / 消息 / 发布 / 通知 / 我的，与 weapp 端
+  // src/custom-tab-bar/index.js 的 DEFAULT_ITEMS 逐项同序同路径（见 src/app.spec.ts 交叉校验）。
+  // 第 2 槽此前是「校园跑腿」，但 dm-list 才是 tabBar.list 里登记的 tab 页 ⇒ 消息页高亮不上；
+  // 跑腿入口改由「我的」页功能列表承担。
   type NavItemConfig = { key: string; label: string; icon: NavIconName; path: string; raised?: boolean; badge?: 'unread' }
   // 图标 path（2026-10-09 实测 threads.com 底栏官方 path，实心 fill 渲染）：
   // home/plane(DM)/plus(发布)/heart(通知)/person(我的) 均为官方形状；errand 闪电为校园特有（手绘）。
@@ -68,7 +77,7 @@ if (process.env.TARO_ENV === 'h5') {
   type NavIconName = keyof typeof ICON_PATHS
   const DEFAULT_NAV: NavItemConfig[] = [
     { key: 'home', label: '首页', icon: 'home', path: '/v2/pages/feed/index' },
-    { key: 'campus', label: '校园跑腿', icon: 'errand', path: '/v2/pages-trade/errand-order/index' },
+    { key: 'dm', label: '消息', icon: 'dm', path: '/v2/pages/dm-list/index' },
     { key: 'create', label: '', icon: 'create', path: '/v2/pages/publish/index', raised: true },
     { key: 'notifications', label: '通知', icon: 'notifications', path: '/v2/pages-trade/notifications/index', badge: 'unread' },
     { key: 'profile', label: '我的', icon: 'profile', path: '/v2/pages/profile/index' },
@@ -129,12 +138,17 @@ if (process.env.TARO_ENV === 'h5') {
       if (lastSeenHash !== null) routeStack.push(location.hash)
       lastSeenHash = location.hash
     }
-    // 编辑器画布/预览宿主（/editor-preview-v3）：iframe 里只渲染页面本体，
+    // 编辑器画布/预览宿主：iframe 里只渲染页面本体，
     // 应用的底栏与返回栏都会污染画布/预览——挂类交由 app.scss 统一隐藏。
-    document.body.classList.toggle('h5-embed-preview', path.startsWith('/editor-preview-v3'))
-    // 底栏目的地（NAV 驱动，随配置版本走）不显示返回栏
-    const chromeless = NAV.some(n => path.startsWith(n.path)) || TAB_PAGES.some(p => path.startsWith(p))
-    const show = !chromeless && path !== '/' && !path.startsWith('/editor-preview-v3')
+    const embedPreview = path.startsWith(H5_EDITOR_PREVIEW_ALIAS)
+    document.body.classList.toggle('h5-embed-preview', embedPreview)
+    // 底栏目的地（NAV 驱动，随配置版本走）不显示返回栏；
+    // 低代码别名页（/#/home 等）同样是**落地页**——它是分享出去的入口，页面栈里没有上一页，
+    // 返回栏只能回退到 #/home（原地打转），而底栏已经在高亮，用户有出口（P3-5）。
+    const chromeless = NAV.some(n => path.startsWith(n.path))
+      || TAB_PAGES.some(p => path.startsWith(p))
+      || H5_LOWCODE_ALIASES.some(alias => path === alias)
+    const show = !chromeless && path !== '/' && !embedPreview
     bar.style.display = show ? 'flex' : 'none'
     document.body.classList.toggle('h5-chrome-on', show)
     if (show) {
@@ -145,8 +159,8 @@ if (process.env.TARO_ENV === 'h5') {
   }
   const mount = () => {
     document.body.prepend(bar)
-    window.addEventListener('hashchange', syncChrome)
-    setInterval(syncChrome, 800)
+    // 刷新时机统一交给 mountNav 末尾的 subscribeShellChanges（路由/标题/主题三类事件）；
+    // 这里不再挂 hashchange、更不再起 setInterval（P2-3：常驻定时器在移动端持续耗电）。
     syncChrome()
   }
   if (document.body) mount()
@@ -276,8 +290,17 @@ if (process.env.TARO_ENV === 'h5') {
 
   const mountNav = () => {
     document.body.append(rail, bottom)
-    window.addEventListener('hashchange', () => { syncNav(); refreshNotifBadge() })
-    setInterval(() => { syncNav(); refreshNotifBadge() }, 1200)
+    // 外壳刷新改为事件驱动（P2-3）：
+    //   route  → hashchange/popstate，重算返回栏可见性、底栏高亮，并顺带刷未读红点；
+    //   title  → Taro 路由渲染完写 document.title 的那一拍（原来靠 800ms 轮询兜住）；
+    //   theme  → 显式切主题或系统配色变化，重绘图标颜色。
+    // 未读红点自身有 60s 节流（refreshNotifBadge），路由切换时调用不会产生额外请求。
+    subscribeShellChanges((reason) => {
+      syncChrome()
+      syncNav()
+      if (reason === 'route') refreshNotifBadge()
+    })
+    syncChrome()
     syncNav()
     refreshNotifBadge(true)
     void (async () => {
@@ -292,6 +315,11 @@ if (process.env.TARO_ENV === 'h5') {
   }
   if (document.body) mountNav()
   else document.addEventListener('DOMContentLoaded', mountNav)
+
+  // H5 下拉刷新手势（P2-1）：页面用 usePullDownRefresh 注册的回调在 H5 上无人触发，
+  // 由外壳统一装一套手势去调当前页的 onPullDownRefresh（见 shared/pull-refresh-gesture.ts）。
+  if (document.body) installH5PullRefresh()
+  else document.addEventListener('DOMContentLoaded', () => installH5PullRefresh())
 }
 
 export default app

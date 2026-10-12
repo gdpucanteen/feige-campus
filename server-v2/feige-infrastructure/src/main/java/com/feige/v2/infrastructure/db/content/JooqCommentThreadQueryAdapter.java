@@ -1,7 +1,5 @@
 package com.feige.v2.infrastructure.db.content;
 
-import static com.feige.v2.infrastructure.db.content.ContentValues.decodeCursor;
-import static com.feige.v2.infrastructure.db.content.ContentValues.encodeCursor;
 import static com.feige.v2.infrastructure.db.content.ContentValues.id;
 import static com.feige.v2.infrastructure.db.content.ContentValues.requireColumn;
 import static com.feige.v2.infrastructure.db.content.ContentValues.requireInstant;
@@ -90,30 +88,44 @@ public final class JooqCommentThreadQueryAdapter implements CommentThreadQueryPo
     @Override
     public CursorPage<RawComment> topLevelOf(PublicId contentId, String cursor, int limit) {
         Objects.requireNonNull(contentId, "contentId");
+        String streamKey = topLevelStreamKey(contentId);
         List<Condition> conditions = new ArrayList<>();
         conditions.add(CONTENT_ID.eq(idBytes(contentId)));
         conditions.add(PARENT_ID.isNull());
         conditions.add(visible());
         if (cursor != null) {
-            conditions.add(COMMENT_ID.lt(idBytes(decodeCursor(cursor))));
+            // 游标绑"顶层评论流 + 具体内容"：A 内容的游标翻到 B 内容上是语法合法、语义任意的错窗口
+            conditions.add(COMMENT_ID.lt(idBytes(ContentValues.decodeStreamed(cursor, streamKey))));
         }
         List<RawComment> fetched = fetchPage(conditions, limit);
-        return ContentValues.pageOf(fetched, limit, comment -> encodeCursor(comment.commentId()));
+        return ContentValues.pageOf(fetched, limit,
+                comment -> ContentValues.encodeStreamed(streamKey, comment.commentId()));
     }
 
     @Override
     public CursorPage<RawComment> repliesOf(PublicId rootCommentId, String cursor, int limit) {
         Objects.requireNonNull(rootCommentId, "rootCommentId");
+        String streamKey = repliesStreamKey(rootCommentId);
         List<Condition> conditions = new ArrayList<>();
         // root_id 收窄 + parent_id 非空：顶层评论自己不算自己的楼中楼。
         conditions.add(ROOT_ID.eq(idBytes(rootCommentId)));
         conditions.add(PARENT_ID.isNotNull());
         conditions.add(visible());
         if (cursor != null) {
-            conditions.add(COMMENT_ID.lt(idBytes(decodeCursor(cursor))));
+            // 同上：楼中楼游标只在本根评论的回复流里有效，且不可与顶层流互用
+            conditions.add(COMMENT_ID.lt(idBytes(ContentValues.decodeStreamed(cursor, streamKey))));
         }
         List<RawComment> fetched = fetchPage(conditions, limit);
-        return ContentValues.pageOf(fetched, limit, comment -> encodeCursor(comment.commentId()));
+        return ContentValues.pageOf(fetched, limit,
+                comment -> ContentValues.encodeStreamed(streamKey, comment.commentId()));
+    }
+
+    private static String topLevelStreamKey(PublicId contentId) {
+        return "COMMENT_TOP:" + contentId.value();
+    }
+
+    private static String repliesStreamKey(PublicId rootCommentId) {
+        return "COMMENT_REPLIES:" + rootCommentId.value();
     }
 
     @Override

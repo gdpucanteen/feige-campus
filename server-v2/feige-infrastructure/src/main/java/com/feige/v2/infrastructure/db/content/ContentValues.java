@@ -5,8 +5,10 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.Base64;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.Function;
 
+import com.feige.v2.content.domain.ContentListQuery;
 import com.feige.v2.infrastructure.db.DuplicateKeys;
 import com.feige.v2.infrastructure.db.UuidBytes;
 import com.feige.v2.kernel.error.ErrorCode;
@@ -23,6 +25,18 @@ import com.feige.v2.kernel.pagination.CursorPage;
  * 而不是让 NPE 冒成 500；游标由仓储自签自验（应用层把它当不透明字符串原样回传）。
  */
 final class ContentValues {
+
+    /** 游标排序语义代次：排序规则变更时升版，旧游标全部自然失效（见 {@link #encodeCursor}）。 */
+    private static final String CURSOR_VERSION = "v1";
+    private static final String CURSOR_FIELD_SEPARATOR = ":";
+
+    /**
+     * 陈旧策略版本巡检（内部维护流）的流键：不是客户端可见的列表，没有对应作用域，
+     * 但仍绑租户——巡检游标只在本租户的巡检循环里自产自消。
+     */
+    static String stalePolicyStreamKey(long tenantId) {
+        return tenantId + CURSOR_FIELD_SEPARATOR + "STALE_POLICY_SWEEP";
+    }
 
     private ContentValues() {
     }
@@ -106,22 +120,69 @@ final class ContentValues {
     }
 
     /**
-     * 游标 = 最后一条的 PublicId（UUIDv7 字符串）再 Base64 化：应用层把它当不透明字符串
-     * 原样回传（{@code ContentCacheKeyFactory} 只拿它算 hash），仓储自签自验——
-     * 伪造或越界游标在解码处直接 {@code VALIDATION_FAILED}，进不了 SQL。
+     * 内容列表游标：绑定租户、作用域与排序版本（论坛 F1 §3.2「拒绝跨流复用」）。
+     *
+     * <p>格式 {@code v1:{tenantId}:{scope}:{base64url(uuid)}}。维度不符（拿关注流的游标翻推荐流、
+     * 拿 A 租户的游标翻 B 租户）在解码处直接 {@code VALIDATION_FAILED}，进不了 SQL——不构成越权
+     * （每页仍重过访问策略），但跨流窗口是"语法合法、语义任意"的错数据，比报错更难排查。
+     *
+     * <p>版本号是排序语义的代次：当前全部作用域统一 UUIDv7 时间序（THREAD 为 created_at 升序 +
+     * id 决胜，游标只携带 id 决胜键——created_at 由库内行决定，客户端不可构造）；排序规则变更时
+     * 升 {@link #CURSOR_VERSION} 即让旧游标全部自然失效，不需要兼容分支（游标是会话内短生命周期，
+     * 不存在跨版本长存游标）。
+     *
+     * <p>注意此处是<b>自校验</b>而非加密签名：防的是客户端错配与竞态串流，不是防伪造——
+     * 伪造一枚"维度全对"的游标只会翻到该流里更早/更晚的真实行，访问策略在应用层逐条重判。
      */
-    static String encodeCursor(PublicId id) {
-        return Base64.getUrlEncoder().withoutPadding()
-                .encodeToString(id.value().getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+    static String encodeCursor(long tenantId, ContentListQuery.Scope scope, PublicId lastId) {
+        return encodeStreamed(streamKeyOf(tenantId, scope), lastId);
     }
 
-    static PublicId decodeCursor(String cursor) {
+    /**
+     * @param expectedScope 当前查询的作用域；游标作用域与之不符即拒（跨流复用）
+     * @param expectedTenantId 当前查询的租户；游标租户与之不符即拒（跨租户复用）
+     */
+    static PublicId decodeCursor(String cursor, long expectedTenantId, ContentListQuery.Scope expectedScope) {
+        return decodeStreamed(cursor, streamKeyOf(expectedTenantId, expectedScope));
+    }
+
+    /** 内容列表的流键：租户 + 作用域（推荐流/关注流/作者页/板块/话题/串文/审核队列互不通用）。 */
+    private static String streamKeyOf(long tenantId, ContentListQuery.Scope scope) {
+        return tenantId + CURSOR_FIELD_SEPARATOR + scope.name();
+    }
+
+    /**
+     * 带流键的游标编码：流键由调用方给定（内容列表=租户+作用域；内部巡检={@link #STALE_POLICY_LABEL}，
+     * 它不是客户端可见的列表故无对应作用域；评论楼中楼见 {@code JooqCommentThreadQueryAdapter}）。
+     */
+    static String encodeStreamed(String streamKey, PublicId lastId) {
+        Objects.requireNonNull(streamKey, "streamKey");
+        Objects.requireNonNull(lastId, "lastId");
+        String encodedId = Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(lastId.value().getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        return CURSOR_VERSION + CURSOR_FIELD_SEPARATOR + streamKey + CURSOR_FIELD_SEPARATOR + encodedId;
+    }
+
+    static PublicId decodeStreamed(String cursor, String expectedStreamKey) {
+        Objects.requireNonNull(expectedStreamKey, "expectedStreamKey");
         if (cursor == null || cursor.isBlank()) {
             throw ErrorCode.VALIDATION_FAILED.of("游标不得为空");
         }
+        // 流键自身可含分隔符（租户:作用域 / COMMENT_TOP:<uuid>），故只按前两段与最后一段切分
+        int first = cursor.indexOf(CURSOR_FIELD_SEPARATOR);
+        int last = cursor.lastIndexOf(CURSOR_FIELD_SEPARATOR);
+        boolean wellFormed = first > 0 && last > first + 1
+                && cursor.substring(0, first).equals(CURSOR_VERSION)
+                && cursor.substring(first + 1, last).equals(expectedStreamKey)
+                && last < cursor.length() - 1;
+        if (!wellFormed) {
+            // 不区分"格式错"与"维度不符"：两者对客户端是同一动作——从第一页重新加载
+            throw ErrorCode.VALIDATION_FAILED.of("游标与当前查询不匹配，请从第一页重新加载");
+        }
+        String encodedId = cursor.substring(last + 1);
         String uuid;
         try {
-            uuid = new String(Base64.getUrlDecoder().decode(cursor),
+            uuid = new String(Base64.getUrlDecoder().decode(encodedId),
                     java.nio.charset.StandardCharsets.US_ASCII);
         } catch (IllegalArgumentException ex) {
             throw ErrorCode.VALIDATION_FAILED.of("游标编码非法");

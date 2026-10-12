@@ -1,12 +1,16 @@
 package com.feige.v2.infrastructure.db.commerce;
 
 import static com.feige.v2.infrastructure.db.commerce.CommerceValues.id;
+import static com.feige.v2.infrastructure.db.commerce.CommerceValues.isDuplicateKey;
 import static com.feige.v2.infrastructure.db.commerce.CommerceValues.requireColumn;
 import static com.feige.v2.infrastructure.db.commerce.CommerceValues.requireInstant;
+import static com.feige.v2.infrastructure.db.commerce.CommerceValues.utc;
 import static org.jooq.impl.DSL.field;
 import static org.jooq.impl.DSL.name;
 import static org.jooq.impl.DSL.table;
 
+import java.time.Instant;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -24,10 +28,12 @@ import org.jooq.Record;
 import org.jooq.Table;
 
 /**
- * {@link PaymentQueryPort} 的 jOOQ 实现：交易域复核支付事实的唯一入口。
+ * {@link PaymentQueryPort} 的 jOOQ 实现：交易域复核支付事实的唯一入口，兼"出账前确保收款方账户存在"的
+ * 缺才开入口。
  *
- * <p>直接读资金上下文的持久化事实（{@code payment_order} + {@code ledger_account}）——
- * 表是共享 schema 下的行，Java 类型依旧互不 import。查询口径：
+ * <p>直接读写资金上下文的持久化事实（{@code payment_order} + {@code ledger_account}）——
+ * 表是共享 schema 下的行，Java 类型依旧互不 import，因此<b>不依赖 money 模块的任何 Bean</b>
+ * （交易竖切片先于资金装配上线也不会断）。查询口径：
  * <ul>
  *   <li>只有渠道侧已成功的支付才算事实（{@code state IN (PAID, REFUNDED_PARTIAL, REFUNDED_FULL)}
  *       且 paid_at 非空），CREATED/AUTHORIZED/FAILED/CLOSED 一律 Optional.empty——
@@ -36,6 +42,13 @@ import org.jooq.Table;
  *       保证唯一）；担保持有账户 = 该租户的 {@code PLATFORM_ESCROW}。两者缺一不可，
  *       否则支付回执推进不了状态机（PaymentFacts 不接受 null 账户）。</li>
  * </ul>
+ *
+ * <p><b>唯一的写路径</b>是 {@link #ensureSettlementAccount}：全仓原有的开户调用都在付款方路径
+ * （下单时给发布者开钱包、给平台开担保户），骑手收益/违约扣款、二手卖家放款这些<b>收款方</b>没有
+ * 开户调用，第一笔完成必然 RESOURCE_NOT_FOUND 把整个完成事务回滚（P0-3）。这里补上"缺才开"：
+ * 先按唯一键查，缺失才插一行，并发双开由唯一键挡下后加锁回读。开户随调用方事务提交或回滚，
+ * 不会留下孤儿账户；列口径与 {@code JooqLedgerRepository#openAccount} 逐列对齐（含 version 域初始值
+ * 与 opened_at 取 UUIDv7 创建毫秒），漂移时由 {@code JooqPaymentQueryTest} 的列值断言兜住。
  */
 public final class JooqPaymentQuery implements PaymentQueryPort {
 
@@ -45,6 +58,9 @@ public final class JooqPaymentQuery implements PaymentQueryPort {
     private static final Set<String> SUCCEEDED_STATES = Set.of("PAID", "REFUNDED_PARTIAL", "REFUNDED_FULL");
     private static final String KIND_USER_WALLET = "USER_WALLET";
     private static final String KIND_PLATFORM_ESCROW = "PLATFORM_ESCROW";
+    private static final String KIND_RIDER_EARNING = "RIDER_EARNING";
+    /** 账户性质：两种用户侧科目都是平台负债（V15 回填口径，与 LedgerAccountType#defaultNature 一致）。 */
+    private static final String NATURE_LIABILITY = "LIABILITY";
 
     private static final Field<byte[]> PAYMENT_ID = field(name("payment_order", "id"), byte[].class);
     private static final Field<Long> TENANT_ID = field(name("payment_order", "tenant_id"), Long.class);
@@ -68,6 +84,14 @@ public final class JooqPaymentQuery implements PaymentQueryPort {
     private static final Field<byte[]> OWNER_ID = field(name("ledger_account", "owner_id"), byte[].class);
     private static final Field<Long> ACCOUNT_TENANT_ID =
             field(name("ledger_account", "tenant_id"), Long.class);
+    private static final Field<Long> BALANCE_MINOR = field(name("ledger_account", "balance_minor"), Long.class);
+    private static final Field<Long> FROZEN_MINOR = field(name("ledger_account", "frozen_minor"), Long.class);
+    private static final Field<Long> ACCOUNT_VERSION = field(name("ledger_account", "version"), Long.class);
+    private static final Field<Boolean> FROZEN = field(name("ledger_account", "frozen"), boolean.class);
+    private static final Field<String> ACCOUNT_NATURE =
+            field(name("ledger_account", "account_nature"), String.class);
+    private static final Field<LocalDateTime> OPENED_AT =
+            field(name("ledger_account", "opened_at"), LocalDateTime.class);
 
     private static final Field<?>[] PAYMENT_COLUMNS = {PAYMENT_ID, TENANT_ID, BUSINESS_ID, BIZ_TYPE, AMOUNT_MINOR,
             CURRENCY, STATE, PAYER_ID, CHANNEL_TXN_ID, PAID_AT};
@@ -113,6 +137,54 @@ public final class JooqPaymentQuery implements PaymentQueryPort {
     public PublicId settlementAccountOf(long tenantId, PublicId userId) {
         Objects.requireNonNull(userId, "userId");
         return walletAccountOf(userId, Money.CNY, tenantId);
+    }
+
+    @Override
+    public PublicId ensureSettlementAccount(long tenantId, PublicId userId, SettlementPurpose purpose,
+                                            String currency) {
+        Objects.requireNonNull(userId, "userId");
+        Objects.requireNonNull(purpose, "purpose");
+        if (currency == null || currency.isBlank()) {
+            throw ErrorCode.VALIDATION_FAILED.of("结算账户开户缺少币种");
+        }
+        if (tenantId <= 0) {
+            throw ErrorCode.VALIDATION_FAILED.of("结算账户开户缺少租户归属");
+        }
+        String kind = kindOf(purpose);
+        PublicId existing = selectOwnedAccount(kind, userId, currency, false);
+        if (existing != null) {
+            return existing;
+        }
+        PublicId accountId = PublicId.random();
+        // opened_at 没有对应的领域字段：UUIDv7 的创建毫秒即开户时刻，确定性可重放（同 JooqLedgerRepository）。
+        try {
+            dsl.insertInto(LEDGER)
+                    .set(ACCOUNT_ID, UuidBytes.toBytes(accountId.uuid()))
+                    .set(ACCOUNT_TENANT_ID, tenantId)
+                    .set(ACCOUNT_KIND, kind)
+                    .set(OWNER_ID, UuidBytes.toBytes(userId.uuid()))
+                    .set(ACCOUNT_CURRENCY, currency)
+                    .set(BALANCE_MINOR, 0L)
+                    .set(FROZEN_MINOR, 0L)
+                    .set(ACCOUNT_VERSION, 0L)
+                    .set(FROZEN, false)
+                    .set(ACCOUNT_NATURE, NATURE_LIABILITY)
+                    .set(OPENED_AT, utc(Instant.ofEpochMilli(accountId.createdAtMillis())))
+                    .execute();
+        } catch (RuntimeException ex) {
+            if (!isDuplicateKey(ex)) {
+                throw ex;
+            }
+            // 并发双开：唯一键挡下后必须拿到"已存在那一行"的 id。加锁回读而不是普通回读——
+            // RR 一致读视图建立于本事务第一条读，看不到对方刚提交的行，普通回读会误报冲突。
+            PublicId racer = selectOwnedAccount(kind, userId, currency, true);
+            if (racer == null) {
+                throw ErrorCode.CONFLICT.of("结算账户开户冲突（唯一键挡下且回读不到既有行）: kind=" + kind
+                        + " owner=" + userId + " currency=" + currency);
+            }
+            return racer;
+        }
+        return accountId;
     }
 
     // ------------------------------------------------------------------ 内部
@@ -161,5 +233,37 @@ public final class JooqPaymentQuery implements PaymentQueryPort {
                     + " 账户（" + currency + "），支付事实缺少担保持有方");
         }
         return PublicId.of(UuidBytes.fromBytes(found));
+    }
+
+    /** 用途 → 账本科目。映射必须与 {@code LedgerAccountType} 的词表逐字一致（DB 约束按名字校验）。 */
+    private static String kindOf(SettlementPurpose purpose) {
+        return switch (purpose) {
+            case WALLET -> KIND_USER_WALLET;
+            case RIDER_EARNING -> KIND_RIDER_EARNING;
+        };
+    }
+
+    /**
+     * 按 {@code uk_ledger_account(kind, owner_id, currency)} 取账户 id；无行返回 null。
+     *
+     * <p>多行（唯一键被绕过或历史脏数据）按缺账户拒绝而不是挑一行：猜一行会把资金记进
+     * 随机账户。{@code forUpdate} 仅用于唯一键冲突后的回读（见 {@link #ensureSettlementAccount}）。
+     */
+    private PublicId selectOwnedAccount(String kind, PublicId ownerId, String currency, boolean forUpdate) {
+        var query = dsl.select(ACCOUNT_ID)
+                .from(LEDGER)
+                .where(ACCOUNT_KIND.eq(kind))
+                .and(OWNER_ID.eq(UuidBytes.toBytes(ownerId.uuid())))
+                .and(ACCOUNT_CURRENCY.eq(currency))
+                .limit(2);
+        List<byte[]> found = forUpdate ? query.forUpdate().fetch(ACCOUNT_ID) : query.fetch(ACCOUNT_ID);
+        if (found.isEmpty()) {
+            return null;
+        }
+        if (found.size() > 1) {
+            throw ErrorCode.RESOURCE_NOT_FOUND.of("用户 " + ownerId + " 存在多笔 " + kind + " 账户（" + currency
+                    + "），无法确定唯一的结算账户");
+        }
+        return PublicId.of(UuidBytes.fromBytes(found.get(0)));
     }
 }

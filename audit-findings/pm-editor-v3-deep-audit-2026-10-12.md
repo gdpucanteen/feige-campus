@@ -752,3 +752,90 @@ audit-findings/pm-editor-v3-deep-audit-2026-10-12.md            # 本文 §15
 apps/admin/src/v2/views/page-editor-v3/composables/useLowcodeDocument.spec.ts  # +1 例（code 契约）
 audit-findings/pm-editor-v3-deep-audit-2026-10-12.md                          # 本文 §16
 ```
+
+---
+
+## 17. 第十一轮 / 第十二轮：发布校验消息本地化 + 校验面板 i18n 闭环（任务 2 收尾）
+
+### 17.1 背景与结论
+
+§14.2 登记的"发布校验消息"债务：**管理端校验面板的 `issue.message` 直接渲染契约里的源语言中文**，未走 i18n。
+经核实关键事实——校验 issue 只在管理端校验面板渲染，小程序运行时、服务端 `server-v2` 均无平行校验实现，
+因此"两种表述并存"的顾虑不成立，**可安全本地化**。
+
+本轮把校验消息做成与 §9 操作结果、`§15` 历史标签**同口径**的三轨之一：
+
+- 契约层 issue 挂 `messageKey`（`validationMsgs.*`）+ 可选 `messageParams`；
+- 视图层 `issueMsg(issue)`：有键走 `pe(issue.messageKey, issue.messageParams)`，`te()` 未命中则回退 `issue.message`；
+- `LowcodeSchemaIssue` 接口扩展 `messageKey?` / `messageParams?`，`fail()` 改签名插入键与参数（126 个站点，含三元 `routeMiniProgram`/`routeWeb` 拆分 2 处 = **128**）。
+
+### 17.2 落地明细
+
+| 项 | 内容 |
+| --- | --- |
+| 契约（api-contract） | `page-schema-v3.ts` 接口 + `fail()` 签名；`component-registry.ts` 22 处；`data-source-registry.ts` 2 处，全部挂 `messageKey`/`messageParams` |
+| 语言包 | `validationMsgs.*` **128 键 × 4 语言**（zh-CN 逐字等于契约原文，参数位 `{}`；字面花括号按 vue-i18n 规则转义为 `{'{'} / {'}'}`）|
+| 视图层 | `index.vue` 新增 `issueMsg()` 并替换校验面板两处 `issue.message` |
+| 测试 | `index.spec.ts` 新增 3 例：探针模式键路径 / 当前语言解析 + 插值替换 / 键缺失回退不漏裸键 |
+| 门禁 | **新增 `check-validation-msgs.mjs`**（契约 ↔ 语言包一致性），接入 `verify-all` / `test` |
+
+### 17.3 一致性校验（自研脚本，非拍脑门）
+
+`tmp-verify-validation.cjs` 直接解析三份契约源文件的所有 `messageKey` 站点，比对四语言：
+键齐备、zh-CN 逐字等于契约原文、插值参数集合一致、跨语言占位符一致。**128 / 128，0 问题**。
+
+### 17.4 新门禁 `check-validation-msgs.mjs` 的分母校准
+
+四类缺陷逐一种入并确认门禁报红（详见脚本试跑）：
+1. 契约新增分支但语言包无此键 → 报红 + 连带报出死键；
+2. 语言包死键（无契约站点）→ 报红；
+3. zh-CN 与契约原文漂移 → 报红；
+4. 插值参数改名（`{min}` → `{minimum}`）→ 报红 + 全语言占位符不一致。
+还原后全绿。**作用**：把"运行时拼键"这条 `check-source-keys` 覆盖不到的盲区收口。
+
+### 17.5 变异验证（3 条新用例各自精准命中）
+
+| 变异 | 结果 |
+| --- | --- |
+| 去掉 `issueMsg` 的 `te()` 守卫（模拟键缺失漏裸键） | 兜底用例 **红**（`validationMsgs.*` 裸键漏出）|
+| 模板 `issue.message` 改回 `issueMsg(issue)` 之前（模拟没接线） | 探针用例 **红**（渲染中文原文而非键）|
+| `issueMsg` 丢弃 `messageParams`（模拟参数没接） | 插值用例 **红**（界面残留 `{min}`）|
+| 备份还原 | 全绿 |
+
+### 17.6 顺带修掉的一个真回归：`actionReferencedIn` 漏递归容器子树
+
+回退早前越界的 `void | boolean` 提交重构时，发现 `removeAction` 的引用守卫 `actionReferencedIn`
+**只扫 `region.nodes` 顶层、不递归容器子节点**，导致"被容器内按钮事件引用的动作"仍可被删除。
+用文件内已有的 `forEachNodeDeep` 改为整树递归，并保留同名回归用例。`commit` 的 no-op 跳过维持 HEAD 的
+`sameJsonValue(draft, before)` 判据（比 `void | boolean` 更优、不与回调签名耦合）——早前那版 `void | boolean`
+重构存在 `noImplicitReturns` 编译隐患，本次未采用。
+
+### 17.7 验证（全部当轮实测）
+
+| 项 | 结果 |
+| --- | --- |
+| i18n 七道门禁（`verify-all`） | 全绿（键数 6357 → 6741，+384 = 128 × 3）|
+| 编辑器测试 `page-editor-v3` | **139 passed**（7 文件；较 §16.4 的 132 = 本轮 +7）|
+| `useLowcodeDocument.spec.ts` | **39 passed**（含 actionReferencedIn 递归回归）|
+| admin 全量测试 | **838 passed**（61 文件）|
+| `vue-tsc --noEmit` | exit 0 |
+| `eslint src/v2/views/page-editor-v3` | exit 0 |
+| api-contract 测试 | **157 passed**（10 文件）|
+
+### 17.8 变更文件（本轮）
+
+```
+packages/api-contract/src/lowcode/page-schema-v3.ts                 # 接口 + fail() 签名
+packages/api-contract/src/lowcode/component-registry.ts             # 22 处 messageKey
+packages/api-contract/src/lowcode/data-source-registry.ts           # 2 处 messageKey
+packages/i18n/src/locales/{zh-CN,en-US,ja-JP,zh-TW}/admin.json      # validationMsgs 128 键
+packages/i18n/scripts/check-validation-msgs.mjs                     # 新增门禁
+packages/i18n/package.json                                          # verify-all/test 接入
+apps/admin/src/v2/views/page-editor-v3/index.vue                    # issueMsg() + 接线
+apps/admin/src/v2/views/page-editor-v3/index.spec.ts                # +3 例
+apps/admin/src/v2/views/page-editor-v3/composables/useLowcodeDocument.ts  # actionReferencedIn 递归
+audit-findings/pm-editor-v3-deep-audit-2026-10-12.md                # 本文 §17
+```
+
+> 临时脚本 `tmp-*.cjs` 已在收尾时清理（含一次性生成器、校验器、占位修复器）。
+

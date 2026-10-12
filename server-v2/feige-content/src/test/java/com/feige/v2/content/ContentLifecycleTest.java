@@ -15,6 +15,7 @@ import com.feige.v2.contracts.event.EventKind;
 import com.feige.v2.contracts.tenant.ActorRole;
 import com.feige.v2.content.application.ContentApplicationService.Moderation;
 import com.feige.v2.content.application.ContentCommands;
+import com.feige.v2.content.application.ContentListItem;
 import com.feige.v2.content.application.ContentOperationResult;
 import com.feige.v2.content.domain.Content;
 import com.feige.v2.content.domain.ContentListQuery;
@@ -61,6 +62,59 @@ class ContentLifecycleTest {
                 .isInstanceOf(V2Exception.class)
                 .extracting(ex -> ((V2Exception) ex).errorCode())
                 .isEqualTo(ErrorCode.TENANT_MISMATCH);
+    }
+
+    @Test
+    @DisplayName("关注流只收被关注作者的内容：未关注作者不进、取关后即出、本校流不受影响")
+    void followingFeedOnlyContainsFollowedAuthors() {
+        ContentFixtures.World world = new ContentFixtures.World();
+        world.useMode(SchoolAccessPolicyMode.OFF);
+        PublicId followedAuthor = PublicId.parse("01991306-7c39-7000-8000-0000000000b1");
+        PublicId strangerAuthor = PublicId.parse("01991306-7c39-7000-8000-0000000000b2");
+        PublicId reader = PublicId.parse("01991306-7c39-7000-8000-0000000000b3");
+        world.authors.register(AUTHOR, "被关注作者", ContentFixtures.SCHOOL_A, VerificationStatus.VERIFIED);
+        world.authors.register(followedAuthor, "另一作者", ContentFixtures.SCHOOL_A, VerificationStatus.VERIFIED);
+        world.authors.register(strangerAuthor, "陌生作者", ContentFixtures.SCHOOL_A, VerificationStatus.VERIFIED);
+        ViewerAccess viewer = ContentFixtures.viewer(reader, ActorRole.STUDENT, ContentFixtures.SCHOOL_A,
+                VerificationStatus.VERIFIED, ContentFixtures.SCHOOL_A);
+
+        PublicId followedContent = world.service.publish(fixtureFor(AUTHOR, "followkey01").context(),
+                postOf("被关注作者")).contentId();
+        PublicId strangerContent = world.service.publish(fixtureFor(strangerAuthor, "followkey02").context(),
+                postOf("陌生作者")).contentId();
+        world.approve(followedContent);
+        world.approve(strangerContent);
+
+        // 读者只关注 AUTHOR：关注流只有他的内容，陌生作者不进（推荐不得伪装成关注）
+        world.contents.follow(ContentFixtures.SCHOOL_A, reader, AUTHOR);
+        assertThat(idsOf(world.service.followingFeed(viewer, ContentFixtures.SCHOOL_A, reader, null, 20)))
+                .as("关注流只收被关注作者的内容").containsExactly(followedContent);
+
+        // 本校流两者都在：证明关注流确实收窄了候选，而不是把全量流改了个名
+        assertThat(idsOf(world.service.feed(viewer, ContentFixtures.SCHOOL_A, null, 20)))
+                .as("本校信息流不受关注关系影响").contains(followedContent, strangerContent);
+
+        // 取关后即出： revoked 关注不再产生候选
+        world.contents.unfollow(ContentFixtures.SCHOOL_A, reader, AUTHOR);
+        assertThat(idsOf(world.service.followingFeed(viewer, ContentFixtures.SCHOOL_A, reader, null, 20)))
+                .as("取关后原关注作者的内容从关注流消失").isEmpty();
+
+        // 未关注任何作者时的空页（原用例的上下文校验仍在其后）
+        assertThat(idsOf(world.service.followingFeed(viewer, ContentFixtures.SCHOOL_A, reader, null, 20))).isEmpty();
+    }
+
+    private static ContentFixtures.CommandFixture fixtureFor(PublicId actorId, String key) {
+        return new ContentFixtures.CommandFixture(actorId, ActorRole.STUDENT, ContentFixtures.SCHOOL_A,
+                VerificationStatus.VERIFIED, ContentFixtures.SCHOOL_A, key);
+    }
+
+    private static ContentCommands.Publish postOf(String body) {
+        return new ContentCommands.Publish(ContentType.POST, BOARD, null, List.of(), body, List.of(),
+                ContentVisibilitySnapshot.Visibility.PUBLIC, false, null, null);
+    }
+
+    private static List<PublicId> idsOf(com.feige.v2.kernel.pagination.CursorPage<ContentListItem> page) {
+        return page.items().stream().map(ContentListItem::contentId).toList();
     }
 
     @Test

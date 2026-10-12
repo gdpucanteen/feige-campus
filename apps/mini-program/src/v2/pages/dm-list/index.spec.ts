@@ -5,6 +5,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { NetworkError, V2ApiError } from '../../services/api/client'
+// useDidShow 在下方 vi.mock 工厂里是 vi.fn()：这里取同一个引用，手动触发已注册的页面钩子。
+import { useDidShow } from '@tarojs/taro'
 
 const { taro, contentApi } = vi.hoisted(() => ({
   taro: {
@@ -254,6 +256,25 @@ describe('v2 私信会话列表', () => {
     await flushPromises()
     // 面板挂载后常驻：切回来不复挂、不重复拉接口
     expect(contentApi.listNotifications).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  // F1 任务 1：本页是 tabBar.list 登记的第 2 槽。此前默认五槽第 2 槽是「校园跑腿」，
+  // 本页无对应槽位 ⇒ 只能写 active:'' ⇒ 站在消息页时底栏没有任何一槽高亮。
+  it('自定义 tabBar 激活态写 dm（第 2 槽），不得写空串', async () => {
+    const setData = vi.fn()
+    taro.getCurrentInstance.mockReturnValue({ page: { getTabBar: () => ({ setData }) } })
+    contentApi.listDmConversationsPager.mockReturnValue(makePager([{ items: [conversation('c-1')], hasMore: false }]))
+    const wrapper = await mountPage()
+
+    const hooks = vi.mocked(useDidShow).mock.calls.map(([cb]) => cb as () => void)
+    expect(hooks.length).toBeGreaterThan(0)
+    hooks.forEach((cb) => cb())
+    await flushPromises()
+
+    expect(setData).toHaveBeenCalledWith({ active: 'dm' })
+    expect(setData).not.toHaveBeenCalledWith({ active: '' })
+    taro.getCurrentInstance.mockReturnValue(undefined)
     wrapper.unmount()
   })
 })

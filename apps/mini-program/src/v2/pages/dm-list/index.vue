@@ -328,10 +328,12 @@ useDidShow(() => {
   if (state.value === 'success' || state.value === 'empty') void load({ silent: true })
   if (activeTab.value === 'notify') void notifyPanel.value?.load({ silent: true })
 })
-// 自定义 tabBar 激活态同步（weapp）：默认五槽无「消息」位，本页激活态写空串
+// 自定义 tabBar 激活态同步（weapp）：本页是 tabBar.list 登记的第 2 槽（key='dm'）。
+// 此前默认五槽第 2 槽是「校园跑腿」，本页无对应槽位 ⇒ 只能写空串 ⇒ 站在消息页时底栏无一槽
+// 高亮（F1 任务 1 已把默认五槽改回 广场/消息/发布/通知/我的，这里随之写 'dm'）。
 useDidShow(() => {
   const page = Taro.getCurrentInstance()?.page as unknown as { getTabBar?: () => { setData?: (d: Record<string, unknown>) => void } } | undefined
-  page?.getTabBar?.()?.setData?.({ active: '' })
+  page?.getTabBar?.()?.setData?.({ active: 'dm' })
 })
 
 // 下拉刷新：刷新当前激活页签的数据源并收起下拉动画

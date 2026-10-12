@@ -374,6 +374,23 @@
             </button>
           </view>
 
+          <!-- 仲裁举证（P2-3 前端接入）：仅"已立案且窗口未关"出现，按案号寻址提交凭证 -->
+          <view v-if="canSubmitEvidence(order)" class="v2-sh-order__actions">
+            <text class="v2-sh-order__label">仲裁举证（向本案提交凭证）</text>
+            <button
+              class="v2-sh-order__ghost"
+              :disabled="pendingOrderId !== '' || evidenceFormOf(order.id).uploading"
+              @tap="chooseEvidence(order)"
+            >{{ evidenceFormOf(order.id).uploading ? '上传中…' : (evidenceFormOf(order.id).fileName || '选择证据图片') }}</button>
+            <input v-model="evidenceFormOf(order.id).description" class="v2-sh-order__input" placeholder="证据说明（可选，≤500 字）" />
+            <text v-if="evidenceFormOf(order.id).error" class="v2-sh-order__hint">{{ evidenceFormOf(order.id).error }}</text>
+            <button
+              class="v2-sh-order__primary"
+              :disabled="pendingOrderId !== '' || evidenceFormOf(order.id).uploading"
+              @tap="submitEvidence(order)"
+            >{{ pendingOrderId === order.id ? '提交中…' : '提交证据' }}</button>
+          </view>
+
           <!-- 联系对方：买卖沟通走 DM（契约 source=ORDER）；对象快照缺失/脱敏时不提供入口 -->
           <button
             v-if="counterpartyId(order)"
@@ -651,6 +668,23 @@
             {{ pendingOrderId === activeOrder.id ? '处理中…' : '发起仲裁' }}
           </button>
         </view>
+
+        <!-- 仲裁举证（P2-3 前端接入）：仅"已立案且窗口未关"出现，按案号寻址提交凭证 -->
+        <view v-if="canSubmitEvidence(activeOrder)" class="v2-sh-order__actions">
+          <text class="v2-sh-order__label">仲裁举证（向本案提交凭证）</text>
+          <button
+            class="v2-sh-order__ghost"
+            :disabled="pendingOrderId !== '' || evidenceFormOf(activeOrder.id).uploading"
+            @tap="chooseEvidence(activeOrder)"
+          >{{ evidenceFormOf(activeOrder.id).uploading ? '上传中…' : (evidenceFormOf(activeOrder.id).fileName || '选择证据图片') }}</button>
+          <input v-model="evidenceFormOf(activeOrder.id).description" class="v2-sh-order__input" placeholder="证据说明（可选，≤500 字）" />
+          <text v-if="evidenceFormOf(activeOrder.id).error" class="v2-sh-order__hint">{{ evidenceFormOf(activeOrder.id).error }}</text>
+          <button
+            class="v2-sh-order__primary"
+            :disabled="pendingOrderId !== '' || evidenceFormOf(activeOrder.id).uploading"
+            @tap="submitEvidence(activeOrder)"
+          >{{ pendingOrderId === activeOrder.id ? '提交中…' : '提交证据' }}</button>
+        </view>
       </view>
       </template>
 
@@ -737,6 +771,7 @@ import { useFontScale } from '../../shared/theme'
  */
 import { computed, onMounted, reactive, ref } from 'vue'
 import Taro from '@tarojs/taro'
+import { copyFailureHint, copyText } from '../../shared/clipboard'
 import { V2ApiError } from '../../services/api/client'
 import { addFavoriteItem, createDmConversation, createFavoriteFolder, getMediaDownloadUrl, listFavoriteFolders } from '../../services/api/content'
 import { me as fetchCurrentUser } from '../../services/api/identity'
@@ -756,8 +791,10 @@ import {
   listMyListings,
   listSecondhandOrders,
   openSecondhandArbitration,
+  submitSecondhandArbitrationEvidence,
   removeSecondhandListing,
   requestSecondhandRefund,
+  returnSecondhandGoods,
   shipSecondhandOrder,
   completeSecondhandOrder,
   paySecondhandOrder,
@@ -768,6 +805,7 @@ import {
 } from '../../services/api/trade'
 import type { AddressBookEntry, PaymentOrder, SecondhandListing, SecondhandListingComment, SecondhandOrder, SecondhandSellerSummary, SecondhandTransactionRating, SecondhandWantState } from '../../services/api/trade'
 import { errorTextOf, formatDateTime, formatMoney, describePageError, relativeTimeCn, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
+import { uploadMediaFile } from '../../services/api/media'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
 import FeigeAddressPicker from '../../pages/shared/FeigeAddressPicker.vue'
 
@@ -1202,6 +1240,33 @@ function refundFormOf(orderId: string): RefundFormState {
   return refundForms[orderId]
 }
 
+// 仲裁举证（P2-3 前端接入）：案号来自订单视图 arbitrationCaseId；每张卡独立表单，避免两卡互相串写。
+interface EvidenceFormState {
+  /** 已上传证据媒体的 ID（提交时作为契约的 fileReference） */
+  fileReference: string
+  fileName: string
+  description: string
+  uploading: boolean
+  error: string
+}
+const evidenceForms = reactive<Record<string, EvidenceFormState>>({})
+function evidenceFormOf(orderId: string): EvidenceFormState {
+  if (!evidenceForms[orderId]) {
+    evidenceForms[orderId] = { fileReference: '', fileName: '', description: '', uploading: false, error: '' }
+  }
+  return evidenceForms[orderId]
+}
+
+/**
+ * 举证入口只在"案子已立案且仍在举证窗口内"时出现：
+ * `arbitrationCaseId` 是案子存在的唯一凭据（契约：从无争议时缺席），
+ * `arbitrationState=OPEN` 才在窗口内（RESOLVED/REJECTED 都已结案）。
+ * 窗口是否真开着由服务端裁决（关闭后 409），前端只按这两个事实给入口并如实播报结果。
+ */
+function canSubmitEvidence(order: SecondhandOrder): boolean {
+  return order.arbitrationState === 'OPEN' && Boolean(order.arbitrationCaseId)
+}
+
 function ratingSideForView(): RatingSide | null {
   return activeTab.value === 'BUYER' || activeTab.value === 'SELLER' ? activeTab.value : null
 }
@@ -1456,10 +1521,15 @@ async function openOrderListing(order: SecondhandOrder): Promise<void> {
   }
 }
 
-function copyOrderNo(order: SecondhandOrder): void {
+async function copyOrderNo(order: SecondhandOrder): Promise<void> {
   if (!order.orderNo) return
-  void Taro.setClipboardData?.({ data: order.orderNo })
-  Taro.showToast({ title: '订单编号已复制', icon: 'none' })
+  // P3-3：原来是 `void setClipboardData?.(...)` + 无条件提示"已复制"——成了也报、没成也报，
+  // 用户去粘贴拿到的是上一次的剪贴板内容。改为按真实结局提示。
+  const outcome = await copyText(order.orderNo)
+  Taro.showToast({
+    title: outcome.copied ? '订单编号已复制' : copyFailureHint(outcome.reason),
+    icon: 'none',
+  })
 }
 
 function goPublish(): void {
@@ -1483,6 +1553,22 @@ function canRequestRefund(order: SecondhandOrder): boolean {
 function canOpenArbitration(order: SecondhandOrder): boolean {
   if (order.arbitrationState !== undefined && order.arbitrationState !== 'NONE') return false
   return order.state === 'SHIPPED' || order.state === 'REFUND_REQUESTED' || order.state === 'CONFIRMED'
+}
+
+/**
+ * 卖家登记退货入口（P1 修复：裁决全额退款的物理前提）。
+ *
+ * 领域对 REFUND_FULL 的执行硬性要求"货先回到卖家手里"，而把发货轴推到 RETURNED 的
+ * 只有这一步。入口刻意收得很紧，三缺一就不给按钮：
+ *  ① 我是卖家——登记的是"我收到了退货"这一事实，买家/第三人点了必然 403；
+ *  ② 订单还在 SHIPPED/CONFIRMED——领域只接受这两种物流态登记退货；
+ *  ③ 有未了结的仲裁案（OPEN 含"已裁决未执行"）——没有争议时给这个按钮会让健康订单
+ *     卡在 RETURNED：买家再也无法确认收货（领域要求物流态为 SHIPPED），订单直接死锁。
+ */
+function canReturnGoods(order: SecondhandOrder): boolean {
+  if (activeTab.value !== 'SELLER') return false
+  if (order.state !== 'SHIPPED' && order.state !== 'CONFIRMED') return false
+  return order.arbitrationState === 'OPEN'
 }
 
 /** 交易对方快照 id：买家看卖家、卖家看买家；详情视图以"非我一方"为准（我的 id 未就绪时回落卖家）。
@@ -2112,6 +2198,31 @@ async function handleShip(order: SecondhandOrder): Promise<void> {
   }
 }
 
+/**
+ * 卖家登记退货：货回到手里后点这一下，管理端才对"全额退款"裁决放行。
+ *
+ * 二次确认不可省——这一步会把订单物流态钉在 RETURNED，买家从此无法确认收货；
+ * 点错了又没有仲裁兜底，订单就真的卡死了。409 如实播报（已登记过/状态不对），
+ * 不静默吞掉：卖家需要知道"我到底登记成功没有"。
+ */
+async function handleReturnGoods(order: SecondhandOrder): Promise<void> {
+  if (pendingOrderId.value !== '') return
+  const confirmed = await Taro.showModal({
+    title: '登记退货',
+    content: '确认买家已把货退回（或你拒收了这一单）？登记后管理员才能执行全额退款裁决。',
+  })
+  if (!confirmed.confirm) return
+  pendingOrderId.value = order.id
+  try {
+    replaceOrder(await returnSecondhandGoods(order.id, { skipRetry: true }))
+    setCardFeedback(order.id, true, '已登记退货，等待管理员执行退款裁决')
+  } catch (cause) {
+    setCardFeedback(order.id, false, errorTextOf(cause, '登记退货失败，请稍后重试'))
+  } finally {
+    pendingOrderId.value = ''
+  }
+}
+
 /** 卖家完成放款：投递 ESCROW_RELEASE 结算命令，担保金额划给卖家。 */
 async function handleComplete(order: SecondhandOrder): Promise<void> {
   if (pendingOrderId.value !== '') return
@@ -2154,6 +2265,80 @@ async function handleArbitration(order: SecondhandOrder): Promise<void> {
   }
 }
 
+/** 选图：先上传成媒体，拿到 mediaId 才能当契约的 fileReference（"媒体 ID 或受控存储路径"）。 */
+function chooseEvidence(order: SecondhandOrder): void {
+  const form = evidenceFormOf(order.id)
+  if (form.uploading) return
+  Taro.chooseMedia({
+    count: 1,
+    mediaType: ['image'],
+    sourceType: ['album', 'camera'],
+    sizeType: ['compressed'],
+    success: (result) => { void uploadEvidence(order, result.tempFiles[0]?.tempFilePath ?? '') },
+    fail: () => { form.error = '未选择图片' },
+  })
+}
+
+async function uploadEvidence(order: SecondhandOrder, filePath: string): Promise<void> {
+  const form = evidenceFormOf(order.id)
+  if (!filePath) return
+  form.uploading = true
+  form.error = ''
+  try {
+    // 证据是图片：媒体用途枚举里没有"二手举证"专用值（CONTENT_IMAGE/AVATAR/VERIFICATION_PROOF/
+    // ERRAND_PROOF/CHAT_MEDIA/AI_DOCUMENT），沿用通用图片用途——用途只影响媒体的复核口径，
+    // 案卷归属由 evidence 端点的案号与当事人判定负责，不靠 purpose 区分。
+    const media = await uploadMediaFile({ filePath, purpose: 'CONTENT_IMAGE' })
+    form.fileReference = media.id
+    // Media 契约不下发原始文件名（只有 mimeType），展示标签就按类型拼，不伪造一个不存在的字段。
+    form.fileName = `已上传图片（${media.mimeType}）`
+  } catch (cause) {
+    form.error = errorTextOf(cause, '证据图片上传失败，请重试')
+  } finally {
+    form.uploading = false
+  }
+}
+
+/**
+ * 提交证据（201 返回迁移后的订单）。语义是命令型：提交一次就新增一条证据行，
+ * 同一 Idempotency-Key 重放返回首次结果；窗口关闭后服务端 409，如实播报而不是假装已收下。
+ */
+async function submitEvidence(order: SecondhandOrder): Promise<void> {
+  if (pendingOrderId.value !== '') return
+  const form = evidenceFormOf(order.id)
+  const caseId = order.arbitrationCaseId
+  if (!caseId) {
+    setCardFeedback(order.id, false, '该订单没有可举证的仲裁案')
+    return
+  }
+  if (form.uploading) {
+    setCardFeedback(order.id, false, '证据图片正在上传，请稍候')
+    return
+  }
+  if (!form.fileReference) {
+    setCardFeedback(order.id, false, '请先选择并上传证据图片')
+    return
+  }
+  const description = form.description.trim()
+  if (description.length > 500) {
+    setCardFeedback(order.id, false, '证据说明最长 500 个字符')
+    return
+  }
+  pendingOrderId.value = order.id
+  try {
+    replaceOrder(await submitSecondhandArbitrationEvidence(order.id, caseId, {
+      fileReference: form.fileReference,
+      ...(description ? { description } : {}),
+    }, { skipRetry: true }))
+    evidenceForms[order.id] = { fileReference: '', fileName: '', description: '', uploading: false, error: '' }
+    setCardFeedback(order.id, true, '证据已提交')
+  } catch (cause) {
+    setCardFeedback(order.id, false, errorTextOf(cause, '证据提交失败，请稍后重试'))
+  } finally {
+    pendingOrderId.value = ''
+  }
+}
+
 defineExpose({
   state,
   errorText,
@@ -2190,6 +2375,11 @@ defineExpose({
   shipFormOf,
   arbFormOf,
   refundFormOf,
+  evidenceFormOf,
+  canSubmitEvidence,
+  chooseEvidence,
+  uploadEvidence,
+  submitEvidence,
   pendingOrderId,
   STATE_LABELS,
   CONDITION_LABELS,

@@ -91,8 +91,9 @@ export default defineAppConfig({
   themeLocation: 'theme.json',
   tabBar: {
     // 自定义 tabBar（Threads 式五槽、配置驱动）：原生组件在 src/custom-tab-bar（经 copy 落到
-    // dist 根目录），槽位读 feige_nav_config_v1（与 H5 底栏同一配置契约）。list 仍需登记
-    // 主包 tab 页（微信约束：tab 页必须在主包）；分包页（校园跑腿）与发布页由组件内
+    // dist 根目录），槽位读 feige_nav_config_v1（与 H5 底栏同一配置契约）。五槽默认
+    // 广场/消息/发布/通知/我的（F1 任务 1），其中前者的 feed、dm-list、profile 三个是 tab 页，
+    // 必须在主包且登记进 list（微信约束）；发布与通知两槽非 tab 页，由组件内
     // navigateTo/redirectTo 承接——推入页不显示底栏正是 Threads 口径。
     custom: true,
     color: '@tabFontColor',

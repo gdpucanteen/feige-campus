@@ -213,7 +213,8 @@ class JooqContentRepositoryTest {
         assertThat(db.sqlAt(0)).doesNotContainIgnoringCase("offset");
         assertThat(page.items()).hasSize(1);
         assertThat(page.hasMore()).isTrue();
-        assertThat(ContentValues.decodeCursor(page.nextCursor()))
+        assertThat(ContentValues.decodeCursor(page.nextCursor(), TENANT,
+                ContentListQuery.Scope.REVIEW_QUEUE))
                 .as("游标 = 本页最后一条的 ID，可被仓储自解码").isEqualTo(page.items().get(0).id());
         assertThat(db.executed().get(1).sql()).containsIgnoringCase("content_topic");
     }
@@ -237,7 +238,7 @@ class JooqContentRepositoryTest {
     void followingScopeUsesTenantScopedActiveFollowExists() {
         db.enqueueRows(ROW, publishedRow(world, 7L, 3L), publishedRow(world, 8L, 4L));
         PublicId viewerId = PublicId.random();
-        String cursor = ContentValues.encodeCursor(PublicId.random());
+        String cursor = ContentValues.encodeCursor(TENANT, ContentListQuery.Scope.FOLLOWING, PublicId.random());
 
         CursorPage<Content> page = repository.list(ContentListQuery.following(TENANT, viewerId, cursor, 1));
 
@@ -261,7 +262,7 @@ class JooqContentRepositoryTest {
     void cursorKeysetAndRejection() {
         db.enqueueRows(ROW, publishedRow(world, 7L, 3L));
         PublicId cursorId = PublicId.random();
-        String cursor = ContentValues.encodeCursor(cursorId);
+        String cursor = ContentValues.encodeCursor(TENANT, ContentListQuery.Scope.FEED, cursorId);
 
         repository.list(ContentListQuery.feed(TENANT, cursor, 10));
 
@@ -272,6 +273,24 @@ class JooqContentRepositoryTest {
                 .encodeToString("not-a-uuid".getBytes(StandardCharsets.US_ASCII));
         assertRejected(ErrorCode.VALIDATION_FAILED, "游标",
                 () -> repository.list(ContentListQuery.feed(TENANT, forged, 10)));
+    }
+
+    @Test
+    @DisplayName("F1 跨流复用拒绝：关注流游标翻推荐流、他租户游标翻本租户，都在解码处 400")
+    void cursorIsBoundToTenantAndScope() {
+        PublicId cursorId = PublicId.random();
+        String feedCursor = ContentValues.encodeCursor(TENANT, ContentListQuery.Scope.FEED, cursorId);
+
+        // 同流同租户：放行（上面的续页用例已覆盖，这里只验拒绝面）
+        assertRejected(ErrorCode.VALIDATION_FAILED, "游标与当前查询不匹配",
+                () -> repository.list(ContentListQuery.following(TENANT, PublicId.random(), feedCursor, 10)));
+        assertRejected(ErrorCode.VALIDATION_FAILED, "游标与当前查询不匹配",
+                () -> repository.list(ContentListQuery.feed(TENANT + 1, feedCursor, 10)));
+        // 作者主页与话题流同样互不通用
+        assertRejected(ErrorCode.VALIDATION_FAILED, "游标与当前查询不匹配",
+                () -> repository.list(ContentListQuery.authorHome(TENANT, PublicId.random(), feedCursor, 10)));
+        // 拒绝发生在解码处：一条 SQL 都没发出去
+        assertThat(db.executed()).as("跨流游标进不了 SQL").isEmpty();
     }
 
     @Test

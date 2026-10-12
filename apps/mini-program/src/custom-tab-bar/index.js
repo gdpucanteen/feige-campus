@@ -3,8 +3,9 @@
 // 飞鸽校园 weapp 自定义 tabBar（Threads 式五槽、配置驱动）
 // 槽位读 feige_nav_config_v1 —— 与 H5 底栏同一配置契约；兼容 Taro 包装格式 {"data":...}。
 // 图标 = 内置线性 SVG（URI-encoded data URI，供内联 style 使用）；颜色随系统深浅色。
-// 导航分流：主包 tab 页（feed/dm-list/profile）走 switchTab；分包页（校园跑腿）与发布页走
+// 导航分流：主包 tab 页（feed/dm-list/profile）走 switchTab；发布页走
 // navigateTo——推入页不显示底栏（原生 tabBar 只在 tab 页渲染），正是 Threads 口径。
+// 通知槽指向分包页 /v2/pages-trade/notifications（非 tab 页，同样 navigateTo）。
 // 图标 path（2026-10-09 实测 threads.com 底栏官方 path，实心 fill 渲染；errand 闪电为校园特有手绘）
 const ICON_PATHS = {
   home: 'M13.4056 3.72522C12.5838 3.06783 11.4162 3.06783 10.5944 3.72522L4.28209 8.7751C3.62975 9.29697 3.25 10.0871 3.25 10.9225V18C3.25 19.5188 4.48122 20.75 6 20.75H18C19.5188 20.75 20.75 19.5188 20.75 18V10.9225C20.75 10.0871 20.3703 9.29697 19.7179 8.7751L13.4056 3.72522ZM9.0327 1.77305C10.7675 0.385221 13.2325 0.38522 14.9673 1.77305L21.2796 6.82293C22.525 7.81923 23.25 9.32762 23.25 10.9225V18C23.25 20.8995 20.8995 23.25 18 23.25H6C3.1005 23.25 0.75 20.8995 0.75 18V10.9225C0.75 9.32763 1.47497 7.81923 2.72035 6.82293L9.0327 1.77305Z',
@@ -17,9 +18,13 @@ const ICON_PATHS = {
 
 const TAB_PAGES = ['/v2/pages/feed/index', '/v2/pages/dm-list/index', '/v2/pages/profile/index']
 
+// F1 任务 1：五槽固定为 广场 / 消息 / 发布 / 通知 / 我的，与 H5 端 app.ts 的 DEFAULT_NAV
+// 逐项同序同路径（两侧都有 spec 交叉校验，见 src/app.spec.ts）。
+// 第 2 槽此前是「校园跑腿」，但 dm-list 才是登记在 app.config.ts tabBar.list 里的 tab 页——
+// 结果消息页永远高亮不上（页面侧只能写 active:''）。跑腿入口改由「我的」页功能列表承担。
 const DEFAULT_ITEMS = [
   { key: 'home', label: '首页', icon: 'home', path: '/v2/pages/feed/index' },
-  { key: 'campus', label: '校园跑腿', icon: 'errand', path: '/v2/pages-trade/errand-order/index' },
+  { key: 'dm', label: '消息', icon: 'dm', path: '/v2/pages/dm-list/index' },
   { key: 'create', label: '', icon: 'create', path: '/v2/pages/publish/index', raised: true },
   { key: 'notifications', label: '通知', icon: 'notifications', path: '/v2/pages-trade/notifications/index' },
   { key: 'profile', label: '我的', icon: 'profile', path: '/v2/pages/profile/index' },

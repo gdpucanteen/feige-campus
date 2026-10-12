@@ -205,6 +205,37 @@ public final class ContentFixtures {
         private final Map<String, ContentRecord> rows = new ConcurrentHashMap<>();
         /** 投票选项（V57）：contentId → (optionId, label)，insert 时按标签生成稳定选项 ID。 */
         private final Map<String, List<ContentRepository.PollOptionRow>> pollOptions = new ConcurrentHashMap<>();
+        /**
+         * 关注事实 fake：{@code tenantId|followerId} → 生效关注对象集合（取关即移除，与生产
+         * {@code follow_fact} 的 {@code revoked_at IS NULL} 口径一致）。
+         *
+         * <p>FOLLOWING 作用域的候选来源是"被关注作者"，不是"读者自己的内容"——此前 fake 把
+         * {@code query.authorId()（=viewerId）} 直接当作者过滤，与生产 SQL 的
+         * {@code EXISTS(follow_fact ...)} 语义相反，关注流测试因此只能空转（论坛 F1-c 登记）。
+         */
+        private final Map<String, Set<PublicId>> activeFollows = new ConcurrentHashMap<>();
+
+        /** 测试摆位：建立一条生效关注（重复关注幂等）。 */
+        public void follow(long tenantId, PublicId follower, PublicId followee) {
+            activeFollows.computeIfAbsent(followKey(tenantId, follower), key -> ConcurrentHashMap.newKeySet())
+                    .add(followee);
+        }
+
+        /** 测试摆位：取关（撤销）。 */
+        public void unfollow(long tenantId, PublicId follower, PublicId followee) {
+            Set<PublicId> followees = activeFollows.get(followKey(tenantId, follower));
+            if (followees != null) {
+                followees.remove(followee);
+            }
+        }
+
+        private static String followKey(long tenantId, PublicId follower) {
+            return tenantId + "|" + follower.value();
+        }
+
+        private Set<PublicId> followedBy(long tenantId, PublicId follower) {
+            return activeFollows.getOrDefault(followKey(tenantId, follower), Set.of());
+        }
 
         @Override
         public void insert(ContentRecord record) {
@@ -259,7 +290,15 @@ public final class ContentFixtures {
                     .filter(content -> content.tenantId() == query.tenantId())
                     .filter(content -> query.scope() != ContentListQuery.Scope.REVIEW_QUEUE
                             || content.status() == ContentStatus.UNDER_REVIEW)
-                    .filter(content -> query.authorId() == null || content.visibility().authorId().equals(query.authorId()))
+                    // 作者过滤只属于 AUTHOR_HOME（生产 switch 每个作用域只加自己那条条件）。
+                    // FOLLOWING 的作者维度是"被关注作者"，由关注事实判定——把读者当作者过滤
+                    // 会只剩读者自己的内容，与生产 EXISTS(follow_fact) 语义相反。
+                    .filter(content -> query.scope() != ContentListQuery.Scope.AUTHOR_HOME
+                            || query.authorId() == null
+                            || content.visibility().authorId().equals(query.authorId()))
+                    .filter(content -> query.scope() != ContentListQuery.Scope.FOLLOWING
+                            || followedBy(query.tenantId(), query.authorId())
+                                    .contains(content.visibility().authorId()))
                     .filter(content -> query.boardId() == null || query.boardId().equals(content.boardId()))
                     .filter(content -> query.topicId() == null || content.topicIds().contains(query.topicId()))
                     .filter(content -> query.threadRootId() == null

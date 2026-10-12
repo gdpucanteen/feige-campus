@@ -17,7 +17,12 @@ export type LowcodePageSchemaV3 = components['schemas']['LowcodePageSchemaV3']
 export interface LowcodeSchemaIssue {
   code: string
   path: string
+  /** 中文原文（源语言基准 + 键缺失时的兜底）；界面显示优先走 messageKey。 */
   message: string
+  /** 界面文案的 i18n 键（相对 admin.v2.pageEditor），键缺失时回退 message。 */
+  messageKey?: string
+  /** messageKey 对应译文的插值参数；与 §9 操作结果的 code/params 同口径。 */
+  messageParams?: Record<string, unknown>
 }
 
 export type LowcodeSchemaValidation =
@@ -138,8 +143,19 @@ function rejectUnknownFields(
   }
 }
 
-function fail(issues: LowcodeSchemaIssue[], code: string, path: string, message: string): boolean {
-  issues.push({ code, path, message })
+function fail(
+  issues: LowcodeSchemaIssue[],
+  code: string,
+  path: string,
+  message: string,
+  messageKey?: string,
+  messageParams?: Record<string, unknown>,
+): boolean {
+  issues.push(
+    messageKey === undefined
+      ? { code, path, message }
+      : { code, path, message, messageKey, ...(messageParams ? { messageParams } : {}) },
+  )
   return false
 }
 
@@ -228,28 +244,28 @@ function scanDangerousContent(value: unknown, path: string, issues: LowcodeSchem
 }
 
 function checkLengthValue(value: unknown, path: string, issues: LowcodeSchemaIssue[]): boolean {
-  if (!isPlainObject(value)) return fail(issues, 'STYLE_INVALID', path, '长度取值必须是 {value, unit} 对象')
+  if (!isPlainObject(value)) return fail(issues, 'STYLE_INVALID', path, '长度取值必须是 {value, unit} 对象', 'validationMsgs.styleValueShape')
   rejectUnknownFields(value, LENGTH_FIELDS, path, issues)
   let ok = true
   if (typeof value.value !== 'number' || !Number.isFinite(value.value)) {
-    ok = fail(issues, 'STYLE_INVALID', `${path}.value`, '长度值必须是有限数字')
+    ok = fail(issues, 'STYLE_INVALID', `${path}.value`, '长度值必须是有限数字', 'validationMsgs.styleValueNumber')
   }
   if (value.unit !== 'rpx' && value.unit !== 'px' && value.unit !== 'percent') {
-    ok = fail(issues, 'STYLE_INVALID', `${path}.unit`, '长度单位只允许 rpx/px/percent')
+    ok = fail(issues, 'STYLE_INVALID', `${path}.unit`, '长度单位只允许 rpx/px/percent', 'validationMsgs.styleValueUnit')
   }
   return ok
 }
 
 function checkStyleValue(value: unknown, path: string, issues: LowcodeSchemaIssue[]): boolean {
   if (typeof value === 'number') {
-    if (!Number.isFinite(value)) return fail(issues, 'STYLE_INVALID', path, '样式数值必须是有限数字')
+    if (!Number.isFinite(value)) return fail(issues, 'STYLE_INVALID', path, '样式数值必须是有限数字', 'validationMsgs.styleNumberFinite')
     return true
   }
   if (typeof value === 'string') {
-    if (!STYLE_STRING_RE.test(value)) return fail(issues, 'STYLE_INVALID', path, '样式字符串只允许字母/数字/空格/./%/_/-')
+    if (!STYLE_STRING_RE.test(value)) return fail(issues, 'STYLE_INVALID', path, '样式字符串只允许字母/数字/空格/./%/_/-', 'validationMsgs.styleStringCharset')
     return true
   }
-  return fail(issues, 'STYLE_INVALID', path, '样式取值必须是数字或受限字符串')
+  return fail(issues, 'STYLE_INVALID', path, '样式取值必须是数字或受限字符串', 'validationMsgs.styleValueType')
 }
 
 /**
@@ -261,7 +277,7 @@ function checkStyleValue(value: unknown, path: string, issues: LowcodeSchemaIssu
 function checkStyle(style: unknown, path: string, issues: LowcodeSchemaIssue[]): void {
   if (style === undefined) return
   if (!isPlainObject(style)) {
-    fail(issues, 'STYLE_INVALID', path, 'style 必须是对象')
+    fail(issues, 'STYLE_INVALID', path, 'style 必须是对象', 'validationMsgs.styleObject')
     return
   }
   rejectUnknownFields(style, STYLE_FIELDS, path, issues)
@@ -274,7 +290,7 @@ function checkStyle(style: unknown, path: string, issues: LowcodeSchemaIssue[]):
         const min = spec.minimum ?? 0
         const max = spec.maximum ?? 0
         if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
-          fail(issues, 'STYLE_INVALID', at, `${spec.key} 必须是 ${min}~${max} 的数字`)
+          fail(issues, 'STYLE_INVALID', at, `${spec.key} 必须是 ${min}~${max} 的数字`, 'validationMsgs.styleSpecRange', { key: spec.key, min, max })
         }
         break
       }
@@ -286,20 +302,20 @@ function checkStyle(style: unknown, path: string, issues: LowcodeSchemaIssue[]):
         break
       case 'color': {
         if (typeof value !== 'string' || !COLOR_RE.test(value)) {
-          fail(issues, 'STYLE_INVALID', at, '颜色必须是 #RGB/#RRGGBB/#RRGGBBAA 或 token:xxx 引用')
+          fail(issues, 'STYLE_INVALID', at, '颜色必须是 #RGB/#RRGGBB/#RRGGBBAA 或 token:xxx 引用', 'validationMsgs.styleColorFormat')
         }
         break
       }
       case 'enum': {
         const allowed = spec.enumValues ?? []
         if (typeof value !== 'string' || !allowed.includes(value)) {
-          fail(issues, 'STYLE_INVALID', at, `${spec.key} 只允许 ${allowed.join('/')}`)
+          fail(issues, 'STYLE_INVALID', at, `${spec.key} 只允许 ${allowed.join('/')}`, 'validationMsgs.styleSpecEnum', { key: spec.key, allowed: allowed.join('/') })
         }
         break
       }
       case 'pattern': {
         if (typeof value !== 'string' || !BOX_SHADOW_RE.test(value)) {
-          fail(issues, 'STYLE_INVALID', at, 'boxShadow 只允许受限字符集')
+          fail(issues, 'STYLE_INVALID', at, 'boxShadow 只允许受限字符集', 'validationMsgs.styleBoxShadow')
         }
         break
       }
@@ -308,25 +324,25 @@ function checkStyle(style: unknown, path: string, issues: LowcodeSchemaIssue[]):
 }
 
 function checkCondition(cond: unknown, path: string, issues: LowcodeSchemaIssue[]): boolean {
-  if (!isPlainObject(cond)) return fail(issues, 'CONDITION_INVALID', path, 'visibleWhen 条件必须是对象或 null')
+  if (!isPlainObject(cond)) return fail(issues, 'CONDITION_INVALID', path, 'visibleWhen 条件必须是对象或 null', 'validationMsgs.conditionObject')
   rejectUnknownFields(cond, CONDITION_FIELDS, path, issues)
   let ok = true
   if (typeof cond.fieldPath !== 'string' || !FIELD_PATH_RE.test(cond.fieldPath)) {
-    ok = fail(issues, 'CONDITION_INVALID', `${path}.fieldPath`, 'fieldPath 必须是受限字段路径')
+    ok = fail(issues, 'CONDITION_INVALID', `${path}.fieldPath`, 'fieldPath 必须是受限字段路径', 'validationMsgs.conditionFieldPath')
   }
   const operator = cond.operator
   if (operator === 'eq' || operator === 'ne') {
     if (cond.value === undefined) {
-      ok = fail(issues, 'CONDITION_INVALID', `${path}.value`, 'eq/ne 必须提供 value')
+      ok = fail(issues, 'CONDITION_INVALID', `${path}.value`, 'eq/ne 必须提供 value', 'validationMsgs.conditionValueRequired')
     } else if (typeof cond.value !== 'string' && typeof cond.value !== 'number' && typeof cond.value !== 'boolean') {
-      ok = fail(issues, 'CONDITION_INVALID', `${path}.value`, 'value 只允许 string/number/boolean')
+      ok = fail(issues, 'CONDITION_INVALID', `${path}.value`, 'value 只允许 string/number/boolean', 'validationMsgs.conditionValueType')
     }
   } else if (operator === 'exists' || operator === 'not_exists') {
     if (cond.value !== undefined) {
-      ok = fail(issues, 'CONDITION_INVALID', `${path}.value`, 'exists/not_exists 不允许携带 value')
+      ok = fail(issues, 'CONDITION_INVALID', `${path}.value`, 'exists/not_exists 不允许携带 value', 'validationMsgs.conditionValueForbidden')
     }
   } else {
-    ok = fail(issues, 'CONDITION_INVALID', `${path}.operator`, 'operator 只允许 eq/ne/exists/not_exists')
+    ok = fail(issues, 'CONDITION_INVALID', `${path}.operator`, 'operator 只允许 eq/ne/exists/not_exists', 'validationMsgs.conditionOperator')
   }
   return ok
 }
@@ -337,32 +353,32 @@ function checkParams(
   issues: LowcodeSchemaIssue[],
 ): boolean {
   if (params === undefined) return true
-  if (!isPlainObject(params)) return fail(issues, 'ACTION_CONFIG_INVALID', path, 'params 必须是对象')
+  if (!isPlainObject(params)) return fail(issues, 'ACTION_CONFIG_INVALID', path, 'params 必须是对象', 'validationMsgs.paramsObject')
   let ok = true
   const keys = Object.keys(params)
   if (keys.length > LOWCODE_SCHEMA_LIMITS.MAX_PARAMS) {
-    ok = fail(issues, 'ACTION_CONFIG_INVALID', path, `params 最多 ${LOWCODE_SCHEMA_LIMITS.MAX_PARAMS} 个`)
+    ok = fail(issues, 'ACTION_CONFIG_INVALID', path, `params 最多 ${LOWCODE_SCHEMA_LIMITS.MAX_PARAMS} 个`, 'validationMsgs.paramsMax', { max: LOWCODE_SCHEMA_LIMITS.MAX_PARAMS })
   }
   for (const key of keys) {
     const paramPath = `${path}.${key}`
     if (!FIELD_PATH_RE.test(key)) {
-      ok = fail(issues, 'ACTION_CONFIG_INVALID', paramPath, '参数名必须是受限字段路径')
+      ok = fail(issues, 'ACTION_CONFIG_INVALID', paramPath, '参数名必须是受限字段路径', 'validationMsgs.paramNamePath')
       continue
     }
     if (FORBIDDEN_PARAM_NAMES.includes(key)) {
-      ok = fail(issues, 'FORBIDDEN_PARAM_FIELD', paramPath, `参数 "${key}" 属于租户上下文字段，页面参数不得触碰`)
+      ok = fail(issues, 'FORBIDDEN_PARAM_FIELD', paramPath, `参数 "${key}" 属于租户上下文字段，页面参数不得触碰`, 'validationMsgs.paramForbiddenTenant', { name: key })
     }
     const spec = params[key]
     if (!isPlainObject(spec)) {
-      ok = fail(issues, 'ACTION_CONFIG_INVALID', paramPath, '参数必须是 {type, value} 对象')
+      ok = fail(issues, 'ACTION_CONFIG_INVALID', paramPath, '参数必须是 {type, value} 对象', 'validationMsgs.paramShape')
       continue
     }
     rejectUnknownFields(spec, PARAM_VALUE_FIELDS, paramPath, issues)
     if (spec.type !== 'literal') {
-      ok = fail(issues, 'ACTION_CONFIG_INVALID', `${paramPath}.type`, 'v3.0 仅支持 literal 参数')
+      ok = fail(issues, 'ACTION_CONFIG_INVALID', `${paramPath}.type`, 'v3.0 仅支持 literal 参数', 'validationMsgs.paramLiteralOnly')
     }
     if (typeof spec.value !== 'string' || spec.value.length > 256) {
-      ok = fail(issues, 'ACTION_CONFIG_INVALID', `${paramPath}.value`, '参数值必须是不超过 256 字符的字符串')
+      ok = fail(issues, 'ACTION_CONFIG_INVALID', `${paramPath}.value`, '参数值必须是不超过 256 字符的字符串', 'validationMsgs.paramValueLength')
     }
   }
   return ok
@@ -377,54 +393,54 @@ function checkAction(
   issues: LowcodeSchemaIssue[],
 ): boolean {
   const p = `${path}[${index}]`
-  if (!isPlainObject(action)) return fail(issues, 'ACTION_CONFIG_INVALID', p, 'action 必须是对象')
+  if (!isPlainObject(action)) return fail(issues, 'ACTION_CONFIG_INVALID', p, 'action 必须是对象', 'validationMsgs.actionObject')
   rejectUnknownFields(action, ACTION_FIELDS, p, issues)
   let ok = true
   if (typeof action.id !== 'string' || !ID_RE.test(action.id)) {
-    ok = fail(issues, 'ACTION_CONFIG_INVALID', `${p}.id`, 'action id 必须匹配 ^[a-z0-9][a-z0-9-]{0,63}$')
+    ok = fail(issues, 'ACTION_CONFIG_INVALID', `${p}.id`, 'action id 必须匹配 ^[a-z0-9][a-z0-9-]{0,63}$', 'validationMsgs.actionIdFormat')
   }
   const actionType = action.actionType
   if (typeof actionType !== 'string' || !ACTION_TYPES.includes(actionType)) {
-    return fail(issues, 'ACTION_TYPE_FORBIDDEN', `${p}.actionType`, `actionType "${String(actionType)}" 不在动作白名单内`) && false
+    return fail(issues, 'ACTION_TYPE_FORBIDDEN', `${p}.actionType`, `actionType "${String(actionType)}" 不在动作白名单内`, 'validationMsgs.actionTypeWhitelist', { type: String(actionType) }) && false
   }
   const config = action.config
   if (!isPlainObject(config)) {
-    return fail(issues, 'ACTION_CONFIG_INVALID', `${p}.config`, 'config 必须是对象') && false
+    return fail(issues, 'ACTION_CONFIG_INVALID', `${p}.config`, 'config 必须是对象', 'validationMsgs.configObject') && false
   }
   rejectUnknownFields(config, ACTION_CONFIG_FIELDS, `${p}.config`, issues)
   const rule = ACTION_RULES[actionType]
   for (const field of rule.required) {
     if (config[field] === undefined) {
-      ok = fail(issues, 'ACTION_CONFIG_INVALID', `${p}.config.${field}`, `${actionType} 动作必须提供 ${field}`)
+      ok = fail(issues, 'ACTION_CONFIG_INVALID', `${p}.config.${field}`, `${actionType} 动作必须提供 ${field}`, 'validationMsgs.actionFieldRequired', { type: actionType, field })
     }
   }
   for (const key of Object.keys(config)) {
     if (!rule.allowed.includes(key)) {
-      ok = fail(issues, 'ACTION_CONFIG_INVALID', `${p}.config.${key}`, `${actionType} 动作不允许携带字段 ${key}`)
+      ok = fail(issues, 'ACTION_CONFIG_INVALID', `${p}.config.${key}`, `${actionType} 动作不允许携带字段 ${key}`, 'validationMsgs.actionFieldForbidden', { type: actionType, field: key })
     }
   }
   if (actionType === 'navigate') {
     const target = config.target
     if (target === 'internal-page') {
       if (config.route !== undefined || config.externalUrl !== undefined) {
-        ok = fail(issues, 'ACTION_CONFIG_INVALID', `${p}.config`, 'internal-page 只允许 pageKey + params')
+        ok = fail(issues, 'ACTION_CONFIG_INVALID', `${p}.config`, 'internal-page 只允许 pageKey + params', 'validationMsgs.internalPageFields')
       }
     } else if (target === 'mini-program-route' || target === 'h5-route') {
       if (typeof config.route !== 'string' || !ROUTE_RE.test(config.route)) {
-        ok = fail(issues, 'ROUTE_INVALID', `${p}.config.route`, '路由必须是 / 开头的登记路径，查询参数走 params')
+        ok = fail(issues, 'ROUTE_INVALID', `${p}.config.route`, '路由必须是 / 开头的登记路径，查询参数走 params', 'validationMsgs.routeRegistered')
       }
       if (config.pageKey !== undefined || config.externalUrl !== undefined) {
-        ok = fail(issues, 'ACTION_CONFIG_INVALID', `${p}.config`, `${String(target)} 只允许 route + params`)
+        ok = fail(issues, 'ACTION_CONFIG_INVALID', `${p}.config`, `${String(target)} 只允许 route + params`, 'validationMsgs.targetRouteFields', { target: String(target) })
       }
     } else if (target === 'external-link') {
       if (typeof config.externalUrl !== 'string' || !EXTERNAL_URL_RE.test(config.externalUrl)) {
-        ok = fail(issues, 'EXTERNAL_LINK_FORBIDDEN', `${p}.config.externalUrl`, '外链必须 https 且形态受限；域名白名单在发布前校验')
+        ok = fail(issues, 'EXTERNAL_LINK_FORBIDDEN', `${p}.config.externalUrl`, '外链必须 https 且形态受限；域名白名单在发布前校验', 'validationMsgs.externalLinkHttps')
       }
       if (config.pageKey !== undefined || config.route !== undefined) {
-        ok = fail(issues, 'ACTION_CONFIG_INVALID', `${p}.config`, 'external-link 只允许 externalUrl')
+        ok = fail(issues, 'ACTION_CONFIG_INVALID', `${p}.config`, 'external-link 只允许 externalUrl', 'validationMsgs.externalLinkFields')
       }
     } else {
-      ok = fail(issues, 'ACTION_CONFIG_INVALID', `${p}.config.target`, 'target 只允许 internal-page/mini-program-route/h5-route/external-link')
+      ok = fail(issues, 'ACTION_CONFIG_INVALID', `${p}.config.target`, 'target 只允许 internal-page/mini-program-route/h5-route/external-link', 'validationMsgs.targetWhitelist')
     }
   }
   if (actionType === 'login-gate') {
@@ -432,23 +448,23 @@ function checkAction(
   }
   if (actionType === 'call-phone') {
     if (typeof config.phoneNumber === 'string' && !PHONE_RE.test(config.phoneNumber)) {
-      ok = fail(issues, 'ACTION_CONFIG_INVALID', `${p}.config.phoneNumber`, '电话号码形态非法')
+      ok = fail(issues, 'ACTION_CONFIG_INVALID', `${p}.config.phoneNumber`, '电话号码形态非法', 'validationMsgs.phoneShape')
     }
   }
   if (actionType === 'track-event') {
     if (typeof config.eventKey === 'string' && !EVENT_KEY_RE.test(config.eventKey)) {
-      ok = fail(issues, 'ACTION_CONFIG_INVALID', `${p}.config.eventKey`, 'eventKey 形态非法')
+      ok = fail(issues, 'ACTION_CONFIG_INVALID', `${p}.config.eventKey`, 'eventKey 形态非法', 'validationMsgs.eventKeyShape')
     }
   }
   if (actionType === 'native-business-action') {
     if (typeof config.nativeActionKey === 'string' && !NATIVE_ACTION_RE.test(config.nativeActionKey)) {
-      ok = fail(issues, 'ACTION_CONFIG_INVALID', `${p}.config.nativeActionKey`, 'nativeActionKey 必须是注册动作 key（形如 trade:secondhand:order-create）')
+      ok = fail(issues, 'ACTION_CONFIG_INVALID', `${p}.config.nativeActionKey`, 'nativeActionKey 必须是注册动作 key（形如 trade:secondhand:order-create）', 'validationMsgs.nativeActionKeyShape')
     }
   }
   if (!checkParams(config.params, `${p}.config.params`, issues)) ok = false
   if (typeof action.id === 'string') {
     if (actionIds.has(action.id)) {
-      ok = fail(issues, 'ID_DUPLICATED', `${p}.id`, `动作 id "${action.id}" 重复`)
+      ok = fail(issues, 'ID_DUPLICATED', `${p}.id`, `动作 id "${action.id}" 重复`, 'validationMsgs.actionIdDuplicated', { id: action.id })
     } else {
       actionIds.add(action.id)
       actionTypeById.set(action.id, actionType)
@@ -472,48 +488,48 @@ function checkNode(
   issues: LowcodeSchemaIssue[],
 ): void {
   if (!isPlainObject(node)) {
-    fail(issues, 'NODE_STRUCTURE_INVALID', p, '节点必须是对象')
+    fail(issues, 'NODE_STRUCTURE_INVALID', p, '节点必须是对象', 'validationMsgs.nodeObject')
     return
   }
   acc.total += 1
   rejectUnknownFields(node, NODE_FIELDS, p, issues)
   if (typeof node.id !== 'string' || !ID_RE.test(node.id)) {
-    fail(issues, 'NODE_STRUCTURE_INVALID', `${p}.id`, '节点 id 必须匹配 ^[a-z0-9][a-z0-9-]{0,63}$')
+    fail(issues, 'NODE_STRUCTURE_INVALID', `${p}.id`, '节点 id 必须匹配 ^[a-z0-9][a-z0-9-]{0,63}$', 'validationMsgs.nodeIdFormat')
   } else if (acc.nodeIds.has(node.id)) {
-    fail(issues, 'ID_DUPLICATED', `${p}.id`, `节点 id "${node.id}" 重复`)
+    fail(issues, 'ID_DUPLICATED', `${p}.id`, `节点 id "${node.id}" 重复`, 'validationMsgs.nodeIdDuplicated', { id: node.id })
   } else {
     acc.nodeIds.add(node.id)
   }
   if (typeof node.componentType !== 'string' || !COMPONENT_TYPE_RE.test(node.componentType)) {
-    fail(issues, 'COMPONENT_TYPE_INVALID', `${p}.componentType`, 'componentType 必须是小写 kebab-case；是否已注册由发布前组件注册表校验')
+    fail(issues, 'COMPONENT_TYPE_INVALID', `${p}.componentType`, 'componentType 必须是小写 kebab-case；是否已注册由发布前组件注册表校验', 'validationMsgs.componentTypeFormat')
   }
   if (typeof node.componentVersion !== 'string' || !SEMVER_RE.test(node.componentVersion)) {
-    fail(issues, 'NODE_STRUCTURE_INVALID', `${p}.componentVersion`, 'componentVersion 必须是 semver（如 1.0.0）')
+    fail(issues, 'NODE_STRUCTURE_INVALID', `${p}.componentVersion`, 'componentVersion 必须是 semver（如 1.0.0）', 'validationMsgs.versionSemver')
   }
   if (node.props !== undefined) {
     if (!isPlainObject(node.props)) {
-      fail(issues, 'NODE_STRUCTURE_INVALID', `${p}.props`, 'props 必须是对象')
+      fail(issues, 'NODE_STRUCTURE_INVALID', `${p}.props`, 'props 必须是对象', 'validationMsgs.propsObject')
     } else if (Object.keys(node.props).length > LOWCODE_SCHEMA_LIMITS.MAX_PROPS_PER_NODE) {
-      fail(issues, 'NODE_STRUCTURE_INVALID', `${p}.props`, `props 最多 ${LOWCODE_SCHEMA_LIMITS.MAX_PROPS_PER_NODE} 个字段`)
+      fail(issues, 'NODE_STRUCTURE_INVALID', `${p}.props`, `props 最多 ${LOWCODE_SCHEMA_LIMITS.MAX_PROPS_PER_NODE} 个字段`, 'validationMsgs.propsMax', { max: LOWCODE_SCHEMA_LIMITS.MAX_PROPS_PER_NODE })
     }
   }
   checkStyle(node.style, `${p}.style`, issues)
   if (node.events !== undefined) {
     if (!Array.isArray(node.events) || node.events.length > LOWCODE_SCHEMA_LIMITS.MAX_EVENTS_PER_NODE) {
-      fail(issues, 'NODE_STRUCTURE_INVALID', `${p}.events`, `events 必须是数组且最多 ${LOWCODE_SCHEMA_LIMITS.MAX_EVENTS_PER_NODE} 项`)
+      fail(issues, 'NODE_STRUCTURE_INVALID', `${p}.events`, `events 必须是数组且最多 ${LOWCODE_SCHEMA_LIMITS.MAX_EVENTS_PER_NODE} 项`, 'validationMsgs.eventsArrayMax', { max: LOWCODE_SCHEMA_LIMITS.MAX_EVENTS_PER_NODE })
     } else {
       for (const [i, event] of node.events.entries()) {
         const ep = `${p}.events[${i}]`
         if (!isPlainObject(event)) {
-          fail(issues, 'NODE_STRUCTURE_INVALID', ep, '事件绑定必须是对象')
+          fail(issues, 'NODE_STRUCTURE_INVALID', ep, '事件绑定必须是对象', 'validationMsgs.eventBindingObject')
           continue
         }
         rejectUnknownFields(event, EVENT_FIELDS, ep, issues)
         if (event.event !== 'tap' && event.event !== 'long-press') {
-          fail(issues, 'NODE_STRUCTURE_INVALID', `${ep}.event`, '事件只允许 tap/long-press')
+          fail(issues, 'NODE_STRUCTURE_INVALID', `${ep}.event`, '事件只允许 tap/long-press', 'validationMsgs.eventWhitelist')
         }
         if (typeof event.actionId !== 'string' || !actionIds.has(event.actionId)) {
-          fail(issues, 'EVENT_ACTION_UNKNOWN', `${ep}.actionId`, `引用的动作 "${String(event.actionId)}" 未在 actions 中定义`)
+          fail(issues, 'EVENT_ACTION_UNKNOWN', `${ep}.actionId`, `引用的动作 "${String(event.actionId)}" 未在 actions 中定义`, 'validationMsgs.eventActionUnknown', { id: String(event.actionId) })
         }
       }
     }
@@ -524,9 +540,9 @@ function checkNode(
   // 3.1 容器子节点：递归校验；仅形状在此把关，"哪些组件允许携带 children"由注册表交叉校验负责
   if (node.nodes !== undefined) {
     if (!Array.isArray(node.nodes) || node.nodes.length > LOWCODE_SCHEMA_LIMITS.MAX_NODES_PER_REGION) {
-      fail(issues, 'NODE_STRUCTURE_INVALID', `${p}.nodes`, `nodes 必须是数组且最多 ${LOWCODE_SCHEMA_LIMITS.MAX_NODES_PER_REGION} 项`)
+      fail(issues, 'NODE_STRUCTURE_INVALID', `${p}.nodes`, `nodes 必须是数组且最多 ${LOWCODE_SCHEMA_LIMITS.MAX_NODES_PER_REGION} 项`, 'validationMsgs.nodesArrayMax', { max: LOWCODE_SCHEMA_LIMITS.MAX_NODES_PER_REGION })
     } else if (depth >= LOWCODE_SCHEMA_LIMITS.MAX_NODE_DEPTH) {
-      fail(issues, 'NODE_DEPTH_EXCEEDED', `${p}.nodes`, `容器嵌套最多 ${LOWCODE_SCHEMA_LIMITS.MAX_NODE_DEPTH} 层`)
+      fail(issues, 'NODE_DEPTH_EXCEEDED', `${p}.nodes`, `容器嵌套最多 ${LOWCODE_SCHEMA_LIMITS.MAX_NODE_DEPTH} 层`, 'validationMsgs.nodeDepthMax', { max: LOWCODE_SCHEMA_LIMITS.MAX_NODE_DEPTH })
     } else {
       node.nodes.forEach((child, ci) => {
         checkNode(child, `${p}.nodes[${ci}]`, depth + 1, acc, actionIds, issues)
@@ -545,75 +561,80 @@ export function validateLowcodePageSchema(input: unknown): LowcodeSchemaValidati
   rejectUnknownFields(root, ROOT_FIELDS, '', issues)
 
   if (typeof root.schemaVersion !== 'string' || !LOWCODE_SCHEMA_VERSIONS.includes(root.schemaVersion)) {
-    fail(issues, 'SCHEMA_VERSION_UNSUPPORTED', 'schemaVersion', `只支持 ${LOWCODE_SCHEMA_VERSIONS.join('/')}，收到 "${String(root.schemaVersion)}"；升级必须走 schema migration`)
+    fail(issues, 'SCHEMA_VERSION_UNSUPPORTED', 'schemaVersion', `只支持 ${LOWCODE_SCHEMA_VERSIONS.join('/')}，收到 "${String(root.schemaVersion)}"；升级必须走 schema migration`, 'validationMsgs.schemaVersionUnsupported', { versions: LOWCODE_SCHEMA_VERSIONS.join('/'), actual: String(root.schemaVersion) })
   }
   if (typeof root.pageKey !== 'string' || !ID_RE.test(root.pageKey)) {
-    fail(issues, 'PAGE_KEY_INVALID', 'pageKey', 'pageKey 必须是小写 kebab-case（1~64 字符）')
+    fail(issues, 'PAGE_KEY_INVALID', 'pageKey', 'pageKey 必须是小写 kebab-case（1~64 字符）', 'validationMsgs.pageKeyFormat')
   }
   if (root.releaseId !== undefined) {
     if (typeof root.releaseId !== 'string' || !RELEASE_ID_RE.test(root.releaseId)) {
-      fail(issues, 'RELEASE_ID_INVALID', 'releaseId', 'releaseId 必须由服务端发布时生成（rel_ 前缀）；草稿中不填')
+      fail(issues, 'RELEASE_ID_INVALID', 'releaseId', 'releaseId 必须由服务端发布时生成（rel_ 前缀）；草稿中不填', 'validationMsgs.releaseIdServerGenerated')
     }
   }
 
   const targets: string[] = []
   if (!Array.isArray(root.target) || root.target.length === 0) {
-    fail(issues, 'TARGET_INVALID', 'target', 'target 必须是非空数组')
+    fail(issues, 'TARGET_INVALID', 'target', 'target 必须是非空数组', 'validationMsgs.targetArray')
   } else {
     for (const t of root.target) {
-      if (t !== 'h5' && t !== 'mini-program') fail(issues, 'TARGET_INVALID', 'target', `目标端 "${String(t)}" 不受支持`)
+      if (t !== 'h5' && t !== 'mini-program') fail(issues, 'TARGET_INVALID', 'target', `目标端 "${String(t)}" 不受支持`, 'validationMsgs.targetUnsupported', { target: String(t) })
       else if (!targets.includes(t)) targets.push(t)
     }
   }
 
   const pageMeta = root.pageMeta
   if (!isPlainObject(pageMeta)) {
-    fail(issues, 'MISSING_REQUIRED_FIELD', 'pageMeta', 'pageMeta 必须是对象')
+    fail(issues, 'MISSING_REQUIRED_FIELD', 'pageMeta', 'pageMeta 必须是对象', 'validationMsgs.pageMetaObject')
   } else {
     rejectUnknownFields(pageMeta, PAGE_META_FIELDS, 'pageMeta', issues)
     if (typeof pageMeta.title !== 'string' || pageMeta.title.length < 1 || pageMeta.title.length > 60) {
-      fail(issues, 'MISSING_REQUIRED_FIELD', 'pageMeta.title', 'title 必填且不超过 60 字符')
+      fail(issues, 'MISSING_REQUIRED_FIELD', 'pageMeta.title', 'title 必填且不超过 60 字符', 'validationMsgs.titleRequired')
     }
     const route = pageMeta.route
     if (route !== undefined) {
       if (!isPlainObject(route)) {
-        fail(issues, 'ROUTE_INVALID', 'pageMeta.route', 'route 必须是对象')
+        fail(issues, 'ROUTE_INVALID', 'pageMeta.route', 'route 必须是对象', 'validationMsgs.routeObject')
       } else {
         rejectUnknownFields(route, ROUTE_FIELDS, 'pageMeta.route', issues)
         for (const key of ROUTE_FIELDS) {
           const v = route[key]
           if (v === undefined) {
             if (targets.includes(key === 'h5' ? 'h5' : 'mini-program')) {
-              fail(issues, 'ROUTE_INVALID', `pageMeta.route.${key}`, `target 声明了 ${key === 'h5' ? 'h5' : 'mini-program'}，必须提供对应路由`)
+              fail(issues, 'ROUTE_INVALID', `pageMeta.route.${key}`, `target 声明了 ${key === 'h5' ? 'h5' : 'mini-program'}，必须提供对应路由`, 'validationMsgs.routeTargetMissing', { target: key === 'h5' ? 'h5' : 'mini-program' })
             }
             continue
           }
           const routePattern = key === 'miniProgram' ? MINI_PROGRAM_ROUTE_RE : ROUTE_RE
           if (typeof v !== 'string' || !routePattern.test(v)) {
-            fail(issues, 'ROUTE_INVALID', 'pageMeta.route.' + key, key === 'miniProgram' ? '小程序路由必须是 / 开头的登记路径，查询参数仅允许安全键值对' : '路由必须是 / 开头的登记路径，不允许查询串与协议')
+            // 两个分支的文案与键都不同：拆成两条 fail，键与文案一一对应（不写三元键）
+            if (key === 'miniProgram') {
+              fail(issues, 'ROUTE_INVALID', 'pageMeta.route.' + key, '小程序路由必须是 / 开头的登记路径，查询参数仅允许安全键值对', 'validationMsgs.routeMiniProgram')
+            } else {
+              fail(issues, 'ROUTE_INVALID', 'pageMeta.route.' + key, '路由必须是 / 开头的登记路径，不允许查询串与协议', 'validationMsgs.routeWeb')
+            }
           }
         }
       }
     } else if (targets.length > 0) {
-      fail(issues, 'ROUTE_INVALID', 'pageMeta.route', 'target 声明了端，必须提供 pageMeta.route')
+      fail(issues, 'ROUTE_INVALID', 'pageMeta.route', 'target 声明了端，必须提供 pageMeta.route', 'validationMsgs.routeMissing')
     }
     if (pageMeta.templateKey !== undefined && (typeof pageMeta.templateKey !== 'string' || !ID_RE.test(pageMeta.templateKey))) {
-      fail(issues, 'PAGE_KEY_INVALID', 'pageMeta.templateKey', 'templateKey 形态非法')
+      fail(issues, 'PAGE_KEY_INVALID', 'pageMeta.templateKey', 'templateKey 形态非法', 'validationMsgs.templateKeyShape')
     }
   }
 
   if (root.themeRef !== undefined && (typeof root.themeRef !== 'string' || !THEME_REF_RE.test(root.themeRef))) {
-    fail(issues, 'THEME_REF_INVALID', 'themeRef', 'themeRef 必须形如 theme-xxx')
+    fail(issues, 'THEME_REF_INVALID', 'themeRef', 'themeRef 必须形如 theme-xxx', 'validationMsgs.themeRefShape')
   }
 
   const actionIds = new Set<string>()
   const actionTypeById = new Map<string, string>()
   if (root.actions !== undefined) {
     if (!Array.isArray(root.actions)) {
-      fail(issues, 'ACTION_CONFIG_INVALID', 'actions', 'actions 必须是数组')
+      fail(issues, 'ACTION_CONFIG_INVALID', 'actions', 'actions 必须是数组', 'validationMsgs.actionsArray')
     } else {
       if (root.actions.length > LOWCODE_SCHEMA_LIMITS.MAX_ACTIONS) {
-        fail(issues, 'ACTION_CONFIG_INVALID', 'actions', `actions 最多 ${LOWCODE_SCHEMA_LIMITS.MAX_ACTIONS} 个`)
+        fail(issues, 'ACTION_CONFIG_INVALID', 'actions', `actions 最多 ${LOWCODE_SCHEMA_LIMITS.MAX_ACTIONS} 个`, 'validationMsgs.actionsMax', { max: LOWCODE_SCHEMA_LIMITS.MAX_ACTIONS })
       }
       root.actions.forEach((action, i) => checkAction(action, i, actionIds, actionTypeById, 'actions', issues))
       // login-gate 引用完整性在全部动作收集完成后统一执行（允许前向引用）
@@ -624,13 +645,13 @@ export function validateLowcodePageSchema(input: unknown): LowcodeSchemaValidati
         const continueId = config.continueActionId
         const p = `actions[${i}].config.continueActionId`
         if (typeof continueId !== 'string' || continueId.length === 0) {
-          fail(issues, 'ACTION_CONFIG_INVALID', p, 'login-gate 动作必须提供合法 continueActionId')
+          fail(issues, 'ACTION_CONFIG_INVALID', p, 'login-gate 动作必须提供合法 continueActionId', 'validationMsgs.loginGateContinue')
           return
         }
         if (!actionIds.has(continueId)) {
-          fail(issues, 'ACTION_CONFIG_INVALID', p, `引用的动作 "${continueId}" 不存在`)
+          fail(issues, 'ACTION_CONFIG_INVALID', p, `引用的动作 "${continueId}" 不存在`, 'validationMsgs.loginGateTargetMissing', { id: continueId })
         } else if (actionTypeById.get(continueId) === 'login-gate') {
-          fail(issues, 'ACTION_CONFIG_INVALID', p, 'login-gate 不允许链接到另一个 login-gate')
+          fail(issues, 'ACTION_CONFIG_INVALID', p, 'login-gate 不允许链接到另一个 login-gate', 'validationMsgs.loginGateChain')
         }
       })
     }
@@ -638,10 +659,10 @@ export function validateLowcodePageSchema(input: unknown): LowcodeSchemaValidati
 
   const regions = root.regions
   if (!Array.isArray(regions) || regions.length === 0) {
-    fail(issues, 'MISSING_REQUIRED_FIELD', 'regions', 'regions 必须是至少含一个区域的数组')
+    fail(issues, 'MISSING_REQUIRED_FIELD', 'regions', 'regions 必须是至少含一个区域的数组', 'validationMsgs.regionsNonEmpty')
   } else {
     if (regions.length > LOWCODE_SCHEMA_LIMITS.MAX_REGIONS) {
-      fail(issues, 'REGION_LIMIT_EXCEEDED', 'regions', `区域数超过上限 ${LOWCODE_SCHEMA_LIMITS.MAX_REGIONS}`)
+      fail(issues, 'REGION_LIMIT_EXCEEDED', 'regions', `区域数超过上限 ${LOWCODE_SCHEMA_LIMITS.MAX_REGIONS}`, 'validationMsgs.regionsMax', { max: LOWCODE_SCHEMA_LIMITS.MAX_REGIONS })
     }
     const regionIds = new Set<string>()
     let maxNodes: number = LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL
@@ -653,52 +674,52 @@ export function validateLowcodePageSchema(input: unknown): LowcodeSchemaValidati
     regions.forEach((region, ri) => {
       const rp = `regions[${ri}]`
       if (!isPlainObject(region)) {
-        fail(issues, 'NODE_STRUCTURE_INVALID', rp, 'region 必须是对象')
+        fail(issues, 'NODE_STRUCTURE_INVALID', rp, 'region 必须是对象', 'validationMsgs.regionObject')
         return
       }
       rejectUnknownFields(region, REGION_FIELDS, rp, issues)
       if (typeof region.id !== 'string' || !ID_RE.test(region.id)) {
-        fail(issues, 'NODE_STRUCTURE_INVALID', `${rp}.id`, 'region id 形态非法')
+        fail(issues, 'NODE_STRUCTURE_INVALID', `${rp}.id`, 'region id 形态非法', 'validationMsgs.regionIdShape')
       } else if (regionIds.has(region.id)) {
-        fail(issues, 'ID_DUPLICATED', `${rp}.id`, `区域 id "${region.id}" 重复`)
+        fail(issues, 'ID_DUPLICATED', `${rp}.id`, `区域 id "${region.id}" 重复`, 'validationMsgs.regionIdDuplicated', { id: region.id })
       } else {
         regionIds.add(region.id)
       }
       const layout = region.layout
       if (layout !== undefined) {
         if (!isPlainObject(layout)) {
-          fail(issues, 'NODE_STRUCTURE_INVALID', `${rp}.layout`, 'layout 必须是对象')
+          fail(issues, 'NODE_STRUCTURE_INVALID', `${rp}.layout`, 'layout 必须是对象', 'validationMsgs.layoutObject')
         } else {
           rejectUnknownFields(layout, LAYOUT_FIELDS, `${rp}.layout`, issues)
           if (layout.type !== undefined && layout.type !== 'stack' && layout.type !== 'row' && layout.type !== 'grid') {
-            fail(issues, 'NODE_STRUCTURE_INVALID', `${rp}.layout.type`, '布局只允许 stack/row/grid')
+            fail(issues, 'NODE_STRUCTURE_INVALID', `${rp}.layout.type`, '布局只允许 stack/row/grid', 'validationMsgs.layoutWhitelist')
           }
           if (layout.gap !== undefined) checkLengthValue(layout.gap, `${rp}.layout.gap`, issues)
           if (layout.columns !== undefined && (typeof layout.columns !== 'number' || layout.columns < 1 || layout.columns > 6)) {
-            fail(issues, 'NODE_STRUCTURE_INVALID', `${rp}.layout.columns`, 'columns 必须是 1~6 的整数')
+            fail(issues, 'NODE_STRUCTURE_INVALID', `${rp}.layout.columns`, 'columns 必须是 1~6 的整数', 'validationMsgs.columnsRange')
           }
         }
       }
       if (!Array.isArray(region.nodes)) {
-        fail(issues, 'NODE_STRUCTURE_INVALID', `${rp}.nodes`, 'nodes 必须是数组')
+        fail(issues, 'NODE_STRUCTURE_INVALID', `${rp}.nodes`, 'nodes 必须是数组', 'validationMsgs.nodesArray')
         return
       }
       if (region.nodes.length > LOWCODE_SCHEMA_LIMITS.MAX_NODES_PER_REGION) {
-        fail(issues, 'NODE_LIMIT_EXCEEDED', `${rp}.nodes`, `单区域节点数超过上限 ${LOWCODE_SCHEMA_LIMITS.MAX_NODES_PER_REGION}`)
+        fail(issues, 'NODE_LIMIT_EXCEEDED', `${rp}.nodes`, `单区域节点数超过上限 ${LOWCODE_SCHEMA_LIMITS.MAX_NODES_PER_REGION}`, 'validationMsgs.nodesPerRegionMax', { max: LOWCODE_SCHEMA_LIMITS.MAX_NODES_PER_REGION })
       }
       region.nodes.forEach((node, ni) => checkNode(node, `regions[${ri}].nodes[${ni}]`, 1, acc, actionIds, issues))
     })
     if (acc.total > Math.min(maxNodes, LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL_HARD)) {
-      fail(issues, 'NODE_LIMIT_EXCEEDED', 'regions', `节点总数 ${acc.total} 超过上限 ${Math.min(maxNodes, LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL_HARD)}`)
+      fail(issues, 'NODE_LIMIT_EXCEEDED', 'regions', `节点总数 ${acc.total} 超过上限 ${Math.min(maxNodes, LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL_HARD)}`, 'validationMsgs.nodesTotalMax', { total: acc.total, max: Math.min(maxNodes, LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL_HARD) })
     }
   }
 
   if (root.dataBindings !== undefined) {
     if (!Array.isArray(root.dataBindings)) {
-      fail(issues, 'DATA_SOURCE_INVALID', 'dataBindings', 'dataBindings 必须是数组')
+      fail(issues, 'DATA_SOURCE_INVALID', 'dataBindings', 'dataBindings 必须是数组', 'validationMsgs.dataBindingsArray')
     } else {
       if (root.dataBindings.length > LOWCODE_SCHEMA_LIMITS.MAX_DATA_BINDINGS) {
-        fail(issues, 'DATA_SOURCE_INVALID', 'dataBindings', `dataBindings 最多 ${LOWCODE_SCHEMA_LIMITS.MAX_DATA_BINDINGS} 条`)
+        fail(issues, 'DATA_SOURCE_INVALID', 'dataBindings', `dataBindings 最多 ${LOWCODE_SCHEMA_LIMITS.MAX_DATA_BINDINGS} 条`, 'validationMsgs.dataBindingsMax', { max: LOWCODE_SCHEMA_LIMITS.MAX_DATA_BINDINGS })
       }
       const nodeIds = new Set<string>()
       if (Array.isArray(regions)) {
@@ -713,30 +734,30 @@ export function validateLowcodePageSchema(input: unknown): LowcodeSchemaValidati
       root.dataBindings.forEach((binding, i) => {
         const bp = `dataBindings[${i}]`
         if (!isPlainObject(binding)) {
-          fail(issues, 'DATA_SOURCE_INVALID', bp, 'dataBinding 必须是对象')
+          fail(issues, 'DATA_SOURCE_INVALID', bp, 'dataBinding 必须是对象', 'validationMsgs.dataBindingObject')
           return
         }
         rejectUnknownFields(binding, BINDING_FIELDS, bp, issues)
         if (typeof binding.sourceId !== 'string' || !SOURCE_ID_RE.test(binding.sourceId)) {
-          fail(issues, 'DATA_SOURCE_INVALID', `${bp}.sourceId`, 'sourceId 必须形如 ds-xxx；Schema 不允许写 URL，是否已登记由发布前数据源白名单校验')
+          fail(issues, 'DATA_SOURCE_INVALID', `${bp}.sourceId`, 'sourceId 必须形如 ds-xxx；Schema 不允许写 URL，是否已登记由发布前数据源白名单校验', 'validationMsgs.sourceIdShape')
         }
         if (typeof binding.targetNodeId !== 'string' || !nodeIds.has(binding.targetNodeId)) {
-          fail(issues, 'DATA_BINDING_TARGET_UNKNOWN', `${bp}.targetNodeId`, `绑定的目标节点 "${String(binding.targetNodeId)}" 不存在`)
+          fail(issues, 'DATA_BINDING_TARGET_UNKNOWN', `${bp}.targetNodeId`, `绑定的目标节点 "${String(binding.targetNodeId)}" 不存在`, 'validationMsgs.bindingTargetMissing', { node: String(binding.targetNodeId) })
         }
         if (!Array.isArray(binding.fieldMapping) || binding.fieldMapping.length > LOWCODE_SCHEMA_LIMITS.MAX_FIELD_MAPPINGS) {
-          fail(issues, 'DATA_SOURCE_INVALID', `${bp}.fieldMapping`, `fieldMapping 必须是数组且最多 ${LOWCODE_SCHEMA_LIMITS.MAX_FIELD_MAPPINGS} 项`)
+          fail(issues, 'DATA_SOURCE_INVALID', `${bp}.fieldMapping`, `fieldMapping 必须是数组且最多 ${LOWCODE_SCHEMA_LIMITS.MAX_FIELD_MAPPINGS} 项`, 'validationMsgs.fieldMappingMax', { max: LOWCODE_SCHEMA_LIMITS.MAX_FIELD_MAPPINGS })
         } else {
           for (const [mi, mapping] of binding.fieldMapping.entries()) {
             const mp = `${bp}.fieldMapping[${mi}]`
             if (!isPlainObject(mapping)) {
-              fail(issues, 'DATA_SOURCE_INVALID', mp, 'fieldMapping 项必须是 {from, to}')
+              fail(issues, 'DATA_SOURCE_INVALID', mp, 'fieldMapping 项必须是 {from, to}', 'validationMsgs.fieldMappingShape')
               continue
             }
             rejectUnknownFields(mapping, MAPPING_FIELDS, mp, issues)
             for (const key of MAPPING_FIELDS) {
               const v = mapping[key]
               if (typeof v !== 'string' || !FIELD_PATH_RE.test(v)) {
-                fail(issues, 'DATA_SOURCE_INVALID', `${mp}.${key}`, '字段路径形态非法')
+                fail(issues, 'DATA_SOURCE_INVALID', `${mp}.${key}`, '字段路径形态非法', 'validationMsgs.fieldPathShape')
               }
             }
           }
@@ -747,36 +768,36 @@ export function validateLowcodePageSchema(input: unknown): LowcodeSchemaValidati
 
   const compatibility = root.compatibility
   if (!isPlainObject(compatibility)) {
-    fail(issues, 'COMPATIBILITY_INVALID', 'compatibility', 'compatibility 必须是对象')
+    fail(issues, 'COMPATIBILITY_INVALID', 'compatibility', 'compatibility 必须是对象', 'validationMsgs.compatibilityObject')
   } else {
     rejectUnknownFields(compatibility, COMPATIBILITY_FIELDS, 'compatibility', issues)
     if (typeof compatibility.minSupportedVersion !== 'string' || !SEMVER_RE.test(compatibility.minSupportedVersion)) {
-      fail(issues, 'COMPATIBILITY_INVALID', 'compatibility.minSupportedVersion', 'minSupportedVersion 必须是 semver')
+      fail(issues, 'COMPATIBILITY_INVALID', 'compatibility.minSupportedVersion', 'minSupportedVersion 必须是 semver', 'validationMsgs.minSupportedVersionSemver')
     }
     if (
       !Array.isArray(compatibility.supportedTargets) ||
       compatibility.supportedTargets.length === 0 ||
       compatibility.supportedTargets.some((t) => t !== 'h5' && t !== 'mini-program')
     ) {
-      fail(issues, 'COMPATIBILITY_INVALID', 'compatibility.supportedTargets', 'supportedTargets 只允许 h5/mini-program 的非空组合')
+      fail(issues, 'COMPATIBILITY_INVALID', 'compatibility.supportedTargets', 'supportedTargets 只允许 h5/mini-program 的非空组合', 'validationMsgs.supportedTargets')
     }
     if (compatibility.maxNodes !== undefined) {
       const v = compatibility.maxNodes
       if (typeof v !== 'number' || v < 1 || v > LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL_HARD) {
-        fail(issues, 'COMPATIBILITY_INVALID', 'compatibility.maxNodes', `maxNodes 必须是 1~${LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL_HARD}`)
+        fail(issues, 'COMPATIBILITY_INVALID', 'compatibility.maxNodes', `maxNodes 必须是 1~${LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL_HARD}`, 'validationMsgs.maxNodesRange', { max: LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL_HARD })
       }
     }
     if (compatibility.maxSchemaBytes !== undefined) {
       const v = compatibility.maxSchemaBytes
       if (typeof v !== 'number' || v < 1024 || v > LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES) {
-        fail(issues, 'COMPATIBILITY_INVALID', 'compatibility.maxSchemaBytes', `maxSchemaBytes 必须是 1024~${LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES}`)
+        fail(issues, 'COMPATIBILITY_INVALID', 'compatibility.maxSchemaBytes', `maxSchemaBytes 必须是 1024~${LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES}`, 'validationMsgs.maxSchemaBytesRange', { max: LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES })
       }
     }
   }
 
   const fallback = root.fallback
   if (!isPlainObject(fallback)) {
-    fail(issues, 'FALLBACK_INVALID', 'fallback', 'fallback 必须是对象')
+    fail(issues, 'FALLBACK_INVALID', 'fallback', 'fallback 必须是对象', 'validationMsgs.fallbackObject')
   } else {
     rejectUnknownFields(fallback, FALLBACK_FIELDS, 'fallback', issues)
     if (
@@ -784,27 +805,27 @@ export function validateLowcodePageSchema(input: unknown): LowcodeSchemaValidati
       fallback.mode !== 'region-safe-fallback' &&
       fallback.mode !== 'node-safe-fallback'
     ) {
-      fail(issues, 'FALLBACK_INVALID', 'fallback.mode', 'mode 只允许 page-safe-fallback/region-safe-fallback/node-safe-fallback')
+      fail(issues, 'FALLBACK_INVALID', 'fallback.mode', 'mode 只允许 page-safe-fallback/region-safe-fallback/node-safe-fallback', 'validationMsgs.fallbackMode')
     }
     if (fallback.message !== undefined && (typeof fallback.message !== 'string' || fallback.message.length > 120)) {
-      fail(issues, 'FALLBACK_INVALID', 'fallback.message', 'message 不超过 120 字符')
+      fail(issues, 'FALLBACK_INVALID', 'fallback.message', 'message 不超过 120 字符', 'validationMsgs.fallbackMessageLength')
     }
   }
 
   const releaseMeta = root.releaseMeta
   if (releaseMeta !== undefined) {
     if (!isPlainObject(releaseMeta)) {
-      fail(issues, 'RELEASE_ID_INVALID', 'releaseMeta', 'releaseMeta 必须是对象')
+      fail(issues, 'RELEASE_ID_INVALID', 'releaseMeta', 'releaseMeta 必须是对象', 'validationMsgs.releaseMetaObject')
     } else {
       rejectUnknownFields(releaseMeta, RELEASE_META_FIELDS, 'releaseMeta', issues)
       if (releaseMeta.createdBy !== undefined && (typeof releaseMeta.createdBy !== 'string' || releaseMeta.createdBy.length > 64)) {
-        fail(issues, 'RELEASE_ID_INVALID', 'releaseMeta.createdBy', 'createdBy 不超过 64 字符')
+        fail(issues, 'RELEASE_ID_INVALID', 'releaseMeta.createdBy', 'createdBy 不超过 64 字符', 'validationMsgs.createdByLength')
       }
       if (
         releaseMeta.createdAt !== undefined &&
         (typeof releaseMeta.createdAt !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.test(releaseMeta.createdAt))
       ) {
-        fail(issues, 'RELEASE_ID_INVALID', 'releaseMeta.createdAt', 'createdAt 必须是 RFC3339 时间')
+        fail(issues, 'RELEASE_ID_INVALID', 'releaseMeta.createdAt', 'createdAt 必须是 RFC3339 时间', 'validationMsgs.createdAtFormat')
       }
     }
   }
@@ -813,13 +834,13 @@ export function validateLowcodePageSchema(input: unknown): LowcodeSchemaValidati
   try {
     bytes = utf8ByteLength(JSON.stringify(input))
   } catch {
-    fail(issues, 'ROOT_NOT_SERIALIZABLE', '', 'Schema 必须可 JSON 序列化')
+    fail(issues, 'ROOT_NOT_SERIALIZABLE', '', 'Schema 必须可 JSON 序列化', 'validationMsgs.rootSerializable')
   }
   const byteLimit = isPlainObject(compatibility) && typeof compatibility.maxSchemaBytes === 'number'
     ? Math.min(compatibility.maxSchemaBytes, LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES)
     : LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES
   if (bytes > byteLimit) {
-    fail(issues, 'SCHEMA_BYTES_EXCEEDED', '', `Schema 序列化 ${bytes} 字节，超过上限 ${byteLimit}`)
+    fail(issues, 'SCHEMA_BYTES_EXCEEDED', '', `Schema 序列化 ${bytes} 字节，超过上限 ${byteLimit}`, 'validationMsgs.schemaBytesExceeded', { bytes, limit: byteLimit })
   }
 
   if (issues.length > 0) return { ok: false, issues }

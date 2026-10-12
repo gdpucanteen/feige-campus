@@ -16,28 +16,13 @@
       </view>
     </view>
 
-    <!-- 快捷入口：四板块卡（保留） -->
-    <view class="v2-feed__quick-grid">
-      <view class="v2-feed__quick-card feige-press" @tap="openErrand">
-        <view class="v2-feed__quick-icon v2-feed__quick-icon--indigo"><view class="feige-i feige-i-bolt-indigo v2-feed__quick-glyph" /></view>
-        <text class="v2-feed__quick-title">校园跑腿</text>
-        <text class="v2-feed__quick-hint">帮你省一点时间</text>
-      </view>
-      <view class="v2-feed__quick-card feige-press" @tap="openSecondhand">
-        <view class="v2-feed__quick-icon v2-feed__quick-icon--green"><view class="feige-i feige-i-tag-indigo v2-feed__quick-glyph" /></view>
-        <text class="v2-feed__quick-title">二手好物</text>
-        <text class="v2-feed__quick-hint">让闲置继续流动</text>
-      </view>
-      <view class="v2-feed__quick-card feige-press" @tap="openSchool">
-        <view class="v2-feed__quick-icon v2-feed__quick-icon--orange"><view class="feige-i feige-i-building-indigo v2-feed__quick-glyph" /></view>
-        <text class="v2-feed__quick-title">切换学校</text>
-        <text class="v2-feed__quick-hint">切到你的其他校区</text>
-      </view>
-      <view class="v2-feed__quick-card feige-press" @tap="openTopics">
-        <view class="v2-feed__quick-icon v2-feed__quick-icon--green"><view class="feige-i feige-i-trend-green v2-feed__quick-glyph" /></view>
-        <text class="v2-feed__quick-title">话题广场</text>
-        <text class="v2-feed__quick-hint">看看大家在聊什么</text>
-      </view>
+    <!-- 话题入口（F1 顶部减法）：四宫格快捷入口已撤下——跑腿/二手是独立产品线，入口在"我的"与宽屏右侧面板；
+         切校是身份动作，入口在"我的 → 切换学校"。信息流顶部只保留一个轻量话题行，不再用四张卡把首页变成导航页 -->
+    <view class="v2-feed__topic-entry feige-press" @tap="openTopics">
+      <view class="feige-i feige-i-trend-green v2-feed__topic-entry-icon" />
+      <text class="v2-feed__topic-entry-label">话题广场</text>
+      <text class="v2-feed__topic-entry-hint">看看大家在聊什么</text>
+      <view class="feige-i feige-i-chevron-grayLight v2-feed__topic-entry-arrow" />
     </view>
 
     <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>正在加载校园动态…</text></view>
@@ -49,6 +34,8 @@
       <button class="feige-button v2-feed__retry" @tap="openPublish">去发布</button>
     </view>
     <view v-else class="v2-feed__list">
+      <!-- 局部 loading（F1-f）：切 Tab 拉取期间保留旧列表 + 顶部细刷新条，不闪全屏空白 -->
+      <view v-if="refreshing" class="v2-feed__refreshing"><view class="v2-feed__refreshing-bar" /><text>正在刷新…</text></view>
       <view
         v-for="(item, index) in items"
         :key="item.id"
@@ -190,6 +177,14 @@
       >{{ repostSubmitting ? '转发中…' : '确认转发' }}</button>
     </FeigeBottomSheet>
 
+    <!-- 「为什么看到这条」（F1-h）：规则化解释，不编造个性化话术 -->
+    <FeigeBottomSheet :visible="whyVisible" title="为什么看到这条" @close="whyVisible = false">
+      <view class="v2-feed__why">
+        <text class="v2-feed__why-text">{{ whyText }}</text>
+        <text class="v2-feed__why-note">当前推荐流不做个性化排序：候选是本校已发布内容，按发布时间倒序。</text>
+      </view>
+    </FeigeBottomSheet>
+
     <!-- 举报向导（Threads 对齐）：分类 → 确认 → 提交（提交后平台核实处理） -->
     <FeigeBottomSheet :visible="reportSheetOpen" title="举报这条内容" @close="closeReportSheet">
       <template v-if="reportPickedReason === null">
@@ -262,14 +257,15 @@ import { mapWithConcurrency, uniqueInOrder } from '../../shared/concurrency'
  * 用于本页会话内的取消赞（removeReaction）。重新进入页面后"已赞"状态以服务端为准（当前无法查询）。
  * 匿名/脱敏作者的 authorId 是稳定别名 ID，不代表真实用户，不提供用户主页跳转。
  */
-import { computed, onMounted, ref } from 'vue'
-import Taro, { useDidShow, usePullDownRefresh, useReachBottom, useShareAppMessage } from '@tarojs/taro'
+import { computed, onMounted, reactive, ref } from 'vue'
+import Taro, { useDidShow, usePageScroll, usePullDownRefresh, useReachBottom, useShareAppMessage } from '@tarojs/taro'
 import QRCode from 'qrcode'
-import { addFavoriteItem, deleteContent, feedPager, getMediaDownloadUrl, listNotifications, react, removeReaction, repostContent, reportContent, type Content } from '../../services/api/content'
+import { addFavoriteItem, deleteContent, feedPager, getMediaDownloadUrl, getMediaDownloadUrls, listNotifications, react, removeReaction, repostContent, reportContent, type Content } from '../../services/api/content'
 import type { CursorPager } from '../../services/api/client'
 import { me } from '../../services/api/identity'
 import { errorTextOf, formatCount, relativeTimeCn as relativeTimeOf, STUDENT_VERIFY_GUIDE_TEXT, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import { buildShareLink } from '../../shared/share-link'
+import { copyFailureHint, copyText } from '../../shared/clipboard'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 import FeigeActionSheet, { type SheetAction } from '../shared/FeigeActionSheet.vue'
 import FeigeBottomSheet from '../shared/FeigeBottomSheet.vue'
@@ -286,6 +282,13 @@ const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 const TABS = [{ key: 'RECOMMEND', label: '为你推荐' }, { key: 'FOLLOWING', label: '关注' }, { key: 'SCHOOL', label: '本校' }] as const
 type TabKey = (typeof TABS)[number]['key']
 const state = ref<PagePhase>('loading'); const errorText = ref(''); const errorKind = ref<PageErrorKind>('error'); const activeTab = ref<TabKey>('RECOMMEND'); const items = ref<Content[]>([]); const loadingMore = ref(false); const moreError = ref(''); const exhausted = ref(false); let pager: CursorPager<Content> | null = null; let loadGeneration = 0
+/** F1-f：切 Tab 保留局部滚动位置与各自列表。缓存 = 每个 tab 的 items/翻页器/到底标志；
+ *  滚动位置单独记（不参与渲染，只用于回切时 pageScrollTo 还原）。 */
+interface TabSnapshot { items: Content[]; pager: CursorPager<Content> | null; exhausted: boolean }
+const tabSnapshots = reactive<Partial<Record<TabKey, TabSnapshot>>>({})
+const tabScrollTops: Partial<Record<TabKey, number>> = {}
+/** 局部 loading：拉取期间保留旧列表 + 顶部刷新条，区别于整页 loading 的空白闪断。 */
+const refreshing = ref(false)
 // 「没兴趣」本地隐藏集合（P3-4）：加载/追加时按它过滤，刷新不再复现；设备本地、上限 300 条
 const hiddenIds = ref<Set<string>>(new Set())
 // 会话内反应表：`${contentId}:${kind}` → react 返回的 Reaction.id（LIKE 与四档语义回应同表）；
@@ -295,7 +298,7 @@ const likeSubmittingIds = new Set<string>()
 const coverUrls = ref<Record<string, string>>({}); let coverGeneration = 0
 const selfUserId = ref('')
 
-/** 卡片管理菜单（Threads 式底部抽屉）：复制链接/收藏/不感兴趣/举报；自己的帖子提供删除。 */
+/** 卡片管理菜单（Threads 式底部抽屉）：复制链接/收藏/不感兴趣/为什么看到/举报；自己的帖子提供删除。 */
 const menuVisible = ref(false)
 const menuTarget = ref<Content | null>(null)
 const menuActions = computed<SheetAction[]>(() => {
@@ -304,9 +307,33 @@ const menuActions = computed<SheetAction[]>(() => {
     { key: 'copy', label: '复制链接', icon: 'feige-i-share-gray' },
     { key: 'favorite', label: '收藏', icon: 'feige-i-star-gray' },
     { key: 'hide', label: '没兴趣', icon: 'feige-i-warn-gray' },
+    // F1-h：推荐流可解释性入口（第一期规则化原因，不要求 ML 模型）
+    { key: 'why', label: '为什么看到这条', icon: 'feige-i-search-gray' },
     ...(own ? [{ key: 'delete', label: '删除', icon: 'feige-i-trash-red', danger: true }] : [{ key: 'report', label: '举报', icon: 'feige-i-flag-red', danger: true }]),
   ]
 })
+
+/**
+ * 「为什么看到这条」的规则化解释（F1-h 第一期）：只陈述系统真正在做的事。
+ *
+ * <p>RECOMMEND 与 SCHOOL 当前是同一作用域（本校已发布内容按时间倒序，服务端
+ * {@code V2ContentFeedController.listFeed} 已如实登记），因此**不能**给出"因为你感兴趣"
+ * 这类机器学习话术——那是编造。可陈述的只有来源（关注关系/本校时间序）、排序口径与话题归属。
+ * 将来接入个性化候选后再补"相似内容"一档。
+ */
+function whyReasonOf(item: Content): string {
+  if (isOwnPost(item)) return '这是你发布的帖子，会出现在你自己的列表里。'
+  if (activeTab.value === 'FOLLOWING') {
+    return `因为你关注了 @${item.author?.handle || '该同学'}，这条按发布时间倒序出现在关注流里。`
+  }
+  const topicName = item.topics?.[0]?.name
+  if (topicName) return `来自本校话题 #${topicName}，按发布时间倒序排列。`
+  return '这是本校最新发布的内容，按发布时间倒序排列。'
+}
+
+/** 「为什么看到这条」面板：一次性说明，不做交互（没有负反馈埋点时不开空头承诺）。 */
+const whyVisible = ref(false)
+const whyText = ref('')
 
 function isOwnPost(item: Content): boolean {
   return Boolean(selfUserId.value) && !item.author?.anonymous && item.author?.authorId === selfUserId.value
@@ -340,7 +367,8 @@ function onShareTap(item: Content): void {
   }
   // 二维码内容=本帖详情的 H5 链接：扫码/识别即打开该帖（含评论）。
   // 二维码生成失败海报仍出（码区留空、不伪装成功），失败信息只进控制台。
-  const link = buildShareLink(`/v2/pages/content-detail/index?id=${item.id}`)
+  // link 为 null（H5 端不会发生）时按空串处理，走进既有的失败降级分支。
+  const link = buildShareLink(`/v2/pages/content-detail/index?id=${item.id}`) ?? ''
   QRCode.toDataURL(link, { margin: 2, width: 360, color: { dark: '#141414', light: '#ffffff' } })
     .then((qrUrl) => drawSharePoster(item, qrUrl))
     .catch(() => drawSharePoster(item, ''))
@@ -468,7 +496,9 @@ function drawWeappPoster(item: Content): void {
       canvas.height = H * dpr
       const ctx = canvas.getContext('2d')
       ctx.scale(dpr, dpr)
-      const link = buildShareLink(`/v2/pages/content-detail/index?id=${item.id}`)
+      // weapp 未注入 TARO_APP_H5_ORIGIN 时 link 为 null：按空串处理，drawQr 的
+      // try/catch 会落入"二维码生成失败，可复制链接分享"的降级文案（X-16）。
+      const link = buildShareLink(`/v2/pages/content-detail/index?id=${item.id}`) ?? ''
       const drawQr = (): void => {
         try {
           const qr = QRCode.create(link)
@@ -530,12 +560,20 @@ function savePosterImage(): void {
 async function copyShareLink(): Promise<void> {
   const item = shareSheetItem.value
   if (!item) return
-  try {
-    await Taro.setClipboardData({ data: buildShareLink(`/v2/pages/content-detail/index?id=${item.id}`) })
+  // P3-3：非安全上下文（http 访问）下 navigator.clipboard 不存在，复制必然失败——
+  // 统一出口在调用前就判掉并给出「长按选择」的可执行指引，不再只报一句"复制失败"。
+  const link = buildShareLink(`/v2/pages/content-detail/index?id=${item.id}`)
+  if (!link) {
+    // weapp 未注入 TARO_APP_H5_ORIGIN：产不出有效链接就明说，不复制死链（X-16）。
+    Taro.showToast({ title: '分享链接暂不可用', icon: 'none' })
+    return
+  }
+  const outcome = await copyText(link)
+  if (outcome.copied) {
     Taro.showToast({ title: '链接已复制', icon: 'none' })
     shareSheetOpen.value = false
-  } catch {
-    Taro.showToast({ title: '复制失败', icon: 'none' })
+  } else {
+    Taro.showToast({ title: copyFailureHint(outcome.reason), icon: 'none' })
   }
 }
 
@@ -546,12 +584,16 @@ async function onMenuPick(key: string): Promise<void> {
     // H5 分享路径即内容页路由；weapp 复制完整 H5 链接（无分享卡片 host 配置时不猜短链）。
     // 构造走 shared/share-link：weapp 没有 location 全局，页面里不能直接引用（D-FA-051）。
     const path = `/v2/pages/content-detail/index?id=${item.id}`
-    try {
-      await Taro.setClipboardData({ data: buildShareLink(path) })
-      Taro.showToast({ title: '链接已复制', icon: 'none' })
-    } catch {
-      Taro.showToast({ title: '复制失败', icon: 'none' })
+    const link = buildShareLink(path)
+    if (!link) {
+      Taro.showToast({ title: '分享链接暂不可用', icon: 'none' })
+      return
     }
+    const outcome = await copyText(link)
+    Taro.showToast({
+      title: outcome.copied ? '链接已复制' : copyFailureHint(outcome.reason),
+      icon: 'none',
+    })
     return
   }
   if (key === 'favorite') {
@@ -564,6 +606,12 @@ async function onMenuPick(key: string): Promise<void> {
     hiddenIds.value = hideContentId(item.id)
     items.value = items.value.filter((entry) => entry.id !== item.id)
     Taro.showToast({ title: '已减少此类内容', icon: 'none' })
+    return
+  }
+  if (key === 'why') {
+    // F1-h：规则化解释（不编造"因为你感兴趣"——当前推荐流无个性化候选，见 whyReasonOf）
+    whyText.value = whyReasonOf(item)
+    whyVisible.value = true
     return
   }
   if (key === 'report') {
@@ -683,23 +731,42 @@ function coverUrlsOf(item: Content): string[] {
     .map((mediaId) => coverUrls.value[mediaId] ?? '')
     .filter((url) => url !== '')
 }
-/** 首图取链的在飞上限：单屏最坏 10 卡片 × 9 图 = 90 个带鉴权请求，
- *  一次性扇出会在弱网上互相争抢（首图更慢）并把瞬时压力全打给服务端（论坛 P2-7）。 */
+/** 首图取链的在飞上限：批量端点本身一次请求，这里保留下限是给**批量失败后退化**到逐条时的护栏
+ *  （单屏最坏 10 卡片 × 9 图 = 90 个带鉴权请求，一次性扇出会在弱网上互相争抢）。 */
 const COVER_RESOLVE_CONCURRENCY = 6
 
 async function resolveCovers(list: Content[]): Promise<void> {
   const generation = ++coverGeneration
-  // 先跨卡片去重：同一媒体挂在多条内容上时只取一次链（原实现只在"已解析"时跳过，
-  // 同一批扇出里重复的 mediaId 仍会各发一次请求）。
+  // 先跨卡片去重：同一媒体挂在多条内容上时只取一次链。
   const missing = uniqueInOrder(
     list.flatMap((item) => (item.mediaIds ?? []).filter((mediaId) => !coverUrls.value[mediaId])),
   )
-  await mapWithConcurrency(missing, COVER_RESOLVE_CONCURRENCY, async (mediaId) => {
-    const download = await getMediaDownloadUrl(mediaId)
-    if (generation === coverGeneration) coverUrls.value = { ...coverUrls.value, [mediaId]: download.url }
-    return mediaId
-  })
-  // 单项取链失败（rejected）就是"该格少一张图"，不打断其余项，也不改页面态。
+  if (missing.length === 0) return
+  // P2-7：一次批量请求换全部链接，取代"逐个 getMediaDownloadUrl"的取链风暴。
+  try {
+    const batch = await getMediaDownloadUrls(missing)
+    if (generation !== coverGeneration) return
+    const next = { ...coverUrls.value }
+    for (const [mediaId, entry] of Object.entries(batch.urls ?? {})) {
+      next[mediaId] = entry.url
+    }
+    // rejected 的媒体标记为失败格：模板据此少一张图，与逐条失败时的呈现一致。
+    for (const rejected of batch.rejected ?? []) {
+      failedMedia.value = { ...failedMedia.value, [rejected.mediaId]: true }
+    }
+    coverUrls.value = next
+  } catch {
+    // 批量端点失败（老后端不认识该路由等）→ 退化到逐条取链，保持既有体验不回归。
+    await mapWithConcurrency(missing, COVER_RESOLVE_CONCURRENCY, async (mediaId) => {
+      try {
+        const download = await getMediaDownloadUrl(mediaId)
+        if (generation === coverGeneration) coverUrls.value = { ...coverUrls.value, [mediaId]: download.url }
+      } catch {
+        // 单项失败就是"该格少一张图"，不打断其余项，也不改页面态。
+      }
+      return mediaId
+    })
+  }
 }
 async function toggleLike(item: Content): Promise<void> {
   // B7-2：tap = 主档（论坛设置 reaction.primaryKind，默认 LIKE）
@@ -842,7 +909,7 @@ function goNotifications(): void { Taro.navigateTo({ url: '/v2/pages-trade/notif
 function openPublish(): void { Taro.navigateTo({ url: '/v2/pages/publish/index' }) }
 function openErrand(): void { Taro.navigateTo({ url: '/v2/pages-trade/errand-order/index' }) }
 function openSecondhand(): void { Taro.navigateTo({ url: '/v2/pages-trade/secondhand-order/index' }) }
-function openSchool(): void { Taro.navigateTo({ url: '/v2/pages/school-switch/index' }) }
+// 切校入口已随 F1 顶部减法移至「我的 → 切换学校」（身份动作不属于信息流顶部）
 /** 话题广场入口（话题系统 v1）：让 topics 页从孤儿页变为可达。 */
 function openTopics(): void { Taro.navigateTo({ url: '/v2/pages/topics/index' }) }
 // 微信分享（论坛审查 Phase 2）：卡片改为 open-type=share 按钮。
@@ -872,14 +939,18 @@ if (process.env.TARO_ENV === 'weapp') {
  * 首屏/切 Tab 加载。`silent` 供 useDidShow 静默刷新：不翻整页 loading、失败保留旧列表，
  * 避免每次切回 tab 都闪一次全屏 loading（本地数据仍在，刷新失败不打断浏览）。
  */
-async function load(options?: { silent?: boolean; fresh?: boolean }): Promise<void> {
+async function load(options?: { silent?: boolean; fresh?: boolean; keepList?: boolean }): Promise<void> {
   const silent = options?.silent === true
   // fresh 只给「下拉刷新」这类显式姿态用：翻页器首页默认吃 5 秒读缓存，
   // 用户主动下拉时若命中缓存，等于提交了刷新动作却什么都没发生（论坛 P2-8）。
   const fresh = options?.fresh === true
+  // keepList 只给「切到未访问过的 Tab」用：旧列表留在原处 + 顶部刷新条，不闪全屏空白（F1-f）。
+  // 只在确有列表可留时生效；error/empty 态没有可保留的内容，照常整页 loading。
+  const keepList = options?.keepList === true && state.value === 'success' && items.value.length > 0
   const generation = ++loadGeneration
   if (!silent) {
-    state.value = 'loading'
+    if (!keepList) state.value = 'loading'
+    refreshing.value = keepList
     errorText.value = ''
   }
   moreError.value = ''
@@ -892,9 +963,11 @@ async function load(options?: { silent?: boolean; fresh?: boolean }): Promise<vo
     items.value = (page?.items ?? []).filter((entry) => !hiddenIds.value.has(entry.id))
     exhausted.value = !page?.hasMore
     state.value = items.value.length ? 'success' : 'empty'
+    refreshing.value = false
     void resolveCovers(items.value)
   } catch (cause) {
     if (generation !== loadGeneration) return
+    refreshing.value = false
     if (!silent) {
       const info = describePageError(cause, '内容加载失败')
       errorText.value = info.text
@@ -923,13 +996,47 @@ async function loadMore(): Promise<void> {
 }
 
 function switchTab(tab: TabKey): void {
-  if (tab !== activeTab.value) {
-    activeTab.value = tab
-    void load()
+  if (tab === activeTab.value) return
+  // 1. 当前 tab 的列表与翻页器存档（applyStats 原地改 stats，缓存与当前列表共享同一引用，状态天然一致）
+  tabSnapshots[activeTab.value] = { items: items.value, pager, exhausted: exhausted.value }
+  activeTab.value = tab
+  const snapshot = tabSnapshots[tab]
+  if (snapshot) {
+    // 2a. 回切已访问过的 tab：即时恢复，不发请求、不 loading，滚动位置还原（F1-f）
+    items.value = snapshot.items
+    pager = snapshot.pager
+    exhausted.value = snapshot.exhausted
+    moreError.value = ''
+    refreshing.value = false
+    state.value = snapshot.items.length ? 'success' : 'empty'
+    const scrollTop = tabScrollTops[tab]
+    if (scrollTop && scrollTop > 0) {
+      void Promise.resolve(Taro.pageScrollTo?.({ scrollTop, duration: 0 })).catch(() => undefined)
+    }
+    return
   }
+  // 2b. 首次访问的 tab：局部 loading（保留旧列表不闪空白），拉取期间顶部刷新条
+  void load({ keepList: true })
 }
 
 useReachBottom(() => void loadMore())
+
+// F1-f：按 tab 记录滚动位置（回切已访问 tab 时还原；不参与渲染，故不做响应式）
+usePageScroll((event) => {
+  tabScrollTops[activeTab.value] = event.scrollTop
+})
+
+// F1 任务 6：从详情页返回（或任何覆盖页退出）后恢复原滚动位置。
+// 页栈里 feed 只是被隐藏（weapp）或被路由收起（H5），重新展示时 scrollTop 会被归零——
+// 用户点进一条内容再回来就被扔回顶部。这里把 usePageScroll 记下的位置重放一次：
+// 平台若已自行保留，重放的是同一个值，视觉上没有跳动。
+// 已知边界（已登记，不假装解决）：位置记在本组件实例里，页面实例被销毁重建时
+// （H5 深链接返回走落地页重挂载）拿不到旧值，只能回到顶部。
+useDidShow(() => {
+  const scrollTop = tabScrollTops[activeTab.value]
+  if (!scrollTop || scrollTop <= 0) return
+  void Promise.resolve(Taro.pageScrollTo?.({ scrollTop, duration: 0 })).catch(() => undefined)
+})
 
 // 切回 tab 静默刷新：未读数/新内容不过夜。正在加载或出错态不打扰（错误态已有重试按钮）。
 // 自定义 tabBar 激活态同步（weapp）：tab 页 onShow 时把当前槽位写回原生 tabBar 组件
@@ -970,7 +1077,7 @@ usePullDownRefresh(() => {
   })
 })
 
-defineExpose({ state, errorText, errorKind, activeTab, items, hiddenIds, loadingMore, moreError, exhausted, reactionIds, reactionTarget, coverUrls, selfUserId, favoriteSheetOpen, pendingFavoriteId, onFavoriteFolderSelected, openCardMenu, load, loadMore, switchTab, bodyOf, coverUrlOf, likedOf, repostedOf, repostCountOf, canOpenAuthor, openAuthor, openDetail, toggleLike, openRepostSheet, confirmRepost, openReactionPanel, closeReactionPanel, pickReaction, panelKinds, primaryKind })
+defineExpose({ state, errorText, errorKind, activeTab, items, hiddenIds, loadingMore, moreError, exhausted, refreshing, tabSnapshots, whyVisible, whyText, whyReasonOf, reactionIds, reactionTarget, coverUrls, selfUserId, favoriteSheetOpen, pendingFavoriteId, onFavoriteFolderSelected, openCardMenu, load, loadMore, switchTab, bodyOf, coverUrlOf, likedOf, repostedOf, repostCountOf, canOpenAuthor, openAuthor, openDetail, toggleLike, openRepostSheet, confirmRepost, openReactionPanel, closeReactionPanel, pickReaction, panelKinds, primaryKind })
 
 onMounted(() => {
   void load()
@@ -1026,26 +1133,37 @@ onMounted(() => {
   height: 4rpx; border-radius: 2rpx;
   background: var(--feige-text);
 }
-/* ── 三板块快捷卡（保留）── */
-.v2-feed__quick-grid { display: flex; gap: 14rpx; padding: 16rpx 32rpx 24rpx; }
-/* 宽屏（≥900px）：快捷卡收起——入口已在左侧导航栏与右侧面板，主列只留帖子流 */
-@media screen and (min-width: 900px) {
-  .v2-feed__quick-grid { display: none; }
+/* ── 「为什么看到这条」（F1-h）：规则化解释面板 ── */
+.v2-feed__why { display: flex; flex-direction: column; gap: 14rpx; padding: 8rpx 4rpx 4rpx; }
+.v2-feed__why-text { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.6; }
+.v2-feed__why-note { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.6; }
+/* ── 局部刷新条（F1-f）：切 Tab 拉取期间保留旧列表，顶部一条细进度提示 ── */
+.v2-feed__refreshing {
+  display: flex; align-items: center; gap: 12rpx;
+  padding: 14rpx 32rpx 6rpx;
+  color: var(--feige-text-tertiary); font-size: calc(21rpx * var(--feige-font-scale, 1));
 }
-.v2-feed__quick-card {
-  flex: 1; min-width: 0; padding: 22rpx 18rpx;
-  background: var(--feige-surface-muted); border-radius: 20rpx;
+.v2-feed__refreshing-bar {
+  width: 28rpx; height: 28rpx; border-radius: 50%; flex: none;
+  border: 3rpx solid var(--feige-border);
+  border-top-color: var(--feige-primary);
+  animation: v2-feed-spin 720ms linear infinite;
 }
-.v2-feed__quick-icon {
-  width: 56rpx; height: 56rpx; border-radius: 50%;
-  display: flex; align-items: center; justify-content: center;
-  background: var(--feige-bg);
-  &--green { background: var(--feige-success-bg); }
-  &--orange { background: var(--feige-warning-bg); }
+@keyframes v2-feed-spin { to { transform: rotate(360deg); } }
+/* ── 话题入口（F1 顶部减法）：一行轻量入口，取代原四宫格快捷卡 ── */
+.v2-feed__topic-entry {
+  display: flex; align-items: center; gap: 14rpx;
+  margin: 4rpx 32rpx 8rpx; padding: 18rpx 22rpx;
+  background: var(--feige-surface-muted); border-radius: 18rpx;
 }
-.v2-feed__quick-glyph { width: 30rpx; height: 30rpx; }
-.v2-feed__quick-title { display: block; margin-top: 16rpx; font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
-.v2-feed__quick-hint { display: block; margin-top: 6rpx; color: var(--feige-text-tertiary); font-size: calc(19rpx * var(--feige-font-scale, 1)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.v2-feed__topic-entry-icon { width: 32rpx; height: 32rpx; flex: none; }
+.v2-feed__topic-entry-label { font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+.v2-feed__topic-entry-hint {
+  flex: 1; min-width: 0; text-align: right;
+  color: var(--feige-text-tertiary); font-size: calc(21rpx * var(--feige-font-scale, 1));
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.v2-feed__topic-entry-arrow { width: 24rpx; height: 24rpx; flex: none; }
 /* ── Threads 式帖子流：无边框，帖与帖之间 border-top 发丝线（2026-10-09 实测 threads.com：
       每帖 border-top 0.667px，首帖无线；首帖无线靠相邻选择器天然成立，末帖也不再拖线） ── */
 .v2-feed__list { display: flex; flex-direction: column; }

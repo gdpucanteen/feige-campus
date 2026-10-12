@@ -70,7 +70,20 @@ public final class FavoriteApplicationService {
     }
 
     public FavoriteFolder create(SocialCommandContext ctx, String name) {
-        if (folders.ownedBy(ctx.actorId(), ctx.tenantId()).size() >= settings.get().maxFoldersPerUser()) {
+        List<FavoriteFolder> owned = folders.ownedBy(ctx.actorId(), ctx.tenantId());
+        // 同名重放（F0 基线 P0：收藏夹创建无去重 → 重试/双击建出两个夹；与话题侧
+        // createIfActiveAbsent「同名 ACTIVE 重放」同口径）：先判重、再判配额——一次幂等重试
+        // 不能因为"夹已满"被退化成 QUOTA_EXCEEDED，那会让客户端的重试链路把一次已生效的
+        // 创建当成失败，进而诱导用户手动再建一个。
+        // 判重口径与聚合 requireName 一致：trim 后逐字相等（'a b' 与 'a  b' 是不同名字，
+        // 不做空白折叠）。ownedBy 已按 tenant + 未删过滤，故软删夹不挡同名重建。
+        String normalized = name == null ? "" : name.trim();
+        for (FavoriteFolder existing : owned) {
+            if (existing.name().equals(normalized)) {
+                return existing;
+            }
+        }
+        if (owned.size() >= settings.get().maxFoldersPerUser()) {
             throw ErrorCode.QUOTA_EXCEEDED.of("收藏夹数量已达上限");
         }
         FavoriteFolder folder = FavoriteFolder.create(PublicId.random(), ctx.tenant(), ctx.actorId(), name,
@@ -82,6 +95,15 @@ public final class FavoriteApplicationService {
     public FavoriteFolder rename(SocialCommandContext ctx, PublicId folderId, String name) {
         FavoriteFolder folder = load(folderId);
         folder.requireOwner(ctx.actorId());
+        // 改名到同名夹：409 明确拒绝（F0 基线 P2-11 残余，2026-10-13 拍板）。rename 是用户的
+        // 显式动作而非重试，"重放语义"在这里不成立——没有可重放的动作；静默改成已存在的名字
+        // 会造出两个同名夹（正是 create 同名重放要防的事），而调用方无从知道改没改成。
+        String normalized = name == null ? "" : name.trim();
+        for (FavoriteFolder existing : folders.ownedBy(ctx.actorId(), ctx.tenantId())) {
+            if (!existing.folderId().equals(folderId) && existing.name().equals(normalized)) {
+                throw ErrorCode.CONFLICT.of("已存在同名收藏夹：" + normalized);
+            }
+        }
         long expected = folder.lockVersion();
         folder.rename(name, ctx.actorId(), time.now());
         folders.update(folder, expected);

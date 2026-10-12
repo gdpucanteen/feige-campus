@@ -20,11 +20,14 @@ const { taro, contentApi } = vi.hoisted(() => ({
     useReachBottom: vi.fn(),
     useDidShow: vi.fn(),
     usePullDownRefresh: vi.fn(),
+    usePageScroll: vi.fn(),
+    pageScrollTo: vi.fn(() => Promise.resolve()),
     stopPullDownRefresh: vi.fn(() => Promise.resolve()),
   },
   contentApi: {
     feedPager: vi.fn(),
     getMediaDownloadUrl: vi.fn(),
+    getMediaDownloadUrls: vi.fn(),
     react: vi.fn(),
     removeReaction: vi.fn(),
     getForumSettingsClient: vi.fn(),
@@ -33,10 +36,11 @@ const { taro, contentApi } = vi.hoisted(() => ({
 }))
 
 vi.mock('@tarojs/taro', () => ({
-  default: { ...taro, stopPullDownRefresh: taro.stopPullDownRefresh },
+  default: { ...taro, stopPullDownRefresh: taro.stopPullDownRefresh, pageScrollTo: taro.pageScrollTo },
   useReachBottom: taro.useReachBottom,
   useDidShow: taro.useDidShow,
   usePullDownRefresh: taro.usePullDownRefresh,
+  usePageScroll: taro.usePageScroll,
   useShareAppMessage: vi.fn(),
 }))
 vi.mock('../../services/api/content', () => contentApi)
@@ -85,6 +89,8 @@ beforeEach(() => {
   // 档位设置 loader 是会话级单例：每个用例前重置缓存并给全默认响应
   resetReactionKindSettings()
   contentApi.getForumSettingsClient.mockResolvedValue({ values: {} })
+  // 批量取链的默认：空结果。逐条端点同样留空，让「没走到取链」的用例保持安静。
+  contentApi.getMediaDownloadUrls.mockResolvedValue({ urls: {}, rejected: [] })
 })
 
 describe('v2 首页瀑布流', () => {
@@ -106,6 +112,21 @@ describe('v2 首页瀑布流', () => {
     expect(shareLabels.some((t) => t.includes('朋友圈'))).toBe(true)
     expect(shareLabels.some((t) => t.includes('保存海报'))).toBe(true)
     expect(shareLabels.some((t) => t.includes('复制链接'))).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('F1 顶部减法：四宫格快捷卡撤下，只留一行轻量话题入口（tap 进话题广场）', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([
+      { items: [content('c-1')], hasMore: false },
+    ]))
+    const wrapper = await mountPage()
+    expect(wrapper.find('.v2-feed__quick-grid').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('帮你省一点时间')
+    const topicEntry = wrapper.find('.v2-feed__topic-entry')
+    expect(topicEntry.exists()).toBe(true)
+    expect(topicEntry.text()).toContain('话题广场')
+    await topicEntry.trigger('tap')
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/topics/index' })
     wrapper.unmount()
   })
 
@@ -278,6 +299,125 @@ describe('v2 首页瀑布流', () => {
     wrapper.unmount()
   })
 
+  it('F1-h：推荐流「为什么看到这条」给规则化原因，不编造个性化话术', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([
+      { items: [content('c-1', { topics: [] }), content('c-2', { topics: [{ id: 'tp-1', name: '夜跑' }] })], hasMore: false },
+    ]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      whyReasonOf: (item: Record<string, unknown>) => string
+      activeTab: string
+      switchTab: (tab: 'FOLLOWING') => Promise<void>
+    }
+    // 本校时间倒序：当前 RECOMMEND 与 SCHOOL 同一作用域，只能陈述来源与排序口径
+    expect(vm.whyReasonOf(content('c-1', { topics: [] }))).toContain('本校最新发布')
+    expect(vm.whyReasonOf(content('c-1', { topics: [] }))).toContain('按发布时间倒序')
+    // 带话题时给出话题归属
+    expect(vm.whyReasonOf(content('c-2', { topics: [{ id: 'tp-1', name: '夜跑' }] }))).toContain('#夜跑')
+    // 关注流：陈述关注关系
+    contentApi.feedPager.mockReturnValueOnce(makePager([{ items: [content('c-f')], hasMore: false }]))
+    await vm.switchTab('FOLLOWING')
+    expect(vm.whyReasonOf(content('c-f'))).toContain('因为你关注了')
+    // 绝不出现机器学习话术（当前没有个性化候选，编造即假可解释）
+    expect(vm.whyReasonOf(content('c-1'))).not.toContain('感兴趣')
+    wrapper.unmount()
+  })
+
+  it('F1-h：卡片菜单有「为什么看到这条」入口，点击后弹出规则化说明', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([{ items: [content('c-1')], hasMore: false }]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { openCardMenu: (item: Record<string, unknown>) => void; whyVisible: boolean; whyText: string }
+    vm.openCardMenu(content('c-1'))
+    await flushPromises()
+    const labels = wrapper.findAll('.feige-sheet__label').map((node) => node.text())
+    expect(labels.some((text) => text.includes('为什么看到这条'))).toBe(true)
+    // 点该行 → 弹出说明面板
+    const whyRow = wrapper.findAll('.feige-sheet__item').find((node) => node.text().includes('为什么看到这条'))
+    expect(whyRow).toBeDefined()
+    await whyRow?.trigger('tap')
+    await flushPromises()
+    expect(vm.whyVisible).toBe(true)
+    expect(vm.whyText).toContain('本校最新发布')
+    wrapper.unmount()
+  })
+
+  it('F1-f：回切已访问过的 Tab 即时恢复列表与滚动位置，不再重拉', async () => {
+    contentApi.feedPager
+      .mockReturnValueOnce(makePager([{ items: [content('c-r1'), content('c-r2')], hasMore: false }]))
+      .mockReturnValueOnce(makePager([{ items: [content('c-s')], hasMore: false }]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      activeTab: string
+      items: Array<{ id: string }>
+      switchTab: (tab: 'SCHOOL' | 'RECOMMEND') => Promise<void>
+      refreshing: boolean
+    }
+    // 模拟滚到 420rpx：usePageScroll 回调由页面注册，这里取出注册进来的处理器直接触发
+    const scrollHandler = taro.usePageScroll.mock.calls[taro.usePageScroll.mock.calls.length - 1][0] as (event: { scrollTop: number }) => void
+    scrollHandler({ scrollTop: 420 })
+
+    await vm.switchTab('SCHOOL')
+    expect(vm.items.map((item) => item.id)).toEqual(['c-s'])
+
+    // 回切：命中缓存 —— 不新增 feedPager 调用、列表原样、滚动位置还原
+    await vm.switchTab('RECOMMEND')
+    expect(contentApi.feedPager).toHaveBeenCalledTimes(2)
+    expect(vm.items.map((item) => item.id)).toEqual(['c-r1', 'c-r2'])
+    expect(vm.refreshing).toBe(false)
+    expect(taro.pageScrollTo).toHaveBeenLastCalledWith({ scrollTop: 420, duration: 0 })
+    wrapper.unmount()
+  })
+
+  it('F1 任务 6：进详情再返回（页面重新展示）滚动位置不被归零', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([{ items: [content('c-1'), content('c-2')], hasMore: false }]))
+    const wrapper = await mountPage()
+    const scrollHandler = taro.usePageScroll.mock.calls[taro.usePageScroll.mock.calls.length - 1][0] as (event: { scrollTop: number }) => void
+
+    // 首次 onShow（紧接挂载，用户还没滚过）：没有可恢复的位置 ⇒ 不动滚动，
+    // 否则等于每次进首页都强行拉一次，会把用户自己按住的位置拖走。
+    taro.pageScrollTo.mockClear()
+    for (const call of taro.useDidShow.mock.calls) (call[0] as () => void)()
+    expect(taro.pageScrollTo).not.toHaveBeenCalled()
+
+    // 用户滚到 640 后点进详情、返回 → 重放记住的位置
+    scrollHandler({ scrollTop: 640 })
+    for (const call of taro.useDidShow.mock.calls) (call[0] as () => void)()
+    expect(taro.pageScrollTo).toHaveBeenCalledWith({ scrollTop: 640, duration: 0 })
+    wrapper.unmount()
+  })
+
+  it('F1-f：切到未访问过的 Tab 保留旧列表 + 顶部刷新条，不闪全屏空白', async () => {
+    let resolveSchool: (page: { items: unknown[]; hasMore: boolean }) => void = () => undefined
+    const schoolPager = {
+      next: vi.fn(() => new Promise<{ items: unknown[]; hasMore: boolean }>((resolve) => { resolveSchool = resolve })),
+    }
+    contentApi.feedPager
+      .mockReturnValueOnce(makePager([{ items: [content('c-r')], hasMore: false }]))
+      .mockReturnValueOnce(schoolPager)
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      items: Array<{ id: string }>
+      state: string
+      refreshing: boolean
+      switchTab: (tab: 'SCHOOL') => Promise<void>
+    }
+
+    const pending = vm.switchTab('SCHOOL')
+    await flushPromises()
+    // 拉取期间：旧列表仍在、不是整页 loading、顶部局部刷新条可见
+    expect(vm.items.map((item) => item.id)).toEqual(['c-r'])
+    expect(vm.state).toBe('success')
+    expect(vm.refreshing).toBe(true)
+    expect(wrapper.find('.v2-feed__refreshing').exists()).toBe(true)
+
+    resolveSchool({ items: [content('c-s')], hasMore: false })
+    await flushPromises()
+    await pending
+    expect(vm.items.map((item) => item.id)).toEqual(['c-s'])
+    expect(vm.refreshing).toBe(false)
+    wrapper.unmount()
+  })
+
   it('点赞：乐观 +1 并真调 react(CONTENT/LIKE)；失败回滚计数并 toast 服务端文案', async () => {
     contentApi.feedPager.mockReturnValue(makePager([{ items: [content('c-1')], hasMore: false }]))
     contentApi.react.mockResolvedValueOnce({ id: 'r-1', targetType: 'CONTENT', targetId: 'c-1', kind: 'LIKE', createdAt: '2026-09-20T08:00:00Z' })
@@ -441,7 +581,10 @@ describe('v2 首页瀑布流', () => {
     contentApi.feedPager.mockReturnValue(makePager([
       { items: [content('c-media', { mediaIds: ['m-1'] })], hasMore: false },
     ]))
-    contentApi.getMediaDownloadUrl.mockResolvedValue({ mediaId: 'm-1', url: 'https://cdn.example.com/m-1?sig=1', expiresAt: '2026-09-20T09:00:00Z' })
+    contentApi.getMediaDownloadUrls.mockResolvedValue({
+      urls: { 'm-1': { url: 'https://cdn.example.com/m-1?sig=1', expiresAt: '2026-09-20T09:00:00Z' } },
+      rejected: [],
+    })
     contentApi.react.mockResolvedValue({ id: 'r-1', kind: 'LIKE' })
     const wrapper = await mountPage()
     await flushPromises()
@@ -471,9 +614,13 @@ describe('v2 首页瀑布流', () => {
     contentApi.feedPager.mockReturnValue(makePager([
       { items: [content('c-err', { mediaIds: ['m-1', 'm-2'] })], hasMore: false },
     ]))
-    contentApi.getMediaDownloadUrl
-      .mockResolvedValueOnce({ mediaId: 'm-1', url: 'https://cdn.example.com/m-1', expiresAt: '2026-09-20T09:00:00Z' })
-      .mockResolvedValueOnce({ mediaId: 'm-2', url: 'https://cdn.example.com/m-2', expiresAt: '2026-09-20T09:00:00Z' })
+    contentApi.getMediaDownloadUrls.mockResolvedValue({
+      urls: {
+        'm-1': { url: 'https://cdn.example.com/m-1', expiresAt: '2026-09-20T09:00:00Z' },
+        'm-2': { url: 'https://cdn.example.com/m-2', expiresAt: '2026-09-20T09:00:00Z' },
+      },
+      rejected: [],
+    })
     const wrapper = await mountPage()
     await flushPromises()
     expect(wrapper.findAll('.v2-feed__carousel-cell')).toHaveLength(2)
@@ -486,41 +633,67 @@ describe('v2 首页瀑布流', () => {
     wrapper.unmount()
   })
 
-  it('卡片带 mediaIds → 首图经 getMediaDownloadUrl 换链接渲染；无媒体不渲染', async () => {
+  it('卡片带 mediaIds → 首图经批量取链换链接渲染；无媒体不发请求', async () => {
     contentApi.feedPager.mockReturnValue(makePager([
       { items: [content('c-1', { mediaIds: ['m-1'] }), content('c-2')], hasMore: false },
     ]))
-    contentApi.getMediaDownloadUrl.mockResolvedValue({ mediaId: 'm-1', url: 'https://cdn.example.com/m-1?sig=1', expiresAt: '2026-09-20T09:00:00Z' })
+    contentApi.getMediaDownloadUrls.mockResolvedValue({
+      urls: { 'm-1': { url: 'https://cdn.example.com/m-1?sig=1', expiresAt: '2026-09-20T09:00:00Z' } },
+      rejected: [],
+    })
     const wrapper = await mountPage()
     await flushPromises()
-    expect(contentApi.getMediaDownloadUrl).toHaveBeenCalledWith('m-1')
+    // P2-7：首屏取链走批量端点一次请求，不再逐个 getMediaDownloadUrl。
+    expect(contentApi.getMediaDownloadUrls).toHaveBeenCalledWith(['m-1'])
+    expect(contentApi.getMediaDownloadUrl).not.toHaveBeenCalled()
     expect(wrapper.find('.v2-feed__post-cover').attributes('src')).toBe('https://cdn.example.com/m-1?sig=1')
     wrapper.unmount()
 
     contentApi.feedPager.mockReturnValue(makePager([{ items: [content('c-3')], hasMore: false }]))
     const noMedia = await mountPage()
-    expect(contentApi.getMediaDownloadUrl).toHaveBeenCalledTimes(1)
+    expect(contentApi.getMediaDownloadUrls).toHaveBeenCalledTimes(1)
     expect(noMedia.find('.v2-feed__post-cover').exists()).toBe(false)
     noMedia.unmount()
   })
 
-  it('P2-7：同一媒体挂在多条内容上只取一次链（扇出前跨卡片去重）', async () => {
+  it('P2-7：批量取链一次覆盖全部唯一媒体（同一媒体挂多条内容也只出现一次）', async () => {
     contentApi.feedPager.mockReturnValue(makePager([
       { items: [content('c-1', { mediaIds: ['m-1'] }), content('c-2', { mediaIds: ['m-1'] })], hasMore: false },
     ]))
-    contentApi.getMediaDownloadUrl.mockResolvedValue({ mediaId: 'm-1', url: 'https://cdn.example.com/m-1?sig=1', expiresAt: '2026-09-20T09:00:00Z' })
+    contentApi.getMediaDownloadUrls.mockResolvedValue({
+      urls: { 'm-1': { url: 'https://cdn.example.com/m-1?sig=1', expiresAt: '2026-09-20T09:00:00Z' } },
+      rejected: [],
+    })
     const wrapper = await mountPage()
     await flushPromises()
-    expect(contentApi.getMediaDownloadUrl).toHaveBeenCalledTimes(1)
+    expect(contentApi.getMediaDownloadUrls).toHaveBeenCalledTimes(1)
+    expect(contentApi.getMediaDownloadUrls).toHaveBeenCalledWith(['m-1'])
     expect(wrapper.findAll('.v2-feed__post-cover').length).toBe(2)
     wrapper.unmount()
   })
 
-  it('P2-7：取链扇出受在飞上限约束，单次在飞不超过 6', async () => {
+  it('P2-7：批量取链里 rejected 的媒体 → 该格不渲染首图，其余照常', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([
+      { items: [content('c-1', { mediaIds: ['m-1'] }), content('c-2', { mediaIds: ['m-2'] })], hasMore: false },
+    ]))
+    contentApi.getMediaDownloadUrls.mockResolvedValue({
+      urls: { 'm-1': { url: 'https://cdn.example.com/m-1?sig=1', expiresAt: '2026-09-20T09:00:00Z' } },
+      rejected: [{ mediaId: 'm-2', errorCode: 'CONTENT_DELETED' }],
+    })
+    const wrapper = await mountPage()
+    await flushPromises()
+    expect(contentApi.getMediaDownloadUrls).toHaveBeenCalledWith(['m-1', 'm-2'])
+    // 一张坏图不带垮整批：好的渲染，坏的少一张图。
+    expect(wrapper.findAll('.v2-feed__post-cover').length).toBe(1)
+    wrapper.unmount()
+  })
+
+  it('P2-7：批量端点失败时退化到逐条取链（老后端不认识该路由也不丢图）', async () => {
     const ids = Array.from({ length: 8 }, (_, index) => `m-${index + 1}`)
     contentApi.feedPager.mockReturnValue(makePager([
       { items: [content('c-1', { mediaIds: ids })], hasMore: false },
     ]))
+    contentApi.getMediaDownloadUrls.mockRejectedValue(new Error('404'))
     let inFlight = 0
     let peak = 0
     contentApi.getMediaDownloadUrl.mockImplementation(async (mediaId: string) => {
@@ -534,6 +707,7 @@ describe('v2 首页瀑布流', () => {
     await flushPromises()
     await new Promise((resolve) => { setTimeout(resolve, 0) })
     await flushPromises()
+    // 退化路径仍受在飞上限约束：护栏没有因为批量主路径的存在而消失。
     expect(contentApi.getMediaDownloadUrl).toHaveBeenCalledTimes(8)
     expect(peak).toBeLessThanOrEqual(6)
     wrapper.unmount()
