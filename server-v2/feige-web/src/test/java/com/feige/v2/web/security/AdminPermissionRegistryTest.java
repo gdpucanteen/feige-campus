@@ -95,4 +95,34 @@ class AdminPermissionRegistryTest {
         assertThat(AdminPermissionInterceptor.requiredKey("GET", bypass)).isNull();
     }
 
+    /**
+     * P0-4：媒体审核权必须能与文字审核权分开授予。
+     *
+     * <p>为什么这条值得单独钉：媒体审核决策把媒体判成 {@code APPROVED}，而那正是跑腿取货/送达
+     * 证据与内容封面的可见前提——判错一次，违规图片进入数十个业务位面。这条路由原先挂在
+     * {@code forum.contents} 之下（那时它只覆盖媒体读侧），迁到 {@code media.review} 是把
+     * "图片审核"从"文字审核"里拆出来：两者的操作者常常不是同一批人，共用一个键就无法单独收回。
+     *
+     * <p>没有这条断言时，把键改回 {@code forum.contents} 是一次零红改动——权限测试全部照绿，
+     * 而授权面已经静默收回。
+     */
+    @Test
+    @DisplayName("媒体审核走独立权限键 media.review，不寄生在 forum.contents 之下")
+    void mediaModerationHasItsOwnPermissionKey() {
+        assertThat(AdminPermissionInterceptor.requiredKey("GET", "/api/v2/admin/media/moderation-queue"))
+                .as("媒体待审队列（读侧）必须由媒体审核键把闸")
+                .isEqualTo("media.review");
+        assertThat(AdminPermissionInterceptor.requiredKey("POST", "/api/v2/admin/media/0197abc/moderation"))
+                .as("媒体审核决策（写侧）必须由媒体审核键把闸")
+                .isEqualTo("media.review");
+        // 既有读侧端点同键：素材库与预览签名是审核台的一部分，不该分裂成两个授权面。
+        assertThat(AdminPermissionInterceptor.requiredKey("GET", "/api/v2/admin/media")).isEqualTo("media.review");
+        // 文字审核那条不受影响：拆分是加了一个可授予面，不是挪走了原有的。
+        assertThat(AdminPermissionInterceptor.requiredKey("POST", "/api/v2/admin/contents"))
+                .isEqualTo("forum.contents");
+        assertThat(AdminPermissionCatalog.isKnownKey("media.review"))
+                .as("media.review 必须在权限目录内，否则这条规则引用了一个不存在的键")
+                .isTrue();
+    }
+
 }

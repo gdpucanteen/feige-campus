@@ -101,6 +101,17 @@ public final class AdminPermissionCatalog {
             new Option("miniapp.activities", "活动管理"),
             new Option("miniapp.courses", "课程管理")));
 
+    /**
+     * 媒体审核单列一组，不挂在 forum 下面。
+     *
+     * <p>理由是使用方跨域：内容封面/配图、跑腿取货与送达证据、二手商品图、课表资料、页面装修素材
+     * 全走同一张待审队列与同一套决策。挂在 forum 下会让"能审商品图的人"必须同时被授内容审核权，
+     * 而这两件事的操作者常常不是同一批人（版主管文字、商品审核员管图片）。反过来挂 secondhand
+     * 也一样错——它同样被跑腿证据用。
+     */
+    public static final Group GROUP_MEDIA = new Group("media", "媒体审核", List.of(
+            new Option("media.review", "媒体审核台（待审队列与决策）")));
+
     public static final Group GROUP_SERVICE = new Group("service", "客服与反馈", List.of(
             new Option("feedback.manage", "反馈工单")));
 
@@ -113,7 +124,7 @@ public final class AdminPermissionCatalog {
     /** 固定目录（顺序稳定）。 */
     private static final List<Group> CATALOG = List.of(
             GROUP_OVERVIEW, GROUP_FORUM, GROUP_ERRAND, GROUP_SECONDHAND, GROUP_TRADE,
-            GROUP_USERS, GROUP_MINIAPP, GROUP_SERVICE, GROUP_AI, GROUP_MONITOR, GROUP_SETTINGS);
+            GROUP_USERS, GROUP_MINIAPP, GROUP_MEDIA, GROUP_SERVICE, GROUP_AI, GROUP_MONITOR, GROUP_SETTINGS);
 
     /** 全部权限键 → 目录项（判"键在不在目录里"的唯一依据）。 */
     private static final Map<String, Option> INDEX = CATALOG.stream()

@@ -553,6 +553,7 @@ export const RIDER_STATE_DOMAIN: readonly AdminSchemas['AdminRiderState'][] = [
     'PENDING',
     'ACTIVE',
     'SUSPENDED',
+    'DENIED',
 ]
 
 /* ------------------------------------------------------------------ 跑腿工作台（V4 第二批） */
@@ -578,6 +579,41 @@ export const ERRAND_BLOCK_REASON_DOMAIN: readonly AdminSchemas['ErrandAutoComple
 export const ERRAND_RISK_LEVEL_DOMAIN: readonly AdminSchemas['ErrandRiskLevel'][] = [
   'LOW', 'MEDIUM', 'HIGH', 'CRITICAL',
 ]
+
+/**
+ * 媒体审核队列的机审结论筛选值域（契约 {@code ModerationMachineDecision}）。
+ *
+ * <p>三枚都在下拉里，但只有 REVIEW / BLOCK 会捞得出东西：机审 PASS 的条目由服务端直接结案，
+ * 从不进人工队列。把 PASS 一并显出来会让管理员筛一次得到空页、以为"队列被清空了"——
+ * 值域抄本必须与契约一致（这是抄本，不是裁剪版），所以三枚都留着，由页面把 PASS 标注成
+ * 「自动结案」而不是藏起来。
+ */
+export const MODERATION_MACHINE_DECISION_DOMAIN: readonly AdminSchemas['ModerationMachineDecision'][] = [
+  'PASS', 'REVIEW', 'BLOCK',
+]
+
+/** 机审结论文案：PASS 是服务端自动结案（不进队列），REVIEW 疑似待复核，BLOCK 命中需高权限放行。 */
+const MODERATION_MACHINE_DECISION_TEXT: Record<string, string> = {
+  PASS: '机审自动结案',
+  REVIEW: '疑似待复核',
+  BLOCK: '机审命中',
+}
+
+export function machineDecisionText(decision: string | undefined): string {
+  return decision ? MODERATION_MACHINE_DECISION_TEXT[decision] ?? decision : '—'
+}
+
+/** 媒体对象审核态文案（契约 {@code AdminMediaAuditUrl.moderationState}，四格同序）。 */
+const MEDIA_MODERATION_STATE_TEXT: Record<string, string> = {
+  PENDING_UPLOAD: '待上传',
+  PENDING: '待审核',
+  APPROVED: '已通过',
+  REJECTED: '已驳回',
+}
+
+export function mediaModerationStateText(state: string | undefined): string {
+  return state ? MEDIA_MODERATION_STATE_TEXT[state] ?? state : '—'
+}
 
 /**
  * 完成方式的文案直接取契约描述里的中文（RIDER_RECEIPT_CODE 骑手提交收货码完成；

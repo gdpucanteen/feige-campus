@@ -48,6 +48,7 @@ export const MENU_GROUPS: readonly MenuGroup[] = [
     icon: 'ChatDotRound',
     children: [
       { path: '/v2/contents', title: '内容审核', icon: 'CircleCheck', i18nKey: 'admin.menu.contents', permission: 'forum.contents' },
+      { path: '/v2/media-review', title: '媒体审核台', icon: 'Picture', permission: 'media.review' },
       { path: '/v2/reports', title: '举报裁决', icon: 'Warning', i18nKey: 'admin.menu.reports', permission: 'forum.reports' },
       { path: '/v2/topics', title: '话题管理', icon: 'Collection', i18nKey: 'admin.menu.topics', permission: 'forum.topics' },
       { path: '/v2/boards', title: '板块列表', icon: 'Grid', i18nKey: 'admin.menu.boards', permission: 'forum.boards' },

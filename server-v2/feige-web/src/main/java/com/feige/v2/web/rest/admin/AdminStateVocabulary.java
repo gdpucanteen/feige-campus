@@ -76,6 +76,39 @@ public final class AdminStateVocabulary {
     public static final List<String> MEDIA_MODERATION_STATE =
             List.of(MediaObject.PENDING_UPLOAD, MediaObject.PENDING, MediaObject.APPROVED, MediaObject.REJECTED);
 
+    /**
+     * 出处：契约 {@code AdminMediaModerationItem.targetType} 的封闭枚举<b>只有 MEDIA 一格</b>。
+     *
+     * <p>为什么不给全队列类型（CONTENT / COMMENT / …）留位：媒体审核台的队列已在 SQL 层按
+     * {@code target_type = MEDIA} 收窄，出这一格时恒为 MEDIA。登记成全集会让"服务端不小心
+     * 把没过滤的队列直接吐出去"这件事在闸门这里合法——那一页里的 contentId 会被前端当媒体
+     * ID 去签审核预览地址。所以这里只认 MEDIA，域外值当场 500。
+     */
+    public static final List<String> MODERATION_TARGET_TYPE_MEDIA = List.of("MEDIA");
+
+    /**
+     * 出处：{@link com.feige.v2.platform.moderation.ModerationItem.Machine} 三格。
+     *
+     * <p>与 {@link #MACHINE_DECISION}（{@code content.domain.MachineDecision}）同形但不同源：
+     * 队列条目那一列的写入方是 {@code submitMachineDecision} / 媒体上传入队，而内容那一列是
+     * 内容域的机审投影。两处共用一个常量会让"内容改了机审枚举"顺手改掉审核队列的值域。
+     */
+    public static final List<String> MODERATION_MACHINE_DECISION = names(
+            com.feige.v2.platform.moderation.ModerationItem.Machine.values());
+
+    /** 出处：{@link com.feige.v2.platform.moderation.ModerationItem.Human} 三格（含不结案的 ESCALATE）。 */
+    public static final List<String> MODERATION_HUMAN_DECISION = names(
+            com.feige.v2.platform.moderation.ModerationItem.Human.values());
+
+    /**
+     * 出处：{@code ModerationItem} 的两个状态常量（{@code state} 列非受约束 VARCHAR，
+     * 值域只有构造工厂写的那两格）。今天队列只出 OPEN，CLOSED 仍登记：结案事实存在库里，
+     * 闸门按两枚算才不会在将来真的下发 CLOSED 行时先把它打死。
+     */
+    public static final List<String> MODERATION_ITEM_STATE = List.of(
+            com.feige.v2.platform.moderation.ModerationItem.STATE_OPEN,
+            com.feige.v2.platform.moderation.ModerationItem.STATE_CLOSED);
+
     /** 出处：{@link FeedbackTicket} 的公开状态常量。 */
     public static final List<String> FEEDBACK = List.of(FeedbackTicket.OPEN, FeedbackTicket.HANDLING,
             FeedbackTicket.CLOSED);
@@ -428,6 +461,12 @@ public final class AdminStateVocabulary {
             Map.entry("PageDraft.state", PAGE_DRAFT_STATE),
             // 管理端审核预览（2026-10-08 产品拍板）：签发响应回带的媒体审核态
             Map.entry("AdminMediaAuditUrl.moderationState", MEDIA_MODERATION_STATE),
+            // 媒体审核台（P0-4 接入层收尾）：行视图的机审结论 / 人工结论 / 条目状态 / 目标类型
+            Map.entry("AdminMediaModerationItem.machineDecision", MODERATION_MACHINE_DECISION),
+            Map.entry("AdminMediaModerationItem.decision", MODERATION_HUMAN_DECISION),
+            Map.entry("AdminMediaModerationItem.state", MODERATION_ITEM_STATE),
+            Map.entry("AdminMediaModerationItem.targetType", MODERATION_TARGET_TYPE_MEDIA),
+            Map.entry("AdminMediaModerationReceipt.moderationState", MEDIA_MODERATION_STATE),
             // 跑腿工作台（V4 第二批）：行视图六枚 + 救援队列复用同一行形状
             // （ExportJob.state 保持登记表末条且以 `));` 收口——自证探针 S70/S71/S74 以它为锚点）
             Map.entry("AdminErrandOrderRow.state", ORDER_STATE),

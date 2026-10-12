@@ -128,6 +128,8 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/secondhand/orders/{id}/refund': ['post'],
   '/api/v2/secondhand/orders/{id}/complete': ['post'],
   '/api/v2/secondhand/orders/{id}/arbitration': ['post'],
+  // 2026-10-12 仲裁举证（§22 立案后的独立用例）：当事人双方提交证据，幂等**命令型**（新增证据行）
+  '/api/v2/secondhand/orders/{id}/arbitration/{caseId}/evidence': ['post'],
   // 2026-09-29 批次：买家支付意图入口（渠道未装配 503 fail-closed）
   '/api/v2/secondhand/orders/{id}/pay': ['post'],
   '/api/v2/secondhand/orders/{id}/rating': ['get', 'post'],
@@ -286,6 +288,21 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/admin/withdrawals': ['get'],
   '/api/v2/admin/withdrawals/{id}/complete': ['post'],
   '/api/v2/admin/withdrawals/{id}/reject': ['post'],
+  // 2026-10-13 审查补登（V69 骑手管理/纠纷裁决 + 媒体直链 + V73 二手退货登记）：
+  // 契约与两端实现都在，只有这张表漏了 8 条路径 8 个操作。
+  '/api/v2/admin/errand/orders/{id}/dispute/resolve': ['post'],
+  '/api/v2/admin/errand/orders/{id}/post-completion-dispute/resolve': ['post'],
+  '/api/v2/admin/errand/orders/{id}/rider-default': ['post'],
+  '/api/v2/admin/errand/orders/{id}/risk': ['post'],
+  '/api/v2/admin/errand/riders/{id}/approve': ['post'],
+  '/api/v2/admin/errand/riders/{id}/suspend': ['post'],
+  '/api/v2/admin/errand/riders/{id}/deny': ['post'],
+  '/api/v2/media/download-urls': ['post'],
+  '/api/v2/secondhand/orders/{id}/return-goods': ['post'],
+  // 2026-10-13 P0-4 媒体审核台接入层收尾：此前队列写入与决策口都在、唯独没有 HTTP 入口，
+  // 媒体恒停在 PENDING（证据策略 REQUIRED 时取货/送达 100% 阻断）。
+  '/api/v2/admin/media/moderation-queue': ['get'],
+  '/api/v2/admin/media/{mediaId}/moderation': ['post'],
   // 切换窗口判据：由发布台本消费（免鉴权 + 闸门豁免），不是应用客户端 API。
   // 登记在 CONTRACT_ONLY_WITH_REASON 里说明"前端不调用"的理由。
   '/api/v2/health/ready': ['get'],
@@ -314,7 +331,7 @@ const TABLE_ADMIN_COUNT = TABLE_OPERATIONS.filter((entry) => entry.path.startsWi
 // 2026-10-08 批次：+1 GET /users（新消息选人搜索）；工作树在途批次带入 +2（二手 want 列表族）= 54
 // 2026-10-10 补登 RBAC/提现队列：+3 游标列表口（GET /admin/withdrawals、GET /admin/roles/{roleId}/members、
 // GET /admin/users/{accountId}/role 的候选成员翻页），56 → 59
-const EXPECTED_LIST_OPERATIONS = 59
+const EXPECTED_LIST_OPERATIONS = 60
 /** 幂等键由适配器从供应商通知 ID 派生的封闭例外清单（除此以外一律 required: true）。 */
 const DERIVED_IDEMPOTENCY_OPERATIONS = ['wechatPayCallback', 'tianquePayCallback']
 /** Closed, endpoint-specific exception: a transactional unique key rejects duplicate order/participant ratings. */
@@ -344,6 +361,20 @@ const PUBLIC_OPERATIONS = ['authRegister', 'authLogin', 'authWechatSession', 'au
     'authGetCaptcha', 'authPasswordResetChallenge', 'authPasswordResetConfirm',
     ...CUTOVER_PROBE_OPERATIONS]
 const FORBIDDEN_PAGINATION_FIELDS = ['page', 'pageNum', 'pageSize', 'size', 'offset', 'total', 'pageToken', 'nextPageToken', 'currentPage']
+/**
+ * 响应 schema 侧的黑名单 = 查询参数黑名单去掉 `total`。
+ *
+ * P3-8 起 `FollowListResponse.total` 是**关系真实总数**：`items` 会因隐私不可见而少人，
+ * 页长代表不了总数，所以响应必须能带一个计数字段。`total` 是**响应**字段而非分页入参，
+ * 因此只在响应侧放行、且必须逐 schema 登记（见 TOTAL_COUNT_SCHEMA_EXEMPTIONS）；
+ * 作为**查询参数**仍一律禁止——分页协议只有 `cursor` + `limit` 一条。
+ */
+const FORBIDDEN_SCHEMA_PAGINATION_FIELDS = FORBIDDEN_PAGINATION_FIELDS.filter((name) => name !== 'total')
+/**
+ * 允许在响应 schema 暴露 `total` 的封闭清单（`allObjectSchemas` 的组件全路径）。
+ * 双向断言：清单外出现 `total` 即失败；清单内的 schema 一旦不再回 `total`，登记也必须一并删掉。
+ */
+const TOTAL_COUNT_SCHEMA_EXEMPTIONS = ['components/schemas/FollowListResponse']
 const UUID_V7_PATTERN = '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
 const ERROR_ENVELOPE_FIELDS = ['code', 'details', 'httpStatus', 'message', 'number', 'retryable', 'traceId']
 /** 供应商历史报文豁免 RFC3339 规则（原样接收，适配器负责转换）。 */
@@ -603,7 +634,12 @@ describe('V2 路由表', () => {
     // 2026-10-10 补登 RBAC/提现队列/权限读口 12 个操作（241 → 254），与契约逐字对齐。
     // 2026-10-12 H5 同源代理上传：+2 POST /media/{id}/bytes 与 /verifications/{id}/evidence-bytes
     //（浏览器直传被 CSP 拦，服务端代写同源通道），254 → 256
-    expect(TABLE_OPERATIONS.length).toBe(256)
+    // 2026-10-12 仲裁举证登记：+1 POST /orders/{id}/arbitration/{caseId}/evidence，256 → 257
+    // 2026-10-13 审查补登：+8（骑手 approve/suspend、两类纠纷裁决、默认骑手、风控登记、
+    //   媒体直链、二手退货登记），257 → 265
+    // P0-1 驳回骑手（POST /admin/errand/riders/{id}/deny）+1，265 → 266
+    // P0-4 媒体审核台：+2（GET 队列、POST 决策），266 → 268
+    expect(TABLE_OPERATIONS.length).toBe(268)
   })
 
   it('每个操作都有全局唯一且小驼峰的 operationId', () => {
@@ -681,13 +717,24 @@ describe('游标分页协议', () => {
   it('全文档 schema 属性与查询参数都不使用非法分页字段名', () => {
     for (const { schema, name } of allObjectSchemas()) {
       for (const key of Object.keys(propertiesOf(schema))) {
-        expect(FORBIDDEN_PAGINATION_FIELDS, `${name} 暴露分页字段 ${key}`).not.toContain(key)
+        expect(FORBIDDEN_SCHEMA_PAGINATION_FIELDS, `${name} 暴露分页字段 ${key}`).not.toContain(key)
+        if (key === 'total') {
+          // `total` 是唯一的"仅限登记"字段：只有封闭清单里的 schema 才准回它。
+          expect(TOTAL_COUNT_SCHEMA_EXEMPTIONS, `${name} 暴露了未登记的 total 计数字段`).toContain(name)
+        }
       }
     }
     for (const view of operations()) {
       for (const parameter of mergedParameters(view)) {
         expect(FORBIDDEN_PAGINATION_FIELDS, `${view.path} 的查询参数 ${String(parameter.name)}`).not.toContain(String(parameter.name))
       }
+    }
+    // 反向断言：登记为"允许 total"的 schema 必须真的还在回 total，否则例外就是过期的。
+    for (const name of TOTAL_COUNT_SCHEMA_EXEMPTIONS) {
+      const bareName = name.replace(/^components\/schemas\//, '')
+      const schema = deref({ $ref: `#/components/schemas/${bareName}` }) as Json
+      expect(isObject(schema), `${name} 不在契约里，例外登记指向了不存在的 schema`).toBe(true)
+      expect(Object.keys(propertiesOf(schema)), `${name} 已不再回 total，这条例外登记该删掉`).toContain('total')
     }
   })
 
@@ -741,7 +788,12 @@ describe('租户上下文只能由服务端从 access token 得出', () => {
     // 2026-10-10 补登带请求体的操作（RBAC 建/改角色、指派、提现裁决 ×2、99 → 104）。
     // 2026-10-12 H5 同源代理上传：+2 POST /media/{id}/bytes 与 /verifications/{id}/evidence-bytes
     //（均 application/octet-stream 二进制体），104 → 106。
-    expect(requestBodies.length).toBe(106)
+    // 2026-10-12 仲裁举证登记：+1 ArbitrationEvidenceRequest（application/json），106 → 107。
+    // 2026-10-13 审查补登：+7（骑手 approve/suspend、两类纠纷裁决、默认骑手、风控登记、媒体直链
+    //   均带 JSON 请求体；二手退货登记无请求体不计入），107 → 114。
+    // P0-1 驳回骑手（ErrandRiderDenyRequest 带 JSON 请求体）+1，114 → 115。
+    // P0-4 媒体审核决策（AdminMediaModerationDecisionRequest 带 JSON 请求体）+1，115 → 116。
+    expect(requestBodies.length).toBe(116)
   })
 
   it('任何 requestBody 都不含 schoolId 属性（含嵌套与 allOf）', () => {
@@ -900,7 +952,12 @@ describe('写操作幂等键', () => {
   // 2026-10-10 补登 RBAC/提现队列写口：+6（建/改/删角色、指派、提现放行、提现驳回），128 → 134。
   // 2026-10-12 H5 同源代理上传：+2 POST /media/{id}/bytes 与 /verifications/{id}/evidence-bytes
   //（均强制 Idempotency-Key），134 → 136。
-  expect(TABLE_WRITE_COUNT).toBe(136)
+  // 2026-10-12 仲裁举证登记：+1 POST /orders/{id}/arbitration/{caseId}/evidence（强制 Idempotency-Key），136 → 137。
+    // 2026-10-13 审查补登：+8（骑手 approve/suspend、纠纷/完单后纠纷裁决、默认骑手、风控登记、
+    //   媒体直链、二手退货登记，全部强制 Idempotency-Key），137 → 145。
+    // P0-1 驳回骑手（POST 强制 Idempotency-Key）+1，145 → 146。
+    // P0-4 媒体审核决策（POST 强制 Idempotency-Key）+1，146 → 147。
+    expect(TABLE_WRITE_COUNT).toBe(147)
   })
 
   it('每个写操作都声明格式受约束的 Idempotency-Key 头', () => {
@@ -1115,7 +1172,10 @@ describe('客户端版本与安全面', () => {
     // 2026-10-08 批次：+1 GET /admin/errand/riders（本校全部骑手档案行），71 → 72
     // 2026-10-10：这条精确棘轮长期躲在 1044 行的相等断言后面（先红就先停在那里，读不到本行），
     // 补登 RBAC/提现队列与校区管理后按现读分母对齐：72 → 88（= 契约里 /api/v2/admin/** 操作数）。
-    expect(TABLE_ADMIN_COUNT).toBe(88)
+    // 2026-10-13 审查补登：+6（骑手 approve/suspend、两类纠纷裁决、默认骑手、风控登记），88 → 94。
+    // P0-1 驳回骑手 +1，94 → 95。
+    // P0-4 媒体审核台 +2（GET 队列、POST 决策），95 → 97。
+    expect(TABLE_ADMIN_COUNT).toBe(97)
   })
 })
 

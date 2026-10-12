@@ -64,11 +64,13 @@ public final class MediaModerationApplicationService {
      * @param reason        审核理由，至少 4 字（由 {@code decide} 校验）
      * @param role          审核人角色（由 {@code decide} 校验：非行政角色拒绝）
      * @param policyVersion 判定时的策略版本，随结论事件下发
-     * @return 回写后的媒体行
+     * @return 结案后的审核条目与回写后的媒体行（回执要向管理员交代"结掉了哪一条"，
+     *         而审计行 ID 在 {@code OperationAuditGateway#append} 写入时生成、不随结果返回，
+     *         所以追溯凭据是条目本身——它记录审核人、时间、理由与前后状态）
      * @throws com.feige.v2.kernel.error.V2Exception 队列中无 OPEN 条目 / 鉴权失败 / 状态迁移非法 / CAS 冲突
      */
-    public MediaObject decide(ActiveTenant admin, PublicId mediaId, boolean approved, String reason,
-                              ActorRole role, long policyVersion) {
+    public Decided decide(ActiveTenant admin, PublicId mediaId, boolean approved, String reason,
+                          ActorRole role, long policyVersion) {
         Objects.requireNonNull(admin, "admin");
         Objects.requireNonNull(mediaId, "mediaId");
 
@@ -76,10 +78,19 @@ public final class MediaModerationApplicationService {
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of(
                         "媒体 " + mediaId + " 不在待审队列中（无 OPEN 条目），不能处置"));
 
-        moderation.decide(admin, item.id(),
+        ModerationItem decided = moderation.decide(admin, item.id(),
                 approved ? ModerationItem.Human.APPROVE : ModerationItem.Human.REJECT,
                 reason, role, policyVersion);
 
-        return media.applyModerationResult(mediaId, approved);
+        MediaObject updated = media.applyModerationResult(mediaId, approved);
+        return new Decided(decided, updated);
+    }
+
+    /**
+     * 一次处置的两份结账事实：队列条目（谁、何时、为什么、前后状态）与媒体行（现在的审核态）。
+     * 合成一个返回值而不是让调用方分两次调——那会让"结案了但没回写"或"回写了但没结案"
+     * 这种半完成状态有一个静默的构造路径。
+     */
+    public record Decided(ModerationItem item, MediaObject media) {
     }
 }

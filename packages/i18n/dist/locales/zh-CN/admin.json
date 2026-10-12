@@ -773,7 +773,10 @@
                 "reloadButton": "还原为已加载版本",
                 "saveButton": "保存策略",
                 "optimisticNote": "保存以已加载的 policyVersion 作为 expectedVersion（乐观锁）；版本过期返回 409 时本页自动重新读取，刚才那次修改不会生效。",
-                "saveSuccess": "策略已保存，新版本 {version}"
+                "saveSuccess": "策略已保存，新版本 {version}",
+                "labelReason": "变更理由",
+                "reasonPlaceholder": "填写本次变更的理由（会记入审计）",
+                "reasonRequired": "变更理由不能为空"
             },
             "security": {
                 "passwordTitle": "修改口令",
@@ -1734,6 +1737,217 @@
                     "padding": "数值与单位两段都要填",
                     "margin": "数值与单位两段都要填",
                     "boxShadow": "只允许字母/数字/空格与 . % _ -（受限字符集）"
+                },
+                "propFieldDescs": {
+                    "container": {
+                        "direction": "子节点排列方向；absolute = 自由坐标定位（3.2），子节点按 style.left/top 摆放"
+                    },
+                    "text": {
+                        "content": "展示的文本内容，最多 2000 字",
+                        "lines": "固定行数，超出按行数截断",
+                        "ellipsis": "超出时显示省略号"
+                    },
+                    "badge": {
+                        "text": "角标文案",
+                        "tone": "配色语义"
+                    },
+                    "button": {
+                        "label": "按钮文案",
+                        "size": "尺寸",
+                        "tone": "配色语义",
+                        "disabled": "置灰禁点"
+                    },
+                    "tabs": {
+                        "items": "选项卡条目列表"
+                    },
+                    "swiper-banner": {
+                        "autoplay": "自动轮播",
+                        "intervalMs": "切换间隔（毫秒）",
+                        "height": "高度（rpx）",
+                        "slides": "轮播图条目列表，最多 8 张"
+                    },
+                    "data-list": {
+                        "items": "数据绑定写入的列表条目；键开放、单条最多 32 个字段"
+                    },
+                    "product-gallery": {
+                        "showThumbs": "显示缩略图栏",
+                        "autoplay": "自动轮播",
+                        "images": "商品图集，最多 9 张"
+                    },
+                    "native-order-status": {
+                        "showTimeline": "展示状态时间线",
+                        "statusLabel": "状态文案覆盖",
+                        "timeline": "数据绑定写入的状态时间线；键开放、单条最多 8 个字段"
+                    }
+                },
+                "propItemDescs": {
+                    "tabs": {
+                        "items": {
+                            "key": "条目唯一标识",
+                            "label": "选项卡展示文案"
+                        }
+                    },
+                    "swiper-banner": {
+                        "slides": {
+                            "assetId": "素材库资源 ID",
+                            "alt": "无障碍描述/加载失败提示"
+                        }
+                    },
+                    "product-gallery": {
+                        "images": {
+                            "assetId": "素材库资源 ID",
+                            "alt": "无障碍描述/加载失败提示"
+                        }
+                    }
+                },
+                "actionFieldDescs": {
+                    "navigate": {
+                        "pageKey": "internal-page 时必填，须在路由注册表内",
+                        "route": "以 / 开头的登记路径",
+                        "externalUrl": "必须 https 且域名在白名单"
+                    },
+                    "login-gate": {
+                        "continueActionId": "引用本页其他动作；不允许指向另一个登录动作"
+                    },
+                    "call-phone": {
+                        "phoneNumber": "5~20 位数字/+/()-"
+                    },
+                    "track-event": {
+                        "eventKey": "小写字母/数字/._-，1~64 字符"
+                    },
+                    "native-business-action": {
+                        "nativeActionKey": "形如 trade:secondhand:order-create"
+                    }
+                },
+                "validationMsgs": {
+                    "styleValueShape": "长度取值必须是 {'{'}value, unit{'}'} 对象",
+                    "styleValueNumber": "长度值必须是有限数字",
+                    "styleValueUnit": "长度单位只允许 rpx/px/percent",
+                    "styleNumberFinite": "样式数值必须是有限数字",
+                    "styleStringCharset": "样式字符串只允许字母/数字/空格/./%/_/-",
+                    "styleValueType": "样式取值必须是数字或受限字符串",
+                    "styleObject": "style 必须是对象",
+                    "styleSpecRange": "{key} 必须是 {min}~{max} 的数字",
+                    "styleColorFormat": "颜色必须是 #RGB/#RRGGBB/#RRGGBBAA 或 token:xxx 引用",
+                    "styleSpecEnum": "{key} 只允许 {allowed}",
+                    "styleBoxShadow": "boxShadow 只允许受限字符集",
+                    "conditionObject": "visibleWhen 条件必须是对象或 null",
+                    "conditionFieldPath": "fieldPath 必须是受限字段路径",
+                    "conditionValueRequired": "eq/ne 必须提供 value",
+                    "conditionValueType": "value 只允许 string/number/boolean",
+                    "conditionValueForbidden": "exists/not_exists 不允许携带 value",
+                    "conditionOperator": "operator 只允许 eq/ne/exists/not_exists",
+                    "paramsObject": "params 必须是对象",
+                    "paramsMax": "params 最多 {max} 个",
+                    "paramNamePath": "参数名必须是受限字段路径",
+                    "paramForbiddenTenant": "参数 \"{name}\" 属于租户上下文字段，页面参数不得触碰",
+                    "paramShape": "参数必须是 {'{'}type, value{'}'} 对象",
+                    "paramLiteralOnly": "v3.0 仅支持 literal 参数",
+                    "paramValueLength": "参数值必须是不超过 256 字符的字符串",
+                    "actionObject": "action 必须是对象",
+                    "actionIdFormat": "action id 必须匹配 ^[a-z0-9][a-z0-9-]{'{'}0,63{'}'}$",
+                    "actionTypeWhitelist": "actionType \"{type}\" 不在动作白名单内",
+                    "configObject": "config 必须是对象",
+                    "actionFieldRequired": "{type} 动作必须提供 {field}",
+                    "actionFieldForbidden": "{type} 动作不允许携带字段 {field}",
+                    "internalPageFields": "internal-page 只允许 pageKey + params",
+                    "routeRegistered": "路由必须是 / 开头的登记路径，查询参数走 params",
+                    "targetRouteFields": "{target} 只允许 route + params",
+                    "externalLinkHttps": "外链必须 https 且形态受限；域名白名单在发布前校验",
+                    "externalLinkFields": "external-link 只允许 externalUrl",
+                    "targetWhitelist": "target 只允许 internal-page/mini-program-route/h5-route/external-link",
+                    "phoneShape": "电话号码形态非法",
+                    "eventKeyShape": "eventKey 形态非法",
+                    "nativeActionKeyShape": "nativeActionKey 必须是注册动作 key（形如 trade:secondhand:order-create）",
+                    "actionIdDuplicated": "动作 id \"{id}\" 重复",
+                    "nodeObject": "节点必须是对象",
+                    "nodeIdFormat": "节点 id 必须匹配 ^[a-z0-9][a-z0-9-]{'{'}0,63{'}'}$",
+                    "nodeIdDuplicated": "节点 id \"{id}\" 重复",
+                    "componentTypeFormat": "componentType 必须是小写 kebab-case；是否已注册由发布前组件注册表校验",
+                    "versionSemver": "componentVersion 必须是 semver（如 1.0.0）",
+                    "propsObject": "props 必须是对象",
+                    "propsMax": "props 最多 {max} 个字段",
+                    "eventsArrayMax": "events 必须是数组且最多 {max} 项",
+                    "eventBindingObject": "事件绑定必须是对象",
+                    "eventWhitelist": "事件只允许 tap/long-press",
+                    "eventActionUnknown": "引用的动作 \"{id}\" 未在 actions 中定义",
+                    "nodesArrayMax": "nodes 必须是数组且最多 {max} 项",
+                    "nodeDepthMax": "容器嵌套最多 {max} 层",
+                    "schemaVersionUnsupported": "只支持 {versions}，收到 \"{actual}\"；升级必须走 schema migration",
+                    "pageKeyFormat": "pageKey 必须是小写 kebab-case（1~64 字符）",
+                    "releaseIdServerGenerated": "releaseId 必须由服务端发布时生成（rel_ 前缀）；草稿中不填",
+                    "targetArray": "target 必须是非空数组",
+                    "targetUnsupported": "目标端 \"{target}\" 不受支持",
+                    "pageMetaObject": "pageMeta 必须是对象",
+                    "titleRequired": "title 必填且不超过 60 字符",
+                    "routeObject": "route 必须是对象",
+                    "routeTargetMissing": "target 声明了 {target}，必须提供对应路由",
+                    "routeMissing": "target 声明了端，必须提供 pageMeta.route",
+                    "templateKeyShape": "templateKey 形态非法",
+                    "themeRefShape": "themeRef 必须形如 theme-xxx",
+                    "actionsArray": "actions 必须是数组",
+                    "actionsMax": "actions 最多 {max} 个",
+                    "loginGateContinue": "login-gate 动作必须提供合法 continueActionId",
+                    "loginGateTargetMissing": "引用的动作 \"{id}\" 不存在",
+                    "loginGateChain": "login-gate 不允许链接到另一个 login-gate",
+                    "regionsNonEmpty": "regions 必须是至少含一个区域的数组",
+                    "regionsMax": "区域数超过上限 {max}",
+                    "regionObject": "region 必须是对象",
+                    "regionIdShape": "region id 形态非法",
+                    "regionIdDuplicated": "区域 id \"{id}\" 重复",
+                    "layoutObject": "layout 必须是对象",
+                    "layoutWhitelist": "布局只允许 stack/row/grid",
+                    "columnsRange": "columns 必须是 1~6 的整数",
+                    "nodesArray": "nodes 必须是数组",
+                    "nodesPerRegionMax": "单区域节点数超过上限 {max}",
+                    "nodesTotalMax": "节点总数 {total} 超过上限 {max}",
+                    "dataBindingsArray": "dataBindings 必须是数组",
+                    "dataBindingsMax": "dataBindings 最多 {max} 条",
+                    "dataBindingObject": "dataBinding 必须是对象",
+                    "sourceIdShape": "sourceId 必须形如 ds-xxx；Schema 不允许写 URL，是否已登记由发布前数据源白名单校验",
+                    "bindingTargetMissing": "绑定的目标节点 \"{node}\" 不存在",
+                    "fieldMappingMax": "fieldMapping 必须是数组且最多 {max} 项",
+                    "fieldMappingShape": "fieldMapping 项必须是 {'{'}from, to{'}'}",
+                    "fieldPathShape": "字段路径形态非法",
+                    "compatibilityObject": "compatibility 必须是对象",
+                    "minSupportedVersionSemver": "minSupportedVersion 必须是 semver",
+                    "supportedTargets": "supportedTargets 只允许 h5/mini-program 的非空组合",
+                    "maxNodesRange": "maxNodes 必须是 1~{max}",
+                    "maxSchemaBytesRange": "maxSchemaBytes 必须是 1024~{max}",
+                    "fallbackObject": "fallback 必须是对象",
+                    "fallbackMode": "mode 只允许 page-safe-fallback/region-safe-fallback/node-safe-fallback",
+                    "fallbackMessageLength": "message 不超过 120 字符",
+                    "releaseMetaObject": "releaseMeta 必须是对象",
+                    "createdByLength": "createdBy 不超过 64 字符",
+                    "createdAtFormat": "createdAt 必须是 RFC3339 时间",
+                    "rootSerializable": "Schema 必须可 JSON 序列化",
+                    "schemaBytesExceeded": "Schema 序列化 {bytes} 字节，超过上限 {limit}",
+                    "componentNotRegistered": "组件 \"{type}\" 未在注册表登记",
+                    "componentVersionIncompatible": "请求 {requested} 与注册表 {registered} 不兼容（主版本一致且注册表 ≥ 请求）",
+                    "componentTargetUnsupported": "业务组件 \"{type}\" 不支持端 {target}，且不允许以 fallback 顶替业务入口",
+                    "componentTargetFallback": "组件 \"{type}\" 在端 {target} 将按 fallback（{mode}）渲染",
+                    "eventNotAllowed": "组件 \"{type}\" 未声明事件 {event}",
+                    "childrenForbidden": "组件 \"{type}\" 不支持子节点（nodes 仅容器类组件可携带）",
+                    "dataBindingNotAllowed": "组件 \"{type}\" 未声明数据绑定能力",
+                    "dataBindingTargetInvalid": "写入目标 \"{target}\" 不在组件声明的绑定面 [{targets}] 内",
+                    "jsonSchemaMustBeObject": "必须是对象",
+                    "jsonSchemaRequiredMissing": "必填字段 \"{field}\" 缺失",
+                    "jsonSchemaFieldNotAllowed": "字段 \"{field}\" 不在该组件 props 白名单内",
+                    "jsonSchemaMaxProperties": "最多 {max} 个字段",
+                    "jsonSchemaMustBeArray": "必须是数组",
+                    "jsonSchemaMaxItems": "最多 {max} 项",
+                    "jsonSchemaMustBeString": "必须是字符串",
+                    "jsonSchemaMinLength": "长度不得小于 {min}",
+                    "jsonSchemaMaxLength": "长度不得超过 {max}",
+                    "jsonSchemaMustBeNumber": "必须是有限数字",
+                    "jsonSchemaMinimum": "不得小于 {min}",
+                    "jsonSchemaMaximum": "不得大于 {max}",
+                    "jsonSchemaMustBeBoolean": "必须是布尔值",
+                    "jsonSchemaEnum": "必须是 {values}",
+                    "dataSourceNotRegistered": "数据源 \"{source}\" 未在白名单登记；Schema 不允许引用 URL 或未登记数据源",
+                    "dataSourceFieldForbidden": "字段 \"{field}\" 不在数据源 {source} 白名单 [{fields}] 内",
+                    "routeMiniProgram": "小程序路由必须是 / 开头的登记路径，查询参数仅允许安全键值对",
+                    "routeWeb": "路由必须是 / 开头的登记路径，不允许查询串与协议"
                 },
                 "historySteps": {
                     "edit": "编辑",

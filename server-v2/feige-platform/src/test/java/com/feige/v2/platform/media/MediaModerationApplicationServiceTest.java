@@ -94,9 +94,12 @@ class MediaModerationApplicationServiceTest {
         MediaObject approved = mediaRow(mediaId, MediaObject.APPROVED, false);
         when(media.applyModerationResult(eq(mediaId), eq(true))).thenReturn(approved);
 
-        MediaObject result = service.decide(schoolAdmin, mediaId, true, "确认是校园实拍图", ActorRole.SCHOOL_ADMIN, 7L);
+        MediaModerationApplicationService.Decided result = service.decide(schoolAdmin, mediaId, true, "确认是校园实拍图", ActorRole.SCHOOL_ADMIN, 7L);
 
-        assertThat(result).isSameAs(approved);
+        assertThat(result.media()).isSameAs(approved);
+        // 回执要向管理员交代"结掉了哪一条"：条目 ID 必须随结果一起出来，
+        // 否则交付层只能编一个（审计行 ID 拿不到，条目 ID 是唯一的追溯凭据）。
+        assertThat(result.item().id()).isEqualTo(item.id());
         verify(media).applyModerationResult(mediaId, true);
         ModerationItem closed = queue.rows.get(item.id());
         assertThat(closed.closed()).as("审核条目必须结案").isTrue();
@@ -114,9 +117,10 @@ class MediaModerationApplicationServiceTest {
         MediaObject rejected = mediaRow(mediaId, MediaObject.REJECTED, true);
         when(media.applyModerationResult(eq(mediaId), eq(false))).thenReturn(rejected);
 
-        MediaObject result = service.decide(schoolAdmin, mediaId, false, "含他人隐私信息", ActorRole.SCHOOL_ADMIN, 7L);
+        MediaModerationApplicationService.Decided result = service.decide(schoolAdmin, mediaId, false, "含他人隐私信息", ActorRole.SCHOOL_ADMIN, 7L);
 
-        assertThat(result.quarantine()).isTrue();
+        assertThat(result.media().quarantine()).isTrue();
+        assertThat(result.item().id()).isEqualTo(item.id());
         verify(media).applyModerationResult(mediaId, false);
         assertThat(queue.rows.get(item.id()).decision()).isEqualTo(ModerationItem.Human.REJECT);
         assertThat(audit.entries.get(0).action()).isEqualTo("MODERATION_REJECT");

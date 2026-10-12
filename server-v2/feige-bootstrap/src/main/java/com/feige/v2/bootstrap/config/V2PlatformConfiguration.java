@@ -54,6 +54,7 @@ import com.feige.v2.platform.operation.AdminExportJobWorker;
 import com.feige.v2.platform.operation.BoardApplicationService;
 import com.feige.v2.bootstrap.event.PlatformJobDispatcher;
 import com.feige.v2.platform.media.MediaApplicationService;
+import com.feige.v2.platform.media.MediaModerationApplicationService;
 import com.feige.v2.platform.media.MediaPolicy;
 import com.feige.v2.platform.moderation.ModerationApplicationService;
 import com.feige.v2.platform.notification.NotificationApplicationService;
@@ -483,6 +484,20 @@ public class V2PlatformConfiguration {
                                                               OperationAuditGateway audit,
                                                               TimeProvider time) {
         return new ModerationApplicationService(queue, reports, events, audit, time);
+    }
+
+    /**
+     * 媒体审核台桥接服务（P0-4 接入层收尾）。
+     *
+     * <p>它是 P0-4 的<b>缺失那一环</b>：队列写入（{@code MediaApplicationService}）与队列决策
+     * （{@code ModerationApplicationService}）与媒体回写（{@code MediaApplicationService#applyModerationResult}）
+     * 三处一直都在，唯独没有把它们串起来的调用者——媒体恒停在 PENDING，证据策略设为 REQUIRED
+     * 时取货/送达 100% 阻断。注册这个 Bean 之后，{@code V2AdminMediaModerationController} 才有可注入的依赖。
+     */
+    @Bean
+    MediaModerationApplicationService mediaModerationApplicationService(
+            ModerationApplicationService moderation, MediaApplicationService media) {
+        return new MediaModerationApplicationService(moderation, media);
     }
 
     @Bean

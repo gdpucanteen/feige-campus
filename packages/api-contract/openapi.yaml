@@ -3039,7 +3039,7 @@ paths:
     get:
       operationId: lookupSecondhandUserByPhone
       tags: [admin]
-      summary: Exact secondhand user lookup by phone
+      summary: 按手机号精确查找二手用户
       description: |
         仅限本校的精确手机号定位；手机号不做模糊搜索。必须携带审计理由，
         每次调用写入敏感访问审计（SECONDHAND_PROFILE_VIEW）。
@@ -3057,7 +3057,7 @@ paths:
           schema: { type: string, minLength: 4, maxLength: 200 }
       responses:
         '200':
-          description: Matched active user.
+          description: 命中的在用用户
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SecondhandUserLookup' }
@@ -3074,7 +3074,7 @@ paths:
     post:
       operationId: rateSecondhandOrder
       tags: [trade]
-      summary: Rate a completed secondhand order
+      summary: 交易完成后互评
       description: 交易完成后互评（买家/卖家各一次，唯一键兜底；重复提交 409）。
       requestBody:
         required: true
@@ -3083,7 +3083,7 @@ paths:
             schema: { $ref: '#/components/schemas/SecondhandTransactionRatingRequest' }
       responses:
         '201':
-          description: Rating created
+          description: 评价已创建
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SecondhandTransactionRating' }
@@ -3095,10 +3095,10 @@ paths:
     get:
       operationId: listSecondhandOrderRatings
       tags: [trade]
-      summary: List ratings for a secondhand order
+      summary: 查询某二手订单的评价
       responses:
         '200':
-          description: Order ratings
+          description: 订单评价列表
           content:
             application/json:
               schema:
@@ -4437,14 +4437,14 @@ paths:
     get:
       operationId: adminGetContent
       tags: [admin]
-      summary: Moderation detail for one content item
+      summary: 单条内容的审核详情
       description: |
         审核台"查看全文"（论坛盲审收口）：ADMIN_REVIEW 视角详情出口——管理员 + 校级作用域 +
         服务端固定审计理由三闸在领域内裁决。查看本身不落审计行，随后的治理动作才携带可追责理由。
       x-roles: [MODERATOR, SCHOOL_ADMIN, PLATFORM_ADMIN]
       responses:
         '200':
-          description: Moderation detail
+          description: 审核详情
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AdminContentDetail' }
@@ -6167,6 +6167,83 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /api/v2/admin/media/moderation-queue:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    get:
+      operationId: adminListMediaModerationQueue
+      tags: [admin]
+      x-list: true
+      summary: 媒体待审队列（仅 MEDIA 类型）
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      description: |
+        媒体审核工作台队列：只出 `target_type = MEDIA` 的 OPEN 条目，按条目 ID 升序（最早入队在前），
+        游标为条目 ID（UUIDv7）。`machineDecision` 可选筛选（REVIEW / BLOCK），缺省两种都出。
+
+        **过滤必须发生在服务端**：审核队列是共享表（内容与举报也在里面），若先取一页再按类型挑，
+        一页 20 条里可能 19 条是别的类型、只捞出 1 条媒体并跳过中间的媒体行——管理员看到的队列长度
+        与真实积压量不符，且会漏审。
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+        - name: machineDecision
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/ModerationMachineDecision' }
+      responses:
+        '200':
+          description: 媒体待审条目游标分页
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminMediaModerationItemList' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v2/admin/media/{mediaId}/moderation:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - name: mediaId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/UuidV7' }
+    post:
+      operationId: adminDecideMediaModeration
+      tags: [admin]
+      summary: 媒体审核决策（通过 / 驳回）
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      description: |
+        媒体待审 → 通过（APPROVED，可被内容引用）或驳回（REJECTED），同时结案队列条目。
+        决策恰好一次：条目乐观锁裁决（已被他人处置 409），重复提交同一媒体 409。
+
+        审计动作码沿用 `moderation.approve` / `moderation.reject`（决策本身已在领域内落
+        operation_audit，含审核人、时间、理由与前后状态），故不另设媒体专用码——同一语义一个码，
+        否则 `GET /admin/audit-logs` 要同时按两个码检索同一次处置。
+
+        **回执不回带审计行 ID**：审计行由领域内 {@code moderation.decide} 落库，其 ID 在写入时生成
+        且不随决策结果返回（`OperationAuditGateway#append` 无返回值）。回执里编一个 ID 等于
+        给一行并不存在的审计出具编号；要追溯请走 `GET /api/v2/admin/audit-logs`
+        按动作码 + targetType=MEDIA + targetId 检索，那才是审计事实本身。
+
+        机审 BLOCK 的条目只有校级/平台管理员可放行，其他角色 403（不是 409：那是状态问题，
+        这里是权限问题）。不在待审队列中的媒体 404。
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminMediaModerationDecisionRequest' }
+      responses:
+        '200':
+          description: 决策后的媒体审核态
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminMediaModerationReceipt' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /api/v2/admin/activities:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -6267,14 +6344,14 @@ paths:
     get:
       operationId: adminGetComment
       tags: [admin]
-      summary: Moderation preview for one reported comment
+      summary: 单条被举报评论的审核预览
       description: |
         举报目标预览（论坛 B1.5 盲裁收口）：裁决前必须看到被举报评论本体——正文对裁决人
         解密、状态过值域闸。CONTENT 目标复用 GET /api/v2/admin/contents/{id}。
       x-roles: [MODERATOR, SCHOOL_ADMIN, PLATFORM_ADMIN]
       responses:
         '200':
-          description: Comment moderation preview
+          description: 评论审核预览
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AdminCommentDetail' }
@@ -6954,10 +7031,6 @@ components:
       pattern: '^[A-Z]{3}$'
       description: ISO 4217 币种
       examples: [CNY]
-    CursorValue:
-      type: string
-      maxLength: 512
-      description: 不透明游标
     CursorOrNull:
       type: [string, 'null']
       maxLength: 512
@@ -6973,9 +7046,6 @@ components:
       type: string
       description: 学生认证状态
       enum: [UNVERIFIED, PENDING, VERIFIED, REJECTED, EXPIRED, REVOKED]
-    ReleaseState:
-      type: string
-      enum: [DRAFT, PUBLISHED, OFFLINE, ROLLED_BACK]
     ContentKind:
       type: string
       enum: [POST, QUESTION, PHOTO, REPOST, POLL]
@@ -6989,7 +7059,7 @@ components:
       enum: [PENDING_REVIEW, PUBLISHED, FOLDED, REMOVED, DELETED]
     # ---------- 管理端列表的 state 取值域 ----------
     # 每一枚都等于"被筛那一列真能写的值"（服务端事实源：feige-web AdminStateVocabulary，
-    # 逐条比对见 AdminStateVocabularyTest）。故意不复用上面的 ContentState 或下面的 ReleaseState：
+    # 逐条比对见 AdminStateVocabularyTest）。故意不复用上面的 ContentState 这类公开读路径词汇：
     # 那是公开读路径折叠过的词汇，与 content.state / activity.state / feedback_ticket.state
     # 的真实取值不是一回事。域外的值进 SQL 不会报错，只会把管理员带到一个筛不中的空页上，
     # 所以这里按列拆枚举，并由服务端在进 SQL 之前把域外值判成 400。
@@ -7541,7 +7611,7 @@ components:
         响应侧 `AccessPolicyView` 也从不下发（登记见 docs/operations/V2-OPERATIONS.md）。
       properties:
         tenantId: { $ref: '#/components/schemas/TenantId' }
-        mode: { type: string, enum: [OFF, VERIFIED_ONLY, VERIFIED_SAME_SCHOOL], description: SchoolAccessPolicyMode }
+        mode: { type: string, enum: [OFF, VERIFIED_ONLY, VERIFIED_SAME_SCHOOL], description: 学校内容访问策略模式（SchoolAccessPolicyMode） }
         studentVerificationEnabled: { type: boolean, description: 本校是否开启学生认证闸门；由 mode 推导（mode != OFF），不是独立开关 }
         policyVersion: { type: integer, format: int64, description: 每次变更递增，缓存 key 必须包含 }
         updatedBy: { $ref: '#/components/schemas/UuidV7' }
@@ -9358,19 +9428,19 @@ components:
         hasMore: { $ref: '#/components/schemas/HasMore' }
     WechatPayCallbackResource:
       type: object
-      description: 微信 APIv3 加密资源体；明文只在适配器内出现，禁止写入日志与响应
-      required: [originalType, nonce, ciphertext]
+      description: 微信 APIv3 加密资源体（报文事实，字段名与微信协议逐字一致）；明文只在适配器内出现，禁止写入日志与响应
+      required: [original_type, nonce, ciphertext]
       additionalProperties: false
       properties:
-        originalType: { type: string, maxLength: 32 }
-        data: { type: string, maxLength: 65536 }
+        original_type: { type: string, maxLength: 32, description: 微信协议原名（下划线）；与信封 event_type/resource_type 同形，此前误写为 originalType 导致 required 指向不存在的字段 }
+        algorithm: { type: string, maxLength: 32, description: 微信固定为 AEAD_AES_256_GCM；适配器不据此选算法，仅登记报文事实（此前漏登记该字段，additionalProperties:false 下会拒收真实报文） }
         nonce: { type: string, maxLength: 64 }
         ciphertext: { type: string, maxLength: 65536 }
         associated_data: { type: string, maxLength: 128 }
     WechatPayCallbackPayload:
       type: object
-      description: 微信支付通知原文（历史协议，仅回调入口使用）
-      required: [id, eventType, resourceType, resource]
+      description: 微信支付通知原文（历史协议，仅回调入口使用）；字段名与微信 v3 协议逐字一致（下划线），此前 required 误用驼峰名 eventType/resourceType
+      required: [id, event_type, resource_type, resource]
       additionalProperties: false
       properties:
         id: { type: string, maxLength: 64, description: 通知唯一 ID，适配器据此派生幂等键 }
@@ -9381,16 +9451,18 @@ components:
         resource: { $ref: '#/components/schemas/WechatPayCallbackResource' }
     TianquePayCallbackPayload:
       type: object
-      description: 天阙校园支付通知原文（历史协议，仅回调入口使用）；适配器校验签名后映射为 V2 命令
+      description: 天阙校园支付通知原文（历史协议，仅回调入口使用）；适配器校验签名后映射为 V2 命令。历史报文两种拼写并存：规范名（驼峰）与下划线别名，适配器 both-accept（TianqueCallbackVerifier#verify）
       required: [notifyId, outTradeNo, totalFeeMinor, currency, tradeStatus, sign]
       additionalProperties: false
       properties:
         notifyId: { type: string, maxLength: 64, description: 供应商通知 ID，适配器据此派生幂等键 }
-        out_trade_no: { type: string, maxLength: 64 }
+        outTradeNo: { type: string, maxLength: 64, description: 商户订单号（规范名，适配器优先读）；此前 required 指向它却在 properties 缺登记 }
+        out_trade_no: { type: string, maxLength: 64, description: outTradeNo 的历史别名，适配器回退读取 }
         trade_no: { type: string, maxLength: 64 }
         totalFeeMinor: { $ref: '#/components/schemas/MoneyMinor', description: 供应商按分上报的整数金额，映射为 amountMinor }
         currency: { $ref: '#/components/schemas/CurrencyCode' }
-        trade_status: { type: string, maxLength: 16 }
+        tradeStatus: { type: string, maxLength: 16, description: 交易状态（规范名，适配器优先读）；此前 required 指向它却在 properties 缺登记 }
+        trade_status: { type: string, maxLength: 16, description: tradeStatus 的历史别名，适配器回退读取 }
         gmt_payment: { type: string, maxLength: 64 }
         sign_type: { type: string, maxLength: 16 }
         sign: { type: string, maxLength: 512 }
@@ -9479,6 +9551,66 @@ components:
         url: { type: string, maxLength: 2048 }
         expiresAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
         moderationState: { type: string, enum: [PENDING_UPLOAD, PENDING, APPROVED, REJECTED], description: 签发时刻的媒体审核态（随响应返回，供审核徽标与审计核对） }
+    ModerationMachineDecision:
+      type: string
+      enum: [PASS, REVIEW, BLOCK]
+      description: |
+        机审结论。**PASS 不进人工队列**（服务端直接结案），所以待审队列里事实上只会出现
+        REVIEW / BLOCK；保留 PASS 是为了与 `ModerationItem.machineDecision` 同源，
+        筛选时按契约收口而不是把域外值放行成"筛不动"的空页。
+    AdminMediaModerationItem:
+      type: object
+      required: [id, mediaId, targetType, machineDecision, policyCode, state, createdAt]
+      additionalProperties: false
+      description: |
+        待审队列的一行。**不含媒体字节地址**：预览走既有
+        `GET /api/v2/admin/media/{mediaId}/audit-url`（审核语境不限 APPROVED，已删除仍 404），
+        每次签发单独落审计，所以队列本身不携带 URL，避免整页未签发的地址悬空。
+      properties:
+        id: { $ref: '#/components/schemas/UuidV7', description: 队列条目 ID，即游标值 }
+        mediaId: { $ref: '#/components/schemas/UuidV7', description: 目标媒体 ID（决策端点的路径参数） }
+        targetType: { type: string, enum: [MEDIA], description: 恒为 MEDIA——本队列已按类型收窄 }
+        policyCode: { type: string, maxLength: 64, description: 命中策略编码（media.<ext>） }
+        machineDecision: { $ref: '#/components/schemas/ModerationMachineDecision' }
+        decision:
+          type: string
+          enum: [APPROVE, REJECT, ESCALATE]
+          description: 人工结论。OPEN 且未升级的行没有这一格（可选）；ESCALATE 不结案，只是升级一层
+        state: { type: string, enum: [OPEN, CLOSED], description: 条目状态（CLOSED 不会出现在本队列里，保留取值是为了与领域枚举同源） }
+        escalationDepth: { type: integer, minimum: 0, description: 已升级层数（上限 1，超出后必须给出终局结论） }
+        reason: { type: string, maxLength: 500, description: 理由/命中说明；OPEN 行可能缺席 }
+        createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+    AdminMediaModerationItemList:
+      type: object
+      x-list: true
+      required: [items, hasMore]
+      properties:
+        items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/AdminMediaModerationItem' } }
+        nextCursor: { $ref: '#/components/schemas/CursorOrNull' }
+        hasMore: { $ref: '#/components/schemas/HasMore' }
+    AdminMediaModerationDecisionRequest:
+      type: object
+      required: [decision, reason]
+      additionalProperties: false
+      description: |
+        `decision` 只收 APPROVE / REJECT：**ESCALATE 不从这里进**。升级是队列自身的链式动作
+        （不结案、不回写媒体），开放它会让一个永不改变媒体审核态的请求看起来像"审核已完成"。
+        理由至少 4 字：领域层 `ModerationApplicationService#decide` 以此为硬判据，理由是必填的
+        审计事实，不是可选备注。
+      properties:
+        decision: { type: string, enum: [APPROVE, REJECT] }
+        reason: { type: string, minLength: 4, maxLength: 500, description: 审核理由，进 operation_audit }
+    AdminMediaModerationReceipt:
+      type: object
+      required: [mediaId, moderationState, itemId]
+      additionalProperties: false
+      description: |
+        决策回执。`itemId` 是被结案的队列条目 ID——它是结案后唯一的可追溯凭据：条目本身记录
+        审核人、时间、理由与前后状态。审计行 ID 刻意不在这里（理由见操作说明）。
+      properties:
+        mediaId: { $ref: '#/components/schemas/UuidV7' }
+        moderationState: { type: string, enum: [PENDING_UPLOAD, PENDING, APPROVED, REJECTED] }
+        itemId: { $ref: '#/components/schemas/UuidV7', description: 结案的队列条目 ID }
     AiConversationCreateRequest:
       type: object
       required: [scene]
@@ -9551,7 +9683,7 @@ components:
       type: object
       required: [userId, displayName, phone, auditedAt]
       additionalProperties: false
-      description: Exact current-school secondhand user lookup result; returned only to audited administrators.
+      description: 本校二手用户精确查找结果；仅向有审计的管理员返回。
       properties:
         userId: { $ref: '#/components/schemas/UuidV7' }
         displayName: { type: string, maxLength: 80 }
@@ -9587,7 +9719,7 @@ components:
       type: object
       required: [id, kind, moderationState, title, body, media, createdAt, pinned, collapsed]
       additionalProperties: false
-      description: Moderation detail returned to authorized administrators.
+      description: 面向授权管理员的审核详情。
       properties:
         id: { $ref: '#/components/schemas/UuidV7' }
         kind: { $ref: '#/components/schemas/AdminContentKind' }
@@ -10654,7 +10786,7 @@ components:
         tenantId: { $ref: '#/components/schemas/TenantId' }
         pageId: { $ref: '#/components/schemas/UuidV7', description: 页面模板 ID }
         revision: { type: integer, description: 本次发布的目标修订号 }
-        state: { type: string, enum: [PENDING, RENDERING, PUBLISHED, FAILED, ROLLED_BACK], description: ReleaseState }
+        state: { type: string, enum: [PENDING, RENDERING, PUBLISHED, FAILED, ROLLED_BACK], description: 发布单状态机：PENDING→RENDERING→PUBLISHED/FAILED，ROLLED_BACK 为回退终态 }
         publishedBy: { $ref: '#/components/schemas/UuidV7' }
         publishedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
     PageReleaseRequest:

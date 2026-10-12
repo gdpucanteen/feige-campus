@@ -104,6 +104,23 @@ const RESPONSE_EXEMPTIONS = new Map([
 ])
 
 /**
+ * I 段（有效必填）的条件必填豁免：`端点#分量 → 理由`。
+ *
+ * <p>为什么需要这张表：I 段从方法体里读 `if (body.x() == null) throw` 这种**无条件**守卫，
+ * 遇到"只对部分动作必填"的成分会误判——因为那类守卫靠的是**前一段的提前 return**，而
+ * `effectiveRequiredProps` 没有控制流感知（它只跳过 `条件里含 &&` 的那种）。
+ *
+ * <p>为什么不改契约迁就门禁：把只在部分动作必填的成分塞进 `required`，会逼着另一条
+ * 动作路径传一枚服务端根本不读的值——那是让门禁指挥模型。契约 0 处使用 `if/then`
+ * 条件 schema，此处也不引入新范式；**显式登记 + 写明出处**，与 `REQUEST_BODY_EXEMPTIONS`
+ * 同一纪律：登记一旦失效（该分量真的进了 required，或守卫消失）即由下方 STALE 判据报出。
+ */
+const CONDITIONALLY_REQUIRED = new Map([
+  ['POST /api/v2/admin/pages#targetVersion',
+    'V2AdminOperationController:134-144 对 OFFLINE 提前 return，targetVersion 仅 PUBLISH/ROLLBACK 必填；契约保持可选并在 description 写明（expectedVersion 三种动作都必填，已进 required）'],
+])
+
+/**
  * 响应侧漂移的棘轮上限：E 段第一次跑就量出这么多历史债（管理端读接口的行视图、
  * 内容与交易视图的 author/seller/buyer 快照）。一次性判红会被立刻忽略（本仓库已有一次
  * "101 条缺口判红 → 门禁被绕"的教训），所以做成只许降不许涨的棘轮：
@@ -159,16 +176,17 @@ const CONTRACT_ONLY_WITH_REASON = new Map([
   // 页面真实消费，走 A/B 正常对账（STALE_ALLOWLIST 强制）。
   // 仍豁免的两类：申诉"登记"入口在订单处置上下文（本迭代未接）；骑手端交接卡片随下一迭代接入。
   ['POST /api/v2/admin/errand/orders/{id}/risk-appeals', '前端接入排期：风险申诉登记在工作台订单处置上下文接入（后端/契约/审计已闭环）'],
+  // 骑手审批链闭环（P0-1）：approve/suspend/deny 已由管理端骑手管理页真实消费（A/B 正常对账）。
   ['POST /api/v2/errand/orders/{id}/handoff', '前端接入排期：骑手交接发起卡随下一迭代接入（后端/契约已闭环）'],
   ['POST /api/v2/errand/orders/{id}/handoff/confirm', '前端接入排期：承接确认随下一迭代接入'],
   ['POST /api/v2/errand/orders/{id}/handoff/cancel', '前端接入排期：交接撤回随下一迭代接入'],
   ['GET /api/v2/errand/orders/{id}/handoff', '前端接入排期：交接状态查看随下一迭代接入'],
   // 二手仲裁闭环（2026-10-12）：立案 POST /{id}/arbitration 与裁决/执行
-  // POST /api/v2/admin/orders（RULE_ARBITRATION / EXECUTE_ARBITRATION）后端+契约+审计已闭环，
-  // 举证端点也已在后端落地（B2 段：契约 257 个操作无处理器 0）。前端争议页尚未接举证卡片，
-  // 按同表惯例登记"前端接入排期"而不是留成无理由的僵尸路由；页面接入后请删除本条，
-  // 让它回到 A/B 正常对账（STALE_ALLOWLIST 会反过来强制）。
-  ['POST /api/v2/secondhand/orders/{id}/arbitration/{caseId}/evidence', '前端接入排期：仲裁举证（当事人向已立案的仲裁案提交凭证）尚未接入（后端与契约已闭环）'],
+  // POST /api/v2/admin/orders（RULE_ARBITRATION / EXECUTE_ARBITRATION）后端+契约+审计已闭环。
+  // 举证端点 POST /{id}/arbitration/{caseId}/evidence 其后由前端接入
+  // （mini 的 services/api/trade.ts 提供 submitSecondhandArbitrationEvidence，A 段已绑上该调用点），
+  // 于是按本表惯例删掉那条"前端接入排期"登记，回到 A/B 正常对账——STALE_ALLOWLIST 会在
+  // 前端真正接上时反过来强制删除，正是它把这条僵尸豁免点了出来。
   // 论坛设置中心（B5）：admin GET/PUT 已由 apps/admin/src/v2/views/forum/settings.vue 真实消费，
   // 此前两条豁免随之删除；client GET 的豁免也已删除——mini 表态档位设置（B7-2）经
   // pages/shared/reaction-kinds.ts 真实消费，走 A/B 正常对账（2026-10-04）。
@@ -770,6 +788,9 @@ const ADMIN_DOMAIN_PAIRS = [
   ['AdminRiderState', 'RIDER_STATE_DOMAIN'],
   // 提现队列（V77）：裁决队列的筛选值域抄本
   ['AdminWithdrawalState', 'WITHDRAWAL_STATE_DOMAIN'],
+  // 媒体审核台（P0-4）：机审结论筛选的抄本。这枚不叫 Admin*State，派生判据
+  // （/^Admin.*State$/）扫不到它，靠下面 ADMIN_ENUM_PARAM_PAIRS 那条把值域链钉住。
+  ['ModerationMachineDecision', 'MODERATION_MACHINE_DECISION_DOMAIN'],
 ]
 
 /** 有枚举但没有前端下拉数组的例外，必须写清"为什么没有"，否则 F 段的派生判据直接报红。 */
@@ -830,6 +851,9 @@ const ADMIN_ENUM_PARAM_PAIRS = [
   ['/api/v2/admin/errand/sla-tasks', 'AdminErrandSlaTaskRow', 'layer', 'ErrandSlaLayer'],
   ['/api/v2/admin/errand/sla-tasks', 'AdminErrandSlaTaskRow', 'kind', 'ErrandSlaTaskKind'],
   ['/api/v2/admin/errand/risk-appeals', 'AdminErrandRiskAppealRow', 'status', 'ErrandRiskAppealStatus'],
+  // 媒体审核台（P0-4）：入参名与行属性名同名（machineDecision），两侧共用同一枚 $ref，
+  // 所以两侧一旦各抄一份枚举，"筛得出的值读不回来"立刻可见。
+  ['/api/v2/admin/media/moderation-queue', 'AdminMediaModerationItem', 'machineDecision', 'ModerationMachineDecision'],
 ]
 
 function resolveSchema(doc, refOrSchema, problems, where) {
@@ -2976,6 +3000,11 @@ async function main() {
       console.log(`[check-contract-sync] D 未对账：${bodies.skipped.length} 条（${bodies.checked}+${bodies.skipped.length}=${bodies.total}）：`)
       for (const line of bodies.skipped) console.log(`  · ${line}`)
     }
+    // 条件必填豁免单独一行：它不参与 D 段分母恒等式（路由比过了，只是分量按动作分支必填）。
+    if (bodies.conditionalExemptNotes.length > 0) {
+      console.log(`[check-contract-sync] D 条件必填豁免：${bodies.conditionalExemptNotes.length} 项：`)
+      for (const line of bodies.conditionalExemptNotes) console.log(`  · ${line}`)
+    }
     console.log(`[check-contract-sync] E 响应体字段：${responses.compared > 0 ? 'OK' : 'SKIP'} —— 该比 ${responses.candidates} 条，比了 ${responses.compared} 条，${responses.unresolved} 条返回类型不是本层记录（未判分），漂移 ${responses.problems.length}/${RESPONSE_DRIFT_MAXIMUM}`)
     for (const line of responses.notJudged) console.log(`  · ${line}`)
     console.log(`[check-contract-sync] F 管理端筛选值域：${domains.compared}/${domains.coverageFloor} 项对账（契约枚举 ⇄ 前端下拉 ⇄ 行 schema），`
@@ -3138,15 +3167,19 @@ function contractBodyIndex(doc) {
 function scanRequestBodyFields(doc, declared, shape) {
   const contractBodies = contractBodyIndex(doc)
   if (shape.status !== 'OK') {
-    return { problems: [], checked: 0, total: contractBodies.size, skipped: [], files: 0, records: 0, handlers: 0, status: 'SKIP' }
+    return { problems: [], checked: 0, total: contractBodies.size, skipped: [], files: 0, records: 0, handlers: 0, conditionalExemptNotes: [], status: 'SKIP' }
   }
   const files = shape.paths
   const records = new Map()
   const byFile = new Map()
   const declaredBy = new Map()
   const handlers = []
+  // 按文件缓存源码：I 段要按 handler 所属文件的源码做守卫反查（handler.index 是
+  // 该文件内的偏移），而循环变量 src 出了循环就不可见 —— 必须显式留存。
+  const sources = new Map()
   for (const file of files) {
     const src = readFileSync(file, 'utf8')
+    sources.set(file, src)
     const local = new Map()
     for (const [name, components] of componentSource(src)) {
       if (!local.has(name)) local.set(name, components)
@@ -3159,11 +3192,15 @@ function scanRequestBodyFields(doc, declared, shape) {
     const methodRe = /@(Get|Post|Put|Patch|Delete)Mapping\b(?:\(\s*(?:value\s*=\s*)?"([^"]*)")?/g
     for (const match of src.matchAll(methodRe)) {
       const tail = src.slice(match.index, match.index + 1600)
-      const body = tail.match(/@RequestBody\s+(?:\([^)]*\)\s*)?((?:@[\w.]+(?:\([^)]*\))?\s*)*)([A-Za-z0-9_]+)\s+\w+/)
+      const body = tail.match(/@RequestBody\s+(?:\([^)]*\)\s*)?((?:@[\w.]+(?:\([^)]*\))?\s*)*)([A-Za-z0-9_]+)\s+(\w+)/)
       if (!body) continue
       handlers.push({
         key: `${match[1].toUpperCase()} ${(base + (match[2] ?? '')).replace(/\{[^}]*\}/g, '{}')}`,
         typeName: body[2],
+        // 请求体变量的**名字**（通常是 body）：I 段要按 `body.columns() == null` 这类守卫
+        // 反查"服务端实际强制了哪些分量"，不知道变量名就只能按类型瞎猜。
+        paramName: body[3],
+        index: match.index,
         sourceFile: file,
         file: relative(REPO, file).split(sep).join('/'),
         line: src.slice(0, match.index).split(/\r?\n/).length,
@@ -3182,8 +3219,16 @@ function scanRequestBodyFields(doc, declared, shape) {
 
   const problems = []
   let checked = 0
+  // I 段（有效必填对账）的分母：比了多少个请求体、扫出多少条"服务端实际强制非空"的分量。
+  // 与全脚本同一纪律——**空输入不等于零结果**，扫不到守卫和"没有守卫"必须能分开。
+  let requiredChecks = 0
+  let requiredEnforced = 0
   // "57 条里比了 52 条"这句本身不告诉任何人少的是哪 5 条 —— 与 A 段同一毛病，同一修法：点名。
   const skipped = []
+  // 条件必填豁免与"路由没被比"不是一回事：路由**比过了**（checked 已 +1），只是其中一枚分量
+  // 因动作分支而只对部分动作必填。故它绝不能进 skipped —— 那个数组的分母恒等式是
+  // `checked + skipped.length === total`，混进去立刻报 BODY_DENOMINATOR_BROKEN（这个坑踩过一次）。
+  const conditionalExemptNotes = []
   for (const [key, contract] of contractBodies) {
     const handler = handlers.find((candidate) => candidate.key === key)
     if (!handler) {
@@ -3230,6 +3275,41 @@ function scanRequestBodyFields(doc, declared, shape) {
         problems.push({ rule: 'BODY_FIELD_UNKNOWN_TO_BACKEND', detail: `${key} 契约字段 ${contract.schema}.${prop} 服务端记录不接收 ⇒ 全局 fail-on-unknown-properties 会把它拒成 400` })
       }
     }
+    // ---- I 段：请求体的**有效必填**对账（D 段只比"有没有这个分量"，不比"缺了会怎样"）----
+    // 这是 §二十二/§二十四 连续两轮命中的同一个盲区：`columns` 在契约里是可选、服务端却
+    // 强制非空（客户端照契约发必被 400），`format` 在契约里必填、服务端却只记进 filterSummary。
+    // D 段三刀全绿——分量两边都有、名字也对——因为**必填是行为，不是形状**。
+    const effective = effectiveRequiredProps(sources.get(handler.sourceFile) ?? readFileSync(handler.sourceFile, 'utf8'), handler, contract.props)
+    for (const prop of effective.enforced) {
+      const exempt = CONDITIONALLY_REQUIRED.get(`${key}#${prop}`)
+      if (contract.required.includes(prop)) {
+        // 契约已经把它写成必填了，登记就成了过期条目
+        if (exempt !== undefined) {
+          problems.push({ rule: 'STALE_ALLOWLIST', detail: `${key}#${prop} 已进契约 required，请从 CONDITIONALLY_REQUIRED 删除` })
+        }
+        continue
+      }
+      if (exempt !== undefined) {
+        conditionalExemptNotes.push(`${key}#${prop} —— 条件必填豁免：${exempt}`)
+        continue
+      }
+      problems.push({
+        rule: 'BODY_EFFECTIVE_REQUIRED_UNDECLARED',
+        detail: `${key}：服务端对 ${contract.schema}.${prop} 强制非空（${effective.where.get(prop)}），`
+          + `但契约没把它列进 required —— 客户端按契约合法地省略它，换回的是 400`,
+      })
+    }
+    for (const prop of effective.defaulted) {
+      if (contract.required.includes(prop)) {
+        problems.push({
+          rule: 'BODY_REQUIRED_CONTRADICTS_DEFAULT',
+          detail: `${key}：服务端给 ${contract.schema}.${prop} 准备了缺省兜底（${effective.where.get(prop)}），`
+            + `说明"缺失是合法的"，契约却把它列进 required —— 客户端被迫传一枚不影响行为的字段`,
+        })
+      }
+    }
+    requiredChecks += 1
+    requiredEnforced += effective.enforced.size
   }
   // 豁免项一旦真的绑成了记录，就是过期登记
   for (const key of REQUEST_BODY_EXEMPTIONS.keys()) {
@@ -3238,7 +3318,81 @@ function scanRequestBodyFields(doc, declared, shape) {
       problems.push({ rule: 'STALE_ALLOWLIST', detail: `${key} 已用记录绑定请求体，请从 REQUEST_BODY_EXEMPTIONS 删除` })
     }
   }
-  return { problems, checked, total: contractBodies.size, skipped, files: files.length, records: records.size, handlers: handlers.length, status: 'OK' }
+  return {
+    problems, checked, total: contractBodies.size, skipped,
+    files: files.length, records: records.size, handlers: handlers.length,
+    required: { checked: requiredChecks, enforced: requiredEnforced },
+    conditionalExemptNotes,
+    status: 'OK',
+  }
+}
+
+/**
+ * I 段：从处理器的**方法体**反查"服务端实际强制非空"的请求体分量。
+ *
+ * 为什么必须挖到方法体里：必填是**行为**不是形状。`ExportCreateRequest.columns` 在契约里
+ * 是可选属性、在服务端却是"没有就 400"——D 段按分量名对账三刀全绿，因为两边都有这一格。
+ * 只有把 `if (body.columns() == null || body.columns().isEmpty()) throw ...` 这条守卫读出来，
+ * 才能看见"契约说可选、实现说必填"这个方向相反的分歧。
+ *
+ * 保守口径（宁可漏报也不误报，误报一次这个段就会被加进豁免表然后永久失效）：
+ *   - 只认**无条件**的空值守卫：条件里出现 `&&` 的是"某个动作下才必填"，那是条件必填，
+ *     契约的 required 是端点级的，把条件必填报成必填同样会误伤。
+ *   - 只认带 `throw`/`return` 的分支：`if (x == null) log.warn(...)` 不是强制。
+ *   - 只在**剥掉注释**的源码上找：注释里写的"columns 必填"会被当成实现，反过来
+ *     "不再校验 x"也会把真守卫盖掉（G 段为同一理由剥注释）。
+ *   - 另一向只认 `*OrDefault()` 这样显式写出来的缺省兜底：它证明"服务端允许这一格缺失"。
+ */
+function effectiveRequiredProps(fileSource, handler, contractProps) {
+  const enforced = new Set()
+  const defaulted = new Set()
+  const where = new Map()
+  const fileName = handler.file
+  const parsed = parseHandlerSignature(fileSource, handler.index)
+  if (!parsed) return { enforced, defaulted, where }
+  // 同一纪律：注释不是实现。
+  const body = stripComments(parsed.body)
+  const param = handler.paramName
+  const accessProp = (name) => `${param}\\s*\\.\\s*${name}\\s*\\(\\s*\\)`
+  const nullish = (name) => new RegExp(`${accessProp(name)}(?:\\s*==\\s*null|\\s*\\.\\s*isEmpty\\s*\\(\\s*\\))`)
+  const ifRe = /\bif\s*\(/g
+  for (const match of body.matchAll(ifRe)) {
+    const open = match.index + match[0].length - 1
+    const close = endOfBalanced(body, open)
+    if (close < 0) continue
+    const condition = body.slice(open + 1, close - 1)
+    if (condition.includes('&&')) continue // 条件必填，不在本段口径内
+    let rest = -1
+    let scan = close
+    while (scan < body.length && /\s/.test(body[scan])) scan += 1
+    if (body[scan] === '{') {
+      rest = endOfBalanced(body, scan)
+      if (rest < 0) continue
+    } else {
+      const semi = body.indexOf(';', close)
+      if (semi < 0) continue
+      rest = semi + 1
+    }
+    const branch = body.slice(close, rest)
+    if (!/\b(throw|return)\b/.test(branch)) continue
+    const line = handler.line + body.slice(0, match.index).split(/\r?\n/).length - 1
+    for (const prop of contractProps) {
+      if (!nullish(prop).test(condition)) continue
+      enforced.add(prop)
+      where.set(prop, `${fileName}:${line} 条件 ${condition.trim().slice(0, 80)}`)
+    }
+  }
+  // 反向：服务端显式给缺省兜底 ⇒ 这一格"缺失是合法的"，不该被契约标成必填。
+  const recordSource = stripComments(fileSource)
+  for (const prop of contractProps) {
+    const orDefault = new RegExp(`\\b${prop}\\s*OrDefault\\s*\\(\\s*\\)`)
+    if (!orDefault.test(recordSource)) continue
+    const hit = recordSource.match(orDefault)
+    const line = recordSource.slice(0, hit.index).split(/\r?\n/).length
+    defaulted.add(prop)
+    where.set(prop, `${fileName}:${line} ${prop}OrDefault()`)
+  }
+  return { enforced, defaulted, where }
 }
 
 /** 解析契约响应 schema：吃掉 allOf / 数组 / $ref 包装，拿到对象本体。 */

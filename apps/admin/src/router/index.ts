@@ -77,6 +77,12 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '内容审核', icon: 'CircleCheck', i18nKey: 'admin.menu.contentReview' },
       },
       {
+        path: 'media-review',
+        name: 'V2MediaReview',
+        component: () => import('@/v2/views/media-review/index.vue'),
+        meta: { title: '媒体审核台', icon: 'Picture' },
+      },
+      {
         path: 'reports',
         name: 'V2Reports',
         component: () => import('@/v2/views/report-review/index.vue'),

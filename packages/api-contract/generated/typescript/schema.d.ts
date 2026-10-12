@@ -2540,7 +2540,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Exact secondhand user lookup by phone
+         * 按手机号精确查找二手用户
          * @description 仅限本校的精确手机号定位；手机号不做模糊搜索。必须携带审计理由，
          *     每次调用写入敏感访问审计（SECONDHAND_PROFILE_VIEW）。
          */
@@ -2566,11 +2566,11 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** List ratings for a secondhand order */
+        /** 查询某二手订单的评价 */
         get: operations["listSecondhandOrderRatings"];
         put?: never;
         /**
-         * Rate a completed secondhand order
+         * 交易完成后互评
          * @description 交易完成后互评（买家/卖家各一次，唯一键兜底；重复提交 409）。
          */
         post: operations["rateSecondhandOrder"];
@@ -3827,7 +3827,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Moderation detail for one content item
+         * 单条内容的审核详情
          * @description 审核台"查看全文"（论坛盲审收口）：ADMIN_REVIEW 视角详情出口——管理员 + 校级作用域 +
          *     服务端固定审计理由三闸在领域内裁决。查看本身不落审计行，随后的治理动作才携带可追责理由。
          */
@@ -5139,6 +5139,72 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/admin/media/moderation-queue": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 媒体待审队列（仅 MEDIA 类型）
+         * @description 媒体审核工作台队列：只出 `target_type = MEDIA` 的 OPEN 条目，按条目 ID 升序（最早入队在前），
+         *     游标为条目 ID（UUIDv7）。`machineDecision` 可选筛选（REVIEW / BLOCK），缺省两种都出。
+         *
+         *     **过滤必须发生在服务端**：审核队列是共享表（内容与举报也在里面），若先取一页再按类型挑，
+         *     一页 20 条里可能 19 条是别的类型、只捞出 1 条媒体并跳过中间的媒体行——管理员看到的队列长度
+         *     与真实积压量不符，且会漏审。
+         */
+        get: operations["adminListMediaModerationQueue"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/admin/media/{mediaId}/moderation": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                mediaId: components["schemas"]["UuidV7"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 媒体审核决策（通过 / 驳回）
+         * @description 媒体待审 → 通过（APPROVED，可被内容引用）或驳回（REJECTED），同时结案队列条目。
+         *     决策恰好一次：条目乐观锁裁决（已被他人处置 409），重复提交同一媒体 409。
+         *
+         *     审计动作码沿用 `moderation.approve` / `moderation.reject`（决策本身已在领域内落
+         *     operation_audit，含审核人、时间、理由与前后状态），故不另设媒体专用码——同一语义一个码，
+         *     否则 `GET /admin/audit-logs` 要同时按两个码检索同一次处置。
+         *
+         *     **回执不回带审计行 ID**：审计行由领域内 {@code moderation.decide} 落库，其 ID 在写入时生成
+         *     且不随决策结果返回（`OperationAuditGateway#append` 无返回值）。回执里编一个 ID 等于
+         *     给一行并不存在的审计出具编号；要追溯请走 `GET /api/v2/admin/audit-logs`
+         *     按动作码 + targetType=MEDIA + targetId 检索，那才是审计事实本身。
+         *
+         *     机审 BLOCK 的条目只有校级/平台管理员可放行，其他角色 403（不是 409：那是状态问题，
+         *     这里是权限问题）。不在待审队列中的媒体 404。
+         */
+        post: operations["adminDecideMediaModeration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/admin/activities": {
         parameters: {
             query?: never;
@@ -5195,7 +5261,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Moderation preview for one reported comment
+         * 单条被举报评论的审核预览
          * @description 举报目标预览（论坛 B1.5 盲裁收口）：裁决前必须看到被举报评论本体——正文对裁决人
          *     解密、状态过值域闸。CONTENT 目标复用 GET /api/v2/admin/contents/{id}。
          */
@@ -5541,8 +5607,6 @@ export interface components {
          * @example CNY
          */
         CurrencyCode: string;
-        /** @description 不透明游标 */
-        CursorValue: string;
         /** @description 下一页游标；无更多数据时为 null */
         CursorOrNull: string | null;
         /** @description 是否还有下一页 */
@@ -5557,8 +5621,6 @@ export interface components {
          * @enum {string}
          */
         VerificationStatus: "UNVERIFIED" | "PENDING" | "VERIFIED" | "REJECTED" | "EXPIRED" | "REVOKED";
-        /** @enum {string} */
-        ReleaseState: "DRAFT" | "PUBLISHED" | "OFFLINE" | "ROLLED_BACK";
         /**
          * @description POLL 回归（2026-10-06）：投票机制随 V57 事实表交付（选项固化 + 一人一票可改）。
          * @enum {string}
@@ -6029,7 +6091,7 @@ export interface components {
         SchoolAccessPolicy: {
             tenantId: components["schemas"]["TenantId"];
             /**
-             * @description SchoolAccessPolicyMode
+             * @description 学校内容访问策略模式（SchoolAccessPolicyMode）
              * @enum {string}
              */
             mode: "OFF" | "VERIFIED_ONLY" | "VERIFIED_SAME_SCHOOL";
@@ -7684,33 +7746,41 @@ export interface components {
             nextCursor?: components["schemas"]["CursorOrNull"];
             hasMore: components["schemas"]["HasMore"];
         };
-        /** @description 微信 APIv3 加密资源体；明文只在适配器内出现，禁止写入日志与响应 */
+        /** @description 微信 APIv3 加密资源体（报文事实，字段名与微信协议逐字一致）；明文只在适配器内出现，禁止写入日志与响应 */
         WechatPayCallbackResource: {
-            originalType: string;
-            data?: string;
+            /** @description 微信协议原名（下划线）；与信封 event_type/resource_type 同形，此前误写为 originalType 导致 required 指向不存在的字段 */
+            original_type: string;
+            /** @description 微信固定为 AEAD_AES_256_GCM；适配器不据此选算法，仅登记报文事实（此前漏登记该字段，additionalProperties:false 下会拒收真实报文） */
+            algorithm?: string;
             nonce: string;
             ciphertext: string;
             associated_data?: string;
         };
-        /** @description 微信支付通知原文（历史协议，仅回调入口使用） */
+        /** @description 微信支付通知原文（历史协议，仅回调入口使用）；字段名与微信 v3 协议逐字一致（下划线），此前 required 误用驼峰名 eventType/resourceType */
         WechatPayCallbackPayload: {
             /** @description 通知唯一 ID，适配器据此派生幂等键 */
             id: string;
             create_time?: string;
-            event_type?: string;
-            resource_type?: string;
+            event_type: string;
+            resource_type: string;
             summary?: string;
             resource: components["schemas"]["WechatPayCallbackResource"];
         };
-        /** @description 天阙校园支付通知原文（历史协议，仅回调入口使用）；适配器校验签名后映射为 V2 命令 */
+        /** @description 天阙校园支付通知原文（历史协议，仅回调入口使用）；适配器校验签名后映射为 V2 命令。历史报文两种拼写并存：规范名（驼峰）与下划线别名，适配器 both-accept（TianqueCallbackVerifier#verify） */
         TianquePayCallbackPayload: {
             /** @description 供应商通知 ID，适配器据此派生幂等键 */
             notifyId: string;
+            /** @description 商户订单号（规范名，适配器优先读）；此前 required 指向它却在 properties 缺登记 */
+            outTradeNo: string;
+            /** @description outTradeNo 的历史别名，适配器回退读取 */
             out_trade_no?: string;
             trade_no?: string;
             /** @description 供应商按分上报的整数金额，映射为 amountMinor */
             totalFeeMinor: components["schemas"]["MoneyMinor"];
             currency: components["schemas"]["CurrencyCode"];
+            /** @description 交易状态（规范名，适配器优先读）；此前 required 指向它却在 properties 缺登记 */
+            tradeStatus: string;
+            /** @description tradeStatus 的历史别名，适配器回退读取 */
             trade_status?: string;
             gmt_payment?: string;
             sign_type?: string;
@@ -7788,6 +7858,75 @@ export interface components {
              * @enum {string}
              */
             moderationState: "PENDING_UPLOAD" | "PENDING" | "APPROVED" | "REJECTED";
+        };
+        /**
+         * @description 机审结论。**PASS 不进人工队列**（服务端直接结案），所以待审队列里事实上只会出现
+         *     REVIEW / BLOCK；保留 PASS 是为了与 `ModerationItem.machineDecision` 同源，
+         *     筛选时按契约收口而不是把域外值放行成"筛不动"的空页。
+         * @enum {string}
+         */
+        ModerationMachineDecision: "PASS" | "REVIEW" | "BLOCK";
+        /**
+         * @description 待审队列的一行。**不含媒体字节地址**：预览走既有
+         *     `GET /api/v2/admin/media/{mediaId}/audit-url`（审核语境不限 APPROVED，已删除仍 404），
+         *     每次签发单独落审计，所以队列本身不携带 URL，避免整页未签发的地址悬空。
+         */
+        AdminMediaModerationItem: {
+            /** @description 队列条目 ID，即游标值 */
+            id: components["schemas"]["UuidV7"];
+            /** @description 目标媒体 ID（决策端点的路径参数） */
+            mediaId: components["schemas"]["UuidV7"];
+            /**
+             * @description 恒为 MEDIA——本队列已按类型收窄
+             * @enum {string}
+             */
+            targetType: "MEDIA";
+            /** @description 命中策略编码（media.<ext>） */
+            policyCode: string;
+            machineDecision: components["schemas"]["ModerationMachineDecision"];
+            /**
+             * @description 人工结论。OPEN 且未升级的行没有这一格（可选）；ESCALATE 不结案，只是升级一层
+             * @enum {string}
+             */
+            decision?: "APPROVE" | "REJECT" | "ESCALATE";
+            /**
+             * @description 条目状态（CLOSED 不会出现在本队列里，保留取值是为了与领域枚举同源）
+             * @enum {string}
+             */
+            state: "OPEN" | "CLOSED";
+            /** @description 已升级层数（上限 1，超出后必须给出终局结论） */
+            escalationDepth?: number;
+            /** @description 理由/命中说明；OPEN 行可能缺席 */
+            reason?: string;
+            createdAt: components["schemas"]["DateTimeRfc3339"];
+        };
+        AdminMediaModerationItemList: {
+            items: components["schemas"]["AdminMediaModerationItem"][];
+            nextCursor?: components["schemas"]["CursorOrNull"];
+            hasMore: components["schemas"]["HasMore"];
+        };
+        /**
+         * @description `decision` 只收 APPROVE / REJECT：**ESCALATE 不从这里进**。升级是队列自身的链式动作
+         *     （不结案、不回写媒体），开放它会让一个永不改变媒体审核态的请求看起来像"审核已完成"。
+         *     理由至少 4 字：领域层 `ModerationApplicationService#decide` 以此为硬判据，理由是必填的
+         *     审计事实，不是可选备注。
+         */
+        AdminMediaModerationDecisionRequest: {
+            /** @enum {string} */
+            decision: "APPROVE" | "REJECT";
+            /** @description 审核理由，进 operation_audit */
+            reason: string;
+        };
+        /**
+         * @description 决策回执。`itemId` 是被结案的队列条目 ID——它是结案后唯一的可追溯凭据：条目本身记录
+         *     审核人、时间、理由与前后状态。审计行 ID 刻意不在这里（理由见操作说明）。
+         */
+        AdminMediaModerationReceipt: {
+            mediaId: components["schemas"]["UuidV7"];
+            /** @enum {string} */
+            moderationState: "PENDING_UPLOAD" | "PENDING" | "APPROVED" | "REJECTED";
+            /** @description 结案的队列条目 ID */
+            itemId: components["schemas"]["UuidV7"];
         };
         AiConversationCreateRequest: {
             /** @enum {string} */
@@ -7877,7 +8016,7 @@ export interface components {
             /** Format: int64 */
             quotaRemaining?: number;
         };
-        /** @description Exact current-school secondhand user lookup result; returned only to audited administrators. */
+        /** @description 本校二手用户精确查找结果；仅向有审计的管理员返回。 */
         SecondhandUserLookup: {
             userId: components["schemas"]["UuidV7"];
             displayName: string;
@@ -7905,7 +8044,7 @@ export interface components {
             comment?: string;
             createdAt: components["schemas"]["DateTimeRfc3339"];
         };
-        /** @description Moderation detail returned to authorized administrators. */
+        /** @description 面向授权管理员的审核详情。 */
         AdminContentDetail: {
             id: components["schemas"]["UuidV7"];
             kind: components["schemas"]["AdminContentKind"];
@@ -8957,7 +9096,7 @@ export interface components {
             /** @description 本次发布的目标修订号 */
             revision: number;
             /**
-             * @description ReleaseState
+             * @description 发布单状态机：PENDING→RENDERING→PUBLISHED/FAILED，ROLLED_BACK 为回退终态
              * @enum {string}
              */
             state: "PENDING" | "RENDERING" | "PUBLISHED" | "FAILED" | "ROLLED_BACK";
@@ -14600,7 +14739,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Matched active user. */
+            /** @description 命中的在用用户 */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -14632,7 +14771,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Order ratings */
+            /** @description 订单评价列表 */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -14665,7 +14804,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Rating created */
+            /** @description 评价已创建 */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -16626,7 +16765,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Moderation detail */
+            /** @description 审核详情 */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -18985,6 +19124,83 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    adminListMediaModerationQueue: {
+        parameters: {
+            query?: {
+                /** @description 不透明游标（上一次响应的 nextCursor）；缺省表示第一页。禁止 page/size/offset。 */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description 单页条数 */
+                limit?: components["parameters"]["Limit"];
+                machineDecision?: components["schemas"]["ModerationMachineDecision"];
+            };
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 媒体待审条目游标分页 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminMediaModerationItemList"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    adminDecideMediaModeration: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                mediaId: components["schemas"]["UuidV7"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminMediaModerationDecisionRequest"];
+            };
+        };
+        responses: {
+            /** @description 决策后的媒体审核态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminMediaModerationReceipt"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
     adminListActivities: {
         parameters: {
             query?: {
@@ -19147,7 +19363,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Comment moderation preview */
+            /** @description 评论审核预览 */
             200: {
                 headers: {
                     [name: string]: unknown;

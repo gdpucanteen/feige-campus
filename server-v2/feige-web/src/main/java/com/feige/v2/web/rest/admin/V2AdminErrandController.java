@@ -80,6 +80,8 @@ public class V2AdminErrandController {
     private final TimeProvider time;
     private final WalletApplicationService wallets;
     private final com.feige.v2.content.port.AuthorQueryPort authors;
+    /** P0-1：骑手审批/停用的应用入口（供给侧此前完全不通：骑手永远停在 PENDING）。 */
+    private final com.feige.v2.commerce.application.RiderApplicationService riders;
 
     public V2AdminErrandController(ErrandApplicationService errands,
                                    ErrandEvidenceService evidence,
@@ -91,7 +93,8 @@ public class V2AdminErrandController {
                                    AdminAuditService adminAudit,
                                    TimeProvider time,
                                    WalletApplicationService wallets,
-                                   com.feige.v2.content.port.AuthorQueryPort authors) {
+                                   com.feige.v2.content.port.AuthorQueryPort authors,
+                                   com.feige.v2.commerce.application.RiderApplicationService riders) {
         this.errands = Objects.requireNonNull(errands, "errands");
         this.evidence = Objects.requireNonNull(evidence, "evidence");
         this.locations = Objects.requireNonNull(locations, "locations");
@@ -103,6 +106,7 @@ public class V2AdminErrandController {
         this.time = Objects.requireNonNull(time, "time");
         this.wallets = Objects.requireNonNull(wallets, "wallets");
         this.authors = Objects.requireNonNull(authors, "authors");
+        this.riders = Objects.requireNonNull(riders, "riders");
     }
 
     // ------------------------------------------------------------------ 列表与详情
@@ -153,6 +157,85 @@ public class V2AdminErrandController {
                 .map(profile -> riderRowOf(profile, actor.tenantId()))
                 .toList();
         return new AdminRiderPage(items, page.nextCursor(), page.hasMore());
+    }
+
+    // ------------------------------------------------------------------ P0-1 骑手审批 / 停用
+
+    /**
+     * 审批骑手资质（P0-1）：落 {@code approved_at}/{@code approved_by}，派生态 {@code PENDING → ACTIVE}。
+     *
+     * <p>此前 {@code approved_at} 在库里的唯一写入点是建档，且恒为 {@code NULL}，于是
+     * <b>骑手永远停在 PENDING、永远接不了单</b>——这是跑腿供给侧断链的最后一环。
+     * 重复审批由仓储谓词（{@code approved_at IS NULL}）挡住，这里翻成 409：
+     * 把"已审批"报成"审批成功"会让审计记下一次从未发生的审批。
+     */
+    @PostMapping("/riders/{id}/approve")
+    public AdminActionReceipt approveErrandRider(@PathVariable String id,
+                                                 @RequestBody @Valid RiderApprovalRequest body,
+                                                 HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        requireIdempotency(request);
+        PublicId riderId = requireId(id);
+        String approvalRef = requireApprovalRef(body.approvalId());
+        riders.approve(admin, riderId);
+        var entry = adminAudit.record(admin, AdminAuditService.SensitiveAction.ERRAND_RIDER_APPROVE,
+                "rider_profile", riderId, body.reason(), approvalRef, null,
+                "approved_by=" + admin.actorId().value(),
+                V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+        return new AdminActionReceipt(riderId.value(), "ERRAND_RIDER_APPROVE",
+                AdminStateVocabulary.requireEmitted("AdminActionReceipt.state", "APPLIED", riderId),
+                entry.id().value(), V2Wire.tenant(admin.tenantId()),
+                "骑手已审批，可接单", entry.occurredAt());
+    }
+
+    /**
+     * 停用 / 解除停用骑手（P0-1）：{@code suspendedUntil} 为空即解除停用。
+     *
+     * <p>停用只能作用于已审批档案（仓储谓词与用例前置同一规则），待审档案直接 409 提示先审批。
+     */
+    @PostMapping("/riders/{id}/suspend")
+    public AdminActionReceipt suspendErrandRider(@PathVariable String id,
+                                                 @RequestBody @Valid RiderSuspensionRequest body,
+                                                 HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        requireIdempotency(request);
+        PublicId riderId = requireId(id);
+        String approvalRef = requireApprovalRef(body.approvalId());
+        // 时间由 Jackson 按 RFC3339 直解（与 ErrandSlaTaskCreateRequest.dueAt 同一口径）；
+        // null / 缺席 = 解除停用，不另设"解除"端点——两个端点会各自演化出一半的语义。
+        Instant until = body.suspendedUntil();
+        riders.suspend(admin, riderId, until);
+        var entry = adminAudit.record(admin, AdminAuditService.SensitiveAction.ERRAND_RIDER_SUSPEND,
+                "rider_profile", riderId, body.reason(), approvalRef, null,
+                until == null ? "action=UNSUSPEND" : "action=SUSPEND until=" + until,
+                V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+        return new AdminActionReceipt(riderId.value(), "ERRAND_RIDER_SUSPEND",
+                AdminStateVocabulary.requireEmitted("AdminActionReceipt.state", "APPLIED", riderId),
+                entry.id().value(), V2Wire.tenant(admin.tenantId()),
+                until == null ? "已解除停用，骑手恢复可接单" : "已停用至 " + until, entry.occurredAt());
+    }
+
+    /**
+     * 驳回骑手（P0-1）：驳回只能作用于待审档案（仓储谓词 {@code approved_at IS NULL AND denied_at IS NULL} 与用例前置同一规则）。
+     * 已审批档案直接 409 提示先停用/撤销；已驳回档案幂等返回 DENIED（不重复落审计——{@code setDenial} 谓词已拦）。
+     */
+    @PostMapping("/riders/{id}/deny")
+    public AdminActionReceipt denyErrandRider(@PathVariable String id,
+                                              @RequestBody @Valid RiderDenialRequest body,
+                                              HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        requireIdempotency(request);
+        PublicId riderId = requireId(id);
+        String approvalRef = requireApprovalRef(body.approvalId());
+        riders.deny(admin, riderId, body.reason());
+        var entry = adminAudit.record(admin, AdminAuditService.SensitiveAction.ERRAND_RIDER_DENY,
+                "rider_profile", riderId, body.reason(), approvalRef, null,
+                "denied_by=" + admin.actorId().value(),
+                V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+        return new AdminActionReceipt(riderId.value(), "ERRAND_RIDER_DENY",
+                AdminStateVocabulary.requireEmitted("AdminActionReceipt.state", "APPLIED", riderId),
+                entry.id().value(), V2Wire.tenant(admin.tenantId()),
+                "已驳回，骑手可补件后重新提交审核", entry.occurredAt());
     }
 
     private AdminRiderRow riderRowOf(RiderProfile profile, long tenantId) {
@@ -725,12 +808,136 @@ public class V2AdminErrandController {
                 body.uphold() ? "维持高风险判定" : "误判翻案，结论已记录", entry.occurredAt());
     }
 
-    // ------------------------------------------------------------------ 6.2/6.4 契约形状（请求）
+    // ------------------------------------------------------------------ 争议裁决 / 风险标记 / 违约回退（P0-2）
 
+    /**
+     * 裁决**待确认期异议**：{@code upholdUser=true} 支持用户（订单回到待确认），{@code false} 维持原判
+     * （继续自动完结）。并发裁决由服务端 CAS 单胜，败方 409。理由 + 审批引用 + 审计强制。
+     *
+     * <p>这是争议资金死结的裁决侧入口：此前只有 C 端 {@code openErrandDispute} 的发起侧，
+     * 应用层 {@code resolveDispute} 实现完整却零 HTTP 入口（见审查报告 P0-2）。
+     */
+    @PostMapping("/orders/{id}/dispute/resolve")
+    public AdminActionReceipt resolveErrandDispute(@PathVariable String id,
+                                                   @RequestBody @Valid ErrandDisputeResolveRequest body,
+                                                   HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        requireIdempotency(request);
+        PublicId orderId = requireId(id);
+        String approvalRef = requireApprovalRef(body.approvalId());
+        errands.resolveDispute(new ErrandApplicationService.ResolveDispute(admin.tenantId(), orderId,
+                body.upholdUser(), body.resolutionNote(), approvalRef, body.reason(),
+                TraceIdFilter.of(request)), admin);
+        var entry = adminAudit.record(admin, AdminAuditService.SensitiveAction.ERRAND_DISPUTE_RESOLVE,
+                "errand_order", orderId, body.reason(), approvalRef, null,
+                "kind=AWAITING_CONFIRMATION upholdUser=" + body.upholdUser(),
+                V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+        return new AdminActionReceipt(orderId.value(), "ERRAND_DISPUTE_RESOLVE",
+                AdminStateVocabulary.requireEmitted("AdminActionReceipt.state", "APPLIED", orderId),
+                entry.id().value(), V2Wire.tenant(admin.tenantId()),
+                body.upholdUser() ? "已支持用户，订单回到待确认" : "已维持原判，订单继续自动完结",
+                entry.occurredAt());
+    }
+
+    /**
+     * 裁决**售后期争议**：还原到原完成态，完成方式不可改写。与待确认期裁决同一形状，
+     * 只是落在另一条明细行（{@code kind=POST_SALE}）。
+     */
+    @PostMapping("/orders/{id}/post-completion-dispute/resolve")
+    public AdminActionReceipt resolveErrandPostCompletionDispute(
+            @PathVariable String id, @RequestBody @Valid ErrandDisputeResolveRequest body,
+            HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        requireIdempotency(request);
+        PublicId orderId = requireId(id);
+        String approvalRef = requireApprovalRef(body.approvalId());
+        errands.resolvePostCompletionDispute(new ErrandApplicationService.ResolveDispute(admin.tenantId(),
+                orderId, body.upholdUser(), body.resolutionNote(), approvalRef, body.reason(),
+                TraceIdFilter.of(request)), admin);
+        var entry = adminAudit.record(admin, AdminAuditService.SensitiveAction.ERRAND_DISPUTE_RESOLVE,
+                "errand_order", orderId, body.reason(), approvalRef, null,
+                "kind=POST_SALE upholdUser=" + body.upholdUser(),
+                V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+        return new AdminActionReceipt(orderId.value(), "ERRAND_DISPUTE_RESOLVE",
+                AdminStateVocabulary.requireEmitted("AdminActionReceipt.state", "APPLIED", orderId),
+                entry.id().value(), V2Wire.tenant(admin.tenantId()),
+                body.upholdUser() ? "已支持用户，订单还原完成态" : "已维持原判", entry.occurredAt());
+    }
+
+    /**
+     * 登记风险等级：中高风险直接阻断自动完结（{@code blocksAutoCompletion} 单一真源）。
+     * 这也是申诉"翻案后解除风险"的唯一通道——翻案本身不改写风险等级（见报告 §886）。
+     */
+    @PostMapping("/orders/{id}/risk")
+    public AdminActionReceipt markErrandRisk(@PathVariable String id,
+                                             @RequestBody @Valid ErrandRiskMarkRequest body,
+                                             HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        requireIdempotency(request);
+        PublicId orderId = requireId(id);
+        String approvalRef = requireApprovalRef(body.approvalId());
+        ErrandRiskLevel risk = requireEnumValue("risk", body.risk(), ErrandRiskLevel.class);
+        errands.markRisk(new ErrandApplicationService.MarkRisk(admin.tenantId(), orderId, risk, approvalRef,
+                body.reason(), TraceIdFilter.of(request)), admin);
+        var entry = adminAudit.record(admin, AdminAuditService.SensitiveAction.ERRAND_RISK_MARK,
+                "errand_order", orderId, body.reason(), approvalRef, null, "risk=" + risk,
+                V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+        return new AdminActionReceipt(orderId.value(), "ERRAND_RISK_MARK",
+                AdminStateVocabulary.requireEmitted("AdminActionReceipt.state", "APPLIED", orderId),
+                entry.id().value(), V2Wire.tenant(admin.tenantId()),
+                risk.blocksAutoCompletion() ? "风险等级已登记（中高风险将阻断自动完结）" : "风险等级已登记",
+                entry.occurredAt());
+    }
+
+    /**
+     * 骑手违约回退：订单过期、用户全额退款、对骑手投递 {@code RIDER_DEBIT} 扣款命令。
+     * 罚金由履约策略派生（不信任调用方传数）。资金动作最重，审批引用 + 审计强制。
+     */
+    @PostMapping("/orders/{id}/rider-default")
+    public AdminActionReceipt declareErrandRiderDefault(
+            @PathVariable String id, @RequestBody @Valid ErrandRiderDefaultRequest body,
+            HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        requireIdempotency(request);
+        PublicId orderId = requireId(id);
+        String approvalRef = requireApprovalRef(body.approvalId());
+        errands.declareRiderDefault(new ErrandApplicationService.DeclareRiderDefault(admin.tenantId(), orderId,
+                approvalRef, body.reason(), TraceIdFilter.of(request)), admin);
+        var entry = adminAudit.record(admin, AdminAuditService.SensitiveAction.ERRAND_RIDER_DEFAULT,
+                "errand_order", orderId, body.reason(), approvalRef, null, "action=RIDER_DEFAULT",
+                V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+        return new AdminActionReceipt(orderId.value(), "ERRAND_RIDER_DEFAULT",
+                AdminStateVocabulary.requireEmitted("AdminActionReceipt.state", "APPLIED", orderId),
+                entry.id().value(), V2Wire.tenant(admin.tenantId()),
+                "骑手违约已判定，退款与扣款命令已投递", entry.occurredAt());
+    }
+
+    // ------------------------------------------------------------------ 6.2/6.4 契约形状（请求）
     /** 契约 {@code ErrandSlaTaskCreateRequest}。 */
     public record ErrandSlaTaskCreateRequest(@NotBlank @Size(max = 32) String kind,
                                              @NotBlank @Size(max = 16) String layer,
                                              Instant dueAt, PublicId owner) {
+    }
+
+    /** 契约 {@code ErrandRiderApproveRequest}（P0-1）。 */
+    public record RiderApprovalRequest(PublicId approvalId,
+                                       @NotBlank @Size(min = 2, max = 500) String reason) {
+    }
+
+    /**
+     * 契约 {@code ErrandRiderSuspendRequest}（P0-1）：{@code suspendedUntil} 缺席即解除停用。
+     * 交由 Jackson 按 RFC3339 解析，非法串在参数绑定阶段就是 400（不进用例、不落审计）。
+     */
+    public record RiderSuspensionRequest(Instant suspendedUntil, PublicId approvalId,
+                                         @NotBlank @Size(min = 2, max = 500) String reason) {
+    }
+
+    /**
+     * 契约 {@code ErrandRiderDenyRequest}（P0-1）：驳回必须带审批引用（与 approve/suspend 同源的强制审计约束），
+     * {@code reason} 必填且 ≥2 字（驳回是敏感动作，理由不可省）。
+     */
+    public record RiderDenialRequest(PublicId approvalId,
+                                     @NotBlank @Size(min = 2, max = 500) String reason) {
     }
 
     /** 契约 {@code ErrandSlaTaskCloseRequest}。 */
@@ -744,6 +951,23 @@ public class V2AdminErrandController {
     /** 契约 {@code ErrandRiskAppealResolveRequest}。 */
     public record ErrandRiskAppealResolveRequest(@NotNull Boolean uphold,
                                                  @NotBlank @Size(min = 2, max = 500) String resolution) {
+    }
+
+    /** 契约 {@code ErrandDisputeResolveRequest}：待确认期 / 售后期裁决共用一形。 */
+    public record ErrandDisputeResolveRequest(@NotNull Boolean upholdUser,
+                                              @NotBlank @Size(min = 2, max = 500) String resolutionNote,
+                                              PublicId approvalId,
+                                              @NotBlank @Size(min = 2, max = 500) String reason) {
+    }
+
+    /** 契约 {@code ErrandRiskMarkRequest}：risk 取 {@code ErrandRiskLevel} 词表（域外 400）。 */
+    public record ErrandRiskMarkRequest(@NotBlank String risk, PublicId approvalId,
+                                        @NotBlank @Size(min = 2, max = 500) String reason) {
+    }
+
+    /** 契约 {@code ErrandRiderDefaultRequest}：罚金由服务端策略派生，不接受调用方传数。 */
+    public record ErrandRiderDefaultRequest(PublicId approvalId,
+                                            @NotBlank @Size(min = 2, max = 500) String reason) {
     }
 
     // ------------------------------------------------------------------ 6.2/6.4 契约形状（响应）

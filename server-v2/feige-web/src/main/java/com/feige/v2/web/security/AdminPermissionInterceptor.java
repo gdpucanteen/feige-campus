@@ -53,10 +53,16 @@ public final class AdminPermissionInterceptor implements HandlerInterceptor {
             new Rule(null, "/api/v2/admin/schools/*/access-policy", "access.policy"),
             new Rule(null, "/api/v2/admin/campuses**", "access.policy"),
 
-            // ---- 论坛社区（media 审计属于内容处置面）
+            // ---- 论坛社区
             new Rule(null, "/api/v2/admin/contents**", "forum.contents"),
             new Rule(null, "/api/v2/admin/comments/**", "forum.contents"),
-            new Rule(null, "/api/v2/admin/media/**", "forum.contents"),
+            // ---- 媒体审核（P0-4）
+            //
+            // 原先这条挂在 forum.contents 之下，那时它只覆盖媒体**读侧**（素材库、预览签名），
+            // 那是低代码编辑器的附属能力。现在它多了一件写侧的事：审核决策会把媒体判成 APPROVED，
+            // 而 APPROVED 正是跑腿取货/送达证据与内容封面的可见前提——判错一次的后果是
+            // 违规图片进入数十个业务位面。审核权必须能与文字审核分开授予，所以移出 forum.contents。
+            new Rule(null, "/api/v2/admin/media/**", "media.review"),
             new Rule(null, "/api/v2/admin/reports**", "forum.reports"),
             new Rule(null, "/api/v2/admin/topics**", "forum.topics"),
             new Rule(null, "/api/v2/admin/boards**", "forum.boards"),

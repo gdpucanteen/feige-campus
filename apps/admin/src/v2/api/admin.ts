@@ -41,6 +41,9 @@ export const ADMIN_PATHS = {
   adminMedia: '/api/v2/admin/media',
   adminMediaDownloadUrl: (mediaId: string) => `/api/v2/admin/media/${mediaId}/download-url`,
   adminMediaAuditUrl: (mediaId: string) => `/api/v2/admin/media/${mediaId}/audit-url`,
+  // P0-4 媒体审核台：队列只出 MEDIA 类型（服务端按 targetType 过滤，不在内存里挑）
+  adminMediaModerationQueue: '/api/v2/admin/media/moderation-queue',
+  adminMediaModeration: (mediaId: string) => `/api/v2/admin/media/${mediaId}/moderation`,
   activities: '/api/v2/admin/activities',
   courses: '/api/v2/admin/courses',
   ratings: '/api/v2/admin/ratings',
@@ -73,6 +76,16 @@ export const ADMIN_PATHS = {
   errandReceiptReset: (orderId: string) => `/api/v2/admin/errand/orders/${orderId}/receipt-code/reset`,
   errandContact: (orderId: string) => `/api/v2/admin/errand/orders/${orderId}/contact`,
   errandRescueQueue: '/api/v2/admin/errand/rescue-queue',
+  // P0-2：争议裁决 / 风险标记 / 违约回退（应用层实现早已完整，此前零 HTTP 入口）
+  errandDisputeResolve: (orderId: string) => `/api/v2/admin/errand/orders/${orderId}/dispute/resolve`,
+  errandPostCompletionDisputeResolve: (orderId: string) =>
+    `/api/v2/admin/errand/orders/${orderId}/post-completion-dispute/resolve`,
+  errandRisk: (orderId: string) => `/api/v2/admin/errand/orders/${orderId}/risk`,
+  errandRiderDefault: (orderId: string) => `/api/v2/admin/errand/orders/${orderId}/rider-default`,
+  // P0-1：骑手审批 / 停用（供给侧断链的最后一环：此前骑手永远停在 PENDING）
+  errandRiderApprove: (riderId: string) => `/api/v2/admin/errand/riders/${riderId}/approve`,
+  errandRiderSuspend: (riderId: string) => `/api/v2/admin/errand/riders/${riderId}/suspend`,
+  errandRiderDeny: (riderId: string) => `/api/v2/admin/errand/riders/${riderId}/deny`,
   adminRiders: '/api/v2/admin/errand/riders',
   // 2026-10-09 跑腿 V4 第四/五批：SLA 救援任务、风险误判申诉、校园取送区域
   errandSlaTasks: '/api/v2/admin/errand/sla-tasks',
@@ -264,6 +277,43 @@ export function viewAdminErrandContact(orderId: string, body: Schemas['AdminErra
   return apiClient.post<AdminErrandContactView>(ADMIN_PATHS.errandContact(orderId), body, { skipRetry: true, ...options })
 }
 
+// ---------- 跑腿 P0-2：争议裁决 / 风险标记 / 违约回退（补接入层缺口） ----------
+
+/** 裁决待确认期异议：upholdUser=true 支持用户（回到待确认）；并发裁决单胜（败方 409），不静默重试。 */
+export function resolveErrandDispute(orderId: string, body: Schemas['ErrandDisputeResolveRequest'], options?: RequestOptions): Promise<Schemas['AdminActionReceipt']> {
+  return apiClient.post<Schemas['AdminActionReceipt']>(ADMIN_PATHS.errandDisputeResolve(orderId), body, { skipRetry: true, ...options })
+}
+
+/** 裁决售后期争议：还原到原完成态（完成方式不可改写）。 */
+export function resolveErrandPostCompletionDispute(orderId: string, body: Schemas['ErrandDisputeResolveRequest'], options?: RequestOptions): Promise<Schemas['AdminActionReceipt']> {
+  return apiClient.post<Schemas['AdminActionReceipt']>(ADMIN_PATHS.errandPostCompletionDisputeResolve(orderId), body, { skipRetry: true, ...options })
+}
+
+/** 登记风险等级：中高风险阻断自动完结，也是申诉翻案后解除风险的唯一通道。 */
+export function markErrandRisk(orderId: string, body: Schemas['ErrandRiskMarkRequest'], options?: RequestOptions): Promise<Schemas['AdminActionReceipt']> {
+  return apiClient.post<Schemas['AdminActionReceipt']>(ADMIN_PATHS.errandRisk(orderId), body, { skipRetry: true, ...options })
+}
+
+/** 判定骑手违约回退：订单过期 + 用户全额退款 + 对骑手投递扣款（罚金由服务端策略派生）。 */
+export function declareErrandRiderDefault(orderId: string, body: Schemas['ErrandRiderDefaultRequest'], options?: RequestOptions): Promise<Schemas['AdminActionReceipt']> {
+  return apiClient.post<Schemas['AdminActionReceipt']>(ADMIN_PATHS.errandRiderDefault(orderId), body, { skipRetry: true, ...options })
+}
+
+/** P0-1 审批骑手资质：待审 → 可接单；重复审批服务端 409（不静默重试）。 */
+export function approveErrandRider(riderId: string, body: Schemas['ErrandRiderApproveRequest'], options?: RequestOptions): Promise<Schemas['AdminActionReceipt']> {
+  return apiClient.post<Schemas['AdminActionReceipt']>(ADMIN_PATHS.errandRiderApprove(riderId), body, { skipRetry: true, ...options })
+}
+
+/** P0-1 停用 / 解除停用骑手：suspendedUntil 缺席即解除。 */
+export function suspendErrandRider(riderId: string, body: Schemas['ErrandRiderSuspendRequest'], options?: RequestOptions): Promise<Schemas['AdminActionReceipt']> {
+  return apiClient.post<Schemas['AdminActionReceipt']>(ADMIN_PATHS.errandRiderSuspend(riderId), body, { skipRetry: true, ...options })
+}
+
+/** P0-1 驳回骑手：仅待审态（服务端 setDenial 谓词 approved_at IS NULL AND denied_at IS NULL）；重复驳回服务端 409（不静默重试）。 */
+export function denyErrandRider(riderId: string, body: Schemas['ErrandRiderDenyRequest'], options?: RequestOptions): Promise<Schemas['AdminActionReceipt']> {
+  return apiClient.post<Schemas['AdminActionReceipt']>(ADMIN_PATHS.errandRiderDeny(riderId), body, { skipRetry: true, ...options })
+}
+
 /** 救援队列：本校被阻断自动完结的订单（blockReason 与行视图同一枚枚举，词表外 400）。 */
 export function listErrandRescueQueue(query: ListQuery<'listErrandRescueQueue'> = {}): Promise<CursorPage<AdminErrandOrderRow>> {
   return apiClient.page<AdminErrandOrderRow>(ADMIN_PATHS.errandRescueQueue, query as QueryParams)
@@ -348,6 +398,35 @@ export function getAdminMediaDownloadUrl(mediaId: string, options?: RequestOptio
  */
 export function getAdminMediaAuditUrl(mediaId: string, options?: RequestOptions): Promise<Schemas['AdminMediaAuditUrl']> {
   return apiClient.get<Schemas['AdminMediaAuditUrl']>(ADMIN_PATHS.adminMediaAuditUrl(mediaId), undefined, options)
+}
+
+/**
+ * P0-4 媒体待审队列（GET /admin/media/moderation-queue）。
+ *
+ * <p>`machineDecision` 可选。筛选发生在服务端 SQL：审核队列表是内容/评论/媒体共用的，
+ * 先取一页再在前端挑类型会让页大小被别的类型挤占、并跳过夹在中间的媒体行——
+ * 页面看到的长度与真实积压量不符，会漏审。
+ */
+export function listAdminMediaModerationQueue(
+  query: { cursor?: string; limit?: number; machineDecision?: Schemas['ModerationMachineDecision'] } = {},
+  options?: RequestOptions,
+): Promise<CursorPage<Schemas['AdminMediaModerationItem']>> {
+  return apiClient.page<Schemas['AdminMediaModerationItem']>(ADMIN_PATHS.adminMediaModerationQueue,
+    query as QueryParams, options)
+}
+
+/**
+ * P0-4 媒体审核决策（POST /admin/media/{mediaId}/moderation）。
+ *
+ * <p>`skipRetry`：决策恰好一次由服务端队列条目的乐观锁裁决，409 意味着"已被他人处置"，
+ * 重试只会把一次真实的并发冲突变成一次看似成功的重复提交。回执不含审计行 ID——
+ * 追溯走 `GET /admin/audit-logs`（动作码 moderation.approve / moderation.reject）。
+ */
+export function decideAdminMediaModeration(mediaId: string,
+                                           body: Schemas['AdminMediaModerationDecisionRequest'],
+                                           options?: RequestOptions): Promise<Schemas['AdminMediaModerationReceipt']> {
+  return apiClient.post<Schemas['AdminMediaModerationReceipt']>(ADMIN_PATHS.adminMediaModeration(mediaId), body,
+    { skipRetry: true, ...options })
 }
 
 export function appendPageDraft(pageId: string, body: Schemas['PageDraftAppendRequest'], options?: RequestOptions): Promise<Schemas['PageDraft']> {

@@ -49,24 +49,27 @@
               />
             </el-select>
           </el-form-item>
-          <el-form-item :label="t('admin.v2.accessPolicy.labelAnonymousPublish')">
-            <el-switch v-model="form.anonymousPublishAllowed" :disabled="saving" />
-          </el-form-item>
-          <el-form-item :label="t('admin.v2.accessPolicy.labelExternalViewer')">
-            <el-switch v-model="form.externalViewerAllowed" :disabled="saving" />
-          </el-form-item>
           <el-form-item :label="t('admin.v2.accessPolicy.labelVerificationGate')">
-            <!-- 只读事实：studentVerificationEnabled 不在更新请求里（开关归属认证模块），本页只展示服务端下发的值 -->
+            <!-- 只读事实：studentVerificationEnabled 不在更新请求里（由 mode 推导），本页只展示服务端下发的值 -->
             <el-tag :type="policy.studentVerificationEnabled === true ? 'success' : 'info'">
               {{ policy.studentVerificationEnabled === undefined ? t('admin.v2.common.notIssued') : (policy.studentVerificationEnabled ? t('admin.v2.accessPolicy.gateOn') : t('admin.v2.accessPolicy.gateOff')) }}
             </el-tag>
+          </el-form-item>
+          <el-form-item :label="t('admin.v2.accessPolicy.labelReason')" required>
+            <el-input v-model="reason" type="textarea" :rows="2" maxlength="512" show-word-limit
+                      :disabled="saving" :placeholder="t('admin.v2.accessPolicy.reasonPlaceholder')" />
+          </el-form-item>
+          <el-form-item :label="t('admin.v2.users.labelOtp')">
+            <!-- 高风险动作走 AdminMfaService#requireSecondFactor：角色开了 MFA 缺码即 403 AUTH_MFA_REQUIRED。
+                 客户端不强制填写（服务端才是裁决方），但要把这条前置说清楚。 -->
+            <el-input v-model="otpCode" maxlength="16" :disabled="saving"
+                      :placeholder="t('admin.v2.verification.otpPlaceholder')" />
           </el-form-item>
           <el-form-item>
             <el-button :disabled="saving" @click="resetForm">{{ t('admin.v2.accessPolicy.reloadButton') }}</el-button>
             <el-button type="primary" :loading="saving" @click="onSave">{{ t('admin.v2.accessPolicy.saveButton') }}</el-button>
           </el-form-item>
         </el-form>
-        <p class="v2-access-policy__note">{{ t('admin.v2.accessPolicy.optimisticNote') }}</p>
       </template>
     </el-card>
   </div>
@@ -79,10 +82,16 @@
  * 契约要点：
  *  - `tenantId` 是路径参数（可视化范围内任一学校），越权读取/写入由服务端 403/404 裁决，
  *    本页把错误原文如实展示（describeLoadFailure / describeActionFailure），不猜测原因。
- *  - 更新走乐观锁：`expectedVersion` 用**已加载的 policyVersion** 回填，不一致服务端回
- *    409 OPTIMISTIC_LOCK_CONFLICT —— 此时自动重新读取最新版本，并明确告诉管理员"刚才那次没生效"。
- *  - `studentVerificationEnabled` 是策略**读接口**下发的只读事实（更新请求体没有这一格），
- *    页面只展示，不提供开关——提供就等于让管理员以为填了会保存。
+ *  - **本接口真正能改的只有 `mode`**（2026-10-12 核对）：`studentVerificationEnabled` 由 mode 推导
+ *    （控制器写的是 `body.mode() != OFF`），`anonymousPublishAllowed` / `externalViewerAllowed`
+ *    在身份域 `SchoolAccessPolicy` 记录里根本不存在——请求体收下后无人读取、响应侧也永不下发。
+ *    因此本页**不再提供那两个开关**：给出一个"点得动、提交 200、什么都没变"的开关，比不给更糟。
+ *    契约同步删掉了那 4 个幽灵属性（登记见 docs/operations/V2-OPERATIONS.md §1.7）。
+ *  - `reason` **必填**：交付层是 `@NotBlank @Size(max=512)`，缺位直接 400（不是"可选进审计"）。
+ *  - `otpCode` 条件必填：`changePolicy` 走 `AdminMfaService#requireSecondFactor(ACCESS_POLICY_CHANGE)`，
+ *    角色开了 MFA 缺码即 403 AUTH_MFA_REQUIRED。客户端不强制填写，但把这条前置说清楚。
+ *  - `expectedVersion` 照发（契约声明），但**它不是并发安全的依据**：`ChangePolicyCommand` 没有这一格，
+ *    CAS 在库内按行版本自比对。409 仍可能由真并发写入触发，故冲突分支保留"重读最新版本"的处理。
  *  - 默认预填当前管理员的 tenantId（/auth/me）；拿不到就留空，不猜一个学校。
  */
 import { onMounted, ref } from 'vue'
@@ -112,16 +121,16 @@ const policy = ref<SchoolAccessPolicy | null>(null)
 const defaultTenantId = ref('')
 const defaultTenantName = ref('')
 
-/** 表单快照：mode + 两个可选布尔。expectedVersion 永远来自**已加载行**，不接受手填。 */
+/** 表单快照：只有 mode 一格是真输入；expectedVersion 永远来自**已加载行**，不接受手填。 */
 const form = ref<{
   mode: AccessPolicyMode
-  anonymousPublishAllowed: boolean
-  externalViewerAllowed: boolean
 }>({
   mode: 'OFF',
-  anonymousPublishAllowed: false,
-  externalViewerAllowed: false,
 })
+
+/** 审计理由（必填，≤512）与二次因子口令。两者都在每次变更后清空，不跨操作残留。 */
+const reason = ref('')
+const otpCode = ref('')
 
 function modeText(mode: AccessPolicyMode): string {
   return t(`admin.v2.accessPolicy.mode_${mode}`)
@@ -129,15 +138,13 @@ function modeText(mode: AccessPolicyMode): string {
 
 function applyPolicy(loaded: SchoolAccessPolicy): void {
   policy.value = loaded
-  form.value = {
-    mode: loaded.mode,
-    anonymousPublishAllowed: loaded.anonymousPublishAllowed ?? false,
-    externalViewerAllowed: loaded.externalViewerAllowed ?? false,
-  }
+  form.value = { mode: loaded.mode }
 }
 
 function resetForm(): void {
   if (policy.value !== null) applyPolicy(policy.value)
+  reason.value = ''
+  otpCode.value = ''
 }
 
 async function load(): Promise<void> {
@@ -163,20 +170,31 @@ async function save(): Promise<void> {
   const tenantId = schoolId.value.trim()
   const loaded = policy.value
   if (tenantId === '' || loaded === null || saving.value) return
+  const note = reason.value.trim()
+  if (note === '') {
+    // 服务端 @NotBlank：理由空就等于这次变更根本不成立，别把必然的 400 当"待办"发出去
+    ElMessage.warning(t('admin.v2.accessPolicy.reasonRequired'))
+    return
+  }
   saving.value = true
+  const otp = otpCode.value.trim()
   try {
     const body: Schemas['SchoolAccessPolicyUpdateRequest'] = {
       mode: form.value.mode,
-      anonymousPublishAllowed: form.value.anonymousPublishAllowed,
-      externalViewerAllowed: form.value.externalViewerAllowed,
       expectedVersion: loaded.policyVersion,
+      reason: note.slice(0, 512),
+      // 口令空就不带这一格：带上空串等于给服务端递一个"我提交了错误口令"的判定依据
+      ...(otp === '' ? {} : { otpCode: otp }),
     }
     const saved = await updateAccessPolicy(tenantId, body)
     applyPolicy(saved)
+    // 理由与口令都是一次性输入：成功后立刻清空，避免下一次变更把上一条理由当成本次动机记进审计
+    reason.value = ''
+    otpCode.value = ''
     ElMessage.success(t('admin.v2.accessPolicy.saveSuccess', { version: saved.policyVersion }))
   } catch (cause) {
     ElMessage.error(describeActionFailure(cause))
-    // 乐观锁冲突：本地这份版本已过期，重新读取让管理员基于最新事实改，而不是对着旧版本反复撞 409。
+    // 409（真并发写入）：本地这份版本已过期，重新读取让管理员基于最新事实改，而不是对着旧版本反复撞 409。
     if (presentError(cause).code === 'OPTIMISTIC_LOCK_CONFLICT') await load()
   } finally {
     saving.value = false
@@ -188,7 +206,7 @@ function onSave(): void {
 }
 
 defineExpose({
-  schoolId, loading, saving, loadError, policy, form, defaultTenantId,
+  schoolId, loading, saving, loadError, policy, form, reason, otpCode, defaultTenantId,
   load, save, resetForm, MODE_DOMAIN,
 })
 
