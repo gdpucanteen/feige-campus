@@ -681,3 +681,74 @@ apps/admin/src/v2/views/page-editor-v3/index.vue                # historyLabelOf
 apps/admin/src/v2/views/page-editor-v3/index.spec.ts            # 历史面板标签断言
 audit-findings/pm-editor-v3-deep-audit-2026-10-12.md            # 本文 §15
 ```
+
+---
+
+## 16. 第十轮：操作结果 `code` 契约回归测试 + 变异验证（§9 收尾）
+
+### 16.1 缺口：键化了 45 处 `code`，却没有测试钉住它
+
+§9 把核心层 45 处操作结果加上了 `code`/`params`，视图层 `coreMsg()` 依赖 `result.code`
+本地化。但**没有任何测试断言过 `code` 本身**——将来若有人重构时丢了某个站点的
+`code`（或键名拼错），现象是 `coreMsg` 静默回退到中文 `message`：en/ja/tw 显示中文，
+**无测试红、无门禁报**（`check-editor-keys` 只查源码里静态键引用存在，不查运行时真的带码）。
+双轨里"旧轨"（中文 message 断言）全绿，恰恰说明它在保护旧轨、没人保护新轨。
+
+### 16.2 实施
+
+`useLowcodeDocument.spec.ts` 新增 1 例「成败路径都带 `messages.*` 键与语言中立参数」，
+选 **11 类代表路径**做精确断言（不是抽检）：
+
+| 路径 | 断言 |
+| --- | --- |
+| 未建页 addNode | `code === 'messages.noTemplate'` |
+| 未登记组件 | `messages.unregistered` + `params: { type: 'ghost-widget' }` |
+| 空剪贴板粘贴 | `messages.clipboardEmpty`（即 §9 修掉的脆弱比较所依赖的码）|
+| 复制 / 粘贴成功 | `messages.nodeCopied` / `messages.pasted` + `params: { id: 新副本 id }` |
+| 事件白名单拒绝 | `messages.eventNotAllowed` + `params: { event: 'long-press' }` |
+| 条件显隐非法 operator | `messages.conditionOperatorInvalid` + `params: { ops: 'eq/ne/exists/not_exists' }` |
+| 数据绑定白名单外来源 | `messages.bindingSourceUnknown` + `params: { source: 'ds-ghost' }` |
+| 草稿 JSON 三态 | `draftNotJson` / `draftSchemaRejected`（`params.n` 为数字）/ `draftLoaded` |
+
+参数值全部是**语言中立**的协议标识（组件类型 / 节点 id / 事件名 / 操作符表 / 数据源 id），
+与 §15 历史标签的参数口径一致。
+
+### 16.3 变异验证（新回归用例必须过变异，否则只是摆设）
+
+按工程纪律临时把缺陷改回去，证明用例会红：
+
+| 步骤 | 结果 |
+| --- | --- |
+| 移除 `clipboardEmpty` 站点的 `code`（sed 精确替换） | 核心套件 **36 tests \| 1 failed**——仅新用例红，其余 35 绿 |
+| 备份还原（`cp` 回写） | 复跑全绿 |
+
+精准红、不误伤，说明这条用例确实在守 `code` 契约。
+
+### 16.4 验证（全部当轮实测）
+
+| 项 | 结果 |
+| --- | --- |
+| i18n `aggregate` + 六道门禁 | 全绿（源码反查 **68 个 `code:` 静态键**全部命中四语言）|
+| i18n `dist` 重建（tsc） | 成功，新键抽查 26/26 |
+| 编辑器测试 `page-editor-v3` | **132 passed**（6 文件；较 §15.5 的 131 = 本轮 +1）|
+| admin 全量测试 | **789 passed**（57 文件；较 §15.5 的 786 为并行会话持续新增）|
+| `vue-tsc --noEmit` | exit 0 |
+| `eslint src/v2/views/page-editor-v3` | exit 0 |
+
+> 读数说明：本仓多会话共用，admin 全量计数每轮都在涨（741 → 786 → 789），
+> 非本轮改动所致；编辑器目录计数变化可逐轮对应到新增用例。
+
+### 16.5 至此编辑器 i18n 的完整闭环
+
+1. **模板/视图层字面量** → `pe()`（§3.1）
+2. **操作结果 message** → `code` + `params`，视图层 `coreMsg()`（§9）+ **回归测试钉住**（本轮）
+3. **历史步骤标签** → `HistoryStepLabel`，视图层 `historyLabelOf()`（§15）
+4. **注册表派生标签** → `registryLabel()`，`check-registry-labels` 反向对齐（§14）
+5. **六道门禁**：键一致 / 模块一致 / 无占位 / 参数一致 / 注册表对齐 / **源码引用存在**（§15.3）
+6. **翻译质量**：ja-JP 假名判定、zh-TW 繁体门禁、简体专有字门禁（§10–§12）
+
+**变更文件（第十轮）**：
+```
+apps/admin/src/v2/views/page-editor-v3/composables/useLowcodeDocument.spec.ts  # +1 例（code 契约）
+audit-findings/pm-editor-v3-deep-audit-2026-10-12.md                          # 本文 §16
+```

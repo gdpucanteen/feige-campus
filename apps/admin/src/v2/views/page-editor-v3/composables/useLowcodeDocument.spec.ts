@@ -648,3 +648,58 @@ describe('useLowcodeDocument · 拖拽移动（moveNodeTo）', () => {
     expect(new Set(allIds).size).toBe(allIds.length)
   })
 })
+
+/**
+ * 操作结果的 i18n 键契约：核心层 message 一律同时携带 code（+语言中立 params），
+ * 视图层 coreMsg() 据此本地化。为什么钉这条：视图层若退回按中文 message 比较
+ * （如 '剪贴板为空：请先复制节点'），切到 en/ja 后判断恒假、toast 永远中文——
+ * 键契约是本地化的唯一出口，与历史标签 label.code 同口径。
+ */
+describe('useLowcodeDocument · 操作结果 i18n 键契约', () => {
+  it('成败路径都带 messages.* 键与语言中立参数（视图层 coreMsg 的输入契约）', () => {
+    const editor = freshEditor()
+
+    // 未建页：noTemplate
+    expect(editor.addNode('text').code).toBe('messages.noTemplate')
+
+    editor.instantiateFromTemplate('campus-home-v1')
+
+    // 未登记组件：unregistered + type 参数
+    const ghost = editor.addNode('ghost-widget')
+    expect(ghost.ok).toBe(false)
+    expect(ghost.code).toBe('messages.unregistered')
+    expect(ghost.params).toEqual({ type: 'ghost-widget' })
+
+    // 空剪贴板粘贴被拒：clipboardEmpty（视图层按此码分支，不再比中文文案）
+    expect(editor.pasteNode(null, null, 'home-region').code).toBe('messages.clipboardEmpty')
+
+    // 复制 → 粘贴：nodeCopied / pasted，pasted 带新副本 id 参数
+    expect(editor.copyNode('home-title').code).toBe('messages.nodeCopied')
+    const pasted = editor.pasteNode(null, null, 'header-region')
+    expect(pasted.code).toBe('messages.pasted')
+    expect(pasted.params).toEqual({ id: pasted.nodeId })
+
+    // 事件白名单拒绝：eventNotAllowed + event 参数
+    const notAllowed = editor.bindNodeEvent('home-banner', 'long-press', { id: 'share-home' })
+    expect(notAllowed.ok).toBe(false)
+    expect(notAllowed.code).toBe('messages.eventNotAllowed')
+    expect(notAllowed.params).toEqual({ event: 'long-press' })
+
+    // 条件显隐非法 operator：conditionOperatorInvalid + ops 参数
+    const badOp = editor.updateNodeVisibleWhen('home-title', { fieldPath: 'state', operator: 'bogus' })
+    expect(badOp.code).toBe('messages.conditionOperatorInvalid')
+    expect(badOp.params).toEqual({ ops: 'eq/ne/exists/not_exists' })
+
+    // 数据绑定：白名单外来源 bindingSourceUnknown + source 参数
+    const badFrom = editor.upsertDataBinding('activity-list', 'ds-ghost', [{ from: 'items', to: 'props.items' }])
+    expect(badFrom.code).toBe('messages.bindingSourceUnknown')
+    expect(badFrom.params).toEqual({ source: 'ds-ghost' })
+
+    // 草稿 JSON 三态各有键：非 JSON / Schema 拒绝（带问题数参数）/ 载入成功
+    expect(editor.loadFromJson('not-json').code).toBe('messages.draftNotJson')
+    const rejected = editor.loadFromJson('{"schemaVersion":"9.9"}')
+    expect(rejected.code).toBe('messages.draftSchemaRejected')
+    expect(typeof rejected.params?.n).toBe('number')
+    expect(editor.loadFromJson(editor.toJson()).code).toBe('messages.draftLoaded')
+  })
+})
