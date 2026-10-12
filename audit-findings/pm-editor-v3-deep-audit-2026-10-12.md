@@ -394,4 +394,46 @@ packages/i18n/dist/locales/ja-JP/**                        # tsc 重建
 
 **方法教训**：用第三方转换器（OpenCC `s2jp`）当"译语纯度"判据前，**必须先验证它对目标语言是幂等的**——它对 `注文`/`連携`/`分布` 的改写证明它实为「简体→繁体+少量日式字形」，直接当判据会制造 34 处假阳性、淹没 1 处真阳性。**任何自动判据上门前都要先做「负向 + 正向」双向抽验。**
 
+---
+
+## 13. 第七轮：新增「插值参数一致性」门禁（`check-params.mjs`）
+
+**缺口**：现有三道门禁都不看**值里的插值参数**——
+`check-missing` 看键是否齐全、`check-modules` 看模块是否齐全、`check-translation-placeholders` 看值是否真的是译文。
+于是「中文 `已绑定 {event} → {actionId}` / 英文 `Bound {events} → {actionId}`」这类缺陷可以**全绿通过**：英文界面会把 `{events}` 原样渲染（vue-i18n 找不到该参数）或报缺失参数；漏写一个参数则信息缺失。§9 刚把核心消息全部键化（40 个 code、222 个带参键），正是这类风险的高发区。
+
+**实现（新脚本 `packages/i18n/scripts/check-params.mjs`）**：
+
+- 以 **zh-CN 为基准**，同键在 en-US / ja-JP / zh-TW 中的**命名参数集合必须完全相同**（顺序无关、大小写敏感：`{Id}` ≠ `{id}`）。
+- 「译文多出参数」同样判缺陷（多半是改了参数名却没改全）。
+- 只认 `{字母数字下划线}`；字面量转义 `{'{'}`、链接消息 `@:key` 天然不匹配，不会被误收。
+- 报错时**同时打印两侧参数集合**，并指明「缺少 / 多出」哪些参数。
+
+**接线**：`package.json` 新增 `check-params`，并追加进 `verify-all` 与 `test`（故根 `pnpm test` → turbo → i18n 包会执行它，无需另配 CI）。
+
+**验证（当轮实测）**：
+
+| 项 | 结果 |
+| --- | --- |
+| 正向全量 | 比对 **5880 个字符串键 × 3 语言**，其中 **222 个带参**，**0 处不一致** |
+| 负向验证（注入 en-US `Inserted {Id}`） | exit 1，精确报出「缺少 `{id}`；多出 `{Id}`」；还原后 exit 0 |
+| 四道门禁串联 | 全绿 |
+| `eslint scripts/check-params.mjs` | 干净（exit 0）|
+| `package.json` | JSON 合法 |
+
+> 还原方式刻意改为**文件备份 + `cp`**，不再用 `git checkout --`——见 §12 的教训。
+
+**附带排查结论（非遗留缺陷，已核销）**：
+- 全包 **3 处空串**（`en-US`×2、`ja-JP`×1，均位于 `admin.pageBuilder.blocks.samples`）经核查是**有意为之**——英/日语序把量词并进了后缀（`en.participantSuffix = "people have joined"`、`ja.participantSuffix = "人が参加済み"`），故前缀留空。**因此不设「空串门禁」**（会是假阳性）。
+- `en.social.to = "to"`、`en.admin.dashboard.to = "to"` 是英文区间连接词，非漏译。
+
+**已登记、未处置（越界，交对应审计线）**：`admin.pageBuilder.*` 约 **233 键**（blocks 157 / editor 34 / list 23 / components 19）在 V1 后台移除后已**无任何引用**（全前端 `grep pageBuilder` 仅命中一处 spec 字符串；`router/index.spec.ts` 有「不得再出现任何 V1 路由家族」断言）。属**死键清理**，应归 `audit-findings/dead-code.md` 那条线处置（其方法论已含 i18n key 反查），本轮不越界删除——删除 233×4 项收益是"语言包瘦身"，但风险是与在途的 V1 清理相互踩踏。
+
+**变更文件（第七轮）**：
+```
+packages/i18n/scripts/check-params.mjs      # 新增：插值参数一致性门禁
+packages/i18n/package.json                  # + check-params、verify-all/test 追加该闸
+```
+
+
 
