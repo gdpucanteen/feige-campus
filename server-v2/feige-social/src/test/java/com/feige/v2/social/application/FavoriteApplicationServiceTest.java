@@ -1,0 +1,183 @@
+package com.feige.v2.social.application;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.feige.v2.contracts.access.SchoolAccessPolicyMode;
+import com.feige.v2.contracts.access.ViewerAccess;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.error.V2Exception;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.social.SocialFixtures;
+import com.feige.v2.social.domain.FavoriteFolder;
+import com.feige.v2.social.domain.ReactionTargetType;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+/**
+ * 收藏夹应用服务专项验收（论坛审查 2026-10-12 第四节「补充」登记：此前无 Favorite 应用服务专项测试）。
+ *
+ * <p>收藏夹是"指向内容的指针集合"，不是内容副本——所以本类盯的是两条：
+ * <ul>
+ *   <li><b>归属</b>：他人（哪怕 PUBLIC）与不存在的夹同答 404；改名/改可见性/删除/加条目一律
+ *       {@code requireOwner}。收藏行为本身是隐私，夹 ID 的存在性一样是。</li>
+ *   <li><b>条目按当前读者重新判定</b>：内容被删/被策略挡住后条目<b>不占位</b>（返回条数可少于 limit），
+ *       否则公开夹就成了绕过认证闸门的目录页。</li>
+ * </ul>
+ */
+@DisplayName("收藏夹用例：归属、幂等、数量上限与条目可见性")
+class FavoriteApplicationServiceTest {
+
+    private SocialFixtures.World world;
+    private PublicId contentId;
+
+    @BeforeEach
+    void setUp() {
+        world = new SocialFixtures.World();
+        contentId = SocialFixtures.id("c0");
+        world.gatedContent(contentId, SocialFixtures.CONTENT_OWNER, SchoolAccessPolicyMode.OFF);
+        world.contentSummaries.seed(contentId, SocialFixtures.SECRET_BODY);
+    }
+
+    @Test
+    @DisplayName("只能列本人的收藏夹：他人的夹与不存在的夹同答 404，不泄露存在性")
+    void itemsOfSomeoneElsesFolderAreNotFound() {
+        PublicId folderId = world.favoriteService.create(world.verifiedCommenter("favor0001"), "我的夹").folderId();
+
+        assertThatThrownBy(() -> world.favoriteService.items(world.ownerViewer(), folderId, null, 20))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.RESOURCE_NOT_FOUND);
+        assertThatThrownBy(() -> world.favoriteService.items(world.ownerViewer(), PublicId.random(), null, 20))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .as("他人的夹与不存在的夹必须同答 404")
+                .isEqualTo(ErrorCode.RESOURCE_NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("改名/改可见性/删除都走 requireOwner：非所有者一律 ACCESS_DENIED")
+    void folderMutationsRequireOwner() {
+        PublicId folderId = world.favoriteService.create(world.verifiedCommenter("favor0002"), "我的夹").folderId();
+        SocialCommandContext intruder = world.owner("favor0003");
+
+        assertThatThrownBy(() -> world.favoriteService.rename(intruder, folderId, "抢过来的"))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.ACCESS_DENIED);
+        assertThatThrownBy(() -> world.favoriteService.changeVisibility(intruder, folderId,
+                FavoriteFolder.Visibility.PUBLIC))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.ACCESS_DENIED);
+        assertThatThrownBy(() -> world.favoriteService.delete(intruder, folderId))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.ACCESS_DENIED);
+
+        // 归属未被改动：夹还在本人名下
+        assertThat(world.folders.ownedBy(SocialFixtures.VERIFIED_COMMENTER, SocialFixtures.SCHOOL_A))
+                .extracting(FavoriteFolder::folderId).containsExactly(folderId);
+    }
+
+    @Test
+    @DisplayName("收藏幂等：同键重放返回 created=false 且夹内计数不翻倍")
+    void favoriteItemIsIdempotent() {
+        SocialCommandContext ctx = world.verifiedCommenter("favor0004");
+        PublicId folderId = world.favoriteService.create(ctx, "默认夹").folderId();
+
+        FavoriteApplicationService.FavoriteItemView created = world.favoriteService.favoriteItem(ctx, folderId,
+                ReactionTargetType.CONTENT, contentId);
+        FavoriteApplicationService.FavoriteItemView replay = world.favoriteService.favoriteItem(ctx, folderId,
+                ReactionTargetType.CONTENT, contentId);
+
+        assertThat(created.created()).isTrue();
+        assertThat(replay.created()).as("同键重放不新增收藏事实").isFalse();
+        assertThat(replay.favoriteItemId()).as("重放回同一事实 ID，客户端可安全重试").isEqualTo(created.favoriteItemId());
+        assertThat(world.folders.findById(folderId).orElseThrow().itemCount())
+                .as("计数是 favorite_item 的派生值，重放不翻倍").isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("USER 目标不支持收藏：显式拒绝，不静默映射成 CONTENT")
+    void userTargetIsExplicitlyUnsupported() {
+        SocialCommandContext ctx = world.verifiedCommenter("favor0005");
+        PublicId folderId = world.favoriteService.create(ctx, "默认夹").folderId();
+
+        assertThatThrownBy(() -> world.favoriteService.favoriteItem(ctx, folderId, ReactionTargetType.USER,
+                SocialFixtures.CONTENT_OWNER))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .as("静默映射到 CONTENT 会让'取消收藏'误删他人事实，必须显式拒绝")
+                .isEqualTo(ErrorCode.CAPABILITY_NOT_CONFIGURED);
+    }
+
+    @Test
+    @DisplayName("收藏夹数量上限：超过上限抛 QUOTA_EXCEEDED")
+    void folderCountIsQuotaBounded() {
+        SocialCommandContext ctx = world.verifiedCommenter("favor0006");
+        int cap = world.settings.maxFoldersPerUser();
+        for (int index = 0; index < cap; index++) {
+            world.favoriteService.create(ctx, "夹" + index);
+        }
+
+        assertThatThrownBy(() -> world.favoriteService.create(ctx, "超出的那个"))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.QUOTA_EXCEEDED);
+        assertThat(world.folders.ownedBy(SocialFixtures.VERIFIED_COMMENTER, SocialFixtures.SCHOOL_A))
+                .hasSize(cap);
+    }
+
+    @Test
+    @DisplayName("条目按当前读者重新判定：内容被删后条目不占位")
+    void itemsSkipTargetsTheViewerCanNoLongerRead() {
+        SocialCommandContext ctx = world.verifiedCommenter("favor0007");
+        PublicId folderId = world.favoriteService.create(ctx, "默认夹").folderId();
+        world.favoriteService.favoriteItem(ctx, folderId, ReactionTargetType.CONTENT, contentId);
+
+        assertThat(world.favoriteService.items(world.verifiedViewer(), folderId, null, 20).items()).hasSize(1);
+
+        world.contentAccess.markDeleted(contentId);
+
+        CursorPage<FavoriteApplicationService.FavoriteItemView> afterDelete = world.favoriteService.items(
+                world.verifiedViewer(), folderId, null, 20);
+        assertThat(afterDelete.items()).as("已删内容的条目不占位（返回条数可以少于 limit）").isEmpty();
+    }
+
+    @Test
+    @DisplayName("未登录（匿名）不能查收藏夹列表与条目")
+    void anonymousViewerIsRejected() {
+        PublicId folderId = world.favoriteService.create(world.verifiedCommenter("favor0008"), "默认夹").folderId();
+        ViewerAccess anonymous = ViewerAccess.anonymous(SocialFixtures.SCHOOL_A, 1L);
+
+        assertThatThrownBy(() -> world.favoriteService.foldersOf(anonymous))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.TENANT_CONTEXT_MISSING);
+        assertThatThrownBy(() -> world.favoriteService.items(anonymous, folderId, null, 20))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.TENANT_CONTEXT_MISSING);
+    }
+
+    @Test
+    @DisplayName("同一内容只能在一个夹：收藏到第二个夹走移动语义（旧夹条目清掉）")
+    void favoritingIntoAnotherFolderMovesTheItem() {
+        SocialCommandContext ctx = world.verifiedCommenter("favor0009");
+        PublicId first = world.favoriteService.create(ctx, "第一个夹").folderId();
+        PublicId second = world.favoriteService.create(ctx, "第二个夹").folderId();
+
+        world.favoriteService.favoriteItem(ctx, first, ReactionTargetType.CONTENT, contentId);
+        assertThat(world.folders.findById(first).orElseThrow().itemCount()).isEqualTo(1);
+
+        world.favoriteService.favoriteItem(ctx, second, ReactionTargetType.CONTENT, contentId);
+
+        assertThat(world.folders.findById(second).orElseThrow().itemCount())
+                .as("新夹里有这条（移动语义，不是静默失败）").isEqualTo(1);
+        assertThat(world.folders.findById(first).orElseThrow().itemCount())
+                .as("旧夹里的同目标条目被清掉——两夹计数同时正确").isZero();
+    }
+}

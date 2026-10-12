@@ -883,7 +883,15 @@ public final class SocialFixtures {
 
         @Override
         public void update(PublicId followId, FollowFact updated) {
-            active.values().removeIf(fact -> fact.followId().equals(followId) && !fact.active());
+            // 取关 = updated 不再生效，必须把生效行从 active 摘掉。生产库是"同行置 revoked_at"，
+            // 而 COUNT 谓词带 REVOKED_AT IS NULL；内存 fake 的 active 表存<b>全是生效行</b>，
+            // 因此这里只能看 updated.active()。
+            // 此前谓词写成 `!fact.active()` —— 被遍历的 fact 本身来自 active 表、恒为 true，
+            // 条件恒假 ⇒ 取关后 active 里那行还在、计数不回落（fake 与 DB 的语义漂移，
+            // 由 FollowCountTest「取关后总数回退」抓到）。别再把方向写反。
+            if (!updated.active()) {
+                active.values().removeIf(fact -> fact.followId().equals(followId));
+            }
             history.add(updated);
         }
 
