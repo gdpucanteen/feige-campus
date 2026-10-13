@@ -149,7 +149,7 @@ class V2AdminModerationControllerTest {
                         java.time.Instant.parse("2026-03-01T00:00:00Z"),
                         java.time.Instant.parse("2026-03-01T00:30:00Z"), null, noComments,
                         null, "cache-key", false,
-                        com.feige.v2.contracts.access.ContentVisibilitySnapshot.Visibility.PUBLIC, null, null));
+                        com.feige.v2.contracts.access.ContentVisibilitySnapshot.Visibility.PUBLIC, null, null, null));
 
         mvc.perform(get("/api/v2/admin/contents/{id}", CONTENT_ID.value())
                         .header("Authorization", "Bearer admin-token"))
@@ -179,7 +179,7 @@ class V2AdminModerationControllerTest {
                         java.time.Instant.parse("2026-03-01T00:00:00Z"),
                         java.time.Instant.parse("2026-03-01T00:30:00Z"), null, noComments,
                         null, "cache-key", false,
-                        com.feige.v2.contracts.access.ContentVisibilitySnapshot.Visibility.PUBLIC, null, null));
+                        com.feige.v2.contracts.access.ContentVisibilitySnapshot.Visibility.PUBLIC, null, null, null));
 
         mvc.perform(get("/api/v2/admin/contents/{id}", CONTENT_ID.value())
                         .header("Authorization", "Bearer admin-token"))
