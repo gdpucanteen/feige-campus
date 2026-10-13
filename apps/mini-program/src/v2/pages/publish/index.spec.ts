@@ -68,6 +68,8 @@ interface PublishMediaItem {
   status: 'uploading' | 'done' | 'failed'
   mediaId?: string
   remoteUrl?: string
+  /** 草稿里的媒体引用已被服务端判定不存在（download-url 回 404） */
+  unavailable?: boolean
   errorText?: string
 }
 
@@ -828,6 +830,66 @@ describe('v2 发帖：附件草稿（论坛 P2-6）', () => {
     await flushPromises()
     expect(vm.mediaItems).toEqual([])
     expect(vm.draftRestored).toBe(true)
+    wrapper.unmount()
+  })
+})
+
+describe('v2 发帖：草稿媒体引用失效（F2 任务 3）', () => {
+  /** 造一份"正文 + 一张已上传图片"的草稿，图片缩略图需现取下载链接 */
+  function mockDraftWithMedia(): void {
+    taro.getStorageSync.mockImplementation((key: string) => {
+      if (key === DRAFT_KEY) {
+        return JSON.stringify({
+          form: { kind: 'PHOTO', title: '', body: '带图的草稿', anonymous: false },
+          topicIds: [], pollOptions: ['', ''], scheduledAt: null, threadRootId: null,
+        })
+      }
+      if (key === DRAFT_MEDIA_KEY) return JSON.stringify([{ key: 'k-1', mediaId: 'm-gone' }])
+      return ''
+    })
+  }
+
+  function mediaRejected(httpStatus: number, code: string): void {
+    contentApi.getMediaDownloadUrl.mockRejectedValue(new V2ApiError({
+      code, number: 10_004, httpStatus, message: '取不到下载地址',
+      traceId: 'trace-media', retryable: false, details: {}, envelope: true,
+    }))
+  }
+
+  it('下载链接 404 → 标记失效并提示"需要重新添加图片"，发布被拦下', async () => {
+    mockDraftWithMedia()
+    mediaRejected(404, 'NOT_FOUND')
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm
+    await flushPromises()
+
+    expect(vm.mediaItems[0].unavailable).toBe(true)
+    expect(wrapper.text()).toContain('需要重新添加图片')
+    // 失效的 mediaId 提交上去必然被打回，与其让用户发布失败，不如发布前拦住
+    await vm.handlePublish()
+    await flushPromises()
+    expect(vm.validationText).toBe('有图片已失效，请重新添加或移除后再发布')
+    expect(contentApi.createContent).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('非 404（仍在审核 / 网络）不算失效：保留"已上传"占位，不误报也不阻断发布', async () => {
+    mockDraftWithMedia()
+    mediaRejected(403, 'FORBIDDEN')
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm
+    await flushPromises()
+
+    // 把"这次没取到预览"误报成"图没了"，等于逼用户白重传一遍
+    expect(vm.mediaItems[0].unavailable).toBeFalsy()
+    expect(wrapper.text()).toContain('已上传')
+    contentApi.createContent.mockResolvedValue({
+      id: 'ct-media', kind: 'PHOTO', state: 'PUBLISHED', visibility: 'PUBLIC',
+      createdAt: '2026-09-19T08:00:00Z',
+    })
+    await vm.handlePublish()
+    await flushPromises()
+    expect(vm.state).toBe('success')
     wrapper.unmount()
   })
 })

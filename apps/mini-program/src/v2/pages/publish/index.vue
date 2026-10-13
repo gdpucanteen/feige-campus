@@ -69,7 +69,7 @@
           <!-- 草稿还原项：本地临时路径已失效，缩略图还没取回来时用"已上传"占位，
                不让用户看到裂图，也不让格子从列表里消失 -->
           <view v-else class="v2-publish__media-thumb v2-publish__media-thumb--placeholder">
-            <text>已上传</text>
+            <text>{{ item.unavailable ? '需要重新添加图片' : '已上传' }}</text>
           </view>
           <view v-if="item.status === 'uploading'" class="v2-publish__media-mask">
             <view class="feige-spinner v2-publish__media-spinner" />
@@ -318,7 +318,7 @@ import { useFontScale } from '../../shared/theme'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import Taro, { getCurrentPages } from '@tarojs/taro'
 import { createContent, getMediaDownloadUrl, listFollows, topicsPager, type TopicSummary } from '../../services/api/content'
-import { generateIdempotencyKey } from '../../services/api/client'
+import { generateIdempotencyKey, V2ApiError } from '../../services/api/client'
 import type { Content } from '../../services/api/content'
 import { uploadMediaFile } from '../../services/api/media'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
@@ -526,6 +526,14 @@ type PublishMediaItem = {
   mediaId?: string
   /** 草稿还原项的缩略图：`filePath` 只在本次会话内有效，还原后按 mediaId 现取短时效下载地址。 */
   remoteUrl?: string
+  /**
+   * 草稿里的媒体引用已失效（F2 任务 3）：服务端对 `GET /media/{id}/download-url`
+   * 回了 404 —— 这个 mediaId 拿不回内容了。
+   *
+   * 与 `status: 'failed'`（本次会话上传失败）区分开：那张图用户看得见、能重试；
+   * 失效的引用只是一张"看起来还在"的占位，必须如实告诉用户去重新加图。
+   */
+  unavailable?: boolean
   errorText?: string
   /** 上传心跳：本次 uploading 阶段的起始时间戳，超过 10s 无进展判超时。 */
   startedAt?: number
@@ -783,15 +791,24 @@ function restoreDraftMedia(): PublishMediaItem[] {
   }
 }
 
-/** 还原项的缩略图（尽力而为）：取不到（如仍在审核）保留"已上传"占位，绝不因此阻断发布。 */
+/**
+ * 还原项的缩略图（尽力而为），顺带核查草稿里的媒体引用还活着没有。
+ *
+ * **必须区分两种"取不到"**（F2 任务 3）：
+ * - 404：服务端明确说"没有这个媒体" ⇒ 引用已失效，UI 要提示"需要重新添加图片"，
+ *   而不是让用户对着一张"看起来还在"的占位图发布，然后被服务端打回。
+ * - 其它（401/403/网络/仍在审核）：只是这次没取到预览，内容本身还在，
+ *   保留"已上传"占位，绝不因此阻断发布——把这类误报成失效，等于逼用户重传一遍。
+ */
 async function resolveDraftMediaThumbs(): Promise<void> {
   for (const item of [...mediaItems.value]) {
     if (!item.mediaId || item.filePath || item.remoteUrl) continue
     try {
       const download = await getMediaDownloadUrl(item.mediaId)
       updateItem(item.key, { remoteUrl: download.url })
-    } catch {
-      // 取不到预览地址：格子显示"已上传"，发布时服务端仍会做终审
+    } catch (cause) {
+      const gone = cause instanceof V2ApiError && cause.httpStatus === 404
+      updateItem(item.key, gone ? { unavailable: true } : {})
     }
   }
 }
@@ -975,6 +992,9 @@ function validate(): string {
   if (canAttachMedia.value) {
     if (mediaUploading.value) return '图片上传中，请稍候再发布'
     if (mediaItems.value.some((item) => item.status === 'failed')) return '有图片未上传成功，请重试或移除后再发布'
+    // 草稿引用的图片已被服务端判定不存在：把这种 mediaId 提交上去必然被打回，
+    // 不如在发布前拦住并说清——"需要重新添加图片"。
+    if (mediaItems.value.some((item) => item.unavailable)) return '有图片已失效，请重新添加或移除后再发布'
   }
   // 投票选项本地先按契约口径校验（2~4 项非空互异），与 handlePublish 构造载荷同口径（论坛审查
   // 2026-10-12 P2-5）：这段校验原先放在 state='submitting' 之后、失败即置 state='error'，而 error
