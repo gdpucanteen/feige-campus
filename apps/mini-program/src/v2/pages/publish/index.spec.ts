@@ -834,6 +834,55 @@ describe('v2 发帖：附件草稿（论坛 P2-6）', () => {
   })
 })
 
+describe('v2 发帖：高级选项收拢（F2 任务 1）', () => {
+  interface AdvancedVm extends PublishVm {
+    advancedOpen: boolean
+    advancedActive: boolean
+    scheduleOpen: boolean
+    openScheduleFromAdvanced: () => void
+  }
+
+  it('底栏只留内容类工具：匿名与定时不再直接摆在外面', async () => {
+    const wrapper = await mountPage()
+    // 底栏工具标签：图片计数 / emoji / 位置 / 高级——匿名与定时已收进抽屉
+    const labels = wrapper.findAll('.v2-publish__bottombar .v2-publish__tool-label').map((n) => n.text())
+    expect(labels).not.toContain('匿名发布')
+    expect(labels).not.toContain('定时')
+    expect(labels).toContain('高级')
+    wrapper.unmount()
+  })
+
+  it('高级抽屉里能开匿名、能进定时，且有设置时底栏"高级"标签高亮', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as AdvancedVm
+    expect(vm.advancedActive).toBe(false)
+
+    vm.advancedOpen = true
+    await wrapper.vm.$nextTick()
+    const advanced = wrapper.text()
+    expect(advanced).toContain('匿名发布')
+    expect(advanced).toContain('定时发布')
+
+    // 开匿名 → 底栏"高级"标签高亮（设置过却看不见，用户会以为没生效）
+    vm.form.anonymous = true
+    await wrapper.vm.$nextTick()
+    expect(vm.advancedActive).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('从高级选项跳定时：先关高级再开定时，两个抽屉不叠着开', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as AdvancedVm
+    vm.advancedOpen = true
+    await wrapper.vm.$nextTick()
+    vm.openScheduleFromAdvanced()
+    await wrapper.vm.$nextTick()
+    expect(vm.advancedOpen).toBe(false)
+    expect(vm.scheduleOpen).toBe(true)
+    wrapper.unmount()
+  })
+})
+
 describe('v2 发帖：草稿媒体引用失效（F2 任务 3）', () => {
   /** 造一份"正文 + 一张已上传图片"的草稿，图片缩略图需现取下载链接 */
   function mockDraftWithMedia(): void {

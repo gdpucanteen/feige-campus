@@ -170,16 +170,15 @@
                 class="v2-publish__tool-label v2-publish__tool-label--on"
               >{{ selectedLocation }}</text>
             </view>
-            <view class="v2-publish__tool feige-press" @tap="form.anonymous = !form.anonymous">
-              <view class="v2-publish__checkbox" :class="{ 'v2-publish__checkbox--on': form.anonymous }">
-                <!-- CSS 勾（border 绘制）：消费 --feige-bg，深浅主题自动反色，不依赖固定色图标 -->
-                <view v-if="form.anonymous" class="v2-publish__checkbox-check" />
-              </view>
-              <text class="v2-publish__tool-label">匿名发布</text>
-            </view>
-            <view class="v2-publish__tool feige-press" @tap="scheduleOpen = true">
-              <view class="feige-i feige-i-clock-orange v2-publish__tool-icon" :class="{ 'v2-publish__tool-icon--on': scheduledAt !== null }" />
-              <text class="v2-publish__tool-label" :class="{ 'v2-publish__tool-label--on': scheduledAt !== null }">{{ scheduledAt === null ? '定时' : scheduledAtText }}</text>
+            <!-- 高级选项入口（F2 任务 1）：底栏只留"内容类"工具（图片/emoji/位置），
+                 匿名与定时是修饰项，挤在底栏会让人一进页面就被一堆开关劝退。
+                 有任一项被开启时标签高亮，避免"设置过但看不见、以为没生效"。 -->
+            <view class="v2-publish__tool feige-press" @tap="advancedOpen = true">
+              <text class="v2-publish__location-pin">⚙</text>
+              <text
+                class="v2-publish__tool-label"
+                :class="{ 'v2-publish__tool-label--on': advancedActive }"
+              >高级</text>
             </view>
           </view>
           <!-- 字数进度环（Threads composer 口径）：随剩余字数消耗；近上限变金色/红色并显示余量数字 -->
@@ -248,6 +247,37 @@
           @tap="addPollOption"
         >＋ 添加选项（{{ pollOptionInputs.length }}/{{ MAX_POLL_OPTIONS }}）</text>
       </view>
+
+      <!-- 高级选项（F2 任务 1）：匿名、定时这类"修饰项"收在这里。
+           投票选项不搬进来——它是 POLL 类型的**内容本体**（必填 2~4 项），藏进抽屉只会让
+           必填项变成"找不到"；"回复权限"契约尚无字段，宁可不摆，也不能画一个收不下的开关。 -->
+      <FeigeBottomSheet :visible="advancedOpen" raised title="高级选项" @close="advancedOpen = false">
+        <view class="v2-publish__adv-row feige-press" @tap="form.anonymous = !form.anonymous">
+          <view class="v2-publish__adv-main">
+            <text class="v2-publish__adv-label">匿名发布</text>
+            <text class="v2-publish__adv-hint">只影响展示；平台与治理路径仍可追溯</text>
+          </view>
+          <view class="v2-publish__checkbox" :class="{ 'v2-publish__checkbox--on': form.anonymous }">
+            <view v-if="form.anonymous" class="v2-publish__checkbox-check" />
+          </view>
+        </view>
+        <view class="v2-publish__adv-row feige-press" @tap="openScheduleFromAdvanced">
+          <view class="v2-publish__adv-main">
+            <text class="v2-publish__adv-label">定时发布</text>
+            <text class="v2-publish__adv-hint">到点前不可见；审核通过后到点自动发布</text>
+          </view>
+          <text class="v2-publish__adv-value" :class="{ 'v2-publish__adv-value--on': scheduledAt !== null }">
+            {{ scheduledAt === null ? '未设置' : scheduledAtText }}
+          </text>
+        </view>
+        <view v-if="threadRootId" class="v2-publish__adv-row v2-publish__adv-row--static">
+          <view class="v2-publish__adv-main">
+            <text class="v2-publish__adv-label">串文续写</text>
+            <text class="v2-publish__adv-hint">发布后追加到该串末尾；切换类型即退出</text>
+          </view>
+          <text class="v2-publish__adv-value v2-publish__adv-value--on">续写中</text>
+        </view>
+      </FeigeBottomSheet>
 
       <!-- 定时发布抽屉（Threads 式）：到点前内容保持不可见，审核通过后由平台调度扫描自动发布 -->
       <FeigeBottomSheet :visible="scheduleOpen" raised title="定时发布" @close="scheduleOpen = false">
@@ -1026,6 +1056,17 @@ const scheduledAtText = computed(() => (scheduledAt.value
   ? `${scheduledAt.value.getMonth() + 1}/${scheduledAt.value.getDate()} ${String(scheduledAt.value.getHours()).padStart(2, '0')}:${String(scheduledAt.value.getMinutes()).padStart(2, '0')}`
   : ''))
 
+// ---------- 高级选项（F2 任务 1） ----------
+const advancedOpen = ref(false)
+/** 任一项被开启时底栏"高级"标签高亮：设置过却看不见，用户会以为没生效。 */
+const advancedActive = computed(() => form.value.anonymous || scheduledAt.value !== null)
+
+/** 从高级选项跳去定时：先关本抽屉再开，两个抽屉不叠着开（叠开会盖住彼此的关闭动画）。 */
+function openScheduleFromAdvanced(): void {
+  advancedOpen.value = false
+  scheduleOpen.value = true
+}
+
 function onScheduleDate(e: { detail: { value: string } }): void {
   scheduleDate.value = e.detail.value
   syncScheduledAt()
@@ -1276,6 +1317,10 @@ defineExpose({
   MAX_MEDIA_COUNT,
   emojiOpen,
   scheduleOpen,
+  // F2 任务 1：高级选项（匿名/定时收拢处）与"有设置"高亮态
+  advancedOpen,
+  advancedActive,
+  openScheduleFromAdvanced,
   choosePublishImages,
   retryMediaItem,
   removeMediaItem,
@@ -1607,6 +1652,24 @@ defineExpose({
   }
   &__location-item--on &__location-name { color: var(--feige-primary); font-weight: 600; }
   &__location-name { flex: 1; font-size: calc(27rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
+
+  /* ── 高级选项（F2 任务 1）：匿名/定时/串文状态收在这里 ── */
+  &__adv-row {
+    display: flex; align-items: center; gap: 20rpx;
+    padding: 24rpx 8rpx;
+    border-bottom: 1rpx solid var(--feige-border);
+    &:active { background: var(--feige-surface-muted); }
+    /* 只读行（如串文续写状态）：不响应按压，避免看着像能点却没反应 */
+    &--static { &:active { background: transparent; } }
+    &:last-child { border-bottom: none; }
+  }
+  &__adv-main { flex: 1; display: flex; flex-direction: column; gap: 6rpx; }
+  &__adv-label { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
+  &__adv-hint { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__adv-value {
+    font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary);
+    &--on { color: var(--feige-primary); font-weight: 600; }
+  }
 
   /* ── 定时发布抽屉（壳与动画走 FeigeBottomSheet，此处只留内容件） ── */
   &__schedule-note { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); margin-bottom: 18rpx; }
