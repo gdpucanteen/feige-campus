@@ -1527,6 +1527,10 @@ Java 中 `&&` 优先于 `||`，实际求值 = `(!blocks) || (riskExempt && risk 
 
 **与 P2-21 的关系**：P2-21（骑手违约无累积记录、无信用联动）是它的**下游**——连"声明一次违约"的用例都不存在，自然谈不上累积与信用。修 P2-30 是修 P2-21 的前提。
 
+> **本条已修（第五轮复核确认，2026-10-14）**：`POST /api/v2/admin/errand/orders/{id}/rider-default` 已落地——契约在 `openapi.yaml:5428`，控制器 `V2AdminErrandController:897`，罚金由履约策略派生（不信任调用方传数）、强制审批引用与审计（`SensitiveAction.ERRAND_RIDER_DEFAULT`）。**但只修了"管理员判定违约"这一半**：整条链仍无自动触发（订单过期不自动转 RIDER_DEFAULT），且骑手侧仍无自主退出（见 P2-31）。
+>
+> 注意"用例存在"与"用例可达"的区别：P2-30 这一条正是靠**逐条核对 `@*Mapping` 指向**发现的（`declareRiderDefault` 只在类内被自己的 `InTx` 调用）。反向教训——**P2-36 就是没做这一步**，只 grep 了方法/常量名就下了"零使用"结论，结果假阳性。两端核查缺一不可。
+
 ### P2-31：骑手侧无"放弃接单"出口 —— 契约 20 个跑腿动作无一支持，误接即永久占用 🟠
 
 核对契约里跑腿动作全集（`operationId: *Errand*` 共 20 个 C 端 + 13 个管理端）：C 端动作是 create/list/get/pay/accept/location/pickup/deliver/receipt-code/dispute/cancel/contact/contact-event/evidence/regenerate/handoff×4——**没有一个是骑手撤回接单的**。`ErrandOrder` 领域层也没有对应迁移（`accept` 是单向的，唯一的反向出口是 `transferTo` 交接）。
@@ -2592,7 +2596,7 @@ P0-4 的施工说明（§三十一 2.22）写着"镜像已有的内容审核台"
 | 顺序 | 事项 | 理由 |
 |---|---|---|
 | 2.16 | **"接单后不履约"的超时出口（P1-15）**：补取货/送达截止两列 + 两类超时（`PICKUP_TIMEOUT`/`DELIVERY_TIMEOUT`），到期走违约回退；同时补"已接单未履约"的 SLA 类型与告警 | 当前订单卡在 ACCEPTED/PICKED_UP 永无出口、无告警、扫不进来；用户资金无限期滞留 |
-| 2.17 | **骑手违约回退接线（P2-30）+ 骑手放弃接单出口（P2-31）**：`declareRiderDefault` 接管理端点（或直接由 2.16 的新超时驱动），并补骑手侧"放弃接单"动作（释放订单回 PAID 池 + 不计违约或计轻微违约） | `declareRiderDefault` 是零调用者死代码，违约金/违约通知/RIDER_DEFAULT 全部未生效；骑手误接无法退出，还会被吃掉当日配额 |
+| 🔶 2.17 | **骑手违约回退接线（P2-30）✅已修 + 骑手放弃接单出口（P2-31）❌仍开**：`declareRiderDefault` 接管理端点（或直接由 2.16 的新超时驱动），并补骑手侧"放弃接单"动作（释放订单回 PAID 池 + 不计违约或计轻微违约） | `declareRiderDefault` 是零调用者死代码，违约金/违约通知/RIDER_DEFAULT 全部未生效；骑手误接无法退出，还会被吃掉当日配额。**第五轮复核（2026-10-14）拆分**：P2-30 **已接线**——`POST /api/v2/admin/errand/orders/{id}/rider-default` 已在契约（openapi.yaml:5428）与 `V2AdminErrandController:897` 落地，罚金由策略派生、带审批引用与审计；P2-31 **仍缺**——骑手侧动作只有 `/errand/orders/{id}/cancel`（发布者取消），无"放弃接单"，误接仍会永久占用配额 |
 | 2.18 | 若暂不做 2.16/2.17，至少先补**告知与兜底**：`dispute` 控制器对"已接单未完成"状态给出可理解的 4xx 文案（现在报"没有完成事实，不存在售后争议"），管理端列表补"已接单超 N 小时未取货"筛选 | 让用户与客服至少知道该走哪条路，而不是撞一句无关的报错 |
 
 **第二十一轮追加（2.19 是覆盖面最大的单项修复，成本却接近收尾项——建议插在 2.11 之后、2.12 之前）**：
