@@ -14,7 +14,8 @@
     "noEmit": true,
     "baseUrl": ".",
     "paths": {
-      "@/*": ["src/*"]
+      "@/*": ["src/*"],
+      "@api-schema": ["../../packages/api-contract/generated/typescript/schema"]
     },
     "types": ["node"],
     "noImplicitReturns": true,

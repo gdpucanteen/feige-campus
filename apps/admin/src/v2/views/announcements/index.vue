@@ -121,7 +121,7 @@ import { capabilityNotice } from '../shared/capability'
 import { ANNOUNCEMENT_STATE_DOMAIN, formatRfc3339, isRfc3339, maskedOrDash, releaseStateTag, releaseStateText } from '../shared/format'
 import { describeActionFailure } from '../shared/errors'
 import { useCursorList } from '../shared/useCursorList'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
 type AnnouncementRow = Schemas['Announcement']
@@ -151,7 +151,11 @@ function asRow(row: unknown): AnnouncementRow {
 const dialogVisible = ref(false)
 const form = ref({ title: '', body: '', offlineAt: '', publishImmediately: true })
 
-const createTitle = computed(() => (form.value.publishImmediately ? '发布' : '存为草稿'))
+const createTitle = computed(() => (
+  form.value.publishImmediately
+    ? t('admin.v2.announcements.publish')
+    : t('admin.v2.announcements.saveDraft')
+))
 
 function openCreate(): void {
   form.value = { title: '', body: '', offlineAt: '', publishImmediately: true }
@@ -161,13 +165,13 @@ function openCreate(): void {
 function prepare(): { ok: true; body: Schemas['AnnouncementCreateRequest'] } | { ok: false; warning: string } {
   const title = form.value.title.trim()
   const body = form.value.body.trim()
-  if (title === '') return { ok: false as const, warning: '标题不能为空' }
-  if (title.length > 120) return { ok: false as const, warning: '标题最长 120 个字符' }
-  if (body === '') return { ok: false as const, warning: '正文不能为空' }
+  if (title === '') return { ok: false as const, warning: t('admin.v2.announcements.titleRequired') }
+  if (title.length > 120) return { ok: false as const, warning: t('admin.v2.announcements.titleMax') }
+  if (body === '') return { ok: false as const, warning: t('admin.v2.announcements.bodyRequired') }
 
   const offlineAt = form.value.offlineAt.trim()
   if (offlineAt !== '' && !isRfc3339(offlineAt)) {
-    return { ok: false as const, warning: '下线时刻必须是带时区偏移的 RFC3339，例如 2026-10-01T16:00:00Z' }
+    return { ok: false as const, warning: t('admin.v2.announcements.offlineAtFormat') }
   }
   return {
     ok: true as const,
@@ -198,9 +202,17 @@ async function confirm(): Promise<void> {
   // 服务端不按 Idempotency-Key 去重（真进程复现：同键两次提交 = 列表两行），
   // 所以同一会话里第二次之后的提交必须把条数说出来，管理员才知道自己发了几条。
   const repeat = published.value > 1
-    ? `；本页已提交 ${published.value} 条（服务端不合并重放，多一条就是一条事实）`
+    ? t('admin.v2.announcements.repeatSuffix', { count: published.value })
     : ''
-  ElMessage.success(`公告已提交（${releaseStateText(result.value.state)}）：${createTitle.value === '发布' ? '发布事件走 Outbox，异步生效' : '草稿事实已落地'}${repeat}`)
+  // 生效口径按本页自己的开关说（不拿"按钮标题文案"当判据：那是展示文本，换成别的语言就判不中了）
+  const effect = form.value.publishImmediately
+    ? t('admin.v2.announcements.outboxEffect')
+    : t('admin.v2.announcements.draftEffect')
+  ElMessage.success(t('admin.v2.announcements.submitted', {
+    state: releaseStateText(result.value.state),
+    effect,
+    repeat,
+  }))
   await list.reload()
 }
 

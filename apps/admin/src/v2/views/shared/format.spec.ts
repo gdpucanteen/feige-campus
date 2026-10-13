@@ -5,6 +5,7 @@
  * 把未知状态翻译成一个看起来合理的词，都属于伪造事实。
  */
 import { describe, expect, it } from 'vitest'
+import { localWallClock } from '@/test/time-fixture'
 import {
   ADMIN_CONTENT_KIND_DOMAIN,
   ERRAND_BLOCK_REASON_DOMAIN,
@@ -73,11 +74,9 @@ describe('时刻与掩码', () => {
     // 旧实现 `value.slice(0, 16)` 会把两者都渲染成 `2026-09-18 02:30`——正是 FE-1「东八区慢 8 小时」。
     expect(formatRfc3339('2026-09-18T02:30:00Z'))
       .not.toBe(formatRfc3339('2026-09-18T02:30:00+08:00'))
-    // 形状恒为 `YYYY-MM-DD HH:mm`，且等于该绝对时刻在本机时区的墙上时间（断言与运行机器时区无关）。
-    const d = new Date('2026-09-18T02:30:00Z')
-    const pad = (n: number) => String(n).padStart(2, '0')
-    const local = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
-    expect(formatRfc3339('2026-09-18T02:30:00Z')).toBe(local)
+    // 形状恒为 `YYYY-MM-DD HH:mm`，且等于该绝对时刻在本机时区的墙上时间。
+    // 期望值走 localWallClock 由同一瞬时构造（§三十五 待办 5），不再内联 new Date + padStart。
+    expect(formatRfc3339('2026-09-18T02:30:00Z')).toBe(localWallClock('2026-09-18T02:30:00Z'))
     // 非法串原样回退（不吞错），缺席仍回空串。
     expect(formatRfc3339('not-a-time')).toBe('not-a-time')
     expect(formatRfc3339(undefined)).toBe('')
@@ -152,7 +151,7 @@ describe('状态文案', () => {
  * 多一枚 ⇒ `CONTENT_KIND_TEXT` 的 Record 键型编译不过（页面会留一格永远不命中的翻译）。
  */
 describe('管理端内容类型：契约值域 ⇄ 标签表', () => {
-  const CONTRACT_KINDS = ['POST', 'LOST_AND_FOUND', 'REPOST', 'POLL', 'ANNOUNCEMENT', 'DRAFT']
+  const CONTRACT_KINDS = ['POST', 'LOST_AND_FOUND', 'REPOST', 'POLL', 'PARTY', 'ANNOUNCEMENT', 'DRAFT']
 
   it('ADMIN_CONTENT_KIND_DOMAIN 与契约抄本逐字逐序相等', () => {
     expect([...ADMIN_CONTENT_KIND_DOMAIN]).toEqual(CONTRACT_KINDS)

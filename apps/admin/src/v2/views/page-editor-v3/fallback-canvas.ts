@@ -11,7 +11,7 @@
  * 纯函数集中在此便于单测（样式映射/落点解析/预览文案），组件只是薄壳。
  */
 import type { InjectionKey } from 'vue'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 import { resolveComponent } from '../../../../../../packages/api-contract/src/lowcode/component-registry'
 
 type LowcodeComponentNode = components['schemas']['LowcodeComponentNode']

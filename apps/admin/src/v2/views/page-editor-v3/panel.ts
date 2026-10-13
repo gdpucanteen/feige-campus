@@ -111,7 +111,12 @@ export interface PropFieldItemPropertyDescriptor {
   minimum?: number
   maximum?: number
   enumValues?: Array<string | number>
-  description?: string
+  /**
+   * 本地化后的子属性说明。**刻意不叫 `description`**：注册表原文对象（schema/child）
+   * 用的就是 `description`，同名会让"模板里读的是原文还是已映射文本"在语法上不可判
+   * （BUG-6 门禁曾因此被迫整类不收）。改名后两类读写出语法区别，误配即类型错误。
+   */
+  desc?: string
 }
 
 export interface PropFieldDescriptor {
@@ -123,8 +128,8 @@ export interface PropFieldDescriptor {
   minimum?: number
   maximum?: number
   enumValues?: Array<string | number>
-  /** manifest propsSchema 注记的运营描述，属性面板悬浮提示透出。 */
-  description?: string
+  /** 本地化后的运营注记，属性面板悬浮提示透出。刻意不叫 `description`，理由见 {@link PropFieldItemPropertyDescriptor.desc}。 */
+  desc?: string
   /** 数组字段的结构化编辑描述：itemSchema 为含标量属性的扁平对象时给出；否则走 JSON 编辑。 */
   itemProperties?: PropFieldItemPropertyDescriptor[]
   itemMaxItems?: number
@@ -162,7 +167,7 @@ function itemPropertiesFromSchema(
       minimum: child.minimum,
       maximum: child.maximum,
       enumValues: child.enum ? [...child.enum] : undefined,
-      description: resolveDesc ? resolveDesc(fieldKey, key, child.description) : child.description,
+      desc: resolveDesc ? resolveDesc(fieldKey, key, child.description) : child.description,
     })
   }
   return props.length > 0 ? props : undefined
@@ -197,7 +202,7 @@ function descriptorFromSchema(
     minimum: schema.minimum,
     maximum: schema.maximum,
     enumValues: schema.enum ? [...schema.enum] : undefined,
-    description: resolveDesc ? resolveDesc(key, undefined, schema.description) : schema.description,
+    desc: resolveDesc ? resolveDesc(key, undefined, schema.description) : schema.description,
     itemProperties: schema.type === 'array' && schema.items
       ? itemPropertiesFromSchema(schema.items, key, resolveDesc)
       : objectPropertiesFromSchema(schema, key, resolveDesc),

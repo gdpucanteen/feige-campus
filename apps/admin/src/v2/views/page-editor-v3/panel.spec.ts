@@ -110,29 +110,33 @@ describe('propFieldDescriptors / defaultPropsFor', () => {
     expect(styleFieldKeys(manifestOf('icon')).sort()).toEqual(['color', 'left', 'margin', 'opacity', 'top'])
   })
 
-  it('字段描述透出：manifest 注记的 description 进入描述符（属性面板悬浮提示）', () => {
+  it('字段描述透出：manifest 注记的描述进入描述符 desc 字段（属性面板悬浮提示）', () => {
     const fields = propFieldDescriptors(manifestOf('text'))
-    expect(fields.find((f) => f.key === 'content')?.description).toContain('2000')
-    expect(fields.find((f) => f.key === 'ellipsis')?.description).toBeTruthy()
+    expect(fields.find((f) => f.key === 'content')?.desc).toContain('2000')
+    expect(fields.find((f) => f.key === 'ellipsis')?.desc).toBeTruthy()
+    // 改名护栏：描述符字段叫 desc 而**不叫** description——注册表原文对象（schema）用的
+    // 就是 description，同名会让"模板里读的是原文还是已映射文本"语法不可判
+    // （BUG-6 门禁曾因此被迫整类不收）。谁把字段改回 description，这条先红。
+    expect(fields.find((f) => f.key === 'content')).not.toHaveProperty('description')
   })
 
   it('数组字段结构化描述：扁平标量 itemSchema 透出 itemProperties，looseObj 回退 JSON', () => {
     const tabsItems = propFieldDescriptors(manifestOf('tabs')).find((f) => f.key === 'items')
-    expect(tabsItems?.description).toBeTruthy()
+    expect(tabsItems?.desc).toBeTruthy()
     expect(tabsItems?.itemProperties?.map((p) => p.key).sort()).toEqual(['key', 'label'])
     // obj(properties, maxProperties) 的条目 schema 不带 required 列表，约束走 minLength
     expect(tabsItems?.itemProperties?.every((p) => !p.required)).toBe(true)
     expect(tabsItems?.itemProperties?.every((p) => p.minLength === 1)).toBe(true)
     expect(tabsItems?.itemMaxItems).toBe(6)
     // 条目级描述也透出（结构化编辑器 cell 悬浮提示）
-    expect(tabsItems?.itemProperties?.find((p) => p.key === 'label')?.description).toBeTruthy()
+    expect(tabsItems?.itemProperties?.find((p) => p.key === 'label')?.desc).toBeTruthy()
 
     const dataListItems = propFieldDescriptors(manifestOf('data-list')).find((f) => f.key === 'items')
     expect(dataListItems?.itemProperties).toBeUndefined()
-    expect(dataListItems?.description).toBeTruthy()
+    expect(dataListItems?.desc).toBeTruthy()
   })
 
-  it('描述解析器注入：顶层/条目级 description 均可被调用方本地化，无描述字段不造空串', () => {
+  it('描述解析器注入：顶层/条目级 desc 均可被调用方本地化，无描述字段不造空串', () => {
     const seen: Array<[string, string | undefined, string | undefined]> = []
     const resolveDesc = (fieldKey: string, itemKey: string | undefined, fallback: string | undefined) => {
       seen.push([fieldKey, itemKey, fallback])
@@ -141,12 +145,12 @@ describe('propFieldDescriptors / defaultPropsFor', () => {
     }
     const fields = propFieldDescriptors(manifestOf('tabs'), resolveDesc)
     const items = fields.find((f) => f.key === 'items')!
-    expect(items.description).toBe('«items»')
-    expect(items.itemProperties?.find((p) => p.key === 'label')?.description).toBe('«items.label»')
+    expect(items.desc).toBe('«items»')
+    expect(items.itemProperties?.find((p) => p.key === 'label')?.desc).toBe('«items.label»')
     // 解析器的 fallback 入参就是注册表原文（本地化决策归调用方）
     expect(seen).toContainEqual(['items', 'label', '选项卡展示文案'])
     // 不传解析器：原样透出注册表中文（纯函数默认路径，供单测/未来运行时）
-    expect(propFieldDescriptors(manifestOf('tabs')).find((f) => f.key === 'items')?.description).toBe('选项卡条目列表')
+    expect(propFieldDescriptors(manifestOf('tabs')).find((f) => f.key === 'items')?.desc).toBe('选项卡条目列表')
   })
 })
 

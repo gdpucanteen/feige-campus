@@ -150,7 +150,7 @@ import {
 } from '../shared/format'
 import { describeActionFailure, describeLoadFailure } from '../shared/errors'
 import { useCursorList } from '../shared/useCursorList'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
 type SlaKind = Schemas['ErrandSlaTaskKind']
@@ -162,6 +162,7 @@ const { t } = useI18n()
 
 const SLA_KIND_TEXT: Record<SlaKind, string> = {
   ACCEPT_OVERDUE: '接单超时',
+  DELIVERY_OVERDUE: '送达超时',
   AUTO_COMPLETE_BLOCK: '自动完结被阻断',
   LOCATION_STALE: '定位过期',
   RECEIPT_LOCKED: '收货码锁定',

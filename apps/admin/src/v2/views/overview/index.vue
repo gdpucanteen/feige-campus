@@ -320,7 +320,7 @@ import {
   listSecondhandReviewQueue, listFeedback, listErrandRescueQueue,
   type AdminStatsOverview,
 } from '../../api/admin'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 import { describeLoadFailure } from '../shared/errors'
 import type { TagType } from '../shared/format'
 import {

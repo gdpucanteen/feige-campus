@@ -4,19 +4,7 @@
 import { defineComponent, h, type Component } from 'vue'
 import { createPinia } from 'pinia'
 import type { MountingOptions } from '@vue/test-utils'
-
-// 创建一个通用的 i18n 插件
-const i18nPlugin = {
-  install(app: import('vue').App) {
-    app.config.globalProperties.$t = (s: string) => s
-    app.provide('i18n', {
-      t: (s: string) => s,
-      locale: { value: 'zh-CN' },
-      availableLocales: ['zh-CN'],
-      messages: {},
-    })
-  },
-}
+import { testI18nPlugin as i18nPlugin } from './test-i18n'
 
 // 通用 icon 组件
 function makeIcon(name: string) {
@@ -174,7 +162,8 @@ export function createGlobalConfig(overrides: { stubs?: Record<string, Component
       stubs: { ...commonStubs, ...overrides.stubs },
       directives: commonDirectives,
       // 每次 mount 独立 Pinia 实例：dashboard/布局等组件在 setup 中调用 useAppStore/useAuthStore
-      plugins: [i18nPlugin, createPinia()],
+      // i18n 由 vitest.setup.ts 的 config.global.plugins 统一装（每 app 一个实例）
+      plugins: [createPinia()],
     },
   }
 }

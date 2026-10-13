@@ -104,7 +104,7 @@ import { createActivity, listActivities } from '../../api/admin'
 import { ACTIVITY_STATE_DOMAIN, formatMoneyMinor, formatRfc3339, maskedOrDash, releaseStateTag, releaseStateText } from '../shared/format'
 import { describeActionFailure } from '../shared/errors'
 import { useCursorList } from '../shared/useCursorList'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
 type ActivityRow = Schemas['Activity']
@@ -127,13 +127,13 @@ function asRow(row: unknown): ActivityRow {
 }
 
 function optional(value: unknown): string {
-  return value === undefined || value === null || value === '' ? '未下发' : String(value)
+  return value === undefined || value === null || value === '' ? t('admin.v2.activities.notIssued') : String(value)
 }
 
 /** 0 与"没下发"是两件事：0 = 免费活动（契约注明），缺字段 = 管理端行视图无此事实。 */
 function ticketText(row: ActivityRow): string {
-  if (row.ticketAmountMinor === undefined) return '未下发'
-  return row.ticketAmountMinor === 0 ? '免费' : formatMoneyMinor(row.ticketAmountMinor, row.currency)
+  if (row.ticketAmountMinor === undefined) return t('admin.v2.activities.notIssued')
+  return row.ticketAmountMinor === 0 ? t('admin.v2.activities.free') : formatMoneyMinor(row.ticketAmountMinor, row.currency)
 }
 
 const createVisible = ref(false)
@@ -156,21 +156,21 @@ async function submitCreate(): Promise<void> {
   if (list.phase.value === 'submitting') return
   const title = createForm.value.title.trim()
   if (title === '' || title.length > 120) {
-    createError.value = '活动标题必填且不超过 120 个字符'
+    createError.value = t('admin.v2.activities.titleRequired')
     return
   }
   if (createForm.value.startsAt === '' || createForm.value.endsAt === '') {
-    createError.value = '活动起止时间必填'
+    createError.value = t('admin.v2.activities.timeRangeRequired')
     return
   }
   const startsAt = new Date(createForm.value.startsAt)
   const endsAt = new Date(createForm.value.endsAt)
   if (!(endsAt > startsAt)) {
-    createError.value = '结束时间必须晚于开始时间'
+    createError.value = t('admin.v2.activities.endAfterStart')
     return
   }
   if (!(startsAt > new Date())) {
-    createError.value = '开始时间必须在未来：已开始的时段不能开放报名'
+    createError.value = t('admin.v2.activities.startInFuture')
     return
   }
   createError.value = ''
@@ -188,7 +188,7 @@ async function submitCreate(): Promise<void> {
     return
   }
   createVisible.value = false
-  ElMessage.success(`活动「${result.value.title}」已创建（OPEN）`)
+  ElMessage.success(t('admin.v2.activities.created', { title: result.value.title }))
   await list.reload()
 }
 

@@ -10,7 +10,7 @@
  * 本文件保证的是"客户端确实按契约的必填性在用"。两条各管一半，缺一半都会漏。
  */
 import { describe, expect, it } from 'vitest'
-import type { components } from '../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
 

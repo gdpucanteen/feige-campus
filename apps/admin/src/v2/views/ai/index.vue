@@ -46,7 +46,7 @@ import { Plus, Promotion, RefreshRight, VideoPause } from '@element-plus/icons-v
 import { createAiConversation, streamAiMessage, type AiSseEvent } from '../../api/admin'
 import { apiClient, generateIdempotencyKey, IDEMPOTENCY_KEY_PATTERN, V2ApiError } from '../../api/client'
 import { isUuidV7 } from '../shared/format'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 
 type Message = { role: 'user' | 'assistant'; text: string }
 type PendingTurn = { body: components['schemas']['AiMessageRequest']; idempotencyKey: string; lastEventId?: string }

@@ -14,7 +14,7 @@ import {
   elapsedText,
   remainingText,
 } from '../shared/format'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
 type ErrandRow = Schemas['AdminErrandOrderRow']
@@ -51,8 +51,6 @@ vi.mock('element-plus', () => ({
   ElMessage: mockElMessage,
   ElMessageBox: { confirm: (...args: unknown[]) => mockConfirm(...args) },
 }))
-
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
 
 const APPROVAL = '0197cccc-7bbb-7ccc-8ddd-eeeeffff00aa'
 const ORDER_ID = '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001'

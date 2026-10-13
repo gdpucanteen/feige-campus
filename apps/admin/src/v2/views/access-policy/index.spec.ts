@@ -29,8 +29,6 @@ vi.mock('../../api/auth', () => mockAuthApi)
 const mockElMessage = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }
 vi.mock('element-plus', () => ({ ElMessage: mockElMessage }))
 
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
-
 const TENANT = '101'
 
 const policyView = {
@@ -92,7 +90,7 @@ describe('学校访问策略（V2）', () => {
     wrapper.vm.reason = '   '
     await wrapper.vm.save()
     expect(mockAdminApi.updateAccessPolicy).not.toHaveBeenCalled()
-    expect(mockElMessage.warning).toHaveBeenCalledWith('admin.v2.accessPolicy.reasonRequired')
+    expect(mockElMessage.warning).toHaveBeenCalledWith('变更理由不能为空')
   })
 
   it('保存请求体：mode + reason + expectedVersion；未填口令就不带 otpCode 这一格', async () => {

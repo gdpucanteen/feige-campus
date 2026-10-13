@@ -12,7 +12,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createGlobalConfig } from '@/test/mount-helper'
 import { V2ApiError } from '../../api/client'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
 
@@ -35,7 +35,6 @@ const mockPermissions = { reloadPermissions: vi.fn(), resetPermissions: vi.fn() 
 vi.mock('../../shared/permissions', () => mockPermissions)
 
 // 页面文案已接 vue-i18n（admin.v2.*）；测试挂载器不装真 i18n，按全仓惯例 mock 成恒等 t()
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
 
 // PM-安全：mock 令牌/口令用拼接消内联完整凭据字面量（深扫 scan-…44b50cf2ec64 分诊为测试夹具误报）
 const MOCK_ACCESS = 'access' + '-token-value'
@@ -175,7 +174,7 @@ describe('V2 会话入口页', () => {
     await wrapper.vm.signIn()
     await flushPromises()
     expect(mockAuthApi.login).not.toHaveBeenCalled()
-    expect(mockElMessage.warning).toHaveBeenCalledWith('admin.v2.login.captchaRequired')
+    expect(mockElMessage.warning).toHaveBeenCalledWith('请输入图形验证码')
     wrapper.unmount()
   })
 
@@ -203,7 +202,7 @@ describe('V2 会话入口页', () => {
     wrapper.vm.captchaCode = 'AB7D'
     await wrapper.vm.signIn()
     expect(mockAuthApi.login).not.toHaveBeenCalled()
-    expect(mockElMessage.warning).toHaveBeenCalledWith('admin.v2.login.identifierCredentialRequired')
+    expect(mockElMessage.warning).toHaveBeenCalledWith('手机号/账号、口令都不能为空')
     expect(wrapper.vm.phase).toBe('anonymous')
     wrapper.unmount()
   })
@@ -322,7 +321,7 @@ describe('V2 会话入口页', () => {
     wrapper.vm.forgotConfirmPassword = RESET_OTHER_PASSWORD
     await wrapper.vm.submitForgotReset()
     expect(mockAuthApi.passwordResetConfirm).not.toHaveBeenCalled()
-    expect(mockElMessage.warning).toHaveBeenCalledWith('admin.v2.login.forgotPasswordMismatch')
+    expect(mockElMessage.warning).toHaveBeenCalledWith('两次输入的新密码不一致')
     wrapper.unmount()
   })
 })

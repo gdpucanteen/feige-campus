@@ -249,7 +249,7 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { createCampus, listCampuses, updateCampus } from '../../api/admin'
 import type { CampusRecord, MemberSwitchPolicy } from '../../api/admin'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
 import { V2ApiError } from '../../api/client'
@@ -306,7 +306,7 @@ async function submitCreate(): Promise<void> {
   if (creating.value) return
   const name = createName.value.trim()
   if (name.length < 1 || name.length > 64) {
-    ElMessage.warning('校区名称需 1-64 个字符')
+    ElMessage.warning(t('admin.v2.campuses.nameLengthError'))
     return
   }
   creating.value = true
@@ -317,7 +317,7 @@ async function submitCreate(): Promise<void> {
       latitude: createLat.value,
       longitude: createLng.value,
     })
-    ElMessage.success(`校区「${created.name}」已创建`)
+    ElMessage.success(t('admin.v2.campuses.created', { name: created.name }))
     createVisible.value = false
     await load()
   } catch (cause) {
@@ -355,7 +355,7 @@ function openEditDialog(row: CampusRecord): void {
 /** 409（乐观锁冲突）：一句话 + 重新拉列表，别让管理员对着旧行继续改。 */
 async function handleMutationError(cause: unknown): Promise<void> {
   if (cause instanceof V2ApiError && cause.httpStatus === 409) {
-    ElMessage.error('校区已被他人修改，列表已刷新，请重新打开编辑')
+    ElMessage.error(t('admin.v2.campuses.mutationConflict'))
     await load()
     // 编辑弹窗必须关：本页 expectedVersion 是实打实发出去的（`submitEdit`/`toggleStatus`
     // 都带 `expectedVersion: editVersion/row.version`），不像跑腿 zones 那样服务端自读
@@ -365,7 +365,7 @@ async function handleMutationError(cause: unknown): Promise<void> {
     // 半新半旧的弹窗会拼出一次把别人改动覆盖回去的提交，关掉重开才是唯一安全解。
     if (editVisible.value) {
       editVisible.value = false
-      ElMessage.warning('编辑弹窗已关闭：请基于刷新后的列表重新打开，避免用过期的版本号再保存')
+      ElMessage.warning(t('admin.v2.campuses.dialogClosed'))
     }
     return
   }
@@ -377,7 +377,7 @@ async function submitEdit(): Promise<void> {
   if (row === null || submitting.value) return
   const reason = editReason.value.trim()
   if (reason.length < 2 || reason.length > 512) {
-    ElMessage.warning('请填写变更理由（2-512 个字符），理由将进入审计')
+    ElMessage.warning(t('admin.v2.campuses.reasonRequired'))
     return
   }
   const name = editName.value.trim()
@@ -391,13 +391,13 @@ async function submitEdit(): Promise<void> {
   if (editLng.value !== undefined && editLng.value !== row.longitude) body.longitude = editLng.value
   if (body.name === undefined && body.status === undefined && body.memberSwitchPolicy === undefined
     && body.latitude === undefined && body.longitude === undefined) {
-    ElMessage.warning('请至少修改名称、状态、会员切校策略或坐标中的一项')
+    ElMessage.warning(t('admin.v2.campuses.nothingChanged'))
     return
   }
   submitting.value = true
   try {
     const saved = await updateCampus(row.tenantId, body)
-    ElMessage.success(`校区「${saved.name}」已更新（版本 ${saved.version}）`)
+    ElMessage.success(t('admin.v2.campuses.updated', { name: saved.name, version: saved.version }))
     editVisible.value = false
     await load()
   } catch (cause) {
@@ -412,19 +412,19 @@ async function submitEdit(): Promise<void> {
 async function toggleStatus(row: CampusRecord): Promise<void> {
   if (submitting.value) return
   const next: CampusRecord['status'] = row.status === 'ACTIVE' ? 'DISABLED' : 'ACTIVE'
-  const action = next === 'ACTIVE' ? '启用' : '停用'
+  const action = t(next === 'ACTIVE' ? 'admin.v2.campuses.actionEnable' : 'admin.v2.campuses.actionDisable')
   let reason: string
   try {
     const result = await ElMessageBox.prompt(
-      `确认${action}校区「${row.name}」（ID ${row.tenantId}）？变更理由将进入审计。`,
-      `${action}校区`,
+      t('admin.v2.campuses.togglePrompt', { action: action, name: row.name, id: row.tenantId }),
+      t('admin.v2.campuses.toggleTitle', { action: action }),
       {
         type: 'warning',
-        confirmButtonText: `确认${action}`,
-        cancelButtonText: '取消',
-        inputPlaceholder: '请输入变更理由（2-512 个字符）',
+        confirmButtonText: t('admin.v2.campuses.toggleConfirm', { action: action }),
+        cancelButtonText: t('admin.v2.common.cancel'),
+        inputPlaceholder: t('admin.v2.campuses.toggleReasonPlaceholder'),
         inputPattern: /^[\s\S]{2,512}$/,
-        inputErrorMessage: '理由需 2-512 个字符',
+        inputErrorMessage: t('admin.v2.campuses.reasonLength'),
       },
     )
     reason = (result.value ?? '').trim()
@@ -432,13 +432,13 @@ async function toggleStatus(row: CampusRecord): Promise<void> {
     return // 用户取消
   }
   if (reason.length < 2) {
-    ElMessage.warning('理由需 2-512 个字符')
+    ElMessage.warning(t('admin.v2.campuses.reasonLength'))
     return
   }
   submitting.value = true
   try {
     await updateCampus(row.tenantId, { status: next, expectedVersion: row.version, reason })
-    ElMessage.success(`已${action}校区「${row.name}」`)
+    ElMessage.success(t('admin.v2.campuses.toggled', { action: action, name: row.name }))
     await load()
   } catch (cause) {
     await handleMutationError(cause)

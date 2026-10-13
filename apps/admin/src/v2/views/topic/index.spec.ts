@@ -19,8 +19,6 @@ const { adminApi, elMessage } = vi.hoisted(() => ({
 vi.mock('@/v2/api/admin', () => adminApi)
 vi.mock('element-plus', () => ({ ElMessage: elMessage }))
 vi.mock('../shared/errors', () => ({ describeActionFailure: (cause: unknown) => `失败:${String(cause)}` }))
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
-
 interface ListVm {
   list: {
     rows: { value: Array<{ id: string; name: string; contentCount: number }> }

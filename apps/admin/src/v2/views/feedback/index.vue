@@ -125,7 +125,7 @@ import {
 } from '../shared/format'
 import { describeActionFailure } from '../shared/errors'
 import { useCursorList } from '../shared/useCursorList'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
 type FeedbackRow = Schemas['Feedback']
@@ -167,12 +167,12 @@ const activeRow = ref<FeedbackRow | null>(null)
 const activeState = ref<FeedbackState | null>(null)
 const reply = ref('')
 
-const dialogTitle = computed(() => (activeState.value === 'IN_PROGRESS' ? '受理工单' : '结单'))
+const dialogTitle = computed(() => (activeState.value === 'IN_PROGRESS' ? t('admin.v2.feedback.acceptTicket') : t('admin.v2.feedback.closeTicket')))
 
 function openAction(row: FeedbackRow, state: FeedbackState): void {
   const allowed = state === 'IN_PROGRESS' ? row.state === 'OPEN' : closable(row)
   if (!allowed) {
-    ElMessage.warning('当前状态下不可执行该操作')
+    ElMessage.warning(t('admin.v2.feedback.stateNotActionable'))
     return
   }
   activeRow.value = row
@@ -187,11 +187,11 @@ async function confirm(): Promise<void> {
   if (!row || !state || list.phase.value === 'submitting') return
   const text = reply.value.trim()
   if (text === '') {
-    ElMessage.warning('处置说明不能为空（服务端非空校验）')
+    ElMessage.warning(t('admin.v2.feedback.noteRequired'))
     return
   }
   if (text.length > 4000) {
-    ElMessage.warning('处置说明最长 4000 个字符')
+    ElMessage.warning(t('admin.v2.feedback.noteMaxLength'))
     return
   }
   const body: Schemas['FeedbackReplyRequest'] = { feedbackId: row.id, reply: text, state }
@@ -205,7 +205,7 @@ async function confirm(): Promise<void> {
   activeState.value = null
   // 回复正文自 V36 起落 feedback_ticket.reply_ciphertext（列表的「回复时间」列即证据），
   // 因此这里如实说"已保存并随状态推进"；旧文案"（处置说明当前不落库）"是假事实。
-  ElMessage.success(`工单状态已推进为 ${feedbackStateText(result.value.state)}，处置说明已保存`)
+  ElMessage.success(t('admin.v2.feedback.advanced', { state: feedbackStateText(result.value.state) }))
   await list.reload()
 }
 

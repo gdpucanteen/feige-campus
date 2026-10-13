@@ -19,7 +19,7 @@
  */
 import { LruCache } from '@feige/api-core'
 import { defaultDeviceIdentity, type DeviceIdentity } from './device'
-import type { components } from '../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 import { FORBIDDEN_TENANT_FIELDS } from '../../../../../packages/api-contract/src/index'
 
 export type V2ErrorEnvelope = components['schemas']['Error']

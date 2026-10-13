@@ -87,7 +87,9 @@ function resolveKey(key: string): string {
   return typeof val === 'string' ? val : key
 }
 
-vi.mock('vue-i18n', () => ({
+// 透传真实模块（保留 createI18n 等导出，供 vitest.setup 的测试 i18n 插件使用），只覆盖 useI18n。
+vi.mock('vue-i18n', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('vue-i18n')>()),
   useI18n: () => ({
     t: (key: string, params?: Record<string, unknown>) => {
       if (probe.i18nProbeMode) return `«${key}»`

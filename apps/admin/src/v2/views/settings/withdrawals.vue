@@ -25,7 +25,7 @@
         <el-select v-model="stateFilter" class="v2-withdrawals__select">
           <el-option :label="t('admin.v2.common.allStates')" value="" />
           <el-option v-for="value in WITHDRAWAL_STATE_DOMAIN" :key="value" :value="value"
-                     :label="WITHDRAWAL_STATE_LABEL[value]" />
+                     :label="withdrawalStateText(value)" />
         </el-select>
       </div>
 
@@ -49,7 +49,7 @@
           </el-table-column>
           <el-table-column :label="t('admin.v2.common.colState')" width="100">
             <template #default="{ row }">
-              <el-tag :type="stateTag(asRow(row).state)">{{ WITHDRAWAL_STATE_LABEL[asRow(row).state] }}</el-tag>
+              <el-tag :type="stateTag(asRow(row).state)">{{ withdrawalStateText(asRow(row).state) }}</el-tag>
             </template>
           </el-table-column>
           <el-table-column :label="t('admin.v2.withdrawals.colRequestedAt')" min-width="150">
@@ -108,14 +108,15 @@ import {
 import { V2ApiError } from '../../api/client'
 import {
   WITHDRAWAL_STATE_DOMAIN,
-  WITHDRAWAL_STATE_LABEL,
+  WITHDRAWAL_STATE_KEY,
+  withdrawalStateText,
   formatMoneyMinor,
   formatRfc3339,
   type TagType,
 } from '../shared/format'
 import { describeActionFailure, describeLoadFailure } from '../shared/errors'
 import { useCursorList } from '../shared/useCursorList'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
 type AdminWithdrawalState = Schemas['AdminWithdrawalState']
@@ -168,34 +169,29 @@ onMounted(() => {
 
 type WithdrawalAction = 'complete' | 'reject'
 
-const ACTION_TEXT: Record<WithdrawalAction, string> = {
-  complete: '放款',
-  reject: '驳回',
-}
-
 const submitting = ref(false)
 
 async function settleWithdrawal(row: WithdrawalRow, action: WithdrawalAction): Promise<void> {
   if (submitting.value) return
   if (!canAct(row)) {
-    ElMessage.warning('只有待处理（PENDING）的提现单可以裁决')
+    ElMessage.warning(t('admin.v2.withdrawals.pendingOnly'))
     return
   }
-  const label = ACTION_TEXT[action]
+  const label = t(action === 'complete' ? 'admin.v2.withdrawals.actionSettle' : 'admin.v2.withdrawals.actionReject')
   let reason: string
   try {
     const answer = await ElMessageBox.prompt(
       action === 'complete'
-        ? '放款说明（必填）：放款 = 解冻槽位并出款给用户，动作不可逆；说明将写入操作审计与资金侧结算审计。'
-        : '驳回理由（必填）：驳回 = 解冻回用户可用余额（不出款）；理由将写入操作审计与资金侧结算审计。',
-      `${label} · 提现单 ${row.withdrawalId}`,
+        ? t('admin.v2.withdrawals.promptComplete')
+        : t('admin.v2.withdrawals.promptReject'),
+      t('admin.v2.withdrawals.promptTitle', { action: label, id: row.withdrawalId }),
       {
         type: 'warning',
-        confirmButtonText: `确认${label}`,
-        cancelButtonText: '取消',
-        inputPlaceholder: '请输入理由（2-512 个字符）',
+        confirmButtonText: t('admin.v2.withdrawals.confirmAction', { action: label }),
+        cancelButtonText: t('admin.v2.common.cancel'),
+        inputPlaceholder: t('admin.v2.withdrawals.reasonPlaceholder'),
         inputPattern: /^[\s\S]{2,512}$/,
-        inputErrorMessage: '理由需 2-512 个字符',
+        inputErrorMessage: t('admin.v2.withdrawals.reasonLengthError'),
       },
     )
     reason = (answer.value ?? '').trim()
@@ -203,7 +199,7 @@ async function settleWithdrawal(row: WithdrawalRow, action: WithdrawalAction): P
     return // 用户取消
   }
   if (reason.length < 2 || reason.length > 512) {
-    ElMessage.warning('理由需 2-512 个字符（进操作审计与资金侧审计）')
+    ElMessage.warning(t('admin.v2.withdrawals.reasonLengthWarn'))
     return
   }
   submitting.value = true
@@ -211,11 +207,14 @@ async function settleWithdrawal(row: WithdrawalRow, action: WithdrawalAction): P
     const view = action === 'complete'
       ? await completeAdminWithdrawal(row.withdrawalId, reason)
       : await rejectAdminWithdrawal(row.withdrawalId, reason)
-    ElMessage.success(`${label}已提交（${WITHDRAWAL_STATE_LABEL[view.state]}）`)
+    ElMessage.success(t('admin.v2.withdrawals.submitSuccess', {
+      action: label,
+      state: withdrawalStateText(view.state),
+    }))
     await list.reload()
   } catch (cause) {
     if (cause instanceof V2ApiError && cause.httpStatus === 409) {
-      ElMessage.error('该提现单已被他人处置，列表已刷新')
+      ElMessage.error(t('admin.v2.withdrawals.alreadyHandled'))
       await list.reload()
       return
     }

@@ -115,7 +115,7 @@ import {
 } from '../shared/format'
 import { describeActionFailure } from '../shared/errors'
 import { useCursorList } from '../shared/useCursorList'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
 type RatingRow = Schemas['Rating']
@@ -149,9 +149,9 @@ const reason = ref('')
 const newComment = ref('')
 
 const dialogTitle = computed(() => {
-  if (activeVerdict.value === 'REMOVED') return '隐藏评价'
+  if (activeVerdict.value === 'REMOVED') return t('admin.v2.ratings.hideRating')
   if (activeVerdict.value === 'EDITED') return t('admin.v2.ratings.dialogTitleEdit')
-  return '恢复评价'
+  return t('admin.v2.ratings.restoreRating')
 })
 
 function openVerdict(row: RatingRow, verdict: Verdict): void {
@@ -168,11 +168,11 @@ async function confirm(): Promise<void> {
   if (!row || !verdict || list.phase.value === 'submitting') return
   const text = reason.value.trim()
   if (text.length < 2) {
-    ElMessage.warning('裁决依据至少 2 个字符（进审计）')
+    ElMessage.warning(t('admin.v2.ratings.reasonMin'))
     return
   }
   if (text.length > 500) {
-    ElMessage.warning('裁决依据最长 500 个字符')
+    ElMessage.warning(t('admin.v2.ratings.reasonMax'))
     return
   }
   const body: Schemas['RatingModerationRequest'] = { ratingId: row.id, verdict, reason: text }
@@ -194,7 +194,7 @@ async function confirm(): Promise<void> {
   activeVerdict.value = null
   ElMessage.success(verdict === 'EDITED'
     ? t('admin.v2.ratings.editApplied')
-    : `裁决已生效：${ratingStateText(result.value.state)}`)
+    : t('admin.v2.ratings.applied', { state: ratingStateText(result.value.state) }))
   await list.reload()
 }
 

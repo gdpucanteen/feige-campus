@@ -76,8 +76,8 @@ async function submit(): Promise<void> {
       return
     }
     ElMessage.success(result.value.created
-      ? `已创建「${result.value.topic.name}」`
-      : `「${result.value.topic.name}」已存在（幂等）`)
+      ? t('admin.v2.topic.created', { name: result.value.topic.name })
+      : t('admin.v2.topic.existed', { name: result.value.topic.name }))
     name.value = ''
     await list.reload()
   } finally {

@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createGlobalConfig } from '@/test/mount-helper'
 import { V2ApiError } from '../../api/client'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
 type ActivityRow = Schemas['Activity']
@@ -22,8 +22,6 @@ vi.mock('../../api/admin', () => mockAdminApi)
 
 const mockElMessage = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }
 vi.mock('element-plus', () => ({ ElMessage: mockElMessage }))
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
-
 const ACTIVITY_ID = '0198aaaa-7aaa-7bbb-8ccc-dddddddddddd'
 
 function activity(overrides: Partial<ActivityRow> = {}): ActivityRow {

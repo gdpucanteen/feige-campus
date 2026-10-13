@@ -4,7 +4,7 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 import adminZh from '../../../../../../packages/i18n/src/locales/zh-CN/admin.json'
 import FallbackCanvas from './FallbackCanvas.vue'
 import {
@@ -30,7 +30,9 @@ function resolveKey(key: string): string {
   return typeof val === 'string' ? val : key
 }
 
-vi.mock('vue-i18n', () => ({
+// 透传真实模块（保留 createI18n 等导出，供 vitest.setup 的测试 i18n 插件使用），只覆盖 useI18n。
+vi.mock('vue-i18n', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('vue-i18n')>()),
   useI18n: () => ({
     t: (key: string, params?: Record<string, unknown>) => {
       let resolved = resolveKey(key)

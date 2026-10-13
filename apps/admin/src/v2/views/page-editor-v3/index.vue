@@ -360,9 +360,9 @@
               <label>
                 {{ field.key }}<em v-if="field.required">{{ pe('props.required') }}</em>
                 <abbr
-                  v-if="field.description"
+                  v-if="field.desc"
                   class="pe3__field-help"
-                  :title="field.description"
+                  :title="field.desc"
                   :data-test="`prop-desc-${field.key}`"
                 >?</abbr>
               </label>
@@ -399,7 +399,7 @@
                   >
                     <span v-if="field.type === 'array'" class="pe3__array-index">{{ itemIndex + 1 }}</span>
                     <div v-for="itemProp in field.itemProperties" :key="itemProp.key" class="pe3__array-cell">
-                      <label :title="itemProp.description ?? undefined" :data-test="`prop-item-desc-${field.key}-${itemProp.key}`">{{ itemProp.key }}<em v-if="itemProp.required">{{ pe('props.required') }}</em></label>
+                      <label :title="itemProp.desc ?? undefined" :data-test="`prop-item-desc-${field.key}-${itemProp.key}`">{{ itemProp.key }}<em v-if="itemProp.required">{{ pe('props.required') }}</em></label>
                       <el-select
                         v-if="itemProp.enumValues"
                         :data-test="`prop-array-${field.key}-${itemIndex}-${itemProp.key}`"
@@ -559,11 +559,30 @@
                  label 仍显示原始键名（画布缩放/自由坐标的既有用例按 label==='width' 定位输入框）。 -->
             <div v-for="field in styleFields" :key="field.key" class="pe3__field" :data-style-kind="field.kind">
               <label :title="styleTitleOf(field.key, field.hint, field.label)">{{ field.key }}</label>
-              <el-color-picker
+              <!-- 颜色：分组预设色板 + HEX 直输（ColorPicker 输出仍是协议合法的 #RRGGBB） -->
+              <ColorPicker
                 v-if="field.kind === 'color'"
-                class="pe3__color"
                 :model-value="colorSwatchOf(field.key)"
-                @update:model-value="(value: string | null) => setStyle(field.key, String(value ?? ''))"
+                @update:model-value="(value: string) => setStyle(field.key, value)"
+              />
+              <!-- 数字：fontSize / borderRadius 走增强配置器（预设档 + 联动可视化），
+                   其余数字键（borderWidth/opacity）保持原有步进框 -->
+              <SizeInput
+                v-else-if="field.kind === 'number' && field.key === 'fontSize'"
+                kind="number"
+                :model-value="numberStyleOf(field.key)"
+                :min="field.minimum"
+                :max="field.maximum"
+                :step="field.step ?? 1"
+                @update:model-value="(value) => onNumberInputValue(field.key, value)"
+              />
+              <SizeInput
+                v-else-if="field.kind === 'number' && field.key === 'borderRadius'"
+                kind="radius"
+                :model-value="numberStyleOf(field.key)"
+                :min="field.minimum"
+                :max="field.maximum"
+                @update:model-value="(value) => onNumberInputValue(field.key, value)"
               />
               <el-input-number
                 v-else-if="field.kind === 'number'"
@@ -572,6 +591,22 @@
                 :max="field.maximum"
                 :step="field.step ?? 1"
                 @update:model-value="(value: number | null | undefined) => setNumberStyle(field.key, value)"
+              />
+              <!-- 字体类枚举：fontWeight / textAlign 走图标/分段按钮组（只渲染协议允许的值），
+                   其余枚举（overflow）保留下拉 -->
+              <FontControls
+                v-else-if="field.kind === 'enum' && field.key === 'fontWeight'"
+                variant="weight"
+                :model-value="String(styleOf(field.key) ?? '')"
+                :options="enumValuesOf(field.key)"
+                @update:model-value="(value: string) => setStyle(field.key, value)"
+              />
+              <FontControls
+                v-else-if="field.kind === 'enum' && field.key === 'textAlign'"
+                variant="align"
+                :model-value="String(styleOf(field.key) ?? '')"
+                :options="enumValuesOf(field.key)"
+                @update:model-value="(value: string) => setStyle(field.key, value)"
               />
               <el-select
                 v-else-if="field.kind === 'enum'"
@@ -586,21 +621,13 @@
                   :value="option"
                 />
               </el-select>
+              <!-- 间距（padding/margin）：四边联动 + 单位三档（SizeInput 内部恰好渲染 rpx/px/percent） -->
               <div v-else-if="field.kind === 'length'" class="pe3__length-pair" :data-test="`style-length-${field.key}`">
-                <el-input-number
-                  :model-value="lengthOf(field.key).value"
-                  :min="0"
-                  :max="2000"
-                  @update:model-value="(value: number | null | undefined) => setLengthPart(field.key, { value: value ?? undefined })"
+                <SizeInput
+                  kind="spacing"
+                  :model-value="lengthOf(field.key)"
+                  @update:model-value="(value) => onLengthInputValue(field.key, value)"
                 />
-                <el-select
-                  :model-value="lengthOf(field.key).unit ?? ''"
-                  @update:model-value="(value: string) => setLengthPart(field.key, { unit: value || undefined })"
-                >
-                  <el-option label="rpx" value="rpx" />
-                  <el-option label="px" value="px" />
-                  <el-option label="percent" value="percent" />
-                </el-select>
               </div>
               <el-input
                 v-else
@@ -747,7 +774,7 @@
               <div v-for="field in actionEditVisibleFields" :key="field.key" class="pe3__field">
                 <label>
                   {{ actionEdit ? actionFieldLabelOf(actionEdit.actionType, field.key, field.label) : field.label }}<em v-if="field.required">{{ pe('props.required') }}</em>
-                  <abbr v-if="field.description" class="pe3__field-help" :title="field.description" :data-test="`action-field-desc-${field.key}`">?</abbr>
+                  <abbr v-if="field.desc" class="pe3__field-help" :title="field.desc" :data-test="`action-field-desc-${field.key}`">?</abbr>
                 </label>
                 <el-select
                   v-if="field.enumValues"
@@ -900,6 +927,9 @@ import type { ComponentPanelGroup, PropFieldDescriptor, PropFieldDescResolver } 
 import { useLowcodeDocument } from './composables/useLowcodeDocument'
 import type { HistoryStepLabel } from './composables/useLowcodeDocument'
 import FallbackCanvas from './FallbackCanvas.vue'
+import ColorPicker from './ColorPicker.vue'
+import SizeInput from './SizeInput.vue'
+import FontControls from './FontControls.vue'
 import { CANVAS_READY_TIMEOUT_MS, isCanvasLivenessMessage, PREVIEW_ROOT_SELECTOR } from './fallback-canvas'
 import { appendPageDraft, completeMediaUpload, createMedia, createPageDraft, getAdminMediaAuditUrl, getAdminMediaDownloadUrl, getPageDraft, getPageRevision, listAdminMedia, listPageRevisions, listPages, releasePage } from '../../api/admin'
 import { createLowcodePreviewChannel, isLowcodePreviewAbsoluteMoveMessage, isLowcodePreviewInsertMessage, isLowcodePreviewMoveMessage, isLowcodePreviewResizeMessage, isLowcodePreviewTapMessage } from '../../../../../../packages/api-contract/src/lowcode/preview-channel-v3'
@@ -1887,14 +1917,14 @@ const propFields = computed(() => {
   return propFieldDescriptors(manifest, resolveDesc)
 })
 
-// 属性搜索：按 key 与运营注记 description 匹配，减少长表单的滚动查找
+// 属性搜索：按 key 与运营注记 desc 匹配，减少长表单的滚动查找
 const propsSearch = ref('')
 const filteredPropFields = computed(() => {
   const needle = String(propsSearch.value ?? '').trim().toLowerCase()
   if (!needle) return propFields.value
   return propFields.value.filter((field) =>
     field.key.toLowerCase().includes(needle)
-    || String(field.description ?? '').toLowerCase().includes(needle))
+    || String(field.desc ?? '').toLowerCase().includes(needle))
 })
 watch(selectedNodeId, () => {
   propsSearch.value = ''
@@ -2007,6 +2037,23 @@ function lengthOf(key: string): { value?: number, unit?: string } {
 
 function setLengthPart(key: string, patch: { value?: number, unit?: string }): void {
   setStyle(key, { ...lengthOf(key), ...patch })
+}
+
+/**
+ * SizeInput（number/radius 模式）回包：只认数字；对象/空值归一为未设置。
+ * 协议里 fontSize/borderRadius 是单一数字，配置器的四角可视化同绑这一个值。
+ */
+function onNumberInputValue(key: string, value: number | { value?: number, unit?: string } | undefined): void {
+  setNumberStyle(key, typeof value === 'number' ? value : undefined)
+}
+
+/**
+ * SizeInput（spacing 模式）回包：padding/margin 合法形状是 {value, unit}。
+ * 配置器四边同绑一个 value，单位三档原样透传；数字回包补成 {value}。
+ */
+function onLengthInputValue(key: string, value: number | { value?: number, unit?: string } | undefined): void {
+  if (typeof value === 'object' && value !== null) setLengthPart(key, value)
+  else if (typeof value === 'number') setLengthPart(key, { value })
 }
 
 /** enum 类（fontWeight/textAlign/overflow）：候选值来自表，与校验器同一出处。 */
@@ -2378,12 +2425,14 @@ const actionEditVisibleFields = computed(() => {
   const target = String(edit.config.target ?? '')
   return manifest.fields
     .filter((field) => !field.showForTargets || field.showForTargets.includes(target))
-    .map((field) => ({
+    .map(({ description, ...field }) => ({
       ...field,
-      // 字段说明走 i18n（键未命中回退注册表原文）；zh-CN 逐字等于原文 ⇒ 断言零漂移
-      description: field.description === undefined
+      // 字段说明走 i18n（键未命中回退注册表原文）；zh-CN 逐字等于原文 ⇒ 断言零漂移。
+      // 注册表原文 description 在此解构剥离、只以 desc 透出映射结果——
+      // 两类文本不同名，模板里读 desc 才是已本地化的那个（见 panel.ts 同名约定）。
+      desc: description === undefined
         ? undefined
-        : registryLabel(`actionFieldDescs.${manifest.actionType}.${field.key}`, field.description),
+        : registryLabel(`actionFieldDescs.${manifest.actionType}.${field.key}`, description),
     }))
 })
 

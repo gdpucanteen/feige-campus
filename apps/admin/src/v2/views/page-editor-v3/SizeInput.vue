@@ -1,0 +1,251 @@
+<template>
+  <div class="si" :data-test="`size-input-${kind}`">
+    <!-- 数字/字号：预设档芯片 + 自定义步进框 -->
+    <template v-if="kind === 'number'">
+      <div class="si__chips">
+        <button
+          v-for="preset in resolvedPresets"
+          :key="preset"
+          type="button"
+          class="si-chip"
+          :class="{ 'is-active': numericValue === preset }"
+          :data-test="`size-chip-${preset}`"
+          @click="emitNumber(preset)"
+        >{{ preset }}</button>
+      </div>
+      <el-input-number
+        class="si__input"
+        :model-value="numericValue"
+        :min="min"
+        :max="max"
+        :step="step"
+        @update:model-value="onNumberInput"
+      />
+    </template>
+
+    <!-- 圆角：四角联动输入 + 实时圆角预览 + 预设档 -->
+    <template v-else-if="kind === 'radius'">
+      <div class="si__radius">
+        <span
+          class="si__radius-box"
+          :style="{ borderRadius: `${clampPreviewRadius(numericValue)}px` }"
+          :data-test="`radius-preview-${numericValue ?? 0}`"
+        />
+        <div class="si__corners">
+          <el-input-number
+            v-for="corner in CORNERS"
+            :key="corner"
+            :model-value="numericValue"
+            :min="0"
+            :max="max"
+            :data-test="`radius-corner-${corner}`"
+            @update:model-value="onNumberInput"
+          />
+        </div>
+        <button
+          type="button"
+          class="si__link"
+          :class="{ 'is-linked': linked }"
+          :title="linked ? '已联动：四角同值，点击断开' : '未联动：点击一键同步四角'"
+          :data-test="`radius-link-${linked ? 'on' : 'off'}`"
+          @click="linked = !linked"
+        >🔗</button>
+      </div>
+      <div class="si__chips">
+        <button
+          v-for="preset in resolvedPresets"
+          :key="preset"
+          type="button"
+          class="si-chip"
+          :class="{ 'is-active': numericValue === preset }"
+          :data-test="`radius-chip-${preset}`"
+          @click="emitNumber(preset)"
+        >{{ preset }}</button>
+      </div>
+      <el-input-number
+        class="si__input"
+        :model-value="numericValue"
+        :min="0"
+        :max="max"
+        @update:model-value="onNumberInput"
+      />
+    </template>
+
+    <!-- 间距（padding/margin）：四边联动输入 + 单位（恰好三档，协议允许值）+ 预设档 -->
+    <template v-else>
+      <div class="si__spacing">
+        <div class="si__sides">
+          <el-input-number
+            v-for="side in SIDES"
+            :key="side"
+            :model-value="lengthValue"
+            :min="0"
+            :max="2000"
+            :data-test="`spacing-side-${side}`"
+            @update:model-value="onLengthValueInput"
+          />
+        </div>
+        <button
+          type="button"
+          class="si__link"
+          :class="{ 'is-linked': linked }"
+          :title="linked ? '已联动：四边同值' : '未联动：点击一键同步四边'"
+          :data-test="`spacing-link-${linked ? 'on' : 'off'}`"
+          @click="linked = !linked"
+        >🔗</button>
+        <el-select
+          :model-value="lengthUnit || 'px'"
+          class="si__unit"
+          :data-test="`spacing-unit`"
+          @update:model-value="onUnitInput"
+        >
+          <el-option label="rpx" value="rpx" />
+          <el-option label="px" value="px" />
+          <el-option label="percent" value="percent" />
+        </el-select>
+      </div>
+      <div class="si__chips">
+        <button
+          v-for="preset in resolvedPresets"
+          :key="preset"
+          type="button"
+          class="si-chip"
+          :class="{ 'is-active': lengthValue === preset }"
+          :data-test="`spacing-chip-${preset}`"
+          @click="emitLengthValue(preset)"
+        >{{ preset }}</button>
+      </div>
+    </template>
+  </div>
+</template>
+
+<script setup lang="ts">
+/**
+ * 尺寸/间距配置器：把原来孤零零的 el-input-number 升级成「预设档 + 联动输入 + 可视化」。
+ *
+ * 数据形状与 style-spec 严格对齐，不发明协议外的存储：
+ *  - number/radius：协议里 borderRadius/fontSize 是单一数字 ⇒ 四角输入同绑一个值（联动态），
+ *    断开链接也只展示单值——协议没有 4 个槽位，写不出发不出去的四角各异值；
+ *  - spacing：padding/margin 协议形状是 {value, unit} ⇒ 四边同绑一个 value，单位三档原样保留
+ *    （rpx/px/percent，发布校验同一出处，option 数量被单测钉死为 3）。
+ */
+import { computed, ref } from 'vue'
+
+type SizeInputModel = number | { value?: number, unit?: string } | undefined
+
+const props = withDefaults(defineProps<{
+  kind: 'number' | 'radius' | 'spacing'
+  modelValue?: SizeInputModel
+  presets?: number[]
+  min?: number
+  max?: number
+  step?: number
+}>(), {
+  min: 0,
+  max: 200,
+  step: 1,
+})
+const emit = defineEmits<{ 'update:modelValue': [value: SizeInputModel] }>()
+
+const CORNERS = ['tl', 'tr', 'br', 'bl'] as const
+const SIDES = ['t', 'r', 'b', 'l'] as const
+
+const linked = ref(true)
+
+const DEFAULT_PRESETS: Record<typeof props.kind, number[]> = {
+  number: [12, 14, 16, 18, 20, 24],
+  radius: [0, 4, 8, 12, 16, 24],
+  spacing: [0, 4, 8, 12, 16, 24],
+}
+const resolvedPresets = computed<number[]>(() => props.presets ?? DEFAULT_PRESETS[props.kind] ?? [])
+
+const numericValue = computed<number | undefined>(() =>
+  typeof props.modelValue === 'number' && Number.isFinite(props.modelValue) ? props.modelValue : undefined,
+)
+
+const lengthRecord = computed<{ value?: number, unit?: string }>(() =>
+  typeof props.modelValue === 'object' && props.modelValue !== null
+    ? props.modelValue as { value?: number, unit?: string }
+    : {},
+)
+const lengthValue = computed<number | undefined>(() =>
+  typeof lengthRecord.value.value === 'number' ? lengthRecord.value.value : undefined,
+)
+const lengthUnit = computed<string | undefined>(() => lengthRecord.value.unit)
+
+function clampPreviewRadius(value: number | undefined): number {
+  if (value === undefined || !Number.isFinite(value)) return 0
+  return Math.max(0, Math.min(24, value))
+}
+
+function onNumberInput(value: number | null | undefined): void {
+  emit('update:modelValue', value === null || value === undefined ? undefined : value)
+}
+
+function emitNumber(value: number): void {
+  emit('update:modelValue', value)
+}
+
+function onLengthValueInput(value: number | null | undefined): void {
+  emit('update:modelValue', { ...lengthRecord.value, value: value ?? undefined })
+}
+
+function emitLengthValue(value: number): void {
+  emit('update:modelValue', { ...lengthRecord.value, value })
+}
+
+function onUnitInput(unit: string): void {
+  emit('update:modelValue', { ...lengthRecord.value, unit: unit || undefined })
+}
+</script>
+
+<style scoped>
+.si { display: flex; flex-direction: column; gap: 6px; flex: 1; min-width: 0; }
+.si__chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.si-chip {
+  min-width: 28px;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid #dcdfe6;
+  border-radius: 4px;
+  background: #fff;
+  color: #606266;
+  font-size: 11px;
+  cursor: pointer;
+}
+.si-chip:hover { border-color: #a5b4fc; color: #4f46e5; }
+.si-chip.is-active {
+  border-color: #4f46e5;
+  background: #eef2ff;
+  color: #4f46e5;
+  font-weight: 600;
+}
+.si__input { width: 130px; }
+
+.si__radius, .si__spacing { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.si__radius-box {
+  width: 44px;
+  height: 34px;
+  border: 2px solid #4f46e5;
+  background: #eef2ff;
+  flex: none;
+}
+.si__corners, .si__sides {
+  display: grid;
+  grid-template-columns: repeat(2, auto);
+  gap: 4px;
+}
+.si__sides { grid-template-columns: repeat(4, auto); }
+.si__link {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border: 1px solid #dcdfe6;
+  border-radius: 4px;
+  background: #f5f7fa;
+  cursor: pointer;
+  font-size: 12px;
+}
+.si__link.is-linked { background: #eef2ff; border-color: #a5b4fc; }
+.si__unit { width: 92px; }
+</style>

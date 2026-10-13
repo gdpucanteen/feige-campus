@@ -433,7 +433,7 @@ async function signOut(): Promise<void> {
   try {
     await logout({ scope: 'CURRENT_SESSION' })
   } catch (cause) {
-    ElMessage.warning(`撤销会话未完成，本地令牌已清除：${describeActionFailure(cause)}`)
+    ElMessage.warning(t('admin.v2.login.revokeFailed', { text: describeActionFailure(cause) }))
   } finally {
     // 服务端撤销失败也要清本地：留着一个服务端已不认的令牌只会让后续每个请求都 401
     store.clear()

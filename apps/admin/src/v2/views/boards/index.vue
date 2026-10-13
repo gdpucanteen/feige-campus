@@ -95,7 +95,7 @@ import { createBoard, listBoards } from '../../api/admin'
 import { describeActionFailure } from '../shared/errors'
 import { maskedOrDash, releaseStateTag, releaseStateText } from '../shared/format'
 import { useCursorList } from '../shared/useCursorList'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
 type BoardRow = Schemas['Board']
@@ -108,7 +108,7 @@ const list = useCursorList<BoardRow, Record<string, never>>({
   fetchPage: (query) => listBoards(query),
   filter: () => ({}),
   local: (row) => (row.name ?? '').toLowerCase().includes(nameFilter.value.trim().toLowerCase()),
-  localLabel: '本地筛选（名称过滤只作用于已加载行）',
+  localLabel: t('admin.v2.boards.localFilterLabel'),
 })
 
 function asRow(row: unknown): BoardRow {
@@ -116,7 +116,7 @@ function asRow(row: unknown): BoardRow {
 }
 
 function optional(value: unknown): string {
-  return value === undefined || value === null || value === '' ? '未下发' : String(value)
+  return value === undefined || value === null || value === '' ? t('admin.v2.boards.notIssued') : String(value)
 }
 
 const createVisible = ref(false)
@@ -134,11 +134,11 @@ async function submitCreate(): Promise<void> {
   const name = createForm.value.name.trim()
   const slug = createForm.value.slug.trim()
   if (name === '' || name.length > 32) {
-    createError.value = '板块名称必填且不超过 32 个字符'
+    createError.value = t('admin.v2.boards.nameRequired')
     return
   }
   if (!/^[a-z0-9-]{1,32}$/.test(slug)) {
-    createError.value = 'slug 只允许小写字母、数字与连字符（1~32 个字符）'
+    createError.value = t('admin.v2.boards.slugPattern')
     return
   }
   createError.value = ''
@@ -154,7 +154,7 @@ async function submitCreate(): Promise<void> {
     return
   }
   createVisible.value = false
-  ElMessage.success(`板块「${result.value.name}」已创建`)
+  ElMessage.success(t('admin.v2.boards.created', { name: result.value.name }))
   await list.reload()
 }
 

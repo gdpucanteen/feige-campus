@@ -190,14 +190,14 @@ function envSnippet(channel: ChannelSettings): string {
 async function copySnippet(channel: ChannelSettings): Promise<void> {
   const text = envSnippet(channel)
   if (!navigator.clipboard) {
-    ElMessage.error('当前浏览器不可用剪贴板，请手动展开片段复制')
+    ElMessage.error(t('admin.v2.paymentSettings.clipboardUnavailable'))
     return
   }
   try {
     await navigator.clipboard.writeText(text)
-    ElMessage.success(`已复制「${channel.label}」的 .env 片段（值留空，请填入部署环境 docker-v2/.env 后重启服务）`)
+    ElMessage.success(t('admin.v2.paymentSettings.copied', { channel: channel.label }))
   } catch {
-    ElMessage.error('复制失败：请手动展开片段复制')
+    ElMessage.error(t('admin.v2.paymentSettings.copyFailed'))
   }
 }
 

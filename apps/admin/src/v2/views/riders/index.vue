@@ -84,6 +84,28 @@
               {{ (row as RiderRow).qualificationLevel || '—' }}
             </template>
           </el-table-column>
+          <!-- P3-29 平台半区两列：写入口开了（service-window / service-zone），
+               这里必须让运维看得见当前配置——“骑手接不了单”在管理端要能核对现状。 -->
+          <el-table-column
+            :label="t('admin.v2.riders.colServiceWindow')"
+            min-width="150"
+          >
+            <template #default="{ row }">
+              <span :class="(row as RiderRow).serviceWindowFromMinute === undefined ? 'v2-riders__absent' : ''">
+                {{ serviceWindowText(row as RiderRow) }}
+              </span>
+            </template>
+          </el-table-column>
+          <el-table-column
+            :label="t('admin.v2.riders.colAllowedZone')"
+            min-width="120"
+          >
+            <template #default="{ row }">
+              <span :class="(row as RiderRow).allowedZone ? '' : 'v2-riders__absent'">
+                {{ (row as RiderRow).allowedZone || t('admin.v2.riders.unrestricted') }}
+              </span>
+            </template>
+          </el-table-column>
           <el-table-column
             :label="t('admin.v2.riders.colBalance')"
             min-width="140"
@@ -139,6 +161,32 @@
                   @click="openDeny(row as RiderRow)"
                 >
                   {{ t('admin.v2.riders.deny') }}
+                </el-button>
+                <!-- P1-13：资质等级调整（此前 qualification_level 只有建档一个写入点且恒 BASIC，
+                     requiredRiderTier>=2 的订单永久无人可接）。只作用于已审批档案（ACTIVE/SUSPENDED）——
+                     待审/已驳回档案服务端 409 提示先审批，本页先挡住这种必然失败的请求。 -->
+                <el-button
+                  size="small"
+                  :disabled="busy || !qualifiable((row as RiderRow).state)"
+                  @click="openQualify(row as RiderRow)"
+                >
+                  {{ t('admin.v2.riders.qualify') }}
+                </el-button>
+                <!-- P3-29 可服务时段 / 可服务区域：同样只作用于已审批档案
+                     （待审/已驳回档案服务端 409 提示先审批，本页先挡）。 -->
+                <el-button
+                  size="small"
+                  :disabled="busy || !qualifiable((row as RiderRow).state)"
+                  @click="openServiceWindow(row as RiderRow)"
+                >
+                  {{ t('admin.v2.riders.serviceWindow') }}
+                </el-button>
+                <el-button
+                  size="small"
+                  :disabled="busy || !qualifiable((row as RiderRow).state)"
+                  @click="openServiceZone(row as RiderRow)"
+                >
+                  {{ t('admin.v2.riders.serviceZone') }}
                 </el-button>
               </div>
             </template>
@@ -331,6 +379,141 @@
         <el-button type="danger" :disabled="busy" @click="confirmDeny">{{ t('admin.v2.riders.confirmDeny') }}</el-button>
       </template>
     </el-dialog>
+
+    <!-- P1-13 调整资质等级（敏感写操作：理由 + 审批引用进 operation_audit；降级同径） -->
+    <el-dialog
+      v-model="qualifyOpen"
+      :title="t('admin.v2.riders.qualifyTitle')"
+      width="520px"
+      :close-on-click-modal="false"
+    >
+      <p class="v2-riders__fact">
+        {{ t('admin.v2.riders.factState', { handle: qualifyTarget.handle || qualifyTarget.userId, state: stateText(qualifyTarget.state) }) }}
+      </p>
+      <p class="v2-riders__hint">
+        {{ t('admin.v2.riders.qualifyHint') }}
+      </p>
+      <el-form>
+        <el-form-item :label="t('admin.v2.riders.labelQualificationLevel')">
+          <el-select v-model="qualifyLevel" style="width: 100%">
+            <el-option
+              v-for="level in QUALIFICATION_LEVEL_DOMAIN"
+              :key="level"
+              :label="qualificationLevelText(level)"
+              :value="level"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.riders.labelApprovalId')">
+          <el-input v-model="qualifyApprovalId" :placeholder="t('admin.v2.riders.qualifyApprovalPlaceholder')" />
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.riders.labelQualifyReason')">
+          <el-input
+            v-model="qualifyReason"
+            type="textarea"
+            :rows="3"
+            maxlength="500"
+            show-word-limit
+            :placeholder="t('admin.v2.riders.qualifyReasonPlaceholder')"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button :disabled="busy" @click="qualifyOpen = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button type="primary" :disabled="busy" @click="confirmQualify">{{ t('admin.v2.riders.confirmQualify') }}</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- P3-29 配置可服务时段（当日分钟窗口；与校园区域闸同一把尺子） -->
+    <el-dialog
+      v-model="serviceWindowOpen"
+      :title="t('admin.v2.riders.serviceWindowTitle')"
+      width="520px"
+      :close-on-click-modal="false"
+    >
+      <p class="v2-riders__fact">
+        {{ t('admin.v2.riders.factState', { handle: serviceWindowTarget.handle || serviceWindowTarget.userId, state: stateText(serviceWindowTarget.state) }) }}
+      </p>
+      <p class="v2-riders__hint">
+        {{ t('admin.v2.riders.serviceWindowHint') }}
+      </p>
+      <el-form>
+        <el-form-item :label="t('admin.v2.riders.labelServiceWindowFrom')">
+          <el-select v-model="serviceWindowFrom" style="width: 100%" filterable clearable>
+            <el-option
+              v-for="minute in MINUTE_OPTIONS"
+              :key="minute"
+              :label="minuteText(minute)"
+              :value="minute"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.riders.labelServiceWindowTo')">
+          <el-select v-model="serviceWindowTo" style="width: 100%" filterable clearable>
+            <el-option
+              v-for="minute in MINUTE_OPTIONS"
+              :key="minute"
+              :label="minuteText(minute)"
+              :value="minute"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.riders.labelApprovalId')">
+          <el-input v-model="serviceWindowApprovalId" :placeholder="t('admin.v2.riders.qualifyApprovalPlaceholder')" />
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.riders.labelQualifyReason')">
+          <el-input
+            v-model="serviceWindowReason"
+            type="textarea"
+            :rows="3"
+            maxlength="500"
+            show-word-limit
+            :placeholder="t('admin.v2.riders.qualifyReasonPlaceholder')"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button :disabled="busy" @click="serviceWindowOpen = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button type="primary" :disabled="busy" @click="confirmServiceWindow">{{ t('admin.v2.riders.confirmServiceWindow') }}</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- P3-29 配置可服务校园区域（空 = 取消限制） -->
+    <el-dialog
+      v-model="serviceZoneOpen"
+      :title="t('admin.v2.riders.serviceZoneTitle')"
+      width="520px"
+      :close-on-click-modal="false"
+    >
+      <p class="v2-riders__fact">
+        {{ t('admin.v2.riders.factState', { handle: serviceZoneTarget.handle || serviceZoneTarget.userId, state: stateText(serviceZoneTarget.state) }) }}
+      </p>
+      <p class="v2-riders__hint">
+        {{ t('admin.v2.riders.serviceZoneHint') }}
+      </p>
+      <el-form>
+        <el-form-item :label="t('admin.v2.riders.labelAllowedZone')">
+          <el-input v-model="serviceZoneName" maxlength="64" show-word-limit :placeholder="t('admin.v2.riders.allowedZonePlaceholder')" />
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.riders.labelApprovalId')">
+          <el-input v-model="serviceZoneApprovalId" :placeholder="t('admin.v2.riders.qualifyApprovalPlaceholder')" />
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.riders.labelQualifyReason')">
+          <el-input
+            v-model="serviceZoneReason"
+            type="textarea"
+            :rows="3"
+            maxlength="500"
+            show-word-limit
+            :placeholder="t('admin.v2.riders.qualifyReasonPlaceholder')"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button :disabled="busy" @click="serviceZoneOpen = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button type="primary" :disabled="busy" @click="confirmServiceZone">{{ t('admin.v2.riders.confirmServiceZone') }}</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -346,15 +529,27 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
-import { approveErrandRider, denyErrandRider, listAdminRiders, getAdminUserErrandProfile, suspendErrandRider } from '../../api/admin'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import { approveErrandRider, denyErrandRider, listAdminRiders, getAdminUserErrandProfile, setErrandRiderQualification, setErrandRiderServiceWindow, setErrandRiderServiceZone, suspendErrandRider } from '../../api/admin'
+import type { components } from '@api-schema'
 import { useCursorList } from '../shared/useCursorList'
-import { formatMoneyMinor, formatRfc3339, RIDER_STATE_DOMAIN } from '../shared/format'
+import { formatMoneyMinor, formatRfc3339, RIDER_QUALIFICATION_LEVEL_DOMAIN, RIDER_STATE_DOMAIN } from '../shared/format'
 
 type Schemas = components['schemas']
 type RiderRow = Schemas['AdminRiderRow']
 type AdminRiderState = Schemas['AdminRiderState']
 type ErrandUserProfile = Schemas['AdminErrandUserProfile']
+type QualificationLevel = NonNullable<RiderRow['qualificationLevel']>
+const QUALIFICATION_LEVEL_DOMAIN = RIDER_QUALIFICATION_LEVEL_DOMAIN as readonly QualificationLevel[]
+
+const QUALIFICATION_LEVEL_TEXT: Record<QualificationLevel, string> = {
+  BASIC: '基础',
+  VERIFIED: '认证',
+  PRO: '专业',
+}
+
+function qualificationLevelText(level: string | undefined): string {
+  return level ? (QUALIFICATION_LEVEL_TEXT[level as QualificationLevel] ?? level) : '—'
+}
 
 const { t } = useI18n()
 
@@ -573,12 +768,204 @@ async function confirmDeny(): Promise<void> {
   }
 }
 
+// P1-13 资质等级调整（此前 qualification_level 恒 BASIC ⇒ requiredRiderTier>=2 的订单永久无人可接）
+const qualifyOpen = ref(false)
+const qualifyTarget = ref<RiderRow>(EMPTY_ROW)
+const qualifyLevel = ref<QualificationLevel>('BASIC')
+const qualifyApprovalId = ref('')
+const qualifyReason = ref('')
+
+/** 只有已审批档案可调等级：ACTIVE / SUSPENDED。待审/已驳回档案服务端 409，本页先挡。 */
+function qualifiable(state: string | undefined): boolean {
+  return state === 'ACTIVE' || state === 'SUSPENDED'
+}
+
+function openQualify(row: RiderRow): void {
+  qualifyTarget.value = row
+  qualifyLevel.value = (row.qualificationLevel as QualificationLevel) || 'BASIC'
+  qualifyApprovalId.value = ''
+  qualifyReason.value = ''
+  qualifyOpen.value = true
+}
+
+function prepareQualify(): { ok: true; body: Schemas['ErrandRiderQualificationRequest'] } | { ok: false; warning: string } {
+  if (!qualifiable(qualifyTarget.value.state)) {
+    return { ok: false as const, warning: '仅已审批档案可调整资质等级，请先审批（服务端同样会 409，本页不发这种请求）' }
+  }
+  const approval = qualifyApprovalId.value.trim()
+  if (approval === '') return { ok: false as const, warning: '调整必须携带审批单 approvalId（服务端缺位即 409）' }
+  const reason = qualifyReason.value.trim()
+  if (reason.length < 2 || reason.length > 500) return { ok: false as const, warning: '调整理由需 2~500 字' }
+  return { ok: true as const, body: { level: qualifyLevel.value, approvalId: approval, reason } }
+}
+
+async function confirmQualify(): Promise<void> {
+  const prepared = prepareQualify()
+  if (!prepared.ok) {
+    ElMessage.warning(prepared.warning)
+    return
+  }
+  busy.value = true
+  try {
+    await setErrandRiderQualification(qualifyTarget.value.userId, prepared.body)
+    qualifyOpen.value = false
+    ElMessage.success(`资质等级已调整为 ${qualificationLevelText(qualifyLevel.value)}`)
+    await list.reload()
+  } catch (cause) {
+    ElMessage.error(cause instanceof Error ? cause.message : String(cause))
+  } finally {
+    busy.value = false
+  }
+}
+
+// P3-29 可服务时段 / 可服务区域
+//
+// 两个字段在此前零写入口（active_from/active_to 恒 NULL ⇒ 时段判定恒真、
+// OUT_OF_SERVICE_WINDOW 是死决策码；allowed_zone 零写入口 + 零判定读者）。
+// 单位取当日分钟（0~1439），与校园区域配置同一把尺子。
+const MINUTE_OPTIONS: number[] = Array.from({ length: 96 }, (_unused, index) => index * 15)
+
+function minuteText(minute: number): string {
+  const h = String(Math.floor(minute / 60)).padStart(2, '0')
+  const m = String(minute % 60).padStart(2, '0')
+  return `${h}:${m}`
+}
+
+/** 行内回显当前时段：两端皆空 = 不限制（历史行即此）；from > to 会标出跳零点。 */
+function serviceWindowText(row: RiderRow): string {
+  const from = row.serviceWindowFromMinute
+  const to = row.serviceWindowToMinute
+  if (from === undefined && to === undefined) return t('admin.v2.riders.unrestricted')
+  const fromText = from === undefined ? '00:00' : minuteText(from)
+  const toText = to === undefined ? '24:00' : minuteText(to)
+  const crossMidnight = from !== undefined && to !== undefined && from > to
+  return `${fromText}–${toText}${crossMidnight ? t('admin.v2.riders.crossMidnight') : ''}`
+}
+
+const serviceWindowOpen = ref(false)
+const serviceWindowTarget = ref<RiderRow>(EMPTY_ROW)
+const serviceWindowFrom = ref<number | undefined>(undefined)
+const serviceWindowTo = ref<number | undefined>(undefined)
+const serviceWindowApprovalId = ref('')
+const serviceWindowReason = ref('')
+
+const serviceZoneOpen = ref(false)
+const serviceZoneTarget = ref<RiderRow>(EMPTY_ROW)
+const serviceZoneName = ref('')
+const serviceZoneApprovalId = ref('')
+const serviceZoneReason = ref('')
+
+function openServiceWindow(row: RiderRow): void {
+  serviceWindowTarget.value = row
+  serviceWindowFrom.value = row.serviceWindowFromMinute
+  serviceWindowTo.value = row.serviceWindowToMinute
+  serviceWindowApprovalId.value = ''
+  serviceWindowReason.value = ''
+  serviceWindowOpen.value = true
+}
+
+function prepareServiceWindow(): { ok: true; body: Schemas['ErrandRiderServiceWindowRequest'] } | { ok: false; warning: string } {
+  if (!qualifiable(serviceWindowTarget.value.state)) {
+    return { ok: false as const, warning: '仅已审批档案可配置可服务时段，请先审批（服务端同样会 409，本页不发这种请求）' }
+  }
+  const from = serviceWindowFrom.value
+  const to = serviceWindowTo.value
+  // 零宽窗口（from == to）等价于“永关”，而骑手侧只会看到“此刻不在可服务时段内”——无法自证，故前端先挡。
+  if (from !== undefined && to !== undefined && from === to) {
+    return { ok: false as const, warning: '起止时刻相同是零宽窗口（等于永关）；不限制请两个都清空' }
+  }
+  const approval = serviceWindowApprovalId.value.trim()
+  if (approval === '') return { ok: false as const, warning: '配置必须携带审批单 approvalId（服务端缺位即 409）' }
+  const reason = serviceWindowReason.value.trim()
+  if (reason.length < 2 || reason.length > 500) return { ok: false as const, warning: '配置理由需 2~500 字' }
+  return {
+    ok: true as const,
+    body: {
+      activeFromMinute: from,
+      activeToMinute: to,
+      approvalId: approval,
+      reason,
+    },
+  }
+}
+
+async function confirmServiceWindow(): Promise<void> {
+  const prepared = prepareServiceWindow()
+  if (!prepared.ok) {
+    ElMessage.warning(prepared.warning)
+    return
+  }
+  busy.value = true
+  try {
+    await setErrandRiderServiceWindow(serviceWindowTarget.value.userId, prepared.body)
+    serviceWindowOpen.value = false
+    ElMessage.success(`可服务时段已更新：${serviceWindowText(serviceWindowTarget.value)}`)
+    await list.reload()
+  } catch (cause) {
+    ElMessage.error(cause instanceof Error ? cause.message : String(cause))
+  } finally {
+    busy.value = false
+  }
+}
+
+function openServiceZone(row: RiderRow): void {
+  serviceZoneTarget.value = row
+  serviceZoneName.value = row.allowedZone ?? ''
+  serviceZoneApprovalId.value = ''
+  serviceZoneReason.value = ''
+  serviceZoneOpen.value = true
+}
+
+function prepareServiceZone(): { ok: true; body: Schemas['ErrandRiderServiceZoneRequest'] } | { ok: false; warning: string } {
+  if (!qualifiable(serviceZoneTarget.value.state)) {
+    return { ok: false as const, warning: '仅已审批档案可配置可服务区域，请先审批（服务端同样会 409，本页不发这种请求）' }
+  }
+  const zone = serviceZoneName.value.trim()
+  if (zone.length > 64) return { ok: false as const, warning: '区域名长度必须落在 1~64' }
+  const approval = serviceZoneApprovalId.value.trim()
+  if (approval === '') return { ok: false as const, warning: '配置必须携带审批单 approvalId（服务端缺位即 409）' }
+  const reason = serviceZoneReason.value.trim()
+  if (reason.length < 2 || reason.length > 500) return { ok: false as const, warning: '配置理由需 2~500 字' }
+  return {
+    ok: true as const,
+    body: {
+      allowedZone: zone === '' ? undefined : zone,
+      approvalId: approval,
+      reason,
+    },
+  }
+}
+
+async function confirmServiceZone(): Promise<void> {
+  const prepared = prepareServiceZone()
+  if (!prepared.ok) {
+    ElMessage.warning(prepared.warning)
+    return
+  }
+  busy.value = true
+  try {
+    await setErrandRiderServiceZone(serviceZoneTarget.value.userId, prepared.body)
+    serviceZoneOpen.value = false
+    ElMessage.success(`可服务区域已更新：${serviceZoneName.value.trim() || t('admin.v2.riders.unrestricted')}`)
+    await list.reload()
+  } catch (cause) {
+    ElMessage.error(cause instanceof Error ? cause.message : String(cause))
+  } finally {
+    busy.value = false
+  }
+}
+
 defineExpose({
   list, stateFilter, profileOpen, profilePhase, profileReason, loadProfile, openProfile, profileLoading, RIDER_STATE_TEXT,
   busy,
   approveOpen, approveTarget, approveApprovalId, approveReason, openApprove, prepareApprove, confirmApprove,
   suspendOpen, suspendTarget, suspendLifting, suspendUntil, suspendApprovalId, suspendReason, openSuspend, prepareSuspend, confirmSuspend,
   denyOpen, denyTarget, denyApprovalId, denyReason, openDeny, prepareDeny, confirmDeny,
+  qualifyOpen, qualifyTarget, qualifyLevel, qualifyApprovalId, qualifyReason, qualifiable, openQualify, prepareQualify, confirmQualify, qualificationLevelText, QUALIFICATION_LEVEL_TEXT,
+  serviceWindowOpen, serviceWindowTarget, serviceWindowFrom, serviceWindowTo, serviceWindowApprovalId, serviceWindowReason,
+  openServiceWindow, prepareServiceWindow, confirmServiceWindow, serviceWindowText, minuteText, MINUTE_OPTIONS,
+  serviceZoneOpen, serviceZoneTarget, serviceZoneName, serviceZoneApprovalId, serviceZoneReason,
+  openServiceZone, prepareServiceZone, confirmServiceZone,
 })
 
 onMounted(() => {

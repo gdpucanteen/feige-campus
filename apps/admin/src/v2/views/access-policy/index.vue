@@ -101,7 +101,7 @@ import { getAccessPolicy, updateAccessPolicy, type SchoolAccessPolicy } from '..
 import { me } from '../../api/auth'
 import { describeActionFailure, describeLoadFailure, presentError } from '../shared/errors'
 import { formatRfc3339 } from '../shared/format'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
 /** 契约 SchoolAccessPolicyMode：候选值直接取自生成类型，页面编不出服务端不收的模式。 */

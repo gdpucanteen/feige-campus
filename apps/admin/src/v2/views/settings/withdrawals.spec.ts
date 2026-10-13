@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createGlobalConfig } from '@/test/mount-helper'
 import { V2ApiError } from '../../api/client'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
 type WithdrawalRow = Schemas['AdminWithdrawalRecord']
@@ -25,8 +25,6 @@ vi.mock('element-plus', () => ({
   ElMessage: mockElMessage,
   ElMessageBox: { prompt: (...args: unknown[]) => mockPrompt(...args) },
 }))
-
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
 
 const WITHDRAWAL_ID = '0198cccc-7bbb-7ccc-8ddd-eeeeffff0001'
 const WALLET_ID = '0198cccc-7bbb-7ccc-8ddd-eeeeffff0002'

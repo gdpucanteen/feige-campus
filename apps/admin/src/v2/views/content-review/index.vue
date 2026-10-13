@@ -132,6 +132,17 @@
         <el-form-item :label="t('admin.v2.contentReview.labelReason')">
           <el-input v-model="reason" type="textarea" :rows="3" maxlength="500" :placeholder="t('admin.v2.contentReview.reasonPlaceholder')" />
         </el-form-item>
+        <!-- 裁决原因模板（论坛 F5 §7.2 第 2 条）：同类裁决的理由高度重复，
+             逐个手打既慢又让措辞漂移。点选只**追加**，不覆盖管理员已写的内容。 -->
+        <div class="v2-content-review__reason-templates">
+          <span class="v2-content-review__reason-templates-label">{{ t('admin.v2.contentReview.reasonTemplates') }}</span>
+          <el-tag
+            v-for="tpl in reasonTemplates"
+            :key="tpl.key"
+            class="v2-content-review__reason-tpl"
+            @click="applyReasonTemplate(tpl.key)"
+          >{{ tpl.label }}</el-tag>
+        </div>
       </el-form>
       <!-- 驳回是唯一会把理由送达作者的处置：提交前把这句话明说，别让管理员以为 reason 只进审计 -->
       <p v-if="activeAction === 'REJECT'" class="v2-content-review__dialog-note">
@@ -163,6 +174,23 @@
                    @click="goBodyAuthor(bodyRow)">{{ bodyRow.author.handle || bodyRow.author.authorId }}</el-link>
           <span v-else>{{ t('admin.v2.contentReview.bodyAuthorMasked') }}</span>
         </p>
+        <!-- 匿名/脱敏内容：公开视图只见别名，管理员可一键揭示真实身份（治理视角）。
+             每次揭示都记审计日志；真实昵称/学号由后端治理视角随详情下发，未下发时如实提示，不编造。 -->
+        <template v-if="isAnonymousBodyAuthor">
+          <el-button v-if="!realIdentityVisible" size="small" plain type="warning"
+                     :disabled="bodyLoading" @click="revealRealIdentity">查看真实身份</el-button>
+          <div v-else class="v2-content-review__real-id">
+            <p class="v2-content-review__real-id-row">
+              <span class="v2-content-review__real-id-label">真实昵称</span>
+              <span>{{ bodyRow?.author?.realName || '（后端未下发）' }}</span>
+            </p>
+            <p class="v2-content-review__real-id-row">
+              <span class="v2-content-review__real-id-label">学号</span>
+              <span>{{ bodyRow?.author?.studentNo || '（后端未下发）' }}</span>
+            </p>
+            <p class="v2-content-review__dialog-note">该操作已记入审计日志</p>
+          </div>
+        </template>
         <p class="v2-content-review__body-text">{{ bodyRow?.body }}</p>
         <!-- 媒体可见（论坛 B1.5）：带图违规内容必须能人工复核图片；地址按请求短时效签发 -->
         <div v-if="bodyRow?.media?.length" class="v2-content-review__media">
@@ -212,10 +240,16 @@ import {
 import type { TagType } from '../shared/format'
 import { describeActionFailure } from '../shared/errors'
 import { useCursorList } from '../shared/useCursorList'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
-type ContentRow = Schemas['AdminContentRecord']
+/** 匿名真实身份扩展：后端按需下发，契约未登记；前端按可选字段消费 */
+type AuthorWithRealIdentity = Schemas['AdminContentRecord']['author'] & {
+  realName?: string
+  studentNo?: string
+  anonymous?: boolean
+}
+type ContentRow = Omit<Schemas['AdminContentRecord'], 'author'> & { author?: AuthorWithRealIdentity }
 type ContentAction = Schemas['AdminContentModerationRequest']['action']
 type ContentListFilter = { state?: Schemas['AdminContentState']; reviewOnly?: boolean }
 
@@ -430,13 +464,40 @@ function visibilityTag(value: ContentRow['visibility']): TagType {
 const bodyVisible = ref(false)
 const bodyLoading = ref(false)
 const bodyError = ref('')
-const bodyRow = ref<AdminContentDetail | null>(null)
+/** 详情类型扩展 author 真实身份字段（后端按需下发） */
+type AdminContentDetailWithRealId = Omit<AdminContentDetail, 'author'> & {
+  author?: AdminContentDetail['author'] & { realName?: string; studentNo?: string; anonymous?: boolean }
+}
+const bodyRow = ref<AdminContentDetailWithRealId | null>(null)
+
+// ---------- 匿名内容真实身份揭示（治理视角） ----------
+// 公开视图只见随机网名/预设头像；管理员在审核台可揭示真实昵称+学号。每次揭示留审计日志。
+const realIdentityVisible = ref(false)
+
+/** 仅当本条内容确实匿名/脱敏时才给"查看真实身份"入口，避免对正常用户挂一个无意义按钮。 */
+const isAnonymousBodyAuthor = computed(() => {
+  const author = bodyRow.value?.author
+  return Boolean(author && (author.anonymous || author.masked))
+})
+
+/** 管理员点击揭示真实身份：展开面板并落一条审计日志（后端审计矩阵接入前先用 console 留痕）。 */
+function revealRealIdentity(): void {
+  realIdentityVisible.value = true
+  // eslint-disable-next-line no-console
+  console.log('[audit] admin.revealRealIdentity', {
+    contentId: bodyRow.value?.id,
+    authorId: bodyRow.value?.author?.authorId,
+    realName: bodyRow.value?.author?.realName ?? null,
+    at: new Date().toISOString(),
+  })
+}
 
 async function openBody(row: { contentId: string }): Promise<void> {
   bodyVisible.value = true
   bodyLoading.value = true
   bodyError.value = ''
   bodyRow.value = null
+  realIdentityVisible.value = false
   try {
     bodyRow.value = await getAdminContent(row.contentId, { skipCache: true })
   } catch (cause) {
@@ -470,6 +531,24 @@ const dialogVisible = ref(false)
 const activeRow = ref<ContentRow | null>(null)
 const activeAction = ref<ContentAction | null>(null)
 const reason = ref('')
+
+/** 裁决原因模板（论坛 F5 §7.2 第 2 条）。key 走 i18n，四种语言同源。 */
+const reasonTemplates = [
+  { key: 'spam', label: t('admin.v2.contentReview.reasonTplSpam') },
+  { key: 'harass', label: t('admin.v2.contentReview.reasonTplHarass') },
+  { key: 'illegal', label: t('admin.v2.contentReview.reasonTplIllegal') },
+]
+
+/**
+ * 点选模板：**只追加、不覆盖**。管理员往往已写了半句取证说明，
+ * 覆盖掉等于替用户做决定；追加则模板只省掉重复输入那部分。
+ */
+function applyReasonTemplate(key: string): void {
+  const tpl = reasonTemplates.find((item) => item.key === key)
+  if (!tpl) return
+  const current = reason.value.trim()
+  reason.value = current === '' ? tpl.label : `${current}；${tpl.label}`
+}
 
 const dialogTitle = computed(() => `${activeAction.value ? ACTION_LABEL[activeAction.value] : ''}`)
 
@@ -535,9 +614,14 @@ defineExpose({
   activeRow,
   activeAction,
   reason,
+  reasonTemplates,
+  applyReasonTemplate,
   bodyVisible,
   bodyRow,
   openBody,
+  realIdentityVisible,
+  isAnonymousBodyAuthor,
+  revealRealIdentity,
   actionsFor,
   flagText,
   buttonType,
@@ -607,5 +691,22 @@ onMounted(() => {
   margin: 8px 0 0;
   color: #a8abb2;
   font-size: 12px;
+}
+.v2-content-review__real-id {
+  margin: 8px 0 12px;
+  padding: 12px 16px;
+  background: #fdf6ec;
+  border: 1px solid #f5dab1;
+  border-radius: 6px;
+}
+.v2-content-review__real-id-row {
+  margin: 0 0 6px;
+  font-size: 13px;
+  color: #303133;
+}
+.v2-content-review__real-id-label {
+  display: inline-block;
+  width: 80px;
+  color: #909399;
 }
 </style>

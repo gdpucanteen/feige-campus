@@ -9,12 +9,14 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 
 /** te() 的返回值可在用例间切换，用来分别观察「键存在 / 键缺失」两条路径。 */
 const probe = vi.hoisted(() => ({ hasKey: true }))
 
-vi.mock('vue-i18n', () => ({
+// 透传真实模块（保留 createI18n 等导出，供 vitest.setup 的测试 i18n 插件使用），只覆盖 useI18n。
+vi.mock('vue-i18n', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('vue-i18n')>()),
   useI18n: () => ({
     // 返回值带上可辨识的包裹符，一眼看出渲染出的是 i18n 结果还是裸键
     t: (key: string) => `«${key}»`,

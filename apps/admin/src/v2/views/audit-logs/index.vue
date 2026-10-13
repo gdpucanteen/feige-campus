@@ -204,7 +204,7 @@ import {
 } from '../shared/format'
 import { describeActionFailure } from '../shared/errors'
 import { useCursorList } from '../shared/useCursorList'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
 type AuditRow = Schemas['AuditLog']
@@ -213,11 +213,11 @@ type Query = { actorId?: string; action?: string; from?: string; to?: string; st
 
 const { t } = useI18n()
 
-const SCOPE_NOTICE = '缺省只查询「当前登录管理员本人」的审计事实：服务端把空的 actorId 解释为本人，不是全平台。'
-const FILTER_NOTICE = '动作名、时间窗与结论三样都由服务端参与查询（真进程复现：action 是精确匹配，写前缀或子串查不到任何行；时间窗按 RFC3339 比较）——改完条件要按「查询」重取一次，不是在已加载行里筛；结论下拉是离散选择，一改就重取，不会拿旧游标配新条件。'
+const SCOPE_NOTICE = t('admin.v2.auditLogs.actorNote')
+const FILTER_NOTICE = t('admin.v2.auditLogs.queryNote')
 const STATE_NOTICE =
-  '「结果」取 operation_audit.outcome（V28）：被拒绝＝门禁把这次动作拒了（MFA 缺失/校验码错、跨校无权、审批引用不合格）；'
-  + '「结论不可考」＝该行写在补列之前，库里没留下结论，不是"已执行"。两种都可以直接当筛选条件选（FAILED 不提供：本系统今天不写它）。'
+  t('admin.v2.auditLogs.outcomeNote')
+  + t('admin.v2.auditLogs.unknownNote')
 const EXPORT_ARTIFACT_NOTICE = capabilityNotice('POST /api/v2/admin/exports#downloadUrl') ?? ''
 /**
  * 导出能力按**资源逐项**判定（登记 key = `POST /api/v2/admin/exports#<RESOURCE>`）。
@@ -246,9 +246,9 @@ const stateFilter = ref<'' | AuditStateFilter>('')
  * 契约加一格而这里没补文案就在 `check:ts` 阶段红，而不是到页面上变成一个没有标签的裸值。
  */
 const AUDIT_STATE_FILTER_LABELS: Record<AuditStateFilter, string> = {
-  APPLIED: '已执行',
-  DENIED: '被拒绝（门禁挡下的那些动作）',
-  UNKNOWN: '结论不可考（早于 V28）',
+  APPLIED: t('admin.v2.auditLogs.outcomeAppliedOption'),
+  DENIED: t('admin.v2.auditLogs.outcomeDeniedOption'),
+  UNKNOWN: t('admin.v2.auditLogs.outcomeUnknownOption'),
 }
 const AUDIT_STATE_FILTERS: ReadonlyArray<{ value: AuditStateFilter; label: string }> =
   AUDIT_FILTER_STATE_DOMAIN.map((value) => ({ value, label: AUDIT_STATE_FILTER_LABELS[value] }))
@@ -272,11 +272,11 @@ const list = useCursorList<AuditRow, Query>({
 function queryGuard(): string | undefined {
   const actor = actorId.value.trim()
   if (actor !== '' && !isUuidV7(actor)) {
-    return '操作者账号 ID 必须是 UUIDv7 形状（形如 0197…-7…-…）：这个值服务端会直接拒绝'
+    return t('admin.v2.auditLogs.actorIdFormat')
   }
   for (const value of [timeFrom.value.trim(), timeTo.value.trim()]) {
     if (value !== '' && !isRfc3339(value)) {
-      return '时间窗必须是带时区偏移的 RFC3339，例如 2026-09-01T00:00:00Z'
+      return t('admin.v2.auditLogs.timeWindowFormat')
     }
   }
   return undefined
@@ -334,13 +334,13 @@ function prepareExport(): { ok: true; body: Schemas['ExportCreateRequest'] } | {
     .map((item) => item.trim())
     .filter((item) => item !== '')
   if (columns.length === 0) {
-    return { ok: false as const, warning: '必须登记列清单（服务端据此核对脱敏列，缺列直接 400）' }
+    return { ok: false as const, warning: t('admin.v2.auditLogs.columnsRequired') }
   }
   const from = exportForm.value.from.trim()
   const to = exportForm.value.to.trim()
   for (const value of [from, to]) {
     if (value !== '' && !isRfc3339(value)) {
-      return { ok: false as const, warning: '时间窗必须是带时区偏移的 RFC3339，例如 2026-09-01T00:00:00Z' }
+      return { ok: false as const, warning: t('admin.v2.auditLogs.timeWindowFormat') }
     }
   }
   return {
@@ -374,7 +374,7 @@ async function submitExport(): Promise<void> {
     job.value = result
     exportVisible.value = false
     jobVisible.value = true
-    ElMessage.success(`导出任务已受理（${exportStateText(result.state)}）`)
+    ElMessage.success(t('admin.v2.auditLogs.exportAccepted', { state: exportStateText(result.state) }))
   } catch (cause) {
     ElMessage.error(describeActionFailure(cause))
   } finally {

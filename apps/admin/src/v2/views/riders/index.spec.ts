@@ -7,7 +7,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createGlobalConfig } from '@/test/mount-helper'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
 type RiderRow = Schemas['AdminRiderRow']
@@ -22,10 +22,14 @@ const mockAdminApi = {
   approveErrandRider: vi.fn(),
   suspendErrandRider: vi.fn(),
   denyErrandRider: vi.fn(),
+  // P1-13：资质等级调整（此前 qualification_level 只有建档一个写入点且恒 BASIC）
+  setErrandRiderQualification: vi.fn(),
+  // P3-29：可服务时段 / 可服务区域（active_from/active_to 零写入口；allowed_zone 零写入口 + 零判定读者）
+  setErrandRiderServiceWindow: vi.fn(),
+  setErrandRiderServiceZone: vi.fn(),
 }
 vi.mock('../../api/admin', () => mockAdminApi)
 
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
 const mockRouterPush = vi.fn()
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: mockRouterPush }) }))
 
@@ -87,6 +91,30 @@ beforeEach(() => {
     state: 'APPLIED',
     auditLogId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff00au',
     message: '已驳回，骑手可补件后重新提交审核',
+    occurredAt: '2026-10-08T01:00:00Z',
+  } as Schemas['AdminActionReceipt'])
+  mockAdminApi.setErrandRiderQualification.mockResolvedValue({
+    receiptId: ID,
+    action: 'ERRAND_RIDER_QUALIFY',
+    state: 'APPLIED',
+    auditLogId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff00au',
+    message: '骑手资质等级已调整为 VERIFIED',
+    occurredAt: '2026-10-08T01:00:00Z',
+  } as Schemas['AdminActionReceipt'])
+  mockAdminApi.setErrandRiderServiceWindow.mockResolvedValue({
+    receiptId: ID,
+    action: 'ERRAND_RIDER_SERVICE_WINDOW',
+    state: 'APPLIED',
+    auditLogId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff00au',
+    message: '可服务时段已配置',
+    occurredAt: '2026-10-08T01:00:00Z',
+  } as Schemas['AdminActionReceipt'])
+  mockAdminApi.setErrandRiderServiceZone.mockResolvedValue({
+    receiptId: ID,
+    action: 'ERRAND_RIDER_SERVICE_ZONE',
+    state: 'APPLIED',
+    auditLogId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff00au',
+    message: '可服务区域已配置',
     occurredAt: '2026-10-08T01:00:00Z',
   } as Schemas['AdminActionReceipt'])
 })
@@ -243,6 +271,234 @@ describe('骑手列表页（V2）', () => {
     expect(wrapper.vm.busy).toBe(false)
     // 词表：DENIED 有中文标签（状态列与筛选下拉共用 stateText）
     expect(wrapper.vm.RIDER_STATE_TEXT.DENIED).toBe('已驳回')
+    wrapper.unmount()
+  })
+
+  // ------------------------------------------------------------------ P1-13 资质等级调整
+
+  it('调整资质：待审/已驳回档案不发请求；缺审批单或理由过短也不发', async () => {
+    const wrapper = await mountPage()
+    // 待审档案：服务端 409 提示先审批，本页先挡住这种必然失败的请求
+    wrapper.vm.openQualify(rider({ state: 'PENDING' }))
+    wrapper.vm.qualifyApprovalId = APPROVAL
+    wrapper.vm.qualifyReason = '通过实操考核，准予升级'
+    await wrapper.vm.confirmQualify()
+    expect(mockAdminApi.setErrandRiderQualification).not.toHaveBeenCalled()
+
+    // 缺审批单：理由合法但 approvalId 为空——注意 openQualify 会把两个输入都清空，
+    // 所以这里必须显式补一个合法理由，否则命中的是理由前置、审批单前置仍是摆设
+    wrapper.vm.openQualify(rider({ state: 'ACTIVE' }))
+    wrapper.vm.qualifyReason = '通过实操考核，准予升级'
+    wrapper.vm.qualifyApprovalId = ''
+    await wrapper.vm.confirmQualify()
+    expect(mockAdminApi.setErrandRiderQualification).not.toHaveBeenCalled()
+
+    // 理由过短：审批单合法
+    wrapper.vm.qualifyApprovalId = APPROVAL
+    wrapper.vm.qualifyReason = '短'
+    await wrapper.vm.confirmQualify()
+    expect(mockAdminApi.setErrandRiderQualification).not.toHaveBeenCalled()
+    expect(wrapper.vm.busy).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('调整资质：合法请求按契约 body 提交并刷新列表；等级三值有中文标签', async () => {
+    const wrapper = await mountPage()
+    // 打开弹窗时预填行上的当前等级（BASIC），改成 VERIFIED 再提交
+    wrapper.vm.openQualify(rider({ state: 'ACTIVE', qualificationLevel: 'BASIC' }))
+    expect(wrapper.vm.qualifyLevel).toBe('BASIC')
+    wrapper.vm.qualifyLevel = 'VERIFIED'
+    wrapper.vm.qualifyApprovalId = APPROVAL
+    wrapper.vm.qualifyReason = '通过电动车实操考核，准予升级'
+    await wrapper.vm.confirmQualify()
+    await flushPromises()
+
+    expect(mockAdminApi.setErrandRiderQualification).toHaveBeenCalledWith(ID, {
+      level: 'VERIFIED',
+      approvalId: APPROVAL,
+      reason: '通过电动车实操考核，准予升级',
+    })
+    expect(mockAdminApi.listAdminRiders).toHaveBeenCalledTimes(2)
+    expect(wrapper.vm.busy).toBe(false)
+    // 词表：BASIC/VERIFIED/PRO 三值都有中文标签（与 requiredRiderTier 同一尺度）
+    expect(wrapper.vm.qualificationLevelText('BASIC')).toBe('基础')
+    expect(wrapper.vm.qualificationLevelText('VERIFIED')).toBe('认证')
+    expect(wrapper.vm.qualificationLevelText('PRO')).toBe('专业')
+    expect(wrapper.vm.qualificationLevelText(undefined)).toBe('—')
+    wrapper.unmount()
+  })
+
+  it('调整资质：降级同径（PRO → BASIC），没有单独的降级端点', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openQualify(rider({ state: 'ACTIVE', qualificationLevel: 'PRO' }))
+    expect(wrapper.vm.qualifyLevel).toBe('PRO')
+    wrapper.vm.qualifyLevel = 'BASIC'
+    wrapper.vm.qualifyApprovalId = APPROVAL
+    wrapper.vm.qualifyReason = '多次超时未送达，降回基础等级'
+    await wrapper.vm.confirmQualify()
+    await flushPromises()
+
+    expect(mockAdminApi.setErrandRiderQualification).toHaveBeenCalledWith(ID, {
+      level: 'BASIC',
+      approvalId: APPROVAL,
+      reason: '多次超时未送达，降回基础等级',
+    })
+    wrapper.unmount()
+  })
+
+  it('调整资质：ACTIVE/SUSPENDED 可调、PENDING/DENIED 不可调（与服务端谓词同口径）', async () => {
+    const wrapper = await mountPage()
+    expect(wrapper.vm.qualifiable('ACTIVE')).toBe(true)
+    expect(wrapper.vm.qualifiable('SUSPENDED')).toBe(true)
+    expect(wrapper.vm.qualifiable('PENDING')).toBe(false)
+    expect(wrapper.vm.qualifiable('DENIED')).toBe(false)
+    expect(wrapper.vm.qualifiable(undefined)).toBe(false)
+    wrapper.unmount()
+  })
+
+  // ------------------------------------------------------------------ P3-29 可服务时段 / 可服务区域
+
+  it('配置时段：待审档案不发请求；零宽窗口（from == to）也不发', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openServiceWindow(rider({ state: 'PENDING' }))
+    wrapper.vm.serviceWindowFrom = 8 * 60
+    wrapper.vm.serviceWindowTo = 22 * 60
+    wrapper.vm.serviceWindowApprovalId = APPROVAL
+    wrapper.vm.serviceWindowReason = '夜间备份骑手，开放长时段'
+    await wrapper.vm.confirmServiceWindow()
+    expect(mockAdminApi.setErrandRiderServiceWindow).not.toHaveBeenCalled()
+
+    // 零宽窗口等价于“永关”，而骑手侧只会看到“此刻不在可服务时段内”——无法自证，前端先挡
+    wrapper.vm.openServiceWindow(rider({ state: 'ACTIVE' }))
+    wrapper.vm.serviceWindowFrom = 9 * 60
+    wrapper.vm.serviceWindowTo = 9 * 60
+    wrapper.vm.serviceWindowApprovalId = APPROVAL
+    wrapper.vm.serviceWindowReason = '试试零宽窗口'
+    await wrapper.vm.confirmServiceWindow()
+    expect(mockAdminApi.setErrandRiderServiceWindow).not.toHaveBeenCalled()
+
+    // 缺审批单：时段合法但 approvalId 为空（openServiceWindow 会清空两个输入，故需显式补）
+    wrapper.vm.openServiceWindow(rider({ state: 'ACTIVE' }))
+    wrapper.vm.serviceWindowFrom = 8 * 60
+    wrapper.vm.serviceWindowTo = 22 * 60
+    wrapper.vm.serviceWindowApprovalId = ''
+    wrapper.vm.serviceWindowReason = '夜间备份骑手，开放长时段'
+    await wrapper.vm.confirmServiceWindow()
+    expect(mockAdminApi.setErrandRiderServiceWindow).not.toHaveBeenCalled()
+    expect(wrapper.vm.busy).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('配置时段：跳零点夜班窗口 22:00–06:00 按当日分钟提交；预填行上当前值', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openServiceWindow(rider({
+      state: 'ACTIVE',
+      serviceWindowFromMinute: 22 * 60,
+      serviceWindowToMinute: 6 * 60,
+    }))
+    expect(wrapper.vm.serviceWindowFrom).toBe(22 * 60)
+    expect(wrapper.vm.serviceWindowTo).toBe(6 * 60)
+    wrapper.vm.serviceWindowApprovalId = APPROVAL
+    wrapper.vm.serviceWindowReason = '夜班骑手，开放跳零点窗口'
+    await wrapper.vm.confirmServiceWindow()
+    await flushPromises()
+
+    expect(mockAdminApi.setErrandRiderServiceWindow).toHaveBeenCalledWith(ID, {
+      activeFromMinute: 22 * 60,
+      activeToMinute: 6 * 60,
+      approvalId: APPROVAL,
+      reason: '夜班骑手，开放跳零点窗口',
+    })
+    expect(mockAdminApi.listAdminRiders).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it('配置时段：两端都清空 = 不限制（activeFromMinute/To 上报 undefined，不是 0）', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openServiceWindow(rider({
+      state: 'ACTIVE',
+      serviceWindowFromMinute: 8 * 60,
+      serviceWindowToMinute: 22 * 60,
+    }))
+    wrapper.vm.serviceWindowFrom = undefined
+    wrapper.vm.serviceWindowTo = undefined
+    wrapper.vm.serviceWindowApprovalId = APPROVAL
+    wrapper.vm.serviceWindowReason = '取消时段限制'
+    await wrapper.vm.confirmServiceWindow()
+    await flushPromises()
+
+    expect(mockAdminApi.setErrandRiderServiceWindow).toHaveBeenCalledWith(ID, {
+      activeFromMinute: undefined,
+      activeToMinute: undefined,
+      approvalId: APPROVAL,
+      reason: '取消时段限制',
+    })
+    wrapper.unmount()
+  })
+
+  it('时段文本：两端皆空 = 不限制；跳零点要标出来（否则运维会以为配错了）', async () => {
+    const wrapper = await mountPage()
+    expect(wrapper.vm.serviceWindowText(rider())).toBe('不限制')
+    expect(wrapper.vm.serviceWindowText(rider({ serviceWindowFromMinute: 8 * 60, serviceWindowToMinute: 22 * 60 })))
+      .toBe('08:00–22:00')
+    expect(wrapper.vm.serviceWindowText(rider({ serviceWindowFromMinute: 22 * 60, serviceWindowToMinute: 6 * 60 })))
+      .toContain('22:00–06:00')
+    expect(wrapper.vm.serviceWindowText(rider({ serviceWindowFromMinute: 22 * 60, serviceWindowToMinute: 6 * 60 })))
+      .toContain('跳零点')
+    // 只配一端 = 半开窗口：缺的那端表示“到 24:00”/“从 00:00”
+    expect(wrapper.vm.serviceWindowText(rider({ serviceWindowToMinute: 6 * 60 }))).toBe('00:00–06:00')
+    expect(wrapper.vm.serviceWindowText(rider({ serviceWindowFromMinute: 22 * 60 }))).toBe('22:00–24:00')
+    wrapper.unmount()
+  })
+
+  it('配置区域：待审不发请求；名字超长不发；预填行上当前值', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openServiceZone(rider({ state: 'DENIED' }))
+    wrapper.vm.serviceZoneName = '东区'
+    wrapper.vm.serviceZoneApprovalId = APPROVAL
+    wrapper.vm.serviceZoneReason = '骑手只负责东区取送'
+    await wrapper.vm.confirmServiceZone()
+    expect(mockAdminApi.setErrandRiderServiceZone).not.toHaveBeenCalled()
+
+    wrapper.vm.openServiceZone(rider({ state: 'ACTIVE', allowedZone: '东区' }))
+    expect(wrapper.vm.serviceZoneName).toBe('东区')
+    wrapper.vm.serviceZoneName = 'x'.repeat(65)
+    wrapper.vm.serviceZoneApprovalId = APPROVAL
+    wrapper.vm.serviceZoneReason = '骑手只负责东区取送'
+    await wrapper.vm.confirmServiceZone()
+    expect(mockAdminApi.setErrandRiderServiceZone).not.toHaveBeenCalled()
+    expect(wrapper.vm.busy).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('配置区域：合法请求提交；留空 = 取消限制（allowedZone 上报 undefined，不是空串）', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openServiceZone(rider({ state: 'ACTIVE', allowedZone: '西区' }))
+    wrapper.vm.serviceZoneName = '东区'
+    wrapper.vm.serviceZoneApprovalId = APPROVAL
+    wrapper.vm.serviceZoneReason = '骑手只负责东区取送'
+    await wrapper.vm.confirmServiceZone()
+    await flushPromises()
+
+    expect(mockAdminApi.setErrandRiderServiceZone).toHaveBeenCalledWith(ID, {
+      allowedZone: '东区',
+      approvalId: APPROVAL,
+      reason: '骑手只负责东区取送',
+    })
+    expect(mockAdminApi.listAdminRiders).toHaveBeenCalledTimes(2)
+
+    wrapper.vm.openServiceZone(rider({ state: 'ACTIVE', allowedZone: '东区' }))
+    wrapper.vm.serviceZoneName = '   '
+    wrapper.vm.serviceZoneApprovalId = APPROVAL
+    wrapper.vm.serviceZoneReason = '取消区域限制'
+    await wrapper.vm.confirmServiceZone()
+    await flushPromises()
+
+    expect(mockAdminApi.setErrandRiderServiceZone).toHaveBeenLastCalledWith(ID, {
+      allowedZone: undefined,
+      approvalId: APPROVAL,
+      reason: '取消区域限制',
+    })
     wrapper.unmount()
   })
 })

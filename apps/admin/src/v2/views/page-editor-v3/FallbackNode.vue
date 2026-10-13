@@ -48,7 +48,7 @@
  */
 import { computed, inject, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 import {
   FALLBACK_CANVAS_ACTIONS_KEY,
   fallbackAssetId,

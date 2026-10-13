@@ -189,7 +189,7 @@ async function lookupByPhone(): Promise<void> {
     phase.value = 'ready'
   } catch (cause) {
     phase.value = 'error'
-    errorText.value = errorTextOf(cause, '手机号定位失败，请检查输入或权限')
+    errorText.value = errorTextOf(cause, t('admin.v2.secondhandProfile.phoneLookupFailed'))
   } finally {
     busy.value = false
   }
@@ -206,7 +206,7 @@ async function load(): Promise<void> {
     phase.value = 'ready'
   } catch (cause) {
     phase.value = 'error'
-    errorText.value = errorTextOf(cause, '档案加载失败，请重试')
+    errorText.value = errorTextOf(cause, t('admin.v2.secondhandProfile.profileLoadFailed'))
   } finally {
     busy.value = false
   }

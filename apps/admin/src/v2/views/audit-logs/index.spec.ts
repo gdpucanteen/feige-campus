@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createGlobalConfig } from '@/test/mount-helper'
 import { V2ApiError } from '../../api/client'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
 type Row = Schemas['AuditLog']
@@ -24,7 +24,6 @@ const mockElMessage = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info
 vi.mock('element-plus', () => ({ ElMessage: mockElMessage }))
 
 // 页面文案已接 vue-i18n（admin.v2.*）；测试挂载器不装真 i18n，按全仓惯例 mock 成恒等 t()
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
 
 function row(overrides: Partial<Row> = {}): Row {
   return {
@@ -282,7 +281,7 @@ describe('审计日志页（V2）', () => {
     wrapper.vm.job = job()
     wrapper.vm.jobVisible = true
     await flushPromises()
-    expect(wrapper.text()).toContain('admin.v2.auditLogs.downloadUnavailable') // 恒等 t() 下渲染 key；zh-CN 文案保留「事后取不到件」且不承诺另行获取
+    expect(wrapper.text()).toContain('受理时不下发；任务完成后可点「取件」，服务端每次都会重签一条短时效下载地址（地址不落库）') // 恒等 t() 下渲染 key；zh-CN 文案保留「事后取不到件」且不承诺另行获取
     expect(wrapper.text()).not.toContain('另行获取')
     wrapper.unmount()
   })

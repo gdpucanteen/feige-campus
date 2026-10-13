@@ -10,7 +10,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { defineComponent } from 'vue'
 import { createGlobalConfig } from '@/test/mount-helper'
 import { V2ApiError } from '../../api/client'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
 type ContentRow = Schemas['AdminContentRecord']
@@ -34,7 +34,6 @@ const mockElMessage = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info
 vi.mock('element-plus', () => ({ ElMessage: mockElMessage }))
 
 // 页面文案已接 vue-i18n（admin.v2.*）；测试挂载器不装真 i18n，按全仓惯例 mock 成恒等 t()
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
 
 function row(overrides: Partial<ContentRow> = {}): ContentRow {
   return {
@@ -214,6 +213,28 @@ describe('内容审核与处置页（V2）', () => {
     wrapper.unmount()
   })
 
+  it('裁决原因模板（论坛 F5 §7.2）：空框直接填；已有内容只追加不覆盖', async () => {
+    const wrapper = await mountPage()
+    expect(wrapper.vm.reasonTemplates.map((tpl: { key: string }) => tpl.key))
+      .toEqual(['spam', 'harass', 'illegal'])
+
+    // 空框：模板就是全部内容
+    wrapper.vm.applyReasonTemplate('spam')
+    const filled = wrapper.vm.reason as string
+    expect(filled).toBe(wrapper.vm.reasonTemplates[0].label)
+
+    // 已有内容：追加在末尾，不覆盖管理员已写的那半句取证说明
+    wrapper.vm.reason = '已附截图编号 S-12'
+    wrapper.vm.applyReasonTemplate('harass')
+    expect(wrapper.vm.reason).toBe(`已附截图编号 S-12；${wrapper.vm.reasonTemplates[1].label}`)
+
+    // 未知 key 静默忽略：不写坏数据，也不弹错打断审核
+    wrapper.vm.reason = '保持原样'
+    wrapper.vm.applyReasonTemplate('no-such-template')
+    expect(wrapper.vm.reason).toBe('保持原样')
+    wrapper.unmount()
+  })
+
   it('治理动作：走同一 POST 入口，notifyAuthor 恒为契约缺省 true（服务端无落点，故不给开关）', async () => {
     mockAdminApi.listAdminContents.mockResolvedValue(pageBody([row({ state: 'PUBLISHED' })]))
     const wrapper = await mountPage()
@@ -311,7 +332,7 @@ describe('内容审核与处置页（V2）', () => {
   it('送审时间未记录时显示「未记录」而不是空串', async () => {
     mockAdminApi.listAdminContents.mockResolvedValue(pageBody([row({ submittedAt: undefined as unknown as string })]))
     const wrapper = await mountPage()
-    expect(wrapper.text()).toContain('admin.v2.common.notRecorded') // 恒等 t() 下渲染 key；zh-CN 资源里该 key 的文案即「未记录」
+    expect(wrapper.text()).toContain('未记录') // 恒等 t() 下渲染 key；zh-CN 资源里该 key 的文案即「未记录」
     wrapper.unmount()
   })
 
@@ -399,7 +420,7 @@ describe('内容审核与处置页（V2）', () => {
     const wrapper = await mountPage()
     wrapper.vm.openAction(wrapper.vm.list.rows.value[0], 'REJECT')
     await wrapper.vm.$nextTick()
-    expect(wrapper.text()).toContain('admin.v2.contentReview.rejectNotify')
+    expect(wrapper.text()).toContain('驳回原因将通知作者（默认 notifyAuthor=true）')
     wrapper.unmount()
   })
 })

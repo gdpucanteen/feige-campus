@@ -6,7 +6,7 @@
  */
 import { apiClient, type RequestOptions } from './client'
 import { defaultDeviceIdentity } from './device'
-import type { components } from '../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
 export type AuthTokens = Schemas['AuthTokens']

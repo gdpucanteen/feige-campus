@@ -5,7 +5,7 @@
  * 本模块不接受任何租户入参（`schoolId` 会被客户端直接拒绝），跨校明细只以响应的 `tenantId` 呈现。
  */
 import { apiClient, generateIdempotencyKey, type CursorPage, type QueryParams, type RequestOptions, V2ApiError } from './client'
-import type { components, operations } from '../../../../../packages/api-contract/generated/typescript/schema'
+import type { components, operations } from '@api-schema'
 
 type Schemas = components['schemas']
 /** 结论筛选的取值域取自契约本身：页面不许自己编一个服务端不收的字符串。 */
@@ -86,6 +86,10 @@ export const ADMIN_PATHS = {
   errandRiderApprove: (riderId: string) => `/api/v2/admin/errand/riders/${riderId}/approve`,
   errandRiderSuspend: (riderId: string) => `/api/v2/admin/errand/riders/${riderId}/suspend`,
   errandRiderDeny: (riderId: string) => `/api/v2/admin/errand/riders/${riderId}/deny`,
+  errandRiderQualify: (riderId: string) => `/api/v2/admin/errand/riders/${riderId}/qualification`,
+  // P3-29 骑手平台半区两列：可服务时段（当日分钟窗口）与可服务校园区域
+  errandRiderServiceWindow: (riderId: string) => `/api/v2/admin/errand/riders/${riderId}/service-window`,
+  errandRiderServiceZone: (riderId: string) => `/api/v2/admin/errand/riders/${riderId}/service-zone`,
   adminRiders: '/api/v2/admin/errand/riders',
   // 2026-10-09 跑腿 V4 第四/五批：SLA 救援任务、风险误判申诉、校园取送区域
   errandSlaTasks: '/api/v2/admin/errand/sla-tasks',
@@ -312,6 +316,32 @@ export function suspendErrandRider(riderId: string, body: Schemas['ErrandRiderSu
 /** P0-1 驳回骑手：仅待审态（服务端 setDenial 谓词 approved_at IS NULL AND denied_at IS NULL）；重复驳回服务端 409（不静默重试）。 */
 export function denyErrandRider(riderId: string, body: Schemas['ErrandRiderDenyRequest'], options?: RequestOptions): Promise<Schemas['AdminActionReceipt']> {
   return apiClient.post<Schemas['AdminActionReceipt']>(ADMIN_PATHS.errandRiderDeny(riderId), body, { skipRetry: true, ...options })
+}
+
+/**
+ * P1-13 调整骑手资质等级：BASIC(1) → VERIFIED(2) → PRO(3)，降级同径。
+ * 在此之前 qualification_level 只有建档一个写入点且恒 BASIC，requiredRiderTier>=2 的订单永久无人可接。
+ * 只作用于已审批档案（待审 409 提示先审批）；同级调整服务端按空操作返回现状（不报错）。
+ */
+export function setErrandRiderQualification(riderId: string, body: Schemas['ErrandRiderQualificationRequest'], options?: RequestOptions): Promise<Schemas['AdminActionReceipt']> {
+  return apiClient.post<Schemas['AdminActionReceipt']>(ADMIN_PATHS.errandRiderQualify(riderId), body, { skipRetry: true, ...options })
+}
+
+/**
+ * P3-29 配置骑手可服务时段：当日分钟窗口（0~1439），与校园区域闸同一把尺子
+ * （半开 [from, to)、from > to 跨零点、两端皆空不限制）。
+ * 零宽窗口 400（等于永关，而骑手侧无从归因）；只作用于已审批档案（待审 409）。
+ */
+export function setErrandRiderServiceWindow(riderId: string, body: Schemas['ErrandRiderServiceWindowRequest'], options?: RequestOptions): Promise<Schemas['AdminActionReceipt']> {
+  return apiClient.post<Schemas['AdminActionReceipt']>(ADMIN_PATHS.errandRiderServiceWindow(riderId), body, { skipRetry: true, ...options })
+}
+
+/**
+ * P3-29 配置骑手可服务校园区域：缺席/空 = 取消限制；非空时必须在本租户已存在
+ * （写错名字 400——否则骑手永远接不了单，而页面只说"区域不含本单校园"）。
+ */
+export function setErrandRiderServiceZone(riderId: string, body: Schemas['ErrandRiderServiceZoneRequest'], options?: RequestOptions): Promise<Schemas['AdminActionReceipt']> {
+  return apiClient.post<Schemas['AdminActionReceipt']>(ADMIN_PATHS.errandRiderServiceZone(riderId), body, { skipRetry: true, ...options })
 }
 
 /** 救援队列：本校被阻断自动完结的订单（blockReason 与行视图同一枚枚举，词表外 400）。 */

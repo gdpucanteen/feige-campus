@@ -235,6 +235,7 @@ const CONTENT_KIND_KEY: Record<AdminSchemas['AdminContentKind'], string> = {
   LOST_AND_FOUND: 'admin.v2.domain.contentKind.LOST_AND_FOUND',
   REPOST: 'admin.v2.domain.contentKind.REPOST',
   POLL: 'admin.v2.domain.contentKind.POLL',
+  PARTY: 'admin.v2.domain.contentKind.PARTY',
   ANNOUNCEMENT: 'admin.v2.domain.contentKind.ANNOUNCEMENT',
   DRAFT: 'admin.v2.domain.contentKind.DRAFT',
 }
@@ -498,7 +499,7 @@ export const CONTENT_STATE_DOMAIN: readonly AdminSchemas['AdminContentState'][] 
  * 类型钉来自契约的 AdminContentKind，所以这一份抄本不会与契约各说各话。
  */
 export const ADMIN_CONTENT_KIND_DOMAIN: readonly AdminSchemas['AdminContentKind'][] = [
-  'POST', 'LOST_AND_FOUND', 'REPOST', 'POLL', 'ANNOUNCEMENT', 'DRAFT',
+  'POST', 'LOST_AND_FOUND', 'REPOST', 'POLL', 'PARTY', 'ANNOUNCEMENT', 'DRAFT',
 ]
 
 export const ANNOUNCEMENT_STATE_DOMAIN: readonly AdminSchemas['AdminAnnouncementState'][] = [

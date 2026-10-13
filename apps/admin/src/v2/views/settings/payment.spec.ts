@@ -9,7 +9,6 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createGlobalConfig } from '@/test/mount-helper'
 
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
 
 const ElMessage = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }
 vi.mock('element-plus', () => ({ ElMessage }))
@@ -64,8 +63,8 @@ describe('支付渠道配置页（V2）', () => {
     const text = wrapper.text()
     expect(text).toContain('微信支付')
     expect(text).toContain('随行付（天阙）')
-    expect(text).toContain('admin.v2.paymentSettings.enabled')
-    expect(text).toContain('admin.v2.paymentSettings.disabled')
+    expect(text).toContain('已启用')
+    expect(text).toContain('未启用')
     expect(wrapper.vm.view).toEqual(VIEW)
     wrapper.unmount()
   })
@@ -95,7 +94,7 @@ describe('支付渠道配置页（V2）', () => {
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
     const wrapper = await mountPage()
     const snippets = wrapper.vm.view.items.map((channel: never) => wrapper.vm.envSnippet(channel))
-    const copyButton = wrapper.findAll('button').find((button) => button.text().includes('admin.v2.paymentSettings.copySnippet'))
+    const copyButton = wrapper.findAll('button').find((button) => button.text().includes('复制 .env 片段'))
     expect(copyButton, '页面上应有每个渠道的复制按钮').toBeDefined()
     // 测试桩件把 onClick 透传又 $emit 一遍（同一次点击可能触发两次处理器）：
     // 只断言"每一次写进剪贴板的都是某渠道的留空骨架"，次数不作为判据
@@ -114,7 +113,7 @@ describe('支付渠道配置页（V2）', () => {
     const wrapper = await mountPage()
     const html = wrapper.html()
     // 顶部口径说明必须原样在场：这页的"没有表单"是设计事实，不是没来得及做
-    expect(html).toContain('admin.v2.paymentSettings.envAlertTitle')
+    expect(html).toContain('出于密钥安全（只从环境变量/密钥服务读取），本页面不提供在线填写与保存；请把变量填入部署环境 docker-v2/.env 后重启服务，本页实时反映配置状态。')
     // 页面上没有任何输入控件（无 input/textarea），唯一的按钮是复制骨架
     expect(wrapper.findAll('input')).toHaveLength(0)
     expect(wrapper.findAll('textarea')).toHaveLength(0)

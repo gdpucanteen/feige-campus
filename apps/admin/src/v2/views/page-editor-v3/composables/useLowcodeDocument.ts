@@ -11,7 +11,7 @@
  * 大文档（Schema 上限 256KB/300 节点）不再随每次编辑做全量序列化。
  */
 import { computed, ref, shallowRef } from 'vue'
-import type { components } from '../../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 import {
   checkSchemaAgainstRegistry,
   resolveComponent,

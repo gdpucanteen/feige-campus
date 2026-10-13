@@ -26,7 +26,6 @@ const { adminApi, elMessage } = vi.hoisted(() => ({
 vi.mock('@/v2/api/admin', () => adminApi)
 vi.mock('element-plus', () => ({ ElMessage: elMessage }))
 // 页面文案走 vue-i18n（admin.v2.*）；按全仓惯例 mock 成恒等 t()，断言用键名。
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
 // 本模块同时被 useCursorList 以 './errors' 引入（取 describeLoadFailure），两个导出都要给。
 vi.mock('../shared/errors', () => ({
   describeActionFailure: (cause: unknown) => `失败:${String(cause)}`,
