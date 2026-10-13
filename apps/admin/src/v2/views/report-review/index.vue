@@ -88,7 +88,7 @@
       <p v-else-if="targetError" class="v2-report-review__phase--error">{{ targetError }}</p>
       <template v-else-if="targetComment">
         <p class="v2-report-review__dialog-fact">
-          {{ t('admin.v2.reportReview.targetComment') }}
+          {{ t('admin.v2.reportReview.targetKindComment') }}
           <el-tag size="small" type="warning">{{ targetComment.state }}</el-tag>
         </p>
         <p class="v2-report-review__target-body">{{ targetComment.body }}</p>
@@ -146,7 +146,7 @@ import {
 } from '../shared/format'
 import { describeActionFailure } from '../shared/errors'
 import { useCursorList } from '../shared/useCursorList'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
 type ReportRow = Schemas['AdminReport']
@@ -157,19 +157,19 @@ type DecisionOutcome = Schemas['AdminReportDecisionRequest']['outcome']
 const { t } = useI18n()
 
 const STATUS_LABEL: Record<ReportRow['status'], string> = {
-  PENDING: '待处理',
-  FOLDED: '已折叠',
-  UPHELD: '举报成立',
-  REJECTED: '举报驳回',
+  PENDING: t('admin.v2.reportReview.stateOpen'),
+  FOLDED: t('admin.v2.reportReview.stateFolded'),
+  UPHELD: t('admin.v2.reportReview.stateUpheld'),
+  REJECTED: t('admin.v2.reportReview.stateRejected'),
 }
 
 const REASON_LABEL: Record<ReportRow['reason'], string> = {
-  SPAM: '垃圾广告',
-  HARASSMENT: '骚扰辱骂',
-  FRAUD: '欺诈诈骗',
-  PRIVACY_LEAK: '隐私泄露',
-  ILLEGAL: '违法违规',
-  OTHER: '其他',
+  SPAM: t('admin.v2.reportReview.reasonSpam'),
+  HARASSMENT: t('admin.v2.reportReview.reasonHarass'),
+  FRAUD: t('admin.v2.reportReview.reasonFraud'),
+  PRIVACY_LEAK: t('admin.v2.reportReview.reasonPrivacy'),
+  ILLEGAL: t('admin.v2.reportReview.reasonIllegal'),
+  OTHER: t('admin.v2.reportReview.reasonOther'),
 }
 
 function asRow(row: unknown): ReportRow {
@@ -187,7 +187,7 @@ function goTargetAuthor(detail: AdminContentDetail): void {
 
 function targetText(row: ReportRow | null): string {
   if (!row?.targetId) return '—'
-  const kind = row.targetType === 'CONTENT' ? '帖子' : '评论'
+  const kind = row.targetType === 'CONTENT' ? t('admin.v2.reportReview.targetKindPost') : t('admin.v2.reportReview.targetKindComment')
   return `${kind} ${row.targetId.slice(0, 8)}…`
 }
 

@@ -164,7 +164,7 @@ import {
 } from '@/v2/api/admin'
 import { describeActionFailure, describeLoadFailure } from '../shared/errors'
 import { isUuidV7 } from '../shared/format'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
 type EvidenceReq = Schemas['ErrandFulfillmentConfigPayload']['pickupEvidenceReq']
@@ -215,7 +215,7 @@ const pendingRollbackVersion = ref<number | null>(null)
 const rollbackMode = computed(() => pendingRollbackVersion.value !== null)
 
 function evidenceText(req: string, min: number, max: number): string {
-  return req === 'DISABLED' ? '关闭' : `${req}（${min}–${max} 张）`
+  return req === 'DISABLED' ? t('admin.v2.errandSettings.disabled') : t('admin.v2.errandSettings.evidenceRange', { req: req, min: min, max: max })
 }
 
 async function reload() {
@@ -239,7 +239,7 @@ onMounted(reload)
 
 async function submitDraft() {
   if (draftForm.value.changeReason.trim().length < 2) {
-    ElMessageBox.alert('变更理由至少 2 个字符', '校验未通过')
+    ElMessageBox.alert(t('admin.v2.errandSettings.reasonTooShort'), t('admin.v2.errandSettings.validationTitle'))
     return
   }
   submitting.value = true
@@ -248,7 +248,7 @@ async function submitDraft() {
     draftOpen.value = false
     await reload()
   } catch (error) {
-    ElMessageBox.alert(describeActionFailure(error), '草稿未保存（依赖校验未通过时请调整开关）')
+    ElMessageBox.alert(describeActionFailure(error), t('admin.v2.errandSettings.draftNotSaved'))
   } finally {
     submitting.value = false
   }
@@ -257,8 +257,8 @@ async function submitDraft() {
 function openPublish(row: ConfigView) {
   pendingPublishDraftId.value = row.id
   pendingRollbackVersion.value = null
-  approvalTitle.value = '发布配置草稿'
-  approvalHint.value = '发布将分配新版本号并使旧发布版本退位保留；新订单即刻按新版本冻结快照。'
+  approvalTitle.value = t('admin.v2.errandSettings.publishTitle')
+  approvalHint.value = t('admin.v2.errandSettings.publishMessage')
   approvalIdInput.value = ''
   approvalReasonInput.value = ''
   approvalOpen.value = true
@@ -267,9 +267,9 @@ function openPublish(row: ConfigView) {
 function openRollback(row: ConfigView) {
   pendingPublishDraftId.value = null
   pendingRollbackVersion.value = row.version
-  approvalTitle.value = `回滚到 v${row.version}`
+  approvalTitle.value = t('admin.v2.errandSettings.rollbackTo', { version: row.version })
   approvalHint.value =
-    '回滚会以该历史版本的配置发布一个新版本；历史行不会被改写，已创建订单不受影响。回滚理由将原样写入审计。'
+    t('admin.v2.errandSettings.rollbackMessage')
   approvalIdInput.value = ''
   approvalReasonInput.value = ''
   approvalOpen.value = true
@@ -281,12 +281,12 @@ async function submitApproval() {
   // （shared/format，audit-logs / zones / sla-tasks 四页在用），这里复用同一把尺。
   const approvalId = approvalIdInput.value.trim()
   if (!isUuidV7(approvalId)) {
-    ElMessageBox.alert('请填写审批单 ID（UUIDv7，形如 018f0000-0000-7000-8000-000000000001）', '缺少审批')
+    ElMessageBox.alert(t('admin.v2.errandSettings.approvalIdRequired'), t('admin.v2.errandSettings.approvalMissing'))
     return
   }
   const reason = approvalReasonInput.value.trim()
   if (rollbackMode.value && reason.length < 2) {
-    ElMessageBox.alert('请填写回滚理由（至少 2 个字符，原样写入审计）', '缺少回滚理由')
+    ElMessageBox.alert(t('admin.v2.errandSettings.rollbackReasonRequired'), t('admin.v2.errandSettings.rollbackReasonMissing'))
     return
   }
   submitting.value = true
@@ -304,7 +304,7 @@ async function submitApproval() {
     approvalOpen.value = false
     await reload()
   } catch (error) {
-    ElMessageBox.alert(describeActionFailure(error), '操作未完成')
+    ElMessageBox.alert(describeActionFailure(error), t('admin.v2.errandSettings.opIncomplete'))
   } finally {
     submitting.value = false
   }

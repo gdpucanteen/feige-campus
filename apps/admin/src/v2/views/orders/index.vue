@@ -160,7 +160,7 @@ import {
 } from '../shared/format'
 import { describeActionFailure, presentError } from '../shared/errors'
 import { useCursorList } from '../shared/useCursorList'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
 type OrderRow = Schemas['AdminOrderRecord']
@@ -182,13 +182,13 @@ const { t } = useI18n()
  * 跑腿行没有仲裁用例，服务端对该动作直接 400，故经能力登记表按住（见 shared/capability.ts）。
  */
 const ACTION_LABEL: Record<OrderAction, string> = {
-  FORCE_REFUND: '强制退款',
-  FORCE_RELEASE_ESCROW: '放款',
-  FORCE_COMPLETE: '强制完成',
-  FORCE_CANCEL: '强制取消',
-  CLOSE: '关单',
-  RULE_ARBITRATION: '仲裁裁决',
-  EXECUTE_ARBITRATION: '执行裁决',
+  FORCE_REFUND: t('admin.v2.orders.actionForceRefund'),
+  FORCE_RELEASE_ESCROW: t('admin.v2.orders.actionRelease'),
+  FORCE_COMPLETE: t('admin.v2.orders.actionForceComplete'),
+  FORCE_CANCEL: t('admin.v2.orders.actionForceCancel'),
+  CLOSE: t('admin.v2.orders.actionClose'),
+  RULE_ARBITRATION: t('admin.v2.orders.actionArbitrate'),
+  EXECUTE_ARBITRATION: t('admin.v2.orders.actionEnforce'),
 }
 
 type ArbitrationRuling = Schemas['ArbitrationRuling']
@@ -201,11 +201,11 @@ const ARBITRATION_ACTIONS: readonly OrderAction[] = ['RULE_ARBITRATION', 'EXECUT
  * 只有 REFUND_FULL / REFUND_PARTIAL 产生退款，其余三值携带 amountMinor 会被服务端 400 拒绝。
  */
 const RULING_OPTIONS: readonly { value: ArbitrationRuling; label: string }[] = [
-  { value: 'CONTINUE_PERFORMANCE', label: '继续履行（不得退款）' },
-  { value: 'REFUND_FULL', label: '全额退款给买家' },
-  { value: 'REFUND_PARTIAL', label: '部分退款（剩余仍可放款）' },
-  { value: 'RELEASE_ESCROW', label: '直接放款给卖家' },
-  { value: 'DISMISS_CLAIM', label: '驳回申请' },
+  { value: 'CONTINUE_PERFORMANCE', label: t('admin.v2.orders.rulingContinue') },
+  { value: 'REFUND_FULL', label: t('admin.v2.orders.rulingRefundAll') },
+  { value: 'REFUND_PARTIAL', label: t('admin.v2.orders.rulingRefundPart') },
+  { value: 'RELEASE_ESCROW', label: t('admin.v2.orders.rulingReleaseAll') },
+  { value: 'DISMISS_CLAIM', label: t('admin.v2.orders.rulingReject') },
 ]
 
 /** 产生退款的裁决结论：只有这两个可以且必须携带 amountMinor。 */
@@ -241,7 +241,7 @@ function shortId(value: string | undefined): string {
 
 /** 已退金额是可选事实：不下发就显示「未下发」，不能补 0（0 与"没退过款"在资金页是两件事）。 */
 function refundedText(row: OrderRow): string {
-  return row.refundedAmountMinor === undefined ? '未下发' : formatMoneyMinor(row.refundedAmountMinor, row.currency)
+  return row.refundedAmountMinor === undefined ? t('admin.v2.common.notIssued') : formatMoneyMinor(row.refundedAmountMinor, row.currency)
 }
 
 function isOrderActionBlocked(action: OrderAction, bizType: string): boolean {
@@ -278,7 +278,7 @@ const activeNotice = computed(() => {
 function openAction(row: OrderRow, action: OrderAction): void {
   const blocked = capabilityNotice(orderActionKey(action, row.bizType))
   if (blocked) {
-    ElMessage.warning(`该动作服务端未装配：${blocked}`)
+    ElMessage.warning(t('admin.v2.orders.actionNotAssembled', { blocked: blocked }))
     return
   }
   activeRow.value = row
@@ -298,11 +298,11 @@ function openAction(row: OrderRow, action: OrderAction): void {
 function parseAmountMinor(raw: string, row: OrderRow, label: string):
 { ok: true; minor: number } | { ok: false; warning: string } {
   const trimmed = raw.trim()
-  if (!INTEGER_MINOR.test(trimmed)) return { ok: false as const, warning: `${label}必须是整数分（禁止小数与负号）` }
+  if (!INTEGER_MINOR.test(trimmed)) return { ok: false as const, warning: t('admin.v2.orders.amountNotInteger', { label: label }) }
   const minor = Number(trimmed)
-  if (minor <= 0) return { ok: false as const, warning: `${label}必须大于 0` }
+  if (minor <= 0) return { ok: false as const, warning: t('admin.v2.orders.amountNotPositive', { label: label }) }
   if (minor > row.amountMinor) {
-    return { ok: false as const, warning: `${label}不得超过订单金额 ${formatMoneyMinor(row.amountMinor, row.currency)}` }
+    return { ok: false as const, warning: t('admin.v2.orders.amountExceedsOrder', { label: label, total: formatMoneyMinor(row.amountMinor, row.currency) }) }
   }
   return { ok: true as const, minor }
 }
@@ -315,15 +315,15 @@ function parseAmountMinor(raw: string, row: OrderRow, label: string):
 function prepare(): { ok: true; body: Schemas['AdminOrderActionRequest'] } | { ok: false; warning: string } {
   const row = activeRow.value
   const action = activeAction.value
-  if (!row || !action) return { ok: false as const, warning: '未选中订单' }
+  if (!row || !action) return { ok: false as const, warning: t('admin.v2.orders.noSelection') }
 
   const approval = approvalId.value.trim()
   if (approval === '') {
-    return { ok: false as const, warning: '强制动作必须携带审批单 approvalId（服务端缺位即 409，本页不发这种请求）' }
+    return { ok: false as const, warning: t('admin.v2.orders.forceNeedApproval') }
   }
   const text = reason.value.trim()
-  if (text.length < 2) return { ok: false as const, warning: '操作理由至少 2 个字符（进审计日志）' }
-  if (text.length > 500) return { ok: false as const, warning: '操作理由最长 500 个字符' }
+  if (text.length < 2) return { ok: false as const, warning: t('admin.v2.orders.reasonTooShort') }
+  if (text.length > 500) return { ok: false as const, warning: t('admin.v2.orders.reasonTooLong') }
 
   const body: Schemas['AdminOrderActionRequest'] = {
     orderId: row.orderId,
@@ -333,7 +333,7 @@ function prepare(): { ok: true; body: Schemas['AdminOrderActionRequest'] } | { o
     approvalId: approval,
   }
   if (action === 'FORCE_REFUND') {
-    const amount = parseAmountMinor(amountMinor.value, row, '退款金额')
+    const amount = parseAmountMinor(amountMinor.value, row, t('admin.v2.orders.labelRefundAmount'))
     if (!amount.ok) return { ok: false as const, warning: amount.warning }
     body.amountMinor = amount.minor
     body.currency = row.currency
@@ -341,16 +341,16 @@ function prepare(): { ok: true; body: Schemas['AdminOrderActionRequest'] } | { o
   if (isArbitrationAction(action)) {
     const caseText = caseId.value.trim()
     if (caseText === '') {
-      return { ok: false as const, warning: '仲裁裁决/执行必须填写案号 caseId（取自订单视图 arbitrationCaseId）' }
+      return { ok: false as const, warning: t('admin.v2.orders.caseIdRequired') }
     }
     body.caseId = caseText
     if (action === 'RULE_ARBITRATION') {
       const chosen = ruling.value
-      if (chosen === '') return { ok: false as const, warning: '仲裁裁决必须选择裁决结论 ruling' }
+      if (chosen === '') return { ok: false as const, warning: t('admin.v2.orders.rulingRequired') }
       body.ruling = chosen
       // 只有退款类结论携带金额；其余三值带金额会被服务端按"不产生退款"400 拒回。
       if (isRefundRuling(chosen)) {
-        const amount = parseAmountMinor(amountMinor.value, row, '裁决退款额')
+        const amount = parseAmountMinor(amountMinor.value, row, t('admin.v2.orders.labelRulingRefund'))
         if (!amount.ok) return { ok: false as const, warning: amount.warning }
         body.amountMinor = amount.minor
         body.currency = row.currency
@@ -375,7 +375,7 @@ async function confirm(): Promise<void> {
     // 非冲突路径不重拉、也不说"已刷新"——**事实性断言只在真的做过之后才说**。
     if (presentError(result.cause).kind === 'conflict') {
       await list.reload()
-      ElMessage.error('该订单已被他人处置或状态已变化，列表已刷新，请基于最新状态重新操作（本次未执行）')
+      ElMessage.error(t('admin.v2.orders.conflictReloaded'))
     } else {
       ElMessage.error(describeActionFailure(result.cause))
     }
@@ -393,10 +393,15 @@ async function confirm(): Promise<void> {
  * 管理员把它读成"已执行"就会以为钱动了两次。
  */
 function receiptText(receipt: Schemas['AdminActionReceipt']): string {
-  if (receipt.state === 'NO_OP') return '服务端判定无需变更（同键重放或已结算）'
-  if (receipt.state === 'REJECTED') return `资金侧拒绝：${receipt.message ?? receipt.state}`
+  if (receipt.state === 'NO_OP') return t('admin.v2.orders.idempotentNoop')
+  if (receipt.state === 'REJECTED') return t('admin.v2.orders.fundsRejected', { detail: receipt.message ?? receipt.state })
   const audit = receipt.auditLogId ?? ''
-  return `已受理（${receipt.state}）；${audit === '' ? '审计日志 ID 未回填（管理端审计矩阵待接入）' : `审计 ${audit}`}`
+  return t('admin.v2.orders.acceptedWithAudit', {
+    state: receipt.state,
+    audit: audit === ''
+      ? t('admin.v2.orders.auditNotBackfilled')
+      : t('admin.v2.orders.auditPrefix', { audit }),
+  })
 }
 
 defineExpose({

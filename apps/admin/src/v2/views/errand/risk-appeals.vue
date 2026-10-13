@@ -110,7 +110,7 @@ import {
   type TagType,
 } from '../shared/format'
 import { describeActionFailure, describeLoadFailure } from '../shared/errors'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
 type AppealStatus = Schemas['ErrandRiskAppealStatus']
@@ -119,9 +119,9 @@ type AppealRow = AdminErrandRiskAppealRow
 const { t } = useI18n()
 
 const APPEAL_STATUS_TEXT: Record<AppealStatus, string> = {
-  PENDING: '待裁决',
-  UPHELD: '维持原判',
-  OVERTURNED: '误判翻案',
+  PENDING: t('admin.v2.riskAppeals.statePending'),
+  UPHELD: t('admin.v2.riskAppeals.stateUpheld'),
+  OVERTURNED: t('admin.v2.riskAppeals.stateOverturned'),
 }
 const APPEAL_STATUS_TAG: Record<AppealStatus, TagType> = {
   PENDING: 'warning',
@@ -194,7 +194,7 @@ const submitting = ref(false)
 
 function openResolve(row: AppealRow): void {
   if (row.status !== 'PENDING') {
-    ElMessage.warning('只有待裁决（PENDING）的申诉可以裁决')
+    ElMessage.warning(t('admin.v2.riskAppeals.onlyPending'))
     return
   }
   resolvingRow.value = row
@@ -206,10 +206,10 @@ function openResolve(row: AppealRow): void {
 /** 结论下限/上限与服务端同源（2~500，进审计）；先挡住必然 400 的那一类。 */
 function prepareResolve(): { ok: true; body: Schemas['ErrandRiskAppealResolveRequest'] } | { ok: false; warning: string } {
   const row = resolvingRow.value
-  if (!row) return { ok: false as const, warning: '未选中申诉' }
+  if (!row) return { ok: false as const, warning: t('admin.v2.riskAppeals.noSelection') }
   const conclusion = resolveConclusion.value.trim()
-  if (conclusion.length < 2) return { ok: false as const, warning: '裁决结论至少 2 个字符（进操作审计）' }
-  if (conclusion.length > 500) return { ok: false as const, warning: '裁决结论最长 500 个字符' }
+  if (conclusion.length < 2) return { ok: false as const, warning: t('admin.v2.riskAppeals.verdictTooShort') }
+  if (conclusion.length > 500) return { ok: false as const, warning: t('admin.v2.riskAppeals.verdictTooLong') }
   return {
     ok: true as const,
     body: { uphold: resolveVerdict.value === 'UPHELD', resolution: conclusion },
@@ -229,12 +229,17 @@ async function confirmResolve(): Promise<void> {
     const receipt = await resolveErrandRiskAppeal(row.id, prepared.body)
     resolveVisible.value = false
     ElMessage.success(receipt.state === 'NO_OP'
-      ? '服务端判定无需变更（同键重放）'
-      : `裁决已受理（审计 ${receipt.auditLogId}）；${prepared.body.uphold ? '维持风险标注' : '按误判翻案记录'}`)
+      ? t('admin.v2.riskAppeals.idempotentNoop')
+      : t('admin.v2.riskAppeals.verdictAccepted', {
+        audit: receipt.auditLogId,
+        outcome: prepared.body.uphold
+          ? t('admin.v2.riskAppeals.outcomeUpheld')
+          : t('admin.v2.riskAppeals.outcomeOverturned'),
+      }))
     await load()
   } catch (cause) {
     if (cause instanceof V2ApiError && cause.httpStatus === 409) {
-      ElMessage.error('该申诉已被他人裁决，列表已刷新，请基于最新状态确认')
+      ElMessage.error(t('admin.v2.riskAppeals.conflictReloaded'))
       await load()
       return
     }

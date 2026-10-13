@@ -9,7 +9,6 @@ import zhTW from '../../../../../../packages/i18n/src/locales/zh-TW/admin.json'
 
 const mockAi = { createAiConversation: vi.fn(), streamAiMessage: vi.fn() }
 vi.mock('../../api/admin', () => mockAi)
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 
 const conversationId = '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001'
 const eventId = '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0002'
@@ -52,7 +51,7 @@ describe('admin AI V2 page', () => {
     wrapper.vm.draft = 'question'
     await wrapper.vm.send()
     expect(wrapper.vm.phase).toBe('error')
-    expect(wrapper.vm.errorText).toContain('capability')
+    expect(wrapper.vm.errorText).toContain('AI 服务尚未配置')
     expect(wrapper.vm.pending).toBeNull()
     expect(mockAi.streamAiMessage).toHaveBeenCalledTimes(1)
     wrapper.unmount()
@@ -139,6 +138,13 @@ describe('admin AI V2 page', () => {
     second.unmount()
   })
 
+  const EXPECTED_ERROR_TEXT: Record<number, string> = {
+    401: '登录已失效，请重新登录',
+    403: '没有访问 AI 服务的权限',
+    429: '请求过于频繁，请稍后重试',
+    503: 'AI 服务尚未配置',
+  }
+
   it.each([401, 403, 429, 503])('surfaces HTTP %i without automatic resubmission', async (status) => {
     mockAi.streamAiMessage.mockRejectedValueOnce(new V2ApiError({ code: status === 503 ? 'CAPABILITY_NOT_CONFIGURED' : 'ACCESS_DENIED', number: 1,
       httpStatus: status, message: 'error', traceId: 'trace', retryable: false, envelope: true, details: {} }))
@@ -147,7 +153,7 @@ describe('admin AI V2 page', () => {
     await wrapper.vm.send()
     expect(wrapper.vm.phase).toBe('error')
     expect(mockAi.streamAiMessage).toHaveBeenCalledTimes(1)
-    expect(wrapper.vm.errorText).toContain(status === 503 ? 'capability' : status === 429 ? 'rate' : status === 401 ? 'auth' : 'access')
+    expect(wrapper.vm.errorText).toContain(EXPECTED_ERROR_TEXT[status])
     wrapper.unmount()
   })
 })

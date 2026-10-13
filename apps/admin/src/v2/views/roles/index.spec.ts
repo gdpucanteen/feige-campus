@@ -24,7 +24,6 @@ const mockElMessage = { success: vi.fn(), error: vi.fn(), warning: vi.fn() }
 const mockElMessageBox = { confirm: vi.fn() }
 vi.mock('element-plus', () => ({ ElMessage: mockElMessage, ElMessageBox: mockElMessageBox }))
 
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
 
 function roleRow(overrides: Partial<Record<string, unknown>> = {}): Record<string, unknown> {
   return {
@@ -162,7 +161,7 @@ describe('角色与权限页（V72 细粒度 RBAC）', () => {
     await flushPromises()
     expect(mockElMessageBox.confirm).toHaveBeenCalled()
     expect(mockAdminApi.deleteAdminRole).toHaveBeenCalledWith('01970000-0000-7000-8000-00000000ro01')
-    expect(mockElMessage.success).toHaveBeenCalledWith('admin.v2.security.rbac.successDeleted')
+    expect(mockElMessage.success).toHaveBeenCalledWith('角色已删除')
     wrapper.unmount()
   })
 
@@ -181,7 +180,7 @@ describe('角色与权限页（V72 细粒度 RBAC）', () => {
     await wrapper.vm.removeMember(wrapper.vm.members[0])
     await flushPromises()
     expect(mockAdminApi.assignAccountRole).toHaveBeenCalledWith('0197aaa-member-01', { roleId: null })
-    expect(mockElMessage.success).toHaveBeenCalledWith('admin.v2.security.rbac.assignSuccess')
+    expect(mockElMessage.success).toHaveBeenCalledWith('角色指派已生效')
     // 解除后成员与角色列表都刷新
     expect(mockAdminApi.listRoleMembers).toHaveBeenCalledTimes(2)
     expect(mockAdminApi.listAdminRoles).toHaveBeenCalledTimes(2)
@@ -208,7 +207,7 @@ describe('角色与权限页（V72 细粒度 RBAC）', () => {
       status: 'DISABLED',
       permissionKeys: ['feedback.manage', 'users.read'],
     })
-    expect(mockElMessage.success).toHaveBeenCalledWith('admin.v2.security.rbac.successDisabled')
+    expect(mockElMessage.success).toHaveBeenCalledWith('角色已停用，其成员临时回退内置权限')
     wrapper.unmount()
   })
 

@@ -27,10 +27,6 @@ vi.mock('vue-router', () => ({
   useRoute: () => ({ query: {}, path: '/v2/dashboard', meta: { title: '数据看板' } }),
 }))
 
-vi.mock('vue-i18n', () => ({
-  useI18n: () => ({ t: (s: string) => s, locale: { value: 'zh-CN' } }),
-}))
-
 vi.mock('echarts', () => ({
   init: vi.fn(() => ({
     setOption: vi.fn(),
@@ -101,8 +97,8 @@ describe('数据看板（V79 改版）', () => {
       'pendingContentCount', 'overdueContentCount', 'pendingReportCount',
       'pendingVerificationCount', 'pendingSecondhandReviewCount', 'openFeedbackCount',
     ])
-    expect(w.text()).toContain('admin.v2.dashboard.queuePendingContent')
-    expect(w.text()).toContain('admin.v2.dashboard.queueOverdueContent')
+    expect(w.text()).toContain('内容待审核')
+    expect(w.text()).toContain('已超 SLA')
     // 金额从分折元（99000 → ¥990）
     expect(w.text()).toContain('¥990')
     w.unmount()

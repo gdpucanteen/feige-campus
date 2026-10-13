@@ -12,7 +12,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { defineComponent } from 'vue'
 import { createGlobalConfig } from '@/test/mount-helper'
 import { V2ApiError } from '../../api/client'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
 type UserRow = Schemas['AdminUserRecord']
@@ -43,7 +43,6 @@ const mockElMessage = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info
 vi.mock('element-plus', () => ({ ElMessage: mockElMessage }))
 
 // 页面文案已接 vue-i18n（admin.v2.*）；测试挂载器不装真 i18n，按全仓惯例 mock 成恒等 t()
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
 
 function row(overrides: Partial<UserRow> = {}): UserRow {
   return {
@@ -379,10 +378,11 @@ describe('用户管理页（V2）', () => {
       authorId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0999',
       limit: 20,
     })
-    // 文案已接 vue-i18n（恒等 t() 桩不插值），断言键名 + 视图模型里的 userId：
-    // 真实文档经 {userId} 插值渲染出该 ID，桩下只剩键名。
+    // 文案已接 vue-i18n：断言真实译文 + {userId} 插值后渲染出的那个 ID
+    // （只断言键名会漏掉「参数没传」这类缺陷，插值才是这条提示的意义所在）。
     expect(wrapper.vm.detailUserId).toBe('0197aaaa-7bbb-7ccc-8ddd-eeeeffff0999')
-    expect(wrapper.text()).toContain('admin.v2.users.detailMissing')
+    expect(wrapper.text()).toContain('当前已加载的列表里没有用户')
+    expect(wrapper.text()).toContain('0197aaaa-7bbb-7ccc-8ddd-eeeeffff0999')
     wrapper.unmount()
   })
 

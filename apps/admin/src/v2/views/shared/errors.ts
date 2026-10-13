@@ -6,6 +6,18 @@
  * 令牌失效"这四类，而不是服务端今天这句中文怎么写。
  */
 import { NetworkError, V2ApiError } from '../../api/client'
+import i18n from '@feige/i18n'
+
+/**
+ * 文案一律走 i18n（`admin.v2.errors.*`）：本模块不在 Vue setup 里，用单例的 global t。
+ * `i18n.global.t` 是联合签名（Composer | Legacy 两条不兼容重载），TS 判不可调用，先收窄。
+ */
+type TranslateFn = (key: string, params?: Record<string, unknown>) => string
+const translate = i18n.global.t as unknown as TranslateFn
+
+function t(key: string, params?: Record<string, unknown>): string {
+  return params ? translate(key, params) : translate(key)
+}
 
 export type ErrorKind =
   | 'capability'
@@ -56,18 +68,18 @@ const CODE_KIND: Record<string, ErrorKind> = {
   RATE_LIMITED: 'unavailable',
 }
 
-/** 服务端 message 为空（或不是信封）时的兜底文案。 */
-const KIND_TEXT: Record<ErrorKind, string> = {
-  capability: '服务端该能力未装配（CAPABILITY_NOT_CONFIGURED），本操作暂不可用',
-  approval: '该动作需要二次确认审批单（ADMIN_ACTION_REQUIRES_APPROVAL）',
-  conflict: '并发冲突：记录已被他人改动，请基于最新状态重试',
-  auth: '会话无效或已失效，请重新登录 V2 会话',
-  validation: '请求不满足契约约束，请检查表单',
-  frozen: '切换窗口内写入被冻结（WRITE_FROZEN），稍后自动恢复',
-  upgrade: '客户端版本过低，需要升级后才能调用该接口',
-  notFound: '目标记录不存在，或不在当前学校的可见范围内',
-  unavailable: '服务暂不可用（维护中或限流），请稍后重试',
-  unknown: '请求失败，请稍后重试',
+/** 服务端 message 为空（或不是信封）时的兜底文案（键路径，渲染处包 t）。 */
+const KIND_TEXT_KEY: Record<ErrorKind, string> = {
+  capability: 'admin.v2.errors.kindCapability',
+  approval: 'admin.v2.errors.kindApproval',
+  conflict: 'admin.v2.errors.kindConflict',
+  auth: 'admin.v2.errors.kindAuth',
+  validation: 'admin.v2.errors.kindValidation',
+  frozen: 'admin.v2.errors.kindFrozen',
+  upgrade: 'admin.v2.errors.kindUpgrade',
+  notFound: 'admin.v2.errors.kindNotFound',
+  unavailable: 'admin.v2.errors.kindUnavailable',
+  unknown: 'admin.v2.errors.kindUnknown',
 }
 
 export function kindOfCode(code: string): ErrorKind {
@@ -76,7 +88,7 @@ export function kindOfCode(code: string): ErrorKind {
 
 /** 只有契约码才算"服务端明确说了"；本表用于"页面在发请求前就知道会失败"的场景。 */
 export function fallbackText(kind: ErrorKind): string {
-  return KIND_TEXT[kind]
+  return t(KIND_TEXT_KEY[kind])
 }
 
 export function presentError(cause: unknown): PresentedError {
@@ -85,7 +97,7 @@ export function presentError(cause: unknown): PresentedError {
     return {
       code: cause.code,
       kind,
-      text: cause.message.trim() === '' ? KIND_TEXT[kind] : cause.message,
+      text: cause.message.trim() === '' ? t(KIND_TEXT_KEY[kind]) : cause.message,
       retryable: cause.retryable,
       traceId: cause.traceId,
       retryAfterSeconds: cause.retryAfterSeconds,
@@ -95,7 +107,7 @@ export function presentError(cause: unknown): PresentedError {
     return {
       code: 'NETWORK_ERROR',
       kind: 'unavailable',
-      text: `网络不可达：${cause.message}`,
+      text: t('admin.v2.errors.networkUnreachable', { message: cause.message }),
       retryable: true,
       traceId: '',
       retryAfterSeconds: null,
@@ -105,7 +117,7 @@ export function presentError(cause: unknown): PresentedError {
   return {
     code: 'UNKNOWN',
     kind: 'unknown',
-    text: message.trim() === '' ? KIND_TEXT.unknown : message,
+    text: message.trim() === '' ? t(KIND_TEXT_KEY.unknown) : message,
     retryable: false,
     traceId: '',
     retryAfterSeconds: null,
@@ -119,7 +131,10 @@ export function presentError(cause: unknown): PresentedError {
  */
 export function describeFailure(cause: unknown): string {
   const error = presentError(cause)
-  return error.traceId === '' ? error.text : `${error.text}（${error.code} · trace ${error.traceId}）`
+  const base = error.traceId === ''
+    ? error.text
+    : `${error.text}${t('admin.v2.errors.traceSuffix', { code: error.code, traceId: error.traceId })}`
+  return base
 }
 
 /** 列表/详情读取失败时的一行提示（带 traceId 便于对日志）。 */
@@ -142,20 +157,20 @@ export function describeActionFailure(cause: unknown): string {
   const error = presentError(cause)
   let text: string
   if (error.kind === 'capability') {
-    text = `该操作服务端未装配：${error.text}`
+    text = t('admin.v2.errors.actionCapability', { text: error.text })
   } else if (error.kind === 'approval') {
-    text = '强制动作需要审批单：请在弹窗内填写 approvalId 后重新提交（本次未执行）'
+    text = t('admin.v2.errors.actionApproval')
   } else if (error.kind === 'conflict') {
     // 只给建议，不作"已刷新"的事实陈述（见上）。
-    text = `并发/幂等冲突：${error.text}（请基于最新状态重新操作，不要用同一份数据重试）`
+    text = t('admin.v2.errors.actionConflict', { text: error.text })
   } else if (error.kind === 'auth') {
-    text = `会话或权限问题：${error.text}`
+    text = t('admin.v2.errors.actionAuth', { text: error.text })
   } else {
     text = describeFailure(cause)
   }
   // 服务端明确给了 Retry-After 就照实透出（限流/维护窗口），别让管理员瞎猜重试时机
   if (error.retryAfterSeconds !== null) {
-    return `${text}（建议 ${error.retryAfterSeconds} 秒后重试）`
+    return `${text}${t('admin.v2.errors.retryAfterSuffix', { seconds: error.retryAfterSeconds })}`
   }
   return text
 }

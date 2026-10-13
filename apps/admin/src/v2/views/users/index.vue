@@ -339,7 +339,7 @@ import type { TagType } from '../shared/format'
 import { describeActionFailure } from '../shared/errors'
 import { useCursorList } from '../shared/useCursorList'
 import { usePermissions } from '../../shared/permissions'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
 type UserRow = Schemas['AdminUserRecord']
@@ -356,8 +356,8 @@ const router = useRouter()
 
 const SELF_NOTICE = capabilityNotice('POST /api/v2/admin/users#DISABLE@SELF') ?? ''
 /** 真进程复现：未绑定 MFA 的管理员执行封禁 → 403 AUTH_MFA_REQUIRED；码在同一个 30 秒步内只用一次。 */
-const MFA_NOTICE = '页面上五条已装配的动作都过同一道二次因子闸（AdminMfaService.requireSecondFactor）：'
-  + '管理员必须先绑定 MFA（否则 403 AUTH_MFA_REQUIRED），且同一个校验码在 30 秒窗口内只能用一次——连续两次处置需要等新码。'
+const MFA_NOTICE = t('admin.v2.users.mfaGateIntro')
+  + t('admin.v2.users.mfaGateBody')
 const KEYWORD_GAP = 'GET /api/v2/admin/users#keyword'
 /** 只剩 keyword 这一条在册：认证筛选已经落到服务端查询串里（§70），不再需要本地谓词。 */
 const LOCAL_FILTER = capabilityGap(KEYWORD_GAP) !== undefined
@@ -367,7 +367,7 @@ const LOCAL_FILTER = capabilityGap(KEYWORD_GAP) !== undefined
  * 拿 capabilityGap 当开关的意义就在这里：§70 之前它按住，删掉登记条目它自动放开，页面不改逻辑。
  */
 const VERIFICATION_OPTIONS: ReadonlyArray<{ value: '' | Schemas['VerificationStatus']; label: string }> = [
-  { value: '', label: '全部认证状态' },
+  { value: '', label: t('admin.v2.users.allVerifications') },
   ...VERIFICATION_STATUS_DOMAIN.map((value) => ({ value, label: verificationStatusText(value) })),
 ]
 
@@ -384,18 +384,18 @@ const VERIFICATION_OPTIONS: ReadonlyArray<{ value: '' | Schemas['VerificationSta
  * 不按"名字像不像提权"标。
  */
 const LIVE_ACTIONS: Array<{ action: UserAction; label: string; platformOnly?: boolean }> = [
-  { action: 'REVOKE_SESSIONS', label: '撤销会话' },
-  { action: 'GRANT_MODERATOR', label: '授予版主', platformOnly: true },
-  { action: 'REVOKE_MODERATOR', label: '回收版主' },
+  { action: 'REVOKE_SESSIONS', label: t('admin.v2.users.actionRevokeSessions') },
+  { action: 'GRANT_MODERATOR', label: t('admin.v2.users.actionGrantModerator'), platformOnly: true },
+  { action: 'REVOKE_MODERATOR', label: t('admin.v2.users.actionRevokeModerator') },
 ]
 
 const ROLE_GATE_NOTICE =
-  '授予管理角色只有平台管理员可执行（校级管理员执行必然 403 ACCESS_DENIED：校级只能授予 STUDENT）。'
+  t('admin.v2.users.grantRoleNote')
 /** 取不到 /auth/me 时保持 false（按最小权限）：这一格的默认值必须是"按住"。 */
 const canIssueRoles = ref(false)
 
 const UNSUPPORTED_ACTIONS: Array<{ action: UserAction; label: string; notice: string | undefined }> = [
-  { action: 'RESET_CREDENTIAL', label: '重置密码', notice: capabilityNotice(`POST /api/v2/admin/users#RESET_CREDENTIAL`) },
+  { action: 'RESET_CREDENTIAL', label: t('admin.v2.users.actionResetPassword'), notice: capabilityNotice(`POST /api/v2/admin/users#RESET_CREDENTIAL`) },
 ]
 
 const keyword = ref('')
@@ -418,7 +418,7 @@ const list = useCursorList<UserRow, { verification?: Schemas['VerificationStatus
           || row.userId.toLowerCase().includes(needle)
       }
     : undefined,
-  localLabel: LOCAL_FILTER ? '本地筛选（服务端不按 keyword 过滤，只作用于已加载行）' : undefined,
+  localLabel: LOCAL_FILTER ? t('admin.v2.users.localFilterNote') : undefined,
 })
 
 /** 认证那一枚走服务端：换值就重新拉一页，而不是在已加载的行里挑。 */
@@ -438,12 +438,12 @@ const otpCode = ref('')
 const selfId = ref('')
 
 const ACTION_LABEL: Record<UserAction, string> = {
-  DISABLE: '封禁账号',
-  ENABLE: '解除封禁',
-  RESET_CREDENTIAL: '重置密码',
-  REVOKE_SESSIONS: '撤销会话',
-  GRANT_MODERATOR: '授予版主',
-  REVOKE_MODERATOR: '回收版主',
+  DISABLE: t('admin.v2.users.actionBan'),
+  ENABLE: t('admin.v2.users.actionUnban'),
+  RESET_CREDENTIAL: t('admin.v2.users.actionResetPassword'),
+  REVOKE_SESSIONS: t('admin.v2.users.actionRevokeSessions'),
+  GRANT_MODERATOR: t('admin.v2.users.actionGrantModerator'),
+  REVOKE_MODERATOR: t('admin.v2.users.actionRevokeModerator'),
 }
 
 const dialogTitle = computed(() => `${activeAction.value ? ACTION_LABEL[activeAction.value] : ''}`)
@@ -460,11 +460,11 @@ function isSelf(row: UserRow): boolean {
 function openAction(row: UserRow, action: UserAction): void {
   const blocked = capabilityNotice(`POST /api/v2/admin/users#${action}`)
   if (blocked) {
-    ElMessage.warning(`该操作服务端未装配：${blocked}`)
+    ElMessage.warning(t('admin.v2.users.actionNotAssembled', { blocked: blocked }))
     return
   }
   if (row.status === 'DELETED') {
-    ElMessage.warning('已注销账号不再提供处置入口')
+    ElMessage.warning(t('admin.v2.users.closedNoActions'))
     return
   }
   if (isSelf(row)) {
@@ -487,11 +487,11 @@ async function confirm(): Promise<void> {
   // 契约 reason 必填、服务端 @Size(min=2,max=500)：这条闸门在发请求前把住，
   // 而不是让一次明显非法的写请求去打审计日志。
   if (trimmed.length < 2) {
-    ElMessage.warning('操作理由至少 2 个字符（进审计日志）')
+    ElMessage.warning(t('admin.v2.users.reasonTooShort'))
     return
   }
   if (trimmed.length > 500) {
-    ElMessage.warning('操作理由最长 500 个字符')
+    ElMessage.warning(t('admin.v2.users.reasonTooLong'))
     return
   }
 
@@ -523,8 +523,8 @@ async function confirm(): Promise<void> {
  */
 function receiptText(receipt: Schemas['AdminActionReceipt']): string {
   const audit = receipt.auditLogId ?? ''
-  const auditPart = audit === '' ? '审计日志 ID 未回填（管理端审计矩阵待接入）' : `审计 ${audit}`
-  const statePart = receipt.state === 'PENDING_APPROVAL' ? '已登记待二次审批' : `已受理（${receipt.state}）`
+  const auditPart = audit === '' ? t('admin.v2.users.auditNotBackfilled') : t('admin.v2.users.auditPrefix', { audit: audit })
+  const statePart = receipt.state === 'PENDING_APPROVAL' ? t('admin.v2.users.pendingSecondApproval') : t('admin.v2.users.acceptedWithState', { state: receipt.state })
   return `${statePart}；${auditPart}`
 }
 
@@ -544,9 +544,9 @@ function asPost(row: unknown): ContentRow {
 }
 
 const POST_MACHINE_TEXT: Record<string, string> = {
-  PASS: '机审通过',
-  RISKY: '机审转人工',
-  ERROR: '机审降级',
+  PASS: t('admin.v2.users.machineApproved'),
+  RISKY: t('admin.v2.users.machineToHuman'),
+  ERROR: t('admin.v2.users.machineDowngraded'),
 }
 
 function postMachineText(value: ContentRow['machineDecision']): string {
@@ -589,7 +589,7 @@ function openDetail(userId: string): void {
   postBody.value = null
   if (!isUuidV7(userId)) {
     // 契约注明非法 UUIDv7 直接 400：形状不对就不发请求，把话说明白
-    postsError.value = '链接里的 userId 形状不合法（契约 UuidV7），已跳过「他发布的帖子」查询'
+    postsError.value = t('admin.v2.users.badUserIdSkipped')
     authorPosts.value = []
     postsLoading.value = false
     return

@@ -183,7 +183,7 @@
         <el-table-column prop="audit" :label="t('admin.v2.dashboard.colAudit')" min-width="260" />
         <el-table-column :label="t('admin.v2.dashboard.colCoverage')" width="110">
           <template #default="{ row }">
-            <el-tag :type="coverageTag(asCoverage(row).state)">{{ asCoverage(row).state }}</el-tag>
+            <el-tag :type="coverageTag(asCoverage(row).state)">{{ coverageStateText(asCoverage(row).state) }}</el-tag>
           </template>
         </el-table-column>
       </el-table>
@@ -237,7 +237,7 @@ echarts.use([
   SVGRenderer,
 ])
 import { statsOverview, type AdminStatsOverview } from '../../api/admin'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 import { capabilityNotice } from '../shared/capability'
 import { describeLoadFailure } from '../shared/errors'
 import { formatMoneyMinor, formatRfc3339 } from '../shared/format'
@@ -628,7 +628,14 @@ function go(path: string): void {
 
 // ── 监控覆盖矩阵：静态审计快照（curated），与能力登记表对账 ──
 
-type CoverageState = '已覆盖' | '部分覆盖' | '后台未建'
+type CoverageState = 'COVERED' | 'PARTIAL' | 'NO_BACKEND'
+
+/** 覆盖态展示文案的键路径：比较与渲染分离——状态是标识符，不是给用户看的串。 */
+const COVERAGE_STATE_KEY: Record<CoverageState, string> = {
+  COVERED: 'admin.v2.dashboard.coverageStateCovered',
+  PARTIAL: 'admin.v2.dashboard.coverageStatePartial',
+  NO_BACKEND: 'admin.v2.dashboard.coverageStateNoBackend',
+}
 
 interface CoverageRow {
   domain: string
@@ -640,134 +647,134 @@ interface CoverageRow {
 
 const COVERAGE_MATRIX: ReadonlyArray<CoverageRow> = [
   {
-    domain: '论坛内容与审核',
+    domain: t('admin.v2.dashboard.coverage.forumContent.domain'),
     backend: 'GET /api/v2/admin/contents',
     page: '/v2/contents',
-    audit: 'operation_audit CONTENT_*；机审 + 人工双轨',
-    state: '已覆盖',
+    audit: t('admin.v2.dashboard.coverage.forumContent.audit'),
+    state: 'COVERED',
   },
   {
-    domain: '举报裁决',
-    backend: 'GET /api/v2/admin/reports（裁决前盲裁预览被举报本体）',
+    domain: t('admin.v2.dashboard.coverage.reportVerdict.domain'),
+    backend: t('admin.v2.dashboard.coverage.reportVerdict.backend'),
     page: '/v2/reports',
-    audit: '裁决动作落 operation_audit（折叠/解封唯一通道）',
-    state: '已覆盖',
+    audit: t('admin.v2.dashboard.coverage.reportVerdict.audit'),
+    state: 'COVERED',
   },
   {
-    domain: '学生认证',
+    domain: t('admin.v2.dashboard.coverage.studentVerification.domain'),
     backend: 'GET /api/v2/admin/verifications',
     page: '/v2/verifications',
-    audit: 'VERIFICATION_APPROVE / REJECT / REVOKE 审计；凭证原图签名 URL 短时效',
-    state: '已覆盖',
+    audit: t('admin.v2.dashboard.coverage.studentVerification.audit'),
+    state: 'COVERED',
   },
   {
-    domain: '校区与租户',
-    backend: 'GET/POST/PUT /api/v2/admin/campuses（V69 已装配）',
+    domain: t('admin.v2.dashboard.coverage.campusTenant.domain'),
+    backend: t('admin.v2.dashboard.coverage.campusTenant.backend'),
     page: '/v2/campuses',
-    audit: 'school.create/update 审计 + 身份审计双轨',
-    state: '已覆盖',
+    audit: t('admin.v2.dashboard.coverage.campusTenant.audit'),
+    state: 'COVERED',
   },
   {
-    domain: '订单与交易',
-    backend: 'GET /api/v2/admin/orders（二手 + 跑腿并集）',
+    domain: t('admin.v2.dashboard.coverage.ordersTrade.domain'),
+    backend: t('admin.v2.dashboard.coverage.ordersTrade.backend'),
     page: '/v2/orders',
-    audit: '订单动作（退款/完结/取消）operation_audit 在册',
-    state: '已覆盖',
+    audit: t('admin.v2.dashboard.coverage.ordersTrade.audit'),
+    state: 'COVERED',
   },
   {
-    domain: '支付渠道',
-    backend: 'GET /api/v2/admin/settings/payment-channels（只读状态）',
+    domain: t('admin.v2.dashboard.coverage.paymentChannels.domain'),
+    backend: t('admin.v2.dashboard.coverage.paymentChannels.backend'),
     page: '/v2/settings/payment',
-    audit: '回调处理审计（callbacks）；凭据只从环境变量读取，永不下发',
-    state: '已覆盖',
+    audit: t('admin.v2.dashboard.coverage.paymentChannels.audit'),
+    state: 'COVERED',
   },
   {
-    domain: '钱包提现',
-    backend: 'C 端 /api/v2/wallet、/api/v2/withdrawals；后台经 POST /api/v2/admin/exports 导出 ledger',
+    domain: t('admin.v2.dashboard.coverage.walletWithdrawals.domain'),
+    backend: t('admin.v2.dashboard.coverage.walletWithdrawals.backend'),
     page: '/v2/withdrawals',
-    audit: '放款/驳回双轨落审计（operation_audit + 资金侧结算审计）；ledger 导出仍走导出任务',
-    state: '已覆盖',
+    audit: t('admin.v2.dashboard.coverage.walletWithdrawals.audit'),
+    state: 'COVERED',
   },
   {
-    domain: '跑腿工作台',
+    domain: t('admin.v2.dashboard.coverage.errandDesk.domain'),
     backend: '/api/v2/admin/errand/orders、rescue-queue、riders、config',
-    page: '/v2/errand（+/v2/errand-settings、/v2/riders）',
-    audit: '接单/收货码重置/联系等动作审计；救援队列即风控面',
-    state: '已覆盖',
+    page: t('admin.v2.dashboard.coverage.errandDesk.page'),
+    audit: t('admin.v2.dashboard.coverage.errandDesk.audit'),
+    state: 'COVERED',
   },
   {
-    domain: '跑腿 SLA/申诉',
-    backend: '/api/v2/admin/errand/sla-tasks（队列/开立/关单）、risk-appeals（列表/裁决）',
-    page: '/v2/errand/sla-tasks（+/v2/errand/risk-appeals）',
-    audit: 'SLA 关闭/申诉裁决落审计；到期倒计时与超时高亮在队列页',
-    state: '已覆盖',
+    domain: t('admin.v2.dashboard.coverage.errandSlaAppeal.domain'),
+    backend: t('admin.v2.dashboard.coverage.errandSlaAppeal.backend'),
+    page: t('admin.v2.dashboard.coverage.errandSlaAppeal.page'),
+    audit: t('admin.v2.dashboard.coverage.errandSlaAppeal.audit'),
+    state: 'COVERED',
   },
   {
-    domain: '跑腿区域配置',
-    backend: '/api/v2/admin/errand/zones（列表/新建/更新）',
+    domain: t('admin.v2.dashboard.coverage.errandZones.domain'),
+    backend: t('admin.v2.dashboard.coverage.errandZones.backend'),
     page: '/v2/errand/zones',
-    audit: '区域变更经服务端版本仲裁；写动作携带幂等键',
-    state: '已覆盖',
+    audit: t('admin.v2.dashboard.coverage.errandZones.audit'),
+    state: 'COVERED',
   },
   {
-    domain: '二手闲置',
+    domain: t('admin.v2.dashboard.coverage.secondhand.domain'),
     backend: '/api/v2/admin/secondhand/listings、users',
-    page: '/v2/secondhand-review（+/v2/secondhand-settings、用户档案）',
-    audit: '审核决策审计；360° 档案查看即审计',
-    state: '已覆盖',
+    page: t('admin.v2.dashboard.coverage.secondhand.page'),
+    audit: t('admin.v2.dashboard.coverage.secondhand.audit'),
+    state: 'COVERED',
   },
   {
-    domain: '页面发布',
+    domain: t('admin.v2.dashboard.coverage.pageRelease.domain'),
     backend: '/api/v2/admin/pages',
-    page: '/v2/pages（+/v2/editor-v3 编辑器）',
-    audit: 'PAGE_PUBLISH / ROLLBACK / OFFLINE 审计',
-    state: '已覆盖',
+    page: t('admin.v2.dashboard.coverage.pageRelease.page'),
+    audit: t('admin.v2.dashboard.coverage.pageRelease.audit'),
+    state: 'COVERED',
   },
   {
-    domain: 'AI 用量',
+    domain: t('admin.v2.dashboard.coverage.aiUsage.domain'),
     backend: 'GET /api/v2/ai/usage',
     page: '/v2/ai',
-    audit: 'ai_usage 表留存',
-    state: '已覆盖',
+    audit: t('admin.v2.dashboard.coverage.aiUsage.audit'),
+    state: 'COVERED',
   },
   {
-    domain: '账号与角色',
+    domain: t('admin.v2.dashboard.coverage.accountsRoles.domain'),
     backend: '/api/v2/admin/users、roles',
     page: '/v2/users + /v2/roles',
-    audit: 'ACCOUNT_* 审计；keyword 长期留在本地筛（掩码列不许 LIKE）',
-    state: '已覆盖',
+    audit: t('admin.v2.dashboard.coverage.accountsRoles.audit'),
+    state: 'COVERED',
   },
   {
-    domain: '操作审计',
+    domain: t('admin.v2.dashboard.coverage.operationAudit.domain'),
     backend: 'GET /api/v2/admin/audit-logs',
     page: '/v2/audit-logs',
-    audit: '审计检索本身即监控面（结论筛选域故意少 FAILED：库里无写入方）',
-    state: '已覆盖',
+    audit: t('admin.v2.dashboard.coverage.operationAudit.audit'),
+    state: 'COVERED',
   },
   {
-    domain: '反馈工单',
+    domain: t('admin.v2.dashboard.coverage.feedbackTickets.domain'),
     backend: '/api/v2/admin/feedback',
     page: '/v2/feedback',
-    audit: '受理/关单审计（RESOLVED 与 REJECTED 收敛为同一关单事实）',
-    state: '已覆盖',
+    audit: t('admin.v2.dashboard.coverage.feedbackTickets.audit'),
+    state: 'COVERED',
   },
   {
-    domain: '评价申诉',
+    domain: t('admin.v2.dashboard.coverage.ratingAppeals.domain'),
     backend: '/api/v2/admin/ratings',
     page: '/v2/ratings',
-    audit: '隐藏/恢复审计；评价列无申诉事实源（UPHeld 属内容举报单）',
-    state: '已覆盖',
+    audit: t('admin.v2.dashboard.coverage.ratingAppeals.audit'),
+    state: 'COVERED',
   },
   {
-    domain: '话题 / 板块 / 公告 / 活动 / 课程',
+    domain: t('admin.v2.dashboard.coverage.taxonomy.domain'),
     backend: '/api/v2/admin/topics、boards、announcements、activities、courses',
     page: '/v2/topics、/v2/boards、/v2/announcements、/v2/activities、/v2/courses',
     // 2026-10-12 全维度审查修正：原写"活动无写入用例，POST 恒 503 并在册"，与
     // V2AdminOperationController#POST /activities → ActivityApplicationService 已装配的事实
     // 相反（capability.ts 里那条 action 登记也早已摘除，见 capability.spec 的断言）。
     // 这行直接渲染给管理员，等于宣称一个可用功能恒不可用，属负向误导。
-    audit: '发布/变更审计在册（含活动创建，ACTIVITY_CREATE 审计在册）',
-    state: '已覆盖',
+    audit: t('admin.v2.dashboard.coverage.taxonomy.audit'),
+    state: 'COVERED',
   },
 ]
 
@@ -776,15 +783,27 @@ function asCoverage(row: unknown): CoverageRow {
 }
 
 function coverageTag(state: CoverageState): 'success' | 'warning' | 'info' {
-  if (state === '已覆盖') return 'success'
-  if (state === '部分覆盖') return 'warning'
+  if (state === 'COVERED') return 'success'
+  if (state === 'PARTIAL') return 'warning'
   return 'info'
+}
+
+/**
+ * 覆盖态展示文案。
+ * 守卫是必需的：`state` 来自表格行的 `unknown` 断言（asCoverage），一旦行形状对不上
+ * （表格组件未解析、契约字段缺位）就是 undefined，而 vue-i18n 对非字符串 key 抛
+ * INVALID_ARGUMENT（code 17）——会把整张覆盖矩阵打成一个未处理拒绝，而不是少渲染一个标签。
+ */
+function coverageStateText(state: CoverageState): string {
+  const key = COVERAGE_STATE_KEY[state]
+  return typeof key === 'string' ? t(key) : '—'
 }
 
 defineExpose({
   phase, errorText, overview, rangeKey, customRange, activeWindow, seriesPoints,
   reload, onPresetChange, onCustomRangeChange, disabledDate,
   RANGE_PRESETS, QUEUE_CARDS, COVERAGE_MATRIX, TOPN_NOTICE, MAX_RANGE_DAYS,
+  coverageStateText,
 })
 
 onMounted(() => {

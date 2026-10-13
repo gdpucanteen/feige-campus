@@ -160,7 +160,7 @@ async function reload(): Promise<void> {
   } catch (cause) {
     if (generation !== reloadGeneration) return
     phase.value = 'error'
-    errorText.value = errorTextOf(cause, '队列加载失败，请重试')
+    errorText.value = errorTextOf(cause, t('admin.v2.mediaReview.loadFailed'))
   } finally {
     if (generation === reloadGeneration) busy.value = false
   }
@@ -184,7 +184,7 @@ async function loadMore(): Promise<void> {
     nextCursor.value = page.nextCursor ?? null
   } catch (cause) {
     if (generation !== reloadGeneration) return
-    await ElMessageBox.alert(errorTextOf(cause, '加载更多失败'), '提示')
+    await ElMessageBox.alert(errorTextOf(cause, t('admin.v2.mediaReview.loadMoreFailed')), t('admin.v2.mediaReview.noticeTitle'))
   } finally {
     if (generation === reloadGeneration) busy.value = false
   }
@@ -197,23 +197,23 @@ async function openPreview(row: QueueRow): Promise<void> {
     const url = await getAdminMediaAuditUrl(row.mediaId)
     window.open(url.url, '_blank', 'noopener')
   } catch (cause) {
-    await ElMessageBox.alert(errorTextOf(cause, '预览地址签发失败'), '无法预览')
+    await ElMessageBox.alert(errorTextOf(cause, t('admin.v2.mediaReview.previewSignFailed')), t('admin.v2.mediaReview.previewUnavailableTitle'))
   } finally {
     busy.value = false
   }
 }
 
 async function openDecision(row: QueueRow, decision: 'APPROVE' | 'REJECT'): Promise<void> {
-  const title = decision === 'APPROVE' ? '通过媒体' : '驳回媒体'
+  const title = decision === 'APPROVE' ? t('admin.v2.mediaReview.approveConfirmTitle') : t('admin.v2.mediaReview.rejectConfirmTitle')
   const placeholder = decision === 'APPROVE'
-    ? '例如：内容合规，通过'
-    : '例如：图片含二维码广告'
+    ? t('admin.v2.mediaReview.approveReasonPlaceholder')
+    : t('admin.v2.mediaReview.rejectReasonPlaceholder')
   let reason: string
   try {
     const result = await ElMessageBox.prompt(
-      `媒体 ${row.mediaId}（策略 ${row.policyCode}）。审核理由将落操作审计，至少 4 字。`,
+      t('admin.v2.mediaReview.decisionMessage', { id: row.mediaId, policy: row.policyCode }),
       title,
-      { inputPlaceholder: placeholder, inputPattern: /^.{4,200}$/, inputErrorMessage: '请填写 4~200 字的审核理由' },
+      { inputPlaceholder: placeholder, inputPattern: /^.{4,200}$/, inputErrorMessage: t('admin.v2.mediaReview.reasonLengthInvalid') },
     )
     reason = String(result.value ?? '').trim()
   } catch {
@@ -223,10 +223,10 @@ async function openDecision(row: QueueRow, decision: 'APPROVE' | 'REJECT'): Prom
   busy.value = true
   try {
     const receipt = await decideAdminMediaModeration(row.mediaId, { decision, reason })
-    await ElMessageBox.alert(`已结案，当前审核态 ${receipt.moderationState}。`, '决策完成')
+    await ElMessageBox.alert(t('admin.v2.mediaReview.closedToast', { state: receipt.moderationState }), t('admin.v2.mediaReview.closedTitle'))
     await reload()
   } catch (cause) {
-    await ElMessageBox.alert(errorTextOf(cause, '决策失败，请刷新后重试'), '决策失败')
+    await ElMessageBox.alert(errorTextOf(cause, t('admin.v2.mediaReview.decisionFailedToast')), t('admin.v2.mediaReview.decisionFailedTitle'))
   } finally {
     busy.value = false
   }

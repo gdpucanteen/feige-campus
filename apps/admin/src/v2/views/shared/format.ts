@@ -2,7 +2,26 @@
  * V2 管理端视图共享格式化工具：金额（*Minor 整数运算）、时间截断、状态文案映射。
  * 只做展示格式化，不做任何业务裁决；全部为纯函数以便单测。
  */
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import i18n from '@feige/i18n'
+import type { components } from '@api-schema'
+
+/**
+ * 文案一律走 i18n：映射表存键路径，未命中枚举值原样回退（t 未知键返回键本身）。
+ *
+ * 这里必须包一层，理由有二：
+ * ① `i18n.global.t` 在 vue-i18n 里是**联合签名**（Composer | Legacy 两条重载互不兼容），
+ *    TS 直接判"不可调用"，与本包 main.ts 收窄 locale 的写法同一路数，先收窄再调；
+ * ② 调用方会传 `xxx ?? ''`（如 orders 弹窗标题里的 bizType 缺省）或未登记枚举的原文，
+ *    而 vue-i18n 对**非字符串 key** 直接抛 INVALID_ARGUMENT（实测 `t('')` 把整张表打成
+ *    未处理拒绝）。空/非字符串一律按缺省给「—」，与兄弟函数（orderStateText 等）口径一致。
+ */
+type TranslateFn = (key: string, params?: Record<string, unknown>) => string
+const translate = i18n.global.t as unknown as TranslateFn
+
+function t(key: string | undefined | null, params?: Record<string, unknown>): string {
+  if (typeof key !== 'string' || key === '') return '—'
+  return params ? translate(key, params) : translate(key)
+}
 
 /** el-tag 的 type 取值（含 primary：Element Plus 允许，用于"进行中"这类中性偏正的状态）。 */
 export type TagType = 'success' | 'warning' | 'info' | 'danger' | 'primary'
@@ -61,21 +80,21 @@ export function isRfc3339(value: string): boolean {
  *  - 管理端列表（契约 `AdminContentState`）下发的是 `content.state` 原文，六个值都在。
  * 未登记的值一律原文直出——翻译一个服务端写不出的状态，等于替它编一个事实。
  */
-const CONTENT_STATE_TEXT: Record<string, string> = {
-  DRAFT: '草稿',
-  UNDER_REVIEW: '待审核',
-  PUBLISHED: '已发布',
-  HIDDEN: '已下架',
-  DELETED: '已删除',
-  ARCHIVED: '已归档',
+const CONTENT_STATE_KEY: Record<string, string> = {
+  DRAFT: 'admin.v2.domain.contentState.DRAFT',
+  UNDER_REVIEW: 'admin.v2.domain.contentState.UNDER_REVIEW',
+  PUBLISHED: 'admin.v2.domain.contentState.PUBLISHED',
+  HIDDEN: 'admin.v2.domain.contentState.HIDDEN',
+  DELETED: 'admin.v2.domain.contentState.DELETED',
+  ARCHIVED: 'admin.v2.domain.contentState.ARCHIVED',
   // 公开读路径折叠后的词汇（小程序/详情接口走这一套）
-  PENDING_REVIEW: '待审核',
-  FOLDED: '已折叠',
-  REMOVED: '已移除',
+  PENDING_REVIEW: 'admin.v2.domain.contentState.PENDING_REVIEW',
+  FOLDED: 'admin.v2.domain.contentState.FOLDED',
+  REMOVED: 'admin.v2.domain.contentState.REMOVED',
 }
 
 export function contentStateText(state: string | undefined): string {
-  return state ? CONTENT_STATE_TEXT[state] ?? state : '—'
+  return state ? t(CONTENT_STATE_KEY[state] ?? state) : '—'
 }
 
 const CONTENT_STATE_TAG: Record<string, TagType> = {
@@ -94,17 +113,17 @@ export function contentStateTag(state: string | undefined): TagType {
   return state ? CONTENT_STATE_TAG[state] ?? 'info' : 'info'
 }
 
-const VERIFICATION_STATUS_TEXT: Record<string, string> = {
-  UNVERIFIED: '未认证',
-  PENDING: '待审核',
-  VERIFIED: '已认证',
-  REJECTED: '已驳回',
-  EXPIRED: '已过期',
-  REVOKED: '已撤销',
+const VERIFICATION_STATUS_KEY: Record<string, string> = {
+  UNVERIFIED: 'admin.v2.domain.verificationStatus.UNVERIFIED',
+  PENDING: 'admin.v2.domain.verificationStatus.PENDING',
+  VERIFIED: 'admin.v2.domain.verificationStatus.VERIFIED',
+  REJECTED: 'admin.v2.domain.verificationStatus.REJECTED',
+  EXPIRED: 'admin.v2.domain.verificationStatus.EXPIRED',
+  REVOKED: 'admin.v2.domain.verificationStatus.REVOKED',
 }
 
 export function verificationStatusText(status: string | undefined): string {
-  return status ? VERIFICATION_STATUS_TEXT[status] ?? status : '—'
+  return status ? t(VERIFICATION_STATUS_KEY[status] ?? status) : '—'
 }
 
 const VERIFICATION_STATUS_TAG: Record<string, TagType> = {
@@ -120,13 +139,13 @@ export function verificationStatusTag(status: string | undefined): TagType {
   return status ? VERIFICATION_STATUS_TAG[status] ?? 'info' : 'info'
 }
 
-const BIZ_TYPE_TEXT: Record<string, string> = {
-  SECONDHAND: '二手交易',
-  ERRAND: '跑腿',
+const BIZ_TYPE_KEY: Record<string, string> = {
+  SECONDHAND: 'admin.v2.domain.bizType.SECONDHAND',
+  ERRAND: 'admin.v2.domain.bizType.ERRAND',
 }
 
 export function bizTypeText(bizType: string): string {
-  return BIZ_TYPE_TEXT[bizType] ?? bizType
+  return t(BIZ_TYPE_KEY[bizType] ?? bizType)
 }
 
 /** 所有映射函数的入参都收成 `string | undefined`：列表行来自服务端，缺字段就是缺，
@@ -138,29 +157,29 @@ export function bizTypeText(bizType: string): string {
  * <b>只登记服务端真写得出的值</b>——`OFFLINE` 就是历史遗留的一个编造值：
  * 公告到期写 EXPIRED、主动撤回写 WITHDRAWN，全仓没有任何一处写 OFFLINE。
  */
-const RELEASE_STATE_TEXT: Record<string, string> = {
-  DRAFT: '草稿',
-  PUBLISHED: '已发布',
-  OFFLINE: '已下线',
-  ROLLED_BACK: '已回滚',
+const RELEASE_STATE_KEY: Record<string, string> = {
+  DRAFT: 'admin.v2.domain.releaseState.DRAFT',
+  PUBLISHED: 'admin.v2.domain.releaseState.PUBLISHED',
+  OFFLINE: 'admin.v2.domain.releaseState.OFFLINE',
+  ROLLED_BACK: 'admin.v2.domain.releaseState.ROLLED_BACK',
   // announcement.state
-  EXPIRED: '已到期',
-  WITHDRAWN: '已撤回',
+  EXPIRED: 'admin.v2.domain.releaseState.EXPIRED',
+  WITHDRAWN: 'admin.v2.domain.releaseState.WITHDRAWN',
   // activity.state（V7 列声明域；活动当前无写入用例）
-  OPEN: '进行中',
-  FULL: '已满员',
-  CLOSED: '已结束',
-  CANCELLED: '已取消',
-  SETTLED: '已结算',
+  OPEN: 'admin.v2.domain.releaseState.OPEN',
+  FULL: 'admin.v2.domain.releaseState.FULL',
+  CLOSED: 'admin.v2.domain.releaseState.CLOSED',
+  CANCELLED: 'admin.v2.domain.releaseState.CANCELLED',
+  SETTLED: 'admin.v2.domain.releaseState.SETTLED',
   // page_template.state
-  ARCHIVED: '已归档',
+  ARCHIVED: 'admin.v2.domain.releaseState.ARCHIVED',
   // board：active 位推导
-  ACTIVE: '启用',
-  INACTIVE: '停用',
+  ACTIVE: 'admin.v2.domain.releaseState.ACTIVE',
+  INACTIVE: 'admin.v2.domain.releaseState.INACTIVE',
 }
 
 export function releaseStateText(state: string | undefined): string {
-  return state ? RELEASE_STATE_TEXT[state] ?? state : '—'
+  return state ? t(RELEASE_STATE_KEY[state] ?? state) : '—'
 }
 
 const RELEASE_STATE_TAG: Record<string, TagType> = {
@@ -174,27 +193,27 @@ export function releaseStateTag(state: string | undefined): TagType {
   return state ? RELEASE_STATE_TAG[state] ?? 'info' : 'info'
 }
 
-const ACTOR_ROLE_TEXT: Record<string, string> = {
-  ANONYMOUS: '访客',
-  STUDENT: '学生',
-  MODERATOR: '版主',
-  SCHOOL_ADMIN: '校方管理员',
-  PLATFORM_ADMIN: '平台管理员',
-  FINANCE_OPERATOR: '资金操作员',
+const ACTOR_ROLE_KEY: Record<string, string> = {
+  ANONYMOUS: 'admin.v2.domain.actorRole.ANONYMOUS',
+  STUDENT: 'admin.v2.domain.actorRole.STUDENT',
+  MODERATOR: 'admin.v2.domain.actorRole.MODERATOR',
+  SCHOOL_ADMIN: 'admin.v2.domain.actorRole.SCHOOL_ADMIN',
+  PLATFORM_ADMIN: 'admin.v2.domain.actorRole.PLATFORM_ADMIN',
+  FINANCE_OPERATOR: 'admin.v2.domain.actorRole.FINANCE_OPERATOR',
 }
 
 export function actorRoleText(role: string | undefined): string {
-  return role ? ACTOR_ROLE_TEXT[role] ?? role : '—'
+  return role ? t(ACTOR_ROLE_KEY[role] ?? role) : '—'
 }
 
-const ACCOUNT_STATUS_TEXT: Record<string, string> = {
-  ACTIVE: '正常',
-  DISABLED: '已封禁',
-  DELETED: '已注销',
+const ACCOUNT_STATUS_KEY: Record<string, string> = {
+  ACTIVE: 'admin.v2.domain.accountStatus.ACTIVE',
+  DISABLED: 'admin.v2.domain.accountStatus.DISABLED',
+  DELETED: 'admin.v2.domain.accountStatus.DELETED',
 }
 
 export function accountStatusText(status: string | undefined): string {
-  return status ? ACCOUNT_STATUS_TEXT[status] ?? status : '—'
+  return status ? t(ACCOUNT_STATUS_KEY[status] ?? status) : '—'
 }
 
 const ACCOUNT_STATUS_TAG: Record<string, TagType> = {
@@ -211,19 +230,19 @@ export function accountStatusTag(status: string | undefined): TagType {
  * 键集由契约钉死：`AdminContentKind` 少一格这里就编译不过，多一格也一样（对象字面量的多余键是错）。
  * 这一格曾经是抄公开 `ContentKind` 的八格，于是"五格永远不命中的翻译 + 三格没翻译的英文原文"同时存在。
  */
-const CONTENT_KIND_TEXT: Record<AdminSchemas['AdminContentKind'], string> = {
-  POST: '图文',
-  LOST_AND_FOUND: '失物招领',
-  REPOST: '转发',
-  POLL: '投票',
-  ANNOUNCEMENT: '校方公告',
-  DRAFT: '草稿',
+const CONTENT_KIND_KEY: Record<AdminSchemas['AdminContentKind'], string> = {
+  POST: 'admin.v2.domain.contentKind.POST',
+  LOST_AND_FOUND: 'admin.v2.domain.contentKind.LOST_AND_FOUND',
+  REPOST: 'admin.v2.domain.contentKind.REPOST',
+  POLL: 'admin.v2.domain.contentKind.POLL',
+  ANNOUNCEMENT: 'admin.v2.domain.contentKind.ANNOUNCEMENT',
+  DRAFT: 'admin.v2.domain.contentKind.DRAFT',
 }
 
 export function contentKindText(kind: string | undefined): string {
   // 仍保留"陌生值直出"：闸门在服务端管得到的是管理端那一条响应，页面拿到契约外的串
   // 说明有一侧说谎了——这时候看见原文比看见空白更有用（空白会被读成"这一格没填"）。
-  return kind ? (CONTENT_KIND_TEXT as Record<string, string>)[kind] ?? kind : '—'
+  return kind ? t((CONTENT_KIND_KEY as Record<string, string>)[kind] ?? kind) : '—'
 }
 
 /**
@@ -234,31 +253,31 @@ export function contentKindText(kind: string | undefined): string {
  * 六格是 V1 遗留的编造值——
  * 按它们筛服务端会返回空集，按它们显示会把不存在的状态说成事实。未登记的原文直出。
  */
-const ORDER_STATE_TEXT: Record<string, string> = {
+const ORDER_STATE_KEY: Record<string, string> = {
   // 二手
-  CREATED: '待支付',
-  RESERVED: '已占单',
-  PAID: '已支付',
-  SHIPPED: '已发货',
-  COMPLETED: '已完成',
-  CANCELLED: '已取消',
-  CLOSED: '已关闭',
+  CREATED: 'admin.v2.domain.orderState.CREATED',
+  RESERVED: 'admin.v2.domain.orderState.RESERVED',
+  PAID: 'admin.v2.domain.orderState.PAID',
+  SHIPPED: 'admin.v2.domain.orderState.SHIPPED',
+  COMPLETED: 'admin.v2.domain.orderState.COMPLETED',
+  CANCELLED: 'admin.v2.domain.orderState.CANCELLED',
+  CLOSED: 'admin.v2.domain.orderState.CLOSED',
   // 跑腿 V4（PAID/CANCELLED/CREATED 与二手同名；完成态一分为三，DELIVERED/EXPIRED 已废弃）
-  ACCEPTED: '已接单',
-  PICKED_UP: '已取货',
-  DELIVERED_AWAITING_CONFIRMATION: '待确认收货',
-  COMPLETED_MANUAL: '骑手收货码完成',
-  COMPLETED_AUTO: '系统自动完结',
-  COMPLETED_ADMIN: '管理员人工完结',
-  DISPUTED: '异议处理中',
-  POST_COMPLETION_DISPUTE: '售后处理中',
+  ACCEPTED: 'admin.v2.domain.orderState.ACCEPTED',
+  PICKED_UP: 'admin.v2.domain.orderState.PICKED_UP',
+  DELIVERED_AWAITING_CONFIRMATION: 'admin.v2.domain.orderState.DELIVERED_AWAITING_CONFIRMATION',
+  COMPLETED_MANUAL: 'admin.v2.domain.orderState.COMPLETED_MANUAL',
+  COMPLETED_AUTO: 'admin.v2.domain.orderState.COMPLETED_AUTO',
+  COMPLETED_ADMIN: 'admin.v2.domain.orderState.COMPLETED_ADMIN',
+  DISPUTED: 'admin.v2.domain.orderState.DISPUTED',
+  POST_COMPLETION_DISPUTE: 'admin.v2.domain.orderState.POST_COMPLETION_DISPUTE',
 }
 
 export function orderStateText(state: string | undefined): string {
-  return state ? ORDER_STATE_TEXT[state] ?? state : '—'
+  return state ? t(ORDER_STATE_KEY[state] ?? state) : '—'
 }
 
-/** 颜色跟着 ORDER_STATE_TEXT 的真值域走（理由同那张表）。 */
+/** 颜色跟着 ORDER_STATE_KEY 的真值域走（理由同那张表）。 */
 const ORDER_STATE_TAG: Record<string, TagType> = {
   CREATED: 'info',
   RESERVED: 'warning',
@@ -286,14 +305,14 @@ export function orderStateTag(state: string | undefined): TagType {
  * platform/rating/CourseRating 常量）。原先这里跟内容共用一张表并按契约的 `ContentState`
  * 提供"待审核/已移除"，两格都是评价这台状态机里没有的——被拒的评价没有"驳回"态，管理员隐藏写的是 HIDDEN。
  */
-const RATING_STATE_TEXT: Record<string, string> = {
-  PUBLISHED: '已发布',
-  HIDDEN: '已隐藏',
-  DELETED: '已删除',
+const RATING_STATE_KEY: Record<string, string> = {
+  PUBLISHED: 'admin.v2.domain.ratingState.PUBLISHED',
+  HIDDEN: 'admin.v2.domain.ratingState.HIDDEN',
+  DELETED: 'admin.v2.domain.ratingState.DELETED',
 }
 
 export function ratingStateText(state: string | undefined): string {
-  return state ? RATING_STATE_TEXT[state] ?? state : '—'
+  return state ? t(RATING_STATE_KEY[state] ?? state) : '—'
 }
 
 const RATING_STATE_TAG: Record<string, TagType> = {
@@ -312,26 +331,26 @@ export function ratingStateTag(state: string | undefined): TagType {
  * （契约 `FeedbackReplyRequest.state` = IN_PROGRESS/RESOLVED/REJECTED），只在弹窗标题里用到，
  * 绝不会出现在列表行上——服务端把 RESOLVED 与 REJECTED 收敛成同一个 CLOSED（能力登记表那条就是它）。
  */
-const FEEDBACK_STATE_TEXT: Record<string, string> = {
-  OPEN: '待处理',
-  HANDLING: '处理中',
-  CLOSED: '已结单',
+const FEEDBACK_STATE_KEY: Record<string, string> = {
+  OPEN: 'admin.v2.domain.feedbackState.OPEN',
+  HANDLING: 'admin.v2.domain.feedbackState.HANDLING',
+  CLOSED: 'admin.v2.domain.feedbackState.CLOSED',
   // 下面三格是**动作入参**的词汇，且给的是它落库之后那一格的中文：受理后行上就是 HANDLING，
   // 结单后就是 CLOSED —— 不给 RESOLVED/REJECTED 编两种说法，服务端把两者收敛成了同一个事实。
-  IN_PROGRESS: '处理中',
-  RESOLVED: '已结单',
-  REJECTED: '已结单',
+  IN_PROGRESS: 'admin.v2.domain.feedbackState.IN_PROGRESS',
+  RESOLVED: 'admin.v2.domain.feedbackState.RESOLVED',
+  REJECTED: 'admin.v2.domain.feedbackState.REJECTED',
 }
 
 export function feedbackStateText(state: string | undefined): string {
-  return state ? FEEDBACK_STATE_TEXT[state] ?? state : '—'
+  return state ? t(FEEDBACK_STATE_KEY[state] ?? state) : '—'
 }
 
 const FEEDBACK_STATE_TAG: Record<string, TagType> = {
   OPEN: 'warning',
   HANDLING: 'primary',
   CLOSED: 'success',
-  // 下面三格是动作入参词汇，行上不会出现（见 FEEDBACK_STATE_TEXT 的说明）
+  // 下面三格是动作入参词汇，行上不会出现（见 FEEDBACK_STATE_KEY 的说明）
   IN_PROGRESS: 'primary',
   RESOLVED: 'success',
   REJECTED: 'info',
@@ -341,28 +360,28 @@ export function feedbackStateTag(state: string | undefined): TagType {
   return state ? FEEDBACK_STATE_TAG[state] ?? 'info' : 'info'
 }
 
-const FEEDBACK_CATEGORY_TEXT: Record<string, string> = {
-  BUG: '功能异常',
-  SUGGESTION: '建议',
-  ABUSE: '举报滥用',
-  PAYMENT: '支付问题',
-  OTHER: '其他',
+const FEEDBACK_CATEGORY_KEY: Record<string, string> = {
+  BUG: 'admin.v2.domain.feedbackCategory.BUG',
+  SUGGESTION: 'admin.v2.domain.feedbackCategory.SUGGESTION',
+  ABUSE: 'admin.v2.domain.feedbackCategory.ABUSE',
+  PAYMENT: 'admin.v2.domain.feedbackCategory.PAYMENT',
+  OTHER: 'admin.v2.domain.feedbackCategory.OTHER',
 }
 
 export function feedbackCategoryText(category: string | undefined): string {
-  return category ? FEEDBACK_CATEGORY_TEXT[category] ?? category : '—'
+  return category ? t(FEEDBACK_CATEGORY_KEY[category] ?? category) : '—'
 }
 
-const AUDIT_STATE_TEXT: Record<string, string> = {
-  APPLIED: '已执行',
-  DENIED: '被拒绝',
-  FAILED: '执行失败',
+const AUDIT_STATE_KEY: Record<string, string> = {
+  APPLIED: 'admin.v2.domain.auditState.APPLIED',
+  DENIED: 'admin.v2.domain.auditState.DENIED',
+  FAILED: 'admin.v2.domain.auditState.FAILED',
   // 不是"已执行"的别名：这一格只用于 V28 补列之前写入的审计行，库里没留下结论。
-  UNKNOWN: '结论不可考（早于 V28）',
+  UNKNOWN: 'admin.v2.domain.auditState.UNKNOWN',
 }
 
 export function auditStateText(state: string | undefined): string {
-  return state ? AUDIT_STATE_TEXT[state] ?? state : '—'
+  return state ? t(AUDIT_STATE_KEY[state] ?? state) : '—'
 }
 
 const AUDIT_STATE_TAG: Record<string, TagType> = {
@@ -377,62 +396,62 @@ export function auditStateTag(state: string | undefined): TagType {
   return state ? AUDIT_STATE_TAG[state] ?? 'info' : 'info'
 }
 
-const EXPORT_STATE_TEXT: Record<string, string> = {
-  QUEUED: '排队中',
-  RUNNING: '生成中',
-  SUCCEEDED: '可下载',
-  FAILED: '失败',
-  EXPIRED: '链接已过期',
+const EXPORT_STATE_KEY: Record<string, string> = {
+  QUEUED: 'admin.v2.domain.exportState.QUEUED',
+  RUNNING: 'admin.v2.domain.exportState.RUNNING',
+  SUCCEEDED: 'admin.v2.domain.exportState.SUCCEEDED',
+  FAILED: 'admin.v2.domain.exportState.FAILED',
+  EXPIRED: 'admin.v2.domain.exportState.EXPIRED',
 }
 
 export function exportStateText(state: string | undefined): string {
-  return state ? EXPORT_STATE_TEXT[state] ?? state : '—'
+  return state ? t(EXPORT_STATE_KEY[state] ?? state) : '—'
 }
 
-const RELEASE_RECEIPT_STATE_TEXT: Record<string, string> = {
-  PENDING: '受理中',
-  RENDERING: '渲染中',
-  PUBLISHED: '已生效',
-  FAILED: '失败',
-  ROLLED_BACK: '已回滚',
+const RELEASE_RECEIPT_STATE_KEY: Record<string, string> = {
+  PENDING: 'admin.v2.domain.releaseReceiptState.PENDING',
+  RENDERING: 'admin.v2.domain.releaseReceiptState.RENDERING',
+  PUBLISHED: 'admin.v2.domain.releaseReceiptState.PUBLISHED',
+  FAILED: 'admin.v2.domain.releaseReceiptState.FAILED',
+  ROLLED_BACK: 'admin.v2.domain.releaseReceiptState.ROLLED_BACK',
 }
 
 export function releaseReceiptStateText(state: string | undefined): string {
-  return state ? RELEASE_RECEIPT_STATE_TEXT[state] ?? state : '—'
+  return state ? t(RELEASE_RECEIPT_STATE_KEY[state] ?? state) : '—'
 }
 
-const ACTION_RECEIPT_STATE_TEXT: Record<string, string> = {
-  APPLIED: '已执行',
-  PENDING_APPROVAL: '待二次审批',
-  REJECTED: '被拒绝',
-  NO_OP: '无需变更（同键重放）',
+const ACTION_RECEIPT_STATE_KEY: Record<string, string> = {
+  APPLIED: 'admin.v2.domain.actionReceiptState.APPLIED',
+  PENDING_APPROVAL: 'admin.v2.domain.actionReceiptState.PENDING_APPROVAL',
+  REJECTED: 'admin.v2.domain.actionReceiptState.REJECTED',
+  NO_OP: 'admin.v2.domain.actionReceiptState.NO_OP',
 }
 
 export function actionReceiptStateText(state: string | undefined): string {
-  return state ? ACTION_RECEIPT_STATE_TEXT[state] ?? state : '—'
+  return state ? t(ACTION_RECEIPT_STATE_KEY[state] ?? state) : '—'
 }
 
-const RATING_APPEAL_STATE_TEXT: Record<string, string> = {
-  NONE: '无申诉',
-  OPEN: '申诉中',
-  UPHeld: '申诉成立',
-  REMOVED: '已删除',
+const RATING_APPEAL_STATE_KEY: Record<string, string> = {
+  NONE: 'admin.v2.domain.ratingAppealState.NONE',
+  OPEN: 'admin.v2.domain.ratingAppealState.OPEN',
+  UPHeld: 'admin.v2.domain.ratingAppealState.UPHeld',
+  REMOVED: 'admin.v2.domain.ratingAppealState.REMOVED',
 }
 
 /** 契约里 `UPHeld` 是历史大小写（不是本项目笔误改不动的字段：改它要同步 D/E 段与生成类型）。 */
 export function ratingAppealStateText(state: string | undefined): string {
-  return state ? RATING_APPEAL_STATE_TEXT[state] ?? state : '—'
+  return state ? t(RATING_APPEAL_STATE_KEY[state] ?? state) : '—'
 }
 
-const IMPORT_STATE_TEXT: Record<string, string> = {
-  RUNNING: '执行中（试算）',
-  SUCCEEDED: '成功',
-  PARTIAL: '部分成功',
-  FAILED: '失败',
+const IMPORT_STATE_KEY: Record<string, string> = {
+  RUNNING: 'admin.v2.domain.importState.RUNNING',
+  SUCCEEDED: 'admin.v2.domain.importState.SUCCEEDED',
+  PARTIAL: 'admin.v2.domain.importState.PARTIAL',
+  FAILED: 'admin.v2.domain.importState.FAILED',
 }
 
 export function importStateText(state: string | undefined): string {
-  return state ? IMPORT_STATE_TEXT[state] ?? state : '—'
+  return state ? t(IMPORT_STATE_KEY[state] ?? state) : '—'
 }
 
 /**
@@ -475,7 +494,7 @@ export const CONTENT_STATE_DOMAIN: readonly AdminSchemas['AdminContentState'][] 
 
 /**
  * 管理端内容类型那一格的值域（不是下拉——列表路由没有 kind 参数——而是**标签表的定义域**：
- * {@code CONTENT_KIND_TEXT} 的键集必须逐字等于它，少一格就是审核台上的一串英文原文）。
+ * {@code CONTENT_KIND_KEY} 的键集必须逐字等于它，少一格就是审核台上的一串英文原文）。
  * 类型钉来自契约的 AdminContentKind，所以这一份抄本不会与契约各说各话。
  */
 export const ADMIN_CONTENT_KIND_DOMAIN: readonly AdminSchemas['AdminContentKind'][] = [
@@ -522,7 +541,8 @@ export const ORDER_STATE_DOMAIN: readonly AdminSchemas['AdminOrderState'][] = [
 
 /** SLA 任务类型（V4 第四批，契约 ErrandSlaTaskKind）。 */
 export const ERRAND_SLA_KIND_DOMAIN: readonly AdminSchemas['ErrandSlaTaskKind'][] = [
-  'ACCEPT_OVERDUE', 'AUTO_COMPLETE_BLOCK', 'LOCATION_STALE', 'RECEIPT_LOCKED', 'DISPUTE_IDLE', 'CUSTOM',
+  'ACCEPT_OVERDUE', 'DELIVERY_OVERDUE', 'AUTO_COMPLETE_BLOCK', 'LOCATION_STALE', 'RECEIPT_LOCKED',
+  'DISPUTE_IDLE', 'CUSTOM',
 ]
 /** SLA 分层（V4 第四批，契约 ErrandSlaLayer）。 */
 export const ERRAND_SLA_LAYER_DOMAIN: readonly AdminSchemas['ErrandSlaLayer'][] = ['WARN', 'BREACH', 'CRITICAL']
@@ -565,6 +585,18 @@ export const RIDER_STATE_DOMAIN: readonly AdminSchemas['AdminRiderState'][] = [
     'DENIED',
 ]
 
+/**
+ * 骑手资质等级（P1-13；契约把这一枚枚举内联在 AdminRiderRow.qualificationLevel 与
+ * AdminErrandUserProfile.rider.qualificationLevel 两处，没有独立命名 schema，
+ * 所以这里以行视图的可选列取非空类型做锚）。与订单 requiredRiderTier 同一尺度：
+ * BASIC(1) → VERIFIED(2) → PRO(3)，调整入口见骑手列表「调整资质」。
+ */
+export const RIDER_QUALIFICATION_LEVEL_DOMAIN: readonly NonNullable<AdminSchemas['AdminRiderRow']['qualificationLevel']>[] = [
+    'BASIC',
+    'VERIFIED',
+    'PRO',
+]
+
 /* ------------------------------------------------------------------ 跑腿工作台（V4 第二批） */
 
 /** 跑腿这台状态机的真值域（契约 `ErrandOrderState`，逐字同序）：AdminOrderState 的真子集，
@@ -602,26 +634,26 @@ export const MODERATION_MACHINE_DECISION_DOMAIN: readonly AdminSchemas['Moderati
 ]
 
 /** 机审结论文案：PASS 是服务端自动结案（不进队列），REVIEW 疑似待复核，BLOCK 命中需高权限放行。 */
-const MODERATION_MACHINE_DECISION_TEXT: Record<string, string> = {
-  PASS: '机审自动结案',
-  REVIEW: '疑似待复核',
-  BLOCK: '机审命中',
+const MODERATION_MACHINE_DECISION_KEY: Record<string, string> = {
+  PASS: 'admin.v2.domain.moderationMachineDecision.PASS',
+  REVIEW: 'admin.v2.domain.moderationMachineDecision.REVIEW',
+  BLOCK: 'admin.v2.domain.moderationMachineDecision.BLOCK',
 }
 
 export function machineDecisionText(decision: string | undefined): string {
-  return decision ? MODERATION_MACHINE_DECISION_TEXT[decision] ?? decision : '—'
+  return decision ? t(MODERATION_MACHINE_DECISION_KEY[decision] ?? decision) : '—'
 }
 
 /** 媒体对象审核态文案（契约 {@code AdminMediaAuditUrl.moderationState}，四格同序）。 */
-const MEDIA_MODERATION_STATE_TEXT: Record<string, string> = {
-  PENDING_UPLOAD: '待上传',
-  PENDING: '待审核',
-  APPROVED: '已通过',
-  REJECTED: '已驳回',
+const MEDIA_MODERATION_STATE_KEY: Record<string, string> = {
+  PENDING_UPLOAD: 'admin.v2.domain.mediaModerationState.PENDING_UPLOAD',
+  PENDING: 'admin.v2.domain.mediaModerationState.PENDING',
+  APPROVED: 'admin.v2.domain.mediaModerationState.APPROVED',
+  REJECTED: 'admin.v2.domain.mediaModerationState.REJECTED',
 }
 
 export function mediaModerationStateText(state: string | undefined): string {
-  return state ? MEDIA_MODERATION_STATE_TEXT[state] ?? state : '—'
+  return state ? t(MEDIA_MODERATION_STATE_KEY[state] ?? state) : '—'
 }
 
 /**
@@ -629,14 +661,14 @@ export function mediaModerationStateText(state: string | undefined): string {
  * SYSTEM_AUTO_CONFIRM 到期自动完结；ADMIN_MANUAL 管理员人工完结）。
  * 三种完成可区分是硬要求：完成态一分为三后，"怎么完成的"本身就是处置事实。
  */
-const ERRAND_COMPLETION_METHOD_TEXT: Record<string, string> = {
-  RIDER_RECEIPT_CODE: '骑手收货码完成',
-  SYSTEM_AUTO_CONFIRM: '系统自动完结',
-  ADMIN_MANUAL: '管理员人工完结',
+const ERRAND_COMPLETION_METHOD_KEY: Record<string, string> = {
+  RIDER_RECEIPT_CODE: 'admin.v2.domain.errandCompletionMethod.RIDER_RECEIPT_CODE',
+  SYSTEM_AUTO_CONFIRM: 'admin.v2.domain.errandCompletionMethod.SYSTEM_AUTO_CONFIRM',
+  ADMIN_MANUAL: 'admin.v2.domain.errandCompletionMethod.ADMIN_MANUAL',
 }
 
 export function completionMethodText(method: string | undefined): string {
-  return method ? ERRAND_COMPLETION_METHOD_TEXT[method] ?? method : '—'
+  return method ? t(ERRAND_COMPLETION_METHOD_KEY[method] ?? method) : '—'
 }
 
 /** 三种完成各给一色：骑手码（人证）绿、系统自动（时钟裁）蓝、人工（人裁）黄。 */
@@ -650,22 +682,22 @@ export function completionMethodTag(method: string | undefined): TagType {
   return method ? ERRAND_COMPLETION_METHOD_TAG[method] ?? 'info' : 'info'
 }
 
-const ERRAND_BLOCK_REASON_TEXT: Record<string, string> = {
-  NONE: '无阻断',
-  HIGH_RISK: '高风险',
-  EVIDENCE_INCOMPLETE: '证据不全',
-  LOCATION_ANOMALY: '轨迹异常',
-  USER_DISPUTE: '用户争议',
-  REFUND_PENDING: '退款待处理',
-  ARBITRATION_PENDING: '仲裁待处理',
-  LOST_OR_DAMAGED: '货损待处理',
-  RESPONSIBILITY_UNRESOLVED: '责任未定',
-  CONTACT_FAILURE: '联系失败',
-  MANUAL_HOLD: '人工搁置',
+const ERRAND_BLOCK_REASON_KEY: Record<string, string> = {
+  NONE: 'admin.v2.domain.errandBlockReason.NONE',
+  HIGH_RISK: 'admin.v2.domain.errandBlockReason.HIGH_RISK',
+  EVIDENCE_INCOMPLETE: 'admin.v2.domain.errandBlockReason.EVIDENCE_INCOMPLETE',
+  LOCATION_ANOMALY: 'admin.v2.domain.errandBlockReason.LOCATION_ANOMALY',
+  USER_DISPUTE: 'admin.v2.domain.errandBlockReason.USER_DISPUTE',
+  REFUND_PENDING: 'admin.v2.domain.errandBlockReason.REFUND_PENDING',
+  ARBITRATION_PENDING: 'admin.v2.domain.errandBlockReason.ARBITRATION_PENDING',
+  LOST_OR_DAMAGED: 'admin.v2.domain.errandBlockReason.LOST_OR_DAMAGED',
+  RESPONSIBILITY_UNRESOLVED: 'admin.v2.domain.errandBlockReason.RESPONSIBILITY_UNRESOLVED',
+  CONTACT_FAILURE: 'admin.v2.domain.errandBlockReason.CONTACT_FAILURE',
+  MANUAL_HOLD: 'admin.v2.domain.errandBlockReason.MANUAL_HOLD',
 }
 
 export function blockReasonText(reason: string | undefined): string {
-  return reason ? ERRAND_BLOCK_REASON_TEXT[reason] ?? reason : '—'
+  return reason ? t(ERRAND_BLOCK_REASON_KEY[reason] ?? reason) : '—'
 }
 
 /** NONE 之外一律标红：非 NONE 就在救援队列里，这是工作台的"要人管"信号，不给中间色。 */
@@ -673,15 +705,15 @@ export function blockReasonTag(reason: string | undefined): TagType {
   return reason === 'NONE' ? 'info' : 'danger'
 }
 
-const ERRAND_RISK_LEVEL_TEXT: Record<string, string> = {
-  LOW: '低风险',
-  MEDIUM: '中风险',
-  HIGH: '高风险',
-  CRITICAL: '严重风险',
+const ERRAND_RISK_LEVEL_KEY: Record<string, string> = {
+  LOW: 'admin.v2.domain.errandRiskLevel.LOW',
+  MEDIUM: 'admin.v2.domain.errandRiskLevel.MEDIUM',
+  HIGH: 'admin.v2.domain.errandRiskLevel.HIGH',
+  CRITICAL: 'admin.v2.domain.errandRiskLevel.CRITICAL',
 }
 
 export function riskLevelText(level: string | undefined): string {
-  return level ? ERRAND_RISK_LEVEL_TEXT[level] ?? level : '—'
+  return level ? t(ERRAND_RISK_LEVEL_KEY[level] ?? level) : '—'
 }
 
 const ERRAND_RISK_LEVEL_TAG: Record<string, TagType> = {
@@ -700,15 +732,15 @@ export function riskLevelTag(level: string | undefined): TagType {
  * 文案只说"裁了、结果方向"，不替服务端编"谁赢"——支持/驳回是同一事实的两种说法，
  * 具体结论看详情里的 resolution 原文。
  */
-const ERRAND_DISPUTE_STATUS_TEXT: Record<string, string> = {
-  NONE: '无争议',
-  OPEN: '争议中',
-  RESOLVED: '争议已裁决',
-  REJECTED: '异议已驳回',
+const ERRAND_DISPUTE_STATUS_KEY: Record<string, string> = {
+  NONE: 'admin.v2.domain.errandDisputeStatus.NONE',
+  OPEN: 'admin.v2.domain.errandDisputeStatus.OPEN',
+  RESOLVED: 'admin.v2.domain.errandDisputeStatus.RESOLVED',
+  REJECTED: 'admin.v2.domain.errandDisputeStatus.REJECTED',
 }
 
 export function disputeStatusText(status: string | undefined): string {
-  return status ? ERRAND_DISPUTE_STATUS_TEXT[status] ?? status : '—'
+  return status ? t(ERRAND_DISPUTE_STATUS_KEY[status] ?? status) : '—'
 }
 
 export function disputeStatusTag(status: string | undefined): TagType {
@@ -718,38 +750,38 @@ export function disputeStatusTag(status: string | undefined): TagType {
 }
 
 /** 关单方式（closeKind，仅 CANCELLED 态携带）：随事实出现，缺省不补。 */
-const ERRAND_CLOSE_KIND_TEXT: Record<string, string> = {
-  USER_CANCEL: '用户取消',
-  ADMIN_CANCEL: '管理员取消',
-  EXPIRED_NO_PAYMENT: '超时未支付',
-  EXPIRED_NO_RIDER: '超时无人接单',
-  RIDER_DEFAULT: '骑手违约',
+const ERRAND_CLOSE_KIND_KEY: Record<string, string> = {
+  USER_CANCEL: 'admin.v2.domain.errandCloseKind.USER_CANCEL',
+  ADMIN_CANCEL: 'admin.v2.domain.errandCloseKind.ADMIN_CANCEL',
+  EXPIRED_NO_PAYMENT: 'admin.v2.domain.errandCloseKind.EXPIRED_NO_PAYMENT',
+  EXPIRED_NO_RIDER: 'admin.v2.domain.errandCloseKind.EXPIRED_NO_RIDER',
+  RIDER_DEFAULT: 'admin.v2.domain.errandCloseKind.RIDER_DEFAULT',
 }
 
 export function closeKindText(kind: string | undefined): string {
-  return kind ? ERRAND_CLOSE_KIND_TEXT[kind] ?? kind : '—'
+  return kind ? t(ERRAND_CLOSE_KIND_KEY[kind] ?? kind) : '—'
 }
 
-const ERRAND_EVIDENCE_STAGE_TEXT: Record<string, string> = {
-  PICKUP: '取货阶段',
-  DELIVERY: '送达阶段',
+const ERRAND_EVIDENCE_STAGE_KEY: Record<string, string> = {
+  PICKUP: 'admin.v2.domain.errandEvidenceStage.PICKUP',
+  DELIVERY: 'admin.v2.domain.errandEvidenceStage.DELIVERY',
 }
 
 export function evidenceStageText(stage: string | undefined): string {
-  return stage ? ERRAND_EVIDENCE_STAGE_TEXT[stage] ?? stage : '—'
+  return stage ? t(ERRAND_EVIDENCE_STAGE_KEY[stage] ?? stage) : '—'
 }
 
 /** 阶段证据状态（契约 ErrandEvidenceStatus，逐字同序）：MISSING 是"策略要求但从未提交"，不是"还没传"。 */
-const ERRAND_EVIDENCE_STATUS_TEXT: Record<string, string> = {
-  PENDING: '待核验',
-  ACCEPTED: '合格',
-  REJECTED: '已驳回',
-  MISSING: '未提交',
-  EXPIRED: '已过保留期',
+const ERRAND_EVIDENCE_STATUS_KEY: Record<string, string> = {
+  PENDING: 'admin.v2.domain.errandEvidenceStatus.PENDING',
+  ACCEPTED: 'admin.v2.domain.errandEvidenceStatus.ACCEPTED',
+  REJECTED: 'admin.v2.domain.errandEvidenceStatus.REJECTED',
+  MISSING: 'admin.v2.domain.errandEvidenceStatus.MISSING',
+  EXPIRED: 'admin.v2.domain.errandEvidenceStatus.EXPIRED',
 }
 
 export function evidenceStatusText(status: string | undefined): string {
-  return status ? ERRAND_EVIDENCE_STATUS_TEXT[status] ?? status : '—'
+  return status ? t(ERRAND_EVIDENCE_STATUS_KEY[status] ?? status) : '—'
 }
 
 const ERRAND_EVIDENCE_STATUS_TAG: Record<string, TagType> = {
@@ -765,17 +797,17 @@ export function evidenceStatusTag(status: string | undefined): TagType {
 }
 
 /** 轨迹状态（契约 ErrandLocationStatus）：异常态必须透出，不给"正常"色。 */
-const ERRAND_LOCATION_STATUS_TEXT: Record<string, string> = {
-  CONSENT_REQUIRED: '未同意定位',
-  ACTIVE: '正常',
-  STALE: '长期未更新',
-  JUMP_DETECTED: '跳点异常',
-  NETWORK_UNAVAILABLE: '网络不可用',
-  STOPPED: '已停止上报',
+const ERRAND_LOCATION_STATUS_KEY: Record<string, string> = {
+  CONSENT_REQUIRED: 'admin.v2.domain.errandLocationStatus.CONSENT_REQUIRED',
+  ACTIVE: 'admin.v2.domain.errandLocationStatus.ACTIVE',
+  STALE: 'admin.v2.domain.errandLocationStatus.STALE',
+  JUMP_DETECTED: 'admin.v2.domain.errandLocationStatus.JUMP_DETECTED',
+  NETWORK_UNAVAILABLE: 'admin.v2.domain.errandLocationStatus.NETWORK_UNAVAILABLE',
+  STOPPED: 'admin.v2.domain.errandLocationStatus.STOPPED',
 }
 
 export function locationStatusText(status: string | undefined): string {
-  return status ? ERRAND_LOCATION_STATUS_TEXT[status] ?? status : '—'
+  return status ? t(ERRAND_LOCATION_STATUS_KEY[status] ?? status) : '—'
 }
 
 export function locationStatusTag(status: string | undefined): TagType {
@@ -793,7 +825,7 @@ export function remainingText(deadline: string | undefined, now: number = Date.n
   if (!deadline) return '—'
   const millis = Date.parse(deadline) - now
   if (!Number.isFinite(millis)) return '—'
-  if (millis <= 0) return '已到期'
+  if (millis <= 0) return t('admin.v2.domain.deadlineExpired')
   return durationText(millis)
 }
 
@@ -810,49 +842,56 @@ function durationText(millis: number): string {
   const days = Math.floor(totalMinutes / 1_440)
   const hours = Math.floor((totalMinutes % 1_440) / 60)
   const minutes = totalMinutes % 60
-  if (days > 0) return `${days}天${hours}小时`
-  if (hours > 0) return `${hours}小时${minutes}分`
-  if (minutes > 0) return `${minutes}分钟`
-  return '不足1分钟'
+  if (days > 0) return t('admin.v2.domain.durationDaysHours', { days, hours })
+  if (hours > 0) return t('admin.v2.domain.durationHoursMinutes', { hours, minutes })
+  if (minutes > 0) return t('admin.v2.domain.durationMinutes', { minutes })
+  return t('admin.v2.domain.durationUnderMinute')
 }
 
 /* ------------------------------------------------------------------ 提现队列（V77 裁决台） */
 
 /**
- * 提现单状态（契约 AdminWithdrawalState，逐字同序）：settlement_record.state 的 WITHDRAWAL 子集。
+ * 提现单状态 i18n 键（契约 AdminWithdrawalState，逐字同序）：settlement_record.state 的 WITHDRAWAL 子集。
  * 这份抄本被 scripts/v2/check-contract-sync.mjs 的 F 段对账——契约改值/改序 ⇒ 闸门红，
- * 页面照它渲染下拉与状态列，不会各说各话。
+ * 页面照它渲染下拉与状态列，不会各说各话。渲染处包 t()（未命中枚举原样回退）。
  */
 export const WITHDRAWAL_STATE_DOMAIN: readonly AdminSchemas['AdminWithdrawalState'][] = [
   'PENDING', 'SETTLED', 'FAILED', 'REVERSED',
 ]
 
-/**
- * 提现单状态中文标签：下拉与状态列共用一张表（键集由 WITHDRAWAL_STATE_DOMAIN 的类型钉住）。
- * FAILED 在管理端队列里的语义就是"驳回"（解冻回可用余额，不出款）；REVERSED 是出款后的红冲。
- */
-export const WITHDRAWAL_STATE_LABEL: Record<AdminSchemas['AdminWithdrawalState'], string> = {
-  PENDING: '待处理',
-  SETTLED: '已放款',
-  FAILED: '已驳回',
-  REVERSED: '已红冲',
+/** 提现单状态标签键：下拉与状态列共用一张表（键集由 WITHDRAWAL_STATE_DOMAIN 的类型钉住）。
+ * FAILED 在管理端队列里的语义就是"驳回"（解冻回可用余额，不出款）；REVERSED 是出款后的红冲。 */
+export const WITHDRAWAL_STATE_KEY: Record<AdminSchemas['AdminWithdrawalState'], string> = {
+  PENDING: 'admin.v2.domain.withdrawalState.PENDING',
+  SETTLED: 'admin.v2.domain.withdrawalState.SETTLED',
+  FAILED: 'admin.v2.domain.withdrawalState.FAILED',
+  REVERSED: 'admin.v2.domain.withdrawalState.REVERSED',
 }
 
-/**
- * V74 物品类型中文标签（契约 ErrandItemType，逐字同序）：跑腿处置详情的物品类型格共用。
- */
-export const ERRAND_ITEM_TYPE_LABEL: Record<string, string> = {
-  CATERING: '餐饮外卖',
-  DOCUMENT: '文件',
-  FRESH: '生鲜',
-  CAKE: '蛋糕',
-  FLOWER: '鲜花',
-  DIGITAL: '数码',
-  CLOTHING: '服饰',
-  EXPRESS: '帮取快递',
-  OTHER: '其他',
+/** V74 物品类型标签键（契约 ErrandItemType，逐字同序）：跑腿处置详情的物品类型格共用。 */
+export const ERRAND_ITEM_TYPE_KEY: Record<string, string> = {
+  CATERING: 'admin.v2.domain.errandItemType.CATERING',
+  DOCUMENT: 'admin.v2.domain.errandItemType.DOCUMENT',
+  FRESH: 'admin.v2.domain.errandItemType.FRESH',
+  CAKE: 'admin.v2.domain.errandItemType.CAKE',
+  FLOWER: 'admin.v2.domain.errandItemType.FLOWER',
+  DIGITAL: 'admin.v2.domain.errandItemType.DIGITAL',
+  CLOTHING: 'admin.v2.domain.errandItemType.CLOTHING',
+  EXPRESS: 'admin.v2.domain.errandItemType.EXPRESS',
+  OTHER: 'admin.v2.domain.errandItemType.OTHER',
 }
 
 export function errandItemTypeText(itemType: string | undefined): string {
-  return itemType ? ERRAND_ITEM_TYPE_LABEL[itemType] ?? itemType : '—'
+  return itemType ? t(ERRAND_ITEM_TYPE_KEY[itemType] ?? itemType) : '—'
+}
+
+/**
+ * 提现单状态文案。**必须走这里而不是在模板里直接 `t(KEY[state] ?? state)`**：
+ * 模板里的 t 来自 `useI18n()`，vue-i18n 对非字符串 key 直接抛 INVALID_ARGUMENT，
+ * 而 `undefined`（脏行/测试替身行）正是这种入参——视图会整片渲染失败。
+ */
+export function withdrawalStateText(
+  state: AdminSchemas['AdminWithdrawalState'] | undefined,
+): string {
+  return state ? t(WITHDRAWAL_STATE_KEY[state] ?? state) : '—'
 }

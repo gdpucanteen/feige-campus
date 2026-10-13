@@ -12,7 +12,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createGlobalConfig } from '@/test/mount-helper'
 import { isRfc3339 } from '../shared/format'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
 
@@ -30,7 +30,6 @@ vi.mock('../../api/admin', () => mockAdminApi)
 const mockAuthApi = { me: vi.fn() }
 vi.mock('../../api/auth', () => mockAuthApi)
 
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
 const mockRouterPush = vi.fn()
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: mockRouterPush }) }))
 
@@ -183,7 +182,7 @@ describe('运营概况页（V2）', () => {
     expect(wrapper.vm.kpiCards.map((c: { key: string }) => c.key))
       .toEqual(['activeUsers', 'newContent', 'publishedContent', 'newVerifications', 'orders', 'gmv', 'refund'])
     expect(wrapper.vm.kpiCards[0].value).toBe('456')
-    expect(wrapper.vm.kpiCards[6].value).toBe('admin.v2.common.notIssued')
+    expect(wrapper.vm.kpiCards[6].value).toBe('未下发')
     wrapper.unmount()
   })
 
@@ -247,7 +246,7 @@ describe('运营概况页（V2）', () => {
     const degraded = await mountPage()
     expect(degraded.vm.queueCountCards.every((c: { absent: boolean }) => c.absent)).toBe(true)
     expect(degraded.vm.seriesRows).toEqual([])
-    expect(degraded.text()).toContain('admin.v2.overview.queuesNotIssued')
+    expect(degraded.text()).toContain('服务端未下发队列存量计数（queues），上方计数显示为 —')
     degraded.unmount()
   })
 
@@ -274,7 +273,7 @@ describe('运营概况页（V2）', () => {
     const reports = wrapper.vm.queues.find((q: { key: string }) => q.key === 'reports')
     expect(reports.items.length).toBe(1)
     expect(reports.items[0].tagText).toBe('PENDING')
-    expect(reports.note).toContain('admin.v2.overview.reportsLocalNote')
+    expect(reports.note).toContain('举报列表无服务端状态筛选：本地筛选最新')
     wrapper.unmount()
   })
 

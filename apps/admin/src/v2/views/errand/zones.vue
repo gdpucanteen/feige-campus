@@ -196,7 +196,7 @@ const list = useCursorList<ZoneRow, { campusId?: string }>({
 watch(campusIdFilter, (value) => {
   const raw = value.trim()
   if (raw === '' || isUuidV7(raw)) void list.reload()
-  else ElMessage.warning('校区 ID 需为 UUIDv7 格式，过滤条件未生效')
+  else ElMessage.warning(t('admin.v2.errandZones.campusIdFilterInvalid'))
 })
 
 function refresh(): void {
@@ -207,16 +207,16 @@ function refresh(): void {
 
 function buildZoneBody(campusId: string, name: string, openMinute: number, closeMinute: number,
                        serviceable: boolean): { ok: true; body: ZoneUpsertBody } | { ok: false; warning: string } {
-  if (!isUuidV7(campusId)) return { ok: false as const, warning: '校区 ID 需为 UUIDv7 格式' }
+  if (!isUuidV7(campusId)) return { ok: false as const, warning: t('admin.v2.errandZones.campusIdInvalid') }
   const trimmed = name.trim()
   if (trimmed.length < 1 || trimmed.length > ZONE_NAME_MAX) {
-    return { ok: false as const, warning: `区域名需 1-${ZONE_NAME_MAX} 个字符` }
+    return { ok: false as const, warning: t('admin.v2.errandZones.nameLengthInvalid', { max: ZONE_NAME_MAX }) }
   }
   if (!Number.isInteger(openMinute) || openMinute < 0 || openMinute > 1439) {
-    return { ok: false as const, warning: '服务开始需为 0-1439 的整数分钟' }
+    return { ok: false as const, warning: t('admin.v2.errandZones.openMinuteInvalid') }
   }
   if (!Number.isInteger(closeMinute) || closeMinute < 0 || closeMinute > 1439) {
-    return { ok: false as const, warning: '服务结束需为 0-1439 的整数分钟' }
+    return { ok: false as const, warning: t('admin.v2.errandZones.closeMinuteInvalid') }
   }
   return {
     ok: true as const,
@@ -254,7 +254,7 @@ async function submitCreate(): Promise<void> {
   creating.value = true
   try {
     const saved = await createErrandZone(prepared.body)
-    ElMessage.success(`区域「${saved.name}」已创建`)
+    ElMessage.success(t('admin.v2.errandZones.createdToast', { name: saved.name }))
     createVisible.value = false
     await list.reload()
   } catch (cause) {
@@ -297,7 +297,7 @@ async function submitEdit(): Promise<void> {
   submitting.value = true
   try {
     const saved = await updateErrandZone(row.id, prepared.body)
-    ElMessage.success(`区域「${saved.name}」已更新（版本 ${saved.version}）`)
+    ElMessage.success(t('admin.v2.errandZones.updatedToast', { name: saved.name, version: saved.version }))
     editVisible.value = false
     await list.reload()
   } catch (cause) {
@@ -306,7 +306,7 @@ async function submitEdit(): Promise<void> {
       // 请求体（ErrandZoneUpsertRequest）**不带版本** —— 所以直接重试是有效且正确的，不需要用户改什么。
       // 这里要修的只是**显示**：刷新列表后把弹窗指向的那一行换成最新行，让头部"当前版本 N"跟上
       // （旧实现只刷新了列表，弹窗仍指着旧行 ⇒ 版本号是旧的，看起来像"没刷新"）。
-      ElMessage.error('区域已被他人修改，列表已刷新；请核对下方最新版本后重新提交')
+      ElMessage.error(t('admin.v2.errandZones.conflictReloaded'))
       await list.reload()
       const fresh = list.rows.value.find((candidate) => candidate.id === row.id)
       if (fresh) editRow.value = fresh

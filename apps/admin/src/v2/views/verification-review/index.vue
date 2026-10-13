@@ -185,7 +185,7 @@ import { capabilityGap } from '../shared/capability'
 import { formatRfc3339, verificationStatusTag, verificationStatusText } from '../shared/format'
 import type { TagType } from '../shared/format'
 import { describeFailure, describeLoadFailure, presentError } from '../shared/errors'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
 type ReviewAction = 'APPROVE' | 'REJECT' | 'REVOKE'
@@ -200,29 +200,29 @@ const { t } = useI18n()
 const EXPIRES_AT_GAP = capabilityGap('POST /api/v2/admin/verifications/approve#expiresAt')
 
 const REJECT_REASONS: Array<{ value: RejectReason; label: string }> = [
-  { value: 'MATERIAL_UNCLEAR', label: '材料不清' },
-  { value: 'NOT_STUDENT_OF_SCHOOL', label: '非本校学生' },
-  { value: 'DUPLICATED', label: '重复提交' },
-  { value: 'STALE_PROOF', label: '材料过期' },
-  { value: 'OTHER', label: '其他' },
+  { value: 'MATERIAL_UNCLEAR', label: t('admin.v2.verificationReview.rejectMaterialUnclear') },
+  { value: 'NOT_STUDENT_OF_SCHOOL', label: t('admin.v2.verificationReview.rejectNotOurStudent') },
+  { value: 'DUPLICATED', label: t('admin.v2.verificationReview.rejectDuplicate') },
+  { value: 'STALE_PROOF', label: t('admin.v2.verificationReview.rejectMaterialExpired') },
+  { value: 'OTHER', label: t('admin.v2.verificationReview.reasonOther') },
 ]
 
 const REVOKE_REASONS: Array<{ value: RevokeReason; label: string }> = [
-  { value: 'GRADUATED', label: '已毕业' },
-  { value: 'WITHDRAWN', label: '学籍已注销' },
-  { value: 'VIOLATION', label: '违规获得认证' },
-  { value: 'MISTAKE', label: '认证有误' },
-  { value: 'OTHER', label: '其他' },
+  { value: 'GRADUATED', label: t('admin.v2.verificationReview.revokeGraduated') },
+  { value: 'WITHDRAWN', label: t('admin.v2.verificationReview.revokeEnrollmentCancelled') },
+  { value: 'VIOLATION', label: t('admin.v2.verificationReview.revokeFraudulent') },
+  { value: 'MISTAKE', label: t('admin.v2.verificationReview.revokeIncorrect') },
+  { value: 'OTHER', label: t('admin.v2.verificationReview.reasonOther') },
 ]
 
 const VERIFICATION_TYPE_TEXT: Record<string, string> = {
-  STUDENT_CARD: '学生证',
+  STUDENT_CARD: t('admin.v2.verificationReview.typeStudentCard'),
   // V69 新增：校园卡自助上传，与学信网截图同批
-  CAMPUS_CARD: '校园卡',
-  ENROLLMENT_PROOF: '录取通知书/在读证明',
-  OFFLINE_COUNTER: '线下窗口',
-  EDU_EMAIL: '教育邮箱',
-  ACADEMIC_NETWORK: '学信网截图',
+  CAMPUS_CARD: t('admin.v2.verificationReview.typeCampusCard'),
+  ENROLLMENT_PROOF: t('admin.v2.verificationReview.typeAdmissionLetter'),
+  OFFLINE_COUNTER: t('admin.v2.verificationReview.typeOfflineDesk'),
+  EDU_EMAIL: t('admin.v2.verificationReview.typeEduEmail'),
+  ACADEMIC_NETWORK: t('admin.v2.verificationReview.typeChsiScreenshot'),
 }
 
 function verificationTypeText(value: string | undefined): string {
@@ -260,18 +260,18 @@ function spanText(millis: number): string {
   const days = Math.floor(totalMinutes / 1_440)
   const hours = Math.floor((totalMinutes % 1_440) / 60)
   const minutes = totalMinutes % 60
-  if (days > 0) return `${days}天${hours}小时`
-  if (hours > 0) return `${hours}小时${minutes}分`
-  return `${Math.max(1, minutes)}分钟`
+  if (days > 0) return t('admin.v2.domain.durationDaysHours', { days: days, hours: hours })
+  if (hours > 0) return t('admin.v2.domain.durationHoursMinutes', { hours: hours, minutes: minutes })
+  return t('admin.v2.domain.durationMinutes', { minutes: Math.max(1, minutes) })
 }
 
 function deadlineCell(row: StudentVerification): { text: string; type: TagType } | null {
   if (!row.reviewDeadlineAt) return null
   const millis = Date.parse(row.reviewDeadlineAt) - now.value
   if (!Number.isFinite(millis)) return null
-  if (millis <= 0) return { text: `已超时 ${spanText(-millis)}`, type: 'danger' }
-  if (millis < 24 * 3_600_000) return { text: `剩 ${spanText(millis)}`, type: 'warning' }
-  return { text: `剩 ${spanText(millis)}`, type: 'info' }
+  if (millis <= 0) return { text: t('admin.v2.verificationReview.overdue', { span: spanText(-millis) }), type: 'danger' }
+  if (millis < 24 * 3_600_000) return { text: t('admin.v2.verificationReview.remaining', { span: spanText(millis) }), type: 'warning' }
+  return { text: t('admin.v2.verificationReview.remaining', { span: spanText(millis) }), type: 'info' }
 }
 
 // ---------- 凭证原图（V69）：短时签名 URL 按请求签发，绝不进日志 ----------
@@ -295,10 +295,10 @@ async function openEvidence(row: StudentVerification): Promise<void> {
     if (presentError(cause).kind === 'capability') {
       // 503 说的是这套房没有对象存储出口（默认部署 OSS_ENABLED=false 就落在这一格），
       // 不是"这条记录没有材料"。并到后面那句，管理员会去追问学生到底传没传。
-      ElMessage.error('凭证原图取不到：本环境未装配该能力（CAPABILITY_NOT_CONFIGURED），与这条记录有没有材料无关')
+      ElMessage.error(t('admin.v2.verificationReview.evidenceNotConfigured'))
     } else {
       // 404/403 同一个事实：这条记录没有可读的凭证材料（免材料通道、过期清理或越权），不区分码
-      ElMessage.error('该记录没有可读的凭证材料')
+      ElMessage.error(t('admin.v2.verificationReview.evidenceMissing'))
     }
   } finally {
     evidenceLoading.value = false
@@ -340,9 +340,9 @@ const form = ref({
 })
 
 const dialogTitle = computed(() => {
-  if (activeAction.value === 'APPROVE') return '通过学生认证'
-  if (activeAction.value === 'REJECT') return '驳回学生认证'
-  if (activeAction.value === 'REVOKE') return '撤销已通过的认证'
+  if (activeAction.value === 'APPROVE') return t('admin.v2.verificationReview.actionApprove')
+  if (activeAction.value === 'REJECT') return t('admin.v2.verificationReview.actionReject')
+  if (activeAction.value === 'REVOKE') return t('admin.v2.verificationReview.actionRevoke')
   return ''
 })
 
@@ -350,10 +350,10 @@ const dialogTitle = computed(() => {
 const showExpiresInput = computed(() => activeAction.value === 'APPROVE' && EXPIRES_AT_GAP === undefined)
 
 const confirmButtonText = computed(() => {
-  if (activeAction.value === 'APPROVE') return '确认通过'
-  if (activeAction.value === 'REJECT') return '确认驳回'
-  if (activeAction.value === 'REVOKE') return '确认撤销'
-  return '确认'
+  if (activeAction.value === 'APPROVE') return t('admin.v2.verificationReview.confirmApprove')
+  if (activeAction.value === 'REJECT') return t('admin.v2.verificationReview.confirmReject')
+  if (activeAction.value === 'REVOKE') return t('admin.v2.verificationReview.confirmRevoke')
+  return t('admin.v2.common.confirm')
 })
 
 async function reload(): Promise<void> {
@@ -392,13 +392,13 @@ function openAction(row: StudentVerification, action: ReviewAction): void {
   // 要么退化成"后写覆盖先写"，两者都比明确拦截更糟。
   if (row.version === undefined) {
     blockedMissingVersionCount.value += 1
-    ElMessage.warning('该记录缺少乐观锁版本号（契约违约），已阻止操作，请刷新列表')
+    ElMessage.warning(t('admin.v2.verificationReview.missingLockVersion'))
     return
   }
   // 状态守卫：通过/驳回只对 PENDING，撤销只对 VERIFIED（状态机的客户端兜底，服务端仍终审）。
   const allowed = action === 'REVOKE' ? row.status === 'VERIFIED' : row.status === 'PENDING'
   if (!allowed) {
-    ElMessage.warning('当前状态下不可执行该操作')
+    ElMessage.warning(t('admin.v2.verificationReview.stateNotActionable'))
     return
   }
   activeRow.value = row
@@ -440,7 +440,7 @@ function prepareRequest(): PreparedRequest | null {
   const version = row.version
   if (version === undefined) {
     blockedMissingVersionCount.value += 1
-    ElMessage.warning('该记录缺少乐观锁版本号（契约违约），已阻止操作，请刷新列表')
+    ElMessage.warning(t('admin.v2.verificationReview.missingLockVersion'))
     dialogVisible.value = false
     return null
   }
@@ -448,23 +448,23 @@ function prepareRequest(): PreparedRequest | null {
   const note = form.value.note.trim()
   const otpCode = form.value.otpCode.trim()
   if (note.length > 512) {
-    ElMessage.warning('说明最长 512 个字符')
+    ElMessage.warning(t('admin.v2.verificationReview.noteTooLong'))
     return null
   }
   if (otpCode.length > 16) {
-    ElMessage.warning('MFA 口令最长 16 个字符')
+    ElMessage.warning(t('admin.v2.verificationReview.otpTooLong'))
     return null
   }
 
   if (action === 'APPROVE') {
     // AdminReviewRequest：note 必填（契约 minLength 2，进审计）
     if (note.length < 2) {
-      ElMessage.warning('审核说明至少 2 个字符（进审计日志）')
+      ElMessage.warning(t('admin.v2.verificationReview.noteTooShort'))
       return null
     }
     const expiresAt = form.value.expiresAt.trim()
     if (expiresAt !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(expiresAt)) {
-      ElMessage.warning('认证有效期格式必须为 YYYY-MM-DD')
+      ElMessage.warning(t('admin.v2.verificationReview.expiresAtInvalid'))
       return null
     }
     return {
@@ -482,7 +482,7 @@ function prepareRequest(): PreparedRequest | null {
   if (action === 'REJECT') {
     // AdminRejectRequest：reason 是封闭枚举且必填
     if (!isRejectReason(reason)) {
-      ElMessage.warning('请选择驳回原因')
+      ElMessage.warning(t('admin.v2.verificationReview.rejectReasonRequired'))
       return null
     }
     return {
@@ -498,7 +498,7 @@ function prepareRequest(): PreparedRequest | null {
 
   if (!isRevokeReason(reason)) {
     // AdminRevokeRequest：reason 是封闭枚举且必填
-    ElMessage.warning('请选择撤销原因')
+    ElMessage.warning(t('admin.v2.verificationReview.revokeReasonRequired'))
     return null
   }
   return {
@@ -528,7 +528,7 @@ async function confirmAction(): Promise<void> {
       await revokeVerification(row.id, prepared.body)
     }
 
-    ElMessage.success(`${confirmButtonText.value}：已提交（v${String(prepared.body.expectedVersion)}）`)
+    ElMessage.success(t('admin.v2.verificationReview.submittedToast', { action: confirmButtonText.value, version: String(prepared.body.expectedVersion) }))
     dialogVisible.value = false
     activeAction.value = null
     activeRow.value = null
@@ -542,7 +542,7 @@ async function confirmAction(): Promise<void> {
       dialogVisible.value = false
       activeAction.value = null
       activeRow.value = null
-      ElMessage.error('该认证记录已被其他管理员处理（版本冲突），已刷新列表，请基于最新状态重试')
+      ElMessage.error(t('admin.v2.verificationReview.conflictReloaded'))
       await reload()
       return
     }

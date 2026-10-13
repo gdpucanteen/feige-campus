@@ -298,7 +298,7 @@ async function reload(): Promise<void> {
     phase.value = 'ready'
   } catch (cause) {
     phase.value = 'error'
-    errorText.value = errorTextOf(cause, '设置加载失败，请重试')
+    errorText.value = errorTextOf(cause, t('admin.v2.secondhandSettings.loadFailed'))
   }
 }
 
@@ -313,14 +313,14 @@ function removePlan(index: number): void {
 async function save(): Promise<void> {
   if (busy.value) return
   if (reason.value.trim().length < 4) {
-    await ElMessageBox.alert('请填写至少 4 个字的变更理由（随操作审计落库）。', '缺少变更理由')
+    await ElMessageBox.alert(t('admin.v2.secondhandSettings.reasonHint'), t('admin.v2.secondhandSettings.reasonMissing'))
     return
   }
   // 取消必须走 .catch(() => false)：裸 await 的话 ElMessageBox 取消即 reject，
   // 成为一个未处理的 Promise 拒绝（本仓范式见 security/roles 两页与 errand 的 boxConfirm）。
   const confirmed = await ElMessageBox.confirm(
-    `保存后配置版本将从 v${version.value} 变为 v${version.value + 1} 并立即生效；额度/收费口径的变更会直接影响学生发布与会员购买。确认保存？`,
-    '确认变更', { type: 'warning' },
+    t('admin.v2.secondhandSettings.saveConfirm', { current: version.value, next: version.value + 1 }),
+    t('admin.v2.secondhandSettings.saveConfirmTitle'), { type: 'warning' },
   ).then(() => true).catch(() => false)
   if (!confirmed) return
   busy.value = true
@@ -365,9 +365,9 @@ async function save(): Promise<void> {
     }
     applyView(await updateSecondhandGlobalSettings(body))
     reason.value = ''
-    await ElMessageBox.alert(`已保存，当前版本 v${version.value}。`, '保存成功')
+    await ElMessageBox.alert(t('admin.v2.secondhandSettings.savedToast', { version: version.value }), t('admin.v2.secondhandSettings.savedTitle'))
   } catch (cause) {
-    await ElMessageBox.alert(errorTextOf(cause, '保存失败，请重试'), '保存失败')
+    await ElMessageBox.alert(errorTextOf(cause, t('admin.v2.secondhandSettings.saveFailedToast')), t('admin.v2.secondhandSettings.saveFailedTitle'))
   } finally {
     busy.value = false
   }

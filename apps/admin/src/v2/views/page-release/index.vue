@@ -104,7 +104,7 @@ import { capabilityNotice, pageActionKey } from '../shared/capability'
 import { PAGE_STATE_DOMAIN, formatRfc3339, maskedOrDash, releaseReceiptStateText, releaseStateTag, releaseStateText } from '../shared/format'
 import { describeActionFailure } from '../shared/errors'
 import { useCursorList } from '../shared/useCursorList'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
 type PageRow = Schemas['PageTemplate']
@@ -134,25 +134,25 @@ const targetVersion = ref('')
 const reason = ref('')
 
 const dialogTitle = computed(() => {
-  if (activeAction.value === 'ROLLBACK') return '回滚页面版本'
-  if (activeAction.value === 'OFFLINE') return '下线页面'
-  return '发布页面版本'
+  if (activeAction.value === 'ROLLBACK') return t('admin.v2.pageRelease.actionRollback')
+  if (activeAction.value === 'OFFLINE') return t('admin.v2.pageRelease.actionOffline')
+  return t('admin.v2.pageRelease.actionPublish')
 })
 const targetLabel = computed(() => {
-  if (activeAction.value === 'ROLLBACK') return '回滚到的修订号（必填）'
-  if (activeAction.value === 'OFFLINE') return '模板当前版本（只读回填，下线不按它选目标）'
-  return '要发布的修订号（必填）'
+  if (activeAction.value === 'ROLLBACK') return t('admin.v2.pageRelease.rollbackRevisionPlaceholder')
+  if (activeAction.value === 'OFFLINE') return t('admin.v2.pageRelease.currentRevisionHint')
+  return t('admin.v2.pageRelease.publishRevisionPlaceholder')
 })
 
 function openAction(row: PageRow, action: PageAction): void {
   const blocked = capabilityNotice(pageActionKey(action))
   if (blocked) {
-    ElMessage.warning(`该动作服务端未装配：${blocked}`)
+    ElMessage.warning(t('admin.v2.pageRelease.actionNotAssembled', { blocked: blocked }))
     return
   }
   if (row.version === undefined || row.headRevision === undefined) {
     // 没有乐观锁版本就无法构造合法请求：契约里 expectedVersion 可选，服务端却必填。
-    ElMessage.warning('该行没有修订版本号（契约违约），已阻止操作，请刷新列表')
+    ElMessage.warning(t('admin.v2.pageRelease.missingRevision'))
     return
   }
   activeRow.value = row
@@ -165,22 +165,22 @@ function openAction(row: PageRow, action: PageAction): void {
 function prepare(): { ok: true; body: Schemas['PageReleaseRequest'] } | { ok: false; warning: string } {
   const row = activeRow.value
   const action = activeAction.value
-  if (!row || !action) return { ok: false as const, warning: '未选中模板' }
-  if (row.version === undefined || row.headRevision === undefined) return { ok: false as const, warning: '该行缺少模板锁版本或草稿修订号（契约违约），请刷新列表' }
+  if (!row || !action) return { ok: false as const, warning: t('admin.v2.pageRelease.noSelection') }
+  if (row.version === undefined || row.headRevision === undefined) return { ok: false as const, warning: t('admin.v2.pageRelease.missingLockOrDraft') }
 
   let target: number | undefined
   if (action !== 'OFFLINE') {
     const raw = targetVersion.value.trim()
-    if (!/^\d+$/.test(raw)) return { ok: false as const, warning: '目标修订号必须是整数数字串' }
+    if (!/^\d+$/.test(raw)) return { ok: false as const, warning: t('admin.v2.pageRelease.revisionNotNumeric') }
     target = Number(raw)
-    if (target <= 0) return { ok: false as const, warning: '目标修订号必须为正整数' }
+    if (target <= 0) return { ok: false as const, warning: t('admin.v2.pageRelease.revisionNotPositive') }
     if (action === 'PUBLISH' && target === row.publishedRevision) {
-      return { ok: false as const, warning: `v${target} 已经是当前线上修订号，无需重复发布` }
+      return { ok: false as const, warning: t('admin.v2.pageRelease.alreadyLive', { target: target }) }
     }
   }
 
   const text = reason.value.trim()
-  if (text.length > 500) return { ok: false as const, warning: '说明最长 500 个字符' }
+  if (text.length > 500) return { ok: false as const, warning: t('admin.v2.pageRelease.reasonTooLong') }
 
   return {
     ok: true as const,
@@ -216,7 +216,13 @@ async function confirm(): Promise<void> {
 /** 发布单受理 ≠ 已生效：文案把两者分开，避免管理员把 202 读成"页面已经变了"。 */
 function receiptText(receipt: Schemas['PageReleaseReceipt']): string {
   const at = formatRfc3339(receipt.publishedAt)
-  return `发布单 ${receipt.id} 已受理，目标 v${receipt.revision}（${releaseReceiptStateText(receipt.state)}）${at ? ` · 生效时刻 ${at}` : ' · 生效时刻待事件回填'}`
+  return t('admin.v2.pageRelease.receiptAccepted', {
+    id: receipt.id,
+    revision: receipt.revision,
+    state: releaseReceiptStateText(receipt.state),
+  }) + (at
+    ? t('admin.v2.pageRelease.effectiveAt', { at })
+    : t('admin.v2.pageRelease.effectivePending'))
 }
 
 defineExpose({

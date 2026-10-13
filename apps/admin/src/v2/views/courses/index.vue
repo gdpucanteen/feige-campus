@@ -122,7 +122,7 @@ import { importCourses, listCourses } from '../../api/admin'
 import { formatBps, importStateText, maskedOrDash } from '../shared/format'
 import { describeActionFailure } from '../shared/errors'
 import { useCursorList } from '../shared/useCursorList'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
 type CourseRow = Schemas['Course']
@@ -151,7 +151,7 @@ function asRow(row: unknown): CourseRow {
 }
 
 function optional(value: unknown): string {
-  return value === undefined || value === null || value === '' ? '未下发' : String(value)
+  return value === undefined || value === null || value === '' ? t('admin.v2.courses.notPublished') : String(value)
 }
 
 const importVisible = ref(false)
@@ -177,26 +177,26 @@ function parseRows(raw: string): { ok: true; rows: ImportRow[] } | { ok: false; 
   try {
     parsed = JSON.parse(raw)
   } catch {
-    return { ok: false as const, error: '行数组不是合法 JSON' }
+    return { ok: false as const, error: t('admin.v2.courses.rowsNotJson') }
   }
-  if (!Array.isArray(parsed)) return { ok: false as const, error: '行数组必须是 JSON 数组' }
-  if (parsed.length === 0) return { ok: false as const, error: '至少一行课程' }
-  if (parsed.length > MAX_ROWS) return { ok: false as const, error: `单次导入最多 ${MAX_ROWS} 行` }
+  if (!Array.isArray(parsed)) return { ok: false as const, error: t('admin.v2.courses.rowsNotArray') }
+  if (parsed.length === 0) return { ok: false as const, error: t('admin.v2.courses.rowsEmpty') }
+  if (parsed.length > MAX_ROWS) return { ok: false as const, error: t('admin.v2.courses.rowsTooMany', { max: MAX_ROWS }) }
 
   for (const [index, item] of parsed.entries()) {
-    if (typeof item !== 'object' || item === null) return { ok: false as const, error: `第 ${index + 1} 行不是对象` }
+    if (typeof item !== 'object' || item === null) return { ok: false as const, error: t('admin.v2.courses.rowNotObject', { line: index + 1 }) }
     const row = item as Record<string, unknown>
     if (typeof row.courseCode !== 'string' || row.courseCode.trim() === '') {
-      return { ok: false as const, error: `第 ${index + 1} 行缺 courseCode` }
+      return { ok: false as const, error: t('admin.v2.courses.rowMissingCode', { line: index + 1 }) }
     }
     if (typeof row.courseName !== 'string' || row.courseName.trim() === '') {
-      return { ok: false as const, error: `第 ${index + 1} 行缺 courseName` }
+      return { ok: false as const, error: t('admin.v2.courses.rowMissingName', { line: index + 1 }) }
     }
     if (row.credit !== undefined && (typeof row.credit !== 'number' || !Number.isFinite(row.credit) || row.credit < 0)) {
-      return { ok: false as const, error: `第 ${index + 1} 行 credit 必须是非负数字` }
+      return { ok: false as const, error: t('admin.v2.courses.rowBadCredit', { line: index + 1 }) }
     }
     if (row.weekParity !== undefined && !WEEK_PARITY.includes(String(row.weekParity))) {
-      return { ok: false as const, error: `第 ${index + 1} 行 weekParity 只支持 ALL/ODD/EVEN` }
+      return { ok: false as const, error: t('admin.v2.courses.rowBadParity', { line: index + 1 }) }
     }
   }
   return { ok: true as const, rows: parsed as ImportRow[] }
@@ -206,12 +206,12 @@ async function submitImport(): Promise<void> {
   if (list.phase.value === 'submitting') return
   const semesterCode = importForm.value.semesterCode.trim()
   if (semesterCode === '' || semesterCode.length > 16) {
-    importError.value = '学期代码必填且不超过 16 个字符'
+    importError.value = t('admin.v2.courses.semesterCodeInvalid')
     return
   }
   const startDate = importForm.value.semesterStartDate.trim()
   if (startDate !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(startDate)) {
-    importError.value = '学期起点格式必须是 YYYY-MM-DD'
+    importError.value = t('admin.v2.courses.semesterStartInvalid')
     return
   }
   const parsed = parseRows(importForm.value.rowsJson)
@@ -238,7 +238,7 @@ async function submitImport(): Promise<void> {
   receipt.value = result.value
   importVisible.value = false
   receiptVisible.value = true
-  ElMessage.success(importForm.value.dryRun ? '试算完成（未写库）' : '导入批次已受理')
+  ElMessage.success(importForm.value.dryRun ? t('admin.v2.courses.dryRunDoneToast') : t('admin.v2.courses.importAcceptedTitle'))
   await list.reload()
 }
 

@@ -135,7 +135,7 @@ async function reload(): Promise<void> {
   } catch (cause) {
     if (generation !== reloadGeneration) return
     phase.value = 'error'
-    errorText.value = errorTextOf(cause, '队列加载失败，请重试')
+    errorText.value = errorTextOf(cause, t('admin.v2.secondhandReview.loadFailed'))
   } finally {
     if (generation === reloadGeneration) busy.value = false
   }
@@ -155,21 +155,24 @@ async function loadMore(): Promise<void> {
     nextCursor.value = page.nextCursor ?? null
   } catch (cause) {
     if (generation !== reloadGeneration) return
-    await ElMessageBox.alert(errorTextOf(cause, '加载更多失败'), '提示')
+    await ElMessageBox.alert(errorTextOf(cause, t('admin.v2.secondhandReview.loadMoreFailed')), t('admin.v2.secondhandReview.noticeTitle'))
   } finally {
     if (generation === reloadGeneration) busy.value = false
   }
 }
 
 async function openDecision(row: ListingRow, decision: 'APPROVE' | 'REJECT'): Promise<void> {
-  const title = decision === 'APPROVE' ? '通过上架' : '驳回商品'
-  const placeholder = decision === 'APPROVE' ? '例如：成色与描述一致，通过' : '例如：图片与实物不符'
+  const title = decision === 'APPROVE' ? t('admin.v2.secondhandReview.approveConfirmTitle') : t('admin.v2.secondhandReview.rejectConfirmTitle')
+  const placeholder = decision === 'APPROVE' ? t('admin.v2.secondhandReview.approveReasonPlaceholder') : t('admin.v2.secondhandReview.rejectReasonPlaceholder')
   let reason: string
   try {
     const result = await ElMessageBox.prompt(
-      `商品「${row.title}」。审核说明将随决策落审计记录${decision === 'REJECT' ? '，并展示给卖家' : ''}。`,
+      t('admin.v2.secondhandReview.decisionMessage', {
+        title: row.title,
+        seller: decision === 'REJECT' ? t('admin.v2.secondhandReview.shownToSeller') : '',
+      }),
       title,
-      { inputPlaceholder: placeholder, inputPattern: /^.{4,200}$/, inputErrorMessage: '请填写 4~200 字的审核说明' },
+      { inputPlaceholder: placeholder, inputPattern: /^.{4,200}$/, inputErrorMessage: t('admin.v2.secondhandReview.reasonLengthInvalid') },
     )
     reason = String(result.value ?? '').trim()
   } catch {
@@ -178,10 +181,10 @@ async function openDecision(row: ListingRow, decision: 'APPROVE' | 'REJECT'): Pr
   busy.value = true
   try {
     await reviewSecondhandListing(row.id, { decision, reason })
-    await ElMessageBox.alert(decision === 'APPROVE' ? '已通过并上架。' : '已驳回。', '决策完成')
+    await ElMessageBox.alert(decision === 'APPROVE' ? t('admin.v2.secondhandReview.approvedToast') : t('admin.v2.secondhandReview.rejectedToast'), t('admin.v2.secondhandReview.decidedTitle'))
     await reload()
   } catch (cause) {
-    await ElMessageBox.alert(errorTextOf(cause, '决策失败，请刷新后重试'), '决策失败')
+    await ElMessageBox.alert(errorTextOf(cause, t('admin.v2.secondhandReview.decisionFailedToast')), t('admin.v2.secondhandReview.decisionFailedTitle'))
   } finally {
     busy.value = false
   }
