@@ -908,7 +908,7 @@ const reactionActiveKinds = computed(() =>
 )
 
 function openReactionPanel(): void {
-  void Taro.vibrateShort() // 长按点赞键弹表态面板：轻震动
+  void Taro.vibrateShort?.() // 长按点赞键弹表态面板：轻震动
   reactionPanelVisible.value = true
 }
 
@@ -1018,7 +1018,7 @@ async function likeContent(): Promise<void> {
     }
     return
   }
-  void Taro.vibrateShort() // 点赞（点亮）成功路径：轻震动反馈
+  void Taro.vibrateShort?.() // 点赞（点亮）成功路径：轻震动反馈
   patchStats({ reactionCount: previousCount + 1 })
   try {
     const reaction = await react({ targetType: 'CONTENT', targetId: contentId.value, kind })
@@ -1066,7 +1066,7 @@ async function toggleCommentLike(comment: Comment): Promise<void> {
   if (commentLikeSubmitting.value[comment.id]) return
   const existingId = commentLikedReactions.value[comment.id]
   const wasLiked = Boolean(existingId)
-  if (!wasLiked) void Taro.vibrateShort() // 评论点赞点亮：轻震动
+  if (!wasLiked) void Taro.vibrateShort?.() // 评论点赞点亮：轻震动
   const previousCount = comment.reactionCount ?? 0
   commentLikeSubmitting.value = { ...commentLikeSubmitting.value, [comment.id]: true }
   // 乐观更新：立即翻转心形与计数，不等接口；失败回滚。
@@ -1337,7 +1337,7 @@ async function confirmDelete(): Promise<void> {
   if (!confirmed?.confirm) return
   try {
     await deleteContent(contentId.value)
-    void Taro.vibrateLong() // 删除不可逆：中震动确认
+    void Taro.vibrateLong?.() // 删除不可逆：中震动确认
     Taro.showToast({ title: '已删除', icon: 'none' })
     try {
       await Taro.navigateBack?.()
@@ -1407,19 +1407,16 @@ function insertEmoji(face: string): void {
 const MENTION_SUGGEST_LIMIT = 6
 const mentionFollows = ref<Array<{ userId: string; handle: string }>>([])
 const mentionFollowsLoaded = ref(false)
-const mentionSuggestCache = { key: '', result: [] as Array<{ userId: string; handle: string }> }
+// 纯 computed，不挂外部缓存：此前用普通对象做 memo（computed 内写缓存）既踩
+// vue/no-side-effects-in-computed-properties，缓存键又只含 follows 长度、不含内容——
+// 列表刷新后长度不变就会读到旧结果。已关注列表上限 50，过滤本身就是廉价计算。
 const mentionSuggest = computed<Array<{ userId: string; handle: string }>>(() => {
   const query = mentionQueryOf(composerDraft.value)
   if (query === null) return []
   const lower = query.toLowerCase()
-  const cacheKey = `${lower}::${mentionFollows.value.length}`
-  if (mentionSuggestCache.key === cacheKey) return mentionSuggestCache.result
-  const result = mentionFollows.value
+  return mentionFollows.value
     .filter((user) => user.handle.toLowerCase().includes(lower))
     .slice(0, MENTION_SUGGEST_LIMIT)
-  mentionSuggestCache.key = cacheKey
-  mentionSuggestCache.result = result
-  return result
 })
 
 function mentionQueryOf(body: string): string | null {
@@ -1889,7 +1886,7 @@ const commentMenuTarget = ref<Comment | null>(null)
 
 function openCommentMenu(comment: Comment): void {
   if (comment.state === 'DELETED') return
-  void Taro.vibrateShort() // 长按评论弹操作菜单：轻震动
+  void Taro.vibrateShort?.() // 长按评论弹操作菜单：轻震动
   commentMenuTarget.value = comment
   commentMenuVisible.value = true
 }
@@ -1951,7 +1948,7 @@ async function removeComment(comment: Comment): Promise<void> {
   commentDeleting.value = true
   try {
     await deleteComment(comment.id)
-    void Taro.vibrateLong() // 删除评论：中震动确认
+    void Taro.vibrateLong?.() // 删除评论：中震动确认
     patchComment(comment.id, { body: '[评论已删除]', state: 'DELETED' })
     patchStats({ commentCount: Math.max(0, (content.value?.stats?.commentCount ?? 1) - 1) })
     // 楼层一致性（楼中楼逻辑）：删的是子回复时，父楼层 replyCount 同步 -1；

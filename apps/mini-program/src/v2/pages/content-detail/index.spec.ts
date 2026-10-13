@@ -1024,8 +1024,8 @@ describe('v2 内容详情页', () => {
     }
     vm.openCommentMenu(vm.comments[0])
     expect(vm.commentMenuVisible).toBe(true)
-    // 他人评论：菜单给举报不给删除（本人删除走行内键）
-    expect(vm.commentMenuActions.map((action) => action.key)).toEqual(['report'])
+    // 他人评论：长按菜单 = 回复/复制 + 举报（Threads 口径），不给删除（本人删除走行内键）
+    expect(vm.commentMenuActions.map((action) => action.key)).toEqual(['reply', 'copy', 'report'])
     vm.onCommentMenuPick('report')
     expect(vm.commentMenuVisible).toBe(false)
     expect(vm.reportTarget).toEqual({ kind: 'COMMENT', id: 'cm-1' })

@@ -39,35 +39,47 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 私信托付面（契约 {@code /api/v2/dm/conversations}、其 {@code {}/messages} 子资源�? * {@code /api/v2/dm/messages/{}/recall}、{@code /api/v2/dm/messages/{}/read}）�? *
- * <p>本类只做四件事：绑定请求体、把已验签的登录态翻�?{@link SocialCommandContext}、调�? * {@link DirectMessageApplicationService}、把领域视图投影成契约字段（内部记录名与契约 schema
- * 同名，便于逐字段对账）。参与者判定、撤回窗口、引用内容的读写闸门、幂等重放全部在私信域完成—�? * 在这里重抄一遍就会出�?领域放宽了、交付面还拦着"的第二真源�? *
+ * 私信托付面（契约 {@code /api/v2/dm/conversations}、其 {@code {}/messages} 子资源、
+ * {@code /api/v2/dm/messages/{}/recall}、{@code /api/v2/dm/messages/{}/read}）。
+ *
+ * <p>本类只做四件事：绑定请求体、把已验签的登录态翻成 {@link SocialCommandContext}、调用
+ * {@link DirectMessageApplicationService}、把领域视图投影成契约字段（内部记录名与契约 schema
+ * 同名，便于逐字段对账）。参与者判定、撤回窗口、引用内容的读写闸门、幂等重放全部在私信域完成——
+ * 在这里重抄一遍就会出现"领域放宽了、交付面还拦着"的第二真源。
+ *
  * <h2>线上类型</h2>
  * <ul>
- *   <li>标识符是 {@link PublicId}，JSON 里是 UUIDv7 字符串（{@code V2ValueJsonModule} 双向绑定�? *       非法�?400）；路径/查询参数没有转换器可用，因此显式 {@link #parseId} 绑定�?/li>
+ *   <li>标识符是 {@link PublicId}，JSON 里是 UUIDv7 字符串（{@code V2ValueJsonModule} 双向绑定，
+ *       非法值 400）；路径/查询参数没有转换器可用，因此显式 {@link #parseId} 绑定；</li>
  *   <li>私信的四个契约负载都不携带租户字段，所以这里用不上 {@code V2Wire.tenant} 的十进制字符串口径；
- *       {@code unreadCount} �?int64 计数，按契约保持数值�?/li>
+ *       {@code unreadCount} 是 int64 计数，按契约保持数值。</li>
  * </ul>
  *
  * <h2>读路由的 {@code Idempotency-Key}（口径在此一次定死）</h2>
- * 私信域把读用例也写成 {@link SocialCommandContext} 入参（结构上要求非空幂等键），而契约只�? * 写路由声明了必需�?{@code Idempotency-Key} 头。取<b>服务端为每次读取现造一个键</b>�? * <ol>
- *   <li>契约�?GET 只声�?cursor/limit 两个参数，要求客户端为一次翻页提供幂等键，等于给读操�? *       加上重试语义——前端现有封装不�?GET 带该头；</li>
- *   <li>{@code conversationViews} �?{@code thread} 都不查幂等仓储：键只出现�? *       {@link SocialCommandContext#scopedKey} 里，读路径上没有任何消费者，所以现造一个键
- *       <b>不会</b>产生"两次相同读取被折叠成一�?的假重放�?/li>
- *   <li>客户端若自带该头则照用（无害，且便于它把自己的重试链串起来）�?/li>
+ * 私信域把读用例也写成 {@link SocialCommandContext} 入参（结构上要求非空幂等键），而契约只为
+ * 写路由声明了必需的 {@code Idempotency-Key} 头。取<b>服务端为每次读取现造一个键</b>：
+ * <ol>
+ *   <li>契约的 GET 只声明 cursor/limit 两个参数，要求客户端为一次翻页提供幂等键，等于给读操作
+ *       加上重试语义——前端现有封装不给 GET 带该头；</li>
+ *   <li>{@code conversationViews} 与 {@code thread} 都不查幂等仓储：键只出现在
+ *       {@link SocialCommandContext#scopedKey} 里，读路径上没有任何消费者，所以现造一个键
+ *       <b>不会</b>产生"两次相同读取被折叠成一次"的假重放；</li>
+ *   <li>客户端若自带该头则照用（无害，且便于它把自己的重试链串起来）。</li>
  * </ol>
- * 写路由（POST/PUT）反过来强制要求该头：契约声�?required，缺键的写操作要么重发第二条消息�? * 要么丢回首次结果，没有第三种正确行为，所以直�?400 {@code VALIDATION_FAILED}�? */
+ * 写路由（POST/PUT）反过来强制要求该头：契约声明 required，缺键的写操作要么重发第二条消息、
+ * 要么丢回首次结果，没有第三种正确行为，所以直接 400 {@code VALIDATION_FAILED}。
+ */
 @RestController
 @RequestMapping("/api/v2/dm")
 public class V2DirectMessageController {
 
     private final DirectMessageApplicationService messages;
     private final StudentVerificationApplicationService profiles;
-    /** 二手准入策略：商品咨询的"双方均须认证学生"判据（执行文�?§1.4），不在私信域重抄一份�?*/
+    /** 二手准入策略：商品咨询的"双方均须认证学生"判据（执行文档 §1.4），不在私信域重抄一份。 */
     private final SecondhandPolicyApplicationService secondhandPolicy;
     /** 商品聚合读取：LISTING 卡片与会话绑定都要先确认商品在本校可见；咨询双方准入也下沉在这里 */
     private final SecondhandListingApplicationService secondhandListings;
-    /** 会话 �?商品绑定（V41 conversation.listing_id）�?*/
+    /** 会话 ↔ 商品绑定（V41 conversation.listing_id）。 */
     private final ConversationListingLinkPort listingLinks;
 
     public V2DirectMessageController(DirectMessageApplicationService messages,
@@ -146,18 +158,26 @@ public class V2DirectMessageController {
     }
 
     /**
-     * 契约 {@code DmConversation}�?     *
-     * <p>{@code lastMessagePreview} �?{@code blocked} 刻意不出现在本视图：私信域的连接列表
-     * 没有"每会话最后一条正�?的查询，也没有黑名单事实（见
-     * {@code DirectMessageApplicationService#conversationViews} 已登记的缺口）。挂一个恒�?null �?     * 字段只是把缺口藏�?{@code non_null} 的省略里，等端口补齐时再随真实取值一起加回来�?     * {@code listingId} �?V41 起的商品咨询绑定：非商品会话该键缺席�?     */
+     * 契约 {@code DmConversation}。
+     *
+     * <p>{@code lastMessagePreview} 与 {@code blocked} 刻意不出现在本视图：私信域的连接列表
+     * 没有"每会话最后一条正文"的查询，也没有黑名单事实（见
+     * {@code DirectMessageApplicationService#conversationViews} 已登记的缺口）。挂一个恒为 null 的
+     * 字段只是把缺口藏进 {@code non_null} 的省略里，等端口补齐时再随真实取值一起加回来。
+     * {@code listingId} 是 V41 起的商品咨询绑定：非商品会话该键缺席。
+     */
     public record DmConversation(String id, String peerUserId, String peerHandle, String listingId,
                                  String lastMessagePreview, Instant lastMessageAt, Long unreadCount,
                                  Boolean blocked, Boolean pendingRequest, Instant createdAt) {
     }
 
     /**
-     * 契约 {@code DmConversationCreateRequest}�?     *
-     * <p>{@code source}（会话入口来源）按契约收下但不下传：私信域的 {@code open} 没有来源参数�?     * 会话聚合也不持有该事实。交付层自己"记一笔来�?只会造出一个领域读不到的影子字段�?     * {@code listingId} 是二手咨询入口：非空时按 LISTING 来源处理准入与绑定�?     */
+     * 契约 {@code DmConversationCreateRequest}。
+     *
+     * <p>{@code source}（会话入口来源）按契约收下但不下传：私信域的 {@code open} 没有来源参数，
+     * 会话聚合也不持有该事实。交付层自己"记一笔来源"只会造出一个领域读不到的影子字段。
+     * {@code listingId} 是二手咨询入口：非空时按 LISTING 来源处理准入与绑定。
+     */
     public record DmConversationCreateRequest(@NotNull PublicId peerUserId, ConversationSource source,
                                               PublicId listingId) {
     }
@@ -202,26 +222,34 @@ public class V2DirectMessageController {
     }
 
     /**
-     * 契约 {@code DmMessage}�?     *
-     * <p>{@code kind} 由领域事实反推：{@code quotedContentId != null} �?CARD，否�?TEXT—�?     * 消息聚合只有这两种形态能落库（IMAGE/AUDIO �?{@link #quotedContentOf}）�?     * {@code clientMessageId}、{@code mediaId}、{@code readAt} 在领域视图里没有对应事实
-     * （已读位点挂在会话上、不回填单条消息），一律缺席而不是补一个假值�?     */
+     * 契约 {@code DmMessage}。
+     *
+     * <p>{@code kind} 由领域事实反推：{@code quotedContentId != null} 即 CARD，否则 TEXT——
+     * 消息聚合只有这两种形态能落库（IMAGE/AUDIO 见 {@link #quotedContentOf}）。
+     * {@code clientMessageId}、{@code mediaId}、{@code readAt} 在领域视图里没有对应事实
+     * （已读位点挂在会话上、不回填单条消息），一律缺席而不是补一个假值。
+     */
     public record DmMessage(String id, String conversationId, MessageKind kind, String body, String senderUserId,
                             boolean recalled, Instant sentAt, String readStatus, Instant readAt) {
     }
 
     /**
-     * 契约 {@code DmMessageSendRequest}（required：clientMessageId + kind）�?     *
-     * <p>{@code clientMessageId} 按契约收下但<b>不参与去�?/b>：私信域的去重键�?     * {@code Idempotency-Key} �?(会话, 动作) 组成的作用域键，消息聚合没有客户端消�?ID 这一列�?     * 把它当第二把锁需要领域先落这个事实；交付层单方面写会造出"看着双保险、实际只有幂等头生效"的假象�?     */
+     * 契约 {@code DmMessageSendRequest}（required：clientMessageId + kind）。
+     *
+     * <p>{@code clientMessageId} 按契约收下但<b>不参与去重</b>：私信域的去重键是
+     * {@code Idempotency-Key} 与 (会话, 动作) 组成的作用域键，消息聚合没有客户端消息 ID 这一列。
+     * 把它当第二把锁需要领域先落这个事实；交付层单方面写会造出"看着双保险、实际只有幂等头生效"的假象。
+     */
     public record DmMessageSendRequest(@NotNull PublicId clientMessageId, @NotNull MessageKind kind,
                                        @Size(max = 4000) String body, CardType cardType, PublicId cardId) {
     }
 
-    /** 契约 {@code DmMessageSendRequest.kind} 的取值域�?*/
+    /** 契约 {@code DmMessageSendRequest.kind} 的取值域。 */
     public enum MessageKind {
         TEXT, IMAGE, AUDIO, CARD
     }
 
-    /** 契约 {@code DmMessageSendRequest.cardType}：卡片指向的资源类型�?*/
+    /** 契约 {@code DmMessageSendRequest.cardType}：卡片指向的资源类型。 */
     public enum CardType {
         CONTENT, LISTING, ORDER
     }
@@ -241,7 +269,7 @@ public class V2DirectMessageController {
                 receipt.unreadCount());
     }
 
-    /** 契约 {@code DmReadReceipt}：与领域回执字段一一对应�?*/
+    /** 契约 {@code DmReadReceipt}：与领域回执字段一一对应。 */
     public record DmReadReceipt(String messageId, String conversationId, Instant readAt, Long unreadCount) {
     }
 
@@ -253,9 +281,10 @@ public class V2DirectMessageController {
                 view.unreadCount(), view.blocked(), view.pendingRequest(), view.createdAt());
     }
 
-    /** 商品咨询的收件人准入：买方开口之前，卖方也必须是本校认证学生（执行文�?§1.4）�?*/
     /**
-     * 商品关联会话的读闸门：建会话时通过不代表认证永不过期；每次打开会话/拉取消息都重新校验�?     * 普通论�?IM 没有关联商品时不走该闸门�?     */
+     * 商品关联会话的读闸门：建会话时通过不代表认证永不过期；每次打开会话/拉取消息都重新校验。
+     * 普通论坛 IM 没有关联商品时不走该闸门。
+     */
     private void requireSecondhandConversationAccess(SocialCommandContext ctx, PublicId conversationId) {
         List<PublicId> linkedListings = listingLinks.listingIdsForConversations(ctx.tenantId(), List.of(conversationId))
                 .getOrDefault(conversationId, List.of());
@@ -266,6 +295,7 @@ public class V2DirectMessageController {
         requirePeerCertified(ctx, messages.peerIdForConversation(ctx, conversationId));
     }
 
+    /** 商品咨询的收件人准入：买方开口之前，卖方也必须是本校认证学生（执行文档 §1.4）。 */
     private void requirePeerCertified(SocialCommandContext ctx, PublicId peerUserId) {
         StudentVerificationApplicationService.VerificationSnapshot snapshot =
                 profiles.snapshotFor(peerUserId, ctx.tenantId());
@@ -284,9 +314,13 @@ public class V2DirectMessageController {
     }
 
     /**
-     * 卡片消息 �?领域唯一�?引用内容"通道�?     *
-     * <p>CONTENT 卡沿用私信域的内容访问判定；LISTING 卡在交付层先确认商品在本校可�?     * （{@code detail} �?404/403 口径与商品面一致），再把商�?ID 走同一条引用通道落库—�?     * 二手咨询复用论坛 IM，卡片只�?把商品钉进会�?的展示形态。ORDER 卡与 IMAGE/AUDIO
-     * 仍显式拒绝：消息聚合没有对应事实，假装收下只会得到一条空正文消息�?     */
+     * 卡片消息 → 领域唯一的"引用内容"通道。
+     *
+     * <p>CONTENT 卡沿用私信域的内容访问判定；LISTING 卡在交付层先确认商品在本校可见
+     * （{@code detail} 的 404/403 口径与商品面一致），再把商品 ID 走同一条引用通道落库——
+     * 二手咨询复用论坛 IM，卡片只是"把商品钉进会话"的展示形态。ORDER 卡与 IMAGE/AUDIO
+     * 仍显式拒绝：消息聚合没有对应事实，假装收下只会得到一条空正文消息。
+     */
     private PublicId quotedContentOf(ActiveTenant actor, DmMessageSendRequest body) {
         return switch (body.kind()) {
             case TEXT -> null;
@@ -296,7 +330,7 @@ public class V2DirectMessageController {
                             + "需要交易域只读端口，本轮未开放");
                 }
                 if (body.cardType() == null || body.cardId() == null) {
-                    throw ErrorCode.VALIDATION_FAILED.of("CARD 消息必须携带 cardType �?cardId");
+                    throw ErrorCode.VALIDATION_FAILED.of("CARD 消息必须携带 cardType 与 cardId");
                 }
                 if (body.cardType() == CardType.LISTING) {
                     secondhandPolicy.requireCertified(actor, "商品咨询");
@@ -305,11 +339,11 @@ public class V2DirectMessageController {
                 yield body.cardId();
             }
             case IMAGE, AUDIO -> throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of(
-                    "私信�?" + body.kind() + " 消息尚未装配：消息聚合不保存媒体引用，mediaId 无处落库");
+                    "私信的 " + body.kind() + " 消息尚未装配：消息聚合不保存媒体引用，mediaId 无处落库");
         };
     }
 
-    /** 写命令上下文：租户与认证状态取服务端快照，幂等键取契约要求的请求头�?*/
+    /** 写命令上下文：租户与认证状态取服务端快照，幂等键取契约要求的请求头。 */
     private SocialCommandContext commandContext(HttpServletRequest request) {
         IdempotencyKey key = V2Requests.idempotencyKey(request);
         if (key == null) {
@@ -318,7 +352,7 @@ public class V2DirectMessageController {
         return context(request, key);
     }
 
-    /** 读上下文：契约未�?GET 声明幂等头，现造一个只用于满足上下文结构的键（见类注释）�?*/
+    /** 读上下文：契约未为 GET 声明幂等头，现造一个只用于满足上下文结构的键（见类注释）。 */
     private SocialCommandContext readContext(HttpServletRequest request) {
         IdempotencyKey key = V2Requests.idempotencyKey(request);
         return context(request, key == null ? IdempotencyKey.of(PublicId.random().value()) : key);
@@ -334,7 +368,8 @@ public class V2DirectMessageController {
 
     /**
      * 路径上的 ID 只用于定位自己的资源：格式非法与不存在在交付层无法区分，统一按契约声明的
-     * 404 处理（这几条路由都没声明 400），也不把内部解析细节回给客户端�?     */
+     * 404 处理（这几条路由都没声明 400），也不把内部解析细节回给客户端。
+     */
     private static PublicId parseId(String raw) {
         if (!PublicId.isValid(raw)) {
             throw ErrorCode.RESOURCE_NOT_FOUND.of("私信资源不存在");
