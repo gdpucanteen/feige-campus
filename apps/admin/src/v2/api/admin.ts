@@ -997,3 +997,39 @@ export function rejectAdminWithdrawal(id: string, reason: string,
   return apiClient.post<AdminWithdrawalView>(ADMIN_PATHS.adminWithdrawalReject(id), { reason },
     { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
 }
+
+// ---------- V82：本地敏感词库（发布链路的本地兜底过滤） ----------
+
+export type AdminSensitiveWordRecord = Schemas['AdminSensitiveWordRecord']
+
+export const ADMIN_PATHS_SENSITIVE_WORDS = {
+  sensitiveWords: '/api/v2/admin/sensitive-words',
+  sensitiveWordState: (id: string) => `/api/v2/admin/sensitive-words/${id}/state`,
+  sensitiveWord: (id: string) => `/api/v2/admin/sensitive-words/${id}`,
+} as const
+
+export function listSensitiveWords(query: { enabled?: boolean; limit?: number } = {},
+  options?: RequestOptions): Promise<Schemas['AdminSensitiveWordListResponse']> {
+  return apiClient.get<Schemas['AdminSensitiveWordListResponse']>(
+    ADMIN_PATHS_SENSITIVE_WORDS.sensitiveWords, query as QueryParams, { skipCache: true, ...options })
+}
+
+export function addSensitiveWords(words: string[], reason: string,
+  options?: RequestOptions): Promise<Schemas['AdminSensitiveWordAddResultResponse']> {
+  return apiClient.post<Schemas['AdminSensitiveWordAddResultResponse']>(
+    ADMIN_PATHS_SENSITIVE_WORDS.sensitiveWords, { words, reason },
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+export function setSensitiveWordState(id: string, enabled: boolean, expectedRevision: number, reason: string,
+  options?: RequestOptions): Promise<AdminSensitiveWordRecord> {
+  return apiClient.post<AdminSensitiveWordRecord>(
+    ADMIN_PATHS_SENSITIVE_WORDS.sensitiveWordState(id), { enabled, expectedRevision, reason },
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+export function removeSensitiveWord(id: string, reason: string,
+  options?: RequestOptions): Promise<void> {
+  return apiClient.del<void>(ADMIN_PATHS_SENSITIVE_WORDS.sensitiveWord(id),
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options }, { reason })
+}
