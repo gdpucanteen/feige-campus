@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createGlobalConfig } from '@/test/mount-helper'
 import { V2ApiError } from '../../api/client'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
 type AppealRow = Schemas['AdminErrandRiskAppealRow']
@@ -22,8 +22,6 @@ const mockElMessage = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info
 vi.mock('element-plus', () => ({ ElMessage: mockElMessage, ElMessageBox: { confirm: vi.fn(), prompt: vi.fn() } }))
 
 // 页面文案已接 vue-i18n（admin.v2.*）；测试挂载器不装真 i18n，按全仓惯例 mock 成恒等 t()
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
-
 const APPEAL_ID = '0198bbbb-7bbb-7ccc-8ddd-eeeeffff0001'
 const ORDER_ID = '0198bbbb-7bbb-7ccc-8ddd-eeeeffff0002'
 

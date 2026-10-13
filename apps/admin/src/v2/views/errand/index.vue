@@ -514,7 +514,7 @@ import {
 } from '../shared/format'
 import { describeActionFailure, describeLoadFailure } from '../shared/errors'
 import { useCursorList, type CursorList } from '../shared/useCursorList'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
 type ErrandState = Extract<Schemas['AdminOrderState'], Schemas['ErrandOrderState']>
@@ -660,11 +660,11 @@ function openReset(): void {
 function prepareReset(): { ok: true; body: Schemas['AdminErrandReceiptResetRequest'] } | { ok: false; warning: string } {
   const approval = resetApprovalId.value.trim()
   if (approval === '') {
-    return { ok: false as const, warning: '重置收货码必须携带审批单 approvalId（服务端缺位即 409，本页不发这种请求）' }
+    return { ok: false as const, warning: t('admin.v2.errand.resetNeedApproval') }
   }
   const text = resetReason.value.trim()
-  if (text.length < 2) return { ok: false as const, warning: '重置理由至少 2 个字符（进操作审计）' }
-  if (text.length > 500) return { ok: false as const, warning: '重置理由最长 500 个字符' }
+  if (text.length < 2) return { ok: false as const, warning: t('admin.v2.errand.resetReasonTooShort') }
+  if (text.length > 500) return { ok: false as const, warning: t('admin.v2.errand.resetReasonTooLong') }
   return { ok: true as const, body: { reason: text, approvalId: approval } }
 }
 
@@ -675,8 +675,8 @@ async function confirmReset(): Promise<void> {
     ElMessage.warning(prepared.warning)
     return
   }
-  const confirmed = await boxConfirm('重置收货码',
-    `确认重置订单 ${detail.value.orderNo} 的收货码？旧码立即作废，新码仅下单用户本人可见（管理端收不到码值）。`)
+  const confirmed = await boxConfirm(t('admin.v2.errand.actionResetReceipt'),
+    t('admin.v2.errand.confirmResetMessage', { orderNo: detail.value.orderNo }))
   if (!confirmed) return
   activeAction.value = 'reset'
   try {
@@ -711,7 +711,10 @@ async function openProfile(party: 'publisher' | 'rider'): Promise<void> {
   const userId = party === 'rider' ? order.riderId : order.publisherId
   if (!userId) return
   // 理由模板化：服务端还会把它写进 ERRAND_PROFILE_VIEW 审计（2~200 字）
-  const reason = `处置订单 ${order.orderNo} 时查看${party === 'rider' ? '骑手' : '发布者'}档案`
+  const reason = t('admin.v2.errand.actionProfileReason', {
+    orderNo: order.orderNo,
+    party: party === 'rider' ? t('admin.v2.errand.partyRider') : t('admin.v2.errand.partyPublisher'),
+  })
   profileVisible.value = true
   profileLoading.value = true
   profileError.value = ''
@@ -734,12 +737,12 @@ function openContact(): void {
 
 function prepareContact(): { ok: true; body: Schemas['AdminErrandContactViewRequest'] } | { ok: false; warning: string } {
   const order = detail.value
-  if (!order) return { ok: false as const, warning: '未选中订单' }
+  if (!order) return { ok: false as const, warning: t('admin.v2.errand.noOrderSelected') }
   const userId = contactParty.value === 'rider' ? order.riderId : order.publisherId
-  if (!userId) return { ok: false as const, warning: '该订单没有骑手事实（未接单），只能查看发布者' }
+  if (!userId) return { ok: false as const, warning: t('admin.v2.errand.noRiderViewOnly') }
   const text = contactReason.value.trim()
-  if (text.length < 2) return { ok: false as const, warning: '查看理由至少 2 个字符（进操作审计）' }
-  if (text.length > 200) return { ok: false as const, warning: '查看理由最长 200 个字符' }
+  if (text.length < 2) return { ok: false as const, warning: t('admin.v2.errand.contactReasonTooShort') }
+  if (text.length > 200) return { ok: false as const, warning: t('admin.v2.errand.contactReasonTooLong') }
   const approval = contactApprovalId.value.trim()
   const body: Schemas['AdminErrandContactViewRequest'] = { userId, reason: text }
   if (approval !== '') body.approvalId = approval
@@ -753,8 +756,8 @@ async function confirmContact(): Promise<void> {
     ElMessage.warning(prepared.warning)
     return
   }
-  const confirmed = await boxConfirm('敏感查看联系方式',
-    `确认查看订单 ${detail.value.orderNo} 参与方的联系方式？本次查看将写入操作审计（auditLogId 会回显）。`)
+  const confirmed = await boxConfirm(t('admin.v2.errand.actionViewContact'),
+    t('admin.v2.errand.confirmContactMessage', { orderNo: detail.value.orderNo }))
   if (!confirmed) return
   activeAction.value = 'contact'
   try {
@@ -773,7 +776,7 @@ async function confirmContact(): Promise<void> {
  */
 function contactResultText(view: AdminErrandContactView): string {
   if (view.phone === undefined) {
-    return view.hidden ? '策略隐藏：服务端未下发号码' : '服务端未返回号码（该方手机号事实缺失）'
+    return view.hidden ? t('admin.v2.errand.phoneHiddenByPolicy') : t('admin.v2.errand.phoneFactMissing')
   }
   return view.phone
 }
@@ -802,15 +805,15 @@ function prepareDispute():
   | { ok: true; body: Schemas['ErrandDisputeResolveRequest']; postSale: boolean }
   | { ok: false; warning: string } {
   const order = detail.value
-  if (!order) return { ok: false as const, warning: '未选中订单' }
+  if (!order) return { ok: false as const, warning: t('admin.v2.errand.noOrderSelected') }
   const approval = disputeApprovalId.value.trim()
   if (approval === '') {
-    return { ok: false as const, warning: '裁决必须携带审批单 approvalId（服务端缺位即 409）' }
+    return { ok: false as const, warning: t('admin.v2.errand.disputeNeedApproval') }
   }
   const note = disputeNote.value.trim()
-  if (note.length < 2 || note.length > 500) return { ok: false as const, warning: '裁决结论需 2~500 字' }
+  if (note.length < 2 || note.length > 500) return { ok: false as const, warning: t('admin.v2.errand.disputeVerdictLength') }
   const reason = disputeReason.value.trim()
-  if (reason.length < 2 || reason.length > 500) return { ok: false as const, warning: '处置理由需 2~500 字' }
+  if (reason.length < 2 || reason.length > 500) return { ok: false as const, warning: t('admin.v2.errand.disputeReasonLength') }
   return {
     ok: true as const,
     postSale: order.dispute?.kind === 'POST_SALE',
@@ -825,8 +828,8 @@ async function confirmDispute(): Promise<void> {
     ElMessage.warning(prepared.warning)
     return
   }
-  const confirmed = await boxConfirm('裁决争议',
-    `确认对订单 ${detail.value.orderNo} 作出裁决？竞态下并发裁决由服务端单胜（败方 409），结论与审批引用写入审计。`)
+  const confirmed = await boxConfirm(t('admin.v2.errand.actionResolveDispute'),
+    t('admin.v2.errand.confirmDisputeMessage', { orderNo: detail.value.orderNo }))
   if (!confirmed) return
   activeAction.value = 'dispute'
   try {
@@ -859,11 +862,11 @@ function openRisk(): void {
 function prepareRisk():
   | { ok: true; body: Schemas['ErrandRiskMarkRequest'] }
   | { ok: false; warning: string } {
-  if (!detail.value) return { ok: false as const, warning: '未选中订单' }
+  if (!detail.value) return { ok: false as const, warning: t('admin.v2.errand.noOrderSelected') }
   const approval = riskApprovalId.value.trim()
-  if (approval === '') return { ok: false as const, warning: '登记风险必须携带审批单 approvalId（服务端缺位即 409）' }
+  if (approval === '') return { ok: false as const, warning: t('admin.v2.errand.riskNeedApproval') }
   const reason = riskReason.value.trim()
-  if (reason.length < 2 || reason.length > 500) return { ok: false as const, warning: '调整理由需 2~500 字' }
+  if (reason.length < 2 || reason.length > 500) return { ok: false as const, warning: t('admin.v2.errand.riskReasonLength') }
   return { ok: true as const, body: { risk: riskTarget.value, approvalId: approval, reason } }
 }
 
@@ -874,8 +877,8 @@ async function confirmRisk(): Promise<void> {
     ElMessage.warning(prepared.warning)
     return
   }
-  const confirmed = await boxConfirm('登记风险等级',
-    `确认把订单 ${detail.value.orderNo} 的风险登记为「${riskLevelText(riskTarget.value)}」？中高风险将阻断自动完结。`)
+  const confirmed = await boxConfirm(t('admin.v2.errand.actionMarkRiskLevel'),
+    t('admin.v2.errand.confirmRiskMessage', { orderNo: detail.value.orderNo, level: riskLevelText(riskTarget.value) }))
   if (!confirmed) return
   activeAction.value = 'risk'
   try {
@@ -904,12 +907,12 @@ function openDefault(): void {
 function prepareDefault():
   | { ok: true; body: Schemas['ErrandRiderDefaultRequest'] }
   | { ok: false; warning: string } {
-  if (!detail.value) return { ok: false as const, warning: '未选中订单' }
-  if (!detail.value.riderId) return { ok: false as const, warning: '该订单没有骑手事实（未接单），无法判定违约' }
+  if (!detail.value) return { ok: false as const, warning: t('admin.v2.errand.noOrderSelected') }
+  if (!detail.value.riderId) return { ok: false as const, warning: t('admin.v2.errand.noRiderForDefault') }
   const approval = defaultApprovalId.value.trim()
-  if (approval === '') return { ok: false as const, warning: '违约回退必须携带审批单 approvalId（服务端缺位即 409）' }
+  if (approval === '') return { ok: false as const, warning: t('admin.v2.errand.defaultNeedApproval') }
   const reason = defaultReason.value.trim()
-  if (reason.length < 2 || reason.length > 500) return { ok: false as const, warning: '判定理由需 2~500 字' }
+  if (reason.length < 2 || reason.length > 500) return { ok: false as const, warning: t('admin.v2.errand.defaultReasonLength') }
   return { ok: true as const, body: { approvalId: approval, reason } }
 }
 
@@ -920,8 +923,8 @@ async function confirmDefault(): Promise<void> {
     ElMessage.warning(prepared.warning)
     return
   }
-  const confirmed = await boxConfirm('骑手违约回退',
-    `确认判定订单 ${detail.value.orderNo} 骑手违约？订单将过期、用户全额退款、并向骑手投递扣款命令。`)
+  const confirmed = await boxConfirm(t('admin.v2.errand.actionRiderDefault'),
+    t('admin.v2.errand.confirmDefaultMessage', { orderNo: detail.value.orderNo }))
   if (!confirmed) return
   activeAction.value = 'default'
   try {
@@ -940,15 +943,18 @@ async function confirmDefault(): Promise<void> {
 
 /** NO_OP 是同键重放，必须显式说出来，不能读成"已执行"。 */
 function receiptText(receipt: Schemas['AdminActionReceipt']): string {
-  if (receipt.state === 'NO_OP') return '服务端判定无需变更（同键重放）'
-  if (receipt.state === 'REJECTED') return `服务端拒绝：${receipt.message ?? receipt.state}`
+  if (receipt.state === 'NO_OP') return t('admin.v2.errand.idempotentNoop')
+  if (receipt.state === 'REJECTED') return t('admin.v2.errand.serverRejected', { detail: receipt.message ?? receipt.state })
   const audit = receipt.auditLogId ?? ''
-  return `已受理（${actionReceiptStateText(receipt.state)}）；${audit === '' ? '审计日志 ID 未回填' : `审计 ${audit}`}`
+  return t('admin.v2.errand.acceptedWithAudit', {
+    state: actionReceiptStateText(receipt.state),
+    audit: audit === '' ? t('admin.v2.errand.auditNotBackfilled') : t('admin.v2.errand.auditPrefix', { audit }),
+  })
 }
 
 async function boxConfirm(title: string, message: string): Promise<boolean> {
   try {
-    await ElMessageBox.confirm(message, title, { type: 'warning', confirmButtonText: '确认', cancelButtonText: '取消' })
+    await ElMessageBox.confirm(message, title, { type: 'warning', confirmButtonText: t('admin.v2.common.confirm'), cancelButtonText: t('admin.v2.common.cancel') })
     return true
   } catch {
     return false
@@ -960,7 +966,7 @@ async function reloadDetailQuietly(): Promise<void> {
   try {
     detail.value = await getAdminErrandOrder(activeOrderId.value)
   } catch (cause) {
-    ElMessage.warning(`详情刷新失败，收货码计数可能已过期：${describeLoadFailure(cause)}`)
+    ElMessage.warning(t('admin.v2.errand.detailRefreshFailed', { reason: describeLoadFailure(cause) }))
   }
 }
 

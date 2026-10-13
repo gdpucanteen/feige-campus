@@ -692,9 +692,253 @@
                 "lngKeepPlaceholder": "経度（空欄のままにすると変更されません）",
                 "colReason": "変更理由",
                 "reasonPlaceholder": "2〜512 文字。理由は監査に記録されます",
+                "reasonTemplates": "よく使う理由",
+                "reasonTplSpam": "スパム・広告",
+                "reasonTplHarass": "誹謗中傷・ハラスメント",
+                "reasonTplIllegal": "違法のおそれのある内容",
                 "policyHintLocked": "LOCKED：自校に紐付けた後は学生がキャンパスを切り替えられません（推奨）",
                 "policyHintAllowed": "ALLOWED：学生はキャンパス間で切り替えできます",
-                "actionSave": "保存"
+                "actionSave": "保存",
+                "nameLengthError": "校区名は1〜64文字にしてください",
+                "created": "校区「{name}」を作成しました",
+                "mutationConflict": "校区は他の管理者によって変更されました。リストは更新済みです。編集画面を開き直してください",
+                "dialogClosed": "編集ダイアログを閉じました。更新後のリストから開き直し、古いバージョン番号での保存を避けてください",
+                "reasonRequired": "変更理由を入力してください（2〜512文字）。監査に記録されます",
+                "nothingChanged": "名称・状態・校区切替ポリシー・座標のいずれか1つは変更してください",
+                "updated": "校区「{name}」を更新しました（バージョン {version}）",
+                "togglePrompt": "校区「{name}」（ID {id}）の{action}を確定しますか？変更理由は監査に記録されます。",
+                "toggleTitle": "校区の{action}",
+                "toggleConfirm": "{action}を確定",
+                "reasonLength": "理由は2〜512文字にしてください",
+                "toggled": "校区「{name}」を{action}しました",
+                "toggleReasonPlaceholder": "変更理由を入力してください（2〜512文字）"
+            },
+            "domain": {
+                "accountStatus": {
+                    "ACTIVE": "有効",
+                    "DELETED": "削除済み",
+                    "DISABLED": "停止中"
+                },
+                "actionReceiptState": {
+                    "APPLIED": "実行済み",
+                    "NO_OP": "変更なし（同一キーの再実行）",
+                    "PENDING_APPROVAL": "再承認待ち",
+                    "REJECTED": "却下"
+                },
+                "actorRole": {
+                    "ANONYMOUS": "ゲスト",
+                    "FINANCE_OPERATOR": "資金オペレーター",
+                    "MODERATOR": "モデレーター",
+                    "PLATFORM_ADMIN": "プラットフォーム管理者",
+                    "SCHOOL_ADMIN": "学校管理者",
+                    "STUDENT": "学生"
+                },
+                "auditState": {
+                    "APPLIED": "実行済み",
+                    "DENIED": "却下",
+                    "FAILED": "実行失敗",
+                    "UNKNOWN": "判定不能（V28 より前）"
+                },
+                "bizType": {
+                    "ERRAND": "配送",
+                    "SECONDHAND": "中古取引"
+                },
+                "contentKind": {
+                    "ANNOUNCEMENT": "学校からのお知らせ",
+                    "DRAFT": "下書き",
+                    "LOST_AND_FOUND": "落とし物",
+                    "POLL": "投票",
+                    "PARTY": "オフ会",
+                    "POST": "投稿",
+                    "REPOST": "転載"
+                },
+                "contentState": {
+                    "ARCHIVED": "アーカイブ済み",
+                    "DELETED": "削除済み",
+                    "DRAFT": "下書き",
+                    "FOLDED": "折りたたみ済み",
+                    "HIDDEN": "非公開",
+                    "PENDING_REVIEW": "審査待ち",
+                    "PUBLISHED": "公開済み",
+                    "REMOVED": "除去済み",
+                    "UNDER_REVIEW": "審査待ち"
+                },
+                "errandBlockReason": {
+                    "ARBITRATION_PENDING": "仲裁中",
+                    "CONTACT_FAILURE": "連絡不達",
+                    "EVIDENCE_INCOMPLETE": "証拠不十分",
+                    "HIGH_RISK": "高リスク",
+                    "LOCATION_ANOMALY": "軌跡異常",
+                    "LOST_OR_DAMAGED": "破損対応中",
+                    "MANUAL_HOLD": "手動保留",
+                    "NONE": "なし",
+                    "REFUND_PENDING": "返金中",
+                    "RESPONSIBILITY_UNRESOLVED": "責任未確定",
+                    "USER_DISPUTE": "ユーザー異議"
+                },
+                "errandCloseKind": {
+                    "ADMIN_CANCEL": "管理者による取消",
+                    "EXPIRED_NO_PAYMENT": "支払い期限切れ",
+                    "EXPIRED_NO_RIDER": "受注なしで期限切れ",
+                    "RIDER_DEFAULT": "ライダー不履行",
+                    "USER_CANCEL": "ユーザーによる取消"
+                },
+                "errandCompletionMethod": {
+                    "ADMIN_MANUAL": "管理者が手動で完了",
+                    "RIDER_RECEIPT_CODE": "受取コードで完了",
+                    "SYSTEM_AUTO_CONFIRM": "システム自動完了"
+                },
+                "errandDisputeStatus": {
+                    "NONE": "なし",
+                    "OPEN": "異議中",
+                    "REJECTED": "異議却下",
+                    "RESOLVED": "裁定済み"
+                },
+                "errandEvidenceStage": {
+                    "DELIVERY": "受渡し",
+                    "PICKUP": "集荷"
+                },
+                "errandEvidenceStatus": {
+                    "ACCEPTED": "合格",
+                    "EXPIRED": "保持期限切れ",
+                    "MISSING": "未提出",
+                    "PENDING": "検証待ち",
+                    "REJECTED": "却下"
+                },
+                "errandLocationStatus": {
+                    "ACTIVE": "正常",
+                    "CONSENT_REQUIRED": "位置情報未同意",
+                    "JUMP_DETECTED": "ジャンプ検出",
+                    "NETWORK_UNAVAILABLE": "ネットワーク不可",
+                    "STALE": "長期未更新",
+                    "STOPPED": "報告停止"
+                },
+                "errandRiskLevel": {
+                    "CRITICAL": "重大",
+                    "HIGH": "高",
+                    "LOW": "低",
+                    "MEDIUM": "中"
+                },
+                "exportState": {
+                    "EXPIRED": "リンク期限切れ",
+                    "FAILED": "失敗",
+                    "QUEUED": "待機中",
+                    "RUNNING": "生成中",
+                    "SUCCEEDED": "ダウンロード可"
+                },
+                "feedbackCategory": {
+                    "ABUSE": "不正利用の通報",
+                    "BUG": "不具合",
+                    "OTHER": "その他",
+                    "PAYMENT": "支払いの問題",
+                    "SUGGESTION": "要望"
+                },
+                "feedbackState": {
+                    "CLOSED": "完了",
+                    "HANDLING": "対応中",
+                    "IN_PROGRESS": "対応中",
+                    "OPEN": "未対応",
+                    "REJECTED": "完了",
+                    "RESOLVED": "完了"
+                },
+                "importState": {
+                    "FAILED": "失敗",
+                    "PARTIAL": "一部成功",
+                    "RUNNING": "実行中（試算）",
+                    "SUCCEEDED": "成功"
+                },
+                "mediaModerationState": {
+                    "APPROVED": "承認済み",
+                    "PENDING": "審査待ち",
+                    "PENDING_UPLOAD": "アップロード待ち",
+                    "REJECTED": "却下"
+                },
+                "moderationMachineDecision": {
+                    "BLOCK": "自動審査でブロック",
+                    "PASS": "自動審査で結案",
+                    "REVIEW": "疑わしい（要再確認）"
+                },
+                "orderState": {
+                    "ACCEPTED": "受注済み",
+                    "CANCELLED": "取消済み",
+                    "CLOSED": "終了",
+                    "COMPLETED": "完了",
+                    "COMPLETED_ADMIN": "管理者が手動で完了",
+                    "COMPLETED_AUTO": "システム自動完了",
+                    "COMPLETED_MANUAL": "受取コードで完了",
+                    "CREATED": "支払い待ち",
+                    "DELIVERED_AWAITING_CONFIRMATION": "受取確認待ち",
+                    "DISPUTED": "異議対応中",
+                    "PAID": "支払い済み",
+                    "PICKED_UP": "受取り済み",
+                    "POST_COMPLETION_DISPUTE": "完了後異議",
+                    "RESERVED": "仮確保",
+                    "SHIPPED": "発送済み"
+                },
+                "ratingAppealState": {
+                    "NONE": "なし",
+                    "OPEN": "申立中",
+                    "REMOVED": "削除済み",
+                    "UPHeld": "申立成立"
+                },
+                "ratingState": {
+                    "DELETED": "削除済み",
+                    "HIDDEN": "非公開",
+                    "PUBLISHED": "公開済み"
+                },
+                "releaseReceiptState": {
+                    "FAILED": "失敗",
+                    "PENDING": "受付中",
+                    "PUBLISHED": "公開中",
+                    "RENDERING": "描画中",
+                    "ROLLED_BACK": "ロールバック済み"
+                },
+                "releaseState": {
+                    "ACTIVE": "有効",
+                    "ARCHIVED": "アーカイブ済み",
+                    "CANCELLED": "取消済み",
+                    "CLOSED": "終了",
+                    "DRAFT": "下書き",
+                    "EXPIRED": "期限切れ",
+                    "FULL": "定員に到達",
+                    "INACTIVE": "無効",
+                    "OFFLINE": "オフライン",
+                    "OPEN": "進行中",
+                    "PUBLISHED": "公開済み",
+                    "ROLLED_BACK": "ロールバック済み",
+                    "SETTLED": "精算済み",
+                    "WITHDRAWN": "取下げ"
+                },
+                "verificationStatus": {
+                    "EXPIRED": "期限切れ",
+                    "PENDING": "審査待ち",
+                    "REJECTED": "却下",
+                    "REVOKED": "取消済み",
+                    "UNVERIFIED": "未認証",
+                    "VERIFIED": "認証済み"
+                },
+                "deadlineExpired": "期限切れ",
+                "durationDaysHours": "{days}日{hours}時間",
+                "durationHoursMinutes": "{hours}時間{minutes}分",
+                "durationMinutes": "{minutes}分",
+                "durationUnderMinute": "1分未満",
+                "withdrawalState": {
+                    "PENDING": "未処理",
+                    "SETTLED": "出金済み",
+                    "FAILED": "却下",
+                    "REVERSED": "逆仕訳済み"
+                },
+                "errandItemType": {
+                    "CATERING": "飲食物の配達",
+                    "DOCUMENT": "書類",
+                    "FRESH": "生鮮",
+                    "CAKE": "ケーキ",
+                    "FLOWER": "花",
+                    "DIGITAL": "デジタル商品",
+                    "CLOTHING": "衣類",
+                    "EXPRESS": "宅配便の受取代行",
+                    "OTHER": "その他"
+                }
             },
             "errand": {
                 "title": "配送コンソール",
@@ -848,7 +1092,38 @@
                 "defaultDialogTitle": "ライダー不履行による巻き戻しの判定（資金操作）",
                 "defaultDialogNote": "注文は期限切れと判定され、ユーザーには全額返金され、ライダーには減額命令が送られます。違約金はサーバーの履行ポリシーから導出され、このページからは渡しません。進行中の注文に限ります。",
                 "colJudgmentReason": "判定の理由",
-                "confirmDefault": "不履行の巻き戻しを確定"
+                "confirmDefault": "不履行の巻き戻しを確定",
+                "resetNeedApproval": "受取コードの再発行には承認チケット approvalId が必要です（サーバー側で欠落すると 409 になります。この画面ではそのようなリクエストを送りません）",
+                "resetReasonTooShort": "再発行理由は 2 文字以上で入力してください（操作監査に記録されます）",
+                "resetReasonTooLong": "再発行理由は 500 文字以内で入力してください",
+                "confirmResetMessage": "注文 {orderNo} の受取コードを再発行しますか？旧コードは即時無効になり、新しいコードは注文者本人にのみ表示されます（管理画面ではコード値を取得できません）。",
+                "noRiderViewOnly": "この注文には騎手の実績がありません（未受注）。閲覧できるのは投稿者のみです",
+                "contactReasonTooShort": "閲覧理由は 2 文字以上で入力してください（操作監査に記録されます）",
+                "contactReasonTooLong": "閲覧理由は 200 文字以内で入力してください",
+                "confirmContactMessage": "注文 {orderNo} の当事者の連絡先を閲覧しますか？この閲覧は操作監査に記録されます（auditLogId が返却されます）。",
+                "phoneHiddenByPolicy": "ポリシーにより非表示：サーバーが番号を返していません",
+                "phoneFactMissing": "サーバーが番号を返しませんでした（この当事者の電話番号の実績がありません）",
+                "disputeNeedApproval": "裁定には承認チケット approvalId が必要です（サーバー側で欠落すると 409 になります）",
+                "disputeVerdictLength": "裁定の結論は 2〜500 文字で入力してください",
+                "disputeReasonLength": "対応理由は 2〜500 文字で入力してください",
+                "confirmDisputeMessage": "注文 {orderNo} を裁定しますか？競合時はサーバーが単一の勝者を決め（敗者は 409）、結論と承認参照が監査に記録されます。",
+                "riskNeedApproval": "リスク登録には承認チケット approvalId が必要です（サーバー側で欠落すると 409 になります）",
+                "riskReasonLength": "調整理由は 2〜500 文字で入力してください",
+                "actionMarkRiskLevel": "リスクレベルを登録",
+                "confirmRiskMessage": "注文 {orderNo} のリスクを「{level}」として登録しますか？中リスク以上は自動完了を停止させます。",
+                "noRiderForDefault": "この注文には騎手の実績がありません（未受注）。不履行の判定はできません",
+                "defaultNeedApproval": "不履行のロールバックには承認チケット approvalId が必要です（サーバー側で欠落すると 409 になります）",
+                "defaultReasonLength": "判定理由は 2〜500 文字で入力してください",
+                "confirmDefaultMessage": "注文 {orderNo} の騎手を不履行と判定しますか？注文は期限切れとなり、利用者へ全額返金し、騎手へ引き落とし命令が送信されます。",
+                "idempotentNoop": "サーバーは変更不要と判断しました（冪等な再送信）",
+                "serverRejected": "サーバーにより拒否されました：{detail}",
+                "detailRefreshFailed": "詳細の再読み込みに失敗しました。受取コードの回数が古い可能性があります：{reason}",
+                "partyRider": "騎手",
+                "partyPublisher": "投稿者",
+                "actionProfileReason": "注文 {orderNo} の対応時に{party}のプロフィールを閲覧",
+                "acceptedWithAudit": "受け付けました（{state}）。{audit}",
+                "auditNotBackfilled": "監査ログ ID が未設定です",
+                "auditPrefix": "監査 {audit}"
             },
             "errandConfig": {
                 "title": "配送履行設定センター",
@@ -921,6 +1196,22 @@
                 "resolveNote": "覆しはリスク等級を自動で書き換えません（書き換えは markRisk 承認経路で行います）。同じ申し立ては裁定待ちの状態でのみ裁定でき、並行送信はサーバーが単勝します。",
                 "confirmResolve": "裁定を確認"
             },
+            "errandSettings": {
+                "disabled": "無効",
+                "evidenceRange": "{req}（{min}〜{max} 枚）",
+                "reasonTooShort": "変更理由は 2 文字以上で入力してください",
+                "validationTitle": "検証に失敗しました",
+                "draftNotSaved": "下書きは保存されていません（依存関係の検証に失敗した場合はスイッチを調整してください）",
+                "publishTitle": "設定下書きを公開",
+                "publishMessage": "公開すると新しいバージョン番号が割り当てられ、以前の公開バージョンは退避して保持されます。新しい注文は即座に新バージョンのスナップショットで固定されます。",
+                "rollbackTo": "v{version} にロールバック",
+                "rollbackMessage": "ロールバックはその履歴バージョンの設定を使って新しいバージョンを公開します。履歴行は書き換えられず、作成済みの注文にも影響しません。ロールバック理由はそのまま監査に記録されます。",
+                "approvalIdRequired": "承認チケット ID を入力してください（UUIDv7、例：018f0000-0000-7000-8000-000000000001）",
+                "approvalMissing": "承認がありません",
+                "rollbackReasonRequired": "ロールバック理由を入力してください（2 文字以上、そのまま監査に記録されます）",
+                "rollbackReasonMissing": "ロールバック理由がありません",
+                "opIncomplete": "操作は完了していません"
+            },
             "errandSla": {
                 "title": "配達救援キュー",
                 "note": "SLA 階層は引き上げのみ可能で降格はできません（引き上げは escalate セマンティクスの再開として扱われます）。同一テナント・同一注文・同一種別につき進行中のタスクは 1 件のみで、重複作成はサーバーが冪等に重複排除します。カウントダウンはブラウザの時計で換算しており（一覧はサーバー時刻を返しません）、参考値です。",
@@ -965,7 +1256,34 @@
                 "create": "作成",
                 "editDialogTitle": "キャンパス集配区域を編集",
                 "editFact": "{name}（{id}） · 現在のバージョン {version}（サーバーが最後に書き込んだバージョン番号。並行調停はサーバー自身が照合するため、リクエスト本文には含まれません）",
-                "save": "保存"
+                "save": "保存",
+                "campusIdFilterInvalid": "キャンパス ID は UUIDv7 形式で入力してください。フィルターは適用されませんでした",
+                "campusIdInvalid": "キャンパス ID は UUIDv7 形式で入力してください",
+                "nameLengthInvalid": "エリア名は 1〜{max} 文字で入力してください",
+                "openMinuteInvalid": "サービス開始は 0〜1439 の整数分で指定してください",
+                "closeMinuteInvalid": "サービス終了は 0〜1439 の整数分で指定してください",
+                "createdToast": "エリア「{name}」を作成しました",
+                "updatedToast": "エリア「{name}」を更新しました（バージョン {version}）",
+                "conflictReloaded": "このエリアは他の管理者により変更されました。一覧を再読み込みしました。最新バージョンを確認して再送信してください"
+            },
+            "errors": {
+                "kindCapability": "サーバーにこの機能が未実装です（CAPABILITY_NOT_CONFIGURED）。本操作は一時的に利用できません",
+                "kindApproval": "この操作には二次確認の承認が必要です（ADMIN_ACTION_REQUIRES_APPROVAL）",
+                "kindConflict": "並行衝突：レコードは他の人によって変更されました。最新の状態で再試行してください",
+                "kindAuth": "セッションが無効または期限切れです。V2セッションに再度ログインしてください",
+                "kindValidation": "リクエストが契約の制約を満たしていません。フォームを確認してください",
+                "kindFrozen": "切替ウィンドウ内の書き込みは凍結中です（WRITE_FROZEN）。まもなく自動的に復旧します",
+                "kindUpgrade": "クライアントのバージョンが古すぎます。このAPIを呼び出す前にアップグレードしてください",
+                "kindNotFound": "対象レコードが存在しないか、現在の学校の参照範囲外です",
+                "kindUnavailable": "サービスが一時的に利用できません（メンテナンス中または流量制限）。しばらくしてから再試行してください",
+                "kindUnknown": "リクエストが失敗しました。しばらくしてから再試行してください",
+                "networkUnreachable": "ネットワークに到達できません：{message}",
+                "traceSuffix": "（{code} · trace {traceId}）",
+                "actionCapability": "この操作はサーバーに未実装です：{text}",
+                "actionApproval": "この操作には承認IDが必要です。ダイアログでapprovalIdを入力してから再送信してください（今回は実行していません）",
+                "actionConflict": "並行/冪等の衝突：{text}（最新の状態で操作し直してください。同じデータでの再試行は避けてください）",
+                "actionAuth": "セッションまたは権限の問題：{text}",
+                "retryAfterSuffix": "（{seconds}秒後に再試行してください）"
             },
             "mediaReview": {
                 "title": "メディア審査コンソール",
@@ -981,7 +1299,22 @@
                 "colQueuedAt": "キュー投入日時",
                 "actionApprove": "承認",
                 "actionReject": "却下",
-                "emptyText": "審査待ちのメディアがありません"
+                "emptyText": "審査待ちのメディアがありません",
+                "loadFailed": "キューの読み込みに失敗しました。再試行してください",
+                "loadMoreFailed": "追加の読み込みに失敗しました",
+                "noticeTitle": "お知らせ",
+                "previewSignFailed": "プレビュー URL の発行に失敗しました",
+                "previewUnavailableTitle": "プレビューできません",
+                "approveConfirmTitle": "メディアを承認",
+                "rejectConfirmTitle": "メディアを却下",
+                "approveReasonPlaceholder": "例：内容が基準に適合しているため承認",
+                "rejectReasonPlaceholder": "例：画像に QR コードの広告が含まれる",
+                "decisionMessage": "メディア {id}（ポリシー {policy}）。審査理由は操作監査に記録されます。4 文字以上で入力してください。",
+                "reasonLengthInvalid": "審査理由を 4〜200 文字で入力してください",
+                "closedToast": "対応を完了しました。現在の審査状態は {state} です。",
+                "closedTitle": "判定を記録しました",
+                "decisionFailedToast": "判定の記録に失敗しました。再読み込みして再試行してください",
+                "decisionFailedTitle": "判定失敗"
             },
             "notFound": {
                 "text": "ページが存在しないか、削除されました",
@@ -1117,7 +1450,10 @@
                 "envCollapseTitle": "展開して貼り付け可能な .env スニペットを生成（値はすべて空欄）",
                 "copySnippet": ".env スニペットをコピー",
                 "copyNote": "「変数名 =」の骨組みのみをコピーします。値はサーバー環境に記入する必要があります",
-                "whitelistTitle": "コールバック送信元の許可リスト（任意）：PAYMENT_CALLBACK_IP_WHITELIST。空欄＝許可リスト検証を無効化。チャネルのフィールド一覧には含まれず、デプロイ環境の任意変数です。"
+                "whitelistTitle": "コールバック送信元の許可リスト（任意）：PAYMENT_CALLBACK_IP_WHITELIST。空欄＝許可リスト検証を無効化。チャネルのフィールド一覧には含まれず、デプロイ環境の任意変数です。",
+                "clipboardUnavailable": "このブラウザではクリップボードが使えません。スニペットを展開して手動でコピーしてください",
+                "copied": "「{channel}」の .env スニペットをコピーしました（値は空欄。デプロイ先の docker-v2/.env に記入してサービスを再起動してください）",
+                "copyFailed": "コピーに失敗しました。スニペットを展開して手動でコピーしてください"
             },
             "ai": {
                 "title": "AI アシスタント",
@@ -1165,7 +1501,8 @@
                 "cancel": "キャンセル",
                 "close": "閉じる",
                 "submit": "送信",
-                "acknowledge": "OK"
+                "acknowledge": "OK",
+                "confirm": "確認"
             },
             "activities": {
                 "title": "アクティビティ",
@@ -1182,7 +1519,14 @@
                 "feeUnit": "0 = free",
                 "labelStartsAt": "Starts at",
                 "labelEndsAt": "Ends at",
-                "createHint": "Activities starting in the future are created as OPEN (signup opens on creation); location/cover have no storage and are omitted"
+                "createHint": "Activities starting in the future are created as OPEN (signup opens on creation); location/cover have no storage and are omitted",
+                "notIssued": "未発行",
+                "free": "無料",
+                "titleRequired": "題名は必須で120文字以内にしてください",
+                "timeRangeRequired": "開始と終了の時刻は必須です",
+                "endAfterStart": "終了時刻は開始時刻より後にしてください",
+                "startInFuture": "開始時刻は未来にしてください。すでに始まっている期間は受付を開始できません",
+                "created": "イベント「{title}」を作成しました（OPEN）"
             },
             "announcements": {
                 "title": "お知らせ管理",
@@ -1202,7 +1546,15 @@
                 "labelPublishNow": "即時公開",
                 "dialogNote": "「即時公開」をオフにすると下書きのみ保存されます。対象者と板の宛先は現在配送先がなく、このページは常に ALL を送信します。",
                 "publish": "公開",
-                "saveDraft": "下書き保存"
+                "saveDraft": "下書き保存",
+                "titleRequired": "題名を入力してください",
+                "titleMax": "題名は120文字以内にしてください",
+                "bodyRequired": "本文を入力してください",
+                "offlineAtFormat": "掲載終了時刻はタイムゾーン付きの RFC3339 にしてください（例：2026-10-01T16:00:00Z）",
+                "repeatSuffix": "；この画面から {count} 件を送信しました（サーバーは再実行をまとめません。1件多いなら1件多いという事実です）",
+                "outboxEffect": "公開イベントは Outbox を経由し、非同期で反映されます",
+                "draftEffect": "下書きの事実が保存されました",
+                "submitted": "お知らせを送信しました（{state}）：{effect}{repeat}"
             },
             "auditLogs": {
                 "title": "操作監査",
@@ -1237,7 +1589,18 @@
                 "pickUp": "取得",
                 "downloadUnavailable": "受理時には発行されません。ジョブ完了後に「取得」を押せば、サーバーが都度短期署名付きダウンロードURLを再発行します（URLは保存されません）",
                 "expiresAt": "有効期限",
-                "failureReason": "失敗理由: "
+                "failureReason": "失敗理由: ",
+                "actorNote": "既定では「現在ログイン中の管理者本人」の監査事実のみを検索します。サーバーは空の actorId を本人として解釈し、全プラットフォームとは解釈しません。",
+                "queryNote": "操作名・期間・結論の3つはすべてサーバー側で検索されます（実プロセスで確認：action は完全一致で、前方一致や部分一致では1行も返りません。期間は RFC3339 として比較されます）——条件を変えたら「検索」を押し直してください。読み込み済みの行を絞り込むことはしません。結論のプルダウンは離散選択なので、変更すると即座に再検索され、古いカーソルと新しい条件が組み合わさることはありません。",
+                "outcomeNote": "「結果」は operation_audit.outcome（V28）を参照します。却下＝ゲートがこの操作を拒否した（MFA 未設定／コード誤り、他校区の権限なし、承認参照が不正）；",
+                "unknownNote": "「判定不能」＝その行がカラム追加前に書き込まれ、結論が保存されていないことを意味します。「実行済み」ではありません。どちらも絞り込み条件として直接選べます（FAILED は未提供です。本システムでは現在書き込みません）。",
+                "outcomeAppliedOption": "実行済み",
+                "outcomeDeniedOption": "却下（ゲートで止められた操作）",
+                "outcomeUnknownOption": "判定不能（V28 より前）",
+                "actorIdFormat": "操作者のアカウントIDは UUIDv7 形式にしてください（例：0197…-7…-…）。それ以外の値はサーバーが直接拒否します",
+                "timeWindowFormat": "期間はタイムゾーン付きの RFC3339 にしてください（例：2026-09-01T00:00:00Z）",
+                "columnsRequired": "カラム一覧の登録は必須です（サーバーはこれを基にマスク対象カラムを照合し、未指定なら 400 を返します）",
+                "exportAccepted": "書き出しジョブを受け付けました（{state}）"
             },
             "boards": {
                 "title": "板",
@@ -1252,7 +1615,12 @@
                 "slugHint": "The slug is the unique board key for your school (lowercase letters, digits, hyphens); duplicates get 409",
                 "labelRequiresVerification": "Verified students only",
                 "labelSortIndex": "Sort weight (0~10000)",
-                "descriptionGapNote": "Board description has no storage column yet, so the input is hidden per server facts"
+                "descriptionGapNote": "Board description has no storage column yet, so the input is hidden per server facts",
+                "localFilterLabel": "ローカル絞り込み（名称の絞り込みは読み込み済みの行のみ対象）",
+                "notIssued": "未発行",
+                "nameRequired": "板名は必須で32文字以内にしてください",
+                "slugPattern": "スラッグは小文字英数字とハイフンのみ（1〜32文字）",
+                "created": "板「{name}」を作成しました"
             },
             "contentReview": {
                 "title": "コンテンツ審査と対応",
@@ -1283,7 +1651,11 @@
                 "colVisibility": "可視性",
                 "rejectNotify": "却下理由は投稿者に通知されます（既定で notifyAuthor=true）",
                 "bodyAuthorLabel": "投稿者:",
-                "bodyAuthorMasked": "—（スナップショットがマスク済みか未配信）"
+                "bodyAuthorMasked": "—（スナップショットがマスク済みか未配信）",
+                "reasonTemplates": "裁定理由テンプレート",
+                "reasonTplSpam": "スパム・広告",
+                "reasonTplHarass": "嫌がらせ・侮辱",
+                "reasonTplIllegal": "違法・規約違反"
             },
             "courses": {
                 "title": "科目",
@@ -1312,7 +1684,21 @@
                 "receiptRows": "行数",
                 "receiptImported": "取込済み",
                 "receiptFailed": "失敗",
-                "receiptBatchNote": "サーバーが「バッチ ID」として返すのは batchKey（UUID ではない）です。エラーレポートURLは "
+                "receiptBatchNote": "サーバーが「バッチ ID」として返すのは batchKey（UUID ではない）です。エラーレポートURLは ",
+                "notPublished": "未公開",
+                "rowsNotJson": "行データが正しい JSON ではありません",
+                "rowsNotArray": "行データは JSON 配列で指定してください",
+                "rowsEmpty": "科目を 1 行以上入力してください",
+                "rowsTooMany": "1 回のインポートは最大 {max} 行です",
+                "rowNotObject": "{line} 行目がオブジェクトではありません",
+                "rowMissingCode": "{line} 行目に courseCode がありません",
+                "rowMissingName": "{line} 行目に courseName がありません",
+                "rowBadCredit": "{line} 行目の credit は 0 以上の数値で指定してください",
+                "rowBadParity": "{line} 行目の weekParity は ALL/ODD/EVEN のみ対応しています",
+                "semesterCodeInvalid": "学期コードは必須で 16 文字以内で入力してください",
+                "semesterStartInvalid": "学期開始日は YYYY-MM-DD 形式で入力してください",
+                "dryRunDoneToast": "試算が完了しました（保存はしていません）",
+                "importAcceptedTitle": "インポートを受け付けました"
             },
             "feedback": {
                 "title": "フィードバックチケット",
@@ -1330,7 +1716,13 @@
                 "dialogSubmittedAt": "提出日時",
                 "labelReply": "対応メモ（必須、≤4000 文字）",
                 "replyPlaceholder": "根拠と対応内容を記載してください。現在このテキストはリクエストを通過するだけで、保存もユーザーへの表示もされません",
-                "confirmAction": "確認"
+                "confirmAction": "確認",
+                "acceptTicket": "チケットを受付",
+                "closeTicket": "チケットを完了",
+                "stateNotActionable": "現在の状態ではこの操作は実行できません",
+                "noteRequired": "対応メモは空にできません（サーバー側の非空チェック）",
+                "noteMaxLength": "対応メモは4000文字以内にしてください",
+                "advanced": "チケットの状態を {state} に進めました。対応メモを保存しました"
             },
             "login": {
                 "title": "管理者ログイン",
@@ -1374,7 +1766,8 @@
                 "forgotSubmitReset": "パスワードをリセット",
                 "forgotDoneTitle": "パスワードをリセットしました",
                 "forgotDoneMessage": "新しいパスワードで再ログインしてください。{revoked} 件のデバイスセッションはすべてログアウト済みです。",
-                "forgotClose": "ログインに戻る"
+                "forgotClose": "ログインに戻る",
+                "revokeFailed": "セッションの取り消しが完了しませんでした。ローカルのトークンは消去済みです：{text}"
             },
             "orders": {
                 "title": "注文管理",
@@ -1397,7 +1790,37 @@
                 "labelCaseId": "仲裁案件の番号 caseId",
                 "caseIdPlaceholder": "注文の仲裁案件の caseId（ミニプログラムで仲裁を申請すると、注文ビューの arbitrationCaseId になります）",
                 "labelRuling": "裁定の結論 ruling",
-                "rulingPlaceholder": "裁定結論を選択"
+                "rulingPlaceholder": "裁定結論を選択",
+                "actionForceRefund": "強制返金",
+                "actionRelease": "入金実行",
+                "actionForceComplete": "強制完了",
+                "actionForceCancel": "強制キャンセル",
+                "actionClose": "注文を閉じる",
+                "actionArbitrate": "仲裁裁定",
+                "actionEnforce": "裁定を執行",
+                "rulingContinue": "履行を継続（返金なし）",
+                "rulingRefundAll": "購入者へ全額返金",
+                "rulingRefundPart": "一部返金（残額は入金可能）",
+                "rulingReleaseAll": "出品者へ直接入金",
+                "rulingReject": "申請を却下",
+                "actionNotAssembled": "この操作はサーバーに未実装です：{blocked}",
+                "amountNotInteger": "{label}は整数の最小単位で指定してください（小数と負号は不可）",
+                "amountNotPositive": "{label}は 0 より大きい値を指定してください",
+                "amountExceedsOrder": "{label}は注文金額 {total} を超えないようにしてください",
+                "forceNeedApproval": "強制操作には承認チケット approvalId が必要です（サーバー側で欠落すると 409 になります。この画面ではそのようなリクエストを送りません）",
+                "reasonTooShort": "操作理由は 2 文字以上で入力してください（監査ログに記録されます）",
+                "reasonTooLong": "操作理由は 500 文字以内で入力してください",
+                "labelRefundAmount": "返金額",
+                "caseIdRequired": "仲裁裁定・執行には案件番号 caseId が必要です（注文ビューの arbitrationCaseId から取得）",
+                "rulingRequired": "仲裁裁定には裁定結論 ruling の選択が必要です",
+                "labelRulingRefund": "裁定による返金額",
+                "conflictReloaded": "この注文は他の管理者により処理済み、または状態が変化しました。一覧を再読み込みしました。最新の状態で再度操作してください（今回は実行していません）",
+                "idempotentNoop": "サーバーは変更不要と判断しました（冪等な再送信または精算済み）",
+                "fundsRejected": "資金側で拒否されました：{detail}",
+                "noSelection": "注文が選択されていません",
+                "acceptedWithAudit": "受け付けました（{state}）。{audit}",
+                "auditNotBackfilled": "監査ログ ID が未設定です（管理画面の監査マトリクスは未接続）",
+                "auditPrefix": "監査 {audit}"
             },
             "pageRelease": {
                 "title": "ページテンプレートリリース",
@@ -1414,7 +1837,24 @@
                 "dialogLockNote": "楽観ロックのバージョンは一覧行の値をそのまま返します。不一致の場合サーバーは 409 を返します",
                 "revisionPlaceholder": "リビジョン（整数）",
                 "labelReason": "説明（任意、≤500 文字）",
-                "submitRelease": "リリース申請を送信"
+                "submitRelease": "リリース申請を送信",
+                "actionRollback": "ページバージョンをロールバック",
+                "actionOffline": "ページを非公開にする",
+                "actionPublish": "ページバージョンを公開",
+                "rollbackRevisionPlaceholder": "ロールバック先のリビジョン（必須）",
+                "currentRevisionHint": "テンプレートの現在バージョン（読み取り専用。非公開時は対象の選択に使いません）",
+                "publishRevisionPlaceholder": "公開するリビジョン（必須）",
+                "actionNotAssembled": "この操作はサーバーに未実装です：{blocked}",
+                "missingRevision": "この行にリビジョン番号がありません（契約違反）。操作を中止しました。一覧を再読み込みしてください",
+                "noSelection": "テンプレートが選択されていません",
+                "missingLockOrDraft": "この行にテンプレートのロックバージョンまたは下書きリビジョンがありません（契約違反）。一覧を再読み込みしてください",
+                "revisionNotNumeric": "対象リビジョンは数字の文字列で指定してください",
+                "revisionNotPositive": "対象リビジョンは正の整数で指定してください",
+                "alreadyLive": "v{target} はすでに公開中のリビジョンです。再公開は不要です",
+                "reasonTooLong": "説明は 500 文字以内で入力してください",
+                "receiptAccepted": "公開依頼 {id} を受け付けました。対象は v{revision}（{state}）",
+                "effectiveAt": " · 反映時刻 {at}",
+                "effectivePending": " · 反映時刻はイベント反映待ち"
             },
             "ratings": {
                 "title": "評価申立",
@@ -1436,7 +1876,26 @@
                 "newCommentPlaceholder": "1〜1000 文字：改変後のレビュー本文",
                 "newCommentRequired": "新しいレビュー本文を入力してください",
                 "editAuditNote": "改変には RATING_EDIT 監査レコードが残り、原文は表示されません。非表示のレビューは先に復元してください",
-                "editApplied": "レビュー本文を改変しました"
+                "editApplied": "レビュー本文を改変しました",
+                "hideRating": "評価を非表示",
+                "restoreRating": "評価を再表示",
+                "reasonMin": "裁定の根拠は2文字以上にしてください（監査に記録されます）",
+                "reasonMax": "裁定の根拠は500文字以内にしてください",
+                "applied": "裁定が反映されました：{state}"
+            },
+            "riskAppeals": {
+                "statePending": "裁定待ち",
+                "stateUpheld": "原判定を維持",
+                "stateOverturned": "誤判定として覆す",
+                "onlyPending": "裁定できるのは PENDING（裁定待ち）の申し立てのみです",
+                "noSelection": "申し立てが選択されていません",
+                "verdictTooShort": "裁定の結論は 2 文字以上で入力してください（操作監査に記録されます）",
+                "verdictTooLong": "裁定の結論は 500 文字以内で入力してください",
+                "idempotentNoop": "サーバーは変更不要と判断しました（冪等な再送信）",
+                "conflictReloaded": "この申し立ては他の管理者により裁定済みです。一覧を再読み込みしました。最新の状態で確認してください",
+                "verdictAccepted": "裁定を受け付けました（監査 {audit}）。{outcome}",
+                "outcomeUpheld": "リスクフラグを維持しました",
+                "outcomeOverturned": "誤判定として記録しました"
             },
             "secondhandProfile": {
                 "title": "中古ユーザー360°プロフィール（閲覧は監査対象）",
@@ -1507,7 +1966,9 @@
                 "colScore": "評価",
                 "colComment": "評価内容",
                 "colRatingAt": "評価日時",
-                "promptFill": "ユーザーIDまたは電話番号を入力し、閲覧理由を記入してください"
+                "promptFill": "ユーザーIDまたは電話番号を入力し、閲覧理由を記入してください",
+                "phoneLookupFailed": "電話番号での特定に失敗しました。入力や権限を確認してください",
+                "profileLoadFailed": "プロフィールの読み込みに失敗しました。再試行してください"
             },
             "secondhandReview": {
                 "title": "中古品審査",
@@ -1530,7 +1991,22 @@
                 "conditionLikeNew": "ほぼ新品",
                 "conditionGood": "良品",
                 "conditionFair": "使用感あり",
-                "conditionBroken": "故障／部品取り"
+                "conditionBroken": "故障／部品取り",
+                "loadFailed": "キューの読み込みに失敗しました。再試行してください",
+                "loadMoreFailed": "追加の読み込みに失敗しました",
+                "noticeTitle": "お知らせ",
+                "approveConfirmTitle": "承認して出品",
+                "rejectConfirmTitle": "商品を却下",
+                "approveReasonPlaceholder": "例：状態が説明と一致したため承認",
+                "rejectReasonPlaceholder": "例：画像と現物が一致しない",
+                "reasonLengthInvalid": "審査メモを 4〜200 文字で入力してください",
+                "approvedToast": "承認して出品しました。",
+                "rejectedToast": "却下しました。",
+                "decidedTitle": "判定を記録しました",
+                "decisionFailedToast": "判定の記録に失敗しました。再読み込みして再試行してください",
+                "decisionFailedTitle": "判定失敗",
+                "decisionMessage": "商品「{title}」。審査メモは判定とともに監査記録に保存されます{seller}。",
+                "shownToSeller": "。また出品者にも表示されます"
             },
             "secondhandSettings": {
                 "title": "中古品グローバル設定",
@@ -1595,7 +2071,16 @@
                 "planMonthly": "月額",
                 "planQuarterly": "四半期",
                 "planSemester": "学期",
-                "planYearly": "年額"
+                "planYearly": "年額",
+                "loadFailed": "設定の読み込みに失敗しました。再試行してください",
+                "reasonHint": "変更理由を 4 文字以上で入力してください（操作監査として記録されます）。",
+                "reasonMissing": "変更理由がありません",
+                "saveConfirm": "保存すると設定バージョンは v{current} から v{next} に変わり、即時に反映されます。枠数や手数料の条件変更は学生の出品と会員購入に直接影響します。保存しますか？",
+                "saveConfirmTitle": "変更の確認",
+                "savedToast": "保存しました。現在のバージョンは v{version} です。",
+                "savedTitle": "保存しました",
+                "saveFailedToast": "保存に失敗しました。再試行してください",
+                "saveFailedTitle": "保存失敗"
             },
             "topic": {
                 "topicTitle": "トピック管理",
@@ -1603,7 +2088,9 @@
                 "contentCount": "コンテンツ数",
                 "namePlaceholder": "1〜64 文字、作成後は名前を変更できません",
                 "createTopic": "トピックを作成",
-                "empty": "トピックがありません"
+                "empty": "トピックがありません",
+                "created": "「{name}」を作成しました",
+                "existed": "「{name}」は既に存在します（冪等）"
             },
             "users": {
                 "title": "ユーザー管理",
@@ -1634,7 +2121,30 @@
                 "colSubmittedAt": "送信日時",
                 "colMachine": "機械審査",
                 "viewBody": "本文を表示",
-                "goReview": "審査へ移動"
+                "goReview": "審査へ移動",
+                "mfaGateIntro": "この画面に実装された 5 つの操作は、すべて同じ第二要素ゲート（AdminMfaService.requireSecondFactor）を通過します：",
+                "mfaGateBody": "管理者は先に MFA を登録しておく必要があります（未登録の場合は 403 AUTH_MFA_REQUIRED）。また同一の検証コードは 30 秒のウィンドウ内で 1 回しか使えません。連続して 2 回処理する場合は新しいコードを待つ必要があります。",
+                "allVerifications": "すべての認証状態",
+                "actionRevokeSessions": "セッションを失効",
+                "actionGrantModerator": "モデレーターを付与",
+                "actionRevokeModerator": "モデレーターを剥奪",
+                "grantRoleNote": "管理ロールの付与はプラットフォーム管理者のみ実行できます（学校管理者が実行すると必ず 403 ACCESS_DENIED になります。学校レベルで付与できるのは STUDENT のみ）。",
+                "actionResetPassword": "パスワードをリセット",
+                "localFilterNote": "ローカル絞り込み（サーバーは keyword で絞り込みません。読み込み済みの行にのみ適用されます）",
+                "actionBan": "アカウントを停止",
+                "actionUnban": "停止を解除",
+                "actionNotAssembled": "この操作はサーバーに未実装です：{blocked}",
+                "closedNoActions": "閉鎖済みアカウントには操作項目を表示しません",
+                "reasonTooShort": "操作理由は 2 文字以上で入力してください（監査ログに記録されます）",
+                "reasonTooLong": "操作理由は 500 文字以内で入力してください",
+                "auditNotBackfilled": "監査ログ ID が未設定です（管理画面の監査マトリクスは未接続）",
+                "auditPrefix": "監査 {audit}",
+                "pendingSecondApproval": "二次承認待ちとして登録しました",
+                "acceptedWithState": "受け付けました（{state}）",
+                "machineApproved": "機械審査で承認",
+                "machineToHuman": "機械審査から人手審査へ",
+                "machineDowngraded": "機械審査により降格",
+                "badUserIdSkipped": "リンク内の userId の形式が不正です（契約上是 UuidV7）。「この投稿者の投稿」の照会をスキップしました"
             },
             "verification": {
                 "title": "学生認証審査",
@@ -1758,7 +2268,95 @@
                 "chartNewSession": "新規セッション",
                 "chartOrderCount": "注文数",
                 "chartOrderGmvAxis": "売上高（元）",
-                "chartOrderGmv": "売上高"
+                "chartOrderGmv": "売上高",
+                "coverage": {
+                    "forumContent": {
+                        "domain": "フォーラムの投稿と審査",
+                        "audit": "operation_audit CONTENT_*：機械審査と人手審査の二本立て"
+                    },
+                    "reportVerdict": {
+                        "domain": "通報の裁定",
+                        "backend": "GET /api/v2/admin/reports（裁定前に通報対象を盲検プレビュー）",
+                        "audit": "裁定操作は operation_audit に記録されます（折りたたみ・解除の唯一の経路）"
+                    },
+                    "studentVerification": {
+                        "domain": "学生認証",
+                        "audit": "VERIFICATION_APPROVE / REJECT / REVOKE は監査対象。証憑原本の署名 URL は短命です"
+                    },
+                    "campusTenant": {
+                        "domain": "キャンパスとテナント",
+                        "backend": "GET/POST/PUT /api/v2/admin/campuses（V69 で実装済み）",
+                        "audit": "school.create/update の監査と ID 監査の二本立て"
+                    },
+                    "ordersTrade": {
+                        "domain": "注文と取引",
+                        "backend": "GET /api/v2/admin/orders（二手と代行の和集合）",
+                        "audit": "注文操作（返金・完了・キャンセル）は operation_audit に登録されています"
+                    },
+                    "paymentChannels": {
+                        "domain": "決済チャネル",
+                        "backend": "GET /api/v2/admin/settings/payment-channels（読み取り専用の状態）",
+                        "audit": "コールバック処理は監査対象（callbacks）。資格情報は環境変数のみから読み込み、配信されません"
+                    },
+                    "walletWithdrawals": {
+                        "domain": "ウォレットの出金",
+                        "backend": "C 側 /api/v2/wallet、/api/v2/withdrawals。管理画面は POST /api/v2/admin/exports で台帳をエクスポート",
+                        "audit": "入金・却下は二本立てで監査に記録されます（operation_audit と資金側の精算監査）。台帳のエクスポートは引き続きエクスポートタスク経由です"
+                    },
+                    "errandDesk": {
+                        "domain": "代行コンソール",
+                        "page": "/v2/errand（+ /v2/errand-settings、/v2/riders）",
+                        "audit": "受注・受取コード再発行・連絡などの操作は監査対象。救援キューがリスク管理面です"
+                    },
+                    "errandSlaAppeal": {
+                        "domain": "代行 SLA／申し立て",
+                        "backend": "/api/v2/admin/errand/sla-tasks（キュー・起票・クローズ）、risk-appeals（一覧・裁定）",
+                        "page": "/v2/errand/sla-tasks（+ /v2/errand/risk-appeals）",
+                        "audit": "SLA のクローズと申し立ての裁定は監査に記録されます。期限カウントダウンと超過の強調表示はキューページにあります"
+                    },
+                    "errandZones": {
+                        "domain": "代行エリア設定",
+                        "backend": "/api/v2/admin/errand/zones（一覧・作成・更新）",
+                        "audit": "エリアの変更はサーバーのバージョンで仲裁されます。書き込み操作は冪等キーを伴います"
+                    },
+                    "secondhand": {
+                        "domain": "二手（中古）出品",
+                        "page": "/v2/secondhand-review（+ /v2/secondhand-settings、ユーザープロフィール）",
+                        "audit": "審査の判定は監査対象。360° プロフィールの閲覧自体が監査対象です"
+                    },
+                    "pageRelease": {
+                        "domain": "ページ公開",
+                        "page": "/v2/pages（+ /v2/editor-v3 エディタ）",
+                        "audit": "PAGE_PUBLISH / ROLLBACK / OFFLINE は監査対象"
+                    },
+                    "aiUsage": {
+                        "domain": "AI 使用量",
+                        "audit": "ai_usage テーブルに保持されます"
+                    },
+                    "accountsRoles": {
+                        "domain": "アカウントとロール",
+                        "audit": "ACCOUNT_* は監査対象。keyword は今後もローカル絞り込みのままです（マスク列は LIKE 検索不可）"
+                    },
+                    "operationAudit": {
+                        "domain": "操作監査",
+                        "audit": "監査検索自体が監視面です（結論の絞り込みに FAILED をあえて含めていません。書き込み側が存在しないため）"
+                    },
+                    "feedbackTickets": {
+                        "domain": "フィードバックチケット",
+                        "audit": "受付・クローズは監査対象（RESOLVED と REJECTED は同一のクローズ事実に収束します）"
+                    },
+                    "ratingAppeals": {
+                        "domain": "評価への申し立て",
+                        "audit": "非表示・復元は監査対象。評価列には申し立ての事実源がありません（UPHELD はコンテンツ通報に属します）"
+                    },
+                    "taxonomy": {
+                        "domain": "トピック／板／お知らせ／イベント／科目",
+                        "audit": "公開・変更は監査に登録されています（イベント作成を含む。ACTIVITY_CREATE は監査対象）"
+                    }
+                },
+                "coverageStateCovered": "対応済み",
+                "coverageStatePartial": "一部対応",
+                "coverageStateNoBackend": "バックエンド未実装"
             },
             "forumSettings": {
                 "title": "フォーラム設定",
@@ -1813,7 +2411,19 @@
                 "auditPrefix": "監査",
                 "auditMissing": "監査ログ ID 未紐付け（管理画面監査マトリクス未接続）",
                 "authorLabel": "投稿者:",
-                "authorMasked": "—（スナップショットがマスク済みか未配信）"
+                "authorMasked": "—（スナップショットがマスク済みか未配信）",
+                "stateOpen": "未対応",
+                "stateFolded": "折りたたみ済み",
+                "stateUpheld": "通報を認定",
+                "stateRejected": "通報を棄却",
+                "reasonSpam": "スパム・広告",
+                "reasonHarass": "嫌がらせ・暴言",
+                "reasonFraud": "詐欺・悪質な勧誘",
+                "reasonPrivacy": "プライバシー侵害",
+                "reasonIllegal": "法令・規約違反",
+                "reasonOther": "その他",
+                "targetKindPost": "投稿",
+                "targetKindComment": "コメント"
             },
             "security": {
                 "passwordTitle": "パスワード変更",
@@ -2270,7 +2880,22 @@
                     "product-gallery": "商品ギャラリー",
                     "product-purchase-entry": "ネイティブ購入導線",
                     "login-gate": "ログインゲート",
-                    "native-order-status": "ネイティブ注文状況"
+                    "native-order-status": "ネイティブ注文状況",
+                    "form-input": "フォーム入力",
+                    "form-button": "フォームボタン",
+                    "page-header": "ページヘッダー",
+                    "page-footer": "下部固定操作バー",
+                    "quick-entry-grid": "クイックエントリーグリッド",
+                    "operation-slot": "運営スロット",
+                    "notice-bar": "お知らせバー",
+                    "banner-carousel": "カルーセルバナー（URL 直出）",
+                    "post-card": "投稿カード",
+                    "order-card": "注文カード",
+                    "user-card": "ユーザーカード",
+                    "topic-chip": "トピックタグ",
+                    "stats-row": "統計行",
+                    "price-tag": "価格タグ",
+                    "status-pill": "ステータスピル"
                 },
                 "componentCategories": {
                     "basic": "基本表示",
@@ -2665,6 +3290,8 @@
                 "colRider": "ライダー",
                 "colState": "状態",
                 "colQualification": "資格レベル",
+                "colServiceWindow": "対応可能時間帯",
+                "colAllowedZone": "対応可能エリア",
                 "colBalance": "ウォレット残高",
                 "noWallet": "未開設",
                 "viewProfile": "プロファイル",
@@ -2707,7 +3334,66 @@
                 "confirmSuspend": "停止を確定",
                 "confirmSuspendLift": "解除を確定",
                 "suspendHint": "停止期間中、ライダーは受注できません。期限は現在時刻より後である必要があります。",
-                "suspendLiftHint": "解除後、ライダーはすぐに受注可能になります。"
+                "suspendLiftHint": "解除後、ライダーはすぐに受注可能になります。",
+                "qualify": "資格等級変更",
+                "qualifyTitle": "ライダー資格等級の変更",
+                "qualifyHint": "資格等級は注文のライダー要件と同じ尺度です：BASIC(1) → VERIFIED(2) → PRO(3)。ダウングレードもここから行えます（高額注文の要件を満たさなくなります）。従来 qualification_level の書き込み経路はプロフィール作成のみで常に BASIC だったため、requiredRiderTier が 2 以上の注文は誰にも受けられませんでした。変更できるのは承認済みのプロファイルのみ（審査待ち・却下済みはサーバーが 409 を返し先に承認を促します）。同一等級への変更はサーバー側で空操作となり、現状を返すだけでエラーにはなりません。",
+                "labelQualificationLevel": "目標等級",
+                "labelQualifyReason": "変更理由",
+                "qualifyApprovalPlaceholder": "二次確認の承認単 ID が必須です（欠落時サーバー 409）",
+                "qualifyReasonPlaceholder": "2〜500 文字、操作監査に記録されます",
+                "confirmQualify": "確認",
+                "unrestricted": "制限なし",
+                "crossMidnight": "（日付がまたがる）",
+                "serviceWindow": "時間帯",
+                "serviceWindowTitle": "ライダー対応可能時間帯の設定",
+                "serviceWindowHint": "当日分の視窗（0~1439）。キャンパスゾーンゲートと同じ尺度です：半開区間 [from, to)、from > to は日付がまたがることを意味します。始点と終点が同じは幅ゼロの視窗（常に閉じていると同等）なので 400 で拒否されます。両端を空にすると制限なしになります。",
+                "labelServiceWindowFrom": "開始時刻",
+                "labelServiceWindowTo": "終了時刻（含まず）",
+                "confirmServiceWindow": "確認",
+                "serviceZone": "エリア",
+                "serviceZoneTitle": "ライダー対応可能エリアの設定",
+                "serviceZoneHint": "設定すると、注文のキャンパスに同名かつ現在開放中のエリアが必要になり、なければ受注できません。エリア名はこのテナントに存在する必要があります（間違いは 400）。空にすると制限を解除します。",
+                "labelAllowedZone": "エリア名",
+                "allowedZonePlaceholder": "空の場合は制限なし。未設定のキャンパスエリア名を入力",
+                "confirmServiceZone": "確認"
+            },
+            "verificationReview": {
+                "rejectMaterialUnclear": "資料が不鮮明",
+                "rejectNotOurStudent": "本校の学生ではない",
+                "rejectDuplicate": "重複して提出された",
+                "rejectMaterialExpired": "資料の有効期限切れ",
+                "reasonOther": "その他",
+                "revokeGraduated": "卒業済み",
+                "revokeEnrollmentCancelled": "学籍が抹消された",
+                "revokeFraudulent": "不正に認証を取得した",
+                "revokeIncorrect": "認証内容に誤りがある",
+                "typeStudentCard": "学生証",
+                "typeCampusCard": "キャンパスカード",
+                "typeAdmissionLetter": "合格通知書／在学証明書",
+                "typeOfflineDesk": "窓口対応",
+                "typeEduEmail": "教育用メールアドレス",
+                "typeChsiScreenshot": "学信網のスクリーンショット",
+                "overdue": "{span}超過",
+                "remaining": "残り{span}",
+                "evidenceNotConfigured": "証憑の原本画像を取得できません。この環境にはその機能が実装されていません（CAPABILITY_NOT_CONFIGURED）。この記録に資料があるかどうかとは無関係です。",
+                "evidenceMissing": "この記録には閲覧可能な証憑がありません",
+                "actionApprove": "学生認証を承認",
+                "actionReject": "学生認証を却下",
+                "actionRevoke": "承認済みの認証を取り消す",
+                "confirmApprove": "承認を確定",
+                "confirmReject": "却下を確定",
+                "confirmRevoke": "取り消しを確定",
+                "missingLockVersion": "この記録に楽観ロックのバージョンがありません（契約違反）。操作を中止しました。一覧を再読み込みしてください",
+                "stateNotActionable": "現在の状態ではこの操作を実行できません",
+                "noteTooLong": "説明は 512 文字以内で入力してください",
+                "otpTooLong": "MFA コードは 16 文字以内で入力してください",
+                "noteTooShort": "審査メモは 2 文字以上で入力してください（監査ログに記録されます）",
+                "expiresAtInvalid": "認証の有効期限は YYYY-MM-DD 形式で入力してください",
+                "rejectReasonRequired": "却下理由を選択してください",
+                "revokeReasonRequired": "取り消し理由を選択してください",
+                "submittedToast": "{action}：送信しました（v{version}）",
+                "conflictReloaded": "この認証記録は他の管理者により処理済みです（バージョン競合）。一覧を再読み込みしました。最新の状態で再試行してください"
             },
             "withdrawals": {
                 "title": "出金キュー",
@@ -2721,7 +3407,17 @@
                 "colSettledAt": "完了日時",
                 "colFailureReason": "却下理由",
                 "actionSettle": "放款",
-                "actionReject": "却下"
+                "actionReject": "却下",
+                "pendingOnly": "未処理（PENDING）の出金のみ裁決できます",
+                "promptComplete": "出金メモ（必須）：出金＝凍結枠を解放しユーザーへ出金します。取り消せません。メモは操作監査と資金側の決済監査に書き込まれます。",
+                "promptReject": "却下理由（必須）：却下＝凍結を解除しユーザーの利用可能残高に戻します（出金なし）。理由は操作監査と資金側の決済監査に書き込まれます。",
+                "promptTitle": "{action} · 出金 {id}",
+                "confirmAction": "{action}を確定",
+                "reasonPlaceholder": "理由を入力してください（2〜512文字）",
+                "reasonLengthError": "理由は2〜512文字にしてください",
+                "reasonLengthWarn": "理由は2〜512文字にしてください（操作監査と資金監査に記録されます）",
+                "submitSuccess": "{action}を送信しました（{state}）",
+                "alreadyHandled": "この出金は他の管理者によって処理されました。リストは更新済みです"
             }
         }
     }

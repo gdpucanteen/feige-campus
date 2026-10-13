@@ -12,7 +12,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { defineComponent } from 'vue'
 import { createGlobalConfig } from '@/test/mount-helper'
 import { V2ApiError } from '../../api/client'
-import type { components } from '../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
 type ReportRow = Schemas['AdminReport']
@@ -36,7 +36,6 @@ const mockElMessage = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info
 vi.mock('element-plus', () => ({ ElMessage: mockElMessage }))
 
 // 页面文案已接 vue-i18n（admin.v2.*）；测试挂载器不装真 i18n，按全仓惯例 mock 成恒等 t()
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
 
 function report(overrides: Partial<ReportRow> = {}): ReportRow {
   return {
@@ -106,7 +105,7 @@ describe('v2 举报裁决工作台', () => {
     expect(vm.statusTag('PENDING')).toBe('warning')
     expect(vm.targetText(vm.list.rows.value[0])).toContain('评论 0197aaaa…')
     // 页头与状态域渲染（stub 表格区之外的真实模板）
-    expect(wrapper.text()).toContain('admin.v2.reportReview.title')
+    expect(wrapper.text()).toContain('举报裁决')
     wrapper.unmount()
   })
 
@@ -119,7 +118,7 @@ describe('v2 举报裁决工作台', () => {
     await wrapper.vm.$nextTick()
     // 恒等 t() 下中文文案不可见；断言警示键在场（zh-CN 词条在 i18n 包单测/文案评审把关）
     // 且弹窗事实行绑定到当前举报行（不是上一行的残留）
-    expect(wrapper.text()).toContain('admin.v2.reportReview.rejectWarn')
+    expect(wrapper.text()).toContain('驳回将立即解除该对象上的举报折叠（评论恢复可见），请确认这是误报。')
     expect(wrapper.text()).toContain(ID)
     wrapper.unmount()
   })

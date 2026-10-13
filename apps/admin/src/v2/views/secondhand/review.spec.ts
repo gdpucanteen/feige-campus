@@ -3,7 +3,6 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { createGlobalConfig } from '../../../test/mount-helper'
 import Review from './review.vue'
 
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
 
 vi.mock('element-plus', async (importOriginal) => {
   const mod = await importOriginal<typeof import('element-plus')>()

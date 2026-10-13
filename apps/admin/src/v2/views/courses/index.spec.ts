@@ -17,8 +17,6 @@ vi.mock('../../api/admin', () => mockAdminApi)
 
 const mockElMessage = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }
 vi.mock('element-plus', () => ({ ElMessage: mockElMessage }))
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
-
 function row(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     courseCode: 'CS101',

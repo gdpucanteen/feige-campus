@@ -3,7 +3,6 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { createGlobalConfig } from '../../../test/mount-helper'
 import Settings from './settings.vue'
 
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
 
 vi.mock('element-plus', async (importOriginal) => {
   const mod = await importOriginal<typeof import('element-plus')>()
@@ -63,9 +62,9 @@ describe('二手闲置全局设置（V2）', () => {
   it('IM 留存策略固定为 90 天自动销毁且不允许通过表单改写', async () => {
     const wrapper = await mountPage()
     expect(wrapper.find('.v2-sh-settings__im-policy').exists()).toBe(true)
-    expect(wrapper.find('.v2-sh-settings__im-policy').text()).toContain('admin.v2.secondhandSettings.tagRetention')
-    expect(wrapper.find('.v2-sh-settings__im-policy').text()).toContain('admin.v2.secondhandSettings.tagDestroy')
-    expect(wrapper.find('.v2-sh-settings__im-policy').text()).toContain('admin.v2.secondhandSettings.tagNoExport')
+    expect(wrapper.find('.v2-sh-settings__im-policy').text()).toContain('保留 90 天')
+    expect(wrapper.find('.v2-sh-settings__im-policy').text()).toContain('到期自动销毁')
+    expect(wrapper.find('.v2-sh-settings__im-policy').text()).toContain('不支持导出')
 
     wrapper.vm.form.retentionDays = 30
     wrapper.vm.form.destroyEnabled = false

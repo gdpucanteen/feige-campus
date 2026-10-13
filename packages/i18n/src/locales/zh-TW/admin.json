@@ -691,9 +691,253 @@
         "lngKeepPlaceholder": "經度（留空保持不變）",
         "colReason": "變更理由",
         "reasonPlaceholder": "2-512 個字符，理由將進入審計",
+        "reasonTemplates": "常用理由",
+        "reasonTplSpam": "垃圾或廣告資訊",
+        "reasonTplHarass": "人身攻擊或騷擾",
+        "reasonTplIllegal": "涉嫌違法違規內容",
         "policyHintLocked": "LOCKED：綁定本校後學生不可切換校區（推薦）",
         "policyHintAllowed": "ALLOWED：允許學生在校區間切換",
-        "actionSave": "保存"
+        "actionSave": "保存",
+        "nameLengthError": "校區名稱需 1-64 個字符",
+        "created": "校區「{name}」已創建",
+        "mutationConflict": "校區已被他人修改，列表已刷新，請重新打開編輯",
+        "dialogClosed": "編輯彈窗已關閉：請基於刷新後的列表重新打開，避免用過期的版本號再保存",
+        "reasonRequired": "請填寫變更理由（2-512 個字符），理由將進入審計",
+        "nothingChanged": "請至少修改名稱、狀態、會員切校策略或座標中的一項",
+        "updated": "校區「{name}」已更新（版本 {version}）",
+        "togglePrompt": "確認{action}校區「{name}」（ID {id}）？變更理由將進入審計。",
+        "toggleTitle": "{action}校區",
+        "toggleConfirm": "確認{action}",
+        "reasonLength": "理由需 2-512 個字符",
+        "toggled": "已{action}校區「{name}」",
+        "toggleReasonPlaceholder": "請輸入變更理由（2-512 個字符）"
+      },
+      "domain": {
+        "accountStatus": {
+          "ACTIVE": "正常",
+          "DELETED": "已註銷",
+          "DISABLED": "已封禁"
+        },
+        "actionReceiptState": {
+          "APPLIED": "已執行",
+          "NO_OP": "無需變更（同鍵重放）",
+          "PENDING_APPROVAL": "待二次審批",
+          "REJECTED": "被拒絕"
+        },
+        "actorRole": {
+          "ANONYMOUS": "訪客",
+          "FINANCE_OPERATOR": "資金操作員",
+          "MODERATOR": "版主",
+          "PLATFORM_ADMIN": "平臺管理員",
+          "SCHOOL_ADMIN": "校方管理員",
+          "STUDENT": "學生"
+        },
+        "auditState": {
+          "APPLIED": "已執行",
+          "DENIED": "被拒絕",
+          "FAILED": "執行失敗",
+          "UNKNOWN": "結論不可考（早於 V28）"
+        },
+        "bizType": {
+          "ERRAND": "跑腿",
+          "SECONDHAND": "二手交易"
+        },
+        "contentKind": {
+          "ANNOUNCEMENT": "校方公告",
+          "DRAFT": "草稿",
+          "LOST_AND_FOUND": "失物招領",
+          "POLL": "投票",
+          "PARTY": "組局",
+          "POST": "圖文",
+          "REPOST": "轉發"
+        },
+        "contentState": {
+          "ARCHIVED": "已歸檔",
+          "DELETED": "已刪除",
+          "DRAFT": "草稿",
+          "FOLDED": "已摺疊",
+          "HIDDEN": "已下架",
+          "PENDING_REVIEW": "待審核",
+          "PUBLISHED": "已發佈",
+          "REMOVED": "已移除",
+          "UNDER_REVIEW": "待審核"
+        },
+        "errandBlockReason": {
+          "ARBITRATION_PENDING": "仲裁待處理",
+          "CONTACT_FAILURE": "聯繫失敗",
+          "EVIDENCE_INCOMPLETE": "證據不全",
+          "HIGH_RISK": "高風險",
+          "LOCATION_ANOMALY": "軌跡異常",
+          "LOST_OR_DAMAGED": "貨損待處理",
+          "MANUAL_HOLD": "人工擱置",
+          "NONE": "無阻斷",
+          "REFUND_PENDING": "退款待處理",
+          "RESPONSIBILITY_UNRESOLVED": "責任未定",
+          "USER_DISPUTE": "用戶爭議"
+        },
+        "errandCloseKind": {
+          "ADMIN_CANCEL": "管理員取消",
+          "EXPIRED_NO_PAYMENT": "超時未支付",
+          "EXPIRED_NO_RIDER": "超時無人接單",
+          "RIDER_DEFAULT": "騎手違約",
+          "USER_CANCEL": "用戶取消"
+        },
+        "errandCompletionMethod": {
+          "ADMIN_MANUAL": "管理員人工完結",
+          "RIDER_RECEIPT_CODE": "騎手收貨碼完成",
+          "SYSTEM_AUTO_CONFIRM": "系統自動完結"
+        },
+        "errandDisputeStatus": {
+          "NONE": "無爭議",
+          "OPEN": "爭議中",
+          "REJECTED": "異議已駁回",
+          "RESOLVED": "爭議已裁決"
+        },
+        "errandEvidenceStage": {
+          "DELIVERY": "送達階段",
+          "PICKUP": "取貨階段"
+        },
+        "errandEvidenceStatus": {
+          "ACCEPTED": "合格",
+          "EXPIRED": "已過保留期",
+          "MISSING": "未提交",
+          "PENDING": "待核驗",
+          "REJECTED": "已駁回"
+        },
+        "errandLocationStatus": {
+          "ACTIVE": "正常",
+          "CONSENT_REQUIRED": "未同意定位",
+          "JUMP_DETECTED": "跳點異常",
+          "NETWORK_UNAVAILABLE": "網絡不可用",
+          "STALE": "長期未更新",
+          "STOPPED": "已停止上報"
+        },
+        "errandRiskLevel": {
+          "CRITICAL": "嚴重風險",
+          "HIGH": "高風險",
+          "LOW": "低風險",
+          "MEDIUM": "中風險"
+        },
+        "exportState": {
+          "EXPIRED": "鏈接已過期",
+          "FAILED": "失敗",
+          "QUEUED": "排隊中",
+          "RUNNING": "生成中",
+          "SUCCEEDED": "可下載"
+        },
+        "feedbackCategory": {
+          "ABUSE": "舉報濫用",
+          "BUG": "功能異常",
+          "OTHER": "其他",
+          "PAYMENT": "支付問題",
+          "SUGGESTION": "建議"
+        },
+        "feedbackState": {
+          "CLOSED": "已結單",
+          "HANDLING": "處理中",
+          "IN_PROGRESS": "處理中",
+          "OPEN": "待處理",
+          "REJECTED": "已結單",
+          "RESOLVED": "已結單"
+        },
+        "importState": {
+          "FAILED": "失敗",
+          "PARTIAL": "部分成功",
+          "RUNNING": "執行中（試算）",
+          "SUCCEEDED": "成功"
+        },
+        "mediaModerationState": {
+          "APPROVED": "已通過",
+          "PENDING": "待審核",
+          "PENDING_UPLOAD": "待上傳",
+          "REJECTED": "已駁回"
+        },
+        "moderationMachineDecision": {
+          "BLOCK": "機審命中",
+          "PASS": "機審自動結案",
+          "REVIEW": "疑似待複核"
+        },
+        "orderState": {
+          "ACCEPTED": "已接單",
+          "CANCELLED": "已取消",
+          "CLOSED": "已關閉",
+          "COMPLETED": "已完成",
+          "COMPLETED_ADMIN": "管理員人工完結",
+          "COMPLETED_AUTO": "系統自動完結",
+          "COMPLETED_MANUAL": "騎手收貨碼完成",
+          "CREATED": "待支付",
+          "DELIVERED_AWAITING_CONFIRMATION": "待確認收貨",
+          "DISPUTED": "異議處理中",
+          "PAID": "已支付",
+          "PICKED_UP": "已取貨",
+          "POST_COMPLETION_DISPUTE": "售後處理中",
+          "RESERVED": "已佔單",
+          "SHIPPED": "已發貨"
+        },
+        "ratingAppealState": {
+          "NONE": "無申訴",
+          "OPEN": "申訴中",
+          "REMOVED": "已刪除",
+          "UPHeld": "申訴成立"
+        },
+        "ratingState": {
+          "DELETED": "已刪除",
+          "HIDDEN": "已隱藏",
+          "PUBLISHED": "已發佈"
+        },
+        "releaseReceiptState": {
+          "FAILED": "失敗",
+          "PENDING": "受理中",
+          "PUBLISHED": "已生效",
+          "RENDERING": "渲染中",
+          "ROLLED_BACK": "已回滾"
+        },
+        "releaseState": {
+          "ACTIVE": "啟用",
+          "ARCHIVED": "已歸檔",
+          "CANCELLED": "已取消",
+          "CLOSED": "已結束",
+          "DRAFT": "草稿",
+          "EXPIRED": "已到期",
+          "FULL": "已滿員",
+          "INACTIVE": "停用",
+          "OFFLINE": "已下線",
+          "OPEN": "進行中",
+          "PUBLISHED": "已發佈",
+          "ROLLED_BACK": "已回滾",
+          "SETTLED": "已結算",
+          "WITHDRAWN": "已撤回"
+        },
+        "verificationStatus": {
+          "EXPIRED": "已過期",
+          "PENDING": "待審核",
+          "REJECTED": "已駁回",
+          "REVOKED": "已撤銷",
+          "UNVERIFIED": "未認證",
+          "VERIFIED": "已認證"
+        },
+        "deadlineExpired": "已到期",
+        "durationDaysHours": "{days}天{hours}小時",
+        "durationHoursMinutes": "{hours}小時{minutes}分",
+        "durationMinutes": "{minutes}分鐘",
+        "durationUnderMinute": "不足1分鐘",
+        "withdrawalState": {
+          "PENDING": "待處理",
+          "SETTLED": "已放款",
+          "FAILED": "已駁回",
+          "REVERSED": "已紅衝"
+        },
+        "errandItemType": {
+          "CATERING": "餐飲外賣",
+          "DOCUMENT": "文件",
+          "FRESH": "生鮮",
+          "CAKE": "蛋糕",
+          "FLOWER": "鮮花",
+          "DIGITAL": "數碼",
+          "CLOTHING": "服飾",
+          "EXPRESS": "幫取快遞",
+          "OTHER": "其他"
+        }
       },
       "errand": {
         "title": "跑腿工作臺",
@@ -847,7 +1091,38 @@
         "defaultDialogTitle": "判定騎手違約回退（資金動作）",
         "defaultDialogNote": "訂單將被判定過期、使用者獲得全額退款，並對騎手投遞扣款命令。罰金由伺服器履約策略派生，不由本頁傳入。僅限進行中訂單。",
         "colJudgmentReason": "判定理由",
-        "confirmDefault": "確認違約回退"
+        "confirmDefault": "確認違約回退",
+        "resetNeedApproval": "重置收貨碼必須攜帶審批單 approvalId（服務端缺位即 409，本頁不發這種請求）",
+        "resetReasonTooShort": "重置理由至少 2 個字符（進操作審計）",
+        "resetReasonTooLong": "重置理由最長 500 個字符",
+        "confirmResetMessage": "確認重置訂單 {orderNo} 的收貨碼？舊碼立即作廢，新碼僅下單用戶本人可見（管理端收不到碼值）。",
+        "noRiderViewOnly": "該訂單沒有騎手事實（未接單），只能查看發佈者",
+        "contactReasonTooShort": "查看理由至少 2 個字符（進操作審計）",
+        "contactReasonTooLong": "查看理由最長 200 個字符",
+        "confirmContactMessage": "確認查看訂單 {orderNo} 參與方的聯繫方式？本次查看將寫入操作審計（auditLogId 會回顯）。",
+        "phoneHiddenByPolicy": "策略隱藏：服務端未下發號碼",
+        "phoneFactMissing": "服務端未返回號碼（該方手機號事實缺失）",
+        "disputeNeedApproval": "裁決必須攜帶審批單 approvalId（服務端缺位即 409）",
+        "disputeVerdictLength": "裁決結論需 2~500 字",
+        "disputeReasonLength": "處置理由需 2~500 字",
+        "confirmDisputeMessage": "確認對訂單 {orderNo} 作出裁決？競態下併發裁決由服務端單勝（敗方 409），結論與審批引用寫入審計。",
+        "riskNeedApproval": "登記風險必須攜帶審批單 approvalId（服務端缺位即 409）",
+        "riskReasonLength": "調整理由需 2~500 字",
+        "actionMarkRiskLevel": "登記風險等級",
+        "confirmRiskMessage": "確認把訂單 {orderNo} 的風險登記為「{level}」？中高風險將阻斷自動完結。",
+        "noRiderForDefault": "該訂單沒有騎手事實（未接單），無法判定違約",
+        "defaultNeedApproval": "違約回退必須攜帶審批單 approvalId（服務端缺位即 409）",
+        "defaultReasonLength": "判定理由需 2~500 字",
+        "confirmDefaultMessage": "確認判定訂單 {orderNo} 騎手違約？訂單將過期、用戶全額退款、並向騎手投遞扣款命令。",
+        "idempotentNoop": "服務端判定無需變更（同鍵重放）",
+        "serverRejected": "服務端拒絕：{detail}",
+        "detailRefreshFailed": "詳情刷新失敗，收貨碼計數可能已過期：{reason}",
+        "partyRider": "騎手",
+        "partyPublisher": "發佈者",
+        "actionProfileReason": "處置訂單 {orderNo} 時查看{party}檔案",
+        "acceptedWithAudit": "已受理（{state}）；{audit}",
+        "auditNotBackfilled": "審計日誌 ID 未回填",
+        "auditPrefix": "審計 {audit}"
       },
       "errandConfig": {
         "title": "跑腿履約設定中心",
@@ -920,6 +1195,22 @@
         "resolveNote": "翻案不自動改寫風險等級（改寫走 markRisk 審批通道）；同一申訴只有待裁決狀態可裁定，並行提交伺服器單勝。",
         "confirmResolve": "確認裁決"
       },
+      "errandSettings": {
+        "disabled": "關閉",
+        "evidenceRange": "{req}（{min}–{max} 張）",
+        "reasonTooShort": "變更理由至少 2 個字符",
+        "validationTitle": "校驗未通過",
+        "draftNotSaved": "草稿未保存（依賴校驗未通過時請調整開關）",
+        "publishTitle": "發佈配置草稿",
+        "publishMessage": "發佈將分配新版本號並使舊發佈版本退位保留；新訂單即刻按新版本凍結快照。",
+        "rollbackTo": "回滾到 v{version}",
+        "rollbackMessage": "回滾會以該歷史版本的配置發佈一個新版本；歷史行不會被改寫，已創建訂單不受影響。回滾理由將原樣寫入審計。",
+        "approvalIdRequired": "請填寫審批單 ID（UUIDv7，形如 018f0000-0000-7000-8000-000000000001）",
+        "approvalMissing": "缺少審批",
+        "rollbackReasonRequired": "請填寫回滾理由（至少 2 個字符，原樣寫入審計）",
+        "rollbackReasonMissing": "缺少回滾理由",
+        "opIncomplete": "操作未完成"
+      },
       "errandSla": {
         "title": "跑腿救援佇列",
         "note": "SLA 分層只能升不能降（升級走 escalate 語義的重開）；同租戶同訂單同類型只有一條進行中任務，重複開立由伺服器冪等去重。倒數按瀏覽器時鐘折算（列表不下發伺服器時刻），僅供參考。",
@@ -964,7 +1255,34 @@
         "create": "建立",
         "editDialogTitle": "編輯校園取送區域",
         "editFact": "{name}（{id}） · 目前版本 {version}（伺服器最近一次寫入的版本號；並行裁決由伺服器自行比對，請求內容不攜帶它）",
-        "save": "儲存"
+        "save": "儲存",
+        "campusIdFilterInvalid": "校區 ID 需為 UUIDv7 格式，過濾條件未生效",
+        "campusIdInvalid": "校區 ID 需為 UUIDv7 格式",
+        "nameLengthInvalid": "區域名需 1-{max} 個字符",
+        "openMinuteInvalid": "服務開始需為 0-1439 的整數分鐘",
+        "closeMinuteInvalid": "服務結束需為 0-1439 的整數分鐘",
+        "createdToast": "區域「{name}」已創建",
+        "updatedToast": "區域「{name}」已更新（版本 {version}）",
+        "conflictReloaded": "區域已被他人修改，列表已刷新；請核對下方最新版本後重新提交"
+      },
+      "errors": {
+        "kindCapability": "服務端該能力未裝配（CAPABILITY_NOT_CONFIGURED），本操作暫不可用",
+        "kindApproval": "該動作需要二次確認審批單（ADMIN_ACTION_REQUIRES_APPROVAL）",
+        "kindConflict": "併發衝突：記錄已被他人改動，請基於最新狀態重試",
+        "kindAuth": "會話無效或已失效，請重新登錄 V2 會話",
+        "kindValidation": "請求不滿足契約約束，請檢查表單",
+        "kindFrozen": "切換窗口內寫入被凍結（WRITE_FROZEN），稍後自動恢復",
+        "kindUpgrade": "客戶端版本過低，需要升級後才能調用該接口",
+        "kindNotFound": "目標記錄不存在，或不在當前學校的可見範圍內",
+        "kindUnavailable": "服務暫不可用（維護中或限流），請稍後重試",
+        "kindUnknown": "請求失敗，請稍後重試",
+        "networkUnreachable": "網絡不可達：{message}",
+        "traceSuffix": "（{code} · trace {traceId}）",
+        "actionCapability": "該操作服務端未裝配：{text}",
+        "actionApproval": "強制動作需要審批單：請在彈窗內填寫 approvalId 後重新提交（本次未執行）",
+        "actionConflict": "併發/冪等衝突：{text}（請基於最新狀態重新操作，不要用同一份數據重試）",
+        "actionAuth": "會話或權限問題：{text}",
+        "retryAfterSuffix": "（建議 {seconds} 秒後重試）"
       },
       "mediaReview": {
         "title": "媒體審核臺",
@@ -980,7 +1298,22 @@
         "colQueuedAt": "入隊時間",
         "actionApprove": "通過",
         "actionReject": "駁回",
-        "emptyText": "沒有待審媒體"
+        "emptyText": "沒有待審媒體",
+        "loadFailed": "隊列加載失敗，請重試",
+        "loadMoreFailed": "加載更多失敗",
+        "noticeTitle": "提示",
+        "previewSignFailed": "預覽地址簽發失敗",
+        "previewUnavailableTitle": "無法預覽",
+        "approveConfirmTitle": "通過媒體",
+        "rejectConfirmTitle": "駁回媒體",
+        "approveReasonPlaceholder": "例如：內容合規，通過",
+        "rejectReasonPlaceholder": "例如：圖片含二維碼廣告",
+        "decisionMessage": "媒體 {id}（策略 {policy}）。審核理由將落操作審計，至少 4 字。",
+        "reasonLengthInvalid": "請填寫 4~200 字的審核理由",
+        "closedToast": "已結案，當前審核態 {state}。",
+        "closedTitle": "決策完成",
+        "decisionFailedToast": "決策失敗，請刷新後重試",
+        "decisionFailedTitle": "決策失敗"
       },
       "notFound": {
         "text": "頁面不存在或已被移除",
@@ -1116,7 +1449,10 @@
         "envCollapseTitle": "展開生成可粘貼的 .env 片段（值全部留空）",
         "copySnippet": "複製 .env 片段",
         "copyNote": "只複製「變量名 =」骨架，值必須填在服務器環境裡",
-        "whitelistTitle": "回調出口白名單（可選）：PAYMENT_CALLBACK_IP_WHITELIST，留空 = 不啟用白名單校驗；不在渠道字段清單內，屬部署環境可選變量。"
+        "whitelistTitle": "回調出口白名單（可選）：PAYMENT_CALLBACK_IP_WHITELIST，留空 = 不啟用白名單校驗；不在渠道字段清單內，屬部署環境可選變量。",
+        "clipboardUnavailable": "當前瀏覽器不可用剪貼板，請手動展開片段複製",
+        "copied": "已複製「{channel}」的 .env 片段（值留空，請填入部署環境 docker-v2/.env 後重啟服務）",
+        "copyFailed": "複製失敗：請手動展開片段複製"
       },
       "dashboard": {
         "title": "資料看板",
@@ -1181,7 +1517,95 @@
         "chartNewSession": "新增會話",
         "chartOrderCount": "訂單數",
         "chartOrderGmvAxis": "成交額（元）",
-        "chartOrderGmv": "成交額"
+        "chartOrderGmv": "成交額",
+        "coverage": {
+          "forumContent": {
+            "domain": "論壇內容與審核",
+            "audit": "operation_audit CONTENT_*；機審 + 人工雙軌"
+          },
+          "reportVerdict": {
+            "domain": "舉報裁決",
+            "backend": "GET /api/v2/admin/reports（裁決前盲裁預覽被舉報本體）",
+            "audit": "裁決動作落 operation_audit（摺疊/解封唯一通道）"
+          },
+          "studentVerification": {
+            "domain": "學生認證",
+            "audit": "VERIFICATION_APPROVE / REJECT / REVOKE 審計；憑證原圖簽名 URL 短時效"
+          },
+          "campusTenant": {
+            "domain": "校區與租戶",
+            "backend": "GET/POST/PUT /api/v2/admin/campuses（V69 已裝配）",
+            "audit": "school.create/update 審計 + 身份審計雙軌"
+          },
+          "ordersTrade": {
+            "domain": "訂單與交易",
+            "backend": "GET /api/v2/admin/orders（二手 + 跑腿並集）",
+            "audit": "訂單動作（退款/完結/取消）operation_audit 在冊"
+          },
+          "paymentChannels": {
+            "domain": "支付渠道",
+            "backend": "GET /api/v2/admin/settings/payment-channels（只讀狀態）",
+            "audit": "回調處理審計（callbacks）；憑據只從環境變量讀取，永不下發"
+          },
+          "walletWithdrawals": {
+            "domain": "錢包提現",
+            "backend": "C 端 /api/v2/wallet、/api/v2/withdrawals；後臺經 POST /api/v2/admin/exports 導出 ledger",
+            "audit": "放款/駁回雙軌落審計（operation_audit + 資金側結算審計）；ledger 導出仍走導出任務"
+          },
+          "errandDesk": {
+            "domain": "跑腿工作臺",
+            "page": "/v2/errand（+/v2/errand-settings、/v2/riders）",
+            "audit": "接單/收貨碼重置/聯繫等動作審計；救援隊列即風控面"
+          },
+          "errandSlaAppeal": {
+            "domain": "跑腿 SLA/申訴",
+            "backend": "/api/v2/admin/errand/sla-tasks（隊列/開立/關單）、risk-appeals（列表/裁決）",
+            "page": "/v2/errand/sla-tasks（+/v2/errand/risk-appeals）",
+            "audit": "SLA 關閉/申訴裁決落審計；到期倒計時與超時高亮在隊列頁"
+          },
+          "errandZones": {
+            "domain": "跑腿區域配置",
+            "backend": "/api/v2/admin/errand/zones（列表/新建/更新）",
+            "audit": "區域變更經服務端版本仲裁；寫動作攜帶冪等鍵"
+          },
+          "secondhand": {
+            "domain": "二手閒置",
+            "page": "/v2/secondhand-review（+/v2/secondhand-settings、用戶檔案）",
+            "audit": "審核決策審計；360° 檔案查看即審計"
+          },
+          "pageRelease": {
+            "domain": "頁面發佈",
+            "page": "/v2/pages（+/v2/editor-v3 編輯器）",
+            "audit": "PAGE_PUBLISH / ROLLBACK / OFFLINE 審計"
+          },
+          "aiUsage": {
+            "domain": "AI 用量",
+            "audit": "ai_usage 表留存"
+          },
+          "accountsRoles": {
+            "domain": "賬號與角色",
+            "audit": "ACCOUNT_* 審計；keyword 長期留在本地篩（掩碼列不許 LIKE）"
+          },
+          "operationAudit": {
+            "domain": "操作審計",
+            "audit": "審計檢索本身即監控面（結論篩選域故意少 FAILED：庫裡無寫入方）"
+          },
+          "feedbackTickets": {
+            "domain": "反饋工單",
+            "audit": "受理/關單審計（RESOLVED 與 REJECTED 收斂為同一關單事實）"
+          },
+          "ratingAppeals": {
+            "domain": "評價申訴",
+            "audit": "隱藏/恢復審計；評價列無申訴事實源（UPHeld 屬內容舉報單）"
+          },
+          "taxonomy": {
+            "domain": "話題 / 板塊 / 公告 / 活動 / 課程",
+            "audit": "發佈/變更審計在冊（含活動創建，ACTIVITY_CREATE 審計在冊）"
+          }
+        },
+        "coverageStateCovered": "已覆蓋",
+        "coverageStatePartial": "部分覆蓋",
+        "coverageStateNoBackend": "後臺未建"
       },
       "accessPolicy": {
         "title": "訪問策略",
@@ -1209,6 +1633,20 @@
         "labelReason": "變更理由",
         "reasonPlaceholder": "填寫本次變更的理由（會記入稽核）",
         "reasonRequired": "變更理由不能為空"
+      },
+      "riskAppeals": {
+        "statePending": "待裁決",
+        "stateUpheld": "維持原判",
+        "stateOverturned": "誤判翻案",
+        "onlyPending": "只有待裁決（PENDING）的申訴可以裁決",
+        "noSelection": "未選中申訴",
+        "verdictTooShort": "裁決結論至少 2 個字符（進操作審計）",
+        "verdictTooLong": "裁決結論最長 500 個字符",
+        "idempotentNoop": "服務端判定無需變更（同鍵重放）",
+        "conflictReloaded": "該申訴已被他人裁決，列表已刷新，請基於最新狀態確認",
+        "verdictAccepted": "裁決已受理（審計 {audit}）；{outcome}",
+        "outcomeUpheld": "維持風險標註",
+        "outcomeOverturned": "按誤判翻案記錄"
       },
       "secondhandProfile": {
         "title": "二手使用者 360° 檔案（檢視即稽核）",
@@ -1279,7 +1717,9 @@
         "colScore": "評分",
         "colComment": "評價內容",
         "colRatingAt": "評價時間",
-        "promptFill": "輸入使用者 ID 或手機號，並填寫檢視理由"
+        "promptFill": "輸入使用者 ID 或手機號，並填寫檢視理由",
+        "phoneLookupFailed": "手機號定位失敗，請檢查輸入或權限",
+        "profileLoadFailed": "檔案加載失敗，請重試"
       },
       "secondhandReview": {
         "title": "二手商品審核",
@@ -1302,7 +1742,22 @@
         "conditionLikeNew": "幾乎全新",
         "conditionGood": "成色良好",
         "conditionFair": "有使用痕跡",
-        "conditionBroken": "故障/配件"
+        "conditionBroken": "故障/配件",
+        "loadFailed": "隊列加載失敗，請重試",
+        "loadMoreFailed": "加載更多失敗",
+        "noticeTitle": "提示",
+        "approveConfirmTitle": "通過上架",
+        "rejectConfirmTitle": "駁回商品",
+        "approveReasonPlaceholder": "例如：成色與描述一致，通過",
+        "rejectReasonPlaceholder": "例如：圖片與實物不符",
+        "reasonLengthInvalid": "請填寫 4~200 字的審核說明",
+        "approvedToast": "已通過並上架。",
+        "rejectedToast": "已駁回。",
+        "decidedTitle": "決策完成",
+        "decisionFailedToast": "決策失敗，請刷新後重試",
+        "decisionFailedTitle": "決策失敗",
+        "decisionMessage": "商品「{title}」。審核說明將隨決策落審計記錄{seller}。",
+        "shownToSeller": "，並展示給賣家"
       },
       "secondhandSettings": {
         "title": "二手閒置全域設定",
@@ -1367,7 +1822,16 @@
         "planMonthly": "月度",
         "planQuarterly": "季度",
         "planSemester": "學期",
-        "planYearly": "年度"
+        "planYearly": "年度",
+        "loadFailed": "設置加載失敗，請重試",
+        "reasonHint": "請填寫至少 4 個字的變更理由（隨操作審計落庫）。",
+        "reasonMissing": "缺少變更理由",
+        "saveConfirm": "保存後配置版本將從 v{current} 變為 v{next} 並立即生效；額度/收費口徑的變更會直接影響學生髮布與會員購買。確認保存？",
+        "saveConfirmTitle": "確認變更",
+        "savedToast": "已保存，當前版本 v{version}。",
+        "savedTitle": "保存成功",
+        "saveFailedToast": "保存失敗，請重試",
+        "saveFailedTitle": "保存失敗"
       },
       "security": {
         "passwordTitle": "修改口令",
@@ -1528,7 +1992,8 @@
         "cancel": "取消",
         "close": "關閉",
         "submit": "提交",
-        "acknowledge": "知道了"
+        "acknowledge": "知道了",
+        "confirm": "確認"
       },
       "activities": {
         "title": "活動",
@@ -1545,7 +2010,14 @@
         "feeUnit": "0 = 免費",
         "labelStartsAt": "開始時間",
         "labelEndsAt": "結束時間",
-        "createHint": "起期在未來的活動建立即 OPEN（報名型建單即開報）；地點/封面暫無落點，未提供輸入框"
+        "createHint": "起期在未來的活動建立即 OPEN（報名型建單即開報）；地點/封面暫無落點，未提供輸入框",
+        "notIssued": "未下發",
+        "free": "免費",
+        "titleRequired": "活動標題必填且不超過 120 個字符",
+        "timeRangeRequired": "活動起止時間必填",
+        "endAfterStart": "結束時間必須晚於開始時間",
+        "startInFuture": "開始時間必須在未來：已開始的時段不能開放報名",
+        "created": "活動「{title}」已創建（OPEN）"
       },
       "announcements": {
         "title": "公告管理",
@@ -1565,7 +2037,15 @@
         "labelPublishNow": "立即發佈",
         "dialogNote": "關掉「立即發佈」只會落一條草稿事實；受眾與板塊定向當前沒有投遞落點，本頁固定傳送 ALL。",
         "publish": "發佈",
-        "saveDraft": "存為草稿"
+        "saveDraft": "存為草稿",
+        "titleRequired": "標題不能為空",
+        "titleMax": "標題最長 120 個字符",
+        "bodyRequired": "正文不能為空",
+        "offlineAtFormat": "下線時刻必須是帶時區偏移的 RFC3339，例如 2026-10-01T16:00:00Z",
+        "repeatSuffix": "；本頁已提交 {count} 條（服務端不合並重放，多一條就是一條事實）",
+        "outboxEffect": "發佈事件走 Outbox，異步生效",
+        "draftEffect": "草稿事實已落地",
+        "submitted": "公告已提交（{state}）：{effect}{repeat}"
       },
       "auditLogs": {
         "title": "操作審計",
@@ -1600,7 +2080,18 @@
         "pickUp": "取件",
         "downloadUnavailable": "受理時不下發；任務完成後可點「取件」，服務端每次都會重籤一條短時效下載地址（地址不落庫）",
         "expiresAt": "有效期至",
-        "failureReason": "失敗原因："
+        "failureReason": "失敗原因：",
+        "actorNote": "缺省只查詢「當前登錄管理員本人」的審計事實：服務端把空的 actorId 解釋為本人，不是全平臺。",
+        "queryNote": "動作名、時間窗與結論三樣都由服務端參與查詢（真進程復現：action 是精確匹配，寫前綴或子串查不到任何行；時間窗按 RFC3339 比較）——改完條件要按「查詢」重取一次，不是在已加載行裡篩；結論下拉是離散選擇，一改就重取，不會拿舊遊標配新條件。",
+        "outcomeNote": "「結果」取 operation_audit.outcome（V28）：被拒絕＝門禁把這次動作拒了（MFA 缺失/校驗碼錯、跨校無權、審批引用不合格）；",
+        "unknownNote": "「結論不可考」＝該行寫在補列之前，庫裡沒留下結論，不是\"已執行\"。兩種都可以直接當篩選條件選（FAILED 不提供：本系統今天不寫它）。",
+        "outcomeAppliedOption": "已執行",
+        "outcomeDeniedOption": "被拒絕（門禁擋下的那些動作）",
+        "outcomeUnknownOption": "結論不可考（早於 V28）",
+        "actorIdFormat": "操作者賬號 ID 必須是 UUIDv7 形狀（形如 0197…-7…-…）：這個值服務端會直接拒絕",
+        "timeWindowFormat": "時間窗必須是帶時區偏移的 RFC3339，例如 2026-09-01T00:00:00Z",
+        "columnsRequired": "必須登記列清單（服務端據此核對脫敏列，缺列直接 400）",
+        "exportAccepted": "導出任務已受理（{state}）"
       },
       "boards": {
         "title": "板塊",
@@ -1615,7 +2106,12 @@
         "slugHint": "slug 是本校區板塊的唯一標識（小寫字母/數字/連字元），重複提交返回 409",
         "labelRequiresVerification": "僅認證學生可見",
         "labelSortIndex": "排序權重（0~10000）",
-        "descriptionGapNote": "板塊描述暫無落點（board 表無該列），已按服務端事實隱藏輸入框"
+        "descriptionGapNote": "板塊描述暫無落點（board 表無該列），已按服務端事實隱藏輸入框",
+        "localFilterLabel": "本地篩選（名稱過濾只作用於已加載行）",
+        "notIssued": "未下發",
+        "nameRequired": "板塊名稱必填且不超過 32 個字符",
+        "slugPattern": "slug 只允許小寫字母、數字與連字符（1~32 個字符）",
+        "created": "板塊「{name}」已創建"
       },
       "contentReview": {
         "title": "內容審核與處置",
@@ -1646,7 +2142,11 @@
         "colVisibility": "可見性",
         "rejectNotify": "駁回原因將通知作者（預設 notifyAuthor=true）",
         "bodyAuthorLabel": "作者：",
-        "bodyAuthorMasked": "—（快照脫敏或未下發）"
+        "bodyAuthorMasked": "—（快照脫敏或未下發）",
+        "reasonTemplates": "裁決理由模板",
+        "reasonTplSpam": "垃圾廣告",
+        "reasonTplHarass": "騷擾辱罵",
+        "reasonTplIllegal": "違法違規"
       },
       "reportReview": {
         "title": "舉報裁決",
@@ -1675,7 +2175,19 @@
         "auditPrefix": "審計",
         "auditMissing": "審計日誌 ID 未回填（管理端審計矩陣待接入）",
         "authorLabel": "作者：",
-        "authorMasked": "—（快照脫敏或未下發）"
+        "authorMasked": "—（快照脫敏或未下發）",
+        "stateOpen": "待處理",
+        "stateFolded": "已摺疊",
+        "stateUpheld": "舉報成立",
+        "stateRejected": "舉報駁回",
+        "reasonSpam": "垃圾廣告",
+        "reasonHarass": "騷擾辱罵",
+        "reasonFraud": "欺詐詐騙",
+        "reasonPrivacy": "隱私洩露",
+        "reasonIllegal": "違法違規",
+        "reasonOther": "其他",
+        "targetKindPost": "帖子",
+        "targetKindComment": "評論"
       },
       "forumSettings": {
         "title": "論壇設定中心",
@@ -1730,7 +2242,21 @@
         "receiptRows": "行數",
         "receiptImported": "落庫",
         "receiptFailed": "失敗",
-        "receiptBatchNote": "服務端這裡的“批次標識”回填的是 batchKey（不是 UUID），錯誤報告地址為"
+        "receiptBatchNote": "服務端這裡的“批次標識”回填的是 batchKey（不是 UUID），錯誤報告地址為",
+        "notPublished": "未下發",
+        "rowsNotJson": "行數組不是合法 JSON",
+        "rowsNotArray": "行數組必須是 JSON 數組",
+        "rowsEmpty": "至少一行課程",
+        "rowsTooMany": "單次導入最多 {max} 行",
+        "rowNotObject": "第 {line} 行不是對象",
+        "rowMissingCode": "第 {line} 行缺 courseCode",
+        "rowMissingName": "第 {line} 行缺 courseName",
+        "rowBadCredit": "第 {line} 行 credit 必須是非負數字",
+        "rowBadParity": "第 {line} 行 weekParity 只支持 ALL/ODD/EVEN",
+        "semesterCodeInvalid": "學期代碼必填且不超過 16 個字符",
+        "semesterStartInvalid": "學期起點格式必須是 YYYY-MM-DD",
+        "dryRunDoneToast": "試算完成（未寫庫）",
+        "importAcceptedTitle": "導入批次已受理"
       },
       "feedback": {
         "title": "反饋工單",
@@ -1748,7 +2274,13 @@
         "dialogSubmittedAt": "提交於",
         "labelReply": "處置說明（必填，≤4000 字）",
         "replyPlaceholder": "寫清依據與處置動作；當前該文本只在請求裡過境，不落庫、使用者不可見",
-        "confirmAction": "確認"
+        "confirmAction": "確認",
+        "acceptTicket": "受理工單",
+        "closeTicket": "結單",
+        "stateNotActionable": "當前狀態下不可執行該操作",
+        "noteRequired": "處置說明不能為空（服務端非空校驗）",
+        "noteMaxLength": "處置說明最長 4000 個字符",
+        "advanced": "工單狀態已推進為 {state}，處置說明已保存"
       },
       "login": {
         "title": "管理員登入",
@@ -1792,7 +2324,8 @@
         "forgotSubmitReset": "重置密碼",
         "forgotDoneTitle": "密碼已重置",
         "forgotDoneMessage": "請使用新密碼重新登入；該帳號的 {revoked} 條裝置會話已全部退出。",
-        "forgotClose": "返回登入"
+        "forgotClose": "返回登入",
+        "revokeFailed": "撤銷會話未完成，本地令牌已清除：{text}"
       },
       "orders": {
         "title": "訂單管理",
@@ -1815,7 +2348,37 @@
         "labelCaseId": "仲裁案號 caseId",
         "caseIdPlaceholder": "訂單仲裁案的 caseId（小程式發起仲裁後，訂單檢視的 arbitrationCaseId）",
         "labelRuling": "裁決結論 ruling",
-        "rulingPlaceholder": "選擇裁決結論"
+        "rulingPlaceholder": "選擇裁決結論",
+        "actionForceRefund": "強制退款",
+        "actionRelease": "放款",
+        "actionForceComplete": "強制完成",
+        "actionForceCancel": "強製取消",
+        "actionClose": "關單",
+        "actionArbitrate": "仲裁裁決",
+        "actionEnforce": "執行裁決",
+        "rulingContinue": "繼續履行（不得退款）",
+        "rulingRefundAll": "全額退款給買家",
+        "rulingRefundPart": "部分退款（剩餘仍可放款）",
+        "rulingReleaseAll": "直接放款給賣家",
+        "rulingReject": "駁回申請",
+        "actionNotAssembled": "該動作服務端未裝配：{blocked}",
+        "amountNotInteger": "{label}必須是整數分（禁止小數與負號）",
+        "amountNotPositive": "{label}必須大於 0",
+        "amountExceedsOrder": "{label}不得超過訂單金額 {total}",
+        "forceNeedApproval": "強制動作必須攜帶審批單 approvalId（服務端缺位即 409，本頁不發這種請求）",
+        "reasonTooShort": "操作理由至少 2 個字符（進審計日誌）",
+        "reasonTooLong": "操作理由最長 500 個字符",
+        "labelRefundAmount": "退款金額",
+        "caseIdRequired": "仲裁裁決/執行必須填寫案號 caseId（取自訂單視圖 arbitrationCaseId）",
+        "rulingRequired": "仲裁裁決必須選擇裁決結論 ruling",
+        "labelRulingRefund": "裁決退款額",
+        "conflictReloaded": "該訂單已被他人處置或狀態已變化，列表已刷新，請基於最新狀態重新操作（本次未執行）",
+        "idempotentNoop": "服務端判定無需變更（同鍵重放或已結算）",
+        "fundsRejected": "資金側拒絕：{detail}",
+        "noSelection": "未選中訂單",
+        "acceptedWithAudit": "已受理（{state}）；{audit}",
+        "auditNotBackfilled": "審計日誌 ID 未回填（管理端審計矩陣待接入）",
+        "auditPrefix": "審計 {audit}"
       },
       "pageRelease": {
         "title": "頁面模板發佈",
@@ -1832,7 +2395,24 @@
         "dialogLockNote": "樂觀鎖版本由列表行原樣回填，不一致服務端返回 409",
         "revisionPlaceholder": "修訂號（整數）",
         "labelReason": "說明（可選，≤500 字）",
-        "submitRelease": "提交發佈單"
+        "submitRelease": "提交發佈單",
+        "actionRollback": "回滾頁面版本",
+        "actionOffline": "下線頁面",
+        "actionPublish": "發佈頁面版本",
+        "rollbackRevisionPlaceholder": "回滾到的修訂號（必填）",
+        "currentRevisionHint": "模板當前版本（只讀回填，下線不按它選目標）",
+        "publishRevisionPlaceholder": "要發佈的修訂號（必填）",
+        "actionNotAssembled": "該動作服務端未裝配：{blocked}",
+        "missingRevision": "該行沒有修訂版本號（契約違約），已阻止操作，請刷新列表",
+        "noSelection": "未選中模板",
+        "missingLockOrDraft": "該行缺少模板鎖版本或草稿修訂號（契約違約），請刷新列表",
+        "revisionNotNumeric": "目標修訂號必須是整數數字串",
+        "revisionNotPositive": "目標修訂號必須為正整數",
+        "alreadyLive": "v{target} 已經是當前線上修訂號，無需重複發佈",
+        "reasonTooLong": "說明最長 500 個字符",
+        "receiptAccepted": "發佈單 {id} 已受理，目標 v{revision}（{state}）",
+        "effectiveAt": " · 生效時刻 {at}",
+        "effectivePending": " · 生效時刻待事件回填"
       },
       "ratings": {
         "title": "評價申訴",
@@ -1854,7 +2434,12 @@
         "newCommentPlaceholder": "1~1000 字元：改寫後的評價正文",
         "newCommentRequired": "請填寫新評價正文",
         "editAuditNote": "改寫將保留 RATING_EDIT 審計記錄，原文不再回顯；隱藏態評價需先恢復才能改寫",
-        "editApplied": "評價正文已改寫"
+        "editApplied": "評價正文已改寫",
+        "hideRating": "隱藏評價",
+        "restoreRating": "恢復評價",
+        "reasonMin": "裁決依據至少 2 個字符（進審計）",
+        "reasonMax": "裁決依據最長 500 個字符",
+        "applied": "裁決已生效：{state}"
       },
       "topic": {
         "topicTitle": "話題管理",
@@ -1862,7 +2447,9 @@
         "contentCount": "內容數",
         "namePlaceholder": "1~64 字，建立後不可改名",
         "createTopic": "建立話題",
-        "empty": "暫無話題"
+        "empty": "暫無話題",
+        "created": "已創建「{name}」",
+        "existed": "「{name}」已存在（冪等）"
       },
       "users": {
         "title": "使用者管理",
@@ -1893,7 +2480,30 @@
         "colSubmittedAt": "送審時間",
         "colMachine": "機審",
         "viewBody": "檢視正文",
-        "goReview": "前往審核"
+        "goReview": "前往審核",
+        "mfaGateIntro": "頁面上五條已裝配的動作都過同一道二次因子閘（AdminMfaService.requireSecondFactor）：",
+        "mfaGateBody": "管理員必須先綁定 MFA（否則 403 AUTH_MFA_REQUIRED），且同一個校驗碼在 30 秒窗口內只能用一次——連續兩次處置需要等新碼。",
+        "allVerifications": "全部認證狀態",
+        "actionRevokeSessions": "撤銷會話",
+        "actionGrantModerator": "授予版主",
+        "actionRevokeModerator": "回收版主",
+        "grantRoleNote": "授予管理角色只有平臺管理員可執行（校級管理員執行必然 403 ACCESS_DENIED：校級只能授予 STUDENT）。",
+        "actionResetPassword": "重置密碼",
+        "localFilterNote": "本地篩選（服務端不按 keyword 過濾，只作用於已加載行）",
+        "actionBan": "封禁賬號",
+        "actionUnban": "解除封禁",
+        "actionNotAssembled": "該操作服務端未裝配：{blocked}",
+        "closedNoActions": "已註銷賬號不再提供處置入口",
+        "reasonTooShort": "操作理由至少 2 個字符（進審計日誌）",
+        "reasonTooLong": "操作理由最長 500 個字符",
+        "auditNotBackfilled": "審計日誌 ID 未回填（管理端審計矩陣待接入）",
+        "auditPrefix": "審計 {audit}",
+        "pendingSecondApproval": "已登記待二次審批",
+        "acceptedWithState": "已受理（{state}）",
+        "machineApproved": "機審通過",
+        "machineToHuman": "機審轉人工",
+        "machineDowngraded": "機審降級",
+        "badUserIdSkipped": "鏈接裡的 userId 形狀不合法（契約 UuidV7），已跳過「他發佈的帖子」查詢"
       },
       "verification": {
         "title": "學生認證審核",
@@ -2269,7 +2879,22 @@
           "product-gallery": "商品圖集",
           "product-purchase-entry": "原生購買入口",
           "login-gate": "登入閘門",
-          "native-order-status": "原生訂單狀態"
+          "native-order-status": "原生訂單狀態",
+          "form-input": "表單輸入框",
+          "form-button": "表單按鈕",
+          "page-header": "頁面頂欄",
+          "page-footer": "底部固定操作欄",
+          "quick-entry-grid": "快捷入口九宮格",
+          "operation-slot": "運營位插槽",
+          "notice-bar": "公告條",
+          "banner-carousel": "輪播 Banner（URL 直出）",
+          "post-card": "帖子卡片",
+          "order-card": "訂單卡片",
+          "user-card": "用戶卡片",
+          "topic-chip": "話題標籤",
+          "stats-row": "資料統計行",
+          "price-tag": "價格標籤",
+          "status-pill": "狀態膠囊"
         },
         "componentCategories": {
           "basic": "基礎展示",
@@ -2664,6 +3289,8 @@
         "colRider": "騎手",
         "colState": "狀態",
         "colQualification": "資質等級",
+        "colServiceWindow": "可務務時段",
+        "colAllowedZone": "可務務區域",
         "colBalance": "錢包可用餘額",
         "noWallet": "未開通",
         "viewProfile": "檢視檔案",
@@ -2682,9 +3309,9 @@
         "deny": "駁回",
         "approveTitle": "審批騎手資質",
         "factState": "{handle} · 目前狀態 {state}",
-        "approveHint": "審批後騎手派生狀態由「待審」變為「可接單」，即可立即接單。重複審批服務端回傳 409（倉儲謂詞 approved_at IS NULL 保證只生效一次），本頁不靜默重試。",
+        "approveHint": "審批後騎手派生狀態由「待審」變為「可接單」，即可立即接單。重複審批務務端回傳 409（倉儲謂詞 approved_at IS NULL 保證只生效一次），本頁不靜默重試。",
         "labelApprovalId": "審批單 approvalId",
-        "approveApprovalPlaceholder": "審批必須攜帶二次確認審批單（缺位服務端 409）",
+        "approveApprovalPlaceholder": "審批必須攜帶二次確認審批單（缺位務務端 409）",
         "labelApproveReason": "審批理由",
         "reasonPlaceholder": "2~500 字，寫入操作審計",
         "confirmApprove": "確認審批",
@@ -2692,12 +3319,12 @@
         "suspendTitle": "停用騎手",
         "labelSuspendUntil": "停用截止",
         "suspendUntilPlaceholder": "RFC3339，如 2026-10-20T00:00:00Z；須晚於當前時刻",
-        "suspendApprovalPlaceholder": "必須攜帶二次確認審批單（缺位服務端 409）",
+        "suspendApprovalPlaceholder": "必須攜帶二次確認審批單（缺位務務端 409）",
         "labelReason": "操作理由",
-        "suspendHintSuffix": "停用只能作用於已審批檔案，待審檔案服務端 409 提示先審批。",
+        "suspendHintSuffix": "停用只能作用於已審批檔案，待審檔案務務端 409 提示先審批。",
         "denyTitle": "駁回騎手資質",
-        "denyHint": "駁回僅作用於待審騎手；已審批檔案請改用停用。駁回理由會寫入操作審計並在騎手端顯示，騎手據此補件後重新提交進入審核。重複駁回服務端 409（倉儲謂詞 approved_at IS NULL AND denied_at IS NULL 保證只生效一次），本頁不靜默重試。",
-        "denyApprovalPlaceholder": "駁回必須攜帶二次確認審批單（缺位服務端 409）",
+        "denyHint": "駁回僅作用於待審騎手；已審批檔案請改用停用。駁回理由會寫入操作審計並在騎手端顯示，騎手據此補件後重新提交進入審核。重複駁回務務端 409（倉儲謂詞 approved_at IS NULL AND denied_at IS NULL 保證只生效一次），本頁不靜默重試。",
+        "denyApprovalPlaceholder": "駁回必須攜帶二次確認審批單（缺位務務端 409）",
         "labelDenyReason": "駁回理由",
         "denyReasonPlaceholder": "2~500 字，寫入操作審計並在騎手端顯示",
         "confirmDeny": "確認駁回",
@@ -2706,7 +3333,66 @@
         "confirmSuspend": "確認停用",
         "confirmSuspendLift": "確認解除",
         "suspendHint": "停用期內騎手不可接單；截止時刻必須晚於當前時刻。",
-        "suspendLiftHint": "解除後騎手立即恢復可接單。"
+        "suspendLiftHint": "解除後騎手立即恢復可接單。",
+        "qualify": "調整資質",
+        "qualifyTitle": "調整騎手資質等級",
+        "qualifyHint": "資質等級與訂單的騎手門檻同一尺度：BASIC(1) → VERIFIED(2) → PRO(3)，降級同樣走這裡（騎手不再滿足高價單門檻）。此前 qualification_level 只有建檔一個寫入點且恆為 BASIC，任何 requiredRiderTier ≥ 2 的訂單永久無人可接。只作用於已審批檔案（待審/已駁回務務端 409 提示先審批）；重複調整到同級務務端按空操作返回現狀，不報錯。",
+        "labelQualificationLevel": "目標等級",
+        "labelQualifyReason": "調整理由",
+        "qualifyApprovalPlaceholder": "調整必須攜帶二次確認審批單（缺位務務端 409）",
+        "qualifyReasonPlaceholder": "2~500 字，寫入操作審計",
+        "confirmQualify": "確認調整",
+        "unrestricted": "不限制",
+        "crossMidnight": "（跳零點）",
+        "serviceWindow": "時段",
+        "serviceWindowTitle": "配置駛手可務務時段",
+        "serviceWindowHint": "當日分鐘視窗（0~1439），與校園區域閏同一把尺子：半開 [from, to)、from > to 表示跳零點。起止相同是零寬視窗（等於永關）會被 400 拒絕。兩端都清空 = 不限制。",
+        "labelServiceWindowFrom": "起始時刻",
+        "labelServiceWindowTo": "結束時刻（不含）",
+        "confirmServiceWindow": "確認配置",
+        "serviceZone": "區域",
+        "serviceZoneTitle": "配置駛手可務務校園區域",
+        "serviceZoneHint": "非空時，訂單所屬校園必須存在一條同名且目前開放的可務務區域，否則駛手無法接該單。區域名必須在本租戶已存在（寫錯會 400）。留空 = 取消限制。",
+        "labelAllowedZone": "區域名",
+        "allowedZonePlaceholder": "留空表示不限制；非空須與校園區域配置同名",
+        "confirmServiceZone": "確認配置"
+      },
+      "verificationReview": {
+        "rejectMaterialUnclear": "材料不清",
+        "rejectNotOurStudent": "非本校學生",
+        "rejectDuplicate": "重複提交",
+        "rejectMaterialExpired": "材料過期",
+        "reasonOther": "其他",
+        "revokeGraduated": "已畢業",
+        "revokeEnrollmentCancelled": "學籍已註銷",
+        "revokeFraudulent": "違規獲得認證",
+        "revokeIncorrect": "認證有誤",
+        "typeStudentCard": "學生證",
+        "typeCampusCard": "校園卡",
+        "typeAdmissionLetter": "錄取通知書/在讀證明",
+        "typeOfflineDesk": "線下窗口",
+        "typeEduEmail": "教育郵箱",
+        "typeChsiScreenshot": "學信網截圖",
+        "overdue": "已超時 {span}",
+        "remaining": "剩 {span}",
+        "evidenceNotConfigured": "憑證原圖取不到：本環境未裝配該能力（CAPABILITY_NOT_CONFIGURED），與這條記錄有沒有材料無關",
+        "evidenceMissing": "該記錄沒有可讀的憑證材料",
+        "actionApprove": "通過學生認證",
+        "actionReject": "駁回學生認證",
+        "actionRevoke": "撤銷已通過的認證",
+        "confirmApprove": "確認通過",
+        "confirmReject": "確認駁回",
+        "confirmRevoke": "確認撤銷",
+        "missingLockVersion": "該記錄缺少樂觀鎖版本號（契約違約），已阻止操作，請刷新列表",
+        "stateNotActionable": "當前狀態下不可執行該操作",
+        "noteTooLong": "說明最長 512 個字符",
+        "otpTooLong": "MFA 口令最長 16 個字符",
+        "noteTooShort": "審核說明至少 2 個字符（進審計日誌）",
+        "expiresAtInvalid": "認證有效期格式必須為 YYYY-MM-DD",
+        "rejectReasonRequired": "請選擇駁回原因",
+        "revokeReasonRequired": "請選擇撤銷原因",
+        "submittedToast": "{action}：已提交（v{version}）",
+        "conflictReloaded": "該認證記錄已被其他管理員處理（版本衝突），已刷新列表，請基於最新狀態重試"
       },
       "withdrawals": {
         "title": "提現隊列",
@@ -2720,7 +3406,17 @@
         "colSettledAt": "完成時間",
         "colFailureReason": "駁回理由",
         "actionSettle": "放款",
-        "actionReject": "駁回"
+        "actionReject": "駁回",
+        "pendingOnly": "只有待處理（PENDING）的提現單可以裁決",
+        "promptComplete": "放款說明（必填）：放款 = 解凍槽位並出款給用戶，動作不可逆；說明將寫入操作審計與資金側結算審計。",
+        "promptReject": "駁回理由（必填）：駁回 = 解凍回用戶可用餘額（不出款）；理由將寫入操作審計與資金側結算審計。",
+        "promptTitle": "{action} · 提現單 {id}",
+        "confirmAction": "確認{action}",
+        "reasonPlaceholder": "請輸入理由（2-512 個字符）",
+        "reasonLengthError": "理由需 2-512 個字符",
+        "reasonLengthWarn": "理由需 2-512 個字符（進操作審計與資金側審計）",
+        "submitSuccess": "{action}已提交（{state}）",
+        "alreadyHandled": "該提現單已被他人處置，列表已刷新"
       }
     }
   }

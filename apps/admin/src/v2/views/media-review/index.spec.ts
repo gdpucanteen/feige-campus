@@ -9,8 +9,6 @@ vi.mock('element-plus', async (importOriginal) => {
   return { ...mod, ElMessageBox: { alert: vi.fn(), confirm: vi.fn(), prompt: vi.fn() } }
 })
 
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
-
 vi.mock('../../api/admin', () => ({
   listAdminMediaModerationQueue: vi.fn(),
   decideAdminMediaModeration: vi.fn(),

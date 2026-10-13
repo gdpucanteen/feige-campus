@@ -691,9 +691,253 @@
         "lngKeepPlaceholder": "经度（留空保持不变）",
         "colReason": "变更理由",
         "reasonPlaceholder": "2-512 个字符，理由将进入审计",
+        "reasonTemplates": "常用理由",
+        "reasonTplSpam": "垃圾或广告信息",
+        "reasonTplHarass": "人身攻击或骚扰",
+        "reasonTplIllegal": "涉嫌违法违规内容",
         "policyHintLocked": "LOCKED：绑定本校后学生不可切换校区（推荐）",
         "policyHintAllowed": "ALLOWED：允许学生在校区间切换",
-        "actionSave": "保存"
+        "actionSave": "保存",
+        "nameLengthError": "校区名称需 1-64 个字符",
+        "created": "校区「{name}」已创建",
+        "mutationConflict": "校区已被他人修改，列表已刷新，请重新打开编辑",
+        "dialogClosed": "编辑弹窗已关闭：请基于刷新后的列表重新打开，避免用过期的版本号再保存",
+        "reasonRequired": "请填写变更理由（2-512 个字符），理由将进入审计",
+        "nothingChanged": "请至少修改名称、状态、会员切校策略或坐标中的一项",
+        "updated": "校区「{name}」已更新（版本 {version}）",
+        "togglePrompt": "确认{action}校区「{name}」（ID {id}）？变更理由将进入审计。",
+        "toggleTitle": "{action}校区",
+        "toggleConfirm": "确认{action}",
+        "reasonLength": "理由需 2-512 个字符",
+        "toggled": "已{action}校区「{name}」",
+        "toggleReasonPlaceholder": "请输入变更理由（2-512 个字符）"
+      },
+      "domain": {
+        "accountStatus": {
+          "ACTIVE": "正常",
+          "DELETED": "已注销",
+          "DISABLED": "已封禁"
+        },
+        "actionReceiptState": {
+          "APPLIED": "已执行",
+          "NO_OP": "无需变更（同键重放）",
+          "PENDING_APPROVAL": "待二次审批",
+          "REJECTED": "被拒绝"
+        },
+        "actorRole": {
+          "ANONYMOUS": "访客",
+          "FINANCE_OPERATOR": "资金操作员",
+          "MODERATOR": "版主",
+          "PLATFORM_ADMIN": "平台管理员",
+          "SCHOOL_ADMIN": "校方管理员",
+          "STUDENT": "学生"
+        },
+        "auditState": {
+          "APPLIED": "已执行",
+          "DENIED": "被拒绝",
+          "FAILED": "执行失败",
+          "UNKNOWN": "结论不可考（早于 V28）"
+        },
+        "bizType": {
+          "ERRAND": "跑腿",
+          "SECONDHAND": "二手交易"
+        },
+        "contentKind": {
+          "ANNOUNCEMENT": "校方公告",
+          "DRAFT": "草稿",
+          "LOST_AND_FOUND": "失物招领",
+          "POLL": "投票",
+          "PARTY": "组局",
+          "POST": "图文",
+          "REPOST": "转发"
+        },
+        "contentState": {
+          "ARCHIVED": "已归档",
+          "DELETED": "已删除",
+          "DRAFT": "草稿",
+          "FOLDED": "已折叠",
+          "HIDDEN": "已下架",
+          "PENDING_REVIEW": "待审核",
+          "PUBLISHED": "已发布",
+          "REMOVED": "已移除",
+          "UNDER_REVIEW": "待审核"
+        },
+        "errandBlockReason": {
+          "ARBITRATION_PENDING": "仲裁待处理",
+          "CONTACT_FAILURE": "联系失败",
+          "EVIDENCE_INCOMPLETE": "证据不全",
+          "HIGH_RISK": "高风险",
+          "LOCATION_ANOMALY": "轨迹异常",
+          "LOST_OR_DAMAGED": "货损待处理",
+          "MANUAL_HOLD": "人工搁置",
+          "NONE": "无阻断",
+          "REFUND_PENDING": "退款待处理",
+          "RESPONSIBILITY_UNRESOLVED": "责任未定",
+          "USER_DISPUTE": "用户争议"
+        },
+        "errandCloseKind": {
+          "ADMIN_CANCEL": "管理员取消",
+          "EXPIRED_NO_PAYMENT": "超时未支付",
+          "EXPIRED_NO_RIDER": "超时无人接单",
+          "RIDER_DEFAULT": "骑手违约",
+          "USER_CANCEL": "用户取消"
+        },
+        "errandCompletionMethod": {
+          "ADMIN_MANUAL": "管理员人工完结",
+          "RIDER_RECEIPT_CODE": "骑手收货码完成",
+          "SYSTEM_AUTO_CONFIRM": "系统自动完结"
+        },
+        "errandDisputeStatus": {
+          "NONE": "无争议",
+          "OPEN": "争议中",
+          "REJECTED": "异议已驳回",
+          "RESOLVED": "争议已裁决"
+        },
+        "errandEvidenceStage": {
+          "DELIVERY": "送达阶段",
+          "PICKUP": "取货阶段"
+        },
+        "errandEvidenceStatus": {
+          "ACCEPTED": "合格",
+          "EXPIRED": "已过保留期",
+          "MISSING": "未提交",
+          "PENDING": "待核验",
+          "REJECTED": "已驳回"
+        },
+        "errandLocationStatus": {
+          "ACTIVE": "正常",
+          "CONSENT_REQUIRED": "未同意定位",
+          "JUMP_DETECTED": "跳点异常",
+          "NETWORK_UNAVAILABLE": "网络不可用",
+          "STALE": "长期未更新",
+          "STOPPED": "已停止上报"
+        },
+        "errandRiskLevel": {
+          "CRITICAL": "严重风险",
+          "HIGH": "高风险",
+          "LOW": "低风险",
+          "MEDIUM": "中风险"
+        },
+        "exportState": {
+          "EXPIRED": "链接已过期",
+          "FAILED": "失败",
+          "QUEUED": "排队中",
+          "RUNNING": "生成中",
+          "SUCCEEDED": "可下载"
+        },
+        "feedbackCategory": {
+          "ABUSE": "举报滥用",
+          "BUG": "功能异常",
+          "OTHER": "其他",
+          "PAYMENT": "支付问题",
+          "SUGGESTION": "建议"
+        },
+        "feedbackState": {
+          "CLOSED": "已结单",
+          "HANDLING": "处理中",
+          "IN_PROGRESS": "处理中",
+          "OPEN": "待处理",
+          "REJECTED": "已结单",
+          "RESOLVED": "已结单"
+        },
+        "importState": {
+          "FAILED": "失败",
+          "PARTIAL": "部分成功",
+          "RUNNING": "执行中（试算）",
+          "SUCCEEDED": "成功"
+        },
+        "mediaModerationState": {
+          "APPROVED": "已通过",
+          "PENDING": "待审核",
+          "PENDING_UPLOAD": "待上传",
+          "REJECTED": "已驳回"
+        },
+        "moderationMachineDecision": {
+          "BLOCK": "机审命中",
+          "PASS": "机审自动结案",
+          "REVIEW": "疑似待复核"
+        },
+        "orderState": {
+          "ACCEPTED": "已接单",
+          "CANCELLED": "已取消",
+          "CLOSED": "已关闭",
+          "COMPLETED": "已完成",
+          "COMPLETED_ADMIN": "管理员人工完结",
+          "COMPLETED_AUTO": "系统自动完结",
+          "COMPLETED_MANUAL": "骑手收货码完成",
+          "CREATED": "待支付",
+          "DELIVERED_AWAITING_CONFIRMATION": "待确认收货",
+          "DISPUTED": "异议处理中",
+          "PAID": "已支付",
+          "PICKED_UP": "已取货",
+          "POST_COMPLETION_DISPUTE": "售后处理中",
+          "RESERVED": "已占单",
+          "SHIPPED": "已发货"
+        },
+        "ratingAppealState": {
+          "NONE": "无申诉",
+          "OPEN": "申诉中",
+          "REMOVED": "已删除",
+          "UPHeld": "申诉成立"
+        },
+        "ratingState": {
+          "DELETED": "已删除",
+          "HIDDEN": "已隐藏",
+          "PUBLISHED": "已发布"
+        },
+        "releaseReceiptState": {
+          "FAILED": "失败",
+          "PENDING": "受理中",
+          "PUBLISHED": "已生效",
+          "RENDERING": "渲染中",
+          "ROLLED_BACK": "已回滚"
+        },
+        "releaseState": {
+          "ACTIVE": "启用",
+          "ARCHIVED": "已归档",
+          "CANCELLED": "已取消",
+          "CLOSED": "已结束",
+          "DRAFT": "草稿",
+          "EXPIRED": "已到期",
+          "FULL": "已满员",
+          "INACTIVE": "停用",
+          "OFFLINE": "已下线",
+          "OPEN": "进行中",
+          "PUBLISHED": "已发布",
+          "ROLLED_BACK": "已回滚",
+          "SETTLED": "已结算",
+          "WITHDRAWN": "已撤回"
+        },
+        "verificationStatus": {
+          "EXPIRED": "已过期",
+          "PENDING": "待审核",
+          "REJECTED": "已驳回",
+          "REVOKED": "已撤销",
+          "UNVERIFIED": "未认证",
+          "VERIFIED": "已认证"
+        },
+        "deadlineExpired": "已到期",
+        "durationDaysHours": "{days}天{hours}小时",
+        "durationHoursMinutes": "{hours}小时{minutes}分",
+        "durationMinutes": "{minutes}分钟",
+        "durationUnderMinute": "不足1分钟",
+        "withdrawalState": {
+          "PENDING": "待处理",
+          "SETTLED": "已放款",
+          "FAILED": "已驳回",
+          "REVERSED": "已红冲"
+        },
+        "errandItemType": {
+          "CATERING": "餐饮外卖",
+          "DOCUMENT": "文件",
+          "FRESH": "生鲜",
+          "CAKE": "蛋糕",
+          "FLOWER": "鲜花",
+          "DIGITAL": "数码",
+          "CLOTHING": "服饰",
+          "EXPRESS": "帮取快递",
+          "OTHER": "其他"
+        }
       },
       "errand": {
         "title": "跑腿工作台",
@@ -847,7 +1091,38 @@
         "defaultDialogTitle": "判定骑手违约回退（资金动作）",
         "defaultDialogNote": "订单将被判定过期、用户获得全额退款，并对骑手投递扣款命令。罚金由服务端履约策略派生，不由本页传入。仅限进行中订单。",
         "colJudgmentReason": "判定理由",
-        "confirmDefault": "确认违约回退"
+        "confirmDefault": "确认违约回退",
+        "resetNeedApproval": "重置收货码必须携带审批单 approvalId（服务端缺位即 409，本页不发这种请求）",
+        "resetReasonTooShort": "重置理由至少 2 个字符（进操作审计）",
+        "resetReasonTooLong": "重置理由最长 500 个字符",
+        "confirmResetMessage": "确认重置订单 {orderNo} 的收货码？旧码立即作废，新码仅下单用户本人可见（管理端收不到码值）。",
+        "noRiderViewOnly": "该订单没有骑手事实（未接单），只能查看发布者",
+        "contactReasonTooShort": "查看理由至少 2 个字符（进操作审计）",
+        "contactReasonTooLong": "查看理由最长 200 个字符",
+        "confirmContactMessage": "确认查看订单 {orderNo} 参与方的联系方式？本次查看将写入操作审计（auditLogId 会回显）。",
+        "phoneHiddenByPolicy": "策略隐藏：服务端未下发号码",
+        "phoneFactMissing": "服务端未返回号码（该方手机号事实缺失）",
+        "disputeNeedApproval": "裁决必须携带审批单 approvalId（服务端缺位即 409）",
+        "disputeVerdictLength": "裁决结论需 2~500 字",
+        "disputeReasonLength": "处置理由需 2~500 字",
+        "confirmDisputeMessage": "确认对订单 {orderNo} 作出裁决？竞态下并发裁决由服务端单胜（败方 409），结论与审批引用写入审计。",
+        "riskNeedApproval": "登记风险必须携带审批单 approvalId（服务端缺位即 409）",
+        "riskReasonLength": "调整理由需 2~500 字",
+        "actionMarkRiskLevel": "登记风险等级",
+        "confirmRiskMessage": "确认把订单 {orderNo} 的风险登记为「{level}」？中高风险将阻断自动完结。",
+        "noRiderForDefault": "该订单没有骑手事实（未接单），无法判定违约",
+        "defaultNeedApproval": "违约回退必须携带审批单 approvalId（服务端缺位即 409）",
+        "defaultReasonLength": "判定理由需 2~500 字",
+        "confirmDefaultMessage": "确认判定订单 {orderNo} 骑手违约？订单将过期、用户全额退款、并向骑手投递扣款命令。",
+        "idempotentNoop": "服务端判定无需变更（同键重放）",
+        "serverRejected": "服务端拒绝：{detail}",
+        "detailRefreshFailed": "详情刷新失败，收货码计数可能已过期：{reason}",
+        "partyRider": "骑手",
+        "partyPublisher": "发布者",
+        "actionProfileReason": "处置订单 {orderNo} 时查看{party}档案",
+        "acceptedWithAudit": "已受理（{state}）；{audit}",
+        "auditNotBackfilled": "审计日志 ID 未回填",
+        "auditPrefix": "审计 {audit}"
       },
       "errandConfig": {
         "title": "跑腿履约配置中心",
@@ -920,6 +1195,22 @@
         "resolveNote": "翻案不自动改写风险等级（改写走 markRisk 审批通道）；同一申诉只有待裁决状态可裁定，并发提交服务端单胜。",
         "confirmResolve": "确认裁决"
       },
+      "errandSettings": {
+        "disabled": "关闭",
+        "evidenceRange": "{req}（{min}–{max} 张）",
+        "reasonTooShort": "变更理由至少 2 个字符",
+        "validationTitle": "校验未通过",
+        "draftNotSaved": "草稿未保存（依赖校验未通过时请调整开关）",
+        "publishTitle": "发布配置草稿",
+        "publishMessage": "发布将分配新版本号并使旧发布版本退位保留；新订单即刻按新版本冻结快照。",
+        "rollbackTo": "回滚到 v{version}",
+        "rollbackMessage": "回滚会以该历史版本的配置发布一个新版本；历史行不会被改写，已创建订单不受影响。回滚理由将原样写入审计。",
+        "approvalIdRequired": "请填写审批单 ID（UUIDv7，形如 018f0000-0000-7000-8000-000000000001）",
+        "approvalMissing": "缺少审批",
+        "rollbackReasonRequired": "请填写回滚理由（至少 2 个字符，原样写入审计）",
+        "rollbackReasonMissing": "缺少回滚理由",
+        "opIncomplete": "操作未完成"
+      },
       "errandSla": {
         "title": "跑腿救援队列",
         "note": "SLA 分层只能升不能降（升级走 escalate 语义的重开）；同租户同订单同类型只有一条进行中任务，重复开立由服务端幂等去重。倒计时按浏览器时钟折算（列表不下发服务端时刻），仅供参考。",
@@ -964,7 +1255,34 @@
         "create": "创建",
         "editDialogTitle": "编辑校园取送区域",
         "editFact": "{name}（{id}） · 当前版本 {version}（服务端最近一次写入的版本号；并发裁决由服务端自行比对，请求体不携带它）",
-        "save": "保存"
+        "save": "保存",
+        "campusIdFilterInvalid": "校区 ID 需为 UUIDv7 格式，过滤条件未生效",
+        "campusIdInvalid": "校区 ID 需为 UUIDv7 格式",
+        "nameLengthInvalid": "区域名需 1-{max} 个字符",
+        "openMinuteInvalid": "服务开始需为 0-1439 的整数分钟",
+        "closeMinuteInvalid": "服务结束需为 0-1439 的整数分钟",
+        "createdToast": "区域「{name}」已创建",
+        "updatedToast": "区域「{name}」已更新（版本 {version}）",
+        "conflictReloaded": "区域已被他人修改，列表已刷新；请核对下方最新版本后重新提交"
+      },
+      "errors": {
+        "kindCapability": "服务端该能力未装配（CAPABILITY_NOT_CONFIGURED），本操作暂不可用",
+        "kindApproval": "该动作需要二次确认审批单（ADMIN_ACTION_REQUIRES_APPROVAL）",
+        "kindConflict": "并发冲突：记录已被他人改动，请基于最新状态重试",
+        "kindAuth": "会话无效或已失效，请重新登录 V2 会话",
+        "kindValidation": "请求不满足契约约束，请检查表单",
+        "kindFrozen": "切换窗口内写入被冻结（WRITE_FROZEN），稍后自动恢复",
+        "kindUpgrade": "客户端版本过低，需要升级后才能调用该接口",
+        "kindNotFound": "目标记录不存在，或不在当前学校的可见范围内",
+        "kindUnavailable": "服务暂不可用（维护中或限流），请稍后重试",
+        "kindUnknown": "请求失败，请稍后重试",
+        "networkUnreachable": "网络不可达：{message}",
+        "traceSuffix": "（{code} · trace {traceId}）",
+        "actionCapability": "该操作服务端未装配：{text}",
+        "actionApproval": "强制动作需要审批单：请在弹窗内填写 approvalId 后重新提交（本次未执行）",
+        "actionConflict": "并发/幂等冲突：{text}（请基于最新状态重新操作，不要用同一份数据重试）",
+        "actionAuth": "会话或权限问题：{text}",
+        "retryAfterSuffix": "（建议 {seconds} 秒后重试）"
       },
       "mediaReview": {
         "title": "媒体审核台",
@@ -980,7 +1298,22 @@
         "colQueuedAt": "入队时间",
         "actionApprove": "通过",
         "actionReject": "驳回",
-        "emptyText": "没有待审媒体"
+        "emptyText": "没有待审媒体",
+        "loadFailed": "队列加载失败，请重试",
+        "loadMoreFailed": "加载更多失败",
+        "noticeTitle": "提示",
+        "previewSignFailed": "预览地址签发失败",
+        "previewUnavailableTitle": "无法预览",
+        "approveConfirmTitle": "通过媒体",
+        "rejectConfirmTitle": "驳回媒体",
+        "approveReasonPlaceholder": "例如：内容合规，通过",
+        "rejectReasonPlaceholder": "例如：图片含二维码广告",
+        "decisionMessage": "媒体 {id}（策略 {policy}）。审核理由将落操作审计，至少 4 字。",
+        "reasonLengthInvalid": "请填写 4~200 字的审核理由",
+        "closedToast": "已结案，当前审核态 {state}。",
+        "closedTitle": "决策完成",
+        "decisionFailedToast": "决策失败，请刷新后重试",
+        "decisionFailedTitle": "决策失败"
       },
       "notFound": {
         "text": "页面不存在或已被移除",
@@ -1116,7 +1449,10 @@
         "envCollapseTitle": "展开生成可粘贴的 .env 片段（值全部留空）",
         "copySnippet": "复制 .env 片段",
         "copyNote": "只复制「变量名 =」骨架，值必须填在服务器环境里",
-        "whitelistTitle": "回调出口白名单（可选）：PAYMENT_CALLBACK_IP_WHITELIST，留空 = 不启用白名单校验；不在渠道字段清单内，属部署环境可选变量。"
+        "whitelistTitle": "回调出口白名单（可选）：PAYMENT_CALLBACK_IP_WHITELIST，留空 = 不启用白名单校验；不在渠道字段清单内，属部署环境可选变量。",
+        "clipboardUnavailable": "当前浏览器不可用剪贴板，请手动展开片段复制",
+        "copied": "已复制「{channel}」的 .env 片段（值留空，请填入部署环境 docker-v2/.env 后重启服务）",
+        "copyFailed": "复制失败：请手动展开片段复制"
       },
       "dashboard": {
         "title": "数据看板",
@@ -1181,7 +1517,95 @@
         "chartNewSession": "新增会话",
         "chartOrderCount": "订单数",
         "chartOrderGmvAxis": "成交额（元）",
-        "chartOrderGmv": "成交额"
+        "chartOrderGmv": "成交额",
+        "coverage": {
+          "forumContent": {
+            "domain": "论坛内容与审核",
+            "audit": "operation_audit CONTENT_*；机审 + 人工双轨"
+          },
+          "reportVerdict": {
+            "domain": "举报裁决",
+            "backend": "GET /api/v2/admin/reports（裁决前盲裁预览被举报本体）",
+            "audit": "裁决动作落 operation_audit（折叠/解封唯一通道）"
+          },
+          "studentVerification": {
+            "domain": "学生认证",
+            "audit": "VERIFICATION_APPROVE / REJECT / REVOKE 审计；凭证原图签名 URL 短时效"
+          },
+          "campusTenant": {
+            "domain": "校区与租户",
+            "backend": "GET/POST/PUT /api/v2/admin/campuses（V69 已装配）",
+            "audit": "school.create/update 审计 + 身份审计双轨"
+          },
+          "ordersTrade": {
+            "domain": "订单与交易",
+            "backend": "GET /api/v2/admin/orders（二手 + 跑腿并集）",
+            "audit": "订单动作（退款/完结/取消）operation_audit 在册"
+          },
+          "paymentChannels": {
+            "domain": "支付渠道",
+            "backend": "GET /api/v2/admin/settings/payment-channels（只读状态）",
+            "audit": "回调处理审计（callbacks）；凭据只从环境变量读取，永不下发"
+          },
+          "walletWithdrawals": {
+            "domain": "钱包提现",
+            "backend": "C 端 /api/v2/wallet、/api/v2/withdrawals；后台经 POST /api/v2/admin/exports 导出 ledger",
+            "audit": "放款/驳回双轨落审计（operation_audit + 资金侧结算审计）；ledger 导出仍走导出任务"
+          },
+          "errandDesk": {
+            "domain": "跑腿工作台",
+            "page": "/v2/errand（+/v2/errand-settings、/v2/riders）",
+            "audit": "接单/收货码重置/联系等动作审计；救援队列即风控面"
+          },
+          "errandSlaAppeal": {
+            "domain": "跑腿 SLA/申诉",
+            "backend": "/api/v2/admin/errand/sla-tasks（队列/开立/关单）、risk-appeals（列表/裁决）",
+            "page": "/v2/errand/sla-tasks（+/v2/errand/risk-appeals）",
+            "audit": "SLA 关闭/申诉裁决落审计；到期倒计时与超时高亮在队列页"
+          },
+          "errandZones": {
+            "domain": "跑腿区域配置",
+            "backend": "/api/v2/admin/errand/zones（列表/新建/更新）",
+            "audit": "区域变更经服务端版本仲裁；写动作携带幂等键"
+          },
+          "secondhand": {
+            "domain": "二手闲置",
+            "page": "/v2/secondhand-review（+/v2/secondhand-settings、用户档案）",
+            "audit": "审核决策审计；360° 档案查看即审计"
+          },
+          "pageRelease": {
+            "domain": "页面发布",
+            "page": "/v2/pages（+/v2/editor-v3 编辑器）",
+            "audit": "PAGE_PUBLISH / ROLLBACK / OFFLINE 审计"
+          },
+          "aiUsage": {
+            "domain": "AI 用量",
+            "audit": "ai_usage 表留存"
+          },
+          "accountsRoles": {
+            "domain": "账号与角色",
+            "audit": "ACCOUNT_* 审计；keyword 长期留在本地筛（掩码列不许 LIKE）"
+          },
+          "operationAudit": {
+            "domain": "操作审计",
+            "audit": "审计检索本身即监控面（结论筛选域故意少 FAILED：库里无写入方）"
+          },
+          "feedbackTickets": {
+            "domain": "反馈工单",
+            "audit": "受理/关单审计（RESOLVED 与 REJECTED 收敛为同一关单事实）"
+          },
+          "ratingAppeals": {
+            "domain": "评价申诉",
+            "audit": "隐藏/恢复审计；评价列无申诉事实源（UPHeld 属内容举报单）"
+          },
+          "taxonomy": {
+            "domain": "话题 / 板块 / 公告 / 活动 / 课程",
+            "audit": "发布/变更审计在册（含活动创建，ACTIVITY_CREATE 审计在册）"
+          }
+        },
+        "coverageStateCovered": "已覆盖",
+        "coverageStatePartial": "部分覆盖",
+        "coverageStateNoBackend": "后台未建"
       },
       "accessPolicy": {
         "title": "访问策略",
@@ -1209,6 +1633,20 @@
         "labelReason": "变更理由",
         "reasonPlaceholder": "填写本次变更的理由（会记入审计）",
         "reasonRequired": "变更理由不能为空"
+      },
+      "riskAppeals": {
+        "statePending": "待裁决",
+        "stateUpheld": "维持原判",
+        "stateOverturned": "误判翻案",
+        "onlyPending": "只有待裁决（PENDING）的申诉可以裁决",
+        "noSelection": "未选中申诉",
+        "verdictTooShort": "裁决结论至少 2 个字符（进操作审计）",
+        "verdictTooLong": "裁决结论最长 500 个字符",
+        "idempotentNoop": "服务端判定无需变更（同键重放）",
+        "conflictReloaded": "该申诉已被他人裁决，列表已刷新，请基于最新状态确认",
+        "verdictAccepted": "裁决已受理（审计 {audit}）；{outcome}",
+        "outcomeUpheld": "维持风险标注",
+        "outcomeOverturned": "按误判翻案记录"
       },
       "secondhandProfile": {
         "title": "二手用户 360° 档案（查看即审计）",
@@ -1279,7 +1717,9 @@
         "colScore": "评分",
         "colComment": "评价内容",
         "colRatingAt": "评价时间",
-        "promptFill": "输入用户 ID 或手机号，并填写查看理由"
+        "promptFill": "输入用户 ID 或手机号，并填写查看理由",
+        "phoneLookupFailed": "手机号定位失败，请检查输入或权限",
+        "profileLoadFailed": "档案加载失败，请重试"
       },
       "secondhandReview": {
         "title": "二手商品审核",
@@ -1302,7 +1742,22 @@
         "conditionLikeNew": "几乎全新",
         "conditionGood": "成色良好",
         "conditionFair": "有使用痕迹",
-        "conditionBroken": "故障/配件"
+        "conditionBroken": "故障/配件",
+        "loadFailed": "队列加载失败，请重试",
+        "loadMoreFailed": "加载更多失败",
+        "noticeTitle": "提示",
+        "approveConfirmTitle": "通过上架",
+        "rejectConfirmTitle": "驳回商品",
+        "approveReasonPlaceholder": "例如：成色与描述一致，通过",
+        "rejectReasonPlaceholder": "例如：图片与实物不符",
+        "reasonLengthInvalid": "请填写 4~200 字的审核说明",
+        "approvedToast": "已通过并上架。",
+        "rejectedToast": "已驳回。",
+        "decidedTitle": "决策完成",
+        "decisionFailedToast": "决策失败，请刷新后重试",
+        "decisionFailedTitle": "决策失败",
+        "decisionMessage": "商品「{title}」。审核说明将随决策落审计记录{seller}。",
+        "shownToSeller": "，并展示给卖家"
       },
       "secondhandSettings": {
         "title": "二手闲置全局设置",
@@ -1367,7 +1822,16 @@
         "planMonthly": "月度",
         "planQuarterly": "季度",
         "planSemester": "学期",
-        "planYearly": "年度"
+        "planYearly": "年度",
+        "loadFailed": "设置加载失败，请重试",
+        "reasonHint": "请填写至少 4 个字的变更理由（随操作审计落库）。",
+        "reasonMissing": "缺少变更理由",
+        "saveConfirm": "保存后配置版本将从 v{current} 变为 v{next} 并立即生效；额度/收费口径的变更会直接影响学生发布与会员购买。确认保存？",
+        "saveConfirmTitle": "确认变更",
+        "savedToast": "已保存，当前版本 v{version}。",
+        "savedTitle": "保存成功",
+        "saveFailedToast": "保存失败，请重试",
+        "saveFailedTitle": "保存失败"
       },
       "security": {
         "passwordTitle": "修改口令",
@@ -1528,7 +1992,8 @@
         "cancel": "取消",
         "close": "关闭",
         "submit": "提交",
-        "acknowledge": "知道了"
+        "acknowledge": "知道了",
+        "confirm": "确认"
       },
       "activities": {
         "title": "活动",
@@ -1545,7 +2010,14 @@
         "feeUnit": "0 = 免费",
         "labelStartsAt": "开始时间",
         "labelEndsAt": "结束时间",
-        "createHint": "起期在未来的活动创建即 OPEN（报名型建单即开报）；地点/封面暂无落点，未提供输入框"
+        "createHint": "起期在未来的活动创建即 OPEN（报名型建单即开报）；地点/封面暂无落点，未提供输入框",
+        "notIssued": "未下发",
+        "free": "免费",
+        "titleRequired": "活动标题必填且不超过 120 个字符",
+        "timeRangeRequired": "活动起止时间必填",
+        "endAfterStart": "结束时间必须晚于开始时间",
+        "startInFuture": "开始时间必须在未来：已开始的时段不能开放报名",
+        "created": "活动「{title}」已创建（OPEN）"
       },
       "announcements": {
         "title": "公告管理",
@@ -1565,7 +2037,15 @@
         "labelPublishNow": "立即发布",
         "dialogNote": "关掉「立即发布」只会落一条草稿事实；受众与板块定向当前没有投递落点，本页固定发送 ALL。",
         "publish": "发布",
-        "saveDraft": "存为草稿"
+        "saveDraft": "存为草稿",
+        "titleRequired": "标题不能为空",
+        "titleMax": "标题最长 120 个字符",
+        "bodyRequired": "正文不能为空",
+        "offlineAtFormat": "下线时刻必须是带时区偏移的 RFC3339，例如 2026-10-01T16:00:00Z",
+        "repeatSuffix": "；本页已提交 {count} 条（服务端不合并重放，多一条就是一条事实）",
+        "outboxEffect": "发布事件走 Outbox，异步生效",
+        "draftEffect": "草稿事实已落地",
+        "submitted": "公告已提交（{state}）：{effect}{repeat}"
       },
       "auditLogs": {
         "title": "操作审计",
@@ -1600,7 +2080,18 @@
         "pickUp": "取件",
         "downloadUnavailable": "受理时不下发；任务完成后可点「取件」，服务端每次都会重签一条短时效下载地址（地址不落库）",
         "expiresAt": "有效期至",
-        "failureReason": "失败原因："
+        "failureReason": "失败原因：",
+        "actorNote": "缺省只查询「当前登录管理员本人」的审计事实：服务端把空的 actorId 解释为本人，不是全平台。",
+        "queryNote": "动作名、时间窗与结论三样都由服务端参与查询（真进程复现：action 是精确匹配，写前缀或子串查不到任何行；时间窗按 RFC3339 比较）——改完条件要按「查询」重取一次，不是在已加载行里筛；结论下拉是离散选择，一改就重取，不会拿旧游标配新条件。",
+        "outcomeNote": "「结果」取 operation_audit.outcome（V28）：被拒绝＝门禁把这次动作拒了（MFA 缺失/校验码错、跨校无权、审批引用不合格）；",
+        "unknownNote": "「结论不可考」＝该行写在补列之前，库里没留下结论，不是\"已执行\"。两种都可以直接当筛选条件选（FAILED 不提供：本系统今天不写它）。",
+        "outcomeAppliedOption": "已执行",
+        "outcomeDeniedOption": "被拒绝（门禁挡下的那些动作）",
+        "outcomeUnknownOption": "结论不可考（早于 V28）",
+        "actorIdFormat": "操作者账号 ID 必须是 UUIDv7 形状（形如 0197…-7…-…）：这个值服务端会直接拒绝",
+        "timeWindowFormat": "时间窗必须是带时区偏移的 RFC3339，例如 2026-09-01T00:00:00Z",
+        "columnsRequired": "必须登记列清单（服务端据此核对脱敏列，缺列直接 400）",
+        "exportAccepted": "导出任务已受理（{state}）"
       },
       "boards": {
         "title": "板块",
@@ -1615,7 +2106,12 @@
         "slugHint": "slug 是本校区板块的唯一标识（小写字母/数字/连字符），重复提交返回 409",
         "labelRequiresVerification": "仅认证学生可见",
         "labelSortIndex": "排序权重（0~10000）",
-        "descriptionGapNote": "板块描述暂无落点（board 表无该列），已按服务端事实隐藏输入框"
+        "descriptionGapNote": "板块描述暂无落点（board 表无该列），已按服务端事实隐藏输入框",
+        "localFilterLabel": "本地筛选（名称过滤只作用于已加载行）",
+        "notIssued": "未下发",
+        "nameRequired": "板块名称必填且不超过 32 个字符",
+        "slugPattern": "slug 只允许小写字母、数字与连字符（1~32 个字符）",
+        "created": "板块「{name}」已创建"
       },
       "contentReview": {
         "title": "内容审核与处置",
@@ -1646,7 +2142,11 @@
         "colVisibility": "可见性",
         "rejectNotify": "驳回原因将通知作者（默认 notifyAuthor=true）",
         "bodyAuthorLabel": "作者：",
-        "bodyAuthorMasked": "—（快照脱敏或未下发）"
+        "bodyAuthorMasked": "—（快照脱敏或未下发）",
+        "reasonTemplates": "裁决理由模板",
+        "reasonTplSpam": "垃圾广告",
+        "reasonTplHarass": "骚扰辱骂",
+        "reasonTplIllegal": "违法违规"
       },
       "reportReview": {
         "title": "举报裁决",
@@ -1675,7 +2175,19 @@
         "auditPrefix": "审计",
         "auditMissing": "审计日志 ID 未回填（管理端审计矩阵待接入）",
         "authorLabel": "作者：",
-        "authorMasked": "—（快照脱敏或未下发）"
+        "authorMasked": "—（快照脱敏或未下发）",
+        "stateOpen": "待处理",
+        "stateFolded": "已折叠",
+        "stateUpheld": "举报成立",
+        "stateRejected": "举报驳回",
+        "reasonSpam": "垃圾广告",
+        "reasonHarass": "骚扰辱骂",
+        "reasonFraud": "欺诈诈骗",
+        "reasonPrivacy": "隐私泄露",
+        "reasonIllegal": "违法违规",
+        "reasonOther": "其他",
+        "targetKindPost": "帖子",
+        "targetKindComment": "评论"
       },
       "forumSettings": {
         "title": "论坛设置中心",
@@ -1730,7 +2242,21 @@
         "receiptRows": "行数",
         "receiptImported": "落库",
         "receiptFailed": "失败",
-        "receiptBatchNote": "服务端这里的“批次标识”回填的是 batchKey（不是 UUID），错误报告地址为"
+        "receiptBatchNote": "服务端这里的“批次标识”回填的是 batchKey（不是 UUID），错误报告地址为",
+        "notPublished": "未下发",
+        "rowsNotJson": "行数组不是合法 JSON",
+        "rowsNotArray": "行数组必须是 JSON 数组",
+        "rowsEmpty": "至少一行课程",
+        "rowsTooMany": "单次导入最多 {max} 行",
+        "rowNotObject": "第 {line} 行不是对象",
+        "rowMissingCode": "第 {line} 行缺 courseCode",
+        "rowMissingName": "第 {line} 行缺 courseName",
+        "rowBadCredit": "第 {line} 行 credit 必须是非负数字",
+        "rowBadParity": "第 {line} 行 weekParity 只支持 ALL/ODD/EVEN",
+        "semesterCodeInvalid": "学期代码必填且不超过 16 个字符",
+        "semesterStartInvalid": "学期起点格式必须是 YYYY-MM-DD",
+        "dryRunDoneToast": "试算完成（未写库）",
+        "importAcceptedTitle": "导入批次已受理"
       },
       "feedback": {
         "title": "反馈工单",
@@ -1748,7 +2274,13 @@
         "dialogSubmittedAt": "提交于",
         "labelReply": "处置说明（必填，≤4000 字）",
         "replyPlaceholder": "写清依据与处置动作；当前该文本只在请求里过境，不落库、用户不可见",
-        "confirmAction": "确认"
+        "confirmAction": "确认",
+        "acceptTicket": "受理工单",
+        "closeTicket": "结单",
+        "stateNotActionable": "当前状态下不可执行该操作",
+        "noteRequired": "处置说明不能为空（服务端非空校验）",
+        "noteMaxLength": "处置说明最长 4000 个字符",
+        "advanced": "工单状态已推进为 {state}，处置说明已保存"
       },
       "login": {
         "title": "管理员登录",
@@ -1792,7 +2324,8 @@
         "forgotSubmitReset": "重置密码",
         "forgotDoneTitle": "密码已重置",
         "forgotDoneMessage": "请使用新密码重新登录；该账号的 {revoked} 条设备会话已全部退出。",
-        "forgotClose": "返回登录"
+        "forgotClose": "返回登录",
+        "revokeFailed": "撤销会话未完成，本地令牌已清除：{text}"
       },
       "orders": {
         "title": "订单管理",
@@ -1815,7 +2348,37 @@
         "labelCaseId": "仲裁案号 caseId",
         "caseIdPlaceholder": "订单仲裁案的 caseId（小程序发起仲裁后，订单视图的 arbitrationCaseId）",
         "labelRuling": "裁决结论 ruling",
-        "rulingPlaceholder": "选择裁决结论"
+        "rulingPlaceholder": "选择裁决结论",
+        "actionForceRefund": "强制退款",
+        "actionRelease": "放款",
+        "actionForceComplete": "强制完成",
+        "actionForceCancel": "强制取消",
+        "actionClose": "关单",
+        "actionArbitrate": "仲裁裁决",
+        "actionEnforce": "执行裁决",
+        "rulingContinue": "继续履行（不得退款）",
+        "rulingRefundAll": "全额退款给买家",
+        "rulingRefundPart": "部分退款（剩余仍可放款）",
+        "rulingReleaseAll": "直接放款给卖家",
+        "rulingReject": "驳回申请",
+        "actionNotAssembled": "该动作服务端未装配：{blocked}",
+        "amountNotInteger": "{label}必须是整数分（禁止小数与负号）",
+        "amountNotPositive": "{label}必须大于 0",
+        "amountExceedsOrder": "{label}不得超过订单金额 {total}",
+        "forceNeedApproval": "强制动作必须携带审批单 approvalId（服务端缺位即 409，本页不发这种请求）",
+        "reasonTooShort": "操作理由至少 2 个字符（进审计日志）",
+        "reasonTooLong": "操作理由最长 500 个字符",
+        "labelRefundAmount": "退款金额",
+        "caseIdRequired": "仲裁裁决/执行必须填写案号 caseId（取自订单视图 arbitrationCaseId）",
+        "rulingRequired": "仲裁裁决必须选择裁决结论 ruling",
+        "labelRulingRefund": "裁决退款额",
+        "conflictReloaded": "该订单已被他人处置或状态已变化，列表已刷新，请基于最新状态重新操作（本次未执行）",
+        "idempotentNoop": "服务端判定无需变更（同键重放或已结算）",
+        "fundsRejected": "资金侧拒绝：{detail}",
+        "noSelection": "未选中订单",
+        "acceptedWithAudit": "已受理（{state}）；{audit}",
+        "auditNotBackfilled": "审计日志 ID 未回填（管理端审计矩阵待接入）",
+        "auditPrefix": "审计 {audit}"
       },
       "pageRelease": {
         "title": "页面模板发布",
@@ -1832,7 +2395,24 @@
         "dialogLockNote": "乐观锁版本由列表行原样回填，不一致服务端返回 409",
         "revisionPlaceholder": "修订号（整数）",
         "labelReason": "说明（可选，≤500 字）",
-        "submitRelease": "提交发布单"
+        "submitRelease": "提交发布单",
+        "actionRollback": "回滚页面版本",
+        "actionOffline": "下线页面",
+        "actionPublish": "发布页面版本",
+        "rollbackRevisionPlaceholder": "回滚到的修订号（必填）",
+        "currentRevisionHint": "模板当前版本（只读回填，下线不按它选目标）",
+        "publishRevisionPlaceholder": "要发布的修订号（必填）",
+        "actionNotAssembled": "该动作服务端未装配：{blocked}",
+        "missingRevision": "该行没有修订版本号（契约违约），已阻止操作，请刷新列表",
+        "noSelection": "未选中模板",
+        "missingLockOrDraft": "该行缺少模板锁版本或草稿修订号（契约违约），请刷新列表",
+        "revisionNotNumeric": "目标修订号必须是整数数字串",
+        "revisionNotPositive": "目标修订号必须为正整数",
+        "alreadyLive": "v{target} 已经是当前线上修订号，无需重复发布",
+        "reasonTooLong": "说明最长 500 个字符",
+        "receiptAccepted": "发布单 {id} 已受理，目标 v{revision}（{state}）",
+        "effectiveAt": " · 生效时刻 {at}",
+        "effectivePending": " · 生效时刻待事件回填"
       },
       "ratings": {
         "title": "评价申诉",
@@ -1854,7 +2434,12 @@
         "newCommentPlaceholder": "1~1000 字符：改写后的评价正文",
         "newCommentRequired": "请填写新评价正文",
         "editAuditNote": "改写将保留 RATING_EDIT 审计记录，原文不再回显；隐藏态评价需先恢复才能改写",
-        "editApplied": "评价正文已改写"
+        "editApplied": "评价正文已改写",
+        "hideRating": "隐藏评价",
+        "restoreRating": "恢复评价",
+        "reasonMin": "裁决依据至少 2 个字符（进审计）",
+        "reasonMax": "裁决依据最长 500 个字符",
+        "applied": "裁决已生效：{state}"
       },
       "topic": {
         "topicTitle": "话题管理",
@@ -1862,7 +2447,9 @@
         "contentCount": "内容数",
         "namePlaceholder": "1~64 字，创建后不可改名",
         "createTopic": "创建话题",
-        "empty": "暂无话题"
+        "empty": "暂无话题",
+        "created": "已创建「{name}」",
+        "existed": "「{name}」已存在（幂等）"
       },
       "users": {
         "title": "用户管理",
@@ -1893,7 +2480,30 @@
         "colSubmittedAt": "送审时间",
         "colMachine": "机审",
         "viewBody": "查看正文",
-        "goReview": "去审核"
+        "goReview": "去审核",
+        "mfaGateIntro": "页面上五条已装配的动作都过同一道二次因子闸（AdminMfaService.requireSecondFactor）：",
+        "mfaGateBody": "管理员必须先绑定 MFA（否则 403 AUTH_MFA_REQUIRED），且同一个校验码在 30 秒窗口内只能用一次——连续两次处置需要等新码。",
+        "allVerifications": "全部认证状态",
+        "actionRevokeSessions": "撤销会话",
+        "actionGrantModerator": "授予版主",
+        "actionRevokeModerator": "回收版主",
+        "grantRoleNote": "授予管理角色只有平台管理员可执行（校级管理员执行必然 403 ACCESS_DENIED：校级只能授予 STUDENT）。",
+        "actionResetPassword": "重置密码",
+        "localFilterNote": "本地筛选（服务端不按 keyword 过滤，只作用于已加载行）",
+        "actionBan": "封禁账号",
+        "actionUnban": "解除封禁",
+        "actionNotAssembled": "该操作服务端未装配：{blocked}",
+        "closedNoActions": "已注销账号不再提供处置入口",
+        "reasonTooShort": "操作理由至少 2 个字符（进审计日志）",
+        "reasonTooLong": "操作理由最长 500 个字符",
+        "auditNotBackfilled": "审计日志 ID 未回填（管理端审计矩阵待接入）",
+        "auditPrefix": "审计 {audit}",
+        "pendingSecondApproval": "已登记待二次审批",
+        "acceptedWithState": "已受理（{state}）",
+        "machineApproved": "机审通过",
+        "machineToHuman": "机审转人工",
+        "machineDowngraded": "机审降级",
+        "badUserIdSkipped": "链接里的 userId 形状不合法（契约 UuidV7），已跳过「他发布的帖子」查询"
       },
       "verification": {
         "title": "学生认证审核",
@@ -2269,7 +2879,22 @@
           "product-gallery": "商品图集",
           "product-purchase-entry": "原生购买入口",
           "login-gate": "登录闸门",
-          "native-order-status": "原生订单状态"
+          "native-order-status": "原生订单状态",
+          "form-input": "表单输入框",
+          "form-button": "表单按钮",
+          "page-header": "页面顶栏",
+          "page-footer": "底部固定操作栏",
+          "quick-entry-grid": "快捷入口九宫格",
+          "operation-slot": "运营位插槽",
+          "notice-bar": "公告条",
+          "banner-carousel": "轮播 Banner（URL 直出）",
+          "post-card": "帖子卡片",
+          "order-card": "订单卡片",
+          "user-card": "用户卡片",
+          "topic-chip": "话题标签",
+          "stats-row": "数据统计行",
+          "price-tag": "价格标签",
+          "status-pill": "状态胶囊"
         },
         "componentCategories": {
           "basic": "基础展示",
@@ -2664,6 +3289,8 @@
         "colRider": "骑手",
         "colState": "状态",
         "colQualification": "资质等级",
+        "colServiceWindow": "可服务时段",
+        "colAllowedZone": "可服务区域",
         "colBalance": "钱包可用余额",
         "noWallet": "未开通",
         "viewProfile": "查看档案",
@@ -2706,7 +3333,66 @@
         "confirmSuspend": "确认停用",
         "confirmSuspendLift": "确认解除",
         "suspendHint": "停用期内骑手不可接单；截止时刻必须晚于当前时刻。",
-        "suspendLiftHint": "解除后骑手立即恢复可接单。"
+        "suspendLiftHint": "解除后骑手立即恢复可接单。",
+        "qualify": "调整资质",
+        "qualifyTitle": "调整骑手资质等级",
+        "qualifyHint": "资质等级与订单的骑手门槛同一尺度：BASIC(1) → VERIFIED(2) → PRO(3)，降级同样走这里（骑手不再满足高价单门槛）。此前 qualification_level 只有建档一个写入点且恒为 BASIC，任何 requiredRiderTier ≥ 2 的订单永久无人可接。只作用于已审批档案（待审/已驳回服务端 409 提示先审批）；重复调整到同级服务端按空操作返回现状，不报错。",
+        "labelQualificationLevel": "目标等级",
+        "labelQualifyReason": "调整理由",
+        "qualifyApprovalPlaceholder": "调整必须携带二次确认审批单（缺位服务端 409）",
+        "qualifyReasonPlaceholder": "2~500 字，写入操作审计",
+        "confirmQualify": "确认调整",
+        "unrestricted": "不限制",
+        "crossMidnight": "（跳零点）",
+        "serviceWindow": "时段",
+        "serviceWindowTitle": "配置骑手可服务时段",
+        "serviceWindowHint": "当日分钟窗口（0~1439），与校园区域闸同一把尺子：半开 [from, to)、from > to 表示跳零点。起止相同是零宽窗口（等于永关）会被 400 拒绍。两端都清空 = 不限制。",
+        "labelServiceWindowFrom": "起始时刻",
+        "labelServiceWindowTo": "结束时刻（不含）",
+        "confirmServiceWindow": "确认配置",
+        "serviceZone": "区域",
+        "serviceZoneTitle": "配置骑手可服务校园区域",
+        "serviceZoneHint": "非空时，订单所属校园必须存在一条同名且当前开放的可服务区域，否则骑手无法接该单。区域名必须在本租户已存在（写错会 400）。留空 = 取消限制。",
+        "labelAllowedZone": "区域名",
+        "allowedZonePlaceholder": "留空表示不限制；非空须与校园区域配置同名",
+        "confirmServiceZone": "确认配置"
+      },
+      "verificationReview": {
+        "rejectMaterialUnclear": "材料不清",
+        "rejectNotOurStudent": "非本校学生",
+        "rejectDuplicate": "重复提交",
+        "rejectMaterialExpired": "材料过期",
+        "reasonOther": "其他",
+        "revokeGraduated": "已毕业",
+        "revokeEnrollmentCancelled": "学籍已注销",
+        "revokeFraudulent": "违规获得认证",
+        "revokeIncorrect": "认证有误",
+        "typeStudentCard": "学生证",
+        "typeCampusCard": "校园卡",
+        "typeAdmissionLetter": "录取通知书/在读证明",
+        "typeOfflineDesk": "线下窗口",
+        "typeEduEmail": "教育邮箱",
+        "typeChsiScreenshot": "学信网截图",
+        "overdue": "已超时 {span}",
+        "remaining": "剩 {span}",
+        "evidenceNotConfigured": "凭证原图取不到：本环境未装配该能力（CAPABILITY_NOT_CONFIGURED），与这条记录有没有材料无关",
+        "evidenceMissing": "该记录没有可读的凭证材料",
+        "actionApprove": "通过学生认证",
+        "actionReject": "驳回学生认证",
+        "actionRevoke": "撤销已通过的认证",
+        "confirmApprove": "确认通过",
+        "confirmReject": "确认驳回",
+        "confirmRevoke": "确认撤销",
+        "missingLockVersion": "该记录缺少乐观锁版本号（契约违约），已阻止操作，请刷新列表",
+        "stateNotActionable": "当前状态下不可执行该操作",
+        "noteTooLong": "说明最长 512 个字符",
+        "otpTooLong": "MFA 口令最长 16 个字符",
+        "noteTooShort": "审核说明至少 2 个字符（进审计日志）",
+        "expiresAtInvalid": "认证有效期格式必须为 YYYY-MM-DD",
+        "rejectReasonRequired": "请选择驳回原因",
+        "revokeReasonRequired": "请选择撤销原因",
+        "submittedToast": "{action}：已提交（v{version}）",
+        "conflictReloaded": "该认证记录已被其他管理员处理（版本冲突），已刷新列表，请基于最新状态重试"
       },
       "withdrawals": {
         "title": "提现队列",
@@ -2720,7 +3406,17 @@
         "colSettledAt": "完成时间",
         "colFailureReason": "驳回理由",
         "actionSettle": "放款",
-        "actionReject": "驳回"
+        "actionReject": "驳回",
+        "pendingOnly": "只有待处理（PENDING）的提现单可以裁决",
+        "promptComplete": "放款说明（必填）：放款 = 解冻槽位并出款给用户，动作不可逆；说明将写入操作审计与资金侧结算审计。",
+        "promptReject": "驳回理由（必填）：驳回 = 解冻回用户可用余额（不出款）；理由将写入操作审计与资金侧结算审计。",
+        "promptTitle": "{action} · 提现单 {id}",
+        "confirmAction": "确认{action}",
+        "reasonPlaceholder": "请输入理由（2-512 个字符）",
+        "reasonLengthError": "理由需 2-512 个字符",
+        "reasonLengthWarn": "理由需 2-512 个字符（进操作审计与资金侧审计）",
+        "submitSuccess": "{action}已提交（{state}）",
+        "alreadyHandled": "该提现单已被他人处置，列表已刷新"
       }
     }
   }

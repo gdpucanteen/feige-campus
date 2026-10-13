@@ -1138,9 +1138,252 @@
                 "lngKeepPlaceholder": "Longitude (leave blank to keep)",
                 "colReason": "Change Reason",
                 "reasonPlaceholder": "2-512 characters; the reason is recorded in the audit log",
+                "reasonTemplates": "Common reasons",
+                "reasonTplSpam": "Spam or advertising",
+                "reasonTplHarass": "Harassment or personal attacks",
+                "reasonTplIllegal": "Suspected illegal content",
                 "policyHintLocked": "LOCKED: after binding to their own campus, students cannot switch campuses (recommended)",
                 "policyHintAllowed": "ALLOWED: students may switch between campuses",
-                "actionSave": "Save"
+                "actionSave": "Save",
+                "nameLengthError": "The campus name must be 1-64 characters",
+                "created": "Campus \"{name}\" created",
+                "mutationConflict": "The campus was modified by someone else; the list has been refreshed. Please reopen the editor",
+                "dialogClosed": "The edit dialog has been closed: please reopen it from the refreshed list to avoid saving with a stale version number",
+                "reasonRequired": "Please fill in the change reason (2-512 characters); it is recorded in the audit",
+                "nothingChanged": "Please change at least one of the name, status, campus-switch policy or coordinates",
+                "updated": "Campus \"{name}\" updated (version {version})",
+                "togglePrompt": "Confirm {action} of campus \"{name}\" (ID {id})? The change reason is recorded in the audit.",
+                "toggleTitle": "{action} campus",
+                "toggleConfirm": "Confirm {action}",
+                "reasonLength": "The reason must be 2-512 characters",
+                "toggled": "Campus \"{name}\" {action}d",
+                "toggleReasonPlaceholder": "Enter the change reason (2-512 characters)"
+            },
+            "domain": {
+                "accountStatus": {
+                    "ACTIVE": "Active",
+                    "DELETED": "Deleted",
+                    "DISABLED": "Disabled"
+                },
+                "actionReceiptState": {
+                    "APPLIED": "Applied",
+                    "NO_OP": "No change (idempotent replay)",
+                    "PENDING_APPROVAL": "Pending approval",
+                    "REJECTED": "Rejected"
+                },
+                "actorRole": {
+                    "ANONYMOUS": "Guest",
+                    "FINANCE_OPERATOR": "Finance operator",
+                    "MODERATOR": "Moderator",
+                    "PLATFORM_ADMIN": "Platform admin",
+                    "SCHOOL_ADMIN": "School admin",
+                    "STUDENT": "Student"
+                },
+                "auditState": {
+                    "APPLIED": "Applied",
+                    "DENIED": "Denied",
+                    "FAILED": "Failed",
+                    "UNKNOWN": "Inconclusive (before V28)"
+                },
+                "bizType": {
+                    "ERRAND": "Errand",
+                    "SECONDHAND": "Second-hand trade"
+                },
+                "contentKind": {
+                    "ANNOUNCEMENT": "School announcement",
+                    "DRAFT": "Draft",
+                    "LOST_AND_FOUND": "Lost & found",
+                    "POLL": "Poll",
+                    "POST": "Post",
+                    "REPOST": "Repost"
+                },
+                "contentState": {
+                    "ARCHIVED": "Archived",
+                    "DELETED": "Deleted",
+                    "DRAFT": "Draft",
+                    "FOLDED": "Folded",
+                    "HIDDEN": "Unpublished",
+                    "PENDING_REVIEW": "Pending review",
+                    "PUBLISHED": "Published",
+                    "REMOVED": "Removed",
+                    "UNDER_REVIEW": "Pending review"
+                },
+                "errandBlockReason": {
+                    "ARBITRATION_PENDING": "Arbitration pending",
+                    "CONTACT_FAILURE": "Contact failed",
+                    "EVIDENCE_INCOMPLETE": "Evidence incomplete",
+                    "HIGH_RISK": "High risk",
+                    "LOCATION_ANOMALY": "Route anomaly",
+                    "LOST_OR_DAMAGED": "Damage pending",
+                    "MANUAL_HOLD": "Manual hold",
+                    "NONE": "None",
+                    "REFUND_PENDING": "Refund pending",
+                    "RESPONSIBILITY_UNRESOLVED": "Responsibility undecided",
+                    "USER_DISPUTE": "User dispute"
+                },
+                "errandCloseKind": {
+                    "ADMIN_CANCEL": "Cancelled by admin",
+                    "EXPIRED_NO_PAYMENT": "Payment timed out",
+                    "EXPIRED_NO_RIDER": "Timed out with no rider",
+                    "RIDER_DEFAULT": "Rider default",
+                    "USER_CANCEL": "Cancelled by user"
+                },
+                "errandCompletionMethod": {
+                    "ADMIN_MANUAL": "Manually completed by admin",
+                    "RIDER_RECEIPT_CODE": "Completed by rider receipt code",
+                    "SYSTEM_AUTO_CONFIRM": "Auto-completed by system"
+                },
+                "errandDisputeStatus": {
+                    "NONE": "None",
+                    "OPEN": "In dispute",
+                    "REJECTED": "Objection rejected",
+                    "RESOLVED": "Resolved"
+                },
+                "errandEvidenceStage": {
+                    "DELIVERY": "Delivery",
+                    "PICKUP": "Pickup"
+                },
+                "errandEvidenceStatus": {
+                    "ACCEPTED": "Accepted",
+                    "EXPIRED": "Past retention period",
+                    "MISSING": "Not submitted",
+                    "PENDING": "Pending verification",
+                    "REJECTED": "Rejected"
+                },
+                "errandLocationStatus": {
+                    "ACTIVE": "Active",
+                    "CONSENT_REQUIRED": "Consent required",
+                    "JUMP_DETECTED": "Jump detected",
+                    "NETWORK_UNAVAILABLE": "Network unavailable",
+                    "STALE": "Not updated for a while",
+                    "STOPPED": "Reporting stopped"
+                },
+                "errandRiskLevel": {
+                    "CRITICAL": "Critical",
+                    "HIGH": "High",
+                    "LOW": "Low",
+                    "MEDIUM": "Medium"
+                },
+                "exportState": {
+                    "EXPIRED": "Link expired",
+                    "FAILED": "Failed",
+                    "QUEUED": "Queued",
+                    "RUNNING": "Generating",
+                    "SUCCEEDED": "Ready to download"
+                },
+                "feedbackCategory": {
+                    "ABUSE": "Abuse report",
+                    "BUG": "Bug",
+                    "OTHER": "Other",
+                    "PAYMENT": "Payment issue",
+                    "SUGGESTION": "Suggestion"
+                },
+                "feedbackState": {
+                    "CLOSED": "Closed",
+                    "HANDLING": "In progress",
+                    "IN_PROGRESS": "In progress",
+                    "OPEN": "Pending",
+                    "REJECTED": "Closed",
+                    "RESOLVED": "Closed"
+                },
+                "importState": {
+                    "FAILED": "Failed",
+                    "PARTIAL": "Partially succeeded",
+                    "RUNNING": "Running (dry run)",
+                    "SUCCEEDED": "Succeeded"
+                },
+                "mediaModerationState": {
+                    "APPROVED": "Approved",
+                    "PENDING": "Pending review",
+                    "PENDING_UPLOAD": "Pending upload",
+                    "REJECTED": "Rejected"
+                },
+                "moderationMachineDecision": {
+                    "BLOCK": "Blocked by machine review",
+                    "PASS": "Auto-resolved by machine review",
+                    "REVIEW": "Suspicious, pending review"
+                },
+                "orderState": {
+                    "ACCEPTED": "Accepted",
+                    "CANCELLED": "Cancelled",
+                    "CLOSED": "Closed",
+                    "COMPLETED": "Completed",
+                    "COMPLETED_ADMIN": "Manually completed by admin",
+                    "COMPLETED_AUTO": "Auto-completed by system",
+                    "COMPLETED_MANUAL": "Completed via rider code",
+                    "CREATED": "Awaiting payment",
+                    "DELIVERED_AWAITING_CONFIRMATION": "Awaiting delivery confirmation",
+                    "DISPUTED": "Dispute in progress",
+                    "PAID": "Paid",
+                    "PICKED_UP": "Picked up",
+                    "POST_COMPLETION_DISPUTE": "Post-completion dispute",
+                    "RESERVED": "Reserved",
+                    "SHIPPED": "Shipped"
+                },
+                "ratingAppealState": {
+                    "NONE": "None",
+                    "OPEN": "Under appeal",
+                    "REMOVED": "Deleted",
+                    "UPHeld": "Upheld"
+                },
+                "ratingState": {
+                    "DELETED": "Deleted",
+                    "HIDDEN": "Hidden",
+                    "PUBLISHED": "Published"
+                },
+                "releaseReceiptState": {
+                    "FAILED": "Failed",
+                    "PENDING": "Accepted",
+                    "PUBLISHED": "Live",
+                    "RENDERING": "Rendering",
+                    "ROLLED_BACK": "Rolled back"
+                },
+                "releaseState": {
+                    "ACTIVE": "Active",
+                    "ARCHIVED": "Archived",
+                    "CANCELLED": "Cancelled",
+                    "CLOSED": "Closed",
+                    "DRAFT": "Draft",
+                    "EXPIRED": "Expired",
+                    "FULL": "Full",
+                    "INACTIVE": "Inactive",
+                    "OFFLINE": "Offline",
+                    "OPEN": "Ongoing",
+                    "PUBLISHED": "Published",
+                    "ROLLED_BACK": "Rolled back",
+                    "SETTLED": "Settled",
+                    "WITHDRAWN": "Withdrawn"
+                },
+                "verificationStatus": {
+                    "EXPIRED": "Expired",
+                    "PENDING": "Pending review",
+                    "REJECTED": "Rejected",
+                    "REVOKED": "Revoked",
+                    "UNVERIFIED": "Unverified",
+                    "VERIFIED": "Verified"
+                },
+                "deadlineExpired": "Expired",
+                "durationDaysHours": "{days}d {hours}h",
+                "durationHoursMinutes": "{hours}h {minutes}m",
+                "durationMinutes": "{minutes}m",
+                "durationUnderMinute": "Under 1 minute",
+                "withdrawalState": {
+                    "PENDING": "Pending",
+                    "SETTLED": "Paid out",
+                    "FAILED": "Rejected",
+                    "REVERSED": "Reversed"
+                },
+                "errandItemType": {
+                    "CATERING": "Food delivery",
+                    "DOCUMENT": "Document",
+                    "FRESH": "Fresh food",
+                    "CAKE": "Cake",
+                    "FLOWER": "Flowers",
+                    "DIGITAL": "Digital goods",
+                    "CLOTHING": "Clothing",
+                    "EXPRESS": "Parcel pickup",
+                    "OTHER": "Other"
+                }
             },
             "errand": {
                 "title": "Errand Console",
@@ -1294,7 +1537,38 @@
                 "defaultDialogTitle": "Declare Rider Default Reversal (funds action)",
                 "defaultDialogNote": "The order will be marked expired, the user fully refunded, and a deduction command dispatched to the rider. The penalty is derived by the server's fulfillment policy, not passed in from this page. In-progress orders only.",
                 "colJudgmentReason": "Judgment reason",
-                "confirmDefault": "Confirm default reversal"
+                "confirmDefault": "Confirm default reversal",
+                "resetNeedApproval": "Resetting the receipt code requires an approval ticket approvalId (the server answers 409 when it is missing, so this page never sends such a request)",
+                "resetReasonTooShort": "The reset reason must be at least 2 characters (it goes into the operation audit log)",
+                "resetReasonTooLong": "The reset reason can be at most 500 characters",
+                "confirmResetMessage": "Reset the receipt code for order {orderNo}? The old code is voided immediately and the new one is visible only to the ordering user (the admin console never receives the code value).",
+                "noRiderViewOnly": "This order has no rider fact yet (nobody has accepted it); only the publisher can be viewed",
+                "contactReasonTooShort": "The view reason must be at least 2 characters (it goes into the operation audit log)",
+                "contactReasonTooLong": "The view reason can be at most 200 characters",
+                "confirmContactMessage": "View the contact details of the parties on order {orderNo}? This view is written to the operation audit log (the auditLogId is echoed back).",
+                "phoneHiddenByPolicy": "Hidden by policy: the server did not return the number",
+                "phoneFactMissing": "The server returned no number (the phone number fact for this party is missing)",
+                "disputeNeedApproval": "Adjudication requires an approval ticket approvalId (the server answers 409 when it is missing)",
+                "disputeVerdictLength": "The verdict must be 2 to 500 characters",
+                "disputeReasonLength": "The disposition reason must be 2 to 500 characters",
+                "confirmDisputeMessage": "Adjudicate order {orderNo}? Under a race the server picks a single winner (the loser gets 409), and the verdict plus approval reference are written to the audit log.",
+                "riskNeedApproval": "Registering a risk level requires an approval ticket approvalId (the server answers 409 when it is missing)",
+                "riskReasonLength": "The adjustment reason must be 2 to 500 characters",
+                "actionMarkRiskLevel": "Register risk level",
+                "confirmRiskMessage": "Register the risk of order {orderNo} as “{level}”? Medium and high risk block automatic completion.",
+                "noRiderForDefault": "This order has no rider fact yet (nobody has accepted it), so a default cannot be judged",
+                "defaultNeedApproval": "A default rollback requires an approval ticket approvalId (the server answers 409 when it is missing)",
+                "defaultReasonLength": "The judgement reason must be 2 to 500 characters",
+                "confirmDefaultMessage": "Judge the rider of order {orderNo} in default? The order expires, the user gets a full refund, and a debit command is dispatched to the rider.",
+                "idempotentNoop": "Server decided no change is needed (idempotent replay)",
+                "serverRejected": "Rejected by the server: {detail}",
+                "detailRefreshFailed": "Failed to refresh the detail view; the receipt-code counter may be stale: {reason}",
+                "partyRider": "rider",
+                "partyPublisher": "publisher",
+                "actionProfileReason": "Viewing the {party} profile while handling order {orderNo}",
+                "acceptedWithAudit": "Accepted ({state}); {audit}",
+                "auditNotBackfilled": "Audit log ID not backfilled",
+                "auditPrefix": "audit {audit}"
             },
             "errandConfig": {
                 "title": "Errand Fulfillment Config",
@@ -1367,6 +1641,22 @@
                 "resolveNote": "An overturn does not automatically rewrite the risk level (rewriting goes through the markRisk approval channel); only a pending appeal can be resolved, and concurrent submissions are won single-handedly by the server.",
                 "confirmResolve": "Confirm Resolution"
             },
+            "errandSettings": {
+                "disabled": "Off",
+                "evidenceRange": "{req} ({min}–{max} files)",
+                "reasonTooShort": "The change reason must be at least 2 characters",
+                "validationTitle": "Validation failed",
+                "draftNotSaved": "Draft not saved; adjust the toggles when dependency validation fails",
+                "publishTitle": "Publish config draft",
+                "publishMessage": "Publishing assigns a new version number and keeps the previous published version archived; new orders immediately freeze a snapshot against the new version.",
+                "rollbackTo": "Roll back to v{version}",
+                "rollbackMessage": "A rollback publishes a new version using that historical config; the historical row is never rewritten and existing orders are unaffected. The rollback reason is written verbatim into the audit log.",
+                "approvalIdRequired": "Enter the approval ticket ID (UUIDv7, e.g. 018f0000-0000-7000-8000-000000000001)",
+                "approvalMissing": "Approval missing",
+                "rollbackReasonRequired": "Enter a rollback reason (at least 2 characters, written verbatim into the audit log)",
+                "rollbackReasonMissing": "Rollback reason missing",
+                "opIncomplete": "Operation not completed"
+            },
             "errandSla": {
                 "title": "Errand Rescue Queue",
                 "note": "SLA layers can only be escalated, never downgraded (an escalation reopens the task with escalate semantics); a given tenant, order and type combination has at most one open task, and duplicate creation is de-duplicated idempotently by the server. The countdown is derived from the browser clock (the list does not return a server timestamp) and is for reference only.",
@@ -1411,7 +1701,34 @@
                 "create": "Create",
                 "editDialogTitle": "Edit Campus Zone",
                 "editFact": "{name} ({id}) · Current version {version} (the latest version written by the server; the server compares it itself for concurrency control, and the request body does not carry it)",
-                "save": "Save"
+                "save": "Save",
+                "campusIdFilterInvalid": "Campus ID must be a UUIDv7 value; the filter was not applied",
+                "campusIdInvalid": "Campus ID must be a UUIDv7 value",
+                "nameLengthInvalid": "Zone name must be 1 to {max} characters",
+                "openMinuteInvalid": "Service start must be a whole minute between 0 and 1439",
+                "closeMinuteInvalid": "Service end must be a whole minute between 0 and 1439",
+                "createdToast": "Zone “{name}” created",
+                "updatedToast": "Zone “{name}” updated (version {version})",
+                "conflictReloaded": "This zone was modified by someone else; the list has been reloaded. Check the latest version below and submit again"
+            },
+            "errors": {
+                "kindCapability": "This capability is not deployed on the server (CAPABILITY_NOT_CONFIGURED); the action is temporarily unavailable",
+                "kindApproval": "This action requires a second approval (ADMIN_ACTION_REQUIRES_APPROVAL)",
+                "kindConflict": "Concurrent conflict: the record was changed by someone else. Please retry based on the latest state",
+                "kindAuth": "The session is invalid or has expired. Please sign in to the V2 session again",
+                "kindValidation": "The request does not satisfy the contract constraints. Please check the form",
+                "kindFrozen": "Writes are frozen inside the switch window (WRITE_FROZEN); they resume automatically shortly",
+                "kindUpgrade": "The client version is too old; an upgrade is required before calling this API",
+                "kindNotFound": "The target record does not exist, or is outside the visibility scope of the current school",
+                "kindUnavailable": "The service is temporarily unavailable (maintenance or rate limiting). Please retry later",
+                "kindUnknown": "The request failed. Please retry later",
+                "networkUnreachable": "Network unreachable: {message}",
+                "traceSuffix": " ({code} · trace {traceId})",
+                "actionCapability": "This action is not deployed on the server: {text}",
+                "actionApproval": "This action requires an approval ID: fill in approvalId in the dialog and submit again (not executed this time)",
+                "actionConflict": "Concurrent/idempotency conflict: {text} (operate again based on the latest state; do not retry with the same data)",
+                "actionAuth": "Session or permission issue: {text}",
+                "retryAfterSuffix": " (retry after {seconds} seconds)"
             },
             "mediaReview": {
                 "title": "Media Review Console",
@@ -1427,7 +1744,22 @@
                 "colQueuedAt": "Queued At",
                 "actionApprove": "Approve",
                 "actionReject": "Reject",
-                "emptyText": "No media awaiting review"
+                "emptyText": "No media awaiting review",
+                "loadFailed": "Failed to load the queue, please retry",
+                "loadMoreFailed": "Failed to load more",
+                "noticeTitle": "Notice",
+                "previewSignFailed": "Failed to sign the preview URL",
+                "previewUnavailableTitle": "Preview unavailable",
+                "approveConfirmTitle": "Approve media",
+                "rejectConfirmTitle": "Reject media",
+                "approveReasonPlaceholder": "e.g. content is compliant, approved",
+                "rejectReasonPlaceholder": "e.g. the image contains a QR-code advertisement",
+                "decisionMessage": "Media {id} (policy {policy}). The review reason is written to the operation audit log and must be at least 4 characters.",
+                "reasonLengthInvalid": "Enter a review reason of 4 to 200 characters",
+                "closedToast": "Closed. Current moderation state is {state}.",
+                "closedTitle": "Decision recorded",
+                "decisionFailedToast": "Failed to record the decision, please refresh and retry",
+                "decisionFailedTitle": "Decision failed"
             },
             "notFound": {
                 "text": "This page does not exist or has been removed",
@@ -1563,7 +1895,10 @@
                 "envCollapseTitle": "Expand to generate a paste-ready .env snippet (all values left blank)",
                 "copySnippet": "Copy .env Snippet",
                 "copyNote": "Only the \"VAR =\" skeleton is copied; values must be filled in on the server environment",
-                "whitelistTitle": "Callback egress allowlist (optional): PAYMENT_CALLBACK_IP_WHITELIST; blank = allowlist check disabled. It is not part of the channel field list and is an optional deployment-environment variable."
+                "whitelistTitle": "Callback egress allowlist (optional): PAYMENT_CALLBACK_IP_WHITELIST; blank = allowlist check disabled. It is not part of the channel field list and is an optional deployment-environment variable.",
+                "clipboardUnavailable": "The clipboard is unavailable in this browser; please expand the snippet and copy it manually",
+                "copied": "Copied the .env snippet of \"{channel}\" (values left blank; fill them into docker-v2/.env in the deployment environment and restart the service)",
+                "copyFailed": "Copy failed: please expand the snippet and copy it manually"
             },
             "dashboard": {
                 "title": "Dashboard ",
@@ -1628,7 +1963,95 @@
                 "chartNewSession": "New sessions",
                 "chartOrderCount": "Orders",
                 "chartOrderGmvAxis": "GMV (CNY)",
-                "chartOrderGmv": "GMV"
+                "chartOrderGmv": "GMV",
+                "coverage": {
+                    "forumContent": {
+                        "domain": "Forum content and moderation",
+                        "audit": "operation_audit CONTENT_*; machine review plus human review on two tracks"
+                    },
+                    "reportVerdict": {
+                        "domain": "Report adjudication",
+                        "backend": "GET /api/v2/admin/reports (blind preview of the reported body before adjudication)",
+                        "audit": "Adjudication actions land in operation_audit (the only path for folding/unfolding)"
+                    },
+                    "studentVerification": {
+                        "domain": "Student verification",
+                        "audit": "VERIFICATION_APPROVE / REJECT / REVOKE are audited; the signed URL of the original evidence image is short-lived"
+                    },
+                    "campusTenant": {
+                        "domain": "Campuses and tenants",
+                        "backend": "GET/POST/PUT /api/v2/admin/campuses (assembled in V69)",
+                        "audit": "school.create/update audit plus identity audit on two tracks"
+                    },
+                    "ordersTrade": {
+                        "domain": "Orders and transactions",
+                        "backend": "GET /api/v2/admin/orders (union of secondhand and errand)",
+                        "audit": "Order actions (refund/complete/cancel) are registered in operation_audit"
+                    },
+                    "paymentChannels": {
+                        "domain": "Payment channels",
+                        "backend": "GET /api/v2/admin/settings/payment-channels (read-only status)",
+                        "audit": "Callback handling is audited (callbacks); credentials are read from environment variables only and never returned"
+                    },
+                    "walletWithdrawals": {
+                        "domain": "Wallet withdrawals",
+                        "backend": "Client side /api/v2/wallet, /api/v2/withdrawals; the console exports the ledger via POST /api/v2/admin/exports",
+                        "audit": "Release/rejection land in the audit log on two tracks (operation_audit plus funds-side settlement audit); ledger export still goes through an export task"
+                    },
+                    "errandDesk": {
+                        "domain": "Errand console",
+                        "page": "/v2/errand (+ /v2/errand-settings, /v2/riders)",
+                        "audit": "Accepting an order, resetting the receipt code and contacting are all audited; the rescue queue is the risk-control surface"
+                    },
+                    "errandSlaAppeal": {
+                        "domain": "Errand SLA / appeals",
+                        "backend": "/api/v2/admin/errand/sla-tasks (queue/open/close), risk-appeals (list/adjudicate)",
+                        "page": "/v2/errand/sla-tasks (+ /v2/errand/risk-appeals)",
+                        "audit": "SLA closure and appeal adjudication land in the audit log; the countdown and overdue highlight live on the queue page"
+                    },
+                    "errandZones": {
+                        "domain": "Errand zone config",
+                        "backend": "/api/v2/admin/errand/zones (list/create/update)",
+                        "audit": "Zone changes are arbitrated by the server version; write actions carry an idempotency key"
+                    },
+                    "secondhand": {
+                        "domain": "Secondhand marketplace",
+                        "page": "/v2/secondhand-review (+ /v2/secondhand-settings, user profile)",
+                        "audit": "Review decisions are audited; viewing the 360° profile is itself an audited action"
+                    },
+                    "pageRelease": {
+                        "domain": "Page release",
+                        "page": "/v2/pages (+ /v2/editor-v3 editor)",
+                        "audit": "PAGE_PUBLISH / ROLLBACK / OFFLINE are audited"
+                    },
+                    "aiUsage": {
+                        "domain": "AI usage",
+                        "audit": "Retained in the ai_usage table"
+                    },
+                    "accountsRoles": {
+                        "domain": "Accounts and roles",
+                        "audit": "ACCOUNT_* are audited; keyword stays a local filter for good (masked columns must not be LIKE-ed)"
+                    },
+                    "operationAudit": {
+                        "domain": "Operation audit",
+                        "audit": "Audit search is itself a monitoring surface (the outcome filter deliberately omits FAILED: nothing writes it)"
+                    },
+                    "feedbackTickets": {
+                        "domain": "Feedback tickets",
+                        "audit": "Acceptance and closure are audited (RESOLVED and REJECTED converge on one closure fact)"
+                    },
+                    "ratingAppeals": {
+                        "domain": "Rating appeals",
+                        "audit": "Hide/restore are audited; the rating column has no appeal fact source (UPHELD belongs to content reports)"
+                    },
+                    "taxonomy": {
+                        "domain": "Topics / boards / announcements / activities / courses",
+                        "audit": "Publish and change actions are registered in the audit log (including activity creation: ACTIVITY_CREATE is registered)"
+                    }
+                },
+                "coverageStateCovered": "Covered",
+                "coverageStatePartial": "Partially covered",
+                "coverageStateNoBackend": "Backend not built"
             },
             "accessPolicy": {
                 "title": "Access Policy ",
@@ -1656,6 +2079,20 @@
                 "labelReason": "Change reason",
                 "reasonPlaceholder": "Why this change is being made (recorded in the audit log)",
                 "reasonRequired": "A change reason is required"
+            },
+            "riskAppeals": {
+                "statePending": "Pending decision",
+                "stateUpheld": "Original ruling upheld",
+                "stateOverturned": "Overturned as misjudgement",
+                "onlyPending": "Only appeals in PENDING state can be decided",
+                "noSelection": "No appeal selected",
+                "verdictTooShort": "The verdict must be at least 2 characters; it goes into the operation audit log",
+                "verdictTooLong": "The verdict can be at most 500 characters",
+                "idempotentNoop": "Server decided no change is needed (idempotent replay)",
+                "conflictReloaded": "This appeal was already decided by someone else; the list has been reloaded. Confirm against the latest state",
+                "verdictAccepted": "Verdict accepted (audit {audit}); {outcome}",
+                "outcomeUpheld": "risk flag upheld",
+                "outcomeOverturned": "recorded as an overturned misjudgement"
             },
             "secondhandProfile": {
                 "title": "Secondhand User 360° Profile (Viewing Is Audited)",
@@ -1726,7 +2163,9 @@
                 "colScore": "Score",
                 "colComment": "Comment",
                 "colRatingAt": "Rated At",
-                "promptFill": "Enter a user ID or phone number and fill in a viewing reason"
+                "promptFill": "Enter a user ID or phone number and fill in a viewing reason",
+                "phoneLookupFailed": "Locating by phone number failed; please check the input or permissions",
+                "profileLoadFailed": "Loading the profile failed. Please retry"
             },
             "secondhandReview": {
                 "title": "Secondhand Listing Review",
@@ -1749,7 +2188,22 @@
                 "conditionLikeNew": "Like New",
                 "conditionGood": "Good Condition",
                 "conditionFair": "Signs of Use",
-                "conditionBroken": "Faulty / For Parts"
+                "conditionBroken": "Faulty / For Parts",
+                "loadFailed": "Failed to load the queue, please retry",
+                "loadMoreFailed": "Failed to load more",
+                "noticeTitle": "Notice",
+                "approveConfirmTitle": "Approve and list",
+                "rejectConfirmTitle": "Reject listing",
+                "approveReasonPlaceholder": "e.g. condition matches the description, approved",
+                "rejectReasonPlaceholder": "e.g. photos do not match the actual item",
+                "reasonLengthInvalid": "Enter a review note of 4 to 200 characters",
+                "approvedToast": "Approved and listed.",
+                "rejectedToast": "Rejected.",
+                "decidedTitle": "Decision recorded",
+                "decisionFailedToast": "Failed to record the decision, please refresh and retry",
+                "decisionFailedTitle": "Decision failed",
+                "decisionMessage": "Listing “{title}”. The review note is stored with the decision in the audit record{seller}.",
+                "shownToSeller": ", and is shown to the seller"
             },
             "secondhandSettings": {
                 "title": "Secondhand Global Settings",
@@ -1814,7 +2268,16 @@
                 "planMonthly": "Monthly",
                 "planQuarterly": "Quarterly",
                 "planSemester": "Semester",
-                "planYearly": "Yearly"
+                "planYearly": "Yearly",
+                "loadFailed": "Failed to load settings, please retry",
+                "reasonHint": "Give a change reason of at least 4 characters; it is stored with the operation audit record.",
+                "reasonMissing": "Change reason is required",
+                "saveConfirm": "After saving, the config version moves from v{current} to v{next} and takes effect immediately. Changes to quotas or fee rules directly affect student listings and membership purchases. Confirm save?",
+                "saveConfirmTitle": "Confirm change",
+                "savedToast": "Saved. Current version is v{version}.",
+                "savedTitle": "Saved",
+                "saveFailedToast": "Failed to save, please retry",
+                "saveFailedTitle": "Save failed"
             },
             "security": {
                 "passwordTitle": "Change password",
@@ -1975,7 +2438,8 @@
                 "cancel": "Cancel",
                 "close": "Close",
                 "submit": "Submit",
-                "acknowledge": "Got it"
+                "acknowledge": "Got it",
+                "confirm": "Confirm"
             },
             "activities": {
                 "title": "Activities ",
@@ -1992,7 +2456,14 @@
                 "feeUnit": "0 = free",
                 "labelStartsAt": "Starts at",
                 "labelEndsAt": "Ends at",
-                "createHint": "Activities starting in the future are created as OPEN (signup opens on creation); location/cover have no storage and are omitted"
+                "createHint": "Activities starting in the future are created as OPEN (signup opens on creation); location/cover have no storage and are omitted",
+                "notIssued": "Not issued",
+                "free": "Free",
+                "titleRequired": "The title is required and must be at most 120 characters",
+                "timeRangeRequired": "Start and end time are required",
+                "endAfterStart": "The end time must be later than the start time",
+                "startInFuture": "The start time must be in the future: a period that has already started cannot open for sign-up",
+                "created": "Activity \"{title}\" created (OPEN)"
             },
             "announcements": {
                 "title": "Announcements ",
@@ -2012,7 +2483,15 @@
                 "labelPublishNow": "Publish immediately",
                 "dialogNote": "Turning off 'publish immediately' only creates a draft; audience and board targeting have no delivery sink today, so this page always sends ALL.",
                 "publish": "Publish",
-                "saveDraft": "Save draft"
+                "saveDraft": "Save draft",
+                "titleRequired": "The title cannot be empty",
+                "titleMax": "The title must be at most 120 characters",
+                "bodyRequired": "The body cannot be empty",
+                "offlineAtFormat": "The offline time must be RFC3339 with a timezone offset, e.g. 2026-10-01T16:00:00Z",
+                "repeatSuffix": "; this page has submitted {count} announcements (the server does not merge replays; one more row is one more fact)",
+                "outboxEffect": "the publish event goes through the Outbox and takes effect asynchronously",
+                "draftEffect": "the draft fact has been persisted",
+                "submitted": "Announcement submitted ({state}): {effect}{repeat}"
             },
             "auditLogs": {
                 "title": "Operation audit ",
@@ -2047,7 +2526,18 @@
                 "pickUp": "Pick up",
                 "downloadUnavailable": "Not issued on acceptance; once the job finishes use Pick up — the server re-signs a short-lived download URL on every request (URLs are never stored)",
                 "expiresAt": "Valid until",
-                "failureReason": "Failure reason: "
+                "failureReason": "Failure reason: ",
+                "actorNote": "By default only the audit facts of the currently signed-in admin are queried: the server reads an empty actorId as self, not as the whole platform.",
+                "queryNote": "Action name, time window and outcome are all evaluated server-side (verified against a real process: action is an exact match, a prefix or substring returns no rows; the time window compares as RFC3339) — after changing a condition, re-query with \"Query\" instead of filtering the loaded rows; the outcome dropdown is a discrete choice, so changing it re-queries immediately and never pairs an old cursor with a new condition.",
+                "outcomeNote": "\"Outcome\" comes from operation_audit.outcome (V28): denied = the gate rejected this action (missing MFA / wrong code, no cross-school permission, invalid approval reference);",
+                "unknownNote": "\"Inconclusive\" = the row was written before the column was added, so no outcome was persisted — it does not mean \"applied\". Both can be used directly as filter conditions (FAILED is not offered: this system does not write it today).",
+                "outcomeAppliedOption": "Applied",
+                "outcomeDeniedOption": "Denied (actions blocked by the gate)",
+                "outcomeUnknownOption": "Inconclusive (before V28)",
+                "actorIdFormat": "The operator account ID must have the UUIDv7 shape (e.g. 0197…-7…-…): the server rejects other values outright",
+                "timeWindowFormat": "The time window must be RFC3339 with a timezone offset, e.g. 2026-09-01T00:00:00Z",
+                "columnsRequired": "The column list is required (the server checks the masked columns against it and returns 400 when it is missing)",
+                "exportAccepted": "Export job accepted ({state})"
             },
             "boards": {
                 "title": "Boards ",
@@ -2062,7 +2552,12 @@
                 "slugHint": "The slug is the unique board key for your school (lowercase letters, digits, hyphens); duplicates get 409",
                 "labelRequiresVerification": "Verified students only",
                 "labelSortIndex": "Sort weight (0~10000)",
-                "descriptionGapNote": "Board description has no storage column yet, so the input is hidden per server facts"
+                "descriptionGapNote": "Board description has no storage column yet, so the input is hidden per server facts",
+                "localFilterLabel": "Local filter (name filtering applies to loaded rows only)",
+                "notIssued": "Not issued",
+                "nameRequired": "The board name is required and must be at most 32 characters",
+                "slugPattern": "The slug allows lowercase letters, digits and hyphens only (1-32 characters)",
+                "created": "Board \"{name}\" created"
             },
             "contentReview": {
                 "title": "Content review & moderation ",
@@ -2093,7 +2588,11 @@
                 "colVisibility": "Visibility",
                 "rejectNotify": "The rejection reason will be sent to the author (notifyAuthor=true by default)",
                 "bodyAuthorLabel": "Author:",
-                "bodyAuthorMasked": "— (snapshot masked or not issued)"
+                "bodyAuthorMasked": "— (snapshot masked or not issued)",
+                "reasonTemplates": "Ruling reason templates",
+                "reasonTplSpam": "Spam or ads",
+                "reasonTplHarass": "Harassment or abuse",
+                "reasonTplIllegal": "Illegal content"
             },
             "forumSettings": {
                 "title": "Forum settings ",
@@ -2148,7 +2647,19 @@
                 "auditPrefix": "Audit",
                 "auditMissing": "Audit log ID not backfilled (admin audit matrix pending integration)",
                 "authorLabel": "Author:",
-                "authorMasked": "— (snapshot masked or not issued)"
+                "authorMasked": "— (snapshot masked or not issued)",
+                "stateOpen": "Pending",
+                "stateFolded": "Folded",
+                "stateUpheld": "Report upheld",
+                "stateRejected": "Report rejected",
+                "reasonSpam": "Spam or ads",
+                "reasonHarass": "Harassment or abuse",
+                "reasonFraud": "Fraud or scam",
+                "reasonPrivacy": "Privacy leak",
+                "reasonIllegal": "Illegal or policy-violating",
+                "reasonOther": "Other",
+                "targetKindPost": "Post",
+                "targetKindComment": "Comment"
             },
             "courses": {
                 "title": "Courses ",
@@ -2177,7 +2688,21 @@
                 "receiptRows": "Rows",
                 "receiptImported": "Imported",
                 "receiptFailed": "Failed",
-                "receiptBatchNote": "The server backfills this 'batch ID' with batchKey (not a UUID); the error report URL is "
+                "receiptBatchNote": "The server backfills this 'batch ID' with batchKey (not a UUID); the error report URL is ",
+                "notPublished": "Not published",
+                "rowsNotJson": "The row array is not valid JSON",
+                "rowsNotArray": "The row array must be a JSON array",
+                "rowsEmpty": "At least one course row is required",
+                "rowsTooMany": "A single import accepts at most {max} rows",
+                "rowNotObject": "Row {line} is not an object",
+                "rowMissingCode": "Row {line} is missing courseCode",
+                "rowMissingName": "Row {line} is missing courseName",
+                "rowBadCredit": "credit on row {line} must be a non-negative number",
+                "rowBadParity": "weekParity on row {line} only supports ALL/ODD/EVEN",
+                "semesterCodeInvalid": "The semester code is required and must be at most 16 characters",
+                "semesterStartInvalid": "The semester start date must use the YYYY-MM-DD format",
+                "dryRunDoneToast": "Dry run finished (nothing was written)",
+                "importAcceptedTitle": "Import batch accepted"
             },
             "feedback": {
                 "title": "Feedback tickets ",
@@ -2195,7 +2720,13 @@
                 "dialogSubmittedAt": "Submitted at",
                 "labelReply": "Handling note (required, ≤4000 chars)",
                 "replyPlaceholder": "State the grounds and the action taken; this text currently only transits the request, is not stored, and is not visible to the user",
-                "confirmAction": "Confirm"
+                "confirmAction": "Confirm",
+                "acceptTicket": "Accept ticket",
+                "closeTicket": "Close ticket",
+                "stateNotActionable": "This action is not available in the current state",
+                "noteRequired": "The handling note cannot be empty (server-side non-empty check)",
+                "noteMaxLength": "The handling note must be at most 4000 characters",
+                "advanced": "Ticket state advanced to {state}; the handling note has been saved"
             },
             "login": {
                 "title": "Admin sign-in",
@@ -2239,7 +2770,8 @@
                 "forgotSubmitReset": "Reset password",
                 "forgotDoneTitle": "Password reset",
                 "forgotDoneMessage": "Sign in again with the new password; {revoked} device session(s) have been signed out.",
-                "forgotClose": "Back to sign-in"
+                "forgotClose": "Back to sign-in",
+                "revokeFailed": "Revoking the session did not complete; the local token has been cleared: {text}"
             },
             "orders": {
                 "title": "Orders ",
@@ -2262,7 +2794,37 @@
                 "labelCaseId": "Arbitration case no. caseId",
                 "caseIdPlaceholder": "The caseId of the order's arbitration case (after arbitration is filed in the mini program, it is the arbitrationCaseId of the order view)",
                 "labelRuling": "Ruling (ruling)",
-                "rulingPlaceholder": "Select a ruling"
+                "rulingPlaceholder": "Select a ruling",
+                "actionForceRefund": "Force refund",
+                "actionRelease": "Release funds",
+                "actionForceComplete": "Force complete",
+                "actionForceCancel": "Force cancel",
+                "actionClose": "Close order",
+                "actionArbitrate": "Arbitration verdict",
+                "actionEnforce": "Enforce verdict",
+                "rulingContinue": "Continue performance (no refund)",
+                "rulingRefundAll": "Full refund to the buyer",
+                "rulingRefundPart": "Partial refund (the remainder can still be released)",
+                "rulingReleaseAll": "Release directly to the seller",
+                "rulingReject": "Reject the application",
+                "actionNotAssembled": "This action is not assembled on the server: {blocked}",
+                "amountNotInteger": "{label} must be whole minor units (no decimals or minus sign)",
+                "amountNotPositive": "{label} must be greater than 0",
+                "amountExceedsOrder": "{label} must not exceed the order amount {total}",
+                "forceNeedApproval": "Forced actions require an approval ticket approvalId (the server answers 409 when it is missing, so this page never sends such a request)",
+                "reasonTooShort": "The operation reason must be at least 2 characters (it goes into the audit log)",
+                "reasonTooLong": "The operation reason can be at most 500 characters",
+                "labelRefundAmount": "Refund amount",
+                "caseIdRequired": "Arbitration verdict/enforcement requires a caseId (taken from the order view arbitrationCaseId)",
+                "rulingRequired": "An arbitration verdict requires a ruling to be selected",
+                "labelRulingRefund": "Refund amount in the verdict",
+                "conflictReloaded": "This order was already handled by someone else or its state changed; the list has been reloaded. Please act again against the latest state (nothing was executed this time)",
+                "idempotentNoop": "Server decided no change is needed (idempotent replay or already settled)",
+                "fundsRejected": "Rejected by the funds side: {detail}",
+                "noSelection": "No order selected",
+                "acceptedWithAudit": "Accepted ({state}); {audit}",
+                "auditNotBackfilled": "Audit log ID not backfilled (the admin audit matrix is not wired up yet)",
+                "auditPrefix": "audit {audit}"
             },
             "pageRelease": {
                 "title": "Page template releases ",
@@ -2279,7 +2841,24 @@
                 "dialogLockNote": "The optimistic-lock version is backfilled from the list row as-is; on mismatch the server returns 409",
                 "revisionPlaceholder": "Revision (integer)",
                 "labelReason": "Note (optional, ≤500 chars)",
-                "submitRelease": "Submit release order"
+                "submitRelease": "Submit release order",
+                "actionRollback": "Roll back page version",
+                "actionOffline": "Take page offline",
+                "actionPublish": "Publish page version",
+                "rollbackRevisionPlaceholder": "Revision to roll back to (required)",
+                "currentRevisionHint": "Current template version (read-only; not used to pick a target when taking offline)",
+                "publishRevisionPlaceholder": "Revision to publish (required)",
+                "actionNotAssembled": "This action is not assembled on the server: {blocked}",
+                "missingRevision": "This row has no revision number (contract violation); the action was blocked. Please refresh the list",
+                "noSelection": "No template selected",
+                "missingLockOrDraft": "This row is missing the template lock version or draft revision (contract violation). Please refresh the list",
+                "revisionNotNumeric": "The target revision must be a numeric string",
+                "revisionNotPositive": "The target revision must be a positive integer",
+                "alreadyLive": "v{target} is already the live revision; no need to publish it again",
+                "reasonTooLong": "The note can be at most 500 characters",
+                "receiptAccepted": "Release order {id} accepted, target v{revision} ({state})",
+                "effectiveAt": " · effective at {at}",
+                "effectivePending": " · effective time pending event backfill"
             },
             "ratings": {
                 "title": "Rating appeals ",
@@ -2301,7 +2880,12 @@
                 "newCommentPlaceholder": "1–1000 chars: the rewritten rating text",
                 "newCommentRequired": "Please enter the new rating text",
                 "editAuditNote": "Rewriting keeps a RATING_EDIT audit record and the original text is no longer shown; restore a hidden rating before rewriting it",
-                "editApplied": "Rating text rewritten"
+                "editApplied": "Rating text rewritten",
+                "hideRating": "Hide rating",
+                "restoreRating": "Restore rating",
+                "reasonMin": "The verdict basis must be at least 2 characters (recorded in the audit)",
+                "reasonMax": "The verdict basis must be at most 500 characters",
+                "applied": "Verdict applied: {state}"
             },
             "topic": {
                 "topicTitle": "Topic management",
@@ -2309,7 +2893,9 @@
                 "contentCount": "Contents",
                 "namePlaceholder": "1–64 characters; cannot be renamed after creation",
                 "createTopic": "Create topic",
-                "empty": "No topics yet"
+                "empty": "No topics yet",
+                "created": "Created \"{name}\"",
+                "existed": "\"{name}\" already exists (idempotent)"
             },
             "users": {
                 "title": "Users ",
@@ -2340,7 +2926,30 @@
                 "colSubmittedAt": "Submitted at",
                 "colMachine": "Machine review",
                 "viewBody": "View body",
-                "goReview": "Go to review"
+                "goReview": "Go to review",
+                "mfaGateIntro": "All five assembled actions on this page go through the same second-factor gate (AdminMfaService.requireSecondFactor):",
+                "mfaGateBody": "An administrator must have MFA bound first (otherwise 403 AUTH_MFA_REQUIRED), and the same code can only be used once within its 30-second window — two consecutive dispositions require waiting for a new code.",
+                "allVerifications": "All verification states",
+                "actionRevokeSessions": "Revoke sessions",
+                "actionGrantModerator": "Grant moderator",
+                "actionRevokeModerator": "Revoke moderator",
+                "grantRoleNote": "Only a platform administrator can grant admin roles (a school-level administrator always gets 403 ACCESS_DENIED: school level can only grant STUDENT).",
+                "actionResetPassword": "Reset password",
+                "localFilterNote": "Local filtering (the server does not filter by keyword; it applies only to already loaded rows)",
+                "actionBan": "Ban account",
+                "actionUnban": "Lift the ban",
+                "actionNotAssembled": "This action is not assembled on the server: {blocked}",
+                "closedNoActions": "Closed accounts no longer expose disposition actions",
+                "reasonTooShort": "The operation reason must be at least 2 characters (it goes into the audit log)",
+                "reasonTooLong": "The operation reason can be at most 500 characters",
+                "auditNotBackfilled": "Audit log ID not backfilled (the admin audit matrix is not wired up yet)",
+                "auditPrefix": "audit {audit}",
+                "pendingSecondApproval": "Registered, awaiting second approval",
+                "acceptedWithState": "Accepted ({state})",
+                "machineApproved": "Passed machine review",
+                "machineToHuman": "Escalated from machine review to a human",
+                "machineDowngraded": "Downgraded by machine review",
+                "badUserIdSkipped": "The userId in the link is malformed (contract requires UuidV7); the “posts by this author” query was skipped"
             },
             "verification": {
                 "title": "Student verification review ",
@@ -2716,7 +3325,22 @@
                     "product-gallery": "Product gallery",
                     "product-purchase-entry": "Native purchase entry",
                     "login-gate": "Login gate",
-                    "native-order-status": "Native order status"
+                    "native-order-status": "Native order status",
+                    "form-input": "Form input",
+                    "form-button": "Form button",
+                    "page-header": "Page header",
+                    "page-footer": "Bottom action bar",
+                    "quick-entry-grid": "Quick entry grid",
+                    "operation-slot": "Operation slot",
+                    "notice-bar": "Notice bar",
+                    "banner-carousel": "Carousel banner (direct URL)",
+                    "post-card": "Post card",
+                    "order-card": "Order card",
+                    "user-card": "User card",
+                    "topic-chip": "Topic chip",
+                    "stats-row": "Stats row",
+                    "price-tag": "Price tag",
+                    "status-pill": "Status pill"
                 },
                 "componentCategories": {
                     "basic": "Basic display",
@@ -3111,6 +3735,8 @@
                 "colRider": "Rider",
                 "colState": "State",
                 "colQualification": "Qualification",
+                "colServiceWindow": "Service window",
+                "colAllowedZone": "Allowed zone",
                 "colBalance": "Wallet available",
                 "noWallet": "Not opened",
                 "viewProfile": "Profile",
@@ -3153,7 +3779,66 @@
                 "confirmSuspend": "Confirm suspension",
                 "confirmSuspendLift": "Confirm lift",
                 "suspendHint": "During suspension the rider cannot take orders; the deadline must be later than now.",
-                "suspendLiftHint": "After lifting, the rider can immediately take orders again."
+                "suspendLiftHint": "After lifting, the rider can immediately take orders again.",
+                "qualify": "Adjust tier",
+                "qualifyTitle": "Adjust rider qualification tier",
+                "qualifyHint": "The qualification tier shares the same scale as the order rider requirement: BASIC(1) to VERIFIED(2) to PRO(3). Downgrades go through here as well (the rider no longer meets higher-tier orders). Previously qualification_level had only one write path (profile creation) and was always BASIC, so any order with requiredRiderTier 2 or above could never be accepted. Only approved profiles can be adjusted (pending or denied profiles return 409 asking for approval first); adjusting to the same tier is a no-op on the server and returns the current state without an error.",
+                "labelQualificationLevel": "Target tier",
+                "labelQualifyReason": "Reason",
+                "qualifyApprovalPlaceholder": "A second-confirmation approval ID is required (missing means server 409)",
+                "qualifyReasonPlaceholder": "2 to 500 characters, written to the operation audit",
+                "confirmQualify": "Confirm",
+                "unrestricted": "Unrestricted",
+                "crossMidnight": " (crosses midnight)",
+                "serviceWindow": "Window",
+                "serviceWindowTitle": "Configure rider service window",
+                "serviceWindowHint": "Minute-of-day window (0-1439), the same ruler as the campus zone gate: half-open [from, to), and from > to means it crosses midnight. An identical start and end is a zero-width window (effectively always closed) and is rejected with 400. Clearing both ends means unrestricted.",
+                "labelServiceWindowFrom": "Start time",
+                "labelServiceWindowTo": "End time (exclusive)",
+                "confirmServiceWindow": "Confirm",
+                "serviceZone": "Zone",
+                "serviceZoneTitle": "Configure rider allowed campus zone",
+                "serviceZoneHint": "When set, the order campus must have a zone with the same name that is currently open, otherwise the rider cannot accept that order. The zone name must already exist for this tenant (a wrong name returns 400). Leave empty to remove the restriction.",
+                "labelAllowedZone": "Zone name",
+                "allowedZonePlaceholder": "Leave empty for unrestricted; otherwise must match a configured campus zone name",
+                "confirmServiceZone": "Confirm"
+            },
+            "verificationReview": {
+                "rejectMaterialUnclear": "Material unreadable",
+                "rejectNotOurStudent": "Not a student of this school",
+                "rejectDuplicate": "Duplicate submission",
+                "rejectMaterialExpired": "Material expired",
+                "reasonOther": "Other",
+                "revokeGraduated": "Already graduated",
+                "revokeEnrollmentCancelled": "Enrollment cancelled",
+                "revokeFraudulent": "Verification obtained fraudulently",
+                "revokeIncorrect": "Verification is incorrect",
+                "typeStudentCard": "Student ID card",
+                "typeCampusCard": "Campus card",
+                "typeAdmissionLetter": "Admission letter / enrolment certificate",
+                "typeOfflineDesk": "Offline counter",
+                "typeEduEmail": "Education email",
+                "typeChsiScreenshot": "CHSI screenshot",
+                "overdue": "Overdue by {span}",
+                "remaining": "{span} left",
+                "evidenceNotConfigured": "The original evidence image is unavailable: this environment has no such capability assembled (CAPABILITY_NOT_CONFIGURED). It says nothing about whether this record has material.",
+                "evidenceMissing": "This record has no readable evidence material",
+                "actionApprove": "Approve student verification",
+                "actionReject": "Reject student verification",
+                "actionRevoke": "Revoke an approved verification",
+                "confirmApprove": "Confirm approval",
+                "confirmReject": "Confirm rejection",
+                "confirmRevoke": "Confirm revocation",
+                "missingLockVersion": "This record is missing its optimistic-lock version (contract violation); the action was blocked. Please refresh the list",
+                "stateNotActionable": "This action cannot be performed in the current state",
+                "noteTooLong": "The note can be at most 512 characters",
+                "otpTooLong": "The MFA code can be at most 16 characters",
+                "noteTooShort": "The review note must be at least 2 characters (it goes into the audit log)",
+                "expiresAtInvalid": "The verification expiry must use the YYYY-MM-DD format",
+                "rejectReasonRequired": "Select a rejection reason",
+                "revokeReasonRequired": "Select a revocation reason",
+                "submittedToast": "{action}: submitted (v{version})",
+                "conflictReloaded": "This verification record was already handled by another administrator (version conflict); the list has been reloaded. Retry against the latest state"
             },
             "withdrawals": {
                 "title": "Withdrawal Queue",
@@ -3167,7 +3852,17 @@
                 "colSettledAt": "Settled At",
                 "colFailureReason": "Rejection Reason",
                 "actionSettle": "Payout",
-                "actionReject": "Reject"
+                "actionReject": "Reject",
+                "pendingOnly": "Only payouts in PENDING state can be decided",
+                "promptComplete": "Payout note (required): payout = release the frozen slot and pay the user. This cannot be undone. The note is written to the operation audit and the funds settlement audit.",
+                "promptReject": "Rejection reason (required): rejection = unfreeze back to the user available balance (no payout). The reason is written to the operation audit and the funds settlement audit.",
+                "promptTitle": "{action} · payout {id}",
+                "confirmAction": "Confirm {action}",
+                "reasonPlaceholder": "Enter the reason (2-512 characters)",
+                "reasonLengthError": "The reason must be 2-512 characters",
+                "reasonLengthWarn": "The reason must be 2-512 characters (recorded in the operation and funds audits)",
+                "submitSuccess": "{action} submitted ({state})",
+                "alreadyHandled": "This payout has already been handled by someone else; the list has been refreshed"
             }
         }
     },

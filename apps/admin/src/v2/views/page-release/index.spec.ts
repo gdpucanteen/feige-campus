@@ -10,7 +10,7 @@ import { resolve } from 'node:path'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createGlobalConfig } from '@/test/mount-helper'
 import { V2ApiError } from '../../api/client'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
 type PageRow = Schemas['PageTemplate']
@@ -25,7 +25,6 @@ const mockElMessage = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info
 vi.mock('element-plus', () => ({ ElMessage: mockElMessage }))
 
 // 页面文案已接 vue-i18n（admin.v2.*）；测试挂载器不装真 i18n，按全仓惯例 mock 成恒等 t()
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
 
 const PAGE_ID = '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001'
 
@@ -73,7 +72,7 @@ beforeEach(() => {
 
 it('renders one enabled offline action per page row', async () => {
   const wrapper = await mountPage()
-  const offlineButtons = wrapper.findAll('button').filter((button) => button.text() === 'admin.v2.pageRelease.offline')
+  const offlineButtons = wrapper.findAll('button').filter((button) => button.text() === '下线')
   expect(offlineButtons.length).toBeGreaterThan(0)
   expect(offlineButtons.every((button) => button.attributes('disabled') === undefined)).toBe(true)
   const source = readFileSync(resolve(process.cwd(), 'src/v2/views/page-release/index.vue'), 'utf8')

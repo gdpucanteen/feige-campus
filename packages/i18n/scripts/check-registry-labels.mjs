@@ -79,7 +79,7 @@ function check(what, ok, detail) {
   const src = read(path.join(lowcodeDir, 'component-registry.ts'))
   const items = blocks(src, "componentType: '([^']+)'")
   for (const item of items) set(`componentNames.${item.id}`, field(item.text, 'displayName'))
-  check('组件 displayName', items.length === 30, `抽到 ${items.length} 条（期望 30）`)
+  check('组件 displayName', items.length === 45, `抽到 ${items.length} 条（期望 45）`)
 }
 
 // ---------- 2. 动作：actionNames.<type> / actionDescs.<type> / actionFieldLabels.<type>.<key> ----------
