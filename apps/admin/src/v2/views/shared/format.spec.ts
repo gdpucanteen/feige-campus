@@ -68,8 +68,18 @@ describe('金额与基点口径', () => {
 })
 
 describe('时刻与掩码', () => {
-  it('RFC3339 只截断展示，不做时区换算承诺', () => {
-    expect(formatRfc3339('2026-09-18T02:30:00Z')).toBe('2026-09-18 02:30')
+  it('RFC3339 按本地时区换算展示（偏移必须被尊重，不得截断冒充本地时间）', () => {
+    // 同一 UTC 墙上时刻、不同偏移 ⇒ 绝对时刻不同 ⇒ 必须渲染出不同文本。
+    // 旧实现 `value.slice(0, 16)` 会把两者都渲染成 `2026-09-18 02:30`——正是 FE-1「东八区慢 8 小时」。
+    expect(formatRfc3339('2026-09-18T02:30:00Z'))
+      .not.toBe(formatRfc3339('2026-09-18T02:30:00+08:00'))
+    // 形状恒为 `YYYY-MM-DD HH:mm`，且等于该绝对时刻在本机时区的墙上时间（断言与运行机器时区无关）。
+    const d = new Date('2026-09-18T02:30:00Z')
+    const pad = (n: number) => String(n).padStart(2, '0')
+    const local = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+    expect(formatRfc3339('2026-09-18T02:30:00Z')).toBe(local)
+    // 非法串原样回退（不吞错），缺席仍回空串。
+    expect(formatRfc3339('not-a-time')).toBe('not-a-time')
     expect(formatRfc3339(undefined)).toBe('')
   })
 

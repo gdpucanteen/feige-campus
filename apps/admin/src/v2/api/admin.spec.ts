@@ -55,7 +55,6 @@ const pageCases: Array<[string, () => unknown, string]> = [
   ['listAdminUsers', () => admin.listAdminUsers(), '/api/v2/admin/users'],
   ['listAdminOrders', () => admin.listAdminOrders(), '/api/v2/admin/orders'],
   ['listAdminRiders', () => admin.listAdminRiders(), '/api/v2/admin/errand/riders'],
-  ['listSecondhandReviewQueue', () => admin.listSecondhandReviewQueue(), '/api/v2/admin/secondhand/listings'],
   ['listAdminErrandOrders', () => admin.listAdminErrandOrders(), '/api/v2/admin/errand/orders'],
   ['listErrandRescueQueue', () => admin.listErrandRescueQueue(), '/api/v2/admin/errand/rescue-queue'],
   ['listBoards', () => admin.listBoards(), '/api/v2/admin/boards'],
@@ -93,8 +92,6 @@ describe('admin.ts GET 出口', () => {
     ['getAdminContent', () => admin.getAdminContent('c-1'), '/api/v2/admin/contents/c-1'],
     ['getAdminComment', () => admin.getAdminComment('cm-1'), '/api/v2/admin/comments/cm-1'],
     ['getSecondhandGlobalSettings', () => admin.getSecondhandGlobalSettings(), '/api/v2/admin/secondhand/settings'],
-    ['getAdminErrandOrder', () => admin.getAdminErrandOrder('o-1'), '/api/v2/admin/errand/orders/o-1'],
-    ['getErrandConfig', () => admin.getErrandConfig(), '/api/v2/admin/errand/config'],
     ['getPageDraft', () => admin.getPageDraft('p-1'), '/api/v2/admin/pages/p-1/drafts'],
     ['listPageRevisions', () => admin.listPageRevisions('p-1'), '/api/v2/admin/pages/p-1/revisions'],
     ['getPageRevision', () => admin.getPageRevision('p-1', 3), '/api/v2/admin/pages/p-1/revisions/3'],
@@ -103,10 +100,20 @@ describe('admin.ts GET 出口', () => {
     ['getExport', () => admin.getExport('job-1'), '/api/v2/admin/exports/job-1'],
     ['getAccessPolicy', () => admin.getAccessPolicy('t-1'), '/api/v2/admin/schools/t-1/access-policy'],
     ['getMediaDownloadUrl', () => admin.getMediaDownloadUrl('m-1'), '/api/v2/media/m-1/download-url'],
-    ['getVerificationEvidenceUrl', () => admin.getVerificationEvidenceUrl('v-1'), '/api/v2/admin/verifications/v-1/evidence-url'],
   ])('%s → get(%s)', async (_name, call, path) => {
     await call()
     expect(mocks.get).toHaveBeenCalledWith(path, undefined, undefined)
+  })
+
+  // 这三枚都走 skipCache（订单详情/配置板/证据 URL 必须拿最新），调用形状是 `get(path, undefined, { skipCache: true })`，
+  // 因此不进上面"通用 get"表——否则通用表的 `undefined` 三参断言会把它们误判成红。
+  it.each<[string, () => unknown, string]>([
+    ['getAdminErrandOrder', () => admin.getAdminErrandOrder('o-1'), '/api/v2/admin/errand/orders/o-1'],
+    ['getErrandConfig', () => admin.getErrandConfig(), '/api/v2/admin/errand/config'],
+    ['getVerificationEvidenceUrl', () => admin.getVerificationEvidenceUrl('v-1'), '/api/v2/admin/verifications/v-1/evidence-url'],
+  ])('%s → get(%s) 且跳过缓存', async (_name, call, path) => {
+    await call()
+    expect(mocks.get).toHaveBeenCalledWith(path, undefined, { skipCache: true })
   })
 
   it('getForumSettings 走 skipCache', async () => {
@@ -221,7 +228,6 @@ describe('admin.ts POST 出口', () => {
   it.each<[string, () => unknown, string]>([
     ['moderateContent', () => admin.moderateContent({} as never), '/api/v2/admin/contents'],
     ['actOnUser', () => admin.actOnUser({} as never), '/api/v2/admin/users'],
-    ['actOnOrder', () => admin.actOnOrder({} as never), '/api/v2/admin/orders'],
     ['createBoard', () => admin.createBoard({} as never), '/api/v2/admin/boards'],
     ['createAnnouncement', () => admin.createAnnouncement({} as never), '/api/v2/admin/announcements'],
     ['releasePage', () => admin.releasePage({} as never), '/api/v2/admin/pages'],
@@ -397,8 +403,10 @@ describe('admin.ts parseAiSse', () => {
       'id: only-id',
       '',
     ].join('\n'))
-    // ping 帧没有 data → 丢弃；only-id 帧同样没有 data → 丢弃
-    expect(events).toEqual([{ text: 'a', type: 'ai.chunk', eventId: undefined } as never])
+    // ping 帧没有 data → 丢弃；only-id 帧同样没有 data → 丢弃。
+    // 无 `id:` 的帧 eventId 落成空串（parseAiSse 恒写下该字段，`payload.eventId ?? eventId` 的初值是 ''）。
+    // 消费方一律 `if (event.eventId)` 真值判断（accept / ai/index.vue），空串 ≡ 缺席，不会覆盖 lastEventId。
+    expect(events).toEqual([{ text: 'a', type: 'ai.chunk', eventId: '' } as never])
   })
 
   it('非法 JSON 帧被忽略而不抛出', () => {

@@ -95,6 +95,9 @@ vi.mock('echarts/components', () => ({
   LegendComponent: {},
   TitleComponent: {},
   DataZoomComponent: {},
+  // 数据看板（dashboard/index.vue）按需注册到 AxisPointerComponent；替身必须镜像真实模块的导出，
+  // 否则挂载时 `echarts.use([...])` 读到 undefined，冒烟红在"视图不可挂载"而不是真实缺陷上。
+  AxisPointerComponent: {},
 }))
 vi.mock('vue-i18n', () => ({
   // te：注册表派生标签的键存在性判定（index.vue registryLabel）。冒烟测试无消息表，

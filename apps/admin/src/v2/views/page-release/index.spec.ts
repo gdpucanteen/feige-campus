@@ -170,8 +170,13 @@ describe('页面模板发布页（V2）', () => {
     expect(pending).toContain('已受理')
     expect(pending).toContain('生效时刻待事件回填')
     expect(pending).not.toContain('undefined')
-    expect(wrapper.vm.receiptText(receipt({ state: 'PUBLISHED', publishedAt: '2026-09-20T04:00:00Z' })))
-      .toContain('生效时刻 2026-09-20 04:00')
+    // 生效时刻按本地时区展示（FE-1：不得把 UTC 串截断冒充本地时间），期望值由同一瞬时构造，与机器时区无关。
+    const publishedAt = '2026-09-20T04:00:00Z'
+    const d = new Date(publishedAt)
+    const pad = (n: number) => String(n).padStart(2, '0')
+    const local = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+    expect(wrapper.vm.receiptText(receipt({ state: 'PUBLISHED', publishedAt })))
+      .toContain(`生效时刻 ${local}`)
     wrapper.unmount()
   })
 

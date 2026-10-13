@@ -246,7 +246,7 @@
                   @click.stop="toggleNode(row.id)"
                 >{{ isNodeOpen(row.id) ? '▾' : '▸' }}</button>
                 <span v-else class="pe3__tree-toggle pe3__tree-toggle--spacer" />
-                <span class="pe3__node-name">{{ (row.isContainer ? pe('tree.containerLabel') : row.componentType) }} · {{ row.id }}</span>
+                <span class="pe3__node-name">{{ (row.isContainer ? pe('tree.containerLabel') : componentNameOf(row.componentType)) }} · {{ row.id }}</span>
               </span>
               <span class="pe3__node-actions">
                 <el-button :title="pe('tree.moveUp')" @click.stop="move(row.id, -1)">↑</el-button>
@@ -1331,7 +1331,9 @@ async function refreshDraftOptions(): Promise<void> {
       label: `${item.name || item.key}（${item.key} · ${item.state}）`,
     }))
   } catch {
+    // 静默清空会让管理员把「403/网络失败」读成「我一条草稿都没有」——失败必须可见。
     draftOptions.value = []
+    ElMessage.warning(pe('messages.draftLoadFailed'))
   }
 }
 
@@ -1676,7 +1678,7 @@ const selectedBreadcrumb = computed<Array<{ id: string; label: string; kind: 're
   ): void => {
     for (const node of nodes) {
       if (found) return
-      const next = [...trail, { id: node.id, label: `${node.componentType} · ${node.id}`, kind: 'node' as const }]
+      const next = [...trail, { id: node.id, label: `${componentNameOf(node.componentType)} · ${node.id}`, kind: 'node' as const }]
       if (node.id === target) {
         found = next
         return
@@ -2264,7 +2266,10 @@ async function fetchAssetsPage(cursor: string): Promise<void> {
 
 function onLoadMoreAssets(): void {
   const picker = assetPicker.value
-  if (picker?.nextCursor) void fetchAssetsPage(picker.nextCursor)
+  // 重入守卫：`fetchAssetsPage` 是纯追加（`[...picker.items, ...items]`）且不带请求代次，
+  // 请求在途时再点一次会带**同一个 cursor** 追加两遍同一页 ⇒ 列表出现重复项。
+  // 按钮的 `:disabled="assetPicker?.loading"` 只在本次渲染提交后生效，连点/回车可穿过它。
+  if (picker?.nextCursor && !picker.loading) void fetchAssetsPage(picker.nextCursor)
 }
 
 function onChooseAsset(item: { id: string }): void {
@@ -2555,7 +2560,7 @@ const bindingEligibleNodes = computed<EligibleBindingNode[]>(() => {
     for (const node of region.nodes) {
       const resolution = resolveComponent(node.componentType)
       if (resolution.status === 'ok' && resolution.manifest.dataBindingSchema) {
-        out.push({ id: node.id, label: `${node.id}（${node.componentType}）` })
+        out.push({ id: node.id, label: `${node.id}（${componentNameOf(node.componentType)}）` })
       }
     }
   }
@@ -2565,7 +2570,7 @@ const bindingEligibleNodes = computed<EligibleBindingNode[]>(() => {
 function nodeLabel(nodeId: string): string {
   for (const region of nodeSummaries.value) {
     const node = region.nodes.find((n) => n.id === nodeId)
-    if (node) return `${node.id}（${node.componentType}）`
+    if (node) return `${node.id}（${componentNameOf(node.componentType)}）`
   }
   return nodeId
 }
@@ -2686,7 +2691,7 @@ function openH5Preview(): void {
   window.setTimeout(postPreviewState, 800)
 }
 
-async function persistDraft(): Promise<{ pageId: string; revision: number; version: number }> {
+async function persistDraft(): Promise<{ pageId: string; revision: number; version: number | null }> {
   if (!page.value || saving.value) throw new Error('page is not ready')
   if (!selectedPageRoute.value) {
     ElMessage.error(pe('messages.pageKeyNotRegisteredShort'))
@@ -2711,18 +2716,21 @@ async function persistDraft(): Promise<{ pageId: string; revision: number; versi
         schema,
       })
     serverPageId.value = draft.pageId
-    serverVersion.value = draft.version ?? draft.revision
+    // `version`(模板头乐观锁) 与 `revision`(草稿修订号) 是**两条独立的计数线**（契约 PageDraft 说明）。
+    // 此前写成 `draft.version ?? draft.revision`：一旦 version 缺位就把 revision 当乐观锁令牌发出去，
+    // 服务端按模板头版本 CAS 必然失败 ⇒ 谎报"已被他人修改"。缺位就是缺位，不下发语义不同的值。
+    serverVersion.value = draft.version ?? null
     serverRevision.value = draft.revision
     markSaved()
     void refreshDraftOptions()
     void refreshServerRevisions()
     recordSavedPoint(draft.pageId, {
       revision: draft.revision,
-      version: draft.version ?? draft.revision,
+      version: draft.version ?? null,
       savedAt: new Date().toISOString(),
       schema,
     })
-    return { pageId: draft.pageId, revision: draft.revision, version: draft.version ?? draft.revision }
+    return { pageId: draft.pageId, revision: draft.revision, version: draft.version ?? null }
   } catch (error) {
     const errorRecord = error && typeof error === 'object' ? error as { httpStatus?: unknown; status?: unknown } : {}
     const status = typeof errorRecord.httpStatus === 'number'
@@ -2762,6 +2770,14 @@ async function saveAndPublish(): Promise<void> {
   if (!page.value || saving.value) return
   try {
     const draft = await persistDraft()
+    // 契约把 PageReleaseRequest.expectedVersion 列为必填（模板头乐观锁），而此刻草稿已 append 成功。
+    // 回执没带 version 时**不能**拿 revision 顶替（另一条计数线，服务端 CAS 必失败 ⇒ 谎报并发冲突）；
+    // 也不能谎报"保存失败"骗管理员重存——草稿线是 append-only，重存会白白多出一条修订。
+    // 如实告知：草稿已保存，但这次不发布。
+    if (draft.version === null) {
+      ElMessage.warning(pe('messages.draftSaved', { revision: draft.revision }))
+      return
+    }
     const receipt = await releasePage({
       pageId: draft.pageId,
       action: 'PUBLISH',
@@ -2781,7 +2797,7 @@ async function loadExistingDraft(pageId: string): Promise<void> {
     const loaded = editor.loadFromJson(draft.schema)
     if (!loaded.ok) throw new Error(loaded.message)
     serverPageId.value = draft.pageId
-    serverVersion.value = draft.version ?? draft.revision
+    serverVersion.value = draft.version ?? null
     serverRevision.value = draft.revision
     syncMetaDrafts()
   } catch (error) {
@@ -2820,7 +2836,8 @@ const SAVED_POINTS_LIMIT = 10
 const SAVED_POINTS_PAGE_LIMIT = 20
 interface SavedPoint {
   revision: number
-  version: number
+  /** 保存时的模板头乐观锁版本；草稿回执未下发时为 null（**不**用 revision 顶替）。 */
+  version: number | null
   savedAt: string
   schema: string
 }
@@ -2906,7 +2923,7 @@ async function onLoadServerRevision(revision: number): Promise<void> {
     const loaded = editor.loadFromJson(draft.schema)
     if (!loaded.ok) throw new Error(loaded.message)
     // version 是当前模板头乐观锁：载回历史修订后再保存可干净地追加为新修订
-    serverVersion.value = draft.version ?? draft.revision
+    serverVersion.value = draft.version ?? null
     serverRevision.value = revision
     dirty.value = true
     syncMetaDrafts()

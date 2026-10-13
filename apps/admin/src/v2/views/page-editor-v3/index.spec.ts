@@ -265,6 +265,23 @@ describe('PageEditorV3', () => {
     wrapper.unmount()
   })
 
+  it('草稿回执缺模板头 version 时不发布：不得拿 revision 冒充 expectedVersion（P3-2）', async () => {
+    // 契约 `PageDraft.required = [pageId, revision, state]`：version 可选。旧实现在此回退成
+    // `draft.version ?? draft.revision`，把 revision（草稿修订号）当**模板头乐观锁**发给 PUBLISH
+    // ⇒ 服务端按模板头版本 CAS 必然失败 ⇒ 谎报"已被他人修改"。本用例钉住"缺位即不发布"。
+    mocks.createPageDraft.mockResolvedValue({ pageId: 'p1', revision: 1, state: 'DRAFT' })
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await wrapper.find('[data-test="save-publish"]').trigger('click')
+    await flushPromises()
+
+    expect(mocks.createPageDraft).toHaveBeenCalledTimes(1)
+    expect(mocks.releasePage).not.toHaveBeenCalled()
+    // 草稿确实已 append 成功：不能谎报"保存失败"让管理员重存（append-only，会多出一条修订）。
+    expect(mockElMessage.warning).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
   it('存在校验错误时保存被阻断（失败可见，不发请求）', async () => {
     const wrapper = await mountEditor()
     await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
@@ -587,6 +604,16 @@ describe('PageEditorV3', () => {
     await flushPromises()
 
     expect(mocks.listPages).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it('“打开已有页面”下拉加载失败时明确提示，不静默清空（P3-3）', async () => {
+    // 静默清空会让管理员把 403/网络失败读成"我一条草稿都没有"（失败零反馈，与 P3-2 同族）。
+    mocks.listPages.mockRejectedValue(new Error('403'))
+    const wrapper = await mountEditor()
+    await flushPromises()
+
+    expect(mockElMessage.warning).toHaveBeenCalledWith(expect.stringContaining('草稿加载失败'))
     wrapper.unmount()
   })
 
@@ -1146,6 +1173,49 @@ describe('PageEditorV3', () => {
     wrapper.unmount()
   })
 
+  it('素材选择器「加载更多」有重入守卫：请求在途时连点只发一次（P2 回归）', async () => {
+    // 手写分页 + 纯追加（`[...picker.items, ...items]`）+ 无请求代次：在途期间再点会带**同一个 cursor**
+    // 追加两遍同一页 ⇒ 列表出现重复项。按钮 disabled 要等本次渲染提交，连点/回车能穿过它。
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await wrapper.find('[data-node-id="home-banner"]').trigger('click')
+
+    mocks.listAdminMedia.mockResolvedValueOnce({
+      items: [{ id: '0197aaaa-0000-7000-8000-000000000001', mimeType: 'image/png', sizeBytes: 1024, createdAt: '2026-10-07T01:00:00Z' }],
+      nextCursor: 'cursor-page-2',
+      hasMore: true,
+    })
+    await wrapper.find('[data-test="asset-pick-0-assetId"]').trigger('click')
+    await flushPromises()
+
+    // 第二页请求**悬挂**（不 resolve），把 picker 钉在 loading=true 的"在途"态。
+    let releaseSecond!: (value: unknown) => void
+    mocks.listAdminMedia.mockImplementationOnce(() => new Promise((resolve) => { releaseSecond = resolve }))
+
+    const callsBefore = mocks.listAdminMedia.mock.calls.length
+    // 关键：**不 await** 三次派发。真实连点就是"Vue 还没提交 DOM 更新（disabled 尚未生效）时
+    // 第二次 click 已经派发"；若逐次 await，disabled 先生效，缺陷永远被掩盖（本用例首版即栽在这里，
+    // 变异验证时缺陷态仍全绿 ⇒ 不是护栏）。
+    const moreBtn = wrapper.find('[data-test="asset-picker-more"]')
+    void moreBtn.trigger('click')
+    void moreBtn.trigger('click')
+    void moreBtn.trigger('click')
+    await flushPromises()
+    // 守卫生效：三次点击只产生一次请求（否则同 cursor 会被追加三遍）
+    expect(mocks.listAdminMedia.mock.calls.length).toBe(callsBefore + 1)
+
+    releaseSecond({
+      items: [{ id: '0197cccc-0000-7000-8000-000000000003', mimeType: 'image/webp', sizeBytes: 512, createdAt: '2026-10-05T01:00:00Z' }],
+      nextCursor: null,
+      hasMore: false,
+    })
+    await flushPromises()
+
+    const optionKeys = wrapper.findAll('[data-test^="asset-option-"]').map((el) => el.attributes('data-test'))
+    expect(optionKeys.filter((key) => key === 'asset-option-0197cccc-0000-7000-8000-000000000003')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
   it('3.1 嵌套容器：面板插入容器、选中容器内插入子节点、拖拽进容器', async () => {
     const wrapper = await mountEditor()
     await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
@@ -1188,11 +1258,25 @@ describe('PageEditorV3', () => {
     const breadcrumb = wrapper.find('[data-test="selected-breadcrumb"]')
     expect(breadcrumb.exists()).toBe(true)
     expect(breadcrumb.text()).toContain('区域 · header-region')
-    expect(breadcrumb.text()).toContain('container · container')
-    expect(breadcrumb.text()).toContain('badge · badge')
+    // 祖先链的节点名走 componentNameOf()（i18n 出口），不再直渲注册表原文 componentType——
+    // 后者在 en/ja/tw 下会漏语言（P3-1）。id 仍是原文，用于精确定位。
+    expect(breadcrumb.text()).toContain('容器 · container')
+    expect(breadcrumb.text()).toContain('标签 · badge')
     await wrapper.find('[data-test="breadcrumb-container"]').trigger('click')
     await flushPromises()
     expect(wrapper.vm.selectedNodeId).toBe('container')
+    wrapper.unmount()
+  })
+
+  it('页面树叶子行渲染组件显示名而非注册表原文（P3-1：en/ja/tw 不漏语言）', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await flushPromises()
+
+    const titleRow = wrapper.findAll('.pe3__node-row')
+      .find((row) => row.attributes('data-node-id') === 'home-title')!
+    expect(titleRow.text()).toContain('文本 · home-title')
+    expect(titleRow.text()).not.toContain('text · home-title')
     wrapper.unmount()
   })
 
