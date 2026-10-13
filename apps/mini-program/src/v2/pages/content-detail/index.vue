@@ -126,8 +126,14 @@
         </view>
 
         <!-- 媒体：右缩进卡（与头像列对齐）；多图为横向轮播（threads.com 实测：单张 ~56% 宽 3:4、
-             下一张露边、首图带 1/N 计数胶囊）；失败渲染占位 -->
-        <view v-if="mediaViews.length > 0" class="v2-detail__media" :class="{ 'v2-detail__media--multi': mediaViews.length > 1 }">
+             下一张露边、首图带 1/N 计数胶囊）；失败渲染占位。
+             手势只认双击点赞（F3 §5.1 第 7 条）——此处不绑长按、单击也无其他语义，故不与任何动作并列。 -->
+        <view
+          v-if="mediaViews.length > 0"
+          class="v2-detail__media"
+          :class="{ 'v2-detail__media--multi': mediaViews.length > 1 }"
+          @tap="onMediaTap"
+        >
           <scroll-view v-if="mediaViews.length > 1" class="v2-detail__media-scroll" scroll-x :show-scrollbar="false">
             <view v-for="(media, index) in mediaViews" :key="media.mediaId" class="v2-detail__media-cell">
               <image
@@ -1118,6 +1124,41 @@ async function likeContent(): Promise<void> {
   }
 }
 
+// ---------- 媒体双击点赞（F3 §5.1 第 7 条）：三种手势互不误触 ----------
+
+/** 双击判定窗口：两次点击间隔 ≤ 该值算一次双击，与主流客户端一致。 */
+const MEDIA_DOUBLE_TAP_MS = 300
+/** 上一次媒体点击时刻；0 表示"没有待配对的上一击"（初值 / 已配对 / 超窗后都回到 0）。 */
+let lastMediaTapAt = 0
+
+/**
+ * 媒体区手势：只认双击。
+ *
+ * <p>为什么要在这里做手势分层：媒体区此前没有任何手势，而三种语义必须各归其位——
+ * 媒体=双击点赞、主帖动作行=tap 主档 / longpress 弹出档位面板、评论=tap 点赞 /
+ * longpress 菜单。任何一处都不并列两种动作，就不存在"长按顺带点了赞"这类误触。
+ *
+ * <p>为什么不用框架的 dblclick：weapp 没有该事件，H5 与小程序必须共用同一条判定，
+ * 否则两端行为分叉——测试也只可能覆盖其中一端。
+ */
+function onMediaTap(): void {
+  const now = Date.now()
+  const isDouble = lastMediaTapAt !== 0 && now - lastMediaTapAt <= MEDIA_DOUBLE_TAP_MS
+  // 配对成功后清零：三连击不会被算成"第二对"；超窗后也自然回到"待配对"。
+  lastMediaTapAt = isDouble ? 0 : now
+  if (!isDouble) return
+  void doubleTapLike()
+}
+
+/** 双击点赞：幂等点亮主档。已点亮则忽略——双击的语义是"赞"，不是"切换"。 */
+async function doubleTapLike(): Promise<void> {
+  const kind = primaryKind.value
+  if (!contentId.value || likeSubmitting.value) return
+  // 已点亮直接返回：否则双击的第二下会把刚点上的赞取消掉。
+  if (reactionByKind.value[kind]) return
+  await likeContent()
+}
+
 /** 评论表态（论坛审查：契约 Comment.reactionCount 此前 UI 未消费）；会话内双态，口径同点赞。 */
 const commentLikedReactions = shallowRef<Record<string, string>>({})
 const commentLikeSubmitting = shallowRef<Record<string, boolean>>({})
@@ -2100,6 +2141,8 @@ defineExpose({
   toggleFollow,
   startDm,
   likeContent,
+  onMediaTap,
+  doubleTapLike,
   openReactionPanel,
   closeReactionPanel,
   pickReaction,

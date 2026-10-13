@@ -1421,4 +1421,117 @@ describe('v2 内容详情页', () => {
     expect(vm.comments.map((item) => item.id)).toEqual(['cm-new-1'])
     wrapper.unmount()
   })
+
+  // ---------- 媒体双击点赞（F3 §5.1 第 7 条：双击 / 长按 / 普通点击互不误触） ----------
+
+  it('双击媒体 → 主档点赞一次，计数以服务端 totalCounter 为准', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.react.mockResolvedValue({ id: 'r-1', targetType: 'CONTENT', targetId: 'ct-1', kind: 'LIKE', totalCounter: 9, createdAt: '2026-09-20T08:00:00Z' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { onMediaTap: () => void; content: { stats?: { reactionCount?: number } } | null }
+
+    vi.useFakeTimers()
+    vi.setSystemTime(1_000_000)
+    vm.onMediaTap()
+    vi.setSystemTime(1_000_150)
+    vm.onMediaTap()
+    vi.useRealTimers()
+    await flushPromises()
+
+    expect(contentApi.react).toHaveBeenCalledTimes(1)
+    expect(contentApi.react).toHaveBeenCalledWith({ targetType: 'CONTENT', targetId: 'ct-1', kind: 'LIKE' })
+    expect(vm.content?.stats?.reactionCount).toBe(9)
+    wrapper.unmount()
+  })
+
+  it('媒体单击不点赞', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { onMediaTap: () => void }
+
+    vi.useFakeTimers()
+    vi.setSystemTime(1_000_000)
+    vm.onMediaTap()
+    vi.useRealTimers()
+    await flushPromises()
+
+    expect(contentApi.react).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('媒体两击超出双击窗口 → 不点赞，且后一击重新起算', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.react.mockResolvedValue({ id: 'r-1', targetType: 'CONTENT', targetId: 'ct-1', kind: 'LIKE', totalCounter: 9, createdAt: '2026-09-20T08:00:00Z' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { onMediaTap: () => void }
+
+    vi.useFakeTimers()
+    vi.setSystemTime(1_000_000)
+    vm.onMediaTap()
+    // 400ms > 300ms 窗口：配不上，第一击作废
+    vi.setSystemTime(1_000_400)
+    vm.onMediaTap()
+    vi.useRealTimers()
+    await flushPromises()
+    expect(contentApi.react).not.toHaveBeenCalled()
+
+    // 作废后第二击成为新的"待配对"，其 200ms 后的第三击应配成双击
+    vi.useFakeTimers()
+    vi.setSystemTime(1_000_600)
+    vm.onMediaTap()
+    vi.useRealTimers()
+    await flushPromises()
+    expect(contentApi.react).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('连击只算一次赞：配对成功后清零，第三击只作新的"第一击"', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    // 点赞被拒 → reactionByKind 始终为空，于是"已点亮守卫"不会吸收后续连击，
+    // 第三击是否被配对就只取决于"配对后有没有清零"，本用例才真正测到那一支。
+    contentApi.react.mockRejectedValue(apiError('REACTION_REJECTED', '表态失败', 403))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { onMediaTap: () => void }
+
+    vi.useFakeTimers()
+    vi.setSystemTime(3_000_000)
+    vm.onMediaTap()
+    vi.setSystemTime(3_000_100)
+    vm.onMediaTap() // 与上一击配对 → 第 1 次触发（本条被拒）
+    // 必须先让第 1 次请求走完：否则 likeSubmitting 仍为 true，第三击会被它挡掉，
+    // 看不出"配对后有没有清零"，变异就成了 no-op。
+    vi.useRealTimers()
+    await flushPromises()
+    vi.useFakeTimers()
+    vi.setSystemTime(3_000_200)
+    vm.onMediaTap() // 未清零的话会再与上一击配成"第二对"
+    vi.useRealTimers()
+    await flushPromises()
+
+    expect(contentApi.react).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('已点亮后双击媒体不取消（双击语义是"赞"，不是"切换"）', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.react.mockResolvedValue({ id: 'r-1', targetType: 'CONTENT', targetId: 'ct-1', kind: 'LIKE', totalCounter: 9, createdAt: '2026-09-20T08:00:00Z' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { onMediaTap: () => void; likeContent: () => Promise<void>; content: { stats?: { reactionCount?: number } } | null }
+
+    await vm.likeContent()
+    expect(contentApi.react).toHaveBeenCalledTimes(1)
+
+    vi.useFakeTimers()
+    vi.setSystemTime(2_000_000)
+    vm.onMediaTap()
+    vi.setSystemTime(2_000_100)
+    vm.onMediaTap()
+    vi.useRealTimers()
+    await flushPromises()
+
+    expect(contentApi.removeReaction).not.toHaveBeenCalled()
+    expect(contentApi.react).toHaveBeenCalledTimes(1)
+    expect(vm.content?.stats?.reactionCount).toBe(9)
+    wrapper.unmount()
+  })
 })
