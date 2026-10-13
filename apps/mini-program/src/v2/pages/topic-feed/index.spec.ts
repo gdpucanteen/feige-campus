@@ -1,5 +1,6 @@
 /**
- * V2 话题内容流用例：路由参数解析、成功/空/错误三态、访问策略占位、点击进详情、加载更多、首图解析。
+ * V2 话题内容流用例：路由参数解析、成功/空/错误三态、访问策略占位、点击进详情、加载更多、首图解析，
+ * 以及 F4 §6.2 的分享与停用态。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
@@ -12,6 +13,9 @@ const { taro, contentApi } = vi.hoisted(() => ({
     navigateTo: vi.fn(),
     navigateBack: vi.fn(),
     switchTab: vi.fn(),
+    // 显式声明入参，mock.calls[0][0] 才是有类型的实参而不是 undefined
+    setClipboardData: vi.fn((_options: { data: string }) => Promise.resolve()),
+    showToast: vi.fn((_options: { title: string; icon?: string }) => undefined),
     stopPullDownRefresh: vi.fn(() => Promise.resolve()),
     usePullDownRefresh: vi.fn(),
     useReachBottom: vi.fn(),
@@ -67,6 +71,8 @@ async function mountPage(): Promise<VueWrapper<unknown>> {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  // 用例可能 stub 过 location（分享链接不可用分支），逐个用例还原，避免污染
+  vi.unstubAllGlobals()
   mockRouter({ id: 't-1', name: encodeURIComponent('校园树洞') })
   // P2-7：默认批量取链返回空结果；逐条端点同样留空，让「没走到取链」的用例保持安静。
   contentApi.getMediaDownloadUrls.mockResolvedValue({ urls: {}, rejected: [] })
@@ -193,6 +199,72 @@ describe('v2 话题内容流', () => {
     // P2-8：下拉刷新这一次必须显式要求回源，否则首页命中 5 秒读缓存＝假刷新
     expect(contentApi.topicContentsPager).toHaveBeenLastCalledWith('t-1', { limit: 20 }, { skipCache: true })
     expect((wrapper.vm as unknown as { state: string }).state).toBe('success')
+    wrapper.unmount()
+  })
+
+  // ---------- F4 §6.2：分享 ----------
+
+  it('分享：复制的是带本话题 id/name 的 H5 链接，name 重新编码', async () => {
+    contentApi.topicContentsPager.mockReturnValue(makePager([{ items: [content('c-1')], hasMore: false }]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { shareable: boolean; shareTopic: () => Promise<void> }
+    expect(vm.shareable).toBe(true)
+    expect(wrapper.find('.v2-topic-feed__share').exists()).toBe(true)
+
+    await vm.shareTopic()
+
+    expect(taro.setClipboardData).toHaveBeenCalledTimes(1)
+    const { data } = taro.setClipboardData.mock.calls[0][0] as { data: string }
+    // 必须指向本页话题（写错变量会把上一个话题分享出去），且 name 以编码形态回填 URL
+    expect(data).toContain(`#/v2/pages/topic-feed/index?id=t-1&name=${encodeURIComponent('校园树洞')}`)
+    expect(taro.showToast).toHaveBeenCalledWith({ title: '话题链接已复制', icon: 'none' })
+    wrapper.unmount()
+  })
+
+  it('分享：产不出链接时明说暂不可用，不复制死链', async () => {
+    contentApi.topicContentsPager.mockReturnValue(makePager([{ items: [content('c-1')], hasMore: false }]))
+    // 复刻 weapp 且未注入 TARO_APP_H5_ORIGIN：originForShareLink 取不到 origin → 返回 null
+    vi.stubGlobal('location', { origin: '' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { shareTopic: () => Promise<void> }
+
+    await vm.shareTopic()
+
+    expect(taro.setClipboardData).not.toHaveBeenCalled()
+    expect(taro.showToast).toHaveBeenCalledWith({ title: '分享链接暂不可用', icon: 'none' })
+    wrapper.unmount()
+  })
+
+  // ---------- F4 §6.2：停用态 ----------
+
+  it('停用态：话题 404 → 独立终态，不给重试也不给分享', async () => {
+    contentApi.topicContentsPager.mockReturnValue({
+      next: vi.fn(() => Promise.reject(new V2ApiError({
+        code: 'RESOURCE_NOT_FOUND', number: 10_002, httpStatus: 404,
+        message: '话题不存在或已停用', traceId: 't', retryable: false, details: {}, envelope: true,
+      }))),
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { disabled: boolean; shareable: boolean }
+
+    expect(vm.disabled).toBe(true)
+    expect(vm.shareable).toBe(false)
+    expect(wrapper.text()).toContain('该话题已停用或不存在')
+    // 停用是终态：重试必然同样 404，故不渲染错误页的「重新加载」；分享入口也一并收起
+    expect(wrapper.find('.feige-error-phase__action').exists()).toBe(false)
+    expect(wrapper.find('.v2-topic-feed__share').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('停用态只认 404：其它错误仍走可重试错误页', async () => {
+    contentApi.topicContentsPager.mockReturnValue({ next: vi.fn(() => Promise.reject(new Error('boom'))) })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { disabled: boolean; state: string }
+
+    expect(vm.disabled).toBe(false)
+    expect(vm.state).toBe('error')
+    expect(wrapper.text()).toContain('请求失败，请稍后重试')
+    expect(wrapper.find('.feige-error-phase__action').exists()).toBe(true)
     wrapper.unmount()
   })
 })

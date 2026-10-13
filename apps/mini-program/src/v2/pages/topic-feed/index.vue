@@ -7,11 +7,21 @@
       <view class="v2-topic-feed__head">
         <text class="v2-topic-feed__name">#{{ topicName }}</text>
       </view>
+      <view v-if="shareable" class="v2-topic-feed__share feige-press" @tap="shareTopic">
+        <view class="feige-i feige-i-share-gray v2-topic-feed__share-icon" />
+      </view>
     </view>
     <!-- ══════ 顶部壳 end ══════ -->
 
     <!-- ══════ 业务芯（硬编码） start ══════ -->
     <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>正在加载话题内容…</text></view>
+    <!-- 停用态：契约把「话题不存在或非 ACTIVE」统一收成 404，前端无从区分二者，
+         故如实合并成一句「已停用或不存在」，不给重试（重试必然同样 404）。 -->
+    <view v-else-if="disabled" class="feige-phase">
+      <view class="feige-empty__icon"><view class="feige-i feige-i-comment-gray v2-topic-feed__empty-glyph" /></view>
+      <text class="feige-empty__title">该话题已停用或不存在</text>
+      <text class="feige-empty__copy">话题可能已被停用或删除，暂时无法查看其中的内容。</text>
+    </view>
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
     <view v-else-if="state === 'empty'" class="feige-phase">
       <view class="feige-empty__icon"><view class="feige-i feige-i-comment-gray v2-topic-feed__empty-glyph" /></view>
@@ -63,12 +73,22 @@ import { useFontScale } from '../../shared/theme'
  * V2 话题内容流（Threads 式话题聚合页）。
  * 内容视图与 feed 同一套契约 Content；卡片是只读轻量版——点赞/评论进详情页操作，
  * 本页不承担互动写路径，避免两处维护同一套乐观更新。
+ *
+ * <p>F4 §6.2「话题页支持最新/热门、关注、分享、举报和停用态」的落地边界：本轮只实现
+ * **分享**与**停用态**——契约 {@code listTopicContents} 只有 Cursor/Limit，没有排序参数
+ * （评论的 {@code sort} 是 `listComments` 独有），后端 {@code ContentListQuery.topic} 也没有
+ * 排序键，故「最新/热门」无事实来源；关注与举报同样没有话题维度端点（契约只有
+ * {@code followUser} 与 {@code reportContent}/{@code reportUser}/{@code reportComment}）。
+ * 这三项宁可不做，也不画一根点不动的按钮或假装有排序的分栏。
  */
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import Taro, { usePullDownRefresh, useReachBottom } from '@tarojs/taro'
 import { getMediaDownloadUrl, getMediaDownloadUrls, topicContentsPager, type Content } from '../../services/api/content'
+import { V2ApiError } from '../../services/api/client'
 import type { CursorPager } from '../../services/api/client'
 import { uniqueInOrder } from '../../shared/concurrency'
+import { buildShareLink } from '../../shared/share-link'
+import { copyFailureHint, copyText } from '../../shared/clipboard'
 import { errorTextOf, relativeTimeCn as relativeTimeOf, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 
@@ -77,8 +97,17 @@ const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 const topicId = ref(''); const topicName = ref('话题')
 const state = ref<PagePhase>('loading'); const errorText = ref(''); const errorKind = ref<PageErrorKind>('error')
 const items = ref<Content[]>([]); const loadingMore = ref(false); const moreError = ref(''); const exhausted = ref(false)
+/** 停用态：话题不存在或非 ACTIVE 时契约统一返回 404，页面据此呈现独立终态。 */
+const disabled = ref(false)
+/** 可分享：话题确实存在（有内容或暂无内容）才给分享入口，停用/错误态下分享无意义。 */
+const shareable = computed(() => state.value === 'success' || state.value === 'empty')
 let pager: CursorPager<Content> | null = null
 let loadGeneration = 0
+
+/** 契约 404 判定：话题不存在或非 ACTIVE 走同一条错误，前端只按码/状态分流，不猜文案。 */
+function isTopicMissing(error: unknown): boolean {
+  return error instanceof V2ApiError && (error.httpStatus === 404 || error.code === 'RESOURCE_NOT_FOUND')
+}
 
 async function load(options?: { fresh?: boolean }) {
   if (!topicId.value) {
@@ -86,7 +115,7 @@ async function load(options?: { fresh?: boolean }) {
     return
   }
   const generation = ++loadGeneration
-  state.value = 'loading'; moreError.value = ''; exhausted.value = false
+  state.value = 'loading'; moreError.value = ''; exhausted.value = false; disabled.value = false
   // fresh：下拉刷新要真回源，不能被翻页器首页的 5 秒读缓存吞掉（论坛 P2-8）。
   pager = topicContentsPager(topicId.value, { limit: 20 }, options?.fresh ? { skipCache: true } : undefined)
   try {
@@ -98,6 +127,8 @@ async function load(options?: { fresh?: boolean }) {
     void resolveCovers(items.value)
   } catch (error) {
     if (generation !== loadGeneration) return
+    // 404 = 话题停用/不存在：走 disabled 终态（不给重试），而不是可重试的通用错误页。
+    if (isTopicMissing(error)) { disabled.value = true; state.value = 'error'; return }
     errorText.value = errorTextOf(error); errorKind.value = describePageError(error).kind
     state.value = 'error'
   }
@@ -159,6 +190,21 @@ async function resolveCovers(list: Content[]): Promise<void> {
 
 function openDetail(id: string): void { if (id) Taro.navigateTo({ url: `/v2/pages/content-detail/index?id=${id}` }) }
 
+/**
+ * 分享话题页（F4 §6.2）：复制 H5 话题页链接，供站外粘贴打开。
+ * 与内容详情页同一口径——{@link buildShareLink} 在 weapp 且未注入 {@code TARO_APP_H5_ORIGIN}
+ * 时返回 null，此时明说"暂不可用"，不复制一条指向占位域名的死链（X-16）。
+ */
+async function shareTopic(): Promise<void> {
+  const link = buildShareLink(`/v2/pages/topic-feed/index?id=${topicId.value}&name=${encodeURIComponent(topicName.value)}`)
+  if (!link) {
+    Taro.showToast({ title: '分享链接暂不可用', icon: 'none' })
+    return
+  }
+  const outcome = await copyText(link)
+  Taro.showToast({ title: outcome.copied ? '话题链接已复制' : copyFailureHint(outcome.reason), icon: 'none' })
+}
+
 function goBack() {
   Taro.navigateBack().catch(() => Taro.switchTab({ url: '/v2/pages/feed/index' }))
 }
@@ -191,6 +237,10 @@ onMounted(() => {
 }
 
 .v2-topic-feed__back { display: flex; padding: 8rpx; }
+/* 标题占满剩余宽度，把分享键挤到最右 */
+.v2-topic-feed__head { flex: 1; min-width: 0; display: flex; align-items: center; }
+.v2-topic-feed__share { display: flex; padding: 8rpx; }
+.v2-topic-feed__share-icon { width: 40rpx; height: 40rpx; }
 /* chevron 基础字形朝右（❯）：返回键转 180° 成 ‹ */
 .v2-topic-feed__back-icon { width: 40rpx; height: 40rpx; transform: rotate(180deg); }
 .v2-topic-feed__name { font-size: calc(34rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
