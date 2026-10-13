@@ -95,7 +95,8 @@ class SecondhandStateMachineTest {
 
     private final CommercePolicy policy = new CommercePolicy(
             Duration.ofMinutes(15), Duration.ofMinutes(30), Duration.ofDays(3), Duration.ofHours(2),
-            AUTO_CONFIRM, Duration.ofDays(2), 200, 300, 100, Duration.ofHours(6), Duration.ofMinutes(10),
+            AUTO_CONFIRM, Duration.ofDays(2), Duration.ofHours(2), Duration.ofHours(4),
+            200, 300, 100, Duration.ofHours(6), Duration.ofMinutes(10),
             PublicId.random());
 
     private final ActiveTenant buyer = tenant(buyerId, ActorRole.STUDENT);

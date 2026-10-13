@@ -204,6 +204,23 @@ public final class AdminAuditService {
         ERRAND_RIDER_SUSPEND(true),
         /** 管理员驳回骑手资质（落 denied_at/denied_by/denied_reason，待审 → 已驳回；重复驳回 409，审批引用必带） */
         ERRAND_RIDER_DENY(true),
+        /**
+         * 管理员调整骑手资质等级（P1-13：BASIC/VERIFIED/PRO，与订单 requiredRiderTier 同一尺度）。
+         * 这一列此前恒为 BASIC，导致 requiredRiderTier>=2 的订单永久无人可接；调整直接改变
+         * "谁能接哪类单"，因此按敏感动作记账，审批引用必带。
+         */
+        ERRAND_RIDER_QUALIFY(true),
+        /**
+         * 管理员配置骑手可服务时段（P3-29：active_from/active_to）。这两列此前零写入口、恒为 NULL，
+         * 时段判定恒真；配置后直接决定"骑手哪些时刻能接单"，按敏感动作记账，审批引用必带。
+         */
+        ERRAND_RIDER_SERVICE_WINDOW(true),
+        /**
+         * 管理员配置骑手可服务校园区域（P3-29：allowed_zone）。这一列此前零写入口且零判定读者，
+         * "骑手可服务校园"的限制根本没有实现；配置后直接决定"骑手能接哪些校园的单"，
+         * 按敏感动作记账，审批引用必带。
+         */
+        ERRAND_RIDER_SERVICE_ZONE(true),
         /** 管理员更新二手闲置全局设置（额度/会员/毕业季/IM 保留口径；变更理由必填，随行落 before/after 摘要） */
         SECONDHAND_SETTINGS_UPDATE(false),
         /** 管理员审核二手商品（APPROVE=上架 / REJECT=驳回；审核说明必填，审批引用=商品 ID） */
@@ -217,7 +234,15 @@ public final class AdminAuditService {
         /** 提现放款（解冻槽位出款给用户；理由必填，资金侧另有结算审计双轨） */
         WITHDRAWAL_RELEASE(false),
         /** 提现驳回（解冻回可用余额；驳回理由必填，与身份侧 WITHDRAWAL_REJECTED 审计双轨） */
-        WITHDRAWAL_REJECT(false);
+        WITHDRAWAL_REJECT(false),
+        /**
+         * 敏感词新增 / 重新启用（V82 本地敏感词库）：把词放回生效池，直接改变发布链路的
+         * 本地过滤行为（命中即转人工）。批量添加按"一次请求 = 一行审计"登记（targetId 空，
+         * 明细在 after_summary）。
+         */
+        SENSITIVE_WORD_ADD(false),
+        /** 敏感词删除 / 停用（V82）：把词移出生效池；停用留档可追溯，删除连同词表行一并移除 */
+        SENSITIVE_WORD_REMOVE(false);
 
         private final boolean requiresApproval;
 

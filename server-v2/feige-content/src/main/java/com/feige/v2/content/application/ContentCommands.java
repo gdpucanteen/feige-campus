@@ -26,14 +26,14 @@ public final class ContentCommands {
     public record Publish(ContentType type, PublicId boardId, String title, List<PublicId> topicIds, String body,
                           List<MediaRef> media, Visibility visibility, boolean anonymous,
                           LostAndFoundInfo lostAndFound, java.time.Instant scheduledAt, List<String> pollOptions,
-                          PublicId threadRootId) {
+                          PublicId threadRootId, com.feige.v2.content.domain.PartyFacts partyFacts) {
 
-        /** 兼容既有调用（不携带投票选项）。 */
+        /** 兼容既有调用（不携带投票选项与串根，也不携带组局事实）。 */
         public Publish(ContentType type, PublicId boardId, String title, List<PublicId> topicIds, String body,
                        List<MediaRef> media, Visibility visibility, boolean anonymous,
                        LostAndFoundInfo lostAndFound, java.time.Instant scheduledAt) {
             this(type, boardId, title, topicIds, body, media, visibility, anonymous, lostAndFound,
-                    scheduledAt, List.of(), null);
+                    scheduledAt, List.of(), null, null);
         }
 
         /** 兼容既有调用（不携带投票选项与串根）。 */
@@ -41,7 +41,16 @@ public final class ContentCommands {
                        List<MediaRef> media, Visibility visibility, boolean anonymous,
                        LostAndFoundInfo lostAndFound, java.time.Instant scheduledAt, List<String> pollOptions) {
             this(type, boardId, title, topicIds, body, media, visibility, anonymous, lostAndFound,
-                    scheduledAt, pollOptions, null);
+                    scheduledAt, pollOptions, null, null);
+        }
+
+        /** 兼容既有调用（不携带组局事实）。 */
+        public Publish(ContentType type, PublicId boardId, String title, List<PublicId> topicIds, String body,
+                       List<MediaRef> media, Visibility visibility, boolean anonymous,
+                       LostAndFoundInfo lostAndFound, java.time.Instant scheduledAt, List<String> pollOptions,
+                       PublicId threadRootId) {
+            this(type, boardId, title, topicIds, body, media, visibility, anonymous, lostAndFound,
+                    scheduledAt, pollOptions, threadRootId, null);
         }
 
         public Publish {
@@ -68,6 +77,15 @@ public final class ContentCommands {
             }
             // scheduledAt 的"未来 / ≤30 天 / 仅 requireReview 类型"校验在 Content.create（单一规则源）
             // 投票选项的 2~4/互异/长度校验同样在 ContentRecord（单一规则源），这里不复制第二份
+            // 组局事实与类型的配对闸（PartyFacts 自身的地点/容量/截止校验在 PartyFacts 构造期）：
+            // PARTY 缺事实 = 字段语义不完整（失物招领缺 LostAndFoundInfo 同一口径）；
+            // 非 PARTY 带事实 = 客户端把组局字段混进别的类型，收下即静默丢弃。
+            if (type == ContentType.PARTY && partyFacts == null) {
+                throw ErrorCode.VALIDATION_FAILED.of("组局必须携带组局事实（时间/地点/人数上限）");
+            }
+            if (type != ContentType.PARTY && partyFacts != null) {
+                throw ErrorCode.VALIDATION_FAILED.of("只有组局可以携带组局事实: " + type);
+            }
         }
     }
 

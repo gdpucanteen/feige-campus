@@ -1,6 +1,7 @@
 package com.feige.v2.commerce.application;
 
 import java.time.Instant;
+import java.time.LocalTime;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -8,10 +9,13 @@ import java.util.Optional;
 import com.feige.v2.commerce.domain.errand.RiderDocument;
 import com.feige.v2.commerce.domain.errand.RiderEligibility;
 import com.feige.v2.commerce.domain.errand.RiderProfile;
+import com.feige.v2.commerce.domain.errand.RiderQualification;
 import com.feige.v2.commerce.domain.errand.RiderSelfService;
 import com.feige.v2.commerce.domain.errand.RiderServiceDay;
 import com.feige.v2.commerce.domain.errand.RiderStanding;
 import com.feige.v2.commerce.domain.support.Invariant;
+import com.feige.v2.commerce.domain.support.MinuteOfDayWindow;
+import com.feige.v2.commerce.application.ErrandCampusZoneService;
 import com.feige.v2.commerce.port.ErrandOrderRepository;
 import com.feige.v2.commerce.port.RiderDocumentRepository;
 import com.feige.v2.commerce.port.RiderEligibilityPort;
@@ -361,7 +365,135 @@ public class RiderApplicationService {
         return viewOf(profile.selfService(), RiderProfile.State.DENIED);
     }
 
+    /**
+     * 管理员调整骑手资质等级（P1-13）。{@code BASIC(1) → VERIFIED(2) → PRO(3)}，
+     * 与订单的 {@code requiredRiderTier} 同一尺度。
+     *
+     * <p>在此之前 {@code qualification_level} 在生产链路上只有建档一个写入点且恒为 BASIC：
+     * 每一名骑手的资质永远是 1，任何 {@code requiredRiderTier >= 2} 的订单全员
+     * {@code TIER_TOO_LOW}、永久无人可接，而发布者看到的只是"没人接我的单"，
+     * 无法归因到"平台里没有人有等级"——契约允许的取值区间里有一部分必然失败。
+     * 本用例把那个区间真正打开。
+     *
+     * <p>降级同样走这里（{@code PRO → BASIC} 是合法动作：骑手被投诉查实后收回等级）。
+     * 只作用于已审批档案（仓储谓词同一口径），派生态不变（等级不参与 {@code stateAt}），
+     * 因此不回读第二次。
+     */
+    public RiderProfileView setQualification(ActiveTenant admin, PublicId riderId,
+                                             RiderQualification.Level level) {
+        Objects.requireNonNull(admin, "admin");
+        Objects.requireNonNull(riderId, "riderId");
+        Objects.requireNonNull(level, "level");
+        RiderProfile profile = requireRiderProfile(admin.tenantId(), riderId);
+        Invariant.check(profile.qualification().approved(), ErrorCode.CONFLICT,
+                "待审档案不可调整资质等级，请先审批: " + riderId);
+        if (profile.qualification().level() == level) {
+            // 同级调整是空操作：返回现状而不是报错——重复点击不该让页面弹错误
+            return viewOf(profile.selfService(), profile.stateAt(time.now()));
+        }
+        if (!profiles.setQualification(admin.tenantId(), riderId, level, profile.version())) {
+            throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("骑手档案已被并发修改，请重读后重试: " + riderId);
+        }
+        return viewOf(profile.selfService(), profile.stateAt(time.now()));
+    }
+
+    /**
+     * 管理员配置骑手可服务时段（P3-29）。两端皆空 = 不限制（也是取消限制的唯一入口）。
+     *
+     * <p>{@code active_from}/{@code active_to} 在此之前<b>零写入口</b>：生产恒 NULL 于是
+     * 时段判定恒真、{@code OUT_OF_SERVICE_WINDOW} 是死决策码。本用例与判定侧的语义修正
+     * （跨零点/零宽，{@link MinuteOfDayWindow}）必须一起来——只开写入不改语义，等于把
+     * "永关窗口"从 SQL 里搬进 API。
+     *
+     * <p><b>零宽窗口（{@code from == to}）在写入侧直接 400</b>：它等于"永关"，
+     * 而骑手侧只会看到"此刻不在可服务时段内"，没有任何提示能归因到"时段配成了永关"。
+     * 想要不限制就两个都留空，那是有明确语义的配置。
+     */
+    public RiderProfileView setServiceWindow(ActiveTenant admin, PublicId riderId, LocalTime activeFrom,
+                                             LocalTime activeTo) {
+        Objects.requireNonNull(admin, "admin");
+        Objects.requireNonNull(riderId, "riderId");
+        RiderProfile profile = requireRiderProfile(admin.tenantId(), riderId);
+        Invariant.check(profile.qualification().approved(), ErrorCode.CONFLICT,
+                "待审档案不可配置可服务时段，请先审批: " + riderId);
+        requireWholeMinute(activeFrom, "起始时刻");
+        requireWholeMinute(activeTo, "结束时刻");
+        MinuteOfDayWindow window = MinuteOfDayWindow.of(activeFrom, activeTo);
+        Invariant.check(!window.zeroWidth(), ErrorCode.VALIDATION_FAILED,
+                "起止时刻相同是零宽窗口（等于永关）；不限制请两个都留空");
+        if (!profiles.setServiceWindow(admin.tenantId(), riderId, activeFrom, activeTo, profile.version())) {
+            throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("骑手档案已被并发修改，请重读后重试: " + riderId);
+        }
+        // 时段不参与派生态（stateAt 只看审批/停用），因此不回读第二次。
+        return viewOf(profile.selfService(), profile.stateAt(time.now()));
+    }
+
+    /**
+     * 管理员配置骑手可服务校园区域（P3-29）。{@code allowedZone} 空 = 取消限制。
+     *
+     * <p>这一列此前<b>零写入口 + 零判定读者</b>："骑手可服务校园"这个限制根本没有实现。
+     * 写入侧在这里，读侧在 {@code RiderEligibilityPort#evaluate}（非空时要求订单校园存在
+     * 一条同名且当前开放的可服务区域）。
+     *
+     * <p>区域名必须在<b>本租户</b>已存在：写错一个字的后果是骑手永远接不了任何一单
+     * （判定按名字精确匹配），而骑手侧只会看到"区域不含本单校园"——那是无法自证的故障，
+     * 所以在写入侧就 fail-fast。不要求"骑手所在校园也有该名字"：档案没有校园列，
+     * 跨校园同名区域是常见运营形态。
+     */
+    public RiderProfileView setAllowedZone(ActiveTenant admin, PublicId riderId, String allowedZone) {
+        Objects.requireNonNull(admin, "admin");
+        Objects.requireNonNull(riderId, "riderId");
+        RiderProfile profile = requireRiderProfile(admin.tenantId(), riderId);
+        Invariant.check(profile.qualification().approved(), ErrorCode.CONFLICT,
+                "待审档案不可配置可服务区域，请先审批: " + riderId);
+        String zone = allowedZone == null || allowedZone.isBlank() ? null : allowedZone.trim();
+        if (zone != null) {
+            Invariant.check(zone.length() <= 64, ErrorCode.VALIDATION_FAILED, "区域名长度必须落在 1~64");
+            ErrandCampusZoneService zones = this.campusZones;
+            if (zones == null) {
+                // 配置缺失必须吵：静默跳过校验会让"写错区域名等于骑手永远接不了单"重新变成不可归因故障
+                throw ErrorCode.INTERNAL_ERROR.of("校园服务区域服务未注入，无法校验区域名 "
+                        + zone + " 是否存在（P3-29 的 allowed_zone 写入依赖装配根后置注入）");
+            }
+            Invariant.check(zones.zoneNameExists(admin.tenantId(), zone), ErrorCode.VALIDATION_FAILED,
+                    "本租户没有名为「" + zone + "」的服务区域，请先在校园区域配置里创建");
+        }
+        if (zone == null && (profile.qualification().allowedZone() == null
+                || profile.qualification().allowedZone().isBlank())) {
+            // 本来就没有限制：空操作，返回现状而不是报错——重复点击不该让页面弹错误
+            return viewOf(profile.selfService(), profile.stateAt(time.now()));
+        }
+        if (zone != null && zone.equals(profile.qualification().allowedZone())) {
+            return viewOf(profile.selfService(), profile.stateAt(time.now()));
+        }
+        if (!profiles.setAllowedZone(admin.tenantId(), riderId, zone, profile.version())) {
+            throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("骑手档案已被并发修改，请重读后重试: " + riderId);
+        }
+        return viewOf(profile.selfService(), profile.stateAt(time.now()));
+    }
+
+    /**
+     * 校园服务区域服务后置注入（P3-29）：{@link #setAllowedZone} 的区域名存在性校验要用它。
+     *
+     * <p>与 {@code ErrandApplicationService#setCampusZoneService} 同一模式（构造器签名不动、
+     * 装配根在 compose 之后注入一次）。未注入时本类其余用例完全不受影响，只有
+     * {@link #setAllowedZone} 会显式报错——校验缺失必须吵，不能静默跳过。
+     */
+    public void setCampusZoneService(ErrandCampusZoneService campusZones) {
+        this.campusZones = campusZones;
+    }
+
+    /** 整分钟口径：秒/纳秒非零就 400——库里存得下、判定却只看到分钟，"配了 22:00:30 而 22:00 开门"是暗坑。 */
+    private static void requireWholeMinute(LocalTime at, String label) {
+        if (at != null && (at.getSecond() != 0 || at.getNano() != 0)) {
+            throw ErrorCode.VALIDATION_FAILED.of(label + "只支持整分钟（秒与纳秒必须为 0），收到 " + at);
+        }
+    }
+
     // ------------------------------------------------------------------ 私有
+
+    /** 校园服务区域服务（P3-29 后置注入）：只被 setAllowedZone 的区域名校验用到。 */
+    private volatile ErrandCampusZoneService campusZones;
 
     /** 按 (租户, 骑手) 读档案；缺行按 404 报出（管理端不需要"顺手建档"的语义）。 */
     private RiderProfile requireRiderProfile(long tenantId, PublicId riderId) {

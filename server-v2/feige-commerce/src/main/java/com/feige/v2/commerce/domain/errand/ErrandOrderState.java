@@ -64,11 +64,16 @@ public enum ErrandOrderState {
         return awaitingConfirmation() || completed();
     }
 
+    /**
+     * 合法主流程迁移。{@code ACCEPTED → PAID} 是唯一的"回退"边，专供骑手放弃接单（P2-31）：
+     * 订单回到接单广场，发布者不必重新下单付款。{@code PICKED_UP} 之后没有回退边——
+     * 货已在骑手手上，"放回池子"会让同一单被两位骑手同时持有。
+     */
     public boolean canMoveTo(ErrandOrderState target) {
         return switch (this) {
             case UNPAID -> target == PAID || target == CANCELLED;
             case PAID -> target == ACCEPTED || target == CANCELLED;
-            case ACCEPTED -> target == PICKED_UP || target == CANCELLED;
+            case ACCEPTED -> target == PICKED_UP || target == CANCELLED || target == PAID;
             case PICKED_UP -> target == DELIVERED_AWAITING_CONFIRMATION || target == CANCELLED;
             case DELIVERED_AWAITING_CONFIRMATION -> target == COMPLETED_MANUAL
                     || target == COMPLETED_AUTO || target == COMPLETED_ADMIN || target == DISPUTED;

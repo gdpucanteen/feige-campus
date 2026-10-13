@@ -444,6 +444,19 @@ public record ErrandOrder(
         return timeline.paidAt() == null ? null : timeouts.acceptanceDeadline(timeline.paidAt());
     }
 
+    /**
+     * 取货义务截止（P1-15）：接单时刻 + 取货窗口。未接单为 null——没有接单事实就不存在取货义务，
+     * 把 null 当"已到期"会让全部待接单订单在下一轮扫描被判违约。
+     */
+    public Instant pickupDeadline(OrderTimeoutPolicy timeouts) {
+        return timeline.acceptedAt() == null ? null : timeouts.pickupDeadline(timeline.acceptedAt());
+    }
+
+    /** 送达义务截止（P1-15）：取货时刻 + 送达窗口。未取货为 null（同上，缺席 ≠ 到期）。 */
+    public Instant deliveryDeadline(OrderTimeoutPolicy timeouts) {
+        return timeline.pickedUpAt() == null ? null : timeouts.deliveryDeadline(timeline.pickedUpAt());
+    }
+
     /** 售后期截止：完成时刻 + 快照天数（无售后期为 null）。 */
     public Instant postSaleDeadline() {
         if (timeline.completedAt() == null || fulfillment.policy().postSaleWindowDays() <= 0) {
@@ -572,6 +585,38 @@ public record ErrandOrder(
                 "骑手中转交接只能由管理员或系统执行者落账（当事人资格由交接行校验）");
         requireConditional(expectedState, expectVersion, orderState(), "骑手中转交接");
         return with(orderState(), paymentState(), settlementState(), funds, fulfillment, newRiderId, actor.at());
+    }
+
+    /**
+     * 骑手放弃接单（P2-31）：把订单放回接单广场，发布者不必重新下单与付款。
+     *
+     * <p><b>为什么需要这条边</b>：此前 {@code ACCEPTED} 对骑手是单向的——误接之后既不能取消
+     * （{@code USER_CANCEL}/{@code ADMIN_CANCEL} 都不是骑手能走的），也不能由自己发起违约回退
+     * （违约只能由管理员/系统落账），于是"接错单"这件事在系统里没有出口：订单被冻结在
+     * {@code ACCEPTED}，骑手的当日配额被永久吃掉，发布者只能等超时（而四类超时都不覆盖这个态）。
+     *
+     * <p><b>只开在 {@code ACCEPTED}</b>：{@code PICKED_UP} 之后货物已在骑手手上，放回池子会让
+     * 同一单被两位骑手同时持有（新骑手去取一件已被取走的货），那一程只能走中转交接或违约回退。
+     *
+     * <p><b>只允许骑手本人</b>：管理员有取消与违约回退两条更重的通道（带退款/扣款与审批引用），
+     * 让管理员走"放回池子"会绕开那两条通道的资金语义。系统执行者同理——超时类回退必须走
+     * {@link #expire} / {@link #declareRiderDefault}，那两处才会退款。
+     *
+     * <p>{@code timeline.acceptedAt} 保留原值（与 {@link #transferTo} 同口径：接单时刻是发布者
+     * 等待过的事实，不因骑手离开而抹掉），{@code riderId} 置空即订单重新可见。当日配额随之释放——
+     * 配额约束的是"今天要跑多少单"，骑手已不再承担这一单，占着配额只会让误接者一整天没法工作，
+     * 而误接正是本动作要修的场景；刷单型滥用由审计行（{@code errand.released}）与后续信用面处理。
+     */
+    public ErrandOrder releaseByRider(Supervision actor, ErrandOrderState expectedState, long expectVersion) {
+        Objects.requireNonNull(actor, "actor");
+        Invariant.check(orderState() == ErrandOrderState.ACCEPTED, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                "只有已接单、尚未取货的订单可以放弃（当前 " + orderState() + "）；已取货请走中转交接");
+        Invariant.check(riderId != null, ErrorCode.TRADE_STATE_TRANSITION_DENIED, "无骑手接单，不存在放弃方");
+        Invariant.check(actor.operatorId().equals(riderId), ErrorCode.ACCESS_DENIED,
+                "放弃接单只能由接单骑手本人执行（管理员请走取消或违约回退）");
+        requireConditional(expectedState, expectVersion, ErrandOrderState.PAID, "骑手放弃接单");
+        return with(ErrandOrderState.PAID, paymentState(), settlementState(), funds, fulfillment, null,
+                actor.at());
     }
 
     /**

@@ -69,6 +69,8 @@ public final class ContentOutletService {
     private volatile com.feige.v2.content.port.TopicQueryPort topicQueries;
     // 可选（投票机制 2026-10-06）：null = 详情不带投票态（纯内容单测环境零感知）。
     private volatile com.feige.v2.content.port.PollVoteRepository pollVotes;
+    // 可选（组局 v1 2026-10-14）：null = 详情/列表不带组局态（纯内容单测环境零感知）。
+    private volatile com.feige.v2.content.port.PartyRepository partyRepository;
 
     public ContentOutletService(ContentRepository contents, ContentAccessPolicy access,
                                 ContentCacheKeyFactory keys, ContentCachePort cache,
@@ -115,6 +117,11 @@ public final class ContentOutletService {
         this.pollVotes = repository;
     }
 
+    /** 组局事实端口（组局 v1）：装配期注入；未注入时详情/列表不带组局态。 */
+    public void setPartyRepository(com.feige.v2.content.port.PartyRepository repository) {
+        this.partyRepository = repository;
+    }
+
     /**
      * 投票帖的读出口状态：选项（含 0 计数）+ 总票数 + 读者当前票。
      * 每次详情装配现算（3 个点查）——缓存只存共享投影，myVote 是读者维度事实绝不落缓存；
@@ -149,6 +156,70 @@ public final class ContentOutletService {
             LOG.warn("投票态读回失败，详情降级为无投票态 contentId={} type={} status={}",
                     content.id().value(), content.type(), content.status(), ex);
             return null;
+        }
+    }
+
+    /**
+     * 组局帖的读出口状态（组局 v1）：事实 + 当前有效报名数 + 读者是否已报名。
+     * 每次详情装配现算（1 次点查 + 1 次成员探测）——缓存只存共享投影，viewerJoined 是读者维度
+     * 事实绝不落缓存；未登录读者不带 viewerJoined。端口缺席或查询故障返回 null
+     * （详情不因展示性组局态失败），非组局帖也返回 null。
+     */
+    public ContentPartyState partyStateOf(ViewerAccess viewer, Content content) {
+        if (content.type() != ContentType.PARTY || !content.status().published()) {
+            return null;
+        }
+        com.feige.v2.content.port.PartyRepository parties = this.partyRepository;
+        if (parties == null) {
+            return null;
+        }
+        try {
+            com.feige.v2.content.port.PartyRepository.PartyRow row =
+                    parties.find(content.tenantId(), content.id()).orElse(null);
+            if (row == null) {
+                return null;
+            }
+            Boolean viewerJoined = viewer.anonymous() ? null
+                    : parties.findMember(content.tenantId(), content.id(), viewer.actorId())
+                            .map(com.feige.v2.content.port.PartyRepository.Member::active).orElse(false);
+            return new ContentPartyState(content.id(), row.facts(), row.signedUpCount(), viewerJoined);
+        } catch (RuntimeException ex) {
+            // 降级可观测：静默吞掉等于组局态永远黑盒（与投票态同一教训）。
+            LOG.warn("组局态读回失败，详情降级为无组局态 contentId={} type={} status={}",
+                    content.id().value(), content.type(), content.status(), ex);
+            return null;
+        }
+    }
+
+    /**
+     * 一页候选的组局轻量摘要（列表出口批量装配）：一次批量查询取本页全部 PARTY 行，
+     * 防"每行一次点查"的 N+1。viewerJoined 是读者维度事实，列表恒不带（null）；
+     * 端口缺席或查询失败返回空映射，列表不因展示性摘要失败。
+     */
+    private java.util.Map<PublicId, ContentPartyState> resolvePartySummaries(long tenantId,
+                                                                             List<Content> contentsInPage) {
+        com.feige.v2.content.port.PartyRepository parties = this.partyRepository;
+        if (parties == null || contentsInPage.isEmpty()) {
+            return java.util.Map.of();
+        }
+        List<PublicId> partyIds = contentsInPage.stream()
+                .filter(content -> content.type() == ContentType.PARTY)
+                .map(Content::id)
+                .toList();
+        if (partyIds.isEmpty()) {
+            return java.util.Map.of();
+        }
+        try {
+            java.util.Map<PublicId, ContentPartyState> summaries = new java.util.LinkedHashMap<>();
+            for (com.feige.v2.content.port.PartyRepository.PartyRow row : parties.findByContentIds(tenantId, partyIds)) {
+                summaries.put(row.contentId(), new ContentPartyState(row.contentId(), row.facts(),
+                        row.signedUpCount(), null));
+            }
+            return summaries;
+        } catch (RuntimeException ex) {
+            LOG.warn("组局列表摘要读回失败，本页降级为无组局摘要 tenantId={} partyIds={}",
+                    tenantId, partyIds.size(), ex);
+            return java.util.Map.of();
         }
     }
 
@@ -257,6 +328,7 @@ public final class ContentOutletService {
         long policyVersion = access.policyOf(query.tenantId()).policyVersion();
         List<Content> visible = filterBlocked(viewer, listAccess.allowed());
         java.util.Map<PublicId, TopicRef> topicNames = resolveTopics(query.tenantId(), visible);
+        java.util.Map<PublicId, ContentPartyState> partySummaries = resolvePartySummaries(query.tenantId(), visible);
         List<ContentListItem> items = new ArrayList<>(visible.size());
         for (Content content : visible) {
             metrics.contentRead("feed");
@@ -269,7 +341,7 @@ public final class ContentOutletService {
                     author, content.redactedTitle(decision), content.boardId(), content.createdAt(),
                     content.publishedAt(), content.pinned(), policyVersion, content.visibility().visibility(),
                     content.mediaRefs().stream().map(ref -> ref.mediaId().value()).toList(),
-                    topicsOf(content, topicNames)));
+                    topicsOf(content, topicNames), partySummaries.get(content.id())));
         }
         return new CursorPage<>(List.copyOf(items), page.nextCursor(), page.hasMore());
     }
@@ -361,6 +433,7 @@ public final class ContentOutletService {
         long policyVersion = access.policyOf(query.tenantId()).policyVersion();
         List<Content> recalled = contents.findByIds(ids);
         java.util.Map<PublicId, TopicRef> topicNames = resolveTopics(query.tenantId(), recalled);
+        java.util.Map<PublicId, ContentPartyState> partySummaries = resolvePartySummaries(query.tenantId(), recalled);
         List<ContentListItem> items = new ArrayList<>();
         for (Content content : recalled) {
             AccessDecision decision = access.canRead(viewer, content, AccessPurpose.USER_READ, null);
@@ -378,7 +451,7 @@ public final class ContentOutletService {
                     author, content.redactedTitle(decision), content.boardId(), content.createdAt(),
                     content.publishedAt(), content.pinned(), policyVersion, content.visibility().visibility(),
                     content.mediaRefs().stream().map(ref -> ref.mediaId().value()).toList(),
-                    topicsOf(content, topicNames)));
+                    topicsOf(content, topicNames), partySummaries.get(content.id())));
         }
         return new CursorPage<>(List.copyOf(items), searchPage.nextCursor(), searchPage.hasMore());
     }
@@ -598,13 +671,14 @@ public final class ContentOutletService {
                         content.redactedRepostNote(decision), author, policyVersion);
         java.util.Map<PublicId, TopicRef> topicNames = resolveTopics(content.tenantId(), List.of(content));
         ContentPollState poll = decision.allowed() ? pollStateOf(viewer, content) : null;
+        ContentPartyState party = decision.allowed() ? partyStateOf(viewer, content) : null;
         return new ContentDetailView(content.id(), content.tenantId(), content.type(), content.status(),
                 content.revision(), policyVersion, body, note, content.redactedTitle(decision), content.repostOf(),
                 author, signedMedia, topicsOf(content, topicNames), content.boardId(),
                 content.pinned(), content.collapsed(),
                 content.createdAt(), content.publishedAt(), decision.allowed() ? content.lostAndFoundInfo() : null,
                 comments.views(), comments.nextCursor(), cacheKey, fromCache,
-                content.visibility().visibility(), poll, content.threadRootId());
+                content.visibility().visibility(), poll, content.threadRootId(), party);
     }
 
     private Content load(PublicId contentId) {

@@ -1,6 +1,7 @@
 package com.feige.v2.commerce.application;
 
 import java.time.Instant;
+import java.time.LocalTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Objects;
@@ -98,10 +99,25 @@ public class ErrandCampusZoneService {
         if (rows.isEmpty()) {
             return;
         }
-        int minuteOfDay = minuteOfDayOf(at);
         boolean open = rows.stream().filter(ZoneRow::serviceable)
-                .anyMatch(row -> row.coversMinuteOfDay(minuteOfDay));
+                .anyMatch(row -> row.coversMinuteOfDay(localTimeOf(at)));
         Invariant.check(open, ErrorCode.VALIDATION_FAILED, "当前时段不在校园服务范围内");
+    }
+
+    /**
+     * 本租户是否存在指定名字的区域行（P3-29：骑手 {@code allowed_zone} 写入前的存在性校验）。
+     *
+     * <p>为什么必须在写入侧校验：区域名写错一个字的后果是骑手<b>永远接不了任何一单</b>
+     * （判定要求订单校园有一条同名开放区域），而页面只显示"区域不含本单校园"——
+     * 这正是审计里"无法自证的故障"的原型。校验放在这里而不是接单闸里：接单闸要 fail-closed
+     * （宁可错拦不能错放），写入侧要 fail-fast（错别字当场 400）。
+     *
+     * <p>不要求"该名字在骑手所在校园也存在"：骑手档案没有校园列，同一租户下任一校园配置了
+     * 该名字即算合法——跨校园的同名区域（如各校都有"东区"）是常见运营形态。
+     */
+    public boolean zoneNameExists(long tenantId, String name) {
+        Invariant.check(name != null && !name.isBlank(), ErrorCode.VALIDATION_FAILED, "区域名必填");
+        return zones.existsByName(tenantId, name.trim());
     }
 
     /** 校园摘要（用户端/管理端共用）：有没有配置、此刻是否可服务、开放区域条数。 */
@@ -110,19 +126,18 @@ public class ErrandCampusZoneService {
         if (rows.isEmpty()) {
             return new CampusZoneSummary(campusId, false, true, 0);
         }
-        int minuteOfDay = minuteOfDayOf(time.now());
         List<ZoneRow> open = rows.stream().filter(ZoneRow::serviceable)
-                .filter(row -> row.coversMinuteOfDay(minuteOfDay)).toList();
+                .filter(row -> row.coversMinuteOfDay(localTimeOf(time.now()))).toList();
         return new CampusZoneSummary(campusId, true, !open.isEmpty(), open.size());
     }
 
     // ------------------------------------------------------------------ 内部
 
     /**
-     * 当日分钟（UTC 口径，见类注释）：与骑手可服务时段同一条时间轴，
+     * 当日时刻（UTC 口径，见类注释）：与骑手可服务时段同一条时间轴，
      * 跨零点窗口比较的两侧都用这一把尺。
      */
-    static int minuteOfDayOf(Instant at) {
-        return at.atOffset(ZoneOffset.UTC).toLocalTime().toSecondOfDay() / 60;
+    static LocalTime localTimeOf(Instant at) {
+        return at.atOffset(ZoneOffset.UTC).toLocalTime();
     }
 }

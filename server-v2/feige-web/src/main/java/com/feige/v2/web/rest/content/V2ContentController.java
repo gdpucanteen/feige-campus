@@ -17,6 +17,7 @@ import com.feige.v2.content.application.ContentDetailView;
 import com.feige.v2.content.application.ContentListItem;
 import com.feige.v2.content.application.ContentOperationResult;
 import com.feige.v2.content.application.ContentOutletService;
+import com.feige.v2.content.application.ContentPartyState;
 import com.feige.v2.content.application.ContentPollState;
 import com.feige.v2.content.application.OutletProjection;
 import com.feige.v2.content.domain.ContentListQuery;
@@ -179,7 +180,7 @@ public class V2ContentController {
                 typeOf(body.kind()), body.boardId(), body.title(), body.topicIds(), body.body(),
                 attachableMedia(ctx, body.mediaIds()),
                 domainVisibility(body.visibility()), Boolean.TRUE.equals(body.anonymous()), null,
-                body.scheduledAt(), body.pollOptions(), body.threadRootId()));
+                body.scheduledAt(), body.pollOptions(), body.threadRootId(), partyFactsOf(body.party())));
         return readBack(ctx, posted);
     }
 
@@ -263,6 +264,7 @@ public class V2ContentController {
     /**
      * 契约 {@code ContentCreateRequest}；未声明字段由 {@code fail-on-unknown-properties} 拒成 400。
      * {@code mediaIds} 上限 9（与契约 description 同口径），语义见 {@link #createContent}。
+     * {@code party} 仅 kind=PARTY 可带（缺席 = 非组局；领域侧做类型-事实配对终审）。
      */
     public record ContentCreateRequest(@NotNull ContentKind kind, PublicId boardId,
                                        @Size(max = 120) String title,
@@ -272,7 +274,17 @@ public class V2ContentController {
                                        @Size(max = 4) List<@Size(max = 64) String> pollOptions,
                                        PublicId threadRootId,
                                        Visibility visibility, Boolean anonymous,
-                                       Instant scheduledAt) {
+                                       Instant scheduledAt, PartyFactsRequest party) {
+    }
+
+    /**
+     * 契约 {@code PartyFactsInput}（组局 v1）：组局时间/报名截止/地点/人数上限。
+     * 地点 1~128、人数 2~500、截止不晚于组局时间的终审在领域 {@code PartyFacts} 构造期；
+     * "组局时间必须晚于当前时刻"用服务端时钟在应用服务裁决，交付层不复制。
+     */
+    public record PartyFactsRequest(@NotNull Instant partyAt, Instant signupDeadlineAt,
+                                    @NotBlank @Size(max = 128) String location,
+                                    @NotNull Integer capacity) {
     }
 
     /** 契约 {@code PollVoteRequest}：投票/改票共用（一人一票，重复投同一选项幂等）。 */
@@ -296,10 +308,10 @@ public class V2ContentController {
 
     /**
      * 契约 {@code ContentKind}（论坛 P1-17 收敛后于同日落地 QUESTION/PHOTO：ContentType 已扩列）。
-     * POLL 已随存量核验摘除（2026-10-05）：投票机制从未交付，枚举位不再暴露。
+     * POLL 已随存量核验摘除（2026-10-05）后又随 V57 投票机制回归；PARTY 为组局 v1（2026-10-14）。
      */
     public enum ContentKind {
-        POST, QUESTION, PHOTO, REPOST, POLL
+        POST, QUESTION, PHOTO, REPOST, POLL, PARTY
     }
 
     /** 契约 {@code Visibility}。 */
@@ -325,7 +337,8 @@ public class V2ContentController {
      */
     public record ContentView(String id, String kind, String state, String visibility, String boardId,
                               AuthorView author, String title, String body, String excerpt, List<String> mediaIds,
-                              List<TopicView> topics, ContentPollView poll, String threadRootId,
+                              List<TopicView> topics, ContentPollView poll, ContentPartyView party,
+                              String threadRootId,
                               String repostOf, boolean accessGranted, Long policyVersion, Long version,
                               Instant createdAt) {
     }
@@ -336,6 +349,15 @@ public class V2ContentController {
 
     /** 契约 {@code ContentPollState}：投票帖读态（选项含 0 计数；myOptionId 未投缺席）。 */
     public record ContentPollView(List<PollOptionView> options, long totalVoters, String myOptionId) {
+    }
+
+    /**
+     * 契约 {@code ContentPartyState}：组局读态（组局 v1）。
+     * {@code viewerJoined} 与 {@code full} 是详情/写回执出口的事实，列表轻量摘要恒缺席
+     * （non_null 序列化下输出里直接不出现，与契约"列表摘要不带"逐字一致）。
+     */
+    public record ContentPartyView(Instant partyAt, Instant signupDeadlineAt, String location,
+                                   int capacity, int signedUpCount, Boolean viewerJoined, Boolean full) {
     }
 
     /** 契约 {@code ContentPollState.OptionState}。 */
@@ -350,6 +372,20 @@ public class V2ContentController {
                 .map(option -> new PollOptionView(option.optionId().value(), option.label(), option.voteCount()))
                 .toList(), state.totalVoters(),
                 state.myOptionId() == null ? null : state.myOptionId().value());
+    }
+
+    /**
+     * 组局读态 → 契约形状（组局 v1）：基础四格（时间/截止/地点/容量）+ 当前报名数；
+     * {@code viewerJoined}/{@code full} 按出口传入——详情带真实值，列表摘要传 null（输出缺席）。
+     */
+    private static ContentPartyView partyViewOf(ContentPartyState state, boolean withViewerFacts) {
+        if (state == null) {
+            return null;
+        }
+        return new ContentPartyView(state.facts().partyAt(), state.facts().signupDeadlineAt(),
+                state.facts().location(), state.facts().capacity(), state.signedUpCount(),
+                withViewerFacts ? state.viewerJoined() : null,
+                withViewerFacts ? state.full() : null);
     }
 
     /**
@@ -381,6 +417,7 @@ public class V2ContentController {
                 nameOf(detail.visibility()), text(detail.boardId()), authorOf(detail.author()), detail.title(),
                 granted ? projected : null, granted ? null : projected,
                 mediaIdsOf(detail), topicsOf(detail.topics()), pollViewOf(detail.poll()),
+                partyViewOf(detail.party(), true),
                 text(detail.threadRootId()),
                 text(detail.sourceContentId()), granted,
                 detail.policyVersion(), detail.revision(), detail.createdAt());
@@ -392,7 +429,8 @@ public class V2ContentController {
         return new ContentView(text(item.contentId()), kindOf(item.type()), stateOf(item.status()),
                 nameOf(item.visibility()), text(item.boardId()), authorOf(item.author()), item.title(),
                 null, excerpt == null ? null : excerpt.text(),
-                item.mediaIds().isEmpty() ? null : item.mediaIds(), topicsOf(item.topics()), null, null,
+                item.mediaIds().isEmpty() ? null : item.mediaIds(), topicsOf(item.topics()), null,
+                partyViewOf(item.party(), false), null,
                 null, excerpt != null && excerpt.allowed(), item.policyVersion(), null, item.createdAt());
     }
 
@@ -475,6 +513,7 @@ public class V2ContentController {
             case PHOTO -> "PHOTO";
             case REPOST -> "REPOST";
             case POLL -> "POLL";
+            case PARTY -> "PARTY";
         };
     }
 
@@ -503,7 +542,17 @@ public class V2ContentController {
             case PHOTO -> ContentType.PHOTO;
             case REPOST -> ContentType.REPOST;
             case POLL -> ContentType.POLL;
+            case PARTY -> ContentType.PARTY;
         };
+    }
+
+    /** 契约 {@code PartyFactsInput} → 领域 {@link PartyFacts}；缺席即非组局（null 直通）。 */
+    private static com.feige.v2.content.domain.PartyFacts partyFactsOf(PartyFactsRequest request) {
+        if (request == null) {
+            return null;
+        }
+        return new com.feige.v2.content.domain.PartyFacts(request.partyAt(), request.signupDeadlineAt(),
+                request.location(), request.capacity());
     }
 
     /**

@@ -10,6 +10,8 @@ import java.util.Objects;
 
 import com.feige.v2.commerce.domain.errand.RiderEligibility;
 import com.feige.v2.commerce.domain.errand.RiderStanding;
+import com.feige.v2.commerce.domain.support.MinuteOfDayWindow;
+import com.feige.v2.commerce.port.ErrandCampusZoneRepository;
 import com.feige.v2.commerce.port.RiderEligibilityPort;
 import com.feige.v2.infrastructure.db.UuidBytes;
 import com.feige.v2.kernel.error.ErrorCode;
@@ -24,12 +26,19 @@ import org.jooq.Record;
  * 都要重跑的核验（V1 只在接单时校验一次，被永久封禁的骑手能靠历史消息补偿入账）。
  *
  * <p>判定顺序即语义优先级：账号事实（无档案/未批准 → INACTIVE；停用中 → BANNED）→
- * 校园归属（档案租户与订单租户不符 → CAMPUS_MISMATCH）→ 服务时段（{@code active_from/active_to}
- * 当日窗口）→ 资质等级（BASIC=1/VERIFIED=2/PRO=3）→ 距离上限 → 当日配额。
+ * 校园归属（档案租户与订单租户不符 → CAMPUS_MISMATCH）→ <b>在线开关（P2-27：骑手自己关掉了
+ * "在线接单" → RIDER_OFFLINE）</b>→ 服务时段（{@code active_from/active_to} 当日窗口）→
+ * <b>可服务区域（P3-29：{@code allowed_zone} 非空时订单校园要有同名开放区域 → ZONE_NOT_ALLOWED）</b>→
+ * 资质等级（BASIC=1/VERIFIED=2/PRO=3）→ 距离上限 → 当日配额。
  * 返回的 {@link RiderEligibility} 是值对象，订单聚合还会复核凭证与订单/租户/校园归属及时间窗。
  *
  * <p>距离上限与当日配额来自部署配置（本类构造参数），库表没有对应列；接单量本身由调用方
  * 按服务端事实统计后传入（{@code Request#acceptedCountToday}），本类不重复计数。
+ *
+ * <p>P2-27：{@code online} 在此之前只有写、没有读——骑手在档案页取消"在线接单"后仍能接任意一单，
+ * 端上的"已下线"是一个与系统行为完全无关的标签。现在它进入本判定（两个入口同序），
+ * 下线即 {@code RIDER_OFFLINE}；但它**不**进 {@code blocksEarningSettlement}——
+ * 下线是"此刻想不想接"的自陈开关，不是骑手身份事实，不能事后扣住已完成劳务的应得收入。
  */
 public final class JooqRiderEligibility implements RiderEligibilityPort {
 
@@ -41,6 +50,8 @@ public final class JooqRiderEligibility implements RiderEligibilityPort {
             field(name("errand_rider_profile", "active_from"), LocalTime.class);
     private static final Field<LocalTime> ACTIVE_TO =
             field(name("errand_rider_profile", "active_to"), LocalTime.class);
+    private static final Field<String> ALLOWED_ZONE =
+            field(name("errand_rider_profile", "allowed_zone"), String.class);
     private static final Field<java.time.LocalDateTime> SUSPENDED_UNTIL =
             field(name("errand_rider_profile", "suspended_until"), java.time.LocalDateTime.class);
     private static final Field<java.time.LocalDateTime> APPROVED_AT =
@@ -49,6 +60,8 @@ public final class JooqRiderEligibility implements RiderEligibilityPort {
             field(name("errand_rider_profile", "denied_at"), java.time.LocalDateTime.class);
     private static final Field<String> DENIED_REASON =
             field(name("errand_rider_profile", "denied_reason"), String.class);
+    private static final Field<Boolean> ONLINE =
+            field(name("errand_rider_profile", "online"), Boolean.class);
     private static final Field<byte[]> PROFILE_ACCOUNT_ID =
             field(name("errand_rider_profile", "account_id"), byte[].class);
 
@@ -56,8 +69,19 @@ public final class JooqRiderEligibility implements RiderEligibilityPort {
     private final TimeProvider time;
     private final int maxDistanceMeters;
     private final int dailyAcceptedQuota;
+    /**
+     * 校园服务区域行（P3-29 的 {@code allowed_zone} 判定要按订单校园取区域行）。
+     * 可空 = 不判区域：与 {@code ErrandApplicationService} 的校园闸同一约定（未注入不限制），
+     * 装配根在 {@code V2CommerceConfiguration} 里注入。
+     */
+    private final ErrandCampusZoneRepository campusZones;
 
     public JooqRiderEligibility(DSLContext dsl, TimeProvider time, int maxDistanceMeters, int dailyAcceptedQuota) {
+        this(dsl, time, maxDistanceMeters, dailyAcceptedQuota, null);
+    }
+
+    public JooqRiderEligibility(DSLContext dsl, TimeProvider time, int maxDistanceMeters, int dailyAcceptedQuota,
+                                ErrandCampusZoneRepository campusZones) {
         this.dsl = Objects.requireNonNull(dsl, "dsl");
         this.time = Objects.requireNonNull(time, "time");
         if (maxDistanceMeters <= 0 || dailyAcceptedQuota <= 0) {
@@ -66,6 +90,7 @@ public final class JooqRiderEligibility implements RiderEligibilityPort {
         }
         this.maxDistanceMeters = maxDistanceMeters;
         this.dailyAcceptedQuota = dailyAcceptedQuota;
+        this.campusZones = campusZones;
     }
 
     @Override
@@ -83,8 +108,8 @@ public final class JooqRiderEligibility implements RiderEligibilityPort {
     @Override
     public RiderEligibility evaluate(Request request) {
         Objects.requireNonNull(request, "request");
-        Record profile = dsl.select(QUALIFICATION, PROFILE_TENANT_ID, ACTIVE_FROM, ACTIVE_TO,
-                        SUSPENDED_UNTIL, APPROVED_AT, DENIED_AT)
+        Record profile = dsl.select(QUALIFICATION, PROFILE_TENANT_ID, ACTIVE_FROM, ACTIVE_TO, ALLOWED_ZONE,
+                        SUSPENDED_UNTIL, APPROVED_AT, DENIED_AT, ONLINE)
                 .from(table(name("errand_rider_profile")))
                 .where(PROFILE_ACCOUNT_ID.eq(UuidBytes.toBytes(request.riderId().uuid())))
                 .fetchOne();
@@ -108,9 +133,22 @@ public final class JooqRiderEligibility implements RiderEligibilityPort {
             return ineligible(request, RiderEligibility.Decision.CAMPUS_MISMATCH, "骑手档案归属租户 " + profileTenant
                     + "，与订单租户 " + request.tenantId() + " 不一致", evaluatedAt, maxDistanceMeters);
         }
+        // P2-27：骑手自己关掉了"在线接单"就不再出现在接单池里。判据放在账号事实之后、
+        // 时段/等级/距离/配额之前：离线是骑手的主动选择，报它比报"不在可服务时段"更贴近事实。
+        if (!Boolean.TRUE.equals(profile.get(ONLINE))) {
+            return ineligible(request, RiderEligibility.Decision.RIDER_OFFLINE, "已关闭在线接单，请在骑手档案页重新开启",
+                    evaluatedAt, maxDistanceMeters);
+        }
         if (!withinServiceWindow(profile, request.serviceAt())) {
             return ineligible(request, RiderEligibility.Decision.OUT_OF_SERVICE_WINDOW,
                     "服务时刻 " + request.serviceAt() + " 不在骑手可服务时段内", evaluatedAt, maxDistanceMeters);
+        }
+        // P3-29：可服务校园区域（allowed_zone）。放在时段之后：两者都是"服务范围"事实，
+        // 而等级/距离/配额是"这一单能不能接"的事实。NULL 或未注入区域行 = 不限制（向后兼容）。
+        if (!withinAllowedZone(profile, request, request.serviceAt())) {
+            return ineligible(request, RiderEligibility.Decision.ZONE_NOT_ALLOWED,
+                    "骑手可服务区域「" + profile.get(ALLOWED_ZONE) + "」不含订单校园 " + request.campusId()
+                            + " 的开放区域", evaluatedAt, maxDistanceMeters);
         }
         int riderTier = tierOf(profile.get(QUALIFICATION));
         if (riderTier < request.requiredTier()) {
@@ -147,12 +185,16 @@ public final class JooqRiderEligibility implements RiderEligibilityPort {
      * 停用期），而两处 javadoc 都自称"同源同序"。于是"既被停用、档案归属又对不上当前学校"的骑手
      * 在两个入口会拿到不同原因码：页面说 {@code CAMPUS_MISMATCH}，真正抢单时判 {@code RIDER_BANNED}。
      * 现已按类注释的优先级（账号事实 → 校园归属）与 {@code evaluate} 对齐。
+     *
+     * <p>P3-29：可服务区域（{@code ZONE_NOT_ALLOWED}）在这里<b>判不了</b>——它要按订单校园取区域行，
+     * 而"我能接单吗"没有目标订单（与 {@code TIER_TOO_LOW}/{@code DISTANCE_EXCEEDED} 同一族理由）。
+     * 骑手的区域配置在管理端骑手列表可见，不会出现"页面说能接、抢单才说不行"的归因错位。
      */
     @Override
     public RiderStanding evaluateStanding(StandingRequest request) {
         Objects.requireNonNull(request, "request");
         Record profile = dsl.select(QUALIFICATION, PROFILE_TENANT_ID, ACTIVE_FROM, ACTIVE_TO,
-                        SUSPENDED_UNTIL, APPROVED_AT, DENIED_AT, DENIED_REASON)
+                        SUSPENDED_UNTIL, APPROVED_AT, DENIED_AT, DENIED_REASON, ONLINE)
                 .from(table(name("errand_rider_profile")))
                 .where(PROFILE_ACCOUNT_ID.eq(UuidBytes.toBytes(request.riderId().uuid())))
                 .fetchOne();
@@ -166,6 +208,7 @@ public final class JooqRiderEligibility implements RiderEligibilityPort {
         int tier = profile == null || profile.get(APPROVED_AT) == null ? 0 : tierOf(profile.get(QUALIFICATION));
         Long profileTenant = profile == null ? null : profile.get(PROFILE_TENANT_ID);
         boolean belongsToTenant = profileTenant != null && profileTenant == request.tenantId();
+        boolean online = profile != null && Boolean.TRUE.equals(profile.get(ONLINE));
 
         RiderEligibility.Decision decision;
         String detail;
@@ -185,6 +228,10 @@ public final class JooqRiderEligibility implements RiderEligibilityPort {
         } else if (!belongsToTenant) {
             decision = RiderEligibility.Decision.CAMPUS_MISMATCH;
             detail = "档案归属租户 " + profileTenant + "，与当前学校 " + request.tenantId() + " 不一致";
+        } else if (!online) {
+            // P2-27：与 evaluate 同序同源——下线是主动选择，排在时段/配额之前
+            decision = RiderEligibility.Decision.RIDER_OFFLINE;
+            detail = "已关闭在线接单，请在骑手档案页重新开启";
         } else if (!withinWindow) {
             decision = RiderEligibility.Decision.OUT_OF_SERVICE_WINDOW;
             detail = "此刻不在可服务时段内";
@@ -205,14 +252,35 @@ public final class JooqRiderEligibility implements RiderEligibilityPort {
 
     // ------------------------------------------------------------------ 内部
 
+    /**
+     * 骑手可服务时段（P3-29）：判定统一走 {@link MinuteOfDayWindow}——与校园服务区域门同一把尺子
+     * （半开 {@code [from, to)}、跨零点或、零宽空）。
+     *
+     * <p>此前这里是一把<b>私有的</b>尺子：闭区间、且 {@code from > to} 恒 false。两者差别在
+     * "夜班窗口"上是要命的：运维配 22:00–06:00，校园门认为是合法夜班，骑手门认为永关，
+     * 骑手永久接不了单而页面只说"此刻不在可服务时段内"。
+     */
     private boolean withinServiceWindow(Record profile, Instant serviceAt) {
-        LocalTime from = profile.get(ACTIVE_FROM);
-        LocalTime to = profile.get(ACTIVE_TO);
         LocalTime at = serviceAt.atZone(java.time.ZoneOffset.UTC).toLocalTime();
-        if (from != null && at.isBefore(from)) {
-            return false;
+        return MinuteOfDayWindow.of(profile.get(ACTIVE_FROM), profile.get(ACTIVE_TO)).covers(at);
+    }
+
+    /**
+     * 骑手可服务校园区域（P3-29）：{@code allowed_zone} 非空时，订单校园必须存在一条
+     * <b>同名且可服务</b>的区域，且服务时刻落在该区域的开放时段内。
+     *
+     * <p>NULL = 不限制（历史行与绝大多数骑手就是这个值，行为与加上本判定之前完全一致）。
+     * 注入缺失（{@code campusZones == null}）同样不判：与校园闸同一约定。
+     */
+    private boolean withinAllowedZone(Record profile, Request request, Instant serviceAt) {
+        String allowedZone = profile.get(ALLOWED_ZONE);
+        if (allowedZone == null || allowedZone.isBlank() || campusZones == null) {
+            return true;
         }
-        return to == null || !at.isAfter(to);
+        LocalTime at = serviceAt.atZone(java.time.ZoneOffset.UTC).toLocalTime();
+        return campusZones.findByCampus(request.tenantId(), request.campusId()).stream()
+                .filter(row -> row.serviceable() && allowedZone.equals(row.name()))
+                .anyMatch(row -> row.coversMinuteOfDay(at));
     }
 
     private static int tierOf(String qualificationLevel) {

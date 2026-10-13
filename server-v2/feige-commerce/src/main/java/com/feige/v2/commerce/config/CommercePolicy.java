@@ -44,10 +44,12 @@ public record CommercePolicy(
 
     public CommercePolicy(Duration reservationWindow, Duration paymentWindow, Duration shipmentWindow,
                           Duration riderAcceptanceWindow, Duration autoConfirmAfterShipment, Duration evidenceWindow,
+                          Duration riderPickupWindow, Duration riderDeliveryWindow,
                           int sellerFeeBasisPoints, int riderFeeBasisPoints, int riderBreachPenaltyBasisPoints,
                           Duration settlementRetryWindow, Duration settlementRetryDelay, PublicId systemOperatorId) {
         this(new OrderTimeoutPolicy(reservationWindow, paymentWindow, shipmentWindow, riderAcceptanceWindow,
-                autoConfirmAfterShipment, evidenceWindow), sellerFeeBasisPoints, riderFeeBasisPoints,
+                autoConfirmAfterShipment, evidenceWindow, riderPickupWindow, riderDeliveryWindow),
+                sellerFeeBasisPoints, riderFeeBasisPoints,
                 riderBreachPenaltyBasisPoints, settlementRetryWindow, settlementRetryDelay, systemOperatorId);
     }
 

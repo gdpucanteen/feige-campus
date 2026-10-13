@@ -88,7 +88,8 @@ class JooqSecondhandOrderRepositoryTest {
     private static final Instant T0 = Instant.parse("2026-09-19T02:00:00Z");
     private static final LocalDateTime UTC_T0 = LocalDateTime.ofInstant(T0, ZoneOffset.UTC);
     private static final OrderTimeoutPolicy TIMEOUTS = new OrderTimeoutPolicy(Duration.ofHours(1),
-            Duration.ofHours(2), Duration.ofDays(3), Duration.ofHours(4), Duration.ofDays(7), Duration.ofDays(3));
+            Duration.ofHours(2), Duration.ofDays(3), Duration.ofHours(4), Duration.ofDays(7), Duration.ofDays(3),
+            Duration.ofHours(2), Duration.ofHours(4));
 
     private final RecordingDatabase db = new RecordingDatabase(SQLDialect.MYSQL);
     private final AesGcmCipher cipher = new AesGcmCipher(KEY_32);

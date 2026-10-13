@@ -231,11 +231,18 @@ public class V2CommerceConfiguration {
         return new JooqPaymentQuery(dsl);
     }
 
+    /**
+     * 骑手资格判定（接单闸 + "我能接单吗"共用同一实现）。
+     *
+     * <p>P3-29：校园区域仓储在这里注入——{@code allowed_zone} 判定要按订单校园取区域行。
+     * 未注入（测试直构 4 参构造器）= 不判区域，与校园闸同一约定。
+     */
     @Bean
     RiderEligibilityPort commerceRiderEligibility(DSLContext dsl, TimeProvider time,
+                                                  com.feige.v2.commerce.port.ErrandCampusZoneRepository campusZones,
                                                   @Value("${feige.v2.commerce.rider.max-distance-meters:5000}") int maxDistanceMeters,
                                                   @Value("${feige.v2.commerce.rider.daily-accepted-quota:20}") int dailyAcceptedQuota) {
-        return new JooqRiderEligibility(dsl, time, maxDistanceMeters, dailyAcceptedQuota);
+        return new JooqRiderEligibility(dsl, time, maxDistanceMeters, dailyAcceptedQuota, campusZones);
     }
 
     @Bean
@@ -525,6 +532,7 @@ public class V2CommerceConfiguration {
                                                             UnitOfWork unitOfWork,
                                                             org.springframework.beans.factory.ObjectProvider<com.feige.v2.kernel.observability.V2Metrics> metrics,
                                                             ErrandCampusZoneService campusZones,
+                                                            com.feige.v2.commerce.application.ErrandSlaTaskService errandSlaTasks,
                                                             @Value("${feige.v2.errand.rider-terms-version:"
                                                                     + CommerceConfiguration.DEFAULT_RIDER_TERMS_VERSION
                                                                     + "}") String riderTermsVersion) {
@@ -535,6 +543,9 @@ public class V2CommerceConfiguration {
         // 校园服务区域闸（6.1）后置注入：compose 出口只有一个 errands 实例，注入即对全部接单入口生效；
         // 与 zone/handoff 服务共享同一批端口单例（见下方两个 @Bean 的构造注释）。
         services.errands().setCampusZoneService(campusZones);
+        // SLA 救援任务服务（P1-15）后置注入：DELIVERY_TIMEOUT 靠它把"货在骑手手上、钱在担保户"的
+        // 卡死单升成 CRITICAL 救援任务；不注入则该分支抛错（配置缺失必须吵，不能静默）。
+        services.errands().setSlaTaskService(errandSlaTasks);
         return services;
     }
 
@@ -697,8 +708,13 @@ public class V2CommerceConfiguration {
     }
 
     @Bean
-    RiderApplicationService riderApplicationService(CommerceConfiguration.CommerceServices services) {
-        return services.riders();
+    RiderApplicationService riderApplicationService(CommerceConfiguration.CommerceServices services,
+                                                    ErrandCampusZoneService campusZones) {
+        RiderApplicationService riders = services.riders();
+        // P3-29 后置注入：setAllowedZone 的区域名存在性校验要用校园区域服务（未注入则该用例显式报错，
+        // 校验缺失必须吵——静默跳过会让"写错区域名等于骑手永远接不了单"重新变成不可归因故障）。
+        riders.setCampusZoneService(campusZones);
+        return riders;
     }
 
     /**

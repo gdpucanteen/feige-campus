@@ -1,11 +1,13 @@
 package com.feige.v2.commerce.port;
 
 import java.time.Instant;
+import java.time.LocalTime;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
 import com.feige.v2.commerce.domain.support.Invariant;
+import com.feige.v2.commerce.domain.support.MinuteOfDayWindow;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
@@ -42,6 +44,15 @@ public interface ErrandCampusZoneRepository {
      */
     CursorPage<ZoneRow> page(long tenantId, PublicId campusId, String cursor, int limit);
 
+    /**
+     * 本租户是否存在指定名字的区域行（P3-29：骑手 {@code allowed_zone} 写入前的存在性校验）。
+     *
+     * <p>必须是 SQL 里的 {@code EXISTS} 谓词，<b>不能</b>用 {@link #page} 取第一页再比名字：
+     * 分页有上限，第一页没有目标名字不等于全租户没有——那会让"配置一个已存在的区域"被 400 拒掉，
+     * 而运维看到的错误信息与事实相反。
+     */
+    boolean existsByName(long tenantId, String name);
+
     /** 区域行（与表列一一对应）。 */
     record ZoneRow(PublicId id, long tenantId, PublicId campusId, String name, int openMinute, int closeMinute,
                    boolean serviceable, PublicId createdBy, Instant createdAt, Instant updatedAt,
@@ -61,12 +72,14 @@ public interface ErrandCampusZoneRepository {
             createdBy = Objects.requireNonNull(createdBy, "createdBy");
         }
 
-        /** 该时刻的当日分钟是否落在开放时段内（close &lt; open 视为跨零点，open == close 为零宽窗口）。 */
-        public boolean coversMinuteOfDay(int minuteOfDay) {
-            if (openMinute <= closeMinute) {
-                return minuteOfDay >= openMinute && minuteOfDay < closeMinute;
-            }
-            return minuteOfDay >= openMinute || minuteOfDay < closeMinute;
+        /**
+         * 该时刻是否落在开放时段内（close &lt; open 视为跨零点，open == close 为零宽窗口）。
+         *
+         * <p>P3-29：判定委托给 {@link MinuteOfDayWindow}——这把尺子同时被骑手可服务时段门使用，
+         * 两处语义必须同源，否则同一个"22:00–06:00"在校园门是夜班、在骑手门是永关。
+         */
+        public boolean coversMinuteOfDay(LocalTime at) {
+            return new MinuteOfDayWindow(openMinute, closeMinute).covers(at);
         }
     }
 }

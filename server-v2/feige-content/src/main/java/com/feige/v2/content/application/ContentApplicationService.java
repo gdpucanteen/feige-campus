@@ -104,12 +104,36 @@ public final class ContentApplicationService {
         this.pollVotes = repository;
     }
 
+    // 可选（组局 v1 2026-10-14）：null = 组局用例按能力未装配显式 503，不伪装成功。
+    private volatile com.feige.v2.content.port.PartyRepository partyRepository;
+
+    /** 组局事实端口：装配期由 bootstrap 注入（与出口共享同一实现实例）。 */
+    public void setPartyRepository(com.feige.v2.content.port.PartyRepository repository) {
+        this.partyRepository = repository;
+    }
+
     // 可选（V69 机审）：null 或 available()=false = 微信内容安全未配置，发布主链路显式降级进人工队列。
     private volatile com.feige.v2.content.port.ContentSecurityScanPort securityScan;
 
     /** 机审端口：装配期由 bootstrap 在微信凭据齐备时注入。 */
     public void setSecurityScanPort(com.feige.v2.content.port.ContentSecurityScanPort port) {
         this.securityScan = port;
+    }
+
+    // 可选（V82 本地敏感词库）：null = 词表能力未装配（纯内容单测环境零感知）。
+    private volatile com.feige.v2.content.port.SensitiveWordPort sensitiveWords;
+
+    /** 本地敏感词库端口：装配期由 bootstrap 注入；未注入时发布链路只走微信机审。 */
+    public void setSensitiveWordPort(com.feige.v2.content.port.SensitiveWordPort port) {
+        this.sensitiveWords = port;
+    }
+
+    // 可选（V82 人工审核推送）：null = 推送能力未装配，落队列照旧、只是管理端收不到即时提醒。
+    private volatile com.feige.v2.content.port.ReviewQueueAlertPort reviewAlerts;
+
+    /** 人工审核队列推送端口：装配期由 bootstrap 注入（SSE 扇出实现）。 */
+    public void setReviewQueueAlertPort(com.feige.v2.content.port.ReviewQueueAlertPort port) {
+        this.reviewAlerts = port;
     }
 
     /**
@@ -153,6 +177,71 @@ public final class ContentApplicationService {
     }
 
     /**
+     * 组局报名（组局 v1）：仅已发布的 PARTY 可报名，作者不可报名自己的组局（403），
+     * 截止/满员由仓储的条件 UPDATE 裁决——满员竞争失败如实报"组局已满员"，
+     * 重复报名幂等返回当前报名态。响应是报名后的完整组局态（含本人是否已报名）。
+     */
+    public ContentPartyState joinParty(CommandContext ctx, PublicId contentId) {
+        return unitOfWork.inTransaction(() -> {
+            Content content = load(contentId);
+            ctx.tenant().requireSameTenant(content.tenantId());
+            ViewerAccess viewer = ctx.viewerAccess(currentPolicy(content.tenantId()).policyVersion());
+            requireAllowed(access.canInteract(viewer, content, ContentInteractionAction.PARTY_JOIN),
+                    "当前不可报名该组局");
+            if (content.type() != ContentType.PARTY || !content.status().published()) {
+                throw ErrorCode.VALIDATION_FAILED.of("该内容不是可报名的组局");
+            }
+            if (content.authorId().equals(ctx.actorId())) {
+                throw new V2Exception(ErrorCode.ACCESS_DENIED, "不能报名自己的组局");
+            }
+            com.feige.v2.content.port.PartyRepository parties = this.partyRepository;
+            if (parties == null) {
+                throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("组局能力未装配");
+            }
+            switch (parties.join(content.tenantId(), contentId, ctx.actorId(), time.now())) {
+                case JOINED, REJOINED, ALREADY_JOINED -> { /* 报名态以下方读回为准 */ }
+                case FULL -> throw ErrorCode.CONFLICT.of("组局已满员");
+                case DEADLINE_PASSED -> throw ErrorCode.VALIDATION_FAILED.of("报名已截止");
+            }
+            ContentPartyState state = outlets.partyStateOf(viewer, content);
+            if (state == null) {
+                throw ErrorCode.INTERNAL_ERROR.of("报名写入后无法读回组局态");
+            }
+            return state;
+        });
+    }
+
+    /**
+     * 组局退出报名：置 withdrawn_at 并递减计数（同一工作单元）；
+     * 重复退出幂等返回当前报名态；从未报名如实 400。
+     */
+    public ContentPartyState quitParty(CommandContext ctx, PublicId contentId) {
+        return unitOfWork.inTransaction(() -> {
+            Content content = load(contentId);
+            ctx.tenant().requireSameTenant(content.tenantId());
+            ViewerAccess viewer = ctx.viewerAccess(currentPolicy(content.tenantId()).policyVersion());
+            requireAllowed(access.canInteract(viewer, content, ContentInteractionAction.PARTY_JOIN),
+                    "当前不可操作该组局");
+            if (content.type() != ContentType.PARTY || !content.status().published()) {
+                throw ErrorCode.VALIDATION_FAILED.of("该内容不是可报名的组局");
+            }
+            com.feige.v2.content.port.PartyRepository parties = this.partyRepository;
+            if (parties == null) {
+                throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("组局能力未装配");
+            }
+            switch (parties.quit(content.tenantId(), contentId, ctx.actorId(), time.now())) {
+                case QUIT, ALREADY_QUIT -> { /* 报名态以下方读回为准 */ }
+                case NOT_A_MEMBER -> throw ErrorCode.VALIDATION_FAILED.of("尚未报名该组局");
+            }
+            ContentPartyState state = outlets.partyStateOf(viewer, content);
+            if (state == null) {
+                throw ErrorCode.INTERNAL_ERROR.of("退出写入后无法读回组局态");
+            }
+            return state;
+        });
+    }
+
+    /**
      * 话题引用存在性闸（发布/转发/编辑共用）：任一 ID 非本租户 ACTIVE 话题即 400。
      * 引用完整性属于写路径事实，不是可见性策略，因此放应用服务而不是 AccessPolicy。
      */
@@ -187,12 +276,24 @@ public final class ContentApplicationService {
 
     private com.feige.v2.content.port.ContentSecurityScanPort.ScanResult scanForPublish(
             CommandContext ctx, ContentType type, String title, String body) {
-        com.feige.v2.content.port.ContentSecurityScanPort port = this.securityScan;
-        if (port == null || !port.available() || !type.requiresReview()
-                || body == null || body.isBlank()) {
+        if (!type.requiresReview() || body == null || body.isBlank()) {
             return null;
         }
         String text = (title == null || title.isBlank() ? "" : title + "\n") + body;
+        // 本地敏感词库（V82）先扫，且无论微信机审是否可用都执行：词表在自己库里、永远可执行，
+        // 是"微信未配置/故障"窗口期的 fail-safe。命中即 RISKY 留人工队列（机器结论 local-sensitive-word
+        // 随内容落库），绝不自动发布、绝不静默放行，也不再消耗一次微信 RTT。
+        com.feige.v2.content.port.SensitiveWordPort words = this.sensitiveWords;
+        if (words != null) {
+            java.util.Optional<String> localHit = words.firstHit(ctx.tenantId(), text);
+            if (localHit.isPresent()) {
+                return com.feige.v2.content.port.ContentSecurityScanPort.ScanResult.risky("local-sensitive-word");
+            }
+        }
+        com.feige.v2.content.port.ContentSecurityScanPort port = this.securityScan;
+        if (port == null || !port.available()) {
+            return null;
+        }
         try {
             return port.scanText(ctx.tenantId(), ctx.actorId(), text);
         } catch (RuntimeException failure) {
@@ -220,6 +321,29 @@ public final class ContentApplicationService {
             }
             case RISKY -> content.markMachineScan(MachineDecision.RISKY, now, scan.detail());
             case ERROR -> content.markMachineScan(MachineDecision.ERROR, now, scan.detail());
+        }
+    }
+
+    /**
+     * 人工审核队列推送（V82）：发布/转发落库后仍停在 UNDER_REVIEW（机审 RISKY/ERROR、
+     * 本地敏感词命中或扫描未配置的显式降级）= 有人该来看了。经可选端口推给管理端
+     * （SSE 扇出），收到后管理员重拉概况队列计数。
+     *
+     * <p>推送是<b>尽力而为的旁路信号</b>：实现方故障在这里吞掉（记不进任何事实，也不打日志——
+     * 应用服务无日志面），绝不打断发布主链路；管理端另有轮询兜底，丢一次推送只是提醒迟到。
+     */
+    private void alertIfHumanReview(Content content) {
+        if (content.status() != ContentStatus.UNDER_REVIEW || !content.type().requiresReview()) {
+            return;
+        }
+        com.feige.v2.content.port.ReviewQueueAlertPort alerts = this.reviewAlerts;
+        if (alerts == null) {
+            return;
+        }
+        try {
+            alerts.contentEnteredHumanReview(content.tenantId(), content.id());
+        } catch (RuntimeException ignored) {
+            // 推送失败不影响发布回执；队列事实已落库，管理员经概况页轮询仍可见。
         }
     }
 
@@ -251,15 +375,36 @@ public final class ContentApplicationService {
                     visibility, time);
             applyMachineOutcome(content, scan);
             contents.insert(content.toRecord());
+            savePartyFactsInTx(content, cmd.partyFacts());
             idempotency.complete(scope, contentId.value());
             syncAfterWrite(ctx, content, null,
                     content.machineDecision() == MachineDecision.PASS ? "首次提交（机审通过自动发布）" : "首次提交",
                     false);
+            alertIfHumanReview(content);
             return resultOf(content, policy.policyVersion(), false);
         } catch (RuntimeException ex) {
             idempotency.abandon(scope);
             throw ex;
         }
+    }
+
+    /**
+     * 组局事实随发布落库（组局 v1）：与 contents.insert 同一工作单元——事实行缺失的 PARTY
+     * 是完整性事故，不允许"内容发出去了、组局信息没了"的中间态。
+     * 组局时间必须晚于当前时刻（服务端时钟裁决）；端口未装配显式 503，不伪装成功。
+     */
+    private void savePartyFactsInTx(Content content, com.feige.v2.content.domain.PartyFacts facts) {
+        if (content.type() != ContentType.PARTY) {
+            return;
+        }
+        com.feige.v2.content.port.PartyRepository parties = this.partyRepository;
+        if (parties == null) {
+            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("组局能力未装配");
+        }
+        if (!facts.partyAt().isAfter(time.now())) {
+            throw ErrorCode.VALIDATION_FAILED.of("组局时间必须晚于当前时刻");
+        }
+        parties.saveFacts(content.tenantId(), content.id(), facts);
     }
 
     /**
@@ -359,6 +504,7 @@ public final class ContentApplicationService {
             contents.insert(content.toRecord());
             idempotency.complete(scope, contentId.value());
             syncAfterWrite(ctx, content, null, "转发", false);
+            alertIfHumanReview(content);
             return resultOf(content, policy.policyVersion(), false);
         } catch (RuntimeException ex) {
             idempotency.abandon(scope);
@@ -401,10 +547,6 @@ public final class ContentApplicationService {
 
     private com.feige.v2.content.port.ContentSecurityScanPort.ScanResult scanForEdit(
             CommandContext ctx, ContentCommands.Edit cmd) {
-        com.feige.v2.content.port.ContentSecurityScanPort port = this.securityScan;
-        if (port == null || !port.available()) {
-            return null;
-        }
         String body = cmd.body();
         String title = cmd.title();
         // 部分更新语义：正文与标题都没动时文本事实不变，沿用既有机审结论。
@@ -414,6 +556,18 @@ public final class ContentApplicationService {
         String text = (title == null || title.isBlank() ? "" : title + '\n')
                 + (body == null ? "" : body);
         if (text.isBlank()) {
+            return null;
+        }
+        // 本地敏感词库（V82）先扫（与发布同口径）：编辑打回重扫同样不得绕过本地 fail-safe。
+        com.feige.v2.content.port.SensitiveWordPort words = this.sensitiveWords;
+        if (words != null) {
+            java.util.Optional<String> localHit = words.firstHit(ctx.tenantId(), text);
+            if (localHit.isPresent()) {
+                return com.feige.v2.content.port.ContentSecurityScanPort.ScanResult.risky("local-sensitive-word");
+            }
+        }
+        com.feige.v2.content.port.ContentSecurityScanPort port = this.securityScan;
+        if (port == null || !port.available()) {
             return null;
         }
         try {
@@ -701,7 +855,7 @@ public final class ContentApplicationService {
                     author, content.redactedTitle(decision), content.boardId(), content.createdAt(),
                     content.publishedAt(), content.pinned(), policyVersion, content.visibility().visibility(),
                     content.mediaRefs().stream().map(ref -> ref.mediaId().value()).toList(),
-                    List.of()));
+                    List.of(), null));
         }
         return new CursorPage<>(List.copyOf(items), page.nextCursor(), page.hasMore());
     }

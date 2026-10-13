@@ -70,8 +70,12 @@ public record CommerceConfiguration(CommercePolicy policy) {
 
     /**
      * 生产默认口径：预约 15 分钟、支付 30 分钟、发货 3 天、骑手接单 2 小时、
-     * 自动确认收货 10 天、仲裁举证 2 天；卖家佣金 2%、骑手佣金 3%、骑手违约扣 1%；
+     * 取货 2 小时、送达 4 小时、自动确认收货 10 天、仲裁举证 2 天；
+     * 卖家佣金 2%、骑手佣金 3%、骑手违约扣 1%；
      * 结算命令 6 小时内可重投、回执丢失 10 分钟后重试。
+     *
+     * <p>取货/送达窗口（P1-15）必须显式声明：它们是"骑手接单后不履约"这条链的唯一触发阈值，
+     * 缺省成 0 会让全部在途订单在下一轮扫描被立即判违约。
      *
      * @param systemOperatorId 系统执行者（超时任务/回执消费）的稳定身份，由部署配置显式给出
      */
@@ -79,7 +83,7 @@ public record CommerceConfiguration(CommercePolicy policy) {
         Objects.requireNonNull(systemOperatorId, "systemOperatorId");
         return new CommerceConfiguration(new CommercePolicy(
                 Duration.ofMinutes(15), Duration.ofMinutes(30), Duration.ofDays(3), Duration.ofHours(2),
-                Duration.ofDays(10), Duration.ofDays(2),
+                Duration.ofDays(10), Duration.ofDays(2), Duration.ofHours(2), Duration.ofHours(4),
                 200, 300, 100, Duration.ofHours(6), Duration.ofMinutes(10), systemOperatorId));
     }
 

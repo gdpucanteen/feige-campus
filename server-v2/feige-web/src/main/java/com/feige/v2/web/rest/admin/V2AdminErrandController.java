@@ -1,6 +1,7 @@
 package com.feige.v2.web.rest.admin;
 
 import java.time.Instant;
+import java.time.LocalTime;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -24,6 +25,8 @@ import com.feige.v2.commerce.domain.errand.ErrandEvidence;
 import com.feige.v2.commerce.domain.errand.ErrandOrder;
 import com.feige.v2.commerce.domain.errand.ErrandOrderState;
 import com.feige.v2.commerce.domain.errand.ErrandRiskLevel;
+import com.feige.v2.commerce.domain.errand.RiderQualification;
+import com.feige.v2.commerce.domain.support.MinuteOfDayWindow;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
@@ -189,6 +192,96 @@ public class V2AdminErrandController {
     }
 
     /**
+     * 调整骑手资质等级（P1-13）：{@code BASIC(1) → VERIFIED(2) → PRO(3)}，与订单
+     * {@code requiredRiderTier} 同一尺度；降级同样走这里。
+     *
+     * <p>在此之前 {@code qualification_level} 在生产链路上只有建档一个写入点且恒为 {@code BASIC}，
+     * 于是每一名骑手的资质永远是 1、任何 {@code requiredRiderTier >= 2} 的订单永久无人可接，
+     * 而发布者只看到"没人接我的单"——本端点是那个必然失败区间的出口。
+     * 只作用于已审批档案（用例与仓储谓词同一口径），重复同级调整是空操作而不是报错。
+     */
+    @PostMapping("/riders/{id}/qualification")
+    public AdminActionReceipt setErrandRiderQualification(@PathVariable String id,
+                                                         @RequestBody @Valid RiderQualificationRequest body,
+                                                         HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        requireIdempotency(request);
+        PublicId riderId = requireId(id);
+        String approvalRef = requireApprovalRef(body.approvalId());
+        riders.setQualification(admin, riderId, body.level());
+        var entry = adminAudit.record(admin, AdminAuditService.SensitiveAction.ERRAND_RIDER_QUALIFY,
+                "rider_profile", riderId, body.reason(), approvalRef, null,
+                "qualification_level=" + body.level().name(),
+                V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+        return new AdminActionReceipt(riderId.value(), "ERRAND_RIDER_QUALIFY",
+                AdminStateVocabulary.requireEmitted("AdminActionReceipt.state", "APPLIED", riderId),
+                entry.id().value(), V2Wire.tenant(admin.tenantId()),
+                "骑手资质等级已调整为 " + body.level().name(), entry.occurredAt());
+    }
+
+    /**
+     * 配置骑手可服务时段（P3-29）。两端分钟皆空 = 不限制（也是取消限制的唯一入口）。
+     *
+     * <p>口径与校园区域闸<b>同一把尺子</b>：{@code MinuteOfDayWindow}——当日分钟 0~1439、
+     * 半开 {@code [from, to)}、{@code from > to} 跨零点、两端皆空不限制。契约用整数分钟而不是
+     * "HH:mm" 串，与 {@code ErrandZoneUpsertRequest.openMinute/closeMinute} 同形：
+     * 两处窗口同一条时间轴、同一种序列化，运维才不会在一个页面上学会两套配法。
+     *
+     * <p>{@code active_from}/{@code active_to} 在此之前<b>零写入口</b>：恒 NULL ⇒ 时段判定恒真、
+     * {@code OUT_OF_SERVICE_WINDOW} 是死决策码。只开写入不改判定语义，等于把"永关窗口"
+     * 从 SQL 里搬进 API，所以零宽窗口（{@code from == to}）在用例里直接 400。
+     */
+    @PostMapping("/riders/{id}/service-window")
+    public AdminActionReceipt setErrandRiderServiceWindow(@PathVariable String id,
+                                                          @RequestBody @Valid RiderServiceWindowRequest body,
+                                                          HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        requireIdempotency(request);
+        PublicId riderId = requireId(id);
+        String approvalRef = requireApprovalRef(body.approvalId());
+        LocalTime from = minuteOfDay(body.activeFromMinute(), "activeFromMinute");
+        LocalTime to = minuteOfDay(body.activeToMinute(), "activeToMinute");
+        riders.setServiceWindow(admin, riderId, from, to);
+        var entry = adminAudit.record(admin, AdminAuditService.SensitiveAction.ERRAND_RIDER_SERVICE_WINDOW,
+                "rider_profile", riderId, body.reason(), approvalRef, null,
+                "service_window=" + MinuteOfDayWindow.of(from, to),
+                V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+        return new AdminActionReceipt(riderId.value(), "ERRAND_RIDER_SERVICE_WINDOW",
+                AdminStateVocabulary.requireEmitted("AdminActionReceipt.state", "APPLIED", riderId),
+                entry.id().value(), V2Wire.tenant(admin.tenantId()),
+                "骑手可服务时段已配置为 " + MinuteOfDayWindow.of(from, to), entry.occurredAt());
+    }
+
+    /**
+     * 配置骑手可服务校园区域（P3-29）。{@code allowedZone} 缺席或空 = 取消限制。
+     *
+     * <p>这一列此前<b>零写入口 + 零判定读者</b>："骑手可服务校园"这个限制根本没有实现。
+     * 读侧在 {@code RiderEligibilityPort#evaluate}（非空时要求订单校园存在一条同名且当前开放的
+     * 可服务区域）。区域名必须在<b>本租户</b>已存在（用例 fail-fast 400）：写错一个字的后果是
+     * 骑手永远接不了任何一单，而骑手侧只会看到"区域不含本单校园"——无法自证的故障必须在写入侧拦住。
+     */
+    @PostMapping("/riders/{id}/service-zone")
+    public AdminActionReceipt setErrandRiderServiceZone(@PathVariable String id,
+                                                        @RequestBody @Valid RiderServiceZoneRequest body,
+                                                        HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        requireIdempotency(request);
+        PublicId riderId = requireId(id);
+        String approvalRef = body.approvalId() == null ? null : body.approvalId().value();
+        riders.setAllowedZone(admin, riderId, body.allowedZone());
+        var entry = adminAudit.record(admin, AdminAuditService.SensitiveAction.ERRAND_RIDER_SERVICE_ZONE,
+                "rider_profile", riderId, body.reason(), approvalRef, null,
+                "allowed_zone=" + (body.allowedZone() == null || body.allowedZone().isBlank() ? "UNRESTRICTED"
+                        : body.allowedZone().trim()),
+                V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+        return new AdminActionReceipt(riderId.value(), "ERRAND_RIDER_SERVICE_ZONE",
+                AdminStateVocabulary.requireEmitted("AdminActionReceipt.state", "APPLIED", riderId),
+                entry.id().value(), V2Wire.tenant(admin.tenantId()),
+                "骑手可服务区域已配置为 " + (body.allowedZone() == null || body.allowedZone().isBlank() ? "不限制"
+                        : body.allowedZone().trim()), entry.occurredAt());
+    }
+
+    /**
      * 停用 / 解除停用骑手（P0-1）：{@code suspendedUntil} 为空即解除停用。
      *
      * <p>停用只能作用于已审批档案（仓储谓词与用例前置同一规则），待审档案直接 409 提示先审批。
@@ -259,7 +352,22 @@ public class V2AdminErrandController {
                         : AdminStateVocabulary.emitOrOmit("AdminRiderRow.qualificationLevel",
                                 profile.qualification().level() == null ? null : profile.qualification().level().name()),
                 profile.qualification() != null ? profile.qualification().suspendedUntil() : null,
-                walletAvailableMinor, currency);
+                walletAvailableMinor, currency,
+                // P3-29 平台半区三列：写入口开了（service-window / service-zone 两个端点），
+                // 这里必须让管理端**看得见当前配置**——"无法自证的故障"的另一半是运维看不到现状。
+                minuteOfDayOf(profile.qualification() == null ? null : profile.qualification().activeFrom()),
+                minuteOfDayOf(profile.qualification() == null ? null : profile.qualification().activeTo()),
+                profile.qualification() == null ? null : profile.qualification().allowedZone());
+    }
+
+    /** 当日分钟序列化：NULL 保持缺席（契约里两列均可省）。秒/纳秒在写入侧已被 400 拦掉。 */
+    private static Integer minuteOfDayOf(LocalTime at) {
+        return at == null ? null : at.getHour() * 60 + at.getMinute();
+    }
+
+    /** 契约分钟 → 当日时刻；NULL = 不限制的一端。越界在参数绑定阶段就是 400（@Min/@Max）。 */
+    private static LocalTime minuteOfDay(Integer minute, String field) {
+        return minute == null ? null : LocalTime.ofSecondOfDay(minute * 60L);
     }
 
     /** 救援队列：本校被阻断自动完结的订单，按自动完结截止升序（NULL 最后），复用列表行形状。 */
@@ -388,9 +496,15 @@ public class V2AdminErrandController {
      * 契约 {@code AdminRiderRow}：骑手列表行。金额一律 *Minor 整数 + currency；
      * 余额两列在无钱包读模型时缺省（首笔资金事实才建档）。suspendedUntil 仅 SUSPENDED
      * 且有期限时携带。handle 缺席 = 无作者快照。
+     *
+     * <p>serviceWindowFromMinute/To 与 allowedZone 是 P3-29 补上的平台半区可见性：
+     * 两个写端点（service-window / service-zone）配下去的值必须能在这里读回来，
+     * 否则"骑手接不了单"在管理端没有任何可核对的现状。
      */
     public record AdminRiderRow(UUID userId, String handle, String state, String qualificationLevel,
-                                java.time.Instant suspendedUntil, Long walletAvailableMinor, String currency) {
+                                java.time.Instant suspendedUntil, Long walletAvailableMinor, String currency,
+                                Integer serviceWindowFromMinute, Integer serviceWindowToMinute,
+                                String allowedZone) {
     }
 
     /** 契约 {@code AdminErrandOrderRow}（列表/救援队列共用）。标识与金额均为原始标量。 */
@@ -938,6 +1052,39 @@ public class V2AdminErrandController {
      */
     public record RiderDenialRequest(PublicId approvalId,
                                      @NotBlank @Size(min = 2, max = 500) String reason) {
+    }
+
+    /**
+     * 契约 {@code ErrandRiderQualificationRequest}（P1-13）：等级 + 审批引用 + 理由。
+     * 等级是契约枚举（BASIC/VERIFIED/PRO），由 Jackson 绑定——契约外的值在参数绑定阶段就是 400，
+     * 不进用例、不落审计。
+     */
+    public record RiderQualificationRequest(RiderQualification.Level level, PublicId approvalId,
+                                            @NotBlank @Size(min = 2, max = 500) String reason) {
+    }
+
+    /**
+     * 契约 {@code ErrandRiderServiceWindowRequest}（P3-29）：当日分钟窗口 + 审批引用 + 理由。
+     *
+     * <p>两端皆可省：同时缺席 = 不限制（取消限制的唯一入口）。只配一端 = 半开窗口
+     * （{@code [from, 24:00)} 或 {@code [00:00, to)}）。单位是分钟而不是"HH:mm"串，
+     * 与 {@code ErrandZoneUpsertRequest} 同一把尺子的同一种序列化。
+     */
+    public record RiderServiceWindowRequest(@Min(0) @Max(1439) Integer activeFromMinute,
+                                            @Min(0) @Max(1439) Integer activeToMinute,
+                                            PublicId approvalId,
+                                            @NotBlank @Size(min = 2, max = 500) String reason) {
+    }
+
+    /**
+     * 契约 {@code ErrandRiderServiceZoneRequest}（P3-29）：可服务校园区域名 + 审批引用 + 理由。
+     *
+     * <p>区域名可省（缺席/空 = 取消限制）；非空时长度 1~64，且必须在**本租户**已存在
+     * （用例按 {@code existsByName} 校验，写错名字 400——见 setAllowedZone 的"无法自证的故障"注释）。
+     */
+    public record RiderServiceZoneRequest(@Size(min = 1, max = 64) String allowedZone,
+                                          PublicId approvalId,
+                                          @NotBlank @Size(min = 2, max = 500) String reason) {
     }
 
     /** 契约 {@code ErrandSlaTaskCloseRequest}。 */

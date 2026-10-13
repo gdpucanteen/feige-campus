@@ -1,9 +1,11 @@
 package com.feige.v2.commerce.port;
 
 import java.time.Instant;
+import java.time.LocalTime;
 import java.util.Optional;
 
 import com.feige.v2.commerce.domain.errand.RiderProfile;
+import com.feige.v2.commerce.domain.errand.RiderQualification;
 import com.feige.v2.commerce.domain.errand.RiderSelfService;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
@@ -11,10 +13,15 @@ import com.feige.v2.kernel.pagination.CursorPage;
 /**
  * 骑手档案仓储端口（{@code errand_rider_profile}）。
  *
- * <p><b>端口里没有写平台半区的方法，这是本文件最重要的一行契约</b>：
- * {@link #insert} 只收 {@link RiderSelfService}（不含资质等级/审批/停用字段，类型里就没有），
- * {@link #compareAndSet} 只改自助五列。V1 的越权面就是自助更新接口连 qualification_level 一起收，
- * 只要端口不接受那两个字段，用例层与适配器就都没有"顺手写回"的可能。
+ * <p>两半区的写路径在类型层面分开：{@link #insert} 与 {@link #compareAndSet} 只收
+ * {@link RiderSelfService}（不含资质等级/审批/停用字段，类型里就没有），
+ * 而平台半区（审批 / 停用 / 驳回 / 资质等级）是下面几个<b>显式命名</b>的方法。
+ * V1 的越权面就是自助更新接口连 qualification_level 一起收——只要自助路径的入参类型里
+ * 没有这些字段，用例层与适配器就都没有"顺手写回"的可能，不依赖任何一处"记得别写"的自觉。
+ *
+ * <p>平台半区的每个方法都自带幂等谓词（{@code approved_at IS NULL} / {@code IS NOT NULL} /
+ * {@code denied_at IS NULL}）与 {@code version} 乐观锁：重复动作影响 0 行返回 false，
+ * 由调用方翻成 409，而不是"再成功一次"。
  *
  * <p>与 {@code RiderEligibilityPort} 的分工：那个端口只做<b>判定</b>（每次接单/每次补偿重放都要重跑），
  * 本端口只做<b>存取</b>。把判定塞进仓储会让"接单校验"与"看档案"走两条不同的事实路径。
@@ -88,6 +95,62 @@ public interface RiderProfileRepository {
      * @return 是否真的完成了变更；false = 行不存在 / 版本已被推进 / 尚未审批
      */
     boolean setSuspension(long tenantId, PublicId riderId, Instant suspendedUntil, long expectVersion);
+
+    /**
+     * 管理员调整骑手资质等级（P1-13）：落 {@code qualification_level} 并推进 {@code version}。
+     *
+     * <p>这一列此前<b>只有</b> {@link #insert} 写，且恒为 {@code BASIC}——于是每一名骑手的资质
+     * 永远是 1，任何 {@code requiredRiderTier >= 2} 的订单全员 {@code TIER_TOO_LOW}、永久无人可接，
+     * 而发布者看到的只是"没人接我的单"，无法归因到"平台里没有人有等级"。
+     * 这是契约允许的取值区间里一部分必然失败的最坏形态，所以写入口必须开在平台侧。
+     *
+     * <p>谓词带 {@code approved_at IS NOT NULL}：等级只对已审批骑手有意义，与
+     * {@link #setSuspension} 同一口径（先审批，再谈等级）。
+     *
+     * <p>本方法与 {@link #compareAndSet} 的 SET 清单互不重叠：骑手自助路径的入参类型里
+     * 根本没有等级字段可传，"自助提资质"在类型层面就不成立。
+     *
+     * @param expectVersion 调用方读档案时拿到的版本号（乐观锁）
+     * @return 是否真的完成了变更；false = 行不存在 / 版本已被推进 / 档案尚未审批
+     */
+    boolean setQualification(long tenantId, PublicId riderId, RiderQualification.Level level,
+                             long expectVersion);
+
+    /**
+     * 管理员配置骑手可服务时段（P3-29）：落 {@code active_from}/{@code active_to}（UTC 当日时刻）。
+     *
+     * <p>这两列在此之前<b>零写入口</b>（无管理端点、无自助写入），生产恒 NULL，于是判定
+     * {@code withinServiceWindow} 恒真、{@code OUT_OF_SERVICE_WINDOW} 是死决策码。
+     * 更糟的是：一旦有人用 SQL 直接写一个 22:00–06:00 的夜班窗口，旧判定对 {@code from > to}
+     * <b>恒返回 false</b>——骑手永久无法接单，而页面只显示"此刻不在可服务时段内"。
+     * 写入口与语义修正（跨零点/零宽，见 {@code MinuteOfDayWindow}）必须一起来，否则只是把
+     * "永关窗口"从 SQL 里搬到 API 里。
+     *
+     * <p>两端皆空 = 不限制（历史行的既有语义，也是本方法的合法取值——取消限制走这里）。
+     * 谓词带 {@code approved_at IS NOT NULL}：与 {@link #setSuspension}/{@link #setQualification}
+     * 同一口径，待审档案先审批再谈时段。
+     *
+     * @param expectVersion 调用方读档案时拿到的版本号（乐观锁）
+     * @return 是否真的完成了变更；false = 行不存在 / 版本已被推进 / 档案尚未审批
+     */
+    boolean setServiceWindow(long tenantId, PublicId riderId, LocalTime activeFrom, LocalTime activeTo,
+                             long expectVersion);
+
+    /**
+     * 管理员配置骑手可服务校园区域（P3-29）：落 {@code allowed_zone}（区域名，与
+     * {@code errand_campus_zone.name} 同一标识空间）。
+     *
+     * <p>这一列比时段更退一步：<b>零写入口 + 零判定读者</b>——全仓只有建表、仓储投影与测试替身
+     * 三处提到它，"骑手可服务校园"这个限制根本没有实现。写入侧开在这里，读侧在
+     * {@code RiderEligibilityPort#evaluate}（接单/结算复核都要重跑）：非空时要求订单校园存在
+     * 一条同名的可服务区域且时刻落在其开放时段内；NULL = 不限制（与今天完全一致，向后兼容）。
+     *
+     * <p>谓词带 {@code approved_at IS NOT NULL}，与其余平台半区写方法同一口径。
+     *
+     * @param allowedZone 区域名；null/空串 = 取消限制
+     * @return 是否真的完成了变更；false = 行不存在 / 版本已被推进 / 档案尚未审批
+     */
+    boolean setAllowedZone(long tenantId, PublicId riderId, String allowedZone, long expectVersion);
 
     // ------------------------------------------------------------------ 平台半区：驳回与重新审核（P0-1）
 

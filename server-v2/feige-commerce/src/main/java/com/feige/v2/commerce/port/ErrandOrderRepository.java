@@ -72,6 +72,16 @@ public interface ErrandOrderRepository {
     /** 无人接单超时扫描。 */
     CursorPage<ErrandOrder> findPaidUnacceptedBefore(Instant paidBefore, String cursor, int limit);
 
+    /**
+     * 接单后超时未取货的扫描（P1-15）：{@code order_state = ACCEPTED 且 accepted_at <= acceptedBefore}。
+     * 判据里必须有 {@code rider_id IS NOT NULL}——ACCEPTED 态本就意味着有人接单，这是对"契约里
+     * ACCEPTED 与 riderId 同生共死"的一次显式复述，万一状态列被写坏也不会把无骑手的单判成骑手违约。
+     */
+    CursorPage<ErrandOrder> findAcceptedBefore(Instant acceptedBefore, String cursor, int limit);
+
+    /** 取货后超时未送达的扫描（P1-15）：{@code order_state = PICKED_UP 且 picked_up_at <= pickedUpBefore}。 */
+    CursorPage<ErrandOrder> findPickedUpBefore(Instant pickedUpBefore, String cursor, int limit);
+
     /** 未付款超时扫描。 */
     CursorPage<ErrandOrder> findAwaitingPaymentBefore(Instant createdBefore, String cursor, int limit);
 

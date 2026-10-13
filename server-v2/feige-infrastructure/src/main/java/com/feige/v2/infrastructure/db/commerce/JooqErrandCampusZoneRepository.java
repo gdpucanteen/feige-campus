@@ -138,6 +138,17 @@ public final class JooqErrandCampusZoneRepository implements ErrandCampusZoneRep
                 .fetch(this::map), limit, JooqErrandCampusZoneRepository::cursorOf);
     }
 
+    @Override
+    public boolean existsByName(long tenantId, String name) {
+        Objects.requireNonNull(name, "name");
+        // EXISTS 谓词：不取行、不分页。名字在 uk_zone (tenant_id, campus_id, name) 里不是唯一键，
+        // 同一租户多个校园可以有同名区域，所以这里只按 (tenant_id, name) 判存在。
+        return dsl.fetchExists(dsl.selectOne()
+                .from(ZONES)
+                .where(TENANT_ID.eq(tenantId))
+                .and(NAME.eq(name)));
+    }
+
     // ---------------------------------------------------------------- 内部
 
     /** 复合 keyset"下一页"条件：先比 campus_id，同校再比 ID。 */

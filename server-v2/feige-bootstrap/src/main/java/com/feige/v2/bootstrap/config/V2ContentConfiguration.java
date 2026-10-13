@@ -247,14 +247,28 @@ public class V2ContentConfiguration {
     ContentApplicationService contentApplicationService(ContentConfiguration.ContentServices services,
             com.feige.v2.content.port.TopicQueryPort topicQueryPort,
             com.feige.v2.content.port.PollVoteRepository pollVoteRepository,
-            org.springframework.beans.factory.ObjectProvider<com.feige.v2.content.port.ContentSecurityScanPort> securityScan) {
+            com.feige.v2.content.port.PartyRepository partyRepository,
+            org.springframework.beans.factory.ObjectProvider<com.feige.v2.content.port.ContentSecurityScanPort> securityScan,
+            org.springframework.beans.factory.ObjectProvider<com.feige.v2.content.port.SensitiveWordPort> sensitiveWords,
+            org.springframework.beans.factory.ObjectProvider<com.feige.v2.content.port.ReviewQueueAlertPort> reviewAlerts) {
         ContentApplicationService contents = services.contents();
         contents.setTopicQueryPort(topicQueryPort);
         contents.setPollVoteRepository(pollVoteRepository);
+        contents.setPartyRepository(partyRepository);
         // 机审端口缺席（切片装配/显式排除）= 未接入，按"未配置"降级，不阻断上下文启动。
         com.feige.v2.content.port.ContentSecurityScanPort scan = securityScan.getIfAvailable();
         if (scan != null) {
             contents.setSecurityScanPort(scan);
+        }
+        // 本地敏感词库（V82）：缺席 = 发布链路只走微信机审（纯内容单测切片零感知）。
+        com.feige.v2.content.port.SensitiveWordPort words = sensitiveWords.getIfAvailable();
+        if (words != null) {
+            contents.setSensitiveWordPort(words);
+        }
+        // 人工审核队列推送（V82）：缺席 = 照常落人工队列，只是管理端收不到即时提醒。
+        com.feige.v2.content.port.ReviewQueueAlertPort alerts = reviewAlerts.getIfAvailable();
+        if (alerts != null) {
+            contents.setReviewQueueAlertPort(alerts);
         }
         return contents;
     }
@@ -348,11 +362,13 @@ public class V2ContentConfiguration {
     ContentOutletService contentOutletService(ContentConfiguration.ContentServices services,
             com.feige.v2.content.port.BlockVisibilityPort blockVisibility,
             com.feige.v2.content.port.TopicQueryPort topicQueryPort,
-            com.feige.v2.content.port.PollVoteRepository pollVoteRepository) {
+            com.feige.v2.content.port.PollVoteRepository pollVoteRepository,
+            com.feige.v2.content.port.PartyRepository partyRepository) {
         ContentOutletService outlets = services.outlets();
         outlets.setBlockVisibilityPort(blockVisibility);
         outlets.setTopicQueryPort(topicQueryPort);
         outlets.setPollVoteRepository(pollVoteRepository);
+        outlets.setPartyRepository(partyRepository);
         return outlets;
     }
 
@@ -362,10 +378,36 @@ public class V2ContentConfiguration {
         return new com.feige.v2.infrastructure.db.content.JooqPollVoteRepository(dsl);
     }
 
+    /** 组局事实（组局 v1）：content_party / content_party_member 直查；应用服务与出口共享同一实现实例。 */
+    @Bean
+    com.feige.v2.content.port.PartyRepository partyRepository(org.jooq.DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.content.JooqPartyRepository(dsl);
+    }
+
     /** V55 列表出口拉黑过滤：直查 social 的 user_block 表（content 侧只认端口）。 */
     @Bean
     com.feige.v2.content.port.BlockVisibilityPort blockVisibilityPort(org.jooq.DSLContext dsl) {
         return new com.feige.v2.infrastructure.db.social.JooqBlockVisibilityAdapter(dsl);
+    }
+
+    /**
+     * 本地敏感词库（V82）：一个实例同时实现管理面仓储与发布链路缓存读端口——
+     * 写路径（加词/启停/删词）在同一实例上失效读取缓存，"本副本加词即时生效"才有意义。
+     * 缓存 TTL 可配（缺省 60s）：跨副本失效靠 TTL 收敛，词表低频变更下可接受。
+     */
+    @Bean
+    com.feige.v2.infrastructure.db.content.JooqSensitiveWordRepository sensitiveWordRepository(
+            org.jooq.DSLContext dsl,
+            @org.springframework.beans.factory.annotation.Value(
+                    "${feige.v2.content.sensitive-word.cache-ttl:60s}") java.time.Duration cacheTtl) {
+        return new com.feige.v2.infrastructure.db.content.JooqSensitiveWordRepository(dsl, cacheTtl);
+    }
+
+    /** 敏感词管理用例（V82）：列表/批量添加/启停/删除；审计由交付层控制器登记。 */
+    @Bean
+    com.feige.v2.content.application.SensitiveWordService sensitiveWordService(
+            com.feige.v2.content.port.SensitiveWordRepository sensitiveWordRepository) {
+        return new com.feige.v2.content.application.SensitiveWordService(sensitiveWordRepository);
     }
 
     /** 话题系统 v1 读路径：topic/content_topic 直查 + 复用共享的列表出口。 */

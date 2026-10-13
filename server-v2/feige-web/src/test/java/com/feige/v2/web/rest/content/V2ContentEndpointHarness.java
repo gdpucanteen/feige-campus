@@ -141,7 +141,7 @@ final class V2ContentEndpointHarness {
     static ContentListItem item(PublicId contentId, ContentType type, ContentStatus status,
                                 AuthorPresentation author, String title) {
         return new ContentListItem(contentId, type, status, allowedListProjection(), author, title, BOARD, T0, T0,
-                false, POLICY_VERSION, ContentVisibilitySnapshot.Visibility.SCHOOL_ONLY, List.of(), List.of());
+                false, POLICY_VERSION, ContentVisibilitySnapshot.Visibility.SCHOOL_ONLY, List.of(), List.of(), null);
     }
 
     static ContentDetailView detail(PublicId contentId, OutletProjection body, AuthorPresentation author) {
@@ -168,7 +168,7 @@ final class V2ContentEndpointHarness {
         return new ContentDetailView(contentId, TENANT_A, ContentType.POST, status, 1L,
                 POLICY_VERSION, body, null, title, null, author, media, List.of(), BOARD, false, false, T0, T0,
                 null, List.of(), null, "outlet:detail", false, ContentVisibilitySnapshot.Visibility.SCHOOL_ONLY,
-                null, null);
+                null, null, null);
     }
 
     static AuthorPresentation realAuthor() {

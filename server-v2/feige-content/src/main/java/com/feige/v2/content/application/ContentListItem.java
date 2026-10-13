@@ -18,13 +18,15 @@ import com.feige.v2.kernel.id.PublicId;
  * @param title 已脱敏标题：只有允许的候选才会生成列表项（构造期断言兜住），因此这里恒为真实标题或 null
  * @param mediaIds 帖子媒体 ID 字符串（TIMELINE 出口下发，信息流图片网格用）；SEARCH_SUMMARY 等摘要出口为空列表
  * @param topics 挂载话题（含解析后名字）；解析端口缺席或话题引用已死时为空列表，不阻塞出口
+ * @param party 组局轻量摘要（组局 v1）：仅 kind=PARTY 且页面批量装配后非 null；
+ *              不带 viewerJoined/full——那是详情出口的读者维度事实，列表恒缺席
  */
 public record ContentListItem(PublicId contentId, ContentType type, ContentStatus status,
                               OutletProjection excerpt, AuthorPresentation author, String title,
                               PublicId boardId, Instant createdAt, Instant publishedAt,
                               boolean pinned, long policyVersion,
                               ContentVisibilitySnapshot.Visibility visibility,
-                              List<String> mediaIds, List<TopicRef> topics) {
+                              List<String> mediaIds, List<TopicRef> topics, ContentPartyState party) {
 
     public ContentListItem {
         if (excerpt != null && !excerpt.allowed()) {

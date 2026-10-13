@@ -65,12 +65,17 @@ class ErrandMinimumFeeGateTest {
     private final PublicId campus = PublicId.random();
     private int sequence;
 
+    /** 骑手取货义务 2 小时、送达义务 4 小时（P1-15）。 */
+    private static final Duration PICKUP_WINDOW = Duration.ofHours(2);
+    private static final Duration DELIVERY_WINDOW = Duration.ofHours(4);
+
     private final ErrandApplicationService service = new ErrandApplicationService(orders,
             new CommerceFakes.Settlements(), new CommerceFakes.Payments(),
             new CommerceFakes.Riders(3, 5_000), new CommerceFakes.Notifications(), idempotency,
             new CommerceFakes.Events(), audit, new CommerceFakes.Identifiers(), time,
             new CommercePolicy(Duration.ofMinutes(15), Duration.ofMinutes(30), Duration.ofDays(3),
-                    Duration.ofHours(2), Duration.ofDays(1), Duration.ofDays(2), 200, 300, 100,
+                    Duration.ofHours(2), Duration.ofDays(1), Duration.ofDays(2), PICKUP_WINDOW, DELIVERY_WINDOW,
+                    200, 300, 100,
                     Duration.ofHours(6), Duration.ofMinutes(10), PublicId.random()),
             UnitOfWork.passthrough(),
             new ErrandEvidenceService(orders, new CommerceFakes.ErrandEvidence(),

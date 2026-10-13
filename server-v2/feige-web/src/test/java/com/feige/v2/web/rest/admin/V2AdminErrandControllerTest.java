@@ -38,6 +38,7 @@ import com.feige.v2.commerce.domain.errand.ErrandEvidenceStatus;
 import com.feige.v2.commerce.domain.errand.ErrandOrder;
 import com.feige.v2.commerce.domain.errand.ErrandOrderState;
 import com.feige.v2.commerce.domain.errand.ErrandRiskLevel;
+import com.feige.v2.commerce.domain.errand.RiderQualification;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
 import com.feige.v2.kernel.pagination.CursorPage;
@@ -516,6 +517,170 @@ class V2AdminErrandControllerTest {
         assertThat(audit.appended).isEmpty();
     }
 
+    // ------------------------------------------------------------------ P1-13 骑手资质等级
+
+    @Test
+    @DisplayName("P1-13 资质：等级透传给用例，落 ERRAND_RIDER_QUALIFY 审计一行，回执 APPLIED")
+    void qualifyRiderAuditsAndApplies() throws Exception {
+        mvc.perform(post("/api/v2/admin/errand/riders/{id}/qualification", RIDER_ID.value())
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "idem-rider-qualify-1")
+                        .contentType("application/json")
+                        .content("{\"level\":\"VERIFIED\",\"approvalId\":\"" + APPROVAL_ID.value()
+                                + "\",\"reason\":\"通过电动车实操考核，准予升级\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.receiptId").value(RIDER_ID.value()))
+                .andExpect(jsonPath("$.action").value("ERRAND_RIDER_QUALIFY"))
+                .andExpect(jsonPath("$.state").value("APPLIED"));
+
+        verify(riders).setQualification(any(), eq(RIDER_ID), eq(RiderQualification.Level.VERIFIED));
+        assertThat(audit.appended).hasSize(1);
+        assertThat(audit.appended.get(0).action())
+                .isEqualTo(AdminAuditService.SensitiveAction.ERRAND_RIDER_QUALIFY.actionCode());
+        assertThat(audit.appended.get(0).approvalRef()).isEqualTo(APPROVAL_ID.value());
+        assertThat(audit.appended.get(0).targetType()).isEqualTo("rider_profile");
+    }
+
+    @Test
+    @DisplayName("P1-13 资质：缺审批引用 409，用例零交互、不落审计")
+    void qualifyRiderRequiresApproval() throws Exception {
+        mvc.perform(post("/api/v2/admin/errand/riders/{id}/qualification", RIDER_ID.value())
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "idem-rider-qualify-2")
+                        .contentType("application/json")
+                        .content("{\"level\":\"PRO\",\"reason\":\"业绩突出，准予升级\"}"))
+                .andExpect(status().isConflict());
+        verifyNoInteractions(riders);
+        assertThat(audit.appended).isEmpty();
+    }
+
+    @Test
+    @DisplayName("P1-13 资质：词表外等级 400——交付层就把 BASIC/VERIFIED/PRO 之外的取值挡掉")
+    void qualifyRiderRejectsUnknownLevel() throws Exception {
+        mvc.perform(post("/api/v2/admin/errand/riders/{id}/qualification", RIDER_ID.value())
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "idem-rider-qualify-3")
+                        .contentType("application/json")
+                        .content("{\"level\":\"LEGEND\",\"approvalId\":\"" + APPROVAL_ID.value()
+                                + "\",\"reason\":\"不存在的等级\"}"))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(riders);
+        assertThat(audit.appended).isEmpty();
+    }
+
+    // ------------------------------------------------------------------ P3-29 可服务时段 / 可服务区域
+
+    @Test
+    @DisplayName("P3-29 时段：当日分钟透传给用例，落 ERRAND_RIDER_SERVICE_WINDOW 审计一行")
+    void serviceWindowRiderAuditsAndApplies() throws Exception {
+        mvc.perform(post("/api/v2/admin/errand/riders/{id}/service-window", RIDER_ID.value())
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "idem-rider-window-1")
+                        .contentType("application/json")
+                        .content("{\"activeFromMinute\":1320,\"activeToMinute\":360,\"approvalId\":"
+                                + "\"" + APPROVAL_ID.value() + "\",\"reason\":\"夜班骑手，开放跳零点窗口\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.receiptId").value(RIDER_ID.value()))
+                .andExpect(jsonPath("$.action").value("ERRAND_RIDER_SERVICE_WINDOW"))
+                .andExpect(jsonPath("$.state").value("APPLIED"));
+
+        verify(riders).setServiceWindow(any(), eq(RIDER_ID), eq(java.time.LocalTime.of(22, 0)),
+                eq(java.time.LocalTime.of(6, 0)));
+        assertThat(audit.appended).hasSize(1);
+        assertThat(audit.appended.get(0).action())
+                .isEqualTo(AdminAuditService.SensitiveAction.ERRAND_RIDER_SERVICE_WINDOW.actionCode());
+        assertThat(audit.appended.get(0).approvalRef()).isEqualTo(APPROVAL_ID.value());
+        assertThat(audit.appended.get(0).targetType()).isEqualTo("rider_profile");
+    }
+
+    @Test
+    @DisplayName("P3-29 时段：缺审批引用 409，用例零交互、不落审计")
+    void serviceWindowRiderRequiresApproval() throws Exception {
+        mvc.perform(post("/api/v2/admin/errand/riders/{id}/service-window", RIDER_ID.value())
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "idem-rider-window-2")
+                        .contentType("application/json")
+                        .content("{\"activeFromMinute\":480,\"activeToMinute\":1320,\"reason\":\"白天班\"}"))
+                .andExpect(status().isConflict());
+        verifyNoInteractions(riders);
+        assertThat(audit.appended).isEmpty();
+    }
+
+    @Test
+    @DisplayName("P3-29 时段：越界分钟 400４位置）不进用例、不落审计")
+    void serviceWindowRiderRejectsOutOfRangeMinute() throws Exception {
+        mvc.perform(post("/api/v2/admin/errand/riders/{id}/service-window", RIDER_ID.value())
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "idem-rider-window-3")
+                        .contentType("application/json")
+                        .content("{\"activeFromMinute\":1440,\"approvalId\":\"" + APPROVAL_ID.value()
+                                + "\",\"reason\":\"越界值\"}"))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(riders);
+        assertThat(audit.appended).isEmpty();
+    }
+
+    @Test
+    @DisplayName("P3-29 区域：区域名透传给用例，落 ERRAND_RIDER_SERVICE_ZONE 审计一行")
+    void serviceZoneRiderAuditsAndApplies() throws Exception {
+        mvc.perform(post("/api/v2/admin/errand/riders/{id}/service-zone", RIDER_ID.value())
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "idem-rider-zone-1")
+                        .contentType("application/json")
+                        .content("{\"allowedZone\":\"东区\",\"approvalId\":\"" + APPROVAL_ID.value()
+                                + "\",\"reason\":\"骑手只负责东区取送\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.receiptId").value(RIDER_ID.value()))
+                .andExpect(jsonPath("$.action").value("ERRAND_RIDER_SERVICE_ZONE"))
+                .andExpect(jsonPath("$.state").value("APPLIED"));
+
+        verify(riders).setAllowedZone(any(), eq(RIDER_ID), eq("东区"));
+        assertThat(audit.appended).hasSize(1);
+        assertThat(audit.appended.get(0).action())
+                .isEqualTo(AdminAuditService.SensitiveAction.ERRAND_RIDER_SERVICE_ZONE.actionCode());
+        assertThat(audit.appended.get(0).approvalRef()).isEqualTo(APPROVAL_ID.value());
+    }
+
+    @Test
+    @DisplayName("P3-29 区域：留空区域名 = 取消限制（向用例传 null，不会把空串当区域名）")
+    void serviceZoneRiderClearsRestriction() throws Exception {
+        mvc.perform(post("/api/v2/admin/errand/riders/{id}/service-zone", RIDER_ID.value())
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "idem-rider-zone-2")
+                        .contentType("application/json")
+                        .content("{\"approvalId\":\"" + APPROVAL_ID.value()
+                                + "\",\"reason\":\"取消区域限制\"}"))
+                .andExpect(status().isOk());
+
+        verify(riders).setAllowedZone(any(), eq(RIDER_ID), isNull());
+    }
+
+    @Test
+    @DisplayName("P3-29 区域：超长区域名 400（列宽 VARCHAR(64)）不进用例")
+    void serviceZoneRiderRejectsOverlongName() throws Exception {
+        mvc.perform(post("/api/v2/admin/errand/riders/{id}/service-zone", RIDER_ID.value())
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "idem-rider-zone-3")
+                        .contentType("application/json")
+                        .content("{\"allowedZone\":\"" + "x".repeat(65) + "\",\"approvalId\":"
+                                + "\"" + APPROVAL_ID.value() + "\",\"reason\":\"超长值\"}"))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(riders);
+    }
+
+    @Test
+    @DisplayName("P3-29 区域：缺审批引用 409，用例零交互、不落审计")
+    void serviceZoneRiderRequiresApproval() throws Exception {
+        mvc.perform(post("/api/v2/admin/errand/riders/{id}/service-zone", RIDER_ID.value())
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "idem-rider-zone-4")
+                        .contentType("application/json")
+                        .content("{\"allowedZone\":\"东区\",\"reason\":\"只负责东区\"}"))
+                .andExpect(status().isConflict());
+        verifyNoInteractions(riders);
+        assertThat(audit.appended).isEmpty();
+    }
+
     @Test
     @DisplayName("P0-1 审批/停用/驳回：学生角色 403，不触骑手用例")
     void riderAdminRoutesRequireAdminRole() throws Exception {
@@ -533,6 +698,17 @@ class V2AdminErrandControllerTest {
                         .header("Authorization", "Bearer student-token")
                         .contentType("application/json")
                         .content("{\"reason\":\"不予通过\"}"))
+                .andExpect(status().isForbidden());
+        // P3-29 两个平台半区写入口同样只给管理员
+        mvc.perform(post("/api/v2/admin/errand/riders/{id}/service-window", RIDER_ID.value())
+                        .header("Authorization", "Bearer student-token")
+                        .contentType("application/json")
+                        .content("{\"reason\":\"学生角色\"}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/v2/admin/errand/riders/{id}/service-zone", RIDER_ID.value())
+                        .header("Authorization", "Bearer student-token")
+                        .contentType("application/json")
+                        .content("{\"reason\":\"学生角色\"}"))
                 .andExpect(status().isForbidden());
         verifyNoInteractions(riders);
     }

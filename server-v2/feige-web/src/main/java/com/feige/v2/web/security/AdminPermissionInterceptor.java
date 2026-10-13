@@ -66,7 +66,14 @@ public final class AdminPermissionInterceptor implements HandlerInterceptor {
             new Rule(null, "/api/v2/admin/reports**", "forum.reports"),
             new Rule(null, "/api/v2/admin/topics**", "forum.topics"),
             new Rule(null, "/api/v2/admin/boards**", "forum.boards"),
+            // 本地敏感词库（V82）：词表直接决定发布链路本地过滤行为，单列一枚键，
+            // 不搭 forum.contents 的车（管文字审核的人不一定该管过滤词表）。
+            new Rule(null, "/api/v2/admin/sensitive-words**", "forum.sensitive-words"),
             new Rule(null, "/api/v2/admin/forum/**", "forum.settings"),
+
+            // ---- 人工审核推送（V82）：SSE 订阅与概况队列读同一权限域（收到推送后重拉的
+            // 就是 stats/overview 的 queues）——能看概况的人才能订阅队列提醒。
+            new Rule(null, "/api/v2/admin/review-notifications/**", "overview.read"),
 
             // ---- 跑腿配送（riders 先于工作台；config/zones 是配置面）
             new Rule(null, "/api/v2/admin/errand/riders**", "errand.riders"),

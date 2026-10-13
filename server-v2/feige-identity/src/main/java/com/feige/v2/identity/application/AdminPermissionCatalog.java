@@ -68,6 +68,7 @@ public final class AdminPermissionCatalog {
             new Option("forum.reports", "举报裁决"),
             new Option("forum.topics", "话题管理"),
             new Option("forum.boards", "板块管理"),
+            new Option("forum.sensitive-words", "敏感词库"),
             new Option("forum.settings", "论坛设置中心")));
 
     public static final Group GROUP_ERRAND = new Group("errand", "跑腿配送", List.of(

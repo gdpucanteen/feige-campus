@@ -45,9 +45,26 @@ public record RiderEligibility(
         RIDER_INACTIVE,
         RIDER_BANNED,
         RIDER_DENIED,
+        /**
+         * 骑手自己关掉了"在线接单"（P2-27）。此前 {@code online} 只有写、没有读，
+         * 端上渲染"已下线"而系统照样放行接单——那是"端上承诺、后端不执行"的脱节。
+         *
+         * <p>它**不**属于 {@link #blocksEarningSettlement()}：下线是"此刻想不想接"的自陈开关，
+         * 不是骑手身份事实，不能事后扣住已完成劳务的应得收入。
+         */
+        RIDER_OFFLINE,
         TIER_TOO_LOW,
         CAMPUS_MISMATCH,
         OUT_OF_SERVICE_WINDOW,
+        /**
+         * 骑手可服务区域不含本单校园（P3-29）：{@code allowed_zone} 非空时，订单校园必须存在一条
+         * 同名且当前开放的可服务区域。
+         *
+         * <p>{@code allowed_zone} 此前<b>零写入口 + 零判定读者</b>，"骑手可服务校园"这个限制
+         * 根本没有实现。它与 {@code OUT_OF_SERVICE_WINDOW} 同属"服务范围"族而非"骑手身份"族，
+         * 因此同样<b>不</b>进 {@link #blocksEarningSettlement()}。
+         */
+        ZONE_NOT_ALLOWED,
         DISTANCE_EXCEEDED,
         DAILY_QUOTA_EXCEEDED
     }

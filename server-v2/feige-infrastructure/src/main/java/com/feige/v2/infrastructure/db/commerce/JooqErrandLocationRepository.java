@@ -208,6 +208,19 @@ public final class JooqErrandLocationRepository implements ErrandLocationReposit
 
     // ---------------------------------------------------------------- 内部
 
+    /**
+     * 整行删除（骑手放弃接单，P2-31）：不清坐标而是删行——{@code persistConsent} 以"行存在"
+     * 判定同意已登记，留着行会让下一位骑手的同意与首点被短路跳过，轨迹挂在已离开的骑手名下。
+     */
+    @Override
+    public boolean deleteByOrder(long tenantId, PublicId orderId) {
+        Objects.requireNonNull(orderId, "orderId");
+        return dsl.deleteFrom(TRACK)
+                .where(ORDER_ID.eq(UuidBytes.toBytes(orderId.uuid())))
+                .and(TENANT_ID.eq(tenantId))
+                .execute() > 0;
+    }
+
     private CursorPage<ErrandLocationTrack> scan(Condition predicate, String cursor, int limit) {
         Condition condition = cursor == null || cursor.isBlank()
                 ? predicate

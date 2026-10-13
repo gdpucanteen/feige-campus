@@ -446,6 +446,22 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
     }
 
     @Override
+    public CursorPage<ErrandOrder> findAcceptedBefore(Instant acceptedBefore, String cursor, int limit) {
+        return scan(ORDER_STATE.eq(ErrandOrderState.ACCEPTED.name())
+                .and(RIDER_ID.isNotNull())
+                .and(ACCEPTED_AT.isNotNull())
+                .and(ACCEPTED_AT.le(utc(acceptedBefore))), cursor, limit);
+    }
+
+    @Override
+    public CursorPage<ErrandOrder> findPickedUpBefore(Instant pickedUpBefore, String cursor, int limit) {
+        return scan(ORDER_STATE.eq(ErrandOrderState.PICKED_UP.name())
+                .and(RIDER_ID.isNotNull())
+                .and(PICKED_UP_AT.isNotNull())
+                .and(PICKED_UP_AT.le(utc(pickedUpBefore))), cursor, limit);
+    }
+
+    @Override
     public CursorPage<ErrandOrder> findAwaitingConfirmationBefore(Instant deadlineBefore, String cursor, int limit) {
         return scan(ORDER_STATE.eq(ErrandOrderState.DELIVERED_AWAITING_CONFIRMATION.name())
                 .and(AUTO_DEADLINE.isNotNull())

@@ -1,6 +1,7 @@
 package com.feige.v2.commerce.fakes;
 
 import java.time.Instant;
+import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -33,6 +34,7 @@ import com.feige.v2.commerce.domain.trade.TradeShippingState;
 import com.feige.v2.commerce.port.AuditTrailPort;
 import com.feige.v2.commerce.domain.policy.SecondhandGlobalSettings;
 import com.feige.v2.commerce.port.DomainEventPublisher;
+import com.feige.v2.commerce.port.ErrandCampusZoneRepository;
 import com.feige.v2.commerce.port.ErrandOrderRepository;
 import com.feige.v2.commerce.port.IdempotentCommandRepository;
 import com.feige.v2.commerce.port.NotificationPort;
@@ -553,6 +555,11 @@ public final class CommerceFakes {
             store.put(profile.riderId(), profile);
         }
 
+        /** 测试夹具：清空全部档案行（"没有档案行"分支的回归用）。 */
+        public synchronized void clearAll() {
+            store.clear();
+        }
+
         /** 测试夹具：模拟管理员审批通过，同时递增整行版本（两侧共用一个 version 列）。 */
         public synchronized void approve(PublicId riderId, Instant approvedAt) {
             update(riderId, profile -> new RiderProfile(profile.selfService(), approved(profile.qualification(),
@@ -655,11 +662,83 @@ public final class CommerceFakes {
                     selfService.updatedAt(), version);
         }
 
+        private static RiderQualification withLevel(RiderQualification qualification,
+                                                  RiderQualification.Level level) {
+            return new RiderQualification(level, qualification.allowedZone(),
+                    qualification.activeFrom(), qualification.activeTo(),
+                    qualification.approvedAt(), qualification.approvedBy(), qualification.suspendedUntil(),
+                    qualification.deniedAt(), qualification.deniedBy(), qualification.deniedReason());
+        }
+
+        private static RiderQualification withWindow(RiderQualification qualification, LocalTime activeFrom,
+                                                     LocalTime activeTo) {
+            return new RiderQualification(qualification.level(), qualification.allowedZone(),
+                    activeFrom, activeTo, qualification.approvedAt(), qualification.approvedBy(),
+                    qualification.suspendedUntil(), qualification.deniedAt(), qualification.deniedBy(),
+                    qualification.deniedReason());
+        }
+
+        private static RiderQualification withZone(RiderQualification qualification, String allowedZone) {
+            return new RiderQualification(qualification.level(), allowedZone,
+                    qualification.activeFrom(), qualification.activeTo(),
+                    qualification.approvedAt(), qualification.approvedBy(), qualification.suspendedUntil(),
+                    qualification.deniedAt(), qualification.deniedBy(), qualification.deniedReason());
+        }
+
         private static RiderQualification approved(RiderQualification qualification, Instant approvedAt,
                                                    Instant suspendedUntil) {
             return new RiderQualification(qualification.level(), qualification.allowedZone(),
                     qualification.activeFrom(), qualification.activeTo(), approvedAt, PublicId.random(),
                     suspendedUntil);
+        }
+
+        @Override
+        public synchronized boolean setQualification(long tenantId, PublicId riderId,
+                                                     RiderQualification.Level level, long expectVersion) {
+            RiderProfile current = store.get(riderId);
+            if (current == null || current.tenantId() != tenantId || current.version() != expectVersion
+                    // 与生产谓词同口径：approved_at IS NOT NULL —— 待审档案不可调等级（领域层另有 409 兜底）
+                    || current.qualification().approvedAt() == null) {
+                return false;
+            }
+            store.put(riderId, new RiderProfile(withVersion(current.selfService(), current.version() + 1),
+                    withLevel(current.qualification(), level)));
+            return true;
+        }
+
+        /**
+         * P3-29：可服务时段写入。谓词与生产同口径（approved_at IS NOT NULL + version CAS），
+         * 两端皆 null = 取消限制——与 {@code JooqRiderProfileRepository} 的 SET 行为一致。
+         */
+        @Override
+        public synchronized boolean setServiceWindow(long tenantId, PublicId riderId, LocalTime activeFrom,
+                                                     LocalTime activeTo, long expectVersion) {
+            RiderProfile current = store.get(riderId);
+            if (current == null || current.tenantId() != tenantId || current.version() != expectVersion
+                    || current.qualification().approvedAt() == null) {
+                return false;
+            }
+            store.put(riderId, new RiderProfile(withVersion(current.selfService(), current.version() + 1),
+                    withWindow(current.qualification(), activeFrom, activeTo)));
+            return true;
+        }
+
+        /**
+         * P3-29：可服务区域写入。null/空串归一成 NULL（与生产适配器同一口径：
+         * "取消限制"与"从未配置"在库里是同一种事实，读侧只判一种形态）。
+         */
+        @Override
+        public synchronized boolean setAllowedZone(long tenantId, PublicId riderId, String allowedZone,
+                                                   long expectVersion) {
+            RiderProfile current = store.get(riderId);
+            if (current == null || current.tenantId() != tenantId || current.version() != expectVersion
+                    || current.qualification().approvedAt() == null) {
+                return false;
+            }
+            String zone = allowedZone == null || allowedZone.isBlank() ? null : allowedZone.trim();
+            store.put(riderId, new RiderProfile(withVersion(current.selfService(), current.version() + 1),
+                    withZone(current.qualification(), zone)));
+            return true;
         }
 
         @Override
@@ -803,6 +882,26 @@ public final class CommerceFakes {
             return page(store.values().stream()
                     .filter(order -> order.orderState() == ErrandOrderState.UNPAID)
                     .filter(order -> !order.createdAt().isAfter(createdBefore))
+                    .toList(), ErrandOrder::orderId, cursor, limit);
+        }
+
+        /** 与 jOOQ 侧同谓词：ACCEPTED 且有骑手 + 接单时刻越线（P1-15 PICKUP_TIMEOUT）。 */
+        @Override
+        public synchronized CursorPage<ErrandOrder> findAcceptedBefore(Instant acceptedBefore, String cursor,
+                                                                       int limit) {
+            return page(store.values().stream()
+                    .filter(order -> order.orderState() == ErrandOrderState.ACCEPTED && order.riderId() != null)
+                    .filter(order -> order.acceptedAt() != null && !order.acceptedAt().isAfter(acceptedBefore))
+                    .toList(), ErrandOrder::orderId, cursor, limit);
+        }
+
+        /** 与 jOOQ 侧同谓词：PICKED_UP 且有骑手 + 取货时刻越线（P1-15 DELIVERY_TIMEOUT）。 */
+        @Override
+        public synchronized CursorPage<ErrandOrder> findPickedUpBefore(Instant pickedUpBefore, String cursor,
+                                                                       int limit) {
+            return page(store.values().stream()
+                    .filter(order -> order.orderState() == ErrandOrderState.PICKED_UP && order.riderId() != null)
+                    .filter(order -> order.pickedUpAt() != null && !order.pickedUpAt().isAfter(pickedUpBefore))
                     .toList(), ErrandOrder::orderId, cursor, limit);
         }
 
@@ -1560,6 +1659,17 @@ public final class CommerceFakes {
                     expectVersion + 1));
             return true;
         }
+
+        /** 整行删除（骑手放弃接单，P2-31）：与 jOOQ 侧同口径——按 order_id 删，租户不符即无操作。 */
+        @Override
+        public synchronized boolean deleteByOrder(long tenantId, PublicId orderId) {
+            com.feige.v2.commerce.domain.errand.ErrandLocationTrack current = store.get(orderId);
+            if (current == null || current.tenantId() != tenantId) {
+                return false;
+            }
+            store.remove(orderId);
+            return true;
+        }
     }
 
     /** 收货码仓储：一单一行，错误计数/重置全走条件更新（attempts+version 同时命中才推进）。 */
@@ -1713,6 +1823,114 @@ public final class CommerceFakes {
         @Override
         public synchronized Optional<Window> find(long tenantId, PublicId orderId) {
             return Optional.ofNullable(store.get(orderId)).filter(window -> window.tenantId() == tenantId);
+        }
+    }
+
+    /**
+     * SLA 救援任务替身：{@code insert} 复刻真实侧 {@code uk_sla_task_dedupe} 的
+     * "(tenant_id, order_id, kind) 唯一键冲突 ⇒ false"，使服务层的 find-existing 兜底分支
+     * 真的会被走到（无条件 put 会让"重复告警不重复建任务"这条断言变成摆设）。
+     */
+    public static final class ErrandSlaTasks
+            implements com.feige.v2.commerce.port.ErrandSlaTaskRepository {
+
+        private final Map<String, SlaTaskRow> store = new ConcurrentHashMap<>();
+
+        @Override
+        public synchronized boolean insert(SlaTaskRow row) {
+            return store.putIfAbsent(dedupeKey(row.tenantId(), row.orderId(), row.kind()), row) == null;
+        }
+
+        @Override
+        public synchronized boolean compareAndSet(SlaTaskRow next, long expectRowVersion) {
+            SlaTaskRow current = store.get(next.id().value());
+            if (current == null || current.rowVersion() != expectRowVersion) {
+                return false;
+            }
+            store.put(next.id().value(), next);
+            return true;
+        }
+
+        @Override
+        public synchronized Optional<SlaTaskRow> find(long tenantId, PublicId id) {
+            return Optional.ofNullable(store.get(id.value())).filter(row -> row.tenantId() == tenantId);
+        }
+
+        @Override
+        public synchronized Optional<SlaTaskRow> findByDedupe(long tenantId, PublicId orderId,
+                                                             com.feige.v2.commerce.domain.errand.ErrandSlaTaskKind kind) {
+            return Optional.ofNullable(store.get(dedupeKey(tenantId, orderId, kind)));
+        }
+
+        @Override
+        public synchronized CursorPage<SlaTaskRow> page(long tenantId,
+                                                        com.feige.v2.commerce.port.ErrandSlaTaskRepository.SlaTaskStatus status,
+                                                        com.feige.v2.commerce.domain.errand.ErrandSlaLayer layer,
+                                                        com.feige.v2.commerce.domain.errand.ErrandSlaTaskKind kind,
+                                                        String cursor, int limit) {
+            List<SlaTaskRow> rows = store.values().stream()
+                    .filter(row -> row.tenantId() == tenantId)
+                    .filter(row -> status == null || row.status() == status)
+                    .filter(row -> layer == null || row.layer() == layer)
+                    .filter(row -> kind == null || row.kind() == kind)
+                    .sorted(Comparator.comparing(SlaTaskRow::createdAt).thenComparing(row -> row.id().value()))
+                    .toList();
+            return CommerceFakes.page(rows, SlaTaskRow::id, cursor, limit);
+        }
+
+        public synchronized List<SlaTaskRow> all() {
+            return List.copyOf(store.values());
+        }
+
+        private static String dedupeKey(long tenantId, PublicId orderId,
+                                        com.feige.v2.commerce.domain.errand.ErrandSlaTaskKind kind) {
+            return tenantId + "|" + orderId.value() + "|" + kind;
+        }
+    }
+
+    /**
+     * 风险申诉替身：只需要 {@code ErrandSlaTaskService} 构造用的非空实现——
+     * 本替身服务于"超时自动开任务"的用例，申诉面不在这里判定。
+     */
+    public static final class ErrandRiskAppeals
+            implements com.feige.v2.commerce.port.ErrandRiskAppealRepository {
+
+        private final Map<String, AppealRow> store = new ConcurrentHashMap<>();
+
+        @Override
+        public synchronized boolean insert(AppealRow row) {
+            return store.putIfAbsent(row.id().value(), row) == null;
+        }
+
+        @Override
+        public synchronized boolean compareAndSet(AppealRow next, long expectRowVersion) {
+            AppealRow current = store.get(next.id().value());
+            if (current == null || current.rowVersion() != expectRowVersion) {
+                return false;
+            }
+            store.put(next.id().value(), next);
+            return true;
+        }
+
+        @Override
+        public synchronized Optional<AppealRow> find(long tenantId, PublicId appealId) {
+            return Optional.ofNullable(store.get(appealId.value()))
+                    .filter(row -> row.tenantId() == tenantId);
+        }
+
+        @Override
+        public synchronized Optional<AppealRow> findByOrder(long tenantId, PublicId orderId) {
+            return store.values().stream().filter(row -> row.tenantId() == tenantId
+                    && row.orderId().equals(orderId)).findFirst();
+        }
+
+        @Override
+        public synchronized List<AppealRow> list(long tenantId,
+                                                 com.feige.v2.commerce.port.ErrandRiskAppealRepository.AppealStatus status) {
+            return store.values().stream()
+                    .filter(row -> row.tenantId() == tenantId)
+                    .filter(row -> status == null || row.status() == status)
+                    .toList();
         }
     }
 
@@ -2060,6 +2278,79 @@ public final class CommerceFakes {
                     entry.id(), entry.tenantId(), entry.accountId(), entry.pointName(), entry.doorDetail(),
                     entry.contactName(), entry.phone(), isDefault, entry.lastUsedAt(), version,
                     entry.createdAt(), entry.updatedAt(), entry.deletedAt());
+        }
+    }
+
+    /**
+     * 校园服务区域仓储假件（P3-29）。
+     *
+     * <p>刻意把 {@code existsByName} 实现成<b>全租户任一校园</b>的名字集合判定——与生产
+     * {@code EXISTS} 谓词同口径（不要求该名字在骑手所在校园也存在，骑手档案没有校园列）。
+     * {@code findByCampus} 按 {@code (tenantId, campusId)} 过滤，供接单闸的判定测试使用。
+     */
+    public static final class ErrandCampusZones implements ErrandCampusZoneRepository {
+
+        private final Map<String, ZoneRow> store = new LinkedHashMap<>();
+
+        /** 测试夹具：直接放一行区域（含停用行——闸要能区分"没配置"与"配置了但全停用"）。 */
+        public synchronized void put(ZoneRow row) {
+            store.put(row.id().value(), row);
+        }
+
+        public synchronized void clear() {
+            store.clear();
+        }
+
+        @Override
+        public synchronized boolean insert(ZoneRow row) {
+            boolean clash = store.values().stream().anyMatch(existing -> existing.tenantId() == row.tenantId()
+                    && existing.campusId().equals(row.campusId()) && existing.name().equals(row.name()));
+            if (clash) {
+                return false;
+            }
+            store.put(row.id().value(), row);
+            return true;
+        }
+
+        @Override
+        public synchronized boolean compareAndSet(ZoneRow next, long expectRowVersion) {
+            ZoneRow current = store.get(next.id().value());
+            if (current == null || current.rowVersion() != expectRowVersion) {
+                return false;
+            }
+            store.put(next.id().value(), next);
+            return true;
+        }
+
+        @Override
+        public synchronized Optional<ZoneRow> find(long tenantId, PublicId id) {
+            return Optional.ofNullable(store.get(id.value())).filter(row -> row.tenantId() == tenantId);
+        }
+
+        @Override
+        public synchronized List<ZoneRow> findByCampus(long tenantId, PublicId campusId) {
+            return store.values().stream()
+                    .filter(row -> row.tenantId() == tenantId && row.campusId().equals(campusId))
+                    .sorted(java.util.Comparator.comparing(ZoneRow::name)).toList();
+        }
+
+        @Override
+        public synchronized CursorPage<ZoneRow> page(long tenantId, PublicId campusId, String cursor, int limit) {
+            List<ZoneRow> rows = store.values().stream()
+                    .filter(row -> row.tenantId() == tenantId)
+                    .filter(row -> campusId == null || row.campusId().equals(campusId))
+                    .sorted(java.util.Comparator.comparing((ZoneRow row) -> row.campusId().value())
+                            .thenComparing(row -> row.id().value()))
+                    .toList();
+            List<ZoneRow> items = rows.size() > limit ? rows.subList(0, limit) : rows;
+            boolean hasMore = rows.size() > limit;
+            return new CursorPage<>(items, hasMore ? items.get(items.size() - 1).id().value() : null, hasMore);
+        }
+
+        @Override
+        public synchronized boolean existsByName(long tenantId, String name) {
+            return store.values().stream()
+                    .anyMatch(row -> row.tenantId() == tenantId && row.name().equals(name));
         }
     }
 }

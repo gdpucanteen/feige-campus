@@ -16,6 +16,8 @@ public enum ContentInteractionAction {
     REPORT,
     /** 投票（2026-10-06 投票机制重建）：与其它互动同以"先能读"为前置。 */
     VOTE,
+    /** 组局报名/退出（组局 v1）：与投票同以"先能读"为前置；作者不可报名自己的组局由用例裁决。 */
+    PARTY_JOIN,
     EDIT,
     MODERATE;
 

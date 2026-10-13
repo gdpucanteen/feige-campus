@@ -171,17 +171,24 @@ public class V2RiderProfileController {
      * ——它是契约里唯一"骑手资质不符合"的码，差在哪一项由 {@code reasons} 里的领域原话说明。
      * 两栏合起来才不丢信息：只给 reasons 会让客户端按中文文案分支，只给码会丢掉"差在哪一项"。
      *
+     * <p>{@code RIDER_OFFLINE}（P2-27）落在 {@code ACCOUNT_NOT_ACTIVE}：骑手自己关掉了在线接单，
+     * 账号事实上是"此刻不接单"，与"未激活"同一族；具体差在哪一项仍由 {@code reasons} 说明。
+     *
+     * <p>{@code ZONE_NOT_ALLOWED}（P3-29）与 {@code OUT_OF_SERVICE_WINDOW} 同族：两者都是
+     * "服务范围"而非"骑手身份"，契约里同样没有专属位，一起落 {@code ERRAND_RIDER_NOT_ELIGIBLE}。
+     *
      * <p>{@code ELIGIBLE} 走到这里属于装配错误（上层已按 eligible 分支），显式 500 而不是静默给个码：
      * "可接单却被标成被拒"这种错必须在开发期就炸出来。
      */
     private static ErrorCode denialCodeOf(RiderEligibility.Decision decision) {
         return switch (decision) {
             case RIDER_INACTIVE -> ErrorCode.ACCOUNT_NOT_ACTIVE;
+            case RIDER_OFFLINE -> ErrorCode.ACCOUNT_NOT_ACTIVE;
             case RIDER_BANNED -> ErrorCode.ACCOUNT_DISABLED;
             case RIDER_DENIED -> ErrorCode.ERRAND_RIDER_NOT_ELIGIBLE;
             case CAMPUS_MISMATCH -> ErrorCode.TENANT_MISMATCH;
-            case TIER_TOO_LOW, OUT_OF_SERVICE_WINDOW, DISTANCE_EXCEEDED, DAILY_QUOTA_EXCEEDED ->
-                    ErrorCode.ERRAND_RIDER_NOT_ELIGIBLE;
+            case TIER_TOO_LOW, OUT_OF_SERVICE_WINDOW, ZONE_NOT_ALLOWED, DISTANCE_EXCEEDED,
+                    DAILY_QUOTA_EXCEEDED -> ErrorCode.ERRAND_RIDER_NOT_ELIGIBLE;
             case ELIGIBLE -> throw ErrorCode.INTERNAL_ERROR.of("可接单的结论不应进入拒绝码映射");
         };
     }

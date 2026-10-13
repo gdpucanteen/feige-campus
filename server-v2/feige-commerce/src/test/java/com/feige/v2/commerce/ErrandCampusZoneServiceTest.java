@@ -101,6 +101,16 @@ class ErrandCampusZoneServiceTest {
             String nextCursor = hasMore ? "x|" + items.get(items.size() - 1).id().value() : null;
             return new CursorPage<>(items, nextCursor, hasMore);
         }
+
+        /**
+         * P3-29：按名字的存在性校验。这里按"全租户任一校园"判定（与生产 EXISTS 谓词同口径：
+         * 不要求该名字在骑手所在校园也存在——骑手档案没有校园列）。
+         */
+        @Override
+        public boolean existsByName(long tenantId, String name) {
+            return store.values().stream()
+                    .anyMatch(row -> row.tenantId() == tenantId && row.name().equals(name));
+        }
     };
 
     private final ErrandCampusZoneService service =

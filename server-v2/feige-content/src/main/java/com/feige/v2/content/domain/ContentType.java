@@ -18,6 +18,9 @@ public enum ContentType {
     REPOST(true, true, false, true, false),
     /** 投票帖（2026-10-06 重建）：2~4 个固化选项，正文可选说明；与 POST 同审核口径，不带媒体。 */
     POLL(true, false, false, false, false),
+    /** 组局（2026-10-14 组局 v1）：带时间/地点/人数上限的约局帖；与 POST 同审核与媒体口径，
+     * 组局事实（{@link PartyFacts}）与报名成员落 content_party / content_party_member 侧表。 */
+    PARTY(true, true, false, false, false),
     /** 校方公告：由管理员签发，审核在签发动作内完成，因此不再走机审队列。 */
     ANNOUNCEMENT(false, true, false, false, true),
     /** 草稿箱条目：允许长期停留在未发布态，不对任何读取出口暴露。 */

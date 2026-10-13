@@ -222,6 +222,71 @@ public final class JooqRiderProfileRepository implements RiderProfileRepository 
         return affected > 0;
     }
 
+    /**
+     * P1-13：调整资质等级。这是 {@code qualification_level} 在生产链路上除建档之外的
+     * <b>唯一</b>写入点——在此之前该列恒为 BASIC，{@code requiredRiderTier >= 2} 的订单
+     * 因此永久无人可接，而发布者只看到"没人接我的单"。
+     *
+     * <p>谓词带 {@code approved_at IS NOT NULL} 与 {@code version}：未审批档案先审批，
+     * 并发两次调整只有一次能影响行。刻意<b>不</b>动 {@code self_updated_at}——那一列记的是
+     * 骑手自助事实的变动时刻，平台侧调整等级不是骑手自己改的，混在一起会让
+     * "档案最近被谁动过"这件事故后说不清。
+     */
+    @Override
+    public boolean setQualification(long tenantId, PublicId riderId, RiderQualification.Level level,
+                                    long expectVersion) {
+        Objects.requireNonNull(riderId, "riderId");
+        Objects.requireNonNull(level, "level");
+        requireNextVersion(expectVersion + 1, expectVersion + 1, "骑手档案", riderId);
+        int affected = dsl.update(PROFILES)
+                .set(QUALIFICATION, level.name())
+                .set(VERSION, expectVersion + 1)
+                .where(ACCOUNT_ID.eq(UuidBytes.toBytes(riderId.uuid())))
+                .and(TENANT_ID.eq(tenantId))
+                .and(VERSION.eq(expectVersion))
+                // 等级只对已审批骑手有意义：与 setSuspension 同一口径
+                .and(APPROVED_AT.isNotNull())
+                .execute();
+        return affected > 0;
+    }
+
+    @Override
+    public boolean setServiceWindow(long tenantId, PublicId riderId, LocalTime activeFrom, LocalTime activeTo,
+                                    long expectVersion) {
+        Objects.requireNonNull(riderId, "riderId");
+        requireNextVersion(expectVersion + 1, expectVersion + 1, "骑手档案", riderId);
+        // 两端皆空 = 取消限制（写 NULL 两列），不是"删不掉"：取消时段与配置时段同一条路。
+        int affected = dsl.update(PROFILES)
+                .set(ACTIVE_FROM, activeFrom)
+                .set(ACTIVE_TO, activeTo)
+                .set(VERSION, expectVersion + 1)
+                .where(ACCOUNT_ID.eq(UuidBytes.toBytes(riderId.uuid())))
+                .and(TENANT_ID.eq(tenantId))
+                .and(VERSION.eq(expectVersion))
+                // 与 setSuspension/setQualification 同一口径：待审档案先审批
+                .and(APPROVED_AT.isNotNull())
+                .execute();
+        return affected > 0;
+    }
+
+    @Override
+    public boolean setAllowedZone(long tenantId, PublicId riderId, String allowedZone, long expectVersion) {
+        Objects.requireNonNull(riderId, "riderId");
+        requireNextVersion(expectVersion + 1, expectVersion + 1, "骑手档案", riderId);
+        // null/空串一律落 NULL：空串在可空列上等价于缺席，但读侧得判两种形态才是真不限制，
+        // 所以在写入侧就归一成一种（NULL），"取消限制"与"从未配置"在库里是同一种事实。
+        String zone = allowedZone == null || allowedZone.isBlank() ? null : allowedZone.trim();
+        int affected = dsl.update(PROFILES)
+                .set(ALLOWED_ZONE, zone)
+                .set(VERSION, expectVersion + 1)
+                .where(ACCOUNT_ID.eq(UuidBytes.toBytes(riderId.uuid())))
+                .and(TENANT_ID.eq(tenantId))
+                .and(VERSION.eq(expectVersion))
+                .and(APPROVED_AT.isNotNull())
+                .execute();
+        return affected > 0;
+    }
+
     @Override
     public boolean setDenial(long tenantId, PublicId riderId, PublicId deniedBy, String deniedReason,
                              Instant deniedAt, long expectVersion) {

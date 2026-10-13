@@ -7,6 +7,11 @@ package com.feige.v2.commerce.domain.errand;
 public enum ErrandSlaTaskKind {
     /** 接单超时（骑手迟迟不接） */
     ACCEPT_OVERDUE,
+    /**
+     * 取货后超时未送达（P1-15）：货已在骑手手上、钱在担保户，
+     * 自动退款会与"其实已经送到"冲突，所以由本条把单交给人工裁决。
+     */
+    DELIVERY_OVERDUE,
     /** 被自动完结阻断卡住的单（block_reason != NONE 的救援面） */
     AUTO_COMPLETE_BLOCK,
     /** 定位长时间未更新（轨迹停滞） */

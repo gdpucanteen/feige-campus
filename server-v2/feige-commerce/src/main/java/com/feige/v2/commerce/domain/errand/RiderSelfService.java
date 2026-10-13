@@ -81,7 +81,12 @@ public record RiderSelfService(
                 version + 1);
     }
 
-    /** 契约字段 {@code online} 与"此刻能不能接单"是两件事：这里只表达骑手自己的开关。 */
+    /**
+     * 契约字段 {@code online} 与"骑手资格"是两件事：资格由审批/停用/校园/时段/等级决定，
+     * 而这里是骑手自己的开关。但自 P2-27 起它**确实产生行为**——关掉它，
+     * {@code JooqRiderEligibility} 的接单判定就返回 {@code RIDER_OFFLINE}。
+     * 端上的"接单中/已下线"因此是对系统行为的真实陈述，不再是装饰性标签。
+     */
     public enum VehicleType {
         ON_FOOT, BICYCLE, ELECTRIC, CAR
     }

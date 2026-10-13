@@ -119,6 +119,17 @@ public class ErrandLocationService {
     }
 
     /**
+     * 骑手放弃接单时作废本单的定位事实（P2-31）。
+     *
+     * <p>必须删行而不是标记：{@link #persistConsent} 的短路判据是"这一单已有轨迹行"，
+     * 留着行会让下一位骑手的同意与首点被整段跳过，轨迹的 {@code rider_id} 继续是已离开的骑手
+     * ——"谁同意了、在哪里同意"就记错了人。删除是幂等的（行不在即无事发生）。
+     */
+    public void discardForReleasedOrder(long tenantId, PublicId orderId) {
+        locations.deleteByOrder(tenantId, orderId);
+    }
+
+    /**
      * 履约期定位上报：幂等键 providerEventId 吸收重复；只接受接单骑手本人、只在接受采集的
      * 状态（ACCEPTED/PICKED_UP）接受；跳点不推进末点只标异常；网络不可用按骑手端声明落状态。
      */

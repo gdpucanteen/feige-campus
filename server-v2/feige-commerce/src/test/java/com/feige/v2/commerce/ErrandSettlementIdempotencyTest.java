@@ -119,7 +119,8 @@ class ErrandSettlementIdempotencyTest {
 
     private final CommercePolicy policy = new CommercePolicy(
             Duration.ofMinutes(15), Duration.ofMinutes(30), Duration.ofDays(3), ACCEPTANCE_WINDOW,
-            Duration.ofDays(1), Duration.ofDays(2), 200, FEE_BASIS_POINTS, 1_000, Duration.ofHours(6),
+            Duration.ofDays(1), Duration.ofDays(2), Duration.ofHours(2), Duration.ofHours(4),
+            200, FEE_BASIS_POINTS, 1_000, Duration.ofHours(6),
             Duration.ofMinutes(10), PublicId.random());
 
     private final ErrandEvidenceService evidenceService = new ErrandEvidenceService(orders, evidence, media,

@@ -14,6 +14,7 @@ import com.feige.v2.commerce.application.ErrandApplicationService.OpenDispute;
 import com.feige.v2.commerce.application.ErrandApplicationService.PlaceErrandOrder;
 import com.feige.v2.commerce.application.ErrandApplicationService.RecordDelivery;
 import com.feige.v2.commerce.application.ErrandApplicationService.RecordPickup;
+import com.feige.v2.commerce.application.ErrandApplicationService.ReleaseErrand;
 import com.feige.v2.commerce.application.ErrandEvidenceService;
 import com.feige.v2.commerce.application.ErrandEvidenceService.EvidenceSubmission;
 import com.feige.v2.commerce.application.ErrandFulfillmentConfigService;
@@ -246,6 +247,24 @@ public class V2ErrandOrderController {
         return viewOf(errands.acceptOwnOrder(requireId(id), consent, actor, TraceIdFilter.of(request)));
     }
 
+    /**
+     * 骑手放弃接单（P2-31）：订单退回接单广场，发布者不必重新下单付款；不涉及任何资金动作。
+     *
+     * <p>只接受"接单骑手本人 + 订单处于 ACCEPTED"：已取货（PICKED_UP）走中转交接或联系管理员
+     * （放回池子会让同一单被两位骑手同时持有）；管理员走取消/违约回退（那两条才退款）。
+     * 拒绝口径：非本人 403；已取货或状态不符 409。
+     */
+    @PostMapping("/{id}/release")
+    public ErrandOrderView releaseErrandOrder(@PathVariable String id,
+                                              @RequestBody @Valid OrderReleaseRequest body,
+                                              HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        requireIdempotencyKey(request);
+        ErrandOrder released = errands.releaseByRider(new ReleaseErrand(actor.tenantId(), requireId(id),
+                body.note(), TraceIdFilter.of(request)), actor);
+        return viewOf(released);
+    }
+
     /** 履约期定位上报：幂等键为 providerEventId（请求体），重复上报幂等返回当前轨迹。 */
     @PostMapping("/{id}/location")
     public LocationReportView reportLocation(@PathVariable String id,
@@ -406,6 +425,16 @@ public class V2ErrandOrderController {
         public enum CancelReason {
             PUBLISHER_CANCEL, NO_RIDER, WRONG_INFO, DUPLICATE, RIDER_UNAVAILABLE, OTHER
         }
+    }
+
+    /**
+     * 契约 {@code OrderReleaseRequest}：骑手放弃接单的请求体。
+     *
+     * <p>没有必填分量——放弃不需要理由才能成立（误接本身已是充分理由）；{@code note} 只用于
+     * 让审计行更可读。保留请求体而不是走"无请求体动作"，是为了与全部状态迁移动作同规格
+     * （契约明确不允许无请求体的状态迁移）。
+     */
+    public record OrderReleaseRequest(@Size(max = 200) String note) {
     }
 
     // ------------------------------------------------------------------ 契约形状（响应）

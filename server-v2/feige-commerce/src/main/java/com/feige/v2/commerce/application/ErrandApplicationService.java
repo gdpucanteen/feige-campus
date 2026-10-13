@@ -17,6 +17,8 @@ import com.feige.v2.commerce.domain.errand.ErrandLocationStatus;
 import com.feige.v2.commerce.domain.errand.ErrandOrder;
 import com.feige.v2.commerce.domain.errand.ErrandOrderState;
 import com.feige.v2.commerce.domain.errand.ErrandRiskLevel;
+import com.feige.v2.commerce.domain.errand.ErrandSlaLayer;
+import com.feige.v2.commerce.domain.errand.ErrandSlaTaskKind;
 import com.feige.v2.commerce.domain.errand.RiderProfile;
 import com.feige.v2.commerce.domain.errand.RiderQualification;
 import com.feige.v2.commerce.domain.errand.RiderEligibility;
@@ -69,6 +71,8 @@ public class ErrandApplicationService {
     static final String ACTION_PLACE = "errand.place";
     static final String ACTION_PAYMENT = "errand.payment-consumed";
     static final String ACTION_ACCEPT = "errand.accept";
+    /** 骑手放弃接单（P2-31）：订单退回接单广场的审计动作名。 */
+    static final String ACTION_RELEASED = "errand.released";
     static final String ACTION_PICKED_UP = "errand.picked-up";
     static final String ACTION_DELIVERED = "errand.delivered";
     static final String ACTION_COMPLETE = "errand.complete";
@@ -166,6 +170,21 @@ public class ErrandApplicationService {
         this.campusZones = campusZoneService;
     }
 
+    /**
+     * SLA 救援任务服务（P1-15），<b>可空后置注入</b>：{@code DELIVERY_TIMEOUT} 只能靠它把
+     * "货在骑手手上、钱在担保户"的单交给人工。构造器签名不动，未注入的调用点（单测）行为不变。
+     *
+     * <p>与校园区域闸不同的是：区域闸未注入 = 不限制（合理缺省），而本依赖未注入 =
+     * 该告警无处可去。所以 {@code DELIVERY_TIMEOUT} 分支在未注入时**抛错**而不是静默跳过——
+     * 宁可让调度每轮打一条 ERROR（配置缺失本来就该吵），也不接受"看起来处理过了"。
+     */
+    private volatile ErrandSlaTaskService slaTasks;
+
+    /** 后置注入 SLA 救援任务服务（P1-15）：装配根在 compose 之后调用一次。 */
+    public void setSlaTaskService(ErrandSlaTaskService slaTaskService) {
+        this.slaTasks = slaTaskService;
+    }
+
     // ------------------------------------------------------------------ 命令入参
 
     public record PlaceErrandOrder(
@@ -204,6 +223,10 @@ public class ErrandApplicationService {
 
     public record RecordPickup(long tenantId, PublicId orderId, String evidenceReference, String note,
                                String traceId) {
+    }
+
+    /** 骑手放弃接单（P2-31）：只有接单骑手本人、只有 ACCEPTED 态；订单退回 PAID 池。 */
+    public record ReleaseErrand(long tenantId, PublicId orderId, String reason, String traceId) {
     }
 
     public record RecordDelivery(long tenantId, PublicId orderId, String evidenceReference, String note,
@@ -269,6 +292,18 @@ public class ErrandApplicationService {
         PAYMENT_TIMEOUT,
         /** 无人接单超时：过期并退款。 */
         ACCEPTANCE_TIMEOUT,
+        /**
+         * 接单后不取货超时（P1-15）：骑手已接单但超过取货窗口仍未取货 ⇒ 视同不履约，
+         * 走与管理员判定完全相同的违约回退链（订单过期 + 发布者全额退款 + 骑手违约扣款 + 通知）。
+         * 判据是"货从未离开过发布者"，所以自动全额退款是安全且无歧义的。
+         */
+        PICKUP_TIMEOUT,
+        /**
+         * 取货后不送达超时（P1-15）：货已在骑手手上，"自动退款"会与"其实已经送到"冲突，
+         * 所以本条**不做任何资金动作**，只把订单升级成 CRITICAL 层人工救援任务并告警，
+         * 由管理员在取消/违约回退/人工完结之间裁决。
+         */
+        DELIVERY_TIMEOUT,
         /** 送达后用户未确认：到期做自动完结资格评估（合格自动完结，否则写阻断原因）。 */
         CONFIRMATION_TIMEOUT,
         /** 结算命令已生成但未收到回执：按同一幂等键重投。 */
@@ -473,6 +508,34 @@ public class ErrandApplicationService {
                         accepted.tenantId()));
         notify(accepted.publisherId(), accepted, "errand.order.accepted");
         return accepted;
+    }
+
+    /**
+     * 骑手放弃接单（P2-31）：订单退回接单广场，发布者不必重新下单与付款。
+     *
+     * <p>修的是"接错单没有出口"：此前 {@code ACCEPTED} 对骑手是单向的——不能取消、不能自查违约，
+     * 订单被冻结在 {@code ACCEPTED}、骑手当日配额被永久吃掉，而四类超时谓词都不覆盖这个态。
+     *
+     * <p>本方法只做三件事，且都在同一个事务里：改写订单（退回 {@code PAID}、清 {@code rider_id}）、
+     * 作废本单定位事实、留审计与告知。**不碰资金**——钱仍在担保户，发布者没被退款，订单继续有效，
+     * 这正是"放回池子"与"取消+退款"的区别；要退款得走管理员的取消/违约回退通道。
+     */
+    public ErrandOrder releaseByRider(ReleaseErrand command, ActiveTenant actor) {
+        Objects.requireNonNull(command, "command");
+        return unitOfWork.inTransaction(() -> {
+            ErrandOrder order = load(command.tenantId(), command.orderId());
+            String reason = command.reason() == null || command.reason().isBlank()
+                    ? "骑手放弃接单" : "骑手放弃接单：" + command.reason().trim();
+            Supervision rider = Supervision.byParty(actor.actorId(), actor.role(), reason, time.now());
+            ErrandOrder released = order.releaseByRider(rider, order.orderState(), order.version());
+            commit(order, released, ACTION_RELEASED, rider, command.traceId());
+            // 定位事实随放弃一起作废（删行，不是擦坐标）：persistConsent 以"这一单已有轨迹行"
+            // 判定同意已登记，留着行会让下一位骑手的同意与首点被整段跳过，轨迹的 rider_id
+            // 会继续挂在已经离开的骑手名下。
+            locationService.discardForReleasedOrder(order.tenantId(), order.orderId());
+            notify(released.publisherId(), released, "errand.order.released");
+            return released;
+        });
     }
 
     public ErrandOrder markPickedUp(RecordPickup command, ActiveTenant actor) {
@@ -890,20 +953,33 @@ public class ErrandApplicationService {
     /** 违约回退整链（状态 CAS + 退款 + 骑手扣款命令 + 通知）一个工作单元。 */
     private ErrandOrder declareRiderDefaultInTx(DeclareRiderDefault command, ActiveTenant actor) {
         Objects.requireNonNull(command, "command");
-        ErrandOrder order = load(command.tenantId(), command.orderId());
+        return applyRiderDefault(command.tenantId(), command.orderId(),
+                supervisionFor(actor, reason(command.reason(), "骑手违约回退"),
+                        requireApproval(command.approvalRef())),
+                command.traceId());
+    }
+
+    /**
+     * 违约回退的载体（P1-15 抽出）：管理员判定与系统超时判定走**同一条链**，
+     * 唯一差别是监督者（前者带审批引用，后者带超时任务身份）。
+     *
+     * <p>刻意不给系统侧复制一份实现：违约金比例、退款口径、扣款失败不回滚整链这些决定
+     * 只允许有一个实现点，否则"超时自动违约"会慢慢长成与"人工判定违约"不同的第二套规则。
+     */
+    private ErrandOrder applyRiderDefault(long tenantId, PublicId orderId, Supervision supervision,
+                                          String traceId) {
+        ErrandOrder order = load(tenantId, orderId);
         Money penalty = policy.riderBreachPenalty(order.fee());
-        Supervision supervision = supervisionFor(actor, reason(command.reason(), "骑手违约回退"),
-                requireApproval(command.approvalRef()));
         ErrandOrder expired = order.declareRiderDefault(penalty,
                 order.abortsIntoRefund() ? identifiers.nextPublicId() : null, supervision, order.orderState(),
                 order.version());
-        commit(order, expired, ACTION_EXPIRE, supervision, command.traceId());
-        submitRemainingRefund(expired, supervision, command.traceId());
+        commit(order, expired, ACTION_EXPIRE, supervision, traceId);
+        submitRemainingRefund(expired, supervision, traceId);
         if (penalty.isPositive()) {
             // 扣款从骑手的待结算收益账户走（缺才开）：从未入账的骑手会是空账户，
             // 由资金侧按余额不足拒绝并落审计，绝不把整个违约回退（含用户退款）一起回滚。
             submit(expired.debitCommand(riderSettlementAccount(expired),
-                    time.now(), command.traceId()), supervision, expired, command.traceId());
+                    time.now(), traceId), supervision, expired, traceId);
         }
         notify(expired.publisherId(), expired, "errand.rider.defaulted");
         return expired;
@@ -1165,6 +1241,12 @@ public class ErrandApplicationService {
             case ACCEPTANCE_TIMEOUT -> toTasks(orders.findPaidUnacceptedBefore(
                     now.minus(timeouts.riderAcceptanceWindow()), query.cursor(), query.limit()), kind,
                     order -> order.acceptanceDeadline(timeouts));
+            case PICKUP_TIMEOUT -> toTasks(orders.findAcceptedBefore(
+                    now.minus(timeouts.riderPickupWindow()), query.cursor(), query.limit()), kind,
+                    order -> order.pickupDeadline(timeouts));
+            case DELIVERY_TIMEOUT -> toTasks(orders.findPickedUpBefore(
+                    now.minus(timeouts.riderDeliveryWindow()), query.cursor(), query.limit()), kind,
+                    order -> order.deliveryDeadline(timeouts));
             case CONFIRMATION_TIMEOUT -> toTasks(orders.findAwaitingConfirmationBefore(now, query.cursor(),
                     query.limit()), kind, ErrandOrder::autoCompleteDeadlineAt);
             case SETTLEMENT_SUBMIT -> toTasks(orders.findAwaitingSettlementBefore(
@@ -1209,6 +1291,30 @@ public class ErrandApplicationService {
                 notifyBroadcast(expired, "errand.order.expired");
                 return Optional.of(expired);
             });
+            case PICKUP_TIMEOUT -> unitOfWork.inTransaction(() -> {
+                ErrandOrder order = load(task.tenantId(), task.orderId());
+                OrderTimeoutPolicy timeouts = policy.timeouts();
+                if (order.orderState() != ErrandOrderState.ACCEPTED || order.riderId() == null
+                        || !timeouts.pickupOverdue(order.acceptedAt(), time)) {
+                    return Optional.empty();
+                }
+                // 货从未离开发布者 ⇒ 自动全额退款无歧义；同时把 P2-30 的违约回退链接上
+                // "自动触发"这半边（此前只有管理员手动入口）。
+                return Optional.of(applyRiderDefault(task.tenantId(), task.orderId(), systemSupervision(task),
+                        traceId));
+            });
+            case DELIVERY_TIMEOUT -> unitOfWork.inTransaction(() -> {
+                ErrandOrder order = load(task.tenantId(), task.orderId());
+                OrderTimeoutPolicy timeouts = policy.timeouts();
+                if (order.orderState() != ErrandOrderState.PICKED_UP || order.riderId() == null
+                        || !timeouts.deliveryOverdue(order.pickedUpAt(), time)) {
+                    return Optional.empty();
+                }
+                // 不做任何资金动作：货可能已经在骑手手上送过一遍，"自动退款"会与"其实已送到"冲突。
+                // 该做的只有一件事——把单从"没人知道的卡死"变成"救援队列里最高优先级的一条"。
+                openDeliveryOverdueRescue(order, task);
+                return Optional.of(order);
+            });
             case CONFIRMATION_TIMEOUT -> attemptAutoCompletion(task, traceId);
             case SETTLEMENT_SUBMIT -> unitOfWork.inTransaction(() -> {
                 ErrandOrder order = load(task.tenantId(), task.orderId());
@@ -1229,6 +1335,30 @@ public class ErrandApplicationService {
 
     private static String orderKey(TimeoutTask task) {
         return task.orderId().value();
+    }
+
+    /**
+     * 送达超时的人工救援（P1-15）：把订单升成 CRITICAL 层 SLA 任务交给管理员裁决。
+     *
+     * <p>三个刻意的取舍：
+     * <ul>
+     *   <li><b>一次给到 CRITICAL</b>：升级轴只能由人工推进，本告警没有升级者。若先落在 BREACH，
+     *       "可以升级"就只是纸面能力，这条单会一直躺在中优先级里；</li>
+     *   <li><b>同单同类型唯一（{@code uk_sla_task_dedupe}）</b>：每轮扫描都会重复命中同一条卡死订单，
+     *       去重让"重复告警不重复建任务"，也让本方法天然幂等——重复命中只是读一次既有行；</li>
+     *   <li><b>重复扫描是刻意的</b>：这些单本来就该持续出现在救援面上，直到有人处置。
+     *       谓词是状态 + 时刻，处置结果（取消/违约回退/人工完结）会改状态，谓词随之不再命中。</li>
+     * </ul>
+     */
+    private void openDeliveryOverdueRescue(ErrandOrder order, TimeoutTask task) {
+        ErrandSlaTaskService service = slaTasks;
+        if (service == null) {
+            throw ErrorCode.INTERNAL_ERROR.of("送达超时告警无处可去：SLA 救援任务服务未注入订单 "
+                    + order.orderId() + "（P1-15 的 DELIVERY_TIMEOUT 依赖装配根后置注入）");
+        }
+        Instant deadline = order.deliveryDeadline(policy.timeouts());
+        service.openTask(order.tenantId(), order.orderId(), ErrandSlaTaskKind.DELIVERY_OVERDUE,
+                ErrandSlaLayer.CRITICAL, deadline, null, policy.systemOperatorId());
     }
 
     /**
