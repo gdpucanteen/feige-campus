@@ -19,6 +19,9 @@ const { taro, contentApi, mediaApi } = vi.hoisted(() => ({
     navigateBack: vi.fn(() => Promise.resolve()),
     switchTab: vi.fn(() => Promise.resolve()),
     chooseMedia: vi.fn(),
+    // 发布成功后的轻震动反馈：缺了它，成功分支在这里抛 TypeError 被 catch 吞成 'loading'，
+    // 于是"成功"与"失败"在 state 上无法区分——测试替身必须镜像真实 API，不能少字段。
+    vibrateShort: vi.fn(),
   },
   contentApi: { createContent: vi.fn(), getMediaDownloadUrl: vi.fn(), topicsPager: vi.fn(), listFollows: vi.fn() },
   mediaApi: { uploadMediaFile: vi.fn() },
@@ -290,14 +293,16 @@ describe('v2 发帖页', () => {
     wrapper.unmount()
   })
 
-  it('发布失败（学生认证家族错误码）→ error 态渲染引导文案且草稿保留（不清 storage）', async () => {
+  it('发布失败（学生认证家族错误码）→ 退回编辑态 + 引导文案，草稿保留（不清 storage）', async () => {
     contentApi.createContent.mockRejectedValue(apiError('STUDENT_VERIFICATION_REQUIRED', '内部细节'))
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as PublishVm
     vm.form.body = '待发布正文'
     await vm.handlePublish()
     await flushPromises()
-    expect(vm.state).toBe('error')
+    // 失败**不再**切全屏错误页（'error'）——那样用户看不到自己刚写的内容。
+    // 当前口径：退回可编辑态，错误以底部红条 + 就地重试呈现。
+    expect(vm.state).toBe('loading')
     expect(vm.errorText).toBe('完成学生认证后可查看')
     expect(taro.removeStorageSync).not.toHaveBeenCalledWith(DRAFT_KEY)
     expect(vm.published).toBe(null)
@@ -341,7 +346,8 @@ describe('v2 发帖页', () => {
     vm.form.body = '弱网下的帖子'
     await vm.handlePublish()
     await flushPromises()
-    expect(vm.state).toBe('error')
+    // 失败退回编辑态（见上条用例的口径说明），本例只关心"键是否跨重试复用"
+    expect(vm.state).toBe('loading')
     const firstKey = (contentApi.createContent.mock.calls[0][1] as { idempotencyKey?: string })?.idempotencyKey
     expect(firstKey).toBeTruthy()
 
@@ -412,32 +418,33 @@ describe('v2 发帖页', () => {
     wrapper.unmount()
   })
 
-  it('发布成功页「完成」：栈>1 navigateBack 返回；栈底 switchTab 回 feed（Threads 发完即走）', async () => {
+  it('发完即走（Threads 口径）：发布成功自动返回，栈>1 navigateBack；栈底 switchTab 回 feed', async () => {
+    // 口径变更：成功页停留 + 点「完成」已取消，发布成功即自动离开。
+    // 本例守住的是"离开方式"：有页面栈（weapp navigateTo 进入）返回上一页，
+    // H5 底栏原地换页进入时栈里只有本页，切回 feed。
     contentApi.createContent.mockResolvedValue({ id: 'ct-done', state: 'PUBLISHED' })
     taro.getCurrentPages.mockReturnValue([{}, {}])
     const wrapper = await mountPage()
-    const vm = wrapper.vm as unknown as PublishVm & { form: { body: string }; finishToFeed: () => void }
+    const vm = wrapper.vm as unknown as PublishVm & { form: { body: string } }
     vm.form.body = '完成键正文'
     await vm.handlePublish()
     await flushPromises()
     expect(vm.state).toBe('success')
-    vm.finishToFeed()
     expect(taro.navigateBack).toHaveBeenCalledWith({ delta: 1 })
     wrapper.unmount()
 
     // H5 底栏原地换页进入：栈里只有本页 → switchTab 回信息流
     taro.getCurrentPages.mockReturnValue([])
     const second = await mountPage()
-    const vm2 = second.vm as unknown as PublishVm & { form: { body: string }; finishToFeed: () => void }
+    const vm2 = second.vm as unknown as PublishVm & { form: { body: string } }
     vm2.form.body = '栈底正文'
     await vm2.handlePublish()
     await flushPromises()
-    vm2.finishToFeed()
     expect(taro.switchTab).toHaveBeenCalledWith({ url: '/v2/pages/feed/index' })
     second.unmount()
   })
 
-  it('渲染层（Threads 对齐）：字数环随正文出现、emoji 面板停靠底栏、成功页出「完成」键', async () => {
+  it('渲染层（Threads 对齐）：字数环随正文出现、emoji 面板停靠底栏', async () => {
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as PublishVm & {
       form: { body: string }
@@ -462,12 +469,8 @@ describe('v2 发帖页', () => {
     expect(wrapper.findAll('.feige-emoji__cat')).toHaveLength(9)
     vm.emojiOpen = false
     await wrapper.vm.$nextTick()
-
-    // 成功态：出「完成」主行动 + 「再发一篇」次行动
-    vm.state = 'success'
-    await wrapper.vm.$nextTick()
-    expect(wrapper.find('.v2-publish__done').text()).toBe('完成')
-    expect(wrapper.find('.v2-publish__retry').text()).toBe('再发一篇')
+    // 成功页（「完成」+「再发一篇」）已随"发完即走"一并移除：发布成功即自动返回，
+    // 不再有停留页，故此处不再断言那两个按钮（返回方式见上一条用例）。
     wrapper.unmount()
   })
 
@@ -736,6 +739,9 @@ describe('v2 发帖：附件草稿（论坛 P2-6）', () => {
     vm.form.kind = 'PHOTO'
     vm.choosePublishImages()
     await flushPromises()
+    // 附件草稿与正文同口径：**防抖**落盘（500ms）。上传完成虽是离散事件，仍走同一条通道，
+    // 所以要看落盘结果必须先等过防抖窗口；离开编辑器时另有 flushDraftNow() 兜底冲刷。
+    await new Promise((resolve) => { setTimeout(resolve, 600) })
 
     const written = taro.setStorageSync.mock.calls.filter((call) => call[0] === DRAFT_MEDIA_KEY)
     expect(written.length).toBeGreaterThan(0)
@@ -821,6 +827,143 @@ describe('v2 发帖：附件草稿（论坛 P2-6）', () => {
     await flushPromises()
     expect(vm.mediaItems).toEqual([])
     expect(vm.draftRestored).toBe(true)
+    wrapper.unmount()
+  })
+})
+
+describe('v2 发帖：离开编辑器三选一（F2 任务 4）', () => {
+  /** 与页面常量一致：草稿是**防抖**落盘的，离开前不冲刷 = 最后这段编辑随页面一起消失。 */
+  const DRAFT_SAVE_DELAY = 500
+
+  interface LeaveVm extends PublishVm {
+    leaveSheetVisible: boolean
+    leaveActions: { key: string; label: string; danger?: boolean }[]
+    cancelCompose: () => void
+    onLeaveAction: (key: string) => void
+    flushDraftNow: () => void
+  }
+
+  /** 已落盘到指定 key 的次数（mock 只记账不真存，故只能数调用） */
+  function draftWrites(key: string): number {
+    return taro.setStorageSync.mock.calls.filter((call) => call[0] === key).length
+  }
+
+  it('保留草稿：立即冲刷防抖落盘再离开，草稿不被清除', async () => {
+    // 栈里只有本页（H5 底栏进入）→ 走 switchTab 回 feed
+    taro.getCurrentPages.mockReturnValue([])
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as LeaveVm
+    const base = draftWrites(DRAFT_KEY)
+
+    vm.form.body = '刚改完还没落盘的正文'
+    await wrapper.vm.$nextTick()
+    // 防抖窗口内此刻尚未落盘——下面那次写入必须是冲刷出来的，不是碰巧等到的
+    expect(draftWrites(DRAFT_KEY)).toBe(base)
+
+    vm.onLeaveAction('keep')
+    expect(draftWrites(DRAFT_KEY)).toBe(base + 1)
+    const written = taro.setStorageSync.mock.calls.find((call) => call[0] === DRAFT_KEY)
+    expect(String(written?.[1])).toContain('刚改完还没落盘的正文')
+    // "保留"的语义：正文草稿绝不顺手删掉。
+    // （附件草稿 key 会被 writeMediaDraft 在无已上传附件时清一次——那是让 media key 与
+    //   "当前没有附件"这个事实保持一致，不是删草稿，故不作断言。）
+    expect(taro.removeStorageSync).not.toHaveBeenCalledWith(DRAFT_KEY)
+    expect(taro.switchTab).toHaveBeenCalledWith({ url: '/v2/pages/feed/index' })
+    wrapper.unmount()
+  })
+
+  it('保留草稿：冲刷后旧防抖定时器不再把旧值写回（冲刷必须连定时器一起清）', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as LeaveVm
+    // 计时器必须在**改表单之前**接管：防抖定时器是改表单那一刻挂上的，
+    // 晚了就落在真实时钟上，advanceTimersByTime 推不动它，断言会变成永远成立的空断言。
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      vm.form.body = '一次编辑'
+      await wrapper.vm.$nextTick()
+      vm.onLeaveAction('keep')
+      taro.setStorageSync.mockClear()
+      // 冲刷时若不掐掉待落盘定时器，500ms 后它会再写一遍——
+      // 单次看无害，但它意味着"已经离开的页面还在写 storage"，定时器活过了页面生命周期。
+      vi.advanceTimersByTime(DRAFT_SAVE_DELAY * 3)
+      expect(draftWrites(DRAFT_KEY)).toBe(0)
+      expect(draftWrites(DRAFT_MEDIA_KEY)).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+    wrapper.unmount()
+  })
+
+  it('放弃草稿：清掉草稿并复位表单，且不被待落盘定时器写回', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as LeaveVm
+    // 同上：计时器必须先于"改表单"接管，否则下面的推进时间推不到那个防抖定时器上
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      vm.form.body = '要放弃的正文'
+      await wrapper.vm.$nextTick()
+      vm.onLeaveAction('discard')
+      // 必须 tick 一次：清空表单本身也会触发防抖 watch，而 watch 回调是微任务——
+      // 不 tick 就推进时间，那个新定时器还没挂上，断言会静默失去意义。
+      await wrapper.vm.$nextTick()
+      expect(taro.removeStorageSync).toHaveBeenCalledWith(DRAFT_KEY)
+      expect(taro.removeStorageSync).toHaveBeenCalledWith(DRAFT_MEDIA_KEY)
+      // 关键回归点：删完还要再掐一次定时器。否则"清空表单"这件事本身触发的防抖回调
+      // 会在 500ms 后把一份**空草稿**写回去；正文虽空，但等于放弃了又落了盘。
+      taro.setStorageSync.mockClear()
+      vi.advanceTimersByTime(DRAFT_SAVE_DELAY * 3)
+      expect(draftWrites(DRAFT_KEY)).toBe(0)
+      expect(draftWrites(DRAFT_MEDIA_KEY)).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(vm.form.body).toBe('')
+    expect(taro.switchTab).toHaveBeenCalledWith({ url: '/v2/pages/feed/index' })
+    wrapper.unmount()
+  })
+
+  it('继续编辑：抽屉关闭且留在编辑器，不落盘、不清草稿、不跳转', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as LeaveVm
+    vm.form.body = '继续编辑的正文'
+    vm.leaveSheetVisible = true
+    await wrapper.vm.$nextTick()
+    const base = draftWrites(DRAFT_KEY)
+
+    vm.onLeaveAction('stay')
+    expect(vm.leaveSheetVisible).toBe(false)
+    expect(taro.navigateBack).not.toHaveBeenCalled()
+    expect(taro.switchTab).not.toHaveBeenCalled()
+    expect(taro.removeStorageSync).not.toHaveBeenCalledWith(DRAFT_KEY)
+    // stay 只关抽屉：既不冲刷也不清除
+    expect(draftWrites(DRAFT_KEY)).toBe(base)
+    wrapper.unmount()
+  })
+
+  it('空内容点取消不弹抽屉：既没东西可保留也没东西可放弃，直接离开', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as LeaveVm
+    vm.cancelCompose()
+    expect(vm.leaveSheetVisible).toBe(false)
+    expect(taro.switchTab).toHaveBeenCalledWith({ url: '/v2/pages/feed/index' })
+    wrapper.unmount()
+  })
+
+  it('抽屉三项语义分离：保留 / 放弃（danger 红）/ 继续编辑，有内容才弹', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as LeaveVm
+    expect(vm.leaveActions.map((action) => action.key)).toEqual(['keep', 'discard', 'stay'])
+    // "放弃"是破坏性动作，必须视觉上区分开；"保留"绝不能长得跟它一样
+    expect(vm.leaveActions.find((action) => action.key === 'discard')?.danger).toBe(true)
+    expect(vm.leaveActions.find((action) => action.key === 'keep')?.danger).toBeFalsy()
+
+    vm.form.body = '有点内容了'
+    await wrapper.vm.$nextTick()
+    vm.cancelCompose()
+    await wrapper.vm.$nextTick()
+    expect(vm.leaveSheetVisible).toBe(true)
+    expect(wrapper.findAll('.feige-sheet__label').map((node) => node.text()))
+      .toEqual(['返回并保留草稿', '放弃草稿', '继续编辑'])
     wrapper.unmount()
   })
 })

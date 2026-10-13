@@ -287,6 +287,15 @@
         </view>
       </FeigeBottomSheet>
 
+      <!-- 离开编辑器的三选一（F2 任务 4）：保留草稿 / 放弃草稿 / 继续编辑。
+           三种意图后果相反，不能用"一个按钮 + 一句会丢还是不会丢的文案"含糊带过。 -->
+      <FeigeActionSheet
+        :visible="leaveSheetVisible"
+        :actions="leaveActions"
+        @select="onLeaveAction"
+        @close="leaveSheetVisible = false"
+      />
+
       <text v-if="validationText" class="v2-publish__error">{{ validationText }}</text>
     </view>
   </view>
@@ -306,7 +315,7 @@ import { useFontScale } from '../../shared/theme'
  * mediaId（服务端事实，跨进程存活），提交失败重进即还原、不必重传（论坛 P2-6）；
  * 只有本地临时路径、还没传完的那批仍从空列表开始（小程序临时路径不保证跨进程存活）。
  */
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import Taro, { getCurrentPages } from '@tarojs/taro'
 import { createContent, getMediaDownloadUrl, listFollows, topicsPager, type TopicSummary } from '../../services/api/content'
 import { generateIdempotencyKey } from '../../services/api/client'
@@ -316,6 +325,7 @@ import type { components } from '../../../../../../packages/api-contract/generat
 import { errorTextOf, type PagePhase } from '../shared/page-utils'
 import FeigeEmojiPicker from '../shared/FeigeEmojiPicker.vue'
 import FeigeBottomSheet from '../shared/FeigeBottomSheet.vue'
+import FeigeActionSheet, { type SheetAction } from '../shared/FeigeActionSheet.vue'
 import { me } from '../../services/api/identity'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
@@ -669,34 +679,58 @@ function clearPendingDraftTimers(): void {
   if (mediaDraftTimer) { clearTimeout(mediaDraftTimer); mediaDraftTimer = null }
 }
 
+/**
+ * 正文草稿落盘。防抖回调与「返回并保留草稿」的立即落盘**共用这一段**——
+ * 两处各写一份，迟早会漂成"防抖存 A 字段、立即存 B 字段"的静默不一致。
+ */
+function writeFormDraft(): void {
+  try {
+    Taro.setStorageSync(DRAFT_KEY, JSON.stringify(form.value))
+    flashDraftSaved()
+  } catch {
+    // 落盘失败不阻塞：草稿是尽力而为，正文已在编辑器里，丢的只是跨会话恢复能力
+  }
+}
+
+/** 附件草稿落盘：只留 {@code status==='done' && mediaId} 的项（同上，单一出口）。 */
+function writeMediaDraft(): void {
+  const uploaded = mediaItems.value
+    .filter((item) => item.status === 'done' && item.mediaId)
+    .map((item) => ({ key: item.key, mediaId: item.mediaId as string }))
+  try {
+    if (uploaded.length === 0) Taro.removeStorageSync(DRAFT_MEDIA_KEY)
+    else Taro.setStorageSync(DRAFT_MEDIA_KEY, JSON.stringify(uploaded))
+    flashDraftSaved()
+  } catch {
+    // 同上：落盘失败不阻塞发布
+  }
+}
+
+/**
+ * 立即冲刷防抖落盘（F2 任务 4「返回并保留草稿」用）。
+ * 草稿是**防抖**写入的：不冲就离开，用户在延迟窗口内的最后一次编辑会随页面一起消失——
+ * 那样"保留草稿"就是句空话。冲刷后必须再清一次定时器，否则旧定时器稍后把旧值写回来。
+ */
+function flushDraftNow(): void {
+  clearPendingDraftTimers()
+  writeFormDraft()
+  writeMediaDraft()
+}
+
 watch(form, () => {
   if (state.value === 'success') return
   if (formDraftTimer) clearTimeout(formDraftTimer)
-  formDraftTimer = setTimeout(() => {
-    Taro.setStorageSync(DRAFT_KEY, JSON.stringify(form.value))
-    flashDraftSaved()
-  }, DRAFT_SAVE_DELAY)
+  formDraftTimer = setTimeout(writeFormDraft, DRAFT_SAVE_DELAY)
 }, { deep: true })
 
 /**
  * 附件草稿随 mediaItems 落盘：只留 {@code status==='done' && mediaId} 的项。
  * 上传中/失败的项没有服务端事实可留（只有一个本次会话有效的临时路径），落盘也没法还原。
  */
-watch(mediaItems, (items) => {
+watch(mediaItems, () => {
   if (state.value === 'success') return
   if (mediaDraftTimer) clearTimeout(mediaDraftTimer)
-  mediaDraftTimer = setTimeout(() => {
-    const uploaded = items
-      .filter((item) => item.status === 'done' && item.mediaId)
-      .map((item) => ({ key: item.key, mediaId: item.mediaId as string }))
-    try {
-      if (uploaded.length === 0) Taro.removeStorageSync(DRAFT_MEDIA_KEY)
-      else Taro.setStorageSync(DRAFT_MEDIA_KEY, JSON.stringify(uploaded))
-      flashDraftSaved()
-    } catch {
-      // 落盘失败不阻塞发布：附件草稿是尽力而为，正文草稿不受影响
-    }
-  }, DRAFT_SAVE_DELAY)
+  mediaDraftTimer = setTimeout(writeMediaDraft, DRAFT_SAVE_DELAY)
 }, { deep: true })
 
 /** 还原"已上传成功"的附件为 done 态（filePath 留空，缩略图另取），损坏时按空列表处理。 */
@@ -994,6 +1028,10 @@ async function handlePublish(): Promise<void> {
     }
 
     published.value = await createContent(payload, { skipRetry: true, idempotencyKey: pendingIdempotencyKey })
+    // 状态机必须先落 'success'：catch 分支退回的是 'loading'（回到可编辑态），
+    // 缺这一步的话"发布成功"与"发布失败"在 state 上长得一模一样，成功页/完成键永不出场，
+    // 而 watch(form) 的"成功后不再落盘"短路也跟着失效（成功后编辑会把草稿又写回来）。
+    state.value = 'success'
     void Taro.vibrateShort() // 发布成功：轻震动确认
     // 发布成功才算草稿使命完成；失败一律保留
     pendingIdempotencyKey = ''
@@ -1024,18 +1062,26 @@ function retryPublish(): void {
 }
 
 function resetForAnother(): void {
+  // 先掐定时器再动表单：清空表单本身也会触发防抖落盘，不掐的话定时器会把"空草稿"写回去
   clearPendingDraftTimers()
   form.value = { kind: 'POST', title: '', body: '', anonymous: false, visibility: 'SCHOOL_ONLY' }
   mediaItems.value = []
   selectedLocation.value = ''
   replyTo.value = null
   errorText.value = ''
+  // 正文草稿同样要删：本函数是「取消/放弃」的唯一出口（空内容离开、放弃草稿），
+  // 漏删 DRAFT_KEY 的话用户点了"放弃"，下次进页面草稿还在——按钮成了骗人的。
+  Taro.removeStorageSync(DRAFT_KEY)
   Taro.removeStorageSync(DRAFT_MEDIA_KEY)
   draftRestored.value = false
   published.value = null
   pendingIdempotencyKey = ''
   pendingPayloadSnapshot = ''
   state.value = 'empty'
+  // 末尾**不能**在这里同步再掐一次：清空 form/mediaItems 只是把防抖 watch 排进队列，
+  // watch 回调要等本轮 flush 才跑，此刻定时器还没挂上，清了个寂寞。
+  // 必须等下一个 tick（flush 完成之后）再掐，否则"清空表单"这件事自己会落一份空草稿回去。
+  void nextTick(() => clearPendingDraftTimers())
 }
 
 /** 一键清除冷启动恢复的草稿（用户主动放弃恢复）：清 storage + 表单复位，从头开始。 */
@@ -1067,27 +1113,42 @@ function hasComposeContent(): boolean {
     || selectedTopicIds.value.length > 0
 }
 
-async function cancelCompose(): Promise<void> {
-  // 2026-10-13 逻辑修复：此前点"取消"直接清空离开，误触即丢全部输入。
-  // 有内容时先弹确认"放弃编辑？"，空内容直接离开不打扰。
-  if (hasComposeContent()) {
-    let confirmed = false
-    try {
-      const res = await Taro.showModal({
-        title: '放弃编辑？',
-        content: '已输入的内容将不会被保存',
-        confirmText: '放弃',
-        confirmColor: '#d33',
-        cancelText: '继续编辑',
-      })
-      confirmed = res.confirm
-    } catch {
-      confirmed = false
-    }
-    if (!confirmed) return
+// F2 任务 4：取消必须明确区分「返回并保留草稿」与「放弃草稿」——两种意图后果相反，
+// 挤在一个按钮里，用户点下去并不知道自己选的是哪个。Taro.showModal 只有确认/取消两个按钮，
+// 给不出三种语义，故改用底部动作抽屉（保留 / 放弃 / 继续编辑）。
+const leaveSheetVisible = ref(false)
+const leaveActions: SheetAction[] = [
+  { key: 'keep', label: '返回并保留草稿' },
+  { key: 'discard', label: '放弃草稿', danger: true },
+  { key: 'stay', label: '继续编辑' },
+]
+
+function cancelCompose(): void {
+  // 空内容不打扰：既没东西可保留，也没东西可放弃
+  if (!hasComposeContent()) {
+    resetForAnother()
+    leaveComposer()
+    return
   }
-  resetForAnother()
-  leaveComposer()
+  leaveSheetVisible.value = true
+}
+
+function onLeaveAction(key: string): void {
+  leaveSheetVisible.value = false
+  if (key === 'keep') {
+    // 保留：先冲刷防抖落盘再离开——草稿是延迟写的，不冲就走等于丢掉最后几秒的编辑
+    flushDraftNow()
+    leaveComposer()
+    return
+  }
+  if (key === 'discard') {
+    // 放弃：先掐掉待落盘定时器再删草稿，否则旧定时器稍后会把刚删的内容写回来
+    clearPendingDraftTimers()
+    resetForAnother()
+    leaveComposer()
+    return
+  }
+  // 'stay'：抽屉已关，留在编辑器，什么都不做
 }
 
 /** 作者行"话题"入口（Threads"添加话题"同位）：滚到话题选择区，无话题数据时不渲染入口。 */
@@ -1116,6 +1177,12 @@ defineExpose({
   restoreDraft,
   selectKind,
   DRAFT_KEY,
+  // F2 任务 4：离开三选一（用例要断言"保留"与"放弃"走的是不同分支）
+  cancelCompose,
+  leaveSheetVisible,
+  leaveActions,
+  onLeaveAction,
+  flushDraftNow,
 })
 </script>
 
