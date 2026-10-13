@@ -680,12 +680,39 @@ function clearPendingDraftTimers(): void {
 }
 
 /**
- * 正文草稿落盘。防抖回调与「返回并保留草稿」的立即落盘**共用这一段**——
- * 两处各写一份，迟早会漂成"防抖存 A 字段、立即存 B 字段"的静默不一致。
+ * 草稿信封（F2 任务 3）：草稿要还原的是"整份发布意图"，而不只是正文。
+ * 只存 form 的话，用户重进页面会发现话题没了、投票选项空了、定时被清了——
+ * 草稿看着恢复了，其实一半编辑意图凭空消失。
+ *
+ * 兼容：上线前落盘的旧草稿是扁平结构（只有 kind/title/body/anonymous），
+ * 恢复时按有无 form 字段分流；旧草稿就按"只有正文"处理，不臆造其它字段。
  */
+interface PublishDraftEnvelope {
+  form: { kind: ContentKind; title: string; body: string; anonymous: boolean;
+    visibility: ContentVisibility }
+  topicIds: string[]
+  pollOptions: string[]
+  /** ISO 串：Date 过 JSON 会退化成字符串，恢复时必须显式 new Date() 还原 */
+  scheduledAt: string | null
+  threadRootId: string | null
+}
+
+/** 正文草稿落盘。防抖回调与「返回并保留草稿」的立即落盘**共用这一段**——
+ *  两处各写一份，迟早会漂成"防抖存 A 字段、立即存 B 字段"的静默不一致。 */
 function writeFormDraft(): void {
+  const envelope: PublishDraftEnvelope = {
+    form: { ...form.value },
+    topicIds: [...selectedTopicIds.value],
+    pollOptions: [...pollOptionInputs.value],
+    // 定时只存"尚未到点"的时刻：一个已经过去的定时恢复出来只会换来一句
+    // "定时时刻已过去"的报错，不如落盘时就如实不存。
+    scheduledAt: scheduledAt.value !== null && scheduledAt.value.getTime() > Date.now()
+      ? scheduledAt.value.toISOString()
+      : null,
+    threadRootId: threadRootId.value,
+  }
   try {
-    Taro.setStorageSync(DRAFT_KEY, JSON.stringify(form.value))
+    Taro.setStorageSync(DRAFT_KEY, JSON.stringify(envelope))
     flashDraftSaved()
   } catch {
     // 落盘失败不阻塞：草稿是尽力而为，正文已在编辑器里，丢的只是跨会话恢复能力
@@ -797,20 +824,66 @@ function selectKind(kind: ContentKind): void {
   applySelectKind(kind)
 }
 
+/** 恢复表单主体。旧草稿无 visibility 字段（上线前的落盘），这里补服务端同口径缺省。 */
+function applyDraftForm(draft: Partial<PublishDraftEnvelope['form']>): void {
+  form.value = {
+    kind: draft.kind ?? 'POST',
+    title: draft.title ?? '',
+    body: draft.body ?? '',
+    anonymous: draft.anonymous ?? false,
+    visibility: draft.visibility ?? 'SCHOOL_ONLY',
+  }
+  draftRestored.value = form.value.body.trim().length > 0
+}
+
+/** 恢复草稿信封（新格式）：表单主体 + 话题 + 投票 + 定时 + 串文根。 */
+function applyDraftEnvelope(envelope: Record<string, unknown>): void {
+  const rawForm = envelope.form
+  if (rawForm === null || typeof rawForm !== 'object') return
+  applyDraftForm(rawForm as Partial<PublishDraftEnvelope['form']>)
+
+  // 话题：草稿是本地可改的，不能信——只收非空字符串并按契约上限截断
+  const rawTopics = envelope.topicIds
+  if (Array.isArray(rawTopics)) {
+    selectedTopicIds.value = rawTopics
+      .filter((id): id is string => typeof id === 'string' && id.length > 0)
+      .slice(0, MAX_TOPIC_COUNT)
+  }
+
+  // 投票选项：沿用 2~4 项的契约口径，不足则退回两个空输入，不把残缺选项塞给编辑器
+  const rawPoll = envelope.pollOptions
+  if (Array.isArray(rawPoll)) {
+    const options = rawPoll.filter((option): option is string => typeof option === 'string')
+    pollOptionInputs.value = options.length >= MIN_POLL_OPTIONS
+      ? options.slice(0, MAX_POLL_OPTIONS)
+      : ['', '']
+  }
+
+  // 定时：草稿可能放了很久。过期的定时恢复出来只会换来一句"定时时刻已过去"的报错，
+  // 不如恢复时就如实丢弃（落盘侧同样只存未到点的时刻，两处口径一致）。
+  const rawAt = envelope.scheduledAt
+  if (typeof rawAt === 'string') {
+    const at = new Date(rawAt)
+    if (!Number.isNaN(at.getTime()) && at.getTime() > Date.now()) scheduledAt.value = at
+  }
+
+  const rawRoot = envelope.threadRootId
+  if (typeof rawRoot === 'string' && rawRoot.length > 0) threadRootId.value = rawRoot
+}
+
 function restoreDraft(): void {
   try {
     const raw = Taro.getStorageSync(DRAFT_KEY)
     if (typeof raw === 'string' && raw.length > 0) {
       const parsed: unknown = JSON.parse(raw)
-      if (
-        parsed !== null && typeof parsed === 'object'
-        && 'kind' in parsed && 'title' in parsed && 'body' in parsed && 'anonymous' in parsed
-      ) {
-        const draft = parsed as { kind: ContentKind; title: string; body: string; anonymous: boolean;
-          visibility?: ContentVisibility }
-        // 旧草稿无 visibility 字段（上线前的草稿落盘）：恢复时补服务端同口径缺省
-        form.value = { ...draft, visibility: draft.visibility ?? 'SCHOOL_ONLY' }
-        draftRestored.value = form.value.body.trim().length > 0
+      if (parsed !== null && typeof parsed === 'object') {
+        const draft = parsed as Record<string, unknown>
+        if ('form' in draft) {
+          applyDraftEnvelope(draft)
+        } else if ('kind' in draft && 'title' in draft && 'body' in draft && 'anonymous' in draft) {
+          // 旧草稿（扁平结构，上线前落盘）：只有正文四件套，其余一概不臆造
+          applyDraftForm(draft as unknown as PublishDraftEnvelope['form'])
+        }
       }
     }
   } catch {
@@ -1069,6 +1142,12 @@ function resetForAnother(): void {
   selectedLocation.value = ''
   replyTo.value = null
   errorText.value = ''
+  // F2 任务 3：草稿能存的东西，放弃时就得一并清掉——只清正文会把话题、投票选项、
+  // 定时时刻留在编辑器里，用户"放弃"后看到的是一份半成品。
+  selectedTopicIds.value = []
+  pollOptionInputs.value = ['', '']
+  scheduledAt.value = null
+  threadRootId.value = ''
   // 正文草稿同样要删：本函数是「取消/放弃」的唯一出口（空内容离开、放弃草稿），
   // 漏删 DRAFT_KEY 的话用户点了"放弃"，下次进页面草稿还在——按钮成了骗人的。
   Taro.removeStorageSync(DRAFT_KEY)
@@ -1092,7 +1171,14 @@ function clearRestoredDraft(): void {
   form.value = { kind: 'POST', title: '', body: '', anonymous: false, visibility: 'SCHOOL_ONLY' }
   mediaItems.value = []
   selectedTopicIds.value = []
+  // 同上：清的是"整份草稿"，投票选项与定时时刻一并复位
+  pollOptionInputs.value = ['', '']
+  scheduledAt.value = null
+  threadRootId.value = ''
   draftRestored.value = false
+  // 复位动作自身会触发防抖 watch（微任务），同步掐不到——等下一个 tick 再掐，
+  // 否则刚清掉的草稿会被"清空表单"这件事自己写回去。
+  void nextTick(() => clearPendingDraftTimers())
 }
 
 /** 离开编辑器（Threads"发完即走"口径）：有页面栈（weapp navigateTo 进入）则返回；
@@ -1177,6 +1263,12 @@ defineExpose({
   restoreDraft,
   selectKind,
   DRAFT_KEY,
+  // F2 任务 3：草稿信封的分量（正文之外的话题/投票/定时/串文）要能被用例直接断言
+  selectedTopicIds,
+  pollOptionInputs,
+  scheduledAt,
+  threadRootId,
+  MAX_TOPIC_COUNT,
   // F2 任务 4：离开三选一（用例要断言"保留"与"放弃"走的是不同分支）
   cancelCompose,
   leaveSheetVisible,

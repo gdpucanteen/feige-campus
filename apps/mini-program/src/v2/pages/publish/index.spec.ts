@@ -76,7 +76,8 @@ interface PublishVm {
   errorText: string
   validationText: string
   draftRestored: boolean
-  form: { kind: string; title: string; body: string; anonymous: boolean }
+  /** visibility：帖级可见范围（契约 Visibility），草稿信封恢复用例要断言它 */
+  form: { kind: string; title: string; body: string; anonymous: boolean; visibility?: string }
   published: { id: string } | null
   mediaItems: PublishMediaItem[]
   mediaUploading: boolean
@@ -827,6 +828,134 @@ describe('v2 发帖：附件草稿（论坛 P2-6）', () => {
     await flushPromises()
     expect(vm.mediaItems).toEqual([])
     expect(vm.draftRestored).toBe(true)
+    wrapper.unmount()
+  })
+})
+
+describe('v2 发帖：草稿信封（F2 任务 3）', () => {
+  interface DraftVm extends PublishVm {
+    selectedTopicIds: string[]
+    pollOptionInputs: string[]
+    scheduledAt: Date | null
+    threadRootId: string
+    flushDraftNow: () => void
+  }
+
+  /** 取最后一次落盘的正文草稿（解析后） */
+  function lastSavedDraft(): Record<string, unknown> {
+    const call = taro.setStorageSync.mock.calls.filter((entry) => entry[0] === DRAFT_KEY).pop()
+    return JSON.parse(String(call?.[1])) as Record<string, unknown>
+  }
+
+  it('落盘的是整份发布意图：正文 + 类型 + 标题 + 话题 + 投票 + 定时 + 匿名', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as DraftVm
+    vm.form.kind = 'POLL'
+    vm.form.title = '投票标题'
+    vm.form.body = '投票正文'
+    vm.form.anonymous = true
+    vm.selectedTopicIds = ['tp-1', 'tp-2']
+    vm.pollOptionInputs = ['选项甲', '选项乙', '选项丙']
+    // 未来时刻：落盘只保留尚未到点的定时
+    vm.scheduledAt = new Date(Date.now() + 2 * 3600_000)
+    await wrapper.vm.$nextTick()
+    vm.flushDraftNow()
+
+    const saved = lastSavedDraft()
+    expect(saved.form).toMatchObject({
+      kind: 'POLL', title: '投票标题', body: '投票正文', anonymous: true,
+    })
+    // 只存正文的话，重进页面话题/投票/定时全没了——草稿看着恢复了一半
+    expect(saved.topicIds).toEqual(['tp-1', 'tp-2'])
+    expect(saved.pollOptions).toEqual(['选项甲', '选项乙', '选项丙'])
+    expect(typeof saved.scheduledAt).toBe('string')
+    wrapper.unmount()
+  })
+
+  it('已过期的定时不落盘：恢复出来只会换来一句"定时时刻已过去"', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as DraftVm
+    vm.form.body = '带定时的正文'
+    vm.scheduledAt = new Date(Date.now() - 60_000)
+    await wrapper.vm.$nextTick()
+    vm.flushDraftNow()
+    expect(lastSavedDraft().scheduledAt).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('信封恢复：话题、投票、定时一并还原，不是只有正文', async () => {
+    const future = new Date(Date.now() + 3 * 3600_000).toISOString()
+    taro.getStorageSync.mockImplementation((key: string) => {
+      if (key !== DRAFT_KEY) return ''
+      return JSON.stringify({
+        form: { kind: 'POLL', title: '恢复标题', body: '恢复正文', anonymous: true, visibility: 'PUBLIC' },
+        topicIds: ['tp-7'],
+        pollOptions: ['甲', '乙', '丙'],
+        scheduledAt: future,
+        threadRootId: 'ct-root-1',
+      })
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as DraftVm
+    await flushPromises()
+    expect(vm.form.kind).toBe('POLL')
+    expect(vm.form.visibility).toBe('PUBLIC')
+    expect(vm.selectedTopicIds).toEqual(['tp-7'])
+    expect(vm.pollOptionInputs).toEqual(['甲', '乙', '丙'])
+    expect(vm.scheduledAt?.toISOString()).toBe(future)
+    expect(vm.threadRootId).toBe('ct-root-1')
+    wrapper.unmount()
+  })
+
+  it('信封里的过期定时不恢复：宁可清掉，也不让用户对着报错改', async () => {
+    taro.getStorageSync.mockImplementation((key: string) => {
+      if (key !== DRAFT_KEY) return ''
+      return JSON.stringify({
+        form: { kind: 'POST', title: '', body: '放了很久的草稿', anonymous: false },
+        topicIds: [],
+        pollOptions: ['', ''],
+        scheduledAt: new Date(Date.now() - 3600_000).toISOString(),
+        threadRootId: null,
+      })
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as DraftVm
+    await flushPromises()
+    expect(vm.form.body).toBe('放了很久的草稿')
+    expect(vm.scheduledAt).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('旧格式草稿（扁平结构）仍可恢复：不臆造话题与投票', async () => {
+    taro.getStorageSync.mockImplementation((key: string) => {
+      if (key !== DRAFT_KEY) return ''
+      return JSON.stringify({ kind: 'POST', title: '旧标题', body: '旧正文', anonymous: false })
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as DraftVm
+    await flushPromises()
+    expect(vm.form.title).toBe('旧标题')
+    expect(vm.form.visibility).toBe('SCHOOL_ONLY') // 旧草稿缺 visibility，补服务端同口径缺省
+    expect(vm.selectedTopicIds).toEqual([])
+    expect(vm.pollOptionInputs).toEqual(['', ''])
+    wrapper.unmount()
+  })
+
+  it('放弃草稿：话题、投票、定时一并清空（清的是整份草稿，不是只有正文）', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as DraftVm & { onLeaveAction: (key: string) => void }
+    vm.form.body = '要放弃的正文'
+    vm.selectedTopicIds = ['tp-1']
+    vm.pollOptionInputs = ['甲', '乙']
+    vm.scheduledAt = new Date(Date.now() + 3600_000)
+    await wrapper.vm.$nextTick()
+
+    vm.onLeaveAction('discard')
+    await flushPromises()
+    expect(vm.form.body).toBe('')
+    expect(vm.selectedTopicIds).toEqual([])
+    expect(vm.pollOptionInputs).toEqual(['', ''])
+    expect(vm.scheduledAt).toBeNull()
     wrapper.unmount()
   })
 })
