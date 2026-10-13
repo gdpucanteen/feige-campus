@@ -140,6 +140,13 @@
           <text class="feige-cell__label">骑手入驻</text>
           <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
         </view>
+        <!-- 校园跑腿产品入口（F1 顶部减法）：信息流四宫格撤下后，跑腿的正式入口在"我的"；
+             跑腿是独立产品线（下单/接单/骑手），不该占据信息流顶部的常驻卡位 -->
+        <view class="feige-cell" @tap="go('/v2/pages-trade/errand-order/index')">
+          <view class="feige-i feige-i-send-gray v2-profile__menu-glyph" />
+          <text class="feige-cell__label">校园跑腿</text>
+          <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
+        </view>
         <!-- 地址簿（V70）：跑腿取送/二手自取共用的常用地址管理 -->
         <view class="feige-cell" @tap="go('/v2/pages-trade/address-book/index')">
           <view class="feige-i feige-i-home-gray v2-profile__menu-glyph" />
@@ -149,6 +156,13 @@
         <view class="feige-cell" @tap="go('/v2/pages/feedback/index')">
           <view class="feige-i feige-i-comment-gray v2-profile__menu-glyph" />
           <text class="feige-cell__label">提交反馈</text>
+          <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
+        </view>
+        <!-- 切换学校（F1 顶部减法）：切校是身份/账号动作，入口随四宫格撤下移入"我的"；
+             目标页由服务端重签租户令牌，旧校本地缓存整体清除（见 school-switch 页） -->
+        <view class="feige-cell" @tap="go('/v2/pages/school-switch/index')">
+          <view class="feige-i feige-i-building-gray v2-profile__menu-glyph" />
+          <text class="feige-cell__label">切换学校</text>
           <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
         </view>
         <view class="feige-cell" @tap="goSettings">
@@ -331,16 +345,18 @@ const followersCount = ref<number | null>(null)
 async function loadTradeStats(): Promise<void> {
   const userId = user.value?.userId
   if (!userId) return
+  // 关注/粉丝只取计数：走契约 FollowListResponse.total（论坛 P3-8 补的必填真实总数），
+  // limit 取 1 即可——此前按一页 items 长度近似，超过一页就被压成 99。
   const [fav, following, followers] = await Promise.allSettled([
     listFavoriteFolders({ limit: 50 }),
-    listFollows({ userId, relation: 'FOLLOWING', limit: 99 }),
-    listFollows({ userId, relation: 'FOLLOWERS', limit: 99 }),
+    listFollows({ userId, relation: 'FOLLOWING', limit: 1 }),
+    listFollows({ userId, relation: 'FOLLOWERS', limit: 1 }),
   ])
   if (fav.status === 'fulfilled') {
     favoriteCount.value = fav.value.items.reduce((sum, folder) => sum + (folder.itemCount ?? 0), 0)
   }
-  if (following.status === 'fulfilled') followingCount.value = following.value.items.length
-  if (followers.status === 'fulfilled') followersCount.value = followers.value.items.length
+  if (following.status === 'fulfilled') followingCount.value = following.value.total ?? 0
+  if (followers.status === 'fulfilled') followersCount.value = followers.value.total ?? 0
 }
 
 function goFollows(relation: 'FOLLOWING' | 'FOLLOWERS'): void {
