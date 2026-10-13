@@ -169,6 +169,16 @@ class ErrandLocationSweepWorkerTest {
             return true;
         }
 
+        @Override
+        public boolean deleteByOrder(long tenantId, PublicId orderId) {
+            ErrandLocationTrack current = store.get(orderId);
+            if (current == null || current.tenantId() != tenantId) {
+                return false;
+            }
+            store.remove(orderId);
+            return true;
+        }
+
         private CursorPage<ErrandLocationTrack> page(java.util.function.Predicate<ErrandLocationTrack> predicate,
                                                      String cursor, int limit) {
             List<ErrandLocationTrack> all = store.values().stream().filter(predicate).toList();
