@@ -16,7 +16,7 @@ const { taro, contentApi, tradeApi } = vi.hoisted(() => ({
     navigateTo: vi.fn(),
     useReachBottom: vi.fn(),
   },
-  contentApi: { searchContents: vi.fn(), topicsPager: vi.fn(), getMediaDownloadUrl: vi.fn() },
+  contentApi: { searchContents: vi.fn(), searchUsers: vi.fn(), topicsPager: vi.fn(), getMediaDownloadUrl: vi.fn() },
   tradeApi: { listListings: vi.fn() },
 }))
 
@@ -321,6 +321,74 @@ describe('v2 搜索页 · 闲置商品域（对标闲鱼全局搜索搜商品）
     await vm.handleSearch()
     await flushPromises()
     expect(vm.state).toBe('error')
+    wrapper.unmount()
+  })
+
+  // F4 搜索三维度之「用户」：契约 UserSummary 只有 userId + handle，
+  // 所以这里只断言真实字段的渲染与跳转，不假设认证角标/关注态（后端不返回，画出来就是编造）。
+  it('F4 用户维度：走 searchUsers（不是 searchContents），渲染昵称并可进用户主页', async () => {
+    contentApi.searchUsers.mockResolvedValue({
+      items: [{ userId: 'u-9', handle: '小明' }],
+      hasMore: false,
+      nextCursor: null,
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      query: string
+      placeholder: string
+      switchScope: (s: 'content' | 'goods' | 'user') => void
+      handleSearch: () => Promise<void>
+      userItems: Array<{ userId: string; handle: string }>
+      openUser: (id: string) => void
+    }
+    vm.switchScope('user')
+    // 提示语随域切换：用户域搜昵称，不是内容关键词
+    expect(vm.placeholder).toBe('搜索用户昵称')
+
+    vm.query = '小明'
+    await vm.handleSearch()
+    await flushPromises()
+
+    // 走的是用户检索端点（参数名是 query，不是内容域的 q），内容检索不该被调用
+    expect(contentApi.searchUsers).toHaveBeenCalledWith({ query: '小明', limit: 20 })
+    expect(contentApi.searchContents).not.toHaveBeenCalled()
+    expect(vm.userItems.map((u) => u.handle)).toEqual(['小明'])
+    expect(wrapper.text()).toContain('@小明')
+
+    vm.openUser('u-9')
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/user-profile/index?userId=u-9' })
+    wrapper.unmount()
+  })
+
+  it('F4 切域代际守卫：切到用户域后，在途的旧内容响应不得写进用户结果', async () => {
+    let resolveContent: (page: unknown) => void = () => undefined
+    contentApi.searchContents.mockReturnValue(new Promise((resolve) => { resolveContent = resolve }))
+    contentApi.searchUsers.mockResolvedValue({
+      items: [{ userId: 'u-1', handle: 'alice' }],
+      hasMore: false,
+      nextCursor: null,
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      query: string
+      switchScope: (s: 'content' | 'goods' | 'user') => void
+      handleSearch: () => Promise<void>
+      userItems: Array<{ userId: string; handle: string }>
+      items: Array<{ id: string }>
+    }
+    vm.query = 'bob'
+    const pending = vm.handleSearch() // 内容域请求在途，尚未返回
+    vm.switchScope('user') // 切域：在途作废
+    await vm.handleSearch() // 用户域重新搜
+    await flushPromises()
+    // 此刻旧的 content 响应才姗姗来迟
+    resolveContent({ items: [{ id: 'c-late' }], hasMore: false, nextCursor: null })
+    await pending
+    await flushPromises()
+
+    expect(vm.userItems.map((u) => u.handle)).toEqual(['alice'])
+    // 旧响应被代际守卫丢弃：既不进用户结果，也不回填内容列表
+    expect(vm.items).toEqual([])
     wrapper.unmount()
   })
 })

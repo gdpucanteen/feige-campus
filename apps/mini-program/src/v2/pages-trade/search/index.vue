@@ -7,7 +7,7 @@
         <input
           v-model="query"
           class="v2-search__input"
-          :placeholder="scope === 'goods' ? '搜索闲置商品标题' : '搜索内容关键词'"
+          :placeholder="placeholder"
           confirm-type="search"
           @confirm="handleSearch"
         />
@@ -19,13 +19,20 @@
       >搜索</button>
     </view>
 
-    <!-- 搜索域（对标闲鱼全局搜索搜商品）：内容 / 闲置 -->
+    <!-- 搜索域（F4 三维度）：内容 / 用户 / 闲置。
+         话题维度没有检索端点（契约只有 searchContents / searchUsers），
+         话题入口以「热门话题」 chips 承担，不摆一个点不动的假 tab。 -->
     <view class="v2-search__scopes">
       <text
         class="v2-search__scope"
         :class="{ 'v2-search__scope--active': scope === 'content' }"
         @tap="switchScope('content')"
       >内容</text>
+      <text
+        class="v2-search__scope"
+        :class="{ 'v2-search__scope--active': scope === 'user' }"
+        @tap="switchScope('user')"
+      >用户</text>
       <text
         class="v2-search__scope"
         :class="{ 'v2-search__scope--active': scope === 'goods' }"
@@ -93,6 +100,25 @@
       <view v-else-if="!hasMore" class="feige-more feige-more--end">没有更多结果了</view>
     </view>
 
+    <!-- 用户域结果：只渲染契约真实返回的 handle（昵称），按 userId 进用户主页。
+         不渲染认证角标 / 已关注标记——UserSummary 没有这些字段，画出来就是编造。 -->
+    <view v-else-if="scope === 'user'" class="v2-search__list">
+      <text class="v2-search__summary">共 {{ userItems.length }} 位用户{{ hasMore ? '，上拉加载更多' : '' }}</text>
+      <view
+        v-for="user in userItems"
+        :key="user.userId"
+        class="v2-search__user-card"
+        @tap="openUser(user.userId)"
+      >
+        <view class="feige-i feige-i-user-gray v2-search__user-glyph" />
+        <text class="v2-search__user-handle">@{{ user.handle }}</text>
+        <view class="feige-i feige-i-chevron-grayLight v2-search__user-arrow" />
+      </view>
+      <view v-if="loadingMore" class="feige-more">正在加载更多…</view>
+      <view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} · 点击重试</view>
+      <view v-else-if="!hasMore" class="feige-more feige-more--end">没有更多结果了</view>
+    </view>
+
     <view v-else class="v2-search__list">
       <text class="v2-search__summary">共 {{ items.length }} 条结果{{ hasMore ? '，上拉加载更多' : '' }}</text>
       <view
@@ -139,7 +165,7 @@ import { useFontScale } from '../../shared/theme'
  */
 import { computed, onMounted, reactive, ref } from 'vue'
 import Taro, { useReachBottom } from '@tarojs/taro'
-import { getMediaDownloadUrl, searchContents, topicsPager, type Content, type TopicSummary } from '../../services/api/content'
+import { getMediaDownloadUrl, searchContents, searchUsers, topicsPager, type Content, type TopicSummary, type UserSummary } from '../../services/api/content'
 import { listListings } from '../../services/api/trade'
 import type { SecondhandListing } from '../../services/api/trade'
 import { errorTextOf, STUDENT_VERIFY_GUIDE_TEXT, describePageError, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
@@ -170,10 +196,20 @@ const history = ref<string[]>(readHistory())
 // ---------- 热门话题（话题系统 v1 入口）：未搜索时展示，失败静默不打扰搜索 ----------
 const hotTopics = ref<TopicSummary[]>([])
 
+/** 输入框提示按域区分：用户域搜的是昵称/handle，不是内容关键词（F4 搜索三维度）。 */
+const placeholder = computed(() => {
+  if (scope.value === 'goods') return '搜索闲置商品标题'
+  return scope.value === 'user' ? '搜索用户昵称' : '搜索内容关键词'
+})
+
 /** 空态标题按域区分：未搜索给引导语，搜索过给"没找到"。 */
 const emptyTitle = computed(() => {
-  if (!searched.value) return scope.value === 'goods' ? '输入关键词搜索闲置' : '输入关键词搜索内容'
-  return scope.value === 'goods' ? '没有找到相关闲置' : '没有找到相关内容'
+  if (!searched.value) {
+    if (scope.value === 'goods') return '输入关键词搜索闲置'
+    return scope.value === 'user' ? '输入昵称搜索用户' : '输入关键词搜索内容'
+  }
+  if (scope.value === 'goods') return '没有找到相关闲置'
+  return scope.value === 'user' ? '没有找到相关用户' : '没有找到相关内容'
 })
 
 async function loadHotTopics(): Promise<void> {
@@ -268,6 +304,18 @@ async function handleSearch(): Promise<void> {
       for (const listing of page.items) void ensureGoodsCover(listing)
       return
     }
+    // 用户域：走 /api/v2/search/users（注意参数是 query，不是内容域的 q）
+    if (scope.value === 'user') {
+      const page = await searchUsers({ query: keyword, limit: 20 })
+      if (generation !== searchGeneration) return
+      userItems.value = page.items
+      userCursor.value = page.nextCursor
+      hasMore.value = page.hasMore && page.nextCursor !== null
+      searched.value = true
+      saveHistory(keyword)
+      state.value = page.items.length === 0 ? 'empty' : 'success'
+      return
+    }
     const page = await searchContents({ q: keyword, limit: 20 })
     if (generation !== searchGeneration) return
     items.value = page.items
@@ -309,6 +357,26 @@ async function loadMore(): Promise<void> {
     }
     return
   }
+  if (scope.value === 'user') {
+    if (!userCursor.value) return
+    loadingMore.value = true
+    moreError.value = ''
+    try {
+      const page = await searchUsers({ query: keyword, limit: 20, cursor: userCursor.value })
+      if (generation !== searchGeneration) return
+      // 按 userId 去重合并：翻页期间新用户入选会造成游标边界漂移
+      const merged = new Map(userItems.value.map((user) => [user.userId, user]))
+      for (const user of page.items) merged.set(user.userId, user)
+      userItems.value = [...merged.values()]
+      userCursor.value = page.nextCursor
+      hasMore.value = page.hasMore && page.nextCursor !== null
+    } catch (cause) {
+      moreError.value = errorTextOf(cause, '加载更多失败')
+    } finally {
+      loadingMore.value = false
+    }
+    return
+  }
   if (!nextCursor.value) return
   loadingMore.value = true
   moreError.value = ''
@@ -330,13 +398,25 @@ async function loadMore(): Promise<void> {
 
 // ---------- 闲置商品域（对标闲鱼全局搜索搜商品）：复用商品标题搜索契约 ----------
 
-const scope = ref<'content' | 'goods'>('content')
+const scope = ref<'content' | 'goods' | 'user'>('content')
 const goodsItems = ref<SecondhandListing[]>([])
 const goodsCursor = ref<string | null>(null)
 /** 封面直链缓存（mediaId → 短时效 URL），与商品页同一取链机制。 */
 const goodsCovers = reactive<Record<string, { url: string; failed: boolean }>>({})
 
-function switchScope(next: 'content' | 'goods'): void {
+// ---------- 用户域（F4 搜索三维度之「用户」）：GET /api/v2/search/users ----------
+// 契约 UserSummary 只有 userId + handle 两个字段——**没有认证状态、没有关注状态**
+// （执行文档 §6.1 提到的这两项目前后端不返回）。这里只渲染真实拿到的昵称并按 userId 跳主页，
+// 不伪造认证角标或"已关注"标记——那是把猜测当成事实。
+const userItems = ref<UserSummary[]>([])
+const userCursor = ref<string | null>(null)
+
+function openUser(userId: string): void {
+  if (!userId) return
+  Taro.navigateTo({ url: `/v2/pages/user-profile/index?userId=${userId}` })
+}
+
+function switchScope(next: 'content' | 'goods' | 'user'): void {
   if (scope.value === next) return
   scope.value = next
   // 使在途的旧域响应失效：后到不得写进新域
@@ -348,6 +428,7 @@ function switchScope(next: 'content' | 'goods'): void {
     state.value = 'empty'
     items.value = []
     goodsItems.value = []
+    userItems.value = []
     hasMore.value = false
   }
 }
@@ -406,6 +487,10 @@ defineExpose({
   openDetail,
   canOpenAuthor,
   openAuthor,
+  // 用户域（F4 三维度）：供用例断言"走的是 searchUsers 而不是 searchContents"
+  userItems,
+  openUser,
+  placeholder,
 })
 
 onMounted(() => {
@@ -509,6 +594,17 @@ onMounted(() => {
   &__retry { margin: 8rpx auto 0; width: 240rpx; }
   &__list { padding: 26rpx 28rpx; display: flex; flex-direction: column; }
   &__summary { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  /* 用户域结果项：与内容结果卡通栏同口径，只放昵称 + 右箭头（契约只给 handle） */
+  &__user-card {
+    display: flex;
+    align-items: center;
+    gap: 18rpx;
+    padding: 26rpx 4rpx;
+    border-bottom: 1rpx solid var(--feige-border);
+  }
+  &__user-glyph { flex: none; width: 36rpx; height: 36rpx; opacity: 0.75; }
+  &__user-handle { flex: 1; font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
+  &__user-arrow { flex: none; width: 26rpx; height: 26rpx; opacity: 0.45; }
   /* 结果项：Threads 式通栏 + 发丝线分隔（同 dm-list/campus 口径） */
   &__card {
     border-bottom: 1rpx solid var(--feige-border);
