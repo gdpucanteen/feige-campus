@@ -27,6 +27,6 @@ const blocks = computed<Block[]>(() => props.markdown
 
 <style>
 .lowcode-rich-text { display: flex; flex-direction: column; gap: 12rpx; line-height: 1.7; }
-.lowcode-rich-text__heading { font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; }
-.lowcode-rich-text__paragraph, .lowcode-rich-text__bullet { font-size: calc(28rpx * var(--feige-font-scale, 1)); color: #303133; }
+.lowcode-rich-text__heading { font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+.lowcode-rich-text__paragraph, .lowcode-rich-text__bullet { font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
 </style>

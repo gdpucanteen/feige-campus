@@ -129,14 +129,14 @@ class ErrandV4FulfillmentFlowTest {
         ErrandOrder paid = paid(placed());
         riders.decide(riderId, com.feige.v2.commerce.domain.errand.RiderEligibility.Decision.ELIGIBLE);
 
-        assertDenied(() -> service.accept(new AcceptErrand(TENANT, paid.orderId(), 0, null, "t"), rider),
+        assertDenied(() -> service.accept(new AcceptErrand(TENANT, paid.orderId(), null, "t"), rider),
                 ErrorCode.ERRAND_LOCATION_CONSENT_REQUIRED);
         assertThat(orders.findById(paid.orderId()).orElseThrow().riderId()).isNull();
 
         // "同意但缺首点"在 LocationConsent 构造期就被拒绝（capturedAt 非空是记录不变量）：
         // 没有首点的同意根本造不出来，领域错误码留作双保险。
 
-        ErrandOrder accepted = service.accept(new AcceptErrand(TENANT, paid.orderId(), 0, consent(), "t"), rider);
+        ErrandOrder accepted = service.accept(new AcceptErrand(TENANT, paid.orderId(), consent(), "t"), rider);
         assertThat(accepted.orderState()).isEqualTo(ErrandOrderState.ACCEPTED);
         // 接单事务内同意 + 首点落轨迹（一个订单一条），摘要只有参与方与管理员可见
         assertThat(locations.find(TENANT, paid.orderId())).isPresent();
@@ -282,9 +282,10 @@ class ErrandV4FulfillmentFlowTest {
                 "没收到货", "t"), publisher);
         assertThat(disputed.orderState()).isEqualTo(ErrandOrderState.DISPUTED);
         assertThat(disputed.dispute().status()).isEqualTo(ErrandDisputeStatus.OPEN);
-        // 重复提交幂等拒绝：一次打开，等裁决
+        // 重复提交拒绝：一次打开，等裁决（用契约登记在册的 ERRAND_DISPUTE_ALREADY_OPEN 而不是泛化 CONFLICT，
+        // 见 P2-38——否则契约承诺的码永不出现、前端专属文案成死分支）
         assertDenied(() -> service.openDispute(new OpenDispute(TENANT, delivered.orderId(), "NOT_DELIVERED",
-                "再提一次", "t"), publisher), ErrorCode.CONFLICT);
+                "再提一次", "t"), publisher), ErrorCode.ERRAND_DISPUTE_ALREADY_OPEN);
 
         // 到期扫描不再把异议单当作可自动完结对象：状态过滤 + 资格重估双保险
         time.advance(Duration.ofHours(49));
@@ -394,7 +395,7 @@ class ErrandV4FulfillmentFlowTest {
 
     private ErrandOrder accept(ErrandOrder paid) {
         riders.decide(riderId, com.feige.v2.commerce.domain.errand.RiderEligibility.Decision.ELIGIBLE);
-        return service.accept(new AcceptErrand(TENANT, paid.orderId(), 0, consent(), "t"), rider);
+        return service.accept(new AcceptErrand(TENANT, paid.orderId(), consent(), "t"), rider);
     }
 
     /** 取货 + 送达（REQUIRED 证据各一张，媒体登记在骑手名下）→ 待确认单。 */
@@ -482,7 +483,7 @@ class ErrandV4FulfillmentFlowTest {
         ErrandOrder paid = paid(placed());
         riders.decide(riderId, com.feige.v2.commerce.domain.errand.RiderEligibility.Decision.ELIGIBLE);
         Throwable rejected = catchThrowable(() -> service.accept(
-                new AcceptErrand(TENANT, paid.orderId(), 0, consent(), "t"), rider));
+                new AcceptErrand(TENANT, paid.orderId(), consent(), "t"), rider));
         assertThat(rejected).isInstanceOf(V2Exception.class);
         assertThat(((V2Exception) rejected).errorCode()).isEqualTo(ErrorCode.VALIDATION_FAILED);
         assertThat(rejected.getMessage()).contains("当前时段不在校园服务范围内");

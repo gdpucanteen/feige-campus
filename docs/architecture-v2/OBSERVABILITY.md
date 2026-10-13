@@ -111,6 +111,7 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 |---|---|---|---|
 | `feige_v2_secondhand_listing_publish_total` | Counter | `outcome`(ok/not_certified/quota_exceeded) | 发布结果：认证阻断率（not_certified 占比）与额度拦截率（quota_exceeded 占比）的直接口径；执行文档 §5 观测项。告警 `V2SecondhandPublishBlockedRate`（拒绝占比 >50% 持续 15m，warning，不关写入口） |
 | `feige_v2_secondhand_quota_guard_delist_total` | Counter | — | 到期超额处理（DELIST_OLDEST 策略）自动下架件数；>0 即策略已启用且发生回落处理，配合卖家通知（§8.8 不静默删除）。告警 `V2SecondhandQuotaGuardDelisted`（24h 内 >0，warning，不关写入口——下架本身已带卖家通知） |
+| `feige_v2_secondhand_quota_guard_failure_total` | Counter | — | 到期超额处理**单租户一轮失败**计数（`SecondhandQuotaGuardWorker#enforceQuotaPolicies` 每个租户一轮 `try/catch`，抛异常即 +1 并继续下一个租户，不会整轮中断）。P3-15 之前这类异常只落日志、没有告警面，本指标就是为补上这个面而引入。告警 `V2SecondhandQuotaGuardFailing`（1h 内 >0，warning，不关写入口——失败是"这一轮没处理"，不是"数据已错"；但连续多轮 >0 意味着配额治理事实上停摆，需人工介入） |
 | `feige_v2_secondhand_profile_access_total` | Counter | — | 管理员查看二手 360° 档案次数（查看即审计的观测面，与 `secondhand_user_profile_access` 审计表同源不同档：本指标是速率视图，表是明细） |
 
 ### 3.4 实时与外部依赖
@@ -183,6 +184,7 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 | V2ContentVisibilityDeniedRate | 命中率 > 5% for 10m | warning | 否 | 隐私（观察） | 策略发布或缓存未失效的正常波动区间，超界需人工确认 |
 | V2SecondhandPublishBlockedRate | 拒绝占比 > 50% for 15m | warning | 否 | 二手发布可用性(观察) | 认证阻断或额度拦截大面积发生;先查设置中心额度配置与认证服务状态 |
 | V2SecondhandQuotaGuardDelisted | 24h 内 >0 | warning | 否 | 二手到期治理(观察) | 到期超额策略已执行下架;核对卖家通知送达与 §8.8 策略预期 |
+| V2SecondhandQuotaGuardFailing | `increase(feige_v2_secondhand_quota_guard_failure_total[1h]) > 0` for 0m | warning | 否 | 二手到期治理(观察) | 与上一行是同一轮到期扫描的两个出口：那条是"已按策略下架"，这条是"该租户这一轮直接失败"。`for: 0m` 逐字取自规则——失败轮次本身就是事实，不必再等窗长；`increase(...[1h]) > 0` 只判"这一小时内有没有失败过"，单次多半是该租户配置异常，故不关写入口，但**连续多轮 >0 表示配额治理事实上停摆**（规则 summary 原话），须查 quota guard 日志定位该租户后再关闭 |
 | V2CursorDecodeFailure | > 1/s for 5m | warning | 否 | 可用性 | 前端强更/跨租户游标的早期信号 |
 | V2WsDeliveryLatencyHigh | p99 > 2s for 10m | warning | 否 | 普通内容 RTO 120min | 私信延迟可降级为通知中心补投 |
 | V2WsOnlineDrop | 10 分钟环比跌幅 > 60% | critical | 否 | 可用性 P0 链路 | 路由表/广播故障，需立刻查 Redis 与副本 |

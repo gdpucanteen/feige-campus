@@ -204,6 +204,21 @@ public final class JooqFollowRepository implements FollowRepository {
         return count == null ? 0L : count;
     }
 
+    /**
+     * 目标关注的人数：与 {@link #countActiveFollowers} 只是把方向反过来
+     * （FOLLOWER_ID 定位"谁在关注"，统计的是该人作为 follower 的生效行数）。
+     */
+    @Override
+    public long countActiveFollowing(PublicId targetId, long tenantId) {
+        Objects.requireNonNull(targetId, "targetId");
+        Long count = dsl.selectCount().from(FOLLOW)
+                .where(FOLLOWER_ID.eq(bytes(targetId)))
+                .and(TENANT_ID.eq(tenantId))
+                .and(REVOKED_AT.isNull())
+                .fetchOne(0, Long.class);
+        return count == null ? 0L : count;
+    }
+
     private CursorPage<FollowFact> pageOf(Field<byte[]> ownerColumn, PublicId ownerId, Field<byte[]> otherColumn,
                                           long tenantId, String cursor, int limit) {
         Condition condition = ownerColumn.eq(bytes(ownerId))

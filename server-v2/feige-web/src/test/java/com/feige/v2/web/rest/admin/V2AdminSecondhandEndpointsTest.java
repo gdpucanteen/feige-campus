@@ -27,6 +27,7 @@ import com.feige.v2.commerce.application.SecondhandSettingsApplicationService;
 import com.feige.v2.commerce.application.SecondhandUserProfileApplicationService;
 import com.feige.v2.commerce.domain.policy.SecondhandGlobalSettings;
 import com.feige.v2.commerce.domain.trade.SecondhandListing;
+import com.feige.v2.commerce.port.SecondhandAdminProfileReadPort;
 import com.feige.v2.commerce.port.SecondhandCreditRepository;
 import com.feige.v2.commerce.port.SecondhandGlobalSettingRepository;
 import com.feige.v2.commerce.port.SecondhandListingRepository;
@@ -312,6 +313,74 @@ class V2AdminSecondhandEndpointsTest {
         org.assertj.core.api.Assertions.assertThat(captured[0].subjectId()).isEqualTo(subject);
         org.assertj.core.api.Assertions.assertThat(captured[0].reason()).isEqualTo("投诉处置核查");
     }
+
+    @Test
+    @DisplayName("GET 档案：订单行透出最近仲裁案号（P3-26：裁决/执行在页面内唯一可发现的寻址键）")
+    void profileOrderRowCarriesArbitrationCaseId() throws Exception {
+        PublicId subject = PublicId.random();
+        PublicId caseId = PublicId.random();
+        SecondhandProfileAccessAuditRepository audit = mock(SecondhandProfileAccessAuditRepository.class);
+        StudentVerificationSnapshotPort verifications = (accountId, schoolId) ->
+                new StudentVerificationSnapshotPort.Snapshot(
+                        com.feige.v2.contracts.access.VerificationStatus.VERIFIED, schoolId, true);
+        SecondhandOrderRepository orders = mock(SecondhandOrderRepository.class);
+        when(orders.orderStatsFor(eq(TENANT), any())).thenReturn(
+                new SecondhandOrderRepository.OrderStats(2, 0, 0, 0));
+        SecondhandCreditRepository credits = mock(SecondhandCreditRepository.class);
+        when(credits.find(eq(TENANT), any())).thenReturn(Optional.empty());
+        when(credits.countEvents(eq(TENANT), any())).thenReturn(0L);
+        when(listings.listingStatsFor(eq(TENANT), any())).thenReturn(
+                new SecondhandListingRepository.ListingStats(0, 0, 0, 0, 0));
+        when(listings.findPageBySeller(eq(TENANT), any(), any(), eq(5))).thenReturn(CursorPage.empty());
+        // 第一行有争议（带案号），第二行是历史无争议单（案号为 null，交付层必须如实留空而不是造一个）。
+        SecondhandAdminProfileReadPort profileRead = mock(SecondhandAdminProfileReadPort.class);
+        when(profileRead.read(eq(TENANT), eq(subject))).thenReturn(new SecondhandAdminProfileReadPort.Snapshot(
+                List.of(), List.of(
+                        new SecondhandAdminProfileReadPort.Order(PublicId.random(), "SH-D1", "BUYER", "SHIPPED",
+                                9_900L, T0, "三号楼自提", "SF", "SF-123", caseId.value()),
+                        new SecondhandAdminProfileReadPort.Order(PublicId.random(), "SH-D2", "SELLER", "COMPLETED",
+                                5_000L, T0, null, null, null, null)),
+                List.of(), List.of(), List.of(), List.of()));
+        SecondhandUserDirectoryPort directory = mock(SecondhandUserDirectoryPort.class);
+        when(directory.findByUserId(eq(TENANT), eq(subject))).thenReturn(Optional.of(
+                new SecondhandUserDirectoryPort.Identity(subject, "student", "13800138000")));
+        SecondhandUserProfileApplicationService realProfiles =
+                new SecondhandUserProfileApplicationService(listings, orders, credits, audit, verifications,
+                        time, V2Metrics.noop(), directory, profileRead);
+
+        org.springframework.test.web.servlet.MockMvc profileMvc = V2AdminEndpointHarness.mvc(
+                new V2AdminSecondhandProfileController(realProfiles, adminAudit),
+                V2AdminEndpointHarness.tenants());
+
+        profileMvc.perform(get("/api/v2/admin/secondhand/users/" + subject.value() + "/profile")
+                        .header("Authorization", "Bearer admin-token")
+                        .param("reason", "投诉处置核查"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.orders[0].orderNo").value("SH-D1"))
+                .andExpect(jsonPath("$.orders[0].arbitrationCaseId").value(caseId.value()))
+                .andExpect(jsonPath("$.orders[1].orderNo").value("SH-D2"));
+
+        Mockito.verify(profileRead).read(TENANT, subject);
+    }
+
+    @Test
+    @DisplayName("P3-26：档案订单行的案号是原样透传——无争议时落 null，绝不替客户端编一个案号")
+    void orderViewPassesArbitrationCaseIdThroughWithoutFabrication() {
+        PublicId caseId = PublicId.random();
+        SecondhandAdminProfileReadPort.Order withCase = new SecondhandAdminProfileReadPort.Order(
+                PublicId.random(), "SH-1", "BUYER", "SHIPPED", 9_900L, T0, null, null, null, caseId.value());
+        SecondhandAdminProfileReadPort.Order withoutCase = new SecondhandAdminProfileReadPort.Order(
+                PublicId.random(), "SH-2", "SELLER", "COMPLETED", 5_000L, T0, null, null, null, null);
+
+        org.assertj.core.api.Assertions
+                .assertThat(V2AdminSecondhandProfileController.OrderView.of(withCase).arbitrationCaseId())
+                .isEqualTo(caseId.value());
+        org.assertj.core.api.Assertions
+                .assertThat(V2AdminSecondhandProfileController.OrderView.of(withoutCase).arbitrationCaseId())
+                .as("无争议时必须是 null（non_null 序列化下整键缺席），编造案号会把裁决打到错误的案子上")
+                .isNull();
+    }
+
     @Test
     @DisplayName("GET 手机号定位：仅接受本校精确匹配并写入访问审计")
     void lookupByPhoneIsTenantScopedAndAudited() throws Exception {

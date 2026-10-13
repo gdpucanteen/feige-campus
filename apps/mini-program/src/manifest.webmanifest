@@ -1,0 +1,12 @@
+{
+  "name": "飞鸽校园",
+  "short_name": "飞鸽",
+  "description": "校园跑腿 · 二手闲置 · 校园社区",
+  "lang": "zh-CN",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#ffffff",
+  "theme_color": "#4f46e5"
+}

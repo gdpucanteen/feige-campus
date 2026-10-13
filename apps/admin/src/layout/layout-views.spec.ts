@@ -6,6 +6,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createGlobalConfig, createIconMock } from '@/test/mount-helper'
+import * as authApi from '@/v2/api/auth'
 
 vi.mock('@/v2/api/auth', () => ({
   me: vi.fn().mockResolvedValue({ nickname: 'admin' }),
@@ -60,6 +61,9 @@ describe('Layout 组件挂载测试', () => {
     expect(w.find('.layout-header').exists()).toBe(true)
     // V1 未读消息铃铛已随 V1 清除删除，顶栏不应再出现 badge
     expect(w.find('.header-icon-btn').exists()).toBe(false)
+    // 挂载必须真实拉取身份（不是"打了桩就算过"）：me({skipCache:true}) 是顶栏展示
+    // 与切校器可见性的唯一事实源，参数写错会让缓存命中陈旧身份。
+    expect(authApi.me).toHaveBeenCalledWith({ skipCache: true })
     w.unmount()
   })
 })

@@ -400,7 +400,13 @@ function scrollToEnd(): void {
   void Taro.pageScrollTo?.({ selector: '.v2-chat__end', duration: 240 })?.catch?.(() => undefined)
 }
 
+// 前插历史期间禁止"新消息贴底"：loadEarlier 会改变 messages.length，但用户此刻正在向上翻阅，
+// 把他拽回底部是明显 bug。置位后由 loadEarlier 的 finally 在 nextTick 复位（watcher 先于
+// nextTick 回调 flush，因此这次前插一定被跳过）。
+let suppressAutoScroll = false
+
 watch(() => messages.value.length, () => {
+  if (suppressAutoScroll) return
   void nextTick(() => scrollToEnd())
 })
 
@@ -438,7 +444,9 @@ const peerInitial = computed(() => ([...peerHandle.value][0] ?? '?'))
 const pendingOpener = ref(false)
 const REQUEST_MESSAGE_LIMIT = 3
 const requestRemaining = computed(() => {
-  const sentOwn = messages.value.filter((message) => isSelf(message) && !message.recalled).length
+  // 与服务端口径一致：撤回不释放名额（Threads 口径）——撤回的消息仍计入已发送条数，
+  // 防止撤回重发绕过请求态 3 条限制。
+  const sentOwn = messages.value.filter((message) => isSelf(message)).length
   return Math.max(0, REQUEST_MESSAGE_LIMIT - sentOwn)
 })
 const requestGateText = computed(() => (pendingOpener.value
@@ -752,6 +760,13 @@ async function load(): Promise<void> {
 async function loadEarlier(): Promise<void> {
   if (!pager || loadingEarlier.value || !hasEarlier.value) return
   loadingEarlier.value = true
+  // 前插历史会改变列表长度；禁止贴底滚动，并在 H5 把视口锚回原消息（scrollHeight 增量）。
+  suppressAutoScroll = true
+  const container = process.env.TARO_ENV === 'h5' && typeof document !== 'undefined'
+    ? document.querySelector('.v2-chat__messages')
+    : null
+  const beforeHeight = container ? container.scrollHeight : 0
+  const beforeTop = container ? container.scrollTop : 0
   try {
     const page = await pager.next()
     if (!page) {
@@ -763,10 +778,15 @@ async function loadEarlier(): Promise<void> {
     const older = page.items.filter((incoming) => !known.has(incoming.id))
     messages.value = sortAscending([...older, ...messages.value])
     hasEarlier.value = page.hasMore
+    if (container) {
+      await nextTick()
+      container.scrollTop = beforeTop + (container.scrollHeight - beforeHeight)
+    }
   } catch (cause) {
     errorText.value = errorTextOf(cause, '更早消息加载失败')
   } finally {
     loadingEarlier.value = false
+    void nextTick(() => { suppressAutoScroll = false })
   }
 }
 

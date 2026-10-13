@@ -4,7 +4,7 @@
     class="lowcode-image"
     :src="resolvedSrc"
     :mode="mode"
-    :lazy-load="lazy"
+    :lazy-load="lazyLoad"
     :aria-label="alt"
     @error="onError"
   />
@@ -32,6 +32,8 @@ const resolvedSrc = ref('')
 let requestId = 0
 const alt = computed(() => props.asset?.alt ?? '')
 const mode = computed(() => (props.fit === 'contain' ? 'aspectFit' : props.fit === 'fill' ? 'scaleToFill' : 'aspectFill'))
+/** 懒加载默认开启（编辑器未显式传 lazy 时），显式传 false 才关闭。 */
+const lazyLoad = computed(() => props.lazy !== false)
 
 watch(
   () => [props.asset?.assetId, props.resolveAsset] as const,
@@ -79,8 +81,8 @@ function onError(): void {
   width: 100%;
   height: 100%;
   min-height: 64rpx;
-  background: #f0f2f5;
-  color: #909399;
+  background: var(--feige-surface-muted);
+  color: var(--feige-text-tertiary);
   font-size: calc(24rpx * var(--feige-font-scale, 1));
 }
 </style>

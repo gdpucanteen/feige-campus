@@ -14,6 +14,7 @@ import java.util.List;
 import com.feige.v2.commerce.domain.errand.ErrandOrder;
 import com.feige.v2.commerce.domain.trade.SecondhandListing;
 import com.feige.v2.commerce.domain.trade.SecondhandOrder;
+import com.feige.v2.commerce.domain.trade.TradeOrderState;
 import com.feige.v2.commerce.port.ErrandOrderRepository;
 import com.feige.v2.commerce.port.SecondhandAdminProfileReadPort;
 import com.feige.v2.commerce.port.SecondhandCreditRepository;
@@ -24,6 +25,7 @@ import com.feige.v2.commerce.domain.trade.SecondhandTransactionRating;
 import com.feige.v2.commerce.domain.trade.SecondhandTransactionRating.Dimensions;
 import com.feige.v2.commerce.domain.trade.SecondhandTransactionRating.RatedSide;
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.money.Money;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.social.port.ConversationListingLinkPort;
 import com.feige.v2.social.port.DirectMessageAdminReadPort;
@@ -69,5 +71,57 @@ class JooqSecondhandAdminProfileReadPortTest {
                 new SecondhandAdminProfileReadPort.Rating(rating.ratingId(), 92, "BUYER", "顺利", NOW));
         verify(credits).findEvents(TENANT, userId);
         verify(ratings).findForUser(TENANT, userId);
+    }
+
+    @Test
+    @DisplayName("P3-26：360 档案订单行的案号取自解密后的领域聚合——SQL 投影里没有这一格（案卷是密文列）")
+    void profileOrderRowsCarryLatestArbitrationCaseId() {
+        PublicId userId = PublicId.random();
+        PublicId caseId = PublicId.random();
+        var listings = mock(SecondhandListingRepository.class);
+        var orders = mock(SecondhandOrderRepository.class);
+        var errands = mock(ErrandOrderRepository.class);
+        var credits = mock(SecondhandCreditRepository.class);
+        var ratings = mock(SecondhandTransactionRatingRepository.class);
+        var links = mock(ConversationListingLinkPort.class);
+        var messages = mock(DirectMessageAdminReadPort.class);
+
+        SecondhandOrder inDispute = mock(SecondhandOrder.class);
+        when(inDispute.orderId()).thenReturn(PublicId.random());
+        when(inDispute.orderNo()).thenReturn("SO-D1");
+        when(inDispute.listingId()).thenReturn(PublicId.random());
+        when(inDispute.orderState()).thenReturn(TradeOrderState.SHIPPED);
+        when(inDispute.paidAmount()).thenReturn(Money.ofMinor(9_900, Money.CNY));
+        when(inDispute.createdAt()).thenReturn(NOW);
+        when(inDispute.latestArbitrationCaseId()).thenReturn(caseId);
+
+        // 无争议的历史单：领域返回 null，档案行必须留空，不能拿别的案号顶上。
+        SecondhandOrder quiet = mock(SecondhandOrder.class);
+        when(quiet.orderId()).thenReturn(PublicId.random());
+        when(quiet.orderNo()).thenReturn("SO-D2");
+        when(quiet.listingId()).thenReturn(PublicId.random());
+        when(quiet.orderState()).thenReturn(TradeOrderState.COMPLETED);
+        when(quiet.paidAmount()).thenReturn(Money.ofMinor(1_000, Money.CNY));
+        when(quiet.createdAt()).thenReturn(NOW);
+
+        when(listings.findPageBySeller(eq(TENANT), eq(userId), isNull(), eq(100))).thenReturn(CursorPage.empty());
+        when(orders.findPageByParty(eq(SecondhandOrderRepository.PartyRole.BUYER), eq(TENANT), eq(userId),
+                isNull(), eq(100))).thenReturn(CursorPage.of(List.of(inDispute, quiet), null));
+        when(orders.findPageByParty(eq(SecondhandOrderRepository.PartyRole.SELLER), eq(TENANT), eq(userId),
+                isNull(), eq(100))).thenReturn(CursorPage.empty());
+        when(errands.findPageByParty(any(), eq(TENANT), eq(userId), isNull(), eq(100)))
+                .thenReturn(CursorPage.empty());
+        when(credits.findEvents(TENANT, userId)).thenReturn(List.of());
+        when(ratings.findForUser(TENANT, userId)).thenReturn(List.of());
+
+        var port = new JooqSecondhandAdminProfileReadPort(listings, orders, errands, links, messages, credits, ratings);
+
+        SecondhandAdminProfileReadPort.Snapshot snapshot = port.read(TENANT, userId);
+
+        assertThat(snapshot.orders()).hasSize(2);
+        assertThat(snapshot.orders().get(0).orderNo()).isEqualTo("SO-D1");
+        assertThat(snapshot.orders().get(0).arbitrationCaseId()).isEqualTo(caseId.value());
+        assertThat(snapshot.orders().get(1).arbitrationCaseId()).as("无争议行的案号必须留空").isNull();
+        verify(inDispute).latestArbitrationCaseId();
     }
 }

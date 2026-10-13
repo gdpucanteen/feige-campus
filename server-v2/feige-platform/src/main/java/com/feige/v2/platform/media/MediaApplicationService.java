@@ -5,6 +5,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -18,6 +19,7 @@ import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.platform.jobs.DurableJob;
 import com.feige.v2.platform.port.BlobStorageGateway;
 import com.feige.v2.platform.port.ContentAccessGateway;
@@ -164,6 +166,13 @@ public final class MediaApplicationService {
         boolean requiresReview = policy.needsModeration(sniffed);
         if (requiresReview) {
             submitForModeration(object, sniffed, now);
+        } else {
+            // 无需送审的类型（如音频）病毒扫描通过即视为已通过，否则会永久卡在 PENDING 无法分发。
+            MediaObject approved = object.approved(now);
+            if (!media.update(approved, object.version())) {
+                throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("媒体登记冲突，请重试: " + objectKey);
+            }
+            object = approved;
         }
         if (sniffed.needsTranscode()) {
             schedule(JOB_TRANSCODE, mediaId.value(), Duration.ZERO);
@@ -309,6 +318,13 @@ public final class MediaApplicationService {
         boolean requiresReview = policy.needsModeration(sniffed);
         if (requiresReview) {
             submitForModeration(completed, sniffed, time.now());
+        } else {
+            // 无需送审的类型（如音频）扫描通过即置为已通过，否则会永久卡在 PENDING 无法签发读取 URL。
+            MediaObject approved = completed.approved(time.now());
+            if (!media.update(approved, completed.version())) {
+                throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("媒体完成上传时发生并发冲突");
+            }
+            completed = approved;
         }
         if (sniffed.needsTranscode()) {
             schedule(JOB_TRANSCODE, mediaId.value(), Duration.ZERO);
@@ -459,6 +475,55 @@ public final class MediaApplicationService {
     /** 审核预览签发结果：签名地址 + 签发时刻的审核态（供审计与前端状态徽标）。 */
     public record AuditPreview(BlobStorageGateway.SignedUrl signed, String moderationState) {
     }
+
+    /** 批量条目：一条成功的签发。 */
+    public record IssuedUrl(PublicId mediaId, BlobStorageGateway.SignedUrl signed) {
+    }
+
+    /** 批量条目：一条被拒绝的媒体及其错误码（前端据此显示占位或提示）。 */
+    public record RejectedMedia(PublicId mediaId, ErrorCode errorCode) {
+    }
+
+    /**
+     * 批量签发读取 URL（契约 {@code POST /api/v2/media/download-urls}，论坛审查 2026-10-12 P2-7）。
+     *
+     * <p><b>校验语义与单条 {@link #issueDownloadUrl} 完全一致</b>——逐条复用同一方法，
+     * 不因批量而放宽任何一条（租户归属、已删除、未过审/隔离、可见性）。
+     *
+     * <p><b>部分失败不拖垮整批</b>：单条校验抛 {@link V2Exception} 时该条进 {@code rejected}，
+     * 其余继续签发。这样首屏上一张已删除/未过审的图不会让整批取链失败。
+     * 非 {@link V2Exception} 的意外异常照抛——那是 bug，不能静默吞成 rejected。
+     *
+     * <p>返回顺序与入参一致；重复 ID 由调用方去重后传入（此处仍逐条签发，键天然去重）。
+     */
+    public BatchDownloadUrls issueDownloadUrls(List<PublicId> mediaIds, ViewerAccess viewer) {
+        Objects.requireNonNull(mediaIds, "mediaIds");
+        Objects.requireNonNull(viewer, "viewer");
+        if (mediaIds.isEmpty()) {
+            throw ErrorCode.VALIDATION_FAILED.of("mediaIds 不能为空");
+        }
+        if (mediaIds.size() > MAX_BATCH_DOWNLOAD_URLS) {
+            throw ErrorCode.VALIDATION_FAILED.of("单次批量取链上限 " + MAX_BATCH_DOWNLOAD_URLS + " 条");
+        }
+        List<IssuedUrl> issued = new ArrayList<>(mediaIds.size());
+        List<RejectedMedia> rejected = new ArrayList<>();
+        for (PublicId mediaId : mediaIds) {
+            try {
+                issued.add(new IssuedUrl(mediaId, issueDownloadUrl(mediaId, viewer)));
+            } catch (V2Exception ex) {
+                // 领域校验结论（租户不符/已删除/未过审/隔离/无可见性）→ 转 rejected 条目。
+                rejected.add(new RejectedMedia(mediaId, ex.errorCode()));
+            }
+        }
+        return new BatchDownloadUrls(List.copyOf(issued), List.copyOf(rejected));
+    }
+
+    /** 批量签发结果：成功条目与拒绝条目，两者合起来穷尽入参（不许静默丢失）。 */
+    public record BatchDownloadUrls(List<IssuedUrl> issued, List<RejectedMedia> rejected) {
+    }
+
+    /** 批量取链上限：与契约 {@code mediaIds} 的 {@code maxItems} 同源，改一处要改两处。 */
+    public static final int MAX_BATCH_DOWNLOAD_URLS = 50;
 
     /** 挂载到内容后按内容策略判定：任一挂载内容对该读者可读即可读。 */
     private boolean readableViaLinkedContent(MediaObject object, ViewerAccess viewer) {

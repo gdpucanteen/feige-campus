@@ -131,6 +131,20 @@ class ErrandRiderQuotaServerSideTest {
     }
 
     @Test
+    @DisplayName("接单先按骑手取档案行锁再判配额——并发绕配额的前提是这条锁存在（P2-37）")
+    void acceptLocksRiderRowBeforeQuotaDecision() {
+        ErrandOrder order = paid(placed(TENANT_A, publisherA));
+
+        service.acceptOwnOrder(order.orderId(), consent(), actor(rider, TENANT_A), "lock-1");
+
+        // 锁必须真的被取：否则"读计数 → 判配额 → CAS"三段落不到同一串行区，
+        // 同一骑手对不同订单并发接单会双双读到同一旧计数、双双通过。
+        assertThat(riders.lockedRiders).containsExactly(rider);
+        // 且锁发生在配额判定之前（同一事务内的先后顺序由 acceptInTx 保证）。
+        assertThat(riders.requests).hasSize(1);
+    }
+
+    @Test
     @DisplayName("计数按 租户 + 骑手 统计：他校同 ID 骑手不占本校配额，也不会被本校的计数顶掉")
     void quotaIsTenantScoped() {
         ErrandOrder inA = paid(placed(TENANT_A, publisherA));
@@ -247,10 +261,17 @@ class ErrandRiderQuotaServerSideTest {
     private static final class QuotaRiders implements RiderEligibilityPort {
 
         private final List<RiderEligibilityPort.Request> requests = new ArrayList<>();
+        /** 接单前取档案行锁的次数：P2-37 断言"配额判定前必须先按骑手串行"。 */
+        private final List<PublicId> lockedRiders = new ArrayList<>();
         private final int dailyQuota;
 
         QuotaRiders(int dailyQuota) {
             this.dailyQuota = dailyQuota;
+        }
+
+        @Override
+        public void lockForAccept(PublicId riderId) {
+            lockedRiders.add(riderId);
         }
 
         @Override
@@ -269,7 +290,7 @@ class ErrandRiderQuotaServerSideTest {
             boolean overQuota = request.acceptedCountToday() >= dailyQuota;
             return new RiderStanding(request.riderId(), request.tenantId(), true,
                     overQuota ? Decision.DAILY_QUOTA_EXCEEDED : Decision.ELIGIBLE, 5, null, null, true,
-                    request.acceptedCountToday(), dailyQuota, 5_000, null, null,
+                    request.acceptedCountToday(), dailyQuota, 5_000, null, null, null,
                     overQuota ? "当日已接单 " + request.acceptedCountToday() + " 单，达到配额 " + dailyQuota : null,
                     request.serviceAt());
         }

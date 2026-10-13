@@ -3,6 +3,7 @@
  * weapp/H5 的能力差异全部收敛在这里：动作执行器与取数器只依赖注入接口。
  */
 import Taro from '@tarojs/taro'
+import { copyFailureHint, copyText } from '../../shared/clipboard'
 import type { ActionPlatform } from '../action/action-executor'
 import type { DataSourceTransport } from '../data/data-source-fetcher'
 import type { RuntimeTransport } from '../runtime/runtime-page-store'
@@ -62,9 +63,12 @@ export function taroActionPlatform(): ActionPlatform {
       const res = await Taro.showModal({ title, content })
       return res.confirm === true
     },
-    setClipboard(text: string) {
-      Taro.setClipboardData({ data: text }).catch(() => {
-        Taro.showToast({ title: '复制失败', icon: 'none' })
+    async setClipboard(text: string) {
+      // P3-3：非安全上下文下给"长按选择"指引，不再只有一句"复制失败"
+      const outcome = await copyText(text)
+      Taro.showToast({
+        title: outcome.copied ? '已复制' : copyFailureHint(outcome.reason),
+        icon: 'none',
       })
     },
     callPhone(phoneNumber: string) {
@@ -72,11 +76,13 @@ export function taroActionPlatform(): ActionPlatform {
         Taro.showToast({ title: '拨号失败', icon: 'none' })
       })
     },
-    openExternal(url: string) {
+    async openExternal(url: string) {
       // weapp 无法打开外部网页：降级为复制链接（如实提示，不伪装打开成功）
-      Taro.setClipboardData({ data: url })
-        .then(() => Taro.showToast({ title: '链接已复制，请在浏览器打开', icon: 'none' }))
-        .catch(() => Taro.showToast({ title: '链接复制失败', icon: 'none' }))
+      const outcome = await copyText(url)
+      Taro.showToast({
+        title: outcome.copied ? '链接已复制，请在浏览器打开' : copyFailureHint(outcome.reason),
+        icon: 'none',
+      })
     },
     sharePage(title: string) {
       Taro.showToast({ title: `请使用右上角菜单分享「${title}」`, icon: 'none' })

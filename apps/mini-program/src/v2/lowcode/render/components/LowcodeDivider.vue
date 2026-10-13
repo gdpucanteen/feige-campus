@@ -12,11 +12,11 @@ defineProps<{
 .lowcode-divider--horizontal {
   width: 100%;
   height: 1rpx;
-  background: #ebeef5;
+  background: var(--feige-border);
 }
 .lowcode-divider--vertical {
   width: 1rpx;
   height: 100%;
-  background: #ebeef5;
+  background: var(--feige-border);
 }
 </style>

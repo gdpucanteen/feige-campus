@@ -175,7 +175,7 @@ describe('页面模板发布页（V2）', () => {
     wrapper.unmount()
   })
 
-  it('乐观锁冲突：透出 409 并保持弹窗（管理员可改目标修订号重填）', async () => {
+  it('乐观锁冲突：透出 409 并保持弹窗（管理员可改目标修订号重填），且不谎称列表已刷新', async () => {
     mockAdminApi.releasePage.mockRejectedValueOnce(new V2ApiError({
       code: 'OPTIMISTIC_LOCK_CONFLICT', number: 40_901, httpStatus: 409, message: '模板版本已变化',
       traceId: 'tr-8', retryable: false, details: {}, envelope: true,
@@ -185,7 +185,11 @@ describe('页面模板发布页（V2）', () => {
     wrapper.vm.targetVersion = '9'
     await wrapper.vm.confirm()
     await flushPromises()
-    expect(mockElMessage.error).toHaveBeenCalledWith(expect.stringContaining('列表已刷新'))
+    // 本条用例名原先写"保持弹窗"，断言却在检查消息含"列表已刷新" —— 弹窗保持 = **没刷新**，
+    // 这正是最精准的"测试固化谎言"样本（P1-5）。改为：透出服务端原因 + 不得声称已刷新。
+    const message = mockElMessage.error.mock.calls.at(-1)?.[0] as string
+    expect(message).toContain('模板版本已变化')
+    expect(message).not.toContain('列表已刷新')
     expect(wrapper.vm.dialogVisible).toBe(true)
     wrapper.unmount()
   })

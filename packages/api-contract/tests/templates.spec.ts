@@ -9,14 +9,31 @@ import {
   instantiateTemplate,
   LOWCODE_TEMPLATES,
   LowcodeTemplateNotFoundError,
+  templateCatalog,
   validateLowcodeTemplates,
 } from '../src/lowcode/templates'
 
 describe('低代码模板集', () => {
-  it('首期三模板齐备且 key 冻结', () => {
+  it('六模板齐备且 key 冻结（首页/活动/商品 + 列表/图文/个人中心）', () => {
     expect(LOWCODE_TEMPLATES.map((t) => t.templateKey)).toEqual([
       'campus-home-v1', 'activity-detail-v1', 'product-detail-v1',
+      'generic-list-v1', 'content-article-v1', 'profile-v1',
     ])
+  })
+
+  it('templateCatalog 与 LOWCODE_TEMPLATES 一一对应且字段完整', () => {
+    const catalog = templateCatalog()
+    expect(catalog).toHaveLength(LOWCODE_TEMPLATES.length)
+    for (const entry of catalog) {
+      expect(entry.templateKey).toBeTruthy()
+      expect(entry.displayName).toBeTruthy()
+      expect(entry.pageKey).toBeTruthy()
+      expect(entry.target.length).toBeGreaterThan(0)
+    }
+    // 新增三类高频原型均进入目录，编辑器"新建页面"总览可用
+    expect(catalog.map((c) => c.templateKey)).toEqual(
+      expect.arrayContaining(['generic-list-v1', 'content-article-v1', 'profile-v1']),
+    )
   })
 
   it('每个模板通过 Page Schema v3 校验与注册表交叉校验（零阻断）', () => {
@@ -93,6 +110,46 @@ describe('低代码模板集', () => {
 
     it('未知模板显式抛错', () => {
       expect(() => instantiateTemplate('nope-v1')).toThrow(LowcodeTemplateNotFoundError)
+    })
+  })
+
+  describe('阶段五新增页面原型', () => {
+    it('generic-list-v1：列表绑定活动数据源、点击跳活动详情', () => {
+      const t = LOWCODE_TEMPLATES.find((x) => x.templateKey === 'generic-list-v1')!
+      const types = t.schema.regions.flatMap((r) => r.nodes.map((n) => n.componentType))
+      expect(types).toContain('data-list')
+      expect(types).toContain('tabs')
+      expect(types).toContain('load-more')
+      expect(types).toContain('empty-state')
+      expect(t.schema.dataBindings?.some((b) => b.sourceId === 'ds-activity-list')).toBe(true)
+      const goDetail = t.schema.actions?.find((a) => a.id === 'go-detail')
+      expect(goDetail?.actionType).toBe('navigate')
+      expect((goDetail?.config as Record<string, unknown>)?.pageKey).toBe('activity-detail')
+    })
+
+    it('content-article-v1：正文富文本 + 推荐列表 + 返回首页/分享', () => {
+      const t = LOWCODE_TEMPLATES.find((x) => x.templateKey === 'content-article-v1')!
+      const types = t.schema.regions.flatMap((r) => r.nodes.map((n) => n.componentType))
+      expect(types).toContain('rich-text')
+      expect(types).toContain('image')
+      expect(types).toContain('data-list')
+      const goHome = t.schema.actions?.find((a) => a.id === 'go-home')
+      expect((goHome?.config as Record<string, unknown>)?.pageKey).toBe('home')
+      expect(t.schema.actions?.some((a) => a.actionType === 'share')).toBe(true)
+    })
+
+    it('profile-v1：头像/昵称 + 统计卡片 + 发布/设置入口', () => {
+      const t = LOWCODE_TEMPLATES.find((x) => x.templateKey === 'profile-v1')!
+      const collect = (nodes: readonly { componentType: string; nodes?: readonly unknown[] }[]): string[] =>
+        nodes.flatMap((n) => [n.componentType, ...(n.nodes ? collect(n.nodes as never) : [])])
+      const types = collect(t.schema.regions.flatMap((r) => r.nodes))
+      expect(types).toContain('image')
+      expect(types).toContain('badge')
+      expect(types).toContain('card')
+      const goPublish = t.schema.actions?.find((a) => a.id === 'go-publish')
+      expect((goPublish?.config as Record<string, unknown>)?.pageKey).toBe('publish')
+      const goSettings = t.schema.actions?.find((a) => a.id === 'go-settings')
+      expect((goSettings?.config as Record<string, unknown>)?.pageKey).toBe('campus')
     })
   })
 })

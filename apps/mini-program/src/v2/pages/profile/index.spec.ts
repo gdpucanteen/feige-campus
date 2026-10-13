@@ -176,7 +176,7 @@ describe('v2 个人中心', () => {
     fallback.unmount()
   })
 
-  it('功能入口：通知/校园/收藏/发布二手/骑手入驻/反馈 六个入口都可跳转', async () => {
+  it('功能入口：通知/校园/收藏/发布二手/骑手入驻/跑腿/切换学校/反馈 八个入口都可跳转', async () => {
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as { go: (url: string) => void }
     vm.go('/v2/pages-trade/notifications/index')
@@ -189,8 +189,15 @@ describe('v2 个人中心', () => {
     expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages-trade/listing-publish/index' })
     vm.go('/v2/pages-trade/rider-onboarding/index')
     expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages-trade/rider-onboarding/index' })
+    // F1 顶部减法后新增的两个入口：跑腿产品线 + 切校身份动作（原 feed 四宫格撤下）
+    vm.go('/v2/pages-trade/errand-order/index')
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages-trade/errand-order/index' })
+    vm.go('/v2/pages/school-switch/index')
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/school-switch/index' })
     vm.go('/v2/pages/feedback/index')
     expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/feedback/index' })
+    expect(wrapper.text()).toContain('校园跑腿')
+    expect(wrapper.text()).toContain('切换学校')
     wrapper.unmount()
   })
 
@@ -213,7 +220,7 @@ describe('v2 个人中心', () => {
     }
     await flushPromises()
     expect(vm.state).toBe('success')
-    // 收藏数 = 各夹 itemCount 求和；关注/粉丝取一页条数
+    // 收藏数 = 各夹 itemCount 求和；关注/粉丝取契约 total（不是 items 长度）
     expect(vm.favoriteCount).toBe(7)
     expect(vm.followingCount).toBe(2)
     expect(vm.followersCount).toBe(5)

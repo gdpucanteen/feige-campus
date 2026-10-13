@@ -33,5 +33,6 @@ function onAssetFailed(message: string): void { emit('asset-failed', message) }
 </script>
 
 <style>
-.lowcode-swiper-banner, .lowcode-swiper-banner swiper, .lowcode-swiper-banner swiper-item { width: 100%; overflow: hidden; }
+.lowcode-swiper-banner { width: 100%; overflow: hidden; border-radius: var(--feige-radius-md); }
+.lowcode-swiper-banner swiper, .lowcode-swiper-banner swiper-item { width: 100%; overflow: hidden; }
 </style>

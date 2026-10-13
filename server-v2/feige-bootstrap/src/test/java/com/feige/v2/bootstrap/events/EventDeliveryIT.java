@@ -52,6 +52,7 @@ import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.money.application.MoneyEventPayloads;
 import com.feige.v2.money.domain.payment.PaymentChannel;
 import com.feige.v2.testutil.V2TestSchemas;
+import com.feige.v2.platform.event.EventBusMetrics;
 import com.feige.v2.platform.event.InboxConsumerTemplate;
 import com.feige.v2.platform.event.InboxEventDispatcher;
 import com.rabbitmq.client.Channel;
@@ -128,7 +129,7 @@ class EventDeliveryIT {
         var inbox = new com.feige.v2.infrastructure.db.platform.JooqInboxRepository(dsl,
                 java.time.Clock.systemUTC());
         var deadLetters = new com.feige.v2.infrastructure.db.JooqDeadLetterRepository(dsl);
-        var template = new InboxConsumerTemplate(inbox, deadLetters, TimeProvider.system(), 5);
+        var template = new InboxConsumerTemplate(inbox, deadLetters, TimeProvider.system(), 5, EventBusMetrics.noop());
         consumer = new RabbitEventConsumer(codec);
 
         handledEventIds = new CopyOnWriteArrayList<>();

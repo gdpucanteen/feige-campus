@@ -99,7 +99,7 @@ V2 只有两套 Spring profile：`dev`（本地/测试，允许放宽 TLS、开 
 |---|---|---|
 | `JWT_ACCESS_SECRET` / `JWT_REFRESH_SECRET` | 令牌签发 | ≥32 字节且需**足够熵**（V1 审计指出只校验长度；V2 要求生成用 `openssl rand -base64 48`） |
 | `PHONE_HMAC_SECRET` | 手机号 HMAC 索引 | 轮换必须双版本并存，否则 `phone_hmac_index` 全量失效（恢复演练会校验可定位性） |
-| `RSA_PRIVATE_KEY` | 敏感字段传输解密 | Base64(DER)；不落镜像 |
+| ~~`RSA_PRIVATE_KEY`~~ | — | **不存在这条控制**（2026-10-13 清理，登记 X-14）：V2 全仓没有任何消费方（唯一 RSA 用途是微信商户私钥 `WECHAT_MERCHANT_PRIVATE_KEY_PEM`）。V1 的"敏感字段传输解密"未迁入；真落地时随实现加回，别再填这个占位值 |
 | `SCHOOL_ENCRYPT_AES_KEY` | 学校配置等字段加密 | AES-256 |
 
 ### 3.6 支付渠道与回调
@@ -141,7 +141,7 @@ V2 只有两套 Spring profile：`dev`（本地/测试，允许放宽 TLS、开 
 
 | 变量 | prod 必填 | 说明 |
 |---|---|---|
-| `TRUSTED_PROXY_PREFIXES` | **是** | 逗号分隔 CIDR。不配则 `X-Forwarded-For` 不被采信 → 分层限流按上一跳（nginx/ingress）IP 计数，等于对所有用户同速限流。必须与 `docker-v2/nginx/nginx.conf` 的 `set_real_ip_from` / k8s ingress 的转发头设置同源 |
+| ~~`TRUSTED_PROXY_PREFIXES`~~ | — | **不存在这个开关**（2026-10-13 清理）：V2 全仓没有任何代码读它。XFF 采信由 `server.forward-headers-strategy=framework` 启用的 Tomcat RemoteIpValve 承担（默认正则已覆盖 RFC1918 内网段），跨网段部署时用 `server.tomcat.remoteip.internal-proxies` 覆写——这是 yml 键不是环境变量。compose 原先对它的 `:?` 强制要求已一并删除 |
 | `FEIGE_V2_WRITE_GATE_FILE` | 是（k8s） | 写闸门文件路径 `/etc/feige/v2/gate/enabled`，来源 ConfigMap `feige-v2-write-gate`；compose 形态由 nginx 的 `gate/write-enabled` 文件承担 |
 | `FEIGE_V2_CUTOVER_PROBE_PATH` | 是 | `/api/v2/health/ready`（只读健康检查，开写判据） |
 | `FEIGE_V2_MIGRATION_PROBE_PATH` | 是 | `/api/v2/admin/migrations/status`（只读迁移状态） |
@@ -196,7 +196,7 @@ V2 只有两套 Spring profile：`dev`（本地/测试，允许放宽 TLS、开 
 | `EDU_SYSTEM_*`、`COZE_*`、`SMS_ALIYUN_*`、`OSS_*`、`FEIGE_ADMIN_USER_IDS`、`VITE_API_BASE` | **暂不透传** | 分别属 Task 10/11/12 的上下文实现；本清单只覆盖 Task 13 的部署面，实现时必须回来补进本表与 `.env.example` 对应物，避免"变量存在但无人消费"的 V1 老问题（BUG-20 幽灵变量） |
 | `ES_HOST/ES_PORT/ES_SCHEME` + `ES_URIS` 四份同义变量 | 只保留 `ES_URIS`（+ `ES_ENABLED`） | 减少"改了 host 但 uris 生效"的双写歧义 |
 | `SPRINGDOC_ENABLED` | 语义不变，prod 必须 false | — |
-| `TRUSTED_PROXY_PREFIXES` | 语义不变但**提升为 prod 必填**，并要求与 nginx `set_real_ip_from` 同源 | V1 未配置时限流按代理 IP 计数（AGENTS.md 已记录），V2 在清单里显式化 |
+| ~~`TRUSTED_PROXY_PREFIXES`~~ | **移除，不是"提升必填"**（2026-10-13 清理，登记 X-15） | V1→V2 迁移时误把"prod 必填"写进了清单，但 V2 从始至终没有任何代码读它。XFF 采信走 `server.forward-headers-strategy=framework` 的 RemoteIpValve；compose 的 `:?` 强制要求与模板行已一并删除 |
 | `PAYMENT_CALLBACK_IP_WHITELIST` | **移除，不是"语义不变"** | V1 的 `PaymentCallbackIpFilter` 未迁入 V2，后端没有任何读取点（application.yml prod 段明写"配了也没有实现读它"，并指旧文档"prod 为空会阻断启动"是假事实）。源 IP 收口只在入口层做：compose 侧 nginx `location ~ ^/api/v2/callbacks/` + `callback-ip.inc`，k8s 侧用 ingress-nginx 白名单注解 |
 
 ## 5. 一致性与漂移防护
@@ -204,7 +204,8 @@ V2 只有两套 Spring profile：`dev`（本地/测试，允许放宽 TLS、开 
 * `docker-v2/.env.example` 与本表逐条对应；compose 里出现的每个 `${VAR}` 都必须能在本表找到归属。
 * `scripts/v2/verify-deploy.ps1` 目前覆盖：清单结构、探针/副本/资源/PDB、队列契约、Secret 非明文、
   旧环境残留。**尚未覆盖**「本文变量表 ↔ compose 变量集合」的自动比对 —— 该门禁属待补项
-  （V1 的 `scripts/check-env-consistency.sh` 承担过同一职责，V2 版需要新建，不能沿用其 V1 路径）。
+  （V1 的 `scripts/check-env-consistency.sh` 承担过同一职责，因指向已删除的 `server/`、根
+  `docker-compose.yml` 与 `k8s/base/`，已于 2026-10-13 随 V1 遗留一并删除；V2 版需要新建）。
   新建时的判据难点（本轮实测）：读侧分母是 `application*.yml` 的 `${NAME}` 占位符（当前 96 枚），
   而第 4 节里 `DB_HOST`/`WORKER_ID` 这类是**刻意不再注入**的，所以"每个占位符都要在每个面上出现"
   会一次报出 75 条假红；白名单必须从第 4 节的"不再注入/暂不透传"表取，不能手抄。

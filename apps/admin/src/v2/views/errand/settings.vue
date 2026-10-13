@@ -133,10 +133,18 @@
       </template>
     </el-dialog>
 
-    <!-- 发布 / 回滚：approvalId + 二次确认 -->
+    <!-- 发布 / 回滚：approvalId + 二次确认；回滚另收一条独立理由（写入审计，不复用草稿弹窗的输入） -->
     <el-dialog v-model="approvalOpen" :title="approvalTitle" width="420px">
       <p>{{ approvalHint }}</p>
-      <el-input v-model="approvalIdInput" placeholder="审批单 ID（UUIDv7）" />
+      <el-form label-width="88px">
+        <el-form-item v-if="rollbackMode" label="回滚理由" required>
+          <el-input v-model="approvalReasonInput" type="textarea" :rows="2" maxlength="500"
+                    show-word-limit placeholder="写明回滚动机（2~500 字，原样写入审计）" />
+        </el-form-item>
+        <el-form-item label="审批单 ID">
+          <el-input v-model="approvalIdInput" placeholder="审批单 ID（UUIDv7）" />
+        </el-form-item>
+      </el-form>
       <template #footer>
         <el-button @click="approvalOpen = false">取消</el-button>
         <el-button type="primary" :loading="submitting" @click="submitApproval">确认</el-button>
@@ -154,6 +162,8 @@ import {
   publishErrandConfig,
   rollbackErrandConfig,
 } from '@/v2/api/admin'
+import { describeActionFailure, describeLoadFailure } from '../shared/errors'
+import { isUuidV7 } from '../shared/format'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
 
 type Schemas = components['schemas']
@@ -193,8 +203,14 @@ const approvalOpen = ref(false)
 const approvalTitle = ref('')
 const approvalHint = ref('')
 const approvalIdInput = ref('')
+// 回滚专用理由：与「新建草稿」的 draftForm.changeReason 彼此独立。
+// 早期实现直接在回滚时取 draftForm.changeReason，一旦为空就退兜底串「回滚到 vN」：
+// 既会污染审计（把草稿的动机记到回滚流水上），又会在理由 <2 字时被服务端
+// ErrandConfigRollbackRequest.changeReason @NotBlank @Size(min=2,max=500) 判 400。
+const approvalReasonInput = ref('')
 const pendingPublishDraftId = ref<string | null>(null)
 const pendingRollbackVersion = ref<number | null>(null)
+const rollbackMode = computed(() => pendingRollbackVersion.value !== null)
 
 function evidenceText(req: string, min: number, max: number): string {
   return req === 'DISABLED' ? '关闭' : `${req}（${min}–${max} 张）`
@@ -209,7 +225,10 @@ async function reload() {
     history.value = board.history ?? []
     phase.value = 'ready'
   } catch (error) {
-    errorText.value = error instanceof Error ? error.message : String(error)
+    // 走 describeLoadFailure：带上契约 code 与 traceId，别把 Error.message 原文直接甩给管理员
+    // （P2-19：原先 `error instanceof Error ? error.message : String(error)`，丢了 code/trace，
+    // 422 依赖违规时管理员拿着一句中文无法与日志对不上）
+    errorText.value = describeLoadFailure(error)
     phase.value = 'error'
   }
 }
@@ -227,7 +246,7 @@ async function submitDraft() {
     draftOpen.value = false
     await reload()
   } catch (error) {
-    ElMessageBox.alert(error instanceof Error ? error.message : String(error), '草稿未保存（依赖校验未通过时请调整开关）')
+    ElMessageBox.alert(describeActionFailure(error), '草稿未保存（依赖校验未通过时请调整开关）')
   } finally {
     submitting.value = false
   }
@@ -239,6 +258,7 @@ function openPublish(row: ConfigView) {
   approvalTitle.value = '发布配置草稿'
   approvalHint.value = '发布将分配新版本号并使旧发布版本退位保留；新订单即刻按新版本冻结快照。'
   approvalIdInput.value = ''
+  approvalReasonInput.value = ''
   approvalOpen.value = true
 }
 
@@ -246,31 +266,43 @@ function openRollback(row: ConfigView) {
   pendingPublishDraftId.value = null
   pendingRollbackVersion.value = row.version
   approvalTitle.value = `回滚到 v${row.version}`
-  approvalHint.value = '回滚会以该历史版本的配置发布一个新版本；历史行不会被改写，已创建订单不受影响。'
+  approvalHint.value =
+    '回滚会以该历史版本的配置发布一个新版本；历史行不会被改写，已创建订单不受影响。回滚理由将原样写入审计。'
   approvalIdInput.value = ''
+  approvalReasonInput.value = ''
   approvalOpen.value = true
 }
 
 async function submitApproval() {
-  if (approvalIdInput.value.trim().length < 8) {
-    ElMessageBox.alert('请填写审批单 ID（UUIDv7）', '缺少审批')
+  // P2-21：契约 approvalId 是 UuidV7（`PublicId` 同形），原先只查 `length < 8`
+  // ⇒ 形状非法的串照样发出去，换回服务端 400。仓里已有 `isUuidV7`
+  // （shared/format，audit-logs / zones / sla-tasks 四页在用），这里复用同一把尺。
+  const approvalId = approvalIdInput.value.trim()
+  if (!isUuidV7(approvalId)) {
+    ElMessageBox.alert('请填写审批单 ID（UUIDv7，形如 018f0000-0000-7000-8000-000000000001）', '缺少审批')
+    return
+  }
+  const reason = approvalReasonInput.value.trim()
+  if (rollbackMode.value && reason.length < 2) {
+    ElMessageBox.alert('请填写回滚理由（至少 2 个字符，原样写入审计）', '缺少回滚理由')
     return
   }
   submitting.value = true
   try {
     if (pendingPublishDraftId.value) {
-      await publishErrandConfig(pendingPublishDraftId.value, { approvalId: approvalIdInput.value.trim() })
+      await publishErrandConfig(pendingPublishDraftId.value, { approvalId })
     } else if (pendingRollbackVersion.value !== null) {
+      // 不造兜底理由：审计字段必须来自操作者本次的真实输入
       await rollbackErrandConfig({
         toVersion: pendingRollbackVersion.value,
-        changeReason: draftForm.value.changeReason.trim() || `回滚到 v${pendingRollbackVersion.value}`,
-        approvalId: approvalIdInput.value.trim(),
+        changeReason: reason.slice(0, 500),
+        approvalId,
       })
     }
     approvalOpen.value = false
     await reload()
   } catch (error) {
-    ElMessageBox.alert(error instanceof Error ? error.message : String(error), '操作未完成')
+    ElMessageBox.alert(describeActionFailure(error), '操作未完成')
   } finally {
     submitting.value = false
   }
@@ -278,8 +310,8 @@ async function submitApproval() {
 
 defineExpose({
   phase, published, drafts, history, draftForm, approvalOpen, approvalTitle,
-  approvalIdInput, pendingPublishDraftId, pendingRollbackVersion, submitting,
-  reload, submitDraft, openPublish, openRollback, submitApproval, evidenceText,
+  approvalIdInput, approvalReasonInput, rollbackMode, pendingPublishDraftId, pendingRollbackVersion,
+  submitting, reload, submitDraft, openPublish, openRollback, submitApproval, evidenceText,
 })
 </script>
 

@@ -389,7 +389,11 @@ rabbitmqctl set_permissions -p / "$RABBIT_USER" ".*" ".*" ".*"
   档位目录在 `RateLimitPolicy`（`login=5/min` 等），配错 scope 会在首个请求上显式报错（好事）。
 - 桶按**调用方**归集，不是按账号：`login` 档位的桶打满会把同一来源的其它登录一起饿死
   （实测：给共用上下文配了规则，隔壁用例的登录被限死）。给限流单独一套上下文/用例。
-- 不配 `TRUSTED_PROXY_PREFIXES` 时 `X-Forwarded-For` 不被信任，限流按代理 IP 计 → 表现为"全站一起被限"。
+- 客户端 IP 的还原由 `server.forward-headers-strategy=framework` 启用的 Tomcat RemoteIpValve 承担
+  （默认信任 RFC1918 内网代理，网段可经 `server.tomcat.remoteip.internal-proxies` 覆写）。
+  代理不在信任网段时 `getRemoteAddr()` 停在代理地址，限流按代理 IP 归集 → 表现为"全站一起被限"。
+  （2026-10-13 清理：原 `TRUSTED_PROXY_PREFIXES` 环境变量与 `feige.v2.security.trusted-proxy-prefixes`
+  键从没有任何代码消费，已连同 compose 强制要求一并删除，别再按旧文档配它。）
 - Redis 不可用时降级到 `rate_limit_bucket` 持久桶而不是放开。所以 `hikaricp_connections_pending` 异常升高时
   要同时看 `feige_v2_rate_limit_rejected_total{scope}`——两者一起涨说明是降级而不是数据库慢。
   （配置里 `backend: redis` 是**预留**：Redis 热路径尚未接线，当前唯一存储就是那张表。）

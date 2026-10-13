@@ -103,15 +103,44 @@
           </el-table-column>
           <el-table-column
             :label="t('admin.v2.common.colActions')"
-            min-width="160"
+            min-width="280"
           >
             <template #default="{ row }">
-              <el-button
-                size="small"
-                @click="openProfile((row as RiderRow).userId)"
-              >
-                {{ t('admin.v2.riders.viewProfile') }}
-              </el-button>
+              <div class="v2-riders__actions">
+                <el-button
+                  size="small"
+                  @click="openProfile((row as RiderRow).userId)"
+                >
+                  {{ t('admin.v2.riders.viewProfile') }}
+                </el-button>
+                <!-- P0-1：审批只在待审态可用（已审批由服务端 409 兜底，这里先挡住必然失败的请求） -->
+                <el-button
+                  size="small"
+                  type="primary"
+                  :disabled="busy || (row as RiderRow).state !== 'PENDING'"
+                  @click="openApprove(row as RiderRow)"
+                >
+                  审批
+                </el-button>
+                <el-button
+                  size="small"
+                  :type="(row as RiderRow).state === 'SUSPENDED' ? 'success' : 'warning'"
+                  :disabled="busy || (row as RiderRow).state === 'PENDING'"
+                  @click="openSuspend(row as RiderRow)"
+                >
+                  {{ (row as RiderRow).state === 'SUSPENDED' ? '解除停用' : '停用' }}
+                </el-button>
+                <!-- P0-1：驳回只在待审态可用（已审批请改用停用，已驳回由骑手补件后重新进入审核；
+                     服务端 setDenial 谓词 approved_at IS NULL AND denied_at IS NULL 兜底 409） -->
+                <el-button
+                  size="small"
+                  type="danger"
+                  :disabled="busy || (row as RiderRow).state !== 'PENDING'"
+                  @click="openDeny(row as RiderRow)"
+                >
+                  驳回
+                </el-button>
+              </div>
             </template>
           </el-table-column>
         </el-table>
@@ -194,6 +223,117 @@
         <p class="v2-riders__profile-recent-hint">{{ t('admin.v2.riders.profileRecentHint') }}</p>
       </template>
     </el-dialog>
+
+    <!-- P0-1 骑手审批（敏感写操作：理由 + 审批引用进 operation_audit） -->
+    <el-dialog
+      v-model="approveOpen"
+      title="审批骑手资质"
+      width="520px"
+      :close-on-click-modal="false"
+    >
+      <p class="v2-riders__fact">
+        {{ approveTarget.handle || approveTarget.userId }} · 当前状态 {{ stateText(approveTarget.state) }}
+      </p>
+      <p class="v2-riders__hint">
+        审批后骑手派生态由「待审」变「可接单」，即刻可以接单。重复审批服务端 409（仓储谓词
+        approved_at IS NULL 保证只生效一次），本页不静默重试。
+      </p>
+      <el-form>
+        <el-form-item label="审批单 approvalId">
+          <el-input v-model="approveApprovalId" placeholder="审批必须携带二次确认审批单（缺位服务端 409）" />
+        </el-form-item>
+        <el-form-item label="审批理由">
+          <el-input
+            v-model="approveReason"
+            type="textarea"
+            :rows="3"
+            maxlength="500"
+            show-word-limit
+            placeholder="2~500 字，写入操作审计"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button :disabled="busy" @click="approveOpen = false">取消</el-button>
+        <el-button type="primary" :disabled="busy" @click="confirmApprove">确认审批</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- P0-1 停用 / 解除停用 -->
+    <el-dialog
+      v-model="suspendOpen"
+      :title="suspendLifting ? '解除骑手停用' : '停用骑手'"
+      width="520px"
+      :close-on-click-modal="false"
+    >
+      <p class="v2-riders__fact">
+        {{ suspendTarget.handle || suspendTarget.userId }} · 当前状态 {{ stateText(suspendTarget.state) }}
+      </p>
+      <el-form>
+        <el-form-item v-if="!suspendLifting" label="停用截止">
+          <el-input v-model="suspendUntil" placeholder="RFC3339，如 2026-10-20T00:00:00Z；须晚于当前时刻" />
+        </el-form-item>
+        <el-form-item label="审批单 approvalId">
+          <el-input v-model="suspendApprovalId" placeholder="必须携带二次确认审批单（缺位服务端 409）" />
+        </el-form-item>
+        <el-form-item label="操作理由">
+          <el-input
+            v-model="suspendReason"
+            type="textarea"
+            :rows="3"
+            maxlength="500"
+            show-word-limit
+            placeholder="2~500 字，写入操作审计"
+          />
+        </el-form-item>
+      </el-form>
+      <p class="v2-riders__hint">
+        {{ suspendLifting ? '解除后骑手立即恢复可接单。' : '停用期内骑手不可接单；截止时刻必须晚于当前时刻。' }}
+        停用只能作用于已审批档案，待审档案服务端 409 提示先审批。
+      </p>
+      <template #footer>
+        <el-button :disabled="busy" @click="suspendOpen = false">取消</el-button>
+        <el-button type="primary" :disabled="busy" @click="confirmSuspend">
+          {{ suspendLifting ? '确认解除' : '确认停用' }}
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <!-- P0-1 驳回骑手（敏感写操作：理由 + 审批引用进 operation_audit；仅待审态） -->
+    <el-dialog
+      v-model="denyOpen"
+      title="驳回骑手资质"
+      width="520px"
+      :close-on-click-modal="false"
+    >
+      <p class="v2-riders__fact">
+        {{ denyTarget.handle || denyTarget.userId }} · 当前状态 {{ stateText(denyTarget.state) }}
+      </p>
+      <p class="v2-riders__hint">
+        驳回仅作用于待审骑手；已审批档案请改用停用。驳回理由会写入操作审计并在骑手端展示，
+        骑手据此补件后重新提交进入审核。重复驳回服务端 409（仓储谓词
+        approved_at IS NULL AND denied_at IS NULL 保证只生效一次），本页不静默重试。
+      </p>
+      <el-form>
+        <el-form-item label="审批单 approvalId">
+          <el-input v-model="denyApprovalId" placeholder="驳回必须携带二次确认审批单（缺位服务端 409）" />
+        </el-form-item>
+        <el-form-item label="驳回理由">
+          <el-input
+            v-model="denyReason"
+            type="textarea"
+            :rows="3"
+            maxlength="500"
+            show-word-limit
+            placeholder="2~500 字，写入操作审计并在骑手端展示"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button :disabled="busy" @click="denyOpen = false">取消</el-button>
+        <el-button type="danger" :disabled="busy" @click="confirmDeny">确认驳回</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -208,7 +348,8 @@
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { listAdminRiders, getAdminUserErrandProfile } from '../../api/admin'
+import { ElMessage } from 'element-plus'
+import { approveErrandRider, denyErrandRider, listAdminRiders, getAdminUserErrandProfile, suspendErrandRider } from '../../api/admin'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
 import { useCursorList } from '../shared/useCursorList'
 import { formatMoneyMinor, formatRfc3339, RIDER_STATE_DOMAIN } from '../shared/format'
@@ -231,6 +372,7 @@ const RIDER_STATE_TEXT: Record<string, string> = {
   PENDING: '待审',
   ACTIVE: '可接单',
   SUSPENDED: '停用',
+  DENIED: '已驳回',
 }
 
 function stateText(state: string | undefined): string {
@@ -242,6 +384,7 @@ function stateTag(state: string | undefined): 'success' | 'warning' | 'danger' |
     case 'ACTIVE': return 'success'
     case 'SUSPENDED': return 'danger'
     case 'PENDING': return 'warning'
+    case 'DENIED': return 'danger'
     default: return 'info'
   }
 }
@@ -284,7 +427,162 @@ async function loadProfile(): Promise<void> {
 
 const profileLoading = computed(() => profilePhase.value === 'loading')
 
-defineExpose({ list, stateFilter, profileOpen, profilePhase, profileReason, loadProfile, openProfile, profileLoading, RIDER_STATE_TEXT })
+// ------------------------------------------------------------------ P0-1 审批 / 停用
+
+const busy = ref(false)
+const EMPTY_ROW: RiderRow = { userId: '' } as RiderRow
+
+// 审批
+const approveOpen = ref(false)
+const approveTarget = ref<RiderRow>(EMPTY_ROW)
+const approveApprovalId = ref('')
+const approveReason = ref('')
+
+function openApprove(row: RiderRow): void {
+  approveTarget.value = row
+  approveApprovalId.value = ''
+  approveReason.value = ''
+  approveOpen.value = true
+}
+
+function prepareApprove(): { ok: true; body: Schemas['ErrandRiderApproveRequest'] } | { ok: false; warning: string } {
+  if (approveTarget.value.state !== 'PENDING') {
+    return { ok: false as const, warning: '仅待审骑手可审批（服务端同样会 409，本页不发这种请求）' }
+  }
+  const approval = approveApprovalId.value.trim()
+  if (approval === '') return { ok: false as const, warning: '审批必须携带审批单 approvalId（服务端缺位即 409）' }
+  const reason = approveReason.value.trim()
+  if (reason.length < 2 || reason.length > 500) return { ok: false as const, warning: '审批理由需 2~500 字' }
+  return { ok: true as const, body: { approvalId: approval, reason } }
+}
+
+async function confirmApprove(): Promise<void> {
+  const prepared = prepareApprove()
+  if (!prepared.ok) {
+    ElMessage.warning(prepared.warning)
+    return
+  }
+  busy.value = true
+  try {
+    await approveErrandRider(approveTarget.value.userId, prepared.body)
+    approveOpen.value = false
+    ElMessage.success('骑手已审批，可接单')
+    await list.reload()
+  } catch (cause) {
+    ElMessage.error(cause instanceof Error ? cause.message : String(cause))
+  } finally {
+    busy.value = false
+  }
+}
+
+// 停用 / 解除停用（suspendedUntil 缺席即解除）
+const suspendOpen = ref(false)
+const suspendTarget = ref<RiderRow>(EMPTY_ROW)
+const suspendLifting = ref(false)
+const suspendUntil = ref('')
+const suspendApprovalId = ref('')
+const suspendReason = ref('')
+
+function openSuspend(row: RiderRow): void {
+  suspendTarget.value = row
+  suspendLifting.value = row.state === 'SUSPENDED'
+  suspendUntil.value = ''
+  suspendApprovalId.value = ''
+  suspendReason.value = ''
+  suspendOpen.value = true
+}
+
+function prepareSuspend(): { ok: true; body: Schemas['ErrandRiderSuspendRequest'] } | { ok: false; warning: string } {
+  if (suspendTarget.value.state === 'PENDING') {
+    return { ok: false as const, warning: '待审档案不可停用，请先审批' }
+  }
+  const approval = suspendApprovalId.value.trim()
+  if (approval === '') return { ok: false as const, warning: '停用必须携带审批单 approvalId（服务端缺位即 409）' }
+  const reason = suspendReason.value.trim()
+  if (reason.length < 2 || reason.length > 500) return { ok: false as const, warning: '操作理由需 2~500 字' }
+  const raw = suspendUntil.value.trim()
+  if (!suspendLifting.value && raw === '') {
+    return { ok: false as const, warning: '停用须填写截止时刻（RFC3339）；解除停用请用「解除停用」按钮' }
+  }
+  if (!suspendLifting.value) {
+    const at = Date.parse(raw)
+    if (Number.isNaN(at)) return { ok: false as const, warning: '停用截止不是合法 RFC3339 时刻' }
+    if (at <= Date.now()) return { ok: false as const, warning: '停用截止必须晚于当前时刻（服务端同样会 400）' }
+  }
+  const body: Schemas['ErrandRiderSuspendRequest'] = { approvalId: approval, reason }
+  if (!suspendLifting.value) body.suspendedUntil = raw
+  return { ok: true as const, body }
+}
+
+async function confirmSuspend(): Promise<void> {
+  const prepared = prepareSuspend()
+  if (!prepared.ok) {
+    ElMessage.warning(prepared.warning)
+    return
+  }
+  busy.value = true
+  try {
+    await suspendErrandRider(suspendTarget.value.userId, prepared.body)
+    suspendOpen.value = false
+    ElMessage.success(suspendLifting.value ? '已解除停用' : '已停用')
+    await list.reload()
+  } catch (cause) {
+    ElMessage.error(cause instanceof Error ? cause.message : String(cause))
+  } finally {
+    busy.value = false
+  }
+}
+
+// 驳回（仅待审态；驳回理由进审计且骑手端可见，骑手补件后重新进入审核）
+const denyOpen = ref(false)
+const denyTarget = ref<RiderRow>(EMPTY_ROW)
+const denyApprovalId = ref('')
+const denyReason = ref('')
+
+function openDeny(row: RiderRow): void {
+  denyTarget.value = row
+  denyApprovalId.value = ''
+  denyReason.value = ''
+  denyOpen.value = true
+}
+
+function prepareDeny(): { ok: true; body: Schemas['ErrandRiderDenyRequest'] } | { ok: false; warning: string } {
+  if (denyTarget.value.state !== 'PENDING') {
+    return { ok: false as const, warning: '仅待审骑手可驳回（已审批请改用停用；服务端同样会 409，本页不发这种请求）' }
+  }
+  const approval = denyApprovalId.value.trim()
+  if (approval === '') return { ok: false as const, warning: '驳回必须携带审批单 approvalId（服务端缺位即 409）' }
+  const reason = denyReason.value.trim()
+  if (reason.length < 2 || reason.length > 500) return { ok: false as const, warning: '驳回理由需 2~500 字' }
+  return { ok: true as const, body: { approvalId: approval, reason } }
+}
+
+async function confirmDeny(): Promise<void> {
+  const prepared = prepareDeny()
+  if (!prepared.ok) {
+    ElMessage.warning(prepared.warning)
+    return
+  }
+  busy.value = true
+  try {
+    await denyErrandRider(denyTarget.value.userId, prepared.body)
+    denyOpen.value = false
+    ElMessage.success('已驳回，骑手可补件后重新提交审核')
+    await list.reload()
+  } catch (cause) {
+    ElMessage.error(cause instanceof Error ? cause.message : String(cause))
+  } finally {
+    busy.value = false
+  }
+}
+
+defineExpose({
+  list, stateFilter, profileOpen, profilePhase, profileReason, loadProfile, openProfile, profileLoading, RIDER_STATE_TEXT,
+  busy,
+  approveOpen, approveTarget, approveApprovalId, approveReason, openApprove, prepareApprove, confirmApprove,
+  suspendOpen, suspendTarget, suspendLifting, suspendUntil, suspendApprovalId, suspendReason, openSuspend, prepareSuspend, confirmSuspend,
+  denyOpen, denyTarget, denyApprovalId, denyReason, openDeny, prepareDeny, confirmDeny,
+})
 
 onMounted(() => {
   void list.reload()
@@ -296,6 +594,22 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 12px;
+}
+.v2-riders__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.v2-riders__fact {
+  margin: 0 0 12px;
+  color: #646a73;
+  font-size: 13px;
+}
+.v2-riders__hint {
+  margin: 8px 0 0;
+  color: #a8abb2;
+  font-size: 12px;
+  line-height: 1.6;
 }
 .v2-riders__title {
   font-weight: 600;

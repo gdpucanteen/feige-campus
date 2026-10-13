@@ -6,6 +6,7 @@ import static com.feige.v2.infrastructure.db.commerce.CommerceValues.requireColu
 import static com.feige.v2.infrastructure.db.commerce.CommerceValues.requireInstant;
 import static com.feige.v2.infrastructure.db.commerce.CommerceValues.utc;
 import static org.jooq.impl.DSL.field;
+import static org.jooq.impl.DSL.max;
 import static org.jooq.impl.DSL.name;
 import static org.jooq.impl.DSL.table;
 
@@ -172,7 +173,7 @@ public final class JooqErrandFulfillmentConfigRepository implements ErrandFulfil
 
     @Override
     public int maxPublishedVersion(long tenantId) {
-        Integer max = dsl.select(field(name("errand_fulfillment_config", "version"), Integer.class).max())
+        Integer max = dsl.select(max(field(name("errand_fulfillment_config", "version"), Integer.class)))
                 .from(CONFIG)
                 .where(TENANT_ID.eq(tenantId))
                 .and(STATUS.in(ConfigStatus.PUBLISHED.name(), ConfigStatus.SUPERSEDED.name()))

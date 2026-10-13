@@ -135,6 +135,11 @@ class ErrandHandoffServiceTest {
     private RiderEligibilityPort echoEligibility() {
         return new RiderEligibilityPort() {
             @Override
+            public void lockForAccept(PublicId riderId) {
+                throw new UnsupportedOperationException("交接确认不使用接单行锁");
+            }
+
+            @Override
             public RiderEligibility evaluate(Request request) {
                 return new RiderEligibility(request.riderId(), request.orderId(), request.tenantId(),
                         request.campusId(), 3, 1, request.distanceMeters(), 5_000,

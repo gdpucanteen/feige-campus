@@ -31,7 +31,7 @@ public interface SecondhandAdminProfileReadPort {
 
     /** 管理端订单行：V70 自取地点 / V73 交付事实随行透出（处置争议的上下文；历史单为 null）。 */
     record Order(PublicId id, String orderNo, String role, String state, long amountMinor, Instant createdAt,
-                 String pickupAddress, String carrierCode, String trackingNo) {}
+                 String pickupAddress, String carrierCode, String trackingNo, String arbitrationCaseId) {}
 
     /** 管理端跑腿行：V74 物品与路线事实随行透出（历史单为 null）。 */
     record Errand(PublicId id, String role, String state, Instant createdAt,

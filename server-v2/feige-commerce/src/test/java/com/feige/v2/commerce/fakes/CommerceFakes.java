@@ -1389,9 +1389,24 @@ public final class CommerceFakes {
             return store.putIfAbsent(evidence.id(), evidence) == null;
         }
 
+        /**
+         * 与 jOOQ 侧同语义：{@code version = 现存版本 + 1} 才写得进去，否则抛
+         * {@code OPTIMISTIC_LOCK_CONFLICT}（行不存在同判）。
+         *
+         * <p>此前这里是无条件 {@code put}——版本对不上也照样覆盖。那让"调用方忘了递增版本"
+         * 这类缺陷在应用服务层测试里完全不可见（保留期收窄的 CAS 跳过分支从来没被覆盖过）。
+         * 唯一调用点是 {@code ErrandEvidenceService#restrictExpiredEvidence}，所以收紧不会
+         * 影响别的用例，只会让"版本没涨"的写入立刻失败。
+         */
         @Override
         public synchronized com.feige.v2.commerce.domain.errand.ErrandEvidence update(
                 com.feige.v2.commerce.domain.errand.ErrandEvidence evidence) {
+            com.feige.v2.commerce.domain.errand.ErrandEvidence current = store.get(evidence.id());
+            if (current == null || current.tenantId() != evidence.tenantId()
+                    || current.version() != evidence.version() - 1) {
+                throw com.feige.v2.kernel.error.ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of(
+                        "证据 " + evidence.id() + " 已被并发修改，请重读后重试");
+            }
             store.put(evidence.id(), evidence);
             return evidence;
         }
@@ -1452,6 +1467,26 @@ public final class CommerceFakes {
                     .toList();
             return page(matched,
                     com.feige.v2.commerce.domain.errand.ErrandEvidence::id, cursor, limit);
+        }
+
+        /**
+         * 保留期收口输入侧（P2-34）：与 jOOQ 侧同口径——{@code visibility = PARTICIPANTS}
+         * 且 {@code expires_at} 非空且已到，按 {@code expiresAt} 升序。跨租户（无 tenant 谓词）。
+         *
+         * <p>谓词写全三条件而不是复用领域方法 {@code expiredAt}：替身要独立镜像 SQL 语义，
+         * 否则领域谓词写错时替身跟着一起错，用例反而全绿。
+         */
+        @Override
+        public synchronized List<com.feige.v2.commerce.domain.errand.ErrandEvidence> scanExpiredParticipants(
+                Instant now, int limit) {
+            return store.values().stream()
+                    .filter(item -> com.feige.v2.commerce.domain.errand.ErrandEvidence.VISIBILITY_PARTICIPANTS
+                            .equals(item.visibility()))
+                    .filter(item -> item.expiresAt() != null && !now.isBefore(item.expiresAt()))
+                    .sorted(Comparator.comparing(
+                            com.feige.v2.commerce.domain.errand.ErrandEvidence::expiresAt))
+                    .limit(limit)
+                    .toList();
         }
 
         public synchronized List<com.feige.v2.commerce.domain.errand.ErrandEvidence> all() {

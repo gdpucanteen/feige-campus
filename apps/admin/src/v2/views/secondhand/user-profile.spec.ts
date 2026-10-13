@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
+import { defineComponent, h, inject, provide, useAttrs, type InjectionKey } from 'vue'
 import { createGlobalConfig } from '../../../test/mount-helper'
 import Profile from './user-profile.vue'
 
@@ -23,11 +24,62 @@ const profileView = {
   auditedAt: '2026-09-30T04:00:00Z',
   identity: { displayName: 'Student A', phone: '13800138000', userId: USER_ID },
   listings: [{ id: 'listing-full-1', title: 'Mechanical Keyboard', state: 'ON_SALE', createdAt: '2026-09-30T02:00:00Z' }],
-  orders: [{ id: 'order-full-1', orderNo: 'SH-1001', role: 'BUYER', state: 'COMPLETED', amountMinor: 9900, createdAt: '2026-09-29T02:00:00Z' }],
+  orders: [
+    {
+      id: 'order-full-1',
+      orderNo: 'SH-1001',
+      role: 'BUYER',
+      state: 'COMPLETED',
+      amountMinor: 9900,
+      createdAt: '2026-09-29T02:00:00Z',
+      arbitrationCaseId: '018f0000-0000-7000-8000-00000000a1b2',
+    },
+    { id: 'order-quiet-1', orderNo: 'SH-1002', role: 'SELLER', state: 'COMPLETED', amountMinor: 500, createdAt: '2026-09-28T02:00:00Z' },
+  ],
   errandOrders: [{ id: 'errand-1', role: 'PUBLISHER', state: 'COMPLETED_AUTO', createdAt: '2026-09-28T02:00:00Z' }],
   conversations: [{ conversationId: 'conversation-1', listingId: 'listing-full-1', messages: [{ id: 'message-1', body: 'Hello', sentAt: '2026-09-30T03:00:00Z', readStatus: 'READ', readAt: '2026-09-30T03:01:00Z', contentState: 'DESTROYED', attachmentPresent: false }] }],
   creditEvents: [{ delta: 2, reasonCode: 'TRADE_COMPLETED', sourceRef: 'order-full-1', occurredAt: '2026-09-29T04:00:00Z' }],
   ratings: { available: false, items: [] },
+}
+
+const ROW: InjectionKey<Record<string, unknown>> = Symbol('el-table-row')
+
+/**
+ * 通用 stub 里的 {@code ElTableColumn} 用一份硬编码假行渲染插槽，列插槽根本拿不到真实 row，
+ * 单元格内容的断言会变成同义反复。这里换成"逐行渲染 + 按 prop 取格"的最小替身，
+ * 才能真的验证案号落进了单元格、无争议行显示占位符。
+ */
+function rowAwareTableStubs() {
+  const RowScope = defineComponent({
+    props: { row: { type: Object, required: true } },
+    setup(props, { slots }) {
+      provide(ROW, props.row as Record<string, unknown>)
+      return () => slots.default?.()
+    },
+  })
+  return {
+    ElTable: defineComponent({
+      props: { data: { type: Array, default: () => [] } },
+      setup(props, { slots }) {
+        return () =>
+          h(
+            'table',
+            { class: 'el-table' },
+            (props.data as Record<string, unknown>[]).map((row) =>
+              h(RowScope, { row }, { default: () => slots.default?.({ row }) }),
+            ),
+          )
+      },
+    }),
+    ElTableColumn: defineComponent({
+      setup(_, { slots }) {
+        const row = inject(ROW, {})
+        const prop = (useAttrs().prop as string | undefined) ?? ''
+        return () =>
+          h('td', { 'data-prop': prop }, slots.default ? slots.default({ row }) : String(row[prop] ?? ''))
+      },
+    }),
+  }
 }
 
 async function mountPage() {
@@ -99,5 +151,24 @@ describe('V2 secondhand user 360 profile', () => {
     expect(wrapper.vm.profile?.conversations[0]?.messages[0]?.contentState).toBe('DESTROYED')
     expect(wrapper.vm.profile?.conversations[0]?.messages[0]?.attachmentPresent).toBe(false)
     expect(wrapper.vm.profile?.creditEvents[0]?.reasonCode).toBe('TRADE_COMPLETED')
+  })
+
+  it('renders the arbitration case id so the operator can copy it for ruling, and dashes the quiet rows', async () => {
+    const wrapper = mount(Profile, createGlobalConfig({ stubs: rowAwareTableStubs() }))
+    await flushPromises()
+    wrapper.vm.userId = USER_ID
+    wrapper.vm.reason = 'complaint review audit'
+    await wrapper.vm.load()
+
+    expect(wrapper.vm.profile?.orders[0]?.arbitrationCaseId).toBe('018f0000-0000-7000-8000-00000000a1b2')
+    expect(wrapper.vm.profile?.orders[1]?.arbitrationCaseId).toBeUndefined()
+
+    // 案号是"订单处置"里裁决/执行的寻址键；案卷是密文列，订单列表下不了它——
+    // 这一格是它在页面内唯一的可发现来源，必须真的渲染出来。
+    const cells = wrapper.findAll('td[data-prop="arbitrationCaseId"]')
+    expect(cells).toHaveLength(2)
+    expect(cells[0]?.text()).toBe('018f0000-0000-7000-8000-00000000a1b2')
+    // 无争议行如实显示占位符，不拿别的案号顶上（拿错了会把裁决打在别人的案子上）。
+    expect(cells[1]?.text()).toBe('—')
   })
 })

@@ -265,10 +265,23 @@
         </el-alert>
 
         <div class="v2-errand__actions">
-          <el-button type="danger" :disabled="submitting || detail.receipt === null"
+          <!-- 禁用条件必须是 `!detail.receipt` 而不是 `=== null`：服务端 no receipt 时是
+               Java null，而全局 NON_NULL 序列化会**把整个键省略** ⇒ 前端拿到 undefined，
+               `undefined === null` 恒 false ⇒ 按钮从不被禁用（P1-2）。
+               真值判断与服务端 Optional.empty 一一对应：无码行时 adminReset 抛
+               ERRAND_RECEIPT_CODE_NOT_CONFIGURED，正是这里要挡住的场景。同页收货码区块
+               （receipt ? … : '无（未签发或已完结，重置不可用）'）用的就是真值判断。 -->
+          <el-button type="danger" :disabled="submitting || !detail.receipt"
                      @click="openReset">重置收货码</el-button>
           <el-button type="warning" :disabled="submitting"
                      @click="openContact">敏感查看联系方式</el-button>
+          <!-- P0-2 补齐的三个裁决/风险动作：此前应用层实现完整但零入口。
+               裁决按钮只在争议 OPEN 时可用（否则服务端状态机会拒绝）。 -->
+          <el-button type="primary" :disabled="submitting || !disputeOpen"
+                     @click="openDispute">裁决争议</el-button>
+          <el-button :disabled="submitting" @click="openRisk">登记风险</el-button>
+          <el-button type="danger" :disabled="submitting || !detail.riderId"
+                     @click="openDefault">骑手违约回退</el-button>
           <span v-if="submitting" class="v2-errand__note">提交中…（动作进行期间整页按住，防止同一幂等键点两次）</span>
         </div>
       </template>
@@ -345,6 +358,95 @@
         <el-button type="primary" :disabled="submitting" @click="confirmContact">确认查看</el-button>
       </template>
     </el-dialog>
+
+    <!-- P0-2 裁决争议（待确认期 / 售后期共用一形：按 detail.dispute.kind 分流到不同端点） -->
+    <el-dialog v-model="disputeDialogVisible" title="裁决争议（敏感写操作）" width="560px" :close-on-click-modal="false">
+      <p class="v2-errand__dialog-fact">
+        {{ detail?.orderNo }} · {{ orderStateText(detail?.state) }} ·
+        {{ detail?.dispute?.kind === 'POST_SALE' ? '售后期争议' : '待确认期异议' }} ·
+        争议状态 {{ disputeStatusText(detail?.dispute?.status) }}
+      </p>
+      <el-form>
+        <el-form-item label="裁决倾向">
+          <el-radio-group v-model="disputeUpholdUser">
+            <el-radio :value="true">支持用户{{ detail?.dispute?.kind === 'POST_SALE' ? '（还原完成态）' : '（回到待确认）' }}</el-radio>
+            <el-radio :value="false">维持原判</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="裁决结论">
+          <el-input v-model="disputeNote" type="textarea" :rows="3" maxlength="500" show-word-limit
+                    placeholder="2~500 字，写入操作审计" />
+        </el-form-item>
+        <el-form-item label="审批单 approvalId">
+          <el-input v-model="disputeApprovalId" placeholder="裁决必须携带二次确认审批单（缺位服务端 409，本页不发这种请求）" />
+        </el-form-item>
+        <el-form-item label="处置理由">
+          <el-input v-model="disputeReason" type="textarea" :rows="3" maxlength="500" show-word-limit
+                    placeholder="2~500 字，写入操作审计" />
+        </el-form-item>
+      </el-form>
+      <p class="v2-errand__dialog-note">
+        并发裁决由服务端 CAS 单胜，败方 409；本页不静默重试。
+      </p>
+      <template #footer>
+        <el-button :disabled="submitting" @click="disputeDialogVisible = false">取消</el-button>
+        <el-button type="primary" :disabled="submitting" @click="confirmDispute">确认裁决</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- P0-2 登记风险等级 -->
+    <el-dialog v-model="riskDialogVisible" title="登记订单风险等级" width="520px" :close-on-click-modal="false">
+      <p class="v2-errand__dialog-fact">
+        {{ detail?.orderNo }} · 当前风险 {{ riskLevelText(detail?.riskLevel) }}
+      </p>
+      <el-form>
+        <el-form-item label="目标风险等级">
+          <el-select v-model="riskTarget">
+            <el-option v-for="value in ERRAND_RISK_LEVEL_DOMAIN" :key="value" :value="value"
+                       :label="riskLevelText(value)" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="审批单 approvalId">
+          <el-input v-model="riskApprovalId" placeholder="必须携带二次确认审批单（缺位服务端 409）" />
+        </el-form-item>
+        <el-form-item label="调整理由">
+          <el-input v-model="riskReason" type="textarea" :rows="3" maxlength="500" show-word-limit
+                    placeholder="2~500 字，写入操作审计" />
+        </el-form-item>
+      </el-form>
+      <p class="v2-errand__dialog-note">
+        MEDIUM/HIGH/CRITICAL 会阻断自动完结；LOW 解除阻断。这也是申诉翻案后解除风险的唯一通道
+        （翻案本身不改写风险等级）。
+      </p>
+      <template #footer>
+        <el-button :disabled="submitting" @click="riskDialogVisible = false">取消</el-button>
+        <el-button type="primary" :disabled="submitting" @click="confirmRisk">确认登记</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- P0-2 骑手违约回退（资金动作最重） -->
+    <el-dialog v-model="defaultDialogVisible" title="判定骑手违约回退（资金动作）" width="520px" :close-on-click-modal="false">
+      <p class="v2-errand__dialog-fact">
+        {{ detail?.orderNo }} · 骑手 {{ detail?.riderId ?? '—' }} · {{ orderStateText(detail?.state) }}
+      </p>
+      <p class="v2-errand__dialog-note">
+        订单将被判定过期、用户获得全额退款，并对骑手投递扣款命令。罚金由服务端履约策略派生，
+        不由本页传入。仅限进行中订单。
+      </p>
+      <el-form>
+        <el-form-item label="审批单 approvalId">
+          <el-input v-model="defaultApprovalId" placeholder="必须携带二次确认审批单（缺位服务端 409）" />
+        </el-form-item>
+        <el-form-item label="判定理由">
+          <el-input v-model="defaultReason" type="textarea" :rows="3" maxlength="500" show-word-limit
+                    placeholder="2~500 字，写入操作审计" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button :disabled="submitting" @click="defaultDialogVisible = false">取消</el-button>
+        <el-button type="danger" :disabled="submitting" @click="confirmDefault">确认违约回退</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -372,11 +474,15 @@
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
+  declareErrandRiderDefault,
   getAdminErrandOrder,
   getAdminUserErrandProfile,
   listAdminErrandOrders,
   listErrandRescueQueue,
+  markErrandRisk,
   resetErrandReceiptCode,
+  resolveErrandDispute,
+  resolveErrandPostCompletionDispute,
   viewAdminErrandContact,
   type AdminErrandContactView,
   type AdminErrandOrderDetail,
@@ -500,7 +606,7 @@ const detailPhase = ref<DetailPhase>('idle')
 const detailErrorText = ref('')
 const detail = shallowRef<AdminErrandOrderDetail | null>(null)
 const activeOrderId = ref('')
-const activeAction = ref<null | 'reset' | 'contact'>(null)
+const activeAction = ref<null | 'reset' | 'contact' | 'dispute' | 'risk' | 'default'>(null)
 const submitting = computed(() => activeAction.value !== null)
 
 /** 证据按阶段分组（PICKUP/DELIVERY），组内保持服务端顺序。 */
@@ -672,6 +778,164 @@ function contactResultText(view: AdminErrandContactView): string {
   return view.phone
 }
 
+// ---------------------------------------------------------------- P0-2 裁决 / 风险 / 违约回退
+
+/** 争议是否处于可裁决态：只有 OPEN 才放行按钮（否则服务端状态机必然拒绝）。 */
+const disputeOpen = computed(() => detail.value?.dispute?.status === 'OPEN')
+
+// 动作一：裁决争议（待确认期 / 售后期按 kind 分流到不同端点，共用一份表单）
+const disputeDialogVisible = ref(false)
+const disputeUpholdUser = ref(true)
+const disputeNote = ref('')
+const disputeApprovalId = ref('')
+const disputeReason = ref('')
+
+function openDispute(): void {
+  disputeUpholdUser.value = true
+  disputeNote.value = ''
+  disputeApprovalId.value = ''
+  disputeReason.value = ''
+  disputeDialogVisible.value = true
+}
+
+function prepareDispute():
+  | { ok: true; body: Schemas['ErrandDisputeResolveRequest']; postSale: boolean }
+  | { ok: false; warning: string } {
+  const order = detail.value
+  if (!order) return { ok: false as const, warning: '未选中订单' }
+  const approval = disputeApprovalId.value.trim()
+  if (approval === '') {
+    return { ok: false as const, warning: '裁决必须携带审批单 approvalId（服务端缺位即 409）' }
+  }
+  const note = disputeNote.value.trim()
+  if (note.length < 2 || note.length > 500) return { ok: false as const, warning: '裁决结论需 2~500 字' }
+  const reason = disputeReason.value.trim()
+  if (reason.length < 2 || reason.length > 500) return { ok: false as const, warning: '处置理由需 2~500 字' }
+  return {
+    ok: true as const,
+    postSale: order.dispute?.kind === 'POST_SALE',
+    body: { upholdUser: disputeUpholdUser.value, resolutionNote: note, approvalId: approval, reason },
+  }
+}
+
+async function confirmDispute(): Promise<void> {
+  if (!detail.value || submitting.value) return
+  const prepared = prepareDispute()
+  if (!prepared.ok) {
+    ElMessage.warning(prepared.warning)
+    return
+  }
+  const confirmed = await boxConfirm('裁决争议',
+    `确认对订单 ${detail.value.orderNo} 作出裁决？竞态下并发裁决由服务端单胜（败方 409），结论与审批引用写入审计。`)
+  if (!confirmed) return
+  activeAction.value = 'dispute'
+  try {
+    const receipt = prepared.postSale
+      ? await resolveErrandPostCompletionDispute(detail.value.id, prepared.body)
+      : await resolveErrandDispute(detail.value.id, prepared.body)
+    disputeDialogVisible.value = false
+    ElMessage.success(receiptText(receipt))
+    await Promise.all([reloadDetailQuietly(), refreshActive()])
+  } catch (cause) {
+    ElMessage.error(describeActionFailure(cause))
+  } finally {
+    activeAction.value = null
+  }
+}
+
+// 动作二：登记风险等级
+const riskDialogVisible = ref(false)
+const riskTarget = ref<RiskLevel>('LOW')
+const riskApprovalId = ref('')
+const riskReason = ref('')
+
+function openRisk(): void {
+  riskTarget.value = (detail.value?.riskLevel as RiskLevel) ?? 'LOW'
+  riskApprovalId.value = ''
+  riskReason.value = ''
+  riskDialogVisible.value = true
+}
+
+function prepareRisk():
+  | { ok: true; body: Schemas['ErrandRiskMarkRequest'] }
+  | { ok: false; warning: string } {
+  if (!detail.value) return { ok: false as const, warning: '未选中订单' }
+  const approval = riskApprovalId.value.trim()
+  if (approval === '') return { ok: false as const, warning: '登记风险必须携带审批单 approvalId（服务端缺位即 409）' }
+  const reason = riskReason.value.trim()
+  if (reason.length < 2 || reason.length > 500) return { ok: false as const, warning: '调整理由需 2~500 字' }
+  return { ok: true as const, body: { risk: riskTarget.value, approvalId: approval, reason } }
+}
+
+async function confirmRisk(): Promise<void> {
+  if (!detail.value || submitting.value) return
+  const prepared = prepareRisk()
+  if (!prepared.ok) {
+    ElMessage.warning(prepared.warning)
+    return
+  }
+  const confirmed = await boxConfirm('登记风险等级',
+    `确认把订单 ${detail.value.orderNo} 的风险登记为「${riskLevelText(riskTarget.value)}」？中高风险将阻断自动完结。`)
+  if (!confirmed) return
+  activeAction.value = 'risk'
+  try {
+    const receipt = await markErrandRisk(detail.value.id, prepared.body)
+    riskDialogVisible.value = false
+    ElMessage.success(receiptText(receipt))
+    await Promise.all([reloadDetailQuietly(), refreshActive()])
+  } catch (cause) {
+    ElMessage.error(describeActionFailure(cause))
+  } finally {
+    activeAction.value = null
+  }
+}
+
+// 动作三：骑手违约回退
+const defaultDialogVisible = ref(false)
+const defaultApprovalId = ref('')
+const defaultReason = ref('')
+
+function openDefault(): void {
+  defaultApprovalId.value = ''
+  defaultReason.value = ''
+  defaultDialogVisible.value = true
+}
+
+function prepareDefault():
+  | { ok: true; body: Schemas['ErrandRiderDefaultRequest'] }
+  | { ok: false; warning: string } {
+  if (!detail.value) return { ok: false as const, warning: '未选中订单' }
+  if (!detail.value.riderId) return { ok: false as const, warning: '该订单没有骑手事实（未接单），无法判定违约' }
+  const approval = defaultApprovalId.value.trim()
+  if (approval === '') return { ok: false as const, warning: '违约回退必须携带审批单 approvalId（服务端缺位即 409）' }
+  const reason = defaultReason.value.trim()
+  if (reason.length < 2 || reason.length > 500) return { ok: false as const, warning: '判定理由需 2~500 字' }
+  return { ok: true as const, body: { approvalId: approval, reason } }
+}
+
+async function confirmDefault(): Promise<void> {
+  if (!detail.value || submitting.value) return
+  const prepared = prepareDefault()
+  if (!prepared.ok) {
+    ElMessage.warning(prepared.warning)
+    return
+  }
+  const confirmed = await boxConfirm('骑手违约回退',
+    `确认判定订单 ${detail.value.orderNo} 骑手违约？订单将过期、用户全额退款、并向骑手投递扣款命令。`)
+  if (!confirmed) return
+  activeAction.value = 'default'
+  try {
+    const receipt = await declareErrandRiderDefault(detail.value.id, prepared.body)
+    defaultDialogVisible.value = false
+    ElMessage.success(receiptText(receipt))
+    await Promise.all([reloadDetailQuietly(), refreshActive()])
+  } catch (cause) {
+    ElMessage.error(describeActionFailure(cause))
+  } finally {
+    activeAction.value = null
+  }
+}
+
 // ---------------------------------------------------------------- 回执与公共
 
 /** NO_OP 是同键重放，必须显式说出来，不能读成"已执行"。 */
@@ -740,6 +1004,28 @@ defineExpose({
   prepareContact,
   confirmContact,
   contactResultText,
+  disputeOpen,
+  disputeDialogVisible,
+  disputeUpholdUser,
+  disputeNote,
+  disputeApprovalId,
+  disputeReason,
+  openDispute,
+  prepareDispute,
+  confirmDispute,
+  riskDialogVisible,
+  riskTarget,
+  riskApprovalId,
+  riskReason,
+  openRisk,
+  prepareRisk,
+  confirmRisk,
+  defaultDialogVisible,
+  defaultApprovalId,
+  defaultReason,
+  openDefault,
+  prepareDefault,
+  confirmDefault,
   receiptText,
   remainingText,
   elapsedText,

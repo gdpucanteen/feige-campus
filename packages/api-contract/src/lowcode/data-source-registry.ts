@@ -144,7 +144,7 @@ export function validateSchemaDataSources(schema: LowcodePageSchemaV3): LowcodeS
     const sourceId = String(binding.sourceId)
     const registration = findDataSource(sourceId)
     if (!registration) {
-      issues.push({ code: 'DATA_SOURCE_NOT_REGISTERED', path: `${p}.sourceId`, message: `数据源 "${sourceId}" 未在白名单登记；Schema 不允许引用 URL 或未登记数据源` })
+      issues.push({ code: 'DATA_SOURCE_NOT_REGISTERED', path: `${p}.sourceId`, message: `数据源 "${sourceId}" 未在白名单登记；Schema 不允许引用 URL 或未登记数据源`, messageKey: 'validationMsgs.dataSourceNotRegistered', messageParams: { source: sourceId }})
       continue
     }
     for (const [mi, mapping] of ((binding.fieldMapping ?? []) as readonly { from: string; to: string }[]).entries()) {
@@ -153,6 +153,8 @@ export function validateSchemaDataSources(schema: LowcodePageSchemaV3): LowcodeS
           code: 'DATA_SOURCE_FIELD_FORBIDDEN',
           path: `${p}.fieldMapping[${mi}].from`,
           message: `字段 "${String(mapping.from)}" 不在数据源 ${sourceId} 白名单 [${registration.fields.map((f) => f.name).join(', ')}] 内`,
+          messageKey: 'validationMsgs.dataSourceFieldForbidden',
+          messageParams: { field: String(mapping.from), source: sourceId, fields: registration.fields.map((f) => f.name).join(', ') },
         })
       }
     }

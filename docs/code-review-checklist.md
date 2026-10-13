@@ -101,9 +101,12 @@
 - [ ] 无全限定类名（使用 import）
 - [ ] ESLint / SpotBugs / PMD 检查通过
 - [ ] CI 门禁脚本全部通过:
-  - `node scripts/check-deprecated-api.mjs` (废弃 API 检查)
   - `node scripts/check-api-types.mjs` (API 泛型检查)
   - `node scripts/check-public-api.mjs` (@PublicApi 一致性检查)
+
+> 注：`scripts/check-deprecated-api.mjs`、`scripts/check-html-sanitizer.mjs`、`scripts/regression-guard.mjs`
+> 已删除——三者均无任何执行者（CI / husky / turbo / package.json scripts / 源码 import 皆不调用），
+> 属 V1 时代遗留的"空转门禁"。废弃 API 禁用改为人工评审项（见上一节）。
 
 ---
 

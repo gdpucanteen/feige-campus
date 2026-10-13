@@ -11,6 +11,15 @@
   <meta name="theme-color" content="#4f46e5" />
   <title>飞鸽校园</title>
   <!--
+    PWA manifest（P3-4）：只声明"加到主屏后的样子"——standalone 无地址栏、竖屏、主题色与
+    上方 theme-color 一致。**不引入 Service Worker**：SW 一旦缓存了带 contenthash 的产物之外
+    的东西（index.html / 路由），发版后老用户就卡在旧壳上，而校园场景的收益（弱网首屏）
+    目前没有数据支撑——先不做，按需再加。
+    注意：manifest 里没有 icons（仓库里只有 81px 的 tab 图标，拿它当启动图标只会更难看）；
+    要拿到真正的"可安装"提示，还需补 192/512 两张 PNG。
+  -->
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <!--
     CSP（拍板为"收敛但可运行"的过渡档）：script-src 保留 'unsafe-inline' 是 Taro 注入
     诊断脚本的硬约束；关键收益在外部源隔离——外部脚本/框架/对象一律拒绝，配合
     connect-src 限定同源 API（H5 默认同源反代部署）。上线前如需进一步收紧

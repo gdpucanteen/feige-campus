@@ -300,9 +300,12 @@
  *
  * 服务端事实（逐条读码核对，出处见 shared/capability.ts）：
  *  - 账号动作里 DISABLE / ENABLE / REVOKE_SESSIONS / GRANT_MODERATOR / REVOKE_MODERATOR
- *    五条服务端真执行并各落一行 operation_audit；只有 RESET_CREDENTIAL 仍 503
- *    CAPABILITY_NOT_CONFIGURED（没有向用户投递临时凭据的通道）。那一条按钮**渲染但禁用**
- *    并给出理由——藏起来管理员会以为功能丢了，放开则每次点击都生产一条 5xx。
+ *    五条服务端真执行并各落一行 operation_audit；RESET_CREDENTIAL **也已实现**
+ *    （V2AdminModerationController#resetCredentialReceipt：临时密码经 SMS 投递、响应不回显），
+ *    但它的可用性是**运行时**的——SMS 渠道未接线时在任何状态变更之前 503
+ *    CAPABILITY_NOT_CONFIGURED，客户端无从预知，所以那一条按钮**渲染但禁用**并给出理由。
+ *    藏起来管理员会以为功能丢了，放开则未接线环境每次点击都生产一条 5xx。
+ *    （2026-10-12 审查修正：旧注写"没有向用户投递临时凭据的通道"，已被实现推翻。）
  *  - `durationMinutes` 服务端收下不用（BanCommand 无时长参数），所以本页不提供该输入框。
  *  - keyword 不参与服务端查询（账号表上只有 HMAC 索引与脱敏值，按掩码列 LIKE 等于把"猜完整手机号"
  *    变成一次可查询的枚举），只做本地筛选并显示筛选口径。

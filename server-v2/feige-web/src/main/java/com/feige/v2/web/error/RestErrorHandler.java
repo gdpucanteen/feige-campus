@@ -95,6 +95,25 @@ public class RestErrorHandler {
         return envelope(ErrorCode.VALIDATION_FAILED, "缺少必填参数 " + ex.getParameterName(), request, Map.of());
     }
 
+    /**
+     * 控制器自己解析路径/查询参数时抛的 {@link IllegalArgumentException} 必须是 400。
+     *
+     * <p>典型来源是<b>裸 {@code PublicId.parse(...)}</b>：路径变量是 {@code String}，UUID 形状的校验
+     * 不在 Spring 转换器里，而在控制器体内——畸形 ID 由它抛 {@code IllegalArgumentException}。
+     * 此前无此处理器，这类请求落进 {@link #onUnexpected} 被翻成 <b>500 INTERNAL_ERROR</b>：
+     * 客户端拼错一个 ID 就成了"服务端故障"，既污染切换窗口的 5xx 止损阈值，也让本可自纠的
+     * 错误看起来需要我们排查（§九 P2-10：Role/Operation 控制器共 8 处裸 parse）。
+     *
+     * <p>回体**固定文案**、不回显异常消息：IAE 的来源不止一种，消息里可能带内部状态；
+     * 排障靠 WARN 日志 + traceId。领域侧请继续抛 {@link V2Exception}（那条路会带上自己的 code）。
+     */
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseEntity<ApiErrorEnvelope> onIllegalArgument(IllegalArgumentException ex,
+                                                             HttpServletRequest request) {
+        log.warn("V2 请求参数非法 path={}", request.getRequestURI(), ex);
+        return envelope(ErrorCode.VALIDATION_FAILED, "请求参数格式非法", request, Map.of());
+    }
+
     @ExceptionHandler(NoHandlerFoundException.class)
     public ResponseEntity<ApiErrorEnvelope> onNoHandler(NoHandlerFoundException ex, HttpServletRequest request) {
         return envelope(ErrorCode.RESOURCE_NOT_FOUND, "接口不存在", request, Map.of());

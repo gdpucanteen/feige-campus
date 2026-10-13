@@ -9221,6 +9221,11 @@ components:
       description: |
         订单阶段证据清单（V4 第二批）。按单个订单聚合、天然有界，不做游标分页：
         参与方仅返回合格证据（ACCEPTED），管理员返回全部状态。
+
+        **参与方侧另加一层保留期收口**：过了订单策略 `evidenceRetentionDays` 的证据不再对参与方下发
+        （管理员仍可见，含拒绝原因）。这与后台轮询周期无关——保留期是订单快照里写死的承诺，
+        到期即收窄可见范围；收窄后的状态由后台循环落进 `visibility`，读路径自己也会按
+        `expiresAt` 判一次，所以即便后台任务未运行也不会提前或滞后放行。
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/ErrandEvidenceItem' } }
         serverNow: { $ref: '#/components/schemas/DateTimeRfc3339', description: 服务端当前时刻（客户端时钟对齐基准） }

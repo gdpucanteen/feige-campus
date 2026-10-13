@@ -59,8 +59,9 @@ kubectl apply -k k8s-v2/overlays/staging       # apply 前必须已存在 feige-
 key 集合必须与该模板一致（`scripts/v2/verify-deploy.ps1` 会比对模板 key 与部署脚本清单）。
 
 轮换：`JWT_ACCESS_SECRET`、`JWT_REFRESH_SECRET`、`PHONE_HMAC_SECRET`、
-`SCHOOL_ENCRYPT_AES_KEY`、`RSA_PRIVATE_KEY` 需具备双版本并存窗口，轮换 SOP 见
+`SCHOOL_ENCRYPT_AES_KEY` 需具备双版本并存窗口，轮换 SOP 见
 `docs/operations/RELEASE-AND-ROLLBACK.md`；`restore-drill.ps1` 会校验轮换后 HMAC 索引仍可定位。
+（`RSA_PRIVATE_KEY` 不在清单里：V2 无任何消费方，2026-10-13 已随 X-14 清理删除。）
 
 ## 4. 探针端点约定（三个，语义互不替代）
 

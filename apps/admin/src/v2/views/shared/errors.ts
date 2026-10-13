@@ -115,7 +115,7 @@ export function presentError(cause: unknown): PresentedError {
 /**
  * 中性呈现：只给"服务端消息（契约码 · trace）"，不承诺任何后续动作。
  * 页面在"这次失败不代表记录状态已刷新"的情况下必须用这一条，
- * 否则会对着管理员说一句没做过的事（`describeActionFailure` 的冲突分支会说"列表已刷新"）。
+ * 否则会对着管理员说一句没做过的事（`describeActionFailure` 曾无条件说"列表已刷新"，见下）。
  */
 export function describeFailure(cause: unknown): string {
   const error = presentError(cause)
@@ -128,8 +128,15 @@ export function describeLoadFailure(cause: unknown): string {
 }
 
 /**
- * 危险动作失败时的提示：乐观锁冲突与幂等键复用必须说清"不要重试同一把键"，
+ * 危险动作失败时的提示：乐观锁冲突与幂等键复用必须说清"该怎么做"，
  * 否则管理员会连着点，把 409 当成网络抖动。
+ *
+ * <p><b>但绝不替调用方断言"已经做了什么"（P1-5）</b>：这个 helper 不知道调用方有没有重拉列表，
+ * 原先冲突分支无条件拼一句"（列表已刷新…）"，在"只弹提示不重拉"的调用点（如
+ * `orders/index.vue`）就是对管理员说谎——他以为看到的是最新数据，对着旧行再次提交继续 409。
+ * 因此这里只保留**建议**（"请基于最新状态重新操作，不要重试同一份数据"），
+ * **事实性断言由真正重拉过的页面自己说出来**（sla-tasks / risk-appeals / withdrawals /
+ * verification-review / orders 五页在 409 分支先 `await reload()` 再提示）。
  */
 export function describeActionFailure(cause: unknown): string {
   const error = presentError(cause)
@@ -139,7 +146,8 @@ export function describeActionFailure(cause: unknown): string {
   } else if (error.kind === 'approval') {
     text = '强制动作需要审批单：请在弹窗内填写 approvalId 后重新提交（本次未执行）'
   } else if (error.kind === 'conflict') {
-    text = `并发/幂等冲突：${error.text}（列表已刷新，请基于最新状态重新操作）`
+    // 只给建议，不作"已刷新"的事实陈述（见上）。
+    text = `并发/幂等冲突：${error.text}（请基于最新状态重新操作，不要用同一份数据重试）`
   } else if (error.kind === 'auth') {
     text = `会话或权限问题：${error.text}`
   } else {

@@ -63,9 +63,13 @@ public final class JooqSecondhandAdminProfileReadPort implements SecondhandAdmin
             do {
                 var page = orders.findPageByParty(role, tenantId, userId, cursor, 100);
                 page.items().forEach(x -> {
+                    // 案号来自解密后的仲裁案卷（SQL 投影里没有这一格——它是密文列），
+                    // 由领域聚合统一给出，与客户侧订单视图同一口径。
+                    PublicId arbitrationCaseId = x.latestArbitrationCaseId();
                     orderRows.add(new Order(x.orderId(), x.orderNo(), role.name(),
                             x.orderState().name(), x.paidAmount().minor(), x.createdAt(),
-                            x.pickupAddress(), x.carrierCode(), x.trackingNo()));
+                            x.pickupAddress(), x.carrierCode(), x.trackingNo(),
+                            arbitrationCaseId == null ? null : arbitrationCaseId.value()));
                     linkedListingIds.add(x.listingId());
                 });
                 cursor = page.nextCursor();

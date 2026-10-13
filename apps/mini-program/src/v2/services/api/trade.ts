@@ -43,6 +43,8 @@ export type SecondhandSellerSummary = Schemas['SecondhandSellerSummary']
 /** 商品留言（#6）：一級平铺，作者快照按查看者脱敏口径下发。 */
 export type SecondhandListingComment = Schemas['SecondhandListingComment']
 export type SecondhandListingCommentCreateRequest = Schemas['SecondhandListingCommentCreateRequest']
+/** 仲裁举证（P2-3 前端接入）：fileReference 是媒体 ID 或受控存储路径，description 说明这份材料证明什么。 */
+export type ArbitrationEvidenceRequest = Schemas['ArbitrationEvidenceRequest']
 /** 商品编辑（#2）：全字段可选，至少一个；priceAmountMinor 变更即改价。 */
 export type SecondhandListingUpdateRequest = Schemas['SecondhandListingUpdateRequest']
 /** 地址簿（V70）：跑腿取送与二手自取共用的地址选择器事实；phoneMasked 是服务端脱敏产出。 */
@@ -70,12 +72,15 @@ export const TRADE_PATHS = {
   secondhandOrder: (id: string) => `/api/v2/secondhand/orders/${id}`,
   ship: (id: string) => `/api/v2/secondhand/orders/${id}/ship`,
   confirm: (id: string) => `/api/v2/secondhand/orders/${id}/confirm`,
+  returnGoods: (id: string) => `/api/v2/secondhand/orders/${id}/return-goods`,
   orderRefund: (id: string) => `/api/v2/secondhand/orders/${id}/refund`,
   orderComplete: (id: string) => `/api/v2/secondhand/orders/${id}/complete`,
   orderCancel: (id: string) => `/api/v2/secondhand/orders/${id}/cancel`,
   secondhandOrderPay: (id: string) => `/api/v2/secondhand/orders/${id}/pay`,
   orderRating: (id: string) => `/api/v2/secondhand/orders/${id}/rating`,
   arbitration: (id: string) => `/api/v2/secondhand/orders/${id}/arbitration`,
+  arbitrationEvidence: (id: string, caseId: string) =>
+    `/api/v2/secondhand/orders/${id}/arbitration/${caseId}/evidence`,
   pay: (id: string) => `/api/v2/secondhand/orders/${id}/pay`,
   errandOrders: '/api/v2/errand/orders',
   errandOrder: (id: string) => `/api/v2/errand/orders/${id}`,
@@ -236,8 +241,35 @@ export function cancelSecondhandOrder(orderId: string, options?: RequestOptions)
   return apiClient.post<SecondhandOrder>(TRADE_PATHS.orderCancel(orderId), undefined, options)
 }
 
+/**
+ * 卖家登记退货（POST /secondhand/orders/{id}/return-goods）：无请求体。
+ *
+ * 这是**裁决全额退款在生产里的唯一放行条件**——领域要求货先回到卖家手里才退全款，
+ * 而把发货轴推到 RETURNED 的只有这一步。此前契约与实现都没有这一格，管理员点"执行裁决"
+ * 只会反复拿到 409 且无处补救，整条全额退款分支是死路（第十九轮补的面）。
+ *
+ * 只有卖家本人可调用（买家/第三人 403）；未发货或已终态订单 409。
+ * 幂等语义：**状态迁移型**——重放返回 409，不返回首次结果。
+ */
+export function returnSecondhandGoods(orderId: string, options?: RequestOptions): Promise<SecondhandOrder> {
+  return apiClient.post<SecondhandOrder>(TRADE_PATHS.returnGoods(orderId), undefined, options)
+}
+
 export function openSecondhandArbitration(orderId: string, body: Schemas['ArbitrationRequest'], options?: RequestOptions): Promise<SecondhandOrder> {
   return apiClient.post<SecondhandOrder>(TRADE_PATHS.arbitration(orderId), body, options)
+}
+
+/**
+ * 提交仲裁证据（POST /secondhand/orders/{id}/arbitration/{caseId}/evidence，201）。
+ *
+ * 案号取自订单视图的 `arbitrationCaseId`：立案之后才有，缺省即"无可举证"（入口随之不出现）。
+ * 语义是**命令型**——每提交一次就是新增一条证据行，同一 Idempotency-Key 重放返回首次结果；
+ * 举证窗口随案卷 `evidenceClosed` 收敛，窗口关闭后一律 409（前端如实播报，不假装已收下）。
+ * 只有本案当事人可提交：第三方 403、案号不属于本单 404。
+ */
+export function submitSecondhandArbitrationEvidence(orderId: string, caseId: string,
+    body: ArbitrationEvidenceRequest, options?: RequestOptions): Promise<SecondhandOrder> {
+  return apiClient.post<SecondhandOrder>(TRADE_PATHS.arbitrationEvidence(orderId, caseId), body, options)
 }
 
 // ---------- 二手互动层（#1 想要 / #2 编辑降价 / #4 卖家概览 / #6 留言 / #3 橱窗） ----------

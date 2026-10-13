@@ -31,9 +31,9 @@ data:
   HTTP_SSL_INSECURE: "false"
 
   # ---- 边缘与限流 ----
-  # ingress-nginx 之后必须声明可信网段，否则 X-Forwarded-For 不被采信，
-  # 分层限流会全部按 ingress 节点 IP 计数（等于失效）。overlay 按集群实际 CIDR 覆盖。
-  TRUSTED_PROXY_PREFIXES: "10.244.0.0/16"
+  # 刻意没有 TRUSTED_PROXY_PREFIXES（2026-10-13 清理，X-15）：V2 后端没有任何代码读它；
+  # XFF 采信由 server.forward-headers-strategy=framework 的 Tomcat RemoteIpValve 承担，
+  # ingress 网段不在其默认内网正则时用 server.tomcat.remoteip.internal-proxies 覆写。
   # 渠道回调源 IP：V2 后端没有 IP 过滤器（application.yml prod 段有明文说明），
   # 这一控制实际落在 nginx 的 `include /etc/nginx/v2/callback-ip.inc`（见 docker-v2/nginx）
   # 与 ingress 白名单注解上；别再往这里填值——后端读不到，填了只是让人以为已经拦住了。

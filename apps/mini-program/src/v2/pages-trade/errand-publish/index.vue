@@ -107,7 +107,7 @@ import Taro from '@tarojs/taro'
 import { V2ApiError } from '../../services/api/client'
 import { createErrandOrder } from '../../services/api/trade'
 import type { AddressBookEntry, ErrandOrder } from '../../services/api/trade'
-import { errorTextOf, formatDateTime } from '../../pages/shared/page-utils'
+import { errorTextOf, formatDateTime, formatMoney, parseYuanToMinor } from '../../pages/shared/page-utils'
 import { useFontScale } from '../../shared/theme'
 import FeigeAddressPicker from '../../pages/shared/FeigeAddressPicker.vue'
 
@@ -125,6 +125,12 @@ const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 /** 起送价（与后端 ErrandApplicationService.MIN_FEE_MINOR 同一口径，¥2）。 */
 const MIN_FEE_YUAN = 2
+
+/**
+ * 跑腿费上限（与后端 ErrandApplicationService.MAX_FEE_MINOR / 契约 feeAmountMinor.maximum 同一口径，¥100000）。
+ * 服务端对越界金额回 400 VALIDATION_FAILED；这里先拦只为体验，不替代服务端裁决。
+ */
+const MAX_FEE_YUAN = 100_000
 
 const ITEM_TYPES = [
   { value: 'CATERING', label: '餐饮外卖' },
@@ -267,19 +273,13 @@ const itemValueMinor = computed<number | null>(() => {
   return Math.round(yuan * 100)
 })
 
-const feeMinor = computed<number | null>(() => {
-  const text = feeYuanText.value.trim()
-  if (!text) return null
-  const yuan = Number(text)
-  if (!Number.isFinite(yuan) || yuan <= 0) return null
-  const minor = Math.round(yuan * 100)
-  return minor >= 1 ? minor : null
-})
+const feeMinor = computed<number | null>(() => parseYuanToMinor(feeYuanText.value))
 
 const feeHint = computed(() => {
   if (feeMinor.value === null) return `金额必须大于 0，起送价 ¥${MIN_FEE_YUAN}，最多两位小数`
   if (feeMinor.value < MIN_FEE_YUAN * 100) return `低于起送价 ¥${MIN_FEE_YUAN}，骑手接单广场不会展示该悬赏`
-  return `预估支付 ¥${(feeMinor.value / 100).toFixed(2)}（CNY，平台担保；发布后骑手按此金额接单）`
+  if (feeMinor.value > MAX_FEE_YUAN * 100) return `金额超过上限 ¥${MAX_FEE_YUAN}，请调低后再发布`
+  return `预估支付 ${formatMoney(feeMinor.value)}（CNY，平台担保；发布后骑手按此金额接单）`
 })
 
 const suggestedFeeText = computed(() => {
@@ -295,6 +295,7 @@ function validate(): string {
   if (itemValueMinor.value !== null && itemValueMinor.value > 500_000) return '价值声明不得超过 ¥5000'
   if (feeMinor.value === null) return '请填写有效的跑腿费（大于 0 元）'
   if (feeMinor.value < MIN_FEE_YUAN * 100) return `跑腿费低于起送价 ¥${MIN_FEE_YUAN}`
+  if (feeMinor.value > MAX_FEE_YUAN * 100) return `跑腿费不得超过 ¥${MAX_FEE_YUAN}`
   return ''
 }
 

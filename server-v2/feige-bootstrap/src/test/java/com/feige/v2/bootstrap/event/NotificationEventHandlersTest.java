@@ -12,6 +12,7 @@ import com.feige.v2.contracts.event.DomainEventEnvelope;
 import com.feige.v2.contracts.event.EventKind;
 import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.platform.event.EventBusMetrics;
 import com.feige.v2.platform.event.InboxConsumerTemplate;
 import com.feige.v2.platform.event.InboxEventDispatcher;
 import com.feige.v2.platform.notification.NotificationApplicationService;
@@ -47,7 +48,7 @@ class NotificationEventHandlersTest {
         trade = new TradeOrderNotificationHandler(service);
         inbox = new InMemoryInbox();
         deadLetters = new InMemoryDeadLetters();
-        template = new InboxConsumerTemplate(inbox, deadLetters, wiring.clock, 5);
+        template = new InboxConsumerTemplate(inbox, deadLetters, wiring.clock, 5, EventBusMetrics.noop());
     }
 
     private InboxConsumerTemplate.Result consume(String queue, String eventType,

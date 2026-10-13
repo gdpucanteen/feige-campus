@@ -38,8 +38,9 @@
 /**
  * Threads/IG 式分类 emoji 面板：顶部分类 tab（图标），网格滚动，右下删除键。
  * 只管呈现与插入信号（insert/backspace），草稿由宿主页持有。
- * - 「最近使用」档：emoji-recent 本地持久化（32 个，去重置顶），IG 面板同位
- * - 面板入场：上滑淡入（Threads sheet 口径）
+ * - 「最近使用」档：emoji-recent 本地持久化（去重置顶），IG 面板同位
+ * - 面板入场：自底部上滑（统一 bottom-sheet 口径，300ms）
+ * - 选中弹跳：按压 emoji 时 scale 1→1.3→1 弹性回弹（150ms 弹簧曲线）
  * - 删除键：点按删一个，长按 400ms 后连删（110ms/个），系统键盘同手感
  */
 import { computed, onUnmounted, ref } from 'vue'
@@ -111,12 +112,12 @@ onUnmounted(stopBackspaceRepeat)
   background: var(--feige-bg);
   border-top: 1rpx solid var(--feige-border);
   position: relative;
-  /* 面板入场（Threads sheet 口径）：上滑淡入 */
-  animation: feige-emoji-rise 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  /* 面板入场（统一 bottom-sheet 口径）：自底部上滑 300ms */
+  animation: feige-emoji-rise 300ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 @keyframes feige-emoji-rise {
-  from { transform: translateY(18%); opacity: 0; }
-  to { transform: translateY(0); opacity: 1; }
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
 }
 .feige-emoji__cats {
   display: flex;
@@ -131,7 +132,8 @@ onUnmounted(stopBackspaceRepeat)
   padding: 8rpx 0 12rpx;
   opacity: 0.45;
   position: relative;
-  transition: opacity 120ms ease;
+  transition: opacity 120ms ease, transform 120ms ease;
+  &:active { transform: scale(1.1); }
 }
 .feige-emoji__cat--on {
   opacity: 1;
@@ -147,8 +149,10 @@ onUnmounted(stopBackspaceRepeat)
     background: var(--feige-text);
   }
 }
+/* 面板高度固定且不超过屏幕 60% */
 .feige-emoji__grid {
-  height: 380rpx;
+  height: 460rpx;
+  max-height: 60vh;
 }
 .feige-emoji__empty {
   height: 100%;
@@ -160,21 +164,22 @@ onUnmounted(stopBackspaceRepeat)
 .feige-emoji__cells {
   display: flex;
   flex-wrap: wrap;
-  padding: 12rpx 16rpx 90rpx;
+  padding: 12rpx 16rpx calc(90rpx + env(safe-area-inset-bottom));
 }
 .feige-emoji__cell {
-  width: 12.5%;
+  width: 12.5%; /* 每行 8 个 */
   text-align: center;
   font-size: calc(48rpx * var(--feige-font-scale, 1));
   padding: 8rpx 0;
   line-height: 1.3;
-  transition: transform 120ms ease;
-  &:active { transform: scale(1.25); }
+  /* 选中弹跳：scale 1→1.3→1，150ms 弹簧曲线（按压放大、松手回弹） */
+  transition: transform 150ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  &:active { transform: scale(1.3); }
 }
 .feige-emoji__backspace {
   position: absolute;
   right: 20rpx;
-  bottom: 20rpx;
+  bottom: calc(20rpx + env(safe-area-inset-bottom));
   width: 72rpx;
   height: 72rpx;
   border-radius: 50%;

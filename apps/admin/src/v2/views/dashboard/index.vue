@@ -83,6 +83,19 @@
           </el-card>
         </div>
 
+        <h3 class="v2-dashboard__section">经营效率（由上方指标推导，不再拉接口）</h3>
+        <div class="v2-dashboard__cards v2-dashboard__cards--derived">
+          <div
+            v-for="item in DERIVED_CARDS"
+            :key="item.key"
+            class="v2-dashboard__card v2-dashboard__card--derived"
+          >
+            <span class="v2-dashboard__card-label">{{ item.label }}</span>
+            <span class="v2-dashboard__card-value">{{ derivedValues[item.key] }}</span>
+            <span class="v2-dashboard__card-hint">{{ item.hint }}</span>
+          </div>
+        </div>
+
         <h3 class="v2-dashboard__section">每日趋势</h3>
         <el-alert
           v-if="seriesAllZero"
@@ -125,6 +138,12 @@
             >{{ queue.note }}</span>
             <span class="v2-dashboard__queue-path">前往 {{ queue.path }}</span>
           </button>
+        </div>
+        <div class="v2-dashboard__backlog">
+          <div
+            ref="queueChartEl"
+            class="v2-dashboard__chart v2-dashboard__chart--backlog"
+          />
         </div>
         <p class="v2-dashboard__footnote">
           队列计数来自响应的 queues（六个待办队列的存量计数）；「已超 SLA」是「内容待审核」的子集，
@@ -195,8 +214,29 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
-import * as echarts from 'echarts'
-import type { EChartsOption } from 'echarts'
+// 按需引入 echarts：数据看板只用 line/bar + grid/tooltip/legend + SVG 渲染器。
+// 全量 `import 'echarts'` 会打进约 1.1MB（gzip 370KB）的独立 chunk，按需注册后大幅瘦身。
+import * as echarts from 'echarts/core'
+import { BarChart, LineChart, PieChart } from 'echarts/charts'
+import {
+  AxisPointerComponent,
+  GridComponent,
+  LegendComponent,
+  TooltipComponent,
+} from 'echarts/components'
+import { SVGRenderer } from 'echarts/renderers'
+import type { EChartsCoreOption } from 'echarts/core'
+
+echarts.use([
+  BarChart,
+  LineChart,
+  PieChart,
+  GridComponent,
+  LegendComponent,
+  TooltipComponent,
+  AxisPointerComponent,
+  SVGRenderer,
+])
 import { statsOverview, type AdminStatsOverview } from '../../api/admin'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
 import { capabilityNotice } from '../shared/capability'
@@ -307,6 +347,39 @@ const busy = computed(() => phase.value === 'loading')
 const totals = computed<StatMetrics | undefined>(() => overview.value?.totals)
 const currency = computed(() => overview.value?.totals.currency ?? 'CNY')
 
+/**
+ * 经营效率派生指标：不新拉接口，全部由 totals/queues 已有字段前端推导。
+ * 客单价=GMV/订单数；退款率=退款额/GMV；待办积压=五个互斥队列之和（overdueContent 是
+ * pendingContent 的子集，不计入避免重复计数）。任一缺数据该格显示「—」，不补造。
+ */
+const DERIVED_CARDS = [
+  { key: 'avgOrder', label: '客单价', hint: 'GMV ÷ 订单数' },
+  { key: 'refundRate', label: '退款率', hint: '退款额 ÷ GMV' },
+  { key: 'backlog', label: '待办积压', hint: '五个互斥队列存量之和' },
+] as const
+
+const derivedValues = computed<Record<(typeof DERIVED_CARDS)[number]['key'], string>>(() => {
+  const m = totals.value
+  if (!m) return { avgOrder: '—', refundRate: '—', backlog: '—' }
+  const orders = m.orderCount ?? 0
+  const gmv = m.gmvAmountMinor
+  const refund = m.refundAmountMinor
+  const avgOrder = orders > 0 && gmv !== undefined
+    ? formatMoneyMinor(Math.round(gmv / orders), m.currency)
+    : '—'
+  const refundRate = gmv !== undefined && gmv > 0 && refund !== undefined
+    ? `${((refund / gmv) * 100).toFixed(1)}%`
+    : '—'
+  const q = overview.value?.queues
+  const backlog = q
+    ? String([
+        q.pendingContentCount, q.pendingReportCount, q.pendingVerificationCount,
+        q.pendingSecondhandReviewCount, q.openFeedbackCount,
+      ].reduce((sum, v) => sum + (v ?? 0), 0))
+    : '—'
+  return { avgOrder, refundRate, backlog }
+})
+
 async function reload(): Promise<void> {
   const win = activeWindow.value
   if (!win) return
@@ -379,8 +452,10 @@ function asTenant(row: unknown): TenantStat {
 
 const trendChartEl = ref<HTMLDivElement | null>(null)
 const orderChartEl = ref<HTMLDivElement | null>(null)
+const queueChartEl = ref<HTMLDivElement | null>(null)
 let trendChart: echarts.ECharts | null = null
 let orderChart: echarts.ECharts | null = null
+let queueChart: echarts.ECharts | null = null
 
 /**
  * 契约注明：series 按天序列是 UTC 日界，「没发生事实的日期由前端补零」。
@@ -427,7 +502,7 @@ function renderTrendChart(): void {
   if (!el) return
   trendChart = ensureChart(el, trendChart)
   const points = seriesPoints.value
-  const option: EChartsOption = {
+  const option: EChartsCoreOption = {
     tooltip: { trigger: 'axis' },
     legend: { data: ['新增内容', '新增认证', '新增会话'], bottom: 0 },
     grid: { left: 48, right: 16, top: 16, bottom: 44 },
@@ -447,7 +522,7 @@ function renderOrderChart(): void {
   if (!el) return
   orderChart = ensureChart(el, orderChart)
   const points = seriesPoints.value
-  const option: EChartsOption = {
+  const option: EChartsCoreOption = {
     tooltip: { trigger: 'axis' },
     legend: { data: ['订单数', '成交额'], bottom: 0 },
     grid: { left: 56, right: 56, top: 16, bottom: 44 },
@@ -472,22 +547,54 @@ function renderOrderChart(): void {
         showSymbol: points.length <= 32,
         data: points.map((point) => point.gmvAmountMinor),
         // 只有成交额这条线按金额格式化（minor → 元，整数运算）；订单数走默认计数展示
-        tooltip: { valueFormatter: (value) => (typeof value === 'number' ? formatMoneyMinor(value, currency.value) : String(value ?? '—')) },
+        tooltip: { valueFormatter: (value: unknown) => (typeof value === 'number' ? formatMoneyMinor(value, currency.value) : String(value ?? '—')) },
       },
     ],
   }
   orderChart.setOption(option, true)
 }
 
+/**
+ * 待办积压分布（环形图）：只用五个互斥队列；overdueContent 是 pendingContent 的子集，
+ * 不进图避免重复计数。全为 0 时不渲染（没有积压事实），容器留空即可。
+ */
+function renderQueueChart(): void {
+  if (!queueChartEl.value) return
+  const q = overview.value?.queues
+  if (!q) return
+  const data = [
+    { name: '内容待审', value: q.pendingContentCount ?? 0 },
+    { name: '待裁决举报', value: q.pendingReportCount ?? 0 },
+    { name: '待审认证', value: q.pendingVerificationCount ?? 0 },
+    { name: '待审二手', value: q.pendingSecondhandReviewCount ?? 0 },
+    { name: '未结反馈', value: q.openFeedbackCount ?? 0 },
+  ].filter((d) => d.value > 0)
+  if (data.length === 0) return
+  queueChart ??= echarts.init(queueChartEl.value, undefined, { renderer: 'svg' })
+  const option: EChartsCoreOption = {
+    tooltip: { trigger: 'item' },
+    legend: { bottom: 0 },
+    series: [{
+      type: 'pie',
+      radius: ['42%', '68%'],
+      label: { formatter: '{b}：{c}' },
+      data,
+    }],
+  }
+  queueChart.setOption(option, true)
+}
+
 function renderCharts(): void {
   if (phase.value !== 'success' || !overview.value) return
   renderTrendChart()
   renderOrderChart()
+  renderQueueChart()
 }
 
 function handleResize(): void {
   trendChart?.resize()
   orderChart?.resize()
+  queueChart?.resize()
 }
 
 // series 在数据到达/换窗后变化；flush: 'post' 保证图表容器已随 v-else-if 挂载
@@ -656,7 +763,11 @@ const COVERAGE_MATRIX: ReadonlyArray<CoverageRow> = [
     domain: '话题 / 板块 / 公告 / 活动 / 课程',
     backend: '/api/v2/admin/topics、boards、announcements、activities、courses',
     page: '/v2/topics、/v2/boards、/v2/announcements、/v2/activities、/v2/courses',
-    audit: '发布/变更审计在册（活动无写入用例，POST 恒 503 并在册）',
+    // 2026-10-12 全维度审查修正：原写"活动无写入用例，POST 恒 503 并在册"，与
+    // V2AdminOperationController#POST /activities → ActivityApplicationService 已装配的事实
+    // 相反（capability.ts 里那条 action 登记也早已摘除，见 capability.spec 的断言）。
+    // 这行直接渲染给管理员，等于宣称一个可用功能恒不可用，属负向误导。
+    audit: '发布/变更审计在册（含活动创建，ACTIVITY_CREATE 审计在册）',
     state: '已覆盖',
   },
 ]
@@ -686,8 +797,10 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', handleResize)
   trendChart?.dispose()
   orderChart?.dispose()
+  queueChart?.dispose()
   trendChart = null
   orderChart = null
+  queueChart = null
 })
 </script>
 
@@ -769,6 +882,25 @@ onBeforeUnmount(() => {
 .v2-dashboard__chart {
   width: 100%;
   height: 280px;
+}
+.v2-dashboard__card--derived {
+  padding: 12px;
+  border: 1px dashed var(--feige-glass-border-subtle, rgba(15, 23, 42, 0.18));
+  border-radius: 8px;
+  background: var(--feige-fill-color-light, rgba(15, 23, 42, 0.03));
+}
+.v2-dashboard__card-hint {
+  color: #9aa0a8;
+  font-size: 11px;
+}
+.v2-dashboard__backlog {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--feige-glass-border-subtle, rgba(15, 23, 42, 0.08));
+  border-radius: 8px;
+}
+.v2-dashboard__chart--backlog {
+  height: 260px;
 }
 .v2-dashboard__queues {
   display: grid;

@@ -1350,6 +1350,10 @@
           "regionCrumb": "区域 · {id}"
         },
         "panel": {
+          "recent": "最近使用",
+          "favorites": "收藏",
+          "favorite": "收藏",
+          "unfavorite": "取消收藏",
           "title": "组件面板",
           "hint": "点击插入到选中区域；受控业务组件只能引用注册动作。",
           "controlled": "受控",
@@ -1701,11 +1705,17 @@
           "ds-product-list": "在售商品列表"
         },
         "templateNames": {
+          "generic-list-v1": "通用列表页",
+          "content-article-v1": "图文内容页",
+          "profile-v1": "个人中心页",
           "campus-home-v1": "校园首页",
           "activity-detail-v1": "活动详情",
           "product-detail-v1": "商品详情"
         },
         "templateDescs": {
+          "generic-list-v1": "标题、搜索、分类选项卡、数据列表、加载更多、空态",
+          "content-article-v1": "封面、标题与作者、受限 Markdown 正文、相关推荐、返回/分享",
+          "profile-v1": "头像昵称、认证标签、数据统计卡片、发布/设置入口",
           "campus-home-v1": "头部、Banner、快捷入口、活动列表、底部操作",
           "activity-detail-v1": "封面、标题、时间与倒计时、富文本、报名入口、推荐",
           "product-detail-v1": "图集、标题与卖点、服务承诺、详情、推荐、原生购买入口"
@@ -1950,6 +1960,11 @@
           "routeWeb": "路由必须是 / 开头的登记路径，不允许查询串与协议"
         },
         "historySteps": {
+          "align": "对齐 {axis}",
+          "distribute": "分布 {axis}",
+          "nudge": "微调 {dx},{dy}",
+          "removeMany": "删除 {n} 个节点",
+          "duplicateMany": "复制 {n} 个节点",
           "edit": "编辑",
           "initial": "初始状态",
           "step": "步骤 {n}",

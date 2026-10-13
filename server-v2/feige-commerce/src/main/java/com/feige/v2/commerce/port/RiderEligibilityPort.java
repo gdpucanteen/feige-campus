@@ -19,6 +19,18 @@ public interface RiderEligibilityPort {
     RiderEligibility evaluate(Request request);
 
     /**
+     * 接单前锁住该骑手的档案行（{@code SELECT ... FOR UPDATE}），把"读当日计数 → 判配额 →
+     * 条件更新接单"这一串在并发下变成<b>按骑手串行</b>。必须在接单事务的<b>第一条语句</b>调用：
+     * InnoDB 的一致读视图在第一条非锁定读时建立，先取锁才能保证随后的普通读看到竞争者已提交的接单事实。
+     *
+     * <p>存在理由（P2-37）：当日配额是"读时校验"而非"写时约束"——判定输入是 {@code errand_order}
+     * 的当日既有事实。不取锁时，同一骑手对两张不同订单并发接单会双双读到同一旧计数、双双通过、
+     * 双双 CAS 成功（两笔落在不同订单行，谁都不冲突），"每日 N 单"的服务端硬上限被整段绕过。
+     * 内存台架无并发，实现可为空操作，但<b>生产实现必须真的取锁</b>。
+     */
+    void lockForAccept(PublicId riderId);
+
+    /**
      * 与订单无关的"我现在能不能接单"（{@code GET /errand/riders/me/eligibility}）。
      *
      * <p>不复用 {@link #evaluate(Request)} 是因为那份核验必须绑住具体订单：它产出并复核带

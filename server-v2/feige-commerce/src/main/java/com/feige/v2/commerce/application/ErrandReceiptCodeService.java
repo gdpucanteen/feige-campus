@@ -29,6 +29,7 @@ import com.feige.v2.kernel.tx.UnitOfWork;
 public class ErrandReceiptCodeService {
 
     static final String ACTION_SUBMIT_CODE = "errand.receipt-code.submit";
+    static final String ACTION_REGENERATE = "errand.receipt-code.regenerate";
     static final Duration REGENERATE_COOLDOWN = Duration.ofMinutes(2);
 
     private final ErrandOrderRepository orders;
@@ -95,6 +96,9 @@ public class ErrandReceiptCodeService {
     /**
      * 用户重生成（冷却期内一次）：旧码作废、计数清零、返回新明文一次。
      * 重生成不改状态、不改完成事实；已完结订单不可重生成。
+     *
+     * <p>幂等接线（P3-35）：{@code scopedKey} 必须真的被消费——同键重放直接回放上次签发的那一个
+     * 明文（从展示密文解出，不消耗新的冷却窗口），而不是静默再生成一次。
      */
     public String regenerateForPublisher(long tenantId, PublicId orderId, ActiveTenant viewer,
                                          IdempotencyKey idempotencyKey) {
@@ -106,7 +110,15 @@ public class ErrandReceiptCodeService {
                     "只有下单用户可以重生成收货码");
             Invariant.check(order.orderState().awaitingConfirmation(), ErrorCode.TRADE_STATE_TRANSITION_DENIED,
                     "只有待确认中的订单可以重生成收货码");
-            String scopedKey = idempotencyKey.scopedTo(viewer.actorId(), "errand.receipt-code.regenerate");
+            String scopedKey = idempotencyKey.scopedTo(viewer.actorId(), ACTION_REGENERATE);
+            Optional<com.feige.v2.commerce.port.IdempotentCommandRepository.Claim> seen = idempotency.lookup(scopedKey);
+            if (seen.isPresent()) {
+                Invariant.check(seen.get().completed(), ErrorCode.CONFLICT, "收货码重生成正在处理中，请稍后重试");
+                return codes.find(tenantId, orderId)
+                        .flatMap(code -> decryptForDisplay(order, code))
+                        .orElseThrow(() -> ErrorCode.ERRAND_RECEIPT_CODE_NOT_CONFIGURED.of(
+                                "收货码不可用，请联系客服"));
+            }
             ErrandReceiptCodeRepository.ReceiptCode current = codes.find(tenantId, orderId)
                     .orElseThrow(() -> ErrorCode.ERRAND_RECEIPT_CODE_NOT_CONFIGURED.of("订单没有可重生成的收货码"));
             Instant now = time.now();
@@ -114,10 +126,14 @@ public class ErrandReceiptCodeService {
                     && now.isBefore(current.generatedAt().plus(REGENERATE_COOLDOWN))) {
                 throw ErrorCode.RATE_LIMITED.of("收货码重生成过于频繁，请稍后再试");
             }
+            Invariant.check(idempotency.tryClaim(new com.feige.v2.commerce.port.IdempotentCommandRepository.Claim(
+                            scopedKey, viewer.actorId(), tenantId, ACTION_REGENERATE, orderId, now, null)),
+                    ErrorCode.CONFLICT, "收货码重生成正在处理中，请稍后重试");
             String plain = codec.generate();
             Invariant.check(codes.reset(tenantId, orderId, codec.hash(plain), codec.saltVersion(),
                     order.policy().receiptCodeMaxAttempts(), now, current.version()),
                     ErrorCode.OPTIMISTIC_LOCK_CONFLICT, "收货码已被并发修改，请重试");
+            idempotency.complete(scopedKey, orderId, now);
             return plain;
         });
     }
@@ -125,6 +141,11 @@ public class ErrandReceiptCodeService {
     /**
      * 骑手提交收货码（只核验，不改订单状态——完成迁移由应用服务在同一事务内继续）。
      * 幂等键吸收重复提交；锁定期间直接拒绝；错误推进计数并按快照上限锁定。
+     *
+     * <p>幂等接线（P3-35）：本方法必须自己 {@code tryClaim}/{@code complete}，否则
+     * {@code lookup} 永远为空——重放分支成死码、成功路径的 {@code complete} 退化为空操作。
+     * 语义与 {@link ErrandEvidenceService#submitInTx} 一致：核验<b>开始前</b>先占键，
+     * 只有成功才 {@code complete}；失败（错误码 / 锁定）留下未完成的占有，客户端换新键重试。
      */
     public Verification verify(long tenantId, PublicId orderId, String code, PublicId riderId,
                                IdempotencyKey idempotencyKey) {
@@ -144,6 +165,9 @@ public class ErrandReceiptCodeService {
             Invariant.check(seen.get().completed(), ErrorCode.CONFLICT, "收货码核验正在处理中，请稍后重试");
             return new Verification(Verification.Outcome.VERIFIED, -1, null);
         }
+        Invariant.check(idempotency.tryClaim(new com.feige.v2.commerce.port.IdempotentCommandRepository.Claim(
+                        scopedKey, riderId, tenantId, ACTION_SUBMIT_CODE, orderId, time.now(), null)),
+                ErrorCode.CONFLICT, "收货码核验正在处理中，请稍后重试");
         ErrandReceiptCodeRepository.ReceiptCode rc = codes.find(tenantId, orderId)
                 .orElseThrow(() -> ErrorCode.ERRAND_RECEIPT_CODE_NOT_CONFIGURED.of(
                         "该订单没有可核验的收货码（历史订单或生成失败），请走管理员救援"));

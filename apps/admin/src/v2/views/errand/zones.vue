@@ -95,7 +95,7 @@
     <!-- 编辑区域：请求形状与新建一致；行 version 由服务端并发裁决（冲突 409 → 刷新后重试） -->
     <el-dialog v-model="editVisible" title="编辑校园取送区域" width="560px" :close-on-click-modal="false">
       <p v-if="editRow" class="v2-zones__fact">
-        {{ editRow.name }}（{{ editRow.id }}） · 当前版本 {{ editRow.version }}（服务端并发裁决依据）
+        {{ editRow.name }}（{{ editRow.id }}） · 当前版本 {{ editRow.version }}（服务端最近一次写入的版本号；并发裁决由服务端自行比对，请求体不携带它）
       </p>
       <el-form label-width="110px">
         <el-form-item label="校区 ID" required>
@@ -132,7 +132,9 @@
  *  - GET /admin/errand/zones：keyset 游标分页；campusId（UUIDv7）可选，缺省 = 当前租户全部校区。
  *    形状不合法的 campusId 必然 400，本页在校验不过时拦下不发，并明说"过滤条件未生效"。
  *  - POST/PUT 共用 ErrandZoneUpsertRequest（campusId/name/openMinute/closeMinute/serviceable 全必填）；
- *    请求体**没有** expectedVersion —— 并发裁决依据是行上的 version，由服务端比对，冲突 409。
+ *    请求体**没有** expectedVersion —— 并发裁决完全在服务端（ErrandCampusZoneService:71-76 自己
+ *    find 出当前 rowVersion 再 CAS，失败抛 CONFLICT/409）。**推论**：409 是"两次写入撞在同一窗口"的
+ *    瞬时竞争，直接重试即有效；页面不该把行上的 version 当成"提交给服务端的依据"来讲（只是展示值）。
  *  - openMinute/closeMinute 是 0–1439 的当日分钟数；close < open 为跨零点窗口，不是校验错误。
  */
 import { onMounted, ref, watch } from 'vue'
@@ -299,8 +301,14 @@ async function submitEdit(): Promise<void> {
     await list.reload()
   } catch (cause) {
     if (cause instanceof V2ApiError && cause.httpStatus === 409) {
-      ElMessage.error('区域已被他人修改，请刷新后重试')
+      // 并发裁决在**服务端**：ErrandCampusZoneService:71-76 自己 `find` 出当前 rowVersion 再 CAS，
+      // 请求体（ErrandZoneUpsertRequest）**不带版本** —— 所以直接重试是有效且正确的，不需要用户改什么。
+      // 这里要修的只是**显示**：刷新列表后把弹窗指向的那一行换成最新行，让头部"当前版本 N"跟上
+      // （旧实现只刷新了列表，弹窗仍指着旧行 ⇒ 版本号是旧的，看起来像"没刷新"）。
+      ElMessage.error('区域已被他人修改，列表已刷新；请核对下方最新版本后重新提交')
       await list.reload()
+      const fresh = list.rows.value.find((candidate) => candidate.id === row.id)
+      if (fresh) editRow.value = fresh
       return
     }
     ElMessage.error(describeActionFailure(cause))

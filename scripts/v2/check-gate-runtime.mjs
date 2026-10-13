@@ -44,7 +44,7 @@ const SELFTEST_REQUIRED_PATTERN = /^(check|assert|verify)-[a-z0-9-]*\.mjs$/;
 const MANUAL_ONLY_WITH_REASON = new Map([
     ['scripts/v2/verify-deploy.ps1', '部署机上的 PowerShell 台本（要 kubectl/docker 与目标集群凭据），CI runner 上没有这些环境'],
     ['scripts/v2/blue-green-deploy.ps1', '切换窗口的人工执行台本：真流量切换动作，绝不允许由 CI 自动触发'],
-    ['scripts/v2/rollback-green.ps1', '回滚台本，同上'],
+    // rollback-green.ps1 已随 V1 发布遗产清理删除（2026-10-13 核实仓库无此文件），原"回滚台本"豁免随之摘除。
 ]);
 /** Node 内置模块名（不带 `node:` 前缀时无法与同名 npm 包区分，G4 用它点名）。 */
 const BUILTIN_NAMES = new Set(['assert', 'async_hooks', 'buffer', 'child_process', 'crypto', 'constants',

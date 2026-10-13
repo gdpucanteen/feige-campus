@@ -265,3 +265,57 @@ describe('v2 骑手入驻页 · 已入驻', () => {
     wrapper.unmount()
   })
 })
+
+describe('v2 骑手入驻页 · 已驳回（P0-1 驳回→补件重提闭环）', () => {
+  it('被驳回骑手：资格卡展示驳回原因与重提提示，隐藏档案卡，展示补件重提表单', async () => {
+    trade.getMyRiderProfile.mockResolvedValue(riderProfile({ state: 'DENIED' }))
+    trade.getMyRiderEligibility.mockResolvedValue(eligibility({
+      eligible: false,
+      deniedReason: '证件缺失，不予通过',
+      requiredDocuments: ['STUDENT_CARD', 'ID_CARD'],
+      riderTermsVersion: 'rider-terms-v2',
+    }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as RiderVm
+    expect(vm.phase).toBe('success')
+    // 资格卡：驳回态文案 + 原因
+    expect(wrapper.text()).toContain('入驻申请已被驳回')
+    expect(wrapper.text()).toContain('驳回原因：证件缺失，不予通过')
+    // 档案卡被隐藏（已入驻但驳回态不展示"我的骑手档案/编辑档案"）
+    expect(wrapper.text()).not.toContain('我的骑手档案')
+    expect(wrapper.text()).not.toContain('编辑档案')
+    // 补件重提表单展示，按钮文案明确为"重新提交"
+    expect(wrapper.text()).toContain('入驻材料')
+    expect(wrapper.text()).toContain('重新提交入驻申请')
+    wrapper.unmount()
+  })
+
+  it('驳回态重提：提交走 submitMyRiderEligibility，成功后按服务端最新事实刷新（deniedReason 清除→回到审核中）', async () => {
+    trade.getMyRiderProfile.mockResolvedValue(riderProfile({ state: 'DENIED' }))
+    trade.getMyRiderEligibility.mockResolvedValue(eligibility({
+      eligible: false, deniedReason: '证件缺失，不予通过', requiredDocuments: [], riderTermsVersion: 'rider-terms-v2',
+    }))
+    mediaApi.uploadMediaFile.mockResolvedValue({ id: 'md-sc-1' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as RiderVm
+    await vm.uploadDoc('STUDENT_CARD', 'tmp://student.jpg')
+    vm.acceptedTerms = true
+
+    // 提交后服务端清除驳回：档案回到 PENDING、资格不再带 deniedReason
+    trade.getMyRiderProfile.mockResolvedValue(riderProfile({ state: 'PENDING' }))
+    trade.getMyRiderEligibility.mockResolvedValue(eligibility({ eligible: false, requiredDocuments: [], riderTermsVersion: 'rider-terms-v2' }))
+    trade.submitMyRiderEligibility.mockResolvedValue(eligibility({ eligible: false, submittedDocuments: ['STUDENT_CARD'], riderTermsVersion: 'rider-terms-v2' }))
+
+    await vm.submitEligibility()
+    await flushPromises()
+    expect(trade.submitMyRiderEligibility).toHaveBeenCalledWith(expect.objectContaining({
+      documents: [{ type: 'STUDENT_CARD', mediaId: 'md-sc-1' }],
+      acceptedTermsVersion: 'rider-terms-v2',
+    }))
+    expect(vm.submitOk).toBe(true)
+    // 刷新后不再展示驳回态，档案卡恢复
+    expect(wrapper.text()).not.toContain('入驻申请已被驳回')
+    expect(wrapper.text()).toContain('我的骑手档案')
+    wrapper.unmount()
+  })
+})

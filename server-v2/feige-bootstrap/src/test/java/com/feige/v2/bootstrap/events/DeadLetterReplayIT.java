@@ -53,6 +53,7 @@ import com.feige.v2.money.domain.payment.PaymentChannel;
 import com.feige.v2.kernel.money.Money;
 import com.feige.v2.platform.event.DeadLetterEntry;
 import com.feige.v2.platform.event.DeadLetterReplayService;
+import com.feige.v2.platform.event.EventBusMetrics;
 import com.feige.v2.platform.event.InboxConsumerTemplate;
 import com.feige.v2.platform.event.InboxEventDispatcher;
 import com.feige.v2.testutil.V2TestSchemas;
@@ -128,7 +129,7 @@ class DeadLetterReplayIT {
         poisonEventIds = ConcurrentHashMap.newKeySet();
 
         // maxAttempts=2：第一次失败 RETRY，第二次重投进来即判死信，IT 不必真等 5 次投递
-        var template = new InboxConsumerTemplate(inbox, deadLetters, TimeProvider.system(), 2);
+        var template = new InboxConsumerTemplate(inbox, deadLetters, TimeProvider.system(), 2, EventBusMetrics.noop());
         dispatcher = new InboxEventDispatcher(template,
                 Map.of(WORK_QUEUE, Map.of(EventKind.PAYMENT_SUCCEEDED.eventType(),
                         (InboxConsumerTemplate.BusinessHandler) envelope -> {

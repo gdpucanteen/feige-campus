@@ -31,14 +31,22 @@ public interface DirectMessageRepository {
     /** 未投递（离线）消息：实现方按 recipient + delivered_at is null 检索。 */
     List<DirectMessage> undeliveredFor(PublicId recipientId, int limit);
 
+    /**
+     * 指定会话内某参与者的未投递消息（按 ID 升序）：重连补发单会话时用，避免拉全用户所有会话的
+     * 未投递消息再内存过滤（P4 性能优化）。语义同 {@link #undeliveredFor}，但 SQL 层直接
+     * {@code conversation_id = ?} 收敛，不再 JOIN 会话表判断参与者。
+     */
+    List<DirectMessage> undeliveredInConversation(PublicId conversationId, PublicId recipientId, int limit);
+
     long unreadCount(PublicId conversationId, PublicId participantId, Instant lastReadAt);
 
     /** 批量置已读：位点推进与消息状态由同一条 UPDATE 完成，避免两次写之间出现"未读但已读位点已前进"。 */
     int markConversationRead(PublicId conversationId, PublicId readerId, Instant readAt);
 
     /**
-     * 会话内某发送方的在架消息数（未撤回、未销毁）：陌生消息请求态的 3 条硬闸计数
-     * （{@code ErrorCode.DM_REQUEST_LIMIT}），撤回不释放名额（Threads 口径：已发出的请求不因撤回返还）。
+     * 会话内某发送方已发出的消息数（含撤回、不含已销毁）：陌生消息请求态的 3 条硬闸计数
+     * （{@code ErrorCode.DM_REQUEST_LIMIT}）。撤回不释放名额（Threads 口径：已发出的请求不因
+     * 撤回返还，防止骚扰者撤回重发绕过限制）；90 天销毁的消息历史事实已清除才不计入。
      */
     long countActiveBySender(PublicId conversationId, PublicId senderId);
 

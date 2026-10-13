@@ -11,6 +11,7 @@ import com.feige.v2.infrastructure.event.JacksonEventCodec;
 import com.feige.v2.infrastructure.rabbit.RabbitEventConsumer;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.platform.event.EventBusMetrics;
 import com.feige.v2.platform.event.InboxConsumerTemplate;
 import com.feige.v2.platform.event.InboxEventDispatcher;
 import com.feige.v2.platform.port.DeadLetterRepository;
@@ -95,7 +96,7 @@ class V2EventConsumerConfigurationTest {
     /** 只登记搜索队列：本用例测的是容器口径，不是路由表。 */
     private static InboxEventDispatcher dispatcher() {
         InboxConsumerTemplate template = new InboxConsumerTemplate(mock(InboxRepository.class),
-                mock(DeadLetterRepository.class), TimeProvider.system(), 5);
+                mock(DeadLetterRepository.class), TimeProvider.system(), 5, EventBusMetrics.noop());
         return new InboxEventDispatcher(template, Map.of(SEARCH_QUEUE,
                 Map.of("search.indexUpsert", envelope -> "guarded")));
     }

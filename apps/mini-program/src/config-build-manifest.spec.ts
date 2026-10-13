@@ -14,6 +14,8 @@ const appConfigSource = readFileSync(
   'utf8',
 )
 
+const configIndexSource = readFileSync(resolve(process.cwd(), 'config', 'index.ts'), 'utf8')
+
 const sourceRoot = resolve(process.cwd(), 'src')
 
 /** 主包页面：`pages: [...]` 里以 v2/pages/ 开头的条目。 */
@@ -58,6 +60,34 @@ describe('mini-program build manifest (V2-only, 分包时代)', () => {
     for (const page of subPackagePages) {
       expect(existsSync(resolve(sourceRoot, `${page}.vue`)), page).toBe(true)
     }
+  })
+
+  // H5 标题串页（P2-4）：Taro 4 的 H5 navigation-bar 在页面没有 navigationBarTitleText 时
+  // 沿用 document.title，而 document.title 是上一页写进去的 → 返回栏标题显示上一页的名字。
+  // 缺失的配置不会让构建失败（definePageConfig 是可选的），只能靠这条清单守卫兜住。
+  it('注册的每个页面都有 index.config.ts 且声明了 navigationBarTitleText', () => {
+    const missingConfig = allRegisteredPages.filter(
+      (page) => !existsSync(resolve(sourceRoot, `${page}.config.ts`)),
+    )
+    expect(missingConfig).toEqual([])
+
+    const missingTitle = allRegisteredPages.filter((page) => {
+      const configPath = resolve(sourceRoot, `${page}.config.ts`)
+      if (!existsSync(configPath)) return true
+      return !/navigationBarTitleText\s*:/.test(readFileSync(configPath, 'utf8'))
+    })
+    expect(missingTitle).toEqual([])
+  })
+
+  it('config/ 目录已纳入 h5 与 mini 的 compile.include（src→config 的 TS 导入必须走 babel-loader）', () => {
+    // Taro 的 script 规则 include 默认只覆盖 sourceDir(=src)：src/app.ts 引用
+    // config/h5-routes.ts 时，落在 src 外的 .ts 被 webpack 当纯 JS 解析，
+    // `as const` / 类型注解当场 ModuleParseError（2026-10-13 实测构建红，
+    // Compiled with some errors, Unexpected token (14:69)）。
+    // 官方扩展点是 compile.include；一旦被删回去，构建到 92% 才炸，极难定位，
+    // 所以在这里钉死：h5 与 mini 两端各有一份 path.resolve(__dirname)。
+    const occurrences = configIndexSource.match(/path\.resolve\(__dirname\),/g) ?? []
+    expect(occurrences.length).toBeGreaterThanOrEqual(2)
   })
 
   it('不残留 V1 页面注册痕迹', () => {

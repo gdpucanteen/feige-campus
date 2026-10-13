@@ -15,8 +15,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.feige.v2.contracts.access.ViewerAccess;
 import com.feige.v2.identity.application.TenantApplicationService;
 import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.platform.media.MediaApplicationService;
 import com.feige.v2.platform.media.MediaObject;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -287,5 +289,124 @@ class V2MediaControllerTest {
                 .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
 
         verify(media, never()).storeProxiedUpload(any(), any(), any());
+    }
+
+    // ------------------------------------------------------------------ POST /media/download-urls
+
+    @Test
+    @DisplayName("批量取链：全部成功 → urls 逐条映射，rejected 为空数组（不是 null）")
+    void batchDownloadUrlsIssuesAll() throws Exception {
+        when(media.issueDownloadUrls(any(), any(ViewerAccess.class)))
+                .thenReturn(batch(List.of(new MediaApplicationService.IssuedUrl(V2MediaEndpointHarness.MEDIA,
+                                V2MediaEndpointHarness.signedUrl())),
+                        List.of()));
+
+        mvc.perform(post("/api/v2/media/download-urls")
+                        .header("Authorization", "Bearer student-token")
+                        .contentType("application/json")
+                        .content("{\"mediaIds\":[\"" + V2MediaEndpointHarness.MEDIA.value() + "\"]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.urls").isMap())
+                .andExpect(jsonPath("$.urls." + V2MediaEndpointHarness.MEDIA.value() + ".url")
+                        .value(V2MediaEndpointHarness.SIGNED_URL))
+                .andExpect(jsonPath("$.urls." + V2MediaEndpointHarness.MEDIA.value() + ".expiresAt")
+                        .value(V2MediaEndpointHarness.ISO_URL_EXPIRES))
+                .andExpect(jsonPath("$.rejected").isArray())
+                .andExpect(jsonPath("$.rejected").isEmpty())
+                // 凭据不外泄：批量也不许把 aclVersion / signature 带出去
+                .andExpect(jsonPath("$.urls." + V2MediaEndpointHarness.MEDIA.value() + ".aclVersion").doesNotExist())
+                .andExpect(jsonPath("$.urls." + V2MediaEndpointHarness.MEDIA.value() + ".signature").doesNotExist());
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<PublicId>> ids = ArgumentCaptor.forClass(List.class);
+        verify(media).issueDownloadUrls(ids.capture(), any(ViewerAccess.class));
+        assertThat(ids.getValue()).containsExactly(V2MediaEndpointHarness.MEDIA);
+    }
+
+    @Test
+    @DisplayName("批量取链：部分失败只进 rejected，其余照常签发（首屏一张坏图不带垮整批）")
+    void batchDownloadUrlsRejectsOnlyTheBadOne() throws Exception {
+        PublicId good = PublicId.random();
+        PublicId bad = PublicId.random();
+        when(media.issueDownloadUrls(any(), any(ViewerAccess.class)))
+                .thenReturn(batch(List.of(new MediaApplicationService.IssuedUrl(good,
+                                V2MediaEndpointHarness.signedUrl())),
+                        List.of(new MediaApplicationService.RejectedMedia(bad, ErrorCode.CONTENT_DELETED))));
+
+        mvc.perform(post("/api/v2/media/download-urls")
+                        .header("Authorization", "Bearer student-token")
+                        .contentType("application/json")
+                        .content("{\"mediaIds\":[\"" + good.value() + "\",\"" + bad.value() + "\"]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.urls." + good.value() + ".url").value(V2MediaEndpointHarness.SIGNED_URL))
+                .andExpect(jsonPath("$.urls." + bad.value()).doesNotExist())
+                .andExpect(jsonPath("$.rejected[0].mediaId").value(bad.value()))
+                .andExpect(jsonPath("$.rejected[0].errorCode").value("CONTENT_DELETED"));
+
+        // 契约要求 urls 与 rejected 合起来穷尽入参：这里 1 + 1 = 2，谁也不许多谁也不许少。
+        verify(media).issueDownloadUrls(any(), any(ViewerAccess.class));
+    }
+
+    @Test
+    @DisplayName("批量取链：mediaIds 为空 → 400，不喂给服务层（服务层另有自己的守卫）")
+    void batchDownloadUrlsRejectsEmptyList() throws Exception {
+        mvc.perform(post("/api/v2/media/download-urls")
+                        .header("Authorization", "Bearer student-token")
+                        .contentType("application/json")
+                        .content("{\"mediaIds\":[]}"))
+                .andExpect(status().isBadRequest());
+
+        verify(media, never()).issueDownloadUrls(any(), any());
+    }
+
+    @Test
+    @DisplayName("批量取链：单条 ID 不是 UUIDv7 → 400 整批拒，不把坏 ID 混进好批次")
+    void batchDownloadUrlsRejectsMalformedId() throws Exception {
+        mvc.perform(post("/api/v2/media/download-urls")
+                        .header("Authorization", "Bearer student-token")
+                        .contentType("application/json")
+                        .content("{\"mediaIds\":[\"" + V2MediaEndpointHarness.MEDIA.value() + "\",\"not-a-uuid\"]}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+
+        verify(media, never()).issueDownloadUrls(any(), any());
+    }
+
+    @Test
+    @DisplayName("批量取链：超过 50 条上限 → 400（契约 maxItems，服务端同一常量）")
+    void batchDownloadUrlsRejectsAboveCap() throws Exception {
+        StringBuilder body = new StringBuilder("{\"mediaIds\":[");
+        for (int i = 0; i < MediaApplicationService.MAX_BATCH_DOWNLOAD_URLS + 1; i++) {
+            if (i > 0) {
+                body.append(',');
+            }
+            body.append('"').append(PublicId.random().value()).append('"');
+        }
+        body.append("]}");
+
+        mvc.perform(post("/api/v2/media/download-urls")
+                        .header("Authorization", "Bearer student-token")
+                        .contentType("application/json")
+                        .content(body.toString()))
+                .andExpect(status().isBadRequest());
+
+        verify(media, never()).issueDownloadUrls(any(), any());
+    }
+
+    @Test
+    @DisplayName("批量取链要求登录：匿名 401，不落进批量签发")
+    void batchDownloadUrlsRequiresAuthentication() throws Exception {
+        mvc.perform(post("/api/v2/media/download-urls")
+                        .contentType("application/json")
+                        .content("{\"mediaIds\":[\"" + V2MediaEndpointHarness.MEDIA.value() + "\"]}"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
+
+        verify(media, never()).issueDownloadUrls(any(), any());
+    }
+
+    private static MediaApplicationService.BatchDownloadUrls batch(
+            List<MediaApplicationService.IssuedUrl> issued, List<MediaApplicationService.RejectedMedia> rejected) {
+        return new MediaApplicationService.BatchDownloadUrls(issued, rejected);
     }
 }

@@ -8,7 +8,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { V2ApiError } from '../../services/api/client'
 
-const { taro, trade, content, identity } = vi.hoisted(() => ({
+const { taro, trade, content, identity, media } = vi.hoisted(() => ({
   taro: {
     getCurrentInstance: vi.fn(),
     getStorageSync: vi.fn(),
@@ -20,6 +20,7 @@ const { taro, trade, content, identity } = vi.hoisted(() => ({
     navigateBack: vi.fn(),
     requestPayment: vi.fn(),
     previewImage: vi.fn(),
+    chooseMedia: vi.fn(),
     setClipboardData: vi.fn(),
     useDidShow: vi.fn(),
     usePullDownRefresh: vi.fn(),
@@ -44,6 +45,7 @@ const { taro, trade, content, identity } = vi.hoisted(() => ({
     shipSecondhandOrder: vi.fn(),
     completeSecondhandOrder: vi.fn(),
     openSecondhandArbitration: vi.fn(),
+    submitSecondhandArbitrationEvidence: vi.fn(),
     paySecondhandOrder: vi.fn(),
     rateSecondhandOrder: vi.fn(),
     listSecondhandOrderRatings: vi.fn(),
@@ -66,12 +68,17 @@ const { taro, trade, content, identity } = vi.hoisted(() => ({
   identity: {
     me: vi.fn(),
   },
+  media: {
+    // 举证卡片：先上传成媒体再拿 mediaId 当 fileReference
+    uploadMediaFile: vi.fn(),
+  },
 }))
 
 vi.mock('@tarojs/taro', () => ({ default: taro }))
 vi.mock('../../services/api/trade', () => trade)
 vi.mock('../../services/api/content', () => content)
 vi.mock('../../services/api/identity', () => identity)
+vi.mock('../../services/api/media', () => media)
 
 function apiError(code: string, message: string, httpStatus = 409): V2ApiError {
   return new V2ApiError({
@@ -183,6 +190,11 @@ type ShVm = {
   handleShip: (order: Record<string, unknown>) => Promise<void>
   handleComplete: (order: Record<string, unknown>) => Promise<void>
   handleArbitration: (order: Record<string, unknown>) => Promise<void>
+  evidenceFormOf: (orderId: string) => { fileReference: string; fileName: string; description: string; uploading: boolean; error: string }
+  canSubmitEvidence: (order: Record<string, unknown>) => boolean
+  chooseEvidence: (order: Record<string, unknown>) => void
+  uploadEvidence: (order: Record<string, unknown>, filePath: string) => Promise<void>
+  submitEvidence: (order: Record<string, unknown>) => Promise<void>
   ratingFormOf: (orderId: string) => { score: number; communication: number; itemAccuracy: number; handoff: number; comment: string }
   ratingStateOf: (orderId: string) => string
   ratingErrorOf: (orderId: string) => string
@@ -1367,6 +1379,105 @@ describe('v2 订单详情粘性动作栏（对标闲鱼详情底栏）', () => {
     await flushPromises()
     expect(vm.view).toBe('listing')
     expect(vm.activeOrder?.state).toBe('SHIPPED')
+    wrapper.unmount()
+  })
+})
+
+describe('v2 二手交易页 · 仲裁举证（P2-3 前端接入）', () => {
+  it('举证入口只在「已立案（OPEN）且带着案号」时出现：未立案/已结案/缺案号都不给', async () => {
+    trade.listSecondhandOrders.mockResolvedValue(page([
+      shOrder({ id: 'so-open', state: 'REFUND_REQUESTED', arbitrationState: 'OPEN', arbitrationCaseId: 'case-1' }),
+      shOrder({ id: 'so-none', state: 'REFUND_REQUESTED', arbitrationState: 'NONE' }),
+      shOrder({ id: 'so-done', state: 'REFUND_REQUESTED', arbitrationState: 'RESOLVED', arbitrationCaseId: 'case-2' }),
+      shOrder({ id: 'so-orphan', state: 'REFUND_REQUESTED', arbitrationState: 'OPEN' }),
+    ]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ShVm
+    await vm.switchTab('BUYER')
+    await flushPromises()
+    expect(vm.canSubmitEvidence(vm.visibleOrders[0] ?? {})).toBe(true)
+    expect(vm.canSubmitEvidence(vm.visibleOrders[1] ?? {}), '未立案没有可举证的案子').toBe(false)
+    expect(vm.canSubmitEvidence(vm.visibleOrders[2] ?? {}), '已结案不在举证窗口内').toBe(false)
+    expect(vm.canSubmitEvidence(vm.visibleOrders[3] ?? {}), 'OPEN 但缺案号 = 无案子凭据，不给入口').toBe(false)
+    wrapper.unmount()
+  })
+
+  it('未上传图片就提交：拦在本地，不发请求', async () => {
+    trade.listSecondhandOrders.mockResolvedValue(page([
+      shOrder({ id: 'so-open', state: 'REFUND_REQUESTED', arbitrationState: 'OPEN', arbitrationCaseId: 'case-1' }),
+    ]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ShVm
+    await vm.switchTab('BUYER')
+    await flushPromises()
+    await vm.submitEvidence(vm.visibleOrders[0] ?? {})
+    expect(trade.submitSecondhandArbitrationEvidence).not.toHaveBeenCalled()
+    expect(vm.actionOk).toBe(false)
+    expect(vm.feedback).toContain('请先选择并上传证据图片')
+    wrapper.unmount()
+  })
+
+  it('上传图片 → 提交：fileReference 取媒体 ID、说明随行；成功后表单清空', async () => {
+    trade.listSecondhandOrders.mockResolvedValue(page([
+      shOrder({ id: 'so-open', state: 'REFUND_REQUESTED', arbitrationState: 'OPEN', arbitrationCaseId: 'case-1' }),
+    ]))
+    media.uploadMediaFile.mockResolvedValue({ id: 'media-9', mimeType: 'image/png' })
+    trade.submitSecondhandArbitrationEvidence.mockResolvedValue(
+      shOrder({ id: 'so-open', state: 'REFUND_REQUESTED', arbitrationState: 'OPEN', arbitrationCaseId: 'case-1' }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ShVm
+    await vm.switchTab('BUYER')
+    await flushPromises()
+
+    await vm.uploadEvidence(vm.visibleOrders[0] ?? {}, '/tmp/evidence.png')
+    expect(media.uploadMediaFile).toHaveBeenCalledWith({ filePath: '/tmp/evidence.png', purpose: 'CONTENT_IMAGE' })
+    expect(vm.evidenceFormOf('so-open').fileReference).toBe('media-9')
+
+    vm.evidenceFormOf('so-open').description = '包装破损照片'
+    await vm.submitEvidence(vm.visibleOrders[0] ?? {})
+    await flushPromises()
+    expect(trade.submitSecondhandArbitrationEvidence).toHaveBeenCalledWith('so-open', 'case-1', {
+      fileReference: 'media-9',
+      description: '包装破损照片',
+    }, expect.anything())
+    expect(vm.actionOk).toBe(true)
+    expect(vm.feedback).toBe('证据已提交')
+    expect(vm.evidenceFormOf('so-open').fileReference, '提交成功后表单清空').toBe('')
+    wrapper.unmount()
+  })
+
+  it('说明是可选分量：留空时不带空串；窗口关闭 409 如实播报', async () => {
+    trade.listSecondhandOrders.mockResolvedValue(page([
+      shOrder({ id: 'so-open', state: 'REFUND_REQUESTED', arbitrationState: 'OPEN', arbitrationCaseId: 'case-1' }),
+    ]))
+    media.uploadMediaFile.mockResolvedValue({ id: 'media-9', mimeType: 'image/png' })
+    trade.submitSecondhandArbitrationEvidence.mockRejectedValueOnce(apiError('EVIDENCE_WINDOW_CLOSED', '举证窗口已关闭'))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ShVm
+    await vm.switchTab('BUYER')
+    await flushPromises()
+    await vm.uploadEvidence(vm.visibleOrders[0] ?? {}, '/tmp/e.png')
+    await vm.submitEvidence(vm.visibleOrders[0] ?? {})
+    await flushPromises()
+    const body = trade.submitSecondhandArbitrationEvidence.mock.calls[0]?.[2] as Record<string, unknown>
+    expect('description' in body, '空说明不得下发空串').toBe(false)
+    expect(vm.actionOk).toBe(false)
+    expect(vm.feedback).toContain('举证窗口已关闭')
+    wrapper.unmount()
+  })
+
+  it('上传失败：不留半个 fileReference，给出可读失败文案', async () => {
+    trade.listSecondhandOrders.mockResolvedValue(page([
+      shOrder({ id: 'so-open', state: 'REFUND_REQUESTED', arbitrationState: 'OPEN', arbitrationCaseId: 'case-1' }),
+    ]))
+    media.uploadMediaFile.mockRejectedValueOnce(apiError('OBJECT_STORAGE_UNAVAILABLE', '对象存储未装配', 503))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ShVm
+    await vm.switchTab('BUYER')
+    await flushPromises()
+    await vm.uploadEvidence(vm.visibleOrders[0] ?? {}, '/tmp/e.png')
+    expect(vm.evidenceFormOf('so-open').fileReference).toBe('')
+    expect(vm.evidenceFormOf('so-open').error).toContain('对象存储未装配')
     wrapper.unmount()
   })
 })

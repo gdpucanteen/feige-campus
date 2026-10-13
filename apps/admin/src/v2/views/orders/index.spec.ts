@@ -236,4 +236,104 @@ describe('订单管理页（V2）', () => {
     expect(wrapper.vm.list.rows.value).toHaveLength(2)
     wrapper.unmount()
   })
+
+  it('仲裁裁决：案号与裁决结论缺一不发；退款类结论带金额，body 与契约七分量一致', async () => {
+    const wrapper = await mountPage()
+    openAndFill(wrapper, 'RULE_ARBITRATION')
+
+    // 缺案号 → 拦在本地
+    await wrapper.vm.confirm()
+    expect(mockAdminApi.actOnOrder).not.toHaveBeenCalled()
+    expect(mockElMessage.warning).toHaveBeenCalledWith(expect.stringContaining('案号'))
+
+    // 有案号、缺裁决结论 → 仍不发
+    wrapper.vm.caseId = '0197cccc-7bbb-7ccc-8ddd-eeeeffff00c1'
+    await wrapper.vm.confirm()
+    expect(mockAdminApi.actOnOrder).not.toHaveBeenCalled()
+    expect(mockElMessage.warning).toHaveBeenLastCalledWith(expect.stringContaining('裁决结论'))
+
+    // 补齐结论与金额（整数分，含空白）→ 发出
+    wrapper.vm.ruling = 'REFUND_PARTIAL'
+    wrapper.vm.amountMinor = ' 800 '
+    await wrapper.vm.confirm()
+    await flushPromises()
+    expect(mockAdminApi.actOnOrder).toHaveBeenCalledWith({
+      orderId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001',
+      bizType: 'SECONDHAND',
+      action: 'RULE_ARBITRATION',
+      reason: '仲裁成立，按工单编号 2026-0918 处置',
+      approvalId: APPROVAL,
+      caseId: '0197cccc-7bbb-7ccc-8ddd-eeeeffff00c1',
+      ruling: 'REFUND_PARTIAL',
+      amountMinor: 800,
+      currency: 'CNY',
+    })
+    wrapper.unmount()
+  })
+
+  it('非退款类裁决（驳回/继续履行/放款）不得携带 amountMinor —— 带了服务端按"不产生退款"400', async () => {
+    const wrapper = await mountPage()
+    for (const ruling of ['DISMISS_CLAIM', 'CONTINUE_PERFORMANCE', 'RELEASE_ESCROW'] as const) {
+      mockAdminApi.actOnOrder.mockClear()
+      openAndFill(wrapper, 'RULE_ARBITRATION')
+      wrapper.vm.caseId = '0197cccc-7bbb-7ccc-8ddd-eeeeffff00c1'
+      // 金额框此时不该影响请求：金额默认是订单全额，仍不得进入 body
+      wrapper.vm.amountMinor = String(row().amountMinor)
+      wrapper.vm.ruling = ruling
+      await wrapper.vm.confirm()
+      await flushPromises()
+      const body = mockAdminApi.actOnOrder.mock.calls[0][0]
+      expect(body.ruling, ruling).toBe(ruling)
+      expect('amountMinor' in body, ruling).toBe(false)
+      expect('currency' in body, ruling).toBe(false)
+    }
+    wrapper.unmount()
+  })
+
+  it('执行裁决：只带案号（裁决结论与金额都不属于这一格）', async () => {
+    const wrapper = await mountPage()
+    openAndFill(wrapper, 'EXECUTE_ARBITRATION')
+    wrapper.vm.caseId = '0197cccc-7bbb-7ccc-8ddd-eeeeffff00c1'
+    await wrapper.vm.confirm()
+    await flushPromises()
+    const body = mockAdminApi.actOnOrder.mock.calls[0][0]
+    expect(body.action).toBe('EXECUTE_ARBITRATION')
+    expect(body.caseId).toBe('0197cccc-7bbb-7ccc-8ddd-eeeeffff00c1')
+    expect('ruling' in body).toBe(false)
+    expect('amountMinor' in body).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('裁决退款额与强制退款同口径：小数/零/超额一律拦在本地', async () => {
+    const wrapper = await mountPage()
+    for (const input of ['12.5', '0', '5001']) {
+      mockAdminApi.actOnOrder.mockClear()
+      openAndFill(wrapper, 'RULE_ARBITRATION', { amountMinor: input })
+      wrapper.vm.caseId = '0197cccc-7bbb-7ccc-8ddd-eeeeffff00c1'
+      wrapper.vm.ruling = 'REFUND_FULL'
+      await wrapper.vm.confirm()
+      expect(mockAdminApi.actOnOrder, input).not.toHaveBeenCalled()
+    }
+    wrapper.unmount()
+  })
+
+  it('跑腿行没有仲裁用例：两枚仲裁按钮按住（服务端对该 bizType 直接 400）；二手行可用', async () => {
+    const wrapper = await mountPage()
+    expect(wrapper.vm.isOrderActionBlocked('RULE_ARBITRATION', 'ERRAND')).toBe(true)
+    expect(wrapper.vm.isOrderActionBlocked('EXECUTE_ARBITRATION', 'ERRAND')).toBe(true)
+    expect(wrapper.vm.isOrderActionBlocked('RULE_ARBITRATION', 'SECONDHAND')).toBe(false)
+    expect(wrapper.vm.isOrderActionBlocked('EXECUTE_ARBITRATION', 'SECONDHAND')).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('重新打开弹窗时案号与裁决结论被清空（不把上一单的案号带进这一单）', async () => {
+    const wrapper = await mountPage()
+    openAndFill(wrapper, 'RULE_ARBITRATION')
+    wrapper.vm.caseId = '0197cccc-7bbb-7ccc-8ddd-eeeeffff00c1'
+    wrapper.vm.ruling = 'REFUND_FULL'
+    wrapper.vm.openAction(wrapper.vm.list.rows.value[0], 'EXECUTE_ARBITRATION')
+    expect(wrapper.vm.caseId).toBe('')
+    expect(wrapper.vm.ruling).toBe('')
+    wrapper.unmount()
+  })
 })

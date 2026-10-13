@@ -398,6 +398,64 @@ class CommerceV18AdaptersIT {
         assertThat(rows).as("撤回与重投都不新增行：同类型永远一行当前记录").isEqualTo(2);
     }
 
+    // ------------------------------------------------------------------ 骑手驳回 / 重新审核（P0-1 真库）
+
+    @Test
+    @DisplayName("骑手驳回 CAS：待审可驳回并落 denied_*、版本进格；重复驳回输；补件 clearDenial 回待审；已审批档案不可驳回")
+    void riderDenialCasGuardsAndReAudit() {
+        long tenant = 9521L;
+        PublicId rider = PublicId.random();
+        PublicId admin = PublicId.random();
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        assertThat(riderProfiles.insert(RiderSelfService.enroll(rider, tenant, List.of("东门"),
+                null, false, null, now))).isTrue();
+
+        RiderProfile pending = riderProfiles.findByRider(tenant, rider).orElseThrow();
+        assertThat(pending.stateAt(now)).isEqualTo(RiderProfile.State.PENDING);
+
+        // ① 待审档案：setDenial 谓词 approved_at IS NULL AND denied_at IS NULL；平台半区写。
+        assertThat(riderProfiles.setDenial(tenant, rider, admin, "证件照片不清晰", now, pending.version()))
+                .as("待审档案可驳回").isTrue();
+        RiderProfile denied = riderProfiles.findByRider(tenant, rider).orElseThrow();
+        assertThat(denied.stateAt(now)).isEqualTo(RiderProfile.State.DENIED);
+        assertThat(denied.qualification().deniedAt()).isNotNull();
+        assertThat(denied.qualification().deniedReason()).isEqualTo("证件照片不清晰");
+        assertThat(denied.qualification().deniedBy()).isEqualTo(admin);
+        assertThat(denied.version()).as("驳回是平台半区一次写，版本进一格").isEqualTo(2L);
+
+        // ② 重复驳回：denied_at 已非空 → 谓词失败，且不覆盖驳回人/原因。
+        assertThat(riderProfiles.setDenial(tenant, rider, PublicId.random(), "二次驳回", now, denied.version()))
+                .as("已驳回档案重复驳回必须输").isFalse();
+        RiderProfile stillDenied = riderProfiles.findByRider(tenant, rider).orElseThrow();
+        assertThat(stillDenied.qualification().deniedReason()).isEqualTo("证件照片不清晰");
+        assertThat(stillDenied.qualification().deniedBy()).isEqualTo(admin);
+        assertThat(stillDenied.version()).isEqualTo(2L);
+
+        // ③ 补件重新审核：clearDenial 谓词 denied_at IS NOT NULL，清回 PENDING。
+        assertThat(riderProfiles.clearDenial(tenant, rider, now, stillDenied.version()))
+                .as("补件清除驳回回待审").isTrue();
+        RiderProfile reaudited = riderProfiles.findByRider(tenant, rider).orElseThrow();
+        assertThat(reaudited.stateAt(now)).isEqualTo(RiderProfile.State.PENDING);
+        assertThat(reaudited.qualification().deniedAt()).isNull();
+        assertThat(reaudited.qualification().deniedReason()).isNull();
+        assertThat(reaudited.qualification().deniedBy()).isNull();
+        assertThat(reaudited.version()).isEqualTo(3L);
+
+        // ④ 已审批档案不可驳回：另一骑手先审批，再 setDenial 必须输（谓词 approved_at IS NULL 失效）。
+        long tenant2 = 9522L;
+        PublicId approvedRider = PublicId.random();
+        assertThat(riderProfiles.insert(RiderSelfService.enroll(approvedRider, tenant2, List.of("南门"),
+                null, false, null, now))).isTrue();
+        RiderProfile fresh = riderProfiles.findByRider(tenant2, approvedRider).orElseThrow();
+        jdbc.update("UPDATE errand_rider_profile SET approved_at = ? WHERE account_id = ?",
+                utc(now), bytes(approvedRider));
+        assertThat(riderProfiles.setDenial(tenant2, approvedRider, admin, "审批后驳回", now, fresh.version()))
+                .as("已审批档案不可驳回（应走停用而非驳回）").isFalse();
+        RiderProfile notDenied = riderProfiles.findByRider(tenant2, approvedRider).orElseThrow();
+        assertThat(notDenied.qualification().deniedAt()).as("审批后驳回不得落库").isNull();
+        assertThat(notDenied.qualification().approvedAt()).isNotNull();
+    }
+
     // ------------------------------------------------------------------ 工具
 
     private record StateSpec(SecondhandListing.State state, long version) {

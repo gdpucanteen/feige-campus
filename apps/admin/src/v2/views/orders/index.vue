@@ -61,7 +61,7 @@
           <el-table-column :label="t('admin.v2.common.colCreatedAt')" min-width="140">
             <template #default="{ row }">{{ formatRfc3339(asRow(row).createdAt) }}</template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.common.colActions')" width="330" fixed="right">
+          <el-table-column :label="t('admin.v2.common.colActions')" width="520" fixed="right">
             <template #default="{ row }">
               <el-button
                 v-for="action in actions"
@@ -100,7 +100,20 @@
         <el-form-item :label="t('admin.v2.orders.labelReason')">
           <el-input v-model="reason" type="textarea" :rows="3" maxlength="500" :placeholder="t('admin.v2.orders.reasonPlaceholder')" />
         </el-form-item>
-        <el-form-item v-if="activeAction === 'FORCE_REFUND'" :label="t('admin.v2.orders.labelAmountMinor')">
+        <!-- 仲裁案号：裁决/执行都要按它寻址（契约 caseId）。列表行不下发它，故手工填并当场校验非空 -->
+        <el-form-item v-if="isArbitrationAction(activeAction)" label="仲裁案号 caseId">
+          <el-input v-model="caseId" placeholder="订单仲裁案的 caseId（小程序发起仲裁后，订单视图的 arbitrationCaseId）" />
+        </el-form-item>
+        <!-- 裁决结论：仅裁决动作需要；退款类结论必须同时给金额，其余结论带金额会被服务端 400 -->
+        <el-form-item v-if="activeAction === 'RULE_ARBITRATION'" label="裁决结论 ruling">
+          <el-select v-model="ruling" placeholder="选择裁决结论">
+            <el-option v-for="option in RULING_OPTIONS" :key="option.value" :value="option.value" :label="option.label" />
+          </el-select>
+        </el-form-item>
+        <el-form-item
+          v-if="activeAction === 'FORCE_REFUND' || (activeAction === 'RULE_ARBITRATION' && isRefundRuling(ruling))"
+          :label="t('admin.v2.orders.labelAmountMinor')"
+        >
           <el-input v-model="amountMinor" :placeholder="t('admin.v2.orders.amountPlaceholder')" />
         </el-form-item>
       </el-form>
@@ -145,7 +158,7 @@ import {
   orderStateTag,
   orderStateText,
 } from '../shared/format'
-import { describeActionFailure } from '../shared/errors'
+import { describeActionFailure, presentError } from '../shared/errors'
 import { useCursorList } from '../shared/useCursorList'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
 
@@ -154,18 +167,19 @@ type OrderRow = Schemas['AdminOrderRecord']
 type OrderAction = Schemas['AdminOrderActionRequest']['action']
 type BizType = Schemas['AdminOrderActionRequest']['bizType']
 
-const actions: OrderAction[] = ['FORCE_REFUND', 'FORCE_RELEASE_ESCROW', 'FORCE_COMPLETE', 'FORCE_CANCEL', 'CLOSE']
+const actions: OrderAction[] = ['FORCE_REFUND', 'FORCE_RELEASE_ESCROW', 'FORCE_COMPLETE', 'FORCE_CANCEL', 'CLOSE',
+  'RULE_ARBITRATION', 'EXECUTE_ARBITRATION']
 
 const { t } = useI18n()
 
 /**
  * 七格动作的文案全量登记（契约 {@code AdminOrderActionRequest.action} 七值）。
  *
- * <b>仲裁裁决 / 执行刻意不进上面渲染的 {@code actions}</b>：后端（V2AdminOrderController 的
- * {@code RULE_ARBITRATION} / {@code EXECUTE_ARBITRATION}）已装配，但这两格另需 {@code caseId}
- * 与 {@code ruling}（退款类裁决还要 {@code amountMinor}），本页弹窗目前只有审批号/理由/金额
- * 三个输入——把按钮放出去就是两个点了必然 400 的假按钮。等弹窗补上案号与裁决结论两格再接入，
- * 那时一并撤掉本注释里这句"刻意不进"。
+ * <b>仲裁裁决 / 执行本轮接入</b>：这两格另需 {@code caseId}（案号）与 {@code ruling}（裁决结论），
+ * 退款类裁决还要 {@code amountMinor}——弹窗先补齐这四格再放按钮，否则就是点了必然 400 的假按钮。
+ * 案号取自订单的仲裁案卷（小程序端"发起仲裁"后，订单视图的 {@code arbitrationCaseId}）：
+ * 本页的列表行不下发它（案卷是密文，读网关无法投影），所以弹窗里手工填、并当场校验非空。
+ * 跑腿行没有仲裁用例，服务端对该动作直接 400，故经能力登记表按住（见 shared/capability.ts）。
  */
 const ACTION_LABEL: Record<OrderAction, string> = {
   FORCE_REFUND: '强制退款',
@@ -176,6 +190,26 @@ const ACTION_LABEL: Record<OrderAction, string> = {
   RULE_ARBITRATION: '仲裁裁决',
   EXECUTE_ARBITRATION: '执行裁决',
 }
+
+type ArbitrationRuling = Schemas['ArbitrationRuling']
+
+/** 仲裁类动作：弹窗要多收案号（裁决再多收裁决结论，退款类结论另收金额）。 */
+const ARBITRATION_ACTIONS: readonly OrderAction[] = ['RULE_ARBITRATION', 'EXECUTE_ARBITRATION']
+
+/**
+ * 契约 {@code ArbitrationRuling} 五值全量映射（与 {@code ArbitrationCase.Ruling} 逐字同序）：
+ * 只有 REFUND_FULL / REFUND_PARTIAL 产生退款，其余三值携带 amountMinor 会被服务端 400 拒绝。
+ */
+const RULING_OPTIONS: readonly { value: ArbitrationRuling; label: string }[] = [
+  { value: 'CONTINUE_PERFORMANCE', label: '继续履行（不得退款）' },
+  { value: 'REFUND_FULL', label: '全额退款给买家' },
+  { value: 'REFUND_PARTIAL', label: '部分退款（剩余仍可放款）' },
+  { value: 'RELEASE_ESCROW', label: '直接放款给卖家' },
+  { value: 'DISMISS_CLAIM', label: '驳回申请' },
+]
+
+/** 产生退款的裁决结论：只有这两个可以且必须携带 amountMinor。 */
+const REFUND_RULINGS: readonly ArbitrationRuling[] = ['REFUND_FULL', 'REFUND_PARTIAL']
 
 /** 契约/服务端都不接受浮点分：这条正则在输入框层面先把非整数拦掉。 */
 const INTEGER_MINOR = /^\d+$/
@@ -220,6 +254,18 @@ const activeAction = ref<OrderAction | null>(null)
 const approvalId = ref('')
 const reason = ref('')
 const amountMinor = ref('')
+/** 仲裁案号：契约 caseId（裁决/执行必填）。列表行不下发它，弹窗里由管理员填入。 */
+const caseId = ref('')
+/** 裁决结论：契约 ruling（仅 RULE_ARBITRATION 必填）。 */
+const ruling = ref<ArbitrationRuling | ''>('')
+
+function isArbitrationAction(action: OrderAction | null): boolean {
+  return action !== null && ARBITRATION_ACTIONS.includes(action)
+}
+
+function isRefundRuling(value: ArbitrationRuling | ''): boolean {
+  return value !== '' && REFUND_RULINGS.includes(value)
+}
 
 const dialogTitle = computed(() => `${activeAction.value ? ACTION_LABEL[activeAction.value] : ''}`)
 const activeNotice = computed(() => {
@@ -240,12 +286,30 @@ function openAction(row: OrderRow, action: OrderAction): void {
   approvalId.value = ''
   reason.value = ''
   amountMinor.value = String(row.amountMinor)
+  caseId.value = ''
+  ruling.value = ''
   dialogVisible.value = true
 }
 
 /**
+ * 整数分金额校验（强制退款与"退款类裁决"共用同一口径）：
+ * 非整数分、非正数、超过订单额三类一律挡在本地，发出去只会换回 400。
+ */
+function parseAmountMinor(raw: string, row: OrderRow, label: string):
+{ ok: true; minor: number } | { ok: false; warning: string } {
+  const trimmed = raw.trim()
+  if (!INTEGER_MINOR.test(trimmed)) return { ok: false as const, warning: `${label}必须是整数分（禁止小数与负号）` }
+  const minor = Number(trimmed)
+  if (minor <= 0) return { ok: false as const, warning: `${label}必须大于 0` }
+  if (minor > row.amountMinor) {
+    return { ok: false as const, warning: `${label}不得超过订单金额 ${formatMoneyMinor(row.amountMinor, row.currency)}` }
+  }
+  return { ok: true as const, minor }
+}
+
+/**
  * 校验顺序即"先挡住必然 400/409 的那一类"：
- * approvalId → reason 长度 → 退款金额（整数分、不超订单金额、必须为正）。
+ * approvalId → reason 长度 → 仲裁案号/裁决结论 → 金额（整数分、不超订单金额、必须为正）。
  * 任一不过都直接返回，相位不会被带进 submitting。
  */
 function prepare(): { ok: true; body: Schemas['AdminOrderActionRequest'] } | { ok: false; warning: string } {
@@ -269,15 +333,29 @@ function prepare(): { ok: true; body: Schemas['AdminOrderActionRequest'] } | { o
     approvalId: approval,
   }
   if (action === 'FORCE_REFUND') {
-    const raw = amountMinor.value.trim()
-    if (!INTEGER_MINOR.test(raw)) return { ok: false as const, warning: '退款金额必须是整数分（禁止小数与负号）' }
-    const minor = Number(raw)
-    if (minor <= 0) return { ok: false as const, warning: '退款金额必须大于 0' }
-    if (minor > row.amountMinor) {
-      return { ok: false as const, warning: `退款金额不得超过订单金额 ${formatMoneyMinor(row.amountMinor, row.currency)}` }
-    }
-    body.amountMinor = minor
+    const amount = parseAmountMinor(amountMinor.value, row, '退款金额')
+    if (!amount.ok) return { ok: false as const, warning: amount.warning }
+    body.amountMinor = amount.minor
     body.currency = row.currency
+  }
+  if (isArbitrationAction(action)) {
+    const caseText = caseId.value.trim()
+    if (caseText === '') {
+      return { ok: false as const, warning: '仲裁裁决/执行必须填写案号 caseId（取自订单视图 arbitrationCaseId）' }
+    }
+    body.caseId = caseText
+    if (action === 'RULE_ARBITRATION') {
+      const chosen = ruling.value
+      if (chosen === '') return { ok: false as const, warning: '仲裁裁决必须选择裁决结论 ruling' }
+      body.ruling = chosen
+      // 只有退款类结论携带金额；其余三值带金额会被服务端按"不产生退款"400 拒回。
+      if (isRefundRuling(chosen)) {
+        const amount = parseAmountMinor(amountMinor.value, row, '裁决退款额')
+        if (!amount.ok) return { ok: false as const, warning: amount.warning }
+        body.amountMinor = amount.minor
+        body.currency = row.currency
+      }
+    }
   }
   return { ok: true as const, body }
 }
@@ -291,7 +369,16 @@ async function confirm(): Promise<void> {
   }
   const result = await list.runAction(() => actOnOrder(prepared.body))
   if (!result.ok) {
-    ElMessage.error(describeActionFailure(result.cause))
+    // 409/并发冲突 = 别人先动了这条订单：**先如实重拉列表，再说"已刷新"**。本页此前只弹提示
+    // 不重拉，配上错误层那句"（列表已刷新…）"就是对管理员说谎（P1-5）：他以为看到的是最新数据，
+    // 对着旧行再提交继续 409。与 sla-tasks / risk-appeals / withdrawals / verification-review 同做法。
+    // 非冲突路径不重拉、也不说"已刷新"——**事实性断言只在真的做过之后才说**。
+    if (presentError(result.cause).kind === 'conflict') {
+      await list.reload()
+      ElMessage.error('该订单已被他人处置或状态已变化，列表已刷新，请基于最新状态重新操作（本次未执行）')
+    } else {
+      ElMessage.error(describeActionFailure(result.cause))
+    }
     return
   }
   dialogVisible.value = false
@@ -322,7 +409,12 @@ defineExpose({
   approvalId,
   reason,
   amountMinor,
+  caseId,
+  ruling,
   actions,
+  RULING_OPTIONS,
+  isArbitrationAction,
+  isRefundRuling,
   shortId,
   refundedText,
   isOrderActionBlocked,

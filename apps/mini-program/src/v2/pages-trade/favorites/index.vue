@@ -58,6 +58,7 @@
           </view>
         </view>
         <view v-if="folderItemsLoadingMore" class="feige-more">正在加载更多条目…</view>
+        <view v-else-if="folderItemsMoreError" class="feige-more feige-more--error" @tap="loadMoreItems">{{ folderItemsMoreError }} · 点击重试</view>
         <view v-else-if="folderItemsHasMore" class="feige-more" @tap="loadMoreItems">加载更多条目</view>
       </view>
 
@@ -119,6 +120,8 @@ const folderItemsHasMore = ref(false)
 const folderItemsLoading = ref(false)
 const folderItemsLoadingMore = ref(false)
 const folderItemsError = ref('')
+/** 翻页错误与首屏错误分离：翻页失败不能让 v-else-if 把已加载的条目整片换掉（论坛审查 P1）。 */
+const folderItemsMoreError = ref('')
 /** 请求代数守卫（论坛 P1-5）：快速切换文件夹时旧响应不得覆盖新文件夹的列表 */
 const folderGeneration = ref(0)
 const removingItemId = ref('')
@@ -164,6 +167,7 @@ async function openFolder(folder: FavoriteFolder): Promise<void> {
   folderItemsCursor.value = null
   folderItemsHasMore.value = false
   folderItemsError.value = ''
+  folderItemsMoreError.value = ''
   folderItemsLoading.value = true
   const generation = ++folderGeneration.value
   try {
@@ -184,17 +188,21 @@ async function loadMoreItems(): Promise<void> {
   const folder = selectedFolder.value
   if (!folder || !folderItemsCursor.value || folderItemsLoadingMore.value) return
   folderItemsLoadingMore.value = true
-  folderItemsError.value = ''
+  folderItemsMoreError.value = ''
   const generation = folderGeneration.value
   try {
     const page = await listFavoriteItems(folder.id, { limit: 20, cursor: folderItemsCursor.value })
     if (generation !== folderGeneration.value) return
-    folderItems.value = [...folderItems.value, ...page.items]
+    // 按 id 去重：游标漂移或并发翻页时同一目标可能重复返回，重复 key 会破坏列表渲染。
+    const known = new Set(folderItems.value.map((existing) => existing.id))
+    const appended = page.items.filter((incoming) => !known.has(incoming.id))
+    folderItems.value = [...folderItems.value, ...appended]
     folderItemsCursor.value = page.nextCursor
     folderItemsHasMore.value = page.hasMore && page.nextCursor !== null
   } catch (cause) {
     if (generation !== folderGeneration.value) return
-    folderItemsError.value = errorTextOf(cause, '加载更多条目失败')
+    // 翻页错误单独承载：已加载条目保持可见，只在"加载更多"行提示可重试。
+    folderItemsMoreError.value = errorTextOf(cause, '加载更多条目失败')
   } finally {
     if (generation === folderGeneration.value) folderItemsLoadingMore.value = false
   }
@@ -332,6 +340,7 @@ defineExpose({
   folderItemsLoading,
   folderItemsLoadingMore,
   folderItemsError,
+  folderItemsMoreError,
   TARGET_TYPE_LABELS,
   openFolder,
   loadMoreItems,

@@ -1220,7 +1220,10 @@
                 "reloadButton": "Reset to loaded version",
                 "saveButton": "Save policy",
                 "optimisticNote": "Saving uses the loaded policyVersion as expectedVersion (optimistic lock); on 409 this page reloads the latest version and your previous change did not take effect.",
-                "saveSuccess": "Policy saved, new version {version}"
+                "saveSuccess": "Policy saved, new version {version}",
+                "labelReason": "Change reason",
+                "reasonPlaceholder": "Why this change is being made (recorded in the audit log)",
+                "reasonRequired": "A change reason is required"
             },
             "security": {
                 "passwordTitle": "Change password",
@@ -2181,6 +2184,217 @@
                     "padding": "Both the value and the unit are required",
                     "margin": "Both the value and the unit are required",
                     "boxShadow": "Only letters, digits, spaces and . % _ - are allowed (restricted character set)"
+                },
+                "propFieldDescs": {
+                    "container": {
+                        "direction": "Child layout direction; absolute = free positioning (3.2), children placed by style.left/top"
+                    },
+                    "text": {
+                        "content": "Text content to display, up to 2000 characters",
+                        "lines": "Fixed line count; overflow truncated by line count",
+                        "ellipsis": "Show ellipsis when content overflows"
+                    },
+                    "badge": {
+                        "text": "Badge text",
+                        "tone": "Color semantics"
+                    },
+                    "button": {
+                        "label": "Button label",
+                        "size": "Size",
+                        "tone": "Color semantics",
+                        "disabled": "Gray out and disable tapping"
+                    },
+                    "tabs": {
+                        "items": "Tab item list"
+                    },
+                    "swiper-banner": {
+                        "autoplay": "Auto-play",
+                        "intervalMs": "Switch interval (ms)",
+                        "height": "Height (rpx)",
+                        "slides": "Carousel item list, up to 8 slides"
+                    },
+                    "data-list": {
+                        "items": "List items written by data binding; open keys, up to 32 fields per item"
+                    },
+                    "product-gallery": {
+                        "showThumbs": "Show thumbnail bar",
+                        "autoplay": "Auto-play",
+                        "images": "Product gallery, up to 9 images"
+                    },
+                    "native-order-status": {
+                        "showTimeline": "Show status timeline",
+                        "statusLabel": "Status text override",
+                        "timeline": "Status timeline written by data binding; open keys, up to 8 fields per item"
+                    }
+                },
+                "propItemDescs": {
+                    "tabs": {
+                        "items": {
+                            "key": "Unique item key",
+                            "label": "Tab display text"
+                        }
+                    },
+                    "swiper-banner": {
+                        "slides": {
+                            "assetId": "Asset library resource ID",
+                            "alt": "Accessibility description / load-failure hint"
+                        }
+                    },
+                    "product-gallery": {
+                        "images": {
+                            "assetId": "Asset library resource ID",
+                            "alt": "Accessibility description / load-failure hint"
+                        }
+                    }
+                },
+                "actionFieldDescs": {
+                    "navigate": {
+                        "pageKey": "Required for internal-page; must be a key in the route registry",
+                        "route": "Registered path starting with /",
+                        "externalUrl": "Must be https with an allow-listed domain"
+                    },
+                    "login-gate": {
+                        "continueActionId": "Reference another action on this page; must not point to another login action"
+                    },
+                    "call-phone": {
+                        "phoneNumber": "5–20 digits / + / ( ) -"
+                    },
+                    "track-event": {
+                        "eventKey": "Lowercase letters / digits / . _ -, 1–64 characters"
+                    },
+                    "native-business-action": {
+                        "nativeActionKey": "e.g. trade:secondhand:order-create"
+                    }
+                },
+                "validationMsgs": {
+                    "styleValueShape": "Length values must be a {'{'}value, unit{'}'} object",
+                    "styleValueNumber": "Length values must be finite numbers",
+                    "styleValueUnit": "Length units only allow rpx/px/percent",
+                    "styleNumberFinite": "Style values must be finite numbers",
+                    "styleStringCharset": "Style strings only allow letters / digits / spaces / . / % / _ / -",
+                    "styleValueType": "Style values must be a number or a restricted string",
+                    "styleObject": "style must be an object",
+                    "styleSpecRange": "{key} must be a number between {min} and {max}",
+                    "styleColorFormat": "Colors must be #RGB/#RRGGBB/#RRGGBBAA or a token:xxx reference",
+                    "styleSpecEnum": "{key} only allows {allowed}",
+                    "styleBoxShadow": "boxShadow only allows a restricted character set",
+                    "conditionObject": "visibleWhen conditions must be an object or null",
+                    "conditionFieldPath": "fieldPath must be a restricted field path",
+                    "conditionValueRequired": "eq/ne must provide a value",
+                    "conditionValueType": "value only allows string/number/boolean",
+                    "conditionValueForbidden": "exists/not_exists must not carry a value",
+                    "conditionOperator": "operator only allows eq/ne/exists/not_exists",
+                    "paramsObject": "params must be an object",
+                    "paramsMax": "params allows at most {max} entries",
+                    "paramNamePath": "Parameter names must be restricted field paths",
+                    "paramForbiddenTenant": "Parameter \"{name}\" is a tenant context field; page parameters must not touch it",
+                    "paramShape": "Parameters must be a {'{'}type, value{'}'} object",
+                    "paramLiteralOnly": "v3.0 only supports literal parameters",
+                    "paramValueLength": "Parameter values must be strings of no more than 256 characters",
+                    "actionObject": "action must be an object",
+                    "actionIdFormat": "action id must match ^[a-z0-9][a-z0-9-]{'{'}0,63{'}'}$",
+                    "actionTypeWhitelist": "actionType \"{type}\" is not in the action allow-list",
+                    "configObject": "config must be an object",
+                    "actionFieldRequired": "{type} actions must provide {field}",
+                    "actionFieldForbidden": "{type} actions must not carry the field {field}",
+                    "internalPageFields": "internal-page only allows pageKey + params",
+                    "routeRegistered": "Routes must be registered paths starting with /; query parameters go in params",
+                    "targetRouteFields": "{target} only allows route + params",
+                    "externalLinkHttps": "External links must be https and restricted in shape; the domain allow-list is checked before release",
+                    "externalLinkFields": "external-link only allows externalUrl",
+                    "targetWhitelist": "target only allows internal-page/mini-program-route/h5-route/external-link",
+                    "phoneShape": "Invalid phone number shape",
+                    "eventKeyShape": "Invalid eventKey shape",
+                    "nativeActionKeyShape": "nativeActionKey must be a registered action key (e.g. trade:secondhand:order-create)",
+                    "actionIdDuplicated": "Duplicate action id \"{id}\"",
+                    "nodeObject": "Nodes must be objects",
+                    "nodeIdFormat": "Node id must match ^[a-z0-9][a-z0-9-]{'{'}0,63{'}'}$",
+                    "nodeIdDuplicated": "Duplicate node id \"{id}\"",
+                    "componentTypeFormat": "componentType must be lowercase kebab-case; registration is checked by the component registry before release",
+                    "versionSemver": "componentVersion must be semver (e.g. 1.0.0)",
+                    "propsObject": "props must be an object",
+                    "propsMax": "props allows at most {max} fields",
+                    "eventsArrayMax": "events must be an array of at most {max} entries",
+                    "eventBindingObject": "Event bindings must be objects",
+                    "eventWhitelist": "Events only allow tap/long-press",
+                    "eventActionUnknown": "The referenced action \"{id}\" is not defined in actions",
+                    "nodesArrayMax": "nodes must be an array of at most {max} entries",
+                    "nodeDepthMax": "Containers may be nested at most {max} levels deep",
+                    "schemaVersionUnsupported": "Only {versions} are supported; received \"{actual}\"; upgrades must go through schema migration",
+                    "pageKeyFormat": "pageKey must be lowercase kebab-case (1-64 characters)",
+                    "releaseIdServerGenerated": "releaseId must be generated by the server at release time (rel_ prefix); leave it empty in drafts",
+                    "targetArray": "target must be a non-empty array",
+                    "targetUnsupported": "Target \"{target}\" is not supported",
+                    "pageMetaObject": "pageMeta must be an object",
+                    "titleRequired": "title is required and must not exceed 60 characters",
+                    "routeObject": "route must be an object",
+                    "routeTargetMissing": "target declares {target}; the corresponding route must be provided",
+                    "routeMissing": "target declares an endpoint; pageMeta.route must be provided",
+                    "templateKeyShape": "Invalid templateKey shape",
+                    "themeRefShape": "themeRef must look like theme-xxx",
+                    "actionsArray": "actions must be an array",
+                    "actionsMax": "actions allows at most {max} entries",
+                    "loginGateContinue": "login-gate actions must provide a valid continueActionId",
+                    "loginGateTargetMissing": "The referenced action \"{id}\" does not exist",
+                    "loginGateChain": "login-gate must not link to another login-gate",
+                    "regionsNonEmpty": "regions must be an array containing at least one region",
+                    "regionsMax": "The number of regions exceeds the limit of {max}",
+                    "regionObject": "region must be an object",
+                    "regionIdShape": "Invalid region id shape",
+                    "regionIdDuplicated": "Duplicate region id \"{id}\"",
+                    "layoutObject": "layout must be an object",
+                    "layoutWhitelist": "Layout only allows stack/row/grid",
+                    "columnsRange": "columns must be an integer from 1 to 6",
+                    "nodesArray": "nodes must be an array",
+                    "nodesPerRegionMax": "The number of nodes in a single region exceeds the limit of {max}",
+                    "nodesTotalMax": "The total number of nodes ({total}) exceeds the limit of {max}",
+                    "dataBindingsArray": "dataBindings must be an array",
+                    "dataBindingsMax": "dataBindings allows at most {max} entries",
+                    "dataBindingObject": "dataBinding must be an object",
+                    "sourceIdShape": "sourceId must look like ds-xxx; URLs are not allowed in the schema, and registration is checked against the data-source allow-list before release",
+                    "bindingTargetMissing": "The bound target node \"{node}\" does not exist",
+                    "fieldMappingMax": "fieldMapping must be an array of at most {max} entries",
+                    "fieldMappingShape": "fieldMapping entries must be {'{'}from, to{'}'}",
+                    "fieldPathShape": "Invalid field path shape",
+                    "compatibilityObject": "compatibility must be an object",
+                    "minSupportedVersionSemver": "minSupportedVersion must be semver",
+                    "supportedTargets": "supportedTargets only allows a non-empty combination of h5/mini-program",
+                    "maxNodesRange": "maxNodes must be between 1 and {max}",
+                    "maxSchemaBytesRange": "maxSchemaBytes must be between 1024 and {max}",
+                    "fallbackObject": "fallback must be an object",
+                    "fallbackMode": "mode only allows page-safe-fallback/region-safe-fallback/node-safe-fallback",
+                    "fallbackMessageLength": "message must not exceed 120 characters",
+                    "releaseMetaObject": "releaseMeta must be an object",
+                    "createdByLength": "createdBy must not exceed 64 characters",
+                    "createdAtFormat": "createdAt must be an RFC3339 timestamp",
+                    "rootSerializable": "The schema must be JSON-serializable",
+                    "schemaBytesExceeded": "The serialized schema is {bytes} bytes, exceeding the limit of {limit}",
+                    "componentNotRegistered": "Component \"{type}\" is not registered",
+                    "componentVersionIncompatible": "The requested {requested} is incompatible with the registered {registered} (major versions must match and the registry must be at least the request)",
+                    "componentTargetUnsupported": "Business component \"{type}\" does not support the {target} endpoint, and fallback must not stand in for a business entry",
+                    "componentTargetFallback": "Component \"{type}\" will render via fallback ({mode}) on the {target} endpoint",
+                    "eventNotAllowed": "Component \"{type}\" does not declare the event {event}",
+                    "childrenForbidden": "Component \"{type}\" does not support child nodes (nodes may only be carried by container components)",
+                    "dataBindingNotAllowed": "Component \"{type}\" does not declare data-binding capability",
+                    "dataBindingTargetInvalid": "The write target \"{target}\" is not within the binding surface [{targets}] declared by the component",
+                    "jsonSchemaMustBeObject": "must be an object",
+                    "jsonSchemaRequiredMissing": "Required field \"{field}\" is missing",
+                    "jsonSchemaFieldNotAllowed": "The field \"{field}\" is not within this component's props allow-list",
+                    "jsonSchemaMaxProperties": "at most {max} fields",
+                    "jsonSchemaMustBeArray": "must be an array",
+                    "jsonSchemaMaxItems": "at most {max} entries",
+                    "jsonSchemaMustBeString": "must be a string",
+                    "jsonSchemaMinLength": "the length must not be less than {min}",
+                    "jsonSchemaMaxLength": "the length must not exceed {max}",
+                    "jsonSchemaMustBeNumber": "must be a finite number",
+                    "jsonSchemaMinimum": "must not be less than {min}",
+                    "jsonSchemaMaximum": "must not be greater than {max}",
+                    "jsonSchemaMustBeBoolean": "must be a boolean",
+                    "jsonSchemaEnum": "must be one of {values}",
+                    "dataSourceNotRegistered": "Data source \"{source}\" is not registered in the allow-list; the schema must not reference URLs or unregistered data sources",
+                    "dataSourceFieldForbidden": "The field \"{field}\" is not within the allow-list [{fields}] of data source {source}",
+                    "routeMiniProgram": "Mini-program routes must be registered paths starting with /; query parameters only allow safe key-value pairs",
+                    "routeWeb": "Routes must be registered paths starting with /; query strings and protocols are not allowed"
                 },
                 "historySteps": {
                     "edit": "Edit",

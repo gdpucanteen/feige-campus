@@ -196,6 +196,24 @@ public final class JooqDirectMessageRepository implements DirectMessageRepositor
     }
 
     @Override
+    public List<DirectMessage> undeliveredInConversation(PublicId conversationId, PublicId recipientId,
+                                                         int limit) {
+        Objects.requireNonNull(conversationId, "conversationId");
+        Objects.requireNonNull(recipientId, "recipientId");
+        // 单会话补发：直接按 conversation_id 收敛，不 JOIN 会话表（调用方已校验参与者身份）。
+        // sender_id != recipientId 排除自己发的消息；不含已撤回/已销毁（占位文案无补发价值）。
+        return dsl.select(COLUMNS).from(MESSAGE)
+                .where(CONVERSATION_ID.eq(bytes(conversationId)))
+                .and(SENDER_ID.ne(bytes(recipientId)))
+                .and(DELIVERED_AT.isNull())
+                .and(RECALLED_AT.isNull())
+                .and(DESTROYED_AT.isNull())
+                .orderBy(ID.asc())
+                .limit(Math.max(1, limit))
+                .fetch(this::map);
+    }
+
+    @Override
     public long unreadCount(PublicId conversationId, PublicId participantId, Instant lastReadAt) {
         Objects.requireNonNull(conversationId, "conversationId");
         Condition condition = CONVERSATION_ID.eq(bytes(conversationId))
@@ -213,10 +231,12 @@ public final class JooqDirectMessageRepository implements DirectMessageRepositor
     public long countActiveBySender(PublicId conversationId, PublicId senderId) {
         Objects.requireNonNull(conversationId, "conversationId");
         Objects.requireNonNull(senderId, "senderId");
+        // 陌生消息请求态的 3 条硬闸：撤回不释放名额（Threads 口径）——撤回的消息仍计入
+        // "该发送方已发出的请求条数"，防止骚扰者撤回重发绕过限制。因此这里不过滤
+        // RECALLED_AT，只排除 90 天销毁（历史事实已物理清除）。
         Integer count = dsl.selectCount().from(MESSAGE)
                 .where(CONVERSATION_ID.eq(bytes(conversationId)))
                 .and(SENDER_ID.eq(bytes(senderId)))
-                .and(RECALLED_AT.isNull())
                 .and(DESTROYED_AT.isNull())
                 .fetchOne(0, Integer.class);
         return count == null ? 0L : count;

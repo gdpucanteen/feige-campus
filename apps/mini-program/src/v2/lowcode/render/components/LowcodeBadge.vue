@@ -14,28 +14,28 @@ defineProps<{
   display: inline-flex;
   align-items: center;
   padding: 2rpx 12rpx;
-  border-radius: 8rpx;
+  border-radius: var(--feige-radius-full);
   font-size: calc(22rpx * var(--feige-font-scale, 1));
   line-height: 1.5;
 }
 .lowcode-badge--neutral {
-  background: #f0f2f5;
-  color: #606266;
+  background: var(--feige-surface-muted);
+  color: var(--feige-text-secondary);
 }
 .lowcode-badge--primary {
-  background: rgba(22, 119, 255, 0.12);
-  color: #1677ff;
+  background: var(--feige-primary-soft);
+  color: var(--feige-primary);
 }
 .lowcode-badge--success {
-  background: rgba(82, 196, 26, 0.12);
-  color: #52c41a;
+  background: var(--feige-success-bg);
+  color: var(--feige-success);
 }
 .lowcode-badge--warning {
-  background: rgba(250, 173, 20, 0.14);
-  color: #d48806;
+  background: var(--feige-warning-bg);
+  color: var(--feige-warning);
 }
 .lowcode-badge--danger {
-  background: rgba(255, 77, 79, 0.12);
-  color: #ff4d4f;
+  background: var(--feige-danger-bg);
+  color: var(--feige-danger);
 }
 </style>

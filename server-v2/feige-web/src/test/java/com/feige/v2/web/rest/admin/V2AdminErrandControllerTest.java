@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -58,11 +59,13 @@ import org.springframework.test.web.servlet.MvcResult;
 class V2AdminErrandControllerTest {
 
     private static final PublicId ORDER_ID = PublicId.random();
+    private static final PublicId RIDER_ID = PublicId.random();
     private static final PublicId PUBLISHER_ID = PublicId.random();
     private static final PublicId USER_ID = PublicId.random();
     private static final PublicId APPROVAL_ID = PublicId.random();
 
     private ErrandApplicationService errands;
+    private com.feige.v2.commerce.application.RiderApplicationService riders;
     private ErrandEvidenceService evidence;
     private ErrandLocationService locations;
     private ErrandContactService contacts;
@@ -78,6 +81,7 @@ class V2AdminErrandControllerTest {
     @BeforeEach
     void setUp() {
         errands = mock(ErrandApplicationService.class);
+        riders = mock(com.feige.v2.commerce.application.RiderApplicationService.class);
         evidence = mock(ErrandEvidenceService.class);
         locations = mock(ErrandLocationService.class);
         contacts = mock(ErrandContactService.class);
@@ -99,7 +103,8 @@ class V2AdminErrandControllerTest {
                 org.mockito.Mockito.mock(com.feige.v2.content.port.AuthorQueryPort.class);
         mvc = V2AdminEndpointHarness.mvc(new V2AdminErrandController(errands, evidence, locations, contacts,
                 receiptCodes, configs, slaTasks, V2AdminEndpointHarness.adminAudit(audit),
-                TimeProvider.fixed(V2AdminEndpointHarness.T0), wallets, authors), V2AdminEndpointHarness.tenants());
+                TimeProvider.fixed(V2AdminEndpointHarness.T0), wallets, authors, riders),
+                V2AdminEndpointHarness.tenants());
     }
 
     // ------------------------------------------------------------------ 列表与救援队列
@@ -306,6 +311,258 @@ class V2AdminErrandControllerTest {
         assertThat(entry.action()).isEqualTo(AdminAuditService.SensitiveAction.RECEIPT_CODE_RESET.actionCode());
         assertThat(entry.approvalRef()).isEqualTo(APPROVAL_ID.value());
         assertThat(entry.reason()).isEqualTo("骑手反馈收货码失效");
+    }
+
+    // ------------------------------------------------------------------ P0-2 争议裁决 / 风险标记 / 违约回退
+
+    @Test
+    @DisplayName("P0-2 裁决待确认期异议：命令透传 + ERRAND_DISPUTE_RESOLVE 审计一行，回执 APPLIED")
+    void resolveDisputePassesCommandAndAudits() throws Exception {
+        mvc.perform(post("/api/v2/admin/errand/orders/{id}/dispute/resolve", ORDER_ID.value())
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "idem-dispute-1")
+                        .contentType("application/json")
+                        .content("{\"upholdUser\":true,\"resolutionNote\":\"证据显示骑手超时\",\"approvalId\":\""
+                                + APPROVAL_ID.value() + "\",\"reason\":\"核实后支持用户\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.receiptId").value(ORDER_ID.value()))
+                .andExpect(jsonPath("$.action").value("ERRAND_DISPUTE_RESOLVE"))
+                .andExpect(jsonPath("$.state").value("APPLIED"))
+                .andExpect(jsonPath("$.auditLogId").value(audit.appended.get(0).id().value()))
+                .andExpect(jsonPath("$.tenantId").value("101"));
+
+        ArgumentCaptor<ErrandApplicationService.ResolveDispute> captor =
+                ArgumentCaptor.forClass(ErrandApplicationService.ResolveDispute.class);
+        verify(errands).resolveDispute(captor.capture(), any());
+        assertThat(captor.getValue().orderId()).isEqualTo(ORDER_ID);
+        assertThat(captor.getValue().upholdUser()).isTrue();
+        assertThat(captor.getValue().resolutionNote()).isEqualTo("证据显示骑手超时");
+        assertThat(captor.getValue().approvalRef()).isEqualTo(APPROVAL_ID.value());
+        assertThat(audit.appended).hasSize(1);
+        assertThat(audit.appended.get(0).action())
+                .isEqualTo(AdminAuditService.SensitiveAction.ERRAND_DISPUTE_RESOLVE.actionCode());
+        assertThat(audit.appended.get(0).approvalRef()).isEqualTo(APPROVAL_ID.value());
+    }
+
+    @Test
+    @DisplayName("P0-2 裁决：缺审批引用 409（ADMIN_ACTION_REQUIRES_APPROVAL），领域零交互、不落审计")
+    void resolveDisputeRequiresApproval() throws Exception {
+        mvc.perform(post("/api/v2/admin/errand/orders/{id}/dispute/resolve", ORDER_ID.value())
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "idem-dispute-2")
+                        .contentType("application/json")
+                        .content("{\"upholdUser\":false,\"resolutionNote\":\"维持原判\",\"reason\":\"证据不足\"}"))
+                .andExpect(status().isConflict());
+        verifyNoInteractions(errands);
+        assertThat(audit.appended).isEmpty();
+    }
+
+    @Test
+    @DisplayName("P0-2 售后裁决：路由到 resolvePostCompletionDispute（不误走待确认期分支）")
+    void resolvePostCompletionDisputeRoutesToPostSale() throws Exception {
+        mvc.perform(post("/api/v2/admin/errand/orders/{id}/post-completion-dispute/resolve", ORDER_ID.value())
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "idem-postsale-1")
+                        .contentType("application/json")
+                        .content("{\"upholdUser\":true,\"resolutionNote\":\"售后成立\",\"approvalId\":\""
+                                + APPROVAL_ID.value() + "\",\"reason\":\"客户举证成功\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.action").value("ERRAND_DISPUTE_RESOLVE"));
+        verify(errands).resolvePostCompletionDispute(any(), any());
+        verify(errands, never()).resolveDispute(any(), any());
+    }
+
+    @Test
+    @DisplayName("P0-2 登记风险：risk 词表解析进 MarkRisk；域外 400、缺审批 409")
+    void markRiskParsesVocabularyAndRejectsOutOfDomain() throws Exception {
+        mvc.perform(post("/api/v2/admin/errand/orders/{id}/risk", ORDER_ID.value())
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "idem-risk-1")
+                        .contentType("application/json")
+                        .content("{\"risk\":\"HIGH\",\"approvalId\":\"" + APPROVAL_ID.value()
+                                + "\",\"reason\":\"轨迹异常\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.action").value("ERRAND_RISK_MARK"));
+        ArgumentCaptor<ErrandApplicationService.MarkRisk> captor =
+                ArgumentCaptor.forClass(ErrandApplicationService.MarkRisk.class);
+        verify(errands).markRisk(captor.capture(), any());
+        assertThat(captor.getValue().risk()).isEqualTo(ErrandRiskLevel.HIGH);
+        assertThat(audit.appended.get(0).action())
+                .isEqualTo(AdminAuditService.SensitiveAction.ERRAND_RISK_MARK.actionCode());
+
+        // 词表外风险等级当场 400，不进应用服务
+        mvc.perform(post("/api/v2/admin/errand/orders/{id}/risk", ORDER_ID.value())
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "idem-risk-2")
+                        .contentType("application/json")
+                        .content("{\"risk\":\"NOT_A_LEVEL\",\"approvalId\":\"" + APPROVAL_ID.value()
+                                + "\",\"reason\":\"轨迹异常\"}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @DisplayName("P0-2 骑手违约回退：命令透传 + ERRAND_RIDER_DEFAULT 审计一行")
+    void declareRiderDefaultPassesCommandAndAudits() throws Exception {
+        mvc.perform(post("/api/v2/admin/errand/orders/{id}/rider-default", ORDER_ID.value())
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "idem-default-1")
+                        .contentType("application/json")
+                        .content("{\"approvalId\":\"" + APPROVAL_ID.value() + "\",\"reason\":\"骑手失联未送达\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.action").value("ERRAND_RIDER_DEFAULT"));
+        ArgumentCaptor<ErrandApplicationService.DeclareRiderDefault> captor =
+                ArgumentCaptor.forClass(ErrandApplicationService.DeclareRiderDefault.class);
+        verify(errands).declareRiderDefault(captor.capture(), any());
+        assertThat(captor.getValue().orderId()).isEqualTo(ORDER_ID);
+        assertThat(captor.getValue().approvalRef()).isEqualTo(APPROVAL_ID.value());
+        assertThat(audit.appended.get(0).action())
+                .isEqualTo(AdminAuditService.SensitiveAction.ERRAND_RIDER_DEFAULT.actionCode());
+    }
+
+    // ------------------------------------------------------------------ P0-1 骑手审批 / 停用
+
+    @Test
+    @DisplayName("P0-1 审批骑手：落 ERRAND_RIDER_APPROVE 审计一行，回执 APPLIED")
+    void approveRiderAuditsAndApplies() throws Exception {
+        mvc.perform(post("/api/v2/admin/errand/riders/{id}/approve", RIDER_ID.value())
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "idem-rider-approve-1")
+                        .contentType("application/json")
+                        .content("{\"approvalId\":\"" + APPROVAL_ID.value() + "\",\"reason\":\"证件齐全，准予通过\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.receiptId").value(RIDER_ID.value()))
+                .andExpect(jsonPath("$.action").value("ERRAND_RIDER_APPROVE"))
+                .andExpect(jsonPath("$.state").value("APPLIED"));
+
+        verify(riders).approve(any(), eq(RIDER_ID));
+        assertThat(audit.appended).hasSize(1);
+        assertThat(audit.appended.get(0).action())
+                .isEqualTo(AdminAuditService.SensitiveAction.ERRAND_RIDER_APPROVE.actionCode());
+        assertThat(audit.appended.get(0).approvalRef()).isEqualTo(APPROVAL_ID.value());
+        assertThat(audit.appended.get(0).targetType()).isEqualTo("rider_profile");
+    }
+
+    @Test
+    @DisplayName("P0-1 审批：缺审批引用 409，用例零交互、不落审计")
+    void approveRiderRequiresApproval() throws Exception {
+        mvc.perform(post("/api/v2/admin/errand/riders/{id}/approve", RIDER_ID.value())
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "idem-rider-approve-2")
+                        .contentType("application/json")
+                        .content("{\"reason\":\"证件齐全，准予通过\"}"))
+                .andExpect(status().isConflict());
+        verifyNoInteractions(riders);
+        assertThat(audit.appended).isEmpty();
+    }
+
+    @Test
+    @DisplayName("P0-1 停用：suspendedUntil 透传给用例；缺席即解除（null）")
+    void suspendRiderPassesSuspensionUntil() throws Exception {
+        String until = "2026-10-20T00:00:00Z";
+        mvc.perform(post("/api/v2/admin/errand/riders/{id}/suspend", RIDER_ID.value())
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "idem-rider-suspend-1")
+                        .contentType("application/json")
+                        .content("{\"suspendedUntil\":\"" + until + "\",\"approvalId\":\"" + APPROVAL_ID.value()
+                                + "\",\"reason\":\"违规派单，停用十天\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.action").value("ERRAND_RIDER_SUSPEND"));
+
+        ArgumentCaptor<Instant> captor = ArgumentCaptor.forClass(Instant.class);
+        verify(riders).suspend(any(), eq(RIDER_ID), captor.capture());
+        assertThat(captor.getValue()).isEqualTo(Instant.parse(until));
+
+        // 缺席 suspendedUntil = 解除停用（不另设解除端点）
+        mvc.perform(post("/api/v2/admin/errand/riders/{id}/suspend", RIDER_ID.value())
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "idem-rider-suspend-2")
+                        .contentType("application/json")
+                        .content("{\"approvalId\":\"" + APPROVAL_ID.value() + "\",\"reason\":\"解除停用\"}"))
+                .andExpect(status().isOk());
+        verify(riders).suspend(any(), eq(RIDER_ID), isNull());
+    }
+
+    @Test
+    @DisplayName("P0-1 驳回骑手：落 ERRAND_RIDER_DENY 审计一行，reason 透传给用例，回执 APPLIED")
+    void denyRiderAuditsAndApplies() throws Exception {
+        mvc.perform(post("/api/v2/admin/errand/riders/{id}/deny", RIDER_ID.value())
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "idem-rider-deny-1")
+                        .contentType("application/json")
+                        .content("{\"approvalId\":\"" + APPROVAL_ID.value() + "\",\"reason\":\"证件缺失，不予通过\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.receiptId").value(RIDER_ID.value()))
+                .andExpect(jsonPath("$.action").value("ERRAND_RIDER_DENY"))
+                .andExpect(jsonPath("$.state").value("APPLIED"));
+
+        verify(riders).deny(any(), eq(RIDER_ID), eq("证件缺失，不予通过"));
+        assertThat(audit.appended).hasSize(1);
+        assertThat(audit.appended.get(0).action())
+                .isEqualTo(AdminAuditService.SensitiveAction.ERRAND_RIDER_DENY.actionCode());
+        assertThat(audit.appended.get(0).approvalRef()).isEqualTo(APPROVAL_ID.value());
+        assertThat(audit.appended.get(0).targetType()).isEqualTo("rider_profile");
+    }
+
+    @Test
+    @DisplayName("P0-1 驳回：缺审批引用 409，用例零交互、不落审计")
+    void denyRiderRequiresApproval() throws Exception {
+        mvc.perform(post("/api/v2/admin/errand/riders/{id}/deny", RIDER_ID.value())
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "idem-rider-deny-2")
+                        .contentType("application/json")
+                        .content("{\"reason\":\"证件缺失，不予通过\"}"))
+                .andExpect(status().isConflict());
+        verifyNoInteractions(riders);
+        assertThat(audit.appended).isEmpty();
+    }
+
+    @Test
+    @DisplayName("P0-1 审批/停用/驳回：学生角色 403，不触骑手用例")
+    void riderAdminRoutesRequireAdminRole() throws Exception {
+        mvc.perform(post("/api/v2/admin/errand/riders/{id}/approve", RIDER_ID.value())
+                        .header("Authorization", "Bearer student-token")
+                        .contentType("application/json")
+                        .content("{\"reason\":\"证件齐全\"}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/v2/admin/errand/riders/{id}/suspend", RIDER_ID.value())
+                        .header("Authorization", "Bearer student-token")
+                        .contentType("application/json")
+                        .content("{\"reason\":\"违规处置\"}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/v2/admin/errand/riders/{id}/deny", RIDER_ID.value())
+                        .header("Authorization", "Bearer student-token")
+                        .contentType("application/json")
+                        .content("{\"reason\":\"不予通过\"}"))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(riders);
+    }
+
+    @Test
+    @DisplayName("P0-2 四个裁决/风险路由：学生角色 403（管理端闸门），不触应用服务")
+    void adjudicationRoutesRequireAdminRole() throws Exception {
+        // 请求体必须**先过 @Valid**（@Valid 参数解析早于处理器体内的 administrator() 403 闸）——
+        // 用 1 字符串的 body 会先被判 400，测不到角色闸门。
+        mvc.perform(post("/api/v2/admin/errand/orders/{id}/dispute/resolve", ORDER_ID.value())
+                        .header("Authorization", "Bearer student-token")
+                        .contentType("application/json")
+                        .content("{\"upholdUser\":true,\"resolutionNote\":\"裁决结论\",\"reason\":\"处置理由\"}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/v2/admin/errand/orders/{id}/post-completion-dispute/resolve", ORDER_ID.value())
+                        .header("Authorization", "Bearer student-token")
+                        .contentType("application/json")
+                        .content("{\"upholdUser\":true,\"resolutionNote\":\"裁决结论\",\"reason\":\"处置理由\"}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/v2/admin/errand/orders/{id}/risk", ORDER_ID.value())
+                        .header("Authorization", "Bearer student-token")
+                        .contentType("application/json")
+                        .content("{\"risk\":\"LOW\",\"reason\":\"处置理由\"}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/v2/admin/errand/orders/{id}/rider-default", ORDER_ID.value())
+                        .header("Authorization", "Bearer student-token")
+                        .contentType("application/json")
+                        .content("{\"reason\":\"处置理由\"}"))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(errands);
     }
 
     @Test

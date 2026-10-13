@@ -73,12 +73,6 @@ export default defineConfig({
     // the remaining bundles keep Vite's default performance signal.
     chunkSizeWarningLimit: 550,
     rollupOptions: {
-      onwarn(warning, defaultHandler) {
-        if (warning.code === 'INVALID_ANNOTATION' && warning.id?.includes('@vueuse/core')) {
-          return
-        }
-        defaultHandler(warning)
-      },
       output: {
         // A22修复: 使用 function 形式 manualChunks，确保拆包生效
         // 对象形式在某些情况下无法正确匹配模块路径，导致单文件过大
@@ -87,7 +81,7 @@ export default defineConfig({
           if (normalizedId.includes('/zrender/')) {
             return 'zrender'
           }
-          if (normalizedId.includes('/echarts/') || normalizedId.includes('/vue-echarts/')) {
+          if (normalizedId.includes('/echarts/')) {
             return 'echarts'
           }
           // UI 升级 2026-09: 框架核心独立分包 — 内容稳定 → hash 稳定 →
@@ -95,6 +89,7 @@ export default defineConfig({
           // 注意: element-plus 不在此列 — 它经 unplugin-vue-components 按
           // 组件引入，Rollup 已按"实际用到的组件"自动分布到路由 chunk，
           // 强制合并会把全量库推入首屏（实测 921KB 单块，负优化）。
+          // @vueuse 与 dayjs 是 element-plus 的传递依赖，随 vendor 分包。
           if (
             normalizedId.includes('/node_modules/@vue/')
             || normalizedId.includes('/node_modules/vue/')

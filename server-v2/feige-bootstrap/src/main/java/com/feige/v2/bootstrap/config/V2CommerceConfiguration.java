@@ -715,6 +715,30 @@ public class V2CommerceConfiguration {
     }
 
     /**
+     * 定位轨迹扫尾调度器：把 {@code markStaleSweep}/{@code anonymizeExpired} 接进
+     * {@code @EnableScheduling} 的调度循环。在此之前两条扫尾用例没有生产调用方——
+     * 骑手失联无人标 STALE，保留期到期的坐标（合规承诺 1–30 天内清除）永不清除。
+     */
+    @Bean
+    com.feige.v2.bootstrap.event.ErrandLocationSweepWorker errandLocationSweepWorker(
+            com.feige.v2.commerce.application.ErrandLocationService locationService) {
+        return new com.feige.v2.bootstrap.event.ErrandLocationSweepWorker(locationService);
+    }
+
+    /**
+     * 跑腿证据保留期收口循环（P2-34）：把 {@code restrictExpiredEvidence} 接进调度循环。
+     *
+     * <p>{@code errand_evidence.expires_at} 与 {@code visibility} 两个字段此前写了从不被读：
+     * 保留期承诺不执行、可见范围形同虚设。参与方的实时过滤在 {@code visibleEvidence} 里
+     * （不依赖本 worker），本循环负责把状态落成事实。
+     */
+    @Bean
+    com.feige.v2.bootstrap.event.ErrandEvidenceRetentionWorker errandEvidenceRetentionWorker(
+            com.feige.v2.commerce.application.ErrandEvidenceService evidenceService) {
+        return new com.feige.v2.bootstrap.event.ErrandEvidenceRetentionWorker(evidenceService);
+    }
+
+    /**
      * 结算命令 worker：轮询 {@code commerce_settlement_command} → 资金域出账 → 回执推进订单。
      * 在此之前命令队列只有写入方——放款/退款命令永远 PENDING，担保资金卡死在平台户。
      * {@link com.feige.v2.platform.port.SettlementGateway} 由 V2PlatformConfiguration 装配，

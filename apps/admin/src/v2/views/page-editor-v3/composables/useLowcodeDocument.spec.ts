@@ -273,6 +273,42 @@ describe('useLowcodeDocument', () => {
     expect(title.props).toEqual({ content: '改成新值', lines: 1 })
   })
 
+  it('目标不可达的粘贴既不入历史也不置脏（回归：commit 对 mutate 提前 return 仍入栈）', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    expect(editor.copyNode('home-title').ok).toBe(true)
+    expect(editor.canUndo.value).toBe(false)
+    expect(editor.dirty.value).toBe(false)
+    const baseline = editor.toJson()
+
+    // 粘贴到已不存在的父容器：mutate 找不到目标数组、提前 return，文档一个字节都没变
+    const failed = editor.pasteNode('no-such-container')
+    expect(failed.ok).toBe(false)
+
+    // 失败的操作不得留下撤销记录、不得点亮"未保存"
+    expect(editor.canUndo.value).toBe(false)
+    expect(editor.historyEntries.value.length).toBe(1)
+    expect(editor.dirty.value).toBe(false)
+    expect(editor.toJson()).toBe(baseline)
+  })
+
+  it('引用不存在的动作绑定失败：不留撤销记录、不置脏', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    editor.addNode('button')
+    expect(editor.canUndo.value).toBe(true)
+    const stepsBefore = editor.historyEntries.value.length
+    editor.markSaved()
+
+    // 事件名必须真的在 button 白名单内，否则会在进入 commit 之前被拦下，测不到本条路径
+    const failed = editor.bindNodeEvent('button', 'tap', { id: 'ghost-action' })
+    expect(failed.ok).toBe(false)
+    expect(failed.code).toBe('messages.actionNotFound')
+
+    expect(editor.historyEntries.value.length).toBe(stepsBefore)
+    expect(editor.dirty.value).toBe(false)
+  })
+
   it('保存后同键微调可一步撤销回保存点（回归：markSaved 未清合并键导致撤销跨过保存点）', () => {
     const editor = freshEditor()
     editor.instantiateFromTemplate('campus-home-v1')
@@ -436,6 +472,27 @@ describe('useLowcodeDocument · 事件与动作编排', () => {
     expect(editor.removeAction('ghost').ok).toBe(false)
   })
 
+  it('容器内子节点的事件引用也会阻止删除动作（回归：actionReferencedIn 漏递归容器子树）', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+
+    // 建一个容器，在容器内部插入按钮并给它绑定一个新建动作
+    const stack = editor.addNode('stack')
+    expect(stack.ok).toBe(true)
+    const stackId = stack.params!.id as string
+    const btn = editor.addNode('button', null, null, stackId)
+    expect(btn.ok).toBe(true)
+    const btnId = btn.params!.id as string
+
+    const bound = editor.bindNodeEvent(btnId, 'tap', { actionType: 'share' })
+    expect(bound.ok).toBe(true)
+    const actionId = bound.actionId!
+
+    // 按钮在容器内，旧守卫只扫顶层节点会漏检：必须递归子树才能拦住删除
+    expect(editor.removeAction(actionId).ok).toBe(false)
+    expect(editor.removeAction(actionId).code).toBe('messages.actionReferenced')
+  })
+
   it('事件不在组件 manifest 时被拒绝', () => {
     const editor = freshEditor()
     editor.instantiateFromTemplate('campus-home-v1')
@@ -496,6 +553,45 @@ describe('useLowcodeDocument · 事件与动作编排', () => {
     editor.undo()
     expect(editor.pageDataBindings.value).toHaveLength(1)
     expect(editor.removeDataBinding('ghost').ok).toBe(false)
+  })
+
+  it('删除带数据绑定的节点会同步清理其绑定（回归：removeNode 遗留悬垂 dataBinding）', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    // 模板自带 1 条 activity-list 绑定；覆盖确认是我们要删的那条
+    expect(editor.pageDataBindings.value).toHaveLength(1)
+    const ok = editor.upsertDataBinding('activity-list', 'ds-activity-list', [{ from: 'items', to: 'props.items' }])
+    expect(ok.ok).toBe(true)
+    expect(editor.pageDataBindings.value).toHaveLength(1)
+
+    editor.removeNode('activity-list')
+    // 绑定随节点一并清除，不留悬垂引用
+    expect(editor.pageDataBindings.value).toHaveLength(0)
+    // 校验报告不应出现 DATA_BINDING_TARGET_UNKNOWN
+    expect(editor.validationReport.value.errors.every((i) => i.code !== 'DATA_BINDING_TARGET_UNKNOWN')).toBe(true)
+    // 撤销可恢复节点与绑定
+    editor.undo()
+    expect(editor.page.value!.regions.flatMap((r) => r.nodes).some((n) => String(n.id) === 'activity-list')).toBe(true)
+    expect(editor.pageDataBindings.value).toHaveLength(1)
+  })
+
+  it('删除容器会同步清理容器内被绑定子节点的悬垂绑定（回归：removeNode 只删根不收集子树）', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    expect(editor.addNode('container').ok).toBe(true)
+    const containerId = editor.selectedNodeId.value!
+    expect(editor.addNode('data-list', null, null, containerId).ok).toBe(true)
+    const childId = editor.selectedNodeId.value!
+    const ok = editor.upsertDataBinding(childId, 'ds-activity-list', [{ from: 'items', to: 'props.items' }])
+    expect(ok.ok).toBe(true)
+    expect(editor.pageDataBindings.value).toHaveLength(2) // 模板 1 + 容器内子节点 1
+
+    editor.removeNode(containerId)
+    // 容器被删，子节点的绑定也应被剪除（subtree id 收集）
+    expect(editor.pageDataBindings.value).toHaveLength(1) // 只剩模板那条
+    expect(editor.validationReport.value.errors.every((i) => i.code !== 'DATA_BINDING_TARGET_UNKNOWN')).toBe(true)
+    editor.undo()
+    expect(editor.pageDataBindings.value).toHaveLength(2)
   })
 })
 
@@ -638,6 +734,23 @@ describe('useLowcodeDocument · 拖拽移动（moveNodeTo）', () => {
     editor.addNode('container')
     const containerId = editor.selectedNodeId.value!
     // 容器内再放一个子节点，构成需要重生成的多级子树
+    editor.addNode('text', null, null, containerId)
+
+    editor.duplicateNode(containerId)
+
+    const collect = (nodes: Array<{ id: string; nodes: Array<{ id: string }> }>): string[] =>
+      nodes.flatMap((n) => [n.id, ...collect(n.nodes as never[])])
+    const allIds = editor.nodeSummaries.value.flatMap((r) => collect(r.nodes as never[]))
+    expect(new Set(allIds).size).toBe(allIds.length)
+  })
+
+  it('复制含同类型兄弟的容器：子节点 id 不重复（回归：regenSubtreeIds 逐节点生成不累积）', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    editor.addNode('container')
+    const containerId = editor.selectedNodeId.value!
+    // 容器内放两个同类型子节点：逐节点 uniqueNodeId 若不把中间副本计入，会算出同一个 id
+    editor.addNode('text', null, null, containerId)
     editor.addNode('text', null, null, containerId)
 
     editor.duplicateNode(containerId)

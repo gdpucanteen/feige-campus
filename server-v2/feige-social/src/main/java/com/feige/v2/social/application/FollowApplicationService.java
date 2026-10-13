@@ -125,12 +125,25 @@ TimeProvider time, UnitOfWork unitOfWork) {
      * REST 出口需要 handle / 认证状态，因此在隐私过滤之后按 ID 补齐展示信息：
      * 被隐私过滤掉的人不查账号快照，避免"看不见但仍被枚举"。
      */
-    public CursorPage<FollowEntry> entries(ViewerAccess viewer, PublicId targetId, boolean followers, String cursor,
-                                           int limit) {
+    /**
+     * 关注/粉丝列表 + 关系总数（契约 {@code FollowListResponse.total}，论坛审查 2026-10-12 P3-8）。
+     *
+     * <p>{@code total} 是<b>关系的真实总数</b>（按生效事实 COUNT），<b>不等于本页或可翻页的条目数</b>：
+     * 隐私设置不可见的人会在下面被跳过、不出现在 items 里，但关系仍然存在，故仍计入 total。
+     * 反过来也别拿 items.size() 当总数——那正是此前主页"关注数"超过一页就恒显示 "99+" 的原因。
+     */
+    public record FollowListResult(List<FollowEntry> items, String nextCursor, boolean hasMore, long total) {
+    }
+
+    public FollowListResult entries(ViewerAccess viewer, PublicId targetId, boolean followers, String cursor,
+                                    int limit) {
         privacy.accessOf(viewer, targetId).requireProfileVisible();
         CursorPage<FollowFact> page = followers
                 ? follows.followersOf(targetId, viewer.activeTenantId(), cursor, Math.min(limit, 100))
                 : follows.followingOf(targetId, viewer.activeTenantId(), cursor, Math.min(limit, 100));
+        long total = followers
+                ? follows.countActiveFollowers(targetId, viewer.activeTenantId())
+                : follows.countActiveFollowing(targetId, viewer.activeTenantId());
         List<FollowEntry> entries = new ArrayList<>(page.items().size());
         for (FollowFact fact : page.items()) {
             PublicId candidate = followers ? fact.followerId() : fact.followeeId();
@@ -144,7 +157,7 @@ TimeProvider time, UnitOfWork unitOfWork) {
                     snapshot.map(actor -> actor.verification()).orElse(VerificationStatus.UNVERIFIED),
                     fact.createdAt()));
         }
-        return new CursorPage<>(List.copyOf(entries), page.nextCursor(), page.hasMore());
+        return new FollowListResult(List.copyOf(entries), page.nextCursor(), page.hasMore(), total);
     }
 
     public CursorPage<PublicId> followers(ViewerAccess viewer, PublicId targetId, long tenantId, String cursor,

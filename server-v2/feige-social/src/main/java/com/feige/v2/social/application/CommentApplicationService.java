@@ -256,6 +256,12 @@ public final class CommentApplicationService {
         if (!decision.allowed()) {
             return CursorPage.empty();
         }
+        // 已删楼层的回复不可读（与详情出口"顶层已删则整楼消失"同口径）：直接给 API 调用方一个
+        // 空页，既不返回孤儿回复，也不回带游标暗示"下面还有内容"。折叠（HIDDEN_BY_REPORT）是
+        // 展示权重而不是删除，其回复仍按详情出口口径可见，因此这里只挡 DELETED。
+        if (load(rootCommentId).status() == CommentStatus.DELETED) {
+            return CursorPage.empty();
+        }
         CursorPage<Comment> page = comments.repliesOf(rootCommentId, cursor,
                 settings.get().clamp(limit, settings.get().replyPageSize()));
         List<CommentView> views = new ArrayList<>(page.items().size());
@@ -284,38 +290,44 @@ public final class CommentApplicationService {
     // ------------------------------------------------------------------ 治理
 
     public void delete(SocialCommandContext ctx, PublicId commentId) {
-        Comment comment = load(commentId);
-        ctx.tenant().requireSameTenant(comment.tenantId());
-        if (comment.status() == CommentStatus.DELETED) {
-            // 幂等：作者重复删除（弱网重试/双击）按成功收口，与"撤回表态重复撤 204"同口径；
-            // 非作者对已删评论的删除在这里显式拒绝，不落到深层再抛。
-            if (comment.authorId().equals(ctx.actorId())) {
-                return;
+        unitOfWork.inTransaction(() -> {
+            Comment comment = load(commentId);
+            ctx.tenant().requireSameTenant(comment.tenantId());
+            if (comment.status() == CommentStatus.DELETED) {
+                // 幂等：作者重复删除（弱网重试/双击）按成功收口，与"撤回表态重复撤 204"同口径；
+                // 非作者对已删评论的删除在这里显式拒绝，不落到深层再抛。
+                if (comment.authorId().equals(ctx.actorId())) {
+                    return null;
+                }
+                throw new V2Exception(ErrorCode.ACCESS_DENIED, "只能删除自己的评论");
             }
-            throw new V2Exception(ErrorCode.ACCESS_DENIED, "只能删除自己的评论");
-        }
-        AccessDecision decision = contentAccess.decideRead(ctx.viewerAccess(), comment.contentId());
-        if (!decision.allowed() && !ctx.actorId().equals(comment.authorId())) {
-            throw new V2Exception(decision.errorCodeOrDefault(), "无权处理该评论");
-        }
-        long expected = comment.lockVersion();
-        comment.softDelete(ctx.actorId(), time.now());
-        comments.update(comment, expected);
+            AccessDecision decision = contentAccess.decideRead(ctx.viewerAccess(), comment.contentId());
+            if (!decision.allowed() && !ctx.actorId().equals(comment.authorId())) {
+                throw new V2Exception(decision.errorCodeOrDefault(), "无权处理该评论");
+            }
+            long expected = comment.lockVersion();
+            comment.softDelete(ctx.actorId(), time.now());
+            comments.update(comment, expected);
+            return null;
+        });
     }
 
     /** 版主删除：不要求"能读正文"，但必须同校，避免跨校治理。 */
     public void hideByModeration(SocialCommandContext ctx, PublicId commentId, String reason) {
-        if (!ctx.administrative()) {
-            throw new V2Exception(ErrorCode.ACCESS_DENIED, "需要管理权限");
-        }
-        if (reason == null || reason.isBlank()) {
-            throw ErrorCode.VALIDATION_FAILED.of("治理动作必须记录理由");
-        }
-        Comment comment = load(commentId);
-        ctx.tenant().requireSameTenant(comment.tenantId());
-        long expected = comment.lockVersion();
-        comment.hideByModeration(time.now());
-        comments.update(comment, expected);
+        unitOfWork.inTransaction(() -> {
+            if (!ctx.administrative()) {
+                throw new V2Exception(ErrorCode.ACCESS_DENIED, "需要管理权限");
+            }
+            if (reason == null || reason.isBlank()) {
+                throw ErrorCode.VALIDATION_FAILED.of("治理动作必须记录理由");
+            }
+            Comment comment = load(commentId);
+            ctx.tenant().requireSameTenant(comment.tenantId());
+            long expected = comment.lockVersion();
+            comment.hideByModeration(time.now());
+            comments.update(comment, expected);
+            return null;
+        });
     }
 
     /**
@@ -325,26 +337,32 @@ public final class CommentApplicationService {
      * 不能跨校改写别人的评论。
      */
     public void foldByReport(SocialCommandContext ctx, PublicId commentId) {
-        Comment comment = load(commentId);
-        ctx.tenant().requireSameTenant(comment.tenantId());
-        if (!comment.readableByReaders()) {
-            return;
-        }
-        long expected = comment.lockVersion();
-        comment.hideByReport(time.now());
-        comments.update(comment, expected);
+        unitOfWork.inTransaction(() -> {
+            Comment comment = load(commentId);
+            ctx.tenant().requireSameTenant(comment.tenantId());
+            if (!comment.readableByReaders()) {
+                return null;
+            }
+            long expected = comment.lockVersion();
+            comment.hideByReport(time.now());
+            comments.update(comment, expected);
+            return null;
+        });
     }
 
     /** 解除举报折叠：同样把住同校，否则一条别校的举报 ID 就能把别人被折叠的评论放出来。 */
     public void unfold(SocialCommandContext ctx, PublicId commentId) {
-        Comment comment = load(commentId);
-        ctx.tenant().requireSameTenant(comment.tenantId());
-        if (comment.status() != CommentStatus.HIDDEN_BY_REPORT) {
-            return;
-        }
-        long expected = comment.lockVersion();
-        comment.restoreVisibility(time.now());
-        comments.update(comment, expected);
+        unitOfWork.inTransaction(() -> {
+            Comment comment = load(commentId);
+            ctx.tenant().requireSameTenant(comment.tenantId());
+            if (comment.status() != CommentStatus.HIDDEN_BY_REPORT) {
+                return null;
+            }
+            long expected = comment.lockVersion();
+            comment.restoreVisibility(time.now());
+            comments.update(comment, expected);
+            return null;
+        });
     }
 
     public long countOf(PublicId contentId) {

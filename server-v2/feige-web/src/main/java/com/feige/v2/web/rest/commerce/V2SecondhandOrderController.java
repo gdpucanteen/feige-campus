@@ -14,6 +14,7 @@ import com.feige.v2.commerce.application.TradeApplicationService.ListOrders;
 import com.feige.v2.commerce.application.TradeApplicationService.PlaceSecondhandOrder;
 import com.feige.v2.commerce.application.TradeApplicationService.ReleaseEscrow;
 import com.feige.v2.commerce.application.TradeApplicationService.RequestRefund;
+import com.feige.v2.commerce.application.TradeApplicationService.ReturnGoods;
 import com.feige.v2.commerce.application.TradeApplicationService.ShipOrder;
 import com.feige.v2.commerce.domain.support.ArbitrationCase;
 import com.feige.v2.commerce.domain.support.PaymentState;
@@ -72,6 +73,8 @@ import org.springframework.web.bind.annotation.RestController;
  *   <li>{@code /ship} → {@link TradeApplicationService#ship}（承运商编码取交付层传来的
  *       {@code deliveryMode}；EXPRESS 必须有运单号，当面交付/校内自取无运单——见方法注释）；</li>
  *   <li>{@code /confirm} → {@link TradeApplicationService#confirmReceipt}；</li>
+ *   <li>{@code /return-goods} → {@link TradeApplicationService#returnGoods}（卖家登记退货，
+ *       REFUND_FULL 裁决可执行的物理前提——领域要求货先回到卖家手里）；</li>
  *   <li>{@code /refund} → {@link TradeApplicationService#requestRefund}（未发货才是买家的合法退款入口，
  *       已发货由领域抛 {@code TRADE_ALREADY_SHIPPED} 409，指向仲裁）；</li>
  *   <li>{@code /complete} → <b>{@link TradeApplicationService#releaseEscrow}</b>：契约这一步的语义是
@@ -235,6 +238,28 @@ public class V2SecondhandOrderController {
         SecondhandOrder received = trades.confirmReceipt(new ConfirmReceipt(actor.tenantId(), requireId(id), null,
                 null, TraceIdFilter.of(request)), actor);
         return viewOf(received);
+    }
+
+    /**
+     * 卖家登记退货（契约 {@code POST /api/v2/secondhand/orders/{id}/return-goods}）。
+     *
+     * <p><b>为什么必须有这个端点</b>：领域层 {@code executeArbitration} 对 {@code REFUND_FULL}
+     * 硬性要求 {@code shippingState == RETURNED}（"裁决全额退款需先完成退货登记"）——货没回到
+     * 卖家手里就退全款，等于平台替买家保底。而把发货轴推到 {@code RETURNED} 的
+     * {@code SecondhandOrder#markReturned} 此前**没有任何控制器调用、契约里也没有路径**：
+     * 管理员点"执行裁决"只会反复拿到 409，且页面里没有任何办法完成退货登记，
+     * 整条"全额退款"裁决分支在生产环境是死路。本端点补上的就是这一格。
+     *
+     * <p>授权沿用领域口径：只有卖家本人（买家/第三人 403）；管理员如需代登记，走管理端动作面，
+     * 不在本端点开口子。无请求体——登记的是物理事实，不留客户端文本（留痕由操作审计承担）。
+     */
+    @PostMapping("/{id}/return-goods")
+    public SecondhandOrderView returnSecondhandGoods(@PathVariable String id, HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        requireIdempotencyKey(request);
+        SecondhandOrder returned = trades.returnGoods(new ReturnGoods(actor.tenantId(), requireId(id), null,
+                TraceIdFilter.of(request)), actor);
+        return viewOf(returned);
     }
 
     /**
@@ -536,18 +561,9 @@ public class V2SecondhandOrderController {
                 PartyView.of(authors, order.sellerId()), stateOf(order), price.minor(),
                 order.refundedAmount().isPositive() ? order.refundedAmount().minor() : null, price.currency(),
                 order.escrowState() == TradeEscrowState.RELEASED, arbitrationStateOf(order),
-                latestArbitrationCaseId(order), order.carrierCode(), order.trackingNo(),
+                order.latestArbitrationCaseId(), order.carrierCode(), order.trackingNo(),
                 order.remark(), order.shipNote(), order.version(), order.createdAt(), order.paidAt(),
                 order.shippedAt(), order.receivedAt(), order.completedAt(), order.pickupAddress());
-    }
-
-    /**
-     * 最近一件争议案的 ID：举证与裁决都要按它寻址，而契约此前只给了 {@code arbitrationState} 这一个
-     * 派生枚举，客户端拿到"OPEN"却无处可提交证据。无争议时返回 null（non_null 序列化下整键缺席）。
-     */
-    static PublicId latestArbitrationCaseId(SecondhandOrder order) {
-        List<ArbitrationCase> cases = order.arbitrations();
-        return cases.isEmpty() ? null : cases.get(cases.size() - 1).caseId();
     }
 
     /**

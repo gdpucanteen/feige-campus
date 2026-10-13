@@ -120,7 +120,7 @@ class SecondhandArbitrationSettlementIT {
         PublicId buyer = PublicId.random();
         PublicId seller = PublicId.random();
         PublicId order = seedPaidOrder(buyer, seller, 10_000L);
-        trades.ship(new ShipOrder(TENANT, order, "SF", "SF-IT-001", null, "trace-ship"), party(seller));
+        trades.ship(new ShipOrder(TENANT, order, "SF", "SF-IT-001", null, null, "trace-ship"), party(seller));
 
         // 已发货之后"绕过担保直接退款"在领域层就无从表达：必须走仲裁。
         assertThatThrownBy(() -> trades.requestRefund(new RequestRefund(TENANT, order, PublicId.random(),
@@ -200,7 +200,7 @@ class SecondhandArbitrationSettlementIT {
         PublicId buyer = PublicId.random();
         PublicId seller = PublicId.random();
         PublicId order = seedPaidOrder(buyer, seller, 8_800L);
-        trades.ship(new ShipOrder(TENANT, order, "JD", "JD-IT-1", null, "trace-ship2"), party(seller));
+        trades.ship(new ShipOrder(TENANT, order, "JD", "JD-IT-1", null, null, "trace-ship2"), party(seller));
         PublicId caseId = trades.fileArbitration(new FileArbitration(TENANT, order, buyer, "买家拒不收货",
                 "trace-file2"), party(seller)).arbitrations().get(0).caseId();
 
@@ -307,7 +307,7 @@ class SecondhandArbitrationSettlementIT {
         PublicId buyer = PublicId.random();
         PublicId seller = PublicId.random();
         PublicId order = seedPaidOrder(buyer, seller, 6_400L);
-        trades.ship(new ShipOrder(TENANT, order, "YT", "YT-IT-1", null, "trace-ship3"), party(seller));
+        trades.ship(new ShipOrder(TENANT, order, "YT", "YT-IT-1", null, null, "trace-ship3"), party(seller));
 
         assertThatThrownBy(() -> trades.confirmReceipt(new ConfirmReceipt(TENANT, order, null, "管理员代确认",
                 "trace-force"), admin()))
@@ -378,7 +378,7 @@ class SecondhandArbitrationSettlementIT {
         PublicId buyer = PublicId.random();
         PublicId seller = PublicId.random();
         PublicId order = seedPaidOrder(buyer, seller, 10_000L);
-        trades.ship(new ShipOrder(TENANT, order, "SF", "SF-IT-7", null, "trace-ship7"), party(seller));
+        trades.ship(new ShipOrder(TENANT, order, "SF", "SF-IT-7", null, null, "trace-ship7"), party(seller));
 
         PublicId refundCase = trades.fileArbitration(new FileArbitration(TENANT, order, seller, "商品与描述不符",
                 "trace-file7"), party(buyer)).arbitrations().get(0).caseId();

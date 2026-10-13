@@ -26,6 +26,22 @@ const mockAdminApi = {
   resetErrandReceiptCode: vi.fn(),
   viewAdminErrandContact: vi.fn(),
   listErrandRescueQueue: vi.fn(),
+  // P0-2 补齐的三个裁决/风险/违约动作（此前应用层有实现、前端零入口）
+  resolveErrandDispute: vi.fn(),
+  resolveErrandPostCompletionDispute: vi.fn(),
+  markErrandRisk: vi.fn(),
+  declareErrandRiderDefault: vi.fn(),
+}
+
+function appliedReceipt(action: string): Schemas['AdminActionReceipt'] {
+  return {
+    receiptId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff00aa',
+    action,
+    state: 'APPLIED',
+    auditLogId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff00au',
+    message: '已受理',
+    occurredAt: '2026-09-20T02:30:00Z',
+  } as Schemas['AdminActionReceipt']
 }
 vi.mock('../../api/admin', () => mockAdminApi)
 
@@ -128,6 +144,10 @@ beforeEach(() => {
     auditLogId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff00au',
     occurredAt: '2026-09-20T02:30:00Z',
   } as Schemas['AdminErrandContactView'])
+  mockAdminApi.resolveErrandDispute.mockResolvedValue(appliedReceipt('ERRAND_DISPUTE_RESOLVE'))
+  mockAdminApi.resolveErrandPostCompletionDispute.mockResolvedValue(appliedReceipt('ERRAND_DISPUTE_RESOLVE'))
+  mockAdminApi.markErrandRisk.mockResolvedValue(appliedReceipt('ERRAND_RISK_MARK'))
+  mockAdminApi.declareErrandRiderDefault.mockResolvedValue(appliedReceipt('ERRAND_RIDER_DEFAULT'))
   mockConfirm.mockResolvedValue(true)
 })
 
@@ -458,6 +478,132 @@ describe('跑腿工作台（V2）', () => {
     wrapper.vm.refreshActive()
     await flushPromises()
     expect(wrapper.vm.orders.phase.value).toBe('success')
+    wrapper.unmount()
+  })
+
+  // ------------------------------------------------------------------ P0-2 裁决 / 风险 / 违约回退
+
+  it('裁决按钮只在争议 OPEN 时可用；未开争议时按钮禁用', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openDetail(row())
+    await flushPromises()
+    expect(wrapper.vm.disputeOpen).toBe(false)
+
+    mockAdminApi.getAdminErrandOrder.mockResolvedValue(
+      detail({ dispute: { status: 'OPEN', kind: 'AWAITING_CONFIRMATION' } }))
+    wrapper.vm.reopenDetail()
+    await flushPromises()
+    expect(wrapper.vm.disputeOpen).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('裁决争议：缺审批单或结论过短都不发请求', async () => {
+    const wrapper = await mountPage()
+    mockAdminApi.getAdminErrandOrder.mockResolvedValue(
+      detail({ dispute: { status: 'OPEN', kind: 'AWAITING_CONFIRMATION' } }))
+    wrapper.vm.openDetail(row())
+    await flushPromises()
+    wrapper.vm.openDispute()
+
+    wrapper.vm.disputeApprovalId = '   '
+    wrapper.vm.disputeNote = '证据显示骑手超时'
+    wrapper.vm.disputeReason = '核实后支持用户'
+    await wrapper.vm.confirmDispute()
+    expect(mockAdminApi.resolveErrandDispute).not.toHaveBeenCalled()
+    expect(mockElMessage.warning).toHaveBeenCalledWith(expect.stringContaining('审批单'))
+
+    wrapper.vm.disputeApprovalId = APPROVAL
+    wrapper.vm.disputeNote = '短'
+    await wrapper.vm.confirmDispute()
+    expect(mockAdminApi.resolveErrandDispute).not.toHaveBeenCalled()
+    expect(wrapper.vm.submitting).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('裁决争议：待确认期走 resolveErrandDispute，售后期走 resolvePostCompletionDispute（不互相串台）', async () => {
+    const wrapper = await mountPage()
+    mockAdminApi.getAdminErrandOrder.mockResolvedValue(
+      detail({ dispute: { status: 'OPEN', kind: 'AWAITING_CONFIRMATION' } }))
+    wrapper.vm.openDetail(row())
+    await flushPromises()
+    wrapper.vm.openDispute()
+    wrapper.vm.disputeUpholdUser = true
+    wrapper.vm.disputeNote = '证据显示骑手超时'
+    wrapper.vm.disputeApprovalId = APPROVAL
+    wrapper.vm.disputeReason = '核实后支持用户'
+    await wrapper.vm.confirmDispute()
+    await flushPromises()
+
+    expect(mockAdminApi.resolveErrandDispute).toHaveBeenCalledWith(ORDER_ID, {
+      upholdUser: true,
+      resolutionNote: '证据显示骑手超时',
+      approvalId: APPROVAL,
+      reason: '核实后支持用户',
+    })
+    expect(mockAdminApi.resolveErrandPostCompletionDispute).not.toHaveBeenCalled()
+
+    mockAdminApi.getAdminErrandOrder.mockResolvedValue(
+      detail({ dispute: { status: 'OPEN', kind: 'POST_SALE' } }))
+    wrapper.vm.reopenDetail()
+    await flushPromises()
+    wrapper.vm.openDispute()
+    wrapper.vm.disputeNote = '售后成立'
+    wrapper.vm.disputeApprovalId = APPROVAL
+    wrapper.vm.disputeReason = '客户举证成功'
+    await wrapper.vm.confirmDispute()
+    await flushPromises()
+    expect(mockAdminApi.resolveErrandPostCompletionDispute).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('登记风险：缺审批单不发请求；确认后按契约 body 提交', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openDetail(row())
+    await flushPromises()
+    wrapper.vm.openRisk()
+
+    wrapper.vm.riskTarget = 'HIGH'
+    wrapper.vm.riskApprovalId = ''
+    wrapper.vm.riskReason = '轨迹异常，疑似刷单'
+    await wrapper.vm.confirmRisk()
+    expect(mockAdminApi.markErrandRisk).not.toHaveBeenCalled()
+    expect(mockElMessage.warning).toHaveBeenCalledWith(expect.stringContaining('审批单'))
+
+    wrapper.vm.riskApprovalId = APPROVAL
+    await wrapper.vm.confirmRisk()
+    await flushPromises()
+    expect(mockAdminApi.markErrandRisk).toHaveBeenCalledWith(ORDER_ID, {
+      risk: 'HIGH',
+      approvalId: APPROVAL,
+      reason: '轨迹异常，疑似刷单',
+    })
+    wrapper.unmount()
+  })
+
+  it('违约回退：无骑手事实不发请求；有骑手且带审批单才提交', async () => {
+    const wrapper = await mountPage()
+    mockAdminApi.getAdminErrandOrder.mockResolvedValue(detail({ riderId: undefined }))
+    wrapper.vm.openDetail(row())
+    await flushPromises()
+    wrapper.vm.openDefault()
+    wrapper.vm.defaultApprovalId = APPROVAL
+    wrapper.vm.defaultReason = '骑手失联未送达'
+    await wrapper.vm.confirmDefault()
+    expect(mockAdminApi.declareErrandRiderDefault).not.toHaveBeenCalled()
+    expect(mockElMessage.warning).toHaveBeenCalledWith(expect.stringContaining('骑手'))
+
+    mockAdminApi.getAdminErrandOrder.mockResolvedValue(detail())
+    wrapper.vm.reopenDetail()
+    await flushPromises()
+    wrapper.vm.openDefault()
+    wrapper.vm.defaultApprovalId = APPROVAL
+    wrapper.vm.defaultReason = '骑手失联未送达'
+    await wrapper.vm.confirmDefault()
+    await flushPromises()
+    expect(mockAdminApi.declareErrandRiderDefault).toHaveBeenCalledWith(ORDER_ID, {
+      approvalId: APPROVAL,
+      reason: '骑手失联未送达',
+    })
     wrapper.unmount()
   })
 })

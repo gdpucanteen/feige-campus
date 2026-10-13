@@ -82,7 +82,105 @@ public class SettlementApplicationService {
     public SettlementResult settle(SettlementCommand command, PublicId operatorId, LedgerBalanceSlot customerSlot) {
         Objects.requireNonNull(command, "command");
         // 结算 = 结算单 + 账本分录 + 事件 + 审计的多步写，任何一步单独落地都是一条资金差异。
-        return unitOfWork.inTransaction(() -> settleInTx(command, operatorId, customerSlot));
+        SettlementResult result;
+        try {
+            result = unitOfWork.inTransaction(() -> settleInTx(command, operatorId, customerSlot));
+        } catch (PostingFailed failure) {
+            persistPostingFailure(failure);
+            throw failure.cause();
+        }
+        return result;
+    }
+
+    /**
+     * 落账失败的事实，在回滚之后另起一个工作单元落地。
+     *
+     * <p>{@code JooqUnitOfWork} 对从 action 抛出的异常整体回滚，而 jOOQ 的
+     * {@code ThreadLocalTransactionProvider} 不支持嵌套事务，所以在 {@code settleInTx} 里
+     * {@code save(FAILED)} 必然落空：那笔结算单随分录一起消失，{@code settleInTx} 里
+     * "重试 FAILED 单"的分支在生产上永远进不去，事后对账只剩"钱没动，为什么没动"。
+     * 资金写仍然整体回滚（这是对的），只有失败事实改到回滚之后写。
+     */
+    private void persistPostingFailure(PostingFailed failure) {
+        SettlementCommand command = failure.command();
+        Instant at = failure.failedAt();
+        try {
+            unitOfWork.inTransaction(() -> {
+                SettlementRecord existing = settlements.findByBusinessEvent(command.businessEventId()).orElse(null);
+                if (existing == null) {
+                    // 首次尝试的那行 PENDING 已随回滚消失，这里补一行 FAILED 作为该业务事实的唯一留痕。
+                    settlements.insert(SettlementRecord.request(command, failure.settlementId(), failure.operatorId(), at)
+                            .failed(failure.detail(), at));
+                } else if (!existing.isSettled() && existing.state() != SettlementRecord.State.FAILED) {
+                    settlements.save(existing.failed(failure.detail(), at), existing.expectedVersion());
+                }
+                // 已是 FAILED 就不再重复迁移状态（FAILED→FAILED 不是合法迁移），但每一次尝试都必须
+                // 在审计面上留一条：状态是这条事实的现在，审计是它的过程——重试再失败若无痕，
+                // 运维只能看见"一笔老失败"，看不见它刚刚又失败过一次。
+                auditSystem(failure.tenantId(), "SETTLEMENT_POSTING_FAILED", failure.settlementId(), "FAILED",
+                        failure.detail(), command.traceId(), at);
+                return null;
+            });
+        } catch (RuntimeException durableWriteFailure) {
+            // 本模块不引日志依赖（领域层保持框架无关）。原始失败仍是调用方看到的第一因，
+            // 而"连失败事实都没落成"挂在它身上一起走，不再无声。
+            failure.cause().addSuppressed(durableWriteFailure);
+        }
+    }
+
+    /** 落账失败 + 回滚后重写失败事实所需的现场。只在用例内部传递，不外泄。 */
+    private static final class PostingFailed extends RuntimeException {
+
+        private final transient V2Exception cause;
+        private final transient long tenantId;
+        private final transient PublicId settlementId;
+        private final transient PublicId operatorId;
+        private final transient SettlementCommand command;
+        private final transient Instant failedAt;
+
+        PostingFailed(V2Exception cause, long tenantId, PublicId settlementId, PublicId operatorId,
+                      SettlementCommand command, Instant failedAt) {
+            super(cause.getMessage(), cause);
+            this.cause = cause;
+            this.tenantId = tenantId;
+            this.settlementId = settlementId;
+            this.operatorId = operatorId;
+            this.command = command;
+            this.failedAt = failedAt;
+        }
+
+        @Override
+        public synchronized V2Exception getCause() {
+            return cause;
+        }
+
+        V2Exception cause() {
+            return cause;
+        }
+
+        long tenantId() {
+            return tenantId;
+        }
+
+        PublicId settlementId() {
+            return settlementId;
+        }
+
+        PublicId operatorId() {
+            return operatorId;
+        }
+
+        SettlementCommand command() {
+            return command;
+        }
+
+        Instant failedAt() {
+            return failedAt;
+        }
+
+        String detail() {
+            return cause.detail();
+        }
     }
 
     private SettlementResult settleInTx(SettlementCommand command, PublicId operatorId,
@@ -120,10 +218,9 @@ public class SettlementApplicationService {
         try {
             posted = ledger.post(command.businessEventId(), tenantId, legs, operatorId);
         } catch (V2Exception ex) {
-            settlements.save(record.failed(ex.detail(), now), record.expectedVersion());
-            auditSystem(tenantId, "SETTLEMENT_POSTING_FAILED", record.settlementId(), "FAILED", ex.detail(),
-                    command.traceId(), now);
-            throw ex;
+            // 此刻仍在外层工作单元里：这里写任何行都会随下面的异常一起回滚，
+            // 所以只把现场带出去，失败事实由 settle() 在回滚之后另起工作单元落。
+            throw new PostingFailed(ex, tenantId, record.settlementId(), operatorId, command, now);
         }
         SettlementRecord settled = settlements.save(record.settled(now), record.expectedVersion());
         events.publish(EventKind.SETTLEMENT_SUCCEEDED, ids.next(), settled.settlementId(), tenantId, now,

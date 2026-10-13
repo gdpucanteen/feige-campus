@@ -95,6 +95,25 @@ class RestErrorHandlerTest {
     }
 
     @Test
+    @DisplayName("控制器体内裸 PublicId.parse 抛的 IllegalArgumentException → 400（此前落 500，§九 P2-10）")
+    void illegalArgumentFromIdParsingIsValidationFailed() throws Exception {
+        mvc.perform(get("/v2-probe/thing").param("failWith", "badId"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.message").value("请求参数格式非法"));
+    }
+
+    @Test
+    @DisplayName("IAE 的回体不回显异常原文（消息可能带内部状态），排障只靠 traceId")
+    void illegalArgumentNeverLeaksMessage() throws Exception {
+        mvc.perform(get("/v2-probe/thing").param("failWith", "badId"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.not(
+                        org.hamcrest.Matchers.containsString("不是合法 UUID"))))
+                .andExpect(jsonPath("$.traceId").isNotEmpty());
+    }
+
+    @Test
     @DisplayName("领域异常按 ErrorCode 自带的 HTTP 状态分档，traceId 必带")
     void domainErrorKeepsItsOwnStatus() throws Exception {
         mvc.perform(get("/v2-probe/thing").param("failWith", "tenant"))
@@ -162,6 +181,11 @@ class RestErrorHandlerTest {
             if ("boom".equals(failWith)) {
                 // 消息里刻意放"表名 + 他校主键"，用来证明兜底不会把它带进响应体。
                 throw new IllegalStateException("ledger_entry account=01a0b8c0 tenant_id=202 余额对不上");
+            }
+            if ("badId".equals(failWith)) {
+                // 复刻 Role/Operation 控制器里裸 PublicId.parse 的形状：路径变量是 String，
+                // UUID 形状校验在控制器体内做，畸形 ID 由它抛 IAE（§九 P2-10）。
+                throw new IllegalArgumentException("不是合法 UUID: 018f-zz");
             }
             if ("contention".equals(failWith)) {
                 // P0-3：锁/CAS 争用类失败的可重试出口——死锁重试预算耗尽时资金侧抛的就是它。

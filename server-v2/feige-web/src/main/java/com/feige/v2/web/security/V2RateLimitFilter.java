@@ -28,9 +28,9 @@ import tools.jackson.databind.json.JsonMapper;
  * 取不到就 429 + {@code Retry-After} + 标准 envelope（{@code RATE_LIMITED}，retryable=true）。
  *
  * <p>位置在认证之后（注册序在 {@code springSecurityFilterChain} 之后）：
- * 登录态请求按 actorId 计桶，匿名请求按客户端 IP 计桶——Tomcat 的 RemoteIpValve 已按
- * {@code server.tomcat.remoteip-header} 把 {@code getRemoteAddr()} 还原成可信代理背后的客户端地址。
- * 桶 key 一律经 HMAC 摘要（{@code principalHasher}），IP/账号明文不进桶表与日志。
+ * 登录态请求按 actorId 计桶，匿名请求按客户端 IP 计桶——{@code server.forward-headers-strategy:
+ * framework} 启用的 Tomcat RemoteIpValve 已把 {@code getRemoteAddr()} 还原成可信代理背后的
+ * 客户端地址。桶 key 一律经 HMAC 摘要（{@code principalHasher}），IP/账号明文不进桶表与日志。
  *
  * <p>失败语义是刻意分档的：
  * <ul>

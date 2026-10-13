@@ -207,7 +207,9 @@ describe('审计日志页（V2）', () => {
    * （AUDIT_LOGS→operation_audit、VERIFICATIONS→student_verification、PAYMENTS→payment_order、
    * LEDGER→money_ledger_entry，学号/审计密文列以 masked 占位行登记）——本页默认停在
    * AUDIT_LOGS，现在默认态就是"可直接提交"，逐条拦截的理由登记已整条摘除。
-   * 仍按不住的缺口只剩取件：worker 已装配，但契约还没有取件路由（exports#downloadUrl）。
+   * 取件也已补齐（2026-10-12 审查修正）：契约 `GET /api/v2/admin/exports/{jobId}`
+   * （operationId adminGetExport）与 `V2AdminOperationController#exportJobs.download(...)`
+   * 都在，worker 也是装配且每 5 秒调度的，所以这条"取件缺口"不再是缺口。
    */
   it('默认资源 AUDIT_LOGS 已可提交：九个取值全部有读规格，导出请求原样发出', async () => {
     mockAdminApi.createExport.mockResolvedValue(job({ resource: 'AUDIT_LOGS' }))
@@ -251,7 +253,7 @@ describe('审计日志页（V2）', () => {
     wrapper.unmount()
   })
 
-  it('"事后取不到件"是独立的一条登记：它说的是没有 worker、没有取件路由，不是某个资源做不成', async () => {
+  it('取件登记已摘除：worker 与取件路由（GET /admin/exports/{jobId}）都在，不再是缺口', async () => {
     const wrapper = await mountPage()
     expect(wrapper.vm.EXPORT_ARTIFACT_NOTICE).toBe('')
     expect(wrapper.vm.EXPORT_ARTIFACT_NOTICE).toBe('')

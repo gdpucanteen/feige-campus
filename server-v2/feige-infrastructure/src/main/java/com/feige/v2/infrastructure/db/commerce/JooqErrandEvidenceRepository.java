@@ -12,6 +12,7 @@ import static org.jooq.impl.DSL.field;
 import static org.jooq.impl.DSL.name;
 import static org.jooq.impl.DSL.table;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
@@ -111,6 +112,10 @@ public final class JooqErrandEvidenceRepository implements ErrandEvidenceReposit
         int affected = dsl.update(EVIDENCE)
                 .set(REVIEW_STATUS, evidence.status().name())
                 .set(REJECT_REASON, truncate(evidence.rejectReason(), 255))
+                // 可见范围必须一起写：保留期到达后扫描会把 PARTICIPANTS 收窄成 ADMIN（P2-34），
+                // 而那条收窄除 visibility 外没有别的列会变。此前 update 只写审核三列 + 版本，
+                // 收窄会变成"版本号涨了但可见范围没动"的静默空操作。
+                .set(VISIBILITY, evidence.visibility())
                 .set(VERSION, evidence.version())
                 .set(UPDATED_AT, utc(evidence.updatedAt()))
                 .where(ID.eq(UuidBytes.toBytes(evidence.id().uuid())))
@@ -188,6 +193,27 @@ public final class JooqErrandEvidenceRepository implements ErrandEvidenceReposit
                 .and(STAGE.eq(stage.name()))
                 .and(REVIEW_STATUS.eq(reviewStatus));
         return scan(predicate, cursor, limit);
+    }
+
+    /**
+     * 过保留期但仍对参与方可见的证据（P2-34 输入侧）。
+     *
+     * <p><b>刻意不带 tenant_id 谓词</b>：这是系统级扫描，没有租户上下文（与媒体的
+     * {@code findReclaimable} 同类）。租户归属由返回行自身的 {@code tenantId} 携带，
+     * 后续 update 的 CAS 里仍然带 {@code tenant_id}，所以不会跨租户写错行。
+     * 写在这里是为了让"为什么少了一个隔离条件"有一个就地答案。
+     */
+    @Override
+    public List<ErrandEvidence> scanExpiredParticipants(Instant now, int limit) {
+        Objects.requireNonNull(now, "now");
+        return dsl.select(COLUMNS)
+                .from(EVIDENCE)
+                .where(VISIBILITY.eq(ErrandEvidence.VISIBILITY_PARTICIPANTS)
+                        .and(EXPIRES_AT.isNotNull())
+                        .and(EXPIRES_AT.le(utc(now))))
+                .orderBy(EXPIRES_AT.asc())
+                .limit(limit)
+                .fetch(this::map);
     }
 
     // ---------------------------------------------------------------- 内部

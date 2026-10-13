@@ -182,7 +182,7 @@ export const routes: RouteRecordRaw[] = [
         path: 'ai',
         name: 'V2Ai',
         component: () => import('@/v2/views/ai/index.vue'),
-        meta: { title: 'AI ', icon: 'MagicStick' },
+        meta: { title: 'AI 助手', icon: 'Service' },
       },
       {
         path: 'announcements',

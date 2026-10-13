@@ -44,6 +44,7 @@ public record RiderEligibility(
         ELIGIBLE,
         RIDER_INACTIVE,
         RIDER_BANNED,
+        RIDER_DENIED,
         TIER_TOO_LOW,
         CAMPUS_MISMATCH,
         OUT_OF_SERVICE_WINDOW,
@@ -61,7 +62,7 @@ public record RiderEligibility(
      */
     public boolean blocksEarningSettlement() {
         return decision == Decision.RIDER_INACTIVE || decision == Decision.RIDER_BANNED
-                || decision == Decision.CAMPUS_MISMATCH;
+                || decision == Decision.RIDER_DENIED || decision == Decision.CAMPUS_MISMATCH;
     }
 
     public String describe() {

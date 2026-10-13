@@ -22,7 +22,16 @@ public record RiderQualification(
         LocalTime activeTo,
         Instant approvedAt,
         PublicId approvedBy,
-        Instant suspendedUntil) {
+        Instant suspendedUntil,
+        Instant deniedAt,
+        PublicId deniedBy,
+        String deniedReason) {
+
+    /** 生产 / 测试用例的便捷构造：不含驳回事实（历史调用点沿用）。 */
+    public RiderQualification(Level level, String allowedZone, LocalTime activeFrom, LocalTime activeTo,
+                             Instant approvedAt, PublicId approvedBy, Instant suspendedUntil) {
+        this(level, allowedZone, activeFrom, activeTo, approvedAt, approvedBy, suspendedUntil, null, null, null);
+    }
 
     public RiderQualification {
         level = level == null ? Level.BASIC : level;
@@ -36,6 +45,11 @@ public record RiderQualification(
     /** 停用是有截止时刻的临时事实，因此必须按"判定的那一刻"来问，而不是存一个布尔位。 */
     public boolean suspendedAt(Instant at) {
         return suspendedUntil != null && at != null && at.isBefore(suspendedUntil);
+    }
+
+    /** 驳回事实：{@code denied_at} 非空即"当前被平台驳回"（与 approved_at 互斥——驳回只对未审批档案）。 */
+    public boolean denied() {
+        return deniedAt != null;
     }
 
     /** 资质等级（列 {@code qualification_level} 的取值集合）。 */

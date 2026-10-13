@@ -1,9 +1,10 @@
 /**
  * 反馈工单页（V2）交互测试。
  *
- * 核心是"服务端没有落点的字段不能显示成生效了"：
- * reply 文本必填但当前不落库 → 成功文案只说状态推进；
- * RESOLVED/REJECTED 在收敛到同一个关单动作 → 页面只给一个结单按钮，且状态守卫按服务端语义。
+ * 核心是"页面文案必须与服务端落点一致"：
+ * reply 文本必填且**自 V36 起有落点**（feedback_ticket.reply_ciphertext）→ 成功文案说
+ *   "状态推进 + 说明已保存"（不再谎称"不落库"，那与同页渲染的 repliedAt 列自相矛盾）；
+ * RESOLVED/REJECTED 在服务端收敛到同一个关单动作 → 页面只给一个结单按钮，且状态守卫按服务端语义。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'

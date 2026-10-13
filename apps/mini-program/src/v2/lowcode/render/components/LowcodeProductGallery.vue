@@ -15,7 +15,7 @@ const images = props.images ?? []
 function onAssetFailed(message: string): void { emit('asset-failed', message) }
 </script>
 <style>
-.lowcode-product-gallery { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8rpx; }
-.lowcode-product-gallery__item { height: 240rpx; overflow: hidden; border-radius: 12rpx; }
-.lowcode-product-gallery__empty { display: flex; align-items: center; justify-content: center; min-height: 240rpx; background: #f5f7fa; color: #909399; }
+.lowcode-product-gallery { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16rpx; }
+.lowcode-product-gallery__item { height: 240rpx; overflow: hidden; border-radius: var(--feige-radius-md); }
+.lowcode-product-gallery__empty { display: flex; align-items: center; justify-content: center; min-height: 240rpx; background: var(--feige-surface-muted); color: var(--feige-text-tertiary); }
 </style>

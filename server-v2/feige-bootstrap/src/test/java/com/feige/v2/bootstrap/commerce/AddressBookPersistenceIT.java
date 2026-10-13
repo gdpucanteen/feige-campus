@@ -162,7 +162,7 @@ class AddressBookPersistenceIT {
         SecondhandOrder created = SecondhandOrder.open(new SecondhandOrder.NewOrder(
                 PublicId.random(), TENANT, "SH-V73-" + PublicId.random().value().substring(0, 8),
                 PublicId.random(), PublicId.random(), buyer, "九成新机械键盘",
-                Money.ofCnyMinor(5_000), T0, "宿舍区 5 栋快递驿站"));
+                Money.ofCnyMinor(5_000), T0, "宿舍区 5 栋快递驿站", null));
         assertThat(orders.insert(created)).as("新单插入成功").isTrue();
 
         // 真实状态链：CREATED →（预占）RESERVED →（支付到账）PAID →（发货）SHIPPED
@@ -179,7 +179,7 @@ class AddressBookPersistenceIT {
         Supervision seller = Supervision.byParty(loaded.sellerId(),
                 com.feige.v2.contracts.tenant.ActorRole.STUDENT, "卖家发货", T0.plusSeconds(60));
         SecondhandOrder shipped = loaded.markShipped(
-                new SecondhandOrder.ShipmentProof("IN_PERSON", null, T0.plusSeconds(60)),
+                new SecondhandOrder.ShipmentProof("IN_PERSON", null, null, T0.plusSeconds(60)),
                 seller, loaded.orderState(), loaded.version());
         assertThat(orders.compareAndSet(shipped, loaded.orderState(), loaded.version()))
                 .as("发货 CAS 命中").isTrue();

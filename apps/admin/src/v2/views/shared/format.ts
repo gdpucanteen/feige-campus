@@ -15,10 +15,19 @@ export function formatMoneyMinor(amountMinor: number, currency = 'CNY'): string 
   return `${sign}${symbol}${Math.floor(abs / 100)}.${(abs % 100).toString().padStart(2, '0')}`
 }
 
-/** RFC3339 → `YYYY-MM-DD HH:mm`（本地展示截断，不做时区换算承诺）。 */
+/**
+ * RFC3339（契约约定为带时区偏移的 UTC 时间戳）→ `YYYY-MM-DD HH:mm`。
+ *
+ * 必须按浏览器本地时区换算：契约下发的是 UTC（如 `...T04:00:00Z`），直接截断字符串会把
+ * 东八区用户看到的时间整体慢 8 小时，且与同页基于 `Date.parse` 绝对时刻的倒计时自相矛盾。
+ * 解析失败（非法串）时原样回退，避免吞掉错误。
+ */
 export function formatRfc3339(value: string | undefined): string {
   if (!value) return ''
-  return value.slice(0, 16).replace('T', ' ')
+  const d = new Date(value)
+  if (Number.isNaN(d.getTime())) return value
+  const pad = (n: number) => n.toString().padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
 /**

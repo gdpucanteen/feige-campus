@@ -2,7 +2,7 @@
  * 校园区域配置交互测试——钉子钉在契约事实上：
  * 列表是游标页（campusId 可选服务端筛选，形状不对不发请求）、新建/更新共用 ErrandZoneUpsertRequest
  * （请求体没有 expectedVersion）、跨零点窗口（close < open）是合法形状不是错误、
- * 更新 409（服务端按行 version 并发裁决）明说"已被他人修改"并刷新。
+ * 更新 409 时服务端自行 CAS（页面只是把列表与弹窗的版本号刷新到最新，再让管理员重试）。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
@@ -157,19 +157,24 @@ describe('校园区域配置（V2）', () => {
     wrapper.unmount()
   })
 
-  it('编辑 409（服务端按行 version 并发裁决）：明说已被他人修改并刷新列表', async () => {
+  it('编辑 409（服务端自行 CAS、请求体不带版本）：明说已被他人修改、刷新列表，并让弹窗的版本号跟上最新行', async () => {
     mockAdminApi.updateErrandZone.mockRejectedValueOnce(new V2ApiError({
       code: 'OPTIMISTIC_LOCK_CONFLICT', number: 10_000, httpStatus: 409, message: '区域已被并发修改',
       traceId: 'tr-zn', retryable: false, details: {}, envelope: true,
     }))
+    // 刷新后列表里这一行已是新版本（v3）：弹窗头部的"当前版本"必须跟着变，否则显示在骗人。
+    mockAdminApi.listErrandZones
+      .mockResolvedValueOnce(pageBody([zoneRow()]))
+      .mockResolvedValueOnce(pageBody([zoneRow({ version: 3 })]))
     const wrapper = await mountPage()
     wrapper.vm.openEditDialog(zoneRow())
     wrapper.vm.editName = '并发竞争'
     await wrapper.vm.submitEdit()
     await flushPromises()
 
-    expect(mockElMessage.error).toHaveBeenCalledWith('区域已被他人修改，请刷新后重试')
+    expect(mockElMessage.error).toHaveBeenCalledWith(expect.stringContaining('列表已刷新'))
     expect(mockAdminApi.listErrandZones).toHaveBeenCalledTimes(2)
+    expect(wrapper.vm.editRow?.version).toBe(3)
     expect(wrapper.vm.submitting).toBe(false)
     wrapper.unmount()
   })

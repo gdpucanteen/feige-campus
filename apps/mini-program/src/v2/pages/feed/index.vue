@@ -25,7 +25,19 @@
       <view class="feige-i feige-i-chevron-grayLight v2-feed__topic-entry-arrow" />
     </view>
 
-    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>正在加载校园动态…</text></view>
+    <!-- 骨架屏：首屏 loading 不再闪全屏 spinner，直接铺 4 帖骨架（头像圆块 + 标题条 + 正文条 + 图片块），
+         用 --feige-surface-muted 浅灰块 + 轻微呼吸；与真实帖子同布局，数据到达后无缝替换 -->
+    <view v-if="state === 'loading'" class="v2-feed__skeleton">
+      <view v-for="n in 4" :key="n" class="v2-feed__post v2-feed__post--skeleton">
+        <view class="v2-feed__post-avatar-col"><view class="v2-feed__sk v2-feed__sk-avatar" /></view>
+        <view class="v2-feed__post-main">
+          <view class="v2-feed__sk v2-feed__sk-line v2-feed__sk-line--head" />
+          <view class="v2-feed__sk v2-feed__sk-line" />
+          <view class="v2-feed__sk v2-feed__sk-line v2-feed__sk-line--short" />
+          <view class="v2-feed__sk v2-feed__sk-media" />
+        </view>
+      </view>
+    </view>
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
     <view v-else-if="state === 'empty'" class="feige-phase">
       <view class="feige-empty__icon"><view class="feige-i feige-i-comment-gray v2-feed__empty-glyph" /></view>
@@ -52,16 +64,33 @@
             <view class="v2-feed__post-id" @tap.stop="openAuthor(item)">
               <text class="v2-feed__author">{{ item.author?.handle || '校园同学' }}</text>
               <view v-if="item.author?.verification === 'VERIFIED'" class="feige-i feige-i-verified-blue v2-feed__verified" />
+              <text v-if="pinnedBadgeOf(item)" class="v2-feed__pin-tag">{{ pinnedBadgeOf(item) }}</text>
               <text class="v2-feed__post-time">· {{ relativeTimeOf(item.createdAt) }}</text>
             </view>
             <view class="v2-feed__post-more" @tap.stop="openCardMenu(item)"><view class="feige-i feige-i-more-gray v2-feed__post-more-icon" /></view>
           </view>
+          <!-- 转发引用块（Threads 引用式转发）：列表摘要只带 repostOf ID，不嵌原帖作者/正文，
+               故这里只渲染"@转发者 转发了一条帖子 + 查看原帖"的极简骨架，不编造原帖摘要 -->
+          <view v-if="item.kind === 'REPOST'" class="v2-feed__repost-quote" @tap.stop="openDetail(item.id)">
+            <view class="v2-feed__repost-quote-bar" />
+            <view class="v2-feed__repost-quote-body">
+              <text class="v2-feed__repost-quote-label">@{{ item.author?.handle || '校园同学' }} 转发了一条帖子</text>
+              <text class="v2-feed__repost-quote-hint">查看原帖 ›</text>
+            </view>
+          </view>
           <text v-if="item.title" class="v2-feed__post-title">{{ item.title }}</text>
           <text class="v2-feed__post-body">{{ bodyOf(item) }}</text>
-          <!-- 媒体（2026-10-09 实测 threads.com）：单图全宽卡；多图为横向轮播（每张 ~56% 宽 3:4 圆角、
-               下一张露边、首图带 1/N 计数胶囊）。媒体区双击点赞：单击 280ms 后跳详情，双击表态 + 心形爆裂 -->
+          <!-- 投票帖骨架：列表摘要恒不带 poll 计数（契约：poll 仅详情/写回执出口出现），
+               未投票态一律渲染均匀灰条；计票与交互接详情后补 -->
+          <view v-if="item.kind === 'POLL' && (item.pollOptions?.length ?? 0) > 0" class="v2-feed__poll" @tap.stop>
+            <view v-for="(option, pi) in item.pollOptions" :key="pi" class="v2-feed__poll-option">
+              <text class="v2-feed__poll-label">{{ option }}</text>
+            </view>
+          </view>
+          <!-- 媒体（2026-10-09 实测 threads.com）：单图全宽按比例；多图为横向轮播（首图 88% 近全宽、
+               下一张从右侧露边、首图带 1/N 计数胶囊）。媒体区双击点赞：单击 280ms 后跳详情，双击表态 + 心形爆裂 -->
           <view v-if="coverUrlsOf(item).length === 1" class="v2-feed__post-cover-wrap">
-            <image class="v2-feed__post-cover" :src="coverUrlsOf(item)[0]" mode="aspectFill" lazy-load @tap.stop="onMediaTap(item)" @error="onMediaError(item, 0)" />
+            <image class="v2-feed__post-cover" :src="coverUrlsOf(item)[0]" mode="widthFix" lazy-load @tap.stop="onMediaTap(item)" @error="onMediaError(item, 0)" />
             <view v-if="burstIds.has(item.id)" class="v2-feed__burst"><view class="feige-i feige-i-heart-red v2-feed__burst-heart" /></view>
           </view>
           <view v-else-if="coverUrlsOf(item).length > 1" class="v2-feed__carousel">
@@ -257,7 +286,7 @@ import { mapWithConcurrency, uniqueInOrder } from '../../shared/concurrency'
  * 用于本页会话内的取消赞（removeReaction）。重新进入页面后"已赞"状态以服务端为准（当前无法查询）。
  * 匿名/脱敏作者的 authorId 是稳定别名 ID，不代表真实用户，不提供用户主页跳转。
  */
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, ref, shallowRef } from 'vue'
 import Taro, { useDidShow, usePageScroll, usePullDownRefresh, useReachBottom, useShareAppMessage } from '@tarojs/taro'
 import QRCode from 'qrcode'
 import { addFavoriteItem, deleteContent, feedPager, getMediaDownloadUrl, getMediaDownloadUrls, listNotifications, react, removeReaction, repostContent, reportContent, type Content } from '../../services/api/content'
@@ -281,21 +310,29 @@ const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 const TABS = [{ key: 'RECOMMEND', label: '为你推荐' }, { key: 'FOLLOWING', label: '关注' }, { key: 'SCHOOL', label: '本校' }] as const
 type TabKey = (typeof TABS)[number]['key']
-const state = ref<PagePhase>('loading'); const errorText = ref(''); const errorKind = ref<PageErrorKind>('error'); const activeTab = ref<TabKey>('RECOMMEND'); const items = ref<Content[]>([]); const loadingMore = ref(false); const moreError = ref(''); const exhausted = ref(false); let pager: CursorPager<Content> | null = null; let loadGeneration = 0
+const state = ref<PagePhase>('loading'); const errorText = ref(''); const errorKind = ref<PageErrorKind>('error'); const activeTab = ref<TabKey>('RECOMMEND')
+/** 列表项本地视图：在服务端 Content 上折叠会话内表态态（__liked/__reposted）。
+ *  shallowRef + 不可变更新：点赞/转发只替换这一条卡片对象引用，其余项引用不变，
+ *  v-for diff 只重渲该卡片，setData 只下发变更卡片路径（不再整列表重渲）。 */
+type FeedItem = Content & { __liked?: boolean; __reposted?: boolean }
+const items = shallowRef<FeedItem[]>([])
+const loadingMore = ref(false); const moreError = ref(''); const exhausted = ref(false)
+let pager: CursorPager<Content> | null = null
+let loadGeneration = 0
 /** F1-f：切 Tab 保留局部滚动位置与各自列表。缓存 = 每个 tab 的 items/翻页器/到底标志；
- *  滚动位置单独记（不参与渲染，只用于回切时 pageScrollTo 还原）。 */
-interface TabSnapshot { items: Content[]; pager: CursorPager<Content> | null; exhausted: boolean }
-const tabSnapshots = reactive<Partial<Record<TabKey, TabSnapshot>>>({})
+ *  滚动位置单独记（不参与渲染，只用于回切时 pageScrollTo 还原）。纯记账对象，不做响应式。 */
+interface TabSnapshot { items: FeedItem[]; pager: CursorPager<Content> | null; exhausted: boolean }
+const tabSnapshots: Partial<Record<TabKey, TabSnapshot>> = {}
 const tabScrollTops: Partial<Record<TabKey, number>> = {}
 /** 局部 loading：拉取期间保留旧列表 + 顶部刷新条，区别于整页 loading 的空白闪断。 */
 const refreshing = ref(false)
 // 「没兴趣」本地隐藏集合（P3-4）：加载/追加时按它过滤，刷新不再复现；设备本地、上限 300 条
-const hiddenIds = ref<Set<string>>(new Set())
+const hiddenIds = shallowRef<Set<string>>(new Set())
 // 会话内反应表：`${contentId}:${kind}` → react 返回的 Reaction.id（LIKE 与四档语义回应同表）；
-// 契约无"我是否表态过"读端点，跨页面/重进后以服务端为准
-const reactionIds = ref<Record<string, string>>({})
+// 契约无"我是否表态过"读端点，跨页面/重进后以服务端为准。渲染态折叠进卡片 __liked 本地标志。
+const reactionIds = shallowRef<Record<string, string>>({})
 const likeSubmittingIds = new Set<string>()
-const coverUrls = ref<Record<string, string>>({}); let coverGeneration = 0
+const coverUrls = shallowRef<Record<string, string>>({}); let coverGeneration = 0
 const selfUserId = ref('')
 
 /** 卡片管理菜单（Threads 式底部抽屉）：复制链接/收藏/不感兴趣/为什么看到/举报；自己的帖子提供删除。 */
@@ -340,6 +377,7 @@ function isOwnPost(item: Content): boolean {
 }
 
 function openCardMenu(item: Content): void {
+  void Taro.vibrateShort?.() // 长按弹卡片菜单：轻震动确认手势被识别（测试/不支持环境静默跳过）
   menuTarget.value = item
   menuVisible.value = true
 }
@@ -626,6 +664,7 @@ async function onMenuPick(key: string): Promise<void> {
     if (!confirmed.confirm) return
     try {
       await deleteContent(item.id)
+      void Taro.vibrateLong?.() // 删除为不可逆动作：中震动（长震）确认（测试/不支持环境静默跳过）
       items.value = items.value.filter((entry) => entry.id !== item.id)
       Taro.showToast({ title: '已删除', icon: 'none' })
     } catch (cause) {
@@ -682,13 +721,24 @@ async function submitFeedReport(): Promise<void> {
 
 function bodyOf(item: Content): string { return item.accessGranted === false ? STUDENT_VERIFY_GUIDE_TEXT : item.excerpt || item.body || '' }
 
+/** 置顶/热门小标签（UI 骨架）：当前 Content 契约尚未下发 isPinned/hotScore，
+ *  经宽容 cast 读取；后端接入后该标签自动点亮，列表里不发请求、不编造热度。 */
+function pinnedBadgeOf(item: Content): string {
+  const ext = item as Content & { isPinned?: boolean; hotScore?: number }
+  if (ext.isPinned) return '置顶'
+  if (typeof ext.hotScore === 'number' && ext.hotScore >= 10) return '热门'
+  return ''
+}
+
 function openDetail(id: string): void { if (id) Taro.navigateTo({ url: `/v2/pages/content-detail/index?id=${id}` }) }
 
 // ---------- 双击点赞（Threads/IG 手势）：媒体区双击 = 主档表态 + 心形爆裂；单击 280ms 后才跳详情 ----------
-const burstIds = ref<Set<string>>(new Set())
+// shallowRef：burstIds 每次都整体替换 Set（new Set(...)），从不需要深层追踪成员变化，省一层响应式开销
+const burstIds = shallowRef<Set<string>>(new Set())
 const DOUBLE_TAP_WINDOW_MS = 320
 const MEDIA_NAV_DELAY_MS = 280
-const BURST_LINGER_MS = 700
+// 心形爆裂动画总时长 400ms（见 feige-heart-burst），DOM 节点多留 50ms 收尾即移除
+const BURST_LINGER_MS = 450
 let lastMediaTapAt = 0
 let lastMediaTapId = ''
 let mediaNavTimer: ReturnType<typeof setTimeout> | null = null
@@ -721,7 +771,19 @@ function openTopic(topicId: string, topicName: string): void {
 }
 function canOpenAuthor(item: Content): boolean { return Boolean(item.author && !item.author.anonymous && !item.author.masked && item.author.authorId) }
 function openAuthor(item: Content): void { if (!canOpenAuthor(item)) return; Taro.navigateTo({ url: `/v2/pages/user-profile/index?userId=${item.author?.authorId ?? ''}` }) }
-function applyStats(id: string, patch: { reactionCount?: number }): void { const target = items.value.find((item) => item.id === id); if (!target) return; target.stats = { ...(target.stats ?? {}), ...patch } }
+/** 局部更新某条卡片：只替换数组里那一项的对象引用，其余项引用不变。
+ *  shallowRef 下 v-for 按 key diff，未变更卡片对象引用不变 → 不重渲，setData 只下发该卡片路径。
+ *  patch 可为对象或基于当前项派生新对象的函数（便于在乐观/回滚时读旧值）。 */
+function patchItem(id: string, patch: Partial<FeedItem> | ((cur: FeedItem) => Partial<FeedItem>)): void {
+  const list = items.value
+  const idx = list.findIndex((item) => item.id === id)
+  if (idx < 0) return
+  const current = list[idx]
+  const delta = typeof patch === 'function' ? patch(current) : patch
+  const next = list.slice()
+  next[idx] = { ...current, ...delta }
+  items.value = next
+}
 /** 卡片首图：mediaIds[0] 换短时效下载链接；失败不渲染首图，不打断信息流。 */
 function coverUrlOf(item: Content): string { const mediaId = item.mediaIds?.[0]; return mediaId ? (coverUrls.value[mediaId] ?? '') : '' }
 /** 全部媒体 URL（多图网格用）：取不到的返回空串由模板过滤。 */
@@ -771,27 +833,37 @@ async function resolveCovers(list: Content[]): Promise<void> {
 async function toggleLike(item: Content): Promise<void> {
   // B7-2：tap = 主档（论坛设置 reaction.primaryKind，默认 LIKE）
   const kind = primaryKind.value
-  if (!item.id || likeSubmittingIds.has(item.id)) return
-  likeSubmittingIds.add(item.id)
+  const id = item.id
+  if (!id || likeSubmittingIds.has(id)) return
+  likeSubmittingIds.add(id)
   const previousCount = item.stats?.reactionCount ?? 0
-  const primaryKey = reactionKey(item.id, kind)
-  const reactionId = reactionIds.value[primaryKey]
-  applyStats(item.id, { reactionCount: reactionId ? Math.max(0, previousCount - 1) : previousCount + 1 })
+  const primaryKey = reactionKey(id, kind)
+  const wasLiked = Boolean(reactionIds.value[primaryKey])
+  // 触感：仅在"点赞"（点亮）时给轻震动，取消赞不震；双击媒体区点赞同样经此路径
+  if (!wasLiked) void Taro.vibrateShort?.()
+  // 乐观更新：立即翻转这一条卡片的心形与计数，不等接口；失败回滚到 prevCount/wasLiked。
+  patchItem(id, (cur) => ({
+    __liked: !wasLiked,
+    stats: { ...(cur.stats ?? {}), reactionCount: wasLiked ? Math.max(0, previousCount - 1) : previousCount + 1 },
+  }))
   try {
-    if (reactionId) {
-      await removeReaction(reactionId)
+    if (wasLiked) {
+      await removeReaction(reactionIds.value[primaryKey])
       const next = { ...reactionIds.value }
       delete next[primaryKey]
       reactionIds.value = next
     } else {
-      const reaction = await react({ targetType: 'CONTENT', targetId: item.id, kind })
+      const reaction = await react({ targetType: 'CONTENT', targetId: id, kind })
       reactionIds.value = { ...reactionIds.value, [primaryKey]: reaction.id }
     }
   } catch (cause) {
-    applyStats(item.id, { reactionCount: previousCount })
+    patchItem(id, (cur) => ({
+      __liked: wasLiked,
+      stats: { ...(cur.stats ?? {}), reactionCount: previousCount },
+    }))
     Taro.showToast({ title: errorTextOf(cause, kind === 'LIKE' ? '点赞失败' : '表态失败'), icon: 'none' })
   } finally {
-    likeSubmittingIds.delete(item.id)
+    likeSubmittingIds.delete(id)
   }
 }
 
@@ -804,10 +876,10 @@ const primaryKind = computed<ReactionKind>(() => {
   const configured = kindSettings.value.primaryKind
   return kindSettings.value.publicKinds.includes(configured) ? configured : kindSettings.value.publicKinds[0]
 })
-const likedOf = (item: Content): boolean => Boolean(reactionIds.value[reactionKey(item.id, primaryKind.value)])
+const likedOf = (item: Content): boolean => Boolean((item as FeedItem).__liked)
 
 // ---------- 媒体加载失败优雅降级（Threads 口径：坏图安静消失，不留裂图）----------
-const failedMedia = ref<Record<string, true>>({})
+const failedMedia = shallowRef<Record<string, true>>({})
 function onMediaError(item: Content, index: number): void {
   const mediaId = item.mediaIds?.[index]
   if (!mediaId || failedMedia.value[mediaId]) return
@@ -816,23 +888,23 @@ function onMediaError(item: Content, index: number): void {
 
 // ---------- 转发（运行后端要求转发必带附言，2026-10-09 实测「转发必须填写附言」）：
 // 点 ↻ 打开附言面板（Threads 引用式转发口径），确认后 repostContent 带 comment 提交 ----------
-const repostedIds = ref<Set<string>>(new Set())
 const repostSubmittingIds = new Set<string>()
 const repostSheetOpen = ref(false)
 const repostSheetTarget = ref<Content | null>(null)
 const repostComment = ref('')
 const repostSubmitting = computed(() => repostSubmittingIds.has(repostSheetTarget.value?.id ?? ''))
 
-const repostedOf = (item: Content): boolean => repostedIds.value.has(item.id)
+// 转发态折叠进卡片 __reposted 本地标志，避免整列表重渲
+const repostedOf = (item: Content): boolean => Boolean((item as FeedItem).__reposted)
 
 function repostCountOf(item: Content): number {
   const base = item.stats?.repostCount ?? 0
-  return repostedIds.value.has(item.id) ? base + 1 : base
+  return (item as FeedItem).__reposted ? base + 1 : base
 }
 
 function openRepostSheet(item: Content): void {
   if (!item.id || repostSubmittingIds.has(item.id)) return
-  if (repostedIds.value.has(item.id)) {
+  if (repostedOf(item)) {
     // 引用帖已建：重复点按不重复转发（撤销需删除引用帖，走内容管理入口）
     Taro.showToast({ title: '已转发过这条内容', icon: 'none' })
     return
@@ -853,7 +925,7 @@ async function confirmRepost(): Promise<void> {
   repostSubmittingIds.add(item.id)
   try {
     await repostContent(item.id, { rootContentId: item.id, comment })
-    repostedIds.value = new Set([...repostedIds.value, item.id])
+    patchItem(item.id, { __reposted: true })
     repostSheetOpen.value = false
     repostSheetTarget.value = null
     repostComment.value = ''
@@ -866,6 +938,7 @@ async function confirmRepost(): Promise<void> {
 }
 
 function openReactionPanel(item: Content): void {
+  void Taro.vibrateShort?.() // 长按点赞键弹表态面板：轻震动（测试/不支持环境静默跳过）
   reactionTarget.value = item
 }
 
@@ -883,12 +956,17 @@ async function pickReaction(kind: ReactionKind): Promise<void> {
   if (!item || !item.id || likeSubmittingIds.has(item.id)) return
   likeSubmittingIds.add(item.id)
   const key = reactionKey(item.id, kind)
-  const reactionId = reactionIds.value[key]
+  const wasActive = Boolean(reactionIds.value[key])
   const previousCount = item.stats?.reactionCount ?? 0
-  applyStats(item.id, { reactionCount: reactionId ? Math.max(0, previousCount - 1) : previousCount + 1 })
+  const isPrimary = kind === primaryKind.value
+  // 乐观更新：立即翻转这一条卡片；只有选主档时才同步心形本地标志
+  patchItem(item.id, (cur) => ({
+    ...(isPrimary ? { __liked: !wasActive } : {}),
+    stats: { ...(cur.stats ?? {}), reactionCount: wasActive ? Math.max(0, previousCount - 1) : previousCount + 1 },
+  }))
   try {
-    if (reactionId) {
-      await removeReaction(reactionId)
+    if (wasActive) {
+      await removeReaction(reactionIds.value[key])
       const next = { ...reactionIds.value }
       delete next[key]
       reactionIds.value = next
@@ -898,7 +976,10 @@ async function pickReaction(kind: ReactionKind): Promise<void> {
     }
     reactionTarget.value = null
   } catch (cause) {
-    applyStats(item.id, { reactionCount: previousCount })
+    patchItem(item.id, (cur) => ({
+      ...(isPrimary ? { __liked: wasActive } : {}),
+      stats: { ...(cur.stats ?? {}), reactionCount: previousCount },
+    }))
     Taro.showToast({ title: errorTextOf(cause, '表态失败'), icon: 'none' })
   } finally {
     likeSubmittingIds.delete(item.id)
@@ -985,7 +1066,10 @@ async function loadMore(): Promise<void> {
   try {
     const page = await pager.next()
     if (generation !== loadGeneration || !page) return
-    items.value = [...items.value, ...page.items.filter((entry) => !hiddenIds.value.has(entry.id))]
+    // 按 id 去重：游标漂移（新内容插入导致位点重复）会返回已渲染条目，重复 key 会破坏列表。
+    const known = new Set(items.value.map((entry) => entry.id))
+    const appended = page.items.filter((entry) => !hiddenIds.value.has(entry.id) && !known.has(entry.id))
+    items.value = [...items.value, ...appended]
     exhausted.value = !page.hasMore
     void resolveCovers(page.items)
   } catch (cause) {
@@ -997,7 +1081,7 @@ async function loadMore(): Promise<void> {
 
 function switchTab(tab: TabKey): void {
   if (tab === activeTab.value) return
-  // 1. 当前 tab 的列表与翻页器存档（applyStats 原地改 stats，缓存与当前列表共享同一引用，状态天然一致）
+  // 1. 当前 tab 的列表与翻页器存档（patchItem 替换数组引用，缓存与当前列表共享同一引用，状态天然一致）
   tabSnapshots[activeTab.value] = { items: items.value, pager, exhausted: exhausted.value }
   activeTab.value = tab
   const snapshot = tabSnapshots[tab]
@@ -1070,9 +1154,10 @@ useDidShow(() => {
   if (state.value === 'success' || state.value === 'empty') void load({ silent: true })
 })
 
-// 下拉刷新：整页重新拉取（绕过读缓存），结束时收起下拉动画
+// 下拉刷新：整页重新拉取（绕过读缓存），结束时收起下拉动画。
+// keepList:true——下拉期间保留旧列表，只在顶部显示细刷新条，不闪骨架屏/白屏。
 usePullDownRefresh(() => {
-  void load({ fresh: true }).finally(() => {
+  void load({ fresh: true, keepList: true }).finally(() => {
     void Taro.stopPullDownRefresh()
   })
 })
@@ -1169,16 +1254,16 @@ onMounted(() => {
 .v2-feed__list { display: flex; flex-direction: column; }
 .v2-feed__post {
   display: flex; gap: 20rpx;
-  padding: 26rpx 32rpx 22rpx;
+  padding: 24rpx 28rpx;
 }
-.v2-feed__post + .v2-feed__post { border-top: 1rpx solid var(--feige-hairline); }
-.v2-feed__post--first { padding-top: 16rpx; }
+.v2-feed__post + .v2-feed__post { border-top: 1rpx solid var(--feige-border); }
+.v2-feed__post--first { padding-top: 20rpx; }
 .v2-feed__post-avatar-col { padding-top: 2rpx; }
 .v2-feed__post-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10rpx; }
 .v2-feed__post-head { display: flex; align-items: center; justify-content: space-between; }
 .v2-feed__post-id { display: flex; align-items: center; gap: 8rpx; min-width: 0; }
 .v2-feed__author {
-  color: var(--feige-text); font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 700;
+  color: var(--feige-text); font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 700;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .v2-feed__verified { width: 26rpx; height: 26rpx; flex-shrink: 0; }
@@ -1188,13 +1273,13 @@ onMounted(() => {
 .v2-feed__post-more-icon { width: 36rpx; height: 36rpx; }
 .v2-feed__post-title { font-size: calc(29rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); line-height: 1.4; }
 .v2-feed__post-body {
-  color: var(--feige-text); font-size: calc(28rpx * var(--feige-font-scale, 1)); line-height: 1.45;
+  color: var(--feige-text); font-size: calc(30rpx * var(--feige-font-scale, 1)); line-height: 1.5;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden;
 }
 .v2-feed__post-cover-wrap { position: relative; margin-top: 4rpx; }
 .v2-feed__post-cover {
-  width: 100%; height: 420rpx;
-  border-radius: 20rpx;
+  width: 100%; height: auto;
+  border-radius: 16rpx;
   background: var(--feige-surface-muted);
   display: block;
 }
@@ -1205,11 +1290,11 @@ onMounted(() => {
   padding: 6rpx 18rpx;
   background: var(--feige-accent-soft);
   border-radius: var(--feige-radius-full);
-  font-size: calc(22rpx * var(--feige-font-scale, 1));
+  font-size: calc(26rpx * var(--feige-font-scale, 1));
   color: var(--feige-primary);
   font-weight: 600;
 }
-.v2-feed__post-actions { display: flex; align-items: center; gap: 48rpx; margin-top: 8rpx; }
+.v2-feed__post-actions { display: flex; align-items: center; gap: 40rpx; margin-top: 16rpx; }
 .v2-feed__act {
   display: inline-flex; align-items: center; gap: 10rpx;
   margin: 0; background: none; border: none; line-height: 1;
@@ -1226,11 +1311,12 @@ onMounted(() => {
 .v2-feed__carousel-cell {
   position: relative;
   display: inline-block;
-  width: 420rpx; height: 560rpx;
-  margin-right: 12rpx;
+  width: 72%; height: 460rpx;
+  margin-right: 16rpx;
   vertical-align: top;
 }
-.v2-feed__carousel-img { width: 100%; height: 100%; border-radius: 12rpx; background: var(--feige-surface-muted); display: block; }
+.v2-feed__carousel-cell:first-child { width: 88%; }
+.v2-feed__carousel-img { width: 100%; height: 100%; border-radius: 16rpx; background: var(--feige-surface-muted); display: block; }
 .v2-feed__carousel-counter {
   position: absolute; right: 12rpx; bottom: 12rpx;
   padding: 4rpx 16rpx;
@@ -1239,10 +1325,15 @@ onMounted(() => {
   text { color: #ffffff; font-size: calc(20rpx * var(--feige-font-scale, 1)); font-variant-numeric: tabular-nums; }
 }
 .v2-feed__repost-submit { margin-top: 20rpx; }
-/* ── 点赞弹跳动画（Threads 心形 scale 反弹；keyframes 见 app.scss 全局）── */
-.v2-feed__act-icon { width: 36rpx; height: 36rpx; }
-.v2-feed__act-icon--pop { animation: feige-heart-pop 0.35s cubic-bezier(0.28, 1.7, 0.5, 1); }
-.v2-feed__act-count { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
+/* ── 点赞弹跳动画（Threads 心形：点按按钮 scale 1→1.3→1，200ms，紧凑回弹）── */
+.v2-feed__act-icon { width: 40rpx; height: 40rpx; }
+.v2-feed__act-icon--pop { animation: v2-feed-heart-pop 0.2s ease; }
+@keyframes v2-feed-heart-pop {
+  0% { transform: scale(1); }
+  50% { transform: scale(1.3); }
+  100% { transform: scale(1); }
+}
+.v2-feed__act-count { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
 .v2-feed__act-count--liked { color: var(--feige-danger); }
 /* ── 双击点赞心形爆裂（Threads/IG 手势反馈）── */
 .v2-feed__burst {
@@ -1254,14 +1345,13 @@ onMounted(() => {
 .v2-feed__burst-heart {
   width: 120rpx; height: 120rpx;
   filter: drop-shadow(0 8rpx 24rpx rgba(0, 0, 0, 0.35));
-  animation: feige-heart-burst 0.7s cubic-bezier(0.17, 0.89, 0.32, 1.49) forwards;
+  animation: feige-heart-burst 0.4s cubic-bezier(0.17, 0.89, 0.32, 1.49) forwards;
 }
+/* 双击点赞爆裂（Threads/IG 口径，400ms）：scale 0→1.2→1、同步上浮 -20rpx、透明度 0→1→0 */
 @keyframes feige-heart-burst {
-  0% { transform: scale(0.2) rotate(-12deg); opacity: 0; }
-  30% { transform: scale(1.15) rotate(4deg); opacity: 1; }
-  55% { transform: scale(0.95) rotate(0deg); opacity: 1; }
-  75% { transform: scale(1.05); opacity: 1; }
-  100% { transform: scale(1.35); opacity: 0; }
+  0% { transform: scale(0) translateY(0); opacity: 0; }
+  45% { transform: scale(1.2) translateY(-20rpx); opacity: 1; }
+  100% { transform: scale(1) translateY(-20rpx); opacity: 0; }
 }
 /* 分享钮是原生 button（open-type=share）：重置 UA 边框/底色/宽度，视觉对齐相邻图标 act */
 .v2-feed__share-btn {
@@ -1274,7 +1364,60 @@ onMounted(() => {
   &::after { border: 0; }
 }
 .v2-feed__retry { margin: 8rpx auto 0; width: 240rpx; }
-.v2-feed__empty-glyph { width: 48rpx; height: 48rpx; opacity: 0.8; }
+/* 空状态：Threads 极简——去圆框/描边/投影，淡灰图标居中 */
+.v2-feed .feige-empty__icon {
+  width: 96rpx; height: 96rpx; border-radius: 0;
+  background: transparent; border: 0; box-shadow: none; margin-bottom: 12rpx;
+}
+.v2-feed__empty-glyph { width: 72rpx; height: 72rpx; opacity: 0.45; }
+
+/* ── 置顶/热门小标签（UI 骨架）：浅灰圆角小胶囊，贴昵称旁 ── */
+.v2-feed__pin-tag {
+  padding: 2rpx 14rpx; border-radius: var(--feige-radius-full);
+  background: var(--feige-surface-muted); color: var(--feige-text-secondary);
+  font-size: calc(20rpx * var(--feige-font-scale, 1)); font-weight: 600;
+  white-space: nowrap;
+}
+/* ── 转发引用块（Threads 引用式转发）：浅灰底 + 左侧竖线 ── */
+.v2-feed__repost-quote {
+  display: flex; gap: 16rpx; margin-top: 4rpx;
+  padding: 16rpx 18rpx; border-radius: 16rpx;
+  background: var(--feige-surface-muted);
+}
+.v2-feed__repost-quote-bar {
+  width: 6rpx; border-radius: 3rpx; flex: none;
+  background: var(--feige-text-tertiary); opacity: 0.45;
+}
+.v2-feed__repost-quote-body { display: flex; flex-direction: column; gap: 6rpx; min-width: 0; }
+.v2-feed__repost-quote-label { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.4; }
+.v2-feed__repost-quote-hint { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+/* ── 投票帖骨架：均匀灰条（列表无计票，未投票态）── */
+.v2-feed__poll { display: flex; flex-direction: column; gap: 14rpx; margin-top: 6rpx; }
+.v2-feed__poll-option {
+  padding: 20rpx 22rpx; border-radius: 16rpx;
+  background: var(--feige-surface-muted);
+}
+.v2-feed__poll-label { font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.4; }
+/* 底部加载更多：更小更淡 */
+.v2-feed__list .feige-more { font-size: calc(20rpx * var(--feige-font-scale, 1)); padding: 20rpx 0; opacity: 0.75; }
+
+/* ── 首屏骨架屏：与真实帖子同布局，浅灰块 + 轻微呼吸（全部走 CSS 变量，深浅色自适应）── */
+.v2-feed__skeleton { display: flex; flex-direction: column; }
+.v2-feed__post--skeleton { cursor: default; }
+.v2-feed__sk {
+  background: var(--feige-surface-muted);
+  border-radius: 8rpx;
+  animation: v2-feed-sk-pulse 1.4s ease-in-out infinite;
+}
+.v2-feed__sk-avatar { width: 72rpx; height: 72rpx; border-radius: 50%; flex: none; }
+.v2-feed__sk-line { height: 28rpx; width: 100%; border-radius: 8rpx; }
+.v2-feed__sk-line--head { width: 180rpx; }
+.v2-feed__sk-line--short { width: 64%; }
+.v2-feed__sk-media { width: 100%; height: 320rpx; border-radius: 16rpx; margin-top: 8rpx; }
+@keyframes v2-feed-sk-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
 
 /* ── 宽屏 Threads 式右侧面板（窄屏隐藏）── */
 .v2-feed__aside { display: none; }

@@ -181,6 +181,23 @@ const GAPS: CapabilityGap[] = [
     evidence: 'V2AdminReadController#ratingsView + V2AdminModerationController#toView'
       + '（两处视图记录都没有 appealState 分量）；对照 JooqContentReportRepository 的 OPEN→UPHELD/REJECTED（另一张表）',
   },
+  // 订单处置的仲裁两格对**跑腿**行不可用：跑腿域没有仲裁用例（ErrandApplicationService 无任何
+  // arbitration 方法），V2AdminOrderController 对该 bizType 直接 VALIDATION_FAILED 400。二手行可用。
+  {
+    key: 'POST /api/v2/admin/orders#RULE_ARBITRATION@ERRAND',
+    kind: 'action',
+    notice: '跑腿订单没有仲裁用例（骑手收入随完成动作自动投递结算，不存在可裁决的争议案）：'
+      + '服务端对该 bizType 直接 400，本页对跑腿行不放「仲裁裁决」按钮',
+    evidence: 'V2AdminOrderController#orderAction 的 case RULE_ARBITRATION, EXECUTE_ARBITRATION '
+      + '→ ErrorCode.VALIDATION_FAILED（ErrandApplicationService 无任何 arbitration 方法）',
+  },
+  {
+    key: 'POST /api/v2/admin/orders#EXECUTE_ARBITRATION@ERRAND',
+    kind: 'action',
+    notice: '跑腿订单没有仲裁用例：服务端对该 bizType 直接 400，本页对跑腿行不放「执行裁决」按钮',
+    evidence: 'V2AdminOrderController#orderAction 的 case RULE_ARBITRATION, EXECUTE_ARBITRATION '
+      + '→ ErrorCode.VALIDATION_FAILED（ErrandApplicationService 无任何 arbitration 方法）',
+  },
 ]
 
 // Export retrieval is implemented by GET /api/v2/admin/exports/{jobId}; keep

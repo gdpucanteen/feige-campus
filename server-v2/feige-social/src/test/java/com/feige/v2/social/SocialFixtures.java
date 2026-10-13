@@ -1092,6 +1092,13 @@ public final class SocialFixtures {
             if (stamped == null || stamped != expectedLockVersion) {
                 throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("会话并发更新冲突");
             }
+            // 与生产 JooqConversationRepository 同口径（requireNextVersion）：聚合必须已自增到
+            // expected + 1。此前 fake 只比对版本戳，不复刻这条谓词，"聚合没动版本就 CAS"
+            // 的缺陷（recordUndeliveredFromDelivery / 幂等 acceptRequest）在单测里永远测不出来。
+            if (conversation.lockVersion() != expectedLockVersion + 1) {
+                throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("会话乐观锁版本不连续：期望 "
+                        + (expectedLockVersion + 1) + "，实际 " + conversation.lockVersion());
+            }
             versions.put(conversation.id().value(), conversation.lockVersion());
             rows.put(conversation.id().value(), conversation);
         }
@@ -1226,11 +1233,22 @@ public final class SocialFixtures {
         }
 
         @Override
+        public List<DirectMessage> undeliveredInConversation(PublicId conversationId, PublicId recipientId,
+                                                             int limit) {
+            return byId.values().stream()
+                    .filter(message -> message.conversationId().equals(conversationId))
+                    .filter(message -> message.recipientId().equals(recipientId) && message.deliveredAt() == null)
+                    .limit(limit)
+                    .toList();
+        }
+
+        @Override
         public long countActiveBySender(PublicId conversationId, PublicId senderId) {
+            // 与 SQL 口径一致：撤回不释放名额（Threads 口径），含撤回消息。
+            // 内存模型无 90 天销毁概念，不再额外过滤。
             return byId.values().stream()
                     .filter(message -> message.conversationId().equals(conversationId))
                     .filter(message -> message.senderId().equals(senderId))
-                    .filter(message -> !message.revoked())
                     .count();
         }
 

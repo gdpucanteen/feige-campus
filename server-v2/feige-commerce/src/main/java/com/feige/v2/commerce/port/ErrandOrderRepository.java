@@ -35,9 +35,10 @@ public interface ErrandOrderRepository {
     /**
      * 统计该骑手在 {@code [from, to)} 内已接单的订单数（按 {@code accepted_at} 事实计）。
      *
-     * <p>这是"当日接单量"的唯一来源：{@code AcceptErrand.acceptedCountToday} 明确禁止由客户端自报
-     * （V1 就是靠请求体里的计数绕开配额）。租户 + 骑手 + 时间窗三个条件同时成立才计数，
-     * 跨校同 ID 的骑手不会互相顶掉配额。
+     * <p>这是"当日接单量"的唯一来源（V1 就是靠请求体里的计数绕开配额）：调用方必须在
+     * <b>持骑手档案行锁</b>的接单事务内、且在本读之前已调用 {@code RiderEligibilityPort#lockForAccept}
+     * 之后调用它（P2-37），否则并发接单会读到同一旧计数、双双通过配额。租户 + 骑手 + 时间窗三个条件
+     * 同时成立才计数，跨校同 ID 的骑手不会互相顶掉配额。
      */
     int countAcceptedBetween(long tenantId, PublicId riderId, Instant from, Instant to);
 

@@ -58,4 +58,59 @@ public interface RiderProfileRepository {
      */
     CursorPage<RiderProfile> findAdminPage(long tenantId, RiderProfile.State state,
                                            Instant stateEvaluatedAt, String cursor, int limit);
+
+    // ------------------------------------------------------------------ 平台半区写路径（P0-1）
+
+    /**
+     * 管理员审批骑手：落 {@code approved_at}/{@code approved_by} 并推进 {@code version}。
+     *
+     * <p><b>谓词里带 {@code approved_at IS NULL}</b>，这是"审批"这件事的幂等条件：
+     * 已审批的档案再执行一次受影响 0 行，返回 false——重复审批不是"改成新值"，而是"无事可做"。
+     * 加上 {@code version = ?} 后，并发的两次审批只有一次能影响行，败方拿不到"我也审批成功了"的假象。
+     *
+     * <p>这两列<b>只有</b>本方法写：{@link #insert} 与 {@link #compareAndSet} 的 SET 清单里都没有它们，
+     * 所以骑手自助路径在任何情况下都改不动审批位——这是 V1 越权面的结构级收口，不依赖任何一处
+     * "记得别写"的自觉。
+     *
+     * @param expectVersion 调用方读档案时拿到的版本号（乐观锁）
+     * @return 是否真的完成了审批；false = 行不存在 / 版本已被推进 / 已经审批过
+     */
+    boolean setApproval(long tenantId, PublicId riderId, PublicId approvedBy, Instant approvedAt,
+                        long expectVersion);
+
+    /**
+     * 管理员停用或解除停用骑手：落 {@code suspendedUntil}（{@code null} = 解除）。
+     *
+     * <p>谓词带 {@code approved_at IS NOT NULL}：待审档案没有"停用"这一说——先审批，再停用。
+     * 缺了这条守卫，停用会把一条从未审批的档案写成"停用中"，而 {@code stateAt} 对未审批一律返回
+     * {@code PENDING}，于是库里躺着一条谁也看不见的停用事实（解除时也无从下手）。
+     *
+     * @return 是否真的完成了变更；false = 行不存在 / 版本已被推进 / 尚未审批
+     */
+    boolean setSuspension(long tenantId, PublicId riderId, Instant suspendedUntil, long expectVersion);
+
+    // ------------------------------------------------------------------ 平台半区：驳回与重新审核（P0-1）
+
+    /**
+     * 管理员驳回骑手资质：落 {@code denied_at}/{@code denied_by}/{@code denied_reason}，派生态 {@code PENDING → DENIED}。
+     *
+     * <p><b>谓词带 {@code approved_at IS NULL AND denied_at IS NULL}</b>：驳回只对未审批档案有意义
+     * （已审批档案取消资格走 {@code setSuspension}）；且一条已驳回的档案再驳回是空操作——重复驳回返回
+     * false 由调用方翻译成 409，而不是"驳回成功"两次，也不会让审计记下一次从未发生的驳回。
+     *
+     * @return 是否真的完成了驳回；false = 行不存在 / 版本已被推进 / 已审批 / 已驳回
+     */
+    boolean setDenial(long tenantId, PublicId riderId, PublicId deniedBy, String deniedReason,
+                      Instant deniedAt, long expectVersion);
+
+    /**
+     * 骑手驳回后重新提交材料 → 清除驳回事实（三列归零），派生态 {@code DENIED → PENDING}（重新审核中）。
+     *
+     * <p>这是唯一会写平台半区、却由骑手自助动作触发（{@code submitMyRiderEligibility}）的路径——
+     * 它只清除"驳回"，动不到审批位，因此"重新提交即申请重新审核"不会发生越权提资质。
+     * 谓词带 {@code denied_at IS NOT NULL}：未驳回的档案调它本就 0 行，幂等安全。
+     *
+     * @return 是否真的清除了驳回；false = 行不存在 / 版本已被推进 / 当前未处于驳回态
+     */
+    boolean clearDenial(long tenantId, PublicId riderId, Instant clearedAt, long expectVersion);
 }

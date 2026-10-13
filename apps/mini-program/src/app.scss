@@ -9,6 +9,28 @@ body {
   background: var(--feige-bg);
 }
 
+/* iOS Safari 地址栏（P3-1）：`100vh` 是**最大**视口高度——地址栏展开时可视区变小，
+   但 vh 不变，于是底部一截被压到屏幕外（底栏/底部按钮点不到）。`dvh` 是动态视口单位，
+   随地址栏伸缩变化。宿主注入的 `.taro_page{max-height:100vh}` 是运行期 <style>，
+   插入晚于本文件，同特异性下会赢，故覆盖必须带 !important（与下方 .taro_page 转场
+   覆盖同一手法）。不支持 dvh 的浏览器保留上面的 100vh，行为与改前一致。
+   tabBar 页还要扣掉底栏高度与安全区（镜像宿主自己的两条 calc 声明）。 */
+@supports (height: 100dvh) {
+  page,
+  body {
+    min-height: 100dvh;
+  }
+
+  .taro_page {
+    max-height: 100dvh !important;
+  }
+
+  .taro-tabbar__container > .taro-tabbar__panel > .taro_page.taro_tabbar_page {
+    max-height: calc(100dvh - var(--taro-tabbar-height, 0px) - constant(safe-area-inset-bottom)) !important;
+    max-height: calc(100dvh - var(--taro-tabbar-height, 0px) - env(safe-area-inset-bottom)) !important;
+  }
+}
+
 /* 手机画布对齐：小程序原生页面滚动无可见滚动条，H5 同样隐藏（内容仍可滚，H5 专属，weapp 不匹配 html） */
 html {
   scrollbar-width: none;
@@ -226,6 +248,44 @@ taro-tabbar { display: none !important; }
 body.h5-chrome-on .taro_page {
   padding-top: 48px;
   box-sizing: border-box;
+}
+
+/* ── H5 下拉刷新指示条（P2-1，shared/pull-refresh-gesture.ts）──
+   H5 没有原生下拉壳，指示条由外壳注入到 body 顶部：高度即拖拽位移，
+   松手越阈值后文案切「正在刷新…」，刷新结束回落到 idle。 */
+#h5-pull-refresh {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 998;
+  height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  font-size: 13px;
+  color: var(--feige-text-muted, #667085);
+  background: var(--feige-bg, #f7f7f8);
+  transition: height 160ms ease;
+  pointer-events: none;
+}
+#h5-pull-refresh[data-state='ready'] {
+  color: var(--feige-primary, #1d6ce0);
+}
+#h5-pull-refresh[data-state='refreshing'] {
+  color: var(--feige-text-muted, #667085);
+}
+
+/* 桌面三栏下指示条与限宽主栏同宽居中，不横跨整屏 */
+@media screen and (min-width: 600px) {
+  #h5-pull-refresh {
+    max-width: 640PX;
+    left: 50%;
+    right: auto;
+    width: 640PX;
+    transform: translateX(-50%);
+  }
 }
 
 /* 指哪打哪（用户拍板 2026-10-08）：切页转场压到 0.001s——视觉瞬时（无"弹窗飞走"），

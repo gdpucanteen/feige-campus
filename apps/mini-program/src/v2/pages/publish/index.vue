@@ -1,21 +1,7 @@
 <template>
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-publish feige-page">
-    <view v-if="state === 'error'" class="feige-phase feige-phase--error">
-      <text>{{ errorText }}</text>
-      <button class="feige-button v2-publish__retry" @tap="retryPublish">重试发布</button>
-      <text class="v2-publish__hint">草稿已保留，重试不会丢失内容</text>
-    </view>
-
-    <view v-else-if="state === 'success'" class="feige-phase">
-      <view class="feige-empty__icon"><view class="feige-i feige-i-check-green v2-publish__ok-glyph" /></view>
-      <text class="feige-empty__title">发布成功</text>
-      <!-- Threads"发完即走"口径：完成键回信息流（主行动），再发一篇降为次行动 -->
-      <button class="feige-button v2-publish__done" @tap="finishToFeed">完成</button>
-      <button class="feige-pill feige-pill--plain v2-publish__retry" @tap="resetForAnother">再发一篇</button>
-    </view>
-
-    <view v-else class="v2-publish__panel">
+    <view class="v2-publish__panel">
       <!-- Threads 顶栏（2026-10-07 实测 composer 三段式）：取消 | 标题 | 占位；发布键在底部栏 -->
       <view class="v2-publish__topbar">
         <text class="v2-publish__cancel" @tap="cancelCompose">取消</text>
@@ -46,12 +32,32 @@
         ># 话题</text>
       </view>
 
+      <!-- 回复引用条（Threads 式）：路由参数带 replyTo 时展示，浅灰引用条，UI 骨架只读 -->
+      <view v-if="replyTo" class="v2-publish__reply-bar">
+        <text class="v2-publish__reply-at">回复 @{{ replyTo.handle }}</text>
+        <text v-if="replyTo.excerpt" class="v2-publish__reply-excerpt">：{{ replyTo.excerpt }}</text>
+      </view>
+
+      <!-- 草稿冷启动恢复条（二轮）：顶部可关闭，附"清除草稿"一键重开 -->
+      <view v-if="draftRestored" class="v2-publish__draft-banner">
+        <text class="v2-publish__draft-banner-text">草稿已恢复</text>
+        <text class="v2-publish__draft-banner-clear feige-press" @tap="clearRestoredDraft">清除草稿</text>
+        <text class="v2-publish__draft-banner-close feige-press" @tap="draftRestored = false">×</text>
+      </view>
+
       <!--
         图片附件（Threads/IG composer 缩略图网格口径）：契约 ContentCreateRequest.mediaIds
         已开放（maxItems 9，用途固定 purpose=CONTENT_IMAGE），POST 即可携带（ContentType#supportsMedia=true）。
         选图 → 逐张 /media 三步直传拿真实 mediaId，提交时随 createContent 请求体带上；
         失败可重试/移除，绝不伪造 mediaId。
       -->
+      <!-- 多图整体上传进度（二轮）：细条 + "上传中 x/y"，全部完成自动消失 -->
+      <view v-if="uploadProgress" class="v2-publish__upload-progress">
+        <view class="v2-publish__upload-progress-track">
+          <view class="v2-publish__upload-progress-fill" :style="{ width: uploadProgressPercent }" />
+        </view>
+        <text class="v2-publish__upload-progress-text">上传中 {{ uploadProgress.done }}/{{ uploadProgress.total }}</text>
+      </view>
       <view v-if="canAttachMedia" class="v2-publish__media">
         <view v-for="item in mediaItems" :key="item.key" class="v2-publish__media-item">
           <image
@@ -89,6 +95,14 @@
         :maxlength="5000"
         :focus="false"
       />
+      <!-- 可见字数计数（threads composer 口径补充）：textarea 下方右侧小字，近上限变红 -->
+      <view
+        class="v2-publish__count"
+        :class="{
+          'v2-publish__count--warn': ringToneClass === 'v2-publish__ring--warn',
+          'v2-publish__count--danger': ringToneClass === 'v2-publish__ring--danger',
+        }"
+      >已输入 {{ bodyLength }} / {{ BODY_MAX_LENGTH }}</view>
 
       <view v-if="topicSuggest.length > 0" class="v2-publish__topic-suggest">
         <view
@@ -124,8 +138,15 @@
           @insert="(face) => (form.body += face)"
           @backspace="form.body = form.body.slice(0, -1)"
         />
+        <!-- 发布失败错误条：保留编辑器不跳全屏错误页，红条 + 就地重试，草稿不丢 -->
+        <view v-if="errorText" class="v2-publish__error-bar">
+          <text class="v2-publish__error-msg">{{ errorText }}</text>
+          <text class="v2-publish__error-retry feige-press" @tap="retryPublish">重试</text>
+        </view>
         <view class="v2-publish__bottombar-row">
           <view class="v2-publish__toolbar">
+            <!-- 草稿已保存提示：极淡小字，落盘后闪现 2s 即隐 -->
+            <text v-if="draftSavedHint" class="v2-publish__draft-saved">草稿已保存</text>
             <view
               v-if="canAttachMedia && mediaItems.length < MAX_MEDIA_COUNT"
               class="v2-publish__tool feige-press"
@@ -137,6 +158,17 @@
             </view>
             <view class="v2-publish__tool feige-press" @tap="emojiOpen = !emojiOpen">
               <view class="feige-i feige-i-smile-gray v2-publish__emoji-toggle" />
+            </view>
+            <!-- 位置标签（Threads 式 UI 骨架）：点开底部抽屉选示例地点，不接真实定位 -->
+            <view class="v2-publish__tool feige-press" @tap="locationOpen = true">
+              <text
+                class="v2-publish__location-pin"
+                :class="{ 'v2-publish__location-pin--on': selectedLocation !== '' }"
+              >📍</text>
+              <text
+                v-if="selectedLocation"
+                class="v2-publish__tool-label v2-publish__tool-label--on"
+              >{{ selectedLocation }}</text>
             </view>
             <view class="v2-publish__tool feige-press" @tap="form.anonymous = !form.anonymous">
               <view class="v2-publish__checkbox" :class="{ 'v2-publish__checkbox--on': form.anonymous }">
@@ -157,9 +189,9 @@
           </view>
           <button
             class="v2-publish__post-btn"
-            :disabled="state === 'submitting' || !form.body.trim()"
+            :disabled="state === 'submitting' || isSubmitting || !form.body.trim()"
             @tap="handlePublish"
-          >{{ state === 'submitting' ? '发布中…' : '发布' }}</button>
+          >{{ state === 'submitting' || isSubmitting ? '发布中…' : '发布' }}</button>
         </view>
       </view>
 
@@ -238,7 +270,23 @@
         </button>
       </FeigeBottomSheet>
 
-      <text v-if="draftRestored" class="v2-publish__hint">已恢复上次未发布的草稿（已上传的图片已一并保留）</text>
+      <!-- 位置选择抽屉（UI 骨架）：搜索框 + 示例地点，不接真实定位/接口 -->
+      <FeigeBottomSheet :visible="locationOpen" raised title="添加位置" @close="locationOpen = false">
+        <input class="v2-publish__location-search" placeholder="搜索地点" />
+        <view class="v2-publish__location-list">
+          <view
+            v-for="place in LOCATION_SAMPLES"
+            :key="place"
+            class="v2-publish__location-item feige-press"
+            :class="{ 'v2-publish__location-item--on': selectedLocation === place }"
+            @tap="pickLocation(place)"
+          >
+            <text class="v2-publish__location-pin-sm">📍</text>
+            <text class="v2-publish__location-name">{{ place }}</text>
+          </view>
+        </view>
+      </FeigeBottomSheet>
+
       <text v-if="validationText" class="v2-publish__error">{{ validationText }}</text>
     </view>
   </view>
@@ -258,7 +306,7 @@ import { useFontScale } from '../../shared/theme'
  * mediaId（服务端事实，跨进程存活），提交失败重进即还原、不必重传（论坛 P2-6）；
  * 只有本地临时路径、还没传完的那批仍从空列表开始（小程序临时路径不保证跨进程存活）。
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import Taro, { getCurrentPages } from '@tarojs/taro'
 import { createContent, getMediaDownloadUrl, listFollows, topicsPager, type TopicSummary } from '../../services/api/content'
 import { generateIdempotencyKey } from '../../services/api/client'
@@ -306,14 +354,25 @@ async function loadTopicOptions(): Promise<void> {
 
 // ---------- # 内联话题联想（Threads 对齐）：正文出现“#前缀”时出联想，选中改写文本并挂 topicIds ----------
 const TOPIC_SUGGEST_LIMIT = 6
-const topicSuggest = computed(() => {
+/**
+ * 联想结果按“query + 候选集签名”做手动缓存：Vue computed 虽有惰性缓存，但依赖含
+ * form.body，每敲一个字都会重跑整个 filter。实际只有 # 后的 query（或候选话题/已选集合）
+ * 变化时才需要重算——中间字变化只要 query 不变，结果集相同。
+ */
+const topicSuggestCache = { key: '', result: [] as TopicSummary[] }
+const topicSuggest = computed<TopicSummary[]>(() => {
   const query = topicQueryOf(form.value.body)
   if (query === null) return []
   const lower = query.toLowerCase()
-  return topicOptions.value
+  const cacheKey = `${lower}::${topicOptions.value.length}::${selectedTopicIds.value.join(',')}`
+  if (topicSuggestCache.key === cacheKey) return topicSuggestCache.result
+  const result = topicOptions.value
     .filter((topic) => topic.name.toLowerCase().includes(lower))
     .filter((topic) => !selectedTopicIds.value.includes(topic.id))
     .slice(0, TOPIC_SUGGEST_LIMIT)
+  topicSuggestCache.key = cacheKey
+  topicSuggestCache.result = result
+  return result
 })
 
 /** 取正文最后一个“#”到结尾的前缀（不含空白）；无“#”、已断词或超长返回 null。 */
@@ -339,13 +398,20 @@ function pickTopicSuggestion(topic: TopicSummary): void {
 const MENTION_SUGGEST_LIMIT = 6
 const mentionFollows = ref<Array<{ userId: string; handle: string }>>([])
 const mentionFollowsLoaded = ref(false)
-const mentionSuggest = computed(() => {
+/** 同 topicSuggest 的手动缓存：只在 @ 后的 query 或已关注列表变化时重算。 */
+const mentionSuggestCache = { key: '', result: [] as Array<{ userId: string; handle: string }> }
+const mentionSuggest = computed<Array<{ userId: string; handle: string }>>(() => {
   const query = mentionQueryOf(form.value.body)
   if (query === null) return []
   const lower = query.toLowerCase()
-  return mentionFollows.value
+  const cacheKey = `${lower}::${mentionFollows.value.length}`
+  if (mentionSuggestCache.key === cacheKey) return mentionSuggestCache.result
+  const result = mentionFollows.value
     .filter((user) => user.handle.toLowerCase().includes(lower))
     .slice(0, MENTION_SUGGEST_LIMIT)
+  mentionSuggestCache.key = cacheKey
+  mentionSuggestCache.result = result
+  return result
 })
 
 /** 取正文最后一个“@”到结尾的前缀（不含空白）；无“@”、已断词或超长返回 null。
@@ -379,12 +445,34 @@ function pickMentionSuggestion(user: { userId: string; handle: string }): void {
 // 串文续写（串文 v1）：路由参数携带串根；仅本次会话有效，不落草稿
 const threadRootId = ref('')
 
+// 回复引用条（UI 骨架）：路由参数带 replyTo 时展示，只读不接接口
+const replyTo = ref<{ handle: string; excerpt: string } | null>(null)
+
+// 位置标签（UI 骨架）：底部抽屉选示例地点，不接真实定位
+const locationOpen = ref(false)
+const selectedLocation = ref('')
+const LOCATION_SAMPLES = ['学校南门', '图书馆', '第一食堂', '操场', '学生宿舍 A 区']
+function pickLocation(place: string): void {
+  selectedLocation.value = selectedLocation.value === place ? '' : place
+  locationOpen.value = false
+}
+
 onMounted(() => {
   const params = Taro.getCurrentInstance?.().router?.params as Record<string, string | undefined> | undefined
   threadRootId.value = String(params?.threadRootId ?? '')
+  if (params?.replyTo) {
+    replyTo.value = {
+      handle: String(params.replyToHandle ?? '同学'),
+      excerpt: String(params.replyToExcerpt ?? ''),
+    }
+  }
   restoreDraft()
   // 五态映射：草稿为空 → empty（待填写）；有草稿 → loading（就绪待发布）
   state.value = form.value.body.trim().length > 0 ? 'loading' : 'empty'
+  // 挂载恢复草稿触发的首轮防抖落盘不闪提示，稳定后再允许后续真实编辑触发的落盘闪提示
+  setTimeout(() => { draftSaveFlashArmed = true }, 900)
+  // 上传心跳：每 2s 扫一次卡死的 uploading 项（切后台/断网导致 Promise 不返回的兜底）
+  uploadHeartbeatTimer = setInterval(sweepStaleUploads, 2000)
   void loadTopicOptions()
   void (async () => {
     try {
@@ -393,6 +481,11 @@ onMounted(() => {
       nickname.value = ''
     }
   })()
+})
+
+onUnmounted(() => {
+  if (uploadHeartbeatTimer) clearInterval(uploadHeartbeatTimer)
+  uploadHeartbeatTimer = null
 })
 
 type ContentKind = components['schemas']['ContentKind']
@@ -424,6 +517,8 @@ type PublishMediaItem = {
   /** 草稿还原项的缩略图：`filePath` 只在本次会话内有效，还原后按 mediaId 现取短时效下载地址。 */
   remoteUrl?: string
   errorText?: string
+  /** 上传心跳：本次 uploading 阶段的起始时间戳，超过 10s 无进展判超时。 */
+  startedAt?: number
 }
 
 const KIND_OPTIONS: { value: ContentKind; label: string }[] = [
@@ -451,6 +546,11 @@ function removePollOption(index: number): void {
 }
 
 const state = ref<PagePhase>('loading')
+/**
+ * 提交锁（2026-10-13 二轮防重加强）：除 state==='submitting' 外再加一层独立布尔锁，
+ * 即使 state 被意外重置（异常分支/热更新），也不会重复发出 createContent 请求。
+ */
+const isSubmitting = ref(false)
 const errorText = ref('')
 const validationText = ref('')
 const draftRestored = ref(false)
@@ -490,6 +590,34 @@ function canAttachMediaForKind(kind: ContentKind): boolean {
 const canAttachMedia = computed(() => canAttachMediaForKind(form.value.kind))
 const mediaUploading = computed(() => mediaItems.value.some((item) => item.status === 'uploading'))
 
+// ---------- 多图整体进度（2026-10-13 二轮）：单图转圈之外再给一条细进度条 "上传中 x/y" ----------
+const uploadProgress = computed<{ done: number; total: number } | null>(() => {
+  if (!mediaUploading.value || mediaItems.value.length === 0) return null
+  const total = mediaItems.value.length
+  const done = mediaItems.value.filter((item) => item.status === 'done').length
+  return { done, total }
+})
+const uploadProgressPercent = computed(() => {
+  const p = uploadProgress.value
+  if (!p || p.total === 0) return '0%'
+  return `${Math.min(100, Math.round((p.done / p.total) * 100))}%`
+})
+
+// ---------- 上传心跳（UI 层断点续传）：上传开始记时间戳，定时扫；
+// 切后台/断网导致 Promise 永远不 resolve 时，回前台后 uploading 超 10s 自动判 failed，可重试 ----------
+const UPLOAD_TIMEOUT_MS = 10_000
+let uploadHeartbeatTimer: ReturnType<typeof setInterval> | null = null
+
+function sweepStaleUploads(): void {
+  const now = Date.now()
+  for (const item of mediaItems.value) {
+    if (item.status !== 'uploading') continue
+    if (item.startedAt && now - item.startedAt > UPLOAD_TIMEOUT_MS) {
+      updateItem(item.key, { status: 'failed', errorText: '上传超时，点击重试' })
+    }
+  }
+}
+
 // ---------- 字数进度环（Threads composer 口径，2026-10-07 实测）----------
 // 契约 ContentCreateRequest.body maxLength=20000，本页产品上限 5000；环消耗 = 已用/上限，
 // 用量 >80% 转金色、>95% 转红色（Threads 近上限口径），余量 ≤500 时环内显示数字。
@@ -515,9 +643,39 @@ const ringBackground = computed(() => {
   return `conic-gradient(${tone} ${remainingPercent.toFixed(2)}%, var(--feige-surface-muted) 0)`
 })
 
+// ---------- 草稿防抖落盘（2026-10-13 性能修复）----------
+// 此前 watch(form, deep) 每次按键都同步 setStorageSync，weapp 主线程 storage 是同步 IO，
+// 直接卡输入。改为 500ms 防抖：连续输入只在停顿 500ms 后落最后一次状态；附件 watch 同口径。
+const DRAFT_SAVE_DELAY = 500
+let formDraftTimer: ReturnType<typeof setTimeout> | null = null
+let mediaDraftTimer: ReturnType<typeof setTimeout> | null = null
+// “草稿已保存”淡提示：落盘成功闪现 2s 即隐；挂载恢复草稿后的首次落盘不闪（避免一进页面就闪）
+const draftSavedHint = ref(false)
+let draftSavedTimer: ReturnType<typeof setTimeout> | null = null
+let draftSaveFlashArmed = false
+
+function flashDraftSaved(): void {
+  if (!draftSaveFlashArmed) return
+  draftSavedHint.value = true
+  if (draftSavedTimer) clearTimeout(draftSavedTimer)
+  draftSavedTimer = setTimeout(() => {
+    draftSavedHint.value = false
+  }, 2000)
+}
+
+/** 取消尚未触发的防抖落盘：发布成功/清空表单时调用，避免旧定时器在 removeStorage 后又把旧草稿写回。 */
+function clearPendingDraftTimers(): void {
+  if (formDraftTimer) { clearTimeout(formDraftTimer); formDraftTimer = null }
+  if (mediaDraftTimer) { clearTimeout(mediaDraftTimer); mediaDraftTimer = null }
+}
+
 watch(form, () => {
   if (state.value === 'success') return
-  Taro.setStorageSync(DRAFT_KEY, JSON.stringify(form.value))
+  if (formDraftTimer) clearTimeout(formDraftTimer)
+  formDraftTimer = setTimeout(() => {
+    Taro.setStorageSync(DRAFT_KEY, JSON.stringify(form.value))
+    flashDraftSaved()
+  }, DRAFT_SAVE_DELAY)
 }, { deep: true })
 
 /**
@@ -526,15 +684,19 @@ watch(form, () => {
  */
 watch(mediaItems, (items) => {
   if (state.value === 'success') return
-  const uploaded = items
-    .filter((item) => item.status === 'done' && item.mediaId)
-    .map((item) => ({ key: item.key, mediaId: item.mediaId as string }))
-  try {
-    if (uploaded.length === 0) Taro.removeStorageSync(DRAFT_MEDIA_KEY)
-    else Taro.setStorageSync(DRAFT_MEDIA_KEY, JSON.stringify(uploaded))
-  } catch {
-    // 落盘失败不阻塞发布：附件草稿是尽力而为，正文草稿不受影响
-  }
+  if (mediaDraftTimer) clearTimeout(mediaDraftTimer)
+  mediaDraftTimer = setTimeout(() => {
+    const uploaded = items
+      .filter((item) => item.status === 'done' && item.mediaId)
+      .map((item) => ({ key: item.key, mediaId: item.mediaId as string }))
+    try {
+      if (uploaded.length === 0) Taro.removeStorageSync(DRAFT_MEDIA_KEY)
+      else Taro.setStorageSync(DRAFT_MEDIA_KEY, JSON.stringify(uploaded))
+      flashDraftSaved()
+    } catch {
+      // 落盘失败不阻塞发布：附件草稿是尽力而为，正文草稿不受影响
+    }
+  }, DRAFT_SAVE_DELAY)
 }, { deep: true })
 
 /** 还原"已上传成功"的附件为 done 态（filePath 留空，缩略图另取），损坏时按空列表处理。 */
@@ -573,14 +735,32 @@ async function resolveDraftMediaThumbs(): Promise<void> {
   }
 }
 
-function selectKind(kind: ContentKind): void {
-  if (form.value.kind === kind) return
+function applySelectKind(kind: ContentKind): void {
   form.value.kind = kind
-  // 媒体仅随支持媒体的类型提交：切换到不支持媒体的类型时放弃未发布附件，避免静默带入
-  if (!canAttachMediaForKind(kind)) mediaItems.value = []
   // 串文续写仅对 POST 成立（服务端闸：只有 POST 可入串）：切走即退出续写模式，
   // 否则载荷里的 threadRootId 会换来一句迷惑的 400
   if (kind !== 'POST') threadRootId.value = ''
+}
+
+function selectKind(kind: ContentKind): void {
+  if (form.value.kind === kind) return
+  // 媒体仅随支持媒体的类型提交：切到不支持媒体的类型（如投票）且已有图时，先确认再清图，
+  // 不再静默清空用户已上传的附件（2026-10-13 逻辑修复）。
+  if (!canAttachMediaForKind(kind) && mediaItems.value.length > 0) {
+    void Taro.showModal({
+      title: '切换类型',
+      content: '切换类型后已选图片将被移除',
+      confirmText: '切换',
+      confirmColor: '#d33',
+      cancelText: '取消',
+    }).then((res) => {
+      if (!res.confirm) return
+      mediaItems.value = []
+      applySelectKind(kind)
+    }).catch(() => undefined)
+    return
+  }
+  applySelectKind(kind)
 }
 
 function restoreDraft(): void {
@@ -630,20 +810,38 @@ function choosePublishImages(): void {
   })
 }
 
+/** 图片并发上传上限（2026-10-13 性能修复）：此前 for...of 串行 await，9 张图排队等满；
+ *  改为固定 2 路 worker 的小并发池——既不让 9 张同时打满上行带宽/接口，又比串行快近一倍。 */
+const MAX_CONCURRENT_UPLOADS = 2
+
 async function uploadImages(filePaths: string[]): Promise<void> {
-  for (const filePath of filePaths) {
-    if (mediaItems.value.length >= MAX_MEDIA_COUNT) return
+  const remaining = MAX_MEDIA_COUNT - mediaItems.value.length
+  const chosen = filePaths.slice(0, Math.max(0, remaining))
+  if (chosen.length === 0) return
+  const entries = chosen.map((filePath) => {
     const key = `m-${Date.now()}-${mediaKeySeq += 1}`
     mediaItems.value = [...mediaItems.value, { key, filePath, status: 'uploading' }]
-    await uploadOne(key, filePath)
-  }
+    return { key, filePath }
+  })
+  let cursor = 0
+  const workers = Array.from(
+    { length: Math.min(MAX_CONCURRENT_UPLOADS, entries.length) },
+    async () => {
+      while (cursor < entries.length) {
+        const entry = entries[cursor]
+        cursor += 1
+        await uploadOne(entry.key, entry.filePath)
+      }
+    },
+  )
+  await Promise.all(workers)
 }
 
 async function uploadOne(key: string, filePath: string): Promise<void> {
-  updateItem(key, { status: 'uploading', errorText: undefined })
+  updateItem(key, { status: 'uploading', startedAt: Date.now(), errorText: undefined })
   try {
     const media = await uploadMediaFile({ filePath, purpose: 'CONTENT_IMAGE' })
-    updateItem(key, { status: 'done', mediaId: media.id, errorText: undefined })
+    updateItem(key, { status: 'done', startedAt: undefined, mediaId: media.id, errorText: undefined })
   } catch (cause) {
     updateItem(key, { status: 'failed', errorText: errorTextOf(cause, '图片上传失败，请重试') })
   }
@@ -759,9 +957,11 @@ async function handlePublish(): Promise<void> {
     validationText.value = '定时时刻已过去，请重新选择'
     return
   }
-  if (state.value === 'submitting') return
+  if (state.value === 'submitting' || isSubmitting.value) return
   validationText.value = ''
+  errorText.value = ''
   state.value = 'submitting'
+  isSubmitting.value = true
   try {
     const payload: ContentCreateInput = {
       kind: form.value.kind,
@@ -794,19 +994,28 @@ async function handlePublish(): Promise<void> {
     }
 
     published.value = await createContent(payload, { skipRetry: true, idempotencyKey: pendingIdempotencyKey })
+    void Taro.vibrateShort() // 发布成功：轻震动确认
     // 发布成功才算草稿使命完成；失败一律保留
     pendingIdempotencyKey = ''
     pendingPayloadSnapshot = ''
+    clearPendingDraftTimers()
     Taro.removeStorageSync(DRAFT_KEY)
     Taro.removeStorageSync(DRAFT_MEDIA_KEY)
+    // 2026-10-13 二轮：Threads"发完即走"——不再停留成功页等点"完成"，直接回 feed + toast。
+    // 定时发布如实提示"已定时"，即时发布提示"发布成功"。
     if (scheduledAt.value) {
-      // 定时语义如实呈现：审核通过但未到点前内容不可见，到点由平台调度自动发布
-      void Taro.showToast({ title: `已定时 ${scheduledAtText.value}，过审后到点自动发布`, icon: 'none', duration: 3000 })
+      void Taro.showToast({ title: `已定时 ${scheduledAtText.value}，过审后到点自动发布`, icon: 'none', duration: 2000 })
+    } else {
+      void Taro.showToast({ title: '发布成功', icon: 'success', duration: 1500 })
     }
-    state.value = 'success'
+    leaveComposer()
   } catch (cause) {
+    // 2026-10-13 逻辑修复：失败不再切全屏错误页（用户看不到自己写的内容）。
+    // 退回编辑态，错误以底部红条 + 就地重试呈现，草稿已防抖落盘不丢。
     errorText.value = errorTextOf(cause, '发布失败，草稿已保留')
-    state.value = 'error'
+    state.value = 'loading'
+  } finally {
+    isSubmitting.value = false
   }
 }
 
@@ -815,14 +1024,29 @@ function retryPublish(): void {
 }
 
 function resetForAnother(): void {
+  clearPendingDraftTimers()
   form.value = { kind: 'POST', title: '', body: '', anonymous: false, visibility: 'SCHOOL_ONLY' }
   mediaItems.value = []
+  selectedLocation.value = ''
+  replyTo.value = null
+  errorText.value = ''
   Taro.removeStorageSync(DRAFT_MEDIA_KEY)
   draftRestored.value = false
   published.value = null
   pendingIdempotencyKey = ''
   pendingPayloadSnapshot = ''
   state.value = 'empty'
+}
+
+/** 一键清除冷启动恢复的草稿（用户主动放弃恢复）：清 storage + 表单复位，从头开始。 */
+function clearRestoredDraft(): void {
+  clearPendingDraftTimers()
+  Taro.removeStorageSync(DRAFT_KEY)
+  Taro.removeStorageSync(DRAFT_MEDIA_KEY)
+  form.value = { kind: 'POST', title: '', body: '', anonymous: false, visibility: 'SCHOOL_ONLY' }
+  mediaItems.value = []
+  selectedTopicIds.value = []
+  draftRestored.value = false
 }
 
 /** 离开编辑器（Threads"发完即走"口径）：有页面栈（weapp navigateTo 进入）则返回；
@@ -835,13 +1059,34 @@ function leaveComposer(): void {
   void Taro.switchTab({ url: '/v2/pages/feed/index' })
 }
 
-function cancelCompose(): void {
-  resetForAnother()
-  leaveComposer()
+/** 是否已有未发布内容（正文/标题/图片/话题任一）：用于离开前二次确认。 */
+function hasComposeContent(): boolean {
+  return form.value.body.trim().length > 0
+    || form.value.title.trim().length > 0
+    || mediaItems.value.length > 0
+    || selectedTopicIds.value.length > 0
 }
 
-/** 发布成功页"完成"：直接回信息流（草稿已在成功时清除，无需重置表单）。 */
-function finishToFeed(): void {
+async function cancelCompose(): Promise<void> {
+  // 2026-10-13 逻辑修复：此前点"取消"直接清空离开，误触即丢全部输入。
+  // 有内容时先弹确认"放弃编辑？"，空内容直接离开不打扰。
+  if (hasComposeContent()) {
+    let confirmed = false
+    try {
+      const res = await Taro.showModal({
+        title: '放弃编辑？',
+        content: '已输入的内容将不会被保存',
+        confirmText: '放弃',
+        confirmColor: '#d33',
+        cancelText: '继续编辑',
+      })
+      confirmed = res.confirm
+    } catch {
+      confirmed = false
+    }
+    if (!confirmed) return
+  }
+  resetForAnother()
   leaveComposer()
 }
 
@@ -870,7 +1115,6 @@ defineExpose({
   handlePublish,
   restoreDraft,
   selectKind,
-  finishToFeed,
   DRAFT_KEY,
 })
 </script>
@@ -1082,6 +1326,108 @@ defineExpose({
   &__tool-label { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; white-space: nowrap; }
   &__tool-label--on { color: var(--feige-gold); font-weight: 700; }
   &__emoji-toggle { width: 40rpx; height: 40rpx; }
+
+  /* ── 回复引用条（Threads 式 UI 骨架）：浅灰引用条，作者行下方，只读 ── */
+  &__reply-bar {
+    display: flex; align-items: baseline; flex-wrap: wrap; gap: 6rpx;
+    margin: -4rpx 0 8rpx; padding: 12rpx 20rpx;
+    background: var(--feige-surface-muted);
+    border-radius: var(--feige-radius-md);
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
+  }
+  &__reply-at { color: var(--feige-text-secondary); font-weight: 600; }
+  &__reply-excerpt {
+    flex: 1; min-width: 0; color: var(--feige-text-tertiary);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  /* textarea 下方可见字数计数：默认弱灰，近上限转金/红（与字数环同口径） */
+  &__count {
+    align-self: flex-end;
+    font-size: calc(22rpx * var(--feige-font-scale, 1));
+    color: var(--feige-text-tertiary);
+    font-variant-numeric: tabular-nums;
+  }
+  &__count--warn { color: var(--feige-gold); }
+  &__count--danger { color: var(--feige-danger); font-weight: 700; }
+  /* ── 多图整体上传进度（二轮）：2rpx 细条 + "上传中 x/y"，全完成即消失 ── */
+  &__upload-progress {
+    display: flex; align-items: center; gap: 16rpx;
+    padding: 4rpx 0;
+  }
+  &__upload-progress-track {
+    flex: 1; height: 2rpx; border-radius: 2rpx;
+    background: var(--feige-surface-muted);
+    overflow: hidden;
+  }
+  &__upload-progress-fill {
+    height: 100%; background: var(--feige-primary);
+    transition: width 200ms ease;
+  }
+  &__upload-progress-text {
+    flex-shrink: 0;
+    font-size: calc(21rpx * var(--feige-font-scale, 1));
+    color: var(--feige-text-tertiary);
+    font-variant-numeric: tabular-nums;
+  }
+  /* ── 草稿冷启动恢复条（二轮）：顶部浅底，附"清除草稿"+ 关闭 ── */
+  &__draft-banner {
+    display: flex; align-items: center; gap: 16rpx;
+    padding: 14rpx 20rpx;
+    background: var(--feige-primary-soft);
+    border-radius: var(--feige-radius-md);
+  }
+  &__draft-banner-text {
+    flex: 1; min-width: 0;
+    font-size: calc(23rpx * var(--feige-font-scale, 1));
+    color: var(--feige-primary); font-weight: 600;
+  }
+  &__draft-banner-clear {
+    flex-shrink: 0;
+    font-size: calc(23rpx * var(--feige-font-scale, 1));
+    color: var(--feige-danger); font-weight: 600;
+  }
+  &__draft-banner-close {
+    flex-shrink: 0;
+    width: 40rpx; height: 40rpx; line-height: 40rpx; text-align: center;
+    font-size: 30rpx; color: var(--feige-text-tertiary);
+  }
+  /* 发布失败错误条（底栏上方）：保留编辑器，红条 + 就地重试 */
+  &__error-bar {
+    display: flex; align-items: center; gap: 20rpx;
+    padding: 16rpx 24rpx;
+    background: var(--feige-danger);
+    border-radius: var(--feige-radius-md);
+  }
+  &__error-msg { flex: 1; min-width: 0; color: #ffffff; font-size: calc(24rpx * var(--feige-font-scale, 1)); line-height: 1.4; }
+  &__error-retry {
+    flex-shrink: 0; color: #ffffff; font-size: calc(25rpx * var(--feige-font-scale, 1));
+    font-weight: 700; text-decoration: underline;
+  }
+  /* 草稿已保存淡提示：底栏左侧极淡小字，2s 自隐 */
+  &__draft-saved {
+    flex-shrink: 0;
+    font-size: calc(20rpx * var(--feige-font-scale, 1));
+    color: var(--feige-text-tertiary);
+    opacity: 0.55;
+  }
+  /* 位置标签（Threads 式 UI 骨架）：📍 toggle + 底部抽屉示例地点 */
+  &__location-pin { font-size: calc(32rpx * var(--feige-font-scale, 1)); line-height: 1; }
+  &__location-pin--on { opacity: 1; }
+  &__location-pin-sm { font-size: calc(28rpx * var(--feige-font-scale, 1)); }
+  &__location-search {
+    width: 100%; height: 76rpx; padding: 0 24rpx; box-sizing: border-box;
+    background: var(--feige-surface-muted); border-radius: var(--feige-radius-lg);
+    font-size: calc(27rpx * var(--feige-font-scale, 1)); color: var(--feige-text);
+    margin-bottom: 18rpx;
+  }
+  &__location-list { display: flex; flex-direction: column; }
+  &__location-item {
+    display: flex; align-items: center; gap: 14rpx;
+    padding: 20rpx 8rpx;
+    &:active { background: var(--feige-surface-muted); }
+  }
+  &__location-item--on &__location-name { color: var(--feige-primary); font-weight: 600; }
+  &__location-name { flex: 1; font-size: calc(27rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
 
   /* ── 定时发布抽屉（壳与动画走 FeigeBottomSheet，此处只留内容件） ── */
   &__schedule-note { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); margin-bottom: 18rpx; }

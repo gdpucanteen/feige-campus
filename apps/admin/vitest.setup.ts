@@ -28,7 +28,7 @@ Object.defineProperty(globalThis, 'localStorage', {
   value: createMemoryStorage(),
 })
 
-// Polyfill ResizeObserver for jsdom (used by vue-echarts autoresize)
+// Polyfill ResizeObserver for jsdom (echarts / element-plus 组件在测试环境会探测它)
 if (typeof globalThis.ResizeObserver === 'undefined') {
   globalThis.ResizeObserver = class ResizeObserver {
     observe(): void { void 0 }

@@ -192,6 +192,18 @@ public final class AdminAuditService {
         SLA_TASK_CLOSE(false),
         /** 管理员裁决风险误判申诉（UPHELD=维持高风险 / OVERTURNED=误判翻案，结论即审计理由） */
         RISK_APPEAL_RESOLVE(false),
+        /** 管理员裁决跑腿待确认期异议 / 售后期争议（upholdUser 决定是否支持用户；结论即审计理由，审批引用必带） */
+        ERRAND_DISPUTE_RESOLVE(true),
+        /** 管理员登记跑腿订单风险等级（中高风险阻断自动完结；原因即审计理由，审批引用必带） */
+        ERRAND_RISK_MARK(true),
+        /** 管理员判定骑手违约回退（订单过期 + 用户全额退款 + 对骑手投递扣款；原因即审计理由，审批引用必带） */
+        ERRAND_RIDER_DEFAULT(true),
+        /** 管理员审批骑手资质（落 approved_at/approved_by，待审 → 可接单；重复审批 409，审批引用必带） */
+        ERRAND_RIDER_APPROVE(true),
+        /** 管理员停用 / 解除停用骑手（suspendedUntil 为空即解除；原因即审计理由，审批引用必带） */
+        ERRAND_RIDER_SUSPEND(true),
+        /** 管理员驳回骑手资质（落 denied_at/denied_by/denied_reason，待审 → 已驳回；重复驳回 409，审批引用必带） */
+        ERRAND_RIDER_DENY(true),
         /** 管理员更新二手闲置全局设置（额度/会员/毕业季/IM 保留口径；变更理由必填，随行落 before/after 摘要） */
         SECONDHAND_SETTINGS_UPDATE(false),
         /** 管理员审核二手商品（APPROVE=上架 / REJECT=驳回；审核说明必填，审批引用=商品 ID） */

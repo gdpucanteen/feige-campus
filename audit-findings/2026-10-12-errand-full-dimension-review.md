@@ -1880,6 +1880,8 @@ P0-2 是"争议/违约没有裁决入口"；P0-4 是"媒体审核没有裁决入
 
 `ErrandEvidenceService.submit:126` 按租户配置的 `evidenceRetentionDays`（V38 十二开关之一）写 `expires_at`，**全仓零读者**——没有扫描、没有读过滤、没有清理。`visibleEvidence:172` 只按 `qualified`（状态）过滤，不看 expiry。于是配置里的"证据保留 N 天"是永不执行的承诺：照片对参与方**永久可见、永久留存**。这是 P1-7（`retention_expires_at` 匿名化承诺不执行）的同族第二例，且更糟：定位轨迹至少还有 `scanDueForAnonymization` 这个方法（只是驱动它的 `anonymizeExpired()` 是死代码），证据是**连扫描方法都没有**。
 
+> **已修（第五轮，2026-10-14）**：读路径补保留期与可见范围双判据 + 后台收窄循环落 `visibility` 事实。改动面与验证见 §三十·补四。
+
 **P2-35：媒体状态机的另外两个驱动器也是死的**
 
 - `reclaimExpired:540`（物理删除过回收期对象：bytes + 行）——**零调用者**，回收站永不真正清空；
@@ -1888,6 +1890,8 @@ P0-2 是"争议/违约没有裁决入口"；P0-4 是"媒体审核没有裁决入
 - 连带：默认部署（未接 ClamAV）下 `UnconfiguredVirusScanAdapter.scan` 抛 `ScannerUnavailableException` → `scanQuietly` 返回 null → 媒体进**隔离态** + 每 2 分钟排一次复检任务 → 队列无限堆积（自认可数，但无上限告警）。
 
 即：**媒体对象的状态机有 5 个出口（APPROVED / REJECTED / 复检解除隔离 / 物理回收 / 转码），生产环境一个都没有驱动器**。P0-4 是其中后果最重的一个。
+
+> **已修（部分，第五轮 2026-10-14）**：`reclaimExpired` 已接调度循环（`MediaReclaimWorker`，续批取尽积压 + 单轮异常吸收）。`applyScanClean`、`media.virusScanRetry`、`media.transcode` 三个出口**仍未接**——它们的执行出口随 OSS / 扫描引擎落地，属于"引擎没到位就无处可接"，不是接线疏漏。复检队列的无界堆积告警同样待随引擎落地补。详见 §三十·补四。
 
 ### 修复方向
 
@@ -1932,6 +1936,14 @@ const CONTACT_WINDOW_STATES = ['ACCEPTED', 'PICKED_UP', ...];        // 履约�
 ### 三、P2-36：管理端提现队列有 API 无页面
 
 `api/admin.ts` 绑定了三个函数（`adminWithdrawals`/`adminWithdrawalComplete`/`adminWithdrawalReject`，含完整 javadoc 与审计说明），但 **`views/` 下零使用**——管理端没有任何页面消费提现队列。与 P2-33（申请入口不存在）叠加成**双重不可达**：用户提不了、管理员也没地方审。定 P2 而非 P3：它与资金操作相关，且"API 层写了但没页面"正是本次审查反复出现的形态（P1-10 的小程序版）。
+
+> **本条已订正（第五轮复核，2026-10-14）**：**该描述已过时，本条关闭**。`apps/admin/src/v2/views/settings/withdrawals.vue`（10.4KB，Oct 10）已存在，配 `withdrawals.spec.ts`（8.9KB）：
+> - 页面调 `listAdminWithdrawals` / `completeAdminWithdrawal` / `rejectAdminWithdrawal`（`api/admin.ts` 的导出名，走 `ADMIN_PATHS.adminWithdrawals*` 三条路径常量）；
+> - 路由 `apps/admin/src/router/index.ts:206`、菜单 `apps/admin/src/layout/menu.ts:92`（`permission: 'finance.withdrawals'`）、权限键均齐备。
+>
+> 原判断为何错：报告列的三个名字（`adminWithdrawals`/`adminWithdrawalComplete`/`adminWithdrawalReject`）是 **`ADMIN_PATHS` 里的路径常量**，不是页面会 import 的导出函数名——按字面 grep 常量名，在 `views/` 下必然零命中，于是得出了"零使用"的假结论。**这是本次审查中唯一一处由"检索词选错"造出的假阳性**，也是 §三十 那条"计数类结论引用前必须重跑"的又一例证（并行会话也可能已在报告写就之后补齐）。
+>
+> 注意与 P2-33 的区别：页面在、队列在、裁决动作在，但**PENDING 提现单仍然造不出来**（申请入口 P2-33 依然开着），管理端看到的是一个结构性空队列。页面不是缺陷，入口才是。
 
 ### 四、P1-16 的实时通道细节补强
 
@@ -2402,6 +2414,83 @@ P0-4 的施工说明（§三十一 2.22）写着"镜像已有的内容审核台"
 
 - 真库 IT（`MediaModerationQueueIT`）：需 Docker，本机不可用；
 - P2-34 证据过期清理 / P2-35 回收与复检接线 / P2-36 管理端提现页面 / 2.21 提现申请入口：均属独立批次，不在 P0 收尾范围内。
+
+---
+
+## 三十·补四：第五轮修复（P2-35 媒体回收接线 + P2-34 证据保留期收口，2026-10-14）
+
+本轮处理 §二十七 附带发现里剩下的两条 P2。两条**同属一个形状**：**字段与承诺都写了，但没有任何读取点**——`media_object` 的回收期、`errand_evidence` 的保留期与可见范围，都是"写下去就再没人看"的死承诺。
+
+### 一、P2-35：`reclaimExpired` 接调度循环
+
+新增 `MediaReclaimWorker`（`feige-bootstrap/event/`），Bean 注册在 `V2PlatformConfiguration:489`。按本仓"薄壳 worker"纪律：谓词、CAS 与领域规则都在服务与仓储里，worker 只按节拍调用。
+
+两处与"薄壳"相关的判断值得记下：
+
+1. **续批取尽积压**：单轮 `MAX_BATCHES=25 × BATCH_SIZE=200` 循环，返回数小于批量即认为取尽并跳出。只跑一批的话，上线首日积压的回收对象需要"轮数 × 5 小时"才能清空。
+2. **单轮异常吸收后返回**：`catch (RuntimeException)` 记 ERROR 日志即返回，**不向上抛**。这样下一轮按同一谓词重扫（谓词带"仍在回收期内"的条件，已处理的行不会重复处理）。抛出去会让调度器把整条循环标记为失败并可能重排，与"下一轮自然重试"同效但更吵。
+
+测试 `MediaReclaimWorkerTest` 8 例（`reclaimsExpiredObject` / `stopsWhenNothingReclaimed` / `drainsBacklogWithinOnePass` / `stopsAfterPartialBatch` / `keepsObjectsStillInRetention` / `doesNotDeleteBytesWhenPurgeLosesRace` / `swallowsRoundFailure` / `constructorGuards`）。
+
+> 变异验证时暴露了一处**我自己写错的用例**：`drainsBacklogWithinOnePass` 起初 mock `reclaimExpired` 返回 0，而该方法返回的是**实际回收数**而非候选数——于是续批循环只跑一轮，用例"通过"但根本没验到续批。改成 mock 返回 1 后用例才真正覆盖"满额则续批"，另补 `stopsWhenNothingReclaimed` 钉住跳出条件。**这是"用例绿但没测到"的典型**：绿的原因是夹具让目标分支从未进入，不是分支正确。
+
+**未接的三个出口**：`applyScanClean`（病毒复检解除隔离）、`media.virusScanRetry`、`media.transcode`。它们的执行出口依赖 OSS / 扫描引擎——引擎没到位时"接线"只会得到一个必然抛错的调用，属于**没有可接的对象**，不是疏漏。复检队列的无界堆积告警同理待引擎落地时补。
+
+### 二、P2-34：证据保留期收口——两条独立防线
+
+`errand_evidence.expires_at` 按 `evidenceRetentionDays` 在提交时写下，`visibility` 恒写 `PARTICIPANTS`，两者**全仓零读取点**。修法不是"补一个 worker"，而是**读路径与后台各判一次**：
+
+| 防线 | 位置 | 职责 | 失效后果 |
+|---|---|---|---|
+| 读路径 | `ErrandEvidenceService#visibleEvidence` | 按 `expiresAt` + `visibility` 过滤 | worker 没跑或跑挂也**不会漏放**（只是数据里没留下"为什么看不到"） |
+| 后台收窄 | `ErrandEvidenceService#restrictExpiredEvidence`（worker 驱动） | 把到期行落成 `visibility=ADMIN` | 让"这条过期了"成为**可查询的事实**，而不是靠时间戳重新推演 |
+
+两处判据是**两个不同的东西**，不是重复：`visibility` 是**授权面**（给不给参与方看），`expiresAt` 是**时间面**（承诺的保留期）。只判一个会得到"授权收窄了但过期前还能看"或"过期了但授权仍写着参与者可见"。领域里落成两个方法：`expiredAt(now)` / `visibleToParticipantsAt(now)`。
+
+三个刻意的设计决定：
+
+1. **`expiresAt` 为 `null` 视为不过期**。这些是本字段落库之前写入的历史行，没有保留期承诺；把缺席当成"已过期"会让一批老证据凭空消失。
+2. **收窄而不是删除**。证据是争议与追责的事实，而"谁在什么时候看过"这类问题在保留期之后仍会被问到——所以收窄可见范围，不抹掉记录。
+3. **本轮不顺手回收媒体字节**。证据的 `mediaId` 指向媒体上下文的媒体对象，其物理回收由媒体域决定。让证据过期直接删媒体，会把"证据保留期"与"媒体回收期"两套承诺混成一套（同一张图在别的场景下可能还有别的引用关系）。
+
+**CAS 语义**：收窄走 `version = 旧版本 + 1` 的条件更新，`JooqErrandEvidenceRepository#update` 在 0 行时**抛** `OPTIMISTIC_LOCK_CONFLICT`（而不是返回 false/0）。循环里对该码**跳过该行继续**，其它错误码**原样上抛**——把真实故障吞成"本轮没有可收窄的行"会让问题静默。
+
+### 三、修复中发现的第三个缺陷：收窄会变成静默空操作
+
+`JooqErrandEvidenceRepository#update` 的 SET 子句原本只写**审核三列 + 版本 + updatedAt**。而保留期收窄除 `visibility` 之外**没有任何列会变**——所以收窄写下去会变成"版本号涨了、可见范围没动"的**静默空操作**，且因为 `affected=1`（版本确实变了）连 CAS 冲突都不会报。
+
+这是本轮**新发现**的缺陷，形状与 §二十七 的"承诺不执行"同族但更隐蔽：不是"没人读"，而是**读的人读到了旧值且没有任何信号**。已补 `.set(VISIBILITY, evidence.visibility())`。
+
+> 这一条只在真 MySQL 下才能真正实证（`JooqErrandEvidenceRepositoryTest` 需要真库）。本轮做的是：① 修实现；② **让测试替身与 jOOQ 同口径**——`CommerceFakes.ErrandEvidence#update` 从无条件 `put` 改为"版本必须等于现存 + 1，否则抛冲突"。替身此前不判版本，意味着"调用方忘了递增版本"这类缺陷在应用服务层**完全不可见**，CAS 跳过分支从来没被覆盖过。
+
+### 四、变异测试（3 处，全部精确命中）
+
+| # | 变异 | 结果 |
+|---|---|---|
+| A | `visibleEvidence` 摘掉 `.filter(item -> item.visibleToParticipantsAt(now))` | 13 例中**红 2 条**，正是读路径那两条（`participantViewHidesExpiredWhileAdminHistoryKeepsThem` / `participantViewFiltersWithoutAnyBackgroundRun`），其余 11 条照绿 |
+| B | `ErrandEvidence#restrictedToAdmin` 仍写 `PARTICIPANTS` | **红 4 条**（`visibilityAndRetentionAreJudgedSeparately` / `restrictHonoursTheScanLimit` / `restrictIsIdempotentAcrossRounds` / `restrictNarrowsOnlyExpiredParticipantRows`） |
+| C | `restrictExpiredEvidence` 把**所有** `V2Exception` 都当成"跳过" | **红 1 条**，正是 `restrictPropagatesNonConflictFailures` |
+
+三处都做了「原件绿 → 变异红 → 还原后再绿」的全循环，且检查过工作区无 `MUTATION` 标记残留。
+
+### 五、验证
+
+- 新增回归：`ErrandEvidenceRetentionTest` **13 例**（含领域谓词边界、读路径两条独立断言、收窄计数与幂等、批量上限、非法批量、CAS 冲突跳过、非冲突上抛、扫描时钟来源），`MediaReclaimWorkerTest` **8 例**；
+- 后端全量（`-pl feige-bootstrap,feige-web -am`，**11 个模块 BUILD SUCCESS**）：kernel 21 / contracts 7 / identity 129 / content 142 / social 108 / **commerce 258** / money 97 / platform 253 / infrastructure 833 / **web 853** / **bootstrap 201**，合计 **2902 条，0 失败 0 错误**；
+- 契约：`api:generate` 后 `schema.d.ts` 只多出本轮新增的 5 行 description（无其它漂移，已逐行核对）；契约包 **161/161** 绿；
+- 门禁：`check-contract-sync.mjs` **exit=0 / 未登记差异 0**、`--selftest` **93/93 坏样本全部检出 + 26 项断言通过**。
+
+### 六、P2-36 订正（报告自身的假阳性）
+
+复核时逐条重跑"缺前端"类结论，发现 **P2-36 是一个假阳性**：管理端提现页面**一直都在**（`views/settings/withdrawals.vue` 10.4KB + spec 8.9KB，Oct 10），路由、菜单、权限键齐备。原判断错在检索词——报告列出的 `adminWithdrawals`/`adminWithdrawalComplete`/`adminWithdrawalReject` 是 **`ADMIN_PATHS` 的路径常量**，页面 import 的是导出函数 `listAdminWithdrawals`/`completeAdminWithdrawal`/`rejectAdminWithdrawal`。按字面 grep 常量名，`views/` 下必然零命中。
+
+**这是本次审查中唯一一处由"检索词选错"造出的假阳性**，已在 §二十八 三、原条目处就地订正并给出证据（页面/路由/菜单/权限键四处点位）。P2-33（提现**申请**入口不存在）不受影响，仍然开着——页面在、队列在，但 PENDING 提现单造不出来，管理端看到的是结构性空队列。
+
+### 七、未做
+
+- 真库 IT：`JooqErrandEvidenceRepositoryTest`（收窄真的把 `visibility` 写进列）与 `MediaReclaimQueueIT` 均需 Docker，本机不可用。**第三节那个缺陷的实证只能留给它们**——本轮拿到的只是"实现已修 + 替身同口径 + 单测覆盖应用层语义"；
+- `applyScanClean` / `media.virusScanRetry` / `media.transcode` 三个媒体出口：随 OSS / 扫描引擎落地；
+- 早前登记的待拍板项（P3-28 词表分档、P1-7 匿名化口径、P1-9 收货码下行、P1-15 骑手不履约出口、P1-13 资质档位、P2-31 放弃接单）不变。
 
 ---
 

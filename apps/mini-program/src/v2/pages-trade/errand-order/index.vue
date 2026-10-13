@@ -218,6 +218,7 @@ import { useFontScale } from '../../shared/theme'
  */
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import Taro, { useDidHide, useUnload } from '@tarojs/taro'
+import { copyFailureHint, copyText } from '../../shared/clipboard'
 import { V2ApiError } from '../../services/api/client'
 import { uploadMediaFile } from '../../services/api/media'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
@@ -576,10 +577,11 @@ function contactCopyableOf(target: ErrandOrder): string {
 async function copyContactPhone(target: ErrandOrder): Promise<void> {
   const phone = contactCopyableOf(target)
   if (!phone) return
-  try {
-    await Taro.setClipboardData({ data: phone })
-  } catch {
-    setCardFeedback(target.id, false, '复制失败，请重试')
+  // P3-3：失败原因要能区分——http 访问下是"根本没这个 API"（重试无用，得长按），
+  // 而不是"这次没成"。原来一律提示"请重试"，用户在非加密连接下会一直点一直失败。
+  const outcome = await copyText(phone)
+  if (!outcome.copied) {
+    setCardFeedback(target.id, false, copyFailureHint(outcome.reason))
     return
   }
   try {

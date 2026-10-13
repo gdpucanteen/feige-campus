@@ -90,7 +90,8 @@
  *
  * 服务端事实（出处 packages/api-contract/openapi.yaml，读码核对）：
  *  - GET /admin/errand/risk-appeals：有界清单（≤200，非游标），status 服务端筛选 ——
- *    所以本页不走 useCursorList（那是游标分页状态机），用"加载中/错误/行"三态直挂。
+ *    所以本页不走 useCursorList（那是游标分页状态机），用"加载中/错误/行"三态直挂；
+ *    但手写 loader 自己带请求代次（见 load() 上方注释），并发筛选不混条件。
  *  - POST resolve：body 是 { uphold: boolean, resolution: string(2~500) } ——
  *    uphold=true 对应 UPHELD（维持风险标注），false 对应 OVERTURNED（误判翻案）；
  *    只有 PENDING 可裁决，并发裁决 CAS 单胜，败方 409（本页明说"已被他人裁决"并就地刷新）。
@@ -144,17 +145,35 @@ const rows = shallowRef<AppealRow[]>([])
 const loading = ref(false)
 const statusFilter = ref<'' | AppealStatus>('')
 
+/**
+ * 请求代次：每一次 load 发起就 +1，响应回来时校验自己出发时的代次是否仍是当前代次。
+ *
+ * 为什么必须有它：本页刻意不走 useCursorList（有界清单，见页首注释），于是**享受不到
+ * 共享层的代次守卫**。watch 筛选在一个 RTT 内连改两次 ⇒ 两个请求并发，先发的后回时
+ * `rows.value = data.items` 会把**旧条件**的行盖到**新条件**的结果上——筛选框是新值、
+ * 表格是旧值。代次判定在响应落地前整批丢弃，与 useCursorList:108/121/132 同形。
+ *
+ * 注意不能只加 `if (loading.value) return`：那会把第二次（管理员最新意图）的请求整个
+ * 吞掉，列表停在旧筛选结果上，与不清守卫的显示症状相同、只是概率更低。
+ */
+let generation = 0
+
 async function load(): Promise<void> {
+  const gen = ++generation
   loading.value = true
   try {
     const data = await listErrandRiskAppeals({
       status: statusFilter.value === '' ? undefined : statusFilter.value,
     })
+    // 已被更新的请求取代（又一次 load）：整批丢弃，绝不覆盖新结果。
+    if (gen !== generation) return
     rows.value = data.items
   } catch (cause) {
+    if (gen !== generation) return
     ElMessage.error(describeLoadFailure(cause))
   } finally {
-    loading.value = false
+    // 只有自己的代次还是当前代次时才收加载态；否则它已被新一代 load 接管。
+    if (gen === generation) loading.value = false
   }
 }
 

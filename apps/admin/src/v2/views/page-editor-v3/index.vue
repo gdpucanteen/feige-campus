@@ -54,8 +54,10 @@
         <label>{{ pe('toolbar.miniRoute') }} <output class="pe3__route" data-test="route-mini-program">{{ selectedPageRoute?.miniProgram ?? pe('toolbar.notRegistered') }}</output></label>
         <span class="pe3__spacer" />
         <span class="pe3__meta">{{ pe('toolbar.bytes', { n: byteSize }) }}<em v-if="dirty" class="pe3__dirty">{{ pe('toolbar.unsaved') }}</em></span>
-        <el-button :disabled="!canUndo" data-test="undo" :title="pe('shortcuts.undo')" @click="undo">{{ pe('toolbar.undo') }}</el-button>
-        <el-button :disabled="!canRedo" data-test="redo" :title="pe('shortcuts.redo')" @click="redo">{{ pe('toolbar.redo') }}</el-button>
+        <span class="pe3__tool-group" data-test="undo-redo-group">
+          <el-button :disabled="!canUndo" data-test="undo" :title="pe('shortcuts.undo')" @click="undo">{{ pe('toolbar.undo') }}</el-button>
+          <el-button :disabled="!canRedo" data-test="redo" :title="pe('shortcuts.redo')" @click="redo">{{ pe('toolbar.redo') }}</el-button>
+        </span>
         <el-button data-test="toggle-history" :title="pe('history.hint')" @click="historyOpen = !historyOpen">{{ pe('toolbar.history') }}</el-button>
         <el-button data-test="json-export" :title="pe('json.exportTitle')" @click="onExportJson">{{ pe('toolbar.jsonExport') }}</el-button>
         <el-button data-test="json-import" :title="pe('json.importTitle')" @click="jsonImportOpen = true">{{ pe('toolbar.jsonImport') }}</el-button>
@@ -147,25 +149,57 @@
             :placeholder="pe('panel.searchPlaceholder')"
             clearable
           />
-          <p v-if="paletteSearch.trim() && filteredPanelGroups.length === 0" class="pe3__hint" data-test="palette-empty">
+          <p v-if="paletteSearch.trim() && filteredPanelGroups.length === 0 && customPanelGroups.length === 0" class="pe3__hint" data-test="palette-empty">
             {{ pe('panel.emptySearch') }}
           </p>
+          <!-- 最近使用 / 收藏：效率层分组（脏 localStorage 兜底，空组不渲染） -->
+          <div v-for="group in customPanelGroups" :key="group.category" class="pe3__panel-group pe3__panel-group--custom">
+            <h4 class="pe3__panel-group-head" :data-test="`panel-group-${group.category}`">{{ group.label }}</h4>
+            <div>
+              <span
+                v-for="item in group.items"
+                :key="item.componentType"
+                class="pe3__component-item"
+                :data-component="item.componentType"
+                :title="pe('panel.itemHint', { name: componentNameOf(item.componentType), version: item.componentVersion, targets: item.supportedTargets.join('/') })"
+                draggable="true"
+                @click="insert(item.componentType)"
+                @dragstart="onComponentDragStart($event, item.componentType)"
+                @dragend="onDragEnd"
+              >
+                {{ componentNameOf(item.componentType) }}
+                <em v-if="item.orchestration === 'controlled'">{{ pe('panel.controlled') }}</em>
+              </span>
+            </div>
+          </div>
           <div v-for="group in filteredPanelGroups" :key="group.category" class="pe3__panel-group">
-            <h4>{{ group.label }}</h4>
-            <button
-              v-for="item in group.items"
-              :key="item.componentType"
-              class="pe3__component-item"
-              :data-component="item.componentType"
-              :title="pe('panel.itemHint', { name: componentNameOf(item.componentType), version: item.componentVersion, targets: item.supportedTargets.join('/') })"
-              draggable="true"
-              @click="insert(item.componentType)"
-              @dragstart="onComponentDragStart($event, item.componentType)"
-              @dragend="onDragEnd"
-            >
-              {{ componentNameOf(item.componentType) }}
-              <em v-if="item.orchestration === 'controlled'">{{ pe('panel.controlled') }}</em>
-            </button>
+            <h4 class="pe3__panel-group-head" :data-test="`panel-group-${group.category}`" @click="toggleGroup(group.category)">
+              <span class="pe3__tree-toggle">{{ isGroupCollapsed(group.category) ? '▸' : '▾' }}</span>
+              {{ group.label }}
+            </h4>
+            <div v-show="!isGroupCollapsed(group.category)">
+              <button
+                v-for="item in group.items"
+                :key="item.componentType"
+                class="pe3__component-item"
+                :data-component="item.componentType"
+                :title="pe('panel.itemHint', { name: componentNameOf(item.componentType), version: item.componentVersion, targets: item.supportedTargets.join('/') })"
+                draggable="true"
+                @click="insert(item.componentType)"
+                @dragstart="onComponentDragStart($event, item.componentType)"
+                @dragend="onDragEnd"
+              >
+                {{ componentNameOf(item.componentType) }}
+                <em v-if="item.orchestration === 'controlled'">{{ pe('panel.controlled') }}</em>
+                <span
+                  class="pe3__component-star"
+                  :class="{ 'is-fav': isFavorite(item.componentType) }"
+                  :data-test="`fav-${item.componentType}`"
+                  :title="isFavorite(item.componentType) ? pe('panel.unfavorite') : pe('panel.favorite')"
+                  @click.stop="toggleFavorite(item.componentType)"
+                >{{ isFavorite(item.componentType) ? '★' : '☆' }}</span>
+              </button>
+            </div>
           </div>
         </section>
 
@@ -184,7 +218,7 @@
               {{ pe('tree.region', { id: region.id, type: region.layoutType }) }}
             </div>
             <div
-              v-for="row in treeRows.filter((candidate) => candidate.regionId === region.id)"
+              v-for="row in visibleTreeRows.filter((candidate) => candidate.regionId === region.id)"
               :key="row.id"
               class="pe3__node-row"
               :class="{
@@ -203,7 +237,17 @@
               @dragover.stop="onRowDragOver($event, row)"
               @drop.stop.prevent="onDropInto($event, row.parentId)"
             >
-              <span>{{ (row.isContainer ? pe('tree.containerLabel') : row.componentType) }} · {{ row.id }}</span>
+              <span class="pe3__node-label">
+                <button
+                  v-if="row.isContainer && childParentIds.has(row.id)"
+                  type="button"
+                  class="pe3__tree-toggle"
+                  :data-test="`tree-toggle-${row.id}`"
+                  @click.stop="toggleNode(row.id)"
+                >{{ isNodeOpen(row.id) ? '▾' : '▸' }}</button>
+                <span v-else class="pe3__tree-toggle pe3__tree-toggle--spacer" />
+                <span class="pe3__node-name">{{ (row.isContainer ? pe('tree.containerLabel') : row.componentType) }} · {{ row.id }}</span>
+              </span>
               <span class="pe3__node-actions">
                 <el-button :title="pe('tree.moveUp')" @click.stop="move(row.id, -1)">↑</el-button>
                 <el-button :title="pe('tree.moveDown')" @click.stop="move(row.id, 1)">↓</el-button>
@@ -285,7 +329,7 @@
         </section>
 
         <!-- 属性 + 校验 -->
-        <section class="pe3__props">
+        <section ref="propsPanelRef" class="pe3__props" data-test="props-panel">
           <h3>{{ pe('props.title') }}</h3>
           <p v-if="!selectedNode" class="pe3__hint">{{ pe('props.empty') }}</p>
           <template v-else>
@@ -355,7 +399,7 @@
                   >
                     <span v-if="field.type === 'array'" class="pe3__array-index">{{ itemIndex + 1 }}</span>
                     <div v-for="itemProp in field.itemProperties" :key="itemProp.key" class="pe3__array-cell">
-                      <label :title="itemProp.description ?? undefined">{{ itemProp.key }}<em v-if="itemProp.required">{{ pe('props.required') }}</em></label>
+                      <label :title="itemProp.description ?? undefined" :data-test="`prop-item-desc-${field.key}-${itemProp.key}`">{{ itemProp.key }}<em v-if="itemProp.required">{{ pe('props.required') }}</em></label>
                       <el-select
                         v-if="itemProp.enumValues"
                         :data-test="`prop-array-${field.key}-${itemIndex}-${itemProp.key}`"
@@ -658,7 +702,7 @@
           <!-- 校验问题可定位：路径里能解析出节点 id 时给一个"定位"按钮，跳到出错节点 -->
           <ul class="pe3__issues">
             <li v-for="issue in report.errors" :key="`e-${issue.path}-${issue.code}`" class="pe3__issue pe3__issue--error">
-              <span class="pe3__issue-text">[{{ issue.code }}] {{ issue.path }}：{{ issue.message }}</span>
+              <span class="pe3__issue-text" :data-test="`issue-text-${issue.path}-${issue.code}`">[{{ issue.code }}] {{ issue.path }}：{{ issueMsg(issue) }}</span>
               <button
                 v-if="nodeIdFromIssuePath(issue.path)"
                 type="button"
@@ -669,7 +713,7 @@
               >{{ pe('validation.locate') }}</button>
             </li>
             <li v-for="issue in report.warnings" :key="`w-${issue.path}-${issue.code}`" class="pe3__issue pe3__issue--warn">
-              [{{ issue.code }}] {{ issue.path }}：{{ issue.message }}
+              <span class="pe3__issue-text" :data-test="`issue-warn-${issue.path}-${issue.code}`">[{{ issue.code }}] {{ issue.path }}：{{ issueMsg(issue) }}</span>
             </li>
           </ul>
 
@@ -703,7 +747,7 @@
               <div v-for="field in actionEditVisibleFields" :key="field.key" class="pe3__field">
                 <label>
                   {{ actionEdit ? actionFieldLabelOf(actionEdit.actionType, field.key, field.label) : field.label }}<em v-if="field.required">{{ pe('props.required') }}</em>
-                  <abbr v-if="field.description" class="pe3__field-help" :title="field.description">?</abbr>
+                  <abbr v-if="field.description" class="pe3__field-help" :title="field.description" :data-test="`action-field-desc-${field.key}`">?</abbr>
                 </label>
                 <el-select
                   v-if="field.enumValues"
@@ -845,14 +889,14 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import * as vueRouter from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { HomeFilled, Calendar, ShoppingBag, MagicStick } from '@element-plus/icons-vue'
+import { HomeFilled, Calendar, ShoppingBag, MagicStick, List, Document, User } from '@element-plus/icons-vue'
 import { LOWCODE_TEMPLATES } from '../../../../../../packages/api-contract/src/lowcode/templates'
 import { LOWCODE_PAGE_ROUTES, findPageRoute } from '../../../../../../packages/api-contract/src/lowcode/route-registry'
 import { resolveComponent } from '../../../../../../packages/api-contract/src/lowcode/component-registry'
 import { LOWCODE_ACTION_TYPES, resolveActionType } from '../../../../../../packages/api-contract/src/lowcode/action-registry'
 import { LOWCODE_DATA_SOURCES, findDataSource } from '../../../../../../packages/api-contract/src/lowcode/data-source-registry'
-import { componentPanelGroups, lockedStyleDescriptors, propFieldDescriptors, searchPanelItems, styleFieldDescriptors } from './panel'
-import type { PropFieldDescriptor } from './panel'
+import { componentPanelGroups, lockedStyleDescriptors, propFieldDescriptors, searchPanelItems, styleFieldDescriptors, recordRecentComponent, toggleFavoriteComponent, customPanelGroup, RECENT_COMPONENT_LIMIT } from './panel'
+import type { ComponentPanelGroup, PropFieldDescriptor, PropFieldDescResolver } from './panel'
 import { useLowcodeDocument } from './composables/useLowcodeDocument'
 import type { HistoryStepLabel } from './composables/useLowcodeDocument'
 import FallbackCanvas from './FallbackCanvas.vue'
@@ -944,6 +988,19 @@ function historyLabelOf(label: HistoryStepLabel): string {
  */
 const coreMsg = (result: { code?: string; params?: Record<string, unknown>; message: string }): string =>
   result.code ? pe(result.code, result.params ?? {}) : result.message
+
+/**
+ * 发布校验问题的本地化出口：校验器已在 messageKey 里带上 i18n 键（+可选 messageParams），
+ * 优先按键取当前语言文案；无键或键未命中时回退 message（源语言基准）。
+ *
+ * 与 coreMsg 的差别：这里**判了键是否存在**。原因是校验可能在服务端执行并随响应回传，
+ * 前后端版本错开时客户端可能没有该键，此时必须回退而不是把裸键漏到界面上。
+ */
+const issueMsg = (issue: { messageKey?: string; messageParams?: Record<string, unknown>; message: string }): string => {
+  if (!issue.messageKey) return issue.message
+  const full = `admin.v2.pageEditor.${issue.messageKey}`
+  return te(full) ? t(full, issue.messageParams ?? {}) : issue.message
+}
 const templates = LOWCODE_TEMPLATES
 
 /** 模板卡片图标：按 templateKey 前缀挑，未登记的回退魔棒。 */
@@ -951,6 +1008,9 @@ const TEMPLATE_ICONS: Record<string, unknown> = {
   'campus-home': HomeFilled,
   'activity-detail': Calendar,
   'product-detail': ShoppingBag,
+  'generic-list': List,
+  'content-article': Document,
+  'profile': User,
 }
 function templateIcon(templateKey: string): unknown {
   return TEMPLATE_ICONS[templateKey.replace(/-v\d+$/, '')] ?? MagicStick
@@ -979,6 +1039,66 @@ const panelGroups = computed(() => componentPanelGroups(undefined, componentCate
 // ---------- 组件面板搜索：过滤逻辑收编到 panel.ts 纯函数 searchPanelItems（类目标签一并匹配，含单测） ----------
 const paletteSearch = ref('')
 const filteredPanelGroups = computed(() => searchPanelItems(panelGroups.value, paletteSearch.value))
+
+// 组件分类可折叠：默认全展开，收起的分类在搜索时自动展开（保证匹配项可见）
+const collapsedGroups = ref<Set<string>>(new Set())
+function toggleGroup(category: string): void {
+  const next = new Set(collapsedGroups.value)
+  if (next.has(category)) next.delete(category)
+  else next.add(category)
+  collapsedGroups.value = next
+}
+function isGroupCollapsed(category: string): boolean {
+  return collapsedGroups.value.has(category) && !paletteSearch.value.trim()
+}
+
+// ---------- 最近使用 / 收藏：面板效率层（对标微搭/宜搭的"最近 / 收藏"惯例） ----------
+// localStorage 持久化（与自动保存分 key）；脏数据 / 隐私模式静默降级为空列表，不阻塞面板。
+const FAVORITE_COMPONENTS_KEY = 'feige-lowcode-v3-favorite-components'
+const RECENT_COMPONENTS_KEY = 'feige-lowcode-v3-recent-components'
+
+function readStoredTypes(key: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(window.localStorage.getItem(key) ?? '[]')
+    return Array.isArray(parsed) ? parsed.filter((type): type is string => typeof type === 'string') : []
+  } catch {
+    return []
+  }
+}
+function persistStoredTypes(key: string, types: string[]): void {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(types))
+  } catch {
+    // 配额已满 / 隐私模式：静默降级，本会话内仍生效，只是不跨会话记忆
+  }
+}
+
+const favoriteTypes = ref<string[]>(readStoredTypes(FAVORITE_COMPONENTS_KEY))
+const recentTypes = ref<string[]>(readStoredTypes(RECENT_COMPONENTS_KEY))
+
+/** 是否已收藏（组件面板星标）。 */
+function isFavorite(componentType: string): boolean {
+  return favoriteTypes.value.includes(componentType)
+}
+/** 切换收藏并写回 localStorage，跨会话保留。 */
+function toggleFavorite(componentType: string): void {
+  favoriteTypes.value = toggleFavoriteComponent(favoriteTypes.value, componentType)
+  persistStoredTypes(FAVORITE_COMPONENTS_KEY, favoriteTypes.value)
+}
+/** 记账一次使用：最新置前、去重、按 RECENT_COMPONENT_LIMIT 裁剪。 */
+function recordRecentUse(componentType: string): void {
+  recentTypes.value = recordRecentComponent(recentTypes.value, componentType, RECENT_COMPONENT_LIMIT)
+  persistStoredTypes(RECENT_COMPONENTS_KEY, recentTypes.value)
+}
+
+/** 效率层分组（最近使用 / 收藏）：无可用项时整组不渲染（customPanelGroup 返回 null）。 */
+const customPanelGroups = computed<ComponentPanelGroup[]>(() => {
+  const groups = [
+    customPanelGroup('recent', pe('panel.recent'), recentTypes.value),
+    customPanelGroup('favorites', pe('panel.favorites'), favoriteTypes.value),
+  ]
+  return groups.filter((group): group is ComponentPanelGroup => group !== null)
+})
 
 const editor = useLowcodeDocument()
 const {
@@ -1576,6 +1696,71 @@ function selectBreadcrumb(crumb: { id: string; kind: 'region' | 'node' }): void 
   else selectNode(selectedRegionId.value ?? '', crumb.id)
 }
 
+// ---------- 节点树折叠：默认只展开第一层；深层容器点箭头展开，选中节点的祖先链自动展开 ----------
+// 背景：整树平铺时，深层页面每个节点都渲染成一行，选中/拖拽/校验都触发全表重排。
+// 这里把"可见行"与"全量行(treeRows)"分离：treeRows 仍服务拖放落点/兄弟序解析，
+// 渲染只走 visibleTreeRows——深度 0 恒显示，深层行仅当父容器展开时才挂载。
+const expandedNodeIds = ref<Set<string>>(new Set())
+
+/** 含有子节点的容器 id 集合：只有这些容器才渲染展开/折叠箭头（叶子容器不显示箭头）。 */
+const childParentIds = computed<Set<string>>(() => {
+  const set = new Set<string>()
+  for (const row of treeRows.value) set.add(row.parentId)
+  return set
+})
+
+/** 选中节点的祖先容器链（含自身若是容器）：自动展开，保证画布/校验定位过来的节点在树里可见。 */
+const selectedAncestorIds = computed<Set<string>>(() => {
+  const set = new Set<string>()
+  const target = selectedNodeId.value
+  if (!target) return set
+  const targetRow = treeRows.value.find((row) => row.id === target)
+  if (targetRow?.isContainer) set.add(target)
+  let cursor: string | null = targetRow?.parentId ?? null
+  while (cursor) {
+    const row = treeRows.value.find((candidate) => candidate.id === cursor)
+    if (!row) break // 区域 id 不是节点，向上到区域即止
+    set.add(cursor)
+    cursor = row.parentId
+  }
+  return set
+})
+
+/** 容器是否展开：手动展开，或选中节点位于其子树内（自动展开）。 */
+function isNodeOpen(nodeId: string): boolean {
+  return expandedNodeIds.value.has(nodeId) || selectedAncestorIds.value.has(nodeId)
+}
+
+function toggleNode(nodeId: string): void {
+  const next = new Set(expandedNodeIds.value)
+  if (next.has(nodeId)) next.delete(nodeId)
+  else next.add(nodeId)
+  expandedNodeIds.value = next
+}
+
+/** 渲染用扁平行：深度 0 恒显示；深层行仅当父容器展开时挂载（未展开的子树不产生 DOM）。 */
+const visibleTreeRows = computed<TreeRow[]>(() => {
+  const rows: TreeRow[] = []
+  const walk = (
+    nodes: Array<{ id: string; componentType: string; isContainer: boolean; nodes: never[] }>,
+    depth: number,
+    parentId: string,
+    regionId: string,
+  ): void => {
+    for (const node of nodes) {
+      const parentOpen = depth === 0 || isNodeOpen(parentId)
+      if (parentOpen) {
+        rows.push({ id: node.id, componentType: node.componentType, isContainer: node.isContainer, depth, parentId, regionId })
+      }
+      if (node.isContainer) walk(node.nodes, depth + 1, node.id, regionId)
+    }
+  }
+  for (const region of nodeSummaries.value) {
+    walk(region.nodes as never[], 0, region.id, region.id)
+  }
+  return rows
+})
+
 // ---------- 拖拽：树节点移动（move）+ 组件面板拖入插入（insert，落点即插入位置） ----------
 const dragPayload = ref<{ kind: 'move' | 'insert'; value: string } | null>(null)
 const dropHint = ref<{ kind: 'move' | 'insert'; parentId: string; beforeNodeId: string | null } | null>(null)
@@ -1618,20 +1803,26 @@ function onRowDragOver(event: DragEvent, row: TreeRow): void {
   if (event.dataTransfer) event.dataTransfer.dropEffect = dragPayload.value.kind === 'move' ? 'move' : 'copy'
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
   const after = event.clientY > rect.top + rect.height / 2
-  if (after && row.isContainer) {
+  const next = after && row.isContainer
     // 下半部落在容器行 = 追加进该容器末尾
-    dropHint.value = { kind: dragPayload.value.kind, parentId: row.id, beforeNodeId: null }
-  } else if (after) {
-    dropHint.value = { kind: dragPayload.value.kind, parentId: row.parentId, beforeNodeId: siblingAfterId(row) }
-  } else {
-    dropHint.value = { kind: dragPayload.value.kind, parentId: row.parentId, beforeNodeId: row.id }
+    ? { kind: dragPayload.value.kind, parentId: row.id, beforeNodeId: null as string | null }
+    : after
+      ? { kind: dragPayload.value.kind, parentId: row.parentId, beforeNodeId: siblingAfterId(row) }
+      : { kind: dragPayload.value.kind, parentId: row.parentId, beforeNodeId: row.id }
+  // 同落点内反复 dragover 不重写 dropHint，避免占位框闪烁与整表无意义重渲染
+  const prev = dropHint.value
+  if (!prev || prev.parentId !== next.parentId || prev.beforeNodeId !== next.beforeNodeId) {
+    dropHint.value = next
   }
 }
 function onRegionDragOver(event: DragEvent, regionId: string): void {
   if (!dragPayload.value) return
   event.preventDefault()
   if (event.dataTransfer) event.dataTransfer.dropEffect = dragPayload.value.kind === 'move' ? 'move' : 'copy'
-  dropHint.value = { kind: dragPayload.value.kind, parentId: regionId, beforeNodeId: null }
+  const prev = dropHint.value
+  if (!prev || prev.parentId !== regionId || prev.beforeNodeId !== null) {
+    dropHint.value = { kind: dragPayload.value.kind, parentId: regionId, beforeNodeId: null }
+  }
 }
 function onDropInto(event: DragEvent, fallbackParentId: string): void {
   event.preventDefault()
@@ -1654,6 +1845,7 @@ function insert(componentType: string): void {
     ? editor.addNode(componentType, null, null, String(selectedNode.value.id))
     : editor.addNode(componentType)
   if (!result.ok) ElMessage.warning(coreMsg(result))
+  else recordRecentUse(componentType)
 }
 function move(nodeId: string, delta: -1 | 1): void {
   editor.moveNode(nodeId, delta)
@@ -1672,7 +1864,26 @@ const selectedManifest = computed(() => {
   return resolution.status === 'ok' ? resolution.manifest : null
 })
 
-const propFields = computed(() => (selectedManifest.value ? propFieldDescriptors(selectedManifest.value) : []))
+/**
+ * 属性面板字段描述：运营注记（propsSchema.description）走 i18n 本地化，
+ * 键口径 `propFieldDescs.<组件>.<字段>` / `propItemDescs.<组件>.<字段>.<子键>`
+ * （registry-descs.spec.ts 从注册表侧钉住键与 zh-CN 基准值）。
+ * 键未命中回退注册表原文；zh-CN 逐字等于原文 ⇒ 中文搜索与既有断言零漂移。
+ */
+const propFields = computed(() => {
+  const manifest = selectedManifest.value
+  if (!manifest) return []
+  const resolveDesc: PropFieldDescResolver = (fieldKey, itemKey, fallback) =>
+    fallback === undefined
+      ? undefined
+      : registryLabel(
+        itemKey
+          ? `propItemDescs.${manifest.componentType}.${fieldKey}.${itemKey}`
+          : `propFieldDescs.${manifest.componentType}.${fieldKey}`,
+        fallback,
+      )
+  return propFieldDescriptors(manifest, resolveDesc)
+})
 
 // 属性搜索：按 key 与运营注记 description 匹配，减少长表单的滚动查找
 const propsSearch = ref('')
@@ -1855,11 +2066,16 @@ function setJsonProp(key: string, raw: string): void {
   setProp(key, parsed)
 }
 
+// 属性面板容器：切换选中节点时回到顶部，避免停留在上一个组件的校验/动作区看不见新属性
+const propsPanelRef = ref<HTMLElement | null>(null)
+
 watch(selectedNodeId, () => {
   jsonFieldErrors.value = {}
   jsonDrafts.value = {}
   assetPreviews.value = {}
   assetPicker.value = null
+  // 选中新组件后属性面板从顶部开始展示（面包屑 + 基础属性），而不是停留在上一次滚动位置
+  if (propsPanelRef.value) propsPanelRef.value.scrollTop = 0
 })
 
 // ---------- 数组字段的结构化编辑（itemSchema 为扁平标量对象时替代 JSON 手写） ----------
@@ -2155,7 +2371,15 @@ const actionEditVisibleFields = computed(() => {
   const edit = actionEdit.value
   if (!manifest || !edit) return []
   const target = String(edit.config.target ?? '')
-  return manifest.fields.filter((field) => !field.showForTargets || field.showForTargets.includes(target))
+  return manifest.fields
+    .filter((field) => !field.showForTargets || field.showForTargets.includes(target))
+    .map((field) => ({
+      ...field,
+      // 字段说明走 i18n（键未命中回退注册表原文）；zh-CN 逐字等于原文 ⇒ 断言零漂移
+      description: field.description === undefined
+        ? undefined
+        : registryLabel(`actionFieldDescs.${manifest.actionType}.${field.key}`, field.description),
+    }))
 })
 
 const actionRefOptions = computed(() => {
@@ -2438,8 +2662,10 @@ function postPreviewState(): void {
 }
 
 function schedulePreviewBroadcast(): void {
+  // 300ms 去抖：属性连续编辑（取色器拖动、数字步进）期间不在每帧全量回推预览，
+  // 停止操作后再统一刷新一次；选中高亮走独立的 publishSelection，不受此延迟影响。
   if (previewTimer) clearTimeout(previewTimer)
-  previewTimer = setTimeout(postPreviewState, 50)
+  previewTimer = setTimeout(postPreviewState, 300)
 }
 
 function openH5Preview(): void {
@@ -2868,7 +3094,9 @@ onBeforeUnmount(() => {
 .pe3__template-meta > span { font-size: 11px; color: #6b7280; white-space: nowrap; }
 .pe3__template-cta { margin-top: 6px; padding-top: 10px; border-top: 1px dashed #e5e7eb; font-size: 12px; font-weight: 600; color: #4f46e5; }
 .pe3__workspace { display: flex; flex-direction: column; gap: 12px; }
-.pe3__toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px; border: 1px solid #ebeef5; border-radius: 8px; background: #fff; }
+.pe3__toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px; border: 1px solid #ebeef5; border-radius: 8px; background: #fff; position: sticky; top: 0; z-index: 30; box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08); }
+/* 撤销/重做成组：左侧分隔线 + 间距，从工具条里一眼可辨 */
+.pe3__tool-group { display: inline-flex; gap: 6px; align-items: center; padding-left: 10px; margin-left: 2px; border-left: 1px solid #e4e7ed; }
 .pe3__toolbar label { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; }
 .pe3__input.el-input, .pe3__input.el-select { width: 140px; flex: none; }
 .pe3__route { min-width: 140px; padding: 4px 8px; color: #606266; background: #f5f7fa; border: 1px solid #dcdfe6; border-radius: 4px; }
@@ -2881,6 +3109,8 @@ onBeforeUnmount(() => {
 /* 左栏 = 组件面板 + 页面树 纵向排布（运营动线：先选件、再调结构） */
 .pe3__left { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .pe3__left .pe3__tree { max-height: 52vh; overflow: auto; }
+/* 属性/校验/动作/绑定右侧栏：固定可视高度独立滚动，切换组件时从顶部（面包屑+基础属性）开始 */
+.pe3__props { max-height: 80vh; overflow: auto; }
 .pe3__tree, .pe3__panel, .pe3__canvas, .pe3__props { border: 1px solid #ebeef5; border-radius: 8px; padding: 12px; background: #fff; }
 .pe3__canvas { display: flex; flex-direction: column; gap: 6px; align-items: center; }
 .pe3__canvas-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
@@ -2930,12 +3160,23 @@ onBeforeUnmount(() => {
 .pe3__region-row { background: #f5f7fa; margin-top: 6px; font-weight: 600; }
 .pe3__node-row { margin: 2px 0 2px 16px; }
 .is-selected { outline: 2px solid #1677ff; }
+/* 树内选中：左侧蓝色竖条 + 浅蓝底，替代笼统 outline，定位更醒目 */
+.pe3__region-row.is-selected, .pe3__node-row.is-selected { outline: none; background: #e8f1ff; box-shadow: inset 3px 0 0 #1677ff; }
 .pe3__node-row[draggable='true'] { cursor: grab; }
 .pe3__node-row.is-drop-before { box-shadow: inset 0 2px 0 #1677ff; }
 .pe3__region-row.is-drop-append { box-shadow: inset 0 -2px 0 #1677ff; }
 .pe3__node-row.is-drop-into { outline: 2px dashed #1677ff; outline-offset: -2px; }
 .pe3__node-row.is-container-row > span:first-child { font-weight: 600; }
+/* 节点行：标签区（折叠箭头 + 名称）与操作按钮两端对齐 */
+.pe3__node-label { display: inline-flex; align-items: center; gap: 4px; min-width: 0; flex: 1; }
+.pe3__node-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pe3__tree-toggle { width: 14px; height: 14px; flex: none; padding: 0; border: none; background: transparent; color: #909399; cursor: pointer; font-size: 10px; line-height: 14px; text-align: center; }
+.pe3__tree-toggle:hover { color: #1677ff; }
+.pe3__tree-toggle--spacer { cursor: default; }
+/* 组件分类头可点折叠 */
 .pe3__panel-group h4 { margin: 8px 0 4px; font-size: 13px; }
+.pe3__panel-group-head { display: flex; align-items: center; gap: 4px; cursor: pointer; user-select: none; }
+.pe3__panel-group-head:hover { color: #1677ff; }
 .pe3__component-item { display: inline-flex; gap: 4px; align-items: center; margin: 2px 4px 2px 0; padding: 4px 10px; border: 1px solid #dcdfe6; border-radius: 4px; background: #fff; color: #1d2433; cursor: pointer; font-size: 12px; }
 /* EP disabled 按钮在暗色主题下的变量链落到白色半透明，白底不可读：直接覆盖 */
 .pe3 .el-button.is-disabled { color: #a8abb2; background-color: #ffffff; border-color: #ebeef5; }

@@ -150,6 +150,30 @@ describe('风险误判申诉（V2）', () => {
     wrapper.unmount()
   })
 
+  it('筛选连改两次：后到的旧条件响应整批丢弃，表格只认最新条件（代次守卫）', async () => {
+    // 首屏请求（status: undefined）挂在途中；改筛选触发第二次并立即返回新条件结果；
+    // 旧条件的响应最后才到——没有代次守卫时它会覆盖新结果（筛选框是新值、表格是旧值）。
+    let releaseFirst: (value: { items: AppealRow[] }) => void = () => undefined
+    mockAdminApi.listErrandRiskAppeals
+      .mockImplementationOnce(() => new Promise((resolve) => { releaseFirst = resolve }))
+      .mockResolvedValueOnce({ items: [row({ status: 'UPHELD' })] })
+    const wrapper = await mountPage()
+
+    wrapper.vm.statusFilter = 'UPHELD'
+    await flushPromises()
+    expect(mockAdminApi.listErrandRiskAppeals).toHaveBeenLastCalledWith({ status: 'UPHELD' })
+
+    // 旧条件的响应此刻才到：必须被丢弃
+    releaseFirst({ items: [row({ status: 'PENDING' })] })
+    await flushPromises()
+
+    expect(wrapper.vm.rows).toHaveLength(1)
+    expect(wrapper.vm.rows[0].status).toBe('UPHELD')
+    // 旧代次的 finally 不许把新一代的加载态提前按掉
+    expect(wrapper.vm.loading).toBe(false)
+    wrapper.unmount()
+  })
+
   it('清单读取失败：错误原话透出，不伪装成空列表成功', async () => {
     mockAdminApi.listErrandRiskAppeals.mockRejectedValueOnce(new V2ApiError({
       code: 'RATE_LIMITED', number: 10_000, httpStatus: 429, message: '请求过快',

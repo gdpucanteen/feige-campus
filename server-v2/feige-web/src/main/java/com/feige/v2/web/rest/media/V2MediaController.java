@@ -1,6 +1,10 @@
 package com.feige.v2.web.rest.media;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 import com.feige.v2.contracts.access.ViewerAccess;
@@ -17,6 +21,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
@@ -93,6 +98,50 @@ public class V2MediaController {
         tenant.requireSameTenant(media.require(mediaId).tenantId());
         BlobStorageGateway.SignedUrl signed = media.issueDownloadUrl(mediaId, viewer(tenant));
         return new MediaDownloadUrlView(mediaId.value(), signed.url(), signed.expiresAt());
+    }
+
+    /**
+     * 批量取链（契约 {@code POST /api/v2/media/download-urls}，论坛审查 2026-10-12 P2-7）。
+     *
+     * <p>校验与单条 {@link #downloadUrl} 同一套：批量不换取任何放宽。单条失败的媒体
+     * 进 {@code rejected}（带错误码），其余照常签发——首屏上一张已删除/未过审的图
+     * 不会让整批取链失败。上限见 {@link MediaApplicationService#MAX_BATCH_DOWNLOAD_URLS}。
+     *
+     * <p>{@code urls} 是 <b>map</b>（mediaId → {url, expiresAt}）而非数组：契约就这个形状，
+     * 客户端按 id 直接取、不必自己线性查找。LinkedHashMap 保序，便于与入参顺序对照排查。
+     */
+    @PostMapping("/download-urls")
+    public MediaDownloadUrlBatchView downloadUrls(@RequestBody @Valid MediaDownloadUrlsRequest body,
+                                                 HttpServletRequest request) {
+        ActiveTenant tenant = V2Requests.tenant(request);
+        ViewerAccess viewer = viewer(tenant);
+        MediaApplicationService.BatchDownloadUrls batch =
+                media.issueDownloadUrls(body.mediaIds().stream().map(V2MediaController::requireId).toList(), viewer);
+        Map<String, MediaDownloadUrlEntryView> urls = new LinkedHashMap<>();
+        for (MediaApplicationService.IssuedUrl entry : batch.issued()) {
+            urls.put(entry.mediaId().value(), new MediaDownloadUrlEntryView(entry.signed().url(),
+                    entry.signed().expiresAt()));
+        }
+        List<RejectedMediaView> rejected = new ArrayList<>();
+        for (MediaApplicationService.RejectedMedia entry : batch.rejected()) {
+            rejected.add(new RejectedMediaView(entry.mediaId().value(), entry.errorCode().name()));
+        }
+        return new MediaDownloadUrlBatchView(urls, List.copyOf(rejected));
+    }
+
+    public record MediaDownloadUrlsRequest(@NotEmpty @Size(max = MediaApplicationService.MAX_BATCH_DOWNLOAD_URLS)
+                                           List<String> mediaIds) {
+    }
+
+    /** 契约 {@code MediaDownloadUrlBatch.urls} 的值形状：只有 url 与 expiresAt，不含签名凭据。 */
+    public record MediaDownloadUrlEntryView(String url, Instant expiresAt) {
+    }
+
+    public record RejectedMediaView(String mediaId, String errorCode) {
+    }
+
+    public record MediaDownloadUrlBatchView(Map<String, MediaDownloadUrlEntryView> urls,
+                                            List<RejectedMediaView> rejected) {
     }
 
     public record MediaCreateRequest(@NotBlank @Size(max = 200) String fileName,

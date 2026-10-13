@@ -1,166 +1,181 @@
 <template>
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
-  <view class="v2-lp">
+  <view class="v2-listing">
+    <!-- Threads 顶栏（与内容发布页同口径）：取消 | 居中标题 | 占位；发布键沉到底栏 -->
+    <view class="v2-listing__topbar">
+      <text class="v2-listing__cancel" @tap="cancelCompose">取消</text>
+      <text class="v2-listing__title">{{ editing ? '编辑商品' : '发布二手' }}</text>
+      <view class="v2-listing__topbar-spacer" />
+    </view>
+
     <!-- 编辑模式（#2）：以服务端商品为真源回填表单；发布资格闸门不适用于编辑 -->
-    <view v-if="editing" class="v2-lp__card v2-lp__card--gate">
-      <text class="v2-lp__label">正在编辑在售商品</text>
-      <text class="v2-lp__hint">改价 / 改图保存后立即生效；开启商品审核的学校会重新进入审核队列。</text>
-      <text v-if="editState === 'loading'" class="v2-lp__hint">正在载入商品…</text>
+    <view v-if="editing" class="v2-listing__notice">
+      <text class="v2-listing__notice-title">正在编辑在售商品</text>
+      <text class="v2-listing__hint">改价 / 改图保存后立即生效；开启商品审核的学校会重新进入审核队列。</text>
+      <text v-if="editState === 'loading'" class="v2-listing__hint">正在载入商品…</text>
       <template v-else-if="editState === 'error'">
-        <text class="v2-lp__error">{{ editError }}</text>
-        <button class="v2-lp__option-btn" @tap="loadForEdit">重试</button>
+        <text class="v2-listing__error">{{ editError }}</text>
+        <button class="v2-listing__pill-btn" @tap="loadForEdit">重试</button>
       </template>
     </view>
+
     <template v-else>
     <!-- 发布资格闸门（V41）：认证与额度全部服务端口径，前端只渲染与引导 -->
-    <view v-if="policyError" class="v2-lp__card v2-lp__card--error">
-      <text class="v2-lp__error">{{ policyError }}</text>
-      <button class="v2-lp__option-btn" @tap="loadPolicy">重试</button>
+    <view v-if="policyError" class="v2-listing__notice v2-listing__notice--error">
+      <text class="v2-listing__error">{{ policyError }}</text>
+      <button class="v2-listing__pill-btn" @tap="loadPolicy">重试</button>
     </view>
-    <view v-else-if="policy && !policy.canPublish" class="v2-lp__card v2-lp__card--gate">
-      <text class="v2-lp__label">{{ policyGateTitle }}</text>
-      <text class="v2-lp__hint">{{ policyGateHint }}</text>
-      <button v-if="policy.reasonCode === 'NOT_CERTIFIED'" class="v2-lp__primary" @tap="goVerification">去学生认证</button>
-      <button v-if="policy.reasonCode === 'MEMBERSHIP_REQUIRED'" class="v2-lp__primary" @tap="goMembership">了解会员权益</button>
+    <view v-else-if="policy && !policy.canPublish" class="v2-listing__notice">
+      <text class="v2-listing__notice-title">{{ policyGateTitle }}</text>
+      <text class="v2-listing__hint">{{ policyGateHint }}</text>
+      <button v-if="policy.reasonCode === 'NOT_CERTIFIED'" class="v2-listing__cta-btn" @tap="goVerification">去学生认证</button>
+      <button v-if="policy.reasonCode === 'MEMBERSHIP_REQUIRED'" class="v2-listing__cta-btn" @tap="goMembership">了解会员权益</button>
     </view>
-    <view v-else-if="policy" class="v2-lp__card v2-lp__card--gate">
-      <text class="v2-lp__hint">{{ quotaSummary }}</text>
-      <text v-if="policy.quota.graduationSeasonActive && policy.quota.graduationTitle" class="v2-lp__graduation-title">{{ policy.quota.graduationTitle }}</text>
-      <text v-if="policy.quota.graduationSeasonActive && policy.quota.graduationAnnouncement" class="v2-lp__hint">{{ policy.quota.graduationAnnouncement }}</text>
+    <view v-else-if="policy" class="v2-listing__notice">
+      <text class="v2-listing__hint">{{ quotaSummary }}</text>
+      <text v-if="policy.quota.graduationSeasonActive && policy.quota.graduationTitle" class="v2-listing__graduation-title">{{ policy.quota.graduationTitle }}</text>
+      <text v-if="policy.quota.graduationSeasonActive && policy.quota.graduationAnnouncement" class="v2-listing__hint">{{ policy.quota.graduationAnnouncement }}</text>
     </view>
-    <view v-else class="v2-lp__card v2-lp__card--gate">
-      <text class="v2-lp__hint">正在核验学生认证与发布额度…</text>
+    <view v-else class="v2-listing__notice">
+      <text class="v2-listing__hint">正在核验学生认证与发布额度…</text>
     </view>
     </template>
 
-    <view v-if="!editing || editState === 'ready'" class="v2-lp__card">
-      <!-- 图片优先（闲鱼式发布流：先图后文，第一张即封面） -->
-      <view class="v2-lp__section-head">
-        <text class="v2-lp__label">图片</text>
-        <text class="v2-lp__counter">{{ imagePaths.length }}/{{ IMAGE_MAX_COUNT }}</text>
+    <view v-if="!editing || editState === 'ready'" class="v2-listing__panel">
+      <!-- 图片（闲鱼式发布流：先图后文，第一张即封面；Threads/IG 缩略图网格口径） -->
+      <view class="v2-listing__section-head">
+        <text class="v2-listing__label">图片</text>
+        <text class="v2-listing__counter">{{ imageTiles.length }}/{{ IMAGE_MAX_COUNT }}</text>
       </view>
-      <view class="v2-lp__grid">
-        <view v-for="(path, index) in imagePaths" :key="`${path}-${index}`" class="v2-lp__tile">
-          <image class="v2-lp__tile-img" :src="path" mode="aspectFill" />
-          <view v-if="index === 0" class="v2-lp__tile-flag">封面</view>
-          <view v-if="!imageMediaIds[index]" class="v2-lp__tile-flag v2-lp__tile-flag--pending">{{ uploadingImage ? '上传中' : '待上传' }}</view>
-          <view class="v2-lp__tile-actions">
-            <view v-if="index > 0" class="v2-lp__tile-btn" @tap="moveImage(index, -1)">←</view>
-            <view v-if="index < imagePaths.length - 1" class="v2-lp__tile-btn" @tap="moveImage(index, 1)">→</view>
-            <view class="v2-lp__tile-btn v2-lp__tile-btn--del" @tap="removeImage(index)">×</view>
+      <view class="v2-listing__media">
+        <view v-for="(tile, index) in imageTiles" :key="tile.key" class="v2-listing__media-item">
+          <image v-if="tile.path" class="v2-listing__media-thumb" :src="tile.path" mode="aspectFill" />
+          <view v-else class="v2-listing__media-thumb v2-listing__media-thumb--placeholder">
+            <text>已上传</text>
           </view>
+          <view v-if="index === 0" class="v2-listing__media-cover">封面</view>
+          <view v-if="tile.status === 'uploading'" class="v2-listing__media-mask">
+            <view class="feige-spinner v2-listing__media-spinner" />
+          </view>
+          <view v-else-if="tile.status === 'failed'" class="v2-listing__media-mask" @tap="retryOne(index)">
+            <text>失败·重试</text>
+          </view>
+          <view class="v2-listing__media-remove feige-press" @tap="removeImage(index)"><text>×</text></view>
         </view>
         <view
-          v-if="imagePaths.length < IMAGE_MAX_COUNT"
-          class="v2-lp__tile v2-lp__tile--add"
-          @tap="pickAndUploadImages"
+          v-if="imageTiles.length < IMAGE_MAX_COUNT"
+          class="v2-listing__media-item v2-listing__media-add"
+          @tap="pickFromAlbum"
         >
-          <text class="v2-lp__tile-plus">＋</text>
-          <text class="v2-lp__tile-add-label">拍照</text>
+          <text class="v2-listing__media-plus">＋</text>
+          <text class="v2-listing__media-add-label">相册</text>
         </view>
       </view>
-      <view class="v2-lp__row">
-        <button class="v2-lp__option-btn" :disabled="uploadingImage || imagePaths.length >= IMAGE_MAX_COUNT" @tap="pickFromAlbum">从相册选择</button>
-        <button v-if="imageMediaIds.some((id) => !id) && !uploadingImage" class="v2-lp__option-btn" @tap="retryFailedUploads">重试失败图片</button>
+      <view class="v2-listing__media-actions">
+        <text class="v2-listing__link" @tap="pickAndUploadImages">📷 拍照</text>
+        <text v-if="hasFailedImage" class="v2-listing__link v2-listing__link--warn" @tap="retryFailedUploads">重试全部失败图片</text>
       </view>
-      <text v-if="imageError" class="v2-lp__error">{{ imageError }}</text>
-      <text class="v2-lp__hint">第一张将作为列表封面图，建议展示商品整体外观。</text>
+      <text v-if="imageError" class="v2-listing__error">{{ imageError }}</text>
+      <text class="v2-listing__hint">第一张将作为列表封面图，建议展示商品整体外观；上传中不可提交。</text>
 
-      <view class="v2-lp__section-head">
-        <text class="v2-lp__label">标题（必填）</text>
-        <text class="v2-lp__counter">{{ title.length }}/80</text>
+      <view class="v2-listing__section-head">
+        <text class="v2-listing__label">标题</text>
+        <text class="v2-listing__counter">{{ title.length }}/80</text>
       </view>
-      <input v-model="title" class="v2-lp__input" placeholder="例如：九成新山地自行车，校内自提" maxlength="80" />
-      <text v-if="fieldErrors.title" class="v2-lp__error">{{ fieldErrors.title }}</text>
+      <input v-model="title" class="v2-listing__input" placeholder="例如：九成新山地自行车，校内自提" maxlength="80" />
+      <text v-if="fieldErrors.title" class="v2-listing__error">{{ fieldErrors.title }}</text>
 
-      <view class="v2-lp__section-head">
-        <text class="v2-lp__label">描述（必填）</text>
-        <text class="v2-lp__counter">{{ description.length }}/2000</text>
+      <view class="v2-listing__section-head">
+        <text class="v2-listing__label">描述</text>
+        <text class="v2-listing__counter">{{ description.length }}/2000</text>
       </view>
-      <textarea v-model="description" class="v2-lp__textarea" placeholder="购买渠道、使用时长、转手原因等" maxlength="2000" />
-      <text v-if="fieldErrors.description" class="v2-lp__error">{{ fieldErrors.description }}</text>
+      <textarea v-model="description" class="v2-listing__textarea" placeholder="购买渠道、使用时长、转手原因等" maxlength="2000" />
+      <text v-if="fieldErrors.description" class="v2-listing__error">{{ fieldErrors.description }}</text>
 
-      <view class="v2-lp__section-head">
-        <text class="v2-lp__label">价格（必填）</text>
+      <view class="v2-listing__section-head">
+        <text class="v2-listing__label">价格</text>
       </view>
-      <view class="v2-lp__price-field">
-        <text class="v2-lp__price-symbol">¥</text>
-        <input v-model="priceYuan" class="v2-lp__price-input" type="digit" placeholder="0.00" />
-        <text class="v2-lp__price-unit">元</text>
+      <view class="v2-listing__price-row">
+        <text class="v2-listing__price-symbol">¥</text>
+        <input :value="priceYuan" class="v2-listing__price-input" type="digit" placeholder="0.00" @input="onPriceInput" />
       </view>
-      <text class="v2-lp__hint">提交时换算为 amountMinor 整数（分），服务端按商品价托管，不信任客户端改价。</text>
-      <text v-if="fieldErrors.priceYuan" class="v2-lp__error">{{ fieldErrors.priceYuan }}</text>
+      <text v-if="fieldErrors.priceYuan" class="v2-listing__error">{{ fieldErrors.priceYuan }}</text>
+      <text class="v2-listing__hint">提交时换算为 amountMinor 整数（分），服务端按商品价托管，不信任客户端改价。</text>
 
-      <view class="v2-lp__section-head">
-        <text class="v2-lp__label">分类（选填）</text>
+      <view class="v2-listing__section-head">
+        <text class="v2-listing__label">分类（选填）</text>
       </view>
-      <view class="v2-lp__row">
+      <view class="v2-listing__chips">
         <text
           v-for="preset in CATEGORY_PRESETS"
           :key="preset"
-          class="v2-lp__option"
-          :class="{ 'v2-lp__option--active': category === preset }"
+          class="v2-listing__chip"
+          :class="{ 'v2-listing__chip--on': category === preset }"
           @tap="category = category === preset ? '' : preset"
         >{{ preset }}</text>
       </view>
-      <input v-model="category" class="v2-lp__input" placeholder="或输入自定义分类（最多 32 字）" maxlength="32" />
+      <input v-model="category" class="v2-listing__input" placeholder="或输入自定义分类（最多 32 字）" maxlength="32" />
 
-      <view class="v2-lp__section-head">
-        <text class="v2-lp__label">交易地点（选填）</text>
+      <view class="v2-listing__section-head">
+        <text class="v2-listing__label">交易地点（选填）</text>
       </view>
-      <view class="v2-lp__addr-row">
-        <input v-model="tradeLocation" class="v2-lp__input v2-lp__input--addr" placeholder="如：东区教学楼一层大厅" maxlength="120" />
-        <text class="v2-lp__addr-btn" @tap="addressPickerVisible = true">地址簿</text>
+      <view class="v2-listing__addr-row">
+        <input v-model="tradeLocation" class="v2-listing__input v2-listing__input--flex" placeholder="如：东区教学楼一层大厅" maxlength="120" />
+        <text class="v2-listing__link" @tap="addressPickerVisible = true">地址簿</text>
       </view>
-      <text class="v2-lp__hint">展示给买家作当面交易参考；可从地址簿带入，买家下单时自行确认。</text>
+      <text class="v2-listing__hint">展示给买家作当面交易参考；可从地址簿带入，买家下单时自行确认。</text>
 
-      <view class="v2-lp__section-head">
-        <text class="v2-lp__label">成色（必填）</text>
+      <view class="v2-listing__section-head">
+        <text class="v2-listing__label">成色</text>
       </view>
-      <view class="v2-lp__row">
+      <view class="v2-listing__chips">
         <text
           v-for="option in CONDITION_OPTIONS"
           :key="option.value"
-          class="v2-lp__option"
-          :class="{ 'v2-lp__option--active': conditionLevel === option.value }"
+          class="v2-listing__chip"
+          :class="{ 'v2-listing__chip--on': conditionLevel === option.value }"
           @tap="conditionLevel = option.value"
         >{{ option.label }}</text>
       </view>
 
-      <view class="v2-lp__section-head">
-        <text class="v2-lp__label">联系方式</text>
+      <view class="v2-listing__section-head">
+        <text class="v2-listing__label">联系方式</text>
       </view>
-      <view class="v2-lp__row">
+      <view class="v2-listing__chips">
         <text
           v-for="option in CONTACT_OPTIONS"
           :key="option.value"
-          class="v2-lp__option"
-          :class="{ 'v2-lp__option--active': contactPolicy === option.value }"
+          class="v2-listing__chip"
+          :class="{ 'v2-listing__chip--on': contactPolicy === option.value }"
           @tap="contactPolicy = option.value"
         >{{ option.label }}</text>
       </view>
-      <text class="v2-lp__hint">{{ contactPolicy === 'DM_ONLY' ? '仅允许私信联系，不公开其他联系方式。' : '允许私信或线下当面验货交易。' }}</text>
+      <text class="v2-listing__hint">{{ contactPolicy === 'DM_ONLY' ? '仅允许私信联系，不公开其他联系方式。' : '允许私信或线下当面验货交易。' }}</text>
 
-      <view class="v2-lp__section-head">
-        <text class="v2-lp__label">匿名发布</text>
+      <view class="v2-listing__section-head">
+        <text class="v2-listing__label">匿名发布</text>
       </view>
-      <view class="v2-lp__row">
+      <view class="v2-listing__chips">
         <text
-          class="v2-lp__option"
-          :class="{ 'v2-lp__option--active': anonymous }"
+          class="v2-listing__chip"
+          :class="{ 'v2-listing__chip--on': anonymous }"
           @tap="anonymous = !anonymous"
         >{{ anonymous ? '匿名（对外展示稳定别名）' : '实名（展示昵称）' }}</text>
       </view>
-      <text class="v2-lp__hint">匿名只隐藏前台展示身份，交易与风控仍按真实账号记录，后台可按权限追溯。</text>
+      <text class="v2-listing__hint">匿名只隐藏前台展示身份，交易与风控仍按真实账号记录，后台可按权限追溯。</text>
     </view>
 
-    <view v-for="line in serverErrorLines" :key="line" class="v2-lp__card v2-lp__card--error">
-      <text class="v2-lp__error">{{ line }}</text>
+    <!-- 服务端错误：保留表单内容，就地逐条展示，不跳全屏错误页 -->
+    <view v-if="serverErrorLines.length" class="v2-listing__server-errors">
+      <text v-for="line in serverErrorLines" :key="line" class="v2-listing__error">{{ line }}</text>
     </view>
 
-    <button class="v2-lp__primary" :disabled="submitting || (editing && editState !== 'ready')" @tap="submit">
-      {{ submitting ? (editing ? '保存中…' : '发布中…') : (editing ? '保存修改' : '发布商品') }}
-    </button>
+    <!-- Threads 式底部固定创作栏：右侧胶囊 CTA，必填缺失/上传中/编辑未就绪即置灰 -->
+    <view class="v2-listing__bottombar" :class="{ 'v2-listing__bottombar--h5nav': h5Runtime }">
+      <button class="v2-listing__submit" :disabled="submitDisabled" @tap="submit">
+        {{ submitting ? (editing ? '保存中…' : '发布中…') : (editing ? '保存修改' : '发布') }}
+      </button>
+    </view>
 
     <FeigeAddressPicker :visible="addressPickerVisible" @close="addressPickerVisible = false" @select="onAddressPicked" />
   </view>
@@ -176,6 +191,8 @@ import { useFontScale } from '../../shared/theme'
  *    category 与 mediaIds 可选；图片走 /media 三步直传（purpose=CONTENT_IMAGE）拿真实 mediaId；
  *  - 价格输入用元字符串，提交前整数化成 minor（分）：全程字符串解析 + 整数运算，不让浮点参与金额；
  *  - 发布成功返回 201 的商品并退回上一页；服务端校验失败（400 VALIDATION_FAILED）逐条如实展示。
+ * 体验与内容发布页（/v2/pages/publish）对齐：Threads 顶栏 + 固定底栏胶囊 CTA、图片逐张带状态
+ * （上传中转圈 / 成功缩略图 / 失败点按重试）、最多 2 路并发上传、校验错误就地红字不弹 toast。
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import Taro from '@tarojs/taro'
@@ -187,16 +204,20 @@ import type { SecondhandListing, SecondhandPublishPolicy } from '../../services/
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
 import { errorTextOf } from '../../pages/shared/page-utils'
 import FeigeAddressPicker from '../../pages/shared/FeigeAddressPicker.vue'
-import { readListingPublishDraft, reorderListingImages, type ListingPublishDraft } from './index.utils'
+import { readListingPublishDraft, type ListingPublishDraft } from './index.utils'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
+/* H5 端全局底栏（61PX）避让标记：weapp 无全局底栏不启用 */
+const h5Runtime = process.env.TARO_ENV === 'h5'
 
 type ListingCreateInput = components['schemas']['SecondhandListingCreateRequest']
 
 const IMAGE_MAX_COUNT = 9
 const DRAFT_STORAGE_KEY = 'v2:secondhand:listing-publish:draft'
+/** 图片并发上传上限：与内容发布页一致，固定 2 路 worker，既不打满上行又比串行快近一倍。 */
+const MAX_CONCURRENT_UPLOADS = 2
 /** 契约 CurrencyCode 是开放 string，业务现役只有人民币计价。 */
 const CURRENCY_CNY = 'CNY'
 
@@ -283,8 +304,10 @@ async function loadForEdit(): Promise<void> {
     const ids = listing.mediaIds ?? []
     imageMediaIds.value = [...ids]
     imagePaths.value = ids.map(() => '')
+    // 编辑态图片全部已有服务端 mediaId：不进上传/失败态
+    imageFailedFlags.value = ids.map(() => false)
     editState.value = 'ready'
-    // 封面回显：逐张取短时效直链；失败的留空占位（tile 走灰底），不阻塞编辑
+    // 封面回显：逐张取短时效直链；失败的留空占位（tile 走"已上传"占位），不阻塞编辑
     await Promise.all(ids.map(async (mediaId, index) => {
       try {
         const download = await getMediaDownloadUrl(mediaId)
@@ -349,11 +372,29 @@ function goMembership(): void {
   void Promise.resolve(Taro.navigateTo?.({ url: '/v2/pages-trade/membership/index' })).catch(() => undefined)
 }
 
+/** 顶栏"取消"：直接退出编辑器（表单已防抖落草稿，下次进入可恢复）。 */
+function cancelCompose(): void {
+  void Promise.resolve(Taro.navigateBack?.()).catch(() => undefined)
+}
 
+// ---- 图片（逐张直传，最多 2 路并发；状态：uploading / done / failed）----
 const imagePaths = ref<string[]>([])
 const imageMediaIds = ref<string[]>([])
-const uploadingImage = ref(false)
+/** 与 imagePaths/imageMediaIds 平行：仅标记"已尝试但失败"的待传项，done 项恒为 false。 */
+const imageFailedFlags = ref<boolean[]>([])
 const imageError = ref('')
+
+/** 派生每格展示状态：有 mediaId 即 done，否则按失败标记分 failed / uploading。 */
+const imageTiles = computed<Array<{ key: string; path: string; status: 'uploading' | 'done' | 'failed' }>>(() =>
+  imagePaths.value.map((path, index) => ({
+    key: `tile-${index}-${imageMediaIds.value[index] || path || index}`,
+    path,
+    status: imageMediaIds.value[index] ? 'done' : (imageFailedFlags.value[index] ? 'failed' : 'uploading'),
+  })),
+)
+/** 仍在上传中的图片：提交按钮据此置灰，上传中不允许提交。 */
+const imageUploading = computed(() => imageTiles.value.some((tile) => tile.status === 'uploading'))
+const hasFailedImage = computed(() => imageTiles.value.some((tile) => tile.status === 'failed'))
 
 const draftFields = (): ListingPublishDraft => ({
   title: title.value, description: description.value, conditionLevel: conditionLevel.value,
@@ -375,6 +416,9 @@ function restoreDraft(): boolean {
   tradeLocation.value = draft.tradeLocation
   imagePaths.value = draft.imagePaths
   imageMediaIds.value = draft.imageMediaIds
+  // 草稿里 mediaId 为空的是"未传完"的项：本次会话临时路径多半已失效，按失败态渲染（可点按重试），
+  // 而不是挂一个永不结束的上传圈
+  imageFailedFlags.value = imageMediaIds.value.map((id) => !id)
   return true
 }
 
@@ -402,6 +446,17 @@ function parseYuanToMinor(input: string): number | null {
   return Number(yuanPart) * 100 + Number(`${fractionPart}00`.slice(0, 2))
 }
 
+/**
+ * 价格输入就地清洗（只作用于用户键盘输入，不碰程序化赋值）：只留数字与一个小数点，
+ * 小数最多 2 位。受控 :value + @input，避免 watch 误把测试/编辑回填的合法样本二次改写。
+ */
+function onPriceInput(e: unknown): void {
+  const value = (e as { detail: { value: string } }).detail.value
+  const cleaned = value.replace(/[^\d.]/g, '')
+  const match = cleaned.match(/^\d{0,6}(\.\d{0,2})?/)
+  priceYuan.value = match ? match[0] : ''
+}
+
 /** 服务端 400 的信封 details 里所有字符串事实逐条展示，不整形成猜测的字段结构。 */
 function collectServerErrorLines(cause: unknown, fallback: string): string[] {
   const lines = [errorTextOf(cause, fallback)]
@@ -427,7 +482,6 @@ function pickFromAlbum(): void {
 }
 
 function chooseImages(source: 'camera' | 'album'): void {
-  if (uploadingImage.value) return
   const remaining = IMAGE_MAX_COUNT - imagePaths.value.length
   if (remaining <= 0) return
   Taro.chooseMedia({
@@ -436,57 +490,112 @@ function chooseImages(source: 'camera' | 'album'): void {
     sourceType: [source],
     sizeType: ['compressed'],
     success: (result) => { void uploadImages(result.tempFiles.map((file) => file.tempFilePath)) },
-    fail: () => { imageError.value = '\u672a\u9009\u62e9\u56fe\u7247' },
+    fail: () => { imageError.value = '未选择图片' },
   })
 }
 
 async function uploadImages(filePaths: string[]): Promise<void> {
   if (filePaths.length === 0) return
   const knownPaths = new Set(imagePaths.value)
+  const newIndexes: number[] = []
   for (const path of filePaths) {
     if (imagePaths.value.length >= IMAGE_MAX_COUNT) break
     if (!knownPaths.has(path)) {
       knownPaths.add(path)
       imagePaths.value = [...imagePaths.value, path]
       imageMediaIds.value = [...imageMediaIds.value, '']
+      imageFailedFlags.value = [...imageFailedFlags.value, false]
+      newIndexes.push(imagePaths.value.length - 1)
     }
   }
-  await retryFailedUploads()
+  if (newIndexes.length > 0) await runUploads(newIndexes)
+}
+
+/** 固定 2 路 worker 的小并发上传池：既不打满上行带宽，又比串行快近一倍。 */
+async function runUploads(indexes: number[]): Promise<void> {
+  if (indexes.length === 0) return
+  imageError.value = ''
+  let cursor = 0
+  const workers = Array.from(
+    { length: Math.min(MAX_CONCURRENT_UPLOADS, indexes.length) },
+    async () => {
+      while (cursor < indexes.length) {
+        const index = indexes[cursor]
+        cursor += 1
+        await uploadOne(index)
+      }
+    },
+  )
+  await Promise.all(workers)
+}
+
+async function uploadOne(index: number): Promise<void> {
+  if (index < 0 || index >= imagePaths.value.length) return
+  try {
+    const media = await uploadMediaFile({ filePath: imagePaths.value[index], purpose: 'CONTENT_IMAGE' })
+    const nextIds = [...imageMediaIds.value]
+    nextIds[index] = media.id
+    imageMediaIds.value = nextIds
+    const nextFlags = [...imageFailedFlags.value]
+    nextFlags[index] = false
+    imageFailedFlags.value = nextFlags
+  } catch (cause) {
+    const nextFlags = [...imageFailedFlags.value]
+    nextFlags[index] = true
+    imageFailedFlags.value = nextFlags
+    imageError.value = errorTextOf(cause, '图片上传失败，请重试')
+  }
+}
+
+/** 失败格点按：只重传该张，不动其它已传成功的图。 */
+function retryOne(index: number): void {
+  if (index < 0 || index >= imagePaths.value.length) return
+  if (imageMediaIds.value[index]) return
+  void uploadOne(index)
 }
 
 async function retryFailedUploads(): Promise<void> {
-  if (uploadingImage.value) return
   const pendingIndexes = imagePaths.value.map((_, index) => index).filter((index) => !imageMediaIds.value[index])
-  if (pendingIndexes.length === 0) return
-  uploadingImage.value = true
-  imageError.value = ''
-  try {
-    for (const index of pendingIndexes) {
-      try {
-        const media = await uploadMediaFile({ filePath: imagePaths.value[index], purpose: 'CONTENT_IMAGE' })
-        const next = [...imageMediaIds.value]
-        next[index] = media.id
-        imageMediaIds.value = next
-      } catch (cause) {
-        imageError.value = errorTextOf(cause, '\u56fe\u7247\u4e0a\u4f20\u5931\u8d25\uff0c\u8bf7\u91cd\u8bd5')
-      }
-    }
-  } finally {
-    uploadingImage.value = false
-  }
+  if (pendingIndexes.length > 0) await runUploads(pendingIndexes)
 }
 
 function moveImage(index: number, offset: -1 | 1): void {
-  const moved = reorderListingImages(imagePaths.value, imageMediaIds.value, index, index + offset)
-  imagePaths.value = moved.imagePaths
-  imageMediaIds.value = moved.imageMediaIds
+  const target = index + offset
+  if (index < 0 || index >= imagePaths.value.length) return
+  if (target < 0 || target >= imagePaths.value.length || index === target) return
+  const paths = [...imagePaths.value]
+  const ids = [...imageMediaIds.value]
+  const flags = [...imageFailedFlags.value]
+  const [movedPath] = paths.splice(index, 1)
+  paths.splice(target, 0, movedPath)
+  const [movedId] = ids.splice(index, 1)
+  ids.splice(target, 0, movedId)
+  const [movedFlag] = flags.splice(index, 1)
+  flags.splice(target, 0, movedFlag)
+  imagePaths.value = paths
+  imageMediaIds.value = ids
+  imageFailedFlags.value = flags
 }
 
 function removeImage(index: number): void {
   if (index < 0 || index >= imagePaths.value.length) return
   imagePaths.value = imagePaths.value.filter((_, itemIndex) => itemIndex !== index)
   imageMediaIds.value = imageMediaIds.value.filter((_, itemIndex) => itemIndex !== index)
+  imageFailedFlags.value = imageFailedFlags.value.filter((_, itemIndex) => itemIndex !== index)
 }
+
+/** 提交按钮禁用态：必填缺失 / 价格非法 / 仍有图片在传或失败 / 编辑未就绪 / 发布资格未放行。 */
+const submitDisabled = computed(() => {
+  if (submitting.value) return true
+  if (editing.value && editState.value !== 'ready') return true
+  if (!title.value.trim() || title.value.trim().length < 2) return true
+  if (!description.value.trim()) return true
+  const minor = parseYuanToMinor(priceYuan.value)
+  if (minor === null || minor <= 0) return true
+  if (imageTiles.value.some((tile) => tile.status !== 'done')) return true
+  if (!editing.value && (policyError.value || !policy.value || !policy.value.canPublish)) return true
+  return false
+})
 
 function validate(): boolean {
   const errors: Record<string, string> = {}
@@ -517,7 +626,7 @@ async function submit(): Promise<void> {
     }
   }
   if (imageMediaIds.value.some((id) => !id)) {
-    Taro.showToast({ title: '\u8BF7\u91CD\u8BD5\u6216\u79FB\u9664\u4E0A\u4F20\u5931\u8D25\u7684\u56FE\u7247', icon: 'none' })
+    Taro.showToast({ title: '请重试或移除上传失败的图片', icon: 'none' })
     return
   }
   submitting.value = true
@@ -569,7 +678,7 @@ async function submit(): Promise<void> {
       await Taro.switchTab?.({ url: '/v2/pages/feed/index' })
     }
   } catch (cause) {
-    // 发布/保存失败不退页不伪装成功：信封 message + details 字符串逐条展示
+    // 发布/保存失败不退页不伪装成功：信封 message + details 字符串逐条展示，表单内容保留
     serverErrorLines.value = collectServerErrorLines(cause, editing.value ? '保存失败，请稍后重试' : '发布失败，请稍后重试')
   } finally {
     submitting.value = false
@@ -596,7 +705,10 @@ defineExpose({
   published,
   imagePaths,
   imageMediaIds,
-  uploadingImage,
+  imageFailedFlags,
+  imageTiles,
+  imageUploading,
+  hasFailedImage,
   imageError,
   parseYuanToMinor,
   minorToYuanInput,
@@ -605,11 +717,13 @@ defineExpose({
   pickFromAlbum,
   uploadImages,
   retryFailedUploads,
+  retryOne,
   moveImage,
   removeImage,
   restoreDraft,
   validate,
   submit,
+  onAddressPicked,
   editListingId,
   editing,
   editState,
@@ -620,127 +734,181 @@ defineExpose({
 </script>
 
 <style lang="scss">
-.v2-lp {
+.v2-listing {
   min-height: 100vh;
   background: var(--feige-bg);
-  padding: 28rpx;
-  padding-bottom: calc(48rpx + env(safe-area-inset-bottom));
+  /* 左右边距 28rpx；底部留白 ≥ 固定创作栏高度 + 安全区 */
+  padding: 0 28rpx calc(140rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 
-  &__card {
-    background: var(--feige-surface);
-    border: 1rpx solid var(--feige-border);
-    border-radius: var(--feige-radius-lg);
-    box-shadow: var(--feige-shadow-soft);
-    padding: 32rpx; margin-bottom: 22rpx;
-    display: flex; flex-direction: column; gap: 16rpx;
-    &--error { border: 2rpx solid var(--feige-danger); }
-    &--gate { border-left: 8rpx solid var(--feige-primary); }
+  /* ── Threads 顶栏三段式：取消 | 居中标题 | 占位 ── */
+  &__topbar {
+    display: flex; align-items: center; justify-content: space-between; gap: 16rpx;
+    padding: 20rpx 0 8rpx;
   }
-  &__graduation-title { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-primary); }
-  &__label { font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); }
+  &__cancel { flex-shrink: 0; font-size: calc(34rpx * var(--feige-font-scale, 1)); font-weight: 400; color: var(--feige-text); }
+  &__title { flex: 1; text-align: center; font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__topbar-spacer { flex-shrink: 0; width: 68rpx; height: 1rpx; }
+
+  /* 表单区块：块间间距 24rpx，无卡片容器，贴近 Threads 平铺流 */
+  &__panel { display: flex; flex-direction: column; gap: 24rpx; padding-top: 12rpx; }
+
+  /* 资格/编辑提示条：浅底通栏，不抢表单视觉 */
+  &__notice {
+    display: flex; flex-direction: column; gap: 10rpx;
+    margin-top: 16rpx; padding: 20rpx 24rpx;
+    background: var(--feige-surface-muted);
+    border-radius: var(--feige-radius-md);
+    &--error { border: 2rpx solid var(--feige-danger); }
+  }
+  &__notice-title { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__graduation-title { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-primary); }
+
   &__section-head {
     display: flex; align-items: baseline; justify-content: space-between; gap: 16rpx;
-    margin-top: 8rpx;
   }
+  &__label { font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); }
   &__counter {
     font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary);
     font-variant-numeric: tabular-nums;
   }
+
+  /* 透明底、无边框输入：与正文同排版风格（Threads composer 口径） */
   &__input {
-    height: 84rpx; padding: 0 28rpx;
-    background: var(--feige-surface-muted);
-    border: 2rpx solid transparent; border-radius: var(--feige-radius-md);
-    font-size: calc(28rpx * var(--feige-font-scale, 1)); box-sizing: border-box; color: var(--feige-text);
+    width: 100%; padding: 12rpx 0;
+    background: transparent; border: 0;
+    font-size: calc(30rpx * var(--feige-font-scale, 1)); box-sizing: border-box; color: var(--feige-text);
+    &::placeholder { color: var(--feige-text-tertiary); }
   }
-  &__addr-row { display: flex; align-items: center; gap: 14rpx; }
-  &__input--addr { flex: 1; min-width: 0; }
-  &__addr-btn {
-    flex-shrink: 0;
-    padding: 12rpx 24rpx;
-    background: var(--feige-primary-soft);
-    color: var(--feige-primary);
-    border-radius: var(--feige-radius-full);
-    font-size: calc(24rpx * var(--feige-font-scale, 1));
-    font-weight: 600;
-    &:active { opacity: 0.7; }
-  }
+  &__input--flex { flex: 1; min-width: 0; }
   &__textarea {
-    width: 100%; height: 220rpx; padding: 24rpx 28rpx;
+    width: 100%; min-height: 200rpx; padding: 12rpx 0;
+    background: transparent; border: 0;
+    font-size: calc(30rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.55; box-sizing: border-box;
+    &::placeholder { color: var(--feige-text-tertiary); }
+  }
+
+  /* 价格行：¥ 前缀 + 无框大数字 */
+  &__price-row { display: flex; align-items: center; gap: 12rpx; padding: 8rpx 0; }
+  &__price-symbol { font-size: calc(36rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__price-input {
+    flex: 1; height: 56rpx;
+    background: transparent; border: 0;
+    font-size: calc(36rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text);
+    &::placeholder { color: var(--feige-text-tertiary); font-weight: 400; }
+  }
+
+  /* 胶囊选择器（分类/成色/联系方式/匿名）：选中主色高亮 */
+  &__chips { display: flex; flex-wrap: wrap; gap: 14rpx; }
+  &__chip {
+    padding: 12rpx 28rpx; border-radius: var(--feige-radius-full);
     background: var(--feige-surface-muted);
-    border: 2rpx solid transparent; border-radius: var(--feige-radius-md);
-    font-size: calc(28rpx * var(--feige-font-scale, 1)); box-sizing: border-box; color: var(--feige-text); line-height: 1.6;
-  }
-  &__row { display: flex; flex-wrap: wrap; gap: 14rpx; }
-  &__option {
-    padding: 12rpx 30rpx; border-radius: var(--feige-radius-full);
-    border: 1rpx solid var(--feige-border); font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); background: var(--feige-surface);
+    font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary);
     transition: color 120ms ease, background-color 120ms ease;
-    &--active { background: var(--feige-primary-soft); border-color: transparent; color: var(--feige-primary); font-weight: 600; }
+    &--on { background: var(--feige-primary-soft); color: var(--feige-primary); font-weight: 600; }
   }
-  &__option-btn {
-    height: 76rpx; line-height: 76rpx; padding: 0 30rpx; background: var(--feige-primary-soft); color: var(--feige-primary);
-    border: 0; border-radius: var(--feige-radius-md); font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600;
-    &::after { border: 0; }
-    &[disabled] { opacity: 0.45; }
-  }
-  /* 图片网格：三列方图，首张封面标，行内排序/删除 */
-  &__grid { display: flex; flex-wrap: wrap; gap: 14rpx; }
-  &__tile {
+
+  /* 地址行 */
+  &__addr-row { display: flex; align-items: center; gap: 14rpx; }
+
+  /* ── 图片缩略图网格（Threads/IG composer 口径）：132rpx 方块 ── */
+  &__media { display: flex; flex-wrap: wrap; gap: 14rpx; }
+  &__media-item {
     position: relative;
-    width: calc((100% - 28rpx) / 3);
-    height: 190rpx;
+    width: 132rpx; height: 132rpx;
     border-radius: var(--feige-radius-md);
     overflow: hidden;
     background: var(--feige-surface-muted);
   }
-  &__tile-img { width: 100%; height: 100%; display: block; }
-  &__tile-flag {
+  &__media-thumb { width: 100%; height: 100%; display: block; }
+  &__media-thumb--placeholder {
+    display: flex; align-items: center; justify-content: center;
+    font-size: 20rpx; color: var(--feige-text-tertiary);
+  }
+  &__media-cover {
     position: absolute; left: 0; top: 0;
-    padding: 4rpx 16rpx;
-    border-radius: 0 0 var(--feige-radius-md) 0;
+    padding: 4rpx 14rpx;
     background: rgba(16, 16, 16, 0.62); color: #ffffff;
+    border-radius: 0 var(--feige-radius-md) 0 0;
     font-size: calc(19rpx * var(--feige-font-scale, 1)); font-weight: 600;
-    &--pending { left: auto; right: 0; border-radius: 0 0 0 var(--feige-radius-md); background: rgba(180, 83, 9, 0.85); }
   }
-  &__tile-actions {
-    position: absolute; right: 6rpx; bottom: 6rpx;
-    display: flex; gap: 8rpx;
+  &__media-mask {
+    position: absolute; inset: 0;
+    background: rgba(0, 0, 0, 0.45);
+    display: flex; align-items: center; justify-content: center;
+    text { color: #ffffff; font-size: calc(20rpx * var(--feige-font-scale, 1)); }
   }
-  &__tile-btn {
-    width: 48rpx; height: 48rpx; line-height: 46rpx; text-align: center;
-    border-radius: var(--feige-radius-full);
-    background: rgba(16, 16, 16, 0.55); color: #ffffff;
-    font-size: calc(26rpx * var(--feige-font-scale, 1));
-    &:active { transform: scale(0.92); }
-    &--del { background: rgba(237, 73, 86, 0.85); }
+  &__media-spinner {
+    width: 40rpx; height: 40rpx;
+    border-width: 4rpx;
+    border-color: rgba(255, 255, 255, 0.35);
+    border-top-color: #ffffff;
   }
-  &__tile--add {
+  &__media-remove {
+    position: absolute; top: 4rpx; right: 4rpx;
+    width: 40rpx; height: 40rpx; border-radius: 50%;
+    background: rgba(0, 0, 0, 0.55);
+    display: flex; align-items: center; justify-content: center;
+    text { color: #ffffff; font-size: 30rpx; line-height: 1; margin-top: -4rpx; }
+  }
+  &__media-add {
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6rpx;
     border: 2rpx dashed var(--feige-border-strong); background: var(--feige-surface);
     &:active { transform: scale(0.97); }
   }
-  &__tile-plus { font-size: calc(48rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1; }
-  &__tile-add-label { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
-  /* 价格输入：¥ 前缀 + 元 后缀 */
-  &__price-field {
-    display: flex; align-items: center; gap: 12rpx;
-    height: 92rpx; padding: 0 28rpx;
-    background: var(--feige-surface-muted);
-    border: 2rpx solid transparent; border-radius: var(--feige-radius-md);
-    box-sizing: border-box;
-  }
-  &__price-symbol { font-size: calc(36rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
-  &__price-input { flex: 1; height: 100%; font-size: calc(34rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
-  &__price-unit { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
-  &__primary {
-    height: 92rpx; line-height: 92rpx; background: var(--feige-text); color: var(--feige-bg);
-    border: 0; border-radius: var(--feige-radius-lg); font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 600;
+  &__media-plus { font-size: calc(48rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1; }
+  &__media-add-label { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__media-actions { display: flex; flex-wrap: wrap; gap: 24rpx; }
+
+  /* 文字链接按钮（拍照 / 地址簿 / 重试全部） */
+  &__link { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); font-weight: 600; }
+  &__link--warn { color: var(--feige-gold); }
+
+  /* 次级小按钮（闸门重试）：浅底胶囊 */
+  &__pill-btn {
+    align-self: flex-start;
+    height: 68rpx; line-height: 68rpx; padding: 0 36rpx;
+    background: var(--feige-surface-muted); color: var(--feige-text);
+    border: 0; border-radius: var(--feige-radius-full);
+    font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 600;
     &::after { border: 0; }
-    &:active { transform: scale(0.98); }
-    &[disabled] { opacity: 0.45; }
   }
-  &__error { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
+  /* 闸门主行动（去认证 / 会员）：CTA 蓝胶囊 */
+  &__cta-btn {
+    align-self: flex-start;
+    height: 68rpx; line-height: 68rpx; padding: 0 44rpx;
+    background: var(--feige-cta); color: #ffffff;
+    border: 0; border-radius: var(--feige-radius-full);
+    font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 700;
+    &::after { border: 0; }
+    &:active { transform: scale(0.97); }
+  }
+
+  &__server-errors { display: flex; flex-direction: column; gap: 6rpx; margin-top: 16rpx; }
+
+  /* ── Threads 式底部固定创作栏：右侧全圆角胶囊 CTA ── */
+  &__bottombar {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
+    background: var(--feige-bg);
+    border-top: 1rpx solid var(--feige-border);
+    padding: 16rpx 28rpx calc(16rpx + env(safe-area-inset-bottom));
+    display: flex; justify-content: flex-end;
+    /* H5 全局底栏（61PX）避让：整条抬到其上方；weapp 不启用 */
+    &--h5nav { bottom: 61PX; }
+  }
+  /* 主 CTA：可用态 CTA 蓝全圆角胶囊；禁用态灰底灰字（Threads composer 口径） */
+  &__submit {
+    margin: 0; padding: 0 56rpx; height: 76rpx; line-height: 76rpx;
+    background: var(--feige-cta); color: #ffffff;
+    border: 0; border-radius: var(--feige-radius-full);
+    font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700;
+    transition: transform 120ms ease;
+    &::after { border: 0; }
+    &:active { transform: scale(0.97); }
+    &[disabled] { opacity: 1; background: var(--feige-surface-muted); color: var(--feige-text-tertiary); transform: none; }
+  }
+
   &__hint { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.5; }
+  &__error { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); line-height: 1.4; }
 }
 </style>

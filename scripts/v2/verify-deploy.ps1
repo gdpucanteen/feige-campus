@@ -96,20 +96,23 @@ function Test-ProductionEnvironmentValues {
     # 词表口径：这里是 compose 侧的运营填写名（docker-compose.yml 把它们映射成
     # application.yml 真正读的 WECHAT_NOTIFY_URL / WECHAT_REFUND_NOTIFY_URL / TIANQUE_MCH_KEY）；
     # 走 k8s envFrom 时没有映射，必须直接填后端读的名字，见 backend-configmap/secret.example。
-    # 不进清单的三项，各自理由：
+    # 不进清单的五项，各自理由：
     #   WECHAT_APP_SECRET —— V2 后端没有这个属性（小程序登陆口令是 FEIGE_V2_IDENTITY_WECHAT_APP_SECRET，
     #     留空即该渠道 503 fail-closed，属可选能力，不当必需项）；
     #   PAYMENT_CALLBACK_IP_WHITELIST —— V1 的 PaymentCallbackIpFilter 未迁入 V2，
     #     application.yml prod 段明文说明"配了也没有实现读它"，真实控制在 nginx callback-ip.inc；
     #   PAYMENT_CALLBACK_TRANSFER_URL —— 后端尚无 transfer-notify-url 属性，填了不参与验签路由。
+    #   RSA_PRIVATE_KEY —— 2026-10-13 清理（X-14）：V2 全仓无消费方，compose 已不再要求；
+    #   TRUSTED_PROXY_PREFIXES —— 2026-10-13 清理（X-15）：全仓无代码读它，XFF 信任走
+    #     server.forward-headers-strategy=framework 的 RemoteIpValve。
     $required = @(
         'MYSQL_ROOT_PASSWORD', 'FEIGE_APP_PASSWORD', 'REDIS_PASSWORD', 'RABBITMQ_PASSWORD',
-        'JWT_ACCESS_SECRET', 'JWT_REFRESH_SECRET', 'PHONE_HMAC_SECRET', 'RSA_PRIVATE_KEY',
+        'JWT_ACCESS_SECRET', 'JWT_REFRESH_SECRET', 'PHONE_HMAC_SECRET',
         'SCHOOL_ENCRYPT_AES_KEY', 'WECHAT_APP_ID', 'WECHAT_MCH_ID',
         'WECHAT_API_V3_KEY', 'WECHAT_MCH_SERIAL_NO', 'TIANQUE_MERCHANT_KEY',
         'WECHAT_MERCHANT_PRIVATE_KEY_PEM', 'WECHAT_PLATFORM_CERT_PEM',
         'PAYMENT_CALLBACK_URL', 'PAYMENT_CALLBACK_REFUND_URL',
-        'TRUSTED_PROXY_PREFIXES', 'GRAFANA_ADMIN_PASSWORD',
+        'GRAFANA_ADMIN_PASSWORD',
         'OBJECT_STORAGE_URI', 'OBJECT_STORAGE_ACCESS_KEY', 'OBJECT_STORAGE_SECRET_KEY'
     )
     $missing = @()
@@ -173,8 +176,8 @@ if (-not $SkipDocker -and (Test-CommandExists 'docker')) {
         'REDIS_PASSWORD'             = 'verify-placeholder'; 'RABBITMQ_PASSWORD'  = 'verify-placeholder'
         'ES_PASSWORD'                = 'verify-placeholder'; 'GRAFANA_ADMIN_PASSWORD' = 'verify-placeholder'
         'JWT_ACCESS_SECRET'          = 'verify-placeholder-32-bytes-min-len'; 'JWT_REFRESH_SECRET' = 'verify-placeholder-32-bytes-min-len'
-        'PHONE_HMAC_SECRET'          = 'verify-placeholder-32-bytes-min-len'; 'RSA_PRIVATE_KEY' = 'verify-placeholder'
-        'SCHOOL_ENCRYPT_AES_KEY'     = 'verify-placeholder'; 'TRUSTED_PROXY_PREFIXES' = '172.16.0.0/12'
+        'PHONE_HMAC_SECRET'          = 'verify-placeholder-32-bytes-min-len'
+        'SCHOOL_ENCRYPT_AES_KEY'     = 'verify-placeholder'
         'MYSQL_REPLICATION_PASSWORD' = 'verify-placeholder'
     }
     foreach ($k in $placeholders.Keys) {
@@ -338,7 +341,7 @@ if (-not [string]::IsNullOrWhiteSpace($k8sText)) {
     $unreplaced = [regex]::Matches($k8sText, '(?:REPLACE_ME_[A-Z_]+|CHANGE_ME|__FROM_KMS__)')
     if ($unreplaced.Count -gt 0) {
         $placeholderStatus = if ($Strict) { 'FAIL' } else { 'SKIP' }
-        Add-Check 'k8s 非敏感占位待替换' $placeholderStatus ("{0} 处生产占位符（TRUSTED_PROXY_PREFIXES / REPLACE_ME_* / Secret-KMS 路径等）必须在部署前替换" -f $unreplaced.Count)
+        Add-Check 'k8s 非敏感占位待替换' $placeholderStatus ("{0} 处生产占位符（REPLACE_ME_* / Secret-KMS 路径等）必须在部署前替换" -f $unreplaced.Count)
     } else {
         Add-Check 'k8s 非敏感占位待替换' 'PASS' '无未替换占位'
     }
@@ -346,14 +349,9 @@ if (-not [string]::IsNullOrWhiteSpace($k8sText)) {
         # 离线模式下 overlay 是最终值的权威来源；不能读到 base 的默认值后
         # 把 production overlay 里的占位符误判成已配置。
         $effectiveConfigText = if (-not [string]::IsNullOrWhiteSpace($staticOverlayText)) { $staticOverlayText } else { $k8sText }
-        $proxyValues = @([regex]::Matches($effectiveConfigText, '(?m)^\s*TRUSTED_PROXY_PREFIXES:\s*["'']?([^"'']*)') | ForEach-Object { $_.Groups[1].Value.Trim() })
         $callbackValues = @([regex]::Matches($effectiveConfigText, '(?m)^\s*PAYMENT_CALLBACK_IP_WHITELIST:\s*["'']?([^"'']*)') | ForEach-Object { $_.Groups[1].Value.Trim() })
-        $proxyValue = if ($proxyValues.Count -gt 0) { $proxyValues[-1] } else { '' }
-        if ([string]::IsNullOrWhiteSpace($proxyValue) -or $proxyValue -match '^(REPLACE_ME|CHANGE_ME|__FROM_KMS__)') {
-            Add-Check '生产可信代理范围' 'FAIL' 'TRUSTED_PROXY_PREFIXES 缺失或仍为占位符'
-        } else {
-            Add-Check '生产可信代理范围' 'PASS' 'TRUSTED_PROXY_PREFIXES 已注入'
-        }
+        # TRUSTED_PROXY_PREFIXES 检查已随变量删除（2026-10-13，X-15）：全仓无代码读它，
+        # XFF 信任由 server.forward-headers-strategy=framework 的 RemoteIpValve 承担。
         if ($callbackValues.Count -gt 0) {
             # 这一枚 V2 后端没有读取点（V1 PaymentCallbackIpFilter 未迁入，application.yml prod 段
             # 明文说明"配了也没有实现读它"）。原来"缺失就 FAIL"是在逼人填一个死键，

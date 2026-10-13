@@ -1,6 +1,7 @@
 package com.feige.v2.social;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.feige.v2.contracts.tenant.ActorRole;
@@ -137,5 +138,26 @@ class DirectMessagePolicyTest {
         assertThat(conversation.undeliveredCount(SocialFixtures.DM_RECEIVER))
                 .as("写失败必须计入未送达，收件人上线后由补发兜底").isEqualTo(baseline + 1);
         assertThat(conversation.undeliveredCount(SocialFixtures.DM_SENDER)).isZero();
+
+        // 回归（乐观锁）：补偿路径每次都要走"变更前捕获版本 → 变更 → CAS"的正确顺序。
+        // 内存 fake 现在复刻了生产 requireNextVersion 谓词，若调用方拿变更后的版本做 CAS，
+        // 第二次调用即抛 OPTIMISTIC_LOCK_CONFLICT。
+        assertThatCode(() -> world.messageService.recordUndeliveredFromDelivery(receipt))
+                .doesNotThrowAnyException();
+        assertThat(world.conversations.findById(sent.conversationId()).orElseThrow()
+                .undeliveredCount(SocialFixtures.DM_RECEIVER))
+                .as("重复补偿按次累加，且不因版本不连续而失败").isEqualTo(baseline + 2);
+    }
+
+    @Test
+    @DisplayName("陌生请求接受幂等：重复接受不因乐观锁退化成 409")
+    void acceptRequestIsIdempotent() {
+        var sent = world.messageService.send(world.sender("dm-accept01"), SocialFixtures.DM_RECEIVER, "你好", null);
+        world.messageService.acceptRequest(world.receiver("dm-accept02"), sent.conversationId());
+        // 第二次：会话已非请求态，聚合不再发生状态迁移——调用方若仍按"变更后版本"做 CAS，
+        // 真实仓储会以 version == expected + 1 的谓词判定冲突，幂等承诺被打破。
+        assertThatCode(() -> world.messageService.acceptRequest(world.receiver("dm-accept03"), sent.conversationId()))
+                .doesNotThrowAnyException();
+        assertThat(world.conversations.findById(sent.conversationId()).orElseThrow().pendingRequest()).isFalse();
     }
 }

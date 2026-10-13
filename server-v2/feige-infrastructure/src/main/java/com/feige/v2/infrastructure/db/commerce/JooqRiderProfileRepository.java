@@ -82,12 +82,18 @@ public final class JooqRiderProfileRepository implements RiderProfileRepository 
             field(name("errand_rider_profile", "approved_by"), byte[].class);
     private static final Field<java.time.LocalDateTime> SUSPENDED_UNTIL =
             field(name("errand_rider_profile", "suspended_until"), java.time.LocalDateTime.class);
+    private static final Field<java.time.LocalDateTime> DENIED_AT =
+            field(name("errand_rider_profile", "denied_at"), java.time.LocalDateTime.class);
+    private static final Field<byte[]> DENIED_BY =
+            field(name("errand_rider_profile", "denied_by"), byte[].class);
+    private static final Field<String> DENIED_REASON =
+            field(name("errand_rider_profile", "denied_reason"), String.class);
     private static final Field<Long> VERSION = field(name("errand_rider_profile", "version"), Long.class);
 
     /** 显式类型化投影：星号读回来的 DATETIME(6)/TIME 会被推成 Timestamp，类型化字段直接 ClassCastException。 */
     private static final Field<?>[] COLUMNS = {ACCOUNT_ID, TENANT_ID, QUALIFICATION, SERVICE_AREAS, VEHICLE_TYPE,
             ONLINE, TERMS_VERSION, SELF_UPDATED_AT, ALLOWED_ZONE, ACTIVE_FROM, ACTIVE_TO, APPROVED_AT, APPROVED_BY,
-            SUSPENDED_UNTIL, VERSION};
+            SUSPENDED_UNTIL, DENIED_AT, DENIED_BY, DENIED_REASON, VERSION};
 
     private final DSLContext dsl;
 
@@ -178,13 +184,94 @@ public final class JooqRiderProfileRepository implements RiderProfileRepository 
         return pageOf(fetched, limit, profile -> profile.riderId().value());
     }
 
+    // ------------------------------------------------------------------ 平台半区写路径（P0-1）
+
+    @Override
+    public boolean setApproval(long tenantId, PublicId riderId, PublicId approvedBy, Instant approvedAt,
+                               long expectVersion) {
+        Objects.requireNonNull(riderId, "riderId");
+        Objects.requireNonNull(approvedBy, "approvedBy");
+        Objects.requireNonNull(approvedAt, "approvedAt");
+        requireNextVersion(expectVersion + 1, expectVersion + 1, "骑手档案", riderId);
+        int affected = dsl.update(PROFILES)
+                .set(APPROVED_AT, utc(approvedAt))
+                .set(APPROVED_BY, UuidBytes.toBytes(approvedBy.uuid()))
+                .set(VERSION, expectVersion + 1)
+                .where(ACCOUNT_ID.eq(UuidBytes.toBytes(riderId.uuid())))
+                .and(TENANT_ID.eq(tenantId))
+                .and(VERSION.eq(expectVersion))
+                // 幂等守卫：已审批的行不再受影响。重复审批返回 false，由调用方翻译成"已审批"冲突。
+                .and(APPROVED_AT.isNull())
+                .execute();
+        return affected > 0;
+    }
+
+    @Override
+    public boolean setSuspension(long tenantId, PublicId riderId, Instant suspendedUntil, long expectVersion) {
+        Objects.requireNonNull(riderId, "riderId");
+        requireNextVersion(expectVersion + 1, expectVersion + 1, "骑手档案", riderId);
+        int affected = dsl.update(PROFILES)
+                .set(SUSPENDED_UNTIL, suspendedUntil == null ? null : utc(suspendedUntil))
+                .set(VERSION, expectVersion + 1)
+                .where(ACCOUNT_ID.eq(UuidBytes.toBytes(riderId.uuid())))
+                .and(TENANT_ID.eq(tenantId))
+                .and(VERSION.eq(expectVersion))
+                // 停用只对已审批档案有意义：见端口 javadoc（待审档案的停用事实谁也看不见）
+                .and(APPROVED_AT.isNotNull())
+                .execute();
+        return affected > 0;
+    }
+
+    @Override
+    public boolean setDenial(long tenantId, PublicId riderId, PublicId deniedBy, String deniedReason,
+                             Instant deniedAt, long expectVersion) {
+        Objects.requireNonNull(riderId, "riderId");
+        Objects.requireNonNull(deniedBy, "deniedBy");
+        Objects.requireNonNull(deniedReason, "deniedReason");
+        Objects.requireNonNull(deniedAt, "deniedAt");
+        requireNextVersion(expectVersion + 1, expectVersion + 1, "骑手档案", riderId);
+        int affected = dsl.update(PROFILES)
+                .set(DENIED_AT, utc(deniedAt))
+                .set(DENIED_BY, UuidBytes.toBytes(deniedBy.uuid()))
+                .set(DENIED_REASON, deniedReason)
+                .set(VERSION, expectVersion + 1)
+                .where(ACCOUNT_ID.eq(UuidBytes.toBytes(riderId.uuid())))
+                .and(TENANT_ID.eq(tenantId))
+                .and(VERSION.eq(expectVersion))
+                // 驳回只对未审批档案有意义（已审批走停用）；已驳回的行再驳回是空操作（返回 false）。
+                .and(APPROVED_AT.isNull())
+                .and(DENIED_AT.isNull())
+                .execute();
+        return affected > 0;
+    }
+
+    @Override
+    public boolean clearDenial(long tenantId, PublicId riderId, Instant clearedAt, long expectVersion) {
+        Objects.requireNonNull(riderId, "riderId");
+        Objects.requireNonNull(clearedAt, "clearedAt");
+        requireNextVersion(expectVersion + 1, expectVersion + 1, "骑手档案", riderId);
+        int affected = dsl.update(PROFILES)
+                .set(DENIED_AT, (java.time.LocalDateTime) null)
+                .set(DENIED_BY, (byte[]) null)
+                .set(DENIED_REASON, (String) null)
+                .set(VERSION, expectVersion + 1)
+                .where(ACCOUNT_ID.eq(UuidBytes.toBytes(riderId.uuid())))
+                .and(TENANT_ID.eq(tenantId))
+                .and(VERSION.eq(expectVersion))
+                // 只有在"当前处于驳回态"时才归零：未驳回档案调本方法本就 0 行，幂等安全。
+                .and(DENIED_AT.isNotNull())
+                .execute();
+        return affected > 0;
+    }
+
     // ------------------------------------------------------------------ 内部
 
     /** 派生态到平台列条件的翻译：这就是"state 不入库、但仍然是并发条件"的落点。 */
     private static Condition stateGuard(RiderProfile.State expectedState, Instant evaluatedAt) {
         java.time.LocalDateTime at = utc(evaluatedAt);
         return switch (expectedState) {
-            case PENDING -> APPROVED_AT.isNull();
+            case DENIED -> APPROVED_AT.isNull().and(DENIED_AT.isNotNull());
+            case PENDING -> APPROVED_AT.isNull().and(DENIED_AT.isNull());
             case ACTIVE -> APPROVED_AT.isNotNull().and(SUSPENDED_UNTIL.isNull().or(SUSPENDED_UNTIL.le(at)));
             case SUSPENDED -> APPROVED_AT.isNotNull().and(SUSPENDED_UNTIL.gt(at));
         };
@@ -208,7 +295,10 @@ public final class JooqRiderProfileRepository implements RiderProfileRepository 
                 row.get(ACTIVE_TO),
                 row.get(APPROVED_AT) == null ? null : CommerceValues.instant(row.get(APPROVED_AT)),
                 id(row.get(APPROVED_BY)),
-                row.get(SUSPENDED_UNTIL) == null ? null : CommerceValues.instant(row.get(SUSPENDED_UNTIL)));
+                row.get(SUSPENDED_UNTIL) == null ? null : CommerceValues.instant(row.get(SUSPENDED_UNTIL)),
+                row.get(DENIED_AT) == null ? null : CommerceValues.instant(row.get(DENIED_AT)),
+                id(row.get(DENIED_BY)),
+                row.get(DENIED_REASON));
         return new RiderProfile(selfService, qualification);
     }
 

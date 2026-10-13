@@ -4,8 +4,12 @@
       <template #header>
         <div class="v2-courses__bar">
           <span class="v2-courses__title">{{ t('admin.v2.courses.title') }}</span>
+          <!-- keyword 是**服务端**筛选（filter 进查询串），所以清除（×）也必须重打一次服务端：
+               只清空 v-model 的话，框是空的、行还是旧关键词的；更糟的是清空后点"加载更多"
+               会拿旧游标配新筛选，把两个条件的行混进一份清单（代次守卫防的是并发请求互踩，
+               防不了筛选值变了而游标没变）。@keyup.enter 与 @clear 是两个"应用筛选"入口。 -->
           <el-input v-model="keyword" class="v2-courses__keyword" :placeholder="t('admin.v2.courses.keywordPlaceholder')" clearable
-                     @keyup.enter="list.reload()" />
+                     @keyup.enter="list.reload()" @clear="list.reload()" />
           <el-button :disabled="list.busy.value" @click="list.reload()">{{ t('admin.v2.common.refresh') }}</el-button>
           <el-button type="primary" :disabled="list.busy.value" @click="openImport">{{ t('admin.v2.courses.import') }}</el-button>
         </div>

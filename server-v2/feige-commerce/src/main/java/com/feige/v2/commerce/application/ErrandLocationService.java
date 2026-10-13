@@ -236,6 +236,15 @@ public class ErrandLocationService {
 
     private Point validatePoint(double latitude, double longitude, int accuracyMeters, Instant capturedAt) {
         Objects.requireNonNull(capturedAt, "capturedAt");
+        // 坐标合法性是定位事实的第一道门槛（P2-20）：契约、DTO、应用层、领域层四层原先全部缺失，
+        // 于是任意 double（含 NaN / ±Infinity）都能落库成"可信定位"。NaN 与 ±Infinity 会被这两个
+        // 比较天然挡下（NaN 的任何比较皆为 false），无需额外分支。
+        Invariant.check(latitude >= -90.0 && latitude <= 90.0, ErrorCode.ERRAND_LOCATION_REJECTED,
+                "纬度超出合法范围（-90 ~ 90）");
+        Invariant.check(longitude >= -180.0 && longitude <= 180.0, ErrorCode.ERRAND_LOCATION_REJECTED,
+                "经度超出合法范围（-180 ~ 180）");
+        Invariant.check(accuracyMeters >= 0, ErrorCode.ERRAND_LOCATION_REJECTED,
+                "定位精度不能为负: " + accuracyMeters);
         Invariant.check(accuracyMeters <= thresholds.maxAccuracyMeters(), ErrorCode.ERRAND_LOCATION_REJECTED,
                 "定位精度 " + accuracyMeters + "m 超过上限 " + thresholds.maxAccuracyMeters() + "m，拒绝可信采信");
         Instant now = time.now();

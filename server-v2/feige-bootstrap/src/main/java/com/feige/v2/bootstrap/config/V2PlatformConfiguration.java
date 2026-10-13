@@ -477,6 +477,19 @@ public class V2PlatformConfiguration {
                 MediaPolicy.defaults(), time);
     }
 
+    /**
+     * 媒体回收循环（P2-35）。
+     *
+     * <p>{@code MediaApplicationService#reclaimExpired} 与仓储谓词一直都在、单测也覆盖，
+     * 唯独没有生产调用方——{@code retire()} 标了 {@code deleted_at} 与承诺的 {@code retention_until}，
+     * 到期后没人来删，回收站永不真正清空（行与对象存储字节永久留存）。注册这个 Bean 把它接进
+     * {@code @EnableScheduling} 的调度循环。
+     */
+    @Bean
+    com.feige.v2.bootstrap.event.MediaReclaimWorker mediaReclaimWorker(MediaApplicationService media) {
+        return new com.feige.v2.bootstrap.event.MediaReclaimWorker(media);
+    }
+
     @Bean
     ModerationApplicationService moderationApplicationService(ModerationQueueRepository queue,
                                                               ContentReportRepository reports,

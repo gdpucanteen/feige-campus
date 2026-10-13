@@ -165,6 +165,29 @@ class CommentAccessTest {
     }
 
     @Test
+    @DisplayName("已删楼层的回复不可读：GET /comments/{id}/replies 返回空页，不暴露孤儿回复")
+    void deletedRootRepliesAreNotReadable() {
+        PublicId topLevel = world.commentService.post(world.verifiedCommenter("delroot00001"), contentId,
+                SocialFixtures.SECRET_COMMENT, false).commentId();
+        world.commentService.reply(world.owner("delrep000001"), contentId, topLevel, SocialFixtures.SECRET_REPLY,
+                false);
+        assertThat(world.commentService.replies(world.verifiedViewer(), contentId, topLevel, null, 10).items())
+                .as("删除前回复可读")
+                .hasSize(1);
+
+        // 作者删除顶层评论后，其下回复不得再通过 API 读到：顶层在详情出口已整楼消失，
+        // 若读接口仍返回孤儿回复，等于给出"这条评论曾经有回复"的旁路枚举面。
+        world.commentService.delete(world.verifiedCommenter("delroot00002"), topLevel);
+
+        CursorPage<CommentApplicationService.CommentView> afterDelete =
+                world.commentService.replies(world.verifiedViewer(), contentId, topLevel, null, 10);
+        assertThat(afterDelete.items()).as("已删楼层的回复必须不可读").isEmpty();
+        assertThat(afterDelete.nextCursor()).as("空页不携带游标").isNull();
+        // 路径反查口径（契约 GET /comments/{id}/replies）同样挡掉
+        assertThat(world.commentService.replies(world.verifiedViewer(), topLevel, null, 10).items()).isEmpty();
+    }
+
+    @Test
     @DisplayName("通知出口按观看者重算：非收件人直接拒绝，无权收件人只拿占位文案，事实里从不存正文")
     void notificationBodyMaskedPerRecipient() {
         world.commentService.post(world.verifiedCommenter("notifykey001"), contentId, SocialFixtures.SECRET_COMMENT,

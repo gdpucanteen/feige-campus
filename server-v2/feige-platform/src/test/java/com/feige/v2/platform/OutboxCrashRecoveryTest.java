@@ -15,6 +15,7 @@ import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.platform.event.EventBusMetrics;
 import com.feige.v2.platform.event.InboxConsumerTemplate;
 import com.feige.v2.platform.event.OutboxEvent;
 import com.feige.v2.platform.event.OutboxPublisher;
@@ -75,7 +76,7 @@ class OutboxCrashRecoveryTest {
      * 处于 RECEIVED 的重投会再跑一次处理器，净效果由业务幂等键保证为一次。
      */
     private InboxConsumerTemplate.Result consume(DomainEventEnvelope<?> envelope) {
-        return new InboxConsumerTemplate(inbox, deadLetters, clock, 3)
+        return new InboxConsumerTemplate(inbox, deadLetters, clock, 3, EventBusMetrics.noop())
                 .consume(GROUP, envelope, hash("payload"), event -> {
                     if (appliedBusinessKeys.add(event.eventId())) {
                         businessEffects.incrementAndGet();
@@ -181,7 +182,7 @@ class OutboxCrashRecoveryTest {
     @Test
     @DisplayName("消费失败：可重试错误回到 RETRY，不可重试错误直接死信")
     void consumerClassifiesErrors() {
-        InboxConsumerTemplate template = new InboxConsumerTemplate(inbox, deadLetters, clock, 3);
+        InboxConsumerTemplate template = new InboxConsumerTemplate(inbox, deadLetters, clock, 3, EventBusMetrics.noop());
         DomainEventEnvelope<String> retryable = DomainEventEnvelope.of(EventKind.ERRAND_DELIVERED,
                 PublicId.random().value(), "agg-2", 12L, clock.now(), "trace-2", "a");
         assertThat(template.consume("trade", retryable, hash("a"), event -> {
@@ -199,7 +200,7 @@ class OutboxCrashRecoveryTest {
     @Test
     @DisplayName("同 eventId 不同负载视为重放篡改，必须拒绝")
     void tamperedReplayIsRejected() {
-        InboxConsumerTemplate template = new InboxConsumerTemplate(inbox, deadLetters, clock, 3);
+        InboxConsumerTemplate template = new InboxConsumerTemplate(inbox, deadLetters, clock, 3, EventBusMetrics.noop());
         DomainEventEnvelope<String> envelope = DomainEventEnvelope.of(EventKind.NOTIFICATION_ISSUED,
                 PublicId.random().value(), "agg-4", 12L, clock.now(), "trace-4", "c");
         template.consume("notify", envelope, hash("c"), event -> "ok");
@@ -211,7 +212,7 @@ class OutboxCrashRecoveryTest {
     @Test
     @DisplayName("并发投递只有一个执行者登记成功")
     void concurrentDeliveryLosesOne() {
-        InboxConsumerTemplate template = new InboxConsumerTemplate(inbox, deadLetters, clock, 3);
+        InboxConsumerTemplate template = new InboxConsumerTemplate(inbox, deadLetters, clock, 3, EventBusMetrics.noop());
         DomainEventEnvelope<String> envelope = DomainEventEnvelope.of(EventKind.CHAT_MESSAGE_ROUTED,
                 PublicId.random().value(), "agg-5", 12L, clock.now(), "trace-5", "d");
         assertThat(template.consume("chat", envelope, hash("d"), event -> {

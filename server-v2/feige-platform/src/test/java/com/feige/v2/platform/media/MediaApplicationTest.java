@@ -464,6 +464,83 @@ class MediaApplicationTest {
         assertThat(service.issueDownloadUrl(receipt.mediaId(), verified).url()).isNotBlank();
     }
 
+    // ------------------------------------------------------------------ 批量取链（P2-7）
+
+    @Test
+    @DisplayName("批量取链：逐条复用单条校验，坏的一条只进 rejected，不带垮整批")
+    void batchDownloadUrlsRejectsOnlyTheBadOne() {
+        MediaApplicationService.MediaUploadReceipt good = upload(jpeg(11), "good.jpg", "image/jpeg");
+        service.applyModerationResult(good.mediaId(), true);
+        MediaApplicationService.MediaUploadReceipt pending = upload(jpeg(12, 1), "pending.jpg", "image/jpeg");
+
+        ViewerAccess viewer = new ViewerAccess(owner, ActorRole.STUDENT, V2PlatformTestFakes.SCHOOL_A,
+                com.feige.v2.contracts.access.VerificationStatus.VERIFIED, V2PlatformTestFakes.SCHOOL_A, 7L);
+
+        MediaApplicationService.BatchDownloadUrls batch =
+                service.issueDownloadUrls(List.of(good.mediaId(), pending.mediaId()), viewer);
+
+        assertThat(batch.issued()).as("过审的那条照常签发").hasSize(1);
+        assertThat(batch.issued().get(0).mediaId()).isEqualTo(good.mediaId());
+        assertThat(batch.issued().get(0).signed().url()).isNotBlank();
+        assertThat(batch.rejected()).as("未过审的那条带错误码进 rejected").hasSize(1);
+        assertThat(batch.rejected().get(0).mediaId()).isEqualTo(pending.mediaId());
+        assertThat(batch.rejected().get(0).errorCode()).isEqualTo(ErrorCode.CONTENT_REVIEW_REQUIRED);
+    }
+
+    @Test
+    @DisplayName("批量取链：跨租户媒体不进 urls 也不静默丢失（TENANT_MISMATCH 落到 rejected）")
+    void batchDownloadUrlsSurfacesTenantMismatch() {
+        MediaApplicationService.MediaUploadReceipt receipt = upload(jpeg(13), "c.jpg", "image/jpeg");
+        service.applyModerationResult(receipt.mediaId(), true);
+
+        ViewerAccess foreign = new ViewerAccess(owner, ActorRole.STUDENT, V2PlatformTestFakes.SCHOOL_B,
+                com.feige.v2.contracts.access.VerificationStatus.VERIFIED, V2PlatformTestFakes.SCHOOL_B, 7L);
+
+        MediaApplicationService.BatchDownloadUrls batch =
+                service.issueDownloadUrls(List.of(receipt.mediaId()), foreign);
+
+        assertThat(batch.issued()).isEmpty();
+        assertThat(batch.rejected()).hasSize(1);
+        assertThat(batch.rejected().get(0).errorCode()).isEqualTo(ErrorCode.TENANT_MISMATCH);
+    }
+
+    @Test
+    @DisplayName("批量取链：空清单与超上限都在服务层被拒（不靠控制器兜底）")
+    void batchDownloadUrlsGuardsSize() {
+        ViewerAccess viewer = new ViewerAccess(owner, ActorRole.STUDENT, V2PlatformTestFakes.SCHOOL_A,
+                com.feige.v2.contracts.access.VerificationStatus.VERIFIED, V2PlatformTestFakes.SCHOOL_A, 7L);
+
+        assertThatThrownBy(() -> service.issueDownloadUrls(List.of(), viewer))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.VALIDATION_FAILED);
+
+        List<PublicId> tooMany = new ArrayList<>();
+        for (int i = 0; i < MediaApplicationService.MAX_BATCH_DOWNLOAD_URLS + 1; i++) {
+            tooMany.add(V2PlatformTestFakes.id());
+        }
+        assertThatThrownBy(() -> service.issueDownloadUrls(tooMany, viewer))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.VALIDATION_FAILED);
+    }
+
+    @Test
+    @DisplayName("批量取链：不可预期的异常不被吞成 rejected（那会静默掩盖 bug）")
+    void batchDownloadUrlsDoesNotSwallowUnexpectedFailures() {
+        MediaApplicationService.MediaUploadReceipt receipt = upload(jpeg(14), "c.jpg", "image/jpeg");
+        service.applyModerationResult(receipt.mediaId(), true);
+        ViewerAccess viewer = new ViewerAccess(owner, ActorRole.STUDENT, V2PlatformTestFakes.SCHOOL_A,
+                com.feige.v2.contracts.access.VerificationStatus.VERIFIED, V2PlatformTestFakes.SCHOOL_A, 7L);
+
+        storage.failSign = new IllegalStateException("存储后端爆炸");
+
+        assertThatThrownBy(() -> service.issueDownloadUrls(List.of(receipt.mediaId()), viewer))
+                .as("非 V2Exception 必须原样抛出：吞掉它等于把基础设施故障伪装成'这条媒体不可读'")
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("存储后端爆炸");
+    }
+
     @Test
     @DisplayName("同内容重复上传复用对象、不重复计配额；回收期外才允许 key 复用")
     void dedupeAndRetentionWindow() {
@@ -644,11 +721,17 @@ class MediaApplicationTest {
 
         @Override
         public SignedUrl sign(String objectKey, Instant expiresAt, String aclVersion) {
+            if (failSign != null) {
+                throw failSign;
+            }
             SignedUrl url = new SignedUrl("https://cdn/signed/" + objectKey + "?e="
                     + expiresAt.getEpochSecond() + "&acl=" + aclVersion, expiresAt, aclVersion, "sig-" + aclVersion);
             issued.add(url);
             return url;
         }
+
+        /** 故障注入：非空时 {@link #sign} 直接抛它，用来证明批量不吞意外异常。 */
+        RuntimeException failSign;
 
         @Override
         public Optional<MediaMetadata> stat(String objectKey) {

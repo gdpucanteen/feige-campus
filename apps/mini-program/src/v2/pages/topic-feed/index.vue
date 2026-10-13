@@ -62,8 +62,9 @@ import { useFontScale } from '../../shared/theme'
  */
 import { onMounted, ref } from 'vue'
 import Taro, { usePullDownRefresh, useReachBottom } from '@tarojs/taro'
-import { getMediaDownloadUrl, topicContentsPager, type Content } from '../../services/api/content'
+import { getMediaDownloadUrl, getMediaDownloadUrls, topicContentsPager, type Content } from '../../services/api/content'
 import type { CursorPager } from '../../services/api/client'
+import { uniqueInOrder } from '../../shared/concurrency'
 import { errorTextOf, relativeTimeCn as relativeTimeOf, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 
@@ -128,14 +129,28 @@ function coverUrlOf(item: Content): string {
 }
 async function resolveCovers(list: Content[]): Promise<void> {
   const generation = ++coverGeneration
-  await Promise.all(list.map(async (item) => {
-    const mediaId = item.mediaIds?.[0]
-    if (!mediaId || coverUrls.value[mediaId]) return
-    try {
-      const download = await getMediaDownloadUrl(mediaId)
-      if (generation === coverGeneration) coverUrls.value = { ...coverUrls.value, [mediaId]: download.url }
-    } catch { /* 拉取失败：省略首图 */ }
-  }))
+  // P2-7：跨卡片去重后一次批量取链，取代逐个 getMediaDownloadUrl。
+  const missing = uniqueInOrder(
+    list.flatMap((item) => (item.mediaIds ?? []).filter((mediaId) => !coverUrls.value[mediaId])),
+  )
+  if (missing.length === 0) return
+  try {
+    const batch = await getMediaDownloadUrls(missing)
+    if (generation !== coverGeneration) return
+    const next = { ...coverUrls.value }
+    for (const [mediaId, entry] of Object.entries(batch.urls ?? {})) {
+      next[mediaId] = entry.url
+    }
+    coverUrls.value = next
+  } catch {
+    // 批量端点不可用（老后端）→ 退化逐条，失败则省略首图
+    await Promise.all(missing.map(async (mediaId) => {
+      try {
+        const download = await getMediaDownloadUrl(mediaId)
+        if (generation === coverGeneration) coverUrls.value = { ...coverUrls.value, [mediaId]: download.url }
+      } catch { /* 拉取失败：省略首图 */ }
+    }))
+  }
 }
 
 function openDetail(id: string): void { if (id) Taro.navigateTo({ url: `/v2/pages/content-detail/index?id=${id}` }) }

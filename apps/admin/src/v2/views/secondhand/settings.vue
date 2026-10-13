@@ -313,10 +313,13 @@ async function save(): Promise<void> {
     await ElMessageBox.alert('请填写至少 4 个字的变更理由（随操作审计落库）。', '缺少变更理由')
     return
   }
-  await ElMessageBox.confirm(
+  // 取消必须走 .catch(() => false)：裸 await 的话 ElMessageBox 取消即 reject，
+  // 成为一个未处理的 Promise 拒绝（本仓范式见 security/roles 两页与 errand 的 boxConfirm）。
+  const confirmed = await ElMessageBox.confirm(
     `保存后配置版本将从 v${version.value} 变为 v${version.value + 1} 并立即生效；额度/收费口径的变更会直接影响学生发布与会员购买。确认保存？`,
     '确认变更', { type: 'warning' },
-  )
+  ).then(() => true).catch(() => false)
+  if (!confirmed) return
   busy.value = true
   try {
     const body: SecondhandGlobalSettingsUpdateRequest = {

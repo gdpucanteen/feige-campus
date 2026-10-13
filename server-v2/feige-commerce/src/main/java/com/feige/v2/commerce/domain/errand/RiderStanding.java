@@ -31,6 +31,7 @@ public record RiderStanding(
         int maxOrderDistanceMeters,
         Instant approvedAt,
         Instant suspendedUntil,
+        String deniedReason,
         String detail,
         Instant evaluatedAt) {
 

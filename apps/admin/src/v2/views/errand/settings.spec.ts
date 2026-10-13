@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createGlobalConfig } from '../../../test/mount-helper'
+import { V2ApiError } from '../../api/client'
 import Settings from './settings.vue'
 
 vi.mock('element-plus', async (importOriginal) => {
@@ -70,7 +71,7 @@ describe('跑腿配置中心（V2）', () => {
     expect(empty.vm.history).toHaveLength(1)
   })
 
-  it('加载失败进错误相位并可重试；不伪装成功', async () => {
+  it('加载失败进错误相位并可重试；错误原文走 describeLoadFailure（带 code 与 traceId，不甩裸 message）', async () => {
     mockAdminApi.getErrandConfig.mockRejectedValue(new Error('网络断开'))
     const wrapper = await mountPage()
     expect(wrapper.vm.phase).toBe('error')
@@ -78,6 +79,48 @@ describe('跑腿配置中心（V2）', () => {
     mockAdminApi.getErrandConfig.mockResolvedValue(board() as never)
     await wrapper.vm.reload()
     expect(wrapper.vm.phase).toBe('ready')
+  })
+
+  it('审批单必须是 UUIDv7 形状（P2-21）：长度够但形状非法的串不许发出去', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openPublish(wrapper.vm.drafts[0] ?? publishedView)
+    wrapper.vm.approvalIdInput = 'not-a-uuid-but-long' // 20 字符，老规则 length<8 放行
+    mockAdminApi.publishErrandConfig.mockResolvedValue(publishedView as never)
+    await wrapper.vm.submitApproval()
+    expect(mockAdminApi.publishErrandConfig).not.toHaveBeenCalled()
+    expect(vi.mocked((await import('element-plus')).ElMessageBox).alert).toHaveBeenCalledWith(
+      expect.stringContaining('UUIDv7'), expect.anything(),
+    )
+
+    wrapper.vm.approvalIdInput = '018f0000-0000-7000-8000-0000000000c1'
+    await wrapper.vm.submitApproval()
+    expect(mockAdminApi.publishErrandConfig).toHaveBeenCalledWith(
+      publishedView.id, { approvalId: '018f0000-0000-7000-8000-0000000000c1' },
+    )
+  })
+
+  it('动作失败弹契约化错误（P2-19）：describeActionFailure 的文案，不是 Error.message 原文', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openPublish(wrapper.vm.drafts[0] ?? publishedView)
+    wrapper.vm.approvalIdInput = '018f0000-0000-7000-8000-0000000000c1'
+    mockAdminApi.publishErrandConfig.mockRejectedValue(
+      new V2ApiError({
+        code: 'VALIDATION_FAILED', number: 400, httpStatus: 400,
+        message: '审批单不存在', traceId: 'trace-cfg-1', retryable: false,
+        details: {}, envelope: true, retryAfterSeconds: null,
+      }),
+    )
+    await wrapper.vm.submitApproval()
+    expect(vi.mocked((await import('element-plus')).ElMessageBox).alert).toHaveBeenCalledWith(
+      expect.stringContaining('审批单不存在'), '操作未完成',
+    )
+    // code 与 traceId 必须出现在给管理员的文案里（否则日志对不上）
+    expect(vi.mocked((await import('element-plus')).ElMessageBox).alert).toHaveBeenCalledWith(
+      expect.stringContaining('VALIDATION_FAILED'), expect.anything(),
+    )
+    expect(vi.mocked((await import('element-plus')).ElMessageBox).alert).toHaveBeenCalledWith(
+      expect.stringContaining('trace-cfg-1'), expect.anything(),
+    )
   })
 
   it('新建草稿：理由过短不发请求；成功后重载看板', async () => {
@@ -124,10 +167,62 @@ describe('跑腿配置中心（V2）', () => {
     wrapper.vm.openRollback(publishedView)
     // 打开回滚对话框会清空上次的审批单输入：重填后再提交（真实流程同样如此）
     wrapper.vm.approvalIdInput = '018f0000-0000-7000-8000-0000000000c1'
+    wrapper.vm.approvalReasonInput = '线上投诉退单率升高，先退回 v2 口径'
     mockAdminApi.rollbackErrandConfig.mockResolvedValue(publishedView as never)
     await wrapper.vm.submitApproval()
     expect(mockAdminApi.rollbackErrandConfig).toHaveBeenCalledWith(
       expect.objectContaining({ toVersion: 2, approvalId: '018f0000-0000-7000-8000-0000000000c1' }),
     )
+  })
+
+  it('回滚理由独立必填：草稿弹窗的理由不被挪用，也不伪造「回滚到 vN」兜底', async () => {
+    const wrapper = await mountPage()
+    // 先在新建草稿弹窗里留一条理由，再走回滚——审计字段必须是回滚自己的输入
+    wrapper.vm.draftForm.changeReason = '给草稿写的动机，和回滚无关'
+    wrapper.vm.openRollback(publishedView)
+    expect(wrapper.vm.approvalReasonInput).toBe('')
+
+    wrapper.vm.approvalIdInput = '018f0000-0000-7000-8000-0000000000c1'
+    await wrapper.vm.submitApproval()
+    // 理由空缺直接拦在前端：不发请求，不落一条伪造的回滚流水
+    expect(mockAdminApi.rollbackErrandConfig).not.toHaveBeenCalled()
+    expect(vi.mocked((await import('element-plus')).ElMessageBox).alert).toHaveBeenCalledWith(
+      expect.stringContaining('回滚理由'), expect.anything(),
+    )
+
+    wrapper.vm.approvalReasonInput = 'x' // 1 个字符仍不足服务端 @Size(min=2)
+    await wrapper.vm.submitApproval()
+    expect(mockAdminApi.rollbackErrandConfig).not.toHaveBeenCalled()
+
+    wrapper.vm.approvalReasonInput = '  按审批单 RB-2026-014 退回 v2  '
+    mockAdminApi.rollbackErrandConfig.mockResolvedValue(publishedView as never)
+    await wrapper.vm.submitApproval()
+    expect(mockAdminApi.rollbackErrandConfig).toHaveBeenCalledWith({
+      toVersion: 2,
+      changeReason: '按审批单 RB-2026-014 退回 v2',
+      approvalId: '018f0000-0000-7000-8000-0000000000c1',
+    })
+  })
+
+  it('发布不要求回滚理由：发布弹窗无理由位，也不把理由塞进发布请求', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openPublish(publishedView)
+    expect(wrapper.vm.rollbackMode).toBe(false)
+    wrapper.vm.approvalIdInput = '018f0000-0000-7000-8000-0000000000c1'
+    mockAdminApi.publishErrandConfig.mockResolvedValue(publishedView as never)
+    await wrapper.vm.submitApproval()
+    expect(mockAdminApi.publishErrandConfig).toHaveBeenCalledWith(
+      publishedView.id, { approvalId: '018f0000-0000-7000-8000-0000000000c1' },
+    )
+    expect(mockAdminApi.rollbackErrandConfig).not.toHaveBeenCalled()
+  })
+
+  it('回滚后再开发布：rollbackMode 归位、理由输入被清空（不跨弹窗残留）', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openRollback(publishedView)
+    wrapper.vm.approvalReasonInput = '残留理由'
+    wrapper.vm.openPublish(publishedView)
+    expect(wrapper.vm.rollbackMode).toBe(false)
+    expect(wrapper.vm.approvalReasonInput).toBe('')
   })
 })

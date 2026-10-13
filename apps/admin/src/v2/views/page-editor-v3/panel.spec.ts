@@ -4,12 +4,17 @@
 import { describe, expect, it } from 'vitest'
 import {
   componentPanelGroups,
+  customPanelGroup,
   defaultPropsFor,
   lockedStyleDescriptors,
+  panelItemsForTypes,
   propFieldDescriptors,
+  recordRecentComponent,
   searchPanelItems,
   styleFieldDescriptors,
   styleFieldKeys,
+  toggleFavoriteComponent,
+  RECENT_COMPONENT_LIMIT,
 } from './panel'
 import { LOWCODE_COMPONENTS, resolveComponent } from '../../../../../../packages/api-contract/src/lowcode/component-registry'
 import { LOWCODE_STYLE_KEYS } from '../../../../../../packages/api-contract/src/lowcode/style-spec'
@@ -126,6 +131,23 @@ describe('propFieldDescriptors / defaultPropsFor', () => {
     expect(dataListItems?.itemProperties).toBeUndefined()
     expect(dataListItems?.description).toBeTruthy()
   })
+
+  it('描述解析器注入：顶层/条目级 description 均可被调用方本地化，无描述字段不造空串', () => {
+    const seen: Array<[string, string | undefined, string | undefined]> = []
+    const resolveDesc = (fieldKey: string, itemKey: string | undefined, fallback: string | undefined) => {
+      seen.push([fieldKey, itemKey, fallback])
+      // 无描述的字段：解析器收到 undefined 且必须原样返回 undefined（不造 «key» 空挂件）
+      return fallback === undefined ? undefined : `«${fieldKey}${itemKey ? `.${itemKey}` : ''}»`
+    }
+    const fields = propFieldDescriptors(manifestOf('tabs'), resolveDesc)
+    const items = fields.find((f) => f.key === 'items')!
+    expect(items.description).toBe('«items»')
+    expect(items.itemProperties?.find((p) => p.key === 'label')?.description).toBe('«items.label»')
+    // 解析器的 fallback 入参就是注册表原文（本地化决策归调用方）
+    expect(seen).toContainEqual(['items', 'label', '选项卡展示文案'])
+    // 不传解析器：原样透出注册表中文（纯函数默认路径，供单测/未来运行时）
+    expect(propFieldDescriptors(manifestOf('tabs')).find((f) => f.key === 'items')?.description).toBe('选项卡条目列表')
+  })
 })
 
 /**
@@ -195,5 +217,51 @@ describe('styleFieldDescriptors（面板控件覆盖注册表允许的全部样�
     if (!paddingAllowed) {
       expect([...allowedByAnyone]).not.toContain('padding')
     }
+  })
+})
+
+describe('最近使用 / 收藏（组件面板效率层）', () => {
+  it('recordRecentComponent：最新置前、去重、超限裁剪', () => {
+    expect(recordRecentComponent([], 'text')).toEqual(['text'])
+    expect(recordRecentComponent(['text', 'image'], 'text')).toEqual(['text', 'image'])
+    expect(recordRecentComponent(['image', 'text'], 'button')).toEqual(['button', 'image', 'text'])
+    const many = Array.from({ length: RECENT_COMPONENT_LIMIT + 3 }, (_, i) => `c${i}`)
+    expect(recordRecentComponent(many, 'newest')).toHaveLength(RECENT_COMPONENT_LIMIT)
+    expect(recordRecentComponent(many, 'newest')[0]).toBe('newest')
+  })
+
+  it('recordRecentComponent：空类型不记账（脏 localStorage 兜底）', () => {
+    expect(recordRecentComponent(['text'], '')).toEqual(['text'])
+  })
+
+  it('toggleFavoriteComponent：加入/移除，保持顺序', () => {
+    expect(toggleFavoriteComponent([], 'text')).toEqual(['text'])
+    expect(toggleFavoriteComponent(['text', 'image'], 'text')).toEqual(['image'])
+    expect(toggleFavoriteComponent(['text'], 'button')).toEqual(['text', 'button'])
+  })
+
+  it('panelItemsForTypes：只保留已登记且当前端可用的组件，保持传入顺序并去重', () => {
+    const items = panelItemsForTypes(['text', 'ghost-widget', 'image', 'text'])
+    expect(items.map((i) => i.componentType)).toEqual(['text', 'image'])
+  })
+
+  it('panelItemsForTypes：端过滤生效（仅 h5 的组件在小程序端被剔除）', () => {
+    // 注册表里 30 组件双端都支持；用受限 registry 验证过滤逻辑本身
+    const registry = LOWCODE_COMPONENTS.map((m) => (
+      m.componentType === 'text' ? { ...m, supportedTargets: ['h5'] as const } : m
+    ))
+    const miniOnly = panelItemsForTypes(['text', 'image'], ['mini-program'], registry)
+    expect(miniOnly.map((i) => i.componentType)).toEqual(['image'])
+    const h5 = panelItemsForTypes(['text', 'image'], ['h5'], registry)
+    expect(h5.map((i) => i.componentType)).toEqual(['text', 'image'])
+  })
+
+  it('customPanelGroup：空可用项返回 null（整组不渲染），有项则返回分组', () => {
+    expect(customPanelGroup('recent', '最近使用', [])).toBeNull()
+    expect(customPanelGroup('recent', '最近使用', ['ghost-widget'])).toBeNull()
+    const group = customPanelGroup('favorites', '收藏', ['text', 'image'])
+    expect(group).not.toBeNull()
+    expect(group!.category).toBe('favorites')
+    expect(group!.items.map((i) => i.componentType)).toEqual(['text', 'image'])
   })
 })

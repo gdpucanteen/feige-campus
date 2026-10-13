@@ -1109,7 +1109,10 @@
         "reloadButton": "読込済みバージョンに戻す",
         "saveButton": "ポリシー保存",
         "optimisticNote": "保存時は読込済みの policyVersion を expectedVersion（楽観ロック）として使用します。バージョンが古い場合 409 が返され、このページは自動的に再読込されます。直前の変更は反映されません。",
-        "saveSuccess": "ポリシーを保存しました。新バージョン {version}"
+        "saveSuccess": "ポリシーを保存しました。新バージョン {version}",
+        "labelReason": "変更理由",
+        "reasonPlaceholder": "今回の変更理由を入力してください（監査に記録されます）",
+        "reasonRequired": "変更理由は必須です"
       },
       "dashboard": {
         "title": "ダッシュボード",
@@ -1348,6 +1351,10 @@
           "regionCrumb": "エリア · {id}"
         },
         "panel": {
+          "recent": "最近使った項目",
+          "favorites": "お気に入り",
+          "favorite": "お気に入りに追加",
+          "unfavorite": "お気に入りを解除",
           "title": "コンポーネントパネル",
           "hint": "選択中のエリアに挿入します。制御対象の業務コンポーネントは登録済みアクションのみ参照できます。",
           "controlled": "制御対象",
@@ -1699,11 +1706,17 @@
           "ds-product-list": "出品中商品一覧"
         },
         "templateNames": {
+          "generic-list-v1": "汎用リスト",
+          "content-article-v1": "記事コンテンツ",
+          "profile-v1": "マイページ",
           "campus-home-v1": "キャンパスホーム",
           "activity-detail-v1": "イベント詳細",
           "product-detail-v1": "商品詳細"
         },
         "templateDescs": {
+          "generic-list-v1": "タイトル、検索、カテゴリタブ、データ一覧、さらに読み込む、空状態",
+          "content-article-v1": "カバー、タイトルと著者、制限付き Markdown 本文、関連おすすめ、戻る/共有",
+          "profile-v1": "アバターとニックネーム、認証バッジ、統計カード、投稿/設定導線",
           "campus-home-v1": "ヘッダー、バナー、クイック導線、イベント一覧、下部アクション",
           "activity-detail-v1": "カバー、タイトル、日時と残り時間、リッチテキスト、申し込み導線、おすすめ",
           "product-detail-v1": "ギャラリー、タイトルとセールスポイント、サービス保証、詳細、おすすめ、ネイティブ購入導線"
@@ -1736,7 +1749,223 @@
           "margin": "数値と単位の両方を入力してください",
           "boxShadow": "英数字、空白、および . % _ - のみ使用できます（制限付き文字集合）"
         },
+        "propFieldDescs": {
+          "container": {
+            "direction": "子ノードの並び方向；absolute = 自由座標配置（3.2）、子は style.left/top で配置"
+          },
+          "text": {
+            "content": "表示するテキスト内容（最大 2000 字）",
+            "lines": "固定行数；超出分は行数で切り詰め",
+            "ellipsis": "超出時に省略記号を表示"
+          },
+          "badge": {
+            "text": "バッジのテキスト",
+            "tone": "配色のセマンティクス"
+          },
+          "button": {
+            "label": "ボタンのラベル",
+            "size": "サイズ",
+            "tone": "配色のセマンティクス",
+            "disabled": "グレー表示してタップ無効"
+          },
+          "tabs": {
+            "items": "タブ項目リスト"
+          },
+          "swiper-banner": {
+            "autoplay": "自動再生",
+            "intervalMs": "切替間隔（ミリ秒）",
+            "height": "高さ（rpx）",
+            "slides": "カルーセル項目リスト（最大 8 枚）"
+          },
+          "data-list": {
+            "items": "データバインディングで書き込むリスト項目；キーは自由、1 件あたり最大 32 フィールド"
+          },
+          "product-gallery": {
+            "showThumbs": "サムネイル欄を表示",
+            "autoplay": "自動再生",
+            "images": "商品画像セット（最大 9 枚）"
+          },
+          "native-order-status": {
+            "showTimeline": "ステータス履歴を表示",
+            "statusLabel": "ステータス文言の上書き",
+            "timeline": "データバインディングで書き込むステータス履歴；キーは自由、1 件あたり最大 8 フィールド"
+          }
+        },
+        "propItemDescs": {
+          "tabs": {
+            "items": {
+              "key": "項目の一意キー",
+              "label": "タブの表示テキスト"
+            }
+          },
+          "swiper-banner": {
+            "slides": {
+              "assetId": "素材ライブラリのリソース ID",
+              "alt": "アクセシビリティ説明 / 読み込み失敗時の表示"
+            }
+          },
+          "product-gallery": {
+            "images": {
+              "assetId": "素材ライブラリのリソース ID",
+              "alt": "アクセシビリティ説明 / 読み込み失敗時の表示"
+            }
+          }
+        },
+        "actionFieldDescs": {
+          "navigate": {
+            "pageKey": "internal-page の場合は必須。ルートレジストリ内の値を指定",
+            "route": "登録済みの / 始まりパス",
+            "externalUrl": "https かつドメインがホワイトリスト内であること"
+          },
+          "login-gate": {
+            "continueActionId": "同一ページの他アクションを参照。別のログインアクションは指定不可"
+          },
+          "call-phone": {
+            "phoneNumber": "5〜20 桁の数字 / + / ( ) -"
+          },
+          "track-event": {
+            "eventKey": "小文字・数字・ . _ -、1〜64 文字"
+          },
+          "native-business-action": {
+            "nativeActionKey": "例: trade:secondhand:order-create"
+          }
+        },
+        "validationMsgs": {
+          "styleValueShape": "長さの値は {'{'}value, unit{'}'} オブジェクトである必要があります",
+          "styleValueNumber": "長さの値は有限の数値である必要があります",
+          "styleValueUnit": "長さの単位は rpx/px/percent のみ許可されます",
+          "styleNumberFinite": "スタイルの数値は有限の数値である必要があります",
+          "styleStringCharset": "スタイル文字列は 英字・数字・空白・.・%・_・- のみ許可されます",
+          "styleValueType": "スタイルの値は数値または制限付き文字列である必要があります",
+          "styleObject": "style はオブジェクトである必要があります",
+          "styleSpecRange": "{key} は {min}〜{max} の数値である必要があります",
+          "styleColorFormat": "色は #RGB/#RRGGBB/#RRGGBBAA または token:xxx 参照である必要があります",
+          "styleSpecEnum": "{key} は {allowed} のみ許可されます",
+          "styleBoxShadow": "boxShadow は制限付き文字セットのみ許可されます",
+          "conditionObject": "visibleWhen 条件はオブジェクトまたは null である必要があります",
+          "conditionFieldPath": "fieldPath は制限付きフィールドパスである必要があります",
+          "conditionValueRequired": "eq/ne では value の指定が必要です",
+          "conditionValueType": "value は string/number/boolean のみ許可されます",
+          "conditionValueForbidden": "exists/not_exists では value を持たせられません",
+          "conditionOperator": "operator は eq/ne/exists/not_exists のみ許可されます",
+          "paramsObject": "params はオブジェクトである必要があります",
+          "paramsMax": "params は最大 {max} 個までです",
+          "paramNamePath": "パラメータ名は制限付きフィールドパスである必要があります",
+          "paramForbiddenTenant": "パラメータ \"{name}\" はテナントコンテキストのフィールドです。ページパラメータからは操作できません",
+          "paramShape": "パラメータは {'{'}type, value{'}'} オブジェクトである必要があります",
+          "paramLiteralOnly": "v3.0 では literal パラメータのみサポートされます",
+          "paramValueLength": "パラメータ値は 256 文字以下の文字列である必要があります",
+          "actionObject": "action はオブジェクトである必要があります",
+          "actionIdFormat": "action id は ^[a-z0-9][a-z0-9-]{'{'}0,63{'}'}$ に一致する必要があります",
+          "actionTypeWhitelist": "actionType \"{type}\" はアクションホワイトリスト内にありません",
+          "configObject": "config はオブジェクトである必要があります",
+          "actionFieldRequired": "{type} アクションでは {field} の指定が必要です",
+          "actionFieldForbidden": "{type} アクションではフィールド {field} を持たせられません",
+          "internalPageFields": "internal-page では pageKey + params のみ許可されます",
+          "routeRegistered": "ルートは / 始まりの登録済みパスである必要があります。クエリパラメータは params を使用します",
+          "targetRouteFields": "{target} では route + params のみ許可されます",
+          "externalLinkHttps": "外部リンクは https かつ形態が制限されます。ドメインのホワイトリストは公開前チェックで検証します",
+          "externalLinkFields": "external-link では externalUrl のみ許可されます",
+          "targetWhitelist": "target は internal-page/mini-program-route/h5-route/external-link のみ許可されます",
+          "phoneShape": "電話番号の形態が不正です",
+          "eventKeyShape": "eventKey の形態が不正です",
+          "nativeActionKeyShape": "nativeActionKey は登録済みアクションキーである必要があります（例: trade:secondhand:order-create）",
+          "actionIdDuplicated": "アクション id \"{id}\" が重複しています",
+          "nodeObject": "ノードはオブジェクトである必要があります",
+          "nodeIdFormat": "ノード id は ^[a-z0-9][a-z0-9-]{'{'}0,63{'}'}$ に一致する必要があります",
+          "nodeIdDuplicated": "ノード id \"{id}\" が重複しています",
+          "componentTypeFormat": "componentType は小文字の kebab-case である必要があります。登録済みかどうかは公開前のコンポーネントレジストリで検証します",
+          "versionSemver": "componentVersion は semver（例 1.0.0）である必要があります",
+          "propsObject": "props はオブジェクトである必要があります",
+          "propsMax": "props は最大 {max} フィールドまでです",
+          "eventsArrayMax": "events は最大 {max} 項の配列である必要があります",
+          "eventBindingObject": "イベントバインディングはオブジェクトである必要があります",
+          "eventWhitelist": "イベントは tap/long-press のみ許可されます",
+          "eventActionUnknown": "参照しているアクション \"{id}\" は actions 内で定義されていません",
+          "nodesArrayMax": "nodes は最大 {max} 項の配列である必要があります",
+          "nodeDepthMax": "コンテナのネストは最大 {max} 層までです",
+          "schemaVersionUnsupported": "サポートしているのは {versions} のみです。受信したのは \"{actual}\"。アップグレードは schema migration で行ってください",
+          "pageKeyFormat": "pageKey は小文字の kebab-case（1〜64 文字）である必要があります",
+          "releaseIdServerGenerated": "releaseId はサーバー公開時に生成されます（rel_ プレフィックス）。ドラフトでは指定しないでください",
+          "targetArray": "target は空でない配列である必要があります",
+          "targetUnsupported": "ターゲット \"{target}\" はサポートされていません",
+          "pageMetaObject": "pageMeta はオブジェクトである必要があります",
+          "titleRequired": "title は必須で 60 文字以内である必要があります",
+          "routeObject": "route はオブジェクトである必要があります",
+          "routeTargetMissing": "target で {target} が宣言されているため、対応するルートが必要です",
+          "routeMissing": "target でエンドポイントが宣言されているため、pageMeta.route が必要です",
+          "templateKeyShape": "templateKey の形態が不正です",
+          "themeRefShape": "themeRef は theme-xxx の形式である必要があります",
+          "actionsArray": "actions は配列である必要があります",
+          "actionsMax": "actions は最大 {max} 個までです",
+          "loginGateContinue": "login-gate アクションでは有効な continueActionId の指定が必要です",
+          "loginGateTargetMissing": "参照しているアクション \"{id}\" は存在しません",
+          "loginGateChain": "login-gate から別の login-gate への連結は許可されません",
+          "regionsNonEmpty": "regions は少なくとも 1 つのリージョンを含む配列である必要があります",
+          "regionsMax": "リージョン数が上限 {max} を超えています",
+          "regionObject": "region はオブジェクトである必要があります",
+          "regionIdShape": "region id の形態が不正です",
+          "regionIdDuplicated": "リージョン id \"{id}\" が重複しています",
+          "layoutObject": "layout はオブジェクトである必要があります",
+          "layoutWhitelist": "レイアウトは stack/row/grid のみ許可されます",
+          "columnsRange": "columns は 1〜6 の整数である必要があります",
+          "nodesArray": "nodes は配列である必要があります",
+          "nodesPerRegionMax": "単一リージョンのノード数が上限 {max} を超えています",
+          "nodesTotalMax": "ノード総数（{total}）が上限 {max} を超えています",
+          "dataBindingsArray": "dataBindings は配列である必要があります",
+          "dataBindingsMax": "dataBindings は最大 {max} 件までです",
+          "dataBindingObject": "dataBinding はオブジェクトである必要があります",
+          "sourceIdShape": "sourceId は ds-xxx の形式である必要があります。Schema での URL 記載は許可されず、登録済みかどうかは公開前のデータソースホワイトリストで検証します",
+          "bindingTargetMissing": "紐付け先のノード \"{node}\" は存在しません",
+          "fieldMappingMax": "fieldMapping は最大 {max} 項の配列である必要があります",
+          "fieldMappingShape": "fieldMapping の各項は {'{'}from, to{'}'} である必要があります",
+          "fieldPathShape": "フィールドパスの形態が不正です",
+          "compatibilityObject": "compatibility はオブジェクトである必要があります",
+          "minSupportedVersionSemver": "minSupportedVersion は semver である必要があります",
+          "supportedTargets": "supportedTargets は h5/mini-program の空でない組み合わせのみ許可されます",
+          "maxNodesRange": "maxNodes は 1〜{max} である必要があります",
+          "maxSchemaBytesRange": "maxSchemaBytes は 1024〜{max} である必要があります",
+          "fallbackObject": "fallback はオブジェクトである必要があります",
+          "fallbackMode": "mode は page-safe-fallback/region-safe-fallback/node-safe-fallback のみ許可されます",
+          "fallbackMessageLength": "message は 120 文字以内である必要があります",
+          "releaseMetaObject": "releaseMeta はオブジェクトである必要があります",
+          "createdByLength": "createdBy は 64 文字以内である必要があります",
+          "createdAtFormat": "createdAt は RFC3339 形式の時刻である必要があります",
+          "rootSerializable": "Schema は JSON シリアライズ可能である必要があります",
+          "schemaBytesExceeded": "Schema のシリアライズ結果は {bytes} バイトで、上限 {limit} を超えています",
+          "componentNotRegistered": "コンポーネント \"{type}\" はレジストリに登録されていません",
+          "componentVersionIncompatible": "要求された {requested} は登録済みの {registered} と互換性がありません（メジャーバージョンが一致し、レジストリ ≥ 要求 である必要があります）",
+          "componentTargetUnsupported": "業務コンポーネント \"{type}\" は {target} をサポートしておらず、フォールバックで業務入口を代替することは許可されません",
+          "componentTargetFallback": "コンポーネント \"{type}\" は {target} ではフォールバック（{mode}）でレンダリングされます",
+          "eventNotAllowed": "コンポーネント \"{type}\" はイベント {event} を宣言していません",
+          "childrenForbidden": "コンポーネント \"{type}\" は子ノードをサポートしていません（nodes はコンテナ系コンポーネントのみ持てます）",
+          "dataBindingNotAllowed": "コンポーネント \"{type}\" はデータバインディング機能を宣言していません",
+          "dataBindingTargetInvalid": "書き込み先 \"{target}\" はコンポーネントが宣言するバインディング面 [{targets}] 内にありません",
+          "jsonSchemaMustBeObject": "オブジェクトである必要があります",
+          "jsonSchemaRequiredMissing": "必須フィールド \"{field}\" が不足しています",
+          "jsonSchemaFieldNotAllowed": "フィールド \"{field}\" はこのコンポーネントの props ホワイトリスト内にありません",
+          "jsonSchemaMaxProperties": "最大 {max} フィールドまで",
+          "jsonSchemaMustBeArray": "配列である必要があります",
+          "jsonSchemaMaxItems": "最大 {max} 項まで",
+          "jsonSchemaMustBeString": "文字列である必要があります",
+          "jsonSchemaMinLength": "長さは {min} 未満にできません",
+          "jsonSchemaMaxLength": "長さは {max} を超えられません",
+          "jsonSchemaMustBeNumber": "有限の数値である必要があります",
+          "jsonSchemaMinimum": "{min} 未満にできません",
+          "jsonSchemaMaximum": "{max} を超えられません",
+          "jsonSchemaMustBeBoolean": "ブール値である必要があります",
+          "jsonSchemaEnum": "{values} のいずれかである必要があります",
+          "dataSourceNotRegistered": "データソース \"{source}\" はホワイトリストに登録されていません。Schema から URL や未登録のデータソースを参照することはできません",
+          "dataSourceFieldForbidden": "フィールド \"{field}\" はデータソース {source} のホワイトリスト [{fields}] 内にありません",
+          "routeMiniProgram": "ミニプログラムのルートは / 始まりの登録済みパスである必要があります。クエリパラメータは安全なキー・値の組のみ許可されます",
+          "routeWeb": "ルートは / 始まりの登録済みパスである必要があります。クエリ文字列とプロトコルは許可されません"
+        },
         "historySteps": {
+          "align": "{axis} を整列",
+          "distribute": "{axis} を分布",
+          "nudge": "微調整 {dx},{dy}",
+          "removeMany": "{n} 個のノードを削除",
+          "duplicateMany": "{n} 個のノードを複製",
           "edit": "編集",
           "initial": "初期状態",
           "step": "ステップ {n}",

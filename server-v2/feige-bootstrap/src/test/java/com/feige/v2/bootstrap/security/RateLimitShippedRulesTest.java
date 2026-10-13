@@ -52,9 +52,19 @@ class RateLimitShippedRulesTest {
         List<String[]> rules = new ArrayList<>();
         Matcher entry = ENTRY.matcher(inline);
         while (entry.find()) {
-            rules.add(new String[] {entry.group(1).trim(), entry.group(2).trim()});
+            rules.add(new String[] {unquote(entry.group(1).trim()), unquote(entry.group(2).trim())});
         }
         return List.copyOf(rules);
+    }
+
+    /**
+     * 脱引：application.yml 的 rules 是流式内联，值内含 {@code {}（路径参数）必须加引号才能过
+     * SnakeYAML——见该行的防再犯注释。对账判据比的是**逻辑路径**，引号只是 YAML 语法，不参与语义。
+     */
+    private static String unquote(String value) {
+        return value.length() >= 2 && value.startsWith("\"") && value.endsWith("\"")
+                ? value.substring(1, value.length() - 1)
+                : value;
     }
 
     @Test

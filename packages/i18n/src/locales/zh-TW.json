@@ -1797,6 +1797,10 @@
           "regionCrumb": "區域 · {id}"
         },
         "panel": {
+          "recent": "最近使用",
+          "favorites": "收藏",
+          "favorite": "收藏",
+          "unfavorite": "取消收藏",
           "title": "元件面板",
           "hint": "點選插入到選取區域；受控業務元件只能引用註冊動作。",
           "controlled": "受控",
@@ -2148,11 +2152,17 @@
           "ds-product-list": "在售商品列表"
         },
         "templateNames": {
+          "generic-list-v1": "通用列表頁",
+          "content-article-v1": "圖文內容頁",
+          "profile-v1": "個人中心頁",
           "campus-home-v1": "校園首頁",
           "activity-detail-v1": "活動詳情",
           "product-detail-v1": "商品詳情"
         },
         "templateDescs": {
+          "generic-list-v1": "標題、搜尋、分類頁籤、資料列表、載入更多、空狀態",
+          "content-article-v1": "封面、標題與作者、受限 Markdown 正文、相關推薦、返回/分享",
+          "profile-v1": "頭像暱稱、認證標籤、資料統計卡片、發布/設定入口",
           "campus-home-v1": "頁首、Banner、快捷入口、活動列表、底部操作",
           "activity-detail-v1": "封面、標題、時間與倒數、富文字、報名入口、推薦",
           "product-detail-v1": "圖集、標題與賣點、服務承諾、詳情、推薦、原生購買入口"
@@ -2397,6 +2407,11 @@
           "routeWeb": "路由必須是 / 開頭的登記路徑，不允許查詢串與協定"
         },
         "historySteps": {
+          "align": "對齊 {axis}",
+          "distribute": "分佈 {axis}",
+          "nudge": "微調 {dx},{dy}",
+          "removeMany": "刪除 {n} 個節點",
+          "duplicateMany": "複製 {n} 個節點",
           "edit": "編輯",
           "initial": "初始狀態",
           "step": "步驟 {n}",

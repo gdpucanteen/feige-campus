@@ -697,7 +697,7 @@ public record ErrandOrder(
         Invariant.check(actor.operatorId().equals(publisherId), ErrorCode.ACCESS_DENIED,
                 "只有下单用户可以提出异议");
         Invariant.check(fulfillment.dispute().status() != ErrandDisputeStatus.OPEN,
-                ErrorCode.CONFLICT, "异议已打开，请等待裁决");
+                ErrorCode.ERRAND_DISPUTE_ALREADY_OPEN, "异议已打开，请等待裁决");
         Dispute dispute = new Dispute(ErrandDisputeStatus.OPEN, category, description, actor.operatorId(),
                 actor.at(), null, null);
         return with(ErrandOrderState.DISPUTED, paymentState(), settlementState(), funds,
@@ -719,8 +719,8 @@ public record ErrandOrder(
         Instant deadline = postSaleDeadline();
         Invariant.check(deadline == null || !actor.at().isAfter(deadline),
                 ErrorCode.ERRAND_POST_SALE_WINDOW_CLOSED, "售后期已结束，请走客服/仲裁路径");
-        Invariant.check(fulfillment.dispute().status() != ErrandDisputeStatus.OPEN, ErrorCode.CONFLICT,
-                "售后争议已打开，请等待裁决");
+        Invariant.check(fulfillment.dispute().status() != ErrandDisputeStatus.OPEN,
+                ErrorCode.ERRAND_DISPUTE_ALREADY_OPEN, "售后争议已打开，请等待裁决");
         Dispute dispute = new Dispute(ErrandDisputeStatus.OPEN, category, description, actor.operatorId(),
                 actor.at(), null, null);
         return with(ErrandOrderState.POST_COMPLETION_DISPUTE, paymentState(), settlementState(), funds,

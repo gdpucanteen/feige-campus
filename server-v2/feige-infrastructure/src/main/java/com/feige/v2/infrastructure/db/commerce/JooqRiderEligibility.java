@@ -45,6 +45,10 @@ public final class JooqRiderEligibility implements RiderEligibilityPort {
             field(name("errand_rider_profile", "suspended_until"), java.time.LocalDateTime.class);
     private static final Field<java.time.LocalDateTime> APPROVED_AT =
             field(name("errand_rider_profile", "approved_at"), java.time.LocalDateTime.class);
+    private static final Field<java.time.LocalDateTime> DENIED_AT =
+            field(name("errand_rider_profile", "denied_at"), java.time.LocalDateTime.class);
+    private static final Field<String> DENIED_REASON =
+            field(name("errand_rider_profile", "denied_reason"), String.class);
     private static final Field<byte[]> PROFILE_ACCOUNT_ID =
             field(name("errand_rider_profile", "account_id"), byte[].class);
 
@@ -65,15 +69,32 @@ public final class JooqRiderEligibility implements RiderEligibilityPort {
     }
 
     @Override
+    public void lockForAccept(PublicId riderId) {
+        Objects.requireNonNull(riderId, "riderId");
+        // 锁住该骑手的档案行（PK = account_id，全局唯一）。取不到行说明无档案，接单本就会判 INACTIVE，
+        // 无需在此报错；RR 下未命中的等值 FOR UPDATE 只取间隙锁，代价可忽略。
+        dsl.select(PROFILE_ACCOUNT_ID)
+                .from(table(name("errand_rider_profile")))
+                .where(PROFILE_ACCOUNT_ID.eq(UuidBytes.toBytes(riderId.uuid())))
+                .forUpdate()
+                .fetch();
+    }
+
+    @Override
     public RiderEligibility evaluate(Request request) {
         Objects.requireNonNull(request, "request");
         Record profile = dsl.select(QUALIFICATION, PROFILE_TENANT_ID, ACTIVE_FROM, ACTIVE_TO,
-                        SUSPENDED_UNTIL, APPROVED_AT)
+                        SUSPENDED_UNTIL, APPROVED_AT, DENIED_AT)
                 .from(table(name("errand_rider_profile")))
                 .where(PROFILE_ACCOUNT_ID.eq(UuidBytes.toBytes(request.riderId().uuid())))
                 .fetchOne();
         Instant evaluatedAt = time.now();
         if (profile == null || profile.get(APPROVED_AT) == null) {
+            java.time.LocalDateTime deniedAt = profile == null ? null : profile.get(DENIED_AT);
+            if (deniedAt != null) {
+                return ineligible(request, RiderEligibility.Decision.RIDER_DENIED, "资质审批未通过，请按驳回原因补件后重新提交",
+                        evaluatedAt, maxDistanceMeters);
+            }
             return ineligible(request, RiderEligibility.Decision.RIDER_INACTIVE, "无骑手档案或尚未审批通过",
                     evaluatedAt, maxDistanceMeters);
         }
@@ -121,12 +142,17 @@ public final class JooqRiderEligibility implements RiderEligibilityPort {
      *       没有目标订单就没有距离可判。</li>
      * </ul>
      * 资质等级仍然原样返回，供页面展示"我是 VERIFIED，能接哪类单"。
+     *
+     * <p>P3-30：本方法的分支顺序原先与 {@link #evaluate(Request)} <b>相反</b>（先判归属租户、后判
+     * 停用期），而两处 javadoc 都自称"同源同序"。于是"既被停用、档案归属又对不上当前学校"的骑手
+     * 在两个入口会拿到不同原因码：页面说 {@code CAMPUS_MISMATCH}，真正抢单时判 {@code RIDER_BANNED}。
+     * 现已按类注释的优先级（账号事实 → 校园归属）与 {@code evaluate} 对齐。
      */
     @Override
     public RiderStanding evaluateStanding(StandingRequest request) {
         Objects.requireNonNull(request, "request");
         Record profile = dsl.select(QUALIFICATION, PROFILE_TENANT_ID, ACTIVE_FROM, ACTIVE_TO,
-                        SUSPENDED_UNTIL, APPROVED_AT)
+                        SUSPENDED_UNTIL, APPROVED_AT, DENIED_AT, DENIED_REASON)
                 .from(table(name("errand_rider_profile")))
                 .where(PROFILE_ACCOUNT_ID.eq(UuidBytes.toBytes(request.riderId().uuid())))
                 .fetchOne();
@@ -134,6 +160,8 @@ public final class JooqRiderEligibility implements RiderEligibilityPort {
         LocalTime from = profile == null ? null : profile.get(ACTIVE_FROM);
         LocalTime to = profile == null ? null : profile.get(ACTIVE_TO);
         java.time.LocalDateTime suspendedUntil = profile == null ? null : profile.get(SUSPENDED_UNTIL);
+        java.time.LocalDateTime deniedAt = profile == null ? null : profile.get(DENIED_AT);
+        String deniedReason = profile == null ? null : profile.get(DENIED_REASON);
         boolean withinWindow = profile != null && withinServiceWindow(profile, request.serviceAt());
         int tier = profile == null || profile.get(APPROVED_AT) == null ? 0 : tierOf(profile.get(QUALIFICATION));
         Long profileTenant = profile == null ? null : profile.get(PROFILE_TENANT_ID);
@@ -144,16 +172,19 @@ public final class JooqRiderEligibility implements RiderEligibilityPort {
         if (profile == null) {
             decision = RiderEligibility.Decision.RIDER_INACTIVE;
             detail = "尚无骑手档案，先在资质页提交材料";
+        } else if (deniedAt != null) {
+            decision = RiderEligibility.Decision.RIDER_DENIED;
+            detail = "资质审批被驳回：" + (deniedReason == null ? "" : deniedReason);
         } else if (profile.get(APPROVED_AT) == null) {
             decision = RiderEligibility.Decision.RIDER_INACTIVE;
             detail = "档案待审批，通过后才能接单";
-        } else if (!belongsToTenant) {
-            decision = RiderEligibility.Decision.CAMPUS_MISMATCH;
-            detail = "档案归属租户 " + profileTenant + "，与当前学校 " + request.tenantId() + " 不一致";
         } else if (suspendedUntil != null
                 && request.serviceAt().isBefore(CommerceValues.instant(suspendedUntil))) {
             decision = RiderEligibility.Decision.RIDER_BANNED;
             detail = "账号停用至 " + suspendedUntil;
+        } else if (!belongsToTenant) {
+            decision = RiderEligibility.Decision.CAMPUS_MISMATCH;
+            detail = "档案归属租户 " + profileTenant + "，与当前学校 " + request.tenantId() + " 不一致";
         } else if (!withinWindow) {
             decision = RiderEligibility.Decision.OUT_OF_SERVICE_WINDOW;
             detail = "此刻不在可服务时段内";
@@ -168,7 +199,8 @@ public final class JooqRiderEligibility implements RiderEligibilityPort {
                 withinWindow, request.acceptedCountToday(), dailyAcceptedQuota, maxDistanceMeters,
                 profile == null || profile.get(APPROVED_AT) == null ? null
                         : CommerceValues.instant(profile.get(APPROVED_AT)),
-                suspendedUntil == null ? null : CommerceValues.instant(suspendedUntil), detail, evaluatedAt);
+                suspendedUntil == null ? null : CommerceValues.instant(suspendedUntil), deniedReason, detail,
+                evaluatedAt);
     }
 
     // ------------------------------------------------------------------ 内部

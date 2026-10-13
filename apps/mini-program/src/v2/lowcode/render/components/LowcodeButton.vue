@@ -41,7 +41,7 @@ function onPress(): void {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 12rpx;
+  border-radius: var(--feige-radius-full);
   font-size: calc(28rpx * var(--feige-font-scale, 1));
   line-height: 1;
 }
@@ -59,20 +59,20 @@ function onPress(): void {
   font-size: calc(32rpx * var(--feige-font-scale, 1));
 }
 .lowcode-button--primary {
-  background: #1677ff;
+  background: var(--feige-cta);
   color: #ffffff;
 }
 .lowcode-button--secondary {
-  background: rgba(22, 119, 255, 0.1);
-  color: #1677ff;
+  background: var(--feige-surface-muted);
+  color: var(--feige-text-secondary);
 }
 .lowcode-button--ghost {
   background: transparent;
-  color: #303133;
-  border: 1rpx solid #dcdfe6;
+  color: var(--feige-text);
+  border: 1rpx solid var(--feige-border);
 }
 .lowcode-button--danger {
-  background: #ff4d4f;
+  background: var(--feige-danger);
   color: #ffffff;
 }
 .lowcode-button--hover {

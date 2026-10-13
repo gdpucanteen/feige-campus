@@ -16,7 +16,7 @@ const { taro, contentApi } = vi.hoisted(() => ({
     usePullDownRefresh: vi.fn(),
     useReachBottom: vi.fn(),
   },
-  contentApi: { topicContentsPager: vi.fn(), getMediaDownloadUrl: vi.fn() },
+  contentApi: { topicContentsPager: vi.fn(), getMediaDownloadUrl: vi.fn(), getMediaDownloadUrls: vi.fn() },
 }))
 
 vi.mock('@tarojs/taro', () => ({
@@ -68,7 +68,8 @@ async function mountPage(): Promise<VueWrapper<unknown>> {
 beforeEach(() => {
   vi.clearAllMocks()
   mockRouter({ id: 't-1', name: encodeURIComponent('校园树洞') })
-  contentApi.getMediaDownloadUrl.mockResolvedValue({ url: 'https://cdn.example.com/m-1.jpg' })
+  // P2-7：默认批量取链返回空结果；逐条端点同样留空，让「没走到取链」的用例保持安静。
+  contentApi.getMediaDownloadUrls.mockResolvedValue({ urls: {}, rejected: [] })
 })
 
 describe('v2 话题内容流', () => {
@@ -107,16 +108,21 @@ describe('v2 话题内容流', () => {
     wrapper.unmount()
   })
 
-  it('点击卡片进详情；首图经 getMediaDownloadUrl 解析', async () => {
+  it('点击卡片进详情；首图经批量取链解析', async () => {
     contentApi.topicContentsPager.mockReturnValue(makePager([
       { items: [content('c-1', { mediaIds: ['m-1'] })], hasMore: false },
     ]))
+    contentApi.getMediaDownloadUrls.mockResolvedValue({
+      urls: { 'm-1': { url: 'https://cdn.example.com/m-1.jpg', expiresAt: '2026-09-20T09:00:00Z' } },
+      rejected: [],
+    })
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as { openDetail: (id: string) => void }
     vm.openDetail('c-1')
     expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/content-detail/index?id=c-1' })
     await flushPromises()
-    expect(contentApi.getMediaDownloadUrl).toHaveBeenCalledWith('m-1')
+    // P2-7：话题流与 feed 同构，首图也走批量端点一次取链。
+    expect(contentApi.getMediaDownloadUrls).toHaveBeenCalledWith(['m-1'])
     expect(wrapper.find('.v2-topic-feed__cover').exists()).toBe(true)
     wrapper.unmount()
   })

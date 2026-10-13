@@ -41,9 +41,13 @@ describe('服务端能力登记表', () => {
     for (const action of ['DISABLE', 'ENABLE', 'REVOKE_SESSIONS', 'GRANT_MODERATOR', 'REVOKE_MODERATOR']) {
       expect(isBlockedAction(userActionKey(action)), `${action} 服务端已装配，不该再按在按钮上`).toBe(false)
     }
+    // RESET_CREDENTIAL 仍然按住，但按住的理由是**运行时**的 SMS 渠道接线，不是"服务端没做"
     expect(isBlockedAction(userActionKey('RESET_CREDENTIAL'))).toBe(true)
-    expect(capabilityNotice(userActionKey('RESET_CREDENTIAL')) ?? '')
-      .toContain('没有向用户投递临时凭据的出站通道')
+    expect(capabilityNotice(userActionKey('RESET_CREDENTIAL')) ?? '').toContain('503 CAPABILITY_NOT_CONFIGURED')
+    // 回归守卫：旧文案"没有出站通道 / 设新密码等于造僵尸账号"已被实现推翻（resetCredentialReceipt
+    // 全程 fail-closed：先判渠道、再验手机号、最后才旋转凭据），那两句是负向误导，不许回来。
+    expect(capabilityNotice(userActionKey('RESET_CREDENTIAL')) ?? '').not.toContain('没有向用户投递临时凭据的出站通道')
+    expect(capabilityNotice(userActionKey('RESET_CREDENTIAL')) ?? '').not.toContain('僵尸')
   })
 
   it('跑腿放款已装配（ErrandApplicationService#releaseEarning），与二手放款同样可用', () => {
@@ -124,6 +128,8 @@ describe('服务端能力登记表', () => {
 
   it('筛选类缺口标成 filter，页面据此把控件说明成本地筛选', () => {
     expect(capabilityGap('GET /api/v2/admin/users#keyword')?.kind).toBe('filter')
-    expect(capabilityGap('POST /api/v2/admin/feedback#reply')?.kind).toBe('field')
+    // V36 给 feedback_ticket 补了 reply 三格，回复**有落点**：这条登记整条摘除，
+    // 留着就是宣称"回复不落库"，与页面自己渲染的 repliedAt 列自相矛盾。
+    expect(capabilityGap('POST /api/v2/admin/feedback#reply'), '回复已入库，登记不得复活').toBeUndefined()
   })
 })

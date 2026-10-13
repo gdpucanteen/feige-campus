@@ -10,7 +10,10 @@
       <view class="v2-rider__card">
         <text class="v2-rider__section">骑手资格</text>
         <template v-if="eligibility">
-          <text class="v2-rider__state">{{ eligibility.eligible ? '已具备接单资格' : '资格未通过' }}</text>
+          <text v-if="eligibility.deniedReason" class="v2-rider__state v2-rider__state--denied">入驻申请已被驳回</text>
+          <text v-else class="v2-rider__state">{{ eligibility.eligible ? '已具备接单资格' : '资格未通过' }}</text>
+          <text v-if="eligibility.deniedReason" class="v2-rider__meta">驳回原因：{{ eligibility.deniedReason }}</text>
+          <text v-if="eligibility.deniedReason" class="v2-rider__hint">请根据驳回原因补充或更正材料，在下方重新提交入驻申请。</text>
           <text v-for="reason in eligibility.reasons ?? []" :key="reason" class="v2-rider__meta">{{ reason }}</text>
           <text v-if="(eligibility.denialCodes ?? []).length > 0" class="v2-rider__meta">拒绝码：{{ (eligibility.denialCodes ?? []).join('、') }}</text>
           <text v-if="(eligibility.requiredDocuments ?? []).length > 0" class="v2-rider__meta">需提交：{{ docLabels(eligibility.requiredDocuments ?? []).join('、') }}</text>
@@ -21,8 +24,8 @@
         <text v-else class="v2-rider__meta">{{ eligibilityError || '尚无资格评估记录，提交材料后生成' }}</text>
       </view>
 
-      <!-- 已入驻：档案 + 编辑 -->
-      <template v-if="profile">
+      <!-- 已入驻（非驳回态）：档案 + 编辑；驳回态骑手隐藏档案卡、改走下方补件重提 -->
+      <template v-if="profile && !eligibility?.deniedReason">
         <view class="v2-rider__card">
           <text class="v2-rider__section">我的骑手档案</text>
           <text class="v2-rider__state">{{ RIDER_STATE_LABELS[profile.state] ?? profile.state }}</text>
@@ -56,9 +59,10 @@
         </view>
       </template>
 
-      <!-- 未入驻（或档案为 NONE）：提交入驻材料 -->
+      <!-- 未入驻（或档案为 NONE）或被驳回：提交 / 重新提交入驻材料 -->
       <view v-else class="v2-rider__card">
         <text class="v2-rider__section">入驻材料</text>
+        <text v-if="eligibility?.deniedReason" class="v2-rider__hint">已按驳回原因重新提交：补正材料并同意条款后再次提交即可。</text>
         <text class="v2-rider__hint">资质照片走 /media 直传（purpose=VERIFICATION_PROOF），提交后由平台审核。</text>
         <view v-for="doc in DOC_TYPES" :key="doc.value" class="v2-rider__doc">
           <text class="v2-rider__meta">
@@ -78,7 +82,7 @@
         </view>
         <text v-if="!riderTermsVersion" class="v2-rider__error">服务端未下发条款版本，暂不能提交入驻申请</text>
         <button class="v2-rider__primary" :disabled="submitting || !riderTermsVersion" @tap="submitEligibility">
-          {{ submitting ? '提交中…' : '提交入驻申请' }}
+          {{ submitting ? '提交中…' : (eligibility?.deniedReason ? '重新提交入驻申请' : '提交入驻申请') }}
         </button>
         <text v-if="submitFeedback" :class="submitOk ? 'v2-rider__ok' : 'v2-rider__error'">{{ submitFeedback }}</text>
         <view v-for="line in serverErrorLines" :key="line">
@@ -139,6 +143,7 @@ const RIDER_STATE_LABELS: Record<string, string> = {
   PENDING: '审核中',
   ACTIVE: '正常接单',
   SUSPENDED: '已停用',
+  DENIED: '已驳回',
 }
 
 const VEHICLE_LABELS: Record<string, string> = {
@@ -401,6 +406,7 @@ onMounted(() => {
   }
   &__section { font-size: calc(31rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__state { font-size: calc(33rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-primary); }
+  &__state--denied { color: var(--feige-danger); }
   &__meta { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.55; }
   &__hint { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.55; }
   &__input {

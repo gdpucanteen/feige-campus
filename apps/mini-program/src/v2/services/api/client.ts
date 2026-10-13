@@ -19,7 +19,12 @@ import Taro from '@tarojs/taro'
 import { LruCache } from '@feige/api-core'
 import { FORBIDDEN_TENANT_FIELDS } from '../../../../../../packages/api-contract/src/index'
 import { defaultDeviceIdentity, type DeviceIdentity } from './device'
-import { acquireRefreshLease, releaseRefreshLease, waitForCrossTabRefresh } from './refresh-lease'
+import {
+  acquireRefreshLease,
+  releaseRefreshLease,
+  startRefreshLeaseHeartbeat,
+  waitForCrossTabRefresh,
+} from './refresh-lease'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
 
 export type V2ErrorEnvelope = components['schemas']['Error']
@@ -30,10 +35,15 @@ export type CursorPage<T> = {
   nextCursor: string | null
   hasMore: boolean
   /**
-   * 信封级附帽数字（当前唯一来源：GET /notifications 的 unreadCount）。
+   * 信封级附帽数字（来源：GET /notifications 的 unreadCount、GET /follows 的 total）。
    * normalizePage 只透传"确实是有限非负数字"的值；契约没给就不存在该字段，页面不得假装有。
    */
   unreadCount?: number
+  /**
+   * 关系/集合的真实总数（来源：GET /follows 的 total，论坛 P3-8）。
+   * 注意它与 items.length 不是一回事：隐私不可见的人不进 items，但关系仍计入 total。
+   */
+  total?: number
 }
 
 export const API_V2_PREFIX = '/api/v2'
@@ -42,6 +52,21 @@ export const REFRESH_PATH = '/api/v2/auth/refresh'
 export const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9_-]{8,64}$/
 export const CLIENT_UPGRADE_REQUIRED_CODE = 'CLIENT_UPGRADE_REQUIRED'
 export const WRITE_FROZEN_CODE = 'WRITE_FROZEN'
+
+/**
+ * 一次刷新尝试的结局（P2-2）。
+ *  - `ok`          拿到新 access 令牌，调用方重放原请求；
+ *  - `dead`        服务端/存储明确判定会话已死（无 refresh token、载荷不合契约、令牌被清）→ 登出；
+ *  - `unavailable` 这一轮没刷成（跨标签拿不到租约/持有者不产出）——**会话未死**，
+ *                  保留令牌只把原 401 抛出去，绝不 reLaunch 登录页。
+ */
+export type RefreshOutcome =
+  | { kind: 'ok'; accessToken: string }
+  | { kind: 'dead' }
+  | { kind: 'unavailable' }
+
+/** 跨标签抢租约的最大轮次：每轮含一次"等租约空出"（最长一个 TTL）。 */
+export const MAX_REFRESH_LEASE_ATTEMPTS = 3
 
 const DEFAULT_CACHE_TTL_MS = 5_000
 const DEFAULT_TIMEOUT_MS = 15_000
@@ -545,7 +570,7 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
   const cache = new LruCache<string, { data: unknown; timestamp: number }>()
   const scopeKeys = new Map<string, Set<string>>()
   const pending = new Map<string, Promise<unknown>>()
-  let refreshInFlight: Promise<string | null> | null = null
+  let refreshInFlight: Promise<RefreshOutcome> | null = null
   let lastIdempotencyKey: string | undefined
   // 全局回调槽：默认客户端在应用入口（app.ts）注册，页面不再各自处理 401 死胡同/强更。
   let unauthorizedHandler = options.onUnauthorized
@@ -667,21 +692,15 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
 
   /** 单飞刷新：并发 401 只真正刷新一次。
    *  跨标签单飞（仅 H5，协调逻辑见 refresh-lease.ts）：双标签同时刷新会触发服务端轮换
-   *  吊销整条会话族——用租约让同一时刻只有一个标签真正刷新，其余复用其写入的新令牌。 */
-  function refreshOnce(): Promise<string | null> {
+   *  吊销整条会话族——用租约让同一时刻只有一个标签真正刷新，其余复用其写入的新令牌。
+   *
+   *  2026-10-13（P2-2）：返回值区分「会话已死」与「这一轮没刷成」。原先两者都返回 null，
+   *  调用方只能一律走登出——于是"另一个标签挂了 → 这个标签被踢"（等 5s 就放弃，而租约
+   *  TTL 是 10s，持有者往往还活着）。现在只有服务端/存储明确判定会话死亡才返回 dead。 */
+  function refreshOnce(): Promise<RefreshOutcome> {
     if (refreshInFlight) return refreshInFlight
     refreshInFlight = (async () => {
-      if (process.env.TARO_ENV === 'h5') {
-        const prevAccess = tokens.getAccessToken()
-        if (!(await acquireRefreshLease())) {
-          return waitForCrossTabRefresh({ getAccessToken: () => tokens.getAccessToken() }, prevAccess)
-        }
-        try {
-          return await doRefresh(prevAccess)
-        } finally {
-          releaseRefreshLease()
-        }
-      }
+      if (process.env.TARO_ENV === 'h5') return refreshAcrossTabs()
       return doRefresh(null)
     })().finally(() => {
       refreshInFlight = null
@@ -689,13 +708,36 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
     return refreshInFlight
   }
 
+  /** H5 跨标签编排：抢租约 → 自己刷；抢不到 → 等结局，租约空出就接手重试。 */
+  async function refreshAcrossTabs(): Promise<RefreshOutcome> {
+    for (let attempt = 0; attempt < MAX_REFRESH_LEASE_ATTEMPTS; attempt += 1) {
+      const prevAccess = tokens.getAccessToken()
+      if (await acquireRefreshLease()) {
+        const stopHeartbeat = startRefreshLeaseHeartbeat()
+        try {
+          return await doRefresh(prevAccess)
+        } finally {
+          stopHeartbeat()
+          releaseRefreshLease()
+        }
+      }
+      const outcome = await waitForCrossTabRefresh({ getAccessToken: () => tokens.getAccessToken() }, prevAccess)
+      if (outcome.kind === 'rotated') return { kind: 'ok', accessToken: outcome.accessToken }
+      if (outcome.kind === 'cleared') return { kind: 'dead' }
+      if (outcome.kind === 'unavailable') return { kind: 'unavailable' }
+      // lease-freed：持有者释放/过期了，下一轮抢过来自己刷
+    }
+    // 连续几轮都被别的标签抢走：这一轮刷不成，但**不是**会话已死——不清会话、不登出。
+    return { kind: 'unavailable' }
+  }
+
   /** 真正执行一次刷新请求。prevAccess 用于失败分支的跨标签防误清：若令牌已被
    *  持租约的标签换新，这里不再 clear（否则会清掉别人刚写进来的新会话）。 */
-  async function doRefresh(_prevAccess: string | null): Promise<string | null> {
+  async function doRefresh(_prevAccess: string | null): Promise<RefreshOutcome> {
     const refreshToken = tokens.getRefreshToken()
     if (!refreshToken) {
       tokens.clear()
-      return null
+      return { kind: 'dead' }
     }
     try {
       const result = await rawCall({
@@ -714,7 +756,7 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
       if (!isRecord(json) || typeof json.accessToken !== 'string' || typeof json.refreshToken !== 'string'
         || json.tokenType !== 'Bearer') {
         tokens.clear()
-        return null
+        return { kind: 'dead' }
       }
       const rotated: AuthTokens = {
         accessToken: json.accessToken,
@@ -725,7 +767,7 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
         tenantVersion: readNumberField(json, 'tenantVersion'),
       }
       tokens.saveTokens(rotated)
-      return rotated.accessToken
+      return { kind: 'ok', accessToken: rotated.accessToken }
     } catch (cause) {
       // 走到这里只剩传输层失败（弱网/超时/响应不是 JSON）：这是"这一次没刷成"，
       // 不是"会话已死"。保留令牌把 NetworkError 浮出让用户重试；清会话只发生在
@@ -829,13 +871,18 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
             unauthorizedHandler?.(error)
             throw error
           }
-          const next = await refreshOnce()
-          if (!next) {
+          const outcome = await refreshOnce()
+          // 拿不到新令牌时**先分清**是"会话已死"还是"这一轮没刷成"：
+          // 后者（跨标签等不到租约、持有者不产出）绝不能把用户踢回登录页——原实现
+          // 一律走 unauthorizedHandler，导致"另一个标签卡住 → 这个标签被登出"（P2-2）。
+          if (outcome.kind === 'dead') {
+            tokens.clear()
             unauthorizedHandler?.(error)
             throw error
           }
+          if (outcome.kind === 'unavailable') throw error
           refreshedOnce = true
-          access = next
+          access = outcome.accessToken
           attempt -= 1 // 重放不占用退避次数，幂等键保持不变
           continue
         }
@@ -959,6 +1006,7 @@ export function normalizePage<T>(value: unknown): CursorPage<T> {
   }
   const nextCursor = value.nextCursor
   const unreadCount = value.unreadCount
+  const total = value.total
   const page: CursorPage<T> = {
     items: value.items as T[],
     nextCursor: typeof nextCursor === 'string' ? nextCursor : null,
@@ -966,6 +1014,9 @@ export function normalizePage<T>(value: unknown): CursorPage<T> {
   }
   if (typeof unreadCount === 'number' && Number.isFinite(unreadCount) && unreadCount >= 0) {
     page.unreadCount = unreadCount
+  }
+  if (typeof total === 'number' && Number.isFinite(total) && total >= 0) {
+    page.total = total
   }
   return page
 }

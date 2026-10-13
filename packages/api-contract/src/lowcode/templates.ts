@@ -287,6 +287,234 @@ const PRODUCT_DETAIL_SCHEMA: LowcodePageSchemaV3 = {
   releaseMeta: { createdBy: 'template:product-detail-v1', createdAt: '2026-09-30T00:00:00Z' },
 }
 
+// ---------- 新增页面原型（阶段五扩展：覆盖更多可自由定制/自建的页面类型） ----------
+
+/**
+ * 通用列表页：标题 + 搜索 + 分类选项卡 + 数据列表 + 加载更多 + 空态。
+ * 列表绑定 ds-activity-list（活动列表白名单数据源），点击条目跳活动详情。
+ */
+const GENERIC_LIST_SCHEMA: LowcodePageSchemaV3 = {
+  schemaVersion: '3.0',
+  pageKey: 'activity-list',
+  target: ['h5', 'mini-program'],
+  pageMeta: {
+    title: '通用列表页',
+    route: { h5: '/list', miniProgram: '/v2/pages/lowcode/index' },
+    templateKey: 'generic-list-v1',
+  },
+  themeRef: THEME_CAMPUS,
+  regions: [
+    {
+      id: 'header-region',
+      layout: { type: 'stack', gap: { value: 12, unit: 'rpx' } },
+      nodes: [
+        { id: 'list-title', componentType: 'text', componentVersion: '1.0.0', props: { content: '列表标题（点击编辑）', lines: 1 }, style: { fontSize: 40, fontWeight: 'bold', margin: { value: 24, unit: 'rpx' } }, events: [], visibleWhen: null },
+        { id: 'list-search', componentType: 'button', componentVersion: '1.0.0', props: { label: '搜索', size: 'medium', tone: 'secondary' }, style: {}, events: [{ event: 'tap', actionId: 'track-search' }], visibleWhen: null },
+      ],
+    },
+    {
+      id: 'tabs-region',
+      layout: { type: 'stack' },
+      nodes: [
+        { id: 'list-tabs', componentType: 'tabs', componentVersion: '1.0.0', props: { items: [{ key: 'all', label: '全部' }, { key: 'hot', label: '热门' }] }, style: {}, events: [{ event: 'tap', actionId: 'track-tab' }], visibleWhen: null },
+      ],
+    },
+    {
+      id: 'list-region',
+      layout: { type: 'stack', gap: { value: 16, unit: 'rpx' } },
+      nodes: [
+        { id: 'list-items', componentType: 'data-list', componentVersion: '1.0.0', props: { itemLayout: 'card', showDivider: false }, style: {}, events: [{ event: 'tap', actionId: 'go-detail' }], visibleWhen: null },
+      ],
+    },
+    {
+      id: 'loadmore-region',
+      layout: { type: 'stack' },
+      nodes: [
+        { id: 'list-loadmore', componentType: 'load-more', componentVersion: '1.0.0', props: { text: '加载更多', exhaustedText: '没有更多了', state: 'idle' }, style: {}, events: [{ event: 'tap', actionId: 'track-loadmore' }], visibleWhen: null },
+      ],
+    },
+    {
+      id: 'empty-region',
+      layout: { type: 'stack' },
+      nodes: [
+        { id: 'list-empty', componentType: 'empty-state', componentVersion: '1.0.0', props: { title: '暂无内容', description: '点击下方按钮发布第一条' }, style: {}, events: [], visibleWhen: null },
+      ],
+    },
+  ],
+  actions: [
+    { id: 'go-detail', actionType: 'navigate', config: { target: 'internal-page', pageKey: 'activity-detail' } },
+    { id: 'track-search', actionType: 'track-event', config: { eventKey: 'list.search.tap' } },
+    { id: 'track-tab', actionType: 'track-event', config: { eventKey: 'list.tab.switch' } },
+    { id: 'track-loadmore', actionType: 'track-event', config: { eventKey: 'list.loadmore.tap' } },
+  ],
+  dataBindings: [
+    { sourceId: 'ds-activity-list', targetNodeId: 'list-items', fieldMapping: [{ from: 'items', to: 'props.items' }] },
+  ],
+  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
+  fallback: { mode: 'page-safe-fallback', message: '列表页暂时无法加载' },
+  releaseMeta: { createdBy: 'template:generic-list-v1', createdAt: '2026-10-14T00:00:00Z' },
+}
+
+/**
+ * 图文内容页：封面 + 标题/作者/日期 + 受限 Markdown 正文 + 相关推荐 + 返回/分享。
+ */
+const CONTENT_ARTICLE_SCHEMA: LowcodePageSchemaV3 = {
+  schemaVersion: '3.0',
+  pageKey: 'article',
+  target: ['h5', 'mini-program'],
+  pageMeta: {
+    title: '图文内容页',
+    route: { h5: '/article', miniProgram: '/v2/pages/lowcode/index' },
+    templateKey: 'content-article-v1',
+  },
+  themeRef: THEME_CAMPUS,
+  regions: [
+    {
+      id: 'cover-region',
+      layout: { type: 'stack' },
+      nodes: [
+        { id: 'article-cover', componentType: 'image', componentVersion: '1.0.0', props: { asset: { assetId: 'asset_article_cover', alt: '封面图' }, fit: 'cover', lazy: false }, style: { height: 360, borderRadius: 16 }, events: [], visibleWhen: null },
+      ],
+    },
+    {
+      id: 'title-region',
+      layout: { type: 'stack', gap: { value: 12, unit: 'rpx' } },
+      nodes: [
+        { id: 'article-title', componentType: 'text', componentVersion: '1.0.0', props: { content: '文章标题（点击编辑）', lines: 2 }, style: { fontSize: 40, fontWeight: 'bold' }, events: [], visibleWhen: null },
+        {
+          id: 'article-meta', componentType: 'row', componentVersion: '1.0.0', props: {}, style: {}, events: [], visibleWhen: null,
+          nodes: [
+            { id: 'article-author', componentType: 'text', componentVersion: '1.0.0', props: { content: '作者', lines: 1 }, style: { color: 'token:text-secondary', fontSize: 24 }, events: [], visibleWhen: null },
+            { id: 'article-date', componentType: 'text', componentVersion: '1.0.0', props: { content: '2026-10-14', lines: 1 }, style: { color: 'token:text-secondary', fontSize: 24 }, events: [], visibleWhen: null },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'content-region',
+      layout: { type: 'stack' },
+      nodes: [
+        { id: 'article-body', componentType: 'rich-text', componentVersion: '1.0.0', props: { markdown: '## 正文\n（在此编辑图文内容，支持受限 Markdown）' }, style: {}, events: [], visibleWhen: null },
+      ],
+    },
+    {
+      id: 'recommend-region',
+      layout: { type: 'stack', gap: { value: 16, unit: 'rpx' } },
+      nodes: [
+        { id: 'article-recommend-heading', componentType: 'text', componentVersion: '1.0.0', props: { content: '相关推荐', lines: 1 }, style: { fontSize: 32, fontWeight: 'bold' }, events: [], visibleWhen: null },
+        { id: 'article-recommend-list', componentType: 'data-list', componentVersion: '1.0.0', props: { itemLayout: 'plain', showDivider: true }, style: {}, events: [], visibleWhen: null },
+      ],
+    },
+    {
+      id: 'action-region',
+      layout: { type: 'row', gap: { value: 16, unit: 'rpx' } },
+      nodes: [
+        { id: 'article-back', componentType: 'button', componentVersion: '1.0.0', props: { label: '返回首页', size: 'medium', tone: 'ghost' }, style: {}, events: [{ event: 'tap', actionId: 'go-home' }], visibleWhen: null },
+        { id: 'article-share', componentType: 'button', componentVersion: '1.0.0', props: { label: '分享', size: 'medium', tone: 'primary' }, style: {}, events: [{ event: 'tap', actionId: 'share-article' }], visibleWhen: null },
+      ],
+    },
+  ],
+  actions: [
+    { id: 'go-home', actionType: 'navigate', config: { target: 'internal-page', pageKey: 'home' } },
+    { id: 'share-article', actionType: 'share', config: { title: '校园好文' } },
+  ],
+  dataBindings: [
+    { sourceId: 'ds-activity-list', targetNodeId: 'article-recommend-list', fieldMapping: [{ from: 'items', to: 'props.items' }] },
+  ],
+  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
+  fallback: { mode: 'page-safe-fallback', message: '内容页暂时无法加载' },
+  releaseMeta: { createdBy: 'template:content-article-v1', createdAt: '2026-10-14T00:00:00Z' },
+}
+
+/**
+ * 个人中心页：头像 + 昵称 + 认证标签 + 数据卡片统计 + 菜单入口（发布/设置）。
+ */
+const PROFILE_SCHEMA: LowcodePageSchemaV3 = {
+  schemaVersion: '3.0',
+  pageKey: 'profile',
+  target: ['h5', 'mini-program'],
+  pageMeta: {
+    title: '个人中心页',
+    route: { h5: '/profile', miniProgram: '/v2/pages/lowcode/index' },
+    templateKey: 'profile-v1',
+  },
+  themeRef: THEME_CAMPUS,
+  regions: [
+    {
+      id: 'header-region',
+      layout: { type: 'stack', gap: { value: 16, unit: 'rpx' } },
+      nodes: [
+        { id: 'profile-avatar', componentType: 'image', componentVersion: '1.0.0', props: { asset: { assetId: 'asset_avatar', alt: '头像' }, fit: 'cover', lazy: false }, style: { width: 120, height: 120, borderRadius: 60, margin: { value: 24, unit: 'rpx' } }, events: [], visibleWhen: null },
+        { id: 'profile-name', componentType: 'text', componentVersion: '1.0.0', props: { content: '用户名（点击编辑）', lines: 1 }, style: { fontSize: 36, fontWeight: 'bold' }, events: [], visibleWhen: null },
+        {
+          id: 'profile-badges', componentType: 'row', componentVersion: '1.0.0', props: { gap: 8 }, style: {}, events: [], visibleWhen: null,
+          nodes: [
+            { id: 'profile-verify', componentType: 'badge', componentVersion: '1.0.0', props: { text: '已认证', tone: 'primary' }, style: {}, events: [], visibleWhen: null },
+            { id: 'profile-level', componentType: 'badge', componentVersion: '1.0.0', props: { text: 'Lv.5', tone: 'success' }, style: {}, events: [], visibleWhen: null },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'stats-region',
+      layout: { type: 'row', gap: { value: 16, unit: 'rpx' } },
+      nodes: [
+        { id: 'profile-stat-publish', componentType: 'card', componentVersion: '1.0.0', props: { padded: true }, style: {}, events: [], visibleWhen: null, nodes: [
+          { id: 'profile-stat-publish-label', componentType: 'text', componentVersion: '1.0.0', props: { content: '发布', lines: 1 }, style: { color: 'token:text-secondary', fontSize: 24 }, events: [], visibleWhen: null },
+          { id: 'profile-stat-publish-value', componentType: 'text', componentVersion: '1.0.0', props: { content: '12', lines: 1 }, style: { fontSize: 40, fontWeight: 'bold' }, events: [], visibleWhen: null },
+        ] },
+        { id: 'profile-stat-fans', componentType: 'card', componentVersion: '1.0.0', props: { padded: true }, style: {}, events: [], visibleWhen: null, nodes: [
+          { id: 'profile-stat-fans-label', componentType: 'text', componentVersion: '1.0.0', props: { content: '粉丝', lines: 1 }, style: { color: 'token:text-secondary', fontSize: 24 }, events: [], visibleWhen: null },
+          { id: 'profile-stat-fans-value', componentType: 'text', componentVersion: '1.0.0', props: { content: '86', lines: 1 }, style: { fontSize: 40, fontWeight: 'bold' }, events: [], visibleWhen: null },
+        ] },
+        { id: 'profile-stat-like', componentType: 'card', componentVersion: '1.0.0', props: { padded: true }, style: {}, events: [], visibleWhen: null, nodes: [
+          { id: 'profile-stat-like-label', componentType: 'text', componentVersion: '1.0.0', props: { content: '获赞', lines: 1 }, style: { color: 'token:text-secondary', fontSize: 24 }, events: [], visibleWhen: null },
+          { id: 'profile-stat-like-value', componentType: 'text', componentVersion: '1.0.0', props: { content: '204', lines: 1 }, style: { fontSize: 40, fontWeight: 'bold' }, events: [], visibleWhen: null },
+        ] },
+      ],
+    },
+    {
+      id: 'menu-region',
+      layout: { type: 'stack', gap: { value: 16, unit: 'rpx' } },
+      nodes: [
+        { id: 'profile-menu-publish', componentType: 'card', componentVersion: '1.0.0', props: {}, style: {}, events: [{ event: 'tap', actionId: 'go-publish' }], visibleWhen: null, nodes: [
+          { id: 'profile-menu-publish-text', componentType: 'text', componentVersion: '1.0.0', props: { content: '我的发布', lines: 1 }, style: {}, events: [], visibleWhen: null },
+        ] },
+        { id: 'profile-menu-settings', componentType: 'card', componentVersion: '1.0.0', props: {}, style: {}, events: [{ event: 'tap', actionId: 'go-settings' }], visibleWhen: null, nodes: [
+          { id: 'profile-menu-settings-text', componentType: 'text', componentVersion: '1.0.0', props: { content: '设置', lines: 1 }, style: {}, events: [], visibleWhen: null },
+        ] },
+      ],
+    },
+  ],
+  actions: [
+    { id: 'go-publish', actionType: 'navigate', config: { target: 'internal-page', pageKey: 'publish' } },
+    { id: 'go-settings', actionType: 'navigate', config: { target: 'internal-page', pageKey: 'campus' } },
+  ],
+  dataBindings: [],
+  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
+  fallback: { mode: 'page-safe-fallback', message: '个人中心暂时无法加载' },
+  releaseMeta: { createdBy: 'template:profile-v1', createdAt: '2026-10-14T00:00:00Z' },
+}
+
+/** 模板目录摘要：供编辑器"新建页面"总览与一键实例化（不含冻结 schema 本体）。 */
+export interface LowcodeTemplateSummary {
+  templateKey: string
+  displayName: string
+  description: string
+  pageKey: string
+  target: readonly ('h5' | 'mini-program')[]
+}
+
+export function templateCatalog(): LowcodeTemplateSummary[] {
+  return LOWCODE_TEMPLATES.map((t) => ({
+    templateKey: t.templateKey,
+    displayName: t.displayName,
+    description: t.description,
+    pageKey: t.schema.pageKey,
+    target: t.schema.target ?? [],
+  }))
+}
+
 export const LOWCODE_TEMPLATES: readonly LowcodePageTemplate[] = [
   {
     templateKey: 'campus-home-v1',
@@ -305,6 +533,24 @@ export const LOWCODE_TEMPLATES: readonly LowcodePageTemplate[] = [
     displayName: '商品详情',
     description: '图集、标题与卖点、服务承诺、详情、推荐、原生购买入口',
     schema: PRODUCT_DETAIL_SCHEMA,
+  },
+  {
+    templateKey: 'generic-list-v1',
+    displayName: '通用列表页',
+    description: '标题、搜索、分类选项卡、数据列表、加载更多、空态',
+    schema: GENERIC_LIST_SCHEMA,
+  },
+  {
+    templateKey: 'content-article-v1',
+    displayName: '图文内容页',
+    description: '封面、标题与作者、受限 Markdown 正文、相关推荐、返回/分享',
+    schema: CONTENT_ARTICLE_SCHEMA,
+  },
+  {
+    templateKey: 'profile-v1',
+    displayName: '个人中心页',
+    description: '头像昵称、认证标签、数据统计卡片、发布/设置入口',
+    schema: PROFILE_SCHEMA,
   },
 ]
 

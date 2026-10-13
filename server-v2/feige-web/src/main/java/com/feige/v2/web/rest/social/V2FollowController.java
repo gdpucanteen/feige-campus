@@ -67,10 +67,10 @@ public class V2FollowController {
         ActiveTenant actor = V2Requests.tenant(request);
         ViewerAccess viewer = viewer(actor);
         PublicId target = userId == null || userId.isBlank() ? actor.actorId() : requireId(userId, "userId");
-        CursorPage<FollowApplicationService.FollowEntry> page =
+        FollowApplicationService.FollowListResult page =
                 follows.entries(viewer, target, relation == Relation.FOLLOWERS, blankToNull(cursor), limit);
         return new FollowListView(page.items().stream().map(V2FollowController::toView).toList(),
-                page.nextCursor(), page.hasMore());
+                page.nextCursor(), page.hasMore(), page.total());
     }
 
     /**
@@ -104,8 +104,11 @@ public class V2FollowController {
     public record FollowRequest(@NotNull PublicId targetUserId, @NotNull Boolean follow) {
     }
 
-    /** 契约 {@code FollowListResponse}。 */
-    public record FollowListView(List<FollowView> items, String nextCursor, boolean hasMore) {
+    /**
+     * 契约 {@code FollowListResponse}。{@code total} 是关系的真实总数（论坛 P3-8），
+     * 与 {@code items.size()} 不同：隐私不可见的人不进 items，但关系存在、仍计入 total。
+     */
+    public record FollowListView(List<FollowView> items, String nextCursor, boolean hasMore, long total) {
     }
 
     /**

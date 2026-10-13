@@ -132,7 +132,22 @@ export interface PropFieldDescriptor {
 
 const SCALAR_ITEM_TYPES: readonly string[] = ['string', 'number', 'boolean']
 
-function itemPropertiesFromSchema(itemsSchema: LowcodeJsonSchemaNode): PropFieldItemPropertyDescriptor[] | undefined {
+/**
+ * 属性描述解析器：由调用方注入本地化实现（编辑器传 i18n 键查找，单测/脚本用默认中文）。
+ * `fieldKey` = 属性键；`itemKey` = 结构化字段的子属性键（数组条目 / 对象字段），顶层属性为 undefined。
+ * 返回 undefined = 保留注册表原文（键未命中时不写死英文，也不造空串）。
+ */
+export type PropFieldDescResolver = (
+  fieldKey: string,
+  itemKey: string | undefined,
+  fallback: string | undefined,
+) => string | undefined
+
+function itemPropertiesFromSchema(
+  itemsSchema: LowcodeJsonSchemaNode,
+  fieldKey: string,
+  resolveDesc?: PropFieldDescResolver,
+): PropFieldItemPropertyDescriptor[] | undefined {
   if (itemsSchema.type !== 'object' || !itemsSchema.properties) return undefined
   const required = new Set(itemsSchema.required ?? [])
   const props: PropFieldItemPropertyDescriptor[] = []
@@ -147,7 +162,7 @@ function itemPropertiesFromSchema(itemsSchema: LowcodeJsonSchemaNode): PropField
       minimum: child.minimum,
       maximum: child.maximum,
       enumValues: child.enum ? [...child.enum] : undefined,
-      description: child.description,
+      description: resolveDesc ? resolveDesc(fieldKey, key, child.description) : child.description,
     })
   }
   return props.length > 0 ? props : undefined
@@ -158,12 +173,21 @@ function itemPropertiesFromSchema(itemsSchema: LowcodeJsonSchemaNode): PropField
  * 标量子属性全量可编辑时给出，让最常用的"选图"走素材库选择 + 预览，
  * 而不是让运营手写 JSON（2026-10-12 深度优化）。含非标量子属性时回退 JSON 编辑。
  */
-function objectPropertiesFromSchema(schema: LowcodeJsonSchemaNode): PropFieldItemPropertyDescriptor[] | undefined {
+function objectPropertiesFromSchema(
+  schema: LowcodeJsonSchemaNode,
+  fieldKey: string,
+  resolveDesc?: PropFieldDescResolver,
+): PropFieldItemPropertyDescriptor[] | undefined {
   if (schema.type !== 'object' || !schema.properties) return undefined
-  return itemPropertiesFromSchema(schema)
+  return itemPropertiesFromSchema(schema, fieldKey, resolveDesc)
 }
 
-function descriptorFromSchema(key: string, schema: LowcodeJsonSchemaNode, required: boolean): PropFieldDescriptor {
+function descriptorFromSchema(
+  key: string,
+  schema: LowcodeJsonSchemaNode,
+  required: boolean,
+  resolveDesc?: PropFieldDescResolver,
+): PropFieldDescriptor {
   return {
     key,
     type: schema.type ?? 'string',
@@ -173,19 +197,28 @@ function descriptorFromSchema(key: string, schema: LowcodeJsonSchemaNode, requir
     minimum: schema.minimum,
     maximum: schema.maximum,
     enumValues: schema.enum ? [...schema.enum] : undefined,
-    description: schema.description,
+    description: resolveDesc ? resolveDesc(key, undefined, schema.description) : schema.description,
     itemProperties: schema.type === 'array' && schema.items
-      ? itemPropertiesFromSchema(schema.items)
-      : objectPropertiesFromSchema(schema),
+      ? itemPropertiesFromSchema(schema.items, key, resolveDesc)
+      : objectPropertiesFromSchema(schema, key, resolveDesc),
     itemMaxItems: schema.type === 'array' ? schema.maxItems : undefined,
   }
 }
 
-/** 从 manifest propsSchema 派生属性面板字段描述（编辑器不做协议外的硬编码表单）。 */
-export function propFieldDescriptors(manifest: LowcodeComponentManifest): PropFieldDescriptor[] {
+/**
+ * 从 manifest propsSchema 派生属性面板字段描述（编辑器不做协议外的硬编码表单）。
+ * `resolveDesc` 注入描述文本的本地化解析（键口径见 registry-descs.spec.ts）；
+ * 不传则原样透出注册表中文（纯函数单测 / 未来运行时复用）。
+ */
+export function propFieldDescriptors(
+  manifest: LowcodeComponentManifest,
+  resolveDesc?: PropFieldDescResolver,
+): PropFieldDescriptor[] {
   const properties = manifest.propsSchema.properties ?? {}
   const required = new Set(manifest.propsSchema.required ?? [])
-  return Object.entries(properties).map(([key, schema]) => descriptorFromSchema(key, schema, required.has(key)))
+  return Object.entries(properties).map(([key, schema]) =>
+    descriptorFromSchema(key, schema, required.has(key), resolveDesc),
+  )
 }
 
 /** 必填 props 的默认值：插入节点即带骨架，校验面板引导运营补齐内容。 */
@@ -230,4 +263,78 @@ export function styleFieldDescriptors(manifest: LowcodeComponentManifest): Lowco
 export function lockedStyleDescriptors(manifest: LowcodeComponentManifest): LowcodeStyleFieldSpec[] {
   const allowed = new Set(styleFieldKeys(manifest))
   return LOWCODE_STYLE_FIELDS.filter((spec) => !allowed.has(spec.key))
+}
+
+// ---------- 最近使用 / 收藏（组件面板效率层，对标微搭/宜搭的"最近/收藏"惯例） ----------
+
+/** 最近使用组保留条数：够覆盖高频动线，又不至于把面板顶出屏幕。 */
+export const RECENT_COMPONENT_LIMIT = 8
+
+/**
+ * 记录一次使用：**去重**（重复使用只更新位置，不堆叠）、**最新置前**、超限裁剪。
+ * 空类型不入列——调用方通常在插入成功后记账，但也要能安全接受脏输入（历史 localStorage）。
+ */
+export function recordRecentComponent(
+  list: readonly string[],
+  componentType: string,
+  limit: number = RECENT_COMPONENT_LIMIT,
+): string[] {
+  if (!componentType) return [...list]
+  const next = [componentType, ...list.filter((type) => type !== componentType)]
+  return next.slice(0, Math.max(0, limit))
+}
+
+/** 收藏切换：已收藏 → 移除；未收藏 → 追加到末尾（保持插入顺序，避免每次切换重排）。 */
+export function toggleFavoriteComponent(list: readonly string[], componentType: string): string[] {
+  if (!componentType) return [...list]
+  return list.includes(componentType)
+    ? list.filter((type) => type !== componentType)
+    : [...list, componentType]
+}
+
+/**
+ * 按给定类型序列派生面板项：只保留**已登记**且**当前端可用**的组件，保持传入顺序。
+ * 未登记/不适用端的类型被静默丢弃——历史 localStorage 里可能残留已下线组件的 key，
+ * 面板不该因此渲染出一个点不动的幽灵项。
+ */
+export function panelItemsForTypes(
+  types: readonly string[],
+  targets: readonly LowcodeTarget[] = ['h5', 'mini-program'],
+  registry: readonly LowcodeComponentManifest[] = LOWCODE_COMPONENTS,
+): ComponentPanelItem[] {
+  const byType = new Map(registry.map((manifest) => [manifest.componentType, manifest]))
+  const seen = new Set<string>()
+  const items: ComponentPanelItem[] = []
+  for (const type of types) {
+    if (seen.has(type)) continue
+    const manifest = byType.get(type)
+    if (!manifest) continue
+    if (!manifest.supportedTargets.some((target) => targets.includes(target))) continue
+    seen.add(type)
+    items.push({
+      componentType: manifest.componentType,
+      displayName: manifest.displayName,
+      componentVersion: manifest.componentVersion,
+      orchestration: manifest.orchestration,
+      securityClass: manifest.securityClass,
+      supportedTargets: [...manifest.supportedTargets],
+    })
+  }
+  return items
+}
+
+/**
+ * 派生自定义分组（最近使用 / 收藏）。无可用项时返回 `null`，
+ * 调用方据此整组不渲染——空分组标题比没有标题更让人困惑。
+ * `category` 是协议 key（`recent` / `favorites`），与内置类目同构，便于搜索复用。
+ */
+export function customPanelGroup(
+  category: string,
+  label: string,
+  types: readonly string[],
+  targets: readonly LowcodeTarget[] = ['h5', 'mini-program'],
+  registry: readonly LowcodeComponentManifest[] = LOWCODE_COMPONENTS,
+): ComponentPanelGroup | null {
+  const items = panelItemsForTypes(types, targets, registry)
+  return items.length > 0 ? { category, label, items } : null
 }

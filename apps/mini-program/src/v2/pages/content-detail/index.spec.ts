@@ -53,9 +53,17 @@ const { taro, identity, contentApi } = vi.hoisted(() => ({
   },
 }))
 
+const share = vi.hoisted(() => ({
+  buildShareLink: vi.fn(() => 'https://h5.example.test/v2/pages/content-detail/index?id=ct-1'),
+  copyText: vi.fn(() => Promise.resolve({ copied: true })),
+  copyFailureHint: vi.fn(() => '复制失败，请长按选择文本'),
+}))
+
 vi.mock('@tarojs/taro', () => ({ default: taro, useShareAppMessage: vi.fn() }))
 vi.mock('../../services/api/identity', () => identity)
 vi.mock('../../services/api/content', () => contentApi)
+vi.mock('../../shared/share-link', () => ({ buildShareLink: share.buildShareLink }))
+vi.mock('../../shared/clipboard', () => ({ copyText: share.copyText, copyFailureHint: share.copyFailureHint }))
 
 const mediaApi = vi.hoisted(() => ({ uploadMediaFile: vi.fn() }))
 vi.mock('../../services/api/media', () => mediaApi)
@@ -135,6 +143,34 @@ beforeEach(() => {
 })
 
 describe('v2 内容详情页', () => {
+  it('F1-g：主动作与信息流卡片统一为「赞 / 评论 / 转发 / 分享」四键，分享键复制链接', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    const wrapper = await mountPage()
+    await flushPromises()
+    const acts = wrapper.findAll('.v2-detail__act')
+    expect(acts).toHaveLength(4)
+    expect(wrapper.find('.v2-detail__share-btn').exists()).toBe(true)
+
+    await wrapper.find('.v2-detail__share-btn').trigger('tap')
+    await flushPromises()
+    expect(share.buildShareLink).toHaveBeenCalledWith('/v2/pages/content-detail/index?id=ct-1')
+    expect(share.copyText).toHaveBeenCalledWith('https://h5.example.test/v2/pages/content-detail/index?id=ct-1')
+    expect(taro.showToast).toHaveBeenLastCalledWith(expect.objectContaining({ title: '链接已复制' }))
+    wrapper.unmount()
+  })
+
+  it('F1-g：零计数隐藏数字（赞/评论/转发计数为 0 时不渲染数字，不显示假 0）', async () => {
+    contentApi.getContent.mockResolvedValue(content({
+      stats: { viewCount: 0, commentCount: 0, reactionCount: 0, repostCount: 0 },
+    }))
+    const wrapper = await mountPage()
+    await flushPromises()
+    expect(wrapper.findAll('.v2-detail__act-count')).toHaveLength(0)
+    // 非作者也看不到「查看赞过」入口（计数 0 时该入口本就不存在）
+    expect(wrapper.text()).not.toContain('查看赞过')
+    wrapper.unmount()
+  })
+
   it('档位设置（B7-2）：面板按 reaction.publicKinds 收敛、tap 走 reaction.primaryKind', async () => {
     contentApi.getContent.mockResolvedValue(content())
     contentApi.getForumSettingsClient.mockResolvedValue({

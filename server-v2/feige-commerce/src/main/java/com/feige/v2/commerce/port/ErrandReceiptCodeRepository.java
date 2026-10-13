@@ -17,7 +17,13 @@ public interface ErrandReceiptCodeRepository {
 
     boolean exists(long tenantId, PublicId orderId);
 
-    /** 记录一次错误尝试并推进计数/锁定（CAS）；影响行数为 0 表示并发冲突，调用方重读。 */
+    /**
+     * 记录一次错误尝试并推进计数/锁定（CAS）；影响行数为 0 表示并发冲突，调用方重读。
+     *
+     * <p>本次失败触达上限（{@code lockedUntil != null}）时实现必须<b>同时把计数清零</b>：锁定状态由
+     * {@code locked_until} 独立承载，锁定期满后应是一门新的尝试窗口。只增不清会让解锁后立刻再锁
+     * （P2-25）。
+     */
     boolean recordFailedAttempt(long tenantId, PublicId orderId, int expectedAttempts, Instant at,
                                 Instant lockedUntil, long expectVersion);
 

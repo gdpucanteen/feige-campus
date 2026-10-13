@@ -4,7 +4,6 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -14,7 +13,6 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.contracts.tenant.ActorRole;
-import com.feige.v2.identity.application.AdminPermissionCatalog.Option;
 import com.feige.v2.identity.domain.AdminRole;
 import com.feige.v2.identity.port.AccountRepository;
 import com.feige.v2.identity.port.AdminRoleRepository;
@@ -398,14 +396,5 @@ public class AdminPermissionService {
 
     private void invalidateAll() {
         cache.clear();
-    }
-
-    /** 目录按分组归并的视图数据（交付层直接映射契约 schema）。 */
-    public Map<String, List<Option>> catalogByKey() {
-        Map<String, List<Option>> byKey = new LinkedHashMap<>();
-        for (AdminPermissionCatalog.Group group : AdminPermissionCatalog.catalog()) {
-            byKey.put(group.key(), group.items());
-        }
-        return byKey;
     }
 }

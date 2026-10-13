@@ -1,8 +1,6 @@
 package com.feige.v2.commerce.application;
 
 import java.time.Instant;
-import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -11,6 +9,7 @@ import com.feige.v2.commerce.domain.errand.RiderDocument;
 import com.feige.v2.commerce.domain.errand.RiderEligibility;
 import com.feige.v2.commerce.domain.errand.RiderProfile;
 import com.feige.v2.commerce.domain.errand.RiderSelfService;
+import com.feige.v2.commerce.domain.errand.RiderServiceDay;
 import com.feige.v2.commerce.domain.errand.RiderStanding;
 import com.feige.v2.commerce.domain.support.Invariant;
 import com.feige.v2.commerce.port.ErrandOrderRepository;
@@ -146,7 +145,7 @@ public class RiderApplicationService {
     /** 契约 {@code RiderEligibility} 的可交付子集。 */
     public record EligibilityView(boolean eligible, RiderEligibility.Decision decision, List<String> reasons,
                                   List<RiderDocument.Type> submittedDocuments, String acceptedTermsVersion,
-                                  String riderTermsVersion, Instant evaluatedAt) {
+                                  String riderTermsVersion, String deniedReason, Instant evaluatedAt) {
 
         public EligibilityView {
             reasons = List.copyOf(reasons == null ? List.of() : reasons);
@@ -244,6 +243,18 @@ public class RiderApplicationService {
         for (DocumentSubmission submission : command.documents()) {
             upsertDocument(actor, submission, now);
         }
+        // P0-1 重新审核：被驳回的骑手重新提交材料即申请重新审核——清除驳回事实（三列归零），
+        // 派生态 DENIED → PENDING。clearDenial 的谓词带 denied_at IS NOT NULL，未驳回档案本就 0 行，
+        // 因此这条对非驳回态骑手是幂等空操作，不会误改其它状态。
+        Optional<RiderProfile> after = profiles.findByRider(actor.tenantId(), actor.actorId());
+        after.ifPresent(current -> {
+            if (current.qualification().denied()) {
+                if (!profiles.clearDenial(actor.tenantId(), actor.actorId(), now, current.version())) {
+                    // 重读竞态下又变化了（如管理员刚再次驳回）：交回 myEligibility 的真实状态，
+                    // 下一次重试会重新尝试清除，不在此处抛错打断材料入库。
+                }
+            }
+        });
         return myEligibility(actor);
     }
 
@@ -275,7 +286,88 @@ public class RiderApplicationService {
         return withdrawn;
     }
 
+    // ------------------------------------------------------------------ 平台半区（P0-1：审批 / 停用）
+
+    /**
+     * 管理员审批骑手：写 {@code approved_at}/{@code approved_by}，审批后派生态即 {@code ACTIVE}。
+     *
+     * <p>这是跑腿供给侧唯一能改变"待审"事实的入口（P0-1）。仓储谓词带
+     * {@code approved_at IS NULL}，所以重复审批影响 0 行——这里把它翻译成 {@code CONFLICT}
+     * 而不是"成功"：把"已审批"报成"审批成功"会让审计记下一次从未发生的审批。
+     */
+    public RiderProfileView approve(ActiveTenant admin, PublicId riderId) {
+        Objects.requireNonNull(admin, "admin");
+        Objects.requireNonNull(riderId, "riderId");
+        Instant now = time.now();
+        RiderProfile profile = requireRiderProfile(admin.tenantId(), riderId);
+        Invariant.check(!profile.qualification().approved(), ErrorCode.CONFLICT,
+                "骑手已审批，不可重复审批: " + riderId);
+        if (!profiles.setApproval(admin.tenantId(), riderId, admin.actorId(), now, profile.version())) {
+            throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("骑手档案已被并发修改（或刚被审批），请重读后重试: "
+                    + riderId);
+        }
+        // 审批落库 ⇒ 派生态当场成立（未停用的已审批档案就是 ACTIVE），不回读第二次。
+        return viewOf(profile.selfService(), RiderProfile.State.ACTIVE);
+    }
+
+    /**
+     * 管理员停用 / 解除停用骑手。{@code suspendedUntil} 为 {@code null} 即解除停用。
+     *
+     * <p>停用只能作用于已审批档案（仓储谓词同样这么收窄，这里是同一规则的提前说明，
+     * 让"待审"直接拿 409 而不是等到 SQL 影响 0 行再被翻译成乐观锁冲突）。
+     */
+    public RiderProfileView suspend(ActiveTenant admin, PublicId riderId, Instant suspendedUntil) {
+        Objects.requireNonNull(admin, "admin");
+        Objects.requireNonNull(riderId, "riderId");
+        Instant now = time.now();
+        RiderProfile profile = requireRiderProfile(admin.tenantId(), riderId);
+        Invariant.check(profile.qualification().approved(), ErrorCode.CONFLICT,
+                "待审档案不可停用，请先审批: " + riderId);
+        Invariant.check(suspendedUntil == null || suspendedUntil.isAfter(now), ErrorCode.VALIDATION_FAILED,
+                "停用截止必须晚于当前时刻（解除停用请不要传 suspendedUntil）: " + riderId);
+        if (!profiles.setSuspension(admin.tenantId(), riderId, suspendedUntil, profile.version())) {
+            throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("骑手档案已被并发修改，请重读后重试: " + riderId);
+        }
+        return viewOf(profile.selfService(),
+                suspendedUntil == null ? RiderProfile.State.ACTIVE : RiderProfile.State.SUSPENDED);
+    }
+
+    /**
+     * 管理员驳回骑手资质（P0-1）：写 {@code denied_at}/{@code denied_by}/{@code denied_reason}，
+     * 派生态 {@code PENDING → DENIED}；被驳回骑手不能接单，可在 {@code submitMyRiderEligibility}
+     * 重新提交材料触发 {@link #clearDenial} 回到 PENDING（重新审核）。
+     *
+     * <p>重复驳回、对已审批档案驳回、对已驳回档案再驳回，都由仓储谓词
+     * {@code approved_at IS NULL AND denied_at IS NULL} 挡住并翻成 409：把"已驳回"报成"驳回成功"
+     * 会让审计记下一次从未发生的驳回；把"已审批"也驳回则会和停用语义打架。
+     */
+    public RiderProfileView deny(ActiveTenant admin, PublicId riderId, String reason) {
+        Objects.requireNonNull(admin, "admin");
+        Objects.requireNonNull(riderId, "riderId");
+        Objects.requireNonNull(reason, "reason");
+        Instant now = time.now();
+        RiderProfile profile = requireRiderProfile(admin.tenantId(), riderId);
+        // 已审批档案走停用、已驳回档案走重新审核，驳回只对"还没下结论"的待审档案生效：
+        // 谓词取反后才和仓储 setDenial 的 approved_at IS NULL AND denied_at IS NULL 同口径。
+        Invariant.check(!profile.qualification().approved(), ErrorCode.CONFLICT,
+                "已审批的档案不能驳回，请改用停用: " + riderId);
+        Invariant.check(!profile.qualification().denied(), ErrorCode.CONFLICT,
+                "骑手已驳回，不可重复驳回: " + riderId);
+        if (!profiles.setDenial(admin.tenantId(), riderId, admin.actorId(), reason, now, profile.version())) {
+            throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("骑手档案已被并发修改（或刚被审批/驳回），请重读后重试: "
+                    + riderId);
+        }
+        // 驳回落库 ⇒ 派生态当场成立（未审批且已驳回即 DENIED），不回读第二次。
+        return viewOf(profile.selfService(), RiderProfile.State.DENIED);
+    }
+
     // ------------------------------------------------------------------ 私有
+
+    /** 按 (租户, 骑手) 读档案；缺行按 404 报出（管理端不需要"顺手建档"的语义）。 */
+    private RiderProfile requireRiderProfile(long tenantId, PublicId riderId) {
+        return profiles.findByRider(tenantId, riderId)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("尚无骑手档案: " + riderId));
+    }
 
     /**
      * 条款接受：没有档案行时按最低资质建档（同 {@link #updateMyProfile}），有则 CAS 只动条款列。
@@ -344,16 +436,15 @@ public class RiderApplicationService {
     /**
      * 当日已接单量：按 UTC 自然日窗口向订单事实要一个计数。
      *
-     * <p>用 UTC 而不是"学校所在时区"是有意的：{@code errand_rider_profile.active_from/active_to}
-     * 在 V1/V2 里就是按 UTC 判定的（见 {@code JooqRiderEligibility#withinServiceWindow}），
-     * 配额与它同框架才不会出现在 23:59 与 00:01 两套日期之间反复的边界。真要做本地时区，
-     * 两处必须一起改。
+     * <p>日窗口统一由 {@link RiderServiceDay} 定义（P3-31）：此前本方法自己手算了一份同样的
+     * UTC 日窗口，与抢单写路径的 {@code RiderServiceDay.containing} 各算各的。当前两份都是
+     * "UTC 零点 → 次日零点"、行为暂无分歧，但等真要换成分校本地日（须先给 {@code school} 补
+     * timezone 列）时，漏改一处就会让"我能接单吗"与"抢单时判定的配额"给出两个不同的"今天"。
+     * 判据与理由见 {@link RiderServiceDay} 的类注释（配额窗口必须与可服务时段窗口同一条时间轴）。
      */
     private int acceptedToday(ActiveTenant actor, Instant now) {
-        LocalDate today = now.atZone(ZoneOffset.UTC).toLocalDate();
-        Instant dayStart = today.atStartOfDay(ZoneOffset.UTC).toInstant();
-        Instant nextDayStart = today.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant();
-        return orders.countAcceptedBetween(actor.tenantId(), actor.actorId(), dayStart, nextDayStart);
+        RiderServiceDay day = RiderServiceDay.containing(now);
+        return orders.countAcceptedBetween(actor.tenantId(), actor.actorId(), day.from(), day.to());
     }
 
     private RiderProfileView viewOf(RiderProfile profile, Instant now) {
@@ -379,6 +470,6 @@ public class RiderApplicationService {
                 .toList();
         List<String> reasons = standing.eligible() ? List.of() : List.of(standing.describe());
         return new EligibilityView(standing.eligible(), standing.decision(), reasons, submitted, termsVersion,
-                currentTermsVersion, standing.evaluatedAt());
+                currentTermsVersion, standing.deniedReason(), standing.evaluatedAt());
     }
 }

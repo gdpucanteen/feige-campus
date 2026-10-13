@@ -106,14 +106,14 @@ export function validateAgainstLowcodeJsonSchema(
   }
   if (expected === 'object') {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-      issues.push({ code, path, message: '必须是对象' })
+      issues.push({ code, path, message: '必须是对象', messageKey: 'validationMsgs.jsonSchemaMustBeObject'})
       return
     }
     const record = value as Record<string, unknown>
     if (schema.required) {
       for (const key of schema.required) {
         if (record[key] === undefined) {
-          issues.push({ code, path: path ? `${path}.${key}` : key, message: `必填字段 "${key}" 缺失` })
+          issues.push({ code, path: path ? `${path}.${key}` : key, message: `必填字段 "${key}" 缺失`, messageKey: 'validationMsgs.jsonSchemaRequiredMissing', messageParams: { field: key }})
         }
       }
     }
@@ -121,12 +121,12 @@ export function validateAgainstLowcodeJsonSchema(
     if (schema.additionalProperties === false && schema.properties) {
       for (const key of keys) {
         if (!(key in schema.properties)) {
-          issues.push({ code, path: path ? `${path}.${key}` : key, message: `字段 "${key}" 不在该组件 props 白名单内` })
+          issues.push({ code, path: path ? `${path}.${key}` : key, message: `字段 "${key}" 不在该组件 props 白名单内`, messageKey: 'validationMsgs.jsonSchemaFieldNotAllowed', messageParams: { field: key }})
         }
       }
     }
     if (schema.maxProperties !== undefined && keys.length > schema.maxProperties) {
-      issues.push({ code, path, message: `最多 ${schema.maxProperties} 个字段` })
+      issues.push({ code, path, message: `最多 ${schema.maxProperties} 个字段`, messageKey: 'validationMsgs.jsonSchemaMaxProperties', messageParams: { max: schema.maxProperties }})
     }
     if (schema.properties) {
       for (const [key, child] of Object.entries(schema.properties)) {
@@ -139,11 +139,11 @@ export function validateAgainstLowcodeJsonSchema(
   }
   if (expected === 'array') {
     if (!Array.isArray(value)) {
-      issues.push({ code, path, message: '必须是数组' })
+      issues.push({ code, path, message: '必须是数组', messageKey: 'validationMsgs.jsonSchemaMustBeArray'})
       return
     }
     if (schema.maxItems !== undefined && value.length > schema.maxItems) {
-      issues.push({ code, path, message: `最多 ${schema.maxItems} 项` })
+      issues.push({ code, path, message: `最多 ${schema.maxItems} 项`, messageKey: 'validationMsgs.jsonSchemaMaxItems', messageParams: { max: schema.maxItems }})
     }
     if (schema.items) {
       value.forEach((item, i) => validateAgainstLowcodeJsonSchema(item, schema.items!, `${path}[${i}]`, issues, code))
@@ -152,33 +152,33 @@ export function validateAgainstLowcodeJsonSchema(
   }
   if (expected === 'string') {
     if (typeof value !== 'string') {
-      issues.push({ code, path, message: '必须是字符串' })
+      issues.push({ code, path, message: '必须是字符串', messageKey: 'validationMsgs.jsonSchemaMustBeString'})
       return
     }
     if (schema.minLength !== undefined && value.length < schema.minLength) {
-      issues.push({ code, path, message: `长度不得小于 ${schema.minLength}` })
+      issues.push({ code, path, message: `长度不得小于 ${schema.minLength}`, messageKey: 'validationMsgs.jsonSchemaMinLength', messageParams: { min: schema.minLength }})
     }
     if (schema.maxLength !== undefined && value.length > schema.maxLength) {
-      issues.push({ code, path, message: `长度不得超过 ${schema.maxLength}` })
+      issues.push({ code, path, message: `长度不得超过 ${schema.maxLength}`, messageKey: 'validationMsgs.jsonSchemaMaxLength', messageParams: { max: schema.maxLength }})
     }
   } else if (expected === 'number') {
     if (typeof value !== 'number' || !Number.isFinite(value)) {
-      issues.push({ code, path, message: '必须是有限数字' })
+      issues.push({ code, path, message: '必须是有限数字', messageKey: 'validationMsgs.jsonSchemaMustBeNumber'})
       return
     }
     if (schema.minimum !== undefined && value < schema.minimum) {
-      issues.push({ code, path, message: `不得小于 ${schema.minimum}` })
+      issues.push({ code, path, message: `不得小于 ${schema.minimum}`, messageKey: 'validationMsgs.jsonSchemaMinimum', messageParams: { min: schema.minimum }})
     }
     if (schema.maximum !== undefined && value > schema.maximum) {
-      issues.push({ code, path, message: `不得大于 ${schema.maximum}` })
+      issues.push({ code, path, message: `不得大于 ${schema.maximum}`, messageKey: 'validationMsgs.jsonSchemaMaximum', messageParams: { max: schema.maximum }})
     }
   } else if (expected === 'boolean') {
     if (typeof value !== 'boolean') {
-      issues.push({ code, path, message: '必须是布尔值' })
+      issues.push({ code, path, message: '必须是布尔值', messageKey: 'validationMsgs.jsonSchemaMustBeBoolean'})
     }
   }
   if (schema.enum && !schema.enum.includes(value as string | number)) {
-    issues.push({ code, path, message: `必须是 ${schema.enum.join('/')}` })
+    issues.push({ code, path, message: `必须是 ${schema.enum.join('/')}`, messageKey: 'validationMsgs.jsonSchemaEnum', messageParams: { values: schema.enum.join('/') }})
   }
 }
 
@@ -714,26 +714,26 @@ export function checkSchemaAgainstRegistry(
     if (typeof view.componentType === 'string') nodeById.set(String((node as { id: unknown }).id), view)
     const resolution = resolveComponent(view.componentType, view.componentVersion, registry)
     if (resolution.status === 'unknown-type') {
-      blocking.push({ code: 'COMPONENT_NOT_REGISTERED', path: `${p}.componentType`, message: `组件 "${String(view.componentType)}" 未在注册表登记` })
+      blocking.push({ code: 'COMPONENT_NOT_REGISTERED', path: `${p}.componentType`, message: `组件 "${String(view.componentType)}" 未在注册表登记`, messageKey: 'validationMsgs.componentNotRegistered', messageParams: { type: String(view.componentType) }})
       return
     }
     if (resolution.status === 'version-incompatible') {
-      blocking.push({ code: 'COMPONENT_VERSION_INCOMPATIBLE', path: `${p}.componentVersion`, message: `请求 ${String(view.componentVersion)} 与注册表 ${resolution.registeredVersion} 不兼容（主版本一致且注册表 ≥ 请求）` })
+      blocking.push({ code: 'COMPONENT_VERSION_INCOMPATIBLE', path: `${p}.componentVersion`, message: `请求 ${String(view.componentVersion)} 与注册表 ${resolution.registeredVersion} 不兼容（主版本一致且注册表 ≥ 请求）`, messageKey: 'validationMsgs.componentVersionIncompatible', messageParams: { requested: String(view.componentVersion), registered: resolution.registeredVersion }})
       return
     }
     const manifest = resolution.manifest
     for (const target of schema.target ?? []) {
       if (!manifest.supportedTargets.includes(target)) {
         if (manifest.securityClass === 'business') {
-          blocking.push({ code: 'COMPONENT_TARGET_UNSUPPORTED', path: `${p}`, message: `业务组件 "${manifest.componentType}" 不支持端 ${target}，且不允许以 fallback 顶替业务入口` })
+          blocking.push({ code: 'COMPONENT_TARGET_UNSUPPORTED', path: `${p}`, message: `业务组件 "${manifest.componentType}" 不支持端 ${target}，且不允许以 fallback 顶替业务入口`, messageKey: 'validationMsgs.componentTargetUnsupported', messageParams: { type: manifest.componentType, target }})
         } else {
-          advisories.push({ code: 'COMPONENT_TARGET_FALLBACK', path: `${p}`, message: `组件 "${manifest.componentType}" 在端 ${target} 将按 fallback（${manifest.fallback.mode}）渲染` })
+          advisories.push({ code: 'COMPONENT_TARGET_FALLBACK', path: `${p}`, message: `组件 "${manifest.componentType}" 在端 ${target} 将按 fallback（${manifest.fallback.mode}）渲染`, messageKey: 'validationMsgs.componentTargetFallback', messageParams: { type: manifest.componentType, target, mode: manifest.fallback.mode }})
         }
       }
     }
     for (const [ei, event] of (view.events ?? []).entries()) {
       if (!manifest.eventSchema.some((e) => e.event === event.event)) {
-        blocking.push({ code: 'EVENT_NOT_ALLOWED', path: `${p}.events[${ei}]`, message: `组件 "${manifest.componentType}" 未声明事件 ${event.event}` })
+        blocking.push({ code: 'EVENT_NOT_ALLOWED', path: `${p}.events[${ei}]`, message: `组件 "${manifest.componentType}" 未声明事件 ${event.event}`, messageKey: 'validationMsgs.eventNotAllowed', messageParams: { type: manifest.componentType, event: event.event }})
       }
     }
     const propsIssues: LowcodeSchemaIssue[] = []
@@ -749,7 +749,7 @@ export function checkSchemaAgainstRegistry(
     // 3.1 children：只有声明 supportsChildren 的容器类组件可携带子节点；放行后递归校验子树
     if (view.nodes !== undefined && (!Array.isArray(view.nodes) || view.nodes.length > 0 || manifest.supportsChildren === true)) {
       if (manifest.supportsChildren !== true) {
-        blocking.push({ code: 'COMPONENT_CHILDREN_FORBIDDEN', path: `${p}.nodes`, message: `组件 "${manifest.componentType}" 不支持子节点（nodes 仅容器类组件可携带）` })
+        blocking.push({ code: 'COMPONENT_CHILDREN_FORBIDDEN', path: `${p}.nodes`, message: `组件 "${manifest.componentType}" 不支持子节点（nodes 仅容器类组件可携带）`, messageKey: 'validationMsgs.childrenForbidden', messageParams: { type: manifest.componentType }})
         return
       }
       for (const [ci, child] of (view.nodes as readonly unknown[]).entries()) {
@@ -772,12 +772,12 @@ export function checkSchemaAgainstRegistry(
     if (resolution.status !== 'ok') continue
     const manifest = resolution.manifest
     if (!manifest.dataBindingSchema) {
-      blocking.push({ code: 'DATA_BINDING_NOT_ALLOWED', path: `${p}`, message: `组件 "${manifest.componentType}" 未声明数据绑定能力` })
+      blocking.push({ code: 'DATA_BINDING_NOT_ALLOWED', path: `${p}`, message: `组件 "${manifest.componentType}" 未声明数据绑定能力`, messageKey: 'validationMsgs.dataBindingNotAllowed', messageParams: { type: manifest.componentType }})
       continue
     }
     for (const [mi, mapping] of ((binding.fieldMapping ?? []) as readonly { from: string; to: string }[]).entries()) {
       if (!bindingTargetAllowed(manifest, String(mapping.to))) {
-        blocking.push({ code: 'DATA_BINDING_TARGET_INVALID', path: `${p}.fieldMapping[${mi}].to`, message: `写入目标 "${String(mapping.to)}" 不在组件声明的绑定面 [${manifest.dataBindingSchema.fieldMappingTargets.join(', ')}] 内` })
+        blocking.push({ code: 'DATA_BINDING_TARGET_INVALID', path: `${p}.fieldMapping[${mi}].to`, message: `写入目标 "${String(mapping.to)}" 不在组件声明的绑定面 [${manifest.dataBindingSchema.fieldMappingTargets.join(', ')}] 内`, messageKey: 'validationMsgs.dataBindingTargetInvalid', messageParams: { target: String(mapping.to), targets: manifest.dataBindingSchema.fieldMappingTargets.join(', ') }})
       }
     }
   }

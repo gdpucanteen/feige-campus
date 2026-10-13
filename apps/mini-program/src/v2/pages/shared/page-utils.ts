@@ -88,6 +88,25 @@ export function formatMoney(amountMinor: number, currency = 'CNY'): string {
 }
 
 /**
+ * 用户输入的"元"字符串 → `*Minor`（分）整数。按字符串分段取整数位与小数位，
+ * 不做 `Number(yuan) * 100`——那是把浮点放进金额里，`1.005`、`2.675` 这类两位以上
+ * 输入会被二进制浮点先舍成 `100.4999…`，与后端 `HALF_UP` 的口径差出一分。
+ *
+ * 返回 `null` 表示输入不合法（非数字、超过两位小数、非正、或整数值已超出可精确表示的范围）。
+ * 上限只按"能不能精确表示"卡，业务限额（单笔/单日充值上限）由服务端裁决，客户端不代拟。
+ */
+export function parseYuanToMinor(input: string): number | null {
+  const text = String(input ?? '').trim()
+  const matched = /^(0|[1-9]\d*)(?:\.(\d{1,2}))?$/.exec(text)
+  if (!matched) return null
+  const integerYuan = matched[1]
+  const cents = (matched[2] ?? '0').padEnd(2, '0')
+  const minor = Number(integerYuan) * 100 + Number(cents)
+  if (!Number.isSafeInteger(minor) || minor <= 0) return null
+  return minor
+}
+
+/**
  * RFC3339（UTC / 带时区偏移）→ 本地时区 `YYYY-MM-DD HH:mm`。
  * 契约时间统一为带时区的 date-time，必须换算到用户本地时区而不是截断字符串
  * （直接截断会让东八区用户看到慢 8 小时的时间）。无法解析的输入如实返回空串。

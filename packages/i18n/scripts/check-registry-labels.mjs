@@ -121,7 +121,7 @@ function check(what, ok, detail) {
     set(`templateDescs.${item.id}`, desc)
     counted += 1
   }
-  check('模板 displayName/description', counted === 3, `抽到 ${counted} 条（期望 3）`)
+  check('模板 displayName/description', counted === 6, `抽到 ${counted} 条（期望 6）`)
 }
 
 // ---------- 5. 样式：styleLabels.<key> / styleHints.<key>（有 hint 的才要 hint 键） ----------

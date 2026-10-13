@@ -27,6 +27,7 @@ import {
 } from '../../../../../../../packages/api-contract/src/lowcode/page-schema-v3'
 import { instantiateTemplate, type LowcodeTemplateInstantiateOptions } from '../../../../../../../packages/api-contract/src/lowcode/templates'
 import { defaultPropsFor } from '../panel'
+import { multiSelectGeometry } from '../context-menu'
 
 type LowcodePageSchemaV3 = components['schemas']['LowcodePageSchemaV3']
 type LowcodeComponentNode = components['schemas']['LowcodeComponentNode']
@@ -39,6 +40,9 @@ export interface LowcodeValidationReport {
   errors: LowcodeSchemaIssue[]
   warnings: LowcodeSchemaIssue[]
 }
+
+/** 对齐轴：水平/垂直的四个边 + 两个居中。 */
+export type LowcodeAlignAxis = 'left' | 'right' | 'top' | 'bottom' | 'center-h' | 'center-v'
 
 export interface LowcodePageMetaPatch {
   title?: string
@@ -150,10 +154,33 @@ function findNodeSlot(nodes: LowcodeComponentNode[], nodeId: string): NodeSlot |
   return null
 }
 
+/** 携带**直接父级 id** 的节点定位：多选对齐/分布需要"同父"判定，仅靠 parentArray 引用不够。 */
+interface LocatedNode {
+  node: LowcodeComponentNode
+  parentArray: LowcodeComponentNode[]
+  index: number
+  /** 直接父级：区域 id（顶层节点）或容器节点 id（嵌套节点）。 */
+  parentId: string
+}
+
+function locateNodeDeep(nodes: LowcodeComponentNode[], parentId: string, nodeId: string): LocatedNode | null {
+  for (const [index, node] of nodes.entries()) {
+    if (String(node.id) === nodeId) return { node, parentArray: nodes, index, parentId }
+    if (Array.isArray(node.nodes)) {
+      const found = locateNodeDeep(node.nodes, String(node.id), nodeId)
+      if (found) return found
+    }
+  }
+  return null
+}
+
 export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
   const page = ref<LowcodePageSchemaV3 | null>(initial ? clonePage(initial) : null)
   const selectedRegionId = ref<string | null>(null)
   const selectedNodeId = ref<string | null>(null)
+  // 多选集合（Figma 式）：`selectedNodeId` 恒为集合末位（主选中，属性面板/面包屑读它），
+  // 二者由 setPrimarySelection / selectNode 统一维护，外部不得单独改写集合以免主选中失联。
+  const selectedNodeIds = ref<string[]>([])
   const dirty = ref(false)
   const history = ref<LowcodePageSchemaV3[]>([])
   const future = ref<LowcodePageSchemaV3[]>([])
@@ -166,10 +193,18 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
   // 最近一次保存/载入/实例化时的文档对象：COW 保证快照不可变，撤销穿越时按引用比对
   let savedSnapshot: LowcodePageSchemaV3 | null = page.value
 
+  /**
+   * @param mutate 直接改写 draft；draft 与改动前文档**值相等**（`sameJsonValue`）即视为"什么都没改"——
+   *   目标不可达的失败路径、值未变化的写入都不会入历史、不置脏。
+   *   这样无需让每个 mutate 显式 return false：基于"文档到底变没变"判据，覆盖所有调用点，
+   *   也顺带修掉了"值未变化仍点亮未保存"（如 updatePageMeta 无幂等守卫）的同类缺陷。
+   */
   function commit(mutate: (draft: LowcodePageSchemaV3) => void, coalesceKey?: string, label?: HistoryStepLabel): void {
     if (!page.value) return
-    const draft = cloneDocForEdit(page.value)
+    const before = page.value
+    const draft = cloneDocForEdit(before)
     mutate(draft)
+    if (sameJsonValue(draft, before)) return
     if (coalesceKey !== undefined && coalesceKey === lastCoalesceKey) {
       page.value = draft
       dirty.value = true
@@ -206,10 +241,23 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
     return out
   })
 
+  /**
+   * 单选收敛点：同时维护多选集合与主选中。
+   * 内部所有"选中某个新节点/清空选中"的路径都必须经此，否则集合与主选中会失联
+   * （属性面板读主选中、批量操作读集合，两者不一致时会删除/对齐到错误的节点）。
+   */
+  function setPrimarySelection(nodeId: string | null): void {
+    selectedNodeIds.value = nodeId === null ? [] : [nodeId]
+    selectedNodeId.value = nodeId
+  }
+
   /** 选中节点在当前文档中已不存在（撤销穿越/历史跳转/载入）时清除，避免属性面板错位。 */
   function pruneSelection(): void {
-    if (!selectedNodeId.value) return
-    if (!locateNode(selectedNodeId.value)) selectedNodeId.value = null
+    const alive = selectedNodeIds.value.filter((id) => locateNode(id) !== null)
+    if (alive.length !== selectedNodeIds.value.length) selectedNodeIds.value = alive
+    if (selectedNodeId.value && !locateNode(selectedNodeId.value)) {
+      selectedNodeId.value = alive.length > 0 ? alive[alive.length - 1]! : null
+    }
   }
 
   function syncDirtyFromHistory(): void {
@@ -273,23 +321,26 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
     savedSnapshot = page.value
     dirty.value = false
     selectedRegionId.value = page.value.regions[0]?.id ?? null
-    selectedNodeId.value = null
+    setPrimarySelection(null)
   }
 
-  function locateNode(nodeId: string): { node: LowcodeComponentNode; parentArray: LowcodeComponentNode[]; index: number } | null {
+  function locateNode(nodeId: string): LocatedNode | null {
     if (!page.value) return null
     for (const region of page.value.regions) {
-      const found = findNodeSlot(region.nodes, nodeId)
-      if (found) return { node: found.node, parentArray: found.array, index: found.index }
+      const found = locateNodeDeep(region.nodes, region.id, nodeId)
+      if (found) return found
     }
     return null
   }
 
-  function uniqueNodeId(draft: LowcodePageSchemaV3, componentType: string): string {
+  /** @param reserved 调用方已在本轮生成、尚未写回 draft 的 id 集（子树重生成时累积）。
+   *  不看它 ⇒ 复制含**同类型兄弟**的子树时，两次调用都基于同一份 draft 算出同一个 id（同层重复）。 */
+  function uniqueNodeId(draft: LowcodePageSchemaV3, componentType: string, reserved?: ReadonlySet<string>): string {
     const taken = new Set<string>()
     for (const region of draft.regions) {
       forEachNodeDeep(region.nodes, (node) => taken.add(String(node.id)))
     }
+    if (reserved) for (const id of reserved) taken.add(id)
     if (!taken.has(componentType)) return componentType
     let seq = 2
     while (taken.has(`${componentType}-${seq}`)) seq += 1
@@ -297,11 +348,17 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
   }
 
   /** 子树 id 全量重生成（跨文档粘贴/容器复制共用）：逐节点换新 id，结构深拷贝。
-   *  容器复制若沿用子节点原 id，文档内出现两个同 id 节点——选中/定位/校验全部错乱。 */
-  function regenSubtreeIds(node: LowcodeComponentNode, draft: LowcodePageSchemaV3): LowcodeComponentNode {
+   *  容器复制若沿用子节点原 id，文档内出现两个同 id 节点——选中/定位/校验全部错乱。
+   *  `reserved` 累积本轮已生成 id：同层同类型兄弟否则会撞成同一个 id（2026-10-14 回归修复）。 */
+  function regenSubtreeIds(
+    node: LowcodeComponentNode,
+    draft: LowcodePageSchemaV3,
+    reserved: Set<string> = new Set<string>(),
+  ): LowcodeComponentNode {
     const copy = JSON.parse(JSON.stringify(node)) as LowcodeComponentNode
-    copy.id = uniqueNodeId(draft, node.componentType)
-    if (Array.isArray(copy.nodes)) copy.nodes = copy.nodes.map((child) => regenSubtreeIds(child, draft))
+    copy.id = uniqueNodeId(draft, node.componentType, reserved)
+    reserved.add(String(copy.id))
+    if (Array.isArray(copy.nodes)) copy.nodes = copy.nodes.map((child) => regenSubtreeIds(child, draft, reserved))
     return copy
   }
 
@@ -353,7 +410,7 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
       else targetArray.push(node)
     }, undefined, stepLabel('historySteps.insert', `插入 ${componentType}`, { type: componentType }))
     if (createdId) {
-      selectedNodeId.value = createdId
+      setPrimarySelection(createdId)
       if (!parentNodeId) selectedRegionId.value = targetRegionId
     }
     return { ok: createdId !== '', message: createdId ? `已插入 ${createdId}` : '插入失败：目标不存在', code: createdId ? 'messages.inserted' : 'messages.insertFailed', params: createdId ? { id: createdId } : undefined }
@@ -422,7 +479,7 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
       pastedId = pasted.id
     }, undefined, STEP_LABEL.paste)
     if (pastedId) {
-      selectedNodeId.value = pastedId
+      setPrimarySelection(pastedId)
       if (!targetParentId) selectedRegionId.value = resolvedRegionId
     }
     return {
@@ -437,12 +494,27 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
       for (const region of draft.regions) {
         const slot = findNodeSlot(region.nodes, nodeId)
         if (slot) {
+          // 收集被删子树全部节点 id：容器内子节点若有数据绑定，删除容器也会一并悬垂。
+          // 页面级 dataBindings 按 targetNodeId 指向节点，删除节点必须同步剪除指向它的绑定，
+          // 否则留下悬垂引用——下一次保存/校验会以 DATA_BINDING_TARGET_UNKNOWN 把人挡住，且编辑器不会自动清理。
+          const removedIds = new Set<string>()
+          forEachNodeDeep([slot.node], (n) => removedIds.add(String(n.id)))
           slot.array.splice(slot.index, 1)
+          if (draft.dataBindings && removedIds.size > 0) {
+            draft.dataBindings = (draft.dataBindings as LowcodeDataBinding[])
+              .filter((b) => !removedIds.has(String(b.targetNodeId)))
+          }
           return
         }
       }
     }, undefined, STEP_LABEL.remove)
-    if (selectedNodeId.value === nodeId) selectedNodeId.value = null
+    // 选中态清理：多选集合与主选中都要摘掉被删节点。
+    // 主选中可能由外部直接写入（历史调用点/测试），故两条判据都查，不依赖集合一定包含它。
+    const remaining = selectedNodeIds.value.filter((id) => id !== nodeId)
+    if (remaining.length !== selectedNodeIds.value.length) selectedNodeIds.value = remaining
+    if (selectedNodeId.value === nodeId) {
+      selectedNodeId.value = remaining.length > 0 ? remaining[remaining.length - 1]! : null
+    }
   }
 
   /** 复制节点：副本紧随原节点之后并**接管选中态**（复制后用户紧接着改文案/拖位是主路径）。
@@ -470,7 +542,7 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
         return
       }
     }, undefined, STEP_LABEL.duplicate)
-    if (duplicatedId) selectedNodeId.value = duplicatedId
+    if (duplicatedId) setPrimarySelection(duplicatedId)
   }
 
   function moveNode(nodeId: string, delta: -1 | 1): void {
@@ -570,7 +642,7 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
       inserted = true
     }, undefined, STEP_LABEL.move)
     if (inserted) {
-      selectedNodeId.value = nodeId
+      setPrimarySelection(nodeId)
       if (targetWasRegion) selectedRegionId.value = targetId
     }
     return inserted
@@ -706,9 +778,13 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
 
   function actionReferencedIn(doc: LowcodePageSchemaV3, actionId: string): boolean {
     for (const region of doc.regions) {
-      for (const node of region.nodes) {
-        if ((node.events ?? []).some((e) => String(e.actionId) === actionId)) return true
-      }
+      // 递归整棵子树：旧实现只扫 region.nodes 顶层，容器内的子节点事件引用会被漏检，
+      // 导致"被容器内按钮事件引用的动作"仍可被删除——回归点见 useLowcodeDocument.spec 同名用例。
+      let hit = false
+      forEachNodeDeep(region.nodes, (node) => {
+        if ((node.events ?? []).some((e) => String(e.actionId) === actionId)) hit = true
+      })
+      if (hit) return true
     }
     for (const action of doc.actions ?? []) {
       if (action.actionType === 'login-gate' && String((action.config as Record<string, unknown>).continueActionId) === actionId) return true
@@ -897,6 +973,247 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
     return locateNode(selectedNodeId.value)?.node ?? null
   })
 
+  // ---------- 多选、几何对齐/分布与批量操作（对标 Figma / Webflow 的多选动线） ----------
+
+  /** 选中节点：additive=true 为加选（重复命中即反选，Figma 的 Ctrl/Shift 点选语义）。 */
+  function selectNode(nodeId: string, additive = false): void {
+    if (!locateNode(nodeId)) return
+    if (!additive) {
+      setPrimarySelection(nodeId)
+      return
+    }
+    const next = selectedNodeIds.value.includes(nodeId)
+      ? selectedNodeIds.value.filter((id) => id !== nodeId)
+      : [...selectedNodeIds.value, nodeId]
+    selectedNodeIds.value = next
+    selectedNodeId.value = next.length > 0 ? next[next.length - 1]! : null
+  }
+
+  function clearSelection(): void {
+    setPrimarySelection(null)
+  }
+
+  /** 全选（当前页面所有节点，深度优先顺序）。 */
+  function selectAll(): void {
+    if (!page.value) return
+    const ids: string[] = []
+    for (const region of page.value.regions) forEachNodeDeep(region.nodes, (node) => ids.push(String(node.id)))
+    selectedNodeIds.value = ids
+    selectedNodeId.value = ids.length > 0 ? ids[ids.length - 1]! : null
+  }
+
+  /** 同级上下界：上下文菜单据此决定「上移/下移/置顶/置底」是否可用。 */
+  function siblingBounds(nodeId: string): { canMoveUp: boolean; canMoveDown: boolean } {
+    const located = locateNode(nodeId)
+    if (!located) return { canMoveUp: false, canMoveDown: false }
+    return {
+      canMoveUp: located.index > 0,
+      canMoveDown: located.index < located.parentArray.length - 1,
+    }
+  }
+
+  /** 直接父级信息：parentIsRegion 决定「选中父级」在菜单里是否指向容器节点。 */
+  function nodeParentInfo(nodeId: string): { parentId: string; parentIsRegion: boolean } | null {
+    const located = locateNode(nodeId)
+    if (!located) return null
+    const parentIsRegion = (page.value?.regions ?? []).some((region) => region.id === located.parentId)
+    return { parentId: located.parentId, parentIsRegion }
+  }
+
+  /** 读取长度样式（数字 / 数字串 / {value,unit}）的数值部分；读不出返回 null。 */
+  function readLength(value: unknown): number | null {
+    if (typeof value === 'number' && Number.isFinite(value)) return value
+    if (typeof value === 'string') {
+      const parsed = Number.parseFloat(value)
+      return Number.isFinite(parsed) ? parsed : null
+    }
+    if (typeof value === 'object' && value !== null) {
+      const inner = (value as { value?: unknown }).value
+      if (typeof inner === 'number' && Number.isFinite(inner)) return inner
+    }
+    return null
+  }
+
+  interface SelectionGeometryEntry {
+    id: string
+    parentId: string
+    /** left/top 均可读 = 参与几何运算（自由定位子集）。 */
+    absolute: boolean
+    left: number
+    top: number
+    width: number
+    height: number
+  }
+
+  /**
+   * 选区几何：对齐/分布只对「同父 + left/top 可读」的子集成立（混合父级无明确语义）。
+   * `absolute` 为 false 的节点不参与运算，但仍计入 `count`——能力位据此整组禁用，
+   * 而不是悄悄只对齐其中一部分（那会让运营以为"对齐坏了"）。
+   */
+  const selectionGeometry = computed(() => {
+    const entries: SelectionGeometryEntry[] = selectedNodeIds.value.map((id) => {
+      const located = locateNode(id)
+      const style = (located?.node.style ?? {}) as Record<string, unknown>
+      const left = readLength(style.left)
+      const top = readLength(style.top)
+      return {
+        id,
+        parentId: located?.parentId ?? '',
+        absolute: left !== null && top !== null,
+        left: left ?? 0,
+        top: top ?? 0,
+        width: readLength(style.width) ?? 0,
+        height: readLength(style.height) ?? 0,
+      }
+    })
+    const flags = multiSelectGeometry(entries.map((e) => ({ parentId: e.parentId, absolute: e.absolute })))
+    return { count: selectedNodeIds.value.length, entries, ...flags }
+  })
+
+  /** 草稿内的节点槽位定位（写路径用；`locateNode` 只读当前 page）。 */
+  function findSlotInDraft(draft: LowcodePageSchemaV3, nodeId: string): NodeSlot | null {
+    for (const region of draft.regions) {
+      const slot = findNodeSlot(region.nodes, nodeId)
+      if (slot) return slot
+    }
+    return null
+  }
+
+  /** 批量写样式（一次提交 = 单条撤销记录）；patch 值为 undefined 表示该轴不动。 */
+  function applyStylePatches(
+    patches: ReadonlyMap<string, { left?: number; top?: number }>,
+    label: HistoryStepLabel,
+  ): boolean {
+    if (patches.size === 0) return false
+    commit((draft) => {
+      for (const [id, patch] of patches) {
+        const slot = findSlotInDraft(draft, id)
+        if (!slot) continue
+        const style: Record<string, unknown> = { ...(slot.node.style as Record<string, unknown> | undefined) }
+        if (patch.left !== undefined) style.left = patch.left
+        if (patch.top !== undefined) style.top = patch.top
+        slot.array[slot.index] = { ...slot.node, style }
+      }
+    }, undefined, label)
+    return true
+  }
+
+  /** 几何子集 + 同父守卫：不满足时返回 null（不产生空撤销记录）。 */
+  function geometrySiblings(): SelectionGeometryEntry[] | null {
+    const eligible = selectionGeometry.value.entries.filter((entry) => entry.absolute)
+    if (eligible.length < 2) return null
+    const parent = eligible[0]!.parentId
+    if (!eligible.every((entry) => entry.parentId === parent)) return null
+    return eligible
+  }
+
+  /** 对齐选中节点（仅同父绝对定位子集）：一次提交完成。返回是否真的产生变更。 */
+  function alignSelected(axis: LowcodeAlignAxis): boolean {
+    const entries = geometrySiblings()
+    if (!entries) return false
+    const minLeft = Math.min(...entries.map((e) => e.left))
+    const maxRight = Math.max(...entries.map((e) => e.left + e.width))
+    const minTop = Math.min(...entries.map((e) => e.top))
+    const maxBottom = Math.max(...entries.map((e) => e.top + e.height))
+    const patches = new Map<string, { left?: number; top?: number }>()
+    for (const entry of entries) {
+      let next: { left?: number; top?: number }
+      switch (axis) {
+        case 'left': next = { left: minLeft }; break
+        case 'right': next = { left: maxRight - entry.width }; break
+        case 'top': next = { top: minTop }; break
+        case 'bottom': next = { top: maxBottom - entry.height }; break
+        case 'center-h': next = { left: (minLeft + maxRight) / 2 - entry.width / 2 }; break
+        default: next = { top: (minTop + maxBottom) / 2 - entry.height / 2 }
+      }
+      const changed = (next.left !== undefined && Math.abs(next.left - entry.left) > 1e-6)
+        || (next.top !== undefined && Math.abs(next.top - entry.top) > 1e-6)
+      if (changed) patches.set(entry.id, next)
+    }
+    return applyStylePatches(patches, stepLabel('historySteps.align', `对齐 ${axis}`, { axis }))
+  }
+
+  /** 等距分布（≥3 个同父绝对定位节点）：首尾不动，中间节点按锚点均分。 */
+  function distributeSelected(axis: 'h' | 'v'): boolean {
+    const entries = geometrySiblings()
+    if (!entries || entries.length < 3) return false
+    const sorted = [...entries].sort((a, b) => (axis === 'h' ? a.left - b.left : a.top - b.top))
+    const first = sorted[0]!
+    const last = sorted[sorted.length - 1]!
+    const span = axis === 'h' ? last.left - first.left : last.top - first.top
+    const step = span / (sorted.length - 1)
+    const patches = new Map<string, { left?: number; top?: number }>()
+    sorted.forEach((entry, index) => {
+      if (index === 0 || index === sorted.length - 1) return
+      const value = (axis === 'h' ? first.left : first.top) + step * index
+      const current = axis === 'h' ? entry.left : entry.top
+      if (Math.abs(value - current) <= 1e-6) return
+      patches.set(entry.id, axis === 'h' ? { left: value } : { top: value })
+    })
+    return applyStylePatches(patches, stepLabel('historySteps.distribute', `分布 ${axis}`, { axis }))
+  }
+
+  /** 方向键微调：对选区中 left/top 可读的节点逐点偏移（不强制同父，符合"移动选中项"直觉）。 */
+  function nudgeSelected(dx: number, dy: number): boolean {
+    if (dx === 0 && dy === 0) return false
+    const eligible = selectionGeometry.value.entries.filter((entry) => entry.absolute)
+    if (eligible.length === 0) return false
+    const patches = new Map<string, { left?: number; top?: number }>()
+    for (const entry of eligible) patches.set(entry.id, { left: entry.left + dx, top: entry.top + dy })
+    return applyStylePatches(patches, stepLabel('historySteps.nudge', `微调 ${dx},${dy}`, { dx, dy }))
+  }
+
+  /** 批量删除选中节点：一次提交；同步剪除指向被删子树的悬垂数据绑定。 */
+  function removeSelected(): boolean {
+    const ids = [...selectedNodeIds.value]
+    if (ids.length === 0) return false
+    commit((draft) => {
+      const removed = new Set<string>()
+      for (const id of ids) {
+        const slot = findSlotInDraft(draft, id)
+        if (!slot) continue
+        forEachNodeDeep([slot.node], (node) => removed.add(String(node.id)))
+        slot.array.splice(slot.index, 1)
+      }
+      if (draft.dataBindings && removed.size > 0) {
+        draft.dataBindings = (draft.dataBindings as LowcodeDataBinding[])
+          .filter((binding) => !removed.has(String(binding.targetNodeId)))
+      }
+    }, undefined, stepLabel('historySteps.removeMany', `删除 ${ids.length} 个节点`, { n: ids.length }))
+    clearSelection()
+    return true
+  }
+
+  /** 批量复制选中节点：每个副本紧随其源之后；选区接管全部副本。 */
+  function duplicateSelected(): boolean {
+    const ids = [...selectedNodeIds.value]
+    if (ids.length === 0) return false
+    const created: string[] = []
+    commit((draft) => {
+      for (const id of ids) {
+        const slot = findSlotInDraft(draft, id)
+        if (!slot) continue
+        const taken = new Set<string>()
+        for (const region of draft.regions) forEachNodeDeep(region.nodes, (node) => taken.add(String(node.id)))
+        let candidate = `${String(slot.node.id)}-copy`
+        let seq = 2
+        while (taken.has(candidate)) {
+          candidate = `${String(slot.node.id)}-copy-${seq}`
+          seq += 1
+        }
+        const copy = regenSubtreeIds(slot.node, draft)
+        copy.id = candidate
+        slot.array.splice(slot.index + 1, 0, copy)
+        created.push(candidate)
+      }
+    }, undefined, stepLabel('historySteps.duplicateMany', `复制 ${ids.length} 个节点`, { n: ids.length }))
+    if (created.length > 0) {
+      selectedNodeIds.value = created
+      selectedNodeId.value = created[created.length - 1]!
+    }
+    return created.length > 0
+  }
+
   interface NodeSummaryNode {
     id: string
     componentType: string
@@ -958,7 +1275,7 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
     savedSnapshot = page.value
     dirty.value = false
     selectedRegionId.value = page.value.regions[0]?.id ?? null
-    selectedNodeId.value = null
+    setPrimarySelection(null)
     return { ok: true, message: '草稿已载入', code: 'messages.draftLoaded' }
   }
 
@@ -967,7 +1284,9 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
     dirty,
     selectedRegionId,
     selectedNodeId,
+    selectedNodeIds,
     selectedNode,
+    selectionGeometry,
     nodeSummaries,
     validationReport,
     byteSize,
@@ -976,6 +1295,16 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
     historyEntries,
     restoreTo,
     locateNode,
+    selectNode,
+    clearSelection,
+    selectAll,
+    siblingBounds,
+    nodeParentInfo,
+    alignSelected,
+    distributeSelected,
+    nudgeSelected,
+    removeSelected,
+    duplicateSelected,
     instantiateFromTemplate,
     addNode,
     removeNode,

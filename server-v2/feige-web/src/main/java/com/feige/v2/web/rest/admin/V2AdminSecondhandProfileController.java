@@ -98,13 +98,19 @@ public class V2AdminSecondhandProfileController {
         }
     }
 
-    /** 契约 {@code orders} 行：V70 自取地点 / V73 交付事实随行透出（处置争议的上下文；历史单省略）。 */
+    /**
+     * 契约 {@code orders} 行：V70 自取地点 / V73 交付事实随行透出（处置争议的上下文；历史单省略）。
+     *
+     * <p>{@code arbitrationCaseId}（最近一件仲裁案 ID）也在这里透出：管理端订单处置的
+     * {@code RULE_ARBITRATION} / {@code EXECUTE_ARBITRATION} 必须带案号寻址，而管理端订单**列表**
+     * 下不了它（案卷是密文列，列表读网关没法解密）。这一格是它在页面内唯一的可发现来源。
+     */
     public record OrderView(String id, String orderNo, String role, String state, long amountMinor, Instant createdAt,
-                            String pickupAddress, String carrierCode, String trackingNo) {
+                            String pickupAddress, String carrierCode, String trackingNo, String arbitrationCaseId) {
         static OrderView of(SecondhandAdminProfileReadPort.Order order) {
             return new OrderView(order.id().value(), order.orderNo(), order.role(), order.state(),
                     order.amountMinor(), order.createdAt(), order.pickupAddress(), order.carrierCode(),
-                    order.trackingNo());
+                    order.trackingNo(), order.arbitrationCaseId());
         }
     }
 

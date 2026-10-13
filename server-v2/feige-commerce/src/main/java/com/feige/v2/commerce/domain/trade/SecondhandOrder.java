@@ -334,6 +334,19 @@ public record SecondhandOrder(
         return arbitrations.stream().filter(c -> c.caseId().equals(caseId)).findFirst();
     }
 
+    /**
+     * 最近一件争议案的 ID：举证与裁决都按它寻址（契约 {@code arbitrationCaseId}）。
+     *
+     * <p>取 {@code arbitrations} 的**末项**——值列表按立案顺序追加，末项即最近一件。无争议时为
+     * {@code null}（{@code non_null} 序列化下整键缺席，客户端据此判断"无可举证"）。
+     *
+     * <p>单一事实源：客户侧订单视图与管理端 360 档案都从这里取，不各写一份"取最后一个"——
+     * 两处口径一旦漂移，"后台看到的案号"与"当事人举证的案号"就会指向不同案子。
+     */
+    public PublicId latestArbitrationCaseId() {
+        return arbitrations.isEmpty() ? null : arbitrations.getLast().caseId();
+    }
+
     public boolean hasOpenArbitration() {
         return arbitrations.stream().anyMatch(c -> c.state() == ArbitrationCase.State.FILED);
     }

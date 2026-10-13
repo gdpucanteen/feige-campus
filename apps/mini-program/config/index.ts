@@ -3,6 +3,14 @@ import { defineConfig } from '@tarojs/cli'
 import devConfig from './dev'
 import prodConfig from './prod'
 import { mergeTaroConfig } from './merge-taro-config'
+// 这两份常量放在 config/ 而不是 src/：Taro 用 Node CJS + pirates 加载本配置，
+// 从 src/ 引入 ESM 会直接 SyntaxError: Unexpected token 'export'（实测，勿改回）。
+// 反向（src/app.ts 引用本目录）则依赖下方 compile.include 把 config/ 纳入
+// babel-loader 覆盖面——Taro 的 script 规则 include 默认只有 sourceDir(=src)，
+// 落在 src 外的 .ts 会被 webpack 当纯 JS 解析，`as const`/类型注解当场 ModuleParseError
+// （2026-10-13 实测：Compiled with some errors, Unexpected token (14:69)）。
+import { H5_EDITOR_PREVIEW_ALIAS, H5_LOWCODE_ALIASES } from './h5-routes'
+import { resolveClientVersion } from './client-version'
 import pkg from '../package.json'
 
 /** webpack-chain 中本工程实际用到的最小结构面（避免 any，同时不引入 webpack-chain 类型依赖）。 */
@@ -37,6 +45,12 @@ const apiBaseConstant = envApi
     ? (isWeapp ? '"http://localhost:8092"' : '""')
     : (isWeapp ? '"https://api.feige-campus.com"' : '""')
 
+// H5 站点公网入口（weapp 分享链接的回退值，src/v2/shared/share-link.ts 读它）。
+// 部署拓扑公布 H5 域名前保持空串：此时 weapp 侧"复制链接/海报二维码"显式降级
+// （share-link 返回 null，调用方提示暂不可分享），不产出指向占位域名的死链；
+// H5 端不受影响（运行时走 location.origin）。
+const h5OriginConstant = JSON.stringify(process.env.TARO_APP_H5_ORIGIN?.trim() ?? '')
+
 export default defineConfig(async (merge) => {
   const baseConfig = {
     projectName: 'feige-campus',
@@ -54,8 +68,15 @@ export default defineConfig(async (merge) => {
     defineConstants: {
       'process.env.APP_VERSION': JSON.stringify(pkg.version),
       'process.env.TARO_APP_API': apiBaseConstant,
-      // 版本闸门唯一来源：包版本即客户端版本（X-Client-Version 不再恒为写死的 2.0.0）。
-      'process.env.TARO_APP_CLIENT_VERSION': JSON.stringify(pkg.version),
+      'process.env.TARO_APP_H5_ORIGIN': h5OriginConstant,
+      // 版本闸门唯一来源：包版本 + **构建号**（P3-2）。
+      // 只有包版本时，`X-Client-Version` 恒为 2.0.0 而服务端下限默认也是 2.0.0，
+      // 闸门永远放行——想用它强制升级时无从下手。CI 注入 TARO_APP_BUILD（纯数字，
+      // 如流水线 run number）后带上第四段，服务端按点分数字比较就能拦住旧构建。
+      // 详见 config/client-version.ts：非纯数字的构建号会被丢弃而不是拼上。
+      'process.env.TARO_APP_CLIENT_VERSION': JSON.stringify(
+        resolveClientVersion(pkg.version, process.env.TARO_APP_BUILD),
+      ),
     },
     copy: {
       patterns: [
@@ -63,6 +84,9 @@ export default defineConfig(async (merge) => {
         // 打开用，属构建再生成物（已 gitignore），源件在 src/ 下维护。
         { from: 'src/project.config.json', to: 'project.config.json' },
         { from: 'src/theme.json', to: 'theme.json' },
+        // P3-4：manifest 必须在站点根（/manifest.webmanifest 才能被浏览器按同源找到），
+        // 不能进 static/ 子目录；与 index.html 的 <link rel="manifest"> href 严格对应。
+        { from: 'src/manifest.webmanifest', to: 'manifest.webmanifest' },
         // tabBar 图标 H5 端 404 的修复在部署侧（mini-h5.conf 把 /assets/tab/ alias 到
         // webpack 实际产出目录），这里不再 copy——app 根的副本对 H5 不可达。
       ],
@@ -93,6 +117,9 @@ export default defineConfig(async (merge) => {
         include: [
           path.resolve(__dirname, '..', '..', '..', 'packages'),
           path.resolve(__dirname, '..', 'node_modules', '@feige'),
+          // src/app.ts 反向引用 config/h5-routes.ts：把 config/ 纳入 babel-loader
+          // 覆盖面（否则 .ts 被当纯 JS 解析，TS 语法直接 ModuleParseError）。
+          path.resolve(__dirname),
         ],
       },
       webpackChain(chain: WebpackChainStub) {
@@ -131,15 +158,19 @@ export default defineConfig(async (merge) => {
       router: {
         mode: 'hash',
         // Stable public H5 routes share the low-code runtime host.
+        // 别名清单来自 config/h5-routes.ts（与 app.ts 的 chromeless 判定同源，避免两处漂移）。
         customRoutes: {
-          'v2/pages/lowcode/index': ['/home', '/activity', '/product'],
-          'v2/pages/editor-preview-v3/index': ['/editor-preview-v3'],
+          'v2/pages/lowcode/index': [...H5_LOWCODE_ALIASES],
+          'v2/pages/editor-preview-v3/index': [H5_EDITOR_PREVIEW_ALIAS],
         },
       },
       compile: {
         include: [
           path.resolve(__dirname, '..', '..', '..', 'packages'),
           path.resolve(__dirname, '..', 'node_modules', '@feige'),
+          // 同 mini.compile.include：src/app.ts 引用 config/h5-routes.ts，
+          // 不把 config/ 纳入 babel-loader 覆盖面就会 ModuleParseError。
+          path.resolve(__dirname),
         ],
       },
       // 发版缓存正确性（2026-10-05 实测缺陷）：nginx 对 .js/.css 发 30 天 immutable，
@@ -190,7 +221,8 @@ export default defineConfig(async (merge) => {
     alias: {
       '@': path.resolve(__dirname, '..', 'src'),
       '@feige/api-core': path.resolve(__dirname, '..', '..', '..', 'packages', 'api-core', 'src', 'index.ts'),
-      '@feige/page-renderer-schema': path.resolve(__dirname, '..', '..', '..', 'packages', 'page-renderer-schema', 'src', 'index.ts'),
+      // 刻意没有 @feige/page-renderer-schema：该包随"退役 V2 块编辑器"（ed0b4714）删除，
+      // 旧 alias 指向已不存在的源文件，一旦有人 import 该名即构建失败（X-17 清理）。
     },
     // weapp 自定义 tabBar（app.config tabBar.custom=true）：原生四件套原样拷到 dist 根目录
     // （微信约定 custom-tab-bar 位于产物根）。H5 底栏由 app.ts 注入，无需此拷贝。

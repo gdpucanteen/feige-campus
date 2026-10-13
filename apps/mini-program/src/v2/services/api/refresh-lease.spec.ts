@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { acquireRefreshLease, releaseRefreshLease, waitForCrossTabRefresh } from './refresh-lease'
+import {
+  acquireRefreshLease,
+  releaseRefreshLease,
+  startRefreshLeaseHeartbeat,
+  waitForCrossTabRefresh,
+} from './refresh-lease'
 
 // 最小 localStorage/sessionStorage 替身：按 tab 分库模拟"同源多标签各自一套会话存储"
 function makeStorage() {
@@ -53,19 +58,54 @@ describe('refresh-lease（跨标签刷新单飞）', () => {
     expect(await acquireRefreshLease()).toBe(true)
   })
 
-  it('waitForCrossTabRefresh：令牌换新即返回新值', async () => {
+  it('waitForCrossTabRefresh：令牌换新 → rotated（复用持有者写入的新令牌）', async () => {
+    // 前提：确有他人持租约（否则第一拍就判 lease-freed 交还调用方接手）
+    localStorage.setItem('feige_refresh_lease', JSON.stringify({ tab: 'tab-other', startedAt: Date.now() }))
     let access: string | null = 'old'
     const hooks = { getAccessToken: () => access }
     const pending = waitForCrossTabRefresh(hooks, 'old')
     setTimeout(() => { access = 'new' }, 150)
-    await expect(pending).resolves.toBe('new')
+    await expect(pending).resolves.toEqual({ kind: 'rotated', accessToken: 'new' })
   })
 
-  it('waitForCrossTabRefresh：令牌被清（null）→ 同步登出', async () => {
+  it('waitForCrossTabRefresh：令牌被清 → cleared（只有这种结局才允许登出）', async () => {
+    localStorage.setItem('feige_refresh_lease', JSON.stringify({ tab: 'tab-other', startedAt: Date.now() }))
     let access: string | null = 'old'
     const hooks = { getAccessToken: () => access }
     const pending = waitForCrossTabRefresh(hooks, 'old')
     setTimeout(() => { access = null }, 150)
-    await expect(pending).resolves.toBeNull()
+    await expect(pending).resolves.toEqual({ kind: 'cleared' })
+  })
+
+  it('waitForCrossTabRefresh：已无租约 → lease-freed，立刻交还调用方接手（不拖满窗口）', async () => {
+    const started = Date.now()
+    await expect(
+      waitForCrossTabRefresh({ getAccessToken: () => 'old' }, 'old'),
+    ).resolves.toEqual({ kind: 'lease-freed' })
+    expect(Date.now() - started).toBeLessThan(2000)
+  })
+
+  it('waitForCrossTabRefresh：他人持租约且令牌一直不变 → 等租约过期后lease-freed（不是登出）', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(1700000000000)
+    localStorage.setItem('feige_refresh_lease', JSON.stringify({ tab: 'tab-other', startedAt: Date.now() }))
+    const pending = waitForCrossTabRefresh({ getAccessToken: () => 'old' }, 'old')
+    // TTL 10s（+600ms 抖动容忍）之前不能判死，否则又变成"另一个标签慢一点就被登出"
+    await vi.advanceTimersByTimeAsync(9000)
+    await vi.advanceTimersByTimeAsync(2000)
+    await expect(pending).resolves.toEqual({ kind: 'lease-freed' })
+  })
+
+  it('心跳续期：持有者刷新期间租约不过期，他人抢不走（防并发刷新误判）', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(1700000000000)
+    expect(await acquireRefreshLease()).toBe(true)
+    const stop = startRefreshLeaseHeartbeat()
+    await vi.advanceTimersByTimeAsync(12000) // 超过一个 TTL
+    vi.stubGlobal('sessionStorage', makeStorage())
+    expect(await acquireRefreshLease()).toBe(false) // 心跳把租约一直顶在有效期
+    stop()
+    await vi.advanceTimersByTimeAsync(11000) // 停跳后不再续期
+    expect(await acquireRefreshLease()).toBe(true)
   })
 })

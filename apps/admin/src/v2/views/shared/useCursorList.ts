@@ -93,6 +93,20 @@ export function useCursorList<T, F>(options: CursorListOptions<T, F>): CursorLis
 
   const busy = computed(() => phase.value === 'loading' || phase.value === 'submitting')
 
+  /**
+   * 请求代次：**每一次 reload 发起就 +1**，读请求回来时校验自己出发时的代次是否仍是当前代次。
+   *
+   * 为什么必须有它（原先的缺口）：`loadMore()` 拿的是**发请求那一刻**的游标与筛选条件，回来却
+   * 无条件 `loaded = [...loaded, ...page.items]` 并覆盖 `nextCursor`。于是"点加载更多 → 慢网期间
+   * 改筛选触发 reload"会把**旧条件的那一页**追加到**新结果**尾部，游标也被旧条件覆盖 ⇒ 表格出现
+   * 混合条件的行、后续翻页错页（11 个列表页的筛选控件都没绑 busy，所以这条路径在管理端真实可达）。
+   * 同一个洞也能被"连续两次 reload"触发：先发的请求后回，会把后发的结果盖掉。
+   *
+   * 用代次而不是 AbortController：`fetchPage` 是页面注入的普通 Promise，未必透传 signal；
+   * 代次判定在 composable 内一处收口，11 个页面无需各自改造。
+   */
+  let generation = 0
+
   function restorePhaseAfterLoad(page: CursorPage<T>): void {
     hasMore.value = page.hasMore && page.nextCursor !== null
     // Local filtering can hide every row from the current page while the
@@ -104,16 +118,23 @@ export function useCursorList<T, F>(options: CursorListOptions<T, F>): CursorLis
   }
 
   async function reload(): Promise<void> {
+    const gen = ++generation
     phase.value = 'loading'
     errorText.value = ''
     nextCursor.value = null
     hasMore.value = false
+    // 在途的 loadMore 结果马上会被代次判定丢掉，这里的按钮加载态也随之作废；
+    // 不清掉的话它永远停在下一次 loadMore 的 finally 里（那个 finally 属于旧代次，不该再动状态）。
+    loadingMore.value = false
     try {
       const page = await options.fetchPage(mergeQuery(options.filter(), limit))
+      // 已被更新的请求取代（又一次 reload）：整页丢弃，绝不覆盖新结果与新游标。
+      if (gen !== generation) return
       loaded.value = page.items
       nextCursor.value = page.nextCursor
       restorePhaseAfterLoad(page)
     } catch (cause) {
+      if (gen !== generation) return
       loaded.value = []
       errorText.value = describeLoadFailure(cause)
       phase.value = 'error'
@@ -123,21 +144,28 @@ export function useCursorList<T, F>(options: CursorListOptions<T, F>): CursorLis
   async function loadMore(): Promise<void> {
     const cursor = nextCursor.value
     if (!cursor || phase.value === 'submitting' || phase.value === 'loading') return
+    const gen = generation
     const previous = phase.value
     phase.value = 'loading'
     loadingMore.value = true
     try {
       const page = await options.fetchPage(mergeQuery(options.filter(), limit, cursor))
+      // 在途期间有 reload 触发（代次已 +1）⇒ 这一页属于**旧筛选条件 + 旧游标**：整页丢弃，
+      // 既不追加到 loaded，也**不碰 nextCursor**（否则旧游标会把新条件的翻页链带错）。
+      if (gen !== generation) return
       loaded.value = [...loaded.value, ...page.items]
       nextCursor.value = page.nextCursor
       restorePhaseAfterLoad(page)
     } catch (cause) {
+      if (gen !== generation) return
       // 追加失败不能把已经看到的行清空：保留原列表，只在顶部提示
       errorText.value = describeLoadFailure(cause)
       phase.value = previous === 'empty' ? 'empty' : 'success'
       hasMore.value = nextCursor.value !== null && hasMore.value
     } finally {
-      loadingMore.value = false
+      // 只有自己的代次还是当前代次时才收按钮加载态；否则它已被 reload 作废，
+      // 且可能已经有新一代 loadMore 正在跑 —— 旧代次不许去动新一代的状态。
+      if (gen === generation) loadingMore.value = false
     }
   }
 

@@ -4,16 +4,38 @@
  * 背景：双标签同时 401 时各自打 /auth/refresh，服务端刷新令牌轮换 + 盗用检测会让
  * 后到者作废并吊销整条会话族——表现为多标签一起被登出。这里用 localStorage 租约
  * 让同一时刻只有一个标签真正刷新，其余标签等新令牌写进存储后直接复用。
+ *
+ * 2026-10-13（P2-2）修正等待语义：原实现固定等 5 秒就返回 null（"放弃"），而租约 TTL
+ * 是 10 秒——持租约的标签如果被杀/弱网挂住，等待方会在租约**还没过期**时就放弃，
+ * 客户端把 null 当"刷新失败"→ 直接 reLaunch 登录页。结果是"另一个标签卡了一下，
+ * 这个标签被登出"。现在改为三类明确结局，并只把"服务端/存储明确判定会话已死"当登出：
+ *
+ *   rotated    → 持有者写入了新令牌，直接复用；
+ *   cleared    → 存储里的令牌被清空（会话真的没了）；
+ *   lease-freed→ 租约空出（持有者释放或已过期）→ 调用方重新抢租约自己刷。
+ *
+ * 另外补了**心跳续期**：持有者真正刷新期间每 3 秒续一次 startedAt，避免一次慢请求
+ * 被等待方误判成"持有者已死"从而引发并发刷新（正是本机制要防的事）。
  */
 
 const REFRESH_LEASE_KEY = 'feige_refresh_lease'
 const REFRESH_LEASE_TTL_MS = 10000
-const CROSS_TAB_WAIT_MS = 5000
+/** 心跳周期 = TTL/3：留两次容错，弱网下单次延迟不至于让心跳断掉。 */
+const REFRESH_LEASE_HEARTBEAT_MS = 3000
+/** 等待硬上限：持有者即使一直心跳也不能让请求无限期挂着。 */
+const CROSS_TAB_WAIT_MAX_MS = 15000
 
 export interface RefreshLeaseHooks {
   /** 当前 access 令牌（实时读存储）。 */
   getAccessToken: () => string | null
 }
+
+/** 等待跨标签刷新的结局。 */
+export type CrossTabWaitOutcome =
+  | { kind: 'rotated'; accessToken: string }
+  | { kind: 'cleared' }
+  | { kind: 'lease-freed' }
+  | { kind: 'unavailable' }
 
 export function isWebRuntime(): boolean {
   return typeof window !== 'undefined' && typeof localStorage !== 'undefined'
@@ -53,13 +75,17 @@ export function debugReadRefreshLease(): RefreshLease | null {
   return readRefreshLease()
 }
 
+function leaseIsFresh(lease: RefreshLease, now: number): boolean {
+  return now - lease.startedAt < REFRESH_LEASE_TTL_MS
+}
+
 /** 抢刷新租约：返回 true=抢到（调用方负责刷新并在结束后 release）；false=他人持有，应等待复用。 */
 export function acquireRefreshLease(): Promise<boolean> {
   const lease = readRefreshLease()
   const now = Date.now()
   const myTab = tabId()
   // 持有者是自己（同标签串行刷新）视为可复用；他人新租约则等待
-  if (lease && now - lease.startedAt < REFRESH_LEASE_TTL_MS && lease.tab !== myTab) return Promise.resolve(false)
+  if (lease && leaseIsFresh(lease, now) && lease.tab !== myTab) return Promise.resolve(false)
   localStorage.setItem(REFRESH_LEASE_KEY, JSON.stringify({ tab: myTab, startedAt: now }))
   return Promise.resolve(true)
 }
@@ -70,14 +96,49 @@ export function releaseRefreshLease(): void {
   if (lease && lease.tab === tabId()) localStorage.removeItem(REFRESH_LEASE_KEY)
 }
 
-/** 等持租约的标签把轮换结果写进存储：拿到新令牌→复用；令牌被清→同步登出（null）；超时→放弃（null）。 */
-export async function waitForCrossTabRefresh(hooks: RefreshLeaseHooks, prevAccess: string | null): Promise<string | null> {
-  const deadline = Date.now() + CROSS_TAB_WAIT_MS
-  while (Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 100))
+/**
+ * 持有者心跳：真正刷新期间周期性续 startedAt。返回停止函数（必须在 finally 里调用）。
+ * 不续期的后果是——一次超过 TTL 的慢刷新会被等待方当成死租约抢走，两边同时刷新，
+ * 恰好触发本机制要避免的会话族吊销。
+ */
+export function startRefreshLeaseHeartbeat(): () => void {
+  if (!isWebRuntime()) return () => {}
+  const myTab = tabId()
+  const timer = setInterval(() => {
+    const lease = readRefreshLease()
+    if (lease && lease.tab === myTab) {
+      localStorage.setItem(REFRESH_LEASE_KEY, JSON.stringify({ tab: myTab, startedAt: Date.now() }))
+    }
+  }, REFRESH_LEASE_HEARTBEAT_MS)
+  return () => clearInterval(timer)
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/**
+ * 等持租约的标签把轮换结果写进存储。**不会**把"等不到"当成"会话已死"：
+ * 只有令牌被清空才算 cleared；租约过期/释放算 lease-freed（调用方应接手自己刷）；
+ * 超过硬上限而持有者仍在心跳算 unavailable（本轮刷不成，但会话未死，不该登出）。
+ */
+export async function waitForCrossTabRefresh(
+  hooks: RefreshLeaseHooks,
+  prevAccess: string | null,
+): Promise<CrossTabWaitOutcome> {
+  const myTab = tabId()
+  const hardDeadline = Date.now() + CROSS_TAB_WAIT_MAX_MS
+  while (Date.now() < hardDeadline) {
+    await sleep(100)
     const next = hooks.getAccessToken()
-    if (!next) return null
-    if (next !== prevAccess) return next
+    if (!next) return { kind: 'cleared' }
+    if (next !== prevAccess) return { kind: 'rotated', accessToken: next }
+    const lease = readRefreshLease()
+    const now = Date.now()
+    // 租约没了 / 归自己了 / 已过期 → 交给调用方接手。
+    // 这里必须用与 acquireRefreshLease 完全一致的"过期"判据（严格 TTL，不留余量），
+    // 否则会出现"等待方判空出、acquire 判仍被占"的互相踢皮球，最终一路超时成 unavailable。
+    if (!lease || lease.tab === myTab || !leaseIsFresh(lease, now)) {
+      return { kind: 'lease-freed' }
+    }
   }
-  return null
+  return { kind: 'unavailable' }
 }

@@ -1,5 +1,6 @@
 package com.feige.v2.commerce.port;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
@@ -32,4 +33,23 @@ public interface ErrandEvidenceRepository {
 
     CursorPage<ErrandEvidence> scanByReviewStatus(long tenantId, ErrandEvidenceStage stage,
                                                   String reviewStatus, String cursor, int limit);
+
+    /**
+     * 扫描"过保留期但仍对参与方可见"的证据（P2-34 的输入侧）。
+     *
+     * <p>谓词是 {@code visibility = 'PARTICIPANTS' AND expires_at IS NOT NULL AND expires_at <= now}。
+     * 三个条件缺一不可：
+     * <ul>
+     *   <li>{@code visibility} 过滤掉已经收窄过的行——没有它，每轮都会重复扫同一批已处理的行，
+     *       白做 CAS、白记账，且日志里"本轮处理 N 条"永远不归零；</li>
+     *   <li>{@code expires_at IS NOT NULL} 保住历史行（本字段落库前写入的证据没有保留期承诺，
+     *       不能当成"已过期"收窄掉）；</li>
+     *   <li>跨租户：系统任务没有租户上下文，所以这里<b>刻意不带 tenant_id 谓词</b>——
+     *       与 {@code findReclaimable} 同类，返回的是全库到期行。调用方按行内 tenantId 处理即可。
+     *       这一条要显式写出来，免得后来者以为漏了租户隔离。</li>
+     * </ul>
+     *
+     * <p>按 {@code expires_at} 升序（最早过期的先处理）。
+     */
+    List<ErrandEvidence> scanExpiredParticipants(Instant now, int limit);
 }

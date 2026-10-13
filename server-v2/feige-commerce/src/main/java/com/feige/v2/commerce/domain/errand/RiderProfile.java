@@ -47,11 +47,14 @@ public record RiderProfile(RiderSelfService selfService, RiderQualification qual
      * "空档案行"这种状态并去写它。
      */
     public enum State {
-        PENDING, ACTIVE, SUSPENDED
+        PENDING, ACTIVE, SUSPENDED, DENIED
     }
 
-    /** 判定顺序即语义优先级：未审批 → 待审；停用期内 → 停用；否则可接单。 */
+    /** 判定顺序即语义优先级：被驳回 → 待审；停用期内 → 停用；否则可接单。 */
     public State stateAt(Instant at) {
+        if (qualification.denied()) {
+            return State.DENIED;
+        }
         if (!qualification.approved()) {
             return State.PENDING;
         }

@@ -293,6 +293,9 @@ const createLng = ref<number | undefined>(undefined)
 function openCreateDialog(): void {
   createName.value = ''
   createPolicy.value = 'LOCKED'
+  // 坐标与名称同型：一次性输入，跨弹窗残留会让下一个校区误带上一次的坐标
+  createLat.value = undefined
+  createLng.value = undefined
   createVisible.value = true
 }
 
@@ -347,10 +350,20 @@ function openEditDialog(row: CampusRecord): void {
 }
 
 /** 409（乐观锁冲突）：一句话 + 重新拉列表，别让管理员对着旧行继续改。 */
-function handleMutationError(cause: unknown): void {
+async function handleMutationError(cause: unknown): Promise<void> {
   if (cause instanceof V2ApiError && cause.httpStatus === 409) {
-    ElMessage.error('校区已被他人修改，请刷新后重试')
-    void load()
+    ElMessage.error('校区已被他人修改，列表已刷新，请重新打开编辑')
+    await load()
+    // 编辑弹窗必须关：本页 expectedVersion 是实打实发出去的（`submitEdit`/`toggleStatus`
+    // 都带 `expectedVersion: editVersion/row.version`），不像跑腿 zones 那样服务端自读
+    // rowVersion 后 CAS。不关的话 editRow/editVersion 还是刷新前的旧值，管理员按提示
+    // 再点一次"保存"必然再吃一个 409，且提示一字不差——不自行关闭重开就出不来。
+    // 也不做"弹窗跟随新行"的部分同步：名称/状态/策略/坐标四格都可能被他人改过，
+    // 半新半旧的弹窗会拼出一次把别人改动覆盖回去的提交，关掉重开才是唯一安全解。
+    if (editVisible.value) {
+      editVisible.value = false
+      ElMessage.warning('编辑弹窗已关闭：请基于刷新后的列表重新打开，避免用过期的版本号再保存')
+    }
     return
   }
   ElMessage.error(describeActionFailure(cause))
@@ -385,7 +398,7 @@ async function submitEdit(): Promise<void> {
     editVisible.value = false
     await load()
   } catch (cause) {
-    handleMutationError(cause)
+    await handleMutationError(cause)
   } finally {
     submitting.value = false
   }
@@ -425,7 +438,7 @@ async function toggleStatus(row: CampusRecord): Promise<void> {
     ElMessage.success(`已${action}校区「${row.name}」`)
     await load()
   } catch (cause) {
-    handleMutationError(cause)
+    await handleMutationError(cause)
   } finally {
     submitting.value = false
   }
@@ -433,7 +446,11 @@ async function toggleStatus(row: CampusRecord): Promise<void> {
 
 defineExpose({
   load, rows, loading, creating, submitting, POLICY_HINTS,
-  openCreateDialog, submitCreate, openEditDialog, submitEdit, toggleStatus,
+  openCreateDialog, submitCreate,
+  createVisible, createName, createPolicy, createLat, createLng,
+  openEditDialog, submitEdit,
+  editVisible, editRow, editName, editStatus, editPolicy, editReason, editVersion, editLat, editLng,
+  toggleStatus,
 })
 
 onMounted(() => {

@@ -35,7 +35,7 @@
               <div class="v2-sh-review__item">
                 <span class="v2-sh-review__item-title">{{ row.title }}</span>
                 <span class="v2-sh-review__item-meta">
-                  {{ (row.priceAmountMinor / 100).toFixed(2) }} 元 · {{ CONDITION_LABELS[row.conditionLevel] ?? row.conditionLevel }}
+                  {{ formatMoneyMinor(row.priceAmountMinor) }} · {{ CONDITION_LABELS[row.conditionLevel] ?? row.conditionLevel }}
                   <el-tag v-if="row.anonymous" size="small" type="info">匿名</el-tag>
                 </span>
                 <span class="v2-sh-review__item-meta">卖家 {{ row.seller?.handle || row.seller?.authorId }}</span>
@@ -45,7 +45,9 @@
           <el-table-column label="状态" width="110">
             <template #default="{ row }">{{ STATE_LABELS[row.state] ?? row.state }}</template>
           </el-table-column>
-          <el-table-column prop="createdAt" label="发布时间" min-width="160" />
+          <el-table-column label="发布时间" min-width="160">
+            <template #default="{ row }">{{ formatRfc3339(row.createdAt) }}</template>
+          </el-table-column>
           <el-table-column label="操作" width="200">
             <template #default="{ row }">
               <template v-if="row.state === 'REVIEWING'">
@@ -78,7 +80,7 @@ import { onMounted, ref } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { listSecondhandReviewQueue, reviewSecondhandListing } from '@/v2/api/admin'
 import { presentError } from '@/v2/views/shared/errors'
-import { SECONDHAND_LISTING_STATE_DOMAIN } from '@/v2/views/shared/format'
+import { SECONDHAND_LISTING_STATE_DOMAIN, formatMoneyMinor, formatRfc3339 } from '@/v2/views/shared/format'
 
 type ListingRow = {
   id: string

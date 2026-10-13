@@ -121,13 +121,20 @@ public final class JooqErrandReceiptCodeRepository implements ErrandReceiptCodeR
         return counted != null && counted > 0;
     }
 
-    /** 记一次错误尝试：attempts 推进必须从 expectedAttempts 出发，锁定时刻由应用层按快照上限算好传入。 */
+    /**
+     * 记一次错误尝试：attempts 推进必须从 expectedAttempts 出发，锁定时刻由应用层按快照上限算好传入。
+     *
+     * <p>本次失败触达上限（{@code lockedUntil != null}）时<b>同时把计数清零</b>：锁定状态由
+     * {@code locked_until} 独立承载，锁定期满即解锁，此后就是一整轮新的尝试机会。不这样做时
+     * （只递增不清零）解锁后 attempts 仍停在 maxAttempts，下一次失败立刻再锁——「解锁即再锁、
+     * 实质只剩 1 次机会」（P2-25）。这与 {@link #reset} 的 {@code ATTEMPTS = 0} + 清锁口径对称。
+     */
     @Override
     public boolean recordFailedAttempt(long tenantId, PublicId orderId, int expectedAttempts, Instant at,
                                        Instant lockedUntil, long expectVersion) {
         Objects.requireNonNull(orderId, "orderId");
         int affected = dsl.update(CODE)
-                .set(ATTEMPTS, expectedAttempts + 1)
+                .set(ATTEMPTS, lockedUntil == null ? expectedAttempts + 1 : 0)
                 .set(LOCKED_UNTIL, utc(lockedUntil))
                 .set(LAST_ATTEMPT_AT, utc(at))
                 .set(VERSION, expectVersion + 1)

@@ -35,7 +35,6 @@ public final class Conversation {
     private final PublicId secondParticipant;
     private final Instant createdAt;
 
-    private final Map<PublicId, Instant> lastReadAt = new LinkedHashMap<>();
     private final Map<PublicId, RealtimeRouteToken> routes = new LinkedHashMap<>();
     private final Map<PublicId, Integer> undelivered = new LinkedHashMap<>();
 
@@ -120,29 +119,15 @@ public final class Conversation {
     }
 
     /**
-     * 已读位点只前进不回退：客户端可能重放旧位点（弱网重试），
-     * 回退会把已读的消息重新点亮成未读。
-     */
-    public Conversation markRead(PublicId participantId, Instant readAt) {
-        requireParticipant(participantId);
-        Instant previous = lastReadAt.get(participantId);
-        if (previous != null && !readAt.isAfter(previous)) {
-            return this;
-        }
-        lastReadAt.put(participantId, readAt);
-        touch(readAt);
-        return this;
-    }
-
-    /**
      * 接受陌生消息请求：请求态摘除，双方回到正常收发。
      * 幂等（非请求态调用是同一状态）；接收方回复即接受走同一转移。
+     *
+     * <p>无论是否真的发生了状态迁移都要 {@code touch}：调用方（{@code acceptRequest}）拿变更前的
+     * 版本做 CAS，若这里短路返回不变更，真实仓储会以 {@code version == expected + 1} 的谓词判定
+     * 冲突，重复接受退化成 409——幂等承诺被乐观锁打破。
      */
     public Conversation acceptRequest(PublicId participantId, Instant now) {
         requireParticipant(participantId);
-        if (!pendingRequest) {
-            return this;
-        }
         pendingRequest = false;
         touch(now);
         return this;
@@ -198,7 +183,13 @@ public final class Conversation {
         return routes.get(participantId);
     }
 
-    /** 离线期间的消息条数：进入会话后由 flush 动作清零。 */
+    /**
+     * 离线期间的消息条数：进入会话后由 flush 动作清零。
+     *
+     * <p>计数<b>不落库</b>（真源是 {@code direct_message.delivered_at IS NULL}），因此这里刻意
+     * 不推进 {@code lockVersion}：它不是会话行的持久化状态迁移，推进版本只会让内存版本与库内
+     * 版本漂移。持久化侧的补偿由 {@code DirectMessageApplicationService} 负责。
+     */
     public Conversation recordUndelivered(PublicId participantId) {
         requireParticipant(participantId);
         undelivered.merge(participantId, 1, Integer::sum);
@@ -214,11 +205,10 @@ public final class Conversation {
         return previous == null ? 0 : previous;
     }
 
-    /** 未读数由 lastReadAt 位点推导，不另存计数器：两个真源必然漂移。 */
-    public Instant lastReadAt(PublicId participantId) {
-        return lastReadAt.get(participantId);
-    }
-
+    /**
+     * 已读真源在 {@code direct_message.read_at}（按消息行批量置位），会话聚合不维护第二份位点，
+     * 避免两个真源漂移。未读数由消息行 {@code read_at IS NULL} 推导。
+     */
     public java.util.Set<PublicId> participants() {
         return Set.of(firstParticipant, secondParticipant);
     }

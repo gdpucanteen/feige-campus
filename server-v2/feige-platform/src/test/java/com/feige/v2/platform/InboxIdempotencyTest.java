@@ -20,6 +20,7 @@ import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.platform.event.CallbackInboxRecord;
+import com.feige.v2.platform.event.EventBusMetrics;
 import com.feige.v2.platform.event.InboxConsumerTemplate;
 import com.feige.v2.platform.TestDoubles.InMemoryCallbackInbox;
 import com.feige.v2.platform.TestDoubles.InMemoryDeadLetter;
@@ -40,7 +41,7 @@ class InboxIdempotencyTest {
     private final InMemoryInbox inbox = new InMemoryInbox();
     private final InMemoryDeadLetter deadLetters = new InMemoryDeadLetter();
     private final InMemoryCallbackInbox callbacks = new InMemoryCallbackInbox();
-    private final InboxConsumerTemplate template = new InboxConsumerTemplate(inbox, deadLetters, clock, 3);
+    private final InboxConsumerTemplate template = new InboxConsumerTemplate(inbox, deadLetters, clock, 3, EventBusMetrics.noop());
     private final AtomicInteger effects = new AtomicInteger();
 
     private static String hash(String value) {

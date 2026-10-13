@@ -20,10 +20,12 @@ import com.feige.v2.commerce.application.ErrandFulfillmentConfigService;
 import com.feige.v2.commerce.application.ErrandLocationService;
 import com.feige.v2.commerce.application.ErrandReceiptCodeService;
 import com.feige.v2.commerce.domain.errand.ErrandCloseKind;
+import com.feige.v2.commerce.domain.errand.ErrandDisputeStatus;
 import com.feige.v2.commerce.domain.errand.ErrandEvidenceStage;
 import com.feige.v2.commerce.domain.errand.ErrandFulfillmentPolicy;
 import com.feige.v2.commerce.domain.errand.ErrandOrder;
 import com.feige.v2.commerce.domain.errand.ErrandOrderState;
+import com.feige.v2.commerce.domain.support.Invariant;
 import com.feige.v2.commerce.domain.support.Supervision;
 import com.feige.v2.commerce.port.ErrandOrderRepository.PartyRole;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
@@ -43,6 +45,8 @@ import com.feige.v2.web.error.TraceIdFilter;
 import com.feige.v2.web.security.V2Requests;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.DecimalMax;
+import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -296,13 +300,24 @@ public class V2ErrandOrderController {
         return viewOf(result.order());
     }
 
-    /** 用户异议：待确认期阻断自动完结；完成后走售后期争议（不改写完成事实）。 */
+    /**
+     * 用户异议：待确认期阻断自动完结；完成后走售后期争议（不改写完成事实）。
+     *
+     * <p>"已有打开中的异议"必须在按状态分流<b>之前</b>拦下（P2-38）：订单一旦进入 {@code DISPUTED}
+     * 就不再是 {@code awaitingConfirmation}，会被分流到售后期分支，在那里撞上
+     * {@code DISPUTED → POST_COMPLETION_DISPUTE} 的状态机拒绝，对外表现为
+     * {@code TRADE_STATE_TRANSITION_DENIED}（还暴露内部状态名）。那样契约承诺的
+     * {@code ERRAND_DISPUTE_ALREADY_OPEN}(60018, 409) 就成了永不出现的死码，前端为它写的专属文案
+     * 也成了死分支。这里复用聚合根的同一判据（{@code dispute().status() == OPEN}）提前给出该码。
+     */
     @PostMapping("/{id}/dispute")
     public ErrandOrderView openDispute(@PathVariable String id, @RequestBody @Valid DisputeRequest body,
                                        HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
         requireIdempotencyKey(request);
         ErrandOrder order = errands.findForParticipant(actor.tenantId(), requireId(id), actor);
+        Invariant.check(order.dispute().status() != ErrandDisputeStatus.OPEN,
+                ErrorCode.ERRAND_DISPUTE_ALREADY_OPEN, "异议已打开，请等待裁决");
         ErrandOrder disputed = order.orderState().awaitingConfirmation()
                 ? errands.openDispute(new OpenDispute(actor.tenantId(), order.orderId(), body.category(),
                 body.description(), TraceIdFilter.of(request)), actor)
@@ -339,7 +354,7 @@ public class V2ErrandOrderController {
                                            @NotBlank String itemType,
                                            @Size(max = 120) String itemDescription,
                                            @Min(0) @Max(500000) Long itemValueMinor,
-                                           @NotNull @Positive Long feeAmountMinor,
+                                           @NotNull @Positive @Max(10_000_000) Long feeAmountMinor,
                                            @NotBlank @Size(max = 8) String currency) {
 
         /** 契约 {@code ErrandItemType} 词表：校园场景九类，与前端物品网格一一对应。 */
@@ -352,17 +367,17 @@ public class V2ErrandOrderController {
     public record AcceptRequest(
             @NotNull Integer consentVersion,
             @NotBlank @Size(max = 32) String consentTextVersion,
-            @NotNull Double latitude,
-            @NotNull Double longitude,
-            @NotNull Integer accuracyMeters,
+            @NotNull @DecimalMin("-90.0") @DecimalMax("90.0") Double latitude,
+            @NotNull @DecimalMin("-180.0") @DecimalMax("180.0") Double longitude,
+            @NotNull @Min(0) Integer accuracyMeters,
             @NotNull Instant capturedAt) {
     }
 
     /** 契约 {@code ErrandLocationReportRequest}。 */
     public record LocationReportRequest(
-            @NotNull Double latitude,
-            @NotNull Double longitude,
-            @NotNull Integer accuracyMeters,
+            @NotNull @DecimalMin("-90.0") @DecimalMax("90.0") Double latitude,
+            @NotNull @DecimalMin("-180.0") @DecimalMax("180.0") Double longitude,
+            @NotNull @Min(0) Integer accuracyMeters,
             @NotNull Instant capturedAt,
             @NotBlank @Size(max = 64) String providerEventId,
             Boolean networkUnavailable) {

@@ -144,7 +144,7 @@ public class V2RiderProfileController {
     /** 契约 {@code RiderEligibility} 的可交付子集（缺席字段见类注释）。 */
     public record RiderEligibilityView(boolean eligible, List<ErrorCode> denialCodes, List<String> reasons,
                                        List<String> submittedDocuments, String acceptedTermsVersion,
-                                       String riderTermsVersion, Instant evaluatedAt) {
+                                       String riderTermsVersion, String deniedReason, Instant evaluatedAt) {
     }
 
     // ------------------------------------------------------------------ 映射
@@ -161,11 +161,12 @@ public class V2RiderProfileController {
                 eligibility.reasons().isEmpty() ? null : eligibility.reasons(),
                 eligibility.submittedDocuments().isEmpty() ? null
                         : eligibility.submittedDocuments().stream().map(RiderDocument.Type::name).toList(),
-                eligibility.acceptedTermsVersion(), eligibility.riderTermsVersion(), eligibility.evaluatedAt());
+                eligibility.acceptedTermsVersion(), eligibility.riderTermsVersion(), eligibility.deniedReason(),
+                eligibility.evaluatedAt());
     }
 
     /**
-     * 领域判定 → 契约稳定错误码。账号事实有精确对应（未激活/封禁/跨校），时段、等级、距离、配额
+     * 领域判定 → 契约稳定错误码。账号事实有精确对应（未激活/封禁/跨校），驳回、时段、等级、距离、配额
      * 在契约 {@code ErrorCode} 里没有专属位，统一落到 {@code ERRAND_RIDER_NOT_ELIGIBLE}
      * ——它是契约里唯一"骑手资质不符合"的码，差在哪一项由 {@code reasons} 里的领域原话说明。
      * 两栏合起来才不丢信息：只给 reasons 会让客户端按中文文案分支，只给码会丢掉"差在哪一项"。
@@ -177,6 +178,7 @@ public class V2RiderProfileController {
         return switch (decision) {
             case RIDER_INACTIVE -> ErrorCode.ACCOUNT_NOT_ACTIVE;
             case RIDER_BANNED -> ErrorCode.ACCOUNT_DISABLED;
+            case RIDER_DENIED -> ErrorCode.ERRAND_RIDER_NOT_ELIGIBLE;
             case CAMPUS_MISMATCH -> ErrorCode.TENANT_MISMATCH;
             case TIER_TOO_LOW, OUT_OF_SERVICE_WINDOW, DISTANCE_EXCEEDED, DAILY_QUOTA_EXCEEDED ->
                     ErrorCode.ERRAND_RIDER_NOT_ELIGIBLE;

@@ -196,8 +196,7 @@ public final class DirectMessageApplicationService {
         PublicId peer = conversation.otherParticipant(ctx.actorId());
         String peerHandle = actors.findActor(peer).map(actor -> actor.handle())
                 .orElse(peer.value().substring(0, 8));
-        long unread = messages.unreadCount(conversation.id(), ctx.actorId(),
-                conversation.lastReadAt(ctx.actorId()));
+        long unread = messages.unreadCount(conversation.id(), ctx.actorId(), null);
         String preview = messages.latestFor(conversation.id())
                 .map(message -> previewOf(message.renderedBody()))
                 .orElse(null);
@@ -288,16 +287,18 @@ public final class DirectMessageApplicationService {
         // 拉黑守卫（V55 双向静默）：任何写之前拒绝——不开会话、不落消息、不投递、不发通知
         userBlocks.requireNotBlocked(ctx.tenantId(), ctx.actorId(), recipientId);
         Conversation conversation = open(ctx, recipientId);
+        // 限制静默闸（V68）先于 3 条闸判定：接收方限制了发送方 → 消息仍落库并进请求视角、
+        // 不产生推送通知，对方全程无感知。被限制者若在此之后撞"最多 3 条"显性错误，会反向暴露
+        // 名额限制的存在（被限制者本应感觉不到任何拦截），因此先算 restricted 再决定是否过闸。
+        boolean restrictedByRecipient = userRestricts.restrictedBy(conversation.tenantId(), recipientId,
+                ctx.actorId());
         // 陌生消息请求硬闸（Threads 口径）：请求态下发起方最多 3 条；接收方回复即自动接受。
-        if (conversation.pendingRequest() && conversation.isOpener(ctx.actorId())
+        // 被限制者跳过此闸，走上面的静默落库路径。
+        if (!restrictedByRecipient && conversation.pendingRequest() && conversation.isOpener(ctx.actorId())
                 && messages.countActiveBySender(conversation.id(), ctx.actorId())
                         >= Conversation.REQUEST_MESSAGE_LIMIT) {
             throw ErrorCode.DM_REQUEST_LIMIT.of("对方接受前最多发送 3 条私信");
         }
-        // 限制静默闸（V68）：接收方限制了发送方 → 不自动接受请求态、不产生推送通知；
-        // 消息仍落库并出现在接收方的请求视角（列表 EXISTS 过滤），对方全程无感知。
-        boolean restrictedByRecipient = userRestricts.restrictedBy(conversation.tenantId(), recipientId,
-                ctx.actorId());
         if (conversation.pendingRequest() && !conversation.isOpener(ctx.actorId()) && !restrictedByRecipient) {
             // 接收方回复即接受（同 Threads）：请求态摘除，双方回到正常收发。
             long versionBeforeAccept = conversation.lockVersion();
@@ -393,7 +394,7 @@ public final class DirectMessageApplicationService {
         // 此前对会话行做"纯版本自增"CAS（位点根本不落库，jOOQ update 只写 last_message_at+version），
         // 一边发消息一边回执时后提交者整事务回滚（论坛审查 2026-10-01 P1-N7）。
         messages.markConversationRead(conversation.id(), ctx.actorId(), readAt);
-        long unread = messages.unreadCount(conversation.id(), ctx.actorId(), conversation.lastReadAt(ctx.actorId()));
+        long unread = messages.unreadCount(conversation.id(), ctx.actorId(), null);
         return new ReadReceiptView(message.id(), conversation.id(), readAt, unread);
     }
 
@@ -438,7 +439,7 @@ public final class DirectMessageApplicationService {
         conversation.requireParticipant(ctx.actorId());
         // 租户闸：同 markMessageReadInTx（D-FA-020）
         ctx.tenant().requireSameTenant(conversation.tenantId());
-        return messages.unreadCount(conversationId, ctx.actorId(), conversation.lastReadAt(ctx.actorId()));
+        return messages.unreadCount(conversationId, ctx.actorId(), null);
     }
 
     // ------------------------------------------------------------------ 读取与投递
@@ -450,7 +451,8 @@ public final class DirectMessageApplicationService {
         conversation.requireParticipant(ctx.actorId());
         // 租户闸：同 markMessageReadInTx（D-FA-020）
         ctx.tenant().requireSameTenant(conversation.tenantId());
-        CursorPage<DirectMessage> page = messages.pageOf(conversationId, conversation.lastReadAt(ctx.actorId()),
+        // 已读真源在 direct_message.read_at，不维护会话级位点；after 传 null，按游标分页。
+        CursorPage<DirectMessage> page = messages.pageOf(conversationId, null,
                 cursor, settings.get().clamp(limit, 100));
         List<MessageView> views = new ArrayList<>(page.items().size());
         for (DirectMessage message : page.items()) {
@@ -479,12 +481,11 @@ public final class DirectMessageApplicationService {
         // 该方法此前生产无入口（仅测试调用），此闸是防御性收口，避免未来接线（重连补发端点）时
         // 出现"切校令牌读旧校会话"的越权面。
         ctx.tenant().requireSameTenant(conversation.tenantId());
-        List<DirectMessage> pending = messages.undeliveredFor(ctx.actorId(), settings.get().undeliveredFlushBatch());
+        // 直接按会话拉未投递消息（P4），不再拉全用户跨会话未投递再内存过滤。
+        List<DirectMessage> pending = messages.undeliveredInConversation(conversationId, ctx.actorId(),
+                settings.get().undeliveredFlushBatch());
         int delivered = 0;
         for (DirectMessage message : pending) {
-            if (!message.conversationId().equals(conversationId)) {
-                continue;
-            }
             // 每条都重新判定：等待补发期间内容可能已被删除或换了策略版本。
             RealtimeDeliveryPort.Outcome outcome = deliverToRecipient(ctx.actorId(), conversation, message);
             if (outcome == RealtimeDeliveryPort.Outcome.DELIVERED_LOCAL
@@ -528,8 +529,12 @@ public final class DirectMessageApplicationService {
         Objects.requireNonNull(receipt, "receipt");
         unitOfWork.inTransaction(() -> {
             Conversation conversation = loadConversation(receipt.conversationId());
-            Conversation marked = conversation.recordUndelivered(receipt.recipientId());
-            conversations.update(marked, conversation.lockVersion());
+            // 补记与离线路径同一条 recordUndelivered。undelivered 计数不落库（真源是
+            // direct_message.delivered_at IS NULL，见 JooqConversationRepository 类注释），
+            // 因此这里不做会话行 CAS：此前对非持久化字段做 update 且传的是"变更后版本"，
+            // 真实 Jooq 仓储的 requireNextVersion 谓词下每次调用都必抛 OPTIMISTIC_LOCK_CONFLICT
+            // （内存 fake 不复刻该谓词，长期漏测）。离线补发的真实驱动仍是 delivered_at IS NULL。
+            conversation.recordUndelivered(receipt.recipientId());
             return null;
         });
     }

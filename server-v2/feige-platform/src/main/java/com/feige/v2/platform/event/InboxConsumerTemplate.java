@@ -47,12 +47,6 @@ public final class InboxConsumerTemplate {
     private final int maxAttempts;
     private final EventBusMetrics metrics;
 
-    /** @deprecated 仅供既有测试装配；生产装配必须传 metrics（V2PlatformConfiguration）。 */
-    @Deprecated
-    public InboxConsumerTemplate(InboxRepository inbox, DeadLetterRepository deadLetters, TimeProvider time, int maxAttempts) {
-        this(inbox, deadLetters, time, maxAttempts, EventBusMetrics.noop());
-    }
-
     public InboxConsumerTemplate(InboxRepository inbox, DeadLetterRepository deadLetters, TimeProvider time,
                                  int maxAttempts, EventBusMetrics metrics) {
         this.inbox = Objects.requireNonNull(inbox, "inbox");

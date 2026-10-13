@@ -177,7 +177,7 @@ class SecondhandArbitrationChainIT {
         // ① 二手下单：商品走真实发布链路（库存行由发布落初值，不再手工 INSERT 遮蔽发布→库存→下单闭环）。
         PublicId listingId = publishSingleUnit(sellerActor, tenant, "九成新材料", PRICE, "it-chain-pub-").listingId();
         SecondhandOrder placed = trades.placeOrder(new TradeApplicationService.PlaceSecondhandOrder(
-                        tenant, listingId, seller, buyer, "九成新材料", PRICE, 1, "trace-chain", null),
+                        tenant, listingId, seller, buyer, "九成新材料", PRICE, 1, "trace-chain", null, null),
                 buyerActor, IdempotencyKey.of("it-chain-" + listingId.value().substring(0, 8)));
         assertThat(placed.orderState()).isEqualTo(TradeOrderState.RESERVED);
 
@@ -204,7 +204,7 @@ class SecondhandArbitrationChainIT {
 
         // ④ 发货 → 仲裁退款链（买家申请 → 举证 → 管理员裁决全额 → 卖家退货 → 执行裁决）。
         SecondhandOrder shipped = trades.ship(new TradeApplicationService.ShipOrder(tenant, placed.orderId(),
-                "SF", "SF-CHAIN-1", null, "t"), sellerActor);
+                "SF", "SF-CHAIN-1", null, null, "t"), sellerActor);
         assertThat(shipped.orderState()).isEqualTo(TradeOrderState.SHIPPED);
 
         SecondhandOrder filed = trades.fileArbitration(new TradeApplicationService.FileArbitration(tenant,
@@ -270,7 +270,7 @@ class SecondhandArbitrationChainIT {
         // 商品走真实发布链路：库存行由发布落初值，listingId 不再随机预生成。
         PublicId listingId = publishSingleUnit(sellerActor, tenant, "强制完成商品", PRICE, "it-force-pub-").listingId();
         SecondhandOrder placed = trades.placeOrder(new TradeApplicationService.PlaceSecondhandOrder(
-                        tenant, listingId, seller, buyer, "强制完成商品", PRICE, 1, "trace-force", null),
+                        tenant, listingId, seller, buyer, "强制完成商品", PRICE, 1, "trace-force", null, null),
                 buyerActor, IdempotencyKey.of("it-force-" + listingId.value().substring(0, 8)));
 
         PaymentApplicationService.CreatePaymentResult payment = moneyPayments.createPayment(
@@ -288,7 +288,7 @@ class SecondhandArbitrationChainIT {
         trades.consumePaymentSucceeded(new TradeApplicationService.PaymentSucceededNotice(
                 tenant, placed.orderId(), payment.paymentOrderId(), PRICE, "payment-force-1", "t"));
         trades.ship(new TradeApplicationService.ShipOrder(tenant, placed.orderId(), "SF", "SF-FORCE-1",
-                null, "t"), sellerActor);
+                null, null, "t"), sellerActor);
 
         // 强制完成：管理员带审批引用走确认收货同一入口（审批引用缺失会被拒绝）。
         SecondhandOrder completed = trades.confirmReceipt(new TradeApplicationService.ConfirmReceipt(tenant,

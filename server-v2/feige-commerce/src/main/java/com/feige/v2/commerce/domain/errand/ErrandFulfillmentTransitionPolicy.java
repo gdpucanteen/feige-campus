@@ -317,12 +317,12 @@ public final class ErrandFulfillmentTransitionPolicy {
                     return TransitionDecision.deny(
                             ErrandAutoCompletionBlockReason.REFUND_PENDING.name(), from, to);
                 }
-                if (ctx.riskLevel().blocksAutoCompletion()) {
-                    boolean exemptOk = ctx.riskExempt() && ctx.riskLevel() != ErrandRiskLevel.CRITICAL;
-                    if (!exemptOk) {
-                        return TransitionDecision.deny(
-                                ErrandAutoCompletionBlockReason.HIGH_RISK.name(), from, to);
-                    }
+                // 风险门槛走单一真源（P3-28）：此处原先把同一规则写成
+                // `blocks() && !(riskExempt && risk != CRITICAL)`——那是本规则在全仓的第三份编码，
+                // 且形状最绕（含一层取反的嵌套 if）。语义不变，只是收口到一个方法。
+                if (ctx.riskLevel().blocksAutoCompletion(ctx.riskExempt())) {
+                    return TransitionDecision.deny(
+                            ErrandAutoCompletionBlockReason.HIGH_RISK.name(), from, to);
                 }
             }
             case ADMIN_MANUAL -> {

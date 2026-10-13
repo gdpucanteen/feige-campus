@@ -256,7 +256,7 @@ class ErrandSettlementIdempotencyTest {
         runConcurrently(candidates.size(), index -> {
             PublicId candidate = candidates.get(index);
             try {
-                service.accept(new AcceptErrand(TENANT, paid.orderId(), 0, consent(), "t"),
+                service.accept(new AcceptErrand(TENANT, paid.orderId(), consent(), "t"),
                         tenant(candidate, ActorRole.STUDENT));
                 winners.incrementAndGet();
             } catch (V2Exception failure) {
@@ -282,15 +282,15 @@ class ErrandSettlementIdempotencyTest {
                 "CATERING", null, null, FEE, V4_POLICY, "t"), publisher, key("place-highbar"));
         riders.decide(riderId, Decision.ELIGIBLE);
         ErrandOrder paidHighBar = paid(highBar);
-        assertDenied(() -> service.accept(new AcceptErrand(TENANT, paidHighBar.orderId(), 0, consent(), "t"),
+        assertDenied(() -> service.accept(new AcceptErrand(TENANT, paidHighBar.orderId(), consent(), "t"),
                 rider), ErrorCode.ERRAND_RIDER_NOT_ELIGIBLE);
 
         ErrandOrder paid = paid(placed());
         riders.decide(riderId, Decision.RIDER_BANNED);
-        assertDenied(() -> service.accept(new AcceptErrand(TENANT, paid.orderId(), 0, consent(), "t"), rider),
+        assertDenied(() -> service.accept(new AcceptErrand(TENANT, paid.orderId(), consent(), "t"), rider),
                 ErrorCode.ERRAND_RIDER_NOT_ELIGIBLE);
         riders.decide(riderId, Decision.DISTANCE_EXCEEDED);
-        assertDenied(() -> service.accept(new AcceptErrand(TENANT, paid.orderId(), 0, consent(), "t"), rider),
+        assertDenied(() -> service.accept(new AcceptErrand(TENANT, paid.orderId(), consent(), "t"), rider),
                 ErrorCode.ERRAND_RIDER_NOT_ELIGIBLE);
         riders.decide(riderId, Decision.ELIGIBLE);
 
@@ -470,7 +470,7 @@ class ErrandSettlementIdempotencyTest {
         assertThat(expiredPaid.closeKind()).isEqualTo(ErrandCloseKind.EXPIRED_NO_RIDER);
         assertThat(expiredPaid.paymentState()).isEqualTo(PaymentState.REFUND_REQUESTED);
         assertThat(settlements.acceptedOf(SettlementKind.ESCROW_REFUND)).hasSize(1);
-        assertDenied(() -> service.accept(new AcceptErrand(TENANT, expiredPaid.orderId(), 0, consent(), "t"),
+        assertDenied(() -> service.accept(new AcceptErrand(TENANT, expiredPaid.orderId(), consent(), "t"),
                 rider), ErrorCode.ERRAND_ALREADY_TAKEN);
         assertThat(service.applyTimeout(acceptedDue.items().get(0), "t")).isEmpty();
     }
@@ -559,7 +559,7 @@ class ErrandSettlementIdempotencyTest {
 
     private ErrandOrder accept(ErrandOrder paid) {
         riders.decide(riderId, Decision.ELIGIBLE);
-        return service.accept(new AcceptErrand(TENANT, paid.orderId(), 0, consent(), "t"), rider);
+        return service.accept(new AcceptErrand(TENANT, paid.orderId(), consent(), "t"), rider);
     }
 
     /** 取货 → 送达（REQUIRED 证据各提交一张合格媒体；送达后进入待确认并生成收货码）。 */

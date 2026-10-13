@@ -187,7 +187,7 @@ services:
     networks:
       - feige-v2-net
 
-  # ===== RabbitMQ 3.13 —— 全部 V2 队列为 quorum queue =====
+  # ===== RabbitMQ 4.3 —— 全部 V2 队列为 quorum queue =====
   # 队列清单唯一来源：server-v2/feige-contracts/.../event/EventKind.java 的 queueName()
   #   feige.v2.money/trade/notify/search/cache/stats/ai/job.queue
   # 队列参数（x-queue-type、x-delivery-limit、DLX 绑定）不可原地变更：
@@ -448,10 +448,12 @@ services:
       FEIGE_V2_CAPABILITY_ENFORCE: ${FEIGE_V2_CAPABILITY_ENFORCE:-}
       FEIGE_V2_REQUIRED_CAPABILITIES: ${FEIGE_V2_REQUIRED_CAPABILITIES:-}
       # ---- 密钥（只由 Secret/KMS → 本环境变量注入，禁止写入镜像与 Git）----
+      # 刻意没有 RSA_PRIVATE_KEY（X-14 清理）：V2 全仓没有任何消费方（唯一的 RSA 用途是
+      # 微信商户私钥 WECHAT_MERCHANT_PRIVATE_KEY_PEM）。V1 的"敏感字段传输解密"未迁入，
+      # 真落地时随实现加回，别保留"要求填但没人读"的格。
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?必须配置 JWT_ACCESS_SECRET}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?必须配置 JWT_REFRESH_SECRET}
       PHONE_HMAC_SECRET: ${PHONE_HMAC_SECRET:?必须配置 PHONE_HMAC_SECRET}
-      RSA_PRIVATE_KEY: ${RSA_PRIVATE_KEY:?必须配置 RSA_PRIVATE_KEY}
       SCHOOL_ENCRYPT_AES_KEY: ${SCHOOL_ENCRYPT_AES_KEY:?必须配置 SCHOOL_ENCRYPT_AES_KEY}
       # ---- 支付渠道与回调 ----
       # 键名权威 = application.yml 的 feige.v2.payment.wechat.*（V2MoneyConfiguration.V2WechatPayProperties）。
@@ -493,7 +495,9 @@ services:
       TIANQUE_MCH_ID: ${TIANQUE_MCH_ID:-}
       TIANQUE_MCH_KEY: ${TIANQUE_MERCHANT_KEY:-}
       # ---- 边缘与身份 ----
-      TRUSTED_PROXY_PREFIXES: ${TRUSTED_PROXY_PREFIXES:?必须配置 TRUSTED_PROXY_PREFIXES（nginx 之后的网段，否则限流按代理 IP 计数）}
+      # 刻意没有 TRUSTED_PROXY_PREFIXES（X-15 清理）：V2 没有任何代码读它；XFF 的信任
+      # 判定由 server.forward-headers-strategy=framework 的 RemoteIpValve 承担（网段走
+      # server.tomcat.remoteip.internal-proxies 默认正则），限流按还原后的真实客户端 IP 计。
       WORKER_ID: ${WORKER_ID:-}
       # ---- 观测 ----
       MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: health,info,metrics,prometheus

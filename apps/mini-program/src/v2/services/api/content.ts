@@ -61,6 +61,7 @@ export const CONTENT_PATHS = {
   mediaComplete: (id: string) => `/api/v2/media/${seg(id)}/complete`,
   mediaBytes: (id: string) => `/api/v2/media/${seg(id)}/bytes`,
   mediaDownloadUrl: (id: string) => `/api/v2/media/${seg(id)}/download-url`,
+  mediaDownloadUrls: () => '/api/v2/media/download-urls',
 } as const
 
 // ---------- 内容 ----------
@@ -413,4 +414,26 @@ export function uploadMediaBytes(
 
 export function getMediaDownloadUrl(mediaId: string, options?: RequestOptions): Promise<Schemas['MediaDownloadUrl']> {
   return apiClient.get<Schemas['MediaDownloadUrl']>(CONTENT_PATHS.mediaDownloadUrl(mediaId), undefined, options)
+}
+
+/**
+ * 批量换取短时效签名下载地址（契约 POST /api/v2/media/download-urls，论坛审查 2026-10-12 P2-7）。
+ *
+ * 信息流首屏原来逐个调 {@link getMediaDownloadUrl}，会打出与媒体数相等的请求数（首图取链风暴）。
+ * 本函数一次换多个，把首屏请求数压到 1（加内容本身那次）。
+ *
+ * **部分失败不拖垮整批**：单条校验不通过的媒体出现在 `rejected`（带 errorCode），
+ * 调用方对缺失项显示占位即可，不要因为一张坏图让整批作废重试。
+ *
+ * 单条端点保留不废弃——只需要一个媒体时仍然走它。
+ */
+export function getMediaDownloadUrls(
+  mediaIds: readonly string[],
+  options?: RequestOptions,
+): Promise<Schemas['MediaDownloadUrlBatch']> {
+  return apiClient.post<Schemas['MediaDownloadUrlBatch']>(
+    CONTENT_PATHS.mediaDownloadUrls(),
+    { mediaIds: [...mediaIds] },
+    options,
+  )
 }

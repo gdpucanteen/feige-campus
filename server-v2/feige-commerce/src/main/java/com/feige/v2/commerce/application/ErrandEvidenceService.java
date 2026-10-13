@@ -161,7 +161,14 @@ public class ErrandEvidenceService {
         return new EvidenceEvaluation(policy, accepted, missing, reasons, mayContinue);
     }
 
-    /** 用户/骑手可见证据：只返回合格（ACCEPTED）记录；管理员走 {@link #allEvidence}。 */
+    /**
+     * 用户/骑手可见证据：只返回合格（ACCEPTED）记录；管理员走 {@link #allEvidence}。
+     *
+     * <p><b>过滤在读路径上独立成立，不依赖后台回收是否跑过</b>：{@code visibility}（授权面）与
+     * {@code expiresAt}（承诺的保留期）都在这里判一次。此前这两个字段写了却从不被读——
+     * 保留期承诺不执行、可见范围形同虚设（ADMIN 与 PARTICIPANTS 无差别）。
+     * 把判据放在读路径上，{@code ErrandEvidenceRetentionWorker} 没跑或跑挂时也不会漏放。
+     */
     public List<ErrandEvidence> visibleEvidence(long tenantId, PublicId orderId, ActiveTenant viewer) {
         ErrandOrder order = orders.findByIdInTenant(orderId, tenantId)
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("跑腿订单不存在: " + orderId));
@@ -169,12 +176,53 @@ public class ErrandEvidenceService {
                 || (order.riderId() != null && order.riderId().equals(viewer.actorId()));
         Invariant.check(participant || viewer.role().administrative(), ErrorCode.ACCESS_DENIED,
                 "只有订单参与方可以查看证据");
-        return evidence.findByOrder(tenantId, orderId, null).stream().filter(ErrandEvidence::qualified).toList();
+        Instant now = time.now();
+        return evidence.findByOrder(tenantId, orderId, null).stream()
+                .filter(ErrandEvidence::qualified)
+                .filter(item -> item.visibleToParticipantsAt(now))
+                .toList();
     }
 
     /** 管理员完整历史（含 REJECTED/PENDING 与拒绝原因）；调用方负责 capability 与审计。 */
     public List<ErrandEvidence> allEvidence(long tenantId, PublicId orderId) {
         return evidence.findByOrder(tenantId, orderId, null);
+    }
+
+    /**
+     * 过保留期的证据收窄到仅管理员可见（P2-34），返回本轮收窄条数。
+     *
+     * <p>为什么要有这个后台动作，既然 {@link #visibleEvidence} 已经按 {@code expiresAt} 过滤了：
+     * 读路径的过滤只保证"看不到"，但<b>数据里没有留下为什么看不到</b>——管理员事后翻看会以为
+     * 这条证据本来就不对参与方开放。扫描把 {@code visibility} 落成 ADMIN，
+     * 让"这条过期了"成为可查询的事实，而不是要靠时间戳重新推演。
+     *
+     * <p>收窄用 CAS（{@code expectVersion}）：多副本并发时只有一个副本的版本号对得上，
+     * 另一个的更新返回 false，跳过——不会重复计数，也不会把别人的并发修改覆盖掉。
+     *
+     * <p><b>本轮不做媒体字节的回收</b>：证据的 {@code mediaId} 指向媒体上下文的媒体对象，
+     * 其物理回收由媒体域的回收期规则决定（见 {@code MediaReclaimWorker}）。让证据过期直接删媒体
+     * 会把"证据保留期"与"媒体回收期"两套承诺混成一套——同一张图可能同时被别的订单引用（虽然
+     * 提交时禁止跨订单复用，但媒体本身可以属于其他场景）。两者各自到期、各自收敛。
+     */
+    public int restrictExpiredEvidence(int limit) {
+        Invariant.check(limit > 0, ErrorCode.VALIDATION_FAILED, "扫描批量必须为正");
+        Instant now = time.now();
+        int restricted = 0;
+        for (ErrandEvidence candidate : evidence.scanExpiredParticipants(now, limit)) {
+            ErrandEvidence next = candidate.restrictedToAdmin(candidate.version() + 1, now);
+            try {
+                evidence.update(next);
+                restricted++;
+            } catch (com.feige.v2.kernel.error.V2Exception conflict) {
+                // 版本对不上 = 这一行已被并发修改（另一个副本收窄过、或参与方刚提交了补充）。
+                // 跳过它，不是本轮该处理的；整批扫描不该因为一行冲突而停下。
+                // 其它错误码照常上抛：把真实故障吞成"本轮没有可收窄的行"会让问题静默。
+                if (conflict.errorCode() != ErrorCode.OPTIMISTIC_LOCK_CONFLICT) {
+                    throw conflict;
+                }
+            }
+        }
+        return restricted;
     }
 
     private static String stageLabel(ErrandEvidenceStage stage) {

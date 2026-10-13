@@ -219,6 +219,31 @@ class SecondhandStateMachineTest {
     }
 
     @Test
+    @DisplayName("最近案号单一事实源：无争议为空、立案后指向本案、二案并存指向末件（裁决/举证寻址同口径）")
+    void latestArbitrationCaseIdIsTheMostRecentlyFiledCase() {
+        SecondhandOrder placed = placed(PRICE);
+        assertThat(placed.arbitrations()).isEmpty();
+        assertThat(placed.latestArbitrationCaseId()).as("无争议时没有可寻址的案号").isNull();
+
+        SecondhandOrder shipped = service.ship(shipCmd(pay(placed)), seller);
+        SecondhandOrder first = service.fileArbitration(new FileArbitration(TENANT, shipped.orderId(),
+                sellerId, "商品与描述不符", "t"), buyer);
+        PublicId firstCase = first.arbitrations().get(0).caseId();
+        assertThat(first.latestArbitrationCaseId()).isEqualTo(firstCase);
+
+        // 首案裁决后不再处于 FILED（hasOpenArbitration 为假）才允许二次立案；
+        // 末项即"最近一件"——后台看到的案号必须和当事人举证的案号指向同一个案子。
+        service.ruleArbitration(new RuleArbitration(TENANT, first.orderId(), firstCase,
+                ArbitrationCase.Ruling.DISMISS_CLAIM, null, "ARBITRATION-2026-9101", "驳回", "t"), admin);
+        SecondhandOrder second = service.fileArbitration(new FileArbitration(TENANT, first.orderId(),
+                sellerId, "就同一单再次申诉", "t"), buyer);
+        PublicId secondCase = second.arbitrations().getLast().caseId();
+        assertThat(second.arbitrations()).hasSize(2);
+        assertThat(second.latestArbitrationCaseId()).as("末项必须是最近立案的那一件").isEqualTo(secondCase);
+        assertThat(second.latestArbitrationCaseId()).isNotEqualTo(firstCase);
+    }
+
+    @Test
     @DisplayName("未收货不得放款；到期自动确认收货后系统才能放款")
     void releaseRequiresReceiptOrTimeoutAutoConfirm() {        SecondhandOrder shipped = service.ship(shipCmd(pay(placed(PRICE))), seller);
 

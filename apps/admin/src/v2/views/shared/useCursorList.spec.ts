@@ -173,4 +173,79 @@ describe('useCursorList', () => {
     await list.loadMore()
     expect(fetchPage).not.toHaveBeenCalled()
   })
+
+  // ---------------------------------------------------------------- 竞态（请求代次保护）
+  // 这一组是 P1-1 的钉子：原先 loadMore 无条件把旧条件那一页追加到新结果尾部、并覆盖游标。
+  // 11 个列表页的筛选控件都没绑 busy，所以"点加载更多 → 慢网里改筛选"在管理端真实可达。
+
+  it('竞态：loadMore 在途时改筛选触发 reload —— 旧条件那一页必须丢弃，不混入新行、不回写旧游标', async () => {
+    const stateFilter = ref('A')
+    let looseMore: ((value: CursorPage<Row>) => void) | undefined
+    const fetchPage = vi.fn()
+      .mockImplementationOnce(async () => page([{ id: 'a1', state: 'A' }], 'cursor-A'))
+      // 在途的 loadMore：挂起，稍后才回一页"旧条件"的行
+      .mockImplementationOnce(() => new Promise<CursorPage<Row>>((resolve) => { looseMore = resolve }))
+      // 改筛选后的 reload：新条件是 B
+      .mockImplementationOnce(async () => page([{ id: 'b1', state: 'B' }], 'cursor-B'))
+    const list = useCursorList<Row, { state: string }>({ fetchPage, filter: () => ({ state: stateFilter.value }) })
+
+    await list.reload()
+    expect(list.nextCursor.value).toBe('cursor-A')
+
+    const more = list.loadMore()          // ① 在途
+    stateFilter.value = 'B'
+    await list.reload()                    // ② 新条件落地
+    expect(list.rows.value.map((row) => row.id)).toEqual(['b1'])
+
+    looseMore?.(page([{ id: 'a2', state: 'A' }], 'cursor-A2'))  // ③ 迟到的旧页
+    await more
+
+    // 关键三条：不混入旧行、游标不被旧条件覆盖、加载态不卡住
+    expect(list.rows.value.map((row) => row.id)).toEqual(['b1'])
+    expect(list.nextCursor.value).toBe('cursor-B')
+    expect(list.loadingMore.value).toBe(false)
+  })
+
+  it('竞态：连续两次 reload，先发的后回 —— 不得覆盖后发的结果（列表页改两个筛选框就会触发）', async () => {
+    let looseFirst: ((value: CursorPage<Row>) => void) | undefined
+    let call = 0
+    const fetchPage = vi.fn().mockImplementation(() => {
+      call += 1
+      if (call === 1) return new Promise<CursorPage<Row>>((resolve) => { looseFirst = resolve })
+      return Promise.resolve(page([{ id: 'second', state: 'S' }], 'cursor-2'))
+    })
+    const list = useCursorList<Row, Record<string, never>>({ fetchPage, filter: () => ({}) })
+
+    const first = list.reload()            // ① 挂起
+    await list.reload()                    // ② 后发先回
+    expect(list.rows.value.map((row) => row.id)).toEqual(['second'])
+
+    looseFirst?.(page([{ id: 'first', state: 'F' }], 'cursor-1'))  // ③ 先发的迟到
+    await first
+
+    expect(list.rows.value.map((row) => row.id)).toEqual(['second'])
+    expect(list.nextCursor.value).toBe('cursor-2')
+  })
+
+  it('竞态：被 reload 作废的旧 loadMore 抛错，不得把列表打成 error（旧条件的失败与新列表无关）', async () => {
+    const stateFilter = ref('A')
+    let rejectMore: ((cause: unknown) => void) | undefined
+    const fetchPage = vi.fn()
+      .mockImplementationOnce(async () => page([{ id: 'a1', state: 'A' }], 'cursor-A'))
+      .mockImplementationOnce(() => new Promise<CursorPage<Row>>((_resolve, reject) => { rejectMore = reject }))
+      .mockImplementationOnce(async () => page([{ id: 'b1', state: 'B' }], 'cursor-B'))
+    const list = useCursorList<Row, { state: string }>({ fetchPage, filter: () => ({ state: stateFilter.value }) })
+
+    await list.reload()
+    const more = list.loadMore()
+    stateFilter.value = 'B'
+    await list.reload()
+
+    rejectMore?.(notFound())               // 旧页失败
+    await more
+
+    expect(list.phase.value).toBe('success')
+    expect(list.errorText.value).toBe('')
+    expect(list.rows.value.map((row) => row.id)).toEqual(['b1'])
+  })
 })

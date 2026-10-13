@@ -95,9 +95,11 @@ server:
   # 它是给本机同时跑 V1(8082)/V2(8092) 用的覆盖口。
   port: ${V2_SERVER_PORT:8092}
   shutdown: graceful
+  # framework = Tomcat RemoteIpValve（默认 remoteIpHeader=X-Forwarded-For、protocolHeader=
+  # X-Forwarded-Proto）：getRemoteAddr() 还原为可信代理背后的客户端地址，限流按真实客户端 IP 计桶。
+  # 可信代理网段走 server.tomcat.remoteip.internal-proxies（默认正则已覆盖 RFC1918 内网段）。
   forward-headers-strategy: framework
   tomcat:
-    remoteip-header: X-Forwarded-For
     max-http-form-post-size: 12MB
     threads:
       max: 200
@@ -136,14 +138,9 @@ feige:
         issuer: feige-campus-v2
         access-secret: ${JWT_ACCESS_SECRET:}
         refresh-secret: ${JWT_REFRESH_SECRET:}
-        rsa-private-key: ${RSA_PRIVATE_KEY:}
       crypto:
         school-encrypt-key: ${SCHOOL_ENCRYPT_AES_KEY:}      # AES-256，32 字节 base64
         phone-hmac-key: ${PHONE_HMAC_SECRET:}
-      trusted-proxy-prefixes: ${TRUSTED_PROXY_PREFIXES:}     # 不配则 XFF 不被信任，限流按代理 IP 计
-      require-mfa-for-admin: true
-    tenant:
-      platform-scope-tenant-id: 0
     ratelimit:
       enabled: true                                # 机制总开关；false 时过滤器直通（连桶表都不碰）
       backend: ${RATELIMIT_BACKEND:redis}          # 预留：Redis 热路径尚未接线；当前唯一存储是 rate_limit_bucket 表（JooqRateLimitStore）
@@ -159,7 +156,10 @@ feige:
       # 登录态按 actorId 计桶，匿名按客户端 IP。
       # ⚠ 必须保持**单行**：RateLimitDeclarationCoverageTest.shippedRules 只解析 rules 所在的那一行，
       #   写成 YAML 流式续行（跨多行）会让它只读到第 1 条——配置看着生效、对账却只看见一条。
-      rules: [{ path-prefix: /api/v2/contents, scope: publish }, { path-prefix: /api/v2/feed, scope: feed }, { path-prefix: /api/v2/search/contents, scope: search }, { path-prefix: /api/v2/contents/{id}/comments, scope: comment }, { path-prefix: /api/v2/reactions, scope: reaction }, { path-prefix: /api/v2/contents/{id}/reports, scope: report }, { path-prefix: /api/v2/comments/{id}/reports, scope: report }]
+      # ⚠ 值内含 { 必须加引号：流式映射 [{…}] 里未加引号的 { 会被 SnakeYAML 当作嵌套映射起始，
+      #   整份 application.yml 解析失败（Spring Boot 直接起不来）。V2ReleasePropertiesBindingTest 钉住这一点。
+      #   对账测试（RateLimitDeclarationCoverageTest / RateLimitShippedRulesTest）的解析器同步脱引。
+      rules: [{ path-prefix: /api/v2/contents, scope: publish }, { path-prefix: /api/v2/feed, scope: feed }, { path-prefix: /api/v2/search/contents, scope: search }, { path-prefix: "/api/v2/contents/{id}/comments", scope: comment }, { path-prefix: /api/v2/reactions, scope: reaction }, { path-prefix: "/api/v2/contents/{id}/reports", scope: report }, { path-prefix: "/api/v2/comments/{id}/reports", scope: report }]
     events:
       transport: ${EVENTS_TRANSPORT:memory}        # memory|rabbit。memory 仅供本地/单机（投递即成功、重启即丢），
                                                    # 多副本/生产必须 rabbit（持久化 + mandatory，V2InfrastructureConfiguration 装配）
@@ -178,12 +178,8 @@ feige:
         lease: 60s                                 # 一次执行的最坏时长上限：租约到期后别的副本才接管
         poll-interval: 1s                          # MoneyJobDispatcher 的 fixedDelay（资金渠道调用 worker）
         worker-id: ${V2_JOB_WORKER_ID:}            # 多副本租约互斥的署名；留空则启动期随机生成
-      queues:
-        money: feige.v2.money.queue                          # 见 EventKind#queueName，资金独立且不被通知阻塞
-        trade: feige.v2.trade.queue
-        notify: feige.v2.notify.queue
-        search: feige.v2.search.queue
-        job: feige.v2.job.queue
+        # 队列名不在配置里：唯一来源是 EventKind#queueName()（与 RabbitMQ definitions.json 同源），
+        # 这里配了也不会被读（X-15 清理：原 queues.* 五行是绑定不到任何类的孤儿键）。
       rabbit:
         confirm-timeout: ${RABBIT_CONFIRM_TIMEOUT:5s}        # 单条事件等待 broker confirm 的上限；超时=结果未知，可重试
     realtime:
@@ -368,8 +364,8 @@ feige:
     # 这里刻意没有 callback-ip-whitelist：V1 的 PaymentCallbackIpFilter 尚未迁入 V2，
     # 配了也没有实现读它（旧文件写着这一行并声称"prod 下为空会阻断启动"，是假事实）。
     # 回调当前的把关是平台证书验签（未配置即 503，报文不进收件箱），见台账登记。
-    security:
-      require-mfa-for-admin: true
+    # require-mfa-for-admin 同理已删：AdminMfaService 对高风险动作无条件 fail-closed 强制 MFA，
+    # 没有任何开关读这个键——留着会误导值班以为可以在 prod 关掉 MFA。
     capabilities:
       # P0-4a：生产缺少必需能力直接拒绝启动；EVENTS_TRANSPORT!=rabbit 亦同。
       # 这两行只允许通过环境变量整体覆盖，生产部署清单不得出现 enforce=false。
@@ -379,6 +375,3 @@ management:
   endpoint:
     health:
       show-details: never
-server:
-  tomcat:
-    remoteip-header: X-Forwarded-For

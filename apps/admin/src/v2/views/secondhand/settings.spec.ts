@@ -113,4 +113,18 @@ describe('二手闲置全局设置（V2）', () => {
     expect(wrapper.vm.version).toBe(3)
     expect(wrapper.vm.reason).toBe('')
   })
+
+  it('保存：确认框取消时静默返回——不发请求、不留未处理拒绝、理由不清空', async () => {
+    const { ElMessageBox } = await import('element-plus')
+    const wrapper = await mountPage()
+
+    wrapper.vm.reason = '毕业季前将免费额度调整为 6 件'
+    // 真实 ElMessageBox 取消时以 'cancel' reject；裸 await 会让它变成未处理的 Promise 拒绝
+    vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce('cancel')
+    await wrapper.vm.save()
+
+    expect(mockAdminApi.updateSecondhandGlobalSettings).not.toHaveBeenCalled()
+    // 未成功：理由不清空（一次性输入只在成功后清，与全仓约定一致）
+    expect(wrapper.vm.reason).toBe('毕业季前将免费额度调整为 6 件')
+  })
 })

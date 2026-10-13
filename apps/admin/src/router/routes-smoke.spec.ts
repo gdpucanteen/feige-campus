@@ -79,7 +79,6 @@ vi.mock('@/api/modules', () => {
 })
 
 // ── 3. 图表 / i18n / router composables 隔离 ──────────────────
-vi.mock('vue-echarts', () => ({ default: { name: 'VChart', template: '<div class="v-chart-mock" />' } }))
 vi.mock('echarts/core', () => ({ use: vi.fn() }))
 vi.mock('echarts/renderers', () => ({ CanvasRenderer: {}, SVGRenderer: {} }))
 vi.mock('echarts/charts', () => ({
@@ -156,8 +155,9 @@ describe('路由视图挂载冒烟', () => {
 
   it.each(routeViewKeys)('%s 可导入且可挂载', async (key) => {
     const importer = viewModules[key]
+    expect(importer, '视图必须以 loader 函数形式注册').toBeTypeOf('function')
     const mod = (await importer()) as { default: unknown }
-    expect(mod.default, '视图必须有 default 导出').toBeTruthy()
+    expect(mod.default, '视图必须有 default 导出（组件定义对象）').toBeTypeOf('object')
 
     const wrapper = mount(mod.default as Parameters<typeof mount>[0], createGlobalConfig())
     await flushPromises()
@@ -167,7 +167,7 @@ describe('路由视图挂载冒烟', () => {
 
   it('布局组件可导入且可挂载', async () => {
     const mod = (await import('@/layout/index.vue')) as { default: unknown }
-    expect(mod.default).toBeTruthy()
+    expect(mod.default, 'layout 必须有 default 导出（组件定义对象）').toBeTypeOf('object')
     const wrapper = mount(mod.default as Parameters<typeof mount>[0], createGlobalConfig())
     await flushPromises()
     expect(wrapper.exists()).toBe(true)
@@ -178,7 +178,7 @@ describe('路由视图挂载冒烟', () => {
     // V2-only：v1 的 50+ 条路由已随 V1 清除收敛为 20 条（19 个 v2 视图 + 404 兜底）；
     // 地板钉在 20——防止路由表被误删大面积回退，同时不把 v1 的旧规模当判据
     expect(componentPaths.length).toBeGreaterThanOrEqual(20)
-    // 解析出的每个路由视图都必须能定位到文件（双保险，与静态断言互为冗余）
-    for (const key of routeViewKeys) expect(viewModules[key]).toBeTruthy()
+    // 解析出的每个路由视图都必须能定位到文件且解析为 loader 函数（双保险，与静态断言互为冗余）
+    for (const key of routeViewKeys) expect(viewModules[key], `${key} 未解析为 loader 函数`).toBeTypeOf('function')
   })
 })

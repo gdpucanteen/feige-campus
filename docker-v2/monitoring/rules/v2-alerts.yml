@@ -108,6 +108,15 @@ groups:
           runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
           summary: "到期超额处理已自动下架商品——确认通知已送达卖家且策略符合 §8.8 预期"
 
+      - alert: V2SecondhandQuotaGuardFailing
+        expr: increase(feige_v2_secondhand_quota_guard_failure_total[1h]) > 0
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
+          summary: "到期超额处理有租户轮次失败——查 quota guard 日志定位该租户；连续多轮 >0 表示配额治理事实上停摆"
+
       - alert: V2ContentVisibilityDeniedRate
         expr: |
           rate(feige_v2_content_visibility_denied_total[5m])

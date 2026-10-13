@@ -80,10 +80,14 @@ describe('面向管理员的一句话', () => {
       .toBe('强制动作需要审批单：请在弹窗内填写 approvalId 后重新提交（本次未执行）')
   })
 
-  it('并发冲突提示刷新后重试，并保留服务端文案', () => {
+  it('并发冲突只给「该怎么做」，不替调用方断言「列表已刷新」（P1-5）', () => {
+    // 这条断言原先写的是 toContain('列表已刷新') —— 把谎话固化成了断言。
+    // 这个 helper 不知道调用方有没有重拉列表，所以它**不许**作事实性陈述；
+    // "已刷新"只能由真正 await reload() 过的页面自己说。
     const text = describeActionFailure(envelope('OPTIMISTIC_LOCK_CONFLICT', '版本不一致'))
     expect(text).toContain('版本不一致')
-    expect(text).toContain('列表已刷新')
+    expect(text).toContain('不要用同一份数据重试')
+    expect(text).not.toContain('列表已刷新')
   })
 
   // 2026-09-21 复查补的：认证审核页那条"非版本冲突"的失败分支并没有刷新列表，

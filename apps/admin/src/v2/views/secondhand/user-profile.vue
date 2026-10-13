@@ -93,6 +93,11 @@
           <el-table-column prop="pickupAddress" label="自取地点" min-width="180" />
           <el-table-column prop="carrierCode" label="承运方式" width="110" />
           <el-table-column prop="trackingNo" label="运单号" width="140" />
+          <!-- 案号是管理端"订单处置"里裁决/执行的寻址键；案卷是密文列，订单列表下不了它，
+               这里（授权档案视图）是它在页面内唯一的可发现来源，因此如实展示、方便复制 -->
+          <el-table-column prop="arbitrationCaseId" label="仲裁案号（裁决寻址）" min-width="230" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.arbitrationCaseId || '—' }}</template>
+          </el-table-column>
           <el-table-column prop="createdAt" label="创建时间" min-width="180" />
         </el-table>
 
