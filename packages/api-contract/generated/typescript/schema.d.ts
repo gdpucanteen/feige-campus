@@ -4025,6 +4025,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/admin/review-notifications/stream": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 人工审核队列推送流（V82，SSE）
+         * @description 管理端控制台的 Server-Sent Events 长连：有内容进入人工审核队列（机审疑似/降级/本地敏感词命中）
+         *     时推送轻量事件（含当前待审计数），客户端据此弹提醒并刷新队列。单副本 fan-out（staging 控制台口径）。
+         */
+        get: operations["adminReviewNotificationStream"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/admin/sensitive-words": {
         parameters: {
             query?: never;
@@ -17527,6 +17551,31 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    adminReviewNotificationStream: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description text/event-stream 长连 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
         };
     };
     adminListSensitiveWords: {

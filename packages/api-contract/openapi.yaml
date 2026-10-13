@@ -4688,6 +4688,25 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/v2/admin/review-notifications/stream:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    get:
+      operationId: adminReviewNotificationStream
+      tags: [admin]
+      summary: 人工审核队列推送流（V82，SSE）
+      description: |
+        管理端控制台的 Server-Sent Events 长连：有内容进入人工审核队列（机审疑似/降级/本地敏感词命中）
+        时推送轻量事件（含当前待审计数），客户端据此弹提醒并刷新队列。单副本 fan-out（staging 控制台口径）。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      responses:
+        '200':
+          description: text/event-stream 长连
+          content:
+            text/event-stream:
+              schema: { type: string }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /api/v2/admin/sensitive-words:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
