@@ -267,7 +267,7 @@ public class V2AdminErrandController {
         ActiveTenant admin = V2AdminRequests.administrator(request);
         requireIdempotency(request);
         PublicId riderId = requireId(id);
-        String approvalRef = body.approvalId() == null ? null : body.approvalId().value();
+        String approvalRef = requireApprovalRef(body.approvalId());
         riders.setAllowedZone(admin, riderId, body.allowedZone());
         var entry = adminAudit.record(admin, AdminAuditService.SensitiveAction.ERRAND_RIDER_SERVICE_ZONE,
                 "rider_profile", riderId, body.reason(), approvalRef, null,
