@@ -52,6 +52,8 @@ vi.mock('element-plus', () => ({
   ElMessageBox: { confirm: (...args: unknown[]) => mockConfirm(...args) },
 }))
 
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
+
 const APPROVAL = '0197cccc-7bbb-7ccc-8ddd-eeeeffff00aa'
 const ORDER_ID = '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001'
 const RIDER_ID = '0197dddd-7bbb-7ccc-8ddd-eeeeffff00b1'

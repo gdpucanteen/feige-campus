@@ -193,19 +193,19 @@
     <!-- 用户档案抽屉（V69）：内容审核台的作者链接落到这里；列表按页加载，
          本页没有按 userId 直查的服务端路由，所以档案数据只在当前已加载行里找，
          找不到就如实给出该 ID 与搜索提示，绝不编一份档案。 -->
-    <el-drawer v-model="detailVisible" title="用户档案" size="560px">
+    <el-drawer v-model="detailVisible" :title="t('admin.v2.users.drawerTitle')" size="560px">
       <template v-if="detailUser">
         <el-descriptions :column="1" border>
-          <el-descriptions-item label="昵称">{{ maskedOrDash(detailUser.nickname) }}</el-descriptions-item>
-          <el-descriptions-item label="用户 ID">{{ detailUser.userId }}</el-descriptions-item>
-          <el-descriptions-item label="手机号">{{ maskedOrDash(detailUser.phone) }}</el-descriptions-item>
-          <el-descriptions-item label="角色">{{ actorRoleText(detailUser.role) }}</el-descriptions-item>
-          <el-descriptions-item label="认证">{{ verificationStatusText(detailUser.verification) }}</el-descriptions-item>
-          <el-descriptions-item label="状态">
+          <el-descriptions-item :label="t('admin.v2.users.colNickname')">{{ maskedOrDash(detailUser.nickname) }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.users.labelUserId')">{{ detailUser.userId }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.users.labelPhone')">{{ maskedOrDash(detailUser.phone) }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.common.colRole')">{{ actorRoleText(detailUser.role) }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.users.labelVerification')">{{ verificationStatusText(detailUser.verification) }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.common.colState')">
             <el-tag :type="accountStatusTag(detailUser.status)">{{ accountStatusText(detailUser.status) }}</el-tag>
           </el-descriptions-item>
-          <el-descriptions-item label="注册时间">{{ formatRfc3339(detailUser.registeredAt) }}</el-descriptions-item>
-          <el-descriptions-item label="租户">{{ detailUser.tenantId }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.users.colRegisteredAt')">{{ formatRfc3339(detailUser.registeredAt) }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.common.tenantShort')">{{ detailUser.tenantId }}</el-descriptions-item>
         </el-descriptions>
 
         <div class="v2-users__detail-actions">
@@ -230,35 +230,34 @@
             >{{ action.label }}</el-button>
           </el-tooltip>
         </div>
-        <p class="v2-users__note">动作与列表行共用同一对话框与闸门；处置成功后档案随列表刷新自动更新。</p>
+        <p class="v2-users__note">{{ t('admin.v2.users.detailActionsNote') }}</p>
       </template>
       <p v-else class="v2-users__note">
-        当前已加载的列表里没有用户 {{ detailUserId }}。列表按页加载，请回到表格用关键字 / 认证筛选找到该用户后，
-        再从那一行进入档案；下面「他发布的帖子」仍按该 ID 直查服务端。
+        {{ t('admin.v2.users.detailMissing', { userId: detailUserId }) }}
       </p>
 
       <el-divider />
 
-      <h4 class="v2-users__posts-title">他发布的帖子</h4>
+      <h4 class="v2-users__posts-title">{{ t('admin.v2.users.authorPostsTitle') }}</h4>
       <p v-if="postsLoading" class="v2-users__note">{{ t('admin.v2.common.loading') }}</p>
       <p v-else-if="postsError" class="v2-users__phase--error">{{ postsError }}</p>
-      <el-empty v-else-if="authorPosts.length === 0" description="该作者近期没有可展示的帖子" />
+      <el-empty v-else-if="authorPosts.length === 0" :description="t('admin.v2.users.authorPostsEmpty')" />
       <el-table v-else :data="authorPosts" class="v2-users__posts-table">
-        <el-table-column label="标题" min-width="140">
+        <el-table-column :label="t('admin.v2.common.colTitle')" min-width="140">
           <template #default="{ row }">{{ maskedOrDash(asPost(row).title) }}</template>
         </el-table-column>
-        <el-table-column label="类型" width="90">
+        <el-table-column :label="t('admin.v2.users.colKind')" width="90">
           <template #default="{ row }">{{ contentKindText(asPost(row).kind) }}</template>
         </el-table-column>
-        <el-table-column label="状态" width="100">
+        <el-table-column :label="t('admin.v2.common.colState')" width="100">
           <template #default="{ row }">
             <el-tag :type="contentStateTag(asPost(row).state)">{{ contentStateText(asPost(row).state) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="送审时间" min-width="130">
+        <el-table-column :label="t('admin.v2.users.colSubmittedAt')" min-width="130">
           <template #default="{ row }">{{ formatRfc3339(asPost(row).submittedAt) || '—' }}</template>
         </el-table-column>
-        <el-table-column label="机审" width="100">
+        <el-table-column :label="t('admin.v2.users.colMachine')" width="100">
           <template #default="{ row }">
             <el-tag v-if="asPost(row).machineDecision" :type="postMachineTag(asPost(row).machineDecision)">
               {{ postMachineText(asPost(row).machineDecision) }}
@@ -266,21 +265,21 @@
             <span v-else class="v2-users__absent">—</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="160" fixed="right">
+        <el-table-column :label="t('admin.v2.common.colActions')" width="160" fixed="right">
           <template #default="{ row }">
-            <el-button size="small" :disabled="postBodyLoading" @click="openPostBody(asPost(row))">查看正文</el-button>
-            <el-button size="small" type="primary" @click="goReviewQueue">去审核</el-button>
+            <el-button size="small" :disabled="postBodyLoading" @click="openPostBody(asPost(row))">{{ t('admin.v2.users.viewBody') }}</el-button>
+            <el-button size="small" type="primary" @click="goReviewQueue">{{ t('admin.v2.users.goReview') }}</el-button>
           </template>
         </el-table-column>
       </el-table>
     </el-drawer>
 
     <!-- 档案内的正文查看：与内容审核台同一 /admin/contents/{id} 详情，正文+媒体一并复核 -->
-    <el-dialog v-model="postBodyVisible" title="查看正文" width="520px">
+    <el-dialog v-model="postBodyVisible" :title="t('admin.v2.users.viewBody')" width="520px">
       <p v-if="postBodyLoading" class="v2-users__note">{{ t('admin.v2.common.loading') }}</p>
       <p v-else-if="postBodyError" class="v2-users__phase--error">{{ postBodyError }}</p>
       <template v-else>
-        <h4 class="v2-users__post-title">{{ postBody?.title || '（无标题）' }}</h4>
+        <h4 class="v2-users__post-title">{{ postBody?.title || t('admin.v2.contentReview.noTitle') }}</h4>
         <p class="v2-users__post-body">{{ postBody?.body }}</p>
         <div v-if="postBody?.media?.length" class="v2-users__media">
           <el-image v-for="item in postBody.media" :key="item.mediaId" :src="item.url" fit="cover" lazy

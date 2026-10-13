@@ -425,7 +425,7 @@ describe('学生认证审核页（V2）', () => {
     const wrapper = await mountPage()
     wrapper.vm.openAction(wrapper.vm.rows[0], 'REJECT')
     await wrapper.vm.$nextTick()
-    expect(wrapper.text()).toContain('材料不清 / 非本校学生 / 重复提交 / 材料过期 / 其他')
+    expect(wrapper.text()).toContain('admin.v2.verification.rejectReasonsNote')
     wrapper.unmount()
   })
   it('凭证原图进的是 DOM：img 的 src 就是那条签名地址（只断视图模型会给绑定错位打掩护）', async () => {

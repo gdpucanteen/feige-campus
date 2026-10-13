@@ -3,8 +3,8 @@
     <el-card>
       <template #header>
         <div class="v2-withdrawals__bar">
-          <span class="v2-withdrawals__title">提现队列</span>
-          <el-button :disabled="list.busy.value" @click="refresh">刷新</el-button>
+          <span class="v2-withdrawals__title">{{ t('admin.v2.withdrawals.title') }}</span>
+          <el-button :disabled="list.busy.value" @click="refresh">{{ t('admin.v2.common.refresh') }}</el-button>
         </div>
       </template>
 
@@ -14,61 +14,60 @@
         :closable="false"
         show-icon
         class="v2-withdrawals__alert"
-        title="提现单来自用户钱包冻结槽位；放款=出款给用户，驳回=解冻回可用余额。全部动作落 operation_audit 与资金侧审计双轨。"
+        :title="t('admin.v2.withdrawals.noteTitle')"
       />
 
       <p class="v2-withdrawals__note">
-        只有待处理（PENDING）的提现单可以裁决；终态再动会被服务端 409——本页对 409 明说"已被他人处置"并就地刷新。
-        裁决理由必填（2-512 字符），随动作进操作审计与资金侧结算审计。
+        {{ t('admin.v2.withdrawals.note') }}
       </p>
 
       <div class="v2-withdrawals__filters">
         <el-select v-model="stateFilter" class="v2-withdrawals__select">
-          <el-option label="全部状态" value="" />
+          <el-option :label="t('admin.v2.common.allStates')" value="" />
           <el-option v-for="value in WITHDRAWAL_STATE_DOMAIN" :key="value" :value="value"
                      :label="WITHDRAWAL_STATE_LABEL[value]" />
         </el-select>
       </div>
 
-      <div v-if="list.phase.value === 'loading'" class="v2-withdrawals__phase">加载中…</div>
+      <div v-if="list.phase.value === 'loading'" class="v2-withdrawals__phase">{{ t('admin.v2.common.loading') }}</div>
       <div v-else-if="list.phase.value === 'error'" class="v2-withdrawals__phase v2-withdrawals__phase--error">
         <p>{{ list.errorText.value }}</p>
-        <el-button @click="refresh">重试</el-button>
+        <el-button @click="refresh">{{ t('admin.v2.common.retry') }}</el-button>
       </div>
-      <el-empty v-else-if="list.phase.value === 'empty'" description="没有符合条件的提现单" />
+      <el-empty v-else-if="list.phase.value === 'empty'" :description="t('admin.v2.withdrawals.emptyText')" />
 
       <template v-else>
         <el-table :data="list.rows.value" class="v2-withdrawals__table">
-          <el-table-column label="提现单" min-width="290">
+          <el-table-column :label="t('admin.v2.withdrawals.colWithdrawal')" min-width="290">
             <template #default="{ row }">{{ asRow(row).withdrawalId }}</template>
           </el-table-column>
-          <el-table-column label="钱包账户" min-width="290">
+          <el-table-column :label="t('admin.v2.withdrawals.colWallet')" min-width="290">
             <template #default="{ row }">{{ asRow(row).walletAccountId ?? '—' }}</template>
           </el-table-column>
-          <el-table-column label="金额" width="130" align="right">
+          <el-table-column :label="t('admin.v2.withdrawals.colAmount')" width="130" align="right">
             <template #default="{ row }">{{ formatMoneyMinor(asRow(row).amountMinor, asRow(row).currency) }}</template>
           </el-table-column>
-          <el-table-column label="状态" width="100">
+          <el-table-column :label="t('admin.v2.common.colState')" width="100">
             <template #default="{ row }">
               <el-tag :type="stateTag(asRow(row).state)">{{ WITHDRAWAL_STATE_LABEL[asRow(row).state] }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="申请时间" min-width="150">
+          <el-table-column :label="t('admin.v2.withdrawals.colRequestedAt')" min-width="150">
             <template #default="{ row }">{{ formatRfc3339(asRow(row).requestedAt) || '—' }}</template>
           </el-table-column>
-          <el-table-column label="完成时间" min-width="150">
+          <el-table-column :label="t('admin.v2.withdrawals.colSettledAt')" min-width="150">
             <template #default="{ row }">{{ formatRfc3339(asRow(row).settledAt) || '—' }}</template>
           </el-table-column>
-          <el-table-column label="驳回理由" min-width="180">
+          <el-table-column :label="t('admin.v2.withdrawals.colFailureReason')" min-width="180">
             <template #default="{ row }">{{ asRow(row).failureReason ?? '—' }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="160" fixed="right">
+          <el-table-column :label="t('admin.v2.common.colActions')" width="160" fixed="right">
             <template #default="{ row }">
               <template v-if="canAct(asRow(row))">
                 <el-button size="small" type="primary" :disabled="submitting"
-                           @click="settleWithdrawal(asRow(row), 'complete')">放款</el-button>
+                           @click="settleWithdrawal(asRow(row), 'complete')">{{ t('admin.v2.withdrawals.actionSettle') }}</el-button>
                 <el-button size="small" type="warning" :disabled="submitting"
-                           @click="settleWithdrawal(asRow(row), 'reject')">驳回</el-button>
+                           @click="settleWithdrawal(asRow(row), 'reject')">{{ t('admin.v2.withdrawals.actionReject') }}</el-button>
               </template>
               <span v-else class="v2-withdrawals__settled">—</span>
             </template>
@@ -76,7 +75,7 @@
         </el-table>
 
         <div v-if="list.hasMore.value" class="v2-withdrawals__more">
-          <el-button :loading="list.loadingMore.value" @click="list.loadMore()">加载更多</el-button>
+          <el-button :loading="list.loadingMore.value" @click="list.loadMore()">{{ t('admin.v2.common.loadMore') }}</el-button>
         </div>
       </template>
     </el-card>
@@ -99,6 +98,7 @@
  *    本页不预判角色，403 照实透出错误信息。
  */
 import { onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   completeAdminWithdrawal,
@@ -120,6 +120,8 @@ import type { components } from '../../../../../../packages/api-contract/generat
 type Schemas = components['schemas']
 type AdminWithdrawalState = Schemas['AdminWithdrawalState']
 type WithdrawalRow = Schemas['AdminWithdrawalRecord']
+
+const { t } = useI18n()
 
 /** 终态行不可再动：只有待处理（PENDING）可以裁决。 */
 function canAct(row: WithdrawalRow): boolean {

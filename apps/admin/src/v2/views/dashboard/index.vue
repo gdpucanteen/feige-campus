@@ -23,9 +23,9 @@
             type="daterange"
             class="v2-dashboard__custom"
             value-format="YYYY-MM-DD"
-            range-separator="至"
-            start-placeholder="开始日期"
-            end-placeholder="结束日期"
+            :range-separator="t('admin.v2.dashboard.rangeSeparator')"
+            :start-placeholder="t('admin.v2.dashboard.startPlaceholder')"
+            :end-placeholder="t('admin.v2.dashboard.endPlaceholder')"
             :clearable="true"
             :disabled="busy"
             :disabled-date="disabledDate"
@@ -57,10 +57,10 @@
             <el-tag :type="overview.scope === 'PLATFORM' ? 'warning' : 'info'">{{ scopeText(overview.scope) }}</el-tag>
           </el-descriptions-item>
           <el-descriptions-item :label="t('admin.v2.dashboard.labelRangeDays')">
-            {{ overview.rangeDays }} 天（服务端由显式 from/to 折算）
+            {{ t('admin.v2.dashboard.rangeDaysNote', { n: overview.rangeDays }) }}
           </el-descriptions-item>
-          <el-descriptions-item label="本页统计窗">{{ windowCaption }}</el-descriptions-item>
-          <el-descriptions-item label="序列分桶">UTC 自然日（服务端口径；窗口内无事实的日期由前端补零）</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.dashboard.statWindow')">{{ windowCaption }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.dashboard.seriesBucket')">{{ t('admin.v2.dashboard.seriesBucketValue') }}</el-descriptions-item>
         </el-descriptions>
 
         <!-- 服务端声明 truncated 时必须如实亮出来（当前本校口径恒 false，但契约允许 true） -->
@@ -83,7 +83,7 @@
           </el-card>
         </div>
 
-        <h3 class="v2-dashboard__section">经营效率（由上方指标推导，不再拉接口）</h3>
+        <h3 class="v2-dashboard__section">{{ t('admin.v2.dashboard.derivedTitle') }}</h3>
         <div class="v2-dashboard__cards v2-dashboard__cards--derived">
           <div
             v-for="item in DERIVED_CARDS"
@@ -96,24 +96,24 @@
           </div>
         </div>
 
-        <h3 class="v2-dashboard__section">每日趋势</h3>
+        <h3 class="v2-dashboard__section">{{ t('admin.v2.dashboard.trendTitle') }}</h3>
         <el-alert
           v-if="seriesAllZero"
           class="v2-dashboard__alert"
           type="info"
           :closable="false"
-          title="所选统计窗内各日序列全为 0（窗口内没有发生事实）"
+          :title="t('admin.v2.dashboard.seriesAllZero')"
         />
         <div class="v2-dashboard__charts">
           <div class="v2-dashboard__chart-box">
-            <span class="v2-dashboard__chart-title">每日新增内容 / 认证 / 会话</span>
+            <span class="v2-dashboard__chart-title">{{ t('admin.v2.dashboard.trendChartTitle') }}</span>
             <div
               ref="trendChartEl"
               class="v2-dashboard__chart"
             />
           </div>
           <div class="v2-dashboard__chart-box">
-            <span class="v2-dashboard__chart-title">每日订单数与成交额</span>
+            <span class="v2-dashboard__chart-title">{{ t('admin.v2.dashboard.orderChartTitle') }}</span>
             <div
               ref="orderChartEl"
               class="v2-dashboard__chart"
@@ -121,7 +121,7 @@
           </div>
         </div>
 
-        <h3 class="v2-dashboard__section">待办队列（存量口径，不看统计窗）</h3>
+        <h3 class="v2-dashboard__section">{{ t('admin.v2.dashboard.queuesTitle') }}</h3>
         <div class="v2-dashboard__queues">
           <button
             v-for="queue in QUEUE_CARDS"
@@ -136,7 +136,7 @@
               v-if="queue.note"
               class="v2-dashboard__queue-note"
             >{{ queue.note }}</span>
-            <span class="v2-dashboard__queue-path">前往 {{ queue.path }}</span>
+            <span class="v2-dashboard__queue-path">{{ t('admin.v2.dashboard.goto', { path: queue.path }) }}</span>
           </button>
         </div>
         <div class="v2-dashboard__backlog">
@@ -146,8 +146,7 @@
           />
         </div>
         <p class="v2-dashboard__footnote">
-          队列计数来自响应的 queues（六个待办队列的存量计数）；「已超 SLA」是「内容待审核」的子集，
-          两张卡片都通往 /v2/contents。queues 未下发时如实显示「{{ t('admin.v2.common.notIssued') }}」。
+          {{ t('admin.v2.dashboard.queuesFootnote', { notIssued: t('admin.v2.common.notIssued') }) }}
         </p>
 
         <h3 class="v2-dashboard__section">{{ t('admin.v2.dashboard.tenantsTitle') }}</h3>
@@ -175,21 +174,21 @@
 
     <el-card class="v2-dashboard__matrix-card">
       <template #header>
-        <span class="v2-dashboard__title">监控覆盖矩阵</span>
+        <span class="v2-dashboard__title">{{ t('admin.v2.dashboard.matrixTitle') }}</span>
       </template>
       <el-table :data="[...COVERAGE_MATRIX]" class="v2-dashboard__table">
-        <el-table-column prop="domain" label="功能域" min-width="150" />
-        <el-table-column prop="backend" label="后端能力入口" min-width="280" />
-        <el-table-column prop="page" label="管理端页面" min-width="200" />
-        <el-table-column prop="audit" label="审计 / 监控覆盖" min-width="260" />
-        <el-table-column label="覆盖状态" width="110">
+        <el-table-column prop="domain" :label="t('admin.v2.dashboard.colDomain')" min-width="150" />
+        <el-table-column prop="backend" :label="t('admin.v2.dashboard.colBackend')" min-width="280" />
+        <el-table-column prop="page" :label="t('admin.v2.dashboard.colPage')" min-width="200" />
+        <el-table-column prop="audit" :label="t('admin.v2.dashboard.colAudit')" min-width="260" />
+        <el-table-column :label="t('admin.v2.dashboard.colCoverage')" width="110">
           <template #default="{ row }">
             <el-tag :type="coverageTag(asCoverage(row).state)">{{ asCoverage(row).state }}</el-tag>
           </template>
         </el-table-column>
       </el-table>
       <p class="v2-dashboard__footnote">
-        矩阵为本轮审计快照（2026-10-09），覆盖状态与后端能力登记表对账；后端补齐或后台建页后同步更新本表。
+        {{ t('admin.v2.dashboard.matrixFootnote') }}
       </p>
     </el-card>
   </div>
@@ -266,10 +265,10 @@ const TOPN_NOTICE = capabilityNotice('GET /api/v2/admin/stats/overview#topN') ??
 type RangeKey = 'today' | 'yesterday' | 'last7' | 'last30' | 'custom'
 
 const RANGE_PRESETS: ReadonlyArray<{ key: RangeKey; label: string }> = [
-  { key: 'today', label: '今天' },
-  { key: 'yesterday', label: '昨天' },
-  { key: 'last7', label: '近7天' },
-  { key: 'last30', label: '近30天' },
+  { key: 'today', label: t('admin.v2.dashboard.presetToday') },
+  { key: 'yesterday', label: t('admin.v2.dashboard.presetYesterday') },
+  { key: 'last7', label: t('admin.v2.dashboard.presetLast7') },
+  { key: 'last30', label: t('admin.v2.dashboard.presetLast30') },
 ]
 
 const rangeKey = ref<RangeKey>('last7')
@@ -326,7 +325,7 @@ const activeWindow = computed<{ from: string; to: string } | null>(() => {
 const windowCaption = computed(() => {
   const win = activeWindow.value
   if (!win) return '—'
-  return `${formatRfc3339(win.from)} ~ ${formatRfc3339(win.to)}（终点不含）`
+  return t('admin.v2.dashboard.windowCaption', { from: formatRfc3339(win.from), to: formatRfc3339(win.to) })
 })
 
 /** 自定义窗只许往回翻：未来没有事实可统计；回溯超过服务端上限的日子直接禁选，免得放行一个 400。 */
@@ -353,9 +352,9 @@ const currency = computed(() => overview.value?.totals.currency ?? 'CNY')
  * pendingContent 的子集，不计入避免重复计数）。任一缺数据该格显示「—」，不补造。
  */
 const DERIVED_CARDS = [
-  { key: 'avgOrder', label: '客单价', hint: 'GMV ÷ 订单数' },
-  { key: 'refundRate', label: '退款率', hint: '退款额 ÷ GMV' },
-  { key: 'backlog', label: '待办积压', hint: '五个互斥队列存量之和' },
+  { key: 'avgOrder', label: t('admin.v2.dashboard.derivedAvgOrder'), hint: t('admin.v2.dashboard.derivedAvgOrderHint') },
+  { key: 'refundRate', label: t('admin.v2.dashboard.derivedRefundRate'), hint: t('admin.v2.dashboard.derivedRefundRateHint') },
+  { key: 'backlog', label: t('admin.v2.dashboard.derivedBacklog'), hint: t('admin.v2.dashboard.derivedBacklogHint') },
 ] as const
 
 const derivedValues = computed<Record<(typeof DERIVED_CARDS)[number]['key'], string>>(() => {
@@ -504,14 +503,14 @@ function renderTrendChart(): void {
   const points = seriesPoints.value
   const option: EChartsCoreOption = {
     tooltip: { trigger: 'axis' },
-    legend: { data: ['新增内容', '新增认证', '新增会话'], bottom: 0 },
+    legend: { data: [t('admin.v2.dashboard.chartNewContent'), t('admin.v2.dashboard.chartNewVerification'), t('admin.v2.dashboard.chartNewSession')], bottom: 0 },
     grid: { left: 48, right: 16, top: 16, bottom: 44 },
     xAxis: { type: 'category', data: points.map((point) => point.date) },
     yAxis: { type: 'value', minInterval: 1 },
     series: [
-      { name: '新增内容', type: 'line', smooth: true, showSymbol: points.length <= 32, data: points.map((point) => point.newContentCount) },
-      { name: '新增认证', type: 'line', smooth: true, showSymbol: points.length <= 32, data: points.map((point) => point.newVerificationCount) },
-      { name: '新增会话', type: 'line', smooth: true, showSymbol: points.length <= 32, data: points.map((point) => point.newSessionCount) },
+      { name: t('admin.v2.dashboard.chartNewContent'), type: 'line', smooth: true, showSymbol: points.length <= 32, data: points.map((point) => point.newContentCount) },
+      { name: t('admin.v2.dashboard.chartNewVerification'), type: 'line', smooth: true, showSymbol: points.length <= 32, data: points.map((point) => point.newVerificationCount) },
+      { name: t('admin.v2.dashboard.chartNewSession'), type: 'line', smooth: true, showSymbol: points.length <= 32, data: points.map((point) => point.newSessionCount) },
     ],
   }
   trendChart.setOption(option, true)
@@ -524,23 +523,23 @@ function renderOrderChart(): void {
   const points = seriesPoints.value
   const option: EChartsCoreOption = {
     tooltip: { trigger: 'axis' },
-    legend: { data: ['订单数', '成交额'], bottom: 0 },
+    legend: { data: [t('admin.v2.dashboard.chartOrderCount'), t('admin.v2.dashboard.chartOrderGmv')], bottom: 0 },
     grid: { left: 56, right: 56, top: 16, bottom: 44 },
     xAxis: { type: 'category', data: points.map((point) => point.date) },
     yAxis: [
-      { type: 'value', name: '订单数', minInterval: 1 },
+      { type: 'value', name: t('admin.v2.dashboard.chartOrderCount'), minInterval: 1 },
       {
         type: 'value',
-        name: '成交额（元）',
+        name: t('admin.v2.dashboard.chartOrderGmvAxis'),
         splitLine: { show: false },
         // 数据保持 minor 整数，只有轴标签做一次展示换算（÷100）
         axisLabel: { formatter: (value: number) => (value / 100).toFixed(0) },
       },
     ],
     series: [
-      { name: '订单数', type: 'bar', yAxisIndex: 0, data: points.map((point) => point.orderCount) },
+      { name: t('admin.v2.dashboard.chartOrderCount'), type: 'bar', yAxisIndex: 0, data: points.map((point) => point.orderCount) },
       {
-        name: '成交额',
+        name: t('admin.v2.dashboard.chartOrderGmv'),
         type: 'line',
         smooth: true,
         yAxisIndex: 1,
@@ -563,11 +562,11 @@ function renderQueueChart(): void {
   const q = overview.value?.queues
   if (!q) return
   const data = [
-    { name: '内容待审', value: q.pendingContentCount ?? 0 },
-    { name: '待裁决举报', value: q.pendingReportCount ?? 0 },
-    { name: '待审认证', value: q.pendingVerificationCount ?? 0 },
-    { name: '待审二手', value: q.pendingSecondhandReviewCount ?? 0 },
-    { name: '未结反馈', value: q.openFeedbackCount ?? 0 },
+    { name: t('admin.v2.dashboard.queuePendingContent'), value: q.pendingContentCount ?? 0 },
+    { name: t('admin.v2.dashboard.queuePendingReport'), value: q.pendingReportCount ?? 0 },
+    { name: t('admin.v2.dashboard.queuePendingVerification'), value: q.pendingVerificationCount ?? 0 },
+    { name: t('admin.v2.dashboard.queueSecondhandReview'), value: q.pendingSecondhandReviewCount ?? 0 },
+    { name: t('admin.v2.dashboard.queueOpenFeedback'), value: q.openFeedbackCount ?? 0 },
   ].filter((d) => d.value > 0)
   if (data.length === 0) return
   queueChart ??= echarts.init(queueChartEl.value, undefined, { renderer: 'svg' })
@@ -610,12 +609,12 @@ interface QueueCard {
 }
 
 const QUEUE_CARDS: ReadonlyArray<QueueCard> = [
-  { key: 'pendingContentCount', label: '内容待审核', path: '/v2/contents' },
-  { key: 'overdueContentCount', label: '已超 SLA', path: '/v2/contents', note: '待审核的子集' },
-  { key: 'pendingReportCount', label: '待裁决举报', path: '/v2/reports' },
-  { key: 'pendingVerificationCount', label: '待审核认证', path: '/v2/verifications' },
-  { key: 'pendingSecondhandReviewCount', label: '待审二手商品', path: '/v2/secondhand-review' },
-  { key: 'openFeedbackCount', label: '未结反馈', path: '/v2/feedback' },
+  { key: 'pendingContentCount', label: t('admin.v2.dashboard.queuePendingContent'), path: '/v2/contents' },
+  { key: 'overdueContentCount', label: t('admin.v2.dashboard.queueOverdueContent'), path: '/v2/contents', note: t('admin.v2.dashboard.queueOverdueNote') },
+  { key: 'pendingReportCount', label: t('admin.v2.dashboard.queuePendingReport'), path: '/v2/reports' },
+  { key: 'pendingVerificationCount', label: t('admin.v2.dashboard.queuePendingVerification'), path: '/v2/verifications' },
+  { key: 'pendingSecondhandReviewCount', label: t('admin.v2.dashboard.queueSecondhandReview'), path: '/v2/secondhand-review' },
+  { key: 'openFeedbackCount', label: t('admin.v2.dashboard.queueOpenFeedback'), path: '/v2/feedback' },
 ]
 
 function queueText(queue: QueueCard): string {

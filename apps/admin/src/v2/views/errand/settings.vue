@@ -3,133 +3,132 @@
     <el-card>
       <template #header>
         <div class="v2-errand-config__bar">
-          <span class="v2-errand-config__title">跑腿履约配置中心</span>
-          <el-button :disabled="busy" @click="reload">刷新</el-button>
+          <span class="v2-errand-config__title">{{ t('admin.v2.errandConfig.title') }}</span>
+          <el-button :disabled="busy" @click="reload">{{ t('admin.v2.common.refresh') }}</el-button>
         </div>
       </template>
 
       <p class="v2-errand-config__note">
-        发布生成新版本且旧版本退位保留；"回滚"以历史 payload 发布新版本，不改写任何历史行。
-        已创建订单使用其自身的策略快照——本页的变更只影响之后的新订单。
+        {{ t('admin.v2.errandConfig.note') }}
       </p>
 
-      <div v-if="phase === 'loading'" class="v2-errand-config__phase">加载中…</div>
+      <div v-if="phase === 'loading'" class="v2-errand-config__phase">{{ t('admin.v2.common.loading') }}</div>
       <div v-else-if="phase === 'error'" class="v2-errand-config__phase v2-errand-config__phase--error">
         <p>{{ errorText }}</p>
-        <el-button @click="reload">重试</el-button>
+        <el-button @click="reload">{{ t('admin.v2.common.retry') }}</el-button>
       </div>
       <template v-else>
-        <h4>当前发布版本</h4>
+        <h4>{{ t('admin.v2.errandConfig.publishedTitle') }}</h4>
         <el-descriptions v-if="published" :column="3" border>
-          <el-descriptions-item label="版本">v{{ published.version }}</el-descriptions-item>
-          <el-descriptions-item label="发布时刻">{{ published.publishedAt || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="校验和">{{ published.checksum || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="取货照片">
+          <el-descriptions-item :label="t('admin.v2.errandConfig.descVersion')">v{{ published.version }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errandConfig.descPublishedAt')">{{ published.publishedAt || '—' }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errandConfig.descChecksum')">{{ published.checksum || '—' }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errandConfig.descPickupEvidence')">
             {{ evidenceText(published.payload.pickupEvidenceReq, published.payload.pickupEvidenceMin,
               published.payload.pickupEvidenceMax) }}
           </el-descriptions-item>
-          <el-descriptions-item label="送达照片">
+          <el-descriptions-item :label="t('admin.v2.errandConfig.descDeliveryEvidence')">
             {{ evidenceText(published.payload.deliveryEvidenceReq, published.payload.deliveryEvidenceMin,
               published.payload.deliveryEvidenceMax) }}
           </el-descriptions-item>
-          <el-descriptions-item label="手机号窗口">
-            {{ published.payload.phoneVisibleMinutes }} 分钟
+          <el-descriptions-item :label="t('admin.v2.errandConfig.descPhoneWindow')">
+            {{ published.payload.phoneVisibleMinutes }} {{ t('admin.v2.errandConfig.unitMinutes') }}
           </el-descriptions-item>
-          <el-descriptions-item label="自动完结">{{ published.payload.autoCompleteHours }} 小时</el-descriptions-item>
-          <el-descriptions-item label="收货码错误上限">
-            {{ published.payload.receiptCodeMaxAttempts }} 次
+          <el-descriptions-item :label="t('admin.v2.errandConfig.descAutoComplete')">{{ published.payload.autoCompleteHours }} {{ t('admin.v2.errandConfig.unitHours') }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errandConfig.descReceiptMaxAttempts')">
+            {{ published.payload.receiptCodeMaxAttempts }} {{ t('admin.v2.errandConfig.unitTimes') }}
           </el-descriptions-item>
-          <el-descriptions-item label="售后窗口">{{ published.payload.postSaleWindowDays }} 天
-            ｜证据保留 {{ published.payload.evidenceRetentionDays }} 天
-            ｜风险豁免 {{ published.payload.riskExempt ? '是' : '否' }}
+          <el-descriptions-item :label="t('admin.v2.errandConfig.descPostSaleWindow')">{{ published.payload.postSaleWindowDays }} {{ t('admin.v2.errandConfig.unitDays') }}
+            {{ t('admin.v2.errandConfig.evidenceRetentionInline', { n: published.payload.evidenceRetentionDays }) }}
+            {{ published.payload.riskExempt ? t('admin.v2.errandConfig.riskExemptYes') : t('admin.v2.errandConfig.riskExemptNo') }}
           </el-descriptions-item>
         </el-descriptions>
-        <el-empty v-else description="尚无发布版本：新订单将使用系统内置缺省口径" />
+        <el-empty v-else :description="t('admin.v2.errandConfig.noPublished')" />
 
-        <h4>草稿</h4>
+        <h4>{{ t('admin.v2.errandConfig.draftsTitle') }}</h4>
         <el-table v-if="drafts.length" :data="drafts">
-          <el-table-column label="版本" width="80">
-            <template #default>草稿</template>
+          <el-table-column :label="t('admin.v2.errandConfig.colVersion')" width="80">
+            <template #default>{{ t('admin.v2.errandConfig.draftBadge') }}</template>
           </el-table-column>
-          <el-table-column prop="changeReason" label="变更理由" min-width="180" />
-          <el-table-column prop="createdAt" label="创建时刻" min-width="160" />
-          <el-table-column label="操作" width="120">
+          <el-table-column prop="changeReason" :label="t('admin.v2.errandConfig.colChangeReason')" min-width="180" />
+          <el-table-column prop="createdAt" :label="t('admin.v2.errandConfig.colCreatedAt')" min-width="160" />
+          <el-table-column :label="t('admin.v2.common.colActions')" width="120">
             <template #default="{ row }">
-              <el-button size="small" type="primary" @click="openPublish(row as ConfigView)">发布</el-button>
+              <el-button size="small" type="primary" @click="openPublish(row as ConfigView)">{{ t('admin.v2.errandConfig.publish') }}</el-button>
             </template>
           </el-table-column>
         </el-table>
-        <el-empty v-else description="没有待发布的草稿" />
+        <el-empty v-else :description="t('admin.v2.errandConfig.noDrafts')" />
 
-        <h4>版本历史</h4>
+        <h4>{{ t('admin.v2.errandConfig.historyTitle') }}</h4>
         <el-table v-if="history.length" :data="history">
-          <el-table-column label="版本" width="80">
+          <el-table-column :label="t('admin.v2.errandConfig.colVersion')" width="80">
             <template #default="{ row }">v{{ row.version }}</template>
           </el-table-column>
-          <el-table-column label="状态" width="110">
+          <el-table-column :label="t('admin.v2.common.colState')" width="110">
             <template #default="{ row }">
               <el-tag :type="row.status === 'PUBLISHED' ? 'success' : 'info'">{{ row.status }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column prop="changeReason" label="变更理由" min-width="180" />
-          <el-table-column prop="publishedAt" label="发布时刻" min-width="160" />
-          <el-table-column label="操作" width="120">
+          <el-table-column prop="changeReason" :label="t('admin.v2.errandConfig.colChangeReason')" min-width="180" />
+          <el-table-column prop="publishedAt" :label="t('admin.v2.errandConfig.colPublishedAt')" min-width="160" />
+          <el-table-column :label="t('admin.v2.common.colActions')" width="120">
             <template #default="{ row }">
               <el-button size="small" :disabled="row.status !== 'PUBLISHED' && row.status !== 'SUPERSEDED'"
-                         @click="openRollback(row as ConfigView)">回滚到此版</el-button>
+                         @click="openRollback(row as ConfigView)">{{ t('admin.v2.errandConfig.rollbackTo') }}</el-button>
             </template>
           </el-table-column>
         </el-table>
-        <el-empty v-else description="还没有版本历史" />
+        <el-empty v-else :description="t('admin.v2.errandConfig.noHistory')" />
 
         <div class="v2-errand-config__actions">
-          <el-button type="primary" @click="draftOpen = true">新建草稿</el-button>
+          <el-button type="primary" @click="draftOpen = true">{{ t('admin.v2.errandConfig.newDraft') }}</el-button>
         </div>
       </template>
     </el-card>
 
     <!-- 新建草稿：十二个开关 + 理由；依赖违规 422 时按服务端 message 提示 -->
-    <el-dialog v-model="draftOpen" title="新建履约配置草稿" width="560px">
+    <el-dialog v-model="draftOpen" :title="t('admin.v2.errandConfig.draftDialogTitle')" width="560px">
       <el-form label-width="150px">
-        <el-form-item label="取货照片">
+        <el-form-item :label="t('admin.v2.errandConfig.labelPickupEvidence')">
           <el-select v-model="draftForm.pickupEvidenceReq" style="width: 140px">
             <el-option v-for="value in EVIDENCE_REQ_OPTIONS" :key="value" :value="value" :label="value" />
           </el-select>
           <el-input-number v-model="draftForm.pickupEvidenceMin" :min="0" :max="9" />
           <el-input-number v-model="draftForm.pickupEvidenceMax" :min="0" :max="9" />
         </el-form-item>
-        <el-form-item label="送达照片">
+        <el-form-item :label="t('admin.v2.errandConfig.labelDeliveryEvidence')">
           <el-select v-model="draftForm.deliveryEvidenceReq" style="width: 140px">
             <el-option v-for="value in EVIDENCE_REQ_OPTIONS" :key="value" :value="value" :label="value" />
           </el-select>
           <el-input-number v-model="draftForm.deliveryEvidenceMin" :min="0" :max="9" />
           <el-input-number v-model="draftForm.deliveryEvidenceMax" :min="0" :max="9" />
         </el-form-item>
-        <el-form-item label="手机号窗口（分）">
+        <el-form-item :label="t('admin.v2.errandConfig.labelPhoneWindow')">
           <el-input-number v-model="draftForm.phoneVisibleMinutes" :min="0" :max="1440" />
         </el-form-item>
-        <el-form-item label="自动完结（小时）">
+        <el-form-item :label="t('admin.v2.errandConfig.labelAutoComplete')">
           <el-input-number v-model="draftForm.autoCompleteHours" :min="1" :max="720" />
         </el-form-item>
-        <el-form-item label="收货码错误上限">
+        <el-form-item :label="t('admin.v2.errandConfig.labelReceiptMax')">
           <el-input-number v-model="draftForm.receiptCodeMaxAttempts" :min="3" :max="10" />
         </el-form-item>
-        <el-form-item label="证据保留（天）">
+        <el-form-item :label="t('admin.v2.errandConfig.labelEvidenceRetention')">
           <el-input-number v-model="draftForm.evidenceRetentionDays" :min="1" :max="3650" />
         </el-form-item>
-        <el-form-item label="售后窗口（天）">
+        <el-form-item :label="t('admin.v2.errandConfig.labelPostSaleWindow')">
           <el-input-number v-model="draftForm.postSaleWindowDays" :min="0" :max="30" />
         </el-form-item>
-        <el-form-item label="风险豁免">
+        <el-form-item :label="t('admin.v2.errandConfig.labelRiskExempt')">
           <el-switch v-model="draftForm.riskExempt" />
         </el-form-item>
-        <el-form-item label="变更理由">
+        <el-form-item :label="t('admin.v2.errandConfig.labelChangeReason')">
           <el-input v-model="draftForm.changeReason" type="textarea" :rows="2" maxlength="500" />
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="draftOpen = false">取消</el-button>
-        <el-button type="primary" :loading="submitting" @click="submitDraft">保存草稿</el-button>
+        <el-button @click="draftOpen = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button type="primary" :loading="submitting" @click="submitDraft">{{ t('admin.v2.errandConfig.saveDraft') }}</el-button>
       </template>
     </el-dialog>
 
@@ -137,17 +136,17 @@
     <el-dialog v-model="approvalOpen" :title="approvalTitle" width="420px">
       <p>{{ approvalHint }}</p>
       <el-form label-width="88px">
-        <el-form-item v-if="rollbackMode" label="回滚理由" required>
+        <el-form-item v-if="rollbackMode" :label="t('admin.v2.errandConfig.labelRollbackReason')" required>
           <el-input v-model="approvalReasonInput" type="textarea" :rows="2" maxlength="500"
-                    show-word-limit placeholder="写明回滚动机（2~500 字，原样写入审计）" />
+                    show-word-limit :placeholder="t('admin.v2.errandConfig.rollbackReasonPlaceholder')" />
         </el-form-item>
-        <el-form-item label="审批单 ID">
-          <el-input v-model="approvalIdInput" placeholder="审批单 ID（UUIDv7）" />
+        <el-form-item :label="t('admin.v2.errandConfig.labelApprovalId')">
+          <el-input v-model="approvalIdInput" :placeholder="t('admin.v2.errandConfig.approvalIdPlaceholder')" />
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="approvalOpen = false">取消</el-button>
-        <el-button type="primary" :loading="submitting" @click="submitApproval">确认</el-button>
+        <el-button @click="approvalOpen = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button type="primary" :loading="submitting" @click="submitApproval">{{ t('admin.v2.errandConfig.confirm') }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -155,6 +154,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessageBox } from 'element-plus'
 import {
   createErrandConfigDraft,
@@ -172,6 +172,8 @@ type ConfigView = Schemas['ErrandFulfillmentConfigView']
 type ConfigBoard = Schemas['ErrandConfigBoard']
 
 const EVIDENCE_REQ_OPTIONS = ['REQUIRED', 'OPTIONAL', 'DISABLED'] as const
+
+const { t } = useI18n()
 
 const phase = ref<'loading' | 'error' | 'ready'>('loading')
 const errorText = ref('')

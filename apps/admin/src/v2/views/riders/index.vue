@@ -120,7 +120,7 @@
                   :disabled="busy || (row as RiderRow).state !== 'PENDING'"
                   @click="openApprove(row as RiderRow)"
                 >
-                  审批
+                  {{ t('admin.v2.riders.approve') }}
                 </el-button>
                 <el-button
                   size="small"
@@ -128,7 +128,7 @@
                   :disabled="busy || (row as RiderRow).state === 'PENDING'"
                   @click="openSuspend(row as RiderRow)"
                 >
-                  {{ (row as RiderRow).state === 'SUSPENDED' ? '解除停用' : '停用' }}
+                  {{ (row as RiderRow).state === 'SUSPENDED' ? t('admin.v2.riders.suspendLiftAction') : t('admin.v2.riders.suspendAction') }}
                 </el-button>
                 <!-- P0-1：驳回只在待审态可用（已审批请改用停用，已驳回由骑手补件后重新进入审核；
                      服务端 setDenial 谓词 approved_at IS NULL AND denied_at IS NULL 兜底 409） -->
@@ -138,7 +138,7 @@
                   :disabled="busy || (row as RiderRow).state !== 'PENDING'"
                   @click="openDeny(row as RiderRow)"
                 >
-                  驳回
+                  {{ t('admin.v2.riders.deny') }}
                 </el-button>
               </div>
             </template>
@@ -227,74 +227,73 @@
     <!-- P0-1 骑手审批（敏感写操作：理由 + 审批引用进 operation_audit） -->
     <el-dialog
       v-model="approveOpen"
-      title="审批骑手资质"
+      :title="t('admin.v2.riders.approveTitle')"
       width="520px"
       :close-on-click-modal="false"
     >
       <p class="v2-riders__fact">
-        {{ approveTarget.handle || approveTarget.userId }} · 当前状态 {{ stateText(approveTarget.state) }}
+        {{ t('admin.v2.riders.factState', { handle: approveTarget.handle || approveTarget.userId, state: stateText(approveTarget.state) }) }}
       </p>
       <p class="v2-riders__hint">
-        审批后骑手派生态由「待审」变「可接单」，即刻可以接单。重复审批服务端 409（仓储谓词
-        approved_at IS NULL 保证只生效一次），本页不静默重试。
+        {{ t('admin.v2.riders.approveHint') }}
       </p>
       <el-form>
-        <el-form-item label="审批单 approvalId">
-          <el-input v-model="approveApprovalId" placeholder="审批必须携带二次确认审批单（缺位服务端 409）" />
+        <el-form-item :label="t('admin.v2.riders.labelApprovalId')">
+          <el-input v-model="approveApprovalId" :placeholder="t('admin.v2.riders.approveApprovalPlaceholder')" />
         </el-form-item>
-        <el-form-item label="审批理由">
+        <el-form-item :label="t('admin.v2.riders.labelApproveReason')">
           <el-input
             v-model="approveReason"
             type="textarea"
             :rows="3"
             maxlength="500"
             show-word-limit
-            placeholder="2~500 字，写入操作审计"
+            :placeholder="t('admin.v2.riders.reasonPlaceholder')"
           />
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button :disabled="busy" @click="approveOpen = false">取消</el-button>
-        <el-button type="primary" :disabled="busy" @click="confirmApprove">确认审批</el-button>
+        <el-button :disabled="busy" @click="approveOpen = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button type="primary" :disabled="busy" @click="confirmApprove">{{ t('admin.v2.riders.confirmApprove') }}</el-button>
       </template>
     </el-dialog>
 
     <!-- P0-1 停用 / 解除停用 -->
     <el-dialog
       v-model="suspendOpen"
-      :title="suspendLifting ? '解除骑手停用' : '停用骑手'"
+      :title="suspendLifting ? t('admin.v2.riders.liftSuspendTitle') : t('admin.v2.riders.suspendTitle')"
       width="520px"
       :close-on-click-modal="false"
     >
       <p class="v2-riders__fact">
-        {{ suspendTarget.handle || suspendTarget.userId }} · 当前状态 {{ stateText(suspendTarget.state) }}
+        {{ t('admin.v2.riders.factState', { handle: suspendTarget.handle || suspendTarget.userId, state: stateText(suspendTarget.state) }) }}
       </p>
       <el-form>
-        <el-form-item v-if="!suspendLifting" label="停用截止">
-          <el-input v-model="suspendUntil" placeholder="RFC3339，如 2026-10-20T00:00:00Z；须晚于当前时刻" />
+        <el-form-item v-if="!suspendLifting" :label="t('admin.v2.riders.labelSuspendUntil')">
+          <el-input v-model="suspendUntil" :placeholder="t('admin.v2.riders.suspendUntilPlaceholder')" />
         </el-form-item>
-        <el-form-item label="审批单 approvalId">
-          <el-input v-model="suspendApprovalId" placeholder="必须携带二次确认审批单（缺位服务端 409）" />
+        <el-form-item :label="t('admin.v2.riders.labelApprovalId')">
+          <el-input v-model="suspendApprovalId" :placeholder="t('admin.v2.riders.suspendApprovalPlaceholder')" />
         </el-form-item>
-        <el-form-item label="操作理由">
+        <el-form-item :label="t('admin.v2.riders.labelReason')">
           <el-input
             v-model="suspendReason"
             type="textarea"
             :rows="3"
             maxlength="500"
             show-word-limit
-            placeholder="2~500 字，写入操作审计"
+            :placeholder="t('admin.v2.riders.reasonPlaceholder')"
           />
         </el-form-item>
       </el-form>
       <p class="v2-riders__hint">
-        {{ suspendLifting ? '解除后骑手立即恢复可接单。' : '停用期内骑手不可接单；截止时刻必须晚于当前时刻。' }}
-        停用只能作用于已审批档案，待审档案服务端 409 提示先审批。
+        {{ suspendLifting ? t('admin.v2.riders.suspendLiftHint') : t('admin.v2.riders.suspendHint') }}
+        {{ t('admin.v2.riders.suspendHintSuffix') }}
       </p>
       <template #footer>
-        <el-button :disabled="busy" @click="suspendOpen = false">取消</el-button>
+        <el-button :disabled="busy" @click="suspendOpen = false">{{ t('admin.v2.common.cancel') }}</el-button>
         <el-button type="primary" :disabled="busy" @click="confirmSuspend">
-          {{ suspendLifting ? '确认解除' : '确认停用' }}
+          {{ suspendLifting ? t('admin.v2.riders.confirmSuspendLift') : t('admin.v2.riders.confirmSuspend') }}
         </el-button>
       </template>
     </el-dialog>
@@ -302,36 +301,34 @@
     <!-- P0-1 驳回骑手（敏感写操作：理由 + 审批引用进 operation_audit；仅待审态） -->
     <el-dialog
       v-model="denyOpen"
-      title="驳回骑手资质"
+      :title="t('admin.v2.riders.denyTitle')"
       width="520px"
       :close-on-click-modal="false"
     >
       <p class="v2-riders__fact">
-        {{ denyTarget.handle || denyTarget.userId }} · 当前状态 {{ stateText(denyTarget.state) }}
+        {{ t('admin.v2.riders.factState', { handle: denyTarget.handle || denyTarget.userId, state: stateText(denyTarget.state) }) }}
       </p>
       <p class="v2-riders__hint">
-        驳回仅作用于待审骑手；已审批档案请改用停用。驳回理由会写入操作审计并在骑手端展示，
-        骑手据此补件后重新提交进入审核。重复驳回服务端 409（仓储谓词
-        approved_at IS NULL AND denied_at IS NULL 保证只生效一次），本页不静默重试。
+        {{ t('admin.v2.riders.denyHint') }}
       </p>
       <el-form>
-        <el-form-item label="审批单 approvalId">
-          <el-input v-model="denyApprovalId" placeholder="驳回必须携带二次确认审批单（缺位服务端 409）" />
+        <el-form-item :label="t('admin.v2.riders.labelApprovalId')">
+          <el-input v-model="denyApprovalId" :placeholder="t('admin.v2.riders.denyApprovalPlaceholder')" />
         </el-form-item>
-        <el-form-item label="驳回理由">
+        <el-form-item :label="t('admin.v2.riders.labelDenyReason')">
           <el-input
             v-model="denyReason"
             type="textarea"
             :rows="3"
             maxlength="500"
             show-word-limit
-            placeholder="2~500 字，写入操作审计并在骑手端展示"
+            :placeholder="t('admin.v2.riders.denyReasonPlaceholder')"
           />
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button :disabled="busy" @click="denyOpen = false">取消</el-button>
-        <el-button type="danger" :disabled="busy" @click="confirmDeny">确认驳回</el-button>
+        <el-button :disabled="busy" @click="denyOpen = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button type="danger" :disabled="busy" @click="confirmDeny">{{ t('admin.v2.riders.confirmDeny') }}</el-button>
       </template>
     </el-dialog>
   </div>

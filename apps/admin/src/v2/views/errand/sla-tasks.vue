@@ -3,60 +3,59 @@
     <el-card>
       <template #header>
         <div class="v2-sla-tasks__bar">
-          <span class="v2-sla-tasks__title">跑腿救援队列</span>
-          <el-button :disabled="list.busy.value" @click="refresh">刷新</el-button>
+          <span class="v2-sla-tasks__title">{{ t('admin.v2.errandSla.title') }}</span>
+          <el-button :disabled="list.busy.value" @click="refresh">{{ t('admin.v2.common.refresh') }}</el-button>
         </div>
       </template>
 
       <p class="v2-sla-tasks__note">
-        SLA 分层只能升不能降（升级走 escalate 语义的重开）；同租户同订单同类型只有一条进行中任务，
-        重复开立由服务端幂等去重。倒计时按浏览器时钟折算（列表不下发服务端时刻），仅供参考。
+        {{ t('admin.v2.errandSla.note') }}
       </p>
 
       <div class="v2-sla-tasks__filters">
         <el-select v-model="statusFilter" class="v2-sla-tasks__select">
-          <el-option label="全部状态" value="" />
+          <el-option :label="t('admin.v2.common.allStates')" value="" />
           <el-option v-for="value in ERRAND_SLA_STATUS_DOMAIN" :key="value" :value="value"
                      :label="slaStatusText(value)" />
         </el-select>
         <el-select v-model="layerFilter" class="v2-sla-tasks__select">
-          <el-option label="全部分层" value="" />
+          <el-option :label="t('admin.v2.errandSla.allLayers')" value="" />
           <el-option v-for="value in ERRAND_SLA_LAYER_DOMAIN" :key="value" :value="value"
                      :label="slaLayerText(value)" />
         </el-select>
         <el-select v-model="kindFilter" class="v2-sla-tasks__kind" filterable>
-          <el-option label="全部类型" value="" />
+          <el-option :label="t('admin.v2.errandSla.allKinds')" value="" />
           <el-option v-for="value in ERRAND_SLA_KIND_DOMAIN" :key="value" :value="value"
                      :label="slaKindText(value)" />
         </el-select>
       </div>
 
-      <div v-if="list.phase.value === 'loading'" class="v2-sla-tasks__phase">加载中…</div>
+      <div v-if="list.phase.value === 'loading'" class="v2-sla-tasks__phase">{{ t('admin.v2.common.loading') }}</div>
       <div v-else-if="list.phase.value === 'error'" class="v2-sla-tasks__phase v2-sla-tasks__phase--error">
         <p>{{ list.errorText.value }}</p>
-        <el-button @click="refresh">重试</el-button>
+        <el-button @click="refresh">{{ t('admin.v2.common.retry') }}</el-button>
       </div>
-      <el-empty v-else-if="list.phase.value === 'empty'" description="没有符合条件的 SLA 任务" />
+      <el-empty v-else-if="list.phase.value === 'empty'" :description="t('admin.v2.errandSla.empty')" />
 
       <template v-else>
         <el-table :data="list.rows.value" class="v2-sla-tasks__table">
-          <el-table-column label="订单 ID" min-width="150">
+          <el-table-column :label="t('admin.v2.errandSla.colOrderId')" min-width="150">
             <template #default="{ row }">{{ asRow(row).orderId }}</template>
           </el-table-column>
-          <el-table-column label="类型" width="150">
+          <el-table-column :label="t('admin.v2.errandSla.colKind')" width="150">
             <template #default="{ row }">{{ slaKindText(asRow(row).kind) }}</template>
           </el-table-column>
-          <el-table-column label="分层" width="90">
+          <el-table-column :label="t('admin.v2.errandSla.colLayer')" width="90">
             <template #default="{ row }">
               <el-tag :type="slaLayerTag(asRow(row).layer)">{{ slaLayerText(asRow(row).layer) }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="状态" width="100">
+          <el-table-column :label="t('admin.v2.common.colState')" width="100">
             <template #default="{ row }">
               <el-tag :type="slaStatusTag(asRow(row).status)">{{ slaStatusText(asRow(row).status) }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="到期时间" min-width="170">
+          <el-table-column :label="t('admin.v2.errandSla.colDueAt')" min-width="170">
             <template #default="{ row }">
               <span :class="dueTone(asRow(row), nowTick)">
                 {{ formatRfc3339(asRow(row).dueAt) || '—' }}
@@ -66,35 +65,35 @@
               </span>
             </template>
           </el-table-column>
-          <el-table-column label="负责人" min-width="130">
+          <el-table-column :label="t('admin.v2.errandSla.colOwner')" min-width="130">
             <template #default="{ row }">{{ asRow(row).owner ?? '—' }}</template>
           </el-table-column>
-          <el-table-column label="处置结论" min-width="150">
+          <el-table-column :label="t('admin.v2.errandSla.colResult')" min-width="150">
             <template #default="{ row }">{{ asRow(row).result ?? '—' }}</template>
           </el-table-column>
-          <el-table-column label="创建时间" min-width="130">
+          <el-table-column :label="t('admin.v2.common.colCreatedAt')" min-width="130">
             <template #default="{ row }">{{ formatRfc3339(asRow(row).createdAt) }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="100" fixed="right">
+          <el-table-column :label="t('admin.v2.common.colActions')" width="100" fixed="right">
             <template #default="{ row }">
               <el-button size="small" type="warning"
                          :disabled="submitting || asRow(row).status !== 'OPEN'"
-                         @click="closeTask(asRow(row))">关单</el-button>
+                         @click="closeTask(asRow(row))">{{ t('admin.v2.errandSla.closeTaskBtn') }}</el-button>
             </template>
           </el-table-column>
         </el-table>
 
         <div v-if="list.hasMore.value" class="v2-sla-tasks__more">
-          <el-button :loading="list.loadingMore.value" @click="list.loadMore()">加载更多</el-button>
+          <el-button :loading="list.loadingMore.value" @click="list.loadMore()">{{ t('admin.v2.common.loadMore') }}</el-button>
         </div>
       </template>
 
       <!-- 开单入口：任务通常从订单处置上下文创建；这里保留一个折叠的最小入口（同单同类型服务端幂等去重） -->
       <el-collapse class="v2-sla-tasks__create">
-        <el-collapse-item name="create" title="按订单开任务">
+        <el-collapse-item name="create" :title="t('admin.v2.errandSla.createPanelTitle')">
           <div class="v2-sla-tasks__create-form">
             <el-input v-model="createOrderId" class="v2-sla-tasks__order"
-                      placeholder="订单 ID（UUIDv7）" />
+                      :placeholder="t('admin.v2.errandSla.orderIdPlaceholder')" />
             <el-select v-model="createKind" class="v2-sla-tasks__select">
               <el-option v-for="value in ERRAND_SLA_KIND_DOMAIN" :key="value" :value="value"
                          :label="slaKindText(value)" />
@@ -104,11 +103,11 @@
                          :label="slaLayerText(value)" />
             </el-select>
             <el-input v-model="createDueAt" class="v2-sla-tasks__due"
-                      placeholder="到期时刻（可选，RFC3339，如 2026-10-09T18:00:00+08:00）" />
-            <el-button type="primary" :loading="creating" @click="submitCreate">开任务</el-button>
+                      :placeholder="t('admin.v2.errandSla.dueAtPlaceholder')" />
+            <el-button type="primary" :loading="creating" @click="submitCreate">{{ t('admin.v2.errandSla.createTaskBtn') }}</el-button>
           </div>
           <p class="v2-sla-tasks__note">
-            不填到期时刻表示任务暂无硬截止；负责人不在此指定（服务端按开立人落 createdBy）。
+            {{ t('admin.v2.errandSla.createNote') }}
           </p>
         </el-collapse-item>
       </el-collapse>
@@ -131,6 +130,7 @@
  *    列表行没有 serverTime，页面顶部已声明仅供参考。
  */
 import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   closeErrandSlaTask,
@@ -157,6 +157,8 @@ type SlaKind = Schemas['ErrandSlaTaskKind']
 type SlaLayer = Schemas['ErrandSlaLayer']
 type SlaStatus = Schemas['ErrandSlaTaskStatus']
 type SlaRow = Schemas['AdminErrandSlaTaskRow']
+
+const { t } = useI18n()
 
 const SLA_KIND_TEXT: Record<SlaKind, string> = {
   ACCEPT_OVERDUE: '接单超时',

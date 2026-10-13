@@ -3,72 +3,71 @@
     <el-card>
       <template #header>
         <div class="v2-errand__bar">
-          <span class="v2-errand__title">跑腿工作台</span>
+          <span class="v2-errand__title">{{ t('admin.v2.errand.title') }}</span>
           <el-radio-group v-model="activeTab">
-            <el-radio-button value="orders">订单</el-radio-button>
-            <el-radio-button value="rescue">救援队列</el-radio-button>
+            <el-radio-button value="orders">{{ t('admin.v2.errand.tabOrders') }}</el-radio-button>
+            <el-radio-button value="rescue">{{ t('admin.v2.errand.tabRescue') }}</el-radio-button>
           </el-radio-group>
-          <el-button :disabled="activeList.busy.value" @click="refreshActive">刷新</el-button>
+          <el-button :disabled="activeList.busy.value" @click="refreshActive">{{ t('admin.v2.common.refresh') }}</el-button>
         </div>
       </template>
 
       <p class="v2-errand__note">
-        倒计时与队列年龄按浏览器时钟折算（这两条列表路由不下发服务端时刻），仅供参考；
-        处置裁决请以详情里的绝对时刻为准。
+        {{ t('admin.v2.errand.clockNote') }}
       </p>
 
       <div v-if="activeTab === 'orders'" class="v2-errand__filters">
         <el-select v-model="stateFilter" class="v2-errand__state" filterable>
-          <el-option label="全部状态" value="" />
+          <el-option :label="t('admin.v2.common.allStates')" value="" />
           <el-option v-for="value in ERRAND_STATE_DOMAIN" :key="value" :value="value"
                      :label="`${orderStateText(value)}（${value}）`" />
         </el-select>
         <el-select v-model="blockReasonFilter" class="v2-errand__reason" filterable>
-          <el-option label="全部阻断原因" value="" />
+          <el-option :label="t('admin.v2.errand.allBlockReasons')" value="" />
           <el-option v-for="value in ERRAND_BLOCK_REASON_DOMAIN" :key="value" :value="value"
                      :label="blockReasonText(value)" />
         </el-select>
         <el-select v-model="riskLevelFilter" class="v2-errand__select">
-          <el-option label="全部风险等级" value="" />
+          <el-option :label="t('admin.v2.errand.allRiskLevels')" value="" />
           <el-option v-for="value in ERRAND_RISK_LEVEL_DOMAIN" :key="value" :value="value"
                      :label="riskLevelText(value)" />
         </el-select>
         <span class="v2-errand__switch">
-          <el-switch v-model="disputeOpenOnly" /> 仅争议进行中
+          <el-switch v-model="disputeOpenOnly" /> {{ t('admin.v2.errand.disputeOpenOnly') }}
         </span>
         <span class="v2-errand__switch">
-          <el-switch v-model="pendingConfirmationOnly" /> 仅待确认（24 小时内到期）
+          <el-switch v-model="pendingConfirmationOnly" /> {{ t('admin.v2.errand.pendingConfirmationOnly') }}
         </span>
       </div>
       <div v-else class="v2-errand__filters">
         <el-select v-model="queueReason" class="v2-errand__reason" filterable>
-          <el-option label="全部阻断原因" value="" />
+          <el-option :label="t('admin.v2.errand.allBlockReasons')" value="" />
           <!-- 救援队列里没有"无阻断"的行：按 NONE 筛是一个必然空页，不提供这个选项 -->
           <el-option v-for="value in queueReasonOptions" :key="value" :value="value"
                      :label="blockReasonText(value)" />
         </el-select>
-        <span class="v2-errand__note">本校被阻断自动完结的订单，按自动完结截止升序（无截止的排最后）。</span>
+        <span class="v2-errand__note">{{ t('admin.v2.errand.rescueNote') }}</span>
       </div>
 
-      <div v-if="activeList.phase.value === 'loading'" class="v2-errand__phase">加载中…</div>
+      <div v-if="activeList.phase.value === 'loading'" class="v2-errand__phase">{{ t('admin.v2.common.loading') }}</div>
       <div v-else-if="activeList.phase.value === 'error'" class="v2-errand__phase v2-errand__phase--error">
         <p>{{ activeList.errorText.value }}</p>
-        <el-button @click="refreshActive">重试</el-button>
+        <el-button @click="refreshActive">{{ t('admin.v2.common.retry') }}</el-button>
       </div>
       <el-empty v-else-if="activeList.phase.value === 'empty'"
-                :description="activeTab === 'orders' ? '没有符合条件的跑腿订单' : '救援队列是空的：当前没有订单被阻断自动完结'" />
+                :description="activeTab === 'orders' ? t('admin.v2.errand.emptyOrders') : t('admin.v2.errand.emptyRescue')" />
 
       <template v-else>
         <el-table :data="activeList.rows.value" class="v2-errand__table" @row-click="openDetail">
-          <el-table-column label="订单号" min-width="150">
+          <el-table-column :label="t('admin.v2.errand.colOrderNo')" min-width="150">
             <template #default="{ row }">{{ asRow(row).orderNo }}</template>
           </el-table-column>
-          <el-table-column label="状态" width="130">
+          <el-table-column :label="t('admin.v2.common.colState')" width="130">
             <template #default="{ row }">
               <el-tag :type="orderStateTag(asRow(row).state)">{{ orderStateText(asRow(row).state) }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="完成方式" width="130">
+          <el-table-column :label="t('admin.v2.errand.colCompletionMethod')" width="130">
             <template #default="{ row }">
               <el-tag v-if="asRow(row).completionMethod" :type="completionMethodTag(asRow(row).completionMethod)">
                 {{ completionMethodText(asRow(row).completionMethod) }}
@@ -76,191 +75,191 @@
               <span v-else>—</span>
             </template>
           </el-table-column>
-          <el-table-column label="阻断原因" width="120">
+          <el-table-column :label="t('admin.v2.errand.colBlockReason')" width="120">
             <template #default="{ row }">
               <el-tag :type="blockReasonTag(asRow(row).blockReason)">{{ blockReasonText(asRow(row).blockReason) }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="风险" width="90">
+          <el-table-column :label="t('admin.v2.errand.colRisk')" width="90">
             <template #default="{ row }">
               <el-tag :type="riskLevelTag(asRow(row).riskLevel)">{{ riskLevelText(asRow(row).riskLevel) }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="争议" width="100">
+          <el-table-column :label="t('admin.v2.errand.colDispute')" width="100">
             <template #default="{ row }">{{ disputeStatusText(asRow(row).disputeStatus) }}</template>
           </el-table-column>
-          <el-table-column label="赏金" width="100">
+          <el-table-column :label="t('admin.v2.errand.colReward')" width="100">
             <template #default="{ row }">{{ formatMoneyMinor(asRow(row).rewardAmountMinor, asRow(row).currency) }}</template>
           </el-table-column>
-          <el-table-column v-if="activeTab === 'rescue'" label="已等待" width="110">
+          <el-table-column v-if="activeTab === 'rescue'" :label="t('admin.v2.errand.colWaited')" width="110">
             <template #default="{ row }">{{ elapsedText(asRow(row).createdAt, nowTick) }}</template>
           </el-table-column>
-          <el-table-column label="自动完结倒计时" min-width="130">
+          <el-table-column :label="t('admin.v2.errand.colAutoCompleteCountdown')" min-width="130">
             <template #default="{ row }">
-              <span v-if="asRow(row).autoCompleteDeadlineAt">剩余 {{ remainingText(asRow(row).autoCompleteDeadlineAt, nowTick) }}</span>
+              <span v-if="asRow(row).autoCompleteDeadlineAt">{{ t('admin.v2.errand.remaining', { time: remainingText(asRow(row).autoCompleteDeadlineAt, nowTick) }) }}</span>
               <span v-else>—</span>
             </template>
           </el-table-column>
-          <el-table-column label="创建时间" min-width="130">
+          <el-table-column :label="t('admin.v2.common.colCreatedAt')" min-width="130">
             <template #default="{ row }">{{ formatRfc3339(asRow(row).createdAt) }}</template>
           </el-table-column>
         </el-table>
 
         <div v-if="activeList.hasMore.value" class="v2-errand__more">
-          <el-button :loading="activeList.loadingMore.value" @click="activeList.loadMore()">加载更多</el-button>
+          <el-button :loading="activeList.loadingMore.value" @click="activeList.loadMore()">{{ t('admin.v2.common.loadMore') }}</el-button>
         </div>
       </template>
     </el-card>
 
-    <el-drawer v-model="drawerVisible" size="640px" title="跑腿订单处置详情">
-      <div v-if="detailPhase === 'loading'" class="v2-errand__phase">详情加载中…</div>
+    <el-drawer v-model="drawerVisible" size="640px" :title="t('admin.v2.errand.detailTitle')">
+      <div v-if="detailPhase === 'loading'" class="v2-errand__phase">{{ t('admin.v2.errand.detailLoading') }}</div>
       <div v-else-if="detailPhase === 'error'" class="v2-errand__phase v2-errand__phase--error">
         <p>{{ detailErrorText }}</p>
-        <el-button :disabled="submitting" @click="reopenDetail">重试</el-button>
+        <el-button :disabled="submitting" @click="reopenDetail">{{ t('admin.v2.common.retry') }}</el-button>
       </div>
-      <el-empty v-else-if="detailPhase === 'empty' || !detail" description="未选中订单" />
+      <el-empty v-else-if="detailPhase === 'empty' || !detail" :description="t('admin.v2.errand.noOrderSelected')" />
       <template v-else>
-        <el-descriptions :column="2" border title="基础信息">
-          <el-descriptions-item label="订单号">{{ detail.orderNo }}</el-descriptions-item>
-          <el-descriptions-item label="状态">
+        <el-descriptions :column="2" border :title="t('admin.v2.errand.sectionBasic')">
+          <el-descriptions-item :label="t('admin.v2.errand.colOrderNo')">{{ detail.orderNo }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.common.colState')">
             <el-tag :type="orderStateTag(detail.state)">{{ orderStateText(detail.state) }}</el-tag>
           </el-descriptions-item>
-          <el-descriptions-item label="完成方式">
+          <el-descriptions-item :label="t('admin.v2.errand.colCompletionMethod')">
             <el-tag v-if="detail.completionMethod" :type="completionMethodTag(detail.completionMethod)">
               {{ completionMethodText(detail.completionMethod) }}
             </el-tag>
-            <span v-else>—（未完成）</span>
+            <span v-else>{{ t('admin.v2.errand.notCompleted') }}</span>
           </el-descriptions-item>
-          <el-descriptions-item label="关单方式">
-            {{ detail.closeKind ? closeKindText(detail.closeKind) : '—（仅取消单携带）' }}
+          <el-descriptions-item :label="t('admin.v2.errand.colCloseKind')">
+            {{ detail.closeKind ? closeKindText(detail.closeKind) : t('admin.v2.errand.closeKindOnlyCancelled') }}
           </el-descriptions-item>
-          <el-descriptions-item label="阻断原因">
+          <el-descriptions-item :label="t('admin.v2.errand.colBlockReason')">
             <el-tag :type="blockReasonTag(detail.blockReason)">{{ blockReasonText(detail.blockReason) }}</el-tag>
           </el-descriptions-item>
-          <el-descriptions-item label="风险等级">
+          <el-descriptions-item :label="t('admin.v2.errand.colRiskLevel')">
             <el-tag :type="riskLevelTag(detail.riskLevel)">{{ riskLevelText(detail.riskLevel) }}</el-tag>
           </el-descriptions-item>
-          <el-descriptions-item label="争议状态">{{ disputeStatusText(detail.disputeStatus) }}</el-descriptions-item>
-          <el-descriptions-item label="赏金">{{ formatMoneyMinor(detail.rewardAmountMinor, detail.currency) }}</el-descriptions-item>
-          <el-descriptions-item label="发布者">
+          <el-descriptions-item :label="t('admin.v2.errand.colDisputeStatus')">{{ disputeStatusText(detail.disputeStatus) }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errand.colReward')">{{ formatMoneyMinor(detail.rewardAmountMinor, detail.currency) }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errand.colPublisher')">
             {{ detail.publisherId }}
             <el-button size="small" text type="primary"
-                       @click="openProfile('publisher')">档案</el-button>
+                       @click="openProfile('publisher')">{{ t('admin.v2.errand.actionProfile') }}</el-button>
           </el-descriptions-item>
-          <el-descriptions-item label="骑手">
-            {{ detail.riderId ?? '—（未接单）' }}
+          <el-descriptions-item :label="t('admin.v2.errand.colRider')">
+            {{ detail.riderId ?? t('admin.v2.errand.notTaken') }}
             <el-button v-if="detail.riderId" size="small" text type="primary"
-                       @click="openProfile('rider')">档案</el-button>
+                       @click="openProfile('rider')">{{ t('admin.v2.errand.actionProfile') }}</el-button>
           </el-descriptions-item>
-          <el-descriptions-item label="创建时间">{{ formatRfc3339(detail.createdAt) }}</el-descriptions-item>
-          <el-descriptions-item label="要求送达">
+          <el-descriptions-item :label="t('admin.v2.common.colCreatedAt')">{{ formatRfc3339(detail.createdAt) }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errand.colServiceWindowEnd')">
             <template v-if="detail.serviceWindowEnd">{{ formatRfc3339(detail.serviceWindowEnd) }}</template>
-            <template v-else>—（历史单无此事实）</template>
+            <template v-else>{{ t('admin.v2.errand.noServiceWindowHistory') }}</template>
           </el-descriptions-item>
-          <el-descriptions-item label="送达时间">{{ formatRfc3339(detail.deliveredAt) || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="完成时间">{{ formatRfc3339(detail.completedAt) || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="自动完结截止">
+          <el-descriptions-item :label="t('admin.v2.errand.colDeliveredAt')">{{ formatRfc3339(detail.deliveredAt) || '—' }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errand.colCompletedAt')">{{ formatRfc3339(detail.completedAt) || '—' }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errand.colAutoCompleteDeadline')">
             <template v-if="detail.autoCompleteDeadlineAt">
               {{ formatRfc3339(detail.autoCompleteDeadlineAt) }}
-              （剩余 {{ remainingText(detail.autoCompleteDeadlineAt, nowTick) }}）
+              {{ t('admin.v2.errand.autoCompleteRemaining', { time: remainingText(detail.autoCompleteDeadlineAt, nowTick) }) }}
             </template>
             <template v-else>—</template>
           </el-descriptions-item>
-          <el-descriptions-item label="乐观锁版本">{{ detail.version }}</el-descriptions-item>
-          <el-descriptions-item label="订单 ID">{{ detail.id }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errand.colVersion')">{{ detail.version }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errand.colOrderId')">{{ detail.id }}</el-descriptions-item>
         </el-descriptions>
 
         <!-- V74 物品与路线事实（跑腿单的处置上下文：送的是什么、从哪到哪、值多少） -->
-        <h4 class="v2-errand__section">物品与路线（V74）</h4>
+        <h4 class="v2-errand__section">{{ t('admin.v2.errand.sectionItems') }}</h4>
         <el-descriptions :column="2" border>
-          <el-descriptions-item label="取货地点">{{ detail.pickupPoint ?? '—' }}</el-descriptions-item>
-          <el-descriptions-item label="送达地点">{{ detail.deliverToPoint ?? '—' }}</el-descriptions-item>
-          <el-descriptions-item label="物品类型">
+          <el-descriptions-item :label="t('admin.v2.errand.colPickupPoint')">{{ detail.pickupPoint ?? '—' }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errand.colDeliverToPoint')">{{ detail.deliverToPoint ?? '—' }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errand.colItemType')">
             <template v-if="detail.itemType">{{ errandItemTypeText(detail.itemType) }}</template>
             <template v-else>—</template>
           </el-descriptions-item>
-          <el-descriptions-item label="物品描述">{{ detail.itemDescription ?? '—' }}</el-descriptions-item>
-          <el-descriptions-item label="价值声明">
+          <el-descriptions-item :label="t('admin.v2.errand.colItemDescription')">{{ detail.itemDescription ?? '—' }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errand.colItemValue')">
             <template v-if="detail.itemValueMinor != null">
-              {{ formatMoneyMinor(detail.itemValueMinor, detail.currency) }}（仅作丢损参考，不提供保价）
+              {{ formatMoneyMinor(detail.itemValueMinor, detail.currency) }}{{ t('admin.v2.errand.itemValueNote') }}
             </template>
-            <template v-else>—（未声明）</template>
+            <template v-else>{{ t('admin.v2.errand.notDeclared') }}</template>
           </el-descriptions-item>
         </el-descriptions>
 
-        <h4 class="v2-errand__section">阶段证据（管理员视角：含全部状态）</h4>
-        <p v-if="detail.evidence.length === 0" class="v2-errand__note">本订单暂无证据行。</p>
+        <h4 class="v2-errand__section">{{ t('admin.v2.errand.sectionEvidence') }}</h4>
+        <p v-if="detail.evidence.length === 0" class="v2-errand__note">{{ t('admin.v2.errand.noEvidence') }}</p>
         <div v-for="group in evidenceGroups" :key="group.stage" class="v2-errand__evidence">
           <strong>{{ evidenceStageText(group.stage) }}</strong>
           <div v-for="item in group.items" :key="item.evidenceId" class="v2-errand__evidence-item">
             <el-tag :type="evidenceStatusTag(item.status)">{{ evidenceStatusText(item.status) }}</el-tag>
-            <span v-if="item.rejectReason" class="v2-errand__reject">驳回原因：{{ item.rejectReason }}</span>
+            <span v-if="item.rejectReason" class="v2-errand__reject">{{ t('admin.v2.errand.rejectReasonPrefix', { reason: item.rejectReason }) }}</span>
             <span>mediaId {{ item.mediaId }}</span>
-            <span>上传人 {{ item.uploadedBy ?? '—' }}</span>
-            <span>拍摄 {{ formatRfc3339(item.capturedAt) || '—（从未提交）' }}</span>
-            <span>登记 {{ formatRfc3339(item.createdAt) }}</span>
+            <span>{{ t('admin.v2.errand.uploadedBy', { id: item.uploadedBy ?? '—' }) }}</span>
+            <span>{{ t('admin.v2.errand.capturedAtPrefix', { time: formatRfc3339(item.capturedAt) || t('admin.v2.errand.neverSubmitted') }) }}</span>
+            <span>{{ t('admin.v2.errand.registeredAtPrefix', { time: formatRfc3339(item.createdAt) }) }}</span>
           </div>
         </div>
 
-        <h4 class="v2-errand__section">争议</h4>
+        <h4 class="v2-errand__section">{{ t('admin.v2.errand.sectionDispute') }}</h4>
         <el-descriptions :column="1" border>
-          <el-descriptions-item label="状态">{{ disputeStatusText(detail.dispute.status) }}
-            <span v-if="detail.dispute.kind">（{{ detail.dispute.kind === 'AWAITING_CONFIRMATION' ? '待确认期' : '售后期' }}）</span>
+          <el-descriptions-item :label="t('admin.v2.common.colState')">{{ disputeStatusText(detail.dispute.status) }}
+            <span v-if="detail.dispute.kind">{{ detail.dispute.kind === 'AWAITING_CONFIRMATION' ? t('admin.v2.errand.disputePeriodAwaiting') : t('admin.v2.errand.disputePeriodPostSale') }}</span>
           </el-descriptions-item>
-          <el-descriptions-item label="类别">{{ detail.dispute.category ?? '—' }}</el-descriptions-item>
-          <el-descriptions-item label="描述">{{ detail.dispute.description ?? '—' }}</el-descriptions-item>
-          <el-descriptions-item label="裁决结论">{{ detail.dispute.resolution ?? '—（未裁决）' }}</el-descriptions-item>
-          <el-descriptions-item label="发起时间">{{ formatRfc3339(detail.dispute.openedAt) || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="裁决时间">{{ formatRfc3339(detail.dispute.resolvedAt) || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="裁决人">{{ detail.dispute.resolvedBy ?? '—' }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errand.colDisputeCategory')">{{ detail.dispute.category ?? '—' }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errand.colDisputeDescription')">{{ detail.dispute.description ?? '—' }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errand.colResolution')">{{ detail.dispute.resolution ?? t('admin.v2.errand.notResolved') }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errand.colDisputeOpenedAt')">{{ formatRfc3339(detail.dispute.openedAt) || '—' }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errand.colDisputeResolvedAt')">{{ formatRfc3339(detail.dispute.resolvedAt) || '—' }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errand.colDisputeResolvedBy')">{{ detail.dispute.resolvedBy ?? '—' }}</el-descriptions-item>
         </el-descriptions>
 
-        <h4 class="v2-errand__section">定位摘要</h4>
+        <h4 class="v2-errand__section">{{ t('admin.v2.errand.sectionLocation') }}</h4>
         <el-descriptions :column="2" border>
-          <el-descriptions-item label="状态">
+          <el-descriptions-item :label="t('admin.v2.common.colState')">
             <el-tag :type="locationStatusTag(detail.location.status)">{{ locationStatusText(detail.location.status) }}</el-tag>
           </el-descriptions-item>
-          <el-descriptions-item label="异常原因">{{ detail.location.anomalyReason ?? '—' }}</el-descriptions-item>
-          <el-descriptions-item label="展示坐标">
+          <el-descriptions-item :label="t('admin.v2.errand.colAnomalyReason')">{{ detail.location.anomalyReason ?? '—' }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errand.colDisplayCoordinate')">
             {{ detail.location.displayLatitude ?? '—' }} / {{ detail.location.displayLongitude ?? '—' }}
-            （服务端取整后的展示精度值，精确原值不出服务端）
+            {{ t('admin.v2.errand.displayCoordinateNote') }}
           </el-descriptions-item>
-          <el-descriptions-item label="定位同意">{{ detail.location.consented === true ? '已同意' : '无同意事实' }}</el-descriptions-item>
-          <el-descriptions-item label="最近上报">{{ formatRfc3339(detail.location.lastReportAt) || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="首点采集">{{ formatRfc3339(detail.location.firstCapturedAt) || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="轨迹保留截止">{{ formatRfc3339(detail.location.retentionExpiresAt) || '—' }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errand.colLocationConsent')">{{ detail.location.consented === true ? t('admin.v2.errand.consentGranted') : t('admin.v2.errand.consentMissing') }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errand.colLastReportAt')">{{ formatRfc3339(detail.location.lastReportAt) || '—' }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errand.colFirstCapturedAt')">{{ formatRfc3339(detail.location.firstCapturedAt) || '—' }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errand.colRetentionExpiresAt')">{{ formatRfc3339(detail.location.retentionExpiresAt) || '—' }}</el-descriptions-item>
         </el-descriptions>
 
-        <h4 class="v2-errand__section">联系方式窗口</h4>
+        <h4 class="v2-errand__section">{{ t('admin.v2.errand.sectionPhoneWindow') }}</h4>
         <el-descriptions :column="1" border>
-          <el-descriptions-item label="窗口">
+          <el-descriptions-item :label="t('admin.v2.errand.colWindow')">
             <template v-if="detail.phoneWindow">
-              {{ formatRfc3339(detail.phoneWindow.visibleUntil) || '—（已关闭）' }}
-              <span v-if="detail.phoneWindow.hiddenReason">；{{ detail.phoneWindow.hiddenReason }}</span>
+              {{ formatRfc3339(detail.phoneWindow.visibleUntil) || t('admin.v2.errand.windowClosed') }}
+              <span v-if="detail.phoneWindow.hiddenReason">{{ t('admin.v2.errand.hiddenReasonSuffix', { reason: detail.phoneWindow.hiddenReason }) }}</span>
             </template>
-            <template v-else>从未开窗</template>
+            <template v-else>{{ t('admin.v2.errand.neverOpened') }}</template>
           </el-descriptions-item>
         </el-descriptions>
 
-        <h4 class="v2-errand__section">收货码防护（码值不可见：服务端从不下发明文或哈希）</h4>
+        <h4 class="v2-errand__section">{{ t('admin.v2.errand.sectionReceipt') }}</h4>
         <el-descriptions :column="2" border>
-          <el-descriptions-item label="失败次数">
+          <el-descriptions-item :label="t('admin.v2.errand.colAttempts')">
             {{ detail.receipt ? `${detail.receipt.attempts} / ${detail.receipt.maxAttempts}` : '—' }}
           </el-descriptions-item>
-          <el-descriptions-item label="锁定截止">{{ formatRfc3339(detail.receipt?.lockedUntil) || '未锁定' }}</el-descriptions-item>
-          <el-descriptions-item label="管理员重置次数">{{ detail.receipt ? detail.receipt.resetCount : '—' }}</el-descriptions-item>
-          <el-descriptions-item label="防护事实">
-            {{ detail.receipt ? '在保（已签发收货码）' : '无（未签发或已完结，重置不可用）' }}
+          <el-descriptions-item :label="t('admin.v2.errand.colLockedUntil')">{{ formatRfc3339(detail.receipt?.lockedUntil) || t('admin.v2.errand.notLocked') }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errand.colResetCount')">{{ detail.receipt ? detail.receipt.resetCount : '—' }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errand.colProtectionFact')">
+            {{ detail.receipt ? t('admin.v2.errand.protectionActive') : t('admin.v2.errand.protectionInactive') }}
           </el-descriptions-item>
         </el-descriptions>
 
         <el-alert v-if="contactResult" class="v2-errand__alert" type="success" :closable="false">
           <template #title>
-            敏感查看已审计：审计日志 {{ contactResult.auditLogId }}（发生时刻 {{ formatRfc3339(contactResult.occurredAt) }}）
+            {{ t('admin.v2.errand.sensitiveAudited', { logId: contactResult.auditLogId, time: formatRfc3339(contactResult.occurredAt) }) }}
           </template>
           <p class="v2-errand__contact-phone">
             {{ contactResultText(contactResult) }}
-            <span v-if="contactResult.phone !== undefined">（{{ contactResult.masked ? '服务端已脱敏' : '明文，本次响应体只出现这一次' }}）</span>
+            <span v-if="contactResult.phone !== undefined">{{ contactResult.masked ? t('admin.v2.errand.maskedByServer') : t('admin.v2.errand.plaintextOnce') }}</span>
           </p>
         </el-alert>
 
@@ -272,179 +271,177 @@
                ERRAND_RECEIPT_CODE_NOT_CONFIGURED，正是这里要挡住的场景。同页收货码区块
                （receipt ? … : '无（未签发或已完结，重置不可用）'）用的就是真值判断。 -->
           <el-button type="danger" :disabled="submitting || !detail.receipt"
-                     @click="openReset">重置收货码</el-button>
+                     @click="openReset">{{ t('admin.v2.errand.actionResetReceipt') }}</el-button>
           <el-button type="warning" :disabled="submitting"
-                     @click="openContact">敏感查看联系方式</el-button>
+                     @click="openContact">{{ t('admin.v2.errand.actionViewContact') }}</el-button>
           <!-- P0-2 补齐的三个裁决/风险动作：此前应用层实现完整但零入口。
                裁决按钮只在争议 OPEN 时可用（否则服务端状态机会拒绝）。 -->
           <el-button type="primary" :disabled="submitting || !disputeOpen"
-                     @click="openDispute">裁决争议</el-button>
-          <el-button :disabled="submitting" @click="openRisk">登记风险</el-button>
+                     @click="openDispute">{{ t('admin.v2.errand.actionResolveDispute') }}</el-button>
+          <el-button :disabled="submitting" @click="openRisk">{{ t('admin.v2.errand.actionMarkRisk') }}</el-button>
           <el-button type="danger" :disabled="submitting || !detail.riderId"
-                     @click="openDefault">骑手违约回退</el-button>
-          <span v-if="submitting" class="v2-errand__note">提交中…（动作进行期间整页按住，防止同一幂等键点两次）</span>
+                     @click="openDefault">{{ t('admin.v2.errand.actionRiderDefault') }}</el-button>
+          <span v-if="submitting" class="v2-errand__note">{{ t('admin.v2.errand.submittingNote') }}</span>
         </div>
       </template>
     <!-- 用户跑腿档案（E09）：敏感读取（reason 必填进审计），只含脱敏号 -->
-    <el-dialog v-model="profileVisible" title="用户跑腿档案" width="520px" append-to-body>
-      <div v-if="profileLoading">加载中…</div>
+    <el-dialog v-model="profileVisible" :title="t('admin.v2.errand.profileTitle')" width="520px" append-to-body>
+      <div v-if="profileLoading">{{ t('admin.v2.common.loading') }}</div>
       <div v-else-if="profileError" class="v2-errand__phase v2-errand-config__error">{{ profileError }}</div>
       <template v-else-if="profile">
         <el-descriptions :column="2" border>
-          <el-descriptions-item label="用户">{{ profile.userId }}</el-descriptions-item>
-          <el-descriptions-item label="句柄">{{ profile.handle ?? '—' }}</el-descriptions-item>
-          <el-descriptions-item label="手机号">{{ profile.maskedPhone ?? '未绑定' }}</el-descriptions-item>
-          <el-descriptions-item label="骑手">{{ profile.rider ? profile.rider.state : '非骑手' }}</el-descriptions-item>
-          <el-descriptions-item label="发布过">{{ profile.errandStats.publishedCount }} 单</el-descriptions-item>
-          <el-descriptions-item label="接过">{{ profile.errandStats.riddenCount }} 单</el-descriptions-item>
-          <el-descriptions-item label="完成（发布）">{{ profile.errandStats.completedAsPublisher }}</el-descriptions-item>
-          <el-descriptions-item label="完成（接单）">{{ profile.errandStats.completedAsRider }}</el-descriptions-item>
-          <el-descriptions-item label="发起争议">{{ profile.errandStats.disputesOpened }}</el-descriptions-item>
-          <el-descriptions-item label="审计时刻">{{ profile.auditedAt }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errand.colUser')">{{ profile.userId }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errand.colHandle')">{{ profile.handle ?? '—' }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errand.colPhone')">{{ profile.maskedPhone ?? t('admin.v2.errand.notBound') }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errand.colRider')">{{ profile.rider ? profile.rider.state : t('admin.v2.errand.notRider') }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errand.colPublished')">{{ t('admin.v2.errand.orderCount', { count: profile.errandStats.publishedCount }) }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errand.colRidden')">{{ t('admin.v2.errand.orderCount', { count: profile.errandStats.riddenCount }) }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errand.colCompletedAsPublisher')">{{ profile.errandStats.completedAsPublisher }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errand.colCompletedAsRider')">{{ profile.errandStats.completedAsRider }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errand.colDisputesOpened')">{{ profile.errandStats.disputesOpened }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errand.colAuditedAt')">{{ profile.auditedAt }}</el-descriptions-item>
         </el-descriptions>
-        <p class="v2-errand__note">真实号码不出现在档案里；敏感查看联系方式请使用上方专用入口（逐次审计）。</p>
+        <p class="v2-errand__note">{{ t('admin.v2.errand.profileNote') }}</p>
       </template>
       <template #footer>
-        <el-button @click="profileVisible = false">关闭</el-button>
+        <el-button @click="profileVisible = false">{{ t('admin.v2.common.close') }}</el-button>
       </template>
     </el-dialog>
     </el-drawer>
 
-    <el-dialog v-model="resetDialogVisible" title="重置收货码（敏感写操作）" width="520px">
+    <el-dialog v-model="resetDialogVisible" :title="t('admin.v2.errand.resetDialogTitle')" width="520px">
       <p class="v2-errand__dialog-fact">
         {{ detail?.orderNo }} · {{ orderStateText(detail?.state) }} ·
-        已失败 {{ detail?.receipt?.attempts ?? '—' }}/{{ detail?.receipt?.maxAttempts ?? '—' }} 次
+        {{ t('admin.v2.errand.failedAttempts', { current: detail?.receipt?.attempts ?? '—', max: detail?.receipt?.maxAttempts ?? '—' }) }}
       </p>
       <el-form>
-        <el-form-item label="审批单 approvalId">
-          <el-input v-model="resetApprovalId" placeholder="重置必须携带二次确认审批单（缺位服务端 409，本页不发这种请求）" />
+        <el-form-item :label="t('admin.v2.errand.colApprovalId')">
+          <el-input v-model="resetApprovalId" :placeholder="t('admin.v2.errand.resetApprovalPlaceholder')" />
         </el-form-item>
-        <el-form-item label="重置理由">
+        <el-form-item :label="t('admin.v2.errand.colResetReason')">
           <el-input v-model="resetReason" type="textarea" :rows="3" maxlength="500" show-word-limit
-                    placeholder="2~500 字，写入操作审计" />
+                    :placeholder="t('admin.v2.errand.placeholderReason500')" />
         </el-form-item>
       </el-form>
       <p class="v2-errand__dialog-note">
-        旧码立即作废；新明文码只经下单用户自己的端点可见，管理端永远收不到码值。
+        {{ t('admin.v2.errand.resetDialogNote') }}
       </p>
       <template #footer>
-        <el-button :disabled="submitting" @click="resetDialogVisible = false">取消</el-button>
-        <el-button type="primary" :disabled="submitting" @click="confirmReset">确认重置</el-button>
+        <el-button :disabled="submitting" @click="resetDialogVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button type="primary" :disabled="submitting" @click="confirmReset">{{ t('admin.v2.errand.confirmReset') }}</el-button>
       </template>
     </el-dialog>
 
-    <el-dialog v-model="contactDialogVisible" title="敏感查看联系方式" width="520px">
+    <el-dialog v-model="contactDialogVisible" :title="t('admin.v2.errand.contactDialogTitle')" width="520px">
       <p class="v2-errand__dialog-fact">{{ detail?.orderNo }} · {{ orderStateText(detail?.state) }}</p>
       <el-form>
-        <el-form-item label="查看哪一方">
+        <el-form-item :label="t('admin.v2.errand.colViewParty')">
           <el-radio-group v-model="contactParty">
-            <el-radio value="publisher">发布者</el-radio>
-            <el-radio value="rider" :disabled="!detail?.riderId">骑手{{ detail?.riderId ? '' : '（未接单）' }}</el-radio>
+            <el-radio value="publisher">{{ t('admin.v2.errand.colPublisher') }}</el-radio>
+            <el-radio value="rider" :disabled="!detail?.riderId">{{ t('admin.v2.errand.colRider') }}{{ detail?.riderId ? '' : t('admin.v2.errand.notTakenSuffix') }}</el-radio>
           </el-radio-group>
         </el-form-item>
-        <el-form-item label="查看理由">
+        <el-form-item :label="t('admin.v2.errand.colViewReason')">
           <el-input v-model="contactReason" type="textarea" :rows="3" maxlength="200" show-word-limit
-                    placeholder="2~200 字，写入操作审计" />
+                    :placeholder="t('admin.v2.errand.placeholderReason200')" />
         </el-form-item>
-        <el-form-item label="审批单 approvalId">
-          <el-input v-model="contactApprovalId" placeholder="可选；策略要求审批而缺位时服务端 409" />
+        <el-form-item :label="t('admin.v2.errand.colApprovalId')">
+          <el-input v-model="contactApprovalId" :placeholder="t('admin.v2.errand.contactApprovalPlaceholder')" />
         </el-form-item>
       </el-form>
       <p class="v2-errand__dialog-note">
-        号码只出现在本次响应体，绝不写日志、不进审计摘要；查看事实（含 auditLogId）会回显在详情里。
+        {{ t('admin.v2.errand.contactDialogNote') }}
       </p>
       <template #footer>
-        <el-button :disabled="submitting" @click="contactDialogVisible = false">取消</el-button>
-        <el-button type="primary" :disabled="submitting" @click="confirmContact">确认查看</el-button>
+        <el-button :disabled="submitting" @click="contactDialogVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button type="primary" :disabled="submitting" @click="confirmContact">{{ t('admin.v2.errand.confirmContact') }}</el-button>
       </template>
     </el-dialog>
 
     <!-- P0-2 裁决争议（待确认期 / 售后期共用一形：按 detail.dispute.kind 分流到不同端点） -->
-    <el-dialog v-model="disputeDialogVisible" title="裁决争议（敏感写操作）" width="560px" :close-on-click-modal="false">
+    <el-dialog v-model="disputeDialogVisible" :title="t('admin.v2.errand.disputeDialogTitle')" width="560px" :close-on-click-modal="false">
       <p class="v2-errand__dialog-fact">
         {{ detail?.orderNo }} · {{ orderStateText(detail?.state) }} ·
-        {{ detail?.dispute?.kind === 'POST_SALE' ? '售后期争议' : '待确认期异议' }} ·
-        争议状态 {{ disputeStatusText(detail?.dispute?.status) }}
+        {{ detail?.dispute?.kind === 'POST_SALE' ? t('admin.v2.errand.postSaleDispute') : t('admin.v2.errand.awaitingDispute') }} ·
+        {{ t('admin.v2.errand.disputeStatusLabel', { status: disputeStatusText(detail?.dispute?.status) }) }}
       </p>
       <el-form>
-        <el-form-item label="裁决倾向">
+        <el-form-item :label="t('admin.v2.errand.colRulingLeaning')">
           <el-radio-group v-model="disputeUpholdUser">
-            <el-radio :value="true">支持用户{{ detail?.dispute?.kind === 'POST_SALE' ? '（还原完成态）' : '（回到待确认）' }}</el-radio>
-            <el-radio :value="false">维持原判</el-radio>
+            <el-radio :value="true">{{ t('admin.v2.errand.upholdUser', { suffix: detail?.dispute?.kind === 'POST_SALE' ? t('admin.v2.errand.upholdSuffixRestore') : t('admin.v2.errand.upholdSuffixBack') }) }}</el-radio>
+            <el-radio :value="false">{{ t('admin.v2.errand.upholdOriginal') }}</el-radio>
           </el-radio-group>
         </el-form-item>
-        <el-form-item label="裁决结论">
+        <el-form-item :label="t('admin.v2.errand.colResolution')">
           <el-input v-model="disputeNote" type="textarea" :rows="3" maxlength="500" show-word-limit
-                    placeholder="2~500 字，写入操作审计" />
+                    :placeholder="t('admin.v2.errand.placeholderReason500')" />
         </el-form-item>
-        <el-form-item label="审批单 approvalId">
-          <el-input v-model="disputeApprovalId" placeholder="裁决必须携带二次确认审批单（缺位服务端 409，本页不发这种请求）" />
+        <el-form-item :label="t('admin.v2.errand.colApprovalId')">
+          <el-input v-model="disputeApprovalId" :placeholder="t('admin.v2.errand.disputeApprovalPlaceholder')" />
         </el-form-item>
-        <el-form-item label="处置理由">
+        <el-form-item :label="t('admin.v2.errand.colDispositionReason')">
           <el-input v-model="disputeReason" type="textarea" :rows="3" maxlength="500" show-word-limit
-                    placeholder="2~500 字，写入操作审计" />
+                    :placeholder="t('admin.v2.errand.placeholderReason500')" />
         </el-form-item>
       </el-form>
       <p class="v2-errand__dialog-note">
-        并发裁决由服务端 CAS 单胜，败方 409；本页不静默重试。
+        {{ t('admin.v2.errand.disputeDialogNote') }}
       </p>
       <template #footer>
-        <el-button :disabled="submitting" @click="disputeDialogVisible = false">取消</el-button>
-        <el-button type="primary" :disabled="submitting" @click="confirmDispute">确认裁决</el-button>
+        <el-button :disabled="submitting" @click="disputeDialogVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button type="primary" :disabled="submitting" @click="confirmDispute">{{ t('admin.v2.errand.confirmDispute') }}</el-button>
       </template>
     </el-dialog>
 
     <!-- P0-2 登记风险等级 -->
-    <el-dialog v-model="riskDialogVisible" title="登记订单风险等级" width="520px" :close-on-click-modal="false">
+    <el-dialog v-model="riskDialogVisible" :title="t('admin.v2.errand.riskDialogTitle')" width="520px" :close-on-click-modal="false">
       <p class="v2-errand__dialog-fact">
-        {{ detail?.orderNo }} · 当前风险 {{ riskLevelText(detail?.riskLevel) }}
+        {{ detail?.orderNo }} · {{ t('admin.v2.errand.currentRisk', { level: riskLevelText(detail?.riskLevel) }) }}
       </p>
       <el-form>
-        <el-form-item label="目标风险等级">
+        <el-form-item :label="t('admin.v2.errand.colTargetRiskLevel')">
           <el-select v-model="riskTarget">
             <el-option v-for="value in ERRAND_RISK_LEVEL_DOMAIN" :key="value" :value="value"
                        :label="riskLevelText(value)" />
           </el-select>
         </el-form-item>
-        <el-form-item label="审批单 approvalId">
-          <el-input v-model="riskApprovalId" placeholder="必须携带二次确认审批单（缺位服务端 409）" />
+        <el-form-item :label="t('admin.v2.errand.colApprovalId')">
+          <el-input v-model="riskApprovalId" :placeholder="t('admin.v2.errand.requiredApprovalPlaceholder')" />
         </el-form-item>
-        <el-form-item label="调整理由">
+        <el-form-item :label="t('admin.v2.errand.colAdjustReason')">
           <el-input v-model="riskReason" type="textarea" :rows="3" maxlength="500" show-word-limit
-                    placeholder="2~500 字，写入操作审计" />
+                    :placeholder="t('admin.v2.errand.placeholderReason500')" />
         </el-form-item>
       </el-form>
       <p class="v2-errand__dialog-note">
-        MEDIUM/HIGH/CRITICAL 会阻断自动完结；LOW 解除阻断。这也是申诉翻案后解除风险的唯一通道
-        （翻案本身不改写风险等级）。
+        {{ t('admin.v2.errand.riskDialogNote') }}
       </p>
       <template #footer>
-        <el-button :disabled="submitting" @click="riskDialogVisible = false">取消</el-button>
-        <el-button type="primary" :disabled="submitting" @click="confirmRisk">确认登记</el-button>
+        <el-button :disabled="submitting" @click="riskDialogVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button type="primary" :disabled="submitting" @click="confirmRisk">{{ t('admin.v2.errand.confirmRisk') }}</el-button>
       </template>
     </el-dialog>
 
     <!-- P0-2 骑手违约回退（资金动作最重） -->
-    <el-dialog v-model="defaultDialogVisible" title="判定骑手违约回退（资金动作）" width="520px" :close-on-click-modal="false">
+    <el-dialog v-model="defaultDialogVisible" :title="t('admin.v2.errand.defaultDialogTitle')" width="520px" :close-on-click-modal="false">
       <p class="v2-errand__dialog-fact">
-        {{ detail?.orderNo }} · 骑手 {{ detail?.riderId ?? '—' }} · {{ orderStateText(detail?.state) }}
+        {{ detail?.orderNo }} · {{ t('admin.v2.errand.colRider') }} {{ detail?.riderId ?? '—' }} · {{ orderStateText(detail?.state) }}
       </p>
       <p class="v2-errand__dialog-note">
-        订单将被判定过期、用户获得全额退款，并对骑手投递扣款命令。罚金由服务端履约策略派生，
-        不由本页传入。仅限进行中订单。
+        {{ t('admin.v2.errand.defaultDialogNote') }}
       </p>
       <el-form>
-        <el-form-item label="审批单 approvalId">
-          <el-input v-model="defaultApprovalId" placeholder="必须携带二次确认审批单（缺位服务端 409）" />
+        <el-form-item :label="t('admin.v2.errand.colApprovalId')">
+          <el-input v-model="defaultApprovalId" :placeholder="t('admin.v2.errand.requiredApprovalPlaceholder')" />
         </el-form-item>
-        <el-form-item label="判定理由">
+        <el-form-item :label="t('admin.v2.errand.colJudgmentReason')">
           <el-input v-model="defaultReason" type="textarea" :rows="3" maxlength="500" show-word-limit
-                    placeholder="2~500 字，写入操作审计" />
+                    :placeholder="t('admin.v2.errand.placeholderReason500')" />
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button :disabled="submitting" @click="defaultDialogVisible = false">取消</el-button>
-        <el-button type="danger" :disabled="submitting" @click="confirmDefault">确认违约回退</el-button>
+        <el-button :disabled="submitting" @click="defaultDialogVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button type="danger" :disabled="submitting" @click="confirmDefault">{{ t('admin.v2.errand.confirmDefault') }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -473,6 +470,7 @@
  */
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { useI18n } from 'vue-i18n'
 import {
   declareErrandRiderDefault,
   getAdminErrandOrder,
@@ -523,6 +521,8 @@ type ErrandState = Extract<Schemas['AdminOrderState'], Schemas['ErrandOrderState
 type CompletionMethod = Schemas['ErrandCompletionMethod']
 type BlockReason = Schemas['ErrandAutoCompletionBlockReason']
 type RiskLevel = Schemas['ErrandRiskLevel']
+
+const { t } = useI18n()
 
 /** 订单表筛选：六枚参数全部服务端消费，缺省一律 undefined（不发空串）。 */
 interface OrderFilters {

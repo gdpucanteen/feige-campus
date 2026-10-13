@@ -101,8 +101,8 @@ describe('数据看板（V79 改版）', () => {
       'pendingContentCount', 'overdueContentCount', 'pendingReportCount',
       'pendingVerificationCount', 'pendingSecondhandReviewCount', 'openFeedbackCount',
     ])
-    expect(w.text()).toContain('待审核')
-    expect(w.text()).toContain('已超 SLA')
+    expect(w.text()).toContain('admin.v2.dashboard.queuePendingContent')
+    expect(w.text()).toContain('admin.v2.dashboard.queueOverdueContent')
     // 金额从分折元（99000 → ¥990）
     expect(w.text()).toContain('¥990')
     w.unmount()

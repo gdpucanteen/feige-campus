@@ -3,13 +3,13 @@
     <el-card>
       <template #header>
         <div class="v2-media-review__bar">
-          <span class="v2-media-review__title">媒体审核台</span>
+          <span class="v2-media-review__title">{{ t('admin.v2.mediaReview.title') }}</span>
           <div>
             <el-select
               v-model="machineFilter"
               :disabled="busy"
               clearable
-              placeholder="全部机审结论"
+              :placeholder="t('admin.v2.mediaReview.machineFilterPlaceholder')"
               class="v2-media-review__filter"
               @change="reload"
             >
@@ -17,7 +17,7 @@
               <el-option v-for="value in MODERATION_MACHINE_DECISION_DOMAIN" :key="value" :value="value"
                          :label="machineDecisionText(value)" />
             </el-select>
-            <el-button :disabled="busy" @click="reload">刷新</el-button>
+            <el-button :disabled="busy" @click="reload">{{ t('admin.v2.common.refresh') }}</el-button>
           </div>
         </div>
       </template>
@@ -26,55 +26,55 @@
         class="v2-media-review__note"
         type="info"
         :closable="false"
-        title="媒体上传后进入待审队列，需人工决策才能被内容引用（封面、配图、跑腿证据都算）。机审 BLOCK 的条目只有校级/平台管理员可放行。决策恰好一次（并发或重复提交 409），每次决策落操作审计。"
+        :title="t('admin.v2.mediaReview.noteTitle')"
       />
 
-      <div v-if="phase === 'loading'" class="v2-media-review__phase">加载中…</div>
+      <div v-if="phase === 'loading'" class="v2-media-review__phase">{{ t('admin.v2.common.loading') }}</div>
       <div v-else-if="phase === 'error'" class="v2-media-review__phase v2-media-review__phase--error">
         <p>{{ errorText }}</p>
-        <el-button @click="reload">重试</el-button>
+        <el-button @click="reload">{{ t('admin.v2.common.retry') }}</el-button>
       </div>
       <template v-else>
         <el-table v-loading="busy" :data="rows">
-          <el-table-column label="预览" width="120">
+          <el-table-column :label="t('admin.v2.mediaReview.colPreview')" width="120">
             <template #default="{ row }">
-              <el-button size="small" :disabled="busy" @click="openPreview(row as QueueRow)">查看</el-button>
+              <el-button size="small" :disabled="busy" @click="openPreview(row as QueueRow)">{{ t('admin.v2.mediaReview.actionView') }}</el-button>
             </template>
           </el-table-column>
-          <el-table-column label="策略" min-width="140">
+          <el-table-column :label="t('admin.v2.mediaReview.colPolicy')" min-width="140">
             <template #default="{ row }">
               <span class="v2-media-review__policy">{{ row.policyCode }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="机审结论" width="130">
+          <el-table-column :label="t('admin.v2.mediaReview.colMachineDecision')" width="130">
             <template #default="{ row }">
               <el-tag :type="machineTagType(row.machineDecision)" size="small">
                 {{ machineDecisionText(row.machineDecision) }}
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="条目状态" width="110">
+          <el-table-column :label="t('admin.v2.mediaReview.colItemState')" width="110">
             <template #default="{ row }">
-              <span>{{ row.state === 'OPEN' ? '待处理' : row.state }}</span>
-              <el-tag v-if="row.escalationDepth > 0" size="small" type="warning">已升级</el-tag>
+              <span>{{ row.state === 'OPEN' ? t('admin.v2.mediaReview.stateOpen') : row.state }}</span>
+              <el-tag v-if="row.escalationDepth > 0" size="small" type="warning">{{ t('admin.v2.mediaReview.escalated') }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column prop="createdAt" label="入队时间" min-width="170" />
-          <el-table-column label="操作" width="180">
+          <el-table-column prop="createdAt" :label="t('admin.v2.mediaReview.colQueuedAt')" min-width="170" />
+          <el-table-column :label="t('admin.v2.common.colActions')" width="180">
             <template #default="{ row }">
               <el-button size="small" type="primary" :disabled="busy" @click="openDecision(row as QueueRow, 'APPROVE')">
-                通过
+                {{ t('admin.v2.mediaReview.actionApprove') }}
               </el-button>
               <el-button size="small" type="danger" :disabled="busy" @click="openDecision(row as QueueRow, 'REJECT')">
-                驳回
+                {{ t('admin.v2.mediaReview.actionReject') }}
               </el-button>
             </template>
           </el-table-column>
         </el-table>
         <div v-if="nextCursor" class="v2-media-review__more">
-          <el-button :disabled="busy" @click="loadMore">加载更多</el-button>
+          <el-button :disabled="busy" @click="loadMore">{{ t('admin.v2.common.loadMore') }}</el-button>
         </div>
-        <el-empty v-if="rows.length === 0 && phase === 'ready'" description="没有待审媒体" />
+        <el-empty v-if="rows.length === 0 && phase === 'ready'" :description="t('admin.v2.mediaReview.emptyText')" />
       </template>
     </el-card>
   </div>
@@ -93,6 +93,7 @@
  * 而审计记录的是"谁看了哪张图"，不是"谁加载了这个页面"。
  */
 import { onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessageBox } from 'element-plus'
 import {
   decideAdminMediaModeration,
@@ -125,6 +126,8 @@ function machineTagType(decision: string): 'danger' | 'warning' | 'info' {
   if (decision === 'REVIEW') return 'warning'
   return 'info'
 }
+
+const { t } = useI18n()
 
 const phase = ref<'loading' | 'ready' | 'error'>('loading')
 const errorText = ref('')

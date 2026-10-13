@@ -12,10 +12,10 @@
           class="v2-overview__presets"
           :disabled="statsPhase === 'loading'"
         >
-          <el-radio-button value="today">今天</el-radio-button>
-          <el-radio-button value="yesterday">昨天</el-radio-button>
-          <el-radio-button value="last7">近7天</el-radio-button>
-          <el-radio-button value="last30">近30天</el-radio-button>
+          <el-radio-button value="today">{{ t('admin.v2.overview.presetToday') }}</el-radio-button>
+          <el-radio-button value="yesterday">{{ t('admin.v2.overview.presetYesterday') }}</el-radio-button>
+          <el-radio-button value="last7">{{ t('admin.v2.overview.presetLast7') }}</el-radio-button>
+          <el-radio-button value="last30">{{ t('admin.v2.overview.presetLast30') }}</el-radio-button>
         </el-radio-group>
         <el-date-picker
           v-model="customRange"
@@ -23,8 +23,8 @@
           class="v2-overview__custom"
           value-format="YYYY-MM-DD"
           range-separator="~"
-          start-placeholder="自定义开始"
-          end-placeholder="自定义结束"
+          :start-placeholder="t('admin.v2.overview.startPlaceholder')"
+          :end-placeholder="t('admin.v2.overview.endPlaceholder')"
           :clearable="true"
           :disabled="statsPhase === 'loading'"
         />
@@ -39,7 +39,7 @@
 
     <!-- 核心指标：与数据看板同一服务端事实（GET /admin/stats/overview），换的是呈现 -->
     <section class="v2-overview__section">
-      <h3 class="v2-overview__section-title">核心指标（{{ windowLabel }}）</h3>
+      <h3 class="v2-overview__section-title">{{ t('admin.v2.overview.kpiTitleWindow', { window: windowLabel }) }}</h3>
       <div
         v-if="statsPhase === 'loading'"
         class="v2-overview__phase"
@@ -84,13 +84,13 @@
           <span
             v-if="overview?.from"
             class="v2-overview__meta-text"
-          >统计窗起点 {{ formatRfc3339(overview.from) }}（终点不含）</span>
+          >{{ t('admin.v2.overview.windowStartNote', { from: formatRfc3339(overview.from) }) }}</span>
         </p>
 
         <!-- 按天明细：契约约定窗口内没发生事实的日期由前端补 0（超过 92 天的窗口只展示服务端下发的日期） -->
         <div class="v2-overview__series-head">
-          <span class="v2-overview__series-title">按天明细</span>
-          <span class="v2-overview__note">按 UTC 自然日聚合；窗口内没有事实的日期补 0。</span>
+          <span class="v2-overview__series-title">{{ t('admin.v2.overview.seriesTitle') }}</span>
+          <span class="v2-overview__note">{{ t('admin.v2.overview.seriesNote') }}</span>
         </div>
         <el-table
           v-if="seriesRows.length > 0"
@@ -100,32 +100,32 @@
         >
           <el-table-column
             prop="date"
-            label="日期（UTC）"
+            :label="t('admin.v2.overview.colDateUtc')"
             min-width="110"
           />
           <el-table-column
             prop="newContentCount"
-            label="新内容"
+            :label="t('admin.v2.overview.colNewContent')"
             min-width="80"
           />
           <el-table-column
             prop="newVerificationCount"
-            label="新认证"
+            :label="t('admin.v2.overview.colNewVerification')"
             min-width="80"
           />
           <el-table-column
             prop="newSessionCount"
-            label="新会话"
+            :label="t('admin.v2.overview.colNewSession')"
             min-width="80"
           />
           <el-table-column
             prop="orderCount"
-            label="订单"
+            :label="t('admin.v2.overview.colOrders')"
             min-width="70"
           />
           <el-table-column
             prop="gmvText"
-            label="成交额"
+            :label="t('admin.v2.overview.colGmv')"
             min-width="100"
           />
         </el-table>
@@ -133,7 +133,7 @@
           v-else
           class="v2-overview__note"
         >
-          服务端未下发按天序列（series）
+          {{ t('admin.v2.overview.seriesNotIssued') }}
         </p>
       </template>
     </section>
@@ -141,8 +141,8 @@
     <!-- 待办存量：计数来自 GET /admin/stats/overview 的 queues（V69），存量口径、不随上方时间窗变化 -->
     <section class="v2-overview__section">
       <div class="v2-overview__section-head">
-        <h3 class="v2-overview__section-title">待办存量</h3>
-        <span class="v2-overview__note">各队列当前积压计数（不看时间窗）；点击卡片直达对应队列。</span>
+        <h3 class="v2-overview__section-title">{{ t('admin.v2.overview.queueStockTitle') }}</h3>
+        <span class="v2-overview__note">{{ t('admin.v2.overview.queueStockNote') }}</span>
       </div>
       <div class="v2-overview__queue-counts">
         <button
@@ -167,7 +167,7 @@
         v-if="statsPhase === 'success' && overview && !overview.queues"
         class="v2-overview__note"
       >
-        服务端未下发队列存量计数（queues），上方计数显示为 —
+        {{ t('admin.v2.overview.queuesNotIssued') }}
       </p>
     </section>
 
@@ -357,10 +357,10 @@ const DAY_MS = 86_400_000
 type WindowPreset = 'today' | 'yesterday' | 'last7' | 'last30'
 
 const WINDOW_PRESET_TEXT: Record<WindowPreset, string> = {
-  today: '今天',
-  yesterday: '昨天',
-  last7: '近7天',
-  last30: '近30天',
+  today: t('admin.v2.overview.presetToday'),
+  yesterday: t('admin.v2.overview.presetYesterday'),
+  last7: t('admin.v2.overview.presetLast7'),
+  last30: t('admin.v2.overview.presetLast30'),
 }
 
 type Phase = 'loading' | 'error' | 'success'
@@ -503,7 +503,7 @@ const statsWindow = computed<StatsWindow | null>(() => {
 const windowLabel = computed(() => {
   const custom = customRange.value
   if (custom && custom[0] && custom[1]) return `${custom[0]} ~ ${custom[1]}`
-  return preset.value ? WINDOW_PRESET_TEXT[preset.value] : `近${rangeDays.value}天`
+  return preset.value ? WINDOW_PRESET_TEXT[preset.value] : t('admin.v2.overview.windowNearDays', { n: rangeDays.value })
 })
 
 /** rangeDays 仅作为 from/to 不可用时的内部回退参数；跟随所选窗口同步，契约上限 366。 */
@@ -560,7 +560,7 @@ const QUEUE_COUNT_DEFS: readonly {
 }[] = [
   {
     key: 'pendingContentCount',
-    label: '内容待审核',
+    label: t('admin.v2.overview.queuePendingContent'),
     path: '/v2/contents',
     query: { state: 'UNDER_REVIEW' },
     prominent: true,
@@ -569,14 +569,14 @@ const QUEUE_COUNT_DEFS: readonly {
   // 所以这枚只能把人送到待审队列——那一列自己会把"已超时 X 小时"标红，不再让他在全量里翻。
   {
     key: 'overdueContentCount',
-    label: '已超SLA',
+    label: t('admin.v2.overview.queueOverdueContent'),
     path: '/v2/contents',
     query: { state: 'UNDER_REVIEW' },
   },
-  { key: 'pendingReportCount', label: '待裁决举报', path: '/v2/reports' },
-  { key: 'pendingVerificationCount', label: '待审核认证', path: '/v2/verifications' },
-  { key: 'pendingSecondhandReviewCount', label: '待审二手商品', path: '/v2/secondhand-review' },
-  { key: 'openFeedbackCount', label: '未结反馈', path: '/v2/feedback' },
+  { key: 'pendingReportCount', label: t('admin.v2.overview.queuePendingReport'), path: '/v2/reports' },
+  { key: 'pendingVerificationCount', label: t('admin.v2.overview.queuePendingVerification'), path: '/v2/verifications' },
+  { key: 'pendingSecondhandReviewCount', label: t('admin.v2.overview.queueSecondhandReview'), path: '/v2/secondhand-review' },
+  { key: 'openFeedbackCount', label: t('admin.v2.overview.queueOpenFeedback'), path: '/v2/feedback' },
 ]
 
 const queueCountCards = computed<QueueCountCard[]>(() => {
@@ -646,20 +646,20 @@ const seriesRows = computed<SeriesRow[]>(() => {
 
 // ── 待办队列：六路并行，彼此隔离 ───────────────────────────────
 const VERIFICATION_TYPE_TEXT: Record<string, string> = {
-  STUDENT_CARD: '学生证',
-  ENROLLMENT_PROOF: '录取证明',
-  OFFLINE_COUNTER: '线下柜台',
-  EDU_EMAIL: '教育邮箱',
-  ACADEMIC_NETWORK: '学信网',
+  STUDENT_CARD: t('admin.v2.overview.verificationStudentCard'),
+  ENROLLMENT_PROOF: t('admin.v2.overview.verificationEnrollmentProof'),
+  OFFLINE_COUNTER: t('admin.v2.overview.verificationOfflineCounter'),
+  EDU_EMAIL: t('admin.v2.overview.verificationEduEmail'),
+  ACADEMIC_NETWORK: t('admin.v2.overview.verificationAcademicNetwork'),
 }
 
 const REPORT_REASON_TEXT: Record<string, string> = {
-  SPAM: '垃圾广告',
-  HARASSMENT: '骚扰',
-  FRAUD: '欺诈',
-  PRIVACY_LEAK: '隐私泄露',
-  ILLEGAL: '违法违规',
-  OTHER: '其他',
+  SPAM: t('admin.v2.overview.reportReasonSpam'),
+  HARASSMENT: t('admin.v2.overview.reportReasonHarassment'),
+  FRAUD: t('admin.v2.overview.reportReasonFraud'),
+  PRIVACY_LEAK: t('admin.v2.overview.reportReasonPrivacyLeak'),
+  ILLEGAL: t('admin.v2.overview.reportReasonIllegal'),
+  OTHER: t('admin.v2.overview.reportReasonOther'),
 }
 
 function makeQueue(key: string, title: string, path: string, itemQueryKey?: string): QueueView {
@@ -727,7 +727,7 @@ async function reloadQueues(): Promise<void> {
   const reportNote = t('admin.v2.overview.reportsLocalNote', { n: REPORT_SAMPLE_LIMIT })
   fillQueue(queueReports, reports, (row: AdminReportRow) => ({
     id: row.id,
-    primary: `${REPORT_REASON_TEXT[row.reason] ?? row.reason} · ${row.targetType === 'COMMENT' ? '评论' : '内容'}`,
+    primary: `${REPORT_REASON_TEXT[row.reason] ?? row.reason} · ${row.targetType === 'COMMENT' ? t('admin.v2.overview.targetComment') : t('admin.v2.overview.targetContent')}`,
     time: formatRfc3339(row.createdAt),
     tagText: row.status,
   }), reportNote, (row) => row.status === 'PENDING')

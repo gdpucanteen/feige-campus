@@ -399,7 +399,7 @@ describe('内容审核与处置页（V2）', () => {
     const wrapper = await mountPage()
     wrapper.vm.openAction(wrapper.vm.list.rows.value[0], 'REJECT')
     await wrapper.vm.$nextTick()
-    expect(wrapper.text()).toContain('驳回原因将通知作者（默认 notifyAuthor=true）')
+    expect(wrapper.text()).toContain('admin.v2.contentReview.rejectNotify')
     wrapper.unmount()
   })
 })

@@ -28,6 +28,8 @@ vi.mock('element-plus', () => ({
   ElMessageBox: { confirm: vi.fn(), prompt: mockPrompt },
 }))
 
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
+
 const TENANT = '1'
 
 function campus(overrides: Partial<CampusRecord> = {}): CampusRecord {

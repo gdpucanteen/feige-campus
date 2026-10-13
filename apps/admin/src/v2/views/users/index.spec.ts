@@ -379,7 +379,10 @@ describe('用户管理页（V2）', () => {
       authorId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0999',
       limit: 20,
     })
-    expect(wrapper.text()).toContain('0197aaaa-7bbb-7ccc-8ddd-eeeeffff0999')
+    // 文案已接 vue-i18n（恒等 t() 桩不插值），断言键名 + 视图模型里的 userId：
+    // 真实文档经 {userId} 插值渲染出该 ID，桩下只剩键名。
+    expect(wrapper.vm.detailUserId).toBe('0197aaaa-7bbb-7ccc-8ddd-eeeeffff0999')
+    expect(wrapper.text()).toContain('admin.v2.users.detailMissing')
     wrapper.unmount()
   })
 

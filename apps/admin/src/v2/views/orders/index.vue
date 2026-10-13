@@ -101,12 +101,12 @@
           <el-input v-model="reason" type="textarea" :rows="3" maxlength="500" :placeholder="t('admin.v2.orders.reasonPlaceholder')" />
         </el-form-item>
         <!-- 仲裁案号：裁决/执行都要按它寻址（契约 caseId）。列表行不下发它，故手工填并当场校验非空 -->
-        <el-form-item v-if="isArbitrationAction(activeAction)" label="仲裁案号 caseId">
-          <el-input v-model="caseId" placeholder="订单仲裁案的 caseId（小程序发起仲裁后，订单视图的 arbitrationCaseId）" />
+        <el-form-item v-if="isArbitrationAction(activeAction)" :label="t('admin.v2.orders.labelCaseId')">
+          <el-input v-model="caseId" :placeholder="t('admin.v2.orders.caseIdPlaceholder')" />
         </el-form-item>
         <!-- 裁决结论：仅裁决动作需要；退款类结论必须同时给金额，其余结论带金额会被服务端 400 -->
-        <el-form-item v-if="activeAction === 'RULE_ARBITRATION'" label="裁决结论 ruling">
-          <el-select v-model="ruling" placeholder="选择裁决结论">
+        <el-form-item v-if="activeAction === 'RULE_ARBITRATION'" :label="t('admin.v2.orders.labelRuling')">
+          <el-select v-model="ruling" :placeholder="t('admin.v2.orders.rulingPlaceholder')">
             <el-option v-for="option in RULING_OPTIONS" :key="option.value" :value="option.value" :label="option.label" />
           </el-select>
         </el-form-item>

@@ -26,6 +26,8 @@ vi.mock('element-plus', () => ({
   ElMessageBox: { prompt: (...args: unknown[]) => mockPrompt(...args) },
 }))
 
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
+
 const WITHDRAWAL_ID = '0198cccc-7bbb-7ccc-8ddd-eeeeffff0001'
 const WALLET_ID = '0198cccc-7bbb-7ccc-8ddd-eeeeffff0002'
 

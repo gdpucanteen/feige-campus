@@ -56,7 +56,7 @@
           <el-table-column :label="t('admin.v2.contentReview.colVerification')" width="90">
             <template #default="{ row }">{{ verificationStatusText(asRow(row).author?.verification) }}</template>
           </el-table-column>
-          <el-table-column label="机审" width="110">
+          <el-table-column :label="t('admin.v2.contentReview.colMachine')" width="110">
             <!-- V69 机审结论：PASS 已自动发布、RISKY 转人工（本页队列主力）、ERROR 显式降级。
                  machineReason 是机审标签/降级原因，挂 tooltip——列宽放不下也不许把它藏没了。 -->
             <template #default="{ row }">
@@ -68,7 +68,7 @@
               </el-tooltip>
             </template>
           </el-table-column>
-          <el-table-column label="审核时限" width="130">
+          <el-table-column :label="t('admin.v2.contentReview.colSla')" width="130">
             <!-- V69 人工审核 SLA（进入 UNDER_REVIEW 起 4 小时）：只对待审行有意义，
                  出审该行就回 '—'。倒计时按 now 重算，now 由 60s 定时器推进（不承诺逐秒走针）。 -->
             <template #default="{ row }">
@@ -84,7 +84,7 @@
           <el-table-column :label="t('admin.v2.contentReview.colReported')" width="80">
             <template #default="{ row }">{{ asRow(row).reportedCount ?? t('admin.v2.common.notIssued') }}</template>
           </el-table-column>
-          <el-table-column label="可见性" width="110">
+          <el-table-column :label="t('admin.v2.contentReview.colVisibility')" width="110">
             <!-- V69 帖级可见性：审核处置前必须知道这条内容的可见范围（VERIFIED_ONLY=仅认证可见）。 -->
             <template #default="{ row }">
               <el-tag v-if="asRow(row).visibility" :type="visibilityTag(asRow(row).visibility)">
@@ -96,7 +96,7 @@
           <el-table-column :label="t('admin.v2.contentReview.colSubmittedAt')" min-width="140">
             <template #default="{ row }">{{ formatRfc3339(asRow(row).submittedAt) || t('admin.v2.common.notRecorded') }}</template>
           </el-table-column>
-          <el-table-column label="创建时间" min-width="140">
+          <el-table-column :label="t('admin.v2.common.colCreatedAt')" min-width="140">
             <!-- V69 下发的行创建时刻：submittedAt 是"最近一次送审"，通过后仍会变；createdAt 才是行的年龄。 -->
             <template #default="{ row }">{{ formatRfc3339(asRow(row).createdAt) || '—' }}</template>
           </el-table-column>
@@ -135,7 +135,7 @@
       </el-form>
       <!-- 驳回是唯一会把理由送达作者的处置：提交前把这句话明说，别让管理员以为 reason 只进审计 -->
       <p v-if="activeAction === 'REJECT'" class="v2-content-review__dialog-note">
-        驳回原因将通知作者（默认 notifyAuthor=true）
+        {{ t('admin.v2.contentReview.rejectNotify') }}
       </p>
       <p class="v2-content-review__dialog-note">
         notifyAuthor {{ NOTIFY_NOTICE || t('admin.v2.contentReview.notifyConsumed') }}；{{ t('admin.v2.contentReview.dialogNote') }}
@@ -158,10 +158,10 @@
         <h4 class="v2-content-review__body-title">{{ bodyRow?.title || t('admin.v2.contentReview.noTitle') }}</h4>
         <!-- 详情作者也保持可跳：正文复核到处置之间的"去看这个人还发过什么"不该断链 -->
         <p class="v2-content-review__dialog-fact">
-          作者：
+          {{ t('admin.v2.contentReview.bodyAuthorLabel') }}
           <el-link v-if="bodyRow?.author?.authorId" type="primary" :underline="false"
                    @click="goBodyAuthor(bodyRow)">{{ bodyRow.author.handle || bodyRow.author.authorId }}</el-link>
-          <span v-else>—（快照脱敏或未下发）</span>
+          <span v-else>{{ t('admin.v2.contentReview.bodyAuthorMasked') }}</span>
         </p>
         <p class="v2-content-review__body-text">{{ bodyRow?.body }}</p>
         <!-- 媒体可见（论坛 B1.5）：带图违规内容必须能人工复核图片；地址按请求短时效签发 -->

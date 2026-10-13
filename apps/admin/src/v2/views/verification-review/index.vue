@@ -31,12 +31,12 @@
           <el-table-column :label="t('admin.v2.verification.colType')" width="110">
             <template #default="{ row }">{{ verificationTypeText(asRow(row).verificationType) }}</template>
           </el-table-column>
-          <el-table-column label="凭证" width="110">
+          <el-table-column :label="t('admin.v2.verification.colEvidence')" width="110">
             <!-- V69：hasEvidence=true 才有可读的凭证材料（一次性上传槽）；免材料通道与 V69 之前的历史行
                  恒为 false——显示 '—' 是事实，不是缺功能。 -->
             <template #default="{ row }">
               <el-button v-if="asRow(row).hasEvidence" size="small"
-                         :disabled="phase === 'submitting'" @click="openEvidence(asRow(row))">查看原图</el-button>
+                         :disabled="phase === 'submitting'" @click="openEvidence(asRow(row))">{{ t('admin.v2.verification.viewEvidence') }}</el-button>
               <span v-else class="v2-verification-review__noop">—</span>
             </template>
           </el-table-column>
@@ -116,7 +116,7 @@
           </el-select>
           <!-- reason 是封闭枚举：把五个候选值摆出来，避免"为什么只有这几项"的猜测 -->
           <p class="v2-verification-review__dialog-note">
-            驳回原因（封闭枚举）：材料不清 / 非本校学生 / 重复提交 / 材料过期 / 其他
+            {{ t('admin.v2.verification.rejectReasonsNote') }}
           </p>
         </el-form-item>
 
@@ -142,12 +142,12 @@
     </el-dialog>
 
     <!-- 凭证原图（V69）：短时签名 URL 按请求签发；点大图预览，有效期如实展示，绝不把 URL 落日志 -->
-    <el-dialog v-model="evidenceVisible" title="认证凭证原图" width="520px">
+    <el-dialog v-model="evidenceVisible" :title="t('admin.v2.verification.evidenceTitle')" width="520px">
       <p v-if="evidenceLoading" class="v2-verification-review__note">{{ t('admin.v2.common.loading') }}</p>
       <template v-else-if="evidenceUrl">
         <el-image :src="evidenceUrl" fit="contain" :preview-src-list="[evidenceUrl]" hide-on-click-modal
                   class="v2-verification-review__evidence" />
-        <p class="v2-verification-review__dialog-note">签名 URL 有效期至 {{ formatRfc3339(evidenceExpiresAt) }}</p>
+        <p class="v2-verification-review__dialog-note">{{ t('admin.v2.verification.evidenceExpiresHint', { time: formatRfc3339(evidenceExpiresAt) }) }}</p>
       </template>
       <template #footer>
         <el-button :disabled="evidenceLoading" @click="evidenceVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>

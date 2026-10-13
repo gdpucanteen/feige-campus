@@ -11,7 +11,7 @@
         :closable="false"
         show-icon
         class="v2-payment-settings__alert"
-        title="出于密钥安全（只从环境变量/密钥服务读取），本页面不提供在线填写与保存；请把变量填入部署环境 docker-v2/.env 后重启服务，本页实时反映配置状态。"
+        :title="t('admin.v2.paymentSettings.envAlertTitle')"
       />
       <el-alert
         type="info"
@@ -38,7 +38,7 @@
             <div class="v2-payment-settings__channel-head">
               <span class="v2-payment-settings__channel-label">{{ channel.label }}</span>
               <el-tag :type="channel.enabled ? 'success' : 'info'">
-                {{ channel.enabled ? '已启用' : '未启用' }}
+                {{ channel.enabled ? t('admin.v2.paymentSettings.enabled') : t('admin.v2.paymentSettings.disabled') }}
               </el-tag>
             </div>
           </template>
@@ -50,27 +50,27 @@
             :closable="false"
             show-icon
             class="v2-payment-settings__alert"
-            :title="`待补环境变量（${channel.missingFields.length} 项）：${channel.missingFields.join('、')}`"
-            description="填入 docker-v2/.env 后重启服务生效；重启前本页不会变成已配置。"
+            :title="t('admin.v2.paymentSettings.missingTitle', { count: channel.missingFields.length, fields: channel.missingFields.join('、') })"
+            :description="t('admin.v2.paymentSettings.missingDesc')"
           />
 
           <el-table :data="channel.fields" class="v2-payment-settings__table">
-            <el-table-column label="环境变量" min-width="240">
+            <el-table-column :label="t('admin.v2.paymentSettings.colEnv')" min-width="240">
               <template #default="{ row }">
                 <code class="v2-payment-settings__code">{{ asField(row).envKey }}</code>
               </template>
             </el-table-column>
-            <el-table-column label="说明" min-width="300">
+            <el-table-column :label="t('admin.v2.paymentSettings.colDesc')" min-width="300">
               <template #default="{ row }">{{ asField(row).label }}</template>
             </el-table-column>
-            <el-table-column label="配置状态" width="110">
+            <el-table-column :label="t('admin.v2.paymentSettings.colConfigState')" width="110">
               <template #default="{ row }">
                 <el-tag :type="asField(row).configured ? 'success' : 'danger'">
-                  {{ asField(row).configured ? '已配置' : '缺失' }}
+                  {{ asField(row).configured ? t('admin.v2.paymentSettings.configured') : t('admin.v2.paymentSettings.missing') }}
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="脱敏值" min-width="140">
+            <el-table-column :label="t('admin.v2.paymentSettings.colMasked')" min-width="140">
               <template #default="{ row }">
                 <!-- maskedValue 只露尾缀且密钥类恒为 null：null 就如实显示「——」，绝不展示占位假值 -->
                 <span v-if="asField(row).maskedValue" class="v2-payment-settings__masked">{{ asField(row).maskedValue }}</span>
@@ -80,7 +80,7 @@
           </el-table>
 
           <template v-if="channel.callbacks?.length">
-            <h3 class="v2-payment-settings__section">回调端点（需外网可达）</h3>
+            <h3 class="v2-payment-settings__section">{{ t('admin.v2.paymentSettings.callbacksTitle') }}</h3>
             <el-descriptions :column="1" border>
               <el-descriptions-item
                 v-for="callback in channel.callbacks"
@@ -93,7 +93,7 @@
           </template>
 
           <template v-if="channel.merchantRouting?.length">
-            <h3 class="v2-payment-settings__section">商户路由（脱敏）</h3>
+            <h3 class="v2-payment-settings__section">{{ t('admin.v2.paymentSettings.merchantRoutingTitle') }}</h3>
             <el-descriptions :column="2" border>
               <el-descriptions-item
                 v-for="route in channel.merchantRouting"
@@ -105,15 +105,15 @@
             </el-descriptions>
           </template>
 
-          <h3 class="v2-payment-settings__section">.env 片段</h3>
+          <h3 class="v2-payment-settings__section">{{ t('admin.v2.paymentSettings.envSectionTitle') }}</h3>
           <el-collapse class="v2-payment-settings__collapse">
-            <el-collapse-item title="展开生成可粘贴的 .env 片段（值全部留空）">
+            <el-collapse-item :title="t('admin.v2.paymentSettings.envCollapseTitle')">
               <pre class="v2-payment-settings__env">{{ envSnippet(channel) }}</pre>
             </el-collapse-item>
           </el-collapse>
           <div class="v2-payment-settings__copy-bar">
-            <el-button @click="copySnippet(channel)">复制 .env 片段</el-button>
-            <span class="v2-payment-settings__copy-note">只复制「变量名 =」骨架，值必须填在服务器环境里</span>
+            <el-button @click="copySnippet(channel)">{{ t('admin.v2.paymentSettings.copySnippet') }}</el-button>
+            <span class="v2-payment-settings__copy-note">{{ t('admin.v2.paymentSettings.copyNote') }}</span>
           </div>
         </el-card>
 
@@ -122,7 +122,7 @@
           :closable="false"
           show-icon
           class="v2-payment-settings__alert"
-          title="回调出口白名单（可选）：PAYMENT_CALLBACK_IP_WHITELIST，留空 = 不启用白名单校验；不在渠道字段清单内，属部署环境可选变量。"
+          :title="t('admin.v2.paymentSettings.whitelistTitle')"
         />
 
         <h3 class="v2-payment-settings__section">{{ t('admin.v2.paymentSettings.stepsTitle') }}</h3>

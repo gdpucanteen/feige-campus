@@ -4,6 +4,8 @@ import { defineComponent, h, inject, provide, useAttrs, type InjectionKey } from
 import { createGlobalConfig } from '../../../test/mount-helper'
 import Profile from './user-profile.vue'
 
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
+
 vi.mock('../../api/admin', () => ({
   getSecondhandUserProfile: vi.fn(),
   lookupSecondhandUserByPhone: vi.fn(),
