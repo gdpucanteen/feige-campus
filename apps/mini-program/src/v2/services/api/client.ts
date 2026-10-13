@@ -25,7 +25,7 @@ import {
   startRefreshLeaseHeartbeat,
   waitForCrossTabRefresh,
 } from './refresh-lease'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 
 export type V2ErrorEnvelope = components['schemas']['Error']
 export type ErrorCode = components['schemas']['ErrorCode']

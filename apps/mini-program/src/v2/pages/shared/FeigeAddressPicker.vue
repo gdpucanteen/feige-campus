@@ -29,8 +29,8 @@
             <text class="v2-addr__tip">左滑可置顶、删除地址；点按即选中</text>
             <view v-for="entry in filtered" :key="entry.id" class="v2-addr__item">
               <view class="v2-addr__actions">
-                <text v-if="!entry.isDefault" class="v2-addr__action v2-addr__action--pin" @tap.stop="pin(entry)">置顶</text>
-                <text class="v2-addr__action v2-addr__action--del" @tap.stop="remove(entry)">删除</text>
+                <text v-if="!entry.isDefault" class="v2-addr__action v2-addr__action--pin feige-press" @tap.stop="pin(entry)">置顶</text>
+                <text class="v2-addr__action v2-addr__action--del feige-press" @tap.stop="remove(entry)">删除</text>
               </view>
               <view
                 class="v2-addr__row"
@@ -48,7 +48,7 @@
                   </view>
                   <text class="v2-addr__sub">{{ subOf(entry) }}</text>
                 </view>
-                <text class="v2-addr__edit" @tap.stop="openEdit(entry)">编辑</text>
+                <text class="v2-addr__edit feige-press" @tap.stop="openEdit(entry)">编辑</text>
               </view>
             </view>
           </template>
@@ -420,9 +420,8 @@ function subOf(entry: AddressBookEntry): string {
 
   &__item {
     position: relative;
-    border-radius: var(--feige-radius-md);
+    border-bottom: 1rpx solid var(--feige-hairline);
     overflow: hidden;
-    margin-bottom: 14rpx;
   }
   &__actions {
     position: absolute;
@@ -450,8 +449,6 @@ function subOf(entry: AddressBookEntry): string {
     gap: 20rpx;
     padding: 22rpx 20rpx;
     background: var(--feige-surface);
-    border: 1rpx solid var(--feige-border);
-    border-radius: var(--feige-radius-md);
     transition: transform 0.18s ease;
     &--open { transform: translateX(-236rpx); }
   }
@@ -526,8 +523,8 @@ function subOf(entry: AddressBookEntry): string {
     padding: 0 48rpx;
     height: 72rpx;
     line-height: 72rpx;
-    background: var(--feige-primary-soft);
-    color: var(--feige-primary);
+    background: var(--feige-surface-muted);
+    color: var(--feige-text-secondary);
     border-radius: var(--feige-radius-full);
     font-size: calc(26rpx * var(--feige-font-scale, 1));
     font-weight: 600;
@@ -537,16 +534,16 @@ function subOf(entry: AddressBookEntry): string {
   &__add {
     height: 88rpx;
     line-height: 88rpx;
-    /* 论坛软按钮同款（v2-publish 次级动作口径）：primary 软底 + primary 文字 */
-    background: var(--feige-primary-soft);
-    color: var(--feige-primary);
+    /* 主行动：CTA 蓝胶囊（与表单"保存并使用"同口径） */
+    background: var(--feige-cta);
+    color: var(--feige-accent-contrast);
     border: 0;
     border-radius: var(--feige-radius-full);
     font-size: calc(28rpx * var(--feige-font-scale, 1));
     font-weight: 700;
     &::after { border: 0; }
     &:active { transform: scale(0.97); opacity: 0.92; }
-    &[disabled] { opacity: 0.35; color: var(--feige-primary); }
+    &[disabled] { opacity: 0.35; color: var(--feige-accent-contrast); }
   }
   &__manage {
     height: 72rpx;
@@ -621,7 +618,7 @@ function subOf(entry: AddressBookEntry): string {
     line-height: 88rpx;
     /* 论坛 composer 发布键同口径：CTA 蓝、零光晕；禁用灰底灰字而不是压透明度 */
     background: var(--feige-cta);
-    color: #ffffff;
+    color: var(--feige-accent-contrast);
     border: 0;
     border-radius: var(--feige-radius-full);
     font-size: calc(29rpx * var(--feige-font-scale, 1));

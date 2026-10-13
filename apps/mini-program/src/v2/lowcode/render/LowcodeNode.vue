@@ -25,6 +25,10 @@
     <lowcode-rich-text
       v-else-if="type === 'rich-text'"
       :markdown="richTextMarkdown"
+      :font-size="numProp('fontSize')"
+      :line-height="numProp('lineHeight')"
+      :text-color="strProp('textColor')"
+      :text-align="strProp('textAlign')"
     />
     <lowcode-image
       v-else-if="type === 'image'"
@@ -53,12 +57,46 @@
       :action-id="buttonActionId"
       @press="onButtonPress"
     />
-    <lowcode-divider v-else-if="type === 'divider'" :orientation="strProp('orientation') || 'horizontal'" />
+    <lowcode-divider
+      v-else-if="type === 'divider'"
+      :orientation="strProp('orientation') || 'horizontal'"
+      :color="strProp('color')"
+      :thickness="numProp('thickness')"
+      :dashed="boolProp('dashed')"
+      :margin="strProp('margin')"
+    />
     <lowcode-spacer v-else-if="type === 'spacer'" />
-    <view
+    <lowcode-form-input
+      v-else-if="type === 'form-input'"
+      :placeholder="strProp('placeholder')"
+      :value="strProp('value')"
+      :type="strProp('type') || 'text'"
+      :bg-color="strProp('bgColor')"
+      :radius="numProp('radius')"
+      :text-color="strProp('textColor')"
+      :height="numProp('height')"
+      :font-size="numProp('fontSize')"
+    />
+    <lowcode-form-button
+      v-else-if="type === 'form-button'"
+      :label="strProp('label')"
+      :bg-color="strProp('bgColor')"
+      :text-color="strProp('textColor')"
+      :radius="numProp('radius')"
+      :height="numProp('height')"
+      :font-size="numProp('fontSize')"
+      :font-weight="strProp('fontWeight')"
+    />
+    <lowcode-container
       v-else-if="type === 'container'"
-      class="lowcode-layout lowcode-layout--container"
-      :class="`lowcode-layout--${strProp('direction') || 'vertical'}`"
+      :direction="strProp('direction') || 'vertical'"
+      :padding="strProp('padding')"
+      :margin="strProp('margin')"
+      :bg-color="strProp('bgColor')"
+      :radius="numProp('radius')"
+      :border-width="numProp('borderWidth')"
+      :border-color="strProp('borderColor')"
+      :shadow="boolProp('shadow')"
     >
       <LowcodeNode
         v-for="(child, ci) in containerChildren"
@@ -79,7 +117,7 @@
         @shell-drop="(payload) => emit('shell-drop', payload)"
         @shell-absolute-move="(payload) => emit('shell-absolute-move', payload)"
       />
-    </view>
+    </lowcode-container>
     <!-- 布局族真实渲染：stack/row/grid/card 直接承载子节点；tabs/collapse 提供页头/折叠体面板 -->
     <view
       v-else-if="childrenLayout"
@@ -156,6 +194,65 @@
       :resolve-asset="resolveAsset"
       @asset-failed="reportAssetFailed"
     />
+    <!-- 页面壳族（3.3）：顶栏/底栏/轮播/快捷入口/运营位/公告条；交互区点击统一走 node tap action -->
+    <lowcode-page-header
+      v-else-if="type === 'page-header'"
+      :title="strProp('title')"
+      :title-color="strProp('titleColor')"
+      :title-size="numProp('titleSize')"
+      :show-back="boolPropOn('showBack')"
+      :back-icon="strProp('backIcon')"
+      :right-text="strProp('rightText')"
+      :right-icon="strProp('rightIcon')"
+      :bg-color="strProp('bgColor')"
+      :height="numProp('height')"
+      :show-border="boolPropOn('showBorder')"
+      @back="onShellZoneTap"
+      @right-tap="onShellZoneTap"
+    />
+    <lowcode-page-footer
+      v-else-if="type === 'page-footer'"
+      :buttons="footerButtons"
+      :bg-color="strProp('bgColor')"
+      :show-safe-area="boolPropOn('showSafeArea')"
+      @press="onButtonPress"
+    />
+    <lowcode-banner-carousel
+      v-else-if="type === 'banner-carousel'"
+      :images="bannerImages"
+      :height="numProp('height')"
+      :radius="numProp('radius')"
+      :auto-play="boolPropOn('autoPlay')"
+      :interval="numProp('interval')"
+      :show-dots="boolPropOn('showDots')"
+      @tap="onShellZoneTap"
+    />
+    <lowcode-quick-entry-grid
+      v-else-if="type === 'quick-entry-grid'"
+      :entries="quickEntries"
+      :columns="numProp('columns')"
+      :icon-size="numProp('iconSize')"
+      :bg-color="strProp('bgColor')"
+      @tap="onShellZoneTap"
+    />
+    <lowcode-operation-slot
+      v-else-if="type === 'operation-slot'"
+      :title="strProp('title')"
+      :subtitle="strProp('subtitle')"
+      :bg-color="strProp('bgColor')"
+      :link="strProp('link')"
+      :radius="numProp('radius')"
+      @tap="onShellZoneTap"
+    />
+    <lowcode-notice-bar
+      v-else-if="type === 'notice-bar'"
+      :text="strProp('text')"
+      :icon="strProp('icon')"
+      :scrollable="boolProp('scrollable')"
+      :bg-color="strProp('bgColor')"
+      :text-color="strProp('textColor')"
+      @tap="onShellZoneTap"
+    />
     <lowcode-data-list
       v-else-if="type === 'data-list'"
       :item-layout="dataListLayout"
@@ -220,6 +317,108 @@
       <text class="lowcode-order-status__label">{{ strProp('statusLabel') || '订单状态' }}</text>
       <text v-for="(item, index) in orderTimeline" :key="String(item.id ?? index)" class="lowcode-order-status__item">{{ String(item.label ?? item.status ?? '') }}</text>
     </view>
+    <!-- 业务展示族：帖子卡片/订单卡片/用户卡片/话题标签/统计行/价格标签/状态胶囊 -->
+    <lowcode-post-card
+      v-else-if="type === 'post-card'"
+      :author-name="strProp('authorName')"
+      :author-avatar="strProp('authorAvatar')"
+      :content="strProp('content')"
+      :image-url="strProp('imageUrl')"
+      :time="strProp('time')"
+      :like-count="numProp('likeCount') ?? 0"
+      :comment-count="numProp('commentCount') ?? 0"
+      :avatar-size="numProp('avatarSize')"
+      :avatar-radius="numProp('avatarRadius')"
+      :name-size="numProp('nameSize')"
+      :name-color="strProp('nameColor')"
+      :content-size="numProp('contentSize')"
+      :content-line-height="numProp('contentLineHeight')"
+      :content-color="strProp('contentColor')"
+      :image-radius="numProp('imageRadius')"
+      :bg-color="strProp('bgColor')"
+      :padding="numProp('padding')"
+      @tap="onShellZoneTap"
+    />
+    <lowcode-order-card
+      v-else-if="type === 'order-card'"
+      :order-no="strProp('orderNo')"
+      :status="strProp('status')"
+      :product-title="strProp('productTitle')"
+      :price="numProp('price') ?? 0"
+      :status-color="strProp('statusColor')"
+      :status-bg-color="strProp('statusBgColor')"
+      :status-radius="numProp('statusRadius')"
+      :price-color="strProp('priceColor')"
+      :price-size="numProp('priceSize')"
+      :bg-color="strProp('bgColor')"
+      :padding="numProp('padding')"
+      @tap="onShellZoneTap"
+    />
+    <lowcode-user-card
+      v-else-if="type === 'user-card'"
+      :name="strProp('name')"
+      :avatar="strProp('avatar')"
+      :bio="strProp('bio')"
+      :is-verified="boolProp('isVerified')"
+      :follow-status="strProp('followStatus')"
+      :avatar-size="numProp('avatarSize')"
+      :avatar-border="strProp('avatarBorder')"
+      :name-size="numProp('nameSize')"
+      :name-color="strProp('nameColor')"
+      :bio-color="strProp('bioColor')"
+      :bio-size="numProp('bioSize')"
+      :button-bg-color="strProp('buttonBgColor')"
+      :button-text-color="strProp('buttonTextColor')"
+      :bg-color="strProp('bgColor')"
+      :padding="numProp('padding')"
+      @tap="onShellZoneTap"
+      @follow-tap="onShellZoneTap"
+    />
+    <lowcode-topic-chip
+      v-else-if="type === 'topic-chip'"
+      :name="strProp('name')"
+      :count="numProp('count')"
+      :bg-color="strProp('bgColor')"
+      :text-color="strProp('textColor')"
+      :radius="numProp('radius')"
+      :padding="numProp('padding')"
+      :font-size="numProp('fontSize')"
+      @tap="onShellZoneTap"
+    />
+    <lowcode-stats-row
+      v-else-if="type === 'stats-row'"
+      :stats="statsRowData"
+      :layout="strProp('layout') || 'horizontal'"
+      :value-size="numProp('valueSize')"
+      :value-color="strProp('valueColor')"
+      :value-weight="numProp('valueWeight')"
+      :label-color="strProp('labelColor')"
+      :label-size="numProp('labelSize')"
+      :bg-color="strProp('bgColor')"
+      :padding="numProp('padding')"
+    />
+    <lowcode-price-tag
+      v-else-if="type === 'price-tag'"
+      :price="numProp('price') ?? 0"
+      :original-price="numProp('originalPrice')"
+      :unit="strProp('unit')"
+      :price-color="strProp('priceColor')"
+      :price-size="numProp('priceSize')"
+      :price-weight="numProp('priceWeight')"
+      :original-price-color="strProp('originalPriceColor')"
+      :bg-color="strProp('bgColor')"
+      :radius="numProp('radius')"
+    />
+    <lowcode-status-pill
+      v-else-if="type === 'status-pill'"
+      :text="strProp('text')"
+      :tone="strProp('tone') || 'neutral'"
+      :bg-color="strProp('bgColor')"
+      :text-color="strProp('textColor')"
+      :radius="numProp('radius')"
+      :font-size="numProp('fontSize')"
+      :padding="numProp('padding')"
+    />
     <span
       v-if="showMoveHandle"
       class="preview-node-move"
@@ -239,7 +438,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 import { computeNodeView } from './node-view'
 import type { LowcodeThemeTokens } from './tokens'
 import LowcodeText from './components/LowcodeText.vue'
@@ -257,6 +456,22 @@ import LowcodeActivityCountdown from './components/LowcodeActivityCountdown.vue'
 import LowcodeControlledEntry from './components/LowcodeControlledEntry.vue'
 import LowcodeProductInfo from './components/LowcodeProductInfo.vue'
 import LowcodeProductGallery from './components/LowcodeProductGallery.vue'
+import LowcodePageHeader from './components/LowcodePageHeader.vue'
+import LowcodePageFooter from './components/LowcodePageFooter.vue'
+import LowcodeBannerCarousel from './components/LowcodeBannerCarousel.vue'
+import LowcodeQuickEntryGrid from './components/LowcodeQuickEntryGrid.vue'
+import LowcodeOperationSlot from './components/LowcodeOperationSlot.vue'
+import LowcodeNoticeBar from './components/LowcodeNoticeBar.vue'
+import LowcodePostCard from './components/LowcodePostCard.vue'
+import LowcodeOrderCard from './components/LowcodeOrderCard.vue'
+import LowcodeUserCard from './components/LowcodeUserCard.vue'
+import LowcodeTopicChip from './components/LowcodeTopicChip.vue'
+import LowcodeStatsRow from './components/LowcodeStatsRow.vue'
+import LowcodePriceTag from './components/LowcodePriceTag.vue'
+import LowcodeStatusPill from './components/LowcodeStatusPill.vue'
+import LowcodeContainer from './components/LowcodeContainer.vue'
+import LowcodeFormInput from './components/LowcodeFormInput.vue'
+import LowcodeFormButton from './components/LowcodeFormButton.vue'
 
 type LowcodeComponentNode = components['schemas']['LowcodeComponentNode']
 type Asset = { assetId: string; alt?: string }
@@ -563,6 +778,11 @@ function numProp(key: string): number | undefined {
 function boolProp(key: string): boolean {
   return propOf(key) === true
 }
+/** 布尔 props：未配置时回退 true（页面壳开关类：返回/分隔线/安全区/自动播放/指示点默认开）。 */
+function boolPropOn(key: string): boolean {
+  const value = propOf(key)
+  return value === undefined ? true : value === true
+}
 function arrayProp(key: string): unknown[] {
   const value = propOf(key)
   return Array.isArray(value) ? value : []
@@ -582,6 +802,33 @@ function assetProp(): Asset | undefined {
 
 const richTextMarkdown = computed(() => strProp('markdown'))
 const swiperSlides = computed(() => assetArrayProp('slides'))
+// ---------- 页面壳族列表 props：运行时值来自不可信 schema，逐条过滤并归一化类型 ----------
+const footerButtons = computed(() =>
+  arrayProp('buttons')
+    .filter((v): v is Record<string, unknown> => Boolean(v && typeof v === 'object' && !Array.isArray(v)))
+    .map((v) => ({
+      label: typeof v.label === 'string' ? v.label : '',
+      type: v.type === 'secondary' ? ('secondary' as const) : ('primary' as const),
+      icon: typeof v.icon === 'string' ? v.icon : undefined,
+      actionId: typeof v.actionId === 'string' ? v.actionId : undefined,
+    })))
+const bannerImages = computed(() =>
+  arrayProp('images')
+    .filter((v): v is Record<string, unknown> => Boolean(v && typeof v === 'object' && !Array.isArray(v)))
+    .map((v) => ({
+      url: typeof v.url === 'string' ? v.url : '',
+      link: typeof v.link === 'string' ? v.link : undefined,
+    }))
+    .filter((v) => v.url !== ''))
+const quickEntries = computed(() =>
+  arrayProp('entries')
+    .filter((v): v is Record<string, unknown> => Boolean(v && typeof v === 'object' && !Array.isArray(v)))
+    .map((v) => ({
+      icon: typeof v.icon === 'string' ? v.icon : '',
+      label: typeof v.label === 'string' ? v.label : '',
+      link: typeof v.link === 'string' ? v.link : undefined,
+    }))
+    .filter((v) => v.icon !== '' && v.label !== ''))
 const dataListLayout = computed<'plain' | 'card'>(() => strProp('itemLayout') === 'card' ? 'card' : 'plain')
 const dataListItems = computed<DataItem[]>(() => arrayProp('items').filter((value): value is DataItem => Boolean(value && typeof value === 'object' && !Array.isArray(value))))
 const tabItems = computed<DataItem[]>(() => arrayProp('items').filter((value): value is DataItem => Boolean(value && typeof value === 'object' && !Array.isArray(value))))
@@ -590,6 +837,13 @@ const dataCardData = computed<DataItem>(() => {
   const value = propOf('data')
   return value && typeof value === 'object' && !Array.isArray(value) ? value as DataItem : {}
 })
+const statsRowData = computed<{ value: string; label: string }[]>(() =>
+  arrayProp('stats')
+    .filter((v): v is Record<string, unknown> => Boolean(v && typeof v === 'object' && !Array.isArray(v)))
+    .map((v) => ({
+      value: typeof v.value === 'string' ? v.value : String(v.value ?? ''),
+      label: typeof v.label === 'string' ? v.label : String(v.label ?? ''),
+    })))
 
 function fire(actionId: string | undefined, event: 'tap' | 'long-press'): void {
   if (!actionId) return
@@ -599,6 +853,8 @@ function fire(actionId: string | undefined, event: 'tap' | 'long-press'): void {
 function onRootTap(): void { fire(view.value.rootTapActionId, 'tap') }
 function onRootLongPress(): void { fire(view.value.rootLongPressActionId, 'long-press') }
 function onButtonPress(actionId: string): void { fire(actionId, 'tap') }
+/** 页面壳族交互区（返回/右侧区/轮播/入口/运营位/公告条）点击：统一走 node 级 tap action。 */
+function onShellZoneTap(): void { fire(view.value.rootTapActionId, 'tap') }
 function reportAssetFailed(message: string): void {
   emit('render-issue', { nodeId: nodeId.value, kind: 'asset', message })
 }

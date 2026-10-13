@@ -40,5 +40,11 @@ function goLogin(): void {
 .feige-error-phase__action {
   margin-top: 12rpx;
   min-width: 260rpx;
+  background: var(--feige-cta);
+  color: var(--feige-accent-contrast);
+}
+.feige-error-phase__action.feige-button--soft {
+  background: var(--feige-surface-muted);
+  color: var(--feige-text-secondary);
 }
 </style>

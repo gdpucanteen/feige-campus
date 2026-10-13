@@ -11,14 +11,14 @@
         <view class="v2-notify__toolbar-actions">
           <view
             v-if="unreadCount > 0"
-            class="v2-notify__toggle"
+            class="v2-notify__toggle feige-press"
             :class="{ 'v2-notify__toggle--busy': markingAll }"
             @tap="markAll"
           >
             <text>{{ markingAll ? '处理中…' : '全部已读' }}</text>
           </view>
           <view
-            class="v2-notify__toggle"
+            class="v2-notify__toggle feige-press"
             :class="{ 'v2-notify__toggle--on': unreadOnly }"
             @tap="toggleUnreadOnly"
           >
@@ -33,7 +33,7 @@
           <view
             v-for="chip in categoryChips"
             :key="chip.value"
-            class="v2-notify__chip"
+            class="v2-notify__chip feige-press"
             :class="{ 'v2-notify__chip--on': activeCategory === chip.value }"
             @tap="switchCategory(chip.value)"
           >
@@ -45,6 +45,7 @@
       <view v-if="state === 'empty'" class="feige-phase">
         <view class="feige-empty__icon"><view class="feige-i feige-i-bell-indigo v2-notify__empty-glyph" /></view>
         <text class="feige-empty__title">{{ unreadOnly ? '没有未读通知了，可切回查看全部' : '暂无通知' }}</text>
+        <text class="feige-empty__copy">点赞、评论和关注动态会出现在这里</text>
       </view>
 
       <!-- Threads 活动页是"平面时间倒序列表"（无分组标题、无行分隔线）：
@@ -53,7 +54,7 @@
         <view
           v-for="item in sortedItems"
           :key="item.id"
-          class="v2-notify__item"
+          class="v2-notify__item feige-press"
           :class="{ 'v2-notify__item--unread': !item.read }"
           @tap="openNotification(item)"
         >
@@ -467,7 +468,7 @@ onMounted(() => {
   &__stack { display: flex; align-items: center; flex-shrink: 0; }
   &__stack-avatar {
     border: 3rpx solid var(--feige-bg);
-    color: #fff; font-weight: 700;
+    color: var(--feige-accent-contrast); font-weight: 700;
     display: flex; align-items: center; justify-content: center;
     &:not(:first-child) { margin-left: -16rpx; }
   }

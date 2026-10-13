@@ -7,7 +7,7 @@ import { copyFailureHint, copyText } from '../../shared/clipboard'
 import type { ActionPlatform } from '../action/action-executor'
 import type { DataSourceTransport } from '../data/data-source-fetcher'
 import type { RuntimeTransport } from '../runtime/runtime-page-store'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 
 type LowcodeRuntimePage = components['schemas']['LowcodeRuntimePage']
 

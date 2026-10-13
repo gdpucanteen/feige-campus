@@ -1,15 +1,28 @@
 <template>
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
+  <!-- ══════════════════════════════════════════════════════════════════
+       页面三层结构（壳低代码 + 芯硬编码）：
+         ① 顶部壳 v2-feed__shell-top  —— 可配区：当前硬编码默认布局（logo/搜索/发布），
+                                        后续由低代码 PageHeader/BannerCarousel 替换渲染
+         ② 业务芯 v2-feed__core      —— 硬编码：信息流列表（tab/话题行/帖子流/骨架/空错态），不动
+         ③ 底部壳 v2-feed__shell-bottom —— 可配区：运营位插槽，后续由低代码 OperationSlot 渲染
+       暗色模式一律走 --feige-* CSS 变量，不在壳层写死色值。
+       ══════════════════════════════════════════════════════════════════ -->
   <view class="v2-feed feige-page">
-    <!-- Threads 式极简顶栏：左侧标志字，右侧搜索；H5 底栏已有发布键，发布胶囊仅 weapp（原生 tabbar 尚无发布槽） -->
-    <view class="v2-feed__topbar">
-      <text class="v2-feed__logo">肥哥</text>
-      <view class="v2-feed__topbar-right">
-        <view class="v2-feed__icon-button feige-press" @tap="openSearch"><view class="feige-i feige-i-search-gray v2-feed__icon" /></view>
-        <view v-if="feigeWeappRuntime" class="v2-feed__publish-pill feige-press" @tap="openPublish"><text>＋ 发布</text></view>
+    <!-- ── ① 顶部壳（可配区）：Threads 式极简顶栏——左侧标志字，右侧搜索；H5 底栏已有发布键，发布胶囊仅 weapp（原生 tabbar 尚无发布槽）。
+         当前硬编码默认布局；壳区提取为独立 template 区块，后续整区替换为低代码 PageHeader 配置渲染。 -->
+    <view class="v2-feed__shell-top">
+      <view class="v2-feed__topbar">
+        <text class="v2-feed__logo">肥哥</text>
+        <view class="v2-feed__topbar-right">
+          <view class="v2-feed__icon-button feige-press" @tap="openSearch"><view class="feige-i feige-i-search-gray v2-feed__icon" /></view>
+          <view v-if="feigeWeappRuntime" class="v2-feed__publish-pill feige-press" @tap="openPublish"><text>＋ 发布</text></view>
+        </view>
       </view>
     </view>
 
+    <!-- ── ② 业务芯（硬编码，不动）：tab 切换 + 话题行 + 帖子信息流（含骨架/空态/错态/翻页）── -->
+    <view class="v2-feed__core">
     <view class="v2-feed__tabs">
       <view v-for="tab in TABS" :key="tab.key" class="v2-feed__tab" :class="{ 'v2-feed__tab--active': activeTab === tab.key }" @tap="switchTab(tab.key)">
         <text>{{ tab.label }}</text>
@@ -87,6 +100,17 @@
               <text class="v2-feed__poll-label">{{ option }}</text>
             </view>
           </view>
+          <!-- 组局卡（组局 v1）：列表轻量摘要——组局标签 + 时间/地点 + 报名 x/y（满员如实标注）；
+               报名动作只在详情页，卡片不打断信息流手势 -->
+          <view v-if="item.kind === 'PARTY' && item.party" class="v2-feed__party" @tap.stop>
+            <view class="v2-feed__party-head">
+              <text class="v2-feed__party-tag">组局</text>
+              <text v-if="partyFullOf(item)" class="v2-feed__party-state">已满员</text>
+              <text v-else class="v2-feed__party-count">报名 {{ item.party.signedUpCount }}/{{ item.party.capacity }}</text>
+            </view>
+            <text class="v2-feed__party-when">🕒 {{ partyWhenOf(item) }}</text>
+            <text class="v2-feed__party-where">📍 {{ item.party.location }}</text>
+          </view>
           <!-- 媒体（2026-10-09 实测 threads.com）：单图全宽按比例；多图为横向轮播（首图 88% 近全宽、
                下一张从右侧露边、首图带 1/N 计数胶囊）。媒体区双击点赞：单击 280ms 后跳详情，双击表态 + 心形爆裂 -->
           <view v-if="coverUrlsOf(item).length === 1" class="v2-feed__post-cover-wrap">
@@ -144,6 +168,14 @@
       </view>
       <view v-if="loadingMore" class="feige-more">正在加载更多…</view><view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} · 点击重试</view><view v-else-if="!exhausted" class="feige-more" @tap="loadMore">加载更多</view><view v-else class="feige-more feige-more--end">你已经看到最新了</view>
     </view>
+    </view><!-- /② 业务芯 -->
+
+    <!-- ── ③ 底部壳（可配区）：运营位插槽，位于 tabbar 上方。
+         当前为空占位 view（零高度、不占视觉）；低代码运营配置发布后，
+         此区块由 LowcodeOperationSlot 渲染（活动卡/推广位/通知条），业务芯不感知。 -->
+    <view class="v2-feed__shell-bottom">
+      <view class="v2-feed__shell-slot" />
+    </view>
 
     <!-- 表态面板（论坛 B7/B7-2 复用详情页组件）：档位集合随论坛设置下发 -->
     <ReactionPanel
@@ -176,6 +208,14 @@
         </view>
       </view>
     </view>
+    <!-- 发布选择（组局 v1）："+" 弹二选一动作面板——「发帖」「发布组局」，都进发布页（组局带 kind 预选） -->
+    <FeigeActionSheet
+      :visible="publishSheetVisible"
+      :actions="publishActions"
+      @select="onPublishPick"
+      @close="publishSheetVisible = false"
+    />
+
     <feige-action-sheet
       :visible="menuVisible"
       :actions="menuActions"
@@ -721,6 +761,25 @@ async function submitFeedReport(): Promise<void> {
 
 function bodyOf(item: Content): string { return item.accessGranted === false ? STUDENT_VERIFY_GUIDE_TEXT : item.excerpt || item.body || '' }
 
+// ---------- 组局卡（组局 v1）：时间格式化与满员判定；契约列表摘要只带基础四格 ----------
+/** 组局时间的短格式：M/D HH:mm（当年内不重复年份，跨年带年——发布器按未来时间约束，通常同年）。 */
+function partyWhenOf(item: Content): string {
+  const partyAt = item.party?.partyAt
+  if (!partyAt) return '时间待定'
+  const at = new Date(partyAt)
+  if (Number.isNaN(at.getTime())) return '时间待定'
+  const now = new Date()
+  const yearPart = at.getFullYear() !== now.getFullYear() ? `${at.getFullYear()}/` : ''
+  return `${yearPart}${at.getMonth() + 1}/${at.getDate()} ${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`
+}
+
+/** 满员 = 有效报名数达到上限（服务端同一口径；缺 capacity 视为未满，不编造）。 */
+function partyFullOf(item: Content): boolean {
+  const party = item.party
+  if (!party || typeof party.capacity !== 'number') return false
+  return party.signedUpCount >= party.capacity
+}
+
 /** 置顶/热门小标签（UI 骨架）：当前 Content 契约尚未下发 isPinned/hotScore，
  *  经宽容 cast 读取；后端接入后该标签自动点亮，列表里不发请求、不编造热度。 */
 function pinnedBadgeOf(item: Content): string {
@@ -987,7 +1046,21 @@ async function pickReaction(kind: ReactionKind): Promise<void> {
 }
 function openSearch(): void { Taro.navigateTo({ url: '/v2/pages-trade/search/index' }) }
 function goNotifications(): void { Taro.navigateTo({ url: '/v2/pages-trade/notifications/index' }) }
-function openPublish(): void { Taro.navigateTo({ url: '/v2/pages/publish/index' }) }
+// 发布入口（组局 v1）："+" 不再直开发帖——先弹二选一面板，「发布组局」带 kind=PARTY 预选进发布页
+const publishSheetVisible = ref(false)
+const publishActions: SheetAction[] = [
+  { key: 'post', label: '发帖' },
+  { key: 'party', label: '发布组局' },
+]
+function openPublish(): void { publishSheetVisible.value = true }
+function onPublishPick(key: string): void {
+  publishSheetVisible.value = false
+  if (key === 'party') {
+    Taro.navigateTo({ url: '/v2/pages/publish/index?kind=PARTY' })
+    return
+  }
+  Taro.navigateTo({ url: '/v2/pages/publish/index' })
+}
 function openErrand(): void { Taro.navigateTo({ url: '/v2/pages-trade/errand-order/index' }) }
 function openSecondhand(): void { Taro.navigateTo({ url: '/v2/pages-trade/secondhand-order/index' }) }
 // 切校入口已随 F1 顶部减法移至「我的 → 切换学校」（身份动作不属于信息流顶部）
@@ -1162,7 +1235,7 @@ usePullDownRefresh(() => {
   })
 })
 
-defineExpose({ state, errorText, errorKind, activeTab, items, hiddenIds, loadingMore, moreError, exhausted, refreshing, tabSnapshots, whyVisible, whyText, whyReasonOf, reactionIds, reactionTarget, coverUrls, selfUserId, favoriteSheetOpen, pendingFavoriteId, onFavoriteFolderSelected, openCardMenu, load, loadMore, switchTab, bodyOf, coverUrlOf, likedOf, repostedOf, repostCountOf, canOpenAuthor, openAuthor, openDetail, toggleLike, openRepostSheet, confirmRepost, openReactionPanel, closeReactionPanel, pickReaction, panelKinds, primaryKind })
+defineExpose({ state, errorText, errorKind, activeTab, items, hiddenIds, loadingMore, moreError, exhausted, refreshing, tabSnapshots, whyVisible, whyText, whyReasonOf, reactionIds, reactionTarget, coverUrls, selfUserId, favoriteSheetOpen, pendingFavoriteId, onFavoriteFolderSelected, openCardMenu, load, loadMore, switchTab, bodyOf, coverUrlOf, likedOf, repostedOf, repostCountOf, canOpenAuthor, openAuthor, openDetail, toggleLike, openRepostSheet, confirmRepost, openReactionPanel, closeReactionPanel, pickReaction, panelKinds, primaryKind, partyWhenOf, partyFullOf, publishSheetVisible, publishActions, onPublishPick })
 
 onMounted(() => {
   void load()
@@ -1183,6 +1256,12 @@ onMounted(() => {
   padding: 0 0 calc(56rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
+/* ── 三层壳容器：纯结构分区，不带视觉样式；可配区后续整区替换为低代码组件，不影响业务芯布局 ── */
+.v2-feed__shell-top,
+.v2-feed__shell-bottom { width: 100%; }
+/* 底部运营位插槽（OperationSlot 预留位）：空占位零高度不占视觉；
+   配置内容注入后由低代码 OperationSlot 组件自带样式接管，色值一律走 --feige-* 变量 */
+.v2-feed__shell-slot { min-height: 0; }
 /* ── Threads 式极简顶栏 ── */
 .v2-feed__topbar {
   display: flex; align-items: center; justify-content: space-between;
@@ -1398,6 +1477,22 @@ onMounted(() => {
   background: var(--feige-surface-muted);
 }
 .v2-feed__poll-label { font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.4; }
+/* ── 组局卡（组局 v1）：浅底信息块——标签行（组局 + 报名进度/满员）+ 时间/地点行 ── */
+.v2-feed__party {
+  display: flex; flex-direction: column; gap: 8rpx;
+  margin-top: 6rpx; padding: 18rpx 22rpx;
+  border-radius: 16rpx;
+  background: var(--feige-surface-muted);
+}
+.v2-feed__party-head { display: flex; align-items: center; gap: 14rpx; }
+.v2-feed__party-tag {
+  padding: 2rpx 16rpx; border-radius: var(--feige-radius-full);
+  background: var(--feige-primary-soft); color: var(--feige-primary);
+  font-size: calc(20rpx * var(--feige-font-scale, 1)); font-weight: 700;
+}
+.v2-feed__party-count { font-size: calc(21rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
+.v2-feed__party-state { font-size: calc(21rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); font-weight: 600; }
+.v2-feed__party-when, .v2-feed__party-where { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.5; }
 /* 底部加载更多：更小更淡 */
 .v2-feed__list .feige-more { font-size: calc(20rpx * var(--feige-font-scale, 1)); padding: 20rpx 0; opacity: 0.75; }
 

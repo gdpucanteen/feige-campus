@@ -1,6 +1,9 @@
 <template>
+  <!-- ══════ 顶部壳（低代码可配区） start ══════ -->
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
+  <!-- ══════ 顶部壳 end ══════ -->
   <view class="v2-auth">
+    <!-- ══════ 业务芯（硬编码） start ══════ -->
     <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>加载中…</text></view>
 
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="loadSession" />
@@ -21,19 +24,19 @@
           class="v2-auth__mode-tabs"
         >
           <text
-            class="v2-auth__mode-tab"
+            class="v2-auth__mode-tab feige-press"
             :class="{ 'v2-auth__mode-tab--active': mode === 'login' }"
             @tap="switchMode('login')"
           >登录</text>
           <text
-            class="v2-auth__mode-tab"
+            class="v2-auth__mode-tab feige-press"
             :class="{ 'v2-auth__mode-tab--active': mode === 'register' }"
             @tap="switchMode('register')"
           >注册</text>
         </view>
         <text
           v-else-if="mode === 'recover'"
-          class="v2-auth__mode-tab v2-auth__mode-tab--active"
+          class="v2-auth__mode-tab v2-auth__mode-tab--active feige-press"
           @tap="switchMode('login')"
         >‹ 返回登录</text>
         <input
@@ -75,19 +78,19 @@
         </view>
         <button
           v-if="credentialFormVisible"
-          class="v2-auth__primary"
+          class="v2-auth__primary feige-press"
           :disabled="isSubmitting || !canLogin"
           @tap="handleLogin"
         >{{ isSubmitting ? '登录中…' : '登录' }}</button>
         <text
           v-if="credentialFormVisible"
-          class="v2-auth__forgot"
+          class="v2-auth__forgot feige-press"
           @tap="switchMode('recover')"
         >忘记密码？</text>
         <!-- 微信登陆（V56，weapp 的唯一入口）：静默尝试没命中老客时，需要用户授权手机号 -->
         <button
           v-if="feigeWeappRuntime && mode === 'login'"
-          class="v2-auth__wechat-btn"
+          class="v2-auth__wechat-btn feige-press"
           :disabled="wechatBusy"
           open-type="getPhoneNumber"
           @getphonenumber="onWechatPhone"
@@ -130,7 +133,7 @@
             >…</view>
           </view>
           <button
-            class="v2-auth__primary"
+            class="v2-auth__primary feige-press"
             :disabled="recoverBusy"
             @tap="handleRecoverChallenge"
           >{{ recoverBusy ? '核验中…' : '获取密保问题' }}</button>
@@ -159,7 +162,7 @@
               placeholder="新密码（至少 8 位）"
             />
             <button
-              class="v2-auth__primary"
+              class="v2-auth__primary feige-press"
               :disabled="recoverBusy"
               @tap="handleRecoverReset"
             >{{ recoverBusy ? '重置中…' : '重置密码' }}</button>
@@ -198,13 +201,13 @@
               <text
                 v-for="campus in campuses"
                 :key="campus.tenantId"
-                class="v2-auth__campus-chip"
+                class="v2-auth__campus-chip feige-press"
                 :class="{ 'v2-auth__campus-chip--active': selectedSchoolId === campus.tenantId }"
                 @tap="selectCampus(campus.tenantId)"
               >{{ campus.name }}</text>
             </view>
             <button
-              class="v2-auth__ghost"
+              class="v2-auth__ghost feige-press"
               :disabled="locating"
               @tap="handleNearestCampus"
             >{{ locating ? '定位中…' : '就近校区' }}</button>
@@ -217,12 +220,12 @@
               type="number"
               placeholder="学校编号（向学校管理员索取）"
             />
-            <text class="v2-auth__campus-retry" @tap="reloadCampuses">重试获取校区列表</text>
+            <text class="v2-auth__campus-retry feige-press" @tap="reloadCampuses">重试获取校区列表</text>
           </template>
         </template>
         <button
           v-if="mode === 'register'"
-          class="v2-auth__primary"
+          class="v2-auth__primary feige-press"
           :disabled="registering || !canRegister"
           @tap="handleRegister"
         >{{ registering ? '注册中…' : '注册' }}</button>
@@ -244,7 +247,7 @@
         </view>
       </view>
 
-      <button class="feige-button feige-button--plain v2-auth__ghost" :disabled="verifying" @tap="handleLogout">退出登录</button>
+      <button class="feige-button feige-button--plain v2-auth__ghost feige-press" :disabled="verifying" @tap="handleLogout">退出登录</button>
 
       <!-- 认证提交入口：仅未认证/被拒/过期可见 -->
       <view v-if="showVerifyEntry" class="feige-card v2-auth__card v2-auth__card--verify">
@@ -254,7 +257,7 @@
           <view class="v2-auth__input v2-auth__input--picker">材料类型：{{ verificationTypeLabels[verificationTypeIndex] }}</view>
         </picker>
         <button
-          class="v2-auth__primary"
+          class="v2-auth__primary feige-press"
           :disabled="verifying || !canSubmitVerify"
           @tap="handleVerify"
         >{{ verifying ? '提交中…' : '提交认证' }}</button>
@@ -274,13 +277,13 @@
         <text class="v2-auth__section">{{ slotUsable ? uploadWindowLabel : slotMissingLabel }}</text>
         <button
           v-if="slotUsable"
-          class="v2-auth__ghost"
+          class="v2-auth__ghost feige-press"
           :disabled="materialState === 'uploading'"
           @tap="chooseAndUploadMaterial"
         >{{ materialButtonLabel }}</button>
         <button
           v-else
-          class="v2-auth__ghost"
+          class="v2-auth__ghost feige-press"
           :disabled="reissuing"
           @tap="handleReissueUploadUrl"
         >{{ reissuing ? '获取中…' : '重新获取上传链接' }}</button>
@@ -288,6 +291,7 @@
         <text v-if="materialState === 'failed'" class="v2-auth__error">{{ materialError }}</text>
       </view>
     </view>
+    <!-- ══════ 业务芯 end ══════ -->
   </view>
 </template>
 
@@ -989,14 +993,13 @@ onMounted(() => {
     width: 128rpx; height: 128rpx; border-radius: 40rpx;
     background: var(--feige-primary-grad);
     display: flex; align-items: center; justify-content: center;
-    box-shadow: 0 16rpx 36rpx rgba(79, 70, 229, 0.32);
     margin-bottom: 10rpx;
   }
   &__brand-glyph { width: 60rpx; height: 60rpx; }
   &__title { font-size: calc(42rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__subtitle { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__form-card {
-    padding: 36rpx 32rpx;
+    padding: 8rpx 0;
     display: flex; flex-direction: column; gap: 22rpx;
   }
   &__mode-tabs {
@@ -1009,30 +1012,31 @@ onMounted(() => {
     border-radius: var(--feige-radius-full);
     font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600;
     color: var(--feige-text-secondary);
-    &--active { background: var(--feige-surface); color: var(--feige-primary); box-shadow: 0 2rpx 8rpx rgba(16, 24, 40, 0.08); }
+    &--active { background: var(--feige-surface); color: var(--feige-text); }
   }
   &__card {
-    padding: 32rpx;
+    padding: 28rpx 0;
     display: flex; flex-direction: column; gap: 16rpx;
-    &--verify { border: 1rpx solid var(--feige-border); }
+    &--verify { border: 0; border-bottom: 1rpx solid var(--feige-hairline); }
   }
-  &__card--me { flex-direction: row; align-items: center; gap: 22rpx; }
+  &__card--me { flex-direction: row; align-items: center; gap: 22rpx; padding: 20rpx 0; border-bottom: 1rpx solid var(--feige-hairline); }
   &__me-main { display: flex; flex-direction: column; gap: 8rpx; min-width: 0; }
   &__nickname { font-size: calc(34rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__meta { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
-  &__section { font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__section { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__forgot {
     text-align: center; font-size: calc(24rpx * var(--feige-font-scale, 1));
-    color: var(--feige-primary, #4f46e5); padding: 4rpx 0;
+    color: var(--feige-primary); padding: 4rpx 0;
   }
   &__field { display: flex; flex-direction: column; gap: 8rpx; }
   &__field-label { font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); }
   &__input {
-    height: 88rpx; padding: 0 28rpx; box-sizing: border-box;
+    min-height: 80rpx; padding: 8rpx 0; box-sizing: border-box;
     /* H5：taro-input-core 是 46px 高盒，行高只有一半会让文字贴顶——flex 垂直居中并穿透内层 input */
     display: flex; align-items: center;
-    background: var(--feige-surface-muted);
-    border: 2rpx solid transparent; border-radius: var(--feige-radius-md);
+    background: transparent;
+    border: 0;
+    border-bottom: 1rpx solid var(--feige-hairline);
     font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text);
     input {
       flex: 1; min-width: 0; height: 100%; padding: 0; margin: 0;
@@ -1041,35 +1045,37 @@ onMounted(() => {
       &::placeholder { color: var(--feige-text-tertiary); }
     }
   }
-  &__input--picker { line-height: 88rpx; }
-  &__captcha { display: flex; gap: 16rpx; align-items: center; }
+  &__input--picker { line-height: 80rpx; }
+  &__captcha { display: flex; gap: 16rpx; align-items: flex-end; }
   &__captcha-input { flex: 1; min-width: 0; }
   &__captcha-image {
-    width: 220rpx; height: 88rpx; border-radius: var(--feige-radius-md);
-    background: #f3f5f9; flex-shrink: 0;
+    width: 220rpx; height: 80rpx; border-radius: var(--feige-radius-md);
+    background: var(--feige-surface-muted); flex-shrink: 0;
   }
   &__captcha-loading {
     display: flex; align-items: center; justify-content: center;
     color: var(--feige-text-tertiary); font-size: calc(26rpx * var(--feige-font-scale, 1));
   }
   &__primary {
-    height: 88rpx; line-height: 88rpx; background: var(--feige-text); color: var(--feige-bg);
-    border: 0; border-radius: var(--feige-radius-md); font-size: calc(29rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    height: 84rpx; line-height: 84rpx; background: var(--feige-cta); color: #ffffff;
+    border: 0; border-radius: var(--feige-radius-full); font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    margin-top: 8rpx;
     &::after { border: 0; }
-    &:active { transform: scale(0.98); }
-    &[disabled] { opacity: 0.45; }
+    &:active { transform: scale(0.98); background: var(--feige-cta-press); }
+    &[disabled] { opacity: 0.45; background: var(--feige-cta); color: #ffffff; }
   }
-  /* 微信手机号授权按钮（V56，weapp NEED_PHONE 分支） */
+  /* 微信手机号授权按钮（V56，weapp NEED_PHONE 分支）——微信绿为平台品牌色，保留 */
   &__wechat-btn {
-    height: 88rpx; line-height: 88rpx; background: #07c160; color: #fff;
-    border: 0; border-radius: var(--feige-radius-md); font-size: calc(29rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    height: 84rpx; line-height: 84rpx; background: #07c160; color: #ffffff;
+    border: 0; border-radius: var(--feige-radius-full); font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600;
     &::after { border: 0; }
     &[disabled] { opacity: 0.45; }
   }
   &__ghost {
-    height: 84rpx; line-height: 84rpx; background: var(--feige-surface); color: var(--feige-text-secondary);
-    border: 1rpx solid var(--feige-border); border-radius: var(--feige-radius-md); font-size: calc(28rpx * var(--feige-font-scale, 1));
+    height: 84rpx; line-height: 84rpx; background: var(--feige-surface-muted); color: var(--feige-text);
+    border: 0; border-radius: var(--feige-radius-full); font-size: calc(26rpx * var(--feige-font-scale, 1));
     box-shadow: none;
+    &::after { border: 0; }
   }
   &__error { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
   &__ok { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-success); }
@@ -1077,15 +1083,14 @@ onMounted(() => {
   &__campus-list { display: flex; flex-wrap: wrap; gap: 14rpx; }
   &__campus-chip {
     padding: 14rpx 26rpx; border-radius: var(--feige-radius-full);
-    background: var(--feige-surface-muted); border: 2rpx solid transparent;
+    background: var(--feige-surface-muted); border: 0;
     font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary);
     &--active {
-      background: var(--feige-surface); border-color: var(--feige-primary);
-      color: var(--feige-primary, #4f46e5); font-weight: 600;
+      background: var(--feige-text); color: var(--feige-bg); font-weight: 600;
     }
   }
-  &__campus-hint { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__campus-hint { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.5; }
   &__campus-unavailable { color: var(--feige-danger); }
-  &__campus-retry { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-primary, #4f46e5); }
+  &__campus-retry { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); }
 }
 </style>

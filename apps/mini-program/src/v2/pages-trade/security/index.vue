@@ -1,6 +1,9 @@
 <template>
+  <!-- ══════ 顶部壳（低代码可配区） start ══════ -->
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
+  <!-- ══════ 顶部壳 end ══════ -->
   <view class="v2-security">
+    <!-- ══════ 业务芯（硬编码） start ══════ -->
     <view class="v2-security__card">
       <text class="v2-security__card-title">
         <view class="feige-i feige-i-lock-indigo v2-security__card-title-icon" />
@@ -34,7 +37,7 @@
 
       <text v-if="formError" class="v2-security__field-error">{{ formError }}</text>
 
-      <button class="v2-security__submit" :disabled="!canSubmit || submitting" @tap="submit">
+      <button class="v2-security__submit feige-press" :disabled="!canSubmit || submitting" @tap="submit">
         {{ submitting ? '提交中…' : '确认修改' }}
       </button>
 
@@ -99,13 +102,13 @@
       <view class="v2-security__sq-actions">
         <button
           v-if="sqRows.length < 3"
-          class="v2-security__sq-toggle"
+          class="v2-security__sq-toggle feige-press"
           :disabled="sqBusy"
           @tap="addSqRow"
         >加一题</button>
         <button
           v-if="sqRows.length > 2"
-          class="v2-security__sq-toggle"
+          class="v2-security__sq-toggle feige-press"
           :disabled="sqBusy"
           @tap="removeSqRow"
         >减一题</button>
@@ -113,7 +116,7 @@
 
       <text v-if="sqError" class="v2-security__field-error">{{ sqError }}</text>
 
-      <button class="v2-security__submit" :disabled="sqBusy" @tap="submitSq">
+      <button class="v2-security__submit feige-press" :disabled="sqBusy" @tap="submitSq">
         {{ sqBusy ? '提交中…' : '登记密保问题' }}
       </button>
     </view>
@@ -129,7 +132,7 @@
       <text v-if="sessionsState === 'loading'" class="v2-security__card-hint">会话加载中…</text>
       <view v-else-if="sessionsState === 'error'" class="v2-security__field">
         <text class="v2-security__error">{{ sessionsError }}</text>
-        <button class="v2-security__session-revoke" :disabled="revokingId !== ''" @tap="loadSessions">重试</button>
+        <button class="v2-security__session-revoke feige-press" :disabled="revokingId !== ''" @tap="loadSessions">重试</button>
       </view>
       <text v-else-if="sessions.length === 0" class="v2-security__card-hint">暂无设备会话记录</text>
 
@@ -145,7 +148,7 @@
           </view>
           <button
             v-if="session.status === 'ACTIVE'"
-            class="v2-security__session-revoke"
+            class="v2-security__session-revoke feige-press"
             :disabled="revokingId !== ''"
             @tap="confirmRevoke(session)"
           >{{ revokingId === session.id ? '退出中…' : '退出该设备' }}</button>
@@ -153,6 +156,7 @@
       </view>
       <text v-if="sessionActionError" class="v2-security__error">{{ sessionActionError }}</text>
     </view>
+    <!-- ══════ 业务芯 end ══════ -->
   </view>
 </template>
 
@@ -187,7 +191,7 @@ import {
   revokeSession,
 } from '../../services/api/identity'
 import { V2ApiError, apiClient, createTaroTokenStore } from '../../services/api/client'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 import { errorTextOf, formatDateTime } from '../../pages/shared/page-utils'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
@@ -445,27 +449,28 @@ onMounted(() => {
   box-sizing: border-box;
 
   &__card {
-    background: var(--feige-surface);
-    border: 1rpx solid var(--feige-border);
-    border-radius: var(--feige-radius-lg);
-    box-shadow: var(--feige-shadow-soft);
-    margin-bottom: 22rpx;
-    padding: 30rpx;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    margin-bottom: 32rpx;
+    padding: 8rpx 0;
     display: flex;
     flex-direction: column;
     gap: 16rpx;
   }
-  &__card-title { display: flex; align-items: center; gap: 12rpx; font-size: calc(29rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__card-title { display: flex; align-items: center; gap: 12rpx; font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__card-title-icon { width: 32rpx; height: 32rpx; }
-  &__card-hint { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.5; }
+  &__card-hint { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.5; }
   &__field { display: flex; flex-direction: column; gap: 8rpx; }
   &__label { font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); }
   &__input {
-    height: 84rpx;
-    padding: 0 26rpx;
-    border-radius: var(--feige-radius-md);
-    background: var(--feige-surface-muted);
-    border: 2rpx solid transparent;
+    min-height: 80rpx;
+    padding: 8rpx 0;
+    border-radius: 0;
+    background: transparent;
+    border: 0;
+    border-bottom: 1rpx solid var(--feige-hairline);
     font-size: calc(28rpx * var(--feige-font-scale, 1));
     color: var(--feige-text);
     box-sizing: border-box;
@@ -482,34 +487,34 @@ onMounted(() => {
   &__picker-placeholder { color: var(--feige-text-tertiary); }
   &__sq-actions { display: flex; gap: 16rpx; }
   &__sq-toggle {
-    width: auto; min-width: 0; height: 60rpx; line-height: 60rpx; padding: 0 30rpx;
+    width: auto; min-width: 0; height: 64rpx; line-height: 64rpx; padding: 0 30rpx;
     background: var(--feige-surface-muted); color: var(--feige-text-secondary);
     border: 0; border-radius: var(--feige-radius-full); font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600;
     &::after { border: 0; }
     &[disabled] { opacity: 0.45; }
   }
   &__submit {
-    height: 88rpx;
-    line-height: 88rpx;
-    background: var(--feige-text);
-    color: var(--feige-bg);
+    height: 84rpx;
+    line-height: 84rpx;
+    background: var(--feige-cta);
+    color: #ffffff;
     border: 0;
-    border-radius: var(--feige-radius-md);
-    font-size: calc(29rpx * var(--feige-font-scale, 1));
+    border-radius: var(--feige-radius-full);
+    font-size: calc(28rpx * var(--feige-font-scale, 1));
     font-weight: 600;
-    box-shadow: 0 8rpx 20rpx rgba(79, 70, 229, 0.24);
+    margin-top: 8rpx;
     &::after { border: 0; }
-    &:active { transform: scale(0.98); }
-    &[disabled] { opacity: 0.45; }
+    &:active { transform: scale(0.98); background: var(--feige-cta-press); }
+    &[disabled] { opacity: 0.45; background: var(--feige-cta); color: #ffffff; }
   }
   &__error { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
-  &__hint { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-warning); }
+  &__hint { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-warning); line-height: 1.5; }
   &__done { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-success); }
   &__sessions { display: flex; flex-direction: column; }
   &__session {
     display: flex; align-items: center; justify-content: space-between; gap: 16rpx;
     padding: 20rpx 0;
-    & + & { border-top: 1rpx solid var(--feige-border); }
+    & + & { border-top: 1rpx solid var(--feige-hairline); }
   }
   &__session-main { display: flex; flex-direction: column; gap: 6rpx; min-width: 0; }
   &__session-name { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }

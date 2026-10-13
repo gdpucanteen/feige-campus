@@ -4,7 +4,7 @@
  * 页面不得自己拼 cursor/limit，也不得下发任何租户字段。
  */
 import { apiClient, type CursorPage, type CursorPager, type QueryParams, type RequestOptions } from './client'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
 
@@ -76,6 +76,21 @@ export type ContentPollState = Schemas['ContentPollState']
 /** 投票/改票（一人一票，重复投同一选项幂等）：响应即投票后的完整投票态。 */
 export function votePoll(contentId: string, optionId: string, options?: RequestOptions): Promise<ContentPollState> {
   return apiClient.post<ContentPollState>(`/api/v2/contents/${seg(contentId)}/poll/vote`, { optionId }, options)
+}
+
+export type PartyActionReceipt = Schemas['PartyActionReceipt']
+
+/**
+ * 组局报名（组局 v1）：作者不可报名自己的局（403）、截止 400、满员 409；
+ * 重复报名幂等返回当前报名数，退出后再报名重新激活。响应即报名后的当前有效报名数。
+ */
+export function joinParty(contentId: string, options?: RequestOptions): Promise<PartyActionReceipt> {
+  return apiClient.post<PartyActionReceipt>(`/api/v2/contents/${seg(contentId)}/party/join`, {}, options)
+}
+
+/** 退出组局报名：从未报名 400，重复退出幂等；响应即退出后的当前有效报名数。 */
+export function quitParty(contentId: string, options?: RequestOptions): Promise<PartyActionReceipt> {
+  return apiClient.post<PartyActionReceipt>(`/api/v2/contents/${seg(contentId)}/party/quit`, {}, options)
 }
 
 /** 串文后续帖（串文 v1）：任意一环传入枚举追加帖（叙事正序）；根帖由详情自携。 */

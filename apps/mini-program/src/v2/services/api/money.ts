@@ -4,7 +4,7 @@
  * 支付类写操作只在服务端返回 retryable=true 时按**同一幂等键**重试，绝不换 key 重发（防重复扣款）。
  */
 import { apiClient, type CursorPage, type CursorPager, type QueryParams, type RequestOptions } from './client'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
 export type WalletAccount = Schemas['WalletAccount']

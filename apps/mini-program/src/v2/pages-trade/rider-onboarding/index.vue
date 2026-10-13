@@ -1,6 +1,9 @@
 <template>
+  <!-- ══════ 顶部壳（低代码可配区） start ══════ -->
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
+  <!-- ══════ 顶部壳 end ══════ -->
   <view class="v2-rider">
+    <!-- ══════ 业务芯（硬编码） start ══════ -->
     <view v-if="phase === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>加载中…</text></view>
 
     <feige-error-phase v-else-if="phase === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
@@ -44,14 +47,17 @@
             <text
               v-for="option in VEHICLE_OPTIONS"
               :key="option.value"
-              class="v2-rider__option"
+              class="v2-rider__option feige-press"
               :class="{ 'v2-rider__option--active': vehicleType === option.value }"
               @tap="vehicleType = option.value"
             >{{ option.label }}</text>
           </view>
-          <view class="v2-rider__row" @tap="online = !online">
+          <view class="v2-rider__row feige-press" @tap="online = !online">
             <text>{{ online ? '☑' : '☐' }} 在线接单</text>
           </view>
+          <!-- P2-27：这个开关现在真的决定能不能接单（此前只写不读，"已下线"是装饰性标签）。
+               端上把行为语义说清楚，与 JooqRiderEligibility 的 RIDER_OFFLINE 判定同口径。 -->
+          <text class="v2-rider__meta">{{ online ? '开启中：你会出现在接单广场，可以接新单' : '已关闭：你不会出现在接单广场，也无法接新单（进行中的订单不受影响）' }}</text>
           <button class="v2-rider__primary" :disabled="savingProfile" @tap="saveProfile">
             {{ savingProfile ? '保存中…' : '保存档案' }}
           </button>
@@ -77,7 +83,7 @@
         </view>
         <text v-if="docError" class="v2-rider__error">{{ docError }}</text>
 
-        <view class="v2-rider__row" @tap="acceptedTerms = !acceptedTerms">
+        <view class="v2-rider__row feige-press" @tap="acceptedTerms = !acceptedTerms">
           <text>{{ acceptedTerms ? '☑' : '☐' }} 我已阅读并同意《骑手服务协议》（{{ riderTermsVersion || '服务端未下发条款版本' }}）</text>
         </view>
         <text v-if="!riderTermsVersion" class="v2-rider__error">服务端未下发条款版本，暂不能提交入驻申请</text>
@@ -90,6 +96,7 @@
         </view>
       </view>
     </view>
+    <!-- ══════ 业务芯 end ══════ -->
   </view>
 </template>
 
@@ -112,7 +119,7 @@ import { V2ApiError } from '../../services/api/client'
 import { uploadMediaFile } from '../../services/api/media'
 import { getMyRiderEligibility, getMyRiderProfile, submitMyRiderEligibility, updateMyRiderProfile } from '../../services/api/trade'
 import type { RiderEligibility, RiderProfile } from '../../services/api/trade'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 import { errorTextOf, formatDateTime, describePageError, type PageErrorKind } from '../../pages/shared/page-utils'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
 
@@ -397,11 +404,11 @@ onMounted(() => {
 
   &__body { display: flex; flex-direction: column; gap: 22rpx; }
   &__card {
-    background: var(--feige-surface);
-    border: 1rpx solid var(--feige-border);
-    border-radius: var(--feige-radius-lg);
-    box-shadow: var(--feige-shadow-soft);
-    padding: 32rpx;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    padding: 12rpx 0;
     display: flex; flex-direction: column; gap: 16rpx;
   }
   &__section { font-size: calc(31rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
@@ -423,16 +430,15 @@ onMounted(() => {
     &--active { background: var(--feige-primary-soft); border-color: transparent; color: var(--feige-primary); font-weight: 600; }
   }
   &__option-btn {
-    height: 72rpx; line-height: 72rpx; padding: 0 30rpx; background: var(--feige-primary-soft); color: var(--feige-primary);
-    border: 0; border-radius: var(--feige-radius-md); font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    height: 72rpx; line-height: 72rpx; padding: 0 30rpx; background: var(--feige-surface-muted); color: var(--feige-text-secondary);
+    border: 0; border-radius: var(--feige-radius-full); font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600;
     &::after { border: 0; }
     &[disabled] { opacity: 0.45; }
   }
   &__doc { display: flex; flex-direction: column; gap: 8rpx; }
   &__primary {
-    height: 88rpx; line-height: 88rpx; background: var(--feige-text); color: var(--feige-bg);
-    border: 0; border-radius: var(--feige-radius-md); font-size: calc(29rpx * var(--feige-font-scale, 1)); font-weight: 600;
-    box-shadow: 0 8rpx 20rpx rgba(79, 70, 229, 0.24);
+    height: 88rpx; line-height: 88rpx; background: var(--feige-cta); color: var(--feige-accent-contrast);
+    border: 0; border-radius: var(--feige-radius-full); font-size: calc(29rpx * var(--feige-font-scale, 1)); font-weight: 600;
     &::after { border: 0; }
     &:active { transform: scale(0.98); }
     &[disabled] { opacity: 0.45; }

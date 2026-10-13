@@ -4,7 +4,7 @@
  */
 import { flushPromises, mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
-import type { components } from '../../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 
 vi.mock('@tarojs/components', () => ({
   View: 'div',

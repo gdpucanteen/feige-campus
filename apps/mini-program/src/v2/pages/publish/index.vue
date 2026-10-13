@@ -2,12 +2,16 @@
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-publish feige-page">
     <view class="v2-publish__panel">
+      <!-- ══════ 顶部壳（低代码可配区） start ══════ -->
       <!-- Threads 顶栏（2026-10-07 实测 composer 三段式）：取消 | 标题 | 占位；发布键在底部栏 -->
       <view class="v2-publish__topbar">
         <text class="v2-publish__cancel" @tap="cancelCompose">取消</text>
         <text class="v2-publish__title">发帖</text>
         <view class="v2-publish__topbar-spacer" />
       </view>
+      <!-- ══════ 顶部壳 end ══════ -->
+
+      <!-- ══════ 业务芯（硬编码） start ══════ -->
       <!-- 类型胶囊行：校园场景必要差异（Threads 无类型），标题下独立一行 -->
       <view class="v2-publish__kinds-row">
         <view class="v2-publish__kinds">
@@ -129,6 +133,9 @@
         </view>
       </view>
 
+      <!-- ══════ 业务芯 end ══════ -->
+
+      <!-- ══════ 底部壳（低代码可配区） start ══════ -->
       <!-- Threads 式底部固定创作栏（2026-10-07 实测 composer）：左侧工具常驻，右侧字数环 + 发布胶囊（无正文置灰）。
            emoji 面板停靠在工具行上方（IG composer 键盘同位），不再混入页面滚动流 -->
       <view class="v2-publish__bottombar" :class="{ 'v2-publish__bottombar--h5nav': h5Runtime }">
@@ -193,7 +200,9 @@
           >{{ state === 'submitting' || isSubmitting ? '发布中…' : '发布' }}</button>
         </view>
       </view>
+      <!-- ══════ 底部壳 end ══════ -->
 
+      <!-- ══════ 业务芯（硬编码） start ══════ -->
       <!-- 串文续写提示（串文 v1）：路由参数带入串根时展示 -->
       <view v-if="threadRootId" class="v2-publish__thread-banner">
         <text>正在续写串 · 发布后将追加到该串末尾</text>
@@ -327,6 +336,7 @@
       />
 
       <text v-if="validationText" class="v2-publish__error">{{ validationText }}</text>
+      <!-- ══════ 业务芯 end ══════ -->
     </view>
   </view>
 </template>
@@ -351,7 +361,7 @@ import { createContent, getMediaDownloadUrl, listFollows, topicsPager, type Topi
 import { generateIdempotencyKey, V2ApiError } from '../../services/api/client'
 import type { Content } from '../../services/api/content'
 import { uploadMediaFile } from '../../services/api/media'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 import { errorTextOf, type PagePhase } from '../shared/page-utils'
 import FeigeEmojiPicker from '../shared/FeigeEmojiPicker.vue'
 import FeigeBottomSheet from '../shared/FeigeBottomSheet.vue'

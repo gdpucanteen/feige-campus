@@ -14,7 +14,7 @@
  */
 import Taro from '@tarojs/taro'
 import { createMedia, completeMediaUpload, uploadMediaBytes } from './content'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
 export type MediaRecord = Schemas['Media']

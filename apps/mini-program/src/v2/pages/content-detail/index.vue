@@ -34,14 +34,22 @@
     </view>
 
     <view v-else class="v2-detail__panel">
+      <!-- ═══════════════════════════════════════════════════════════
+           顶部壳（低代码可配区 / top shell slot）
+           —— 主帖卡：作者行/标题/正文/话题/投票/串文/媒体/动作行/统计/本人操作
+           —— 后续低代码化可整体替换为配置化卡片；本层业务逻辑保持不动
+           ═══════════════════════════════════════════════════════════ -->
       <view class="feige-card v2-detail__main">
         <!-- 主帖：Threads 式排版——作者行置顶（头像+粗昵称+灰时间+关注胶囊），正文白底黑字大号 -->
         <view class="v2-detail__author-row">
           <view class="v2-detail__author" @tap="openAuthorProfile">
-            <view class="feige-avatar feige-avatar--md">{{ authorInitial }}</view>
+            <view class="feige-avatar feige-avatar--md" :class="{ 'v2-detail__avatar--img': authorAvatarUrl }">
+              <image v-if="authorAvatarUrl" class="v2-detail__avatar-img" :src="authorAvatarUrl" mode="aspectFill" />
+              <template v-else>{{ authorInitial }}</template>
+            </view>
             <view class="v2-detail__author-main">
               <view class="v2-detail__author-id">
-                <text class="v2-detail__author-handle">{{ content?.author?.handle ?? '匿名' }}</text>
+                <text class="v2-detail__author-handle">{{ authorDisplayName }}</text>
                 <view v-if="content?.author?.verification === 'VERIFIED'" class="feige-i feige-i-verified-blue v2-detail__author-verified" />
               </view>
               <text class="v2-detail__author-sub">{{ relativeCreatedAt }}</text>
@@ -201,7 +209,13 @@
           <button class="feige-pill feige-pill--danger" @tap="confirmDelete">删除</button>
         </view>
       </view>
+      <!-- ═══════════════════════════════════════════════════════════
+           顶部壳 end
+           ═══════════════════════════════════════════════════════════ -->
 
+      <!-- ═══════════════════════════════════════════════════════════
+           业务芯（硬编码 / business core）：评论列表 —— 保持不动
+           ═══════════════════════════════════════════════════════════ -->
       <!-- 评论区：Threads 式流式列表（无边框卡），楼中楼为灰底圆角块 -->
       <view class="v2-detail__comments">
         <view class="v2-detail__comments-head">
@@ -222,12 +236,15 @@
         <view v-for="comment in comments" :id="`c-${comment.id}`" :key="comment.id" class="v2-detail__comment" :class="{ 'v2-detail__comment--expanded': expandedReplies[comment.id] }">
           <view class="v2-detail__comment-row" @longpress="openCommentMenu(comment)">
             <view class="v2-detail__comment-avatar-col feige-press" @tap="openCommenter(comment)">
-              <view class="feige-avatar feige-avatar--sm">{{ (comment.author?.handle ?? '匿').slice(0, 1).toUpperCase() }}</view>
+              <view class="feige-avatar feige-avatar--sm" :class="{ 'v2-detail__avatar--img': avatarUrlOf(comment.author) }">
+                <image v-if="avatarUrlOf(comment.author)" class="v2-detail__avatar-img" :src="avatarUrlOf(comment.author)!" mode="aspectFill" />
+                <template v-else>{{ avatarInitialOf(comment.author) }}</template>
+              </view>
             </view>
             <view class="v2-detail__comment-main">
               <!-- Threads 头部顺序（2026-10-07 实测）：昵称(常规字重，可点进主页) + 时间 + "· 作者"标 -->
               <view class="v2-detail__comment-head">
-                <text class="v2-detail__comment-author" @tap="openCommenter(comment)">{{ comment.author?.handle ?? '匿名' }}</text>
+                <text class="v2-detail__comment-author" @tap="openCommenter(comment)">{{ displayNameOf(comment.author) }}</text>
                 <text class="v2-detail__comment-time">{{ relativeTimeOf(comment.createdAt) }}</text>
                 <text v-if="isOpComment(comment)" class="v2-detail__comment-op">· 作者</text>
               </view>
@@ -301,11 +318,14 @@
           <view v-if="expandedReplies[comment.id]" class="v2-detail__replies-block">
             <view v-for="reply in repliesByComment[comment.id] ?? []" :key="reply.id" class="v2-detail__reply" @longpress.stop="openCommentMenu(reply)">
               <view class="v2-detail__reply-col">
-                <view class="feige-avatar v2-detail__reply-avatar feige-press" @tap="openCommenter(reply)">{{ (reply.author?.handle ?? '匿').slice(0, 1).toUpperCase() }}</view>
+                <view class="feige-avatar v2-detail__reply-avatar feige-press" :class="{ 'v2-detail__avatar--img': avatarUrlOf(reply.author) }" @tap="openCommenter(reply)">
+                  <image v-if="avatarUrlOf(reply.author)" class="v2-detail__avatar-img" :src="avatarUrlOf(reply.author)!" mode="aspectFill" />
+                  <template v-else>{{ avatarInitialOf(reply.author) }}</template>
+                </view>
               </view>
               <view class="v2-detail__reply-main">
                 <view class="v2-detail__reply-head">
-                  <text class="v2-detail__reply-author" @tap="openCommenter(reply)">{{ reply.author?.handle ?? '匿名' }}</text>
+                  <text class="v2-detail__reply-author" @tap="openCommenter(reply)">{{ displayNameOf(reply.author) }}</text>
                   <text class="v2-detail__comment-time">{{ relativeTimeOf(reply.createdAt) }}</text>
                   <text v-if="isOpComment(reply)" class="v2-detail__comment-op">· 作者</text>
                 </view>
@@ -379,6 +399,9 @@
         >{{ state === 'submitting' ? '加载中…' : '加载更多回复' }}</button>
       </view>
     </view>
+    <!-- ═══════════════════════════════════════════════════════════
+         业务芯 end（评论列表到此结束）
+         ═══════════════════════════════════════════════════════════ -->
 
 
     <!-- 本人编辑弹层：PATCH + expectedVersion 乐观锁；409 提示刷新 -->
@@ -406,6 +429,10 @@
       </view>
     </view>
 
+    <!-- ═══════════════════════════════════════════════════════════
+         底部壳（低代码可配区 / bottom shell slot）：固定底部输入栏
+         —— 胶囊"添加回复"入口 + 回复目标指示；后续低代码化可整体替换
+         ═══════════════════════════════════════════════════════════ -->
     <!-- Threads 式底部：胶囊"添加回复"输入栏 + 分隔 + 图标操作行，合一个固定底栏；
          H5 端需抬高避让全局底栏（#h5-bottomnav z-index 更高，bottom:0 会被整条盖住） -->
     <view class="v2-detail__bottombar" :class="{ 'v2-detail__bottombar--h5nav': !feigeWeappRuntime }">
@@ -420,6 +447,9 @@
         <text class="v2-detail__replytarget-cancel" @tap="cancelReply">取消</text>
       </view>
     </view>
+    <!-- ═══════════════════════════════════════════════════════════
+         底部壳 end
+         ═══════════════════════════════════════════════════════════ -->
 
     <!-- 回复弹窗（Threads 式全屏 modal）：顶栏 取消|回复|发布 + 作者行 + 大输入区 + emoji -->
     <view v-if="replySheetVisible" class="v2-detail__sheet-mask">
@@ -444,6 +474,17 @@
             class="v2-detail__replytarget-cancel"
             @tap="cancelReply"
           >取消回复目标</text>
+        </view>
+        <!-- 匿名评论开关（与发帖页高级选项同一 checkbox 口径）：只影响展示，治理路径仍可追溯。
+             主评论与楼中楼回复共用本抽屉，开关对二者同时生效。 -->
+        <view class="v2-detail__anon-row feige-press" @tap="composerAnonymous = !composerAnonymous">
+          <view class="v2-detail__anon-main">
+            <text class="v2-detail__anon-label">匿名评论</text>
+            <text class="v2-detail__anon-hint">昵称与头像对其他同学隐藏</text>
+          </view>
+          <view class="v2-detail__checkbox" :class="{ 'v2-detail__checkbox--on': composerAnonymous }">
+            <view v-if="composerAnonymous" class="v2-detail__checkbox-check" />
+          </view>
         </view>
         <textarea
           v-model="composerDraft"
@@ -690,7 +731,51 @@ const createdAtText = computed(() => formatDateTime(content.value?.createdAt))
 
 /** 作者行下方灰字：与全局同一 Threads 口径（shared relativeTimeCn），不再维护本地副本。 */
 const relativeCreatedAt = computed(() => relativeTimeOf(content.value?.createdAt))
-const authorInitial = computed(() => (content.value?.author?.handle || '匿').slice(0, 1).toUpperCase())
+
+/**
+ * 匿名身份展示层（2026-10-14 改版）：随机网名/预设头像都由后端词库生成后随作者快照下发，
+ * 前端绝不自行拼接网名或随机头像。匿名作者外观与正常用户一致（昵称+头像，无"匿"角标），
+ * 仅靠 authorId 是别名这一事实保持"不可点主页"。
+ */
+type AuthorLike = {
+  handle?: string
+  anonymous?: boolean
+  masked?: boolean
+  anonymousName?: string
+  anonymousAvatar?: string
+  authorId?: string
+  verification?: string
+  avatarUrl?: string
+} | null | undefined
+
+/** 匿名或脱敏作者：authorId 是别名，不提供主页/关注/私信入口（与 authorInteractable 同口径）。 */
+function isAnonymousAuthor(author?: AuthorLike): boolean {
+  return Boolean(author && (author.anonymous || author.masked))
+}
+
+/** 展示名：匿名作者优先用后端随机网名（anonymousName），缺失回落 handle，再回落占位文案。 */
+function displayNameOf(author?: AuthorLike): string {
+  if (!author) return '匿名同学'
+  if (author.anonymous || author.masked) return author.anonymousName || author.handle || '匿名同学'
+  return author.handle || '校园同学'
+}
+
+/** 头像图片：匿名作者用后端预设头像（anonymousAvatar）；无图/正常用户回落首字母头像。 */
+function avatarUrlOf(author?: AuthorLike): string | undefined {
+  if (!author) return undefined
+  if (author.anonymous || author.masked) return author.anonymousAvatar || undefined
+  return undefined
+}
+
+/** 首字母兜底：匿名作者无预设头像时用"匿"占位，正常用户用 handle 首字。 */
+function avatarInitialOf(author?: AuthorLike): string {
+  if (!author || author.anonymous || author.masked) return '匿'
+  return (author.handle || '同').slice(0, 1).toUpperCase()
+}
+
+const authorInitial = computed(() => avatarInitialOf(content.value?.author))
+const authorDisplayName = computed(() => displayNameOf(content.value?.author))
+const authorAvatarUrl = computed(() => avatarUrlOf(content.value?.author))
 
 /** 底部回复条占位（Threads 实测"回复{作者名}..."口径）：作者可展示时带名，否则通用文案。 */
 const replyBarPlaceholder = computed(() => {
@@ -1357,6 +1442,8 @@ const commentSubmitting = ref(false)
 const replySheetVisible = ref(false)
 /** 弹窗内草稿：目标为主评论时提交走 submitComment，为楼中楼时走 submitReply。 */
 const composerDraft = ref('')
+/** 匿名评论开关：主评论与楼中楼共用；关闭抽屉后复位为 false，下一条默认非匿名。 */
+const composerAnonymous = ref(false)
 const submittingLabel = computed(() => replySubmitting.value ? '回复中…' : commentSubmitting.value ? '发表中…' : (replyTarget.value ? '回复' : '发布'))
 
 function openReplySheet(comment: { id: string; author?: { handle?: string } | null }): void {
@@ -1390,6 +1477,7 @@ function focusComposer(): void {
 function closeReplySheet(): void {
   replySheetVisible.value = false
   composerDraft.value = ''
+  composerAnonymous.value = false
   commentError.value = ''
   replyError.value = ''
 }
@@ -1710,7 +1798,7 @@ async function submitComment(): Promise<void> {
   }
   commentSubmitting.value = true
   commentError.value = ''
-  const payload = { body, anonymous: false, ...(composerMediaIds.value ? { mediaIds: composerMediaIds.value } : {}) }
+  const payload = { body, anonymous: composerAnonymous.value, ...(composerMediaIds.value ? { mediaIds: composerMediaIds.value } : {}) }
   const snapshot = JSON.stringify(payload)
   commentIdempotencyKey = idempotencyKeyFor(commentIdempotencyKey, snapshot, commentPayloadSnapshot)
   commentPayloadSnapshot = snapshot
@@ -1752,7 +1840,7 @@ async function submitReply(): Promise<void> {
   }
   replySubmitting.value = true
   replyError.value = ''
-  const payload = { body, anonymous: false, ...(composerMediaIds.value ? { mediaIds: composerMediaIds.value } : {}) }
+  const payload = { body, anonymous: composerAnonymous.value, ...(composerMediaIds.value ? { mediaIds: composerMediaIds.value } : {}) }
   const snapshot = JSON.stringify({ ...payload, parent: target.commentId })
   replyIdempotencyKey = idempotencyKeyFor(replyIdempotencyKey, snapshot, replyPayloadSnapshot)
   replyPayloadSnapshot = snapshot
@@ -2486,6 +2574,32 @@ onMounted(() => {
 .v2-detail__sheet-author-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2rpx; }
 .v2-detail__sheet-author-name { font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
 .v2-detail__sheet-author-sub { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+
+/* 匿名评论开关（与发帖页高级选项同一 checkbox 口径，仅影响展示） */
+.v2-detail__anon-row {
+  display: flex; align-items: center; gap: 20rpx;
+  padding: 20rpx 0; flex-shrink: 0;
+  border-bottom: 1rpx solid var(--feige-border);
+}
+.v2-detail__anon-main { flex: 1; display: flex; flex-direction: column; gap: 6rpx; }
+.v2-detail__anon-label { font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
+.v2-detail__anon-hint { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+.v2-detail__checkbox {
+  width: 40rpx; height: 40rpx; border-radius: 12rpx; box-sizing: border-box;
+  border: 2rpx solid var(--feige-border-strong); background: var(--feige-surface);
+  display: flex; align-items: center; justify-content: center;
+}
+.v2-detail__checkbox--on { background: var(--feige-text); border-color: transparent; }
+.v2-detail__checkbox-check {
+  width: 20rpx; height: 12rpx;
+  border-left: 4rpx solid var(--feige-bg);
+  border-bottom: 4rpx solid var(--feige-bg);
+  transform: rotate(-45deg); margin-top: -4rpx;
+}
+
+/* 头像图片（匿名预设头像）：裁圆填满；无图时 feige-avatar 仍渲染首字母 */
+.v2-detail__avatar--img { overflow: hidden; padding: 0; }
+.v2-detail__avatar-img { width: 100%; height: 100%; border-radius: 50%; }
 .v2-detail__sheet-post {
   margin: 0; padding: 0 44rpx; height: 68rpx; line-height: 68rpx;
   /* Threads composer 口径：主行动键 CTA 蓝；禁用态灰底灰字（与发帖页发布键同一口径） */

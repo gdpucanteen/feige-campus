@@ -1,10 +1,14 @@
 <template>
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="lowcode-page">
-    <view v-if="status === 'loading'" class="lowcode-page__state">加载中…</view>
+    <view v-if="status === 'loading'" class="lowcode-page__state">
+      <view class="feige-spinner" />
+      <text class="lowcode-page__state-copy">加载中…</text>
+    </view>
 
     <view v-else-if="status === 'fallback-safe'" class="lowcode-page__state lowcode-page__state--fallback">
-      <text>页面暂时无法加载，请稍后重试</text>
+      <text class="lowcode-page__state-title">页面暂时无法加载</text>
+      <text class="lowcode-page__state-copy">请稍后下拉刷新重试</text>
     </view>
 
     <template v-else>
@@ -102,34 +106,42 @@ useDidShow(() => {
 <style>
 .lowcode-page {
   min-height: 100vh;
-  padding: 24rpx;
-  background: var(--feige-bg, #f4f4f7);
+  padding: 28rpx;
+  padding-bottom: calc(28rpx + env(safe-area-inset-bottom));
+  background: var(--feige-bg);
   box-sizing: border-box;
 }
 .lowcode-page__state {
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 20rpx;
   min-height: 40vh;
-  color: var(--feige-text-secondary, #5b6472);
-  font-size: calc(28rpx * var(--feige-font-scale, 1));
+  text-align: center;
 }
-.lowcode-page__state--fallback {
-  flex-direction: column;
+.lowcode-page__state-title {
+  font-size: calc(31rpx * var(--feige-font-scale, 1));
+  font-weight: 700;
+  color: var(--feige-text);
+}
+.lowcode-page__state-copy {
+  font-size: calc(25rpx * var(--feige-font-scale, 1));
+  color: var(--feige-text-tertiary);
 }
 .lowcode-page__stale {
   padding: 14rpx 22rpx;
-  border-radius: 14rpx;
-  background: var(--feige-warning-bg, #fffbeb);
-  color: var(--feige-warning, #b45309);
+  border-radius: var(--feige-radius-md);
+  background: var(--feige-warning-bg);
+  color: var(--feige-warning);
   font-size: calc(24rpx * var(--feige-font-scale, 1));
   margin-bottom: 16rpx;
 }
 .lowcode-page__data-errors {
   padding: 14rpx 22rpx;
-  border-radius: 14rpx;
-  background: var(--feige-danger-bg, #fef2f2);
-  color: var(--feige-danger, #dc2626);
+  border-radius: var(--feige-radius-md);
+  background: var(--feige-danger-bg);
+  color: var(--feige-danger);
   font-size: calc(24rpx * var(--feige-font-scale, 1));
   margin-bottom: 16rpx;
   display: flex;

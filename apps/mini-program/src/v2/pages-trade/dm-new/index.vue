@@ -1,6 +1,7 @@
 <template>
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-dm-new">
+    <!-- ══════ 顶部壳（低代码可配区） start ══════ -->
     <!-- Threads 新消息页头（2026-10-08 实测）：返回在原生导航，页内 = 收件人搜索 + 推荐列表 -->
     <view class="v2-dm-new__search">
       <text class="v2-dm-new__label">收件人：</text>
@@ -12,12 +13,16 @@
         @input="onKeywordInput"
       />
     </view>
+    <!-- ══════ 顶部壳 end ══════ -->
 
+    <!-- ══════ 业务芯（硬编码） start ══════ -->
     <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>搜索中…</text></view>
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="search" />
 
     <view v-else-if="state === 'empty'" class="feige-phase">
+      <view class="feige-empty__icon"><view class="feige-i feige-i-user-gray v2-dm-new__empty-glyph" /></view>
       <text class="feige-empty__title">{{ keyword.trim() ? '没有匹配的同学' : '输入名字，发起聊天' }}</text>
+      <text class="feige-empty__copy">{{ keyword.trim() ? '换个名字关键词再试试' : '搜索本校同学的昵称，选中即可发起私信' }}</text>
     </view>
 
     <view v-else class="v2-dm-new__list">
@@ -31,12 +36,13 @@
         <view class="v2-dm-new__main">
           <text class="v2-dm-new__handle">{{ user.handle }}</text>
         </view>
-        <view class="feige-pill v2-dm-new__action"><text>发消息</text></view>
+        <view class="feige-pill v2-dm-new__action v2-dm-new__action--cta"><text>发消息</text></view>
       </view>
       <view v-if="hasMore" class="feige-more" @tap="search">加载更多</view>
     </view>
 
     <text v-if="openError" class="v2-dm-new__error">{{ openError }}</text>
+    <!-- ══════ 业务芯 end ══════ -->
   </view>
 </template>
 
@@ -176,10 +182,11 @@ defineExpose({
     box-sizing: border-box;
   }
   &__list { display: flex; flex-direction: column; }
+  &__empty-glyph { width: 48rpx; height: 48rpx; opacity: 0.8; }
   &__item {
     display: flex; align-items: center; gap: 20rpx;
     padding: 24rpx 4rpx;
-    border-bottom: 1rpx solid var(--feige-border);
+    border-bottom: 1rpx solid var(--feige-hairline);
     &:last-child { border-bottom: 0; }
   }
   &__main { flex: 1; min-width: 0; }
@@ -190,7 +197,13 @@ defineExpose({
     font-weight: 600;
     color: var(--feige-text);
   }
+  /* 行内主行动「发消息」= CTA 蓝胶囊 */
   &__action { flex-shrink: 0; }
+  &__action--cta.feige-pill {
+    background: var(--feige-cta);
+    color: #ffffff;
+    text { color: #ffffff; }
+  }
   &__error {
     display: block;
     padding: 16rpx 8rpx;

@@ -1,14 +1,23 @@
 <template>
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-chat feige-page" :class="{ 'v2-chat--h5nav': !feigeWeappRuntime }">
-  <!-- Threads 会话页头（2026-10-08 实测）：头像+昵称+右上 ⋯；返回由原生导航栏承担 -->
+  <!-- ═══════════════════════════════════════════════════════════
+       顶部壳（低代码可配区 / top shell slot）：聊天栏
+       —— 返回 + 对方昵称 + ⋯ 菜单入口；后续低代码化可整体替换
+       ═══════════════════════════════════════════════════════════ -->
+  <!-- Threads 会话页头（统一顶栏口径）：左返回箭头 + 中间对方昵称(32rpx/700) + 右 ⋯ 操作钮 -->
   <view class="v2-chat__header">
-    <view class="feige-avatar feige-avatar--sm v2-chat__header-avatar">{{ peerInitial }}</view>
+    <view class="v2-chat__back feige-press" aria-label="返回" @tap="goBack">
+      <view class="feige-i feige-i-chevron-gray v2-chat__back-icon" />
+    </view>
     <text class="v2-chat__header-name">{{ peerHandle || '私信' }}</text>
     <view class="v2-chat__more feige-press" aria-label="会话菜单" @tap="menuOpen = true">
       <view class="feige-i feige-i-more-gray v2-chat__more-icon" />
     </view>
   </view>
+  <!-- ═══════════════════════════════════════════════════════════
+       顶部壳 end
+       ═══════════════════════════════════════════════════════════ -->
 
   <!-- 通道状态如实展示：WS 已连接 = 实时推送在线（条收起）；未连接 = 15 秒 REST 轮询兜底 -->
   <view v-if="channelState !== 'open'" class="v2-chat__offline">
@@ -21,6 +30,9 @@
 
     <!-- empty（无历史消息）与 success 共用会话面板：空会话也要能发第一条消息 -->
     <view v-else class="v2-chat__panel">
+      <!-- ═══════════════════════════════════════════════════════════
+           业务芯（硬编码 / business core）：消息流 —— 保持不动
+           ═══════════════════════════════════════════════════════════ -->
       <view class="v2-chat__messages">
         <!-- 对方名片卡（Threads 会话页顶部居中卡，2026-10-08 实测）：头像/昵称/粉丝数/互关文案
              + 查看主页/关注按钮。数据来自关系聚合端点（following 初始态/互关/真实粉丝数），
@@ -41,7 +53,7 @@
             </view>
           </view>
         </view>
-        <view v-if="hasEarlier" class="v2-chat__earlier" @tap="loadEarlier">
+        <view v-if="hasEarlier" class="v2-chat__earlier feige-press" @tap="loadEarlier">
           <text>{{ loadingEarlier ? '加载中…' : '查看更早的消息' }}</text>
         </view>
         <view v-if="messages.length === 0" class="v2-chat__empty">会话暂无消息，打个招呼吧</view>
@@ -67,7 +79,8 @@
               </view>
               <view v-if="isSelf(row.message) && !row.message.recalled" class="v2-chat__meta">
                 <text class="v2-chat__time-mini">{{ timeOf(row.message) }}</text>
-                <text class="v2-chat__read" :class="{ 'v2-chat__read--on': isRead(row.message) }">{{ isRead(row.message) ? '已读' : '未读' }}</text>
+                <text v-if="isRead(row.message)" class="v2-chat__read v2-chat__read--on">已读</text>
+                <view v-else class="v2-chat__unread-dot" aria-label="未读" />
               </view>
               <view v-else-if="!row.message.recalled" class="v2-chat__meta">
                 <text class="v2-chat__time-mini">{{ timeOf(row.message) }}</text>
@@ -76,7 +89,14 @@
           </view>
         </template>
       </view>
+      <!-- ═══════════════════════════════════════════════════════════
+           业务芯 end（消息流到此结束）
+           ═══════════════════════════════════════════════════════════ -->
 
+      <!-- ═══════════════════════════════════════════════════════════
+           底部壳（低代码可配区 / bottom shell slot）：输入栏
+           —— 表情选择 + 输入框 + 红心快捷键 + 发送钮 + 锁定条；后续低代码化可整体替换
+           ═══════════════════════════════════════════════════════════ -->
       <feige-emoji-picker v-if="emojiOpen" @insert="(face) => (draft += face)" @backspace="draft = draft.slice(0, -1)" />
 
       <!-- 拉黑态（Threads/IG 口径）：双向 DM 禁发由服务端强制，输入位如实呈现锁定条 -->
@@ -123,6 +143,9 @@
         </view>
         <text v-if="sendError" class="v2-chat__error">{{ sendError }}</text>
       </template>
+      <!-- ═══════════════════════════════════════════════════════════
+           底部壳 end
+           ═══════════════════════════════════════════════════════════ -->
       <!-- 滚动锚：新消息/发送后滚到列表底部（Threads 会话贴底口径） -->
       <view class="v2-chat__end" />
     </view>
@@ -156,7 +179,7 @@ import { useFontScale } from '../../shared/theme'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import Taro, { usePullDownRefresh } from '@tarojs/taro'
 import { V2ApiError } from '../../services/api/client'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 type Schemas = components['schemas']
 import { currentAccessToken, V2_BASE_URL } from '../../services/api/client'
 import { dmMessagesPager, getUserRelationship, listBlockedUsers, listDmConversations, listUserRestricts, markDmMessageRead, recallDmMessage, reportUser, sendDmMessage, setFollow, setUserBlocked, setUserRestricted } from '../../services/api/content'
@@ -420,6 +443,11 @@ const conversationId = computed(() => {
 
 function isSelf(message: LocalDmMessage): boolean {
   return message.senderUserId === selfUserId.value
+}
+
+/** 统一顶栏左返回：优先回退到上一页，页面栈为空时回消息 tab。 */
+function goBack(): void {
+  Taro.navigateBack().catch(() => Taro.switchTab({ url: '/v2/pages/dm-list/index' }))
 }
 
 /**
@@ -965,17 +993,21 @@ usePullDownRefresh(() => {
     text-align: center;
   }
   &__panel { flex: 1; display: flex; flex-direction: column; }
-  /* 会话页头（Threads 会话页同构，2026-10-08 实测）：头像+昵称+右上圆形 ⋯ 钮；
-     返回键在原生导航栏，页内头部只承载身份与菜单 */
+  /* 统一顶栏（与 wallet/topics 子页同构）：左返回箭头 + 中间昵称(32rpx/700) + 右 ⋯ 钮，左右边距 28rpx */
   &__header {
-    display: flex; align-items: center; gap: 16rpx;
-    padding: 16rpx 28rpx 4rpx;
+    display: flex; align-items: center; gap: 12rpx;
+    padding: calc(env(safe-area-inset-top, 0px) + 20rpx) 28rpx 16rpx;
   }
-  &__header-avatar { flex-shrink: 0; }
+  &__back {
+    width: 64rpx; height: 64rpx; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center;
+    margin-left: -12rpx;
+  }
+  &__back-icon { width: 40rpx; height: 40rpx; transform: rotate(180deg); }
   &__header-name {
     flex: 1; min-width: 0;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-    font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text);
+    font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text);
   }
   &__more {
     width: 64rpx; height: 64rpx; flex-shrink: 0;
@@ -1002,11 +1034,8 @@ usePullDownRefresh(() => {
   &__card-action-icon { width: 40rpx; height: 40rpx; }
   &__time {
     align-self: center;
-    margin: 12rpx 0 4rpx;
-    padding: 6rpx 22rpx;
-    background: var(--feige-surface-muted);
-    border-radius: var(--feige-radius-full);
-    text { color: var(--feige-text-tertiary); font-size: calc(26rpx * var(--feige-font-scale, 1)); }
+    margin: 16rpx 0 8rpx;
+    text { color: var(--feige-text-tertiary); font-size: calc(22rpx * var(--feige-font-scale, 1)); }
   }
   &__bubble-row {
     display: flex;
@@ -1038,19 +1067,27 @@ usePullDownRefresh(() => {
   &__time-mini { color: var(--feige-text-tertiary); font-size: calc(20rpx * var(--feige-font-scale, 1)); font-variant-numeric: tabular-nums; }
   &__read { color: var(--feige-text-tertiary); font-size: calc(20rpx * var(--feige-font-scale, 1)); }
   &__read--on { color: var(--feige-primary); }
+  /* 未读小红点（自己发出、对方未读）：替代旧"未读"灰字 */
+  &__unread-dot {
+    width: 12rpx; height: 12rpx; border-radius: 50%;
+    background: var(--feige-danger);
+  }
   &__bubble {
     background: var(--feige-surface-muted);
     border: 0;
-    /* Threads DM 气泡（2026-10-08 实测）：统一 18px 圆角（无尾巴角）、15px 字、8×12px 内边距，
-       双方都以"比底色高一阶的中性灰"区分（dark 我方 #343434 / 对方 #262626），
-       映射到令牌：我方 = --feige-border-strong（#dbdbdb/#363636），对方 = --feige-surface-muted */
-    border-radius: 36rpx;
+    /* Threads 气泡：其余角 16rpx 大圆角，靠发送方一侧的顶角小圆角(4rpx)——
+       对方(左)左上小角，自己(右)右上小角 */
+    border-radius: 4rpx 16rpx 16rpx 16rpx;
     padding: 16rpx 24rpx;
     font-size: calc(30rpx * var(--feige-font-scale, 1));
     color: var(--feige-text);
     line-height: 1.5;
     word-break: break-word;
-    &--self { background: var(--feige-border-strong); }
+    &--self {
+      background: var(--feige-cta);
+      color: #ffffff;
+      border-radius: 16rpx 4rpx 16rpx 16rpx;
+    }
     &--recalled { background: transparent; color: var(--feige-text-tertiary); border: 0; box-shadow: none; }
   }
   &__empty { text-align: center; color: var(--feige-text-tertiary); font-size: calc(26rpx * var(--feige-font-scale, 1)); padding: 56rpx 0; }
@@ -1097,12 +1134,13 @@ usePullDownRefresh(() => {
   }
   &__send {
     display: flex; align-items: center; justify-content: center;
-    width: 68rpx; height: 68rpx; flex-shrink: 0;
-    padding: 0; margin: 0;
-    background: var(--feige-text); color: var(--feige-bg);
-    border: 0; border-radius: 50%;
+    height: 64rpx; padding: 0 30rpx; flex-shrink: 0;
+    margin: 0;
+    background: var(--feige-cta); color: #ffffff;
+    border: 0; border-radius: var(--feige-radius-full);
     &::after { border: 0; }
     &[disabled] { opacity: 0.35; }
+    &:active { transform: scale(0.98); }
   }
   &__send-icon { width: 30rpx; height: 30rpx; }
   /* 陌生人首条门槛锁定条（Threads/IG 口径）：与输入胶囊同形，占位其位置 */

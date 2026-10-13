@@ -3,7 +3,7 @@
  * Asset IDs are resolved through the V2 media download-url contract; callers never
  * manufacture CDN URLs and failures are surfaced as an empty source.
  */
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 import { getMediaDownloadUrl } from './content'
 import { apiClient, type RequestOptions } from './client'
 

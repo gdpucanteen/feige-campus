@@ -1,6 +1,9 @@
 <template>
+  <!-- ══════ 顶部壳（低代码可配区） start ══════ -->
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
+  <!-- ══════ 顶部壳 end ══════ -->
   <view class="v2-settings">
+    <!-- ══════ 业务芯（硬编码） start ══════ -->
     <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>加载中…</text></view>
 
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
@@ -12,7 +15,7 @@
         <view
           v-for="option in DM_OPTIONS"
           :key="option.value"
-          class="v2-settings__option"
+          class="v2-settings__option feige-press"
           :class="{ 'v2-settings__option--active': form.directMessagePolicy === option.value }"
           @tap="() => (form.directMessagePolicy = option.value)"
         >
@@ -36,7 +39,7 @@
           <view
             v-for="option in THEME_OPTIONS"
             :key="option.value"
-            class="v2-settings__theme-option"
+            class="v2-settings__theme-option feige-press"
             :class="{ 'v2-settings__theme-option--active': mode === option.value }"
             @tap="chooseTheme(option.value)"
           >
@@ -66,7 +69,7 @@
           <view
             v-for="option in FONT_OPTIONS"
             :key="option.value"
-            class="v2-settings__font-option"
+            class="v2-settings__font-option feige-press"
             :class="{ 'v2-settings__font-option--active': fontScale === option.value }"
             @tap="chooseFont(option.value)"
           >
@@ -81,7 +84,7 @@
         <view
           v-for="toggle in TOGGLES"
           :key="toggle.key"
-          class="v2-settings__switch-row"
+          class="v2-settings__switch-row feige-press"
           @tap="() => (form[toggle.key] = !form[toggle.key])"
         >
           <view class="v2-settings__option-main">
@@ -109,7 +112,7 @@
           <view
             v-for="kind in NOTIFICATION_KINDS"
             :key="kind.value"
-            class="v2-settings__switch-row"
+            class="v2-settings__switch-row feige-press"
             @tap="() => toggleNotificationKind(kind.value)"
           >
             <view class="v2-settings__option-main">
@@ -121,12 +124,15 @@
           </view>
         </template>
       </view>
+      <!-- ══════ 业务芯 end ══════ -->
 
-      <button class="v2-settings__save" :disabled="phase === 'submitting'" @tap="save">
+      <!-- ══════ 底部壳（低代码可配区） start ══════ -->
+      <button class="v2-settings__save feige-press" :disabled="phase === 'submitting'" @tap="save">
         {{ phase === 'submitting' ? '保存中…' : '保存设置' }}
       </button>
       <text v-if="saveError" class="v2-settings__save-error">{{ saveError }}</text>
       <text v-else-if="savedAt" class="v2-settings__saved">已保存 · {{ formatDateTime(savedAt) }}</text>
+      <!-- ══════ 底部壳 end ══════ -->
     </view>
   </view>
 </template>
@@ -355,31 +361,31 @@ onMounted(() => {
   min-height: 100vh;
   background: var(--feige-bg);
   color: var(--feige-text);
+  padding-bottom: calc(48rpx + env(safe-area-inset-bottom));
 
   &__phase { padding: 160rpx 0; text-align: center; color: var(--feige-text-secondary); &--error { color: var(--feige-danger); } }
-  &__body { padding: 24rpx; display: flex; flex-direction: column; gap: 20rpx; }
+  &__body { padding: 24rpx 28rpx 0; display: flex; flex-direction: column; gap: 32rpx; }
   &__card {
-    background: var(--feige-surface);
-    border: 1rpx solid var(--feige-border);
-    border-radius: var(--feige-radius-md);
-    box-shadow: var(--feige-shadow-soft);
-    padding: 24rpx;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    padding: 8rpx 0;
     display: flex;
     flex-direction: column;
     gap: 8rpx;
   }
-  &__card-heading { display: flex; align-items: flex-start; gap: 16rpx; }
-  &__card-title { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); margin-bottom: 8rpx; }
-  &__theme-state { flex-shrink: 0; color: var(--feige-text-secondary); font-size: calc(22rpx * var(--feige-font-scale, 1)); padding-top: 4rpx; }
+  &__card-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16rpx; }
+  &__card-title { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); margin-bottom: 8rpx; }
+  &__theme-state { flex-shrink: 0; color: var(--feige-text-secondary); font-size: calc(22rpx * var(--feige-font-scale, 1)); padding-top: 6rpx; }
   &__option {
     display: flex;
     align-items: center;
     gap: 16rpx;
-    padding: 16rpx;
-    border-radius: 12rpx;
-    border: 2rpx solid transparent;
+    padding: 18rpx 16rpx;
+    border-radius: var(--feige-radius-md);
+    border: 0;
     &--active {
-      border-color: var(--feige-accent);
       background: var(--feige-surface-muted);
     }
   }
@@ -392,10 +398,10 @@ onMounted(() => {
     flex: 1;
     min-width: 0;
     padding: 12rpx;
-    border-radius: var(--feige-radius-sm);
-    border: 2rpx solid transparent;
+    border-radius: var(--feige-radius-md);
+    border: 0;
     background: var(--feige-surface-muted);
-    &--active { border-color: var(--feige-accent); }
+    &--active { background: var(--feige-surface-muted); box-shadow: inset 0 0 0 2rpx var(--feige-text); }
   }
   &__theme-preview {
     height: 96rpx;
@@ -404,12 +410,12 @@ onMounted(() => {
     display: flex;
     flex-direction: column;
     gap: 8rpx;
-    background: #f7f7f8;
-    &--dark { background: #151518; }
-    &--system { background: linear-gradient(135deg, #f7f7f8 0 50%, #151518 50% 100%); }
+    background: rgba(0, 0, 0, 0.05);
+    &--dark { background: rgba(0, 0, 0, 0.85); }
+    &--system { background: linear-gradient(135deg, rgba(0, 0, 0, 0.05) 0 50%, rgba(0, 0, 0, 0.85) 50% 100%); }
   }
-  &__preview-bar { width: 42rpx; height: 10rpx; border-radius: 999rpx; background: #a4a4aa; }
-  &__preview-line { width: 58%; height: 8rpx; border-radius: 999rpx; background: #a4a4aa; opacity: .65; &--long { width: 82%; opacity: .9; } }
+  &__preview-bar { width: 42rpx; height: 10rpx; border-radius: 999rpx; background: rgba(128, 128, 128, 0.6); }
+  &__preview-line { width: 58%; height: 8rpx; border-radius: 999rpx; background: rgba(128, 128, 128, 0.5); opacity: .65; &--long { width: 82%; opacity: .9; } }
   &__theme-label-row { display: flex; align-items: flex-start; gap: 6rpx; margin-top: 10rpx; }
   &__theme-label { flex: 1; min-width: 0; color: var(--feige-text); font-size: calc(24rpx * var(--feige-font-scale, 1)); white-space: nowrap; }
   &__font-options { display: flex; gap: 12rpx; margin-top: 8rpx; }
@@ -417,14 +423,14 @@ onMounted(() => {
     flex: 1;
     min-width: 0;
     padding: 16rpx 4rpx 12rpx;
-    border-radius: var(--feige-radius-sm);
-    border: 2rpx solid transparent;
+    border-radius: var(--feige-radius-md);
+    border: 0;
     background: var(--feige-surface-muted);
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 8rpx;
-    &--active { border-color: var(--feige-accent); }
+    &--active { box-shadow: inset 0 0 0 2rpx var(--feige-text); }
   }
   &__font-sample { color: var(--feige-text); font-weight: 600; line-height: 1.2; }
   &__pref-state { text-align: center; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); padding: 8rpx 0;
@@ -434,8 +440,8 @@ onMounted(() => {
     display: flex;
     align-items: center;
     gap: 16rpx;
-    padding: 16rpx 0;
-    border-bottom: 2rpx solid var(--feige-border);
+    padding: 18rpx 0;
+    border-bottom: 1rpx solid var(--feige-hairline);
     &:last-child { border-bottom: none; }
   }
   &__switch {
@@ -448,28 +454,29 @@ onMounted(() => {
     flex-shrink: 0;
     transition: background-color 180ms ease;
   }
-  &__switch--on { background: var(--feige-primary); }
+  &__switch--on { background: var(--feige-cta); }
   &__switch-knob {
     width: 42rpx;
     height: 42rpx;
     border-radius: 50%;
     background: #ffffff;
-    box-shadow: 0 2rpx 6rpx rgba(16, 24, 40, 0.25);
+    box-shadow: 0 2rpx 6rpx rgba(0, 0, 0, 0.2);
     transition: transform 180ms var(--feige-ease, ease);
   }
   &__switch--on &__switch-knob { transform: translateX(38rpx); }
   &__save {
-    height: 92rpx;
-    line-height: 92rpx;
-    background: var(--feige-text);
-    color: var(--feige-bg);
+    height: 84rpx;
+    line-height: 84rpx;
+    background: var(--feige-cta);
+    color: #ffffff;
     border: 0;
-    border-radius: var(--feige-radius-lg);
-    font-size: calc(30rpx * var(--feige-font-scale, 1));
+    border-radius: var(--feige-radius-full);
+    font-size: calc(28rpx * var(--feige-font-scale, 1));
     font-weight: 600;
+    margin-top: 8rpx;
     &::after { border: 0; }
-    &:active { transform: scale(0.98); }
-    &[disabled] { opacity: 0.45; }
+    &:active { transform: scale(0.98); background: var(--feige-cta-press); }
+    &[disabled] { opacity: 0.45; background: var(--feige-cta); color: #ffffff; }
   }
   &__save-error { text-align: center; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
   &__saved { text-align: center; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }

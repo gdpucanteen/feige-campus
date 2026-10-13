@@ -1,5 +1,6 @@
 <template>
   <view class="v2-follows feige-page">
+    <!-- ══════ 顶部壳（低代码可配区） start ══════ -->
     <view class="v2-follows__tabs">
       <text
         class="v2-follows__tab"
@@ -12,7 +13,9 @@
         @tap="switchRelation('FOLLOWERS')"
       >粉丝</text>
     </view>
+    <!-- ══════ 顶部壳 end ══════ -->
 
+    <!-- ══════ 业务芯（硬编码） start ══════ -->
     <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>加载中…</text></view>
 
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
@@ -20,10 +23,11 @@
     <view v-else-if="items.length === 0" class="feige-phase">
       <view class="feige-empty__icon"><view class="feige-i feige-i-user-indigo v2-follows__empty-glyph" /></view>
       <text class="feige-empty__title">{{ relation === 'FOLLOWING' ? '还没有关注任何人' : '还没有粉丝' }}</text>
+      <text class="feige-empty__copy">{{ relation === 'FOLLOWING' ? '你关注的同学会出现在这里' : '关注你的同学会出现在这里' }}</text>
     </view>
 
     <view v-else class="v2-follows__list">
-      <view v-for="entry in items" :key="entry.userId" class="v2-follows__row" @tap="openProfile(entry.userId)">
+      <view v-for="entry in items" :key="entry.userId" class="v2-follows__row feige-press" @tap="openProfile(entry.userId)">
         <view class="feige-avatar feige-avatar--md">{{ (entry.handle || '?').slice(0, 1).toUpperCase() }}</view>
         <view class="v2-follows__main">
           <view class="v2-follows__name-row">
@@ -44,6 +48,7 @@
       <view v-else-if="hasMore" class="feige-more" @tap="loadMore">加载更多</view>
       <view v-else-if="items.length > 0" class="feige-more feige-more--end">没有更多了</view>
     </view>
+    <!-- ══════ 业务芯 end ══════ -->
   </view>
 </template>
 
@@ -57,7 +62,7 @@
 import { computed, onMounted, ref } from 'vue'
 import Taro, { useReachBottom } from '@tarojs/taro'
 import { listFollows, setFollow } from '../../services/api/content'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 import { me } from '../../services/api/identity'
 
 type Follow = components['schemas']['Follow']
@@ -189,18 +194,22 @@ onMounted(() => {
 .v2-follows {
   min-height: 100vh;
   background: var(--feige-bg);
+  color: var(--feige-text);
+  box-sizing: border-box;
+  padding-bottom: calc(env(safe-area-inset-bottom) + 24rpx);
   &__empty-glyph { width: 48rpx; height: 48rpx; opacity: 0.8; }
   &__tabs {
-    display: flex; gap: 40rpx; padding: 20rpx 32rpx 12rpx;
-    border-bottom: 1rpx solid var(--feige-border);
+    display: flex; gap: 40rpx; padding: 20rpx 28rpx 12rpx;
+    border-bottom: 1rpx solid var(--feige-hairline);
   }
   &__tab { color: var(--feige-text-tertiary); font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600; }
   &__tab--active { color: var(--feige-text); font-weight: 800; }
   &__list { display: flex; flex-direction: column; }
   &__row {
     display: flex; align-items: center; gap: 20rpx;
-    padding: 24rpx 32rpx;
-    border-bottom: 1rpx solid var(--feige-border);
+    padding: 24rpx 28rpx;
+    border-bottom: 1rpx solid var(--feige-hairline);
+    &:last-child { border-bottom: 0; }
     &:active { background: var(--feige-surface-muted); }
   }
   &__main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4rpx; }

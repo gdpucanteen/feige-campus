@@ -7,7 +7,7 @@
  *   结构上杜绝开放重定向）；登录后继续链若指向外链，运行时二次拒绝；
  * - native-business-action 只能命中注册表；未注册动作显式拒绝并埋点上报。
  */
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 import { findPageRoute, isAllowedExternalUrl, LOWCODE_PAGE_ROUTES } from '../../../../../../packages/api-contract/src/lowcode/route-registry'
 
 type LowcodePageSchemaV3 = components['schemas']['LowcodePageSchemaV3']

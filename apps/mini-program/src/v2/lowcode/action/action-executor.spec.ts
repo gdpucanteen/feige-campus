@@ -4,7 +4,7 @@
  * 外链白名单、原生动作注册、拒绝动作可见且上报。
  */
 import { describe, expect, it, vi } from 'vitest'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 import { createActionRunner, findNativeAction, type ActionPlatform } from './action-executor'
 
 type LowcodePageSchemaV3 = components['schemas']['LowcodePageSchemaV3']

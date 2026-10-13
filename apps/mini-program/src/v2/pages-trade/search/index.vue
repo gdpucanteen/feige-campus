@@ -1,7 +1,11 @@
 <template>
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-search feige-page">
+    <!-- ══════ 顶部壳（低代码可配区） start ══════ -->
     <view class="v2-search__bar">
+      <view class="v2-search__back feige-press" aria-label="返回" @tap="goBack">
+        <view class="feige-i feige-i-chevron-gray v2-search__back-icon" />
+      </view>
       <view class="v2-search__field">
         <view class="feige-i feige-i-search-gray v2-search__glyph" />
         <input
@@ -13,15 +17,17 @@
         />
       </view>
       <button
-        class="v2-search__go"
+        class="v2-search__go feige-press"
         :disabled="state === 'loading' || !query.trim()"
         @tap="handleSearch"
       >搜索</button>
     </view>
+    <!-- ══════ 顶部壳 end ══════ -->
 
+    <!-- ══════ 业务芯（硬编码） start ══════ -->
     <!-- 搜索域（F4 三维度）：内容 / 用户 / 闲置。
          话题维度没有检索端点（契约只有 searchContents / searchUsers），
-         话题入口以「热门话题」 chips 承担，不摆一个点不动的假 tab。 -->
+         话题入口以「热门话题」序号列表承担，不摆一个点不动的假 tab。 -->
     <view class="v2-search__scopes">
       <text
         class="v2-search__scope"
@@ -45,31 +51,35 @@
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="handleSearch" />
 
     <view v-else-if="state === 'empty'" class="v2-search__empty-zone">
-      <view class="feige-phase">
+      <view class="feige-phase v2-search__empty">
         <view class="feige-empty__icon"><view class="feige-i feige-i-search-gray v2-search__empty-glyph" /></view>
         <text class="feige-empty__title">{{ emptyTitle }}</text>
+        <text v-if="searched" class="v2-search__empty-desc">没有找到相关结果，换个关键词试试</text>
       </view>
       <view v-if="!searched && scope === 'content' && hotTopics.length > 0" class="v2-search__topics">
         <view class="v2-search__topics-head"><text class="v2-search__topics-title">热门话题</text></view>
-        <view class="v2-search__topics-chips">
-          <text
-            v-for="topic in hotTopics"
+        <view class="v2-search__hot-list">
+          <view
+            v-for="(topic, index) in hotTopics"
             :key="topic.id"
-            class="v2-search__chip v2-search__chip--topic"
+            class="v2-search__hot-row feige-press"
             @tap="openTopic(topic)"
-          ># {{ topic.name }}</text>
+          >
+            <text class="v2-search__hot-rank" :class="{ 'v2-search__hot-rank--top': index < 3 }">{{ index + 1 }}</text>
+            <text class="v2-search__hot-name"># {{ topic.name }}</text>
+          </view>
         </view>
       </view>
       <view v-if="!searched && history.length > 0" class="v2-search__history">
         <view class="v2-search__history-head">
           <text class="v2-search__history-title">搜索历史</text>
-          <text class="v2-search__history-clear" @tap="clearHistory">清空</text>
+          <text class="v2-search__history-clear feige-press" @tap="clearHistory">清空</text>
         </view>
         <view class="v2-search__history-chips">
           <text
             v-for="word in history"
             :key="word"
-            class="v2-search__chip"
+            class="v2-search__chip feige-press"
             @tap="searchFromHistory(word)"
           >{{ word }}</text>
         </view>
@@ -82,7 +92,7 @@
       <view
         v-for="listing in goodsItems"
         :key="listing.id"
-        class="v2-search__goods-card"
+        class="v2-search__goods-row feige-press"
         @tap="openListing(listing.id)"
       >
         <image v-if="goodsCoverUrlOf(listing)" class="v2-search__goods-thumb" :src="goodsCoverUrlOf(listing)" mode="aspectFill" lazy-load />
@@ -107,7 +117,7 @@
       <view
         v-for="user in userItems"
         :key="user.userId"
-        class="v2-search__user-card"
+        class="v2-search__user-card feige-press"
         @tap="openUser(user.userId)"
       >
         <view class="feige-i feige-i-user-gray v2-search__user-glyph" />
@@ -124,7 +134,7 @@
       <view
         v-for="item in items"
         :key="item.id"
-        class="v2-search__card"
+        class="v2-search__card feige-press"
         @tap="openDetail(item.id)"
       >
         <view class="v2-search__card-meta">
@@ -152,6 +162,7 @@
       <view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} · 点击重试</view>
       <view v-else-if="!hasMore" class="feige-more feige-more--end">没有更多结果了</view>
     </view>
+    <!-- ══════ 业务芯 end ══════ -->
   </view>
 </template>
 
@@ -416,6 +427,11 @@ function openUser(userId: string): void {
   Taro.navigateTo({ url: `/v2/pages/user-profile/index?userId=${userId}` })
 }
 
+/** 统一顶栏左返回：优先回退上一页，页面栈为空时回首页 tab。 */
+function goBack(): void {
+  Taro.navigateBack().catch(() => Taro.switchTab({ url: '/v2/pages/feed/index' }))
+}
+
 function switchScope(next: 'content' | 'goods' | 'user'): void {
   if (scope.value === next) return
   scope.value = next
@@ -520,18 +536,14 @@ onMounted(() => {
       border-bottom: 4rpx solid var(--feige-primary);
     }
   }
-  /* 闲置商品结果卡：封面 + 标题 + 卖家 + 价格 */
-  &__goods-card {
+  /* 闲置商品结果行：去卡片阴影/边框，通栏发丝线分隔（Threads 列表口径） */
+  &__goods-row {
     display: flex;
     align-items: center;
     gap: 18rpx;
-    background: var(--feige-surface);
-    border: 1rpx solid var(--feige-border);
-    border-radius: var(--feige-radius-lg);
-    box-shadow: var(--feige-shadow-soft);
-    padding: 20rpx;
-    margin-bottom: 16rpx;
-    &:active { transform: scale(0.99); }
+    padding: 22rpx 4rpx;
+    border-bottom: 1rpx solid var(--feige-hairline);
+    &:last-child { border-bottom: 0; }
   }
   &__goods-thumb {
     width: 128rpx;
@@ -557,12 +569,20 @@ onMounted(() => {
   }
   &__goods-price { flex-shrink: 0; font-size: calc(30rpx * var(--feige-font-scale, 1)); }
   &__bar {
+    position: sticky; top: 0; z-index: 20;
     display: flex;
+    align-items: center;
     gap: 16rpx;
-    padding: 24rpx 28rpx;
+    padding: calc(env(safe-area-inset-top, 0px) + 16rpx) 28rpx 16rpx;
     background: var(--feige-surface);
-    border-bottom: 1rpx solid var(--feige-border);
+    border-bottom: 1rpx solid var(--feige-hairline);
   }
+  &__back {
+    width: 64rpx; height: 64rpx; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center;
+    margin-left: -12rpx;
+  }
+  &__back-icon { width: 40rpx; height: 40rpx; transform: rotate(180deg); }
   &__field {
     flex: 1;
     display: flex;
@@ -576,12 +596,12 @@ onMounted(() => {
   &__glyph { width: 30rpx; height: 30rpx; }
   &__input { flex: 1; height: 76rpx; font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
   &__go {
-    width: 130rpx;
+    flex-shrink: 0;
     height: 76rpx;
     line-height: 76rpx;
-    padding: 0;
-    background: var(--feige-text);
-    color: var(--feige-bg);
+    padding: 0 30rpx;
+    background: var(--feige-cta);
+    color: #ffffff;
     border: 0;
     border-radius: var(--feige-radius-full);
     font-size: calc(27rpx * var(--feige-font-scale, 1));
@@ -591,6 +611,8 @@ onMounted(() => {
   }
   &__empty-glyph { width: 48rpx; height: 48rpx; opacity: 0.8; }
   &__empty-zone { display: flex; flex-direction: column; }
+  &__empty { gap: 12rpx; padding: 56rpx 0 12rpx; align-items: center; }
+  &__empty-desc { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); text-align: center; }
   &__retry { margin: 8rpx auto 0; width: 240rpx; }
   &__list { padding: 26rpx 28rpx; display: flex; flex-direction: column; }
   &__summary { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
@@ -600,14 +622,15 @@ onMounted(() => {
     align-items: center;
     gap: 18rpx;
     padding: 26rpx 4rpx;
-    border-bottom: 1rpx solid var(--feige-border);
+    border-bottom: 1rpx solid var(--feige-hairline);
+    &:last-child { border-bottom: 0; }
   }
   &__user-glyph { flex: none; width: 36rpx; height: 36rpx; opacity: 0.75; }
   &__user-handle { flex: 1; font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
   &__user-arrow { flex: none; width: 26rpx; height: 26rpx; opacity: 0.45; }
-  /* 结果项：Threads 式通栏 + 发丝线分隔（同 dm-list/campus 口径） */
+  /* 结果项：Threads 式通栏 + 发丝线分隔（同 dm-list 口径） */
   &__card {
-    border-bottom: 1rpx solid var(--feige-border);
+    border-bottom: 1rpx solid var(--feige-hairline);
     padding: 26rpx 4rpx;
     display: flex;
     flex-direction: column;
@@ -634,11 +657,29 @@ onMounted(() => {
     overflow: hidden;
   }
   &__history { padding: 8rpx 28rpx 40rpx; display: flex; flex-direction: column; gap: 18rpx; }
-  &__topics { padding: 8rpx 28rpx 8rpx; display: flex; flex-direction: column; gap: 18rpx; }
+  &__topics { padding: 8rpx 28rpx 8rpx; display: flex; flex-direction: column; gap: 14rpx; }
   &__topics-head { display: flex; align-items: center; }
   &__topics-title { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
-  &__topics-chips { display: flex; flex-wrap: wrap; gap: 16rpx; }
-  &__chip--topic { color: var(--feige-primary); border-color: var(--feige-primary-lighter); }
+  /* 热门话题：列表形式带序号（Threads/热搜口径），发丝线分隔 */
+  &__hot-list { display: flex; flex-direction: column; }
+  &__hot-row {
+    display: flex; align-items: center; gap: 20rpx;
+    padding: 20rpx 4rpx;
+    border-bottom: 1rpx solid var(--feige-hairline);
+    &:last-child { border-bottom: 0; }
+  }
+  &__hot-rank {
+    width: 36rpx; flex-shrink: 0;
+    font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700;
+    color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums;
+    text-align: center;
+    &--top { color: var(--feige-cta); }
+  }
+  &__hot-name {
+    flex: 1; min-width: 0;
+    font-size: calc(27rpx * var(--feige-font-scale, 1)); color: var(--feige-text);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
   &__card-topics { display: flex; flex-wrap: wrap; gap: 12rpx; }
   &__chip--result-topic {
     padding: 6rpx 18rpx;

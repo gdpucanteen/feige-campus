@@ -123,6 +123,19 @@ Component({
       this.setData({ active: key })
       this.renderIcons()
       if (!path) return
+      // 发布槽（组局 v1）："+" 先弹二选一——「发帖」「发布组局」；组局带 kind=PARTY 预选进发布页。
+      // 只对默认配置的发布槽生效（路径指向 publish 页）；运营配置改指别的页面时按原样跳转。
+      if (path.indexOf('/v2/pages/publish/index') === 0) {
+        wx.showActionSheet({
+          itemList: ['发帖', '发布组局'],
+          success: (res) => {
+            const url = res.tapIndex === 1 ? '/v2/pages/publish/index?kind=PARTY' : '/v2/pages/publish/index'
+            wx.navigateTo({ url })
+          },
+          fail: () => { /* 用户取消选择：不打断，停留在原页 */ },
+        })
+        return
+      }
       if (TAB_PAGES.some((p) => path.indexOf(p) === 0)) {
         wx.switchTab({ url: path })
       } else {

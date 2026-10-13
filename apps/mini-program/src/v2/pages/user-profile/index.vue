@@ -6,6 +6,10 @@
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
     <view v-else class="v2-user__body">
+      <!-- ═══════════════════════════════════════════════════════════
+           顶部壳（低代码可配区 / top shell slot）：用户信息卡
+           —— 头像/handle/认证/关注粉丝计数 + 关注/私信/更多操作行；后续低代码化可整体替换
+           ═══════════════════════════════════════════════════════════ -->
       <!-- Threads 式个人主页（2026-10-09 实测 threads.com/@user）：
            名字块（大 handle+认证+meta+计数）居左、大头像居右；下方等宽双钮行（关注反色+私信灰底）+ ⋯ 圆钮 -->
       <view class="v2-user__header">
@@ -38,7 +42,13 @@
         </view>
         <view v-else class="v2-user__self-hint"><text>这是你的主页</text></view>
       </view>
+      <!-- ═══════════════════════════════════════════════════════════
+           顶部壳 end
+           ═══════════════════════════════════════════════════════════ -->
 
+      <!-- ═══════════════════════════════════════════════════════════
+           业务芯（硬编码 / business core）：在售橱窗 + 动态列表 —— 保持不动
+           ═══════════════════════════════════════════════════════════ -->
       <!-- 在售橱窗（#3）：契约只回该用户本校 ON_SALE 且非匿名商品；加载失败静默降级不占位 -->
       <view v-if="showcaseItems.length > 0" class="v2-user__showcase">
         <view class="v2-user__showcase-head">
@@ -62,7 +72,12 @@
         </scroll-view>
       </view>
 
-      <view v-if="items.length === 0" class="v2-user__empty">TA 还没有发布过内容</view>
+      <!-- 统一空态：淡灰图标居中 + 加粗标题 + 淡色描述（与 feed 空态同构） -->
+      <view v-if="items.length === 0" class="v2-user__empty">
+        <view class="feige-empty__icon"><view class="feige-i feige-i-comment-gray v2-user__empty-icon" /></view>
+        <text class="feige-empty__title">{{ isSelf ? '你还没有发布动态' : 'TA 还没有发布动态' }}</text>
+        <text class="feige-empty__copy">发布或关注后，新动态会出现在这里。</text>
+      </view>
       <view v-else class="v2-user__list">
         <view v-for="item in items" :key="item.id" class="v2-user__item" @tap="openDetail(item.id)">
           <view class="v2-user__item-head">
@@ -93,6 +108,13 @@
       <view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} · 点击重试</view>
       <view v-else-if="hasMore" class="feige-more" @tap="loadMore">加载更多</view>
       <view v-else-if="items.length > 0" class="feige-more feige-more--end">没有更多了</view>
+      <!-- ═══════════════════════════════════════════════════════════
+           业务芯 end
+           ═══════════════════════════════════════════════════════════ -->
+      <!-- ═══════════════════════════════════════════════════════════
+           底部壳（低代码可配区 / bottom shell slot）：本页当前无固定底栏，
+           关注/私信操作行已并入顶部用户信息卡；此处预留低代码底部位
+           ═══════════════════════════════════════════════════════════ -->
     </view>
 
     <!-- 拉黑动作抽屉（V55，DM 作用域 v1）：双向 DM 禁发；内容 feed 互不可见不在本批，不做此宣称 -->
@@ -440,9 +462,9 @@ onMounted(() => {
   box-sizing: border-box;
 
   &__retry { margin: 8rpx auto 0; width: 240rpx; }
-  &__body { display: flex; flex-direction: column; }
+  &__body { display: flex; flex-direction: column; padding-bottom: calc(32rpx + env(safe-area-inset-bottom)); }
   /* Threads 式主页头（threads.com 实测）：名字块居左、大头像居右、等宽双钮行 */
-  &__header { padding: 32rpx 32rpx 24rpx; display: flex; flex-direction: column; gap: 20rpx; }
+  &__header { padding: 24rpx 28rpx; display: flex; flex-direction: column; gap: 20rpx; }
   &__top { display: flex; align-items: flex-start; justify-content: space-between; gap: 24rpx; }
   &__avatar-row { display: flex; align-items: flex-start; justify-content: space-between; }
   &__big-avatar {
@@ -464,23 +486,28 @@ onMounted(() => {
   &__counts { display: flex; gap: 32rpx; padding-top: 6rpx; }
   &__count { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
   &__count-num { font-weight: 800; color: var(--feige-text); }
-  /* 等宽双钮行（threads.com 实测：关注反色 + 私信灰底 + ⋯ 圆钮） */
+  /* 等宽双钮行（Threads 口径：关注 CTA 蓝 + 私信灰底 + ⋯ 圆钮） */
   &__btnrow { display: flex; align-items: center; gap: 16rpx; }
+  /* 主按钮（关注）：CTA 蓝底白字胶囊；次按钮（私信/已关注）：灰底灰字；统一 :active 缩放 */
   &__follow-btn {
     flex: 1; margin: 0; padding: 0; height: 76rpx; line-height: 76rpx;
-    background: var(--feige-text); color: var(--feige-bg);
+    background: var(--feige-cta); color: #ffffff;
     border: 0; border-radius: var(--feige-radius-full);
     font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 700;
+    transition: transform 120ms ease;
     &::after { border: 0; }
+    &:active { transform: scale(0.98); }
     &[disabled] { opacity: 0.45; }
   }
   &__follow-btn--on { background: var(--feige-surface-muted); color: var(--feige-text-secondary); }
   &__dm-btn {
     flex: 1; margin: 0; padding: 0; height: 76rpx; line-height: 76rpx;
-    background: var(--feige-surface-muted); color: var(--feige-text);
+    background: var(--feige-surface-muted); color: var(--feige-text-secondary);
     border: 0; border-radius: var(--feige-radius-full);
     font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 700;
+    transition: transform 120ms ease;
     &::after { border: 0; }
+    &:active { transform: scale(0.98); }
     &[disabled] { opacity: 0.45; }
   }
   &__more-btn {
@@ -493,11 +520,11 @@ onMounted(() => {
   &__more-icon { width: 34rpx; height: 34rpx; }
   /* 在售橱窗（#3）：横向滚动商品条 */
   &__showcase { padding: 0 0 8rpx; }
-  &__showcase-head { display: flex; align-items: baseline; gap: 12rpx; padding: 0 32rpx 14rpx; }
+  &__showcase-head { display: flex; align-items: baseline; gap: 12rpx; padding: 0 28rpx 14rpx; }
   &__showcase-title { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__showcase-count { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
   &__showcase-scroll { width: 100%; white-space: nowrap; }
-  &__showcase-track { display: inline-flex; gap: 14rpx; padding: 4rpx 32rpx 12rpx; }
+  &__showcase-track { display: inline-flex; gap: 14rpx; padding: 4rpx 28rpx 12rpx; }
   &__goods {
     display: inline-flex; flex-direction: column; gap: 8rpx;
     width: 200rpx; padding: 12rpx;
@@ -519,7 +546,7 @@ onMounted(() => {
   &__goods-price { font-size: calc(26rpx * var(--feige-font-scale, 1)); }
   /* 帖子流：Threads 式分隔线列表 */
   &__list { display: flex; flex-direction: column; border-top: 1rpx solid var(--feige-border); }
-  &__item { padding: 26rpx 32rpx; border-bottom: 1rpx solid var(--feige-border); display: flex; flex-direction: column; gap: 10rpx; }
+  &__item { padding: 24rpx 28rpx; border-bottom: 1rpx solid var(--feige-border); display: flex; flex-direction: column; gap: 10rpx; }
   &__item-head { display: flex; align-items: center; gap: 12rpx; }
   &__item-author { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__item-time { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
@@ -533,6 +560,11 @@ onMounted(() => {
   &__item-act { display: inline-flex; align-items: center; gap: 10rpx; }
   &__item-act-icon { width: 32rpx; height: 32rpx; }
   &__item-act-count { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
-  &__empty { text-align: center; color: var(--feige-text-tertiary); font-size: calc(26rpx * var(--feige-font-scale, 1)); padding: 56rpx 0; }
+  /* 统一空态：淡灰图标 + 加粗标题 + 淡色描述，全部居中 */
+  &__empty {
+    display: flex; flex-direction: column; align-items: center; text-align: center;
+    padding: 96rpx 48rpx; gap: 14rpx;
+  }
+  &__empty-icon { width: 72rpx; height: 72rpx; opacity: 0.45; }
 }
 </style>

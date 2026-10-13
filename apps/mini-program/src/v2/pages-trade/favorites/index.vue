@@ -1,6 +1,11 @@
 <template>
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-fav feige-page">
+    <!-- ══════ 顶部壳（低代码可配区） start ══════ -->
+    <!-- 本页无独立顶栏/头部：页面级头部（标题/返回）后续低代码化时在此注入 -->
+    <!-- ══════ 顶部壳 end ══════ -->
+
+    <!-- ══════ 业务芯（硬编码） start ══════ -->
     <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>加载中…</text></view>
 
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
@@ -16,7 +21,7 @@
           @confirm="createFolder"
         />
         <button
-          class="v2-fav__create-btn"
+          class="v2-fav__create-btn feige-press"
           :disabled="creating || !newFolderName.trim()"
           @tap="createFolder"
         >{{ creating ? '创建中…' : '新建收藏夹' }}</button>
@@ -24,9 +29,13 @@
       <text v-if="createError" class="v2-fav__create-error">{{ createError }}</text>
 
       <!-- 文件夹维度列表：点文件夹进入条目列表（GET /favorites/folders/{id}/items，游标分页） -->
-      <view v-if="folders.length === 0" class="v2-fav__empty">还没有收藏夹，先建一个吧</view>
+      <view v-if="folders.length === 0" class="feige-phase">
+        <view class="feige-empty__icon"><view class="feige-i feige-i-star-gray v2-fav__empty-glyph" /></view>
+        <text class="feige-empty__title">还没有收藏夹</text>
+        <text class="feige-empty__copy">在上方输入名称，新建你的第一个收藏夹</text>
+      </view>
       <view v-else class="v2-fav__list">
-        <view v-for="folder in folders" :key="folder.id" class="v2-fav__folder" @tap="openFolder(folder)">
+        <view v-for="folder in folders" :key="folder.id" class="v2-fav__folder feige-press" @tap="openFolder(folder)">
           <view class="v2-fav__folder-main">
             <text class="v2-fav__folder-name">{{ folder.name }}</text>
             <text v-if="folder.isDefault" class="v2-fav__folder-badge">默认</text>
@@ -34,7 +43,7 @@
           </view>
           <text class="v2-fav__folder-count">{{ folder.itemCount }} 条内容</text>
           <text class="v2-fav__folder-time">{{ formatDateTime(folder.createdAt) }}</text>
-          <text class="v2-fav__folder-manage" @tap.stop="manageFolder(folder)">管理</text>
+          <text class="v2-fav__folder-manage feige-press" @tap.stop="manageFolder(folder)">管理</text>
         </view>
       </view>
 
@@ -42,19 +51,23 @@
       <view v-if="selectedFolder" class="v2-fav__items">
         <view class="v2-fav__items-head">
           <text class="v2-fav__items-title">{{ selectedFolder.name }} 的条目</text>
-          <text class="v2-fav__items-back" @tap="closeFolder">返回收藏夹</text>
+          <text class="v2-fav__items-back feige-press" @tap="closeFolder">返回收藏夹</text>
         </view>
         <view v-if="folderItemsLoading" class="feige-more">条目加载中…</view>
         <view v-else-if="folderItemsError" class="feige-more feige-more--error" @tap="openFolder(selectedFolder)">{{ folderItemsError }} · 点击重试</view>
-        <view v-else-if="folderItems.length === 0" class="v2-fav__empty">该收藏夹还没有条目</view>
+        <view v-else-if="folderItems.length === 0" class="feige-phase">
+          <view class="feige-empty__icon"><view class="feige-i feige-i-star-gray v2-fav__empty-glyph" /></view>
+          <text class="feige-empty__title">这个收藏夹还是空的</text>
+          <text class="feige-empty__copy">收藏的内容会出现在这里</text>
+        </view>
         <view v-else class="v2-fav__item-list">
           <view v-for="item in folderItems" :key="item.id" class="v2-fav__item">
-            <view class="v2-fav__item-main" @tap="openItem(item)">
+            <view class="v2-fav__item-main feige-press" @tap="openItem(item)">
               <text class="v2-fav__item-type">{{ TARGET_TYPE_LABELS[item.targetType] ?? item.targetType }}</text>
               <text class="v2-fav__item-id">目标：{{ item.targetId }}</text>
               <text class="v2-fav__item-time">收藏于 {{ formatDateTime(item.createdAt) }}</text>
             </view>
-            <text class="v2-fav__item-remove" @tap="removeItem(item)">取消收藏</text>
+            <text class="v2-fav__item-remove feige-press" @tap="removeItem(item)">取消收藏</text>
           </view>
         </view>
         <view v-if="folderItemsLoadingMore" class="feige-more">正在加载更多条目…</view>
@@ -67,6 +80,7 @@
       <view v-else-if="hasMore" class="feige-more" @tap="loadMore">加载更多</view>
       <view v-else-if="folders.length > 0" class="feige-more feige-more--end">没有更多收藏夹了</view>
     </view>
+    <!-- ══════ 业务芯 end ══════ -->
   </view>
 </template>
 
@@ -83,7 +97,7 @@ import { useFontScale } from '../../shared/theme'
 import { onMounted, ref } from 'vue'
 import Taro from '@tarojs/taro'
 import { createFavoriteFolder, deleteFavoriteFolder, listFavoriteFolders, listFavoriteItems, removeReaction, updateFavoriteFolder } from '../../services/api/content'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 import { errorTextOf, formatDateTime, describePageError, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
 
@@ -359,38 +373,41 @@ onMounted(() => {
 .v2-fav {
   min-height: 100vh;
   background: var(--feige-bg);
-  padding: 28rpx;
+  color: var(--feige-text);
+  padding: 28rpx 28rpx calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 
-  &__retry { margin: 8rpx auto 0; width: 240rpx; }
+  &__empty-glyph { width: 48rpx; height: 48rpx; opacity: 0.8; }
   &__body { display: flex; flex-direction: column; gap: 22rpx; }
-  &__create { display: flex; gap: 16rpx; }
+  /* 新建收藏夹：胶囊输入框 + CTA 蓝主按钮 */
+  &__create { display: flex; gap: 16rpx; align-items: center; padding: 8rpx 0 12rpx; }
   &__create-input {
-    flex: 1; height: 80rpx; padding: 0 28rpx;
-    background: var(--feige-surface);
-    border: 1rpx solid var(--feige-border); border-radius: var(--feige-radius-md);
+    flex: 1; height: 76rpx; padding: 0 28rpx;
+    background: var(--feige-surface-muted);
+    border: 0; border-radius: var(--feige-radius-full);
     font-size: calc(27rpx * var(--feige-font-scale, 1)); box-sizing: border-box; color: var(--feige-text);
   }
   &__create-btn {
-    width: 220rpx; height: 80rpx; line-height: 80rpx; padding: 0;
-    background: var(--feige-text); color: var(--feige-bg);
-    border: 0; border-radius: var(--feige-radius-md); font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    flex-shrink: 0; width: 200rpx; height: 76rpx; line-height: 76rpx; padding: 0; margin: 0;
+    background: var(--feige-cta); color: #ffffff;
+    border: 0; border-radius: var(--feige-radius-full);
+    font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600;
     &::after { border: 0; }
     &[disabled] { opacity: 0.45; }
   }
   &__create-error { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
-  &__list { display: flex; flex-direction: column; gap: 16rpx; }
+  /* Threads 通栏列表：发丝线分隔，无卡片描边/阴影 */
+  &__list { display: flex; flex-direction: column; }
   &__items { display: flex; flex-direction: column; gap: 16rpx; }
-  &__items-head { display: flex; justify-content: space-between; align-items: center; gap: 16rpx; }
+  &__items-head { display: flex; justify-content: space-between; align-items: center; gap: 16rpx; padding: 8rpx 0; }
   &__items-title { font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__items-back { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); font-weight: 600; }
-  &__item-list { display: flex; flex-direction: column; gap: 12rpx; }
+  &__item-list { display: flex; flex-direction: column; }
   &__item {
-    background: var(--feige-surface);
-    border: 1rpx solid var(--feige-border);
-    border-radius: var(--feige-radius-md);
-    padding: 22rpx 26rpx;
+    padding: 24rpx 8rpx;
     display: flex; align-items: center; gap: 16rpx;
+    border-bottom: 1rpx solid var(--feige-hairline);
+    &:last-child { border-bottom: 0; }
   }
   &__item-main { flex: 1; display: flex; flex-direction: column; gap: 8rpx; min-width: 0; }
   &__item-remove { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); padding: 8rpx 0 8rpx 16rpx; flex-shrink: 0; }
@@ -398,14 +415,10 @@ onMounted(() => {
   &__item-id { font-size: calc(27rpx * var(--feige-font-scale, 1)); color: var(--feige-text); word-break: break-all; }
   &__item-time { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__folder {
-    background: var(--feige-surface);
-    border: 1rpx solid var(--feige-border);
-    border-radius: var(--feige-radius-lg);
-    box-shadow: var(--feige-shadow-soft);
-    padding: 30rpx;
+    padding: 26rpx 8rpx;
     display: flex; align-items: center; gap: 16rpx;
-    transition: transform 120ms ease;
-    &:active { transform: scale(0.99); }
+    border-bottom: 1rpx solid var(--feige-hairline);
+    &:last-child { border-bottom: 0; }
   }
   &__folder-main { flex: 1; display: flex; align-items: center; gap: 12rpx; min-width: 0; flex-wrap: wrap; }
   &__folder-name { font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
@@ -417,10 +430,5 @@ onMounted(() => {
   &__folder-count { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__folder-time { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); opacity: 0.8; }
   &__folder-manage { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); font-weight: 600; padding: 8rpx 0 8rpx 12rpx; flex-shrink: 0; }
-  &__empty {
-    text-align: center; color: var(--feige-text-tertiary); font-size: calc(26rpx * var(--feige-font-scale, 1));
-    padding: 56rpx 0; background: var(--feige-surface);
-    border: 1rpx dashed var(--feige-border-strong); border-radius: var(--feige-radius-lg);
-  }
 }
 </style>

@@ -194,9 +194,28 @@ if (process.env.TARO_ENV === 'h5') {
   // 转场动画，视觉上"另弹一页"，与非 tab 槽位（原地换）不一致——统一为 replace 后行为一致。
   // weapp 端无 hash 路由：tab 页仍走 switchTab，其余 redirectTo（替换当前页，同为 tab 语义）。
   // 已在目的地时无动作，否则同路径 replace 会被 Taro 路由再推一层（双页叠加）。
-  const navTo = (item: { path: string }) => {
+  const navTo = (item: { path: string; raised?: boolean }) => {
     const current = location.hash.replace(/^#/, '').split('?')[0]
     if (current.startsWith(item.path)) return
+    // 发布槽（组局 v1）："+" 先弹二选一——「发帖」「发布组局」；组局带 kind=PARTY 预选进发布页。
+    // 只对默认配置的发布槽生效；运营配置改指别的页面时按原样跳转。
+    if (item.raised && item.path.startsWith('/v2/pages/publish/index')) {
+      void Taro.showActionSheet({
+        itemList: ['发帖', '发布组局'],
+        success: ({ tapIndex }) => {
+          const url = tapIndex === 1 ? `${item.path}?kind=PARTY` : item.path
+          if (process.env.TARO_ENV === 'h5') {
+            location.replace(`#${url}`)
+          } else if (TAB_PAGES.some(p => url.startsWith(p))) {
+            void Taro.switchTab({ url })
+          } else {
+            void Taro.redirectTo({ url })
+          }
+        },
+        fail: () => { /* 用户取消选择：不打断，停留在原页 */ },
+      }).catch(() => undefined)
+      return
+    }
     if (process.env.TARO_ENV === 'h5') {
       location.replace(`#${item.path}`)
     } else if (TAB_PAGES.some(p => item.path.startsWith(p))) {

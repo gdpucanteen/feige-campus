@@ -1,25 +1,34 @@
 <template>
+  <!-- ══════ 顶部壳（低代码可配区） start ══════ -->
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
+  <!-- ══════ 顶部壳 end ══════ -->
   <view class="v2-switch feige-page">
+    <!-- ══════ 业务芯（硬编码） start ══════ -->
     <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>加载中…</text></view>
 
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="loadCurrent" />
 
-    <view v-else-if="state === 'empty'" class="feige-phase">当前未登录，无法查看学校上下文</view>
+    <view v-else-if="state === 'empty'" class="feige-empty">
+      <view class="feige-empty__icon"><view class="feige-i feige-i-building-gray" /></view>
+      <text class="feige-empty__title">未登录</text>
+      <text class="feige-empty__copy">当前未登录，无法查看学校上下文</text>
+    </view>
 
     <view v-else class="v2-switch__panel">
-      <view class="v2-switch__card">
+      <view class="v2-switch__section">
         <text class="v2-switch__label">当前学校</text>
         <text class="v2-switch__value">{{ currentUser?.tenantName ?? '未命名学校' }}</text>
         <text class="v2-switch__meta">租户 ID：{{ currentUser?.tenantId }}</text>
       </view>
 
-      <view class="v2-switch__card">
+      <view class="v2-switch__section">
         <text class="v2-switch__label">切换到其他学校</text>
-        <input v-model="targetTenantId" class="v2-switch__input" placeholder="输入目标学校租户 ID" />
+        <view class="v2-switch__field">
+          <input v-model="targetTenantId" class="v2-switch__input" placeholder="输入目标学校租户 ID" />
+        </view>
         <!-- 切校只提交 targetTenantId 意图；租户上下文由服务端重签的 token 决定 -->
         <button
-          class="v2-switch__primary"
+          class="v2-switch__primary feige-press"
           :disabled="state === 'submitting' || !targetTenantId.trim()"
           @tap="handleSwitch"
         >{{ state === 'submitting' ? '切换中…' : '确认切换' }}</button>
@@ -27,6 +36,7 @@
         <text class="v2-switch__hint">切换后需重新拉取数据；旧学校的本地缓存会被整体清除。</text>
       </view>
     </view>
+    <!-- ══════ 业务芯 end ══════ -->
   </view>
 </template>
 
@@ -118,26 +128,27 @@ onMounted(() => {
   min-height: 100vh;
   background: var(--feige-bg);
   padding: 28rpx;
+  padding-bottom: calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 
   &__retry { margin: 8rpx auto 0; width: 240rpx; }
-  &__panel { display: flex; flex-direction: column; gap: 22rpx; }
-  &__card {
-    background: var(--feige-surface);
-    border: 1rpx solid var(--feige-border);
-    border-radius: var(--feige-radius-lg);
-    box-shadow: var(--feige-shadow-soft);
-    padding: 32rpx;
-    display: flex; flex-direction: column; gap: 16rpx;
+  &__panel { display: flex; flex-direction: column; gap: 40rpx; }
+  &__section {
+    display: flex; flex-direction: column; gap: 14rpx;
+    padding: 4rpx 0;
   }
-  &__label { font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); }
-  &__value { font-size: calc(36rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__label { font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); }
+  &__value { font-size: calc(40rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__meta { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__field {
+    border-bottom: 1rpx solid var(--feige-hairline);
+    padding: 8rpx 0;
+  }
   &__input {
-    height: 88rpx; padding: 0 28rpx; box-sizing: border-box;
+    height: 80rpx; padding: 0; box-sizing: border-box;
     display: flex; align-items: center;
-    background: var(--feige-surface-muted);
-    border: 2rpx solid transparent; border-radius: var(--feige-radius-md);
+    background: transparent;
+    border: 0;
     font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text);
     input {
       flex: 1; min-width: 0; height: 100%; padding: 0; margin: 0;
@@ -147,11 +158,12 @@ onMounted(() => {
     }
   }
   &__primary {
-    height: 88rpx; line-height: 88rpx; background: var(--feige-text); color: var(--feige-bg);
-    border: 0; border-radius: var(--feige-radius-md); font-size: calc(29rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    height: 84rpx; line-height: 84rpx; background: var(--feige-cta); color: #ffffff;
+    border: 0; border-radius: var(--feige-radius-full); font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    margin-top: 8rpx;
     &::after { border: 0; }
-    &:active { transform: scale(0.98); }
-    &[disabled] { opacity: 0.45; }
+    &:active { transform: scale(0.98); background: var(--feige-cta-press); }
+    &[disabled] { opacity: 0.45; background: var(--feige-cta); color: #ffffff; }
   }
   &__error { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
   &__ok { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-success); }

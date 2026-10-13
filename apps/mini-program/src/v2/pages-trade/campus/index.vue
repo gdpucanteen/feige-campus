@@ -1,11 +1,45 @@
 <template>
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
-  <view class="v2-campus">
+  <!-- ══════════════════════════════════════════════════════════════════
+       页面三层结构（壳低代码 + 芯硬编码）· 校园公告页 = 整页低代码渲染试点：
+         低代码分支：pageKey=campus-index 的 Schema 已发布且通过校验时，
+                     顶部壳（PageHeader/NoticeBar）+ 业务芯 + 底部壳（OperationSlot/Footer）
+                     整页由低代码渲染器（LowcodeNode）驱动。
+         硬编码 fallback：未发布 / 拉取失败 / 校验未过（regions 为空）时整页回退下方既有布局，
+                     现有三 Tab 功能与样式零变化，绝不白屏。
+         暗色模式一律走 --feige-* CSS 变量。
+       ══════════════════════════════════════════════════════════════════ -->
+  <!-- 低代码壳分支：regions 非空 = 已接管 -->
+  <view v-if="lowcodeActive" class="v2-campus v2-campus--lowcode">
+    <!-- fallback-stale：展示最近一次有效版本时如实提示（新版本校验未过） -->
+    <view v-if="lowcodeStatus === 'fallback-stale'" class="v2-campus__lowcode-stale">
+      新版本加载失败，当前展示最近一次有效版本
+    </view>
+    <view
+      v-for="region in lowcodeRegions"
+      :key="region.id"
+      class="v2-campus__lowcode-region"
+      :style="regionStyle(region.layout)"
+    >
+      <lowcode-node
+        v-for="bound in region.nodes"
+        :key="bound.node.id"
+        :node="bound.node"
+        :theme="lowcodeTheme"
+        :resolve-asset="resolveAsset"
+        @action="onLowcodeAction"
+        @render-issue="onLowcodeRenderIssue"
+      />
+    </view>
+  </view>
+
+  <!-- 业务芯（硬编码 fallback）：低代码未接管时的既有布局，公告/活动/板块三 Tab 原样保留 -->
+  <view v-else class="v2-campus">
     <view class="v2-campus__tabs">
       <view
         v-for="tab in TABS"
         :key="tab.key"
-        class="v2-campus__tab"
+        class="v2-campus__tab feige-press"
         :class="{ 'v2-campus__tab--active': activeTab === tab.key }"
         @tap="switchTab(tab.key)"
       >
@@ -21,6 +55,7 @@
       <view v-if="state === 'empty'" class="feige-phase">
         <view class="feige-empty__icon"><view class="feige-i feige-i-bell-indigo v2-campus__empty-glyph" /></view>
         <text class="feige-empty__title">{{ EMPTY_TEXT[activeTab] }}</text>
+        <text class="feige-empty__copy">{{ EMPTY_COPY[activeTab] }}</text>
       </view>
 
       <!-- 公告：标题 + 正文 + 发布时间；publishedAt 缺失时如实回退创建时间并标注（契约事实见脚本注释） -->
@@ -81,7 +116,7 @@ import { useFontScale } from '../../shared/theme'
  *  - GET /api/v2/boards 只出 ACTIVE 板块；契约注明 description 在 board 表没有列、响应当前不携带。
  * 三个 Tab 复用同一套五态加载状态机，切换即重建游标（旧响应按 generation 丢弃，不覆盖新列表）。
  */
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useReachBottom } from '@tarojs/taro'
 import {
   activitiesPager,
@@ -94,10 +129,41 @@ import {
 import type { CursorPager } from '../../services/api/client'
 import { errorTextOf, formatDateTime, formatMoney, describePageError, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
+// ── 低代码壳（整页渲染试点）：运行时渲染器与 Taro 平台适配器 ──
+import LowcodeNode from '../../lowcode/render/LowcodeNode.vue'
+import { regionStyle } from '../../lowcode/render/region-style'
+import { taroActionPlatform, taroDataSourceTransport, taroRuntimeTransport } from '../../lowcode/render/transports'
+import { resolveLowcodeAsset } from '../../services/api/lowcode'
+import { useLowcodePage } from '../../lowcode/render/use-lowcode-page'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
+
+// ── 低代码壳：整页渲染试点（pageKey=campus-index）。
+// regions 非空（已发布且通过校验，或最近一次有效版本）时整页由低代码接管；
+// 未发布 / 拉取失败 / 校验未过 → regions 为空，页面完全走硬编码 fallback，现有功能零变化、不白屏。
+const lowcode = useLowcodePage('campus-index', {
+  transport: taroRuntimeTransport(),
+  dataTransport: taroDataSourceTransport(),
+  platform: taroActionPlatform(),
+})
+const { status: lowcodeStatus, regions: lowcodeRegions, theme: lowcodeTheme } = lowcode
+/** 低代码是否接管整页：有区域即渲染；空区域 = 未配置/拉取失败，回退硬编码布局 */
+const lowcodeActive = computed(() => lowcodeRegions.value.length > 0)
+
+/** 对象存储 assetId → URL 解析：失败由组件按声明占位渲染，不打断页面 */
+function resolveAsset(assetId: string): string | Promise<string> {
+  return resolveLowcodeAsset(assetId)
+}
+
+function onLowcodeAction(payload: { actionId: string }): void {
+  lowcode.runAction(payload.actionId)
+}
+
+function onLowcodeRenderIssue(issue: { kind: string; message: string }): void {
+  lowcode.reportRenderIssue(issue)
+}
 
 const TABS = [
   { key: 'announcements', label: '公告' },
@@ -111,6 +177,12 @@ const EMPTY_TEXT: Record<TabKey, string> = {
   announcements: '本校暂无公告',
   activities: '暂无活动',
   boards: '暂无板块',
+}
+
+const EMPTY_COPY: Record<TabKey, string> = {
+  announcements: '有新公告时会第一时间推送给你',
+  activities: '关注校园动态，新活动会在这里更新',
+  boards: '板块由学校运营创建，稍后再来看看',
 }
 
 // 枚举来源：schema AdminActivityState（activity.state 建表值域）。用户侧契约不出 DRAFT/CANCELLED，
@@ -244,6 +316,8 @@ defineExpose({
 
 onMounted(() => {
   void load()
+  // 低代码壳：启动即拉取页面配置；失败/未发布静默回退硬编码布局，不打断业务加载
+  void lowcode.refresh()
 })
 </script>
 
@@ -252,7 +326,19 @@ onMounted(() => {
   min-height: 100vh;
   background: var(--feige-bg);
   padding: 28rpx;
+  padding-bottom: calc(28rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
+
+  /* ── 低代码壳分支：区域容器 + 新版本校验失败提示条（色值全部走 --feige-* 变量，暗色自适应）── */
+  &__lowcode-region { width: 100%; }
+  &__lowcode-stale {
+    padding: 14rpx 22rpx;
+    border-radius: var(--feige-radius-md);
+    background: var(--feige-warning-bg);
+    color: var(--feige-warning);
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
+    margin-bottom: 16rpx;
+  }
 
   &__empty-glyph { width: 48rpx; height: 48rpx; opacity: 0.8; }
   &__tabs { display: flex; gap: 34rpx; margin-bottom: 26rpx; }
@@ -271,7 +357,7 @@ onMounted(() => {
   /* 列表：Threads 式通栏 + 发丝线分隔（同 dm-list 口径），公告/活动/板块共用 */
   &__list { display: flex; flex-direction: column; }
   &__card {
-    border-bottom: 1rpx solid var(--feige-border);
+    border-bottom: 1rpx solid var(--feige-hairline);
     border-radius: 0;
     padding: 26rpx 4rpx;
     display: flex; flex-direction: column; gap: 12rpx;
@@ -291,7 +377,7 @@ onMounted(() => {
   &__card-text { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.6; }
   &__card-meta { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__card-foot { display: flex; align-items: center; gap: 20rpx; margin-top: 4rpx; }
-  &__price { font-size: calc(28rpx * var(--feige-font-scale, 1)); color: #ef4444; font-weight: 700; font-variant-numeric: tabular-nums; }
+  &__price { font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); font-weight: 700; font-variant-numeric: tabular-nums; }
   &__quota { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
 }
 </style>

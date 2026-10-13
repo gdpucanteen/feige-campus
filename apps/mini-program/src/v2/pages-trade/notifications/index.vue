@@ -1,6 +1,13 @@
 <template>
+  <!-- ══════ 顶部壳（低代码可配区） start ══════ -->
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
-  <NotificationsPanel ref="panel" />
+  <!-- ══════ 顶部壳 end ══════ -->
+  <!-- 独立通知页：仅补底部安全区；列表 UI 全部来自共享 NotificationsPanel（与消息 tab 同构） -->
+  <view class="v2-notify-page">
+    <!-- ══════ 业务芯（硬编码） start ══════ -->
+    <NotificationsPanel ref="panel" />
+    <!-- ══════ 业务芯 end ══════ -->
+  </view>
 </template>
 
 <script setup lang="ts">
@@ -82,3 +89,12 @@ defineExpose({
   categoryLabel: (category: Notification['category']) => panel.value?.categoryLabel(category) ?? category,
 })
 </script>
+
+<style lang="scss">
+.v2-notify-page {
+  min-height: 100vh;
+  background: var(--feige-bg);
+  box-sizing: border-box;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+</style>

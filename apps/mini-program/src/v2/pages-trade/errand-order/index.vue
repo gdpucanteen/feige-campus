@@ -1,16 +1,39 @@
 <template>
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-errand">
+    <!-- ═══════════════════════════════════════════════════════════
+         顶部壳（低代码可配区 / top shell slot）：顶栏 + 筛选 Tab
+         —— 返回/标题 + 我发布的/我接的/接单广场 切换；后续低代码化可整体替换
+         ═══════════════════════════════════════════════════════════ -->
+    <!-- Threads 顶栏三段式：返回 | 居中标题 | 占位 -->
+    <view class="v2-errand__topbar">
+      <view class="v2-errand__back feige-press" @tap="goBack"><view class="feige-i feige-i-chevron-gray v2-errand__back-icon" /></view>
+      <text class="v2-errand__topbar-title">{{ view === 'detail' ? '订单详情' : '跑腿订单' }}</text>
+      <view class="v2-errand__topbar-spacer" />
+    </view>
+    <!-- ═══════════════════════════════════════════════════════════
+         顶部壳：顶栏到此结束（筛选 Tab 在下方 body 内随列表模式渲染）
+         ═══════════════════════════════════════════════════════════ -->
+
     <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>加载中…</text></view>
 
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
     <view v-else class="v2-errand__body">
+      <!-- ═══════════════════════════════════════════════════════════
+           底部壳（低代码可配区 / bottom shell slot）：发布按钮（FAB，视觉固定于底部）
+           —— 跳转跑腿发布页；后续低代码化可整体替换为配置化 CTA
+           ═══════════════════════════════════════════════════════════ -->
       <!-- 发布入口：POST /errand/orders 已上线（创建 = UNPAID 待支付，支付托管接入前不入接单广场） -->
       <view class="v2-errand__fab" @tap="goPublish">
         <view class="feige-i feige-i-plus-white v2-errand__fab-icon" />
         <text>发布跑腿</text>
       </view>
+      <!-- ═══════════════════════════════════════════════════════════
+           底部壳 end
+           ═══════════════════════════════════════════════════════════ -->
+
+      <!-- 顶部壳续：筛选 Tab（列表模式才渲染；与顶栏同属可配区） -->
       <!-- 列表模式：我发布的 / 我接的；详情模式（?id=）不显示 tab -->
       <view v-if="view === 'list'" class="v2-errand__tabs">
         <text
@@ -21,9 +44,15 @@
           @tap="switchTab(tab.key)"
         >{{ tab.label }}</text>
       </view>
+      <!-- ═══════════════════════════════════════════════════════════
+           顶部壳 end（顶栏 + 筛选 Tab）
+           ═══════════════════════════════════════════════════════════ -->
 
+      <!-- ═══════════════════════════════════════════════════════════
+           业务芯（硬编码 / business core）：订单列表 —— 保持不动
+           ═══════════════════════════════════════════════════════════ -->
       <!-- 骑手 tab 资格闸门：先查资格，未入驻/未通过不给看可接订单，如实给出去入驻入口 -->
-      <view v-if="showGate" class="v2-errand__card">
+      <view v-if="showGate" class="v2-errand__card v2-errand__gate">
         <text class="v2-errand__section">{{ riderGate === 'not-onboarded' ? '你还没有入驻骑手' : '骑手资格未通过' }}</text>
         <text v-for="reason in riderGateReasons" :key="reason" class="v2-errand__meta">{{ reason }}</text>
         <button class="v2-errand__primary" @tap="goRiderOnboarding">去入驻</button>
@@ -31,7 +60,7 @@
 
       <template v-else-if="showCards">
         <view v-for="item in visibleOrders" :key="item.id" class="v2-errand__card">
-          <text class="v2-errand__state">{{ STATE_LABELS[item.state] ?? item.state }}</text>
+          <text class="v2-errand__state" :class="stateTagClass(item.state)">{{ STATE_LABELS[item.state] ?? item.state }}</text>
           <text class="v2-errand__meta">服务：{{ SERVICE_LABELS[item.serviceType ?? ''] ?? '跑腿' }} · 悬赏：{{ formatMoney(item.rewardAmountMinor, item.currency) }}</text>
           <text v-if="item.pickupLocation" class="v2-errand__meta">取件：{{ item.pickupLocation }}</text>
           <text v-if="item.dropoffLocation" class="v2-errand__meta">送件：{{ item.dropoffLocation }}</text>
@@ -112,6 +141,10 @@
             <button class="v2-errand__primary" :disabled="pendingOrderId !== ''" @tap="handlePickup(item)">
               {{ pendingOrderId === item.id ? '处理中…' : '确认取件' }}
             </button>
+            <!-- 误接出口：退回广场、不动资金（取件后本块消失，服务端 409 兜底） -->
+            <button class="v2-errand__ghost" :disabled="pendingOrderId !== ''" @tap="handleRelease(item)">
+              {{ pendingOrderId === item.id ? '处理中…' : '放弃接单' }}
+            </button>
           </view>
 
           <!-- 骑手：PICKED_UP → 送达（送达凭证必须真实上传，拒绝手填 mediaId） -->
@@ -171,7 +204,8 @@
       </template>
 
       <view v-if="showEmpty" class="v2-errand__empty">
-        {{ emptyText }}
+        <view class="feige-empty__icon"><view class="feige-i feige-i-box-gray v2-errand__empty-glyph" /></view>
+        <text class="feige-empty__title">{{ emptyText }}</text>
       </view>
       <view v-if="more" class="v2-errand__more" @tap="loadMore">{{ loadingMore ? '正在加载更多…' : '加载更多' }}</view>
       <view v-else-if="moreError" class="v2-errand__more v2-errand__more--error" @tap="switchTab(activeTab)">{{ moreError }} · 点击重试</view>
@@ -182,6 +216,9 @@
       </view>
 
       <view v-if="view === 'detail'" class="v2-errand__more" @tap="load">刷新订单状态</view>
+      <!-- ═══════════════════════════════════════════════════════════
+           业务芯 end
+           ═══════════════════════════════════════════════════════════ -->
     </view>
   </view>
 </template>
@@ -221,7 +258,7 @@ import Taro, { useDidHide, useUnload } from '@tarojs/taro'
 import { copyFailureHint, copyText } from '../../shared/clipboard'
 import { V2ApiError } from '../../services/api/client'
 import { uploadMediaFile } from '../../services/api/media'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 import {
   TRADE_PATHS,
   acceptErrandOrder,
@@ -238,6 +275,7 @@ import {
   pickupErrandOrder,
   recordErrandContactEvent,
   regenerateErrandReceiptCode,
+  releaseErrandOrder,
   reportErrandLocation,
   submitErrandReceiptCode,
 } from '../../services/api/trade'
@@ -871,6 +909,20 @@ function goPublish(): void {
   void Taro.navigateTo({ url: ERRAND_PUBLISH_URL })
 }
 
+/** 页内返回箭头：栈可退则退回，兜底回跑腿 tab 所在的我的页，不困用户。 */
+function goBack(): void {
+  Taro.navigateBack().catch(() => Taro.switchTab({ url: '/v2/pages/profile/index' }))
+}
+
+/** 状态标签配色：待支付橙 / 进行中蓝 / 完成绿 / 取消灰 / 争议红。 */
+function stateTagClass(stateName: string): string {
+  if (stateName === 'UNPAID') return 'v2-errand__state--warn'
+  if (stateName === 'CANCELLED') return 'v2-errand__state--idle'
+  if (stateName.startsWith('COMPLETED')) return 'v2-errand__state--done'
+  if (stateName === 'DISPUTED' || stateName === 'POST_COMPLETION_DISPUTE') return 'v2-errand__state--danger'
+  return 'v2-errand__state--active'
+}
+
 function switchTab(tab: TabKey): Promise<void> {
   activeTab.value = tab
   view.value = 'list'
@@ -953,6 +1005,18 @@ function removeFromSquare(orderId: string): void {
 }
 
 /**
+ * 422/403 ERRAND_RIDER_NOT_ELIGIBLE 的拒绝原因按领域原话细分（P2-27）："已关闭在线接单"是
+ * 骑手自己动的开关，提示去档案页开启才有用；其余（未审批/停用/时段/等级/距离/配额）
+ * 走"先完成入驻或资质提交"的既有文案。契约只给一个码，细分只能靠服务端原话——
+ * 客户端不得按中文文案做别的事实判断，只做文案映射。
+ */
+function describeRiderIneligible(cause: V2ApiError): string | undefined {
+  if (cause.code !== 'ERRAND_RIDER_NOT_ELIGIBLE') return undefined
+  if (/已关闭在线接单/.test(cause.message ?? '')) return '你已关闭在线接单，请先在骑手档案页开启'
+  return '骑手资格未通过，请先完成入驻或资质提交'
+}
+
+/**
  * 接单 = 定位授权 + ErrandAcceptRequest（同意事实 + 首点）。
  * 授权被拒/定位无效是硬门槛：就地给失败卡片，绝不发无定位的接单请求（服务端 422）。
  */
@@ -992,6 +1056,7 @@ async function handleAccept(target: ErrandOrder): Promise<void> {
       ERRAND_LOCATION_FIRST_POINT_REQUIRED: '接单必须携带有效定位，请开启定位后重试',
       ERRAND_LOCATION_REJECTED: '定位被服务端拒绝（精度或时间偏差超限），请检查后重试',
     },
+    describeRiderIneligible,
   )
   // 服务端成功受理后才启动履约期定位上报
   if (accepted && accepted.state === 'ACCEPTED') startLocationHeartbeat(accepted)
@@ -1009,6 +1074,26 @@ function handlePickup(target: ErrandOrder): Promise<void> {
     '取件成功',
     '取件失败，请稍后重试',
     { ERRAND_EVIDENCE_POLICY_VIOLATED: '请先上传取货凭证' },
+  ).then(() => undefined)
+}
+
+/**
+ * 放弃接单（POST /{id}/release）：误接之后的出口——退回接单广场由其他骑手承接，
+ * 悬赏仍留在担保中（本动作**不产生任何资金流水**，要退款得走管理员的取消/违约回退）。
+ * 只在取货前出现（取件后本块消失）；二次确认避免误触；已取货由服务端 409 兜底。
+ */
+async function handleRelease(target: ErrandOrder): Promise<void> {
+  const confirmed = await Taro.showModal({
+    title: '放弃接单',
+    content: '订单将退回接单广场由其他骑手承接，悬赏仍留在担保中、不会退回发布者。确定放弃吗？',
+  })
+  if (!confirmed.confirm) return
+  await runAction(
+    target,
+    () => releaseErrandOrder(target.id, {}),
+    '已放弃接单，订单退回广场',
+    '放弃失败，请稍后重试',
+    { TRADE_STATE_TRANSITION_DENIED: '订单已流转，无法再放弃（若已取货请走中转交接或联系管理员）' },
   ).then(() => undefined)
 }
 
@@ -1331,6 +1416,7 @@ defineExpose({
   handleAccept,
   handlePay,
   handlePickup,
+  handleRelease,
   handleDeliver,
   handleReceiptCode,
   handleDispute,
@@ -1350,11 +1436,23 @@ onMounted(() => {
 .v2-errand {
   min-height: 100vh;
   background: var(--feige-bg);
-  padding: 28rpx;
-  padding-bottom: calc(180rpx + env(safe-area-inset-bottom));
+  /* 左右边距 28rpx；底部留白 ≥ FAB 高度 + 安全区 */
+  padding: 0 28rpx calc(180rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 
-  &__empty-glyph { width: 48rpx; height: 48rpx; opacity: 0.8; }
+  /* ── Threads 顶栏三段式：返回 | 居中标题 | 占位 ── */
+  &__topbar {
+    position: sticky; top: 0; z-index: 20;
+    display: flex; align-items: center; justify-content: space-between; gap: 16rpx;
+    padding: calc(env(safe-area-inset-top, 0px) + 16rpx) 0 12rpx;
+    background: var(--feige-bg);
+  }
+  &__back { display: flex; padding: 8rpx; }
+  &__back-icon { width: 40rpx; height: 40rpx; transform: rotate(180deg); }
+  &__topbar-title { flex: 1; text-align: center; font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__topbar-spacer { flex-shrink: 0; width: 56rpx; height: 1rpx; }
+
+  /* FAB：CTA 蓝大胶囊 */
   &__fab {
     position: fixed;
     left: 50%;
@@ -1367,79 +1465,111 @@ onMounted(() => {
     gap: 10rpx;
     height: 88rpx;
     padding: 0 48rpx;
-    background: var(--feige-text);
-    color: var(--feige-bg);
+    background: var(--feige-cta);
+    color: #ffffff;
     border-radius: var(--feige-radius-full);
     font-size: calc(29rpx * var(--feige-font-scale, 1));
     font-weight: 700;
     text { color: #ffffff; }
-    &:active { transform: translateX(-50%) scale(0.96); }
+    transition: transform 120ms ease;
+    &:active { transform: translateX(-50%) scale(0.97); }
   }
   &__fab-icon { width: 30rpx; height: 30rpx; }
-  &__body { display: flex; flex-direction: column; gap: 24rpx; }
+  &__body { display: flex; flex-direction: column; gap: 8rpx; padding-top: 8rpx; }
+
+  /* 页签：分段胶囊（Threads 口径），去掉活动态阴影 */
   &__tabs {
     display: flex; gap: 6rpx; padding: 6rpx;
     background: var(--feige-surface-muted); border-radius: var(--feige-radius-full);
+    margin-bottom: 8rpx;
   }
   &__tab {
     flex: 1; text-align: center; padding: 16rpx 0; border-radius: var(--feige-radius-full);
     font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary);
     transition: color 120ms ease, background-color 120ms ease;
-    &--active { background: var(--feige-surface); color: var(--feige-primary); box-shadow: 0 2rpx 8rpx rgba(16, 24, 40, 0.08); }
+    &--active { background: var(--feige-surface); color: var(--feige-text); }
   }
+
+  /* 订单卡：Threads 拍平——无描边无阴影，卡片间发丝线分隔 */
   &__card {
     background: var(--feige-surface);
-    border: 1rpx solid var(--feige-border);
-    border-radius: var(--feige-radius-lg);
-    box-shadow: var(--feige-shadow-soft);
-    padding: 30rpx;
-    display: flex; flex-direction: column; gap: 16rpx;
+    border-top: 1rpx solid var(--feige-hairline);
+    padding: 28rpx 0;
+    display: flex; flex-direction: column; gap: 14rpx;
   }
-  &__section { font-size: calc(31rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
-  &__state { font-size: calc(34rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
-  &__countdown { font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-gold); font-variant-numeric: tabular-nums; }
+  /* 闸门卡（骑手入驻）保留浅底通块以突出引导 */
+  &__gate {
+    background: var(--feige-surface-muted); border-radius: var(--feige-radius-md); padding: 28rpx;
+  }
+  &__section { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+
+  /* 状态标签：胶囊 pill，语义色 */
+  &__state {
+    align-self: flex-start;
+    padding: 6rpx 20rpx; border-radius: var(--feige-radius-full);
+    font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 700;
+    &--warn { color: var(--feige-warning); background: var(--feige-warning-bg); }
+    &--active { color: var(--feige-info); background: var(--feige-info-bg); }
+    &--done { color: var(--feige-success); background: var(--feige-success-bg); }
+    &--idle { color: var(--feige-text-secondary); background: var(--feige-surface-muted); }
+    &--danger { color: var(--feige-danger); background: var(--feige-danger-bg); }
+  }
+  &__countdown { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-gold); font-variant-numeric: tabular-nums; }
   &__meta { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.55; }
-  &__contact { display: flex; align-items: center; gap: 16rpx; flex-wrap: wrap; }
+  &__contact { display: flex; align-items: center; gap: 12rpx; flex-wrap: wrap; }
   &__input {
     height: 80rpx; padding: 0 28rpx;
     background: var(--feige-surface-muted);
-    border: 2rpx solid transparent; border-radius: var(--feige-radius-md);
+    border: 0; border-radius: var(--feige-radius-full);
     font-size: calc(27rpx * var(--feige-font-scale, 1)); box-sizing: border-box; color: var(--feige-text);
   }
-  &__actions { display: flex; flex-direction: column; gap: 16rpx; }
+  /* 操作区：按钮底部右对齐、胶囊形 */
+  &__actions { display: flex; flex-direction: column; gap: 14rpx; align-items: flex-end; padding-top: 6rpx; }
   &__evidence { display: flex; flex-direction: column; gap: 8rpx; }
   &__evidence-group {
     display: flex; flex-direction: column; gap: 4rpx;
     padding-left: 18rpx; border-left: 4rpx solid var(--feige-border);
   }
-  &__proofs { display: flex; flex-direction: column; gap: 8rpx; }
+  &__proofs { display: flex; flex-direction: column; gap: 8rpx; align-items: flex-end; }
   &__proof { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); }
   &__option-btn {
-    height: 76rpx; line-height: 76rpx; background: var(--feige-primary-soft); color: var(--feige-primary);
-    border: 0; border-radius: var(--feige-radius-md); font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    align-self: flex-end;
+    height: 72rpx; line-height: 72rpx; padding: 0 36rpx;
+    background: var(--feige-surface-muted); color: var(--feige-text-secondary);
+    border: 0; border-radius: var(--feige-radius-full); font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    transition: transform 120ms ease;
     &::after { border: 0; }
+    &:active { transform: scale(0.97); }
     &[disabled] { opacity: 0.45; }
-    &--inline { height: 56rpx; line-height: 56rpx; padding: 0 26rpx; font-size: calc(23rpx * var(--feige-font-scale, 1)); border-radius: var(--feige-radius-full); }
+    &--inline { height: 56rpx; line-height: 56rpx; padding: 0 26rpx; font-size: calc(23rpx * var(--feige-font-scale, 1)); }
   }
+  /* 主行动：CTA 蓝胶囊，右对齐 */
   &__primary {
-    height: 84rpx; line-height: 84rpx; background: var(--feige-text); color: var(--feige-bg);
-    border: 0; border-radius: var(--feige-radius-md); font-size: calc(29rpx * var(--feige-font-scale, 1)); font-weight: 600;
-    box-shadow: 0 8rpx 20rpx rgba(79, 70, 229, 0.24);
+    align-self: flex-end;
+    min-width: 220rpx; height: 80rpx; line-height: 80rpx; padding: 0 44rpx;
+    background: var(--feige-cta); color: #ffffff;
+    border: 0; border-radius: var(--feige-radius-full); font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 700;
+    transition: transform 120ms ease;
     &::after { border: 0; }
-    &:active { transform: scale(0.98); }
-    &[disabled] { opacity: 0.45; }
+    &:active { transform: scale(0.97); }
+    &[disabled] { background: var(--feige-surface-muted); color: var(--feige-text-tertiary); transform: none; }
   }
   &__ghost {
-    height: 84rpx; line-height: 84rpx; background: var(--feige-danger-bg); color: var(--feige-danger);
-    border: 0; border-radius: var(--feige-radius-md); font-size: calc(29rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    align-self: flex-end;
+    min-width: 220rpx; height: 80rpx; line-height: 80rpx; padding: 0 44rpx;
+    background: var(--feige-danger-bg); color: var(--feige-danger);
+    border: 0; border-radius: var(--feige-radius-full); font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    transition: transform 120ms ease;
     &::after { border: 0; }
+    &:active { transform: scale(0.97); }
     &[disabled] { opacity: 0.45; }
   }
+  /* 空态：图标+标题居中 */
   &__empty {
-    text-align: center; color: var(--feige-text-tertiary); font-size: calc(26rpx * var(--feige-font-scale, 1)); padding: 56rpx 0;
-    background: var(--feige-surface);
-    border: 1rpx dashed var(--feige-border-strong); border-radius: var(--feige-radius-lg);
+    display: flex; flex-direction: column; align-items: center; gap: 8rpx;
+    padding: 96rpx 0;
   }
+  &__empty-glyph { width: 64rpx; height: 64rpx; }
   &__more { padding: 26rpx 0; text-align: center; color: var(--feige-text-tertiary); font-size: calc(24rpx * var(--feige-font-scale, 1));
     &--error { color: var(--feige-danger); }
   }

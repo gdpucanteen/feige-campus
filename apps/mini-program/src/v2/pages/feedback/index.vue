@@ -1,6 +1,9 @@
 <template>
+  <!-- ══════ 顶部壳（低代码可配区） start ══════ -->
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
+  <!-- ══════ 顶部壳 end ══════ -->
   <view class="v2-fb feige-page">
+    <!-- ══════ 业务芯（硬编码） start ══════ -->
     <!-- 提交成功：如实展示受理回执（201 Feedback：刚提交的工单没有 reply/repliedAt 可回） -->
     <view v-if="receipt" class="v2-fb__receipt">
       <text class="v2-fb__receipt-title">反馈已提交</text>
@@ -20,7 +23,7 @@
       </view>
       <!-- 契约事实：用户侧只有提交端点，没有"我的反馈"查询端点，不承诺进度查询 -->
       <text class="v2-fb__receipt-note">工单已交由学校管理员处理。当前版本暂不支持在小程序内查询处理进度，请留意学校通知。</text>
-      <button class="v2-fb__submit" @tap="resetForm">再提一条</button>
+      <button class="v2-fb__submit feige-press" @tap="resetForm">再提一条</button>
     </view>
 
     <view v-else class="v2-fb__form">
@@ -29,7 +32,7 @@
         <view
           v-for="option in CATEGORY_OPTIONS"
           :key="option.value"
-          class="v2-fb__option"
+          class="v2-fb__option feige-press"
           :class="{ 'v2-fb__option--active': category === option.value }"
           @tap="category = option.value"
         >
@@ -38,21 +41,24 @@
       </view>
 
       <text class="v2-fb__label">反馈正文</text>
-      <textarea
-        v-model="body"
-        class="v2-fb__textarea"
-        :maxlength="BODY_MAX"
-        placeholder="请描述你遇到的问题或建议（必填）"
-      />
+      <view class="v2-fb__field">
+        <textarea
+          v-model="body"
+          class="v2-fb__textarea"
+          :maxlength="BODY_MAX"
+          placeholder="请描述你遇到的问题或建议（必填）"
+        />
+      </view>
       <view class="v2-fb__counter-row">
         <text class="v2-fb__counter">{{ body.length }}/{{ BODY_MAX }}</text>
       </view>
 
       <text v-if="submitError" class="v2-fb__error">{{ submitError }}</text>
-      <button class="v2-fb__submit" :disabled="!canSubmit || submitting" @tap="submit">
+      <button class="v2-fb__submit feige-press" :disabled="!canSubmit || submitting" @tap="submit">
         {{ submitting ? '提交中…' : '提交反馈' }}
       </button>
     </view>
+    <!-- ══════ 业务芯 end ══════ -->
   </view>
 </template>
 
@@ -157,25 +163,25 @@ defineExpose({
   box-sizing: border-box;
 
   &__form {
-    display: flex; flex-direction: column; gap: 16rpx;
-    background: var(--feige-surface);
-    border: 1rpx solid var(--feige-border);
-    border-radius: var(--feige-radius-lg);
-    box-shadow: var(--feige-shadow-soft);
-    padding: 32rpx;
+    display: flex; flex-direction: column; gap: 18rpx;
+    padding: 8rpx 0;
   }
   &__label { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); margin-top: 12rpx; }
   &__options { display: flex; flex-wrap: wrap; gap: 14rpx; }
   &__option {
     padding: 14rpx 30rpx; border-radius: var(--feige-radius-full); font-size: calc(25rpx * var(--feige-font-scale, 1));
-    border: 1rpx solid var(--feige-border); color: var(--feige-text-secondary); background: var(--feige-surface);
+    border: 0; color: var(--feige-text-secondary); background: var(--feige-surface-muted);
     transition: color 120ms ease, background-color 120ms ease;
-    &--active { border-color: transparent; color: var(--feige-primary); background: var(--feige-primary-soft); font-weight: 600; }
+    &--active { color: var(--feige-bg); background: var(--feige-text); font-weight: 600; }
+  }
+  &__field {
+    border-bottom: 1rpx solid var(--feige-hairline);
+    padding: 8rpx 0;
   }
   &__textarea {
-    width: 100%; min-height: 320rpx; padding: 26rpx 28rpx; box-sizing: border-box;
-    background: var(--feige-surface-muted);
-    border: 2rpx solid transparent; border-radius: var(--feige-radius-md);
+    width: 100%; min-height: 280rpx; padding: 12rpx 0; box-sizing: border-box;
+    background: transparent;
+    border: 0;
     font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.65;
     /* H5：穿透内层原生 textarea（Taro 外壳类选择器够不到，UA 白底根因同发布页） */
     .taro-textarea {
@@ -189,26 +195,28 @@ defineExpose({
   &__counter { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__error { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
   &__submit {
-    margin-top: 24rpx; height: 92rpx; line-height: 92rpx; padding: 0;
-    background: var(--feige-text); color: var(--feige-bg);
-    border: 0; border-radius: var(--feige-radius-lg); font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    margin-top: 24rpx; height: 84rpx; line-height: 84rpx; padding: 0;
+    background: var(--feige-cta); color: #ffffff;
+    border: 0; border-radius: var(--feige-radius-full); font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600;
     &::after { border: 0; }
-    &:active { transform: scale(0.98); }
-    &[disabled] { opacity: 0.45; }
+    &:active { transform: scale(0.98); background: var(--feige-cta-press); }
+    &[disabled] { opacity: 0.45; background: var(--feige-cta); color: #ffffff; }
   }
   &__receipt {
     display: flex; flex-direction: column; gap: 24rpx; padding-top: 60rpx;
   }
   &__receipt-title { text-align: center; font-size: calc(38rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__receipt-card {
-    background: var(--feige-surface);
-    border: 1rpx solid var(--feige-border);
-    border-radius: var(--feige-radius-lg);
-    box-shadow: var(--feige-shadow-soft);
-    padding: 32rpx;
-    display: flex; flex-direction: column; gap: 22rpx;
+    background: transparent;
+    padding: 8rpx 0;
+    display: flex; flex-direction: column;
   }
-  &__receipt-row { display: flex; align-items: flex-start; gap: 24rpx; }
+  &__receipt-row {
+    display: flex; align-items: flex-start; gap: 24rpx;
+    padding: 20rpx 0;
+    border-bottom: 1rpx solid var(--feige-hairline);
+    &:last-child { border-bottom: 0; }
+  }
   &__receipt-label { width: 150rpx; flex-shrink: 0; font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__receipt-value { flex: 1; min-width: 0; font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text); word-break: break-all; }
   &__receipt-note { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.6; text-align: center; }

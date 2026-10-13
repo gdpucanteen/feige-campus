@@ -7,7 +7,7 @@
  *  - `token:xxx` 经主题表解析，解析失败丢弃该属性并产出 issue（失败可见）；
  *  - borderWidth + borderColor 组合为 border 简写（weapp 不支持分写部分边框属性）。
  */
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 import { resolveTokenValue, type LowcodeThemeTokens } from './tokens'
 
 type LowcodeStyle = components['schemas']['LowcodeStyle']

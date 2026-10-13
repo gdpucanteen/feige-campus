@@ -1,13 +1,16 @@
 <template>
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-topic-feed feige-page">
+    <!-- ══════ 顶部壳（低代码可配区） start ══════ -->
     <view class="v2-topic-feed__topbar">
       <view class="v2-topic-feed__back feige-press" @tap="goBack"><view class="feige-i feige-i-chevron-gray v2-topic-feed__back-icon" /></view>
       <view class="v2-topic-feed__head">
         <text class="v2-topic-feed__name">#{{ topicName }}</text>
       </view>
     </view>
+    <!-- ══════ 顶部壳 end ══════ -->
 
+    <!-- ══════ 业务芯（硬编码） start ══════ -->
     <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>正在加载话题内容…</text></view>
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
     <view v-else-if="state === 'empty'" class="feige-phase">
@@ -49,6 +52,7 @@
       <view v-else-if="!exhausted" class="feige-more" @tap="loadMore">加载更多</view>
       <view v-else class="feige-more feige-more--end">已经到底了</view>
     </view>
+    <!-- ══════ 业务芯 end ══════ -->
   </view>
 </template>
 
@@ -182,22 +186,22 @@ onMounted(() => {
 .v2-topic-feed__topbar {
   position: sticky; top: 0; z-index: 20;
   display: flex; align-items: center; gap: 20rpx;
-  padding: calc(env(safe-area-inset-top, 0px) + 20rpx) 32rpx 20rpx;
-  background: var(--feige-bg); border-bottom: 1rpx solid var(--feige-border);
+  padding: calc(env(safe-area-inset-top, 0px) + 20rpx) 28rpx 20rpx;
+  background: var(--feige-bg); border-bottom: 1rpx solid var(--feige-hairline);
 }
 
 .v2-topic-feed__back { display: flex; padding: 8rpx; }
 /* chevron 基础字形朝右（❯）：返回键转 180° 成 ‹ */
 .v2-topic-feed__back-icon { width: 40rpx; height: 40rpx; transform: rotate(180deg); }
-.v2-topic-feed__name { font-size: calc(34rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-primary); }
+.v2-topic-feed__name { font-size: calc(34rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
 
 .v2-topic-feed__empty-glyph { width: 72rpx; height: 72rpx; }
 
-.v2-topic-feed__list { padding: 20rpx 32rpx; display: flex; flex-direction: column; }
+.v2-topic-feed__list { padding: 20rpx 28rpx; display: flex; flex-direction: column; }
 
 .v2-topic-feed__card {
   display: flex; flex-direction: column; gap: 12rpx;
-  padding: 28rpx 0; border-bottom: 1rpx solid var(--feige-border);
+  padding: 28rpx 0; border-bottom: 1rpx solid var(--feige-hairline);
 }
 
 .v2-topic-feed__card-head { display: flex; align-items: center; gap: 16rpx; }

@@ -1,6 +1,7 @@
 <template>
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-dm-list">
+    <!-- ══════ 顶部壳（低代码可配区） start ══════ -->
     <!-- Threads 式页头：大标题 = tab 名「消息」（2026-10-08 实测 /messages 大标题 + 右上动作位） -->
     <view class="v2-dm-list__header">
       <text class="v2-dm-list__title">消息</text>
@@ -8,7 +9,9 @@
         <view class="feige-i feige-i-edit-gray v2-dm-list__compose-icon" />
       </view>
     </view>
+    <!-- ══════ 顶部壳 end ══════ -->
 
+    <!-- ══════ 业务芯（硬编码） start ══════ -->
     <!-- Threads /messages 双胶囊页签（收件箱/陌生消息）→ 本项目口径：私信/通知。
          通知走共享 NotificationsPanel（与独立通知中心页同构），消息列表由此聚合
          IM 会话 + 点赞/评论等提醒。 -->
@@ -57,7 +60,7 @@
           <view
             v-for="conversation in filteredConversations"
             :key="conversation.id"
-            class="v2-dm-list__item"
+            class="v2-dm-list__item feige-press"
             :class="{ 'v2-dm-list__item--unread': conversation.unreadCount > 0 }"
             @tap="openChat(conversation.id)"
           >
@@ -77,7 +80,7 @@
               </view>
               <!-- 请求态行内动作（Threads requests 口径）：接受 → 移入收件箱；隐藏 → 已隐藏 -->
               <view v-if="activeScope === 'requests'" class="v2-dm-list__req-actions">
-                <view class="feige-pill v2-dm-list__req-btn feige-press" @tap.stop="acceptRequest(conversation.id)">
+                <view class="feige-pill v2-dm-list__req-btn v2-dm-list__req-btn--cta feige-press" @tap.stop="acceptRequest(conversation.id)">
                   <text>接受</text>
                 </view>
                 <view class="feige-pill feige-pill--plain v2-dm-list__req-btn feige-press" @tap.stop="hideRequest(conversation.id)">
@@ -103,6 +106,7 @@
     <view v-if="notifyEverOpened" v-show="activeTab === 'notify'" class="v2-dm-list__notify">
       <NotificationsPanel ref="notifyPanel" />
     </view>
+    <!-- ══════ 业务芯 end ══════ -->
   </view>
 </template>
 
@@ -449,6 +453,12 @@ useReachBottom(() => {
     height: 56rpx; line-height: 56rpx; padding: 0 30rpx;
     display: inline-flex; align-items: center;
     text { line-height: 1; }
+  }
+  /* 主行动（接受陌生请求）= CTA 蓝；隐藏/取消隐藏走 --plain 灰 */
+  &__req-btn--cta.feige-pill {
+    background: var(--feige-cta);
+    color: #ffffff;
+    text { color: #ffffff; }
   }
   /* 嵌入的通知面板：tab 页内不需要 100vh 撑高 */
   &__notify .v2-notify { min-height: auto; padding-top: 8rpx; }

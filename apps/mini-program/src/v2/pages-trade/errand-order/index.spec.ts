@@ -48,6 +48,7 @@ const { taro, trade, mediaApi } = vi.hoisted(() => ({
     pickupErrandOrder: vi.fn(),
     recordErrandContactEvent: vi.fn(),
     regenerateErrandReceiptCode: vi.fn(),
+    releaseErrandOrder: vi.fn(),
     reportErrandLocation: vi.fn(),
     submitErrandReceiptCode: vi.fn(),
   },
@@ -183,6 +184,7 @@ type ErrandVm = {
   goRiderOnboarding: () => void
   handleAccept: (order: Record<string, unknown>) => Promise<void>
   handlePickup: (order: Record<string, unknown>) => Promise<void>
+  handleRelease: (order: Record<string, unknown>) => Promise<void>
   handleDeliver: (order: Record<string, unknown>) => Promise<void>
   handleReceiptCode: (order: Record<string, unknown>) => Promise<void>
   handleDispute: (order: Record<string, unknown>) => Promise<void>
@@ -497,6 +499,28 @@ describe('v2 跑腿订单页 · 骑手接单（V4 定位同意）', () => {
     vm.stopAllHeartbeats()
     wrapper.unmount()
   })
+
+  it('P2-27 已关闭在线接单：接单被拒时给"去档案页开启"，而不是泛化的资质文案', async () => {
+    trade.acceptErrandOrder.mockRejectedValue(
+      apiError('ERRAND_RIDER_NOT_ELIGIBLE', '已关闭在线接单，请在骑手档案页重新开启', 403))
+    const { wrapper, vm } = await mountRiderWithPaidOrder('eo-a3')
+    await vm.handleAccept(vm.visibleOrders[0] ?? {})
+    await flushPromises()
+    expect(vm.feedback).toBe('你已关闭在线接单，请先在骑手档案页开启')
+    vm.stopAllHeartbeats()
+    wrapper.unmount()
+  })
+
+  it('其它资质拒绝仍走"先完成入驻或资质提交"（细分不得把别的拒绝原因也导向在线开关）', async () => {
+    trade.acceptErrandOrder.mockRejectedValue(
+      apiError('ERRAND_RIDER_NOT_ELIGIBLE', '骑手等级 1 低于订单要求 2', 403))
+    const { wrapper, vm } = await mountRiderWithPaidOrder('eo-a4')
+    await vm.handleAccept(vm.visibleOrders[0] ?? {})
+    await flushPromises()
+    expect(vm.feedback).toBe('骑手资格未通过，请先完成入驻或资质提交')
+    vm.stopAllHeartbeats()
+    wrapper.unmount()
+  })
 })
 
 describe('v2 跑腿订单页 · 接单广场', () => {
@@ -609,6 +633,49 @@ describe('v2 跑腿订单页 · 骑手履约（阶段证据）', () => {
     await flushPromises()
     expect(trade.pickupErrandOrder).toHaveBeenLastCalledWith(expect.objectContaining({ orderId: 'eo-p1', mediaIds: ['md-p1'] }))
     expect(vm.feedback).toBe('取件成功')
+    wrapper.unmount()
+  })
+
+  it('放弃接单（P2-31）：ACCEPTED 才出现按钮、二次确认才提交；退回广场给专属反馈', async () => {
+    trade.getMyRiderEligibility.mockResolvedValue(eligibility())
+    trade.listErrandOrders.mockResolvedValue(page([errandOrder({ id: 'eo-rel1', state: 'ACCEPTED' })]))
+    trade.releaseErrandOrder.mockResolvedValue(errandOrder({ id: 'eo-rel1', state: 'PAID', rider: undefined }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ErrandVm
+    await vm.switchTab('RIDER')
+    await flushPromises()
+    const target = vm.visibleOrders[0] ?? {}
+
+    // 接单后未取货：卡片出现"放弃接单"（与"确认取件"同块，取件后整块消失）
+    expect(wrapper.find('.v2-errand__card').text()).toContain('放弃接单')
+
+    // 取消确认 = 不发请求（误触不能把订单退回池子）
+    taro.showModal.mockResolvedValue({ confirm: false })
+    await vm.handleRelease(target)
+    expect(trade.releaseErrandOrder).not.toHaveBeenCalled()
+
+    // 确认后提交：请求体是空对象（note 可选——放弃不需要理由才能成立）
+    taro.showModal.mockResolvedValue({ confirm: true })
+    await vm.handleRelease(target)
+    await flushPromises()
+    expect(trade.releaseErrandOrder).toHaveBeenLastCalledWith('eo-rel1', {})
+    expect(vm.feedback).toBe('已放弃接单，订单退回广场')
+    expect(vm.visibleOrders[0]?.state).toBe('PAID')
+    wrapper.unmount()
+  })
+
+  it('放弃接单失败：409 TRADE_STATE_TRANSITION_DENIED → 如实提示已流转（不伪装成功）', async () => {
+    trade.getMyRiderEligibility.mockResolvedValue(eligibility())
+    trade.listErrandOrders.mockResolvedValue(page([errandOrder({ id: 'eo-rel2', state: 'ACCEPTED' })]))
+    trade.releaseErrandOrder.mockRejectedValue(apiError('TRADE_STATE_TRANSITION_DENIED', '只有已接单、尚未取货的订单可以放弃', 409))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ErrandVm
+    await vm.switchTab('RIDER')
+    await flushPromises()
+
+    await vm.handleRelease(vm.visibleOrders[0] ?? {})
+    await flushPromises()
+    expect(vm.feedback).toBe('订单已流转，无法再放弃（若已取货请走中转交接或联系管理员）')
     wrapper.unmount()
   })
 

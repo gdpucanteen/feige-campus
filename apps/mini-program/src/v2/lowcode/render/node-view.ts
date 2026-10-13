@@ -8,7 +8,7 @@
  *  - 已登记但运行时未实现 → not-implemented（按 manifest fallback 降级并上报）。
  * 实现状态由 IMPLEMENTED_COMPONENT_TYPES 显式登记，不靠运行时猜测。
  */
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 import {
   resolveComponent,
   validateAgainstLowcodeJsonSchema,
@@ -27,6 +27,12 @@ export const IMPLEMENTED_COMPONENT_TYPES: ReadonlySet<string> = new Set([
   'data-list', 'data-card', 'empty-state', 'loading-state', 'error-state', 'load-more',
   'activity-entry', 'activity-countdown', 'signup-entry', 'product-info', 'product-gallery',
   'product-purchase-entry', 'login-gate', 'native-order-status',
+  // 页面壳族（3.3）：顶栏/底栏/轮播/快捷入口/运营位/公告条
+  'page-header', 'page-footer', 'banner-carousel', 'quick-entry-grid', 'operation-slot', 'notice-bar',
+  // 业务展示族（3.4）：帖子卡片/订单卡片/用户卡片/话题标签/统计行/价格标签/状态胶囊
+  'post-card', 'order-card', 'user-card', 'topic-chip', 'stats-row', 'price-tag', 'status-pill',
+  // 表单族：输入框/表单按钮
+  'form-input', 'form-button',
 ])
 
 export type LowcodeNodeViewStatus =

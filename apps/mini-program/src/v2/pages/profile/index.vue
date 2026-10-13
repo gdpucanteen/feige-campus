@@ -6,6 +6,16 @@
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
     <view v-else class="v2-profile__body">
+      <!-- ══════════════════════════════════════════════════════════════════
+           页面三层结构（壳低代码 + 芯硬编码）：
+             ① 顶部壳 —— 可配区：用户信息卡（头像/昵称/认证标签）+ 统计行，当前硬编码默认布局，
+                          提取为独立区块，后续由低代码 PageHeader/UserCard 配置渲染替换
+             ② 业务芯 —— 硬编码：交易宫格 + 最近订单 + 功能菜单列表，不动
+             ③ 底部壳 —— 可配区：钱包入口 + 会员推广位（OperationSlot 预留区），
+                          后续运营卡由低代码 OperationSlot 渲染
+           暗色模式一律走 --feige-* CSS 变量。
+           ══════════════════════════════════════════════════════════════════ -->
+      <!-- ── ① 顶部壳（可配区）开始：身份区 + 统计行 ── -->
       <!-- 身份区：me() 成功即渲染；认证状态来自 /verifications/me（无记录=未提交，如实显示）。
            Threads 式扁平排版（2026-10-07 实测口径）：页面底色直出、无渐变卡/光晕/投影，
            品牌渐变只保留在头像本身（与全站头像同源） -->
@@ -44,7 +54,9 @@
           <text class="v2-profile__stat-label">粉丝</text>
         </view>
       </view>
+      <!-- /① 顶部壳（身份卡 + 统计行 结束） -->
 
+      <!-- ── ② 业务芯（硬编码，不动）：交易宫格 + 最近订单 + 功能菜单列表 ── -->
       <!-- 我的交易宫格（对标闲鱼"我的交易"）：发布 / 卖出 / 买入 / 在售 -->
       <view class="feige-card v2-profile__card">
         <view class="v2-profile__card-head">
@@ -68,28 +80,6 @@
             <text class="v2-profile__trade-label">我的在售</text>
           </view>
         </view>
-      </view>
-
-      <!-- 钱包卡：未开户（404）是合法状态，如实展示而不是当错误；
-           "公开钱包入口"隐私开关关闭时不渲染该卡（读取失败按开处理：这是本人视角，读不到设置不应隐藏自己的钱包） -->
-      <view v-if="walletEntryVisible" class="feige-card v2-profile__card">
-        <view class="v2-profile__card-head">
-          <view class="feige-i feige-i-wallet-gray v2-profile__card-glyph" />
-          <text class="v2-profile__card-title">钱包</text>
-          <text class="v2-profile__card-link feige-press" @tap.stop="openWallet">充值 / 账单 ›</text>
-          <text v-if="walletError" class="v2-profile__card-error">{{ walletError }}</text>
-        </view>
-        <view v-if="wallet" class="v2-profile__wallet">
-          <view class="v2-profile__amount">
-            <text class="v2-profile__amount-value feige-num">{{ formatMoney(wallet.availableAmountMinor, wallet.currency) }}</text>
-            <text class="v2-profile__amount-label">可用</text>
-          </view>
-          <view class="v2-profile__amount">
-            <text class="v2-profile__amount-value feige-num">{{ formatMoney(wallet.frozenAmountMinor, wallet.currency) }}</text>
-            <text class="v2-profile__amount-label">冻结</text>
-          </view>
-        </view>
-        <view v-else-if="!walletError" class="v2-profile__muted">尚未开通钱包，首笔充值/交易时自动开户</view>
       </view>
 
       <!-- 最近订单卡：只读列表，空/错各自如实 -->
@@ -175,6 +165,38 @@
           <text class="feige-cell__label">账号安全</text>
           <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
         </view>
+      </view>
+      <!-- /② 业务芯（交易宫格 + 最近订单 + 功能菜单列表 结束） -->
+
+      <!-- ── ③ 底部壳（可配区）：钱包入口 + 会员推广位 = OperationSlot 预留区。
+           钱包卡保持现有样式与逻辑不动（未开户 404 如实展示；隐私开关关闭时不渲染）；
+           结构上整体划为可配置区，后续会员推广卡/运营位由低代码 OperationSlot 配置渲染替换。 -->
+      <view class="v2-profile__shell-bottom">
+        <!-- 钱包卡：未开户（404）是合法状态，如实展示而不是当错误；
+             "公开钱包入口"隐私开关关闭时不渲染该卡（读取失败按开处理：这是本人视角，读不到设置不应隐藏自己的钱包） -->
+        <view v-if="walletEntryVisible" class="feige-card v2-profile__card">
+          <view class="v2-profile__card-head">
+            <view class="feige-i feige-i-wallet-gray v2-profile__card-glyph" />
+            <text class="v2-profile__card-title">钱包</text>
+            <text class="v2-profile__card-link feige-press" @tap.stop="openWallet">充值 / 账单 ›</text>
+            <text v-if="walletError" class="v2-profile__card-error">{{ walletError }}</text>
+          </view>
+          <view v-if="wallet" class="v2-profile__wallet">
+            <view class="v2-profile__amount">
+              <text class="v2-profile__amount-value feige-num">{{ formatMoney(wallet.availableAmountMinor, wallet.currency) }}</text>
+              <text class="v2-profile__amount-label">可用</text>
+            </view>
+            <view class="v2-profile__amount">
+              <text class="v2-profile__amount-value feige-num">{{ formatMoney(wallet.frozenAmountMinor, wallet.currency) }}</text>
+              <text class="v2-profile__amount-label">冻结</text>
+            </view>
+          </view>
+          <view v-else-if="!walletError" class="v2-profile__muted">尚未开通钱包，首笔充值/交易时自动开户</view>
+        </view>
+
+        <!-- 会员推广位占位（OperationSlot 预留）：当前空占位零高度；
+             低代码运营配置发布后由 LowcodeOperationSlot 渲染会员/推广卡片，色值走 --feige-* 变量 -->
+        <view class="v2-profile__shell-slot" />
       </view>
     </view>
   </view>
@@ -415,10 +437,15 @@ useDidShow(() => {
     flex-direction: column;
     gap: 22rpx;
   }
-  /* 统计行（对标闲鱼）：收藏/关注/粉丝 */
+  /* ── 三层壳容器：纯结构分区，不带视觉样式；可配区后续整区替换为低代码组件，不影响业务芯布局 ── */
+  &__shell-bottom { width: 100%; }
+  /* 会员推广位插槽（OperationSlot 预留）：空占位零高度；
+     配置内容注入后由低代码 OperationSlot 组件自带样式接管，色值一律走 --feige-* 变量 */
+  &__shell-slot { min-height: 0; }
+  /* 统计行（对标闲鱼）：收藏/关注/粉丝，对齐 body 28rpx 边距 */
   &__stats {
     display: flex;
-    padding: 20rpx 32rpx 8rpx;
+    padding: 16rpx 0 8rpx;
   }
   &__stat {
     flex: 1;
@@ -426,7 +453,8 @@ useDidShow(() => {
     flex-direction: column;
     align-items: center;
     gap: 4rpx;
-    &:active { opacity: 0.7; }
+    transition: transform 120ms ease;
+    &:active { transform: scale(0.97); }
   }
   &__stat-num {
     font-size: calc(34rpx * var(--feige-font-scale, 1));
@@ -446,7 +474,8 @@ useDidShow(() => {
     align-items: center;
     gap: 10rpx;
     padding: 12rpx 0;
-    &:active { opacity: 0.7; }
+    transition: transform 120ms ease;
+    &:active { transform: scale(0.97); }
   }
   &__trade-glyph { width: 44rpx; height: 44rpx; }
   &__trade-label { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
@@ -463,15 +492,22 @@ useDidShow(() => {
   &__nickname { font-size: calc(34rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__tags { display: flex; gap: 10rpx; flex-wrap: wrap; }
   &__identity-actions { display: flex; flex-direction: column; gap: 10rpx; }
+  /* 主行动（去认证）：CTA 蓝底白字胶囊，与 publish 发布键同口径 */
   &__identity-btn {
     height: 54rpx;
     line-height: 54rpx;
+    background: var(--feige-cta);
+    color: #ffffff;
+    font-weight: 700;
+    transition: transform 120ms ease;
+    &:active { transform: scale(0.98); }
   }
+  /* Threads 拍平：分区不做卡片容器，内容对齐 body 28rpx 边距，靠留白分隔 */
   &__card {
-    padding: 28rpx;
+    padding: 8rpx 0;
     display: flex;
     flex-direction: column;
-    gap: 20rpx;
+    gap: 16rpx;
   }
   &__card-head { display: flex; align-items: center; gap: 14rpx; }
   /* 卡片头图标：单色线性（无底色 chip），与全站图标语言一致 */
@@ -491,16 +527,17 @@ useDidShow(() => {
     font-size: calc(26rpx * var(--feige-font-scale, 1));
     color: var(--feige-text-secondary);
     border-bottom: 1rpx solid var(--feige-border);
-    padding: 18rpx 0;
+    padding: 24rpx 0;
     &:last-child { border-bottom: 0; padding-bottom: 0; }
   }
   &__order-biz { width: 150rpx; color: var(--feige-text); font-weight: 600; }
   &__order-amount { font-weight: 700; color: var(--feige-text); }
   &__order-state { margin-left: auto; color: var(--feige-text-tertiary); font-size: calc(23rpx * var(--feige-font-scale, 1)); }
   &__muted { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
-  /* 菜单行图标：单色线性裸图标（无 chip 底），尺寸对齐 cell 文字节奏 */
+  /* 菜单行图标：单色线性裸图标（无 chip 底），尺寸对齐 cell 文字节奏；
+     cell 上下内边距 24rpx、横向对齐 body 28rpx（不再二次缩进） */
   &__menu-glyph { width: 34rpx; height: 34rpx; }
-  .feige-cell { padding: 26rpx 26rpx; }
+  .feige-cell { padding: 24rpx 0; }
   .feige-cell__arrow { width: 26rpx; height: 26rpx; }
 }
 </style>

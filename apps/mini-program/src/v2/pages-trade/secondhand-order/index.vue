@@ -1,6 +1,22 @@
 <template>
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
+  <!-- ══════════════════════════════════════════════════════════════════
+       页面三层结构（壳低代码 + 芯硬编码）：
+         ① 顶部壳 —— 可配区：顶栏 + 分类 tab + 筛选栏（搜索/品类/成色/价格），当前硬编码默认布局，
+                      提取为独立区块，后续由低代码 PageHeader/QuickEntryGrid 配置渲染替换
+         ② 业务芯 —— 硬编码：商品瀑布流 / 我的在售 / 买卖订单 / 商品详情下单，不动
+         ③ 底部壳 —— 可配区：推荐运营位插槽，后续由低代码 OperationSlot 渲染
+       暗色模式一律走 --feige-* CSS 变量。
+       ══════════════════════════════════════════════════════════════════ -->
   <view class="v2-sh-order" :class="{ 'v2-sh-order--h5': isH5 }">
+    <!-- ── ① 顶部壳（可配区）开始：Threads 顶栏三段式：返回 | 居中标题 | 占位。
+         当前硬编码默认布局；壳区提取为独立 template 区块，后续整区替换为低代码 PageHeader 配置渲染。 -->
+    <view class="v2-sh-order__topbar">
+      <view class="v2-sh-order__back feige-press" @tap="goBack"><view class="feige-i feige-i-chevron-gray v2-sh-order__back-icon" /></view>
+      <text class="v2-sh-order__topbar-title">{{ topbarTitle }}</text>
+      <view class="v2-sh-order__topbar-spacer" />
+    </view>
+
     <feige-error-phase v-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
     <view v-else-if="state === 'empty'" class="feige-phase">
@@ -10,6 +26,7 @@
 
     <!-- 列表浏览：发现（本校在售）/ 我买的 / 我卖的 -->
     <view v-else-if="view === 'tabs'" class="v2-sh-order__body">
+      <!-- ① 顶部壳续：分类 tab（发现/我买的/我卖的/我的在售）——可配区，后续随壳区整体低代码化 -->
       <view class="v2-sh-order__tabs">
         <text
           v-for="tab in TABS"
@@ -87,6 +104,8 @@
           <input v-model="filterMaxPrice" class="v2-sh-order__price-input" type="digit" placeholder="最高价" />
           <button class="v2-sh-order__price-apply" @tap="applyPriceFilter">确定</button>
         </view>
+        <!-- /① 顶部壳（顶栏 + 分类 tab + 搜索/品类/成色/价格筛选栏 结束） -->
+        <!-- ── ② 业务芯（硬编码，不动）：商品瀑布流 / 我的在售 / 买卖订单 / 详情下单 ── -->
         <!-- 首屏骨架：闲鱼式占位卡，弱网下先给版式再给数据 -->
         <view v-if="state === 'loading'" class="v2-sh-order__waterfall">
           <view class="v2-sh-order__col">
@@ -427,6 +446,12 @@
         </view>
         </template>
       </template>
+      <!-- /② 业务芯（列表浏览态结束） -->
+
+      <!-- ── ③ 底部壳（可配区）：推荐运营位插槽。
+           当前为空占位 view（零高度、不占视觉）；低代码运营配置发布后由 LowcodeOperationSlot
+           渲染推荐商品/活动卡，业务芯列表不感知。 -->
+      <view class="v2-sh-order__shell-slot" />
     </view>
 
     <!-- 商品展示 + 下单视图（发现列表点入，或 ?listingId=/?id= 直达）：对标闲鱼详情信息架构 -->
@@ -913,6 +938,18 @@ const feedbackOrderId = ref('')
 
 const view = ref<'tabs' | 'listing'>('tabs')
 const activeTab = ref<TabKey>('DISCOVER')
+
+/** 页内顶栏标题：列表浏览按当前 tab，商品/订单详情态显示详情。 */
+const topbarTitle = computed(() => {
+  if (view.value === 'listing') return '商品详情'
+  const tab = TABS.find((t) => t.key === activeTab.value)
+  return tab?.label === '发现' ? '闲置市场' : (tab?.label ?? '二手订单')
+})
+
+/** 页内返回箭头：栈可退则退回，兜底回首页，不困用户。 */
+function goBack(): void {
+  Taro.navigateBack().catch(() => Taro.switchTab({ url: '/v2/pages/feed/index' }))
+}
 
 // 列表数据（游标翻页）
 const keyword = ref('')
@@ -2517,9 +2554,26 @@ Taro.useReachBottom(() => {
 .v2-sh-order {
   min-height: 100vh;
   background: var(--feige-bg);
-  padding: 28rpx;
+  /* 左右边距 28rpx；底部留白 ≥ 固定栏/FAB 高度 + 安全区 */
+  padding: 0 28rpx;
   padding-bottom: calc(240rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
+
+  /* ── 三层壳插槽：推荐运营位（OperationSlot 预留）。空占位零高度不占视觉；
+     配置内容注入后由低代码 OperationSlot 组件自带样式接管，色值一律走 --feige-* 变量 ── */
+  &__shell-slot { min-height: 0; }
+
+  /* ── Threads 顶栏三段式：返回 | 居中标题 | 占位 ── */
+  &__topbar {
+    position: sticky; top: 0; z-index: 20;
+    display: flex; align-items: center; justify-content: space-between; gap: 16rpx;
+    padding: calc(env(safe-area-inset-top, 0px) + 16rpx) 0 12rpx;
+    background: var(--feige-bg);
+  }
+  &__back { display: flex; padding: 8rpx; }
+  &__back-icon { width: 40rpx; height: 40rpx; transform: rotate(180deg); }
+  &__topbar-title { flex: 1; text-align: center; font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__topbar-spacer { flex-shrink: 0; width: 56rpx; height: 1rpx; }
 
   &__empty-glyph { width: 48rpx; height: 48rpx; opacity: 0.8; }
   &__retry { margin: 8rpx auto 0; width: 240rpx; }
@@ -2532,7 +2586,7 @@ Taro.useReachBottom(() => {
     flex: 1; text-align: center; padding: 16rpx 0; border-radius: var(--feige-radius-full);
     font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary);
     transition: color 120ms ease, background-color 120ms ease;
-    &--active { background: var(--feige-surface); color: var(--feige-primary); box-shadow: 0 2rpx 8rpx rgba(16, 24, 40, 0.08); }
+    &--active { background: var(--feige-surface); color: var(--feige-text); }
   }
   &__search { display: flex; gap: 16rpx; }
   &__field {
@@ -2596,9 +2650,7 @@ Taro.useReachBottom(() => {
   }
   &__goods {
     background: var(--feige-surface);
-    border: 1rpx solid var(--feige-border);
-    border-radius: var(--feige-radius-lg);
-    box-shadow: var(--feige-shadow-soft);
+    border-radius: var(--feige-radius-md);
     overflow: hidden;
     transition: transform 120ms ease;
     &:active { transform: scale(0.98); }
@@ -2688,13 +2740,14 @@ Taro.useReachBottom(() => {
     gap: 10rpx;
     height: 88rpx;
     padding: 0 48rpx;
-    background: var(--feige-text);
-    color: var(--feige-bg);
+    background: var(--feige-cta);
+    color: #ffffff;
     border-radius: var(--feige-radius-full);
     font-size: calc(29rpx * var(--feige-font-scale, 1));
     font-weight: 700;
     text { color: #ffffff; }
-    &:active { transform: translateX(-50%) scale(0.96); }
+    transition: transform 120ms ease;
+    &:active { transform: translateX(-50%) scale(0.97); }
   }
   &__fab-icon { width: 30rpx; height: 30rpx; }
   &__input {
@@ -2743,10 +2796,7 @@ Taro.useReachBottom(() => {
   }
   &__card {
     background: var(--feige-surface);
-    border: 1rpx solid var(--feige-border);
-    border-radius: var(--feige-radius-lg);
-    box-shadow: var(--feige-shadow-soft);
-    padding: 30rpx;
+    padding: 28rpx 0;
     display: flex; flex-direction: column; gap: 14rpx;
   }
   &__listing { transition: transform 120ms ease; &:active { transform: scale(0.99); } }
@@ -2754,9 +2804,7 @@ Taro.useReachBottom(() => {
   /* 商品展示区：图集轮播 + 价格区 + 卖家卡 + 描述（对标闲鱼详情信息架构） */
   &__listing {
     background: var(--feige-surface);
-    border: 1rpx solid var(--feige-border);
-    border-radius: var(--feige-radius-lg);
-    box-shadow: var(--feige-shadow-soft);
+    border-radius: var(--feige-radius-md);
     overflow: hidden;
   }
   &__gallery { position: relative; width: 100%; }
@@ -2879,15 +2927,16 @@ Taro.useReachBottom(() => {
   }
   &__bar-primary {
     margin: 0; flex-shrink: 0; height: 76rpx; line-height: 76rpx; padding: 0 52rpx;
-    background: var(--feige-text); color: var(--feige-bg);
+    background: var(--feige-cta); color: #ffffff;
     border: 0; border-radius: var(--feige-radius-full);
     font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 700;
-    box-shadow: 0 8rpx 20rpx rgba(79, 70, 229, 0.24);
     &::after { border: 0; }
     &:active { transform: scale(0.97); }
-    &[disabled] { opacity: 0.45; }
+    &[disabled] { background: var(--feige-surface-muted); color: var(--feige-text-tertiary); }
   }
-  &__order-card { gap: 18rpx; }
+  &__order-card { gap: 18rpx; border-top: 1rpx solid var(--feige-hairline); padding-top: 24rpx; }
+  /* 我的在售列表项：发丝线分隔 */
+  &__listing { border-top: 1rpx solid var(--feige-hairline); border-radius: 0; overflow: visible; }
   &__order-head { display: flex; align-items: center; gap: 12rpx; min-width: 0; }
   &__order-head .feige-avatar--sm { width: 44rpx; height: 44rpx; font-size: calc(18rpx * var(--feige-font-scale, 1)); }
   &__order-peer {
@@ -2896,12 +2945,13 @@ Taro.useReachBottom(() => {
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   &__order-state {
-    flex-shrink: 0; font-size: calc(23rpx * var(--feige-font-scale, 1)); font-weight: 600;
-    &--warn { color: var(--feige-warning); }
-    &--info { color: var(--feige-primary); }
-    &--success { color: var(--feige-success); }
-    &--danger { color: var(--feige-danger); }
-    &--neutral { color: var(--feige-text-tertiary); }
+    flex-shrink: 0; padding: 4rpx 18rpx; border-radius: var(--feige-radius-full);
+    font-size: calc(22rpx * var(--feige-font-scale, 1)); font-weight: 700;
+    &--warn { color: var(--feige-warning); background: var(--feige-warning-bg); }
+    &--info { color: var(--feige-info); background: var(--feige-info-bg); }
+    &--success { color: var(--feige-success); background: var(--feige-success-bg); }
+    &--danger { color: var(--feige-danger); background: var(--feige-danger-bg); }
+    &--neutral { color: var(--feige-text-secondary); background: var(--feige-surface-muted); }
   }
   &__order-goods { display: flex; gap: 16rpx; }
   &__order-thumb {
@@ -2975,13 +3025,12 @@ Taro.useReachBottom(() => {
   &__checkout-bar-price { font-size: calc(36rpx * var(--feige-font-scale, 1)); }
   &__checkout-submit {
     margin: 0; flex-shrink: 0; height: 76rpx; line-height: 76rpx; padding: 0 56rpx;
-    background: var(--feige-text); color: var(--feige-bg);
+    background: var(--feige-cta); color: #ffffff;
     border: 0; border-radius: var(--feige-radius-full);
     font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700;
-    box-shadow: 0 8rpx 20rpx rgba(79, 70, 229, 0.24);
     &::after { border: 0; }
     &:active { transform: scale(0.97); }
-    &[disabled] { opacity: 0.45; }
+    &[disabled] { background: var(--feige-surface-muted); color: var(--feige-text-tertiary); }
   }
   &__title { font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); line-height: 1.4; }
   &__price { font-size: calc(40rpx * var(--feige-font-scale, 1)); font-weight: 700; color: #ef4444; font-variant-numeric: tabular-nums; }
@@ -3002,42 +3051,44 @@ Taro.useReachBottom(() => {
     transition: color 120ms ease, background-color 120ms ease;
     &--active { background: var(--feige-primary-soft); border-color: transparent; color: var(--feige-primary); font-weight: 600; }
   }
-  &__actions { display: flex; flex-direction: column; gap: 16rpx; }
+  &__actions { display: flex; flex-direction: column; gap: 14rpx; align-items: flex-end; padding-top: 6rpx; }
   &__primary {
-    height: 84rpx; line-height: 84rpx; background: var(--feige-text); color: var(--feige-bg);
-    border: 0; border-radius: var(--feige-radius-md); font-size: calc(29rpx * var(--feige-font-scale, 1)); font-weight: 600;
-    box-shadow: 0 8rpx 20rpx rgba(79, 70, 229, 0.24);
+    align-self: flex-end;
+    min-width: 220rpx; height: 80rpx; line-height: 80rpx; padding: 0 44rpx;
+    background: var(--feige-cta); color: #ffffff;
+    border: 0; border-radius: var(--feige-radius-full); font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 700;
+    transition: transform 120ms ease;
     &::after { border: 0; }
-    &:active { transform: scale(0.98); }
-    &[disabled] { opacity: 0.45; }
+    &:active { transform: scale(0.97); }
+    &[disabled] { background: var(--feige-surface-muted); color: var(--feige-text-tertiary); transform: none; }
   }
   &__ghost {
-    height: 84rpx; line-height: 84rpx; background: var(--feige-danger-bg); color: var(--feige-danger);
-    border: 0; border-radius: var(--feige-radius-md); font-size: calc(29rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    align-self: flex-end;
+    min-width: 220rpx; height: 80rpx; line-height: 80rpx; padding: 0 44rpx;
+    background: var(--feige-danger-bg); color: var(--feige-danger);
+    border: 0; border-radius: var(--feige-radius-full); font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    transition: transform 120ms ease;
     &::after { border: 0; }
+    &:active { transform: scale(0.97); }
     &--dm {
-      background: var(--feige-primary-soft); color: var(--feige-primary);
+      background: var(--feige-surface-muted); color: var(--feige-text-secondary);
     }
     &[disabled] { opacity: 0.45; }
   }
   &__empty {
-    text-align: center; color: var(--feige-text-tertiary); font-size: calc(26rpx * var(--feige-font-scale, 1)); padding: 56rpx 0;
-    background: var(--feige-surface);
-    border: 1rpx dashed var(--feige-border-strong); border-radius: var(--feige-radius-lg);
+    text-align: center; color: var(--feige-text-tertiary); font-size: calc(26rpx * var(--feige-font-scale, 1)); padding: 72rpx 0;
   }
   /* 发现页空态：标题 + 引导语，转化去发布 */
   &__empty-state {
     display: flex; flex-direction: column; align-items: center; gap: 12rpx;
     text-align: center; padding: 88rpx 40rpx;
-    background: var(--feige-surface);
-    border: 1rpx dashed var(--feige-border-strong); border-radius: var(--feige-radius-lg);
   }
   &__empty-state-title { font-size: calc(29rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text-secondary); }
   &__empty-state-hint { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.6; }
   &__more { padding: 26rpx 0; text-align: center; color: var(--feige-text-tertiary); font-size: calc(24rpx * var(--feige-font-scale, 1));
     &--error { color: var(--feige-danger); }
   }
-  &__rating { margin-top: 8rpx; padding-top: 24rpx; border-top: 1rpx solid var(--feige-border); gap: 16rpx; display: flex; flex-direction: column; }
+  &__rating { margin-top: 8rpx; padding-top: 24rpx; border-top: 1rpx solid var(--feige-hairline); gap: 16rpx; display: flex; flex-direction: column; }
   &__rating-form { display: flex; flex-direction: column; gap: 16rpx; }
   &__rating-input { flex: 1; min-width: 220rpx; }
   &__rating-comment { min-height: 120rpx; padding-top: 20rpx; height: auto; line-height: 1.6; }

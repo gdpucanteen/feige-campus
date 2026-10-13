@@ -9,7 +9,7 @@
  *  - 校验维度：Schema v3 形状 + 组件注册表红线（数据源/路由白名单由发布侧保证，
  *    运行时按离线红线复核，防发布后注册表变更）。
  */
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 import { checkSchemaAgainstRegistry } from '../../../../../../packages/api-contract/src/lowcode/component-registry'
 import { validateLowcodePageSchema, type LowcodeSchemaIssue } from '../../../../../../packages/api-contract/src/lowcode/page-schema-v3'
 

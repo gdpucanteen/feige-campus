@@ -1,6 +1,9 @@
 <template>
+  <!-- ══════ 顶部壳（低代码可配区） start ══════ -->
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
+  <!-- ══════ 顶部壳 end ══════ -->
   <view class="v2-mv">
+    <!-- ══════ 业务芯（硬编码） start ══════ -->
     <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>加载中…</text></view>
 
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
@@ -46,7 +49,7 @@
       <view
         v-for="plan in purchasablePlans"
         :key="plan.planCode"
-        class="v2-mv__card v2-mv__card--plan"
+        class="v2-mv__card v2-mv__card--plan feige-press"
         :class="{ 'v2-mv__card--selected': selectedPlan === plan.planCode }"
         @tap="selectedPlan = plan.planCode"
       >
@@ -54,12 +57,15 @@
         <text class="v2-mv__price">¥{{ formatYuan(plan.priceAmountMinor) }}</text>
         <text class="v2-mv__meta">时长 {{ plan.durationDays }} 天 · 在线额度 +{{ plan.bonusQuota }} 件</text>
       </view>
+      <!-- ══════ 业务芯 end ══════ -->
 
-      <button class="v2-mv__primary" :disabled="purchasing || !selectedPlan" @tap="purchase">
+      <!-- ══════ 底部壳（低代码可配区） start ══════ -->
+      <button class="v2-mv__primary feige-press" :disabled="purchasing || !selectedPlan" @tap="purchase">
         {{ purchasing ? '创建支付中…' : '立即购买' }}
       </button>
       <text v-if="purchaseNotice" class="v2-mv__meta">{{ purchaseNotice }}</text>
       <text v-for="line in errorLines" :key="line" class="v2-mv__error">{{ line }}</text>
+      <!-- ══════ 底部壳 end ══════ -->
     </view>
   </view>
 </template>
@@ -174,7 +180,7 @@ defineExpose({ state, errorText, view, entitlement, credit, expiryPreview, selec
 <style lang="scss">
 .v2-mv {
   min-height: 100vh;
-  padding: 24rpx 28rpx calc(48rpx + env(safe-area-inset-bottom));
+  padding: 28rpx 28rpx calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
   background: var(--feige-bg);
 
@@ -185,26 +191,31 @@ defineExpose({ state, errorText, view, entitlement, credit, expiryPreview, selec
   }
 
   &__card {
-    background: var(--feige-surface);
-    border: 1rpx solid var(--feige-border);
-    border-radius: var(--feige-radius-lg);
-    box-shadow: var(--feige-shadow-soft);
-    padding: 30rpx;
-    margin-bottom: 20rpx;
+    background: transparent;
+    padding: 28rpx 0;
+    margin-bottom: 0;
+    border-bottom: 1rpx solid var(--feige-hairline);
     display: flex;
     flex-direction: column;
     gap: 10rpx;
-    transition: transform 120ms ease, border-color 120ms ease;
+    transition: background-color 120ms ease;
 
     &--active {
-      border: 2rpx solid var(--feige-primary);
-      background: var(--feige-primary-soft);
+      background: transparent;
+      border-left: 0;
+    }
+
+    &--plan {
+      padding: 28rpx 20rpx;
+      border-radius: var(--feige-radius-md);
+      border-bottom: 0;
+      margin-bottom: 12rpx;
     }
 
     &--selected {
-      border: 2rpx solid var(--feige-primary);
-      box-shadow: 0 8rpx 24rpx rgba(79, 70, 229, 0.18);
-      transform: translateY(-2rpx);
+      background: var(--feige-surface-muted);
+      box-shadow: none;
+      transform: none;
     }
 
     &:active { transform: scale(0.99); }
@@ -220,7 +231,7 @@ defineExpose({ state, errorText, view, entitlement, credit, expiryPreview, selec
     font-size: calc(28rpx * var(--feige-font-scale, 1));
     font-weight: 700;
     color: var(--feige-text);
-    margin: 16rpx 0 14rpx 6rpx;
+    margin: 24rpx 0 6rpx 6rpx;
   }
 
   &__plan-name {
@@ -231,7 +242,7 @@ defineExpose({ state, errorText, view, entitlement, credit, expiryPreview, selec
 
   &__price {
     font-size: calc(36rpx * var(--feige-font-scale, 1));
-    color: #ef4444;
+    color: var(--feige-danger);
     font-weight: 700;
     font-variant-numeric: tabular-nums;
   }
@@ -256,18 +267,18 @@ defineExpose({ state, errorText, view, entitlement, credit, expiryPreview, selec
   }
 
   &__primary {
-    margin-top: 20rpx;
-    height: 92rpx;
-    line-height: 92rpx;
-    background: var(--feige-text);
-    color: var(--feige-bg);
+    margin-top: 28rpx;
+    height: 84rpx;
+    line-height: 84rpx;
+    background: var(--feige-cta);
+    color: #ffffff;
     border: 0;
-    border-radius: var(--feige-radius-lg);
-    font-size: calc(30rpx * var(--feige-font-scale, 1));
+    border-radius: var(--feige-radius-full);
+    font-size: calc(28rpx * var(--feige-font-scale, 1));
     font-weight: 600;
     &::after { border: 0; }
-    &:active { transform: scale(0.98); }
-    &[disabled] { opacity: 0.45; }
+    &:active { transform: scale(0.98); background: var(--feige-cta-press); }
+    &[disabled] { opacity: 0.45; background: var(--feige-cta); color: #ffffff; }
   }
 }
 </style>

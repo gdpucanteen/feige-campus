@@ -6,7 +6,7 @@
  * 失败全部可见：Schema 问题、渲染问题、数据错误分别上报，不静默吞掉。
  */
 import { computed, ref } from 'vue'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 import { findDataSource } from '../../../../../../packages/api-contract/src/lowcode/data-source-registry'
 import type { LowcodeVisibleWhenCondition } from '../../../../../../packages/api-contract/src/lowcode/visible-when'
 import { isConditionMet } from '../../../../../../packages/api-contract/src/lowcode/visible-when'

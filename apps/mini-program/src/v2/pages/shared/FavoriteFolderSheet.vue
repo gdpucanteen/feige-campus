@@ -8,13 +8,13 @@
         <view
           v-for="folder in folders"
           :key="folder.id"
-          class="ff-sheet__row"
+          class="ff-sheet__row feige-press"
           @tap="pick(folder.id, folder.name)"
         >
           <text class="ff-sheet__name">{{ folder.name }}</text>
           <text class="ff-sheet__count">{{ folder.itemCount }}</text>
         </view>
-        <view v-if="!creating" class="ff-sheet__row ff-sheet__row--action" @tap="creating = true">
+        <view v-if="!creating" class="ff-sheet__row ff-sheet__row--action feige-press" @tap="creating = true">
           <text class="ff-sheet__name">＋ 新建收藏夹</text>
         </view>
         <view v-else class="ff-sheet__create">
@@ -26,9 +26,9 @@
             placeholder="收藏夹名称"
           />
           <view class="ff-sheet__create-actions">
-            <view class="ff-sheet__btn" @tap="cancelCreate">取消</view>
+            <view class="ff-sheet__btn feige-press" @tap="cancelCreate">取消</view>
             <view
-              class="ff-sheet__btn ff-sheet__btn--primary"
+              class="ff-sheet__btn ff-sheet__btn--primary feige-press"
               :class="{ 'ff-sheet__btn--disabled': submitting || !newName.trim() }"
               @tap="confirmCreate"
             >
@@ -121,28 +121,28 @@ defineExpose({ loading, error, folders, creating, newName, submitting, reload, p
 
 <style lang="scss">
 .ff-sheet { display: flex; flex-direction: column; gap: 8rpx; padding-top: 8rpx; }
-.ff-sheet__hint { padding: 24rpx 8rpx; color: var(--feige-text-weak); font-size: calc(25rpx * var(--feige-font-scale, 1)); }
-.ff-sheet__error { padding: 16rpx 8rpx; color: var(--feige-danger, #e54d42); font-size: calc(25rpx * var(--feige-font-scale, 1)); }
+.ff-sheet__hint { padding: 24rpx 8rpx; color: var(--feige-text-tertiary); font-size: calc(25rpx * var(--feige-font-scale, 1)); }
+.ff-sheet__error { padding: 16rpx 8rpx; color: var(--feige-danger); font-size: calc(25rpx * var(--feige-font-scale, 1)); }
 .ff-sheet__row {
   display: flex; align-items: center; justify-content: space-between;
-  padding: 26rpx 12rpx; border-radius: 16rpx;
-  &:active { background: var(--feige-bg-weak); }
+  padding: 26rpx 12rpx; border-bottom: 1rpx solid var(--feige-hairline);
+  &:active { background: var(--feige-surface-muted); }
 }
 .ff-sheet__row--action .ff-sheet__name { color: var(--feige-primary); font-weight: 600; }
 .ff-sheet__name { font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
-.ff-sheet__count { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-weak); }
+.ff-sheet__count { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
 .ff-sheet__create { display: flex; flex-direction: column; gap: 16rpx; padding: 8rpx 12rpx 4rpx; }
 .ff-sheet__input {
-  height: 76rpx; padding: 0 20rpx; border-radius: 16rpx;
-  background: var(--feige-bg-weak); color: var(--feige-text);
+  height: 76rpx; padding: 0 20rpx; border-radius: var(--feige-radius-md);
+  background: var(--feige-surface-muted); color: var(--feige-text);
   font-size: calc(28rpx * var(--feige-font-scale, 1));
 }
 .ff-sheet__create-actions { display: flex; gap: 16rpx; }
 .ff-sheet__btn {
-  flex: 1; text-align: center; padding: 22rpx 0; border-radius: 16rpx;
-  background: var(--feige-bg-weak); color: var(--feige-text);
+  flex: 1; text-align: center; padding: 22rpx 0; border-radius: var(--feige-radius-full);
+  background: var(--feige-surface-muted); color: var(--feige-text);
   font-size: calc(28rpx * var(--feige-font-scale, 1));
 }
-.ff-sheet__btn--primary { background: var(--feige-primary); color: #fff; font-weight: 600; }
+.ff-sheet__btn--primary { background: var(--feige-cta); color: var(--feige-accent-contrast); font-weight: 600; }
 .ff-sheet__btn--disabled { opacity: 0.5; }
 </style>

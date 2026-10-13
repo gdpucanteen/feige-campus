@@ -5,7 +5,7 @@
  * 重复提交由服务端按 key 去重，而不是靠前端禁用按钮（弱网下按钮根本禁不住）。
  */
 import { apiClient, type CursorPage, type CursorPager, type QueryParams, type RequestOptions } from './client'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
 export type SecondhandListing = Schemas['SecondhandListing']
@@ -87,6 +87,7 @@ export const TRADE_PATHS = {
   errandOrderPay: (id: string) => `/api/v2/errand/orders/${id}/pay`,
   errandOpenOrders: '/api/v2/errand/orders/open',
   errandAccept: (id: string) => `/api/v2/errand/orders/${id}/accept`,
+  errandRelease: (id: string) => `/api/v2/errand/orders/${id}/release`,
   errandLocation: (id: string) => `/api/v2/errand/orders/${id}/location`,
   errandPickup: (id: string) => `/api/v2/errand/orders/${id}/pickup`,
   errandDeliver: (id: string) => `/api/v2/errand/orders/${id}/deliver`,
@@ -393,6 +394,17 @@ export function acceptErrandOrder(payload: ErrandAcceptInput, options?: RequestO
   const { orderId, ...body } = payload
   return apiClient.post<ErrandOrder>(TRADE_PATHS.errandAccept(orderId), body satisfies Schemas['ErrandAcceptRequest'],
     { skipRetry: true, ...options })
+}
+
+/**
+ * 骑手放弃接单（POST /errand/orders/{id}/release）：误接之后的出口——订单从 ACCEPTED 退回 PAID
+ * 接单广场，`riderId` 置空、发布者不需要重新下单付款、**不产生任何资金流水**（要退款得走管理员的
+ * 取消/违约回退）。只有接单骑手本人可执行（管理员 403），只在 ACCEPTED 可执行（已取货 409：
+ * 货在骑手手上，放回池子会让同一单被两位骑手同时持有，那一程走中转交接）。本单定位轨迹整行作废。
+ * `note` 只让审计行更可读，不影响成立与否。不允许静默重试换新 key。
+ */
+export function releaseErrandOrder(orderId: string, body: Schemas['OrderReleaseRequest'], options?: RequestOptions): Promise<ErrandOrder> {
+  return apiClient.post<ErrandOrder>(TRADE_PATHS.errandRelease(orderId), body, { skipRetry: true, ...options })
 }
 
 export type ErrandLocationReportInput = {

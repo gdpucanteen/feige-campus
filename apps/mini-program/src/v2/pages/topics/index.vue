@@ -1,11 +1,14 @@
 <template>
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-topics feige-page">
+    <!-- ══════ 顶部壳（低代码可配区） start ══════ -->
     <view class="v2-topics__topbar">
       <view class="v2-topics__back feige-press" @tap="goBack"><view class="feige-i feige-i-chevron-gray v2-topics__back-icon" /></view>
       <text class="v2-topics__title">话题</text>
     </view>
+    <!-- ══════ 顶部壳 end ══════ -->
 
+    <!-- ══════ 业务芯（硬编码） start ══════ -->
     <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>正在加载话题…</text></view>
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
     <view v-else-if="state === 'empty'" class="feige-phase">
@@ -27,6 +30,7 @@
       <view v-else-if="!exhausted" class="feige-more" @tap="loadMore">加载更多</view>
       <view v-else class="feige-more feige-more--end">已经到底了</view>
     </view>
+    <!-- ══════ 业务芯 end ══════ -->
   </view>
 </template>
 
@@ -111,8 +115,8 @@ onMounted(() => { load() })
 .v2-topics__topbar {
   position: sticky; top: 0; z-index: 20;
   display: flex; align-items: center; gap: 20rpx;
-  padding: calc(env(safe-area-inset-top, 0px) + 20rpx) 32rpx 20rpx;
-  background: var(--feige-bg); border-bottom: 1rpx solid var(--feige-border);
+  padding: calc(env(safe-area-inset-top, 0px) + 20rpx) 28rpx 20rpx;
+  background: var(--feige-bg); border-bottom: 1rpx solid var(--feige-hairline);
 }
 
 .v2-topics__back { display: flex; padding: 8rpx; }
@@ -122,17 +126,17 @@ onMounted(() => { load() })
 
 .v2-topics__empty-glyph { width: 72rpx; height: 72rpx; }
 
-.v2-topics__list { padding: 12rpx 32rpx; }
+.v2-topics__list { padding: 12rpx 28rpx; }
 
 .v2-topics__row {
   display: flex; align-items: center; gap: 24rpx;
-  padding: 28rpx 8rpx; border-bottom: 1rpx solid var(--feige-border);
+  padding: 28rpx 8rpx; border-bottom: 1rpx solid var(--feige-hairline);
 }
 
 .v2-topics__hash {
   display: flex; align-items: center; justify-content: center;
   width: 72rpx; height: 72rpx; border-radius: 50%;
-  background: var(--feige-accent-soft); color: var(--feige-primary);
+  background: var(--feige-surface-muted); color: var(--feige-text-secondary);
   font-size: calc(40rpx * var(--feige-font-scale, 1)); font-weight: 700;
 }
 

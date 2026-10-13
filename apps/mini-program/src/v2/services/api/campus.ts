@@ -14,7 +14,7 @@
  * 列表一律走 `pager/page` 游标封装；写操作由 client 自动携带并复用 Idempotency-Key。
  */
 import { apiClient, type CursorPage, type CursorPager, type RequestOptions } from './client'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
 export type UserAnnouncement = Schemas['UserAnnouncement']

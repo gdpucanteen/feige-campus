@@ -1,13 +1,16 @@
 <template>
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-listing">
+    <!-- ══════ 顶部壳（低代码可配区） start ══════ -->
     <!-- Threads 顶栏（与内容发布页同口径）：取消 | 居中标题 | 占位；发布键沉到底栏 -->
     <view class="v2-listing__topbar">
       <text class="v2-listing__cancel" @tap="cancelCompose">取消</text>
       <text class="v2-listing__title">{{ editing ? '编辑商品' : '发布二手' }}</text>
       <view class="v2-listing__topbar-spacer" />
     </view>
+    <!-- ══════ 顶部壳 end ══════ -->
 
+    <!-- ══════ 业务芯（硬编码） start ══════ -->
     <!-- 编辑模式（#2）：以服务端商品为真源回填表单；发布资格闸门不适用于编辑 -->
     <view v-if="editing" class="v2-listing__notice">
       <text class="v2-listing__notice-title">正在编辑在售商品</text>
@@ -169,13 +172,16 @@
     <view v-if="serverErrorLines.length" class="v2-listing__server-errors">
       <text v-for="line in serverErrorLines" :key="line" class="v2-listing__error">{{ line }}</text>
     </view>
+    <!-- ══════ 业务芯 end ══════ -->
 
+    <!-- ══════ 底部壳（低代码可配区） start ══════ -->
     <!-- Threads 式底部固定创作栏：右侧胶囊 CTA，必填缺失/上传中/编辑未就绪即置灰 -->
     <view class="v2-listing__bottombar" :class="{ 'v2-listing__bottombar--h5nav': h5Runtime }">
       <button class="v2-listing__submit" :disabled="submitDisabled" @tap="submit">
         {{ submitting ? (editing ? '保存中…' : '发布中…') : (editing ? '保存修改' : '发布') }}
       </button>
     </view>
+    <!-- ══════ 底部壳 end ══════ -->
 
     <FeigeAddressPicker :visible="addressPickerVisible" @close="addressPickerVisible = false" @select="onAddressPicked" />
   </view>
@@ -201,7 +207,7 @@ import { uploadMediaFile } from '../../services/api/media'
 import { getMediaDownloadUrl } from '../../services/api/content'
 import { createListing, getListing, getPublishPolicy, updateListing } from '../../services/api/trade'
 import type { SecondhandListing, SecondhandPublishPolicy } from '../../services/api/trade'
-import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 import { errorTextOf } from '../../pages/shared/page-utils'
 import FeigeAddressPicker from '../../pages/shared/FeigeAddressPicker.vue'
 import { readListingPublishDraft, type ListingPublishDraft } from './index.utils'

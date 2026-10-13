@@ -1,37 +1,41 @@
 <template>
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-epub">
-    <view class="v2-epub__head">
+    <!-- ══════ 顶部壳（低代码可配区） start ══════ -->
+    <!-- Threads 顶栏三段式：取消 | 居中标题 | 占位；发布键沉到底栏 -->
+    <view class="v2-epub__topbar">
+      <text class="v2-epub__cancel" @tap="cancelCompose">取消</text>
       <text class="v2-epub__title">发布跑腿</text>
-      <text class="v2-epub__sub">填写路线、物品和价格发布悬赏，接单广场只展示已支付订单；支付托管接入前你的订单会保持"待支付"。</text>
+      <view class="v2-epub__topbar-spacer" />
+    </view>
+    <!-- ══════ 顶部壳 end ══════ -->
+
+    <!-- ══════ 业务芯（硬编码） start ══════ -->
+    <view class="v2-epub__notice">
+      <text class="v2-epub__hint">填写路线、物品和价格发布悬赏，接单广场只展示已支付订单；支付托管接入前你的订单会保持"待支付"。</text>
     </view>
 
-    <view class="v2-epub__card">
-      <text class="v2-epub__section">路线</text>
-      <view class="v2-epub__field">
-        <text class="v2-epub__label">取货地点</text>
-        <view class="v2-epub__addr-row">
-          <input v-model="pickUpPoint" class="v2-epub__input v2-epub__input--addr" placeholder="如：一号宿舍楼菜鸟驿站" :maxlength="120" />
-          <text class="v2-epub__addr-btn" @tap="openAddressPicker('pickup')">地址簿</text>
-        </view>
+    <view class="v2-epub__panel">
+      <!-- 路线 -->
+      <view class="v2-epub__section-head"><text class="v2-epub__label">取货地点</text></view>
+      <view class="v2-epub__addr-row">
+        <input v-model="pickUpPoint" class="v2-epub__input v2-epub__input--addr" placeholder="如：一号宿舍楼菜鸟驿站" :maxlength="120" />
+        <text class="v2-epub__link feige-press" @tap="openAddressPicker('pickup')">地址簿</text>
       </view>
 
-      <view class="v2-epub__swap" @tap="swapPoints">
+      <view class="v2-epub__swap feige-press" @tap="swapPoints">
         <view class="v2-epub__swap-icon">⇅</view>
         <text class="v2-epub__swap-text">交换取/送</text>
       </view>
 
-      <view class="v2-epub__field">
-        <text class="v2-epub__label">送达地点</text>
-        <view class="v2-epub__addr-row">
-          <input v-model="deliverToPoint" class="v2-epub__input v2-epub__input--addr" placeholder="如：图书馆二楼自习区" :maxlength="120" />
-          <text class="v2-epub__addr-btn" @tap="openAddressPicker('dropoff')">地址簿</text>
-        </view>
+      <view class="v2-epub__section-head"><text class="v2-epub__label">送达地点</text></view>
+      <view class="v2-epub__addr-row">
+        <input v-model="deliverToPoint" class="v2-epub__input v2-epub__input--addr" placeholder="如：图书馆二楼自习区" :maxlength="120" />
+        <text class="v2-epub__link feige-press" @tap="openAddressPicker('dropoff')">地址簿</text>
       </view>
-    </view>
 
-    <view class="v2-epub__card">
-      <text class="v2-epub__section">物品信息<i class="v2-epub__req">*</i></text>
+      <!-- 物品信息 -->
+      <view class="v2-epub__section-head"><text class="v2-epub__label">物品类型<i class="v2-epub__req">*</i></text></view>
       <view class="v2-epub__chips">
         <text
           v-for="t in ITEM_TYPES"
@@ -41,19 +45,16 @@
           @tap="itemType = t.value"
         >{{ t.label }}</text>
       </view>
-      <view class="v2-epub__field">
-        <text class="v2-epub__label">物品描述</text>
-        <input v-model="itemDescription" class="v2-epub__input" placeholder="选填，如：一杯热奶茶，请勿倒置" :maxlength="120" />
-      </view>
-      <view class="v2-epub__field">
-        <text class="v2-epub__label">价值声明（元）</text>
-        <input v-model="itemValueYuanText" class="v2-epub__input" type="digit" placeholder="选填，如：25" />
-        <text class="v2-epub__hint">仅作丢损参考，平台不提供保价；超过 ¥5000 的物品请勿委托配送。</text>
-      </view>
-    </view>
 
-    <view class="v2-epub__card">
-      <text class="v2-epub__section">送达要求<i class="v2-epub__req">*</i></text>
+      <view class="v2-epub__section-head"><text class="v2-epub__label">物品描述</text></view>
+      <input v-model="itemDescription" class="v2-epub__input" placeholder="选填，如：一杯热奶茶，请勿倒置" :maxlength="120" />
+
+      <view class="v2-epub__section-head"><text class="v2-epub__label">价值声明（元）</text></view>
+      <input v-model="itemValueYuanText" class="v2-epub__input" type="digit" placeholder="选填，如：25" />
+      <text class="v2-epub__hint">仅作丢损参考，平台不提供保价；超过 ¥5000 的物品请勿委托配送。</text>
+
+      <!-- 送达要求 -->
+      <view class="v2-epub__section-head"><text class="v2-epub__label">送达时限<i class="v2-epub__req">*</i></text></view>
       <view class="v2-epub__chips">
         <text
           v-for="opt in WINDOW_OPTIONS"
@@ -66,36 +67,37 @@
       <text class="v2-epub__hint">
         发单时间 {{ formatDateTime(new Date().toISOString()) }}；要求 {{ requiredDeliveryText }} 前送达（超时可被骑手拒接/申诉）
       </text>
-      <view class="v2-epub__field">
-        <text class="v2-epub__label">预估距离</text>
-        <view class="v2-epub__chips">
-          <text
-            v-for="opt in DISTANCE_OPTIONS"
-            :key="opt.meters"
-            class="v2-epub__chip"
-            :class="{ 'v2-epub__chip--active': distanceMeters === opt.meters }"
-            @tap="distanceMeters = opt.meters"
-          >{{ opt.label }}</text>
-        </view>
-        <text class="v2-epub__hint">给骑手的参考信息：距离越远，越建议参考下方参考价定价。</text>
-      </view>
-    </view>
 
-    <view class="v2-epub__card">
-      <text class="v2-epub__section">价格声明<i class="v2-epub__req">*</i></text>
-      <view class="v2-epub__field">
-        <text class="v2-epub__label">悬赏金额（元）</text>
-        <input v-model="feeYuanText" class="v2-epub__input" type="digit" placeholder="如：12 或 12.50" />
-        <text class="v2-epub__hint">{{ feeHint }}</text>
+      <view class="v2-epub__section-head"><text class="v2-epub__label">预估距离</text></view>
+      <view class="v2-epub__chips">
+        <text
+          v-for="opt in DISTANCE_OPTIONS"
+          :key="opt.meters"
+          class="v2-epub__chip"
+          :class="{ 'v2-epub__chip--active': distanceMeters === opt.meters }"
+          @tap="distanceMeters = opt.meters"
+        >{{ opt.label }}</text>
       </view>
+      <text class="v2-epub__hint">给骑手的参考信息：距离越远，越建议参考下方参考价定价。</text>
+
+      <!-- 价格 -->
+      <view class="v2-epub__section-head"><text class="v2-epub__label">悬赏金额（元）<i class="v2-epub__req">*</i></text></view>
+      <input v-model="feeYuanText" class="v2-epub__input v2-epub__price-input" type="digit" placeholder="如：12 或 12.50" />
+      <text class="v2-epub__hint">{{ feeHint }}</text>
       <text class="v2-epub__hint">{{ suggestedFeeText }}</text>
     </view>
 
     <text v-if="submitError" class="v2-epub__error">{{ submitError }}</text>
+    <!-- ══════ 业务芯 end ══════ -->
 
-    <button class="v2-epub__submit" :disabled="submitting" @tap="submit">
-      {{ submitting ? '发布中…' : '发布跑腿单' }}
-    </button>
+    <!-- ══════ 底部壳（低代码可配区） start ══════ -->
+    <!-- Threads 式底部固定创作栏：右侧胶囊 CTA -->
+    <view class="v2-epub__bottombar" :class="{ 'v2-epub__bottombar--h5nav': h5Runtime }">
+      <button class="v2-epub__submit" :disabled="submitting" @tap="submit">
+        {{ submitting ? '发布中…' : '发布跑腿单' }}
+      </button>
+    </view>
+    <!-- ══════ 底部壳 end ══════ -->
 
     <FeigeAddressPicker :visible="addressPickerVisible" @close="addressPickerVisible = false" @select="onAddressPicked" />
   </view>
@@ -122,6 +124,13 @@ import FeigeAddressPicker from '../../pages/shared/FeigeAddressPicker.vue'
  */
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
+/* H5 端全局底栏（61PX）避让标记：weapp 无全局底栏不启用 */
+const h5Runtime = process.env.TARO_ENV === 'h5'
+
+/** 顶栏"取消"：直接退出发单器（表单已防抖落草稿，下次进入可恢复）。 */
+function cancelCompose(): void {
+  void Promise.resolve(Taro.navigateBack?.()).catch(() => undefined)
+}
 
 /** 起送价（与后端 ErrandApplicationService.MIN_FEE_MINOR 同一口径，¥2）。 */
 const MIN_FEE_YUAN = 2
@@ -352,99 +361,97 @@ async function submit(): Promise<void> {
 .v2-epub {
   min-height: 100vh;
   background: var(--feige-bg);
-  padding: 32rpx 28rpx calc(80rpx + env(safe-area-inset-bottom));
+  /* 左右边距 28rpx；底部留白 ≥ 固定创作栏高度 + 安全区 */
+  padding: 0 28rpx calc(140rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  gap: 24rpx;
 
-  &__head { display: flex; flex-direction: column; gap: 10rpx; }
-  &__title { font-size: calc(40rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
-  &__sub { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.6; }
+  /* ── Threads 顶栏三段式：取消 | 居中标题 | 占位 ── */
+  &__topbar {
+    display: flex; align-items: center; justify-content: space-between; gap: 16rpx;
+    padding: 20rpx 0 8rpx;
+  }
+  &__cancel { flex-shrink: 0; font-size: calc(34rpx * var(--feige-font-scale, 1)); font-weight: 400; color: var(--feige-text); }
+  &__title { flex: 1; text-align: center; font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__topbar-spacer { flex-shrink: 0; width: 68rpx; height: 1rpx; }
 
-  &__card {
-    display: flex; flex-direction: column; gap: 22rpx;
-    background: var(--feige-surface);
-    border: 1rpx solid var(--feige-border);
-    border-radius: var(--feige-radius-lg);
-    box-shadow: var(--feige-shadow-soft);
-    padding: 30rpx;
-  }
-  &__section {
-    font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text);
-  }
-  &__req { font-style: normal; color: var(--feige-danger); margin-left: 4rpx; }
-  &__field { display: flex; flex-direction: column; gap: 12rpx; }
-  &__label { font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
-  &__addr-row { display: flex; align-items: center; gap: 14rpx; }
-  &__input {
-    height: 84rpx; padding: 0 28rpx;
+  /* 说明提示条：浅底通栏，不抢表单视觉 */
+  &__notice {
+    display: flex; flex-direction: column; gap: 10rpx;
+    margin-top: 16rpx; padding: 20rpx 24rpx;
     background: var(--feige-surface-muted);
-    border: 2rpx solid transparent; border-radius: var(--feige-radius-md);
-    font-size: calc(28rpx * var(--feige-font-scale, 1)); box-sizing: border-box; color: var(--feige-text);
+    border-radius: var(--feige-radius-md);
+  }
+
+  /* 表单区块：块间间距 24rpx，无卡片容器，贴近 Threads 平铺流 */
+  &__panel { display: flex; flex-direction: column; gap: 24rpx; padding-top: 12rpx; }
+
+  &__section-head {
+    display: flex; align-items: baseline; gap: 16rpx;
+    margin-top: 8rpx;
+  }
+  &__label { font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); }
+  &__req { font-style: normal; color: var(--feige-danger); margin-left: 4rpx; }
+
+  /* 透明底、无边框输入：与正文同排版风格（Threads composer 口径） */
+  &__input {
+    width: 100%; padding: 14rpx 0;
+    background: transparent; border: 0;
+    font-size: calc(30rpx * var(--feige-font-scale, 1)); box-sizing: border-box; color: var(--feige-text);
+    &::placeholder { color: var(--feige-text-tertiary); }
   }
   &__input--addr { flex: 1; min-width: 0; }
-  &__addr-btn {
-    flex-shrink: 0;
-    padding: 12rpx 24rpx;
-    background: var(--feige-primary-soft);
-    color: var(--feige-primary);
-    border-radius: var(--feige-radius-full);
-    font-size: calc(24rpx * var(--feige-font-scale, 1));
-    font-weight: 600;
-    &:active { opacity: 0.7; }
+  &__price-input {
+    padding: 8rpx 0;
+    font-size: calc(40rpx * var(--feige-font-scale, 1)); font-weight: 700;
+    &::placeholder { font-weight: 400; }
   }
-  &__swap {
-    display: flex;
-    align-items: center;
-    gap: 10rpx;
-    align-self: flex-start;
-    padding: 4rpx 6rpx;
-    margin: -8rpx 0;
-    &:active { opacity: 0.6; }
-  }
+
+  /* 地址行 */
+  &__addr-row { display: flex; align-items: center; gap: 14rpx; }
+  &__link { flex-shrink: 0; font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); font-weight: 600; }
+
+  /* 交换取/送 */
+  &__swap { display: flex; align-items: center; gap: 10rpx; align-self: flex-start; padding: 4rpx 6rpx; }
   &__swap-icon {
-    width: 44rpx;
-    height: 44rpx;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: var(--feige-primary-soft);
-    color: var(--feige-primary);
-    border-radius: 50%;
-    font-size: calc(24rpx * var(--feige-font-scale, 1));
-    font-weight: 700;
+    width: 44rpx; height: 44rpx;
+    display: flex; align-items: center; justify-content: center;
+    background: var(--feige-surface-muted); color: var(--feige-text-secondary);
+    border-radius: 50%; font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 700;
   }
-  &__swap-text {
-    font-size: calc(22rpx * var(--feige-font-scale, 1));
-    color: var(--feige-text-tertiary);
-  }
+  &__swap-text { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+
+  /* 胶囊选择器：选中主色高亮，无描边 */
   &__chips { display: flex; flex-wrap: wrap; gap: 14rpx; }
   &__chip {
-    padding: 14rpx 28rpx;
+    padding: 12rpx 28rpx;
     background: var(--feige-surface-muted);
-    border: 2rpx solid var(--feige-border);
     border-radius: var(--feige-radius-full);
     font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary);
-    transition: all 120ms ease;
-    &--active {
-      background: var(--feige-primary-soft);
-      border-color: var(--feige-primary);
-      color: var(--feige-primary);
-      font-weight: 600;
-    }
+    transition: color 120ms ease, background-color 120ms ease;
+    &--active { background: var(--feige-primary-soft); color: var(--feige-primary); font-weight: 600; }
   }
+
   &__hint { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.5; }
-  &__error { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); line-height: 1.5; }
+  &__error { display: block; margin-top: 16rpx; font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); line-height: 1.5; }
+
+  /* ── Threads 式底部固定创作栏：右侧全圆角胶囊 CTA ── */
+  &__bottombar {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
+    background: var(--feige-bg);
+    border-top: 1rpx solid var(--feige-border);
+    padding: 16rpx 28rpx calc(16rpx + env(safe-area-inset-bottom));
+    display: flex; justify-content: flex-end;
+    &--h5nav { bottom: 61PX; }
+  }
   &__submit {
-    height: 92rpx; line-height: 92rpx;
-    /* .feige-button 同口径：反色实心、零光晕 */
-    background: var(--feige-text); color: var(--feige-bg);
+    margin: 0; padding: 0 56rpx; height: 76rpx; line-height: 76rpx;
+    background: var(--feige-cta); color: #ffffff;
     border: 0; border-radius: var(--feige-radius-full);
-    font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 700;
+    font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700;
+    transition: transform 120ms ease;
     &::after { border: 0; }
-    &:active { transform: scale(0.97); opacity: 0.92; }
-    &[disabled] { opacity: 0.35; }
+    &:active { transform: scale(0.97); }
+    &[disabled] { opacity: 1; background: var(--feige-surface-muted); color: var(--feige-text-tertiary); transform: none; }
   }
 }
 </style>

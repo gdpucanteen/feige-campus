@@ -3,7 +3,7 @@
  * 双端一致性契约在此以纯函数断言：同一输入（node + theme）必须产出同一归一结果。
  */
 import { describe, expect, it } from 'vitest'
-import type { components } from '../../../../../../../packages/api-contract/generated/typescript/schema'
+import type { components } from '@api-schema'
 import { LOWCODE_COMPONENTS } from '../../../../../../../packages/api-contract/src/lowcode/component-registry'
 import { computeNodeView, IMPLEMENTED_COMPONENT_TYPES } from '../node-view'
 import { normalizeLowcodeStyle } from '../normalize-style'
