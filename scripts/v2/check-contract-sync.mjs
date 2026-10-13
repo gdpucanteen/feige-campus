@@ -181,7 +181,9 @@ const CONTRACT_ONLY_WITH_REASON = new Map([
   ['POST /api/v2/errand/orders/{id}/handoff/confirm', '前端接入排期：承接确认随下一迭代接入'],
   ['POST /api/v2/errand/orders/{id}/handoff/cancel', '前端接入排期：交接撤回随下一迭代接入'],
   ['GET /api/v2/errand/orders/{id}/handoff', '前端接入排期：交接状态查看随下一迭代接入'],
-  ['POST /api/v2/errand/orders/{id}/release', '前端接入排期：骑手放弃接单（P2-31）——后端 V2ErrandOrderController#releaseErrandOrder 与契约已闭环，客户端待接；页面真实消费后 STALE_ALLOWLIST 会强制删除本条'],
+  // 骑手放弃接单（P2-31）：POST /{id}/release 已由小程序骑手端真实消费
+  // （pages-trade/errand-order/index.vue 的 handleRelease → services/api/trade.ts 的
+  // releaseErrandOrder），按本表惯例删掉"前端接入排期"登记，回到 A/B 正常对账。
   // 二手仲裁闭环（2026-10-12）：立案 POST /{id}/arbitration 与裁决/执行
   // POST /api/v2/admin/orders（RULE_ARBITRATION / EXECUTE_ARBITRATION）后端+契约+审计已闭环。
   // 举证端点 POST /{id}/arbitration/{caseId}/evidence 其后由前端接入

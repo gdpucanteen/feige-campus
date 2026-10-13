@@ -13,16 +13,28 @@
  *   → 检查 .vue 文件的 <style> 块中是否出现 t( 调用
  * 
  * BUG-4: 硬编码中文文本（未使用 t() 函数）
- *   → 检查 .vue 模板中是否有未包裹 t() 的中文文本
- * 
+ *   → 旧实现是**装饰门禁**：只扫 <template> 单块、整行含 t(' 就跳过、只认 ≥2 连续汉字、
+ *     href=/src= 整行跳过，且只写 warnings 而退出判据是 errors.length > 0 ⇒ 永远 exit 0。
+ *     现改为调用 scripts/check-hardcoded-ui-text.mjs（精确引号字面量 + 分层语义 + 基线棘轮），
+ *     回潮项进 errors，check:bugs 真正能红。
+ *
  * BUG-5: 缺少 Number() 类型转换
  *   → 检查 CSSProperties 计算属性中 data.xxx + 'px' 是否缺少 Number() 包装
+ *
+ * BUG-6: 注册表原文直渲（page-editor-v3 模板层）
+ *   → 旧病：页面树叶子行显示 `home-title` 而不是「文本」（§三十 修掉 4 处）。
+ *     现改为调用 scripts/check-registry-raw-render.mjs：渲染位（mustache /
+ *     可见文本属性/v-text）出现 componentType·actionType·.displayName 且无标签管线 ⇒ 红。
+ *     零容忍（校准过的分母 = 0 违规）；`.description` 刻意不收（映射前后语法同形，
+ *     覆盖由 registry-descs.spec.ts 承担），理由见该门禁文件头。
  */
 
-import { readFileSync, readdirSync, statSync, existsSync } from 'fs'
-import { join, extname } from 'path'
+import { readFileSync, readdirSync, existsSync } from 'fs'
+import { join, relative } from 'path'
 import { fileURLToPath } from 'url'
 import { dirname } from 'path'
+import { summarize, walkDir, findRegressions, DEFAULT_BASELINE } from './check-hardcoded-ui-text.mjs'
+import { scanTree } from './check-registry-raw-render.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = dirname(__filename)
@@ -32,21 +44,6 @@ let errors = []
 let warnings = []
 
 // ============ 工具函数 ============
-
-function walkDir(dir, ext) {
-  const results = []
-  const items = readdirSync(dir)
-  for (const item of items) {
-    const fullPath = join(dir, item)
-    const stat = statSync(fullPath)
-    if (stat.isDirectory()) {
-      results.push(...walkDir(fullPath, ext))
-    } else if (extname(fullPath) === ext) {
-      results.push(fullPath)
-    }
-  }
-  return results
-}
 
 function readFile(path) {
   try {
@@ -177,49 +174,22 @@ function checkCssTFunction() {
 // ============ BUG-4: 硬编码中文文本检查 ============
 
 function checkHardcodedChinese() {
-  console.log('\n🔍 BUG-4: 检查模板中硬编码中文文本...')
+  console.log('\n🔍 BUG-4: 检查硬编码用户可见文案（模板 + 脚本层，基线棘轮）...')
 
-  const vueFiles = walkDir(join(projectRoot, 'apps/admin/src'), '.vue')
-  const chineseRegex = /[\u4e00-\u9fff]{2,}/g  // 匹配 2 个及以上连续中文字符
-  // 分段计数快照：打印本检查新增的提示数，而不是累计总数
-  const before = warnings.length
+  const srcDir = join(projectRoot, 'apps/admin/src')
+  const files = walkDir(srcDir)
+  const sum = summarize(files)
 
-  for (const file of vueFiles) {
-    const content = readFile(file)
+  let base = { perFile: {}, total: { ui: 0, other: 0 } }
+  try { base = JSON.parse(readFileSync(DEFAULT_BASELINE, 'utf-8')) } catch { /* 无基线按 0 */ }
 
-    // 提取 <template> 块
-    const templateMatch = content.match(/<template>([\s\S]*?)<\/template>/)
-    if (!templateMatch) continue
-
-    const templateContent = templateMatch[1]
-
-    // 按行检查
-    const lines = templateContent.split('\n')
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i]
-
-      // 跳过注释行
-      if (line.trim().startsWith('<!--')) continue
-      // 跳过包含 t('...') / t("...") / t(`...`) 的行（反引号模板串同样算已包 t()）
-      if (line.includes("t('") || line.includes('t("') || line.includes('t(`')) continue
-      // 跳过 JS 表达式中的中文（在 {{ }} 内被 t() 包裹的）
-      
-      const chineseMatches = [...line.matchAll(chineseRegex)]
-      for (const match of chineseMatches) {
-        const chineseText = match[0]
-        // 跳过 HTML 属性值中的 URL
-        if (line.includes('href=') || line.includes('src=')) continue
-        // 跳过 emoji 描述
-        if (line.includes('🎨') || line.includes('📢')) continue
-        // 跳过 script 标签内容
-        if (line.includes('<script')) continue
-        
-        warnings.push(`BUG-4: ${file}:${i + 1} 可能硬编码中文: "${chineseText}" — 建议使用 t() 函数`)
-      }
-    }
+  const regress = findRegressions(sum, base, files)
+  console.log(`  ✓ ${files.length} 个 .vue，ui=${sum.total.ui}（基线 ${base.total.ui}）、other=${sum.total.other}（基线 ${base.total.other}）`)
+  if (regress.length) {
+    // 与旧实现的根本区别：回潮进 errors ⇒ 退出码 1，check:bugs 真正能红
+    for (const r of regress) errors.push(`BUG-4 回潮：${r}`)
+    errors.push('BUG-4：确有理由改动时执行 node scripts/check-hardcoded-ui-text.mjs --update-baseline 重录基线')
   }
-  
-  console.log(`  ✓ 检查 ${vueFiles.length} 个 .vue 文件, ${warnings.length - before} 个提示`)
 }
 
 // ============ BUG-5: 缺少 Number() 转换检查 ============
@@ -257,6 +227,25 @@ function checkNumberConversion() {
   console.log(`  ✓ 检查 ${vueFiles.length} 个 .vue 文件, ${warnings.length - before} 个提示`)
 }
 
+// ============ BUG-6: 注册表原文直渲检查 ============
+
+function checkRegistryRawRender() {
+  console.log('\n🔍 BUG-6: 检查注册表原文直渲（page-editor-v3 模板层）...')
+
+  const root = join(projectRoot, 'apps/admin/src/v2/views/page-editor-v3')
+  if (!existsSync(root)) {
+    console.log('  - page-editor-v3 目录不存在，跳过')
+    return
+  }
+  const violations = scanTree(root)
+  console.log(violations.length === 0
+    ? '  ✓ 无直渲（标签管线全覆盖）'
+    : `  ✗ ${violations.length} 处直渲注册表原文`)
+  for (const v of violations) {
+    errors.push(`BUG-6: ${relative(projectRoot, v.file)}:${v.line} ${v.where} 直渲 ${v.what}：${v.expr}`)
+  }
+}
+
 // ============ 执行检查 ============
 
 console.log('═══════════════════════════════════════')
@@ -268,6 +257,7 @@ checkXssConsistency()
 checkCssTFunction()
 checkHardcodedChinese()
 checkNumberConversion()
+checkRegistryRawRender()
 
 console.log('\n═══════════════════════════════════════')
 console.log(`  结果: ${errors.length} 个错误, ${warnings.length} 个提示`)

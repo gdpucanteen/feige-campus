@@ -112,8 +112,12 @@ docker/monitoring/mysqld-exporter.my.cnf
 .mimosa/
 .superpowers/
 .m2/
+.workbuddy/
+.workbuddy-ai/
 controller-map.txt
 i18n-check.cjs
+# V1 路径下的本地监控凭据残留（真实值只存在于本机；V2 入口是 docker-v2/）
+docker/monitoring/.env
 
 # 本地环境文件（.env 模板与 .example 除外；本地 env 只放环境特定值）
 .env.development

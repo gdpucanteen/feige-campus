@@ -65,7 +65,7 @@ x-interpretation-notes:
   - "`POST/DELETE /api/v2/reactions[/{id}]` 解释为 POST /reactions + DELETE /reactions/{id}。"
   - "`GET /api/v2/payments[/{id}]` 解释为 GET /payments、GET /payments/{id}（提现、二手订单、跑腿同形）。"
   - "`GET/PUT /api/v2/errand/riders/me[/eligibility]` 解释为两个路径各支持 GET 与 PUT。"
-  - "状态迁移动作必须声明 requestBody 并携带 Idempotency-Key，不存在「无请求体动作」豁免：V4 起跑腿订单的全部动作（accept/location/pickup/deliver/receipt-code/dispute/cancel）均声明请求体；原无请求体的 /errand/orders/{id}/complete 已被 /receipt-code 取代并删除。显式例外只有「动作不携带任何参数、语义完全由路径与幂等键决定」的三条：V4 第二批的 POST /errand/orders/{id}/receipt-code/regenerate（409/429 语义见该操作说明）与 V4 第五批（6.1）的 POST /errand/orders/{id}/handoff/confirm、POST /errand/orders/{id}/handoff/cancel（403/409 语义见各操作说明）。"
+  - "状态迁移动作必须声明 requestBody 并携带 Idempotency-Key，不存在「无请求体动作」豁免：V4 起跑腿订单的全部动作（accept/location/pickup/deliver/receipt-code/dispute/cancel/release）均声明请求体；原无请求体的 /errand/orders/{id}/complete 已被 /receipt-code 取代并删除。显式例外只有「动作不携带任何参数、语义完全由路径与幂等键决定」的三条：V4 第二批的 POST /errand/orders/{id}/receipt-code/regenerate（409/429 语义见该操作说明）与 V4 第五批（6.1）的 POST /errand/orders/{id}/handoff/confirm、POST /errand/orders/{id}/handoff/cancel（403/409 语义见各操作说明）。"
 
 paths:
   # ==================== 身份 identity ====================
@@ -1014,6 +1014,57 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ContentPollState' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v2/contents/{id}/party/join:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/ResourceIdPath'
+    post:
+      operationId: partyJoin
+      tags: [content]
+      summary: 组局报名（组局 v1）
+      description: |
+        仅 kind=PARTY 且已发布的组局可报名。规则：作者不可报名自己的组局（403）；报名截止后
+        400（截止 = signupDeadlineAt，缺省即组局时间）；满员 409（容量由条件 UPDATE 裁决，
+        并发竞争失败如实报"组局已满员"）；重复报名幂等返回当前报名数；退出后再报名重新激活原行。
+        响应是报名后的当前有效报名数，客户端无需再拉详情。
+      x-roles: [STUDENT]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: 报名后的当前有效报名数
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PartyActionReceipt' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v2/contents/{id}/party/quit:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/ResourceIdPath'
+    post:
+      operationId: partyQuit
+      tags: [content]
+      summary: 退出组局报名（组局 v1）
+      description: |
+        退出自己的报名：置 withdrawn_at 并递减计数（同一事务）。从未报名 400；
+        重复退出幂等返回当前报名数；退出后可经 partyJoin 重新报名（容量允许时）。
+      x-roles: [STUDENT]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: 退出后的当前有效报名数
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PartyActionReceipt' }
         '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -3314,6 +3365,48 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v2/errand/orders/{id}/release:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/OrderIdPath'
+    post:
+      operationId: releaseErrandOrder
+      tags: [trade]
+      summary: 骑手放弃接单（订单退回接单广场）
+      description: |
+        误接之后的出口：订单从 ACCEPTED 退回 PAID（`riderId` 置空、重新出现在接单广场），
+        发布者**不需要重新下单与付款**，钱仍在担保户里。本动作**不产生任何资金流水**——
+        要退款必须走管理员的取消或违约回退通道。
+
+        约束（都在领域层强制，控制器只做身份与状态前置）：
+        - 只有接单骑手本人可执行，管理员调本端点 403（管理员走 `/admin/errand/orders/{id}/cancel`
+          与 `/admin/errand/orders/{id}/rider-default`，那两条才退款/扣款）；
+        - 只在 ACCEPTED 可执行；已取货（PICKED_UP）409——货已在骑手手上，放回池子会让同一单被
+          两位骑手同时持有，那一程只能走中转交接（`/handoff`）或联系管理员；
+        - 骑手已接单但订单已被并发推进（版本不符）409（OPTIMISTIC_LOCK_CONFLICT，可重试）。
+
+        副作用：本单的定位轨迹整行删除（同意 + 首末点事实随放弃作废），下一位骑手接单时会重新
+        登记自己的同意与首点；当日接单配额随之释放（骑手已不再承担这一单），
+        审计行 `errand.released` 保留"谁在何时放下过哪一单"。发布者收到 `errand.order.released` 通知。
+      x-roles: [STUDENT]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OrderReleaseRequest' }
+      responses:
+        '200':
+          description: 放弃后的订单（state=PAID，rider 为空）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrandOrder' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /api/v2/errand/orders/{id}/location:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -4595,6 +4688,110 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/v2/admin/sensitive-words:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    get:
+      operationId: adminListSensitiveWords
+      tags: [admin]
+      x-list: false
+      summary: 敏感词库列表（V82，单页有界 ≤200）
+      description: 本校敏感词（发布链路的本地兜底过滤），enabled 可选过滤。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - name: enabled
+          in: query
+          required: false
+          schema: { type: boolean }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 200, default: 200 }
+      responses:
+        '200':
+          description: 词表（单页）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminSensitiveWordListResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      operationId: adminAddSensitiveWords
+      tags: [admin]
+      summary: 批量添加敏感词（V82）
+      description: 请求内与库内去重（重复词幂等跳过并如实回告）；整批落一行操作审计。命中词的发布进人工审核。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminSensitiveWordAddRequest' }
+      responses:
+        '200':
+          description: 新增行 + 重复跳过清单
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminSensitiveWordAddResultResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v2/admin/sensitive-words/{id}/state:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    post:
+      operationId: adminSetSensitiveWordState
+      tags: [admin]
+      summary: 启用/停用敏感词（V82）
+      description: 版本 CAS（不一致 409）；停用把词移出生效池，行留档可追溯。理由必填（审计）。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - name: id
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/UuidV7' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminSensitiveWordStateRequest' }
+      responses:
+        '200':
+          description: 更新后的词行
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminSensitiveWordRecord' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v2/admin/sensitive-words/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    delete:
+      operationId: adminRemoveSensitiveWord
+      tags: [admin]
+      summary: 删除敏感词（V82）
+      description: 连词表行一并移除；理由必填（审计）。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/UuidV7' }
+        - name: reason
+          in: query
+          required: true
+          schema: { type: string, minLength: 2, maxLength: 512 }
+      responses:
+        '204':
+          description: 已删除
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /api/v2/admin/campuses:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -5614,6 +5811,132 @@ paths:
       responses:
         '200':
           description: 驳回回执（含审计日志 ID）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminActionReceipt' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/v2/admin/errand/riders/{id}/qualification:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - name: id
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/UuidV7' }
+    post:
+      operationId: setErrandRiderQualification
+      tags: [admin]
+      summary: 调整骑手资质等级（BASIC/VERIFIED/PRO，降级同径）
+      description: |
+        P1-13：此前 qualification_level 在生产链路上只有建档一个写入点且恒为 BASIC，
+        于是每一名骑手的资质永远是 1、任何 requiredRiderTier >= 2 的订单**永久无人可接**，
+        而发布者只看到"没人接我的单"——本端点是那个必然失败区间的出口。
+        与订单 requiredRiderTier 同一尺度（BASIC(1) → VERIFIED(2) → PRO(3)），降级同样走这里。
+        只作用于已审批档案（用例前置与仓储谓词 approved_at IS NOT NULL 同一口径），
+        待审档案 409 提示先审批；重复调整到同级是空操作（返回现状，不另记审计）。
+        理由 + 审批引用 + operation_audit 强制；调整结果只回执，等级读路径见 AdminRiderRow.qualificationLevel。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ErrandRiderQualificationRequest' }
+      responses:
+        '200':
+          description: 调整回执（含审计日志 ID）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminActionReceipt' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/v2/admin/errand/riders/{id}/service-window:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - name: id
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/UuidV7' }
+    post:
+      operationId: setErrandRiderServiceWindow
+      tags: [admin]
+      summary: 配置骑手可服务时段（当日分钟窗口，两端皆空 = 不限制）
+      description: |
+        P3-29：active_from/active_to 在此之前**零写入口**——生产恒 NULL 于是时段判定恒真、
+        OUT_OF_SERVICE_WINDOW 是一个死决策码。本端点把那个区间真正打开。
+
+        口径与校园服务区域闸**同一把尺子**（MinuteOfDayWindow）：当日分钟 0~1439、半开 [from, to)、
+        from > to 表示跨零点（如 1320 → 360 即 22:00 至次日 06:00）、两端皆空不限制。
+        单位与 ErrandZoneUpsertRequest.openMinute/closeMinute 同形（整数分钟而非 "HH:mm" 串）：
+        两处窗口同一条时间轴、同一种序列化，运维才不会在一个页面上学会两套配法。
+
+        **零宽窗口（from == to）400**：它等于"永关"，而骑手侧只会看到"此刻不在可服务时段内"，
+        没有任何提示能归因到"时段配成了永关"。想要不限制就两个都留空，那是有明确语义的配置。
+        秒/纳秒非零同样 400（库里存得下、判定却只看到分钟）。只作用于已审批档案（用例前置与
+        仓储谓词 approved_at IS NOT NULL 同一口径），待审档案 409 提示先审批。
+        理由 + 审批引用 + operation_audit 强制；读路径见 AdminRiderRow.serviceWindowFromMinute/ToMinute。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ErrandRiderServiceWindowRequest' }
+      responses:
+        '200':
+          description: 配置回执（含审计日志 ID）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminActionReceipt' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/v2/admin/errand/riders/{id}/service-zone:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - name: id
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/UuidV7' }
+    post:
+      operationId: setErrandRiderServiceZone
+      tags: [admin]
+      summary: 配置骑手可服务校园区域（缺席/空 = 取消限制）
+      description: |
+        P3-29：allowed_zone 在此之前**零写入口 + 零判定读者**——"骑手可服务校园"这个限制
+        根本没有实现。本端点开写入侧；读侧在接单资格判定（allowed_zone 非空时，订单校园必须存在
+        一条同名且当前开放的可服务区域，否则 ZONE_NOT_ALLOWED）。
+
+        区域名必须在**本租户**已存在（按名字精确匹配）：写错一个字的后果是骑手永远接不了任何一单，
+        而骑手侧只会看到"区域不含本单校园"——那是无法自证的故障，所以在写入侧就 fail-fast 400。
+        不要求"该名字在骑手所在校园也存在"：骑手档案没有校园列，同一租户下任一校园配置了该名字
+        即算合法（跨校园同名区域是常见运营形态）。长度 1~64；空/缺席 = 取消限制。
+        只作用于已审批档案，待审档案 409 提示先审批。
+        理由 + 审批引用 + operation_audit 强制；读路径见 AdminRiderRow.allowedZone。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ErrandRiderServiceZoneRequest' }
+      responses:
+        '200':
+          description: 配置回执（含审计日志 ID）
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AdminActionReceipt' }
@@ -7048,12 +7371,12 @@ components:
       enum: [UNVERIFIED, PENDING, VERIFIED, REJECTED, EXPIRED, REVOKED]
     ContentKind:
       type: string
-      enum: [POST, QUESTION, PHOTO, REPOST, POLL]
-      description: POLL 回归（2026-10-06）：投票机制随 V57 事实表交付（选项固化 + 一人一票可改）。
+      enum: [POST, QUESTION, PHOTO, REPOST, POLL, PARTY]
+      description: POLL 回归（2026-10-06）：投票机制随 V57 事实表交付（选项固化 + 一人一票可改）。PARTY 为组局 v1（2026-10-14）：随 V83 content_party/content_party_member 事实表交付，发布经 ContentCreateRequest.party 携带组局事实。
     ContentFilterKind:
       type: string
-      enum: [POST, QUESTION, PHOTO, LOST_AND_FOUND, REPOST, ANNOUNCEMENT, DRAFT]
-      description: 内容列表按领域 ContentType 过滤的白名单（POLL 已随领域摘除）。
+      enum: [POST, QUESTION, PHOTO, LOST_AND_FOUND, REPOST, POLL, PARTY, ANNOUNCEMENT, DRAFT]
+      description: 内容列表按领域 ContentType 过滤的白名单（与 feige-content/ContentType 逐字同序；POLL 随 V57 回归、PARTY 随组局 v1 增列）。
     ContentState:
       type: string
       enum: [PENDING_REVIEW, PUBLISHED, FOLDED, REMOVED, DELETED]
@@ -7069,8 +7392,8 @@ components:
       description: "content.state 的全部可写值（feige-content/ContentStatus）。UNDER_REVIEW 就是送审队列（reviewOnly 的那一格）；HIDDEN=下架/折叠，ARCHIVED=归档，DRAFT 含未送审草稿"
     AdminContentKind:
       type: string
-      enum: [POST, LOST_AND_FOUND, REPOST, POLL, ANNOUNCEMENT, DRAFT]
-      description: "content.kind 的全部可写值（feige-content/ContentType，逐字同序）。故意不复用上面的 ContentKind：那是公开读路径折叠过的词汇——LOST_AND_FOUND/ANNOUNCEMENT/DRAFT 在 V2ContentController#kindOf 里并入 POST，而审核台必须看得见「这是一条草稿」「这是一条校方公告」，折叠等于替管理员抹掉条目的性质。反向也不等：ContentKind 里的 PHOTO/QUESTION/ANSWER/SECONDHAND/ERRAND 五格内容域今天发不出来（前三个未登记类型与审核口径，后两个归属交易域），拿它当管理端的值域就是一枚永远筛不中、也永远对不上的枚举位。值域本身不受 DB 约束（列是 VARCHAR(24)，全库无 CHECK/ENUM 列类型），由交付层在下发之前逐格判：域外值 500 并点名那一行"
+      enum: [POST, LOST_AND_FOUND, REPOST, POLL, PARTY, ANNOUNCEMENT, DRAFT]
+      description: "content.kind 的全部可写值（feige-content/ContentType，逐字同序）。故意不复用上面的 ContentKind：那是公开读路径折叠过的词汇——LOST_AND_FOUND/ANNOUNCEMENT/DRAFT 在 V2ContentController#kindOf 里并入 POST，而审核台必须看得见「这是一条草稿」「这是一条校方公告」，折叠等于替管理员抹掉条目的性质。反向也不等：ContentKind 里的 PHOTO/QUESTION/ANSWER/SECONDHAND/ERRAND 五格内容域今天发不出来（前三个未登记类型与审核口径，后两个归属交易域），拿它当管理端的值域就是一枚永远筛不中、也永远对不上的枚举位。值域本身不受 DB 约束（列是 VARCHAR(24)，全库无 CHECK/ENUM 列类型），由交付层在下发之前逐格判：域外值 500 并点名那一行。PARTY 为组局 v1（2026-10-14，V83）：组局帖与帖子同队列过审，审核台无需独立页面"
     AdminAnnouncementState:
       type: string
       enum: [DRAFT, PUBLISHED, EXPIRED, WITHDRAWN]
@@ -7689,6 +8012,12 @@ components:
         poll:
           $ref: '#/components/schemas/ContentPollState'
           description: 投票帖的读态（选项含 0 计数 + 我的票）；仅详情/写回执出口出现，列表摘要恒缺席
+        party:
+          $ref: '#/components/schemas/ContentPartyState'
+          description: |
+            组局帖的读态（组局 v1）：仅 kind=PARTY 出现。详情/写回执出口带 viewerJoined 与 full；
+            列表/信息流摘要只带基础四格（partyAt/location/capacity/signedUpCount），
+            viewerJoined/full 恒缺席（读者维度事实不进列表投影）。
         pollOptions: { type: array, maxItems: 10, items: { type: string, maxLength: 64 } }
         repostOf: { $ref: '#/components/schemas/UuidV7' }
         repostRoot: { $ref: '#/components/schemas/UuidV7' }
@@ -7731,6 +8060,45 @@ components:
         id: { $ref: '#/components/schemas/UuidV7' }
         label: { type: string, minLength: 1, maxLength: 64 }
         voteCount: { type: integer, format: int64, minimum: 0 }
+    ContentPartyState:
+      type: object
+      required: [partyAt, location, capacity, signedUpCount]
+      additionalProperties: false
+      description: |
+        组局读态（组局 v1，V83）。signedUpCount 是当前有效报名数（退出置 withdrawn 并递减，
+        退出后再报名重新激活）。viewerJoined/full 仅详情/写回执出口出现：viewerJoined 为 null
+        （缺席）表示未登录访客没有"是否已报名"这一说；full = signedUpCount >= capacity。
+      properties:
+        partyAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        signupDeadlineAt:
+          $ref: '#/components/schemas/DateTimeRfc3339'
+          description: 报名截止；缺席 = 组局时间即截止
+        location: { type: string, minLength: 1, maxLength: 128 }
+        capacity: { type: integer, minimum: 2, maximum: 500 }
+        signedUpCount: { type: integer, minimum: 0 }
+        viewerJoined: { type: boolean, description: 当前读者是否已报名（未登录恒缺席） }
+        full: { type: boolean, description: 是否已满员；仅详情/写回执出口出现 }
+    PartyFactsInput:
+      type: object
+      required: [partyAt, location, capacity]
+      additionalProperties: false
+      description: |
+        组局事实（组局 v1）：仅 kind=PARTY 可携带，缺席 = 非组局；非 PARTY 携带即 400。
+        partyAt 必须晚于当前时刻（服务端时钟裁决）；signupDeadlineAt 不晚于 partyAt。
+        事实随发布固化，当前契约不含"改期/改上限"的编辑用例——改组局信息请删帖重发。
+      properties:
+        partyAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        signupDeadlineAt:
+          $ref: '#/components/schemas/DateTimeRfc3339'
+          description: 报名截止；缺席 = 组局时间即截止
+        location: { type: string, minLength: 1, maxLength: 128, description: 组局地点 }
+        capacity: { type: integer, minimum: 2, maximum: 500, description: 人数上限（2~500） }
+    PartyActionReceipt:
+      type: object
+      required: [signedUpCount]
+      additionalProperties: false
+      properties:
+        signedUpCount: { type: integer, minimum: 0, description: 动作后的当前有效报名数 }
     ContentListResponse:
       type: object
       x-list: true
@@ -7786,6 +8154,12 @@ components:
             定时发布（过审持有模型）：仅 requireReview 类型可带，必须晚于当前时刻且最远 30 天，
             否则 400。审核通过但未到点时内容保持 UNDER_REVIEW（不可见），到点由平台调度扫描翻
             PUBLISHED——发布时刻 = max(审批时刻, scheduledAt)。缺省 = 提交即走正常审核发布流。
+        party:
+          $ref: '#/components/schemas/PartyFactsInput'
+          description: |
+            组局事实（组局 v1）：仅 kind=PARTY 可带（缺席 = 非组局；非 PARTY 携带即 400）。
+            形状与校验口径见 PartyFactsInput；组局帖与帖子同审核链路（requiresReview），
+            审核通过前组局事实已随内容固化。
     ContentUpdateRequest:
       type: object
       required: [expectedVersion]
@@ -9094,6 +9468,15 @@ components:
       properties:
         reason: { type: string, enum: [PUBLISHER_CANCEL, NO_RIDER, WRONG_INFO, DUPLICATE, RIDER_UNAVAILABLE, OTHER] }
         note: { type: string, maxLength: 500 }
+    OrderReleaseRequest:
+      type: object
+      additionalProperties: false
+      description: |
+        骑手放弃接单的请求体。没有必填分量——放弃不需要理由才能成立（误接本身已是充分理由）；
+        `note` 只用于让审计行更可读。保留请求体而不是走"无请求体动作"，是为了与全部状态迁移动作
+        同规格（本契约不允许无请求体的状态迁移）。
+      properties:
+        note: { type: string, maxLength: 200 }
     ErrandOrder:
       type: object
       required: [id, state, rewardAmountMinor, currency, createdAt, serverNow]
@@ -10236,8 +10619,12 @@ components:
         occurredAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
     ErrandSlaTaskKind:
       type: string
-      enum: [ACCEPT_OVERDUE, AUTO_COMPLETE_BLOCK, LOCATION_STALE, RECEIPT_LOCKED, DISPUTE_IDLE, CUSTOM]
-      description: SLA 任务类型（V4 第四批，逐字同序）：接单超时/自动完结被阻断/定位过期/收货码锁定/争议搁置/自定义
+      enum: [ACCEPT_OVERDUE, DELIVERY_OVERDUE, AUTO_COMPLETE_BLOCK, LOCATION_STALE, RECEIPT_LOCKED, DISPUTE_IDLE, CUSTOM]
+      description: |
+        SLA 任务类型（V4 第四批，逐字同序）：接单超时/取货后超时未送达/自动完结被阻断/定位过期/收货码锁定/争议搁置/自定义。
+        `DELIVERY_OVERDUE`（P1-15）只能由系统超时扫描自动开立：货已在骑手手上、钱在担保户，
+        两个不可逆事实同时在场，所以它一次落在 CRITICAL 层交给人工裁决（本类型的自动开立**不做**任何资金动作）。
+        `ACCEPT_OVERDUE` 的语义是"骑手迟迟不接"，与它相对；接单后不取货走的是自动违约回退，不落本表。
     ErrandSlaLayer:
       type: string
       enum: [WARN, BREACH, CRITICAL]
@@ -10334,6 +10721,59 @@ components:
       properties:
         approvalId: { $ref: '#/components/schemas/UuidV7' }
         reason: { type: string, minLength: 2, maxLength: 500, description: 驳回理由（审计必填） }
+    ErrandRiderQualificationRequest:
+      type: object
+      required: [level, reason]
+      additionalProperties: false
+      description: |
+        骑手资质等级调整请求（P1-13）。level 与订单 requiredRiderTier 同一尺度；
+        approvalId 缺失 = 无审批引用的等级调整一律 400（审计强制）。
+      properties:
+        level:
+          type: string
+          enum: [BASIC, VERIFIED, PRO]
+          description: 目标资质等级；降级同样合法（骑手不再满足高价单门槛）
+        approvalId: { $ref: '#/components/schemas/UuidV7' }
+        reason: { type: string, minLength: 2, maxLength: 500, description: 调整理由（审计必填） }
+    ErrandRiderServiceWindowRequest:
+      type: object
+      required: [reason]
+      additionalProperties: false
+      description: |
+        骑手可服务时段配置请求（P3-29）。单位是**当日分钟**（0~1439，自零点起算），
+        与 ErrandZoneUpsertRequest.openMinute/closeMinute 同一把尺子的同一种序列化。
+        activeFromMinute > activeToMinute 表示跨零点（如 1320 → 360 即 22:00 至次日 06:00）；
+        两端同时缺席 = 不限制（也是取消限制的唯一入口）；只配一端 = 半开窗口。
+        零宽（两端相等）400；秒/纳秒非零同样 400（库里存得下、判定却只看到分钟）。
+      properties:
+        activeFromMinute:
+          type: integer
+          minimum: 0
+          maximum: 1439
+          description: 窗口起始当日分钟；缺席 = 从 00:00 起
+        activeToMinute:
+          type: integer
+          minimum: 0
+          maximum: 1439
+          description: 窗口结束当日分钟（不含）；缺席 = 到 24:00 止
+        approvalId: { $ref: '#/components/schemas/UuidV7' }
+        reason: { type: string, minLength: 2, maxLength: 500, description: 配置理由（审计必填） }
+    ErrandRiderServiceZoneRequest:
+      type: object
+      required: [reason]
+      additionalProperties: false
+      description: |
+        骑手可服务校园区域配置请求（P3-29）。allowedZone 缺席或空 = 取消限制；
+        非空时长度 1~64，且必须在本租户已存在（按名字精确匹配，写错名字 400——
+        "骑手永远接不了单而页面只说区域不含本单校园"是无法自证的故障）。
+      properties:
+        allowedZone:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: 可服务区域名（与校园区域配置同名）；缺席/空 = 不限制
+        approvalId: { $ref: '#/components/schemas/UuidV7' }
+        reason: { type: string, minLength: 2, maxLength: 500, description: 配置理由（审计必填） }
     AdminErrandSlaTaskRow:
       type: object
       required: [id, orderId, kind, layer, status, createdBy, createdAt, updatedAt, version]
@@ -10528,6 +10968,24 @@ components:
           minimum: 0
           description: 钱包可用余额（*Minor 整数）；无钱包读模型（首笔资金事实未发生）时省略
         currency: { $ref: '#/components/schemas/CurrencyCode', description: 随余额下发；余额缺省时省略 }
+        serviceWindowFromMinute:
+          type: integer
+          minimum: 0
+          maximum: 1439
+          description: |
+            可服务时段起始当日分钟（P3-29）。与校园区域闸同一把尺子：半开 [from, to)、
+            from > to 跨零点、两端皆空不限制。两列同时缺席 = 不限制（历史行即是）。
+        serviceWindowToMinute:
+          type: integer
+          minimum: 0
+          maximum: 1439
+          description: 可服务时段结束当日分钟（不含）；缺席 = 到 24:00 止
+        allowedZone:
+          type: string
+          maxLength: 64
+          description: |
+            可服务校园区域名（P3-29）；非空时订单校园必须有同名且当前开放的区域才可接单。
+            缺席 = 不限制（历史行与绝大多数骑手就是这个值）。
     AdminRiderListResponse:
       type: object
       x-list: true
@@ -11493,6 +11951,50 @@ components:
       properties:
         scope: { type: string, maxLength: 64, description: "tenant=<id> 或 merchant=****尾缀" }
         valueMasked: { type: string, maxLength: 64 }
+    AdminSensitiveWordRecord:
+      type: object
+      required: [id, word, enabled, revision, createdAt]
+      additionalProperties: false
+      properties:
+        id: { $ref: '#/components/schemas/UuidV7' }
+        word: { type: string, minLength: 2, maxLength: 64 }
+        enabled: { type: boolean }
+        revision: { type: integer, format: int64, description: 行版本号；启停请求原样回填 expectedRevision }
+        createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        updatedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+    AdminSensitiveWordListResponse:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items: { type: array, maxItems: 200, items: { $ref: '#/components/schemas/AdminSensitiveWordRecord' } }
+    AdminSensitiveWordAddRequest:
+      type: object
+      required: [words, reason]
+      additionalProperties: false
+      properties:
+        words:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items: { type: string, minLength: 2, maxLength: 64 }
+        reason: { type: string, minLength: 2, maxLength: 512, description: 批量理由，进审计 }
+    AdminSensitiveWordAddResultResponse:
+      type: object
+      required: [items, duplicateWords]
+      additionalProperties: false
+      properties:
+        items: { type: array, maxItems: 200, items: { $ref: '#/components/schemas/AdminSensitiveWordRecord' }, description: 实际新增行 }
+        duplicateWords: { type: array, maxItems: 200, items: { type: string }, description: 撞唯一键跳过的词（幂等，非错误） }
+    AdminSensitiveWordStateRequest:
+      type: object
+      required: [enabled, expectedRevision, reason]
+      additionalProperties: false
+      properties:
+        enabled: { type: boolean }
+        expectedRevision: { type: integer, format: int64, description: 乐观锁版本，不一致 409 }
+        reason: { type: string, minLength: 2, maxLength: 512 }
+
     PaymentCallbackEndpoint:
       type: object
       required: [label, url]

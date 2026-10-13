@@ -162,6 +162,8 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   // 2026-10-05 用户拉黑（DM 作用域 v1）：+get 清单 +post 状态设置（双向静默，65_006）
   '/api/v2/users/blocks': ['get', 'post'],
   '/api/v2/errand/orders/{id}/accept': ['post'],
+  // 2026-10-14 P2-31 骑手放弃接单：+post（退回 PAID 池，不带任何资金动作）
+  '/api/v2/errand/orders/{id}/release': ['post'],
   '/api/v2/errand/orders/{id}/location': ['post'],
   '/api/v2/errand/orders/{id}/pickup': ['post'],
   '/api/v2/errand/orders/{id}/deliver': ['post'],
@@ -297,6 +299,12 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/admin/errand/riders/{id}/approve': ['post'],
   '/api/v2/admin/errand/riders/{id}/suspend': ['post'],
   '/api/v2/admin/errand/riders/{id}/deny': ['post'],
+  // P1-13 骑手资质等级调整（qualification_level 生产链路唯一写入点，此前恒 BASIC）
+  '/api/v2/admin/errand/riders/{id}/qualification': ['post'],
+  // P3-29 骑手可服务时段 / 可服务区域（active_from/active_to 零写入口 ⇒ 死决策码；
+  // allowed_zone 零写入口 + 零判定读者 ⇒ "骑手可服务校园"根本没实现）
+  '/api/v2/admin/errand/riders/{id}/service-window': ['post'],
+  '/api/v2/admin/errand/riders/{id}/service-zone': ['post'],
   '/api/v2/media/download-urls': ['post'],
   '/api/v2/secondhand/orders/{id}/return-goods': ['post'],
   // 2026-10-13 P0-4 媒体审核台接入层收尾：此前队列写入与决策口都在、唯独没有 HTTP 入口，
@@ -639,7 +647,9 @@ describe('V2 路由表', () => {
     //   媒体直链、二手退货登记），257 → 265
     // P0-1 驳回骑手（POST /admin/errand/riders/{id}/deny）+1，265 → 266
     // P0-4 媒体审核台：+2（GET 队列、POST 决策），266 → 268
-    expect(TABLE_OPERATIONS.length).toBe(268)
+    // P2-31 骑手放弃接单：+1（POST release），268 → 269
+    // P1-13 骑手资质等级调整：+1（POST qualification），269 → 270
+    expect(TABLE_OPERATIONS.length).toBe(272)
   })
 
   it('每个操作都有全局唯一且小驼峰的 operationId', () => {
@@ -793,7 +803,8 @@ describe('租户上下文只能由服务端从 access token 得出', () => {
     //   均带 JSON 请求体；二手退货登记无请求体不计入），107 → 114。
     // P0-1 驳回骑手（ErrandRiderDenyRequest 带 JSON 请求体）+1，114 → 115。
     // P0-4 媒体审核决策（AdminMediaModerationDecisionRequest 带 JSON 请求体）+1，115 → 116。
-    expect(requestBodies.length).toBe(116)
+    // P2-31 放弃接单（OrderReleaseRequest 带 JSON 请求体，允许空对象）+1，116 → 117。
+    expect(requestBodies.length).toBe(120)
   })
 
   it('任何 requestBody 都不含 schoolId 属性（含嵌套与 allOf）', () => {
@@ -957,7 +968,8 @@ describe('写操作幂等键', () => {
     //   媒体直链、二手退货登记，全部强制 Idempotency-Key），137 → 145。
     // P0-1 驳回骑手（POST 强制 Idempotency-Key）+1，145 → 146。
     // P0-4 媒体审核决策（POST 强制 Idempotency-Key）+1，146 → 147。
-    expect(TABLE_WRITE_COUNT).toBe(147)
+    // P2-31 放弃接单（POST 强制 Idempotency-Key）+1，147 → 148。
+    expect(TABLE_WRITE_COUNT).toBe(151)
   })
 
   it('每个写操作都声明格式受约束的 Idempotency-Key 头', () => {
@@ -1175,7 +1187,7 @@ describe('客户端版本与安全面', () => {
     // 2026-10-13 审查补登：+6（骑手 approve/suspend、两类纠纷裁决、默认骑手、风控登记），88 → 94。
     // P0-1 驳回骑手 +1，94 → 95。
     // P0-4 媒体审核台 +2（GET 队列、POST 决策），95 → 97。
-    expect(TABLE_ADMIN_COUNT).toBe(97)
+    expect(TABLE_ADMIN_COUNT).toBe(100)
   })
 })
 

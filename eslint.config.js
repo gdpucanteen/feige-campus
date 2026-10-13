@@ -207,6 +207,7 @@ export default tseslint.config(
         __filename: 'readonly',
         Buffer: 'readonly',
         URL: 'readonly',
+        console: 'readonly',
       },
     },
     rules: {

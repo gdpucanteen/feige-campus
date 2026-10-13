@@ -1,0 +1,124 @@
+{
+  "perFile": {
+    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\layout\\index.vue": {
+      "ui": 12,
+      "other": 0
+    },
+    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\activities\\index.vue": {
+      "ui": 8,
+      "other": 0
+    },
+    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\announcements\\index.vue": {
+      "ui": 11,
+      "other": 0
+    },
+    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\audit-logs\\index.vue": {
+      "ui": 12,
+      "other": 0
+    },
+    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\boards\\index.vue": {
+      "ui": 5,
+      "other": 0
+    },
+    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\content-review\\index.vue": {
+      "ui": 29,
+      "other": 0
+    },
+    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\courses\\index.vue": {
+      "ui": 15,
+      "other": 0
+    },
+    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\dashboard\\index.vue": {
+      "ui": 66,
+      "other": 2
+    },
+    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\errand\\index.vue": {
+      "ui": 41,
+      "other": 0
+    },
+    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\errand\\risk-appeals.vue": {
+      "ui": 12,
+      "other": 0
+    },
+    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\errand\\settings.vue": {
+      "ui": 14,
+      "other": 0
+    },
+    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\errand\\sla-tasks.vue": {
+      "ui": 27,
+      "other": 0
+    },
+    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\errand\\zones.vue": {
+      "ui": 8,
+      "other": 0
+    },
+    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\feedback\\index.vue": {
+      "ui": 6,
+      "other": 0
+    },
+    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\login\\index.vue": {
+      "ui": 1,
+      "other": 0
+    },
+    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\media-review\\index.vue": {
+      "ui": 15,
+      "other": 0
+    },
+    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\orders\\index.vue": {
+      "ui": 29,
+      "other": 2
+    },
+    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\page-release\\index.vue": {
+      "ui": 17,
+      "other": 0
+    },
+    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\ratings\\index.vue": {
+      "ui": 5,
+      "other": 0
+    },
+    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\report-review\\index.vue": {
+      "ui": 12,
+      "other": 0
+    },
+    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\riders\\index.vue": {
+      "ui": 20,
+      "other": 0
+    },
+    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\secondhand\\review.vue": {
+      "ui": 15,
+      "other": 0
+    },
+    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\secondhand\\settings.vue": {
+      "ui": 9,
+      "other": 0
+    },
+    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\secondhand\\user-profile.vue": {
+      "ui": 2,
+      "other": 0
+    },
+    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\settings\\campuses.vue": {
+      "ui": 17,
+      "other": 0
+    },
+    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\settings\\payment.vue": {
+      "ui": 3,
+      "other": 0
+    },
+    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\topic\\index.vue": {
+      "ui": 2,
+      "other": 0
+    },
+    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\users\\index.vue": {
+      "ui": 27,
+      "other": 0
+    },
+    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\verification-review\\index.vue": {
+      "ui": 42,
+      "other": 0
+    }
+  },
+  "total": {
+    "ui": 482,
+    "other": 4
+  }
+}
