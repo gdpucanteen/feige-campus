@@ -87,8 +87,19 @@ export default defineConfig(async (merge) => {
         // P3-4：manifest 必须在站点根（/manifest.webmanifest 才能被浏览器按同源找到），
         // 不能进 static/ 子目录；与 index.html 的 <link rel="manifest"> href 严格对应。
         { from: 'src/manifest.webmanifest', to: 'manifest.webmanifest' },
-        // tabBar 图标 H5 端 404 的修复在部署侧（mini-h5.conf 把 /assets/tab/ alias 到
-        // webpack 实际产出目录），这里不再 copy——app 根的副本对 H5 不可达。
+        // 上一条的 `to` 相对项目根 ⇒ 落在 apps/mini-program/manifest.webmanifest，
+        // 只供 DevTools 打开用。H5 站点（mini-h5.conf）服务的是 **dist/**，浏览器按
+        // /manifest.webmanifest 同源请求在 dist 里找不到，会被 SPA fallback 返回
+        // index.html —— 200 但内容不是 manifest，PWA 静默不可安装。
+        // 2026-10-15 实机点测抓到，故再 copy 一份进 dist 根。
+        { from: 'src/manifest.webmanifest', to: 'dist/manifest.webmanifest' },
+        // tabBar 图标：app.config.ts 的 iconPath 是**运行期字符串**（/assets/tab/x.png），
+        // webpack 无法静态分析 ⇒ dist 下 0 个 png。而 mini-h5.conf 的
+        // `location /assets/tab/ { alias .../static/images/assets/tab/ }` 指向这个空目录
+        // ⇒ 真 404（2026-10-15 实机点测确认，非 MSYS 路径转换假象）。
+        // 旧注释称"修复在部署侧、这里不再 copy"是错的：alias 的目标目录 webpack 从不产出。
+        // 此处显式 copy 到 alias 指向的位置，与部署侧两边对齐。
+        { from: 'src/assets/tab', to: 'dist/static/images/assets/tab' },
       ],
       options: {},
     },
