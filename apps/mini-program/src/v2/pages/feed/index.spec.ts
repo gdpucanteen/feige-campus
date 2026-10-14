@@ -7,6 +7,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { NetworkError, V2ApiError } from '../../services/api/client'
 import { resetReactionKindSettings } from '../shared/reaction-kinds'
+import { forgetFeedScroll } from '../shared/feed-scroll-memory'
 
 const { taro, contentApi } = vi.hoisted(() => ({
   taro: {
@@ -91,6 +92,9 @@ beforeEach(() => {
   contentApi.getForumSettingsClient.mockResolvedValue({ values: {} })
   // 批量取链的默认：空结果。逐条端点同样留空，让「没走到取链」的用例保持安静。
   contentApi.getMediaDownloadUrls.mockResolvedValue({ urls: {}, rejected: [] })
+  // 滚动位置记在**模块作用域**（要跨页面实例存活，见 feed-scroll-memory）：
+  // 模块态天然跨用例存活，不清理会让"上个用例滚过 420"泄漏成下个用例的初始条件。
+  forgetFeedScroll()
 })
 
 describe('v2 首页瀑布流', () => {
@@ -403,6 +407,55 @@ describe('v2 首页瀑布流', () => {
     for (const call of taro.useDidShow.mock.calls) (call[0] as () => void)()
     expect(taro.pageScrollTo).toHaveBeenCalledWith({ scrollTop: 640, duration: 0 })
     wrapper.unmount()
+  })
+
+  it('F1-6 跨实例：H5 重挂载 feed（深链接详情返回）后位置仍能还原，且不被路由抛来的 0 抹掉', async () => {
+    // 位置记在模块作用域（feed-scroll-memory），因此能在组件实例被销毁后存活——
+    // 这正是此前登记为"跨实例滚动未解决"的那条缺口。
+    contentApi.feedPager.mockReturnValue(makePager([{ items: [content('c-1'), content('c-2')], hasMore: false }]))
+    const first = await mountPage()
+    const firstScroll = taro.usePageScroll.mock.calls[taro.usePageScroll.mock.calls.length - 1][0] as (e: { scrollTop: number }) => void
+    firstScroll({ scrollTop: 880 })
+    first.unmount()
+
+    // 第二次挂载 = 新页面实例。首屏用闸门挂住，制造"页高还没到位"的真实窗口。
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    contentApi.feedPager.mockReturnValue({
+      next: async () => {
+        await gate
+        return { items: [content('c-1'), content('c-2')], hasMore: false }
+      },
+    })
+
+    const showBefore = taro.useDidShow.mock.calls.length
+    const scrollBefore = taro.usePageScroll.mock.calls.length
+    const mod = await import('./index.vue')
+    const second = mount(mod.default, { global: { config: { warnHandler: () => undefined } } })
+    await flushPromises()
+
+    // 本实例 onShow 先于首屏落定触发（Taro 页面时序：onLoad → onShow → onReady）
+    for (const call of taro.useDidShow.mock.calls.slice(showBefore)) {
+      if (typeof call[0] === 'function') (call[0] as () => void)()
+    }
+    // 新页面的 scrollTop 被路由归零：这条事件不得把记住的 880 记成 0（否则还原静默失效）
+    const secondScroll = taro.usePageScroll.mock.calls[scrollBefore][0] as (e: { scrollTop: number }) => void
+    secondScroll({ scrollTop: 0 })
+    // 首屏未落定前还位置会被夹到骨架高度上 ⇒ 此刻必须一次都不还
+    expect(taro.pageScrollTo).not.toHaveBeenCalled()
+
+    // 首屏落定 ⇒ 列表已有页高，此时才还
+    release()
+    await flushPromises()
+    expect(taro.pageScrollTo).toHaveBeenCalledWith({ scrollTop: 880, duration: 0 })
+
+    // 还原之后记账必须恢复：否则"一次还原"会把后续滚动永久记不下来
+    secondScroll({ scrollTop: 1200 })
+    for (const call of taro.useDidShow.mock.calls.slice(showBefore)) {
+      if (typeof call[0] === 'function') (call[0] as () => void)()
+    }
+    expect(taro.pageScrollTo).toHaveBeenLastCalledWith({ scrollTop: 1200, duration: 0 })
+    second.unmount()
   })
 
   it('F1-f：切到未访问过的 Tab 保留旧列表 + 顶部刷新条，不闪全屏空白', async () => {

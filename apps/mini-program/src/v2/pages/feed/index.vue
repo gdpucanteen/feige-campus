@@ -338,6 +338,7 @@ import type { CursorPager } from '../../services/api/client'
 import { me } from '../../services/api/identity'
 import { errorTextOf, formatCount, relativeTimeCn as relativeTimeOf, STUDENT_VERIFY_GUIDE_TEXT, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import { contentDetailPath, contentStateLabel, isPublicContentState } from '../shared/content-status'
+import { recallFeedScroll, rememberFeedScroll } from '../shared/feed-scroll-memory'
 import { buildShareLink } from '../../shared/share-link'
 import { copyFailureHint, copyText } from '../../shared/clipboard'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
@@ -365,12 +366,39 @@ const loadingMore = ref(false); const moreError = ref(''); const exhausted = ref
 let pager: CursorPager<Content> | null = null
 let loadGeneration = 0
 /** F1-f：切 Tab 保留局部滚动位置与各自列表。缓存 = 每个 tab 的 items/翻页器/到底标志；
- *  滚动位置单独记（不参与渲染，只用于回切时 pageScrollTo 还原）。纯记账对象，不做响应式。 */
+ *  滚动位置**不在这里**——它必须跨页面实例存活（H5 深链接返回会重建 feed），见 feed-scroll-memory。 */
 interface TabSnapshot { items: FeedItem[]; pager: CursorPager<Content> | null; exhausted: boolean }
 const tabSnapshots: Partial<Record<TabKey, TabSnapshot>> = {}
-const tabScrollTops: Partial<Record<TabKey, number>> = {}
 /** 局部 loading：拉取期间保留旧列表 + 顶部刷新条，区别于整页 loading 的空白闪断。 */
 const refreshing = ref(false)
+/** 本实例首屏是否已落定（成功或失败都算）：决定 useDidShow 该立刻还位置还是交给 settleScrollRestore。 */
+let firstLoadSettled = false
+/**
+ * 待还期。**初值 true**：首屏落定前一律不采信滚动事件。两种脏数据都靠它挡住——
+ * ① 新实例此刻只有加载骨架，任何 scrollTop 都是骨架的产物，不是用户的位置；
+ * ② 平台在重建后可能先抛一个 scrollTop=0，照记就会把待还的位置抹掉，
+ *    于是这次还原变成"静默无效"（看着有代码、实际永远不生效）。
+ */
+let restorePending = true
+
+/** 把当前 tab 记住的位置还回去；无论有没有位置可还都要结算 restorePending（否则记账被永久关掉）。 */
+function applyRememberedScroll(): void {
+  restorePending = false
+  const scrollTop = recallFeedScroll(activeTab.value)
+  if (scrollTop <= 0) return
+  void Promise.resolve(Taro.pageScrollTo?.({ scrollTop, duration: 0 })).catch(() => undefined)
+}
+
+/**
+ * 首屏落定后结算一次挂起的待还。失败态没有列表可还、位置也已作废，但**必须**结算掉
+ * `restorePending`：不然一次加载失败会把滚动记账永久关闭（用户之后怎么滚都记不下位置）。
+ */
+function settleScrollRestore(): void {
+  firstLoadSettled = true
+  if (!restorePending) return
+  if (state.value === 'error') { restorePending = false; return }
+  applyRememberedScroll()
+}
 // 「没兴趣」本地隐藏集合（P3-4）：加载/追加时按它过滤，刷新不再复现；设备本地、上限 300 条
 const hiddenIds = shallowRef<Set<string>>(new Set())
 // 会话内反应表：`${contentId}:${kind}` → react 返回的 Reaction.id（LIKE 与四档语义回应同表）；
@@ -1124,6 +1152,8 @@ async function load(options?: { silent?: boolean; fresh?: boolean; keepList?: bo
     state.value = items.value.length ? 'success' : 'empty'
     refreshing.value = false
     void resolveCovers(items.value)
+    // 首屏落定：此刻列表已渲染、页高到位，挂起的待还位置能还到正确偏移（F1-6 跨实例）。
+    settleScrollRestore()
   } catch (cause) {
     if (generation !== loadGeneration) return
     refreshing.value = false
@@ -1133,6 +1163,8 @@ async function load(options?: { silent?: boolean; fresh?: boolean; keepList?: bo
       errorKind.value = info.kind
       state.value = 'error'
     }
+    // 失败也要结算：没有列表可还，但必须把 restorePending 关掉，否则记账被永久停掉。
+    settleScrollRestore()
   }
 }
 
@@ -1171,8 +1203,8 @@ function switchTab(tab: TabKey): void {
     moreError.value = ''
     refreshing.value = false
     state.value = snapshot.items.length ? 'success' : 'empty'
-    const scrollTop = tabScrollTops[tab]
-    if (scrollTop && scrollTop > 0) {
+    const scrollTop = recallFeedScroll(tab)
+    if (scrollTop > 0) {
       void Promise.resolve(Taro.pageScrollTo?.({ scrollTop, duration: 0 })).catch(() => undefined)
     }
     return
@@ -1185,19 +1217,27 @@ useReachBottom(() => void loadMore())
 
 // F1-f：按 tab 记录滚动位置（回切已访问 tab 时还原；不参与渲染，故不做响应式）
 usePageScroll((event) => {
-  tabScrollTops[activeTab.value] = event.scrollTop
+  // 待还期间不记账：路由收起/重建 feed 时会先抛一个 scrollTop=0，照记就会把待还的位置抹掉，
+  // 于是"返回原位置"变成"静默无效"——这条守卫就是让下面那次还原真的能落地。
+  if (restorePending) return
+  rememberFeedScroll(activeTab.value, event.scrollTop)
 })
 
-// F1 任务 6：从详情页返回（或任何覆盖页退出）后恢复原滚动位置。
-// 页栈里 feed 只是被隐藏（weapp）或被路由收起（H5），重新展示时 scrollTop 会被归零——
-// 用户点进一条内容再回来就被扔回顶部。这里把 usePageScroll 记下的位置重放一次：
-// 平台若已自行保留，重放的是同一个值，视觉上没有跳动。
-// 已知边界（已登记，不假装解决）：位置记在本组件实例里，页面实例被销毁重建时
-// （H5 深链接返回走落地页重挂载）拿不到旧值，只能回到顶部。
+/**
+ * F1 任务 6：从详情页返回（或任何覆盖页退出）后恢复原滚动位置。
+ *
+ * 两种形态要分开处理：
+ * - **实例还活着**（weapp 隐藏 tab、H5 被路由收起）：页面仍在，页高到位，立刻还位置。
+ * - **实例被重建**（H5 从深链接详情返回，feed 重新挂载）：此刻只有加载骨架，页高还没
+ *   起来，`pageScrollTo` 会被夹到骨架的高度上——看着"回到了顶部"，其实是还错了地方。
+ *   故由 settleScrollRestore 在首屏落定后再还（见 load）。
+ *
+ * 位置从模块作用域的 feed-scroll-memory 取，而不是本组件实例：这正是缺口所在。
+ */
 useDidShow(() => {
-  const scrollTop = tabScrollTops[activeTab.value]
-  if (!scrollTop || scrollTop <= 0) return
-  void Promise.resolve(Taro.pageScrollTo?.({ scrollTop, duration: 0 })).catch(() => undefined)
+  // 首屏还没落定：什么都不做，settleScrollRestore 会在落定后接手（那时页高才到位）。
+  if (!firstLoadSettled) return
+  applyRememberedScroll()
 })
 
 // 切回 tab 静默刷新：未读数/新内容不过夜。正在加载或出错态不打扰（错误态已有重试按钮）。
