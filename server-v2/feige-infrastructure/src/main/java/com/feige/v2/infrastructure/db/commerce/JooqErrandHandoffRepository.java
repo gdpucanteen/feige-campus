@@ -33,9 +33,12 @@ import org.jooq.Table;
  * {@code errand_handoff} 的 jOOQ 仓储（6.1 骑手中转交接）。
  *
  * <p>租户谓词进每一条查询；"同单同发起骑手只一条 OPEN"的最终裁决是
- * {@code uk_handoff_open (order_id, status, from_rider)}——insert 冲突按 1062 → false，
- * 幂等语义由服务层 find-existing 兜完；OFFERED→CONFIRMED/CANCELLED 带
- * {@code row_version} CAS 并加 {@code status='OFFERED'} 谓词双保险，并发单胜。
+ * {@code uk_handoff_open (order_id, from_rider, open_token)}——{@code open_token} 是生成列
+ * （OFFERED→'OPEN'，终态→NULL，见 V87），把终态行排除出唯一键，使"撤回→再发起→再撤回"
+ * 这类**第二条终态行**不再撞键；insert 冲突按 1062 → false，幂等语义由服务层 find-existing
+ * 兜完。OFFERED→CONFIRMED/CANCELLED 带 {@code row_version} CAS 并加 {@code status='OFFERED'}
+ * 谓词双保险，并发单胜；该 UPDATE 也判重复键（返 false → 服务层翻 CONFLICT），防止未来
+ * schema 回归再次把 500 抛给调用方（P1-11 的第二层防线）。
  */
 public final class JooqErrandHandoffRepository implements ErrandHandoffRepository {
 
@@ -105,16 +108,27 @@ public final class JooqErrandHandoffRepository implements ErrandHandoffRepositor
     public boolean compareAndSet(HandoffRow next, long expectRowVersion) {
         Objects.requireNonNull(next, "next");
         // 谓词带 status='OFFERED'：与 row_version 双保险，承接确认与发起撤回并发时只有一个命中。
-        return dsl.update(HANDOFFS)
-                .set(TO_CONFIRMED_AT, utc(next.toConfirmedAt()))
-                .set(STATUS, next.status().name())
-                .set(UPDATED_AT, utc(next.updatedAt()))
-                .set(ROW_VERSION, expectRowVersion + 1)
-                .where(ID.eq(UuidBytes.toBytes(next.id().uuid())))
-                .and(TENANT_ID.eq(next.tenantId()))
-                .and(STATUS.eq(HandoffStatus.OFFERED.name()))
-                .and(ROW_VERSION.eq(expectRowVersion))
-                .execute() > 0;
+        try {
+            return dsl.update(HANDOFFS)
+                    .set(TO_CONFIRMED_AT, utc(next.toConfirmedAt()))
+                    .set(STATUS, next.status().name())
+                    .set(UPDATED_AT, utc(next.updatedAt()))
+                    .set(ROW_VERSION, expectRowVersion + 1)
+                    .where(ID.eq(UuidBytes.toBytes(next.id().uuid())))
+                    .and(TENANT_ID.eq(next.tenantId()))
+                    .and(STATUS.eq(HandoffStatus.OFFERED.name()))
+                    .and(ROW_VERSION.eq(expectRowVersion))
+                    .execute() > 0;
+        } catch (RuntimeException ex) {
+            // P1-11：把行推进到终态的是本 UPDATE，V40 旧索引 (order_id, status, from_rider) 下
+            // "第二条终态行"会在此撞 ER_DUP_ENTRY。V87 已让终态行不占键位，正常不再触发；
+            // 此处保留判重是把"未来的 schema 回归"兜成 409（返 false → 服务层 CONFLICT），
+            // 而不是把裸 1062 抛成 500。非重复键错误原样上抛（不吞真故障）。
+            if (!isDuplicateKey(ex)) {
+                throw ex;
+            }
+            return false;
+        }
     }
 
     @Override

@@ -56,13 +56,27 @@ public class ErrandContactService {
         return contactFor(order, targetAccountId);
     }
 
-    /** 管理员敏感查看（窗口关闭后的唯一合法入口）；capability/原因/审计由交付层强制。 */
+    /**
+     * 管理员敏感查看（窗口关闭后的唯一合法入口）；capability/原因/审计由交付层强制。
+     *
+     * <p>与参与方视图的关键差别（P1-14）：管理员查看<b>不受展示窗口约束</b>——契约把它声明为
+     * "窗口关闭后的唯一入口"，故这里直取真实号码；只在该方手机号事实缺失时才如实返回
+     * {@code hidden=true}（不得伪装成"成功的脱敏视图"，否则调用方无法区分"事实缺失"与"窗口已过"）。
+     *
+     * <p>同时按契约把 {@code targetAccountId} 收窄为该订单的发布者或骑手（契约：userId"须为该订单
+     * 发布者或骑手"）：号码出口只对订单参与方有意义，收窄后即便入参是库里其他账号也取不到号码——
+     * 否则本端点会变成"按账号枚举全租户真实号码"的入口（方向从 fail-closed 翻成泄漏）。
+     */
     public ContactView adminContactView(long tenantId, PublicId orderId, PublicId targetAccountId,
                                         ActiveTenant admin) {
         ErrandOrder order = orders.findByIdInTenant(orderId, tenantId)
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("跑腿订单不存在: " + orderId));
         Invariant.check(admin.isAdmin(), ErrorCode.ACCESS_DENIED, "只有管理员可以敏感查看联系方式");
-        return contactFor(order, targetAccountId);
+        boolean party = order.publisherId().equals(targetAccountId)
+                || (order.riderId() != null && order.riderId().equals(targetAccountId));
+        Invariant.check(party, ErrorCode.VALIDATION_FAILED,
+                "查看目标不是该订单的参与方（userId 须为发布者或骑手）");
+        return realPhoneFor(order, targetAccountId);
     }
 
     /**
@@ -92,6 +106,17 @@ public class ErrandContactService {
         Optional<String> masked = directory.maskedPhone(order.tenantId(), targetAccountId);
         return masked.map(s -> new ContactView(s, true, false, null, true))
                 .orElseGet(() -> new ContactView(null, true, true, null, false));
+    }
+
+    /**
+     * 管理员敏感查看专用：直取真实号码、**不判展示窗口**。号码事实缺失时如实返回
+     * {@code hidden=true, phone=null}。{@code visibleUntil} 恒为 null——管理员不受窗口约束，
+     * 且管理端回执（{@code AdminErrandContactView}）本就不携带该字段。
+     */
+    private ContactView realPhoneFor(ErrandOrder order, PublicId targetAccountId) {
+        return directory.realPhone(order.tenantId(), targetAccountId)
+                .map(phone -> new ContactView(phone, false, false, null, true))
+                .orElseGet(() -> new ContactView(null, false, true, null, false));
     }
 
     /** 窗口判定：履约中（接单后未完成）恒开；完成后按快照分钟数从完成时刻起算。 */

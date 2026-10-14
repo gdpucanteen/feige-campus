@@ -254,7 +254,7 @@ import { useFontScale } from '../../shared/theme'
  *  - 角色与动作可操作性全部来自服务端返回的订单状态（state），客户端不做本地裁决。
  */
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
-import Taro, { useDidHide, useUnload } from '@tarojs/taro'
+import Taro, { useDidHide, useDidShow, useUnload } from '@tarojs/taro'
 import { copyFailureHint, copyText } from '../../shared/clipboard'
 import { V2ApiError } from '../../services/api/client'
 import { uploadMediaFile } from '../../services/api/media'
@@ -824,6 +824,8 @@ async function loadOrders(roleFilter: 'PUBLISHER' | 'RIDER', nextCursor?: string
     more.value = page.hasMore && page.nextCursor !== null
     state.value = 'success'
     syncFulfillmentPanels(page.items)
+    // P2-12：骑手订单列表拉到进行中订单即恢复上报（原先只在接单成功时启动过心跳）
+    syncHeartbeatsWithVisibleOrders()
   } catch (cause) {
     if (generation !== listGeneration) return
     if (nextCursor) {
@@ -891,6 +893,8 @@ async function loadExisting(): Promise<void> {
     order.value = await getErrandOrder(orderIdParam.value)
     state.value = 'success'
     syncFulfillmentPanels([order.value])
+    // P2-12：从列表重进详情页也要按最新状态恢复骑手自己进行中订单的定位上报
+    syncHeartbeatsWithVisibleOrders()
   } catch (cause) {
     if (cause instanceof V2ApiError && cause.httpStatus === 404) {
       order.value = null
@@ -1297,9 +1301,30 @@ function heartbeatEligible(target: ErrandOrder): boolean {
   return roleFor() === 'RIDER' && FULFILLING_STATES.includes(target.state)
 }
 
-/** 动作成功回填订单后同步心跳：进入待确认/终态立即 clear。 */
+/**
+ * 单个订单的心跳对齐：离开履约期立即 stop；**仍在履约期且尚未上报则 start**
+ * （P2-12：原先只"停不启"，于是"从列表重进详情页""从后台返回"都不会恢复上报）。
+ */
 function syncHeartbeatWithState(target: ErrandOrder): void {
-  if (!heartbeatEligible(target)) stopLocationHeartbeat(target.id)
+  if (!heartbeatEligible(target)) {
+    stopLocationHeartbeat(target.id)
+    return
+  }
+  // 已在上报则不重启：否则每次刷新列表都会把 30 秒节拍重置成"立刻再报一次"
+  if (!heartbeatTimers.has(target.id)) startLocationHeartbeat(target)
+}
+
+/**
+ * 把心跳对齐到"服务端最新状态"：对**当前可见订单**（{@link visibleOrders} computed——
+ * 已按 tab/闸门收窄）逐个停/启。
+ *
+ * <p>P2-12：服务端定位扫描（{@code ErrandLocationSweepWorker}）会按 {@code staleAfter}
+ * 把无新点的轨迹标 {@code STALE} → {@code locationHealthy()=false} → 阻断自动完结。
+ * 因此"骑手切后台接个电话 / 从列表重进订单页"再回来时**必须恢复上报**，否则订单会卡在
+ * 待确认需人工介入——这正是修好 P1-8（让 STALE 真产生）后会立刻暴露的连带缺口。
+ */
+function syncHeartbeatsWithVisibleOrders(): void {
+  for (const candidate of visibleOrders.value) syncHeartbeatWithState(candidate)
 }
 
 /** 单次上报：失败静默（下次 tick 再试），providerEventId 用 hb-{orderId}-{ts} 幂等。 */
@@ -1328,6 +1353,12 @@ async function reportHeartbeatOnce(target: ErrandOrder): Promise<void> {
 useDidHide(() => {
   // 页面隐藏立即停上报，后台不再采集定位
   stopAllHeartbeats()
+})
+
+// P2-12：useDidHide 会停掉全部上报，返回前台必须按服务端最新状态恢复——
+// 否则骑手切后台超过 staleAfter（默认 3 分钟）就会被标 STALE，自动完结被阻断。
+useDidShow(() => {
+  syncHeartbeatsWithVisibleOrders()
 })
 
 useUnload(() => {

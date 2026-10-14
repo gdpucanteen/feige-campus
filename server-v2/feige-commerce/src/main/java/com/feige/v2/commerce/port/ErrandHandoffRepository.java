@@ -12,18 +12,23 @@ import com.feige.v2.kernel.pagination.CursorPage;
 /**
  * 骑手中转交接仓储端口（6.1）。
  *
- * <p>一行一次交接提议；UNIQUE {@code uk_handoff_open (order_id, status, from_rider)} 是
- * "同单同发起骑手同时只有一条 OPEN（OFFERED）"的落库裁决——insert 冲突按 false 返回，
- * 幂等/并发语义由服务层 find-existing 兜完。OFFERED→CONFIRMED/CANCELLED 走 {@code row_version}
- * CAS：承接确认与发起撤回并发时单胜，输家拿到 0 行 → CONFLICT。本表只记商定事实，
- * 订单 rider 换人由服务层在同一工作单元内对 {@code errand_order} 条件更新完成。
+ * <p>一行一次交接提议；UNIQUE {@code uk_handoff_open (order_id, from_rider, open_token)} 是
+ * "同单同发起骑手同时只有一条 OPEN（OFFERED）"的落库裁决——{@code open_token} 是生成列
+ * （OFFERED→'OPEN'，终态→NULL，见 V87），只对 OPEN 行施加唯一性，终态行不占键位（P1-11：
+ * 旧键 {@code (order_id, status, from_rider)} 覆盖三态全域，第二条终态行会撞键 500）。
+ * insert 冲突按 false 返回，幂等/并发语义由服务层 find-existing 兜完。OFFERED→CONFIRMED/CANCELLED
+ * 走 {@code row_version} CAS：承接确认与发起撤回并发时单胜，输家拿到 0 行 → CONFLICT。本表只记
+ * 商定事实，订单 rider 换人由服务层在同一工作单元内对 {@code errand_order} 条件更新完成。
  */
 public interface ErrandHandoffRepository {
 
     /** false = (order_id, OFFERED, from_rider) 唯一键冲突（该骑手对本单已有一条 OPEN）。 */
     boolean insert(HandoffRow row);
 
-    /** CAS：OFFERED→CONFIRMED/CANCELLED；影响行数为 0 表示已被并发处理，调用方翻译成 CONFLICT。 */
+    /**
+     * CAS：OFFERED→CONFIRMED/CANCELLED；影响行数为 0 表示已被并发处理，调用方翻译成 CONFLICT。
+     * 目标行若因唯一键冲突无法写入也返回 false（同样翻 CONFLICT），不抛裸 1062。
+     */
     boolean compareAndSet(HandoffRow next, long expectRowVersion);
 
     Optional<HandoffRow> find(long tenantId, PublicId id);

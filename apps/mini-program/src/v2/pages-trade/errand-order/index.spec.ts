@@ -179,6 +179,7 @@ type ErrandVm = {
   reportHeartbeatOnce: (order: Record<string, unknown>) => Promise<void>
   startLocationHeartbeat: (order: Record<string, unknown>) => void
   stopAllHeartbeats: () => void
+  loadExisting: () => Promise<void>
   STATE_LABELS: Record<string, string>
   switchTab: (tab: string) => Promise<void>
   goRiderOnboarding: () => void
@@ -1262,6 +1263,65 @@ describe('v2 跑腿订单页 · ?id= 详情（GET /errand/orders/{id}）', () =>
     expect(vm.order?.state).toBe('ACCEPTED')
     expect(vm.feedback).toBe('接单成功')
     expect(vm.heartbeatRunning('eo-1')).toBe(true)
+    vm.stopAllHeartbeats()
+    wrapper.unmount()
+  })
+})
+
+describe('v2 跑腿订单页 · P2-12 定位心跳恢复（修好 P1-8 后 STALE 会真的产生）', () => {
+  /** 取最近一次注册的生命周期回调（mock 只记录调用，不代为执行）。 */
+  function lifecycleCallback(name: 'useDidShow' | 'useDidHide'): () => void {
+    const call = taro[name].mock.calls.at(-1)
+    return (call?.[0] ?? (() => undefined)) as () => void
+  }
+
+  it('详情页直读进行中订单即启动心跳（不再只在"接单成功"那一次启动）', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { id: 'eo-hb-d', role: 'RIDER' } } })
+    trade.getErrandOrder.mockResolvedValue(errandOrder({ id: 'eo-hb-d', state: 'ACCEPTED' }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ErrandVm
+    expect(vm.heartbeatRunning('eo-hb-d')).toBe(true)
+    vm.stopAllHeartbeats()
+    wrapper.unmount()
+  })
+
+  it('切后台再返回（didHide → didShow）按服务端最新状态恢复上报', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { id: 'eo-hb-s', role: 'RIDER' } } })
+    trade.getErrandOrder.mockResolvedValue(errandOrder({ id: 'eo-hb-s', state: 'ACCEPTED' }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ErrandVm
+    expect(vm.heartbeatRunning('eo-hb-s')).toBe(true)
+
+    // 切后台：全部停（原实现的唯一行为）
+    lifecycleCallback('useDidHide')()
+    expect(vm.heartbeatRunning('eo-hb-s')).toBe(false)
+
+    // 返回前台：必须恢复；否则骑手接个电话（>staleAfter 3 分钟）就会在服务端被判 STALE
+    // → locationHealthy()=false → 自动完结被阻断、订单卡待确认。
+    lifecycleCallback('useDidShow')()
+    expect(vm.heartbeatRunning('eo-hb-s')).toBe(true)
+
+    vm.stopAllHeartbeats()
+    wrapper.unmount()
+  })
+
+  it('非履约态（PAID）返回前台不启动心跳；重复 didShow 不叠加', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { id: 'eo-hb-p', role: 'RIDER' } } })
+    trade.getErrandOrder.mockResolvedValue(errandOrder({ id: 'eo-hb-p', state: 'PAID' }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ErrandVm
+    expect(vm.heartbeatRunning('eo-hb-p')).toBe(false)
+
+    lifecycleCallback('useDidShow')()
+    expect(vm.heartbeatRunning('eo-hb-p')).toBe(false)
+
+    // 履约中重复 didShow：已在跑则不重启（节拍不被重置）
+    trade.getErrandOrder.mockResolvedValue(errandOrder({ id: 'eo-hb-p', state: 'ACCEPTED' }))
+    await vm.loadExisting()
+    expect(vm.heartbeatRunning('eo-hb-p')).toBe(true)
+    lifecycleCallback('useDidShow')()
+    expect(vm.heartbeatRunning('eo-hb-p')).toBe(true)
+
     vm.stopAllHeartbeats()
     wrapper.unmount()
   })

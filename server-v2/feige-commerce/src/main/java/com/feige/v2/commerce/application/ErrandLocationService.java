@@ -191,21 +191,6 @@ public class ErrandLocationService {
         });
     }
 
-    /** 过期标记：供超时扫描调用；无轨迹或已停止则跳过。 */
-    public void markStale(long tenantId, PublicId orderId) {
-        locations.find(tenantId, orderId).ifPresent(track -> {
-            if (track.status() != ErrandLocationStatus.ACTIVE) {
-                return;
-            }
-            if (track.lastReportAt() == null
-                    || !time.now().isBefore(track.lastReportAt().plus(thresholds.staleAfter()))) {
-                locations.compareAndSet(
-                        track.withStatus(ErrandLocationStatus.STALE, "NO_REPORT", track.version() + 1),
-                        track.version());
-            }
-        });
-    }
-
     /** 摘要：参与方或管理员；坐标按展示精度取整，精确坐标不出服务端。 */
     public LocationSummary summary(long tenantId, PublicId orderId, ActiveTenant viewer) {
         ErrandOrder order = orders.findByIdInTenant(orderId, tenantId)
@@ -232,7 +217,15 @@ public class ErrandLocationService {
         }
     }
 
-    /** 过期扫描（STALE 标记）：供超时调度调用。 */
+    /**
+     * 过期扫描（STALE 标记）：生产调用方是 {@code ErrandLocationSweepWorker}
+     * （feige-bootstrap，{@code @Scheduled} 默认每 60s 一轮，与超时分发器同款薄壳）。
+     *
+     * <p>此前本方法与 {@link #anonymizeExpired()} 都没有生产调用方，
+     * 于是 {@code ErrandLocationStatus.STALE} 永远不会产生、{@code locationHealthy()} 的异常分支
+     * 形同虚设（P1-8）。接线后定位异常才真正能阻断自动完结；对应的前端缺口见 P2-12
+     * （骑手切后台返回必须恢复上报，否则会被自己“失联”）。
+     */
     public void markStaleSweep() {
         com.feige.v2.kernel.pagination.CursorPage<ErrandLocationTrack> page =
                 locations.findStaleBefore(time.now().minus(thresholds.staleAfter()), null, 100);

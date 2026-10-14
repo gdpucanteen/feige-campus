@@ -65,14 +65,17 @@ import com.feige.v2.testutil.V2TestSchemas;
  * 结算命令要落 {@code commerce_settlement_command} 的唯一键、每一步都要在 {@code trade_order_move}
  * 留下审计。任何一处列/绑定/约束与领域契约不一致，内存替身都不会响。
  *
- * <p><b>本用例只测交易侧，不承诺"钱已到账"</b>：资金侧的命令消费者目前不存在——
- * {@code commerce_settlement_command} 全仓只有写入方（{@code JooqSettlementCommandQueue.submit}），
- * 没有任何读取方；{@code TradeApplicationService#recordSettlementResult} 也没有任何生产调用方。
- * 也就是说二手放款/退款在跑着的进程里不会真的动账，命令会永远停在 {@code PENDING}。
- * 这与 §15.1 记的"durable_job 排得进、没人领"是同一个形状：投递方齐备、消费方缺席。
+ * <p><b>覆盖边界（P3-34 订正）</b>：本用例只装配<b>交易侧 + 资金边界（命令投递）</b>，
+ * <b>刻意不装配 {@code CommerceSettlementWorker}</b>（既不装资金账本也不装命令消费者）——
+ * 因此下面的用例断言命令停在 {@code PENDING} 是<b>本用例的装配边界</b>，不是"缺陷留档"。
+ *
+ * <p>原文（写于 worker 落地之前）称"{@code recordSettlementResult} 没有任何生产调用方、
+ * 命令会永远停在 {@code PENDING}"——该判断在 {@code CommerceSettlementWorker} 落地后已失效：
+ * 命令消费者现已存在并调用 {@code recordSettlementResult}，其消费与终态迁移由
+ * {@code CommerceSettlementWorkerTest}（本模块 event 包）覆盖，命令的租约/状态断言另有
+ * {@code JooqSettlementCommandQueueTest}。把 worker 装进本 IT 需连带引入整条 money 栈
+ * （账本/账户/科目），与"真库验交易侧状态轴"的用例意图不同，故显式声明边界而不扩装配。
  * 取证与修法见 audit-evidence/w2/w2-5-settlement-loop.md。
- * 因此下面的用例<b>显式断言命令停在 PENDING</b>：那是缺陷现场如实留档，不是设计意图，
- * 等消费者落地时这些断言会第一时间翻红，逼着改动连带更新证据。
  */
 @Tag("integration")
 @Testcontainers
@@ -227,6 +230,7 @@ class SecondhandArbitrationSettlementIT {
         trades.releaseEscrow(new ReleaseEscrow(TENANT, order, null, "trace-release-after-ruling"), party(seller));
         // 8800 分 × (1 − 2% 佣金) = 8624 分：命令带的是净额，佣金留在担保户而不是凭空消失。
         assertThat(commandRow(order)).extracting("kind", "amount_minor", "state")
+                .as("本 IT 不装配 worker：命令停在投递即终态，是本用例的装配边界（消费后转终态见 CommerceSettlementWorkerTest）")
                 .containsExactly("ESCROW_RELEASE", 8_624L, "PENDING");
         assertThat(commandRows(order)).isEqualTo(1);
     }
@@ -327,6 +331,7 @@ class SecondhandArbitrationSettlementIT {
         SettlementSubmission released = trades.releaseEscrow(new ReleaseEscrow(TENANT, order, null, "trace-release"),
                 party(seller));
         assertThat(commandRow(order)).extracting("business_event_id", "state")
+                .as("本 IT 不装配 worker：命令停在投递即终态，是本用例的装配边界（消费后转终态见 CommerceSettlementWorkerTest）")
                 .containsExactly(released.command().businessEventId(), "PENDING");
         assertThat(trades.findForActor(party(seller), order).settlementState())
                 .isEqualTo(SettlementState.SETTLEMENT_REQUESTED);

@@ -63,8 +63,7 @@ class ErrandHandoffServiceTest {
     private final ErrandHandoffRepository handoffs = new ErrandHandoffRepository() {
         @Override
         public boolean insert(HandoffRow row) {
-            if (store.values().stream().anyMatch(existing -> existing.orderId().equals(row.orderId())
-                    && existing.status() == row.status() && existing.fromRider().equals(row.fromRider()))) {
+            if (hasOpenConflict(row)) {
                 return false;
             }
             store.put(row.id().value(), row);
@@ -83,8 +82,26 @@ class ErrandHandoffServiceTest {
                     || current.status() != HandoffStatus.OFFERED) {
                 return false;
             }
+            // 唯一键语义（与 V87 的 uk_handoff_open (order_id, from_rider, open_token) 等价）：
+            // 终态行不占键位（open_token=NULL），只有把行写成 OFFERED 才可能与另一条 OPEN 行撞键。
+            if (hasOpenConflict(next)) {
+                return false;
+            }
             store.put(next.id().value(), next);
             return true;
+        }
+
+        /**
+         * P1-11：镜像 V87 之后真实唯一键的语义——"同单同发起骑手至多一条 OFFERED"，
+         * 与目标行状态**无关**的终态行不参与约束（旧键 {@code (order_id, status, from_rider)}
+         * 覆盖三态全域，会把第二条终态行判成冲突 → 生产 500）。
+         */
+        private boolean hasOpenConflict(HandoffRow row) {
+            return row.status() == HandoffStatus.OFFERED && store.values().stream()
+                    .anyMatch(existing -> !existing.id().equals(row.id())
+                            && existing.orderId().equals(row.orderId())
+                            && existing.fromRider().equals(row.fromRider())
+                            && existing.status() == HandoffStatus.OFFERED);
         }
 
         @Override
@@ -327,6 +344,57 @@ class ErrandHandoffServiceTest {
         assertThat(again.status()).isEqualTo(HandoffStatus.OFFERED);
         assertThat(again.id()).isNotEqualTo(cancelled.id());
         assertThat(store).hasSize(2);
+    }
+
+    // ------------------------------------------------------ P1-11 唯一键回归（终态行不占键位）
+
+    @Test
+    void secondCancelDoesNotCollideWithOpenUniqueKey() {
+        // P1-11 回归（撤回路径）：旧键 uk_handoff_open (order_id, status, from_rider) 覆盖三态全域，
+        // "撤回 → 再发起 → 再撤回"里第二条 (order, CANCELLED, A) 会与第一条撞键 → 生产 500。
+        // V87 以生成列 open_token（终态 NULL）把终态行排除出唯一键；本用例锁住该语义
+        // （假仓储的 hasOpenConflict 已镜像真实唯一键）。
+        ErrandOrder order = acceptedOrder(RIDER_A);
+        service.offer(TENANT, order.orderId(), RIDER_A, RIDER_B, null, "t");
+        service.cancel(TENANT, order.orderId(), RIDER_A, "t");
+
+        HandoffRow second = service.offer(TENANT, order.orderId(), RIDER_A, RIDER_C, null, "t");
+        assertThat(second.status()).isEqualTo(HandoffStatus.OFFERED);
+
+        // 第二次撤回：旧索引下这里会撞 row1 的 (order, CANCELLED, A) → 500；现在必须成功
+        HandoffRow cancelledAgain = service.cancel(TENANT, order.orderId(), RIDER_A, "t");
+        assertThat(cancelledAgain.status()).isEqualTo(HandoffStatus.CANCELLED);
+
+        // 两条终态行并存；且在同一发起人名下第三次发起仍成立（第三条 OPEN 行）
+        assertThat(store.values().stream().filter(row -> row.status() == HandoffStatus.CANCELLED))
+                .hasSize(2);
+        assertThat(service.offer(TENANT, order.orderId(), RIDER_A, RIDER_B, null, "t").status())
+                .isEqualTo(HandoffStatus.OFFERED);
+    }
+
+    @Test
+    void repeatedConfirmationsBySameInitiatorCoexist() {
+        // P1-11 回归（确认路径）：A→B 确认、B→A 确认后，A 再发起给 C 并确认——
+        // 第二条 (order, CONFIRMED, A) 行在旧索引下撞 row1 → 500，且会永久卡住 A 的交接
+        // （订单骑手仍是 A，而 A 恰是想脱手的人）。
+        ErrandOrder order = acceptedOrder(RIDER_A);
+
+        service.offer(TENANT, order.orderId(), RIDER_A, RIDER_B, null, "t");
+        service.confirm(TENANT, order.orderId(), RIDER_B, "t");   // row1 CONFIRMED / from=A
+        assertThat(orders.findById(order.orderId()).orElseThrow().riderId()).isEqualTo(RIDER_B);
+
+        // 当前骑手 B → A 交接并确认
+        service.offer(TENANT, order.orderId(), RIDER_B, RIDER_A, null, "t");
+        service.confirm(TENANT, order.orderId(), RIDER_A, "t");   // row2 CONFIRMED / from=B
+        assertThat(orders.findById(order.orderId()).orElseThrow().riderId()).isEqualTo(RIDER_A);
+
+        // 当前骑手 A → C 交接并确认：这是第二条 (order, CONFIRMED, A) 行，旧索引下触发 500
+        service.offer(TENANT, order.orderId(), RIDER_A, RIDER_C, null, "t");
+        var third = service.confirm(TENANT, order.orderId(), RIDER_C, "t");
+        assertThat(third.handoff().status()).isEqualTo(HandoffStatus.CONFIRMED);
+        assertThat(third.order().riderId()).isEqualTo(RIDER_C);
+        assertThat(store.values().stream().filter(row -> row.status() == HandoffStatus.CONFIRMED))
+                .hasSize(3);
     }
 
     // ------------------------------------------------------------------ 读用例
