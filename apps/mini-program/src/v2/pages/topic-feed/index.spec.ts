@@ -79,6 +79,18 @@ beforeEach(() => {
 })
 
 describe('v2 话题内容流', () => {
+  it('非公开内容带状态标签（F3 §5.1 第 8 条）：与 feed/详情/个人主页同一枚工具', async () => {
+    contentApi.topicContentsPager.mockReturnValue(makePager([
+      {
+        items: [content('c-pub'), content('c-pending', { state: 'PENDING_REVIEW' })],
+        hasMore: false,
+      },
+    ]))
+    const wrapper = await mountPage()
+    expect(wrapper.findAll('.v2-topic-feed__state-tag').map((tag) => tag.text())).toEqual(['审核中'])
+    wrapper.unmount()
+  })
+
   it('路由参数：id 驱动请求，name 解码渲染到标题', async () => {
     contentApi.topicContentsPager.mockReturnValue(makePager([
       { items: [content('c-1', { excerpt: '话题内第一条' })], hasMore: false },

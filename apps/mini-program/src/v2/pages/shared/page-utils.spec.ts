@@ -3,7 +3,7 @@
  * `formatDateTime` 必须做时区换算：同一时刻的两种 RFC3339 写法（Z 与 +08:00）必须渲染一致。
  */
 import { describe, expect, it, vi } from 'vitest'
-import { diagnosticOf, errorTextOf, formatCount, formatDateTime, formatMoney, parseYuanToMinor, relativeTimeCn, uuidV7 } from './page-utils'
+import { diagnosticOf, errorTextOf, formatCount, formatDateTime, formatMoney, isResourceGone, parseYuanToMinor, relativeTimeCn, uuidV7 } from './page-utils'
 import { NetworkError, V2ApiError } from '../../services/api/client'
 
 const { taro } = vi.hoisted(() => ({
@@ -80,6 +80,35 @@ describe('errorTextOf（稳定错误码 → 文案）', () => {
   it('网络错误与未知错误走兜底', () => {
     expect(errorTextOf(new NetworkError('timeout'))).toBe('网络不稳定，请检查网络后重试')
     expect(errorTextOf(new Error('boom'), '兜底')).toBe('兜底')
+  })
+})
+
+describe('isResourceGone（永久终态：404/410，不该给重试键）', () => {
+  function apiError(overrides: { code: string; httpStatus: number }): V2ApiError {
+    return new V2ApiError({
+      code: overrides.code, number: 10_002, httpStatus: overrides.httpStatus,
+      message: 'x', traceId: 't', retryable: false, details: {}, envelope: true,
+    })
+  }
+
+  it('契约两码与两个状态都在判据里（不看 message、不绑死单一码）', () => {
+    expect(isResourceGone(apiError({ code: 'RESOURCE_NOT_FOUND', httpStatus: 404 }))).toBe(true)
+    expect(isResourceGone(apiError({ code: 'CONTENT_DELETED', httpStatus: 410 }))).toBe(true)
+    // 同族但换了码名：仍按状态判
+    expect(isResourceGone(apiError({ code: 'WHATEVER', httpStatus: 404 }))).toBe(true)
+    expect(isResourceGone(apiError({ code: 'WHATEVER', httpStatus: 410 }))).toBe(true)
+    // 只换码、状态不是 gone：也算（服务端若把 404 包成 400，码仍是权威）
+    expect(isResourceGone(apiError({ code: 'CONTENT_DELETED', httpStatus: 400 }))).toBe(true)
+  })
+
+  it('可恢复的错误一律不算：别把"网络抖动"判成"内容没了"', () => {
+    expect(isResourceGone(apiError({ code: 'INTERNAL_ERROR', httpStatus: 500 }))).toBe(false)
+    expect(isResourceGone(apiError({ code: 'STUDENT_VERIFICATION_REQUIRED', httpStatus: 403 }))).toBe(false)
+    expect(isResourceGone(apiError({ code: 'RATE_LIMITED', httpStatus: 429 }))).toBe(false)
+    expect(isResourceGone(new NetworkError('timeout'))).toBe(false)
+    expect(isResourceGone(new Error('boom'))).toBe(false)
+    expect(isResourceGone(null)).toBe(false)
+    expect(isResourceGone(undefined)).toBe(false)
   })
 })
 

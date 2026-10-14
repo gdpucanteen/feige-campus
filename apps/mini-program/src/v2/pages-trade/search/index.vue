@@ -145,6 +145,9 @@
             :class="{ 'v2-search__author--link': canOpenAuthor(item) }"
             @tap.stop="openAuthor(item)"
           >@{{ item.author.handle }}</text>
+          <!-- 内容状态标签（F3 §5.1 第 8 条）：检索同样过访问策略与租户收窄，
+               作者本人会搜到自己未过审/已下架的帖子；与 feed/话题流同一枚工具 -->
+          <text v-if="!isPublicContentState(item.state)" class="v2-search__state-tag">{{ contentStateLabel(item.state) }}</text>
         </view>
         <text v-if="item.title" class="v2-search__title">{{ item.title }}</text>
         <text class="v2-search__body">{{ bodyOf(item) }}</text>
@@ -180,6 +183,7 @@ import { getMediaDownloadUrl, searchContents, searchUsers, topicsPager, type Con
 import { listListings } from '../../services/api/trade'
 import type { SecondhandListing } from '../../services/api/trade'
 import { errorTextOf, STUDENT_VERIFY_GUIDE_TEXT, describePageError, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
+import { contentDetailPath, contentStateLabel, isPublicContentState } from '../../pages/shared/content-status'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
@@ -277,7 +281,7 @@ function bodyOf(item: Content): string {
 
 function openDetail(contentId: string): void {
   if (!contentId) return
-  Taro.navigateTo({ url: `/v2/pages/content-detail/index?id=${contentId}` })
+  Taro.navigateTo({ url: contentDetailPath(contentId) })
 }
 
 // 匿名/脱敏作者的 authorId 是稳定别名 ID，不代表真实用户，不给用户主页跳转
@@ -646,6 +650,12 @@ onMounted(() => {
   &__board { color: var(--feige-primary); font-weight: 600; }
   &__author { color: var(--feige-text-secondary); }
   &__author--link { color: var(--feige-primary); font-weight: 600; }
+  /* 内容状态标签：与 feed / 话题流卡片、详情横幅同色同形（shared/content-status） */
+  &__state-tag {
+    margin-left: auto; padding: 2rpx 14rpx; border-radius: var(--feige-radius-full);
+    background: var(--feige-surface-muted); color: var(--feige-text-secondary);
+    font-size: calc(20rpx * var(--feige-font-scale, 1)); font-weight: 600; white-space: nowrap;
+  }
   &__title { font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__body {
     font-size: calc(26rpx * var(--feige-font-scale, 1));

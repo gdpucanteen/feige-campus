@@ -34,6 +34,9 @@
           <view class="feige-avatar feige-avatar--md">{{ (item.author?.handle || '同').slice(0, 1).toUpperCase() }}</view>
           <text class="v2-topic-feed__author">{{ item.author?.handle || '校园同学' }}</text>
           <view v-if="item.author?.verification === 'VERIFIED'" class="feige-i feige-i-verified-blue v2-topic-feed__verified" />
+          <!-- 内容状态标签（F3 §5.1 第 8 条）：话题流同样逐条过访问策略，作者本人会看到
+               自己未过审/已下架的话题内容；与 feed/详情/个人主页共用同一枚工具与样式口径 -->
+          <text v-if="!isPublicContentState(item.state)" class="v2-topic-feed__state-tag">{{ contentStateLabel(item.state) }}</text>
           <text class="v2-topic-feed__time">· {{ relativeTimeOf(item.createdAt) }}</text>
         </view>
         <text v-if="item.title" class="v2-topic-feed__title">{{ item.title }}</text>
@@ -84,12 +87,12 @@ import { useFontScale } from '../../shared/theme'
 import { computed, onMounted, ref } from 'vue'
 import Taro, { usePullDownRefresh, useReachBottom } from '@tarojs/taro'
 import { getMediaDownloadUrl, getMediaDownloadUrls, topicContentsPager, type Content } from '../../services/api/content'
-import { V2ApiError } from '../../services/api/client'
 import type { CursorPager } from '../../services/api/client'
 import { uniqueInOrder } from '../../shared/concurrency'
 import { buildShareLink } from '../../shared/share-link'
 import { copyFailureHint, copyText } from '../../shared/clipboard'
-import { errorTextOf, relativeTimeCn as relativeTimeOf, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
+import { errorTextOf, relativeTimeCn as relativeTimeOf, isResourceGone, STUDENT_VERIFY_GUIDE_TEXT, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
+import { contentDetailPath, contentStateLabel, isPublicContentState } from '../shared/content-status'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
@@ -103,11 +106,6 @@ const disabled = ref(false)
 const shareable = computed(() => state.value === 'success' || state.value === 'empty')
 let pager: CursorPager<Content> | null = null
 let loadGeneration = 0
-
-/** 契约 404 判定：话题不存在或非 ACTIVE 走同一条错误，前端只按码/状态分流，不猜文案。 */
-function isTopicMissing(error: unknown): boolean {
-  return error instanceof V2ApiError && (error.httpStatus === 404 || error.code === 'RESOURCE_NOT_FOUND')
-}
 
 async function load(options?: { fresh?: boolean }) {
   if (!topicId.value) {
@@ -127,8 +125,9 @@ async function load(options?: { fresh?: boolean }) {
     void resolveCovers(items.value)
   } catch (error) {
     if (generation !== loadGeneration) return
-    // 404 = 话题停用/不存在：走 disabled 终态（不给重试），而不是可重试的通用错误页。
-    if (isTopicMissing(error)) { disabled.value = true; state.value = 'error'; return }
+    // 404/410 = 话题停用/不存在：走 disabled 终态（不给重试），而不是可重试的通用错误页。
+    // 判据与内容详情共用 isResourceGone——同一族"目标没了"的局面，全端只有一份判断。
+    if (isResourceGone(error)) { disabled.value = true; state.value = 'error'; return }
     errorText.value = errorTextOf(error); errorKind.value = describePageError(error).kind
     state.value = 'error'
   }
@@ -152,7 +151,8 @@ async function loadMore() {
 }
 
 function bodyOf(item: Content): string {
-  if (item.accessGranted === false) return '完成学生认证后可查看'
+  // 认证引导文案取共享常量：四处列表硬编码同一句话，改口径时会漏改，"一致"就成了假象
+  if (item.accessGranted === false) return STUDENT_VERIFY_GUIDE_TEXT
   return item.excerpt || item.title || ''
 }
 
@@ -188,7 +188,7 @@ async function resolveCovers(list: Content[]): Promise<void> {
   }
 }
 
-function openDetail(id: string): void { if (id) Taro.navigateTo({ url: `/v2/pages/content-detail/index?id=${id}` }) }
+function openDetail(id: string): void { if (id) Taro.navigateTo({ url: contentDetailPath(id) }) }
 
 /**
  * 分享话题页（F4 §6.2）：复制 H5 话题页链接，供站外粘贴打开。
@@ -257,6 +257,12 @@ onMounted(() => {
 .v2-topic-feed__card-head { display: flex; align-items: center; gap: 16rpx; }
 .v2-topic-feed__author { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
 .v2-topic-feed__verified { width: 28rpx; height: 28rpx; }
+/* 内容状态标签：与 feed 卡片、内容详情横幅、个人主页条目标签同色同形（shared/content-status） */
+.v2-topic-feed__state-tag {
+  padding: 2rpx 14rpx; border-radius: var(--feige-radius-full);
+  background: var(--feige-surface-muted); color: var(--feige-text-secondary);
+  font-size: calc(20rpx * var(--feige-font-scale, 1)); font-weight: 600; white-space: nowrap;
+}
 .v2-topic-feed__time { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
 
 .v2-topic-feed__title { font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }

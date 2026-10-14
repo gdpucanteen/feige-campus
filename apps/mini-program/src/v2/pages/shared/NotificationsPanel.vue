@@ -136,6 +136,7 @@ import {
 } from '../../services/api/content'
 import { errorTextOf, relativeTimeCn as relativeTimeOf, describePageError, type PageErrorKind, type PagePhase } from './page-utils'
 import FeigeErrorPhase from './FeigeErrorPhase.vue'
+import { contentDetailPath } from './content-status'
 
 // 枚举来源：schema NotificationCategory（COMMENT/REPLY/REACTION/FOLLOW/DM/SYSTEM/TRADE/VERIFICATION/REMINDER）
 const CATEGORY_LABELS: Record<Notification['category'], string> = {
@@ -289,22 +290,23 @@ async function markRead(item: Notification): Promise<void> {
 
 /**
  * 点通知 = 标记已读 + 跳转目标（论坛 P1-20：此前点击只标已读，回访链路断裂）。
- * 评论/回复类通知跳 contentId（承载内容的帖子；targetId 是具体评论），目标已删时
- * 详情页渲染"内容不存在或已删除"空态容错；私信 targetId 即会话 ID；其余类目契约
- * 没有落地页，不跳不猜。
+ * 评论/回复类通知跳 contentId（承载内容的帖子；targetId 是具体评论），目标已删（410
+ * CONTENT_DELETED）或不存在（404）时，详情页按 `isResourceGone` 归入"内容不存在或已删除"
+ * 终态容错——不给重试键，因为重试按多少次都还是同一个答案；私信 targetId 即会话 ID；其余
+ * 类目契约没有落地页，不跳不猜。
  */
 function openNotification(item: Notification): void {
   void markRead(item)
   const targetId = item.targetId ?? ''
   if ((item.category === 'COMMENT' || item.category === 'REPLY') && item.contentId) {
-    void Taro.navigateTo?.({ url: `/v2/pages/content-detail/index?id=${item.contentId}` })
+    void Taro.navigateTo?.({ url: contentDetailPath(item.contentId) })
     return
   }
   if (item.category === 'REACTION' && targetId) {
     // 评论被赞的通知 targetId 是评论 ID、contentId 才是承载帖子（服务端反应通知口径）：
     // 拿评论 ID 当内容 ID 会落"内容不存在或已删除"，按 targetType 分流（论坛审查 2026-10-01 P1-N5）。
     const landing = item.targetType === 'COMMENT' && item.contentId ? item.contentId : targetId
-    void Taro.navigateTo?.({ url: `/v2/pages/content-detail/index?id=${landing}` })
+    void Taro.navigateTo?.({ url: contentDetailPath(landing) })
     return
   }
   if (item.category === 'DM' && targetId) {

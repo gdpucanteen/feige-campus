@@ -130,6 +130,25 @@ describe('v2 首页瀑布流', () => {
     wrapper.unmount()
   })
 
+  it('非公开内容带状态标签（F3 §5.1 第 8 条）：已发布的同行不带标签，作者自己的审核中/已下架被标注', async () => {
+    // 学校信息流按租户收窄、逐条过策略：作者本人能在这里看到自己未过审/已下架的内容。
+    // 不加标签的话它们与已发布的帖子长得一样，作者会以为"已经发出去了"。
+    contentApi.feedPager.mockReturnValue(makePager([
+      {
+        items: [
+          content('c-pub'),
+          content('c-pending', { state: 'PENDING_REVIEW' }),
+          content('c-removed', { state: 'REMOVED' }),
+        ],
+        hasMore: false,
+      },
+    ]))
+    const wrapper = await mountPage()
+    // 精确等值：PUBLISHED 那条**不得**出现标签，否则等于给公开内容贴了个假状态
+    expect(wrapper.findAll('.v2-feed__state-tag').map((tag) => tag.text())).toEqual(['审核中', '已下架'])
+    wrapper.unmount()
+  })
+
   it('话题 chips：列表项带 topics 时渲染 # 话题名，tap 进话题流（stop 冒泡不触发卡片详情）', async () => {
     contentApi.feedPager.mockReturnValue(makePager([
       { items: [content('c-1', {

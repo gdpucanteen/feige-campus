@@ -78,6 +78,10 @@
               <text class="v2-feed__author">{{ item.author?.handle || '校园同学' }}</text>
               <view v-if="item.author?.verification === 'VERIFIED'" class="feige-i feige-i-verified-blue v2-feed__verified" />
               <text v-if="pinnedBadgeOf(item)" class="v2-feed__pin-tag">{{ pinnedBadgeOf(item) }}</text>
+              <!-- 内容状态标签（F3 §5.1 第 8 条）：学校信息流按租户收窄、逐条策略判定，
+                   作者本人能在此看到自己未过审/已下架的内容。不加这枚标签，它们和已发布
+                   的帖子长得一模一样——作者会以为"已经发出去了"。与详情/个人主页同一枚工具。 -->
+              <text v-if="!isPublicContentState(item.state)" class="v2-feed__state-tag">{{ contentStateLabel(item.state) }}</text>
               <text class="v2-feed__post-time">· {{ relativeTimeOf(item.createdAt) }}</text>
             </view>
             <view class="v2-feed__post-more" @tap.stop="openCardMenu(item)"><view class="feige-i feige-i-more-gray v2-feed__post-more-icon" /></view>
@@ -333,6 +337,7 @@ import { addFavoriteItem, deleteContent, feedPager, getMediaDownloadUrl, getMedi
 import type { CursorPager } from '../../services/api/client'
 import { me } from '../../services/api/identity'
 import { errorTextOf, formatCount, relativeTimeCn as relativeTimeOf, STUDENT_VERIFY_GUIDE_TEXT, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
+import { contentDetailPath, contentStateLabel, isPublicContentState } from '../shared/content-status'
 import { buildShareLink } from '../../shared/share-link'
 import { copyFailureHint, copyText } from '../../shared/clipboard'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
@@ -446,7 +451,7 @@ function onShareTap(item: Content): void {
   // 二维码内容=本帖详情的 H5 链接：扫码/识别即打开该帖（含评论）。
   // 二维码生成失败海报仍出（码区留空、不伪装成功），失败信息只进控制台。
   // link 为 null（H5 端不会发生）时按空串处理，走进既有的失败降级分支。
-  const link = buildShareLink(`/v2/pages/content-detail/index?id=${item.id}`) ?? ''
+  const link = buildShareLink(contentDetailPath(item.id)) ?? ''
   QRCode.toDataURL(link, { margin: 2, width: 360, color: { dark: '#141414', light: '#ffffff' } })
     .then((qrUrl) => drawSharePoster(item, qrUrl))
     .catch(() => drawSharePoster(item, ''))
@@ -576,7 +581,7 @@ function drawWeappPoster(item: Content): void {
       ctx.scale(dpr, dpr)
       // weapp 未注入 TARO_APP_H5_ORIGIN 时 link 为 null：按空串处理，drawQr 的
       // try/catch 会落入"二维码生成失败，可复制链接分享"的降级文案（X-16）。
-      const link = buildShareLink(`/v2/pages/content-detail/index?id=${item.id}`) ?? ''
+      const link = buildShareLink(contentDetailPath(item.id)) ?? ''
       const drawQr = (): void => {
         try {
           const qr = QRCode.create(link)
@@ -640,7 +645,7 @@ async function copyShareLink(): Promise<void> {
   if (!item) return
   // P3-3：非安全上下文（http 访问）下 navigator.clipboard 不存在，复制必然失败——
   // 统一出口在调用前就判掉并给出「长按选择」的可执行指引，不再只报一句"复制失败"。
-  const link = buildShareLink(`/v2/pages/content-detail/index?id=${item.id}`)
+  const link = buildShareLink(contentDetailPath(item.id))
   if (!link) {
     // weapp 未注入 TARO_APP_H5_ORIGIN：产不出有效链接就明说，不复制死链（X-16）。
     Taro.showToast({ title: '分享链接暂不可用', icon: 'none' })
@@ -661,7 +666,7 @@ async function onMenuPick(key: string): Promise<void> {
   if (key === 'copy') {
     // H5 分享路径即内容页路由；weapp 复制完整 H5 链接（无分享卡片 host 配置时不猜短链）。
     // 构造走 shared/share-link：weapp 没有 location 全局，页面里不能直接引用（D-FA-051）。
-    const path = `/v2/pages/content-detail/index?id=${item.id}`
+    const path = contentDetailPath(item.id)
     const link = buildShareLink(path)
     if (!link) {
       Taro.showToast({ title: '分享链接暂不可用', icon: 'none' })
@@ -789,7 +794,7 @@ function pinnedBadgeOf(item: Content): string {
   return ''
 }
 
-function openDetail(id: string): void { if (id) Taro.navigateTo({ url: `/v2/pages/content-detail/index?id=${id}` }) }
+function openDetail(id: string): void { if (id) Taro.navigateTo({ url: contentDetailPath(id) }) }
 
 // ---------- 双击点赞（Threads/IG 手势）：媒体区双击 = 主档表态 + 心形爆裂；单击 280ms 后才跳详情 ----------
 // shallowRef：burstIds 每次都整体替换 Set（new Set(...)），从不需要深层追踪成员变化，省一层响应式开销
@@ -1075,7 +1080,7 @@ useShareAppMessage(() => {
   if (!item) return { title: '校园圈子', path: '/v2/pages/feed/index' }
   return {
     title: (item.title || bodyOf(item) || '校园圈子').slice(0, 40),
-    path: `/v2/pages/content-detail/index?id=${item.id}`,
+    path: contentDetailPath(item.id),
   }
 })
 if (process.env.TARO_ENV === 'weapp') {
@@ -1452,6 +1457,14 @@ onMounted(() => {
 
 /* ── 置顶/热门小标签（UI 骨架）：浅灰圆角小胶囊，贴昵称旁 ── */
 .v2-feed__pin-tag {
+  padding: 2rpx 14rpx; border-radius: var(--feige-radius-full);
+  background: var(--feige-surface-muted); color: var(--feige-text-secondary);
+  font-size: calc(20rpx * var(--feige-font-scale, 1)); font-weight: 600;
+  white-space: nowrap;
+}
+/* 内容状态标签：与内容详情横幅、个人主页条目标签同一枚（shared/content-status），
+   三处同色同形，作者在任何一面看到的状态都不会互相打架 */
+.v2-feed__state-tag {
   padding: 2rpx 14rpx; border-radius: var(--feige-radius-full);
   background: var(--feige-surface-muted); color: var(--feige-text-secondary);
   font-size: calc(20rpx * var(--feige-font-scale, 1)); font-weight: 600;

@@ -279,6 +279,29 @@ describe('v2 内容详情页', () => {
     wrapper.unmount()
   })
 
+  it('内容已删/不存在（410 CONTENT_DELETED、404 RESOURCE_NOT_FOUND）→ 终态「内容不存在或已删除」，不给重试', async () => {
+    // 通知/转发/收藏点进的已删内容都会落到这里：410 与 404 都是永久终态，
+    // 挂在带重试键的通用错误页上等于让用户按一个必然再失败的按钮。
+    contentApi.getContent.mockRejectedValue(apiError('CONTENT_DELETED', '内容已删除', 410))
+    const deleted = await mountPage()
+    expect((deleted.vm as unknown as { state: string }).state).toBe('empty')
+    expect(deleted.text()).toContain('内容不存在或已删除')
+    expect(deleted.find('.feige-error-phase').exists()).toBe(false)
+    deleted.unmount()
+
+    // 仅按 httpStatus 判、不看码：同族码换名也仍走终态（避免判据绑死某一个字符串）
+    contentApi.getContent.mockRejectedValue(apiError('SOMETHING_GONE', '没有了', 404))
+    const missing = await mountPage()
+    expect((missing.vm as unknown as { state: string }).state).toBe('empty')
+    missing.unmount()
+
+    // 对照：非 gone 的错误仍走可重试错误页，别把"网络抖动"也判成"内容没了"
+    contentApi.getContent.mockRejectedValue(apiError('INTERNAL_ERROR', '服务异常', 500))
+    const transient = await mountPage()
+    expect((transient.vm as unknown as { state: string }).state).toBe('error')
+    transient.unmount()
+  })
+
   it('getContent 返回 STUDENT_VERIFICATION_REQUIRED → error 态渲染家族统一文案', async () => {
     contentApi.getContent.mockRejectedValue(apiError('STUDENT_VERIFICATION_REQUIRED', '内部细节'))
     const wrapper = await mountPage()

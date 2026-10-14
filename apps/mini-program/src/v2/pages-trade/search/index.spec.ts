@@ -72,6 +72,20 @@ beforeEach(() => {
 })
 
 describe('v2 内容搜索页', () => {
+  it('非公开内容带状态标签（F3 §5.1 第 8 条）：命中里只有非公开的那条被标注', async () => {
+    contentApi.searchContents.mockResolvedValue({
+      items: [result('c-pub'), result('c-hidden', { state: 'REMOVED' })],
+      nextCursor: null,
+      hasMore: false,
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { query: string; handleSearch: () => Promise<void> }
+    vm.query = '树洞'
+    await vm.handleSearch()
+    expect(wrapper.findAll('.v2-search__state-tag').map((tag) => tag.text())).toEqual(['已下架'])
+    wrapper.unmount()
+  })
+
   it('热门话题入口：未搜索时渲染 #话题 chips，点击进话题流；话题接口失败静默', async () => {
     contentApi.topicsPager.mockReturnValue({
       next: () => Promise.resolve({

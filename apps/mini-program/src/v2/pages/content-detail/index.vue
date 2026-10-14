@@ -644,7 +644,7 @@ import { useFontScale } from '../../shared/theme'
 /**
  * V2 平行实现：内容详情。
  * 访问策略：服务端对未认证学生返回占位（accessGranted=false）或 403 学生认证家族错误码，
- * 两种情况都渲染"完成学生认证后可查看"，绝不展示受限正文。
+ * 两种情况都渲染 `STUDENT_VERIFY_GUIDE_TEXT`，绝不展示受限正文。
  *
  * 互动口径（契约事实）：
  * - Content 不携带本人表态状态/表态 ID，因此本页只做点赞（react），不做取消赞；
@@ -684,10 +684,10 @@ import {
 import { uploadMediaFile } from '../../services/api/media'
 import type { Comment, Content, ReactionActor } from '../../services/api/content'
 import { me } from '../../services/api/identity'
-import { errorTextOf, formatCount, formatDateTime, relativeTimeCn as relativeTimeOf, STUDENT_VERIFY_GUIDE_TEXT, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
+import { errorTextOf, formatCount, formatDateTime, relativeTimeCn as relativeTimeOf, isResourceGone, STUDENT_VERIFY_GUIDE_TEXT, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import { buildShareLink } from '../../shared/share-link'
 import { copyFailureHint, copyText } from '../../shared/clipboard'
-import { contentStateLabel, isPublicContentState } from '../shared/content-status'
+import { contentDetailPath, contentStateLabel, isPublicContentState } from '../shared/content-status'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 import FeigeEmojiPicker from '../shared/FeigeEmojiPicker.vue'
 import FeigeActionSheet from '../shared/FeigeActionSheet.vue'
@@ -862,7 +862,7 @@ function appendToThread(): void {
 /** 串链项 → 对应帖详情（重定向到新详情页）。 */
 function openDetail(contentId: string): void {
   if (!contentId) return
-  void Taro.navigateTo?.({ url: `/v2/pages/content-detail/index?id=${contentId}` })
+  void Taro.navigateTo?.({ url: contentDetailPath(contentId) })
 }
 
 // ---------- 投票卡（投票机制 2026-10-06）----------
@@ -1390,7 +1390,7 @@ function onMoreAction(key: string): void {
 async function copyContentLink(): Promise<void> {
   // P3-3：http 访问下 navigator.clipboard 不存在，复制必然失败且原因不可见——
   // 走统一出口，失败时给「长按选择」的可执行指引而不是一句"复制失败"。
-  const link = buildShareLink(`/v2/pages/content-detail/index?id=${contentId.value}`)
+  const link = buildShareLink(contentDetailPath(contentId.value))
   if (!link) {
     // weapp 未注入 TARO_APP_H5_ORIGIN：产不出有效链接就明说，不复制死链（X-16）。
     Taro.showToast({ title: '分享链接暂不可用', icon: 'none' })
@@ -1752,6 +1752,13 @@ async function load(): Promise<void> {
       commentLoadError.value = errorTextOf(cause, '评论加载失败')
     }
   } catch (cause) {
+    // 404/410 是永久终态（RESOURCE_NOT_FOUND / CONTENT_DELETED）：走"内容不存在或已删除"，
+    // 不给重试键——对一条已删除的内容，重试按多少次都还是同一个答案。
+    // 通知、转发、收藏的入口都落到这个详情页，这一分支决定了"点进已删内容"各面的呈现是否一致。
+    if (isResourceGone(cause)) {
+      state.value = 'empty'
+      return
+    }
     const info = describePageError(cause, '内容加载失败')
     errorText.value = info.text
     errorKind.value = info.kind
@@ -1980,7 +1987,7 @@ function goVerify(): void {
 // 微信分享卡片（论坛审查 Phase 2）：落地页就是本页详情路由；标题优先取标题，正文兜底取首行
 useShareAppMessage?.(() => ({
   title: content.value?.title || (content.value?.body ?? '').split('\n')[0]?.slice(0, 40) || '校园圈子',
-  path: `/v2/pages/content-detail/index?id=${contentId.value}`,
+  path: contentDetailPath(contentId.value),
 }))
 
 /** 本人评论判定：脱敏/匿名作者的 authorId 是别名，永不相等；已删评论不再提供删除入口。 */

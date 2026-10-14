@@ -1,5 +1,6 @@
 /**
  * 内容状态标签用例：契约五值标签、域外取值回显、公开态判定、详情路径构造。
+ * 「全端只有一处构造点/一处字面量」这类跨文件棘轮见 consistency-ratchet.spec.ts。
  */
 import { describe, expect, it } from 'vitest'
 import { contentDetailPath, contentStateLabel, isPublicContentState } from './content-status'

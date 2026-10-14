@@ -37,6 +37,20 @@ const AUTH_FAMILY: ReadonlySet<string> = new Set([
 export type PageErrorKind = 'auth' | 'error'
 
 /**
+ * 「资源已不存在」家族：404 与 410 都是**永久**终态——再按一次重试必然再失败一次。
+ *
+ * 契约口径：不存在 = `RESOURCE_NOT_FOUND`(10002 / 404)；内容已删除 = `CONTENT_DELETED`(65003 / 410)。
+ * 命中它的页面应渲染"没有了"的终态，而不是挂在带重试键的通用错误页上。
+ * 全端唯一判据：内容详情、话题流等"目标可能已被删/被停用"的入口共用同一份，
+ * 否则每处各判各的，迟早出现"这里算不存在、那里算网络错误"的漂移。
+ */
+export function isResourceGone(error: unknown): boolean {
+  if (!(error instanceof V2ApiError)) return false
+  return error.httpStatus === 404 || error.httpStatus === 410
+    || error.code === 'RESOURCE_NOT_FOUND' || error.code === 'CONTENT_DELETED'
+}
+
+/**
  * 页面错误分类：认证家族返回 kind='auth'（文案固定为登录引导），
  * 其余保持 errorTextOf 的文案口径。供 FeigeErrorPhase 渲染分支使用。
  */

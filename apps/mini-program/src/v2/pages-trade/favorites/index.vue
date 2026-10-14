@@ -100,6 +100,7 @@ import { createFavoriteFolder, deleteFavoriteFolder, listFavoriteFolders, listFa
 import type { components } from '@api-schema'
 import { errorTextOf, formatDateTime, describePageError, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
+import { contentDetailPath } from '../../pages/shared/content-status'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
@@ -228,7 +229,7 @@ async function loadMoreItems(): Promise<void> {
  */
 function openItem(item: FavoriteItem): void {
   if (item.targetType === 'CONTENT') {
-    void Taro.navigateTo?.({ url: `/v2/pages/content-detail/index?id=${item.targetId}` })
+    void Taro.navigateTo?.({ url: contentDetailPath(item.targetId) })
     return
   }
   if (item.targetType === 'LISTING') {

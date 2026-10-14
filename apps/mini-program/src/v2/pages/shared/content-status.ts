@@ -35,7 +35,12 @@ export function isPublicContentState(state: string | null | undefined): boolean 
   return state === 'PUBLISHED'
 }
 
-/** 内容详情路径：全端唯一构造点，避免各处拼串漂移。 */
+/**
+ * 内容详情路径：全端唯一构造点，避免各处拼串漂移。
+ *
+ * 这条"唯一"不是口号而是判据：`content-status.spec.ts` 会巡 src/v2 全树，
+ * 任何文件再抄一份 `/v2/pages/content-detail/index?id=` 拼串即红（2026-10-15 一次归一 14 处）。
+ */
 export function contentDetailPath(contentId: string): string {
   return `/v2/pages/content-detail/index?id=${contentId}`
 }
