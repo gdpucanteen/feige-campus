@@ -90,6 +90,8 @@ interface PublishVm {
   removeMediaItem: (key: string) => void
   selectKind: (kind: string) => void
   handlePublish: () => Promise<void>
+  retryPublish: () => void
+  resumeEditing: () => void
   restoreDraft: () => void
 }
 
@@ -309,6 +311,78 @@ describe('v2 发帖页', () => {
     expect(vm.errorText).toBe('完成学生认证后可查看')
     expect(taro.removeStorageSync).not.toHaveBeenCalledWith(DRAFT_KEY)
     expect(vm.published).toBe(null)
+    wrapper.unmount()
+  })
+
+  it('失败态错误条提供两个语义相反的动作：「继续编辑」与「重试发布」（F2 任务 6）', async () => {
+    contentApi.createContent.mockRejectedValue(apiError('STUDENT_VERIFICATION_REQUIRED', '内部细节'))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm
+    vm.form.body = '待发布正文'
+    await vm.handlePublish()
+    await flushPromises()
+
+    const bar = wrapper.find('.v2-publish__error-bar')
+    expect(bar.exists()).toBe(true)
+    expect(bar.find('.v2-publish__error-action').text()).toBe('继续编辑')
+    expect(bar.find('.v2-publish__error-retry').text()).toBe('重试发布')
+    wrapper.unmount()
+  })
+
+  it('「继续编辑」只收条：不发请求、仍是可编辑态、草稿与幂等键都保留', async () => {
+    contentApi.createContent.mockRejectedValueOnce(new V2ApiError({
+      code: 'NETWORK', number: 10_000, httpStatus: 0,
+      message: '网络超时', traceId: 't', retryable: true, details: {}, envelope: false,
+    }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm
+    vm.form.body = '弱网下的帖子'
+    await vm.handlePublish()
+    await flushPromises()
+    expect(vm.errorText).not.toBe('')
+    expect(contentApi.createContent).toHaveBeenCalledTimes(1)
+    const firstKey = (contentApi.createContent.mock.calls[0][1] as { idempotencyKey?: string })?.idempotencyKey
+    expect(firstKey).toBeTruthy()
+
+    await wrapper.find('.v2-publish__error-action').trigger('tap')
+    await flushPromises()
+    // 与「重试发布」的分界就在这一步：只把红条收掉，什么都不发。
+    expect(vm.errorText).toBe('')
+    expect(wrapper.find('.v2-publish__error-bar').exists()).toBe(false)
+    expect(vm.state).toBe('loading')
+    expect(contentApi.createContent).toHaveBeenCalledTimes(1)
+    expect(taro.removeStorageSync).not.toHaveBeenCalledWith(DRAFT_KEY)
+
+    // 幂等键没被"继续编辑"清掉：用户没改载荷就再发，仍走同一键（服务端重放首次结果）
+    contentApi.createContent.mockResolvedValue({
+      id: 'ct-new', kind: 'POST', state: 'PUBLISHED', visibility: 'PUBLIC', createdAt: '2026-09-19T08:00:00Z',
+    })
+    await vm.handlePublish()
+    await flushPromises()
+    expect(vm.state).toBe('success')
+    expect((contentApi.createContent.mock.calls[1][1] as { idempotencyKey?: string })?.idempotencyKey).toBe(firstKey)
+    wrapper.unmount()
+  })
+
+  it('「重试发布」按钮确实挂着重发：点一下立刻再发一次同载荷请求', async () => {
+    contentApi.createContent.mockRejectedValueOnce(new V2ApiError({
+      code: 'NETWORK', number: 10_000, httpStatus: 0,
+      message: '网络超时', traceId: 't', retryable: true, details: {}, envelope: false,
+    }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm
+    vm.form.body = '弱网下的帖子'
+    await vm.handlePublish()
+    await flushPromises()
+    expect(contentApi.createContent).toHaveBeenCalledTimes(1)
+
+    contentApi.createContent.mockResolvedValue({
+      id: 'ct-new', kind: 'POST', state: 'PUBLISHED', visibility: 'PUBLIC', createdAt: '2026-09-19T08:00:00Z',
+    })
+    await wrapper.find('.v2-publish__error-retry').trigger('tap')
+    await flushPromises()
+    expect(contentApi.createContent).toHaveBeenCalledTimes(2)
+    expect(vm.state).toBe('success')
     wrapper.unmount()
   })
 

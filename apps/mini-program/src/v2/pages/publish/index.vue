@@ -145,10 +145,13 @@
           @insert="(face) => (form.body += face)"
           @backspace="form.body = form.body.slice(0, -1)"
         />
-        <!-- 发布失败错误条：保留编辑器不跳全屏错误页，红条 + 就地重试，草稿不丢 -->
+        <!-- 发布失败错误条（F2 任务 6）：保留编辑器不跳全屏错误页，红条 + 两个并列动作——
+             「继续编辑」只收起提示（先把内容改完再发），「重试发布」同一份载荷再发一次
+             （幂等键复用，服务端按首次结果重放，不会产生第二条内容）。草稿两种走法都不丢。 -->
         <view v-if="errorText" class="v2-publish__error-bar">
           <text class="v2-publish__error-msg">{{ errorText }}</text>
-          <text class="v2-publish__error-retry feige-press" @tap="retryPublish">重试</text>
+          <text class="v2-publish__error-action feige-press" @tap="resumeEditing">继续编辑</text>
+          <text class="v2-publish__error-retry feige-press" @tap="retryPublish">重试发布</text>
         </view>
         <view class="v2-publish__bottombar-row">
           <view class="v2-publish__toolbar">
@@ -1205,6 +1208,20 @@ function retryPublish(): void {
   void handlePublish()
 }
 
+/**
+ * 失败后「继续编辑」（F2 任务 6）：收起错误条，回到看不到红条的编辑态。
+ *
+ * 与「重试发布」的分界是**要不要重新提交**：重试 = 同一份载荷立刻再发一次；继续编辑 =
+ * 什么都不发，让用户先把内容改完。两条路都不清草稿。
+ *
+ * 刻意**不动幂等键**：用户改完载荷后 {@link handlePublish} 会按快照差异自行换新键，
+ * 而"没改就再发"仍应落在重放保护里——在这里提前清键，等于把"服务端可能已落库"
+ * 这份保护丢掉，之后那一击就真能变成第二条帖子。
+ */
+function resumeEditing(): void {
+  errorText.value = ''
+}
+
 function resetForAnother(): void {
   // 先掐定时器再动表单：清空表单本身也会触发防抖落盘，不掐的话定时器会把"空草稿"写回去
   clearPendingDraftTimers()
@@ -1335,6 +1352,9 @@ defineExpose({
   retryMediaItem,
   removeMediaItem,
   handlePublish,
+  // F2 任务 6：失败态两个动作语义相反，用例要分别断言"只收条"与"同载荷重发"
+  retryPublish,
+  resumeEditing,
   restoreDraft,
   selectKind,
   DRAFT_KEY,
@@ -1633,7 +1653,9 @@ defineExpose({
     border-radius: var(--feige-radius-md);
   }
   &__error-msg { flex: 1; min-width: 0; color: #ffffff; font-size: calc(24rpx * var(--feige-font-scale, 1)); line-height: 1.4; }
-  &__error-retry {
+  /* 失败条两个动作同型：都是白字下划线，靠文案区分（继续编辑 vs 重试发布） */
+  &__error-retry,
+  &__error-action {
     flex-shrink: 0; color: #ffffff; font-size: calc(25rpx * var(--feige-font-scale, 1));
     font-weight: 700; text-decoration: underline;
   }
