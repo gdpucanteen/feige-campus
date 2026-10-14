@@ -956,6 +956,26 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
     () => (page.value?.dataBindings ?? []) as LowcodeDataBinding[],
   )
 
+  /** 可绑定数据的节点候选：**任意深度**，按文档顺序（区域序 → 深度优先）。
+   *  为什么不能只看区域顶层：契约对绑定目标只要求"本页存在的节点 id"（存在性，非顶层），
+   *  运行时 overlay 也已按任意深度注入（`apply-overlays.ts`）——UI 候选列表若仍只列顶层，
+   *  用户就无法给容器内的 data-list 建绑定，能力与契约/运行时不一致。
+   *  重复 id 由校验器单独报（ID_DUPLICATED），此处不去重以免掩盖问题。 */
+  const dataBindableNodes = computed<Array<{ id: string; componentType: string }>>(() => {
+    const out: Array<{ id: string; componentType: string }> = []
+    if (!page.value) return out
+    for (const region of page.value.regions) {
+      forEachNodeDeep(region.nodes, (node) => {
+        const componentType = String(node.componentType)
+        const resolution = resolveComponent(componentType, node.componentVersion)
+        if (resolution.status === 'ok' && resolution.manifest.dataBindingSchema) {
+          out.push({ id: String(node.id), componentType })
+        }
+      })
+    }
+    return out
+  })
+
   /** 每个目标节点只保留一条绑定：同 targetNodeId 再保存 = 覆盖；与现存绑定完全相同时不产生撤销记录。
    *  映射按集合语义比较（逐条 from/to 匹配，顺序无关）——用户在面板里调整行序不产生冗余撤销记录。 */
   function upsertDataBinding(
@@ -1381,6 +1401,7 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
     upsertAction,
     removeAction,
     pageDataBindings,
+    dataBindableNodes,
     upsertDataBinding,
     removeDataBinding,
     undo,

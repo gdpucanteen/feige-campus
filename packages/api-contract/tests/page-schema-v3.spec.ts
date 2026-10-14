@@ -328,6 +328,64 @@ describe('Lowcode Page Schema v3', () => {
     expect(codesOf(schema2)).toContain('DATA_BINDING_TARGET_UNKNOWN')
   })
 
+  it('数据绑定：目标可以是容器内的嵌套节点（存在性判据不限区域顶层）', () => {
+    // 设计文档 §4：targetNodeId "必须是本页存在的节点 id"——存在性，不限定顶层。
+    // 上一版实现只遍历 region.nodes ⇒ 容器内真实存在的节点被判"不存在"，
+    // 拖拽把已绑定节点放进容器即触发（报错文案还与事实相反）。
+    const schema = baseSchema()
+    schema.schemaVersion = '3.1'
+    const region = (schema.regions as Json[])[0]
+    ;(region.nodes as Json[]).push({
+      id: 'box',
+      componentType: 'container',
+      componentVersion: '1.0.0',
+      props: {},
+      events: [],
+      visibleWhen: null,
+      nodes: [
+        {
+          id: 'nested-list',
+          componentType: 'data-list',
+          componentVersion: '1.0.0',
+          props: {},
+          events: [],
+          visibleWhen: null,
+        },
+      ],
+    })
+    ;(schema.dataBindings as Json[])[0].targetNodeId = 'nested-list'
+
+    const result = validateLowcodePageSchema(schema)
+    expect(result.ok).toBe(true)
+  })
+
+  it('数据绑定：目标是容器内不存在的节点仍被拒绝（深度扩了，存在性没松）', () => {
+    const schema = baseSchema()
+    schema.schemaVersion = '3.1'
+    const region = (schema.regions as Json[])[0]
+    ;(region.nodes as Json[]).push({
+      id: 'box',
+      componentType: 'container',
+      componentVersion: '1.0.0',
+      props: {},
+      events: [],
+      visibleWhen: null,
+      nodes: [
+        {
+          id: 'nested-list',
+          componentType: 'data-list',
+          componentVersion: '1.0.0',
+          props: {},
+          events: [],
+          visibleWhen: null,
+        },
+      ],
+    })
+    ;(schema.dataBindings as Json[])[0].targetNodeId = 'ghost-nested'
+
+    expect(codesOf(schema)).toContain('DATA_BINDING_TARGET_UNKNOWN')
+  })
+
   it('页面参数禁止携带租户上下文字段', () => {
     const schema = baseSchema()
     const action = (schema.actions as Json[])[0]

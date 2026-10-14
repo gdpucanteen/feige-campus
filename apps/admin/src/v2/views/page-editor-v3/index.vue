@@ -1133,10 +1133,10 @@ const customPanelGroups = computed<ComponentPanelGroup[]>(() => {
 const editor = useLowcodeDocument()
 const {
   page, dirty, selectedRegionId, selectedNodeId, selectedNode,
-  nodeSummaries, validationReport: report, byteSize, canUndo, canRedo,
+  nodeSummaries, locateNode, validationReport: report, byteSize, canUndo, canRedo,
   undo, redo, moveNodeTo, markSaved, updateNodeStyle, pasteNode,
   pageActions, bindNodeEvent, unbindNodeEvent, upsertAction, removeAction,
-  pageDataBindings, upsertDataBinding, removeDataBinding,
+  pageDataBindings, dataBindableNodes, upsertDataBinding, removeDataBinding,
 } = editor
 
 const pageKeyDraft = ref('')
@@ -2603,25 +2603,18 @@ interface EligibleBindingNode {
   label: string
 }
 
-const bindingEligibleNodes = computed<EligibleBindingNode[]>(() => {
-  const out: EligibleBindingNode[] = []
-  for (const region of nodeSummaries.value) {
-    for (const node of region.nodes) {
-      const resolution = resolveComponent(node.componentType)
-      if (resolution.status === 'ok' && resolution.manifest.dataBindingSchema) {
-        out.push({ id: node.id, label: `${node.id}（${componentNameOf(node.componentType)}）` })
-      }
-    }
-  }
-  return out
-})
+// 候选节点来自核心层（任意深度，见 dataBindableNodes 注释）；视图层只负责拼标签文案。
+const bindingEligibleNodes = computed<EligibleBindingNode[]>(() =>
+  dataBindableNodes.value.map((node) => ({
+    id: node.id,
+    label: `${node.id}（${componentNameOf(node.componentType)}）`,
+  })),
+)
 
 function nodeLabel(nodeId: string): string {
-  for (const region of nodeSummaries.value) {
-    const node = region.nodes.find((n) => n.id === nodeId)
-    if (node) return `${node.id}（${componentNameOf(node.componentType)}）`
-  }
-  return nodeId
+  // 递归查找（含容器内嵌套节点）——绑定目标不限于区域顶层
+  const located = locateNode(nodeId)
+  return located ? `${String(located.node.id)}（${componentNameOf(String(located.node.componentType))}）` : nodeId
 }
 
 function sourceDisplayName(sourceId: string): string {
@@ -2633,13 +2626,11 @@ const bindingSourceRegistration = computed(() => (bindingEdit.value ? findDataSo
 const bindingMappingTargets = computed(() => {
   const edit = bindingEdit.value
   if (!edit?.targetNodeId) return []
-  for (const region of nodeSummaries.value) {
-    const node = region.nodes.find((n) => n.id === edit.targetNodeId)
-    if (!node) continue
-    const resolution = resolveComponent(node.componentType)
-    return resolution.status === 'ok' ? [...(resolution.manifest.dataBindingSchema?.fieldMappingTargets ?? [])] : []
-  }
-  return []
+  // 递归定位：容器内嵌套节点也需要解析其组件的绑定面
+  const located = locateNode(edit.targetNodeId)
+  if (!located) return []
+  const resolution = resolveComponent(String(located.node.componentType), located.node.componentVersion)
+  return resolution.status === 'ok' ? [...(resolution.manifest.dataBindingSchema?.fieldMappingTargets ?? [])] : []
 })
 
 const bindingEditHeading = computed(() => {

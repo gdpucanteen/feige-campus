@@ -721,14 +721,25 @@ export function validateLowcodePageSchema(input: unknown): LowcodeSchemaValidati
       if (root.dataBindings.length > LOWCODE_SCHEMA_LIMITS.MAX_DATA_BINDINGS) {
         fail(issues, 'DATA_SOURCE_INVALID', 'dataBindings', `dataBindings 最多 ${LOWCODE_SCHEMA_LIMITS.MAX_DATA_BINDINGS} 条`, 'validationMsgs.dataBindingsMax', { max: LOWCODE_SCHEMA_LIMITS.MAX_DATA_BINDINGS })
       }
+      // 目标存在性判据：**任意深度**。
+      // 为什么不能只看区域顶层：设计文档 §4 写的是"targetNodeId 必须是本页存在的节点 id"——
+      // 规则是**存在性**，从未限定"区域顶层"。3.1 起容器可带 nodes 子节点（checkNode 亦递归校验），
+      // 上一版实现只遍历 region.nodes ⇒ 容器内**真实存在**的节点被判成"不存在"：
+      // 把已绑定节点拖进容器即触发（moveNodeTo），报错文案还与事实相反（"目标节点不存在"）。
+      // 同一仓库的 checkSchemaAgainstRegistry 用递归 nodeById 解析绑定目标（component-registry.ts:1016/1071），
+      // 本判据保持与之一致；节点 id 合法与否由 checkNode 的 NODE_STRUCTURE_INVALID / ID_DUPLICATED 各管一段。
       const nodeIds = new Set<string>()
+      const collectNodeIds = (nodes: unknown): void => {
+        if (!Array.isArray(nodes)) return
+        for (const node of nodes) {
+          if (!isPlainObject(node)) continue
+          if (typeof node.id === 'string') nodeIds.add(node.id)
+          collectNodeIds(node.nodes)
+        }
+      }
       if (Array.isArray(regions)) {
         for (const region of regions) {
-          if (isPlainObject(region) && Array.isArray(region.nodes)) {
-            for (const node of region.nodes) {
-              if (isPlainObject(node) && typeof node.id === 'string') nodeIds.add(node.id)
-            }
-          }
+          if (isPlainObject(region)) collectNodeIds(region.nodes)
         }
       }
       root.dataBindings.forEach((binding, i) => {

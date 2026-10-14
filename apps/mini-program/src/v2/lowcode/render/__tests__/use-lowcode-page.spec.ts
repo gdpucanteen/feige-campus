@@ -223,6 +223,60 @@ describe('useLowcodePage', () => {
     expect(page.renderIssues.value.join('\n')).toContain('unknown-type')
   })
 
+  it('数据绑定：容器内的嵌套节点也能拿到 overlay（回归：顶层 map 实现下静默无数据）', async () => {
+    // 与契约侧同源：绑定目标只要求"本页存在的节点 id"（存在性，非顶层），3.1 起容器可带子节点。
+    // 上一版 buildRegions 只按 region.nodes 顶层 map overlay ⇒ 容器内被绑定的节点渲染时拿不到数据。
+    const schema = instantiateTemplate('campus-home-v1', { pageKey: 'home' }) as unknown as {
+      schemaVersion: string
+      regions: Array<{ id: string; nodes: Array<Record<string, unknown>> }>
+      dataBindings: Array<{ sourceId: string; targetNodeId: string; fieldMapping: Array<{ from: string; to: string }> }>
+    }
+    schema.schemaVersion = '3.1'
+    const region = schema.regions.find((r) => r.id === 'list-region')!
+    region.nodes.push({
+      id: 'box',
+      componentType: 'container',
+      componentVersion: '1.0.0',
+      props: { direction: 'vertical' },
+      style: {},
+      events: [],
+      visibleWhen: null,
+      nodes: [{
+        id: 'nested-list',
+        componentType: 'data-list',
+        componentVersion: '1.0.0',
+        props: { itemLayout: 'card' },
+        style: {},
+        events: [],
+        visibleWhen: null,
+      }],
+    })
+    schema.dataBindings = [
+      { sourceId: 'ds-activity-list', targetNodeId: 'nested-list', fieldMapping: [{ from: 'items', to: 'props.items' }] },
+    ]
+    const runtime: RuntimeTransport = {
+      getRuntimePage: async (pageKey: string) => ({
+        pageKey, releaseId: 'rel_nested_1', revision: 1, schema: JSON.stringify(schema), publishedAt: '2026-09-30T00:00:00Z',
+      }),
+    }
+    const dataGet = vi.fn(async () => ({
+      items: [{ id: 'a1', title: '迎新晚会' }], nextCursor: null, hasMore: false,
+    }))
+    const page = useLowcodePage('home', buildDeps({ runtime, dataGet: (path, query) => dataGet(path, query) }))
+
+    await page.refresh()
+
+    expect(page.status.value).toBe('loaded')
+    const listRegion = page.regions.value.find((r) => r.id === 'list-region')!
+    const box = listRegion.nodes.find((n) => n.node.id === 'box')!.node
+    const nested = (box.nodes as Array<{ id: string; props?: Record<string, unknown> }>)
+      .find((n) => n.id === 'nested-list')!
+    // schema props 保留 + overlay 注入
+    expect(nested.props!.itemLayout).toBe('card')
+    expect(Array.isArray(nested.props!.items)).toBe(true)
+    expect(page.dataErrors.value).toEqual([])
+  })
+
   it('regionStyle：stack/row/grid 的 flex 映射与 gap 单位', () => {
     expect(regionStyle({ type: 'stack', gap: { value: 12, unit: 'rpx' } })).toMatchObject({ 'flex-direction': 'column', gap: '12rpx' })
     expect(regionStyle({ type: 'row', gap: { value: 50, unit: 'percent' } })).toMatchObject({ 'flex-direction': 'row', 'flex-wrap': 'wrap', gap: '50%' })

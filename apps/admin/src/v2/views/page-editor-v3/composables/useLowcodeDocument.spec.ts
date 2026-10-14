@@ -695,6 +695,46 @@ describe('useLowcodeDocument · 数据绑定随复制/粘贴搬运', () => {
   })
 })
 
+/**
+ * 可绑定节点候选（任意深度）。
+ * 为什么钉这条：契约对绑定目标只要求"本页存在的节点 id"（存在性，非顶层），运行时 overlay 也已
+ * 按任意深度注入。候选列表若仍只列区域顶层，用户就无法给容器内的 data-list 建绑定——
+ * 契约/运行时的能力与 UI 可见能力不一致（同一判据家族里最后一个"深度=1 假设"）。
+ */
+describe('useLowcodeDocument · 可绑定节点候选（任意深度）', () => {
+  it('只收录声明了绑定能力的组件，且含容器内嵌套节点', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+
+    // 模板自带的区域顶层 data-list 在候选内；text 未声明绑定能力 ⇒ 不入列
+    const topIds = editor.dataBindableNodes.value.map((n) => n.id)
+    expect(topIds).toContain('activity-list')
+    expect(topIds).not.toContain('home-title')
+
+    editor.addNode('container')
+    const containerId = editor.selectedNodeId.value!
+    editor.addNode('data-list', null, null, containerId)
+    const childId = editor.selectedNodeId.value!
+    expect(childId).not.toBe(containerId)
+
+    const ids = editor.dataBindableNodes.value.map((n) => n.id)
+    // 嵌套节点必须入列（回归：候选曾只遍历区域顶层）
+    expect(ids).toContain(childId)
+    expect(ids).toContain('activity-list')
+    // 恰好多出 1 个（容器本身不支持绑定，不入列）——防"整棵树无差别入列"的过度包含
+    expect(ids).toHaveLength(topIds.length + 1)
+
+    // 删掉容器后，其内子节点退出候选（候选是派生值，不缓存陈旧 id）
+    editor.removeNode(containerId)
+    expect(editor.dataBindableNodes.value.map((n) => n.id)).not.toContain(childId)
+  })
+
+  it('未建页时候选为空', () => {
+    const editor = freshEditor()
+    expect(editor.dataBindableNodes.value).toEqual([])
+  })
+})
+
 describe('useLowcodeDocument · 3.1 嵌套容器', () => {
   function findNode(editor: ReturnType<typeof freshEditor>, id: string): { nodes: Array<{ id: string }> } {
     const root = editor.page.value!.regions.flatMap((r) => r.nodes).find((n) => String(n.id) === id)!
