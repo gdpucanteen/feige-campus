@@ -436,6 +436,51 @@ describe('v2 内容详情页', () => {
     wrapper.unmount()
   })
 
+  it('F3 §5.3 验收：翻页边界漂移不产生重复条目也不丢条目（评论与楼中楼两处 Map 合并同口径）', async () => {
+    // 两处实现都声明"按 id 去重合并：游标翻页期间有新条目插入时服务端边界会漂移"，
+    // 但此前**没有任何用例**钉住它；楼中楼第二页更是完全没被跑过（只有 toggleReplies 拉首页）。
+    // 第二页故意返回一个与第一页重叠的 id：不去的实现会把它渲染成两条。
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments
+      .mockResolvedValueOnce({
+        items: [comment('cm-1', '一'), comment('cm-2', '二')], nextCursor: 'cur-2', hasMore: true,
+      })
+      .mockResolvedValueOnce({
+        items: [comment('cm-2', '二'), comment('cm-3', '三')], nextCursor: null, hasMore: false,
+      })
+    contentApi.listCommentReplies
+      .mockResolvedValueOnce({
+        items: [comment('cm-r1', 'r1'), comment('cm-r2', 'r2')], nextCursor: 'rc-2', hasMore: true,
+      })
+      .mockResolvedValueOnce({
+        items: [comment('cm-r2', 'r2'), comment('cm-r3', 'r3')], nextCursor: null, hasMore: false,
+      })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      comments: Array<{ id: string }>
+      repliesByComment: Record<string, Array<{ id: string }>>
+      hasMoreComments: boolean
+      loadMoreComments: () => Promise<void>
+      toggleReplies: (comment: { id: string }) => Promise<void>
+      loadMoreReplies: (comment: { id: string }) => Promise<void>
+    }
+
+    // 主游标：重叠的 cm-2 只留一条，新的 cm-3 不能丢（"无重复"与"无漏项"两个方向一起判）
+    await vm.loadMoreComments()
+    await flushPromises()
+    expect(vm.comments.map((item) => item.id)).toEqual(['cm-1', 'cm-2', 'cm-3'])
+    expect(vm.hasMoreComments).toBe(false)
+
+    // 楼中楼：同一口径的第二处实现，只修一处会在这里漏
+    await vm.toggleReplies({ id: 'cm-1' })
+    await flushPromises()
+    expect(vm.repliesByComment['cm-1'].map((item) => item.id)).toEqual(['cm-r1', 'cm-r2'])
+    await vm.loadMoreReplies({ id: 'cm-1' })
+    await flushPromises()
+    expect(vm.repliesByComment['cm-1'].map((item) => item.id)).toEqual(['cm-r1', 'cm-r2', 'cm-r3'])
+    wrapper.unmount()
+  })
+
   it('F3 §5.3 验收：回复写入超时后同口径（楼中楼是第二对键/快照，只修一处会漏）', async () => {
     contentApi.getContent.mockResolvedValue(content())
     contentApi.listComments.mockResolvedValue({ items: [comment('cm-1', '第一条')], nextCursor: null, hasMore: false })
