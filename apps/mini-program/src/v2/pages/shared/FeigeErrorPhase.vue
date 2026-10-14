@@ -9,7 +9,7 @@
       v-if="isAuth"
       class="feige-button feige-error-phase__action"
       @tap="goLogin"
-    >去登录</button>
+    >{{ SIGN_IN_ACTION_TEXT }}</button>
     <button
       v-else
       class="feige-button feige-button--soft feige-error-phase__action"
@@ -20,11 +20,13 @@
 
 <script setup lang="ts">
 /**
- * 统一错误相位：认证类错误给"去登录"引导，其余给"重新加载"。
+ * 统一错误相位：认证类错误给登录引导（`SIGN_IN_ACTION_TEXT`），其余给"重新加载"。
  * 认证判定来自 page-utils 的 describePageError（401 / AUTH 家族 / TENANT_CONTEXT_MISSING）。
+ * 动作键文案与提交类失败出口同源同清——不要在模板里再写一遍那三个字。
  */
 import { computed } from 'vue'
 import Taro from '@tarojs/taro'
+import { SIGN_IN_ACTION_TEXT } from './page-utils'
 
 const props = defineProps<{ text?: string; kind?: string }>()
 const emit = defineEmits<{ retry: [] }>()

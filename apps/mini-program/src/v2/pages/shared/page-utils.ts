@@ -24,6 +24,18 @@ export const STUDENT_VERIFY_FAMILY: ReadonlySet<string> = new Set([
 
 export const STUDENT_VERIFY_GUIDE_TEXT = '完成学生认证后可查看'
 
+/**
+ * 「动作键」文案族：按钮上那句"点一下去哪儿"。与 `STUDENT_VERIFY_GUIDE_TEXT` 是两件事，
+ * **不要合并**——一个是陈述句（正文里解释"为什么看不了"），一个是祈使句（按钮上"去干什么"），
+ * 同一个受限页面会两句话同时出现。
+ *
+ * 它们此前各被抄成两份：`去完成学生认证` 在详情页受限按钮与提交类失败出口各写一遍，
+ * `去登录` 在错误相位组件与提交类失败出口各写一遍。改口径时漏改一处不会报错，
+ * 用户会在某个面看到与其它面不同的词——由 `consistency-ratchet.spec.ts` 钉住。
+ */
+export const STUDENT_VERIFY_ACTION_TEXT = '去完成学生认证'
+export const SIGN_IN_ACTION_TEXT = '去登录'
+
 /** 认证家族：命中即说明"会话缺失/失效"，页面应给"去登录"引导而不是无意义的重试。 */
 const AUTH_FAMILY: ReadonlySet<string> = new Set([
   'TENANT_CONTEXT_MISSING',
@@ -98,8 +110,8 @@ export function remedyLabelOf(error: unknown): string | null {
   // 两族都按**码**判、互不重叠（学生认证 403 / 会话失效 401），判序不承载语义（已实测：
   // 对调两行结果完全一致）。分开写只为让"哪类原因配哪句引导"可读；别改成按状态码硬切——
   // 同是 403 的 USER_BLOCKED / ACCOUNT_DISABLED / ACCESS_DENIED 是没有出口的。
-  if (STUDENT_VERIFY_FAMILY.has(error.code)) return '去完成学生认证'
-  if (error.httpStatus === 401 || AUTH_FAMILY.has(error.code)) return '去登录'
+  if (STUDENT_VERIFY_FAMILY.has(error.code)) return STUDENT_VERIFY_ACTION_TEXT
+  if (error.httpStatus === 401 || AUTH_FAMILY.has(error.code)) return SIGN_IN_ACTION_TEXT
   return null
 }
 
