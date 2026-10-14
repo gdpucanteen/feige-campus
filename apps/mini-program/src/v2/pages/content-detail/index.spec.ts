@@ -260,6 +260,122 @@ describe('v2 内容详情页', () => {
     wrapper.unmount()
   })
 
+  it('F3 §5.1 第 3 条：未认证导致发表失败 → 错误条「真实原因 + 下一步」，点击进认证页', async () => {
+    // 只报原因等于把用户留在死胡同里：能一键抵达的原因必须同时给出口。
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.createComment.mockRejectedValue(apiError('STUDENT_VERIFICATION_REQUIRED', '该内容仅对已认证学生可见'))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      commentDraft: string
+      commentError: string
+      composerRemedy: string
+      replySheetVisible: boolean
+      submitComment: () => Promise<void>
+    }
+    vm.commentDraft = '想说点什么'
+    await vm.submitComment()
+    await flushPromises()
+    // 原因走家族统一文案（不暴露"内容存在但你看不了"之外的实现细节）
+    expect(vm.commentError).toBe('完成学生认证后可查看')
+    expect(vm.composerRemedy).toBe('去完成学生认证')
+
+    vm.replySheetVisible = true
+    await flushPromises()
+    const remedy = wrapper.find('.v2-detail__composer-remedy')
+    expect(remedy.exists()).toBe(true)
+    expect(remedy.text()).toBe('去完成学生认证')
+    await remedy.trigger('tap')
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/auth/index' })
+    wrapper.unmount()
+  })
+
+  it('F3 §5.1 第 3 条：会话失效 → 出口是「去登录」；楼中楼回复失败走同一套', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments.mockResolvedValue({ items: [comment('cm-1', '第一条')], nextCursor: null, hasMore: false })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      comments: Array<{ id: string }>
+      commentDraft: string
+      commentError: string
+      replyDraft: string
+      replyError: string
+      composerRemedy: string
+      beginReply: (comment: { id: string; author?: { handle?: string } }) => void
+      submitComment: () => Promise<void>
+      submitReply: () => Promise<void>
+    }
+    contentApi.createComment.mockRejectedValue(apiError('AUTH_TOKEN_EXPIRED', '登录已过期，请重新登录', 401))
+    vm.commentDraft = '冒个泡'
+    await vm.submitComment()
+    expect(vm.commentError).toBe('登录已过期，请重新登录')
+    expect(vm.composerRemedy).toBe('去登录')
+
+    // 回复路径是第二个写入点：只改一处的话这里会漏
+    contentApi.replyToComment.mockRejectedValue(apiError('STUDENT_VERIFICATION_REQUIRED', '该内容仅对已认证学生可见'))
+    vm.beginReply(vm.comments[0])
+    vm.replyDraft = '回复内容'
+    await vm.submitReply()
+    expect(vm.replyError).toBe('完成学生认证后可查看')
+    expect(vm.composerRemedy).toBe('去完成学生认证')
+    wrapper.unmount()
+  })
+
+  it('F3 §5.1 第 3 条：应用内无处可去的原因如实不给出口（拉黑/停用/网络）', async () => {
+    // 给一个点不动的按钮比不给更糟：拉黑关系、账号停用没有对应页面，硬跳只会再撞一次墙。
+    contentApi.getContent.mockResolvedValue(content())
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      commentDraft: string
+      commentError: string
+      composerRemedy: string
+      replySheetVisible: boolean
+      submitComment: () => Promise<void>
+    }
+    for (const [code, message] of [
+      ['USER_BLOCKED', '拉黑关系生效中，无法进行该操作'],
+      ['ACCOUNT_DISABLED', '账号已停用，不能发表评论'],
+      ['ACCESS_DENIED', '当前身份不能在该内容下发言'],
+    ] as const) {
+      contentApi.createComment.mockRejectedValueOnce(apiError(code, message))
+      vm.commentDraft = '再试一次'
+      await vm.submitComment()
+      // 真实原因照服务端下发，不是客户端替它编一句话
+      expect(vm.commentError).toBe(message)
+      expect(vm.composerRemedy).toBe('')
+    }
+    vm.replySheetVisible = true
+    await flushPromises()
+    expect(wrapper.find('.v2-detail__composer-errorbar').exists()).toBe(true)
+    expect(wrapper.find('.v2-detail__composer-remedy').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('F3 §5.1 第 3 条：出口与文案同源同清——上一轮的认证引导不会挂在本轮的超长校验错误旁', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.createComment.mockRejectedValue(apiError('STUDENT_VERIFICATION_REQUIRED', '该内容仅对已认证学生可见'))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      commentDraft: string
+      commentError: string
+      composerRemedy: string
+      replySheetVisible: boolean
+      submitComment: () => Promise<void>
+    }
+    vm.commentDraft = '想说点什么'
+    await vm.submitComment()
+    expect(vm.composerRemedy).toBe('去完成学生认证')
+
+    // 本轮错误是本地校验（还没发请求）：出口必须跟着清掉
+    vm.commentDraft = '评'.repeat(1001)
+    await vm.submitComment()
+    expect(vm.commentError).toContain('1000')
+    expect(vm.composerRemedy).toBe('')
+    vm.replySheetVisible = true
+    await flushPromises()
+    expect(wrapper.find('.v2-detail__composer-remedy').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('发表评论后就地插入（最新在前），不再整表重拉（论坛审查 P2-19）', async () => {
     contentApi.getContent.mockResolvedValue(content())
     contentApi.listComments.mockResolvedValue({ items: [comment('cm-old', '旧评论')], nextCursor: null, hasMore: false })
@@ -599,18 +715,25 @@ describe('v2 内容详情页', () => {
       composerMedia: Array<{ key: string; filePath: string; status: string; mediaId?: string }>
       submitComposer: () => Promise<void>
       commentError: string
+      composerRemedy: string
     }
     vm.composerDraft = '看图'
+    // 先制造一次「带出口」的失败（未认证）：附件未就绪是**本地**校验，
+    // 必须把上一轮的"去完成学生认证"清掉，否则按钮会挂在本轮配图错误的文案旁边。
+    contentApi.createComment.mockRejectedValueOnce(apiError('STUDENT_VERIFICATION_REQUIRED', '该内容仅对已认证学生可见'))
+    await vm.submitComposer()
+    expect(vm.composerRemedy).toBe('去完成学生认证')
     // 上传中：拦截（"以为图发了其实没发"的错只在纠纷里暴露）
     vm.composerMedia = [{ key: 'k1', filePath: 'tmp://a.png', status: 'uploading' }]
     await vm.submitComposer()
     await flushPromises()
-    expect(contentApi.createComment).not.toHaveBeenCalled()
+    expect(contentApi.createComment).toHaveBeenCalledTimes(1)
+    expect(vm.composerRemedy).toBe('')
     // 失败：拦截并如实给文案
     vm.composerMedia = [{ key: 'k1', filePath: 'tmp://a.png', status: 'failed' }]
     await vm.submitComposer()
     await flushPromises()
-    expect(contentApi.createComment).not.toHaveBeenCalled()
+    expect(contentApi.createComment).toHaveBeenCalledTimes(1)
     expect(vm.commentError).toContain('上传失败')
     // 全部就绪：载荷按顺序携带 mediaIds，成功后附件清空（幂等快照随之变化换新键）
     vm.composerMedia = [

@@ -3,7 +3,7 @@
  * `formatDateTime` 必须做时区换算：同一时刻的两种 RFC3339 写法（Z 与 +08:00）必须渲染一致。
  */
 import { describe, expect, it, vi } from 'vitest'
-import { diagnosticOf, errorTextOf, formatCount, formatDateTime, formatMoney, isResourceGone, parseYuanToMinor, relativeTimeCn, uuidV7 } from './page-utils'
+import { diagnosticOf, errorTextOf, formatCount, formatDateTime, formatMoney, isResourceGone, parseYuanToMinor, relativeTimeCn, remedyLabelOf, uuidV7 } from './page-utils'
 import { NetworkError, V2ApiError } from '../../services/api/client'
 
 const { taro } = vi.hoisted(() => ({
@@ -109,6 +109,44 @@ describe('isResourceGone（永久终态：404/410，不该给重试键）', () =
     expect(isResourceGone(new Error('boom'))).toBe(false)
     expect(isResourceGone(null)).toBe(false)
     expect(isResourceGone(undefined)).toBe(false)
+  })
+})
+
+describe('remedyLabelOf（提交失败时的「下一步」：只给能一键抵达的出口）', () => {
+  function apiError(overrides: { code: string; httpStatus: number }): V2ApiError {
+    return new V2ApiError({
+      code: overrides.code, number: 35_001, httpStatus: overrides.httpStatus,
+      message: 'x', traceId: 't', retryable: false, details: {}, envelope: true,
+    })
+  }
+
+  it('学生认证家族 → 去完成学生认证', () => {
+    expect(remedyLabelOf(apiError({ code: 'STUDENT_VERIFICATION_REQUIRED', httpStatus: 403 }))).toBe('去完成学生认证')
+    expect(remedyLabelOf(apiError({ code: 'STUDENT_VERIFICATION_EXPIRED', httpStatus: 403 }))).toBe('去完成学生认证')
+    // 35_009 是 403：引导按**码**判，不是"401→登录 / 403→认证"这种按状态硬切
+    // ——同是 403 的 USER_BLOCKED / ACCOUNT_DISABLED / ACCESS_DENIED 没有出口（见下一条用例）。
+    expect(remedyLabelOf(apiError({ code: 'CONTENT_VISIBILITY_DENIED', httpStatus: 403 }))).toBe('去完成学生认证')
+  })
+
+  it('认证家族 → 去登录（按码与按 401 两条路都认）', () => {
+    expect(remedyLabelOf(apiError({ code: 'AUTH_TOKEN_EXPIRED', httpStatus: 401 }))).toBe('去登录')
+    expect(remedyLabelOf(apiError({ code: 'AUTH_TOKEN_EXPIRED', httpStatus: 400 }))).toBe('去登录')
+    expect(remedyLabelOf(apiError({ code: 'WHATEVER', httpStatus: 401 }))).toBe('去登录')
+  })
+
+  it('应用内无处可去的原因如实不给出口（给一个点不动的按钮比不给更糟）', () => {
+    // 拉黑关系 / 账号停用 / 权限不足：服务端文案已是真实原因，但客户端没有对应页面
+    expect(remedyLabelOf(apiError({ code: 'USER_BLOCKED', httpStatus: 403 }))).toBeNull()
+    expect(remedyLabelOf(apiError({ code: 'ACCOUNT_DISABLED', httpStatus: 403 }))).toBeNull()
+    expect(remedyLabelOf(apiError({ code: 'ACCESS_DENIED', httpStatus: 403 }))).toBeNull()
+    expect(remedyLabelOf(apiError({ code: 'CONTENT_DELETED', httpStatus: 410 }))).toBeNull()
+  })
+
+  it('非契约错误与空输入一律 null', () => {
+    expect(remedyLabelOf(new NetworkError('timeout'))).toBeNull()
+    expect(remedyLabelOf(new Error('boom'))).toBeNull()
+    expect(remedyLabelOf(null)).toBeNull()
+    expect(remedyLabelOf(undefined)).toBeNull()
   })
 })
 

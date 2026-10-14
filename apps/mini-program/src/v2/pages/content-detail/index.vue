@@ -538,7 +538,17 @@
           </view>
         </view>
         <text v-if="composerDraft" class="v2-detail__composer-count">{{ codePointLength(composerDraft) }}/1000</text>
-        <text v-if="commentError || replyError" class="v2-detail__composer-error">{{ commentError || replyError }}</text>
+        <!-- 提交失败错误条（F3 §5.1 第 3 条）：真实原因 + 「下一步」。
+             被限制/未认证/权限不足时只报原因等于把用户留在死胡同里；能一键抵达的原因
+             （登录、学生认证）给出动作键，应用内无处可去的原因（拉黑、停用、网络）如实不给键。 -->
+        <view v-if="commentError || replyError" class="v2-detail__composer-errorbar">
+          <text class="v2-detail__composer-error">{{ commentError || replyError }}</text>
+          <text
+            v-if="composerRemedy"
+            class="v2-detail__composer-remedy feige-press"
+            @tap="goComposerRemedy"
+          >{{ composerRemedy }}</text>
+        </view>
         <feige-emoji-picker @insert="insertEmoji" @backspace="composerDraft = composerDraft.slice(0, -1)" />
       </view>
     </view>
@@ -684,7 +694,7 @@ import {
 import { uploadMediaFile } from '../../services/api/media'
 import type { Comment, Content, ReactionActor } from '../../services/api/content'
 import { me } from '../../services/api/identity'
-import { errorTextOf, formatCount, formatDateTime, relativeTimeCn as relativeTimeOf, isResourceGone, STUDENT_VERIFY_GUIDE_TEXT, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
+import { errorTextOf, formatCount, formatDateTime, relativeTimeCn as relativeTimeOf, isResourceGone, remedyLabelOf, STUDENT_VERIFY_GUIDE_TEXT, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import { buildShareLink } from '../../shared/share-link'
 import { copyFailureHint, copyText } from '../../shared/clipboard'
 import { contentDetailPath, contentStateLabel, isPublicContentState } from '../shared/content-status'
@@ -1528,6 +1538,7 @@ function closeReplySheet(): void {
   composerAnonymous.value = false
   commentError.value = ''
   replyError.value = ''
+  composerRemedy.value = ''
 }
 
 function cancelReply(): void {
@@ -1607,6 +1618,7 @@ async function submitComposer(): Promise<void> {
   const pending = composerMedia.value.find((item) => item.status !== 'done')
   if (pending) {
     replyError.value = ''
+    composerRemedy.value = ''
     commentError.value = pending.status === 'failed' ? '有图片上传失败，请重试或移除后再发' : '图片上传中，请稍候'
     return
   }
@@ -1723,6 +1735,18 @@ const replyTarget = ref<{ commentId: string; placeholder: string; handle: string
 const replyDraft = ref('')
 const replySubmitting = ref(false)
 const replyError = ref('')
+
+/**
+ * 错误条上的「下一步」动作标签（F3 §5.1 第 3 条）。与错误文案**同源同清**：任何写入
+ * commentError/replyError 的地方都必须同时写它，否则会出现"评论最多 1000 字 + 去完成学生认证"
+ * 这种把上一轮的失败原因错配到本轮校验错误上的引导。
+ */
+const composerRemedy = ref('')
+
+function goComposerRemedy(): void {
+  if (!composerRemedy.value) return
+  goVerify()
+}
 
 async function load(): Promise<void> {
   if (!contentId.value) {
@@ -1848,11 +1872,13 @@ async function submitComment(): Promise<void> {
   const body = commentDraft.value.trim()
   if (!body || !contentId.value || commentSubmitting.value) return
   if (codePointLength(body) > COMMENT_MAX_CODEPOINTS) {
+    composerRemedy.value = ''
     commentError.value = `评论最多 ${COMMENT_MAX_CODEPOINTS} 字（emoji 与生僻字按字符计）`
     return
   }
   commentSubmitting.value = true
   commentError.value = ''
+  composerRemedy.value = ''
   const payload = { body, anonymous: composerAnonymous.value, ...(composerMediaIds.value ? { mediaIds: composerMediaIds.value } : {}) }
   const snapshot = JSON.stringify(payload)
   commentIdempotencyKey = idempotencyKeyFor(commentIdempotencyKey, snapshot, commentPayloadSnapshot)
@@ -1870,6 +1896,7 @@ async function submitComment(): Promise<void> {
     commentLoadError.value = ''
   } catch (cause) {
     commentError.value = errorTextOf(cause, '评论发表失败')
+    composerRemedy.value = remedyLabelOf(cause) ?? ''
   } finally {
     commentSubmitting.value = false
   }
@@ -1883,6 +1910,7 @@ function beginReply(comment: Comment): void {
   }
   replyDraft.value = ''
   replyError.value = ''
+  composerRemedy.value = ''
 }
 
 async function submitReply(): Promise<void> {
@@ -1890,11 +1918,13 @@ async function submitReply(): Promise<void> {
   const body = replyDraft.value.trim()
   if (!target || !body || replySubmitting.value) return
   if (codePointLength(body) > COMMENT_MAX_CODEPOINTS) {
+    composerRemedy.value = ''
     replyError.value = `回复最多 ${COMMENT_MAX_CODEPOINTS} 字（emoji 与生僻字按字符计）`
     return
   }
   replySubmitting.value = true
   replyError.value = ''
+  composerRemedy.value = ''
   const payload = { body, anonymous: composerAnonymous.value, ...(composerMediaIds.value ? { mediaIds: composerMediaIds.value } : {}) }
   const snapshot = JSON.stringify({ ...payload, parent: target.commentId })
   replyIdempotencyKey = idempotencyKeyFor(replyIdempotencyKey, snapshot, replyPayloadSnapshot)
@@ -1931,6 +1961,7 @@ async function submitReply(): Promise<void> {
     })
   } catch (cause) {
     replyError.value = errorTextOf(cause, '回复失败')
+    composerRemedy.value = remedyLabelOf(cause) ?? ''
   } finally {
     replySubmitting.value = false
   }
@@ -2135,6 +2166,8 @@ defineExpose({
   mediaViews,
   commentDraft,
   commentError,
+  composerRemedy,
+  goComposerRemedy,
   replyTarget,
   editorVisible,
   editTitle,
@@ -2550,6 +2583,13 @@ onMounted(() => {
 }
 .v2-detail__composer-count { font-size: calc(21rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); align-self: flex-end; }
 .v2-detail__composer-error { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
+/* 错误条外壳（F3 §5.1 第 3 条）：原因占满剩余宽度，「下一步」贴右不换行 */
+.v2-detail__composer-errorbar { display: flex; align-items: center; gap: 16rpx; }
+.v2-detail__composer-errorbar .v2-detail__composer-error { flex: 1; min-width: 0; }
+.v2-detail__composer-remedy {
+  flex-shrink: 0; font-size: calc(24rpx * var(--feige-font-scale, 1));
+  font-weight: 700; color: var(--feige-cta);
+}
 
 /* ── 回复弹层配图选择器（V64）：缩略图 + 上传态蒙层 + 计数添加位 ── */
 .v2-detail__sheet-media { display: flex; flex-wrap: wrap; gap: 12rpx; }

@@ -82,6 +82,28 @@ export function errorTextOf(error: unknown, fallback = '请求失败，请稍后
 }
 
 /**
+ * 提交类失败的「下一步」引导标签：只报原因等于把用户留在死胡同里（F3 §5.1 第 3 条）。
+ *
+ * 只对**应用内确有目的地**的原因给向导，且目的地就是认证页（它同时承接登录与
+ * 学生认证提交，调用点各自按自己的口径导航，本函数只负责"该不该给、给什么词"）：
+ *   · 学生认证家族 → 去完成学生认证
+ *   · 认证家族（401 / AUTH_FAMILY）→ 去登录
+ *
+ * 其余原因（拉黑关系生效中、账号已停用、内容访问策略拒绝、网络抖动）在应用里
+ * **没有**那样一个"点一下就好"的页面：硬给按钮只会让用户点进去再撞一次同样的墙，
+ * 因此如实返回 null —— 宁可只显示真实原因，也不给一个点不动的出口。
+ */
+export function remedyLabelOf(error: unknown): string | null {
+  if (!(error instanceof V2ApiError)) return null
+  // 两族都按**码**判、互不重叠（学生认证 403 / 会话失效 401），判序不承载语义（已实测：
+  // 对调两行结果完全一致）。分开写只为让"哪类原因配哪句引导"可读；别改成按状态码硬切——
+  // 同是 403 的 USER_BLOCKED / ACCOUNT_DISABLED / ACCESS_DENIED 是没有出口的。
+  if (STUDENT_VERIFY_FAMILY.has(error.code)) return '去完成学生认证'
+  if (error.httpStatus === 401 || AUTH_FAMILY.has(error.code)) return '去登录'
+  return null
+}
+
+/**
  * 诊断信息：用户报障时复制给客服的定位码（服务端按 traceId 检索请求日志）。
  * 文案本身保持用户可读（errorTextOf），traceId 单独取、单独展示，两者不混写。
  * 非契约错误或无 traceId 如实返回空串，不得编造。
