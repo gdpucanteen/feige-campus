@@ -259,7 +259,7 @@ describe('useLowcodePage', () => {
         pageKey, releaseId: 'rel_nested_1', revision: 1, schema: JSON.stringify(schema), publishedAt: '2026-09-30T00:00:00Z',
       }),
     }
-    const dataGet = vi.fn(async () => ({
+    const dataGet = vi.fn(async (_path: string, _query?: Record<string, string | number | undefined>) => ({
       items: [{ id: 'a1', title: '迎新晚会' }], nextCursor: null, hasMore: false,
     }))
     const page = useLowcodePage('home', buildDeps({ runtime, dataGet: (path, query) => dataGet(path, query) }))
