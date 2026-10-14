@@ -93,6 +93,14 @@ export default defineConfig(async (merge) => {
         // index.html —— 200 但内容不是 manifest，PWA 静默不可安装。
         // 2026-10-15 实机点测抓到，故再 copy 一份进 dist 根。
         { from: 'src/manifest.webmanifest', to: 'dist/manifest.webmanifest' },
+        // P3-4 PWA 图标（2026-10-15 补，报告第 8 条后续项）：manifest 的 icons.src 是
+        // 相对 manifest URL（站点根）的路径 ⇒ 浏览器请求 /assets/pwa/*.png，故同样必须
+        // 显式 copy 进 dist（src/assets/pwa/ 下的 png 与 tab 那批不同——**有真实请求方**：
+        // manifest icons 数组 + index.html 的 apple-touch-icon）。
+        // 图标为最小实现：品牌靛蓝底（#4f46e5，与 theme_color 一致）+ 白色「飞」字，
+        // 512 那张声明 maskable（字形仅占 62%，在 80% 安全区内）。设计升级时直接换
+        // src/assets/pwa/ 下的两张 png 即可，无需改这里。
+        { from: 'src/assets/pwa', to: 'dist/assets/pwa' },
         // ── 订正（2026-10-15 晚）：此处曾加过一条 src/assets/tab → dist 拷贝并宣称
         // "/assets/tab/*.png 真 404"。复核为**假前提**，已移除该拷贝：
         // ① app.config.ts 的 tabBar.list 没有 iconPath 字段（custom=true 自定义底栏）；

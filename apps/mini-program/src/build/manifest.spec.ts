@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
@@ -13,6 +13,7 @@ const manifest = JSON.parse(manifestRaw) as {
   scope?: string
   display?: string
   theme_color?: string
+  icons?: Array<{ src?: string; sizes?: string; type?: string; purpose?: string }>
 }
 
 describe('PWA manifest（P3-4）', () => {
@@ -47,5 +48,24 @@ describe('PWA manifest（P3-4）', () => {
   it('不注册 Service Worker（本轮刻意不做：缓存行业务风险 > 弱网收益）', () => {
     expect(indexHtml).not.toMatch(/serviceWorker|service-worker/)
     expect(configSource).not.toMatch(/serviceWorker|service-worker/)
+  })
+
+  // 2026-10-15 补（报告第 8 条后续项闭环）：icons 曾是"登记了后续项却一直空着"的字段。
+  // 这套断言同时守住三件事：icons 真在 manifest 里、源文件真在仓库里、拷贝真进 dist——
+  // 第三点是 2026-10-15 manifest 真 bug 的同款盲区（copy 的 `to` 相对项目根）。
+  it('icons 齐备：192/512 两张、源文件存在、拷贝直达 dist（可安装提示的前置）', () => {
+    const sizes = (manifest.icons ?? []).map((icon) => icon.sizes)
+    expect(sizes).toContain('192x192')
+    expect(sizes).toContain('512x512')
+    for (const icon of manifest.icons ?? []) {
+      expect(icon.type).toBe('image/png')
+      expect(icon.src).toBeTruthy()
+      // icons.src 相对 manifest URL（站点根）⇒ 仓库里必须找得到对应源文件
+      expect(existsSync(resolve(process.cwd(), 'src', icon.src!))).toBe(true)
+    }
+    // iOS 不读 manifest 的 icons，靠 apple-touch-icon（指向 192 那张）
+    expect(indexHtml).toMatch(/<link\s+rel="apple-touch-icon"\s+href="\/assets\/pwa\/icon-192\.png"/)
+    expect(configSource).toContain("from: 'src/assets/pwa'")
+    expect(configSource).toContain("to: 'dist/assets/pwa'")
   })
 })
