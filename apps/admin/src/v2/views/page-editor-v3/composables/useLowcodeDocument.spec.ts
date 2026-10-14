@@ -595,6 +595,106 @@ describe('useLowcodeDocument · 事件与动作编排', () => {
   })
 })
 
+/**
+ * 数据绑定随复制/粘贴搬运。
+ * 为什么钉这条：副本子树 id 全量重生成，而绑定按 targetNodeId 指向节点。
+ * 若复制/粘贴不带绑定，副本既不报错也不渲染数据（静默失效）；若带绑定但 id 不改写，
+ * 副本会顶掉源节点的数据面。两者都是"看起来复制成功了"的静默缺陷。
+ */
+describe('useLowcodeDocument · 数据绑定随复制/粘贴搬运', () => {
+  it('duplicateNode：副本接管一条独立绑定，源绑定不被改写', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    expect(editor.pageDataBindings.value).toHaveLength(1)
+
+    editor.duplicateNode('activity-list')
+
+    const bindings = editor.pageDataBindings.value
+    expect(bindings).toHaveLength(2)
+    // 源绑定原样保留
+    const source = bindings.find((b) => String(b.targetNodeId) === 'activity-list')!
+    expect(source.sourceId).toBe('ds-activity-list')
+    // 副本新增一条，来源与字段映射逐条等价
+    const carried = bindings.find((b) => String(b.targetNodeId) === 'activity-list-copy')!
+    expect(carried.sourceId).toBe('ds-activity-list')
+    expect(carried.fieldMapping).toEqual([{ from: 'items', to: 'props.items' }])
+    // 无悬垂绑定
+    expect(editor.validationReport.value.errors.every((i) => i.code !== 'DATA_BINDING_TARGET_UNKNOWN')).toBe(true)
+
+    editor.undo()
+    expect(editor.pageDataBindings.value).toHaveLength(1)
+  })
+
+  it('duplicateNode：复制未绑定的节点不会凭空新增绑定（不误搬子树外的绑定）', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    editor.duplicateNode('home-title')
+    expect(editor.pageDataBindings.value).toHaveLength(1)
+    expect(String(editor.pageDataBindings.value[0].targetNodeId)).toBe('activity-list')
+  })
+
+  it('duplicateNode：容器副本内子节点的绑定按新 id 改写', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    editor.addNode('container')
+    const containerId = editor.selectedNodeId.value!
+    editor.addNode('data-list', null, null, containerId)
+    const childId = editor.selectedNodeId.value!
+    expect(editor.upsertDataBinding(childId, 'ds-activity-list', [{ from: 'items', to: 'props.items' }]).ok).toBe(true)
+    expect(editor.pageDataBindings.value).toHaveLength(2)
+
+    editor.duplicateNode(containerId)
+
+    const copyContainerId = editor.selectedNodeId.value!
+    expect(copyContainerId).toBe(`${containerId}-copy`)
+    const copyContainer = editor.page.value!.regions.flatMap((r) => r.nodes).find((n) => String(n.id) === copyContainerId)!
+    const copyChildId = String((copyContainer.nodes as Array<{ id: string }>)[0].id)
+    // 子 id 已重生成，绑定必须落在新 id 上
+    expect(copyChildId).not.toBe(childId)
+    const bindings = editor.pageDataBindings.value
+    expect(bindings).toHaveLength(3)
+    expect(bindings.find((b) => String(b.targetNodeId) === copyChildId)!.sourceId).toBe('ds-activity-list')
+    expect(bindings.some((b) => String(b.targetNodeId) === childId)).toBe(true)
+  })
+
+  it('pasteNode：粘贴副本携带自己的绑定，可反复粘贴各成一条', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    expect(editor.copyNode('activity-list').ok).toBe(true)
+
+    const pasted = editor.pasteNode(null, null, 'list-region')
+    expect(pasted.ok).toBe(true)
+    const pastedId = String(pasted.nodeId)
+    expect(pastedId).not.toBe('activity-list')
+
+    const bindings = editor.pageDataBindings.value
+    expect(bindings).toHaveLength(2)
+    expect(bindings.find((b) => String(b.targetNodeId) === pastedId)!.fieldMapping)
+      .toEqual([{ from: 'items', to: 'props.items' }])
+    expect(bindings.some((b) => String(b.targetNodeId) === 'activity-list')).toBe(true)
+    expect(editor.validationReport.value.errors.every((i) => i.code !== 'DATA_BINDING_TARGET_UNKNOWN')).toBe(true)
+
+    // 剪贴板本体不变：再粘一次仍各自成条
+    const again = editor.pasteNode(null, null, 'list-region')
+    expect(again.ok).toBe(true)
+    expect(editor.pageDataBindings.value).toHaveLength(3)
+    expect(editor.pageDataBindings.value.some((b) => String(b.targetNodeId) === String(again.nodeId))).toBe(true)
+  })
+
+  it('duplicateSelected：批量复制同样搬运绑定', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    editor.selectNode('activity-list')
+    editor.selectNode('list-heading', true)
+
+    expect(editor.duplicateSelected()).toBe(true)
+
+    // 只有 activity-list 有绑定 ⇒ 新增恰 1 条
+    expect(editor.pageDataBindings.value).toHaveLength(2)
+    expect(editor.pageDataBindings.value.some((b) => String(b.targetNodeId) === 'activity-list-copy')).toBe(true)
+  })
+})
+
 describe('useLowcodeDocument · 3.1 嵌套容器', () => {
   function findNode(editor: ReturnType<typeof freshEditor>, id: string): { nodes: Array<{ id: string }> } {
     const root = editor.page.value!.regions.flatMap((r) => r.nodes).find((n) => String(n.id) === id)!

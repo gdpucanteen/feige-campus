@@ -349,17 +349,37 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
 
   /** 子树 id 全量重生成（跨文档粘贴/容器复制共用）：逐节点换新 id，结构深拷贝。
    *  容器复制若沿用子节点原 id，文档内出现两个同 id 节点——选中/定位/校验全部错乱。
-   *  `reserved` 累积本轮已生成 id：同层同类型兄弟否则会撞成同一个 id（2026-10-14 回归修复）。 */
+   *  `reserved` 累积本轮已生成 id：同层同类型兄弟否则会撞成同一个 id（2026-10-14 回归修复）。
+   *  `idMap` 记录 源id → 新id：数据绑定按 targetNodeId 指向节点，id 换了绑定必须同步改写，
+   *  否则副本要么**静默无数据**（绑定仍在源节点上，副本渲染为空）要么悬垂（源节点被删后才暴露）。 */
   function regenSubtreeIds(
     node: LowcodeComponentNode,
     draft: LowcodePageSchemaV3,
     reserved: Set<string> = new Set<string>(),
+    idMap?: Map<string, string>,
   ): LowcodeComponentNode {
     const copy = JSON.parse(JSON.stringify(node)) as LowcodeComponentNode
     copy.id = uniqueNodeId(draft, node.componentType, reserved)
     reserved.add(String(copy.id))
-    if (Array.isArray(copy.nodes)) copy.nodes = copy.nodes.map((child) => regenSubtreeIds(child, draft, reserved))
+    if (idMap) idMap.set(String(node.id), String(copy.id))
+    if (Array.isArray(copy.nodes)) copy.nodes = copy.nodes.map((child) => regenSubtreeIds(child, draft, reserved, idMap))
     return copy
+  }
+
+  /** 按 idMap 克隆一批数据绑定：只搬运**目标落在本次复制子树内**的绑定，
+   *  targetNodeId 改写为新 id。调用方按来源不同传 草稿现有绑定（复制/批量复制）
+   *  或 剪贴板快照绑定（粘贴）——两者的 id 域分别是"当前文档"与"复制时文档"。 */
+  function cloneBindingsForSubtree(
+    bindings: readonly LowcodeDataBinding[],
+    idMap: ReadonlyMap<string, string>,
+  ): LowcodeDataBinding[] {
+    if (idMap.size === 0) return []
+    const out: LowcodeDataBinding[] = []
+    for (const binding of bindings) {
+      const mapped = idMap.get(String(binding.targetNodeId))
+      if (mapped !== undefined) out.push({ ...binding, targetNodeId: mapped } as LowcodeDataBinding)
+    }
+    return out
   }
 
   /**
@@ -419,24 +439,42 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
   // shallowRef：剪贴板是整体替换语义（无深层响应式需求）；ref 的 UnwrapRef 会把
   // visibleWhen 的 { value } 形状误判为嵌套 Ref 递归解包，产出与 LowcodeComponentNode
   // 不兼容的变体类型（TS2345 的真实根因）。
-  const clipboard = shallowRef<LowcodeComponentNode | null>(null)
+  //
+  // 剪贴板结构 = 节点快照 + **该子树内节点的数据绑定快照**。绑定必须随剪贴板一起走：
+  // 粘贴时子树 id 全量重生成，若不带过来，粘出的副本就是"静默无数据"（渲染为空且无报错）。
+  // 绑定快照的 id 域是**复制时**的文档；粘贴时由 idMap 逐条改写 targetNodeId。
+  interface LowcodeClipboard {
+    node: LowcodeComponentNode
+    bindings: LowcodeDataBinding[]
+  }
+  const clipboard = shallowRef<LowcodeClipboard | null>(null)
 
   /** 复制节点入内部剪贴板（深拷贝快照；跨 loadFromJson/保存保留——Figma 式剪贴板语义）。 */
   function copyNode(nodeId: string): { ok: boolean; message: string; code?: string; params?: Record<string, unknown> } {
     const located = locateNode(nodeId)
     if (!located) return { ok: false, message: '目标节点不存在', code: 'messages.nodeNotFound' }
-    clipboard.value = JSON.parse(JSON.stringify(located.node)) as LowcodeComponentNode
+    // 被复制子树（含嵌套后代）的全部 id：绑定只有 targetNodeId 落在其中才与本次复制相关
+    const subtreeIds = new Set<string>()
+    forEachNodeDeep([located.node], (n) => subtreeIds.add(String(n.id)))
+    clipboard.value = {
+      node: JSON.parse(JSON.stringify(located.node)) as LowcodeComponentNode,
+      bindings: ((page.value?.dataBindings ?? []) as LowcodeDataBinding[])
+        .filter((b) => subtreeIds.has(String(b.targetNodeId)))
+        .map((b) => JSON.parse(JSON.stringify(b)) as LowcodeDataBinding),
+    }
     return { ok: true, message: '已复制', code: 'messages.nodeCopied' }
   }
 
-  /** 副本子树 id 全部重新生成：剪贴板可能来自另一文档，不得与现存 id 冲突。 */
-  function pasteCloneTree(node: LowcodeComponentNode, draft: LowcodePageSchemaV3): LowcodeComponentNode {
-    return regenSubtreeIds(node, draft)
+  /** 副本子树 id 全部重新生成：剪贴板可能来自另一文档，不得与现存 id 冲突。
+   *  `idMap`（源id → 新id）供调用方改写随剪贴板搬运的数据绑定。 */
+  function pasteCloneTree(node: LowcodeComponentNode, draft: LowcodePageSchemaV3, idMap: Map<string, string>): LowcodeComponentNode {
+    return regenSubtreeIds(node, draft, new Set<string>(), idMap)
   }
 
   /**
    * 粘贴剪贴板节点：目标解析与 addNode 同优先级（parentNodeId > regionId > 选中区域 > 首个区域）；
    * beforeNodeId 锚点缺省 = 追加末尾。粘贴后选区接管新副本。剪贴板本体不变（可反复粘贴）。
+   * 随剪贴板搬运的数据绑定按 idMap 改写 targetNodeId——副本有自己的一条绑定，源节点那条不动。
    */
   function pasteNode(
     targetParentId?: string | null,
@@ -446,7 +484,8 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
     if (!page.value) return { ok: false, message: '请先从模板新建页面', code: 'messages.noTemplate' }
     if (!clipboard.value) return { ok: false, message: '剪贴板为空：请先复制节点', code: 'messages.clipboardEmpty' }
     // 收窄落局部 const：ref.value 的属性收窄跨 commit 回调闭包失效（TS2345 的真实根因）
-    const clipboardNode: LowcodeComponentNode = clipboard.value
+    const clipboardEntry: LowcodeClipboard = clipboard.value
+    const clipboardNode: LowcodeComponentNode = clipboardEntry.node
     const resolution = resolveComponent(String(clipboardNode.componentType), clipboardNode.componentVersion)
     if (resolution.status !== 'ok') return { ok: false, message: '剪贴板组件类型未在注册表登记', code: 'messages.clipboardTypeUnregistered' }
     const resolvedRegionId = targetRegionId ?? selectedRegionId.value ?? page.value.regions[0]?.id ?? null
@@ -470,13 +509,17 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
         if (!region) return
         targetArray = region.nodes
       }
-      const pasted = pasteCloneTree(clipboardNode, draft)
+      const idMap = new Map<string, string>()
+      const pasted = pasteCloneTree(clipboardNode, draft, idMap)
       const insertAt = beforeNodeId
         ? targetArray.findIndex((candidate) => String(candidate.id) === beforeNodeId)
         : -1
       if (insertAt >= 0) targetArray.splice(insertAt, 0, pasted)
       else targetArray.push(pasted)
       pastedId = pasted.id
+      // 绑定随剪贴板搬运：targetNodeId 按 idMap 改写为新副本内的 id，否则副本静默无数据
+      const carried = cloneBindingsForSubtree(clipboardEntry.bindings, idMap)
+      if (carried.length > 0) draft.dataBindings = [...((draft.dataBindings ?? []) as LowcodeDataBinding[]), ...carried]
     }, undefined, STEP_LABEL.paste)
     if (pastedId) {
       setPrimarySelection(pastedId)
@@ -519,7 +562,9 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
 
   /** 复制节点：副本紧随原节点之后并**接管选中态**（复制后用户紧接着改文案/拖位是主路径）。
    *  子树 id 全量重生成：容器复制不得把子节点原 id 带进文档（否则与源子树 id 冲突，
-   *  选中/定位/校验全部错乱——2026-10-12 回归修复）。 */
+   *  选中/定位/校验全部错乱——2026-10-12 回归修复）。
+   *  数据绑定随子树搬运并改写 targetNodeId：副本是**独立节点**，源节点那条绑定不能兼祧，
+   *  否则副本渲染为空且不报错（2026-10-14 修复）。 */
   function duplicateNode(nodeId: string): void {
     let duplicatedId = ''
     commit((draft) => {
@@ -535,9 +580,14 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
           seq += 1
         }
         // regenSubtreeIds 已深拷贝并重生成全部子 id；根 id 再覆盖为 -copy 命名（运营可读）
-        const copy = regenSubtreeIds(slot.node, draft)
+        const idMap = new Map<string, string>()
+        const copy = regenSubtreeIds(slot.node, draft, new Set<string>(), idMap)
         copy.id = candidate
+        // 根 id 被 -copy 命名覆盖：idMap 的根条目必须同步改写，否则根级绑定会指到一个已被丢弃的生成 id
+        idMap.set(String(slot.node.id), candidate)
         slot.array.splice(slot.index + 1, 0, copy)
+        const carried = cloneBindingsForSubtree((draft.dataBindings ?? []) as LowcodeDataBinding[], idMap)
+        if (carried.length > 0) draft.dataBindings = [...((draft.dataBindings ?? []) as LowcodeDataBinding[]), ...carried]
         duplicatedId = candidate
         return
       }
@@ -1184,7 +1234,10 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
     return true
   }
 
-  /** 批量复制选中节点：每个副本紧随其源之后；选区接管全部副本。 */
+  /** 批量复制选中节点：每个副本紧随其源之后；选区接管全部副本。
+   *  与 duplicateNode 同口径——数据绑定随子树搬运并改写 targetNodeId。
+   *  同时选中容器与其子节点时，两者各自的副本都会拿到一份绑定（共 2 条），这是正确的：
+   *  确实产生了两个需要数据的节点。 */
   function duplicateSelected(): boolean {
     const ids = [...selectedNodeIds.value]
     if (ids.length === 0) return false
@@ -1201,9 +1254,13 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
           candidate = `${String(slot.node.id)}-copy-${seq}`
           seq += 1
         }
-        const copy = regenSubtreeIds(slot.node, draft)
+        const idMap = new Map<string, string>()
+        const copy = regenSubtreeIds(slot.node, draft, new Set<string>(), idMap)
         copy.id = candidate
+        idMap.set(String(slot.node.id), candidate)
         slot.array.splice(slot.index + 1, 0, copy)
+        const carried = cloneBindingsForSubtree((draft.dataBindings ?? []) as LowcodeDataBinding[], idMap)
+        if (carried.length > 0) draft.dataBindings = [...((draft.dataBindings ?? []) as LowcodeDataBinding[]), ...carried]
         created.push(candidate)
       }
     }, undefined, stepLabel('historySteps.duplicateMany', `复制 ${ids.length} 个节点`, { n: ids.length }))
