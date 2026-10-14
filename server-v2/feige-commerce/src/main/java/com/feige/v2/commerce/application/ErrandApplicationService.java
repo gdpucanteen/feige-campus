@@ -80,6 +80,16 @@ public class ErrandApplicationService {
     static final String ACTION_SETTLEMENT_SUBMIT = "errand.settlement-submit";
     static final String ACTION_SETTLEMENT_RECEIPT = "errand.settlement-receipt";
     static final String ACTION_DEBIT = "errand.rider-debit";
+    /** 退款/扣回命令被资金上下文拒绝（P1-5 方向 1）：订单级留痕，此前 {@code ESCROW_REFUND} 被拒一个字都不留。 */
+    static final String ACTION_REFUND_REJECTED = "errand.refund-rejected";
+    /**
+     * 同上，但**已超出重投窗口**（P1-5 方向 3，消费 {@code settlementRetryWindow}）。
+     *
+     * <p>与 {@link #ACTION_REFUND_REJECTED} 分开记码而不是加一列：审计是"每次真实发生的事件"的记录，
+     * 被拒本身每次都是真事件，重投窗口只是给这条事件加一个"已经很久了"的判词。
+     * 分开记码让运维能用一次审计查询数出"超窗被拒"的量，同时**不改变重投行为**（见 {@code submit}）。
+     */
+    static final String ACTION_REFUND_REJECTED_OVER_WINDOW = "errand.refund-rejected-over-window";
     static final String ACTION_CANCEL = "errand.cancel";
     static final String ACTION_EXPIRE = "errand.expire";
     static final String ACTION_REFUND_APPROVE = "errand.refund-approve";
@@ -1402,6 +1412,28 @@ public class ErrandApplicationService {
         submit(order.refundCommand(ticketId, remaining, time.now(), traceId), supervision, order, traceId);
     }
 
+    /**
+     * 退款 / 违约扣回的投递（P1-5 方向 1 + 方向 3 收口）。
+     *
+     * <p><b>为什么被拒必须逐类留痕</b>：此前只有 {@code RIDER_DEBIT} 写了审计，
+     * {@code ESCROW_REFUND} 被拒是"一个字都不留"——订单停在 {@code REFUND_REQUESTED}，
+     * SETTLEMENT_SUBMIT 扫描按节拍无限重投，而 {@code REJECTED} 是**正常返回**（不抛异常），
+     * 于是 P1-4 那条"失败账 → 退避 → 死信 → 告警"的观测面**永远看不到它**
+     * （那条面只收异常，不收业务拒绝）。结果是一笔被永久拒绝的退款：既没有订单级痕迹，
+     * 也不会进任何读数，全过程只有扫描日志。这正是报告点名的那一处资损盲区。
+     *
+     * <p><b>窗口（{@code settlementRetryWindow}）在这里被接上，且刻意"只改记码、不改行为"</b>：
+     * 以订单自身的事实基准起算（完成单 {@code completedAt}、中止单 {@code cancelledAt}，
+     * 与 {@link #settlementReplayDeadline} 同一个源，避免"扫描一条钟、告警另一条钟"），
+     * 超窗的重投被拒改用 {@link #ACTION_REFUND_REJECTED_OVER_WINDOW}。
+     * 重投**不停**——账户冻结解冻后必须能自行生效，停掉会把一次可自愈的故障变成一张人工工单；
+     * 可见性由记码 + 审计计数提供，而不是由"把单子挪出扫描谓词"提供。
+     *
+     * <p>这与收益侧 {@code submitEarning} 的形状不同并非疏漏：收益有 {@code SETTLEMENT_FAILED}
+     * 这个真实终态可落，退款侧 {@code PaymentState} 没有失败态
+     * （{@code canMoveTo(REFUND_REQUESTED)} 只允许 PAID / REFUNDED_*），
+     * 硬造一个会与自动重投的终局判据分叉。
+     */
     private SettlementSubmission submit(SettlementCommand command, Supervision supervision, ErrandOrder order,
                                         String traceId) {
         SettlementCommandPort.Outcome outcome = settlements.submit(command);
@@ -1409,12 +1441,27 @@ public class ErrandApplicationService {
             publish(EventKind.SETTLEMENT_REQUESTED, order, traceId, new SettlementRequestedPayload(
                     command.businessEventId(), command.kind().name(), command.aggregateId(),
                     command.amount().minor()));
-        } else if (outcome == SettlementCommandPort.Outcome.REJECTED && command.kind()
-                == SettlementCommand.SettlementKind.RIDER_DEBIT) {
+        } else if (outcome == SettlementCommandPort.Outcome.REJECTED) {
             // 违约扣回被拒不影响用户退款：退款命令已独立投递，这里只留下审计事实供人工跟进。
-            audit.record(StateMove.of(ACTION_DEBIT, order, order, supervision, traceId));
+            // 退款被拒同样要留痕——两者共用这一条出口，只有记码不同。
+            String action = command.kind() == SettlementCommand.SettlementKind.RIDER_DEBIT
+                    ? ACTION_DEBIT
+                    : overRetryWindow(order) ? ACTION_REFUND_REJECTED_OVER_WINDOW : ACTION_REFUND_REJECTED;
+            audit.record(StateMove.of(action, order, order, supervision, traceId));
         }
         return new SettlementSubmission(command, outcome);
+    }
+
+    /**
+     * 重投是否已超出 {@code settlementRetryWindow}（P1-5 方向 3）。
+     *
+     * <p>基准取订单自身的完成/中止时刻，与 SETTLEMENT_SUBMIT 扫描的
+     * {@link #settlementReplayDeadline} 同源；两条事实都没有（既非完成也非中止）时返回
+     * {@code false}——判不出来就不给"超窗"这个判词，宁可少报也不虚报。
+     */
+    private boolean overRetryWindow(ErrandOrder order) {
+        Instant base = order.completedAt() != null ? order.completedAt() : order.cancelledAt();
+        return base != null && !time.now().isBefore(base.plus(policy.settlementRetryWindow()));
     }
 
     /**

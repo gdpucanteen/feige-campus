@@ -381,7 +381,10 @@ class ErrandSettlementIdempotencyTest {
         CursorPage<TimeoutTask> due = service.dueTimeouts(TimeoutKind.SETTLEMENT_SUBMIT, new ScanQuery(null, 20));
         assertThat(due.items()).extracting(TimeoutTask::orderId).containsExactly(cancelled.orderId());
 
-        // 重投被拒：订单事实一个字节都不动（不 commit、不写审计），下一轮继续扫到它
+        // 重投被拒：订单事实一个字节都不动（不 commit、不写状态迁移审计），下一轮继续扫到它。
+        // 但**被拒这件事本身要留痕**（P1-5 方向 1）：订单事实不动 ≠ 什么都不记——
+        // 此前只有 RIDER_DEBIT 写审计，退款被拒"一个字都不留"，而 REJECTED 是正常返回、不抛异常
+        // ⇒ 失败账/退避/死信（P1-4）那条观测面只收异常、也看不到它，这笔钱全过程无痕。
         int beforeRejected = settlements.submissionCount(SettlementKind.ESCROW_REFUND);
         ErrandOrder stillPending = service.applyTimeout(due.items().get(0), "t").orElseThrow();
         assertThat(stillPending.orderState()).isEqualTo(ErrandOrderState.CANCELLED);
@@ -390,6 +393,10 @@ class ErrandSettlementIdempotencyTest {
         assertThat(settlements.submissionCount(SettlementKind.ESCROW_REFUND)).isEqualTo(beforeRejected + 1);
         assertThat(audit.withAction("errand.settlement-submit"))
                 .as("重放不改任何事实，因此不写状态迁移审计").isEmpty();
+        assertThat(audit.withAction("errand.refund-rejected"))
+                .as("被拒要留订单级痕迹；此刻仍在重投窗口内，用普通记码")
+                .singleElement()
+                .satisfies(move -> assertThat(move.aggregateId()).isEqualTo(cancelled.orderId()));
 
         // 资金上下文恢复 ⇒ 同一幂等键重投，队列去重，绝不出第二笔
         settlements.allow(refundEventId);
@@ -408,6 +415,65 @@ class ErrandSettlementIdempotencyTest {
         time.advance(Duration.ofMinutes(11));
         assertThat(service.dueTimeouts(TimeoutKind.SETTLEMENT_SUBMIT, new ScanQuery(null, 20)).items())
                 .isEmpty();
+    }
+
+    @Test
+    @DisplayName("P1-5 方向 3：重投超出 settlementRetryWindow 后被拒改记超窗码，但重投不停、仍能自愈")
+    void refundRejectionsPastRetryWindowAreRecordedAsOverWindowWithoutStoppingReplay() {
+        // settlementRetryWindow（夹具里 6h）此前是全仓零消费的旋钮：报告点名的既有漂移。
+        // 接上它的同时必须保住一条：**重投不停**。账户冻结/解冻这类失败会在恢复后自行生效，
+        // 把"超窗"实现成"不再重投"会把一次可自愈的故障永久变成人工工单。
+        // 所以窗口只改审计记码（可见性），不改扫描谓词（行为）。
+        ErrandOrder cancelled = service.cancel(new CancelErrand(TENANT, paid(placed()).orderId(),
+                ErrandCloseKind.USER_CANCEL, null, "临时不寄了", "t"), publisher);
+        PublicId ticket = cancelled.pendingRefundTicket();
+        String refundEventId = cancelled.refundEventId(ticket);
+        settlements.reject(refundEventId);
+
+        // 窗口内：普通记码
+        time.advance(Duration.ofMinutes(11));
+        CursorPage<TimeoutTask> inside = service.dueTimeouts(TimeoutKind.SETTLEMENT_SUBMIT, new ScanQuery(null, 20));
+        assertThat(inside.items()).extracting(TimeoutTask::orderId).containsExactly(cancelled.orderId());
+        service.applyTimeout(inside.items().get(0), "t");
+        assertThat(audit.withAction("errand.refund-rejected")).hasSize(1);
+        assertThat(audit.withAction("errand.refund-rejected-over-window")).isEmpty();
+
+        // 越过窗口（基准取订单自身的取消时刻，与扫描的 settlementReplayDeadline 同源）
+        time.advance(Duration.ofHours(6));
+        CursorPage<TimeoutTask> past = service.dueTimeouts(TimeoutKind.SETTLEMENT_SUBMIT, new ScanQuery(null, 20));
+        assertThat(past.items()).as("超窗不改扫描谓词：这条单仍然被扫到").extracting(TimeoutTask::orderId)
+                .containsExactly(cancelled.orderId());
+        int before = settlements.submissionCount(SettlementKind.ESCROW_REFUND);
+        ErrandOrder replayed = service.applyTimeout(past.items().get(0), "t").orElseThrow();
+        assertThat(settlements.submissionCount(SettlementKind.ESCROW_REFUND)).as("仍然真的重投了")
+                .isEqualTo(before + 1);
+        assertThat(replayed.paymentState()).isEqualTo(PaymentState.REFUND_REQUESTED);
+        assertThat(audit.withAction("errand.refund-rejected-over-window"))
+                .as("超窗后被拒改用独立记码，供运维一次数出存量").singleElement();
+        assertThat(audit.withAction("errand.refund-rejected")).as("窗口内的那条仍在，未被改写").hasSize(1);
+
+        // 资金上下文恢复：超窗之后依然自愈（这是"只改记码、不改行为"的验收点）
+        settlements.allow(refundEventId);
+        service.applyTimeout(past.items().get(0), "t");
+        assertThat(settlements.acceptedOf(SettlementKind.ESCROW_REFUND)).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("P1-5 违约扣回被拒仍记 errand.rider-debit，不被退款记码覆盖")
+    void riderDebitRejectionKeepsItsOwnAuditCode() {
+        // 两种被拒共用 submit(...) 这一条出口，只有记码不同：扣回被拒不影响用户退款（退款命令
+        // 已独立投递），退款被拒则直接关系到用户能不能拿回钱——两者的运维跟进路径完全不同，
+        // 合并成一个码会让"退款被拒"的量被扣回噪声淹没。
+        ErrandOrder accepted = accept(paid(placed()));
+        settlements.reject(accepted.riderDebitEventId());
+        service.declareRiderDefault(new DeclareRiderDefault(TENANT, accepted.orderId(),
+                "TICKET-BREACH-REJ", "骑手爽约", "t"), admin);
+
+        assertThat(audit.withAction("errand.rider-debit")).as("扣回被拒记自己的码").singleElement();
+        assertThat(audit.withAction("errand.refund-rejected")).as("退款那笔被受理，不该记成被拒").isEmpty();
+        assertThat(audit.withAction("errand.refund-rejected-over-window")).isEmpty();
+        assertThat(settlements.acceptedOf(SettlementKind.ESCROW_REFUND)).hasSize(1);
+        assertThat(settlements.acceptedOf(SettlementKind.RIDER_DEBIT)).isEmpty();
     }
 
     @Test
