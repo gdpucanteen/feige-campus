@@ -646,6 +646,85 @@ describe('useLowcodeDocument · 数据绑定条数配额（契约 MAX_DATA_BINDI
 })
 
 /**
+ * 嵌套深度上限（契约 `MAX_NODE_DEPTH`，随 3.1 容器一并引入）。
+ * 为什么钉这条：契约的判据是 `if (node.nodes !== undefined) { ... else if (depth >= MAX_NODE_DEPTH) }`
+ * ——**只要节点带 `nodes` 键**（空数组也照判）就受 `depth < 4` 约束，等于"容器最深第 3 层、
+ * 第 4 层只能是叶子"。编辑器此前不知道深度：往第 3 层容器里再加容器会返回 `messages.inserted`
+ * （"已插入"）并留下一条 `NODE_DEPTH_EXCEEDED`，即动作谎称成功、文档在保存时才被拒（与 §四十四 同族）。
+ */
+describe('useLowcodeDocument · 嵌套深度上限（契约 MAX_NODE_DEPTH）', () => {
+  const totalNodes = (editor: ReturnType<typeof freshEditor>): number => {
+    const count = (nodes: Array<{ nodes?: unknown }>): number =>
+      nodes.reduce((n, node) => n + 1 + (Array.isArray(node.nodes) ? count(node.nodes as Array<{ nodes?: unknown }>) : 0), 0)
+    return (editor.page.value?.regions ?? []).reduce((n, region) => n + count(region.nodes as Array<{ nodes?: unknown }>), 0)
+  }
+  const depthErrors = (editor: ReturnType<typeof freshEditor>): number =>
+    editor.validationReport.value.errors.filter((i) => i.code === 'NODE_DEPTH_EXCEEDED').length
+
+  it('addNode：容器最深第 3 层、叶子可到第 4 层；越深被拒且文档不增节点', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+
+    expect(editor.addNode('container').ok).toBe(true)
+    const lv1 = editor.selectedNodeId.value!
+    expect(editor.addNode('container', null, null, lv1).ok).toBe(true)
+    const lv2 = editor.selectedNodeId.value!
+    // 第 3 层容器：合法
+    expect(editor.addNode('container', null, null, lv2).ok).toBe(true)
+    const lv3 = editor.selectedNodeId.value!
+
+    const before = totalNodes(editor)
+    // 第 4 层容器（会带 nodes: []）：拒绝
+    const fourthContainer = editor.addNode('container', null, null, lv3)
+    expect(fourthContainer.ok).toBe(false)
+    expect(fourthContainer.code).toBe('validationMsgs.nodeDepthMax')
+    expect(fourthContainer.params).toEqual({ max: LOWCODE_SCHEMA_LIMITS.MAX_NODE_DEPTH })
+    expect(totalNodes(editor)).toBe(before) // 被拒即不落进文档
+
+    // 第 4 层叶子（data-list 不带 children）：合法
+    expect(editor.addNode('data-list', null, null, lv3).ok).toBe(true)
+    const leaf = editor.selectedNodeId.value!
+    // 第 5 层：拒绝
+    const fifth = editor.addNode('data-list', null, null, leaf)
+    expect(fifth.ok).toBe(false)
+    expect(fifth.code).toBe('validationMsgs.nodeDepthMax')
+
+    // 全程没有任何一次操作把文档推成非法
+    expect(depthErrors(editor)).toBe(0)
+  })
+
+  it('moveNodeTo：深子树拖进深容器被拒（不产生过深结构），浅子树照常可移', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+
+    // 源：A(1) > B(2) > leaf(3)，A 的子树含 2 层容器
+    editor.addNode('container')
+    const a = editor.selectedNodeId.value!
+    editor.addNode('container', null, null, a)
+    const b = editor.selectedNodeId.value!
+    editor.addNode('data-list', null, null, b)
+    const leaf = editor.selectedNodeId.value!
+    // 目标：X(1) > Y(2)
+    editor.addNode('container')
+    const x = editor.selectedNodeId.value!
+    editor.addNode('container', null, null, x)
+    const y = editor.selectedNodeId.value!
+
+    // A 落到 Y 下 => 容器层 2+2=4 > 3 ⇒ 拒绝；A 保持在顶层原位
+    expect(editor.moveNodeTo(a, y, null)).toBe(false)
+    expect(editor.page.value!.regions.some((r) => r.nodes.some((n) => String(n.id) === a))).toBe(true)
+
+    // 叶子落到 Y 下 => 0+2 ≤ 3 ⇒ 允许
+    expect(editor.moveNodeTo(leaf, y, null)).toBe(true)
+    const yNode = editor.page.value!.regions.flatMap((r) => r.nodes).find((n) => String(n.id) === x)!
+    const yContainer = (yNode.nodes as Array<{ id: string; nodes?: unknown }>).find((n) => String(n.id) === y)!
+    expect((yContainer.nodes as Array<{ id: string }>).some((n) => String(n.id) === leaf)).toBe(true)
+
+    expect(depthErrors(editor)).toBe(0)
+  })
+})
+
+/**
  * 数据绑定随复制/粘贴搬运。
  * 为什么钉这条：副本子树 id 全量重生成，而绑定按 targetNodeId 指向节点。
  * 若复制/粘贴不带绑定，副本既不报错也不渲染数据（静默失效）；若带绑定但 id 不改写，

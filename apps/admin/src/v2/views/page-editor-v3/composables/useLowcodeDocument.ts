@@ -154,6 +154,46 @@ function findNodeSlot(nodes: LowcodeComponentNode[], nodeId: string): NodeSlot |
   return null
 }
 
+/** 节点在页面树中的层数：**区域直属节点为第 1 层**，容器子节点逐层 +1。
+ *  与契约 `checkNode(node, depth, ...)` 的 depth 同口径（`page-schema-v3.ts` 的 `MAX_NODE_DEPTH` 判据）。
+ *  层级上限（4 层）是 3.1 嵌套容器一并引入的约束：编辑器若不知道深度，就能造出第 5 层
+ *  ——动作返回 `messages.inserted`（"已插入"）而文档在保存时被契约拒绝。 */
+function depthOfNode(regions: LowcodePageSchemaV3['regions'], nodeId: string): number | null {
+  const walk = (nodes: readonly LowcodeComponentNode[], depth: number): number | null => {
+    for (const node of nodes) {
+      if (String(node.id) === nodeId) return depth
+      const children = node.nodes
+      if (Array.isArray(children)) {
+        const found = walk(children, depth + 1)
+        if (found !== null) return found
+      }
+    }
+    return null
+  }
+  for (const region of regions) {
+    const found = walk(region.nodes ?? [], 1)
+    if (found !== null) return found
+  }
+  return null
+}
+
+/** 子树内"**携带 children 的节点**"的最大相对层数（以传入节点自身为第 1 层）；无 children 的叶子贡献 0。
+ *
+ *  为什么不是"子树高度"：契约的判据是 `if (node.nodes !== undefined) { ... else if (depth >= MAX_NODE_DEPTH) }`
+ *  （`page-schema-v3.ts:541-545`）——**只要 `nodes` 键存在**（哪怕是空数组）就受 `depth < MAX_NODE_DEPTH` 约束。
+ *  ⇒ 容器（含新建的空容器，`nodes: []`）最深只能落在第 3 层，第 4 层只允许**不带 `nodes` 的叶子**。
+ *  移动整棵子树时用本函数算落点后的最深"容器层"。 */
+function deepestContainerRelativeDepth(node: LowcodeComponentNode): number {
+  const children = node.nodes
+  let deepest = children !== undefined ? 1 : 0
+  if (Array.isArray(children)) {
+    for (const child of children) {
+      deepest = Math.max(deepest, 1 + deepestContainerRelativeDepth(child))
+    }
+  }
+  return deepest
+}
+
 /** 携带**直接父级 id** 的节点定位：多选对齐/分布需要"同父"判定，仅靠 parentArray 引用不够。 */
 interface LocatedNode {
   node: LowcodeComponentNode
@@ -393,6 +433,24 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
     if (resolution.status !== 'ok') return { ok: false, message: `组件 ${componentType} 不在注册表或版本不兼容`, code: 'messages.unregistered', params: { type: componentType } }
     const targetRegionId = regionId ?? selectedRegionId.value ?? page.value.regions[0]?.id ?? null
     if (!targetRegionId && !parentNodeId) return { ok: false, message: '没有可插入的区域', code: 'messages.noRegion' }
+    // 嵌套深度上限（契约 MAX_NODE_DEPTH=4；区域直属为第 1 层）：新节点落在父容器下一层。
+    // 契约对"带 nodes 键的节点"要求 `depth < MAX_NODE_DEPTH`（空数组也照判）⇒
+    // 新节点若是容器（addNode 会带 `nodes: []`）只能落到第 3 层，叶子可到第 4 层。
+    // 无此判据时动作返回 messages.inserted（"已插入"）而文档已被契约判 NODE_DEPTH_EXCEEDED
+    // ——与 §四十四 同族：动作谎称成功、合同不接受。复用契约键 validationMsgs.nodeDepthMax（四语言已有抄本）。
+    if (parentNodeId) {
+      const parentDepth = depthOfNode(page.value.regions, parentNodeId)
+      if (parentDepth !== null) {
+        const nextDepth = parentDepth + 1
+        const carriesChildren = resolution.manifest.supportsChildren === true
+        const allowed = carriesChildren
+          ? LOWCODE_SCHEMA_LIMITS.MAX_NODE_DEPTH - 1
+          : LOWCODE_SCHEMA_LIMITS.MAX_NODE_DEPTH
+        if (nextDepth > allowed) {
+          return { ok: false, message: `容器嵌套最多 ${LOWCODE_SCHEMA_LIMITS.MAX_NODE_DEPTH} 层`, code: 'validationMsgs.nodeDepthMax', params: { max: LOWCODE_SCHEMA_LIMITS.MAX_NODE_DEPTH } }
+        }
+      }
+    }
     let createdId = ''
     commit((draft) => {
       let targetArray: LowcodeComponentNode[] | null = null
@@ -644,6 +702,15 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
           (child) => String(child.id) === targetId || inSubtree(child),
         )
       if (inSubtree(source.node)) return false
+      // 移动会改变整棵子树的层数：目标容器深度 + 子树内最深"容器层"不得越过 MAX_NODE_DEPTH - 1
+      // （契约对带 nodes 键的节点要求 depth < MAX_NODE_DEPTH；空容器也算）。
+      // 与 addNode 的深度守卫同源；无此判据则可把深子树拖进深容器造出过深结构，
+      // 视图层只会说"该目标位置不可用"，而真正原因是深度超限（契约 NODE_DEPTH_EXCEEDED）。
+      const targetDepth = depthOfNode(page.value.regions, targetId)
+      if (targetDepth !== null
+        && targetDepth + deepestContainerRelativeDepth(source.node) > LOWCODE_SCHEMA_LIMITS.MAX_NODE_DEPTH - 1) {
+        return false
+      }
     }
 
     const sameArray = source.parentArray === targetArray
