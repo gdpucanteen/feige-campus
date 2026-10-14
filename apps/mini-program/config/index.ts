@@ -93,13 +93,16 @@ export default defineConfig(async (merge) => {
         // index.html —— 200 但内容不是 manifest，PWA 静默不可安装。
         // 2026-10-15 实机点测抓到，故再 copy 一份进 dist 根。
         { from: 'src/manifest.webmanifest', to: 'dist/manifest.webmanifest' },
-        // tabBar 图标：app.config.ts 的 iconPath 是**运行期字符串**（/assets/tab/x.png），
-        // webpack 无法静态分析 ⇒ dist 下 0 个 png。而 mini-h5.conf 的
-        // `location /assets/tab/ { alias .../static/images/assets/tab/ }` 指向这个空目录
-        // ⇒ 真 404（2026-10-15 实机点测确认，非 MSYS 路径转换假象）。
-        // 旧注释称"修复在部署侧、这里不再 copy"是错的：alias 的目标目录 webpack 从不产出。
-        // 此处显式 copy 到 alias 指向的位置，与部署侧两边对齐。
-        { from: 'src/assets/tab', to: 'dist/static/images/assets/tab' },
+        // ── 订正（2026-10-15 晚）：此处曾加过一条 src/assets/tab → dist 拷贝并宣称
+        // "/assets/tab/*.png 真 404"。复核为**假前提**，已移除该拷贝：
+        // ① app.config.ts 的 tabBar.list 没有 iconPath 字段（custom=true 自定义底栏）；
+        // ② H5 底栏（app.ts DEFAULT_NAV）与 weapp 底栏（custom-tab-bar/index.js）都用
+        //    内联 SVG data URI（ICON_PATHS），运行期零 png 请求；
+        // ③ 构建产物 grep "assets/tab" 0 命中；admin 侧也无导航配置写入方；
+        // ④ src/assets/tab/ 的 6 个 png 是 44b03455（iconPath 时代）的遗留死资产。
+        // 当时"抓到 404"是自造探针路径（其中 feed.png 在 src 里从未存在）。
+        // mini-h5.conf 的 location /assets/tab/ alias 同代遗留，块保留（清零风险），
+        // 注释已订正；png 不进 dist——无人请求，不替幻觉需求发货。
       ],
       options: {},
     },
