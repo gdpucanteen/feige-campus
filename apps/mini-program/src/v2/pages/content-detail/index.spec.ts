@@ -5,7 +5,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
-import { V2ApiError } from '../../services/api/client'
+import { NetworkError, V2ApiError } from '../../services/api/client'
 import { resetReactionKindSettings } from '../shared/reaction-kinds'
 
 const { taro, identity, contentApi } = vi.hoisted(() => ({
@@ -373,6 +373,91 @@ describe('v2 内容详情页', () => {
     vm.replySheetVisible = true
     await flushPromises()
     expect(wrapper.find('.v2-detail__composer-remedy').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('F3 §5.3 验收：评论写入超时后安全重试——同载荷复用幂等键、改载荷换键、成功即释放', async () => {
+    // 验收原文：「评论写入超时后安全重试，不出现双评论或错误计数」。
+    // 幂等键的三个不变量缺一不可：少一个就是"重试变成第二条"或"改完再发被当成重放被吞"。
+    contentApi.getContent.mockResolvedValue(content())
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      commentDraft: string
+      commentError: string
+      comments: Array<{ id: string }>
+      content: { stats?: { commentCount?: number } } | null
+      submitComment: () => Promise<void>
+    }
+    const keyOf = (index: number): string =>
+      (contentApi.createComment.mock.calls[index] as unknown as [string, unknown, { idempotencyKey: string }])[2].idempotencyKey
+
+    // ① 超时：没写成就是没写成——报网络原因，且草稿不被清（用户还得能原样重试）
+    contentApi.createComment.mockRejectedValueOnce(new NetworkError('request:fail timeout'))
+    vm.commentDraft = '甲'
+    await vm.submitComment()
+    expect(vm.commentError).toBe('网络不稳定，请检查网络后重试')
+    expect(vm.commentDraft).toBe('甲')
+    // 计数不动 = 「不出现错误计数」（乐观 +1 后再回滚也属于这里，但根本不该乐观）
+    expect(vm.comments).toHaveLength(0)
+    expect(vm.content?.stats?.commentCount).toBe(1)
+
+    // ② 失败后**改载荷**再发：旧键此时仍握在手里，必须换新键——否则新内容被吸进旧请求的结果
+    contentApi.createComment.mockRejectedValueOnce(new NetworkError('request:fail timeout'))
+    vm.commentDraft = '乙'
+    await vm.submitComment()
+    expect(keyOf(1)).not.toBe(keyOf(0))
+    expect(vm.content?.stats?.commentCount).toBe(1)
+
+    // ③ 原样重试（同一把键仍在手）：必须复用——服务端按首次结果重放，绝不会变出第二条
+    contentApi.createComment.mockResolvedValueOnce(comment('cm-1', '乙'))
+    await vm.submitComment()
+    expect(contentApi.createComment).toHaveBeenCalledTimes(3)
+    expect(keyOf(2)).toBe(keyOf(1))
+    expect(vm.comments.map((item) => item.id)).toEqual(['cm-1'])
+    expect(vm.content?.stats?.commentCount).toBe(2)
+
+    // ④ 成功即释放：把同一句话再发一次是**新的一条**，不能被上一轮的键吞掉
+    contentApi.createComment.mockResolvedValueOnce(comment('cm-2', '乙'))
+    vm.commentDraft = '乙'
+    await vm.submitComment()
+    expect(keyOf(3)).not.toBe(keyOf(2))
+    expect(vm.comments.map((item) => item.id)).toEqual(['cm-2', 'cm-1'])
+    wrapper.unmount()
+  })
+
+  it('F3 §5.3 验收：回复写入超时后同口径（楼中楼是第二对键/快照，只修一处会漏）', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments.mockResolvedValue({ items: [comment('cm-1', '第一条')], nextCursor: null, hasMore: false })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      comments: Array<{ id: string }>
+      replyDraft: string
+      replyError: string
+      beginReply: (comment: { id: string; author?: { handle?: string } }) => void
+      submitReply: () => Promise<void>
+    }
+    const keyOf = (index: number): string =>
+      (contentApi.replyToComment.mock.calls[index] as unknown as [string, unknown, { idempotencyKey: string }])[2].idempotencyKey
+    vm.beginReply(vm.comments[0])
+    vm.replyDraft = '回复甲'
+    contentApi.replyToComment.mockRejectedValueOnce(new NetworkError('request:fail timeout'))
+    await vm.submitReply()
+    expect(vm.replyError).toBe('网络不稳定，请检查网络后重试')
+    expect(vm.replyDraft).toBe('回复甲')
+
+    // 失败后改内容：旧键仍在手 → 必须换键（与主评论同一条不变量，第二对键/快照也要成立）
+    contentApi.replyToComment.mockRejectedValueOnce(new NetworkError('request:fail timeout'))
+    vm.replyDraft = '回复乙'
+    await vm.submitReply()
+    expect(keyOf(1)).not.toBe(keyOf(0))
+
+    // 原样重试：复用同一把键
+    contentApi.replyToComment.mockResolvedValueOnce(comment('cm-r1', '回复乙'))
+    await vm.submitReply()
+    expect(contentApi.replyToComment).toHaveBeenCalledTimes(3)
+    expect(keyOf(2)).toBe(keyOf(1))
+    // 失败不该把错误留在界面上（成功后清）
+    expect(vm.replyError).toBe('')
     wrapper.unmount()
   })
 
