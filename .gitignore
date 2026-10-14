@@ -70,6 +70,11 @@ apps/mini-program/assets/
 # === Build ===
 build/
 **/build/
+# 例外：mini-program 的构建配置 spec 目录是**源文件**（manifest/client-version/h5-routes
+# 三个 spec），被上面的 **/build/ 误伤——2026-10-15 发现它们从未入库（git ls-files 为空），
+# 即 P3-4 manifest / P3-5 h5-routes 的守卫只在本地工作区存在，CI 与全新克隆永远跑不到。
+# 注意：negation 必须精确到目录本身（父目录被忽略时无法重新包含文件）。
+!apps/mini-program/src/build/
 out/
 *.tar.gz
 *.zip
