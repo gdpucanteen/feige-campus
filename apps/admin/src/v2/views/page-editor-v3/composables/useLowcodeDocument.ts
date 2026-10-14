@@ -1003,6 +1003,15 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
     if (fieldMapping.length > LOWCODE_SCHEMA_LIMITS.MAX_FIELD_MAPPINGS) {
       return { ok: false, message: `字段映射最多 ${LOWCODE_SCHEMA_LIMITS.MAX_FIELD_MAPPINGS} 条`, code: 'messages.bindingTooManyMappings', params: { max: LOWCODE_SCHEMA_LIMITS.MAX_FIELD_MAPPINGS } }
     }
+    // 全页绑定条数配额：契约按 `dataBindings.length > MAX_DATA_BINDINGS` 判定（32 条合法），
+    // 编辑器此前只在 fieldMapping 上做了配额预检 ⇒ 可建到第 33 条，**保存时才**被契约拒绝
+    // （"编辑器收下了合同不接受的状态"，与 §四十一 同族的能力/契约不一致）。
+    // 判据用 `existing === undefined`：更新已有目标不增加条数，不应受配额限制；
+    // 用 `>=`：已有 32 条时再新增第 33 条必然越界。
+    // 复用契约的 `validationMsgs.dataBindingsMax`（四语言已有抄本）⇒ 与校验器文案同键，不漂移、不新增 i18n 键。
+    if (existing === undefined && (page.value.dataBindings ?? []).length >= LOWCODE_SCHEMA_LIMITS.MAX_DATA_BINDINGS) {
+      return { ok: false, message: `全页数据绑定最多 ${LOWCODE_SCHEMA_LIMITS.MAX_DATA_BINDINGS} 条`, code: 'validationMsgs.dataBindingsMax', params: { max: LOWCODE_SCHEMA_LIMITS.MAX_DATA_BINDINGS } }
+    }
     for (const mapping of fieldMapping) {
       if (!registration.fields.some((f) => String(mapping.from) === f.name || String(mapping.from).startsWith(`${f.name}.`))) {
         return { ok: false, message: `字段 "${String(mapping.from)}" 不在数据源 ${sourceId} 白名单内`, code: 'messages.bindingFieldForbidden', params: { field: String(mapping.from), source: sourceId } }

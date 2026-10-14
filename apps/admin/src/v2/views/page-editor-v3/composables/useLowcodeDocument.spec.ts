@@ -9,6 +9,7 @@ import {
   instantiateTemplate,
   LowcodeTemplateNotFoundError,
 } from '../../../../../../../packages/api-contract/src/lowcode/templates'
+import { LOWCODE_SCHEMA_LIMITS } from '../../../../../../../packages/api-contract/src/lowcode/page-schema-v3'
 
 function freshEditor() {
   return useLowcodeDocument()
@@ -592,6 +593,55 @@ describe('useLowcodeDocument · 事件与动作编排', () => {
     expect(editor.validationReport.value.errors.every((i) => i.code !== 'DATA_BINDING_TARGET_UNKNOWN')).toBe(true)
     editor.undo()
     expect(editor.pageDataBindings.value).toHaveLength(2)
+  })
+})
+
+/**
+ * 全页数据绑定条数配额（契约 `MAX_DATA_BINDINGS`）。
+ * 为什么钉这条：契约按 `dataBindings.length > MAX_DATA_BINDINGS` 判定（32 条合法），
+ * 编辑器此前只在字段映射上做了配额预检 ⇒ 用户可建到第 33 条："操作成功"却让文档在
+ * 保存时被契约拒绝——编辑器收下了合同不接受的状态（与 §四十一 同族）。
+ * 判据必须区分"新增目标"与"更新已有目标"：后者不增加条数，不受配额限制。
+ */
+describe('useLowcodeDocument · 数据绑定条数配额（契约 MAX_DATA_BINDINGS）', () => {
+  it('满配额时拒绝新增目标；更新已有目标不受限；释放一条后可再新增', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    // 模板自带 1 条（activity-list ← ds-activity-list）
+    expect(editor.pageDataBindings.value).toHaveLength(1)
+
+    const limit = LOWCODE_SCHEMA_LIMITS.MAX_DATA_BINDINGS
+    // 造 limit 个可绑定节点（data-list 声明了 dataBindingSchema）
+    const ids: string[] = []
+    for (let i = 0; i < limit; i += 1) {
+      expect(editor.addNode('data-list').ok).toBe(true)
+      ids.push(editor.selectedNodeId.value!)
+    }
+    // 再绑 limit-1 条，凑满配额（模板 1 + 新增 limit-1 = limit）
+    for (let i = 0; i < limit - 1; i += 1) {
+      expect(editor.upsertDataBinding(ids[i], 'ds-activity-list', [{ from: 'items', to: 'props.items' }]).ok).toBe(true)
+    }
+    expect(editor.pageDataBindings.value).toHaveLength(limit)
+
+    // 第 limit+1 条：目标是新节点 ⇒ 拒绝，且不落进文档
+    const overflow = editor.upsertDataBinding(ids[limit - 1], 'ds-activity-list', [{ from: 'items', to: 'props.items' }])
+    expect(overflow.ok).toBe(false)
+    expect(overflow.code).toBe('validationMsgs.dataBindingsMax')
+    expect(overflow.params).toEqual({ max: limit })
+    expect(editor.pageDataBindings.value).toHaveLength(limit)
+
+    // 更新已有目标（条数不变）：映射确有变化（1 项 → 2 项）⇒ 仍允许
+    const update = editor.upsertDataBinding(ids[0], 'ds-activity-list', [
+      { from: 'items', to: 'props.items' },
+      { from: 'id', to: 'props.items' },
+    ])
+    expect(update.ok).toBe(true)
+    expect(editor.pageDataBindings.value).toHaveLength(limit)
+
+    // 释放一条后即可再新增
+    expect(editor.removeDataBinding(ids[0]).ok).toBe(true)
+    expect(editor.upsertDataBinding(ids[limit - 1], 'ds-activity-list', [{ from: 'items', to: 'props.items' }]).ok).toBe(true)
+    expect(editor.pageDataBindings.value).toHaveLength(limit)
   })
 })
 
