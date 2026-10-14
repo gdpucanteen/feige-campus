@@ -47,10 +47,10 @@
  *   node scripts/check-registry-raw-render.mjs        # 退出码 0/1
  */
 
-import { join, relative, resolve } from 'path'
-import { readdirSync, statSync, readFileSync, existsSync } from 'fs'
-import { fileURLToPath } from 'url'
-import { dirname } from 'path'
+import { join, relative, resolve } from 'node:path'
+import { readdirSync, statSync, readFileSync, existsSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { dirname } from 'node:path'
 import { blocks } from './check-hardcoded-ui-text.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))

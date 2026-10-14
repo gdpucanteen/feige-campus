@@ -298,6 +298,23 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # 前端 Bug 防御门禁（BUG-1~6）排在 api:generate/type-check/test **之前**：它们只要 node 与
+      # 源码树，秒级可跑；放在后面就会被上游失败吞掉——而"硬编码文案有没有净增""渲染位有没有直出
+      # 注册表原文"恰是排障时最想先拿到的读数（同 v2-purity 把读数判据排在 SpotBugs 之前的理由）。
+      # BUG-4 是**基线棘轮**（`scripts/bug4-baseline.json`，ui=166/9 文件，2026-10-14 于 HEAD 归档重录）：
+      # 拦的是"净增"，存量文案已记档。回潮先按 code 归属（在途 vs 已落地），已落地的要么 i18n 化、
+      # 要么显式重录基线并在报告里记档，不许静默放行。基线须与**提交树**一致：棘轮把"基线有、扫描无"
+      # 的文件判为失效 ⇒ 不许把尚未提交的文件计进基线（否则合并后 CI 立刻红）。
+      - name: 硬编码用户可见文案棘轮（BUG-4：基线内不得净增）
+        run: node scripts/check-hardcoded-ui-text.mjs
+      - name: 注册表原文直渲（BUG-6：渲染位不得直出 componentType/actionType/.displayName/.description）
+        run: node scripts/check-registry-raw-render.mjs
+      - name: 前端 Bug 防御汇总（BUG-1~6：PropType 覆盖 / XSS sanitize / CSS t() / Number() 转换等）
+        run: node scripts/check-frontend-bugs.mjs
+      - name: 上述两条门禁的判别力自证（坏样本必须被检出，真阳性/假阳性/棘轮语义逐条断言）
+        run: |
+          node scripts/__tests__/hardcoded-ui-text.spec.mjs
+          node scripts/__tests__/registry-raw-render.spec.mjs
       - run: pnpm api:generate
       - run: pnpm type-check
       - run: pnpm test
@@ -328,6 +345,8 @@ jobs:
           node scripts/v2/check-sql-shape.mjs > audit-evidence/ci/sql-shape.log 2>&1 || true
           node scripts/v2/check-v2-migrations.mjs > audit-evidence/ci/v2-migrations.log 2>&1 || true
           node scripts/v2/check-baseline-table.mjs > audit-evidence/ci/baseline-table.log 2>&1 || true
+          node scripts/check-hardcoded-ui-text.mjs > audit-evidence/ci/hardcoded-ui-text.log 2>&1 || true
+          node scripts/check-registry-raw-render.mjs > audit-evidence/ci/registry-raw-render.log 2>&1 || true
       - uses: actions/upload-artifact@v4
         with:
           name: v2-gate-evidence

@@ -34,10 +34,10 @@
  *   node scripts/check-hardcoded-ui-text.mjs --update-baseline
  */
 
-import { readFileSync, readdirSync, statSync, writeFileSync } from 'fs'
-import { join, extname, relative, resolve } from 'path'
-import { fileURLToPath } from 'url'
-import { dirname } from 'path'
+import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { join, extname, relative, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { dirname } from 'node:path'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 export const DEFAULT_BASELINE = join(__dirname, 'bug4-baseline.json')

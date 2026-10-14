@@ -29,10 +29,10 @@
  *     覆盖由 registry-descs.spec.ts 承担），理由见该门禁文件头。
  */
 
-import { readFileSync, readdirSync, existsSync } from 'fs'
-import { join, relative } from 'path'
-import { fileURLToPath } from 'url'
-import { dirname } from 'path'
+import { readFileSync, readdirSync, existsSync } from 'node:fs'
+import { join, relative } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { dirname } from 'node:path'
 import { summarize, walkDir, findRegressions, DEFAULT_BASELINE } from './check-hardcoded-ui-text.mjs'
 import { scanTree } from './check-registry-raw-render.mjs'
 
