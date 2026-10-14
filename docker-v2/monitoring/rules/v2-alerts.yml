@@ -419,3 +419,48 @@ groups:
           runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
           summary: "{{ $value }} 条内容进入人工审核已超过 4 小时仍未出结论"
           description: "管理端运营概况的\"已超时\"队列逐条处置（点条目深链直达该帖）；本读数按整表跨租户聚合，租户维度走 SQL 对账，不在 label 里。"
+
+  - name: feige-v2-commerce-anomalies
+    rules:
+      # 跑腿异常路径（P2-13）。本组之前跑腿专属告警 0 条：P1-4 的超时任务永久失败、
+      # P1-5 的退款失败终结、收货码被暴力尝试锁定三件事在生产里全部只落日志。
+      # 发射点：CommerceAnomalyGauges（每 15s 整表刷新一次，跨租户），四条读数各自独立失败。
+      #
+      # DISPUTED / POST_COMPLETION_DISPUTE 的唯一出口是人工裁决，不会自愈，所以判据是
+      # "有没有一条已经卡住"而不是"卡够多了再喊"。for: 30m = 一次排班交接之内先看到。
+      - alert: V2ErrandOrdersDisputed
+        expr: sum(feige_v2_errand_disputed_orders) > 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
+          summary: "{{ $value }} 个跑腿订单停在未裁决异议态（自动完结被阻断）"
+          description: "这批订单用户已付款、骑手可能已交付，唯一出口是人工裁决；读数不减即说明裁决入口没被走通（P0-2）。按 order_state IN ('DISPUTED','POST_COMPLETION_DISPUTE') 取订单号逐条处置。本读数整表跨租户聚合，租户维度走 SQL 对账，不在 label 里。"
+
+      # 4 位收货码的暴力面是 10^4；V37 的 attempts/max_attempts 一到上限就 locked_until。
+      # 正常用户不会把自己锁住 ⇒ 命中即有人在穷举（或客户端死循环重试）。安全信号，
+      # 迟一分钟与迟五分钟没有区别，但漏报一次等于这条防线不存在，所以窗长只盖两轮刷新。
+      - alert: V2ErrandReceiptCodeLocked
+        expr: sum(feige_v2_errand_receipt_locked_orders) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
+          summary: "{{ $value }} 个跑腿订单的收货码处于锁定窗口内"
+          description: "取 errand_receipt_code 中 locked_until > now 的 order_id 做关联排查，先分清安全事件与客户端重试；锁定期到点自动解除，不要手工清 locked_until 消警。"
+
+      # 进 DEAD_LETTER 意味着同一单据已连续失败 max-attempts（默认 8）次 —— 那是确定性失败
+      # 而不是抖动，再等只会让僵尸多占几十轮页配额。for: 30m 落在死信后的 6 小时重放间隔之内：
+      # 让人在"下次重放之前"看到它，且期间计数器不再变，一次抖动不会刷出多条。
+      # 这是唯一的死信告警面：P1-4 之前同一件事只有一行日志。
+      - alert: V2TimeoutFailureDeadLetter
+        expr: sum(feige_v2_timeout_failure_backlog{state="DEAD_LETTER"}) > 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
+          summary: "{{ $value }} 条超时任务已转入死信（仍按 6 小时低频重放）"
+          description: "查 commerce_timeout_failure WHERE state='DEAD_LETTER'：last_error_class/last_error_code/first_failed_at 三列给出原因与'坏了多久'。aggregate_type=errand_order 且 timeout_kind=SETTLEMENT_SUBMIT 即跑腿退款/结算失败终结的那一部分。先判因再决定人工介入；不要删行消警——删行会让它回到 RETRY 重新数 8 次。"

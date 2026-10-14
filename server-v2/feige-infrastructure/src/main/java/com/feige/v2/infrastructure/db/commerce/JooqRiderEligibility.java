@@ -173,7 +173,7 @@ public final class JooqRiderEligibility implements RiderEligibilityPort {
 
     /**
      * 订单外的"我现在能不能接单"。判据与 {@link #evaluate(Request)} 同源同序（档案存在且已审批 →
-     * 停用期 → 归属租户 → 服务时段 → 当日配额），只是没有目标订单，因此：
+     * 停用期 → 归属租户 → 在线开关（P2-27）→ 服务时段 → 当日配额），只是没有目标订单，因此：
      * <ul>
      *   <li>不判 {@code TIER_TOO_LOW}——"等级够不够"必须有"要多少级"的那一单才成立；</li>
      *   <li>不判 {@code DISTANCE_EXCEEDED}——{@link RiderStanding} 的构造期直接把这条禁掉，

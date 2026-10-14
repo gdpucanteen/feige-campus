@@ -16,9 +16,12 @@ import com.feige.v2.commerce.domain.errand.ErrandOrder;
 import com.feige.v2.commerce.domain.trade.SecondhandOrder;
 import com.feige.v2.commerce.port.SettlementCommandPort.Outcome;
 import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.identity.port.AuditTrailPort;
 import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
+import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.platform.operation.AdminAuditService;
 import com.feige.v2.platform.schedule.ScheduleApplicationService;
 import com.feige.v2.platform.schedule.ScheduleApplicationService.ImportRow;
@@ -51,6 +54,9 @@ import org.springframework.web.bind.annotation.RestController;
  * （契约 {@code AdminActionReceipt.auditLogId} 必填）与审计行同一时刻的 {@code occurredAt}：
  * 回执里那个"动作发生时刻"取审计行的时间戳，而不是订单创建时间——订单 createdAt 与"管理员按下
  * 强制退款"没有任何关系，拿它顶替就是一条查得回来却对不上的假事实。
+ *
+ * <p><b>P3-32</b>：被领域拒绝的那次尝试也落一行 {@code DENIED}（见 {@link #actOnOrder}），
+ * 与成功收据同表同形——"成功有痕迹、失败没痕迹"会让"反复撞状态机"这种滥用信号只剩访问日志可查。
  */
 @RestController
 @RequestMapping("/api/v2/admin")
@@ -60,26 +66,56 @@ public class V2AdminOrderController {
     private final ErrandApplicationService errands;
     private final ScheduleApplicationService schedule;
     private final AdminAuditService adminAudit;
+    /**
+     * 身份侧审计端口（P3-32）：只用于写"领域拒绝"那一行 {@code DENIED}，
+     * 与 {@link AdminPermissionInterceptor} 的权限拒绝同表同形（{@code operation_audit}）。
+     */
+    private final AuditTrailPort auditTrail;
+    private final TimeProvider time;
 
     public V2AdminOrderController(TradeApplicationService trades, ErrandApplicationService errands,
-                                  ScheduleApplicationService schedule, AdminAuditService adminAudit) {
+                                  ScheduleApplicationService schedule, AdminAuditService adminAudit,
+                                  AuditTrailPort auditTrail, TimeProvider time) {
         this.trades = trades;
         this.errands = errands;
         this.schedule = schedule;
         this.adminAudit = adminAudit;
+        this.auditTrail = java.util.Objects.requireNonNull(auditTrail, "auditTrail");
+        this.time = java.util.Objects.requireNonNull(time, "time");
     }
 
     // ------------------------------------------------------------------ 订单强操作
 
+    /**
+     * 订单强操作（契约 {@code POST /api/v2/admin/orders}）。
+     *
+     * <p><b>P3-32</b>：成功路径在领域动作生效后落一行 {@code operation_audit} 收据（{@code ALLOWED}）；
+     * 拒绝路径（状态机不允许该迁移、乐观锁冲突、无可退余额、审批引用缺失…）此前<b>一行审计都不留</b>。
+     * 这不对等：权限拒绝有留痕（{@link AdminPermissionInterceptor} 写 {@code identity.permission.denied}，
+     * 理由是"反复撞无权接口是账号被盗最直接的信号"），而"反复尝试强制退款被拒"是<b>更强</b>的滥用信号，
+     * 却只能靠访问日志倒推。现在领域拒绝也补一行 {@code DENIED}，随后原样抛出——错误码与文案不变，
+     * 调用方看到的行为完全一致。
+     */
     @PostMapping("/orders")
     public ActionReceipt actOnOrder(@RequestBody @Valid OrderActionRequest body,
                                     HttpServletRequest request) {
         ActiveTenant operator = V2AdminRequests.moneyOperator(request);
         String traceId = TraceIdFilter.of(request);
-        return switch (body.bizType()) {
-            case SECONDHAND -> secondhand(body, operator, traceId, V2AdminRequests.clientIp(request));
-            case ERRAND -> errand(body, operator, traceId, V2AdminRequests.clientIp(request));
-        };
+        try {
+            return switch (body.bizType()) {
+                case SECONDHAND -> secondhand(body, operator, traceId, V2AdminRequests.clientIp(request));
+                case ERRAND -> errand(body, operator, traceId, V2AdminRequests.clientIp(request));
+            };
+        } catch (V2Exception rejected) {
+            // 审计自身不得掩盖原始拒绝：写失败时保留 rejected 作为主异常（suppressed 挂在它上面）。
+            try {
+                auditTrail.deny(operator, auditActionOf(body), targetTypeOf(body), body.orderId().value(),
+                        body.reason(), time.now(), traceId);
+            } catch (RuntimeException auditFailure) {
+                rejected.addSuppressed(auditFailure);
+            }
+            throw rejected;
+        }
     }
 
     public record OrderActionRequest(@NotNull PublicId orderId, BizType bizType, OrderAction action,
@@ -165,6 +201,24 @@ public class V2AdminOrderController {
             case RULE_ARBITRATION -> AdminAuditService.SensitiveAction.ARBITRATION_RULE;
             case EXECUTE_ARBITRATION -> AdminAuditService.SensitiveAction.ARBITRATION_EXECUTE;
         };
+    }
+
+    /**
+     * 拒绝留痕用的动作码（P3-32）：{@code action} 缺席时不得再抛一次异常——那会把原始拒绝盖掉。
+     * 退化成 {@code ORDER_ACTION_UNKNOWN} 而不是不留痕："动作码不准"与"完全没有这一行"相比，
+     * 后者在排查时是更坏的处境。
+     */
+    private static String auditActionOf(OrderActionRequest body) {
+        if (body == null || body.action() == null) {
+            return "ORDER_ACTION_UNKNOWN";
+        }
+        return auditAction(body).actionCode();
+    }
+
+    /** 拒绝留痕的 {@code target_type}：与成功路径同一口径（真实表名），按 {@code bizType} 分流。 */
+    private static String targetTypeOf(OrderActionRequest body) {
+        return body != null && body.bizType() == OrderActionRequest.BizType.ERRAND
+                ? "errand_order" : "secondhand_order";
     }
 
     // ------------------------------------------------------------------ 课程导入

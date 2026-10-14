@@ -33,11 +33,14 @@ import org.springframework.scheduling.annotation.Scheduled;
  *       SETTLEMENT_FAILED 可重试态）；ESCROW_REFUND → 交易域退款回执（工单号从幂等键
  *       {@code <orderId>:ESCROW_REFUND:<ticketId>} 尾段解析）；RIDER_* → 跑腿侧回执；</li>
  *   <li><b>拒绝语义</b>：可判定拒绝（余额不足等）→ 队列行 REJECTED + 订单退回可重试态，
- *       由 SETTLEMENT_SUBMIT 超时任务按同一幂等键自然重投；退款命令的拒绝只落队列
- *       REJECTED 并打 ERROR（订单保持 REFUND_REQUESTED，人工通道是管理员以同一工单号
- *       FORCE_REFUND，见 V26 头注）；</li>
+ *       由 SETTLEMENT_SUBMIT 超时任务按同一幂等键自然重投；退款命令的拒绝同样只落队列
+ *       REJECTED 并打 ERROR（订单保持 REFUND_REQUESTED）——P1-5 起该超时扫描也覆盖中止单的
+ *       在途退款，所以退款不再只能等人工：下一轮扫描会按同一幂等键重新入队（队列对 REJECTED
+ *       行做条件复位、给全新预算），管理员以同一工单号 FORCE_REFUND 退回纯人工兜底
+ *       （见 V26 头注）；</li>
  *   <li><b>单命令失败不阻塞整批</b>：异常降级为 ERROR 日志并归还租约（attempts 已在领取时
- *       累计），预算未耗尽下轮重试、耗尽转 REJECTED 等人工重投；持续失败的命令由资金域
+ *       累计），预算未耗尽下轮重试、耗尽转 REJECTED 等重投（完成单放款/中止单退款由
+ *       SETTLEMENT_SUBMIT 自动驱动，其余情形仍靠人工）；持续失败的命令由资金域
  *       幂等吸收，不会产生第二笔资金事实；多副本按租约互斥，不再重复执行同一批行。</li>
  * </ul>
  */
@@ -133,7 +136,8 @@ public final class CommerceSettlementWorker {
                 process(command);
             } catch (RuntimeException ex) {
                 // 失败归还租约（attempts 已在领取时累计）：预算未耗尽清租约待下轮；
-                // 耗尽转 REJECTED——submit 对 REJECTED 行的条件复位是人工重投通道。
+                // 耗尽转 REJECTED——submit 对 REJECTED 行的条件复位是重投通道，
+                // 完成单放款 / 中止单退款由 SETTLEMENT_SUBMIT 扫描自动驱动之。
                 boolean requeued;
                 try {
                     requeued = commands.releaseClaim(workerId, command.businessEventId());
@@ -146,7 +150,7 @@ public final class CommerceSettlementWorker {
                     log.error("结算命令处理失败，已归还租约等待下轮重投 businessEventId={}",
                             command.businessEventId(), ex);
                 } else {
-                    log.error("结算命令重试预算耗尽，转 REJECTED 等人工重投 businessEventId={}",
+                    log.error("结算命令重试预算耗尽，转 REJECTED 等重投 businessEventId={}",
                             command.businessEventId(), ex);
                 }
             }
@@ -214,8 +218,9 @@ public final class CommerceSettlementWorker {
     /** 退款回执：工单号嵌在幂等键尾段（<orderId>:ESCROW_REFUND:<ticketId>），按聚合类型路由。 */
     private void confirmRefund(SettlementCommand command, boolean fundsMoved) {
         if (!fundsMoved) {
-            // 订单保持 REFUND_REQUESTED 与在途工单：重投通道是管理员以同一工单号 FORCE_REFUND
-            // （submit 对 REJECTED 行条件复位重排），这里不得把回执谎报成退款失败终态。
+            // 订单保持 REFUND_REQUESTED 与在途工单：重投由 SETTLEMENT_SUBMIT 扫描自动驱动
+            // （submit 对 REJECTED 行条件复位重排），人工兜底是管理员以同一工单号 FORCE_REFUND；
+            // 这里不得把回执谎报成退款失败终态——那会让订单与队列事实互相矛盾。
             return;
         }
         PublicId ticketId = refundTicketOf(command);

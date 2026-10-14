@@ -355,6 +355,30 @@ class JooqErrandOrderRepositoryTest {
                 "COMPLETED_MANUAL", "COMPLETED_AUTO", "COMPLETED_ADMIN", "SETTLED");
     }
 
+    @Test
+    @DisplayName("P1-5 资金命令重投扫描：完成单的放款分支与中止单的退款分支同在一个 OR 里")
+    void settlementRetryScanCoversRefundInFlightOnCancelledOrders() {
+        repository.findAwaitingSettlementBefore(T0, null, 5);
+
+        String where = db.wherePart();
+        // 放款分支：完成态 + 未入账 + 按完成时刻
+        assertThat(where).contains("`order_state` in").contains("`settlement_state` <> ?")
+                .contains("`completed_at` <= ?");
+        // 退款分支：CANCELLED + 退款在途 + 有在途工单 + 按取消时刻；缺任一条，那笔被拒/没投出去的
+        // 退款就永远停在 REFUND_REQUESTED——用户的钱扣了却回不来，还没有任何东西会再试。
+        assertThat(where).contains("`payment_state` = ?")
+                .contains("`pending_refund_ticket` is not null")
+                .contains("`cancelled_at` <= ?");
+        // 两个分支必须由 OR 并列，而不是被 AND 串成"既完成又取消"的空集
+        assertThat(where).containsIgnoringCase(" or ");
+        // 谓词两侧的词表值逐字进绑定，缺一不可（漏 CANCELLED 就是整条退款分支失效）
+        assertThat(Arrays.asList(db.lastBindings())).contains(
+                "COMPLETED_MANUAL", "COMPLETED_AUTO", "COMPLETED_ADMIN", "SETTLED",
+                "CANCELLED", "REFUND_REQUESTED");
+        // 游标推进仍按 ID，不得混入 offset 分页
+        assertThat(db.lastSql()).doesNotContainIgnoringCase("offset");
+    }
+
     // ------------------------------------------------------------------ 造数
 
     private static ErrandOrder newOrder(PublicId orderId) {

@@ -167,7 +167,10 @@ public final class JooqSettlementCommandQueue implements SettlementCommandPort {
         int reset = dsl.update(COMMANDS)
                 .set(STATE, STATE_PENDING)
                 .set(REJECT_REASON, (String) null)
-                // 人工重投给全新预算：不清零 attempts 会让重投后的第一次失败立即再被拒。
+                // 重投给全新预算：不清零 attempts 会让重投后的第一次失败立即再被拒。
+                // 重投者有两类：管理员以同一工单号 FORCE_REFUND，以及 P1-5 起
+                // SETTLEMENT_SUBMIT 超时扫描对"完成单放款 / 中止单退款"的自动重投——后者让
+                // "预算耗尽即永久 REJECTED"不再需要人工介入（账户解冻后下一轮自动重新入队）。
                 .set(ATTEMPTS, 0)
                 .set(LEASE_OWNER, (String) null)
                 .set(LEASE_UNTIL, (java.time.LocalDateTime) null)
@@ -230,7 +233,8 @@ public final class JooqSettlementCommandQueue implements SettlementCommandPort {
             return true;
         }
         if (attempts >= maxAttempts) {
-            // 预算耗尽：转 REJECTED 终态，submit 对 REJECTED 行的条件复位是人工重投通道。
+            // 预算耗尽：转 REJECTED 终态，submit 对 REJECTED 行的条件复位是重投通道
+            // （P1-5 起 SETTLEMENT_SUBMIT 扫描对完成单放款/中止单退款自动驱动之）。
             boolean rejected = dsl.update(COMMANDS)
                     .set(STATE, STATE_REJECTED)
                     .set(REJECT_REASON, truncate("settlement-attempts-exhausted-" + attempts, REASON_WIDTH))

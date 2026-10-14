@@ -5,6 +5,7 @@ import java.util.Base64;
 import java.util.Locale;
 import java.util.function.UnaryOperator;
 
+import com.feige.v2.commerce.port.TimeoutFailureLedger;
 import com.feige.v2.identity.port.HmacIndexer;
 import com.feige.v2.identity.port.PasswordHasher;
 import com.feige.v2.identity.port.PasswordVerifier;
@@ -13,6 +14,7 @@ import com.feige.v2.identity.port.TokenVerifier;
 import com.feige.v2.infrastructure.channel.WechatPayV3CallbackVerifier;
 import com.feige.v2.infrastructure.db.JooqAuditTrail;
 import com.feige.v2.infrastructure.db.JooqDeadLetterRepository;
+import com.feige.v2.infrastructure.db.commerce.JooqTimeoutFailureLedger;
 import com.feige.v2.infrastructure.db.JooqIdempotentRequestLog;
 import com.feige.v2.infrastructure.db.JooqMfaTicketStore;
 import com.feige.v2.infrastructure.db.JooqRateLimitStore;
@@ -253,6 +255,15 @@ public class V2InfrastructureConfiguration {
     @Bean
     DeadLetterRepository deadLetterRepository(DSLContext dsl) {
         return new JooqDeadLetterRepository(dsl);
+    }
+
+    /**
+     * 超时任务失败账（P1-4）：与 {@code JooqErrandOrderRepository} 等共享同一 {@link DSLContext}
+     * （同线程语句绑进同一事务），供调度器记失败/查退避/清账。
+     */
+    @Bean
+    TimeoutFailureLedger timeoutFailureLedger(DSLContext dsl) {
+        return new JooqTimeoutFailureLedger(dsl);
     }
 
     /**

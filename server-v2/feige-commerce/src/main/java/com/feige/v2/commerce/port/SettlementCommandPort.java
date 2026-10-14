@@ -29,9 +29,10 @@ public interface SettlementCommandPort {
 
     /**
      * 处理失败后的归还：清租约让命令下一轮重新可领取；attempts 已达预算时转
-     * REJECTED（{@link #submit} 对 REJECTED 行的条件复位是既有的人工重投通道）。
+     * REJECTED（{@link #submit} 对 REJECTED 行的条件复位是重投通道——P1-5 起完成单放款与
+     * 中止单退款由 {@code SETTLEMENT_SUBMIT} 超时扫描自动重投，管理员 FORCE_REFUND 是人工兜底）。
      *
-     * @return true=已归还待重试；false=预算耗尽已转 REJECTED，等人工介入
+     * @return true=已归还待重试；false=预算耗尽已转 REJECTED，等重投（自动或人工）
      */
     boolean releaseClaim(String workerId, String businessEventId);
 

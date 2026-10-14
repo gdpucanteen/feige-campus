@@ -88,7 +88,24 @@ public interface ErrandOrderRepository {
     /** 送达后用户未确认、需到期自动完结资格评估的扫描（按服务端截止时间）。 */
     CursorPage<ErrandOrder> findAwaitingConfirmationBefore(Instant deadlineBefore, String cursor, int limit);
 
-    /** 结算命令已生成但未收到回执、或回执丢失的恢复扫描。 */
+    /**
+     * 资金命令已生成但未落地、需要按同一幂等键重投的恢复扫描（P1-5）。覆盖两类终态订单，
+     * 它们的"命令在途但没落地"是同一件事的两半：
+     *
+     * <ul>
+     *   <li><b>完成单的收益放款</b>：{@code order_state ∈ 完成态 且 settlement_state != SETTLED}，
+     *       以 {@code completed_at} 为截止基准；</li>
+     *   <li><b>中止单的在途退款</b>：{@code order_state = CANCELLED 且 payment_state = REFUND_REQUESTED
+     *       且 pending_refund_ticket IS NOT NULL}，以 {@code cancelled_at} 为截止基准。
+     *       取消/过期/违约回退在改状态的同一步就把工单号登记进聚合并把退款推上退回路，但"登记工单"
+     *       与"命令投递成功"之间会崩、投递本身也会被资金上下文拒绝；只扫完成态会让这些退款永远
+     *       停在 {@code REFUND_REQUESTED}——用户的钱扣了却退不回来，而且没有任何东西会再试。</li>
+     * </ul>
+     *
+     * <p>两类的截止时刻基准不同（完成看 {@code completed_at}，中止看 {@code cancelled_at}），
+     * 调用方算任务截止时必须按订单当下的事实二选一；{@code payment_state = REFUNDED_*} 或
+     * {@code pending_refund_ticket} 已释放的订单不再命中——回执落地即是这条命令的终点。
+     */
     CursorPage<ErrandOrder> findAwaitingSettlementBefore(Instant requestedBefore, String cursor, int limit);
 
     /**

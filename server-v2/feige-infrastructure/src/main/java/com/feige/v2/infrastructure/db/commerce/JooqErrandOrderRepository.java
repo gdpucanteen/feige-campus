@@ -470,10 +470,21 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
 
     @Override
     public CursorPage<ErrandOrder> findAwaitingSettlementBefore(Instant requestedBefore, String cursor, int limit) {
-        return scan(ORDER_STATE.in(completedStates())
+        // 两类"命令在途未落地"必须一起扫（P1-5）。只扫完成态会让中止单的在途退款永远停在
+        // REFUND_REQUESTED：那笔钱的退款命令要么没投出去（登记工单后崩），要么被资金上下文拒绝，
+        // 而没有任何东西会再试第二次。
+        Condition earningDue = ORDER_STATE.in(completedStates())
                 .and(SETTLEMENT_STATE.ne(SettlementState.SETTLED.name()))
                 .and(COMPLETED_AT.isNotNull())
-                .and(COMPLETED_AT.le(utc(requestedBefore))), cursor, limit);
+                .and(COMPLETED_AT.le(utc(requestedBefore)));
+        Condition refundDue = ORDER_STATE.eq(ErrandOrderState.CANCELLED.name())
+                .and(PAYMENT_STATE.eq(PaymentState.REFUND_REQUESTED.name()))
+                // 工单号是出账咽喉的钥匙：没有它 refundCommand 根本造不出来（域内硬校验），
+                // 扫进来的单也只会被 in-tx 复核干净跳过。这里先在谓词里排掉，省一次无谓的事务。
+                .and(PENDING_REFUND_TICKET.isNotNull())
+                .and(CANCELLED_AT.isNotNull())
+                .and(CANCELLED_AT.le(utc(requestedBefore)));
+        return scan(earningDue.or(refundDue), cursor, limit);
     }
 
     /**

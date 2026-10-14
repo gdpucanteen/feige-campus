@@ -41,6 +41,7 @@ import com.feige.v2.commerce.port.SecondhandMembershipEntitlementRepository;
 import com.feige.v2.commerce.port.SecondhandOrderRepository;
 import com.feige.v2.commerce.port.SettlementCommandPort;
 import com.feige.v2.commerce.port.StudentVerificationSnapshotPort;
+import com.feige.v2.commerce.port.TimeoutFailureLedger;
 import com.feige.v2.infrastructure.db.commerce.AesGcmReceiptDisplayCipher;
 import com.feige.v2.infrastructure.db.commerce.BcryptReceiptCodeCodec;
 import com.feige.v2.infrastructure.db.commerce.JooqCommerceNotifier;
@@ -718,16 +719,68 @@ public class V2CommerceConfiguration {
     }
 
     /**
+     * 交易/跑腿异常路径探针（OBSERVABILITY §3.8 那组 Gauge 的数据源，P2-13）。
+     * 整表聚合、不带租户谓词，与 {@code EventBacklogProbe}/{@code ContentReviewSlaProbe} 同口径。
+     */
+    @Bean
+    com.feige.v2.commerce.port.CommerceAnomalyProbe commerceAnomalyProbe(DSLContext dsl, TimeProvider time) {
+        return new com.feige.v2.infrastructure.db.commerce.JooqCommerceAnomalyProbe(dsl, time);
+    }
+
+    @Bean
+    com.feige.v2.bootstrap.event.CommerceAnomalyGauges commerceAnomalyGauges(
+            com.feige.v2.commerce.port.CommerceAnomalyProbe probe,
+            io.micrometer.core.instrument.MeterRegistry registry) {
+        return new com.feige.v2.bootstrap.event.CommerceAnomalyGauges(probe, registry);
+    }
+
+    /** 独立 Bean 承载 @Scheduled，便于单测直接调 refresh 而不起调度（同 EventBacklogRefresher）。 */
+    @Bean
+    CommerceAnomalyRefresher commerceAnomalyRefresher(
+            com.feige.v2.bootstrap.event.CommerceAnomalyGauges gauges) {
+        return new CommerceAnomalyRefresher(gauges);
+    }
+
+    static final class CommerceAnomalyRefresher {
+
+        private final com.feige.v2.bootstrap.event.CommerceAnomalyGauges gauges;
+
+        CommerceAnomalyRefresher(com.feige.v2.bootstrap.event.CommerceAnomalyGauges gauges) {
+            this.gauges = java.util.Objects.requireNonNull(gauges, "gauges");
+        }
+
+        @org.springframework.scheduling.annotation.Scheduled(
+                fixedDelayString = "${feige.v2.commerce.anomaly.poll-interval:15s}")
+        public void refresh() {
+            gauges.refresh();
+        }
+    }
+
+    /**
      * 超时任务调度器：把 {@code dueTimeouts/applyTimeout} 接进 {@code @EnableScheduling} 的调度循环。
      * 在此之前超时用例没有生产调用方——未付款单永不关单、库存永不释放、退款永不自动审核。
+     *
+     * <p>P1-4 起另接失败账 {@code TimeoutFailureLedger} 与退避口径：确定性失败的单据不再每 30 秒
+     * 硬撞一次，而是按 {@code retry-backoff} 退避、达 {@code max-attempts} 转死信并按
+     * {@code dead-letter-backoff} 低频重放（默认 2 分钟 / 8 次 / 6 小时：正常故障几轮内自愈，
+     * 永久失败从 2880 次/天降到 4 次/天，且死信条数可从失败账读出告警）。
      */
     @Bean
     CommerceTimeoutDispatcher commerceTimeoutDispatcher(TradeApplicationService trades,
                                                         ErrandApplicationService errands,
+                                                        TimeoutFailureLedger timeoutFailureLedger,
+                                                        TimeProvider time,
                                                         @Value("${feige.v2.commerce.timeout.batch-size:50}")
-                                                        int batchSize) {
+                                                        int batchSize,
+                                                        @Value("${feige.v2.commerce.timeout.max-attempts:8}")
+                                                        int maxAttempts,
+                                                        @Value("${feige.v2.commerce.timeout.retry-backoff:2m}")
+                                                        Duration retryBackoff,
+                                                        @Value("${feige.v2.commerce.timeout.dead-letter-backoff:6h}")
+                                                        Duration deadLetterBackoff) {
         return new CommerceTimeoutDispatcher(CommerceTimeoutDispatcher.TradeTimeouts.of(trades),
-                CommerceTimeoutDispatcher.ErrandTimeouts.of(errands), batchSize);
+                CommerceTimeoutDispatcher.ErrandTimeouts.of(errands), timeoutFailureLedger,
+                new TimeoutFailureLedger.Policy(maxAttempts, retryBackoff, deadLetterBackoff), time, batchSize);
     }
 
     /**

@@ -359,6 +359,86 @@ class ErrandSettlementIdempotencyTest {
     }
 
     @Test
+    @DisplayName("P1-5 中止单的在途退款会被重投扫描命中并按同一幂等键持续重投，回执落地即停扫")
+    void refundInFlightOnCancelledOrderIsRetriedUntilItsReceiptLands() {
+        // 取消/过期/违约回退在改状态的同一步就把工单号登记进聚合并把退款推上退回路。但"登记工单"
+        // 与"命令投递成功"之间会崩，投递本身也会被资金上下文拒绝（账户冻结等）——只扫完成态的旧谓词
+        // 让这些退款永远停在 REFUND_REQUESTED：用户的钱扣了却退不回来，而且没有任何东西会再试。
+        ErrandOrder cancelled = service.cancel(new CancelErrand(TENANT, paid(placed()).orderId(),
+                ErrandCloseKind.USER_CANCEL, null, "临时不寄了", "t"), publisher);
+        PublicId ticket = cancelled.pendingRefundTicket();
+        assertThat(ticket).isNotNull();
+        assertThat(cancelled.orderState()).isEqualTo(ErrandOrderState.CANCELLED);
+        assertThat(cancelled.paymentState()).isEqualTo(PaymentState.REFUND_REQUESTED);
+        String refundEventId = cancelled.refundEventId(ticket);
+
+        // 重投延迟未到：本轮一分钱都不该动（延迟是给资金上下文留的恢复窗口）
+        assertThat(service.dueTimeouts(TimeoutKind.SETTLEMENT_SUBMIT, new ScanQuery(null, 20)).items())
+                .isEmpty();
+
+        settlements.reject(refundEventId);
+        time.advance(Duration.ofMinutes(11));
+        CursorPage<TimeoutTask> due = service.dueTimeouts(TimeoutKind.SETTLEMENT_SUBMIT, new ScanQuery(null, 20));
+        assertThat(due.items()).extracting(TimeoutTask::orderId).containsExactly(cancelled.orderId());
+
+        // 重投被拒：订单事实一个字节都不动（不 commit、不写审计），下一轮继续扫到它
+        int beforeRejected = settlements.submissionCount(SettlementKind.ESCROW_REFUND);
+        ErrandOrder stillPending = service.applyTimeout(due.items().get(0), "t").orElseThrow();
+        assertThat(stillPending.orderState()).isEqualTo(ErrandOrderState.CANCELLED);
+        assertThat(stillPending.paymentState()).isEqualTo(PaymentState.REFUND_REQUESTED);
+        assertThat(stillPending.pendingRefundTicket()).isEqualTo(ticket);
+        assertThat(settlements.submissionCount(SettlementKind.ESCROW_REFUND)).isEqualTo(beforeRejected + 1);
+        assertThat(audit.withAction("errand.settlement-submit"))
+                .as("重放不改任何事实，因此不写状态迁移审计").isEmpty();
+
+        // 资金上下文恢复 ⇒ 同一幂等键重投，队列去重，绝不出第二笔
+        settlements.allow(refundEventId);
+        service.applyTimeout(due.items().get(0), "t");
+        List<String> refundKeys = settlements.submissions().stream()
+                .filter(command -> command.kind() == SettlementKind.ESCROW_REFUND)
+                .map(SettlementCommand::businessEventId).distinct().toList();
+        assertThat(refundKeys).containsExactly(refundEventId);
+        assertThat(settlements.acceptedOf(SettlementKind.ESCROW_REFUND)).hasSize(1);
+
+        // 回执落地 ⇒ 工单释放、付款态落终态，这条扫描自然不再命中（否则每 30s 空转一次）
+        ErrandOrder refunded = service.confirmRefund(new RefundReceipt(TENANT, cancelled.orderId(), ticket, FEE,
+                "refund-receipt", "t"));
+        assertThat(refunded.paymentState()).isEqualTo(PaymentState.REFUNDED_FULL);
+        assertThat(refunded.pendingRefundTicket()).isNull();
+        time.advance(Duration.ofMinutes(11));
+        assertThat(service.dueTimeouts(TimeoutKind.SETTLEMENT_SUBMIT, new ScanQuery(null, 20)).items())
+                .isEmpty();
+    }
+
+    @Test
+    @DisplayName("P1-5 同一条重投扫描按订单事实分流：完成单重投放款、中止单重投退款，互不串道")
+    void settlementRetryBranchesByOrderFactWithoutCrossing() {
+        ErrandOrder completed = service.finishReceiptCodeCompletion(TENANT,
+                deliver(accept(paid(placed()))).orderId(), "4321", rider, key("complete-branch"), "t").order();
+        assertThat(completed.settlementState()).isEqualTo(SettlementState.SETTLEMENT_REQUESTED);
+        ErrandOrder cancelled = service.cancel(new CancelErrand(TENANT, paid(placed()).orderId(),
+                ErrandCloseKind.USER_CANCEL, null, "临时不寄了", "t"), publisher);
+
+        time.advance(Duration.ofMinutes(11));
+        CursorPage<TimeoutTask> due = service.dueTimeouts(TimeoutKind.SETTLEMENT_SUBMIT, new ScanQuery(null, 20));
+        assertThat(due.items()).extracting(TimeoutTask::orderId)
+                .containsExactlyInAnyOrder(completed.orderId(), cancelled.orderId());
+
+        int earnings = settlements.submissionCount(SettlementKind.RIDER_EARNING);
+        int refunds = settlements.submissionCount(SettlementKind.ESCROW_REFUND);
+        for (TimeoutTask task : due.items()) {
+            // 每条被扫到的单都必须被处理（返回空即"扫描命中了却什么都不做"，等于漏单）
+            assertThat(service.applyTimeout(task, "t")).isPresent();
+        }
+        // 完成单只多一条收益重投、中止单只多一条退款重投：分流没有串道（否则会给取消单放款、
+        // 或给完成单退款，都是同一笔担保金两头出账）
+        assertThat(settlements.submissionCount(SettlementKind.RIDER_EARNING)).isEqualTo(earnings + 1);
+        assertThat(settlements.submissionCount(SettlementKind.ESCROW_REFUND)).isEqualTo(refunds + 1);
+        assertThat(settlements.acceptedOf(SettlementKind.RIDER_EARNING)).hasSize(1);
+        assertThat(settlements.acceptedOf(SettlementKind.ESCROW_REFUND)).hasSize(1);
+    }
+
+    @Test
     @DisplayName("骑手违约回退：用户退款 + 一次骑手扣回，重复声明与他人触发被拒绝")
     void riderDefaultRefundsUserAndDebitsRiderExactlyOnce() {
         ErrandOrder accepted = accept(paid(placed()));

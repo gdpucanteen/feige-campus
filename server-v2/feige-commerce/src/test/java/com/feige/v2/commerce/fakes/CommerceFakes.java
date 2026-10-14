@@ -916,15 +916,32 @@ public final class CommerceFakes {
                     .toList(), ErrandOrder::orderId, cursor, limit);
         }
 
-        /** 与 jOOQ 侧同谓词：完成态（三值）且结算未入账，按完成时间扫描（SETTLEMENT_SUBMIT 重投）。 */
+        /**
+         * 与 jOOQ 侧同谓词（P1-5）：完成态的收益放款（未入账，按完成时间扫）+ 中止单的在途退款
+         * （CANCELLED 且 REFUND_REQUESTED 且有在途工单，按取消时间扫）。
+         *
+         * <p>替身必须镜像真实仓储的语义：漏掉退款那半边，任何"退款命令没投出去"的回归都会在单测里
+         * 看起来是绿的，而生产上那笔退款永远不会重投。
+         */
         @Override
         public synchronized CursorPage<ErrandOrder> findAwaitingSettlementBefore(Instant requestedBefore, String cursor,
                                                                                 int limit) {
             return page(store.values().stream()
-                    .filter(order -> order.orderState().completed()
-                            && order.settlementState() != SettlementState.SETTLED)
-                    .filter(order -> order.completedAt() != null && !order.completedAt().isAfter(requestedBefore))
+                    .filter(order -> earningDue(order, requestedBefore) || refundDue(order, requestedBefore))
                     .toList(), ErrandOrder::orderId, cursor, limit);
+        }
+
+        private static boolean earningDue(ErrandOrder order, Instant requestedBefore) {
+            return order.orderState().completed()
+                    && order.settlementState() != SettlementState.SETTLED
+                    && order.completedAt() != null && !order.completedAt().isAfter(requestedBefore);
+        }
+
+        private static boolean refundDue(ErrandOrder order, Instant requestedBefore) {
+            return order.orderState() == ErrandOrderState.CANCELLED
+                    && order.paymentState() == PaymentState.REFUND_REQUESTED
+                    && order.pendingRefundTicket() != null
+                    && order.cancelledAt() != null && !order.cancelledAt().isAfter(requestedBefore);
         }
 
         /** 与 jOOQ 侧同谓词：租户 + 当事人两把锁同时成立，游标按 ID 升序推进。 */

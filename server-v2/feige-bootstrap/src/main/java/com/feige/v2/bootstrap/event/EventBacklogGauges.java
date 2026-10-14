@@ -87,15 +87,13 @@ public final class EventBacklogGauges {
      * 活进程实测（2026-09-21）：outbox 排空后 {@code feige_v2_outbox_oldest_pending_seconds}
      * 正确回到 0，而 {@code feige_v2_outbox_pending_count} 仍报 1.0，
      * 于是"排除了没有"这件事在这条指标上永远无法被证明，告警也只能一直响。
+     *
+     * <p>实现落到 {@link GaugeSnapshot}：这条纪律的消费方已不止一处，
+     * 各写一遍等于给下一个读数的作者留一次"漏一句"的机会。
      */
     private static void applyByType(Map<String, AtomicLong> live, Map<String, Long> fresh,
                                     java.util.function.Function<String, AtomicLong> registrar) {
-        fresh.forEach((key, count) -> live.computeIfAbsent(key, registrar).set(count));
-        live.forEach((key, value) -> {
-            if (!fresh.containsKey(key)) {
-                value.set(0L);
-            }
-        });
+        GaugeSnapshot.apply(live, fresh, registrar);
     }
 
     Map<String, AtomicLong> snapshotOutboxPending() {

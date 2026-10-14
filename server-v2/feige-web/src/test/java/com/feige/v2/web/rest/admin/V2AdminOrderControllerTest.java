@@ -45,6 +45,7 @@ class V2AdminOrderControllerTest {
     private ErrandApplicationService errands;
     private ScheduleApplicationService schedule;
     private V2AdminEndpointHarness.RecordingAudit audit;
+    private V2AdminEndpointHarness.RecordingDenials denials;
     private MockMvc mvc;
 
     @BeforeEach
@@ -53,8 +54,10 @@ class V2AdminOrderControllerTest {
         errands = mock(ErrandApplicationService.class);
         schedule = mock(ScheduleApplicationService.class);
         audit = new V2AdminEndpointHarness.RecordingAudit();
+        denials = new V2AdminEndpointHarness.RecordingDenials();
         mvc = V2AdminEndpointHarness.mvc(
-                new V2AdminOrderController(trades, errands, schedule, V2AdminEndpointHarness.adminAudit(audit)),
+                new V2AdminOrderController(trades, errands, schedule, V2AdminEndpointHarness.adminAudit(audit),
+                        denials, com.feige.v2.kernel.time.TimeProvider.fixed(V2AdminEndpointHarness.T0)),
                 V2AdminEndpointHarness.tenants());
     }
 
@@ -267,7 +270,7 @@ class V2AdminOrderControllerTest {
     }
 
     @Test
-    @DisplayName("POST /orders（ERRAND / FORCE_RELEASE_ESCROW）：未完成订单 409（放款入口不代做完成）")
+    @DisplayName("POST /orders（ERRAND / FORCE_RELEASE_ESCROW）：未完成订单 409，且拒绝留一行 DENIED 审计")
     void errandReleaseOnUncompletedOrderIsDenied() throws Exception {
         when(errands.releaseEarning(any(), any()))
                 .thenThrow(ErrorCode.CONTENT_STATE_TRANSITION_DENIED.of(
@@ -280,12 +283,20 @@ class V2AdminOrderControllerTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("CONTENT_STATE_TRANSITION_DENIED"));
         org.assertj.core.api.Assertions.assertThat(audit.appended)
-                .as("动作没有执行就不许有审计行")
+                .as("动作没有执行，就没有 ALLOWED 收据行")
                 .isEmpty();
+        // P3-32：拒绝也要留痕——"反复尝试放款被拒"是比撞无权接口更强的滥用信号。
+        org.assertj.core.api.Assertions.assertThat(denials.denied()).hasSize(1);
+        var denied = (com.feige.v2.identity.port.AuditTrailPort.AuditFact) denials.denied().get(0);
+        org.assertj.core.api.Assertions.assertThat(denied.action()).isEqualTo("ESCROW_RELEASE");
+        org.assertj.core.api.Assertions.assertThat(denied.targetType()).isEqualTo("errand_order");
+        org.assertj.core.api.Assertions.assertThat(denied.targetId()).isEqualTo(ORDER_ID.value());
+        org.assertj.core.api.Assertions.assertThat(denied.outcome())
+                .isEqualTo(com.feige.v2.identity.port.AuditTrailPort.Outcome.DENIED);
     }
 
     @Test
-    @DisplayName("POST /orders 缺审批单 → 409 ADMIN_ACTION_REQUIRES_APPROVAL（契约语义）")
+    @DisplayName("POST /orders 缺审批单 → 409 ADMIN_ACTION_REQUIRES_APPROVAL，订单未动但拒绝留痕")
     void orderActionWithoutApprovalIsRejected() throws Exception {
         mvc.perform(post("/api/v2/admin/orders")
                         .header("Authorization", "Bearer admin-token")
@@ -296,8 +307,12 @@ class V2AdminOrderControllerTest {
                 .andExpect(jsonPath("$.code").value("ADMIN_ACTION_REQUIRES_APPROVAL"));
         verifyNoInteractions(trades);
         org.assertj.core.api.Assertions.assertThat(audit.appended)
-                .as("审批闸在动作与审计之前：既没动订单，也没留下痕迹")
+                .as("审批闸在动作之前：订单没动，也就没有 ALLOWED 收据行")
                 .isEmpty();
+        // P3-32：审批缺失同样是一次"被拒绝的强操作尝试"，落 DENIED 而不是无声无息。
+        org.assertj.core.api.Assertions.assertThat(denials.denied()).hasSize(1);
+        org.assertj.core.api.Assertions.assertThat(((com.feige.v2.identity.port.AuditTrailPort.AuditFact)
+                denials.denied().get(0)).action()).isEqualTo("ORDER_FORCE_COMPLETE");
     }
 
     @Test

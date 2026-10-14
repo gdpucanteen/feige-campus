@@ -28,9 +28,11 @@ import com.feige.v2.kernel.error.ErrorCode;
  * <p>要改成真正的分校本地日，必须先给 {@code school} 补 timezone 列（迁移 + 实体 + 装配），
  * 然后把本类与 {@code withinServiceWindow} <b>一起</b>换成该时区。只换一处比不换更糟。
  *
- * <p>类型存在的意义就是"只有一个地方定义今天"：{@code RiderApplicationService#acceptedToday}
- * 目前自己算了一份同样的 UTC 日窗口（写路径与"我能不能接单"的读路径各算各的，只要有一处改了日界，
- * 页面与接单就会给出两个答案），应当改成调用本类。
+ * <p>类型存在的意义就是"只有一个地方定义今天"。{@code RiderApplicationService#acceptedToday}
+ * 原先自己手算了一份同样的 UTC 日窗口（写路径与"我能不能接单"的读路径各算各的，只要有一处改了日界，
+ * 页面与接单就会给出两个答案）——<b>P3-31 已收口</b>：读路径改为调用 {@link #containing(Instant)}，
+ * 全仓只剩本类一处定义日界。若将来要换成分校本地日，改本类一处即可（前提是先给 {@code school}
+ * 补 timezone 列）。
  */
 public record RiderServiceDay(Instant from, Instant to) {
 

@@ -158,4 +158,23 @@ final class V2AdminEndpointHarness {
             return appended.stream().filter(entry -> entry.id().equals(id)).findFirst();
         }
     }
+
+    /**
+     * {@code AuditTrailPort} 的测试替身（P3-32）：只收不查，用来断言"领域拒绝也留了一行 DENIED"。
+     * 身份侧审计与 {@code operation_audit} 在实现里同表（见 {@code JooqAuditTrail}），
+     * 因此这里记的就是管理端审计页能看到的那条拒绝行。
+     */
+    static final class RecordingDenials implements com.feige.v2.identity.port.AuditTrailPort {
+
+        final List<Fact> facts = new ArrayList<>();
+
+        @Override
+        public void record(Fact fact) {
+            facts.add(fact);
+        }
+
+        List<Fact> denied() {
+            return facts.stream().filter(fact -> fact.outcome() == Outcome.DENIED).toList();
+        }
+    }
 }

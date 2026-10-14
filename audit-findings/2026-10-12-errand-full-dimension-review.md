@@ -246,6 +246,10 @@ catch (RuntimeException ex) { log.error("超时任务处理失败...：保持原
 3. 引入对账视图 + 告警：能查出且能告警"退款卡在 `REFUND_REQUESTED`/失败态"的订单
 4. 补集成测试：退款因账户冻结失败 → 预算耗尽 → 告警/标记 → 人工或自动重投 → 最终到账
 
+> **已修（第八轮，2026-10-14，方向 2）**：`SETTLEMENT_SUBMIT` 谓词扩成 `OR` 两支（放款支 + 中止单退款支），截止基准按事实二选一（`completedAt` / `cancelledAt`），`applyTimeout` 按订单事实分流 `replaySettlement` / `replayRefund`；`replayRefund` 复用既有 `submitRemainingRefund` 咽喉，不新增端口/状态/表。四处变异全部精确命中，`feige-commerce` 294 / `feige-infrastructure` 842 全绿。详见 §三十·补七。
+>
+> **仍开（方向 1/3/4）**：退款失败目前**不落任何订单级标记**（`ESCROW_REFUND` 被拒连审计都没有）；无对账视图 / 告警；端到端集成测试未补。另发现 `CommercePolicy.settlementRetryWindow`（6h）**全仓零使用**——本轮重投无上界，正需把它接到"重投窗口超限 → 失败终态 + 告警"。三项与 **P1-4**（退避 / 死信）同源，应一并处置。
+
 ### P1-6：SLA `escalate()` 是死代码，SLA 层级升级机制完全不生效 🟠
 
 - `escalate()` 全仓库**只有 `ErrandSlaTaskServiceTest` 调用**，生产代码零调用者
@@ -436,6 +440,9 @@ errand.evidenceRejected:
 - 收货码被暴力破解锁定（安全信号）→ 无告警（且 `receiptCodeLocked` 事件未接线）
 
 **门禁特性**：`check-metric-emission.mjs` 的规则是"**文档/告警点名的指标必须有发射点**"——跑腿**从未被点名**，所以门禁自然通过。**没被点名 = 隐身**，这是该门禁的结构性盲区。
+
+> **已修（第九轮，2026-10-14）**：指标面与告警面已补齐 —— `OBSERVABILITY.md` 新增 §3.8 四条读数（`feige_v2_timeout_failure_backlog{timeout_kind,aggregate_type,state}`、`feige_v2_timeout_failure_oldest_seconds`、`feige_v2_errand_disputed_orders`、`feige_v2_errand_receipt_locked_orders`），`v2-alerts.yml` 新增 `feige-v2-commerce-anomalies` 组三条告警（`V2TimeoutFailureDeadLetter` / `V2ErrandOrdersDisputed` / `V2ErrandReceiptCodeLocked`，均 warning、不关写入口），§4 逐行 + §4.1 逐条处置。**"隐身"的结构性盲区因此被打破**：跑腿的名字现在既在契约文档里、又在告警表达式里，`check-metric-emission` 从此对这几条**有分母可判**（本轮实测该门禁现读缺口 22 个与基线逐名一致、无清单外空白指标）。
+> **仍开一项**：发布观察窗口（`observe-gates.ps1`）**未加跑腿项**——理由见 §三十·补八 六（以"历史死信存量"阻塞发布会把门禁逼成被绕过的对象；要加就判增量而非存量）。
 
 ### P2-15：`feeAmountMinor` 无上限 → 金额运算溢出 🟠
 
@@ -1320,6 +1327,8 @@ Java 中 `&&` 优先于 `||`，实际求值 = `(!blocks) || (riskExempt && risk 
 
 ### P3-29：骑手可服务时段与可服务校园：一个死门、一个没接线，且与校园区域门"两把尺"
 
+> **已修（第六轮，2026-10-14）**：抽出共享 `MinuteOfDayWindow`（两门同源）、补齐时段/园区两条写入口 + 判定读者 + 契约两端点与三列 + 管理端两列/两按钮/两弹窗 + 四语言 16 键；写入侧 fail-fast（零宽 / 非整分钟 / 区域名不存在）。变异 7 处有效、精确命中。详见 §三十·补五。
+
 1. **`active_from`/`active_to` 是死门**：零写入口（无管理端点、无自助写入）→ 生产恒 NULL → `withinServiceWindow:176-184` 恒返回 true（`from != null` 不成立且 `to == null` 成立）→ `OUT_OF_SERVICE_WINDOW` 是**死决策码**。
 2. **`allowed_zone` 比死门更退一步**：零写入口 **+ 零判定读者**。全仓检索 `allowed_zone` 只命中三处：V1 建表、仓储投影（`map():206` 读进 `RiderQualification.allowedZone`）、测试替身。**"骑手可服务校园"这个限制根本没有实现**——比"实现了但不可配置"少一层。
 3. **契约未声明这两个字段**：`RiderEligibility` schema（`openapi.yaml:8744-8759`）没有 `activeFrom/activeTo/allowedZone`，决策码走通用 `ErrorCode` 引用 → 不构成契约违背，故定 P3。
@@ -1449,6 +1458,8 @@ Java 中 `&&` 优先于 `||`，实际求值 = `(!blocks) || (riskExempt && risk 
 
 ### P3-32：强操作失败路径不落审计 —— 权限拒绝有留痕，领域拒绝没有
 
+> **已修（第七轮，2026-10-14，`V2AdminOrderController`）**：强操作的动作分派整体包进 `try/catch(V2Exception)`，领域拒绝时经 `AuditTrailPort.deny` 补一行 `DENIED`（动作码 / `target_type` / 订单 ID / 请求理由 / traceId），随后**原样抛出**——错误码与文案不变。审计写失败挂在原异常的 `suppressed` 上，绝不掩盖原始拒绝。新增测试替身 `RecordingDenials` + 两条拒绝用例断言；变异（摘掉 `deny` 调用）精确红那两条。详见 §三十·补六。
+
 `V2AdminOrderController.receipt()` 在领域动作**成功之后**才写审计行；`adminComplete`/`approveRefund`/`cancel`/`releaseEarning` 抛异常（状态机拒绝、乐观锁冲突、无可退余额）时，一行审计都不留。对照 `AdminPermissionInterceptor.deny`——它对权限拒绝写 `identity.permission.denied`，注释还专门解释了理由："持管理会话反复撞无权接口是账号被盗最直接的信号"。
 
 同一个推理对领域拒绝同样成立：**反复尝试强制退款、反复尝试强制完结被拒，比撞无权接口更强的滥用信号**。当前这类事件只能靠访问日志倒推。
@@ -1477,6 +1488,8 @@ Java 中 `&&` 优先于 `||`，实际求值 = `(!blocks) || (riskExempt && risk 
 前十九轮审过退款审批（P1-14）、强操作（第十九轮）、审批准入（P0-1/P1-13），但「谁在什么状态下能取消、取消后钱怎么分、收益怎么结、违约怎么扣」这条资金主干从未被系统审查。本轮从 `ErrandApplicationService.cancel` 出发走完整条链，结论集中在同一个场景：**骑手接单之后不履约**。
 
 ### P1-15：骑手接单后不履约 = 订单永久卡死在 ACCEPTED/PICKED_UP —— 四类超时无一覆盖，发布者两条自助出口全被领域拒绝 🟠
+
+> **已修（修复期）**：`TimeoutKind` 补齐 `PICKUP_TIMEOUT`/`DELIVERY_TIMEOUT`，截止**派生**（`acceptanceDeadline`/`pickupDeadline`/`deliveryDeadline`，不新增列），扫描谓词 `findAcceptedBefore`/`findPickedUpBefore`；`CommerceTimeoutDispatcher` 已把 `dueTimeouts`/`applyTimeout` 接进 `@EnableScheduling` 调度循环（条件 CAS 裁决，落败方得空 `Optional`，不双关单/双退款）；`DELIVERY_TIMEOUT` 分支在 SLA 救援服务未注入时**抛错**而非静默跳过。详见 §三十·补五 七（读数）。
 
 这是本轮的核心发现。一个骑手接单后消失（不取货、不送达、不应答），订单就进入一个**没有任何出口**的状态。
 
@@ -2498,6 +2511,252 @@ P0-4 的施工说明（§三十一 2.22）写着"镜像已有的内容审核台"
 
 ---
 
+## 三十·补五：第六轮修复（P3-29 骑手可服务时段 / 可服务校园全链路，2026-10-14）
+
+P3-29 是"同一个档案行的两半区各自坏在相反一侧"这条判断的**最后一个断点**：平台半区（审批 / 等级 / 时段 / 园区）此前一律"被判定读、但没有写入口"。P0-1 给了审批、上一批给了等级，本轮把时段与园区一次做全——供给侧四个断点至此全部接通，`OUT_OF_SERVICE_WINDOW` / `ZONE_NOT_ALLOWED` 不再是死决策码。
+
+### 一、五条原罪的逐条处置
+
+| 原罪 | 处置 |
+|---|---|
+| ① `active_from`/`active_to` 零写入口 ⇒ 恒 NULL ⇒ `OUT_OF_SERVICE_WINDOW` 死码 | 新增领域写入口 `RiderApplicationService#setServiceWindow` + 管理端点 `POST /admin/errand/riders/{id}/service-window`；契约 `ErrandRiderServiceWindowRequest`（`activeFromMinute`/`activeToMinute` 整数当日分钟 0~1439） |
+| ② `allowed_zone` 零写入口 **+ 零判定读者** | 写入口 `#setAllowedZone` + 端点 `POST .../service-zone`；**并补上判定读者** `JooqRiderEligibility#withinAllowedZone`（非空时要求订单校园存在同名、`serviceable`、且服务时刻落在其开放时段内的区域） |
+| ③ 契约未声明两字段（故定 P3） | 契约补两端点 + 两 schema，并把 `AdminRiderRow` 补三列 `serviceWindowFromMinute`/`serviceWindowToMinute`/`allowedZone`（**写了必须读得回**，否则又是一个"配置完看不见"的黑洞） |
+| ④ 与校园区域门"两把尺子" | 抽出共享 `MinuteOfDayWindow`；校园门 `ZoneRow.coversMinuteOfDay` 与骑手门 `withinServiceWindow` **同源**（详见二） |
+| ⑤ 手工配夜班窗口即永关且无法自证 | 写入侧 fail-fast 三条（详见三） |
+
+### 二、"一把尺子"：共享 `MinuteOfDayWindow`
+
+- **语义**：半开 `[from, to)`；`from > to` 跨零点取**或**（`[from,1439] ∪ [0,to)`）；`from == to` 零宽**永不命中**；两端皆空**不限制**。
+- **原骑手门是一把私有尺子**：闭区间 `[from, to]`、且 `from > to` **恒返回 false**。差别在"夜班窗口"上是要命的——运维配 22:00–06:00，校园门认为是合法夜班，骑手门认为永关，**该骑手永久接不了单而页面只说"此刻不在可服务时段内"**。
+- 抽出后 `ZoneRow.coversMinuteOfDay`（原 int 重载改为 `LocalTime`）与 `withinServiceWindow` 调用同一 `of(from,to).covers(...)`；`ErrandCampusZoneService` 抽出 `static LocalTime localTimeOf(Instant)` 供两侧共用时间轴（同为 UTC 当日分钟）。
+- **序列化口径与校园区域门同形**：骑手时段用整数当日分钟（与 `ErrandZoneUpsertRequest.openMinute/closeMinute` 一致），web 层 `minuteOfDay(Integer)` / `minuteOfDayOf(LocalTime)` 互转；列仍 `varchar` 存 `LocalTime`——运维不必在同一张配置页上学会两套配法。
+
+### 三、fail-fast：无法自证的故障在写入侧拦住
+
+三类输入被写入侧直接 400，理由是它们都**在骑手侧无法归因**：
+
+1. **零宽窗口**（`from == to`）= 永关。骑手侧只会看到"此刻不在可服务时段内"，运维没有任何"你把窗口配成零宽了"的提示；
+2. **非整分钟**（秒 / 纳秒非零）：列是分钟粒度，截断会静默改变语义；
+3. **区域名在本租户不存在**：写错一个字的后果是骑手**永远接不了任何一单**，而骑手侧只会看到"区域不含本单校园"——同样无法自证。校验走新增端口 `ErrandCampusZoneRepository#existsByName`（javadoc 明确要求 SQL `EXISTS`，**不能分页取第一页比对**，否则跨页的区域名会被误判不存在）。
+4. **"校验缺失必须吵"**：`setAllowedZone` 依赖**后置注入**的 `ErrandCampusZoneService`（`V2CommerceConfiguration` 在 `compose` 之后 `riders.setCampusZoneService(...)`）；未注入时**抛 `INTERNAL_ERROR` 而非静默跳过**。对照组是"不限制"类缺省（区域仓储未注入 ⇒ 区域门只关闸），两者刻意不同：前者若静默跳过，等于区域名校验形同虚设。
+
+### 四、写路径纪律与可见性对等
+
+- **只作用于已审批档案**：两个写入口的用例前置（待审档案 409）+ 仓储谓词（`approved_at IS NOT NULL`）+ version CAS **三者同一口径**；同级 / 取消限制走空操作短路（不产生假 CAS 冲突）。
+- **一次动作一条审计**：控制器两处各落一条 `ERRAND_RIDER_SERVICE_WINDOW` / `ERRAND_RIDER_SERVICE_ZONE`，`approvalRef` 经 `requireApprovalRef` 强制（缺审批单 409、用例零交互）。
+- **判定码族**：`V2RiderProfileController#denialCodeOf` 把 `ZONE_NOT_ALLOWED` 与 `OUT_OF_SERVICE_WINDOW` 同归 `ERRAND_RIDER_NOT_ELIGIBLE` 族——骑手看到的是同一类"此刻不能接单"，不是两个内部码。
+
+### 五、验证
+
+- **新增 / 扩展用例**：共享尺子 `MinuteOfDayWindowTest` **8 例**；领域 `RiderApprovalGuardTest` **+12 例**（时段落库/取消/零宽 400/非整分钟 400/待审 409/CAS 409；区域落库与空操作/未知名字 400/空串取消/未注入 500/待审与缺行/区域 CAS 409）；判定 `JooqRiderEligibilityTest` **+5 例**（异校园拦截、同名开放区域放行、NULL 不限制、跨零点夜班放行、半开边界）；控制器 `V2AdminErrandControllerTest` **+7 例**（时段审计与透传/缺审批/越界分钟；区域审计与透传/留空传 null/超长/缺审批）；管理端 `riders/index.spec.ts` **+6 例**。
+- **变异验证（7 处有效，均精确命中目标用例；2 处首版破坏性被弃用）**：
+  1. 零宽校验去掉 ⇒ 红 `serviceWindowRejectsZeroWidth`；
+  2. 区域名校验去掉 ⇒ 红 `allowedZoneRejectsUnknownName`；
+  3. 区域门恒开（`return true`）⇒ 红 `allowedZoneBlocksForeignCampus` + `allowedZoneAdmitsMatchingOpenZone`；
+  4. `withinServiceWindow` 回退私有旧尺子 ⇒ 红 `crossMidnightServiceWindowAdmitsNightShift` + `serviceWindowIsHalfOpen`；
+  5. 共享尺子跨零点改"与" ⇒ `MinuteOfDayWindowTest.crossMidnightWindowCoversBothSides` + `JooqRiderEligibilityTest.crossMidnightServiceWindowAdmitsNightShift` **同红**（一处改坏两处抓，正是"同一把尺子"的直接证据）；
+  6. 控制器审计动作窜位 ⇒ 红 `serviceWindowRiderAuditsAndApplies`；
+  7. 控制器"审批引用"调用摘除 ⇒ 红 `serviceWindowRiderRequiresApproval` / `serviceZoneRiderRequiresApproval`。
+- **读数（重跑）**：`feige-commerce` **292 例**、`feige-infrastructure` **841 例**、`feige-web` 全量见下；`apps/admin` riders spec **19 例**、`packages/api-contract` **161 例**（含 `TABLE_OPERATIONS` 270→272、`requestBodies` 118→120、`TABLE_WRITE_COUNT` 149→151、`TABLE_ADMIN_COUNT` 98→100）、`packages/i18n` 全套自检（繁体无简体残留、en 无 CJK）绿；四语言各 +16 键。
+
+### 六、修复中暴露的两条测试薄弱点（已订正）
+
+1. **"假阴性"实为无效变异**：曾把 `approvalRef = requireApprovalRef(...)` 包进 `if (body.approvalId() == null) {}` 后 39 例仍全绿，一度误判"审批引用前置没被钉住"。复核发现该行**仍在原地预先赋值**，变异是个 no-op。改用**真正摘除调用**后精确变红 ⇒ 结论订正为"用例本来就是对的"，并顺势**补上区域端点的同款用例**（原只有时段有，区域端点是真实缺口）。
+2. **破坏性变异要判为无效并改最小变异**：把整条 `Invariant.check(...)` 换成抛 `IllegalStateException` / 把区域检查换成 `zone.isEmpty() || !zone.isEmpty()`，都会连带红 3–4 例或触发 `Tests run: 0`；改用 `!window.zeroWidth() && false` / 保留结构的最小变异后，才得到"只红目标用例"的干净证据。
+
+### 七、附带：并行会话在途改动的处置（非 P3-29 范围）
+
+本轮执行期间，共享工作区由另一 agent 持续写入（`feige-content` 新增 `PARTY` 类型、`V2ContentController`、审阅通知 SSE 等）。为取得可信读数做了两件事，均**已收口**：
+
+- **只隔离、不改造**：对方的 `V2AdminModerationControllerTest.java` 一度与 `ContentDetailView` 新记录形状不匹配（记录增至 27 个分量，测试调用仍传 26 个）⇒ 编译级阻塞**整棵 `feige-web` 测试树**。核对 `git` 后确认 HEAD 已是正确的 27 参版本，工作区里是一份**陈旧副本**造成的假阻塞；已使之与 HEAD 一致（`V2AdminModerationControllerTest` **30 例绿**），未改动对方任何逻辑。
+- **归属判定**：`check-contract-sync` 的 5 条 `BACKEND_UNDOCUMENTED`、`apps/admin` type-check 的 4 个 `content-review` 错误，经 `git diff -U0` 逐行核对**全落在对方未提交新增行**，非本轮引入。
+
+---
+
+## 三十·补六：第七轮修复（P3-32 强操作失败留痕 + P3-30/P3-31 文档收口，2026-10-14）
+
+### 一、P3-32：领域拒绝也要留痕
+
+**问题**：`V2AdminOrderController` 的强操作只在领域动作**成功之后**落一行 `operation_audit`（`Outcome.ALLOWED`）；`adminComplete`/`approveRefund`/`cancel`/`releaseEarning` 等抛出领域拒绝（状态机不允许该迁移、乐观锁冲突、无可退余额）时**一行审计都不留**。对照权限拒绝——`AdminPermissionInterceptor` 写 `identity.permission.denied`，理由白纸黑字："持管理会话反复撞无权接口是账号被盗最直接的信号"。同一个推理对领域拒绝更强：**反复尝试强制退款/强制完结被拒**是更直接的滥用信号，此前却只能靠访问日志倒推。
+
+**处置（最小改动，复用既有设计）**：`operation_audit` 的 `DENIED` 行本就由身份侧 `AuditTrailPort.deny` 负责（见 `OperationAuditGateway` 端口 javadoc 的分工声明），不需要新端口、新表：
+
+1. `V2AdminOrderController` 增注入 `AuditTrailPort` + `TimeProvider`（两者都已是容器里的 bean，由 `AdminPermissionInterceptor` 同一批装配）；
+2. `actOnOrder` 的动作分派整体包进 `try / catch (V2Exception rejected)`：命中即 `auditTrail.deny(operator, 动作码, targetType, orderId, reason, now, traceId)`，随后 **`throw rejected`——错误码、文案、HTTP 状态一律不变**；
+3. **审计失败不得掩盖原始拒绝**：`deny` 抛出的运行时异常挂到 `rejected.addSuppressed(...)`，主异常仍是领域拒绝；
+4. 两个私有 helper：`auditActionOf`（`action` 缺席时退化成 `ORDER_ACTION_UNKNOWN` 而不是再抛一次——"码不准"好过"完全没有这一行"）与 `targetTypeOf`（与成功路径同一口径 `secondhand_order`/`errand_order`）。
+
+**落库实证**：`JooqAuditTrail.insertOperation` 明确写 `outcome` 列（V28 起），因此这行拒绝在管理端审计页读回来就是 `state=DENIED`，与权限拒绝行同表同形。
+
+**覆盖边界（本轮刻意如此）**：审批引用缺失（`ADMIN_ACTION_REQUIRES_APPROVAL`）也在 `try` 内抛出，因此**同样落 DENIED**——它是"一次被拒绝的强操作尝试"，与状态机拒绝没有理由区别对待。原用例标题"审批闸在动作与审计之前：既没动订单，也没留下痕迹"据此订正为"订单未动、但拒绝留痕"（断言目标从 `OperationAuditGateway` 收件箱改为身份侧审计收件箱）。
+
+**验证**：新增测试替身 `V2AdminEndpointHarness.RecordingDenials implements AuditTrailPort`（收 `Fact`、提供 `denied()` 视图）；两条既有拒绝用例补断言（各断到 `action` / `targetType` / `targetId` / `outcome=DENIED`）。`V2AdminOrderControllerTest` **15 例全绿**。**变异**：把 `deny` 调用短路（`if (Boolean.parseBoolean("false"))`）后**恰好红这两条**（其余 13 例不变），证明断言真的钉住了这条留痕路径，随后已复位。
+
+**未覆盖（记录在案）**：`V2AdminErrandController` 的十余个强操作（骑手审批/停用/等级/时段/园区、收货码重置、配置发布/回滚、争议裁决、违约宣告…）同样是"成功有收据、拒绝无痕迹"。它们与订单强操作同族，可按同一模式（或提升为 `/api/v2/admin/**` 的一层统一包装）补，本轮未动以控制共享工作区改动面。
+
+### 二、P3-30 / P3-31：代码已在前轮收口，本轮订正随之陈旧的两处 javadoc
+
+- **P3-30**（`evaluate` 与 `evaluateStanding` 判定顺序相反）：`evaluateStanding` 的分支顺序**已**与 `evaluate` 对齐（账号事实 → 停用期 → 归属租户 → 在线开关 → 服务时段 → 配额），javadoc 亦已记录该订正。本轮补一处：其"同序"清单漏写了 P2-27 的在线开关，已补进顺序枚举。
+- **P3-31**（`acceptedToday` 自算日窗口）：`RiderApplicationService#acceptedToday` **已**改调 `RiderServiceDay.containing(now)`，全仓只剩一处日界定义。但 `RiderServiceDay` 的类注释仍写着"目前自己算了一份同样的 UTC 日窗口……应当改成调用本类"——一句已经不成立的话。本轮改写为"**P3-31 已收口**，若将来要换分校本地日只需改本类一处（前提是先给 `school` 补 timezone 列）"。
+
+**验证（重跑）**：`feige-commerce` **292 例**、`feige-infrastructure` **841 例**，均 `BUILD SUCCESS`。
+
+---
+
+## 三十·补七：第八轮修复（P1-5 中止单在途退款的重投接线，2026-10-14）
+
+### 一、缺口复核：不是"一次失败即死"，是"死在一个没人扫的状态里"
+
+P1-5 的定性在报告第四轮已修正过（worker 层有租约归还 + 重新领取）。本轮按"修复方向 2"落地前，先把链路复述一遍，确认缺口到底在哪一跳：
+
+| 环节 | 事实 | 结论 |
+|---|---|---|
+| 入队 `JooqSettlementCommandQueue.submit` | 只返回 `ACCEPTED`/`DUPLICATE`，**永不返回 `REJECTED`** | 拒绝不发生在入队，发生在 worker 异步处理 |
+| worker `CommerceSettlementWorker`（2s 轮询） | `gateway.settle` 失败 → `releaseClaim` 归还租约、`attempts` 累计；**预算耗尽转 `REJECTED`** | 有自动重试，但预算有限 |
+| 队列对 `REJECTED` 行的 `submit` | **条件复位回 `PENDING` 且 `ATTEMPTS` 清零**（原注释称"人工重投通道"） | 重投通道存在，缺的是**自动驱动它的人** |
+| 应用层 `SETTLEMENT_SUBMIT` 扫描 | 谓词是 `order_state ∈ completedStates() AND settlement_state <> SETTLED` | **只看完成态**；退款单终态是 `CANCELLED`，永远不在扫描范围内 |
+| 收益侧对照 | `submitEarning` 遇 `REJECTED` 会 `failSettlement` 写 `SETTLEMENT_FAILED` → 被同一扫描重投 | 收益侧有失败态 + 重投，**退款侧两样都没有** |
+
+所以退款的实际终点是：**重投预算耗尽 → 队列行 `REJECTED` → 订单停在 `REFUND_REQUESTED` → 没有任何系统会再看它一眼**。用户的钱扣了却退不回来，且完全静默，只能靠人工在海量 `ERROR` 日志里发现后手动 `FORCE_REFUND`。这同时是资损盲区与可观测性缺口。
+
+### 二、处置：把 `SETTLEMENT_SUBMIT` 从"放款重投"扩成"资金命令重投"
+
+`ESCROW_REFUND` 本身就是一条 `SettlementCommand`（`SettlementKind.ESCROW_REFUND`），它与 `RIDER_EARNING` 面对的是**同一个失败窗口**：命令已造好、订单事实已落库，但投递要么崩在事务提交与投递之间、要么被资金上下文拒绝。因此不新增 `TimeoutKind`，而是把既有扫描的二义性补全：
+
+1. **谓词扩成 OR 两支**（`JooqErrandOrderRepository#findAwaitingSettlementBefore`）：
+   - 放款支：`order_state ∈ 完成态 AND settlement_state <> SETTLED AND completed_at <= ?`（原样）
+   - 退款支：`order_state = CANCELLED AND payment_state = REFUND_REQUESTED AND pending_refund_ticket IS NOT NULL AND cancelled_at <= ?`
+   - 退款支三条件缺一不可：`CANCELLED` 限定"钱真的要退"，`REFUND_REQUESTED` 保证退款未落地，`pending_refund_ticket` 是出账咽喉的钥匙（域内 `refundCommand` 硬校验工单号等于聚合登记值）——先在谓词里排掉，省一次必被跳过的空事务。
+2. **截止基准按事实二选一**（`settlementReplayDeadline`）：完成单看 `completedAt`，中止单看 `cancelledAt`。这是**必须改的一处**——原来只有 `completedAt` 分支，中止单算出的 deadline 是 `null`，`toTasks` 会把任务整个过滤掉：谓词命中了也会被静默丢弃。
+3. **`applyTimeout` 按订单事实分流**：`completed()` → `replaySettlement`（原样）；否则若 `REFUND_REQUESTED + 工单号在 + refundable 为正` → `replayRefund`。
+4. **`replayRefund` 复用 `submitRemainingRefund` 这个既有咽喉**，不另起投递路径：金额、币种、工单归属三道域内校验与"没有工单就不投"的护栏都在那里，重投与首次投递必须是同一条出口。它**不 commit、不写审计**——重放不改任何事实，"投递"本身也不是状态迁移；真正的落地由资金上下文回执经 `confirmRefund` 完成（回执一到，工单号释放、付款态落 `REFUNDED_*`，谓词自然不再命中）。
+5. **替身镜像真实语义**（`CommerceFakes.ErrandOrders`）：替身漏掉退款那半边，任何"退款命令没投出去"的回归都会在单测里看起来是绿的，而生产上那笔退款永远重投不了。已按 jOOQ 侧同谓词改写。
+
+**顺带取消一处不一致的口径**：既然退款现在由扫描自动重投，`CommerceSettlementWorker` / `SettlementCommandPort` / `JooqSettlementCommandQueue` 里四处"人工重投通道 / 等人工重投"的说法就不再准确（会让人以为账户解冻后仍需人工介入），已一并订正为"自动驱动 + 人工兜底"。
+
+### 三、验证与变异（四处，全部精确命中）
+
+新增两条应用层用例（`ErrandSettlementIdempotencyTest` 11 → **13 例**）与一条仓储谓词用例（`JooqErrandOrderRepositoryTest` 10 → **11 例**）：
+
+- `refundInFlightOnCancelledOrderIsRetriedUntilItsReceiptLands`：取消 → 重投延迟未到时**一条都不该动** → 越界后被扫到（**这一步就是缺口本身**）→ 被拒时订单事实一字节不动且**不写状态迁移审计** → 恢复后同一幂等键**只成功一笔**（按 `businessEventId` 去重后 `containsExactly`）→ 回执落地后**不再命中**（否则每 30s 空转）。
+- `settlementRetryBranchesByOrderFactWithoutCrossing`：完成单与中止单同批扫到，**各自只多一条对应类型的命令**（收益 +1 / 退款 +1），证明分流不串道——串道的后果是同一笔担保金两头出账。
+- `settlementRetryScanCoversRefundInFlightOnCancelledOrders`：谓词确实由 `OR` 并列（不是被 `AND` 串成"既完成又取消"的空集），词表绑定含 `CANCELLED`/`REFUND_REQUESTED`。
+
+| 变异 | 位置 | 结果 |
+|---|---|---|
+| A 谓词退回只扫放款支（`scan(earningDue, …)`） | jOOQ 仓储 | **恰好红 1 例**（谓词用例），其余 10 例不变 |
+| B 分流退款支短路（`… && false`） | 应用层 `applyTimeout` | **恰好红 2 例**（两条新用例），原 11 例不变 |
+| C 截止基准退回只看 `completedAt` | `settlementReplayDeadline` | **恰好红 2 例**（两条新用例） |
+| D 替身谓词退回只扫放款支 | `CommerceFakes` | **恰好红 2 例**——证明替身扩展是承重的，不是陪跑 |
+
+**读数（重跑）**：`feige-commerce` **294 例**、`feige-infrastructure` **842 例**，全绿；`mvn -pl feige-bootstrap -am test-compile` **0 ERROR**。
+
+### 四、本轮未做的两项（如实记录，与 P1-4 合流）
+
+修复方向里的另两条**不是**本轮范围，且都依赖"给重投设一个终点"，与 P1-4（超时失败退避 / 死信）是同一件事的两半：
+
+- **方向 1「退款失败落订单级失败标记」**：现状是退款失败**不写任何订单态**（`submit` 只对 `RIDER_DEBIT` 拒绝留审计，`ESCROW_REFUND` 拒绝连审计都没有），订单与队列事实互相不知道对方失败了。补标记需要一个新的失败终态 + 迁移 + 契约列，且必须与"自动重投"共用同一个终局判据，否则会出现"标记说失败、扫描还在重投"的自相矛盾。
+- **方向 3「对账视图 + 告警」**：需要一条能查"卡在 `REFUND_REQUESTED` 且队列行 `REJECTED`"的查询面。
+- **方向 4「集成测试」**：本轮补到应用层 + SQL 层；账户冻结 → 预算耗尽 → 重投 → 到账的端到端留待与 P1-4 一起做。
+
+**一个必须点名的既有漂移**：`CommercePolicy.settlementRetryWindow`（默认 6h）**全仓零使用**。它看起来正是为"重投多久之后放弃"准备的旋钮，却从未接线。本轮的重投是**无上界**的（越过延迟后每轮都重投），对"账户冻结后解冻"这类可恢复故障是正确的自愈，但对永久失败会持续产生重试流量。把它接到"重投窗口超限 → 转失败终态 + 告警"，正好一次解决方向 1 与 3，且旋钮现成——留待 P1-4 一并处置。
+
+---
+
+## 三十·补八：第九轮修复（P1-4 死信读数上报 + P2-13 跑腿可观测，2026-10-14）
+
+§三十·补七 把 P1-4/P1-5 的两处"未做"记成"留待与 P1-4 一并处置"。本轮把 P1-4 的**后半截（读数面）**与 **P2-13** 一次落地——两者本来就是同一件事：P1-4 给了失败账，但没人能看见它；P2-13 要的正是"跑腿的失败路径要有一张脸"。
+
+### 一、P1-4 收口：死信有了读数，且读写共用一份状态词表
+
+P1-4 的三条纪律（记账 / 退避 / 死信）在 §三十·补七 之前已落到端口 + 适配器 + 调度器，但**"死信计数"当时只有一个 `deadLetterCount()` 方法，没有任何发射点**——也就是说"永久失败的超时任务从 2880 次/天降到 4 次/天"这件事，除了日志没有任何人能观测到。本轮补的就是这一格。
+
+处置三条：
+
+1. **状态词表收敛成枚举**：`RETRY`/`DEAD_LETTER` 原先只是 `JooqTimeoutFailureLedger` 里的两个私有字符串常量。读数侧要按 `state` 分组，若各拼一份字面量，**改名只发生在一处时指标照常有数据、只是永远数不到写入侧那一行**（"恒不响"那一族）。已提到端口上作为 `TimeoutFailureLedger.State`，适配器的 `.set(STATE, …)` 与 `.where(STATE.eq(…))` 都改向它取值，本地不再存第二份。
+2. **积压读数按三列分组**：`feige_v2_timeout_failure_backlog{timeout_kind, aggregate_type, state}`。三个 label 都必须是身份：同一类超时同时挂跑腿与二手两种聚合，把其中任一列当"分组属性"会让同组其余组合的数字被 Micrometer 丢掉（形状同 §3.1 `feige_v2_outbox_pending_count` 那次实测）。**跑腿退款/结算失败面**由此变得可查：`aggregate_type="errand_order"` 且 `timeout_kind="SETTLEMENT_SUBMIT"`（放款与退款共用同一条失败窗口，见 §三十·补七 的谓词 OR 双支）。
+3. **"坏了多久"与"第几次"分开**：`feige_v2_timeout_failure_oldest_seconds` 取 `first_failed_at` 而不是最近一次失败时刻——只看最近失败，一张每轮都在失败的表和一个刚刚开始失败的单据读数一样新。
+
+### 二、P2-13 收口：跑腿终于有了指标面与告警面
+
+P2-13 的三条证据（专属告警 0 条 / `OBSERVABILITY.md` 零跑腿指标 / 无发布观察窗口）本轮处置前两条，并如实记录第三条为何不动。
+
+**新增 §3.8「交易与跑腿异常路径」四条读数**（发射点 `CommerceAnomalyGauges`，15s 拉 `JooqCommerceAnomalyProbe`）：
+
+| 指标 | 对应 P2-13 的哪一条后果 |
+|---|---|
+| `feige_v2_timeout_failure_backlog{…}` | P1-4 超时任务永久失败重扫 / P1-5 退款失败终结（`SETTLEMENT_SUBMIT` 面） |
+| `feige_v2_timeout_failure_oldest_seconds` | 同上（回答"坏了多久"，进死信的判据之一） |
+| `feige_v2_errand_disputed_orders` | 驳回/异议阻断（P0-2 无裁决入口 + P1-12 阻断订单永久扫描僵尸的**共同可见面**） |
+| `feige_v2_errand_receipt_locked_orders` | 收货码被暴力猜测锁定（安全信号，此前只落事件与日志） |
+
+**新增三条告警**（`v2-alerts.yml` 新组 `feige-v2-commerce-anomalies`，全部 `severity=warning`、**不关写入口**）：
+
+| 告警 | 判据 | 为什么是 `> 0` |
+|---|---|---|
+| `V2TimeoutFailureDeadLetter` | `sum(feige_v2_timeout_failure_backlog{state="DEAD_LETTER"}) > 0` for 30m | 进 `DEAD_LETTER` 意味着同一单据已连续失败 `max-attempts`（默认 8）次 = **确定性失败**而非抖动，再等只让僵尸多占几十轮页配额 |
+| `V2ErrandOrdersDisputed` | `sum(feige_v2_errand_disputed_orders) > 0` for 30m | `DISPUTED`/`POST_COMPLETION_DISPUTE` 的唯一出口是人工裁决、**不会自愈**，第一条就该有人知道 |
+| `V2ErrandReceiptCodeLocked` | `sum(feige_v2_errand_receipt_locked_orders) > 0` for 5m | 4 位码暴力面 `10^4`，**正常用户不会把自己锁住** ⇒ 命中即穷举或死循环重试；安全信号漏报一次等于防线不存在 |
+
+三条都标 **不关写入口**，理由逐条写在 §4 的"为什么是这个数"列（死信仍低频重放且判据不分资金类/其它类 ⇒ 粒度不足就停写属过度反应；异议阻断不动资金写入；锁定本身即保护动作）。`check-metrics-contract` 的 C8 因此要求这三行**不得**落进 k8s 门禁子集的对账面——实测它按 `/是/.test()` 判读该列，我第一版写成"否（**不是**资金写入）"里带了个"是"字，**被 C8 判成门禁项并逐条报 k8s 缺判据**。这不是误报：一格文字里同时出现"否"和"是"，机器无法知道哪个是判定，所以判据只能从严。已改成整格不含"是"。
+
+### 三、抽取 `GaugeSnapshot`：一条"漏了不会报错"的纪律只应有一处实现
+
+"分组型 Gauge 本轮不再出现的 key 必须归零"是本仓已有的一处**实测事故**（2026-09-21：outbox 排空后 `oldest_pending` 回到 0，而 `pending_count` 仍报 1.0 ⇒"排除了没有"在这条指标上永远无法被证明，告警只能一直响）。本轮新增第三条分组型读数时，把这 8 行抽成 `GaugeSnapshot.apply`，`EventBacklogGauges` 与本轮新类共用。
+
+抽出来的理由不是"重复"，是**这条纪律的原始形状就是"漏一句"**：漏掉它的那一处没有任何症状，只会静默地永远报警。抽出后由**两个消费者各一条用例**同时钉住（变异见下）。
+
+### 四、顺带补上的缺口：失败账适配器此前零测试
+
+`JooqTimeoutFailureLedger`（读写 CAS 循环、`notDue` 的 hex 往返、清账语义）在 P1-4 主体交付时**没有留下任何测试**。本轮补 `JooqTimeoutFailureLedgerTest` 7 例，其中两条是**换了实现也照样绿、只有断言对才能发现**的形状：
+
+- **CAS 谓词**：`update … where timeout_kind=? and aggregate_type=? and aggregate_id=? and attempts=?`。先查后改在单线程单测里跑起来一模一样，**只有"`where` 里带着 attempts 原值"这一列能证明条件写回真的在库里发生**；
+- **清账走 `DELETE` 而非置位**：置位式清账在功能上"看着也对"，但那条退避记录会永久粘在一个已经好了的单据上，之后每轮都要多读一次；
+- 另加：`first_failed_at` 不在 `SET` 列里（"坏了多久"不被更新覆盖）；三轮 CAS 全落败时**返回 0 且不抛异常**（计数侧信道不得中断调度器）。
+
+### 五、验证与变异（两处，全部精确命中）
+
+| 变异 | 位置 | 结果 |
+|---|---|---|
+| A 拆掉"消失即归零"的 `live.forEach` 归零段 | `GaugeSnapshot.apply` | **恰好红 2 例**：`CommerceAnomalyGaugesTest.vanishedBacklogKeysFallBackToZero` + `EventBacklogGaugesTest.drainedKeysResetToZero`，其余 8 例不变 ⇒ 证明这条纪律的**两个消费者都被覆盖**，不是靠一处用例代表全部 |
+| B 拆掉"成功即清账"的 `clearQuietly` 调用 | `CommerceTimeoutDispatcher.applyQuietly` | **恰好红 1 例**：`failingTaskIsRecordedThenBackedOffInsteadOfHammered` 的 `cleared()` 断言，其余 10 例不变 ⇒ 证明 §三十·补七 里那处"假体成功返回空 Optional"的修复不是修饰：修好之前这条断言**永远不会触发**（调度器走不到清账分支），修好之后它能精确指出"哪条单据被清了账" |
+
+**测试读数（重跑）**：
+
+| 范围 | 读数 |
+|---|---|
+| `JooqTimeoutFailureLedgerTest`（新） | **7 例**全绿（此前该类零测试） |
+| `JooqCommerceAnomalyProbeTest`（新） | **7 例**全绿 |
+| `CommerceAnomalyGaugesTest`（新） | **5 例**全绿 |
+| `CommerceTimeoutDispatcherTest` | **11 例**全绿（修掉那 1 例假体缺陷后） |
+| `EventBacklogGaugesTest` / `ContentReviewSlaGaugesTest` | 5 / 2 例全绿（抽取 `GaugeSnapshot` 后行为未变） |
+| `CommerceContextWiringTest` | **5 例**全绿（新 Bean 的 Spring 装配确实成立，不是"编译过就算接好"） |
+| `feige-commerce` | **294 例**全绿 |
+| `feige-infrastructure` | **842 → 856 例**全绿（+14 = 本轮两个新测试类） |
+
+**一处必须点名的环境事实**：本轮的"`feige-bootstrap -am` 全量"第一次跑到 **30 分钟挂死**，停在并行会话在途的 `AdminReviewNotificationHubTest`（SSE `/admin/review-notifications/stream`）上，日志 30 分钟零增长。这不是本轮的代码，但它意味着**本仓此刻拿不到"全量绿"这个读数**——`feige-bootstrap` 的全量验证只能按类点名跑（上表即按此口径给出）。与记忆里"共享工作区全量构建读数不可信"是同一条纪律的第二个形态：**这次不是读数被污染，而是读数根本出不来**。
+
+**一处修复前的假绿必须点名**：`CommerceTimeoutDispatcherTest` 原先 11 例里那 1 例红，根因是假体用 `apply(task, traceId).map(ignored -> null)` 把**成功**也映射成 `Optional.empty()`（`Optional.map` 的映射函数返回 `null` 会折成 empty）——于是调度器永远走不到"成功即清账"分支，而**该分支此前根本没有假体能触发**。已把假体改成返回真实最小聚合（`SecondhandOrder.open` / `ErrandOrder.open`），并顺势把这条纪律写进假体注释：`map` 的映射函数不得返回 `null`。
+
+**门禁读数（本轮实跑）**：
+
+| 门禁 | 读数 |
+|---|---|
+| `check-schema-catalog` | `{"migrations":85,"tables":129,"catalogRows":128,"orphanTables":0,"orphanCeiling":0,"global":23,"problems":0}` |
+| `check-v2-migrations` | `{"migrations":85,"rollbacks":85,"latest":"V85","problems":0}` |
+| `check-metrics-contract`（含 `--selftest`） | 真仓 PASS；自证 **38/38**（含"关写入口告警 7 条 ↔ k8s 承载 4 + 已声明豁免 3"） |
+| `check-metric-emission`（含 `--self-test`） | PASS：消费面 62 名 / 发射面 39 名 / **现读缺口 22 个与基线逐名一致** / 40 条告警规则逐条核过 / R11 处置表 40 个名字双向可达 / R12 40 条 runbook 指针逐条走通 |
+| `check-sql-shape` | 7 文件 8 处 `ON DUPLICATE KEY UPDATE`，0 违规 |
+
+### 六、本轮**未做**（如实记录，不写成"顺带完成"）
+
+1. **发布观察窗口（`observe-gates.ps1`）未加跑腿项**。P2-13 那张表里"无观察窗口"是**证据**而非要求；而新增一条会关写入口的发布门禁属**对外语义变更**（`K8S_GATE_EXEMPTIONS` 的注释对同一件事已经写明"需拍板"）。更实质的理由是：以"历史死信存量"阻塞发布会把门禁逼成**被绕过的对象**（存量靠人工清、每次发布都要人工开一次闸），而 P2-13 要的覆盖面已由"指标 + 告警"达成（§4 的"至少覆盖退款失败、结算失败、收货码锁定、超时积压"）。若后续仍要门禁，正确形状是判**增量**（`increase(...[10m]) > 0`）而不是存量。
+2. **P1-5 方向 1（退款失败落订单级标记）与方向 4（端到端 IT）仍开**。方向 1 需要新失败终态 + 迁移 + 契约列，且必须与自动重投共用同一个终局判据（否则"标记说失败、扫描还在重投"）；方向 4 的端到端（冻结 → 预算耗尽 → 重投 → 到账）需要真库 IT 与资金侧联动。
+3. **`CommercePolicy.settlementRetryWindow`（默认 6h）仍全仓零使用**。本次把"重投终点"给了超时侧（`max-attempts` + 死信 + 低频重放），但**没有**把它接到这个旋钮上；也就是说 §三十·补七 点名的漂移**仍然存在**，只是现在有了读数和告警面兜底（死信 >0 会响）。要真正收口，需要决定"这个窗口超限之后是转失败终态还是继续低频重放"——两个选项对用户可见性不同，属产品口径。
+
+---
+
 ## 三十一、总体判断
 
 跑腿业务的**代码质量本身是高的**：状态机严密、幂等到位、资金链路接线正确、测试全绿、前端页面完整、迁移脉络清晰。领域建模水平明显在线（如 `RiderQualification` 明确注释"拆成两个类型防止 V1 越权面复发"，是有意识的安全设计）。
@@ -2548,13 +2807,13 @@ P0-4 的施工说明（§三十一 2.22）写着"镜像已有的内容审核台"
 | 1 | 骑手审批写入路径（仓储 + 端点 + 契约 + 前端） | 阻塞全部真实履约，没有骑手则后面都无意义 |
 | 2 | 争议裁决 + 违约回退 + 风险标记端点 | 阻塞资金闭环，出问题即死结 |
 | 3 | **定位轨迹匿名化调度（P1-7）** | **隐私合规，且属"声明未执行"，优先级提到性能之前** |
-| 4 | 退款失败可观测 + 退款重投扫描（P1-5） | 资损盲区，当前完全静默 |
+| 4 | 退款失败可观测 + 退款重投扫描（P1-5） | 资损盲区，当前完全静默。**重投扫描已修**（§三十·补七）；**可观测已有一部分面**：退款/结算失败进了 `feige_v2_timeout_failure_backlog{aggregate_type="errand_order",timeout_kind="SETTLEMENT_SUBMIT"}` 并有 `V2TimeoutFailureDeadLetter` 告警（§三十·补八）。**仍开**：退款失败不落**订单级**标记（失败账是按调度器视角记的，入队路径上的拒绝仍无痕）；旋钮 `settlementRetryWindow` 现成但零使用 |
 | 5 | **定位过期/异常扫描接线（P1-8）+ 前端心跳恢复（P2-12）** | **必须同批交付**，否则修 8 即引爆 12 |
 | 6 | 补上述各条的端到端集成测试 | 随修复一起落地，否则同类缺口会复发 |
-| 7 | 超时扫描索引 + 游标改时间字段（P1-3） | 数据量上来前修掉成本最低 |
-| 8 | 超时任务失败计数 + 死信/告警（P1-4） | 防止僵尸单据静默拖垮调度 |
+| 7 | 超时扫描索引 + 游标改时间字段（P1-3） | 数据量上来前修掉成本最低。**已修**（§三十·补八 一，V84/U84：6 条新索引 + 下线死索引 `idx_errand_deadline`） |
+| 8 | 超时任务失败计数 + 死信/告警（P1-4） | 防止僵尸单据静默拖垮调度。**已修**（§三十·补八 一/二：V85 失败账 + 退避 + 死信低频重放 + `feige_v2_timeout_failure_backlog` 读数 + `V2TimeoutFailureDeadLetter` 告警） |
 | 9 | SLA 自动开启 + `escalate` 接线（P1-6/P2-16）（或降级文档口径） | 否则不应宣称具备 SLA 升级能力 |
-| 10 | 跑腿可观测性（P2-13）：至少覆盖退款失败、结算失败、收货码锁定、超时积压 | 无监控 = 前面所有失败都瞎跑 |
+| 10 | 跑腿可观测性（P2-13）：至少覆盖退款失败、结算失败、收货码锁定、超时积压 | 无监控 = 前面所有失败都瞎跑。**已修**（§三十·补八）：§3.8 四条读数 + 三条告警，四项覆盖面逐条对上；发布观察窗口仍按 §三十·补八 六的理由未加 |
 | 11 | `feeAmountMinor` 加上限 + 契约 maximum（P2-15）；修正 `locationStale` 描述（P2-14） | 输入校验与文档一致性 |
 | 12 | 风险标记入口（P2-7）、区域 DELETE（P2-8）、纵深防御三项（P2-9/10/11） | 收尾 |
 | 13 | 门禁增强：契约"关键业务动作存在性" + 事件契约"发布点存在性" + 后台方法"生产可达性" | 防住"两边都没有 / 死代码 / 隐身指标"三类盲区 |
@@ -2577,9 +2836,9 @@ P0-4 的施工说明（§三十一 2.22）写着"镜像已有的内容审核台"
 
 | 顺序 | 事项 | 理由 |
 |---|---|---|
-| 1.5 | **骑手平台半区写入口一次做全**（P1-13 + P0-1 扩容）：仓储补 `approve`/`suspend`/`updateQualification`（含 VERIFIED/PRO）→ 管理端点 + 契约 + 前端按钮；同时给 `allowed_zone` 补判定读者、给 `active_from/active_to` 补写入口并对齐 `coversMinuteOfDay` 的跨零点语义 | **只补审批不补"设等级"，`requiredRiderTier≥2` 的订单依旧永久无人可接**——这是本轮最重要的顺序提示；`allowed_zone` 若只补写不补读，只是多一个死列 |
+| 1.5 | **骑手平台半区写入口一次做全**（P1-13 + P0-1 扩容）：仓储补 `approve`/`suspend`/`updateQualification`（含 VERIFIED/PRO）→ 管理端点 + 契约 + 前端按钮；同时给 `allowed_zone` 补判定读者、给 `active_from/active_to` 补写入口并对齐 `coversMinuteOfDay` 的跨零点语义 | **只补审批不补"设等级"，`requiredRiderTier≥2` 的订单依旧永久无人可接**——这是本轮最重要的顺序提示；`allowed_zone` 若只补写不补读，只是多一个死列。**已全部完成**：等级（P1-13）、时段/园区（P3-29，见 §三十·补五），两条写入口 + 判定读者 + 契约 + 前端一次做全 |
 | 2.10 | **在线开关二选一**（P2-27）：让 `online` 进入接单判定/派单过滤，或从端上撤掉"在线接单"复选框与"接单中/已下线"呈现 | 现状是"端上承诺、后端不执行"；后续做派单会直接按一个从未被维护准确的字段派单 |
-| 顺带 | P3-30 两处判定顺序对齐（以类 javadoc :26-28 为准）、P3-31 `acceptedToday` 改调 `RiderServiceDay.containing` | 都是小改；P3-30 会让"拒绝原因"与真实原因不符，影响归因与监控 |
+| 顺带 | P3-30 两处判定顺序对齐（以类 javadoc :26-28 为准）、P3-31 `acceptedToday` 改调 `RiderServiceDay.containing` | 都是小改；P3-30 会让"拒绝原因"与真实原因不符，影响归因与监控。**两项均已收口**：`evaluateStanding` 分支顺序已与 `evaluate` 对齐（在线开关也在两处同序），`acceptedToday` 已改调 `RiderServiceDay.containing`；本次顺带订正两处随之陈旧的 javadoc（`RiderServiceDay` 类注释、`evaluateStanding` 的顺序清单漏 P2-27 在线闸） |
 
 **第十九轮追加（2.11 是"逃生通道"的能力缺口，优先级高于多数收尾项）**：
 
@@ -2587,7 +2846,7 @@ P0-4 的施工说明（§三十一 2.22）写着"镜像已有的内容审核台"
 |---|---|---|
 | 2.11 | **管理端敏感查看联系方式补上真实能力（P1-14）**：`adminContactView` 绕过 `windowOpen` 直取 `realPhone`，或把契约与注释改成"同样受窗口约束"并撤掉理由+审计机制 | 该端点现在是"机制齐全、能力缺位"；与 P0-2 叠加后，争议处理时既不能裁决也联系不上当事人 |
 | 2.12 | **收货码重置幂等（P2-28 最严重的一条）**：把 `Idempotency-Key` 传入 `adminReset` 做入口防重（同键重放回首次结果），并**解掉"重置即重置 2 分钟冷却"**——冷却基准应取"上次重签时刻"（P1-9 的同一条修法） | 一次重试/双击就让发布者刚看到的码作废且 2 分钟内拿不到新码；P1-9 与本条必须同批修 |
-| 2.13 | 区域配置补审计（P2-29）+ 强操作失败路径补审计（P3-32） | 区域是"能否接单"的闸门，改动无痕迹；领域拒绝不留痕则滥用信号只能靠访问日志倒推 |
+| 2.13 | 区域配置补审计（P2-29）+ 强操作失败路径补审计（P3-32） | 区域是"能否接单"的闸门，改动无痕迹；领域拒绝不留痕则滥用信号只能靠访问日志倒推。**P3-32 已修**（`V2AdminOrderController` 领域拒绝落 `DENIED`，见 §三十·补六）。**P2-29 仍开**：区域写请求体没有 `reason` 字段，而 `AdminAuditService.record` 强制"敏感操作必须写明理由"——补审计必须先给 `ErrandZoneUpsertRequest` 加 `reason`（契约改动），当前契约包正被并行会话的新端点占用/弄红，故未动 |
 | 2.14 | 审批单定性（P3-33）：补实体，或把字段/文档降级为"外部审批引用" | 名字承诺的 maker-checker 不存在；单人可完成全部资金强操作 |
 | 2.15 | 其余 9 个管理端写端点的幂等键接线（P2-28）：至少在入口做"同键同体重放返回首次结果/409"，`POST /admin/orders` 与 `contact` 还要补存在性校验 | 契约已为 12 个端点声明 `required: true`，当前 0 个消费 |
 
@@ -2639,6 +2898,23 @@ P0-4 的施工说明（§三十一 2.22）写着"镜像已有的内容审核台"
 | 2.26 | **C 端幂等键消费（P3-36）**：`accept`/`dispute`/`cancel` 把键值传入领域（或至少入口做"同键同体重放"），`regenerate` 用上已算出的 `scopedKey`；与 P2-28 的管理端 12 处一并处置 | 契约对全部写端点声明"同键不同体 → 409 `IDEMPOTENT_KEY_REUSED`"，当前 C 端 4 处 + 管理端 12 处不兑现 |
 | 2.27 | **异议错误码对齐（P2-38）**：让重复异议真正返回 `ERRAND_DISPUTE_ALREADY_OPEN`（控制器在按 `awaitingConfirmation()` 分流**之前**先判 `disputeStatus==OPEN` 并抛该码），或把契约/前端文案/spec 一起改成状态机拒绝口径 | 四方依赖一个永不出现的码；不改则前端专属文案是死分支、用户收到的是暴露内部状态机的错 |
 
+### 修复进度（截至第九轮，2026-10-14）
+
+| 轮次 | 内容 | 报告位置 |
+|---|---|---|
+| 1 | P0-1/P0-2 骑手审批写入 + 裁决端点 | §三十·补 |
+| 2 | P0-3 骑手/卖家开户 + P2-32 科目分账 | §三十·补二 |
+| 3 | P0-4 媒体审核台（后端） | §三十·补三 |
+| 4 | P2-35 媒体回收接线 + P2-34 证据保留期 | §三十·补四 |
+| 5 | P3-29 骑手可服务时段 / 校园全链路 | §三十·补五 |
+| 6 | P3-32 强操作失败留痕 + P3-30/P3-31 文档收口 | §三十·补六 |
+| 7 | **P1-5 中止单在途退款重投接线** | §三十·补七 |
+| 8 | P1-3 扫描索引 + P1-4 失败账/退避/死信（主体） | §三十·补八 一 |
+| 9 | **P1-4 死信读数 + P2-13 跑腿可观测（§3.8 四读数 + 三告警）** | §三十·补八 |
+
+**已收口（第八/九轮）**：P1-3（扫描索引，§三十·补八 一）、P1-4（失败账 + 退避 + 死信 + 读数上报，§三十·补八 一/二）。
+**仍开且需产品口径**：P1-5 方向 1（退款失败落订单级标记）与方向 4（端到端 IT）；`settlementRetryWindow` 旋钮仍零使用（§三十·补八 六）。
+**仍开且被契约包阻塞**：P2-33（提现申请入口）、P2-28 / P3-36（幂等键真正消费）、P1-14 / P1-16（通知读者与投递接线）、P2-29（区域写审计的 `reason` 字段）——以上均需改 `packages/api-contract`，而该包当前有 7 例红来自并行会话在途的新端点。
 **判断**：跑腿业务离"能上线"还差第 1、2 条链路（供给侧 + 裁决侧）**与第 2.20 条（资金侧入账）、第 2.22 条（证据/媒体审核）**；离"合规"还差第 3 条（隐私）；离"资金安全"还差第 4 条（静默资损）；离"可运维"还差第 10 条（零可观测性）；离"能扛量"还差第 7、8 条。领域建模、资金/幂等/安全设计的水准是扎实的——资金侧的双重幂等（业务键 + 唯一键 + 换键拒绝）、命令队列的租约互斥、先出账后终态的崩溃窗口收敛尤其漂亮。缺口集中在**接入层**（缺端点/缺开户/缺前端绑定）、**后台循环**（缺补偿与索引）、**机制接线**（死代码）、**可观测性**（零覆盖）四处，均属补齐型工作而非重构。
 
 **最终判断（二十五轮审查 + 三期修复）**：本次审查 25 轮共 **61 项**（P0×4、P1×14、P2×31、P3×12），修复期又新增 1 项 P1-38（收货码错误计数被事务回滚 → 4 位码可枚举），**合计 62 项（P0×4、P1×15、P2×31、P3×12）**。其中 **4 个 P0 全部同根——"领域内核写完，接入层没接完"**：骑手审批（人）、争议裁决（人）、骑手开户（账）、媒体审核（人）。它们没有一个需要改领域模型，全部是"补端点 + 补调用 + 补前端绑定"的补齐型工作，且每一个都有自包含的修复路径（报告 2.20/2.22 已给出）。**截至第五轮修复，4 个 P0 全部修复完毕**（P0-1 审批写入、P0-2 裁决端点、P0-3 收款方开户+分账、P0-4 媒体审核台端到端——后端接线 + 契约端点 + 控制器 + 出参闸 + 权限键 + 管理端页面 + 9 例回归）。P0-4 是四个里唯一一个溢出跑腿范围、影响整个平台媒体面的断点（所有配图/封面/证据全线不可见），也是修复面最大的一个：领域模型、队列、状态机、审计、单测全都写了，只差"端点 + 调用 + 页面"三件事——**而这三件事恰好是本次审查反复出现的那一类缺口**（62 项里"写了没人接、接了没人读、读了没人判"三个形态的绝大多数）。**最值得投入的不是逐条修，而是先把第 13 条门禁（八类存在性断言）立起来**——本次 62 项里绝大多数可以被那八条字符串级断言在开发期拦住，而它们的共同根因（写了没人接、接了没人读、读了没人判、键没人消费、计数在事务外算、收款方没开户）只会以新的形态复发。领域层的水准（状态机、幂等、资金边界、崩溃窗口收敛）明显高于接入层的水准，这个反差本身就是最有信息量的结论。

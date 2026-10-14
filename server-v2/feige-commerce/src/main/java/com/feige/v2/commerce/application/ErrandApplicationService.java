@@ -1,5 +1,6 @@
 package com.feige.v2.commerce.application;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -306,7 +307,15 @@ public class ErrandApplicationService {
         DELIVERY_TIMEOUT,
         /** 送达后用户未确认：到期做自动完结资格评估（合格自动完结，否则写阻断原因）。 */
         CONFIRMATION_TIMEOUT,
-        /** 结算命令已生成但未收到回执：按同一幂等键重投。 */
+        /**
+         * 资金命令已生成但未落地：完成单的收益放款、以及中止单（{@code CANCELLED}）的在途退款，
+         * 都按同一幂等键重投（P1-5）。
+         *
+         * <p>两条路共用这一条扫描，是因为它们面对的是同一个失败窗口：命令已经造好、订单事实已经落库，
+         * 但"投递"这一步要么在事务提交与投递之间崩掉、要么被资金上下文拒绝（账户冻结等）。扫描按
+         * 订单当下的事实分流（完成 → 放款，中止 → 退款），重投都用同一幂等键，队列判 DUPLICATE。
+         * 回执一到（{@code SETTLED} / {@code REFUNDED_*}），本条谓词自然不再命中。
+         */
         SETTLEMENT_SUBMIT
     }
 
@@ -1251,9 +1260,18 @@ public class ErrandApplicationService {
                     query.limit()), kind, ErrandOrder::autoCompleteDeadlineAt);
             case SETTLEMENT_SUBMIT -> toTasks(orders.findAwaitingSettlementBefore(
                     now.minus(policy.settlementRetryDelay()), query.cursor(), query.limit()), kind,
-                    order -> order.completedAt() == null ? null
-                            : order.completedAt().plus(policy.settlementRetryDelay()));
+                    order -> settlementReplayDeadline(order, policy.settlementRetryDelay()));
         };
+    }
+
+    /**
+     * 资金命令重投的任务截止（P1-5）：完成单看完成时刻，中止单看取消时刻——两条路各自的事实基准。
+     * 返回 {@code null} 的任务被 {@link #toTasks} 丢弃，所以这里"哪条路都不是"就老实返回 null，
+     * 不能让某一侧的 null 基准冒成 NPE 把整轮扫描打断。
+     */
+    private static Instant settlementReplayDeadline(ErrandOrder order, Duration retryDelay) {
+        Instant base = order.completedAt() != null ? order.completedAt() : order.cancelledAt();
+        return base == null ? null : base.plus(retryDelay);
     }
 
     public Optional<ErrandOrder> applyTimeout(TimeoutTask task, String traceId) {
@@ -1318,10 +1336,20 @@ public class ErrandApplicationService {
             case CONFIRMATION_TIMEOUT -> attemptAutoCompletion(task, traceId);
             case SETTLEMENT_SUBMIT -> unitOfWork.inTransaction(() -> {
                 ErrandOrder order = load(task.tenantId(), task.orderId());
-                if (!order.orderState().completed() || order.settlementState() == SettlementState.SETTLED) {
-                    return Optional.empty();
+                if (order.orderState().completed()) {
+                    if (order.settlementState() == SettlementState.SETTLED) {
+                        return Optional.empty();
+                    }
+                    return Optional.of(replaySettlement(order, systemSupervision(task), traceId));
                 }
-                return Optional.of(replaySettlement(order, systemSupervision(task), traceId));
+                // 中止单的在途退款与完成单的收益放款共用这一条扫描（P1-5）：命令都造好了、都在等资金
+                // 上下文回执，重投语义也完全一样——按同一幂等键再投一次。这里必须严格复述谓词：
+                // 任何"看起来像但要退不出去"的单（无工单号/已退完）都干净跳过，不把异常抛给调度器。
+                if (order.paymentState() == PaymentState.REFUND_REQUESTED
+                        && order.pendingRefundTicket() != null && order.refundable().isPositive()) {
+                    return Optional.of(replayRefund(order, systemSupervision(task), traceId));
+                }
+                return Optional.empty();
             });
         };
     }
@@ -1454,6 +1482,20 @@ public class ErrandApplicationService {
         ErrandOrder retried = order.retrySettlement(system, order.orderState(), order.version());
         commit(order, retried, ACTION_SETTLEMENT_SUBMIT, system, traceId);
         return retried;
+    }
+
+    /**
+     * 在途退款重投（P1-5）：订单状态一个字节都不动，只是把聚合里登记的那张工单按同一幂等键
+     * 再投一次。不 commit、不写审计——重放不改任何事实，"投递"本身也不是状态迁移；
+     * 真正的落地由资金上下文的回执经 {@link #confirmRefund} 完成（回执一到，工单号释放、
+     * 付款态落 REFUNDED_*，这条扫描就不再命中）。队列判 DUPLICATE 是正常路径而非异常。
+     *
+     * <p>复用 {@link #submitRemainingRefund} 而不是另起一条投递路径：金额、币种、工单归属三道
+     * 校验（含"没有工单就不投"）都在那里，重投与首次投递必须是同一条咽喉。
+     */
+    private ErrandOrder replayRefund(ErrandOrder order, Supervision system, String traceId) {
+        submitRemainingRefund(order, system, traceId);
+        return order;
     }
 
     private CursorPage<TimeoutTask> toTasks(CursorPage<ErrandOrder> page, TimeoutKind kind,
