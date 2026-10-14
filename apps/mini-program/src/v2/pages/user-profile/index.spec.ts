@@ -33,6 +33,8 @@ const { taro, identity, contentApi, tradeApi } = vi.hoisted(() => ({
     listBlockedUsers: vi.fn((): Promise<{ items: { userId: string; blockedAt: string }[]; nextCursor: null; hasMore: boolean }> =>
       Promise.resolve({ items: [], nextCursor: null, hasMore: false })),
     setUserBlocked: vi.fn(),
+    // 举报该用户（§7.1 用户侧治理）：与内容/评论举报同一端点族，选中原因即提交
+    reportUser: vi.fn(),
     // 关注/粉丝聚合（P3-8）：主页粉丝数改走关系端点的真实计数（契约既有 required 字段）
     getUserRelationship: vi.fn((): Promise<{
       targetUserId: string; following: boolean; followedBy: boolean; mutualFollow: boolean; followersCount: number
@@ -283,6 +285,93 @@ describe('v2 用户主页 · 拉黑（V55，DM 作用域 v1）', () => {
     await sheet.vm.$emit('select', 'unblock')
     await flushPromises()
     expect(contentApi.setUserBlocked).toHaveBeenCalledWith({ targetUserId: 'u-9', blocked: false })
+    wrapper.unmount()
+  })
+})
+
+describe('v2 用户主页 · 举报该用户（§7.1 用户侧治理）', () => {
+  /** 打开「更多」抽屉并保证拉黑清单已就绪（openBlockSheet 会先拉清单再开板）。 */
+  async function openMore(): Promise<VueWrapper<unknown>> {
+    contentApi.userContentsPager.mockReturnValue(makePager([{ items: [content('c-1')], hasMore: false }]))
+    identity.me.mockResolvedValue({ userId: 'self-1' })
+    const wrapper = await mountPage()
+    contentApi.listBlockedUsers.mockResolvedValue({ items: [], nextCursor: null, hasMore: false })
+    await wrapper.findAll('.v2-user__more-btn')[0]!.trigger('tap')
+    await flushPromises()
+    return wrapper
+  }
+
+  /**
+   * 抽屉替身的最小形状：本组用例只读它的 `actions`、并向它发 `select`。
+   * （不直接复用 FeigeActionSheet 的实例类型——同页有两个实例，按名字取回的联合类型会把 props 收成 never。）
+   */
+  type SheetStub = {
+    props: (name: 'actions') => { key: string; label: string; danger?: boolean }[]
+    vm: { $emit: (event: string, key: string) => void }
+  }
+
+  /** 模板里共两个抽屉：第 0 个是拉黑/解除，第 1 个是举报原因（顺序即模板顺序）。 */
+  function sheetsOf(wrapper: VueWrapper<unknown>): SheetStub[] {
+    return wrapper.findAllComponents({ name: 'FeigeActionSheet' }) as unknown as SheetStub[]
+  }
+
+  it('「更多」抽屉首项即「举报该用户」，举报原因抽屉与内容/评论举报同源（8 项）', async () => {
+    const wrapper = await openMore()
+    const [blockSheet, reportSheet] = sheetsOf(wrapper)
+    expect(blockSheet!.props('actions')[0]).toEqual({ key: 'report', label: '举报该用户', danger: true })
+    expect(reportSheet!.props('actions').map((a) => a.key)).toEqual([
+      'PORN', 'VIOLENCE', 'POLITICAL', 'ADVERTISEMENT', 'HARASSMENT', 'PRIVACY_LEAK', 'FRAUD', 'OTHER',
+    ])
+    wrapper.unmount()
+  })
+
+  it('选中原因即提交 reportUser(userId,{reason})；受理回执 → 「举报已受理」', async () => {
+    const wrapper = await openMore()
+    contentApi.reportUser.mockResolvedValue({ status: 'RECEIVED' })
+
+    const reportSheet = sheetsOf(wrapper)[1]!
+    await reportSheet.vm.$emit('select', 'HARASSMENT')
+    await flushPromises()
+
+    expect(contentApi.reportUser).toHaveBeenCalledTimes(1)
+    expect(contentApi.reportUser).toHaveBeenCalledWith('u-9', { reason: 'HARASSMENT' })
+    expect(taro.showToast).toHaveBeenCalledWith({ title: '举报已受理', icon: 'none' })
+    wrapper.unmount()
+  })
+
+  it('非 RECEIVED 回执（如已收件）回落为「举报已提交」，不谎报受理', async () => {
+    const wrapper = await openMore()
+    contentApi.reportUser.mockResolvedValue({ status: 'DUPLICATE' })
+
+    await sheetsOf(wrapper)[1]!.vm.$emit('select', 'FRAUD')
+    await flushPromises()
+
+    expect(contentApi.reportUser).toHaveBeenCalledWith('u-9', { reason: 'FRAUD' })
+    expect(taro.showToast).toHaveBeenCalledWith({ title: '举报已提交', icon: 'none' })
+    wrapper.unmount()
+  })
+
+  it('域外原因值直接丢弃：不打端点（不把服务端枚举没有的值发出去）', async () => {
+    const wrapper = await openMore()
+    await sheetsOf(wrapper)[1]!.vm.$emit('select', 'NOT_A_REASON')
+    await flushPromises()
+    expect(contentApi.reportUser).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('提交失败 → 失败提示，且提交中标记复位（可再次提交）', async () => {
+    const wrapper = await openMore()
+    contentApi.reportUser.mockRejectedValueOnce(new Error('boom'))
+
+    await sheetsOf(wrapper)[1]!.vm.$emit('select', 'OTHER')
+    await flushPromises()
+    expect(taro.showToast).toHaveBeenCalledWith({ title: '举报提交失败', icon: 'none' })
+    expect((wrapper.vm as unknown as { reportSubmitting: boolean }).reportSubmitting).toBe(false)
+
+    contentApi.reportUser.mockResolvedValueOnce({ status: 'RECEIVED' })
+    await sheetsOf(wrapper)[1]!.vm.$emit('select', 'OTHER')
+    await flushPromises()
+    expect(contentApi.reportUser).toHaveBeenCalledTimes(2)
     wrapper.unmount()
   })
 })

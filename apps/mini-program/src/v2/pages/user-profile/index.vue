@@ -127,6 +127,14 @@
       @select="handleBlockAction"
       @close="blockSheetOpen = false"
     />
+    <!-- 举报该用户（§7.1 用户侧治理）：与内容/评论举报共用同一套原因枚举（shared/report-reasons），
+         选中即提交；入口在「更多」里，而该行仅在 !isSelf 时渲染，故不存在自举报 -->
+    <feige-action-sheet
+      :visible="reportSheetOpen"
+      :actions="reportActions"
+      @select="handleReportAction"
+      @close="reportSheetOpen = false"
+    />
   </view>
 </template>
 
@@ -143,7 +151,7 @@ import { useFontScale } from '../../shared/theme'
  */
 import { computed, onMounted, reactive, ref } from 'vue'
 import Taro, { usePullDownRefresh } from '@tarojs/taro'
-import { createDmConversation, getMediaDownloadUrl, getUserRelationship, listBlockedUsers, listFollows, setFollow, setUserBlocked, userContentsPager } from '../../services/api/content'
+import { createDmConversation, getMediaDownloadUrl, getUserRelationship, listBlockedUsers, listFollows, reportUser, setFollow, setUserBlocked, userContentsPager } from '../../services/api/content'
 import type { Content } from '../../services/api/content'
 import type { CursorPager } from '../../services/api/client'
 import { listUserListings } from '../../services/api/trade'
@@ -151,6 +159,7 @@ import type { SecondhandListing } from '../../services/api/trade'
 import { me } from '../../services/api/identity'
 import { errorTextOf, formatCount, relativeTimeCn, STUDENT_VERIFY_GUIDE_TEXT, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import { contentDetailPath, contentStateLabel, isPublicContentState } from '../shared/content-status'
+import { REPORT_REASONS, type ReportReasonValue } from '../shared/report-reasons'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 import FeigeActionSheet from '../shared/FeigeActionSheet.vue'
 
@@ -191,6 +200,11 @@ async function openBlockSheet(): Promise<void> {
 }
 
 async function handleBlockAction(key: string): Promise<void> {
+  if (key === 'report') {
+    // 举报走独立向导（原因枚举与内容/评论举报同源），不套用拉黑那条确认框
+    reportSheetOpen.value = true
+    return
+  }
   const blocked = key === 'block'
   // Threads 对齐：拉黑有确认框（带后果说明）；解除拉黑立即执行
   if (blocked) {
@@ -209,9 +223,37 @@ async function handleBlockAction(key: string): Promise<void> {
   }
 }
 
-const blockActions = computed(() => (targetBlocked.value
-  ? [{ key: 'unblock', label: '解除拉黑', danger: false }]
-  : [{ key: 'block', label: '拉黑', danger: true }]))
+/** 「更多」菜单：举报与拉黑/解除同处一板；拉黑带后果说明确认，解除即时生效。 */
+const blockActions = computed(() => [
+  { key: 'report', label: '举报该用户', danger: true },
+  ...(targetBlocked.value
+    ? [{ key: 'unblock', label: '解除拉黑', danger: false }]
+    : [{ key: 'block', label: '拉黑', danger: true }]),
+])
+
+// ---------- 举报该用户（§7.1 用户侧治理） ----------
+const reportSheetOpen = ref(false)
+const reportSubmitting = ref(false)
+/** 原因表直接用 shared/report-reasons（与内容/评论举报同源），文案不另起一套。 */
+const reportActions = REPORT_REASONS.map((item) => ({ key: item.value, label: item.label }))
+
+/**
+ * 举报提交（理由抽屉选中即提交，与 chat 页同口径：举报是低风险治理动作，不再加一道确认框）。
+ * 域外原因值直接丢弃，不把一个服务端枚举里没有的值打到端点上。
+ */
+async function handleReportAction(reasonKey: string): Promise<void> {
+  const picked = REPORT_REASONS.find((item) => item.value === reasonKey)
+  if (!picked || !userId.value || reportSubmitting.value) return
+  reportSubmitting.value = true
+  try {
+    const receipt = await reportUser(userId.value, { reason: picked.value as ReportReasonValue })
+    Taro.showToast({ title: receipt.status === 'RECEIVED' ? '举报已受理' : '举报已提交', icon: 'none' })
+  } catch (cause) {
+    Taro.showToast({ title: errorTextOf(cause, '举报提交失败'), icon: 'none' })
+  } finally {
+    reportSubmitting.value = false
+  }
+}
 
 let pager: CursorPager<Content> | null = null
 let loadGeneration = 0
@@ -441,6 +483,10 @@ defineExpose({
   toggleFollow,
   startDm,
   bodyOf,
+  reportSheetOpen,
+  reportActions,
+  reportSubmitting,
+  handleReportAction,
 })
 
 // 下拉刷新：主页三块数据（内容流 / 关注粉丝计数 / 在售橱窗）一起重拉（论坛 P3-8）。
