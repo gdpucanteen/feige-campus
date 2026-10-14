@@ -151,7 +151,7 @@ describe('v2 用户主页', () => {
     const emptyVm = empty.vm as unknown as { state: string; authorHandle: string }
     expect(emptyVm.state).toBe('empty')
     expect(emptyVm.authorHandle).toBe('—')
-    expect(empty.text()).toContain('TA 还没有发布过内容')
+    expect(empty.text()).toContain('TA 还没有发布动态')
     empty.unmount()
 
     contentApi.userContentsPager.mockReturnValueOnce(makePager([{
@@ -451,6 +451,34 @@ describe('v2 用户主页 · 计数与下拉刷新（论坛 P3-8）', () => {
     await flushPromises()
     expect(contentApi.getUserRelationship.mock.calls.length).toBe(callsBefore + 1)
     expect(taro.stopPullDownRefresh).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  // ---------- 状态标签（F2 §4.1 第 7 条） ----------
+
+  it('非公开态内容带状态标签，公开态不带（同一条列表两种态）', async () => {
+    contentApi.userContentsPager.mockReturnValue(makePager([{
+      items: [content('c-pending', { state: 'PENDING_REVIEW' }), content('c-pub')],
+      hasMore: false,
+    }]))
+    const wrapper = await mountPage()
+    await flushPromises()
+
+    const tags = wrapper.findAll('.v2-user__item-state')
+    expect(tags).toHaveLength(1)
+    expect(tags[0]!.text()).toBe('审核中')
+    wrapper.unmount()
+  })
+
+  it('已下架（响应侧词汇 REMOVED）显示为「已下架」', async () => {
+    contentApi.userContentsPager.mockReturnValue(makePager([{
+      items: [content('c-removed', { state: 'REMOVED' })],
+      hasMore: false,
+    }]))
+    const wrapper = await mountPage()
+    await flushPromises()
+
+    expect(wrapper.find('.v2-user__item-state').text()).toBe('已下架')
     wrapper.unmount()
   })
 })

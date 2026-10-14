@@ -219,7 +219,7 @@ describe('v2 我的收藏 · 夹内条目', () => {
     await vm.openFolder(vm.folders[0] ?? {})
     await flushPromises()
     expect(vm.folderItems).toHaveLength(0)
-    expect(wrapper.text()).toContain('该收藏夹还没有条目')
+    expect(wrapper.text()).toContain('这个收藏夹还是空的')
 
     vm.closeFolder()
     await vm.openFolder(vm.folders[0] ?? {})

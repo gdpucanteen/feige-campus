@@ -70,6 +70,12 @@
           </view>
         </view>
 
+        <!-- 作者视角的非公开态（审核中/已下架）：服务端 statusGate 只对作者放行非 PUBLISHED 内容、
+             其余读者先被拒，所以这枚横幅天然只出现在作者自己面前，不需要在前端再判身份 -->
+        <view v-if="!isPublicContentState(content?.state)" class="v2-detail__state-banner">
+          <text class="v2-detail__state-text">{{ contentStateLabel(content?.state) }}</text>
+        </view>
+
         <text v-if="content?.title" class="v2-detail__title">{{ content?.title }}</text>
         <text class="v2-detail__body">{{ content?.body }}</text>
 
@@ -681,6 +687,7 @@ import { me } from '../../services/api/identity'
 import { errorTextOf, formatCount, formatDateTime, relativeTimeCn as relativeTimeOf, STUDENT_VERIFY_GUIDE_TEXT, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import { buildShareLink } from '../../shared/share-link'
 import { copyFailureHint, copyText } from '../../shared/clipboard'
+import { contentStateLabel, isPublicContentState } from '../shared/content-status'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 import FeigeEmojiPicker from '../shared/FeigeEmojiPicker.vue'
 import FeigeActionSheet from '../shared/FeigeActionSheet.vue'
@@ -2258,6 +2265,11 @@ onMounted(() => {
 }
 
 .v2-detail__title { font-size: calc(38rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); line-height: 1.3; }
+.v2-detail__state-banner {
+  align-self: flex-start; margin: 4rpx 0 8rpx; padding: 8rpx 20rpx;
+  border-radius: var(--feige-radius-full); background: var(--feige-surface-muted);
+}
+.v2-detail__state-text { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
 .v2-detail__body { font-size: calc(30rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.5; word-break: break-word; }
 .v2-detail__topics { display: flex; flex-wrap: wrap; gap: 14rpx; margin-top: 16rpx; }
 .v2-detail__topic-chip {

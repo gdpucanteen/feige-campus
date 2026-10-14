@@ -83,6 +83,9 @@
           <view class="v2-user__item-head">
             <text class="v2-user__item-author">{{ item.author?.handle ?? '校园同学' }}</text>
             <text class="v2-user__item-time">{{ item.boardName || '校园广场' }} · {{ relativeTimeCn(item.createdAt) }}</text>
+            <!-- 非公开态（审核中/已下架）只对作者可见：服务端 statusGate 放行作者、其余读者一律拒，
+                 故他人视角这一枚永不出现，模板无需再判身份 -->
+            <text v-if="!isPublicContentState(item.state)" class="v2-user__item-state">{{ contentStateLabel(item.state) }}</text>
           </view>
           <text v-if="item.title" class="v2-user__item-title">{{ item.title }}</text>
           <text class="v2-user__item-body">{{ bodyOf(item) }}</text>
@@ -147,6 +150,7 @@ import { listUserListings } from '../../services/api/trade'
 import type { SecondhandListing } from '../../services/api/trade'
 import { me } from '../../services/api/identity'
 import { errorTextOf, formatCount, relativeTimeCn, STUDENT_VERIFY_GUIDE_TEXT, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
+import { contentDetailPath, contentStateLabel, isPublicContentState } from '../shared/content-status'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 import FeigeActionSheet from '../shared/FeigeActionSheet.vue'
 
@@ -380,7 +384,7 @@ async function loadMore(): Promise<void> {
 }
 
 function openDetail(contentId: string): void {
-  if (contentId) Taro.navigateTo({ url: `/v2/pages/content-detail/index?id=${contentId}` })
+  if (contentId) Taro.navigateTo({ url: contentDetailPath(contentId) })
 }
 
 async function toggleFollow(): Promise<void> {
@@ -550,6 +554,12 @@ onMounted(() => {
   &__item-head { display: flex; align-items: center; gap: 12rpx; }
   &__item-author { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__item-time { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  /* 非公开态徽标（仅作者可见）：推到行尾，与时间区分开 */
+  &__item-state {
+    margin-left: auto; padding: 2rpx 14rpx; border-radius: var(--feige-radius-full);
+    background: var(--feige-surface-muted); color: var(--feige-text-secondary);
+    font-size: calc(22rpx * var(--feige-font-scale, 1));
+  }
   &__item-title { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__item-body {
     font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.5;

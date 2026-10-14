@@ -1534,4 +1534,28 @@ describe('v2 内容详情页', () => {
     expect(vm.content?.stats?.reactionCount).toBe(9)
     wrapper.unmount()
   })
+
+  // ---------- 作者视角的状态标签（F2 §4.1 第 7 条） ----------
+
+  it('作者打开自己审核中的内容 → 渲染「审核中」状态横幅', async () => {
+    contentApi.getContent.mockResolvedValue(content({ state: 'PENDING_REVIEW' }))
+    const wrapper = await mountPage()
+    expect(wrapper.find('.v2-detail__state-banner').exists()).toBe(true)
+    expect(wrapper.text()).toContain('审核中')
+    wrapper.unmount()
+  })
+
+  it('公开态不渲染状态横幅', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    const wrapper = await mountPage()
+    expect(wrapper.find('.v2-detail__state-banner').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('已下架（响应侧词汇 REMOVED）显示为「已下架」', async () => {
+    contentApi.getContent.mockResolvedValue(content({ state: 'REMOVED' }))
+    const wrapper = await mountPage()
+    expect(wrapper.text()).toContain('已下架')
+    wrapper.unmount()
+  })
 })
