@@ -382,14 +382,23 @@ describe('v2 内容详情页', () => {
     contentApi.getContent.mockResolvedValue(content())
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as {
+      commentSort: string
       commentDraft: string
       commentError: string
       comments: Array<{ id: string }>
       content: { stats?: { commentCount?: number } } | null
       submitComment: () => Promise<void>
     }
+    // 排序口径**显式**钉在 NEWEST：本用例的主题是幂等键，不该被"热门序不就地插入"
+    // 这类与幂等无关的口径变化带红（验收要求的"不出现双评论"按列表条目数与该断言即可证）。
+    vm.commentSort = 'NEWEST'
     const keyOf = (index: number): string =>
       (contentApi.createComment.mock.calls[index] as unknown as [string, unknown, { idempotencyKey: string }])[2].idempotencyKey
+    /** 「不出现双评论」的本义：每条只落一次——按条目数与去重后数量一起判，不依赖落点顺序。 */
+    const expectNoDuplicate = (): void => {
+      const ids = vm.comments.map((item) => item.id)
+      expect(new Set(ids).size).toBe(ids.length)
+    }
 
     // ① 超时：没写成就是没写成——报网络原因，且草稿不被清（用户还得能原样重试）
     contentApi.createComment.mockRejectedValueOnce(new NetworkError('request:fail timeout'))
@@ -414,6 +423,7 @@ describe('v2 内容详情页', () => {
     expect(contentApi.createComment).toHaveBeenCalledTimes(3)
     expect(keyOf(2)).toBe(keyOf(1))
     expect(vm.comments.map((item) => item.id)).toEqual(['cm-1'])
+    expectNoDuplicate()
     expect(vm.content?.stats?.commentCount).toBe(2)
 
     // ④ 成功即释放：把同一句话再发一次是**新的一条**，不能被上一轮的键吞掉
@@ -422,6 +432,7 @@ describe('v2 内容详情页', () => {
     await vm.submitComment()
     expect(keyOf(3)).not.toBe(keyOf(2))
     expect(vm.comments.map((item) => item.id)).toEqual(['cm-2', 'cm-1'])
+    expectNoDuplicate()
     wrapper.unmount()
   })
 
