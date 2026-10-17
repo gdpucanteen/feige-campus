@@ -168,6 +168,27 @@
         <text>正在续写串 · 发布后将追加到该串末尾</text>
       </view>
 
+      <!-- 写一段（串文，Threads 实测口径）：正文下方可把多帖串成一条链；每段独立编辑，按序追加。
+           服务端闸：threadRootId 仅对 POST 成立，故仅 kind=POST 时提供；首段无路由串根时，
+           提交后以返回的 content.id 作为后续段的串根，实现一次会话内连发成串。 -->
+      <view v-if="canAddThreadSegment" class="v2-publish__thread">
+        <view v-for="(seg, index) in threadSegments" :key="index" class="v2-publish__thread-seg">
+          <text class="v2-publish__thread-seg-index">{{ index + 1 }}</text>
+          <textarea
+            v-model="threadSegments[index]"
+            class="v2-publish__textarea v2-publish__thread-seg-input"
+            :placeholder="`续写第 ${index + 1} 段…`"
+            :maxlength="BODY_MAX_LENGTH"
+          />
+          <text class="v2-publish__thread-seg-remove feige-press" @tap="removeThreadSegment(index)">移除</text>
+        </view>
+        <view class="v2-publish__thread-add feige-press" @tap="addThreadSegment">
+          <view class="feige-i feige-i-plus-indigo v2-publish__thread-add-icon" />
+          <text>写一段</text>
+        </view>
+        <text class="v2-publish__thread-note">串文会按顺序发布为一条链，读者可从头读到尾</text>
+      </view>
+
       <!-- 话题选择（话题系统 v1）：最多 10 个，接口缺席/失败时整行自然不出现 -->
       <view v-if="topicOptions.length > 0" class="v2-publish__topics">
         <view
@@ -378,6 +399,25 @@ function pickMentionSuggestion(user: { userId: string; handle: string }): void {
 
 // 串文续写（串文 v1）：路由参数携带串根；仅本次会话有效，不落草稿
 const threadRootId = ref('')
+
+// ---------- 写一段（串文，Threads 实测口径：一帖多段按序成链） ----------
+// 仅 POST 支持（服务端闸：只有 POST 可入串）。首段为主帖，后续段依次 threadRootId 归一根。
+const MAX_THREAD_SEGMENTS = 10
+const threadSegments = ref<string[]>([])
+/** 仅 POST 类型提供"写一段"：与 selectKind 里 threadRootId 的清退口径一致。 */
+const canAddThreadSegment = computed(() => form.value.kind === 'POST')
+
+function addThreadSegment(): void {
+  if (threadSegments.value.length >= MAX_THREAD_SEGMENTS - 1) {
+    void Taro.showToast({ title: `一条串最多 ${MAX_THREAD_SEGMENTS} 段`, icon: 'none' })
+    return
+  }
+  threadSegments.value = [...threadSegments.value, '']
+}
+
+function removeThreadSegment(index: number): void {
+  threadSegments.value = threadSegments.value.filter((_, at) => at !== index)
+}
 
 onMounted(() => {
   const params = Taro.getCurrentInstance?.().router?.params as Record<string, string | undefined> | undefined
@@ -799,6 +839,37 @@ async function handlePublish(): Promise<void> {
     pendingPayloadSnapshot = ''
     Taro.removeStorageSync(DRAFT_KEY)
     Taro.removeStorageSync(DRAFT_MEDIA_KEY)
+    // 串文续段（Threads 口径）：主帖已发布，逐段以主帖为串根追加；某段失败即止并如实告警
+    // （不静默丢弃：已发成的段仍有效，未发的段内容保留在输入框由用户自行处理）
+    if (form.value.kind === 'POST' && threadSegments.value.some((seg) => seg.trim())) {
+      const rootId = threadRootId.value || published.value?.id || ''
+      const remaining = threadSegments.value.filter((seg) => seg.trim())
+      if (rootId) {
+        let sentAny = false
+        for (let index = 0; index < remaining.length; index += 1) {
+          const segmentPayload: ContentCreateInput = {
+            kind: 'POST',
+            body: remaining[index],
+            anonymous: form.value.anonymous,
+            visibility: form.value.visibility,
+            threadRootId: rootId,
+          }
+          try {
+            await createContent(segmentPayload, { skipRetry: true, idempotencyKey: generateIdempotencyKey() })
+            sentAny = true
+          } catch (cause) {
+            threadSegments.value = remaining.slice(index)
+            draftRestored.value = false
+            Taro.showToast({ title: errorTextOf(cause, '续段发布失败，已保留未发出的段'), icon: 'none', duration: 3000 })
+            break
+          }
+        }
+        if (sentAny) threadSegments.value = []
+      } else {
+        // 无串根（首段末返回 id 的极端情况）：如实告知续段未发，不伪装成功
+        Taro.showToast({ title: '续段未发布：缺少串根标识', icon: 'none', duration: 3000 })
+      }
+    }
     if (scheduledAt.value) {
       // 定时语义如实呈现：审核通过但未到点前内容不可见，到点由平台调度自动发布
       void Taro.showToast({ title: `已定时 ${scheduledAtText.value}，过审后到点自动发布`, icon: 'none', duration: 3000 })
@@ -817,6 +888,7 @@ function retryPublish(): void {
 function resetForAnother(): void {
   form.value = { kind: 'POST', title: '', body: '', anonymous: false, visibility: 'SCHOOL_ONLY' }
   mediaItems.value = []
+  threadSegments.value = []
   Taro.removeStorageSync(DRAFT_MEDIA_KEY)
   draftRestored.value = false
   published.value = null
@@ -864,6 +936,10 @@ defineExpose({
   MAX_MEDIA_COUNT,
   emojiOpen,
   scheduleOpen,
+  threadSegments,
+  canAddThreadSegment,
+  addThreadSegment,
+  removeThreadSegment,
   choosePublishImages,
   retryMediaItem,
   removeMediaItem,
@@ -1020,6 +1096,36 @@ defineExpose({
     border-radius: var(--feige-radius-lg);
     font-size: calc(23rpx * var(--feige-font-scale, 1));
     color: var(--feige-primary);
+  }
+  /* 写一段（串文）：正文下方按序追加段落；每段带序号、无框输入、可移除 */
+  &__thread { margin: 4rpx 8rpx 0; display: flex; flex-direction: column; gap: 16rpx; }
+  &__thread-seg {
+    display: flex; align-items: flex-start; gap: 16rpx;
+    padding-top: 16rpx;
+    border-top: 1rpx solid var(--feige-border);
+  }
+  &__thread-seg-index {
+    flex-shrink: 0; width: 40rpx; height: 40rpx; border-radius: 50%;
+    background: var(--feige-surface-muted); color: var(--feige-text-secondary);
+    font-size: calc(22rpx * var(--feige-font-scale, 1)); font-weight: 700;
+    display: flex; align-items: center; justify-content: center;
+  }
+  &__thread-seg-input { flex: 1; min-height: 160rpx; }
+  &__thread-seg-remove {
+    flex-shrink: 0; padding-top: 8rpx;
+    font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary);
+  }
+  &__thread-add {
+    display: flex; align-items: center; gap: 12rpx;
+    align-self: flex-start;
+    padding: 12rpx 26rpx;
+    border: 1rpx solid var(--feige-border);
+    border-radius: var(--feige-radius-full);
+  }
+  &__thread-add-icon { width: 30rpx; height: 30rpx; }
+  &__thread-add text { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); font-weight: 600; }
+  &__thread-note {
+    font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary);
   }
   &__topic-chip {
     padding: 10rpx 24rpx;

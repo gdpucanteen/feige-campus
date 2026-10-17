@@ -8,7 +8,7 @@ import type { VueWrapper } from '@vue/test-utils'
 import { NetworkError, V2ApiError } from '../../services/api/client'
 import { resetReactionKindSettings } from '../shared/reaction-kinds'
 
-const { taro, contentApi } = vi.hoisted(() => ({
+const { taro, contentApi, identity } = vi.hoisted(() => ({
   taro: {
     getCurrentInstance: vi.fn(),
     getStorageSync: vi.fn(),
@@ -29,6 +29,12 @@ const { taro, contentApi } = vi.hoisted(() => ({
     removeReaction: vi.fn(),
     getForumSettingsClient: vi.fn(),
     repostContent: vi.fn(),
+    getUserRelationship: vi.fn(),
+    setFollow: vi.fn(),
+    deleteContent: vi.fn(),
+  },
+  identity: {
+    me: vi.fn(),
   },
 }))
 
@@ -40,6 +46,7 @@ vi.mock('@tarojs/taro', () => ({
   useShareAppMessage: vi.fn(),
 }))
 vi.mock('../../services/api/content', () => contentApi)
+vi.mock('../../services/api/identity', () => identity)
 
 function makePager(pages: Array<{ items: unknown[]; hasMore: boolean }>): {
   next: ReturnType<typeof vi.fn>
@@ -85,6 +92,8 @@ beforeEach(() => {
   // 档位设置 loader 是会话级单例：每个用例前重置缓存并给全默认响应
   resetReactionKindSettings()
   contentApi.getForumSettingsClient.mockResolvedValue({ values: {} })
+  // 本人视角：默认 me() 返回 u-self，快速关注徽章据此排除自己作者
+  identity.me.mockResolvedValue({ userId: 'u-self', handle: 'me', verification: 'VERIFIED' })
 })
 
 describe('v2 首页瀑布流', () => {
@@ -437,7 +446,7 @@ describe('v2 首页瀑布流', () => {
     wrapper.unmount()
   })
 
-  it('媒体区双击点赞（Threads 手势）：双击 = 主档表态 + 心形爆裂且不跳详情；单击延迟跳详情', async () => {
+  it('媒体区双击点赞（Threads 手势）：双击 = 主档表态 + 心形爆裂且不进详情；单击延迟开全屏查看器', async () => {
     contentApi.feedPager.mockReturnValue(makePager([
       { items: [content('c-media', { mediaIds: ['m-1'] })], hasMore: false },
     ]))
@@ -459,12 +468,48 @@ describe('v2 首页瀑布流', () => {
       expect(wrapper.find('.v2-feed__burst').exists()).toBe(false)
       wrapper.unmount()
 
-    // 单击：280ms 延迟后跳详情（双击窗口内的第二次点击会取消跳转）
+    // 单击：280ms 延迟后打开全屏媒体查看器（Threads 口径：点图进查看器，不进详情）
     const single = await mountPage()
+    await flushPromises()
     await single.find('.v2-feed__post-cover').trigger('tap')
     await new Promise((resolve) => setTimeout(resolve, 320))
-    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/content-detail/index?id=c-media' })
+    const singleVm = single.vm as unknown as { mediaViewerOpen: boolean; mediaViewerUrls: string[]; mediaViewerIndex: number }
+    expect(singleVm.mediaViewerOpen).toBe(true)
+    expect(singleVm.mediaViewerUrls).toEqual(['https://cdn.example.com/m-1?sig=1'])
+    expect(singleVm.mediaViewerIndex).toBe(0)
+    expect(taro.navigateTo).not.toHaveBeenCalled()
     single.unmount()
+  })
+
+  it('全屏媒体查看器（Threads 实测）：点图开查看器并定位到所点那张；✕ 关闭', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([
+      { items: [content('c-multi', { mediaIds: ['m-1', 'm-2'] })], hasMore: false },
+    ]))
+    contentApi.getMediaDownloadUrl.mockImplementation(async (mediaId: string) => ({ mediaId, url: `https://cdn.example.com/${mediaId}?sig=1`, expiresAt: '2026-09-20T09:00:00Z' }))
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      items: unknown[]
+      openFeedMediaViewer: (item: unknown, index: number) => void
+      mediaViewerOpen: boolean
+      mediaViewerIndex: number
+      mediaViewerUrls: string[]
+    }
+    vm.openFeedMediaViewer(vm.items[0], 1)
+    await wrapper.vm.$nextTick()
+    expect(vm.mediaViewerOpen).toBe(true)
+    expect(vm.mediaViewerIndex).toBe(1)
+    expect(vm.mediaViewerUrls).toHaveLength(2)
+    // 查看器渲染：左上 ✕ 关闭钮存在；多图出现边界禁用箭头（首图左箭头禁用）
+    const viewer = wrapper.findComponent({ name: 'FeigeMediaViewer' })
+    expect(viewer.props('visible')).toBe(true)
+    expect(viewer.props('startIndex')).toBe(1)
+    expect(wrapper.find('.feige-mv__close').exists()).toBe(true)
+    expect(wrapper.findAll('.feige-mv__nav')).toHaveLength(2)
+    await wrapper.find('.feige-mv__close').trigger('tap')
+    await wrapper.vm.$nextTick()
+    expect(vm.mediaViewerOpen).toBe(false)
+    wrapper.unmount()
   })
 
   it('坏图优雅降级（Threads 口径）：error 后该图从轮播与计数中消失', async () => {
@@ -536,6 +581,118 @@ describe('v2 首页瀑布流', () => {
     await flushPromises()
     expect(contentApi.getMediaDownloadUrl).toHaveBeenCalledTimes(8)
     expect(peak).toBeLessThanOrEqual(6)
+    wrapper.unmount()
+  })
+
+  it('快速关注徽章（Threads 头像"+"/2026-10-13 实测）：未关注作者亮徽章、已关注/本人/匿名不亮', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([
+      { items: [
+        content('c-1', { author: { authorId: 'u-other', handle: 'bob', verification: 'VERIFIED' } }),
+        content('c-2', { author: { authorId: 'u-self', handle: 'me', verification: 'VERIFIED' } }),
+        content('c-3', { author: { authorId: 'u-anon', handle: 'anon', anonymous: true } }),
+      ], hasMore: false },
+    ]))
+    // u-other 未关注（following=false）→ 亮；本人 / 匿名 → 不亮
+    contentApi.getUserRelationship.mockImplementation(async (userId: string) => ({ following: userId === 'u-followed' }))
+    const wrapper = await mountPage()
+    // me() → selfUserId → ensureFollowStates → relationship：多段微任务，多 flush 几轮
+    await flushPromises()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as { items: unknown[]; quickFollowBadgeOf: (item: unknown) => boolean }
+    expect(vm.quickFollowBadgeOf(vm.items[0])).toBe(true)
+    expect(vm.quickFollowBadgeOf(vm.items[1])).toBe(false)
+    expect(vm.quickFollowBadgeOf(vm.items[2])).toBe(false)
+    expect(wrapper.findAll('.v2-feed__follow-badge')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('快速关注徽章：关系查询失败保持 undefined（不把"查不到"伪装成"未关注"，不亮徽章）', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([
+      { items: [content('c-1', { author: { authorId: 'u-other', handle: 'bob', verification: 'VERIFIED' } })], hasMore: false },
+    ]))
+    contentApi.getUserRelationship.mockRejectedValue(new NetworkError('断网'))
+    const wrapper = await mountPage()
+    await flushPromises()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as { items: unknown[]; quickFollowBadgeOf: (item: unknown) => boolean }
+    expect(vm.quickFollowBadgeOf(vm.items[0])).toBe(false)
+    expect(wrapper.find('.v2-feed__follow-badge').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('点头像"+"：乐观消徽章 → setFollow 提交 → toast 已关注；失败回滚并如实提示', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([
+      { items: [content('c-1', { author: { authorId: 'u-other', handle: 'bob', verification: 'VERIFIED' } })], hasMore: false },
+    ]))
+    contentApi.getUserRelationship.mockResolvedValue({ following: false })
+    contentApi.setFollow.mockResolvedValue({ following: true })
+    const wrapper = await mountPage()
+    await flushPromises()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      items: unknown[]
+      quickFollow: (item: unknown) => Promise<void>
+      quickFollowingOf: (item: unknown) => boolean
+      quickFollowBadgeOf: (item: unknown) => boolean
+    }
+    const item = vm.items[0]
+    await vm.quickFollow(item)
+    expect(contentApi.setFollow).toHaveBeenCalledWith({ targetUserId: 'u-other', follow: true })
+    expect(taro.showToast).toHaveBeenCalledWith(expect.objectContaining({ title: '已关注' }))
+    // 关注成功后徽章消失（followState 置 true）
+    expect(vm.quickFollowBadgeOf(item)).toBe(false)
+    expect(vm.quickFollowingOf(item)).toBe(false)
+    wrapper.unmount()
+
+    // 失败分支：乐观置位后回滚，不残留"关注中"
+    contentApi.setFollow.mockRejectedValue(new V2ApiError({
+      code: 'FOLLOW_FAILED', number: 10_500, httpStatus: 500,
+      message: '关注失败', traceId: 't', retryable: true, details: {}, envelope: true,
+    }))
+    const failing = await mountPage()
+    await flushPromises()
+    await flushPromises()
+    const vmFail = failing.vm as unknown as {
+      items: unknown[]
+      quickFollow: (item: unknown) => Promise<void>
+      quickFollowingOf: (item: unknown) => boolean
+    }
+    await vmFail.quickFollow(vmFail.items[0])
+    expect(taro.showToast).toHaveBeenCalledWith(expect.objectContaining({ title: '关注失败' }))
+    expect(vmFail.quickFollowingOf(vmFail.items[0])).toBe(false)
+    failing.unmount()
+  })
+
+  it('删除卡片：菜单删除 → 统一确认弹窗（标题 + 后果一句话）→ 确认后才调 deleteContent', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([
+      { items: [content('c-del', { author: { authorId: 'u-self', handle: 'me', verification: 'VERIFIED' } })], hasMore: false },
+    ]))
+    contentApi.deleteContent.mockResolvedValue(undefined)
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      items: Array<{ id: string }>
+      openCardMenu: (item: unknown) => void
+      deleteTarget: unknown
+      confirmDeleteContent: () => Promise<void>
+    }
+    vm.openCardMenu(vm.items[0])
+    await wrapper.vm.$nextTick()
+    // 菜单里点「删除」→ 弹确认框而不是直接删
+    const deleteRow = wrapper.findAll('.feige-sheet__label').find((n) => n.text().includes('删除'))
+    expect(deleteRow).toBeTruthy()
+    await deleteRow!.trigger('tap')
+    await wrapper.vm.$nextTick()
+    expect(vm.deleteTarget).not.toBeNull()
+    expect(contentApi.deleteContent).not.toHaveBeenCalled()
+
+    const dialog = wrapper.findComponent({ name: 'FeigeConfirmDialog' })
+    expect(dialog.props('visible')).toBe(true)
+    expect(dialog.props('danger')).toBe(true)
+    await dialog.vm.$emit('confirm')
+    await flushPromises()
+    expect(contentApi.deleteContent).toHaveBeenCalledWith('c-del')
+    expect(vm.deleteTarget).toBeNull()
     wrapper.unmount()
   })
 })

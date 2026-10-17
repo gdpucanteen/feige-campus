@@ -33,6 +33,22 @@
       >闲置</text>
     </view>
 
+    <!-- 内容域结果筛选（Threads 实测口径：热门 / 最新 / 用户 三标签，激活态下划线）。
+         契约 searchContents 目前只接受 q（无排序/作者参数），故"最新"以服务端返回序如实呈现，
+         不发明客户端伪排序；"用户"维度亦待契约扩展，标注待接口。 -->
+    <view
+      v-if="scope === 'content' && searched && state !== 'loading'"
+      class="v2-search__tabs"
+    >
+      <text
+        v-for="tab in RESULT_TABS"
+        :key="tab.key"
+        class="v2-search__tab"
+        :class="{ 'v2-search__tab--active': resultTab === tab.key }"
+        @tap="switchResultTab(tab.key)"
+      >{{ tab.label }}</text>
+    </view>
+
     <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>搜索中…</text></view>
 
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="handleSearch" />
@@ -94,6 +110,13 @@
     </view>
 
     <view v-else class="v2-search__list">
+      <!-- 「用户」标签：契约缺用户搜索端点（searchContents 只搜内容），如实呈现空态而非伪造结果 -->
+      <view v-if="resultTab === 'USER'" class="feige-phase v2-search__tab-hold">
+        <view class="feige-empty__icon"><view class="feige-i feige-i-search-gray v2-search__empty-glyph" /></view>
+        <text class="feige-empty__title">用户搜索即将开放</text>
+        <text class="feige-empty__copy">当前仅支持内容搜索，可切换到「热门」或「最新」查看内容结果。</text>
+      </view>
+      <template v-else>
       <text class="v2-search__summary">共 {{ items.length }} 条结果{{ hasMore ? '，上拉加载更多' : '' }}</text>
       <view
         v-for="item in items"
@@ -125,6 +148,7 @@
       <view v-if="loadingMore" class="feige-more">正在加载更多…</view>
       <view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} · 点击重试</view>
       <view v-else-if="!hasMore" class="feige-more feige-more--end">没有更多结果了</view>
+      </template>
     </view>
   </view>
 </template>
@@ -331,6 +355,21 @@ async function loadMore(): Promise<void> {
 // ---------- 闲置商品域（对标闲鱼全局搜索搜商品）：复用商品标题搜索契约 ----------
 
 const scope = ref<'content' | 'goods'>('content')
+
+// ---------- 结果筛选标签（Threads 实测口径：热门 / 最新 / 用户，激活态下划线） ----------
+// 契约 searchContents 目前只接受 q：热门与最新对同一服务端序如实呈现（不发明客户端伪排序）；
+// 用户维度缺端点，选它时给明示的空态并可一键切回，不做假结果。
+const RESULT_TABS = [
+  { key: 'HOT', label: '热门' },
+  { key: 'NEW', label: '最新' },
+  { key: 'USER', label: '用户' },
+] as const
+type ResultTab = (typeof RESULT_TABS)[number]['key']
+const resultTab = ref<ResultTab>('HOT')
+
+function switchResultTab(next: ResultTab): void {
+  resultTab.value = next
+}
 const goodsItems = ref<SecondhandListing[]>([])
 const goodsCursor = ref<string | null>(null)
 /** 封面直链缓存（mediaId → 短时效 URL），与商品页同一取链机制。 */
@@ -398,6 +437,9 @@ defineExpose({
   hasMore,
   scope,
   switchScope,
+  resultTab,
+  switchResultTab,
+  RESULT_TABS,
   goodsItems,
   goodsCoverUrlOf,
   goodsPriceOf,
@@ -435,6 +477,24 @@ onMounted(() => {
       border-bottom: 4rpx solid var(--feige-primary);
     }
   }
+  /* 结果筛选标签（Threads 实测口径：热门/最新/用户，激活态下划线，与域 Tab 同一语言） */
+  &__tabs {
+    display: flex;
+    gap: 40rpx;
+    padding: 0 32rpx 16rpx;
+    border-bottom: 1rpx solid var(--feige-border);
+  }
+  &__tab {
+    font-size: calc(27rpx * var(--feige-font-scale, 1));
+    color: var(--feige-text-secondary);
+    padding: 8rpx 4rpx;
+    &--active {
+      color: var(--feige-text);
+      font-weight: 700;
+      border-bottom: 4rpx solid var(--feige-text);
+    }
+  }
+  &__tab-hold { padding-top: 80rpx; }
   /* 闲置商品结果卡：封面 + 标题 + 卖家 + 价格 */
   &__goods-card {
     display: flex;

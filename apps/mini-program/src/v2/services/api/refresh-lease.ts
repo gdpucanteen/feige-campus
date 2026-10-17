@@ -9,11 +9,27 @@
 const REFRESH_LEASE_KEY = 'feige_refresh_lease'
 const REFRESH_LEASE_TTL_MS = 10000
 const CROSS_TAB_WAIT_MS = 5000
+const CROSS_TAB_POLL_MS = 100
 
 export interface RefreshLeaseHooks {
   /** 当前 access 令牌（实时读存储）。 */
   getAccessToken: () => string | null
+  /** 尝试抢租约（供等待方在持有者失效后接手）。缺省表示不接手，等满即判 unavailable。 */
+  tryAcquireLease?: () => Promise<boolean>
 }
+
+/**
+ * 等待结果四态——关键是把「这一轮刷不成」与「会话已死」分开：
+ * - reused：持租约标签产出了新令牌 → 复用；
+ * - dead：持租约标签清掉了令牌 → 会话确实已死，同步登出；
+ * - takeover：租约过期/被释放（持有者已死）→ 由本标签接手刷新；
+ * - unavailable：租约仍被别人占着且迟迟不产出令牌 → **不是登出**，浮出原 401 让用户重试。
+ */
+export type CrossTabOutcome =
+  | { status: 'reused'; token: string }
+  | { status: 'dead' }
+  | { status: 'takeover' }
+  | { status: 'unavailable' }
 
 export function isWebRuntime(): boolean {
   return typeof window !== 'undefined' && typeof localStorage !== 'undefined'
@@ -70,14 +86,21 @@ export function releaseRefreshLease(): void {
   if (lease && lease.tab === tabId()) localStorage.removeItem(REFRESH_LEASE_KEY)
 }
 
-/** 等持租约的标签把轮换结果写进存储：拿到新令牌→复用；令牌被清→同步登出（null）；超时→放弃（null）。 */
-export async function waitForCrossTabRefresh(hooks: RefreshLeaseHooks, prevAccess: string | null): Promise<string | null> {
+/** 等持租约的标签把轮换结果写进存储；等不到时若租约已失效则由本标签接手。
+ *  返回四态见 CrossTabOutcome——调用方必须把 unavailable 与 dead 区别对待（前者不登出）。 */
+export async function waitForCrossTabRefresh(
+  hooks: RefreshLeaseHooks,
+  prevAccess: string | null,
+): Promise<CrossTabOutcome> {
   const deadline = Date.now() + CROSS_TAB_WAIT_MS
   while (Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 100))
+    await new Promise((resolve) => setTimeout(resolve, CROSS_TAB_POLL_MS))
     const next = hooks.getAccessToken()
-    if (!next) return null
-    if (next !== prevAccess) return next
+    if (!next) return { status: 'dead' }
+    if (next !== prevAccess) return { status: 'reused', token: next }
+    // 令牌没动：若租约已过期/被释放（持有者已死），本标签接手自己刷
+    if (hooks.tryAcquireLease && (await hooks.tryAcquireLease())) return { status: 'takeover' }
   }
-  return null
+  // 租约仍被占着且一直没产出令牌：判 unavailable（保留令牌、不登出）
+  return { status: 'unavailable' }
 }

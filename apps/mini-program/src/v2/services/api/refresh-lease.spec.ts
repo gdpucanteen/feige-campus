@@ -53,19 +53,34 @@ describe('refresh-lease（跨标签刷新单飞）', () => {
     expect(await acquireRefreshLease()).toBe(true)
   })
 
-  it('waitForCrossTabRefresh：令牌换新即返回新值', async () => {
+  it('waitForCrossTabRefresh：令牌换新即返回 reused（携带新令牌）', async () => {
     let access: string | null = 'old'
-    const hooks = { getAccessToken: () => access }
+    const hooks = { getAccessToken: () => access, tryAcquireLease: async () => false }
     const pending = waitForCrossTabRefresh(hooks, 'old')
     setTimeout(() => { access = 'new' }, 150)
-    await expect(pending).resolves.toBe('new')
+    await expect(pending).resolves.toEqual({ status: 'reused', token: 'new' })
   })
 
-  it('waitForCrossTabRefresh：令牌被清（null）→ 同步登出', async () => {
+  it('waitForCrossTabRefresh：令牌被清（null）→ dead（同步登出）', async () => {
     let access: string | null = 'old'
-    const hooks = { getAccessToken: () => access }
+    const hooks = { getAccessToken: () => access, tryAcquireLease: async () => false }
     const pending = waitForCrossTabRefresh(hooks, 'old')
     setTimeout(() => { access = null }, 150)
-    await expect(pending).resolves.toBeNull()
+    await expect(pending).resolves.toEqual({ status: 'dead' })
+  })
+
+  it('waitForCrossTabRefresh：租约失效可被抢 → takeover（本标签接手，而非登出）', async () => {
+    // 持有者已死：令牌一直不变，但租约可被抢到 → 等待方接手自己刷
+    const hooks = { getAccessToken: () => 'old' as string | null, tryAcquireLease: async () => true }
+    await expect(waitForCrossTabRefresh(hooks, 'old')).resolves.toEqual({ status: 'takeover' })
+  })
+
+  it('waitForCrossTabRefresh：租约始终被占且不产出令牌 → unavailable（保留令牌，不登出）', async () => {
+    vi.useFakeTimers()
+    // 令牌不变、租约抢不到：等满窗口即判 unavailable，而不是误判为 dead
+    const hooks = { getAccessToken: () => 'old' as string | null, tryAcquireLease: async () => false }
+    const pending = waitForCrossTabRefresh(hooks, 'old')
+    await vi.advanceTimersByTimeAsync(6000)
+    await expect(pending).resolves.toEqual({ status: 'unavailable' })
   })
 })

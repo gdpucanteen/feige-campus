@@ -59,6 +59,16 @@
       >
         <view class="v2-feed__post-avatar-col" @tap.stop="openAuthor(item)">
           <view class="feige-avatar feige-avatar--md">{{ (item.author?.handle || '同').slice(0, 1).toUpperCase() }}</view>
+          <!-- 快速关注徽章（2026-10-13 实测 threads.com 移动 feed）：未关注作者头像右下角"+"，
+               点徽章直接关注（不离开信息流）；已关注/本人/匿名脱敏不出现；关系查询失败不亮（不伪装未关注） -->
+          <view
+            v-if="quickFollowBadgeOf(item)"
+            class="v2-feed__follow-badge feige-press"
+            :class="{ 'v2-feed__follow-badge--busy': quickFollowingOf(item) }"
+            @tap.stop="quickFollow(item)"
+          >
+            <view class="v2-feed__follow-badge-plus" />
+          </view>
         </view>
         <view class="v2-feed__post-main">
           <view class="v2-feed__post-head">
@@ -72,9 +82,9 @@
           <text v-if="item.title" class="v2-feed__post-title">{{ item.title }}</text>
           <text class="v2-feed__post-body">{{ bodyOf(item) }}</text>
           <!-- 媒体（2026-10-09 实测 threads.com）：单图全宽卡；多图为横向轮播（每张 ~56% 宽 3:4 圆角、
-               下一张露边、首图带 1/N 计数胶囊）。媒体区双击点赞：单击 280ms 后跳详情，双击表态 + 心形爆裂 -->
+               下一张露边、首图带 1/N 计数胶囊）。媒体区双击点赞：单击 280ms 后打开全屏查看器，双击表态 + 心形爆裂 -->
           <view v-if="coverUrlsOf(item).length === 1" class="v2-feed__post-cover-wrap">
-            <image class="v2-feed__post-cover" :src="coverUrlsOf(item)[0]" mode="aspectFill" lazy-load @tap.stop="onMediaTap(item)" @error="onMediaError(item, 0)" />
+            <image class="v2-feed__post-cover" :src="coverUrlsOf(item)[0]" mode="aspectFill" lazy-load @tap.stop="onMediaTap(item, 0)" @error="onMediaError(item, 0)" />
             <view v-if="burstIds.has(item.id)" class="v2-feed__burst"><view class="feige-i feige-i-heart-red v2-feed__burst-heart" /></view>
           </view>
           <view v-else-if="coverUrlsOf(item).length > 1" class="v2-feed__carousel">
@@ -83,7 +93,7 @@
                 v-for="(url, i) in coverUrlsOf(item)"
                 :key="i"
                 class="v2-feed__carousel-cell"
-                @tap.stop="onMediaTap(item)"
+                @tap.stop="onMediaTap(item, i)"
               >
                 <image class="v2-feed__carousel-img" :src="url" mode="aspectFill" lazy-load @error="onMediaError(item, i)" />
                 <view v-if="i === 0" class="v2-feed__carousel-counter">
@@ -128,6 +138,25 @@
       </view>
       <view v-if="loadingMore" class="feige-more">正在加载更多…</view><view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} · 点击重试</view><view v-else-if="!exhausted" class="feige-more" @tap="loadMore">加载更多</view><view v-else class="feige-more feige-more--end">你已经看到最新了</view>
     </view>
+
+    <!-- 删除确认（Threads 实测口径：问句标题 + 一行后果 + 取消/红色动词，底部滑出） -->
+    <FeigeConfirmDialog
+      :visible="deleteTarget !== null"
+      title="删除这条内容？"
+      content="删除后不可恢复。"
+      confirm-text="删除"
+      danger
+      @confirm="confirmDeleteContent"
+      @close="deleteTarget = null"
+    />
+
+    <!-- 全屏媒体查看器（Threads 实测口径：黑底 + 左上 ✕ + 多图边界禁用箭头 + 无计数器） -->
+    <FeigeMediaViewer
+      :visible="mediaViewerOpen"
+      :urls="mediaViewerUrls"
+      :start-index="mediaViewerIndex"
+      @close="mediaViewerOpen = false"
+    />
 
     <!-- 表态面板（论坛 B7/B7-2 复用详情页组件）：档位集合随论坛设置下发 -->
     <ReactionPanel
@@ -265,13 +294,15 @@ import { mapWithConcurrency, uniqueInOrder } from '../../shared/concurrency'
 import { computed, onMounted, ref } from 'vue'
 import Taro, { useDidShow, usePullDownRefresh, useReachBottom, useShareAppMessage } from '@tarojs/taro'
 import QRCode from 'qrcode'
-import { addFavoriteItem, deleteContent, feedPager, getMediaDownloadUrl, listNotifications, react, removeReaction, repostContent, reportContent, type Content } from '../../services/api/content'
+import { addFavoriteItem, deleteContent, feedPager, getMediaDownloadUrl, getUserRelationship, listNotifications, react, removeReaction, repostContent, reportContent, setFollow, type Content } from '../../services/api/content'
 import type { CursorPager } from '../../services/api/client'
 import { me } from '../../services/api/identity'
 import { errorTextOf, formatCount, relativeTimeCn as relativeTimeOf, STUDENT_VERIFY_GUIDE_TEXT, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import { buildShareLink } from '../../shared/share-link'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 import FeigeActionSheet, { type SheetAction } from '../shared/FeigeActionSheet.vue'
+import FeigeConfirmDialog from '../shared/FeigeConfirmDialog.vue'
+import FeigeMediaViewer from '../shared/FeigeMediaViewer.vue'
 import FeigeBottomSheet from '../shared/FeigeBottomSheet.vue'
 import FavoriteFolderSheet from '../shared/FavoriteFolderSheet.vue'
 import { REPORT_REASONS, type ReportReasonValue } from '../shared/report-reasons'
@@ -298,6 +329,8 @@ const selfUserId = ref('')
 /** 卡片管理菜单（Threads 式底部抽屉）：复制链接/收藏/不感兴趣/举报；自己的帖子提供删除。 */
 const menuVisible = ref(false)
 const menuTarget = ref<Content | null>(null)
+/** 待删除确认的内容（Threads 式问句确认框挂载点）。 */
+const deleteTarget = ref<Content | null>(null)
 const menuActions = computed<SheetAction[]>(() => {
   const own = menuTarget.value && isOwnPost(menuTarget.value)
   return [
@@ -574,16 +607,89 @@ async function onMenuPick(key: string): Promise<void> {
     return
   }
   if (key === 'delete') {
-    const confirmed = await Taro.showModal({ title: '删除帖子', content: '删除后不可恢复，确定删除这条内容吗？' })
-    if (!confirmed.confirm) return
-    try {
-      await deleteContent(item.id)
-      items.value = items.value.filter((entry) => entry.id !== item.id)
-      Taro.showToast({ title: '已删除', icon: 'none' })
-    } catch (cause) {
-      Taro.showToast({ title: errorTextOf(cause, '删除失败'), icon: 'none' })
-    }
+    // Threads 实测口径：删除先过确认框（问句 + 后果 + 取消/红色动词），确认后才执行
+    deleteTarget.value = item
     return
+  }
+}
+
+/** 删除确认（Threads 式问句确认框）通过后执行：整卡移除 + toast；失败保留原位。 */
+async function confirmDeleteContent(): Promise<void> {
+  const item = deleteTarget.value
+  deleteTarget.value = null
+  if (!item) return
+  try {
+    await deleteContent(item.id)
+    items.value = items.value.filter((entry) => entry.id !== item.id)
+    Taro.showToast({ title: '已删除', icon: 'none' })
+  } catch (cause) {
+    Taro.showToast({ title: errorTextOf(cause, '删除失败'), icon: 'none' })
+  }
+}
+
+// ---------- 快速关注徽章（2026-10-13 实测 threads.com 移动 feed：未关注作者头像带"+"，点即关注） ----------
+// 状态源 = GET /users/{id}/relationship 的真实读数（契约 UserRelationship.following）。
+// undefined = 还没查到或查失败 → 不显示徽章（不把"查不到"伪装成"未关注"）；
+// 徽章仅用于"直接关注"捷径，主人页按钮与主页关注态不受其影响。
+const followState = ref<Record<string, boolean>>({})
+const quickFollowingIds = ref<Set<string>>(new Set())
+const followQueryInFlight = new Set<string>()
+
+function quickFollowBadgeOf(item: Content): boolean {
+  const author = item.author
+  if (!author || author.anonymous || author.masked) return false
+  if (!selfUserId.value || author.authorId === selfUserId.value) return false
+  return followState.value[author.authorId] === false
+}
+
+function quickFollowingOf(item: Content): boolean {
+  const author = item.author
+  if (!author) return false
+  return quickFollowingIds.value.has(author.authorId)
+}
+
+/** 对可见列表里"未定关注态"的作者批量补查关系（并发 3、去重；失败留 undefined 不亮徽章）。 */
+function ensureFollowStates(list: Content[]): void {
+  if (!selfUserId.value) return
+  const targets = uniqueInOrder(
+    list
+      .filter((item) => {
+        const author = item.author
+        if (!author || author.anonymous || author.masked) return false
+        if (author.authorId === selfUserId.value) return false
+        return followState.value[author.authorId] === undefined && !followQueryInFlight.has(author.authorId)
+      })
+      .map((item) => item.author!.authorId),
+  )
+  if (targets.length === 0) return
+  for (const id of targets) followQueryInFlight.add(id)
+  void mapWithConcurrency(targets, 3, async (authorId) => {
+    try {
+      const relationship = await getUserRelationship(authorId)
+      followState.value = { ...followState.value, [authorId]: Boolean(relationship.following) }
+    } catch {
+      // 查询失败：保持 undefined（不亮徽章、不伪装）
+    } finally {
+      followQueryInFlight.delete(authorId)
+    }
+  })
+}
+
+/** 点头像"+"徽章直接关注（Threads 快速关注口径）：乐观消徽章，失败回滚并如实提示。 */
+async function quickFollow(item: Content): Promise<void> {
+  const author = item.author
+  if (!author || quickFollowingIds.value.has(author.authorId)) return
+  quickFollowingIds.value = new Set([...quickFollowingIds.value, author.authorId])
+  try {
+    const result = await setFollow({ targetUserId: author.authorId, follow: true })
+    followState.value = { ...followState.value, [author.authorId]: result.following }
+    Taro.showToast({ title: '已关注', icon: 'none' })
+  } catch (cause) {
+    Taro.showToast({ title: errorTextOf(cause, '关注失败'), icon: 'none' })
+  } finally {
+    const next = new Set(quickFollowingIds.value)
+    next.delete(author.authorId)
+    quickFollowingIds.value = next
   }
 }
 
@@ -645,7 +751,7 @@ let lastMediaTapAt = 0
 let lastMediaTapId = ''
 let mediaNavTimer: ReturnType<typeof setTimeout> | null = null
 
-function onMediaTap(item: Content): void {
+function onMediaTap(item: Content, index: number): void {
   const now = Date.now()
   if (item.id === lastMediaTapId && now - lastMediaTapAt < DOUBLE_TAP_WINDOW_MS) {
     lastMediaTapAt = 0
@@ -662,8 +768,21 @@ function onMediaTap(item: Content): void {
   if (mediaNavTimer !== null) clearTimeout(mediaNavTimer)
   mediaNavTimer = setTimeout(() => {
     mediaNavTimer = null
-    openDetail(item.id)
+    // Threads 实测口径：点 feed 图片 → 全屏媒体查看器（点正文才进详情）
+    openFeedMediaViewer(item, index)
   }, MEDIA_NAV_DELAY_MS)
+}
+
+// ---------- 全屏媒体查看器（Threads 实测口径：点图进查看器，非进详情） ----------
+const mediaViewerOpen = ref(false)
+const mediaViewerIndex = ref(0)
+const mediaViewerUrls = ref<string[]>([])
+function openFeedMediaViewer(item: Content, index: number): void {
+  const urls = coverUrlsOf(item)
+  if (urls.length === 0) return
+  mediaViewerUrls.value = urls
+  mediaViewerIndex.value = Math.min(Math.max(index, 0), urls.length - 1)
+  mediaViewerOpen.value = true
 }
 
 /** 话题 chip → 话题流页（话题系统 v1）：与详情页同一路由口径。 */
@@ -893,6 +1012,7 @@ async function load(options?: { silent?: boolean; fresh?: boolean }): Promise<vo
     exhausted.value = !page?.hasMore
     state.value = items.value.length ? 'success' : 'empty'
     void resolveCovers(items.value)
+    void ensureFollowStates(items.value)
   } catch (cause) {
     if (generation !== loadGeneration) return
     if (!silent) {
@@ -915,6 +1035,7 @@ async function loadMore(): Promise<void> {
     items.value = [...items.value, ...page.items.filter((entry) => !hiddenIds.value.has(entry.id))]
     exhausted.value = !page.hasMore
     void resolveCovers(page.items)
+    void ensureFollowStates(items.value)
   } catch (cause) {
     if (generation === loadGeneration) moreError.value = errorTextOf(cause, '加载更多失败')
   } finally {
@@ -970,7 +1091,7 @@ usePullDownRefresh(() => {
   })
 })
 
-defineExpose({ state, errorText, errorKind, activeTab, items, hiddenIds, loadingMore, moreError, exhausted, reactionIds, reactionTarget, coverUrls, selfUserId, favoriteSheetOpen, pendingFavoriteId, onFavoriteFolderSelected, openCardMenu, load, loadMore, switchTab, bodyOf, coverUrlOf, likedOf, repostedOf, repostCountOf, canOpenAuthor, openAuthor, openDetail, toggleLike, openRepostSheet, confirmRepost, openReactionPanel, closeReactionPanel, pickReaction, panelKinds, primaryKind })
+defineExpose({ state, errorText, errorKind, activeTab, items, hiddenIds, loadingMore, moreError, exhausted, reactionIds, reactionTarget, coverUrls, selfUserId, favoriteSheetOpen, pendingFavoriteId, onFavoriteFolderSelected, openCardMenu, deleteTarget, confirmDeleteContent, followState, quickFollowBadgeOf, quickFollow, ensureFollowStates, mediaViewerOpen, mediaViewerIndex, mediaViewerUrls, openFeedMediaViewer, onMediaTap, load, loadMore, switchTab, bodyOf, coverUrlOf, likedOf, repostedOf, repostCountOf, canOpenAuthor, openAuthor, openDetail, toggleLike, openRepostSheet, confirmRepost, openReactionPanel, closeReactionPanel, pickReaction, panelKinds, primaryKind })
 
 onMounted(() => {
   void load()
@@ -979,6 +1100,8 @@ onMounted(() => {
   void (async () => {
     try {
       selfUserId.value = (await me()).userId
+      // 身份就绪后再补查关注态：徽章判定依赖"非本人"，me() 未回来前不查也不亮
+      void ensureFollowStates(items.value)
     } catch {
       selfUserId.value = ''
     }
@@ -1055,7 +1178,30 @@ onMounted(() => {
 }
 .v2-feed__post + .v2-feed__post { border-top: 1rpx solid var(--feige-hairline); }
 .v2-feed__post--first { padding-top: 16rpx; }
-.v2-feed__post-avatar-col { padding-top: 2rpx; }
+.v2-feed__post-avatar-col { position: relative; padding-top: 2rpx; }
+/* 快速关注徽章（threads.com 2026-10-13 实测口径）：头像右下角主色小圆 + 白色加号，
+   与头像同基准叠放；--busy 半透明表示提交中 */
+.v2-feed__follow-badge {
+  position: absolute;
+  right: -8rpx; bottom: -8rpx;
+  width: 38rpx; height: 38rpx; border-radius: 50%;
+  background: var(--feige-cta);
+  border: 3rpx solid var(--feige-bg);
+  display: flex; align-items: center; justify-content: center;
+  transition: transform 120ms ease;
+  &:active { transform: scale(0.88); }
+  &--busy { opacity: 0.5; }
+}
+.v2-feed__follow-badge-plus { position: relative; width: 18rpx; height: 18rpx; }
+.v2-feed__follow-badge-plus::before,
+.v2-feed__follow-badge-plus::after {
+  content: '';
+  position: absolute;
+  background: #ffffff;
+  border-radius: 2rpx;
+}
+.v2-feed__follow-badge-plus::before { left: 0; top: calc(9rpx - 1.5rpx); width: 18rpx; height: 3rpx; }
+.v2-feed__follow-badge-plus::after { top: 0; left: calc(9rpx - 1.5rpx); width: 3rpx; height: 18rpx; }
 .v2-feed__post-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10rpx; }
 .v2-feed__post-head { display: flex; align-items: center; justify-content: space-between; }
 .v2-feed__post-id { display: flex; align-items: center; gap: 8rpx; min-width: 0; }

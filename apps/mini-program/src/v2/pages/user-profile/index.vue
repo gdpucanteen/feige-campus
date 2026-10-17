@@ -95,6 +95,17 @@
       <view v-else-if="items.length > 0" class="feige-more feige-more--end">没有更多了</view>
     </view>
 
+    <!-- Threads 式确认框（问句+后果+取消/红动词，底部滑出） -->
+    <FeigeConfirmDialog
+      :visible="confirmState.open"
+      :title="confirmState.title"
+      :content="confirmState.content"
+      :confirm-text="confirmState.confirmText"
+      danger
+      @confirm="runConfirmedAction"
+      @close="closeConfirm"
+    />
+
     <!-- 拉黑动作抽屉（V55，DM 作用域 v1）：双向 DM 禁发；内容 feed 互不可见不在本批，不做此宣称 -->
     <feige-action-sheet
       :visible="blockSheetOpen"
@@ -113,8 +124,8 @@ import { useFontScale } from '../../shared/theme'
  * 诚实口径：契约没有"公开用户资料"读端点，作者资料只能从其内容项的
  * AuthorSnapshotPublic 快照取得（取 authorId 与参数一致的那条）；列表为空或
  * 全是匿名内容时，昵称/认证等字段如实显示"—"，不伪造。
- * 关注状态契约里没有"查询与某人关系"的读端点：按钮初始一律"关注"，
- * 动作结果以 setFollow 返回的 FollowState.following 为准。
+ * 关注初始态走 GET /users/{id}/relationship 的真实读数（UserRelationship.following）；
+ * 关注立即执行，取关走统一确认框（Threads 实测口径：问句 + 后果说明）。
  */
 import { computed, onMounted, reactive, ref } from 'vue'
 import Taro, { usePullDownRefresh } from '@tarojs/taro'
@@ -127,6 +138,7 @@ import { me } from '../../services/api/identity'
 import { errorTextOf, formatCount, relativeTimeCn, STUDENT_VERIFY_GUIDE_TEXT, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 import FeigeActionSheet from '../shared/FeigeActionSheet.vue'
+import FeigeConfirmDialog from '../shared/FeigeConfirmDialog.vue'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
@@ -149,6 +161,31 @@ const blockSheetOpen = ref(false)
 const targetBlocked = ref(false)
 const blockLoading = ref(false)
 
+// ---------- 统一确认框（Threads 实测口径：取关/拉黑均带后果说明的确认） ----------
+type ConfirmAction = 'unfollow' | 'block'
+const confirmState = ref<{ open: boolean; action: ConfirmAction | null; title: string; content: string; confirmText: string }>({
+  open: false,
+  action: null,
+  title: '',
+  content: '',
+  confirmText: '确认',
+})
+
+function askConfirm(action: ConfirmAction, title: string, content: string, confirmText: string): void {
+  confirmState.value = { open: true, action, title, content, confirmText }
+}
+
+function closeConfirm(): void {
+  confirmState.value = { ...confirmState.value, open: false, action: null }
+}
+
+async function runConfirmedAction(): Promise<void> {
+  const action = confirmState.value.action
+  closeConfirm()
+  if (action === 'unfollow') await applyFollow(false)
+  else if (action === 'block') await applyBlock(true)
+}
+
 async function openBlockSheet(): Promise<void> {
   if (!userId.value || blockLoading.value) return
   blockLoading.value = true
@@ -168,12 +205,13 @@ async function handleBlockAction(key: string): Promise<void> {
   const blocked = key === 'block'
   // Threads 对齐：拉黑有确认框（带后果说明）；解除拉黑立即执行
   if (blocked) {
-    const confirmed = await Taro.showModal({
-      title: `拉黑 @${authorHandle.value}？`,
-      content: '拉黑后双方将无法互发私信；如需恢复，回到本菜单选择“解除拉黑”。',
-    })
-    if (!confirmed?.confirm) return
+    askConfirm('block', `拉黑 @${authorHandle.value}？`, '拉黑后双方将无法互发私信；如需恢复，回到本菜单选择"解除拉黑"。', '拉黑')
+    return
   }
+  await applyBlock(false)
+}
+
+async function applyBlock(blocked: boolean): Promise<void> {
   try {
     await setUserBlocked({ targetUserId: userId.value, blocked })
     targetBlocked.value = blocked
@@ -251,6 +289,11 @@ async function loadCounts(): Promise<void> {
   followingCount.value = followingPage.status === 'fulfilled'
     ? exactCount(followingPage.value?.total)
     : '0'
+  // 关注初始态以关系端点的真实读数为准（契约 UserRelationship.following）：
+  // 此前恒显"关注"，已关注用户也会看到可再点的"关注"，与事实不符
+  if (relationship.status === 'fulfilled') {
+    following.value = Boolean(relationship.value?.following)
+  }
 }
 
 function openFollows(relation: 'FOLLOWING' | 'FOLLOWERS'): void {
@@ -361,11 +404,21 @@ function openDetail(contentId: string): void {
   if (contentId) Taro.navigateTo({ url: `/v2/pages/content-detail/index?id=${contentId}` })
 }
 
+/** 关注直接执行（Threads：点"关注"立即生效）；取关走确认框（问句+后果），确认后才执行。 */
 async function toggleFollow(): Promise<void> {
+  if (!userId.value || followSubmitting.value) return
+  if (following.value) {
+    askConfirm('unfollow', `取关 @${authorHandle.value}？`, '取关后 TA 的新内容将不再出现在你的关注流中。', '取关')
+    return
+  }
+  await applyFollow(true)
+}
+
+async function applyFollow(follow: boolean): Promise<void> {
   if (!userId.value || followSubmitting.value) return
   followSubmitting.value = true
   try {
-    const result = await setFollow({ targetUserId: userId.value, follow: !following.value })
+    const result = await setFollow({ targetUserId: userId.value, follow })
     following.value = result.following
     Taro.showToast({ title: result.following ? '已关注' : '已取消关注', icon: 'none' })
   } catch (cause) {
@@ -413,6 +466,8 @@ defineExpose({
   loadMore,
   openDetail,
   toggleFollow,
+  applyFollow,
+  confirmState,
   startDm,
   bodyOf,
 })

@@ -165,7 +165,7 @@ describe('v2 用户主页', () => {
     anonymous.unmount()
   })
 
-  it('关注：初始"关注"，按 setFollow 返回的 FollowState 切换', async () => {
+  it('关注：初始态取关系端点真实读数；关注直接执行，取关走确认框（Threads 口径）', async () => {
     contentApi.userContentsPager.mockReturnValue(makePager([{ items: [content('c-1')], hasMore: false }]))
     contentApi.setFollow
       .mockResolvedValueOnce({ targetUserId: 'u-9', following: true, followedAt: '2026-09-20T08:00:00Z' })
@@ -173,12 +173,48 @@ describe('v2 用户主页', () => {
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as { following: boolean; toggleFollow: () => Promise<void> }
     expect(vm.following).toBe(false)
+
+    // 关注：立即执行，无确认框
     await vm.toggleFollow()
     expect(contentApi.setFollow).toHaveBeenLastCalledWith({ targetUserId: 'u-9', follow: true })
     expect(vm.following).toBe(true)
+    expect(wrapper.findComponent({ name: 'FeigeConfirmDialog' }).props('visible')).toBe(false)
+
+    // 取关：先弹确认框（问句+后果），未确认不动数据
     await vm.toggleFollow()
+    const dialog = wrapper.findComponent({ name: 'FeigeConfirmDialog' })
+    expect(dialog.props('visible')).toBe(true)
+    expect(dialog.props('title')).toBe('取关 @同学甲？')
+    expect(dialog.props('content')).toContain('不再出现在你的关注流')
+    expect(dialog.props('danger')).toBe(true)
+    expect(contentApi.setFollow).toHaveBeenCalledTimes(1)
+
+    // 确认后执行
+    await dialog.vm.$emit('confirm')
+    await flushPromises()
     expect(contentApi.setFollow).toHaveBeenLastCalledWith({ targetUserId: 'u-9', follow: false })
     expect(vm.following).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('关系端点 following=true → 初始即"已关注"；取关确认点取消不动数据', async () => {
+    contentApi.userContentsPager.mockReturnValue(makePager([{ items: [content('c-1')], hasMore: false }]))
+    contentApi.getUserRelationship.mockResolvedValue({
+      targetUserId: 'u-9', following: true, followedBy: false, mutualFollow: false, followersCount: 3,
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { following: boolean; toggleFollow: () => Promise<void> }
+    await flushPromises()
+    expect(vm.following).toBe(true)
+    expect(wrapper.text()).toContain('已关注')
+
+    await vm.toggleFollow()
+    const dialog = wrapper.findComponent({ name: 'FeigeConfirmDialog' })
+    expect(dialog.props('visible')).toBe(true)
+    await dialog.vm.$emit('close')
+    await flushPromises()
+    expect(contentApi.setFollow).not.toHaveBeenCalled()
+    expect(vm.following).toBe(true)
     wrapper.unmount()
   })
 
@@ -230,11 +266,10 @@ describe('v2 用户主页 · 拉黑（V55，DM 作用域 v1）', () => {
     return mountPage()
   }
 
-  it('··· 菜单：打开时查拉黑清单（未拉黑 → 动作为"拉黑"）；确认后 setUserBlocked({blocked:true})', async () => {
+  it('··· 菜单：打开时查拉黑清单（未拉黑 → 动作为"拉黑"）；确认框确认后 setUserBlocked({blocked:true})', async () => {
     const wrapper = await mountWithPeer()
     contentApi.listBlockedUsers.mockResolvedValue({ items: [], nextCursor: null, hasMore: false })
     contentApi.setUserBlocked.mockResolvedValue({ targetUserId: 'u-9', blocked: true })
-    taro.showModal.mockResolvedValue({ confirm: true })
 
     const more = wrapper.findAll('.v2-user__more-btn')
     await more[0]!.trigger('tap')
@@ -244,10 +279,14 @@ describe('v2 用户主页 · 拉黑（V55，DM 作用域 v1）', () => {
     const sheet = wrapper.findComponent({ name: 'FeigeActionSheet' })
     await sheet.vm.$emit('select', 'block')
     await flushPromises()
-    expect(taro.showModal).toHaveBeenCalledWith(expect.objectContaining({
-      title: expect.stringContaining('拉黑'),
-      content: expect.stringContaining('无法互发私信'),
-    }))
+    const dialog = wrapper.findComponent({ name: 'FeigeConfirmDialog' })
+    expect(dialog.props('visible')).toBe(true)
+    expect(dialog.props('title')).toContain('拉黑')
+    expect(dialog.props('content')).toContain('无法互发私信')
+    expect(contentApi.setUserBlocked).not.toHaveBeenCalled()
+
+    await dialog.vm.$emit('confirm')
+    await flushPromises()
     expect(contentApi.setUserBlocked).toHaveBeenCalledWith({ targetUserId: 'u-9', blocked: true })
     wrapper.unmount()
   })
@@ -255,7 +294,6 @@ describe('v2 用户主页 · 拉黑（V55，DM 作用域 v1）', () => {
   it('拉黑确认框点取消 → 不调用 setUserBlocked（Threads 对齐：拉黑有确认框）', async () => {
     const wrapper = await mountWithPeer()
     contentApi.listBlockedUsers.mockResolvedValue({ items: [], nextCursor: null, hasMore: false })
-    taro.showModal.mockResolvedValue({ confirm: false })
 
     const more = wrapper.findAll('.v2-user__more-btn')
     await more[0]!.trigger('tap')
@@ -263,7 +301,11 @@ describe('v2 用户主页 · 拉黑（V55，DM 作用域 v1）', () => {
     const sheet = wrapper.findComponent({ name: 'FeigeActionSheet' })
     await sheet.vm.$emit('select', 'block')
     await flushPromises()
-    expect(taro.showModal).toHaveBeenCalled()
+    const dialog = wrapper.findComponent({ name: 'FeigeConfirmDialog' })
+    expect(dialog.props('visible')).toBe(true)
+
+    await dialog.vm.$emit('close')
+    await flushPromises()
     expect(contentApi.setUserBlocked).not.toHaveBeenCalled()
     wrapper.unmount()
   })

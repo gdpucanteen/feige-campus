@@ -34,6 +34,11 @@ export type CursorPage<T> = {
    * normalizePage 只透传"确实是有限非负数字"的值；契约没给就不存在该字段，页面不得假装有。
    */
   unreadCount?: number
+  /**
+   * 列表总数（当前唯一来源：GET /follows 的 FollowListResponse.total）。
+   * 与 items 长度无关：隐私不可见的人不进 items 但仍计入总数，故不能按 items.length 近似。
+   */
+  total?: number
 }
 
 export const API_V2_PREFIX = '/api/v2'
@@ -202,6 +207,17 @@ export interface TransportResponse {
 
 export type Transport = (request: TransportRequest) => Promise<TransportResponse>
 export type V2Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+
+/**
+ * 刷新单飞的结果三态（跨标签场景必须区分后两者）：
+ * - ok：拿到新 access 令牌，可用它重放原请求；
+ * - dead：会话确实已死（无 refresh token / 服务端裁决作废）→ 允许回调 onUnauthorized 登出；
+ * - unavailable：这一轮刷不成（跨标签租约被占、等待超时）→ **不得登出**，浮出原 401。
+ */
+export type RefreshOutcome =
+  | { status: 'ok'; token: string }
+  | { status: 'dead' }
+  | { status: 'unavailable' }
 
 export interface V2ClientOptions {
   baseUrl?: string
@@ -545,7 +561,7 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
   const cache = new LruCache<string, { data: unknown; timestamp: number }>()
   const scopeKeys = new Map<string, Set<string>>()
   const pending = new Map<string, Promise<unknown>>()
-  let refreshInFlight: Promise<string | null> | null = null
+  let refreshInFlight: Promise<RefreshOutcome> | null = null
   let lastIdempotencyKey: string | undefined
   // 全局回调槽：默认客户端在应用入口（app.ts）注册，页面不再各自处理 401 死胡同/强更。
   let unauthorizedHandler = options.onUnauthorized
@@ -667,26 +683,48 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
 
   /** 单飞刷新：并发 401 只真正刷新一次。
    *  跨标签单飞（仅 H5，协调逻辑见 refresh-lease.ts）：双标签同时刷新会触发服务端轮换
-   *  吊销整条会话族——用租约让同一时刻只有一个标签真正刷新，其余复用其写入的新令牌。 */
-  function refreshOnce(): Promise<string | null> {
+   *  吊销整条会话族——用租约让同一时刻只有一个标签真正刷新，其余复用其写入的新令牌。
+   *  返回三态：ok=拿到新令牌；dead=会话确实已死（清令牌）；unavailable=这一轮刷不成
+   *  （租约被别人占着），**不得据此登出**，浮出原 401 让用户重试。 */
+  function refreshOnce(): Promise<RefreshOutcome> {
     if (refreshInFlight) return refreshInFlight
-    refreshInFlight = (async () => {
+    refreshInFlight = (async (): Promise<RefreshOutcome> => {
       if (process.env.TARO_ENV === 'h5') {
         const prevAccess = tokens.getAccessToken()
-        if (!(await acquireRefreshLease())) {
-          return waitForCrossTabRefresh({ getAccessToken: () => tokens.getAccessToken() }, prevAccess)
+        if (await acquireRefreshLease()) {
+          try {
+            return await performRefresh(prevAccess)
+          } finally {
+            releaseRefreshLease()
+          }
         }
-        try {
-          return await doRefresh(prevAccess)
-        } finally {
-          releaseRefreshLease()
+        const outcome = await waitForCrossTabRefresh(
+          { getAccessToken: () => tokens.getAccessToken(), tryAcquireLease: acquireRefreshLease },
+          prevAccess,
+        )
+        if (outcome.status === 'reused') return { status: 'ok', token: outcome.token }
+        if (outcome.status === 'dead') return { status: 'dead' }
+        if (outcome.status === 'takeover') {
+          // 持有者已死、租约已被本标签接管（tryAcquireLease 已在等待循环里写入）
+          try {
+            return await performRefresh(prevAccess)
+          } finally {
+            releaseRefreshLease()
+          }
         }
+        return { status: 'unavailable' }
       }
-      return doRefresh(null)
+      return performRefresh(null)
     })().finally(() => {
       refreshInFlight = null
     })
     return refreshInFlight
+  }
+
+  /** 真正刷一次并把结果归一为三态（doRefresh 的传输层失败仍以 NetworkError 抛出，不吞）。 */
+  async function performRefresh(prevAccess: string | null): Promise<RefreshOutcome> {
+    const token = await doRefresh(prevAccess)
+    return token ? { status: 'ok', token } : { status: 'dead' }
   }
 
   /** 真正执行一次刷新请求。prevAccess 用于失败分支的跨标签防误清：若令牌已被
@@ -829,13 +867,15 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
             unauthorizedHandler?.(error)
             throw error
           }
-          const next = await refreshOnce()
-          if (!next) {
-            unauthorizedHandler?.(error)
+          const outcome = await refreshOnce()
+          if (outcome.status !== 'ok') {
+            // dead = 会话确实已死 → 登出；unavailable = 这一轮刷不成（跨标签租约被占/超时）
+            // → 保留会话、只浮出原 401，绝不据此把用户踢回登录页（多标签互踢的根因）。
+            if (outcome.status === 'dead') unauthorizedHandler?.(error)
             throw error
           }
           refreshedOnce = true
-          access = next
+          access = outcome.token
           attempt -= 1 // 重放不占用退避次数，幂等键保持不变
           continue
         }
@@ -959,6 +999,7 @@ export function normalizePage<T>(value: unknown): CursorPage<T> {
   }
   const nextCursor = value.nextCursor
   const unreadCount = value.unreadCount
+  const total = value.total
   const page: CursorPage<T> = {
     items: value.items as T[],
     nextCursor: typeof nextCursor === 'string' ? nextCursor : null,
@@ -966,6 +1007,10 @@ export function normalizePage<T>(value: unknown): CursorPage<T> {
   }
   if (typeof unreadCount === 'number' && Number.isFinite(unreadCount) && unreadCount >= 0) {
     page.unreadCount = unreadCount
+  }
+  // total（FollowListResponse 必填）：只透传有限非负整数；契约没给就不存在该字段
+  if (typeof total === 'number' && Number.isFinite(total) && total >= 0) {
+    page.total = total
   }
   return page
 }

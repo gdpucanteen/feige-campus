@@ -339,8 +339,10 @@ async function loadTradeStats(): Promise<void> {
   if (fav.status === 'fulfilled') {
     favoriteCount.value = fav.value.items.reduce((sum, folder) => sum + (folder.itemCount ?? 0), 0)
   }
-  if (following.status === 'fulfilled') followingCount.value = following.value.items.length
-  if (followers.status === 'fulfilled') followersCount.value = followers.value.items.length
+  // 关注/粉丝计数取契约 FollowListResponse.total（真实全量），而非一页 items 长度——
+  // 否则关注数超过一页上限（limit）时会低报。total 缺失（旧后端/降级）才退回本页条数。
+  if (following.status === 'fulfilled') followingCount.value = following.value.total ?? following.value.items.length
+  if (followers.status === 'fulfilled') followersCount.value = followers.value.total ?? followers.value.items.length
 }
 
 function goFollows(relation: 'FOLLOWING' | 'FOLLOWERS'): void {

@@ -106,7 +106,7 @@
              下一张露边、首图带 1/N 计数胶囊）；失败渲染占位 -->
         <view v-if="mediaViews.length > 0" class="v2-detail__media" :class="{ 'v2-detail__media--multi': mediaViews.length > 1 }">
           <scroll-view v-if="mediaViews.length > 1" class="v2-detail__media-scroll" scroll-x :show-scrollbar="false">
-            <view v-for="(media, index) in mediaViews" :key="media.mediaId" class="v2-detail__media-cell">
+            <view v-for="(media, index) in mediaViews" :key="media.mediaId" class="v2-detail__media-cell" @tap="openMediaViewer(index)">
               <image
                 v-if="media.url"
                 class="v2-detail__media-image"
@@ -131,6 +131,7 @@
               :src="mediaViews[0]?.url"
               mode="aspectFill"
               lazy-load
+              @tap="openMediaViewer(0)"
               @error="onMediaError(0)"
             />
             <view v-else class="v2-detail__media-placeholder">
@@ -211,15 +212,17 @@
                 <text v-if="isOpComment(comment)" class="v2-detail__comment-op">· 作者</text>
               </view>
               <text class="v2-detail__comment-body">{{ comment.body }}</text>
-              <!-- 评论配图（V64）：短时效签名链接，失败格占位；已删楼层只留占位文案不渲染图 -->
+              <!-- 评论配图（V64）：短时效签名链接，失败格占位；已删楼层只留占位文案不渲染图；
+                   tap 开全屏查看器（与主帖媒体同口径） -->
               <view v-if="comment.state !== 'DELETED' && (comment.mediaIds?.length ?? 0) > 0" class="v2-detail__comment-media">
-                <template v-for="mediaId in comment.mediaIds" :key="mediaId">
+                <template v-for="(mediaId, mediaIndex) in comment.mediaIds" :key="mediaId">
                   <image
                     v-if="commentMediaUrls[mediaId]"
                     class="v2-detail__comment-media-img"
                     :src="commentMediaUrls[mediaId]"
                     mode="aspectFill"
                     lazy-load
+                    @tap="openCommentMediaViewer(comment, mediaIndex)"
                   />
                   <view v-else class="v2-detail__comment-media-ph"><text>图片加载中…</text></view>
                 </template>
@@ -283,13 +286,14 @@
                   <text v-if="reply.replyToAuthor?.handle && reply.parentId !== comment.id" class="v2-detail__reply-mention">回复 @{{ reply.replyToAuthor.handle }}：</text>{{ reply.body }}
                 </text>
                 <view v-if="reply.state !== 'DELETED' && (reply.mediaIds?.length ?? 0) > 0" class="v2-detail__comment-media">
-                  <template v-for="mediaId in reply.mediaIds" :key="mediaId">
+                  <template v-for="(mediaId, mediaIndex) in reply.mediaIds" :key="mediaId">
                     <image
                       v-if="commentMediaUrls[mediaId]"
                       class="v2-detail__comment-media-img"
                       :src="commentMediaUrls[mediaId]"
                       mode="aspectFill"
                       lazy-load
+                      @tap="openCommentMediaViewer(reply, mediaIndex)"
                     />
                     <view v-else class="v2-detail__comment-media-ph"><text>图片加载中…</text></view>
                   </template>
@@ -488,6 +492,17 @@
       @close="commentMenuVisible = false"
     />
 
+    <!-- 删除确认（Threads 实测口径：问句 + 一行后果 + 取消/红色动词，底部滑出） -->
+    <FeigeConfirmDialog
+      :visible="deleteTarget !== null"
+      :title="deleteTarget?.kind === 'comment' ? '删除这条评论？' : '删除这条内容？'"
+      :content="deleteTarget?.kind === 'comment' ? '删除后其他人将看不到这条评论。' : '删除后不可恢复。'"
+      confirm-text="删除"
+      danger
+      @confirm="confirmDeleteAction"
+      @close="deleteTarget = null"
+    />
+
     <!-- 举报向导（Threads 对齐）：分类 → 确认 → 提交（提交后平台核实处理） -->
     <FeigeBottomSheet :visible="reportSheetOpen" :title="reportSheetTitle" @close="closeReportSheet">
       <template v-if="reportPickedReason === null">
@@ -531,6 +546,14 @@
         </scroll-view>
       </view>
     </view>
+
+    <!-- 全屏媒体查看器（Threads 实测口径：黑底 + 左上 ✕ + 多图边界禁用箭头 + 无计数器） -->
+    <FeigeMediaViewer
+      :visible="mediaViewerOpen"
+      :urls="mediaViewerUrls"
+      :start-index="mediaViewerIndex"
+      @close="mediaViewerOpen = false"
+    />
   </view>
 </template>
 
@@ -584,6 +607,8 @@ import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 import FeigeEmojiPicker from '../shared/FeigeEmojiPicker.vue'
 import FeigeActionSheet from '../shared/FeigeActionSheet.vue'
 import FeigeBottomSheet from '../shared/FeigeBottomSheet.vue'
+import FeigeConfirmDialog from '../shared/FeigeConfirmDialog.vue'
+import FeigeMediaViewer from '../shared/FeigeMediaViewer.vue'
 import FavoriteFolderSheet from '../shared/FavoriteFolderSheet.vue'
 import ReactionPanel from '../shared/ReactionPanel.vue'
 import { REACTIONS, type ReactionKind } from '../shared/reactions'
@@ -797,6 +822,36 @@ async function loadMedia(loaded: Content): Promise<void> {
 
 function onMediaError(index: number): void {
   if (mediaViews.value[index]) mediaViews.value[index].failed = true
+}
+
+// ---------- 全屏媒体查看器（Threads 实测口径）----------
+const mediaViewerOpen = ref(false)
+const mediaViewerIndex = ref(0)
+const mediaViewerUrls = ref<string[]>([])
+/** 点开某张图：只把「已换链成功」的图带进查看器（失败/未就绪的图不占位），
+    并把点击下标换算成过滤后的新下标，保证打开即定位到所点那张。 */
+function openMediaViewer(index: number): void {
+  const valid = mediaViews.value
+    .map((media, at) => ({ url: media.url, at }))
+    .filter((entry) => Boolean(entry.url))
+  const start = valid.findIndex((entry) => entry.at === index)
+  if (start < 0) return
+  mediaViewerUrls.value = valid.map((entry) => entry.url)
+  mediaViewerIndex.value = start
+  mediaViewerOpen.value = true
+}
+
+/** 评论/回复配图开查看器：同主帖口径——只带已换链成功的图，点击下标换算到过滤后数组。 */
+function openCommentMediaViewer(source: { mediaIds?: string[] }, index: number): void {
+  const ids = source.mediaIds ?? []
+  const entries = ids
+    .map((mediaId, at) => ({ url: commentMediaUrls.value[mediaId] ?? '', at }))
+    .filter((entry) => Boolean(entry.url))
+  const start = entries.findIndex((entry) => entry.at === index)
+  if (start < 0) return
+  mediaViewerUrls.value = entries.map((entry) => entry.url)
+  mediaViewerIndex.value = start
+  mediaViewerOpen.value = true
 }
 
 // ---------- 互动栏 ----------
@@ -1225,8 +1280,13 @@ async function refreshAfterConflict(): Promise<void> {
 
 async function confirmDelete(): Promise<void> {
   if (!contentId.value) return
-  const confirmed = await Taro.showModal({ title: '删除内容', content: '删除后不可恢复，确定删除这条内容吗？' })
-  if (!confirmed?.confirm) return
+  // Threads 实测口径：删除先过确认框（问句 + 后果 + 取消/红色动词）
+  deleteTarget.value = { kind: 'content' }
+}
+
+/** 删除确认通过（内容）：删除并返回信息流；失败留在原页如实提示。 */
+async function runDeleteContent(): Promise<void> {
+  if (!contentId.value) return
   try {
     await deleteContent(contentId.value)
     Taro.showToast({ title: '已删除', icon: 'none' })
@@ -1399,6 +1459,11 @@ async function resolveCommentMedia(items: Comment[]): Promise<void> {
 }
 const commentDeleting = ref(false)
 const commentError = ref('')
+/**
+ * 删除确认框的目标（Threads 实测口径：问句 + 一行后果 + 取消/红色动词）。
+ * kind='content' 删除整条内容；kind='comment' 删除某条评论/回复（带 commentId）。
+ */
+const deleteTarget = ref<{ kind: 'content' | 'comment'; commentId?: string } | null>(null)
 const replyTarget = ref<{ commentId: string; placeholder: string; handle: string } | null>(null)
 const replyDraft = ref('')
 const replySubmitting = ref(false)
@@ -1740,20 +1805,27 @@ function isOpComment(comment: Comment): boolean {
     && commentAuthor.authorId === author.authorId)
 }
 
-/** 删除自己的评论：软删事实。与服务端同口径就地收敛（正文换占位、回复线保留），计数 -1。 */
+/** 删除自己的评论：软删事实。与服务端同口径就地收敛（正文换占位、回复线保留），计数 -1。
+ *  Threads 实测口径：删除先过统一确认框（问句 + 后果 + 取消/红色动词）。 */
 async function removeComment(comment: Comment): Promise<void> {
   if (commentDeleting.value) return
-  const confirmed = await Taro.showModal({ title: '删除评论', content: '删除后其他人将看不到这条评论' })
-  if (!confirmed.confirm) return
+  deleteTarget.value = { kind: 'comment', commentId: comment.id }
+}
+
+/** 删除确认通过（评论）：软删就地收敛，回复线保留。 */
+async function runDeleteComment(commentId: string): Promise<void> {
+  if (commentDeleting.value) return
   commentDeleting.value = true
   try {
-    await deleteComment(comment.id)
-    patchComment(comment.id, { body: '[评论已删除]', state: 'DELETED' })
+    const comment = comments.value.find((item) => item.id === commentId)
+      ?? (Object.values(repliesByComment.value).flat().find((item) => item.id === commentId) as Comment | undefined)
+    await deleteComment(commentId)
+    patchComment(commentId, { body: '[评论已删除]', state: 'DELETED' })
     patchStats({ commentCount: Math.max(0, (content.value?.stats?.commentCount ?? 1) - 1) })
     // 楼层一致性（楼中楼逻辑）：删的是子回复时，父楼层 replyCount 同步 -1；
     // 清零后自动收起展开态（避免"回复 0 条还挂着展开列表"）
-    if (comment.parentId) {
-      const floor = comments.value.find((item) => item.id === comment.parentId)
+    if (comment?.parentId) {
+      const floor = comments.value.find((item) => item.id === comment?.parentId)
       if (floor) {
         const nextReplyCount = Math.max(0, (floor.replyCount ?? 1) - 1)
         patchComment(floor.id, { replyCount: nextReplyCount })
@@ -1761,13 +1833,22 @@ async function removeComment(comment: Comment): Promise<void> {
       }
     }
     // 正在回复的目标就是被删楼层：回复目标如实清空（服务端对 DELETED 楼层的回复会拒）
-    if (replyTarget.value?.commentId === comment.id) cancelReply()
+    if (replyTarget.value?.commentId === commentId) cancelReply()
     Taro.showToast({ title: '已删除', icon: 'none' })
   } catch (cause) {
     Taro.showToast({ title: errorTextOf(cause, '删除失败'), icon: 'none' })
   } finally {
     commentDeleting.value = false
   }
+}
+
+/** 删除确认框回调：按目标类型分派内容/评论删除。 */
+async function confirmDeleteAction(): Promise<void> {
+  const target = deleteTarget.value
+  deleteTarget.value = null
+  if (!target) return
+  if (target.kind === 'content') await runDeleteContent()
+  else if (target.commentId) await runDeleteComment(target.commentId)
 }
 
 defineExpose({
@@ -1789,6 +1870,11 @@ defineExpose({
   showAuthorActions,
   following,
   mediaViews,
+  mediaViewerOpen,
+  mediaViewerIndex,
+  mediaViewerUrls,
+  openMediaViewer,
+  openCommentMediaViewer,
   commentDraft,
   commentError,
   replyTarget,
@@ -1831,6 +1917,9 @@ defineExpose({
   saveEdit,
   refreshAfterConflict,
   confirmDelete,
+  deleteTarget,
+  confirmDeleteAction,
+  runDeleteComment,
   submitComment,
   beginReply,
   submitReply,

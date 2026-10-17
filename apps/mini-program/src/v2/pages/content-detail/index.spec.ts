@@ -391,6 +391,11 @@ describe('v2 内容详情页', () => {
 
     taro.showModal.mockResolvedValue({ confirm: true })
     await vm.removeComment({ id: 'cm-own' })
+    // 统一确认框：先挂目标，确认后才执行软删
+    const dialog = wrapper.findComponent({ name: 'FeigeConfirmDialog' })
+    expect(dialog.props('visible')).toBe(true)
+    expect(dialog.props('title')).toBe('删除这条评论？')
+    await dialog.vm.$emit('confirm')
     await flushPromises()
     expect(contentApi.deleteComment).toHaveBeenCalledWith('cm-own')
     expect((vm.comments.find((c) => c.id === 'cm-own') ?? {}).body).toBe('[评论已删除]')
@@ -398,8 +403,10 @@ describe('v2 内容详情页', () => {
     expect((wrapper.vm as unknown as { content: { stats?: { commentCount?: number } } | null }).content?.stats?.commentCount).toBe(0)
 
     // 取消确认 → 不发请求
-    taro.showModal.mockResolvedValue({ confirm: false })
     await vm.removeComment({ id: 'cm-own' })
+    const dialog2 = wrapper.findComponent({ name: 'FeigeConfirmDialog' })
+    await dialog2.vm.$emit('close')
+    await flushPromises()
     expect(contentApi.deleteComment).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
@@ -524,6 +531,11 @@ describe('v2 内容详情页', () => {
     expect(taro.navigateTo.mock.calls.length).toBe(navCallsBefore + 1)
     // 删子回复：楼层回复就地软删 + 父楼层 replyCount -1 + 清零自动收起
     await vm.removeComment(vm.repliesByComment['cm-1'][0])
+    const delDialog = wrapper.findComponent({ name: 'FeigeConfirmDialog' })
+    expect(delDialog.props('visible')).toBe(true)
+    expect(delDialog.props('title')).toBe('删除这条评论？')
+    await delDialog.vm.$emit('confirm')
+    await flushPromises()
     expect(contentApi.deleteComment).toHaveBeenCalledWith('cm-r1')
     expect(vm.repliesByComment['cm-1'][0].state).toBe('DELETED')
     expect(vm.comments[0].replyCount).toBe(0)
@@ -1160,13 +1172,22 @@ describe('v2 内容详情页', () => {
     wrapper.unmount()
   })
 
-  it('删除：二次确认后 deleteContent 并返回上一页', async () => {
+  it('删除：确认框（问句+后果+红动词）通过后 deleteContent 并返回上一页', async () => {
     contentApi.getContent.mockResolvedValue(content())
-    taro.showModal.mockResolvedValue({ confirm: true })
     taro.navigateBack.mockResolvedValue(undefined)
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as { confirmDelete: () => Promise<void> }
     await vm.confirmDelete()
+    // Threads 口径：先弹统一确认框，未确认不发请求
+    const dialog = wrapper.findComponent({ name: 'FeigeConfirmDialog' })
+    expect(dialog.props('visible')).toBe(true)
+    expect(dialog.props('title')).toBe('删除这条内容？')
+    expect(dialog.props('content')).toContain('不可恢复')
+    expect(dialog.props('danger')).toBe(true)
+    expect(contentApi.deleteContent).not.toHaveBeenCalled()
+
+    await dialog.vm.$emit('confirm')
+    await flushPromises()
     expect(contentApi.deleteContent).toHaveBeenCalledWith('ct-1')
     expect(taro.navigateBack).toHaveBeenCalled()
     wrapper.unmount()
@@ -1174,10 +1195,13 @@ describe('v2 内容详情页', () => {
 
   it('删除取消确认 → 不发删除请求', async () => {
     contentApi.getContent.mockResolvedValue(content())
-    taro.showModal.mockResolvedValue({ confirm: false })
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as { confirmDelete: () => Promise<void> }
     await vm.confirmDelete()
+    const dialog = wrapper.findComponent({ name: 'FeigeConfirmDialog' })
+    expect(dialog.props('visible')).toBe(true)
+    await dialog.vm.$emit('close')
+    await flushPromises()
     expect(contentApi.deleteContent).not.toHaveBeenCalled()
     wrapper.unmount()
   })
@@ -1197,6 +1221,92 @@ describe('v2 内容详情页', () => {
     expect(vm.mediaViews[0]).toMatchObject({ mediaId: 'm-1', url: 'https://cdn.example.com/m-1?sig=1', failed: false })
     expect(vm.mediaViews[1]).toMatchObject({ mediaId: 'm-2', url: '', failed: true })
     expect(wrapper.find('.v2-detail__media-image').attributes('src')).toBe('https://cdn.example.com/m-1?sig=1')
+    wrapper.unmount()
+  })
+
+  it('全屏媒体查看器（Threads 实测）：点图开查看器并定位所点那张；✕ 关闭；多图边界禁用箭头', async () => {
+    contentApi.getContent.mockResolvedValue(content({ mediaIds: ['m-1', 'm-2'] }))
+    contentApi.getMediaDownloadUrl.mockImplementation(async (mediaId: string) => ({ mediaId, url: `https://cdn.example.com/${mediaId}?sig=1`, expiresAt: '2026-09-20T09:00:00Z' }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      mediaViews: Array<{ mediaId: string; url: string; failed: boolean }>
+      mediaViewerOpen: boolean
+      mediaViewerIndex: number
+      mediaViewerUrls: string[]
+      openMediaViewer: (index: number) => void
+    }
+    await flushPromises()
+    // 点第二张 → 查看器打开并定位到第二张（下标 1）
+    vm.openMediaViewer(1)
+    await wrapper.vm.$nextTick()
+    expect(vm.mediaViewerOpen).toBe(true)
+    expect(vm.mediaViewerIndex).toBe(1)
+    expect(vm.mediaViewerUrls).toEqual(['https://cdn.example.com/m-1?sig=1', 'https://cdn.example.com/m-2?sig=1'])
+    const viewer = wrapper.findComponent({ name: 'FeigeMediaViewer' })
+    expect(viewer.props('visible')).toBe(true)
+    expect(viewer.props('startIndex')).toBe(1)
+    // 黑底 + 左上 ✕ + 多图双箭头（末图时右箭头禁用）
+    expect(wrapper.find('.feige-mv__close').exists()).toBe(true)
+    const navs = wrapper.findAll('.feige-mv__nav')
+    expect(navs).toHaveLength(2)
+    expect(navs[1]!.classes()).toContain('feige-mv__nav--disabled')
+    // ✕ 关闭
+    await wrapper.find('.feige-mv__close').trigger('tap')
+    await wrapper.vm.$nextTick()
+    expect(vm.mediaViewerOpen).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('全屏媒体查看器：只把已换链成功的图带进去（失败图不占位），下标换算到过滤后的数组', async () => {
+    contentApi.getContent.mockResolvedValue(content({ mediaIds: ['m-1', 'm-2', 'm-3'] }))
+    contentApi.getMediaDownloadUrl
+      .mockResolvedValueOnce({ mediaId: 'm-1', url: 'https://cdn.example.com/m-1?sig=1', expiresAt: '2026-09-20T09:00:00Z' })
+      .mockRejectedValueOnce(apiError('MEDIA_NOT_FOUND', '不存在', 404))
+      .mockResolvedValueOnce({ mediaId: 'm-3', url: 'https://cdn.example.com/m-3?sig=1', expiresAt: '2026-09-20T09:00:00Z' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      mediaViewerOpen: boolean
+      mediaViewerIndex: number
+      mediaViewerUrls: string[]
+      openMediaViewer: (index: number) => void
+    }
+    await flushPromises()
+    // 先点一张失败的图（下标 1）：不打开查看器
+    vm.openMediaViewer(1)
+    await wrapper.vm.$nextTick()
+    expect(vm.mediaViewerOpen).toBe(false)
+    // 点第 3 张（下标 2，m-2 失败被过滤）→ 查看器只含 m-1/m-3，定位到过滤后下标 1
+    vm.openMediaViewer(2)
+    await wrapper.vm.$nextTick()
+    expect(vm.mediaViewerOpen).toBe(true)
+    expect(vm.mediaViewerUrls).toEqual(['https://cdn.example.com/m-1?sig=1', 'https://cdn.example.com/m-3?sig=1'])
+    expect(vm.mediaViewerIndex).toBe(1)
+    wrapper.unmount()
+  })
+
+  it('全屏媒体查看器：评论/回复配图同样可点开（只带已换链成功的图）', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments.mockResolvedValue({
+      items: [{ ...comment('cm-1', '带图评论'), mediaIds: ['md-1', 'md-2'] }],
+      nextCursor: null,
+      hasMore: false,
+    })
+    contentApi.getMediaDownloadUrl.mockImplementation(async (mediaId: string) => ({ mediaId, url: `https://cdn.example.com/${mediaId}`, expiresAt: '2026-09-20T09:00:00Z' }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      comments: Array<{ id: string; mediaIds?: string[] }>
+      mediaViewerOpen: boolean
+      mediaViewerIndex: number
+      mediaViewerUrls: string[]
+      openCommentMediaViewer: (source: { mediaIds?: string[] }, index: number) => void
+    }
+    await flushPromises()
+    // 点评论第 2 张配图 → 查看器打开并定位到该张
+    vm.openCommentMediaViewer(vm.comments[0]!, 1)
+    await wrapper.vm.$nextTick()
+    expect(vm.mediaViewerOpen).toBe(true)
+    expect(vm.mediaViewerUrls).toEqual(['https://cdn.example.com/md-1', 'https://cdn.example.com/md-2'])
+    expect(vm.mediaViewerIndex).toBe(1)
     wrapper.unmount()
   })
 

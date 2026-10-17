@@ -824,3 +824,121 @@ describe('v2 发帖：附件草稿（论坛 P2-6）', () => {
     wrapper.unmount()
   })
 })
+
+describe('v2 发帖页：写一段（串文，Threads 口径）', () => {
+  interface ThreadVm {
+    form: { kind: string; body: string; anonymous: boolean; visibility: string }
+    threadSegments: string[]
+    canAddThreadSegment: boolean
+    addThreadSegment: () => void
+    removeThreadSegment: (index: number) => void
+    handlePublish: () => Promise<void>
+    published: { id: string } | null
+    state: string
+  }
+
+  it('仅 POST 显示「写一段」；切换为其他类型时入口隐藏', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ThreadVm
+    await flushPromises()
+    expect(vm.canAddThreadSegment).toBe(true)
+    expect(wrapper.find('.v2-publish__thread-add').exists()).toBe(true)
+
+    vm.form.kind = 'PHOTO'
+    await wrapper.vm.$nextTick()
+    expect(vm.canAddThreadSegment).toBe(false)
+    expect(wrapper.find('.v2-publish__thread-add').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('加/删段：追加空段、按位移除，上限 9 段（MAX_THREAD_SEGMENTS=10，首段为主帖）', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ThreadVm
+    await flushPromises()
+
+    vm.addThreadSegment()
+    vm.addThreadSegment()
+    expect(vm.threadSegments).toEqual(['', ''])
+    vm.removeThreadSegment(0)
+    expect(vm.threadSegments).toEqual(['']) 
+
+    // 触顶：加到 9 段后再加被拦截并 toast
+    for (let i = vm.threadSegments.length; i < 9; i += 1) vm.addThreadSegment()
+    expect(vm.threadSegments).toHaveLength(9)
+    vm.addThreadSegment()
+    expect(vm.threadSegments).toHaveLength(9)
+    expect(taro.showToast).toHaveBeenCalledWith(expect.objectContaining({ title: '一条串最多 10 段' }))
+    wrapper.unmount()
+  })
+
+  it('发布闭环：主帖成功后逐段以主帖 id 为 threadRootId 追加；成功后清空段', async () => {
+    contentApi.createContent
+      .mockResolvedValueOnce({ id: 'ct-root', state: 'UNDER_REVIEW' })
+      .mockResolvedValue({ id: 'ct-seg', state: 'UNDER_REVIEW' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ThreadVm
+    await flushPromises()
+
+    vm.form.body = '主帖正文'
+    vm.threadSegments = ['第二段', '第三段']
+    await vm.handlePublish()
+    await flushPromises()
+
+    expect(contentApi.createContent).toHaveBeenCalledTimes(3)
+    const first = contentApi.createContent.mock.calls[0][0] as { body: string; threadRootId?: string }
+    expect(first.body).toBe('主帖正文')
+    expect(first.threadRootId).toBeUndefined()
+    const second = contentApi.createContent.mock.calls[1][0] as { body: string; threadRootId?: string }
+    expect(second.body).toBe('第二段')
+    expect(second.threadRootId).toBe('ct-root')
+    const third = contentApi.createContent.mock.calls[2][0] as { body: string; threadRootId?: string }
+    expect(third.body).toBe('第三段')
+    expect(third.threadRootId).toBe('ct-root')
+    // 全部成功 → 段清空
+    expect(vm.threadSegments).toEqual([])
+    expect(vm.state).toBe('success')
+    wrapper.unmount()
+  })
+
+  it('续段失败：停在该段并保留未发出的段 + 如实告警（不伪装成功）', async () => {
+    contentApi.createContent
+      .mockResolvedValueOnce({ id: 'ct-root', state: 'UNDER_REVIEW' })
+      .mockRejectedValueOnce(apiError('CONTENT_REJECTED', '含违规内容'))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ThreadVm
+    await flushPromises()
+
+    vm.form.body = '主帖正文'
+    vm.threadSegments = ['会失败的段', '还留在后面的段']
+    await vm.handlePublish()
+    await flushPromises()
+
+    // 主帖 + 第 1 段尝试 = 2 次；第 1 段失败即止，第 2 段不再发
+    expect(contentApi.createContent).toHaveBeenCalledTimes(2)
+    expect(vm.threadSegments).toEqual(['会失败的段', '还留在后面的段'])
+    // 错误文案优先用服务端原因（如实呈现），fallback 才是"续段发布失败"
+    expect(taro.showToast).toHaveBeenCalledWith(expect.objectContaining({ title: '含违规内容' }))
+    wrapper.unmount()
+  })
+
+  it('空白段被跳过：只提交有内容的段', async () => {
+    contentApi.createContent
+      .mockResolvedValueOnce({ id: 'ct-root', state: 'UNDER_REVIEW' })
+      .mockResolvedValue({ id: 'ct-seg', state: 'UNDER_REVIEW' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ThreadVm
+    await flushPromises()
+
+    vm.form.body = '主帖正文'
+    vm.threadSegments = ['   ', '有效段', '']
+    await vm.handlePublish()
+    await flushPromises()
+
+    // 主帖 + 仅 1 个有效段
+    expect(contentApi.createContent).toHaveBeenCalledTimes(2)
+    const seg = contentApi.createContent.mock.calls[1][0] as { body: string }
+    expect(seg.body).toBe('有效段')
+    expect(vm.threadSegments).toEqual([])
+    wrapper.unmount()
+  })
+})
