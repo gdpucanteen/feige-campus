@@ -265,7 +265,9 @@ public final class JooqCommentRepository implements CommentRepository {
                 .asTable("reply_preview_rn");
         List<Record> rows = dsl.select(sub.fields()).from(sub)
                 .where(sub.field("preview_rn", Integer.class).le(perRootLimit))
-                .orderBy(ROOT_ID, ID.desc())
+                // 排序必须落在派生表自己的列上：外层 FROM 只有 reply_preview_rn，
+                // 复用带 content_comment 表限定的静态字段会渲染出 Unknown column（集成层实测）。
+                .orderBy(sub.field("root_id"), sub.field("id").desc())
                 .fetch();
         Map<PublicId, List<Comment>> byRoot = new java.util.LinkedHashMap<>();
         for (Comment reply : withMedia(rows)) {
