@@ -9,6 +9,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.TestPropertySource;
 
 /**
  * 限流在真进程上的端到端生效（W8-3 补充）。
@@ -22,6 +23,7 @@ import org.springframework.test.context.DynamicPropertySource;
  * </ul>
  */
 @DisplayName("安全 E2E：限流档位命中后 429 + Retry-After + 桶事实落库")
+@TestPropertySource(properties = "feige.v2.ratelimit.enabled=true")
 class V2RateLimitE2EIT extends V2EndToEndFixture {
 
     @DynamicPropertySource

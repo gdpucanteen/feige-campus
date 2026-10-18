@@ -188,7 +188,9 @@ public final class CommerceSettlementWorker {
                                          boolean fundsMoved) {
         try {
             switch (command.kind()) {
-                case ESCROW_RELEASE -> secondhand.recordSettlementResult(
+                // 佣金腿与放款腿共用同一订单收据通道：佣金腿结算失败同样把订单推回可重试态，
+                // 下一轮 release() 按同一幂等键重投两条命令（TradeApplicationService.release 的拆单口径）。
+                case ESCROW_RELEASE, SECONDHAND_PLATFORM_FEE -> secondhand.recordSettlementResult(
                         new TradeApplicationService.SettlementReceipt(
                                 command.tenantId(), command.aggregateId(), command.businessEventId(), fundsMoved,
                                 reason(receipt), command.traceId()));

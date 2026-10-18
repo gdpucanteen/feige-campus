@@ -57,6 +57,7 @@ public final class JooqSettlementCommandQueue implements SettlementCommandPort {
     private static final Set<String> COMMERCE_KINDS = Set.of(
             SettlementCommand.SettlementKind.ESCROW_RELEASE.name(),
             SettlementCommand.SettlementKind.ESCROW_REFUND.name(),
+            SettlementCommand.SettlementKind.SECONDHAND_PLATFORM_FEE.name(),
             SettlementCommand.SettlementKind.RIDER_EARNING.name(),
             SettlementCommand.SettlementKind.RIDER_DEBIT.name());
 

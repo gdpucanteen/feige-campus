@@ -68,6 +68,11 @@ import org.testcontainers.junit.jupiter.Testcontainers;
         // 台架读不出图片里的 4 位码（明文不出服务是设计结果），验证码闸在此显式关闭、
         // 登录体带哑值字段过契约校验；生产/staging 默认强制（feige.v2.identity.captcha-required 缺省 true）。
         "feige.v2.identity.captcha-required=false",
+        // 台架整程共享一个 Spring 上下文与同一张真库桶表，几十个账号连续 login 会把 ID-F1 的
+        // login 档（5/min，防爆破）打空——后续所有类的登录级联 429，40+ 条用例集体起不来。
+        // 限流行为本身由 feige-web 的 RateLimitFilterTest/RateLimitShippedRulesTest 覆盖，
+        // 台架不测它，这里显式关掉（与 captcha 同级的测试开关，生产不受影响）。
+        "feige.v2.ratelimit.enabled=false",
         "spring.rabbitmq.listener.simple.auto-startup=false",
         // 本台架按设计不依赖 broker（transport=memory，Rabbit 容器懒启动给 V2EventBackedE2EIT 专用），
         // 但 V2EventOperationsConfiguration 无条件要一个 ConnectionFactory —— Boot 因此注册了 rabbit

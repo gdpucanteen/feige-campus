@@ -161,13 +161,15 @@ class LoginLockoutVerticalSliceIT {
         assertThat(locked.lockedUntil()).as("locked_until 必须已写入且在未来").isNotNull()
                 .isAfter(Instant.now());
 
-        // 锁定期内即便口令正确也拒绝（文案不区分锁定与口令错误，防止锁定状态成为枚举信号）。
+        // 锁定期内即便口令正确也拒绝。锁定分支先做等时校验再回 LOGIN_LOCKED（IdentityApplicationService
+        // 登录主路径）：明确告知持有人剩余锁定时长，帮助合法用户安排重试；错口令路径仍按 401 掩码，
+        // 不存在的登录名走假校验——枚举阻抗在两端都已处理，锁定态本身是攻击者自己触发的。
         assertThatThrownBy(() -> services.identity().login(
                 new LoginCommand(identifier, PASSWORD, device("dev-recover"), null),
                 RequestContext.of("trace-locked-correct")))
                 .isInstanceOf(V2Exception.class)
                 .extracting(ex -> ((V2Exception) ex).errorCode())
-                .isEqualTo(ErrorCode.AUTH_INVALID_CREDENTIALS);
+                .isEqualTo(ErrorCode.LOGIN_LOCKED);
 
         // 锁过期：正确口令恢复登录；成功登录清零持久化状态。
         sleepPastLock();
