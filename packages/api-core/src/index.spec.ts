@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import {
   LruCache,
   ApiError,
@@ -78,6 +78,20 @@ describe('LruCache', () => {
     const cache = new LruCache<string, number>()
     expect(cache.delete('missing')).toBe(false)
   })
+
+  it('set 已存在的 key：先删后插（刷新为最新，绝不重复计数）', () => {
+    const cache = new LruCache<string, number>()
+    cache.set('a', 1)
+    cache.set('b', 2)
+    cache.set('a', 10) // 覆盖「已存在 → delete 再 set」分支
+    expect(cache.size).toBe(2)
+    expect(cache.get('a')).toBe(10)
+    // 覆写即刷新：a 现在比 b 新，容量上限到来时先淘汰 b
+    cache.set('c', 3)
+    const order: string[] = []
+    for (const [k] of cache.entries()) order.push(k)
+    expect(order).toEqual(['b', 'a', 'c'])
+  })
 })
 
 describe('sleep', () => {
@@ -124,6 +138,21 @@ describe('Base64 编解码', () => {
 
   it('无效 Base64 返回 null', () => {
     expect(decodeBase64Utf8('!!!invalid!!!')).toBeNull()
+  })
+
+  it('btoa 抛错时原样返回输入：编解码异常绝不泄给调用方', () => {
+    // TextEncoder 产量恒为 0..255，btoa 正常不会失败；此处用 spy 构造「宿主没有 btoa」的真实退化场景
+    const spy = vi.spyOn(globalThis, 'btoa').mockImplementation(() => {
+      throw new Error('btoa is not available')
+    })
+    try {
+      expect(encodeBase64Utf8('hello')).toBe('hello')
+      expect(encodeBase64Utf8('飞哥校园')).toBe('飞哥校园')
+    } finally {
+      spy.mockRestore()
+    }
+    // 还原后仍应正常编码（spy 没有污染全局）
+    expect(decodeBase64Utf8(encodeBase64Utf8('hello'))).toBe('hello')
   })
 })
 
@@ -192,6 +221,24 @@ describe('URL 参数构建', () => {
     const qs = buildUrlParams({ a: 1, b: 'test' })
     expect(qs).toContain('a=1')
     expect(qs).toContain('b=test')
+  })
+
+  it('buildUrlParams 无入参返回空串', () => {
+    expect(buildUrlParams()).toBe('')
+  })
+
+  it('buildUrlParams 空对象返回空串（不产出裸问号）', () => {
+    expect(buildUrlParams({})).toBe('')
+  })
+
+  it('buildUrlParams 跳过 undefined/null；null 是运行期兜底（类型上不收）', () => {
+    const params = { a: 1, b: undefined, c: null } as unknown as Parameters<typeof buildUrlParams>[0]
+    expect(buildUrlParams(params)).toBe('?a=1')
+  })
+
+  it('buildUrlParams 与 URLSearchParams 一致地编码（含中文与空格）', () => {
+    const expected = new URLSearchParams({ 名称: '飞 哥', 页码: '2' }).toString()
+    expect(buildUrlParams({ 名称: '飞 哥', 页码: 2 })).toBe(`?${expected}`)
   })
 })
 

@@ -1,0 +1,21 @@
+
+[1m[30m[46m RUN [49m[39m[22m [36mv4.1.11 [39m[90mC:/Users/Admin/Desktop/feige-campus/packages/api-contract[39m
+
+ [32m✓[39m tests/visible-when.spec.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m tests/theme-registry.spec.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m tests/component-registry.spec.ts [2m([22m[2m25 tests[22m[2m)[22m[32m 11[2mms[22m[39m
+ [32m✓[39m tests/action-registry.spec.ts [2m([22m[2m12 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m tests/route-registry.spec.ts [2m([22m[2m12 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m tests/data-source-registry.spec.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m tests/templates.spec.ts [2m([22m[2m13 tests[22m[2m)[22m[32m 14[2mms[22m[39m
+ [32m✓[39m tests/preview-channel-v3.spec.ts [2m([22m[2m14 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m tests/page-schema-v3.spec.ts [2m([22m[2m50 tests[22m[2m)[22m[32m 24[2mms[22m[39m
+ [32m✓[39m tests/contract.spec.ts [2m([22m[2m35 tests[22m[2m)[22m[32m 176[2mms[22m[39m
+ [32m✓[39m tests/generated-sync.spec.ts [2m([22m[2m3 tests[22m[2m)[22m[33m 929[2mms[22m[39m
+     [33m[2m✓[22m[39m 分母齐备：两侧都覆盖契约路由全集（否则"一致"是空的） [33m 922[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m11 passed[39m[22m[90m (11)[39m
+[2m      Tests [22m [1m[32m183 passed[39m[22m[90m (183)[39m
+[2m   Start at [22m 04:09:24
+[2m   Duration [22m 1.19s[2m (transform 614ms, setup 0ms, import 1.75s, tests 1.19s, environment 1ms)[22m
+

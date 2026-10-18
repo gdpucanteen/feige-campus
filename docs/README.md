@@ -11,6 +11,8 @@
 | [operations/V2-RELEASE-CHECKLIST.md](./operations/V2-RELEASE-CHECKLIST.md) | **V2 当前上线检查清单**：代码/契约/迁移门禁、能力开关、拓扑与凭据、停写观察窗口、恢复与告警证据；SKIP 不算 PASS | 每次切换前执行并归档命令、输出和时间戳 |
 | [operations/V2-OPERATIONS.md](./operations/V2-OPERATIONS.md) | **V2 专用**运维手册（按症状查）：426/401 混淆、拒绝式缓存、`CAPABILITY_NOT_CONFIGURED`、事件 `memory` 缺省、孤儿 durable_job、共用 `~/.m2`、CRLF 脚本、限流按调用方归集、交付面已知缺口登记表 | 每轮踩到新坑就加一条"症状 → 一步确认"，不写"重启试试" |
 | [operations/V2-RECOVERY-DRILL.md](./operations/V2-RECOVERY-DRILL.md) | **V2 专用**恢复演练：`node scripts/v2/recovery-drill.mjs` 的 MySQL 全量+PITR、Redis AOF、RabbitMQ 拓扑重建三段真演练，含变异检验与本轮实测输出 | 每次演练后把脚本输出归档到 `audit-evidence/w8/`；判据变化必须同时改脚本 |
+| [跑腿工程执行文档-2026-10-13.md](./跑腿工程执行文档-2026-10-13.md) | **跑腿专项执行文档 + §22 全模块审查/修复整合台账**：跑腿分阶段计划、状态机/责任矩阵，以及当前整改轮次的 P0/P1 看板与分模块验证读数 | 每完成一项 P0/P1 回填 §22.3 状态并附证据路径；读数须带命令与时点，非 staging 证据须注明 |
+| [全模块PM深度审查与行业对标执行总册-2026-10-14.md](./全模块PM深度审查与行业对标执行总册-2026-10-14.md) | **全模块 PM 审查 · 行业对标 · 执行总册**：各板块成熟度、全局 P0/P1/P2 汇总、本轮已执行修复与验证记录 | 完成修复后回填第 10 章状态列并附 E3/E4 证据路径；未实测项保留在发布阻断清单 |
 | [architecture-v2/LOWCODE-EDITOR.md](./architecture-v2/LOWCODE-EDITOR.md) | **低代码页面编辑器（V3）**：能力总览、协议件与同步测试、画布/预览通道开发调试、已知边界与缺口台账（素材库列表/修订历史等需后端立项项） | 编辑器能力或协议消费方式变化时同步更新；缺口关闭后移出台账 |
 | [architecture-v2/REALTIME.md](./architecture-v2/REALTIME.md) | **V2 实时通道（WS）**：端点与子协议鉴权、帧协议与去重口径、客户端兜底策略、部署侧升级位配置；发送仍走 REST 幂等链路 | 帧协议/鉴权/部署路径变化时同步更新；staging 实测后回填验证记录 |
 | [operations/RELEASE-AND-ROLLBACK.md](./operations/RELEASE-AND-ROLLBACK.md) | **历史归档：旧应用发布手册**，不适用于 V2 | 不再维护；V2 只看上面三份 V2 手册 |
@@ -80,3 +82,4 @@
 | 2026-09-09 | 首版索引；建立 `operations/` 与 `admin-api.md`；为历史报告加状态注记 |
 | 2026-09-13 | 同步 V44 用户反馈闭环：`admin-api.md` 增加 `FeedbackController` 接口契约，当前事实索引补充反馈管理入口 |
 | 2026-09-14 | 同步 V45/V46 二手议价幂等、用户语言偏好持久化、统一未读数、WebSocket 已读一致性、板块详情 NOT_FOUND、热词限流和身份证明图片上传竞态修复；迁移索引更新到 V46 |
+| 2026-10-18 | 索引补两份执行文档（跑腿工程执行文档 2026-10-13、全模块 PM 深度审查与行业对标执行总册 2026-10-14）；同步 CI 触发分支/最小权限、`assert-surefire-ran` skip 上限收紧为 0、OBSERVABILITY §7 现读数字、EXECUTION-STATUS 历史快照标注 |

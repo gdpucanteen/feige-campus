@@ -3062,6 +3062,55 @@ money 栈（账本/账户/科目），与"真库验交易侧状态轴"的用例�
 
 ---
 
+## 三十·补十一：第十二轮——提交态门禁验证（**只读**，不改代码、不代提交）
+
+本轮不是修复，是**取证**。起因：用户问"检查一下没有问题，就帮我提交完吧"，我需要能回答"现在提交会不会把仓库搞红"。方法：`git archive HEAD | tar -x -C /c/Temp/wb-head2` 抽出**纯提交态**（零侵入、不受工作区污染），在抽取目录里跑门禁。
+
+### 一、核心发现：**工作区门禁绿 ≠ 提交态门禁绿**
+
+同一天、同一组门禁、同一批文件，两种口径给出**相反结论**：
+
+| 门禁 | 工作区（含未跟踪在途） | 提交态（HEAD `a9b31135`） | 红项归属 |
+|---|---|---|---|
+| `check-v2-migrations` | **通过**（`V1..V89 连续`、`problems 0`、exit 0） | **阻断**（exit 1）`R1 版本缺口：没有 V86__*.sql`，`{"migrations":86,"latest":"V87","problems":1}` | 并行会话 |
+| `check-schema-catalog` | **通过**（`problems 0`） | **失败**（exit 1）`FLYWAY_SEQUENCE V87__handoff_open_unique.sql: 版本断裂：期望 V86，实际 V87` | 并行会话 |
+| `check-contract-sync` | **通过**（`未登记差异 0`、`✗`×0） | **失败**（exit 1）`✗ CONTRACT_UNCONSUMED: 契约路由 GET /api/v2/admin/review-notifications/stream 既无前端调用也未登记理由` | 并行会话 |
+| `check-sql-shape` | 0 违规 | 0 违规（7 文件 8 处站点） | — |
+| `assert-v2-only` | 通过 | 通过（`files_scanned=2058 hits=0 exempted=23`） | — |
+
+**机理**：这三条门禁都是**扫磁盘**的（迁移目录 / schema 目录 / 契约+前端源码树）。并行会话把新迁移与新端点的工作**留在未跟踪态**时，这些文件**恰好在磁盘上**——本地跑必绿；而 CI 跑的是**提交态**，HEAD 里根本没有它们 ⇒ 直接红。同一现象在两条门禁上各复现一次，不是巧合。
+
+### 二、断号的硬证据
+
+`git ls-tree -r --name-only HEAD -- …/db/migration/` 的提交态清单在 `V85__commerce_timeout_failure.sql` 之后**直接跳到 V87**：
+
+```
+V85__commerce_timeout_failure.sql
+V87__handoff_open_unique.sql      ← 没有 V86
+```
+
+而工作区 `git status --porcelain` 里这六个文件全是 `??`（未跟踪），且全属并行会话：
+
+```
+?? …/db/migration/V86__login_audit.sql
+?? …/db/migration/V88__security_policy_and_ip_whitelist.sql
+?? …/db/migration/V89__secondhand_pending_refund_amount.sql
+?? …/db/migration/rollback/U86__login_audit.sql
+?? …/db/migration/rollback/U88__security_policy_and_ip_whitelist.sql
+?? …/db/migration/rollback/U89__secondhand_pending_refund_amount.sql
+```
+
+`V86__login_audit` 对应对方的登录审计面。**V87 是我提交的**（§三十·补九），按当时序列取号本身无错；错位在于"取号时 V86 已被对方占用但尚未入库"——**这是共享仓库的暂时性捕获状态，不是任一侧的 bug**，对方下一次提交即自动补齐。
+
+### 三、结论与处置
+
+1. **我的 4 次提交（`52899928`/`7bff7aad`/`d3c43e52`/`02a38ea6`）在历史里完好**；按**自己的文件清单**核工作区（`git status --porcelain -- <我的文件…>`）仅 `ErrandApplicationService` 一处 ` M`，是对方在我的提交之上续改的在途 hunk，与我无关。
+2. **提交态现有 3 条红，逐条指向并行会话的在途工作**（2 条迁移 + 1 条契约），**跑腿面 0 条**。
+3. **因此不代提交**（与用户"先不提交"的拍板一致）：这 3 条红会随对方下一次提交自动消失；此刻替对方补 `V86` 占位、或替其登记契约理由，都会与它的 `git add/commit` 撞车（轻则空提交/报错，重则它误以为已提交而漏掉）。
+4. **方法论固化**：门禁读数必须标注**口径**（工作区 vs 提交态）。凡"工作区绿"的结论，若仓库中存在 `??` 的**源码类**文件（迁移/契约/主代码），都不构成"提交态绿"的证据；取提交态读数用 `git archive HEAD | tar -x -C <tmp>`，**别用 `git status` 反推**。
+
+---
+
 ## 三十一、总体判断
 
 跑腿业务的**代码质量本身是高的**：状态机严密、幂等到位、资金链路接线正确、测试全绿、前端页面完整、迁移脉络清晰。领域建模水平明显在线（如 `RiderQualification` 明确注释"拆成两个类型防止 V1 越权面复发"，是有意识的安全设计）。
@@ -3203,7 +3252,7 @@ money 栈（账本/账户/科目），与"真库验交易侧状态轴"的用例�
 | 2.26 | **C 端幂等键消费（P3-36）**：`accept`/`dispute`/`cancel` 把键值传入领域（或至少入口做"同键同体重放"），`regenerate` 用上已算出的 `scopedKey`；与 P2-28 的管理端 12 处一并处置 | 契约对全部写端点声明"同键不同体 → 409 `IDEMPOTENT_KEY_REUSED`"，当前 C 端 4 处 + 管理端 12 处不兑现 |
 | 2.27 | **异议错误码对齐（P2-38）**：让重复异议真正返回 `ERRAND_DISPUTE_ALREADY_OPEN`（控制器在按 `awaitingConfirmation()` 分流**之前**先判 `disputeStatus==OPEN` 并抛该码），或把契约/前端文案/spec 一起改成状态机拒绝口径 | 四方依赖一个永不出现的码；不改则前端专属文案是死分支、用户收到的是暴露内部状态机的错 |
 
-### 修复进度（截至第十轮，2026-10-14）
+### 修复进度（截至第十一轮，2026-10-14）
 
 | 轮次 | 内容 | 报告位置 |
 |---|---|---|
@@ -3218,6 +3267,7 @@ money 栈（账本/账户/科目），与"真库验交易侧状态轴"的用例�
 | 9 | **P1-4 死信读数 + P2-13 跑腿可观测（§3.8 四读数 + 三告警）** | §三十·补八 |
 | 10 | **P1-11 交接唯一键（V87 生成列）+ P1-14 敏感查看能力 + P2-12 定位心跳恢复 + P3-34** | §三十·补九（提交 `52899928`） |
 | 11 | **P1-5 方向 1（退款被拒订单级留痕）+ 方向 3（`settlementRetryWindow` 接线）+ P2-31 复核订正** | §三十·补十 |
+| 12 | **提交态门禁验证（只读取证，非修复）**：证明"工作区绿 ≠ 提交态绿"，提交态 3 条红逐条归并行会话在途工作 | §三十·补十一 |
 
 **已收口（第十一轮新增）**：**P1-5 方向 1**（`submit` 的 `REJECTED` 分支从"仅扣回写审计"扩为逐类留痕，
 `ESCROW_REFUND` 被拒不再无痕——此前它同时绕过失败账/退避/死信整条观测面，因为 `REJECTED` 是正常返回不抛异常，§三十·补十 一）、

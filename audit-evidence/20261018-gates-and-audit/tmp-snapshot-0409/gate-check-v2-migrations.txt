@@ -1,0 +1,2 @@
+[check-v2-migrations] {"migrations":94,"rollbacks":94,"latest":"V94","ignoredMigrations":0,"ignoredRollbacks":0,"problems":0}
+[check-v2-migrations] 通过：V1..V94 连续、回滚一对一、无游离散文行、V/U 均无 UTF-8 BOM

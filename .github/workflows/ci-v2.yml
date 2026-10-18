@@ -8,10 +8,10 @@ name: CI-V2
 
 on:
   push:
-    # main 之外还要点名 codex/v2-foundation：V2 的提交现在全部落在这条分支上
-    # （Task 16/17 才谈切换）。只写 main 等于把门禁接在一条没人推的分支上——
-    # 本轮接线若不配套触发分支，前面那些"接进 CI"照样一次都不会跑。
-    branches: [main, codex/v2-foundation]
+    # main 之外还要点名 V2 工作分支：codex/v2-foundation 与当前在用的
+    # codex/lowcode-platform-foundation（2026-10-18 补——否则在飞分支 push 不触发 CI）。
+    # 只写 main 等于把门禁接在一条没人推的分支上；分支改名/新增时这里要同步。
+    branches: [main, codex/v2-foundation, codex/lowcode-platform-foundation]
     paths:
       - 'server-v2/**'
       - 'apps/admin/src/v2/**'
@@ -199,7 +199,7 @@ jobs:
       - name: 每个模块都得有本轮报告，且 failures/errors 为 0
         if: always()
         working-directory: .
-        run: node scripts/v2/assert-surefire-ran.mjs --min-tests=1500 --max-skipped=2 --since="$(cat "$RUNNER_TEMP/since.txt")"
+        run: node scripts/v2/assert-surefire-ran.mjs --min-tests=1500 --max-skipped=0 --since="$(cat "$RUNNER_TEMP/since.txt")"
       - name: SpotBugs（ci profile）
         run: mvn -B -ntp -Pci verify -DskipTests
 
@@ -244,7 +244,7 @@ jobs:
       - name: IT 真的跑到了例数（不是 BUILD SUCCESS 的空转）
         if: always()
         working-directory: .
-        run: node scripts/v2/assert-surefire-ran.mjs --only=feige-bootstrap --require-suffix=IT --min-suffix=30 --require-each=IT --min-tests=150 --max-skipped=2 --since="$(cat "$RUNNER_TEMP/since.txt")"
+        run: node scripts/v2/assert-surefire-ran.mjs --only=feige-bootstrap --require-suffix=IT --min-suffix=30 --require-each=IT --min-tests=150 --max-skipped=0 --since="$(cat "$RUNNER_TEMP/since.txt")"
 
   v2-dependency-check:
     name: V2 OWASP Dependency-Check

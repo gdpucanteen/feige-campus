@@ -80,8 +80,13 @@ cp docker-v2/.env.example docker-v2/.env
 docker compose -f docker-v2/docker-compose.yml \
   --env-file docker-v2/.env config -q
 docker compose -f docker-v2/docker-compose.yml \
-  --env-file docker-v2/.env up -d --scale backend=2
+  --env-file docker-v2/.env up -d
 ```
+
+`docker-v2` is the single-replica staging baseline (`backend.deploy.replicas: 1`). Multi-replica
+requires removing the backend host mapping `127.0.0.1:8082` first and then using `--scale`;
+otherwise the second replica fails with a host port collision (see `docker-v2/README.md` §4.1).
+Production HA is the `k8s-v2` topology, not this directory.
 
 Enable Elasticsearch only when the environment is configured for it:
 

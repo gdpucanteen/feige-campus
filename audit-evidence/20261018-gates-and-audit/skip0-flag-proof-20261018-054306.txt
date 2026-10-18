@@ -1,0 +1,13 @@
+# assert-surefire-ran --max-skipped=0 参数解析证明
+# 时间：2026-10-18 05:43 +08:00
+# 目的：确认 CI 新参数 --max-skipped=0 被门禁解析（不是"参数不合法"软退出），且 0 是合法阈值。
+## cmd: node scripts/v2/assert-surefire-ran.mjs --only=feige-contracts --min-tests=1 --max-skipped=0
+exit=0
+[assert-surefire-ran] 根 C:\Users\Admin\Desktop\feige-campus\server-v2
+  ✓ feige-contracts  tests=7 failures=0 errors=0 skipped=0 (1 份报告)
+  合计：模块 1 个 / 报告 1 份 / tests=7 failures=0 errors=0 skipped=0
+  生效判据：R1 模块=feige-contracts | R3 failures+errors=0 | R2 tests≥1 | R6 skipped≤0
+  ✓ 判据成立：每个被要求的模块都有本轮报告，且 failures/errors 为 0
+## cmd: node scripts/v2/assert-surefire-ran.mjs --max-skipped=0 --root=__not_exist__
+exit=2（只因 root 不存在；未报"参数不合法"，说明开关被识别）
+# 结论：--max-skipped=0 被识别为合法已知开关，0 为合法阈值；与旧值 2 的差异仅是阈值本身。

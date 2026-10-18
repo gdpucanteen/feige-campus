@@ -5,7 +5,7 @@
       "other": 0
     },
     "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\content-review\\index.vue": {
-      "ui": 35,
+      "ui": 40,
       "other": 0
     },
     "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\courses\\index.vue": {
@@ -16,8 +16,8 @@
       "ui": 27,
       "other": 0
     },
-    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\forum\\sensitive-words.vue": {
-      "ui": 35,
+    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\overview\\index.vue": {
+      "ui": 4,
       "other": 0
     },
     "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\page-editor-v3\\ColorPicker.vue": {
@@ -28,17 +28,29 @@
       "ui": 9,
       "other": 0
     },
+    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\page-editor-v3\\index.vue": {
+      "ui": 1,
+      "other": 0
+    },
     "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\page-editor-v3\\SizeInput.vue": {
       "ui": 4,
       "other": 0
     },
     "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\riders\\index.vue": {
-      "ui": 37,
+      "ui": 30,
+      "other": 0
+    },
+    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\secondhand\\user-profile.vue": {
+      "ui": 13,
+      "other": 0
+    },
+    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\users\\index.vue": {
+      "ui": 4,
       "other": 0
     }
   },
   "total": {
-    "ui": 166,
+    "ui": 151,
     "other": 0
   }
 }

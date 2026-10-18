@@ -8,9 +8,25 @@ metadata:
     app.kubernetes.io/name: feige-v2-backend
   annotations:
     nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    # ---- 请求体上限：20m，这是**当前 k8s 拓扑**下的正确值，不是 docker-v2 200m 的漏配 ----
+    # docker-v2 的 200m 只属于一条路径：/api/v2/media/{id}/bytes（H5 同源回环代理上传，
+    # Location ~ ^/api/v2/media/[^/]+/bytes$）。k8s 侧**没有** H5 静态站点/同源回环管线
+    # （docker-v2/nginx/conf.d/mini-h5.conf 头注释已登记该缺口），媒体字节走 OSS/S3 预签名
+    # 直传，不经过 ingress；本 ingress 的 20m 实际只覆盖 JSON 与小图，以及认证材料
+    # evidence-bytes（应用层上限同为 20MB），所以 20m 与业务上限一致。
+    # ⚠ 待办（登记，不阻塞）：若将来把 H5 同源代理上传搬进 k8s，必须为媒体路径单独放宽
+    #   （ingress-nginx 的 proxy-body-size 是 Ingress 级注解，不能按 path 设；届时拆一个
+    #   只含 /api/v2/media 路径的独立 Ingress 并单独注解 200m，或让上传继续直连 OSS）。
     nginx.ingress.kubernetes.io/proxy-body-size: "20m"
     nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
     nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    # ---- SSE / AI 流式：关闭代理缓冲，否则小事件/token 被攒到 buffer 才下发 ----
+    # 2026-10-18 审计发现 docker-v2 侧只有 WS location 关了 proxy_buffering，管理端审核
+    # 推送 SSE（/api/v2/admin/review-notifications/stream）与 AI 流式
+    # （POST /api/v2/ai/conversations/{id}/messages）在 nginx 默认 buffering 下会被攒包。
+    # 注解是 Ingress 级的（不能按 path 单独设），因此对全部 /api/v2 响应生效：JSON 响应
+    # 多一次 flush 的开销可接受，换来两个实时通道可用；与上面的 3600s 超时同一取舍。
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
     # 真实客户端 IP：use-forwarded-headers 是 ingress-nginx 控制器的**全局 ConfigMap 项**，
     # 写在 Ingress 上是无效注解（ingress-nginx 不识别，静默忽略）——真实 IP 链路取决于
     # 控制器全局配置与 TRUSTED_PROXY_PREFIXES 的对账，verify-deploy 的清单门禁负责核对该项

@@ -1,0 +1,358 @@
+
+> feige-campus@1.0.0 type-check
+> turbo type-check
+
+
+   • turbo 2.11.7
+   • Packages in scope: @feige/admin, @feige/api-contract, @feige/api-core, @feige/i18n, @feige/mini-program, @feige/ui
+   • Running type-check in 6 packages
+   • Remote caching disabled
+
+@feige/mini-program:build: cache miss, executing 2126d73f16a1b1f5
+@feige/api-core:type-check: cache hit, replaying logs 71e7fd4d475b945a
+@feige/api-contract:type-check: cache hit, replaying logs 099ec8ec32a81fef
+@feige/api-core:type-check: 
+@feige/api-core:type-check: > @feige/api-core@1.0.0 type-check C:\Users\Admin\Desktop\feige-campus\packages\api-core
+@feige/api-core:type-check: > tsc --noEmit
+@feige/api-core:type-check: 
+@feige/api-contract:type-check: 
+@feige/api-contract:type-check: > @feige/api-contract@2.0.0 type-check C:\Users\Admin\Desktop\feige-campus\packages\api-contract
+@feige/api-contract:type-check: > tsc --noEmit
+@feige/api-contract:type-check: 
+@feige/i18n:build: cache hit, replaying logs 6d21598e555ea6a5
+@feige/i18n:build: 
+@feige/i18n:build: > @feige/i18n@1.0.0 build C:\Users\Admin\Desktop\feige-campus\packages\i18n
+@feige/i18n:build: > tsc --project tsconfig.json
+@feige/i18n:build: 
+@feige/i18n:type-check: cache hit, replaying logs 1b6328f22f8c01ca
+@feige/ui:type-check: cache hit, replaying logs 912245facc630484
+@feige/i18n:type-check: 
+@feige/i18n:type-check: > @feige/i18n@1.0.0 type-check C:\Users\Admin\Desktop\feige-campus\packages\i18n
+@feige/i18n:type-check: > vue-tsc --noEmit
+@feige/i18n:type-check: 
+@feige/ui:type-check: 
+@feige/ui:type-check: > @feige/ui@1.0.0 type-check C:\Users\Admin\Desktop\feige-campus\packages\ui
+@feige/ui:type-check: > vue-tsc --noEmit
+@feige/ui:type-check: 
+@feige/admin:build: cache hit, replaying logs fda293eae3775e03
+@feige/admin:build: 
+@feige/admin:build: > @feige/admin@2.0.0 build C:\Users\Admin\Desktop\feige-campus\apps\admin
+@feige/admin:build: > vue-tsc -b && vite build
+@feige/admin:build: 
+@feige/admin:build: [36mvite v8.3.2 [32mbuilding client environment for production...[36m[39m
+@feige/admin:build: transforming...
+@feige/admin:build: ✓ 2668 modules transformed.
+@feige/admin:build: rendering chunks...
+@feige/admin:build: computing gzip size...
+@feige/admin:build: dist/index.html                                      1.09 kB │ gzip:   0.47 kB
+@feige/admin:build: dist/assets/ad-slots-BrdVOfkO.css                    0.13 kB │ gzip:   0.10 kB
+@feige/admin:build: dist/assets/sensitive-words-CBudZqGW.css             0.26 kB │ gzip:   0.17 kB
+@feige/admin:build: dist/assets/404-Cu-vfMIf.css                         0.27 kB │ gzip:   0.19 kB
+@feige/admin:build: dist/assets/user-profile-DXyOFV9p.css                0.30 kB │ gzip:   0.17 kB
+@feige/admin:build: dist/assets/settings-CZMsnBC8.css                    0.37 kB │ gzip:   0.19 kB
+@feige/admin:build: dist/assets/risk-appeals-CXTbPgin.css                0.41 kB │ gzip:   0.20 kB
+@feige/admin:build: dist/assets/settings-Dg70WsJm.css                    0.50 kB │ gzip:   0.24 kB
+@feige/admin:build: dist/assets/campuses-DwUhRqDL.css                    0.52 kB │ gzip:   0.24 kB
+@feige/admin:build: dist/assets/page-release-D4dzaL6P.css                0.55 kB │ gzip:   0.25 kB
+@feige/admin:build: dist/assets/media-review-DhHqri04.css                0.59 kB │ gzip:   0.26 kB
+@feige/admin:build: dist/assets/topic-Dg5q37AS.css                       0.60 kB │ gzip:   0.26 kB
+@feige/admin:build: dist/assets/boards-sHGRTzFj.css                      0.63 kB │ gzip:   0.26 kB
+@feige/admin:build: dist/assets/courses-CjEo-0hh.css                     0.64 kB │ gzip:   0.26 kB
+@feige/admin:build: dist/assets/zones-Daf9G6eb.css                       0.65 kB │ gzip:   0.28 kB
+@feige/admin:build: dist/assets/access-policy-7RHv7acV.css               0.67 kB │ gzip:   0.26 kB
+@feige/admin:build: dist/assets/settings-CuFOikAs.css                    0.70 kB │ gzip:   0.28 kB
+@feige/admin:build: dist/assets/feedback-B-OyttgU.css                    0.70 kB │ gzip:   0.28 kB
+@feige/admin:build: dist/assets/ratings-D0gu0kKh.css                     0.72 kB │ gzip:   0.28 kB
+@feige/admin:build: dist/assets/withdrawals-D6GnwGxa.css                 0.74 kB │ gzip:   0.29 kB
+@feige/admin:build: dist/assets/announcements-8630jTeC.css               0.75 kB │ gzip:   0.28 kB
+@feige/admin:build: dist/assets/activities-CLp9EtPW.css                  0.75 kB │ gzip:   0.27 kB
+@feige/admin:build: dist/assets/policy-C9jn9cdS.css                      0.79 kB │ gzip:   0.32 kB
+@feige/admin:build: dist/assets/verification-review--LrD6Mph.css         0.81 kB │ gzip:   0.30 kB
+@feige/admin:build: dist/assets/orders-Dte-dTH0.css                      0.81 kB │ gzip:   0.30 kB
+@feige/admin:build: dist/assets/login-logs-CST-o5i4.css                  0.82 kB │ gzip:   0.35 kB
+@feige/admin:build: dist/assets/audit-logs-BTOkEjeN.css                  0.84 kB │ gzip:   0.30 kB
+@feige/admin:build: dist/assets/review-ByRSL1gr.css                      0.86 kB │ gzip:   0.32 kB
+@feige/admin:build: dist/assets/report-review-Dl483HcT.css               1.02 kB │ gzip:   0.35 kB
+@feige/admin:build: dist/assets/sla-tasks-BtSZaURG.css                   1.05 kB │ gzip:   0.35 kB
+@feige/admin:build: dist/assets/security-DnmYmzY8.css                    1.30 kB │ gzip:   0.42 kB
+@feige/admin:build: dist/assets/roles-RX8pxdxS.css                       1.49 kB │ gzip:   0.52 kB
+@feige/admin:build: dist/assets/riders-DWX4pqH4.css                      1.53 kB │ gzip:   0.49 kB
+@feige/admin:build: dist/assets/errand-BByrwj1B.css                      1.53 kB │ gzip:   0.46 kB
+@feige/admin:build: dist/assets/ai-DcThAHOZ.css                          1.57 kB │ gzip:   0.55 kB
+@feige/admin:build: dist/assets/content-review-_2b14Zs2.css              1.82 kB │ gzip:   0.54 kB
+@feige/admin:build: dist/assets/users-O60dW5L5.css                       1.83 kB │ gzip:   0.50 kB
+@feige/admin:build: dist/assets/payment-YGJNL3sJ.css                     2.16 kB │ gzip:   0.57 kB
+@feige/admin:build: dist/assets/menu-BE5DdvW-.css                        2.47 kB │ gzip:   0.80 kB
+@feige/admin:build: dist/assets/login-D8nfEqhe.css                       3.24 kB │ gzip:   0.95 kB
+@feige/admin:build: dist/assets/dashboard-DJW-w892.css                   3.49 kB │ gzip:   0.90 kB
+@feige/admin:build: dist/assets/layout-CpAZatiM.css                      6.92 kB │ gzip:   1.36 kB
+@feige/admin:build: dist/assets/overview-DWBL5SnM.css                   11.06 kB │ gzip:   1.55 kB
+@feige/admin:build: dist/assets/page-editor-v3-CInMRVJi.css             17.81 kB │ gzip:   4.08 kB
+@feige/admin:build: dist/assets/index-BPzNQfjZ.css                     376.06 kB │ gzip:  51.42 kB
+@feige/admin:build: dist/assets/refs-Cc5FwKWV.js                         0.06 kB │ gzip:   0.07 kB
+@feige/admin:build: dist/assets/castArray-DYVpEKE0.js                    0.12 kB │ gzip:   0.13 kB
+@feige/admin:build: dist/assets/course-CZ1eQbD1.js                       0.18 kB │ gzip:   0.17 kB
+@feige/admin:build: dist/assets/course-vqjT6fm-.js                       0.18 kB │ gzip:   0.17 kB
+@feige/admin:build: dist/assets/ai-BgfXEZ97.js                           0.18 kB │ gzip:   0.18 kB
+@feige/admin:build: dist/assets/ai-C_-leHh_.js                           0.18 kB │ gzip:   0.18 kB
+@feige/admin:build: dist/assets/ai-CyZqw5rl.js                           0.18 kB │ gzip:   0.14 kB
+@feige/admin:build: dist/assets/course-ANXGha8U.js                       0.18 kB │ gzip:   0.15 kB
+@feige/admin:build: dist/assets/position-DuvJSqtf.js                     0.24 kB │ gzip:   0.15 kB
+@feige/admin:build: dist/assets/course-C-gJFa5u.js                       0.25 kB │ gzip:   0.23 kB
+@feige/admin:build: dist/assets/ai-09-uLU5c.js                           0.27 kB │ gzip:   0.25 kB
+@feige/admin:build: dist/assets/validation-Cd1cWhTU.js                   0.30 kB │ gzip:   0.22 kB
+@feige/admin:build: dist/assets/validation-zJZVFeT0.js                   0.30 kB │ gzip:   0.22 kB
+@feige/admin:build: dist/assets/validation-ETy2Vu1-.js                   0.30 kB │ gzip:   0.18 kB
+@feige/admin:build: dist/assets/validation-D9WXSSju.js                   0.45 kB │ gzip:   0.29 kB
+@feige/admin:build: dist/assets/trade-qWeT2yqh.js                        0.53 kB │ gzip:   0.33 kB
+@feige/admin:build: dist/assets/trade-BF_jHpnC.js                        0.55 kB │ gzip:   0.42 kB
+@feige/admin:build: dist/assets/trade-Bi02IfCn.js                        0.55 kB │ gzip:   0.42 kB
+@feige/admin:build: dist/assets/repeat-click-BEjfxGc6.js                 0.60 kB │ gzip:   0.38 kB
+@feige/admin:build: dist/assets/trade-CYH62jD1.js                        0.62 kB │ gzip:   0.47 kB
+@feige/admin:build: dist/assets/404-CfMX3EiJ.js                          0.63 kB │ gzip:   0.42 kB
+@feige/admin:build: dist/assets/session-BFETQwjw.js                      0.67 kB │ gzip:   0.32 kB
+@feige/admin:build: dist/assets/vnode-Cxm56g3S.js                        0.69 kB │ gzip:   0.42 kB
+@feige/admin:build: dist/assets/errand-BvAdCOu-.js                       0.76 kB │ gzip:   0.37 kB
+@feige/admin:build: dist/assets/errand-CC6gi2hs.js                       0.77 kB │ gzip:   0.47 kB
+@feige/admin:build: dist/assets/errand-Gj8gzFfW.js                       0.77 kB │ gzip:   0.47 kB
+@feige/admin:build: dist/assets/use-ordered-children-BxoeE2Tk.js         0.82 kB │ gzip:   0.50 kB
+@feige/admin:build: dist/assets/click-outside-IbGVtybz.js                0.93 kB │ gzip:   0.52 kB
+@feige/admin:build: dist/assets/permissions-AiYNTl-R.js                  0.93 kB │ gzip:   0.52 kB
+@feige/admin:build: dist/assets/errand-B1j9G76A.js                       0.95 kB │ gzip:   0.57 kB
+@feige/admin:build: dist/assets/debounce-QlA1pwdn.js                     1.02 kB │ gzip:   0.54 kB
+@feige/admin:build: dist/assets/rolldown-runtime-Dd_uD5pT.js             1.10 kB │ gzip:   0.62 kB
+@feige/admin:build: dist/assets/_baseIteratee-vgfLdFjN.js                1.15 kB │ gzip:   0.58 kB
+@feige/admin:build: dist/assets/card-CLysF_lF.js                         1.20 kB │ gzip:   0.53 kB
+@feige/admin:build: dist/assets/dropdown-D3btGH3k.js                     1.27 kB │ gzip:   0.59 kB
+@feige/admin:build: dist/assets/user-DxLapk4B.js                         1.35 kB │ gzip:   0.83 kB
+@feige/admin:build: dist/assets/user-CXvS7zeM.js                         1.36 kB │ gzip:   0.83 kB
+@feige/admin:build: dist/assets/user-r73IJeob.js                         1.38 kB │ gzip:   0.64 kB
+@feige/admin:build: dist/assets/content-CXFb5ycC.js                      1.56 kB │ gzip:   0.69 kB
+@feige/admin:build: dist/assets/link-BdDWNA9U.js                         1.59 kB │ gzip:   0.82 kB
+@feige/admin:build: dist/assets/collapse-transition-laNfNUYE.js          1.60 kB │ gzip:   0.54 kB
+@feige/admin:build: dist/assets/content-DLeU9hOe.js                      1.61 kB │ gzip:   0.91 kB
+@feige/admin:build: dist/assets/content-DxFIrgEv.js                      1.61 kB │ gzip:   0.91 kB
+@feige/admin:build: dist/assets/user-v4SR9WYh.js                         1.67 kB │ gzip:   0.92 kB
+@feige/admin:build: dist/assets/useCursorList-xJcYYKD9.js                1.81 kB │ gzip:   0.92 kB
+@feige/admin:build: dist/assets/auth-BLlagVMF.js                         1.87 kB │ gzip:   0.64 kB
+@feige/admin:build: dist/assets/content-Bc9fplGP.js                      1.89 kB │ gzip:   1.01 kB
+@feige/admin:build: dist/assets/tag-ChZtbs3a.js                          1.89 kB │ gzip:   0.85 kB
+@feige/admin:build: dist/assets/alert-BGQbZ4Lt.js                        1.95 kB │ gzip:   0.91 kB
+@feige/admin:build: dist/assets/errors-_UWg10J-.js                       2.33 kB │ gzip:   0.96 kB
+@feige/admin:build: dist/assets/avatar-ssoZ3uBQ.js                       2.71 kB │ gzip:   1.25 kB
+@feige/admin:build: dist/assets/payment-4BlWJHH3.js                      2.83 kB │ gzip:   1.47 kB
+@feige/admin:build: dist/assets/payment-CEempA9C.js                      2.83 kB │ gzip:   1.47 kB
+@feige/admin:build: dist/assets/social-muVCldah.js                       2.89 kB │ gzip:   1.17 kB
+@feige/admin:build: dist/assets/social-DgkZwFMh.js                       2.90 kB │ gzip:   1.50 kB
+@feige/admin:build: dist/assets/social-x6B5Dl44.js                       2.90 kB │ gzip:   1.51 kB
+@feige/admin:build: dist/assets/payment-DXcLwYEx.js                      2.92 kB │ gzip:   1.19 kB
+@feige/admin:build: dist/assets/social-BXxl14Sw.js                       3.21 kB │ gzip:   1.61 kB
+@feige/admin:build: dist/assets/topic-D2zUnl7s.js                        3.25 kB │ gzip:   1.37 kB
+@feige/admin:build: dist/assets/payment-DYhLaZxF.js                      3.55 kB │ gzip:   1.62 kB
+@feige/admin:build: dist/assets/login-logs-Nuz5etZo.js                   4.19 kB │ gzip:   1.51 kB
+@feige/admin:build: dist/assets/collapse-D3QTkDOf.js                     4.23 kB │ gzip:   1.89 kB
+@feige/admin:build: dist/assets/progress-lsWg9XYm.js                     4.32 kB │ gzip:   1.77 kB
+@feige/admin:build: dist/assets/descriptions-_b4fQJZ-.js                 4.41 kB │ gzip:   1.74 kB
+@feige/admin:build: dist/assets/empty-CIiaXBRQ.js                        4.42 kB │ gzip:   1.58 kB
+@feige/admin:build: dist/assets/_baseClone-B9ujJHPo.js                   4.65 kB │ gzip:   1.87 kB
+@feige/admin:build: dist/assets/directive-DqEkSl8X.js                    4.71 kB │ gzip:   2.01 kB
+@feige/admin:build: dist/assets/drawer-Ctm-KaG8.js                       4.84 kB │ gzip:   2.23 kB
+@feige/admin:build: dist/assets/switch-Dfzal63H.js                       4.91 kB │ gzip:   1.69 kB
+@feige/admin:build: dist/assets/radio-BOJgp4C2.js                        5.12 kB │ gzip:   2.12 kB
+@feige/admin:build: dist/assets/settings-lTve3CGY.js                     5.31 kB │ gzip:   1.87 kB
+@feige/admin:build: dist/assets/sensitive-words-DVUtJpMP.js              5.77 kB │ gzip:   1.95 kB
+@feige/admin:build: dist/assets/withdrawals-0HR4m_an.js                  5.95 kB │ gzip:   2.14 kB
+@feige/admin:build: dist/assets/access-policy--Mo_jk8E.js                6.10 kB │ gzip:   2.17 kB
+@feige/admin:build: dist/assets/media-review-BurgW3YF.js                 6.15 kB │ gzip:   2.15 kB
+@feige/admin:build: dist/assets/boards-ub4tMNAx.js                       6.20 kB │ gzip:   2.08 kB
+@feige/admin:build: dist/assets/ai-ZtFTgy_e.js                           6.33 kB │ gzip:   2.52 kB
+@feige/admin:build: dist/assets/payment-BTS9DpVZ.js                      6.46 kB │ gzip:   1.99 kB
+@feige/admin:build: dist/assets/ad-slots-C9JKpPFB.js                     6.47 kB │ gzip:   2.02 kB
+@feige/admin:build: dist/assets/input-number-DDSPkPX-.js                 6.92 kB │ gzip:   2.81 kB
+@feige/admin:build: dist/assets/risk-appeals-DPbnou0S.js                 7.00 kB │ gzip:   2.41 kB
+@feige/admin:build: dist/assets/feedback-DgWsGXJi.js                     7.04 kB │ gzip:   2.44 kB
+@feige/admin:build: dist/assets/review-B8amFL6F.js                       7.11 kB │ gzip:   2.51 kB
+@feige/admin:build: dist/assets/ratings-DgvVtN71.js                      7.14 kB │ gzip:   2.38 kB
+@feige/admin:build: dist/assets/activities-Bj-Il9rq.js                   7.39 kB │ gzip:   2.35 kB
+@feige/admin:build: dist/assets/page-release-Yhd_nHGn.js                 7.80 kB │ gzip:   2.64 kB
+@feige/admin:build: dist/assets/announcements-BsyNU_lr.js                7.84 kB │ gzip:   2.48 kB
+@feige/admin:build: dist/assets/capability-BUiYVfxA.js                   8.12 kB │ gzip:   3.73 kB
+@feige/admin:build: dist/assets/dialog-AJiUGemA.js                       8.77 kB │ gzip:   3.42 kB
+@feige/admin:build: dist/assets/courses-Ae29Smax.js                      8.80 kB │ gzip:   2.75 kB
+@feige/admin:build: dist/assets/sla-tasks-DCTAUC56.js                    9.52 kB │ gzip:   3.72 kB
+@feige/admin:build: dist/assets/checkbox-zkfakKH4.js                     9.76 kB │ gzip:   3.62 kB
+@feige/admin:build: dist/assets/report-review-CNTT74L7.js               10.09 kB │ gzip:   3.22 kB
+@feige/admin:build: dist/assets/menu-DxPzHqA8.js                        10.27 kB │ gzip:   3.82 kB
+@feige/admin:build: dist/assets/zones-Bp5MDCaC.js                       10.86 kB │ gzip:   3.04 kB
+@feige/admin:build: dist/assets/image-CNlMk-jl.js                       11.04 kB │ gzip:   4.19 kB
+@feige/admin:build: dist/assets/_plugin-vue_export-helper-DEFS3Nt5.js   11.42 kB │ gzip:   4.32 kB
+@feige/admin:build: dist/assets/campuses-C4CFixj8.js                    11.70 kB │ gzip:   3.23 kB
+@feige/admin:build: dist/assets/audit-logs-D69GeDPO.js                  11.88 kB │ gzip:   3.61 kB
+@feige/admin:build: dist/assets/roles-ZhhnH2qP.js                       12.08 kB │ gzip:   3.57 kB
+@feige/admin:build: dist/assets/policy-BMlXX5Ti.js                      12.54 kB │ gzip:   3.41 kB
+@feige/admin:build: dist/assets/orders-AfzFOTQc.js                      12.60 kB │ gzip:   4.09 kB
+@feige/admin:build: dist/assets/settings-ZOYgODzz.js                    12.95 kB │ gzip:   3.18 kB
+@feige/admin:build: dist/assets/user-profile-C2HvUrUU.js                13.17 kB │ gzip:   2.96 kB
+@feige/admin:build: dist/assets/security-fed6I25I.js                    14.91 kB │ gzip:   4.10 kB
+@feige/admin:build: dist/assets/format-Cd6-eXn-.js                      15.20 kB │ gzip:   3.89 kB
+@feige/admin:build: dist/assets/verification-review-ePT6TMnF.js         16.13 kB │ gzip:   4.49 kB
+@feige/admin:build: dist/assets/settings-DJ4V66I9.js                    16.92 kB │ gzip:   3.62 kB
+@feige/admin:build: dist/assets/admin-Ddf2Lp0K.js                       17.54 kB │ gzip:   4.51 kB
+@feige/admin:build: dist/assets/content-review-CTlwxARX.js              18.89 kB │ gzip:   6.02 kB
+@feige/admin:build: dist/assets/dashboard-CFzptazD.js                   20.09 kB │ gzip:   5.57 kB
+@feige/admin:build: dist/assets/login-2VMMosoO.js                       20.37 kB │ gzip:   6.30 kB
+@feige/admin:build: dist/assets/riders-PYh6JsnX.js                      25.71 kB │ gzip:   5.85 kB
+@feige/admin:build: dist/assets/form-CUExJbQV.js                        26.57 kB │ gzip:   9.15 kB
+@feige/admin:build: dist/assets/index-DBpb0mD6.js                       29.40 kB │ gzip:   9.32 kB
+@feige/admin:build: dist/assets/select-ysYfnDoE.js                      30.01 kB │ gzip:  10.27 kB
+@feige/admin:build: dist/assets/dist-hu-DlFXr.js                        30.81 kB │ gzip:  10.86 kB
+@feige/admin:build: dist/assets/overview-DAX-fw9W.js                    31.48 kB │ gzip:  10.26 kB
+@feige/admin:build: dist/assets/core-base-Bam1JXEl.js                   35.46 kB │ gzip:  12.55 kB
+@feige/admin:build: dist/assets/layout-BqPypPjV.js                      36.57 kB │ gzip:  12.91 kB
+@feige/admin:build: dist/assets/errand-C6bN7Ym9.js                      37.03 kB │ gzip:   7.68 kB
+@feige/admin:build: dist/assets/users-FDl9UHfr.js                       41.00 kB │ gzip:  12.31 kB
+@feige/admin:build: dist/assets/scrollbar-DY5wSJdo.js                   46.44 kB │ gzip:  16.35 kB
+@feige/admin:build: dist/assets/table-BVUi5hGB.js                       75.43 kB │ gzip:  25.74 kB
+@feige/admin:build: dist/assets/date-picker-Bqp1bPzA.js                 92.47 kB │ gzip:  23.49 kB
+@feige/admin:build: dist/assets/client-8KGZnxRp.js                     100.85 kB │ gzip:  26.33 kB
+@feige/admin:build: dist/assets/es-CbfNOz4N.js                         132.99 kB │ gzip:  44.32 kB
+@feige/admin:build: dist/assets/admin-DZ7tbqg_.js                      155.87 kB │ gzip:  58.50 kB
+@feige/admin:build: dist/assets/page-editor-v3-Cm6td8_7.js             156.26 kB │ gzip:  44.92 kB
+@feige/admin:build: dist/assets/admin-Da47Yo4_.js                      156.28 kB │ gzip:  58.26 kB
+@feige/admin:build: dist/assets/vendor-DKPzBrJa.js                     169.10 kB │ gzip:  63.53 kB
+@feige/admin:build: dist/assets/admin-Yvs4_o0_.js                      169.67 kB │ gzip:  55.20 kB
+@feige/admin:build: dist/assets/admin-Byq9AHEs.js                      206.34 kB │ gzip:  64.79 kB
+@feige/admin:build: dist/assets/echarts-DkuVzria.js                    559.80 kB │ gzip: 190.91 kB
+@feige/admin:build: 
+@feige/admin:build: [32m✓ built in 2.35s[39m
+@feige/admin:build: [33m[plugin builtin:vite-reporter] 
+@feige/admin:build: (!) Some chunks are larger than 550 kB after minification. Consider:
+@feige/admin:build: - Using dynamic import() to code-split the application
+@feige/admin:build: - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+@feige/admin:build: - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.[39m
+@feige/admin:type-check: cache hit, replaying logs d9a72fe3c8667b37
+@feige/admin:type-check: 
+@feige/admin:type-check: > @feige/admin@2.0.0 type-check C:\Users\Admin\Desktop\feige-campus\apps\admin
+@feige/admin:type-check: > vue-tsc --noEmit
+@feige/admin:type-check: 
+@feige/mini-program:build: 
+@feige/mini-program:build: > @feige/mini-program@2.0.0 build C:\Users\Admin\Desktop\feige-campus\apps\mini-program
+@feige/mini-program:build: > taro build --type weapp
+@feige/mini-program:build: 
+@feige/mini-program:build: 👽 Taro v4.3.0
+@feige/mini-program:build: 
+@feige/mini-program:build: (node:20196) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+@feige/mini-program:build: (Use `node --trace-deprecation ...` to show where the warning was created)
+@feige/mini-program:build: 
+@feige/mini-program:build: ● Webpack █████████████████████████  (0%)  
+@feige/mini-program:build:  
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ setup (2%)  
+@feige/mini-program:build:  run
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (10%) 1/68 entries 1/68 dependenc
+@feige/mini-program:build: ies 1/1 modules 0 active 
+@feige/mini-program:build:  
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (38%) 35/68 entries 991/1178 depe
+@feige/mini-program:build: ndencies 97/400 modules 0 active 
+@feige/mini-program:build:  
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (38%) 35/68 entries 1296/1323 dep
+@feige/mini-program:build: endencies 283/470 modules 3 active 
+@feige/mini-program:build:  ...r › resolve-url-loader › sass-loader › vue-loader › src\v2\pages\feed\inde
+@feige/mini-program:build: x.vue
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (38%)  
+@feige/mini-program:build:  ..._sass@1.1_37989cc8f94dc0257874f25f8c95b042\node_modules\sass-loader\dist\c
+@feige/mini-program:build: js.js
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (51%) 51/68 entries 1337/1378 dep
+@feige/mini-program:build: endencies 405/479 modules 4 active 
+@feige/mini-program:build:  babel-loader › vue-loader › src\v2\pages\feed\index.vue
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (55%) 61/68 entries 1376/1380 dep
+@feige/mini-program:build: endencies 444/509 modules 5 active 
+@feige/mini-program:build:  ...r › resolve-url-loader › sass-loader › vue-loader › src\v2\pages\feed\inde
+@feige/mini-program:build: x.vue
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (58%) 64/68 entries 1469/1475 dep
+@feige/mini-program:build: endencies 459/570 modules 5 active 
+@feige/mini-program:build:  ...r › resolve-url-loader › sass-loader › vue-loader › src\v2\pages\feed\inde
+@feige/mini-program:build: x.vue
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (62%) 65/68 entries 1605/1605 dep
+@feige/mini-program:build: endencies 653/665 modules 6 active 
+@feige/mini-program:build:  ...r › resolve-url-loader › sass-loader › vue-loader › src\v2\pages\feed\inde
+@feige/mini-program:build: x.vue
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (64%) 67/68 entries 1669/1669 dep
+@feige/mini-program:build: endencies 686/690 modules 4 active 
+@feige/mini-program:build:  ...r › resolve-url-loader › sass-loader › vue-loader › src\v2\pages\feed\inde
+@feige/mini-program:build: x.vue
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ sealing (71%) dependencies optimization 
+@feige/mini-program:build:  FlagDependencyUsagePlugin
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ sealing (75%) chunk optimization 
+@feige/mini-program:build:  SplitChunksPlugin
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ sealing (87%)  
+@feige/mini-program:build:  code generation
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ sealing (92%)  
+@feige/mini-program:build:  asset processing
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ sealing (92%) asset processing 
+@feige/mini-program:build:  TaroMiniPlugin
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ sealing (92%) asset processing 
+@feige/mini-program:build:  CssMinimizerPlugin
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ emitting (98%)  
+@feige/mini-program:build:  after emit
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: √ Webpack
+@feige/mini-program:build:   Compiled successfully in 2.47s
+@feige/mini-program:build: 
+@feige/mini-program:build: ⚠️ Warnings: 
+@feige/mini-program:build: 
+@feige/mini-program:build: AssetsOverSizeLimitWarning: asset size limit: The following asset(s) exceed the recommended size limit (244 KiB).
+@feige/mini-program:build: This can impact web performance.
+@feige/mini-program:build: Assets: 
+@feige/mini-program:build:   common.js (266 KiB)
+@feige/mini-program:build:     at Generator.next (<anonymous>)
+@feige/mini-program:build: 
+@feige/mini-program:build: NoAsyncChunksWarning: webpack performance recommendations: 
+@feige/mini-program:build: You can limit the size of your bundles by using import() or require.ensure to lazy load some parts of your application.
+@feige/mini-program:build: For more info visit https://webpack.js.org/guides/code-splitting/
+@feige/mini-program:build:     at Generator.next (<anonymous>)
+@feige/mini-program:build: 
+@feige/mini-program:type-check: cache miss, executing 470eaa5c8dc22853
+@feige/mini-program:type-check: 
+@feige/mini-program:type-check: > @feige/mini-program@2.0.0 type-check C:\Users\Admin\Desktop\feige-campus\apps\mini-program
+@feige/mini-program:type-check: > vue-tsc --noEmit
+@feige/mini-program:type-check: 
+
+ Tasks:    9 successful, 9 total
+Cached:    7 cached, 9 total
+  Time:    11.923s 
+

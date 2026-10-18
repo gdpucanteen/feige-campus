@@ -1,0 +1,10 @@
+﻿timestamp_local=2026-10-18 05:41:53 +08:00
+git_head=1f30575c456a58c12e9a6b4d7a05ee4de0aaf8b9
+git_branch=codex/lowcode-platform-foundation
+node=v26.4.0
+pnpm=10.0.0
+mvn=Apache Maven 3.9.16 (2bdd9fddda4b155ebf8000e807eb73fd829a51d5)
+worktree_modified=311
+worktree_untracked=104
+docker=29.8.0
+note=本目录是 2026-10-18 本地工作区读数与门禁快照，不是 staging/生产证据；外部依赖项（Docker-backed IT/真实支付回调/对象存储/告警送达/恢复演练）仍未验证。

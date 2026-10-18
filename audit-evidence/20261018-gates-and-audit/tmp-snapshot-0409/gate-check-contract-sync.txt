@@ -1,0 +1,60 @@
+[check-contract-sync] 契约 313 个操作 / 253 条路径
+[check-contract-sync] A 前端：88 个文件、335 个调用点、绑定 289 条契约路由、登记未调用 24 条
+  · GET /api/v2/errand/orders/{id}/handoff —— 前端接入排期：交接状态查看随下一迭代接入
+  · POST /api/v2/errand/orders/{id}/handoff —— 前端接入排期：骑手交接发起卡随下一迭代接入（后端/契约已闭环）
+  · POST /api/v2/errand/orders/{id}/handoff/confirm —— 前端接入排期：承接确认随下一迭代接入
+  · POST /api/v2/errand/orders/{id}/handoff/cancel —— 前端接入排期：交接撤回随下一迭代接入
+  · POST /api/v2/callbacks/wechat/pay —— 供应商回调：只能由微信服务器调用，前端不得调用（Task 5 回调适配器）
+  · POST /api/v2/callbacks/tianque/pay —— 供应商回调：只能由天阙调用，前端不得调用（后端为独立 TianqueCallbackHandler 端口，见 PaymentCallbackController）
+  · GET /api/v2/activities/{activityId} —— 低代码数据源 ds-activity-detail 的背书端点：调用点在数据源注册表（provider.path 动态拼 activityId），由 DATASOURCE_PATH_UNCONTRACTED 断言对账，A 段调用扫描天然看不见（2026-10-02 staging 实测登记的缺口补齐）
+  · POST /api/v2/activities/{activityId}/signups —— 前端接入排期：小程序活动详情页「报名」按钮待接（后端与契约已交付，V94/CT-A1）
+  · GET /api/v2/activities/{activityId}/signups/me —— 前端接入排期：活动详情页据此渲染「已报名/候补中/已签到」（后端与契约已交付，V94/CT-A1）
+  · DELETE /api/v2/activities/{activityId}/signups/me —— 前端接入排期：活动详情页「取消报名」待接（后端与契约已交付，V94/CT-A1）
+  · GET /api/v2/activities/signups/mine —— 前端接入排期：「我的报名」页待建（后端与契约已交付，V94/CT-A1）
+  · GET /api/v2/courses —— 前端接入排期：课程列表页随小程序课程模块接入（后端/契约已闭环；这是课程域第一个用户端读出口，学生靠它取 courseId）
+  · GET /api/v2/courses/{courseId} —— 前端接入排期：课程详情页随小程序课程模块接入（后端/契约已闭环，含只读派生评分聚合）
+  · GET /api/v2/courses/{courseId}/ratings —— 前端接入排期：评课列表随课程详情页接入（后端/契约已闭环，masked 占位与内容出口同口径）
+  · POST /api/v2/courses/{courseId}/ratings —— 前端接入排期：提交评课随课程详情页接入（后端/契约已闭环；一人一课一条事实，重复提交 409）
+  · DELETE /api/v2/ratings/{ratingId} —— 前端接入排期：删除自己的评课随"我的评价"入口接入（后端/契约已闭环，作者归属按签名态判定）
+  · GET /api/v2/ws/chat —— WebSocket 升级入口：不走 JSON 客户端，所以免 A 段调用点对账；后端存在性由 B2 段按 addHandler 注册判定（ChatWebSocketHandler 已落地）
+  · GET /api/v2/admin/review-notifications/stream —— SSE 长连（管理端控制台人工审核推送）：前端经 fetch+ReadableStream 订阅并手解 event 帧，带不了 apiClient 的 JSON 收发形状，A 段调用扫描天然看不见（V82）
+  · POST /api/v2/admin/errand/orders/{id}/risk-appeals —— 前端接入排期：风险申诉登记在工作台订单处置上下文接入（后端/契约/审计已闭环）
+  · GET /api/v2/admin/errand/riders/{id}/documents —— 前端接入排期：S1 审批证件照片查看随管理端骑手审批页下一迭代接入（后端/契约/审计已闭环）
+  · GET /api/v2/admin/activities/{activityId}/signups —— 前端接入排期：管理端活动详情「报名名单」标签页待接（后端与契约已交付，V94/CT-A1）
+  · POST /api/v2/admin/activity-signups/{signupId}/check-in —— 前端接入排期：管理端扫码核销页待接；没有它时名单接口也拿不到可核销的 signupId（后端与契约已交付，V94/CT-A1）
+  · GET /api/v2/health/ready —— 切换窗口的开写判据：由 blue-green-deploy.ps1 第 5 步轮询，免鉴权且在闸门豁免集内，客户端不应调用（L8 的 VC-170~174 实现）
+  · GET /api/v2/health/migrations —— 切换窗口的"线上库到没到 head"判据：发布脚本第 4 步消费，同样免鉴权 + 闸门豁免，不走 REST 客户端（L8 的 VC-175 实现）
+[check-contract-sync] A 未解析：10 处（上限 10）—— 这些调用点解析不出路由，既没绑上也没判红：
+  · apps/admin/src/v2/api/auth.ts:83 POST <AUTH_PATHS.changePassword>
+  · apps/admin/src/v2/api/client.ts:485 GET <this.path>
+  · apps/admin/src/v2/api/client.ts:865 GET <path>
+  · apps/admin/src/v2/api/client.ts:870 GET <path>
+  · apps/admin/src/v2/api/client.ts:877 GET <path>
+  · apps/mini-program/src/v2/lowcode/render/transports.ts:28 GET <path>
+  · apps/mini-program/src/v2/services/api/client.ts:538 GET <this.path>
+  · apps/mini-program/src/v2/services/api/client.ts:948 GET <path>
+  · apps/mini-program/src/v2/services/api/client.ts:952 GET <path>
+  · apps/mini-program/src/v2/services/api/client.ts:959 GET <path>
+[check-contract-sync] A 描述符：17 处（上限 17；其中 4 处已配 method: 属调用、0 处是"只给路径不给动词"的盲区）
+[check-contract-sync] B 后端：OK —— 66 个 Controller 文件，313 个 @*Mapping 已比对，前端在调的 289 条已实现 289 条（下限 110）
+[check-contract-sync] B2 后端存在性：分母=契约 313 个操作（不看前端调不调）、无处理器 0 条、棘轮上限 0
+[check-contract-sync] C 线格式：OK —— 96 个 Java 文件、430 个记录声明，命中 0 处
+[check-contract-sync] D 请求体字段：OK —— 128/130 条有请求体的路由完成分量对账（398 个记录、191 个 handler）
+[check-contract-sync] D 未对账：2 条（128+2=130）：
+  · POST /api/v2/callbacks/wechat/pay —— 显式豁免（@RequestBody String 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/PaymentCallbackController.java:55）：渠道回调要拿原始字节验签，绑成 DTO 会按声明丢字段，验签结果就不再对应真实报文
+  · POST /api/v2/callbacks/tianque/pay —— 显式豁免（@RequestBody String 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/PaymentCallbackController.java:67）：天阙历史协议同理：MD5 签名串基于原始报文计算，绑成 TianquePayCallbackPayload 会按声明丢字段，验签结果就不再对应真实报文
+[check-contract-sync] D 条件必填豁免：1 项：
+  · POST /api/v2/admin/pages#targetVersion —— 条件必填豁免：V2AdminOperationController:134-144 对 OFFLINE 提前 return，targetVersion 仅 PUBLISH/ROLLBACK 必填；契约保持可选并在 description 写明（expectedVersion 三种动作都必填，已进 required）
+[check-contract-sync] E 响应体字段：OK —— 该比 295 条，比了 292 条，3 条返回类型不是本层记录（未判分），漂移 0/0
+  · GET /api/v2/auth/permissions —— 服务端返回类型 java.util.Map<String,Object> 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/V2AccountRecoveryController.java）
+  · GET /api/v2/users/{}/listings —— 服务端返回类型 V2ListingController.ListingPageView 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/trade/V2SecondhandInteractionController.java）
+  · GET /api/v2/forum-settings/client —— 服务端返回类型 Map<String,Object> 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/V2ForumSettingsClientController.java）
+[check-contract-sync] F 管理端筛选值域：42/42 项对账（契约枚举 ⇄ 前端下拉 ⇄ 行 schema），分母派生自契约：12 条带 state 参数的管理端列表路由 / 12 枚 Admin*State 枚举，链条是 领域常量 → AdminStateVocabulary → 契约 → format.ts 的 DOMAIN 数组
+[check-contract-sync] G 查询参数绑定：45/47 枚（28 条管理端 GET 路由）处理器真读了、2 枚已登记为 filter 缺口（登记表在册 2 条 filter），反向扫 59 个处理器共 102 枚 @RequestParam 声明（契约外参数 0 条），分母派生自契约并排除 cursor/limit 两根分页参数；反向还扫了 63 个带路径变量的管理端处理器（模板与绑定不合 0 处），处理器解析面 312 个（GET/POST/PUT/PATCH/DELETE）
+[check-contract-sync] H 出参值域闸：契约派生 71 枚管理端响应枚举格（全部 2xx 动词、含写回执与行内一层 $ref）、登记 69 枚、有调用点 87 枚、过闸 69 枚（必发⇒域外 500 / 可选⇒域外省略，出口由契约 required 决定）、登记"根本不发" 2 枚（前端 field 缺口在册 12 条）
+[check-contract-sync]   逐发射点：契约行 69 张 ⇄ Java 视图形状 211 条（分量集⊆行属性集）⇒ 格×构造点 113 项判定，裸发 0 项
+[check-contract-sync]   必发格到场：接闸 19 处、原生类型 57 处（不可能发 null）、自承可空而必发 0 处、判不了 352 处（判不了不算通过）、定位不到构造点 8 枚（这一枚今天没人判）
+[check-contract-sync]   按声明体认可空的 helper 36 枚：appealRowOf, authorViewOf, blankToNull, boolField, completionMethodOf, configViewOf, decisionReason, disputeOf, domainOf, emitOrOmit, field, instant, integer, longField, machineDecision, mapState, maskTail, minuteOfDay, minuteOfDayOf, of, optionalId, orBlank, parseCursor, present, requireAmount, requireBizType, requireCursor, requireKeyword, requireSlaCursor, requireState, requireVerification, rowOf, slaRowOf, targetTypeOf, toItem, toView（必发格里由它们供值 0 处）
+[check-contract-sync]   折算口径：服务端比对成功 2 处、页面 formatBps 认出 3 处其中比上契约 3 处、视图里内联折算 0 处（必须 0）、名字带倍率后缀而契约未声明 ×N 14 枚（判不了不算通过）
+[check-contract-sync]   （另有 360 条"判不了"提示、0 条"登记不发但形状在场"提示、1 条折算提示，--list-emit 展开；三条都不计入通过）
+[check-contract-sync] 通过：A 侧无断链，未登记差异 0；backend=OK shape=OK、B2 无处理器 0 条（上限 0）

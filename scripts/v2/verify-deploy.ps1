@@ -250,6 +250,98 @@ if ($composeText -match 'x-single-active-consumer' -or (Get-TextOrDefault (Join-
     Add-Check 'RabbitMQ quorum' 'FAIL' '未见 quorum 队列声明'
 }
 
+# ---------------------------------------------------------------- 1.5 nginx 写入口停写判据覆盖
+# 2026-10-18 审计：`/api/v2/admin/` 从未 include 停写判据，停写窗口内管理端写动作照常落库
+# （审核/禁言/退款裁决/安全配置），而 edge 闸门是 compose 形态**唯一**的停写实现
+# （compose 不注入 V2_WRITE_FROZEN，应用侧 WriteGate 恒开）。这里做静态对账，防止
+# "新加写入口忘了 include"再次静默发生；不依赖 docker/nginx 二进制，离线可跑。
+$nginxConfPath = Join-Path $Root 'docker-v2\nginx\nginx.conf'
+$writeGatePath = Join-Path $Root 'docker-v2\nginx\includes\write-gate.inc'
+$apiGatePath = Join-Path $Root 'docker-v2\nginx\includes\api-gate.inc'
+$nginxConf = Get-TextOrDefault $nginxConfPath
+$writeGate = Get-TextOrDefault $writeGatePath
+$apiGate = Get-TextOrDefault $apiGatePath
+$gateProblems = @()
+
+if ([string]::IsNullOrWhiteSpace($writeGate)) {
+    $gateProblems += 'includes/write-gate.inc 缺失（停写判据唯一实现）'
+} else {
+    # 判据形状：冻结文件缺失即冻结 + 只拦写方法 + 503 语义。改了这三条就等于改了闸门语义。
+    if ($writeGate -notmatch '!-f\s+/etc/nginx/gate/write-enabled') {
+        $gateProblems += 'write-gate.inc 缺文件判据（!-f /etc/nginx/gate/write-enabled）：闸门失去 fail-closed 语义'
+    }
+    if ($writeGate -notmatch '\$v2_is_write') {
+        $gateProblems += 'write-gate.inc 未使用 $v2_is_write：读请求也会被冻结'
+    }
+    if ($writeGate -notmatch 'return\s+503') {
+        $gateProblems += 'write-gate.inc 冻结响应不是 503'
+    }
+}
+if ($nginxConf -notmatch '(?m)^\s*map\s+\$request_method\s+\$v2_is_write') {
+    $gateProblems += 'nginx.conf 未定义 http 级 map $request_method $v2_is_write（写方法识别缺失）'
+}
+if ($apiGate -notmatch 'include\s+/etc/nginx/v2/write-gate\.inc;') {
+    $gateProblems += 'api-gate.inc 未 include write-gate.inc（通用 API/媒体上传失去闸门）'
+}
+
+# 解析 nginx.conf 的 location 块：花括号计数；先把单引号字符串剥掉，避免 404 JSON body 干扰。
+$locationBlocks = @()
+$currentBlock = $null
+$braceDepth = 0
+foreach ($line in ($nginxConf -split "\r?\n")) {
+    if ($null -eq $currentBlock) {
+        if ($line -match '^\s*location\s+(.+?)\s*\{\s*$') {
+            $currentBlock = [pscustomobject]@{ Header = $Matches[1].Trim(); Body = '' }
+            $braceDepth = 1
+            continue
+        }
+        continue
+    }
+    $stripped = $line -replace "'[^']*'", "''"
+    $braceDepth += ([regex]::Matches($stripped, '\{')).Count - ([regex]::Matches($stripped, '\}')).Count
+    if ($braceDepth -le 0) {
+        $locationBlocks += $currentBlock
+        $currentBlock = $null
+        $braceDepth = 0
+    } else {
+        $currentBlock.Body += $line + "`n"
+    }
+}
+if ($locationBlocks.Count -lt 5) {
+    $gateProblems += ('nginx.conf 只解析到 {0} 个 location 块 — 解析器失效，静态对账不可信' -f $locationBlocks.Count)
+}
+$gatedLocations = 0
+$exemptLocations = 0
+$ungatedLocations = @()
+foreach ($block in $locationBlocks) {
+    # 只判"反代到后端"的 location：没有 proxy.inc 的（健康/404/跳转）不承载后端写。
+    if ($block.Body -notmatch 'include\s+/etc/nginx/v2/proxy\.inc;') { continue }
+    if ($block.Body -match 'include\s+/etc/nginx/v2/(write-gate|api-gate)\.inc;') {
+        $gatedLocations += 1
+    } elseif ($block.Body -match 'WRITE-GATE-EXEMPT') {
+        $exemptLocations += 1
+    } else {
+        $ungatedLocations += $block.Header
+    }
+}
+if ($ungatedLocations.Count -gt 0) {
+    $gateProblems += ('反代到后端但未 include 停写判据、也无 WRITE-GATE-EXEMPT 的 location: ' + ($ungatedLocations -join ' / '))
+}
+# callbacks 是唯一允许的显式豁免，且理由必须与"不误伤资金回调"一致：不能被闸门 include（会 503）。
+$callbackBlock = $locationBlocks | Where-Object { $_.Header -match 'callbacks' } | Select-Object -First 1
+if ($null -eq $callbackBlock) {
+    $gateProblems += '找不到 /api/v2/callbacks/ location（支付回调入口缺失或改名）'
+} elseif ($callbackBlock.Body -notmatch 'WRITE-GATE-EXEMPT') {
+    $gateProblems += 'callbacks location 未标注 WRITE-GATE-EXEMPT 豁免理由'
+} elseif ($callbackBlock.Body -match 'write-gate\.inc') {
+    $gateProblems += 'callbacks 被停写闸门 include —— 停写窗口会 503 掉支付回调（资金事实进不了收件箱）'
+}
+if ($gateProblems.Count -eq 0) {
+    Add-Check 'nginx 写入口停写判据覆盖' 'PASS' ("{0} 个反代 location：{1} 个 include 闸门、{2} 个显式豁免（callbacks）；判据实现 write-gate.inc" -f ($gatedLocations + $exemptLocations), $gatedLocations, $exemptLocations)
+} else {
+    Add-Check 'nginx 写入口停写判据覆盖' 'FAIL' ($gateProblems -join '; ')
+}
+
 # ---------------------------------------------------------------- 2. k8s 渲染
 $k8sText = ''
 $staticOverlayText = ''

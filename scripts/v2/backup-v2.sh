@@ -228,16 +228,17 @@ EOF
 find "${OUT_DIR}" -name 'full-*.sql.gz' -mtime "+${BACKUP_RETENTION_DAYS}" -delete 2>/dev/null || true
 find "${OUT_DIR}" -name 'manifest-*.json' -mtime "+$((BACKUP_RETENTION_DAYS * 4))" -delete 2>/dev/null || true
 
-# 7) 推时效指标（告警 V2BackupStale 的事实源）
+# 7) 只有"跨故障域副本已就绪"才推时效指标（告警 V2BackupStale 的事实源）。
+#    此前先推指标再 exit 3：只落本地/上传不完整时也会刷新 last_success，
+#    V2BackupStale / V2BackupAgeMetricMissing 因此永远绿——"备份假成功"比没备份更危险。
+if [ "${UPLOAD_STATE}" != "ok" ]; then
+    log "结果：本地产物完成，但未上传跨故障域 —— 按定义不计为可用备份（不推 last_success 指标）"
+    exit 3
+fi
 if [ -n "${PUSH_GATEWAY_URL}" ]; then
     NOW="$(date +%s)"
     printf 'v2_backup_last_success_timestamp_seconds %s\nv2_backup_size_bytes %s\n' "${NOW}" "${BYTES}" \
       | curl -sf --data-binary @- "${PUSH_GATEWAY_URL}/metrics/job/v2_backup/instance/${MYSQL_HOST}" || \
         log "WARN: 推送 Pushgateway 失败，V2BackupStale 可能误报"
-fi
-
-if [ "${UPLOAD_STATE}" != "ok" ]; then
-    log "结果：本地产物完成，但未上传跨故障域 —— 按定义不计为可用备份"
-    exit 3
 fi
 log "结果：OK（本地产物 + 跨故障域副本 + manifest）"

@@ -389,8 +389,10 @@ rabbitmqctl set_permissions -p / "$RABBIT_USER" ".*" ".*" ".*"
   档位目录在 `RateLimitPolicy`（`login=5/min` 等），配错 scope 会在首个请求上显式报错（好事）。
 - 桶按**调用方**归集，不是按账号：`login` 档位的桶打满会把同一来源的其它登录一起饿死
   （实测：给共用上下文配了规则，隔壁用例的登录被限死）。给限流单独一套上下文/用例。
-- 客户端 IP 的还原由 `server.forward-headers-strategy=framework` 启用的 Tomcat RemoteIpValve 承担
-  （默认信任 RFC1918 内网代理，网段可经 `server.tomcat.remoteip.internal-proxies` 覆写）。
+- 客户端 IP 的还原由 `server.forward-headers-strategy=native` 启用的 Tomcat RemoteIpValve 承担
+  （默认信任 RFC1918 内网代理，网段可经 `server.tomcat.remoteip.internal-proxies` 覆写；
+  2026-10-18 从 `framework` 改回：framework 的 ForwardedHeaderFilter 不校验可信代理、取 XFF 最左值，
+  客户端自带假 XFF 可绕限流与 IP 白名单。nginx 侧同时把 XFF 覆写为 `$remote_addr`）。
   代理不在信任网段时 `getRemoteAddr()` 停在代理地址，限流按代理 IP 归集 → 表现为"全站一起被限"。
   （2026-10-13 清理：原 `TRUSTED_PROXY_PREFIXES` 环境变量与 `feige.v2.security.trusted-proxy-prefixes`
   键从没有任何代码消费，已连同 compose 强制要求一并删除，别再按旧文档配它。）

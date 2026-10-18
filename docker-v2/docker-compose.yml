@@ -10,9 +10,11 @@
 #   * MySQL/Redis/RabbitMQ 在本清单里是**单副本**，只够 staging 与恢复演练使用。
 #     生产必须替换为托管实例或多副本（HA 目标声明见 README.md「HA 目标」一节）。
 #
-# 启动：
-#   docker compose -f docker-v2/docker-compose.yml --env-file docker-v2/.env up -d --scale backend=2
+# 启动（单副本 staging 基线，见 AGENTS.md「部署与发布」）：
+#   docker compose -f docker-v2/docker-compose.yml --env-file docker-v2/.env up -d
 #   可选 ES：追加 --profile es    可选 MySQL 主从演练：追加 --profile mysql-ha
+# 多副本：必须先去掉 backend 的宿主端口映射（127.0.0.1:8082 → 8082 是单实例调试口），
+#   否则第二个副本绑定同一宿主端口会失败。做法与理由见 README.md「多副本」一节。
 # 校验：
 #   docker compose -f docker-v2/docker-compose.yml config -q
 # ============================
@@ -352,7 +354,14 @@ services:
     networks:
       - feige-v2-net
 
-  # ===== V2 后端（无状态；多副本由 --scale / deploy.replicas 决定）=====
+  # ===== V2 后端（无状态；单副本 staging 基线）=====
+  # 刻意单副本：AGENTS.md 明确 docker-v2 是单副本 staging 基线，不构成生产 HA 证明。
+  # 多副本的正确做法是「删掉下面的宿主端口映射后 --scale」，原因：
+  #   compose 的 ports 是**宿主级固定绑定**，同一端口不能绑两次；`--scale backend=2`
+  #   与 `127.0.0.1:8082:8082` 并存时第二个副本会以 "port is already allocated" 失败
+  #   （2026-10-18 审计发现：README/模板原先写的 --scale 命令按原样执行根本起不来）。
+  # 保留 8082 映射是因为单副本调试需要（admin vite proxy / Postman / curl）；
+  # 生产不暴露——生产走 nginx 443 统一入口。
   backend:
     build:
       # 上下文取仓库根，Dockerfile 落在 docker-v2 内，构建产物为
@@ -360,8 +369,7 @@ services:
       context: ..
       dockerfile: docker-v2/backend/Dockerfile
     image: feige-campus-v2-backend:${IMAGE_TAG:-local}
-    # dev 便利：宿主机直连 backend 8082（admin vite proxy / Postman / curl）
-    # 生产不暴露——生产走 nginx 443 统一入口
+    # 单实例调试口；多副本前必须删除（见上）。只绑 127.0.0.1，不对公网暴露。
     ports:
       - "127.0.0.1:8082:8082"
     restart: unless-stopped
@@ -495,9 +503,10 @@ services:
       TIANQUE_MCH_ID: ${TIANQUE_MCH_ID:-}
       TIANQUE_MCH_KEY: ${TIANQUE_MERCHANT_KEY:-}
       # ---- 边缘与身份 ----
-      # 刻意没有 TRUSTED_PROXY_PREFIXES（X-15 清理）：V2 没有任何代码读它；XFF 的信任
-      # 判定由 server.forward-headers-strategy=framework 的 RemoteIpValve 承担（网段走
-      # server.tomcat.remoteip.internal-proxies 默认正则），限流按还原后的真实客户端 IP 计。
+      # 刻意没有 TRUSTED_PROXY_PREFIXES（X-15 清理）：V2 没有任何代码读它。XFF 采信由后端
+      # server.forward-headers-strategy=native（Tomcat RemoteIpValve）+ remoteip.internal-proxies
+      # 承担；nginx 侧同时把 X-Forwarded-For 覆写为 $remote_addr（客户端自带 XFF 不透传），
+      # 限流/审计按还原后的真实客户端 IP 计。
       WORKER_ID: ${WORKER_ID:-}
       # ---- 观测 ----
       MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: health,info,metrics,prometheus
@@ -523,7 +532,9 @@ services:
       retries: 10
       start_period: 90s
     deploy:
-      replicas: 2
+      # 单副本 staging 基线（与上面的宿主端口映射一致）。多副本见 README「多副本」：
+      # 必须先去宿主端口映射，再 `--scale backend=N`；nginx 侧 resolver 已支持副本增减。
+      replicas: 1
       resources:
         limits:
           memory: 2G

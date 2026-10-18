@@ -177,6 +177,36 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 | `feige_v2_errand_disputed_orders` | Gauge | — | 未裁决的跑腿异议订单条数（`ErrandOrderState` 的 `DISPUTED` + `POST_COMPLETION_DISPUTE`，值向枚举本身要）。这两态**自动完结被阻断**：用户已付款、骑手可能已交付，唯一出口是人工裁决——所以它同时是 P0-2/P1-12「僵尸订单」家族的可见面（那些发现描述的正是"订单卡在阻断态且没有任何告警"）。告警见第 4 节 `V2ErrandOrdersDisputed` |
 | `feige_v2_errand_receipt_locked_orders` | Gauge | — | 收货码处于锁定窗口内（`errand_receipt_code.locked_until` 非空且晚于当前时刻）的订单条数。这是**安全信号**而非容量信号：连续命中意味着有人在暴力猜测 4 位收货码（V37 的 `attempts`/`max_attempts`/`locked_until` 三列就是这条读数的来源）。告警见第 4 节 `V2ErrandReceiptCodeLocked` |
 
+### 3.9 关键业务操作结果（写路径成功率）
+
+本节补的是**关键写操作的成功/失败结果计数**：此前这些操作只落审计/日志，没有"成功率"这个一等观测面。
+发射点统一在各自应用服务的成功/失败路径上（经 `feige-kernel` 的 `V2Metrics` 端口，Micrometer 实现在
+`feige-bootstrap/.../MicrometerV2Metrics`）。每条都是单 Counter 用 `result`（及 `method`/`channel`）标签区分结果，
+**不拆成多个指标名**。按第 3 节开头的命名规则，`tenantId`/`actorId` 不进 label。
+当前这些指标只做观测面，**尚未绑定告警阈值**（新增告警需 owner 拍板）；先把成功率事实采到，再定阈值。
+
+| 指标 | 类型 | labels | 含义 |
+|---|---|---|---|
+| `feige_v2_content_publish_total` | Counter | `result`(success/failure) | 发帖尝试结果。发射点 `ContentApplicationService#publishInTx`：正常落库=success，事务内任何校验/持久化异常=failure；幂等重放早退不计新成功 |
+| `feige_v2_errand_order_create_total` | Counter | `result`(success/failure) | 跑腿下单结果。发射点 `ErrandApplicationService#placeOrder`：事务提交=success，校验/幂等/持久化异常=failure |
+| `feige_v2_auth_login_total` | Counter | `method`(wechat/password), `result`(success/failure) | 登录结果。发射点 `IdentityApplicationService#login`（password：3 个失败终态 + 1 个成功返回）与 `#wechatIssueFor`/`#wechatSession`（wechat：成功签发 + 渠道未配置/需手机号/绑号冲突等业务拒绝） |
+| `feige_v2_rider_approval_total` | Counter | `result`(approved/denied) | 骑手认证审批结果。发射点 `RiderApplicationService#approve`（approved）与 `#deny`（denied）；重复审批/乐观锁冲突属于"未下结论"，不计入 |
+| `feige_v2_payment_callback_total` | Counter | `channel`(wechat), `result`(success/failure) | 支付回调业务处理结果。发射点 `PaymentCallbackApplicationService#handlePayNotification`：回调走完全部验签/归属/对账并返回=success，任一异常（验签失败、商户未登记、金额不符、未知订单）=failure。与既有的 `..._received_total`（到达量，验签前）和 `..._signature_failure_total`（验签安全失败）是同一回调的不同观测面 |
+| `feige_v2_content_review_total` | Counter | `result`(approved/rejected) | 内容人工审核结论。发射点 `ContentApplicationService#reviewInTx`：状态迁移落库后按审核员结论计数；权限/CAS 冲突等"未下结论"路径在更新前抛错，不计入（与 `rider_approval` 同口径） |
+| `feige_v2_comment_create_total` | Counter | `result`(success/failure) | 评论与楼中楼发表结果。发射点 `CommentApplicationService#writeInTx`：幂等占有后评论落库=success，事务内权限/媒体闸/持久化异常=failure；幂等重放早退不计新成功 |
+| `feige_v2_reaction_total` | Counter | `kind`(like/bookmark/other), `result`(success) | 表态成功次数。发射点 `ReactionApplicationService#reactInTx`：新事实插入与幂等重放都计 success；kind 只分 like/bookmark 两桶，其余档位（REPOST/AGREE/INSIGHTFUL 等）归 other。取消表态不计（写历史事实，无独立成功率面） |
+| `feige_v2_refund_request_total` | Counter | `result`(success/failure) | 二手退款申请结果。发射点 `TradeApplicationService#requestRefundInTx`：状态机迁移+审计+通知同事务提交=success，订单不存在/状态拒绝/乐观锁冲突=failure |
+| `feige_v2_notification_send_total` | Counter | `type`(动作名 COMMENT/REPLY/LIKE/FOLLOW/SYSTEM…), `result`(success) | 通知落库成功次数。发射点 `NotificationApplicationService#issue`：仅真正插入新通知行（CREATED）计数；自发动作跳过（SELF_SKIPPED）与幂等重放（REPLAY）不是新事实，不计 |
+| `feige_v2_follow_total` | Counter | `action`(follow/unfollow), `result`(success) | 关注/取关成功次数。发射点 `FollowApplicationService#followInTx`（follow，含幂等重放）与 `#unfollowInTx`（unfollow，仅实际生效时计） |
+| `feige_v2_search_total` | Counter | `scope`(content) | 用户侧内容搜索请求次数。发射点 `SearchApplicationService#search`：ES 或 MySQL 镜像降级路径成功返回均计；检索后端不可用（degradedOk=false）已抛异常不计。AI/RAG 收窄路径 `searchNarrowed` 是内部调用，不进此面 |
+
+> 次级埋点补全（2026-10-16）：上表 7 条为本次新增。原计划的二手发布创建计数
+> （形如 feige_v2_secondhand_listing_create_total{result}；此名刻意不加反引号——
+> 它不发射，也不属于本契约的消费面，加反引号会让 R1 把它当已声明指标）未新增——
+> 二手发布已由
+> `feige_v2_secondhand_listing_publish_total{outcome=ok/not_certified/quota_exceeded}`
+> 覆盖（见 §3 既有行），同一事件重复计数会制造两个真相源，故跳过并在此说明。
+
 ## 4. 告警阈值 ↔ RPO/RTO 对应关系
 
 <a id="v2-alert-runbook"></a>
@@ -303,24 +333,24 @@ R14 一并核：标题里的数必须能在"本面板自己的档位 ∪ 本节�
 所以 `hikaricp_connections_pending` 异常升高时要同时看 `feige_v2_rate_limit_rejected_total{scope="*"}` 是否暴涨。
 
 **"边缘与应用一一对应"这句以前是错的，这里按实测写**（2026-09-21，`node scripts/v2/check-metrics-contract.mjs` 的 C9 打印）：
-nginx 有 **6 个 zone**（按路径前缀），`RateLimitPolicy.defaults()` 有 **14 个档位**（按 scope），
+nginx 有 **6 个 zone**（按路径前缀），`RateLimitPolicy.defaults()` 有 **20 个档位**（按 scope），
 两者**不是一一对应**，原话里那个计数（说两层"一致"的那个数字）与哪一边都不相等，已删；
 下面按实测写。逐 zone 比速率后的结论：
 
 | nginx zone | 边缘 | 可比档位 | 应用 | 谁先触发 |
 |---|---|---|---|---|
-| `v2_login_limit` | 5r/m | `login` | 5 次/分 | 两层同速 |
+| `v2_login_limit` | 5r/m | `login`（覆盖 `/auth/login` 与 `/auth/mfa/verify`） | 5 次/分 | 两层同速 |
 | `v2_sms_limit` | 1r/s | `sms` | 3 次/分 | 应用 |
 | `v2_pay_limit` | 20r/m | `pay` | 10 次/分 | 应用 |
 | `v2_cb_limit` | 50r/s | `callback` | 5 次/秒 | 应用 |
 | `v2_admin_limit` | 10r/s | `admin-write`（应用层另拆 `admin-read`/`admin-export`） | 20 次/分 | 应用 |
-| `v2_api_limit` | 30r/s | — 全站兜底，应用层由 `feed`/`search`/`publish` 等分担 | — | 不比 |
+| `v2_api_limit` | 30r/s | — 全站兜底，应用层由 `feed`/`search`/`publish`/`captcha`/`auth-recovery` 等分担 | — | 不比 |
 
 ⇒ **实测没有任何一个 zone 比应用档位更紧**，也就是当前参数下这 6 个 zone 都不会先触发
 （`burst=… nodelay` 只影响瞬时，不改变持续速率）。这一层今天的作用是"应用层挂掉时的粗筛"，
 不是第二道独立限额；把某条限额"调到边缘层"目前不会生效。对照表本身由 C9 核对：
 新增 zone 而没说明它与哪个档位可比 ⇒ 红；文档里的速率与 `nginx.conf` 不一致 ⇒ 红；
-出现与实测（6 / 14）不符的"N 类"计数句 ⇒ 红。
+出现与实测（6 / 20）不符的"N 类"计数句 ⇒ 红。
 
 
 ## 7. 实现待补（阻塞项，需 Java 侧）
@@ -372,9 +402,13 @@ committed HEAD 读出 `items=4 / listItems=0` 还 `exit 0`：五种比较全部�
 
 | 数 | 含义 |
 |---|---|
-| 42 | 被消费面点名的指标名（本文 + `v2-alerts.yml` + 看板 + `k8s-v2` 的 PrometheusRule + 发布门禁表） |
-| 12 | 应用侧/脚本侧真有发射点的名字（`src/main` 里只有 3 个类碰 Micrometer，另有 Pushgateway 脚本的两个时效指标） |
-| 27 | 点名了但**没有任何发射点**的指标，逐条与 owner 记在脚本的 `KNOWN_UNEMITTED` 里 |
+| 74 | 被消费面点名的指标名（本文 + `v2-alerts.yml` + 看板 + `k8s-v2` 的 PrometheusRule + 发布门禁表） |
+| 51 | 发射面名字（`src/main` 里 13 个类碰 Micrometer，另有 Pushgateway 脚本的两个时效指标；其中 47 个被消费面点名、4 个"发射了但没人查"） |
+| 22 | 点名了但**没有任何发射点**的指标，逐条与 owner 记在脚本的 `KNOWN_UNEMITTED` 里 |
+
+> 2026-10-18 现读（`node scripts/v2/check-metric-emission.mjs --dump`）：上表三个数为 74/51/22；
+> 相对基线登记的 31 个已知缺口，已有 9 个转为已发射。下方"缺口按面归拢"表是历史分组名单，
+> 尚未按剩余 22 个逐项重排；引用缺口名单时以脚本 `--dump` 现读为准（门禁 R5 仍逐名绑定本节表与 `KNOWN_UNEMITTED`）。
 
 缺口里最该先补的是**发布门禁点名的那 4 条**（`scripts/v2/lib/observe-gates.ps1` 的表）：
 账本不平、TENANT_MISMATCH 命中率（分母 `feige_v2_http_requests_total` 同样没有）、回调验签失败率、
@@ -384,7 +418,7 @@ committed HEAD 读出 `items=4 / listItems=0` 还 `exit 0`：五种比较全部�
 缺口按面归拢，逐条点名（这张表与脚本的 `KNOWN_UNEMITTED` 由门禁 R5 双向绑死：
 任何一边增删而另一边没跟上，`check-metric-emission.mjs` 即红）：
 
-| 需要补的 | 指标（共 27 个） | 位置 | 缺失后果 |
+| 需要补的 | 指标（共 22 个，名单以 `--dump` 现读为准） | 位置 | 缺失后果 |
 |---|---|---|---|
 | 账本与对账、补偿留痕 | `feige_v2_ledger_imbalance_total`、`feige_v2_ledger_entry_total`、`feige_v2_ledger_balance_negative_total`、`feige_v2_reconciliation_difference_total`、`feige_v2_compensation_case_open` | `feige-money` 账本校验与对账任务 | §4 `V2LedgerImbalance` 永不触发；发布门禁第 1 条空转 |
 | 回调接收 / 验签失败 / 未决数 | `feige_v2_payment_callback_received_total`、`feige_v2_payment_callback_signature_failure_total`、`feige_v2_payment_callback_unresolved_count` | `feige-money` 回调链路 | `V2PaymentCallbackSignatureFailure` 永不触发；看板第 6 个面板空图 |

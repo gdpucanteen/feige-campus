@@ -18,7 +18,7 @@
 
 ## 1. 代码门禁（每人提交前 + 切换前各跑一次）
 
-> 0.1 从今天起有**机器判据**，不再只靠人记：`assert-surefire-ran.mjs` 的 R6（`--max-skipped=2`）
+> 0.1 从今天起有**机器判据**，不再只靠人记：`assert-surefire-ran.mjs` 的 R6（`--max-skipped=0`，2026-10-18 收紧；全仓已无 `@Disabled`，原两张 W8 卡随修复转绿）
 > 在 v2-backend-unit 与 v2-backend-integration 各判一次——细则与依据见 §2.1 第 4 条。
 
 ```bash
@@ -102,7 +102,7 @@ node scripts/v2/check-contract-sync.mjs   # 契约 ↔ 前端调用点 ↔ Contr
 | `check-sql-shape` | v2-purity | **同 job 另立一步跑 `--self-test`** | 0 违规（当前扫到 7 处 ODKU 站点、1 处自引用列） |
 | `check-v2-migrations` | v2-purity | 同上（9/9 条符合预期） | V1..V28 连续、回滚一对一、`ignored*=0` |
 | `check-baseline-table` | v2-purity | — | 表 7 行 × 9 列与 `03:19:36Z` 那份 JSON 逐格一致 |
-| `assert-surefire-ran` | v2-backend-unit **和** v2-backend-integration | 同上（**15 条**场景全过；其中三条是"展品"——期望**无违规**，用来展示没有对应那条判据时长什么样；另三条是**参数闸自己**的判别力：打错字母 / 空格写法 / 环境错各一） | 单元：11 个模块都要有本轮报告 + `tests≥1500`（pristine 树实测 1730 例 / 213 份报告，留了 230 例余量）+ `skipped≤2`；集成：只点名 `feige-bootstrap` + **类名以 `IT` 结尾的报告 ≥30 份**（现扫 37 个 `*IT.java`）+ `tests≥150` + `skipped≤2`（今天这两个 2 都是 W8-E2E-P0-3 / P0-8 两张卡片） |
+| `assert-surefire-ran` | v2-backend-unit **和** v2-backend-integration | 同上（**15 条**场景全过；其中三条是"展品"——期望**无违规**，用来展示没有对应那条判据时长什么样；另三条是**参数闸自己**的判别力：打错字母 / 空格写法 / 环境错各一） | 单元：11 个模块都要有本轮报告 + `tests≥1500`（pristine 树实测 1730 例 / 213 份报告，留了 230 例余量）+ `skipped=0`；集成：只点名 `feige-bootstrap` + **类名以 `IT` 结尾的报告 ≥30 份**（现扫 37 个 `*IT.java`）+ `tests≥150` + `skipped=0`（2026-10-18 收紧：原 W8-E2E-P0-3 / P0-8 两张卡已无 @Disabled，全仓 skipped=0） |
 | `check-ledger-intact` | v2-purity | 同上（**20 条**场景全过：R0/R1/R2/R3 各配红路径 + 三种"不得误红"的反向对照 + 四条参数/环境三态） | 共享台账（现扫 `docs/architecture-v2/HANDOFF-*.md` + `EXECUTION-STATUS.md`）与基线（CI 用 `HEAD^`）比：**R0** 基线非空、**R1** 行数比例 ≥90%、**R2/R3** 基线里每条 `## N.` / `### N.M` 都要在工作树被认领（先按号+标题、再按号、再按标题，一份工作树标题只许认领一次）。分母随并行会话漂移，**以现读为准**（`2026-09-21 12:5xZ` 读到 71 节 / 330 小节 / 7238 行）。**改标题、整节挪号都不红**（那是 review 的事），**删节、删小节、截断红**。同一 job 的 checkout 因此带 `fetch-depth: 2`——只取 1 个提交时 `HEAD^` 不存在，这条会红在"读不到基线"上（环境的红，不是内容的红） |
 
 七条机制，缺一条就会读错这张表：
@@ -118,9 +118,10 @@ node scripts/v2/check-contract-sync.mjs   # 契约 ↔ 前端调用点 ↔ Contr
 
 4. **R6（跳过上限）把 §0.1 那句一票否决变成机器判据**：R2 的 `tests` 里**含 skipped**，
    一套全挂 `@Disabled` 的套件在 R1..R5 下会一路绿到底（自证里那条"展品"场景就是这个形状：
-   12 份 IT 报告、每份 1 例且全跳过，R1/R2/R3/R5 全部过关）。两个后端作业因此都带 `--max-skipped=2`，
-   上限 2 = 今天那两张卡片。**它是棘轮**：新挂一张卡片就会撞线，撞线时要么把卡片转成真用例，
-   要么把上限与理由一起改进 §2.1——不接受"顺手加个 skip 而判据没人动"。
+   12 份 IT 报告、每份 1 例且全跳过，R1/R2/R3/R5 全部过关）。两个后端作业因此都带 `--max-skipped=0`
+   （2026-10-18 收紧：原两张 W8 卡已无 `@Disabled`，全仓 skipped=0，上限回到 0）。
+   **它是棘轮**：任何新 skip 都会撞线，撞线时要么把卡片转成真用例，要么在 §2.1 登记上限与理由——
+   不接受"顺手加个 skip 而判据没人动"。
 5. **R7（源文件 ↔ 报告一一对应）替掉了一个手工数字**：集成作业原来靠 `--min-suffix=30` 守"IT 真跑了"，但那份数是**手抄的**——有人新加一个
    `*IT.java` 却从来没被跑到时，份数判据既不会红也不会提醒（R5 只数有多少份报告，不数树里有几个源文件）。R7（`--require-each=IT`）把分母换成"现扫
    `src/test/java` 下有几个 `*IT.java`"，于是这条判据**自动跟着代码走**：加一个 IT 就多要一份报告，删一个就少要一份。实测（证据 §J）：真 IT 树
@@ -203,9 +204,11 @@ node scripts/v2/restore-drill.ps1 -SelfTest     # 恢复脚本的只读护栏自
 - prod 只校验密钥形状，**不校验"该启用的是不是真配了"**——所以下面 §6 那一组开关必须逐条人工确认。
 - 回调侧当前没有 IP 白名单实现（V1 的 `PaymentCallbackIpFilter` 未迁入 V2），把关点是平台证书验签；
   这是**已登记缺口**，不是"prod 会阻断启动"。
-- XFF 信任由 `server.forward-headers-strategy=framework` 的 RemoteIpValve 承担：生产代理必须落在
+- XFF 信任由 `server.forward-headers-strategy=native` 的 RemoteIpValve 承担：生产代理必须落在
   其默认内网网段正则内（否则限流按代理 IP 归集，等于全局限流）；跨网段部署时用
-  `server.tomcat.remoteip.internal-proxies` 覆写。不存在 `TRUSTED_PROXY_PREFIXES` 这个开关
+  `server.tomcat.remoteip.internal-proxies` 覆写。2026-10-18 从 `framework` 改回 `native`
+  （framework = Spring ForwardedHeaderFilter，不校验可信代理、取 XFF 最左值，客户端可伪造来源 IP；
+  nginx 侧已同步把 X-Forwarded-For 覆写为 `$remote_addr`）。不存在 `TRUSTED_PROXY_PREFIXES` 这个开关
   （2026-10-13 清理：全仓无消费方，连同 compose 强制要求一并删除）。
 
 ## 6. 能力开关：切换前必须逐条有决策记录

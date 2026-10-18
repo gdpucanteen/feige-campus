@@ -1,0 +1,8 @@
+  · 作业 v2-purity: 装依赖=true 调用 node 门禁 23 次
+  · 作业 v2-backend-unit: 装依赖=false 调用 node 门禁 1 次
+  · 作业 v2-backend-integration: 装依赖=false 调用 node 门禁 1 次
+  · 作业 v2-dependency-check: 装依赖=false 调用 node 门禁 0 次
+  · 作业 v2-frontend: 装依赖=true 调用 node 门禁 4 次
+  · 作业 evidence: 装依赖=false 调用 node 门禁 0 次
+门禁文件 30 个 / 施加门禁判据 12 个 / CI 调用 node 脚本 29 次
+[check-gate-runtime] 通过：CI 作业提供的运行时，覆盖得住它调用的每一条门禁

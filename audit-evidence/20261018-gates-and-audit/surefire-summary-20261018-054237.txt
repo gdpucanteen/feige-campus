@@ -1,0 +1,12 @@
+﻿# surefire report summary  2026-10-18 05:42:40 +08:00
+# NOTE: 工作区读数（含并发会话在途编译产物），不是提交态/CI 读数
+feige-bootstrap        reports_fresh= 62 reports_stale=  0 tests=  292 fail=  7 err= 50 skip=  0 latest=2026-10-18 05:26
+feige-content          reports_fresh= 16 reports_stale=  0 tests=  151 fail=  0 err=  0 skip=  0 latest=2026-10-18 05:22
+feige-contracts        reports_fresh=  1 reports_stale=  0 tests=    7 fail=  0 err=  0 skip=  0 latest=2026-10-18 05:17
+feige-identity         reports_fresh= 18 reports_stale=  0 tests=  144 fail=  0 err=  0 skip=  0 latest=2026-10-18 05:17
+feige-infrastructure   reports_fresh=  1 reports_stale=  0 tests=    8 fail=  0 err=  0 skip=  0 latest=2026-10-18 05:23
+feige-kernel           reports_fresh=  4 reports_stale=  0 tests=   21 fail=  0 err=  0 skip=  0 latest=2026-10-18 05:17
+feige-platform         reports_fresh=  4 reports_stale=  0 tests=   73 fail=  0 err=  0 skip=  0 latest=2026-10-18 05:22
+feige-web              reports_fresh=  6 reports_stale=  0 tests=   48 fail=  0 err=  0 skip=  0 latest=2026-10-18 05:23
+IT source files: 61
+All surefire txt reports: 112

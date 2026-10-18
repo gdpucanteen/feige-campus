@@ -21,7 +21,13 @@ vi.mock('@feige/i18n', () => ({ changeLocale }))
 
 /** 静默 Vue 的告警与测试期错误处理，避免 ErrorBoundary 用例污染输出。 */
 const silentConfig = {
-  global: { config: { warnHandler: () => {}, errorHandler: () => {} } },
+  global: {
+    config: {
+      // 故意留空：本文件只要求"不打进控制台"，告警本身由各用例的断言负责。
+      warnHandler: () => undefined,
+      errorHandler: () => undefined,
+    },
+  },
 }
 
 beforeEach(() => {

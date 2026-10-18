@@ -1,0 +1,11 @@
+﻿# pnpm engine-strict probe  2026-10-18 05:42:49 +08:00
+# 目的：确认 package.json engines.node 收紧到 >=22 <23 后，本地 Node v26.4.0 下 pnpm 是 WARN 而非报错；CI 使用 Node 22 满足区间。
+# 命令：在系统临时目录建最小 package.json(engines.node='>=22.0.0 <23.0.0')，执行 pnpm install --ignore-scripts --offline
+# probe_dir=C:\Users\Admin\AppData\Local\Temp\dsh-engine-probe-19e88524
+# repo .npmrc exists=False；pnpm config get engine-strict=undefined
+# EXIT=0
+ WARN  Unsupported engine: wanted: {"node":">=22.0.0 <23.0.0"} (current: {"node":"v26.4.0","pnpm":"10.34.5"})
+Already up to date
+
+Done in 182ms using pnpm v10.34.5
+# 结论：exit=0，仅 WARN Unsupported engine（本地 Node 26 超区间）；未触发 ERR_PNPM_UNSUPPORTED_ENGINE。CI 的 Node 22 落在区间内。

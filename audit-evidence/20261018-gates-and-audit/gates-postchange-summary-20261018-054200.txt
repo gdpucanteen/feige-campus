@@ -1,0 +1,13 @@
+﻿=== post-change V2 gate battery  2026-10-18 05:42:00 +08:00  HEAD=1f30575c456a58c12e9a6b4d7a05ee4de0aaf8b9 ===
+NOTE: local working-tree readings; not staging/production evidence.
+[assert-v2-only] cmd="node scripts/v2/assert-v2-only.mjs" exit=0 duration_ms=548
+[check-schema-catalog] cmd="node scripts/v2/check-schema-catalog.mjs" exit=0 duration_ms=263
+[check-contract-sync] cmd="node scripts/v2/check-contract-sync.mjs" exit=0 duration_ms=512
+[check-sql-shape] cmd="node scripts/v2/check-sql-shape.mjs" exit=0 duration_ms=113
+[check-v2-migrations] cmd="node scripts/v2/check-v2-migrations.mjs" exit=0 duration_ms=98
+[check-baseline-table] cmd="node scripts/v2/check-baseline-table.mjs" exit=0 duration_ms=44
+[check-ledger-intact] cmd="node scripts/v2/check-ledger-intact.mjs" exit=0 duration_ms=125
+[check-metric-emission] cmd="node scripts/v2/check-metric-emission.mjs" exit=0 duration_ms=228
+[check-metrics-contract] cmd="node scripts/v2/check-metrics-contract.mjs" exit=0 duration_ms=173
+[check-gate-runtime] cmd="node scripts/v2/check-gate-runtime.mjs --json" exit=0 duration_ms=52
+[assert-surefire-ran --self-test] exit=0 last="自证分母：15 条场景，0 条不符"

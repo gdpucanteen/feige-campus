@@ -1,0 +1,66 @@
+[check-contract-sync] 契约 284 个操作 / 230 条路径
+[check-contract-sync] A 前端：82 个文件、317 个调用点、绑定 272 条契约路由、登记未调用 12 条
+  · GET /api/v2/errand/orders/{id}/handoff —— 前端接入排期：交接状态查看随下一迭代接入
+  · POST /api/v2/errand/orders/{id}/handoff —— 前端接入排期：骑手交接发起卡随下一迭代接入（后端/契约已闭环）
+  · POST /api/v2/errand/orders/{id}/handoff/confirm —— 前端接入排期：承接确认随下一迭代接入
+  · POST /api/v2/errand/orders/{id}/handoff/cancel —— 前端接入排期：交接撤回随下一迭代接入
+  · POST /api/v2/callbacks/wechat/pay —— 供应商回调：只能由微信服务器调用，前端不得调用（Task 5 回调适配器）
+  · POST /api/v2/callbacks/tianque/pay —— 供应商回调：只能由天阙调用，前端不得调用（后端为独立 TianqueCallbackHandler 端口，见 PaymentCallbackController）
+  · GET /api/v2/activities/{activityId} —— 低代码数据源 ds-activity-detail 的背书端点：调用点在数据源注册表（provider.path 动态拼 activityId），由 DATASOURCE_PATH_UNCONTRACTED 断言对账，A 段调用扫描天然看不见（2026-10-02 staging 实测登记的缺口补齐）
+  · GET /api/v2/ws/chat —— WebSocket 升级入口：不走 JSON 客户端，所以免 A 段调用点对账；后端存在性由 B2 段按 addHandler 注册判定（ChatWebSocketHandler 已落地）
+  · GET /api/v2/admin/review-notifications/stream —— SSE 长连（管理端控制台人工审核推送）：前端经 fetch+ReadableStream 订阅并手解 event 帧，带不了 apiClient 的 JSON 收发形状，A 段调用扫描天然看不见（V82）
+  · POST /api/v2/admin/errand/orders/{id}/risk-appeals —— 前端接入排期：风险申诉登记在工作台订单处置上下文接入（后端/契约/审计已闭环）
+  · GET /api/v2/health/ready —— 切换窗口的开写判据：由 blue-green-deploy.ps1 第 5 步轮询，免鉴权且在闸门豁免集内，客户端不应调用（L8 的 VC-170~174 实现）
+  · GET /api/v2/health/migrations —— 切换窗口的"线上库到没到 head"判据：发布脚本第 4 步消费，同样免鉴权 + 闸门豁免，不走 REST 客户端（L8 的 VC-175 实现）
+[check-contract-sync] A 未解析：10 处（上限 10）—— 这些调用点解析不出路由，既没绑上也没判红：
+  · apps/admin/src/v2/api/auth.ts:83 POST <AUTH_PATHS.changePassword>
+  · apps/admin/src/v2/api/client.ts:485 GET <this.path>
+  · apps/admin/src/v2/api/client.ts:865 GET <path>
+  · apps/admin/src/v2/api/client.ts:870 GET <path>
+  · apps/admin/src/v2/api/client.ts:877 GET <path>
+  · apps/mini-program/src/v2/lowcode/render/transports.ts:28 GET <path>
+  · apps/mini-program/src/v2/services/api/client.ts:538 GET <this.path>
+  · apps/mini-program/src/v2/services/api/client.ts:948 GET <path>
+  · apps/mini-program/src/v2/services/api/client.ts:952 GET <path>
+  · apps/mini-program/src/v2/services/api/client.ts:959 GET <path>
+[check-contract-sync] A 描述符：17 处（上限 17；其中 4 处已配 method: 属调用、0 处是"只给路径不给动词"的盲区）
+[check-contract-sync] B 后端：OK —— 64 个 Controller 文件，290 个 @*Mapping 已比对，前端在调的 272 条已实现 272 条（下限 110）
+[check-contract-sync] B2 后端存在性：分母=契约 284 个操作（不看前端调不调）、无处理器 0 条、棘轮上限 0
+[check-contract-sync] C 线格式：OK —— 94 个 Java 文件、399 个记录声明，命中 0 处
+[check-contract-sync] D 请求体字段：OK —— 118/120 条有请求体的路由完成分量对账（369 个记录、177 个 handler）
+[check-contract-sync] D 未对账：2 条（118+2=120）：
+  · POST /api/v2/callbacks/wechat/pay —— 显式豁免（@RequestBody String 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/PaymentCallbackController.java:55）：渠道回调要拿原始字节验签，绑成 DTO 会按声明丢字段，验签结果就不再对应真实报文
+  · POST /api/v2/callbacks/tianque/pay —— 显式豁免（@RequestBody String 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/PaymentCallbackController.java:67）：天阙历史协议同理：MD5 签名串基于原始报文计算，绑成 TianquePayCallbackPayload 会按声明丢字段，验签结果就不再对应真实报文
+[check-contract-sync] D 条件必填豁免：1 项：
+  · POST /api/v2/admin/pages#targetVersion —— 条件必填豁免：V2AdminOperationController:134-144 对 OFFLINE 提前 return，targetVersion 仅 PUBLISH/ROLLBACK 必填；契约保持可选并在 description 写明（expectedVersion 三种动作都必填，已进 required）
+[check-contract-sync] E 响应体字段：OK —— 该比 268 条，比了 265 条，3 条返回类型不是本层记录（未判分），漂移 0/0
+  · GET /api/v2/auth/permissions —— 服务端返回类型 java.util.Map<String,Object> 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/V2AccountRecoveryController.java）
+  · GET /api/v2/users/{}/listings —— 服务端返回类型 V2ListingController.ListingPageView 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/trade/V2SecondhandInteractionController.java）
+  · GET /api/v2/forum-settings/client —— 服务端返回类型 Map<String,Object> 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/V2ForumSettingsClientController.java）
+[check-contract-sync] F 管理端筛选值域：42/42 项对账（契约枚举 ⇄ 前端下拉 ⇄ 行 schema），分母派生自契约：12 条带 state 参数的管理端列表路由 / 12 枚 Admin*State 枚举，链条是 领域常量 → AdminStateVocabulary → 契约 → format.ts 的 DOMAIN 数组
+[check-contract-sync] G 查询参数绑定：41/43 枚（25 条管理端 GET 路由）处理器真读了、2 枚已登记为 filter 缺口（登记表在册 2 条 filter），反向扫 51 个处理器共 92 枚 @RequestParam 声明（契约外参数 0 条），分母派生自契约并排除 cursor/limit 两根分页参数；反向还扫了 52 个带路径变量的管理端处理器（模板与绑定不合 0 处），处理器解析面 289 个（GET/POST/PUT/PATCH/DELETE）
+[check-contract-sync] H 出参值域闸：契约派生 70 枚管理端响应枚举格（全部 2xx 动词、含写回执与行内一层 $ref）、登记 68 枚、有调用点 87 枚、过闸 68 枚（必发⇒域外 500 / 可选⇒域外省略，出口由契约 required 决定）、登记"根本不发" 2 枚（前端 field 缺口在册 12 条）
+[check-contract-sync]   逐发射点：契约行 60 张 ⇄ Java 视图形状 195 条（分量集⊆行属性集）⇒ 格×构造点 107 项判定，裸发 1 项
+[check-contract-sync]   必发格到场：接闸 19 处、原生类型 50 处（不可能发 null）、自承可空而必发 0 处、判不了 289 处（判不了不算通过）、定位不到构造点 8 枚（这一枚今天没人判）
+[check-contract-sync]   按声明体认可空的 helper 36 枚：appealRowOf, authorViewOf, blankToNull, boolField, completionMethodOf, configViewOf, decisionReason, disputeOf, domainOf, emitOrOmit, field, instant, integer, longField, machineDecision, mapState, maskTail, minuteOfDay, minuteOfDayOf, of, optionalId, orBlank, parseCursor, present, requireAmount, requireBizType, requireCursor, requireKeyword, requireSlaCursor, requireState, requireVerification, rowOf, slaRowOf, targetTypeOf, toItem, toView（必发格里由它们供值 0 处）
+[check-contract-sync]   折算口径：服务端比对成功 2 处、页面 formatBps 认出 3 处其中比上契约 3 处、视图里内联折算 0 处（必须 0）、名字带倍率后缀而契约未声明 ×N 14 枚（判不了不算通过）
+[check-contract-sync]   （另有 297 条"判不了"提示、0 条"登记不发但形状在场"提示、1 条折算提示，--list-emit 展开；三条都不计入通过）
+  ✗ CLIENT_UNBOUND: apps/admin/src/v2/api/admin.ts: 调用 GET /api/v2/admin/security/login-logs 在契约中不存在（断链）
+  ✗ CLIENT_UNBOUND: apps/admin/src/v2/api/admin.ts: 调用 GET /api/v2/admin/security/policy 在契约中不存在（断链）
+  ✗ CLIENT_UNBOUND: apps/admin/src/v2/api/admin.ts: 调用 PUT /api/v2/admin/security/policy 在契约中不存在（断链）
+  ✗ CLIENT_UNBOUND: apps/admin/src/v2/api/admin.ts: 调用 GET /api/v2/admin/security/ip-whitelist 在契约中不存在（断链）
+  ✗ CLIENT_UNBOUND: apps/admin/src/v2/api/admin.ts: 调用 POST /api/v2/admin/security/ip-whitelist 在契约中不存在（断链）
+  ✗ CLIENT_UNBOUND: apps/admin/src/v2/api/admin.ts: 调用 DELETE /api/v2/admin/security/ip-whitelist/{} 在契约中不存在（断链）
+  ✗ CLIENT_UNBOUND_LITERAL: apps/admin/src/v2/api/admin.ts: 出现契约外路径字面量 /api/v2/admin/security/login-logs
+  ✗ CLIENT_UNBOUND_LITERAL: apps/admin/src/v2/api/admin.ts: 出现契约外路径字面量 /api/v2/admin/security/policy
+  ✗ CLIENT_UNBOUND_LITERAL: apps/admin/src/v2/api/admin.ts: 出现契约外路径字面量 /api/v2/admin/security/ip-whitelist
+  ✗ CLIENT_UNBOUND_LITERAL: apps/admin/src/v2/api/admin.ts: 出现契约外路径字面量 /api/v2/admin/security/ip-whitelist/{}
+  ✗ BACKEND_UNDOCUMENTED: server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminSecurityController.java: GET /api/v2/admin/security/login-logs 未在契约中声明
+  ✗ BACKEND_UNDOCUMENTED: server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminSecurityController.java: GET /api/v2/admin/security/policy 未在契约中声明
+  ✗ BACKEND_UNDOCUMENTED: server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminSecurityController.java: PUT /api/v2/admin/security/policy 未在契约中声明
+  ✗ BACKEND_UNDOCUMENTED: server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminSecurityController.java: GET /api/v2/admin/security/ip-whitelist 未在契约中声明
+  ✗ BACKEND_UNDOCUMENTED: server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminSecurityController.java: POST /api/v2/admin/security/ip-whitelist 未在契约中声明
+  ✗ BACKEND_UNDOCUMENTED: server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminSecurityController.java: DELETE /api/v2/admin/security/ip-whitelist/{} 未在契约中声明
+  ✗ EMIT_CALLSITE_UNREGISTERED: rest/admin 里有调用点按 "AdminAdSlotView.state" 过require闸，但出参登记表里没有这一格：运行时它必然 500（闸门只认识登记过的格），而门禁全绿——键拼错了。登记在册的键：Activity.state, AdminActionReceipt.state, AdminAdSlotRecord.state, AdminCommentDetail.state, AdminContentDetail.kind, AdminContentDetail.moderationState, AdminContentRecord.kind, AdminContentRecord.machineDecision, AdminContentRecord.state, AdminContentRecord.visibility, AdminErrandOrderRow.blockReason, AdminErrandOrderRow.closeKind, AdminErrandOrderRow.completionMethod, AdminErrandOrderRow.disputeStatus, AdminErrandOrderRow.itemType, AdminErrandOrderRow.riskLevel, AdminErrandOrderRow.state, AdminErrandRiskAppealRow.status, AdminErrandSlaTaskRow.kind, AdminErrandSlaTaskRow.layer, AdminErrandSlaTaskRow.status, AdminMediaAuditUrl.moderationState, AdminMediaModerationItem.decision, AdminMediaModerationItem.machineDecision, AdminMediaModerationItem.state, AdminMediaModerationItem.targetType, AdminMediaModerationReceipt.moderationState, AdminOrderRecord.bizType, AdminOrderRecord.state, AdminReport.reason, AdminReport.status, AdminReport.targetType, AdminRiderRow.qualificationLevel, AdminRiderRow.state, AdminRoleView.status, AdminStatsOverview.scope, AdminUserRecord.role, AdminUserRecord.status, AdminUserRecord.verification, AdminWithdrawalRecord.state, AdminWithdrawalView.state, Announcement.state, AuditLog.actorRole, AuditLog.state, AuthorSnapshotPublic.verification, Board.state, CampusRecord.memberSwitchPolicy, CampusRecord.status, CourseImportReceipt.state, ErrandFulfillmentConfigPayload.deliveryEvidenceReq, ErrandFulfillmentConfigPayload.pickupEvidenceReq, ErrandFulfillmentConfigView.status, ExportJob.state, Feedback.category, Feedback.state, PageDraft.state, PageReleaseReceipt.state, PageTemplate.state, PaymentChannelSettings.channel, Rating.state, Rating.targetType, SchoolAccessPolicy.mode, SecondhandListing.conditionLevel, SecondhandListing.contactPolicy, SecondhandListing.state, SecondhandUserProfile.verification, StudentVerification.status, StudentVerification.verificationType
+  ✗ EMIT_SITE_NO_GATE: AdminAdSlotRecord.state 有 1/2 处发射没有过闸（V2AdminAdSlotController.java#AdSlotView）：同一枚格在别处接了闸不等于这一处也接了——值从这一处原样出去，页面按契约枚举建的标签表只会把它渲染成空白
+[check-contract-sync] 失败：18 项未登记差异

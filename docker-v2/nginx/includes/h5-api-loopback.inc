@@ -14,7 +14,8 @@ proxy_ssl_server_name on;
 proxy_ssl_name v2-api.feige-campus.com;
 proxy_set_header Host v2-api.feige-campus.com;
 proxy_set_header X-Real-IP $remote_addr;
-proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+# 覆写而不是追加：H5 客户端自带的 X-Forwarded-For 不可信，只传 real_ip 还原后的 $remote_addr。
+proxy_set_header X-Forwarded-For $remote_addr;
 proxy_set_header X-Forwarded-Proto https;
 # 注意：proxy_read_timeout 不放进公共 include —— 各 location 必须自己设。
 # 否则媒体正则 location 先设 600s 再 include 本文件，会与这里的 75s 在同一上下文重复，

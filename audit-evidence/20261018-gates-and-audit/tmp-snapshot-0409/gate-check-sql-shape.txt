@@ -1,0 +1,2 @@
+扫描 server-v2 主代码：8 个文件含 ON DUPLICATE KEY UPDATE，共 9 处站点，其中 1 处更新式引用了列本身。
+SQL 形状门禁通过（0 违规）

@@ -1,0 +1,35 @@
+契约条目(文档反引号名) 62 条（其中带类型 60 条） / 告警引用的 Micrometer 指标名 28 条 / Java 注册点 45 处 / 外源(Pushgateway)发射 3 条、被告警引用 2 条
+外源指标（不走 Micrometer，C10 盯这一族；发射方按 .sh + .ps1 扫）：
+  v2_backup_last_success_timestamp_seconds ← scripts/v2/backup-v2.sh
+  v2_backup_size_bytes ← scripts/v2/backup-v2.sh
+  v2_restore_drill_last_success_timestamp_seconds ← scripts/v2/restore-drill.ps1
+  v2_backup_last_success_timestamp_seconds 被 V2BackupAgeMetricMissing、V2BackupStale 引用
+  v2_restore_drill_last_success_timestamp_seconds 被 V2RestoreDrillMetricMissing、V2RestoreDrillOverdue 引用
+判时效的外源告警 ↔ absent() 伴生（C11 盯这一对）：
+  V2BackupStale ← absent(v2_backup_last_success_timestamp_seconds) 有
+  V2RestoreDrillOverdue ← absent(v2_restore_drill_last_success_timestamp_seconds) 有
+已注册且命中契约 47 条（下限 3）：feige_v2_adapter_calls_total, feige_v2_adapter_latency_seconds, feige_v2_adapter_latency_seconds_count, feige_v2_adapter_latency_seconds_sum, feige_v2_auth_login_total, feige_v2_comment_create_total, feige_v2_content_publish_total, feige_v2_content_reads_total, feige_v2_content_review_overdue_count, feige_v2_content_review_total, feige_v2_content_visibility_denied_total, feige_v2_cursor_decode_failure_total, feige_v2_dead_letter_total, feige_v2_dlq_open_count, feige_v2_durable_job_state, feige_v2_errand_disputed_orders, feige_v2_errand_order_create_total, feige_v2_errand_receipt_locked_orders, feige_v2_follow_total, feige_v2_http_requests_total, feige_v2_inbox_duplicate_total, feige_v2_inbox_payload_conflict_total, feige_v2_inbox_unprocessed, feige_v2_ledger_imbalance_total, feige_v2_notification_send_total, feige_v2_outbox_batch_healthy, feige_v2_outbox_oldest_pending_seconds, feige_v2_outbox_pending_count, feige_v2_outbox_publish_total, feige_v2_payment_callback_received_total, feige_v2_payment_callback_signature_failure_total, feige_v2_payment_callback_total, feige_v2_rate_limit_rejected_total, feige_v2_reaction_total, feige_v2_refund_request_total, feige_v2_rider_approval_total, feige_v2_search_total, feige_v2_secondhand_listing_publish_total, feige_v2_secondhand_profile_access_total, feige_v2_secondhand_quota_guard_delist_total, feige_v2_secondhand_quota_guard_failure_total, feige_v2_tenant_mismatch_total, feige_v2_timeout_failure_backlog, feige_v2_timeout_failure_oldest_seconds, feige_v2_write_frozen, feige_v2_ws_delivery_p99_seconds, feige_v2_ws_online_sessions
+被告警引用但尚未注册 0 条：（无）
+比率类告警 6 条（缺一端即恒不响）：
+  V2PaymentCallbackSignatureFailure ← 分子 feige_v2_payment_callback_signature_failure_total[已注册] ÷ 分母 feige_v2_payment_callback_received_total[已注册]
+  V2TenantMismatchRate ← 分子 feige_v2_tenant_mismatch_total[已注册] ÷ 分母 feige_v2_http_requests_total[已注册]
+  V2SecondhandPublishBlockedRate ← 分子 feige_v2_secondhand_listing_publish_total[已注册] ÷ 分母 feige_v2_secondhand_listing_publish_total[已注册]
+  V2ContentVisibilityDeniedRate ← 分子 feige_v2_content_visibility_denied_total[已注册] ÷ 分母 feige_v2_content_reads_total[已注册]
+  V2AdapterFailureRatioHigh ← 分子 feige_v2_adapter_calls_total[已注册] ÷ 分母 feige_v2_adapter_calls_total[已注册]
+  V2AdapterLatencyHigh ← 分子 feige_v2_adapter_latency_seconds_sum[已注册] ÷ 分母 feige_v2_adapter_latency_seconds_count[已注册]
+第 4 节标"关写入口"的告警 7 条 ↔ k8s PrometheusRule 承载 7 条对账：
+  V2LedgerImbalance :: k8s 侧 = V2GateLedgerImbalance（判据 feige_v2_ledger_imbalance_total > 0）
+  V2OutboxOldestAgeExceedsRPO :: k8s 侧 = V2GateOutboxRpo（判据 feige_v2_outbox_oldest_pending_seconds > 300）
+  V2DeadLetterOpen :: 已声明豁免（同上（X-11）：第 4 节标"资金类：是"，但…）（判据 feige_v2_dead_letter_total > 0）
+  V2DlqNotEmpty :: 已声明豁免（同上（X-11）：expr 基于 rabbitm…）（判据 （无 feige_v2 指标） > 0）
+  V2PaymentCallbackSignatureFailure :: k8s 侧 = V2GateCallbackSignature（判据 feige_v2_payment_callback_received_total+feige_v2_payment_callback_signature_failure_total > 0.01）
+  V2TenantMismatchRate :: k8s 侧 = V2GateTenantMismatch（判据 feige_v2_http_requests_total+feige_v2_tenant_mismatch_total > 0.02）
+  V2InboxPayloadConflict :: 已声明豁免（2026-09-21 由 VC-177 扫出（X…）（判据 feige_v2_inbox_payload_conflict_total > 0）
+分层限流：nginx 6 个 zone ↔ Java 17 个档位（不是一一对应）
+  v2_api_limit 边缘 30r/s ↔ 档位 — （无单一档位可比） ⇒ 不比
+  v2_admin_limit 边缘 10r/s ↔ 档位 admin-write 20.0 / 60/s ⇒ 应用更紧
+  v2_login_limit 边缘 5r/m ↔ 档位 login 5.0 / 60/s ⇒ 两层同速
+  v2_sms_limit 边缘 1r/s ↔ 档位 sms 3.0 / 60/s ⇒ 应用更紧
+  v2_pay_limit 边缘 20r/m ↔ 档位 pay 10.0 / 60/s ⇒ 应用更紧
+  v2_cb_limit 边缘 50r/s ↔ 档位 callback 5.0/s ⇒ 应用更紧
+结论：PASS —— 指标契约、注册与告警引用三者一致

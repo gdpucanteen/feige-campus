@@ -1,0 +1,13 @@
+﻿=== FINAL post-change gate battery 2026-10-18 05:42:37 +08:00 HEAD=1f30575c456a58c12e9a6b4d7a05ee4de0aaf8b9 branch=codex/lowcode-platform-foundation ===
+NOTE: local working-tree readings, NOT staging/production evidence.
+[assert-v2-only] exit=0  cmd="node scripts/v2/assert-v2-only.mjs"
+[check-schema-catalog] exit=0  cmd="node scripts/v2/check-schema-catalog.mjs"
+[check-contract-sync] exit=0  cmd="node scripts/v2/check-contract-sync.mjs"
+[check-sql-shape] exit=0  cmd="node scripts/v2/check-sql-shape.mjs"
+[check-v2-migrations] exit=0  cmd="node scripts/v2/check-v2-migrations.mjs"
+[check-baseline-table] exit=0  cmd="node scripts/v2/check-baseline-table.mjs"
+[check-ledger-intact] exit=0  cmd="node scripts/v2/check-ledger-intact.mjs"
+[check-metric-emission] exit=0  cmd="node scripts/v2/check-metric-emission.mjs"
+[check-metrics-contract] exit=0  cmd="node scripts/v2/check-metrics-contract.mjs"
+[check-gate-runtime] exit=0  cmd="node scripts/v2/check-gate-runtime.mjs --json"
+[assert-surefire-ran] exit=0  cmd="node scripts/v2/assert-surefire-ran.mjs --self-test"

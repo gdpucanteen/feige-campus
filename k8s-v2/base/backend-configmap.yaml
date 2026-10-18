@@ -32,8 +32,10 @@ data:
 
   # ---- 边缘与限流 ----
   # 刻意没有 TRUSTED_PROXY_PREFIXES（2026-10-13 清理，X-15）：V2 后端没有任何代码读它；
-  # XFF 采信由 server.forward-headers-strategy=framework 的 Tomcat RemoteIpValve 承担，
-  # ingress 网段不在其默认内网正则时用 server.tomcat.remoteip.internal-proxies 覆写。
+  # XFF 采信由 server.forward-headers-strategy=native 的 Tomcat RemoteIpValve 承担。
+  # ingress 网段不在其默认内网正则（RFC1918）时，用 server.tomcat.remoteip.internal-proxies
+  # （或 SERVER_TOMCAT_REMOTEIP_INTERNAL_PROXIES）显式覆写；默认只信内网代理，
+  # 客户端自带的 X-Forwarded-For 不会越过可信代理链被采信（2026-10-18 审计修复）。
   # 渠道回调源 IP：V2 后端没有 IP 过滤器（application.yml prod 段有明文说明），
   # 这一控制实际落在 nginx 的 `include /etc/nginx/v2/callback-ip.inc`（见 docker-v2/nginx）
   # 与 ingress 白名单注解上；别再往这里填值——后端读不到，填了只是让人以为已经拦住了。

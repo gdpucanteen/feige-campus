@@ -14,20 +14,11 @@
 limit_req zone=v2_api_limit burst=80 nodelay;
 default_type application/json;
 
-# 闸门判据：/etc/nginx/gate/write-enabled 存在 = 允许写入。
-# 停写 = 删除该文件 + nginx -s reload；GET/HEAD 读路径不受影响。
-set $v2_gate_state "open";
-set $v2_gate_block "";
-if (!-f /etc/nginx/gate/write-enabled) {
-    set $v2_gate_state "frozen";
-    set $v2_gate_block "${v2_gate_block}F";
-}
-if ($v2_is_write) {
-    set $v2_gate_block "${v2_gate_block}W";
-}
-if ($v2_gate_block = "WF") {
-    # 10007 = ErrorCode.WRITE_FROZEN；客户端只能退避重试，不得改写请求
-    return 503 '{"code":10007,"errorCode":"WRITE_FROZEN","message":"系统冻结写入中，请稍后重试","retryable":true,"traceId":"$request_id"}';
-}
+# 写入口闸门判据：收在 includes/write-gate.inc（唯一实现）。2026-10-18 审计前这里是内联
+# 一小段，而 admin/auth/pay 等 location 各自漏 include —— 停写窗口内管理端写动作照常落库。
+# 现在新加写入口只有一条纪律：include write-gate.inc，或写 WRITE-GATE-EXEMPT + 理由。
+include /etc/nginx/v2/write-gate.inc;
 
+# 闸门状态响应头（仅 api-gate.inc 加：location 级 add_header 会覆盖 server 级安全头继承，
+# 所以 write-gate.inc 刻意不带上这一行，见该文件头注释）。
 add_header X-V2-Write-Gate $v2_gate_state always;

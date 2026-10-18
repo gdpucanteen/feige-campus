@@ -164,6 +164,16 @@ const CLIENT_UNRESOLVED_MAXIMUM = 10
 const CLIENT_DESCRIPTOR_MAXIMUM = 17
 
 const CONTRACT_ONLY_WITH_REASON = new Map([
+  // ---- CT-A1（V94）活动报名链路的 6 条路由：后端与契约已交付，前端页面接入排期在后 ----
+  // 这 6 条必须成组存在：只给"报名"不给"我的报名状态/取消"是假闭环（用户报完看不见、退不掉），
+  // 只给用户侧不给管理端名单/核销，签到就没有可核销的入口（同 CT-A2 的教训）。
+  // 页面接入后按惯例删掉对应登记，STALE_ALLOWLIST 会强制清理残留。
+  ['POST /api/v2/activities/{activityId}/signups', '前端接入排期：小程序活动详情页「报名」按钮待接（后端与契约已交付，V94/CT-A1）'],
+  ['GET /api/v2/activities/{activityId}/signups/me', '前端接入排期：活动详情页据此渲染「已报名/候补中/已签到」（后端与契约已交付，V94/CT-A1）'],
+  ['DELETE /api/v2/activities/{activityId}/signups/me', '前端接入排期：活动详情页「取消报名」待接（后端与契约已交付，V94/CT-A1）'],
+  ['GET /api/v2/activities/signups/mine', '前端接入排期：「我的报名」页待建（后端与契约已交付，V94/CT-A1）'],
+  ['GET /api/v2/admin/activities/{activityId}/signups', '前端接入排期：管理端活动详情「报名名单」标签页待接（后端与契约已交付，V94/CT-A1）'],
+  ['POST /api/v2/admin/activity-signups/{signupId}/check-in', '前端接入排期：管理端扫码核销页待接；没有它时名单接口也拿不到可核销的 signupId（后端与契约已交付，V94/CT-A1）'],
   ['GET /api/v2/activities/{activityId}', '低代码数据源 ds-activity-detail 的背书端点：调用点在数据源注册表（provider.path 动态拼 activityId），由 DATASOURCE_PATH_UNCONTRACTED 断言对账，A 段调用扫描天然看不见（2026-10-02 staging 实测登记的缺口补齐）'],
   ['POST /api/v2/callbacks/wechat/pay', '供应商回调：只能由微信服务器调用，前端不得调用（Task 5 回调适配器）'],
   ['POST /api/v2/callbacks/tianque/pay', '供应商回调：只能由天阙调用，前端不得调用（后端为独立 TianqueCallbackHandler 端口，见 PaymentCallbackController）'],
@@ -195,6 +205,16 @@ const CONTRACT_ONLY_WITH_REASON = new Map([
   // pages/shared/reaction-kinds.ts 真实消费，走 A/B 正常对账（2026-10-04）。
   // 论坛治理闭环（2026-09-30）：管理端举报裁决页已落地（apps/admin/src/v2/views/report-review），
   // 此前两条"前端接入排期"豁免随之删除——页面真实消费，走 A/B 正常对账。
+  ['GET /api/v2/admin/review-notifications/stream', 'SSE 长连（管理端控制台人工审核推送）：前端经 fetch+ReadableStream 订阅并手解 event 帧，带不了 apiClient 的 JSON 收发形状，A 段调用扫描天然看不见（V82）'],
+  ['GET /api/v2/admin/errand/riders/{id}/documents', '前端接入排期：S1 审批证件照片查看随管理端骑手审批页下一迭代接入（后端/契约/审计已闭环）'],
+  // 课程与评课（CT-A2，2026-10-18）：后端 + 契约 + 聚合重算已闭环，学生端此前无任何课程出口，
+  // 所以这五条是"先把入口开出来"——页面随小程序课程模块接入后按本表惯例逐条删除，
+  // STALE_ALLOWLIST 会在前端真正接上时反过来强制删除。
+  ['GET /api/v2/courses', '前端接入排期：课程列表页随小程序课程模块接入（后端/契约已闭环；这是课程域第一个用户端读出口，学生靠它取 courseId）'],
+  ['GET /api/v2/courses/{courseId}', '前端接入排期：课程详情页随小程序课程模块接入（后端/契约已闭环，含只读派生评分聚合）'],
+  ['GET /api/v2/courses/{courseId}/ratings', '前端接入排期：评课列表随课程详情页接入（后端/契约已闭环，masked 占位与内容出口同口径）'],
+  ['POST /api/v2/courses/{courseId}/ratings', '前端接入排期：提交评课随课程详情页接入（后端/契约已闭环；一人一课一条事实，重复提交 409）'],
+  ['DELETE /api/v2/ratings/{ratingId}', '前端接入排期：删除自己的评课随"我的评价"入口接入（后端/契约已闭环，作者归属按签名态判定）'],
 ])
 
 /** 客户端调用了、但允许暂不在契约中的路径（必须为空；保留结构以便显式登记）。 */

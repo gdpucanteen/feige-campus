@@ -75,6 +75,25 @@ key 集合必须与该模板一致（`scripts/v2/verify-deploy.ps1` 会比对模
 liveness 不含外部依赖是刻意的：MySQL 抖动时如果 liveness 也失败，滚动会把全部副本重启掉，
 把一次依赖抖动放大成全站不可用。
 
+### 4.1 边缘（ingress）请求体上限与流式响应
+
+`base/ingress.yaml` 的 `proxy-body-size: 20m` 与 `docker-v2` 的 200m **不是同一条判据**，别当成漏配：
+
+* docker-v2 的 200m 只放行一条路径 `/api/v2/media/{id}/bytes`（H5 同源回环代理上传）；
+* k8s 侧没有 H5 静态站点/同源回环管线（见 `docker-v2/nginx/conf.d/mini-h5.conf` 头注释的缺口登记），
+  媒体字节走 OSS/S3 预签名直传、不经过 ingress。因此 20m 实际覆盖 JSON/小图与认证材料
+  evidence-bytes（应用层上限同为 20MB），与业务上限一致；
+* **待办（登记，不阻塞切换）**：若将来把 H5 同源代理上传搬进 k8s，ingress-nginx 的
+  `proxy-body-size` 是 Ingress 级注解、不能按 path 设——届时需拆一个只含 `/api/v2/media`
+  路径的独立 Ingress 并单独注解 200m，或让上传继续直连 OSS。未做这项之前，k8s 下
+  >20MB 的同源媒体字节上传预计 413（当前拓扑没有这条路径，故不构成阻断）。
+
+`proxy-buffering: "off"` 是 2026-10-18 审计补的：管理端审核推送 SSE
+（`/api/v2/admin/review-notifications/stream`）与 AI 流式
+（`POST /api/v2/ai/conversations/{id}/messages`）在 nginx 默认缓冲下会被攒包。注解是
+Ingress 级（不能按 path 设），因此对全部 `/api/v2` 响应生效；与已有的 3600s
+`proxy-read-timeout`/`proxy-send-timeout` 同一取舍。
+
 ## 5. 中间件接线（本目录不含中间件清单）
 
 k8s-v2 只部署无状态应用。`backend-configmap.yaml` 里写死了三组服务名，

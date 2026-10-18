@@ -141,7 +141,7 @@ V2 只有两套 Spring profile：`dev`（本地/测试，允许放宽 TLS、开 
 
 | 变量 | prod 必填 | 说明 |
 |---|---|---|
-| ~~`TRUSTED_PROXY_PREFIXES`~~ | — | **不存在这个开关**（2026-10-13 清理）：V2 全仓没有任何代码读它。XFF 采信由 `server.forward-headers-strategy=framework` 启用的 Tomcat RemoteIpValve 承担（默认正则已覆盖 RFC1918 内网段），跨网段部署时用 `server.tomcat.remoteip.internal-proxies` 覆写——这是 yml 键不是环境变量。compose 原先对它的 `:?` 强制要求已一并删除 |
+| ~~`TRUSTED_PROXY_PREFIXES`~~ | — | **不存在这个开关**（2026-10-13 清理）：V2 全仓没有任何代码读它。XFF 采信由 `server.forward-headers-strategy=native` 启用的 Tomcat RemoteIpValve 承担（默认正则已覆盖 RFC1918 内网段），跨网段部署时用 `server.tomcat.remoteip.internal-proxies` 覆写——这是 yml 键不是环境变量。2026-10-18 由 `framework` 改回 `native`：Boot 的 framework 策略是 Spring ForwardedHeaderFilter，不校验可信代理、取 XFF 最左值，客户端可伪造来源 IP；nginx 侧同时把 XFF 覆写为 `$remote_addr`。compose 原先对它的 `:?` 强制要求已一并删除 |
 | `FEIGE_V2_WRITE_GATE_FILE` | 是（k8s） | 写闸门文件路径 `/etc/feige/v2/gate/enabled`，来源 ConfigMap `feige-v2-write-gate`；compose 形态由 nginx 的 `gate/write-enabled` 文件承担 |
 | `FEIGE_V2_CUTOVER_PROBE_PATH` | 是 | `/api/v2/health/ready`（只读健康检查，开写判据） |
 | `FEIGE_V2_MIGRATION_PROBE_PATH` | 是 | `/api/v2/admin/migrations/status`（只读迁移状态） |
@@ -196,7 +196,7 @@ V2 只有两套 Spring profile：`dev`（本地/测试，允许放宽 TLS、开 
 | `EDU_SYSTEM_*`、`COZE_*`、`SMS_ALIYUN_*`、`OSS_*`、`FEIGE_ADMIN_USER_IDS`、`VITE_API_BASE` | **暂不透传** | 分别属 Task 10/11/12 的上下文实现；本清单只覆盖 Task 13 的部署面，实现时必须回来补进本表与 `.env.example` 对应物，避免"变量存在但无人消费"的 V1 老问题（BUG-20 幽灵变量） |
 | `ES_HOST/ES_PORT/ES_SCHEME` + `ES_URIS` 四份同义变量 | 只保留 `ES_URIS`（+ `ES_ENABLED`） | 减少"改了 host 但 uris 生效"的双写歧义 |
 | `SPRINGDOC_ENABLED` | 语义不变，prod 必须 false | — |
-| ~~`TRUSTED_PROXY_PREFIXES`~~ | **移除，不是"提升必填"**（2026-10-13 清理，登记 X-15） | V1→V2 迁移时误把"prod 必填"写进了清单，但 V2 从始至终没有任何代码读它。XFF 采信走 `server.forward-headers-strategy=framework` 的 RemoteIpValve；compose 的 `:?` 强制要求与模板行已一并删除 |
+| ~~`TRUSTED_PROXY_PREFIXES`~~ | **移除，不是"提升必填"**（2026-10-13 清理，登记 X-15） | V1→V2 迁移时误把"prod 必填"写进了清单，但 V2 从始至终没有任何代码读它。XFF 采信走 `server.forward-headers-strategy=native` 的 Tomcat RemoteIpValve（2026-10-18 从 framework 改回：framework 的 ForwardedHeaderFilter 不校验可信代理，XFF 可伪造）；compose 的 `:?` 强制要求与模板行已一并删除 |
 | `PAYMENT_CALLBACK_IP_WHITELIST` | **移除，不是"语义不变"** | V1 的 `PaymentCallbackIpFilter` 未迁入 V2，后端没有任何读取点（application.yml prod 段明写"配了也没有实现读它"，并指旧文档"prod 为空会阻断启动"是假事实）。源 IP 收口只在入口层做：compose 侧 nginx `location ~ ^/api/v2/callbacks/` + `callback-ip.inc`，k8s 侧用 ingress-nginx 白名单注解 |
 
 ## 5. 一致性与漂移防护

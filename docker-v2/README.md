@@ -41,7 +41,7 @@ docker-v2/
 | Redis | 单实例 + AOF | Redis Sentinel/Cluster 或托管版；V2 语义上所有 key 可重建，因此优先保证**可用性**而非数据完整性 |
 | RabbitMQ | 单节点 quorum queue（多数派=1） | ≥3 节点 quorum 集群（RF=3），跨 AZ；本清单的队列参数与集群数量无关，可直接沿用 |
 | Elasticsearch | `es` profile 单节点 | 多节点 + 副本分片；索引可由 `search_index_build_run` 全量重建，故备份优先级最低 |
-| 后端 | `deploy.replicas: 2` + `--scale backend=2`；nginx 用 resolver 逐请求解析 | k8s-v2 多副本 + HPA + PDB（见 `k8s-v2/README.md`） |
+| 后端 | **单副本**（`deploy.replicas: 1` + 宿主 `127.0.0.1:8082` 调试口）；多副本需先删宿主端口映射（见 §4.1） | k8s-v2 多副本 + HPA + PDB（见 `k8s-v2/README.md`） |
 
 > 任何"已达生产 HA"的表述都是不成立的：本目录连一次 `docker compose up` 都还没跑过（见第 8 节验证记录）。
 
@@ -53,16 +53,48 @@ mkdir -p docker-v2/logs/mysql docker-v2/nginx/ssl   # ssl 放 fullchain.pem / pr
 install -d -o 999 -g 999 docker-v2/logs/mysql       # 否则慢日志被静默禁用
 
 docker compose -f docker-v2/docker-compose.yml --env-file docker-v2/.env config -q
-docker compose -f docker-v2/docker-compose.yml --env-file docker-v2/.env up -d --scale backend=2
+docker compose -f docker-v2/docker-compose.yml --env-file docker-v2/.env up -d
 docker compose -f docker-v2/docker-compose.yml --env-file docker-v2/.env --profile es up -d   # 需要搜索时
 ```
 
 首次启动时 Flyway 在 `feige_campus_v2` 上从空库建 full schema（`server-v2/feige-bootstrap` 的 V1~V7），
 **不会**连接任何旧库。切换窗口的执行编排在 `scripts/v2/blue-green-deploy.ps1`。
 
+### 4.1 多副本（本目录默认不启用）
+
+`docker-v2` 按 AGENTS.md 是**单副本 staging 基线**，不构成生产 HA 证明。默认
+`backend.deploy.replicas: 1`，并保留 `127.0.0.1:8082:8082` 调试口；**这两个东西不能同时与
+`--scale backend=2` 使用**：compose 的 `ports` 是宿主级固定绑定，第二个副本会以
+"Bind for 127.0.0.1:8082 failed: port is already allocated" 起不来（2026-10-18 审计发现——
+此前 README 与 `.env.example` 都直接写 `--scale backend=2`，按原样执行根本起不来）。
+
+需要多副本时（仅调试用途，生产 HA 走 k8s-v2 或托管实例）：
+
+```bash
+# 1) 在本地 override 里去掉宿主端口映射（Compose v2.24+ 支持 !reset；更旧版本请直接复制并删掉 ports 两行）
+cat > docker-v2/compose.scale.local.yml <<'YAML'
+services:
+  backend:
+    ports: !reset []
+YAML
+# 2) 用 override 起来；nginx 的 resolver 已按请求解析 backend 服务名，副本增减无需 reload
+docker compose -f docker-v2/docker-compose.yml -f docker-v2/compose.scale.local.yml \
+  --env-file docker-v2/.env up -d --scale backend=2
+```
+
+去掉 8082 后，宿主机调试改走 `https://<host>/api/v2/...`（或 `docker compose exec`），不要再把它
+当作"端口冲突"问题去改 nginx。单副本定时任务/outbox/inbox 的多副本安全性由租约列（worker-id +
+claim lease）承担，见 `application.yml` 与 V2-OPERATIONS.md；本目录不承诺多副本 HA。
+
 ## 5. 写入口闸门（停写 / 开写）
 
-闸门状态 = `docker-v2/nginx/gate/write-enabled` 是否存在（`nginx.conf` 里用 `if (!-f ...)` 判定）。
+闸门状态 = `docker-v2/nginx/gate/write-enabled` 是否存在（判据唯一实现在
+`nginx/includes/write-gate.inc`，用 `if (!-f ...)` 判定）。**所有反代到后端的写入口都
+include 了这份判据**：通用 `/api/v2/`、媒体字节上传、`/api/v2/admin/`（审核/禁言/退款裁决/
+安全配置）、auth/sms/pay 写入口、SSE/AI 流式（POST 建流）；**唯一显式豁免是
+`/api/v2/callbacks/`**——支付/退款渠道回调必须能在停写窗口到达，否则会丢渠道已发生的
+资金事实、制造对账差异与重复退款，豁免理由写在该 location 注释里，并由
+`scripts/v2/verify-deploy.ps1` 的「nginx 写入口停写判据覆盖」静态对账守住。
 
 ```bash
 # 停写（读请求不受影响，写方法返回 503 + {"code":10007,"errorCode":"WRITE_FROZEN"}）
@@ -78,7 +110,9 @@ docker compose -f docker-v2/docker-compose.yml exec nginx \
   sh -c 'printf open > /etc/nginx/gate/write-enabled && nginx -s reload'
 ```
 
-`GET` 响应头 `X-V2-Write-Gate: open|frozen` 可直接判定当前状态，不需要猜测。
+通用 `/api/v2/` 等 api-gate 路径的响应头 `X-V2-Write-Gate: open|frozen` 可直接判定当前状态；
+admin/auth 等专用 location 为保住 server 级安全头继承而**不**加这个头（`write-gate.inc`
+刻意不含 `add_header`），判定用上面的 POST 探测或日志里的 `gate=` 字段。
 
 ## 6. RabbitMQ quorum 队列与参数变更维护窗口
 
