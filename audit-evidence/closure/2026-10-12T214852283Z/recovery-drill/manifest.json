@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "kind": "recovery-drill",
+  "run_id": "20261012T214857Z",
+  "started_at": "2026-10-12T21:48:57.905Z",
+  "ended_at": "2026-10-12T21:48:57.966Z",
+  "classification": "BLOCKED_EXTERNAL_DEPENDENCY",
+  "verified": false,
+  "dry_run": false,
+  "requested_segments": [
+    "D1",
+    "D2",
+    "D3",
+    "D4"
+  ],
+  "external_dependencies": [
+    "docker daemon",
+    "mysql:8.4",
+    "redis:7.4-alpine",
+    "rabbitmq:4.3-management-alpine"
+  ],
+  "failures": [
+    {
+      "label": "BLOCKED_EXTERNAL_DEPENDENCY",
+      "actual": "docker daemon unavailable",
+      "expected": "all drill dependencies available"
+    }
+  ],
+  "remediation": [
+    "Provide the required Docker daemon/images and rerun the drill."
+  ],
+  "assertion_count": 0,
+  "failure_count": 0,
+  "duration_ms": 61,
+  "rto_ms": 61,
+  "rpo_seconds": null,
+  "validation": {
+    "valid": true,
+    "errors": []
+  }
+}

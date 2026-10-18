@@ -3,29 +3,29 @@
   <view class="v2-topics feige-page">
     <view class="v2-topics__topbar">
       <view class="v2-topics__back feige-press" @tap="goBack"><view class="feige-i feige-i-chevron-gray v2-topics__back-icon" /></view>
-      <text class="v2-topics__title">话题</text>
+      <text class="v2-topics__title">{{ t('content.topics.title') }}</text>
     </view>
 
-    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>正在加载话题…</text></view>
+    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('content.topics.loading') }}</text></view>
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
     <view v-else-if="state === 'empty'" class="feige-phase">
       <view class="feige-empty__icon"><view class="feige-i feige-i-comment-gray v2-topics__empty-glyph" /></view>
-      <text class="feige-empty__title">还没有话题</text>
-      <text class="feige-empty__copy">话题由学校运营创建，稍后再来看看。</text>
+      <text class="feige-empty__title">{{ t('content.topics.empty') }}</text>
+      <text class="feige-empty__copy">{{ t('content.topics.emptyCopy') }}</text>
     </view>
     <view v-else class="v2-topics__list">
       <view v-for="topic in items" :key="topic.id" class="v2-topics__row feige-press" @tap="openTopic(topic)">
         <view class="v2-topics__hash"><text>#</text></view>
         <view class="v2-topics__row-main">
           <text class="v2-topics__name">{{ topic.name }}</text>
-          <text class="v2-topics__count">{{ topic.contentCount }} 条内容</text>
+          <text class="v2-topics__count">{{ t('content.topics.contentCount', { n: topic.contentCount }) }}</text>
         </view>
         <view class="feige-i feige-i-chevron-gray v2-topics__chevron" />
       </view>
-      <view v-if="loadingMore" class="feige-more">正在加载更多…</view>
-      <view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} · 点击重试</view>
-      <view v-else-if="!exhausted" class="feige-more" @tap="loadMore">加载更多</view>
-      <view v-else class="feige-more feige-more--end">已经到底了</view>
+      <view v-if="loadingMore" class="feige-more">{{ t('content.topics.loadingMore') }}</view>
+      <view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} · {{ t('content.topics.tapRetry') }}</view>
+      <view v-else-if="!exhausted" class="feige-more" @tap="loadMore">{{ t('content.topics.loadMore') }}</view>
+      <view v-else class="feige-more feige-more--end">{{ t('content.topics.noMore') }}</view>
     </view>
   </view>
 </template>
@@ -39,11 +39,14 @@ import { useFontScale } from '../../shared/theme'
  * 计数为 0 的话题照常展示（新话题需要入口）。
  */
 import { onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import Taro, { usePullDownRefresh, useReachBottom } from '@tarojs/taro'
 import { topicsPager, type TopicSummary } from '../../services/api/content'
 import type { CursorPager } from '../../services/api/client'
 import { errorTextOf, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
+
+const { t } = useI18n()
 
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()

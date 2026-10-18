@@ -52,9 +52,48 @@ class RateLimitShippedRulesTest {
         List<String[]> rules = new ArrayList<>();
         Matcher entry = ENTRY.matcher(inline);
         while (entry.find()) {
-            rules.add(new String[] {entry.group(1).trim(), entry.group(2).trim()});
+            rules.add(new String[] {unquote(entry.group(1).trim()), unquote(entry.group(2).trim())});
         }
         return List.copyOf(rules);
+    }
+
+    /**
+     * 去掉 YAML 标量两侧的引号。
+     *
+     * <p>含 {@code {id}} 的路径值在 YAML **流式映射**里必须加引号（不加引号时 {@code {}}
+     * 会被当成嵌套 flow mapping 起始，SnakeYAML 直接 {@code ParserException}——application.yml
+     * 连解析都过不去）。本测试的 {@link #ENTRY} 是手写正则、不是 YAML 解析器，
+     * 所以捕获到的是带引号的原文；这里按 YAML 标量的引号规则还原出真实取值，
+     * 让"配置侧必须引号、对账侧按语义比对"两件事各归其位。
+     */
+    private static String unquote(String raw) {
+        if (raw.length() >= 2) {
+            char first = raw.charAt(0);
+            char last = raw.charAt(raw.length() - 1);
+            if ((first == '"' && last == '"') || (first == '\'' && last == '\'')) {
+                return raw.substring(1, raw.length() - 1).trim();
+            }
+        }
+        return raw;
+    }
+
+    @Test
+    @DisplayName("含 {id} 的路径值必须在 YAML 流式映射里加引号（否则 application.yml 解析不了）")
+    void bracePathsAreQuotedInFlowMapping() throws IOException {
+        List<String> lines = Files.readAllLines(applicationYamlPath());
+        String inline = lines.stream().filter(line -> line.matches("^      rules:.*$"))
+                .findFirst().map(line -> line.replaceFirst("^      rules:\\s*", "").trim()).orElseThrow();
+        // 花括号出现在冒号后的裸标量位置上 ⇒ 必须被引号包裹，否则 SnakeYAML flow mapping 报错。
+        Matcher brace = Pattern.compile("path-prefix:\\s*(\\S)").matcher(inline);
+        while (brace.find()) {
+            String candidate = brace.group(1);
+            assertThat(candidate)
+                    .as("含 {} 的花括号路径在流式映射里必须是引号标量，否则整份 application.yml 解析失败；"
+                            + "读到裸起始字符：%s", candidate)
+                    .isIn("\"", "'");
+        }
+        // 反向：确实存在至少一条带 {id} 的规则（否则这条守卫是空的）。
+        assertThat(inline).as("登记里应有带 {id} 的端点，本条守卫才有对象").contains("{id}");
     }
 
     @Test

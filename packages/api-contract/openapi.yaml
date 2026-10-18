@@ -7221,8 +7221,6 @@ components:
       properties:
         tenantId: { $ref: '#/components/schemas/TenantId' }
         mode: { type: string, enum: [OFF, VERIFIED_ONLY, VERIFIED_SAME_SCHOOL], description: SchoolAccessPolicyMode }
-        anonymousPublishAllowed: { type: boolean }
-        externalViewerAllowed: { type: boolean, description: 是否允许未认证校友读取 PUBLIC 内容 }
         studentVerificationEnabled: { type: boolean, description: 本校是否开启学生认证闸门；策略读接口下发，页面据此决定要不要显示认证相关开关 }
         policyVersion: { type: integer, format: int64, description: 每次变更递增，缓存 key 必须包含 }
         updatedBy: { $ref: '#/components/schemas/UuidV7' }
@@ -7233,8 +7231,6 @@ components:
       additionalProperties: false
       properties:
         mode: { type: string, enum: [OFF, VERIFIED_ONLY, VERIFIED_SAME_SCHOOL] }
-        anonymousPublishAllowed: { type: boolean }
-        externalViewerAllowed: { type: boolean }
         expectedVersion: { type: integer, format: int64, description: 乐观锁版本，不一致返回 409 OPTIMISTIC_LOCK_CONFLICT }
         reason: { type: string, maxLength: 512, description: 变更原因，进审计 }
         otpCode: { type: string, maxLength: 16, description: 角色开启 MFA 时必填的一次性口令 }
@@ -8582,7 +8578,7 @@ components:
         itemType: { type: string, enum: [CATERING, DOCUMENT, FRESH, CAKE, FLOWER, DIGITAL, CLOTHING, EXPRESS, OTHER], description: 物品类型（受控词表，必填）：餐饮/文件/生鲜/蛋糕/鲜花/数码/服饰/帮取快递/其他；词表外 400 }
         itemDescription: { type: string, maxLength: 120, description: 物品描述（选填，如“一杯热奶茶，请勿倒置”） }
         itemValueMinor: { type: integer, format: int64, minimum: 0, maximum: 500000, description: 价值声明（分，CNY，选填）；仅作丢损参考，平台不提供保价，超过 ¥5000 的物品请勿委托 }
-        feeAmountMinor: { type: integer, format: int64, minimum: 200, description: 跑腿费/悬赏金额（分）；必须为正且不低于起送价 ¥2（200 分）——服务端 ErrandApplicationService.MIN_FEE_MINOR 同数强制，低于 400 VALIDATION_FAILED }
+        feeAmountMinor: { type: integer, format: int64, minimum: 200, maximum: 500000, description: 跑腿费/悬赏金额（分）；必须为正且不低于起送价 ¥2（200 分）——服务端 ErrandApplicationService.MIN_FEE_MINOR 同数强制；同时不超过单笔上限 ¥5000（500000 分）——服务端 ErrandApplicationService.MAX_FEE_MINOR 同数强制，天文数字会让完成时按比例结算的金额运算溢出；越界 400 VALIDATION_FAILED }
         currency: { type: string, enum: [CNY], default: CNY, description: 币种；V2 跑腿费只支持 CNY，非 CNY 400（VALIDATION_FAILED） }
       example:
         pickUpPoint: 一号宿舍楼

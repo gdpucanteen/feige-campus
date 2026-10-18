@@ -1,33 +1,32 @@
 <template>
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-mv">
-    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>加载中…</text></view>
+    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('common.loading') }}</text></view>
 
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
     <view v-else class="v2-mv__body">
       <!-- 当前权益：到期即不展示（服务端按时间判定），前端不做会员状态推导 -->
       <view v-if="entitlement" class="v2-mv__card v2-mv__card--active">
-        <text class="v2-mv__title">{{ PLAN_LABELS[entitlement.planCode] ?? entitlement.planCode }}会员生效中</text>
-        <text class="v2-mv__meta">有效期至 {{ formatDate(entitlement.expiresAt) }}</text>
+        <text class="v2-mv__title">{{ t('trade.membership.activeTitle', { plan: PLAN_LABELS[entitlement.planCode] ?? entitlement.planCode }) }}</text>
+        <text class="v2-mv__meta">{{ t('trade.membership.validUntil', { date: formatDate(entitlement.expiresAt) }) }}</text>
       </view>
       <view v-else class="v2-mv__card">
-        <text class="v2-mv__title">当前无生效会员</text>
-        <text class="v2-mv__meta">会员提供更高在线商品额度与权益，到期不静默删除商品。</text>
+        <text class="v2-mv__title">{{ t('trade.membership.noActive') }}</text>
+        <text class="v2-mv__meta">{{ t('trade.membership.noActiveHint') }}</text>
       </view>
 
       <!-- 到期影响预览（§8.8 提前通知）：无会员不展示；KEEP_ALL 恒无受影响清单 -->
       <view v-if="expiryPreview && expiryPreview.membershipExpiresAt !== '1970-01-01T00:00:00Z'"
             class="v2-mv__card">
-        <text class="v2-mv__title">到期影响预览</text>
-        <text class="v2-mv__meta">会员到期后免费额度 {{ expiryPreview.freeQuotaAfterExpiry }} 件，当前在线
-          {{ expiryPreview.onlineCount }} 件</text>
+        <text class="v2-mv__title">{{ t('trade.membership.expiryTitle') }}</text>
+        <text class="v2-mv__meta">{{ t('trade.membership.expiryQuota', { quota: expiryPreview.freeQuotaAfterExpiry, online: expiryPreview.onlineCount }) }}</text>
         <text v-if="expiryPreview.strategy === 'KEEP_ALL'" class="v2-mv__meta">
-          超额商品将全部保留（停止新增发布，不静默删除）。
+          {{ t('trade.membership.expiryKeepAll') }}
         </text>
         <template v-else>
           <text class="v2-mv__meta">
-            到期后按策略从旧到新下架 {{ expiryPreview.affected.length }} 件（交易占用除外）。
+            {{ t('trade.membership.expiryDelist', { n: expiryPreview.affected.length }) }}
           </text>
           <text v-for="item in expiryPreview.affected" :key="item.id" class="v2-mv__meta">
             · {{ item.title }}
@@ -37,12 +36,12 @@
 
       <!-- 信用分：与买家评价分开展示；数据不足显示提示而不是初始分 -->
       <view class="v2-mv__card">
-        <text class="v2-mv__title">二手信用分</text>
-        <text v-if="credit" class="v2-mv__score">{{ credit.sufficientData ? credit.score : '暂无足够交易数据' }}</text>
-        <text v-else class="v2-mv__meta">加载中…</text>
+        <text class="v2-mv__title">{{ t('trade.membership.creditTitle') }}</text>
+        <text v-if="credit" class="v2-mv__score">{{ credit.sufficientData ? credit.score : t('trade.membership.noEnoughData') }}</text>
+        <text v-else class="v2-mv__meta">{{ t('common.loading') }}</text>
       </view>
 
-      <text class="v2-mv__section">会员套餐</text>
+      <text class="v2-mv__section">{{ t('trade.membership.plansSection') }}</text>
       <view
         v-for="plan in purchasablePlans"
         :key="plan.planCode"
@@ -52,11 +51,11 @@
       >
         <text class="v2-mv__plan-name">{{ PLAN_LABELS[plan.planCode] ?? plan.planCode }}</text>
         <text class="v2-mv__price">¥{{ formatYuan(plan.priceAmountMinor) }}</text>
-        <text class="v2-mv__meta">时长 {{ plan.durationDays }} 天 · 在线额度 +{{ plan.bonusQuota }} 件</text>
+        <text class="v2-mv__meta">{{ t('trade.membership.planMeta', { days: plan.durationDays, bonus: plan.bonusQuota }) }}</text>
       </view>
 
       <button class="v2-mv__primary" :disabled="purchasing || !selectedPlan" @tap="purchase">
-        {{ purchasing ? '创建支付中…' : '立即购买' }}
+        {{ purchasing ? t('trade.membership.purchasing') : t('trade.membership.buyNow') }}
       </button>
       <text v-if="purchaseNotice" class="v2-mv__meta">{{ purchaseNotice }}</text>
       <text v-for="line in errorLines" :key="line" class="v2-mv__error">{{ line }}</text>

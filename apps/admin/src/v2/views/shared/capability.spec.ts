@@ -42,8 +42,12 @@ describe('服务端能力登记表', () => {
       expect(isBlockedAction(userActionKey(action)), `${action} 服务端已装配，不该再按在按钮上`).toBe(false)
     }
     expect(isBlockedAction(userActionKey('RESET_CREDENTIAL'))).toBe(true)
+    // 登记的理由是"按运行时渠道能力 fail-closed"，不是"没做"：文案必须说清 SMS 未接线时
+    // 在任何状态变更之前 503，而不是旧版那句被实现推翻的"没有出站通道"（属负向误导）。
     expect(capabilityNotice(userActionKey('RESET_CREDENTIAL')) ?? '')
-      .toContain('没有向用户投递临时凭据的出站通道')
+      .toContain('一次性临时密码只经短信投递')
+    expect(capabilityNotice(userActionKey('RESET_CREDENTIAL')) ?? '')
+      .toContain('CAPABILITY_NOT_CONFIGURED')
   })
 
   it('跑腿放款已装配（ErrandApplicationService#releaseEarning），与二手放款同样可用', () => {
@@ -124,6 +128,10 @@ describe('服务端能力登记表', () => {
 
   it('筛选类缺口标成 filter，页面据此把控件说明成本地筛选', () => {
     expect(capabilityGap('GET /api/v2/admin/users#keyword')?.kind).toBe('filter')
-    expect(capabilityGap('POST /api/v2/admin/feedback#reply')?.kind).toBe('field')
+    // feedback#reply 整条摘除（V36 给 reply_ciphertext/replied_at 落了点）：登记留着就是宣称
+    // "回复不入库"，而页面同屏还渲染着「回复时间」列——两者不可能同真。
+    expect(capabilityGap('POST /api/v2/admin/feedback#reply')).toBeUndefined()
+    // 业务 fact 侧只剩 state：RESOLVED/REJECTED 收敛到同一个 closeFeedback，结单原因不进入事实。
+    expect(capabilityGap('POST /api/v2/admin/feedback#state')?.kind).toBe('field')
   })
 })

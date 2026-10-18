@@ -3,82 +3,81 @@
     <el-card>
       <template #header>
         <div class="v2-risk-appeals__bar">
-          <span class="v2-risk-appeals__title">风险误判申诉</span>
+          <span class="v2-risk-appeals__title">{{ t('admin.v2.errand.riskAppeals.title') }}</span>
           <el-select v-model="statusFilter" class="v2-risk-appeals__select">
-            <el-option label="全部状态" value="" />
+            <el-option :label="t('admin.v2.common.allStates')" value="" />
             <el-option v-for="value in ERRAND_APPEAL_STATUS_DOMAIN" :key="value" :value="value"
                        :label="appealStatusText(value)" />
           </el-select>
-          <el-button :disabled="loading" @click="load">刷新</el-button>
+          <el-button :disabled="loading" @click="load">{{ t('admin.v2.common.refresh') }}</el-button>
         </div>
       </template>
 
       <p class="v2-risk-appeals__note">
-        对 HIGH/CRITICAL 风险标注的申诉通道（一单一申诉）。申诉裁决只记录结论，不改写风险等级——
-        风险改写仍走管理员 markRisk 审批通道；并发裁决由服务端单胜（CAS），败方 409。
-        列表为有界清单（≤200，非游标）。
+        {{ t('admin.v2.errand.riskAppeals.note') }}
       </p>
 
-      <el-table v-loading="loading" :data="rows" class="v2-risk-appeals__table" empty-text="没有符合条件的申诉">
-        <el-table-column label="订单 ID" min-width="150">
+      <el-table v-loading="loading" :data="rows" class="v2-risk-appeals__table"
+                :empty-text="t('admin.v2.errand.riskAppeals.empty')">
+        <el-table-column :label="t('admin.v2.errand.riskAppeals.colOrderId')" min-width="150">
           <template #default="{ row }">{{ asRow(row).orderId }}</template>
         </el-table-column>
-        <el-table-column label="申诉人" min-width="130">
+        <el-table-column :label="t('admin.v2.errand.riskAppeals.colAppealer')" min-width="130">
           <template #default="{ row }">{{ asRow(row).appealedBy }}</template>
         </el-table-column>
-        <el-table-column label="申诉理由" min-width="180" show-overflow-tooltip>
+        <el-table-column :label="t('admin.v2.errand.riskAppeals.colReason')" min-width="180" show-overflow-tooltip>
           <template #default="{ row }">{{ asRow(row).reason }}</template>
         </el-table-column>
-        <el-table-column label="状态" width="110">
+        <el-table-column :label="t('admin.v2.common.colState')" width="110">
           <template #default="{ row }">
             <el-tag :type="appealStatusTag(asRow(row).status)">{{ appealStatusText(asRow(row).status) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="裁决结论" min-width="170" show-overflow-tooltip>
+        <el-table-column :label="t('admin.v2.errand.riskAppeals.colResolution')" min-width="170" show-overflow-tooltip>
           <template #default="{ row }">{{ asRow(row).resolution ?? '—' }}</template>
         </el-table-column>
-        <el-table-column label="裁决人" min-width="120">
+        <el-table-column :label="t('admin.v2.errand.riskAppeals.colResolvedBy')" min-width="120">
           <template #default="{ row }">{{ asRow(row).resolvedBy ?? '—' }}</template>
         </el-table-column>
-        <el-table-column label="裁决时间" min-width="130">
+        <el-table-column :label="t('admin.v2.errand.riskAppeals.colResolvedAt')" min-width="130">
           <template #default="{ row }">{{ formatRfc3339(asRow(row).resolvedAt) || '—' }}</template>
         </el-table-column>
-        <el-table-column label="发起时间" min-width="130">
+        <el-table-column :label="t('admin.v2.common.colCreatedAt')" min-width="130">
           <template #default="{ row }">{{ formatRfc3339(asRow(row).createdAt) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="100" fixed="right">
+        <el-table-column :label="t('admin.v2.common.colActions')" width="100" fixed="right">
           <template #default="{ row }">
             <el-button size="small" type="primary"
                        :disabled="submitting || asRow(row).status !== 'PENDING'"
-                       @click="openResolve(asRow(row))">裁决</el-button>
+                       @click="openResolve(asRow(row))">{{ t('admin.v2.errand.riskAppeals.resolve') }}</el-button>
           </template>
         </el-table-column>
       </el-table>
     </el-card>
 
     <!-- 裁决对话框：verdict radio + 结论 textarea；结论 2~500 字（契约 ErrandRiskAppealResolveRequest） -->
-    <el-dialog v-model="resolveVisible" title="裁决风险误判申诉" width="560px" :close-on-click-modal="false">
+    <el-dialog v-model="resolveVisible" :title="t('admin.v2.errand.riskAppeals.resolveTitle')" width="560px" :close-on-click-modal="false">
       <p v-if="resolvingRow" class="v2-risk-appeals__fact">
-        订单 {{ resolvingRow.orderId }} · 申诉人 {{ resolvingRow.appealedBy }}
+        {{ t('admin.v2.errand.riskAppeals.fact', { orderId: resolvingRow.orderId, appealedBy: resolvingRow.appealedBy }) }}
       </p>
       <el-form label-width="100px">
-        <el-form-item label="裁决" required>
+        <el-form-item :label="t('admin.v2.errand.riskAppeals.labelVerdict')" required>
           <el-radio-group v-model="resolveVerdict">
-            <el-radio value="UPHELD">维持风险标注（UPHELD）</el-radio>
-            <el-radio value="OVERTURNED">误判翻案（OVERTURNED）</el-radio>
+            <el-radio value="UPHELD">{{ t('admin.v2.errand.riskAppeals.verdictUpheld') }}</el-radio>
+            <el-radio value="OVERTURNED">{{ t('admin.v2.errand.riskAppeals.verdictOverturned') }}</el-radio>
           </el-radio-group>
         </el-form-item>
-        <el-form-item label="裁决结论" required>
+        <el-form-item :label="t('admin.v2.errand.riskAppeals.labelConclusion')" required>
           <el-input v-model="resolveConclusion" type="textarea" :rows="3" maxlength="500" show-word-limit
-                    placeholder="2~500 字，写入操作审计" />
+                    :placeholder="t('admin.v2.errand.riskAppeals.conclusionPlaceholder')" />
         </el-form-item>
       </el-form>
       <p class="v2-risk-appeals__note">
-        翻案不自动改写风险等级（改写走 markRisk 审批通道）；同一申诉只有待裁决状态可裁定，并发提交服务端单胜。
+        {{ t('admin.v2.errand.riskAppeals.dialogNote') }}
       </p>
       <template #footer>
-        <el-button :disabled="submitting" @click="resolveVisible = false">取消</el-button>
-        <el-button type="primary" :loading="submitting" @click="confirmResolve">确认裁决</el-button>
+        <el-button :disabled="submitting" @click="resolveVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button type="primary" :loading="submitting" @click="confirmResolve">{{ t('admin.v2.errand.riskAppeals.confirmResolve') }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -95,8 +94,12 @@
  *    uphold=true 对应 UPHELD（维持风险标注），false 对应 OVERTURNED（误判翻案）；
  *    只有 PENDING 可裁决，并发裁决 CAS 单胜，败方 409（本页明说"已被他人裁决"并就地刷新）。
  *  - 裁决不改写风险等级：页面文案如实声明，不提供任何"改风险"的入口或暗示。
+ *
+ * i18n：模板文本/静态属性走 t()（admin.v2.errand.riskAppeals.* + admin.v2.common.*）；
+ * 脚本侧动态提示与域状态文案沿用中文约定。
  */
 import { onMounted, ref, shallowRef, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import {
   listErrandRiskAppeals,
@@ -111,6 +114,8 @@ import {
 } from '../shared/format'
 import { describeActionFailure, describeLoadFailure } from '../shared/errors'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+
+const { t } = useI18n()
 
 type Schemas = components['schemas']
 type AppealStatus = Schemas['ErrandRiskAppealStatus']

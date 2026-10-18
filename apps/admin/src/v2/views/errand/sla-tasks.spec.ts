@@ -26,6 +26,9 @@ vi.mock('element-plus', () => ({
   ElMessageBox: { prompt: (...args: unknown[]) => mockPrompt(...args) },
 }))
 
+// 页面模板文本已接 vue-i18n（admin.v2.errand.slaTasks.*）；按全仓惯例 mock 成恒等 t()
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
+
 const TASK_ID = '0198aaaa-7bbb-7ccc-8ddd-eeeeffff0001'
 const ORDER_ID = '0198aaaa-7bbb-7ccc-8ddd-eeeeffff0002'
 

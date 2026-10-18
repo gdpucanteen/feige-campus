@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "kind": "alert-delivery-proof",
+  "run_id": "20261012T210201Z",
+  "started_at": "2026-10-12T21:02:01.105Z",
+  "ended_at": "2026-10-12T21:02:02.092Z",
+  "classification": "BLOCKED_EXTERNAL_DEPENDENCY",
+  "verified": false,
+  "production_proof": false,
+  "local_sink": {
+    "kind": "container",
+    "name": "w7-alertbridge",
+    "production": false
+  },
+  "external_delivery": {
+    "classification": "BLOCKED_EXTERNAL_DEPENDENCY",
+    "verified": false,
+    "reason": "The proof uses a local sink and does not contact real IM/SMS/email endpoints."
+  },
+  "assertions": [],
+  "blockers": [
+    "Docker daemon unavailable: spawnSync docker EBUSY"
+  ]
+}

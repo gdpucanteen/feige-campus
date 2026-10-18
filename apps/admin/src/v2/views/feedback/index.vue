@@ -81,7 +81,6 @@
         {{ t('admin.v2.feedback.dialogTicket') }} {{ activeRow?.id }} · {{ feedbackCategoryText(activeRow?.category) }} ·
         {{ t('admin.v2.ratings.dialogCurrent') }} {{ feedbackStateText(activeRow?.state) }} · {{ t('admin.v2.feedback.dialogSubmittedAt') }} {{ formatRfc3339(activeRow?.createdAt) }}
       </p>
-      <el-alert class="v2-feedback__alert" type="warning" :closable="false" :title="REPLY_NOTICE" />
       <el-alert v-if="STATE_NOTICE" class="v2-feedback__alert" type="info" :closable="false" :title="STATE_NOTICE" />
       <el-form>
         <el-form-item :label="t('admin.v2.feedback.labelReply')">
@@ -102,9 +101,9 @@
  * V2 平行实现：用户反馈工单（Admin 端）。
  *
  * 两条服务端事实直接决定了本页的形状（出处登记在 shared/capability.ts）：
- *  - `reply` 文本当前**没有落点**（FeedbackTicket 无回复列），服务端只用它做非空校验，
- *    真正生效的是状态迁移。所以说明框保留（契约必填）但顶部放警示，并且绝不显示成
- *    "已回复用户"——那会让管理员以为用户收到了。
+ *  - `reply` 文本**有落点**（V36 给 feedback_ticket 补了 reply_ciphertext/replied_at，
+ *    受理与结单都会随动作把正文入库），所以本页照常回显「回复时间」列，也用普通说明框，
+ *    不摆"回复不落库"的警示——那会诱导管理员敷衍填写。
  *  - `state=RESOLVED` 与 `REJECTED` 在服务端收敛到同一个 `closeFeedback`，
  *    因此本页只提供一个「结单」动作，不做"已解决/已驳回"两个看起来不同的按钮。
  * 受理只对 OPEN 工单开放；结单对 OPEN 与 HANDLING 开放（服务端终审）。
@@ -131,7 +130,8 @@ type FeedbackState = Schemas['FeedbackReplyRequest']['state']
 
 const { t } = useI18n()
 
-const REPLY_NOTICE = capabilityNotice('POST /api/v2/admin/feedback#reply') ?? ''
+// V36 起 reply 有落点，`POST /api/v2/admin/feedback#reply` 那条能力登记整条摘除
+// （见 shared/capability.ts 的说明），所以这里不再有"回复不落库"的警示。
 const STATE_NOTICE = capabilityNotice('POST /api/v2/admin/feedback#state') ?? ''
 
 const stateFilter = ref<'' | Schemas['Feedback']['state']>('')
@@ -198,8 +198,10 @@ async function confirm(): Promise<void> {
   dialogVisible.value = false
   activeRow.value = null
   activeState.value = null
-  // 只说"状态已推进"：回复正文没有落点，说"已回复"就是假事实。
-  ElMessage.success(`工单状态已推进为 ${feedbackStateText(result.value.state)}（处置说明当前不落库）`)
+  // V36 起 reply 有落点（feedback_ticket.reply_ciphertext / replied_at），受理与结单都会把正文入库；
+  // 旧文案"（处置说明当前不落库）"已被实现推翻，且与同页的「回复时间」列自相矛盾（那列只在入库后才被填充），
+  // 会诱导管理员敷衍填写——2026-10-13 全维度审查时校正。
+  ElMessage.success(`工单状态已推进为 ${feedbackStateText(result.value.state)}，处置说明已保存`)
   await list.reload()
 }
 

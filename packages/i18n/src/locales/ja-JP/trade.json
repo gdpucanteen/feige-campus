@@ -22,6 +22,22 @@
     "putUp": "表示",
     "stateChangeConfirm": "商品を{action}しますか",
     "actionConfirm": "確認",
-    "@review": "needs-native-review"
+    "@review": "needs-native-review",
+    "membership": {
+      "activeTitle": "{plan}会員が有効です",
+      "validUntil": "有効期限 {date}",
+      "noActive": "現在有効な会員はありません",
+      "noActiveHint": "会員はより多くのオンライン商品枠と特典を提供します。期限切れでも商品は無断削除されません。",
+      "expiryTitle": "期限切れの影響プレビュー",
+      "expiryQuota": "期限切れ後の無料枠は {quota} 件、現在オンライン {online} 件",
+      "expiryKeepAll": "超過分の商品はすべて保持されます（新規公開は停止、無断削除はしません）。",
+      "expiryDelist": "期限切れ後、方針に従い古い順に {n} 件を取下げます（取引中の分は除く）。",
+      "creditTitle": "二手信用スコア",
+      "noEnoughData": "取引データがまだ不足",
+      "plansSection": "会員プラン",
+      "planMeta": "期間 {days} 日 · オンライン枠 +{bonus} 件",
+      "purchasing": "支払いを作成中…",
+      "buyNow": "今すぐ購入"
+    }
   }
 }

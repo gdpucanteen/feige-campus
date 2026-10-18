@@ -3,6 +3,9 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { createGlobalConfig } from '../../../test/mount-helper'
 import Review from './review.vue'
 
+// 页面模板文本已接 vue-i18n（admin.v2.secondhand.review.*）；按全仓惯例 mock 成恒等 t()
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
+
 vi.mock('element-plus', async (importOriginal) => {
   const mod = await importOriginal<typeof import('element-plus')>()
   return { ...mod, ElMessageBox: { alert: vi.fn(), confirm: vi.fn(), prompt: vi.fn() } }

@@ -1,0 +1,69 @@
+{
+  "generatedAt": "2026-10-12T21:02:02.570Z",
+  "repository": "feige-campus-v2",
+  "evidenceDir": "c:\\Users\\Admin\\WorkBuddy\\Worktrees\\feige-campus\\codex-lowcode-platform-foundation-9b47695b\\audit-evidence\\closure\\2026-10-12T210157945Z",
+  "status": "FAIL",
+  "classification": "FAILED",
+  "verified": false,
+  "production_proof": false,
+  "exitCode": 1,
+  "failures": [
+    "strict-config",
+    "contract-sync"
+  ],
+  "blockers": [
+    "alert-delivery",
+    "payment-sandbox",
+    "recovery-drill",
+    "product-acceptance"
+  ],
+  "results": [
+    {
+      "name": "strict-config",
+      "status": "FAIL",
+      "exitCode": 1,
+      "evidenceDir": "c:\\Users\\Admin\\WorkBuddy\\Worktrees\\feige-campus\\codex-lowcode-platform-foundation-9b47695b\\audit-evidence\\closure\\2026-10-12T210157945Z\\strict-config",
+      "detail": "PEM, WECHAT_PLATFORM_CERT_PEM, PAYMENT_CALLBACK_URL, PAYMENT_CALLBACK_REFUND_URL, TRUSTED_PROXY_PREFIXES, GRAFANA_ADMIN_PASSWORD, OBJECT_STORAGE_URI, OBJECT_STORAGE_ACCESS_KEY, OBJECT_STORAGE_SECRET_KEY\n[INFO] 微信登录渠道 :: 未注入 FEIGE_V2_IDENTITY_WECHAT_APP_ID/APP_SECRET ⇒ 小程序微信登录不可用（应用侧 503 fail-closed），H5 账密登录不受影响\n[SKIP] docker compose config -q :: 本机无 docker CLI 或被 -SkipDocker 关闭，改用静态检查\n[PASS] compose 文本可用性 :: 30676 字符参与检查\n[PASS] compose 服务 backend :: 已声明\n[PASS] compose 服务 nginx :: 已声明\n[PASS] compose 服务 mysql :: 已声明\n[PASS] compose 服务 redis :: 已声明\n[PASS] compose 服务 rabbitmq :: 已声明\n[PASS] compose 服务 prometheus :: 已声明\n[PASS] compose 服务 grafana :: 已声明\n[PASS] compose 服务 cadvisor :: 已声明\n[PASS] compose 服务 node-exporter :: 已声明\n[PASS] compose 服务 backup :: 已声明\n[PASS] compose backend 健康检查 :: healthcheck 已配置\n[PASS] compose backend 资源限制 :: deploy.resources.limits 已配置\n[PASS] compose mysql 健康检查 :: healthcheck 已配置\n[PASS] compose mysql 资源限制 :: deploy.resources.limits 已配置\n[PASS] compose redis 健康检查 :: healthcheck 已配置\n[PASS] compose redis 资源限制 :: deploy.resources.limits 已配置\n[PASS] compose rabbitmq 健康检查 :: healthcheck 已配置\n[PASS] compose rabbitmq 资源限制 :: deploy.resources.limits 已配置\n[PASS] compose nginx 健康检查 :: healthcheck 已配置\n[PASS] compose nginx 资源限制 :: deploy.resources.limits 已配置\n[PASS] compose 日志滚动 :: json-file max-size/max-file 已配置\n[PASS] compose 备份卷 :: v2_backup 卷已声明\n[PASS] RabbitMQ quorum :: 队列声明含 x-queue-type=quorum\n[SKIP] kubectl kustomize :: 本机无 kubectl 或被 -SkipKubectl 关闭，改用静态检查\n[PASS] k8s Deployment :: 已渲染\n[PASS] k8s Service :: 已渲染\n[PASS] k8s Ingress :: 已渲染\n[PASS] k8s HorizontalPodAutoscaler :: 已渲染\n[PASS] k8s PodDisruptionBudget :: 已渲染\n[PASS] k8s ConfigMap :: 已渲染\n[PASS] k8s NetworkPolicy :: 已渲染\n[PASS] k8s ServiceMonitor :: 已渲染\n[PASS] k8s Namespace :: 已渲染\n[PASS] k8s 副本数 :: 最小 replicas=4 >= 期望 4\n[PASS] k8s 探针/端点 /actuator/health/liveness :: 清单已引用（只证明引用；谁在服务它见第 6 节）\n[PASS] k8s 探针/端点 /actuator/health/readiness :: 清单已引用（只证明引用；谁在服务它见第 6 节）\n[PASS] k8s 探针/端点 /api/v2/health/ready :: 清单已引用（只证明引用；谁在服务它见第 6 节）\n[PASS] k8s Pod 安全上下文 :: non-root + 只读根文件系统\n[PASS] k8s 资源约束 :: requests/limits 均已声明\n[PASS] k8s 镜像 tag :: 镜像已钉版本\n[PASS] k8s 渲染产物不含凭据值 :: 凭据只经集群内 Secret 注入\n[FAIL] k8s 非敏感占位待替换 :: 1 处生产占位符（TRUSTED_PROXY_PREFIXES / REPLACE_ME_* / Secret-KMS 路径等）必须在部署前替换\n[FAIL] 生产可信代理范围 :: TRUSTED_PROXY_PREFIXES 缺失或仍为占位符\n[INFO] 生产支付回调 CIDR :: 清单里没有 PAYMENT_CALLBACK_IP_WHITELIST（正确：V2 后端不读它）；源 IP 限制须在 nginx callback-ip.inc 或 ingress 白名单注解上落地，本脚本无法从部署清单验证，须单独取证\n[PASS] k8s 凭据注入方式 :: 未发现明文 env 字面量\n[PASS] Secret 模板非明文 :: 所有 stringData 均为占位符\n[PASS] Secret 模板未纳入 resources :: 不会被 apply -k 误覆盖\n[PASS] 队列契约 :: EventKind 的 8 个 category 在 definitions.json 中均有 quorum 队列\n[PASS] 无旧运行环境残留 :: 扫描 39 个清单文件，未命中 7 个禁用标记\n[PASS] V2 路由清点 :: 59 个 @RestController / 230 条方法级映射（分母）\n[PASS] 切换判据端点 /api/v2/auth/login :: Java 侧有映射且匿名可达\n[PASS] 切换判据端点 /api/v2/health/migrations :: Java 侧有映射且匿名可达\n[PASS] 切换判据端点 /api/v2/health/ready :: Java 侧有映射且匿名可达\n[PASS] 写探测路径保持无映射 :: 404/503 二值判据成立\n[PASS] 停写闸门链条完整性 :: /etc/feige/v2/gate/enabled <- enabled，消费点 server-v2\\feige-bootstrap\\src\\main\\resources\\application.yml\n[PASS] 写探测携带客户端版本头 :: 探测可越过版本闸门到达停写判定\n[PASS] readiness 分组覆盖面 :: 分组含 4 项：readinessState/db/redis/rabbit\n\n==========================================\n  PASS  57\n  FAIL  3\n  INFO  2\n  SKIP  2\n==========================================\n结论：FAIL —— 存在未通过项，禁止进入切换窗口。\n  - 生产环境变量注入: 缺失或仍为占位符: MYSQL_ROOT_PASSWORD, FEIGE_APP_PASSWORD, REDIS_PASSWORD, RABBITMQ_PASSWORD, JWT_ACCESS_SECRET, JWT_REFRESH_SECRET, PHONE_HMAC_SECRET, RSA_PRIVATE_KEY, SCHOOL_ENCRYPT_AES_KEY, WECHAT_APP_ID, WECHAT_MCH_ID, WECHAT_API_V3_KEY, WECHAT_MCH_SERIAL_NO, TIANQUE_MERCHANT_KEY, WECHAT_MERCHANT_PRIVATE_KEY_PEM, WECHAT_PLATFORM_CERT_PEM, PAYMENT_CALLBACK_URL, PAYMENT_CALLBACK_REFUND_URL, TRUSTED_PROXY_PREFIXES, GRAFANA_ADMIN_PASSWORD, OBJECT_STORAGE_URI, OBJECT_STORAGE_ACCESS_KEY, OBJECT_STORAGE_SECRET_KEY\n  - k8s 非敏感占位待替换: 1 处生产占位符（TRUSTED_PROXY_PREFIXES / REPLACE_ME_* / Secret-KMS 路径等）必须在部署前替换\n  - 生产可信代理范围: TRUSTED_PROXY_PREFIXES 缺失或仍为占位符"
+    },
+    {
+      "name": "contract-sync",
+      "status": "FAIL",
+      "exitCode": 1,
+      "evidenceDir": "c:\\Users\\Admin\\WorkBuddy\\Worktrees\\feige-campus\\codex-lowcode-platform-foundation-9b47695b\\audit-evidence\\closure\\2026-10-12T210157945Z\\contract-sync",
+      "detail": "[check-contract-sync] 异常：Error: 无法解析 YAML：请先在仓库根执行 pnpm install（yaml 由 packages/api-contract 提供）\n    at loadContract (file:///c:/Users/Admin/WorkBuddy/Worktrees/feige-campus/codex-lowcode-platform-foundation-9b47695b/scripts/v2/check-contract-sync.mjs:221:11)\n    at main (file:///c:/Users/Admin/WorkBuddy/Worktrees/feige-campus/codex-lowcode-platform-foundation-9b47695b/scripts/v2/check-contract-sync.mjs:2676:37)\n    at file:///c:/Users/Admin/WorkBuddy/Worktrees/feige-campus/codex-lowcode-platform-foundation-9b47695b/scripts/v2/check-contract-sync.mjs:4753:6\n    at ModuleJob.run (node:internal/modules/esm/module_job:343:25)\n    at async onImport.tracePromise.__proto__ (node:internal/modules/esm/loader:665:26)\n    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:117:5)"
+    },
+    {
+      "name": "metric-emission",
+      "status": "PASS",
+      "exitCode": 0,
+      "evidenceDir": "c:\\Users\\Admin\\WorkBuddy\\Worktrees\\feige-campus\\codex-lowcode-platform-foundation-9b47695b\\audit-evidence\\closure\\2026-10-12T210157945Z\\metric-emission",
+      "detail": "消费面点名 57 个 · 发射面 35 个名字（831 个 src/main java 里有 11 个碰 Micrometer） · 基线登记 31 个已知缺口 · 现读缺口 22 个\n通过：缺口与基线逐名一致（22 个），告警/看板/发布门禁没有清单外的空白指标；36 条告警规则逐条核过，引用缺口的都已标 # INERT；看板 9 面板 / 15 条查询引用的数据源 uid 全部显式声明（feige-v2-prometheus）；0/9 个面板引用空白指标，description 已逐个点名；R10 发布门禁 6 行的 Max 都能在告警表达式里找到同一个数；R11 处置表点的 36 个告警名全部存在于规则文件，36 条规则也都在表里（含 k8s 副本的共用映射）；R12 36 条规则各自的 runbook 指针路径、锚点、落点逐条走通；R13 alertmanager 的 2 个接收器引用、1 个 alertname 匹配器、2 个 severity 值全部落在规则面上；R14 §5 的 4/4 条编号读数全部读进且都落在编号行上、与看板 4 个带档位的面板逐档相等，标题里的比较号也一并核过（红档与规则常数同一口径，0 条无规则指标只提示）\n　R8 接线：18 个 compose 服务 ↔ 7 条抓取/告警目标（主机名与端口逐条对上）· 1 条 rule_files glob 有挂载且有非空文件 · 1 个 provider path 挂上且有看板 · 1 个数据源 url 指向真服务"
+    },
+    {
+      "name": "alert-delivery",
+      "status": "BLOCKED_EXTERNAL",
+      "exitCode": 2,
+      "evidenceDir": "c:\\Users\\Admin\\WorkBuddy\\Worktrees\\feige-campus\\codex-lowcode-platform-foundation-9b47695b\\audit-evidence\\closure\\2026-10-12T210157945Z\\alert-delivery",
+      "detail": "BLOCKED_EXTERNAL_DEPENDENCY: Docker daemon unavailable (spawnSync docker EBUSY)"
+    },
+    {
+      "name": "payment-sandbox",
+      "status": "BLOCKED_EXTERNAL",
+      "evidenceDir": "c:\\Users\\Admin\\WorkBuddy\\Worktrees\\feige-campus\\codex-lowcode-platform-foundation-9b47695b\\audit-evidence\\closure\\2026-10-12T210157945Z\\payment-sandbox",
+      "detail": "missing environment: V2_PAYMENT_BASE_URL"
+    },
+    {
+      "name": "recovery-drill",
+      "status": "BLOCKED_EXTERNAL",
+      "exitCode": 2,
+      "evidenceDir": "c:\\Users\\Admin\\WorkBuddy\\Worktrees\\feige-campus\\codex-lowcode-platform-foundation-9b47695b\\audit-evidence\\closure\\2026-10-12T210157945Z\\recovery-drill",
+      "detail": "\u001b[33m! docker version 退出码 null: \u001b[0m\n\u001b[31m环境不满足：docker 守护进程不可用（）。演练必须起真容器，不能用替身。\u001b[0m\n\u001b[31mBLOCKED_EXTERNAL_DEPENDENCY: docker daemon unavailable\u001b[0m\n\n\u001b[33m外部依赖阻断，未完成演练\u001b[0m —— 演练退出码 2"
+    },
+    {
+      "name": "product-acceptance",
+      "status": "BLOCKED_EXTERNAL",
+      "evidenceDir": "c:\\Users\\Admin\\WorkBuddy\\Worktrees\\feige-campus\\codex-lowcode-platform-foundation-9b47695b\\audit-evidence\\closure\\2026-10-12T210157945Z\\product-acceptance",
+      "detail": "missing environment: V2_BASE_URL"
+    }
+  ]
+}

@@ -49,12 +49,6 @@
               />
             </el-select>
           </el-form-item>
-          <el-form-item :label="t('admin.v2.accessPolicy.labelAnonymousPublish')">
-            <el-switch v-model="form.anonymousPublishAllowed" :disabled="saving" />
-          </el-form-item>
-          <el-form-item :label="t('admin.v2.accessPolicy.labelExternalViewer')">
-            <el-switch v-model="form.externalViewerAllowed" :disabled="saving" />
-          </el-form-item>
           <el-form-item :label="t('admin.v2.accessPolicy.labelVerificationGate')">
             <!-- 只读事实：studentVerificationEnabled 不在更新请求里（开关归属认证模块），本页只展示服务端下发的值 -->
             <el-tag :type="policy.studentVerificationEnabled === true ? 'success' : 'info'">
@@ -112,15 +106,11 @@ const policy = ref<SchoolAccessPolicy | null>(null)
 const defaultTenantId = ref('')
 const defaultTenantName = ref('')
 
-/** 表单快照：mode + 两个可选布尔。expectedVersion 永远来自**已加载行**，不接受手填。 */
+/** 表单快照：只有 mode 一格可改。expectedVersion 永远来自**已加载行**，不接受手填。 */
 const form = ref<{
   mode: AccessPolicyMode
-  anonymousPublishAllowed: boolean
-  externalViewerAllowed: boolean
 }>({
   mode: 'OFF',
-  anonymousPublishAllowed: false,
-  externalViewerAllowed: false,
 })
 
 function modeText(mode: AccessPolicyMode): string {
@@ -131,8 +121,6 @@ function applyPolicy(loaded: SchoolAccessPolicy): void {
   policy.value = loaded
   form.value = {
     mode: loaded.mode,
-    anonymousPublishAllowed: loaded.anonymousPublishAllowed ?? false,
-    externalViewerAllowed: loaded.externalViewerAllowed ?? false,
   }
 }
 
@@ -167,8 +155,6 @@ async function save(): Promise<void> {
   try {
     const body: Schemas['SchoolAccessPolicyUpdateRequest'] = {
       mode: form.value.mode,
-      anonymousPublishAllowed: form.value.anonymousPublishAllowed,
-      externalViewerAllowed: form.value.externalViewerAllowed,
       expectedVersion: loaded.policyVersion,
     }
     const saved = await updateAccessPolicy(tenantId, body)

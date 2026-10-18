@@ -12,6 +12,8 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     globals: true,
+    // 全局 mock vue-i18n 为恒等 t()（页面模板文本已 i18n 化；详见 vitest.setup.ts）
+    setupFiles: ['./vitest.setup.ts'],
     // Keep mocks isolated between tests, matching the admin test environment.
     clearMocks: true,
     // 契约时间是带时区的 date-time，页面渲染换算到用户本地时区（formatDateTime 的既定语义）。

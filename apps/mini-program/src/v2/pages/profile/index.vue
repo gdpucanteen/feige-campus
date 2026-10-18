@@ -151,6 +151,13 @@
           <text class="feige-cell__label">提交反馈</text>
           <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
         </view>
+        <!-- 语言切换（P3 §5.3.1）：当前语言显示在右侧，点击弹原生 action sheet 选择 -->
+        <view class="feige-cell" @tap="pickLanguage">
+          <view class="feige-i feige-i-gear-gray v2-profile__menu-glyph" />
+          <text class="feige-cell__label">{{ t('user.language') }}</text>
+          <text class="v2-profile__lang-value">{{ currentLangLabel }}</text>
+          <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
+        </view>
         <view class="feige-cell" @tap="goSettings">
           <view class="feige-i feige-i-gear-gray v2-profile__menu-glyph" />
           <text class="feige-cell__label">设置</text>
@@ -176,7 +183,14 @@ import { useFontScale } from '../../shared/theme'
  * 钱包 404（未开户）与认证 404（未提交）都是合法业务状态，不渲染为错误。
  */
 import { computed, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import Taro, { useDidShow } from '@tarojs/taro'
+import {
+  changeLocale,
+  getCurrentLocale,
+  getCurrentLocaleLabel,
+  supportedLocales,
+} from '@feige/i18n'
 import { V2ApiError } from '../../services/api/client'
 import { listFavoriteFolders, listFollows } from '../../services/api/content'
 import { getWallet, listPayments, type PaymentOrder, type WalletAccount } from '../../services/api/money'
@@ -188,6 +202,24 @@ import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
+
+// 语言切换（P3 §5.3.1）：标签取 i18n 实例当前语言；切换后 setStoredLocale + 全模块加载，
+// 下一次冷启动即按新语言渲染（当前已挂载页面由 vue-i18n 响应式就地刷新）。
+const { t } = useI18n()
+const currentLangLabel = ref(getCurrentLocaleLabel())
+
+async function pickLanguage(): Promise<void> {
+  try {
+    const picked = await Taro.showActionSheet({ itemList: supportedLocales.map((l) => l.label) })
+    const target = supportedLocales[picked.tapIndex]
+    if (!target || target.value === getCurrentLocale()) return
+    await changeLocale(target.value)
+    currentLangLabel.value = getCurrentLocaleLabel()
+    Taro.showToast({ title: t('user.languageSwitched', { lang: target.label }), icon: 'none' })
+  } catch {
+    // 用户取消（showActionSheet reject）：不做任何变更
+  }
+}
 
 const BIZ_LABELS: Record<string, string> = {
   WALLET_TOP_UP: '充值',
@@ -339,8 +371,8 @@ async function loadTradeStats(): Promise<void> {
   if (fav.status === 'fulfilled') {
     favoriteCount.value = fav.value.items.reduce((sum, folder) => sum + (folder.itemCount ?? 0), 0)
   }
-  if (following.status === 'fulfilled') followingCount.value = following.value.items.length
-  if (followers.status === 'fulfilled') followersCount.value = followers.value.items.length
+  if (following.status === 'fulfilled') followingCount.value = following.value.total ?? null
+  if (followers.status === 'fulfilled') followersCount.value = followers.value.total ?? null
 }
 
 function goFollows(relation: 'FOLLOWING' | 'FOLLOWERS'): void {
@@ -487,4 +519,10 @@ useDidShow(() => {
   .feige-cell { padding: 26rpx 26rpx; }
   .feige-cell__arrow { width: 26rpx; height: 26rpx; }
 }
+.v2-profile__lang-value {
+  flex: none;
+  color: var(--feige-text-secondary, #909399);
+  font-size: calc(26rpx * var(--feige-font-scale, 1));
+}
+
 </style>

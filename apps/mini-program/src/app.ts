@@ -1,6 +1,7 @@
 import { createApp } from 'vue'
 import Taro from '@tarojs/taro'
 import './app.scss'
+import i18n, { initLocaleModules } from '@feige/i18n'
 import { initFontScale, initTheme } from './v2/shared/theme'
 import { recordCrash } from './v2/shared/crash-buffer'
 import { apiClient } from './v2/services/api/client'
@@ -36,6 +37,14 @@ const app = createApp({
   onShow() {
     // 官方模板形态要求根组件带 onShow 钩子位；应用级 onShow 逻辑由下方 Taro 全局事件承担。
   },
+})
+
+// i18n：挂到应用实例（页面 script setup 里用 useI18n() 取 t）。语言偏好读取是双通道的
+// （H5 走 localStorage、weapp 走 Taro.getStorageSync('lang')，缺省 zh-CN，见 @feige/i18n）。
+// 模块按当前语言异步加载（common 已内联，errand/trade/... 按需 merge）；失败回退 zh-CN 文案。
+app.use(i18n)
+void initLocaleModules().catch(() => {
+  recordCrash('i18n.initLocaleModules', '语言模块加载失败，回退内置文案')
 })
 
 app.config.errorHandler = (error: unknown) => {

@@ -60,6 +60,17 @@
     "category": "分類",
     "editPlate": "編輯板塊",
     "enterPlateName": "請輸入板塊名稱",
-    "deletePlateConfirm": "確定要刪除板塊"
+    "deletePlateConfirm": "確定要刪除板塊",
+    "topics": {
+      "title": "話題",
+      "loading": "正在載入話題…",
+      "empty": "還沒有話題",
+      "emptyCopy": "話題由學校營運建立，稍後再來看看。",
+      "contentCount": "{n} 則內容",
+      "loadingMore": "正在載入更多…",
+      "tapRetry": "點擊重試",
+      "loadMore": "載入更多",
+      "noMore": "已經到底了"
+    }
   }
 }

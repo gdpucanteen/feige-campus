@@ -3,6 +3,9 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { createGlobalConfig } from '../../../test/mount-helper'
 import Settings from './settings.vue'
 
+// 页面模板文本已接 vue-i18n（admin.v2.secondhand.settings.*）；按全仓惯例 mock 成恒等 t()
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
+
 vi.mock('element-plus', async (importOriginal) => {
   const mod = await importOriginal<typeof import('element-plus')>()
   return { ...mod, ElMessageBox: { alert: vi.fn(), confirm: vi.fn() } }
@@ -61,9 +64,10 @@ describe('二手闲置全局设置（V2）', () => {
   it('IM 留存策略固定为 90 天自动销毁且不允许通过表单改写', async () => {
     const wrapper = await mountPage()
     expect(wrapper.find('.v2-sh-settings__im-policy').exists()).toBe(true)
-    expect(wrapper.find('.v2-sh-settings__im-policy').text()).toContain('90')
-    expect(wrapper.find('.v2-sh-settings__im-policy').text()).toContain('自动销毁')
-    expect(wrapper.find('.v2-sh-settings__im-policy').text()).toContain('不支持导出')
+    // 模板文本已本地化（t() 恒等 mock 回键名），断言按键名钉住三枚固定策略标签
+    expect(wrapper.find('.v2-sh-settings__im-policy').text()).toContain('admin.v2.secondhand.settings.imRetain')
+    expect(wrapper.find('.v2-sh-settings__im-policy').text()).toContain('admin.v2.secondhand.settings.imAutoDestroy')
+    expect(wrapper.find('.v2-sh-settings__im-policy').text()).toContain('admin.v2.secondhand.settings.imNoExport')
 
     wrapper.vm.form.retentionDays = 30
     wrapper.vm.form.destroyEnabled = false

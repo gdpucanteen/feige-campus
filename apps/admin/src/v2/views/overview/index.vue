@@ -12,10 +12,10 @@
           class="v2-overview__presets"
           :disabled="statsPhase === 'loading'"
         >
-          <el-radio-button value="today">今天</el-radio-button>
-          <el-radio-button value="yesterday">昨天</el-radio-button>
-          <el-radio-button value="last7">近7天</el-radio-button>
-          <el-radio-button value="last30">近30天</el-radio-button>
+          <el-radio-button value="today">{{ t('admin.v2.overview.presetToday') }}</el-radio-button>
+          <el-radio-button value="yesterday">{{ t('admin.v2.overview.presetYesterday') }}</el-radio-button>
+          <el-radio-button value="last7">{{ t('admin.v2.overview.presetLast7') }}</el-radio-button>
+          <el-radio-button value="last30">{{ t('admin.v2.overview.presetLast30') }}</el-radio-button>
         </el-radio-group>
         <el-date-picker
           v-model="customRange"
@@ -23,8 +23,8 @@
           class="v2-overview__custom"
           value-format="YYYY-MM-DD"
           range-separator="~"
-          start-placeholder="自定义开始"
-          end-placeholder="自定义结束"
+          :start-placeholder="t('admin.v2.overview.customStart')"
+          :end-placeholder="t('admin.v2.overview.customEnd')"
           :clearable="true"
           :disabled="statsPhase === 'loading'"
         />
@@ -39,7 +39,7 @@
 
     <!-- 核心指标：与数据看板同一服务端事实（GET /admin/stats/overview），换的是呈现 -->
     <section class="v2-overview__section">
-      <h3 class="v2-overview__section-title">核心指标（{{ windowLabel }}）</h3>
+      <h3 class="v2-overview__section-title">{{ t('admin.v2.overview.coreMetrics', { window: windowLabel }) }}</h3>
       <div
         v-if="statsPhase === 'loading'"
         class="v2-overview__phase"
@@ -84,13 +84,13 @@
           <span
             v-if="overview?.from"
             class="v2-overview__meta-text"
-          >统计窗起点 {{ formatRfc3339(overview.from) }}（终点不含）</span>
+          >{{ t('admin.v2.overview.windowFromNote', { at: formatRfc3339(overview.from) }) }}</span>
         </p>
 
         <!-- 按天明细：契约约定窗口内没发生事实的日期由前端补 0（超过 92 天的窗口只展示服务端下发的日期） -->
         <div class="v2-overview__series-head">
-          <span class="v2-overview__series-title">按天明细</span>
-          <span class="v2-overview__note">按 UTC 自然日聚合；窗口内没有事实的日期补 0。</span>
+          <span class="v2-overview__series-title">{{ t('admin.v2.overview.seriesTitle') }}</span>
+          <span class="v2-overview__note">{{ t('admin.v2.overview.seriesNote') }}</span>
         </div>
         <el-table
           v-if="seriesRows.length > 0"
@@ -100,32 +100,32 @@
         >
           <el-table-column
             prop="date"
-            label="日期（UTC）"
+            :label="t('admin.v2.overview.colDateUtc')"
             min-width="110"
           />
           <el-table-column
             prop="newContentCount"
-            label="新内容"
+            :label="t('admin.v2.overview.colNewContent')"
             min-width="80"
           />
           <el-table-column
             prop="newVerificationCount"
-            label="新认证"
+            :label="t('admin.v2.overview.colNewVerification')"
             min-width="80"
           />
           <el-table-column
             prop="newSessionCount"
-            label="新会话"
+            :label="t('admin.v2.overview.colNewSession')"
             min-width="80"
           />
           <el-table-column
             prop="orderCount"
-            label="订单"
+            :label="t('admin.v2.overview.colOrderCount')"
             min-width="70"
           />
           <el-table-column
             prop="gmvText"
-            label="成交额"
+            :label="t('admin.v2.overview.colGmv')"
             min-width="100"
           />
         </el-table>
@@ -133,7 +133,7 @@
           v-else
           class="v2-overview__note"
         >
-          服务端未下发按天序列（series）
+          {{ t('admin.v2.overview.seriesAbsent') }}
         </p>
       </template>
     </section>
@@ -141,8 +141,8 @@
     <!-- 待办存量：计数来自 GET /admin/stats/overview 的 queues（V69），存量口径、不随上方时间窗变化 -->
     <section class="v2-overview__section">
       <div class="v2-overview__section-head">
-        <h3 class="v2-overview__section-title">待办存量</h3>
-        <span class="v2-overview__note">各队列当前积压计数（不看时间窗）；点击卡片直达对应队列。</span>
+        <h3 class="v2-overview__section-title">{{ t('admin.v2.overview.queueStockTitle') }}</h3>
+        <span class="v2-overview__note">{{ t('admin.v2.overview.queueStockNote') }}</span>
       </div>
       <div class="v2-overview__queue-counts">
         <button
@@ -167,7 +167,7 @@
         v-if="statsPhase === 'success' && overview && !overview.queues"
         class="v2-overview__note"
       >
-        服务端未下发队列存量计数（queues），上方计数显示为 —
+        {{ t('admin.v2.overview.queuesAbsent') }}
       </p>
     </section>
 
@@ -356,13 +356,6 @@ const DAY_MS = 86_400_000
 /** 时间窗预设：统一落成显式 from/to（契约：成对给出时优先于 rangeDays）。 */
 type WindowPreset = 'today' | 'yesterday' | 'last7' | 'last30'
 
-const WINDOW_PRESET_TEXT: Record<WindowPreset, string> = {
-  today: '今天',
-  yesterday: '昨天',
-  last7: '近7天',
-  last30: '近30天',
-}
-
 type Phase = 'loading' | 'error' | 'success'
 
 interface QueueItemView {
@@ -503,7 +496,11 @@ const statsWindow = computed<StatsWindow | null>(() => {
 const windowLabel = computed(() => {
   const custom = customRange.value
   if (custom && custom[0] && custom[1]) return `${custom[0]} ~ ${custom[1]}`
-  return preset.value ? WINDOW_PRESET_TEXT[preset.value] : `近${rangeDays.value}天`
+  if (!preset.value) return t('admin.v2.overview.windowNearDays', { n: rangeDays.value })
+  return preset.value === 'today' ? t('admin.v2.overview.presetToday')
+    : preset.value === 'yesterday' ? t('admin.v2.overview.presetYesterday')
+    : preset.value === 'last7' ? t('admin.v2.overview.presetLast7')
+    : t('admin.v2.overview.presetLast30')
 })
 
 /** rangeDays 仅作为 from/to 不可用时的内部回退参数；跟随所选窗口同步，契约上限 366。 */

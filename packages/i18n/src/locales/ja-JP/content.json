@@ -61,6 +61,17 @@
     "editPlate": "掲示板を編集",
     "enterPlateName": "掲示板名を入力",
     "deletePlateConfirm": "掲示板を削除",
-    "@review": "needs-native-review"
+    "@review": "needs-native-review",
+    "topics": {
+      "title": "話題",
+      "loading": "話題を読み込み中…",
+      "empty": "話題はまだありません",
+      "emptyCopy": "話題は学校運営が作成します。後でもう一度ご確認ください。",
+      "contentCount": "{n} 件のコンテンツ",
+      "loadingMore": "さらに読み込み中…",
+      "tapRetry": "タップで再試行",
+      "loadMore": "さらに読み込む",
+      "noMore": "最後まで表示しました"
+    }
   }
 }

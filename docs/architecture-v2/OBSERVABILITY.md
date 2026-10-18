@@ -111,6 +111,7 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 |---|---|---|---|
 | `feige_v2_secondhand_listing_publish_total` | Counter | `outcome`(ok/not_certified/quota_exceeded) | 发布结果：认证阻断率（not_certified 占比）与额度拦截率（quota_exceeded 占比）的直接口径；执行文档 §5 观测项。告警 `V2SecondhandPublishBlockedRate`（拒绝占比 >50% 持续 15m，warning，不关写入口） |
 | `feige_v2_secondhand_quota_guard_delist_total` | Counter | — | 到期超额处理（DELIST_OLDEST 策略）自动下架件数；>0 即策略已启用且发生回落处理，配合卖家通知（§8.8 不静默删除）。告警 `V2SecondhandQuotaGuardDelisted`（24h 内 >0，warning，不关写入口——下架本身已带卖家通知） |
+| `feige_v2_secondhand_quota_guard_failure_total` | Counter | — | 到期超额守卫**执行失败**次数（守卫 worker 处理超时/异常而未能完成下架判定）。与 delist 指标配对：delist 记"做了多少"，本指标记"漏做了多少"，只有两者都在册才能区分"没有超期商品"与"守卫本身挂了"。告警 `V2SecondhandQuotaGuardFailure`（24h 内 >0，warning，不关写入口——失败不改账，但需人工确认守卫健康） |
 | `feige_v2_secondhand_profile_access_total` | Counter | — | 管理员查看二手 360° 档案次数（查看即审计的观测面，与 `secondhand_user_profile_access` 审计表同源不同档：本指标是速率视图，表是明细） |
 
 ### 3.4 实时与外部依赖
@@ -183,6 +184,7 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 | V2ContentVisibilityDeniedRate | 命中率 > 5% for 10m | warning | 否 | 隐私（观察） | 策略发布或缓存未失效的正常波动区间，超界需人工确认 |
 | V2SecondhandPublishBlockedRate | 拒绝占比 > 50% for 15m | warning | 否 | 二手发布可用性(观察) | 认证阻断或额度拦截大面积发生;先查设置中心额度配置与认证服务状态 |
 | V2SecondhandQuotaGuardDelisted | 24h 内 >0 | warning | 否 | 二手到期治理(观察) | 到期超额策略已执行下架;核对卖家通知送达与 §8.8 策略预期 |
+| V2SecondhandQuotaGuardFailure | 24h 内 >0 | warning | 否 | 二手到期治理(观察) | 到期超额守卫执行失败——守卫 worker 处理超时/异常而未能完成下架判定;失败不改账所以不关写入口,但要人工确认守卫健康(与 delist 配对区分"没有超期商品"与"守卫挂了");先查 worker 日志与队列积压 |
 | V2CursorDecodeFailure | > 1/s for 5m | warning | 否 | 可用性 | 前端强更/跨租户游标的早期信号 |
 | V2WsDeliveryLatencyHigh | p99 > 2s for 10m | warning | 否 | 普通内容 RTO 120min | 私信延迟可降级为通知中心补投 |
 | V2WsOnlineDrop | 10 分钟环比跌幅 > 60% | critical | 否 | 可用性 P0 链路 | 路由表/广播故障，需立刻查 Redis 与副本 |
@@ -225,7 +227,7 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 
 ### 4.1 新增告警逐条处置
 
-以下五条告警必须按名称在值班记录中建单，不能只依赖指标名称猜测处置：
+以下告警必须按名称在值班记录中建单，不能只依赖指标名称猜测处置：
 
 * `V2RestoreDrillMetricMissing`：确认恢复演练是否实际执行、是否为非 DryRun、Pushgateway 地址与认证是否配置；补齐一次 PASS 证据后再关闭告警。
 * `V2AdapterCircuitOpen`：按 `component`/`operation` 定位熔断实例，先观察 5 分钟窗口是否自动恢复；持续打开时启用对应降级开关并记录供应商状态。
@@ -233,6 +235,7 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 * `V2AdapterFailureRatioHigh`：核对全部 outcome 的分母是否稳定，排除低流量假象后按组件执行失败率处置，不得把单次重试当作成功。
 * `V2AdapterLatencyHigh`：检查适配器 `_sum/_count` 平均时延、供应商限流与线程池占用，必要时收紧超时或切换降级路径。
 * `V2ContentReviewSlaBreached`：先看管理端运营概况的"已超时"数（与本告警同一 SQL 口径），点进队列逐条处置——条目可深链直达该帖正文；处置完这条 Gauge 会在下一轮刷新（15s 级）自己归零。若读数长期不减而队列是空的，先查 `feige-bootstrap` 的"人审超时探针失败"ERROR 日志：那说明 Gauge 冻在上一次快照上，不是"没有超时"。
+* `V2SecondhandQuotaGuardFailure`：与 `V2SecondhandQuotaGuardDelisted` 成对读——delist 记"做了多少"、本告警记"漏做了多少"。看到本告警先拉 `feige_v2_secondhand_quota_guard_failure_total` 的 24h 增幅与 worker 日志，定位是处理超时还是异常退出；失败不改账所以不停写入口，但必须人工确认守卫恢复健康（否则超期商品静默留在架上，破坏 §8.8 的到期治理承诺）。
 
 两条规则门禁一起把这张表与规则文件绑成**双向可达**：R11 管"表里点的名字规则里要有"，
 R12 管"每条规则的 `annotations.runbook_url` 要指得到本节（锚点 `#v2-alert-runbook`），

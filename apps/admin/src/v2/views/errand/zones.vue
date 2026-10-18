@@ -3,122 +3,118 @@
     <el-card>
       <template #header>
         <div class="v2-zones__bar">
-          <span class="v2-zones__title">校园区域配置</span>
+          <span class="v2-zones__title">{{ t('admin.v2.errand.zones.title') }}</span>
           <el-input v-model="campusIdFilter" class="v2-zones__campus" clearable
-                    placeholder="按校区 ID 过滤（可选，UUIDv7）" />
-          <el-button :disabled="list.busy.value" @click="refresh">刷新</el-button>
-          <el-button type="primary" :disabled="creating" @click="openCreateDialog">新建区域</el-button>
+                    :placeholder="t('admin.v2.errand.zones.campusFilterPlaceholder')" />
+          <el-button :disabled="list.busy.value" @click="refresh">{{ t('admin.v2.common.refresh') }}</el-button>
+          <el-button type="primary" :disabled="creating" @click="openCreateDialog">{{ t('admin.v2.errand.zones.create') }}</el-button>
         </div>
       </template>
 
-      <p class="v2-zones__note">
-        校园取送区域是骑手中转交接的取送范围口径。服务时间为当日分钟数（0–1439，自零点起算）；
-        结束分钟小于开始分钟表示跨零点窗口（如 1320→180 即 22:00 至次日 03:00）。
-        更新由服务端按行 version 做并发裁决，冲突 409。
-      </p>
+      <p class="v2-zones__note">{{ t('admin.v2.errand.zones.note') }}</p>
 
-      <div v-if="list.phase.value === 'loading'" class="v2-zones__phase">加载中…</div>
+      <div v-if="list.phase.value === 'loading'" class="v2-zones__phase">{{ t('admin.v2.common.loading') }}</div>
       <div v-else-if="list.phase.value === 'error'" class="v2-zones__phase v2-zones__phase--error">
         <p>{{ list.errorText.value }}</p>
-        <el-button @click="refresh">重试</el-button>
+        <el-button @click="refresh">{{ t('admin.v2.common.retry') }}</el-button>
       </div>
-      <el-empty v-else-if="list.phase.value === 'empty'" description="没有符合条件的区域" />
+      <el-empty v-else-if="list.phase.value === 'empty'" :description="t('admin.v2.errand.zones.empty')" />
 
       <template v-else>
         <el-table :data="list.rows.value" class="v2-zones__table">
-          <el-table-column label="区域名" min-width="140">
+          <el-table-column :label="t('admin.v2.errand.zones.name')" min-width="140">
             <template #default="{ row }">{{ asRow(row).name }}</template>
           </el-table-column>
-          <el-table-column label="校区 ID" min-width="150">
+          <el-table-column :label="t('admin.v2.errand.zones.campusId')" min-width="150">
             <template #default="{ row }">{{ asRow(row).campusId }}</template>
           </el-table-column>
-          <el-table-column label="服务窗口" min-width="140">
+          <el-table-column :label="t('admin.v2.errand.zones.window')" min-width="140">
             <template #default="{ row }">
               {{ windowText(asRow(row)) }}
-              <el-tag v-if="crossesMidnight(asRow(row))" size="small" type="warning">跨零点</el-tag>
+              <el-tag v-if="crossesMidnight(asRow(row))" size="small" type="warning">{{ t('admin.v2.errand.zones.crossesMidnight') }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="状态" width="100">
+          <el-table-column :label="t('admin.v2.common.colState')" width="100">
             <template #default="{ row }">
               <el-tag :type="asRow(row).serviceable ? 'success' : 'info'">
-                {{ asRow(row).serviceable ? '可服务' : '停用' }}
+                {{ asRow(row).serviceable ? t('admin.v2.errand.zones.serviceable') : t('admin.v2.errand.zones.disabled') }}
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column prop="version" label="版本" width="80" />
-          <el-table-column label="更新时间" min-width="130">
+          <el-table-column prop="version" :label="t('admin.v2.errand.zones.version')" width="80" />
+          <el-table-column :label="t('admin.v2.errand.zones.updatedAt')" min-width="130">
             <template #default="{ row }">{{ formatRfc3339(asRow(row).updatedAt) }}</template>
           </el-table-column>
-          <el-table-column label="创建时间" min-width="130">
+          <el-table-column :label="t('admin.v2.common.colCreatedAt')" min-width="130">
             <template #default="{ row }">{{ formatRfc3339(asRow(row).createdAt) }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="100" fixed="right">
+          <el-table-column :label="t('admin.v2.common.colActions')" width="100" fixed="right">
             <template #default="{ row }">
-              <el-button size="small" :disabled="submitting" @click="openEditDialog(asRow(row))">编辑</el-button>
+              <el-button size="small" :disabled="submitting" @click="openEditDialog(asRow(row))">{{ t('admin.v2.errand.zones.edit') }}</el-button>
             </template>
           </el-table-column>
         </el-table>
 
         <div v-if="list.hasMore.value" class="v2-zones__more">
-          <el-button :loading="list.loadingMore.value" @click="list.loadMore()">加载更多</el-button>
+          <el-button :loading="list.loadingMore.value" @click="list.loadMore()">{{ t('admin.v2.common.loadMore') }}</el-button>
         </div>
       </template>
     </el-card>
 
     <!-- 新建区域：campusId + 名称 + 服务窗口 + 可服务（契约 ErrandZoneUpsertRequest，新建/更新同形状） -->
-    <el-dialog v-model="createVisible" title="新建校园取送区域" width="560px" :close-on-click-modal="false">
+    <el-dialog v-model="createVisible" :title="t('admin.v2.errand.zones.createTitle')" width="560px" :close-on-click-modal="false">
       <el-form label-width="110px">
-        <el-form-item label="校区 ID" required>
-          <el-input v-model="createCampusId" placeholder="UUIDv7，与跑腿订单同一标识空间" />
+        <el-form-item :label="t('admin.v2.errand.zones.campusId')" required>
+          <el-input v-model="createCampusId" :placeholder="t('admin.v2.errand.zones.campusIdPlaceholder')" />
         </el-form-item>
-        <el-form-item label="区域名" required>
-          <el-input v-model="createName" maxlength="64" show-word-limit placeholder="1-64 个字符" />
+        <el-form-item :label="t('admin.v2.errand.zones.name')" required>
+          <el-input v-model="createName" maxlength="64" show-word-limit :placeholder="t('admin.v2.errand.zones.namePlaceholder')" />
         </el-form-item>
-        <el-form-item label="服务开始" required>
+        <el-form-item :label="t('admin.v2.errand.zones.serviceStart')" required>
           <el-input-number v-model="createOpen" :min="0" :max="1439" controls-position="right" />
-          <span class="v2-zones__minute">{{ minuteText(createOpen) }}（自零点起算的分钟数）</span>
+          <span class="v2-zones__minute">{{ minuteText(createOpen) }}{{ t('admin.v2.errand.zones.minuteHint') }}</span>
         </el-form-item>
-        <el-form-item label="服务结束" required>
+        <el-form-item :label="t('admin.v2.errand.zones.serviceEnd')" required>
           <el-input-number v-model="createClose" :min="0" :max="1439" controls-position="right" />
-          <span class="v2-zones__minute">{{ minuteText(createClose) }}{{ createClose < createOpen ? '（跨零点）' : '' }}</span>
+          <span class="v2-zones__minute">{{ minuteText(createClose) }}{{ createClose < createOpen ? t('admin.v2.errand.zones.crossesSuffix') : '' }}</span>
         </el-form-item>
-        <el-form-item label="可服务">
+        <el-form-item :label="t('admin.v2.errand.zones.serviceable')">
           <el-switch v-model="createServiceable" />
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button :disabled="creating" @click="createVisible = false">取消</el-button>
-        <el-button type="primary" :loading="creating" @click="submitCreate">创建</el-button>
+        <el-button :disabled="creating" @click="createVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button type="primary" :loading="creating" @click="submitCreate">{{ t('admin.v2.errand.zones.create') }}</el-button>
       </template>
     </el-dialog>
 
     <!-- 编辑区域：请求形状与新建一致；行 version 由服务端并发裁决（冲突 409 → 刷新后重试） -->
-    <el-dialog v-model="editVisible" title="编辑校园取送区域" width="560px" :close-on-click-modal="false">
+    <el-dialog v-model="editVisible" :title="t('admin.v2.errand.zones.editTitle')" width="560px" :close-on-click-modal="false">
       <p v-if="editRow" class="v2-zones__fact">
-        {{ editRow.name }}（{{ editRow.id }}） · 当前版本 {{ editRow.version }}（服务端并发裁决依据）
+        {{ t('admin.v2.errand.zones.editFact', { name: editRow.name, id: editRow.id, version: editRow.version }) }}
       </p>
       <el-form label-width="110px">
-        <el-form-item label="校区 ID" required>
-          <el-input v-model="editCampusId" placeholder="UUIDv7，与跑腿订单同一标识空间" />
+        <el-form-item :label="t('admin.v2.errand.zones.campusId')" required>
+          <el-input v-model="editCampusId" :placeholder="t('admin.v2.errand.zones.campusIdPlaceholder')" />
         </el-form-item>
-        <el-form-item label="区域名" required>
-          <el-input v-model="editName" maxlength="64" show-word-limit placeholder="1-64 个字符" />
+        <el-form-item :label="t('admin.v2.errand.zones.name')" required>
+          <el-input v-model="editName" maxlength="64" show-word-limit :placeholder="t('admin.v2.errand.zones.namePlaceholder')" />
         </el-form-item>
-        <el-form-item label="服务开始" required>
+        <el-form-item :label="t('admin.v2.errand.zones.serviceStart')" required>
           <el-input-number v-model="editOpen" :min="0" :max="1439" controls-position="right" />
-          <span class="v2-zones__minute">{{ minuteText(editOpen) }}（自零点起算的分钟数）</span>
+          <span class="v2-zones__minute">{{ minuteText(editOpen) }}{{ t('admin.v2.errand.zones.minuteHint') }}</span>
         </el-form-item>
-        <el-form-item label="服务结束" required>
+        <el-form-item :label="t('admin.v2.errand.zones.serviceEnd')" required>
           <el-input-number v-model="editClose" :min="0" :max="1439" controls-position="right" />
-          <span class="v2-zones__minute">{{ minuteText(editClose) }}{{ editClose < editOpen ? '（跨零点）' : '' }}</span>
+          <span class="v2-zones__minute">{{ minuteText(editClose) }}{{ editClose < editOpen ? t('admin.v2.errand.zones.crossesSuffix') : '' }}</span>
         </el-form-item>
-        <el-form-item label="可服务">
+        <el-form-item :label="t('admin.v2.errand.zones.serviceable')">
           <el-switch v-model="editServiceable" />
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button :disabled="submitting" @click="editVisible = false">取消</el-button>
-        <el-button type="primary" :loading="submitting" @click="submitEdit">保存</el-button>
+        <el-button :disabled="submitting" @click="editVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button type="primary" :loading="submitting" @click="submitEdit">{{ t('admin.v2.errand.zones.save') }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -134,8 +130,12 @@
  *  - POST/PUT 共用 ErrandZoneUpsertRequest（campusId/name/openMinute/closeMinute/serviceable 全必填）；
  *    请求体**没有** expectedVersion —— 并发裁决依据是行上的 version，由服务端比对，冲突 409。
  *  - openMinute/closeMinute 是 0–1439 的当日分钟数；close < open 为跨零点窗口，不是校验错误。
+ *
+ * i18n：模板文本/静态属性一律走 t()（admin.v2.errand.zones.* + admin.v2.common.*）；
+ * 脚本侧动态提示（buildZoneBody 校验、成功/409 回执）沿用中文约定，与该域既有页面一致。
  */
 import { onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import {
   createErrandZone,
@@ -147,6 +147,8 @@ import { V2ApiError } from '../../api/client'
 import { formatRfc3339, isUuidV7 } from '../shared/format'
 import { describeActionFailure, describeLoadFailure } from '../shared/errors'
 import { useCursorList } from '../shared/useCursorList'
+
+const { t } = useI18n()
 
 type ZoneRow = ErrandZoneRow
 type ZoneUpsertBody = Parameters<typeof createErrandZone>[0]

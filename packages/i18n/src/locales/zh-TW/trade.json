@@ -21,6 +21,22 @@
     "takeDown": "下架",
     "putUp": "上架",
     "stateChangeConfirm": "確定要{action}商品",
-    "actionConfirm": "確認"
+    "actionConfirm": "確認",
+    "membership": {
+      "activeTitle": "{plan}會員生效中",
+      "validUntil": "有效期至 {date}",
+      "noActive": "目前無生效會員",
+      "noActiveHint": "會員提供更高線上商品額度與權益，到期不靜默刪除商品。",
+      "expiryTitle": "到期影響預覽",
+      "expiryQuota": "會員到期後免費額度 {quota} 件，目前線上 {online} 件",
+      "expiryKeepAll": "超額商品將全部保留（停止新增發布，不靜默刪除）。",
+      "expiryDelist": "到期後按策略從舊到新下架 {n} 件（交易佔用除外）。",
+      "creditTitle": "二手信用分",
+      "noEnoughData": "暫無足夠交易數據",
+      "plansSection": "會員套餐",
+      "planMeta": "時長 {days} 天 · 線上額度 +{bonus} 件",
+      "purchasing": "建立支付中…",
+      "buyNow": "立即購買"
+    }
   }
 }

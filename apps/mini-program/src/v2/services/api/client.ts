@@ -34,6 +34,12 @@ export type CursorPage<T> = {
    * normalizePage 只透传"确实是有限非负数字"的值；契约没给就不存在该字段，页面不得假装有。
    */
   unreadCount?: number
+  /**
+   * 全量计数（当前唯一来源：GET /follows 的 total，见契约 FollowList）。
+   * 关注/粉丝列表页只回一页 items，真实计数必须取 total——用 items.length 会在一页以上时少算。
+   * 与 unreadCount 同口径：只有契约给了、且是有限非负数字时才透传，否则字段不存在。
+   */
+  total?: number
 }
 
 export const API_V2_PREFIX = '/api/v2'
@@ -545,7 +551,15 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
   const cache = new LruCache<string, { data: unknown; timestamp: number }>()
   const scopeKeys = new Map<string, Set<string>>()
   const pending = new Map<string, Promise<unknown>>()
-  let refreshInFlight: Promise<string | null> | null = null
+  /** 单飞刷新结果三态：token=换到新令牌可重放；dead=会话确已失效（清令牌+登出）；
+   *  unavailable=这一轮没拿到令牌但会话未被证明失效（抛原 401、不登出）。
+   *  跨标签协调见 refresh-lease.ts：双标签同时刷新会触发服务端轮换吊销整条会话族。 */
+  type RefreshOutcome =
+    | { kind: 'token'; token: string }
+    | { kind: 'dead' }
+    | { kind: 'unavailable' }
+
+  let refreshInFlight: Promise<RefreshOutcome> | null = null
   let lastIdempotencyKey: string | undefined
   // 全局回调槽：默认客户端在应用入口（app.ts）注册，页面不再各自处理 401 死胡同/强更。
   let unauthorizedHandler = options.onUnauthorized
@@ -667,22 +681,29 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
 
   /** 单飞刷新：并发 401 只真正刷新一次。
    *  跨标签单飞（仅 H5，协调逻辑见 refresh-lease.ts）：双标签同时刷新会触发服务端轮换
-   *  吊销整条会话族——用租约让同一时刻只有一个标签真正刷新，其余复用其写入的新令牌。 */
-  function refreshOnce(): Promise<string | null> {
+   *  吊销整条会话族——用租约让同一时刻只有一个标签真正刷新，其余复用其写入的新令牌。
+   *  返回值见 {@link RefreshOutcome} 三态。 */
+  function refreshOnce(): Promise<RefreshOutcome> {
     if (refreshInFlight) return refreshInFlight
-    refreshInFlight = (async () => {
+    refreshInFlight = (async (): Promise<RefreshOutcome> => {
       if (process.env.TARO_ENV === 'h5') {
         const prevAccess = tokens.getAccessToken()
         if (!(await acquireRefreshLease())) {
-          return waitForCrossTabRefresh({ getAccessToken: () => tokens.getAccessToken() }, prevAccess)
+          const outcome = await waitForCrossTabRefresh({ getAccessToken: () => tokens.getAccessToken() }, prevAccess)
+          if (outcome.kind === 'token') return { kind: 'token', token: outcome.token }
+          if (outcome.kind === 'unavailable') return { kind: 'unavailable' }
+          // takeover：持有标签的租约已过期，本标签补位自己刷（此时租约大概率已可抢到）。
+          if (!(await acquireRefreshLease())) return { kind: 'unavailable' }
         }
         try {
-          return await doRefresh(prevAccess)
+          const token = await doRefresh(prevAccess)
+          return token ? { kind: 'token', token } : { kind: 'dead' }
         } finally {
           releaseRefreshLease()
         }
       }
-      return doRefresh(null)
+      const token = await doRefresh(null)
+      return token ? { kind: 'token', token } : { kind: 'dead' }
     })().finally(() => {
       refreshInFlight = null
     })
@@ -829,13 +850,18 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
             unauthorizedHandler?.(error)
             throw error
           }
-          const next = await refreshOnce()
-          if (!next) {
+          const outcome = await refreshOnce()
+          if (outcome.kind === 'unavailable') {
+            // 这一轮没能拿到令牌（跨标签租约被持续续期、对方却没写令牌）：会话未被证明失效，
+            // 不该登出——把原始 401 如实抛出，页面按"这次请求失败"处理即可。
+            throw error
+          }
+          if (outcome.kind === 'dead') {
             unauthorizedHandler?.(error)
             throw error
           }
           refreshedOnce = true
-          access = next
+          access = outcome.token
           attempt -= 1 // 重放不占用退避次数，幂等键保持不变
           continue
         }
@@ -959,6 +985,7 @@ export function normalizePage<T>(value: unknown): CursorPage<T> {
   }
   const nextCursor = value.nextCursor
   const unreadCount = value.unreadCount
+  const total = value.total
   const page: CursorPage<T> = {
     items: value.items as T[],
     nextCursor: typeof nextCursor === 'string' ? nextCursor : null,
@@ -966,6 +993,9 @@ export function normalizePage<T>(value: unknown): CursorPage<T> {
   }
   if (typeof unreadCount === 'number' && Number.isFinite(unreadCount) && unreadCount >= 0) {
     page.unreadCount = unreadCount
+  }
+  if (typeof total === 'number' && Number.isFinite(total) && total >= 0) {
+    page.total = total
   }
   return page
 }

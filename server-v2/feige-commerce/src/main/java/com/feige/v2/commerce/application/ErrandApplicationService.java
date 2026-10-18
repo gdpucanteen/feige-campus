@@ -309,6 +309,15 @@ public class ErrandApplicationService {
      */
     public static final long MIN_FEE_MINOR = 200;
 
+    /**
+     * 跑腿费上限（平台口径，¥5000）：校园跑腿单笔悬赏的实际天花板。天文数字与物品价值声明同量级
+     * 地设限，避免两个后果——(1) 履约完成时按比例拆分与结算做 {@code Math.addExact}/{@code multiplyExact}
+     * 时把 long 撑爆抛 {@link ArithmeticException}，订单永远无法完成；(2) 异常大额订单绕过反洗钱直觉。
+     * 与 {@link #MIN_FEE_MINOR} 同型为常数（不随校园配置漂移），交付层 {@code @Max} 同数做快拒，
+     * 领域层此守卫做最终防线（双保险：直接调用服务的路径也拦得住）。
+     */
+    public static final long MAX_FEE_MINOR = 500_000;
+
     public ErrandOrder placeOrder(PlaceErrandOrder command, ActiveTenant actor, IdempotencyKey idempotencyKey) {
         Objects.requireNonNull(command, "command");
         Objects.requireNonNull(actor, "actor");
@@ -318,6 +327,8 @@ public class ErrandApplicationService {
                 "跑腿费必须为正");
         Invariant.check(command.fee().minor() >= MIN_FEE_MINOR, ErrorCode.VALIDATION_FAILED,
                 "跑腿费低于起送价 ¥" + MIN_FEE_MINOR / 100);
+        Invariant.check(command.fee().minor() <= MAX_FEE_MINOR, ErrorCode.VALIDATION_FAILED,
+                "跑腿费超过单笔上限 ¥" + MAX_FEE_MINOR / 100);
 
         return unitOfWork.inTransaction(() -> placeOrderInTx(command, actor, idempotencyKey));
     }

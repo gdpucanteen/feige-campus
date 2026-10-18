@@ -189,6 +189,12 @@ public class AccountRecoveryService {
     /** 挑战结果：交付层拼契约响应；题目按目录顺序给出，不含答案。 */
     public record ResetChallenge(PublicId challengeId, List<Option> questions,
                                  long expiresInSeconds, int maxAttempts) {
+
+        public ResetChallenge {
+            // 防御性拷贝：record 访问器直接返回 components，不拷贝则外部可拿到内部 List 引用改写
+            // （SpotBugs EI_EXPOSE_REP/EI_EXPOSE_REP2）。
+            questions = List.copyOf(Objects.requireNonNull(questions, "questions"));
+        }
     }
 
     /** 确认命令：挑战 ID + 全部密保答案 + 新口令。 */

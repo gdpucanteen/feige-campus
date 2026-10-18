@@ -51,6 +51,19 @@
     "allPermissions": "擁有全部權限",
     "managePosts": "管理貼文、評論、板塊",
     "manageActivities": "管理活動、公告、廣告",
-    "basicBrowse": "基礎瀏覽權限"
+    "basicBrowse": "基礎瀏覽權限",
+    "language": "語言",
+    "languageSwitched": "已切換為 {lang}",
+    "schoolSwitch": {
+      "notLoggedIn": "目前未登入，無法查看學校上下文",
+      "currentSchool": "目前學校",
+      "unnamed": "未命名學校",
+      "tenantIdLine": "租戶 ID：{id}",
+      "switchToOther": "切換到其他學校",
+      "tenantIdPlaceholder": "輸入目標學校租戶 ID",
+      "switching": "切換中…",
+      "confirmSwitch": "確認切換",
+      "hint": "切換後需重新擷取資料；舊學校的本機快取會被整體清除。"
+    }
   }
 }

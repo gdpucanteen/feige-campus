@@ -446,7 +446,9 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
 
     @Override
     public QueuesOverview queueOverview(TenantScoped scope, Instant now) {
-        long tenant = scope.tenantId();
+        // 租户收窄全部经 inTenant(scope, "tenant_id") 表达——不要在这里先取出 scope.tenantId()
+        // 再传进 SQL：那个局部量没人读（SpotBugs DLS_DEAD_LOCAL_STORE），留着还会让人误以为
+        // 租户约束是"先取值再拼"的，而真实口径是 TenantScoped 谓词在每条查询上生效。
         Condition inScope = inTenant(scope, "tenant_id");
         long pendingContent = count(table(name("content")),
                 inScope.and(ContentReviewSlaSql.awaitingHumanReview()));

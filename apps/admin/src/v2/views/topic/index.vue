@@ -3,35 +3,35 @@
     <el-card shadow="never" class="v2-topic-admin__card">
       <template #header>
         <div class="v2-topic-admin__head">
-          <span>话题管理</span>
-          <el-button size="small" :disabled="list.busy.value" @click="list.reload()">刷新</el-button>
+          <span>{{ t('admin.v2.topic.title') }}</span>
+          <el-button size="small" :disabled="list.busy.value" @click="list.reload()">{{ t('admin.v2.common.refresh') }}</el-button>
         </div>
       </template>
 
       <el-form :inline="true" class="v2-topic-admin__form" @submit.prevent>
-        <el-form-item label="话题名">
-          <el-input v-model="name" maxlength="64" show-word-limit placeholder="1~64 字，创建后不可改名"
+        <el-form-item :label="t('admin.v2.topic.topicName')">
+          <el-input v-model="name" maxlength="64" show-word-limit :placeholder="t('admin.v2.topic.namePlaceholder')"
                     @keyup.enter="submit" />
         </el-form-item>
         <el-form-item>
-          <el-button type="primary" :loading="creating" :disabled="!name.trim()" @click="submit">创建话题</el-button>
+          <el-button type="primary" :loading="creating" :disabled="!name.trim()" @click="submit">{{ t('admin.v2.topic.create') }}</el-button>
         </el-form-item>
       </el-form>
 
-      <div v-if="list.phase.value === 'loading'" class="v2-topic-admin__empty">加载中…</div>
+      <div v-if="list.phase.value === 'loading'" class="v2-topic-admin__empty">{{ t('admin.v2.common.loading') }}</div>
       <div v-else-if="list.phase.value === 'error'" class="v2-topic-admin__empty v2-topic-admin__empty--error">
         <p>{{ list.errorText.value }}</p>
-        <el-button size="small" @click="list.reload()">重试</el-button>
+        <el-button size="small" @click="list.reload()">{{ t('admin.v2.common.retry') }}</el-button>
       </div>
-      <div v-else-if="list.phase.value === 'empty'" class="v2-topic-admin__empty">暂无话题</div>
+      <div v-else-if="list.phase.value === 'empty'" class="v2-topic-admin__empty">{{ t('admin.v2.topic.empty') }}</div>
       <template v-else>
         <el-table :data="list.rows.value" size="small">
-          <el-table-column prop="name" label="话题名" min-width="200" />
-          <el-table-column prop="contentCount" label="内容数" width="110" />
-          <el-table-column prop="id" label="ID" min-width="280" />
+          <el-table-column prop="name" :label="t('admin.v2.topic.topicName')" min-width="200" />
+          <el-table-column prop="contentCount" :label="t('admin.v2.topic.contentCount')" width="110" />
+          <el-table-column prop="id" :label="t('admin.v2.topic.colId')" min-width="280" />
         </el-table>
         <div v-if="list.hasMore.value" class="v2-topic-admin__more">
-          <el-button size="small" :loading="list.loadingMore.value" @click="list.loadMore()">加载更多</el-button>
+          <el-button size="small" :loading="list.loadingMore.value" @click="list.loadMore()">{{ t('admin.v2.common.loadMore') }}</el-button>
         </div>
       </template>
     </el-card>
@@ -49,10 +49,13 @@
  * 之后的话题在治理台不可达（论坛审查 2026-10-12 P2-9）。
  */
 import { onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { createAdminTopic, listAdminTopics, type AdminTopicSummary } from '@/v2/api/admin'
 import { describeActionFailure } from '../shared/errors'
 import { useCursorList } from '../shared/useCursorList'
+
+const { t } = useI18n()
 
 const name = ref('')
 const creating = ref(false)

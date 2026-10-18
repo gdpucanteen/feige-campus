@@ -25,6 +25,7 @@
   ],
   "dependencies": {
     "@feige/api-core": "workspace:*",
+    "@feige/i18n": "workspace:*",
     "@tarojs/components": "4.3.0",
     "@tarojs/helper": "4.3.0",
     "@tarojs/plugin-framework-vue3": "4.3.0",
@@ -33,7 +34,8 @@
     "@tarojs/shared": "4.3.0",
     "@tarojs/taro": "4.3.0",
     "qrcode": "1.5.4",
-    "vue": "^3.5.40"
+    "vue": "^3.5.40",
+    "vue-i18n": "^11.4.8"
   },
   "devDependencies": {
     "@babel/preset-typescript": "7.29.7",

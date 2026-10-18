@@ -3,7 +3,7 @@
     <el-card>
       <template #header>
         <div class="v2-sh-review__bar">
-          <span class="v2-sh-review__title">二手商品审核</span>
+          <span class="v2-sh-review__title">{{ t('admin.v2.secondhand.review.title') }}</span>
           <div>
             <el-radio-group v-model="stateFilter" :disabled="busy" @change="reload">
               <!-- 值域从契约派生的 domain 渲染：手写按钮会漏态（LOCKED/SOLD 就这样漏过） -->
@@ -11,7 +11,7 @@
                 {{ STATE_LABELS[value] ?? value }}
               </el-radio-button>
             </el-radio-group>
-            <el-button :disabled="busy" @click="reload">刷新</el-button>
+            <el-button :disabled="busy" @click="reload">{{ t('admin.v2.common.refresh') }}</el-button>
           </div>
         </div>
       </template>
@@ -20,50 +20,50 @@
         class="v2-sh-review__note"
         type="info"
         :closable="false"
-        title="审核开关在「二手闲置设置」的发布审核组：开启后新发布进入待审核队列。决策恰好一次（并发/重放 409）；每次决策落审核记录与操作审计，驳回理由会展示给卖家。"
+        :title="t('admin.v2.secondhand.review.note')"
       />
 
-      <div v-if="phase === 'loading'" class="v2-sh-review__phase">加载中…</div>
+      <div v-if="phase === 'loading'" class="v2-sh-review__phase">{{ t('admin.v2.common.loading') }}</div>
       <div v-else-if="phase === 'error'" class="v2-sh-review__phase v2-sh-review__phase--error">
         <p>{{ errorText }}</p>
-        <el-button @click="reload">重试</el-button>
+        <el-button @click="reload">{{ t('admin.v2.common.retry') }}</el-button>
       </div>
       <template v-else>
         <el-table v-loading="busy" :data="rows">
-          <el-table-column label="商品" min-width="220">
+          <el-table-column :label="t('admin.v2.secondhand.review.colItem')" min-width="220">
             <template #default="{ row }">
               <div class="v2-sh-review__item">
                 <span class="v2-sh-review__item-title">{{ row.title }}</span>
                 <span class="v2-sh-review__item-meta">
-                  {{ (row.priceAmountMinor / 100).toFixed(2) }} 元 · {{ CONDITION_LABELS[row.conditionLevel] ?? row.conditionLevel }}
-                  <el-tag v-if="row.anonymous" size="small" type="info">匿名</el-tag>
+                  {{ (row.priceAmountMinor / 100).toFixed(2) }} {{ t('admin.v2.secondhand.review.unitYuan') }} · {{ CONDITION_LABELS[row.conditionLevel] ?? row.conditionLevel }}
+                  <el-tag v-if="row.anonymous" size="small" type="info">{{ t('admin.v2.secondhand.review.anonymousTag') }}</el-tag>
                 </span>
-                <span class="v2-sh-review__item-meta">卖家 {{ row.seller?.handle || row.seller?.authorId }}</span>
+                <span class="v2-sh-review__item-meta">{{ t('admin.v2.secondhand.review.seller') }} {{ row.seller?.handle || row.seller?.authorId }}</span>
               </div>
             </template>
           </el-table-column>
-          <el-table-column label="状态" width="110">
+          <el-table-column :label="t('admin.v2.common.colState')" width="110">
             <template #default="{ row }">{{ STATE_LABELS[row.state] ?? row.state }}</template>
           </el-table-column>
-          <el-table-column prop="createdAt" label="发布时间" min-width="160" />
-          <el-table-column label="操作" width="200">
+          <el-table-column prop="createdAt" :label="t('admin.v2.secondhand.review.colPublishedAt')" min-width="160" />
+          <el-table-column :label="t('admin.v2.common.colActions')" width="200">
             <template #default="{ row }">
               <template v-if="row.state === 'REVIEWING'">
                 <el-button size="small" type="primary" :disabled="busy" @click="openDecision(row as ListingRow, 'APPROVE')">
-                  通过上架
+                  {{ t('admin.v2.secondhand.review.approve') }}
                 </el-button>
                 <el-button size="small" type="danger" :disabled="busy" @click="openDecision(row as ListingRow, 'REJECT')">
-                  驳回
+                  {{ t('admin.v2.secondhand.review.reject') }}
                 </el-button>
               </template>
-              <span v-else class="v2-sh-review__done">已处理</span>
+              <span v-else class="v2-sh-review__done">{{ t('admin.v2.secondhand.review.done') }}</span>
             </template>
           </el-table-column>
         </el-table>
         <div v-if="nextCursor" class="v2-sh-review__more">
-          <el-button :disabled="busy" @click="loadMore">加载更多</el-button>
+          <el-button :disabled="busy" @click="loadMore">{{ t('admin.v2.common.loadMore') }}</el-button>
         </div>
-        <el-empty v-if="rows.length === 0 && phase === 'ready'" description="该状态下没有商品" />
+        <el-empty v-if="rows.length === 0 && phase === 'ready'" :description="t('admin.v2.secondhand.review.empty')" />
       </template>
     </el-card>
   </div>
@@ -73,12 +73,18 @@
 /**
  * 二手商品审核队列（GET /admin/secondhand/listings + POST .../{id}/review，V43）。
  * 决策恰好一次在服务端（状态 CAS）；审核说明两种决策都必填（驳回理由展示给卖家）。
+ *
+ * i18n：模板文本/静态属性走 t()（admin.v2.secondhand.review.* + admin.v2.common.*）；
+ * 脚本侧动态提示（ElMessageBox）与域状态文案（STATE_LABELS 等）沿用中文约定。
  */
 import { onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessageBox } from 'element-plus'
 import { listSecondhandReviewQueue, reviewSecondhandListing } from '@/v2/api/admin'
 import { presentError } from '@/v2/views/shared/errors'
 import { SECONDHAND_LISTING_STATE_DOMAIN } from '@/v2/views/shared/format'
+
+const { t } = useI18n()
 
 type ListingRow = {
   id: string

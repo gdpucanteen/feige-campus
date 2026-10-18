@@ -58,14 +58,25 @@ describe('refresh-lease（跨标签刷新单飞）', () => {
     const hooks = { getAccessToken: () => access }
     const pending = waitForCrossTabRefresh(hooks, 'old')
     setTimeout(() => { access = 'new' }, 150)
-    await expect(pending).resolves.toBe('new')
+    await expect(pending).resolves.toEqual({ kind: 'token', token: 'new' })
   })
 
-  it('waitForCrossTabRefresh：令牌被清（null）→ 同步登出', async () => {
+  it('waitForCrossTabRefresh：令牌被清（null）→ 判 unavailable（保留令牌、不登出）', async () => {
     let access: string | null = 'old'
     const hooks = { getAccessToken: () => access }
     const pending = waitForCrossTabRefresh(hooks, 'old')
     setTimeout(() => { access = null }, 150)
-    await expect(pending).resolves.toBeNull()
+    await expect(pending).resolves.toEqual({ kind: 'unavailable' })
+  })
+
+  it('waitForCrossTabRefresh：持有者租约已过期 → takeover（等待方补位自己刷）', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(1700000000000)
+    // 另一标签占着租约但已超过 TTL（likely 已死，不再心跳）
+    localStorage.setItem('feige_refresh_lease', JSON.stringify({ tab: 'tab-dead', startedAt: Date.now() - 10001 }))
+    const hooks = { getAccessToken: () => 'old' }
+    const pending = waitForCrossTabRefresh(hooks, 'old')
+    await vi.advanceTimersByTimeAsync(200)
+    await expect(pending).resolves.toEqual({ kind: 'takeover' })
   })
 })

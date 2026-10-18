@@ -121,6 +121,16 @@ describe('发布跑腿单页', () => {
     expect(trade.createErrandOrder).not.toHaveBeenCalled()
   })
 
+  it('超过单笔上限 ¥5000 被本地拦截：不发起请求（与后端 MAX_FEE_MINOR 同口径）', async () => {
+    const wrapper = await mountPage()
+    await fillForm(wrapper as unknown as VueWrapper<unknown>, '5000.01')
+    await wrapper.find('.v2-epub__submit').trigger('tap')
+    await flushPromises()
+
+    expect(wrapper.find('.v2-epub__error').text()).toContain('单笔上限')
+    expect(trade.createErrandOrder).not.toHaveBeenCalled()
+  })
+
   it('发布成功：金额换算为分、物品事实与送达时限随单提交，跳转订单详情如实展示', async () => {
     vi.useFakeTimers()
     const wrapper = await mountPage()

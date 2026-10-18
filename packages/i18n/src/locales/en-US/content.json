@@ -60,6 +60,17 @@
     "category": "Category",
     "editPlate": "Edit Plate",
     "enterPlateName": "Enter plate name",
-    "deletePlateConfirm": "Delete plate"
+    "deletePlateConfirm": "Delete plate",
+    "topics": {
+      "title": "Topics",
+      "loading": "Loading topics…",
+      "empty": "No topics yet",
+      "emptyCopy": "Topics are created by campus operations; check back later.",
+      "contentCount": "{n} posts",
+      "loadingMore": "Loading more…",
+      "tapRetry": "Tap to retry",
+      "loadMore": "Load more",
+      "noMore": "You have reached the end"
+    }
   }
 }

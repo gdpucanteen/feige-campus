@@ -147,13 +147,16 @@ public final class JooqRiderEligibility implements RiderEligibilityPort {
         } else if (profile.get(APPROVED_AT) == null) {
             decision = RiderEligibility.Decision.RIDER_INACTIVE;
             detail = "档案待审批，通过后才能接单";
+        } else if (suspendedUntil != null
+                && request.serviceAt().isBefore(CommerceValues.instant(suspendedUntil))) {
+            // 账号事实先于校园归属：停用期未过时，"为什么接不了单"的答案必须是 RIDER_BANNED，
+            // 而不是 CAMPUS_MISMATCH。与 evaluate(...) 的分支次序严格一致，否则同一个骑手在
+            // "接单核验"与"我的接单资格"两个入口会得到两个不同原因（页面归因与真实拒绝原因不一致）。
+            decision = RiderEligibility.Decision.RIDER_BANNED;
+            detail = "账号停用至 " + suspendedUntil;
         } else if (!belongsToTenant) {
             decision = RiderEligibility.Decision.CAMPUS_MISMATCH;
             detail = "档案归属租户 " + profileTenant + "，与当前学校 " + request.tenantId() + " 不一致";
-        } else if (suspendedUntil != null
-                && request.serviceAt().isBefore(CommerceValues.instant(suspendedUntil))) {
-            decision = RiderEligibility.Decision.RIDER_BANNED;
-            detail = "账号停用至 " + suspendedUntil;
         } else if (!withinWindow) {
             decision = RiderEligibility.Decision.OUT_OF_SERVICE_WINDOW;
             detail = "此刻不在可服务时段内";

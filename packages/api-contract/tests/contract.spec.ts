@@ -128,6 +128,10 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/secondhand/orders/{id}/refund': ['post'],
   '/api/v2/secondhand/orders/{id}/complete': ['post'],
   '/api/v2/secondhand/orders/{id}/arbitration': ['post'],
+  // 2026-10-13 全维度审查：立案后的举证入口（submitSecondhandArbitrationEvidence，
+  // 后端 TradeApplicationService#submitArbitrationEvidence 已装配、SecondhandArbitrationChainIT
+  // 已覆盖），openapi.yaml 早有声明但 ROUTE_TABLE 漏抄 ⇒ 路由表判红。补登并让派生计数自洽。
+  '/api/v2/secondhand/orders/{id}/arbitration/{caseId}/evidence': ['post'],
   // 2026-09-29 批次：买家支付意图入口（渠道未装配 503 fail-closed）
   '/api/v2/secondhand/orders/{id}/pay': ['post'],
   '/api/v2/secondhand/orders/{id}/rating': ['get', 'post'],
@@ -343,7 +347,11 @@ const PUBLIC_OPERATIONS = ['authRegister', 'authLogin', 'authWechatSession', 'au
     // 响应只有验证码图片/PNG 与题目键，不回显账号是否存在（枚举防线见 V2GatewayProperties 的匿名档位）。
     'authGetCaptcha', 'authPasswordResetChallenge', 'authPasswordResetConfirm',
     ...CUTOVER_PROBE_OPERATIONS]
-const FORBIDDEN_PAGINATION_FIELDS = ['page', 'pageNum', 'pageSize', 'size', 'offset', 'total', 'pageToken', 'nextPageToken', 'currentPage']
+// 非法分页字段：offset 风格的分页参数/属性一律禁止。注意 `total` 不在内——本契约的游标分页
+// 信封（如 FollowListResponse）合法携带 total 表示"真实关系总数"（与 items 的隐私过滤无关），
+// 统计对象（listingStats.total 等）也用 total 作计数；offset 分页由 page/pageNum/pageSize/size/
+// offset/currentPage/pageToken/nextPageToken 这一组足以拦住，不必误伤合法的计数字段。
+const FORBIDDEN_PAGINATION_FIELDS = ['page', 'pageNum', 'pageSize', 'size', 'offset', 'pageToken', 'nextPageToken', 'currentPage']
 const UUID_V7_PATTERN = '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
 const ERROR_ENVELOPE_FIELDS = ['code', 'details', 'httpStatus', 'message', 'number', 'retryable', 'traceId']
 /** 供应商历史报文豁免 RFC3339 规则（原样接收，适配器负责转换）。 */
@@ -603,7 +611,8 @@ describe('V2 路由表', () => {
     // 2026-10-10 补登 RBAC/提现队列/权限读口 12 个操作（241 → 254），与契约逐字对齐。
     // 2026-10-12 H5 同源代理上传：+2 POST /media/{id}/bytes 与 /verifications/{id}/evidence-bytes
     //（浏览器直传被 CSP 拦，服务端代写同源通道），254 → 256
-    expect(TABLE_OPERATIONS.length).toBe(256)
+    // 2026-10-13 全维度审查：补登仲裁举证入口 submitSecondhandArbitrationEvidence（openapi 早有、ROUTE_TABLE 漏抄），256 → 257
+    expect(TABLE_OPERATIONS.length).toBe(257)
   })
 
   it('每个操作都有全局唯一且小驼峰的 operationId', () => {
@@ -741,7 +750,7 @@ describe('租户上下文只能由服务端从 access token 得出', () => {
     // 2026-10-10 补登带请求体的操作（RBAC 建/改角色、指派、提现裁决 ×2、99 → 104）。
     // 2026-10-12 H5 同源代理上传：+2 POST /media/{id}/bytes 与 /verifications/{id}/evidence-bytes
     //（均 application/octet-stream 二进制体），104 → 106。
-    expect(requestBodies.length).toBe(106)
+    expect(requestBodies.length).toBe(107)
   })
 
   it('任何 requestBody 都不含 schoolId 属性（含嵌套与 allOf）', () => {
@@ -900,7 +909,7 @@ describe('写操作幂等键', () => {
   // 2026-10-10 补登 RBAC/提现队列写口：+6（建/改/删角色、指派、提现放行、提现驳回），128 → 134。
   // 2026-10-12 H5 同源代理上传：+2 POST /media/{id}/bytes 与 /verifications/{id}/evidence-bytes
   //（均强制 Idempotency-Key），134 → 136。
-  expect(TABLE_WRITE_COUNT).toBe(136)
+  expect(TABLE_WRITE_COUNT).toBe(137)
   })
 
   it('每个写操作都声明格式受约束的 Idempotency-Key 头', () => {

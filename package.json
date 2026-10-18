@@ -69,7 +69,12 @@
       "postcss": ">=8.5.23 <9",
       "dompurify": ">=3.4.16 <4",
       "qs": ">=6.16.0 <7",
-      "joi": ">=17.13.6"
+      "joi": ">=18.2.9",
+      "source-map-js": ">=1.2.2",
+      "proxy-addr": ">=2.0.8",
+      "compression": ">=1.8.2",
+      "shell-quote": ">=1.11.0",
+      "vue": "3.5.42"
     },
     "patchedDependencies": {
       "@tarojs/webpack5-runner@4.3.0": "patches/@tarojs__webpack5-runner@4.3.0.patch"

@@ -39,7 +39,12 @@ describe('app entry', () => {
 
   it('does not install V1-only plugins', async () => {
     await import('./app')
-    expect(mockApp.use).not.toHaveBeenCalled()
+    // 2026-10-18 i18n 接入（P3 §5.3.1）：唯一允许挂载的插件是 vue-i18n 实例
+    // （V2 四语言基础设施）；V1 的 Pinia/VueRouter/ElementPlus 等一律不挂。
+    expect(mockApp.use).toHaveBeenCalledTimes(1)
+    const plugin = mockApp.use.mock.calls[0]?.[0] as { install?: unknown; global?: unknown }
+    expect(typeof plugin?.install, 'Vue 插件契约（install 函数）').toBe('function')
+    expect(plugin?.global, 'vue-i18n 实例的 global 组合器').toBeDefined()
   })
 
   it('全局接线：401 统一送回登录页；错误捕获与 404 兜底全部注册', async () => {

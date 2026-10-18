@@ -243,9 +243,30 @@ class RateLimitDeclarationCoverageTest {
                 .compile("\\{\\s*path-prefix:\\s*([^,}]+(?:\\{[^}]*\\}[^,}]*)*)\\s*,\\s*scope:\\s*([^}]+)\\s*}")
                 .matcher(inline);
         while (entry.find()) {
-            rules.add(new ShippedRule(entry.group(1).trim(), entry.group(2).trim()));
+            rules.add(new ShippedRule(unquoteYamlScalar(entry.group(1).trim()),
+                    unquoteYamlScalar(entry.group(2).trim())));
         }
         return List.copyOf(rules);
+    }
+
+    /**
+     * 去掉 YAML 流式映射标量两侧的引号。
+     *
+     * <p>含 {@code {id}} 的路径值必须加引号才能被 SnakeYAML 解析（不加就是
+     * {@code ParserException}：flow mapping 里 {@code {} 被当成嵌套映射}）；本类与
+     * {@link RateLimitShippedRulesTest} 都用**手写正则**而非 YAML 解析器读配置，
+     * 所以捕获到的是带引号的原文。按 YAML 标量引号规则还原真实取值，
+     * 保证"配置侧必须引号、对账侧按语义比对"两件事互不干扰。
+     */
+    private static String unquoteYamlScalar(String raw) {
+        if (raw.length() >= 2) {
+            char first = raw.charAt(0);
+            char last = raw.charAt(raw.length() - 1);
+            if ((first == '"' && last == '"') || (first == '\'' && last == '\'')) {
+                return raw.substring(1, raw.length() - 1).trim();
+            }
+        }
+        return raw;
     }
 
     /** 覆盖判定：与 {@code V2RateLimitFilter.match} 同一套语义（目录前缀 or 精确路径）。 */

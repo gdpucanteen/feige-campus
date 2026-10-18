@@ -3,15 +3,15 @@
     <el-card>
       <template #header>
         <div class="v2-campuses__bar">
-          <span class="v2-campuses__title">校区管理</span>
+          <span class="v2-campuses__title">{{ t('admin.v2.settings.campuses.title') }}</span>
           <div class="v2-campuses__actions">
-            <el-button :disabled="loading" @click="load">刷新</el-button>
+            <el-button :disabled="loading" @click="load">{{ t('admin.v2.common.refresh') }}</el-button>
             <!-- 按钮恒可见：平台管理员之外的角色点了会被服务端 403，原话透出（服务端是唯一事实源） -->
             <el-button
               type="primary"
               :disabled="creating || loading"
               @click="openCreateDialog"
-            >新建校区</el-button>
+            >{{ t('admin.v2.settings.campuses.newCampus') }}</el-button>
           </div>
         </div>
       </template>
@@ -21,32 +21,32 @@
         :closable="false"
         show-icon
         class="v2-campuses__note"
-        title="校区即租户。LOCKED 策略下，学生绑定本校后不可切换校区；管理角色不受限。新建/改名/启停仅平台管理员可执行。"
+        :title="t('admin.v2.settings.campuses.note')"
       />
 
       <el-table
         v-loading="loading"
         :data="rows"
         class="v2-campuses__table"
-        empty-text="暂无校区"
+        :empty-text="t('admin.v2.settings.campuses.empty')"
       >
         <el-table-column
           prop="tenantId"
-          label="校区ID"
+          :label="t('admin.v2.settings.campuses.colTenantId')"
           width="90"
         />
         <el-table-column
           prop="code"
-          label="编码"
+          :label="t('admin.v2.settings.campuses.colCode')"
           min-width="100"
         />
         <el-table-column
           prop="name"
-          label="名称"
+          :label="t('admin.v2.common.colName')"
           min-width="160"
         />
         <el-table-column
-          label="状态"
+          :label="t('admin.v2.common.colState')"
           width="100"
         >
           <template #default="{ row }">
@@ -57,18 +57,18 @@
         </el-table-column>
         <el-table-column
           prop="memberCount"
-          label="有效成员数"
+          :label="t('admin.v2.settings.campuses.colMemberCount')"
           width="110"
         />
         <el-table-column
-          label="会员切校策略"
+          :label="t('admin.v2.settings.campuses.colSwitchPolicy')"
           width="140"
         >
           <template #default="{ row }">
             <el-tooltip
               :content="asRow(row).memberSwitchPolicy === 'LOCKED'
-                ? '绑定本校后学生不可切换校区'
-                : '允许学生在校区间切换'"
+                ? t('admin.v2.settings.campuses.tooltipLocked')
+                : t('admin.v2.settings.campuses.tooltipAllowed')"
               placement="top"
             >
               <el-tag :type="asRow(row).memberSwitchPolicy === 'LOCKED' ? 'danger' : 'success'">
@@ -79,17 +79,17 @@
         </el-table-column>
         <el-table-column
           prop="version"
-          label="版本"
+          :label="t('admin.v2.settings.campuses.colVersion')"
           width="80"
         />
         <el-table-column
-          label="创建时间"
+          :label="t('admin.v2.common.colCreatedAt')"
           min-width="150"
         >
           <template #default="{ row }">{{ formatRfc3339(asRow(row).createdAt) }}</template>
         </el-table-column>
         <el-table-column
-          label="操作"
+          :label="t('admin.v2.common.colActions')"
           width="170"
           fixed="right"
         >
@@ -98,13 +98,13 @@
               size="small"
               :disabled="submitting"
               @click="openEditDialog(asRow(row))"
-            >编辑</el-button>
+            >{{ t('admin.v2.settings.campuses.edit') }}</el-button>
             <el-button
               size="small"
               :type="asRow(row).status === 'ACTIVE' ? 'danger' : 'success'"
               :disabled="submitting"
               @click="toggleStatus(asRow(row))"
-            >{{ asRow(row).status === 'ACTIVE' ? '停用' : '启用' }}</el-button>
+            >{{ asRow(row).status === 'ACTIVE' ? t('admin.v2.settings.campuses.disable') : t('admin.v2.settings.campuses.enable') }}</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -113,101 +113,101 @@
     <!-- 新建校区：名称 + 会员切校策略；服务端强制平台管理员（否则 403 原话透出） -->
     <el-dialog
       v-model="createVisible"
-      title="新建校区"
+      :title="t('admin.v2.settings.campuses.createTitle')"
       width="560px"
       :close-on-click-modal="false"
     >
       <el-form label-width="120px">
         <el-form-item
-          label="名称"
+          :label="t('admin.v2.common.colName')"
           required
         >
           <el-input
             v-model="createName"
             maxlength="64"
             show-word-limit
-            placeholder="1-64 个字符"
+            :placeholder="t('admin.v2.settings.campuses.namePlaceholder')"
           />
         </el-form-item>
         <el-form-item
-          label="会员切校策略"
+          :label="t('admin.v2.settings.campuses.switchPolicy')"
           required
         >
           <el-radio-group v-model="createPolicy">
-            <el-radio value="LOCKED">LOCKED（绑定后禁止切换）</el-radio>
-            <el-radio value="ALLOWED">ALLOWED（允许切换）</el-radio>
+            <el-radio value="LOCKED">{{ t('admin.v2.settings.campuses.policyLocked') }}</el-radio>
+            <el-radio value="ALLOWED">{{ t('admin.v2.settings.campuses.policyAllowed') }}</el-radio>
           </el-radio-group>
         </el-form-item>
-        <el-form-item label="校区坐标">
+        <el-form-item :label="t('admin.v2.settings.campuses.coords')">
           <div class="v2-campuses__coords">
             <el-input-number v-model="createLat" :precision="6" :min="-90" :max="90"
-              :controls="false" placeholder="纬度 -90~90" class="v2-campuses__coord" />
+              :controls="false" :placeholder="t('admin.v2.settings.campuses.latPlaceholder')" class="v2-campuses__coord" />
             <el-input-number v-model="createLng" :precision="6" :min="-180" :max="180"
-              :controls="false" placeholder="经度 -180~180" class="v2-campuses__coord" />
+              :controls="false" :placeholder="t('admin.v2.settings.campuses.lngPlaceholder')" class="v2-campuses__coord" />
           </div>
         </el-form-item>
-        <p class="v2-campuses__hint">坐标用于小程序注册页的「就近校区」检测；留空表示暂不配置，可稍后在编辑里补充。</p>
+        <p class="v2-campuses__hint">{{ t('admin.v2.settings.campuses.coordsHint') }}</p>
       </el-form>
       <template #footer>
         <el-button
           :disabled="creating"
           @click="createVisible = false"
-        >取消</el-button>
+        >{{ t('admin.v2.common.cancel') }}</el-button>
         <el-button
           type="primary"
           :loading="creating"
           @click="submitCreate"
-        >创建</el-button>
+        >{{ t('admin.v2.settings.campuses.create') }}</el-button>
       </template>
     </el-dialog>
 
     <!-- 编辑校区：expectedVersion 随行带入做乐观锁；409 时提示刷新 -->
     <el-dialog
       v-model="editVisible"
-      :title="editRow ? `编辑校区 · ${editRow.name}（ID ${editRow.tenantId}）` : '编辑校区'"
+      :title="editRow ? t('admin.v2.settings.campuses.editTitleWith', { name: editRow.name, tenantId: editRow.tenantId }) : t('admin.v2.settings.campuses.editTitle')"
       width="560px"
       :close-on-click-modal="false"
     >
       <p class="v2-campuses__fact">
-        当前版本 {{ editVersion }}（提交时作为 expectedVersion，冲突时返回 409）
+        {{ t('admin.v2.settings.campuses.currentVersion', { version: editVersion }) }}
       </p>
       <el-form label-width="120px">
-        <el-form-item label="名称">
+        <el-form-item :label="t('admin.v2.common.colName')">
           <el-input
             v-model="editName"
             maxlength="64"
             show-word-limit
-            placeholder="留空保持不变"
+            :placeholder="t('admin.v2.settings.campuses.editNamePlaceholder')"
           />
         </el-form-item>
-        <el-form-item label="状态">
+        <el-form-item :label="t('admin.v2.settings.campuses.statusLabel')">
           <el-select v-model="editStatus">
             <el-option
-              label="ACTIVE（启用）"
+              :label="t('admin.v2.settings.campuses.statusActive')"
               value="ACTIVE"
             />
             <el-option
-              label="DISABLED（停用）"
+              :label="t('admin.v2.settings.campuses.statusDisabled')"
               value="DISABLED"
             />
           </el-select>
         </el-form-item>
-        <el-form-item label="会员切校策略">
+        <el-form-item :label="t('admin.v2.settings.campuses.switchPolicy')">
           <el-radio-group v-model="editPolicy">
-            <el-radio value="LOCKED">LOCKED（绑定后禁止切换）</el-radio>
-            <el-radio value="ALLOWED">ALLOWED（允许切换）</el-radio>
+            <el-radio value="LOCKED">{{ t('admin.v2.settings.campuses.policyLocked') }}</el-radio>
+            <el-radio value="ALLOWED">{{ t('admin.v2.settings.campuses.policyAllowed') }}</el-radio>
           </el-radio-group>
         </el-form-item>
-        <el-form-item label="校区坐标">
+        <el-form-item :label="t('admin.v2.settings.campuses.coords')">
           <div class="v2-campuses__coords">
             <el-input-number v-model="editLat" :precision="6" :min="-90" :max="90"
-              :controls="false" placeholder="纬度（留空保持不变）" class="v2-campuses__coord" />
+              :controls="false" :placeholder="t('admin.v2.settings.campuses.editLatPlaceholder')" class="v2-campuses__coord" />
             <el-input-number v-model="editLng" :precision="6" :min="-180" :max="180"
-              :controls="false" placeholder="经度（留空保持不变）" class="v2-campuses__coord" />
+              :controls="false" :placeholder="t('admin.v2.settings.campuses.editLngPlaceholder')" class="v2-campuses__coord" />
           </div>
         </el-form-item>
         <el-form-item
-          label="变更理由"
+          :label="t('admin.v2.settings.campuses.reasonLabel')"
           required
         >
           <el-input
@@ -215,21 +215,21 @@
             type="textarea"
             :rows="3"
             maxlength="512"
-            placeholder="2-512 个字符，理由将进入审计"
+            :placeholder="t('admin.v2.settings.campuses.reasonPlaceholderEdit')"
           />
         </el-form-item>
       </el-form>
-      <p class="v2-campuses__hint">{{ POLICY_HINTS[editPolicy] }}</p>
+      <p class="v2-campuses__hint">{{ editPolicyHint }}</p>
       <template #footer>
         <el-button
           :disabled="submitting"
           @click="editVisible = false"
-        >取消</el-button>
+        >{{ t('admin.v2.common.cancel') }}</el-button>
         <el-button
           type="primary"
           :loading="submitting"
           @click="submitEdit"
-        >保存</el-button>
+        >{{ t('admin.v2.settings.campuses.save') }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -243,8 +243,12 @@
  * 平台管理员；更新带 expectedVersion 乐观锁（不一致 409）与必填 reason（进审计）。
  * 列表只有全量一页（契约 CampusListResponse，非游标）；新建按钮恒可见——
  * 权限由服务端裁决，本页只负责把 403 原话透出，不做前端复判（与路由守卫同一口径）。
+ *
+ * i18n：模板文本/静态属性走 t()（admin.v2.settings.campuses.* + admin.v2.common.*）；
+ * 脚本侧动态提示（ElMessage/Box）与 POLICY_HINTS 展示文案也走 t()。
  */
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { createCampus, listCampuses, updateCampus } from '../../api/admin'
 import type { CampusRecord, MemberSwitchPolicy } from '../../api/admin'
@@ -255,15 +259,17 @@ import { V2ApiError } from '../../api/client'
 import { describeActionFailure, describeLoadFailure } from '../shared/errors'
 import { formatRfc3339 } from '../shared/format'
 
+const { t } = useI18n()
+
 const rows = ref<CampusRecord[]>([])
 const loading = ref(false)
 const creating = ref(false)
 const submitting = ref(false)
 
-const POLICY_HINTS: Record<MemberSwitchPolicy, string> = {
-  LOCKED: 'LOCKED：绑定本校后学生不可切换校区（推荐）',
-  ALLOWED: 'ALLOWED：允许学生在校区间切换',
-}
+/** 编辑弹窗底部的策略说明：随当前所选策略切换。 */
+const editPolicyHint = computed(() => (editPolicy.value === 'LOCKED'
+  ? t('admin.v2.settings.campuses.hintLocked')
+  : t('admin.v2.settings.campuses.hintAllowed')))
 
 /** el-table 作用域插槽的 row 无类型，集中一个断言口。 */
 function asRow(row: unknown): CampusRecord {
@@ -432,7 +438,7 @@ async function toggleStatus(row: CampusRecord): Promise<void> {
 }
 
 defineExpose({
-  load, rows, loading, creating, submitting, POLICY_HINTS,
+  load, rows, loading, creating, submitting,
   openCreateDialog, submitCreate, openEditDialog, submitEdit, toggleStatus,
 })
 

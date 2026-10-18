@@ -52,6 +52,19 @@
     "managePosts": "投稿、コメント、掲示板を管理",
     "manageActivities": "活動、お知らせ、広告を管理",
     "basicBrowse": "基本閲覧権限",
-    "@review": "needs-native-review"
+    "@review": "needs-native-review",
+    "language": "言語",
+    "languageSwitched": "{lang} に切り替えました",
+    "schoolSwitch": {
+      "notLoggedIn": "未ログインのため学校コンテキストを表示できません",
+      "currentSchool": "現在の学校",
+      "unnamed": "無名の学校",
+      "tenantIdLine": "テナント ID：{id}",
+      "switchToOther": "他の学校に切り替え",
+      "tenantIdPlaceholder": "対象のテナント ID を入力",
+      "switching": "切り替え中…",
+      "confirmSwitch": "切り替えを確定",
+      "hint": "切り替え後はデータを再取得します。旧学校のローカルキャッシュは全削除されます。"
+    }
   }
 }

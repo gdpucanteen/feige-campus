@@ -5745,9 +5745,6 @@ export interface components {
              * @enum {string}
              */
             mode: "OFF" | "VERIFIED_ONLY" | "VERIFIED_SAME_SCHOOL";
-            anonymousPublishAllowed?: boolean;
-            /** @description 是否允许未认证校友读取 PUBLIC 内容 */
-            externalViewerAllowed?: boolean;
             /** @description 本校是否开启学生认证闸门；策略读接口下发，页面据此决定要不要显示认证相关开关 */
             studentVerificationEnabled?: boolean;
             /**
@@ -5761,8 +5758,6 @@ export interface components {
         SchoolAccessPolicyUpdateRequest: {
             /** @enum {string} */
             mode: "OFF" | "VERIFIED_ONLY" | "VERIFIED_SAME_SCHOOL";
-            anonymousPublishAllowed?: boolean;
-            externalViewerAllowed?: boolean;
             /**
              * Format: int64
              * @description 乐观锁版本，不一致返回 409 OPTIMISTIC_LOCK_CONFLICT
@@ -6922,7 +6917,7 @@ export interface components {
             itemValueMinor?: number;
             /**
              * Format: int64
-             * @description 跑腿费/悬赏金额（分）；必须为正且不低于起送价 ¥2（200 分）——服务端 ErrandApplicationService.MIN_FEE_MINOR 同数强制，低于 400 VALIDATION_FAILED
+             * @description 跑腿费/悬赏金额（分）；必须为正且不低于起送价 ¥2（200 分）——服务端 ErrandApplicationService.MIN_FEE_MINOR 同数强制；同时不超过单笔上限 ¥5000（500000 分）——服务端 ErrandApplicationService.MAX_FEE_MINOR 同数强制，天文数字会让完成时按比例结算的金额运算溢出；越界 400 VALIDATION_FAILED
              */
             feeAmountMinor: number;
             /**

@@ -109,6 +109,18 @@
     "accepter": "Accepter",
     "complete": "Complete",
     "cancelConfirm": "Cancel this order?",
-    "cancelSuccess": "Cancelled"
+    "cancelSuccess": "Cancelled",
+    "follows": {
+      "tabFollowing": "Following",
+      "tabFollowers": "Followers",
+      "emptyFollowing": "Not following anyone yet",
+      "emptyFollowers": "No followers yet",
+      "processing": "Processing…",
+      "followed": "Following",
+      "loadingMore": "Loading more…",
+      "loadMore": "Load more",
+      "noMore": "No more items",
+      "tapRetry": "Tap to retry"
+    }
   }
 }

@@ -8,6 +8,9 @@ vi.mock('element-plus', async (importOriginal) => {
   return { ...mod, ElMessageBox: { alert: vi.fn(), confirm: vi.fn() } }
 })
 
+// 页面模板文本已接 vue-i18n（admin.v2.errand.settings.*）；按全仓惯例 mock 成恒等 t()
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
+
 vi.mock('../../api/admin', () => ({
   getErrandConfig: vi.fn(),
   createErrandConfigDraft: vi.fn(),

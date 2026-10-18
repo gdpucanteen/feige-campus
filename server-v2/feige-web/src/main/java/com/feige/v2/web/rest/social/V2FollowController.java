@@ -9,7 +9,6 @@ import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.identity.application.StudentVerificationApplicationService;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
-import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.social.application.FollowApplicationService;
 import com.feige.v2.social.application.SocialCommandContext;
 import com.feige.v2.web.error.TraceIdFilter;
@@ -67,10 +66,10 @@ public class V2FollowController {
         ActiveTenant actor = V2Requests.tenant(request);
         ViewerAccess viewer = viewer(actor);
         PublicId target = userId == null || userId.isBlank() ? actor.actorId() : requireId(userId, "userId");
-        CursorPage<FollowApplicationService.FollowEntry> page =
+        FollowApplicationService.FollowListResult result =
                 follows.entries(viewer, target, relation == Relation.FOLLOWERS, blankToNull(cursor), limit);
-        return new FollowListView(page.items().stream().map(V2FollowController::toView).toList(),
-                page.nextCursor(), page.hasMore());
+        return new FollowListView(result.items().stream().map(V2FollowController::toView).toList(),
+                result.nextCursor(), result.hasMore(), result.total());
     }
 
     /**
@@ -104,8 +103,8 @@ public class V2FollowController {
     public record FollowRequest(@NotNull PublicId targetUserId, @NotNull Boolean follow) {
     }
 
-    /** 契约 {@code FollowListResponse}。 */
-    public record FollowListView(List<FollowView> items, String nextCursor, boolean hasMore) {
+    /** 契约 {@code FollowListResponse}：{@code total} 为该关系的真实生效总数（与 items 的隐私过滤无关）。 */
+    public record FollowListView(List<FollowView> items, String nextCursor, boolean hasMore, long total) {
     }
 
     /**

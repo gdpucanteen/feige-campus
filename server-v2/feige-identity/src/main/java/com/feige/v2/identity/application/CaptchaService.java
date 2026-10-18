@@ -127,15 +127,19 @@ public class CaptchaService {
     /**
      * 渲染 4 位码为 PNG：逐字符随机旋转与错位 + 干扰弧线 + 噪点。
      * Java2D 无第三方依赖；headless 环境下 BufferedImage 渲染不依赖显示设备。
+     *
+     * <p>使用实例上注入的共享 {@link #random}，不在每次渲染时新建 {@code SecureRandom}——
+     * 后者每次构造都会重新播种，在签发高频路径上是可测量的资源浪费（SpotBugs
+     * DMI_RANDOM_USED_ONLY_ONCE）。渲染用随机数无需密码学强度之外的性质，共享实例即满足。
      */
-    private static byte[] render(String code) {
+    private byte[] render(String code) {
         BufferedImage image = new BufferedImage(IMAGE_WIDTH, IMAGE_HEIGHT, BufferedImage.TYPE_INT_RGB);
         Graphics2D g = image.createGraphics();
         try {
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             g.setColor(new Color(0xF3, 0xF5, 0xF9));
             g.fillRect(0, 0, IMAGE_WIDTH, IMAGE_HEIGHT);
-            SecureRandom random = new SecureRandom();
+            SecureRandom random = this.random;
             // 干扰弧线 3 条 + 噪点 60 个，先画在字符下层。
             for (int i = 0; i < 3; i++) {
                 g.setColor(new Color(150 + random.nextInt(60), 150 + random.nextInt(60), 160 + random.nextInt(60)));

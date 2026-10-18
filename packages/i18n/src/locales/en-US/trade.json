@@ -21,6 +21,22 @@
     "takeDown": "Take Down",
     "putUp": "Put Up",
     "stateChangeConfirm": "Are you sure to {action} product",
-    "actionConfirm": "Confirm"
+    "actionConfirm": "Confirm",
+    "membership": {
+      "activeTitle": "{plan} membership active",
+      "validUntil": "Valid until {date}",
+      "noActive": "No active membership",
+      "noActiveHint": "Membership offers a higher online listing quota and benefits; expired items are never silently deleted.",
+      "expiryTitle": "Expiry impact preview",
+      "expiryQuota": "After expiry the free quota is {quota} items; currently {online} online",
+      "expiryKeepAll": "All over-quota items are kept (new publishing stops; nothing is silently deleted).",
+      "expiryDelist": "After expiry, {n} items will be delisted oldest-first per policy (items locked in trades excluded).",
+      "creditTitle": "Secondhand credit score",
+      "noEnoughData": "Not enough trade data yet",
+      "plansSection": "Membership plans",
+      "planMeta": "Duration {days} days · online quota +{bonus} items",
+      "purchasing": "Creating payment…",
+      "buyNow": "Buy now"
+    }
   }
 }

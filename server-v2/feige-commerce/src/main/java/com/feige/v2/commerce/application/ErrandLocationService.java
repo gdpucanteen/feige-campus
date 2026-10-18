@@ -236,6 +236,12 @@ public class ErrandLocationService {
 
     private Point validatePoint(double latitude, double longitude, int accuracyMeters, Instant capturedAt) {
         Objects.requireNonNull(capturedAt, "capturedAt");
+        // 坐标范围（P2-20）：契约、DTO、应用层、领域层原先四层全缺——任意 double（含 NaN/±Infinity）
+        // 都能作为"可信首点"落库。用 WGS-84 理论边界在应用层兜底，NaN 的两次比较都为 false 因此显式判。
+        Invariant.check(!Double.isNaN(latitude) && !Double.isNaN(longitude)
+                        && latitude >= -90.0 && latitude <= 90.0
+                        && longitude >= -180.0 && longitude <= 180.0,
+                ErrorCode.VALIDATION_FAILED, "经纬度超出合法范围: lat=" + latitude + ", lng=" + longitude);
         Invariant.check(accuracyMeters <= thresholds.maxAccuracyMeters(), ErrorCode.ERRAND_LOCATION_REJECTED,
                 "定位精度 " + accuracyMeters + "m 超过上限 " + thresholds.maxAccuracyMeters() + "m，拒绝可信采信");
         Instant now = time.now();

@@ -60,6 +60,17 @@
     "category": "分类",
     "editPlate": "编辑板块",
     "enterPlateName": "请输入板块名称",
-    "deletePlateConfirm": "确定要删除板块"
+    "deletePlateConfirm": "确定要删除板块",
+    "topics": {
+      "title": "话题",
+      "loading": "正在加载话题…",
+      "empty": "还没有话题",
+      "emptyCopy": "话题由学校运营创建，稍后再来看看。",
+      "contentCount": "{n} 条内容",
+      "loadingMore": "正在加载更多…",
+      "tapRetry": "点击重试",
+      "loadMore": "加载更多",
+      "noMore": "已经到底了"
+    }
   }
 }

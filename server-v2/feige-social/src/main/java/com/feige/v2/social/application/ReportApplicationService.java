@@ -119,6 +119,12 @@ public final class ReportApplicationService {
     /** 举报目标预览视图（契约 {@code AdminCommentDetail}）。 */
     public record CommentPreview(PublicId commentId, PublicId contentId, String body, CommentStatus status,
                                  boolean anonymous, java.time.Instant createdAt, List<PublicId> mediaIds) {
+
+        public CommentPreview {
+            // 防御性拷贝（SpotBugs EI_EXPOSE_REP/EI_EXPOSE_REP2）：mediaIds 是可变 List，
+            // 不冻结的话调用方在建视图后还能改写它，裁决人看到的预览就不再是那一刻的事实。
+            mediaIds = mediaIds == null ? null : List.copyOf(mediaIds);
+        }
     }
 
     /** 管理端举报队列行：裁决理由不回读（走 operation_audit），duplicate 是存储口径（库里无行）。 */

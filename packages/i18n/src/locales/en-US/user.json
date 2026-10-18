@@ -51,6 +51,19 @@
     "allPermissions": "Full permissions",
     "managePosts": "Manage posts, comments, plates",
     "manageActivities": "Manage activities, announcements, ads",
-    "basicBrowse": "Basic browsing permissions"
+    "basicBrowse": "Basic browsing permissions",
+    "language": "Language",
+    "languageSwitched": "Switched to {lang}",
+    "schoolSwitch": {
+      "notLoggedIn": "Not signed in; school context unavailable",
+      "currentSchool": "Current school",
+      "unnamed": "Unnamed school",
+      "tenantIdLine": "Tenant ID: {id}",
+      "switchToOther": "Switch to another school",
+      "tenantIdPlaceholder": "Enter the target tenant ID",
+      "switching": "Switching…",
+      "confirmSwitch": "Confirm switch",
+      "hint": "Data must be refetched after switching; local cache of the old school is cleared entirely."
+    }
   }
 }

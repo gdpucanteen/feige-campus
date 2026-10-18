@@ -26,6 +26,9 @@ vi.mock('element-plus', () => ({
   ElMessageBox: { prompt: (...args: unknown[]) => mockPrompt(...args) },
 }))
 
+// 页面模板文本已接 vue-i18n（admin.v2.settings.withdrawals.*）；按全仓惯例 mock 成恒等 t()
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
+
 const WITHDRAWAL_ID = '0198cccc-7bbb-7ccc-8ddd-eeeeffff0001'
 const WALLET_ID = '0198cccc-7bbb-7ccc-8ddd-eeeeffff0002'
 

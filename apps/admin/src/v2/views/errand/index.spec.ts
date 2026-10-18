@@ -36,6 +36,11 @@ vi.mock('element-plus', () => ({
   ElMessageBox: { confirm: (...args: unknown[]) => mockConfirm(...args) },
 }))
 
+// 页面模板文本已接 vue-i18n（admin.v2.errand.workbench.*）；按全仓惯例 mock 成恒等 t()
+vi.mock('vue-i18n', () => ({
+  useI18n: () => ({ t: (key: string, params?: Record<string, unknown>) => (params ? key : key) }),
+}))
+
 const APPROVAL = '0197cccc-7bbb-7ccc-8ddd-eeeeffff00aa'
 const ORDER_ID = '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001'
 const RIDER_ID = '0197dddd-7bbb-7ccc-8ddd-eeeeffff00b1'

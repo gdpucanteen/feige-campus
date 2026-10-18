@@ -18,6 +18,9 @@ const { adminApi, elMessage } = vi.hoisted(() => ({
 
 vi.mock('@/v2/api/admin', () => adminApi)
 vi.mock('element-plus', () => ({ ElMessage: elMessage }))
+
+// 页面模板文本已接 vue-i18n（admin.v2.topic.*）；按全仓惯例 mock 成恒等 t()
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
 vi.mock('../shared/errors', () => ({ describeActionFailure: (cause: unknown) => `失败:${String(cause)}` }))
 
 interface ListVm {

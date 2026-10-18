@@ -247,7 +247,8 @@ describe('运营概况页（V2）', () => {
     const degraded = await mountPage()
     expect(degraded.vm.queueCountCards.every((c: { absent: boolean }) => c.absent)).toBe(true)
     expect(degraded.vm.seriesRows).toEqual([])
-    expect(degraded.text()).toContain('未下发')
+    expect(degraded.text()).toContain('admin.v2.overview.seriesAbsent')
+    expect(degraded.text()).toContain('admin.v2.overview.queuesAbsent')
     degraded.unmount()
   })
 

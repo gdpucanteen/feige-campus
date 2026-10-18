@@ -3,6 +3,9 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { createGlobalConfig } from '../../../test/mount-helper'
 import Profile from './user-profile.vue'
 
+// 页面模板文本已接 vue-i18n（admin.v2.secondhand.userProfile.*）；按全仓惯例 mock 成恒等 t()
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
+
 vi.mock('../../api/admin', () => ({
   getSecondhandUserProfile: vi.fn(),
   lookupSecondhandUserByPhone: vi.fn(),

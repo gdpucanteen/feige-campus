@@ -51,6 +51,19 @@
     "allPermissions": "拥有全部权限",
     "managePosts": "管理帖子、评论、板块",
     "manageActivities": "管理活动、公告、广告",
-    "basicBrowse": "基础浏览权限"
+    "basicBrowse": "基础浏览权限",
+    "language": "语言",
+    "languageSwitched": "已切换为 {lang}",
+    "schoolSwitch": {
+      "notLoggedIn": "当前未登录，无法查看学校上下文",
+      "currentSchool": "当前学校",
+      "unnamed": "未命名学校",
+      "tenantIdLine": "租户 ID：{id}",
+      "switchToOther": "切换到其他学校",
+      "tenantIdPlaceholder": "输入目标学校租户 ID",
+      "switching": "切换中…",
+      "confirmSwitch": "确认切换",
+      "hint": "切换后需重新拉取数据；旧学校的本地缓存会被整体清除。"
+    }
   }
 }

@@ -109,6 +109,18 @@
     "accepter": "接單者",
     "complete": "完成",
     "cancelConfirm": "確定取消此訂單嗎？",
-    "cancelSuccess": "已取消"
+    "cancelSuccess": "已取消",
+    "follows": {
+      "tabFollowing": "關注",
+      "tabFollowers": "粉絲",
+      "emptyFollowing": "還沒有關注任何人",
+      "emptyFollowers": "還沒有粉絲",
+      "processing": "處理中…",
+      "followed": "已關注",
+      "loadingMore": "正在載入更多…",
+      "loadMore": "載入更多",
+      "noMore": "沒有更多了",
+      "tapRetry": "點擊重試"
+    }
   }
 }

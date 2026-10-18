@@ -124,13 +124,21 @@ TimeProvider time, UnitOfWork unitOfWork) {
      * <p>{@link #following} / {@link #followers} 只回 ID（扇出与可见性判定用同一口径），
      * REST 出口需要 handle / 认证状态，因此在隐私过滤之后按 ID 补齐展示信息：
      * 被隐私过滤掉的人不查账号快照，避免"看不见但仍被枚举"。
+     *
+     * <p>返回 {@link FollowListResult} 而非裸 {@code CursorPage}：契约 {@code FollowListResponse.total}
+     * 是必填且表达"关系的真实总数"（与"你能翻到的条目数"不同——隐私不可见者不进 items 但仍计入 total），
+     * 所以总数必须由与 items 同租户口径的 COUNT 单独取出，不能拿 items 长度近似。
      */
-    public CursorPage<FollowEntry> entries(ViewerAccess viewer, PublicId targetId, boolean followers, String cursor,
-                                           int limit) {
+    public FollowListResult entries(ViewerAccess viewer, PublicId targetId, boolean followers, String cursor,
+                                    int limit) {
         privacy.accessOf(viewer, targetId).requireProfileVisible();
+        long tenantId = viewer.activeTenantId();
         CursorPage<FollowFact> page = followers
-                ? follows.followersOf(targetId, viewer.activeTenantId(), cursor, Math.min(limit, 100))
-                : follows.followingOf(targetId, viewer.activeTenantId(), cursor, Math.min(limit, 100));
+                ? follows.followersOf(targetId, tenantId, cursor, Math.min(limit, 100))
+                : follows.followingOf(targetId, tenantId, cursor, Math.min(limit, 100));
+        long total = followers
+                ? follows.countActiveFollowers(targetId, tenantId)
+                : follows.countActiveFollowing(targetId, tenantId);
         List<FollowEntry> entries = new ArrayList<>(page.items().size());
         for (FollowFact fact : page.items()) {
             PublicId candidate = followers ? fact.followerId() : fact.followeeId();
@@ -144,7 +152,26 @@ TimeProvider time, UnitOfWork unitOfWork) {
                     snapshot.map(actor -> actor.verification()).orElse(VerificationStatus.UNVERIFIED),
                     fact.createdAt()));
         }
-        return new CursorPage<>(List.copyOf(entries), page.nextCursor(), page.hasMore());
+        return new FollowListResult(List.copyOf(entries), page.nextCursor(), page.hasMore(), total);
+    }
+
+    /**
+     * 关注/粉丝列表页 + 关系真实总数（契约 {@code FollowListResponse}）。
+     *
+     * <p>{@code total} 由仓储 COUNT 生效事实得出，与 items 的隐私过滤无关：计数表达"关注了/被关注了
+     * 多少人"，不是"你能看见多少"（契约 {@code FollowListResponse.total} 的 description 原文）。
+     *
+     * <p>{@code nextCursor}/{@code hasMore} 平铺而非嵌 {@code CursorPage}：与 items 同源于一页，
+     * 出口直接映射契约三字段。
+     */
+    public record FollowListResult(List<FollowEntry> items, String nextCursor, boolean hasMore, long total) {
+
+        public FollowListResult {
+            // 防御性拷贝（SpotBugs EI_EXPOSE_REP/EI_EXPOSE_REP2）：虽然所有调用点今天都传
+            // List.copyOf(...)，但 record 一旦直接持有可变 List，调用方就能在建结果之后改写
+            // items —— 契约的 items 是"这一页的事实"，必须在构造期冻结，不能靠调用点自觉。
+            items = items == null ? null : List.copyOf(items);
+        }
     }
 
     public CursorPage<PublicId> followers(ViewerAccess viewer, PublicId targetId, long tenantId, String cursor,

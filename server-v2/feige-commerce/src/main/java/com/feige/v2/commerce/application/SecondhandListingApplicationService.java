@@ -138,6 +138,16 @@ public class SecondhandListingApplicationService {
                                 String currency, String category, java.util.List<PublicId> mediaIds,
                                 SecondhandListing.ContactPolicy contactPolicy, Boolean anonymous,
                                 String tradeLocation) {
+
+        public UpdateListing {
+            // 与上面的 PublishListing 同一口径，但这里要保住"null = 不改这一格"的语义
+            // （PublishListing 用 List.of() 兜底是因为新建时配图必填）。
+            // 关键点：拷贝必须放在**无分支**的一行上，SpotBugs 才认得出访问器返回的
+            // 已经是冻结表——写成 if (...) { mediaIds = List.copyOf(...) } 时它只看到
+            // "条件分支里拷过"，对 accessor 仍报 EI_EXPOSE_REP。
+            final java.util.List<PublicId> frozen = mediaIds == null ? null : List.copyOf(mediaIds);
+            mediaIds = frozen;
+        }
     }
 
     /** 游标翻页参数：契约的 {@code limit} 允许 1~100，越界即 400 而不是静默钳制。 */

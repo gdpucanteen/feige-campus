@@ -21,6 +21,9 @@ vi.mock('../../api/admin', () => mockAdminApi)
 const mockElMessage = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }
 vi.mock('element-plus', () => ({ ElMessage: mockElMessage, ElMessageBox: { confirm: vi.fn(), prompt: vi.fn() } }))
 
+// 页面模板文本已接 vue-i18n（admin.v2.errand.riskAppeals.*）；按全仓惯例 mock 成恒等 t()
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
+
 const APPEAL_ID = '0198bbbb-7bbb-7ccc-8ddd-eeeeffff0001'
 const ORDER_ID = '0198bbbb-7bbb-7ccc-8ddd-eeeeffff0002'
 

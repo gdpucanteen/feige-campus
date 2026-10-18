@@ -43,6 +43,8 @@ import com.feige.v2.web.error.TraceIdFilter;
 import com.feige.v2.web.security.V2Requests;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.DecimalMax;
+import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -303,6 +305,12 @@ public class V2ErrandOrderController {
         ActiveTenant actor = V2Requests.tenant(request);
         requireIdempotencyKey(request);
         ErrandOrder order = errands.findForParticipant(actor.tenantId(), requireId(id), actor);
+        // 前置守卫（P2-38）：订单已 DISPUTED 时不得再次分流——它不再是 awaitingConfirmation，
+        // 若放任走到 openPostCompletionDispute，会在那里撞上 DISPUTED → POST_COMPLETION_DISPUTE 的
+        // 状态机拒绝，把一个本该 409 的重复提交变成 500。答案必须与"为什么提不了"一致。
+        if (order.orderState() == ErrandOrderState.DISPUTED) {
+            throw ErrorCode.ERRAND_DISPUTE_ALREADY_OPEN.of("该订单已有进行中的纠纷，不能重复提交");
+        }
         ErrandOrder disputed = order.orderState().awaitingConfirmation()
                 ? errands.openDispute(new OpenDispute(actor.tenantId(), order.orderId(), body.category(),
                 body.description(), TraceIdFilter.of(request)), actor)
@@ -339,7 +347,7 @@ public class V2ErrandOrderController {
                                            @NotBlank String itemType,
                                            @Size(max = 120) String itemDescription,
                                            @Min(0) @Max(500000) Long itemValueMinor,
-                                           @NotNull @Positive Long feeAmountMinor,
+                                           @NotNull @Positive @Max(500000) Long feeAmountMinor,
                                            @NotBlank @Size(max = 8) String currency) {
 
         /** 契约 {@code ErrandItemType} 词表：校园场景九类，与前端物品网格一一对应。 */
@@ -352,16 +360,16 @@ public class V2ErrandOrderController {
     public record AcceptRequest(
             @NotNull Integer consentVersion,
             @NotBlank @Size(max = 32) String consentTextVersion,
-            @NotNull Double latitude,
-            @NotNull Double longitude,
+            @NotNull @DecimalMin("-90.0") @DecimalMax("90.0") Double latitude,
+            @NotNull @DecimalMin("-180.0") @DecimalMax("180.0") Double longitude,
             @NotNull Integer accuracyMeters,
             @NotNull Instant capturedAt) {
     }
 
     /** 契约 {@code ErrandLocationReportRequest}。 */
     public record LocationReportRequest(
-            @NotNull Double latitude,
-            @NotNull Double longitude,
+            @NotNull @DecimalMin("-90.0") @DecimalMax("90.0") Double latitude,
+            @NotNull @DecimalMin("-180.0") @DecimalMax("180.0") Double longitude,
             @NotNull Integer accuracyMeters,
             @NotNull Instant capturedAt,
             @NotBlank @Size(max = 64) String providerEventId,

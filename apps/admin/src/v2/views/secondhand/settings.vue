@@ -3,10 +3,10 @@
     <el-card>
       <template #header>
         <div class="v2-sh-settings__bar">
-          <span class="v2-sh-settings__title">二手闲置全局设置</span>
+          <span class="v2-sh-settings__title">{{ t('admin.v2.secondhand.settings.title') }}</span>
           <div>
-            <el-tag class="v2-sh-settings__version">当前版本 v{{ version }}</el-tag>
-            <el-button :disabled="busy" @click="reload">刷新</el-button>
+            <el-tag class="v2-sh-settings__version">{{ t('admin.v2.errand.settings.colVersion') }} v{{ version }}</el-tag>
+            <el-button :disabled="busy" @click="reload">{{ t('admin.v2.common.refresh') }}</el-button>
           </div>
         </div>
       </template>
@@ -15,185 +15,185 @@
         class="v2-sh-settings__note"
         type="info"
         :closable="false"
-        title="额度、会员、毕业季与 IM 保留口径全部由本页配置驱动；保存即生效（版本 +1 并落操作审计）。权限/收费/删除类操作在配置读取失败时会安全拒绝（fail-closed）。"
+        :title="t('admin.v2.secondhand.settings.note')"
       />
 
-      <div v-if="phase === 'loading'" class="v2-sh-settings__phase">加载中…</div>
+      <div v-if="phase === 'loading'" class="v2-sh-settings__phase">{{ t('admin.v2.common.loading') }}</div>
       <div v-else-if="phase === 'error'" class="v2-sh-settings__phase v2-sh-settings__phase--error">
         <p>{{ errorText }}</p>
-        <el-button @click="reload">重试</el-button>
+        <el-button @click="reload">{{ t('admin.v2.common.retry') }}</el-button>
       </div>
       <template v-else>
-        <h4>发布额度</h4>
+        <h4>{{ t('admin.v2.secondhand.settings.hQuota') }}</h4>
         <el-form label-width="190px">
-          <el-form-item label="免费在线商品数">
+          <el-form-item :label="t('admin.v2.secondhand.settings.freeListingQuota')">
             <el-input-number v-model="form.freeListingQuota" :min="0" :max="999" />
-            <span class="v2-sh-settings__hint">0 = 免费不限制；文档默认 4</span>
+            <span class="v2-sh-settings__hint">{{ t('admin.v2.secondhand.settings.freeQuotaHint') }}</span>
           </el-form-item>
-          <el-form-item label="免费不限制开关">
+          <el-form-item :label="t('admin.v2.secondhand.settings.freeUnlimited')">
             <el-switch v-model="form.freeUnlimited" />
           </el-form-item>
-          <el-form-item label="超额触发会员引导">
+          <el-form-item :label="t('admin.v2.secondhand.settings.membershipTrigger')">
             <el-switch v-model="form.membershipTriggerEnabled" />
-            <span class="v2-sh-settings__hint">关闭后超额直接拒绝发布，不引导购买会员</span>
+            <span class="v2-sh-settings__hint">{{ t('admin.v2.secondhand.settings.membershipTriggerHint') }}</span>
           </el-form-item>
         </el-form>
 
-        <h4>会员产品</h4>
+        <h4>{{ t('admin.v2.secondhand.settings.hPlans') }}</h4>
         <el-table :data="form.plans" size="small">
-          <el-table-column label="周期" width="140">
+          <el-table-column :label="t('admin.v2.secondhand.settings.colPeriod')" width="140">
             <template #default="{ row }">
               <el-select v-model="row.planCode" size="small" style="width: 110px">
                 <el-option v-for="code in PLAN_CODES" :key="code" :value="code" :label="PLAN_LABELS[code]" />
               </el-select>
             </template>
           </el-table-column>
-          <el-table-column label="启用" width="80">
+          <el-table-column :label="t('admin.v2.secondhand.settings.colEnabled')" width="80">
             <template #default="{ row }">
               <el-switch v-model="row.enabled" />
             </template>
           </el-table-column>
-          <el-table-column label="价格（分）" width="160">
+          <el-table-column :label="t('admin.v2.secondhand.settings.colPriceMinor')" width="160">
             <template #default="{ row }">
               <el-input-number v-model="row.priceAmountMinor" :min="1" :max="9999999" size="small" />
             </template>
           </el-table-column>
-          <el-table-column label="加成额度（件）" width="150">
+          <el-table-column :label="t('admin.v2.secondhand.settings.colBonusQuota')" width="150">
             <template #default="{ row }">
               <el-input-number v-model="row.bonusQuota" :min="0" :max="999" size="small" />
             </template>
           </el-table-column>
-          <el-table-column label="时长（天）" width="150">
+          <el-table-column :label="t('admin.v2.secondhand.settings.colDuration')" width="150">
             <template #default="{ row }">
               <el-input-number v-model="row.durationDays" :min="1" :max="3650" size="small" />
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="90">
+          <el-table-column :label="t('admin.v2.common.colActions')" width="90">
             <template #default="{ $index }">
-              <el-button size="small" text type="danger" @click="removePlan($index)">删除</el-button>
+              <el-button size="small" text type="danger" @click="removePlan($index)">{{ t('admin.v2.secondhand.settings.remove') }}</el-button>
             </template>
           </el-table-column>
         </el-table>
         <el-button class="v2-sh-settings__add" size="small" :disabled="form.plans.length >= 4" @click="addPlan">
-          添加周期
+          {{ t('admin.v2.secondhand.settings.addPlan') }}
         </el-button>
 
-        <h4>交易服务费与会员折扣</h4>
+        <h4>{{ t('admin.v2.secondhand.settings.hFees') }}</h4>
         <el-alert class="v2-sh-settings__note" type="info" :closable="false"
-                  title="费率单位为基点：100 = 1%，10000 = 100%。买家服务费加在商品价上；卖家佣金从商品价中扣除；会员折扣按比例减免对应费用。默认均为 0。" />
+                  :title="t('admin.v2.secondhand.settings.feeNote')" />
         <el-form label-width="210px">
-          <el-form-item label="买家服务费（基点）">
+          <el-form-item :label="t('admin.v2.secondhand.settings.buyerFee')">
             <el-input-number v-model="form.feePolicy.buyerServiceFeeBps" :min="0" :max="10000" />
           </el-form-item>
-          <el-form-item label="卖家成交佣金（基点）">
+          <el-form-item :label="t('admin.v2.secondhand.settings.sellerFee')">
             <el-input-number v-model="form.feePolicy.sellerCommissionBps" :min="0" :max="10000" />
           </el-form-item>
-          <el-form-item label="会员买家服务费折扣（基点）">
+          <el-form-item :label="t('admin.v2.secondhand.settings.memberBuyerDiscount')">
             <el-input-number v-model="form.feePolicy.memberServiceFeeDiscountBps" :min="0" :max="10000" />
-            <span class="v2-sh-settings__hint">10000 = 会员免买家服务费</span>
+            <span class="v2-sh-settings__hint">{{ t('admin.v2.secondhand.settings.memberBuyerDiscountHint') }}</span>
           </el-form-item>
-          <el-form-item label="会员卖家佣金折扣（基点）">
+          <el-form-item :label="t('admin.v2.secondhand.settings.memberSellerDiscount')">
             <el-input-number v-model="form.feePolicy.memberCommissionDiscountBps" :min="0" :max="10000" />
-            <span class="v2-sh-settings__hint">10000 = 会员免卖家佣金</span>
+            <span class="v2-sh-settings__hint">{{ t('admin.v2.secondhand.settings.memberSellerDiscountHint') }}</span>
           </el-form-item>
         </el-form>
 
-        <h4>毕业季活动</h4>
+        <h4>{{ t('admin.v2.secondhand.settings.hGraduation') }}</h4>
         <el-form label-width="190px">
-          <el-form-item label="启用">
+          <el-form-item :label="t('admin.v2.secondhand.settings.colEnabled')">
             <el-switch v-model="form.graduationEnabled" />
           </el-form-item>
-          <el-form-item label="开始时间">
+          <el-form-item :label="t('admin.v2.secondhand.settings.startTime')">
             <el-date-picker v-model="form.graduationStartsAt" type="datetime" value-format="YYYY-MM-DDTHH:mm:ssZ" />
           </el-form-item>
-          <el-form-item label="结束时间">
+          <el-form-item :label="t('admin.v2.secondhand.settings.endTime')">
             <el-date-picker v-model="form.graduationEndsAt" type="datetime" value-format="YYYY-MM-DDTHH:mm:ssZ" />
           </el-form-item>
-          <el-form-item label="活动免费额度">
+          <el-form-item :label="t('admin.v2.secondhand.settings.graduationQuota')">
             <el-input-number v-model="form.graduationQuota" :min="0" :max="999" />
-            <span class="v2-sh-settings__hint">窗口内覆盖普通额度（例如 20 件）</span>
+            <span class="v2-sh-settings__hint">{{ t('admin.v2.secondhand.settings.graduationQuotaHint') }}</span>
           </el-form-item>
-          <el-form-item label="活动免费不限制">
+          <el-form-item :label="t('admin.v2.secondhand.settings.graduationUnlimited')">
             <el-switch v-model="form.graduationUnlimited" />
           </el-form-item>
-          <el-form-item label="活动标题">
+          <el-form-item :label="t('admin.v2.secondhand.settings.graduationTitle')">
             <el-input v-model="form.graduationTitle" maxlength="64" style="width: 320px" />
           </el-form-item>
-          <el-form-item label="活动公告">
+          <el-form-item :label="t('admin.v2.secondhand.settings.graduationAnnouncement')">
             <el-input v-model="form.graduationAnnouncement" type="textarea" maxlength="500" :rows="3" style="width: 480px" />
           </el-form-item>
         </el-form>
 
-        <h4>发布审核</h4>
+        <h4>{{ t('admin.v2.secondhand.settings.hReview') }}</h4>
         <el-form label-width="190px">
-          <el-form-item label="商品发布审核">
+          <el-form-item :label="t('admin.v2.secondhand.settings.listingReview')">
             <el-switch v-model="form.reviewEnabled" />
-            <span class="v2-sh-settings__hint">开启后新发布进入"二手商品审核"队列，管理员通过才上架；关闭=发布即上架</span>
+            <span class="v2-sh-settings__hint">{{ t('admin.v2.secondhand.settings.reviewHint') }}</span>
           </el-form-item>
         </el-form>
 
-        <h4>到期超额处理</h4>
+        <h4>{{ t('admin.v2.secondhand.settings.hExpiry') }}</h4>
         <el-form label-width="190px">
-          <el-form-item label="超额处理策略">
+          <el-form-item :label="t('admin.v2.secondhand.settings.overQuotaStrategy')">
             <el-select v-model="form.overQuotaStrategy" style="width: 260px">
-              <el-option value="KEEP_ALL" label="全部保留豁免（默认）" />
-              <el-option value="DELIST_OLDEST" label="从旧到新自动下架" />
+              <el-option value="KEEP_ALL" :label="t('admin.v2.secondhand.settings.strategyKeepAll')" />
+              <el-option value="DELIST_OLDEST" :label="t('admin.v2.secondhand.settings.strategyDelistOldest')" />
             </el-select>
-            <span class="v2-sh-settings__hint">会员到期/毕业季结束使额度回落时的超额商品处理；不会静默删除</span>
+            <span class="v2-sh-settings__hint">{{ t('admin.v2.secondhand.settings.strategyHint') }}</span>
           </el-form-item>
-          <el-form-item label="额外保留最近 N 件">
+          <el-form-item :label="t('admin.v2.secondhand.settings.keepRecentN')">
             <el-input-number v-model="form.keepRecentN" :min="0" :max="99" />
-            <span class="v2-sh-settings__hint">仅"从旧到新自动下架"策略生效；LOCKED 交易占用永不触碰</span>
+            <span class="v2-sh-settings__hint">{{ t('admin.v2.secondhand.settings.keepRecentHint') }}</span>
           </el-form-item>
         </el-form>
 
-        <h4>通知模板覆盖</h4>
+        <h4>{{ t('admin.v2.secondhand.settings.hTemplates') }}</h4>
         <el-alert class="v2-sh-settings__note" type="info" :closable="false"
-                  title="按模板键覆盖二手通知的标题/正文（支持 {orderId}/{amount}/{trackingNo} 占位符）；空列表=全部走内置文案。只改文案，不改触发规则与收件人。" />
+                  :title="t('admin.v2.secondhand.settings.templateNote')" />
         <el-table :data="form.templates" size="small">
-          <el-table-column label="模板键" min-width="200">
+          <el-table-column :label="t('admin.v2.secondhand.settings.colTemplateKey')" min-width="200">
             <template #default="{ row }">
               <el-input v-model="row.templateKey" size="small" maxlength="40" placeholder="secondhand.order.shipped" />
             </template>
           </el-table-column>
-          <el-table-column label="覆盖标题" min-width="220">
+          <el-table-column :label="t('admin.v2.secondhand.settings.colOverrideTitle')" min-width="220">
             <template #default="{ row }">
               <el-input v-model="row.title" size="small" maxlength="120" />
             </template>
           </el-table-column>
-          <el-table-column label="覆盖正文（可空）" min-width="260">
+          <el-table-column :label="t('admin.v2.secondhand.settings.colOverrideBody')" min-width="260">
             <template #default="{ row }">
               <el-input v-model="row.body" size="small" maxlength="300" />
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="90">
+          <el-table-column :label="t('admin.v2.common.colActions')" width="90">
             <template #default="{ $index }">
-              <el-button size="small" text type="danger" @click="form.templates.splice($index, 1)">删除</el-button>
+              <el-button size="small" text type="danger" @click="form.templates.splice($index, 1)">{{ t('admin.v2.secondhand.settings.remove') }}</el-button>
             </template>
           </el-table-column>
         </el-table>
         <el-button class="v2-sh-settings__add" size="small" :disabled="form.templates.length >= 8"
                    @click="form.templates.push({ templateKey: 'secondhand.order.', title: '', body: '' })">
-          添加覆盖
+          {{ t('admin.v2.secondhand.settings.addOverride') }}
         </el-button>
 
-        <h4>IM 保留与销毁</h4>
-        <div class="v2-sh-settings__im-policy" role="status" aria-label="IM 固定保留策略">
-          <el-tag type="info">保留 90 天</el-tag>
-          <el-tag type="success">到期自动销毁</el-tag>
-          <el-tag type="warning">不支持导出</el-tag>
-          <span class="v2-sh-settings__hint">该策略由平台安全规则固定，不能在后台关闭或修改。</span>
+        <h4>{{ t('admin.v2.secondhand.settings.hIm') }}</h4>
+        <div class="v2-sh-settings__im-policy" role="status" :aria-label="t('admin.v2.secondhand.settings.imAriaLabel')">
+          <el-tag type="info">{{ t('admin.v2.secondhand.settings.imRetain', { n: FIXED_IM_RETENTION.retentionDays }) }}</el-tag>
+          <el-tag type="success">{{ t('admin.v2.secondhand.settings.imAutoDestroy') }}</el-tag>
+          <el-tag type="warning">{{ t('admin.v2.secondhand.settings.imNoExport') }}</el-tag>
+          <span class="v2-sh-settings__hint">{{ t('admin.v2.secondhand.settings.imPolicyHint') }}</span>
         </div>
 
-        <h4>保存</h4>
+        <h4>{{ t('admin.v2.secondhand.settings.hSave') }}</h4>
         <el-form label-width="190px">
-          <el-form-item label="变更理由（必填）">
+          <el-form-item :label="t('admin.v2.secondhand.settings.reasonLabel')">
             <el-input v-model="reason" type="textarea" maxlength="200" :rows="2" style="width: 480px"
-                      placeholder="例如：毕业季前将免费额度调整为 6 件" />
+                      :placeholder="t('admin.v2.secondhand.settings.reasonPlaceholder')" />
           </el-form-item>
         </el-form>
         <div class="v2-sh-settings__actions">
-          <el-button type="primary" :disabled="busy" @click="save">保存并生效</el-button>
+          <el-button type="primary" :disabled="busy" @click="save">{{ t('admin.v2.secondhand.settings.save') }}</el-button>
         </div>
       </template>
     </el-card>
@@ -205,12 +205,18 @@
  * 二手闲置全局设置中心（GET/PUT /api/v2/admin/secondhand/settings）。
  * 乐观锁：保存带 expectedVersion（并发 409 时提示刷新）；每次成功保存版本 +1 并落操作审计，
  * 变更理由必填。会员周期/价格不在客户端写死——本页就是那个"配置"。
+ *
+ * i18n：模板文本/静态属性走 t()（admin.v2.secondhand.settings.* + admin.v2.common.*）；
+ * 脚本侧动态提示（ElMessageBox）与域标签（PLAN_LABELS 等）沿用中文约定。
  */
 import { onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessageBox } from 'element-plus'
 import { getSecondhandGlobalSettings, updateSecondhandGlobalSettings } from '@/v2/api/admin'
 import type { SecondhandGlobalSettings, SecondhandGlobalSettingsUpdateRequest } from '@/v2/api/admin'
 import { presentError } from '@/v2/views/shared/errors'
+
+const { t } = useI18n()
 
 /** 统一错误文案：信封 message 优先，兜底按错误类别。 */
 function errorTextOf(cause: unknown, fallback: string): string {
@@ -377,6 +383,7 @@ defineExpose({ phase, errorText, version, form, reason, reload, save, addPlan, r
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 12px;
 }
 .v2-sh-settings__title {
   font-weight: 600;

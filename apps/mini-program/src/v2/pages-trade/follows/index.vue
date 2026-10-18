@@ -5,21 +5,21 @@
         class="v2-follows__tab"
         :class="{ 'v2-follows__tab--active': relation === 'FOLLOWING' }"
         @tap="switchRelation('FOLLOWING')"
-      >关注</text>
+      >{{ t('social.follows.tabFollowing') }}</text>
       <text
         class="v2-follows__tab"
         :class="{ 'v2-follows__tab--active': relation === 'FOLLOWERS' }"
         @tap="switchRelation('FOLLOWERS')"
-      >粉丝</text>
+      >{{ t('social.follows.tabFollowers') }}</text>
     </view>
 
-    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>加载中…</text></view>
+    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('common.loading') }}</text></view>
 
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
     <view v-else-if="items.length === 0" class="feige-phase">
       <view class="feige-empty__icon"><view class="feige-i feige-i-user-indigo v2-follows__empty-glyph" /></view>
-      <text class="feige-empty__title">{{ relation === 'FOLLOWING' ? '还没有关注任何人' : '还没有粉丝' }}</text>
+      <text class="feige-empty__title">{{ relation === 'FOLLOWING' ? t('social.follows.emptyFollowing') : t('social.follows.emptyFollowers') }}</text>
     </view>
 
     <view v-else class="v2-follows__list">
@@ -37,12 +37,12 @@
           class="v2-follows__unfollow"
           :disabled="pendingId !== ''"
           @tap.stop="unfollow(entry)"
-        >{{ pendingId === entry.userId ? '处理中…' : '已关注' }}</button>
+        >{{ pendingId === entry.userId ? t('social.follows.processing') : t('social.follows.followed') }}</button>
       </view>
-      <view v-if="loadingMore" class="feige-more">正在加载更多…</view>
-      <view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} · 点击重试</view>
-      <view v-else-if="hasMore" class="feige-more" @tap="loadMore">加载更多</view>
-      <view v-else-if="items.length > 0" class="feige-more feige-more--end">没有更多了</view>
+      <view v-if="loadingMore" class="feige-more">{{ t('social.follows.loadingMore') }}</view>
+      <view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} · {{ t('social.follows.tapRetry') }}</view>
+      <view v-else-if="hasMore" class="feige-more" @tap="loadMore">{{ t('social.follows.loadMore') }}</view>
+      <view v-else-if="items.length > 0" class="feige-more feige-more--end">{{ t('social.follows.noMore') }}</view>
     </view>
   </view>
 </template>
@@ -55,10 +55,13 @@
  * 按钮初始一律"已关注"（FOLLOWING 列表里的人必然已关注），动作结果以服务端为准。
  */
 import { computed, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import Taro, { useReachBottom } from '@tarojs/taro'
 import { listFollows, setFollow } from '../../services/api/content'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
 import { me } from '../../services/api/identity'
+
+const { t } = useI18n()
 
 type Follow = components['schemas']['Follow']
 import { errorTextOf, describePageError, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'

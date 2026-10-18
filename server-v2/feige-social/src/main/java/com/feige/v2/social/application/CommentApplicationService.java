@@ -87,6 +87,12 @@ public final class CommentApplicationService {
             if (denied && (exposedAuthorId != null || (replyAuthors != null && !replyAuthors.isEmpty()))) {
                 throw new V2Exception(ErrorCode.CONTENT_VISIBILITY_DENIED, "被拒评论不得披露作者标识");
             }
+            // 防御性拷贝（SpotBugs EI_EXPOSE_REP/EI_EXPOSE_REP2）：record 组件若是可变集合，
+            // 调用方持住原表就能在建视图之后改写内容，视图就不再是"冻结的投影"。
+            // 两个 List 分量在构造期冻结；replyAuthors 允许为 null（契约序列化缺席），
+            // 与注释里"其余路径为 null"一致，故 null 透传而不是 copyOf（copyOf 会抛 NPE）。
+            mediaIds = mediaIds == null ? null : List.copyOf(mediaIds);
+            replyAuthors = replyAuthors == null ? null : List.copyOf(replyAuthors);
         }
     }
 
