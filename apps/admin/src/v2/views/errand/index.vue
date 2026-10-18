@@ -586,11 +586,14 @@ function asRow(row: unknown): AdminErrandOrderRow {
 
 // ---------------------------------------------------------------- 倒计时（浏览器时钟，仅参考）
 
-/** 30 秒一跳只驱动重渲染；换算本身在 format.ts 的纯函数里。 */
+/** 30 秒一跳只驱动重渲染；换算本身在 format.ts 的纯函数里。ticker 只推 nowTick，绝不 reload——
+ *  否则管理员翻到第 2 页后会被定时刷新打回第一页。首屏数据加载单独走下方 onMounted。 */
 const nowTick = ref(Date.now())
 let ticker: ReturnType<typeof setInterval> | null = null
 onMounted(() => {
   ticker = setInterval(() => { nowTick.value = Date.now() }, 30_000)
+})
+onMounted(() => {
   void orders.reload()
 })
 onUnmounted(() => {

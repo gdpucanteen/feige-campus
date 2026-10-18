@@ -31,6 +31,8 @@ export const ADMIN_PATHS = {
   forumSettings: '/api/v2/admin/forum/settings',
   users: '/api/v2/admin/users',
   orders: '/api/v2/admin/orders',
+  // 2026-10-15 订单沟通记录（V86）：买卖双方私信会话只读，查看即审计
+  orderConversation: (orderId: string) => `/api/v2/admin/orders/${orderId}/conversation`,
   boards: '/api/v2/admin/boards',
   announcements: '/api/v2/admin/announcements',
   pages: '/api/v2/admin/pages',
@@ -194,6 +196,18 @@ export function listAdminUsers(query: ListQuery<'adminListUsers'> = {}): Promise
 
 export function listAdminOrders(query: ListQuery<'adminListOrders'> = {}): Promise<CursorPage<Schemas['AdminOrderRecord']>> {
   return apiClient.page<Schemas['AdminOrderRecord']>(ADMIN_PATHS.orders, query as QueryParams)
+}
+
+export type AdminOrderConversationView = Schemas['AdminOrderConversationView']
+
+/**
+ * 订单沟通记录（买卖双方私信会话，查看即审计）：reason 必填，一次查看落一行操作审计。
+ * 双方从未开过会话时 `conversationId` 缺席、`messages` 为空数组，页面呈现"无沟通记录"。
+ */
+export function listOrderConversation(orderId: string, reason: string,
+                                      options?: RequestOptions): Promise<AdminOrderConversationView> {
+  return apiClient.get<AdminOrderConversationView>(ADMIN_PATHS.orderConversation(orderId),
+    { reason } as QueryParams, options)
 }
 
 // ---------- 跑腿工作台（V4 第二批：/api/v2/admin/errand/**） ----------
@@ -495,6 +509,97 @@ export function moderateContent(body: Schemas['AdminContentModerationRequest'], 
 
 export function actOnUser(body: Schemas['AdminUserActionRequest'], options?: RequestOptions): Promise<Schemas['AdminActionReceipt']> {
   return apiClient.post<Schemas['AdminActionReceipt']>(ADMIN_PATHS.users, body, options)
+}
+
+// ---------- 用户管理增强：禁言 / 拉黑（V2AdminModerationController 已实现） ----------
+//
+// 四枚语义路径与 POST /users 的枚举动作同口径（MFA 二次因子可选 otpCode + 必填理由 +
+// operation_audit），只是按前端语义暴露成独立路径。拉黑复用 DISABLED 状态机（登录与所有鉴权
+// 接口一律拒绝），与 DISABLE 动作同根但走独立审计动作码 ACCOUNT_BAN。
+// 注意：拉黑/解除拉黑的真实路径是 /ban 与 /unban（不是早先草案的 /blacklist）。
+
+/** 禁言（限时禁止发言，不影响登录）：durationMinutes 缺省/0/null = 永久。 */
+export function muteUser(userId: string, body: { durationMinutes?: number | null; reason: string; otpCode?: string },
+                         options?: RequestOptions): Promise<Schemas['AdminActionReceipt']> {
+  return apiClient.post<Schemas['AdminActionReceipt']>(`/api/v2/admin/users/${userId}/mute`, body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+/** 解除禁言。 */
+export function unmuteUser(userId: string, body: { reason: string; otpCode?: string },
+                          options?: RequestOptions): Promise<Schemas['AdminActionReceipt']> {
+  return apiClient.post<Schemas['AdminActionReceipt']>(`/api/v2/admin/users/${userId}/unmute`, body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+/** 拉黑（复用 DISABLED 状态机）。真实路径为 /ban。 */
+export function blacklistUser(userId: string, body: { reason: string; otpCode?: string },
+                             options?: RequestOptions): Promise<Schemas['AdminActionReceipt']> {
+  return apiClient.post<Schemas['AdminActionReceipt']>(`/api/v2/admin/users/${userId}/ban`, body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+/** 解除拉黑。真实路径为 /unban。 */
+export function unblacklistUser(userId: string, body: { reason: string; otpCode?: string },
+                               options?: RequestOptions): Promise<Schemas['AdminActionReceipt']> {
+  return apiClient.post<Schemas['AdminActionReceipt']>(`/api/v2/admin/users/${userId}/unban`, body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+// ---------- 用户档案详情（GET /admin/users/{id}） ----------
+// 后端 V2AdminModerationController#adminUserDetail 返回封禁/禁言标记、原因、注册与最后活跃时间。
+// 该只读投影尚未登记进 OpenAPI（check-contract-sync 仍报 BACKEND_UNDOCUMENTED），本地按后端
+// record 形状声明；契约补列后可整体收窄回 Schemas。
+
+/** 管理员视角的用户档案详情（与后端 AdminUserDetail record 同形）。 */
+export interface AdminUserDetailView {
+  userId: string
+  tenantId: string
+  displayName: string
+  banned: boolean
+  banReason: string | null
+  mutedUntil: string | null
+  muteReason: string | null
+  registeredAt: string
+  lastActiveAt: string | null
+  mutedNow: boolean
+}
+
+/** 档案抽屉打开时拉取：封禁/禁言横幅的事实源。敏感读取不做缓存，每次进抽屉都重取。 */
+export function getAdminUserDetail(userId: string, options?: RequestOptions): Promise<AdminUserDetailView> {
+  return apiClient.get<AdminUserDetailView>(`/api/v2/admin/users/${userId}`, undefined,
+    { skipCache: true, ...options })
+}
+
+// ---------- 用户行为时间线（GET /admin/users/{id}/timeline，契约 adminUserTimeline） ----------
+// type ∈ posts / errand / secondhand：posts = 该用户发过的帖子；errand = 发过的单+接过的单；
+// secondhand = 卖过的+买过的。按创建时间倒序游标翻页。返回契约 AdminUserTimeline。
+
+export type AdminUserTimeline = Schemas['AdminUserTimeline']
+export type AdminTimelineItem = Schemas['AdminTimelineItem']
+export type AdminTimelineType = NonNullable<NonNullable<operations['adminUserTimeline']['parameters']['query']>['type']>
+
+/** 用户行为时间线：档案抽屉切到跑腿/二手 tab 时拉取。posts tab 仍走 listAdminContents(authorId) 的富视图。 */
+export function listUserTimeline(userId: string, type: AdminTimelineType,
+                                 query: { cursor?: string; limit?: number } = {},
+                                 options?: RequestOptions): Promise<AdminUserTimeline> {
+  return apiClient.get<AdminUserTimeline>(`/api/v2/admin/users/${userId}/timeline`,
+    { type, ...query } as QueryParams, { skipCache: true, ...options })
+}
+
+// ---------- 内容批量处置（POST /admin/content/batch-action，契约 adminContentBatchAction） ----------
+// 后端逐个执行 delete/restore/pin/unpin，失败 id 收集到 failedIds；每个成功操作落一条审计行。
+// action 是后端小写词表（delete/restore/pin/unpin），与单条处置的大写枚举不同——页面层负责映射。
+
+/** 批量处置动作词表（后端 BatchActionRequest.action）。 */
+export type AdminContentBatchAction = Schemas['AdminContentBatchActionRequest']['action']
+export type AdminContentBatchResult = Schemas['AdminContentBatchActionResponse']
+
+/** 批量内容处置：一次多 id 删除/恢复/置顶/取消置顶。reason 进审计（后端缺省落"批量操作"）。 */
+export function batchModerateContents(body: Schemas['AdminContentBatchActionRequest'],
+                                     options?: RequestOptions): Promise<AdminContentBatchResult> {
+  return apiClient.post<AdminContentBatchResult>('/api/v2/admin/content/batch-action', body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
 }
 
 /** 强制退款/放款：缺 approvalId 时服务端返回 409 ADMIN_ACTION_REQUIRES_APPROVAL，客户端不做静默重试。 */
@@ -1032,4 +1137,113 @@ export function removeSensitiveWord(id: string, reason: string,
   options?: RequestOptions): Promise<void> {
   return apiClient.del<void>(ADMIN_PATHS_SENSITIVE_WORDS.sensitiveWord(id),
     { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options }, { reason })
+}
+
+// ---------- 安全中心：登录日志（游标分页） ----------
+
+/**
+ * 管理端登录日志行：直接取契约行 `AdminLoginLogView`（GET /api/v2/admin/security/login-logs）。
+ *
+ * 服务端字段口径（V2AdminSecurityController#LoginLogView）：`identifier` 是登录标识（登录名/手机号），
+ * `ipPrefix` 已脱敏，`accountId`/`tenantId` 对撞库尝试（登录名不存在）为 null，`anomaly` 是异常标记。
+ * 契约落地后不再本地占位——字段名与服务端一一对应，页面照此渲染。
+ */
+export type AdminLoginLogRow = Schemas['AdminLoginLogView']
+
+/** 登录日志的筛选维度（cursor/limit 由 useCursorList 注入，不在此声明）。 */
+export interface AdminLoginLogQuery {
+  success?: boolean
+  anomalyOnly?: boolean
+}
+
+export const ADMIN_PATHS_SECURITY = {
+  loginLogs: '/api/v2/admin/security/login-logs',
+  policy: '/api/v2/admin/security/policy',
+  ipWhitelist: '/api/v2/admin/security/ip-whitelist',
+  ipWhitelistEntry: (id: string) => `/api/v2/admin/security/ip-whitelist/${id}`,
+} as const
+
+/** 登录日志游标读取（cursor/limit，返回 { items, nextCursor, hasMore }）。 */
+export function listAdminLoginLogs(
+  query: AdminLoginLogQuery & { cursor?: string; limit?: number } = {}): Promise<CursorPage<AdminLoginLogRow>> {
+  return apiClient.page<AdminLoginLogRow>(ADMIN_PATHS_SECURITY.loginLogs, query as QueryParams)
+}
+
+// ---------- 安全策略设置（登录安全 / 密码策略 / IP 白名单 / 登录告警） ----------
+
+/** 单条策略项：契约行 `AdminSecurityPolicyView`（key/value/description/updatedAt，值统一为字符串）。 */
+export type SecurityPolicyItem = Schemas['AdminSecurityPolicyView']
+
+/** GET / PUT 返回：全量策略 `{ items: [...] }`（服务端白名单 9 键，一次拉全、不翻页）。 */
+export type SecurityPolicyList = Schemas['AdminSecurityPolicyListResponse']
+
+/** PUT body：`{ values: { key: value } }` 批量更新，值以字符串承载。 */
+export type SecurityPolicyUpdate = Schemas['AdminSecurityPolicyUpdateRequest']
+
+export function getSecurityPolicy(options?: RequestOptions): Promise<SecurityPolicyList> {
+  return apiClient.get<SecurityPolicyList>(ADMIN_PATHS_SECURITY.policy, undefined,
+    { skipCache: true, ...options })
+}
+
+export function updateSecurityPolicy(body: SecurityPolicyUpdate,
+  options?: RequestOptions): Promise<SecurityPolicyList> {
+  return apiClient.put<SecurityPolicyList>(ADMIN_PATHS_SECURITY.policy, body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+/** IP 白名单行：契约行 `AdminIpWhitelistView`（id 为 UUIDv7 字符串、note 可空）。 */
+export type SecurityIpWhitelistEntry = Schemas['AdminIpWhitelistView']
+
+/** 白名单全量：`{ items: [...] }`（不翻页）。 */
+export type SecurityIpWhitelistList = Schemas['AdminIpWhitelistListResponse']
+
+export function listSecurityIpWhitelist(options?: RequestOptions): Promise<SecurityIpWhitelistList> {
+  return apiClient.get<SecurityIpWhitelistList>(ADMIN_PATHS_SECURITY.ipWhitelist, undefined,
+    { skipCache: true, ...options })
+}
+
+export function createSecurityIpWhitelistEntry(body: Schemas['AdminIpWhitelistAddRequest'],
+  options?: RequestOptions): Promise<SecurityIpWhitelistEntry> {
+  return apiClient.post<SecurityIpWhitelistEntry>(ADMIN_PATHS_SECURITY.ipWhitelist, body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+export function deleteSecurityIpWhitelistEntry(id: string,
+  options?: RequestOptions): Promise<void> {
+  return apiClient.del<void>(ADMIN_PATHS_SECURITY.ipWhitelistEntry(id),
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+// ---------- V85：广告位投放管理（域/仓储 V7 已有，本批出 REST 面） ----------
+
+// 契约里队列行与动作回执同形，统一投影到 AdminAdSlotRecord；AdminAdSlotView 只是本端视图别名。
+export type AdminAdSlotView = Schemas['AdminAdSlotRecord']
+
+export const ADMIN_PATHS_AD_SLOTS = {
+  adSlots: '/api/v2/admin/ad-slots',
+  adSlotActivate: (id: string) => `/api/v2/admin/ad-slots/${id}/activate`,
+  adSlotPause: (id: string) => `/api/v2/admin/ad-slots/${id}/pause`,
+} as const
+
+export function listAdSlots(query: { cursor?: string; limit?: number } = {},
+  options?: RequestOptions): Promise<Schemas['AdminAdSlotListResponse']> {
+  return apiClient.page<Schemas['AdminAdSlotRecord']>(
+    ADMIN_PATHS_AD_SLOTS.adSlots, query as QueryParams, options)
+}
+
+export function createAdSlot(body: { placement: string; creative: string; targetUrl: string;
+  startAt: string; endAt: string; impressionsCap?: number },
+  options?: RequestOptions): Promise<AdminAdSlotView> {
+  return apiClient.post<AdminAdSlotView>(ADMIN_PATHS_AD_SLOTS.adSlots, body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+export function activateAdSlot(id: string, options?: RequestOptions): Promise<AdminAdSlotView> {
+  return apiClient.post<AdminAdSlotView>(ADMIN_PATHS_AD_SLOTS.adSlotActivate(id), {},
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+export function pauseAdSlot(id: string, options?: RequestOptions): Promise<AdminAdSlotView> {
+  return apiClient.post<AdminAdSlotView>(ADMIN_PATHS_AD_SLOTS.adSlotPause(id), {},
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
 }

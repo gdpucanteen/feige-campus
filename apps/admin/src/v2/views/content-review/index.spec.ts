@@ -180,8 +180,10 @@ describe('内容审核与处置页（V2）', () => {
     expect(mockAdminApi.listAdminContents).toHaveBeenCalledWith({
       state: undefined, reviewOnly: undefined, limit: 20,
     })
-    // 台账 §69：state/reviewOnly 已进 SQL，登记条目整条删除 ⇒ 本地谓词与那句"服务端不筛"的说明一起撤掉。
-    expect(wrapper.vm.list.localNote.value).toBe('')
+    // 台账 §69：state/reviewOnly 已进 SQL，登记条目整条删除 ⇒ 这两枚不再挂本地谓词。
+    // 置顶筛选（2026-10-17）是唯一仍在浏览器里筛的一枚：localNote 只许说置顶这一枚，不许提 state。
+    expect(wrapper.vm.list.localNote.value).toContain('置顶')
+    expect(wrapper.vm.list.localNote.value).not.toContain('state')
     expect(wrapper.vm.NOTIFY_NOTICE).toContain('notifyAuthor')
     wrapper.unmount()
   })

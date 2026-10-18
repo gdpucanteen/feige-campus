@@ -9,6 +9,12 @@
             <el-option v-for="value in CONTENT_STATE_DOMAIN" :key="value" :value="value"
                        :label="contentStateText(value)" />
           </el-select>
+          <!-- 置顶筛选（2026-10-17 增强）：pinned 参数契约未登记，本地筛已加载行，localNote 已说明。 -->
+          <el-select v-model="pinnedFilter" class="v2-content-review__select">
+            <el-option :label="t('admin.v2.contentReview.allPinned')" value="" />
+            <el-option :label="t('admin.v2.contentReview.pinnedOnly')" value="pinned" />
+            <el-option :label="t('admin.v2.contentReview.unpinnedOnly')" value="unpinned" />
+          </el-select>
           <el-checkbox v-model="reviewOnly">{{ t('admin.v2.contentReview.reviewOnly') }}</el-checkbox>
           <el-button :disabled="list.busy.value" @click="list.reload()">{{ t('admin.v2.common.refresh') }}</el-button>
         </div>
@@ -27,7 +33,20 @@
       <el-empty v-else-if="list.phase.value === 'empty'" :description="t('admin.v2.contentReview.empty')" />
 
       <template v-else>
-        <el-table :data="list.rows.value" class="v2-content-review__table">
+        <!-- 批量处置工具栏（2026-10-17）：勾选后出现；端点后端开发中，提交打到 TODO 桩。 -->
+        <div v-if="selectedRows.length > 0" class="v2-content-review__batch-bar">
+          <span class="v2-content-review__batch-count">{{ t('admin.v2.contentReview.selectedCount', { n: selectedRows.length }) }}</span>
+          <el-button
+            v-for="action in BATCH_ACTIONS"
+            :key="action.action"
+            size="small"
+            :type="action.type"
+            :disabled="list.busy.value"
+            @click="openBatchDialog(action.action)"
+          >{{ action.label }}</el-button>
+        </div>
+        <el-table :data="list.rows.value" class="v2-content-review__table" @selection-change="onSelectionChange">
+          <el-table-column type="selection" width="46" />
           <el-table-column :label="t('admin.v2.contentReview.colId')" min-width="200">
             <template #default="{ row }">{{ asRow(row).contentId }}</template>
           </el-table-column>
@@ -148,8 +167,12 @@
       <p v-if="activeAction === 'REJECT'" class="v2-content-review__dialog-note">
         {{ t('admin.v2.contentReview.rejectNotify') }}
       </p>
+      <!-- 强制删除是敏感下架动作：提交前再提示一次，避免误删后还要走恢复流程 -->
+      <p v-if="activeAction === 'DELETE'" class="v2-content-review__dialog-note">
+        {{ t('admin.v2.contentReview.deleteIrreversible') }}
+      </p>
       <p class="v2-content-review__dialog-note">
-        notifyAuthor {{ NOTIFY_NOTICE || t('admin.v2.contentReview.notifyConsumed') }}；{{ t('admin.v2.contentReview.dialogNote') }}
+        {{ NOTIFY_NOTICE || t('admin.v2.contentReview.notifyConsumed') }}；{{ t('admin.v2.contentReview.dialogNote') }}
       </p>
 
       <template #footer>
@@ -200,6 +223,23 @@
         </div>
       </template>
     </el-drawer>
+
+    <!-- 批量处置对话框：理由统一进审计；成功后刷新列表并展示成功/失败计数。 -->
+    <el-dialog v-model="batchDialogVisible" :title="t('admin.v2.contentReview.batchDialogTitle')" width="520px">
+      <p class="v2-content-review__dialog-fact">
+        {{ t('admin.v2.contentReview.selectedCount', { n: selectedRows.length }) }}
+      </p>
+      <el-form>
+        <el-form-item :label="t('admin.v2.contentReview.labelReason')">
+          <el-input v-model="batchReason" type="textarea" :rows="3" maxlength="500"
+                    :placeholder="t('admin.v2.contentReview.reasonPlaceholder')" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button :disabled="list.busy.value" @click="batchDialogVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button type="primary" :disabled="list.busy.value" @click="confirmBatch">{{ t('admin.v2.contentReview.confirmAction') }}</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -225,7 +265,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { getAdminContent, listAdminContents, moderateContent } from '../../api/admin'
+import { getAdminContent, listAdminContents, moderateContent, batchModerateContents } from '../../api/admin'
 import type { AdminContentDetail } from '../../api/admin'
 import { capabilityNotice } from '../shared/capability'
 import {
@@ -251,7 +291,7 @@ type AuthorWithRealIdentity = Schemas['AdminContentRecord']['author'] & {
 }
 type ContentRow = Omit<Schemas['AdminContentRecord'], 'author'> & { author?: AuthorWithRealIdentity }
 type ContentAction = Schemas['AdminContentModerationRequest']['action']
-type ContentListFilter = { state?: Schemas['AdminContentState']; reviewOnly?: boolean }
+type ContentListFilter = { state?: Schemas['AdminContentState']; reviewOnly?: boolean; pinned?: boolean }
 
 const { t } = useI18n()
 
@@ -262,6 +302,11 @@ const ACTION_LABEL: Record<ContentAction, string> = {
   UNFOLD: '取消折叠',
   TOP: '置顶',
   UNTOP: '取消置顶',
+  // 2026-10-18：契约动作枚举扩 FEATURED/UNFEATURED（内容加精），Record 键与
+  // AdminContentModerationRequest.action 一比一——漏一个键就是编译错误，
+  // 逼着这里跟契约同步，而不是留 ?? 兜底把按钮显示成 "undefined"。
+  FEATURED: '加精',
+  UNFEATURED: '取消加精',
   DELETE: '强制删除',
   RESTORE: '恢复',
 }
@@ -308,23 +353,32 @@ function stateFromQuery(): string {
 const stateFilter = ref(stateFromQuery())
 /**
  * 切片三把 state/reviewOnly 接进 SQL 之后，能力登记表里那条 `GET /api/v2/admin/contents#state`
- * 已整条删除 ⇒ 本页不再有本地谓词，也没有 `localLabel` 那句"本地筛选"的口径说明。
+ * 已整条删除 ⇒ state/reviewOnly 走服务端，本页不为它们挂本地谓词。
+ * 置顶筛选（2026-10-17 增强）是唯一例外：`pinned` 查询参数契约还没登记，参数已随 filter 快照
+ * 发出（服务端默认忽略未登记查询串），在接通前只能在已加载行上按行上的 pinned 标志本地筛，
+ * localLabel 如实说明这一点。「加精/精选」标志契约里尚不存在，因此本页不提供该筛选选项。
  */
 const NOTIFY_NOTICE = capabilityNotice('POST /api/v2/admin/contents#notifyAuthor') ?? ''
 
 const reviewOnly = ref(false)
 
+/** 置顶筛选：'' = 全部 / 'pinned' = 仅置顶 / 'unpinned' = 仅未置顶。 */
+const pinnedFilter = ref<'' | 'pinned' | 'unpinned'>('')
+
 const list = useCursorList<ContentRow, ContentListFilter>({
-  fetchPage: (query) => listAdminContents({
-    cursor: query.cursor,
-    limit: query.limit,
-    state: query.state,
-    reviewOnly: query.reviewOnly,
-  }),
+  // 整传 query（非新鲜对象）：pinned 这枚额外可选参数随之发出，服务端默认忽略未登记查询串；
+  // 契约补 pinned 参数后无需改这里，下面的本地谓词删掉即可切回服务端筛选。
+  fetchPage: (query) => listAdminContents(query),
   filter: () => ({
     state: (stateFilter.value || undefined) as Schemas['AdminContentState'] | undefined,
     reviewOnly: reviewOnly.value || undefined,
+    pinned: pinnedFilter.value === '' ? undefined : pinnedFilter.value === 'pinned',
   }),
+  local: (row, filter) => {
+    if (filter.pinned === undefined) return true
+    return filter.pinned ? Boolean(row.pinned) : !row.pinned
+  },
+  localLabel: t('admin.v2.contentReview.localFilterNote'),
 })
 
 function asRow(row: unknown): ContentRow {
@@ -335,7 +389,80 @@ function asRow(row: unknown): ContentRow {
  * 改筛选条件就重取：服务端筛选生效后，"沿用已加载的那几行再本地过一遍"是另一种假象——
  * 下一页的游标是在旧条件下排出来的，拿它配新条件会跳行或重复。
  */
-watch([stateFilter, reviewOnly], () => void list.reload())
+watch([stateFilter, reviewOnly, pinnedFilter], () => void list.reload())
+
+// ---------- 批量处置（POST /admin/content/batch-action） ----------
+// 表格多选 + 批量删除/恢复/置顶/取消置顶；提交打到 admin.ts 的 batchModerateContents。
+// 批量理由进审计，与单条裁决同一套长度闸门；返回 successCount/failedIds。
+
+const selectedRows = ref<ContentRow[]>([])
+
+function onSelectionChange(rows: ContentRow[]): void {
+  selectedRows.value = rows
+}
+
+const batchDialogVisible = ref(false)
+const batchAction = ref<ContentAction>('DELETE')
+const batchReason = ref('')
+
+const BATCH_ACTIONS: ReadonlyArray<{ action: ContentAction; label: string; type: 'danger' | 'success' | 'primary' | 'warning' }> = [
+  { action: 'DELETE', label: t('admin.v2.contentReview.batchDelete'), type: 'danger' },
+  { action: 'RESTORE', label: t('admin.v2.contentReview.batchRestore'), type: 'success' },
+  { action: 'TOP', label: t('admin.v2.contentReview.batchTop'), type: 'primary' },
+  { action: 'UNTOP', label: t('admin.v2.contentReview.batchUntop'), type: 'warning' },
+]
+
+function openBatchDialog(action: ContentAction): void {
+  if (selectedRows.value.length === 0) {
+    ElMessage.warning(t('admin.v2.contentReview.noSelection'))
+    return
+  }
+  batchAction.value = action
+  batchReason.value = ''
+  batchDialogVisible.value = true
+}
+
+async function confirmBatch(): Promise<void> {
+  const ids = selectedRows.value.map((row) => row.contentId)
+  if (ids.length === 0) return
+  const text = batchReason.value.trim()
+  if (text.length < 2) {
+    ElMessage.warning(t('admin.v2.contentReview.reasonTooShort'))
+    return
+  }
+  if (text.length > 500) {
+    ElMessage.warning(t('admin.v2.contentReview.reasonTooLong'))
+    return
+  }
+  // 单条处置用大写枚举（DELETE/TOP...），批量端点用小写词表（delete/pin...），在此映射。
+  const batchActionMap: Partial<Record<ContentAction, 'delete' | 'restore' | 'pin' | 'unpin'>> = {
+    DELETE: 'delete',
+    RESTORE: 'restore',
+    TOP: 'pin',
+    UNTOP: 'unpin',
+  }
+  const mapped = batchActionMap[batchAction.value]
+  if (!mapped) {
+    ElMessage.warning('当前动作不支持批量')
+    return
+  }
+  const result = await list.runAction(() => batchModerateContents({
+    action: mapped,
+    ids,
+    reason: text,
+  }))
+  if (!result.ok) {
+    ElMessage.error(describeActionFailure(result.cause))
+    return
+  }
+  batchDialogVisible.value = false
+  const failed = result.value.failedIds ?? []
+  ElMessage.success(failed.length === 0
+    ? `批量处置完成（成功 ${result.value.successCount} 条）`
+    : `批量处置完成（成功 ${result.value.successCount} 条，失败 ${failed.length} 条）`)
+  selectedRows.value = []
+  await list.reload()
+}
 
 function actionsFor(row: ContentRow): readonly ContentAction[] {
   const stateful = ACTION_BY_STATE[row.state] ?? []
@@ -480,16 +607,19 @@ const isAnonymousBodyAuthor = computed(() => {
   return Boolean(author && (author.anonymous || author.masked))
 })
 
-/** 管理员点击揭示真实身份：展开面板并落一条审计日志（后端审计矩阵接入前先用 console 留痕）。 */
+/**
+ * 管理员点击揭示真实身份：展开治理视角面板。
+ *
+ * 安全约束：真实昵称/学号是 PII，绝不打印到浏览器控制台（旧实现曾把 realName+studentNo
+ * 打到 console，等于把敏感信息写进任何开着 DevTools 的现场）。
+ *
+ * TODO(audit): 服务端治理视角审计矩阵接入后，这里应改为调用一个显式审计接口
+ * （如 POST /admin/contents/{contentId}/reveal-real-identity，由服务端落 operation_audit：
+ * operator/contentId/authorId），成功后再展开面板。当前后端随详情按需下发 PII，
+ * 揭示动作本身尚未产生独立审计行——这是已知缺口，不要靠 console 留痕冒充审计。
+ */
 function revealRealIdentity(): void {
   realIdentityVisible.value = true
-  // eslint-disable-next-line no-console
-  console.log('[audit] admin.revealRealIdentity', {
-    contentId: bodyRow.value?.id,
-    authorId: bodyRow.value?.author?.authorId,
-    realName: bodyRow.value?.author?.realName ?? null,
-    at: new Date().toISOString(),
-  })
 }
 
 async function openBody(row: { contentId: string }): Promise<void> {
@@ -637,6 +767,15 @@ defineExpose({
   openAction,
   confirm,
   receiptText,
+  pinnedFilter,
+  selectedRows,
+  onSelectionChange,
+  batchDialogVisible,
+  batchAction,
+  batchReason,
+  BATCH_ACTIONS,
+  openBatchDialog,
+  confirmBatch,
 })
 
 onMounted(() => {
@@ -708,5 +847,23 @@ onMounted(() => {
   display: inline-block;
   width: 80px;
   color: #909399;
+}
+.v2-content-review__batch-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 8px 12px;
+  background: #f5f7fa;
+  border-radius: 6px;
+}
+.v2-content-review__batch-count {
+  margin-right: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.v2-content-review__alert {
+  margin-bottom: 12px;
 }
 </style>

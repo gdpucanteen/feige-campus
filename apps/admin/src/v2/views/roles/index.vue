@@ -391,9 +391,18 @@ function openEdit(role: AdminRoleViewRow): void {
 }
 
 // ── 状态切换 / 明细 / 成员 ────────────────────────────────────
-/** 停用/启用：名称与权限集原样回传，只改状态（整体替换语义下的最小改动）。 */
+/** 停用/启用：名称与权限集原样回传，只改状态（整体替换语义下的最小改动）。
+ *  停用会立即收回该角色下所有成员的权限——提交前确认，避免误停用把一批运营挡在门外。 */
 async function toggleStatus(role: AdminRoleViewRow): Promise<void> {
   const next = role.status === 'DISABLED' ? 'ACTIVE' : 'DISABLED'
+  if (next === 'DISABLED') {
+    const confirmed = await ElMessageBox.confirm(
+      t('admin.v2.security.rbac.disableRoleConfirm', { name: role.name }),
+      t('admin.v2.security.rbac.disableRole'),
+      { type: 'warning' },
+    ).then(() => true).catch(() => false)
+    if (!confirmed) return
+  }
   try {
     await updateAdminRole(role.roleId, {
       name: role.name,

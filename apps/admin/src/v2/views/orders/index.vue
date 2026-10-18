@@ -1,4 +1,4 @@
-<template>
+﻿<template>
   <div class="v2-orders">
     <el-card>
       <template #header>
@@ -15,6 +15,7 @@
                        :label="`${orderStateText(value)}（${value}）`" />
           </el-select>
           <el-button :disabled="list.busy.value" @click="list.reload()">{{ t('admin.v2.common.refresh') }}</el-button>
+          <el-button :disabled="list.busy.value || list.rows.value.length === 0" @click="onExportCsv">{{ t('admin.v2.orders.exportCsv') }}</el-button>
         </div>
       </template>
 
@@ -248,6 +249,63 @@ function isOrderActionBlocked(action: OrderAction, bizType: string): boolean {
   return isBlockedAction(orderActionKey(action, bizType))
 }
 
+/**
+ * 导出当前已加载行为 CSV（纯前端 Blob 下载）。
+ *
+ * 只导出**当前页已加载的行**（list.rows.value）——不额外拉全量：服务端导出任务已由
+ * audit-logs 页的「新导出」入口承接（POST /api/v2/admin/exports），本按钮是给管理员
+ * 快速留档当前筛选结果用的，不冒充服务端全量导出。
+ * BOM(\uFEFF) 让 Excel 直接打开时中文不乱码；字段含逗号/引号/换行时按 RFC4180 加引号转义。
+ */
+function csvCell(value: unknown): string {
+  if (value === null || value === undefined || value === '') return ''
+  const text = String(value)
+  if (/[",\n\r]/.test(text)) {
+    return `"${text.replace(/"/g, '""')}"`
+  }
+  return text
+}
+
+function onExportCsv(): void {
+  const rows = list.rows.value
+  if (rows.length === 0) return
+  const header = [
+    t('admin.v2.orders.colOrderId'),
+    t('admin.v2.orders.colBiz'),
+    t('admin.v2.common.colState'),
+    t('admin.v2.orders.colAmount'),
+    t('admin.v2.orders.colRefunded'),
+    t('admin.v2.orders.colParties'),
+    t('admin.v2.common.colTenant'),
+    t('admin.v2.common.colCreatedAt'),
+  ]
+  const lines = rows.map((row) => {
+    const r = asRow(row)
+    return [
+      r.orderId,
+      bizTypeText(r.bizType),
+      orderStateText(r.state),
+      formatMoneyMinor(r.amountMinor, r.currency),
+      refundedText(r),
+      `${shortId(r.buyerUserId)} / ${shortId(r.sellerUserId)} / ${shortId(r.riderUserId)}`,
+      r.tenantId,
+      r.createdAt,
+    ].map(csvCell).join(',')
+  })
+  const csv = '﻿' + header.map(csvCell).join(',') + '\n' + lines.join('\n')
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
+  const url = URL.createObjectURL(blob)
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `orders-${stamp}.csv`
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
+  URL.revokeObjectURL(url)
+  ElMessage.success(t('admin.v2.orders.exported', { count: rows.length }))
+}
+
 const dialogVisible = ref(false)
 const activeRow = ref<OrderRow | null>(null)
 const activeAction = ref<OrderAction | null>(null)
@@ -427,6 +485,8 @@ defineExpose({
   prepare,
   confirm,
   receiptText,
+  onExportCsv,
+  csvCell,
 })
 
 onMounted(() => {

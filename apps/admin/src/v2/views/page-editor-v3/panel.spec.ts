@@ -30,7 +30,9 @@ describe('componentPanelGroups', () => {
     const groups = componentPanelGroups()
     expect(groups.map((g) => g.category)).toEqual(['basic', 'layout', 'data', 'business'])
     const counts = Object.fromEntries(groups.map((g) => [g.category, g.items.length]))
-    expect(counts).toEqual({ basic: 8, layout: 8, data: 6, business: 8 })
+    // 2026-10-15 实跑基数：注册表扩到 45 个组件（basic 18 / layout 9 / data 10 / business 8）。
+    // 分层本身不变（basic/layout/data/business 四类 + business 全受控），改数即说明有人动了注册表。
+    expect(counts).toEqual({ basic: 18, layout: 9, data: 10, business: 8 })
     const business = groups.find((g) => g.category === 'business')!
     expect(business.items.every((i) => i.orchestration === 'controlled')).toBe(true)
   })

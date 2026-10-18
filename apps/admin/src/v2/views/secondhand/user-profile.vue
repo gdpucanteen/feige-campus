@@ -41,8 +41,8 @@
           <el-descriptions-item :label="t('admin.v2.secondhandProfile.realNameLabel')">{{ profile.identity.displayName }}</el-descriptions-item>
           <el-descriptions-item :label="t('admin.v2.secondhandProfile.phoneLabel')">{{ profile.identity.phone || t('admin.v2.secondhandProfile.notRegistered') }}</el-descriptions-item>
           <el-descriptions-item :label="t('admin.v2.secondhandProfile.studentVerificationLabel')">
-            <el-tag :type="profile.verification === 'VERIFIED' ? 'success' : 'info'">
-              {{ profile.verification }}
+            <el-tag :type="verificationStatusTag(profile.verification)">
+              {{ verificationStatusText(profile.verification) }}
             </el-tag>
           </el-descriptions-item>
           <el-descriptions-item :label="t('admin.v2.secondhandProfile.auditedAtLabel')">{{ profile.auditedAt }}</el-descriptions-item>
@@ -72,7 +72,9 @@
         <el-table :data="profile.listings" size="small">
           <el-table-column prop="id" :label="t('admin.v2.secondhandProfile.colListingId')" min-width="220" />
           <el-table-column prop="title" :label="t('admin.v2.common.colTitle')" min-width="200" />
-          <el-table-column prop="state" :label="t('admin.v2.common.colState')" width="120" />
+          <el-table-column prop="state" :label="t('admin.v2.common.colState')" width="120">
+            <template #default="{ row }">{{ mapText(LISTING_STATE_TEXT, row.state) }}</template>
+          </el-table-column>
           <el-table-column prop="createdAt" :label="t('admin.v2.secondhandProfile.colPublishedAt')" min-width="180" />
         </el-table>
         <el-empty v-if="profile.listings.length === 0" :description="t('admin.v2.secondhandProfile.emptyListings')" />
@@ -80,15 +82,21 @@
         <h4>{{ t('admin.v2.secondhandProfile.recentListingsTitle') }}</h4>
         <el-table :data="profile.recentListings" size="small">
           <el-table-column prop="title" :label="t('admin.v2.common.colTitle')" min-width="200" />
-          <el-table-column prop="state" :label="t('admin.v2.common.colState')" width="120" />
+          <el-table-column prop="state" :label="t('admin.v2.common.colState')" width="120">
+            <template #default="{ row }">{{ mapText(LISTING_STATE_TEXT, row.state) }}</template>
+          </el-table-column>
           <el-table-column prop="createdAt" :label="t('admin.v2.secondhandProfile.colPublishedAt')" min-width="180" />
         </el-table>
 
         <h4>{{ t('admin.v2.secondhandProfile.ordersTitle') }}</h4>
         <el-table :data="profile.orders" size="small">
           <el-table-column prop="orderNo" :label="t('admin.v2.secondhandProfile.colOrderNo')" width="160" />
-          <el-table-column prop="role" :label="t('admin.v2.common.colRole')" width="100" />
-          <el-table-column prop="state" :label="t('admin.v2.common.colState')" width="140" />
+          <el-table-column prop="role" :label="t('admin.v2.common.colRole')" width="100">
+            <template #default="{ row }">{{ mapText(ORDER_ROLE_TEXT, row.role) }}</template>
+          </el-table-column>
+          <el-table-column prop="state" :label="t('admin.v2.common.colState')" width="140">
+            <template #default="{ row }">{{ orderStateText(row.state) }}</template>
+          </el-table-column>
           <el-table-column prop="amountMinor" :label="t('admin.v2.secondhandProfile.colAmountMinor')" width="120" />
           <el-table-column prop="pickupAddress" :label="t('admin.v2.secondhandProfile.colPickupAddress')" min-width="180" />
           <el-table-column prop="carrierCode" :label="t('admin.v2.secondhandProfile.colCarrierCode')" width="110" />
@@ -104,9 +112,15 @@
         <h4>{{ t('admin.v2.secondhandProfile.errandOrdersTitle') }}</h4>
         <el-table :data="profile.errandOrders" size="small">
           <el-table-column prop="id" :label="t('admin.v2.secondhandProfile.colOrderId')" min-width="220" />
-          <el-table-column prop="role" :label="t('admin.v2.common.colRole')" width="110" />
-          <el-table-column prop="state" :label="t('admin.v2.common.colState')" width="150" />
-          <el-table-column prop="itemType" :label="t('admin.v2.secondhandProfile.colItemType')" width="110" />
+          <el-table-column prop="role" :label="t('admin.v2.common.colRole')" width="110">
+            <template #default="{ row }">{{ mapText(ERRAND_ROLE_TEXT, row.role) }}</template>
+          </el-table-column>
+          <el-table-column prop="state" :label="t('admin.v2.common.colState')" width="150">
+            <template #default="{ row }">{{ orderStateText(row.state) }}</template>
+          </el-table-column>
+          <el-table-column prop="itemType" :label="t('admin.v2.secondhandProfile.colItemType')" width="110">
+            <template #default="{ row }">{{ errandItemTypeText(row.itemType) }}</template>
+          </el-table-column>
           <el-table-column prop="pickupPoint" :label="t('admin.v2.secondhandProfile.colPickupPoint')" min-width="160" />
           <el-table-column prop="deliverToPoint" :label="t('admin.v2.secondhandProfile.colDeliverToPoint')" min-width="160" />
           <el-table-column prop="itemValueMinor" :label="t('admin.v2.secondhandProfile.colItemValueMinor')" width="130" />
@@ -119,9 +133,13 @@
           <strong>{{ t('admin.v2.secondhandProfile.listingRef', { id: conversation.listingId }) }}</strong>
           <el-table :data="conversation.messages" size="small">
             <el-table-column prop="sentAt" :label="t('admin.v2.secondhandProfile.colSentAt')" width="190" />
-            <el-table-column prop="readStatus" :label="t('admin.v2.secondhandProfile.colReadStatus')" width="100" />
+            <el-table-column prop="readStatus" :label="t('admin.v2.secondhandProfile.colReadStatus')" width="100">
+              <template #default="{ row }">{{ mapText(READ_STATUS_TEXT, row.readStatus) }}</template>
+            </el-table-column>
             <el-table-column prop="readAt" :label="t('admin.v2.secondhandProfile.colReadAt')" width="190" />
-            <el-table-column prop="contentState" :label="t('admin.v2.secondhandProfile.colContentState')" width="110" />
+            <el-table-column prop="contentState" :label="t('admin.v2.secondhandProfile.colContentState')" width="110">
+              <template #default="{ row }">{{ contentStateText(row.contentState) }}</template>
+            </el-table-column>
             <el-table-column :label="t('admin.v2.secondhandProfile.colMessageContent')" min-width="260">
               <template #default="scope">
                 <span v-if="scope.row.contentState === 'DESTROYED'">{{ t('admin.v2.secondhandProfile.messageDestroyed') }}</span>
@@ -146,7 +164,9 @@
         <el-empty v-if="!profile.ratings.available" :description="t('admin.v2.secondhandProfile.emptyRatings')" />
         <el-table v-else :data="profile.ratings.items" size="small">
           <el-table-column prop="score" :label="t('admin.v2.secondhandProfile.colScore')" width="80" />
-          <el-table-column prop="role" :label="t('admin.v2.common.colRole')" width="100" />
+          <el-table-column prop="role" :label="t('admin.v2.common.colRole')" width="100">
+            <template #default="{ row }">{{ mapText(ORDER_ROLE_TEXT, row.role) }}</template>
+          </el-table-column>
           <el-table-column prop="comment" :label="t('admin.v2.secondhandProfile.colComment')" min-width="240" />
           <el-table-column prop="createdAt" :label="t('admin.v2.secondhandProfile.colRatingAt')" width="180" />
         </el-table>
@@ -162,8 +182,34 @@ import { useI18n } from 'vue-i18n'
 import { getSecondhandUserProfile, lookupSecondhandUserByPhone } from '@/v2/api/admin'
 import type { SecondhandUserProfile } from '@/v2/api/admin'
 import { presentError } from '@/v2/views/shared/errors'
+import {
+  verificationStatusText,
+  verificationStatusTag,
+  orderStateText,
+  errandItemTypeText,
+  contentStateText,
+} from '@/v2/views/shared/format'
 
 const { t } = useI18n()
+
+/**
+ * 档案视图里直接摊给运营看的英文枚举，集中映射成中文。
+ * 能复用 shared/format 的（认证态/订单态/跑腿物品类型/内容态）就复用；本视图独有的
+ * 二手商品状态、订单/跑腿角色、消息已读态在这张本地表里登记。未登记的值原样直出
+ * （与 shared/format 同口径），不替服务端编它写不出的说法。
+ */
+const LISTING_STATE_TEXT: Record<string, string> = {
+  DRAFT: '草稿', REVIEWING: '待审核', ON_SALE: '在售', LOCKED: '交易中',
+  SOLD: '已售出', REMOVED: '已下架', REJECTED: '已驳回',
+}
+const ORDER_ROLE_TEXT: Record<string, string> = { BUYER: '买家', SELLER: '卖家' }
+const ERRAND_ROLE_TEXT: Record<string, string> = { PUBLISHER: '发布人', RIDER: '骑手' }
+const READ_STATUS_TEXT: Record<string, string> = { SENT: '已发送', READ: '已读' }
+
+function mapText(map: Record<string, string>, value?: string): string {
+  if (!value) return '—'
+  return map[value] ?? value
+}
 
 function errorTextOf(cause: unknown, fallback: string): string {
   return presentError(cause).text || fallback

@@ -113,7 +113,7 @@
  *  - 契约的 `version` 只在响应侧下发（乐观锁留给后续的编辑用例），列表行原样呈现。
  *  - 列表不返回正文（Admin 侧只按标题巡检），因此这里显示"列表不下发正文"而不是空白。
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { createAnnouncement, listAnnouncements } from '../../api/admin'
@@ -150,12 +150,6 @@ function asRow(row: unknown): AnnouncementRow {
 
 const dialogVisible = ref(false)
 const form = ref({ title: '', body: '', offlineAt: '', publishImmediately: true })
-
-const createTitle = computed(() => (
-  form.value.publishImmediately
-    ? t('admin.v2.announcements.publish')
-    : t('admin.v2.announcements.saveDraft')
-))
 
 function openCreate(): void {
   form.value = { title: '', body: '', offlineAt: '', publishImmediately: true }

@@ -53,6 +53,11 @@ export const MENU_GROUPS: readonly MenuGroup[] = [
       { path: '/v2/topics', title: '话题管理', icon: 'Collection', i18nKey: 'admin.menu.topics', permission: 'forum.topics' },
       { path: '/v2/boards', title: '板块列表', icon: 'Grid', i18nKey: 'admin.menu.boards', permission: 'forum.boards' },
       { path: '/v2/forum-settings', title: '论坛设置中心', icon: 'Setting', i18nKey: 'admin.menu.forumSettings', permission: 'forum.settings' },
+      { path: '/v2/sensitive-words', title: '敏感词库', icon: 'Document', permission: 'forum.sensitive-words' },
+      // 广告位投放：服务端控制器走 schoolAdministrator 角色闸（无独立细粒度键），
+      // 这里复用 miniapp.announcements 作为展示层 RBAC 键——目录内已有键，校级管理员全量持有，
+      // 不新建 operation.adSlots（那会因目录/拦截器均未登记而对所有人隐藏菜单）。
+      { path: '/v2/ad-slots', title: '广告位投放', icon: 'DataAnalysis', permission: 'miniapp.announcements' },
     ],
   },
   {
@@ -143,6 +148,8 @@ export const MENU_GROUPS: readonly MenuGroup[] = [
     children: [
       { path: '/v2/dashboard', title: '数据看板', icon: 'DataAnalysis', i18nKey: 'admin.menu.dashboard', permission: 'overview.read' },
       { path: '/v2/audit-logs', title: '操作审计', icon: 'Tickets', i18nKey: 'admin.menu.auditLogs', permission: 'monitor.audit' },
+      { path: '/v2/security/login-logs', title: '登录日志', icon: 'Tickets', permission: 'monitor.audit' },
+      { path: '/v2/security/policy', title: '安全策略', icon: 'Key', permission: 'monitor.audit' },
       // 账号安全是自助能力（本人会话/改密/密保登记），不挂权限键——
       // 被限制的账号恰恰是最需要"自己改密、登记密保找回"的人群。
       { path: '/v2/security', title: '账号安全', icon: 'Lock', i18nKey: 'admin.menu.security' },

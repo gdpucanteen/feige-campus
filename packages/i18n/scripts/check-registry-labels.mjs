@@ -153,6 +153,18 @@ function check(what, ok, detail) {
   check('组件类目 label', counted === 4, `抽到 ${counted} 条（期望 4）`)
 }
 
+// ---------- 7. 主题：themeNames.<ref> / themeDescs.<ref>（出处为 theme-registry.ts） ----------
+{
+  const src = read(path.join(lowcodeDir, 'theme-registry.ts'))
+  // 只匹配主题定义对象里的 `ref: '…'`；DEFAULT_THEME_REF / def.ref 等不带 `ref: ` 前缀，天然被跳过。
+  const items = blocks(src, "ref: '([^']+)'")
+  for (const item of items) {
+    set(`themeNames.${item.id}`, field(item.text, 'displayName'))
+    set(`themeDescs.${item.id}`, field(item.text, 'description'))
+  }
+  check('主题 displayName/description', items.length === 6, `抽到 ${items.length} 条（期望 6）`)
+}
+
 // ---------- 分母自检：任何一类抽不到条目都说明解析规则失效 ----------
 let violations = 0
 for (const [what, { ok, detail }] of Object.entries(stats)) {

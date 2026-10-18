@@ -119,12 +119,20 @@
           :closable="false"
           :title="t('admin.v2.login.deviceNotice')"
         />
+        <el-alert
+          v-if="lockSecondsLeft > 0"
+          class="v2-login-page__alert"
+          type="warning"
+          :closable="false"
+          data-test="login-locked-alert"
+          :title="t('admin.v2.login.loginLockedCountdown', { seconds: lockSecondsLeft })"
+        />
         <el-form-item>
           <el-button
             type="primary"
             class="v2-login-page__submit"
             data-test="login-submit"
-            :disabled="phase === 'submitting'"
+            :disabled="phase === 'submitting' || lockSecondsLeft > 0"
             @click="signIn"
           >
             {{ t('admin.v2.login.signIn') }}
@@ -235,6 +243,7 @@
             data-test="forgot-new-password"
             :placeholder="t('admin.v2.login.credentialPlaceholder')"
           />
+          <PasswordStrengthMeter v-model="forgotNewPassword" />
         </el-form-item>
         <el-form-item :label="t('admin.v2.login.forgotConfirmPasswordLabel')">
           <el-input
@@ -309,7 +318,7 @@
  *  - 登录/挑战/重置都是写操作 ⇒ 客户端补 Idempotency-Key，重试复用同键；
  *  - `POST /auth/logout` 只撤销**当前令牌所属会话**，不接受"替别人撤销"。
  */
-import { onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { HomeFilled } from '@element-plus/icons-vue'
@@ -325,10 +334,11 @@ import {
   type PasswordResetChallenge,
   type PasswordResetResult,
 } from '../../api/auth'
-import { createSessionTokenStore, type AuthTokens } from '../../api/client'
+import { createSessionTokenStore, V2ApiError, type AuthTokens } from '../../api/client'
 import { reloadPermissions, resetPermissions } from '../../shared/permissions'
 import { actorRoleText, maskedOrDash, verificationStatusText } from '../shared/format'
 import { describeActionFailure, describeLoadFailure } from '../shared/errors'
+import PasswordStrengthMeter from './PasswordStrengthMeter.vue'
 
 type Phase = 'loading' | 'anonymous' | 'authenticated' | 'error' | 'submitting'
 
@@ -347,6 +357,42 @@ const captcha = ref<AuthCaptchaIssue | null>(null)
 const captchaCode = ref('')
 
 const store = createSessionTokenStore()
+
+// ── 登录锁定（LOGIN_LOCKED）─────────────────────────────────────
+// 服务端在连续失败后短时间封禁该账号的登录尝试；前端收到该码就把登录按钮按住到倒计时归零，
+// 避免管理员机械重试把封禁窗口越刷越长。倒计时优先取服务端 Retry-After / details.seconds，
+// 缺省按产品口径 15 分钟兜底——不替服务端猜更短的解封时刻。
+const DEFAULT_LOCK_SECONDS = 15 * 60
+const lockSecondsLeft = ref(0)
+let lockTimer: ReturnType<typeof setInterval> | undefined
+
+function startLockCountdown(seconds: number): void {
+  clearLockTimer()
+  lockSecondsLeft.value = Math.max(0, Math.floor(seconds))
+  lockTimer = setInterval(() => {
+    lockSecondsLeft.value -= 1
+    if (lockSecondsLeft.value <= 0) {
+      lockSecondsLeft.value = 0
+      clearLockTimer()
+    }
+  }, 1000)
+}
+
+function clearLockTimer(): void {
+  if (lockTimer !== undefined) {
+    clearInterval(lockTimer)
+    lockTimer = undefined
+  }
+}
+
+/** 从 $Error.details 里读锁定秒数（服务端可下发 lockSeconds / retryAfterSeconds）。 */
+function readLockSeconds(cause: V2ApiError): number | undefined {
+  const fromDetails = cause.details?.lockSeconds ?? cause.details?.retryAfterSeconds
+  if (typeof fromDetails === 'number' && Number.isFinite(fromDetails) && fromDetails > 0) {
+    return Math.floor(fromDetails)
+  }
+  return cause.retryAfterSeconds ?? undefined
+}
 
 function hasSession(): boolean {
   return store.getAccessToken() !== null
@@ -418,7 +464,13 @@ async function signIn(): Promise<void> {
     phase.value = 'anonymous'
     // 验证码一次性：无论失败原因是什么，旧码都已作废，重拉一张再试。
     await loadCaptcha()
-    ElMessage.error(describeActionFailure(cause))
+    if (cause instanceof V2ApiError && cause.code === 'LOGIN_LOCKED') {
+      const seconds = readLockSeconds(cause) ?? DEFAULT_LOCK_SECONDS
+      startLockCountdown(seconds)
+      ElMessage.warning(t('admin.v2.login.loginLockedMessage', { minutes: Math.ceil(seconds / 60) }))
+    } else {
+      ElMessage.error(describeActionFailure(cause))
+    }
     return
   }
   // 登录即进后台第一屏：登录页不该是终点。导航失败不影响已成功的会话
@@ -568,10 +620,15 @@ defineExpose({
   forgotVisible, forgotStep, forgotIdentifier, forgotFullName, forgotCaptcha, forgotCaptchaCode,
   forgotChallenge, forgotAnswers, forgotNewPassword, forgotResult,
   openForgotDialog, submitForgotIdentity, submitForgotReset, loadForgotCaptcha,
+  lockSecondsLeft,
 })
 
 onMounted(() => {
   void refresh()
+})
+
+onBeforeUnmount(() => {
+  clearLockTimer()
 })
 </script>
 

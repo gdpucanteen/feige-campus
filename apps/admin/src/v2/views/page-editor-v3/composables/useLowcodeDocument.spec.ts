@@ -357,6 +357,28 @@ describe('useLowcodeDocument', () => {
     expect(editor.page.value!.regions[0].nodes.find((n) => n.id === 'home-title')!.visibleWhen ?? null).toBeNull()
   })
 
+  it('交易关键组件禁止挂 visibleWhen：编辑器本地即拒绝；解条件仍放行', () => {
+    // 报名入口 / 登录闸门 / 购买入口是交易关键组件：挂了会「预检通过、线上入口消失」，
+    // 与服务端 LowcodeSchemaPrecheck / 契约 TRANSACTION_CRITICAL_COMPONENT_TYPES 同口径，编辑器先拦
+    const cases: Array<[template: string, nodeId: string]> = [
+      ['activity-detail-v1', 'activity-signup'],
+      ['activity-detail-v1', 'activity-gate'],
+      ['product-detail-v1', 'purchase-entry'],
+    ]
+    for (const [templateKey, nodeId] of cases) {
+      const editor = freshEditor()
+      editor.instantiateFromTemplate(templateKey)
+      const denied = editor.updateNodeVisibleWhen(nodeId, { fieldPath: 'state', operator: 'eq', value: 'CLOSED' })
+      expect(denied.ok, `${templateKey}/${nodeId} 应被拒绝`).toBe(false)
+      expect(denied.code).toBe('messages.transactionCriticalHidden')
+      const region = editor.page.value!.regions.find((r) => r.nodes.some((n) => String(n.id) === nodeId))!
+      expect(region.nodes.find((n) => String(n.id) === nodeId)!.visibleWhen ?? null).toBeNull()
+      // 解条件（null）恒放行：历史脏文档能被就地修好再发布
+      expect(editor.updateNodeVisibleWhen(nodeId, null).ok).toBe(true)
+      expect(editor.canUndo.value).toBe(false)
+    }
+  })
+
   it('结构共享历史：不同节点的编辑互不污染早前快照', () => {
     const editor = freshEditor()
     editor.instantiateFromTemplate('campus-home-v1')
@@ -1083,5 +1105,337 @@ describe('useLowcodeDocument · 操作结果 i18n 键契约', () => {
     expect(rejected.code).toBe('messages.draftSchemaRejected')
     expect(typeof rejected.params?.n).toBe('number')
     expect(editor.loadFromJson(editor.toJson()).code).toBe('messages.draftLoaded')
+  })
+})
+
+/**
+ * 多选批量套用样式（applyStyleToSelection）。
+ * 钉三件事：① 只写 manifest styleSchema 白名单内的键，越权键静默跳过且如实计数；
+ * ② 整组一次提交，一步撤销全退；③ 同选区同键连改合并为一条历史（滑条连拖不刷爆）；
+ * 换选区则不再合并（撤销语义精确）。计数/失败码走 messages.* 键，与操作结果同一契约。
+ */
+describe('useLowcodeDocument · 多选批量套用样式', () => {
+  /** 取区域顶层节点（用例只涉及顶层）。 */
+  function topNodes(editor: ReturnType<typeof freshEditor>) {
+    return editor.page.value!.regions.flatMap((r) => r.nodes)
+  }
+  function styleOf(editor: ReturnType<typeof freshEditor>, id: string) {
+    return topNodes(editor).find((n) => n.id === id)!.style as Record<string, unknown> | undefined
+  }
+
+  it('白名单内的键批量写入全部选中节点，一次提交整体撤销', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    // text 与 data-list 的 styleSchema 均为全量白名单 ⇒ color 对两者都合法
+    editor.selectNode('list-heading')
+    editor.selectNode('activity-list', true)
+    const before = editor.historyEntries.value.length
+
+    const result = editor.applyStyleToSelection('color', '#ff0055')
+    expect(result.ok).toBe(true)
+    expect(result.code).toBe('messages.batchStyleApplied')
+    expect(result.params).toEqual({ key: 'color' })
+    expect(result.applied).toBe(2)
+    expect(result.skipped).toBe(0)
+    expect(styleOf(editor, 'list-heading')?.color).toBe('#ff0055')
+    expect(styleOf(editor, 'activity-list')?.color).toBe('#ff0055')
+
+    // 整组只占一条历史：一步撤销两个节点一起回退
+    expect(editor.historyEntries.value.length).toBe(before + 1)
+    expect(editor.dirty.value).toBe(true)
+    editor.undo()
+    expect(styleOf(editor, 'list-heading')?.color).toBeUndefined()
+    expect(styleOf(editor, 'activity-list')?.color).toBeUndefined()
+    expect(editor.dirty.value).toBe(false)
+  })
+
+  it('混合能力选区：只写允许的节点，跳过的如实计数（不假装全部成功）', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    editor.addNode('badge') // badge 白名单：margin/fontSize/borderRadius/left/top——不含 color
+    const badgeId = editor.selectedNodeId.value!
+    editor.selectNode('list-heading') // text：全量白名单，允许 color
+    editor.selectNode(badgeId, true)
+
+    const result = editor.applyStyleToSelection('color', '#0055ff')
+    expect(result.ok).toBe(true)
+    expect(result.applied).toBe(1)
+    expect(result.skipped).toBe(1)
+    expect(styleOf(editor, 'list-heading')?.color).toBe('#0055ff')
+    expect(styleOf(editor, badgeId)?.color).toBeUndefined()
+  })
+
+  it('键不被任何选中组件允许：整组拒绝且不动文档（无空撤销记录）', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    editor.addNode('badge')
+    const badgeId = editor.selectedNodeId.value!
+    editor.addNode('badge')
+    const badge2Id = editor.selectedNodeId.value!
+    editor.selectNode(badgeId)
+    editor.selectNode(badge2Id, true) // 两个 badge 都在选区内
+
+    const result = editor.applyStyleToSelection('color', '#123456')
+    expect(result.ok).toBe(false)
+    expect(result.code).toBe('messages.batchStyleKeyRejected')
+    expect(result.params).toEqual({ key: 'color' })
+    expect(result.applied).toBe(0)
+    expect(result.skipped).toBe(2) // 两个 badge 都不允许 color：如实计入跳过
+    expect(styleOf(editor, badgeId)?.color).toBeUndefined()
+    expect(styleOf(editor, badge2Id)?.color).toBeUndefined()
+    expect(editor.canUndo.value).toBe(true) // 两次 addNode 的历史仍在，但没有新增记录
+    const historyBefore = editor.historyEntries.value.length
+    editor.markSaved() // 存盘后：整组拒绝既不新增历史、也不置脏
+    const result2 = editor.applyStyleToSelection('bogusKey', 1) // 同样不被允许
+    expect(result2.code).toBe('messages.batchStyleKeyRejected')
+    expect(editor.historyEntries.value.length).toBe(historyBefore)
+    expect(editor.dirty.value).toBe(false)
+  })
+
+  it('值与现值相同：返回未变化、不产生撤销记录', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    editor.selectNode('list-heading')
+
+    const first = editor.applyStyleToSelection('color', '#abcdef')
+    expect(first.ok).toBe(true)
+    const again = editor.applyStyleToSelection('color', '#abcdef')
+    expect(again.ok).toBe(false)
+    expect(again.code).toBe('messages.batchStyleUnchanged')
+    expect(again.params).toEqual({ key: 'color' })
+    expect(again.applied).toBe(0)
+  })
+
+  it('无选区/空键：明确的失败码，不动文档', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    const noSel = editor.applyStyleToSelection('color', '#000')
+    expect(noSel.ok).toBe(false)
+    expect(noSel.code).toBe('messages.batchStyleNoSelection')
+    expect(noSel.applied).toBe(0)
+
+    editor.selectNode('list-heading')
+    const emptyKey = editor.applyStyleToSelection('   ', '#000')
+    expect(emptyKey.ok).toBe(false)
+    expect(emptyKey.code).toBe('messages.batchStyleKeyEmpty')
+    expect(editor.canUndo.value).toBe(false)
+  })
+
+  it('同选区同键连改合并为一条历史；换选区后各自独立（撤销语义精确）', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    editor.selectNode('list-heading')
+    editor.selectNode('home-lead', true)
+
+    editor.applyStyleToSelection('color', '#111111')
+    const afterFirst = editor.historyEntries.value.length
+    // 连拖 50 次仍只占一条（与 updateNodeStyle 单点同键合并同一语义）
+    for (let i = 2; i <= 50; i += 1) editor.applyStyleToSelection('color', `#11111${i}`)
+    expect(editor.historyEntries.value.length).toBe(afterFirst)
+    expect(styleOf(editor, 'list-heading')?.color).toBe('#1111150')
+    expect(styleOf(editor, 'home-lead')?.color).toBe('#1111150')
+    // 一次撤销把整组颜色一起带回应用前（home-lead 模板预置 token:text-secondary）
+    editor.undo()
+    expect(styleOf(editor, 'list-heading')?.color).toBeUndefined()
+    expect(styleOf(editor, 'home-lead')?.color).toBe('token:text-secondary')
+
+    // 换一轮选区：合并键失效 ⇒ 新开一条历史，两轮颜色各自可独立撤销
+    editor.applyStyleToSelection('color', '#222222')
+    const afterSecond = editor.historyEntries.value.length
+    editor.selectNode('home-title')
+    editor.applyStyleToSelection('color', '#333333')
+    expect(editor.historyEntries.value.length).toBe(afterSecond + 1)
+    editor.undo()
+    expect(styleOf(editor, 'home-title')?.color).toBe('token:primary') // 模板预置值恢复
+    expect(styleOf(editor, 'list-heading')?.color).toBe('#222222')
+    expect(styleOf(editor, 'home-lead')?.color).toBe('#222222')
+  })
+
+  it('历史步骤标签携带 historySteps.* 键而非定稿文案（与操作结果同一口径）', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    editor.selectNode('list-heading')
+    editor.applyStyleToSelection('color', '#445566')
+    const entry = editor.historyEntries.value.at(-1)!
+    expect(entry.label.code).toBe('historySteps.batchStyle')
+    expect(entry.label.params).toEqual({ key: 'color' })
+    expect(entry.label.text).toBe('批量样式 color')
+  })
+})
+
+describe('页面级设置：主题与投放端', () => {
+  it('设置已登记主题：写入 themeRef 且一步撤销回退', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    const before = editor.page.value?.themeRef
+    const result = editor.updatePageTheme('theme-campus-ocean-v1')
+    expect(result.ok).toBe(true)
+    expect(result.code).toBe('messages.pageThemeApplied')
+    expect(editor.page.value?.themeRef).toBe('theme-campus-ocean-v1')
+    editor.undo()
+    expect(editor.page.value?.themeRef).toBe(before)
+  })
+
+  it('未登记主题被拒绝，且不动文档、不产生撤销记录', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    const historyBefore = editor.historyEntries.value.length
+    const before = editor.page.value?.themeRef
+    const result = editor.updatePageTheme('theme-not-registered-v1')
+    expect(result.ok).toBe(false)
+    expect(result.code).toBe('messages.pageThemeUnregistered')
+    expect(result.params).toEqual({ ref: 'theme-not-registered-v1' })
+    expect(editor.page.value?.themeRef).toBe(before)
+    expect(editor.historyEntries.value.length).toBe(historyBefore)
+  })
+
+  it('重复设置同一主题：判未变化且不产生撤销记录', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    editor.updatePageTheme('theme-campus-night-v1')
+    const afterSet = editor.historyEntries.value.length
+    const again = editor.updatePageTheme('theme-campus-night-v1')
+    expect(again.ok).toBe(false)
+    expect(again.code).toBe('messages.pageThemeUnchanged')
+    expect(editor.historyEntries.value.length).toBe(afterSet)
+  })
+
+  it('清空主题：删除 themeRef（端侧回退默认主题）', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    editor.updatePageTheme('theme-campus-forest-v1')
+    const cleared = editor.updatePageTheme('')
+    expect(cleared.ok).toBe(true)
+    expect(editor.page.value?.themeRef).toBeUndefined()
+  })
+
+  it('设置投放端：按白名单归一化顺序并去重', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    expect(editor.updatePageTarget(['mini-program']).ok).toBe(true)
+    expect(editor.page.value?.target).toEqual(['mini-program'])
+    // 顺序打乱 + 重复项 → 归一化为白名单顺序并去重
+    expect(editor.updatePageTarget(['mini-program', 'h5', 'h5']).ok).toBe(true)
+    expect(editor.page.value?.target).toEqual(['h5', 'mini-program'])
+  })
+
+  it('空投放端被拒绝（schema 要求至少 1 项）', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    const historyBefore = editor.historyEntries.value.length
+    const result = editor.updatePageTarget([])
+    expect(result.ok).toBe(false)
+    expect(result.code).toBe('messages.pageTargetEmpty')
+    expect(editor.page.value?.target).toEqual(['h5', 'mini-program'])
+    expect(editor.historyEntries.value.length).toBe(historyBefore)
+  })
+
+  it('非法投放端被拒绝并回传具体值', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    const result = editor.updatePageTarget(['h5', 'web'])
+    expect(result.ok).toBe(false)
+    expect(result.code).toBe('messages.pageTargetInvalid')
+    expect(result.params).toEqual({ targets: 'web' })
+  })
+
+  it('投放端未变化时判未变化（不产生空撤销记录）', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    const historyBefore = editor.historyEntries.value.length
+    const result = editor.updatePageTarget(['h5', 'mini-program'])
+    expect(result.ok).toBe(false)
+    expect(result.code).toBe('messages.pageTargetUnchanged')
+    expect(editor.historyEntries.value.length).toBe(historyBefore)
+  })
+
+  it('pageSettings 汇总当前页面级设置', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    editor.updatePageTheme('theme-campus-minimal-v1')
+    const settings = editor.pageSettings.value
+    expect(settings).not.toBeNull()
+    expect(settings?.themeRef).toBe('theme-campus-minimal-v1')
+    expect(settings?.title).toBe(editor.page.value?.pageMeta.title)
+    expect(settings?.target.length).toBeGreaterThanOrEqual(1)
+  })
+
+  it('页面级设置的步骤标签携带 historySteps.* 键', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    editor.updatePageTheme('theme-campus-vitality-v1')
+    expect(editor.historyEntries.value.at(-1)!.label.code).toBe('historySteps.updatePageTheme')
+    editor.updatePageTarget(['h5'])
+    expect(editor.historyEntries.value.at(-1)!.label.code).toBe('historySteps.updatePageTarget')
+  })
+
+  /**
+   * 页面级外观三项（背景/导航栏/分享）。
+   *
+   * 重点在 `null` 语义：清除必须**真正 delete**，不能写成 `{}`。空对象会让 navigation
+   * 占着位置却缺必填 style，发布校验必红——而运营点的是"清除"，期望是回到默认。
+   */
+  it('页面背景色：写入、覆盖、清除（清除后不残留空值）', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    expect(editor.page.value?.pageMeta.pageBackground).toBeUndefined()
+
+    editor.updatePageMeta({ pageBackground: '#14161c' })
+    expect(editor.page.value?.pageMeta.pageBackground).toBe('#14161c')
+
+    editor.updatePageMeta({ pageBackground: '#ffffff' })
+    expect(editor.page.value?.pageMeta.pageBackground).toBe('#ffffff')
+
+    editor.updatePageMeta({ pageBackground: null })
+    expect(editor.page.value?.pageMeta.pageBackground).toBeUndefined()
+    // 键真的不在对象里，而不是留着 undefined
+    expect('pageBackground' in (editor.page.value!.pageMeta as object)).toBe(false)
+  })
+
+  it('导航栏与分享：整块写入与整块清除', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+
+    editor.updatePageMeta({
+      navigation: { style: 'custom', title: '校园首页', backgroundColor: '#14161c', textColor: '#ffffff' },
+      share: { title: '来肥哥校园看看', description: '校内闲置与活动' },
+    })
+    expect(editor.page.value?.pageMeta.navigation).toEqual({
+      style: 'custom', title: '校园首页', backgroundColor: '#14161c', textColor: '#ffffff',
+    })
+    expect(editor.page.value?.pageMeta.share).toEqual({ title: '来肥哥校园看看', description: '校内闲置与活动' })
+
+    editor.updatePageMeta({ navigation: null, share: null })
+    expect(editor.page.value?.pageMeta.navigation).toBeUndefined()
+    expect(editor.page.value?.pageMeta.share).toBeUndefined()
+    expect('navigation' in (editor.page.value!.pageMeta as object)).toBe(false)
+    expect('share' in (editor.page.value!.pageMeta as object)).toBe(false)
+  })
+
+  it('页面级外观改动可一步撤销，且写出的 schema 仍过契约校验', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    const before = editor.toJson()
+
+    editor.updatePageMeta({
+      pageBackground: '#14161c',
+      navigation: { style: 'custom', backgroundColor: '#14161c', textColor: '#ffffff' },
+      share: { title: '分享标题' },
+    })
+    // 一次 updatePageMeta = 一条撤销记录（三项同属"改页面信息"这一步）
+    expect(editor.historyEntries.value.at(-1)!.label.code).toBe('historySteps.updatePageMeta')
+    expect(editor.validationReport.value.errors).toEqual([])
+    editor.undo()
+    expect(editor.toJson()).toBe(before)
+  })
+
+  it('pageSettings 汇总页面级外观', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    editor.updatePageMeta({ pageBackground: '#0f5ea8', share: { title: '分享' } })
+    const settings = editor.pageSettings.value
+    expect(settings?.pageBackground).toBe('#0f5ea8')
+    expect(settings?.share?.title).toBe('分享')
+    expect(settings?.navigation).toBeUndefined()
   })
 })

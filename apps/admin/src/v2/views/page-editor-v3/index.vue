@@ -58,6 +58,16 @@
           <el-button :disabled="!canUndo" data-test="undo" :title="pe('shortcuts.undo')" @click="undo">{{ pe('toolbar.undo') }}</el-button>
           <el-button :disabled="!canRedo" data-test="redo" :title="pe('shortcuts.redo')" @click="redo">{{ pe('toolbar.redo') }}</el-button>
         </span>
+        <!-- 对齐 / 分布：多选同一绝对定位容器内可用；不可用时置灰（把"为什么"留在界面上） -->
+        <span class="pe3__tool-group" data-test="align-group">
+          <el-button data-test="align-left" :disabled="!selectionGeometry.canAlignHorizontal" :title="pe('toolbar.alignLeft')" @click="alignSelected('left')">{{ pe('toolbar.alignLeftShort') }}</el-button>
+          <el-button data-test="align-right" :disabled="!selectionGeometry.canAlignHorizontal" :title="pe('toolbar.alignRight')" @click="alignSelected('right')">{{ pe('toolbar.alignRightShort') }}</el-button>
+          <el-button data-test="align-top" :disabled="!selectionGeometry.canAlignVertical" :title="pe('toolbar.alignTop')" @click="alignSelected('top')">{{ pe('toolbar.alignTopShort') }}</el-button>
+          <el-button data-test="align-bottom" :disabled="!selectionGeometry.canAlignVertical" :title="pe('toolbar.alignBottom')" @click="alignSelected('bottom')">{{ pe('toolbar.alignBottomShort') }}</el-button>
+          <el-button data-test="distribute-h" :disabled="!selectionGeometry.canDistribute" :title="pe('toolbar.distributeH')" @click="distributeSelected('h')">{{ pe('toolbar.distributeHShort') }}</el-button>
+          <el-button data-test="distribute-v" :disabled="!selectionGeometry.canDistribute" :title="pe('toolbar.distributeV')" @click="distributeSelected('v')">{{ pe('toolbar.distributeVShort') }}</el-button>
+          <span v-if="selectionGeometry.count > 1" class="pe3__selection-count" data-test="selection-count">{{ pe('toolbar.selectedN', { n: selectionGeometry.count }) }}</span>
+        </span>
         <el-button data-test="toggle-history" :title="pe('history.hint')" @click="historyOpen = !historyOpen">{{ pe('toolbar.history') }}</el-button>
         <el-button data-test="json-export" :title="pe('json.exportTitle')" @click="onExportJson">{{ pe('toolbar.jsonExport') }}</el-button>
         <el-button data-test="json-import" :title="pe('json.importTitle')" @click="jsonImportOpen = true">{{ pe('toolbar.jsonImport') }}</el-button>
@@ -110,6 +120,37 @@
             </button>
           </li>
         </ol>
+      </div>
+
+      <!-- 右键上下文菜单：画布/页面树行右击弹出，动作 id 派发；不可用项置灰（结构稳定可预测） -->
+      <div
+        v-if="contextMenu?.visible"
+        class="pe3__ctx-backdrop"
+        data-test="context-menu-backdrop"
+        @click="closeContextMenu"
+        @contextmenu.stop.prevent="closeContextMenu"
+        @wheel.stop="closeContextMenu"
+      />
+      <div
+        v-if="contextMenu?.visible"
+        class="pe3__ctx"
+        :style="{ left: `${contextMenu.left}px`, top: `${contextMenu.top}px` }"
+        data-test="context-menu"
+        @click.stop
+        @contextmenu.stop.prevent
+      >
+        <button
+          v-for="item in contextMenu.items"
+          :key="item.id"
+          type="button"
+          class="pe3__ctx-item"
+          :class="{ 'is-danger': item.danger, 'is-divided': item.dividerBefore }"
+          :data-test="`ctx-${item.id}`"
+          :disabled="item.disabled"
+          @click="runContextAction(item.id)"
+        >
+          {{ pe(item.labelKey) }}
+        </button>
       </div>
 
       <!-- 草稿 JSON 导入：跨环境迁移与手工备份入口（导入走 loadFromJson 的 Schema 校验门禁） -->
@@ -207,22 +248,40 @@
         <section class="pe3__tree">
           <h3>{{ pe('tree.title') }}</h3>
           <p class="pe3__shortcut-hint">{{ pe('tree.shortcuts') }}</p>
-          <div v-for="region in nodeSummaries" :key="region.id" class="pe3__region">
+          <!-- 树搜索：大页面里靠折叠逐层找节点不现实；搜索忽略折叠，命中行直接平铺出来 -->
+          <div class="pe3__tree-search">
+            <el-input
+              v-model="treeQuery"
+              data-test="tree-search"
+              :placeholder="pe('tree.searchPlaceholder')"
+              clearable
+            />
+            <span
+              v-if="treeQuery.trim()"
+              class="pe3__tree-search-count"
+              data-test="tree-search-count"
+            >{{ pe('tree.searchCount', { n: treeRenderRows.length }) }}</span>
+          </div>
+          <p v-if="treeQuery.trim() && treeRenderRows.length === 0" class="pe3__hint" data-test="tree-search-empty">
+            {{ pe('tree.searchEmpty') }}
+          </p>
+          <div v-for="region in visibleRegions" :key="region.id" class="pe3__region">
             <div
               class="pe3__region-row"
               :class="{ 'is-selected': selectedRegionId === region.id, 'is-drop-append': dropHint?.parentId === region.id && dropHint?.beforeNodeId === null }"
               @click="selectRegion(region.id)"
+              @contextmenu.stop.prevent="openContextMenu($event, { kind: 'region', nodeId: null, regionId: region.id })"
               @dragover.prevent="onRegionDragOver($event, region.id)"
               @drop.prevent="onDropInto($event, region.id)"
             >
               {{ pe('tree.region', { id: region.id, type: region.layoutType }) }}
             </div>
             <div
-              v-for="row in visibleTreeRows.filter((candidate) => candidate.regionId === region.id)"
+              v-for="row in treeRenderRows.filter((candidate) => candidate.regionId === region.id)"
               :key="row.id"
               class="pe3__node-row"
               :class="{
-                'is-selected': selectedNodeId === row.id,
+                'is-selected': selectedNodeId === row.id || selectedNodeIds.includes(row.id),
                 'is-drop-before': dropHint?.parentId === row.parentId && dropHint?.beforeNodeId === row.id,
                 'is-drop-into': dropHint?.parentId === row.id && dropHint?.beforeNodeId === null,
                 'is-container-row': row.isContainer,
@@ -231,7 +290,8 @@
               :data-node-id="row.id"
               :data-node-type="row.componentType"
               draggable="true"
-              @click.stop="selectNode(row.regionId, row.id)"
+              @click.stop="selectNode(row.regionId, row.id, $event.ctrlKey || $event.metaKey || $event.shiftKey)"
+              @contextmenu.stop.prevent="openContextMenu($event, { kind: 'node', nodeId: row.id, regionId: row.regionId })"
               @dragstart="onNodeDragStart($event, row.id)"
               @dragend="onDragEnd"
               @dragover.stop="onRowDragOver($event, row)"
@@ -246,7 +306,10 @@
                   @click.stop="toggleNode(row.id)"
                 >{{ isNodeOpen(row.id) ? '▾' : '▸' }}</button>
                 <span v-else class="pe3__tree-toggle pe3__tree-toggle--spacer" />
-                <span class="pe3__node-name">{{ (row.isContainer ? pe('tree.containerLabel') : componentNameOf(row.componentType)) }} · {{ row.id }}</span>
+                <span class="pe3__node-name"><template
+                  v-for="(part, index) in highlightParts(treeRowLabel(row), treeQuery.trim())"
+                  :key="index"
+                ><mark v-if="part.hit" class="pe3__hit">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></span>
               </span>
               <span class="pe3__node-actions">
                 <el-button :title="pe('tree.moveUp')" @click.stop="move(row.id, -1)">↑</el-button>
@@ -286,6 +349,20 @@
             <h3>{{ pe('canvas.title') }}</h3>
             <span v-if="canvasMode === 'fallback'" class="pe3__canvas-badge" data-test="canvas-mode-badge">{{ pe('canvas.fallbackBadge') }}</span>
             <span class="pe3__spacer" />
+            <!-- 设备视口：画布按目标机型尺寸出框，避免"按桌面宽度排版、到手机上挤成一列" -->
+            <el-select
+              v-model="deviceKey"
+              class="pe3__device"
+              data-test="canvas-device"
+              :title="pe('canvas.deviceTitle')"
+            >
+              <el-option
+                v-for="preset in DEVICE_PRESETS"
+                :key="preset.key"
+                :value="preset.key"
+                :label="pe(preset.labelKey)"
+              />
+            </el-select>
             <!-- 画布缩放：外层承担布局尺寸、内层只做 scale，避免 width 与 transform 双重缩放 -->
             <span class="pe3__zoom" data-test="canvas-zoom">
               <button type="button" class="pe3__zoom-btn" data-test="zoom-out" :title="pe('toolbar.zoomOut')" @click="zoomBy(-0.1)">−</button>
@@ -308,12 +385,14 @@
                 :key="canvasNonce"
                 :src="canvasUrl"
                 class="pe3__canvas-frame"
+                :style="canvasFrameStyle"
                 data-test="canvas-frame"
                 :title="pe('canvas.aria')"
               />
               <FallbackCanvas
                 v-else-if="page"
                 class="pe3__canvas-frame"
+                :style="canvasFrameStyle"
                 :regions="fallbackRegions"
                 :selected-id="selectedNodeId"
                 :drag-payload="dragPayload"
@@ -326,6 +405,139 @@
               />
             </div>
           </div>
+        </section>
+
+        <!-- 页面设置：页面级属性（标题/主题/投放端/路由），与节点选中无关，始终可见 -->
+        <section class="pe3__page-settings" data-test="page-settings">
+          <h3>{{ pe('pageSettings.title') }}</h3>
+          <p class="pe3__hint">{{ pe('pageSettings.hint') }}</p>
+          <template v-if="pageSettings">
+            <div class="pe3__field">
+              <label>{{ pe('pageSettings.titleLabel') }}</label>
+              <el-input v-model="titleDraft" data-test="page-settings-title" @change="onTitleChange" />
+            </div>
+            <div class="pe3__field">
+              <label>{{ pe('pageSettings.themeLabel') }}</label>
+              <el-select v-model="themeDraft" data-test="page-settings-theme" @change="onThemeChange">
+                <el-option value="" :label="pe('pageSettings.themeNone')" />
+                <el-option
+                  v-for="theme in themeOptions"
+                  :key="theme.ref"
+                  :value="theme.ref"
+                  :label="themeNameOf(theme.ref, theme.displayName)"
+                />
+              </el-select>
+              <div v-if="themeSwatches.length > 0" class="pe3__theme-swatch" data-test="page-settings-theme-swatch">
+                <span
+                  v-for="swatch in themeSwatches"
+                  :key="swatch.token"
+                  class="pe3__theme-dot"
+                  :data-test="`theme-dot-${swatch.token}`"
+                  :style="{ background: swatch.value }"
+                  :title="`${swatch.token}: ${swatch.value}`"
+                />
+              </div>
+            </div>
+            <div class="pe3__field">
+              <label>{{ pe('pageSettings.targetLabel') }}</label>
+              <div class="pe3__target-group" data-test="page-settings-target">
+                <el-checkbox
+                  v-for="option in targetOptions"
+                  :key="option.value"
+                  :model-value="pageSettings.target.includes(option.value)"
+                  :data-test="`page-settings-target-${option.value}`"
+                  @change="onTargetToggle(option.value, $event)"
+                >{{ pe(option.label) }}</el-checkbox>
+              </div>
+            </div>
+            <div class="pe3__field">
+              <label>{{ pe('pageSettings.routeH5Label') }}</label>
+              <el-input v-model="routeH5Draft" data-test="page-settings-route-h5" @change="onRouteH5Change" />
+            </div>
+            <div class="pe3__field">
+              <label>{{ pe('pageSettings.routeMiniLabel') }}</label>
+              <el-input v-model="routeMiniDraft" data-test="page-settings-route-mini" @change="onRouteMiniChange" />
+            </div>
+
+            <!-- 页面级外观：背景 / 导航栏 / 分享。三项都写进 pageMeta，随草稿保存与发布。 -->
+            <div class="pe3__field">
+              <label :title="pe('pageSettings.backgroundHint')">{{ pe('pageSettings.backgroundLabel') }}</label>
+              <div class="pe3__inline">
+                <ColorPicker
+                  :model-value="pageBackgroundDraft"
+                  @update:model-value="onPageBackgroundChange"
+                />
+                <button
+                  v-if="pageBackgroundDraft"
+                  type="button"
+                  class="pe3__link-btn"
+                  data-test="page-settings-background-clear"
+                  @click="onPageBackgroundClear"
+                >{{ pe('pageSettings.clear') }}</button>
+              </div>
+            </div>
+            <div class="pe3__field">
+              <label :title="pe('pageSettings.navigationHint')">{{ pe('pageSettings.navigationLabel') }}</label>
+              <el-select v-model="navigationStyleDraft" data-test="page-settings-navigation-style" @change="onNavigationChange">
+                <el-option value="" :label="pe('pageSettings.navigationDefault')" />
+                <el-option value="custom" :label="pe('pageSettings.navigationCustom')" />
+              </el-select>
+            </div>
+            <template v-if="navigationStyleDraft === 'custom'">
+              <div class="pe3__field">
+                <label>{{ pe('pageSettings.navigationTitleLabel') }}</label>
+                <el-input
+                  v-model="navigationTitleDraft"
+                  data-test="page-settings-navigation-title"
+                  :placeholder="pe('pageSettings.navigationTitlePlaceholder')"
+                  @change="onNavigationChange"
+                />
+              </div>
+              <div class="pe3__field">
+                <label>{{ pe('pageSettings.navigationBgLabel') }}</label>
+                <ColorPicker :model-value="navigationBgDraft" @update:model-value="onNavigationBgChange" />
+              </div>
+              <div class="pe3__field">
+                <label :title="pe('pageSettings.navigationTextHint')">{{ pe('pageSettings.navigationTextLabel') }}</label>
+                <el-select v-model="navigationTextDraft" data-test="page-settings-navigation-text" @change="onNavigationChange">
+                  <el-option value="" :label="pe('pageSettings.navigationTextAuto')" />
+                  <el-option value="#000000" :label="pe('pageSettings.navigationTextBlack')" />
+                  <el-option value="#ffffff" :label="pe('pageSettings.navigationTextWhite')" />
+                </el-select>
+              </div>
+            </template>
+            <div class="pe3__field">
+              <label :title="pe('pageSettings.shareHint')">{{ pe('pageSettings.shareLabel') }}</label>
+              <el-input
+                v-model="shareTitleDraft"
+                data-test="page-settings-share-title"
+                :placeholder="pe('pageSettings.shareTitlePlaceholder')"
+                @change="onShareChange"
+              />
+            </div>
+            <div class="pe3__field">
+              <label>{{ pe('pageSettings.shareDescLabel') }}</label>
+              <el-input
+                v-model="shareDescDraft"
+                data-test="page-settings-share-desc"
+                :placeholder="pe('pageSettings.shareDescPlaceholder')"
+                @change="onShareChange"
+              />
+            </div>
+            <div class="pe3__field">
+              <label :title="pe('pageSettings.shareImageHint')">{{ pe('pageSettings.shareImageLabel') }}</label>
+              <el-input
+                v-model="shareImageDraft"
+                data-test="page-settings-share-image"
+                :placeholder="pe('pageSettings.shareImagePlaceholder')"
+                @change="onShareChange"
+              />
+            </div>
+
+            <p class="pe3__hint" data-test="page-settings-template">
+              {{ pe('pageSettings.templateLabel') }}：{{ pageTemplateNameOf() || pe('pageSettings.templateNone') }}
+            </p>
+          </template>
         </section>
 
         <!-- 属性 + 校验 -->
@@ -648,10 +860,71 @@
               <el-input disabled :model-value="''" />
             </div>
 
+            <!-- 多选批量样式：选中 >1 项时，把同一样式键值一次写入所有 manifest 允许的节点。
+                 键候选是各组件白名单的并集（按支持数降序，完全不支持的不入列）；
+                 核心层单次提交 ⇒ 一步撤销整体回退。 -->
+            <template v-if="selectionGeometry.count > 1">
+              <h4>{{ pe('batchStyle.title') }}</h4>
+              <p class="pe3__hint">{{ pe('batchStyle.hint', { n: selectionGeometry.count }) }}</p>
+              <div class="pe3__field">
+                <label>{{ pe('batchStyle.keyLabel') }}</label>
+                <el-select v-model="batchStyleKey" data-test="batch-style-key" :placeholder="pe('batchStyle.selectKey')">
+                  <el-option
+                    v-for="option in batchStyleKeyOptions"
+                    :key="option.key"
+                    :value="option.key"
+                    :label="`${option.key}（${option.support}/${option.total}）`"
+                  />
+                </el-select>
+              </div>
+              <div class="pe3__field" :data-style-kind="batchStyleSpec?.kind">
+                <label :title="styleLabelOf(batchStyleKey, batchStyleSpec?.label ?? batchStyleKey)">{{ batchStyleKey }}</label>
+                <ColorPicker
+                  v-if="batchStyleSpec?.kind === 'color'"
+                  data-test="batch-style-color"
+                  :model-value="batchColorValue"
+                  @update:model-value="(value: string) => { batchColorValue = value }"
+                />
+                <el-input-number
+                  v-else-if="batchStyleSpec?.kind === 'number'"
+                  data-test="batch-style-number"
+                  :model-value="batchNumberValue"
+                  :min="batchStyleSpec?.minimum"
+                  :max="batchStyleSpec?.maximum"
+                  :step="batchStyleSpec?.step ?? 1"
+                  @update:model-value="(value: number | null | undefined) => { batchNumberValue = value ?? undefined }"
+                />
+                <el-select
+                  v-else-if="batchStyleSpec?.kind === 'enum'"
+                  data-test="batch-style-enum"
+                  :model-value="batchEnumValue"
+                  @update:model-value="(value: string) => { batchEnumValue = value }"
+                >
+                  <el-option v-for="opt in batchStyleSpec?.enumValues ?? []" :key="opt" :value="opt" :label="opt" />
+                </el-select>
+                <SizeInput
+                  v-else-if="batchStyleSpec?.kind === 'length'"
+                  kind="spacing"
+                  data-test="batch-style-length"
+                  :model-value="batchLengthValue"
+                  @update:model-value="(value) => { batchLengthValue = typeof value === 'object' && value !== null ? value : (typeof value === 'number' ? { value: value } : undefined) }"
+                />
+                <el-input
+                  v-else
+                  data-test="batch-style-text"
+                  :model-value="batchTextValue"
+                  @update:model-value="(value: string) => { batchTextValue = value }"
+                />
+              </div>
+              <div class="pe3__field">
+                <el-button data-test="batch-style-apply" @click="applyBatchStyle">{{ pe('batchStyle.apply') }}</el-button>
+              </div>
+            </template>
+
             <h4>{{ pe('props.visibleWhenTitle') }}</h4>
-            <p class="pe3__hint">{{ pe('props.visibleWhenHint') }}</p>
+            <p class="pe3__hint">{{ selectedNodeTransactionCritical ? pe('props.visibleWhenBlockedHint') : pe('props.visibleWhenHint') }}</p>
             <div v-if="!selectedNodeVisibleWhen && !visibleWhenEditing" class="pe3__field">
-              <el-button data-test="visible-when-add" @click="startVisibleWhenEdit">{{ pe('props.visibleWhenAdd') }}</el-button>
+              <el-button v-if="!selectedNodeTransactionCritical" data-test="visible-when-add" @click="startVisibleWhenEdit">{{ pe('props.visibleWhenAdd') }}</el-button>
             </div>
             <template v-else>
               <div class="pe3__field">
@@ -920,12 +1193,16 @@ import { HomeFilled, Calendar, ShoppingBag, MagicStick, List, Document, User } f
 import { LOWCODE_TEMPLATES } from '../../../../../../packages/api-contract/src/lowcode/templates'
 import { LOWCODE_PAGE_ROUTES, findPageRoute } from '../../../../../../packages/api-contract/src/lowcode/route-registry'
 import { resolveComponent } from '../../../../../../packages/api-contract/src/lowcode/component-registry'
+import { LOWCODE_STYLE_FIELDS, styleFieldSpec } from '../../../../../../packages/api-contract/src/lowcode/style-spec'
 import { LOWCODE_ACTION_TYPES, resolveActionType } from '../../../../../../packages/api-contract/src/lowcode/action-registry'
 import { LOWCODE_DATA_SOURCES, findDataSource } from '../../../../../../packages/api-contract/src/lowcode/data-source-registry'
+import { LOWCODE_THEME_DEFINITIONS, LOWCODE_THEME_TOKEN_NAMES, findThemeDefinition } from '../../../../../../packages/api-contract/src/lowcode/theme-registry'
 import { componentPanelGroups, lockedStyleDescriptors, propFieldDescriptors, searchPanelItems, styleFieldDescriptors, recordRecentComponent, toggleFavoriteComponent, customPanelGroup, RECENT_COMPONENT_LIMIT } from './panel'
+import { buildContextMenu, contextMenuPosition } from './context-menu'
+import type { ContextMenuActionId, ContextMenuItem } from './context-menu'
 import type { ComponentPanelGroup, PropFieldDescriptor, PropFieldDescResolver } from './panel'
 import { useLowcodeDocument } from './composables/useLowcodeDocument'
-import type { HistoryStepLabel } from './composables/useLowcodeDocument'
+import type { HistoryStepLabel, LowcodePageSettingResult, LowcodePageTarget } from './composables/useLowcodeDocument'
 import FallbackCanvas from './FallbackCanvas.vue'
 import ColorPicker from './ColorPicker.vue'
 import SizeInput from './SizeInput.vue'
@@ -993,6 +1270,32 @@ function templateNameOf(tpl: { templateKey: string; displayName: string }): stri
 function templateDescOf(tpl: { templateKey: string; description: string }): string {
   return registryLabel(`templateDescs.${tpl.templateKey}`, tpl.description)
 }
+/** 页面主题显示名（页面设置面板下拉）。 */
+function themeNameOf(themeRef: string, fallback: string): string {
+  return registryLabel(`themeNames.${themeRef}`, fallback)
+}
+/** 页面主题下拉候选：契约注册表派生，编辑器与端侧共用同一张表。 */
+const themeOptions = LOWCODE_THEME_DEFINITIONS
+/**
+ * 当前生效主题的定义（未选 themeRef 时为 undefined）。
+ *
+ * 面板用它的 tokens 出色板：下拉里只有名字时，运营要凭记忆判断"深海蓝到底多深"；
+ * 色板把 background/text/primary 直接摊开，选择成本从"试错"变成"看"。
+ */
+const activeTheme = computed(() => findThemeDefinition(page.value?.themeRef))
+/** 色板按契约 token 名顺序展示（与端侧解析同一组键，不多不少）。 */
+const themeSwatches = computed(() => {
+  const theme = activeTheme.value
+  if (!theme) return []
+  return LOWCODE_THEME_TOKEN_NAMES
+    .filter((token) => theme.tokens[token])
+    .map((token) => ({ token, value: theme.tokens[token] }))
+})
+/** 投放端候选；值域与 schema.target 的 enum 一致。 */
+const targetOptions = [
+  { value: 'h5' as const, label: 'pageSettings.targetH5' },
+  { value: 'mini-program' as const, label: 'pageSettings.targetMiniProgram' },
+]
 /** 样式字段标签（样式面板 label 的悬浮提示）。 */
 function styleLabelOf(styleKey: string, fallback: string): string {
   return registryLabel(`styleLabels.${styleKey}`, fallback)
@@ -1133,14 +1436,30 @@ const customPanelGroups = computed<ComponentPanelGroup[]>(() => {
 const editor = useLowcodeDocument()
 const {
   page, dirty, selectedRegionId, selectedNodeId, selectedNode,
+  selectedNodeIds, selectionGeometry,
   nodeSummaries, locateNode, validationReport: report, byteSize, canUndo, canRedo,
   undo, redo, moveNodeTo, markSaved, updateNodeStyle, pasteNode,
+  clearSelection, selectAll, alignSelected, distributeSelected, nudgeSelected, removeSelected, duplicateSelected,
+  siblingBounds, nodeParentInfo,
   pageActions, bindNodeEvent, unbindNodeEvent, upsertAction, removeAction,
   pageDataBindings, dataBindableNodes, upsertDataBinding, removeDataBinding,
+  pageSettings, updatePageTheme, updatePageTarget,
 } = editor
 
 const pageKeyDraft = ref('')
 const titleDraft = ref('')
+const themeDraft = ref('')
+const routeH5Draft = ref('')
+const routeMiniDraft = ref('')
+/** 页面级外观草稿：背景色 / 导航栏 / 分享卡片（与 pageMeta 的三项新增字段一一对应）。 */
+const pageBackgroundDraft = ref('')
+const navigationStyleDraft = ref('')
+const navigationTitleDraft = ref('')
+const navigationBgDraft = ref('')
+const navigationTextDraft = ref('')
+const shareTitleDraft = ref('')
+const shareDescDraft = ref('')
+const shareImageDraft = ref('')
 const saving = ref(false)
 const loadingExisting = ref(false)
 const serverPageId = ref<string | null>(null)
@@ -1185,6 +1504,19 @@ function resetZoom(): void {
   canvasZoom.value = 1
 }
 
+// ---------- 设备视口：画布按目标机型宽度出框（高度仍由内容撑开） ----------
+/** 预设只锁宽度族（桌面/平板/手机的典型 CSS 宽度）；标签文案在语言包 canvas.device*。 */
+const DEVICE_PRESETS = [
+  { key: 'desktop', labelKey: 'canvas.deviceDesktop', width: 1280 },
+  { key: 'tablet', labelKey: 'canvas.deviceTablet', width: 768 },
+  { key: 'mobile', labelKey: 'canvas.deviceMobile', width: 390 },
+] as const
+const deviceKey = ref<string>(DEVICE_PRESETS[0].key)
+const canvasFrameStyle = computed<Record<string, string>>(() => {
+  const preset = DEVICE_PRESETS.find((d) => d.key === deviceKey.value) ?? DEVICE_PRESETS[0]
+  return { width: `${preset.width}px`, maxWidth: '100%' }
+})
+
 // ---------- 快捷键帮助浮层 / 编辑历史面板 ----------
 const helpOpen = ref(false)
 const historyOpen = ref(false)
@@ -1196,6 +1528,9 @@ const shortcutRows = computed<Array<{ keys: string; label: string }>>(() => [
   { keys: 'Ctrl/Cmd + C', label: pe('shortcuts.copy') },
   { keys: 'Ctrl/Cmd + V', label: pe('shortcuts.paste') },
   { keys: 'Delete / Backspace', label: pe('shortcuts.delete') },
+  { keys: 'Ctrl/Cmd + A', label: pe('shortcuts.selectAll') },
+  { keys: 'Ctrl/Cmd + ↑/↓/←/→', label: `${pe('shortcuts.nudge')}（Shift ${pe('shortcuts.nudgeFast')}）` },
+  { keys: 'Shift/Ctrl + 点击', label: pe('shortcuts.multiSelect') },
   { keys: 'Esc', label: pe('shortcuts.deselect') },
   { keys: '↑ / ↓', label: `${pe('shortcuts.moveUp')} / ${pe('shortcuts.moveDown')}` },
   { keys: 'Alt + ↑ / ↓', label: `${pe('shortcuts.moveTop')} / ${pe('shortcuts.moveBottom')}` },
@@ -1413,20 +1748,25 @@ function onKeyDown(event: KeyboardEvent): void {
     if (page.value && !saving.value) void saveDraft()
     return
   }
+  if (mod && event.key.toLowerCase() === 'a') {
+    // Ctrl/Cmd+A：全选（与行业编辑器一致；对齐/分布类操作在多选同父容器时才可用）
+    if (typing) return
+    event.preventDefault()
+    selectAll()
+    return
+  }
   if (mod && event.key.toLowerCase() === 'd') {
     if (typing) return
     event.preventDefault()
-    if (selectedNodeId.value) duplicate(selectedNodeId.value)
+    if (selectedNodeIds.value.length > 1) duplicateSelected()
+    else if (selectedNodeId.value) duplicate(selectedNodeId.value)
     return
   }
   // Ctrl/Cmd+C：复制选中节点到内部剪贴板（与 Ctrl+V 成对；此前只有粘贴没有复制）
   if (mod && event.key.toLowerCase() === 'c') {
     if (typing) return
     event.preventDefault()
-    if (selectedNodeId.value) {
-      const result = editor.copyNode(selectedNodeId.value)
-      if (result.ok) ElMessage.success(coreMsg(result))
-    }
+    copySelectionToClipboard()
     return
   }
   // Ctrl/Cmd+V：内部剪贴板粘贴。粘贴到选中节点之后（同父级），无选中则追加到选中区域末尾；
@@ -1437,14 +1777,25 @@ function onKeyDown(event: KeyboardEvent): void {
     pasteAtAnchor(selectedNodeId.value, selectedRegionId.value)
     return
   }
+  // Ctrl/Cmd+方向键：微移绝对定位节点坐标（Figma 式 nudge）；Shift 加速。多选整体偏移。
+  if (mod && (event.key === 'ArrowUp' || event.key === 'ArrowDown' || event.key === 'ArrowLeft' || event.key === 'ArrowRight') && !typing) {
+    event.preventDefault()
+    const step = event.shiftKey ? 8 : 1
+    const dx = event.key === 'ArrowRight' ? step : event.key === 'ArrowLeft' ? -step : 0
+    const dy = event.key === 'ArrowDown' ? step : event.key === 'ArrowUp' ? -step : 0
+    nudgeSelected(dx, dy)
+    return
+  }
   if ((event.key === 'Delete' || event.key === 'Backspace') && !typing && selectedNodeId.value) {
     event.preventDefault()
-    remove(selectedNodeId.value)
+    if (selectedNodeIds.value.length > 1) removeSelected()
+    else remove(selectedNodeId.value)
     return
   }
   // Esc：取消选中（输入框中交给控件自己处理，不抢）
   if (event.key === 'Escape' && !typing) {
-    selectedNodeId.value = null
+    closeContextMenu()
+    clearSelection()
     return
   }
   // ↑/↓ 移动选中节点一位；Alt+↑↓ 移到首/末（↑/= 缩放交给 ? 帮助里声明的组合）
@@ -1530,6 +1881,20 @@ function styleSwatch(colorKey: string): string {
 function syncMetaDrafts(): void {
   pageKeyDraft.value = page.value?.pageKey ?? ''
   titleDraft.value = page.value?.pageMeta.title ?? ''
+  themeDraft.value = page.value?.themeRef ?? ''
+  routeH5Draft.value = page.value?.pageMeta.route?.h5 ?? ''
+  routeMiniDraft.value = page.value?.pageMeta.route?.miniProgram ?? ''
+  const meta = page.value?.pageMeta
+  pageBackgroundDraft.value = meta?.pageBackground ?? ''
+  // navigation 缺省 → 下拉停在"默认导航栏"（空串），而不是 'default'：
+  // schema 里"没配"和"配成 default"是两种文档，混用会让清除操作写出一条多余字段。
+  navigationStyleDraft.value = meta?.navigation?.style ?? ''
+  navigationTitleDraft.value = meta?.navigation?.title ?? ''
+  navigationBgDraft.value = meta?.navigation?.backgroundColor ?? ''
+  navigationTextDraft.value = meta?.navigation?.textColor ?? ''
+  shareTitleDraft.value = meta?.share?.title ?? ''
+  shareDescDraft.value = meta?.share?.description ?? ''
+  shareImageDraft.value = meta?.share?.imageAssetId ?? ''
 }
 
 // ---------- 草稿 JSON 导入/导出：跨环境迁移与手工备份（载入走 loadFromJson 的 Schema 校验门禁） ----------
@@ -1611,13 +1976,243 @@ function onPageKeyChange(): void {
 function onTitleChange(): void {
   editor.updatePageMeta({ title: titleDraft.value })
 }
+/** 页面级设置的统一反馈：成功即提示，失败按原因告警（含"至少一个投放端"等约束）。 */
+function notifyPageSetting(result: LowcodePageSettingResult): void {
+  if (result.ok) ElMessage.success(coreMsg(result))
+  else ElMessage.warning(coreMsg(result))
+}
+function onThemeChange(): void {
+  notifyPageSetting(updatePageTheme(themeDraft.value || undefined))
+}
+function onTargetToggle(value: LowcodePageTarget, checked: boolean | string | number): void {
+  const current = pageSettings.value?.target ?? []
+  const next = checked ? [...current, value] : current.filter((t) => t !== value)
+  notifyPageSetting(updatePageTarget(next))
+}
+function onRouteH5Change(): void {
+  editor.updatePageMeta({ routeH5: routeH5Draft.value })
+}
+function onRouteMiniChange(): void {
+  editor.updatePageMeta({ routeMiniProgram: routeMiniDraft.value })
+}
+
+// ---------- 页面级外观：背景色 / 导航栏 / 分享卡片 ----------
+/** ColorPicker 输出的颜色即 #RRGGBB；守卫保留给手输与未来控件变化，非法值不写进 schema。 */
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/
+
+function onPageBackgroundChange(value: string): void {
+  pageBackgroundDraft.value = value
+  if (!HEX_COLOR_RE.test(value)) return
+  editor.updatePageMeta({ pageBackground: value })
+}
+
+/** 清除背景 = 回落到 themeRef 的主题背景（写 null，不是空串——空串过不了契约形状校验）。 */
+function onPageBackgroundClear(): void {
+  pageBackgroundDraft.value = ''
+  editor.updatePageMeta({ pageBackground: null })
+}
+
+/**
+ * 导航栏写入。
+ *
+ * 选「默认导航栏」时整块删除 navigation，而不是写 `{style:'default'}`：后者会让文档多出
+ * 一个语义上等于"没配置"的字段，后续再想判断"运营是否自定义过"就得比对默认值。
+ */
+function onNavigationChange(): void {
+  if (navigationStyleDraft.value !== 'custom') {
+    editor.updatePageMeta({ navigation: null })
+    return
+  }
+  const title = navigationTitleDraft.value.trim()
+  const background = navigationBgDraft.value
+  const textColor = navigationTextDraft.value
+  editor.updatePageMeta({
+    navigation: {
+      style: 'custom',
+      ...(title ? { title } : {}),
+      ...(HEX_COLOR_RE.test(background) ? { backgroundColor: background } : {}),
+      ...(textColor === '#000000' || textColor === '#ffffff' ? { textColor } : {}),
+    },
+  })
+}
+
+function onNavigationBgChange(value: string): void {
+  navigationBgDraft.value = value
+  onNavigationChange()
+}
+
+/**
+ * 分享卡片写入。
+ *
+ * share.title 在契约里必填：标题被清空时整块删除 share，而不是写一个缺 title 的对象——
+ * 后者能存进草稿却过不了发布校验，运营会在点发布时才看到一句莫名的"share.title 必填"。
+ */
+function onShareChange(): void {
+  const title = shareTitleDraft.value.trim()
+  if (!title) {
+    editor.updatePageMeta({ share: null })
+    return
+  }
+  const description = shareDescDraft.value.trim()
+  const imageAssetId = shareImageDraft.value.trim()
+  editor.updatePageMeta({
+    share: {
+      title,
+      ...(description ? { description } : {}),
+      ...(imageAssetId ? { imageAssetId } : {}),
+    },
+  })
+}
+/** 当前页面的模板来源显示名；无模板（手工搭建）返回空串，由视图回退提示文案。 */
+function pageTemplateNameOf(): string {
+  const key = pageSettings.value?.templateKey
+  if (!key) return ''
+  const tpl = LOWCODE_TEMPLATES.find((candidate) => candidate.templateKey === key)
+  return tpl ? templateNameOf(tpl) : key
+}
 
 function selectRegion(regionId: string): void {
   selectedRegionId.value = regionId
 }
-function selectNode(regionId: string, nodeId: string): void {
+/**
+ * 选中节点：委托核心 selectNode（维护 selectedNodeId 主选中 + selectedNodeIds 多选集合）。
+ * additive=true 时加选/反选（页面树 Ctrl/Shift 点击、画布多选点选同步）。
+ */
+function selectNode(regionId: string, nodeId: string, additive = false): void {
   selectedRegionId.value = regionId
-  selectedNodeId.value = nodeId
+  editor.selectNode(nodeId, additive)
+}
+
+/** 内部剪贴板是否有内容：决定上下文菜单「粘贴」是否可用（复制成功即置位）。 */
+const hasClipboard = ref(false)
+function copySelectionToClipboard(): void {
+  const id = selectedNodeId.value
+  if (!id) return
+  const result = editor.copyNode(id)
+  if (result.ok) {
+    hasClipboard.value = true
+    ElMessage.success(coreMsg(result))
+  }
+}
+
+// ---------- 右键上下文菜单：画布/页面树行右击 → 派生菜单（buildContextMenu）+ 视口内定位 ----------
+interface ContextMenuState {
+  visible: boolean
+  left: number
+  top: number
+  kind: 'node' | 'region'
+  nodeId: string | null
+  regionId: string | null
+  items: ContextMenuItem[]
+}
+const contextMenu = ref<ContextMenuState | null>(null)
+
+/** 打开上下文菜单：节点右击先纳入选中（非多选区时收敛为单选），再派生全量菜单。 */
+function openContextMenu(event: MouseEvent, opts: { kind: 'node' | 'region'; nodeId: string | null; regionId: string | null }): void {
+  event.preventDefault()
+  let nodeId: string | null = opts.nodeId
+  if (opts.kind === 'node' && nodeId) {
+    // 右击不在选区内的节点：先单选它（选区既有内容则并入多选）
+    if (!selectedNodeIds.value.includes(nodeId)) {
+      selectNode(opts.regionId ?? selectedRegionId.value ?? '', nodeId, selectedNodeIds.value.length > 0)
+    }
+  } else {
+    nodeId = null
+  }
+  const bounds = nodeId ? siblingBounds(nodeId) : { canMoveUp: false, canMoveDown: false }
+  const parentInfo = nodeId ? nodeParentInfo(nodeId) : null
+  const geom = selectionGeometry.value
+  const capabilities = {
+    kind: opts.kind,
+    selectionCount: geom.count,
+    hasClipboard: hasClipboard.value,
+    canMoveUp: bounds.canMoveUp,
+    canMoveDown: bounds.canMoveDown,
+    canSelectParent: parentInfo ? !parentInfo.parentIsRegion : false,
+    canSelectRegion: opts.kind === 'node',
+    canAlignHorizontal: geom.canAlignHorizontal,
+    canAlignVertical: geom.canAlignVertical,
+    canDistribute: geom.canDistribute,
+  }
+  const items = buildContextMenu(capabilities)
+  const measured = { width: 200, height: items.length * 32 + 12 }
+  const anchor = (event.currentTarget as HTMLElement | null)?.getBoundingClientRect()
+  const pos = contextMenuPosition(
+    { x: anchor ? anchor.left + anchor.width / 2 : event.clientX, y: anchor ? anchor.top + 8 : event.clientY },
+    measured,
+    { width: window.innerWidth, height: window.innerHeight },
+  )
+  contextMenu.value = {
+    visible: true, left: pos.left, top: pos.top, kind: opts.kind, nodeId, regionId: opts.regionId, items,
+  }
+}
+function closeContextMenu(): void {
+  if (contextMenu.value) contextMenu.value = { ...contextMenu.value, visible: false }
+}
+
+/** 派发上下文菜单动作：按 id 走既有编辑命令，菜单随即关闭。 */
+function runContextAction(id: ContextMenuActionId): void {
+  const menu = contextMenu.value
+  const nodeId = menu?.nodeId ?? selectedNodeId.value
+  const regionId = menu?.regionId ?? selectedRegionId.value
+  switch (id) {
+    case 'copy':
+      copySelectionToClipboard()
+      break
+    case 'paste':
+      pasteAtAnchor(selectedNodeId.value, selectedRegionId.value)
+      break
+    case 'duplicate':
+      if (selectedNodeIds.value.length > 1) duplicateSelected()
+      else if (nodeId) duplicate(nodeId)
+      break
+    case 'remove':
+      if (selectedNodeIds.value.length > 1) removeSelected()
+      else if (nodeId) remove(nodeId)
+      break
+    case 'move-up':
+      if (nodeId) move(nodeId, -1)
+      break
+    case 'move-down':
+      if (nodeId) move(nodeId, 1)
+      break
+    case 'move-top':
+      if (nodeId) moveToEdge(nodeId, -1)
+      break
+    case 'move-bottom':
+      if (nodeId) moveToEdge(nodeId, 1)
+      break
+    case 'align-left':
+      alignSelected('left')
+      break
+    case 'align-right':
+      alignSelected('right')
+      break
+    case 'align-top':
+      alignSelected('top')
+      break
+    case 'align-bottom':
+      alignSelected('bottom')
+      break
+    case 'distribute-h':
+      distributeSelected('h')
+      break
+    case 'distribute-v':
+      distributeSelected('v')
+      break
+    case 'select-parent': {
+      const info = nodeId ? nodeParentInfo(nodeId) : null
+      if (info && !info.parentIsRegion) {
+        const row = treeRows.value.find((r) => r.id === info.parentId)
+        if (row) selectNode(row.regionId, info.parentId)
+      }
+      break
+    }
+    case 'select-region':
+      if (regionId) selectRegion(regionId)
+      break
+  }
+  closeContextMenu()
 }
 
 // ---------- 校验问题定位：把校验面板里的一条错误跳到画布/树上的出错节点 ----------
@@ -1793,6 +2388,59 @@ const visibleTreeRows = computed<TreeRow[]>(() => {
   return rows
 })
 
+// ---------- 树搜索：忽略折叠，直接在全量行里匹配 ----------
+// 背景：树默认折叠，大页面里找一个节点要逐层点箭头；搜索绕开折叠状态，命中行直接平铺。
+const treeQuery = ref('')
+
+/** 行的可读标签（与树行显示同源，供搜索高亮复用）。 */
+function treeRowLabel(row: TreeRow): string {
+  return `${row.isContainer ? pe('tree.containerLabel') : componentNameOf(row.componentType)} · ${row.id}`
+}
+
+/**
+ * 匹配 id / componentType / 本地化组件名。
+ * 运营记不住 `home-banner` 这种 id，通常记得"按钮""徽章"——所以本地化名必须参与匹配。
+ */
+function matchesTreeQuery(row: TreeRow, query: string): boolean {
+  const needle = query.toLowerCase()
+  return row.id.toLowerCase().includes(needle)
+    || row.componentType.toLowerCase().includes(needle)
+    || componentNameOf(row.componentType).toLowerCase().includes(needle)
+}
+
+const treeRenderRows = computed<TreeRow[]>(() => {
+  const query = treeQuery.value.trim()
+  if (!query) return visibleTreeRows.value
+  return treeRows.value.filter((row) => matchesTreeQuery(row, query))
+})
+
+/** 搜索时只渲染有命中的区域：否则一堆空区域标题会把结果挤出视野。 */
+const visibleRegions = computed(() => {
+  if (!treeQuery.value.trim()) return nodeSummaries.value
+  const hitRegions = new Set(treeRenderRows.value.map((row) => row.regionId))
+  return nodeSummaries.value.filter((region) => hitRegions.has(region.id))
+})
+
+/** 命中片段切分：hit=true 的片段由模板渲染成 <mark>，其余原样输出。 */
+function highlightParts(text: string, query: string): Array<{ text: string; hit: boolean }> {
+  if (!query) return [{ text, hit: false }]
+  const haystack = text.toLowerCase()
+  const needle = query.toLowerCase()
+  const parts: Array<{ text: string; hit: boolean }> = []
+  let cursor = 0
+  while (cursor < text.length) {
+    const at = haystack.indexOf(needle, cursor)
+    if (at < 0) {
+      parts.push({ text: text.slice(cursor), hit: false })
+      break
+    }
+    if (at > cursor) parts.push({ text: text.slice(cursor, at), hit: false })
+    parts.push({ text: text.slice(at, at + needle.length), hit: true })
+    cursor = at + needle.length
+  }
+  return parts
+}
+
 // ---------- 拖拽：树节点移动（move）+ 组件面板拖入插入（insert，落点即插入位置） ----------
 const dragPayload = ref<{ kind: 'move' | 'insert'; value: string } | null>(null)
 const dropHint = ref<{ kind: 'move' | 'insert'; parentId: string; beforeNodeId: string | null } | null>(null)
@@ -1951,6 +2599,19 @@ const selectedNodeVisibleWhen = computed(() => {
     : null
 })
 
+/**
+ * 当前节点是否交易关键组件（报名/购买/登录/订单状态）。
+ * 与契约 TRANSACTION_CRITICAL_COMPONENT_TYPES / 服务端 LowcodeSchemaPrecheck 逐字同步：
+ * 这些入口禁止条件隐藏，面板不提供"添加显示条件"，避免给出注定发布失败的操作。
+ */
+const TRANSACTION_CRITICAL_TYPES: readonly string[] = [
+  'signup-entry', 'product-purchase-entry', 'login-gate', 'native-order-status',
+]
+const selectedNodeTransactionCritical = computed(() => {
+  const node = selectedNode.value
+  return !!node && TRANSACTION_CRITICAL_TYPES.includes(String((node as { componentType?: unknown }).componentType ?? ''))
+})
+
 watch([selectedNodeId, selectedNodeVisibleWhen], () => {
   // 选中节点变化或文档条件落定：退出编辑态、清草稿与错误
   visibleWhenEditing.value = false
@@ -2010,6 +2671,88 @@ const lockedStyleFields = computed(() => {
   const manifest = selectedManifest.value
   return manifest ? lockedStyleDescriptors(manifest) : []
 })
+
+// ---------- 多选批量样式：键候选 = 各选中组件 styleSchema 白名单的并集，按支持数排序 ----------
+/**
+ * 为什么按"支持数"降序：能被全部选中项接受的键排最前（一次写入即 100% 生效），
+ * 只被个别组件支持的键靠后；完全不支持的键不进候选——核心层本来就会整组拒绝，
+ * 列出来只会诱导无效操作（与单选面板"协议内不开放的键显示为禁用行"是两种场景：
+ * 那边只有一个组件、候选是该组件的子集；这边候选是并集，禁用行没有意义）。
+ */
+const batchStyleKeyOptions = computed(() => {
+  const support = new Map<string, number>()
+  let total = 0
+  for (const id of selectedNodeIds.value) {
+    const located = editor.locateNode(id)
+    if (!located) continue
+    const resolution = resolveComponent(String(located.node.componentType), located.node.componentVersion)
+    if (resolution.status !== 'ok') continue
+    total += 1
+    for (const key of Object.keys(resolution.manifest.styleSchema.properties ?? {})) {
+      support.set(key, (support.get(key) ?? 0) + 1)
+    }
+  }
+  if (total === 0) return []
+  return LOWCODE_STYLE_FIELDS
+    .map((spec, index) => ({ ...spec, index, support: support.get(spec.key) ?? 0, total }))
+    .filter((option) => option.support > 0)
+    .sort((a, b) => b.support - a.support || a.index - b.index)
+})
+
+const batchStyleKey = ref('color')
+const batchStyleSpec = computed(() => styleFieldSpec(batchStyleKey.value))
+// 值按 kind 分格保存：切换样式项再切回不丢已填内容（各控件形状互不兼容，共用一个变量会互相踩）
+const batchColorValue = ref('')
+const batchNumberValue = ref<number | undefined>(undefined)
+const batchEnumValue = ref('')
+const batchLengthValue = ref<{ value?: number, unit?: string } | undefined>(undefined)
+const batchTextValue = ref('')
+
+function batchStyleValueOf(): unknown {
+  const spec = batchStyleSpec.value
+  if (!spec) return undefined
+  switch (spec.kind) {
+    case 'color': return batchColorValue.value || undefined
+    case 'number': return batchNumberValue.value ?? undefined
+    case 'enum': return batchEnumValue.value || undefined
+    case 'length': return batchLengthValue.value
+    default: return batchTextValue.value.trim() || undefined
+  }
+}
+
+/**
+ * 选区变化后原键可能不再被任何选中项支持（候选随之收缩）：
+ * 回落到首个仍可用的键，而不是把下拉停在空值上——否则用户点了应用才吃一个拒绝提示。
+ * 候选为空（选中项全都解析不到 manifest）时不动，让核心层给出真实失败原因。
+ */
+watch(batchStyleKeyOptions, (options) => {
+  if (options.length === 0) return
+  if (!options.some((option) => option.key === batchStyleKey.value)) {
+    batchStyleKey.value = options[0]!.key
+  }
+})
+
+/**
+ * 批量套用：核心层一次提交整体撤销；这里只做"值没填"的前置提示与结果播报。
+ * 部分组件不支持该键时核心层会跳过并如实计数——播报带上写入/跳过数，不粉饰成全部成功。
+ */
+function applyBatchStyle(): void {
+  const value = batchStyleValueOf()
+  if (value === undefined) {
+    ElMessage.warning(pe('batchStyle.valueRequired'))
+    return
+  }
+  const result = editor.applyStyleToSelection(batchStyleKey.value, value)
+  if (!result.ok) {
+    ElMessage.warning(coreMsg(result))
+    return
+  }
+  ElMessage.success(pe('messages.batchStyleApplied', {
+    key: batchStyleKey.value,
+    applied: result.applied,
+    skipped: result.skipped,
+  }))
+}
 
 function colorSwatchOf(colorKey: string): string {
   return styleSwatch(colorKey)
@@ -3168,7 +3911,16 @@ onBeforeUnmount(() => {
 .pe3__left .pe3__tree { max-height: 52vh; overflow: auto; }
 /* 属性/校验/动作/绑定右侧栏：固定可视高度独立滚动，切换组件时从顶部（面包屑+基础属性）开始 */
 .pe3__props { max-height: 80vh; overflow: auto; }
-.pe3__tree, .pe3__panel, .pe3__canvas, .pe3__props { border: 1px solid #ebeef5; border-radius: 8px; padding: 12px; background: #fff; }
+.pe3__tree, .pe3__panel, .pe3__canvas, .pe3__props, .pe3__page-settings { border: 1px solid #ebeef5; border-radius: 8px; padding: 12px; background: #fff; }
+/* 页面设置：标题/主题/投放端/路由，纵向紧凑排布 */
+.pe3__page-settings { display: flex; flex-direction: column; gap: 8px; }
+.pe3__page-settings h3 { margin: 0; font-size: 14px; }
+.pe3__target-group { display: flex; gap: 14px; flex-wrap: wrap; }
+.pe3__theme-swatch { display: flex; gap: 4px; margin-top: 6px; }
+.pe3__theme-dot { width: 18px; height: 18px; border-radius: 4px; border: 1px solid #ebeef5; }
+.pe3__inline { display: flex; align-items: center; gap: 8px; }
+.pe3__link-btn { border: none; background: none; padding: 0; color: #1677ff; font-size: 12px; cursor: pointer; }
+.pe3__link-btn:hover { text-decoration: underline; }
 .pe3__canvas { display: flex; flex-direction: column; gap: 6px; align-items: center; }
 .pe3__canvas-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
 .pe3__canvas-head h3 { margin: 0; }
@@ -3219,6 +3971,18 @@ onBeforeUnmount(() => {
 .is-selected { outline: 2px solid #1677ff; }
 /* 树内选中：左侧蓝色竖条 + 浅蓝底，替代笼统 outline，定位更醒目 */
 .pe3__region-row.is-selected, .pe3__node-row.is-selected { outline: none; background: #e8f1ff; box-shadow: inset 3px 0 0 #1677ff; }
+
+/* 多选计数（工具条）：徽标样式，跟随选区实时更新 */
+.pe3__selection-count { display: inline-flex; align-items: center; margin-left: 6px; padding: 1px 8px; border-radius: 10px; background: #eef2ff; color: #4f46e5; font-size: 12px; font-weight: 600; }
+/* 右键上下文菜单：固定定位浮层 + 背景遮罩；分组分隔线按 deriveContextMenu 的 dividerBefore 渲染 */
+.pe3__ctx-backdrop { position: fixed; inset: 0; z-index: 60; background: transparent; }
+.pe3__ctx { position: fixed; z-index: 61; min-width: 200px; padding: 6px 0; border: 1px solid #e4e7ed; border-radius: 8px; background: #fff; box-shadow: 0 10px 30px rgba(15, 23, 42, 0.16); font-size: 13px; }
+.pe3__ctx-item { display: block; width: 100%; padding: 7px 16px; border: none; background: transparent; color: #1d2433; text-align: left; cursor: pointer; }
+.pe3__ctx-item:hover:not(:disabled) { background: #f2f6ff; color: #1677ff; }
+.pe3__ctx-item:disabled { color: #c0c4cc; cursor: not-allowed; }
+.pe3__ctx-item.is-danger { color: #f56c6c; }
+.pe3__ctx-item.is-danger:hover:not(:disabled) { background: #fef0f0; color: #f56c6c; }
+.pe3__ctx-item.is-divided { border-top: 1px solid #f0f2f5; margin-top: 4px; padding-top: 9px; }
 .pe3__node-row[draggable='true'] { cursor: grab; }
 .pe3__node-row.is-drop-before { box-shadow: inset 0 2px 0 #1677ff; }
 .pe3__region-row.is-drop-append { box-shadow: inset 0 -2px 0 #1677ff; }
@@ -3227,6 +3991,9 @@ onBeforeUnmount(() => {
 /* 节点行：标签区（折叠箭头 + 名称）与操作按钮两端对齐 */
 .pe3__node-label { display: inline-flex; align-items: center; gap: 4px; min-width: 0; flex: 1; }
 .pe3__node-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pe3__tree-search { display: flex; align-items: center; gap: 8px; }
+.pe3__tree-search-count { flex: none; color: #909399; font-size: 12px; white-space: nowrap; }
+.pe3__hit { background: #fff3c4; color: inherit; padding: 0; border-radius: 2px; }
 .pe3__tree-toggle { width: 14px; height: 14px; flex: none; padding: 0; border: none; background: transparent; color: #909399; cursor: pointer; font-size: 10px; line-height: 14px; text-align: center; }
 .pe3__tree-toggle:hover { color: #1677ff; }
 .pe3__tree-toggle--spacer { cursor: default; }
@@ -3239,6 +4006,10 @@ onBeforeUnmount(() => {
 .pe3 .el-button.is-disabled { color: #a8abb2; background-color: #ffffff; border-color: #ebeef5; }
 .pe3__component-item:hover { border-color: #1677ff; }
 .pe3__component-item em { font-style: normal; color: #e6a23c; }
+/* 收藏星标：默认空心灰、悬停金色、已收藏实心金 */
+.pe3__component-star { margin-left: 4px; color: #c0c4cc; font-size: 12px; line-height: 1; }
+.pe3__component-star:hover { color: #e6a23c; }
+.pe3__component-star.is-fav { color: #e6a23c; }
 .pe3__field { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0; font-size: 13px; }
 .pe3__field label { width: 130px; color: #606266; }
 .pe3__field em { font-style: normal; color: #f56c6c; margin-left: 4px; }

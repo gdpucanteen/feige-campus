@@ -512,7 +512,7 @@ export function resolveV2BaseUrl(env: Record<string, string | undefined>): strin
   return env.VITE_V2_API_BASE ?? ''
 }
 
-function currentV2BaseUrl(): string {
+export function currentV2BaseUrl(): string {
   // node（vitest）里 import.meta.env 不存在，缺省同源即可
   const env = typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env : undefined
   return resolveV2BaseUrl({ VITE_V2_API_BASE: env?.VITE_V2_API_BASE })

@@ -81,11 +81,13 @@ describe('注册表层 B 描述文本 ↔ i18n 键一致性', () => {
   const expected = collectExpected()
 
   it('分母自检：注册表里确实存在待本地化的描述文本（遍历失效即红）', () => {
-    // 2026-10-13 实跑基数：组件属性说明 22、条目子属性说明 6、动作字段说明 7
-    expect(expected.size).toBe(35)
+    // 2026-10-17 实跑基数：组件属性说明 164、条目子属性说明 17、动作字段说明 7（合计 188）。
+    // 2026-10-15 曾是 159 / 17 / 7（合计 183）：form-input +3（borderColor/borderWidth/textAlign）、
+    // form-button +2（borderColor/borderWidth）后同步上调。
+    expect(expected.size).toBe(188)
     const byPrefix = (prefix: string) => [...expected.keys()].filter((k) => k.startsWith(prefix)).length
-    expect(byPrefix('propFieldDescs.')).toBe(22)
-    expect(byPrefix('propItemDescs.')).toBe(6)
+    expect(byPrefix('propFieldDescs.')).toBe(164)
+    expect(byPrefix('propItemDescs.')).toBe(17)
     expect(byPrefix('actionFieldDescs.')).toBe(7)
   })
 

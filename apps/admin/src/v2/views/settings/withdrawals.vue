@@ -108,7 +108,6 @@ import {
 import { V2ApiError } from '../../api/client'
 import {
   WITHDRAWAL_STATE_DOMAIN,
-  WITHDRAWAL_STATE_KEY,
   withdrawalStateText,
   formatMoneyMinor,
   formatRfc3339,

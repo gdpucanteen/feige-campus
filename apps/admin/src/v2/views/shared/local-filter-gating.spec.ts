@@ -36,7 +36,7 @@ const PAGE_GAPS: ReadonlyArray<{ dir: string; key: string; note: string }> = [
   // 今天只剩 users 一条，而且是"决定长期留着"的那一条（掩码列不许 LIKE）：
   // 页面只有一个 LOCAL_FILTER 开关，但每一枚键都要各自被认领 ——
   // 摘掉任一条登记都必须同时改掉页面的谓词与口径文案。
-  { dir: 'users', key: 'GET /api/v2/admin/users#keyword', note: '不按 keyword' },
+  { dir: 'users', key: 'GET /api/v2/admin/users#keyword', note: '服务端暂不下推' },
 ]
 
 /**
@@ -234,7 +234,8 @@ describe('下拉里的值 = 契约值域（台账 §69）', () => {
 
   /** 每个页面渲染出来的 option 序列（第一项是"全部状态/全部业务"，value 为空串）。 */
   const PARITY: ReadonlyArray<{ dir: string; values: string[] }> = [
-    { dir: 'content-review', values: ['', ...CONTENT_STATE_DOMAIN] },
+    // 内容审核两枚下拉：状态（契约六格）+ 置顶（本地骨架筛：''/pinned/unpinned，待契约补 pinned 参数后下推）
+    { dir: 'content-review', values: ['', ...CONTENT_STATE_DOMAIN, '', 'pinned', 'unpinned'] },
     { dir: 'announcements', values: ['', ...ANNOUNCEMENT_STATE_DOMAIN] },
     { dir: 'page-release', values: ['', ...PAGE_STATE_DOMAIN] },
     { dir: 'activities', values: ['', ...ACTIVITY_STATE_DOMAIN] },
@@ -242,8 +243,9 @@ describe('下拉里的值 = 契约值域（台账 §69）', () => {
     { dir: 'feedback', values: ['', ...FEEDBACK_STATE_DOMAIN] },
     // 订单页有两枚下拉：业务来源 + 状态并集
     { dir: 'orders', values: ['', ...ORDER_BIZ_TYPE_DOMAIN, '', ...ORDER_STATE_DOMAIN] },
-    // 用户页那枚（§70 起走服务端筛选）下拉也照样钉值域：值域对不对与它走不走服务端是两件事
-    { dir: 'users', values: ['', ...VERIFICATION_STATUS_DOMAIN] },
+    // 用户页两枚下拉：认证状态（§70 起走服务端筛选）+ 账号状态（契约 status 三格，本地骨架筛）
+    // 值域对不对与它走不走服务端是两件事，照样钉死渲染出来的 option。
+    { dir: 'users', values: ['', ...VERIFICATION_STATUS_DOMAIN, '', 'ACTIVE', 'DISABLED', 'DELETED'] },
   ]
 
   it.each(PARITY)('$dir：渲染出的 option 与契约枚举逐字相等', async ({ dir, values }) => {
@@ -345,7 +347,8 @@ describe('用户页：认证走服务端筛选、关键字仍走本地', () => {
 
     // 桩件把 ElSelect 渲染成 <select> 且不声明 props，:disabled 若还在就走属性透传落在这个元素上
     const selects = wrapper.findAll('select')
-    expect(selects, '用户页只该有一枚下拉（认证状态）').toHaveLength(1)
+    // 两枚下拉：第一枚认证状态（§70 服务端筛选），第二枚账号状态（2026-10-17 本地骨架筛）。
+    expect(selects, '用户页应有两枚下拉：认证状态 + 账号状态').toHaveLength(2)
     expect(selects[0].attributes('disabled'), '这一格有事实源了还按住 = 页面比服务端旧').toBeUndefined()
     expect(wrapper.text()).not.toContain('两头都没有')
     wrapper.unmount()

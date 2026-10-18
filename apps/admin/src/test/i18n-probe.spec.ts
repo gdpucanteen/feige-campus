@@ -14,7 +14,6 @@ const Probe = defineComponent({
 describe('i18n probe', () => {
   it('组件拿到的 t 是真实译文', () => {
     const w = mount(Probe, createGlobalConfig())
-    console.log('TEXT =', w.text())
     expect(w.text()).toBe('已创建「X」')
   })
 })

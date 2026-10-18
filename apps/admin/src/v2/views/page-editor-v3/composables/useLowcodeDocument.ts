@@ -26,6 +26,7 @@ import {
   type LowcodeSchemaIssue,
 } from '../../../../../../../packages/api-contract/src/lowcode/page-schema-v3'
 import { instantiateTemplate, type LowcodeTemplateInstantiateOptions } from '../../../../../../../packages/api-contract/src/lowcode/templates'
+import { findThemeDefinition } from '../../../../../../../packages/api-contract/src/lowcode/theme-registry'
 import { defaultPropsFor } from '../panel'
 import { multiSelectGeometry } from '../context-menu'
 
@@ -44,10 +45,61 @@ export interface LowcodeValidationReport {
 /** 对齐轴：水平/垂直的四个边 + 两个居中。 */
 export type LowcodeAlignAxis = 'left' | 'right' | 'top' | 'bottom' | 'center-h' | 'center-v'
 
+/** 批量套用样式的操作结果：如实报告写入/跳过计数，视图层不得假装"全部成功"。 */
+export interface LowcodeBatchStyleResult {
+  ok: boolean
+  /** 失败/部分成功时的 i18n 键（相对 `admin.v2.pageEditor`）。 */
+  code?: string
+  message: string
+  params?: Record<string, unknown>
+  /** 实际写入样式的节点数（一次提交、一步可整体撤销）。 */
+  applied: number
+  /** 因组件 manifest 不允许该样式键、或值本就相同而跳过的节点数。 */
+  skipped: number
+}
+
+/** 导航栏配置（与 openapi LowcodePageNavigation 同形；textColor 收窄为小程序 API 接受的两值）。 */
+export interface LowcodePageNavigationPatch {
+  style: 'default' | 'custom'
+  title?: string
+  backgroundColor?: string
+  textColor?: '#000000' | '#ffffff'
+}
+
+/** 分享卡片（与 openapi LowcodePageShare 同形）。 */
+export interface LowcodePageSharePatch {
+  title: string
+  description?: string
+  imageAssetId?: string
+}
+
 export interface LowcodePageMetaPatch {
   title?: string
   routeH5?: string
   routeMiniProgram?: string
+  /**
+   * 页面背景色 #RRGGBB；`null` = 清除（回落到 themeRef 的主题背景）。
+   *
+   * 用 `null` 而不是空串表达"清除"：空串会被写成 `""` 存进 schema，而 `^#[0-9a-fA-F]{6}$`
+   * 不接受空串——发布时才炸，且错误指向 schema 形状而非运营的动作。这里在入口就把意图分开。
+   */
+  pageBackground?: string | null
+  /** 导航栏；`null` = 清除（用平台默认导航栏）。 */
+  navigation?: LowcodePageNavigationPatch | null
+  /** 分享卡片；`null` = 清除（用页面标题兜底）。 */
+  share?: LowcodePageSharePatch | null
+}
+
+/** 页面投放端白名单（与 schema.target 的 enum 一致）。 */
+export const LOWCODE_PAGE_TARGETS = ['h5', 'mini-program'] as const
+export type LowcodePageTarget = (typeof LOWCODE_PAGE_TARGETS)[number]
+
+/** 页面级设置写操作结果：与节点写操作同一口径——`code` 是 i18n 键，`message` 是回退原文。 */
+export interface LowcodePageSettingResult {
+  ok: boolean
+  code?: string
+  message: string
+  params?: Record<string, unknown>
 }
 
 /**
@@ -78,6 +130,8 @@ const STEP_LABEL = {
   setVisibleWhen: { code: 'historySteps.setVisibleWhen', text: '修改显示条件' },
   updatePageMeta: { code: 'historySteps.updatePageMeta', text: '修改页面信息' },
   updatePageKey: { code: 'historySteps.updatePageKey', text: '修改页面标识' },
+  updatePageTheme: { code: 'historySteps.updatePageTheme', text: '修改页面主题' },
+  updatePageTarget: { code: 'historySteps.updatePageTarget', text: '修改投放端' },
   saveAction: { code: 'historySteps.saveAction', text: '保存动作' },
   newAction: { code: 'historySteps.newAction', text: '新建动作' },
   removeAction: { code: 'historySteps.removeAction', text: '删除动作' },
@@ -786,11 +840,19 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
   const VISIBLE_WHEN_OPERATORS: readonly string[] = ['eq', 'ne', 'exists', 'not_exists']
   /** fieldPath 形态与契约 FIELD_PATH pattern 同源（受限字段路径，`.` 分层）。 */
   const VISIBLE_WHEN_FIELD_RE = /^[a-zA-Z0-9_][a-zA-Z0-9_.]{0,63}$/
+  /**
+   * 交易关键组件禁止条件显隐（与契约 TRANSACTION_CRITICAL_COMPONENT_TYPES / 服务端
+   * LowcodeSchemaPrecheck 逐字同步）：报名/购买/登录/订单状态入口一旦被条件隐藏，
+   * 页面"预检通过、线上入口消失"是 fail-open 的静默业务损失，必须始终可见。
+   */
+  const TRANSACTION_CRITICAL_TYPES: readonly string[] = [
+    'signup-entry', 'product-purchase-entry', 'login-gate', 'native-order-status',
+  ]
 
   /**
    * 条件显隐（visibleWhen）编辑：condition=null 清除条件，恢复无条件常显。
-   * 白名单守卫：operator 枚举、eq/ne 必带标量 value、fieldPath 受限形态——
-   * 非法入参直接拒绝（不改文档），与 Schema 校验器的 LowcodeCondition 判定同口径。
+   * 白名单守卫：operator 枚举、eq/ne 必带标量 value、fieldPath 受限形态、
+   * 交易关键组件禁止挂条件——非法入参直接拒绝（不改文档），与 Schema 校验器同口径。
    */
   function updateNodeVisibleWhen(
     nodeId: string,
@@ -798,6 +860,11 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
   ): { ok: boolean; message: string; code?: string; params?: Record<string, unknown> } {
     const located = locateNode(nodeId)
     if (!located) return { ok: false, message: '目标节点不存在', code: 'messages.nodeNotFound' }
+    const componentType = String((located.node as { componentType?: unknown }).componentType ?? '')
+    // condition=null 是"解除显隐"：始终放行，让历史脏文档能被就地修好
+    if (condition !== null && TRANSACTION_CRITICAL_TYPES.includes(componentType)) {
+      return { ok: false, message: `交易关键组件 ${componentType} 禁止条件隐藏（入口必须始终可见）`, code: 'messages.transactionCriticalHidden', params: { type: componentType } }
+    }
     if (condition === null) {
       if (located.node.visibleWhen === undefined || located.node.visibleWhen === null) return { ok: true, message: '条件未变化', code: 'messages.conditionUnchanged' }
       commit((draft) => {
@@ -864,6 +931,81 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
     }, `${nodeId}:style:${key}`, stepLabel('historySteps.updateStyle', `修改样式 ${key}`, { key }))
   }
 
+  /**
+   * 多选批量套用样式：把一个样式键值同时写入所有"manifest 白名单允许该键"的选中节点，
+   * **一次提交整体撤销**（与 updateNodeStyle 单点写的差别只在规模与白名单过滤）。
+   *
+   * 设计取舍：
+   * - 键不在某组件 styleSchema 白名单 = 该组件没有这项样式能力，跳过而非整组失败——
+   *   批量操作不该因个别组件的能力差异全盘报错；但跳过的节点必须**如实计数**
+   *   （skipped = 选中数 - applied，覆盖全部未写入原因：组件不允许 / 解析失败 / 值未变化），
+   *   视图层原样展示，不粉饰成"全部成功"。
+   * - 合并键带上（归一化后的）选区 id 集合：同一选区内连续同键修改（如颜色滑条连拖）
+   *   只占一条撤销记录；换一轮选区则各自独立，保证撤销语义精确。
+   */
+  function applyStyleToSelection(styleKey: string, value: unknown): LowcodeBatchStyleResult {
+    const ids = [...selectedNodeIds.value]
+    if (ids.length === 0) {
+      return { ok: false, code: 'messages.batchStyleNoSelection', message: '请先选中节点再批量设置样式', applied: 0, skipped: 0 }
+    }
+    const key = styleKey.trim()
+    if (!key) {
+      return { ok: false, code: 'messages.batchStyleKeyEmpty', message: '样式键不能为空', applied: 0, skipped: 0 }
+    }
+    const eligible: Array<{ id: string; changed: boolean }> = []
+    for (const id of ids) {
+      const located = locateNode(id)
+      if (!located) continue
+      const resolution = resolveComponent(String(located.node.componentType), located.node.componentVersion)
+      if (resolution.status !== 'ok') continue
+      const properties = resolution.manifest.styleSchema.properties
+      if (!properties || !(key in properties)) continue
+      const current = (located.node.style as Record<string, unknown> | undefined)?.[key]
+      eligible.push({ id, changed: !sameJsonValue(current, value) })
+    }
+    if (eligible.length === 0) {
+      return {
+        ok: false,
+        code: 'messages.batchStyleKeyRejected',
+        message: '所选组件均不允许该样式项',
+        params: { key },
+        applied: 0,
+        skipped: ids.length,
+      }
+    }
+    const patches = eligible.filter((e) => e.changed)
+    if (patches.length === 0) {
+      return {
+        ok: false,
+        code: 'messages.batchStyleUnchanged',
+        message: '样式未变化',
+        params: { key },
+        applied: 0,
+        skipped: ids.length,
+      }
+    }
+    commit((draft) => {
+      for (const patch of patches) {
+        for (const region of draft.regions) {
+          const slot = findNodeSlot(region.nodes, patch.id)
+          if (!slot) continue
+          const style: Record<string, unknown> = { ...(slot.node.style as Record<string, unknown> | undefined) }
+          style[key] = value
+          slot.array[slot.index] = { ...slot.node, style }
+          break
+        }
+      }
+    }, `selection:style:${key}:${[...ids].sort().join(',')}`, stepLabel('historySteps.batchStyle', `批量样式 ${key}`, { key }))
+    return {
+      ok: true,
+      code: 'messages.batchStyleApplied',
+      message: `已批量套用样式 ${key}`,
+      params: { key },
+      applied: patches.length,
+      skipped: ids.length - patches.length,
+    }
+  }
+
   function updatePageMeta(patch: LowcodePageMetaPatch): void {
     commit((draft) => {
       if (patch.title !== undefined) draft.pageMeta.title = patch.title
@@ -871,6 +1013,20 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
         if (!draft.pageMeta.route) draft.pageMeta.route = {}
         if (patch.routeH5 !== undefined) draft.pageMeta.route.h5 = patch.routeH5
         if (patch.routeMiniProgram !== undefined) draft.pageMeta.route.miniProgram = patch.routeMiniProgram
+      }
+      // 页面级外观三项：`null` 走 delete（真正从 schema 移除），不写空对象——
+      // 空对象 `{}` 会占着 navigation 但缺必填 style，发布校验必然失败。
+      if (patch.pageBackground !== undefined) {
+        if (patch.pageBackground === null) delete draft.pageMeta.pageBackground
+        else draft.pageMeta.pageBackground = patch.pageBackground
+      }
+      if (patch.navigation !== undefined) {
+        if (patch.navigation === null) delete draft.pageMeta.navigation
+        else draft.pageMeta.navigation = { ...patch.navigation }
+      }
+      if (patch.share !== undefined) {
+        if (patch.share === null) delete draft.pageMeta.share
+        else draft.pageMeta.share = { ...patch.share }
       }
     }, undefined, STEP_LABEL.updatePageMeta)
   }
@@ -881,6 +1037,67 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
       draft.pageKey = pageKey
     }, undefined, STEP_LABEL.updatePageKey)
   }
+
+  /**
+   * 设置页面主题（root.themeRef）。空串/undefined 表示"不指定主题"（端侧回退默认主题）。
+   *
+   * 只接受**已登记主题**：ref 不在注册表内一律拒绝——否则编辑器可以选出一个端侧解析不出的
+   * 主题，端侧静默回退默认色，失败被掩盖。主题库出处见 api-contract/lowcode/theme-registry。
+   */
+  function updatePageTheme(themeRef: string | undefined): LowcodePageSettingResult {
+    const next = themeRef && themeRef.trim() ? themeRef.trim() : undefined
+    if (next !== undefined && !findThemeDefinition(next)) {
+      return { ok: false, code: 'messages.pageThemeUnregistered', message: '主题未登记', params: { ref: next } }
+    }
+    if ((page.value?.themeRef ?? undefined) === next) {
+      return { ok: false, code: 'messages.pageThemeUnchanged', message: '主题未变化', params: { ref: next ?? '' } }
+    }
+    commit((draft) => {
+      if (next === undefined) delete draft.themeRef
+      else draft.themeRef = next
+    }, undefined, STEP_LABEL.updatePageTheme)
+    return { ok: true, code: 'messages.pageThemeApplied', message: '已设置页面主题', params: { ref: next ?? '' } }
+  }
+
+  /**
+   * 设置页面投放端（root.target）。约束与 schema 一致：至少 1 项、至多 2 项、去重、仅白名单枚举。
+   * 结果按白名单顺序归一化——同一集合无论点选次序都产出同一份 schema，避免无谓脏标记。
+   */
+  function updatePageTarget(targets: readonly string[]): LowcodePageSettingResult {
+    const unique = [...new Set(targets)]
+    const invalid = unique.filter((t) => !LOWCODE_PAGE_TARGETS.includes(t as LowcodePageTarget))
+    if (invalid.length > 0) {
+      return { ok: false, code: 'messages.pageTargetInvalid', message: '投放端取值非法', params: { targets: invalid.join(', ') } }
+    }
+    if (unique.length === 0) {
+      return { ok: false, code: 'messages.pageTargetEmpty', message: '至少选择一个投放端', params: {} }
+    }
+    const next = LOWCODE_PAGE_TARGETS.filter((t) => unique.includes(t)) as LowcodePageTarget[]
+    if (sameJsonValue(page.value?.target ?? [], next)) {
+      return { ok: false, code: 'messages.pageTargetUnchanged', message: '投放端未变化', params: { targets: next.join(', ') } }
+    }
+    commit((draft) => {
+      draft.target = next
+    }, undefined, STEP_LABEL.updatePageTarget)
+    return { ok: true, code: 'messages.pageTargetApplied', message: '已设置投放端', params: { targets: next.join(', ') } }
+  }
+
+  /** 页面级设置视图（标题/主题/投放端/路由/模板来源 + 页面级外观），供面板一次性读取。 */
+  const pageSettings = computed(() => {
+    const doc = page.value
+    if (!doc) return null
+    return {
+      title: doc.pageMeta.title,
+      themeRef: doc.themeRef,
+      target: (doc.target ?? []) as readonly LowcodePageTarget[],
+      routeH5: doc.pageMeta.route?.h5,
+      routeMiniProgram: doc.pageMeta.route?.miniProgram,
+      templateKey: doc.pageMeta.templateKey,
+      pageBackground: doc.pageMeta.pageBackground,
+      navigation: doc.pageMeta.navigation,
+      share: doc.pageMeta.share,
+    }
+  })
 
   // ---------- 事件与动作编排（表单由 action-registry 派生，约束以校验器为准） ----------
   const pageActions = computed<LowcodeAction[]>(() => (page.value?.actions ?? []) as LowcodeAction[])
@@ -1468,9 +1685,13 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
     moveNodeTo,
     updateNodeProps,
     updateNodeStyle,
+    applyStyleToSelection,
     updateNodeVisibleWhen,
     updatePageMeta,
     updatePageKey,
+    updatePageTheme,
+    updatePageTarget,
+    pageSettings,
     pageActions,
     bindNodeEvent,
     unbindNodeEvent,

@@ -30,6 +30,16 @@ vi.mock('../../api/admin', () => mockAdminApi)
 const mockAuthApi = { me: vi.fn() }
 vi.mock('../../api/auth', () => mockAuthApi)
 
+// SSE 订阅在测试里截住：只拿事件回调/状态回调，不真发长连（重连定时器会污染用例）。
+const mockReviewNotifications = { subscribeReviewNotifications: vi.fn() }
+vi.mock('../../shared/reviewNotifications', () => mockReviewNotifications)
+
+const mockElNotification = { info: vi.fn(), error: vi.fn() }
+vi.mock('element-plus', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('element-plus')>()
+  return { ...actual, ElNotification: mockElNotification }
+})
+
 const mockRouterPush = vi.fn()
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: mockRouterPush }) }))
 
@@ -114,6 +124,10 @@ function lastStatsQuery(): { from?: string; to?: string; rangeDays?: number } {
 
 beforeEach(() => {
   vi.resetAllMocks()
+  mockReviewNotifications.subscribeReviewNotifications.mockReturnValue({
+    stop: vi.fn(),
+    status: () => 'connecting',
+  })
   mockAuthApi.me.mockResolvedValue({ nickname: '张运营' })
   mockAdminApi.statsOverview.mockResolvedValue(statsBody())
   mockAdminApi.listAdminContents.mockResolvedValue(page([contentRow()]))
@@ -365,6 +379,57 @@ describe('运营概况页（V2）', () => {
     await flushPromises()
     expect(Object.keys(lastStatsQuery()).sort()).toEqual(['from', 'to'])
     expect(mockAdminApi.listAdminContents).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('SSE 事件突发：debounce 合并成一轮队列刷新（而不是每条事件 6 个请求）', async () => {
+    const wrapper = await mountPage()
+    const handler = mockReviewNotifications.subscribeReviewNotifications.mock.calls[0][1] as (event: unknown) => void
+    mockAdminApi.listAdminContents.mockClear()
+    mockAdminApi.listAdminReports.mockClear()
+
+    for (let i = 0; i < 5; i += 1) {
+      handler({ type: 'admin.review.queue', tenantId: 101, contentId: `c-${i}` })
+    }
+    // 事件到达同步阶段：还没到 debounce 点，一个请求都不应发出
+    expect(mockAdminApi.listAdminContents).not.toHaveBeenCalled()
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    await flushPromises()
+    expect(mockAdminApi.listAdminContents).toHaveBeenCalledTimes(1)
+    expect(mockAdminApi.listAdminReports).toHaveBeenCalledTimes(1)
+    expect(mockElNotification.info).toHaveBeenCalledTimes(5)
+    wrapper.unmount()
+  })
+
+  it('队列刷新单飞：并发三次 reloadQueues 只跑两轮（首轮 + 尾随一轮）', async () => {
+    const wrapper = await mountPage()
+    mockAdminApi.listAdminContents.mockClear()
+    const vm = wrapper.vm as unknown as { reloadQueues: () => Promise<void> }
+    await Promise.all([vm.reloadQueues(), vm.reloadQueues(), vm.reloadQueues()])
+    expect(mockAdminApi.listAdminContents).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it('SSE 401：用受保护请求触发刷新/重登，恢复 true 才重连；失败时通知并停在 auth-failed', async () => {
+    const wrapper = await mountPage()
+    const handlers = mockReviewNotifications.subscribeReviewNotifications.mock.calls[0][2] as {
+      onStatusChange?: (status: string) => void
+      onAuthError?: () => Promise<boolean>
+    }
+    expect(handlers.onAuthError).toBeDefined()
+
+    // 刷新成功：返回 true（订阅层据此自动重连）
+    mockAuthApi.me.mockResolvedValueOnce({ nickname: '张运营' })
+    await expect(handlers.onAuthError!()).resolves.toBe(true)
+
+    // 刷新失败：返回 false 并给出可见告警，不再无限空转
+    mockAuthApi.me.mockRejectedValueOnce(new Error('refresh failed'))
+    await expect(handlers.onAuthError!()).resolves.toBe(false)
+    expect(mockElNotification.error).toHaveBeenCalledTimes(1)
+
+    handlers.onStatusChange?.('auth-failed')
+    await flushPromises()
+    expect((wrapper.vm as unknown as { reviewPushStatus: string }).reviewPushStatus).toBe('auth-failed')
     wrapper.unmount()
   })
 })

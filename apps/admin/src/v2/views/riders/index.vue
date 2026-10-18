@@ -533,6 +533,7 @@ import { approveErrandRider, denyErrandRider, listAdminRiders, getAdminUserErran
 import type { components } from '@api-schema'
 import { useCursorList } from '../shared/useCursorList'
 import { formatMoneyMinor, formatRfc3339, RIDER_QUALIFICATION_LEVEL_DOMAIN, RIDER_STATE_DOMAIN } from '../shared/format'
+import { describeActionFailure } from '../shared/errors'
 
 type Schemas = components['schemas']
 type RiderRow = Schemas['AdminRiderRow']
@@ -541,17 +542,19 @@ type ErrandUserProfile = Schemas['AdminErrandUserProfile']
 type QualificationLevel = NonNullable<RiderRow['qualificationLevel']>
 const QUALIFICATION_LEVEL_DOMAIN = RIDER_QUALIFICATION_LEVEL_DOMAIN as readonly QualificationLevel[]
 
+const { t } = useI18n()
+
+// 状态/资质展示文案走 i18n（admin.v2.riders.state* / level*）：在 setup 时按当前 locale
+// 构建一次展示表（保持与原静态常量同形，单测仍按其中文值断言）；管理端运行期不切语言。
 const QUALIFICATION_LEVEL_TEXT: Record<QualificationLevel, string> = {
-  BASIC: '基础',
-  VERIFIED: '认证',
-  PRO: '专业',
+  BASIC: t('admin.v2.riders.levelBasic'),
+  VERIFIED: t('admin.v2.riders.levelVerified'),
+  PRO: t('admin.v2.riders.levelPro'),
 }
 
 function qualificationLevelText(level: string | undefined): string {
   return level ? (QUALIFICATION_LEVEL_TEXT[level as QualificationLevel] ?? level) : '—'
 }
-
-const { t } = useI18n()
 
 const stateFilter = ref<AdminRiderState | undefined>(undefined)
 
@@ -561,10 +564,10 @@ const list = useCursorList<RiderRow, { state?: AdminRiderState }>({
 })
 
 const RIDER_STATE_TEXT: Record<string, string> = {
-  PENDING: '待审',
-  ACTIVE: '可接单',
-  SUSPENDED: '停用',
-  DENIED: '已驳回',
+  PENDING: t('admin.v2.riders.statePending'),
+  ACTIVE: t('admin.v2.riders.stateActive'),
+  SUSPENDED: t('admin.v2.riders.stateSuspended'),
+  DENIED: t('admin.v2.riders.stateDenied'),
 }
 
 function stateText(state: string | undefined): string {
@@ -612,7 +615,7 @@ async function loadProfile(): Promise<void> {
     })
     profilePhase.value = 'done'
   } catch (cause) {
-    profileError.value = cause instanceof Error ? cause.message : String(cause)
+    profileError.value = describeActionFailure(cause)
     profilePhase.value = 'error'
   }
 }
@@ -661,7 +664,7 @@ async function confirmApprove(): Promise<void> {
     ElMessage.success('骑手已审批，可接单')
     await list.reload()
   } catch (cause) {
-    ElMessage.error(cause instanceof Error ? cause.message : String(cause))
+    ElMessage.error(describeActionFailure(cause))
   } finally {
     busy.value = false
   }
@@ -719,7 +722,7 @@ async function confirmSuspend(): Promise<void> {
     ElMessage.success(suspendLifting.value ? '已解除停用' : '已停用')
     await list.reload()
   } catch (cause) {
-    ElMessage.error(cause instanceof Error ? cause.message : String(cause))
+    ElMessage.error(describeActionFailure(cause))
   } finally {
     busy.value = false
   }
@@ -762,7 +765,7 @@ async function confirmDeny(): Promise<void> {
     ElMessage.success('已驳回，骑手可补件后重新提交审核')
     await list.reload()
   } catch (cause) {
-    ElMessage.error(cause instanceof Error ? cause.message : String(cause))
+    ElMessage.error(describeActionFailure(cause))
   } finally {
     busy.value = false
   }
@@ -812,7 +815,7 @@ async function confirmQualify(): Promise<void> {
     ElMessage.success(`资质等级已调整为 ${qualificationLevelText(qualifyLevel.value)}`)
     await list.reload()
   } catch (cause) {
-    ElMessage.error(cause instanceof Error ? cause.message : String(cause))
+    ElMessage.error(describeActionFailure(cause))
   } finally {
     busy.value = false
   }
@@ -902,7 +905,7 @@ async function confirmServiceWindow(): Promise<void> {
     ElMessage.success(`可服务时段已更新：${serviceWindowText(serviceWindowTarget.value)}`)
     await list.reload()
   } catch (cause) {
-    ElMessage.error(cause instanceof Error ? cause.message : String(cause))
+    ElMessage.error(describeActionFailure(cause))
   } finally {
     busy.value = false
   }
@@ -949,7 +952,7 @@ async function confirmServiceZone(): Promise<void> {
     ElMessage.success(`可服务区域已更新：${serviceZoneName.value.trim() || t('admin.v2.riders.unrestricted')}`)
     await list.reload()
   } catch (cause) {
-    ElMessage.error(cause instanceof Error ? cause.message : String(cause))
+    ElMessage.error(describeActionFailure(cause))
   } finally {
     busy.value = false
   }

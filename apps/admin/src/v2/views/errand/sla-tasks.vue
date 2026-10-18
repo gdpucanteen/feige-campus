@@ -102,8 +102,9 @@
               <el-option v-for="value in ERRAND_SLA_LAYER_DOMAIN" :key="value" :value="value"
                          :label="slaLayerText(value)" />
             </el-select>
-            <el-input v-model="createDueAt" class="v2-sla-tasks__due"
-                      :placeholder="t('admin.v2.errandSla.dueAtPlaceholder')" />
+            <el-date-picker v-model="createDueAt" class="v2-sla-tasks__due"
+                            type="datetime" value-format="YYYY-MM-DDTHH:mm:ssZ"
+                            :placeholder="t('admin.v2.errandSla.dueAtPlaceholder')" />
             <el-button type="primary" :loading="creating" @click="submitCreate">{{ t('admin.v2.errandSla.createTaskBtn') }}</el-button>
           </div>
           <p class="v2-sla-tasks__note">
@@ -238,11 +239,14 @@ function asRow(row: unknown): SlaRow {
 
 // ---------------------------------------------------------------- 到期倒计时（浏览器时钟，仅参考）
 
-/** 60 秒一跳只驱动重渲染；换算在 format.ts 的 remainingText 纯函数里。 */
+/** 60 秒一跳只驱动重渲染；换算在 format.ts 的 remainingText 纯函数里。ticker 只推 nowTick，
+ *  绝不 reload——否则管理员翻页后会被定时刷新打回第一页。首屏加载单独走下方 onMounted。 */
 const nowTick = ref(Date.now())
 let ticker: ReturnType<typeof setInterval> | null = null
 onMounted(() => {
   ticker = setInterval(() => { nowTick.value = Date.now() }, 60_000)
+})
+onMounted(() => {
   void list.reload()
 })
 onUnmounted(() => {

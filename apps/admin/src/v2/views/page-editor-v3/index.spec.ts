@@ -43,11 +43,25 @@ const editorEpStubs = {
       <slot />
     </select>`,
   }),
+  // 共享桩的 ElOption 是空 `<option />`（不渲染 attrs/slot）⇒ option.text() 恒为空串。
+  // 批量样式用例要核对"键候选 + 支持数"的 label，故本地补一个透传 attrs 的桩；
+  // 既有用例只数 option 个数，不受影响。
+  ElOption: defineComponent({
+    inheritAttrs: false,
+    template: '<option v-bind="$attrs"><slot /></option>',
+  }),
   ElInputNumber: defineComponent({
     inheritAttrs: false,
     props: { modelValue: { type: Number, default: 0 } },
     emits: ['update:modelValue', 'change'],
     template: `<input v-bind="$attrs" type="number" :value="modelValue" @change="$emit('update:modelValue', Number($event.target.value)); $emit('change', Number($event.target.value))" />`,
+  }),
+  // 页面设置面板的投放端开关：受控（:model-value + @change），桩把 checked 原样回传即可。
+  ElCheckbox: defineComponent({
+    inheritAttrs: false,
+    props: { modelValue: { type: Boolean, default: false } },
+    emits: ['update:modelValue', 'change'],
+    template: `<label class="el-checkbox" v-bind="$attrs"><input type="checkbox" :checked="modelValue" @change="$emit('update:modelValue', $event.target.checked); $emit('change', $event.target.checked)" /><slot /></label>`,
   }),
   ElSwitch: defineComponent({
     inheritAttrs: false,
@@ -1326,6 +1340,84 @@ describe('PageEditorV3', () => {
     wrapper.unmount()
   })
 
+  /**
+   * 多选批量样式（applyStyleToSelection 的视图层闭环）。
+   * 钉四件事：① 单选不出现、多选才出现；② 键候选按"支持数"标注；
+   * ③ 一次写入全部支持项且播报带计数；④ 一步撤销整体回退（核心层单次提交）。
+   */
+  it('多选批量样式：单选不出现，多选一次写入全部支持项，一步撤销整体回退', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await flushPromises()
+
+    // 单选：属性面板只针对主选中，没有批量入口
+    await wrapper.find('[data-node-id="list-heading"]').trigger('click')
+    expect(wrapper.find('[data-test="batch-style-key"]').exists()).toBe(false)
+
+    // Ctrl 加选 activity-list ⇒ 批量面板出现，工具条计数同步
+    await wrapper.find('[data-node-id="activity-list"]').trigger('click', { ctrlKey: true })
+    expect(wrapper.find('[data-test="selection-count"]').text()).toContain('2')
+    const keySelect = wrapper.find('[data-test="batch-style-key"]')
+    expect(keySelect.exists()).toBe(true)
+
+    // 键候选按支持数标注：fontSize 被两项都支持（text 与 data-list 都是全量白名单）
+    const optionLabels = () => keySelect.findAll('option').map((option) => option.attributes('label'))
+    expect(optionLabels()).toContain('fontSize（2/2）')
+
+    // 写入 fontSize=48：两个节点一起生效，播报带"写入/跳过"计数
+    await keySelect.setValue('fontSize')
+    await wrapper.find('[data-test="batch-style-number"]').setValue('48')
+    await wrapper.find('[data-test="batch-style-apply"]').trigger('click')
+    expect(mockElMessage.success).toHaveBeenCalledWith(expect.stringContaining('写入 2 项'))
+    expect(mockElMessage.success).toHaveBeenCalledWith(expect.stringContaining('跳过 0 项'))
+
+    // 单选复核：两个节点的 fontSize 控件都读到 48
+    const fontSizeRow = () => wrapper.findAll('.pe3__field')
+      .find((field) => field.find('label').text() === 'fontSize')!
+    for (const id of ['list-heading', 'activity-list']) {
+      await wrapper.find(`[data-node-id="${id}"]`).trigger('click')
+      expect(fontSizeRow().find('input').attributes('value')).toBe('48')
+    }
+
+    // 一步撤销：整组回退（list-heading 回模板的 32，activity-list 回未设置）
+    await wrapper.find('[data-test="undo"]').trigger('click')
+    await flushPromises()
+    await wrapper.find('[data-node-id="list-heading"]').trigger('click')
+    expect(fontSizeRow().find('input').attributes('value')).toBe('32')
+    await wrapper.find('[data-node-id="activity-list"]').trigger('click')
+    expect(fontSizeRow().find('input').attributes('value')).toBe('0')
+    wrapper.unmount()
+  })
+
+  /**
+   * 能力差异下的批量写入：manifest 未开放该样式项的节点被跳过，且跳过数如实播报——
+   * 不能因为"大部分成功"就报成全部成功（运营据此判断哪些组件没吃到样式）。
+   */
+  it('多选批量样式：组件能力不支持该项时如实计入"跳过"，只写允许的节点', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await flushPromises()
+
+    // 插入 icon（白名单：color/margin/opacity/left/top，不含 borderRadius）+ 加选 list-heading
+    await wrapper.find('[data-component="icon"]').trigger('click')
+    await flushPromises()
+    await wrapper.find('[data-node-id="list-heading"]').trigger('click', { ctrlKey: true })
+
+    const keySelect = wrapper.find('[data-test="batch-style-key"]')
+    expect(keySelect.findAll('option').map((option) => option.attributes('label'))).toContain('borderRadius（1/2）')
+    await keySelect.setValue('borderRadius')
+    await wrapper.find('[data-test="batch-style-number"]').setValue('12')
+    await wrapper.find('[data-test="batch-style-apply"]').trigger('click')
+
+    expect(mockElMessage.success).toHaveBeenCalledWith(expect.stringContaining('写入 1 项'))
+    expect(mockElMessage.success).toHaveBeenCalledWith(expect.stringContaining('跳过 1 项'))
+
+    // icon 的圆角确实没被写进去：单选它时 borderRadius 落在禁用行（该组件本就不开放）
+    await wrapper.find('[data-node-id="icon"]').trigger('click')
+    expect(wrapper.find('[data-test="style-locked-borderRadius"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
   it('拖入 iframe 画布：insert 消息按落点插入，区域目标与容器目标分别走两条寻址分支', async () => {
     const wrapper = await mountEditor()
     await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
@@ -1519,10 +1611,10 @@ describe('PageEditorV3', () => {
     expect(visibleItems()).toEqual([])
     expect(wrapper.find('[data-test="palette-empty"]').exists()).toBe(true)
 
-    // 清空恢复全量 30 项
+    // 清空恢复全量 45 项（2026-10-15 实跑：注册表共 45 个组件）
     await search.setValue('')
     expect(wrapper.find('[data-test="palette-empty"]').exists()).toBe(false)
-    expect(visibleItems()).toHaveLength(30)
+    expect(visibleItems()).toHaveLength(45)
     wrapper.unmount()
   })
 
@@ -1717,6 +1809,148 @@ describe('PageEditorV3', () => {
     await steps[steps.length - 1].trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-node-id="badge"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+})
+
+/**
+ * 页面设置面板：页面级属性（主题/投放端）的编辑动线。
+ * 主题候选必须来自契约注册表（编辑器与端侧同源）；投放端受控，"至少一个"由核心层守。
+ */
+describe('PageEditorV3 页面设置面板', () => {
+  it('主题候选来自契约注册表，选择即写入并播报', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await flushPromises()
+
+    // 面板与节点选中无关：建页后即渲染
+    expect(wrapper.find('[data-test="page-settings"]').exists()).toBe(true)
+
+    const themeSelect = wrapper.find('[data-test="page-settings-theme"]')
+    const labels = () => themeSelect.findAll('option').map((option) => option.attributes('label'))
+    // 首项是"不指定"，其余来自注册表（契约中文名经 i18n 渲染）
+    expect(labels()[0]).toBe('不指定（用默认主题）')
+    expect(labels()).toContain('校园蓝')
+    expect(labels()).toContain('深海蓝')
+
+    await themeSelect.setValue('theme-campus-ocean-v1')
+    expect(mockElMessage.success).toHaveBeenCalledWith('已设置页面主题')
+    wrapper.unmount()
+  })
+
+  /**
+   * 下拉只有名字时，运营要凭记忆判断"深海蓝到底多深"。色板把契约 tokens 摊开，
+   * 且键集与端侧解析同一组——色板显示什么，端侧就渲染什么。
+   */
+  it('选中主题后展示该主题的色板，键集与契约 token 名一致', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await flushPromises()
+
+    // 模板自带 themeRef，色板建页即有
+    expect(wrapper.find('[data-test="page-settings-theme-swatch"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="theme-dot-primary"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="theme-dot-background"]').exists()).toBe(true)
+    // 正文色必须在色板上：深色主题的可读性取决于它与 background 的对比
+    expect(wrapper.find('[data-test="theme-dot-text"]').exists()).toBe(true)
+
+    await wrapper.find('[data-test="page-settings-theme"]').setValue('theme-campus-night-v1')
+    await flushPromises()
+    const dots = wrapper.findAll('.pe3__theme-dot')
+    expect(dots.length).toBeGreaterThanOrEqual(7)
+    // 换到暗夜：背景色块取到暗夜主题的值（说明色板随选择实时更新）
+    const bgDot = wrapper.find('[data-test="theme-dot-background"]').element as HTMLElement
+    expect(bgDot.style.background).toBe('rgb(20, 22, 28)')
+    wrapper.unmount()
+  })
+
+  it('投放端受控：取消一个允许，取消最后一个被核心层拒绝并告警', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await flushPromises()
+
+    const h5 = () => wrapper.find('[data-test="page-settings-target-h5"] input')
+    const mini = () => wrapper.find('[data-test="page-settings-target-mini-program"] input')
+    // 模板默认两端都投放
+    expect(h5().attributes('checked')).toBeDefined()
+    expect(mini().attributes('checked')).toBeDefined()
+
+    await mini().setValue(false)
+    expect(mockElMessage.success).toHaveBeenCalledWith(expect.stringContaining('已设置投放端'))
+
+    // 取消最后一个：核心层按 schema 的 minItems=1 拒绝，视图告警（不静默吞掉）
+    await h5().setValue(false)
+    expect(mockElMessage.warning).toHaveBeenCalledWith('至少选择一个投放端')
+    wrapper.unmount()
+  })
+
+  /**
+   * 页面级外观三项。
+   *
+   * 关键语义是"清除 = 整块移除"：写 `{}` 或 `{style:'default'}` 都能存进草稿，
+   * 但 navigation 缺必填 style 会过不了发布校验、share 缺 title 同理。
+   * 运营点的是"默认/清除"，期望是回到没有这个配置的状态。
+   */
+  it('页面级外观：导航栏与分享写入 pageMeta，清除即整块移除', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await flushPromises()
+
+    const vm = wrapper.vm as unknown as { page: { pageMeta: Record<string, unknown> } | null }
+    // 默认导航栏：不渲染自定义配色字段
+    expect(wrapper.find('[data-test="page-settings-navigation-title"]').exists()).toBe(false)
+
+    await wrapper.find('[data-test="page-settings-navigation-style"]').setValue('custom')
+    await flushPromises()
+    expect(wrapper.find('[data-test="page-settings-navigation-title"]').exists()).toBe(true)
+    expect(vm.page?.pageMeta.navigation).toEqual({ style: 'custom' })
+
+    const navTitle = wrapper.find('[data-test="page-settings-navigation-title"]')
+    await navTitle.setValue('校园首页')
+    await navTitle.trigger('change')
+    await flushPromises()
+    expect((vm.page?.pageMeta.navigation as { title?: string }).title).toBe('校园首页')
+
+    // 分享标题必填：填了才写 share
+    const shareTitle = wrapper.find('[data-test="page-settings-share-title"]')
+    await shareTitle.setValue('来肥哥校园看看')
+    await shareTitle.trigger('change')
+    await flushPromises()
+    expect((vm.page?.pageMeta.share as { title: string }).title).toBe('来肥哥校园看看')
+
+    // 清空分享标题 → 整块移除，而不是留一个缺 title 的对象
+    await shareTitle.setValue('')
+    await shareTitle.trigger('change')
+    await flushPromises()
+    expect('share' in (vm.page?.pageMeta ?? {})).toBe(false)
+
+    // 切回默认导航栏 → 整块移除
+    await wrapper.find('[data-test="page-settings-navigation-style"]').setValue('')
+    await flushPromises()
+    expect('navigation' in (vm.page?.pageMeta ?? {})).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('页面背景色：写入后可清除，清除不残留字段', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await flushPromises()
+
+    const vm = wrapper.vm as unknown as {
+      page: { pageMeta: Record<string, unknown> } | null
+      onPageBackgroundChange: (value: string) => void
+    }
+    // ColorPicker 是弹层控件（开面板→点色块），UI 路径已由属性面板的用例覆盖；
+    // 这里直接驱动面板的同一个处理函数，断言"面板动作 → pageMeta"这一段契约。
+    vm.onPageBackgroundChange('#14161c')
+    await flushPromises()
+    expect(vm.page?.pageMeta.pageBackground).toBe('#14161c')
+    // 有值才渲染清除按钮
+    expect(wrapper.find('[data-test="page-settings-background-clear"]').exists()).toBe(true)
+
+    await wrapper.find('[data-test="page-settings-background-clear"]').trigger('click')
+    await flushPromises()
+    expect('pageBackground' in (vm.page?.pageMeta ?? {})).toBe(false)
     wrapper.unmount()
   })
 })

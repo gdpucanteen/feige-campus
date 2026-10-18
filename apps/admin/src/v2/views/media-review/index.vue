@@ -102,19 +102,15 @@ import {
 } from '@/v2/api/admin'
 import { presentError } from '@/v2/views/shared/errors'
 import { MODERATION_MACHINE_DECISION_DOMAIN, machineDecisionText } from '@/v2/views/shared/format'
+import type { components } from '@api-schema'
 
-type QueueRow = {
-  id: string
-  mediaId: string
-  targetType: string
-  policyCode: string
-  machineDecision: string
-  decision?: string
-  state: string
-  escalationDepth: number
-  reason?: string
-  createdAt?: string
-}
+type Schemas = components['schemas']
+
+/**
+ * 待审队列行直接取契约行 `AdminMediaModerationItem`：此前本地复刻了一版（把枚举放宽成 string），
+ * 契约加格/改格页面不会红，`as unknown as` 又把类型检查一并绕过。绑定契约后由类型检查兜底。
+ */
+type QueueRow = Schemas['AdminMediaModerationItem']
 
 function errorTextOf(cause: unknown, fallback: string): string {
   return presentError(cause).text || fallback
@@ -154,7 +150,7 @@ async function reload(): Promise<void> {
         : {}),
     })
     if (generation !== reloadGeneration) return
-    rows.value = page.items as unknown as QueueRow[]
+    rows.value = page.items
     nextCursor.value = page.nextCursor ?? null
     phase.value = 'ready'
   } catch (cause) {
@@ -180,7 +176,7 @@ async function loadMore(): Promise<void> {
     })
     // 期间发生过 reload（切了筛选）=> 本页是旧档的续页，丢弃，不能追加到新档列表上。
     if (generation !== reloadGeneration) return
-    rows.value = [...rows.value, ...(page.items as unknown as QueueRow[])]
+    rows.value = [...rows.value, ...page.items]
     nextCursor.value = page.nextCursor ?? null
   } catch (cause) {
     if (generation !== reloadGeneration) return

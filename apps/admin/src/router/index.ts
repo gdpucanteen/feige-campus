@@ -59,6 +59,18 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '账号安全', icon: 'Lock', i18nKey: 'admin.menu.security' },
       },
       {
+        path: 'security/login-logs',
+        name: 'V2SecurityLoginLogs',
+        component: () => import('@/v2/views/security/login-logs/index.vue'),
+        meta: { title: '登录日志', icon: 'Tickets' },
+      },
+      {
+        path: 'security/policy',
+        name: 'V2SecurityPolicy',
+        component: () => import('@/v2/views/security/policy/index.vue'),
+        meta: { title: '安全策略', icon: 'Key' },
+      },
+      {
         path: 'users',
         name: 'V2Users',
         component: () => import('@/v2/views/users/index.vue'),
@@ -93,6 +105,18 @@ export const routes: RouteRecordRaw[] = [
         name: 'V2ForumSettings',
         component: () => import('@/v2/views/forum/settings.vue'),
         meta: { title: '论坛设置中心', icon: 'Setting', i18nKey: 'admin.menu.forumSettings' },
+      },
+      {
+        path: 'sensitive-words',
+        name: 'V2SensitiveWords',
+        component: () => import('@/v2/views/forum/sensitive-words.vue'),
+        meta: { title: '敏感词库', icon: 'Document', permission: 'forum.sensitive-words' },
+      },
+      {
+        path: 'ad-slots',
+        name: 'V2AdSlots',
+        component: () => import('@/v2/views/operation/ad-slots.vue'),
+        meta: { title: '广告位投放', icon: 'DataAnalysis' },
       },
       {
         path: 'topics',

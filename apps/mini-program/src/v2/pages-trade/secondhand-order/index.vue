@@ -220,12 +220,12 @@
         <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>加载中…</text></view>
         <template v-else>
           <view v-if="mineListings.length === 0" class="v2-sh-order__empty">还没有发布过商品，去"我的"页发布闲置吧</view>
-          <view v-for="item in mineListings" :key="item.id" class="v2-sh-order__card v2-sh-order__listing">
+          <view v-for="item in mineListings" :key="item.id" class="v2-sh-order__card v2-sh-order__mine-item">
             <view class="v2-sh-order__row v2-sh-order__row--split">
               <text class="v2-sh-order__title">{{ item.title }}</text>
               <text class="v2-sh-order__state-chip" :class="{ 'v2-sh-order__state-chip--on': item.state === 'ON_SALE' }">{{ LISTING_STATE_LABELS[item.state] ?? item.state }}</text>
             </view>
-            <text class="v2-sh-order__price">{{ formatMoney(item.priceAmountMinor, item.currency) }}</text>
+            <text class="v2-sh-order__price">{{ priceText(item.priceAmountMinor) }}</text>
             <text class="v2-sh-order__meta">成色 {{ CONDITION_LABELS[item.conditionLevel ?? ''] ?? '-' }} · 发布于 {{ formatDateTime(item.createdAt) }}</text>
             <view v-if="item.state === 'ON_SALE' || item.state === 'LOCKED'" class="v2-sh-order__row">
               <button
@@ -298,7 +298,7 @@
           <!-- 最近一次支付意图（按订单归属展示；契约视图 = PaymentOrder，状态以服务端为准） -->
           <template v-if="paymentOrder && paymentOrder.bizId === order.id">
             <text class="v2-sh-order__meta">
-              支付意图：{{ PAY_STATUS_LABELS[paymentOrder.status] ?? paymentOrder.status }} · 渠道 {{ PAY_CHANNEL_LABELS[paymentOrder.channel] ?? paymentOrder.channel }} · {{ formatMoney(paymentOrder.amountMinor, paymentOrder.currency) }}
+              支付意图：{{ PAY_STATUS_LABELS[paymentOrder.status] ?? paymentOrder.status }} · 渠道 {{ PAY_CHANNEL_LABELS[paymentOrder.channel] ?? paymentOrder.channel }} · {{ priceText(paymentOrder.amountMinor) }}
             </text>
             <text v-if="paymentOrder.expiresAt" class="v2-sh-order__meta">支付截止：{{ formatDateTime(paymentOrder.expiresAt) }}</text>
           </template>
@@ -341,7 +341,7 @@
               class="v2-sh-order__ghost"
               :disabled="pendingOrderId !== ''"
               @tap="handleRefund(order)"
-            >{{ pendingOrderId === order.id ? '处理中…' : `申请退款（${formatMoney(order.amountMinor, order.currency)}）` }}</button>
+            >{{ pendingOrderId === order.id ? '处理中…' : `申请退款（${priceText(order.amountMinor)}）` }}</button>
           </view>
 
           <!-- 卖家：已支付待发货 → 发货（EXPRESS 必填运单号） -->
@@ -375,6 +375,14 @@
             :disabled="pendingOrderId !== ''"
             @tap="handleComplete(order)"
           >{{ pendingOrderId === order.id ? '处理中…' : '完成放款' }}</button>
+
+          <!-- 卖家：争议未结且已收回退货 → 登记已收到退货（领域只认 SHIPPED/CONFIRMED） -->
+          <button
+            v-if="canReturnGoods(order)"
+            class="v2-sh-order__ghost"
+            :disabled="pendingOrderId !== ''"
+            @tap="handleReturnGoods(order)"
+          >{{ pendingOrderId === order.id ? '处理中…' : '登记已收到退货' }}</button>
 
           <!-- 争议仲裁：双方皆可发起（契约角色 STUDENT 不限买家卖家）；已发货退款只认仲裁 -->
           <view v-if="canOpenArbitration(order)" class="v2-sh-order__actions">
@@ -628,7 +636,7 @@
 
         <view class="v2-sh-order__detail-amount">
           <text class="v2-sh-order__label">实付款</text>
-          <text class="v2-sh-order__price feige-price">{{ formatMoney(activeOrder.amountMinor, activeOrder.currency) }}</text>
+          <text class="v2-sh-order__price feige-price">{{ priceText(activeOrder.amountMinor) }}</text>
         </view>
 
         <view class="v2-sh-order__detail-meta">
@@ -653,7 +661,7 @@
 
         <template v-if="paymentOrder && paymentOrder.bizId === activeOrder.id">
           <text class="v2-sh-order__meta">
-            支付意图：{{ PAY_STATUS_LABELS[paymentOrder.status] ?? paymentOrder.status }} · 渠道 {{ PAY_CHANNEL_LABELS[paymentOrder.channel] ?? paymentOrder.channel }} · {{ formatMoney(paymentOrder.amountMinor, paymentOrder.currency) }}
+            支付意图：{{ PAY_STATUS_LABELS[paymentOrder.status] ?? paymentOrder.status }} · 渠道 {{ PAY_CHANNEL_LABELS[paymentOrder.channel] ?? paymentOrder.channel }} · {{ priceText(paymentOrder.amountMinor) }}
           </text>
           <text v-if="paymentOrder.expiresAt" class="v2-sh-order__meta">支付截止：{{ formatDateTime(paymentOrder.expiresAt) }}</text>
         </template>
@@ -674,7 +682,7 @@
             class="v2-sh-order__ghost"
             :disabled="pendingOrderId !== ''"
             @tap="handleRefund(activeOrder)"
-          >{{ pendingOrderId === activeOrder.id ? '处理中…' : `申请退款（${formatMoney(activeOrder.amountMinor, activeOrder.currency)}）` }}</button>
+          >{{ pendingOrderId === activeOrder.id ? '处理中…' : `申请退款（${priceText(activeOrder.amountMinor)}）` }}</button>
         </view>
 
         <!-- 直达订单视图同样提供仲裁入口（买家已发货退款被拒后的唯一救济路径） -->
@@ -709,6 +717,53 @@
             :disabled="pendingOrderId !== '' || evidenceFormOf(activeOrder.id).uploading"
             @tap="submitEvidence(activeOrder)"
           >{{ pendingOrderId === activeOrder.id ? '提交中…' : '提交证据' }}</button>
+        </view>
+
+        <!-- 卖家：已支付待发货 → 发货（EXPRESS 必填运单号）；深链进详情同样需要该入口 -->
+        <view v-if="activeOrder.state === 'PAID' && isMyOrderSeller(activeOrder)" class="v2-sh-order__actions">
+          <view class="v2-sh-order__row">
+            <text
+              v-for="mode in DELIVERY_MODES"
+              :key="mode.value"
+              class="v2-sh-order__option"
+              :class="{ 'v2-sh-order__option--active': shipFormOf(activeOrder.id).mode === mode.value }"
+              @tap="shipFormOf(activeOrder.id).mode = mode.value"
+            >{{ mode.label }}</text>
+          </view>
+          <input
+            v-if="shipFormOf(activeOrder.id).mode === 'EXPRESS'"
+            v-model="shipFormOf(activeOrder.id).trackingNo"
+            class="v2-sh-order__input"
+            placeholder="运单号（快递必填）"
+          />
+          <text v-if="shipFormOf(activeOrder.id).mode !== 'EXPRESS' && activeOrder.pickupAddress" class="v2-sh-order__pickup-hint">买家自取地点：{{ activeOrder.pickupAddress }}</text>
+          <input v-model="shipFormOf(activeOrder.id).note" class="v2-sh-order__input" placeholder="发货留言（选填）" />
+          <button class="v2-sh-order__primary" :disabled="pendingOrderId !== ''" @tap="handleShip(activeOrder)">
+            {{ pendingOrderId === activeOrder.id ? '处理中…' : '确认发货' }}
+          </button>
+        </view>
+
+        <!-- 交易评价：深链进详情同样可评价（与列表卡片同构） -->
+        <view v-if="isRateableOrder(activeOrder)" class="v2-sh-order__rating">
+          <text class="v2-sh-order__label">交易评价</text>
+          <text v-if="ratingStateOf(activeOrder.id) === 'loading'" class="v2-sh-order__hint">评价状态加载中…</text>
+          <text v-else-if="ratingStateOf(activeOrder.id) === 'success'" class="v2-sh-order__ok">已评价</text>
+          <view v-else class="v2-sh-order__rating-form">
+            <text class="v2-sh-order__hint">去评价</text>
+            <view class="v2-sh-order__row">
+              <input v-model.number="ratingFormOf(activeOrder.id).score" class="v2-sh-order__input v2-sh-order__rating-input" type="number" placeholder="综合评分 0-100" />
+              <input v-model.number="ratingFormOf(activeOrder.id).communication" class="v2-sh-order__input v2-sh-order__rating-input" type="number" placeholder="沟通 0-100" />
+              <input v-model.number="ratingFormOf(activeOrder.id).itemAccuracy" class="v2-sh-order__input v2-sh-order__rating-input" type="number" placeholder="描述相符 0-100" />
+              <input v-model.number="ratingFormOf(activeOrder.id).handoff" class="v2-sh-order__input v2-sh-order__rating-input" type="number" placeholder="交接履约 0-100" />
+            </view>
+            <textarea v-model="ratingFormOf(activeOrder.id).comment" class="v2-sh-order__input v2-sh-order__rating-comment" maxlength="500" placeholder="评价内容（选填，最多500字）" />
+            <button
+              class="v2-sh-order__primary"
+              :disabled="ratingStateOf(activeOrder.id) === 'submitting'"
+              @tap="handleRate(activeOrder)"
+            >{{ ratingStateOf(activeOrder.id) === 'submitting' ? '提交中…' : '提交评价' }}</button>
+            <text v-if="ratingStateOf(activeOrder.id) === 'error'" class="v2-sh-order__error">评价失败：{{ ratingErrorOf(activeOrder.id) }}</text>
+          </view>
         </view>
       </view>
       </template>
@@ -746,6 +801,12 @@
           :disabled="pendingOrderId !== ''"
           @tap="handleComplete(activeOrder)"
         >{{ pendingOrderId === activeOrder.id ? '处理中…' : '完成放款' }}</button>
+        <button
+          v-if="canReturnGoods(activeOrder)"
+          class="v2-sh-order__bar-ghost"
+          :disabled="pendingOrderId !== ''"
+          @tap="handleReturnGoods(activeOrder)"
+        >{{ pendingOrderId === activeOrder.id ? '处理中…' : '登记已收到退货' }}</button>
         <button
           v-if="activeOrder.state === 'COMPLETED' || activeOrder.state === 'CLOSED' || activeOrder.state === 'REFUNDED'"
           class="v2-sh-order__bar-primary"
@@ -797,6 +858,7 @@ import { useFontScale } from '../../shared/theme'
 import { computed, onMounted, reactive, ref } from 'vue'
 import Taro from '@tarojs/taro'
 import { copyFailureHint, copyText } from '../../shared/clipboard'
+import { dedupeToast } from '../../shared/toast'
 import { V2ApiError } from '../../services/api/client'
 import { addFavoriteItem, createDmConversation, createFavoriteFolder, getMediaDownloadUrl, listFavoriteFolders } from '../../services/api/content'
 import { me as fetchCurrentUser } from '../../services/api/identity'
@@ -829,7 +891,7 @@ import {
   wantListing,
 } from '../../services/api/trade'
 import type { AddressBookEntry, PaymentOrder, SecondhandListing, SecondhandListingComment, SecondhandOrder, SecondhandSellerSummary, SecondhandTransactionRating, SecondhandWantState } from '../../services/api/trade'
-import { errorTextOf, formatDateTime, formatMoney, describePageError, relativeTimeCn, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
+import { errorTextOf, formatDateTime, describePageError, relativeTimeCn, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
 import { uploadMediaFile } from '../../services/api/media'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
 import FeigeAddressPicker from '../../pages/shared/FeigeAddressPicker.vue'
@@ -1034,7 +1096,7 @@ async function toggleWant(): Promise<void> {
       : await wantListing(listing.id, { skipRetry: true })
     wantStates[listing.id] = next
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, '想要操作失败'), icon: 'none' })
+    dedupeToast(errorTextOf(cause, '想要操作失败'))
   } finally {
     pendingWant.value = false
   }
@@ -1056,10 +1118,7 @@ async function favoriteListing(): Promise<void> {
     await addFavoriteItem(folder.id, { targetType: 'LISTING', targetId: listing.id })
     Taro.showToast({ title: '已收藏', icon: 'success' })
   } catch (cause) {
-    Taro.showToast({
-      title: cause instanceof V2ApiError && cause.code === 'CONFLICT' ? '已在收藏夹中' : errorTextOf(cause, '收藏失败'),
-      icon: 'none',
-    })
+    dedupeToast(cause instanceof V2ApiError && cause.code === 'CONFLICT' ? '已在收藏夹中' : errorTextOf(cause, '收藏失败'))
   } finally {
     pendingFavorite.value = false
   }
@@ -1124,7 +1183,7 @@ async function submitComment(): Promise<void> {
     commentDraft.value = ''
     comments.value = [...comments.value, created]
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, '留言发表失败'), icon: 'none' })
+    dedupeToast(errorTextOf(cause, '留言发表失败'))
   } finally {
     commentPending.value = false
   }
@@ -1138,7 +1197,7 @@ async function removeComment(comment: SecondhandListingComment): Promise<void> {
     await deleteListingComment(comment.id, { skipRetry: true })
     comments.value = comments.value.filter((entry) => entry.id !== comment.id)
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, '留言删除失败'), icon: 'none' })
+    dedupeToast(errorTextOf(cause, '留言删除失败'))
   }
 }
 
@@ -1409,6 +1468,13 @@ function priceYuanOf(listing: SecondhandListing): string {
   return priceYuanMinorOf(listing.priceAmountMinor)
 }
 
+/** 全页统一价签：带 ¥ 符号 + 元位整数省略小数（与发现瀑布流一致）。
+ *  原先商品列表用 "¥299"、订单实付款/我的在售用 formatMoney 的 "¥299.00"，同页两种价签；
+ *  统一走这里，避免 ¥299 与 ¥299.00 混用。本系统币种恒为 CNY。 */
+function priceText(minor: number): string {
+  return `¥${priceYuanMinorOf(minor)}`
+}
+
 /** 订单状态筛选 Tab（对标闲鱼）：value 走契约 state 参数（服务端多轴谓词过滤）。 */
 const ORDER_STATE_TABS = [
   { value: '', label: '全部' },
@@ -1603,7 +1669,9 @@ function canOpenArbitration(order: SecondhandOrder): boolean {
  *     卡在 RETURNED：买家再也无法确认收货（领域要求物流态为 SHIPPED），订单直接死锁。
  */
 function canReturnGoods(order: SecondhandOrder): boolean {
-  if (activeTab.value !== 'SELLER') return false
+  // 用订单身份而非 activeTab 判断卖家：深链进详情视图时 activeTab 可能不是 SELLER，
+  // 但卖家在详情粘性栏同样需要登记退货入口。
+  if (!isMyOrderSeller(order)) return false
   if (order.state !== 'SHIPPED' && order.state !== 'CONFIRMED') return false
   return order.arbitrationState === 'OPEN'
 }
@@ -1633,7 +1701,7 @@ async function contactOrderPeer(order: SecondhandOrder): Promise<void> {
     const conversation = await createDmConversation({ peerUserId: peerId, source: 'ORDER' })
     await Taro.navigateTo({ url: `/v2/pages/chat/index?id=${conversation.id}` })
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, '私信会话创建失败'), icon: 'none' })
+    dedupeToast(errorTextOf(cause, '私信会话创建失败'))
   }
 }
 
@@ -1656,7 +1724,7 @@ async function contactListingSeller(): Promise<void> {
     })
     await Taro.navigateTo({ url: `/v2/pages/chat/index?id=${conversation.id}` })
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, '私信会话创建失败'), icon: 'none' })
+    dedupeToast(errorTextOf(cause, '私信会话创建失败'))
   }
 }
 
@@ -1976,6 +2044,9 @@ async function loadListing(listingId: string): Promise<void> {
       view.value = 'listing'
       state.value = 'success'
       void ensureOrderCover(activeOrder.value)
+      // 与 openOrderDetail 对齐：详情粘性栏里"完成放款/登记退货/发货"这些只属于本人的动作
+      // 全靠 myUserId 裁决。深链直达此前不加载身份，卖家从推送点进自己的订单详情会看不到任何主动作。
+      void loadMyUserId()
     } catch (orderCause) {
       errorText.value = errorTextOf(orderCause, '商品不存在或已下架')
       state.value = orderCause instanceof V2ApiError && orderCause.httpStatus === 404 ? 'empty' : 'error'
@@ -2056,10 +2127,20 @@ async function handleCreateOrder(): Promise<void> {
   pendingOrderId.value = 'create'
   feedback.value = ''
   try {
+    // 下单前重新拉取商品最新价：详情页快照可能是卖家改价前的旧价。
+    // 服务端下单取的是 listing.price() 权威价，但契约要求客户端回传 amountMinor 做交叉核对
+    // （不等即 409）；用最新价下单可避免旧快照误触 409，并把改价同步到本地展示。
+    const fresh = await getListing(listing.id)
+    viewingListing.value = fresh
+    if (fresh.state !== 'ON_SALE') {
+      setCardFeedback('create', false,
+        `这件商品当前是「${LISTING_STATE_LABELS[fresh.state] ?? fresh.state}」，不能下单`)
+      return
+    }
     activeOrder.value = await createSecondhandOrder({
-      listingId: listing.id,
-      amountMinor: listing.priceAmountMinor,
-      currency: listing.currency,
+      listingId: fresh.id,
+      amountMinor: fresh.priceAmountMinor,
+      currency: fresh.currency,
       ...(pickupAddress.value.trim() ? { pickupAddress: pickupAddress.value.trim() } : {}),
       ...(remark.value.trim() ? { remark: remark.value.trim() } : {}),
     }, { skipRetry: true })
@@ -2184,7 +2265,7 @@ async function handleRefund(order: SecondhandOrder): Promise<void> {
   const reasonLabel = REFUND_REASONS.find((reason) => reason.value === form.reason)?.label ?? form.reason
   const confirmed = await Taro.showModal({
     title: '申请退款',
-    content: `按订单全额（${formatMoney(order.amountMinor, order.currency)}）以「${reasonLabel}」申请退款，确定吗？`,
+    content: `按订单全额（${priceText(order.amountMinor)}）以「${reasonLabel}」申请退款，确定吗？`,
   })
   if (!confirmed.confirm) return
   pendingOrderId.value = order.id
@@ -2799,7 +2880,7 @@ Taro.useReachBottom(() => {
     padding: 28rpx 0;
     display: flex; flex-direction: column; gap: 14rpx;
   }
-  &__listing { transition: transform 120ms ease; &:active { transform: scale(0.99); } }
+  &__mine-item { transition: transform 120ms ease; &:active { transform: scale(0.99); } }
   &__cover { width: 100%; height: 300rpx; border-radius: var(--feige-radius-md); background: var(--feige-surface-muted); }
   /* 商品展示区：图集轮播 + 价格区 + 卖家卡 + 描述（对标闲鱼详情信息架构） */
   &__listing {
@@ -2936,7 +3017,7 @@ Taro.useReachBottom(() => {
   }
   &__order-card { gap: 18rpx; border-top: 1rpx solid var(--feige-hairline); padding-top: 24rpx; }
   /* 我的在售列表项：发丝线分隔 */
-  &__listing { border-top: 1rpx solid var(--feige-hairline); border-radius: 0; overflow: visible; }
+  &__mine-item { border-top: 1rpx solid var(--feige-hairline); border-radius: 0; overflow: visible; }
   &__order-head { display: flex; align-items: center; gap: 12rpx; min-width: 0; }
   &__order-head .feige-avatar--sm { width: 44rpx; height: 44rpx; font-size: calc(18rpx * var(--feige-font-scale, 1)); }
   &__order-peer {
@@ -3033,7 +3114,7 @@ Taro.useReachBottom(() => {
     &[disabled] { background: var(--feige-surface-muted); color: var(--feige-text-tertiary); }
   }
   &__title { font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); line-height: 1.4; }
-  &__price { font-size: calc(40rpx * var(--feige-font-scale, 1)); font-weight: 700; color: #ef4444; font-variant-numeric: tabular-nums; }
+  &__price { font-size: calc(40rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-danger); font-variant-numeric: tabular-nums; }
   &__label { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); }
   &__state { font-size: calc(34rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__meta { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.55; }

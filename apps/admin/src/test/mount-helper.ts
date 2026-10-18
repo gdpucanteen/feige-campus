@@ -4,7 +4,6 @@
 import { defineComponent, h, type Component } from 'vue'
 import { createPinia } from 'pinia'
 import type { MountingOptions } from '@vue/test-utils'
-import { testI18nPlugin as i18nPlugin } from './test-i18n'
 
 // 通用 icon 组件
 function makeIcon(name: string) {

@@ -30,6 +30,20 @@
       </div>
       <template v-else>
         <el-table v-loading="busy" :data="rows">
+          <el-table-column :label="t('admin.v2.secondhandReview.colMedia')" width="90">
+            <template #default="{ row }">
+              <el-image
+                v-if="row.mediaUrls && row.mediaUrls.length"
+                class="v2-sh-review__thumb"
+                :src="row.mediaUrls[0]"
+                :preview-src-list="row.mediaUrls.filter(Boolean)"
+                fit="cover"
+                hide-on-click-modal
+                preview-teleported
+              />
+              <span v-else class="v2-sh-review__thumb--none">—</span>
+            </template>
+          </el-table-column>
           <el-table-column :label="t('admin.v2.secondhandReview.colListing')" min-width="220">
             <template #default="{ row }">
               <div class="v2-sh-review__item">
@@ -79,21 +93,23 @@
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessageBox } from 'element-plus'
-import { listSecondhandReviewQueue, reviewSecondhandListing } from '@/v2/api/admin'
+import { listSecondhandReviewQueue, reviewSecondhandListing, getAdminMediaDownloadUrl } from '@/v2/api/admin'
 import { presentError } from '@/v2/views/shared/errors'
 import { SECONDHAND_LISTING_STATE_DOMAIN, formatMoneyMinor, formatRfc3339 } from '@/v2/views/shared/format'
+import type { components } from '@api-schema'
 
 const { t } = useI18n()
 
-type ListingRow = {
-  id: string
-  title: string
-  state: string
-  anonymous?: boolean
-  priceAmountMinor: number
-  conditionLevel: string
-  createdAt?: string
-  seller?: { authorId?: string; handle?: string }
+type Schemas = components['schemas']
+
+/**
+ * 审核队列行 = 契约行 `SecondhandListing` + 本页签发的媒体直链。
+ * 此前本地复刻了整行（枚举放宽成 string、seller 内联成松形状），契约改格页面不会红，
+ * `as unknown as` 又绕过类型检查。绑定契约后 `mediaUrls` 是唯一的本端增补字段，显式声明。
+ */
+type ListingRow = Schemas['SecondhandListing'] & {
+  /** 已签发的媒体直链（缩略图 + 图集预览用）；解析失败或缺图时为空数组。 */
+  mediaUrls?: string[]
 }
 
 function errorTextOf(cause: unknown, fallback: string): string {
@@ -113,6 +129,25 @@ const CONDITION_LABELS: Record<string, string> = {
 }
 const rows = ref<ListingRow[]>([])
 const nextCursor = ref<string | null>(null)
+
+/**
+ * 为每行签发媒体直链：审核队列原先只显示标题价格，运营看不到商品图。
+ * 逐行把 mediaIds 换成短时效签名 URL（封面取 [0]，预览走整组）。单图签发失败不阻断列表，
+ * 该图落空串即可。skipCache 拿新签名（旧的可能已临期）。
+ */
+async function attachMediaUrls(list: ListingRow[], generation: number): Promise<void> {
+  await Promise.all(list.map(async (row) => {
+    if (generation !== reloadGeneration) return
+    if (!row.mediaIds?.length) { row.mediaUrls = []; return }
+    row.mediaUrls = await Promise.all(row.mediaIds.map(async (mediaId) => {
+      try {
+        return (await getAdminMediaDownloadUrl(mediaId, { skipCache: true })).url
+      } catch {
+        return ''
+      }
+    }))
+  }))
+}
 /**
  * 请求代次令牌：reload/loadMore 共用。快速切筛选时，先发的旧档响应会**迟到**——
  * 无令牌就会按到达顺序覆盖 rows，出现「列表是旧档、标签已是新档」的错档渲染，
@@ -129,9 +164,10 @@ async function reload(): Promise<void> {
   try {
     const page = await listSecondhandReviewQueue({ limit: 20, state: stateFilter.value as 'REVIEWING' })
     if (generation !== reloadGeneration) return
-    rows.value = page.items as unknown as ListingRow[]
+    rows.value = page.items
     nextCursor.value = page.nextCursor ?? null
     phase.value = 'ready'
+    await attachMediaUrls(rows.value, generation)
   } catch (cause) {
     if (generation !== reloadGeneration) return
     phase.value = 'error'
@@ -151,8 +187,9 @@ async function loadMore(): Promise<void> {
     })
     // 期间发生过 reload（切了筛选）=> 本页是旧档的续页，丢弃，不能追加到新档列表上。
     if (generation !== reloadGeneration) return
-    rows.value = [...rows.value, ...(page.items as unknown as ListingRow[])]
+    rows.value = [...rows.value, ...page.items]
     nextCursor.value = page.nextCursor ?? null
+    await attachMediaUrls(rows.value, generation)
   } catch (cause) {
     if (generation !== reloadGeneration) return
     await ElMessageBox.alert(errorTextOf(cause, t('admin.v2.secondhandReview.loadMoreFailed')), t('admin.v2.secondhandReview.noticeTitle'))
@@ -219,6 +256,16 @@ defineExpose({ phase, errorText, rows, nextCursor, stateFilter, reload, loadMore
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+.v2-sh-review__thumb {
+  width: 64px;
+  height: 64px;
+  border-radius: 6px;
+  border: 1px solid #ebeef5;
+}
+.v2-sh-review__thumb--none {
+  color: #bbb;
+  font-size: 12px;
 }
 .v2-sh-review__item-title {
   font-weight: 600;
