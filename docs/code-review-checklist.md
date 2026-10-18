@@ -68,7 +68,7 @@
 - [ ] SpotBugs 静态分析已启用
 
 ### 3.3 环境变量闭合
-- [ ] `scripts/check-env-consistency.sh` 通过
+- [ ] ⚠️ 无机审：V1 的 `scripts/check-env-consistency.sh` 已随 V1 下线删除（它硬编码读根目录 `docker-compose.yml`，那个文件也已不在），V2 版按 `docs/architecture-v2/CONFIGURATION.md` 的登记仍需新建。在此之前这一项只能人工过下面两条
 - [ ] application.yml 中所有 `${VAR}` 在 .env.example 中有定义
 - [ ] K8s Secret/ConfigMap 覆盖所有必需变量
 

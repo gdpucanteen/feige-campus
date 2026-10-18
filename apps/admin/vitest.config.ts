@@ -22,7 +22,7 @@ export default defineConfig({
       reporter: ['text', 'json', 'html', 'lcov'],
       reportsDirectory: './coverage',
       include: ['src/**/*.{ts,vue}'],
-      exclude: ['src/**/*.spec.ts', 'src/**/*.d.ts', 'src/auto-imports.d.ts', 'src/components.d.ts', 'src/stores/index.ts'],
+      exclude: ['src/**/*.spec.ts', 'src/**/*.d.ts', 'src/stores/index.ts'],
       // 防护: 覆盖率门槛棘轮只升不降。
       // 口径迁移（2026-10-02，B2 工具链升级）：vitest 3→4 的 v8 provider 改用
       // AST 精确重映射，同一代码树/同一批 525 个测试的实测从 91.22% 落到

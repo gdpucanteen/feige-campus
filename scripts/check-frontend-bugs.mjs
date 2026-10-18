@@ -61,7 +61,8 @@ function checkPropTypeCoverage() {
   const registryDir = join(projectRoot, 'apps/admin/src/views/page-builder/registry')
   if (!existsSync(registryDir)) {
     // V2-only 收敛后 page-builder（连同 registry/PropsPanel）已删除，本检查随之空转
-    console.log('  - page-builder registry 不存在（V1 已清除），跳过')
+    console.log('  - ⚠️ BUG-1 本轮未覆盖任何文件：判据仍钉在已删除的 V1 路径'
+      + '（apps/admin/src/views/page-builder/registry），迁到 v2/page-editor-v3 之前它不构成任何保护')
     return
   }
   const typesFile = readFile(join(registryDir, 'types.ts'))
@@ -200,7 +201,8 @@ function checkNumberConversion() {
   const pbDir = join(projectRoot, 'apps/admin/src/views/page-builder')
   if (!existsSync(pbDir)) {
     // V2-only 收敛后 page-builder 已删除，本检查随之空转
-    console.log('  - page-builder 目录不存在（V1 已清除），跳过')
+    console.log('  - ⚠️ BUG-5 本轮未覆盖任何文件：判据仍钉在已删除的 V1 路径'
+      + '（apps/admin/src/views/page-builder），迁到 v2 页面之前它不构成任何保护')
     return
   }
   const vueFiles = walkDir(pbDir, '.vue')

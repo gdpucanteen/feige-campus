@@ -41,7 +41,8 @@ class AdminStateContractVocabularyTest {
             "rating", "AdminRatingState",
             "feedback", "AdminFeedbackState",
             "order", "AdminOrderState",
-            "secondhand_listing", "AdminSecondhandListingState");
+            "secondhand_listing", "AdminSecondhandListingState",
+            "riders", "AdminRiderState");
 
     /** 管理端行视图 schema → 它的 state 该指向哪枚枚举（筛选侧与响应侧不许两套词汇）。 */
     private static final Map<String, String> ENUM_FOR_RECORD = ordered(

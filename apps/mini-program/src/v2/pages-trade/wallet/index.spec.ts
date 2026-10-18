@@ -124,6 +124,44 @@ describe('v2 钱包页', () => {
     wrapper.unmount()
   })
 
+  it('元转分按字符串分段取整数位：小数一位也必须精确成 1250，而不是先过一遍浮点', async () => {
+    moneyApi.topUp.mockResolvedValue({
+      paymentId: 'pay-1', amountMinor: 1250, currency: 'CNY',
+      state: 'PAID', expiresAt: '2026-10-07T08:00:00Z',
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { topupYuan: string; submitTopUp: () => Promise<void> }
+    vm.topupYuan = '12.5'
+    await vm.submitTopUp()
+    await flushPromises()
+    expect(moneyApi.topUp).toHaveBeenCalledWith(
+      { amountMinor: 1250, currency: 'CNY', channel: 'WECHAT' },
+      expect.anything(),
+    )
+    wrapper.unmount()
+  })
+
+  it('超过两位小数一律拒收：不发请求，并把原因显示出来（此前会被浮点编成一个悄悄不同的金额）', async () => {
+    moneyApi.topUp.mockResolvedValue({
+      paymentId: 'pay-1', amountMinor: 100, currency: 'CNY',
+      state: 'PAID', expiresAt: '2026-10-07T08:00:00Z',
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      topupYuan: string
+      submitTopUp: () => Promise<void>
+      topupHint: string
+      topupHintError: boolean
+    }
+    vm.topupYuan = '1.005'
+    await vm.submitTopUp()
+    await flushPromises()
+    expect(moneyApi.topUp).not.toHaveBeenCalled()
+    expect(vm.topupHint).toContain('金额格式')
+    expect(vm.topupHintError).toBe(true)
+    wrapper.unmount()
+  })
+
   it('充值成功：提示创建回执并刷新余额与账单', async () => {
     moneyApi.topUp.mockResolvedValue({
       paymentId: 'pay-1', amountMinor: 1000, currency: 'CNY',

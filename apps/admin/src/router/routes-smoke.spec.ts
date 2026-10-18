@@ -103,6 +103,7 @@ vi.mock('vue-i18n', () => ({
   // te：注册表派生标签的键存在性判定（index.vue registryLabel）。冒烟测试无消息表，
   // 一律判 false ⇒ 回退注册表原文，挂载路径与真实运行时一致。
   useI18n: () => ({ t: (key: string) => key, te: () => false, locale: { value: 'zh-CN' } }),
+  createI18n: () => ({ global: { locale: { value: 'zh-CN' } } }),
 }))
 vi.mock('vue-router', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn(), go: vi.fn(), currentRoute: { value: { path: '/' } } }),

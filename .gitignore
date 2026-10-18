@@ -147,3 +147,6 @@ apps/mini-program/dist-weapp/
 apps/mini-program/custom-tab-bar/
 # e2e 跑真后端的落盘残渣（登录令牌/媒体 ID/二进制探针），只在本机复跑用，永不入库
 apps/mini-program/e2e-media/
+
+# TypeScript 增量构建产物（此前提着两份 tsbuildinfo 进仓）
+*.tsbuildinfo

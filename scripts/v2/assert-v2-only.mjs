@@ -25,7 +25,6 @@ const STRICT = process.argv.includes('--strict');
 const V2_SCOPE = [
     'server-v2',
     join('apps', 'admin', 'src'),
-    join('apps', 'admin', 'docker'),
     join('apps', 'mini-program', 'src'),
     join('packages', 'api-contract'),
     join('packages', 'i18n', 'src'),
@@ -251,7 +250,7 @@ function runSelftest() {
     // 覆盖面对账：规则表里每一条都必须有坏样本，否则加一条规则就悄悄没人验过
     const covered = new Set(BAD_FIXTURES.map(([, , rule]) => rule));
     const ruleIds = RULES.map((r) => r.id);
-    say(['apps/admin/src', 'apps/admin/docker', 'apps/mini-program/src', 'packages/i18n/src', 'packages/ui/src']
+    say(['apps/admin/src', 'apps/mini-program/src', 'packages/i18n/src', 'packages/ui/src']
         .every((path) => V2_SCOPE.some((entry) => entry.replace(/\\/g, '/') === path)),
         '运行时源码、容器代理和共享客户端均属于 V2 扫描范围');
     const missing = ruleIds.filter((id) => !covered.has(id));

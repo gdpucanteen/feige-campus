@@ -22,6 +22,5 @@ data:
   # （logging.level.com.feige.v2: ${V2_LOG_LEVEL:INFO}），server-v2 里没有任何 LOG_LEVEL 读取处。
   V2_LOG_LEVEL: "debug"
   MANAGEMENT_ENDPOINT_HEALTH_SHOW_DETAILS: "always"
-  SPRINGDOC_ENABLED: "true"
   # 观察窗口的采样密度在 staging 调高，便于压测告警阈值
   MANAGEMENT_METRICS_TAGS_environment: "staging"

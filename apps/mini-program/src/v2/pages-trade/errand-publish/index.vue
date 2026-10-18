@@ -292,7 +292,6 @@ const itemValueMinor = computed<number | null>(() => {
   if (!Number.isFinite(yuan) || yuan < 0) return null
   return Math.round(yuan * 100)
 })
-
 const feeMinor = computed<number | null>(() => parseYuanToMinor(feeYuanText.value))
 
 const feeHint = computed(() => {

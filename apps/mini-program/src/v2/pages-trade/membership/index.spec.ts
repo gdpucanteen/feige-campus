@@ -1,70 +1,72 @@
 /**
- * V2 会员页用例：权益/预览/信用分三卡渲染口径、套餐筛选与默认选中、
- * 购买（意图创建 → 收银台调起 → 结果提示，H5 不伪造调起）、失败明细、
- * 金额/日期格式化、错误态与重试。
+ * V2 二手会员页用例：三请求并发装载、预览失败不挡主链、1970 占位时刻不渲染、
+ * 超额清单按策略分支、信用分"数据不足"不冒充满分、套餐按 enabled 筛选与选中态、
+ * 金额纯整数折算、购买只建支付意图（成功 ≠ 已开通）、失败分行展示、错误相位重试与登录引导。
  *
- * 注：页面模块级 ref 跨测试共享，beforeEach resetModules 保证隔离；
- * resetModules 后 V2ApiError 需动态取同源实例。
+ * 断言一律打在 DOM 上（wrapper.text() / find），不打在 defineExpose 出来的视图模型上：
+ * 后者在"数据到了但没通知视图"时照样绿——本仓 2026-10-11 admin 运营概况就是这么把
+ * 一整页停在"加载中"而断言全绿的。
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import { nextTick } from 'vue'
 import type { VueWrapper } from '@vue/test-utils'
+import { V2ApiError } from '../../services/api/client'
 
-const { taro, tradeApi, freshClient } = vi.hoisted(() => ({
+const { taro, trade } = vi.hoisted(() => ({
   taro: {
-    requestPayment: vi.fn(),
+    getStorageSync: vi.fn(),
+    setStorageSync: vi.fn(),
+    navigateTo: vi.fn(),
     showToast: vi.fn(),
-    getCurrentInstance: vi.fn(),
   },
-  tradeApi: {
+  trade: {
     getMembership: vi.fn(),
     getCreditScore: vi.fn(),
     getExpiryPreview: vi.fn(),
     purchaseMembership: vi.fn(),
   },
-  freshClient: { V2ApiError: null as unknown as new (init: Record<string, unknown>) => Error },
 }))
 
 vi.mock('@tarojs/taro', () => ({ default: taro }))
-vi.mock('../../services/api/trade', () => tradeApi)
+vi.mock('../../services/api/trade', () => trade)
 
 function plan(planCode: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return { planCode, enabled: true, priceAmountMinor: 3900, currency: 'CNY', bonusQuota: 10, durationDays: 30, ...overrides }
+}
+
+function membershipView(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return { plans: [plan('MONTHLY'), plan('QUARTERLY', { priceAmountMinor: 9900, durationDays: 90 })], ...overrides }
+}
+
+function creditScore(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return { score: 88, sufficientData: true, updatedAt: '2026-10-01T00:00:00Z', ...overrides }
+}
+
+function preview(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
-    planCode,
-    priceAmountMinor: 990,
-    durationDays: 30,
-    bonusQuota: 5,
-    enabled: true,
+    strategy: 'DELIST_OLDEST',
+    membershipExpiresAt: '2026-11-01T16:00:00Z',
+    freeQuotaAfterExpiry: 3,
+    onlineCount: 5,
+    affected: [
+      { id: 'l-1', title: '旧商品A', state: 'ON_SALE', createdAt: '2026-09-01T00:00:00Z' },
+      { id: 'l-2', title: '旧商品B', state: 'LOCKED', createdAt: '2026-09-02T00:00:00Z' },
+    ],
     ...overrides,
   }
 }
 
-function membership(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    plans: [plan('MONTHLY'), plan('QUARTERLY', { enabled: false }), plan('YEARLY')],
-    entitlement: null,
-    ...overrides,
-  }
-}
-
-function intent(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    id: 'pay-1',
-    status: 'PAYING',
-    gatewayParams: undefined,
-    ...overrides,
-  }
-}
-
-function cashierParams(): Record<string, string> {
-  return {
-    timeStamp: '1758000000',
-    nonceStr: 'n-1',
-    package: 'prepay_id=wx123',
-    signType: 'MD5',
-    paySign: 'sign-abc',
-  }
+function apiError(code: string, message: string, httpStatus = 409, details: Record<string, unknown> = {}): V2ApiError {
+  return new V2ApiError({
+    code,
+    number: 10_004,
+    httpStatus,
+    message,
+    traceId: 'trace-mv-1',
+    retryable: false,
+    details,
+    envelope: true,
+  })
 }
 
 async function mountPage(): Promise<VueWrapper<unknown>> {
@@ -76,284 +78,314 @@ async function mountPage(): Promise<VueWrapper<unknown>> {
   return wrapper
 }
 
-type Vm = {
-  state: string
-  errorText: string
-  errorLines: string[]
-  purchaseNotice: string
-  entitlement: unknown
-  expiryPreview: unknown
-  selectedPlan: string
-  purchasablePlans: Array<{ planCode: string; enabled: boolean }>
-  load: () => Promise<void>
-  purchase: () => Promise<void>
-  formatYuan: (minor: number | undefined) => string
-  formatDate: (value: string | undefined) => string
+/** 默认三请求都成功：单测只覆写自己关心的那一路。 */
+function happyPaths(): void {
+  trade.getMembership.mockResolvedValue(membershipView())
+  trade.getCreditScore.mockResolvedValue(creditScore())
+  trade.getExpiryPreview.mockResolvedValue(preview())
 }
 
-function vmOf(wrapper: VueWrapper<unknown>): Vm {
-  return wrapper.vm as unknown as Vm
-}
-
-beforeEach(async () => {
-  vi.resetModules()
-  vi.clearAllMocks()
-  freshClient.V2ApiError = (await import('../../services/api/client')).V2ApiError as never
-  taro.requestPayment.mockResolvedValue(undefined)
-  tradeApi.getMembership.mockResolvedValue(membership())
-  tradeApi.getCreditScore.mockResolvedValue({ score: 88, sufficientData: true, updatedAt: '2026-10-01T00:00:00Z' })
-  tradeApi.getExpiryPreview.mockResolvedValue(null)
-  tradeApi.purchaseMembership.mockResolvedValue(intent())
+beforeEach(() => {
+  happyPaths()
 })
 
-afterEach(() => {
-  if (process.env.TARO_ENV) delete process.env.TARO_ENV
-})
-
-describe('v2 会员页 · 加载与三卡渲染', () => {
-  it('加载成功：权益卡/信用分/套餐渲染，默认选中首个可用套餐', async () => {
-    tradeApi.getMembership.mockResolvedValueOnce(membership({
-      entitlement: { planCode: 'YEARLY', startsAt: '2026-01-01T00:00:00Z', expiresAt: '2026-12-31T00:00:00Z', status: 'ACTIVE' },
-    }))
+describe('装载：三个只读请求并发，预览那一路坏了不许拖垮整页', () => {
+  it('就绪后加载相位从 DOM 消失，无权益时如实写"当前无生效会员"', async () => {
     const wrapper = await mountPage()
-    const vm = vmOf(wrapper)
-    expect(vm.state).toBe('ready')
-    expect(vm.entitlement).not.toBeNull()
-    expect(wrapper.text()).toContain('年度会员')
-    expect(wrapper.text()).toContain('会员生效中')
-    expect(wrapper.text()).toContain('有效期至 2026-12-31')
-    // 信用分 sufficientData=true → 直出分值
-    expect(wrapper.find('.v2-mv__score').text()).toBe('88')
-    // 可用套餐只有 MONTHLY 与 YEARLY（QUARTERLY 被禁用过滤）
-    expect(vm.purchasablePlans.map((p) => p.planCode)).toEqual(['MONTHLY', 'YEARLY'])
-    expect(vm.selectedPlan).toBe('MONTHLY')
-    expect(wrapper.findAll('.v2-mv__card--plan')).toHaveLength(2)
-    expect(wrapper.text()).toContain('¥9.90') // 990 分
-    wrapper.unmount()
-  })
 
-  it('无生效会员：展示空权益卡，不推导会员状态', async () => {
-    const wrapper = await mountPage()
+    expect(trade.getMembership).toHaveBeenCalledTimes(1)
+    expect(trade.getCreditScore).toHaveBeenCalledTimes(1)
+    expect(trade.getExpiryPreview).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('.feige-phase').exists()).toBe(false)
     expect(wrapper.text()).toContain('当前无生效会员')
-    expect(wrapper.text()).not.toContain('会员生效中')
-    wrapper.unmount()
+    expect(wrapper.find('.v2-mv__card--active').exists()).toBe(false)
   })
 
-  it('信用分数据不足：显示"暂无足够交易数据"而非初始分', async () => {
-    tradeApi.getCreditScore.mockResolvedValueOnce({ score: 80, sufficientData: false, updatedAt: '2026-10-01T00:00:00Z' })
+  it('权益卡只按服务端下发的 entitlement 渲染，到期日取日期部分', async () => {
+    trade.getMembership.mockResolvedValue(membershipView({
+      entitlement: { planCode: 'SEMESTER', startsAt: '2026-05-01T00:00:00Z', expiresAt: '2026-11-01T16:00:00Z', status: 'ACTIVE' },
+    }))
+
     const wrapper = await mountPage()
-    expect(wrapper.find('.v2-mv__score').text()).toBe('暂无足够交易数据')
-    wrapper.unmount()
+
+    expect(wrapper.text()).toContain('学期会员生效中')
+    // 标签本身以"会员"结尾，模板再拼一个"会员"就是叠字（这一条钉的是 2026-10-11 实测到的 DOM 原文）
+    expect(wrapper.text()).not.toContain('会员会员')
+    expect(wrapper.find('.v2-mv__card--active').exists()).toBe(true)
+    expect(wrapper.text()).toContain('有效期至 2026-11-01')
+    expect(wrapper.text()).not.toContain('当前无生效会员')
   })
 
-  it('到期预览：1970 占位不渲染；KEEP_ALL 与 DELIST_OLDEST 两种策略口径', async () => {
-    // 1970 占位（无会员）→ 不渲染预览卡
-    tradeApi.getExpiryPreview.mockResolvedValueOnce({
-      strategy: 'KEEP_ALL', membershipExpiresAt: '1970-01-01T00:00:00Z',
-      freeQuotaAfterExpiry: 3, onlineCount: 5, affected: [],
-    })
-    const noPreview = await mountPage()
-    expect(noPreview.text()).not.toContain('到期影响预览')
-    noPreview.unmount()
+  it('四档周期都按后台标签渲染，页面不写死周期或价格', async () => {
+    trade.getMembership.mockResolvedValue(membershipView({
+      plans: [plan('MONTHLY'), plan('QUARTERLY'), plan('SEMESTER'), plan('YEARLY')],
+    }))
 
-    tradeApi.getExpiryPreview.mockResolvedValueOnce({
-      strategy: 'KEEP_ALL', membershipExpiresAt: '2026-12-31T00:00:00Z',
-      freeQuotaAfterExpiry: 3, onlineCount: 5, affected: [],
-    })
-    const keepAll = await mountPage()
-    expect(keepAll.text()).toContain('到期影响预览')
-    expect(keepAll.text()).toContain('会员到期后免费额度 3 件')
-    expect(keepAll.text()).toContain('超额商品将全部保留（停止新增发布，不静默删除）。')
-    keepAll.unmount()
-
-    tradeApi.getExpiryPreview.mockResolvedValueOnce({
-      strategy: 'DELIST_OLDEST', membershipExpiresAt: '2026-12-31T00:00:00Z',
-      freeQuotaAfterExpiry: 3, onlineCount: 5,
-      affected: [{ id: 'l-1', title: '旧书' }, { id: 'l-2', title: '台灯' }],
-    })
-    const delist = await mountPage()
-    expect(delist.text()).toContain('到期后按策略从旧到新下架 2 件（交易占用除外）。')
-    expect(delist.text()).toContain('· 旧书')
-    expect(delist.text()).toContain('· 台灯')
-    delist.unmount()
-  })
-
-  it('预览接口失败不挡会员页：如实置空，页面照常 ready', async () => {
-    tradeApi.getExpiryPreview.mockRejectedValueOnce(new Error('preview offline'))
     const wrapper = await mountPage()
-    const vm = vmOf(wrapper)
-    expect(vm.state).toBe('ready')
-    expect(vm.expiryPreview).toBeNull()
+
+    for (const label of ['月度会员', '季度会员', '学期会员', '年度会员']) {
+      expect(wrapper.text()).toContain(label)
+    }
+  })
+
+  it('契约里出现页面没标签的 planCode 时原样回显，不编一个中文名', async () => {
+    trade.getMembership.mockResolvedValue(membershipView({
+      plans: [plan('ANNUAL')],
+    }))
+
+    const wrapper = await mountPage()
+
+    expect(wrapper.text()).toContain('ANNUAL')
+    expect(wrapper.text()).not.toContain('年度会员')
+  })
+
+  it('预览请求失败只置空那一卡，会员页仍进入就绪态', async () => {
+    trade.getExpiryPreview.mockRejectedValue(apiError('INTERNAL_ERROR', '预览服务暂不可用', 500))
+
+    const wrapper = await mountPage()
+
+    expect(wrapper.find('.feige-phase--error').exists()).toBe(false)
+    expect(wrapper.text()).toContain('会员套餐')
     expect(wrapper.text()).not.toContain('到期影响预览')
-    wrapper.unmount()
   })
 
-  it('加载失败：错误态 + 服务端文案，重试恢复', async () => {
-    tradeApi.getMembership.mockRejectedValueOnce(new freshClient.V2ApiError({
-      code: 'INTERNAL_ERROR', number: 10_500, httpStatus: 500,
-      message: '会员服务不可用', traceId: 't', retryable: true, details: {}, envelope: true,
+  it('无会员时的 1970 占位到期时刻不渲染预览卡', async () => {
+    trade.getExpiryPreview.mockResolvedValue(preview({ membershipExpiresAt: '1970-01-01T00:00:00Z' }))
+
+    const wrapper = await mountPage()
+
+    expect(wrapper.text()).not.toContain('到期影响预览')
+  })
+})
+
+describe('到期影响预览：策略分支与受影响清单', () => {
+  it('KEEP_ALL 给"全部保留、停止新增"口径且不列下架清单', async () => {
+    trade.getExpiryPreview.mockResolvedValue(preview({ strategy: 'KEEP_ALL', affected: [] }))
+
+    const wrapper = await mountPage()
+
+    expect(wrapper.text()).toContain('到期影响预览')
+    expect(wrapper.text()).toContain('超额商品将全部保留')
+    expect(wrapper.text()).not.toContain('从旧到新下架')
+    expect(wrapper.findAll('.v2-mv__card').length).toBeGreaterThan(0)
+  })
+
+  it('DELIST_OLDEST 写出件数并逐条列出受影响商品', async () => {
+    const wrapper = await mountPage()
+
+    expect(wrapper.text()).toContain('从旧到新下架 2 件')
+    expect(wrapper.text()).toContain('· 旧商品A')
+    expect(wrapper.text()).toContain('· 旧商品B')
+    expect(wrapper.text()).not.toContain('超额商品将全部保留')
+  })
+
+  it('额度与在线数直接取响应字段，前端不自行推导', async () => {
+    trade.getExpiryPreview.mockResolvedValue(preview({ freeQuotaAfterExpiry: 2, onlineCount: 7, affected: [] }))
+
+    const wrapper = await mountPage()
+
+    expect(wrapper.text()).toContain('免费额度 2 件')
+    expect(wrapper.text()).toContain('当前在线')
+    expect(wrapper.text()).toContain('7 件')
+  })
+})
+
+describe('信用分与套餐卡', () => {
+  it('数据不足时显示提示而不是把初始分当信用展示', async () => {
+    trade.getCreditScore.mockResolvedValue(creditScore({ score: 60, sufficientData: false }))
+
+    const wrapper = await mountPage()
+
+    // 分值那一格由 sufficientData 决定内容：数据不足时它必须不出现任何数字
+    expect(wrapper.find('.v2-mv__score').text()).toBe('暂无足够交易数据')
+    expect(wrapper.text()).not.toContain('60')
+  })
+
+  it('数据足够时展示分值本身', async () => {
+    const wrapper = await mountPage()
+
+    expect(wrapper.find('.v2-mv__score').text()).toBe('88')
+    expect(wrapper.text()).not.toContain('暂无足够交易数据')
+  })
+
+  it('只渲染 enabled 的套餐，并默认选中第一张可购', async () => {
+    trade.getMembership.mockResolvedValue(membershipView({
+      plans: [plan('MONTHLY', { enabled: false }), plan('QUARTERLY'), plan('YEARLY')],
     }))
-    const wrapper = await mountPage()
-    const vm = vmOf(wrapper)
-    expect(vm.state).toBe('error')
-    expect(vm.errorText).toBe('会员服务不可用')
 
-    tradeApi.getMembership.mockResolvedValueOnce(membership())
-    wrapper.find('.feige-error-phase__action').trigger('tap')
-    await flushPromises()
-    expect(vm.state).toBe('ready')
-    wrapper.unmount()
-  })
-
-  it('点套餐卡切换选中态', async () => {
     const wrapper = await mountPage()
-    const vm = vmOf(wrapper)
+
     const cards = wrapper.findAll('.v2-mv__card--plan')
-    cards[1]!.trigger('tap')
-    await nextTick()
-    expect(vm.selectedPlan).toBe('YEARLY')
-    expect(cards[1]!.classes()).toContain('v2-mv__card--selected')
-    expect(cards[0]!.classes()).not.toContain('v2-mv__card--selected')
-    wrapper.unmount()
+    expect(cards).toHaveLength(2)
+    expect(cards[0]?.classes()).toContain('v2-mv__card--selected')
+    expect(cards[1]?.classes()).not.toContain('v2-mv__card--selected')
+    expect(wrapper.text()).not.toContain('月度会员')
+  })
+
+  it('点另一张套餐卡把选中态移过去', async () => {
+    const wrapper = await mountPage()
+
+    await wrapper.findAll('.v2-mv__card--plan')[1]?.trigger('tap')
+
+    const cards = wrapper.findAll('.v2-mv__card--plan')
+    expect(cards[0]?.classes()).not.toContain('v2-mv__card--selected')
+    expect(cards[1]?.classes()).toContain('v2-mv__card--selected')
+  })
+
+  it('价格由分折算成元，两位补零、不出现浮点尾巴', async () => {
+    trade.getMembership.mockResolvedValue(membershipView({
+      plans: [plan('MONTHLY', { priceAmountMinor: 5 }), plan('QUARTERLY', { priceAmountMinor: 12345 }), plan('YEARLY', { priceAmountMinor: 1050 })],
+    }))
+
+    const wrapper = await mountPage()
+
+    const prices = wrapper.findAll('.v2-mv__price').map((node) => node.text())
+    expect(prices).toEqual(['¥0.05', '¥123.45', '¥10.50'])
+  })
+
+  it('一张可购套餐都没有时购买按钮禁用，点击也不会发购买请求', async () => {
+    trade.getMembership.mockResolvedValue(membershipView({ plans: [plan('MONTHLY', { enabled: false })] }))
+
+    const wrapper = await mountPage()
+    const cta = wrapper.find('.v2-mv__primary')
+
+    expect(cta.attributes('disabled')).toBeDefined()
+    await cta.trigger('tap')
+    expect(trade.purchaseMembership).not.toHaveBeenCalled()
+  })
+
+  it('同一状态下直接调 purchase 也不发单：disabled 只是 DOM 那道闸，函数自己还得挡一层', async () => {
+    // 上面那条挡不住实现：test-utils 对带 disabled 的元素根本不分发事件，
+    // 把函数里的 !selectedPlan 判断删掉它照样绿（M7 变异实测）。
+    trade.getMembership.mockResolvedValue(membershipView({ plans: [plan('MONTHLY', { enabled: false })] }))
+
+    const wrapper = await mountPage()
+    await (wrapper.vm as unknown as { purchase: () => Promise<void> }).purchase()
+
+    expect(trade.purchaseMembership).not.toHaveBeenCalled()
+    expect(wrapper.text()).not.toContain('支付意图已创建')
   })
 })
 
-describe('v2 会员页 · 购买流程', () => {
-  it('收银台五要素齐备：调起微信支付，成功提示"生效以回调为准"', async () => {
-    tradeApi.purchaseMembership.mockResolvedValueOnce(intent({
-      id: 'pay-9', status: 'PAYING', gatewayParams: cashierParams(),
-    }))
-    const wrapper = await mountPage()
-    const vm = vmOf(wrapper)
-    await vm.purchase()
-    expect(tradeApi.purchaseMembership).toHaveBeenCalledWith({ planCode: 'MONTHLY' })
-    expect(taro.requestPayment).toHaveBeenCalledWith({
-      timeStamp: '1758000000', nonceStr: 'n-1', package: 'prepay_id=wx123', signType: 'MD5', paySign: 'sign-abc',
+describe('购买：只创建支付意图，成功不等于已开通', () => {
+  it('下单带上选中的 planCode，文案给单号与状态并重新拉取会员视图', async () => {
+    trade.purchaseMembership.mockResolvedValue({
+      id: 'pay-9', bizType: 'SECONDHAND', bizId: 'o-1', amountMinor: 9900, currency: 'CNY',
+      channel: 'WECHAT_PAY', status: 'AUTHORIZED', createdAt: '2026-10-11T00:00:00Z',
     })
-    expect(vm.purchaseNotice).toBe('支付已调起完成，会员将在支付成功后自动生效。')
-    // 调起后重新拉取会员态
-    expect(tradeApi.getMembership).toHaveBeenCalledTimes(2)
-    wrapper.unmount()
-  })
-
-  it('支付被取消/失败：如实提示未完成，意图仍保留可重试', async () => {
-    tradeApi.purchaseMembership.mockResolvedValueOnce(intent({ id: 'pay-9', gatewayParams: cashierParams() }))
-    taro.requestPayment.mockRejectedValueOnce(new Error('requestPayment:fail cancel'))
     const wrapper = await mountPage()
-    const vm = vmOf(wrapper)
-    await vm.purchase()
-    expect(vm.purchaseNotice).toBe('支付未完成：requestPayment:fail cancel。支付意图已创建（单号 pay-9），可稍后重试。')
-    wrapper.unmount()
+
+    await wrapper.findAll('.v2-mv__card--plan')[1]?.trigger('tap')
+    await wrapper.find('.v2-mv__primary').trigger('tap')
+    await flushPromises()
+
+    expect(trade.purchaseMembership).toHaveBeenCalledTimes(1)
+    expect(trade.purchaseMembership.mock.calls[0]?.[0]).toEqual({ planCode: 'QUARTERLY' })
+    expect(wrapper.text()).toContain('支付意图已创建（单号 pay-9，状态 AUTHORIZED）')
+    expect(wrapper.text()).not.toContain('会员已开通')
+    expect(trade.getMembership).toHaveBeenCalledTimes(2)
   })
 
-  it('支付失败且无 message：兜底"用户取消或渠道失败"', async () => {
-    tradeApi.purchaseMembership.mockResolvedValueOnce(intent({ id: 'pay-9', gatewayParams: cashierParams() }))
-    taro.requestPayment.mockRejectedValueOnce('cancelled')
+  it('响应没有 status 时按 PAYING 口径写，不编一个"成功"状态', async () => {
+    trade.purchaseMembership.mockResolvedValue({
+      id: 'pay-8', bizType: 'SECONDHAND', bizId: 'o-1', amountMinor: 3900, currency: 'CNY',
+      channel: 'WECHAT_PAY', createdAt: '2026-10-11T00:00:00Z',
+    })
     const wrapper = await mountPage()
-    const vm = vmOf(wrapper)
-    await vm.purchase()
-    expect(vm.purchaseNotice).toBe('支付未完成：用户取消或渠道失败。支付意图已创建（单号 pay-9），可稍后重试。')
-    wrapper.unmount()
+
+    await wrapper.find('.v2-mv__primary').trigger('tap')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('状态 PAYING')
   })
 
-  it('H5 无收银台：不伪造调起，如实提示意图已创建', async () => {
-    process.env.TARO_ENV = 'h5'
-    tradeApi.purchaseMembership.mockResolvedValueOnce(intent({ id: 'pay-h5', gatewayParams: cashierParams() }))
-    const wrapper = await mountPage()
-    const vm = vmOf(wrapper)
-    await vm.purchase()
-    expect(taro.requestPayment).not.toHaveBeenCalled()
-    expect(vm.purchaseNotice).toBe('支付意图已创建（单号 pay-h5，状态 PAYING）。完成支付后会员自动生效。')
-    wrapper.unmount()
-  })
-
-  it('gatewayParams 缺项/非法 signType：按无收银台处理（不伪造调起）', async () => {
-    tradeApi.purchaseMembership.mockResolvedValueOnce(intent({
-      id: 'pay-x', status: 'PAYING',
-      gatewayParams: { timeStamp: '1758000000', nonceStr: 'n-1', package: 'prepay_id=wx123', paySign: 'sign-abc', signType: 'WEIRD' },
+  it('请求在途时按钮禁用，连点两次只发一单', async () => {
+    let release: (order: Record<string, unknown>) => void = () => undefined
+    trade.purchaseMembership.mockImplementation(() => new Promise((resolve) => {
+      release = resolve
     }))
     const wrapper = await mountPage()
-    const vm = vmOf(wrapper)
-    await vm.purchase()
-    expect(taro.requestPayment).not.toHaveBeenCalled()
-    expect(vm.purchaseNotice).toContain('支付意图已创建（单号 pay-x')
+    const cta = wrapper.find('.v2-mv__primary')
 
-    // 缺 timeStamp
-    tradeApi.purchaseMembership.mockResolvedValueOnce(intent({
-      id: 'pay-y', gatewayParams: { nonceStr: 'n-1', package: 'p', paySign: 's', signType: 'MD5' },
-    }))
-    await vm.purchase()
-    expect(taro.requestPayment).not.toHaveBeenCalled()
-    expect(vm.purchaseNotice).toContain('支付意图已创建（单号 pay-y')
+    await cta.trigger('tap')
+    await cta.trigger('tap')
 
-    // gatewayParams 整个缺失（新单为空）
-    tradeApi.purchaseMembership.mockResolvedValueOnce(intent({ id: 'pay-z', gatewayParams: undefined }))
-    await vm.purchase()
-    expect(taro.requestPayment).not.toHaveBeenCalled()
-    expect(vm.purchaseNotice).toContain('支付意图已创建（单号 pay-z')
-    wrapper.unmount()
+    expect(wrapper.find('.v2-mv__primary').attributes('disabled')).toBeDefined()
+    expect(wrapper.text()).toContain('创建支付中…')
+    expect(trade.purchaseMembership).toHaveBeenCalledTimes(1)
+
+    release({
+      id: 'pay-7', bizType: 'SECONDHAND', bizId: 'o-1', amountMinor: 3900, currency: 'CNY',
+      channel: 'WECHAT_PAY', status: 'PAYING', createdAt: '2026-10-11T00:00:00Z',
+    })
+    await flushPromises()
+
+    expect(wrapper.find('.v2-mv__primary').attributes('disabled')).toBeUndefined()
+    expect(wrapper.text()).toContain('单号 pay-7')
   })
 
-  it('购买接口失败：错误行 + V2ApiError details 明细逐行展示', async () => {
-    tradeApi.purchaseMembership.mockRejectedValueOnce(new freshClient.V2ApiError({
-      code: 'PLAN_NOT_PURCHASABLE', number: 10_422, httpStatus: 422,
-      message: '套餐暂不可购买', traceId: 't', retryable: false,
-      details: { planCode: 'QUARTERLY 已下架', note: '' }, envelope: true,
+  it('在途时再直接调一次 purchase 也只发一单（重复扣款的第一道闸在函数里）', async () => {
+    let release: (order: Record<string, unknown>) => void = () => undefined
+    trade.purchaseMembership.mockImplementation(() => new Promise((resolve) => {
+      release = resolve
     }))
     const wrapper = await mountPage()
-    const vm = vmOf(wrapper)
-    await vm.purchase()
-    expect(vm.errorLines).toEqual(['套餐暂不可购买', 'planCode: QUARTERLY 已下架'])
-    expect(vm.purchaseNotice).toBe('')
-    expect(wrapper.findAll('.v2-mv__error').map((e) => e.text())).toEqual(['套餐暂不可购买', 'planCode: QUARTERLY 已下架'])
-    wrapper.unmount()
-  })
+    const vm = wrapper.vm as unknown as { purchase: () => Promise<void> }
 
-  it('购买接口失败（非 V2ApiError）：只有兜底一行', async () => {
-    tradeApi.purchaseMembership.mockRejectedValueOnce(new Error('offline'))
-    const wrapper = await mountPage()
-    const vm = vmOf(wrapper)
-    await vm.purchase()
-    expect(vm.errorLines).toEqual(['购买失败，请稍后重试'])
-    wrapper.unmount()
-  })
-
-  it('进行中互斥 + 未选套餐时点击不发生请求', async () => {
-    let release: (v: unknown) => void = () => undefined
-    tradeApi.purchaseMembership.mockImplementationOnce(() => new Promise((r) => { release = r }))
-    const wrapper = await mountPage()
-    const vm = vmOf(wrapper)
-    vm.selectedPlan = '' // 未选套餐
-    await vm.purchase()
-    expect(tradeApi.purchaseMembership).not.toHaveBeenCalled()
-
-    vm.selectedPlan = 'MONTHLY'
     const first = vm.purchase()
-    await vm.purchase() // purchasing=true 互斥
-    expect(tradeApi.purchaseMembership).toHaveBeenCalledTimes(1)
-    release(intent({ id: 'pay-lock' }))
-    await first
-    wrapper.unmount()
+    const second = vm.purchase()
+
+    expect(trade.purchaseMembership).toHaveBeenCalledTimes(1)
+
+    release({
+      id: 'pay-6', bizType: 'SECONDHAND', bizId: 'o-1', amountMinor: 3900, currency: 'CNY',
+      channel: 'WECHAT_PAY', status: 'PAYING', createdAt: '2026-10-11T00:00:00Z',
+    })
+    await Promise.all([first, second])
+
+    expect(trade.purchaseMembership).toHaveBeenCalledTimes(1)
+  })
+
+  it('下单失败：主文案加 details 里的非空字符串逐行展示，空值不占行', async () => {
+    trade.purchaseMembership.mockRejectedValue(
+      apiError('QUOTA_EXCEEDED', '当前在线商品已达额度上限', 409, { guide: '先下架再购买', blank: '', count: 12 }),
+    )
+    const wrapper = await mountPage()
+
+    await wrapper.find('.v2-mv__primary').trigger('tap')
+    await flushPromises()
+
+    const lines = wrapper.findAll('.v2-mv__error').map((node) => node.text())
+    expect(lines).toEqual(['当前在线商品已达额度上限', 'guide: 先下架再购买'])
+    expect(wrapper.text()).not.toContain('支付意图已创建')
+    expect(wrapper.find('.v2-mv__primary').attributes('disabled')).toBeUndefined()
   })
 })
 
-describe('v2 会员页 · 格式化口径', () => {
-  it('formatYuan：分 → 元字符串（补零/整除/缺省）', async () => {
+describe('装载失败：错误相位按错误家族分支', () => {
+  it('普通失败给"重新加载"，点它会把三请求再发一遍', async () => {
+    trade.getMembership.mockRejectedValueOnce(apiError('INTERNAL_ERROR', '会员服务暂不可用', 500))
+
     const wrapper = await mountPage()
-    const vm = vmOf(wrapper)
-    expect(vm.formatYuan(undefined)).toBe('-')
-    expect(vm.formatYuan(990)).toBe('9.90')
-    expect(vm.formatYuan(5)).toBe('0.05')
-    expect(vm.formatYuan(100)).toBe('1.00')
-    expect(vm.formatYuan(12345)).toBe('123.45')
-    wrapper.unmount()
+
+    expect(wrapper.find('.feige-phase--error').exists()).toBe(true)
+    expect(wrapper.text()).toContain('会员服务暂不可用')
+
+    await wrapper.find('.feige-error-phase__action').trigger('tap')
+    await flushPromises()
+
+    expect(trade.getMembership).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('.feige-phase--error').exists()).toBe(false)
+    expect(wrapper.text()).toContain('会员套餐')
   })
 
-  it('formatDate：缺省 "-"，否则截断到日', async () => {
+  it('认证类失败给"需要登录"，文案是登录引导而不是术语', async () => {
+    trade.getMembership.mockRejectedValue(apiError('TENANT_CONTEXT_MISSING', '租户上下文缺失', 401))
+
     const wrapper = await mountPage()
-    const vm = vmOf(wrapper)
-    expect(vm.formatDate(undefined)).toBe('-')
-    expect(vm.formatDate('2026-12-31T23:59:59Z')).toBe('2026-12-31')
-    wrapper.unmount()
+
+    expect(wrapper.text()).toContain('需要登录')
+    expect(wrapper.text()).toContain('登录后即可查看内容，请先登录')
+    expect(wrapper.text()).not.toContain('租户上下文缺失')
   })
 })

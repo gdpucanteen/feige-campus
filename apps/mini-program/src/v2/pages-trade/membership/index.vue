@@ -11,7 +11,7 @@
     <view v-else class="v2-mv__body">
       <!-- 当前权益：到期即不展示（服务端按时间判定），前端不做会员状态推导 -->
       <view v-if="entitlement" class="v2-mv__card v2-mv__card--active">
-        <text class="v2-mv__title">{{ PLAN_LABELS[entitlement.planCode] ?? entitlement.planCode }}会员生效中</text>
+        <text class="v2-mv__title">{{ PLAN_LABELS[entitlement.planCode] ?? entitlement.planCode }}生效中</text>
         <text class="v2-mv__meta">有效期至 {{ formatDate(entitlement.expiresAt) }}</text>
       </view>
       <view v-else class="v2-mv__card">

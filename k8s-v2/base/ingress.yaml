@@ -31,6 +31,9 @@ metadata:
     # 写在 Ingress 上是无效注解（ingress-nginx 不识别，静默忽略）——真实 IP 链路取决于
     # 控制器全局配置与 TRUSTED_PROXY_PREFIXES 的对账，verify-deploy 的清单门禁负责核对该项
     # （fullaudit-20261006 D-FA-090：删掉假注解，避免读者误以为生效由本清单保证）。
+    # 2026-10-10 补充：对账的另一头如今只是清单值，应用侧不读 TRUSTED_PROXY_PREFIXES
+    # （同名配置键已删，见 docs/operations/V2-OPERATIONS.md 第 7 节）；控制器是否覆写
+    # X-Forwarded-For 才是决定应用看到什么地址的那一环。
     # 限流在应用侧与边缘侧双层：这里只做粗颗粒突发保护
     nginx.ingress.kubernetes.io/limit-rps: "30"
     nginx.ingress.kubernetes.io/limit-burst-multiplier: "3"

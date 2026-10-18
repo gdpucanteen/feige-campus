@@ -83,6 +83,7 @@ vi.mock('@/router', () => ({
 
 vi.mock('vue-i18n', () => ({
   useI18n: () => ({ t: (s: string) => s, te: () => false, locale: { value: 'zh-CN' } }),
+  createI18n: () => ({ global: { locale: { value: 'zh-CN' } } }),
 }))
 
 vi.mock('@/stores', () => ({
