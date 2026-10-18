@@ -2,6 +2,7 @@ package com.feige.v2.bootstrap.commerce;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -191,7 +192,11 @@ class SecondhandArbitrationSettlementIT {
 
         // 回执落地之后放款才成立，且基数是扣掉已退金额的净额：(10000 − 3000) × 98% = 6860 分。
         trades.releaseEscrow(new ReleaseEscrow(TENANT, order, null, "trace-release-after-refund"), party(seller));
-        assertThat(commandRowsOf(order)).hasSize(2);
+        // 放款拆两条幂等命令：佣金腿（10000 − 6860 = 3140，担保户→平台收入）+ 放款腿。
+        assertThat(commandRowsOf(order)).hasSize(3);
+        assertThat(commandRowsOf(order)).filteredOn(row -> "SECONDHAND_PLATFORM_FEE".equals(row.get("kind")))
+                .extracting("amount_minor", "state").as("佣金腿按同一时刻的持有余额扣净额")
+                .containsExactly(tuple(3_140L, "PENDING"));
         assertThat(commandRowsOf(order)).filteredOn(row -> "ESCROW_RELEASE".equals(row.get("kind")))
                 .extracting("amount_minor").as("放款按已落账退款之后的余额算，再扣 2% 佣金")
                 .containsExactly(6_860L);
@@ -229,10 +234,12 @@ class SecondhandArbitrationSettlementIT {
 
         trades.releaseEscrow(new ReleaseEscrow(TENANT, order, null, "trace-release-after-ruling"), party(seller));
         // 8800 分 × (1 − 2% 佣金) = 8624 分：命令带的是净额，佣金留在担保户而不是凭空消失。
-        assertThat(commandRow(order)).extracting("kind", "amount_minor", "state")
+        // 放款拆两条幂等命令：佣金腿（8800 − 8624 = 176，担保户→平台收入）先入队，放款腿随后。
+        assertThat(commandRowsOf(order)).extracting("kind", "amount_minor", "state")
                 .as("本 IT 不装配 worker：命令停在投递即终态，是本用例的装配边界（消费后转终态见 CommerceSettlementWorkerTest）")
-                .containsExactly("ESCROW_RELEASE", 8_624L, "PENDING");
-        assertThat(commandRows(order)).isEqualTo(1);
+                .containsExactly(
+                        tuple("SECONDHAND_PLATFORM_FEE", 176L, "PENDING"),
+                        tuple("ESCROW_RELEASE", 8_624L, "PENDING"));
     }
 
     @Test
@@ -330,17 +337,20 @@ class SecondhandArbitrationSettlementIT {
 
         SettlementSubmission released = trades.releaseEscrow(new ReleaseEscrow(TENANT, order, null, "trace-release"),
                 party(seller));
-        assertThat(commandRow(order)).extracting("business_event_id", "state")
+        // 放款拆两条幂等命令：佣金腿（6400 − 6272 = 128）+ 放款腿；断言钉在放款腿那一条上。
+        assertThat(commandRowsOf(order)).hasSize(2);
+        assertThat(commandRowsOf(order)).filteredOn(row -> "ESCROW_RELEASE".equals(row.get("kind")))
+                .extracting("business_event_id", "state")
                 .as("本 IT 不装配 worker：命令停在投递即终态，是本用例的装配边界（消费后转终态见 CommerceSettlementWorkerTest）")
-                .containsExactly(released.command().businessEventId(), "PENDING");
+                .containsExactly(tuple(released.command().businessEventId(), "PENDING"));
         assertThat(trades.findForActor(party(seller), order).settlementState())
                 .isEqualTo(SettlementState.SETTLEMENT_REQUESTED);
 
-        // 重复申请放款：命令唯一键挡住第二条，订单不会被推进两次。
+        // 重复申请放款：命令唯一键挡住重投，订单不会被推进两次（两条命令各只有一行）。
         SettlementSubmission again = trades.releaseEscrow(new ReleaseEscrow(TENANT, order, null, "trace-release-2"),
                 party(seller));
         assertThat(again.outcome()).isEqualTo(com.feige.v2.commerce.port.SettlementCommandPort.Outcome.DUPLICATE);
-        assertThat(commandRows(order)).isEqualTo(1);
+        assertThat(commandRows(order)).isEqualTo(2);
 
         trades.recordSettlementResult(new SettlementReceipt(TENANT, order, released.command().businessEventId(),
                 true, "已放款", "trace-receipt-2"));
@@ -432,7 +442,10 @@ class SecondhandArbitrationSettlementIT {
         assertThat(mineAgain).as("跳过不等于丢失：这条单仍在待放款扫描里").hasSize(1);
         assertThat(trades.applyTimeout(mineAgain.get(0), "trace-timeout7b")).isPresent();
 
-        assertThat(commandRowsOf(order)).hasSize(2);
+        assertThat(commandRowsOf(order)).hasSize(3);
+        assertThat(commandRowsOf(order)).filteredOn(row -> "SECONDHAND_PLATFORM_FEE".equals(row.get("kind")))
+                .extracting("amount_minor", "state").as("佣金腿按回执落地后的持有余额扣净额")
+                .containsExactly(tuple(140L, "PENDING"));
         assertThat(commandRowsOf(order)).filteredOn(row -> "ESCROW_RELEASE".equals(row.get("kind")))
                 .extracting("amount_minor")
                 .as("放款按已落账退款之后的余额算：(100.00 − 30.00) × 98% = 68.60")
