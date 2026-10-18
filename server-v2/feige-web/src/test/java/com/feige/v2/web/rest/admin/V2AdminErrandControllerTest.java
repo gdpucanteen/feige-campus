@@ -65,7 +65,6 @@ class V2AdminErrandControllerTest {
     private static final PublicId PUBLISHER_ID = PublicId.random();
     private static final PublicId USER_ID = PublicId.random();
     private static final PublicId APPROVAL_ID = PublicId.random();
-    private static final PublicId RIDER_ID = PublicId.random();
 
     private ErrandApplicationService errands;
     private com.feige.v2.commerce.application.RiderApplicationService riders;

@@ -143,15 +143,17 @@ describe('taroActionPlatform 的确认框与剪贴板/拨号', () => {
     await expect(taroActionPlatform().showModal('a', 'b')).resolves.toBe(false)
   })
 
-  it('复制成功就复制；失败提示"复制失败"，不假装已写入剪贴板', async () => {
+  it('复制成功提示已复制；失败给「长按选择」的可执行指引（P3-3），不假装已写入剪贴板', async () => {
     taro.setClipboardData.mockResolvedValue({})
     taroActionPlatform().setClipboard('https://example.com/a')
     await vi.waitFor(() => expect(taro.setClipboardData).toHaveBeenCalledWith({ data: 'https://example.com/a' }))
-    expect(taro.showToast).not.toHaveBeenCalled()
+    await vi.waitFor(() => expect(taro.showToast).toHaveBeenCalledWith({ title: '已复制', icon: 'none' }))
 
     taro.setClipboardData.mockRejectedValue(new Error('setClipboardData:fail'))
     taroActionPlatform().setClipboard('x')
-    await vi.waitFor(() => expect(taro.showToast).toHaveBeenCalledWith({ title: '复制失败', icon: 'none' }))
+    await vi.waitFor(() => expect(taro.showToast).toHaveBeenCalledWith({
+      title: '复制失败；请长按选择文本后复制', icon: 'none',
+    }))
   })
 
   it('拨号失败提示"拨号失败"', async () => {
@@ -178,11 +180,13 @@ describe('taroActionPlatform 的外链降级与分享/提示', () => {
     expect(taro.setClipboardData).toHaveBeenCalledWith({ data: 'https://feige.example/rules' })
   })
 
-  it('连复制都失败时提示"链接复制失败"（两条降级都要有如实文案）', async () => {
+  it('连复制都失败也给「长按选择」指引（两条降级都要有如实文案，不假装已写入剪贴板）', async () => {
     taro.setClipboardData.mockRejectedValue(new Error('setClipboardData:fail'))
 
     taroActionPlatform().openExternal('https://feige.example/rules')
-    await vi.waitFor(() => expect(taro.showToast).toHaveBeenCalledWith({ title: '链接复制失败', icon: 'none' }))
+    await vi.waitFor(() => expect(taro.showToast).toHaveBeenCalledWith({
+      title: '复制失败；请长按选择文本后复制', icon: 'none',
+    }))
   })
 
   it('sharePage 不假装调起分享面板，而是提示走右上角菜单，并把标题念出来', () => {

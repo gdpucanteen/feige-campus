@@ -131,8 +131,7 @@ describe('发布跑腿单页', () => {
     expect(trade.createErrandOrder).not.toHaveBeenCalled()
   })
 
-  it('发布成功：金额换算为分、物品事实与送达时限随单提交，跳转订单详情如实展示', async () => {
-it('三位小数被本地拦截：不发起请求（UI 承诺"最多两位小数"，代码此前会浮点编成另一个金额）', async () => {
+  it('三位小数被本地拦截：不发起请求（UI 承诺"最多两位小数"，代码此前会浮点编成另一个金额）', async () => {
     const wrapper = await mountPage()
     await fillForm(wrapper as unknown as VueWrapper<unknown>, '1.005')
     await wrapper.find('.v2-epub__submit').trigger('tap')
@@ -142,7 +141,8 @@ it('三位小数被本地拦截：不发起请求（UI 承诺"最多两位小数
     expect(trade.createErrandOrder).not.toHaveBeenCalled()
   })
 
-      vi.useFakeTimers()
+  it('发布成功：金额换算为分、物品事实与送达时限随单提交，跳转订单详情如实展示', async () => {
+    vi.useFakeTimers()
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as ErrandPublishVm
     // 把时限切到 4 小时档，验证选择确实进请求

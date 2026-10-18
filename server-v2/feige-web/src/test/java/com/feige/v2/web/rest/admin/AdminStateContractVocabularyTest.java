@@ -62,13 +62,14 @@ class AdminStateContractVocabularyTest {
     private static final String AUDIT_STATE_ROUTE = "/api/v2/admin/audit-logs";
 
     /**
-     * 跑腿专项路由不参与 subject 登记表对账：{@code /admin/errand/riders}（及整个 errand 工作台）
-     * 由 {@code V2AdminErrandController} 自带类型化闸（{@code requireEnumValue(RiderProfile.State)}），
-     * 不经通用 {@code AdminReadGateway}/BY_SUBJECT——它的"登记项"就是那枚领域枚举本身。
-     * 该路由此前遗漏在豁免名单外，导致这条对账在 HEAD 上就红（本轮实测补登记）。
+     * 提现队列那条不参与 subject 登记表对账：{@code /admin/withdrawals} 的 state 筛由
+     * 提现裁决台自有口径（{@code WITHDRAWAL_STATE_DOMAIN} → 专用闸）覆盖，不经通用
+     * {@code AdminReadGateway}/BY_SUBJECT，也不在 {@code AdminStateVocabulary} 登记。
+     * （{@code /admin/errand/riders} 曾与本线一并豁免；合入 main 后 riders 已按
+     * 77d7320e 的口径进登记表且契约路由同在，豁免反而制造"登记失联"，故移除。）
      */
     private static final java.util.Set<String> TYPED_ERRAND_STATE_ROUTES =
-            java.util.Set.of("/api/v2/admin/errand/riders", "/api/v2/admin/withdrawals");
+            java.util.Set.of("/api/v2/admin/withdrawals");
 
     @Test
     @DisplayName("服务端值域 = 契约枚举：逐字且逐序（顺序就是下拉的显示顺序）")
