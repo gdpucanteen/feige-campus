@@ -98,7 +98,7 @@ export function resolvePagePullDownHandler(doc: Document): PullDownHandler | nul
 export function installH5PullRefresh(options: PullRefreshGestureOptions = {}): () => void {
   const doc = options.document ?? (typeof document !== 'undefined' ? document : undefined)
   const win = options.window ?? (typeof window !== 'undefined' ? window : undefined)
-  if (!doc || !win || !doc.body) return () => {}
+  if (!doc || !win || !doc.body) return () => undefined
 
   const threshold = options.threshold ?? DEFAULT_THRESHOLD
   const maxPull = options.maxPull ?? DEFAULT_MAX_PULL

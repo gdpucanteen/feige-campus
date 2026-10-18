@@ -17,6 +17,8 @@ const { taro, contentApi } = vi.hoisted(() => ({
     showToast: vi.fn(),
     navigateTo: vi.fn(),
     useReachBottom: vi.fn(),
+    usePullDownRefresh: vi.fn(),
+    stopPullDownRefresh: vi.fn(() => Promise.resolve()),
   },
   contentApi: {
     listNotifications: vi.fn(),
@@ -28,9 +30,9 @@ const { taro, contentApi } = vi.hoisted(() => ({
 }))
 
 vi.mock('@tarojs/taro', () => ({
-  default: { ...taro, stopPullDownRefresh: vi.fn(() => Promise.resolve()) },
+  default: { ...taro },
   useReachBottom: taro.useReachBottom,
-  usePullDownRefresh: vi.fn(),
+  usePullDownRefresh: taro.usePullDownRefresh,
 }))
 vi.mock('../../services/api/content', () => contentApi)
 
@@ -269,7 +271,7 @@ describe('v2 通知中心', () => {
     wrapper.unmount()
   })
 
-  it('标记已读失败：toast 服务端文案，条目保持未读', async () => {
+  it('标记已读失败：静默保留未读态，不弹 toast（弹窗会晚于页面跳转才出现）', async () => {
     contentApi.listNotifications.mockResolvedValue(page([notification('n-1')]))
     contentApi.markNotificationRead.mockRejectedValueOnce(new V2ApiError({
       code: 'NOTIFICATION_FORBIDDEN', number: 10_403, httpStatus: 403,
@@ -278,7 +280,7 @@ describe('v2 通知中心', () => {
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as { items: Array<{ id: string; read: boolean }>; markRead: (item: { id: string; read: boolean }) => Promise<void> }
     await vm.markRead(vm.items[0])
-    expect(taro.showToast).toHaveBeenCalledWith({ title: '不能操作他人通知', icon: 'none' })
+    expect(taro.showToast).not.toHaveBeenCalled()
     expect(vm.items[0].read).toBe(false)
     wrapper.unmount()
   })
@@ -348,5 +350,60 @@ describe('v2 通知中心', () => {
     await failedVm.load()
     expect((failed.vm as unknown as { state: string }).state).toBe('success')
     failed.unmount()
+  })
+})
+
+describe('v2 通知中心 · 页面壳转发层（useReachBottom / usePullDownRefresh / defineExpose 委托）', () => {
+  it('useReachBottom 注册回调 → 触发转发 panel.loadMore()（触底加载更多，带游标）', async () => {
+    contentApi.listNotifications.mockResolvedValueOnce(page([notification('n-1')], true, 'cur-b'))
+    const wrapper = await mountPage()
+    const cb = taro.useReachBottom.mock.calls.at(-1)?.[0] as (() => void) | undefined
+    expect(typeof cb).toBe('function')
+    contentApi.listNotifications.mockClear()
+    contentApi.listNotifications.mockResolvedValueOnce(page([notification('n-2')], false, null))
+    await cb!()
+    await flushPromises()
+    expect(contentApi.listNotifications).toHaveBeenCalledWith({ limit: 20, cursor: 'cur-b' })
+    wrapper.unmount()
+  })
+
+  it('usePullDownRefresh 注册回调 → 转发 panel.load() 并在 finally 调 stopPullDownRefresh', async () => {
+    contentApi.listNotifications.mockResolvedValueOnce(page([notification('n-1')]))
+    const wrapper = await mountPage()
+    const cb = taro.usePullDownRefresh.mock.calls.at(-1)?.[0] as (() => void) | undefined
+    expect(typeof cb).toBe('function')
+    contentApi.listNotifications.mockClear()
+    contentApi.listNotifications.mockResolvedValueOnce(page([notification('n-2')]))
+    await cb!()
+    await flushPromises()
+    expect(contentApi.listNotifications).toHaveBeenCalledTimes(1)
+    expect(taro.stopPullDownRefresh).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('defineExpose 转发层：markAll 转发 contentApi.markAllNotificationsRead；loadingMore/moreError/markingAll getter 透传 panel 态', async () => {
+    contentApi.listNotifications.mockResolvedValueOnce(page([notification('n-1')]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      markAll: () => Promise<void>
+      loadingMore: boolean
+      moreError: string
+      markingAll: boolean
+    }
+    expect(vm.loadingMore).toBe(false)
+    expect(vm.moreError).toBe('')
+    expect(vm.markingAll).toBe(false)
+    contentApi.markAllNotificationsRead.mockResolvedValueOnce(undefined)
+    await vm.markAll()
+    expect(contentApi.markAllNotificationsRead).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('categoryLabel 经 defineExpose 透传 panel 的中文类目标签（COMMENT→评论）', async () => {
+    contentApi.listNotifications.mockResolvedValueOnce(page([notification('n-1')]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { categoryLabel: (c: string) => string }
+    expect(vm.categoryLabel('COMMENT')).toBe('评论')
+    wrapper.unmount()
   })
 })

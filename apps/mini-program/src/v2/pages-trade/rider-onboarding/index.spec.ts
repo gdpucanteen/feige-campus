@@ -27,6 +27,7 @@ const { taro, trade, mediaApi } = vi.hoisted(() => ({
     getMyRiderEligibility: vi.fn(),
     getMyRiderProfile: vi.fn(),
     submitMyRiderEligibility: vi.fn(),
+    submitMyRiderTrainingExam: vi.fn(),
     updateMyRiderProfile: vi.fn(),
   },
   mediaApi: {
@@ -112,6 +113,12 @@ type RiderVm = {
   uploadDoc: (type: string, filePath: string) => Promise<void>
   submitEligibility: () => Promise<void>
   saveProfile: () => Promise<void>
+  trainingPassed: boolean
+  examAnswers: Record<number, number>
+  examPassed: boolean
+  examSubmitting: boolean
+  examError: string
+  submitExam: () => Promise<void>
 }
 
 beforeEach(() => {
@@ -137,6 +144,8 @@ describe('v2 骑手入驻页 · 未入驻', () => {
 
   it('材料必须真实直传（VERIFICATION_PROOF）；至少一份材料 + 协议勾选才可提交', async () => {
     trade.getMyRiderEligibility.mockResolvedValue(eligibility({ requiredDocuments: [] }))
+    // 已通过培训考试（本地缓存标记）：本用例只覆盖材料/协议前置，考试流程本身另有专测
+    taro.getStorageSync.mockReturnValue('1')
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as RiderVm
 
@@ -211,6 +220,7 @@ describe('v2 骑手入驻页 · 未入驻', () => {
   it('提交材料失败（服务端 400）→ 不伪装成功，信封错误展示', async () => {
     trade.getMyRiderEligibility.mockResolvedValue(eligibility({ requiredDocuments: [] }))
     trade.submitMyRiderEligibility.mockRejectedValue(apiError('VALIDATION_FAILED', '材料图片不清晰'))
+    taro.getStorageSync.mockReturnValue('1')
     mediaApi.uploadMediaFile.mockResolvedValue({ id: 'md-sc-1' })
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as RiderVm
@@ -289,13 +299,13 @@ describe('v2 骑手入驻页 · 已驳回（P0-1 驳回→补件重提闭环）'
     expect(wrapper.text()).toContain('重新提交入驻申请')
     wrapper.unmount()
   })
-
   it('驳回态重提：提交走 submitMyRiderEligibility，成功后按服务端最新事实刷新（deniedReason 清除→回到审核中）', async () => {
     trade.getMyRiderProfile.mockResolvedValue(riderProfile({ state: 'DENIED' }))
     trade.getMyRiderEligibility.mockResolvedValue(eligibility({
       eligible: false, deniedReason: '证件缺失，不予通过', requiredDocuments: [], riderTermsVersion: 'rider-terms-v2',
     }))
     mediaApi.uploadMediaFile.mockResolvedValue({ id: 'md-sc-1' })
+    taro.getStorageSync.mockReturnValue('1')
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as RiderVm
     await vm.uploadDoc('STUDENT_CARD', 'tmp://student.jpg')
@@ -316,6 +326,74 @@ describe('v2 骑手入驻页 · 已驳回（P0-1 驳回→补件重提闭环）'
     // 刷新后不再展示驳回态，档案卡恢复
     expect(wrapper.text()).not.toContain('入驻申请已被驳回')
     expect(wrapper.text()).toContain('我的骑手档案')
+    wrapper.unmount()
+  })
+})
+
+describe('v2 骑手入驻页 · 规则培训考试（V91 服务端记账）', () => {
+  /** 与页面 EXAM_QUESTIONS 的 answer 逐题同序（20 题）。题库变更需同步本表——这是有意的：
+   *  两边不同步时本组用例会红，而不是让"本地判分与服务端判分各说各话"悄悄上线。 */
+  const EXAM_ANSWER_KEY = [1, 1, 1, 1, 2, 1, 2, 1, 2, 2, 1, 1, 1, 2, 2, 1, 1, 2, 1, 1]
+
+  function answerAllCorrect(): Record<number, number> {
+    return Object.fromEntries(EXAM_ANSWER_KEY.map((answer, i) => [i, answer]))
+  }
+
+  it('本地未达线 → 不调服务端记账，结果展示未通过', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as RiderVm
+    vm.examAnswers = { 0: 3, 1: 3 } // 全错：本地判分即不及格
+    await vm.submitExam()
+    await flushPromises()
+    expect(trade.submitMyRiderTrainingExam).not.toHaveBeenCalled()
+    expect(vm.examPassed).toBe(false)
+    expect(vm.trainingPassed).toBe(false)
+    expect(wrapper.text()).toContain('未通过')
+    wrapper.unmount()
+  })
+
+  it('本地及格 → 成绩回传服务端记账；记上后才置通过标记并写本地 storage', async () => {
+    trade.submitMyRiderTrainingExam.mockResolvedValue({ passed: true, passedAt: '2026-10-17T08:00:00Z' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as RiderVm
+    vm.examAnswers = answerAllCorrect()
+    await vm.submitExam()
+    await flushPromises()
+    expect(trade.submitMyRiderTrainingExam).toHaveBeenCalledWith({ score: 100 })
+    expect(vm.trainingPassed).toBe(true)
+    expect(taro.setStorageSync).toHaveBeenCalledWith('v2_rider_training_passed', '1')
+    expect(vm.examError).toBe('')
+    wrapper.unmount()
+  })
+
+  it('本地及格但服务端记账失败 → 不置通过标记、不写 storage、如实报错可重试', async () => {
+    trade.submitMyRiderTrainingExam.mockRejectedValue(
+      apiError('VALIDATION_FAILED', '培训考试未通过（需 80 分及以上），当前 79 分'),
+    )
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as RiderVm
+    vm.examAnswers = answerAllCorrect()
+    await vm.submitExam()
+    await flushPromises()
+    expect(trade.submitMyRiderTrainingExam).toHaveBeenCalled()
+    expect(vm.trainingPassed).toBe(false)
+    expect(taro.setStorageSync).not.toHaveBeenCalled()
+    expect(vm.examError).toContain('未通过')
+    expect(wrapper.text()).toContain('成绩已通过，但服务端未记上')
+    wrapper.unmount()
+  })
+
+  it('培训未通过（本地缓存也没有）→ submitEligibility 被门禁拦截，不调后端', async () => {
+    trade.getMyRiderEligibility.mockResolvedValue(eligibility({ requiredDocuments: [] }))
+    mediaApi.uploadMediaFile.mockResolvedValue({ id: 'md-sc-1' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as RiderVm
+    await vm.uploadDoc('STUDENT_CARD', 'tmp://student.jpg')
+    vm.acceptedTerms = true
+
+    await vm.submitEligibility()
+    expect(trade.submitMyRiderEligibility).not.toHaveBeenCalled()
+    expect(vm.serverErrorLines[0]).toBe('请先完成骑手规则培训并通过考试（80分及格，可重考）')
     wrapper.unmount()
   })
 })

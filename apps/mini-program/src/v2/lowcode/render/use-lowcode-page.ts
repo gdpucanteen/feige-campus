@@ -4,6 +4,8 @@
  * 把运行时存储（§7.4 取数/降级）、数据源取数器（白名单投影）、动作执行器（白名单分发）
  * 串成页面级链路：加载 → 数据绑定 overlay → 渲染 → 动作。
  * 失败全部可见：Schema 问题、渲染问题、数据错误分别上报，不静默吞掉。
+ * 取数失败的兜底是**分级的**：装饰数据（推荐列表）失败只留空、保留内容；
+ * 交易入口的身份来源失败则把入口降级为不可用态——不给用户一个还能点的假按钮。
  */
 import { computed, ref } from 'vue'
 import type { components } from '@api-schema'
@@ -11,9 +13,10 @@ import { findDataSource } from '../../../../../../packages/api-contract/src/lowc
 import { createActionRunner, type ActionPlatform, type ActionResult } from '../action/action-executor'
 import { createDataSourceFetcher, type DataSourceTransport } from '../data/data-source-fetcher'
 import { createRuntimePageStore, type RuntimeTransport } from '../runtime/runtime-page-store'
-import { applyOverlaysToNodes, type OverlayMap } from './apply-overlays'
+import { applyOverlaysToNodes, type DegradePlan, type OverlayMap } from './apply-overlays'
 import type { LowcodeThemeTokens } from './tokens'
 import { resolveThemeTokens } from './theme'
+import { TRANSACTION_ENTRY_IDENTITY_SOURCES } from '../../../../../../packages/api-contract/src/lowcode/page-schema-v3'
 
 type LowcodePageSchemaV3 = components['schemas']['LowcodePageSchemaV3']
 type LowcodeComponentNode = components['schemas']['LowcodeComponentNode']
@@ -58,12 +61,36 @@ export function useLowcodePage(pageKey: string, deps: LowcodePageDeps) {
 
   /** 区域装配：overlay 注入交给 applyOverlaysToNodes（**任意深度**，见模块注释）。
    *  3.1 容器子节点原先不经过这里 ⇒ 容器内被绑定的节点渲染时拿不到数据。 */
-  function buildRegions(schema: LowcodePageSchemaV3, overlays: OverlayMap): BoundRegionView[] {
+  function buildRegions(schema: LowcodePageSchemaV3, overlays: OverlayMap, degrade?: DegradePlan): BoundRegionView[] {
     return schema.regions.map((region) => ({
       id: region.id,
       layout: region.layout as BoundRegionView['layout'],
-      nodes: applyOverlaysToNodes(region.nodes, overlays).map((node) => ({ node })),
+      nodes: applyOverlaysToNodes(region.nodes, overlays, degrade).map((node) => ({ node })),
     }))
+  }
+
+  /**
+   * 失能降级计划（CT-B2）：交易入口的身份来源**本页已绑定且取数失败**时，入口与其绑定目标一起
+   * 降级为不可用态——否则用户点下去看似发起报名/购买，身份却根本没取到，主体展示位还在放模板占位。
+   *
+   * 两个不下手的边界（别扩大化）：来源未在本页绑定 ⇒ 静态入口，保持武装；
+   * 装饰来源（推荐列表）失败 ⇒ 不连带关闭报名/购买入口。
+   */
+  function buildDegradePlan(
+    schema: LowcodePageSchemaV3,
+    boundSourceIds: ReadonlySet<string>,
+    failedSourceIds: ReadonlySet<string>,
+  ): DegradePlan | undefined {
+    const entryTypes = new Set<string>()
+    const targetNodeIds = new Set<string>()
+    for (const [entryType, identitySource] of Object.entries(TRANSACTION_ENTRY_IDENTITY_SOURCES)) {
+      if (!boundSourceIds.has(identitySource) || !failedSourceIds.has(identitySource)) continue
+      entryTypes.add(entryType)
+      for (const binding of schema.dataBindings ?? []) {
+        if (String(binding.sourceId) === identitySource) targetNodeIds.add(String(binding.targetNodeId))
+      }
+    }
+    return entryTypes.size === 0 ? undefined : { entryTypes, targetNodeIds }
   }
 
   function pickContext(sourceId: string): Record<string, string> {
@@ -85,9 +112,13 @@ export function useLowcodePage(pageKey: string, deps: LowcodePageDeps) {
     loadingData.value = true
     const errors: string[] = []
     const overlays = new Map<string, Record<string, unknown>>()
+    const boundSourceIds = new Set<string>()
+    const failedSourceIds = new Set<string>()
     await Promise.all((schema.dataBindings ?? []).map(async (binding) => {
+      const sourceId = String(binding.sourceId)
+      boundSourceIds.add(sourceId)
       try {
-        const result = await fetcher.fetch(String(binding.sourceId), { context: pickContext(String(binding.sourceId)) })
+        const result = await fetcher.fetch(sourceId, { context: pickContext(sourceId) })
         const overlay = overlays.get(String(binding.targetNodeId)) ?? {}
         for (const mapping of (binding.fieldMapping ?? []) as readonly { from: string; to: string }[]) {
           const toKey = String(mapping.to).startsWith('props.')
@@ -97,15 +128,16 @@ export function useLowcodePage(pageKey: string, deps: LowcodePageDeps) {
         }
         overlays.set(String(binding.targetNodeId), overlay)
       } catch (error) {
+        failedSourceIds.add(sourceId)
         // 领域错误（LowcodeDataSourceError）携带稳定错误码：带码前缀便于诊断与测试定位
         const code = (error as { code?: string }).code
         const message = (error as Error).message
-        errors.push(`${String(binding.sourceId)}: ${code ? `[${code}] ` : ''}${message}`)
+        errors.push(`${sourceId}: ${code ? `[${code}] ` : ''}${message}`)
       }
     }))
     loadingData.value = false
     dataErrors.value = errors
-    regions.value = buildRegions(schema, overlays)
+    regions.value = buildRegions(schema, overlays, buildDegradePlan(schema, boundSourceIds, failedSourceIds))
   }
 
   async function refresh(): Promise<void> {

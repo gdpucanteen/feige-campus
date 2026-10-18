@@ -102,7 +102,7 @@ export function releaseRefreshLease(): void {
  * 恰好触发本机制要避免的会话族吊销。
  */
 export function startRefreshLeaseHeartbeat(): () => void {
-  if (!isWebRuntime()) return () => {}
+  if (!isWebRuntime()) return () => undefined
   const myTab = tabId()
   const timer = setInterval(() => {
     const lease = readRefreshLease()

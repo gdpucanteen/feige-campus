@@ -6,6 +6,22 @@
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
     <view v-else class="v2-profile__body">
+      <!-- 管理模式黄条（仅管理员可见且手动开启后出现）：提醒当前处于管理视图，长按帖子/评论出管理菜单 -->
+      <view v-if="adminModeEnabled" class="v2-profile__admin-banner">
+        <view class="feige-i feige-i-shield-indigo v2-profile__admin-banner-icon" />
+        <text>管理模式已开启</text>
+      </view>
+
+      <!-- 账号受限状态卡（被禁言/被拉黑本人视角）：TODO(backend) 等 /auth/me 下发受限字段后由 store 驱动 -->
+      <view v-if="restriction.kind === 'MUTED'" class="v2-profile__restrict-card">
+        <text class="v2-profile__restrict-title">禁言中</text>
+        <text class="v2-profile__restrict-detail">{{ muteStatusText }}</text>
+      </view>
+      <view v-else-if="restriction.kind === 'BANNED'" class="v2-profile__restrict-card v2-profile__restrict-card--banned">
+        <text class="v2-profile__restrict-title">账号已被限制使用</text>
+        <text class="v2-profile__restrict-detail">如有疑问请联系平台客服</text>
+      </view>
+
       <!-- ══════════════════════════════════════════════════════════════════
            页面三层结构（壳低代码 + 芯硬编码）：
              ① 顶部壳 —— 可配区：用户信息卡（头像/昵称/认证标签）+ 统计行，当前硬编码默认布局，
@@ -120,6 +136,11 @@
           <text class="feige-cell__label">我的收藏</text>
           <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
         </view>
+        <view class="feige-cell" @tap="go('/v2/pages-trade/membership/index')">
+          <view class="feige-i feige-i-crown-gold v2-profile__menu-glyph" />
+          <text class="feige-cell__label">会员中心</text>
+          <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
+        </view>
         <view class="feige-cell" @tap="go('/v2/pages-trade/listing-publish/index')">
           <view class="feige-i feige-i-tag-gray v2-profile__menu-glyph" />
           <text class="feige-cell__label">发布二手</text>
@@ -164,6 +185,16 @@
           <view class="feige-i feige-i-shield-gray v2-profile__menu-glyph" />
           <text class="feige-cell__label">账号安全</text>
           <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
+        </view>
+        <!-- 管理模式开关：仅内容管理员（MODERATOR/SCHOOL_ADMIN/PLATFORM_ADMIN）可见；
+             角色以服务端 me() 下发为准，普通用户整行不渲染 -->
+        <view v-if="isAdminUser" class="feige-cell v2-profile__admin-cell" @tap="toggleAdminMode">
+          <view class="feige-i feige-i-shield-indigo v2-profile__menu-glyph" />
+          <text class="feige-cell__label">管理模式</text>
+          <!-- 手写开关（全站无 Taro <switch> 用例；手写 pill 与 Threads 拍平风一致） -->
+          <view class="v2-profile__admin-toggle" :class="{ 'v2-profile__admin-toggle--on': adminModeEnabled }">
+            <view class="v2-profile__admin-toggle-knob" />
+          </view>
         </view>
       </view>
       <!-- /② 业务芯（交易宫格 + 最近订单 + 功能菜单列表 结束） -->
@@ -220,6 +251,8 @@ import { me, myVerification, getProfilePrivacy } from '../../services/api/identi
 import type { CurrentUser, StudentVerification } from '../../services/api/identity'
 import { errorTextOf, formatMoney, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
+import { adminModeEnabled, isAdminRole, resetAdminMode, setAdminModeEnabled } from '../shared/admin-mode'
+import { accountRestriction, alertAccountRestrictionOnEnter, formatMuteRemaining } from '../shared/account-restriction'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
@@ -268,6 +301,22 @@ const verificationLabel = computed(() => {
 })
 
 const verificationTone = computed(() => (verificationLabel.value === '已认证' ? 'ok' : 'warn'))
+
+// ---------- 管理模式（仅内容管理员可见开关；角色以服务端 me() 下发为准） ----------
+const isAdminUser = computed(() => isAdminRole(user.value?.role))
+
+/** 点按整行切换管理模式：与本地存储同步（setAdminModeEnabled 内部写存储）。 */
+function toggleAdminMode(): void {
+  setAdminModeEnabled(!adminModeEnabled.value)
+}
+
+// ---------- 账号受限状态（被禁言/被拉黑本人视角，TODO(backend) 等 /auth/me 下发字段后由 store 驱动） ----------
+const restriction = accountRestriction
+const muteStatusText = computed(() => {
+  if (restriction.value.kind !== 'MUTED') return ''
+  const remaining = formatMuteRemaining(restriction.value.muteExpiresAt)
+  return remaining ? `剩余时间：${remaining}` : '永久禁言中'
+})
 
 function bizLabel(bizType: string): string {
   return BIZ_LABELS[bizType] ?? bizType
@@ -347,6 +396,10 @@ async function load(options?: { silent?: boolean }): Promise<void> {
   }
   try {
     user.value = await me()
+    // 角色不再是管理员（换号/角色被回收）时强制复位管理模式：本地开关只是阅读偏好，不构成权限
+    if (!isAdminRole(user.value.role)) resetAdminMode()
+    // 被拉黑用户进任意页面都弹窗（每会话一次，模块内去重）
+    alertAccountRestrictionOnEnter()
     await Promise.allSettled([loadVerification(), loadSections(), loadTradeStats()])
     state.value = 'success'
   } catch (cause) {
@@ -408,6 +461,10 @@ defineExpose({
   goSettings,
   goSecurity,
   go,
+  isAdminUser,
+  toggleAdminMode,
+  muteStatusText,
+  adminModeEnabled,
 })
 
 onMounted(() => {
@@ -539,5 +596,44 @@ useDidShow(() => {
   &__menu-glyph { width: 34rpx; height: 34rpx; }
   .feige-cell { padding: 24rpx 0; }
   .feige-cell__arrow { width: 26rpx; height: 26rpx; }
+  /* 管理模式黄条：Threads 拍平风，不做浮层，就钉在页面顶部流内 */
+  &__admin-banner {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12rpx;
+    padding: 14rpx 0;
+    border-radius: 14rpx;
+    background: #fef3c7;
+    color: #92400e;
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
+    font-weight: 700;
+  }
+  &__admin-banner-icon { width: 30rpx; height: 30rpx; }
+  &__admin-cell { }
+  /* 手写开关 pill：关=灰底灰钮，开=琥珀底（与黄条同色系）白钮右移 */
+  &__admin-toggle {
+    margin-left: auto; width: 84rpx; height: 48rpx; border-radius: 999rpx;
+    background: var(--feige-border); padding: 4rpx; transition: background 160ms ease;
+    &--on { background: #f59e0b; }
+  }
+  &__admin-toggle-knob {
+    width: 40rpx; height: 40rpx; border-radius: 50%; background: #fff;
+    box-shadow: 0 2rpx 6rpx rgba(0, 0, 0, 0.18); transition: transform 160ms ease;
+  }
+  &__admin-toggle--on &__admin-toggle-knob { transform: translateX(36rpx); }
+  /* 账号受限状态卡：禁言=琥珀底（与管理黄条同色系但更重），拉黑=红底 */
+  &__restrict-card {
+    display: flex;
+    flex-direction: column;
+    gap: 6rpx;
+    padding: 20rpx 24rpx;
+    border-radius: 14rpx;
+    background: #fef3c7;
+    &--banned { background: #fee2e2; }
+  }
+  &__restrict-title { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 800; color: #92400e; }
+  &__restrict-card--banned &__restrict-title { color: #b91c1c; }
+  &__restrict-detail { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
 }
 </style>

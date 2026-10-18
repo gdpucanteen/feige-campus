@@ -71,6 +71,7 @@ type LpVm = {
   category: string
   contactPolicy: string
   tradeLocation: string
+  onPriceInput: (event: unknown) => void
   onAddressPicked: (entry: { pointName: string; doorDetail?: string }) => void
   fieldErrors: Record<string, string>
   serverErrorLines: string[]
@@ -287,7 +288,10 @@ describe('v2 发布二手商品页', () => {
     expect(vm.imagePaths).toEqual(['wxfile://draft.jpg'])
     vm.title = 'updated draft'
     await flushPromises()
-    expect(taro.setStorageSync).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ title: 'updated draft' }))
+    // 草稿落盘已改为 300ms 防抖（合并连续输入）：等待防抖窗口后断言最终一次写盘
+    await vi.waitFor(() => {
+      expect(taro.setStorageSync).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ title: 'updated draft' }))
+    })
     wrapper.unmount()
   })
 
@@ -446,6 +450,50 @@ describe('v2 发布二手商品页 · 发布资格闸门引导（V41）', () => 
     expect(cta).toBeDefined()
     await cta!.trigger('tap')
     expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages-trade/membership/index' })
+    wrapper.unmount()
+  })
+})
+
+describe('v2 发布二手商品页 · 模板事件面补测', () => {
+  it('顶栏"取消"走 navigateBack（行 382 句柄）', async () => {
+    const wrapper = await mountPage()
+    const cancel = wrapper.find('.v2-listing__cancel')
+    expect(cancel.exists()).toBe(true)
+    await cancel.trigger('tap')
+    expect(taro.navigateBack).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('价格输入就地清洗（行 466-470 句柄）：非法字符与多余小数被裁掉', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as LpVm
+    // 组件读取 Taro 事件形参 e.detail.value（非原生 DOM 事件），直调句柄覆盖清洗逻辑
+    // 清洗：只留数字与一个小数点、小数≤2 位；第二个小数点连同其后一并截断 → '12a.9.99x'→'12.9'
+    vm.onPriceInput({ detail: { value: '12a.9.99x' } })
+    expect(vm.priceYuan).toBe('12.9')
+    vm.onPriceInput({ detail: { value: 'abc' } })
+    expect(vm.priceYuan).toBe('')
+    wrapper.unmount()
+  })
+
+  it('失败图格点按只重传该张（retryOne，行 564 句柄）', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as LpVm & {
+      imagePaths: string[]
+      imageMediaIds: string[]
+      imageFailedFlags: boolean[]
+    }
+    // 构造一张失败图：有 path、无 mediaId、失败标记
+    vm.imagePaths = ['/tmp/fail.jpg']
+    vm.imageMediaIds = ['']
+    vm.imageFailedFlags = [true]
+    await wrapper.vm.$nextTick()
+    const failedMask = wrapper.find('.v2-listing__media-mask')
+    expect(failedMask.exists()).toBe(true)
+    await failedMask.trigger('tap')
+    await flushPromises()
+    // 重传只针对该张（uploadImages 收到 ['/tmp/fail.jpg']），不动其它图
+    expect(mediaApi.uploadMediaFile).toHaveBeenCalled()
     wrapper.unmount()
   })
 })

@@ -63,8 +63,11 @@
         <view v-else class="v2-fav__item-list">
           <view v-for="item in folderItems" :key="item.id" class="v2-fav__item">
             <view class="v2-fav__item-main feige-press" @tap="openItem(item)">
-              <text class="v2-fav__item-type">{{ TARGET_TYPE_LABELS[item.targetType] ?? item.targetType }}</text>
-              <text class="v2-fav__item-id">目标：{{ item.targetId }}</text>
+              <text v-if="titlesMap[item.targetId]" class="v2-fav__item-title">{{ titlesMap[item.targetId] }}</text>
+              <template v-else>
+                <text class="v2-fav__item-type">{{ TARGET_TYPE_LABELS[item.targetType] ?? item.targetType }}</text>
+                <text class="v2-fav__item-id">目标：{{ item.targetId }}</text>
+              </template>
               <text class="v2-fav__item-time">收藏于 {{ formatDateTime(item.createdAt) }}</text>
             </view>
             <text class="v2-fav__item-remove feige-press" @tap="removeItem(item)">取消收藏</text>
@@ -96,7 +99,7 @@ import { useFontScale } from '../../shared/theme'
  */
 import { onMounted, ref } from 'vue'
 import Taro from '@tarojs/taro'
-import { createFavoriteFolder, deleteFavoriteFolder, listFavoriteFolders, listFavoriteItems, removeReaction, updateFavoriteFolder } from '../../services/api/content'
+import { createFavoriteFolder, deleteFavoriteFolder, getContent, listFavoriteFolders, listFavoriteItems, removeReaction, updateFavoriteFolder } from '../../services/api/content'
 import type { components } from '@api-schema'
 import { errorTextOf, formatDateTime, describePageError, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
@@ -140,6 +143,28 @@ const folderItemsMoreError = ref('')
 /** 请求代数守卫（论坛 P1-5）：快速切换文件夹时旧响应不得覆盖新文件夹的列表 */
 const folderGeneration = ref(0)
 const removingItemId = ref('')
+/** CONTENT 类型条目的目标标题回填（targetId → 标题）；回不来的留空，模板退化为类型标签 */
+const titlesMap = ref<Record<string, string>>({})
+
+/**
+ * 对 CONTENT 类型条目批量回查内容标题：收藏条目本身不带目标摘要字段（契约如此），
+ * 不回查就只能给用户看 UUID，不知道收藏了什么。单条失败静默跳过（那条仍显示类型标签）。
+ */
+async function backfillContentTitles(items: FavoriteItem[]): Promise<void> {
+  const targets = items
+    .filter((item) => item.targetType === 'CONTENT' && !titlesMap.value[item.targetId])
+    .map((item) => item.targetId)
+  if (targets.length === 0) return
+  await Promise.allSettled(targets.map(async (targetId) => {
+    try {
+      const detail = await getContent(targetId, { skipCache: true })
+      const title = detail.title || detail.excerpt || detail.body || ''
+      if (title) titlesMap.value[targetId] = title.length > 40 ? `${title.slice(0, 40)}…` : title
+    } catch {
+      // 单条回查失败：保持无标题，模板退化为类型标签
+    }
+  }))
+}
 
 async function load(): Promise<void> {
   state.value = 'loading'
@@ -184,6 +209,7 @@ async function openFolder(folder: FavoriteFolder): Promise<void> {
   folderItemsError.value = ''
   folderItemsMoreError.value = ''
   folderItemsLoading.value = true
+  titlesMap.value = {}
   const generation = ++folderGeneration.value
   try {
     const page = await listFavoriteItems(folder.id, { limit: 20 })
@@ -191,6 +217,7 @@ async function openFolder(folder: FavoriteFolder): Promise<void> {
     folderItems.value = page.items
     folderItemsCursor.value = page.nextCursor
     folderItemsHasMore.value = page.hasMore && page.nextCursor !== null
+    await backfillContentTitles(page.items)
   } catch (cause) {
     if (generation !== folderGeneration.value) return
     folderItemsError.value = errorTextOf(cause, '收藏条目加载失败')
@@ -214,6 +241,7 @@ async function loadMoreItems(): Promise<void> {
     folderItems.value = [...folderItems.value, ...appended]
     folderItemsCursor.value = page.nextCursor
     folderItemsHasMore.value = page.hasMore && page.nextCursor !== null
+    await backfillContentTitles(appended)
   } catch (cause) {
     if (generation !== folderGeneration.value) return
     // 翻页错误单独承载：已加载条目保持可见，只在"加载更多"行提示可重试。
@@ -413,6 +441,7 @@ onMounted(() => {
   &__item-main { flex: 1; display: flex; flex-direction: column; gap: 8rpx; min-width: 0; }
   &__item-remove { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); padding: 8rpx 0 8rpx 16rpx; flex-shrink: 0; }
   &__item-type { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); font-weight: 600; }
+  &__item-title { font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); font-weight: 600; line-height: 1.4; }
   &__item-id { font-size: calc(27rpx * var(--feige-font-scale, 1)); color: var(--feige-text); word-break: break-all; }
   &__item-time { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__folder {

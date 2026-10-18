@@ -295,6 +295,17 @@
   </view>
 </template>
 
+<script lang="ts">
+/**
+ * weapp 退出登录后抑制一次自动静默登录的标志（模块作用域）。
+ * 必须放普通 script 而非 <script setup>：handleLogout → reLaunch 会重建本页实例，
+ * setup 级 let 随实例销毁丢失；模块级闭包在小程序生命周期内存活，跨 reLaunch 仍能拦住
+ * onMounted 里的 silentWechatLogin，避免退出后被服务端直接签回新 token。
+ * 用户主动点登录按钮成功后重置为 false。
+ */
+let suppressAutoLogin = false
+</script>
+
 <script setup lang="ts">
 import { useFontScale } from '../../shared/theme'
 
@@ -739,8 +750,10 @@ function onVerificationTypeChange(event: { detail?: { value?: number | string } 
   verificationTypeIndex.value = Number.isNaN(raw) ? 0 : Math.min(Math.max(raw, 0), VERIFICATION_TYPES.length - 1)
 }
 
+// M16：canLogin 不再要求 captcha 已加载——拉图失败时按钮可点，提交由服务端校验 captchaId/码
+// 并在 catch 里重拉一张，避免拉图失败把登录按钮永久置灰。
 const canLogin = computed(() => identifier.value.trim().length > 0 && credential.value.length > 0
-  && captchaCode.value.trim().length > 0 && captcha.value !== null)
+  && captchaCode.value.trim().length > 0)
 /** 模板分支内的 state 已被 vue-tsc 收窄，提交中判定统一走该计算属性避免无交叠比较。 */
 const isSubmitting = computed(() => state.value === 'submitting')
 const canSubmitVerify = computed(() => verifyForm.value.studentNumber.trim().length >= 4)
@@ -789,6 +802,18 @@ async function loadSession(): Promise<void> {
   }
 }
 
+/** M17：登录成功后回到来源页。被 401 踢到 auth 的用户，栈里还有原页 → navigateBack；
+ *  栈空（reLaunch 进来的）→ switchTab 回首页 feed，不再停在"已登录"卡片页。 */
+function redirectAfterLogin(): void {
+  if (Taro.getCurrentPages().length > 1) {
+    void Taro.navigateBack().catch(() => {
+      void Taro.switchTab({ url: '/v2/pages/feed/index' }).catch(() => undefined)
+    })
+  } else {
+    void Taro.switchTab({ url: '/v2/pages/feed/index' }).catch(() => undefined)
+  }
+}
+
 async function handleLogin(): Promise<void> {
   if (!canLogin.value || state.value === 'submitting') return
   state.value = 'submitting'
@@ -801,7 +826,9 @@ async function handleLogin(): Promise<void> {
       captchaCode: captchaCode.value.trim(),
     }, { skipRetry: true })
     tokenStore.saveTokens(tokens)
+    suppressAutoLogin = false
     await loadSession()
+    redirectAfterLogin()
   } catch (cause) {
     errorText.value = errorTextOf(cause, '登录失败，请检查账号与口令')
     state.value = 'empty'
@@ -843,7 +870,9 @@ async function onWechatPhone(e: { detail?: { code?: string } }): Promise<void> {
     const loginResult = await Taro.login()
     const tokens: AuthTokens = await wechatSession(loginResult.code, phoneCode, { skipRetry: true })
     tokenStore.saveTokens(tokens)
+    suppressAutoLogin = false
     await loadSession()
+    redirectAfterLogin()
   } catch (cause) {
     errorText.value = errorTextOf(cause, '微信手机号授权失败，可改用账号密码登录')
     state.value = 'empty'
@@ -887,6 +916,10 @@ async function handleLogout(): Promise<void> {
     tokenStore.clear()
     // 退出后旧租户读缓存整体失效，避免下个账号读到上一账号的数据
     apiClient.clearCache()
+    // M6：搜索历史存在本地 storage，退出时一并清掉，避免下一个账号看到上一个账号的搜索词
+    try { Taro.removeStorageSync('v2_search_history') } catch { /* 存储不可用静默 */ }
+    // S1：reLaunch 回 auth 页后，onMounted 不得再静默 wechat 登录把用户登回来
+    suppressAutoLogin = true
     currentUser.value = null
     verification.value = null
     state.value = 'empty'
@@ -961,16 +994,22 @@ defineExpose({
 })
 
 onMounted(() => {
-  if (tokenStore.getAccessToken()) void loadSession()
-  else {
-    state.value = 'empty'
-    if (feigeWeappRuntime) {
-      // 微信无感登陆（V56）：weapp 的唯一登录入口
-      void silentWechatLogin()
-    } else {
-      // 图形验证码（V71）：H5 账密表单的必填项，进入表单即拉图
-      void loadCaptcha()
+  if (tokenStore.getAccessToken()) {
+    void loadSession()
+    return
+  }
+  state.value = 'empty'
+  if (feigeWeappRuntime) {
+    if (suppressAutoLogin) {
+      // S1：刚由"退出登录"reLaunch 回来——停在"微信一键登录"按钮态，
+      // 不静默 wx.login 让服务端重新签 token。标志在用户主动登录成功后重置。
+      return
     }
+    // 微信无感登陆（V56）：weapp 的唯一登录入口
+    void silentWechatLogin()
+  } else {
+    // 图形验证码（V71）：H5 账密表单的必填项，进入表单即拉图
+    void loadCaptcha()
   }
 })
 </script>

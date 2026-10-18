@@ -1,16 +1,22 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 
 const mocks = vi.hoisted(() => ({
   route: { path: '/home', params: {} as Record<string, string> },
   didShow: undefined as (() => void) | undefined,
+  shareFactory: undefined as (() => { title?: string; path?: string; imageUrl?: string }) | undefined,
   useLowcodePage: vi.fn(),
 }))
 
 vi.mock('@tarojs/taro', () => ({
   useRouter: () => mocks.route,
   useDidShow: (callback: () => void) => { mocks.didShow = callback },
+  useShareAppMessage: (factory: () => unknown) => { mocks.shareFactory = factory as typeof mocks.shareFactory },
+  default: {
+    setNavigationBarColor: vi.fn(() => Promise.resolve()),
+    setNavigationBarTitle: vi.fn(() => Promise.resolve()),
+  },
 }))
 
 vi.mock('../../lowcode/render/use-lowcode-page', () => ({
@@ -34,12 +40,15 @@ beforeEach(() => {
   mocks.route.path = '/home'
   mocks.route.params = {}
   mocks.didShow = undefined
+  mocks.shareFactory = undefined
   mocks.useLowcodePage.mockReset()
   mocks.useLowcodePage.mockReturnValue({
     status: ref('loaded'),
     theme: ref({}),
     regions: ref([]),
     dataErrors: ref([]),
+    // 宿主会读 schema.pageMeta（页面背景/导航栏/分享），缺省给 null 表示尚未拉到
+    page: ref(null),
     refresh: vi.fn(),
     runAction: vi.fn(),
     reportRenderIssue: vi.fn(),
@@ -47,6 +56,7 @@ beforeEach(() => {
 })
 
 describe('lowcode page host', () => {
+  // 页面宿主挂载重（拉主题+注册表），全量并行时 5s 默认超时会被 CPU 争用误杀，放宽到 15s。
   it('maps the public H5 activity route to activity-detail and passes route context', async () => {
     mocks.route.path = '/activity?activityId=a1'
     mocks.route.params = { activityId: 'a1' }
@@ -58,7 +68,7 @@ describe('lowcode page host', () => {
     expect(deps.routeContext).toEqual({ activityId: 'a1' })
     expect(mocks.didShow).toEqual(expect.any(Function))
     wrapper.unmount()
-  })
+  }, 15_000)
 
   it('prefers an explicit pageKey query for the shared mini-program host', async () => {
     mocks.route.path = '/v2/pages/lowcode/index?pageKey=product-detail&listingId=l1'
@@ -69,6 +79,95 @@ describe('lowcode page host', () => {
 
     expect(pageKey).toBe('product-detail')
     expect(deps.routeContext).toEqual({ pageKey: 'product-detail', listingId: 'l1' })
+    wrapper.unmount()
+  })
+
+  /**
+   * 页面根必须消费 theme.background / theme.text。
+   * 修复前根容器固定用全局 --feige-bg：编辑器里选了「暗夜」，端侧仍是白底——
+   * 运营以为改了、用户看到没变，是典型的假能力。
+   */
+  it('页面根消费主题背景与正文色', async () => {
+    mocks.useLowcodePage.mockReturnValue({
+      status: ref('loaded'),
+      theme: ref({ background: '#14161c', text: '#e6e8ee' }),
+      regions: ref([]),
+      dataErrors: ref([]),
+      page: ref(null),
+      refresh: vi.fn(),
+      runAction: vi.fn(),
+      reportRenderIssue: vi.fn(),
+    })
+
+    const wrapper = await mountHost()
+    const root = wrapper.find('.lowcode-page').element as HTMLElement
+
+    expect(root.style.backgroundColor).toBe('rgb(20, 22, 28)')
+    expect(root.style.color).toBe('rgb(230, 232, 238)')
+    wrapper.unmount()
+  })
+
+  it('主题未提供 token 时不写内联样式（交给 CSS 兜底，不覆盖成空值）', async () => {
+    const wrapper = await mountHost()
+    const root = wrapper.find('.lowcode-page').element as HTMLElement
+
+    expect(root.getAttribute('style')).toBeNull()
+    wrapper.unmount()
+  })
+
+  /**
+   * 页面背景的三级优先级：pageMeta.pageBackground（手填）> theme.background > CSS。
+   * 手填值必须压过主题——运营填它就是为了"这一页不跟随主题"。
+   */
+  it('页面背景：pageMeta.pageBackground 覆盖主题背景', async () => {
+    mocks.useLowcodePage.mockReturnValue({
+      status: ref('loaded'),
+      theme: ref({ background: '#f5f6fa', text: '#1f2329' }),
+      regions: ref([]),
+      dataErrors: ref([]),
+      page: ref({ pageMeta: { title: 'x', pageBackground: '#14161c' } }),
+      refresh: vi.fn(),
+      runAction: vi.fn(),
+      reportRenderIssue: vi.fn(),
+    })
+
+    const wrapper = await mountHost()
+    const root = wrapper.find('.lowcode-page').element as HTMLElement
+
+    expect(root.style.backgroundColor).toBe('rgb(20, 22, 28)')
+    // 正文色仍来自主题：页面背景是运营手填的单值，没有配套正文色可继承
+    expect(root.style.color).toBe('rgb(31, 35, 41)')
+    wrapper.unmount()
+  })
+
+  /** 分享卡片：share.title 优先，缺省回落 pageMeta.title，再缺省用 pageKey。 */
+  it('分享卡片：按 share.title → pageMeta.title → pageKey 逐级回落', async () => {
+    const schema = ref<Record<string, unknown> | null>({ pageMeta: { title: '页面标题', share: { title: '分享标题' } } })
+    mocks.useLowcodePage.mockReturnValue({
+      status: ref('loaded'),
+      theme: ref({}),
+      regions: ref([]),
+      dataErrors: ref([]),
+      page: schema,
+      refresh: vi.fn(),
+      runAction: vi.fn(),
+      reportRenderIssue: vi.fn(),
+    })
+
+    const wrapper = await mountHost()
+    expect(mocks.shareFactory).toEqual(expect.any(Function))
+    expect(mocks.shareFactory!()).toMatchObject({
+      title: '分享标题',
+      path: '/v2/pages/lowcode/index?pageKey=home',
+    })
+
+    schema.value = { pageMeta: { title: '页面标题' } }
+    await flushPromises()
+    expect(mocks.shareFactory!().title).toBe('页面标题')
+
+    schema.value = null
+    await flushPromises()
+    expect(mocks.shareFactory!().title).toBe('home')
     wrapper.unmount()
   })
 })

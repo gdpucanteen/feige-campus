@@ -428,9 +428,16 @@ function restoreDraft(): boolean {
   return true
 }
 
+// 草稿写入防抖：原来每个字符都同步写一次 storage，输入长文案时频繁 IO。
+// 300ms 内连续改动合并为最后一次落盘；卸载/提交时由调用方直接写盘保证不丢。
+let draftSaveTimer: ReturnType<typeof setTimeout> | undefined
 watch([title, description, conditionLevel, priceYuan, category, contactPolicy, anonymous, tradeLocation, imagePaths, imageMediaIds], () => {
   // 编辑模式不落草稿：商品事实以服务端为真源，本地草稿只服务"新发布"场景
-  if (!published.value && !editing.value) Taro.setStorageSync?.(DRAFT_STORAGE_KEY, draftFields())
+  if (published.value || editing.value) return
+  if (draftSaveTimer) clearTimeout(draftSaveTimer)
+  draftSaveTimer = setTimeout(() => {
+    Taro.setStorageSync?.(DRAFT_STORAGE_KEY, draftFields())
+  }, 300)
 }, { deep: true })
 onMounted(() => {
   if (editing.value) {
@@ -671,6 +678,8 @@ async function submit(): Promise<void> {
       ...(tradeLocation.value.trim() ? { tradeLocation: tradeLocation.value.trim() } : {}),
     }
     published.value = await createListing(body)
+    // 先清掉未触发的防抖写盘，再删草稿：避免 remove 之后被挂起的 300ms 定时器回写一份旧草稿
+    if (draftSaveTimer) { clearTimeout(draftSaveTimer); draftSaveTimer = undefined }
     Taro.removeStorageSync?.(DRAFT_STORAGE_KEY)
     // 开启商品审核时发布落的是 REVIEWING——校内列表看不见它，说"已发布"是骗人
     Taro.showToast({

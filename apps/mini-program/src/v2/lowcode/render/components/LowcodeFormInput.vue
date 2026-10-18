@@ -38,6 +38,9 @@ const props = defineProps<{
   textColor?: string
   height?: number
   fontSize?: number
+  borderColor?: string
+  borderWidth?: number
+  textAlign?: string
 }>()
 
 const emit = defineEmits<{
@@ -58,6 +61,17 @@ const controlStyle = computed(() => {
   if (props.radius !== undefined) style['border-radius'] = `${props.radius}rpx`
   style.color = props.textColor || 'var(--feige-text)'
   style['font-size'] = `calc(${props.fontSize ?? 28}rpx * var(--feige-font-scale, 1))`
+  // 边框：未配置时回退 CSS 类里的 1rpx 设计令牌边框；borderWidth=0 显式去边。
+  // 用长写三件套而非 border 简写：小程序与 jsdom 序列化路径都更稳。
+  if (props.borderWidth === 0) {
+    style['border-width'] = '0'
+    style['border-style'] = 'none'
+  } else if (props.borderWidth !== undefined || props.borderColor) {
+    style['border-width'] = `${props.borderWidth ?? 1}rpx`
+    style['border-style'] = 'solid'
+    style['border-color'] = props.borderColor || 'var(--feige-border)'
+  }
+  if (props.textAlign) style['text-align'] = props.textAlign
   return style
 })
 

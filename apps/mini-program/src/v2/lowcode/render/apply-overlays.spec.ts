@@ -111,4 +111,77 @@ describe('applyOverlayToNode · visibleWhen 语义', () => {
     const out = applyOverlaysToNodes([a, b, c], overlaysOf({ b: { state: 'OFF' } }))
     expect(out.map((n) => n.id)).toEqual(['a', 'c'])
   })
+
+  it('交易关键组件不参与 visibleWhen 剔除（条件不成立也保留：入口必须始终可见）', () => {
+    for (const componentType of ['signup-entry', 'product-purchase-entry', 'login-gate', 'native-order-status']) {
+      const entry = node({
+        id: 'entry', componentType, visibleWhen: { fieldPath: 'state', operator: 'eq', value: 'OPEN' },
+      })
+      // 连 data 都不满足条件（显然不成立），但入口必须还在——否则"页面在、入口没了"
+      const out = applyOverlayToNode(entry, overlaysOf({ entry: { state: 'CLOSED' } }))
+      expect(out, `${componentType} 不应被条件剔除`).not.toBeNull()
+      expect(out!.id).toBe('entry')
+      expect(out!.props).toEqual({ state: 'CLOSED' })
+    }
+    // 普通展示组件行为不受影响（红线只收交易关键组件）
+    const plain = node({ id: 'plain', visibleWhen: { fieldPath: 'state', operator: 'eq', value: 'OPEN' } })
+    expect(applyOverlayToNode(plain, overlaysOf({ plain: { state: 'CLOSED' } }))).toBeNull()
+  })
+})
+
+describe('applyOverlayToNode · 身份来源失败降级', () => {
+  it('计划内节点降级为 error-state：不可点、不放模板占位', () => {
+    const entry = node({
+      id: 'purchase-entry',
+      componentType: 'product-purchase-entry',
+      props: { label: '立即购买', purchaseActionKey: 'trade:secondhand:order-create' },
+      events: [{ event: 'tap', actionId: 'track-purchase' }],
+      visibleWhen: { fieldPath: 'state', operator: 'eq', value: 'ON_SALE' },
+    })
+    const out = applyOverlayToNode(entry, overlaysOf({}), {
+      entryTypes: new Set(['product-purchase-entry']),
+      targetNodeIds: new Set<string>(),
+    })
+
+    expect(out).not.toBeNull()
+    expect(out!.id).toBe('purchase-entry') // 保留 id：v-for key 与编辑器选中态不掉
+    expect(out!.componentType).toBe('error-state')
+    expect(out!.props).toEqual({ title: '信息加载失败，暂不可操作' })
+    // 降级后必须彻底失能：events 清空（fire() 拿不到 actionId 直接 no-op）
+    expect(out!.events).toEqual([])
+    expect(out!.visibleWhen).toBeNull()
+    // 源树未被就地修改（纯函数）
+    expect(entry.componentType).toBe('product-purchase-entry')
+  })
+
+  it('按 id 命中的绑定目标同样降级（倒计时/商品信息不再放写死的模板占位）', () => {
+    const countdown = node({
+      id: 'activity-countdown',
+      componentType: 'activity-countdown',
+      props: { endsAt: '2026-10-01T18:00:00+08:00', prefixText: '距报名截止' },
+    })
+    const info = node({ id: 'product-info-node', componentType: 'product-info', props: { title: '商品标题（点击编辑）' } })
+    const plan = { entryTypes: new Set<string>(), targetNodeIds: new Set(['activity-countdown', 'product-info-node']) }
+
+    const out = applyOverlaysToNodes([countdown, info], overlaysOf({}), plan)
+    expect(out.map((n) => n.componentType)).toEqual(['error-state', 'error-state'])
+  })
+
+  it('降级递归覆盖容器内节点；计划外节点不受影响', () => {
+    const entry = node({ id: 'nested-signup', componentType: 'signup-entry', props: { label: '立即报名' } })
+    const keep = node({ id: 'keep', props: { content: 'always' } })
+    const container = node({ id: 'box', componentType: 'container', nodes: [entry] })
+
+    const out = applyOverlaysToNodes([container, keep], overlaysOf({}), {
+      entryTypes: new Set(['signup-entry']),
+      targetNodeIds: new Set<string>(),
+    })
+    expect(childrenOf(out[0]!)[0]!.componentType).toBe('error-state')
+    expect(out[1]).toBe(keep)
+  })
+
+  it('无降级计划时行为与改动前完全一致（回归闸门）', () => {
+    const entry = node({ id: 'purchase-entry', componentType: 'product-purchase-entry', props: { label: '立即购买' } })
+    expect(applyOverlayToNode(entry, overlaysOf({}))).toBe(entry)
+  })
 })

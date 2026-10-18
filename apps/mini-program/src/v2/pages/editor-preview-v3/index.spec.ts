@@ -93,6 +93,7 @@ beforeEach(() => {
 })
 
 describe('editor-preview-v3', () => {
+  // 整页编辑器预览挂载很重（单跑 ~1s），全量并行时会被 5s 默认超时误杀，放宽到 15s。
   it('嵌入模式：隐藏页头、根节点带 is-embedded', async () => {
     const wrapper = await mountPreview('?sourceId=editor-1&embed=1')
     expect(wrapper.find('main').classes()).toContain('is-embedded')
@@ -100,7 +101,7 @@ describe('editor-preview-v3', () => {
     await flushPromises()
     expect(wrapper.find('.preview-header').exists()).toBe(false)
     wrapper.unmount()
-  })
+  }, 15_000)
 
   it('文档消息渲染节点壳，select 消息高亮绑定会话的选中节点', async () => {
     const wrapper = await mountPreview('?sourceId=editor-1')
@@ -237,6 +238,22 @@ describe('editor-preview-v3', () => {
     expect(resizes).toEqual([
       { type: 'lowcode-v3-resize', sourceId: 'editor-9', nodeId: 'home-banner', width: '640px', height: null },
     ])
+    wrapper.unmount()
+  })
+
+  /**
+   * 画布要回答"发布后长什么样"：页面主题的底色/正文色必须压过编辑器的明暗偏好。
+   * 修复前画布背景只按编辑器 theme 取值，运营在浅色编辑器里选「暗夜」页面时画布仍是白底。
+   */
+  it('画布背景与正文色跟随页面主题，而非编辑器明暗', async () => {
+    const wrapper = await mountPreview('?sourceId=editor-1')
+    const night = { ...instantiateTemplate('campus-home-v1'), themeRef: 'theme-campus-night-v1' }
+    pageChannel().emit(createLowcodePreviewMessage({ schema: night, theme: 'light', sourceId: 'editor-1', revision: 1 }))
+    await flushPromises()
+
+    const main = wrapper.find('main').element as HTMLElement
+    expect(main.style.getPropertyValue('--preview-page-bg')).toBe('#14161c')
+    expect(main.style.color).toBe('rgb(230, 232, 238)')
     wrapper.unmount()
   })
 })

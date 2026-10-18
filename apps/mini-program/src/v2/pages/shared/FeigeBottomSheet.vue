@@ -57,7 +57,6 @@ const props = withDefaults(
 )
 const emit = defineEmits<{ close: [] }>()
 
-const OPEN_MS = 300
 const CLOSE_MS = 200
 
 const rendered = ref(props.visible)

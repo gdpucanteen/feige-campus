@@ -83,6 +83,7 @@ import { useFontScale } from '../../shared/theme'
  *  - 信用分 sufficientData=false 时显示"暂无足够交易数据"，不把初始分当满分展示。
  */
 import { computed, ref } from 'vue'
+import Taro from '@tarojs/taro'
 import { V2ApiError } from '../../services/api/client'
 import { getCreditScore, getExpiryPreview, getMembership, purchaseMembership } from '../../services/api/trade'
 import type { SecondhandCreditScore, SecondhandExpiryPreview, SecondhandMembershipView } from '../../services/api/trade'
@@ -91,6 +92,7 @@ import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const isH5 = process.env.TARO_ENV === 'h5'
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 const PLAN_LABELS: Record<string, string> = {
@@ -156,8 +158,19 @@ async function purchase(): Promise<void> {
   errorLines.value = []
   try {
     const intent = await purchaseMembership({ planCode: selectedPlan.value as 'MONTHLY' | 'QUARTERLY' | 'SEMESTER' | 'YEARLY' })
-    // 支付意图已建：状态以服务端为准（通常 PAYING），页面不假装已开通
-    purchaseNotice.value = `支付意图已创建（单号 ${intent.id}，状态 ${intent.status ?? 'PAYING'}）。完成支付后会员自动生效。`
+    const cashier = cashierParamsOf(intent.gatewayParams)
+    // H5 没有可用的收银台：不伪造调起，如实提示意图已创建，生效以渠道回调为准
+    if (cashier && !isH5) {
+      try {
+        await Taro.requestPayment(cashier)
+        purchaseNotice.value = '支付已调起完成，会员将在支付成功后自动生效。'
+      } catch (payCause) {
+        purchaseNotice.value = `支付未完成：${payCause instanceof Error && payCause.message ? payCause.message : '用户取消或渠道失败'}。支付意图已创建（单号 ${intent.id}），可稍后重试。`
+      }
+    } else {
+      // 支付意图已建：状态以服务端为准（通常 PAYING），页面不假装已开通
+      purchaseNotice.value = `支付意图已创建（单号 ${intent.id}，状态 ${intent.status ?? 'PAYING'}）。完成支付后会员自动生效。`
+    }
     await load()
   } catch (cause) {
     const lines = [errorTextOf(cause, '购买失败，请稍后重试')]
@@ -170,6 +183,19 @@ async function purchase(): Promise<void> {
   } finally {
     purchasing.value = false
   }
+}
+
+/**
+ * 收银台参数装配（与二手订单/钱包充值同口径）：微信五要素齐备才调起，缺项不伪造。
+ */
+function cashierParamsOf(params: Record<string, string> | undefined): {
+  timeStamp: string; nonceStr: string; package: string
+  signType: 'MD5' | 'HMAC-SHA256' | 'RSA'; paySign: string
+} | null {
+  if (!params?.timeStamp || !params.nonceStr || !params.package || !params.paySign) return null
+  const signType = params.signType
+  if (signType !== 'MD5' && signType !== 'HMAC-SHA256' && signType !== 'RSA') return null
+  return { timeStamp: params.timeStamp, nonceStr: params.nonceStr, package: params.package, signType, paySign: params.paySign }
 }
 
 void load()

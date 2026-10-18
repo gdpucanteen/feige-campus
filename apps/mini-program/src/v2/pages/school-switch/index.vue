@@ -85,6 +85,12 @@ async function loadCurrent(): Promise<void> {
 async function handleSwitch(): Promise<void> {
   const target = targetTenantId.value.trim()
   if (!target || state.value === 'submitting') return
+  // M2：切校会整体清缓存并 reLaunch 重置页面栈，先二次确认避免误触
+  const confirmed = await Taro.showModal({
+    title: '切换学校',
+    content: '切换后当前页面数据将刷新，确定切换到该校？',
+  }).then((res) => res.confirm).catch(() => false)
+  if (!confirmed) return
   state.value = 'submitting'
   feedback.value = ''
   try {

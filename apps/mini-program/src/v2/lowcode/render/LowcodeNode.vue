@@ -76,6 +76,9 @@
       :text-color="strProp('textColor')"
       :height="numProp('height')"
       :font-size="numProp('fontSize')"
+      :border-color="strProp('borderColor')"
+      :border-width="numProp('borderWidth')"
+      :text-align="strProp('textAlign')"
     />
     <lowcode-form-button
       v-else-if="type === 'form-button'"
@@ -86,6 +89,8 @@
       :height="numProp('height')"
       :font-size="numProp('fontSize')"
       :font-weight="strProp('fontWeight')"
+      :border-color="strProp('borderColor')"
+      :border-width="numProp('borderWidth')"
     />
     <lowcode-container
       v-else-if="type === 'container'"

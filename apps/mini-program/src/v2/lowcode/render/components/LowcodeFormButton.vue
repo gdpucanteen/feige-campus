@@ -26,6 +26,8 @@ const props = defineProps<{
   height?: number
   fontSize?: number
   fontWeight?: string
+  borderColor?: string
+  borderWidth?: number
 }>()
 
 const buttonStyle = computed(() => {
@@ -36,6 +38,13 @@ const buttonStyle = computed(() => {
   if (props.height !== undefined) style.height = `${props.height}rpx`
   style['font-size'] = `calc(${props.fontSize ?? 30}rpx * var(--feige-font-scale, 1))`
   if (props.fontWeight) style['font-weight'] = props.fontWeight
+  // 描边按钮：显式给了边框粗细才写内联边框（配合透明背景做 outline 变体）。
+  // 长写三件套而非 border 简写：小程序与 jsdom 序列化路径都更稳。
+  if (props.borderWidth !== undefined && props.borderWidth > 0) {
+    style['border-width'] = `${props.borderWidth}rpx`
+    style['border-style'] = 'solid'
+    style['border-color'] = props.borderColor || 'currentColor'
+  }
   return style
 })
 </script>

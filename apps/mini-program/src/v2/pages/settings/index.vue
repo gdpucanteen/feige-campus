@@ -132,6 +132,13 @@
       </button>
       <text v-if="saveError" class="v2-settings__save-error">{{ saveError }}</text>
       <text v-else-if="savedAt" class="v2-settings__saved">已保存 · {{ formatDateTime(savedAt) }}</text>
+
+      <!-- 退出登录：危险操作区，二次确认后清会话 -->
+      <view class="v2-settings__logout-zone">
+        <button class="v2-settings__logout feige-press" :disabled="loggingOut" @tap="handleLogout">
+          {{ loggingOut ? '正在退出…' : '退出登录' }}
+        </button>
+      </view>
       <!-- ══════ 底部壳 end ══════ -->
     </view>
   </view>
@@ -147,8 +154,9 @@
  */
 import { computed, onMounted, reactive, ref } from 'vue'
 import Taro from '@tarojs/taro'
-import { getProfilePrivacy, updateProfilePrivacy } from '../../services/api/identity'
+import { getProfilePrivacy, logout, updateProfilePrivacy } from '../../services/api/identity'
 import { getNotificationPreferences, updateNotificationPreferences, type NotificationPreferenceKind } from '../../services/api/content'
+import { apiClient, createTaroTokenStore } from '../../services/api/client'
 import { useFontScale, useTheme, type FontScale, type ThemeMode } from '../../shared/theme'
 import { errorTextOf, formatDateTime, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
@@ -156,6 +164,7 @@ import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { pageMetaStyle: feigeFontScaleMeta, fontScale, setFontScale } = useFontScale()
+const tokenStore = createTaroTokenStore()
 
 type PrivacyForm = {
   directMessagePolicy: 'EVERYONE' | 'VERIFIED_ONLY' | 'FOLLOWERS_ONLY' | 'NONE'
@@ -333,6 +342,29 @@ async function save(): Promise<void> {
   }
 }
 
+// ---------- 退出登录：二次确认 → 撤销服务端会话 → 清 token+缓存 → reLaunch 到 auth ----------
+const loggingOut = ref(false)
+
+async function handleLogout(): Promise<void> {
+  if (loggingOut.value) return
+  const confirmed = await Taro.showModal({
+    title: '退出登录',
+    content: '退出后需重新登录才能继续使用，确定退出吗？',
+    confirmText: '退出',
+    confirmColor: '#ef4444',
+  }).catch(() => ({ confirm: false, cancel: true } as { confirm: boolean; cancel: boolean }))
+  if (!confirmed.confirm) return
+  loggingOut.value = true
+  try {
+    await logout({ scope: 'CURRENT_SESSION' }, { skipRetry: true }).catch(() => undefined)
+  } finally {
+    tokenStore.clear()
+    apiClient.clearCache()
+    // reLaunch 清掉整个页面栈：避免返回时看到"已退出但页面还是旧账号"的残留态
+    void Taro.reLaunch({ url: '/v2/pages/auth/index' }).catch(() => undefined)
+  }
+}
+
 defineExpose({
   state,
   errorText,
@@ -480,6 +512,20 @@ onMounted(() => {
   }
   &__save-error { text-align: center; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
   &__saved { text-align: center; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
+  &__logout-zone { margin-top: 24rpx; padding-top: 32rpx; border-top: 1rpx solid var(--feige-hairline); }
+  &__logout {
+    height: 84rpx;
+    line-height: 84rpx;
+    background: transparent;
+    color: var(--feige-danger);
+    border: 2rpx solid var(--feige-danger);
+    border-radius: var(--feige-radius-full);
+    font-size: calc(28rpx * var(--feige-font-scale, 1));
+    font-weight: 600;
+    &::after { border: 0; }
+    &:active { transform: scale(0.98); background: rgba(239, 68, 68, 0.06); }
+    &[disabled] { opacity: 0.5; color: var(--feige-danger); border-color: var(--feige-danger); }
+  }
   &__retry { margin: 8rpx auto 0; width: 240rpx; }
 }
 </style>

@@ -92,6 +92,7 @@ import { errorTextOf, formatDateTime, formatMoney, parseYuanToMinor, type PageEr
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
 
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const isH5 = process.env.TARO_ENV === 'h5'
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 const wallet = ref<WalletAccount | null>(null)
@@ -184,8 +185,21 @@ async function submitTopUp(): Promise<void> {
       currency: 'CNY',
       channel: 'WECHAT',
     }, { skipRetry: true })
-    topupHint.value = `已创建充值单（${formatMoney(result.amountMinor, result.currency)}），请完成支付`
-    topupYuan.value = ''
+    const cashier = cashierParamsOf(result.gatewayParams)
+    // H5 没有可用的收银台：不伪造调起，如实提示意图已创建，余额以服务端回调为准
+    if (cashier && !isH5) {
+      try {
+        await Taro.requestPayment(cashier)
+        topupHint.value = `充值成功 ${formatMoney(result.amountMinor, result.currency)}，余额已更新`
+        topupYuan.value = ''
+      } catch (payCause) {
+        topupHint.value = `支付未完成：${payCause instanceof Error && payCause.message ? payCause.message : '用户取消或渠道失败'}，可稍后重试`
+        topupHintError.value = true
+      }
+    } else {
+      topupHint.value = `已创建充值单（${formatMoney(result.amountMinor, result.currency)}），请完成支付`
+      topupYuan.value = ''
+    }
     await Promise.all([loadWallet(), loadLedger()])
   } catch (cause) {
     const message = errorTextOf(cause, '充值失败，请稍后重试')
@@ -196,6 +210,20 @@ async function submitTopUp(): Promise<void> {
   } finally {
     topupBusy.value = false
   }
+}
+
+/**
+ * 收银台参数装配：契约 gatewayParams 是字符串键值对；微信五要素齐备才调起，
+ * 缺任何一项都不伪造调起（与二手订单支付同口径）。
+ */
+function cashierParamsOf(params: Record<string, string> | undefined): {
+  timeStamp: string; nonceStr: string; package: string
+  signType: 'MD5' | 'HMAC-SHA256' | 'RSA'; paySign: string
+} | null {
+  if (!params?.timeStamp || !params.nonceStr || !params.package || !params.paySign) return null
+  const signType = params.signType
+  if (signType !== 'MD5' && signType !== 'HMAC-SHA256' && signType !== 'RSA') return null
+  return { timeStamp: params.timeStamp, nonceStr: params.nonceStr, package: params.package, signType, paySign: params.paySign }
 }
 
 function goBack(): void {

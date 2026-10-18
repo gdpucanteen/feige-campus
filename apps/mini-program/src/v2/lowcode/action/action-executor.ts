@@ -55,27 +55,15 @@ export interface ActionResult {
 const FORBIDDEN_NAV_PARAM_KEYS: readonly string[] = ['tenantId', 'schoolId', 'school_id', 'targetSchoolId']
 const MAX_LOGIN_CHAIN_DEPTH = 4
 
-interface ActionView {
-  id: string
-  actionType: string
-  config: {
-    target?: string
-    pageKey?: string
-    route?: string
-    externalUrl?: string
-    continueActionId?: string
-    title?: string
-    content?: string
-    text?: string
-    phoneNumber?: string
-    eventKey?: string
-    nativeActionKey?: string
-    params?: Record<string, { type?: string; value?: string }>
-  }
-}
+/**
+ * 动作行直接取契约行 `LowcodeAction`：`schema.actions` 本来就是 `LowcodeAction[]`，
+ * 此前本地复刻了一份（config 内联成松形状）再用 `as unknown as` 强转，等于把契约形状
+ * 从类型检查里摘出去。绑定契约后由类型检查兜底。
+ */
+type ActionView = components['schemas']['LowcodeAction']
 
 export function createActionRunner(schema: LowcodePageSchemaV3, platform: ActionPlatform) {
-  const actions = (schema.actions ?? []) as unknown as ActionView[]
+  const actions = schema.actions ?? []
 
   function reject(code: string, message: string): ActionResult {
     platform.toast(message)

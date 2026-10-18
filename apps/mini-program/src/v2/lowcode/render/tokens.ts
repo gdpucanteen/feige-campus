@@ -4,7 +4,10 @@
  * Schema 中的颜色/尺寸可以引用 `token:xxx`；实际值由宿主页面注入的主题表决定。
  * 解析失败必须可见（返回 issue），不允许静默用兜底色冒充主题生效。
  */
-export type LowcodeThemeTokens = Record<string, string>
+import type { LowcodeThemeTokens } from '../../../../../../packages/api-contract/src/lowcode/theme-registry'
+
+// 类型上移到契约层（与 theme.ts 同源），此处转出以保持既有导入路径稳定。
+export type { LowcodeThemeTokens }
 
 export interface TokenResolution {
   value?: string

@@ -117,7 +117,7 @@ describe('H5 下拉刷新手势（P2-1）', () => {
   })
 
   it('刷新进行中再次下拉不重入', async () => {
-    let release: () => void = () => {}
+    let release: () => void = () => undefined
     const handler = vi.fn(() => new Promise<void>((resolve) => { release = resolve }))
     pageWithPullDownRefresh(handler)
     install()

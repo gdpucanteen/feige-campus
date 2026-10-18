@@ -17,6 +17,8 @@ export type PaymentOrder = Schemas['PaymentOrder']
 export type ErrandOrder = Schemas['ErrandOrder']
 export type RiderProfile = Schemas['RiderProfile']
 export type RiderEligibility = Schemas['RiderEligibility']
+/** 培训考试提交结果（V91）：passed 恒 true（未达线 400），passedAt 为服务端记录的通过时刻。 */
+export type RiderTrainingExamView = Schemas['RiderTrainingExamView']
 /** 联系方式视图（V4 二批）：phone 缺席=不可见；masked=服务端已脱敏；hidden=窗口关闭或策略隐藏。 */
 export type ErrandContactView = Schemas['ErrandContactView']
 export type ErrandContactParty = Schemas['ErrandContactParty']
@@ -100,6 +102,7 @@ export const TRADE_PATHS = {
   errandCancel: (id: string) => `/api/v2/errand/orders/${id}/cancel`,
   riderProfile: '/api/v2/errand/riders/me',
   riderEligibility: '/api/v2/errand/riders/me/eligibility',
+  riderTrainingPass: '/api/v2/errand/riders/me/training-pass',
   // 地址簿（V70）：跑腿取送/二手自取的地址选择器事实源
   addresses: '/api/v2/addresses',
   address: (id: string) => `/api/v2/addresses/${id}`,
@@ -427,6 +430,15 @@ export function reportErrandLocation(payload: ErrandLocationReportInput, options
     body satisfies Schemas['ErrandLocationReportRequest'], { skipRetry: true, ...options })
 }
 
+/**
+ * 发布者只读查看骑手位置摘要（GET /errand/orders/{id}/location）：坐标已按展示精度取整（约 110m 网格），
+ * 精确坐标不下发；骑手未同意定位时 consented=false 且坐标缺席。仅参与方/管理员可读（非参与方 403）。
+ * 用于发布者在订单详情看到"骑手当前位置 + 最近更新时间"，不要求幂等键。
+ */
+export function getErrandLocation(orderId: string, options?: RequestOptions): Promise<Schemas['ErrandLocationSummary']> {
+  return apiClient.get<Schemas['ErrandLocationSummary']>(TRADE_PATHS.errandLocation(orderId), undefined, options)
+}
+
 export type ErrandStageEvidenceInput = {
   orderId: string
   mediaIds: string[]
@@ -518,9 +530,18 @@ export function getErrandOrderEvidence(orderId: string, options?: RequestOptions
 }
 
 /**
+ * 发布者查看当前四位收货码（GET /errand/orders/{id}/receipt-code，只读无副作用）：
+ * 仅订单发布者本人、待确认/完成/争议态可读；明文只在本响应出现，用于待确认卡片直接展示，
+ * 发布者不必先点"换一个码"。骑手/非参与方 403，不在待确认窗口的订单 409。
+ */
+export function getErrandReceiptCode(orderId: string, options?: RequestOptions): Promise<ErrandReceiptCodeIssued> {
+  return apiClient.get<ErrandReceiptCodeIssued>(TRADE_PATHS.errandReceiptCode(orderId), undefined, options)
+}
+
+/**
  * 发布者重签四位收货码（POST /errand/orders/{id}/receipt-code/regenerate，无请求体）：
  * 仅发布者、仅 DELIVERED_AWAITING_CONFIRMATION 态（否则 409）；冷却期内 429 RATE_LIMITED。
- * 新明文只在本次响应出现一次（服务端不回显原码），旧码立即失效。不允许静默重试换新 key。
+ * 新明文只在本次响应出现一次（旧码立即失效），不允许静默重试换新 key。
  */
 export function regenerateErrandReceiptCode(orderId: string, options?: RequestOptions): Promise<ErrandReceiptCodeIssued> {
   return apiClient.post<ErrandReceiptCodeIssued>(TRADE_PATHS.errandReceiptCodeRegenerate(orderId), undefined,
@@ -548,6 +569,16 @@ export function getMyRiderEligibility(options?: RequestOptions): Promise<RiderEl
 
 export function submitMyRiderEligibility(body: Schemas['RiderEligibilitySubmitRequest'], options?: RequestOptions): Promise<RiderEligibility> {
   return apiClient.put<RiderEligibility>(TRADE_PATHS.riderEligibility, body, options)
+}
+
+/**
+ * 提交骑手规则培训考试成绩（POST /errand/riders/me/training-pass）：80 分及以上服务端才记通过
+ * （training_passed_at 列），未达线 400 并在 details 说明差距；已通过后重考幂等返回原通过时刻。
+ * 这是 submitMyRiderEligibility 的后端前置——本地 storage 的通过标记只是体验缓存，
+ * 这一列才是最终闸：标记与列不一致时以列为准，所以通过判定必须走服务端确认后才落本地标记。
+ */
+export function submitMyRiderTrainingExam(body: Schemas['RiderTrainingExamRequest'], options?: RequestOptions): Promise<RiderTrainingExamView> {
+  return apiClient.post<RiderTrainingExamView>(TRADE_PATHS.riderTrainingPass, body, options)
 }
 
 // ---------- 地址簿（V70：跑腿取送/二手自取共用的地址选择器） ----------

@@ -169,18 +169,9 @@
             <view class="v2-publish__tool feige-press" @tap="emojiOpen = !emojiOpen">
               <view class="feige-i feige-i-smile-gray v2-publish__emoji-toggle" />
             </view>
-            <!-- 位置标签（Threads 式 UI 骨架）：点开底部抽屉选示例地点，不接真实定位 -->
-            <view class="v2-publish__tool feige-press" @tap="locationOpen = true">
-              <text
-                class="v2-publish__location-pin"
-                :class="{ 'v2-publish__location-pin--on': selectedLocation !== '' }"
-              >📍</text>
-              <text
-                v-if="selectedLocation"
-                class="v2-publish__tool-label v2-publish__tool-label--on"
-              >{{ selectedLocation }}</text>
-            </view>
-            <!-- 高级选项入口（F2 任务 1）：底栏只留"内容类"工具（图片/emoji/位置），
+            <!-- 位置标签已撤下：原底栏📍入口与选地点抽屉是纯 UI 骨架——选择从不进提交载荷、
+                 抽屉搜索框连 v-model 都没有，用户设了也永不生效。待真实定位/地点接口落地后再恢复。 -->
+            <!-- 高级选项入口（F2 任务 1）：底栏只留"内容类"工具（图片/emoji），
                  匿名与定时是修饰项，挤在底栏会让人一进页面就被一堆开关劝退。
                  有任一项被开启时标签高亮，避免"设置过但看不见、以为没生效"。 -->
             <view class="v2-publish__tool feige-press" @tap="advancedOpen = true">
@@ -312,23 +303,6 @@
         </button>
       </FeigeBottomSheet>
 
-      <!-- 位置选择抽屉（UI 骨架）：搜索框 + 示例地点，不接真实定位/接口 -->
-      <FeigeBottomSheet :visible="locationOpen" raised title="添加位置" @close="locationOpen = false">
-        <input class="v2-publish__location-search" placeholder="搜索地点" />
-        <view class="v2-publish__location-list">
-          <view
-            v-for="place in LOCATION_SAMPLES"
-            :key="place"
-            class="v2-publish__location-item feige-press"
-            :class="{ 'v2-publish__location-item--on': selectedLocation === place }"
-            @tap="pickLocation(place)"
-          >
-            <text class="v2-publish__location-pin-sm">📍</text>
-            <text class="v2-publish__location-name">{{ place }}</text>
-          </view>
-        </view>
-      </FeigeBottomSheet>
-
       <!-- 离开编辑器的三选一（F2 任务 4）：保留草稿 / 放弃草稿 / 继续编辑。
            三种意图后果相反，不能用"一个按钮 + 一句会丢还是不会丢的文案"含糊带过。 -->
       <FeigeActionSheet
@@ -359,13 +333,14 @@ import { useFontScale } from '../../shared/theme'
  * 只有本地临时路径、还没传完的那批仍从空列表开始（小程序临时路径不保证跨进程存活）。
  */
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import Taro, { getCurrentPages } from '@tarojs/taro'
+import Taro, { getCurrentPages, useUnload } from '@tarojs/taro'
 import { createContent, getMediaDownloadUrl, listFollows, topicsPager, type TopicSummary } from '../../services/api/content'
 import { generateIdempotencyKey, V2ApiError } from '../../services/api/client'
 import type { Content } from '../../services/api/content'
 import { uploadMediaFile } from '../../services/api/media'
 import type { components } from '@api-schema'
 import { errorTextOf, type PagePhase } from '../shared/page-utils'
+import { assertWriteAllowed, alertAccountRestrictionOnEnter } from '../shared/account-restriction'
 import FeigeEmojiPicker from '../shared/FeigeEmojiPicker.vue'
 import FeigeBottomSheet from '../shared/FeigeBottomSheet.vue'
 import FeigeActionSheet, { type SheetAction } from '../shared/FeigeActionSheet.vue'
@@ -408,24 +383,17 @@ async function loadTopicOptions(): Promise<void> {
 // ---------- # 内联话题联想（Threads 对齐）：正文出现“#前缀”时出联想，选中改写文本并挂 topicIds ----------
 const TOPIC_SUGGEST_LIMIT = 6
 /**
- * 联想结果按“query + 候选集签名”做手动缓存：Vue computed 虽有惰性缓存，但依赖含
- * form.body，每敲一个字都会重跑整个 filter。实际只有 # 后的 query（或候选话题/已选集合）
- * 变化时才需要重算——中间字变化只要 query 不变，结果集相同。
+ * 联想结果直接走 computed：Vue 自带按依赖缓存；这里依赖虽含 form.body（每键重跑），
+ * 但候选集是本地小数组，逐键过滤的成本可忽略，不值得为它引入手动 memo 的正确性风险。
  */
-const topicSuggestCache = { key: '', result: [] as TopicSummary[] }
 const topicSuggest = computed<TopicSummary[]>(() => {
   const query = topicQueryOf(form.value.body)
   if (query === null) return []
   const lower = query.toLowerCase()
-  const cacheKey = `${lower}::${topicOptions.value.length}::${selectedTopicIds.value.join(',')}`
-  if (topicSuggestCache.key === cacheKey) return topicSuggestCache.result
-  const result = topicOptions.value
+  return topicOptions.value
     .filter((topic) => topic.name.toLowerCase().includes(lower))
     .filter((topic) => !selectedTopicIds.value.includes(topic.id))
     .slice(0, TOPIC_SUGGEST_LIMIT)
-  topicSuggestCache.key = cacheKey
-  topicSuggestCache.result = result
-  return result
 })
 
 /** 取正文最后一个“#”到结尾的前缀（不含空白）；无“#”、已断词或超长返回 null。 */
@@ -451,20 +419,14 @@ function pickTopicSuggestion(topic: TopicSummary): void {
 const MENTION_SUGGEST_LIMIT = 6
 const mentionFollows = ref<Array<{ userId: string; handle: string }>>([])
 const mentionFollowsLoaded = ref(false)
-/** 同 topicSuggest 的手动缓存：只在 @ 后的 query 或已关注列表变化时重算。 */
-const mentionSuggestCache = { key: '', result: [] as Array<{ userId: string; handle: string }> }
+/** 同 topicSuggest：直接走 computed 自带缓存，不做手动 memo。 */
 const mentionSuggest = computed<Array<{ userId: string; handle: string }>>(() => {
   const query = mentionQueryOf(form.value.body)
   if (query === null) return []
   const lower = query.toLowerCase()
-  const cacheKey = `${lower}::${mentionFollows.value.length}`
-  if (mentionSuggestCache.key === cacheKey) return mentionSuggestCache.result
-  const result = mentionFollows.value
+  return mentionFollows.value
     .filter((user) => user.handle.toLowerCase().includes(lower))
     .slice(0, MENTION_SUGGEST_LIMIT)
-  mentionSuggestCache.key = cacheKey
-  mentionSuggestCache.result = result
-  return result
 })
 
 /** 取正文最后一个“@”到结尾的前缀（不含空白）；无“@”、已断词或超长返回 null。
@@ -501,16 +463,9 @@ const threadRootId = ref('')
 // 回复引用条（UI 骨架）：路由参数带 replyTo 时展示，只读不接接口
 const replyTo = ref<{ handle: string; excerpt: string } | null>(null)
 
-// 位置标签（UI 骨架）：底部抽屉选示例地点，不接真实定位
-const locationOpen = ref(false)
-const selectedLocation = ref('')
-const LOCATION_SAMPLES = ['学校南门', '图书馆', '第一食堂', '操场', '学生宿舍 A 区']
-function pickLocation(place: string): void {
-  selectedLocation.value = selectedLocation.value === place ? '' : place
-  locationOpen.value = false
-}
-
 onMounted(() => {
+  // 被拉黑用户进任意页面都弹窗（每会话一次，模块内去重）
+  alertAccountRestrictionOnEnter()
   const params = Taro.getCurrentInstance?.().router?.params as Record<string, string | undefined> | undefined
   threadRootId.value = String(params?.threadRootId ?? '')
   if (params?.replyTo) {
@@ -793,6 +748,23 @@ function flushDraftNow(): void {
   clearPendingDraftTimers()
   writeFormDraft()
   writeMediaDraft()
+}
+
+// 离开编辑器兜底冲刷：草稿是 500ms 防抖写的，用户在停顿窗口内直接离开（weapp 手势返回、
+// H5 路由切走、关页签/刷新）时，onLeaveAction 的「保留草稿」抽屉根本不会弹，最后一次编辑会丢。
+// useUnload 覆盖页面卸载（weapp navigateBack、H5 路由切走）；H5 额外挂 beforeunload 兜住关页签/刷新。
+// 发布成功后 state==='success' 且草稿已删——绝不补写，否则刚发出去的内容会被又存成草稿。
+function flushDraftIfEditing(): void {
+  if (state.value !== 'success') flushDraftNow()
+}
+useUnload(() => {
+  flushDraftIfEditing()
+  if (process.env.TARO_ENV === 'h5' && typeof window !== 'undefined') {
+    window.removeEventListener('beforeunload', flushDraftIfEditing)
+  }
+})
+if (process.env.TARO_ENV === 'h5' && typeof window !== 'undefined') {
+  window.addEventListener('beforeunload', flushDraftIfEditing)
 }
 
 watch(form, () => {
@@ -1139,6 +1111,8 @@ async function handlePublish(): Promise<void> {
     return
   }
   if (state.value === 'submitting' || isSubmitting.value) return
+  // 禁言/拉黑写守卫：被禁言弹剩余时间、被拉黑弹限制使用，均直接拦截不发请求
+  if (!(await assertWriteAllowed())) return
   validationText.value = ''
   errorText.value = ''
   state.value = 'submitting'
@@ -1227,7 +1201,6 @@ function resetForAnother(): void {
   clearPendingDraftTimers()
   form.value = { kind: 'POST', title: '', body: '', anonymous: false, visibility: 'SCHOOL_ONLY' }
   mediaItems.value = []
-  selectedLocation.value = ''
   replyTo.value = null
   errorText.value = ''
   // F2 任务 3：草稿能存的东西，放弃时就得一并清掉——只清正文会把话题、投票选项、
@@ -1666,24 +1639,8 @@ defineExpose({
     color: var(--feige-text-tertiary);
     opacity: 0.55;
   }
-  /* 位置标签（Threads 式 UI 骨架）：📍 toggle + 底部抽屉示例地点 */
+  /* 位置标签已撤下：📍 toggle / 选地点抽屉样式随入口一并移除（&__location-pin 仍被"高级"齿轮按钮复用，保留） */
   &__location-pin { font-size: calc(32rpx * var(--feige-font-scale, 1)); line-height: 1; }
-  &__location-pin--on { opacity: 1; }
-  &__location-pin-sm { font-size: calc(28rpx * var(--feige-font-scale, 1)); }
-  &__location-search {
-    width: 100%; height: 76rpx; padding: 0 24rpx; box-sizing: border-box;
-    background: var(--feige-surface-muted); border-radius: var(--feige-radius-lg);
-    font-size: calc(27rpx * var(--feige-font-scale, 1)); color: var(--feige-text);
-    margin-bottom: 18rpx;
-  }
-  &__location-list { display: flex; flex-direction: column; }
-  &__location-item {
-    display: flex; align-items: center; gap: 14rpx;
-    padding: 20rpx 8rpx;
-    &:active { background: var(--feige-surface-muted); }
-  }
-  &__location-item--on &__location-name { color: var(--feige-primary); font-weight: 600; }
-  &__location-name { flex: 1; font-size: calc(27rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
 
   /* ── 高级选项（F2 任务 1）：匿名/定时/串文状态收在这里 ── */
   &__adv-row {

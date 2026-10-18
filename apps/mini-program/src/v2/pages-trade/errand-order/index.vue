@@ -62,8 +62,8 @@
         <view v-for="item in visibleOrders" :key="item.id" class="v2-errand__card">
           <text class="v2-errand__state" :class="stateTagClass(item.state)">{{ STATE_LABELS[item.state] ?? item.state }}</text>
           <text class="v2-errand__meta">服务：{{ SERVICE_LABELS[item.serviceType ?? ''] ?? '跑腿' }} · 悬赏：{{ formatMoney(item.rewardAmountMinor, item.currency) }}</text>
-          <text v-if="item.pickupLocation" class="v2-errand__meta">取件：{{ item.pickupLocation }}</text>
-          <text v-if="item.dropoffLocation" class="v2-errand__meta">送件：{{ item.dropoffLocation }}</text>
+          <text v-if="item.pickupLocation" class="v2-errand__meta">取件：{{ squareAddress(item.pickupLocation) }}</text>
+          <text v-if="item.dropoffLocation" class="v2-errand__meta">送件：{{ squareAddress(item.dropoffLocation) }}</text>
           <!-- 物品/时限事实（V74）：物品类型必发，描述/价值声明未填缺席；要求送达时间 = 发单时冻结的 serviceWindowEnd -->
           <text v-if="item.itemType" class="v2-errand__meta">物品：{{ ITEM_TYPE_LABELS[item.itemType] ?? item.itemType }}{{ item.itemDescription ? ` · ${item.itemDescription}` : '' }}<template v-if="item.itemValueMinor != null"> · 价值声明 {{ formatMoney(item.itemValueMinor, item.currency) }}</template></text>
           <text v-if="item.expectedWindowEnd" class="v2-errand__meta">要求送达：{{ formatDateTime(item.expectedWindowEnd) }} 前<template v-if="deliveryTimeRemaining(item)">（{{ deliveryTimeRemaining(item) }}）</template></text>
@@ -100,6 +100,12 @@
             <text class="v2-errand__meta">联系方式：{{ contactTextOf(item) }}</text>
             <button v-if="contactCopyableOf(item)" class="v2-errand__option-btn v2-errand__option-btn--inline" @tap="copyContactPhone(item)">复制</button>
             <button v-if="contactCopyableOf(item)" class="v2-errand__option-btn v2-errand__option-btn--inline" @tap="callContactPhone(item)">拨打</button>
+          </view>
+
+          <!-- 发布者看骑手位置（GET /location）：履约中按展示精度显示最后上报点与更新时间，
+               精确坐标不下发；骑手未同意/无轨迹点如实显示占位，不编造地图。 -->
+          <view v-if="riderLocationVisible(item)" class="v2-errand__location">
+            <text class="v2-errand__meta">骑手位置：{{ riderLocationTextOf(item) }}</text>
           </view>
 
           <!-- 定位上报连续失败徽标：如实透出，不静默吞掉 -->
@@ -178,10 +184,13 @@
             </button>
           </view>
 
-          <!-- 发布者：待确认期重签收货码（POST /receipt-code/regenerate）：原码不回显，
-               新码只在成功后一次性弹窗；冷却 429 如实提示，服务端失败不伪装成功 -->
+          <!-- 发布者：待确认期直接展示当前四位收货码（GET /receipt-code，只读明文），不必先点"换一个码"；
+               换码成功后本卡片同步为新码；冷却 429 如实提示，服务端失败不伪装成功 -->
           <view v-if="roleFor() === 'PUBLISHER' && item.state === 'DELIVERED_AWAITING_CONFIRMATION'" class="v2-errand__actions">
-            <text class="v2-errand__meta">把四位收货码告知骑手后由其提交完成；原码不在页面回显，如需更换可重签（旧码立即失效）</text>
+            <text v-if="receiptCodeOf(item)" class="v2-errand__code">
+              当前收货码 {{ receiptCodeOf(item) }} · 告知骑手输入完成；更换后旧码立即失效
+            </text>
+            <text v-else class="v2-errand__meta">收货码加载中…，也可点"换一个码"重签（旧码立即失效）</text>
             <button class="v2-errand__option-btn" :disabled="regeneratingOrderId !== ''" @tap="handleRegenerateReceiptCode(item)">
               {{ regeneratingOrderId === item.id ? '换码中…' : '换一个码' }}
             </button>
@@ -267,6 +276,8 @@ import {
   getErrandOrder,
   getErrandOrderContact,
   getErrandOrderEvidence,
+  getErrandLocation,
+  getErrandReceiptCode,
   getMyRiderEligibility,
   listErrandOrders,
   listOpenErrandOrders,
@@ -459,6 +470,23 @@ function roleFor(): 'PUBLISHER' | 'RIDER' {
   if (view.value === 'detail') return role.value
   // 接单广场（OPEN）里的动作视角同样是骑手
   return activeTab.value === 'PUBLISHER' ? 'PUBLISHER' : 'RIDER'
+}
+
+/**
+ * 接单广场地址脱敏（OPEN 待接池）：骑手接单前只给楼栋/驿站级（前 10 字 + 省略号），
+ * 具体门牌号不下发；详情页与"我接的/我发布的"tab 原样返回完整地址。
+ */
+/**
+ * 接单广场的地址展示。
+ *
+ * 2026-10-18（ER-10）：收件地址改由**服务端**遮蔽——`GET /errand/orders/open` 不再下发
+ * `dropoffLocation`，广场卡片因此没有"送件"那一行。这里曾经按前 10 字符截断，那是**客户端遮蔽**：
+ * 抓包即全文，而且 10 个汉字对中文地址（"东区宿舍12栋305室"）几乎等于不遮。
+ * 保留截断只会让下一个人误以为安全边界在这里，所以去掉，只做空值兜底。
+ * 取件点仍全量下发——那是骑手判断接不接这一单的必要信息。
+ */
+function squareAddress(value: string | undefined): string {
+  return value?.trim() ?? ''
 }
 
 /** 服务端状态裁决：骑手接单前（UNPAID/PAID）发布者可取消，已取货后走退款链路由服务端裁决。 */
@@ -715,13 +743,41 @@ function evidenceItemText(entry: ErrandEvidenceItem): string {
   return `${EVIDENCE_STATUS_LABELS[entry.status] ?? entry.status} · ${media}`
 }
 
-// ---------- 发布者重签收货码（V4 二批 POST /receipt-code/regenerate） ----------
+// ---------- 发布者查看当前收货码（GET /receipt-code）+ 重签（POST /receipt-code/regenerate） ----------
+
+/** 当前收货码按订单缓存：只读明文展示，来源只有服务端 GET 响应，本地不伪造任何"当前码"。 */
+const receiptCodeByOrder = ref<Record<string, string>>({})
+const receiptCodeRequested = ref<Record<string, boolean>>({})
+
+function receiptCodeOf(target: ErrandOrder): string {
+  return receiptCodeByOrder.value[target.id] ?? ''
+}
+
+/**
+ * 待确认态由发布者视角进入卡片时拉一次当前收货码（GET 只读无副作用）：
+ * 失败/未到资格态静默留空——卡片落"加载中…"文案，用户仍可点换一个码，不伪装成功。
+ */
+async function ensureReceiptCodeFor(target: ErrandOrder): Promise<void> {
+  if (roleFor() !== 'PUBLISHER') return
+  if (target.state !== 'DELIVERED_AWAITING_CONFIRMATION') return
+  if (receiptCodeRequested.value[target.id]) return
+  receiptCodeRequested.value = { ...receiptCodeRequested.value, [target.id]: true }
+  try {
+    const issued = await getErrandReceiptCode(target.id)
+    const code = typeof issued?.code === 'string' ? issued.code.trim() : ''
+    if (RECEIPT_CODE_PATTERN.test(code)) {
+      receiptCodeByOrder.value = { ...receiptCodeByOrder.value, [target.id]: code }
+    }
+  } catch {
+    // 拉取失败不打断列表：卡片显示兜底文案，可点换一个码
+  }
+}
 
 const regeneratingOrderId = ref('')
 
 /**
- * 换码：服务端不回显原码，新明文只在本次响应出现——弹窗一次性展示并明示不再显示；
- * 冷却 429 显示"操作过于频繁"；任何失败都保持真实失败态，绝不伪造"当前码"。
+ * 换码：服务端裁决资格，新明文只在本次响应出现——弹窗一次性展示；换码成功后卡片上的
+ * 当前码同步为新码。冷却 429 显示"操作过于频繁"；任何失败都保持真实失败态，绝不伪造"当前码"。
  */
 async function handleRegenerateReceiptCode(target: ErrandOrder): Promise<void> {
   if (regeneratingOrderId.value) return
@@ -730,6 +786,7 @@ async function handleRegenerateReceiptCode(target: ErrandOrder): Promise<void> {
     const issued = await regenerateErrandReceiptCode(target.id)
     const code = typeof issued?.code === 'string' ? issued.code : ''
     if (!RECEIPT_CODE_PATTERN.test(code)) throw new Error('换码响应缺少新收货码')
+    receiptCodeByOrder.value = { ...receiptCodeByOrder.value, [target.id]: code }
     await Taro.showModal({
       title: '新收货码',
       content: `${code}（请记好，关闭后可在骑手完成时使用，页面不再显示）`,
@@ -749,11 +806,13 @@ async function handleRegenerateReceiptCode(target: ErrandOrder): Promise<void> {
   }
 }
 
-/** 列表装载/订单回填后同步履约面板：联系窗口与证据墙都只按服务端返回的状态发起。 */
+/** 列表装载/订单回填后同步履约面板：联系窗口、证据墙、当前收货码都只按服务端返回的状态发起。 */
 function syncFulfillmentPanels(targets: ErrandOrder[]): void {
   for (const target of targets) {
     void ensureContactFor(target)
     void ensureEvidenceFor(target)
+    void ensureReceiptCodeFor(target)
+    void loadRiderLocation(target)
   }
 }
 
@@ -1275,6 +1334,51 @@ function locationReportDegraded(target: ErrandOrder): boolean {
   return (heartbeatFailures.value[target.id] ?? 0) >= LOCATION_MAX_CONSECUTIVE_FAILURES
 }
 
+// ---------- 发布者看骑手位置（GET /location，只读摘要） ----------
+
+type ErrandLocationSummary = components['schemas']['ErrandLocationSummary']
+const riderLocationByOrder = ref<Record<string, ErrandLocationSummary>>({})
+const riderLocationRequested = ref<Record<string, boolean>>({})
+
+/** 仅发布者、且订单在履约期（ACCEPTED/PICKED_UP）才拉取骑手位置摘要。 */
+function riderLocationVisible(target: ErrandOrder): boolean {
+  if (roleFor() !== 'PUBLISHER') return false
+  return target.state === 'ACCEPTED' || target.state === 'PICKED_UP'
+}
+
+function riderLocationTextOf(target: ErrandOrder): string {
+  const view = riderLocationByOrder.value[target.id]
+  if (!view) return '定位加载中…'
+  if (!view.consented) return '骑手暂未开启定位共享'
+  const at = view.lastReportAt ? `（${formatRelativeTime(view.lastReportAt)}）` : ''
+  if (typeof view.displayLatitude === 'number' && typeof view.displayLongitude === 'number') {
+    return `${view.displayLatitude.toFixed(3)}, ${view.displayLongitude.toFixed(3)}${at}`
+  }
+  if (view.status === 'STOPPED') return '骑手已送达，位置已停止更新'
+  return '正在获取骑手位置…'
+}
+
+async function loadRiderLocation(target: ErrandOrder): Promise<void> {
+  if (!riderLocationVisible(target) || riderLocationRequested.value[target.id]) return
+  riderLocationRequested.value = { ...riderLocationRequested.value, [target.id]: true }
+  try {
+    const view = await getErrandLocation(target.id, { skipCache: true })
+    riderLocationByOrder.value = { ...riderLocationByOrder.value, [target.id]: view }
+  } catch {
+    // 位置摘要失败不打断主流程：发布者仍能看到订单状态与联系方式
+  }
+}
+
+/** 把 ISO 时刻压成"N 分钟前"的相对文案；不可解析时回退原文。 */
+function formatRelativeTime(iso: string): string {
+  const t = new Date(iso.replace('Z', 'Z')).getTime()
+  if (Number.isNaN(t)) return iso
+  const diffSec = Math.max(0, Math.trunc((Date.now() - t) / 1000))
+  if (diffSec < 60) return '刚刚'
+  if (diffSec < 3600) return `${Math.trunc(diffSec / 60)} 分钟前`
+  return `${Math.trunc(diffSec / 3600)} 小时前`
+}
+
 function startLocationHeartbeat(target: ErrandOrder): void {
   stopLocationHeartbeat(target.id)
   heartbeatFailures.value = { ...heartbeatFailures.value, [target.id]: 0 }
@@ -1348,6 +1452,48 @@ async function reportHeartbeatOnce(target: ErrandOrder): Promise<void> {
   }
 }
 
+// ---------- 前台回显（useDidShow 静默刷新） ----------
+
+/**
+ * 从后台/其他页返回前台时静默重取当前 tab 首屏：不翻整页 loading、不动游标与"加载更多"，
+ * 只把首屏数组换成服务端最新——骑手送达/换码/超时后发布者停在列表也能看到新状态。
+ * 失败一律静默（保留旧列表），首次进入由 onMounted 的 load() 负责，不重复打。
+ */
+async function silentRefreshCurrent(): Promise<void> {
+  if (orderIdParam.value) {
+    try {
+      const fresh = await getErrandOrder(orderIdParam.value)
+      if (!order.value || order.value.id === fresh.id) {
+        order.value = fresh
+        syncFulfillmentPanels([fresh])
+        syncHeartbeatWithState(fresh)
+      }
+    } catch {
+      // 静默：保留旧订单数据
+    }
+    return
+  }
+  const filter = activeTab.value
+  if (filter === 'RIDER' && riderGate.value !== 'ok') return
+  const generation = ++listGeneration
+  try {
+    const page = filter === 'OPEN'
+      ? await listOpenErrandOrders({ limit: PAGE_LIMIT })
+      : await listErrandOrders({ role: filter, limit: PAGE_LIMIT })
+    if (generation !== listGeneration) return
+    if (filter === 'OPEN') openOrders.value = page.items
+    else if (filter === 'RIDER') riderOrders.value = page.items
+    else publisherOrders.value = page.items
+    cursor.value = page.nextCursor
+    more.value = page.hasMore && page.nextCursor !== null
+    moreError.value = ''
+    syncFulfillmentPanels(page.items)
+    syncHeartbeatsWithVisibleOrders()
+  } catch {
+    // 静默：保留旧列表
+  }
+}
+
 // ---------- 生命周期清理 ----------
 
 useDidHide(() => {
@@ -1357,7 +1503,11 @@ useDidHide(() => {
 
 // P2-12：useDidHide 会停掉全部上报，返回前台必须按服务端最新状态恢复——
 // 否则骑手切后台超过 staleAfter（默认 3 分钟）就会被标 STALE，自动完结被阻断。
+// 返回前台同时静默刷新当前 tab 首屏：送达/换码/超时后列表状态仍是旧的，用户看不到进展。
+let booted = false
 useDidShow(() => {
+  if (booted && state.value !== 'loading') void silentRefreshCurrent()
+  booted = true
   syncHeartbeatsWithVisibleOrders()
 })
 
@@ -1428,6 +1578,9 @@ defineExpose({
   ensureEvidenceFor,
   reloadEvidence,
   regeneratingOrderId,
+  receiptCodeByOrder,
+  receiptCodeOf,
+  ensureReceiptCodeFor,
   handleRegenerateReceiptCode,
   locationReportDegraded,
   heartbeatRunning,
@@ -1546,8 +1699,11 @@ onMounted(() => {
     &--danger { color: var(--feige-danger); background: var(--feige-danger-bg); }
   }
   &__countdown { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-gold); font-variant-numeric: tabular-nums; }
+  /* 当前收货码：四位大字只读展示，发布者不必先换码 */
+  &__code { font-size: calc(34rpx * var(--feige-font-scale, 1)); font-weight: 800; color: var(--feige-info); letter-spacing: 6rpx; font-variant-numeric: tabular-nums; }
   &__meta { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.55; }
   &__contact { display: flex; align-items: center; gap: 12rpx; flex-wrap: wrap; }
+  &__location { margin-top: 4rpx; }
   &__input {
     height: 80rpx; padding: 0 28rpx;
     background: var(--feige-surface-muted);

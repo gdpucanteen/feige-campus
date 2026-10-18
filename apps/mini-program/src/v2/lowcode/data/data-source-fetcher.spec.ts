@@ -76,6 +76,43 @@ describe('createDataSourceFetcher', () => {
     expect(transport.get).toHaveBeenNthCalledWith(2, '/api/v2/activities', { cursor: 'c2', limit: undefined })
   })
 
+  it('limit 参与缓存键：先取 10 条再取 20 条不得命中旧页', async () => {
+    const transport = fakeTransport({ items: [{ id: 'a1', title: 'x' }], nextCursor: null, hasMore: false })
+    const fetcher = createDataSourceFetcher(transport)
+    await fetcher.fetch('ds-activity-list', { limit: 10 })
+    await fetcher.fetch('ds-activity-list', { limit: 20 })
+    expect(transport.get).toHaveBeenNthCalledWith(1, '/api/v2/activities', { cursor: undefined, limit: 10 })
+    expect(transport.get).toHaveBeenNthCalledWith(2, '/api/v2/activities', { cursor: undefined, limit: 20 })
+  })
+
+  it('同参数并发取数只发一次请求（在途单飞）', async () => {
+    let release: ((value: unknown) => void) | undefined
+    const transport: DataSourceTransport = {
+      get: vi.fn(() => new Promise<unknown>((resolve) => { release = resolve })),
+    }
+    const fetcher = createDataSourceFetcher(transport)
+    const first = fetcher.fetch('ds-activity-list', { limit: 10 })
+    const second = fetcher.fetch('ds-activity-list', { limit: 10 })
+    expect(transport.get).toHaveBeenCalledTimes(1)
+    release?.({ items: [{ id: 'a1', title: 'x' }], nextCursor: null, hasMore: false })
+    const [a, b] = await Promise.all([first, second])
+    expect(a.items).toEqual(b.items)
+    expect(transport.get).toHaveBeenCalledTimes(1)
+  })
+
+  it('在途请求失败后释放登记：下一次取数会重试而不是复用 rejected Promise', async () => {
+    const transport: DataSourceTransport = {
+      get: vi.fn()
+        .mockRejectedValueOnce(new Error('network down'))
+        .mockResolvedValueOnce({ items: [{ id: 'a1', title: 'x' }], nextCursor: null, hasMore: false }),
+    }
+    const fetcher = createDataSourceFetcher(transport)
+    await expect(fetcher.fetch('ds-activity-list')).rejects.toThrow('network down')
+    const page = await fetcher.fetch('ds-activity-list')
+    expect(page.items).toHaveLength(1)
+    expect(transport.get).toHaveBeenCalledTimes(2)
+  })
+
   it('错误类型可辨识', () => {
     const error = new LowcodeDataSourceError('DATA_SOURCE_NOT_REGISTERED', 'x')
     expect(error.name).toBe('LowcodeDataSourceError')

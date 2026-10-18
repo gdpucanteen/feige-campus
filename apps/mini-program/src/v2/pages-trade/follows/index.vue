@@ -1,4 +1,6 @@
 <template>
+  <!-- ══════ 顶部壳（低代码可配区） start ══════ -->
+  <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-follows feige-page">
     <!-- ══════ 顶部壳（低代码可配区） start ══════ -->
     <view class="v2-follows__tabs">
@@ -42,6 +44,16 @@
           :disabled="pendingId !== ''"
           @tap.stop="unfollow(entry)"
         >{{ pendingId === entry.userId ? '处理中…' : '已关注' }}</button>
+        <button
+          v-else-if="canFollowBack(entry.userId)"
+          class="v2-follows__followback"
+          :disabled="pendingId !== ''"
+          @tap.stop="followBack(entry)"
+        >{{ pendingId === entry.userId ? '处理中…' : '回关' }}</button>
+        <text
+          v-else-if="relation === 'FOLLOWERS' && ownProfile && followedBackIds.has(entry.userId)"
+          class="v2-follows__followedback"
+        >已关注</text>
       </view>
       <view v-if="loadingMore" class="feige-more">正在加载更多…</view>
       <view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} · 点击重试</view>
@@ -64,10 +76,15 @@ import Taro, { useReachBottom } from '@tarojs/taro'
 import { listFollows, setFollow } from '../../services/api/content'
 import type { components } from '@api-schema'
 import { me } from '../../services/api/identity'
+import { useFontScale } from '../../shared/theme'
 
 type Follow = components['schemas']['Follow']
 import { errorTextOf, describePageError, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
+
+// weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
+const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 const relation = ref<'FOLLOWING' | 'FOLLOWERS'>('FOLLOWING')
 const state = ref<PagePhase>('loading')
@@ -79,6 +96,8 @@ const moreError = ref('')
 const hasMore = ref(false)
 const pendingId = ref('')
 const selfUserId = ref('')
+/** 本次会话内已回关的粉丝 userId：契约 Follow 不带"是否已互关"字段，回关成功后本地标记为"已关注" */
+const followedBackIds = ref<Set<string>>(new Set())
 let nextCursor: string | null = null
 let loadGeneration = 0
 
@@ -87,9 +106,20 @@ const userId = computed(() => {
   return params?.userId ?? ''
 })
 
+/** 是否在看自己的关注/粉丝列表（他人列表只读，不展示关注/回关操作）。 */
+const ownProfile = computed(() => Boolean(selfUserId.value) && userId.value === selfUserId.value)
+
 /** FOLLOWING 列表只对自己的关注展示取关按钮；他人列表只读。 */
 function canUnfollow(targetUserId: string): boolean {
-  return Boolean(selfUserId.value) && userId.value === selfUserId.value && targetUserId !== selfUserId.value
+  return ownProfile.value && targetUserId !== selfUserId.value
+}
+
+/** FOLLOWERS 列表里，自己尚未回关的粉丝显示"回关"按钮。
+ *  契约 Follow 项不带"我是否已关注回他"字段：列表初始一律视为待回关，
+ *  回关动作成功后本地加入 followedBackIds 标记为"已关注"；重复点 setFollow 幂等。 */
+function canFollowBack(targetUserId: string): boolean {
+  return relation.value === 'FOLLOWERS' && ownProfile.value
+    && targetUserId !== selfUserId.value && !followedBackIds.value.has(targetUserId)
 }
 
 /** 相对时间（Threads 口径）。 */
@@ -172,6 +202,21 @@ async function unfollow(entry: Follow): Promise<void> {
   }
 }
 
+/** 回关粉丝：POST /follows {targetUserId, follow:true}，成功后本地标记为"已关注"。 */
+async function followBack(entry: Follow): Promise<void> {
+  if (pendingId.value) return
+  pendingId.value = entry.userId
+  try {
+    await setFollow({ targetUserId: entry.userId, follow: true })
+    followedBackIds.value = new Set([...followedBackIds.value, entry.userId])
+    Taro.showToast({ title: '已回关', icon: 'none' })
+  } catch (cause) {
+    Taro.showToast({ title: errorTextOf(cause, '回关失败'), icon: 'none' })
+  } finally {
+    pendingId.value = ''
+  }
+}
+
 useReachBottom(() => void loadMore())
 
 defineExpose({ state, relation, items, hasMore, loadingMore, moreError, load, loadMore, switchRelation, unfollow, canUnfollow })
@@ -224,6 +269,18 @@ onMounted(() => {
     font-size: calc(23rpx * var(--feige-font-scale, 1)); font-weight: 700;
     &::after { border: 0; }
     &[disabled] { opacity: 0.45; }
+  }
+  &__followback {
+    margin: 0; padding: 0 30rpx; height: 58rpx; line-height: 58rpx;
+    background: var(--feige-cta); color: #ffffff;
+    border: 0; border-radius: var(--feige-radius-full);
+    font-size: calc(23rpx * var(--feige-font-scale, 1)); font-weight: 700;
+    &::after { border: 0; }
+    &[disabled] { opacity: 0.45; }
+  }
+  &__followedback {
+    flex-shrink: 0; padding: 0 20rpx;
+    font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary);
   }
 }
 </style>

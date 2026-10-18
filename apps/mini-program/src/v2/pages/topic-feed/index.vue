@@ -41,8 +41,9 @@
         </view>
         <text v-if="item.title" class="v2-topic-feed__title">{{ item.title }}</text>
         <text class="v2-topic-feed__body">{{ bodyOf(item) }}</text>
+        <!-- 访问策略受限（accessGranted=false）：正文已替换为认证引导，封面图一并不渲染，避免图照看 -->
         <image
-          v-if="coverUrlOf(item)"
+          v-if="item.accessGranted !== false && coverUrlOf(item)"
           class="v2-topic-feed__cover"
           :src="coverUrlOf(item)"
           mode="aspectFill"
@@ -166,7 +167,7 @@ async function resolveCovers(list: Content[]): Promise<void> {
   const generation = ++coverGeneration
   // P2-7：跨卡片去重后一次批量取链，取代逐个 getMediaDownloadUrl。
   const missing = uniqueInOrder(
-    list.flatMap((item) => (item.mediaIds ?? []).filter((mediaId) => !coverUrls.value[mediaId])),
+    list.flatMap((item) => (item.accessGranted === false ? [] : item.mediaIds ?? []).filter((mediaId) => !coverUrls.value[mediaId])),
   )
   if (missing.length === 0) return
   try {

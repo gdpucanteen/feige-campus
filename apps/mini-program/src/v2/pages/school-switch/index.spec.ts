@@ -14,6 +14,7 @@ const { taro, identity } = vi.hoisted(() => ({
     setStorageSync: vi.fn(),
     removeStorageSync: vi.fn(),
     showToast: vi.fn(),
+    showModal: vi.fn(),
     navigateTo: vi.fn(),
     reLaunch: vi.fn(() => Promise.resolve()),
   },
@@ -52,6 +53,8 @@ beforeEach(() => {
   vi.clearAllMocks()
   taro.getCurrentInstance.mockReturnValue({ router: { params: {} } })
   taro.getStorageSync.mockReturnValue('')
+  // M2：切校前二次确认（默认确认通过，取消分支单独用例覆盖）
+  taro.showModal.mockResolvedValue({ confirm: true, cancel: false })
 })
 
 describe('v2 学校切换页', () => {
@@ -147,6 +150,47 @@ describe('v2 学校切换页', () => {
     expect(vm.switchOk).toBe(true)
     expect(vm.currentUser?.tenantName).toBe('新学校')
     expect(taro.showToast).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('切校二次确认：取消则不发切换请求；showModal 抛错按取消处理', async () => {
+    identity.me.mockResolvedValue({
+      userId: 'u-0001',
+      nickname: '同学A',
+      role: 'STUDENT',
+      verification: 'VERIFIED',
+      tenantId: 't-1',
+      tenantName: '肥哥大学',
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      state: string
+      targetTenantId: string
+      handleSwitch: () => Promise<void>
+    }
+
+    // 用户取消：不发请求，停留在 success 态
+    taro.showModal.mockResolvedValueOnce({ confirm: false, cancel: true })
+    vm.targetTenantId = 't-2'
+    await vm.handleSwitch()
+    expect(identity.switchSchool).not.toHaveBeenCalled()
+    expect(vm.state).toBe('success')
+    expect(taro.showModal).toHaveBeenCalledWith({
+      title: '切换学校',
+      content: '切换后当前页面数据将刷新，确定切换到该校？',
+    })
+
+    // showModal 异常：按未确认处理，不误切
+    taro.showModal.mockRejectedValueOnce(new Error('modal unavailable'))
+    await vm.handleSwitch()
+    expect(identity.switchSchool).not.toHaveBeenCalled()
+    expect(vm.state).toBe('success')
+
+    // 未填目标校：直接返回，连弹窗都不发
+    taro.showModal.mockClear()
+    vm.targetTenantId = ''
+    await vm.handleSwitch()
+    expect(taro.showModal).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 })

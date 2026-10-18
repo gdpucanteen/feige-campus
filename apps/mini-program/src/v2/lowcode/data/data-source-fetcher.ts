@@ -39,6 +39,11 @@ export function createDataSourceFetcher(
 ) {
   const now = options.now ?? (() => Date.now())
   const cache = new Map<string, { at: number; page: DataSourcePage }>()
+  /**
+   * 同参数在途请求单飞：一页里多个节点绑定同一数据源时只发一次网络请求。
+   * 缓存只看得见"已完成的页"，在途请求必须单独登记。
+   */
+  const pending = new Map<string, Promise<DataSourcePage>>()
 
   function projectItem(registrationFieldNames: readonly string[], item: unknown): Record<string, unknown> {
     const source = (typeof item === 'object' && item !== null ? item : {}) as Record<string, unknown>
@@ -82,21 +87,34 @@ export function createDataSourceFetcher(
         path = path.split('{' + contextParam.key + '}').join(encodeURIComponent(value))
       }
 
-      const cacheKey = sourceId + '|' + path + '|' + (opts.cursor ?? '')
+      // 缓存键必须把**整条查询串**算进去：limit 不同就是不同的一页，
+      // 否则同一数据源先取 10 条再取 20 条会命中前者的旧页（页面拿到少一截的数据）。
+      const cacheKey = sourceId + '|' + path + '|' + (opts.cursor ?? '') + '|' + (opts.limit ?? '')
       const cached = cache.get(cacheKey)
       if (cached && now() - cached.at < registration.cacheSeconds * 1000) {
         return cached.page
       }
+      const inflight = pending.get(cacheKey)
+      if (inflight) return inflight
 
       const query: Record<string, string | number | undefined> = {
         cursor: opts.cursor,
         limit: opts.limit,
       }
-      const raw = await transport.get(path, query)
-      const fieldNames = registration.fields.map((f) => f.name).filter((name) => name !== 'items')
-      const page = normalizeEnvelope(raw, fieldNames)
-      cache.set(cacheKey, { at: now(), page })
-      return page
+      const request = (async () => {
+        try {
+          const raw = await transport.get(path, query)
+          const fieldNames = registration.fields.map((f) => f.name).filter((name) => name !== 'items')
+          const page = normalizeEnvelope(raw, fieldNames)
+          cache.set(cacheKey, { at: now(), page })
+          return page
+        } finally {
+          // 失败也要摘除在途登记：否则一次网络错误会把该键永久钉在 rejected Promise 上。
+          pending.delete(cacheKey)
+        }
+      })()
+      pending.set(cacheKey, request)
+      return request
     },
   }
 }

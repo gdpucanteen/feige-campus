@@ -139,6 +139,7 @@ const filtered = computed(() => {
 load()
 
 async function load(): Promise<void> {
+  const isRefresh = entries.value.length > 0
   loading.value = true
   loadError.value = ''
   try {
@@ -146,6 +147,8 @@ async function load(): Promise<void> {
     entries.value = page.items
   } catch (cause) {
     loadError.value = errorTextOf(cause, '地址加载失败，请重试')
+    // 二次刷新（已有列表）失败时 toast 提示，不静默吞错
+    if (isRefresh) toast('列表刷新失败')
   } finally {
     loading.value = false
   }
@@ -165,9 +168,10 @@ async function pin(entry: AddressBookEntry): Promise<void> {
   if (working.value) return
   working.value = true
   try {
-    const pinned = await pinAddress(entry.id)
-    entries.value = entries.value.map((item) => (item.id === pinned.id ? pinned : { ...item, isDefault: false }))
+    await pinAddress(entry.id)
     swipedId.value = null
+    // pin 改变服务端默认位排序，重新拉取保证列表顺序与服务端一致
+    await load()
   } catch (cause) {
     toast(errorTextOf(cause, '置顶失败，请稍后重试'))
   } finally {

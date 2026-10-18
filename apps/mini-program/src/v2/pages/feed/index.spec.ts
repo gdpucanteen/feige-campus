@@ -2,7 +2,7 @@
  * V2 首页瀑布流用例：三 Tab 切换、游标加载更多、访问策略占位（accessGranted=false）、五态、
  * 点赞真调 react/removeReaction（乐观更新 + 失败回滚）、作者跳用户主页、评论图标进详情、卡片首图。
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { NetworkError, V2ApiError } from '../../services/api/client'
@@ -18,12 +18,16 @@ const { taro, contentApi } = vi.hoisted(() => ({
     showToast: vi.fn(),
     showModal: vi.fn(() => Promise.resolve({ confirm: true })),
     navigateTo: vi.fn(),
+    setClipboardData: vi.fn(() => Promise.resolve()),
+    vibrateShort: vi.fn(),
+    vibrateLong: vi.fn(),
     useReachBottom: vi.fn(),
     useDidShow: vi.fn(),
     usePullDownRefresh: vi.fn(),
     usePageScroll: vi.fn(),
     pageScrollTo: vi.fn(() => Promise.resolve()),
     stopPullDownRefresh: vi.fn(() => Promise.resolve()),
+    useShareAppMessage: vi.fn(),
   },
   contentApi: {
     feedPager: vi.fn(),
@@ -33,6 +37,10 @@ const { taro, contentApi } = vi.hoisted(() => ({
     removeReaction: vi.fn(),
     getForumSettingsClient: vi.fn(),
     repostContent: vi.fn(),
+    addFavoriteItem: vi.fn(),
+    deleteContent: vi.fn(),
+    reportContent: vi.fn(),
+    listFavoriteFolders: vi.fn(),
   },
 }))
 
@@ -42,9 +50,16 @@ vi.mock('@tarojs/taro', () => ({
   useDidShow: taro.useDidShow,
   usePullDownRefresh: taro.usePullDownRefresh,
   usePageScroll: taro.usePageScroll,
-  useShareAppMessage: vi.fn(),
+  useShareAppMessage: taro.useShareAppMessage,
 }))
 vi.mock('../../services/api/content', () => contentApi)
+// 二维码在 jsdom 里没有画布可落脚：统一走"生成失败"降级分支，海报仍出（页面既有口径）。
+vi.mock('qrcode', () => ({
+  default: {
+    toDataURL: vi.fn(() => Promise.reject(new Error('qr unavailable'))),
+    create: vi.fn(() => { throw new Error('qr unavailable') }),
+  },
+}))
 
 function makePager(pages: Array<{ items: unknown[]; hasMore: boolean }>): {
   next: ReturnType<typeof vi.fn>
@@ -92,6 +107,7 @@ beforeEach(() => {
   contentApi.getForumSettingsClient.mockResolvedValue({ values: {} })
   // 批量取链的默认：空结果。逐条端点同样留空，让「没走到取链」的用例保持安静。
   contentApi.getMediaDownloadUrls.mockResolvedValue({ urls: {}, rejected: [] })
+  contentApi.listFavoriteFolders.mockResolvedValue({ items: [], nextCursor: null, hasMore: false })
   // 滚动位置记在**模块作用域**（要跨页面实例存活，见 feed-scroll-memory）：
   // 模块态天然跨用例存活，不清理会让"上个用例滚过 420"泄漏成下个用例的初始条件。
   forgetFeedScroll()
@@ -507,8 +523,8 @@ describe('v2 首页瀑布流', () => {
 
     contentApi.feedPager.mockReturnValue(makePager([{ items: [content('c-1')], hasMore: false }]))
     contentApi.react.mockRejectedValueOnce(new V2ApiError({
-      code: 'REACTION_DUPLICATE', number: 10_409, httpStatus: 409,
-      message: '已赞过', traceId: 't', retryable: false, details: {}, envelope: true,
+      code: 'FORBIDDEN', number: 10_403, httpStatus: 403,
+      message: '不能操作该内容', traceId: 't', retryable: false, details: {}, envelope: true,
     }))
     const failing = await mountPage()
     const failingVm = failing.vm as unknown as {
@@ -517,8 +533,25 @@ describe('v2 首页瀑布流', () => {
     }
     await failingVm.toggleLike(failingVm.items[0])
     expect(failingVm.items[0].stats?.reactionCount).toBe(1)
-    expect(taro.showToast).toHaveBeenCalledWith({ title: '已赞过', icon: 'none' })
+    expect(taro.showToast).toHaveBeenCalledWith({ title: '不能操作该内容', icon: 'none' })
     failing.unmount()
+  })
+
+  it('表态重复（409 REACTION_DUPLICATE）→ 静默吞掉：不弹错误 toast，计数回滚', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([{ items: [content('c-1')], hasMore: false }]))
+    contentApi.react.mockRejectedValueOnce(new V2ApiError({
+      code: 'REACTION_DUPLICATE', number: 10_409, httpStatus: 409,
+      message: '已赞过', traceId: 't', retryable: false, details: {}, envelope: true,
+    }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      items: Array<{ id: string; stats?: { reactionCount?: number } }>
+      toggleLike: (item: { id: string }) => Promise<void>
+    }
+    await vm.toggleLike(vm.items[0])
+    expect(vm.items[0].stats?.reactionCount).toBe(1)
+    expect(taro.showToast).not.toHaveBeenCalled()
+    wrapper.unmount()
   })
 
   it('已赞（会话内）再点 → removeReaction(reactionId) 取消赞，计数 -1', async () => {
@@ -584,16 +617,44 @@ describe('v2 首页瀑布流', () => {
     expect(vm.reactionIds['c-1:AGREE']).toBeUndefined()
     expect(vm.reactionTarget).toBeNull()
 
-    // 失败分支：计数回滚、面板不关
+    // 失败分支：非重复类错误 → 计数回滚、面板不关、toast 服务端文案
+    contentApi.react.mockRejectedValueOnce(new V2ApiError({
+      code: 'FORBIDDEN', number: 10_403, httpStatus: 403,
+      message: '不能表态', traceId: 't', retryable: false, details: {}, envelope: true,
+    }))
+    vm.openReactionPanel(vm.items[0])
+    await vm.pickReaction('INSIGHTFUL')
+    expect(vm.items[0].stats?.reactionCount).toBe(1)
+    expect(vm.reactionTarget).not.toBeNull()
+    expect(taro.showToast).toHaveBeenCalledWith({ title: '不能表态', icon: 'none' })
+    wrapper.unmount()
+  })
+
+  it('表态重复（409 REACTION_DUPLICATE）→ 静默吞掉：面板不关、计数回滚、不弹 toast', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([{ items: [content('c-1')], hasMore: false }]))
+    contentApi.react.mockResolvedValue({ id: 'r-2', targetType: 'CONTENT', targetId: 'c-1', kind: 'AGREE', createdAt: '2026-09-20T08:00:00Z' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      items: Array<{ id: string; stats?: { reactionCount?: number } }>
+      reactionTarget: unknown
+      reactionIds: Record<string, string>
+      openReactionPanel: (item: { id: string }) => void
+      pickReaction: (kind: string) => Promise<void>
+    }
+    vm.openReactionPanel(vm.items[0])
+    await vm.pickReaction('AGREE')
+    expect(vm.reactionIds['c-1:AGREE']).toBe('r-2')
+
     contentApi.react.mockRejectedValueOnce(new V2ApiError({
       code: 'REACTION_DUPLICATE', number: 10_409, httpStatus: 409,
       message: '已赞过', traceId: 't', retryable: false, details: {}, envelope: true,
     }))
     vm.openReactionPanel(vm.items[0])
     await vm.pickReaction('INSIGHTFUL')
-    expect(vm.items[0].stats?.reactionCount).toBe(1)
+    // 乐观 +1 已回滚到失败前的计数（此前 AGREE 成功后为 2）
+    expect(vm.items[0].stats?.reactionCount).toBe(2)
     expect(vm.reactionTarget).not.toBeNull()
-    expect(taro.showToast).toHaveBeenCalledWith({ title: '已赞过', icon: 'none' })
+    expect(taro.showToast).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 
@@ -815,6 +876,357 @@ describe('v2 首页瀑布流：下拉刷新绕过读缓存（P2-8）', () => {
     }
     await flushPromises()
     expect(contentApi.feedPager.mock.calls.every((call) => call[1] === undefined)).toBe(true)
+    wrapper.unmount()
+  })
+})
+
+/**
+ * jsdom 不带画布实现：海报绘制要落到 2d 上下文与 toDataURL 上。
+ * 这里只替换这两个原型方法，并在用例结束后原样还原——不引入新的运行时依赖。
+ */
+const realGetContext = HTMLCanvasElement.prototype.getContext
+const realToDataURL = HTMLCanvasElement.prototype.toDataURL
+
+function installCanvasStub(): void {
+  const ctx = {
+    fillStyle: '',
+    font: '',
+    textAlign: '',
+    fillRect: vi.fn(),
+    fillText: vi.fn(),
+    drawImage: vi.fn(),
+    scale: vi.fn(),
+    measureText: (text: string) => ({ width: text.length * 20 }),
+  }
+  HTMLCanvasElement.prototype.getContext = vi.fn(() => ctx) as never
+  HTMLCanvasElement.prototype.toDataURL = vi.fn(() => 'data:image/png;base64,STUB') as never
+}
+
+function restoreCanvas(): void {
+  HTMLCanvasElement.prototype.getContext = realGetContext
+  HTMLCanvasElement.prototype.toDataURL = realToDataURL
+}
+
+describe('v2 首页瀑布流 · 入口与分享', () => {
+  it('顶部搜索钮、话题行、宽屏面板三项各自跳对路由', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([{ items: [content('c-1')], hasMore: false }]))
+    const wrapper = await mountPage()
+
+    await wrapper.find('.v2-feed__icon-button').trigger('tap')
+    expect(taro.navigateTo).toHaveBeenLastCalledWith({ url: '/v2/pages-trade/search/index' })
+
+    await wrapper.find('.v2-feed__topic-entry').trigger('tap')
+    expect(taro.navigateTo).toHaveBeenLastCalledWith({ url: '/v2/pages/topics/index' })
+
+    await wrapper.find('.v2-feed__aside-search').trigger('tap')
+    expect(taro.navigateTo).toHaveBeenLastCalledWith({ url: '/v2/pages-trade/search/index' })
+
+    const asideItems = wrapper.findAll('.v2-feed__aside-item')
+    expect(asideItems).toHaveLength(3)
+    await asideItems[0]!.trigger('tap')
+    expect(taro.navigateTo).toHaveBeenLastCalledWith({ url: '/v2/pages-trade/errand-order/index' })
+    await asideItems[1]!.trigger('tap')
+    expect(taro.navigateTo).toHaveBeenLastCalledWith({ url: '/v2/pages-trade/secondhand-order/index' })
+    await asideItems[2]!.trigger('tap')
+    expect(taro.navigateTo).toHaveBeenLastCalledWith({ url: '/v2/pages-trade/notifications/index' })
+    wrapper.unmount()
+  })
+
+  it('空态「去发布」进发布页；H5 端不出顶部发布胶囊（底栏已有发布槽）', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([{ items: [], hasMore: false }]))
+    const wrapper = await mountPage()
+    expect(wrapper.find('.v2-feed__publish-pill').exists()).toBe(false)
+    await wrapper.find('.v2-feed__retry').trigger('tap')
+    expect(taro.navigateTo).toHaveBeenLastCalledWith({ url: '/v2/pages/publish/index' })
+    wrapper.unmount()
+  })
+
+  it('分享面板·复制链接：成功收起面板；失败给"长按选择"的可执行指引且不收面板', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([{ items: [content('c-1')], hasMore: false }]))
+    const wrapper = await mountPage()
+    await wrapper.find('.v2-feed__share-btn').trigger('tap')
+    await flushPromises()
+
+    const copyRow = wrapper.findAll('.feige-sheet__item').find((node) => node.text().includes('复制链接'))
+    expect(copyRow).toBeDefined()
+    await copyRow!.trigger('tap')
+    await flushPromises()
+    expect(taro.setClipboardData).toHaveBeenCalledWith({ data: expect.stringContaining('c-1') })
+    expect(taro.showToast).toHaveBeenLastCalledWith({ title: '链接已复制', icon: 'none' })
+    // 收起：分享内容区随退出动画结束摘除（面板壳有 200ms 退场）
+    await vi.waitFor(() => expect(wrapper.find('.v2-feed__share-wrap').exists()).toBe(false))
+
+    await wrapper.find('.v2-feed__share-btn').trigger('tap')
+    await flushPromises()
+    taro.setClipboardData.mockRejectedValueOnce(new Error('denied'))
+    const copyRow2 = wrapper.findAll('.feige-sheet__item').find((node) => node.text().includes('复制链接'))
+    await copyRow2!.trigger('tap')
+    await flushPromises()
+    expect(taro.showToast).toHaveBeenLastCalledWith({ title: '复制失败；请长按选择文本后复制', icon: 'none' })
+    wrapper.unmount()
+  })
+
+  it('分享面板·保存海报：产物未就绪不下载；产物就绪后触发下载并提示，H5「朋友圈」同路', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([{ items: [content('c-1')], hasMore: false }]))
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
+    const wrapper = await mountPage()
+    await wrapper.find('.v2-feed__share-btn').trigger('tap')
+    await flushPromises()
+
+    // 产物未就绪（无画布）：点「保存海报」直接返回，不下载也不提示
+    const posterRow = wrapper.findAll('.feige-sheet__item').find((node) => node.text().includes('保存海报'))
+    await posterRow!.trigger('tap')
+    expect(clickSpy).not.toHaveBeenCalled()
+    expect(taro.showToast).not.toHaveBeenCalledWith({ title: '海报已保存', icon: 'none' })
+
+    // 装上画布替身：二维码生成失败走降级分支，海报仍出（不伪装成功，也不空白）
+    installCanvasStub()
+    await wrapper.find('.v2-feed__share-btn').trigger('tap')
+    await flushPromises()
+    await flushPromises()
+    expect(wrapper.find('.v2-feed__share-poster-img').exists()).toBe(true)
+
+    const posterRow2 = wrapper.findAll('.feige-sheet__item').find((node) => node.text().includes('保存海报'))
+    await posterRow2!.trigger('tap')
+    expect(clickSpy).toHaveBeenCalledTimes(1)
+    expect(taro.showToast).toHaveBeenLastCalledWith({ title: '海报已保存', icon: 'none' })
+
+    // H5「朋友圈」没有原生入口：与「保存海报」同一条路径
+    const momentsRow = wrapper.findAll('.feige-sheet__item').find((node) => node.text().includes('朋友圈'))
+    await momentsRow!.trigger('tap')
+    expect(clickSpy).toHaveBeenCalledTimes(2)
+    clickSpy.mockRestore()
+    wrapper.unmount()
+  })
+
+  afterEach(() => {
+    restoreCanvas()
+  })
+})
+
+describe('v2 首页瀑布流 · 卡片菜单（收藏选夹 / 没兴趣 / 删除 / 举报）', () => {
+  it('「收藏」先弹选夹面板；选定后写入并提示；失败提示服务端文案；无目标不请求', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([{ items: [content('c-1'), content('c-2')], hasMore: false }]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      openCardMenu: (item: Record<string, unknown>) => void
+      favoriteSheetOpen: boolean
+      pendingFavoriteId: string
+      onFavoriteFolderSelected: (folderId: string, folderName: string) => Promise<void>
+    }
+
+    vm.openCardMenu(content('c-1'))
+    await flushPromises()
+    const favRow = wrapper.findAll('.feige-sheet__item').find((node) => node.text().includes('收藏'))
+    await favRow!.trigger('tap')
+    await flushPromises()
+    expect(vm.favoriteSheetOpen).toBe(true)
+    expect(vm.pendingFavoriteId).toBe('c-1')
+
+    contentApi.addFavoriteItem.mockResolvedValueOnce({ id: 'fi-1' })
+    await vm.onFavoriteFolderSelected('f-1', '默认收藏夹')
+    expect(contentApi.addFavoriteItem).toHaveBeenCalledWith('f-1', { targetType: 'CONTENT', targetId: 'c-1' })
+    expect(taro.showToast).toHaveBeenLastCalledWith({ title: '已收藏到「默认收藏夹」', icon: 'none' })
+    expect(vm.pendingFavoriteId).toBe('')
+    expect(vm.favoriteSheetOpen).toBe(false)
+
+    // 失败：toast 服务端文案，且目标 id 同样被清掉（不会误落到下一条）
+    vm.openCardMenu(content('c-2'))
+    await flushPromises()
+    const favRow2 = wrapper.findAll('.feige-sheet__item').find((node) => node.text().includes('收藏'))
+    await favRow2!.trigger('tap')
+    await flushPromises()
+    contentApi.addFavoriteItem.mockRejectedValueOnce(new V2ApiError({
+      code: 'CONFLICT', number: 10_409, httpStatus: 409,
+      message: '收藏夹已满', traceId: 't', retryable: false, details: {}, envelope: true,
+    }))
+    await vm.onFavoriteFolderSelected('f-1', '默认收藏夹')
+    expect(taro.showToast).toHaveBeenLastCalledWith({ title: '收藏夹已满', icon: 'none' })
+    expect(vm.pendingFavoriteId).toBe('')
+
+    // 无目标：直接返回，不发起请求
+    const before = contentApi.addFavoriteItem.mock.calls.length
+    await vm.onFavoriteFolderSelected('f-1', '默认收藏夹')
+    expect(contentApi.addFavoriteItem.mock.calls.length).toBe(before)
+    wrapper.unmount()
+  })
+
+  it('「没兴趣」本地隐藏并移出列表', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([{ items: [content('c-1'), content('c-2')], hasMore: false }]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      openCardMenu: (item: Record<string, unknown>) => void
+      items: Array<{ id: string }>
+      hiddenIds: Set<string>
+    }
+    vm.openCardMenu(content('c-1'))
+    await flushPromises()
+    const hideRow = wrapper.findAll('.feige-sheet__item').find((node) => node.text().includes('没兴趣'))
+    await hideRow!.trigger('tap')
+    await flushPromises()
+    expect(vm.items.map((entry) => entry.id)).toEqual(['c-2'])
+    expect(vm.hiddenIds.has('c-1')).toBe(true)
+    expect(taro.showToast).toHaveBeenLastCalledWith({ title: '已减少此类内容', icon: 'none' })
+    wrapper.unmount()
+  })
+
+  it('本人帖子菜单出「删除」：确认后真删并移出；取消不删；失败提示服务端文案', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([{ items: [content('c-1')], hasMore: false }]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      selfUserId: string
+      openCardMenu: (item: Record<string, unknown>) => void
+      items: Array<{ id: string }>
+    }
+    vm.selfUserId = 'u-1'
+    await flushPromises()
+    vm.openCardMenu(content('c-1'))
+    await flushPromises()
+    const deleteRow = wrapper.findAll('.feige-sheet__item').find((node) => node.text().includes('删除'))
+    expect(deleteRow).toBeDefined()
+    // 本人帖不再出「举报」，只出「删除」
+    expect(wrapper.findAll('.feige-sheet__item').some((node) => node.text().includes('举报'))).toBe(false)
+
+    // 取消确认：不发请求
+    taro.showModal.mockResolvedValueOnce({ confirm: false })
+    await deleteRow!.trigger('tap')
+    await flushPromises()
+    expect(contentApi.deleteContent).not.toHaveBeenCalled()
+    expect(vm.items.map((entry) => entry.id)).toEqual(['c-1'])
+
+    // 确认：删除成功并移出列表
+    taro.showModal.mockResolvedValueOnce({ confirm: true })
+    contentApi.deleteContent.mockResolvedValueOnce(undefined)
+    await deleteRow!.trigger('tap')
+    await flushPromises()
+    expect(contentApi.deleteContent).toHaveBeenCalledWith('c-1')
+    expect(vm.items).toHaveLength(0)
+    expect(taro.showToast).toHaveBeenLastCalledWith({ title: '已删除', icon: 'none' })
+    wrapper.unmount()
+  })
+
+  it('删除失败：提示服务端文案且条目留在列表', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([{ items: [content('c-1')], hasMore: false }]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      selfUserId: string
+      openCardMenu: (item: Record<string, unknown>) => void
+      items: Array<{ id: string }>
+    }
+    vm.selfUserId = 'u-1'
+    await flushPromises()
+    vm.openCardMenu(content('c-1'))
+    await flushPromises()
+    contentApi.deleteContent.mockRejectedValueOnce(new V2ApiError({
+      code: 'FORBIDDEN', number: 10_403, httpStatus: 403,
+      message: '不能删除该内容', traceId: 't', retryable: false, details: {}, envelope: true,
+    }))
+    const deleteRow = wrapper.findAll('.feige-sheet__item').find((node) => node.text().includes('删除'))
+    await deleteRow!.trigger('tap')
+    await flushPromises()
+    expect(taro.showToast).toHaveBeenLastCalledWith({ title: '不能删除该内容', icon: 'none' })
+    expect(vm.items.map((entry) => entry.id)).toEqual(['c-1'])
+    wrapper.unmount()
+  })
+
+  it('举报向导：选原因 → 提交成功收起面板；失败提示服务端文案', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([{ items: [content('c-1')], hasMore: false }]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { openCardMenu: (item: Record<string, unknown>) => void }
+    vm.openCardMenu(content('c-1'))
+    await flushPromises()
+    const reportRow = wrapper.findAll('.feige-sheet__item').find((node) => node.text().includes('举报'))
+    await reportRow!.trigger('tap')
+    await flushPromises()
+
+    // 未选原因：提交钮此时还没渲染（面板停在分类步），确认文案也不出现
+    expect(wrapper.find('.v2-feed__report-submit').exists()).toBe(false)
+
+    const reasonRow = wrapper.findAll('.feige-sheet__item').find((node) => node.text().includes('垃圾广告'))
+    expect(reasonRow).toBeDefined()
+    await reasonRow!.trigger('tap')
+    await flushPromises()
+    expect(wrapper.text()).toContain('确定以「垃圾广告」为由举报这条内容？')
+
+    contentApi.reportContent.mockResolvedValueOnce(undefined)
+    await wrapper.find('.v2-feed__report-submit').trigger('tap')
+    await flushPromises()
+    expect(contentApi.reportContent).toHaveBeenCalledWith('c-1', { reason: 'ADVERTISEMENT' })
+    expect(taro.showToast).toHaveBeenLastCalledWith({ title: '举报已提交，感谢你的反馈', icon: 'none' })
+    // 收起：确认文案随 closeReportSheet 与退场动画一起消失
+    await vi.waitFor(() => expect(wrapper.text()).not.toContain('确定以「垃圾广告」为由举报'))
+
+    // 失败：提示服务端文案，面板留在确认步
+    vm.openCardMenu(content('c-1'))
+    await flushPromises()
+    const reportRow2 = wrapper.findAll('.feige-sheet__item').find((node) => node.text().includes('举报'))
+    await reportRow2!.trigger('tap')
+    await flushPromises()
+    const reasonRow2 = wrapper.findAll('.feige-sheet__item').find((node) => node.text().includes('欺诈诈骗'))
+    await reasonRow2!.trigger('tap')
+    await flushPromises()
+    contentApi.reportContent.mockRejectedValueOnce(new V2ApiError({
+      code: 'REPORT_DUPLICATE', number: 10_409, httpStatus: 409,
+      message: '你已举报过这条内容', traceId: 't', retryable: false, details: {}, envelope: true,
+    }))
+    await wrapper.find('.v2-feed__report-submit').trigger('tap')
+    await flushPromises()
+    expect(taro.showToast).toHaveBeenLastCalledWith({ title: '你已举报过这条内容', icon: 'none' })
+    expect(wrapper.text()).toContain('确定以「欺诈诈骗」为由举报这条内容？')
+    wrapper.unmount()
+  })
+
+  it('卡片菜单「复制链接」：构造成功即复制并提示', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([{ items: [content('c-1')], hasMore: false }]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { openCardMenu: (item: Record<string, unknown>) => void }
+    vm.openCardMenu(content('c-1'))
+    await flushPromises()
+    const copyRow = wrapper.findAll('.feige-sheet__item').find((node) => node.text().includes('复制链接'))
+    await copyRow!.trigger('tap')
+    await flushPromises()
+    expect(taro.setClipboardData).toHaveBeenCalledWith({ data: expect.stringContaining('c-1') })
+    expect(taro.showToast).toHaveBeenLastCalledWith({ title: '链接已复制', icon: 'none' })
+    wrapper.unmount()
+  })
+
+  it('微信转发卡片按帖携带：点过分享的帖带标题与详情路径；未点过回退信息流本页', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([
+      { items: [content('c-1', { title: '今天食堂新菜', body: '很长的一段正文' })], hasMore: false },
+    ]))
+    const wrapper = await mountPage()
+    const build = taro.useShareAppMessage.mock.calls[0]![0] as () => { title: string; path: string }
+    // 未点过具体帖（右上角菜单转发）：回退本页
+    expect(build()).toEqual({ title: '校园圈子', path: '/v2/pages/feed/index' })
+
+    await wrapper.find('.v2-feed__share-btn').trigger('tap')
+    await flushPromises()
+    expect(build()).toEqual({ title: '今天食堂新菜', path: '/v2/pages/content-detail/index?id=c-1' })
+    wrapper.unmount()
+  })
+
+  it('表态面板可关闭；组局卡时间/满员判定按契约摘要口径', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([{ items: [content('c-1')], hasMore: false }]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      openReactionPanel: (item: Record<string, unknown>) => void
+      closeReactionPanel: () => void
+      reactionTarget: unknown
+      partyWhenOf: (item: Record<string, unknown>) => string
+      partyFullOf: (item: Record<string, unknown>) => boolean
+    }
+    vm.openReactionPanel(content('c-1'))
+    expect(vm.reactionTarget).not.toBeNull()
+    vm.closeReactionPanel()
+    expect(vm.reactionTarget).toBeNull()
+
+    // 时间：缺省/非法都如实说"时间待定"，不编造
+    expect(vm.partyWhenOf(content('c-1'))).toBe('时间待定')
+    expect(vm.partyWhenOf(content('c-1', { party: { partyAt: 'not-a-date' } }))).toBe('时间待定')
+    // 满员：缺 capacity 视为未满（不臆造），达到上限才算满
+    expect(vm.partyFullOf(content('c-1'))).toBe(false)
+    expect(vm.partyFullOf(content('c-1', { party: { signedUpCount: 9 } }))).toBe(false)
+    expect(vm.partyFullOf(content('c-1', { party: { signedUpCount: 8, capacity: 8 } }))).toBe(true)
     wrapper.unmount()
   })
 })

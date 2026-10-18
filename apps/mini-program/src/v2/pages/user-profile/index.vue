@@ -287,8 +287,10 @@ const verificationLabel = computed(() => {
   return '未认证'
 })
 
-/** 帖子小计（Threads 主页的 "N 帖子" 行）。 */
-const itemTotalText = computed(() => (items.value.length > 0 ? ` · ${items.value.length} 帖子` : ''))
+/** 帖子小计（Threads 主页的 "N 帖子" 行）。
+ *  契约 ContentListResponse 无 total 字段：首屏 items.length 是已加载数不是总数，
+ *  不能拿它冒充总数。有动态时只显示静态标签"Ta的动态"，不编造数字。 */
+const itemTotalText = computed(() => (items.value.length > 0 ? ' · Ta的动态' : ''))
 
 // 关注/粉丝计数（论坛 P3-8）。
 // 粉丝数：走 GET /users/{id}/relationship 的 followersCount —— 契约里**已经存在**的字段

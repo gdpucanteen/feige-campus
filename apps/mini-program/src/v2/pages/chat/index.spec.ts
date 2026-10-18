@@ -231,6 +231,26 @@ describe('v2 私聊会话页', () => {
     wrapper.unmount()
   })
 
+  it('首屏装载：服务端"最新优先"倒序返回 → 渲染归位为时间升序（最新在底部）', async () => {
+    // 服务端口径：首页即最新一页且页内倒序（id desc）。前端必须归位成升序，否则会以倒序渲染、
+    // 且 newestMessageId 取到的是最旧一条（入场动画挂错气泡）。
+    contentApi.dmMessagesPager.mockReturnValue(makePager([
+      {
+        items: [
+          message('m-late', 'u-other', '后发的', { sentAt: '2026-09-19T08:05:00Z' }),
+          message('m-early', 'u-other', '先发的', { sentAt: '2026-09-19T08:00:00Z' }),
+        ],
+        hasMore: false,
+      },
+    ]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      messages: Array<{ id: string }>
+    }
+    expect(vm.messages.map((item) => item.id)).toEqual(['m-early', 'm-late'])
+    wrapper.unmount()
+  })
+
   it('撤回：确认后调服务端并本地转已撤回；取消不调', async () => {
     contentApi.dmMessagesPager.mockReturnValue(makePager([
       { items: [message('m-mine', 'u-me', '我说的话')], hasMore: false },
@@ -293,7 +313,7 @@ describe('v2 私聊会话页', () => {
     wrapper.unmount()
   })
 
-  it('实时通道（GET /api/v2/ws/chat）：无令牌兜底轮询；有令牌以子协议握手、推送按 eventId 去重对账、1008 不重连', async () => {
+  it('实时通道（GET /api/v2/ws/chat）：无令牌兜底轮询；有令牌以子协议握手、推送按 eventId 去重对账、WS 打开暂停轮询、1008 延迟重连', async () => {
     // ── 无令牌：通道 fallback，不发起连接 ──
     const noToken = await mountPage()
     expect((taro.connectSocket as ReturnType<typeof vi.fn>).mock.calls.length).toBe(0)
@@ -312,10 +332,12 @@ describe('v2 私聊会话页', () => {
       protocols: ['tok-1'],
     })
     const socket = sockets.created.at(-1)!
-    const vm = wrapper.vm as unknown as { channelState: string }
+    const vm = wrapper.vm as unknown as { channelState: string; pollingActive: boolean }
 
     socket.handlers.open?.()
     expect(vm.channelState).toBe('open')
+    // WS 已接通：15s 轮询必须暂停（旧实现双通道常开，长连正常时仍每 15s 拉 50 条）。
+    expect(vm.pollingActive).toBe(false)
     const pagerCallsAfterOpen = (contentApi.dmMessagesPager as ReturnType<typeof vi.fn>).mock.calls.length
 
     // 同会话新推送 → 触发一次对账（pager 再取一页 merge）
@@ -332,12 +354,22 @@ describe('v2 私聊会话页', () => {
     await flushPromises()
     expect((contentApi.dmMessagesPager as ReturnType<typeof vi.fn>).mock.calls.length).toBe(callsAfterFirst)
 
-    // 1008 鉴权关闭：fallback 且不重连（connectSocket 调用数不变）
-    socket.handlers.close?.({ code: 1008 })
-    expect(vm.channelState).toBe('fallback')
-    const callsAtClose = (taro.connectSocket as ReturnType<typeof vi.fn>).mock.calls.length
-    await new Promise((resolve) => setTimeout(resolve, 50))
-    expect((taro.connectSocket as ReturnType<typeof vi.fn>).mock.calls.length).toBe(callsAtClose)
+    // 1008 鉴权关闭：轮询兜底恢复；30s 后用新令牌重试长连（旧实现永久不再重连）。
+    vi.useFakeTimers()
+    try {
+      socket.handlers.close?.({ code: 1008 })
+      expect(vm.channelState).toBe('fallback')
+      expect(vm.pollingActive).toBe(true)
+      const callsAtClose = (taro.connectSocket as ReturnType<typeof vi.fn>).mock.calls.length
+      vi.advanceTimersByTime(29_000)
+      await flushPromises()
+      expect((taro.connectSocket as ReturnType<typeof vi.fn>).mock.calls.length).toBe(callsAtClose)
+      vi.advanceTimersByTime(2_000)
+      await flushPromises()
+      expect((taro.connectSocket as ReturnType<typeof vi.fn>).mock.calls.length).toBe(callsAtClose + 1)
+    } finally {
+      vi.useRealTimers()
+    }
     wrapper.unmount()
 
     // ── 非 1008 关闭（网络断）：按退避调度重连，到点二次握手 ──
@@ -346,9 +378,11 @@ describe('v2 私聊会话页', () => {
       const reconnect = await mountPage()
       await flushPromises()
       const rSocket = sockets.created.at(-1)!
+      const reconnectVm = reconnect.vm as unknown as { channelState: string; pollingActive: boolean }
       const rCalls = (taro.connectSocket as ReturnType<typeof vi.fn>).mock.calls.length
       rSocket.handlers.close?.({ code: 1006 })
-      expect((reconnect.vm as unknown as { channelState: string }).channelState).toBe('fallback')
+      expect(reconnectVm.channelState).toBe('fallback')
+      expect(reconnectVm.pollingActive).toBe(true)
       vi.advanceTimersByTime(2_000) // 退避 = 1s × 2^generation（首次重连为 2s）
       await flushPromises()
       expect((taro.connectSocket as ReturnType<typeof vi.fn>).mock.calls.length).toBe(rCalls + 1)

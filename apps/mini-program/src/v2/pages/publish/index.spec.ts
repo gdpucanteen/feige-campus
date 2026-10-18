@@ -11,6 +11,8 @@ const { taro, contentApi, mediaApi } = vi.hoisted(() => ({
   taro: {
     getCurrentInstance: vi.fn(),
     getCurrentPages: vi.fn(() => [] as unknown[]),
+    // 页面卸载钩子（离开编辑器三选一）：测试里注册即返回，卸载时机由用例显式驱动。
+    useUnload: vi.fn(),
     getStorageSync: vi.fn(),
     setStorageSync: vi.fn(),
     removeStorageSync: vi.fn(),
@@ -27,7 +29,7 @@ const { taro, contentApi, mediaApi } = vi.hoisted(() => ({
   mediaApi: { uploadMediaFile: vi.fn() },
 }))
 
-vi.mock('@tarojs/taro', () => ({ default: taro, getCurrentPages: taro.getCurrentPages }))
+vi.mock('@tarojs/taro', () => ({ default: taro, getCurrentPages: taro.getCurrentPages, useUnload: taro.useUnload }))
 vi.mock('../../services/api/content', () => contentApi)
 vi.mock('../../services/api/media', () => mediaApi)
 

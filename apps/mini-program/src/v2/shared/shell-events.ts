@@ -43,7 +43,7 @@ export function subscribeShellChanges(
 ): () => void {
   const win = resolveWindow(target)
   const doc = resolveDocument(target)
-  if (!win || !doc) return () => {}
+  if (!win || !doc) return () => undefined
 
   const onRoute = () => handler('route')
   const onTheme = () => handler('theme')

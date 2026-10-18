@@ -480,3 +480,830 @@ describe('LowcodeNode 布局族真实渲染（3.1 起 stack/row/grid/card 承载
     expect(wrapper.text()).toContain('深层文本')
   })
 })
+
+describe('LowcodeNode 组件族真实挂载（分发器补充分派）', () => {
+  it('基础族：badge/spacer/form-input/form-button 逐一挂载并透传 props', () => {
+    const badge = mountNode({ id: 'bg1', componentType: 'badge', componentVersion: '1.0.0', props: { text: '新' } })
+    expect(badge.find('.lowcode-badge').text()).toBe('新')
+    expect(badge.find('.lowcode-badge').classes()).toContain('lowcode-badge--neutral')
+
+    const spacer = mountNode({ id: 'sp1', componentType: 'spacer', componentVersion: '1.0.0', props: {} })
+    expect(spacer.find('.lowcode-spacer').exists()).toBe(true)
+
+    const input = mountNode({
+      id: 'fi1', componentType: 'form-input', componentVersion: '1.0.0',
+      props: { placeholder: '请输入手机号', value: '138', type: 'number', radius: 8, height: 64, fontSize: 28, textAlign: 'left' },
+    })
+    expect(input.find('.lowcode-form-input').exists()).toBe(true)
+    expect(input.find('input').attributes('placeholder')).toBe('请输入手机号')
+
+    const formBtn = mountNode({
+      id: 'fb1', componentType: 'form-button', componentVersion: '1.0.0',
+      props: { label: '提交报名', fontWeight: '600' },
+    })
+    expect(formBtn.text()).toContain('提交报名')
+  })
+
+  it('swiper-banner：slides 经 assetArrayProp 透传，autoplay/intervalMs/height 下发', async () => {
+    const wrapper = mountNode(
+      {
+        id: 'sb1', componentType: 'swiper-banner', componentVersion: '1.0.0',
+        props: { slides: [{ assetId: 'a1', alt: '一' }, { assetId: 'a2' }], autoplay: true, intervalMs: 3000, height: 240 },
+      },
+      { resolveAsset: (id: string) => `https://cdn.feige.com/${id}.png` },
+    )
+    await flushPromises()
+    expect(wrapper.find('.lowcode-swiper-banner').exists()).toBe(true)
+    expect(wrapper.findAll('.lowcode-swiper-banner image')).toHaveLength(2)
+  })
+
+  it('image：fit 显式配置时不再回落 cover', async () => {
+    const wrapper = mountNode(
+      {
+        id: 'i9', componentType: 'image', componentVersion: '1.0.0',
+        props: { asset: { assetId: 'fit-1' }, fit: 'contain' },
+      },
+      { resolveAsset: (id: string) => `https://cdn.feige.com/${id}.png` },
+    )
+    await flushPromises()
+    // fit=contain 经 LowcodeImage 映射为 mode=aspectFit
+    expect(wrapper.find('image').attributes('mode')).toBe('aspectFit')
+  })
+
+  it('page-header：标题/返回/右侧区渲染，点击统一走 node tap action', async () => {
+    const wrapper = mountNode({
+      id: 'ph1', componentType: 'page-header', componentVersion: '1.0.0',
+      props: { title: '活动详情', rightText: '分享', showBack: true },
+      events: [{ event: 'tap', actionId: 'header-zone' }],
+    })
+    expect(wrapper.text()).toContain('活动详情')
+    expect(wrapper.text()).toContain('分享')
+
+    await wrapper.find('.lowcode-page-header__back').trigger('tap')
+    expect(wrapper.emitted('action')![0][0]).toMatchObject({ nodeId: 'ph1', actionId: 'header-zone' })
+    await wrapper.find('.lowcode-page-header__side--right').trigger('tap')
+    expect(wrapper.emitted('action')).toHaveLength(2)
+  })
+
+  it('page-footer：footerButtons 归一化（primary/secondary/icon/actionId），按压上抛 action', async () => {
+    const wrapper = mountNode({
+      id: 'pf1', componentType: 'page-footer', componentVersion: '1.0.0',
+      props: {
+        buttons: [
+          { label: '立即报名', type: 'primary', actionId: 'join' },
+          { label: '联系主办方', type: 'secondary', icon: 'chat', actionId: 'chat' },
+        ],
+        showSafeArea: true,
+      },
+    })
+    const buttons = wrapper.findAll('.lowcode-page-footer__button')
+    expect(buttons).toHaveLength(2)
+    expect(wrapper.text()).toContain('立即报名')
+
+    await buttons[0]!.trigger('tap')
+    expect(wrapper.emitted('action')![0][0]).toMatchObject({ nodeId: 'pf1', actionId: 'join', event: 'tap' })
+  })
+
+  it('banner-carousel：bannerImages 透传，autoPlay/showDots 默认开', () => {
+    const wrapper = mountNode({
+      id: 'bc1', componentType: 'banner-carousel', componentVersion: '1.0.0',
+      props: {
+        images: [{ url: 'https://img.example/1.png' }, { url: 'https://img.example/2.png', link: '/v2/pages/a' }],
+        height: 200, radius: 12,
+      },
+    })
+    expect(wrapper.find('.lowcode-banner-carousel').exists()).toBe(true)
+    expect(wrapper.findAll('.lowcode-banner-carousel image')).toHaveLength(2)
+  })
+
+  it('quick-entry-grid：quickEntries 归一化，列数/图标大小透传', () => {
+    const wrapper = mountNode({
+      id: 'qe1', componentType: 'quick-entry-grid', componentVersion: '1.0.0',
+      props: {
+        entries: [{ icon: '📚', label: '图书馆' }, { icon: '🍜', label: '食堂', link: '/v2/pages/canteen' }],
+        columns: 4, iconSize: 48,
+      },
+    })
+    expect(wrapper.find('.lowcode-quick-grid').exists()).toBe(true)
+    expect(wrapper.text()).toContain('图书馆')
+    expect(wrapper.text()).toContain('食堂')
+  })
+
+  it('operation-slot / notice-bar：文案渲染，点击走 node tap action', async () => {
+    const slot = mountNode({
+      id: 'os1', componentType: 'operation-slot', componentVersion: '1.0.0',
+      props: { title: '新生礼包', subtitle: '限时领取', radius: 16 },
+      events: [{ event: 'tap', actionId: 'open-slot' }],
+    })
+    expect(slot.text()).toContain('新生礼包')
+    expect(slot.text()).toContain('限时领取')
+    await slot.find('.lowcode-operation-slot').trigger('tap')
+    expect(slot.emitted('action')![0][0]).toMatchObject({ actionId: 'open-slot' })
+
+    const notice = mountNode({
+      id: 'nb1', componentType: 'notice-bar', componentVersion: '1.0.0',
+      props: { text: '系统维护通知', scrollable: true },
+      events: [{ event: 'tap', actionId: 'open-notice' }],
+    })
+    expect(notice.text()).toContain('系统维护通知')
+    await notice.find('.lowcode-notice-bar').trigger('tap')
+    expect(notice.emitted('action')![0][0]).toMatchObject({ actionId: 'open-notice' })
+  })
+
+  it('data-list：itemLayout card/plain 切换，items 透传', () => {
+    const card = mountNode({
+      id: 'dl1', componentType: 'data-list', componentVersion: '1.0.0',
+      props: { itemLayout: 'card', showDivider: true, items: [{ title: '条目一' }, { title: '条目二' }] },
+    })
+    expect(card.find('.lowcode-data-list').exists()).toBe(true)
+    expect(card.text()).toContain('条目一')
+
+    const plain = mountNode({
+      id: 'dl2', componentType: 'data-list', componentVersion: '1.0.0',
+      props: { items: [{ title: '无布局声明' }] },
+    })
+    expect(plain.text()).toContain('无布局声明')
+  })
+
+  it('data-card：title/name 回落与默认文案，description/status 元信息', () => {
+    const full = mountNode({
+      id: 'dc1', componentType: 'data-card', componentVersion: '1.0.0',
+      props: { padded: true, data: { title: '订单中心', description: '查看全部订单', status: '已完成' } },
+    })
+    expect(full.text()).toContain('订单中心')
+    expect(full.text()).toContain('查看全部订单')
+    expect(full.text()).toContain('已完成')
+
+    const fallback = mountNode({
+      id: 'dc2', componentType: 'data-card', componentVersion: '1.0.0',
+      props: { data: { name: '姓名回落' } },
+    })
+    expect(fallback.text()).toContain('姓名回落')
+
+    const empty = mountNode({ id: 'dc3', componentType: 'data-card', componentVersion: '1.0.0', props: {} })
+    expect(empty.text()).toContain('数据卡片')
+  })
+
+  it('状态族：empty-state/loading-state/error-state/load-more 各自默认与显式文案', () => {
+    const empty = mountNode({
+      id: 'es1', componentType: 'empty-state', componentVersion: '1.0.0',
+      props: { title: '暂无数据', description: '下拉刷新试试' },
+    })
+    expect(empty.text()).toContain('暂无数据')
+    expect(empty.text()).toContain('下拉刷新试试')
+
+    const emptyNoDesc = mountNode({
+      id: 'es2', componentType: 'empty-state', componentVersion: '1.0.0', props: { title: '空空如也' },
+    })
+    expect(emptyNoDesc.find('.lowcode-state__description').exists()).toBe(false)
+
+    const loading = mountNode({ id: 'ls1', componentType: 'loading-state', componentVersion: '1.0.0', props: {} })
+    expect(loading.text()).toContain('加载中…')
+
+    const error = mountNode({
+      id: 'er1', componentType: 'error-state', componentVersion: '1.0.0',
+      props: { title: '加载失败', retryable: true },
+    })
+    expect(error.text()).toContain('加载失败')
+    expect(error.text()).toContain('点击重试')
+
+    const exhausted = mountNode({
+      id: 'lm1', componentType: 'load-more', componentVersion: '1.0.0',
+      props: { state: 'exhausted', exhaustedText: '到底了' },
+    })
+    expect(exhausted.text()).toContain('到底了')
+
+    const more = mountNode({ id: 'lm2', componentType: 'load-more', componentVersion: '1.0.0', props: {} })
+    expect(more.text()).toContain('加载更多')
+  })
+
+  it('activity-entry：封面 asset 渲染 + 默认标题', async () => {
+    const withCover = mountNode(
+      {
+        id: 'ae1', componentType: 'activity-entry', componentVersion: '1.0.0',
+        props: { title: '校园马拉松', entryActionKey: 'join', coverAssetId: 'cover-1' },
+      },
+      { resolveAsset: (id: string) => `https://cdn.feige.com/${id}.png` },
+    )
+    await flushPromises()
+    expect(withCover.text()).toContain('校园马拉松')
+    expect(withCover.find('image').exists()).toBe(true)
+
+    const noCover = mountNode({
+      id: 'ae2', componentType: 'activity-entry', componentVersion: '1.0.0',
+      props: { title: '无封面入口', entryActionKey: 'join' },
+    })
+    expect(noCover.text()).toContain('无封面入口')
+    expect(noCover.find('image').exists()).toBe(false)
+  })
+
+  it('activity-countdown：未来时间倒计时，过期显示已结束', () => {
+    const future = mountNode({
+      id: 'ac1', componentType: 'activity-countdown', componentVersion: '1.0.0',
+      props: { endsAt: new Date(Date.now() + 3_600_000).toISOString(), prefixText: '距结束 ' },
+    })
+    expect(future.text()).toContain('距结束 ')
+    expect(future.text()).toMatch(/\d{2}:\d{2}:\d{2}/)
+
+    const past = mountNode({
+      id: 'ac2', componentType: 'activity-countdown', componentVersion: '1.0.0',
+      props: { endsAt: new Date(Date.now() - 3_600_000).toISOString() },
+    })
+    expect(past.text()).toContain('已结束')
+  })
+
+  it('受控入口：login-gate/signup-entry/product-purchase-entry 文案', () => {
+    const login = mountNode({
+      id: 'lg1', componentType: 'login-gate', componentVersion: '1.0.0',
+      props: { gateActionKey: 'do-login', hint: '登录后查看更多' },
+    })
+    expect(login.text()).toContain('请先登录')
+    expect(login.text()).toContain('登录后查看更多')
+
+    const signup = mountNode({
+      id: 'se1', componentType: 'signup-entry', componentVersion: '1.0.0',
+      props: { label: '立即报名', signupActionKey: 'do-signup' },
+    })
+    expect(signup.text()).toContain('立即报名')
+
+    const purchase = mountNode({
+      id: 'pp1', componentType: 'product-purchase-entry', componentVersion: '1.0.0',
+      props: { label: '立即购买', purchaseActionKey: 'do-buy' },
+    })
+    expect(purchase.text()).toContain('立即购买')
+  })
+
+  it('product-info：sellingPoints 归一化，显示开关与行数透传', () => {
+    const wrapper = mountNode({
+      id: 'pi1', componentType: 'product-info', componentVersion: '1.0.0',
+      props: { title: '限量球鞋', sellingPoints: ['正品保证', '顺丰包邮'], showSellingPoints: true, titleLines: 2 },
+    })
+    expect(wrapper.find('.lowcode-product-info').exists()).toBe(true)
+    expect(wrapper.text()).toContain('限量球鞋')
+    expect(wrapper.text()).toContain('正品保证')
+  })
+
+  it('product-gallery：images 经 assetArrayProp 归一化', async () => {
+    const wrapper = mountNode(
+      {
+        id: 'pg1', componentType: 'product-gallery', componentVersion: '1.0.0',
+        props: { images: [{ assetId: 'g1' }, { assetId: 'g2', alt: '图二' }], showThumbs: true, autoplay: false },
+      },
+      { resolveAsset: (id: string) => `https://cdn.feige.com/${id}.png` },
+    )
+    await flushPromises()
+    expect(wrapper.find('.lowcode-product-gallery').exists()).toBe(true)
+    expect(wrapper.findAll('.lowcode-product-gallery__item')).toHaveLength(2)
+  })
+
+  it('native-order-status：默认标签 + 时间线条目三种回落', () => {
+    const wrapper = mountNode({
+      id: 'nos1', componentType: 'native-order-status', componentVersion: '1.0.0',
+      props: {
+        showTimeline: true,
+        timeline: [{ id: '1', label: '已下单' }, { id: '2', status: 'SHIPPED' }, { id: '3' }],
+      },
+    })
+    expect(wrapper.text()).toContain('订单状态')
+    expect(wrapper.text()).toContain('已下单')
+    expect(wrapper.text()).toContain('SHIPPED')
+
+    const withLabel = mountNode({
+      id: 'nos2', componentType: 'native-order-status', componentVersion: '1.0.0',
+      props: { statusLabel: '配送中', timeline: [] },
+    })
+    expect(withLabel.text()).toContain('配送中')
+  })
+
+  it('post-card：计数缺省回落 0，卡片点击走 node tap action', async () => {
+    const wrapper = mountNode({
+      id: 'pc1', componentType: 'post-card', componentVersion: '1.0.0',
+      props: { authorName: '小明', content: '今天天气不错', time: '3分钟前' },
+      events: [{ event: 'tap', actionId: 'open-post' }],
+    })
+    expect(wrapper.find('.lowcode-post-card').exists()).toBe(true)
+    expect(wrapper.text()).toContain('今天天气不错')
+    await wrapper.find('.lowcode-post-card').trigger('tap')
+    expect(wrapper.emitted('action')![0][0]).toMatchObject({ nodeId: 'pc1', actionId: 'open-post' })
+  })
+
+  it('order-card：price=0 正常渲染零价', () => {
+    const wrapper = mountNode({
+      id: 'oc1', componentType: 'order-card', componentVersion: '1.0.0',
+      props: { orderNo: 'NO-1', status: '待支付', productTitle: '二手吉他', price: 0 },
+    })
+    expect(wrapper.find('.lowcode-order-card').exists()).toBe(true)
+    expect(wrapper.text()).toContain('¥0')
+  })
+
+  it('user-card：卡片与关注按钮分别上抛，均走 node tap action', async () => {
+    const wrapper = mountNode({
+      id: 'uc1', componentType: 'user-card', componentVersion: '1.0.0',
+      props: { name: '小红', isVerified: true, bio: '爱摄影', followStatus: '关注' },
+      events: [{ event: 'tap', actionId: 'user-zone' }],
+    })
+    expect(wrapper.find('.lowcode-user-card').exists()).toBe(true)
+    expect(wrapper.text()).toContain('✓')
+
+    await wrapper.find('.lowcode-user-card__button').trigger('tap')
+    expect(wrapper.emitted('action')![0][0]).toMatchObject({ nodeId: 'uc1', actionId: 'user-zone' })
+    await wrapper.find('.lowcode-user-card').trigger('tap')
+    expect(wrapper.emitted('action')).toHaveLength(2)
+  })
+
+  it('topic-chip/price-tag/status-pill：缺省 tone/unit 回落', () => {
+    const chip = mountNode({
+      id: 'tc1', componentType: 'topic-chip', componentVersion: '1.0.0', props: { name: '校园话题', count: 12 },
+    })
+    expect(chip.text()).toContain('校园话题')
+
+    const price = mountNode({
+      id: 'pt1', componentType: 'price-tag', componentVersion: '1.0.0', props: { price: 99, unit: '起' },
+    })
+    expect(price.text()).toContain('99')
+
+    const pill = mountNode({
+      id: 'sp1', componentType: 'status-pill', componentVersion: '1.0.0', props: { text: '进行中' },
+    })
+    expect(pill.find('.lowcode-status-pill').classes()).toContain('lowcode-status-pill--neutral')
+  })
+
+  it('stats-row：stats 透传，layout 缺省 horizontal', () => {
+    const wrapper = mountNode({
+      id: 'sr1', componentType: 'stats-row', componentVersion: '1.0.0',
+      props: { stats: [{ value: '128', label: '帖子' }, { value: '36', label: '关注' }] },
+    })
+    expect(wrapper.find('.lowcode-stats-row').classes()).toContain('lowcode-stats-row--horizontal')
+    expect(wrapper.text()).toContain('帖子')
+  })
+
+  it('布局样式回落：stack 未知 align / row 未知 justify 原样透传', () => {
+    const stack = mountNode({
+      id: 'st9', componentType: 'stack', componentVersion: '1.0.0',
+      props: { align: 'baseline' },
+      nodes: [{ id: 's9', componentType: 'text', componentVersion: '1.0.0', props: { content: 'x' } }],
+    })
+    expect((stack.vm as unknown as { childrenLayoutStyle: Record<string, string> }).childrenLayoutStyle['align-items']).toBe('baseline')
+
+    const row = mountNode({
+      id: 'rw9', componentType: 'row', componentVersion: '1.0.0',
+      props: { justify: 'space-around' },
+      nodes: [{ id: 'r9', componentType: 'text', componentVersion: '1.0.0', props: { content: 'y' } }],
+    })
+    expect((row.vm as unknown as { childrenLayoutStyle: Record<string, string> }).childrenLayoutStyle['justify-content']).toBe('space-around')
+  })
+
+  it('tabs 空 items：激活 key 回落空串不崩', () => {
+    const wrapper = mountNode({
+      id: 'tb9', componentType: 'tabs', componentVersion: '1.0.0',
+      props: { items: [] },
+      nodes: [{ id: 't9', componentType: 'text', componentVersion: '1.0.0', props: { content: '空页正文' } }],
+    })
+    expect(wrapper.findAll('.lowcode-tabs__item')).toHaveLength(0)
+    expect(wrapper.text()).toContain('空页正文')
+  })
+
+  it('longpress 不在 manifest 白名单：不产生 action', async () => {
+    const wrapper = mountNode({
+      id: 'lp1', componentType: 'text', componentVersion: '1.0.0',
+      props: { content: '长按我' },
+      events: [{ event: 'long-press', actionId: 'lp-hack' }],
+    })
+    await wrapper.find('.lowcode-node').trigger('longpress')
+    expect(wrapper.emitted('action')).toBeUndefined()
+  })
+
+  it('asset 解析失败经分发器上报 render-issue(kind=asset)', async () => {
+    const wrapper = mountNode(
+      { id: 'i8', componentType: 'image', componentVersion: '1.0.0', props: { asset: { assetId: 'broken' } } },
+      { resolveAsset: () => '' },
+    )
+    await flushPromises()
+    const issues = (wrapper.emitted('render-issue') ?? []).map((args) => args[0]) as Array<{ kind: string }>
+    expect(issues.some((issue) => issue.kind === 'asset')).toBe(true)
+  })
+})
+
+describe('LowcodeNode 编辑器壳层交互补充分派', () => {
+  it('shell click → shell-tap；dragstart → shell-dragstart 并写入 dataTransfer', async () => {
+    const wrapper = mountNode(
+      { id: 'box', componentType: 'container', componentVersion: '1.0.0', props: { direction: 'vertical' } },
+      { editorShell: true, parentNodeId: 'region-1' },
+    )
+    const shell = wrapper.find('.preview-node-shell')
+
+    // click（非 tap）：壳层点选链路
+    const clickEvent = new Event('click', { bubbles: true, cancelable: true })
+    shell.element.dispatchEvent(clickEvent)
+    await flushPromises()
+    expect(wrapper.emitted('shell-tap')![0][0]).toEqual({ nodeId: 'box', parentNodeId: 'region-1' })
+
+    // dragstart：HTML5 树序拖放起点，dataTransfer 写入节点 id
+    const startEvent = new Event('dragstart', { bubbles: true, cancelable: true })
+    Object.defineProperty(startEvent, 'dataTransfer', { value: { setData: vi.fn() } })
+    shell.element.dispatchEvent(startEvent)
+    await flushPromises()
+    expect(wrapper.emitted('shell-dragstart')![0][0]).toEqual({ nodeId: 'box' })
+  })
+
+  it('非容器节点 dragover 下半部：落到父级之后（beforeNodeId 取 nextSiblingId）', async () => {
+    const wrapper = mountNode(
+      { id: 'leaf', componentType: 'text', componentVersion: '1.0.0', props: { content: '叶子' } },
+      { editorShell: true, parentNodeId: 'region-1', nextSiblingId: 'after-me' },
+    )
+    const shell = wrapper.find('.preview-node-shell')
+    const dragoverAt = async (clientY: number): Promise<void> => {
+      const event = new Event('dragover', { bubbles: true, cancelable: true })
+      Object.defineProperty(event, 'clientY', { value: clientY })
+      shell.element.dispatchEvent(event)
+      await flushPromises()
+    }
+    await dragoverAt(10)
+    expect(
+      (wrapper.emitted('shell-dragover') ?? []).map((args) => args[0])[0],
+    ).toEqual({ nodeId: 'leaf', parentNodeId: 'region-1', targetParentId: 'region-1', beforeNodeId: 'after-me' })
+  })
+
+  it('容器 dragover 下半部：is-drop-into 高亮类随落点开合', async () => {
+    const wrapper = mountNode(
+      {
+        id: 'box', componentType: 'container', componentVersion: '1.0.0', props: { direction: 'vertical' },
+        nodes: [{ id: 'in1', componentType: 'text', componentVersion: '1.0.0', props: { content: '子' } }],
+      },
+      { editorShell: true, parentNodeId: 'region-1' },
+    )
+    const shell = wrapper.find('.preview-node-shell')
+    const dragoverAt = async (clientY: number): Promise<void> => {
+      const event = new Event('dragover', { bubbles: true, cancelable: true })
+      Object.defineProperty(event, 'clientY', { value: clientY })
+      shell.element.dispatchEvent(event)
+      await flushPromises()
+    }
+    await dragoverAt(10) // 下半部落容器 → beforeNodeId null → 高亮
+    expect(shell.classes()).toContain('is-drop-into')
+    await dragoverAt(-10) // 上半部 → 取消高亮
+    expect(shell.classes()).not.toContain('is-drop-into')
+  })
+
+  it('移动手柄：未声明坐标时回落实测 offset（jsdom=0），仍按增量发事件', async () => {
+    const wrapper = mountNode(
+      {
+        id: 'canvas', componentType: 'container', componentVersion: '1.0.0', props: { direction: 'absolute' },
+        nodes: [{ id: 'free', componentType: 'text', componentVersion: '1.0.0', props: { content: '无坐标' } }],
+      },
+      { editorShell: true, parentNodeId: 'region-1' },
+    )
+    const childRoot = wrapper.find('[data-node-id="free"]')
+    const handleEl = Array.from(childRoot.element.children)
+      .find((el) => el.classList.contains('preview-node-move'))
+    expect(handleEl).toBeDefined()
+
+    const mouseAt = async (type: string, x: number, y: number): Promise<void> => {
+      const target = type === 'mousedown' ? handleEl! : document
+      const event = new Event(type, { bubbles: true, cancelable: true })
+      Object.defineProperty(event, 'clientX', { value: x })
+      Object.defineProperty(event, 'clientY', { value: y })
+      target.dispatchEvent(event)
+      await flushPromises()
+    }
+    await mouseAt('mousedown', 0, 0)
+    await mouseAt('mousemove', 30, 20)
+    await mouseAt('mouseup', 30, 20)
+    const moves = (wrapper.emitted('shell-absolute-move') ?? []).map((args) => args[0])
+    expect(moves).toEqual([{ nodeId: 'free', left: '30px', top: '20px' }])
+  })
+
+  it('缩放手柄：未声明尺寸时回落实测 rect（jsdom=0），最小 40/24 兜底', async () => {
+    const wrapper = mountNode(
+      {
+        id: 'box', componentType: 'container', componentVersion: '1.0.0', props: { direction: 'vertical' },
+        nodes: [{ id: 'in1', componentType: 'text', componentVersion: '1.0.0', props: { content: '子' } }],
+      },
+      { editorShell: true, parentNodeId: 'region-1' },
+    )
+    const parentRoot = wrapper.find('[data-node-id="box"]')
+    const handleEl = Array.from(parentRoot.element.children)
+      .find((el) => el.classList.contains('preview-node-resize'))
+    expect(handleEl).toBeDefined()
+
+    const mouseAt = async (type: string, x: number, y: number): Promise<void> => {
+      const target = type === 'mousedown' ? handleEl! : document
+      const event = new Event(type, { bubbles: true, cancelable: true })
+      Object.defineProperty(event, 'clientX', { value: x })
+      Object.defineProperty(event, 'clientY', { value: y })
+      target.dispatchEvent(event)
+      await flushPromises()
+    }
+    await mouseAt('mousedown', 0, 0)
+    await mouseAt('mousemove', 10, 5) // 0+10 与 0+5 均小于最小阈值 → 走最小兜底
+    await mouseAt('mouseup', 10, 5)
+    const resizes = (wrapper.emitted('shell-resize') ?? []).map((args) => args[0])
+    expect(resizes).toEqual([{ nodeId: 'box', width: '40px', height: '24px' }])
+  })
+
+  it('缩放手柄：按下后无位移直接抬起 → 无草稿不发 shell-resize', async () => {
+    const wrapper = mountNode(
+      {
+        id: 'box', componentType: 'container', componentVersion: '1.0.0', props: { direction: 'vertical' },
+        nodes: [{ id: 'in1', componentType: 'text', componentVersion: '1.0.0', props: { content: '子' } }],
+      },
+      { editorShell: true, parentNodeId: 'region-1' },
+    )
+    const parentRoot = wrapper.find('[data-node-id="box"]')
+    const handleEl = Array.from(parentRoot.element.children)
+      .find((el) => el.classList.contains('preview-node-resize'))
+    const mouseAt = async (type: string, x: number, y: number): Promise<void> => {
+      const target = type === 'mousedown' ? handleEl! : document
+      const event = new Event(type, { bubbles: true, cancelable: true })
+      Object.defineProperty(event, 'clientX', { value: x })
+      Object.defineProperty(event, 'clientY', { value: y })
+      target.dispatchEvent(event)
+      await flushPromises()
+    }
+    await mouseAt('mousedown', 0, 0)
+    await mouseAt('mouseup', 0, 0) // 中间无 mousemove → resizeDraft 为 null → 早退
+    expect(wrapper.emitted('shell-resize')).toBeUndefined()
+  })
+
+  it('view 重算但 status/styleIssues 不变：watch 早退，不重复上报', async () => {
+    const wrapper = mountNode({ id: 'w1', componentType: 'text', componentVersion: '1.0.0', props: { content: '一' } })
+    expect(wrapper.emitted('render-issue')).toBeUndefined()
+    await wrapper.setProps({
+      node: nodeOf({ id: 'w1', componentType: 'text', componentVersion: '1.0.0', props: { content: '二' } }),
+    })
+    expect(wrapper.text()).toContain('二')
+    expect(wrapper.emitted('render-issue')).toBeUndefined()
+  })
+
+  it('无 events 的节点 tap：fire 缺 actionId 早退，不产生 action', async () => {
+    const wrapper = mountNode({ id: 'n1', componentType: 'text', componentVersion: '1.0.0', props: { content: '点我' } })
+    await wrapper.find('.lowcode-node').trigger('tap')
+    expect(wrapper.emitted('action')).toBeUndefined()
+  })
+})
+
+describe('LowcodeNode 子节点事件沿递归链冒泡（三种子节点渲染块）', () => {
+  /** 在子壳层上派发 click/dragstart/dragover/drop，验证 7 类事件逐类上抛。 */
+  async function exerciseChildShellEvents(wrapper: ReturnType<typeof mount>, childId: string): Promise<void> {
+    const childShell = wrapper.findAll(`[data-node-id="${childId}"]`)[0]
+    expect(childShell).toBeDefined()
+
+    const clickEvent = new Event('click', { bubbles: true, cancelable: true })
+    childShell.element.dispatchEvent(clickEvent)
+    await flushPromises()
+
+    const startEvent = new Event('dragstart', { bubbles: true, cancelable: true })
+    Object.defineProperty(startEvent, 'dataTransfer', { value: { setData: vi.fn() } })
+    childShell.element.dispatchEvent(startEvent)
+    await flushPromises()
+
+    const overEvent = new Event('dragover', { bubbles: true, cancelable: true })
+    Object.defineProperty(overEvent, 'clientY', { value: 10 })
+    childShell.element.dispatchEvent(overEvent)
+    await flushPromises()
+
+    const dropEvent = new Event('drop', { bubbles: true, cancelable: true })
+    Object.defineProperty(dropEvent, 'clientY', { value: 10 })
+    childShell.element.dispatchEvent(dropEvent)
+    await flushPromises()
+  }
+
+  function assertBubbled(wrapper: ReturnType<typeof mount>): void {
+    const emitted = (name: string): unknown[] => (wrapper.emitted(name) ?? []).map((args) => args[0])
+    expect(emitted('action').length).toBeGreaterThan(0)
+    expect(emitted('render-issue').some((p) => (p as { kind: string }).kind === 'unknown-type')).toBe(true)
+    expect(emitted('shell-tap').length).toBeGreaterThan(0)
+    expect(emitted('shell-dragstart').length).toBeGreaterThan(0)
+    expect(emitted('shell-dragover').length).toBeGreaterThan(0)
+    expect(emitted('shell-drop').length).toBeGreaterThan(0)
+  }
+
+  it('container 块：子节点 action/render-issue/shell-* 逐类冒泡到根', async () => {
+    const wrapper = mountNode(
+      {
+        id: 'box', componentType: 'container', componentVersion: '1.0.0',
+        props: { direction: 'vertical' },
+        nodes: [
+          { id: 'cbtn', componentType: 'button', componentVersion: '1.0.0', props: { label: '子按钮' }, events: [{ event: 'tap', actionId: 'child-act' }] },
+          { id: 'cleaf', componentType: 'text', componentVersion: '1.0.0', props: { content: '叶子' } },
+          { id: 'cghost', componentType: 'image-banner', componentVersion: '1.0.0', props: {} },
+        ],
+      },
+      { editorShell: true, parentNodeId: 'region-1' },
+    )
+    await wrapper.find('.lowcode-layout--container .lowcode-button').trigger('tap')
+    await exerciseChildShellEvents(wrapper, 'cleaf')
+    assertBubbled(wrapper)
+  })
+
+  it('collapse 块：子节点 action/render-issue/shell-* 逐类冒泡到根', async () => {
+    const wrapper = mountNode(
+      {
+        id: 'cl', componentType: 'collapse', componentVersion: '1.0.0',
+        props: { title: '折叠', defaultOpen: true },
+        nodes: [
+          { id: 'xbtn', componentType: 'button', componentVersion: '1.0.0', props: { label: '折叠内按钮' }, events: [{ event: 'tap', actionId: 'in-collapse' }] },
+          { id: 'xleaf', componentType: 'text', componentVersion: '1.0.0', props: { content: '折叠叶子' } },
+          { id: 'xghost', componentType: 'image-banner', componentVersion: '1.0.0', props: {} },
+        ],
+      },
+      { editorShell: true, parentNodeId: 'region-1' },
+    )
+    expect(wrapper.find('.lowcode-collapse__body').exists()).toBe(true)
+    await wrapper.find('.lowcode-collapse__body .lowcode-button').trigger('tap')
+    await exerciseChildShellEvents(wrapper, 'xleaf')
+    assertBubbled(wrapper)
+  })
+
+  it('layout 块（grid）：子节点 action/render-issue/shell-* 逐类冒泡到根', async () => {
+    const wrapper = mountNode(
+      {
+        id: 'gd', componentType: 'grid', componentVersion: '1.0.0',
+        props: { columns: 2 },
+        nodes: [
+          { id: 'gbtn', componentType: 'button', componentVersion: '1.0.0', props: { label: '格子按钮' }, events: [{ event: 'tap', actionId: 'in-grid' }] },
+          { id: 'gleaf', componentType: 'text', componentVersion: '1.0.0', props: { content: '格子叶子' } },
+          { id: 'gghost', componentType: 'image-banner', componentVersion: '1.0.0', props: {} },
+        ],
+      },
+      { editorShell: true, parentNodeId: 'region-1' },
+    )
+    await wrapper.find('.lowcode-layout--grid .lowcode-button').trigger('tap')
+    await exerciseChildShellEvents(wrapper, 'gleaf')
+    assertBubbled(wrapper)
+  })
+})
+
+describe('LowcodeNode props 缺省回落与壳层空值分支补测', () => {
+  it('props 缺省：icon 无 size / form-input 无 type 各走默认', () => {
+    const icon = mountNode({ id: 'ic9', componentType: 'icon', componentVersion: '1.0.0', props: { iconKey: 'star' } })
+    expect(icon.text()).toContain('★')
+
+    const input = mountNode({ id: 'fi9', componentType: 'form-input', componentVersion: '1.0.0', props: {} })
+    expect(input.find('.lowcode-form-input').exists()).toBe(true)
+  })
+
+  it('tabs 条目无 key/label：键回落空串，标题回落 key', async () => {
+    const wrapper = mountNode({
+      id: 'tb8', componentType: 'tabs', componentVersion: '1.0.0',
+      props: { items: [{ label: '仅文案' }] },
+      nodes: [{ id: 't8', componentType: 'text', componentVersion: '1.0.0', props: { content: '无 key 正文' } }],
+    })
+    const items = wrapper.findAll('.lowcode-tabs__item')
+    expect(items).toHaveLength(1)
+    expect(items[0]!.text()).toBe('仅文案')
+    await items[0]!.trigger('tap')
+    expect(wrapper.findAll('.lowcode-tabs__item')[0]!.classes()).toContain('is-active')
+  })
+
+  it('error-state 无 retryable / load-more 无 exhaustedText：分支回落', () => {
+    const error = mountNode({
+      id: 'er9', componentType: 'error-state', componentVersion: '1.0.0', props: { title: '失败了' },
+    })
+    expect(error.text()).not.toContain('点击重试')
+
+    const loadMore = mountNode({ id: 'lm9', componentType: 'load-more', componentVersion: '1.0.0', props: { text: '拖动加载' } })
+    expect(loadMore.text()).toContain('拖动加载')
+
+    const exhaustedNoText = mountNode({
+      id: 'lm8', componentType: 'load-more', componentVersion: '1.0.0', props: { state: 'exhausted' },
+    })
+    expect(exhaustedNoText.text()).toContain('没有更多了')
+  })
+
+  it('button 无 events：buttonActionId 回落空表，按压不产生 action', async () => {
+    const wrapper = mountNode({
+      id: 'b8', componentType: 'button', componentVersion: '1.0.0', props: { label: '无动作按钮' },
+    })
+    await wrapper.find('.lowcode-button').trigger('tap')
+    expect(wrapper.emitted('action')).toBeUndefined()
+  })
+
+  it('非壳层节点：click/dragover/mousedown 均不触发壳层链路', async () => {
+    const wrapper = mountNode({
+      id: 'plain', componentType: 'text', componentVersion: '1.0.0', props: { content: '普通节点' },
+    })
+    const root = wrapper.find('.lowcode-node')
+    for (const type of ['click', 'dragover', 'mousedown']) {
+      root.element.dispatchEvent(new Event(type, { bubbles: true, cancelable: true }))
+    }
+    await flushPromises()
+    expect(wrapper.emitted('shell-tap')).toBeUndefined()
+    expect(wrapper.emitted('shell-dragover')).toBeUndefined()
+    expect(wrapper.emitted('shell-absolute-move')).toBeUndefined()
+  })
+
+  it('壳层空值：无 parentNodeId 时 data 属性与 payload 回落空串/null', async () => {
+    const wrapper = mountNode(
+      { id: 'orphan', componentType: 'text', componentVersion: '1.0.0', props: { content: '孤儿壳' } },
+      { editorShell: true },
+    )
+    const shell = wrapper.find('.preview-node-shell')
+    expect(shell.attributes('data-parent-node-id')).toBe('')
+
+    shell.element.dispatchEvent(new Event('click', { bubbles: true, cancelable: true }))
+    await flushPromises()
+    expect(wrapper.emitted('shell-tap')![0][0]).toEqual({ nodeId: 'orphan', parentNodeId: null })
+  })
+
+  it('dragstart 无 dataTransfer：不写传输数据仍发 dragstart', async () => {
+    const wrapper = mountNode(
+      { id: 'dt1', componentType: 'text', componentVersion: '1.0.0', props: { content: '无传输' } },
+      { editorShell: true, parentNodeId: 'region-1' },
+    )
+    wrapper.find('.preview-node-shell').element.dispatchEvent(new Event('dragstart', { bubbles: true, cancelable: true }))
+    await flushPromises()
+    expect(wrapper.emitted('shell-dragstart')![0][0]).toEqual({ nodeId: 'dt1' })
+  })
+
+  it('非容器壳层无 parentNodeId/nextSiblingId：落点回落自身节点', async () => {
+    const wrapper = mountNode(
+      { id: 'solo', componentType: 'text', componentVersion: '1.0.0', props: { content: '单节点' } },
+      { editorShell: true },
+    )
+    const shell = wrapper.find('.preview-node-shell')
+    const overEvent = new Event('dragover', { bubbles: true, cancelable: true })
+    Object.defineProperty(overEvent, 'clientY', { value: 10 })
+    shell.element.dispatchEvent(overEvent)
+    await flushPromises()
+    expect(
+      (wrapper.emitted('shell-dragover') ?? []).map((args) => args[0])[0],
+    ).toEqual({ nodeId: 'solo', parentNodeId: null, targetParentId: 'solo', beforeNodeId: null })
+  })
+
+  it('absolute 移动：声明坐标非数值时回落实测 offset（left=NaN→0，top 照常）', async () => {
+    const wrapper = mountNode(
+      {
+        id: 'canvas', componentType: 'container', componentVersion: '1.0.0', props: { direction: 'absolute' },
+        nodes: [
+          {
+            id: 'free', componentType: 'text', componentVersion: '1.0.0',
+            props: { content: '脏坐标' }, style: { left: 'lefty', top: '88px' },
+          },
+        ],
+      },
+      { editorShell: true, parentNodeId: 'region-1' },
+    )
+    const childRoot = wrapper.find('[data-node-id="free"]')
+    const handleEl = Array.from(childRoot.element.children)
+      .find((el) => el.classList.contains('preview-node-move'))
+    const mouseAt = async (type: string, x: number, y: number): Promise<void> => {
+      const target = type === 'mousedown' ? handleEl! : document
+      const event = new Event(type, { bubbles: true, cancelable: true })
+      Object.defineProperty(event, 'clientX', { value: x })
+      Object.defineProperty(event, 'clientY', { value: y })
+      target.dispatchEvent(event)
+      await flushPromises()
+    }
+    await mouseAt('mousedown', 0, 0)
+    await mouseAt('mousemove', 50, 30)
+    await mouseAt('mouseup', 50, 30)
+    const moves = (wrapper.emitted('shell-absolute-move') ?? []).map((args) => args[0])
+    expect(moves).toEqual([{ nodeId: 'free', left: '50px', top: '118px' }])
+  })
+
+  it('缩放手柄：声明 width=0 视为未声明回退实测；height-only 清单 width 置空发 null', async () => {
+    const zeroWidth = mountNode(
+      {
+        id: 'zw', componentType: 'container', componentVersion: '1.0.0', props: { direction: 'vertical' },
+        style: { width: '0px', height: '100px' },
+        nodes: [{ id: 'zwc', componentType: 'text', componentVersion: '1.0.0', props: { content: '子' } }],
+      },
+      { editorShell: true, parentNodeId: 'region-1' },
+    )
+    const zeroRoot = zeroWidth.find('[data-node-id="zw"]')
+    const zeroHandle = Array.from(zeroRoot.element.children)
+      .find((el) => el.classList.contains('preview-node-resize'))
+    const mouseAt = async (handle: Element, type: string, x: number, y: number): Promise<void> => {
+      const target = type === 'mousedown' ? handle : document
+      const event = new Event(type, { bubbles: true, cancelable: true })
+      Object.defineProperty(event, 'clientX', { value: x })
+      Object.defineProperty(event, 'clientY', { value: y })
+      target.dispatchEvent(event)
+      await flushPromises()
+    }
+    await mouseAt(zeroHandle!, 'mousedown', 0, 0)
+    await mouseAt(zeroHandle!, 'mousemove', 50, 30)
+    await mouseAt(zeroHandle!, 'mouseup', 50, 30)
+    // width='0px' → 声明值 0 不 >0 → 回退实测 rect(0) → 0+50=50；height=100+30
+    expect(
+      (zeroWidth.emitted('shell-resize') ?? []).map((args) => args[0])[0],
+    ).toEqual({ nodeId: 'zw', width: '50px', height: '130px' })
+
+    // height-only 清单（无 width 能力）：宽度草稿为空串 → 上报 null，不伪造尺寸
+    const heightOnly = mountNode(
+      { id: 'ho', componentType: 'loading-state', componentVersion: '1.0.0', props: { text: '载入中' } },
+      { editorShell: true, parentNodeId: 'region-1' },
+    )
+    const hoRoot = heightOnly.find('[data-node-id="ho"]')
+    const hoHandle = Array.from(hoRoot.element.children)
+      .find((el) => el.classList.contains('preview-node-resize'))
+    expect(hoHandle).toBeDefined()
+    await mouseAt(hoHandle!, 'mousedown', 0, 0)
+    await mouseAt(hoHandle!, 'mousemove', 50, 30)
+    await mouseAt(hoHandle!, 'mouseup', 50, 30)
+    expect(
+      (heightOnly.emitted('shell-resize') ?? []).map((args) => args[0])[0],
+    ).toEqual({ nodeId: 'ho', width: null, height: '30px' })
+  })
+})

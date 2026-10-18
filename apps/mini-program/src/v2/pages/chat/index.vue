@@ -201,9 +201,14 @@ type LocalDmMessage = DmMessage & { readAt?: string | null; readStatus?: string 
 const POLL_INTERVAL_MS = 15_000
 /** WS 心跳（服务端 ping/pong 帧见 handler 线协议）；部署默认 60s 读超时由它兜住。 */
 const WS_PING_INTERVAL_MS = 30_000
-/** 断线重连退避：1s 起步指数退避封顶 30s；鉴权关闭（1008）不再重连（令牌失效，轮询兜底）。 */
+/** 断线重连退避：1s 起步指数退避封顶 30s。 */
 const WS_RECONNECT_BASE_MS = 1_000
 const WS_RECONNECT_MAX_MS = 30_000
+/**
+ * 1008 鉴权关闭（令牌失效/角色不符）不是永久死亡：轮询先兜底，**30s 后用新令牌重试长连**。
+ * 旧实现置 wsClosedByUs=true 后整页不再重连——令牌刷新或重登后实时通道也回不来，直到重进页面。
+ */
+const WS_AUTH_RECONNECT_MS = 30_000
 
 /**
  * 实时通道（契约 GET /api/v2/ws/chat，2026-10-08 接入）：
@@ -214,6 +219,8 @@ const WS_RECONNECT_MAX_MS = 30_000
  *  - 通道状态如实展示在顶部条（连接中/未连接），连接成功收起。
  */
 const channelState = ref<'connecting' | 'open' | 'fallback'>('connecting')
+/** 轮询是否在跑：WS 打开时暂停（避免双通道重复拉取），断线/鉴权失败时恢复做兜底。 */
+const pollingActive = ref(false)
 /** WS 发送的待确认表：clientMessageId → {resolve, reject}（onMessage 按 id 路由）。 */
 const pendingAcks = new Map<string, { resolve: (messageId: string) => void; reject: (cause: WsSendRejected) => void }>()
 /** 确定性拒绝（服务端业务错误帧）：换传输重试也一样，不走 REST 兜底。 */
@@ -278,10 +285,11 @@ function stopWsTimers(): void {
   }
 }
 
-function scheduleWsReconnect(): void {
+function scheduleWsReconnect(delayOverrideMs?: number): void {
   if (wsClosedByUs) return
   const attempts = Math.min(wsGeneration, 5)
-  const delay = Math.min(WS_RECONNECT_BASE_MS * 2 ** attempts, WS_RECONNECT_MAX_MS)
+  const delay = delayOverrideMs
+    ?? Math.min(WS_RECONNECT_BASE_MS * 2 ** attempts, WS_RECONNECT_MAX_MS)
   if (wsReconnectTimer !== null) clearTimeout(wsReconnectTimer)
   wsReconnectTimer = setTimeout(() => {
     if (!wsClosedByUs) startRealtime()
@@ -292,6 +300,8 @@ function startRealtime(): void {
   const token = currentAccessToken()
   if (!token) {
     channelState.value = 'fallback'
+    // 没令牌时轮询兜底；不排重连（未登录重连只是空转）。
+    startPolling()
     return
   }
   channelState.value = 'connecting'
@@ -308,6 +318,8 @@ function startRealtime(): void {
     task.onOpen(() => {
     if (generation !== wsGeneration) return
     channelState.value = 'open'
+    // WS 已接通：暂停 15s 轮询（旧实现双通道常开，长连正常时仍每 15s 拉 50 条）。
+    stopPolling()
     seenPushEventIds.clear()
     stopWsTimers()
     wsPingTimer = setInterval(() => {
@@ -350,22 +362,24 @@ function startRealtime(): void {
     if (generation !== wsGeneration) return
     channelState.value = 'fallback'
     stopWsTimers()
+    startPolling()
   })
   task.onClose((result) => {
     if (generation !== wsGeneration) return
     stopWsTimers()
-    // 1008 POLICY_VIOLATION = 握手鉴权失败（令牌失效/角色不符）：不重连，轮询兜底
+    channelState.value = 'fallback'
+    // 无论何种关闭先恢复轮询兜底；1008 鉴权失败用更长退避重试长连（令牌可能已刷新/重登）。
+    startPolling()
     if (result.code === 1008) {
-      channelState.value = 'fallback'
-      wsClosedByUs = true
+      scheduleWsReconnect(WS_AUTH_RECONNECT_MS)
       return
     }
-    channelState.value = 'fallback'
     scheduleWsReconnect()
     })
   }).catch(() => {
     if (generation !== wsGeneration) return
     channelState.value = 'fallback'
+    startPolling()
     scheduleWsReconnect()
   })
 }
@@ -707,7 +721,11 @@ async function fetchLatestAndMerge(): Promise<void> {
 }
 
 function startPolling(): void {
-  if (pollTimer !== null || !conversationId.value) return
+  if (pollTimer !== null || !conversationId.value) {
+    pollingActive.value = pollTimer !== null
+    return
+  }
+  pollingActive.value = true
   pollTimer = setInterval(() => {
     if (state.value !== 'success' && state.value !== 'empty') return
     void refreshLatest()
@@ -719,6 +737,7 @@ function stopPolling(): void {
     clearInterval(pollTimer)
     pollTimer = null
   }
+  pollingActive.value = false
 }
 
 /** 轮询一步：拉最新 + 上报已读；失败静默（下一轮重试），不打断输入。 */
@@ -772,7 +791,9 @@ async function load(): Promise<void> {
     })()
     pager = dmMessagesPager(conversationId.value, { limit: 50 })
     const page = await pager.next()
-    messages.value = page?.items ?? []
+    // 服务端按"最新优先"返回（首页即最新一页，页内倒序）；这里归位为时间升序渲染，
+    // 与 loadEarlier / fetchLatestAndMerge 同一口径（此前直接赋值会以倒序渲染最新在前）。
+    messages.value = sortAscending(page?.items ?? [])
     hasEarlier.value = page?.hasMore ?? false
     state.value = messages.value.length === 0 ? 'empty' : 'success'
     void markPeerMessagesRead()
@@ -946,6 +967,7 @@ defineExpose({
   toggleRestrictPeer,
   submitReport,
   channelState,
+  pollingActive,
   pendingAcks,
 })
 

@@ -5,6 +5,7 @@ import { initFontScale, initTheme } from './v2/shared/theme'
 import { recordCrash } from './v2/shared/crash-buffer'
 import { subscribeShellChanges } from './v2/shared/shell-events'
 import { installH5PullRefresh } from './v2/shared/pull-refresh-gesture'
+import { initOfflineBanner } from './v2/shared/offline-banner'
 // 从 config/ 引入而不是 src/：同一份常量要同时喂给 Taro 的 customRoutes 与本文件的
 // chromeless 判定；Taro 的 config 加载器走 CJS，常量只能落在 config/ 下（见 config/index.ts 注释）。
 import { H5_EDITOR_PREVIEW_ALIAS, H5_LOWCODE_ALIASES } from '../config/h5-routes'
@@ -34,6 +35,9 @@ Taro.onPageNotFound?.(() => {
   })
 })
 
+// 全局断网提示：开屏取一次网络快照，之后随 onNetworkStatusChange 顶部顶出/收回提示条。
+initOfflineBanner()
+
 // 根组件必须是「纯 options 对象」：Taro vue3 运行时靠覆盖根组件的 render 来渲染页面列表，
 // SFC/script-setup 形态的编译产物会让该覆盖失效 → H5 端所有页面挂载失败（「没有找到页面实例」）。
 // 官方模板即此形态（不 import 任何 App SFC）；全局样式经上方 import './app.scss' 全局生效。
@@ -43,8 +47,17 @@ const app = createApp({
   },
 })
 
+// 组件级崩溃的用户可见出口：H5 端由下方 H5 chrome 分支注入全屏友好遮罩
+// （崩溃渲染后页面往往已是白屏，只 recordCrash 用户无感知）；
+// weapp 无 DOM 注入通道，退化为 toast 提示。handler 不抛错，避免二次崩溃循环。
+let showCrashOverlay: (() => void) | null = null
+
 app.config.errorHandler = (error: unknown) => {
   recordCrash('vue.errorHandler', error)
+  try {
+    if (showCrashOverlay) showCrashOverlay()
+    else void Taro.showToast?.({ title: '页面出了点问题，请返回重试', icon: 'none' })
+  } catch { /* 崩溃出口自身不得再抛 */ }
 }
 
 // H5 专属页面 chrome：Taro 4 的 H5 端不挂载小程序式导航栏（微信里它是原生壳提供的），
@@ -339,6 +352,39 @@ if (process.env.TARO_ENV === 'h5') {
   // 由外壳统一装一套手势去调当前页的 onPullDownRefresh（见 shared/pull-refresh-gesture.ts）。
   if (document.body) installH5PullRefresh()
   else document.addEventListener('DOMContentLoaded', () => installH5PullRefresh())
+
+  // 组件级崩溃友好遮罩：由 app.config.errorHandler 命中时调用。
+  // 定位/配色与外壳双通道同口径（显式 data-theme 优先，否则跟系统）；重复崩溃只挂一层。
+  showCrashOverlay = () => {
+    if (typeof document === 'undefined' || document.getElementById('h5-crash-overlay')) return
+    const dark = document.documentElement.dataset.theme === 'dark'
+      || (!document.documentElement.dataset.theme
+        && typeof window !== 'undefined'
+        && window.matchMedia('(prefers-color-scheme: dark)').matches)
+    const bg = dark ? '#1c1c1e' : '#f5f5f7'
+    const fg = dark ? '#f5f5f7' : '#101010'
+    const sub = dark ? '#999' : '#666'
+    const box = document.createElement('div')
+    box.id = 'h5-crash-overlay'
+    box.style.cssText = [
+      'position:fixed;inset:0;z-index:99999;display:flex;flex-direction:column;',
+      'align-items:center;justify-content:center;gap:14px;padding:32px;box-sizing:border-box;',
+      `background:${bg};color:${fg};font-family:-apple-system,BlinkMacSystemFont,sans-serif;text-align:center;`,
+    ].join('')
+    const title = document.createElement('div')
+    title.style.cssText = 'font-size:17px;font-weight:600;'
+    title.textContent = '页面出了点小问题'
+    const copy = document.createElement('div')
+    copy.style.cssText = `font-size:13px;color:${sub};`
+    copy.textContent = '错误已自动记录，点下方按钮刷新重试'
+    const btn = document.createElement('button')
+    btn.style.cssText = `margin-top:8px;padding:10px 36px;border-radius:999px;border:0;`
+      + `background:${dark ? '#3a3a3c' : '#101010'};color:${dark ? '#f5f5f7' : '#fff'};font-size:15px;`
+    btn.textContent = '刷新重试'
+    btn.addEventListener('click', () => { if (typeof location !== 'undefined') location.reload() })
+    box.append(title, copy, btn)
+    document.body.append(box)
+  }
 }
 
 export default app

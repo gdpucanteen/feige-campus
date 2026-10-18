@@ -65,7 +65,7 @@
         >{{ opt.label }}</text>
       </view>
       <text class="v2-epub__hint">
-        发单时间 {{ formatDateTime(new Date().toISOString()) }}；要求 {{ requiredDeliveryText }} 前送达（超时可被骑手拒接/申诉）
+        发单时间 {{ issuedAtText }}；要求 {{ requiredDeliveryText }} 前送达（超时可被骑手拒接/申诉）
       </text>
 
       <view class="v2-epub__section-head"><text class="v2-epub__label">预估距离</text></view>
@@ -264,13 +264,24 @@ watch([pickUpPoint, deliverToPoint, itemType, itemDescription, itemValueYuanText
   Taro.setStorageSync?.(DRAFT_STORAGE_KEY, JSON.stringify(draftFields()))
 })
 
-onMounted(restoreDraft)
+// 发单时刻在进入页面时冻结：展示的"发单时间/要求送达时间"与提交的 serviceWindowStart/End
+// 都以这个冻结值为基准——用户停留越久，展示的截止时间不会提前漂移，提交也不会按当下重算。
+const issuedAtMs = ref(0)
+
+onMounted(() => {
+  issuedAtMs.value = Date.now()
+  restoreDraft()
+})
 
 // ---------- 时间与金额的展示口径 ----------
 
 function windowEndAt(hours: number): Date {
-  return new Date(Date.now() + hours * 3_600_000)
+  const base = issuedAtMs.value > 0 ? issuedAtMs.value : Date.now()
+  return new Date(base + hours * 3_600_000)
 }
+
+const issuedAtText = computed(() =>
+  issuedAtMs.value > 0 ? formatDateTime(new Date(issuedAtMs.value).toISOString()) : '')
 
 const requiredDeliveryText = computed(() => formatDateTime(windowEndAt(windowHours.value).toISOString()))
 
@@ -317,7 +328,8 @@ async function submit(): Promise<void> {
   }
   submitting.value = true
   submitError.value = ''
-  const start = new Date()
+  // 与展示同基准：serviceWindowStart 也用冻结的发单时刻，不用提交当下重算
+  const start = new Date(issuedAtMs.value > 0 ? issuedAtMs.value : Date.now())
   const end = windowEndAt(windowHours.value)
   try {
     const order: ErrandOrder = await createErrandOrder({

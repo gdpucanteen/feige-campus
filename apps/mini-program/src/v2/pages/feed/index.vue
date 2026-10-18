@@ -23,6 +23,11 @@
 
     <!-- ── ② 业务芯（硬编码，不动）：tab 切换 + 话题行 + 帖子信息流（含骨架/空态/错态/翻页）── -->
     <view class="v2-feed__core">
+    <!-- 管理模式黄条（仅管理员本人开启后可见）：提醒当前长按帖子出管理菜单 -->
+    <view v-if="adminModeEnabled" class="v2-feed__admin-banner">
+      <view class="feige-i feige-i-shield-indigo v2-feed__admin-banner-icon" />
+      <text>管理模式已开启</text>
+    </view>
     <view class="v2-feed__tabs">
       <view v-for="tab in TABS" :key="tab.key" class="v2-feed__tab" :class="{ 'v2-feed__tab--active': activeTab === tab.key }" @tap="switchTab(tab.key)">
         <text>{{ tab.label }}</text>
@@ -54,9 +59,16 @@
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
     <view v-else-if="state === 'empty'" class="feige-phase">
       <view class="feige-empty__icon"><view class="feige-i feige-i-comment-gray v2-feed__empty-glyph" /></view>
-      <text class="feige-empty__title">这里还很安静</text>
-      <text class="feige-empty__copy">发布第一条动态，和同校同学打个招呼。</text>
-      <button class="feige-button v2-feed__retry" @tap="openPublish">去发布</button>
+      <template v-if="activeTab === 'FOLLOWING'">
+        <text class="feige-empty__title">还没有关注动态</text>
+        <text class="feige-empty__copy">去发现感兴趣的同学，关注后他们的动态会出现在这里。</text>
+        <button class="feige-button v2-feed__retry" @tap="switchTab('RECOMMEND')">去发现</button>
+      </template>
+      <template v-else>
+        <text class="feige-empty__title">这里还很安静</text>
+        <text class="feige-empty__copy">发布第一条动态，和同校同学打个招呼。</text>
+        <button class="feige-button v2-feed__retry" @tap="openPublish">去发布</button>
+      </template>
     </view>
     <view v-else class="v2-feed__list">
       <!-- 局部 loading（F1-f）：切 Tab 拉取期间保留旧列表 + 顶部细刷新条，不闪全屏空白 -->
@@ -116,12 +128,13 @@
             <text class="v2-feed__party-where">📍 {{ item.party.location }}</text>
           </view>
           <!-- 媒体（2026-10-09 实测 threads.com）：单图全宽按比例；多图为横向轮播（首图 88% 近全宽、
-               下一张从右侧露边、首图带 1/N 计数胶囊）。媒体区双击点赞：单击 280ms 后跳详情，双击表态 + 心形爆裂 -->
-          <view v-if="coverUrlsOf(item).length === 1" class="v2-feed__post-cover-wrap">
+               下一张从右侧露边、首图带 1/N 计数胶囊）。媒体区双击点赞：单击 280ms 后跳详情，双击表态 + 心形爆裂。
+               访问策略受限（accessGranted=false）：正文已替换为认证引导，媒体一并不渲染——否则图照发等于内容照看。 -->
+          <view v-if="item.accessGranted !== false && coverUrlsOf(item).length === 1" class="v2-feed__post-cover-wrap">
             <image class="v2-feed__post-cover" :src="coverUrlsOf(item)[0]" mode="widthFix" lazy-load @tap.stop="onMediaTap(item)" @error="onMediaError(item, 0)" />
             <view v-if="burstIds.has(item.id)" class="v2-feed__burst"><view class="feige-i feige-i-heart-red v2-feed__burst-heart" /></view>
           </view>
-          <view v-else-if="coverUrlsOf(item).length > 1" class="v2-feed__carousel">
+          <view v-else-if="item.accessGranted !== false && coverUrlsOf(item).length > 1" class="v2-feed__carousel">
             <scroll-view class="v2-feed__carousel-scroll" scroll-x :show-scrollbar="false">
               <view
                 v-for="(url, i) in coverUrlsOf(item)"
@@ -212,19 +225,24 @@
         </view>
       </view>
     </view>
-    <!-- 发布选择（组局 v1）："+" 弹二选一动作面板——「发帖」「发布组局」，都进发布页（组局带 kind 预选） -->
-    <FeigeActionSheet
-      :visible="publishSheetVisible"
-      :actions="publishActions"
-      @select="onPublishPick"
-      @close="publishSheetVisible = false"
-    />
+    <!-- 发布入口：直接进发布页。
+         （原「发帖 / 发布组局」二选一动作面板已撤：发布页尚不支持组局表单，带 kind=PARTY 跳转是死链，
+          组局发布恢复前不再暴露该入口，避免用户点进一个永远发不出组局的页面。） -->
 
     <feige-action-sheet
       :visible="menuVisible"
       :actions="menuActions"
       @select="onMenuPick"
       @close="menuVisible = false"
+    />
+
+    <!-- 管理模式·禁言时长子菜单：主菜单选「禁言用户」后弹出（FeigeActionSheet 只支持扁平动作，
+         子菜单用第二份 sheet 承接，选中时长后才真正调 adminMuteUser） -->
+    <FeigeActionSheet
+      :visible="muteSheetVisible"
+      :actions="muteSheetActions"
+      @select="onMuteDurationPick"
+      @close="muteSheetVisible = false"
     />
 
     <!-- 收藏选夹面板（P3-5）：收藏前显式选目标夹/新建，不再静默落进第一个夹 -->
@@ -283,7 +301,7 @@
 
     <!-- 分享海报（H5）：帖子卡 + 二维码（码内容=本帖详情 H5 链接），扫码直达帖子与评论；
          weapp 不经此弹层——分享钮 open-type=share 直走原生转发卡片 -->
-    <FeigeBottomSheet :visible="shareSheetOpen" title="分享这条帖子" @close="shareSheetOpen = false">
+    <FeigeBottomSheet :visible="shareSheetOpen" title="分享这条帖子" @close="closeShareSheet">
       <view v-if="shareSheetItem" class="v2-feed__share-wrap">
         <!-- 用户拍板的三选项结构：微信好友 / 朋友圈 / 保存海报。
              weapp：微信好友=面板内 open-type=share 原生转发按钮（转发卡片携带本帖路径）；
@@ -302,7 +320,7 @@
           <view class="feige-i feige-i-trend-green feige-sheet__icon" />
           <text class="feige-sheet__label">朋友圈<text class="v2-feed__share-sub"> · {{ isWeapp ? '点右上角「···」→ 分享到朋友圈' : '保存海报后发布' }}</text></text>
         </view>
-        <view class="feige-sheet__item" @tap="savePosterImage">
+        <view class="feige-sheet__item" @tap="_savePoster">
           <view class="feige-i feige-i-image-gray feige-sheet__icon" />
           <text class="feige-sheet__label">保存海报</text>
         </view>
@@ -332,9 +350,9 @@ import { mapWithConcurrency, uniqueInOrder } from '../../shared/concurrency'
  */
 import { computed, onMounted, ref, shallowRef } from 'vue'
 import Taro, { useDidShow, usePageScroll, usePullDownRefresh, useReachBottom, useShareAppMessage } from '@tarojs/taro'
-import QRCode from 'qrcode'
+// qrcode（~35KB min）仅在分享海报时按需动态 import，不进 feed 主包 chunk。
 import { addFavoriteItem, deleteContent, feedPager, getMediaDownloadUrl, getMediaDownloadUrls, listNotifications, react, removeReaction, repostContent, reportContent, type Content } from '../../services/api/content'
-import type { CursorPager } from '../../services/api/client'
+import { V2ApiError, type CursorPager } from '../../services/api/client'
 import { me } from '../../services/api/identity'
 import { errorTextOf, formatCount, relativeTimeCn as relativeTimeOf, STUDENT_VERIFY_GUIDE_TEXT, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import { contentDetailPath, contentStateLabel, isPublicContentState } from '../shared/content-status'
@@ -350,6 +368,18 @@ import ReactionPanel from '../shared/ReactionPanel.vue'
 import { REACTIONS, reactionKey, type ReactionKind } from '../shared/reactions'
 import { loadReactionKindSettings, type ReactionKindSettings, DEFAULT_PUBLIC_KINDS } from '../shared/reaction-kinds'
 import { hideContentId, loadHiddenContentIds } from '../shared/hidden-contents'
+import { adminModeEnabled, isAdminRole, resetAdminMode } from '../shared/admin-mode'
+import { alertAccountRestrictionOnEnter } from '../shared/account-restriction'
+import {
+  adminBanUser,
+  adminDeleteContent,
+  adminFeatureContent,
+  adminHideContent,
+  adminMuteUser,
+  adminPinContent,
+  MUTE_DURATION_LABELS,
+  type MuteDuration,
+} from '../../services/api/admin'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
@@ -413,7 +443,7 @@ const menuVisible = ref(false)
 const menuTarget = ref<Content | null>(null)
 const menuActions = computed<SheetAction[]>(() => {
   const own = menuTarget.value && isOwnPost(menuTarget.value)
-  return [
+  const base: SheetAction[] = [
     { key: 'copy', label: '复制链接', icon: 'feige-i-share-gray' },
     { key: 'favorite', label: '收藏', icon: 'feige-i-star-gray' },
     { key: 'hide', label: '没兴趣', icon: 'feige-i-warn-gray' },
@@ -421,7 +451,57 @@ const menuActions = computed<SheetAction[]>(() => {
     { key: 'why', label: '为什么看到这条', icon: 'feige-i-search-gray' },
     ...(own ? [{ key: 'delete', label: '删除', icon: 'feige-i-trash-red', danger: true }] : [{ key: 'report', label: '举报', icon: 'feige-i-flag-red', danger: true }]),
   ]
+  // 管理模式（仅管理员本人开启）：尾部追加管理动作区。匿名/脱敏作者的 authorId 是别名，
+  // 不承载真实用户——禁言/拉黑/查看主页对它无意义，整组不渲染。
+  const target = menuTarget.value
+  if (adminModeEnabled.value && target) {
+    const authorKnown = canOpenAuthor(target)
+    base.push(
+      { key: 'admin-hide', label: '隐藏帖子', icon: 'feige-i-lock-gray' },
+      { key: 'admin-delete', label: '删除帖子', icon: 'feige-i-trash-red', danger: true },
+      { key: 'admin-pin', label: '置顶帖子', icon: 'feige-i-trend-green' },
+      { key: 'admin-feature', label: '加精帖子', icon: 'feige-i-star-gold' },
+    )
+    if (authorKnown) {
+      base.push(
+        { key: 'admin-mute', label: '禁言用户', icon: 'feige-i-clock-orange' },
+        { key: 'admin-ban', label: '拉黑用户', icon: 'feige-i-warn-red', danger: true },
+        { key: 'admin-view-user', label: '查看用户主页', icon: 'feige-i-user-gray' },
+      )
+    }
+  }
+  return base
 })
+
+// ---------- 管理模式：禁言时长子菜单 ----------
+const muteSheetVisible = ref(false)
+const muteSheetTarget = ref<Content | null>(null)
+const muteSheetActions: SheetAction[] = (Object.keys(MUTE_DURATION_LABELS) as MuteDuration[]).map((duration) => ({
+  key: `mute-${duration}`,
+  label: MUTE_DURATION_LABELS[duration],
+  icon: 'feige-i-clock-orange',
+}))
+
+/** 管理动作统一出口：成功 toast、失败把服务端原因（或 TODO 未接入原因）原样上屏。 */
+async function runAdminAction(action: Promise<unknown>, successText: string): Promise<void> {
+  try {
+    await action
+    Taro.showToast({ title: successText, icon: 'none' })
+  } catch (cause) {
+    Taro.showToast({ title: errorTextOf(cause, '操作失败'), icon: 'none' })
+  }
+}
+
+function onMuteDurationPick(key: string): void {
+  muteSheetVisible.value = false
+  const target = muteSheetTarget.value
+  const duration = key.replace('mute-', '') as MuteDuration
+  muteSheetTarget.value = null
+  if (!target || !MUTE_DURATION_LABELS[duration]) return
+  const authorId = target.author?.authorId
+  if (!authorId) return
+  void runAdminAction(adminMuteUser(authorId, duration), `已禁言 ${MUTE_DURATION_LABELS[duration]}`)
+}
 
 /**
  * 「为什么看到这条」的规则化解释（F1-h 第一期）：只陈述系统真正在做的事。
@@ -445,6 +525,13 @@ function whyReasonOf(item: Content): string {
 const whyVisible = ref(false)
 const whyText = ref('')
 
+/**
+ * 本人帖子判定。
+ * 已知限制（2026-10-15）：匿名帖的 author.authorId 是稳定别名、绝不携带真实用户 ID（契约
+ * AuthorSnapshotPublic），且契约未下发 ownedByViewer/isMine 之类的"本人内容"布尔标记——
+ * 因此本人匿名发帖在信息流里无法被识别，长按菜单只能给"举报"、不给"删除"。
+ * 待契约在 Content/作者快照里补"归属于当前查看者"标记后，这里再放行匿名本人帖的删除入口。
+ */
 function isOwnPost(item: Content): boolean {
   return Boolean(selfUserId.value) && !item.author?.anonymous && item.author?.authorId === selfUserId.value
 }
@@ -465,6 +552,11 @@ const shareSheetItem = ref<Content | null>(null)
 const sharePosterDataUrl = ref('')
 const isWeapp = process.env.TARO_ENV === 'weapp'
 
+function closeShareSheet(): void {
+  shareSheetOpen.value = false
+  pendingShareItem.value = null
+}
+
 function onShareTap(item: Content): void {
   shareSheetItem.value = item
   shareSheetOpen.value = true
@@ -480,9 +572,11 @@ function onShareTap(item: Content): void {
   // 二维码生成失败海报仍出（码区留空、不伪装成功），失败信息只进控制台。
   // link 为 null（H5 端不会发生）时按空串处理，走进既有的失败降级分支。
   const link = buildShareLink(contentDetailPath(item.id)) ?? ''
-  QRCode.toDataURL(link, { margin: 2, width: 360, color: { dark: '#141414', light: '#ffffff' } })
-    .then((qrUrl) => drawSharePoster(item, qrUrl))
-    .catch(() => drawSharePoster(item, ''))
+  import('qrcode').then(({ default: QRCode }) =>
+    QRCode.toDataURL(link, { margin: 2, width: 360, color: { dark: '#141414', light: '#ffffff' } })
+      .then((qrUrl) => drawSharePoster(item, qrUrl))
+      .catch(() => drawSharePoster(item, '')),
+  ).catch(() => drawSharePoster(item, ''))
 }
 
 function onMomentsTap(): void {
@@ -597,7 +691,7 @@ function drawWeappPoster(item: Content): void {
   Taro.createSelectorQuery()
     .select('#sharePosterCanvas')
     .fields({ node: true, size: true })
-    .exec((res) => {
+    .exec(async (res) => {
       const canvas = (res?.[0] as { node?: { width: number; height: number; getContext: (t: '2d') => PosterCtx } } | undefined)?.node
       if (!canvas) return
       const W = 600
@@ -610,8 +704,16 @@ function drawWeappPoster(item: Content): void {
       // weapp 未注入 TARO_APP_H5_ORIGIN 时 link 为 null：按空串处理，drawQr 的
       // try/catch 会落入"二维码生成失败，可复制链接分享"的降级文案（X-16）。
       const link = buildShareLink(contentDetailPath(item.id)) ?? ''
+      // qrcode 按需动态加载（~35KB），不进 feed 主包 chunk；加载失败走降级文案。
+      // 取命名空间而非 .default：@types/qrcode 按命名导出建模（exports.create/toCanvas/toDataURL），
+      // webpack 对 browser.js 的 exports.X 赋值同样认这些命名导出，运行时两种写法等价。
+      let QRCode: typeof import('qrcode') | undefined
+      try {
+        QRCode = await import('qrcode')
+      } catch { /* 降级到 drawQr 的 catch 分支 */ }
       const drawQr = (): void => {
         try {
+          if (!QRCode) throw new Error('qrcode unavailable')
           const qr = QRCode.create(link)
           const size = qr.modules.size
           const qrSize = 216
@@ -682,7 +784,7 @@ async function copyShareLink(): Promise<void> {
   const outcome = await copyText(link)
   if (outcome.copied) {
     Taro.showToast({ title: '链接已复制', icon: 'none' })
-    shareSheetOpen.value = false
+    closeShareSheet()
   } else {
     Taro.showToast({ title: copyFailureHint(outcome.reason), icon: 'none' })
   }
@@ -745,6 +847,48 @@ async function onMenuPick(key: string): Promise<void> {
     }
     return
   }
+  // ---------- 管理模式动作（菜单仅在 adminModeEnabled 时渲染，此处仍按 key 守卫） ----------
+  if (key === 'admin-hide') {
+    await runAdminAction(adminHideContent(item.id), '已隐藏帖子')
+    return
+  }
+  if (key === 'admin-delete') {
+    const confirmed = await Taro.showModal({ title: '管理员删除', content: '删除后不可恢复，确定删除这条内容吗？' })
+    if (!confirmed.confirm) return
+    try {
+      await adminDeleteContent(item.id)
+      void Taro.vibrateLong?.()
+      items.value = items.value.filter((entry) => entry.id !== item.id)
+      Taro.showToast({ title: '已删除', icon: 'none' })
+    } catch (cause) {
+      Taro.showToast({ title: errorTextOf(cause, '删除失败'), icon: 'none' })
+    }
+    return
+  }
+  if (key === 'admin-pin') {
+    await runAdminAction(adminPinContent(item.id, true), '已置顶')
+    return
+  }
+  if (key === 'admin-feature') {
+    await runAdminAction(adminFeatureContent(item.id, true), '已加精')
+    return
+  }
+  if (key === 'admin-mute') {
+    muteSheetTarget.value = item
+    muteSheetVisible.value = true
+    return
+  }
+  if (key === 'admin-ban') {
+    const authorId = item.author?.authorId
+    if (!authorId) return
+    const confirmed = await Taro.showModal({ title: '拉黑用户', content: `确定拉黑 @${item.author?.handle || '该用户'} 吗？拉黑后对方将被限制使用。` })
+    if (!confirmed.confirm) return
+    await runAdminAction(adminBanUser(authorId, true), '已拉黑用户')
+    return
+  }
+  if (key === 'admin-view-user') {
+    openAuthor(item)
+  }
 }
 
 // ---------- 收藏选夹（P3-5）：菜单「收藏」先弹面板，选定目标夹后才写入 ----------
@@ -757,6 +901,7 @@ async function onFavoriteFolderSelected(folderId: string, folderName: string): P
   if (!targetId) return
   try {
     await addFavoriteItem(folderId, { targetType: 'CONTENT', targetId })
+    void Taro.vibrateShort?.() // 收藏成功：轻震动反馈（测试/不支持环境静默跳过）
     Taro.showToast({ title: `已收藏到「${folderName}」`, icon: 'none' })
   } catch (cause) {
     Taro.showToast({ title: errorTextOf(cause, '收藏失败'), icon: 'none' })
@@ -888,12 +1033,24 @@ function coverUrlsOf(item: Content): string[] {
 /** 首图取链的在飞上限：批量端点本身一次请求，这里保留下限是给**批量失败后退化**到逐条时的护栏
  *  （单屏最坏 10 卡片 × 9 图 = 90 个带鉴权请求，一次性扇出会在弱网上互相争抢）。 */
 const COVER_RESOLVE_CONCURRENCY = 6
+/** coverUrls 内存上限：LRU 淘汰最旧条目，避免长会话无限增长。 */
+const COVER_CACHE_LIMIT = 200
+
+/** 超过上限时按插入顺序淘汰最旧条目（JS 对象 string key 保序）。 */
+function evictOldestCoverUrls(cache: Record<string, string>): Record<string, string> {
+  const keys = Object.keys(cache)
+  if (keys.length <= COVER_CACHE_LIMIT) return cache
+  const excess = keys.length - COVER_CACHE_LIMIT
+  const next = { ...cache }
+  for (let i = 0; i < excess; i += 1) delete next[keys[i]]
+  return next
+}
 
 async function resolveCovers(list: Content[]): Promise<void> {
   const generation = ++coverGeneration
   // 先跨卡片去重：同一媒体挂在多条内容上时只取一次链。
   const missing = uniqueInOrder(
-    list.flatMap((item) => (item.mediaIds ?? []).filter((mediaId) => !coverUrls.value[mediaId])),
+    list.flatMap((item) => (item.accessGranted === false ? [] : item.mediaIds ?? []).filter((mediaId) => !coverUrls.value[mediaId])),
   )
   if (missing.length === 0) return
   // P2-7：一次批量请求换全部链接，取代"逐个 getMediaDownloadUrl"的取链风暴。
@@ -908,13 +1065,13 @@ async function resolveCovers(list: Content[]): Promise<void> {
     for (const rejected of batch.rejected ?? []) {
       failedMedia.value = { ...failedMedia.value, [rejected.mediaId]: true }
     }
-    coverUrls.value = next
+    coverUrls.value = evictOldestCoverUrls(next)
   } catch {
     // 批量端点失败（老后端不认识该路由等）→ 退化到逐条取链，保持既有体验不回归。
     await mapWithConcurrency(missing, COVER_RESOLVE_CONCURRENCY, async (mediaId) => {
       try {
         const download = await getMediaDownloadUrl(mediaId)
-        if (generation === coverGeneration) coverUrls.value = { ...coverUrls.value, [mediaId]: download.url }
+        if (generation === coverGeneration) coverUrls.value = evictOldestCoverUrls({ ...coverUrls.value, [mediaId]: download.url })
       } catch {
         // 单项失败就是"该格少一张图"，不打断其余项，也不改页面态。
       }
@@ -922,6 +1079,13 @@ async function resolveCovers(list: Content[]): Promise<void> {
     })
   }
 }
+/** 表态重复（409 REACTION_DUPLICATE）：说明服务端已有表态，前端乐观态与服务端不一致。
+ *  静默吞掉——以服务端计数为准，不弹错误 toast，避免跨会话重进时误报"点赞失败"。 */
+function isReactionDuplicate(cause: unknown): boolean {
+  return cause instanceof V2ApiError
+    && (cause.httpStatus === 409 || cause.code === 'REACTION_DUPLICATE')
+}
+
 async function toggleLike(item: Content): Promise<void> {
   // B7-2：tap = 主档（论坛设置 reaction.primaryKind，默认 LIKE）
   const kind = primaryKind.value
@@ -953,7 +1117,9 @@ async function toggleLike(item: Content): Promise<void> {
       __liked: wasLiked,
       stats: { ...(cur.stats ?? {}), reactionCount: previousCount },
     }))
-    Taro.showToast({ title: errorTextOf(cause, kind === 'LIKE' ? '点赞失败' : '表态失败'), icon: 'none' })
+    if (!isReactionDuplicate(cause)) {
+      Taro.showToast({ title: errorTextOf(cause, kind === 'LIKE' ? '点赞失败' : '表态失败'), icon: 'none' })
+    }
   } finally {
     likeSubmittingIds.delete(id)
   }
@@ -1072,28 +1238,19 @@ async function pickReaction(kind: ReactionKind): Promise<void> {
       ...(isPrimary ? { __liked: wasActive } : {}),
       stats: { ...(cur.stats ?? {}), reactionCount: previousCount },
     }))
-    Taro.showToast({ title: errorTextOf(cause, '表态失败'), icon: 'none' })
+    if (!isReactionDuplicate(cause)) {
+      Taro.showToast({ title: errorTextOf(cause, '表态失败'), icon: 'none' })
+    }
   } finally {
     likeSubmittingIds.delete(item.id)
   }
 }
 function openSearch(): void { Taro.navigateTo({ url: '/v2/pages-trade/search/index' }) }
 function goNotifications(): void { Taro.navigateTo({ url: '/v2/pages-trade/notifications/index' }) }
-// 发布入口（组局 v1）："+" 不再直开发帖——先弹二选一面板，「发布组局」带 kind=PARTY 预选进发布页
-const publishSheetVisible = ref(false)
-const publishActions: SheetAction[] = [
-  { key: 'post', label: '发帖' },
-  { key: 'party', label: '发布组局' },
-]
-function openPublish(): void { publishSheetVisible.value = true }
-function onPublishPick(key: string): void {
-  publishSheetVisible.value = false
-  if (key === 'party') {
-    Taro.navigateTo({ url: '/v2/pages/publish/index?kind=PARTY' })
-    return
-  }
-  Taro.navigateTo({ url: '/v2/pages/publish/index' })
-}
+// 发布入口：直接进发布页。
+// 组局发布（kind=PARTY）发布页尚未支持——之前的「发布组局」动作项跳过来 form.kind 恒为 POST，
+// 是死链，已撤下；待发布页补齐组局表单字段后再恢复二选一面板。
+function openPublish(): void { Taro.navigateTo({ url: '/v2/pages/publish/index' }) }
 function openErrand(): void { Taro.navigateTo({ url: '/v2/pages-trade/errand-order/index' }) }
 function openSecondhand(): void { Taro.navigateTo({ url: '/v2/pages-trade/secondhand-order/index' }) }
 // 切校入口已随 F1 顶部减法移至「我的 → 切换学校」（身份动作不属于信息流顶部）
@@ -1280,7 +1437,7 @@ usePullDownRefresh(() => {
   })
 })
 
-defineExpose({ state, errorText, errorKind, activeTab, items, hiddenIds, loadingMore, moreError, exhausted, refreshing, tabSnapshots, whyVisible, whyText, whyReasonOf, reactionIds, reactionTarget, coverUrls, selfUserId, favoriteSheetOpen, pendingFavoriteId, onFavoriteFolderSelected, openCardMenu, load, loadMore, switchTab, bodyOf, coverUrlOf, likedOf, repostedOf, repostCountOf, canOpenAuthor, openAuthor, openDetail, toggleLike, openRepostSheet, confirmRepost, openReactionPanel, closeReactionPanel, pickReaction, panelKinds, primaryKind, partyWhenOf, partyFullOf, publishSheetVisible, publishActions, onPublishPick })
+defineExpose({ state, errorText, errorKind, activeTab, items, hiddenIds, loadingMore, moreError, exhausted, refreshing, tabSnapshots, whyVisible, whyText, whyReasonOf, reactionIds, reactionTarget, coverUrls, selfUserId, favoriteSheetOpen, pendingFavoriteId, onFavoriteFolderSelected, openCardMenu, load, loadMore, switchTab, bodyOf, coverUrlOf, likedOf, repostedOf, repostCountOf, canOpenAuthor, openAuthor, openDetail, toggleLike, openRepostSheet, confirmRepost, openReactionPanel, closeReactionPanel, pickReaction, panelKinds, primaryKind, partyWhenOf, partyFullOf, openPublish })
 
 onMounted(() => {
   void load()
@@ -1288,11 +1445,16 @@ onMounted(() => {
   void loadReactionKindSettings().then((settings) => { kindSettings.value = settings })
   void (async () => {
     try {
-      selfUserId.value = (await me()).userId
+      const user = await me()
+      selfUserId.value = user.userId
+      // 角色不再是管理员时本地管理模式强制复位（与 profile 同口径）
+      if (!isAdminRole(user.role)) resetAdminMode()
     } catch {
       selfUserId.value = ''
     }
   })()
+  // 被拉黑用户进任意页面都弹窗（每会话一次，模块内去重）
+  alertAccountRestrictionOnEnter()
 })
 </script>
 
@@ -1328,6 +1490,14 @@ onMounted(() => {
   font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700;
   text { color: var(--feige-bg); }
 }
+/* 管理模式黄条：信息流顶部流内提示（与个人中心同色口径） */
+.v2-feed__admin-banner {
+  display: flex; align-items: center; justify-content: center; gap: 12rpx;
+  margin: 8rpx 28rpx 0; padding: 12rpx 0; border-radius: 14rpx;
+  background: #fef3c7; color: #92400e;
+  font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 700;
+}
+.v2-feed__admin-banner-icon { width: 30rpx; height: 30rpx; }
 /* ── 极简文字 tab ── */
 .v2-feed__tabs { display: flex; gap: 36rpx; padding: 8rpx 32rpx 0; }
 /* Threads 式选中指示：主文字色下划线贴字宽（2026-10-07 实测 threads.com 顶部双 tab） */
@@ -1381,6 +1551,16 @@ onMounted(() => {
   padding: 24rpx 28rpx;
 }
 .v2-feed__post + .v2-feed__post { border-top: 1rpx solid var(--feige-border); }
+/* 列表项淡入：新挂载帖子自下 8rpx 淡入 240ms（翻页/切 Tab 换列表时逐项入场）。
+   骨架项自带 pulse 呼吸，用 :not(--skeleton) 排除避免叠加；
+   点赞乐观更新只替换卡片对象引用、DOM key 复用，不会重播本动画 */
+.v2-feed__post:not(.v2-feed__post--skeleton) {
+  animation: v2-feed-post-enter 0.24s ease-out;
+}
+@keyframes v2-feed-post-enter {
+  from { opacity: 0; transform: translateY(8rpx); }
+  to { opacity: 1; transform: translateY(0); }
+}
 .v2-feed__post--first { padding-top: 20rpx; }
 .v2-feed__post-avatar-col { padding-top: 2rpx; }
 .v2-feed__post-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10rpx; }

@@ -15,6 +15,10 @@ const { taro, identity, mediaApi, campusApi } = vi.hoisted(() => ({
     removeStorageSync: vi.fn(),
     showToast: vi.fn(),
     navigateTo: vi.fn(),
+    // M17：登录成功后回来源页（栈深 >1 走 navigateBack，否则 switchTab 回首页）
+    getCurrentPages: vi.fn(() => [{}, {}]),
+    navigateBack: vi.fn(() => Promise.resolve()),
+    switchTab: vi.fn(() => Promise.resolve()),
     chooseMedia: vi.fn(),
     getLocation: vi.fn(),
   },

@@ -33,7 +33,7 @@ describe('clipboard（P3-3 非安全上下文降级）', () => {
 
   it('非 H5（无 window）→ 视为可复制', () => {
     const win = window
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+     
     vi.stubGlobal('window', undefined as any)
     try {
       expect(canAutoCopy()).toBe(true)

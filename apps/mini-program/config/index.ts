@@ -58,7 +58,12 @@ export default defineConfig(async (merge) => {
     designWidth: 750,
     deviceRatio: { 640: 2.34 / 2, 750: 1, 828: 1.81 / 2 },
     sourceRoot: 'src',
-    sass: { resource: ['src/app.scss'] },
+    // 2026-10-17 包体积优化：app.scss（含 icons.scss 33KB base64 SVG + design-tokens）
+    // 原先通过 sass.resource 注入每个页面 SCSS 编译，导致 70 个图标 data-URI 在
+    // 35 个 WXSS 文件中重复 2170 次，浪费约 855KB。app.scss 已在 app.ts 中 import，
+    // 编译为 app.wxss 全局生效（微信小程序 app.wxss 全局可用，CSS 自定义属性
+    // 在 page 选择器上定义即可跨页生效），无需逐页注入。
+    sass: { resource: [] },
     // 输出目录按端分离（2026-10-05 结构性修复）：nginx 只读挂载 dist 服务 H5 站点，
     // 而 Taro 构建先清空输出目录——weapp 构建曾把线上 H5 打成整站 403（两流互踩实测，
     // 见 audit-evidence/v15）。h5 保持 dist（nginx/compose 挂载零改动），weapp 移至

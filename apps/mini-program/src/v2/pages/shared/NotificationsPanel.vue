@@ -126,6 +126,7 @@
  */
 import { computed, onMounted, ref } from 'vue'
 import Taro from '@tarojs/taro'
+import { mapWithConcurrency } from '../../shared/concurrency'
 import {
   getMediaDownloadUrl,
   listNotifications,
@@ -166,6 +167,10 @@ const markingIds = new Set<string>()
 const markingAll = ref(false)
 const serverUnreadCount = ref<number | null>(null)
 
+// M7：列表代际守卫。switchCategory / toggleUnreadOnly 触发 load() 时自增，
+// 使在途的 loadMore() 旧响应不得再 append 进新类目的列表（否则旧类目尾页会污染新类目）。
+let listGeneration = 0
+
 // ---------- 类目筛选 chips（对标 /activity 顶部横滚胶囊） ----------
 const activeCategory = ref('')
 
@@ -189,10 +194,8 @@ function categoryLabel(category: Notification['category']): string {
   return CATEGORY_LABELS[category] ?? category
 }
 
-/** Threads 活动页口径：平面时间倒序（不做类目分组——分组标题是此前的误读）。 */
-const sortedItems = computed(() =>
-  [...items.value].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)),
-)
+/** Threads 活动页口径：信任服务端下发的时间倒序，前端不再重排（避免分页拼接时顺序抖动）。 */
+const sortedItems = computed(() => items.value)
 
 /** 头像堆叠：actors 取服务端补的展示别名（最多 3 个入叠）；无操作者的系统通知显示铃铛。 */
 const STACK_AVATARS = 3
@@ -232,6 +235,7 @@ function listQuery(): { limit: number; unreadOnly?: boolean; category?: string }
 
 async function load(options?: { silent?: boolean }): Promise<void> {
   const silent = options?.silent === true
+  const generation = ++listGeneration
   if (!silent) {
     state.value = 'loading'
     errorText.value = ''
@@ -239,6 +243,7 @@ async function load(options?: { silent?: boolean }): Promise<void> {
   moreError.value = ''
   try {
     const page = await listNotifications(listQuery())
+    if (generation !== listGeneration) return
     items.value = page.items
     nextCursor.value = page.nextCursor
     hasMore.value = page.hasMore && page.nextCursor !== null
@@ -246,6 +251,7 @@ async function load(options?: { silent?: boolean }): Promise<void> {
     state.value = items.value.length > 0 ? 'success' : 'empty'
     void resolveThumbs(items.value)
   } catch (cause) {
+    if (generation !== listGeneration) return
     if (!silent) {
       const info = describePageError(cause, '通知加载失败')
       errorText.value = info.text
@@ -257,10 +263,12 @@ async function load(options?: { silent?: boolean }): Promise<void> {
 
 async function loadMore(): Promise<void> {
   if (!nextCursor.value || loadingMore.value || state.value !== 'success') return
+  const generation = listGeneration
   loadingMore.value = true
   moreError.value = ''
   try {
     const page = await listNotifications({ ...listQuery(), cursor: nextCursor.value })
+    if (generation !== listGeneration) return
     items.value = [...items.value, ...page.items]
     nextCursor.value = page.nextCursor
     hasMore.value = page.hasMore && page.nextCursor !== null
@@ -281,8 +289,8 @@ async function markRead(item: Notification): Promise<void> {
     const target = items.value.find((candidate) => candidate.id === item.id)
     if (target) target.read = updated.read ?? true
     if (serverUnreadCount.value !== null) serverUnreadCount.value = Math.max(0, serverUnreadCount.value - 1)
-  } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, '标记已读失败'), icon: 'none' })
+  } catch {
+    // 标记已读失败：静默保留未读态，不弹 toast（页面即将跳转，弹窗会在跳转后才出现，体验差）
   } finally {
     markingIds.delete(item.id)
   }
@@ -338,15 +346,16 @@ function thumbUrlOf(item: Notification): string {
 
 async function resolveThumbs(list: Notification[]): Promise<void> {
   const generation = ++thumbGeneration
-  await Promise.all(list.map(async (item) => {
-    if (!item.mediaId || thumbUrls.value[item.mediaId]) return
+  // 并发池限制为 4：通知列表 20 条一次性全扇出会争抢弱网带宽，压到有界后峰值可预期。
+  const targets = list.filter((item) => item.mediaId && !thumbUrls.value[item.mediaId])
+  await mapWithConcurrency(targets, 4, async (item) => {
     try {
-      const download = await getMediaDownloadUrl(item.mediaId)
+      const download = await getMediaDownloadUrl(item.mediaId!)
       if (generation === thumbGeneration) {
-        thumbUrls.value = { ...thumbUrls.value, [item.mediaId]: download.url }
+        thumbUrls.value = { ...thumbUrls.value, [item.mediaId!]: download.url }
       }
     } catch { /* 拉取失败：该行省略缩略图 */ }
-  }))
+  })
 }
 
 /** 关注类通知的行内按钮（Threads 口径）：单操作者且服务端给了 following 初始态。 */

@@ -146,6 +146,94 @@ describe('useLowcodePage', () => {
     expect(failing.dataErrors.value.length).toBeGreaterThan(0)
   })
 
+  it('CT-B2：身份来源取数失败 ⇒ 交易入口与主体展示位降级为不可用态（不再是能点的"立即购买"）', async () => {
+    // 真实缺陷：商品详情的 ds-product-summary 挂掉后，purchase-entry 仍按 schema props 渲染成
+    // 一个亮着的「立即购买」，旁边还放着模板占位（"商品标题（点击编辑）"）。用户点下去看似发起
+    // 购买，身份根本没取到——fail-open 的静默业务损失。
+    const dataGet = async (path: string) => {
+      // 只让身份来源挂掉；推荐列表照常返回，用来验证降级不扩大化
+      if (path.includes('/listings/')) throw new Error('network down')
+      return { items: [], nextCursor: null, hasMore: false }
+    }
+    const page = useLowcodePage('product-detail', buildDeps({
+      dataGet: (path) => dataGet(path),
+      runtime: { getRuntimePage: async (pageKey) => runtimeResponse(pageKey, 'product-detail-v1', 'rel_pd_1') },
+      routeContext: { listingId: 'listing-2026-abc' },
+    }))
+    await page.refresh()
+
+    expect(page.status.value).toBe('loaded')
+    expect(page.dataErrors.value.join('\n')).toContain('ds-product-summary')
+
+    const nodes = page.regions.value.flatMap((r) => r.nodes)
+    // 入口 + 身份来源的两个绑定目标：全部降级，既不留武装按钮也不放模板占位
+    for (const id of ['purchase-entry', 'product-info-node', 'product-gallery-node']) {
+      const found = nodes.find((n) => n.node.id === id)
+      expect(found, `${id} 应被降级`).toBeDefined()
+      expect(found!.node.componentType, `${id} 不再是原组件`).toBe('error-state')
+      expect(found!.node.events ?? [], `${id} 降级后必须失能`).toEqual([])
+    }
+    // 装饰位不受影响：推荐列表取数成功 ⇒ 仍在渲染 data-list
+    expect(nodes.find((n) => n.node.id === 'recommend-list')!.node.componentType).toBe('data-list')
+  })
+
+  it('CT-B2 边界：推荐位取数失败不连带关闭报名入口（身份来源成功 ⇒ 入口保持武装）', async () => {
+    // 反向钉住"不扩大化"：活动详情的「猜你喜欢」挂了，报名入口必须还在——
+    // 活动身份已取到，推荐位失败只是内容缺失，不该把交易入口一起关掉。
+    const dataGet = async (path: string) => {
+      if (path === '/api/v2/activities') throw new Error('recommend down')
+      return { items: [{ endsAt: '2026-10-01T18:00:00+08:00' }], nextCursor: null, hasMore: false }
+    }
+    const page = useLowcodePage('activity-detail', buildDeps({
+      dataGet: (path) => dataGet(path),
+      runtime: { getRuntimePage: async (pageKey) => runtimeResponse(pageKey, 'activity-detail-v1', 'rel_act_1') },
+      routeContext: { activityId: 'act-2026-freshman' },
+    }))
+    await page.refresh()
+
+    // 装饰来源失败要可见（不静默），但不触发降级
+    expect(page.dataErrors.value.join('\n')).toContain('ds-activity-list')
+    const nodes = page.regions.value.flatMap((r) => r.nodes)
+    const signup = nodes.find((n) => n.node.id === 'activity-signup')!
+    expect(signup.node.componentType).toBe('signup-entry')
+    expect((signup.node.events ?? [])[0]).toEqual({ event: 'tap', actionId: 'track-signup' })
+    const countdown = nodes.find((n) => n.node.id === 'activity-countdown')!
+    expect(countdown.node.componentType).toBe('activity-countdown')
+    expect((countdown.node.props as Record<string, unknown>).endsAt).toBe('2026-10-01T18:00:00+08:00')
+  })
+
+  it('CT-B2 边界：身份来源未在本页绑定 ⇒ 静态入口保持武装', async () => {
+    // 首页这类静态页上的报名入口不依赖任何详情数据源，降级名单为空 ⇒ 原样渲染
+    const schema = {
+      schemaVersion: '3.0',
+      pageKey: 'home',
+      target: ['h5', 'mini-program'],
+      pageMeta: { title: 'x', route: { h5: '/home', miniProgram: '/v2/pages/lowcode/index' } },
+      regions: [{
+        id: 'r1',
+        nodes: [{
+          id: 'entry', componentType: 'signup-entry', componentVersion: '1.0.0',
+          props: { label: '立即报名', signupActionKey: 'activity:signup:join' }, visibleWhen: null,
+        }],
+      }],
+      compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'] },
+      fallback: { mode: 'page-safe-fallback', message: 'x' },
+    }
+    const page = useLowcodePage('home', buildDeps({
+      runtime: {
+        getRuntimePage: async (pageKey) => ({
+          pageKey, releaseId: 'rel_static_1', revision: 1,
+          schema: JSON.stringify(schema), publishedAt: '2026-09-30T00:00:00Z',
+        }),
+      },
+    }))
+    await page.refresh()
+
+    const entry = page.regions.value[0].nodes[0]
+    expect(entry.node.componentType).toBe('signup-entry')
+    expect(page.dataErrors.value).toEqual([])
+  })
+
   it('详情上下文：routeContext.activityId 进入取数路径；缺失则数据错误可见', async () => {
     const dataGet = vi.fn(async (_path?: string, _query?: Record<string, string | number | undefined>) => ({ id: 'act-123', title: 'x', endsAt: '2026-10-01T18:00:00+08:00' }))
     const page = useLowcodePage('activity-detail', buildDeps({

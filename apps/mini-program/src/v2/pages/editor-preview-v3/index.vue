@@ -109,12 +109,20 @@ function readEmbeddedFlag(): boolean {
 
 const themeTokens = computed<LowcodeThemeTokens>(() => resolveThemeTokens(schema.value?.themeRef))
 const pageStyle = computed(() => ({
+  // 优先级：全局设计 token 显式覆盖 > 运营手填的页面背景 > 页面主题 themeRef > 编辑器明暗兜底。
+  // 页面主题排在编辑器明暗之前，是因为画布要回答"发布后长什么样"；运营在深色编辑器里
+  // 编辑一个浅色主题页面时，画布必须仍是浅色——否则所见非所得。
   '--preview-page-bg': typeof globalTokens.value.pageBackground === 'string'
     ? globalTokens.value.pageBackground
-    : theme.value === 'dark' ? '#09090b' : '#f5f6fa',
+    : schema.value?.pageMeta?.pageBackground
+      ?? themeTokens.value.background
+      ?? (theme.value === 'dark' ? '#09090b' : '#f5f6fa'),
   '--preview-font': typeof globalTokens.value.fontFamily === 'string'
     ? globalTokens.value.fontFamily
     : 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+  // 正文色与背景同源：暗色主题下未显式设色的节点若仍按编辑器明暗取色，会黑底黑字。
+  // 内联 color 优先于 CSS 的 [data-editor-theme='dark'] 规则，保证页面主题说了算。
+  color: themeTokens.value.text ?? (theme.value === 'dark' ? '#f5f5f7' : '#1d2433'),
 }))
 
 // 深色预览时同步页面根/body 的颜色方案与背景：否则组件外边缘（body、滚动过滚区）

@@ -34,12 +34,17 @@
     </view>
 
     <view v-else class="v2-detail__panel">
+      <!-- 管理模式黄条（仅管理员本人开启后可见）：提醒当前长按主帖/评论出管理菜单 -->
+      <view v-if="adminModeEnabled" class="v2-detail__admin-banner">
+        <view class="feige-i feige-i-shield-indigo v2-detail__admin-banner-icon" />
+        <text>管理模式已开启</text>
+      </view>
       <!-- ═══════════════════════════════════════════════════════════
            顶部壳（低代码可配区 / top shell slot）
            —— 主帖卡：作者行/标题/正文/话题/投票/串文/媒体/动作行/统计/本人操作
            —— 后续低代码化可整体替换为配置化卡片；本层业务逻辑保持不动
            ═══════════════════════════════════════════════════════════ -->
-      <view class="feige-card v2-detail__main">
+      <view class="feige-card v2-detail__main" @longpress="onPostLongPress">
         <!-- 主帖：Threads 式排版——作者行置顶（头像+粗昵称+灰时间+关注胶囊），正文白底黑字大号 -->
         <view class="v2-detail__author-row">
           <view class="v2-detail__author" @tap="openAuthorProfile">
@@ -280,6 +285,7 @@
                     mode="aspectFill"
                     lazy-load
                   />
+                  <view v-else-if="commentMediaFailed[mediaId]" class="v2-detail__comment-media-ph"><text>加载失败</text></view>
                   <view v-else class="v2-detail__comment-media-ph"><text>图片加载中…</text></view>
                 </template>
               </view>
@@ -362,6 +368,7 @@
                       mode="aspectFill"
                       lazy-load
                     />
+                    <view v-else-if="commentMediaFailed[mediaId]" class="v2-detail__comment-media-ph"><text>加载失败</text></view>
                     <view v-else class="v2-detail__comment-media-ph"><text>图片加载中…</text></view>
                   </template>
                 </view>
@@ -394,8 +401,9 @@
             <text
               v-if="repliesHasMore[comment.id]"
               class="v2-detail__replies-toggle"
-              @tap="loadMoreReplies(comment)"
-            >查看更多回复</text>
+              :class="{ 'v2-detail__replies-toggle--disabled': repliesLoading[comment.id] }"
+              @tap="!repliesLoading[comment.id] && loadMoreReplies(comment)"
+            >{{ repliesLoading[comment.id] ? '加载中…' : '查看更多回复' }}</text>
             <text
               v-else
               class="v2-detail__replies-toggle"
@@ -528,8 +536,8 @@
             </view>
             <view class="v2-detail__sheet-media-remove feige-press" @tap="removeComposerMedia(item.key)"><text>×</text></view>
           </view>
+          <!-- 满 9 张/上传中按钮仍渲染但点击无效（守卫在 chooseComposerMedia 里），用户不会困惑入口消失 -->
           <view
-            v-if="composerMedia.length < 9 && !composerUploading"
             class="v2-detail__sheet-media-add feige-press"
             @tap="chooseComposerMedia"
           >
@@ -549,7 +557,7 @@
             @tap="goComposerRemedy"
           >{{ composerRemedy }}</text>
         </view>
-        <feige-emoji-picker @insert="insertEmoji" @backspace="composerDraft = composerDraft.slice(0, -1)" />
+        <feige-emoji-picker @insert="insertEmoji" @backspace="composerDraft = deleteLastCodePoint(composerDraft)" />
       </view>
     </view>
 
@@ -600,6 +608,22 @@
       :actions="commentMenuActions"
       @select="onCommentMenuPick"
       @close="commentMenuVisible = false"
+    />
+
+    <!-- 管理模式·主帖管理菜单：管理模式下长按主帖弹出（隐藏/删除/置顶/加精/禁言/拉黑/查看主页） -->
+    <FeigeActionSheet
+      :visible="adminPostSheetVisible"
+      :actions="adminPostSheetActions"
+      @select="onAdminPostPick"
+      @close="adminPostSheetVisible = false"
+    />
+
+    <!-- 管理模式·禁言时长子菜单：选「禁言用户」后弹出 -->
+    <FeigeActionSheet
+      :visible="muteSheetVisible"
+      :actions="muteSheetActions"
+      @select="onMuteDurationPick"
+      @close="muteSheetVisible = false"
     />
 
     <!-- 举报向导（Threads 对齐）：分类 → 确认 → 提交（提交后平台核实处理） -->
@@ -659,8 +683,8 @@ import { useFontScale } from '../../shared/theme'
  * 互动口径（契约事实）：
  * - Content 不携带本人表态状态/表态 ID，因此本页只做点赞（react），不做取消赞；
  *   计数以服务端返回（Reaction.totalCounter）为准，页面不维护"已赞"状态。
- * - 关注状态契约里没有"查询与某人的关系"读端点：按钮初始一律"关注"，
- *   动作结果以 setFollow 返回的 FollowState.following 为准，之后按它切换文案。
+ * - 关注状态契约里没有"查询与某人的关系"读端点：按钮初始一律"关注"，点击只发 follow:true
+ *   （单向关注语义，不做取消关注翻转），成功或重复关注冲突后按 FollowState.following 切"已关注"。
  * - 所有写操作幂等键由 client 统一生成并在重试中复用（见 services/api/client.ts）。
  */
 import { computed, onMounted, reactive, ref, shallowRef } from 'vue'
@@ -707,6 +731,19 @@ import ReactionPanel from '../shared/ReactionPanel.vue'
 import { REACTIONS, type ReactionKind } from '../shared/reactions'
 import { REPORT_REASONS } from '../shared/report-reasons'
 import { loadReactionKindSettings, type ReactionKindSettings, DEFAULT_PUBLIC_KINDS } from '../shared/reaction-kinds'
+import { adminModeEnabled, isAdminRole, resetAdminMode } from '../shared/admin-mode'
+import { alertAccountRestrictionOnEnter, assertWriteAllowed } from '../shared/account-restriction'
+import {
+  adminBanUser,
+  adminDeleteComment,
+  adminDeleteContent,
+  adminFeatureContent,
+  adminHideContent,
+  adminMuteUser,
+  adminPinContent,
+  MUTE_DURATION_LABELS,
+  type MuteDuration,
+} from '../../services/api/admin'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
@@ -825,6 +862,10 @@ async function loadSelf(): Promise<void> {
     const user = await me()
     selfUserId.value = user.userId
     selfNickname.value = user.nickname || ''
+    // 角色不再是管理员时本地管理模式强制复位（与 profile/feed 同口径）
+    if (!isAdminRole(user.role)) resetAdminMode()
+    // 被拉黑用户进任意页面都弹窗（每会话一次，模块内去重）
+    alertAccountRestrictionOnEnter()
   } catch {
     selfUserId.value = ''
     selfNickname.value = ''
@@ -910,17 +951,29 @@ async function castVote(optionId: string): Promise<void> {
   }
 }
 
-/** setFollow 结果以服务端 FollowState 为准；契约没有"查关系"读端点，初始一律按未关注。 */
+/**
+ * 关注按钮中性态（契约无"查关系"读端点，初始恒显"关注"）：点击只发 follow:true，
+ * 不再用 following 初值 false 做翻转——否则对早已关注的作者，点一下会变成 follow:false 误取关。
+ * 服务端对重复关注若回冲突类错误，静默吞掉并按"已关注"呈现。
+ */
 async function toggleFollow(): Promise<void> {
   const author = content.value?.author
   if (!authorInteractable.value || !author || followSubmitting.value) return
   followSubmitting.value = true
   try {
-    const result = await setFollow({ targetUserId: author.authorId, follow: !following.value })
+    const result = await setFollow({ targetUserId: author.authorId, follow: true })
     following.value = result.following
-    Taro.showToast({ title: result.following ? '已关注' : '已取消关注', icon: 'none' })
+    Taro.showToast({ title: '已关注', icon: 'none' })
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, '关注操作失败'), icon: 'none' })
+    // 重复关注的冲突类错误（409/CONFLICT/FOLLOW_*）：静默吞掉并标记已关注，不误报失败
+    const alreadyFollowing = cause instanceof V2ApiError
+      && (cause.httpStatus === 409 || cause.code === 'CONFLICT' || /FOLLOW/i.test(cause.code))
+    if (alreadyFollowing) {
+      following.value = true
+      Taro.showToast({ title: '已关注', icon: 'none' })
+    } else {
+      Taro.showToast({ title: errorTextOf(cause, '关注操作失败'), icon: 'none' })
+    }
   } finally {
     followSubmitting.value = false
   }
@@ -1024,6 +1077,12 @@ function closeReactionPanel(): void {
   reactionPanelVisible.value = false
 }
 
+/** 表态重复（409 REACTION_DUPLICATE）：静默吞掉，以服务端计数为准，不弹 toast。 */
+function isReactionDuplicate(cause: unknown): boolean {
+  return cause instanceof V2ApiError
+    && (cause.httpStatus === 409 || cause.code === 'REACTION_DUPLICATE')
+}
+
 async function pickReaction(kind: ReactionKind): Promise<void> {
   if (!contentId.value || likeSubmitting.value) return
   const existing = reactionByKind.value[kind]
@@ -1045,7 +1104,9 @@ async function pickReaction(kind: ReactionKind): Promise<void> {
     reactionPanelVisible.value = false
   } catch (cause) {
     patchStats({ reactionCount: previousCount })
-    Taro.showToast({ title: errorTextOf(cause, '表态失败'), icon: 'none' })
+    if (!isReactionDuplicate(cause)) {
+      Taro.showToast({ title: errorTextOf(cause, '表态失败'), icon: 'none' })
+    }
   } finally {
     likeSubmitting.value = false
   }
@@ -1120,7 +1181,9 @@ async function likeContent(): Promise<void> {
       reactionByKind.value = next
     } catch (cause) {
       patchStats({ reactionCount: previousCount })
-      Taro.showToast({ title: errorTextOf(cause, kind === 'LIKE' ? '取消赞失败' : '取消表态失败'), icon: 'none' })
+      if (!isReactionDuplicate(cause)) {
+        Taro.showToast({ title: errorTextOf(cause, kind === 'LIKE' ? '取消赞失败' : '取消表态失败'), icon: 'none' })
+      }
     } finally {
       likeSubmitting.value = false
     }
@@ -1135,7 +1198,9 @@ async function likeContent(): Promise<void> {
     if (typeof reaction.totalCounter === 'number') patchStats({ reactionCount: reaction.totalCounter })
   } catch (cause) {
     patchStats({ reactionCount: previousCount })
-    Taro.showToast({ title: errorTextOf(cause, kind === 'LIKE' ? '点赞失败' : '表态失败'), icon: 'none' })
+    if (!isReactionDuplicate(cause)) {
+      Taro.showToast({ title: errorTextOf(cause, kind === 'LIKE' ? '点赞失败' : '表态失败'), icon: 'none' })
+    }
   } finally {
     likeSubmitting.value = false
   }
@@ -1233,7 +1298,9 @@ async function toggleCommentLike(comment: Comment): Promise<void> {
     else delete rest[comment.id]
     commentLikedReactions.value = rest
     patchComment(comment.id, { reactionCount: previousCount })
-    Taro.showToast({ title: errorTextOf(cause, '点赞失败'), icon: 'none' })
+    if (!isReactionDuplicate(cause)) {
+      Taro.showToast({ title: errorTextOf(cause, '点赞失败'), icon: 'none' })
+    }
   } finally {
     commentLikeSubmitting.value = { ...commentLikeSubmitting.value, [comment.id]: false }
   }
@@ -1266,6 +1333,7 @@ async function onFavoriteFolderSelected(folderId: string, folderName: string): P
     // FavoriteItem.id 即收藏反应事实 ID：持有它才有取消能力（论坛 P1-7 此前只进不出）
     favoritedItemId.value = item.id
     patchStats({ favoriteCount: (content.value?.stats?.favoriteCount ?? 0) + 1 })
+    void Taro.vibrateShort?.() // 收藏成功：轻震动反馈（测试/不支持环境静默跳过）
     Taro.showToast({ title: `已收藏到「${folderName}」`, icon: 'none' })
   } catch (cause) {
     Taro.showToast({ title: errorTextOf(cause, '收藏失败'), icon: 'none' })
@@ -1440,6 +1508,11 @@ async function saveEdit(): Promise<void> {
   const title = editTitle.value.trim()
   const body = editBody.value.trim()
   if (!body) return
+  // 码点预检：契约 ContentUpdateRequest.body maxLength=20000，超限直接拦截不发请求。
+  if (codePointLength(body) > CONTENT_BODY_MAX_CODEPOINTS) {
+    editError.value = `正文最多 ${CONTENT_BODY_MAX_CODEPOINTS} 字（emoji 与生僻字按字符计）`
+    return
+  }
   editSubmitting.value = true
   editError.value = ''
   editConflict.value = false
@@ -1701,6 +1774,8 @@ function removeComposerMedia(key: string): void {
 
 // ---------- 评论配图读侧：mediaId → 短时效下载链接（同 feed 封面模式），失败格渲染占位 ----------
 const commentMediaUrls = shallowRef<Record<string, string>>({})
+/** 取链失败的 mediaId：模板据此渲染"加载失败"而非永远卡在"加载中…"。 */
+const commentMediaFailed = shallowRef<Record<string, true>>({})
 let commentMediaGeneration = 0
 
 async function resolveCommentMedia(items: Comment[]): Promise<void> {
@@ -1712,10 +1787,16 @@ async function resolveCommentMedia(items: Comment[]): Promise<void> {
     const batch = await getMediaDownloadUrls(ids)
     if (generation !== commentMediaGeneration) return
     const next = { ...commentMediaUrls.value }
+    const failed = { ...commentMediaFailed.value }
     for (const [mediaId, entry] of Object.entries(batch.urls ?? {})) {
       next[mediaId] = entry.url
+      delete failed[mediaId]
+    }
+    for (const rejected of batch.rejected ?? []) {
+      failed[rejected.mediaId] = true
     }
     commentMediaUrls.value = next
+    commentMediaFailed.value = failed
   } catch {
     // 批量端点不可用 → 退化逐条，失败格渲染占位，不打断评论区
     await Promise.all(ids.map(async (mediaId) => {
@@ -1724,8 +1805,15 @@ async function resolveCommentMedia(items: Comment[]): Promise<void> {
         const download = await getMediaDownloadUrl(mediaId)
         if (generation === commentMediaGeneration) {
           commentMediaUrls.value = { ...commentMediaUrls.value, [mediaId]: download.url }
+          const failed = { ...commentMediaFailed.value }
+          delete failed[mediaId]
+          commentMediaFailed.value = failed
         }
-      } catch { /* 拉取失败：该格渲染占位，不打断评论区 */ }
+      } catch {
+        if (generation === commentMediaGeneration) {
+          commentMediaFailed.value = { ...commentMediaFailed.value, [mediaId]: true }
+        }
+      }
     }))
   }
 }
@@ -1829,6 +1917,16 @@ function codePointLength(value: string): number {
   return Array.from(value).length
 }
 
+/** 退格按码点删：末尾是代理对（emoji）时一次删掉完整码点，slice(0,-1) 只会删半个留孤代理。 */
+function deleteLastCodePoint(value: string): string {
+  if (!value) return value
+  const codePoints = Array.from(value)
+  codePoints.pop()
+  return codePoints.join('')
+}
+
+/** 正文编辑上限：契约 ContentUpdateRequest.body maxLength=20000（与发布页同一契约上限）。 */
+const CONTENT_BODY_MAX_CODEPOINTS = 20000
 const COMMENT_MAX_CODEPOINTS = 1000
 
 async function loadMoreComments(): Promise<void> {
@@ -1871,6 +1969,8 @@ function idempotencyKeyFor(currentKey: string, snapshot: string, payloadSnapshot
 async function submitComment(): Promise<void> {
   const body = commentDraft.value.trim()
   if (!body || !contentId.value || commentSubmitting.value) return
+  // 禁言/拉黑写守卫：被禁言弹剩余时间、被拉黑弹限制使用，均直接拦截不发请求
+  if (!(await assertWriteAllowed())) return
   if (codePointLength(body) > COMMENT_MAX_CODEPOINTS) {
     composerRemedy.value = ''
     commentError.value = `评论最多 ${COMMENT_MAX_CODEPOINTS} 字（emoji 与生僻字按字符计）`
@@ -1890,9 +1990,14 @@ async function submitComment(): Promise<void> {
     commentIdempotencyKey = ''
     commentPayloadSnapshot = ''
     patchStats({ commentCount: (content.value?.stats?.commentCount ?? 0) + 1 })
-    // 就地插入（服务端评论流按 id 倒序 = 最新在前，论坛审查 P2-19）：不再整表重拉把阅读位置打回第一页
-    comments.value = [created, ...comments.value]
-    void resolveCommentMedia([created])
+    // 新评论的本地落点随当前排序口径：最新(NEWEST)=时间倒序，插顶正确（论坛审查 P2-19）；
+    // 热门(HOTTEST)=服务端热度序，本地把零热度新评论顶上去会打乱排序，故只 +1 计数并提示，不插入列表。
+    if (commentSort.value === 'NEWEST') {
+      comments.value = [created, ...comments.value]
+      void resolveCommentMedia([created])
+    } else {
+      Taro.showToast({ title: '评论已发布', icon: 'none' })
+    }
     commentLoadError.value = ''
   } catch (cause) {
     commentError.value = errorTextOf(cause, '评论发表失败')
@@ -1917,6 +2022,8 @@ async function submitReply(): Promise<void> {
   const target = replyTarget.value
   const body = replyDraft.value.trim()
   if (!target || !body || replySubmitting.value) return
+  // 禁言/拉黑写守卫（与发评论同口径）
+  if (!(await assertWriteAllowed())) return
   if (codePointLength(body) > COMMENT_MAX_CODEPOINTS) {
     composerRemedy.value = ''
     replyError.value = `回复最多 ${COMMENT_MAX_CODEPOINTS} 字（emoji 与生僻字按字符计）`
@@ -2021,7 +2128,12 @@ useShareAppMessage?.(() => ({
   path: contentDetailPath(contentId.value),
 }))
 
-/** 本人评论判定：脱敏/匿名作者的 authorId 是别名，永不相等；已删评论不再提供删除入口。 */
+/**
+ * 本人评论判定：脱敏/匿名作者的 authorId 是别名，永不相等；已删评论不再提供删除入口。
+ * 已知限制（2026-10-15）：匿名评论的 authorId 是稳定别名，契约 Comment.author（AuthorSnapshotPublic）
+ * 未下发 ownedByViewer/isMine 标记——本人匿名评论无法识别，长按菜单只能给"举报"、不给"删除"。
+ * 待契约补"归属于当前查看者"标记后再放行匿名本人评论的删除入口。
+ */
 function isSelfComment(comment: Comment): boolean {
   return Boolean(selfUserId.value && comment.author && !comment.author.masked
     && comment.state !== 'DELETED' && comment.author.authorId === selfUserId.value)
@@ -2077,6 +2189,14 @@ const commentMenuActions = computed(() => {
   } else {
     actions.push({ key: 'report', label: '举报', icon: 'feige-i-flag-red', danger: true })
   }
+  // 管理模式：他人评论尾部追加管理动作（删除评论/禁言/拉黑）；匿名作者 authorId 是别名，不做用户级处置
+  if (adminModeEnabled.value && !isSelfComment(target) && !isAnonymousAuthor(target.author)) {
+    actions.push(
+      { key: 'admin-delete-comment', label: '删除评论', icon: 'feige-i-trash-red', danger: true },
+      { key: 'admin-mute-comment', label: '禁言用户', icon: 'feige-i-clock-orange' },
+      { key: 'admin-ban-comment', label: '拉黑用户', icon: 'feige-i-warn-red', danger: true },
+    )
+  }
   return actions
 })
 
@@ -2088,6 +2208,106 @@ function onCommentMenuPick(key: string): void {
   else if (key === 'delete') void removeComment(target)
   else if (key === 'reply') openReplySheet(target)
   else if (key === 'copy') void copyCommentText(target)
+  else if (key === 'admin-delete-comment') void runAdminAction(adminDeleteComment(target.id), '已删除评论')
+  else if (key === 'admin-mute-comment') { muteSheetTargetAuthorId.value = target.author?.authorId ?? ''; muteSheetTargetLabel.value = displayNameOf(target.author); muteSheetVisible.value = true }
+  else if (key === 'admin-ban-comment') void confirmBanAuthor(target.author?.authorId, displayNameOf(target.author))
+}
+
+// ---------- 管理模式：主帖管理菜单 + 禁言时长子菜单 ----------
+const adminPostSheetVisible = ref(false)
+const muteSheetVisible = ref(false)
+/** 禁言/拉黑的目标作者：主帖菜单与评论菜单共用同一份子菜单，各自记录目标。 */
+const muteSheetTargetAuthorId = ref('')
+const muteSheetTargetLabel = ref('该用户')
+const muteSheetActions: Array<{ key: string; label: string; icon: string; danger?: boolean }>
+  = (Object.keys(MUTE_DURATION_LABELS) as MuteDuration[]).map((duration) => ({
+    key: `mute-${duration}`,
+    label: MUTE_DURATION_LABELS[duration],
+    icon: 'feige-i-clock-orange',
+  }))
+
+/** 管理动作统一出口：成功 toast、失败把服务端原因（或 TODO 未接入原因）原样上屏。 */
+async function runAdminAction(action: Promise<unknown>, successText: string): Promise<void> {
+  try {
+    await action
+    Taro.showToast({ title: successText, icon: 'none' })
+  } catch (cause) {
+    Taro.showToast({ title: errorTextOf(cause, '操作失败'), icon: 'none' })
+  }
+}
+
+/** 管理模式下长按主帖：弹出管理菜单（普通长按时长等于阅读手势，菜单关闭即恢复浏览）。 */
+function onPostLongPress(): void {
+  if (!adminModeEnabled.value) return
+  if (!content.value) return
+  void Taro.vibrateShort?.()
+  adminPostSheetVisible.value = true
+}
+
+const adminPostSheetActions = computed(() => {
+  const item = content.value
+  if (!item) return []
+  const actions: Array<{ key: string; label: string; icon: string; danger?: boolean }> = [
+    { key: 'admin-hide', label: '隐藏帖子', icon: 'feige-i-lock-gray' },
+    { key: 'admin-delete', label: '删除帖子', icon: 'feige-i-trash-red', danger: true },
+    { key: 'admin-pin', label: '置顶帖子', icon: 'feige-i-trend-green' },
+    { key: 'admin-feature', label: '加精帖子', icon: 'feige-i-star-gold' },
+  ]
+  if (authorInteractable.value) {
+    actions.push(
+      { key: 'admin-mute', label: '禁言用户', icon: 'feige-i-clock-orange' },
+      { key: 'admin-ban', label: '拉黑用户', icon: 'feige-i-warn-red', danger: true },
+      { key: 'admin-view-user', label: '查看用户主页', icon: 'feige-i-user-gray' },
+    )
+  }
+  return actions
+})
+
+/** 拉黑确认弹窗（主帖/评论菜单共用）。 */
+async function confirmBanAuthor(authorId: string | undefined, label: string): Promise<void> {
+  if (!authorId) return
+  const confirmed = await Taro.showModal({ title: '拉黑用户', content: `确定拉黑 @${label} 吗？拉黑后对方将被限制使用。` })
+  if (!confirmed.confirm) return
+  await runAdminAction(adminBanUser(authorId, true), '已拉黑用户')
+}
+
+function onMuteDurationPick(key: string): void {
+  muteSheetVisible.value = false
+  const authorId = muteSheetTargetAuthorId.value
+  muteSheetTargetAuthorId.value = ''
+  const duration = key.replace('mute-', '') as MuteDuration
+  if (!authorId || !MUTE_DURATION_LABELS[duration]) return
+  void runAdminAction(adminMuteUser(authorId, duration), `已禁言 ${MUTE_DURATION_LABELS[duration]}`)
+}
+
+async function onAdminPostPick(key: string): Promise<void> {
+  adminPostSheetVisible.value = false
+  const item = content.value
+  if (!item) return
+  if (key === 'admin-hide') { await runAdminAction(adminHideContent(item.id), '已隐藏帖子'); return }
+  if (key === 'admin-delete') {
+    const confirmed = await Taro.showModal({ title: '管理员删除', content: '删除后不可恢复，确定删除这条内容吗？' })
+    if (!confirmed.confirm) return
+    try {
+      await adminDeleteContent(item.id)
+      void Taro.vibrateLong?.()
+      Taro.showToast({ title: '已删除', icon: 'none' })
+      Taro.navigateBack()
+    } catch (cause) {
+      Taro.showToast({ title: errorTextOf(cause, '删除失败'), icon: 'none' })
+    }
+    return
+  }
+  if (key === 'admin-pin') { await runAdminAction(adminPinContent(item.id, true), '已置顶'); return }
+  if (key === 'admin-feature') { await runAdminAction(adminFeatureContent(item.id, true), '已加精'); return }
+  if (key === 'admin-mute') {
+    muteSheetTargetAuthorId.value = item.author?.authorId ?? ''
+    muteSheetTargetLabel.value = authorDisplayName.value
+    muteSheetVisible.value = true
+    return
+  }
+  if (key === 'admin-ban') { await confirmBanAuthor(item.author?.authorId, authorDisplayName.value); return }
+  if (key === 'admin-view-user') { openAuthorProfile() }
 }
 
 /** 复制评论文本（Threads 长按菜单口径）：纯文本进剪贴板，失败给可执行指引。 */
@@ -2226,6 +2446,7 @@ defineExpose({
   retryComposerMedia,
   removeComposerMedia,
   commentMediaUrls,
+  commentMediaFailed,
   resolveCommentMedia,
   composerMedia,
   composerMediaIds,
@@ -2260,6 +2481,14 @@ onMounted(() => {
 
 /* 主帖（无卡片，纯流式） */
 .v2-detail__panel { display: flex; flex-direction: column; }
+/* 管理模式黄条：详情页顶部流内提示（与信息流/个人中心同色口径） */
+.v2-detail__admin-banner {
+  display: flex; align-items: center; justify-content: center; gap: 12rpx;
+  margin: 0 0 16rpx; padding: 12rpx 0; border-radius: 14rpx;
+  background: #fef3c7; color: #92400e;
+  font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 700;
+}
+.v2-detail__admin-banner-icon { width: 30rpx; height: 30rpx; }
 .v2-detail__main { padding: 28rpx 32rpx 20rpx; display: flex; flex-direction: column; gap: 20rpx; }
 .v2-detail__restricted-glyph { width: 48rpx; height: 48rpx; opacity: 0.8; }
 .v2-detail__restricted { font-size: calc(30rpx * var(--feige-font-scale, 1)); color: var(--feige-text); font-weight: 700; }

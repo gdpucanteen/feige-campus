@@ -1391,3 +1391,41 @@ describe('v2 跑腿订单页 · 发布者去支付（UNPAID 支付意图）', ()
     wrapper.unmount()
   })
 })
+
+describe('v2 跑腿订单页 · 模板事件面与导航补测', () => {
+  it('顶栏返回箭头走 goBack（行 970 句柄）：navigateBack 失败兜底 switchTab', async () => {
+    taro.navigateBack.mockResolvedValue({})
+    const wrapper = await mountPage()
+    await flushPromises()
+    const back = wrapper.find('.v2-errand__back')
+    expect(back.exists()).toBe(true)
+    await back.trigger('tap')
+    expect(taro.navigateBack).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('发布 FAB 走 goPublish（行 965 句柄）：跳发布页', async () => {
+    const wrapper = await mountPage()
+    await flushPromises()
+    const fab = wrapper.find('.v2-errand__fab')
+    expect(fab.exists()).toBe(true)
+    await fab.trigger('tap')
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages-trade/errand-publish/index' })
+    wrapper.unmount()
+  })
+
+  it('列表"加载更多"走 loadMore（行 926 句柄）：带游标二次拉取', async () => {
+    trade.listErrandOrders.mockResolvedValue(page([errandOrder({ id: 'eo-1', state: 'UNPAID' })], { nextCursor: 'cur-1', hasMore: true }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { activeRole: string; more: boolean }
+    await flushPromises()
+    expect(vm.more).toBe(true)
+    const moreView = wrapper.find('.v2-errand__more')
+    expect(moreView.exists()).toBe(true)
+    trade.listErrandOrders.mockResolvedValue(page([errandOrder({ id: 'eo-2', state: 'UNPAID' })], { nextCursor: null, hasMore: false }))
+    await moreView.trigger('tap')
+    await flushPromises()
+    expect(trade.listErrandOrders).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: 'cur-1', role: 'PUBLISHER' }))
+    wrapper.unmount()
+  })
+})
