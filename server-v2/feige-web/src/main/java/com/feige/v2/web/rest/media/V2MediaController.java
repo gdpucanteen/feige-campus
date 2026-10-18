@@ -1,5 +1,7 @@
 package com.feige.v2.web.rest.media;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -25,6 +27,7 @@ import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import org.springframework.core.io.Resource;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -52,9 +55,20 @@ public class V2MediaController {
     @ResponseStatus(HttpStatus.CREATED)
     public MediaView createMedia(@RequestBody @Valid MediaCreateRequest body, HttpServletRequest request) {
         ActiveTenant tenant = V2Requests.tenant(request);
+        // 命令幂等（2026-10-18）：契约对 createMedia 声明了必填 Idempotency-Key，此前键被
+        // 整体丢弃——client.ts「重试不会二次提交」的承诺在这条路径上是假的。缺键即 400，
+        // 与管理端裁决端点同款口径；作用域（租户+操作者+动作）由服务侧计算。
+        com.feige.v2.contracts.idempotency.IdempotencyKey key = V2Requests.idempotencyKey(request);
+        if (key == null) {
+            throw ErrorCode.VALIDATION_FAILED.of("创建媒体必须携带 Idempotency-Key（命令型幂等，重放返回首次回执）");
+        }
+        // 隐私：公开可见图（发帖 CONTENT_IMAGE、头像 AVATAR；二手商品图复用 CONTENT_IMAGE）
+        // 入库前剥离 JPEG EXIF（GPS/机型/拍摄时间）。证件类 VERIFICATION_PROOF 保留原件供审核，
+        // 跑腿凭证/聊天/AI 文档暂不剥离（证据或非公开场景）。
+        boolean stripExif = body.purpose() == Purpose.CONTENT_IMAGE || body.purpose() == Purpose.AVATAR;
         MediaApplicationService.UploadPreparation prepared = media.prepareUpload(tenant,
                 new MediaApplicationService.MediaUploadPreparation(tenant.actorId(), body.fileName(), body.mimeType(),
-                        body.sizeBytes(), body.checksumSha256()));
+                        body.sizeBytes(), body.checksumSha256(), stripExif), key);
         MediaObject object = media.require(prepared.mediaId());
         BlobStorageGateway.SignedUrl upload = prepared.uploadUrl();
         return new MediaView(prepared.mediaId().value(), mediaState(object), prepared.mimeType(), prepared.sizeBytes(),
@@ -79,13 +93,26 @@ public class V2MediaController {
      * <p>原因：浏览器直传存储签名地址会被 H5 页面 CSP（{@code connect-src 'self'}）拦下。
      * 本端点让上传走同源 {@code /api/v2}，不扩大 CSP、不需要存储桶 CORS。写入完成后由客户端
      * 照常调用 {@code /complete} 复核——三步契约不变，仅"上传"这一步换了执行者。
+     *
+     * <p>请求体按流封顶后读取（{@code Resource} 而非 {@code byte[]}）：{@code byte[]} 会让
+     * Spring 在进入业务前把整个请求体读进堆，服务层校验根本轮不到执行（CT-D2）。声明
+     * Content-Length 超限的请求在读第一个字节前就被拒；chunked 请求在第一个超限字节处拒绝。
      */
     @PostMapping(value = "/{id}/bytes", consumes = MediaType.APPLICATION_OCTET_STREAM_VALUE)
-    public MediaView uploadMediaBytes(@PathVariable String id, @RequestBody byte[] payload,
+    public MediaView uploadMediaBytes(@PathVariable String id, @RequestBody Resource payload,
                                       HttpServletRequest request) {
         ActiveTenant tenant = V2Requests.tenant(request);
         PublicId mediaId = requireId(id);
-        media.storeProxiedUpload(tenant, mediaId, payload);
+        long limit = media.maxUploadBytes();
+        long declared = request.getContentLengthLong();
+        if (declared > limit) {
+            throw ErrorCode.VALIDATION_FAILED.of("上传内容超过单对象上限 " + limit + " 字节");
+        }
+        try (InputStream body = payload.getInputStream()) {
+            media.storeProxiedUpload(tenant, mediaId, body);
+        } catch (IOException ex) {
+            throw ErrorCode.VALIDATION_FAILED.of("读取上传内容失败: " + ex.getMessage());
+        }
         MediaObject object = media.require(mediaId);
         return new MediaView(mediaId.value(), mediaState(object), object.mimeType(), object.byteSize(), object.sha256(),
                 null, null, null, moderationVerdict(object), null, object.createdAt());

@@ -62,6 +62,24 @@ public final class JooqSecondhandFeeSnapshotRepository implements SecondhandFeeS
                 .limit(1).fetchOptional(r -> map(orderId, r));
     }
 
+    @Override
+    public boolean update(SecondhandFeeSnapshot s) {
+        Objects.requireNonNull(s, "s");
+        int affected = dsl.update(TABLE)
+                .set(ITEM, s.itemAmount().minor())
+                .set(BUYER_FEE, s.buyerServiceFee().minor())
+                .set(SELLER_FEE, s.sellerCommission().minor())
+                .set(BUYER_TOTAL, s.buyerTotal().minor())
+                .set(SELLER_NET, s.sellerNet().minor())
+                .set(PLATFORM, s.platformRevenue().minor())
+                .set(CURRENCY, s.itemAmount().currency())
+                .set(CREATED, utc(s.createdAt()))
+                .where(TENANT.eq(s.tenantId()))
+                .and(ORDER.eq(UuidBytes.toBytes(s.orderId().uuid())))
+                .execute();
+        return affected > 0;
+    }
+
     private SecondhandFeeSnapshot map(PublicId orderId, Record r) {
         String currency = requireColumn(r.get(CURRENCY), "currency", "费用快照", orderId);
         return new SecondhandFeeSnapshot(

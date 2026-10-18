@@ -87,6 +87,10 @@ public final class JooqAccountRepository implements AccountRepository {
     private static final Field<String> STATUS_REASON = field(name("account", "status_reason"), String.class);
     private static final Field<LocalDateTime> RETENTION_UNTIL =
             field(name("account", "retention_until"), LocalDateTime.class);
+    private static final Field<LocalDateTime> MUTED_UNTIL =
+            field(name("account", "muted_until"), LocalDateTime.class);
+    private static final Field<String> MUTE_REASON =
+            field(name("account", "mute_reason"), String.class);
     private static final Field<LocalDateTime> DELETED_AT = field(name("account", "deleted_at"), LocalDateTime.class);
     private static final Field<Long> VERSION = field(name("account", "version"), Long.class);
 
@@ -106,6 +110,7 @@ public final class JooqAccountRepository implements AccountRepository {
     static final String KIND_PASSWORD = "PASSWORD";
     static final int DISPLAY_NAME_WIDTH = 64;
     static final int STATUS_REASON_WIDTH = 512;
+    static final int MUTE_REASON_WIDTH = 500;
     static final int MFA_REF_COLUMN_WIDTH = 256;
     /** AES-GCM 容器比明文多 29 字节（1B 版本 + 12B IV + 16B tag），留 27 字节余量。 */
     static final int MFA_REF_PLAINTEXT_WIDTH = 200;
@@ -120,7 +125,7 @@ public final class JooqAccountRepository implements AccountRepository {
      */
     private static final Field<?>[] COLUMNS = {ID, HOME_SCHOOL_ID, STATUS, DISPLAY_NAME, MFA_ENABLED,
             MFA_SECRET_REF, MFA_BOUND_AT, CREATED_AT, UPDATED_AT, LAST_LOGIN_AT, STATUS_CHANGED_BY, STATUS_REASON,
-            RETENTION_UNTIL, DELETED_AT, VERSION, CREDENTIAL_ID_COLUMN.as(CREDENTIAL_ID)};
+            RETENTION_UNTIL, MUTED_UNTIL, MUTE_REASON, DELETED_AT, VERSION, CREDENTIAL_ID_COLUMN.as(CREDENTIAL_ID)};
 
     private final DSLContext dsl;
     private final AesGcmCipher cipher;
@@ -161,6 +166,8 @@ public final class JooqAccountRepository implements AccountRepository {
                     .set(STATUS_CHANGED_BY, IdentityValues.bytes(account.statusChangedBy()))
                     .set(STATUS_REASON, truncate(account.statusReason(), STATUS_REASON_WIDTH))
                     .set(RETENTION_UNTIL, utc(account.retentionUntil()))
+                    .set(MUTED_UNTIL, utc(account.mutedUntil()))
+                    .set(MUTE_REASON, truncate(account.muteReason(), MUTE_REASON_WIDTH))
                     .set(DELETED_AT, utc(tombstoneAt(account)))
                     .set(VERSION, account.version())
                     .execute();
@@ -190,6 +197,8 @@ public final class JooqAccountRepository implements AccountRepository {
                 .set(STATUS_CHANGED_BY, IdentityValues.bytes(next.statusChangedBy()))
                 .set(STATUS_REASON, truncate(next.statusReason(), STATUS_REASON_WIDTH))
                 .set(RETENTION_UNTIL, utc(next.retentionUntil()))
+                .set(MUTED_UNTIL, utc(next.mutedUntil()))
+                .set(MUTE_REASON, truncate(next.muteReason(), MUTE_REASON_WIDTH))
                 .set(DELETED_AT, utc(tombstoneAt(next)))
                 .set(VERSION, expectedVersion + 1)
                 .where(ID.eq(UuidBytes.toBytes(next.accountId().uuid())))
@@ -264,6 +273,8 @@ public final class JooqAccountRepository implements AccountRepository {
                 IdentityValues.id(row.get(STATUS_CHANGED_BY)),
                 row.get(STATUS_REASON),
                 IdentityValues.instant(row.get(RETENTION_UNTIL)),
+                IdentityValues.instant(row.get(MUTED_UNTIL)),
+                row.get(MUTE_REASON),
                 requireColumn(row.get(VERSION), "version", "账号", accountId));
     }
 

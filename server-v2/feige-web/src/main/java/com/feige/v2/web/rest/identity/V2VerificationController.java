@@ -1,5 +1,7 @@
 package com.feige.v2.web.rest.identity;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.List;
 
 import com.feige.v2.contracts.access.VerificationStatus;
@@ -20,6 +22,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+import org.springframework.core.io.Resource;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -131,13 +134,21 @@ public class V2VerificationController {
      * <p>浏览器直传对象存储预签名地址会被 H5 页面 CSP（{@code connect-src 'self'}）拦下，
      * 由服务端经同源连接代写。守卫与 {@code evidence-upload-url} 一致（本人 + PENDING），
      * 写入后材料即出现在既有槽位，无需额外"完成"调用。
+     *
+     * <p>请求体按流封顶（{@code Resource}）：{@code byte[]} 会让 Spring 先把整个请求体读进堆，
+     * 服务层的大小上限轮不到执行（CT-D2），证据材料有 20MB 上限，见
+     * {@link StudentVerificationApplicationService#MAX_PROXIED_EVIDENCE_BYTES}。
      */
     @PostMapping(value = "/{id}/evidence-bytes", consumes = MediaType.APPLICATION_OCTET_STREAM_VALUE)
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void storeEvidenceBytes(@PathVariable String id, @RequestBody byte[] payload,
+    public void storeEvidenceBytes(@PathVariable String id, @RequestBody Resource payload,
                                    HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
-        verifications.storeProxiedEvidence(actor, V2Requests.context(request), requireId(id), payload);
+        try (InputStream body = payload.getInputStream()) {
+            verifications.storeProxiedEvidence(actor, V2Requests.context(request), requireId(id), body);
+        } catch (IOException ex) {
+            throw ErrorCode.VALIDATION_FAILED.of("读取上传内容失败: " + ex.getMessage());
+        }
     }
 
     private static PublicId requireId(String raw) {

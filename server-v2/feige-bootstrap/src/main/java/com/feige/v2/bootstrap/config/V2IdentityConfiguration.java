@@ -64,6 +64,36 @@ public class V2IdentityConfiguration {
         return new JooqLoginStateRepository(dsl);
     }
 
+    /** 登录安全审计表（login_audit，V86）：每次登录成功/失败的结构化事实，异常登录标记。 */
+    @Bean
+    com.feige.v2.identity.port.LoginAuditPort loginAuditPort(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.identity.JooqLoginAuditRepository(dsl);
+    }
+
+    /** 可配置安全策略表（security_policy，V88）：登录锁定阈值/密码强度/告警开关的唯一读写方。 */
+    @Bean
+    com.feige.v2.identity.port.SecurityPolicyPort securityPolicyPort(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.identity.JooqSecurityPolicyRepository(dsl);
+    }
+
+    /** 管理后台 IP 白名单表（admin_ip_whitelist，V88）：从 application.yml 迁到数据库。 */
+    @Bean
+    com.feige.v2.identity.port.AdminIpWhitelistPort adminIpWhitelistPort(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.identity.JooqAdminIpWhitelistRepository(dsl);
+    }
+
+    /**
+     * 登录锁定策略动态源（V88）：5s 短缓存读库，库缺行/解析失败回落 IdentityPolicy 固定值。
+     * 注入登录、改密、MFA、找回四条失败计数路径，保证同一把失败预算。
+     */
+    @Bean
+    com.feige.v2.identity.domain.LoginLockPolicySource loginLockPolicySource(
+            com.feige.v2.identity.port.SecurityPolicyPort securityPolicyPort,
+            IdentityConfiguration identityConfiguration) {
+        return new com.feige.v2.identity.application.CachingLoginLockPolicySource(
+                securityPolicyPort, identityConfiguration.policy().loginLockPolicy());
+    }
+
     @Bean
     DeviceSessionRepository deviceSessionRepository(DSLContext dsl) {
         return new JooqDeviceSessionRepository(dsl);
@@ -160,11 +190,15 @@ public class V2IdentityConfiguration {
             LoginStateRepository loginStates,
             AuditTrailPort audit,
             IdentityConfiguration identityConfiguration,
+            com.feige.v2.identity.domain.LoginLockPolicySource lockPolicySource,
             TimeProvider time,
             UnitOfWork unitOfWork) {
-        return new com.feige.v2.identity.application.AccountRecoveryService(accounts, credentials,
-                securityQuestions, resetChallenges, captchaService, passwordHasher, passwordVerifier,
-                deviceSessions, loginStates, audit, identityConfiguration.policy(), time, unitOfWork);
+        com.feige.v2.identity.application.AccountRecoveryService recovery =
+                new com.feige.v2.identity.application.AccountRecoveryService(accounts, credentials,
+                        securityQuestions, resetChallenges, captchaService, passwordHasher, passwordVerifier,
+                        deviceSessions, loginStates, audit, identityConfiguration.policy(), time, unitOfWork);
+        recovery.setLockPolicySource(lockPolicySource);
+        return recovery;
     }
 
     /**
@@ -268,11 +302,42 @@ public class V2IdentityConfiguration {
     IdentityApplicationService identityApplicationService(IdentityConfiguration.IdentityServices services,
                                                           com.feige.v2.identity.port.WechatGateway wechatGateway,
                                                           com.feige.v2.identity.port.WechatBindingRepository wechatBindings,
+                                                          com.feige.v2.identity.port.LoginAuditPort loginAudit,
+                                                          com.feige.v2.identity.domain.LoginLockPolicySource lockPolicySource,
+                                                          com.feige.v2.identity.port.SecurityPolicyPort securityPolicy,
+                                                          com.feige.v2.identity.port.TenantMembershipRepository memberships,
+                                                          com.feige.v2.platform.notification.NotificationApplicationService notifications,
+                                                          com.feige.v2.kernel.observability.V2Metrics metrics,
                                                           @org.springframework.beans.factory.annotation.Value(
                                                                   "${feige.v2.identity.wechat.default-school-id:1}") long defaultSchoolId) {
         IdentityApplicationService identity = services.identity();
         identity.setWechatLoginChannel(wechatGateway, wechatBindings, defaultSchoolId);
+        identity.setLoginAuditSink(loginAudit);
+        identity.setLoginLockPolicySource(lockPolicySource);
+        // V91：新设备/新 IP 登录告警——sink 把异常登录转成租户管理员的站内通知；
+        // 开关直接读 security_policy（与 V88 同一 key，缺行/解析失败回落 true，不阻断登录）。
+        identity.setSecurityAlertSink(new com.feige.v2.bootstrap.event.AdminSecurityAlertNotifier(
+                notifications, memberships));
+        identity.setAlertSwitchSources(
+                () -> readBool(securityPolicy,
+                        com.feige.v2.identity.domain.SecurityPolicyDefaults.ALERT_ON_NEW_DEVICE, true),
+                () -> readBool(securityPolicy,
+                        com.feige.v2.identity.domain.SecurityPolicyDefaults.ALERT_ON_NEW_IP, true));
+        identity.setMetrics(metrics);
+        if (lockPolicySource instanceof com.feige.v2.identity.application.CachingLoginLockPolicySource caching) {
+            identity.setPasswordMinLengthSource(caching::passwordMinLength);
+        }
         return identity;
+    }
+
+    /** 读 security_policy 布尔开关；缺行/解析失败回落默认值（配置表是可调参数，不是登录前置依赖）。 */
+    private static boolean readBool(com.feige.v2.identity.port.SecurityPolicyPort policy, String key,
+                                    boolean fallback) {
+        String raw = policy.value(key);
+        if (raw == null || raw.isBlank()) {
+            return fallback;
+        }
+        return Boolean.parseBoolean(raw.trim());
     }
 
     @Bean
@@ -288,7 +353,10 @@ public class V2IdentityConfiguration {
 
     @Bean
     com.feige.v2.identity.application.AdminMfaService adminMfaService(
-            IdentityConfiguration.IdentityServices services) {
-        return services.adminMfa();
+            IdentityConfiguration.IdentityServices services,
+            com.feige.v2.identity.domain.LoginLockPolicySource lockPolicySource) {
+        com.feige.v2.identity.application.AdminMfaService mfa = services.adminMfa();
+        mfa.setLockPolicySource(lockPolicySource);
+        return mfa;
     }
 }

@@ -45,8 +45,9 @@ import org.jooq.Table;
  *   <li><b>policy_version / author_verification_school_id 无聚合字段</b>：V1 表注释即
  *       "评论继承内容的访问快照"，因此 insert 时从 {@code content} 行读出这两列原样落库
  *       （对 content 只读，不写；口径与内容侧同一份快照）。</li>
- *   <li><b>reply_count 无列</b>：楼中楼计数由子查询实时推导——与聚合"作者删评论不回退楼中楼计数"
- *       的规则一致（按 {@code root_id} 数行，不看 state）。</li>
+ *   <li><b>reply_count 无列</b>：楼中楼计数由子查询实时推导（见 {@link #REPLY_COUNT}）——按
+ *       {@code root_id} 数回复行、<b>排除作者已删</b>（{@code deleted_at} 非空或 {@code state=DELETED}），
+ *       与详情出口 {@code JooqCommentThreadQueryAdapter} 及用户直觉"删了就不算"统一（B2 口径）。</li>
  *   <li><b>updated_at 无列</b>：读取时以 {@code created_at} 还原 updatedAt（编辑时刻不留痕，
  *       已登记进端口/表不匹配清单）。</li>
  *   <li><b>reply_to_account_id / mention_ciphertext 无聚合字段</b>：写入 NULL，读取忽略——
@@ -246,6 +247,34 @@ public final class JooqCommentRepository implements CommentRepository {
     }
 
     @Override
+    public java.util.Map<PublicId, List<Comment>> recentRepliesByRootIds(
+            java.util.Collection<PublicId> rootIds, int perRootLimit) {
+        if (rootIds == null || rootIds.isEmpty() || perRootLimit < 1) {
+            return java.util.Map.of();
+        }
+        List<byte[]> keys = rootIds.stream().map(id -> bytes(id)).distinct().toList();
+        // 每根最新 N 条用窗口函数 ROW_NUMBER() OVER (PARTITION BY root_id ORDER BY id DESC) 一次取回，
+        // 避免 N 次单根小查询的 N+1。外层按 root_id, id DESC 排序，应用层按 root_id 分组即可。
+        org.jooq.Field<Integer> rn = org.jooq.impl.DSL.rowNumber()
+                .over().partitionBy(ROOT_ID).orderBy(ID.desc());
+        java.util.List<org.jooq.Field<?>> projected = new java.util.ArrayList<>(java.util.List.of(COLUMNS));
+        projected.add(rn.as("preview_rn"));
+        org.jooq.Table<?> sub = dsl.select(projected).from(COMMENT)
+                .where(ROOT_ID.in(keys))
+                .and(PARENT_ID.isNotNull())
+                .asTable("reply_preview_rn");
+        List<Record> rows = dsl.select(sub.fields()).from(sub)
+                .where(sub.field("preview_rn", Integer.class).le(perRootLimit))
+                .orderBy(ROOT_ID, ID.desc())
+                .fetch();
+        Map<PublicId, List<Comment>> byRoot = new java.util.LinkedHashMap<>();
+        for (Comment reply : withMedia(rows)) {
+            byRoot.computeIfAbsent(reply.rootId(), ignored -> new ArrayList<>()).add(reply);
+        }
+        return byRoot;
+    }
+
+    @Override
     public CursorPage<Comment> byAuthor(PublicId authorId, long tenantId, String cursor, int limit) {
         Condition condition = AUTHOR_ID.eq(bytes(authorId)).and(TENANT_ID.eq(tenantId));
         return page(condition, cursor, limit, new org.jooq.OrderField<?>[] {ID.desc()}, false);
@@ -254,8 +283,14 @@ public final class JooqCommentRepository implements CommentRepository {
     @Override
     public long countOf(PublicId contentId) {
         Objects.requireNonNull(contentId, "contentId");
-        Integer count = dsl.selectCount().from(COMMENT).where(CONTENT_ID.eq(bytes(contentId))).fetchOne(0,
-                Integer.class);
+        // 口径与楼中楼计数（REPLY_COUNT）及详情出口（JooqCommentThreadQueryAdapter.countOf）统一（B2）：
+        // 已删（deleted_at 非空 或 state=DELETED）的行不计入——"删了就不算"。此前这里数的是该内容下
+        // 所有行（含已删），与内容侧同名方法 countOf 语义相反，两端口同名不同义必然对不上。
+        Integer count = dsl.selectCount().from(COMMENT)
+                .where(CONTENT_ID.eq(bytes(contentId)))
+                .and(DELETED_AT.isNull())
+                .and(STATE.ne(STATE_DELETED))
+                .fetchOne(0, Integer.class);
         return count == null ? 0L : count;
     }
 

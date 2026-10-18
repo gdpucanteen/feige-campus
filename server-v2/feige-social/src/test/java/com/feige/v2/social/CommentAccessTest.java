@@ -539,6 +539,33 @@ class CommentAccessTest {
     }
 
     @Test
+    @DisplayName("非作者（同校学生）删除他人 active 评论必须被拒：decideRead 恒 allowed 不再是写权限闸")
+    void nonAuthorCannotDeleteOthersActiveComment() {
+        // 评论作者 = VERIFIED_COMMENTER（verifiedCommenter 的 actor 恒定）。
+        PublicId topLevel = world.commentService.post(world.verifiedCommenter("delother01"), contentId,
+                SocialFixtures.SECRET_COMMENT, false).commentId();
+        // 另一个同校学生（CONTENT_OWNER，STUDENT 角色、非管理员）试图删这条 active 评论。
+        // 旧守卫拿 decideRead 当闸：本校内容恒 allowed，旁路放行删除——这是要堵的洞。
+        assertThatThrownBy(() -> world.commentService.delete(world.owner("delother02"), topLevel))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.ACCESS_DENIED);
+        // 删除未发生：评论仍是 VISIBLE 而非 DELETED
+        assertThat(world.comments.findById(topLevel).orElseThrow().status())
+                .isEqualTo(CommentStatus.VISIBLE);
+    }
+
+    @Test
+    @DisplayName("同校管理员可以代删他人 active 评论（治理通道的作者旁路）")
+    void adminCanDeleteOthersActiveComment() {
+        PublicId topLevel = world.commentService.post(world.verifiedCommenter("delbyadmin01"), contentId,
+                SocialFixtures.SECRET_COMMENT, false).commentId();
+        world.commentService.delete(world.admin("delbyadmin02"), topLevel);
+        assertThat(world.comments.findById(topLevel).orElseThrow().status())
+                .isEqualTo(CommentStatus.DELETED);
+    }
+
+    @Test
     @DisplayName("作者重复删除幂等：弱网重试/双击按成功收口，不抛状态机异常")
     void authorRepeatedDeleteIsIdempotent() {
         PublicId topLevel = world.commentService.post(world.verifiedCommenter("redeflower01"), contentId,

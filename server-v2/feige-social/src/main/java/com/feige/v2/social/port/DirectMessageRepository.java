@@ -25,7 +25,13 @@ public interface DirectMessageRepository {
     /** 幂等重放时取回首次结果。 */
     Optional<DirectMessage> findByScope(String scopedKey);
 
-    /** 按时间升序取会话消息（游标为已读位点，保证补发顺序稳定）。 */
+    /**
+     * 会话消息分页：<b>最新优先</b>（{@code order by id desc}），游标为回走位点
+     * （{@code id < cursor} 取更早一页）。首页无游标时返回最新一页——IM 会话流进入即看最新，
+     * "加载更早"逐页回走。与楼中楼 / 会话列表 / 通知同一约定。
+     *
+     * @param after 时间下界（可选，仅内部补发场景用；会话读路径传 {@code null}）
+     */
     CursorPage<DirectMessage> pageOf(PublicId conversationId, Instant after, String cursor, int limit);
 
     /** 未投递（离线）消息：实现方按 recipient + delivered_at is null 检索。 */

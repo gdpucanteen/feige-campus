@@ -69,7 +69,7 @@ class MediaModerationApplicationServiceTest {
 
     private MediaObject mediaRow(PublicId mediaId, String state, boolean quarantine) {
         return new MediaObject(mediaId, TENANT, V2PlatformTestFakes.id(), "k/" + mediaId.value(),
-                "image/jpeg", 128L, "sha", "image/jpeg", state, quarantine, null, T0, null, 2L);
+                "image/jpeg", 128L, "sha", "image/jpeg", state, quarantine, null, T0, null, false, 2L);
     }
 
     @Test

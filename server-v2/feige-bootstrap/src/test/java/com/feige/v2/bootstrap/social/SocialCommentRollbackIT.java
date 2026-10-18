@@ -383,5 +383,11 @@ class SocialCommentRollbackIT {
         public java.util.List<Comment> recentOf(PublicId contentId, int limit) {
             return delegate.recentOf(contentId, limit);
         }
+
+        @Override
+        public java.util.Map<PublicId, java.util.List<Comment>> recentRepliesByRootIds(
+                java.util.Collection<PublicId> rootIds, int limit) {
+            return delegate.recentRepliesByRootIds(rootIds, limit);
+        }
     }
 }

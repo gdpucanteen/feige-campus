@@ -25,8 +25,9 @@ public record V2RateLimitProperties(Boolean enabled, List<Rule> rules) {
     /**
      * 一条限流规则。
      *
-     * @param pathPrefix 匹配 {@code requestURI}：以 {@code /} 结尾按目录前缀，否则精确路径
-     *                   （与 {@code V2AuthenticationFilter#isPublicPath} 同一套语义，避免两套路径匹配心智）
+     * @param pathPrefix 匹配 {@code requestURI}，按形状分派：以 {@code /} 结尾按目录前缀；
+     *                   内含 {@code {param}} 按路径模板（每段参数匹配单个非空 path segment）；
+     *                   否则精确路径。语义见 {@code V2RateLimitFilter.match}
      * @param scope      限流档位名；必须是基础设施档位目录里登记过的名字，配错会在第一个请求上显式报错
      */
     public record Rule(String pathPrefix, String scope) {

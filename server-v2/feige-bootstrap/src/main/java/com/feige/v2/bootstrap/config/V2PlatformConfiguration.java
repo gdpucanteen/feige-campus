@@ -461,8 +461,21 @@ public class V2PlatformConfiguration {
                                                               com.feige.v2.platform.port.DomainEventPublisher events,
                                                               TimeProvider time,
                                                               @Value("${feige.v2.search.index-prefix:feige_v2_content}")
-                                                              String indexPrefix) {
-        return new SearchApplicationService(port, mirror, access, events, time, indexPrefix);
+                                                              String indexPrefix,
+                                                              org.springframework.beans.factory.ObjectProvider<com.feige.v2.kernel.observability.V2Metrics> metrics) {
+        SearchApplicationService service = new SearchApplicationService(port, mirror, access, events, time, indexPrefix);
+        service.setMetrics(metrics.getIfAvailable(com.feige.v2.kernel.observability.V2Metrics::noop));
+        return service;
+    }
+
+    /**
+     * 媒体命令幂等适配：委托 identity 的 {@code idempotency_record} 事实表（同表同唯一索引），
+     * 平台侧只按自己的端口形状消费（platform 不依赖 identity，类型各说各话、事实只有一份）。
+     */
+    @Bean
+    com.feige.v2.platform.port.MediaIdempotencyLog mediaIdempotencyLog(
+            com.feige.v2.identity.port.IdempotentRequestLog idempotentRequestLog) {
+        return new com.feige.v2.infrastructure.db.platform.JooqMediaIdempotencyLog(idempotentRequestLog);
     }
 
     @Bean
@@ -472,9 +485,10 @@ public class V2PlatformConfiguration {
                                                     ModerationQueueRepository moderationQueue,
                                                     DurableJobRepository jobs,
                                                     ContentAccessGateway access,
-                                                    TimeProvider time) {
+                                                    TimeProvider time,
+                                                    com.feige.v2.platform.port.MediaIdempotencyLog mediaIdempotency) {
         return new MediaApplicationService(media, storage, virusScanner, moderationQueue, jobs, access,
-                MediaPolicy.defaults(), time);
+                MediaPolicy.defaults(), time, mediaIdempotency);
     }
 
     /**
@@ -559,6 +573,74 @@ public class V2PlatformConfiguration {
                                                           OperationAuditGateway audit,
                                                           TimeProvider time) {
         return new ActivityApplicationService(activities, audit, time);
+    }
+
+    /**
+     * 活动报名仓储（V94）。占座裁决是一条单行条件 UPDATE，见端口注释——
+     * 不要在这里换成"服务层先 count 再 insert"的任何变体。
+     */
+    @Bean
+    com.feige.v2.platform.port.ActivitySignupRepository activitySignupRepository(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.platform.JooqActivitySignupRepository(dsl);
+    }
+
+    @Bean
+    com.feige.v2.platform.operation.ActivitySignupApplicationService activitySignupApplicationService(
+            com.feige.v2.platform.port.ActivityRepository activities,
+            com.feige.v2.platform.port.ActivitySignupRepository signups,
+            OperationAuditGateway audit,
+            com.feige.v2.kernel.tx.UnitOfWork unitOfWork,
+            TimeProvider time) {
+        return new com.feige.v2.platform.operation.ActivitySignupApplicationService(activities, signups, audit,
+                unitOfWork, time);
+    }
+
+    /**
+     * 活动过期清扫器：把报名已截止的活动从 OPEN/FULL 落到 CLOSED（V94）。
+     *
+     * <p>没有它，"过期仍显示报名中"就修不干净——只在报名入口拦"已截止"只解决写侧，
+     * 读侧（列表/详情）看到的仍是 OPEN。多副本重复扫描由 SQL 的
+     * {@code state IN ('OPEN','FULL')} 谓词裁决，后到的副本改不到同一行。
+     *
+     * <p>独立 Bean 承载 {@code @Scheduled}，便于单测直接调 {@code sweep()} 而不起调度
+     * （同 {@code ContentReviewSlaRefresher}）。
+     */
+    @Bean
+    ActivityExpiredSweeper activityExpiredSweeper(
+            com.feige.v2.platform.operation.ActivitySignupApplicationService signups,
+            @org.springframework.beans.factory.annotation.Value(
+                    "${feige.v2.platform.activity.expired-sweep.batch-size:200}") int batchSize) {
+        return new ActivityExpiredSweeper(signups, batchSize);
+    }
+
+    static final class ActivityExpiredSweeper {
+
+        private static final org.slf4j.Logger log =
+                org.slf4j.LoggerFactory.getLogger(ActivityExpiredSweeper.class);
+
+        private final com.feige.v2.platform.operation.ActivitySignupApplicationService signups;
+        private final int batchSize;
+
+        ActivityExpiredSweeper(com.feige.v2.platform.operation.ActivitySignupApplicationService signups,
+                              int batchSize) {
+            this.signups = java.util.Objects.requireNonNull(signups, "signups");
+            this.batchSize = batchSize;
+        }
+
+        @org.springframework.scheduling.annotation.Scheduled(
+                fixedDelayString = "${feige.v2.platform.activity.expired-sweep.poll-interval:60s}")
+        public void sweep() {
+            try {
+                int closed = signups.closeExpired(batchSize);
+                if (closed > 0) {
+                    log.info("活动过期清扫：{} 条 OPEN/FULL 落到 CLOSED", closed);
+                }
+            } catch (RuntimeException ex) {
+                // 清扫失败不能拖垮调度线程（同 EventBacklogRefresher 的做法）：下一轮重试，
+                // 状态没改就是没改，不谎报已收敛
+                log.warn("活动过期清扫失败，下一轮重试", ex);
+            }
+        }
     }
 
     /**

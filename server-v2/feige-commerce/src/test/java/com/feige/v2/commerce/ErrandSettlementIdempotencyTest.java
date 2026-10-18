@@ -214,6 +214,29 @@ class ErrandSettlementIdempotencyTest {
     }
 
     @Test
+    @DisplayName("完成重放前先判骑手身份：同租户非参与方不能借重放读详情或触发结算（ER-2）")
+    void completedReplayRequiresRiderIdentity() {
+        ErrandOrder delivered = deliver(accept(paid(placed())));
+        service.finishReceiptCodeCompletion(TENANT, delivered.orderId(), "4321", rider, key("complete"), "t");
+        assertThat(settlements.submissionCount(SettlementKind.RIDER_EARNING)).isEqualTo(1);
+
+        // 同租户的无关学生：订单已完成时的重放分支会直接返回详情并重投收益命令，
+        // 所以身份校验必须排在这个分支之前
+        ActiveTenant stranger = tenant(PublicId.random(), ActorRole.STUDENT);
+        assertDenied(() -> service.finishReceiptCodeCompletion(TENANT, delivered.orderId(), "4321", stranger,
+                key("stranger"), "t"), ErrorCode.ACCESS_DENIED);
+        // 发布者同样不能提交收货码：提交是骑手动作，发布者走 GET /receipt-code 查看
+        assertDenied(() -> service.finishReceiptCodeCompletion(TENANT, delivered.orderId(), "4321", publisher,
+                key("publisher"), "t"), ErrorCode.ACCESS_DENIED);
+
+        assertThat(settlements.submissionCount(SettlementKind.RIDER_EARNING))
+                .as("越权调用不得产生新的结算投递").isEqualTo(1);
+        // 骑手本人重放仍然照常幂等回放
+        assertThat(service.finishReceiptCodeCompletion(TENANT, delivered.orderId(), "4321", rider,
+                key("rider-replay"), "t").submission().outcome()).isEqualTo(Outcome.DUPLICATE);
+    }
+
+    @Test
     @DisplayName("管理员强制放款：重投同一幂等键的收益命令、重复回 DUPLICATE、未完成订单点名拒绝")
     void adminForceReleaseReplaysEarningWithTheSameIdempotencyKey() {
         ErrandOrder delivered = deliver(accept(paid(placed())));

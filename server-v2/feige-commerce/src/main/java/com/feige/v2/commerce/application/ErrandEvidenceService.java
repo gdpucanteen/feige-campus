@@ -3,8 +3,10 @@ package com.feige.v2.commerce.application;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -109,6 +111,10 @@ public class ErrandEvidenceService {
 
         ErrandOrder order = orders.findByIdInTenant(command.orderId(), command.tenantId())
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("跑腿订单不存在: " + command.orderId()));
+        // 证据提交人必须是订单当前接单骑手：中转交接后旧骑手已失权，他此前传的照片
+        // 不能继续充当新骑手的阶段门槛（合格计数也只数当前骑手提交的行，见 countAccepted）。
+        Invariant.check(order.riderId() != null && order.riderId().equals(actor.actorId()),
+                ErrorCode.ACCESS_DENIED, "只有订单当前接单骑手可以提交阶段证据");
         ErrandEvidencePolicy policy = order.policy().evidenceFor(command.stage());
         Invariant.check(policy.acceptsUploads(), ErrorCode.ERRAND_EVIDENCE_POLICY_VIOLATED,
                 "该订单" + stageLabel(command.stage()) + "照片策略为 DISABLED，不允许上传");
@@ -120,7 +126,9 @@ public class ErrandEvidenceService {
                     ErrorCode.ERRAND_EVIDENCE_POLICY_VIOLATED, "拍摄时刻不在可信窗口内，疑似相册旧图");
         }
 
-        int acceptedBefore = evidence.countAccepted(command.tenantId(), order.orderId(), command.stage());
+        // 只数当前骑手提交的合格行：中转交接后旧骑手的照片不满足新骑手的门槛，也不占张数上限。
+        int acceptedBefore = evidence.countAccepted(command.tenantId(), order.orderId(), command.stage(),
+                order.riderId());
         List<ErrandEvidence> staged = new ArrayList<>();
         Instant now = time.now();
         Instant expiresAt = now.plusSeconds(Duration.ofDays(order.policy().evidenceRetentionDays()).toSeconds());
@@ -149,7 +157,9 @@ public class ErrandEvidenceService {
         ErrandOrder order = orders.findByIdInTenant(orderId, tenantId)
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("跑腿订单不存在: " + orderId));
         ErrandEvidencePolicy policy = order.policy().evidenceFor(stage);
-        int accepted = evidence.countAccepted(tenantId, orderId, stage);
+        // 合格计数只数当前骑手提交的行（中转交接后旧骑手照片不算数）；无骑手单计数为 0。
+        int accepted = order.riderId() == null ? 0
+                : evidence.countAccepted(tenantId, orderId, stage, order.riderId());
         int missing = 0;
         List<String> reasons = new ArrayList<>();
         if (policy.requirement() == com.feige.v2.commerce.domain.errand.ErrandEvidenceRequirement.REQUIRED
@@ -227,5 +237,79 @@ public class ErrandEvidenceService {
 
     private static String stageLabel(ErrandEvidenceStage stage) {
         return stage == ErrandEvidenceStage.PICKUP ? "取货" : "送达";
+    }
+
+    /**
+     * 证据审核回写（ER-4）：把仍停留 {@code PENDING} 的证据按媒体对象<b>当前</b>事实推进为
+     * {@code ACCEPTED} / {@code REJECTED}，返回本轮真正回写的条数。
+     *
+     * <p>为什么必须有这一步：证据在提交时按媒体当时的审核事实定状态——媒体尚未过审就落
+     * {@code PENDING}。此后媒体审核（机器扫描或人工台）出结论时，全仓没有任何回写点，
+     * 于是 {@code PENDING} 永不推进、{@code REJECTED} 永不产生；REQUIRED 策略下阶段门槛永远不满足，
+     * 订单卡死，且"证据被拒"这个事实在数据里根本不存在。
+     *
+     * <p>回写口径（三态严格互斥，判不出来就不动）：
+     * <ul>
+     *   <li>媒体事实读不到（对象不存在 / 跨租户）→ {@code REJECTED}（证据永久不可用）；</li>
+     *   <li>媒体已删除 → {@code REJECTED}（删除原因记进 {@code rejectReason}）；</li>
+     *   <li>媒体审核明确拒绝 → {@code REJECTED}；</li>
+     *   <li>媒体审核通过且未隔离 → {@code ACCEPTED}；</li>
+     *   <li>其余（仍在扫描中 / 临时隔离）→ 保持 {@code PENDING}，等下一轮，<b>绝不伪装合格</b>。</li>
+     * </ul>
+     *
+     * <p>并发用 {@code expectVersion} CAS：多副本同时回写只有一行版本号对得上，另一行冲突跳过
+     * （与 {@link #restrictExpiredEvidence} 同款）。整批不因一行冲突而停下；非冲突错误照常上抛，
+     * 不把真实故障吞成"本轮没有可回写的行"。
+     */
+    public int reconcilePendingEvidence(int limit) {
+        Invariant.check(limit > 0, ErrorCode.VALIDATION_FAILED, "扫描批量必须为正");
+        Instant now = time.now();
+        List<ErrandEvidence> candidates = evidence.scanPending(limit);
+        // 一次批量取回整批媒体事实（按租户分组：端口是租户收窄的）。
+        // 旧实现逐条 media.findFacts：每轮 200 条证据就是 200 次跨上下文查询（N+1）。
+        Map<Long, List<PublicId>> mediaIdsByTenant = new LinkedHashMap<>();
+        for (ErrandEvidence candidate : candidates) {
+            mediaIdsByTenant.computeIfAbsent(candidate.tenantId(), tenant -> new ArrayList<>())
+                    .add(candidate.mediaId());
+        }
+        Map<Long, Map<PublicId, ErrandEvidenceMediaPort.MediaFacts>> factsByTenant = new LinkedHashMap<>();
+        mediaIdsByTenant.forEach((tenantId, mediaIds) ->
+                factsByTenant.put(tenantId, media.findFactsBatch(tenantId, mediaIds)));
+        int reconciled = 0;
+        for (ErrandEvidence candidate : candidates) {
+            // 扫描谓词已是 PENDING，这里再判一次：防御"仓储实现放宽了谓词"时误写终态行。
+            if (candidate.status() != ErrandEvidenceStatus.PENDING) {
+                continue;
+            }
+            Optional<ErrandEvidenceMediaPort.MediaFacts> facts = Optional.ofNullable(
+                    factsByTenant.getOrDefault(candidate.tenantId(), Map.of()).get(candidate.mediaId()));
+            ErrandEvidenceStatus next;
+            String reason;
+            if (facts.isEmpty()) {
+                next = ErrandEvidenceStatus.REJECTED;
+                reason = "媒体对象不存在或不属于当前租户，证据不可用";
+            } else if (facts.get().deleted()) {
+                next = ErrandEvidenceStatus.REJECTED;
+                reason = "媒体已删除，证据不可用";
+            } else if (facts.get().moderationRejected()) {
+                next = ErrandEvidenceStatus.REJECTED;
+                reason = "媒体审核未通过";
+            } else if (facts.get().moderationApproved()) {
+                next = ErrandEvidenceStatus.ACCEPTED;
+                reason = null;
+            } else {
+                // 仍在审核中：保持 PENDING，下一轮再看。判不出来就不放行。
+                continue;
+            }
+            try {
+                evidence.update(candidate.withStatus(next, reason, candidate.version() + 1, now));
+                reconciled++;
+            } catch (com.feige.v2.kernel.error.V2Exception conflict) {
+                if (conflict.errorCode() != ErrorCode.OPTIMISTIC_LOCK_CONFLICT) {
+                    throw conflict;
+                }
+            }
+        }
+        return reconciled;
     }
 }

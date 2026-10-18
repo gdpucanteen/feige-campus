@@ -43,6 +43,11 @@ public record SettlementCommand(
         ESCROW_RELEASE(true, true),
         /** 二手退款给买家。 */
         ESCROW_REFUND(true, true),
+        /**
+         * 二手平台佣金确认收入：担保户 → 平台收入（买家服务费 + 卖家佣金）。
+         * 单边命令（payer=担保持有账户，payee 由资金侧按 PLATFORM_REVENUE 补对手方）。
+         */
+        SECONDHAND_PLATFORM_FEE(true, false),
         /** 跑腿骑手收入入账。 */
         RIDER_EARNING(false, true),
         /** 跑腿取消后从骑手扣回。 */

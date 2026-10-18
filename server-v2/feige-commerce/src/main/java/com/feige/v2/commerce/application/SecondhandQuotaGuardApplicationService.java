@@ -34,6 +34,9 @@ public class SecondhandQuotaGuardApplicationService {
 
     private static final int MAX_SELLERS_PER_ROUND = 200;
 
+    /** 单卖家单轮最多锁定的在线商品数：与旧实现的执行上限同量级，超出部分下一轮继续收敛。 */
+    private static final int MAX_LISTINGS_PER_SELLER = 200;
+
     private final SecondhandListingRepository listings;
     private final SecondhandGlobalSettingRepository settingsStore;
     private final SecondhandMembershipEntitlementRepository entitlements;
@@ -102,21 +105,32 @@ public class SecondhandQuotaGuardApplicationService {
             }
             overSellers++;
             // 单卖家"下架多件 + 一条卖家通知"同一事务：下架必有通知（不静默删除是硬边界）。
+            // 事务内用锁定读按"当前真实在线数"重算超额量（见 delistOldestBeyond）：
+            // 多副本并发时后到的事务会等先到事务提交，不会两个副本各按同一份陈旧计数各删一遍。
             delisted += unitOfWork.inTransaction(
-                    () -> delistOldestBeyond(tenantId, count.sellerId(), count.onlineCount(), retained));
+                    () -> delistOldestBeyond(tenantId, count.sellerId(), retained));
         }
         return new RoundSummary(scanned, overSellers, delisted, truncated);
     }
 
     // ------------------------------------------------------------------ 内部
 
-    private int delistOldestBeyond(long tenantId, PublicId sellerId, long onlineCount, int retained) {
-        long over = onlineCount - retained;
+    /**
+     * 从旧到新下架至保留额度内，返回本轮真正下架件数。
+     *
+     * <p><b>为什么是锁定读而不是普通读</b>：配额守卫在多副本下会同时扫到同一卖家。旧实现用
+     * 普通读拿清单，两个副本可能都按同一份"在线 N 件、超额 over 件"各删 over 件，合计 2×over，
+     * 把卖家删到低于保留额度（freeQuota + keepRecentN）。锁定读使同一卖家的执行串行化：
+     * 后到事务在锁释放后读到的是已更新的行集，超额量随之为 0 或只剩真实缺口，
+     * 最多删到保留额度为止。
+     */
+    private int delistOldestBeyond(long tenantId, PublicId sellerId, int retained) {
+        List<SecondhandListing> ordered = listings.lockOnlineBySellerOrdered(tenantId, sellerId,
+                MAX_LISTINGS_PER_SELLER);
+        long over = (long) ordered.size() - retained;
         if (over <= 0) {
             return 0;
         }
-        List<SecondhandListing> ordered = listings.findOnlineBySellerOrdered(tenantId, sellerId,
-                (int) Math.min(onlineCount, 200));
         List<PublicId> removed = new ArrayList<>();
         for (SecondhandListing listing : ordered) {
             if (removed.size() >= over) {

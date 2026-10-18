@@ -25,6 +25,7 @@ import com.feige.v2.identity.domain.TenantMembership;
 import com.feige.v2.identity.fakes.InMemoryRepositories;
 import com.feige.v2.identity.fakes.RecordingPorts;
 import com.feige.v2.identity.fakes.StubSecurityPorts;
+import com.feige.v2.identity.port.LoginAuditPort;
 import com.feige.v2.identity.port.LoginStateRepository;
 import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.kernel.error.ErrorCode;
@@ -69,6 +70,8 @@ public final class IdentityHarness {
     public final RecordingPorts.Audits audit = new RecordingPorts.Audits();
     public final RecordingPorts.Events events = new RecordingPorts.Events();
     public final RecordingPorts.Evidences evidence = new RecordingPorts.Evidences();
+    /** 登录安全审计（login_audit 的内存版）：断言每次登录尝试落结构化事实、异常标记正确。 */
+    public final LoginAuditPort.InMemory loginAudit = new LoginAuditPort.InMemory();
 
     public final IdentityConfiguration configuration;
     public final IdentityConfiguration.IdentityServices services;
@@ -86,6 +89,8 @@ public final class IdentityHarness {
                 accountStore, credentialStore, sessionStore, verificationStore, schoolStore, policyStore,
                 membershipStore, hasher, verifier, tokenIssuer, tokenVerifier, hmacIndexer, evidence, otp,
                 audit, idempotencyLog, events, clock), loginStateStore, UnitOfWork.passthrough());
+        // 与生产装配同一后置注入点：登录审计 sink。
+        this.services.identity().setLoginAuditSink(loginAudit);
     }
 
     public static IdentityHarness create() {

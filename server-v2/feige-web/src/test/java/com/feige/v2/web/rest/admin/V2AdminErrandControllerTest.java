@@ -102,9 +102,11 @@ class V2AdminErrandControllerTest {
                 org.mockito.Mockito.mock(com.feige.v2.money.application.WalletApplicationService.class);
         com.feige.v2.content.port.AuthorQueryPort authors =
                 org.mockito.Mockito.mock(com.feige.v2.content.port.AuthorQueryPort.class);
+        com.feige.v2.platform.media.MediaApplicationService mediaLibrary =
+                org.mockito.Mockito.mock(com.feige.v2.platform.media.MediaApplicationService.class);
         mvc = V2AdminEndpointHarness.mvc(new V2AdminErrandController(errands, evidence, locations, contacts,
                 receiptCodes, configs, slaTasks, V2AdminEndpointHarness.adminAudit(audit),
-                TimeProvider.fixed(V2AdminEndpointHarness.T0), wallets, authors, riders),
+                TimeProvider.fixed(V2AdminEndpointHarness.T0), wallets, authors, riders, mediaLibrary),
                 V2AdminEndpointHarness.tenants());
     }
 
@@ -435,7 +437,7 @@ class V2AdminErrandControllerTest {
                 .andExpect(jsonPath("$.action").value("ERRAND_RIDER_APPROVE"))
                 .andExpect(jsonPath("$.state").value("APPLIED"));
 
-        verify(riders).approve(any(), eq(RIDER_ID));
+        verify(riders).approve(any(com.feige.v2.contracts.tenant.ActiveTenant.class), eq(RIDER_ID), any(String.class));
         assertThat(audit.appended).hasSize(1);
         assertThat(audit.appended.get(0).action())
                 .isEqualTo(AdminAuditService.SensitiveAction.ERRAND_RIDER_APPROVE.actionCode());
@@ -496,7 +498,7 @@ class V2AdminErrandControllerTest {
                 .andExpect(jsonPath("$.action").value("ERRAND_RIDER_DENY"))
                 .andExpect(jsonPath("$.state").value("APPLIED"));
 
-        verify(riders).deny(any(), eq(RIDER_ID), eq("证件缺失，不予通过"));
+        verify(riders).deny(any(com.feige.v2.contracts.tenant.ActiveTenant.class), eq(RIDER_ID), eq("证件缺失，不予通过"), any(String.class));
         assertThat(audit.appended).hasSize(1);
         assertThat(audit.appended.get(0).action())
                 .isEqualTo(AdminAuditService.SensitiveAction.ERRAND_RIDER_DENY.actionCode());

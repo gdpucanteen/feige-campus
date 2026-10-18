@@ -15,7 +15,11 @@ import com.feige.v2.kernel.id.PublicId;
 public interface DirectMessageAdminReadPort {
     List<Message> pageOf(long tenantId, PublicId conversationId, int limit);
 
-    record Message(PublicId id, String body, Instant sentAt, Instant readAt,
+    /**
+     * {@code senderId} 是发送者用户 ID（{@code direct_message.sender_id}）：管理端"谁发了什么给谁"
+     * 的归属格。销毁的消息仍然带它——销毁只封正文与附件（见类注释），发送者属于会话事实。
+     */
+    record Message(PublicId id, PublicId senderId, String body, Instant sentAt, Instant readAt,
                    String contentState, boolean attachmentPresent, Instant destroyedAt) {
     }
 }

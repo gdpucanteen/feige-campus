@@ -52,7 +52,7 @@ class ScheduleTest {
         media = new MediaApplicationService(new InMemoryMediaRepository(), new InMemoryBlob(),
                 new FixedScanner(), new V2PlatformTestFakes.FakeModerationQueue(),
                 new TestDoubles.InMemoryJobs(), new V2PlatformTestFakes.FakeAccessGateway(),
-                MediaPolicy.defaults(), TimeProvider.fixed(T0));
+                MediaPolicy.defaults(), TimeProvider.fixed(T0), new V2PlatformTestFakes.FakeMediaIdempotencyLog());
         service = new ScheduleApplicationService(schedule, media, TimeProvider.fixed(T0));
         tenant = new ActiveTenant(V2PlatformTestFakes.id(), V2PlatformTestFakes.SCHOOL_A,
                 V2PlatformTestFakes.SCHOOL_A, ActorRole.STUDENT, 1L, java.util.Set.of());
@@ -187,6 +187,49 @@ class ScheduleTest {
         var history = service.historicalSessions(tenant, TERM, 50);
         assertThat(history).as("旧批次排课不得被删除").hasSize(2);
         assertThat(history).allMatch(session -> session.classroom().equals("A101"));
+    }
+
+    @Test
+    @DisplayName("课程列表只出本校：租户只信令牌，不接受入参租户")
+    void coursesOfAreTenantScoped() {
+        schedule.courses.put("CS101", new Course(PublicId.random(), V2PlatformTestFakes.SCHOOL_A, "CS101",
+                "编译原理", null, new BigDecimal("4.00"), Course.SOURCE_MANUAL, null, 1L, T0));
+        schedule.courses.put("CS102", new Course(PublicId.random(), V2PlatformTestFakes.SCHOOL_B, "CS102",
+                "他校课程", null, new BigDecimal("3.00"), Course.SOURCE_MANUAL, null, 1L, T0));
+
+        var page = service.coursesOf(tenant, null, 10);
+
+        assertThat(page.items()).extracting(Course::code).containsExactly("CS101");
+        assertThat(page.hasMore()).isFalse();
+    }
+
+    @Test
+    @DisplayName("课程列表游标分页：hasMore 与 nextCursor 同时给出")
+    void coursesOfPaginates() {
+        for (int i = 0; i < 3; i++) {
+            schedule.courses.put("C" + i, new Course(PublicId.random(), V2PlatformTestFakes.SCHOOL_A, "C" + i,
+                    "课程" + i, null, null, Course.SOURCE_MANUAL, null, 1L, T0));
+        }
+
+        var page = service.coursesOf(tenant, null, 2);
+
+        assertThat(page.items()).hasSize(2);
+        assertThat(page.hasMore()).isTrue();
+        assertThat(page.nextCursor()).isNotBlank();
+    }
+
+    @Test
+    @DisplayName("跨校课程 id 一律 TENANT_MISMATCH：端口 courseById 不带租户，校验必须落在这一层")
+    void courseOfRejectsOtherSchoolCourse() {
+        PublicId otherId = PublicId.random();
+        schedule.courses.put("CS102", new Course(otherId, V2PlatformTestFakes.SCHOOL_B, "CS102",
+                "他校课程", null, new BigDecimal("3.00"), Course.SOURCE_MANUAL, null, 1L, T0));
+
+        assertThatThrownBy(() -> service.courseOf(tenant, otherId))
+                .as("端口只按 id 取，若不在这里补租户校验，跨校课程会被当成“存在且可读”")
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.TENANT_MISMATCH);
     }
 
     @Test
@@ -338,6 +381,19 @@ class ScheduleTest {
         }
 
         @Override
+        public com.feige.v2.kernel.pagination.CursorPage<Course> coursesOf(long tenantId, PublicId cursor,
+                                                                          int limit) {
+            List<Course> items = courses.values().stream()
+                    .filter(course -> course.tenantId() == tenantId)
+                    .sorted(java.util.Comparator.comparing(course -> course.id().value()))
+                    .toList();
+            boolean hasMore = items.size() > limit;
+            List<Course> pageItems = hasMore ? items.subList(0, limit) : items;
+            String next = hasMore ? pageItems.get(pageItems.size() - 1).id().value() : null;
+            return new com.feige.v2.kernel.pagination.CursorPage<>(List.copyOf(pageItems), next, hasMore);
+        }
+
+        @Override
         public boolean insertCourse(Course course) {
             return courses.putIfAbsent(course.code(), course) == null;
         }
@@ -451,6 +507,17 @@ class ScheduleTest {
                 return false;
             }
             rows.put(object.id(), object);
+            return true;
+        }
+
+        @Override
+        public boolean rekeyAfterCleanup(com.feige.v2.platform.media.MediaObject object, String newObjectKey,
+                                         long newByteSize, String newSha256) {
+            com.feige.v2.platform.media.MediaObject current = rows.get(object.id());
+            if (current == null || current.version() != object.version()) {
+                return false;
+            }
+            rows.put(object.id(), current.rekeyedAfterCleanup(newObjectKey, newByteSize, newSha256));
             return true;
         }
 

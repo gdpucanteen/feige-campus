@@ -84,7 +84,37 @@ public class SettlementApplicationService {
         // 结算 = 结算单 + 账本分录 + 事件 + 审计的多步写，任何一步单独落地都是一条资金差异。
         SettlementResult result;
         try {
-            result = unitOfWork.inTransaction(() -> settleInTx(command, operatorId, customerSlot));
+            result = unitOfWork.inTransaction(() -> settleInTx(command, operatorId, customerSlot, true));
+        } catch (PostingFailed failure) {
+            persistPostingFailure(failure);
+            throw failure.cause();
+        }
+        return result;
+    }
+
+    /**
+     * 提现放款专用入口：只允许既有 PENDING 结算出款。
+     *
+     * <p>为什么单独开一条：管理端"放款"与"驳回"是两个事务，旧实现先读状态再调用 {@link #settle}，
+     * 两个事务交错时驳回已提交、放款仍按内存里的 PENDING 继续——被驳回的提现被放款，并可能
+     * 吃掉同钱包其它冻结余额。这里用行锁 + 事务内终态断言把判断和出款绑在一起：
+     * 驳回方先提交则放款读到 FAILED 直接拒绝；放款方先拿到行锁则驳回方等待，最终由版本 CAS 裁决。
+     */
+    public SettlementResult settlePendingOnly(SettlementCommand command, PublicId operatorId,
+                                              LedgerBalanceSlot customerSlot) {
+        Objects.requireNonNull(command, "command");
+        SettlementResult result;
+        try {
+            result = unitOfWork.inTransaction(() -> {
+                SettlementRecord locked = settlements.findByBusinessEventForUpdate(command.businessEventId())
+                        .orElseThrow(() -> ErrorCode.SETTLEMENT_NOT_ELIGIBLE
+                                .of("提现 " + command.aggregateId() + " 没有结算记录，拒绝放款"));
+                if (locked.state() != SettlementRecord.State.PENDING) {
+                    throw ErrorCode.SETTLEMENT_NOT_ELIGIBLE.of("提现 " + command.aggregateId() + " 状态 "
+                            + locked.state() + " 不可放款（只有 PENDING 可以放款）");
+                }
+                return settleInTx(command, operatorId, customerSlot, false);
+            });
         } catch (PostingFailed failure) {
             persistPostingFailure(failure);
             throw failure.cause();
@@ -184,7 +214,7 @@ public class SettlementApplicationService {
     }
 
     private SettlementResult settleInTx(SettlementCommand command, PublicId operatorId,
-                                        LedgerBalanceSlot customerSlot) {
+                                        LedgerBalanceSlot customerSlot, boolean allowFailedRetry) {
         if (command.tenantId() == null) {
             throw ErrorCode.TENANT_CONTEXT_MISSING.of("结算命令缺少租户上下文");
         }
@@ -199,7 +229,8 @@ public class SettlementApplicationService {
                     done.amount(), done.state(), true, 0);
         }
         SettlementRecord inFlight = existing.orElse(null);
-        requireNotAlreadyDone(settlements.findByUniqueKey(tenantId, command.aggregateId(), command.kind()), command);
+        requireNotAlreadyDone(settlements.findByUniqueKey(tenantId, command.aggregateId(), command.kind(),
+                SettlementRecord.scopeSuffixOf(command)), command);
 
         PublicId settlementId = inFlight == null ? ids.next() : inFlight.settlementId();
         List<LedgerLeg> legs = planLegs(command, settlementId, customerSlot);
@@ -211,6 +242,11 @@ public class SettlementApplicationService {
             events.publish(EventKind.SETTLEMENT_REQUESTED, ids.next(), record.settlementId(), tenantId, now,
                     command.traceId(), payload(record, now));
         } else if (record.state() == SettlementRecord.State.FAILED) {
+            if (!allowFailedRetry) {
+                // 提现放款路径：FAILED 是"已驳回"的终局（解冻已做），绝不能按"重试"复活。
+                throw ErrorCode.SETTLEMENT_NOT_ELIGIBLE.of("结算 " + record.settlementId()
+                        + " 状态 FAILED（已驳回/已失败），不允许复活");
+            }
             record = settlements.save(record.retried(now), record.expectedVersion());
         }
 

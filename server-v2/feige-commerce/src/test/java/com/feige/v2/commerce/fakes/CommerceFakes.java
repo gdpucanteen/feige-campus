@@ -82,6 +82,24 @@ public final class CommerceFakes {
         return CursorPage.of(items, hasMore && !items.isEmpty() ? idOf.apply(items.get(items.size() - 1)).value() : null);
     }
 
+    /**
+     * 管理端用户行为时间线专用翻页：ID 倒序（最新在前，UUIDv7 即创建序），
+     * cursor 语义为"小于"（旧于本页末条）——与生产 {@code orderBy(ID.desc())} +
+     * {@code ID < cursor} 的 keyset 翻页同口径。
+     */
+    private static <T> CursorPage<T> pageDesc(Collection<T> candidates, Function<T, PublicId> idOf, String cursor,
+                                              int limit) {
+        List<T> sorted = candidates.stream()
+                .sorted(Comparator.comparing(idOf, BY_ID).reversed())
+                .toList();
+        List<T> beforeCursor = cursor == null || cursor.isBlank() ? sorted : sorted.stream()
+                .filter(item -> PublicId.compare(idOf.apply(item), PublicId.parse(cursor)) < 0)
+                .toList();
+        boolean hasMore = beforeCursor.size() > limit;
+        List<T> items = beforeCursor.subList(0, Math.min(limit, beforeCursor.size()));
+        return CursorPage.of(items, hasMore && !items.isEmpty() ? idOf.apply(items.get(items.size() - 1)).value() : null);
+    }
+
     /** 二手订单仓储：条件更新失败即返回 false，与 {@code UPDATE ... WHERE order_state=? AND version=?} 同语义。 */
     public static final class SecondhandOrders implements SecondhandOrderRepository {
 
@@ -204,6 +222,20 @@ public final class CommerceFakes {
             return page(mine, SecondhandOrder::orderId, cursor, pageSize);
         }
 
+        /**
+         * 管理端用户行为时间线（买家视角）：与 jOOQ 侧同谓词（租户 + 买家两把锁），
+         * ID 倒序（最新在前）游标翻页，cursor 语义为"小于"。
+         */
+        @Override
+        public synchronized CursorPage<SecondhandOrder> findAdminTimelinePage(long tenantId, PublicId buyerId,
+                                                                              String cursor, int limit) {
+            java.util.Objects.requireNonNull(buyerId, "buyerId");
+            return pageDesc(store.values().stream()
+                    .filter(order -> order.tenantId() == tenantId)
+                    .filter(order -> buyerId.equals(order.buyerId()))
+                    .toList(), SecondhandOrder::orderId, cursor, limit);
+        }
+
         /** 共同过滤：租户 + 角色视角（+ 可选派生状态），与生产 SQL 同口径。 */
         private List<SecondhandOrder> byParty(PartyRole role, long tenantId, PublicId partyId, ListState state) {
             return store.values().stream()
@@ -253,6 +285,17 @@ public final class CommerceFakes {
                 return false;
             }
             store.put(next.listingId(), next);
+            return true;
+        }
+
+        @Override
+        public synchronized boolean incrementViewCount(PublicId listingId) {
+            SecondhandListing current = store.get(listingId);
+            if (current == null) {
+                return false;
+            }
+            // 假库没有 viewCount 字段构造器（领域对象不可变），这里只返回 true 表示"计数管道可达"，
+            // 单测不断言具体浏览数。
             return true;
         }
 
@@ -370,6 +413,20 @@ public final class CommerceFakes {
                     .toList();
         }
 
+        /**
+         * 锁定读（多副本配额守卫）：单线程内存台架没有并发事务，等价于普通读。
+         *
+         * <p>真实的串行化语义（后到事务等先到事务提交后再读）只能由 jOOQ 的
+         * {@code SELECT ... FOR UPDATE} 在真库上证明；台架负责的是服务层"按锁定读结果重算超额量"
+         * 这条编排逻辑——见 {@code SecondhandQuotaGuardApplicationServiceTest} 的陈旧副本用例。
+         */
+        @Override
+        public synchronized java.util.List<SecondhandListing> lockOnlineBySellerOrdered(long tenantId,
+                                                                                        PublicId sellerId,
+                                                                                        int limit) {
+            return findOnlineBySellerOrdered(tenantId, sellerId, limit);
+        }
+
         /** 卖家在线计数分组（V46）。 */
         @Override
         public synchronized java.util.List<SellerOnlineCount> countOnlineGroupBySeller(long tenantId) {
@@ -408,6 +465,19 @@ public final class CommerceFakes {
                     mine.stream().filter(l -> l.state() == SecondhandListing.State.REVIEWING).count(),
                     mine.stream().filter(l -> l.state() == SecondhandListing.State.REJECTED).count(),
                     mine.stream().filter(l -> l.state() == SecondhandListing.State.SOLD).count());
+        }
+
+        /**
+         * 管理端用户行为时间线（卖家视角）：与 jOOQ 侧同谓词（租户 + 卖家，含已售/已下架全部状态；
+         * 内存 fake 无软删行，生产的 {@code DELETED_AT IS NULL} 恒成立），ID 倒序、cursor"小于"语义。
+         */
+        @Override
+        public synchronized CursorPage<SecondhandListing> findAdminTimelinePage(long tenantId, PublicId sellerId,
+                                                                                String cursor, int limit) {
+            java.util.Objects.requireNonNull(sellerId, "sellerId");
+            return pageDesc(store.values().stream()
+                    .filter(listing -> listing.tenantId() == tenantId && sellerId.equals(listing.sellerId()))
+                    .toList(), SecondhandListing::listingId, cursor, limit);
         }
     }
 
@@ -549,6 +619,9 @@ public final class CommerceFakes {
     public static final class RiderProfiles implements RiderProfileRepository {
 
         private final Map<PublicId, RiderProfile> store = new ConcurrentHashMap<>();
+
+        /** V91：培训考试通过时刻，独立于 RiderProfile 记录（未进聚合，与生产列同口径）。 */
+        private final Map<PublicId, Instant> trainingPassedAt = new ConcurrentHashMap<>();
 
         /** 测试夹具：平台侧已建好的档案行（含审批/停用事实）。生产代码没有这个入口。 */
         public synchronized void put(RiderProfile profile) {
@@ -776,6 +849,37 @@ public final class CommerceFakes {
                     qualification.activeFrom(), qualification.activeTo(),
                     qualification.approvedAt(), qualification.approvedBy(), qualification.suspendedUntil(),
                     deniedAt, deniedBy, deniedReason);
+        }
+
+        // ------------------------------------------------------------------ 规则培训考试（V91）
+
+        @Override
+        public synchronized Optional<Instant> findTrainingPassedAt(long tenantId, PublicId riderId) {
+            // 以培训事实 map 为准：标记过即视为已通过。无档案行但 map 有值在生产不可能发生
+            // （markTrainingPassed 要求行存在），测试双里这样放宽是为了让"先建材料后建档"的用例不被门禁误挡。
+            RiderProfile profile = store.get(riderId);
+            if (profile != null && profile.tenantId() != tenantId) {
+                return Optional.empty();
+            }
+            return Optional.ofNullable(trainingPassedAt.get(riderId));
+        }
+
+        @Override
+        public synchronized boolean markTrainingPassed(long tenantId, PublicId riderId, Instant passedAt) {
+            RiderProfile profile = store.get(riderId);
+            if (profile == null || profile.tenantId() != tenantId || trainingPassedAt.containsKey(riderId)) {
+                return false;
+            }
+            trainingPassedAt.put(riderId, passedAt);
+            // 与生产一致：写事实也推进整行版本（自助半区 version +1）。
+            store.put(riderId, new RiderProfile(
+                    withVersion(profile.selfService(), profile.version() + 1), profile.qualification()));
+            return true;
+        }
+
+        /** 测试夹具：直接把某骑手置为"已通过培训考试"。 */
+        public synchronized void markTrainingPassedForTest(PublicId riderId, Instant passedAt) {
+            trainingPassedAt.put(riderId, passedAt);
         }
     }
 
@@ -1042,6 +1146,22 @@ public final class CommerceFakes {
             return (order.autoCompleteDeadlineAt() == null ? "n"
                     : String.valueOf(order.autoCompleteDeadlineAt().toEpochMilli()))
                     + "|" + order.orderId().value();
+        }
+
+        /**
+         * 管理端用户行为时间线（发布者或骑手视角）：与 jOOQ 侧同谓词（租户 + 任一侧当事人，
+         * riderId 为 NULL 时 SQL 的 {@code RIDER_ID = ?} 不命中，fake 同步守卫），
+         * ID 倒序（最新在前）游标翻页，cursor 语义为"小于"。
+         */
+        @Override
+        public synchronized CursorPage<ErrandOrder> findAdminTimelinePage(long tenantId, PublicId userId,
+                                                                           String cursor, int limit) {
+            java.util.Objects.requireNonNull(userId, "userId");
+            return pageDesc(store.values().stream()
+                    .filter(order -> order.tenantId() == tenantId)
+                    .filter(order -> userId.equals(order.publisherId())
+                            || (order.riderId() != null && userId.equals(order.riderId())))
+                    .toList(), ErrandOrder::orderId, cursor, limit);
         }
 
         /** 与 jOOQ 侧同谓词：租户 + 当事人（任一侧）两把锁，ID 倒序取前 limit 条。 */
@@ -1455,20 +1575,44 @@ public final class CommerceFakes {
     public static final class EvidenceMedia implements com.feige.v2.commerce.port.ErrandEvidenceMediaPort {
 
         private record Row(long tenantId, PublicId ownerId, String sha256, boolean moderationApproved,
-                           boolean deleted) {
+                           boolean deleted, boolean moderationRejected) {
         }
 
         private final Map<PublicId, Row> store = new ConcurrentHashMap<>();
 
         /** 测试夹具：登记一条可用的媒体事实（审核通过、未删除、未隔离）。 */
         public synchronized void publish(long tenantId, PublicId mediaId, PublicId ownerId, String sha256) {
-            store.put(mediaId, new Row(tenantId, ownerId, sha256, true, false));
+            store.put(mediaId, new Row(tenantId, ownerId, sha256, true, false, false));
         }
 
         /** 测试夹具：登记一条任意形状的媒体事实（可注入"未审核/已删除"等拒绝路径）。 */
         public synchronized void publish(long tenantId, PublicId mediaId, PublicId ownerId, String sha256,
                                          boolean moderationApproved, boolean deleted) {
-            store.put(mediaId, new Row(tenantId, ownerId, sha256, moderationApproved, deleted));
+            store.put(mediaId, new Row(tenantId, ownerId, sha256, moderationApproved, deleted, false));
+        }
+
+        /** 测试夹具：登记一条审核被拒的媒体事实（ER-4：证据回写应落 REJECTED）。 */
+        public synchronized void publishRejected(long tenantId, PublicId mediaId, PublicId ownerId,
+                                                 String sha256) {
+            store.put(mediaId, new Row(tenantId, ownerId, sha256, false, false, true));
+        }
+
+        /** 测试夹具：把已登记的媒体事实改成"审核通过"（模拟审核后台出结论）。 */
+        public synchronized void approve(PublicId mediaId) {
+            Row row = store.get(mediaId);
+            if (row != null) {
+                store.put(mediaId, new Row(row.tenantId(), row.ownerId(), row.sha256(), true, row.deleted(),
+                        false));
+            }
+        }
+
+        /** 测试夹具：把已登记的媒体事实改成"审核拒绝"。 */
+        public synchronized void reject(PublicId mediaId) {
+            Row row = store.get(mediaId);
+            if (row != null) {
+                store.put(mediaId, new Row(row.tenantId(), row.ownerId(), row.sha256(), false, row.deleted(),
+                        true));
+            }
         }
 
         @Override
@@ -1480,7 +1624,7 @@ public final class CommerceFakes {
             if (!row.ownerId().equals(uploaderId) || !row.moderationApproved() || row.deleted()) {
                 throw ErrorCode.MEDIA_REJECTED.of("媒体不能作为跑腿证据: " + mediaId.value());
             }
-            return new MediaFacts(mediaId, row.ownerId(), row.sha256(), true, false);
+            return new MediaFacts(mediaId, row.ownerId(), row.sha256(), true, false, false);
         }
 
         @Override
@@ -1490,7 +1634,7 @@ public final class CommerceFakes {
                 return Optional.empty();
             }
             return Optional.of(new MediaFacts(mediaId, row.ownerId(), row.sha256(), row.moderationApproved(),
-                    row.deleted()));
+                    row.deleted(), row.moderationRejected()));
         }
     }
 
@@ -1564,8 +1708,9 @@ public final class CommerceFakes {
 
         @Override
         public synchronized int countAccepted(long tenantId, PublicId orderId,
-                com.feige.v2.commerce.domain.errand.ErrandEvidenceStage stage) {
+                com.feige.v2.commerce.domain.errand.ErrandEvidenceStage stage, PublicId riderId) {
             return (int) findByOrder(tenantId, orderId, stage).stream()
+                    .filter(evidence -> evidence.uploadedBy().equals(riderId))
                     .filter(evidence -> evidence.status()
                             == com.feige.v2.commerce.domain.errand.ErrandEvidenceStatus.ACCEPTED)
                     .count();
@@ -1611,6 +1756,22 @@ public final class CommerceFakes {
                             com.feige.v2.commerce.domain.errand.ErrandEvidence::id, BY_ID))
                     .toList();
         }
+
+        /**
+         * 审核回写输入侧（ER-4）：与 jOOQ 侧同口径——{@code review_status = PENDING}，
+         * 按 {@code createdAt} 升序（先提交的先回写），跨租户（无 tenant 谓词）。
+         */
+        @Override
+        public synchronized List<com.feige.v2.commerce.domain.errand.ErrandEvidence> scanPending(int limit) {
+            return store.values().stream()
+                    .filter(item -> item.status()
+                            == com.feige.v2.commerce.domain.errand.ErrandEvidenceStatus.PENDING)
+                    .sorted(Comparator.comparing(
+                                    com.feige.v2.commerce.domain.errand.ErrandEvidence::createdAt)
+                            .thenComparing(com.feige.v2.commerce.domain.errand.ErrandEvidence::id, BY_ID))
+                    .limit(limit)
+                    .toList();
+        }
     }
 
     /** 定位轨迹仓储：一单一行（PK order_id），写入全走 version CAS，与 jOOQ 侧同语义。 */
@@ -1629,6 +1790,18 @@ public final class CommerceFakes {
                                                   long expectVersion) {
             com.feige.v2.commerce.domain.errand.ErrandLocationTrack current = store.get(next.orderId());
             if (current == null || current.version() != expectVersion) {
+                return false;
+            }
+            store.put(next.orderId(), next);
+            return true;
+        }
+
+        /** 中转交接改挂骑手：与 jOOQ 侧同口径——order_id + tenant_id + version 三命中才推进。 */
+        @Override
+        public synchronized boolean transferRider(com.feige.v2.commerce.domain.errand.ErrandLocationTrack next,
+                                                  long expectVersion) {
+            com.feige.v2.commerce.domain.errand.ErrandLocationTrack current = store.get(next.orderId());
+            if (current == null || current.tenantId() != next.tenantId() || current.version() != expectVersion) {
                 return false;
             }
             store.put(next.orderId(), next);

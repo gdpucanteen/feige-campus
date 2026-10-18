@@ -157,6 +157,25 @@ public final class JooqErrandLocationRepository implements ErrandLocationReposit
         return affected > 0;
     }
 
+    /**
+     * 中转交接：只改 rider_id/version/updated_at，其余履约事实（同意、首末点、保留期）原样保留；
+     * CAS 按 version 防止与并发上报互相覆盖。
+     */
+    @Override
+    public boolean transferRider(ErrandLocationTrack next, long expectVersion) {
+        Objects.requireNonNull(next, "next");
+        requireNextVersion(next.version(), expectVersion + 1, "定位轨迹", next.orderId());
+        int affected = dsl.update(TRACK)
+                .set(RIDER_ID, UuidBytes.toBytes(next.riderId().uuid()))
+                .set(VERSION, expectVersion + 1)
+                .set(UPDATED_AT, utc(time.now()))
+                .where(ORDER_ID.eq(UuidBytes.toBytes(next.orderId().uuid())))
+                .and(TENANT_ID.eq(next.tenantId()))
+                .and(VERSION.eq(expectVersion))
+                .execute();
+        return affected > 0;
+    }
+
     @Override
     public Optional<ErrandLocationTrack> find(long tenantId, PublicId orderId) {
         Objects.requireNonNull(orderId, "orderId");

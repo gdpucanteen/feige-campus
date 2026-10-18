@@ -5,6 +5,7 @@ import static com.feige.v2.infrastructure.db.platform.PlatformValues.duplicateKe
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.id;
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.instant;
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.isDuplicateKey;
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.pageOf;
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.requireColumn;
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.requireInstant;
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.requireNextVersion;
@@ -23,6 +24,7 @@ import java.util.Optional;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
 import org.jooq.Condition;
 import com.feige.v2.platform.port.ScheduleRepository;
 import com.feige.v2.platform.schedule.Course;
@@ -131,6 +133,19 @@ public final class JooqScheduleRepository implements ScheduleRepository {
                 .fetch(this::mapCourse)
                 .stream()
                 .findFirst();
+    }
+
+    @Override
+    public CursorPage<Course> coursesOf(long tenantId, PublicId cursor, int limit) {
+        Condition condition = K_TENANT.eq(tenantId)
+                .and(cursor == null ? org.jooq.impl.DSL.trueCondition() : K_ID.greaterThan(bytes(cursor)));
+        List<Course> fetched = dsl.select(COURSE_COLUMNS)
+                .from(COURSE)
+                .where(condition)
+                .orderBy(K_ID)
+                .limit(limit + 1)
+                .fetch(this::mapCourse);
+        return pageOf(fetched, limit, course -> course.id().value());
     }
 
     @Override

@@ -49,7 +49,8 @@ public record ContentRecord(
         Instant reviewDueAt,
         MachineDecision machineDecision,
         Instant machineScannedAt,
-        String machineReason) {
+        String machineReason,
+        Instant featuredAt) {
 
     /**
      * 投票帖的选项数下限（Threads 口径：2 项起才有选择意义）。

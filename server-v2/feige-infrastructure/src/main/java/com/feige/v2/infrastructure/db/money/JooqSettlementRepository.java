@@ -56,6 +56,8 @@ public final class JooqSettlementRepository implements SettlementRepository {
     private static final Field<String> BUSINESS_EVENT_ID =
             field(name("settlement_record", "business_event_id"), String.class);
     private static final Field<String> KIND = field(name("settlement_record", "kind"), String.class);
+    private static final Field<String> UNIQUE_SUFFIX =
+            field(name("settlement_record", "unique_suffix"), String.class);
     private static final Field<String> AGGREGATE_TYPE =
             field(name("settlement_record", "aggregate_type"), String.class);
     private static final Field<byte[]> AGGREGATE_ID =
@@ -75,8 +77,8 @@ public final class JooqSettlementRepository implements SettlementRepository {
     private static final Field<byte[]> OPERATOR_ID = field(name("settlement_record", "operator_id"), byte[].class);
     private static final Field<Long> VERSION = field(name("settlement_record", "version"), Long.class);
 
-    private static final Field<?>[] COLUMNS = {ID, TENANT, BUSINESS_EVENT_ID, KIND, AGGREGATE_TYPE, AGGREGATE_ID,
-            PAYER_ACCOUNT_ID, PAYEE_ACCOUNT_ID, AMOUNT_MINOR, CURRENCY, STATE, OPERATOR_ID, TRACE_ID,
+    private static final Field<?>[] COLUMNS = {ID, TENANT, BUSINESS_EVENT_ID, KIND, UNIQUE_SUFFIX, AGGREGATE_TYPE,
+            AGGREGATE_ID, PAYER_ACCOUNT_ID, PAYEE_ACCOUNT_ID, AMOUNT_MINOR, CURRENCY, STATE, OPERATOR_ID, TRACE_ID,
             REQUESTED_AT, APPLIED_AT, VERSION};
 
     private final DSLContext dsl;
@@ -98,12 +100,29 @@ public final class JooqSettlementRepository implements SettlementRepository {
     }
 
     @Override
+    public Optional<SettlementRecord> findByBusinessEventForUpdate(String businessEventId) {
+        if (businessEventId == null || businessEventId.isBlank()) {
+            return Optional.empty();
+        }
+        return dsl.select(COLUMNS).from(SETTLEMENT)
+                .where(BUSINESS_EVENT_ID.eq(businessEventId))
+                .limit(1)
+                .forUpdate()
+                .fetch(this::map).stream().findFirst();
+    }
+
+    @Override
     public Optional<SettlementRecord> findByUniqueKey(long tenantId, PublicId orderId,
-                                                      SettlementCommand.SettlementKind kind) {
+                                                      SettlementCommand.SettlementKind kind,
+                                                      String uniqueSuffix) {
         Objects.requireNonNull(orderId, "orderId");
         Objects.requireNonNull(kind, "kind");
+        String suffix = uniqueSuffix == null || uniqueSuffix.isBlank()
+                ? kind.idempotencySuffix()
+                : uniqueSuffix;
         return fetchOne(TENANT.eq(tenantId).and(AGGREGATE_ID.eq(UuidBytes.toBytes(orderId.uuid())))
-                .and(KIND.eq(kind.name())));
+                .and(KIND.eq(kind.name()))
+                .and(UNIQUE_SUFFIX.eq(suffix)));
     }
 
     @Override
@@ -182,6 +201,7 @@ public final class JooqSettlementRepository implements SettlementRepository {
                     .set(TENANT, record.tenantId())
                     .set(BUSINESS_EVENT_ID, record.businessEventId())
                     .set(KIND, record.kind().name())
+                    .set(UNIQUE_SUFFIX, record.uniqueSuffix())
                     .set(AGGREGATE_TYPE, record.aggregateType())
                     .set(AGGREGATE_ID, UuidBytes.toBytes(record.orderId().uuid()))
                     .set(PAYER_ACCOUNT_ID, bytes(record.payerAccountId()))
@@ -227,8 +247,8 @@ public final class JooqSettlementRepository implements SettlementRepository {
         boolean sameEvent = findByBusinessEvent(record.businessEventId()).isPresent();
         return sameEvent
                 ? "幂等键 " + record.businessEventId() + " 已登记结算（uk_settlement_event）"
-                : "订单 " + record.orderId() + " 的 " + record.kind() + " 已存在结算记录"
-                        + "（uk_settlement_unique_key）";
+                : "订单 " + record.orderId() + " 的 " + record.kind() + "（粒度 " + record.uniqueSuffix()
+                        + "）已存在结算记录（uk_settlement_scope）";
     }
 
     private Optional<SettlementRecord> fetchOne(org.jooq.Condition condition) {
@@ -245,6 +265,7 @@ public final class JooqSettlementRepository implements SettlementRepository {
                 requireColumn(row.get(BUSINESS_EVENT_ID), "business_event_id", "结算记录", settlementId),
                 SettlementCommand.SettlementKind.valueOf(
                         requireColumn(row.get(KIND), "kind", "结算记录", settlementId)),
+                requireColumn(row.get(UNIQUE_SUFFIX), "unique_suffix", "结算记录", settlementId),
                 requireColumn(row.get(TENANT), "tenant_id", "结算记录", settlementId),
                 requireColumn(id(row.get(AGGREGATE_ID)), "aggregate_id", "结算记录", settlementId),
                 requireColumn(row.get(AGGREGATE_TYPE), "aggregate_type", "结算记录", settlementId),

@@ -9,6 +9,7 @@ import com.feige.v2.identity.domain.Account;
 import com.feige.v2.identity.domain.DomainGuard;
 import com.feige.v2.identity.domain.HighRiskAction;
 import com.feige.v2.identity.domain.LoginLockPolicy;
+import com.feige.v2.identity.domain.LoginLockPolicySource;
 import com.feige.v2.identity.port.AccountRepository;
 import com.feige.v2.identity.port.AuditTrailPort;
 import com.feige.v2.identity.port.LoginStateRepository;
@@ -38,6 +39,8 @@ public class AdminMfaService {
     /** 二次因子失败预算：与登录口令共用 principal_login_state（多实例共享、重启不归零）。 */
     private final LoginStateRepository loginStates;
     private final LoginLockPolicy lockPolicy;
+    /** 动态锁定策略源（V88）：默认回落构造期固定策略，接库后由引导配置换读库缓存源。 */
+    private volatile LoginLockPolicySource lockPolicySource;
 
     public AdminMfaService(AccountRepository accounts,
                            OtpPort otp,
@@ -53,6 +56,17 @@ public class AdminMfaService {
         this.enrollmentTtl = Objects.requireNonNull(enrollmentTtl, "enrollmentTtl");
         this.loginStates = Objects.requireNonNull(loginStates, "loginStates");
         this.lockPolicy = Objects.requireNonNull(lockPolicy, "lockPolicy");
+        this.lockPolicySource = LoginLockPolicySource.fixed(lockPolicy);
+    }
+
+    /** 注入动态锁定策略源；未调用时按构造期固定策略走（与改造前逐字一致）。 */
+    public void setLockPolicySource(LoginLockPolicySource lockPolicySource) {
+        this.lockPolicySource = Objects.requireNonNull(lockPolicySource, "lockPolicySource");
+    }
+
+    private LoginLockPolicy currentLockPolicy() {
+        LoginLockPolicySource source = this.lockPolicySource;
+        return source == null ? lockPolicy : source.current();
     }
 
     /**
@@ -72,6 +86,7 @@ public class AdminMfaService {
         // 6 位 TOTP 是在线可爆破空间，而本方法是高风险动作的唯一二次因子闸：
         // 失败预算与登录口令同一套持久化锁定（principal_login_state，多实例共享、重启不归零），
         // 锁定预检直接短路、不再消耗验码调用（fullaudit-20261006 D-FA-021）。
+        LoginLockPolicy lockPolicy = currentLockPolicy();
         if (loginStates.findByAccount(account.accountId())
                 .map(state -> state.isLockedAt(now))
                 .orElse(false)) {

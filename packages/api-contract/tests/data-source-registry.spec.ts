@@ -10,6 +10,7 @@ import {
   validateSchemaDataSources,
 } from '../src/lowcode/data-source-registry'
 import { instantiateTemplate } from '../src/lowcode/templates'
+import { TRANSACTION_ENTRY_IDENTITY_SOURCES } from '../src/lowcode/page-schema-v3'
 import type { LowcodePageSchemaV3 } from '../src/lowcode/page-schema-v3'
 
 function schemaWithBindings(bindings: unknown): LowcodePageSchemaV3 {
@@ -61,6 +62,18 @@ describe('数据源注册表', () => {
     expect(issues).toHaveLength(2)
     expect(issues.every((i) => i.code === 'DATA_SOURCE_FIELD_FORBIDDEN')).toBe(true)
     expect(issues[0].message).toContain('ds-product-summary')
+  })
+
+  it('交易入口的身份来源必须在白名单登记（写错一个 sourceId 就静默失效 = fail-open）', () => {
+    // 身份表在 page-schema-v3 里是以字符串硬编码的（避免与注册表循环依赖），
+    // 所以取值必须在这里与注册表对账：降级判据靠它，打错字就是"该降级时不降级"。
+    for (const [entryType, sourceId] of Object.entries(TRANSACTION_ENTRY_IDENTITY_SOURCES)) {
+      const registration = findDataSource(sourceId)
+      expect(registration, `${entryType} → ${sourceId} 未登记`).not.toBeNull()
+      // 身份来源必须是"详情类"：带上下文参数、不分页——列表类来源不构成页面身份
+      expect(registration!.contextParams?.length ?? 0).toBeGreaterThan(0)
+      expect(registration!.pagination).toBe('none')
+    }
   })
 
   it('三模板的全部绑定通过数据源白名单校验', () => {

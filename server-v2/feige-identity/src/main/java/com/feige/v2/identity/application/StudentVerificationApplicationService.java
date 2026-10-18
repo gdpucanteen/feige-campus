@@ -1,5 +1,6 @@
 package com.feige.v2.identity.application;
 
+import java.io.InputStream;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -387,7 +388,37 @@ public class StudentVerificationApplicationService {
     }
 
     /** 同源代理写入上限：证据照片远小于此；设上限只为挡住把整段请求内存吃满的异常请求。 */
-    private static final int MAX_PROXIED_EVIDENCE_BYTES = 20 * 1024 * 1024;
+    public static final int MAX_PROXIED_EVIDENCE_BYTES = 20 * 1024 * 1024;
+
+    /** 同源代理写入的流式入口：按上限封顶后再进堆（CT-D2，与媒体代理上传同一防线）。 */
+    public void storeProxiedEvidence(ActiveTenant actor, RequestContext ctx, PublicId verificationId,
+                                     InputStream payload) {
+        Objects.requireNonNull(payload, "payload");
+        // 封顶读内联在 identity（JDK 直实现）：identity→platform 是依赖环不可引；
+        // 与 platform/media 的 readCapped 同语义（读满上限即抛），后续下沉 kernel 时统一。
+        storeProxiedEvidence(actor, ctx, verificationId,
+                readCappedEvidence(payload, MAX_PROXIED_EVIDENCE_BYTES));
+    }
+
+    /** 读满 {@code limit} 字节即抛，防异常请求吃满内存（与 platform/media readCapped 同语义）。 */
+    private static byte[] readCappedEvidence(InputStream payload, long limit) {
+        try {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            long total = 0;
+            int read;
+            while ((read = payload.read(buffer)) != -1) {
+                total += read;
+                if (total > limit) {
+                    throw ErrorCode.VALIDATION_FAILED.of("上传体超过 " + limit + " 字节上限");
+                }
+                out.write(buffer, 0, read);
+            }
+            return out.toByteArray();
+        } catch (java.io.IOException ex) {
+            throw ErrorCode.INTERNAL_ERROR.of("读取上传流失败: " + ex.getMessage());
+        }
+    }
 
     /**
      * 同源代理写入（H5）：把客户端字节写进本人 PENDING 认证的既有材料槽。

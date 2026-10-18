@@ -1,12 +1,16 @@
 package com.feige.v2.web.rest.admin;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.util.Optional;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -27,6 +31,9 @@ import com.feige.v2.contracts.money.SettlementCommand;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.platform.schedule.ScheduleApplicationService;
+import com.feige.v2.social.application.DirectMessageApplicationService;
+import com.feige.v2.social.domain.Conversation;
+import com.feige.v2.social.port.DirectMessageAdminReadPort;
 
 /**
  * 管理端订单强操作与课程导入的交付面行为：每条路由 happy path + 未认证 401 + 跨租户拒绝
@@ -44,6 +51,8 @@ class V2AdminOrderControllerTest {
     private TradeApplicationService trades;
     private ErrandApplicationService errands;
     private ScheduleApplicationService schedule;
+    private DirectMessageApplicationService directMessages;
+    private DirectMessageAdminReadPort directMessageAdminRead;
     private V2AdminEndpointHarness.RecordingAudit audit;
     private V2AdminEndpointHarness.RecordingDenials denials;
     private MockMvc mvc;
@@ -53,10 +62,13 @@ class V2AdminOrderControllerTest {
         trades = mock(TradeApplicationService.class);
         errands = mock(ErrandApplicationService.class);
         schedule = mock(ScheduleApplicationService.class);
+        directMessages = mock(DirectMessageApplicationService.class);
+        directMessageAdminRead = mock(DirectMessageAdminReadPort.class);
         audit = new V2AdminEndpointHarness.RecordingAudit();
         denials = new V2AdminEndpointHarness.RecordingDenials();
         mvc = V2AdminEndpointHarness.mvc(
-                new V2AdminOrderController(trades, errands, schedule, V2AdminEndpointHarness.adminAudit(audit),
+                new V2AdminOrderController(trades, errands, schedule, directMessages, directMessageAdminRead,
+                        V2AdminEndpointHarness.adminAudit(audit),
                         denials, com.feige.v2.kernel.time.TimeProvider.fixed(V2AdminEndpointHarness.T0)),
                 V2AdminEndpointHarness.tenants());
     }
@@ -379,6 +391,118 @@ class V2AdminOrderControllerTest {
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
         verifyNoInteractions(trades);
+    }
+
+    @Test
+    @DisplayName("GET /orders/{id}/conversation：按订单买卖双方查会话，逐消息透出发送者（谁发了什么给谁）")
+    void exposesOrderConversationWithSenders() throws Exception {
+        PublicId buyerId = PublicId.random();
+        PublicId sellerId = PublicId.random();
+        // 先造好替身再打桩：在 when(...) 与 thenReturn(...) 之间调用会打桩的工厂方法，
+        // 会把外层桩顶成 UnfinishedStubbing（与本文件既有约定一致）。
+        SecondhandOrder order = secondhandOrder(buyerId, sellerId);
+        when(trades.findForActor(any(), any())).thenReturn(order);
+        PublicId conversationId = PublicId.random();
+        when(directMessages.findBetweenForAdmin(eq(V2AdminEndpointHarness.TENANT_A), eq(buyerId), eq(sellerId)))
+                .thenReturn(Optional.of(Conversation.open(conversationId, V2AdminEndpointHarness.TENANT_A,
+                        buyerId, sellerId, V2AdminEndpointHarness.T0)));
+        PublicId firstMessageId = PublicId.random();
+        PublicId secondMessageId = PublicId.random();
+        when(directMessageAdminRead.pageOf(V2AdminEndpointHarness.TENANT_A, conversationId, 200)).thenReturn(
+                java.util.List.of(
+                        new DirectMessageAdminReadPort.Message(firstMessageId, buyerId, "你好，还在吗？",
+                                V2AdminEndpointHarness.T0, V2AdminEndpointHarness.T0.plusSeconds(60),
+                                "AVAILABLE", false, null),
+                        new DirectMessageAdminReadPort.Message(secondMessageId, sellerId, null,
+                                V2AdminEndpointHarness.T0.plusSeconds(120), null, "DESTROYED", false,
+                                V2AdminEndpointHarness.T0.plusSeconds(300))));
+
+        mvc.perform(get("/api/v2/admin/orders/" + ORDER_ID.value() + "/conversation")
+                        .header("Authorization", "Bearer admin-token")
+                        .param("reason", "客诉取证：核对买卖双方约定"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.conversationId").value(conversationId.value()))
+                .andExpect(jsonPath("$.buyerUserId").value(buyerId.value()))
+                .andExpect(jsonPath("$.sellerUserId").value(sellerId.value()))
+                .andExpect(jsonPath("$.messages.length()").value(2))
+                .andExpect(jsonPath("$.messages[0].id").value(firstMessageId.value()))
+                .andExpect(jsonPath("$.messages[0].senderId").value(buyerId.value()))
+                .andExpect(jsonPath("$.messages[0].body").value("你好，还在吗？"))
+                .andExpect(jsonPath("$.messages[0].sentAt").value("2026-03-01T00:00:00Z"))
+                .andExpect(jsonPath("$.messages[0].readAt").value("2026-03-01T00:01:00Z"))
+                .andExpect(jsonPath("$.messages[1].senderId").value(sellerId.value()))
+                .andExpect(jsonPath("$.messages[1].body").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.messages[1].destroyedAt").value("2026-03-01T00:05:00Z"));
+
+        // 订单必须带着服务端签发的操作者身份读：路径上的 orderId 是请求输入，租户不能来自请求。
+        ArgumentCaptor<com.feige.v2.contracts.tenant.ActiveTenant> actorCaptor =
+                ArgumentCaptor.forClass(com.feige.v2.contracts.tenant.ActiveTenant.class);
+        org.mockito.Mockito.verify(trades).findForActor(actorCaptor.capture(), eq(ORDER_ID));
+        org.assertj.core.api.Assertions.assertThat(actorCaptor.getValue().tenantId())
+                .isEqualTo(V2AdminEndpointHarness.TENANT_A);
+        var entry = onlyAuditRow();
+        org.assertj.core.api.Assertions.assertThat(entry.action()).isEqualTo("SECONDHAND_ORDER_CHAT_VIEW");
+        org.assertj.core.api.Assertions.assertThat(entry.targetType()).isEqualTo("secondhand_order");
+        org.assertj.core.api.Assertions.assertThat(entry.targetId()).isEqualTo(ORDER_ID);
+        org.assertj.core.api.Assertions.assertThat(entry.reason()).isEqualTo("客诉取证：核对买卖双方约定");
+        org.assertj.core.api.Assertions.assertThat(entry.afterSummary()).isEqualTo("messages=2");
+        org.assertj.core.api.Assertions.assertThat(entry.tenantId()).isEqualTo(V2AdminEndpointHarness.TENANT_A);
+    }
+
+    @Test
+    @DisplayName("GET /orders/{id}/conversation：双方从未开过会话 → 200 + messages 空数组，conversationId 缺席")
+    void missingConversationIsEmptyView() throws Exception {
+        PublicId buyerId = PublicId.random();
+        PublicId sellerId = PublicId.random();
+        SecondhandOrder order = secondhandOrder(buyerId, sellerId);
+        when(trades.findForActor(any(), any())).thenReturn(order);
+        when(directMessages.findBetweenForAdmin(eq(V2AdminEndpointHarness.TENANT_A), eq(buyerId), eq(sellerId)))
+                .thenReturn(Optional.empty());
+
+        mvc.perform(get("/api/v2/admin/orders/" + ORDER_ID.value() + "/conversation")
+                        .header("Authorization", "Bearer admin-token")
+                        .param("reason", "客诉取证：核对买卖双方约定"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.conversationId").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.buyerUserId").value(buyerId.value()))
+                .andExpect(jsonPath("$.sellerUserId").value(sellerId.value()))
+                .andExpect(jsonPath("$.messages").isEmpty());
+        verifyNoInteractions(directMessageAdminRead);
+
+        org.assertj.core.api.Assertions.assertThat(onlyAuditRow().afterSummary()).isEqualTo("messages=0");
+    }
+
+    @Test
+    @DisplayName("GET /orders/{id}/conversation：学生 403——沟通记录只对订单队列角色开放，且不落审计")
+    void studentCannotReadOrderConversation() throws Exception {
+        mvc.perform(get("/api/v2/admin/orders/" + ORDER_ID.value() + "/conversation")
+                        .header("Authorization", "Bearer student-token")
+                        .param("reason", "客诉取证：核对买卖双方约定"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
+        verifyNoInteractions(trades, directMessages, directMessageAdminRead);
+        org.assertj.core.api.Assertions.assertThat(audit.appended).isEmpty();
+    }
+
+    @Test
+    @DisplayName("GET /orders/{id}/conversation：理由过短 400——查看即审计，没有理由就没有查看")
+    void shortReasonIsRejected() throws Exception {
+        mvc.perform(get("/api/v2/admin/orders/" + ORDER_ID.value() + "/conversation")
+                        .header("Authorization", "Bearer admin-token")
+                        .param("reason", "查"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(trades, directMessages);
+        org.assertj.core.api.Assertions.assertThat(audit.appended).isEmpty();
+    }
+
+    private static SecondhandOrder secondhandOrder(PublicId buyerId, PublicId sellerId) {
+        SecondhandOrder order = mock(SecondhandOrder.class);
+        when(order.orderId()).thenReturn(ORDER_ID);
+        when(order.tenantId()).thenReturn(V2AdminEndpointHarness.TENANT_A);
+        when(order.buyerId()).thenReturn(buyerId);
+        when(order.sellerId()).thenReturn(sellerId);
+        return order;
     }
 
     private static String orderJson(String bizType, String action, Long amountMinor) {

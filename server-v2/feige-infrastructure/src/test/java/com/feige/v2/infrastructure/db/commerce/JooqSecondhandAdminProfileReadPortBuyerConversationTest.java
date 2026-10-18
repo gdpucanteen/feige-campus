@@ -67,7 +67,7 @@ class JooqSecondhandAdminProfileReadPortBuyerConversationTest {
                 .thenReturn(CursorPage.empty());
         when(links.conversationIdsForListing(TENANT, listingId)).thenReturn(List.of(conversationId, conversationId));
         when(messages.pageOf(TENANT, conversationId, 200)).thenReturn(List.of(
-                new DirectMessageAdminReadPort.Message(PublicId.random(), "hello", NOW, null,
+                new DirectMessageAdminReadPort.Message(PublicId.random(), PublicId.random(), "hello", NOW, null,
                         "AVAILABLE", false, null)));
         when(credits.findEvents(TENANT, userId)).thenReturn(List.of());
         when(ratings.findForUser(TENANT, userId)).thenReturn(List.of());

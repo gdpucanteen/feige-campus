@@ -49,6 +49,7 @@ public final class JooqActivityRepository implements ActivityRepository {
     private static final Field<String> KIND = field(name("kind"), String.class);
     private static final Field<Integer> CAPACITY = field(name("capacity"), Integer.class);
     private static final Field<Integer> WAITLIST = field(name("waitlist_capacity"), Integer.class);
+    private static final Field<Integer> SIGNED_UP = field(name("signed_up_count"), Integer.class);
     private static final Field<Long> FEE_MINOR = field(name("fee_minor"), Long.class);
     private static final Field<String> CURRENCY = field(name("currency"), String.class);
     private static final Field<LocalDateTime> START_AT = field(name("start_at"), LocalDateTime.class);
@@ -58,7 +59,7 @@ public final class JooqActivityRepository implements ActivityRepository {
     private static final Field<Long> VERSION = field(name("version"), Long.class);
 
     private static final Field<?>[] COLUMNS = {ID, TENANT_ID, TITLE, BODY, KIND, CAPACITY, WAITLIST,
-            FEE_MINOR, CURRENCY, START_AT, END_AT, DEADLINE, STATE, VERSION};
+            SIGNED_UP, FEE_MINOR, CURRENCY, START_AT, END_AT, DEADLINE, STATE, VERSION};
 
     private final DSLContext dsl;
     private final AesGcmCipher cipher;
@@ -81,6 +82,7 @@ public final class JooqActivityRepository implements ActivityRepository {
                     .set(KIND, activity.kind())
                     .set(CAPACITY, activity.capacity())
                     .set(WAITLIST, activity.waitlistCapacity())
+                    .set(SIGNED_UP, activity.signedUpCount())
                     .set(FEE_MINOR, activity.fee().minor())
                     .set(CURRENCY, activity.fee().currency())
                     .set(START_AT, utc(activity.startsAt()))
@@ -136,6 +138,22 @@ public final class JooqActivityRepository implements ActivityRepository {
         return pageOf(fetched, limit, activity -> activity.id().value());
     }
 
+    @Override
+    public int closeExpired(java.time.Instant now, int limit) {
+        Objects.requireNonNull(now, "now");
+        // 谓词与 Activity#signupClosesAt 同源：coalesce(signup_deadline_at, start_at)。
+        // 只碰 OPEN/FULL——DRAFT/CANCELLED/SETTLED 不该被"过期"改写（取消是事实，不是过期）。
+        // ORDER BY + LIMIT 圈定每批行数，避免一次清扫把整表行锁住；多副本并发跑时
+        // 后到的副本在 state 谓词上改不到同一行，返回 0 属正常。
+        return dsl.update(ACTIVITY)
+                .set(STATE, Activity.STATE_CLOSED)
+                .where(STATE.in(Activity.STATE_OPEN, Activity.STATE_FULL))
+                .and(org.jooq.impl.DSL.coalesce(DEADLINE, START_AT).lessOrEqual(utc(now)))
+                .orderBy(ID)
+                .limit(limit)
+                .execute();
+    }
+
     private Condition keyset(PublicId cursor) {
         return cursor == null ? org.jooq.impl.DSL.trueCondition() : ID.greaterThan(bytes(cursor));
     }
@@ -151,6 +169,7 @@ public final class JooqActivityRepository implements ActivityRepository {
                 requireColumn(row.get(KIND), "kind", "Activity", activityId),
                 requireColumn(row.get(CAPACITY), "capacity", "Activity", activityId),
                 requireColumn(row.get(WAITLIST), "waitlist_capacity", "Activity", activityId),
+                requireColumn(row.get(SIGNED_UP), "signed_up_count", "Activity", activityId),
                 Money.ofMinor(feeMinor, requireColumn(row.get(CURRENCY), "currency", "Activity", activityId)),
                 requireInstant(row.get(START_AT), "start_at", "Activity", activityId),
                 requireInstant(row.get(END_AT), "end_at", "Activity", activityId),

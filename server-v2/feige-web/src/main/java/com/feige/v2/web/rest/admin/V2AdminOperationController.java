@@ -744,10 +744,12 @@ public class V2AdminOperationController {
     }
 
     private static ActivityView toView(Activity activity) {
-        // 建单回执的 signedUpCount 恒 0：任务刚落库，报名事实表不可能有行——这不是"暂时为空的值"
+        // V94 起 signedUpCount 是 activity.signed_up_count 上的真实事实；建单回执上它必然是 0
+        // （任务刚落库，报名事实表不可能有行），但取值仍走聚合而不是写死字面量——
+        // 写死 0 的话，将来若这里被复用到别的出口就会开始说谎
         return new ActivityView(activity.id().value(), V2Wire.tenant(activity.tenantId()), activity.title(),
                 AdminStateVocabulary.requireEmitted("Activity.state", activity.state(), activity.id()),
                 activity.capacity(), activity.fee().minor(), activity.fee().currency(),
-                activity.startsAt(), activity.endsAt(), 0L);
+                activity.startsAt(), activity.endsAt(), activity.signedUpCount());
     }
 }

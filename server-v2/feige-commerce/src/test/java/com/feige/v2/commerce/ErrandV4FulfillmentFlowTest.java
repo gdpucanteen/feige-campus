@@ -212,6 +212,32 @@ class ErrandV4FulfillmentFlowTest {
     }
 
     @Test
+    @DisplayName("锁定期满自动解锁：attempts 随锁定清零，解锁后是一整轮新机会而非立即再锁")
+    void lockExpiryGrantsFreshAttemptWindow() {
+        ErrandOrder delivered = delivered();
+
+        // 错满 5 次 → 锁定；锁定那一刻计数即清零（锁定状态由 locked_until 独立承载，P2-25）
+        for (int attempt = 1; attempt <= 5; attempt++) {
+            receiptCodeService.verify(TENANT, delivered.orderId(), "000" + attempt, riderId,
+                    key("lock-" + attempt));
+        }
+        ReceiptCode locked = receiptCodeStore.find(TENANT, delivered.orderId()).orElseThrow();
+        assertThat(locked.attempts()).isZero();
+        assertThat(locked.lockedUntil()).isNotNull();
+
+        // 锁定期内正确码也被拒（直接 LOCKED，不走比对）
+        assertThat(receiptCodeService.verify(TENANT, delivered.orderId(), "4321", riderId, key("during-lock"))
+                .outcome()).isEqualTo(ErrandReceiptCodeService.Verification.Outcome.LOCKED);
+
+        // 锁定期满：一整轮新机会——第一次错误只计 1/5、剩余 4 次，而不是"解锁即再锁"
+        time.advance(Duration.ofMinutes(31));
+        var retry = receiptCodeService.verify(TENANT, delivered.orderId(), "9999", riderId,
+                key("after-unlock"));
+        assertThat(retry.outcome()).isEqualTo(ErrandReceiptCodeService.Verification.Outcome.INVALID);
+        assertThat(retry.remainingAttempts()).isEqualTo(4);
+    }
+
+    @Test
     @DisplayName("错误码计数与锁定：错满 5 次锁定（正确码也被拒），重生成后用新码完成")
     void wrongCodeAttemptsCountAndLock() {
         ErrandOrder delivered = delivered();
@@ -235,6 +261,10 @@ class ErrandV4FulfillmentFlowTest {
 
         // 用户重生成（冷却 2 分钟后）：计数清零、锁定解除；同一订单只此一条事实行
         time.advance(Duration.ofMinutes(3));
+        // 重生成同样是发布者动作（ER-2 的第三处参与方校验）：骑手不能重生成——
+        // 否则骑手能把自己正在核验的那枚码换成新的，发布者手上的码瞬间失效。
+        assertDenied(() -> receiptCodeService.regenerateForPublisher(TENANT, delivered.orderId(), rider,
+                key("regenerate-by-rider")), ErrorCode.ACCESS_DENIED);
         String regenerated = receiptCodeService.regenerateForPublisher(TENANT, delivered.orderId(), publisher,
                 key("regenerate"));
         assertThat(regenerated).isEqualTo("4321");
@@ -292,7 +322,7 @@ class ErrandV4FulfillmentFlowTest {
     }
 
     @Test
-    @DisplayName("用户异议打开 → DISPUTED 且自动完结被阻断；裁决后回到待确认（截止时间不变）")
+    @DisplayName("用户异议打开 → DISPUTED 且自动完结被阻断；裁决后回到待确认，自动窗口从裁决时刻顺延")
     void userDisputeBlocksAutoCompletionUntilResolved() {
         ErrandOrder delivered = delivered();
         Instant deadlineBefore = delivered.autoCompleteDeadlineAt();
@@ -316,19 +346,100 @@ class ErrandV4FulfillmentFlowTest {
                 .isEqualTo(ErrandOrderState.DISPUTED);
         assertThat(settlements.acceptedOf(SettlementKind.RIDER_EARNING)).isEmpty();
 
-        // 管理员裁决驳回用户 → 回到待确认，自动完结截止时间保持不变
+        // 管理员裁决驳回用户 → 回到待确认：争议裁决耗时不计入用户确认窗口，
+        // 自动完结截止时间从裁决时刻重新顺延 48h（不是送达时的原值）
+        Instant resolvedAt = time.now();
         ErrandOrder resolved = service.resolveDispute(new ResolveDispute(TENANT, delivered.orderId(), false,
                 "骑手已提供送达证据", "AP-DISPUTE-1", "客服裁决", "t"), admin);
         assertThat(resolved.orderState()).isEqualTo(ErrandOrderState.DELIVERED_AWAITING_CONFIRMATION);
-        assertThat(resolved.autoCompleteDeadlineAt()).isEqualTo(deadlineBefore);
+        assertThat(resolved.autoCompleteDeadlineAt()).isEqualTo(resolvedAt.plusSeconds(48 * 3600L));
         assertThat(resolved.dispute().status()).isEqualTo(ErrandDisputeStatus.REJECTED);
 
-        // 裁决后到期即自动完结（不再有阻断事实）
+        // 旧截止时刻不再触发：新窗口未到期，到期扫描空转（争议处理耗时不再被自动打款）
+        assertThat(service.applyTimeout(new ErrandApplicationService.TimeoutTask(
+                delivered.orderId(), TENANT, TimeoutKind.CONFIRMATION_TIMEOUT, deadlineBefore), "t"))
+                .isEmpty();
+
+        // 推进到新窗口之后才自动完结（不再有阻断事实）
+        time.advance(Duration.ofHours(49));
         ErrandOrder completed = service.applyTimeout(new ErrandApplicationService.TimeoutTask(
-                delivered.orderId(), TENANT, TimeoutKind.CONFIRMATION_TIMEOUT, deadlineBefore), "t")
-                .orElseThrow();
+                delivered.orderId(), TENANT, TimeoutKind.CONFIRMATION_TIMEOUT,
+                resolved.autoCompleteDeadlineAt()), "t").orElseThrow();
         assertThat(completed.orderState()).isEqualTo(ErrandOrderState.COMPLETED_AUTO);
         assertThat(completed.blockReason()).isEqualTo(ErrandAutoCompletionBlockReason.NONE);
+    }
+
+    @Test
+    @DisplayName("ER-1 异议裁决支持用户 → 订单终止为已取消 + 全额退款投递；骑手绝不打款")
+    void upheldDisputeRefundsUserAndNeverPaysRider() {
+        ErrandOrder delivered = delivered();
+        Instant deadlineBefore = delivered.autoCompleteDeadlineAt();
+
+        service.openDispute(new OpenDispute(TENANT, delivered.orderId(), "NOT_DELIVERED",
+                "没收到货", "t"), publisher);
+
+        // 异议打开期间到期扫描空转（不产生骑手收益）
+        time.advance(Duration.ofHours(49));
+        assertThat(service.applyTimeout(new ErrandApplicationService.TimeoutTask(delivered.orderId(), TENANT,
+                TimeoutKind.CONFIRMATION_TIMEOUT, deadlineBefore), "t")).isEmpty();
+        assertThat(settlements.acceptedOf(SettlementKind.RIDER_EARNING)).isEmpty();
+
+        // 管理员裁决支持用户：订单终止为 CANCELLED(ADMIN_CANCEL) 并派生全额退款
+        ErrandOrder resolved = service.resolveDispute(new ResolveDispute(TENANT, delivered.orderId(), true,
+                "骑手未送达，支持用户", "AP-DISPUTE-2", "客服裁决", "t"), admin);
+        assertThat(resolved.orderState()).isEqualTo(ErrandOrderState.CANCELLED);
+        assertThat(resolved.closeKind()).isEqualTo(ErrandCloseKind.ADMIN_CANCEL);
+        assertThat(resolved.paymentState()).isEqualTo(PaymentState.REFUND_REQUESTED);
+        assertThat(resolved.pendingRefundTicket()).isNotNull();
+        assertThat(resolved.dispute().status()).isEqualTo(ErrandDisputeStatus.RESOLVED);
+
+        // 退款命令恰好一条（金额 = 实付全额）；骑手收益命令一条都没有
+        assertThat(settlements.acceptedOf(SettlementKind.ESCROW_REFUND)).hasSize(1);
+        assertThat(settlements.acceptedOf(SettlementKind.ESCROW_REFUND).get(0).amount()).isEqualTo(FEE);
+        assertThat(settlements.acceptedOf(SettlementKind.RIDER_EARNING)).isEmpty();
+
+        // 订单已落终态：后续到期扫描不再触碰它（"判用户赢、钱给骑手"的死结已断）
+        time.advance(Duration.ofHours(49));
+        assertThat(service.applyTimeout(new ErrandApplicationService.TimeoutTask(delivered.orderId(), TENANT,
+                TimeoutKind.CONFIRMATION_TIMEOUT, resolved.autoCompleteDeadlineAt()), "t")).isEmpty();
+        assertThat(settlements.acceptedOf(SettlementKind.RIDER_EARNING)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("ER-3 售后裁决维持原判 → 不产生退款；支持用户才派生退款（方向正确、不误退）")
+    void postCompletionDisputeRefundOnlyWhenUpheld() {
+        // 两张单都在服务时段内建成（服务窗口固定在 T0±，建单必须早于时钟推进）
+        ErrandOrder rejectedOrder = delivered();
+        ErrandOrder upheldOrder = delivered();
+        time.advance(Duration.ofHours(49));
+        ErrandOrder completedA = service.applyTimeout(new ErrandApplicationService.TimeoutTask(
+                rejectedOrder.orderId(), TENANT, TimeoutKind.CONFIRMATION_TIMEOUT,
+                rejectedOrder.autoCompleteDeadlineAt()), "t").orElseThrow();
+        ErrandOrder completedB = service.applyTimeout(new ErrandApplicationService.TimeoutTask(
+                upheldOrder.orderId(), TENANT, TimeoutKind.CONFIRMATION_TIMEOUT,
+                upheldOrder.autoCompleteDeadlineAt()), "t").orElseThrow();
+        assertThat(settlements.acceptedOf(SettlementKind.ESCROW_REFUND)).isEmpty();
+
+        // 单 A：维持原判 —— 不应产生任何退款
+        service.openPostCompletionDispute(new OpenDispute(TENANT, completedA.orderId(), "DAMAGED",
+                "商品破损", "t"), publisher);
+        ErrandOrder rejected = service.resolvePostCompletionDispute(new ResolveDispute(TENANT,
+                completedA.orderId(), false, "证据不足，维持原判", "AP-POST-2", "售后裁决", "t"), admin);
+        assertThat(rejected.orderState()).isEqualTo(ErrandOrderState.COMPLETED_AUTO);
+        assertThat(rejected.paymentState()).isEqualTo(PaymentState.PAID);
+        assertThat(rejected.pendingRefundTicket()).isNull();
+        assertThat(settlements.acceptedOf(SettlementKind.ESCROW_REFUND)).isEmpty();
+
+        // 单 B：支持用户 —— 才派生全额退款
+        service.openPostCompletionDispute(new OpenDispute(TENANT, completedB.orderId(), "DAMAGED",
+                "复核后支持用户", "t"), publisher);
+        ErrandOrder upheld = service.resolvePostCompletionDispute(new ResolveDispute(TENANT,
+                completedB.orderId(), true, "复核成立，退款", "AP-POST-3", "售后裁决", "t"), admin);
+        assertThat(upheld.orderState()).isEqualTo(ErrandOrderState.COMPLETED_AUTO);
+        assertThat(upheld.paymentState()).isEqualTo(PaymentState.REFUND_REQUESTED);
+        assertThat(upheld.pendingRefundTicket()).isNotNull();
+        assertThat(settlements.acceptedOf(SettlementKind.ESCROW_REFUND)).hasSize(1);
+        assertThat(settlements.acceptedOf(SettlementKind.ESCROW_REFUND).get(0).amount()).isEqualTo(FEE);
     }
 
     @Test
@@ -358,13 +469,18 @@ class ErrandV4FulfillmentFlowTest {
         assertDenied(() -> service.openPostCompletionDispute(new OpenDispute(TENANT, postSale.orderId(), "LATE",
                 "窗口外争议", "t"), publisher), ErrorCode.ERRAND_POST_SALE_WINDOW_CLOSED);
 
-        // 管理员裁决（支持用户）→ 还原到原完成态 COMPLETED_AUTO，完成事实原样
+        // 管理员裁决（支持用户）→ 还原到原完成态 COMPLETED_AUTO，完成事实原样；
+        // 同时派生一笔全额在途退款（ER-3：裁决成立必须有钱的出口，用户拿得回钱）
         ErrandOrder restored = service.resolvePostCompletionDispute(new ResolveDispute(TENANT,
                 postSale.orderId(), true, "协商赔付 5 元", "AP-POST-1", "售后裁决", "t"), admin);
         assertThat(restored.orderState()).isEqualTo(ErrandOrderState.COMPLETED_AUTO);
         assertThat(restored.completion().method()).isEqualTo(ErrandCompletionMethod.SYSTEM_AUTO_CONFIRM);
         assertThat(restored.dispute().status()).isEqualTo(ErrandDisputeStatus.RESOLVED);
         assertThat(restored.settlementState()).isEqualTo(SettlementState.SETTLEMENT_REQUESTED);
+        assertThat(restored.paymentState()).isEqualTo(PaymentState.REFUND_REQUESTED);
+        assertThat(restored.pendingRefundTicket()).isNotNull();
+        assertThat(settlements.acceptedOf(SettlementKind.ESCROW_REFUND)).hasSize(1);
+        assertThat(settlements.acceptedOf(SettlementKind.ESCROW_REFUND).get(0).amount()).isEqualTo(FEE);
     }
 
     @Test

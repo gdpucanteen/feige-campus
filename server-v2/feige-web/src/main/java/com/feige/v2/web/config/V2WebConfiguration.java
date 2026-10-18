@@ -6,6 +6,7 @@ import com.feige.v2.identity.application.TenantApplicationService;
 import com.feige.v2.web.error.TraceIdFilter;
 import com.feige.v2.web.observability.V2MetricsFilter;
 import com.feige.v2.web.rest.MigrationStatusSource;
+import com.feige.v2.web.security.AdminIpWhitelistFilter;
 import com.feige.v2.web.security.V2AuthenticationFilter;
 import com.feige.v2.web.security.V2GatewayGateFilter;
 import com.feige.v2.web.security.WriteGate;
@@ -40,7 +41,7 @@ import tools.jackson.databind.json.JsonMapper;
  */
 @Configuration(proxyBeanMethods = false)
 @EnableWebSecurity
-@EnableConfigurationProperties(V2GatewayProperties.class)
+@EnableConfigurationProperties({V2GatewayProperties.class, AdminIpWhitelistProperties.class})
 public class V2WebConfiguration {
 
     /**
@@ -86,6 +87,24 @@ public class V2WebConfiguration {
         FilterRegistrationBean<V2MetricsFilter> registration =
                 new FilterRegistrationBean<>(new V2MetricsFilter(registry));
         registration.setOrder(Ordered.HIGHEST_PRECEDENCE + 1);
+        registration.setUrlPatterns(List.of("/api/v2/*"));
+        return registration;
+    }
+
+    /**
+     * 管理后台 IP 白名单：注册序在 springSecurityFilterChain（-100）之前——被拦的 IP 不消耗认证成本。
+     * V88 起白名单读 {@code admin_ip_whitelist} 表（{@link CachingAdminIpWhitelistMatcher} 5s 短缓存），
+     * 不再从 application.yml 读；空表 = {@code Matcher.EMPTY} 恒放行（默认不限制）。
+     */
+    @Bean
+    FilterRegistrationBean<AdminIpWhitelistFilter> adminIpWhitelistFilter(
+            com.feige.v2.identity.port.AdminIpWhitelistPort ipWhitelist,
+            JsonMapper mapper) {
+        FilterRegistrationBean<AdminIpWhitelistFilter> registration =
+                new FilterRegistrationBean<>(new AdminIpWhitelistFilter(
+                        new com.feige.v2.web.security.CachingAdminIpWhitelistMatcher(ipWhitelist), mapper));
+        registration.setOrder(org.springframework.boot.security.autoconfigure.web.servlet.SecurityFilterProperties
+                .DEFAULT_FILTER_ORDER - 10);
         registration.setUrlPatterns(List.of("/api/v2/*"));
         return registration;
     }

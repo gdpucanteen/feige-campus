@@ -32,7 +32,37 @@ public record RateLimitPolicy(String scope, int capacity, double refillPerSecond
     /** 分层默认值：越靠近钱和权限，桶越小、补充越慢。 */
     public static List<RateLimitPolicy> defaults() {
         return List.of(
+                // 登录档覆盖两条凭据校验入口（`POST /auth/login`、`POST /auth/mfa/verify`）：
+                // 两者共享同一个桶是刻意的——"一次登录"本来就是登录 + 二次因子两步，
+                // 而 nginx 的 v2_login_limit 也把这两条压在同一个 5r/m 的 zone 里，口径一致。
+                // 5 次/分不是拍脑袋：BcryptPasswordAdapter 的 cost=12 实测 153ms/次（本机
+                // spring-security-crypto 6.5.11），5 次/分 = 12.75ms/s 的 CPU，可忽略；
+                // 而真正的防爆破闸是账号级持久失败计数（5 次锁 15 分钟），限流只是外围。
                 new RateLimitPolicy("login", 5, 5.0 / 60, 1),
+                // 图形验证码签发档（2026-10-18 新增）。取值依据是**单次签发的真实成本**，
+                // 不是"登录量"：CaptchaService#issue 每次要跑一次 BCrypt cost=12（实测 153ms）
+                // + PNG 渲染 + 落库，合计约 165ms CPU。所以本档同时是两个约束的交点：
+                //   ① 安全侧：3/s × 165ms ≈ 50% 单核，把单 IP 的 DoS 上限从边缘 30r/s
+                //      （≈5 核打满）压到半个核；
+                //   ② 可用侧：校园共享出口下的峰值是"早高峰 30 分钟 500 人登录"≈0.3/s，
+                //      极端 5 分钟集中 500 人≈1.7/s，3/s 有余量。
+                // 为什么不用 login 档（5 次/分）：契约写死"任何一次校验尝试都会作废验证码，
+                // 答错必须重新拉图"——密码输错 4 次就把图拉不出来了，那是可用性事故。
+                // 残留风险（已登记为独立项，不是本轮遗漏）：3/s 仍占半个核，多 IP 协同攻击
+                // 依旧能打满；根治要把验证码摘要从 BCrypt 换成密钥化 HMAC（成本降到 μs 级），
+                // 那需要一枚新密钥，属部署侧配合的变更。
+                new RateLimitPolicy("captcha", 90, 3.0, 1),
+                // 找回密码档：challenge 与 confirm 共享一个预算，对应契约里"单张挑战 5 次错答
+                // 即作废"的领域预算——两个阶段合计 5 次/分钟，重新发起挑战不能把额度还原。
+                // 不复用 login 档是因为两者的桶若共享，找回流程会把登录额度吃掉一半。
+                new RateLimitPolicy("auth-recovery", 5, 5.0 / 60, 1),
+                // 私信发送档（2026-10-18 新增）。登录态按 actorId 计桶，不涉及校园 NAT。
+                // 30 条/分钟 = 每 2 秒 1 条：正常对话（一条 10-20 字要打几秒）够用，
+                // 而连续 30 条/分钟的稳定输出已经是刷屏。为什么不用 publish 档（10/min）：
+                // 聊天不是发帖，两个人快速来回时 10 条/分钟会误伤；为什么不用 reaction 档
+                // （60/min）：私信会推到对方通知面，成本比"点个赞"高一个量级。
+                // 桶按 actorId 跨会话共享——同一用户开 5 个会话聊天，30 条/分钟是总量而非每会话。
+                new RateLimitPolicy("dm-send", 30, 30.0 / 60, 1),
                 new RateLimitPolicy("sms", 3, 3.0 / 60, 1),
                 new RateLimitPolicy("student-verification", 5, 5.0 / 3600, 1),
                 new RateLimitPolicy("publish", 10, 10.0 / 60, 1),

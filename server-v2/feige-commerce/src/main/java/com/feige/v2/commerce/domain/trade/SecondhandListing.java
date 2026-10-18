@@ -128,6 +128,22 @@ public record SecondhandListing(
         return with(State.SOLD, updatedAt);
     }
 
+    /**
+     * 下单预占成功：ON_SALE → LOCKED。单件模型下在"下单到付款/取消"窗口内把商品从校内浏览收起，
+     * 避免第二个买家在同一秒看到并下单；与 {@link com.feige.v2.commerce.port.ReservationRepository}
+     * 的库存预占同事务发生，二者一荣俱荣。LOCKED 仍公开可读（买家从订单点进商品不 404）。
+     */
+    public SecondhandListing lock(State expectedState, long expectVersion) {
+        requireConditional(expectedState, expectVersion, State.LOCKED, "锁定商品");
+        return with(State.LOCKED, updatedAt);
+    }
+
+    /** 订单取消/关闭/未付款超时：LOCKED → ON_SALE，把商品重新放回在售列表。 */
+    public SecondhandListing releaseToOnSale(State expectedState, long expectVersion) {
+        requireConditional(expectedState, expectVersion, State.ON_SALE, "释放商品回在售");
+        return with(State.ON_SALE, updatedAt);
+    }
+
     /** 卖家下架：未成交商品的主动退出，已售出商品不可下架。 */
     public SecondhandListing remove(State expectedState, long expectVersion, Instant at) {
         requireConditional(expectedState, expectVersion, State.REMOVED, "下架商品");

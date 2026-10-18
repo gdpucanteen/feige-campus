@@ -194,6 +194,13 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
     }
 
     @Override
+    public CursorPage<SecondhandListing> findAdminTimelinePage(long tenantId, PublicId sellerId, String cursor,
+                                                              int limit) {
+        Objects.requireNonNull(sellerId, "sellerId");
+        return scanDesc(TENANT_ID.eq(tenantId).and(SELLER_ID.eq(UuidBytes.toBytes(sellerId.uuid()))), cursor, limit);
+    }
+
+    @Override
     public CursorPage<SecondhandListing> findPageByTenantForBrowse(long tenantId,
                                                                    SecondhandListingRepository.ListingFilter filter,
                                                                    String cursor, int pageSize) {
@@ -272,6 +279,18 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
         return affected > 0;
     }
 
+    /** 浏览数原子 +1：不走 state/version CAS 轴（浏览数是读路径累加事实，与状态并发迁移正交）。 */
+    @Override
+    public boolean incrementViewCount(PublicId listingId) {
+        Objects.requireNonNull(listingId, "listingId");
+        int affected = dsl.update(LISTINGS)
+                .set(VIEW_COUNT, VIEW_COUNT.plus(1L))
+                .where(ID.eq(UuidBytes.toBytes(listingId.uuid())))
+                .and(DELETED_AT.isNull())
+                .execute();
+        return affected > 0;
+    }
+
     /** 想要计数批量（V65）：一条 GROUP BY，空清单不发查询。 */
     @Override
     public java.util.Map<PublicId, Long> wantCountsIn(long tenantId, java.util.Collection<PublicId> listingIds) {
@@ -323,6 +342,28 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
                 .and(DELETED_AT.isNull())
                 .orderBy(CREATED_AT.asc(), ID.asc())
                 .limit(limit)
+                .fetch(this::map);
+    }
+
+    /**
+     * 卖家在线清单的锁定读（多副本配额守卫用）：同谓词同序，额外 {@code FOR UPDATE}。
+     *
+     * <p>必须在工作单元事务内调用，否则 {@code FOR UPDATE} 只是自动提交下的一条普通查询。
+     * 后到事务会等先到事务提交后再读出最新在线行集——配额守卫据此按真实在线数重算超额量，
+     * 两个副本不会各删一遍把卖家删到保留额度以下。
+     */
+    @Override
+    public List<SecondhandListing> lockOnlineBySellerOrdered(long tenantId, PublicId sellerId, int limit) {
+        Objects.requireNonNull(sellerId, "sellerId");
+        return dsl.select(COLUMNS)
+                .from(LISTINGS)
+                .where(TENANT_ID.eq(tenantId))
+                .and(SELLER_ID.eq(UuidBytes.toBytes(sellerId.uuid())))
+                .and(STATE.in(SecondhandListing.State.ON_SALE.name(), SecondhandListing.State.LOCKED.name()))
+                .and(DELETED_AT.isNull())
+                .orderBy(CREATED_AT.asc(), ID.asc())
+                .limit(limit)
+                .forUpdate()
                 .fetch(this::map);
     }
 

@@ -196,6 +196,15 @@ public class ErrandApplicationService {
         this.slaTasks = slaTaskService;
     }
 
+    // 关键操作结果埋点（跑腿下单）：默认 noop，纯单测零感知；生产装配期由 bootstrap 注入。
+    private volatile com.feige.v2.kernel.observability.V2Metrics metrics =
+            com.feige.v2.kernel.observability.V2Metrics.noop();
+
+    /** 业务指标端口：装配根在 compose 之后调用一次。 */
+    public void setMetrics(com.feige.v2.kernel.observability.V2Metrics metrics) {
+        this.metrics = metrics == null ? com.feige.v2.kernel.observability.V2Metrics.noop() : metrics;
+    }
+
     // ------------------------------------------------------------------ 命令入参
 
     public record PlaceErrandOrder(
@@ -378,15 +387,22 @@ public class ErrandApplicationService {
         Objects.requireNonNull(command, "command");
         Objects.requireNonNull(actor, "actor");
         Objects.requireNonNull(idempotencyKey, "idempotencyKey");
-        actor.requireSameTenant(command.tenantId());
-        Invariant.check(command.fee() != null && command.fee().isPositive(), ErrorCode.VALIDATION_FAILED,
-                "跑腿费必须为正");
-        Invariant.check(command.fee().minor() >= MIN_FEE_MINOR, ErrorCode.VALIDATION_FAILED,
-                "跑腿费低于起送价 ¥" + MIN_FEE_MINOR / 100);
-        Invariant.check(command.fee().minor() <= MAX_FEE_MINOR, ErrorCode.VALIDATION_FAILED,
-                "跑腿费超过上限 ¥" + MAX_FEE_MINOR / 100);
+        try {
+            actor.requireSameTenant(command.tenantId());
+            Invariant.check(command.fee() != null && command.fee().isPositive(), ErrorCode.VALIDATION_FAILED,
+                    "跑腿费必须为正");
+            Invariant.check(command.fee().minor() >= MIN_FEE_MINOR, ErrorCode.VALIDATION_FAILED,
+                    "跑腿费低于起送价 ¥" + MIN_FEE_MINOR / 100);
+            Invariant.check(command.fee().minor() <= MAX_FEE_MINOR, ErrorCode.VALIDATION_FAILED,
+                    "跑腿费超过上限 ¥" + MAX_FEE_MINOR / 100);
 
-        return unitOfWork.inTransaction(() -> placeOrderInTx(command, actor, idempotencyKey));
+            ErrandOrder result = unitOfWork.inTransaction(() -> placeOrderInTx(command, actor, idempotencyKey));
+            metrics.errandOrderCreate("success");
+            return result;
+        } catch (RuntimeException ex) {
+            metrics.errandOrderCreate("failure");
+            throw ex;
+        }
     }
 
     /** 下单整链（幂等占有 + 订单 + 两次 CAS + 审计）一个工作单元。 */
@@ -621,6 +637,7 @@ public class ErrandApplicationService {
                                                         String traceId) {
         CodeAttemptOutcome outcome = unitOfWork.inTransaction(() -> {
             ErrandOrder order = load(tenantId, orderId);
+            requireSubmittingRider(order, actor);
             if (order.orderState().completed()) {
                 Supervision replay = Supervision.byParty(actor.actorId(), actor.role(), "收货码完成重放", time.now());
                 return CodeAttemptOutcome.completed(new CompletionResult(order,
@@ -662,6 +679,20 @@ public class ErrandApplicationService {
                             + failure.remainingAttempts());
         }
         return outcome.completion();
+    }
+
+    /**
+     * 收货码的提交人必须是订单当前骑手本人——与 {@code ErrandReceiptCodeService#verify}
+     * 里那条判据逐字同源，在这里再判一次是因为<b>顺序</b>：
+     *
+     * <p>完成重放分支（订单已是终态时直接返回详情 + 重投收益命令）跑在核验之前，如果本校验排在
+     * 它后面，同租户的任意已登录用户只要猜到订单 id，就能拿到这条订单的完整详情、并触发一次
+     * 结算命令重投。收益命令本身按 {@code <orderId>:RIDER_EARNING} 幂等键去重，钱不会重复，
+     * 但"越权读详情"与"越权触发资金投递"两件事都已经发生（ER-2）。
+     */
+    private static void requireSubmittingRider(ErrandOrder order, ActiveTenant actor) {
+        Invariant.check(order.riderId() != null && order.riderId().equals(actor.actorId()),
+                ErrorCode.ACCESS_DENIED, "只有接单骑手可以提交收货码");
     }
 
     /** 收货码核验结论的载体：失败也必须先提交计数，故不能就地抛异常（见 P1-38）。 */
@@ -851,36 +882,56 @@ public class ErrandApplicationService {
         });
     }
 
-    /** 裁决待确认期异议：回到待确认，自动完结截止不变。 */
+    /**
+     * 裁决待确认期异议：维持原判回到待确认（顺延自动完结窗口）；支持用户则终止订单并派生全额退款。
+     *
+     * <p>ER-1 收口：此前"支持用户"只改状态不退款，下一轮自动完结照样给骑手入账。现在支持用户
+     * 会登记一张全额退款工单并立即投递 {@code ESCROW_REFUND}（与取消/违约回退同一条资金出口）。
+     */
     public ErrandOrder resolveDispute(ResolveDispute command, ActiveTenant actor) {
         return unitOfWork.inTransaction(() -> {
             ErrandOrder order = load(command.tenantId(), command.orderId());
             Supervision admin = supervisionFor(actor, reason(command.reason(), "异议裁决"),
                     command.approvalRef());
-            ErrandOrder resolved = order.resolveDispute(command.upholdUser(), command.resolutionNote(), admin,
-                    order.orderState(), order.version());
+            PublicId ticketId = refundTicketFor(command.upholdUser(), order);
+            ErrandOrder resolved = order.resolveDispute(command.upholdUser(), command.resolutionNote(), ticketId,
+                    admin, order.orderState(), order.version());
             commit(order, resolved, ACTION_DISPUTE_RESOLVE, admin, command.traceId());
             Invariant.check(disputes.update(resolved.dispute(), order.orderId(), order.tenantId(),
                             "AWAITING_CONFIRMATION", admin.operatorId()),
                     ErrorCode.CONFLICT, "争议已被并发裁决");
+            submitRemainingRefund(resolved, admin, command.traceId());
             return resolved;
         });
     }
 
-    /** 裁决售后期争议：还原到原完成态，完成方式不可改写。 */
+    /**
+     * 裁决售后期争议：还原到原完成态（完成方式不可改写）；支持用户则派生全额退款（ER-3）。
+     */
     public ErrandOrder resolvePostCompletionDispute(ResolveDispute command, ActiveTenant actor) {
         return unitOfWork.inTransaction(() -> {
             ErrandOrder order = load(command.tenantId(), command.orderId());
             Supervision admin = supervisionFor(actor, reason(command.reason(), "售后裁决"),
                     command.approvalRef());
+            PublicId ticketId = refundTicketFor(command.upholdUser(), order);
             ErrandOrder restored = order.resolvePostCompletionDispute(command.upholdUser(),
-                    command.resolutionNote(), admin, order.orderState(), order.version());
+                    command.resolutionNote(), ticketId, admin, order.orderState(), order.version());
             commit(order, restored, ACTION_DISPUTE_RESOLVE, admin, command.traceId());
             Invariant.check(disputes.update(restored.dispute(), order.orderId(), order.tenantId(),
                             "POST_SALE", admin.operatorId()),
                     ErrorCode.CONFLICT, "售后争议已被并发裁决");
+            submitRemainingRefund(restored, admin, command.traceId());
             return restored;
         });
+    }
+
+    /**
+     * 裁决/售后"支持用户"时的退款工单号：只有订单当前确实可退才登记，否则返回 null
+     * （{@link #submitRemainingRefund} 会跳过）。未付款/已退清的订单没有退款要派生，
+     * 聚合侧"支持用户必须带工单"的约束只在可退时成立。
+     */
+    private PublicId refundTicketFor(boolean upholdUser, ErrandOrder order) {
+        return upholdUser && order.paymentState().refundable() ? identifiers.nextPublicId() : null;
     }
 
     /** 管理员登记风险等级（原因+审批走审计）；中高风险直接阻断自动完结。 */
@@ -1104,6 +1155,14 @@ public class ErrandApplicationService {
     public CursorPage<ErrandOrder> adminPage(long tenantId, AdminListFilter filter, String cursor, int limit) {
         Objects.requireNonNull(filter, "filter");
         return orders.findAdminPage(tenantId, filter.toPort(), cursor, ListErrands.pageSize(limit));
+    }
+
+    /**
+     * 管理端用户行为时间线的跑腿面（契约 {@code adminUserTimeline}）：按当事人双视角
+     * （发布者/骑手）原生读，游标与翻页收进仓储；limit 由调用方先行收口，读用例不进事务。
+     */
+    public CursorPage<ErrandOrder> adminUserTimeline(long tenantId, PublicId userId, String cursor, int limit) {
+        return orders.findAdminTimelinePage(tenantId, Objects.requireNonNull(userId, "userId"), cursor, limit);
     }
 
     /**

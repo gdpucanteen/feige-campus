@@ -54,7 +54,8 @@ class MediaReclaimWorkerTest {
         storage = mock(BlobStorageGateway.class);
         service = new MediaApplicationService(media, storage, mock(VirusScanGateway.class),
                 mock(ModerationQueueRepository.class), mock(DurableJobRepository.class),
-                mock(ContentAccessGateway.class), MediaPolicy.defaults(), TimeProvider.mutable(T0));
+                mock(ContentAccessGateway.class), MediaPolicy.defaults(), TimeProvider.mutable(T0),
+                mock(com.feige.v2.platform.port.MediaIdempotencyLog.class));
         worker = new MediaReclaimWorker(service);
     }
 
@@ -155,13 +156,13 @@ class MediaReclaimWorkerTest {
     private static MediaObject reclaimed(String objectKey, Instant retentionUntil) {
         return new MediaObject(PublicId.random(), 42L, PublicId.random(), objectKey, "image/jpeg", 1024L,
                 "sha", "jpeg", MediaObject.APPROVED, true, retentionUntil, T0.minus(Duration.ofDays(30)),
-                T0.minus(Duration.ofDays(2)), 3L);
+                T0.minus(Duration.ofDays(2)), false, 3L);
     }
 
     /** 逻辑删除但回收期未到（不该被物理删除）。 */
     private static MediaObject retained(String objectKey, Instant retentionUntil) {
         return new MediaObject(PublicId.random(), 42L, PublicId.random(), objectKey, "image/jpeg", 1024L,
                 "sha", "jpeg", MediaObject.APPROVED, true, retentionUntil, T0.minus(Duration.ofDays(30)),
-                T0.minus(Duration.ofHours(1)), 3L);
+                T0.minus(Duration.ofHours(1)), false, 3L);
     }
 }

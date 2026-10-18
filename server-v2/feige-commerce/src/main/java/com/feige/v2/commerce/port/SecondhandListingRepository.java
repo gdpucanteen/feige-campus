@@ -117,6 +117,13 @@ public interface SecondhandListingRepository {
     java.util.Map<PublicId, PublicId> coverMediaIdsIn(long tenantId, java.util.Collection<PublicId> listingIds);
 
     /**
+     * 浏览数原子递增（读路径累加事实）。不走 CAS 版本轴：浏览数是展示口径的计数器，
+     * 与状态机并发迁移无关，{@code UPDATE ... SET view_count = view_count + 1} 单条语句即可。
+     * 商品不存在或已软删时静默返回 false（详情读路径已先行裁决过可见性），调用方不得据此 4xx。
+     */
+    boolean incrementViewCount(PublicId listingId);
+
+    /**
      * 卖家有效在线商品数（配额口径：仅 ON_SALE/LOCKED，未软删）。
      *
      * <p>配额判定必须用服务端计数——前端计数可被并发与弱网打穿。已售/已下架是否释放额度
@@ -147,8 +154,24 @@ public interface SecondhandListingRepository {
      */
     List<SecondhandListing> findOnlineBySellerOrdered(long tenantId, PublicId sellerId, int limit);
 
+    /**
+     * 与 {@link #findOnlineBySellerOrdered} 同序同谓词，但用 {@code SELECT ... FOR UPDATE} 取行：
+     * <b>必须在工作单元（事务）内调用</b>。
+     *
+     * <p>存在理由（多副本到期处理）：配额守卫先按计数算"超额 N 件"再逐件下架。两个副本若都按
+     * 同一份陈旧计数各删 N 件，卖家会被删到低于保留额度。用锁定读把同一卖家的行串行化：
+     * 后到的事务会等前一个提交，再按<b>当前真实在线数</b>重算超额量，最多删到保留额度为止。
+     */
+    List<SecondhandListing> lockOnlineBySellerOrdered(long tenantId, PublicId sellerId, int limit);
+
     /** 卖家在线计数分组（V46 到期处理扫描）：仅 ON_SALE/LOCKED，未软删。 */
     List<SellerOnlineCount> countOnlineGroupBySeller(long tenantId);
+
+    /**
+     * 管理端用户行为时间线：该卖家的全部商品（含已售/已下架），按 ID 倒序（最新在前）游标翻页。
+     * 软删过滤固定成立；cursor 语义为"小于"（旧于本页末条）。
+     */
+    CursorPage<SecondhandListing> findAdminTimelinePage(long tenantId, PublicId sellerId, String cursor, int limit);
 
     /** 有在线商品的租户（到期处理扫描的租户枚举）。 */
     List<Long> tenantsWithOnline();

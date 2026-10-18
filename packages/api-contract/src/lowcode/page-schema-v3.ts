@@ -78,11 +78,57 @@ const ROOT_FIELDS: readonly string[] = [
   'schemaVersion', 'pageKey', 'releaseId', 'target', 'pageMeta', 'themeRef',
   'regions', 'actions', 'dataBindings', 'compatibility', 'fallback', 'releaseMeta',
 ]
-const PAGE_META_FIELDS: readonly string[] = ['title', 'route', 'templateKey']
+/**
+ * 页面背景色/导航栏配色的专用形态：**只收 #RRGGBB**。
+ *
+ * 不复用节点样式用的 COLOR_RE——那个允许 3/8 位与 `token:` 引用。页面级颜色是端侧直接
+ * 写进根容器与导航栏 API 的，`token:` 在这里没有解析上下文（主题表由 themeRef 决定，
+ * 再让背景引用 token 会形成"主题引用主题"的环）；3/8 位则会让小程序导航栏 API 与
+ * H5 meta 行为分叉。收窄到 6 位是最小共同集。
+ */
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/
+/** 素材 ID = UUIDv7（与 openapi 的 UuidV7 同源，分享图引用它）。 */
+const UUID_V7_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+const PAGE_META_FIELDS: readonly string[] = ['title', 'route', 'templateKey', 'pageBackground', 'navigation', 'share']
+const NAVIGATION_FIELDS: readonly string[] = ['style', 'title', 'backgroundColor', 'textColor']
+const SHARE_FIELDS: readonly string[] = ['title', 'description', 'imageAssetId']
 const ROUTE_FIELDS: readonly string[] = ['h5', 'miniProgram']
 const REGION_FIELDS: readonly string[] = ['id', 'layout', 'nodes']
 const LAYOUT_FIELDS: readonly string[] = ['type', 'gap', 'columns']
 const NODE_FIELDS: readonly string[] = ['id', 'componentType', 'componentVersion', 'props', 'style', 'events', 'visibleWhen', 'nodes']
+/**
+ * 交易关键组件：报名/购买/登录/订单状态这些原生业务入口。
+ * 一旦被 visibleWhen 条件隐藏，页面会「校验通过、线上入口却消失」——用户看得见页面报不了名、
+ * 下不了单，是 fail-open 的静默业务损失（与服务端 LowcodeSchemaPrecheck 逐字同步：两侧同判据）。
+ * 这些组件禁止携带 visibleWhen，必须始终可见；普通展示组件不受此限。
+ */
+export const TRANSACTION_CRITICAL_COMPONENT_TYPES: readonly string[] = [
+  'signup-entry', 'product-purchase-entry', 'login-gate', 'native-order-status',
+]
+
+/**
+ * 交易入口 → 页面身份来源。
+ *
+ * 入口「报的是哪个活动 / 哪件商品」完全由该来源决定。取数失败时入口若仍然武装，用户点下去
+ * 看似发起报名/购买，身份却根本没取到；同页主体展示位还在放模板占位（写死的倒计时时间戳、
+ * 「商品标题（点击编辑）」）。这是 fail-open 的静默业务损失——对标美团/闲鱼：详情接口失败时
+ * CTA 必须是不可用态，而不是一个还能点的假按钮。
+ *
+ * 边界（勿扩大化）：来源未在本页绑定的入口视为「静态入口」（如首页的快捷购买位，作者自带领路
+ * 参数），保持武装；推荐位等装饰来源失败也不得连带关闭报名/购买入口。故降级条件同时要求
+ * 「已绑定」与「取数失败」两者成立。
+ *
+ * 取值必须在数据源白名单登记：由 tests/data-source-registry.spec.ts 交叉校验，避免写错一个
+ * sourceId 就静默失效（fail-open 的老毛病）。
+ */
+export const TRANSACTION_ENTRY_IDENTITY_SOURCES: Readonly<Record<string, string>> = {
+  'signup-entry': 'ds-activity-detail',
+  'product-purchase-entry': 'ds-product-summary',
+}
+
+/** 页面身份来源集合（上表取值去重）：失败时入口与其绑定目标一起降级为不可用态。 */
+export const PAGE_IDENTITY_SOURCES: ReadonlySet<string> = new Set(Object.values(TRANSACTION_ENTRY_IDENTITY_SOURCES))
+
 // 样式键的拒绝清单取自 style-spec（唯一出处）：加一枚样式键只改那张表，
 // 校验器、注册表 allowlist、编辑器面板三侧同时跟着动。
 const STYLE_FIELDS: readonly string[] = LOWCODE_STYLE_KEYS
@@ -157,6 +203,61 @@ function fail(
       : { code, path, message, messageKey, ...(messageParams ? { messageParams } : {}) },
   )
   return false
+}
+
+/**
+ * 页面级外观校验（pageBackground / navigation / share）。
+ *
+ * 抽成独立函数的原因：三者都是"页面外壳"配置，规则各自成组，塞进 validateLowcodePageSchema
+ * 的主干会把 600 行函数继续撑大；同时它们共享同一套颜色形态约束，集中在这里便于一眼核对
+ * 与 openapi.yaml 的 LowcodePageNavigation / LowcodePageShare 是否分叉。
+ */
+function checkPageBackground(value: unknown, issues: LowcodeSchemaIssue[]): void {
+  if (value === undefined) return
+  if (typeof value !== 'string' || !HEX_COLOR_RE.test(value)) {
+    fail(issues, 'PAGE_META_INVALID', 'pageMeta.pageBackground', '页面背景色必须是 #RRGGBB', 'validationMsgs.pageBackgroundShape')
+  }
+}
+
+function checkPageNavigation(value: unknown, issues: LowcodeSchemaIssue[]): void {
+  if (value === undefined) return
+  if (!isPlainObject(value)) {
+    fail(issues, 'PAGE_META_INVALID', 'pageMeta.navigation', 'navigation 必须是对象', 'validationMsgs.navigationObject')
+    return
+  }
+  rejectUnknownFields(value, NAVIGATION_FIELDS, 'pageMeta.navigation', issues)
+  // style 必填：没有它就无法判断"用平台导航栏"还是"用自定义配色"，端侧只能猜。
+  if (value.style !== 'default' && value.style !== 'custom') {
+    fail(issues, 'PAGE_META_INVALID', 'pageMeta.navigation.style', 'navigation.style 必须是 default 或 custom', 'validationMsgs.navigationStyle')
+  }
+  if (value.title !== undefined && (typeof value.title !== 'string' || value.title.length > 30)) {
+    fail(issues, 'PAGE_META_INVALID', 'pageMeta.navigation.title', '导航栏标题不超过 30 字符', 'validationMsgs.navigationTitle')
+  }
+  if (value.backgroundColor !== undefined && (typeof value.backgroundColor !== 'string' || !HEX_COLOR_RE.test(value.backgroundColor))) {
+    fail(issues, 'PAGE_META_INVALID', 'pageMeta.navigation.backgroundColor', '导航栏背景色必须是 #RRGGBB', 'validationMsgs.navigationColorShape')
+  }
+  // 小程序 setNavigationBarColor 只接受纯黑/纯白：收窄在这里，运营侧就不可能选出运行时被拒的值。
+  if (value.textColor !== undefined && value.textColor !== '#000000' && value.textColor !== '#ffffff') {
+    fail(issues, 'PAGE_META_INVALID', 'pageMeta.navigation.textColor', '导航栏文字色只能是 #000000 或 #ffffff', 'validationMsgs.navigationTextColor')
+  }
+}
+
+function checkPageShare(value: unknown, issues: LowcodeSchemaIssue[]): void {
+  if (value === undefined) return
+  if (!isPlainObject(value)) {
+    fail(issues, 'PAGE_META_INVALID', 'pageMeta.share', 'share 必须是对象', 'validationMsgs.shareObject')
+    return
+  }
+  rejectUnknownFields(value, SHARE_FIELDS, 'pageMeta.share', issues)
+  if (typeof value.title !== 'string' || value.title.length < 1 || value.title.length > 60) {
+    fail(issues, 'PAGE_META_INVALID', 'pageMeta.share.title', '分享标题必填且不超过 60 字符', 'validationMsgs.shareTitle')
+  }
+  if (value.description !== undefined && (typeof value.description !== 'string' || value.description.length > 120)) {
+    fail(issues, 'PAGE_META_INVALID', 'pageMeta.share.description', '分享描述不超过 120 字符', 'validationMsgs.shareDescription')
+  }
+  if (value.imageAssetId !== undefined && (typeof value.imageAssetId !== 'string' || !UUID_V7_RE.test(value.imageAssetId))) {
+    fail(issues, 'PAGE_META_INVALID', 'pageMeta.share.imageAssetId', '分享图必须是合法的素材 ID', 'validationMsgs.shareImage')
+  }
 }
 
 /** UTF-8 字节数；不依赖 TextEncoder，保证 weapp/H5/Node 行为一致。 */
@@ -535,7 +636,11 @@ function checkNode(
     }
   }
   if (node.visibleWhen !== undefined && node.visibleWhen !== null) {
-    checkCondition(node.visibleWhen, `${p}.visibleWhen`, issues)
+    if (TRANSACTION_CRITICAL_COMPONENT_TYPES.includes(String(node.componentType))) {
+      fail(issues, 'TRANSACTION_CRITICAL_HIDDEN', `${p}.visibleWhen`, `交易关键组件 "${String(node.componentType)}" 不得使用 visibleWhen 条件显隐（入口必须始终可见）`, 'validationMsgs.transactionCriticalHidden', { type: String(node.componentType) })
+    } else {
+      checkCondition(node.visibleWhen, `${p}.visibleWhen`, issues)
+    }
   }
   // 3.1 容器子节点：递归校验；仅形状在此把关，"哪些组件允许携带 children"由注册表交叉校验负责
   if (node.nodes !== undefined) {
@@ -621,6 +726,9 @@ export function validateLowcodePageSchema(input: unknown): LowcodeSchemaValidati
     if (pageMeta.templateKey !== undefined && (typeof pageMeta.templateKey !== 'string' || !ID_RE.test(pageMeta.templateKey))) {
       fail(issues, 'PAGE_KEY_INVALID', 'pageMeta.templateKey', 'templateKey 形态非法', 'validationMsgs.templateKeyShape')
     }
+    checkPageBackground(pageMeta.pageBackground, issues)
+    checkPageNavigation(pageMeta.navigation, issues)
+    checkPageShare(pageMeta.share, issues)
   }
 
   if (root.themeRef !== undefined && (typeof root.themeRef !== 'string' || !THEME_REF_RE.test(root.themeRef))) {
@@ -729,11 +837,15 @@ export function validateLowcodePageSchema(input: unknown): LowcodeSchemaValidati
       // 同一仓库的 checkSchemaAgainstRegistry 用递归 nodeById 解析绑定目标（component-registry.ts:1016/1071），
       // 本判据保持与之一致；节点 id 合法与否由 checkNode 的 NODE_STRUCTURE_INVALID / ID_DUPLICATED 各管一段。
       const nodeIds = new Set<string>()
+      const nodeById = new Map<string, Record<string, unknown>>()
       const collectNodeIds = (nodes: unknown): void => {
         if (!Array.isArray(nodes)) return
         for (const node of nodes) {
           if (!isPlainObject(node)) continue
-          if (typeof node.id === 'string') nodeIds.add(node.id)
+          if (typeof node.id === 'string') {
+            nodeIds.add(node.id)
+            nodeById.set(node.id, node)
+          }
           collectNodeIds(node.nodes)
         }
       }
@@ -772,6 +884,23 @@ export function validateLowcodePageSchema(input: unknown): LowcodeSchemaValidati
               }
             }
           }
+        }
+      })
+      // 身份来源的绑定目标不得条件隐藏（CT-B2 红线，静态形态）。
+      // 交易入口「报的是哪个活动/商品」由身份来源决定，其绑定目标（倒计时/图集/商品信息）一旦
+      // 被 visibleWhen 裁掉，页面就只剩一个武装的报名/购买按钮——与取数失败同构的 fail-open，
+      // 只是发生时点在发布而非运行时。故此处发布期拦掉，运行时不兜底。
+      root.dataBindings.forEach((binding, i) => {
+        if (!isPlainObject(binding)) return
+        if (typeof binding.sourceId !== 'string' || !PAGE_IDENTITY_SOURCES.has(binding.sourceId)) return
+        if (typeof binding.targetNodeId !== 'string') return
+        const target = nodeById.get(binding.targetNodeId)
+        if (target === undefined) return
+        const condition = target.visibleWhen
+        if (condition !== undefined && condition !== null) {
+          fail(issues, 'IDENTITY_TARGET_HIDDEN', `dataBindings[${i}].targetNodeId`,
+            `身份来源 ${binding.sourceId} 的绑定目标 "${binding.targetNodeId}" 不得条件显隐（业务主体必须可见，否则报名/购买入口形同虚设）`,
+            'validationMsgs.identityTargetHidden', { source: binding.sourceId, node: binding.targetNodeId })
         }
       })
     }

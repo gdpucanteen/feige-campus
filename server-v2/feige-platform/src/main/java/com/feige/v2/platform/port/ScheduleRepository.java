@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Optional;
 
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.platform.schedule.Course;
 import com.feige.v2.platform.schedule.CourseMaterial;
 import com.feige.v2.platform.schedule.CourseSession;
@@ -31,6 +32,16 @@ public interface ScheduleRepository {
     Optional<Course> courseByCode(long tenantId, String code);
 
     Optional<Course> courseById(PublicId id);
+
+    /**
+     * 本校课程（游标分页，按 id 升序）。
+     *
+     * <p>课程行本身<b>没有"批次/历史"概念</b>——历史只存在于 {@code course_session}
+     * （见 {@link #historicalSessions}）：导入是"按 code 插入或更新课程行 + 整批替换排课"，
+     * 所以这里列的是当前全部课程事实，<b>不带 termCode</b>。学生端靠它取得 courseId
+     * 再进入评价入口——没有这个列表，评价入口就是一个学生拿不到参数的空端点。
+     */
+    CursorPage<Course> coursesOf(long tenantId, PublicId cursor, int limit);
 
     /** @return false 表示 {@code (tenant_id, code)} 已存在，调用方改为 {@link #updateCourse} */
     boolean insertCourse(Course course);

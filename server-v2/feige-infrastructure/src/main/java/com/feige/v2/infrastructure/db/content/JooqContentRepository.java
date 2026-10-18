@@ -9,6 +9,8 @@ import static com.feige.v2.infrastructure.db.content.ContentValues.instant;
 import static com.feige.v2.infrastructure.db.content.ContentValues.isDuplicateKey;
 import static com.feige.v2.infrastructure.db.content.ContentValues.pageOf;
 import static com.feige.v2.infrastructure.db.content.ContentValues.decodeCursor;
+import static com.feige.v2.infrastructure.db.content.ContentValues.decodePinnedCursor;
+import static com.feige.v2.infrastructure.db.content.ContentValues.encodePinnedCursor;
 import static com.feige.v2.infrastructure.db.content.ContentValues.requireColumn;
 import static com.feige.v2.infrastructure.db.content.ContentValues.requireInstant;
 import static com.feige.v2.infrastructure.db.content.ContentValues.utc;
@@ -153,6 +155,8 @@ public final class JooqContentRepository implements ContentRepository {
             field(name("content", "machine_scanned_at"), LocalDateTime.class);
     private static final Field<String> MACHINE_REASON =
             field(name("content", "machine_reason"), String.class);
+    private static final Field<LocalDateTime> FEATURED_AT =
+            field(name("content", "featured_at"), LocalDateTime.class);
 
     private static final Field<?>[] COLUMNS = {ID, TENANT_ID, AUTHOR_ID, KIND, STATE, BOARD_ID, TITLE, BODY,
             REPOST_NOTE, LOST_FOUND, LOST_FOUND_ORIENTATION, VISIBILITY, ANONYMOUS, AUTHOR_PSEUDONYM_ID,
@@ -160,7 +164,7 @@ public final class JooqContentRepository implements ContentRepository {
             REPOST_OF, REVISION, REVIEW_REVIEWER_ID, REVIEW_OUTCOME, REVIEW_REVIEWED_AT, REVIEW_REASON,
             REVIEW_EVIDENCE_TYPE, REVIEW_POLICY_VERSION, PUBLISHED_AT, SCHEDULED_AT, PUBLISH_AT, SUBMITTED_AT,
             CREATED_AT, UPDATED_AT, DELETED_AT, DELETED_BY, VERSION, THREAD_ROOT_ID,
-            REVIEW_DUE_AT, MACHINE_DECISION, MACHINE_SCANNED_AT, MACHINE_REASON};
+            REVIEW_DUE_AT, MACHINE_DECISION, MACHINE_SCANNED_AT, MACHINE_REASON, FEATURED_AT};
 
     private static final Field<byte[]> TOPIC_LINK_CONTENT =
             field(name("content_topic", "content_id"), byte[].class);
@@ -266,6 +270,7 @@ public final class JooqContentRepository implements ContentRepository {
                     .set(MACHINE_DECISION, record.machineDecision() == null ? null : record.machineDecision().name())
                     .set(MACHINE_SCANNED_AT, utc(record.machineScannedAt()))
                     .set(MACHINE_REASON, record.machineReason())
+                    .set(FEATURED_AT, utc(record.featuredAt()))
                     .execute();
         } catch (RuntimeException ex) {
             // 不用 INSERT IGNORE：列宽溢出/非空违规不能被降级成"已存在"，只有 1062 才是冲突。
@@ -317,6 +322,7 @@ public final class JooqContentRepository implements ContentRepository {
                 .set(MACHINE_DECISION, record.machineDecision() == null ? null : record.machineDecision().name())
                 .set(MACHINE_SCANNED_AT, utc(record.machineScannedAt()))
                 .set(MACHINE_REASON, record.machineReason())
+                .set(FEATURED_AT, utc(record.featuredAt()))
                 // CAS 谓词落在 WHERE：不匹配时 0 行，绝不整行覆盖别人的事实。
                 .where(ID.eq(bytes(record.id())))
                 .and(VERSION.eq(expectedLockVersion))
@@ -481,6 +487,13 @@ public final class JooqContentRepository implements ContentRepository {
     public CursorPage<Content> list(ContentListQuery query) {
         List<Condition> conditions = new ArrayList<>();
         conditions.add(TENANT_ID.eq(query.tenantId()));
+        // 公共信息流作用域：SQL 层直接收窄为 PUBLISHED——草稿/审核中/隐藏/归档对公共读者永不开放，
+        // 拉回再由应用层逐条丢弃会让页长不足、翻页漏帖（游标按被丢条目推进）。作者主页要展示
+        // "我的全部内容"（含草稿/审核中），审核队列只收 UNDER_REVIEW，二者不在此收窄状态。
+        boolean publicFeed = switch (query.scope()) {
+            case FEED, BOARD, TOPIC, FOLLOWING -> true;
+            default -> false;
+        };
         switch (query.scope()) {
             // 审核队列只收审核中：其余范围不带状态过滤——可见性口径由应用层逐条判（含 HIDDEN/ARCHIVED），
             // 仓储先过滤状态会让作者主页"我的全部内容"凭空少行。
@@ -497,32 +510,54 @@ public final class JooqContentRepository implements ContentRepository {
                     .and(TOPIC_LINK_TOPIC.eq(bytes(Objects.requireNonNull(query.topicId()))))));
             // 串文追加帖：thread_root_id 收窄，id 升序（UUIDv7 时间正序——串是叙事顺序）
             case THREAD -> conditions.add(THREAD_ROOT_ID.eq(bytes(Objects.requireNonNull(query.threadRootId()))));
-            case FEED -> { /* 学校信息流：仅租户收窄，逐条策略判定在应用层 */ }
+            case FEED -> { /* 学校信息流：租户 + 已发布收窄，策略逐条判定在应用层 */ }
+        }
+        if (publicFeed) {
+            conditions.add(STATE.eq(ContentStatus.PUBLISHED.name()));
         }
         if (query.kind() != null) {
             conditions.add(KIND.eq(query.kind().name()));
         }
         if (query.cursor() != null) {
             // 游标绑定租户+作用域+排序版本（F1）：跨流/跨租户回传在解码处即拒，进不了 SQL
-            PublicId cursorId = decodeCursor(query.cursor(), query.tenantId(), query.scope());
-            // 串文升序游标 = "大于上一页尾"（叙事正序）；其余范围倒序游标 = "小于"（最新在前）
-            conditions.add(query.scope() == ContentListQuery.Scope.THREAD
-                    ? ID.gt(bytes(cursorId))
-                    : ID.lt(bytes(cursorId)));
+            if (query.scope() == ContentListQuery.Scope.THREAD) {
+                // 串文升序游标 = "大于上一页尾"（叙事正序）
+                PublicId cursorId = decodeCursor(query.cursor(), query.tenantId(), query.scope());
+                conditions.add(ID.gt(bytes(cursorId)));
+            } else if (publicFeed) {
+                // 公共列表 ORDER BY pinned DESC, id DESC 的复合 keyset：本页末行 (p, id) 之后 =
+                // (pinned = p AND id < id_last) OR pinned < p。pinned 是布尔：p=true 时后半段即 pinned=false。
+                ContentValues.PinnedCursor pc =
+                        decodePinnedCursor(query.cursor(), query.tenantId(), query.scope());
+                byte[] lastId = bytes(pc.id());
+                Condition keyset = pc.pinned()
+                        ? PINNED.eq(false).or(PINNED.eq(true).and(ID.lt(lastId)))
+                        : PINNED.eq(false).and(ID.lt(lastId));
+                conditions.add(keyset);
+            } else {
+                // 作者主页 / 审核队列倒序游标 = "小于"（最新在前）
+                PublicId cursorId = decodeCursor(query.cursor(), query.tenantId(), query.scope());
+                conditions.add(ID.lt(bytes(cursorId)));
+            }
         }
         // 串文叙事序 = created_at 升序 + id 决胜（fullaudit-20261006 D-FA-094）：
         // UUIDv7 同毫秒内 rand 位随机，单靠 id 升序时同毫秒发布的两帖叙事序随机翻转；
         // created_at 是 DATETIME(6) 微秒精度，正常时钟下严格区分创建次序。
-        List<org.jooq.OrderField<?>> ordering = query.scope() == ContentListQuery.Scope.THREAD
-                ? List.of(CREATED_AT.asc(), ID.asc())
-                : List.of(ID.desc());
+        // 公共列表置顶优先：PINNED.desc() 让管理员/版主置顶的帖子恒在最前，id 决胜同 pinned 内的次序。
+        List<org.jooq.OrderField<?>> ordering = switch (query.scope()) {
+            case THREAD -> List.of(CREATED_AT.asc(), ID.asc());
+            case FEED, BOARD, TOPIC, FOLLOWING -> List.of(PINNED.desc(), ID.desc());
+            default -> List.of(ID.desc());
+        };
         List<Record> rows = dsl.select(COLUMNS).from(CONTENT)
                 .where(conditions)
                 .orderBy(ordering)
                 .limit(query.limit() + 1L)
                 .fetch();
         CursorPage<ContentRecord> page = pageOf(hydrate(rows), query.limit(),
-                record -> encodeCursor(query.tenantId(), query.scope(), record.id()));
+                record -> publicFeed
+                        ? encodePinnedCursor(query.tenantId(), query.scope(), record.pinned(), record.id())
+                        : encodeCursor(query.tenantId(), query.scope(), record.id()));
         return new CursorPage<>(page.items().stream().map(Content::restore).toList(),
                 page.nextCursor(), page.hasMore());
     }
@@ -676,7 +711,8 @@ public final class JooqContentRepository implements ContentRepository {
                         : enumOf(com.feige.v2.content.domain.MachineDecision.class,
                                 row.get(MACHINE_DECISION), "machine_decision", contentId),
                 instant(row.get(MACHINE_SCANNED_AT)),
-                row.get(MACHINE_REASON));
+                row.get(MACHINE_REASON),
+                instant(row.get(FEATURED_AT)));
     }
 
     private MediaRef toMediaRef(Record row) {

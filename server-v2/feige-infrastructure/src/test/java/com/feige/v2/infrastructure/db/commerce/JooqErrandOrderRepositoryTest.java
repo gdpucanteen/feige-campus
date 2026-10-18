@@ -297,6 +297,29 @@ class JooqErrandOrderRepositoryTest {
     }
 
     @Test
+    @DisplayName("最近参与订单：租户谓词 AND 必须包住当事人 OR——rider 右支不带 tenant 就是跨租户订单泄漏")
+    void findRecentByPartyScopesPartyOrUnderTenantPredicate() {
+        PublicId party = PublicId.random();
+        db.enqueueEmptySelect();
+
+        repository.findRecentByParty(1001L, party, 10);
+
+        String where = db.wherePart();
+        // 正确形状：tenant = ? AND (requester = ? OR rider = ?)——OR 两侧任一命中都先命中租户
+        assertThat(where).contains("`tenant_id` = ?");
+        assertThat(where)
+                .contains("(`errand_order`.`requester_id` = ? or `errand_order`.`rider_id` = ?)");
+        // 错误形状红线：若写成 (tenant AND requester) OR rider，rider 分支漏租户谓词，
+        // 同一骑手跨租户的订单会在本租户的"我的订单"里泄漏出来。
+        assertThat(where)
+                .doesNotContain("`errand_order`.`tenant_id` = ? and `errand_order`.`requester_id` = ? "
+                        + "or `errand_order`.`rider_id` = ?");
+        // 绑定序：租户先行，当事人两次（发布者侧 + 骑手侧），最后是 limit
+        assertThat(db.lastBindings()).containsExactly(1001L,
+                UuidBytes.toBytes(party.uuid()), UuidBytes.toBytes(party.uuid()), 10L);
+    }
+
+    @Test
     @DisplayName("当日接单量：租户 + 骑手两把锁，窗口是半开区间 [from, to)")
     void riderQuotaCountsInsideHalfOpenWindow() {
         PublicId riderId = PublicId.random();

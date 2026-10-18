@@ -7,9 +7,11 @@ import java.util.Map;
 import java.util.Optional;
 
 import com.feige.v2.commerce.application.ErrandHandoffService;
+import com.feige.v2.commerce.application.ErrandLocationService;
 import com.feige.v2.commerce.domain.errand.ErrandFulfillmentPolicy;
 import com.feige.v2.commerce.domain.errand.ErrandEvidencePolicy;
 import com.feige.v2.commerce.domain.errand.ErrandEvidenceRequirement;
+import com.feige.v2.commerce.domain.errand.ErrandLocationTrack;
 import com.feige.v2.commerce.domain.errand.ErrandOrder;
 import com.feige.v2.commerce.domain.errand.ErrandOrderState;
 import com.feige.v2.commerce.domain.errand.RiderEligibility;
@@ -142,12 +144,23 @@ class ErrandHandoffServiceTest {
 
     private final CommerceFakes.ErrandOrders orders = new CommerceFakes.ErrandOrders();
     private final CommerceFakes.Audit audit = new CommerceFakes.Audit();
+    private final CommerceFakes.ErrandLocations locations = new CommerceFakes.ErrandLocations();
+    private final CommerceFakes.Idempotency idempotency = new CommerceFakes.Idempotency();
 
     /** 承接资质评估替身：按请求回显资质事实；置位后返回不合格决策（测 confirm 资质闸门）。 */
     private final AtomicReference<String> ineligibleReason = new AtomicReference<>(null);
+    /** 评估器收到的每一次请求：用来断言传给它的当日接单量是真实事实而不是硬编码值（ER-5）。 */
+    private final List<RiderEligibilityPort.Request> eligibilityRequests = new java.util.ArrayList<>();
+    /** 承接骑手当日配额；默认不限，用满时评估器判 DAILY_QUOTA_EXCEEDED。 */
+    private final java.util.concurrent.atomic.AtomicInteger dailyQuota =
+            new java.util.concurrent.atomic.AtomicInteger(Integer.MAX_VALUE);
+
+    private final ErrandLocationService locationService = new ErrandLocationService(orders, locations,
+            idempotency, TimeProvider.fixed(T0), UnitOfWork.passthrough(),
+            ErrandLocationService.LocationThresholds.defaults());
 
     private final ErrandHandoffService service = new ErrandHandoffService(handoffs, orders, audit, SYSTEM,
-            TimeProvider.fixed(T0), UnitOfWork.passthrough(), echoEligibility());
+            TimeProvider.fixed(T0), UnitOfWork.passthrough(), echoEligibility(), locationService);
 
     private RiderEligibilityPort echoEligibility() {
         return new RiderEligibilityPort() {
@@ -158,12 +171,22 @@ class ErrandHandoffServiceTest {
 
             @Override
             public RiderEligibility evaluate(Request request) {
+                eligibilityRequests.add(request);
+                boolean overQuota = request.acceptedCountToday() >= dailyQuota.get();
+                RiderEligibility.Decision decision;
+                String detail = ineligibleReason.get();
+                if (detail != null) {
+                    decision = RiderEligibility.Decision.TIER_TOO_LOW;
+                } else if (overQuota) {
+                    decision = RiderEligibility.Decision.DAILY_QUOTA_EXCEEDED;
+                    detail = "当日已接单 " + request.acceptedCountToday() + " 单，达到配额 "
+                            + dailyQuota.get();
+                } else {
+                    decision = RiderEligibility.Decision.ELIGIBLE;
+                }
                 return new RiderEligibility(request.riderId(), request.orderId(), request.tenantId(),
                         request.campusId(), 3, 1, request.distanceMeters(), 5_000,
-                        T0.minusSeconds(3_600), T0.plusSeconds(21_600), T0, T0,
-                        ineligibleReason.get() == null ? RiderEligibility.Decision.ELIGIBLE
-                                : RiderEligibility.Decision.TIER_TOO_LOW,
-                        ineligibleReason.get());
+                        T0.minusSeconds(3_600), T0.plusSeconds(21_600), T0, T0, decision, detail);
             }
 
             @Override
@@ -177,6 +200,8 @@ class ErrandHandoffServiceTest {
     void resetCas() {
         failNextCas = false;
         ineligibleReason.set(null);
+        eligibilityRequests.clear();
+        dailyQuota.set(Integer.MAX_VALUE);
     }
 
     // ------------------------------------------------------------------ 承接资质
@@ -203,6 +228,27 @@ class ErrandHandoffServiceTest {
         var confirmation = service.confirm(TENANT, order.orderId(), RIDER_B, "t");
         assertThat(confirmation.order().riderId()).isEqualTo(RIDER_B);
         assertThat(confirmation.handoff().status()).isEqualTo(HandoffStatus.CONFIRMED);
+    }
+
+    @Test
+    void confirmEnforcesDailyQuotaForTargetRider() {
+        // ER-5 回归：交接是接单的后门，同样受"每日 N 单"约束。此前 confirm 把当日接单量硬编码成 0，
+        // 等于"换人不占配额"——骑手接满配额后仍能靠承接他人交接无限加单。
+        dailyQuota.set(1);
+        acceptedOrder(RIDER_B);                       // B 当日已接 1 单（事实行）
+        ErrandOrder order = acceptedOrder(RIDER_A);   // A 手上待交接的单
+
+        service.offer(TENANT, order.orderId(), RIDER_A, RIDER_B, null, "t");
+        assertThatThrownBy(() -> service.confirm(TENANT, order.orderId(), RIDER_B, "t"))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        ex -> assertThat(ex.errorCode()).isEqualTo(ErrorCode.ERRAND_RIDER_NOT_ELIGIBLE));
+
+        // 订单未换人、交接行仍是 OPEN：配额腾出后可换合格骑手重新确认
+        assertThat(orders.findById(order.orderId()).orElseThrow().riderId()).isEqualTo(RIDER_A);
+        assertThat(store.values().iterator().next().status()).isEqualTo(HandoffStatus.OFFERED);
+        // 关键断言：交给评估器的是真实当日接单量（1），不是硬编码的 0
+        assertThat(eligibilityRequests.get(eligibilityRequests.size() - 1).acceptedCountToday())
+                .isEqualTo(1);
     }
 
     // ------------------------------------------------------------------ 发起
@@ -289,6 +335,33 @@ class ErrandHandoffServiceTest {
         // 确认审计一行，reason 记录承接人
         assertThat(audit.withAction("errand.handoff.confirm")).hasSize(1);
         assertThat(audit.withAction("errand.handoff.confirm").get(0).reason()).contains(RIDER_B.value());
+    }
+
+    @Test
+    void confirmTransfersLocationTrackRiderSoNewRiderCanReport() {
+        // 回归：交接确认只换 order.riderId 会让 errand_location_track.rider_id 留在旧骑手名下——
+        // 新骑手上报被"订单骑手校验"放行后，轨迹行却对不上人（403/空轨迹）。confirm 必须同事务改挂轨迹。
+        ErrandOrder order = acceptedOrder(RIDER_A);
+        locationService.persistConsent(TENANT, order.orderId(), RIDER_A, consent(T0));
+        assertThat(locations.find(TENANT, order.orderId()).orElseThrow().riderId()).isEqualTo(RIDER_A);
+
+        service.offer(TENANT, order.orderId(), RIDER_A, RIDER_B, null, "t");
+        service.confirm(TENANT, order.orderId(), RIDER_B, "t");
+
+        // 轨迹行已改挂：rider_id = B，同意事实与首点保留（不重登同意）
+        ErrandLocationTrack transferred = locations.find(TENANT, order.orderId()).orElseThrow();
+        assertThat(transferred.riderId()).isEqualTo(RIDER_B);
+        assertThat(transferred.consentedAt()).isEqualTo(T0);
+        assertThat(transferred.firstPoint()).isNotNull();
+
+        // 新骑手上报成功（首点同坐标，不触发跳点）；旧骑手对换人后的订单上报被订单骑手校验拒绝
+        ErrandLocationTrack reported = locationService.recordLocation(TENANT, order.orderId(), RIDER_B,
+                30.6586D, 104.0634D, 20, T0, "loc-b-1", false);
+        assertThat(reported.riderId()).isEqualTo(RIDER_B);
+        assertThatThrownBy(() -> locationService.recordLocation(TENANT, order.orderId(), RIDER_A,
+                30.6586D, 104.0634D, 20, T0, "loc-a-1", false))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        ex -> assertThat(ex.errorCode().name()).isEqualTo("ACCESS_DENIED"));
     }
 
     @Test

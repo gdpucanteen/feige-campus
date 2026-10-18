@@ -13,6 +13,9 @@ import {
   LOWCODE_SCHEMA_LIMITS,
   LOWCODE_SCHEMA_VERSION,
   LOWCODE_SCHEMA_VERSIONS,
+  PAGE_IDENTITY_SOURCES,
+  TRANSACTION_CRITICAL_COMPONENT_TYPES,
+  TRANSACTION_ENTRY_IDENTITY_SOURCES,
   upgradeSchemaVersion,
   utf8ByteLength,
   validateLowcodePageSchema,
@@ -416,6 +419,88 @@ describe('Lowcode Page Schema v3', () => {
     expect(codesOf(schema)).toContain('ID_DUPLICATED')
   })
 
+  it('交易关键组件禁止携带 visibleWhen（报名/购买/登录/订单状态必须始终可见）', () => {
+    for (const type of TRANSACTION_CRITICAL_COMPONENT_TYPES) {
+      const schema = baseSchema()
+      const region = (schema.regions as Json[])[0]
+      ;(region.nodes as Json[])[0] = {
+        id: 'crit-entry',
+        componentType: type,
+        componentVersion: '1.0.0',
+        props: {},
+        style: {},
+        events: [],
+        visibleWhen: { fieldPath: 'items', operator: 'exists' },
+      }
+      const result = validateLowcodePageSchema(schema)
+      expect(result.ok).toBe(false)
+      if (!result.ok) {
+        expect(result.issues.map((i) => i.code)).toContain('TRANSACTION_CRITICAL_HIDDEN')
+        expect(result.issues.find((i) => i.code === 'TRANSACTION_CRITICAL_HIDDEN')).toEqual(
+          expect.objectContaining({ path: 'regions[0].nodes[0].visibleWhen', messageKey: 'validationMsgs.transactionCriticalHidden' }),
+        )
+      }
+    }
+  })
+
+  it('交易关键组件 visibleWhen 为 null 放行；普通展示组件条件显隐不受影响', () => {
+    // 沿用 hero-banner：baseSchema 的 dataBindings 绑定该 id，改名会引入 DATA_BINDING_TARGET_UNKNOWN 干扰判据
+    for (const type of TRANSACTION_CRITICAL_COMPONENT_TYPES) {
+      const schema = baseSchema()
+      const region = (schema.regions as Json[])[0]
+      ;(region.nodes as Json[])[0] = {
+        id: 'hero-banner', componentType: type, componentVersion: '1.0.0',
+        props: {}, style: {}, events: [], visibleWhen: null,
+      }
+      expect(validateLowcodePageSchema(schema).ok).toBe(true)
+    }
+    const schema = baseSchema()
+    const region = (schema.regions as Json[])[0]
+    ;(region.nodes as Json[])[0] = {
+      id: 'hero-banner', componentType: 'text', componentVersion: '1.0.0',
+      props: { content: 'x' }, style: {}, events: [],
+      visibleWhen: { fieldPath: 'items', operator: 'exists' },
+    }
+    expect(validateLowcodePageSchema(schema).ok).toBe(true)
+  })
+
+  it('身份来源的绑定目标禁止条件显隐（否则页面只剩一个武装的报名/购买入口）', () => {
+    // 与运行时 CT-B2 降级同一条判据的**静态形态**：身份来源决定入口"报的是哪个活动/商品"，
+    // 其绑定目标被 visibleWhen 裁掉后，入口仍然亮着却没有任何业务主体可依——发布期就拦掉。
+    for (const source of PAGE_IDENTITY_SOURCES) {
+      const schema = baseSchema()
+      ;((schema.dataBindings as Json[])[0] as Json).sourceId = source
+      ;((schema.regions as Json[])[0].nodes as Json[])[0].visibleWhen = { fieldPath: 'items', operator: 'exists' }
+      const result = validateLowcodePageSchema(schema)
+      expect(result.ok).toBe(false)
+      if (!result.ok) {
+        const issue = result.issues.find((i) => i.code === 'IDENTITY_TARGET_HIDDEN')
+        expect(issue, `${source} 应触发身份红线`).toBeDefined()
+        expect(issue!.path).toBe('dataBindings[0].targetNodeId')
+        expect(issue!.messageKey).toBe('validationMsgs.identityTargetHidden')
+        expect(issue!.messageParams).toEqual({ source, node: 'hero-banner' })
+      }
+    }
+  })
+
+  it('装饰来源的绑定目标可条件显隐（红线只收身份来源，不扩大化）', () => {
+    // baseSchema 绑的是 ds-activity-list（推荐/列表装饰来源）：条件显隐必须照旧放行，
+    // 否则"猜你喜欢"这类装饰位会被误判成业务主体。
+    const schema = baseSchema()
+    ;((schema.regions as Json[])[0].nodes as Json[])[0].visibleWhen = { fieldPath: 'items', operator: 'exists' }
+    expect(validateLowcodePageSchema(schema).ok).toBe(true)
+  })
+
+  it('身份来源表：键是交易关键组件、取值在关键组件集合内且已登记为身份来源', () => {
+    for (const [entryType, source] of Object.entries(TRANSACTION_ENTRY_IDENTITY_SOURCES)) {
+      expect(TRANSACTION_CRITICAL_COMPONENT_TYPES, `${entryType} 必须是交易关键组件`).toContain(entryType)
+      expect(PAGE_IDENTITY_SOURCES.has(source)).toBe(true)
+    }
+    // 登录闸门/订单状态不是"提交型入口"，不进身份表：登录是前置条件，订单状态靠自身绑定
+    expect(TRANSACTION_ENTRY_IDENTITY_SOURCES['login-gate']).toBeUndefined()
+    expect(TRANSACTION_ENTRY_IDENTITY_SOURCES['native-order-status']).toBeUndefined()
+  })
+
   it('utf8ByteLength 与语义一致（中文按 3 字节计）', () => {
     expect(utf8ByteLength('abc')).toBe(3)
     expect(utf8ByteLength('校园')).toBe(6)
@@ -480,6 +565,26 @@ describe('openapi.yaml Lowcode* 与校验器同步', () => {
       expect.arrayContaining(['schemaVersion', 'pageKey', 'target', 'pageMeta', 'regions', 'compatibility', 'fallback']),
     )
     expect(v3.additionalProperties).toBe(false)
+  })
+
+  /**
+   * pageMeta 是 additionalProperties:false 的封闭对象：openapi、page-schema-v3 的
+   * PAGE_META_FIELDS、后端 LowcodeSchemaPrecheck.PAGE_META_FIELDS 三处必须同增同减。
+   * 这里钉住 openapi 侧与前端校验器的键集，后端那份由 LowcodeSchemaPrecheckTest 覆盖。
+   */
+  it('pageMeta 页面级外观：openapi 声明与校验器白名单一致', () => {
+    const meta = (schemas.LowcodePageMeta as Json).properties as Json
+    expect(Object.keys(meta).sort()).toEqual(
+      ['navigation', 'pageBackground', 'route', 'share', 'templateKey', 'title'],
+    )
+    const navigation = schemas.LowcodePageNavigation as Json
+    expect(navigation.additionalProperties).toBe(false)
+    expect(navigation.required as string[]).toEqual(['style'])
+    // 小程序 setNavigationBarColor 只接受纯黑/纯白：enum 收窄是硬约束，不能放宽成任意色值
+    expect(((navigation.properties as Json).textColor as Json).enum).toEqual(['#000000', '#ffffff'])
+    const share = schemas.LowcodePageShare as Json
+    expect(share.additionalProperties).toBe(false)
+    expect(share.required as string[]).toEqual(['title'])
   })
 })
 
@@ -605,5 +710,60 @@ describe('style-spec 表驱动校验（每类控件都有双向牙）', () => {
       expect(seen.has(spec.key)).toBe(false)
       seen.add(spec.key)
     }
+  })
+})
+
+/**
+ * 页面级外观（pageMeta 的三项新增能力）。
+ *
+ * 这组用例的用途不是"证明能存"，而是把三条硬边界钉在契约层：
+ *  - 颜色只收 #RRGGBB（页面级颜色直接进根容器与导航栏 API，没有 token 解析上下文）；
+ *  - 导航栏不开放图标/跳转（否则等于绕过 action 白名单）；
+ *  - 分享图必须是素材 UUIDv7（不接受任意 URL，避免外链与 SSRF 面）。
+ */
+describe('页面级外观：背景 / 导航栏 / 分享卡片', () => {
+  function withMeta(patch: Json): Json {
+    const schema = baseSchema()
+    schema.pageMeta = { ...(schema.pageMeta as Json), ...patch }
+    return schema
+  }
+
+  function badPaths(patch: Json): string[] {
+    const result = validateLowcodePageSchema(withMeta(patch))
+    return result.ok ? [] : result.issues.map((issue) => issue.path)
+  }
+
+  it('合法值通过；三项全部缺省也不报错', () => {
+    expect(validateLowcodePageSchema(baseSchema()).ok).toBe(true)
+    const result = validateLowcodePageSchema(withMeta({
+      pageBackground: '#14161c',
+      navigation: { style: 'custom', title: '校园首页', backgroundColor: '#14161c', textColor: '#ffffff' },
+      share: { title: '来肥哥校园看看', description: '校内闲置与活动', imageAssetId: '018f2c1e-9a3b-7c4d-8e5f-0123456789ab' },
+    }))
+    expect(result.ok).toBe(true)
+  })
+
+  it('页面背景色只收 #RRGGBB（3/8 位与 token 引用都拒绝）', () => {
+    for (const bad of ['#fff', '#14161cff', 'token:background', '14161c', '#GGGGGG']) {
+      expect(badPaths({ pageBackground: bad }), bad).toContain('pageMeta.pageBackground')
+    }
+  })
+
+  it('导航栏：style 必填、文字色黑白二选一、未登记字段拒绝', () => {
+    expect(badPaths({ navigation: { backgroundColor: '#ffffff' } })).toContain('pageMeta.navigation.style')
+    expect(badPaths({ navigation: { style: 'fancy' } })).toContain('pageMeta.navigation.style')
+    expect(badPaths({ navigation: { style: 'custom', textColor: '#333333' } })).toContain('pageMeta.navigation.textColor')
+    expect(badPaths({ navigation: { style: 'custom', backgroundColor: '#fff' } })).toContain('pageMeta.navigation.backgroundColor')
+    expect(badPaths({ navigation: { style: 'custom', title: 'x'.repeat(31) } })).toContain('pageMeta.navigation.title')
+    expect(badPaths({ navigation: { style: 'custom', iconUrl: 'https://evil.example/x.png' } }))
+      .toContain('pageMeta.navigation.iconUrl')
+  })
+
+  it('分享卡片：title 必填、描述限长、图片须素材 UUIDv7', () => {
+    expect(badPaths({ share: { description: '无标题' } })).toContain('pageMeta.share.title')
+    expect(badPaths({ share: { title: 'ok', description: 'x'.repeat(121) } })).toContain('pageMeta.share.description')
+    expect(badPaths({ share: { title: 'ok', imageAssetId: 'asset_001' } })).toContain('pageMeta.share.imageAssetId')
+    expect(badPaths({ share: { title: 'ok', imageAssetId: 'https://cdn.example/x.png' } }))
+      .toContain('pageMeta.share.imageAssetId')
   })
 })

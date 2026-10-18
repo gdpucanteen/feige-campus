@@ -37,6 +37,74 @@
       </div>
     </div>
 
+    <!-- 今日速览：所选窗口最新一日的订单/新增用户/交易额 + 两个存量队列；环比取序列倒数第二日 -->
+    <section class="v2-overview__section">
+      <div class="v2-overview__section-head">
+        <h3 class="v2-overview__section-title">{{ t('admin.v2.overview.todayTitle') }}</h3>
+        <span
+          v-if="todayDate"
+          class="v2-overview__note"
+        >{{ t('admin.v2.overview.todayCaption', { date: todayDate }) }}</span>
+      </div>
+      <div
+        v-if="statsPhase === 'loading'"
+        class="v2-overview__phase"
+      >{{ t('admin.v2.common.loading') }}</div>
+      <div v-else class="v2-overview__today">
+        <el-card
+          v-for="card in todayCards"
+          :key="card.key"
+          class="v2-overview__today-card"
+        >
+          <span class="v2-overview__today-label">{{ card.label }}</span>
+          <span
+            class="v2-overview__today-value"
+            :class="{ 'v2-overview__today-value--absent': card.absent }"
+          >{{ card.value }}</span>
+          <span
+            v-if="card.dod !== null"
+            class="v2-overview__today-dod"
+            :class="card.dod.up ? 'v2-overview__today-dod--up' : 'v2-overview__today-dod--down'"
+          >
+            {{ t('admin.v2.overview.dodLabel') }} {{ card.dod.text }}
+          </span>
+          <span
+            v-else
+            class="v2-overview__today-dod v2-overview__today-dod--flat"
+          >{{ t('admin.v2.overview.dodLabel') }} —</span>
+        </el-card>
+      </div>
+    </section>
+
+    <!-- 告警汇总：三条可点击直达对应队列；待审核内容带红色 badge，异常订单首屏条数 -->
+    <section class="v2-overview__section">
+      <div class="v2-overview__section-head">
+        <h3 class="v2-overview__section-title">{{ t('admin.v2.overview.alertsTitle') }}</h3>
+      </div>
+      <div class="v2-overview__alerts">
+        <button
+          v-for="alert in alertRows"
+          :key="alert.key"
+          type="button"
+          class="v2-overview__alert"
+          :class="{ 'v2-overview__alert--danger': alert.danger }"
+          @click="go(alert.path, alert.query)"
+        >
+          <div class="v2-overview__alert-main">
+            <span class="v2-overview__alert-label">{{ alert.label }}</span>
+            <span
+              v-if="alert.note"
+              class="v2-overview__alert-note"
+            >{{ alert.note }}</span>
+          </div>
+          <el-badge
+            :value="alert.badgeText"
+            :type="alert.danger ? 'danger' : 'primary'"
+          />
+        </button>
+      </div>
+    </section>
+
     <!-- 核心指标：与数据看板同一服务端事实（GET /admin/stats/overview），换的是呈现 -->
     <section class="v2-overview__section">
       <h3 class="v2-overview__section-title">{{ t('admin.v2.overview.kpiTitleWindow', { window: windowLabel }) }}</h3>
@@ -136,6 +204,77 @@
           {{ t('admin.v2.overview.seriesNotIssued') }}
         </p>
       </template>
+    </section>
+
+    <!-- 近7天趋势：纯 SVG 折线/柱状，数据来自 series（UTC 日界补零）；无额外请求 -->
+    <section class="v2-overview__section">
+      <div class="v2-overview__section-head">
+        <h3 class="v2-overview__section-title">{{ t('admin.v2.overview.trendTitle') }}</h3>
+      </div>
+      <div class="v2-overview__charts">
+        <div class="v2-overview__chart">
+          <span class="v2-overview__chart-title">{{ t('admin.v2.overview.trendOrdersTitle') }}</span>
+          <svg
+            v-if="orderLine"
+            class="v2-overview__chart-svg"
+            viewBox="0 0 320 180"
+            preserveAspectRatio="none"
+            role="img"
+          >
+            <polyline
+              :points="orderLine.polyline"
+              class="v2-overview__trend-line"
+              fill="none"
+            />
+            <circle
+              v-for="(pt, i) in orderLine.points"
+              :key="i"
+              :cx="pt[0]"
+              :cy="pt[1]"
+              r="2.5"
+              class="v2-overview__trend-dot"
+            />
+            <text
+              v-for="(label, i) in orderLine.labels"
+              :key="'l' + i"
+              :x="16 + (orderLine.stepX ? i * orderLine.stepX : 0)"
+              y="174"
+              class="v2-overview__trend-axis"
+              text-anchor="middle"
+            >{{ label }}</text>
+          </svg>
+          <p v-else class="v2-overview__note">{{ t('admin.v2.overview.trendNoData') }}</p>
+        </div>
+        <div class="v2-overview__chart">
+          <span class="v2-overview__chart-title">{{ t('admin.v2.overview.trendUsersTitle') }}</span>
+          <svg
+            v-if="userBars"
+            class="v2-overview__chart-svg"
+            viewBox="0 0 320 180"
+            preserveAspectRatio="none"
+            role="img"
+          >
+            <rect
+              v-for="(bar, i) in userBars.bars"
+              :key="i"
+              :x="bar.x"
+              :y="bar.y"
+              :width="bar.w"
+              :height="bar.h"
+              class="v2-overview__trend-bar"
+            />
+            <text
+              v-for="(bar, i) in userBars.bars"
+              :key="'l' + i"
+              :x="bar.x + bar.w / 2"
+              y="174"
+              class="v2-overview__trend-axis"
+              text-anchor="middle"
+            >{{ bar.label }}</text>
+          </svg>
+          <p v-else class="v2-overview__note">{{ t('admin.v2.overview.trendNoData') }}</p>
+        </div>
+      </div>
     </section>
 
     <!-- 待办存量：计数来自 GET /admin/stats/overview 的 queues（V69），存量口径、不随上方时间窗变化 -->
@@ -307,7 +446,10 @@
  *  - 举报列表没有服务端状态筛选（契约无该参数），PENDING 是本地筛出来的，必须标注；
  *  - 队列之间用 allSettled 隔离：一个队列 403/失败不拖垮整页，各自显示失败与重试。
  */
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { ElNotification } from 'element-plus'
+import { subscribeReviewNotifications } from '../../shared/reviewNotifications'
+import { currentV2BaseUrl } from '../../api/client'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import {
@@ -644,6 +786,188 @@ const seriesRows = computed<SeriesRow[]>(() => {
   })
 })
 
+// ── 今日速览 + 告警汇总 + 近7天趋势（全部派生自单次 statsOverview，不新增请求） ──
+
+const TREND_DAYS = 7
+
+/**
+ * 近 7 个 UTC 自然日（以序列最新一日为锚向前补零）：
+ * 契约约定没发生事实的日期由前端补 0；图表与"今日"卡共用这一份升序序列。
+ */
+const trendPoints = computed<AdminDailySeriesPoint[]>(() => {
+  const raw = overview.value?.series ?? []
+  if (raw.length === 0) return []
+  const byDate = new Map(raw.map(point => [point.date, point]))
+  const dates = raw.map(point => point.date).sort()
+  const last = dates[dates.length - 1]
+  const [y, m, d] = last.split('-').map(Number)
+  const currency = overview.value?.totals.currency ?? ''
+  const filled: AdminDailySeriesPoint[] = []
+  for (let i = TREND_DAYS - 1; i >= 0; i -= 1) {
+    const key = new Date(Date.UTC(y, m - 1, d - i)).toISOString().slice(0, 10)
+    filled.push(byDate.get(key) ?? {
+      date: key, newContentCount: 0, newVerificationCount: 0,
+      newSessionCount: 0, orderCount: 0, gmvAmountMinor: 0, currency,
+    })
+  }
+  return filled
+})
+
+const todayPoint = computed(() => trendPoints.value[trendPoints.value.length - 1])
+const yesterdayPoint = computed(() => trendPoints.value[trendPoints.value.length - 2])
+const todayDate = computed(() => todayPoint.value?.date ?? '')
+
+/** 环比：今日 vs 昨日；昨日缺失或为 0 时返回 null（前端不编百分比）。 */
+function dod(today: number | undefined, yesterday: number | undefined): { text: string; up: boolean } | null {
+  if (today === undefined || yesterday === undefined || yesterday === 0) return null
+  const pct = ((today - yesterday) / yesterday) * 100
+  const up = pct >= 0
+  return { text: `${up ? '+' : ''}${pct.toFixed(1)}%`, up }
+}
+
+interface TodayCard {
+  key: string
+  label: string
+  value: string
+  absent: boolean
+  dod: { text: string; up: boolean } | null
+}
+
+const todayCards = computed<TodayCard[]>(() => {
+  const cur = todayPoint.value
+  const prev = yesterdayPoint.value
+  const stock = overview.value?.queues
+  const curOrders = cur?.orderCount
+  const curSessions = cur?.newSessionCount
+  const curGmv = cur?.gmvAmountMinor
+  return [
+    {
+      key: 'orders',
+      label: t('admin.v2.overview.todayOrders'),
+      value: curOrders === undefined ? t('admin.v2.common.notIssued') : String(curOrders),
+      absent: curOrders === undefined,
+      dod: dod(curOrders, prev?.orderCount),
+    },
+    {
+      key: 'newUsers',
+      label: t('admin.v2.overview.todayNewUsers'),
+      value: curSessions === undefined ? t('admin.v2.common.notIssued') : String(curSessions),
+      absent: curSessions === undefined,
+      dod: dod(curSessions, prev?.newSessionCount),
+    },
+    {
+      key: 'gmv',
+      label: t('admin.v2.overview.todayGmv'),
+      value: curGmv === undefined ? t('admin.v2.common.notIssued') : formatMoneyMinor(curGmv, cur?.currency),
+      absent: curGmv === undefined,
+      dod: dod(curGmv, prev?.gmvAmountMinor),
+    },
+    {
+      key: 'pendingContent',
+      label: t('admin.v2.overview.todayPendingContent'),
+      value: stock?.pendingContentCount === undefined ? t('admin.v2.common.notIssued') : String(stock.pendingContentCount),
+      absent: stock?.pendingContentCount === undefined,
+      dod: null,
+    },
+    {
+      key: 'pendingDisputes',
+      label: t('admin.v2.overview.todayPendingDisputes'),
+      value: stock?.pendingReportCount === undefined ? t('admin.v2.common.notIssued') : String(stock.pendingReportCount),
+      absent: stock?.pendingReportCount === undefined,
+      dod: null,
+    },
+  ]
+})
+
+interface AlertRow {
+  key: string
+  label: string
+  badgeText: string
+  danger: boolean
+  path: string
+  query?: Record<string, string>
+  note?: string
+}
+
+const alertRows = computed<AlertRow[]>(() => {
+  const stock = overview.value?.queues
+  // 异常订单：契约 queues 不下发救援/异常计数，这里复用已加载的救援队列首屏条数，
+  // 并明确标注 TODO——等后端在 stats/overview 补异常订单存量字段后切换。
+  const rescueCount = queueRescue.phase === 'success' ? queueRescue.items.length : 0
+  const pendingContent = stock?.pendingContentCount
+  const pendingDispute = stock?.pendingReportCount
+  return [
+    {
+      key: 'content',
+      label: t('admin.v2.overview.alertPendingContent'),
+      badgeText: pendingContent === undefined ? '—' : String(pendingContent),
+      danger: (pendingContent ?? 0) > 0,
+      path: '/v2/contents',
+      query: { state: 'UNDER_REVIEW' },
+    },
+    {
+      key: 'dispute',
+      label: t('admin.v2.overview.alertPendingDisputes'),
+      badgeText: pendingDispute === undefined ? '—' : String(pendingDispute),
+      danger: (pendingDispute ?? 0) > 0,
+      path: '/v2/reports',
+    },
+    {
+      key: 'abnormal',
+      label: t('admin.v2.overview.alertAbnormalOrders'),
+      badgeText: String(rescueCount),
+      danger: rescueCount > 0,
+      path: '/v2/errand',
+      note: t('admin.v2.overview.alertAbnormalNote'),
+    },
+  ]
+})
+
+// ── SVG 趋势几何（viewBox 320x180，纯计算，无 echarts 生命周期） ──
+
+const CHART_W = 320
+const CHART_H = 180
+const CHART_PAD_L = 16
+const CHART_PAD_B = 24
+const CHART_PAD_T = 12
+
+const orderLine = computed(() => {
+  const pts = trendPoints.value
+  if (pts.length === 0) return null
+  const max = Math.max(1, ...pts.map(p => p.orderCount))
+  const innerW = CHART_W - CHART_PAD_L * 2
+  const innerH = CHART_H - CHART_PAD_T - CHART_PAD_B
+  const stepX = pts.length > 1 ? innerW / (pts.length - 1) : 0
+  const points = pts.map((p, i) => {
+    const x = CHART_PAD_L + i * stepX
+    const y = CHART_PAD_T + innerH - (p.orderCount / max) * innerH
+    return [Number(x.toFixed(1)), Number(y.toFixed(1))] as const
+  })
+  return {
+    polyline: points.map(pt => `${pt[0]},${pt[1]}`).join(' '),
+    points,
+    stepX,
+    labels: pts.map(p => p.date.slice(5)),
+  }
+})
+
+const userBars = computed(() => {
+  const pts = trendPoints.value
+  if (pts.length === 0) return null
+  const max = Math.max(1, ...pts.map(p => p.newSessionCount))
+  const innerW = CHART_W - CHART_PAD_L * 2
+  const innerH = CHART_H - CHART_PAD_T - CHART_PAD_B
+  const slot = innerW / pts.length
+  const barW = Math.max(4, slot * 0.6)
+  const bars = pts.map((p) => {
+    const h = (p.newSessionCount / max) * innerH
+    const x = CHART_PAD_L + pts.indexOf(p) * slot + (slot - barW) / 2
+    const y = CHART_PAD_T + innerH - h
+    return { x: Number(x.toFixed(1)), y: Number(y.toFixed(1)), w: Number(barW.toFixed(1)), h: Number(Math.max(0, h).toFixed(1)), label: p.date.slice(5) }
+  })
+  return { bars }
+})
+
 // ── 待办队列：六路并行，彼此隔离 ───────────────────────────────
 const VERIFICATION_TYPE_TEXT: Record<string, string> = {
   STUDENT_CARD: t('admin.v2.overview.verificationStudentCard'),
@@ -701,7 +1025,34 @@ function fillQueue<T>(
     .map(toView)
 }
 
-async function reloadQueues(): Promise<void> {
+/**
+ * 队列刷新单飞 + 尾随合并：
+ *  - 同一时刻只允许一轮 6 个列表请求在飞（SSE 事件/手动刷新/首屏可能同时到达）；
+ *  - 在飞期间又有刷新请求 ⇒ 记一次尾随，待当前轮结束后**再补一轮**，不会漏掉最新事件；
+ *  - 没有代次覆盖问题：旧轮结果在新一轮开始前已经写回，且新一轮读到的是最新数据。
+ */
+let queuesInFlight: Promise<void> | null = null
+let queuesRerunRequested = false
+
+function reloadQueues(): Promise<void> {
+  if (queuesInFlight) {
+    queuesRerunRequested = true
+    return queuesInFlight
+  }
+  queuesInFlight = (async () => {
+    try {
+      do {
+        queuesRerunRequested = false
+        await fetchQueuesOnce()
+      } while (queuesRerunRequested)
+    } finally {
+      queuesInFlight = null
+    }
+  })()
+  return queuesInFlight
+}
+
+async function fetchQueuesOnce(): Promise<void> {
   for (const queue of queues.value) {
     queue.phase = 'loading'
     queue.errorText = ''
@@ -824,12 +1175,37 @@ function iconOf(name: string): unknown {
   return SHORTCUT_ICONS[name] ?? Odometer
 }
 
+/** 推送连接状态（connecting/open/reconnecting/auth-failed/stopped）：出问题时界面可见，不再静默死亡。 */
+const reviewPushStatus = ref<'connecting' | 'open' | 'reconnecting' | 'auth-failed' | 'stopped'>('stopped')
+
 defineExpose({
   statsPhase, statsErrorText, overview, rangeDays,
   preset, customRange, statsWindow, windowLabel, queueCountCards, seriesRows,
-  queues, reloadStats, reloadQueues, reloadAll,
+  queues, reloadStats, reloadQueues, reloadAll, reviewPushStatus,
+  todayCards, alertRows, trendPoints, todayDate, orderLine, userBars,
   QUEUE_LIMIT, REPORT_SAMPLE_LIMIT, SHORTCUTS,
 })
+
+// 人工审核推送（V82）：SSE 长连，收到事件弹提醒并刷新待办队列；组件卸载即断开。
+const QUEUE_REFRESH_DEBOUNCE_MS = 400
+let reviewPush: { stop: () => void } | null = null
+let queueRefreshTimer: ReturnType<typeof setTimeout> | null = null
+
+/** 审核事件合并：高峰期一串事件只触发一轮队列刷新（6 个请求），而不是每条事件一轮。 */
+function scheduleQueueRefresh(): void {
+  if (queueRefreshTimer !== null) clearTimeout(queueRefreshTimer)
+  queueRefreshTimer = setTimeout(() => {
+    queueRefreshTimer = null
+    void reloadQueues()
+  }, QUEUE_REFRESH_DEBOUNCE_MS)
+}
+
+function stopQueueRefreshTimer(): void {
+  if (queueRefreshTimer !== null) {
+    clearTimeout(queueRefreshTimer)
+    queueRefreshTimer = null
+  }
+}
 
 onMounted(async () => {
   void reloadAll()
@@ -840,6 +1216,28 @@ onMounted(async () => {
   } catch {
     adminName.value = ''
   }
+  reviewPush = subscribeReviewNotifications(currentV2BaseUrl(), () => {
+    ElNotification.info({ title: '人工审核提醒', message: '有内容进入人工审核队列，请及时处理' })
+    scheduleQueueRefresh()
+  }, {
+    onStatusChange: (status) => { reviewPushStatus.value = status },
+    // SSE 401 时不再无限空转：借一次受保护请求触发客户端单飞刷新；刷新成功才自动重连。
+    onAuthError: async () => {
+      try {
+        await me({ skipCache: true })
+        return true
+      } catch {
+        ElNotification.error({ title: '审核推送已断开', message: '登录态已失效，请重新登录后恢复实时提醒' })
+        return false
+      }
+    },
+  })
+})
+
+onBeforeUnmount(() => {
+  stopQueueRefreshTimer()
+  reviewPush?.stop()
+  reviewPush = null
 })
 </script>
 
@@ -1204,6 +1602,154 @@ onMounted(async () => {
   font-size: 12px;
   color: var(--feige-text-secondary);
   line-height: 1.5;
+}
+
+/* ── 今日速览 ── */
+.v2-overview__today {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--feige-space-3);
+}
+
+.v2-overview__today-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.v2-overview__today-label {
+  font-size: 12px;
+  color: var(--feige-text-secondary);
+}
+
+.v2-overview__today-value {
+  font-size: 26px;
+  font-weight: 700;
+  color: var(--feige-text-primary);
+  font-variant-numeric: tabular-nums;
+  word-break: break-all;
+}
+
+.v2-overview__today-value--absent {
+  color: var(--feige-text-secondary);
+  font-weight: 500;
+}
+
+.v2-overview__today-dod {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.v2-overview__today-dod--up {
+  color: var(--el-color-success, #2ea043);
+}
+
+.v2-overview__today-dod--down {
+  color: var(--el-color-danger, #d03050);
+}
+
+.v2-overview__today-dod--flat {
+  color: var(--feige-text-secondary);
+}
+
+/* ── 告警汇总 ── */
+.v2-overview__alerts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: var(--feige-space-3);
+}
+
+.v2-overview__alert {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--feige-space-3);
+  padding: var(--feige-space-4);
+  border: 1px solid var(--feige-glass-border-subtle);
+  border-radius: var(--feige-radius-xl);
+  background: var(--feige-glass-bg);
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  transition: transform var(--feige-duration-fast) var(--feige-ease-default),
+              box-shadow var(--feige-duration-fast) var(--feige-ease-default),
+              border-color var(--feige-duration-fast) var(--feige-ease-default);
+}
+
+.v2-overview__alert:hover {
+  transform: translateY(-2px);
+  border-color: var(--feige-primary);
+  box-shadow: 0 8px 24px rgba(var(--feige-primary-rgb), 0.12);
+}
+
+.v2-overview__alert--danger {
+  border-color: var(--el-color-danger, #d03050);
+}
+
+.v2-overview__alert-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.v2-overview__alert-label {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--feige-text-primary);
+}
+
+.v2-overview__alert-note {
+  font-size: 11px;
+  color: var(--feige-text-secondary);
+  line-height: 1.4;
+}
+
+/* ── 近7天趋势 ── */
+.v2-overview__charts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: var(--feige-space-3);
+}
+
+.v2-overview__chart {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: var(--feige-space-3);
+  border: 1px solid var(--feige-glass-border-subtle);
+  border-radius: var(--feige-radius-xl);
+  background: var(--feige-glass-bg);
+}
+
+.v2-overview__chart-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--feige-text-primary);
+}
+
+.v2-overview__chart-svg {
+  width: 100%;
+  height: 180px;
+}
+
+.v2-overview__trend-line {
+  stroke: var(--feige-primary, #4f46e5);
+  stroke-width: 2;
+}
+
+.v2-overview__trend-dot {
+  fill: var(--feige-primary, #4f46e5);
+}
+
+.v2-overview__trend-bar {
+  fill: var(--feige-primary, #4f46e5);
+  opacity: 0.8;
+}
+
+.v2-overview__trend-axis {
+  font-size: 9px;
+  fill: var(--feige-text-secondary);
 }
 
 /* ── 暗色适配 ── */

@@ -139,6 +139,16 @@ class ErrandLocationSweepWorkerTest {
         }
 
         @Override
+        public boolean transferRider(ErrandLocationTrack next, long expectVersion) {
+            ErrandLocationTrack current = store.get(next.orderId());
+            if (current == null || current.tenantId() != next.tenantId() || current.version() != expectVersion) {
+                return false;
+            }
+            store.put(next.orderId(), next);
+            return true;
+        }
+
+        @Override
         public Optional<ErrandLocationTrack> find(long tenantId, PublicId orderId) {
             return Optional.ofNullable(store.get(orderId)).filter(track -> track.tenantId() == tenantId);
         }

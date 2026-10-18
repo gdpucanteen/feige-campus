@@ -39,6 +39,7 @@ public final class JooqErrandEvidenceMedia implements ErrandEvidenceMediaPort {
             field(name("media_object", "deleted_at"), java.time.LocalDateTime.class);
 
     private static final String APPROVED = "APPROVED";
+    private static final String REJECTED = "REJECTED";
 
     private final DSLContext dsl;
 
@@ -59,17 +60,56 @@ public final class JooqErrandEvidenceMedia implements ErrandEvidenceMediaPort {
                 || row.deletedAt() != null) {
             throw ErrorCode.MEDIA_REJECTED.of("媒体不能作为跑腿证据: " + mediaId.value());
         }
-        return new MediaFacts(mediaId, row.ownerId(), row.sha256(), true, false);
+        return new MediaFacts(mediaId, row.ownerId(), row.sha256(), true, false, false);
     }
 
-    /** 按媒体对象取事实（证据墙展示 hash 摘要用）；媒体不存在或跨租户返回 empty。 */
+    /**
+     * 按媒体对象取事实（证据墙展示 hash 摘要 + 证据审核回写 ER-4）；媒体不存在或跨租户返回 empty。
+     *
+     * <p>{@code moderationRejected} 只看 {@code REJECTED} 这一个词表值：隔离位 {@code quarantine}
+     * 同时被"审核拒绝"与"扫描期临时隔离（仍 PENDING）"置位，用它推"被拒"会把扫描中的媒体误判成拒绝。
+     */
     @Override
     public Optional<MediaFacts> findFacts(long tenantId, PublicId mediaId) {
         Objects.requireNonNull(mediaId, "mediaId");
         return fetchRow(tenantId, mediaId)
                 .map(row -> new MediaFacts(mediaId, row.ownerId(), row.sha256(),
                         APPROVED.equals(row.moderationState()) && !Boolean.TRUE.equals(row.quarantine()),
-                        row.deletedAt() != null));
+                        row.deletedAt() != null,
+                        REJECTED.equals(row.moderationState())));
+    }
+
+    /**
+     * 批量取事实：一条 {@code media_id IN (...)} 查询取回整批（证据回写循环用，消 N+1）。
+     *
+     * <p>租户谓词仍在 WHERE 里：跨租户的行读不到，因此不会出现在返回 map 中。
+     * 空集合直接返回空 map，不产生任何 SQL。
+     */
+    @Override
+    public java.util.Map<PublicId, MediaFacts> findFactsBatch(long tenantId, java.util.Collection<PublicId> mediaIds) {
+        java.util.Objects.requireNonNull(mediaIds, "mediaIds");
+        java.util.List<byte[]> ids = new java.util.ArrayList<>(mediaIds.size());
+        for (PublicId mediaId : mediaIds) {
+            java.util.Objects.requireNonNull(mediaId, "mediaId");
+            ids.add(UuidBytes.toBytes(mediaId.uuid()));
+        }
+        if (ids.isEmpty()) {
+            return java.util.Map.of();
+        }
+        java.util.Map<PublicId, MediaFacts> found = new java.util.LinkedHashMap<>();
+        var rows = dsl.select(ID, OWNER_ID, SHA256, MODERATION_STATE, QUARANTINE, DELETED_AT)
+                .from(MEDIA_OBJECT)
+                .where(ID.in(ids))
+                .and(TENANT_ID.eq(tenantId))
+                .fetch();
+        for (org.jooq.Record row : rows) {
+            PublicId mediaId = id(row.get(ID));
+            found.put(mediaId, new MediaFacts(mediaId, id(row.get(OWNER_ID)), row.get(SHA256),
+                    APPROVED.equals(row.get(MODERATION_STATE)) && !Boolean.TRUE.equals(row.get(QUARANTINE)),
+                    row.get(DELETED_AT) != null,
+                    REJECTED.equals(row.get(MODERATION_STATE))));
+        }
+        return java.util.Map.copyOf(found);
     }
 
     // ---------------------------------------------------------------- 内部

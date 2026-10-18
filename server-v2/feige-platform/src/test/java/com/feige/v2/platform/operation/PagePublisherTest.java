@@ -31,6 +31,24 @@ class PagePublisherTest {
 
     private static final Instant T0 = Instant.parse("2026-07-01T00:00:00Z");
 
+    /**
+     * 一份完整合法的 v3 页面（与 LowcodeSchemaPrecheck 预检口径一致）。
+     * 声明了 schemaVersion 的内容在发布/回滚前必须整体通过红线预检——
+     * 只写 {@code {"schemaVersion":"3.0"}} 的桩文档在这里是过不了闸门的。
+     */
+    private static final String VALID_V3_PAGE =
+            "{\"schemaVersion\":\"3.0\",\"pageKey\":\"home\",\"target\":[\"h5\",\"mini-program\"],"
+            + "\"pageMeta\":{\"title\":\"Home\",\"route\":{\"h5\":\"/home\","
+            + "\"miniProgram\":\"/v2/pages/lowcode/index\"},\"templateKey\":\"campus-home-v1\"},"
+            + "\"themeRef\":\"theme-campus-default-v1\",\"regions\":[{\"id\":\"r1\","
+            + "\"layout\":{\"type\":\"stack\"},\"nodes\":[{\"id\":\"n1\",\"componentType\":\"text\","
+            + "\"componentVersion\":\"1.0.0\",\"props\":{\"content\":\"hi\"},\"style\":{},"
+            + "\"events\":[],\"visibleWhen\":null}]}],\"actions\":[],\"dataBindings\":[],"
+            + "\"compatibility\":{\"minSupportedVersion\":\"1.0.0\",\"supportedTargets\":"
+            + "[\"h5\",\"mini-program\"],\"maxNodes\":300,\"maxSchemaBytes\":262144},"
+            + "\"fallback\":{\"mode\":\"page-safe-fallback\",\"message\":\"Unable to load\"},"
+            + "\"releaseMeta\":{\"createdBy\":\"test\",\"createdAt\":\"2026-09-30T00:00:00Z\"}}";
+
     private final PublicId templateId = V2PlatformTestFakes.id();
     private final ActiveTenant tenant = new ActiveTenant(V2PlatformTestFakes.id(),
             V2PlatformTestFakes.SCHOOL_A, V2PlatformTestFakes.SCHOOL_A, ActorRole.SCHOOL_ADMIN, 1L,
@@ -65,7 +83,7 @@ class PagePublisherTest {
     @Test
     @DisplayName("运行时读取：按 pageKey 取回当前 PUBLISHED 版本")
     void runtimePageResolvesPublishedRelease() {
-        PageModel.Release release = publishAndFinalize("{\"schemaVersion\":\"3.0\",\"pageKey\":\"home\"}");
+        PageModel.Release release = publishAndFinalize(VALID_V3_PAGE);
 
         PagePublisher.RuntimePage view = publisher.publishedRuntimePage(tenant, "freshman-guide");
         assertThat(view.pageKey()).isEqualTo("freshman-guide");
@@ -87,7 +105,7 @@ class PagePublisherTest {
     @Test
     @DisplayName("运行时读取：跨租户 pageKey 被拒绝")
     void runtimePageCrossTenantDenied() {
-        publishAndFinalize("{\"schemaVersion\":\"3.0\"}");
+        publishAndFinalize(VALID_V3_PAGE);
         ActiveTenant outsider = new ActiveTenant(V2PlatformTestFakes.id(),
                 V2PlatformTestFakes.SCHOOL_B, V2PlatformTestFakes.SCHOOL_B, ActorRole.SCHOOL_ADMIN, 1L,
                 java.util.Set.of());
@@ -132,10 +150,15 @@ class PagePublisherTest {
 
         assertThat(publisher.revisionIntact(templateId, 1))
                 .as("schema 被改写后校验和不一致").isFalse();
-        // 回滚到被篡改的修订必须被拒绝，而不是把坏内容重新上线
-        publisher.publish(tenant, templateId, 1,
-                pages.template(templateId).orElseThrow().version());
+        // 发布被篡改的修订必须被拒绝（上线闸门对发布与回滚同判据），而不是把坏内容推到线上
+        assertThatThrownBy(() -> publisher.publish(tenant, templateId, 1,
+                pages.template(templateId).orElseThrow().version()))
+                .isInstanceOf(V2Exception.class)
+                .hasMessageContaining("疑似被改写");
+        // 回滚到被篡改的修订同样被拒绝：先发一条干净修订占住线上版本
         submit("{\"blocks\":[\"v2\"]}");
+        publisher.publish(tenant, templateId, 2,
+                pages.template(templateId).orElseThrow().version());
         assertThatThrownBy(() -> publisher.rollback(tenant, templateId, 1,
                 pages.template(templateId).orElseThrow().version()))
                 .isInstanceOf(V2Exception.class)
@@ -259,6 +282,47 @@ class PagePublisherTest {
                 .isInstanceOf(V2Exception.class)
                 .extracting(error -> ((V2Exception) error).errorCode())
                 .isEqualTo(ErrorCode.CONTENT_STATE_TRANSITION_DENIED);
+    }
+
+    @Test
+    @DisplayName("上线闸门一：v3 修订预检不过不发版（闸门在服务层，不依赖控制器先检）")
+    void publishRejectsSchemaFailingRedlinePrecheck() {
+        // 合法 v3 的 title 被抽掉：预检必失败，但草稿提交不做逐字段 v3 校验（schema 上限之外只校验体积），
+        // 所以这道闸门必须留在发布处
+        String broken = VALID_V3_PAGE.replace("\"title\":\"Home\"", "\"titleX\":\"Home\"");
+        PageModel.Revision revision = submit(broken);
+        long version = pages.template(templateId).orElseThrow().version();
+        assertThatThrownBy(() -> publisher.publish(tenant, templateId, revision.revision(), version))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        ex -> assertThat(ex.errorCode()).isEqualTo(ErrorCode.VALIDATION_FAILED));
+        // 被拒绝后页面仍无线上版本（不能半激活）
+        assertThat(pages.publishedRelease(templateId)).isEmpty();
+        assertThat(pages.template(templateId).orElseThrow().publishedRevision()).isNull();
+    }
+
+    @Test
+    @DisplayName("上线闸门二：回滚到预检不过的旧修订同样被拒（新旧判据同口径）")
+    void rollbackRejectsSchemaFailingRedlinePrecheck() {
+        String broken = VALID_V3_PAGE.replace("\"title\":\"Home\"", "\"titleX\":\"Home\"");
+        submit(broken);
+        submit(VALID_V3_PAGE);
+        publisher.publish(tenant, templateId, 2, pages.template(templateId).orElseThrow().version());
+        long version = pages.template(templateId).orElseThrow().version();
+        assertThatThrownBy(() -> publisher.rollback(tenant, templateId, 1, version))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        ex -> assertThat(ex.errorCode()).isEqualTo(ErrorCode.VALIDATION_FAILED));
+        // 线上版本没被换掉
+        assertThat(pages.publishedRelease(templateId).orElseThrow().revision()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("上线闸门三：存量 v2 block 修订不做 v3 预检（判定只按 schemaVersion）")
+    void legacyBlockSchemaSkipsV3Precheck() {
+        PageModel.Revision revision = submit("{\"blocks\":[\"a\"]}");
+        PageModel.Release release = publisher.publish(tenant, templateId, revision.revision(),
+                pages.template(templateId).orElseThrow().version());
+        assertThat(release.state()).isEqualTo(PageModel.Release.PUBLISHED);
+        assertThat(pages.publishedRelease(templateId).orElseThrow().revision()).isEqualTo(1);
     }
 
     @Test

@@ -108,6 +108,10 @@ public final class AdminAuditService {
         ACCOUNT_BAN(false),
         /** 账号解封 */
         ACCOUNT_ENABLE(false),
+        /** 账号禁言（只压发内容，不压登录） */
+        ACCOUNT_MUTE(false),
+        /** 账号解禁 */
+        ACCOUNT_UNMUTE(false),
         /** 管理员吊销某账号的全部设备会话 */
         ACCOUNT_SESSIONS_REVOKE(false),
         /** 管理员重置账号登录凭据（一次性临时密码经短信投递，响应不含口令） */
@@ -140,6 +144,12 @@ public final class AdminAuditService {
         CONTENT_FORCE_DELETE(false),
         /** 内容恢复可见 */
         CONTENT_RESTORE(false),
+        /** 内容加精（标记为精华，只影响分发权重） */
+        CONTENT_FEATURED(false),
+        /** 内容取消精华 */
+        CONTENT_UNFEATURED(false),
+        /** 管理员删除评论（终态 DELETED，不冒充作者自删） */
+        COMMENT_DELETE(false),
         /** 平台级跨校读取 */
         CROSS_TENANT_READ(false),
         /** 导出任务创建（明细行仍由各自的 subject 导出） */
@@ -152,6 +162,8 @@ public final class AdminAuditService {
         AD_SLOT_ACTIVATE(false),
         /** 广告位暂停 */
         AD_SLOT_PAUSE(false),
+        /** 广告位创建（投放位/素材/链接/档期；V85 投放管理接线） */
+        AD_SLOT_CREATE(false),
         /** 反馈工单接单处理 */
         FEEDBACK_HANDLE(false),
         /** 反馈工单结单 */
@@ -178,6 +190,8 @@ public final class AdminAuditService {
         BOARD_CREATE(false),
         /** 新建活动 */
         ACTIVITY_CREATE(false),
+        /** 管理员核验活动签到（扫码核销；重复扫码幂等不重复记账） */
+        ACTIVITY_CHECK_IN(false),
         /** 管理员敏感查看跑腿订单联系方式（真实手机号；理由必填，响应不含收货码） */
         ERRAND_CONTACT_VIEW(false),
         /** 管理员重置跑腿收货码（旧码作废，新明文只经发布者端点可见） */
@@ -221,12 +235,19 @@ public final class AdminAuditService {
          * 按敏感动作记账，审批引用必带。
          */
         ERRAND_RIDER_SERVICE_ZONE(true),
+        /**
+         * 管理端查看骑手证件照片（S1：审批盲审修复）。证件照含身份证/学生证等 PII，
+         * 每次查看都必须留痕——签名 URL 短时效、对象仍在媒体上下文 ACL 管控下。
+         */
+        ERRAND_RIDER_DOCUMENTS_VIEW(false),
         /** 管理员更新二手闲置全局设置（额度/会员/毕业季/IM 保留口径；变更理由必填，随行落 before/after 摘要） */
         SECONDHAND_SETTINGS_UPDATE(false),
         /** 管理员审核二手商品（APPROVE=上架 / REJECT=驳回；审核说明必填，审批引用=商品 ID） */
         SECONDHAND_LISTING_REVIEW(false),
         /** 管理员敏感查看用户二手 360° 档案（认证/统计/信用/最近商品；理由必填，随访问审计双轨落库） */
         SECONDHAND_PROFILE_VIEW(false),
+        /** 管理员查看二手订单买卖双方私信沟通记录（只读；理由必填，一次查看一行审计） */
+        SECONDHAND_ORDER_CHAT_VIEW(false),
         /** 平台管理员新建校区（租户本身；名称与切校策略随审计落库） */
         SCHOOL_CREATE(false),
         /** 校区信息/切校策略变更（名称、启停、会员切校锁定；变更摘要落 after_summary） */
@@ -235,6 +256,14 @@ public final class AdminAuditService {
         WITHDRAWAL_RELEASE(false),
         /** 提现驳回（解冻回可用余额；驳回理由必填，与身份侧 WITHDRAWAL_REJECTED 审计双轨） */
         WITHDRAWAL_REJECT(false),
+        /** 平台级安全策略更新（V88：登录锁定/密码强度/异常告警阈值，GLOBAL 影响全部学校） */
+        SECURITY_POLICY_UPDATE(false),
+        /** 管理后台 IP 白名单新增（V88：GLOBAL 访问控制，放开一条 CIDR 即改变全平台管理端入口） */
+        SECURITY_IP_WHITELIST_ADD(false),
+        /** 管理后台 IP 白名单删除（V88：GLOBAL 访问控制，删错一条可能把运维自己挡在门外） */
+        SECURITY_IP_WHITELIST_REMOVE(false),
+        /** 查看登录安全审计（含明文登录名/设备指纹等 PII；一次查看一行审计） */
+        SECURITY_LOGIN_LOGS_VIEW(false),
         /**
          * 敏感词新增 / 重新启用（V82 本地敏感词库）：把词放回生效池，直接改变发布链路的
          * 本地过滤行为（命中即转人工）。批量添加按"一次请求 = 一行审计"登记（targetId 空，

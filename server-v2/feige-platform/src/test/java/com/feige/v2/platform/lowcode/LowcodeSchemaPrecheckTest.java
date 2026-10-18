@@ -6,6 +6,8 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.util.Set;
+
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
 
@@ -238,5 +240,157 @@ class LowcodeSchemaPrecheckTest {
                 .hasMessageContaining("style");
         // 4.0 未登记版本拒绝
         assertThat(codeOf(v3Page("4.0", positionedNode("n1")))).isEqualTo(ErrorCode.VALIDATION_FAILED);
+    }
+
+    // ---------- 交易关键组件禁止条件隐藏（CT-B1） ----------
+
+    private static String criticalNode(String id, String componentType, String visibleWhen) {
+        return "{\"id\":\"" + id + "\",\"componentType\":\"" + componentType + "\",\"componentVersion\":\"1.0.0\"," +
+                "\"props\":{},\"style\":{},\"events\":[]" + visibleWhen + "}";
+    }
+
+    private static final Set<String> TRANSACTION_CRITICAL_TYPES =
+            Set.of("signup-entry", "product-purchase-entry", "login-gate", "native-order-status");
+
+    @Test
+    @DisplayName("CT-B1 红线：报名/购买/登录/订单状态禁止携带 visibleWhen")
+    void transactionCriticalComponentsRejectConditions() {
+        for (String critical : TRANSACTION_CRITICAL_TYPES) {
+            String hidden = criticalNode("crit-" + critical, critical,
+                    ",\"visibleWhen\":{\"fieldPath\":\"state\",\"operator\":\"eq\",\"value\":\"PUBLISHED\"}");
+            assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(v3Page("3.2", hidden)))
+                    .as("交易关键组件 %s 不得被条件隐藏", critical)
+                    .hasMessageContaining("交易关键组件");
+            // 与普通节点混排同样按节点路径拒绝（不是整页一刀切）
+            String mixed = textNode("n1", "hi") + "," + hidden;
+            assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(v3Page("3.2", mixed)))
+                    .as("混排时仍按节点路径拒绝 %s", critical)
+                    .hasMessageContaining("regions[0].nodes[1].visibleWhen");
+        }
+    }
+
+    @Test
+    @DisplayName("CT-B1 放开不误伤：交易关键组件 visibleWhen 为 null 通过，普通组件仍可条件显隐")
+    void transactionCriticalNullConditionAndOrdinaryUnaffected() {
+        for (String critical : TRANSACTION_CRITICAL_TYPES) {
+            String plain = criticalNode("crit-" + critical, critical, ",\"visibleWhen\":null");
+            assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(v3Page("3.2", plain)))
+                    .as("交易关键组件 %s 无条件应通过", critical)
+                    .doesNotThrowAnyException();
+            // 完全不写该字段同样合法
+            assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(
+                    v3Page("3.2", criticalNode("crit-" + critical, critical, ""))))
+                    .doesNotThrowAnyException();
+        }
+        // 普通展示组件挂条件显隐是合法能力，不能被红线收窄
+        assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(v3Page("3.2",
+                textNode("n1", "hi").replace("\"visibleWhen\":null",
+                        "\"visibleWhen\":{\"fieldPath\":\"state\",\"operator\":\"exists\"}"))))
+                .doesNotThrowAnyException();
+    }
+
+    // ---------- CT-B2：身份来源绑定位红线（与契约 validateLowcodePageSchema 同判据） ----------
+
+    private static String v3PageWithBindings(String schemaVersion, String regionNodes, String bindings) {
+        return v3Page(schemaVersion, regionNodes).replace("\"dataBindings\":[]", "\"dataBindings\":[" + bindings + "]");
+    }
+
+    private static final String CONDITION = "\"visibleWhen\":{\"fieldPath\":\"state\",\"operator\":\"exists\"}";
+
+    private static String countdownNode(String id, String visibleWhen) {
+        // visibleWhen 为空串 = 完全不写该字段（此时不能留尾逗号，否则整页 JSON 非法）
+        return "{\"id\":\"" + id + "\",\"componentType\":\"activity-countdown\",\"componentVersion\":\"1.0.0\"," +
+                "\"props\":{\"endsAt\":\"2026-10-01T18:00:00+08:00\"},\"style\":{},\"events\":[]" +
+                (visibleWhen.isEmpty() ? "" : "," + visibleWhen) + "}";
+    }
+
+    @Test
+    @DisplayName("CT-B2 红线：身份来源的绑定目标禁止条件显隐（否则页面只剩一个武装的报名入口）")
+    void identitySourceBindingTargetRejectsConditions() {
+        for (String source : Set.of("ds-activity-detail", "ds-product-summary")) {
+            String binding = "{\"sourceId\":\"" + source + "\",\"targetNodeId\":\"n-countdown\"," +
+                    "\"fieldMapping\":[{\"from\":\"endsAt\",\"to\":\"props.endsAt\"}]}";
+            assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(
+                    v3PageWithBindings("3.2", countdownNode("n-countdown", CONDITION), binding)))
+                    .as("身份来源 %s 的绑定目标不得条件显隐", source)
+                    .hasMessageContaining("身份来源");
+        }
+    }
+
+    @Test
+    @DisplayName("CT-B2 放开不误伤：装饰来源的绑定目标仍可条件显隐，身份目标 visibleWhen 为 null 通过")
+    void identityRedlineDoesNotOverreach() {
+        // 推荐位（ds-activity-list）是装饰来源：它的绑定目标条件显隐必须照旧放行
+        String list = "{\"id\":\"n-recommend\",\"componentType\":\"data-list\",\"componentVersion\":\"1.0.0\"," +
+                "\"props\":{},\"style\":{},\"events\":[]," + CONDITION + "}";
+        String decorative = "{\"sourceId\":\"ds-activity-list\",\"targetNodeId\":\"n-recommend\"," +
+                "\"fieldMapping\":[{\"from\":\"items\",\"to\":\"props.items\"}]}";
+        assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(
+                v3PageWithBindings("3.2", list, decorative)))
+                .doesNotThrowAnyException();
+
+        // 身份来源的绑定目标只要不带条件（null / 不写）就合法
+        String binding = "{\"sourceId\":\"ds-activity-detail\",\"targetNodeId\":\"n-countdown\"," +
+                "\"fieldMapping\":[{\"from\":\"endsAt\",\"to\":\"props.endsAt\"}]}";
+        assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(
+                v3PageWithBindings("3.2", countdownNode("n-countdown", "\"visibleWhen\":null"), binding)))
+                .doesNotThrowAnyException();
+        assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(
+                v3PageWithBindings("3.2", countdownNode("n-countdown", ""), binding)))
+                .doesNotThrowAnyException();
+    }
+
+    /** 在合法基线里往 pageMeta 追加字段（保持 templateKey 仍在原位，其余校验不受影响）。 */
+    private String withPageMetaExtra(String extra) {
+        return VALID_V3.replace("\"templateKey\":\"campus-home-v1\"",
+                "\"templateKey\":\"campus-home-v1\"," + extra);
+    }
+
+    @Test
+    @DisplayName("页面级外观：合法背景/导航栏/分享通过，缺省也不报错")
+    void pageAppearanceAcceptsValidValues() {
+        assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(VALID_V3)).doesNotThrowAnyException();
+        String full = withPageMetaExtra(
+                "\"pageBackground\":\"#14161c\"," +
+                "\"navigation\":{\"style\":\"custom\",\"title\":\"校园首页\",\"backgroundColor\":\"#14161c\",\"textColor\":\"#ffffff\"}," +
+                "\"share\":{\"title\":\"来肥哥校园看看\",\"description\":\"校内闲置与活动\",\"imageAssetId\":\"018f2c1e-9a3b-7c4d-8e5f-0123456789ab\"}");
+        assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(full)).doesNotThrowAnyException();
+    }
+
+    @Test
+    @DisplayName("页面级外观：颜色只收 #RRGGBB（3/8 位与 token 引用都拒绝）")
+    void pageBackgroundRejectsNonRgbHex() {
+        for (String bad : new String[] {"#fff", "#14161cff", "token:background", "14161c", "#GGGGGG"}) {
+            assertThat(codeOf(withPageMetaExtra("\"pageBackground\":\"" + bad + "\"")))
+                    .as("pageBackground=%s 应被拒绝", bad)
+                    .isEqualTo(ErrorCode.VALIDATION_FAILED);
+        }
+    }
+
+    @Test
+    @DisplayName("导航栏：style 必填，textColor 只收纯黑/纯白（小程序 API 约束）")
+    void navigationRejectsInvalidShape() {
+        assertThat(codeOf(withPageMetaExtra("\"navigation\":{\"backgroundColor\":\"#ffffff\"}")))
+                .isEqualTo(ErrorCode.VALIDATION_FAILED);
+        assertThat(codeOf(withPageMetaExtra("\"navigation\":{\"style\":\"fancy\"}")))
+                .isEqualTo(ErrorCode.VALIDATION_FAILED);
+        assertThat(codeOf(withPageMetaExtra("\"navigation\":{\"style\":\"custom\",\"textColor\":\"#333333\"}")))
+                .isEqualTo(ErrorCode.VALIDATION_FAILED);
+        assertThat(codeOf(withPageMetaExtra("\"navigation\":{\"style\":\"custom\",\"backgroundColor\":\"#fff\"}")))
+                .isEqualTo(ErrorCode.VALIDATION_FAILED);
+        // 未登记字段（导航栏不开放图标/跳转）必须拒绝，否则等于绕过 action 白名单
+        assertThat(codeOf(withPageMetaExtra("\"navigation\":{\"style\":\"custom\",\"iconUrl\":\"https://evil.example/x.png\"}")))
+                .isEqualTo(ErrorCode.VALIDATION_FAILED);
+    }
+
+    @Test
+    @DisplayName("分享卡片：title 必填，imageAssetId 必须是 UUIDv7")
+    void shareRejectsInvalidShape() {
+        assertThat(codeOf(withPageMetaExtra("\"share\":{\"description\":\"无标题\"}")))
+                .isEqualTo(ErrorCode.VALIDATION_FAILED);
+        assertThat(codeOf(withPageMetaExtra("\"share\":{\"title\":\"ok\",\"imageAssetId\":\"not-a-uuid\"}")))
+                .isEqualTo(ErrorCode.VALIDATION_FAILED);
+        assertThat(codeOf(withPageMetaExtra("\"share\":{\"title\":\"ok\",\"description\":\"" + "x".repeat(121) + "\"}")))
+                .isEqualTo(ErrorCode.VALIDATION_FAILED);
     }
 }

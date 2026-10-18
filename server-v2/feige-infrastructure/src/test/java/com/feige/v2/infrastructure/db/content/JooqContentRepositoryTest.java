@@ -238,7 +238,8 @@ class JooqContentRepositoryTest {
     void followingScopeUsesTenantScopedActiveFollowExists() {
         db.enqueueRows(ROW, publishedRow(world, 7L, 3L), publishedRow(world, 8L, 4L));
         PublicId viewerId = PublicId.random();
-        String cursor = ContentValues.encodeCursor(TENANT, ContentListQuery.Scope.FOLLOWING, PublicId.random());
+        String cursor = ContentValues.encodePinnedCursor(TENANT, ContentListQuery.Scope.FOLLOWING,
+                true, PublicId.random());
 
         CursorPage<Content> page = repository.list(ContentListQuery.following(TENANT, viewerId, cursor, 1));
 
@@ -250,6 +251,7 @@ class JooqContentRepositoryTest {
                 .contains("`follower_id` = ?")
                 .contains("`followee_id` = `content`.`author_id`")
                 .contains("`revoked_at` is null")
+                .contains("`pinned`")
                 .contains("`id` < ?");
         assertThat(db.bindingsAt(0)).contains(TENANT);
         assertThat(ContentRows.bindingsContainId(db.bindingsAt(0), viewerId)).isTrue();
@@ -258,15 +260,17 @@ class JooqContentRepositoryTest {
     }
 
     @Test
-    @DisplayName("游标续页：谓词 id < ?；伪造游标在解码处直接拒绝，进不了 SQL")
+    @DisplayName("游标续页：公共流复合 keyset (pinned, id) 谓词；伪造游标在解码处直接拒绝，进不了 SQL")
     void cursorKeysetAndRejection() {
         db.enqueueRows(ROW, publishedRow(world, 7L, 3L));
         PublicId cursorId = PublicId.random();
-        String cursor = ContentValues.encodeCursor(TENANT, ContentListQuery.Scope.FEED, cursorId);
+        String cursor = ContentValues.encodePinnedCursor(TENANT, ContentListQuery.Scope.FEED,
+                true, cursorId);
 
         repository.list(ContentListQuery.feed(TENANT, cursor, 10));
 
-        assertThat(db.wherePartAt(0)).contains("`id` < ?");
+        // 公共流 ORDER BY pinned DESC, id DESC：游标 pinned=true 时 keyset = (pinned=false OR (pinned=true AND id<cursor))
+        assertThat(db.wherePartAt(0)).contains("`pinned`").contains("`id` < ?");
         assertThat(ContentRows.bindingsContainId(db.bindingsAt(0), cursorId)).isTrue();
 
         String forged = Base64.getUrlEncoder().withoutPadding()

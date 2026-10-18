@@ -279,8 +279,11 @@ class ErrandLifecycleChainIT {
 
     /** 骑手资质：BASIC（等级 1 ≥ 订单要求）、已审批、无停用、全天服务时段。 */
     private void seedRiderProfile(long tenant, PublicId rider) {
+        // P2-27：在线开关（online）默认 0，接单资格评估在"等级/距离/配额"之前先判在线——
+        // 不置 1 时骑手会被判 RIDER_OFFLINE（其不达标凭证的 riderTier 恒为 0），
+        // 接单在 ErrandOrder 侧会冒成"等级不足"的误导性错误。本 IT 走的是接单主路径，必须在线。
         jdbc.update("INSERT INTO errand_rider_profile (account_id, tenant_id, qualification_level, approved_at,"
-                + " version) VALUES (UNHEX(REPLACE(?, '-', '')), ?, 'BASIC', NOW(6), 1)",
+                + " online, version) VALUES (UNHEX(REPLACE(?, '-', '')), ?, 'BASIC', NOW(6), 1, 1)",
                 rider.value(), tenant);
     }
 

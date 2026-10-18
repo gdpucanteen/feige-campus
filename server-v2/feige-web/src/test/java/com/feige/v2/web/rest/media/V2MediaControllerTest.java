@@ -18,6 +18,7 @@ import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.platform.media.MediaApplicationService;
 import com.feige.v2.platform.media.MediaObject;
+import java.io.InputStream;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -51,6 +52,9 @@ class V2MediaControllerTest {
     @BeforeEach
     void setUp() {
         media = mock(MediaApplicationService.class);
+        // 控制器在进入服务层前用策略上限做一次声明长度预检；替身必须给非零上限，
+        // 否则任何字节体都会被判"超过单对象上限"（CT-D2 流式封顶的同一条上限）。
+        when(media.maxUploadBytes()).thenReturn(1_048_576L);
         TenantApplicationService tenants = V2MediaEndpointHarness.tenants();
         mvc = V2MediaEndpointHarness.mvc(new V2MediaController(media, V2MediaEndpointHarness.profiles()), tenants);
     }
@@ -136,7 +140,7 @@ class V2MediaControllerTest {
     @Test
     @DisplayName("登记媒体：合法契约请求也诚实 503，且不回一个假的 uploadUrl")
     void createMediaReturnsUploadSlot() throws Exception {
-        when(media.prepareUpload(any(), any())).thenReturn(new MediaApplicationService.UploadPreparation(
+        when(media.prepareUpload(any(), any(), any())).thenReturn(new MediaApplicationService.UploadPreparation(
                 V2MediaEndpointHarness.MEDIA, "image/jpeg", 2048L, V2MediaEndpointHarness.SHA256,
                 V2MediaEndpointHarness.signedUrl(), MediaObject.PENDING_UPLOAD, true));
         when(media.require(V2MediaEndpointHarness.MEDIA)).thenReturn(V2MediaEndpointHarness.pendingUpload());
@@ -152,8 +156,20 @@ class V2MediaControllerTest {
                 .andExpect(jsonPath("$.aclVersion").doesNotExist())
                 .andExpect(jsonPath("$.signature").doesNotExist());
 
-        verify(media).prepareUpload(any(), any());
+        verify(media).prepareUpload(any(), any(), any());
         verify(media).require(V2MediaEndpointHarness.MEDIA);
+    }
+
+    @Test
+    @DisplayName("登记媒体缺 Idempotency-Key：400，且受理用例一次都不被调用")
+    void createMediaRequiresIdempotencyKey() throws Exception {
+        mvc.perform(post("/api/v2/media").header("Authorization", "Bearer student-token")
+                        .contentType("application/json")
+                        .content(V2MediaEndpointHarness.validCreateBody()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+
+        verify(media, never()).prepareUpload(any(), any(), any());
     }
 
     @Test
@@ -263,7 +279,7 @@ class V2MediaControllerTest {
                 .andExpect(jsonPath("$.signature").doesNotExist())
                 .andExpect(jsonPath("$.aclVersion").doesNotExist());
 
-        verify(media).storeProxiedUpload(any(), eq(V2MediaEndpointHarness.MEDIA), any());
+        verify(media).storeProxiedUpload(any(), eq(V2MediaEndpointHarness.MEDIA), any(InputStream.class));
     }
 
     @Test
@@ -276,7 +292,7 @@ class V2MediaControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
 
-        verify(media, never()).storeProxiedUpload(any(), any(), any());
+        verify(media, never()).storeProxiedUpload(any(), any(), any(InputStream.class));
     }
 
     @Test
@@ -288,7 +304,7 @@ class V2MediaControllerTest {
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
 
-        verify(media, never()).storeProxiedUpload(any(), any(), any());
+        verify(media, never()).storeProxiedUpload(any(), any(), any(InputStream.class));
     }
 
     // ------------------------------------------------------------------ POST /media/download-urls

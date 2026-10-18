@@ -50,4 +50,26 @@ class FavoriteFolderCountTest {
                 .as("撤销不得对收藏夹产生冗余写：版本不推进（否则与并发改名撞 409）")
                 .isEqualTo(versionBeforeCancel);
     }
+
+    @Test
+    @DisplayName("收藏进夹也不产生冗余写：乐观锁版本不推进（与取消侧同口径）")
+    void favoritingDoesNotBumpFolderVersion() {
+        SocialFixtures.World world = new SocialFixtures.World();
+        world.gatedContent(SocialFixtures.GATED_CONTENT, SocialFixtures.CONTENT_OWNER,
+                SchoolAccessPolicyMode.VERIFIED_ONLY);
+        var ctx = world.owner("favver00001");
+
+        var folder = world.favoriteService.create(ctx, "默认收藏");
+        long versionBefore = world.folders.findById(folder.folderId()).orElseThrow().lockVersion();
+
+        world.favoriteService.favoriteItem(ctx, folder.folderId(), ReactionTargetType.CONTENT,
+                SocialFixtures.GATED_CONTENT);
+
+        var after = world.folders.findById(folder.folderId()).orElseThrow();
+        assertThat(after.itemCount()).as("收藏成功后夹内计数 = 条目数").isEqualTo(1);
+        assertThat(after.lockVersion())
+                .as("收藏不得对收藏夹产生冗余写：版本不推进——否则同一夹上的并发收藏"
+                        + "（或并发改名）会撞乐观锁并回滚掉一次已经成功的收藏")
+                .isEqualTo(versionBefore);
+    }
 }

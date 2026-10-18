@@ -20,11 +20,13 @@ import com.feige.v2.commerce.domain.support.SettlementState;
 import com.feige.v2.commerce.domain.support.StateMove;
 import com.feige.v2.commerce.domain.support.Supervision;
 import com.feige.v2.commerce.domain.trade.PriceChange;
+import com.feige.v2.commerce.domain.trade.SecondhandListing;
 import com.feige.v2.commerce.domain.trade.SecondhandOrder;
 import com.feige.v2.commerce.domain.trade.TradeOrderState;
 import com.feige.v2.commerce.port.AuditTrailPort;
 import com.feige.v2.commerce.port.DomainEventPublisher;
 import com.feige.v2.commerce.port.IdempotentCommandRepository;
+import com.feige.v2.commerce.port.SecondhandListingRepository;
 import com.feige.v2.commerce.port.NotificationPort;
 import com.feige.v2.commerce.port.OrderNumberGenerator;
 import com.feige.v2.commerce.port.PaymentQueryPort;
@@ -103,6 +105,20 @@ public class TradeApplicationService {
     private final SecondhandGlobalSettingRepository secondhandSettings;
     private final SecondhandMembershipEntitlementRepository memberships;
     private final SecondhandFeeSnapshotRepository feeSnapshots;
+    /**
+     * 商品状态被动迁移端口（下单→LOCKED、成交→SOLD、取消→回 ON_SALE）。可空：单元测试不接线时
+     * 跳过商品状态迁移（订单状态机本身仍是权威事实），生产装配在 CommerceConfiguration 注入。
+     */
+    private final SecondhandListingRepository listings;
+
+    // 可选（退款申请结果埋点）：默认 noop，纯交易单测环境零感知；生产装配期由 CommerceConfiguration 注入。
+    private volatile com.feige.v2.kernel.observability.V2Metrics metrics =
+            com.feige.v2.kernel.observability.V2Metrics.noop();
+
+    /** 业务指标端口：装配期由 CommerceConfiguration.compose 在构造后注入。 */
+    public void setMetrics(com.feige.v2.kernel.observability.V2Metrics metrics) {
+        this.metrics = metrics == null ? com.feige.v2.kernel.observability.V2Metrics.noop() : metrics;
+    }
 
     public TradeApplicationService(SecondhandOrderRepository orders,
                                    ReservationRepository reservations,
@@ -120,7 +136,7 @@ public class TradeApplicationService {
                 time, policy, unitOfWork,
                 (accountId, tenantId) -> new StudentVerificationSnapshotPort.Snapshot(
                         com.feige.v2.contracts.access.VerificationStatus.VERIFIED, tenantId, true),
-                null, null, null);
+                null, null, null, null);
     }
 
     public TradeApplicationService(SecondhandOrderRepository orders,
@@ -137,7 +153,7 @@ public class TradeApplicationService {
                                    UnitOfWork unitOfWork,
                                    StudentVerificationSnapshotPort verifications) {
         this(orders, reservations, settlements, payments, notifications, idempotency, events, audit, identifiers,
-                time, policy, unitOfWork, verifications, null, null, null);
+                time, policy, unitOfWork, verifications, null, null, null, null);
     }
 
     public TradeApplicationService(SecondhandOrderRepository orders,
@@ -156,6 +172,27 @@ public class TradeApplicationService {
                                    SecondhandGlobalSettingRepository secondhandSettings,
                                    SecondhandMembershipEntitlementRepository memberships,
                                    SecondhandFeeSnapshotRepository feeSnapshots) {
+        this(orders, reservations, settlements, payments, notifications, idempotency, events, audit, identifiers,
+                time, policy, unitOfWork, verifications, secondhandSettings, memberships, feeSnapshots, null);
+    }
+
+    public TradeApplicationService(SecondhandOrderRepository orders,
+                                   ReservationRepository reservations,
+                                   SettlementCommandPort settlements,
+                                   PaymentQueryPort payments,
+                                   NotificationPort notifications,
+                                   IdempotentCommandRepository idempotency,
+                                   DomainEventPublisher events,
+                                   AuditTrailPort audit,
+                                   OrderNumberGenerator identifiers,
+                                   TimeProvider time,
+                                   CommercePolicy policy,
+                                   UnitOfWork unitOfWork,
+                                   StudentVerificationSnapshotPort verifications,
+                                   SecondhandGlobalSettingRepository secondhandSettings,
+                                   SecondhandMembershipEntitlementRepository memberships,
+                                   SecondhandFeeSnapshotRepository feeSnapshots,
+                                   SecondhandListingRepository listings) {
         this.orders = Objects.requireNonNull(orders, "orders");
         this.reservations = Objects.requireNonNull(reservations, "reservations");
         this.settlements = Objects.requireNonNull(settlements, "settlements");
@@ -176,6 +213,7 @@ public class TradeApplicationService {
         this.secondhandSettings = secondhandSettings;
         this.memberships = memberships;
         this.feeSnapshots = feeSnapshots;
+        this.listings = listings;
     }
 
     // ------------------------------------------------------------------ 命令与查询入参
@@ -361,6 +399,7 @@ public class TradeApplicationService {
         SecondhandOrder reserved = created.reserve(TradeOrderState.CREATED, created.version(), now);
         commit(created, reserved, ACTION_RESERVE, buyer, command.traceId());
         idempotency.complete(scopedKey, reserved.orderId(), time.now());
+        lockListingOnReservation(reserved);
         notify(reserved.sellerId(), reserved, "secondhand.order.created");
         return reserved;
     }
@@ -491,6 +530,7 @@ public class TradeApplicationService {
                 command.approvalRef());
         SecondhandOrder received = order.confirmReceipt(supervision, order.orderState(), order.version());
         commit(order, received, ACTION_RECEIPT, supervision, command.traceId());
+        markListingSold(received);
         publish(EventKind.SECONDHAND_COMPLETED, received, command.traceId(),
                 new CompletedPayload(received.orderId(), received.buyerId(), received.sellerId(),
                         received.heldBalance().minor()));
@@ -521,15 +561,22 @@ public class TradeApplicationService {
 
     /** 退款申请整链（CAS + 审计 + 通知）一个工作单元。 */
     private SecondhandOrder requestRefundInTx(RequestRefund command, ActiveTenant actor) {
-        SecondhandOrder order = load(command.tenantId(), command.orderId());
-        Supervision supervision = supervisionFor(actor, reason(command.reason(), "买家申请退款"),
-                command.approvalRef());
-        SecondhandOrder requested = order.requestRefund(new SecondhandOrder.RefundTicket(command.ticketId(),
-                command.amount(), reason(command.reason(), "买家申请退款")), supervision, order.orderState(),
-                order.version());
-        commit(order, requested, ACTION_REFUND_REQUEST, supervision, command.traceId());
-        notify(requested.sellerId(), requested, "secondhand.refund.requested");
-        return requested;
+        try {
+            SecondhandOrder order = load(command.tenantId(), command.orderId());
+            Supervision supervision = supervisionFor(actor, reason(command.reason(), "买家申请退款"),
+                    command.approvalRef());
+            SecondhandOrder requested = order.requestRefund(new SecondhandOrder.RefundTicket(command.ticketId(),
+                    command.amount(), reason(command.reason(), "买家申请退款")), supervision, order.orderState(),
+                    order.version());
+            commit(order, requested, ACTION_REFUND_REQUEST, supervision, command.traceId());
+            notify(requested.sellerId(), requested, "secondhand.refund.requested");
+            metrics.refundRequest("success");
+            return requested;
+        } catch (RuntimeException ex) {
+            // 订单不存在/状态机拒绝/乐观锁冲突等一律 failure，与发帖/评论埋点同口径。
+            metrics.refundRequest("failure");
+            throw ex;
+        }
     }
 
     /**
@@ -705,6 +752,7 @@ public class TradeApplicationService {
                 : order.failSettlement(receipt.businessEventId(), channel, order.orderState(), order.version());
         commit(order, next, ACTION_SETTLEMENT_RECEIPT, channel, receipt.traceId());
         if (receipt.success()) {
+            markListingSold(next);
             publish(EventKind.SECONDHAND_COMPLETED, next, receipt.traceId(),
                     new CompletedPayload(next.orderId(), next.buyerId(), next.sellerId(), next.heldBalance().minor()));
         }
@@ -727,6 +775,7 @@ public class TradeApplicationService {
                 supervision, order.orderState(), order.version());
         commit(order, cancelled, ACTION_CANCEL, supervision, command.traceId());
         reservations.release(order.listingId(), order.orderId(), "订单取消");
+        releaseListingToOnSale(cancelled);
         submitRefundOfRegisteredTicket(cancelled, command.traceId());
         return cancelled;
     }
@@ -744,6 +793,7 @@ public class TradeApplicationService {
         SecondhandOrder closed = order.close(supervision, order.orderState(), order.version());
         commit(order, closed, ACTION_CLOSE, supervision, command.traceId());
         reservations.release(order.listingId(), order.orderId(), "订单关闭");
+        releaseListingToOnSale(closed);
         return closed;
     }
 
@@ -753,7 +803,7 @@ public class TradeApplicationService {
         return unitOfWork.inTransaction(() -> repriceInTx(command, actor));
     }
 
-    /** 改价整链（CAS + 审计 + 降价通知）一个工作单元。 */
+    /** 改价整链（CAS + 审计 + 费用快照重算 + 降价通知）一个工作单元。 */
     private RepriceResult repriceInTx(Reprice command, ActiveTenant actor) {
         SecondhandOrder order = load(command.tenantId(), command.orderId());
         Instant now = time.now();
@@ -761,6 +811,15 @@ public class TradeApplicationService {
         SecondhandOrder reprised = order.reprice(command.newPrice(), supervision, order.orderState(),
                 order.version());
         commit(order, reprised, ACTION_REPRICE, supervision, command.traceId());
+        // 降价只允许在付款前发生：同事务按新价重算费用快照，否则放款按旧快照比例切款，卖家少收。
+        if (feeSnapshots != null) {
+            SecondhandFeeBreakdown fees = calculateFees(reprised.price(), reprised.tenantId(),
+                    reprised.buyerId(), now);
+            SecondhandFeeSnapshot refreshed = SecondhandFeeSnapshot.of(reprised.tenantId(), reprised.orderId(),
+                    fees, now);
+            Invariant.check(feeSnapshots.update(refreshed), ErrorCode.CONFLICT,
+                    "降价重算费用快照失败：快照不存在或已被并发改写: " + reprised.orderId());
+        }
         PriceChange change = new PriceChange(identifiers.nextPublicId(), order.orderId(), order.tenantId(),
                 order.price(), reprised.price(), actor.actorId(), now);
         notify(reprised.buyerId(), reprised, "secondhand.price.dropped");
@@ -903,6 +962,22 @@ public class TradeApplicationService {
             // V50 语义：费率冻结于创建时，放款按未退款比例切冻结的卖家净额（买家服务费不进卖家账户）
             payout = feeSnapshot.get().sellerNetOn(requested.heldBalance());
         }
+        // 平台佣金确认收入：担保持有 = 买家实付（货款+买家服务费），卖家应得 = sellerNet，
+        // 差额（买家服务费 + 卖家佣金）必须从担保负债转成平台收入，否则永久挂在担保户里：
+        // 收入少计、负债虚高，四方对账也发现不了。与放款拆成两条幂等命令——佣金腿失败时
+        // 订单进入可重试的 SETTLEMENT_FAILED，下一轮 release() 会按同一幂等键重投两条命令。
+        // 只有费快照路径才有"平台佣金"这一事实；旧的 policy.sellerPayout 口径（无快照）保持原行为。
+        Money platformFee = requested.heldBalance().subtract(payout);
+        if (feeSnapshots != null && platformFee.isPositive()) {
+            SettlementSubmission feeSubmission = submit(
+                    requested.secondhandPlatformFeeCommand(platformFee, time.now(), traceId), traceId, requested);
+            if (feeSubmission.outcome() == SettlementCommandPort.Outcome.REJECTED) {
+                SecondhandOrder failed = requested.failSettlement(feeSubmission.command().businessEventId(),
+                        supervision, requested.orderState(), requested.version());
+                commit(requested, failed, ACTION_RELEASE, supervision, traceId);
+                return new Release(failed, feeSubmission);
+            }
+        }
         // 卖家收款账户"缺才开"（P0-3 同根）：全仓开户调用只在付款方路径，首次卖家的第一笔
         // 放款在旧口径下必然 RESOURCE_NOT_FOUND → 整个放款事务回滚、担保资金卡死。
         PublicId sellerAccount = payments.ensureSettlementAccount(requested.tenantId(), requested.sellerId(),
@@ -921,15 +996,24 @@ public class TradeApplicationService {
 
     /** 放款结果：推进后的订单与投递结果，供超时任务与 HTTP 适配器分别使用。 */
     private SecondhandFeeBreakdown calculateFees(PlaceSecondhandOrder command, Instant now) {
+        return calculateFees(command.price(), command.tenantId(), command.buyerId(), now);
+    }
+
+    /**
+     * 按给定货款价重算费用快照。下单与降价共用同一口径（费率政策 + 买家会员身份）——
+     * 降价只允许发生在付款前，此时还没有资金按旧快照流出，必须同事务把快照刷新到新价，
+     * 否则后续放款按旧价比例切款，卖家少收、平台多截留。
+     */
+    private SecondhandFeeBreakdown calculateFees(Money price, long tenantId, PublicId buyerId, Instant now) {
         if (feeSnapshots == null) {
-            return new SecondhandFeeBreakdown(command.price(), Money.ZERO_CNY, Money.ZERO_CNY,
-                    command.price(), command.price(), Money.ZERO_CNY);
+            return new SecondhandFeeBreakdown(price, Money.ZERO_CNY, Money.ZERO_CNY,
+                    price, price, Money.ZERO_CNY);
         }
-        SecondhandGlobalSettings settings = secondhandSettings.find(command.tenantId())
+        SecondhandGlobalSettings settings = secondhandSettings.find(tenantId)
                 .map(SecondhandGlobalSettingRepository.Saved::settings)
                 .orElseGet(SecondhandGlobalSettings::defaults);
-        boolean member = memberships.findActive(command.tenantId(), command.buyerId(), now).isPresent();
-        return SecondhandFeeCalculator.calculate(command.price(), member, settings.feePolicy());
+        boolean member = memberships.findActive(tenantId, buyerId, now).isPresent();
+        return SecondhandFeeCalculator.calculate(price, member, settings.feePolicy());
     }
 
     private void freezeFees(long tenantId, PublicId orderId, SecondhandFeeBreakdown fees, Instant now) {
@@ -946,6 +1030,55 @@ public class TradeApplicationService {
         }
     }
 
+    // ------------------------------------------------------------------ 商品状态被动迁移
+    //
+    // 商品 state 是展示口径（ON_SALE/LOCKED/SOLD），订单状态机是权威事实。这些迁移在订单事务内
+    // 同提交，CAS 失败（并发被卖家下架/另一单抢先）不抛错：订单已经成立/完成，商品展示态的一次
+    // 并发漂移不应让资金状态机回滚。幂等——目标态已是终态或非期望态时直接跳过。
+
+    /** 下单预占成功：ON_SALE → LOCKED，把商品从校内浏览收起直到付款/取消。 */
+    private void lockListingOnReservation(SecondhandOrder order) {
+        if (listings == null) {
+            return;
+        }
+        listings.findByIdInTenant(order.listingId(), order.tenantId()).ifPresent(listing -> {
+            if (listing.state() != SecondhandListing.State.ON_SALE) {
+                return;
+            }
+            SecondhandListing locked = listing.lock(listing.state(), listing.version());
+            listings.compareAndSet(locked, listing.state(), listing.version());
+        });
+    }
+
+    /** 订单取消/关闭/未付款超时：LOCKED → ON_SALE，商品重新放回在售列表。 */
+    private void releaseListingToOnSale(SecondhandOrder order) {
+        if (listings == null) {
+            return;
+        }
+        listings.findByIdInTenant(order.listingId(), order.tenantId()).ifPresent(listing -> {
+            if (listing.state() != SecondhandListing.State.LOCKED) {
+                return;
+            }
+            SecondhandListing released = listing.releaseToOnSale(listing.state(), listing.version());
+            listings.compareAndSet(released, listing.state(), listing.version());
+        });
+    }
+
+    /** 订单成交（确认收货或结算成功）：ON_SALE/LOCKED → SOLD，商品不再出现在在售列表。 */
+    private void markListingSold(SecondhandOrder order) {
+        if (listings == null) {
+            return;
+        }
+        listings.findByIdInTenant(order.listingId(), order.tenantId()).ifPresent(listing -> {
+            if (listing.state() != SecondhandListing.State.ON_SALE
+                    && listing.state() != SecondhandListing.State.LOCKED) {
+                return;
+            }
+            SecondhandListing sold = listing.markSold(listing.state(), listing.version());
+            listings.compareAndSet(sold, listing.state(), listing.version());
+        });
+    }
+
     private record Release(SecondhandOrder order, SettlementSubmission submission) {
     }
 
@@ -953,6 +1086,7 @@ public class TradeApplicationService {
         SecondhandOrder closed = order.close(system, order.orderState(), order.version());
         commit(order, closed, ACTION_CLOSE, system, traceId);
         reservations.release(order.listingId(), order.orderId(), "未付款超时关闭");
+        releaseListingToOnSale(closed);
         notify(closed.sellerId(), closed, "secondhand.order.closed");
         return closed;
     }
@@ -962,6 +1096,7 @@ public class TradeApplicationService {
                 system, order.orderState(), order.version());
         commit(order, cancelled, ACTION_CANCEL, system, traceId);
         reservations.release(order.listingId(), order.orderId(), "卖家发货超时取消");
+        releaseListingToOnSale(cancelled);
         submitRefundOfRegisteredTicket(cancelled, traceId);
         return cancelled;
     }
@@ -969,6 +1104,7 @@ public class TradeApplicationService {
     private SecondhandOrder confirmReceiptTimeout(SecondhandOrder order, Supervision system, String traceId) {
         SecondhandOrder received = order.confirmReceipt(system, order.orderState(), order.version());
         commit(order, received, ACTION_RECEIPT, system, traceId);
+        markListingSold(received);
         publish(EventKind.SECONDHAND_COMPLETED, received, traceId,
                 new CompletedPayload(received.orderId(), received.buyerId(), received.sellerId(),
                         received.heldBalance().minor()));
@@ -976,15 +1112,21 @@ public class TradeApplicationService {
     }
 
     private SecondhandOrder approveRefundTimeout(SecondhandOrder order, Supervision system, String traceId) {
+        // 按买家申请额退，而不是毛额：requestRefund 已把主张额冻结进 pendingRefundAmount。
+        // 历史行/仲裁派生单该列为 NULL 时兜底退毛额（与旧行为一致），绝不超过可退余额。
+        Money requested = order.pendingRefundAmount() != null
+                ? order.pendingRefundAmount()
+                : order.refundable();
         Money remaining = order.refundable();
-        if (!remaining.isPositive()) {
+        Money approvedAmount = requested.isGreaterThan(remaining) ? remaining : requested;
+        if (!approvedAmount.isPositive()) {
             return order;
         }
         PublicId ticketId = identifiers.nextPublicId();
-        SecondhandOrder approved = order.approveRefund(new SecondhandOrder.RefundTicket(ticketId, remaining,
+        SecondhandOrder approved = order.approveRefund(new SecondhandOrder.RefundTicket(ticketId, approvedAmount,
                 "卖家未响应退款申请，系统自动通过"), system, order.orderState(), order.version());
         commit(order, approved, ACTION_REFUND_APPROVE, system, traceId);
-        submit(approved.escrowRefundCommand(ticketId, remaining, time.now(), traceId), traceId, approved);
+        submit(approved.escrowRefundCommand(ticketId, approvedAmount, time.now(), traceId), traceId, approved);
         return approved;
     }
 

@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 
 import com.feige.v2.commerce.domain.policy.SecondhandGlobalSettings;
 import com.feige.v2.commerce.domain.trade.SecondhandListing;
@@ -16,6 +17,7 @@ import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.contracts.tenant.ActorRole;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
+import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.kernel.time.TimeProvider;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -234,5 +236,148 @@ class SecondhandQuotaGuardApplicationServiceTest {
         seedOnline(3, SecondhandListing.State.ON_SALE);
 
         assertThat(service.enforceTenant(TENANT).truncated()).isFalse();
+    }
+
+    @Test
+    @DisplayName("多副本陈旧计数：锁定读按当前在线数收口，不得把卖家删到保留额度以下")
+    void staleReplicaDoesNotOverDelist() {
+        configure(SecondhandGlobalSettings.ExpiryHandling.Strategy.DELIST_OLDEST, 0); // 保留额度 2
+        seedOnline(5, SecondhandListing.State.ON_SALE);
+        // 副本 B 的陈旧读：在副本 A 提交前抓到「在线 5 件 + 商品快照」。
+        List<SecondhandListing> staleSnapshot = listings.findOnlineBySellerOrdered(TENANT, seller.actorId(), 10);
+        // 副本 A 正常跑一轮：删 3 件，剩 2 件。
+        assertThat(service.enforceTenant(TENANT).listingsDelisted()).isEqualTo(3);
+        assertThat(listings.countOnlineBySeller(TENANT, seller.actorId())).isEqualTo(2);
+
+        StaleReplicaListings stale = new StaleReplicaListings(listings, staleSnapshot, 5);
+        SecondhandQuotaGuardApplicationService replicaB = new SecondhandQuotaGuardApplicationService(stale,
+                settings, entitlements, notifications, systemOperator, time,
+                com.feige.v2.kernel.observability.V2Metrics.noop(),
+                com.feige.v2.kernel.tx.UnitOfWork.passthrough());
+
+        var summary = replicaB.enforceTenant(TENANT);
+
+        assertThat(summary.listingsDelisted()).as("不得按陈旧计数再删一遍").isZero();
+        assertThat(listings.countOnlineBySeller(TENANT, seller.actorId()))
+                .as("保留额度 2 件不能被并发删穿").isEqualTo(2);
+        assertThat(notifications.all()).as("没有真正下架就不该有第二条通知").hasSize(1);
+    }
+
+    /**
+     * 模拟「副本 B 在副本 A 提交前读完」的仓储：计数与普通读清单都是陈旧的；
+     * 只有锁定读返回当前事实（真库上由 {@code SELECT ... FOR UPDATE} 串行化保证）。
+     */
+    private static final class StaleReplicaListings implements SecondhandListingRepository {
+
+        private final CommerceFakes.SecondhandListings delegate;
+        private final List<SecondhandListing> staleOnline;
+        private final long staleCount;
+
+        StaleReplicaListings(CommerceFakes.SecondhandListings delegate, List<SecondhandListing> staleOnline,
+                             long staleCount) {
+            this.delegate = delegate;
+            this.staleOnline = List.copyOf(staleOnline);
+            this.staleCount = staleCount;
+        }
+
+        @Override
+        public List<SecondhandListing> lockOnlineBySellerOrdered(long tenantId, PublicId sellerId, int limit) {
+            return delegate.lockOnlineBySellerOrdered(tenantId, sellerId, limit);
+        }
+
+        @Override
+        public List<SecondhandListing> findOnlineBySellerOrdered(long tenantId, PublicId sellerId, int limit) {
+            return staleOnline.stream().limit(limit).toList();
+        }
+
+        @Override
+        public List<SecondhandListingRepository.SellerOnlineCount> countOnlineGroupBySeller(long tenantId) {
+            return List.of(new SecondhandListingRepository.SellerOnlineCount(staleOnline.get(0).sellerId(),
+                    staleCount));
+        }
+
+        @Override
+        public boolean compareAndSet(SecondhandListing next, SecondhandListing.State expectedState,
+                                     long expectVersion) {
+            return delegate.compareAndSet(next, expectedState, expectVersion);
+        }
+
+        @Override
+        public Optional<SecondhandListing> findById(PublicId listingId) {
+            throw new UnsupportedOperationException("不在配额守卫路径上");
+        }
+
+        @Override
+        public boolean insert(SecondhandListing listing) {
+            throw new UnsupportedOperationException("不在配额守卫路径上");
+        }
+
+        @Override
+        public CursorPage<SecondhandListing> findPageBySeller(long tenantId, PublicId sellerId, String cursor,
+                                                              int pageSize) {
+            throw new UnsupportedOperationException("不在配额守卫路径上");
+        }
+
+        @Override
+        public CursorPage<SecondhandListing> findPageByTenantForBrowse(long tenantId,
+                                                                       SecondhandListingRepository.ListingFilter filter,
+                                                                       String cursor, int pageSize) {
+            throw new UnsupportedOperationException("不在配额守卫路径上");
+        }
+
+        @Override
+        public CursorPage<SecondhandListing> findPageBySellerForShowcase(long tenantId, PublicId sellerId,
+                                                                         String cursor, int pageSize) {
+            throw new UnsupportedOperationException("不在配额守卫路径上");
+        }
+
+        @Override
+        public boolean updateFields(SecondhandListing next, SecondhandListing.State expectedState,
+                                    long expectVersion) {
+            throw new UnsupportedOperationException("不在配额守卫路径上");
+        }
+
+        @Override
+        public java.util.Map<PublicId, Long> wantCountsIn(long tenantId, java.util.Collection<PublicId> listingIds) {
+            throw new UnsupportedOperationException("不在配额守卫路径上");
+        }
+
+        @Override
+        public java.util.Map<PublicId, PublicId> coverMediaIdsIn(long tenantId,
+                                                                 java.util.Collection<PublicId> listingIds) {
+            throw new UnsupportedOperationException("不在配额守卫路径上");
+        }
+
+        @Override
+        public boolean incrementViewCount(PublicId listingId) {
+            throw new UnsupportedOperationException("不在配额守卫路径上");
+        }
+
+        @Override
+        public long countOnlineBySeller(long tenantId, PublicId sellerId) {
+            return staleCount;
+        }
+
+        @Override
+        public CursorPage<SecondhandListing> findPageByState(long tenantId, SecondhandListing.State state,
+                                                             String cursor, int pageSize) {
+            throw new UnsupportedOperationException("不在配额守卫路径上");
+        }
+
+        @Override
+        public SecondhandListingRepository.ListingStats listingStatsFor(long tenantId, PublicId sellerId) {
+            throw new UnsupportedOperationException("不在配额守卫路径上");
+        }
+
+        @Override
+        public CursorPage<SecondhandListing> findAdminTimelinePage(long tenantId, PublicId sellerId, String cursor,
+                                                                   int limit) {
+            throw new UnsupportedOperationException("不在配额守卫路径上");
+        }
+
+        @Override
+        public List<Long> tenantsWithOnline() {
+            throw new UnsupportedOperationException("不在配额守卫路径上");
+        }
     }
 }

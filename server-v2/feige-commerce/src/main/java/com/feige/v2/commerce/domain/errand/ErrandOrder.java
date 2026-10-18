@@ -772,27 +772,57 @@ public record ErrandOrder(
                 fulfillment.withDispute(dispute), riderId, actor.at());
     }
 
-    /** 裁决待确认期异议：回到待确认（自动完结截止时间保持不变），争议事实保留结论。 */
-    public ErrandOrder resolveDispute(boolean upholdUser, String resolutionNote, Supervision actor,
-                                      ErrandOrderState expectedState, long expectVersion) {
-        requireConditional(expectedState, expectVersion, ErrandOrderState.DELIVERED_AWAITING_CONFIRMATION,
-                "异议裁决");
+    /**
+     * 裁决待确认期异议。
+     *
+     * <p><b>维持原判（{@code upholdUser=false}）</b>：回到待确认，争议事实保留结论。裁决耗时不计入
+     * 用户确认窗口——从裁决时刻顺延一个完整自动完结窗口，否则争议处理超过一个窗口后，用户还没来得及
+     * 确认就会被自动打款给骑手。
+     *
+     * <p><b>支持用户（{@code upholdUser=true}）</b>：用户没拿到服务，订单**终止为已取消**并派生一笔
+     * 全额在途退款（{@code refundTicketId} 必填，由应用服务生成）。这是 ER-1 的收口：此前"判用户赢"
+     * 只把订单放回待确认，下一轮自动完结扫描照样给骑手入账——等于"判用户赢、钱给骑手"。
+     * 终止为 {@code CANCELLED} 而不是留在待确认，是为了让订单落到终态：留在待确认会让退款到账后的
+     * 自动完结继续尝试打款，被 {@code finishCompletion} 的付款态闸门拒绝，变成每轮扫描的噪声。
+     */
+    public ErrandOrder resolveDispute(boolean upholdUser, String resolutionNote, PublicId refundTicketId,
+                                      Supervision actor, ErrandOrderState expectedState, long expectVersion) {
+        requireConditional(expectedState, expectVersion, orderState(), "异议裁决");
         Invariant.check(actor.executedByAdmin() || actor.role().administrative(),
                 ErrorCode.ACCESS_DENIED, "异议只能由客服/管理员裁决");
         Invariant.check(fulfillment.dispute().status() == ErrandDisputeStatus.OPEN,
                 ErrorCode.CONFLICT, "没有打开中的异议");
         Dispute resolved = upholdUser ? fulfillment.dispute().resolved(resolutionNote, actor.at())
                 : fulfillment.dispute().rejected(resolutionNote, actor.at());
+        if (upholdUser) {
+            // 有可退资金就必须带工单（否则退款没有出口）；已退清/未付款则只终止订单。
+            if (paymentState().refundable()) {
+                Invariant.check(refundTicketId != null, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                        "裁决支持用户必须登记退款工单，否则退款没有出口（ER-1）");
+                return with(ErrandOrderState.CANCELLED, PaymentState.REFUND_REQUESTED, settlementState(),
+                        funds, fulfillment.withDispute(resolved).withCloseKind(ErrandCloseKind.ADMIN_CANCEL),
+                        riderId, actor.at(), refundTicketId);
+            }
+            return with(ErrandOrderState.CANCELLED, paymentState(), settlementState(), funds,
+                    fulfillment.withDispute(resolved).withCloseKind(ErrandCloseKind.ADMIN_CANCEL),
+                    riderId, actor.at());
+        }
+        Instant resumedDeadline = actor.at().plusSeconds(fulfillment.policy().autoCompleteHours() * 3600L);
         return with(ErrandOrderState.DELIVERED_AWAITING_CONFIRMATION, paymentState(), settlementState(),
-                funds, fulfillment.withDispute(resolved), riderId, actor.at());
+                funds, fulfillment.withDispute(resolved).withDeadline(resumedDeadline), riderId, actor.at());
     }
 
     /**
-     * 裁决售后期争议：还原到原完成态（完成方式不可改写），资金事实走退款/赔付通道另行处理。
+     * 裁决售后期争议：还原到原完成态（完成方式不可改写）。
+     *
+     * <p>支持用户（{@code upholdUser=true}）且订单仍有可退资金时，派生一笔在途全额退款
+     * （{@code refundTicketId} 由应用服务生成）——ER-3 的收口：此前售后裁决成立只改状态、
+     * 不产生退款/赔付，用户拿不回钱。完成事实与完成方式原样保留，钱从担保持有退回用户；
+     * 骑手已入账部分的追偿属赔付策略，由资金侧另行处理，不在聚合内硬编码。
      */
     public ErrandOrder resolvePostCompletionDispute(boolean upholdUser, String resolutionNote,
-                                                    Supervision actor, ErrandOrderState expectedState,
-                                                    long expectVersion) {
+                                                    PublicId refundTicketId, Supervision actor,
+                                                    ErrandOrderState expectedState, long expectVersion) {
         requireConditional(expectedState, expectVersion,
                 fulfillment.completion().method().completionState(), "售后裁决");
         Invariant.check(actor.executedByAdmin(), ErrorCode.ACCESS_DENIED, "售后争议只能由管理员裁决");
@@ -814,6 +844,12 @@ public record ErrandOrder(
                 "售后裁决被拒绝: " + decision.reasonCode());
         Dispute resolved = upholdUser ? fulfillment.dispute().resolved(resolutionNote, actor.at())
                 : fulfillment.dispute().rejected(resolutionNote, actor.at());
+        if (upholdUser && paymentState().refundable()) {
+            Invariant.check(refundTicketId != null, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                    "售后裁决支持用户必须登记退款工单，否则退款没有出口（ER-3）");
+            return with(decision.to(), PaymentState.REFUND_REQUESTED, settlementState(), funds,
+                    fulfillment.withDispute(resolved), riderId, actor.at(), refundTicketId);
+        }
         return with(decision.to(), paymentState(), settlementState(), funds,
                 fulfillment.withDispute(resolved), riderId, actor.at());
     }
@@ -1016,6 +1052,10 @@ public record ErrandOrder(
                 "资质核验凭证与订单不属于同一学校");
         Invariant.check(eligibility.campusId().equals(campusId), ErrorCode.ERRAND_RIDER_NOT_ELIGIBLE,
                 "骑手资质校园与订单校园不一致");
+        // 先判核验结论本身：非 ELIGIBLE 的凭证其 riderTier 恒为 0（ineligible 构造口径），
+        // 若先判等级会把"离线/驳回/停用/超距/超配额"统一冒成误导性的"等级不足"。
+        // 结论闸放在归属校验之后、逐项字段校验之前；字段校验保留为凭证被伪造时的纵深防线。
+        Invariant.check(eligibility.eligible(), ErrorCode.ERRAND_RIDER_NOT_ELIGIBLE, eligibility.describe());
         Invariant.check(eligibility.riderTier() >= requiredRiderTier, ErrorCode.ERRAND_RIDER_NOT_ELIGIBLE,
                 "骑手等级 " + eligibility.riderTier() + " 低于订单要求 " + requiredRiderTier);
         Invariant.check(eligibility.distanceMeters() <= eligibility.maxDistanceMeters(),
@@ -1023,7 +1063,6 @@ public record ErrandOrder(
         Invariant.check(!eligibility.evaluatedAt().isBefore(timeline.paidAt())
                         && !eligibility.evaluatedAt().isAfter(at),
                 ErrorCode.ERRAND_RIDER_NOT_ELIGIBLE, "资质核验凭证时间窗不合法，拒绝陈旧或未生效的凭证");
-        Invariant.check(eligibility.eligible(), ErrorCode.ERRAND_RIDER_NOT_ELIGIBLE, eligibility.describe());
     }
 
     private void authorizeRider(Supervision actor, String action) {

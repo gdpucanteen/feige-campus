@@ -87,20 +87,34 @@ class RateLimitShippedRulesTest {
     }
 
     @Test
-    @DisplayName("规则精确命中本轮登记的论坛端点：7 条，且前缀不串门")
+    @DisplayName("规则精确命中本轮登记的端点：20 条，且前缀不串门")
     void rulesAreExactEndpoints() throws IOException {
         List<String[]> rules = shipped();
-        assertThat(rules).as("本轮登记的 7 条端点").hasSize(7);
+        assertThat(rules).as("auth 族 5 条 + 私信 1 条 + 论坛域 7 条 + 2026-10-15 资金域 4 条"
+                + " + 2026-10-18 安全批次 3 条（课程评价/活动报名/媒体字节）").hasSize(20);
 
         assertThat(rules).extracting(rule -> rule[0])
                 .containsExactlyInAnyOrder(
+                        "/api/v2/auth/login",
+                        "/api/v2/auth/mfa/verify",
+                        "/api/v2/auth/captcha",
+                        "/api/v2/auth/password-reset/challenge",
+                        "/api/v2/auth/password-reset/confirm",
+                        "/api/v2/dm/conversations/{id}/messages",
                         "/api/v2/contents",
                         "/api/v2/feed",
                         "/api/v2/search/contents",
                         "/api/v2/contents/{id}/comments",
                         "/api/v2/reactions",
                         "/api/v2/contents/{id}/reports",
-                        "/api/v2/comments/{id}/reports");
+                        "/api/v2/comments/{id}/reports",
+                        "/api/v2/payments/{id}/refund",
+                        "/api/v2/secondhand/orders/{id}/refund",
+                        "/api/v2/errand/orders/{id}/pay",
+                        "/api/v2/wallet/top-up",
+                        "/api/v2/courses/{courseId}/ratings",
+                        "/api/v2/activities/{activityId}/signups",
+                        "/api/v2/media/{id}/bytes");
 
         // 前缀不串门：精确路径规则只应命中自身。
         List<String[]> exact = rules.stream().filter(rule -> !rule[0].endsWith("/")).toList();
@@ -110,6 +124,18 @@ class RateLimitShippedRulesTest {
         assertThat(matches(exact, "/api/v2/contents/{id}/comments"))
                 .as("发帖档不许顺手覆盖评论端点（两个不同档位）").containsExactly("comment");
         assertThat(matches(exact, "/api/v2/contentsX")).as("前缀不能串到不存在的兄弟路径").isEmpty();
+
+        // 2026-10-15 回归：带 {id} 的规则必须命中**真实 URI**。此前镜像语义只有精确相等，
+        // 模板规则对 /api/v2/contents/42/comments 这类真实请求永不命中——配置绿着、端点裸奔。
+        assertThat(matches(exact, "/api/v2/contents/42/comments"))
+                .as("评论模板必须命中真实 URI").containsExactly("comment");
+        assertThat(matches(exact, "/api/v2/payments/pay_123/refund"))
+                .as("退款模板必须命中真实 URI").containsExactly("refund");
+        assertThat(matches(exact, "/api/v2/errand/orders/ord_9/pay"))
+                .as("支付模板必须命中真实 URI").containsExactly("pay");
+        assertThat(matches(exact, "/api/v2/wallet/top-upX")).as("精确路径不串兄弟").isEmpty();
+        assertThat(matches(exact, "/api/v2/contents//comments")).as("空参数段不许命中").isEmpty();
+        assertThat(matches(exact, "/api/v2/contents/42/comments/99")).as("参数段不许跨 /").isEmpty();
     }
 
     @Test
@@ -131,13 +157,36 @@ class RateLimitShippedRulesTest {
                 .findFirst().orElseThrow().capacity();
     }
 
-    /** 与 V2RateLimitFilter.match 同一套语义（前缀 / 结尾按目录，否则精确）。 */
+    /**
+     * 与 V2RateLimitFilter.match 同一套语义（目录前缀 / 路径模板 / 精确路径）。
+     *
+     * <p>2026-10-15 补齐模板分支：此前镜像只有"目录 or 精确"两态，而过滤器对带 {{@code {id}}}
+     * 的规则本来就匹配不到真实 URI——镜像照抄了一个有缺陷的语义，两边一起绿。
+     */
     private static List<String> matches(List<String[]> rules, String path) {
         List<String> scopes = new ArrayList<>();
         for (String[] rule : rules) {
             String prefix = rule[0];
-            if (prefix.endsWith("/") ? path.startsWith(prefix) : path.equals(prefix)) {
-                scopes.add(rule[1]);
+            if (prefix.endsWith("/")) {
+                if (path.startsWith(prefix)) {
+                    scopes.add(rule[1]);
+                }
+            } else if (!prefix.contains("{")) {
+                if (path.equals(prefix)) {
+                    scopes.add(rule[1]);
+                }
+            } else {
+                String[] segments = prefix.split("/", -1);
+                String[] parts = new String[segments.length];
+                for (int index = 0; index < segments.length; index++) {
+                    String segment = segments[index];
+                    parts[index] = segment.length() >= 2 && segment.startsWith("{") && segment.endsWith("}")
+                            ? "[^/]+"
+                            : java.util.regex.Pattern.quote(segment);
+                }
+                if (java.util.regex.Pattern.compile(String.join("/", parts)).matcher(path).matches()) {
+                    scopes.add(rule[1]);
+                }
             }
         }
         return List.copyOf(scopes);

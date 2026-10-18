@@ -157,7 +157,11 @@ public final class Comment {
         return this;
     }
 
-    /** 作者删评论是软删事实：楼中楼计数不回退，避免"删一条即可重置讨论热度"。 */
+    /**
+     * 作者删评论是软删事实：原文保留（读者侧只见 {@link #DELETED_PLACEHOLDER} 占位）。
+     * 楼中楼计数按 B2 口径<b>不计已删</b>（读侧 {@code JooqCommentRepository.REPLY_COUNT} 排除
+     * {@code deleted_at}/{@code state=DELETED}），与详情出口 {@code JooqCommentThreadQueryAdapter} 同值。
+     */
     public Comment softDelete(PublicId actorId, Instant now) {
         if (!actorId.equals(authorId)) {
             throw new V2Exception(ErrorCode.ACCESS_DENIED, "只能删除自己的评论");

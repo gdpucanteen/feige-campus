@@ -95,10 +95,14 @@ server:
   # 它是给本机同时跑 V1(8082)/V2(8092) 用的覆盖口。
   port: ${V2_SERVER_PORT:8092}
   shutdown: graceful
-  # framework = Tomcat RemoteIpValve（默认 remoteIpHeader=X-Forwarded-For、protocolHeader=
-  # X-Forwarded-Proto）：getRemoteAddr() 还原为可信代理背后的客户端地址，限流按真实客户端 IP 计桶。
-  # 可信代理网段走 server.tomcat.remoteip.internal-proxies（默认正则已覆盖 RFC1918 内网段）。
-  forward-headers-strategy: framework
+  # native = Tomcat RemoteIpValve（remoteIpHeader=X-Forwarded-For、protocolHeader=X-Forwarded-Proto）：
+  # getRemoteAddr() 还原为可信代理背后的客户端地址，限流/审计/管理端 IP 白名单都按这个地址判定。
+  # 为什么不是 framework：Boot 的 framework 策略注册的是 Spring ForwardedHeaderFilter，它**不校验可信代理**
+  # 且取 XFF 最左值——客户端自带一个假 XFF 就能伪造来源 IP（2026-10-18 审计：限流/IP 白名单可被绕过）。
+  # native 只采信 server.tomcat.remoteip.internal-proxies 内的代理（默认正则覆盖 RFC1918，
+  # 即 docker-v2 网络与常见 k8s Pod 网段）；非内网代理拓扑需显式覆写该键。nginx 侧同时把
+  # X-Forwarded-For 覆写为 $remote_addr（见 docker-v2/nginx/includes/proxy.inc），双层收口。
+  forward-headers-strategy: native
   tomcat:
     max-http-form-post-size: 12MB
     threads:
@@ -131,6 +135,11 @@ management:
 
 feige:
   v2:
+    admin:
+      # 管理后台 IP 白名单（逗号分隔的单 IP 或 CIDR 网段，IPv4）。
+      # 留空 = 不限制（默认，不影响现有部署）；一旦配置，非白名单 IP 访问 /api/v2/admin/** 一律 403。
+      # 例：ip-whitelist: "203.0.113.10, 10.20.0.0/16"
+      ip-whitelist: ${FEIGE_V2_ADMIN_IP_WHITELIST:}
     security:
       jwt:
         access-ttl: 15m
@@ -145,21 +154,45 @@ feige:
       enabled: true                                # 机制总开关；false 时过滤器直通（连桶表都不碰）
       backend: ${RATELIMIT_BACKEND:redis}          # 预留：Redis 热路径尚未接线；当前唯一存储是 rate_limit_bucket 表（JooqRateLimitStore）
       # 命中才限流。每条形如 {path-prefix: /api/v2/contents, scope: publish}：前缀以 / 结尾按目录匹配，
+      # 内含 {param} 按路径模板（每段参数匹配单个非空 path segment，见 V2RateLimitFilter.match），
       # 否则精确路径；scope 必须在 RateLimitPolicy 档位目录内，配错会在首个请求上显式报错。
       #
       # 〔2026-10-13 用户拍板启用，原为 []〕原为空是"机制装好但不过滤任何路径"的灰度姿态；
       # 本轮按 RateLimitPolicy 出厂档位为论坛域登记 7 条端点（档位值见 RateLimitPolicy.defaults()）：
       #   publish 10/min（POST /api/v2/contents 发帖）、feed 120/2s（信息流读）、search 60/1s（搜索）、
       #   comment 20/min、reaction 60/1s、report 10/min（内容举报与评论举报各一条，同档）。
-      # 全为精确路径或带路径参数的精确端点，没有一条以 / 结尾的目录前缀：整目录一挂就会把
+      # 〔2026-10-15〕两处收口：
+      #   ① 修"死规则"：此前过滤器只认精确相等，3 条带 {id} 的已挂规则（comment/两条 report）对真实
+      #      URI（/api/v2/contents/42/comments）永不命中——配置和对账测试都绿，实际一个请求都没限。
+      #      过滤器与对账测试同步改为模板语义，RateLimitFilterTest 补了真实 URI 回归。
+      #   ② 资金端点挂档：refund/pay 档（目录里早就有档，一直没有端点）挂 4 条登录态资金动作——
+      #      两类支付回调外的用户主动资金出口：POST /payments/{id}/refund、POST /secondhand/orders/{id}/refund、
+      #      POST /errand/orders/{id}/pay、POST /wallet/top-up。全部按 actorId 计桶（非匿名 IP），
+      #      不存在校园 NAT 共享出口把整校锁死的问题。
+      # 〔2026-10-18〕auth 登录族挂档（ID-F1 的最后一半）。此前这 5 条一直躺在
+      # RateLimitDeclarationCoverageTest.REGISTERED_UNRULED 里，等的是"IP 口径与 nginx zone 一起定"；
+      # 口径其实早就定了——nginx 的 v2_login_limit 就是 5r/m，与本档同速（见 OBSERVABILITY.md 第 6 节
+      # 的 C9 对照表），缺的只是把它写进 rules 并说清每条为什么是那个值：
+      #   login          5/min → /auth/login、/auth/mfa/verify（凭据校验，防爆破；与 nginx 同速）
+      #   captcha        3/s   → /auth/captcha（单次签发实测 153ms BCrypt，这档是 CPU 成本闸，不是登录量闸）
+      #   auth-recovery  5/min → /auth/password-reset/{challenge,confirm}（共享预算＝单张挑战 5 次错答即作废）
+      #   dm-send       30/min → /dm/conversations/{id}/messages（聊天刷屏闸；按 actorId，跨会话共享）
+      # 三条档位各自的取值推导写在 RateLimitPolicy.defaults() 的行内注释里，不在这里重复。
+      # 在册缺口到此清零：另两条声明 429 的端点（跑腿收货码核销 / 重签）的 429 是**领域冷却与
+      # 连续失败锁定**（ERRAND_RECEIPT_CODE_LOCKED / 重签冷却期），不是限流器发的，挂令牌桶对它
+      # 没有意义——它们归 RateLimitDeclarationCoverageTest.DOMAIN_LOCKED_429，不算缺口。
+      # 除目录前缀外全部是精确端点，没有一条以 / 结尾的目录前缀：整目录一挂就会把
       # 管理端与资金线一并卷进来，那是"升级一次版本顺手打开全站限流"，超出本次授权范围。
       # 登录态按 actorId 计桶，匿名按客户端 IP。
+      # 〔2026-10-18 安全批次〕新用户写入面补三条：课程评价（comment 档，与评论同量级）、
+      # 活动报名与媒体字节上传（publish 档，写动作按发帖量级兜底）。专属 upload/activity-signup
+      # 档位需要改 RateLimitPolicy 目录（本轮写 scope 不含该模块），登记为后续项。
       # ⚠ 必须保持**单行**：RateLimitDeclarationCoverageTest.shippedRules 只解析 rules 所在的那一行，
       #   写成 YAML 流式续行（跨多行）会让它只读到第 1 条——配置看着生效、对账却只看见一条。
       # ⚠ 值内含 { 必须加引号：流式映射 [{…}] 里未加引号的 { 会被 SnakeYAML 当作嵌套映射起始，
       #   整份 application.yml 解析失败（Spring Boot 直接起不来）。V2ReleasePropertiesBindingTest 钉住这一点。
       #   对账测试（RateLimitDeclarationCoverageTest / RateLimitShippedRulesTest）的解析器同步脱引。
-      rules: [{ path-prefix: /api/v2/contents, scope: publish }, { path-prefix: /api/v2/feed, scope: feed }, { path-prefix: /api/v2/search/contents, scope: search }, { path-prefix: "/api/v2/contents/{id}/comments", scope: comment }, { path-prefix: /api/v2/reactions, scope: reaction }, { path-prefix: "/api/v2/contents/{id}/reports", scope: report }, { path-prefix: "/api/v2/comments/{id}/reports", scope: report }]
+      rules: [{ path-prefix: /api/v2/auth/login, scope: login }, { path-prefix: /api/v2/auth/mfa/verify, scope: login }, { path-prefix: /api/v2/auth/captcha, scope: captcha }, { path-prefix: /api/v2/auth/password-reset/challenge, scope: auth-recovery }, { path-prefix: /api/v2/auth/password-reset/confirm, scope: auth-recovery }, { path-prefix: "/api/v2/dm/conversations/{id}/messages", scope: dm-send }, { path-prefix: /api/v2/contents, scope: publish }, { path-prefix: /api/v2/feed, scope: feed }, { path-prefix: /api/v2/search/contents, scope: search }, { path-prefix: "/api/v2/contents/{id}/comments", scope: comment }, { path-prefix: /api/v2/reactions, scope: reaction }, { path-prefix: "/api/v2/contents/{id}/reports", scope: report }, { path-prefix: "/api/v2/comments/{id}/reports", scope: report }, { path-prefix: "/api/v2/payments/{id}/refund", scope: refund }, { path-prefix: "/api/v2/secondhand/orders/{id}/refund", scope: refund }, { path-prefix: "/api/v2/errand/orders/{id}/pay", scope: pay }, { path-prefix: /api/v2/wallet/top-up, scope: pay }, { path-prefix: "/api/v2/courses/{courseId}/ratings", scope: comment }, { path-prefix: "/api/v2/activities/{activityId}/signups", scope: publish }, { path-prefix: "/api/v2/media/{id}/bytes", scope: publish }]
     events:
       transport: ${EVENTS_TRANSPORT:memory}        # memory|rabbit。memory 仅供本地/单机（投递即成功、重启即丢），
                                                    # 多副本/生产必须 rabbit（持久化 + mandatory，V2InfrastructureConfiguration 装配）
@@ -185,6 +218,14 @@ feige:
     realtime:
       route-ttl: 24h                # WS 会话路由令牌 TTL：只覆盖"连接还开着、令牌先过期"的漂移，过期退回离线补发
     identity:
+      # login_audit 保留期（V86 的 schema_catalog 登记 180 天）。只删 occurred_at 早于该天数的行；
+      # 批次有界 + 按时间谓词删除 ⇒ 多副本并发执行幂等，不需要分布式锁。
+      # 配错（保留天数 <1 / 批量越界）在装配期失败，不会等到首轮清理才炸。
+      login-audit:
+        retention-days: ${LOGIN_AUDIT_RETENTION_DAYS:180}
+        purge-batch-size: ${LOGIN_AUDIT_PURGE_BATCH_SIZE:1000}
+        purge-interval-ms: ${LOGIN_AUDIT_PURGE_INTERVAL_MS:3600000}
+        purge-initial-delay-ms: ${LOGIN_AUDIT_PURGE_INITIAL_DELAY_MS:600000}
       # 小程序无感登陆渠道（V56）。与下面的支付渠道是两套独立凭据：支付读 WECHAT_APP_ID，
       # 登陆读 FEIGE_V2_IDENTITY_WECHAT_APP_ID。同一个 appid 就把同一个值填两处，键名不合并——
       # 轮换支付侧的配置不应顺带把登陆渠道带下线。

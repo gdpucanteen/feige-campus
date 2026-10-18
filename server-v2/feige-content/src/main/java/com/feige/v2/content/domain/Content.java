@@ -66,6 +66,8 @@ public final class Content {
     private MachineDecision machineDecision;
     private Instant machineScannedAt;
     private String machineReason;
+    /** 精华标记时刻（V93）；null = 非精华。只影响分发权重，不改状态机。 */
+    private Instant featuredAt;
 
     /** 定时发布最远可排天数：过远的时间点没有运营意义，且拉长"过审持有"窗口的审计面。 */
     public static final int MAX_SCHEDULABLE_DAYS = 30;
@@ -107,6 +109,7 @@ public final class Content {
         this.machineDecision = record.machineDecision();
         this.machineScannedAt = record.machineScannedAt();
         this.machineReason = record.machineReason();
+        this.featuredAt = record.featuredAt();
     }
 
     /**
@@ -137,7 +140,7 @@ public final class Content {
                 initial == ContentStatus.UNDER_REVIEW ? now : null, null, null, 1L,
                 spec.scheduledAt(), null, spec.pollOptions(), spec.threadRootId(),
                 initial == ContentStatus.UNDER_REVIEW ? now.plus(REVIEW_SLA) : null,
-                null, null, null);
+                null, null, null, null);
         return new Content(record);
     }
 
@@ -161,7 +164,7 @@ public final class Content {
                 repostNote, lostAndFound, visibility, status, review, revision, pinned, collapsed,
                 createdAt, updatedAt, publishedAt, submittedAt, deletedAt, deletedBy, lockVersion,
                 scheduledAt, publishAt, pollOptions, threadRootId,
-                reviewDueAt, machineDecision, machineScannedAt, machineReason);
+                reviewDueAt, machineDecision, machineScannedAt, machineReason, featuredAt);
     }
 
     // ---------------------------------------------------------------- 状态机
@@ -304,6 +307,24 @@ public final class Content {
         this.pinned = false;
         touch(time);
         return this;
+    }
+
+    /** 精华标记（V93）：只写 featured_at 时刻，不改状态机；与置顶同理影响分发权重。 */
+    public Content feature(TimeProvider time) {
+        this.featuredAt = time.now();
+        touch(time);
+        return this;
+    }
+
+    public Content unfeature(TimeProvider time) {
+        this.featuredAt = null;
+        touch(time);
+        return this;
+    }
+
+    /** 精华标记时刻；null = 非精华。 */
+    public Instant featuredAt() {
+        return featuredAt;
     }
 
     /** 折叠只影响排序/展示权重，不改状态：举报联动折叠不能把内容移出可审计集合。 */

@@ -164,6 +164,27 @@ class JooqCourseRatingRepositoryTest {
     }
 
     @Test
+    @DisplayName("publishedScoreHistogram：GROUP BY score 在库侧聚合，只回计数不回正文")
+    void publishedScoreHistogramAggregatesInSql() {
+        db.enqueueRows(new Field<?>[] {SCORE, field(name("count"), Integer.class)},
+                new Object[] {new BigDecimal("5.0"), 3},
+                new Object[] {new BigDecimal("4.0"), 1});
+
+        var histogram = repository.publishedScoreHistogram(courseId);
+
+        assertThat(db.last().normalised()).as("分组必须落在 SQL 里，不能靠应用层扫全表")
+                .contains("group by").contains("`score`");
+        assertThat(db.wherePart()).contains("`course_id` = ?").contains("`state` = ?");
+        assertThat(db.lastBindings()).contains("PUBLISHED");
+        assertThat(db.lastSql()).as("聚合只取分值计数，不读密文正文").doesNotContain("comment_ciphertext");
+        assertThat(histogram).hasSize(2);
+        assertThat(histogram.get(0).score()).isEqualByComparingTo("5.0");
+        assertThat(histogram.get(0).count()).isEqualTo(3L);
+        assertThat(histogram.get(1).score()).isEqualByComparingTo("4.0");
+        assertThat(histogram.get(1).count()).isEqualTo(1L);
+    }
+
+    @Test
     @DisplayName("byCourseAndAccount / countOfCourse：唯一键两列与状态计数")
     void byCourseAndAccountAndCount() {
         db.enqueueRows(ROW, row(rating()));

@@ -2,17 +2,20 @@ package com.feige.v2.web.rest.admin;
 
 import java.time.Instant;
 import java.time.LocalTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
 import com.feige.v2.commerce.application.ErrandApplicationService;
+import com.feige.v2.commerce.domain.errand.RiderDocument;
 import com.feige.v2.commerce.domain.errand.RiderProfile;
 import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.content.port.AuthorQueryPort;
 import com.feige.v2.contracts.identity.AuthorSnapshot;
 import com.feige.v2.money.application.WalletApplicationService;
 import com.feige.v2.money.domain.wallet.WalletAccount;
+import com.feige.v2.platform.media.MediaApplicationService;
 import com.feige.v2.commerce.application.ErrandApplicationService.AdminDisputeDetail;
 import com.feige.v2.commerce.application.ErrandApplicationService.AdminListFilter;
 import com.feige.v2.commerce.application.ErrandContactService;
@@ -85,6 +88,8 @@ public class V2AdminErrandController {
     private final com.feige.v2.content.port.AuthorQueryPort authors;
     /** P0-1：骑手审批/停用的应用入口（供给侧此前完全不通：骑手永远停在 PENDING）。 */
     private final com.feige.v2.commerce.application.RiderApplicationService riders;
+    /** S1：证件照片签名 URL 签发（管理端审核预览，不限 APPROVED 但拒绝已删除）。 */
+    private final MediaApplicationService mediaLibrary;
 
     public V2AdminErrandController(ErrandApplicationService errands,
                                    ErrandEvidenceService evidence,
@@ -97,7 +102,8 @@ public class V2AdminErrandController {
                                    TimeProvider time,
                                    WalletApplicationService wallets,
                                    com.feige.v2.content.port.AuthorQueryPort authors,
-                                   com.feige.v2.commerce.application.RiderApplicationService riders) {
+                                   com.feige.v2.commerce.application.RiderApplicationService riders,
+                                   MediaApplicationService mediaLibrary) {
         this.errands = Objects.requireNonNull(errands, "errands");
         this.evidence = Objects.requireNonNull(evidence, "evidence");
         this.locations = Objects.requireNonNull(locations, "locations");
@@ -110,6 +116,7 @@ public class V2AdminErrandController {
         this.wallets = Objects.requireNonNull(wallets, "wallets");
         this.authors = Objects.requireNonNull(authors, "authors");
         this.riders = Objects.requireNonNull(riders, "riders");
+        this.mediaLibrary = Objects.requireNonNull(mediaLibrary, "mediaLibrary");
     }
 
     // ------------------------------------------------------------------ 列表与详情
@@ -180,7 +187,7 @@ public class V2AdminErrandController {
         requireIdempotency(request);
         PublicId riderId = requireId(id);
         String approvalRef = requireApprovalRef(body.approvalId());
-        riders.approve(admin, riderId);
+        riders.approve(admin, riderId, TraceIdFilter.of(request));
         var entry = adminAudit.record(admin, AdminAuditService.SensitiveAction.ERRAND_RIDER_APPROVE,
                 "rider_profile", riderId, body.reason(), approvalRef, null,
                 "approved_by=" + admin.actorId().value(),
@@ -320,7 +327,7 @@ public class V2AdminErrandController {
         requireIdempotency(request);
         PublicId riderId = requireId(id);
         String approvalRef = requireApprovalRef(body.approvalId());
-        riders.deny(admin, riderId, body.reason());
+        riders.deny(admin, riderId, body.reason(), TraceIdFilter.of(request));
         var entry = adminAudit.record(admin, AdminAuditService.SensitiveAction.ERRAND_RIDER_DENY,
                 "rider_profile", riderId, body.reason(), approvalRef, null,
                 "denied_by=" + admin.actorId().value(),
@@ -329,6 +336,57 @@ public class V2AdminErrandController {
                 AdminStateVocabulary.requireEmitted("AdminActionReceipt.state", "APPLIED", riderId),
                 entry.id().value(), V2Wire.tenant(admin.tenantId()),
                 "已驳回，骑手可补件后重新提交审核", entry.occurredAt());
+    }
+
+    // ------------------------------------------------------------------ S1：证件照片
+
+    /**
+     * 管理端查看某骑手的全部证件照片（契约 {@code GET /api/v2/admin/errand/riders/{id}/documents}）。
+     *
+     * <p>S1：此前全仓库没有任何管理端接口返回 errand_rider_document 的记录，管理员审批是"盲审"。
+     * 本端点返回每张证件的 doc_type + mediaId + 短时效签名 URL（走 issueAdminAuditUrl，
+     * 待审/已拒/隔离的媒体在审核语境下可看，已删除仍 404/409）。每次查看写 operation_audit
+     * （动作码 ERRAND_RIDER_DOCUMENTS_VIEW）——证件照含 PII，管理员看了必须留痕。
+     */
+    @GetMapping("/riders/{id}/documents")
+    public AdminRiderDocumentsView riderDocuments(@PathVariable String id, HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        PublicId riderId = requireId(id);
+        String traceId = TraceIdFilter.of(request);
+        List<RiderDocument> docs = riders.adminDocuments(admin, riderId);
+        List<AdminRiderDocumentView> items = new ArrayList<>(docs.size());
+        for (RiderDocument doc : docs) {
+            String url = null;
+            Instant expiresAt = null;
+            String mediaState = null;
+            try {
+                MediaApplicationService.AuditPreview preview = mediaLibrary.issueAdminAuditUrl(admin, doc.mediaId());
+                url = preview.signed().url();
+                expiresAt = preview.signed().expiresAt();
+                mediaState = preview.moderationState();
+            } catch (V2Exception ex) {
+                // 媒体已删除/回收：证件行仍展示（doc_type + mediaId + state），只是没有可签发的 URL。
+            }
+            // docType/moderationState 不走过闸 requireEmitted：本响应是数组内层 schema，
+            // 门禁的契约枚举格扫描不递归进 documents[]，但值在域层（RiderDocument.Type）
+            // 与媒体上下文（issueAdminAuditUrl 返回受控态）已被约束。
+            items.add(new AdminRiderDocumentView(
+                    doc.type().name(),
+                    doc.mediaId().value(), doc.state().name(), url, expiresAt, mediaState,
+                    doc.submittedAt(), doc.updatedAt()));
+        }
+        adminAudit.record(admin, AdminAuditService.SensitiveAction.ERRAND_RIDER_DOCUMENTS_VIEW,
+                "rider_profile", riderId, "查看骑手证件照片（" + items.size() + " 张）", null, null,
+                "count=" + items.size(), V2AdminRequests.clientIp(request), traceId);
+        return new AdminRiderDocumentsView(riderId.value(), items);
+    }
+
+    public record AdminRiderDocumentsView(String riderId, List<AdminRiderDocumentView> documents) {
+    }
+
+    public record AdminRiderDocumentView(String docType, String mediaId, String state, String url,
+                                         Instant expiresAt, String moderationState,
+                                         Instant uploadedAt, Instant updatedAt) {
     }
 
     private AdminRiderRow riderRowOf(RiderProfile profile, long tenantId) {
@@ -925,11 +983,13 @@ public class V2AdminErrandController {
     // ------------------------------------------------------------------ 争议裁决 / 风险标记 / 违约回退（P0-2）
 
     /**
-     * 裁决**待确认期异议**：{@code upholdUser=true} 支持用户（订单回到待确认），{@code false} 维持原判
-     * （继续自动完结）。并发裁决由服务端 CAS 单胜，败方 409。理由 + 审批引用 + 审计强制。
+     * 裁决**待确认期异议**：{@code upholdUser=true} 支持用户（订单终止为已取消并派生全额退款），
+     * {@code false} 维持原判（继续自动完结）。并发裁决由服务端 CAS 单胜，败方 409。
+     * 理由 + 审批引用 + 审计强制。
      *
      * <p>这是争议资金死结的裁决侧入口：此前只有 C 端 {@code openErrandDispute} 的发起侧，
-     * 应用层 {@code resolveDispute} 实现完整却零 HTTP 入口（见审查报告 P0-2）。
+     * 应用层 {@code resolveDispute} 实现完整却零 HTTP 入口（见审查报告 P0-2）；
+     * 支持用户不退款（钱流向骑手）的 ER-1 缺口已在此收口。
      */
     @PostMapping("/orders/{id}/dispute/resolve")
     public AdminActionReceipt resolveErrandDispute(@PathVariable String id,
@@ -949,7 +1009,7 @@ public class V2AdminErrandController {
         return new AdminActionReceipt(orderId.value(), "ERRAND_DISPUTE_RESOLVE",
                 AdminStateVocabulary.requireEmitted("AdminActionReceipt.state", "APPLIED", orderId),
                 entry.id().value(), V2Wire.tenant(admin.tenantId()),
-                body.upholdUser() ? "已支持用户，订单回到待确认" : "已维持原判，订单继续自动完结",
+                body.upholdUser() ? "已支持用户，订单终止并派生全额退款" : "已维持原判，订单继续自动完结",
                 entry.occurredAt());
     }
 
@@ -975,7 +1035,7 @@ public class V2AdminErrandController {
         return new AdminActionReceipt(orderId.value(), "ERRAND_DISPUTE_RESOLVE",
                 AdminStateVocabulary.requireEmitted("AdminActionReceipt.state", "APPLIED", orderId),
                 entry.id().value(), V2Wire.tenant(admin.tenantId()),
-                body.upholdUser() ? "已支持用户，订单还原完成态" : "已维持原判", entry.occurredAt());
+                body.upholdUser() ? "已支持用户，派生全额退款" : "已维持原判", entry.occurredAt());
     }
 
     /**

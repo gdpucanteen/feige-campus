@@ -22,7 +22,22 @@ public interface SettlementRepository {
 
     Optional<SettlementRecord> findByBusinessEvent(String businessEventId);
 
-    Optional<SettlementRecord> findByUniqueKey(long tenantId, PublicId orderId, SettlementCommand.SettlementKind kind);
+    /**
+     * 加行锁读取（提现放款用）：把"只有 PENDING 可放款"的终态断言与出款放进同一个事务，
+     * 避免先读后写期间被"驳回"事务插队。真实适配器实现为 {@code SELECT ... FOR UPDATE}；
+     * 内存测试替身退化为普通读取（它本就没有并发语义）。
+     */
+    default Optional<SettlementRecord> findByBusinessEventForUpdate(String businessEventId) {
+        return findByBusinessEvent(businessEventId);
+    }
+
+    /**
+     * 按"租户 + 订单 + 类型 + 唯一键粒度"查重。
+     *
+     * @param uniqueSuffix 退款为工单幂等键，其余为 kind 名（见 {@code SettlementRecord.scopeSuffixOf}）
+     */
+    Optional<SettlementRecord> findByUniqueKey(long tenantId, PublicId orderId,
+                                               SettlementCommand.SettlementKind kind, String uniqueSuffix);
 
     List<SettlementRecord> findByOrder(PublicId orderId);
 

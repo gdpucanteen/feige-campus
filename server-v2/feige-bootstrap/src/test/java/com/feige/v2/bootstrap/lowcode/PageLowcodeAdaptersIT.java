@@ -110,7 +110,7 @@ class PageLowcodeAdaptersIT {
     private MediaObject media(PublicId id, long tenantId, String state, boolean quarantined, Instant deletedAt) {
         return new MediaObject(id, tenantId, PublicId.random(), "tenant/" + id.value() + ".png", "image/png",
                 1024L, "a".repeat(64), "image/png", state, quarantined, null,
-                Instant.now().truncatedTo(ChronoUnit.MICROS), deletedAt, 1L);
+                Instant.now().truncatedTo(ChronoUnit.MICROS), deletedAt, false, 1L);
     }
 
     @Test

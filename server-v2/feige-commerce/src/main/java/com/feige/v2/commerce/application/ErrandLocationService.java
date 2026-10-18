@@ -130,6 +130,20 @@ public class ErrandLocationService {
     }
 
     /**
+     * 中转交接换人后调用（{@code ErrandHandoffService.confirm} 同一事务内）：把轨迹行的 rider_id
+     * 改挂到承接骑手，否则新骑手上报定位会被"轨迹不属于当前骑手"拒掉（403）。
+     *
+     * <p>与放弃接单的 {@link #discardForReleasedOrder} 不同：交接不是作废履约，新骑手继承订单的全部
+     * 履约事实（同意、首末点、保留期），只是上报人变了。行不在（旧骑手从未登记同意）即无事发生。
+     */
+    public void transferRider(long tenantId, PublicId orderId, PublicId newRiderId) {
+        Objects.requireNonNull(newRiderId, "newRiderId");
+        locations.find(tenantId, orderId).ifPresent(track -> Invariant.check(
+                locations.transferRider(track.withRider(newRiderId, track.version() + 1), track.version()),
+                ErrorCode.OPTIMISTIC_LOCK_CONFLICT, "定位轨迹已被并发修改，请重试"));
+    }
+
+    /**
      * 履约期定位上报：幂等键 providerEventId 吸收重复；只接受接单骑手本人、只在接受采集的
      * 状态（ACCEPTED/PICKED_UP）接受；跳点不推进末点只标异常；网络不可用按骑手端声明落状态。
      */

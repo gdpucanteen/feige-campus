@@ -133,14 +133,14 @@ public class V2ErrandOrderController {
                 page.nextCursor(), page.hasMore());
     }
 
-    /** 骑手接单广场：本校 {@code PAID 且无骑手} 的订单池。 */
+    /** 骑手接单广场：本校 {@code PAID 且无骑手} 的订单池。**不下发收件地址**（见 {@link #viewOf(ErrandOrder, boolean)}）。 */
     @GetMapping("/open")
     public ErrandOrderPage listOpenOrders(@RequestParam(required = false) String cursor,
                                           @RequestParam(defaultValue = "20") int limit,
                                           HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
         CursorPage<ErrandOrder> page = errands.openPool(actor, requireCursor(cursor), limit);
-        return new ErrandOrderPage(page.items().stream().map(this::viewOf).toList(),
+        return new ErrandOrderPage(page.items().stream().map(order -> viewOf(order, false)).toList(),
                 page.nextCursor(), page.hasMore());
     }
 
@@ -277,6 +277,21 @@ public class V2ErrandOrderController {
                 Boolean.TRUE.equals(body.networkUnavailable()));
         return new LocationReportView(track.status().name(), track.anomalyReason(),
                 track.lastPoint() == null ? null : track.lastPoint().capturedAt(), Instant.now());
+    }
+
+    /**
+     * 发布者/管理员只读查看骑手位置摘要（GET /{id}/location）。
+     *
+     * <p>坐标由 {@link ErrandLocationService#summary} 按展示精度取整后下发，精确坐标永不出服务端；
+     * 参与方与管理员资格在应用服务内一次判掉（非参与方 403、订单不存在 404）。只读无副作用，不要求幂等键。
+     */
+    @GetMapping("/{id}/location")
+    public ErrandLocationSummaryView getErrandLocation(@PathVariable String id, HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        var summary = locations.summary(actor.tenantId(), requireId(id), actor);
+        return new ErrandLocationSummaryView(summary.status(), summary.anomalyReason(),
+                summary.displayLatitude(), summary.displayLongitude(), summary.lastReportAt(),
+                summary.consented(), Instant.now());
     }
 
     /** 骑手取货：阶段证据随动作提交（REQUIRED 缺照片 422；DISABLED 上传 422）。 */
@@ -464,6 +479,12 @@ public class V2ErrandOrderController {
                                      Instant serverNow) {
     }
 
+    /** 契约 {@code ErrandLocationSummary}：发布者只读位置摘要，坐标已按展示精度取整。 */
+    public record ErrandLocationSummaryView(String status, String anomalyReason, Double displayLatitude,
+                                            Double displayLongitude, Instant lastReportAt, boolean consented,
+                                            Instant serverNow) {
+    }
+
     /** 契约 {@code AuthorSnapshotPublic} 的可用子集。 */
     public record PartyView(PublicId authorId, String handle, String verification) {
 
@@ -477,9 +498,24 @@ public class V2ErrandOrderController {
     // ------------------------------------------------------------------ 映射
 
     ErrandOrderView viewOf(ErrandOrder order) {
+        return viewOf(order, true);
+    }
+
+    /**
+     * 订单视图，{@code includeDropoff} 决定是否下发**收件地址**。
+     *
+     * <p>接单广场传 {@code false}（ER-10）：接单前骑手只需要知道"去哪取、多远、什么东西"，
+     * 收件地址是下单人与收件人的隐私，接单成功后才通过详情/接单响应下发——与美团跑腿
+     * "接单前只给区域"同一口径。
+     *
+     * <p>此前广场下发全文，靠小程序 {@code squareAddress()} 截前 10 字符"遮蔽"：那是**客户端遮蔽**，
+     * 抓包即全文；而且 10 个汉字对中文地址（"东区宿舍12栋305室"）几乎等于不遮。安全判断放在
+     * 客户端，等于没有——客户端是攻击者可以完全控制的。
+     */
+    ErrandOrderView viewOf(ErrandOrder order, boolean includeDropoff) {
         return new ErrandOrderView(order.orderId(), PartyView.of(authors, order.publisherId()),
                 order.riderId() == null ? null : PartyView.of(authors, order.riderId()), null,
-                order.orderState(), order.pickUpPoint(), order.deliverToPoint(),
+                order.orderState(), order.pickUpPoint(), includeDropoff ? order.deliverToPoint() : null,
                 order.itemType(), order.itemDescription(), order.itemValueMinor(),
                 order.fee().minor(),
                 order.riderEarning() == null ? null : order.riderEarning().minor(), order.fee().currency(),

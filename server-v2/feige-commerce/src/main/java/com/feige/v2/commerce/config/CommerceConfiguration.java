@@ -121,6 +121,7 @@ public record CommerceConfiguration(CommercePolicy policy) {
                 ports.idempotency(), ports.events(), ports.audit(), ports.identifiers(), ports.time(), policy,
                 unitOfWork, evidenceService, locationService, receiptCodes, ports.errandDisputes(),
                 ports.errandPhoneWindows(), ports.riderProfiles());
+        errands.setMetrics(metrics);
         // 商品与骑手自助是"同一批事实的第二批入口"：商品发布要复用同一套幂等表与发号器，
         // 否则两条入口各自 claim 同一把 Idempotency-Key，重试就会造出两条在架商品/两次建档。
         // 库存行初值也由发布落（ensureStock 幂等），否则预占侧缺行等同售罄，所有下单必失败。
@@ -133,7 +134,9 @@ public record CommerceConfiguration(CommercePolicy policy) {
                 ports.reservations(), ports.settlements(), ports.payments(), ports.notifications(),
                 ports.idempotency(), ports.events(), ports.audit(), ports.identifiers(), ports.time(), this.policy,
                 unitOfWork, ports.studentVerifications(), ports.secondhandSettings(),
-                ports.membershipEntitlements(), ports.feeSnapshots());
+                ports.membershipEntitlements(), ports.feeSnapshots(), ports.secondhandListings());
+        // 退款申请结果埋点（与 errands/riders 同一后置注入口径：构造器签名不动，单测零感知）。
+        trades.setMetrics(metrics);
         SecondhandListingApplicationService listings = new SecondhandListingApplicationService(
                 ports.secondhandListings(), ports.secondhandOrders(), ports.reservations(), ports.idempotency(),
                 ports.identifiers(), ports.time(), policy, metrics, unitOfWork);
@@ -143,7 +146,9 @@ public record CommerceConfiguration(CommercePolicy policy) {
         SecondhandCreditApplicationService credit = new SecondhandCreditApplicationService(ports.creditStore(),
                 ports.time());
         RiderApplicationService riders = new RiderApplicationService(ports.riderProfiles(), ports.riderDocuments(),
-                ports.riderEligibility(), ports.errandOrders(), ports.time(), riderTermsVersion);
+                ports.riderEligibility(), ports.errandOrders(), ports.errandEvidenceMedia(), ports.events(),
+                ports.identifiers(), ports.time(), riderTermsVersion);
+        riders.setMetrics(metrics);
         return new CommerceServices(trades, errands, evidenceService, locationService, receiptCodes,
                 listings, riders, policy, membership, credit);
     }

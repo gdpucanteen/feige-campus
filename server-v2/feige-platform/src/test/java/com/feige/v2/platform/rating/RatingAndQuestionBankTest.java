@@ -97,7 +97,7 @@ class RatingAndQuestionBankTest {
         service.submitRating(student(authorOne), courseId, new BigDecimal("5.0"), "讲得好");
         service.submitRating(student(authorTwo), courseId, new BigDecimal("3.5"), "一般般");
 
-        RatingAggregate aggregate = service.recomputeAggregate(courseId);
+        RatingAggregate aggregate = service.recomputeAggregate(V2PlatformTestFakes.SCHOOL_A, courseId);
 
         assertThat(aggregate.count()).isEqualTo(2);
         assertThat(aggregate.average()).isEqualByComparingTo("4.25");
@@ -111,7 +111,8 @@ class RatingAndQuestionBankTest {
         assertThat(stats.value(V2PlatformTestFakes.SCHOOL_A, "COURSE", courseId,
                 RatingApplicationService.METRIC_RATING_AVERAGE_BASIS)).isEqualTo(425L);
         // 重算幂等：结果一致（第四次重算再写 7 个指标）
-        assertThat(service.recomputeAggregate(courseId).sameValueAs(aggregate)).isTrue();
+        assertThat(service.recomputeAggregate(V2PlatformTestFakes.SCHOOL_A, courseId)
+                .sameValueAs(aggregate)).isTrue();
         assertThat(stats.recomputeCalls).isEqualTo(28);
         assertThat(stats.incrementCalls).isZero();
     }
@@ -146,6 +147,67 @@ class RatingAndQuestionBankTest {
         assertThat(RatingAggregate.starBucket(new BigDecimal("4.5"))).isEqualTo(4);
         assertThat(RatingAggregate.starBucket(new BigDecimal("5.0"))).isEqualTo(5);
         assertThat(RatingAggregate.starBucket(new BigDecimal("0.5"))).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("聚合下推到 SQL 直方图后不再有扫描上限：1500 条评价照常重算")
+    void aggregateHasNoScanCeiling() {
+        // 旧实现按固定上限（1000）扫描全量评价行来派生聚合，第 1001 条起必然 INTERNAL_ERROR，
+        // 于是"越热门的课越评价不了"。这里直接放 1500 条，验证聚合代价与总数无关。
+        for (int i = 0; i < 1000; i++) {
+            seedRating(new BigDecimal("5.0"));
+        }
+        for (int i = 0; i < 500; i++) {
+            seedRating(new BigDecimal("4.0"));
+        }
+
+        RatingAggregate aggregate = service.recomputeAggregate(V2PlatformTestFakes.SCHOOL_A, courseId);
+
+        assertThat(aggregate.count()).isEqualTo(1500L);
+        // (1000×5.0 + 500×4.0) / 1500 = 4.6667 → 4.67
+        assertThat(aggregate.average()).isEqualByComparingTo("4.67");
+        assertThat(aggregate.distribution()).containsExactly(0L, 0L, 0L, 500L, 1000L);
+        assertThat(stats.value(V2PlatformTestFakes.SCHOOL_A, "COURSE", courseId,
+                RatingApplicationService.METRIC_RATING_COUNT)).isEqualTo(1500L);
+    }
+
+    @Test
+    @DisplayName("直方图派生与逐行派生同口径：聚合下推不改变结果")
+    void histogramDerivationMatchesRowDerivation() {
+        RatingAggregate byRows = RatingAggregate.deriveFrom(List.of(
+                seeded(new BigDecimal("5.0")), seeded(new BigDecimal("3.5")),
+                seeded(new BigDecimal("3.5")), seeded(new BigDecimal("0.5"))));
+        List<RatingAggregate.ScoreCount> histogram = List.of(
+                new RatingAggregate.ScoreCount(new BigDecimal("0.5"), 1L),
+                new RatingAggregate.ScoreCount(new BigDecimal("3.5"), 2L),
+                new RatingAggregate.ScoreCount(new BigDecimal("5.0"), 1L));
+
+        assertThat(RatingAggregate.deriveFromHistogram(histogram).sameValueAs(byRows)).isTrue();
+    }
+
+    @Test
+    @DisplayName("最后一条评价被删后读模型清零，不残留陈旧均值")
+    void deletingLastRatingClearsAggregate() {
+        service.submitRating(student(authorOne), courseId, new BigDecimal("5.0"), "好评");
+        PublicId ratingId = ratings.rows.get(0).rating().id();
+        assertThat(stats.value(V2PlatformTestFakes.SCHOOL_A, "COURSE", courseId,
+                RatingApplicationService.METRIC_RATING_COUNT)).isEqualTo(1L);
+
+        service.deleteOwnRating(student(authorOne), ratingId);
+
+        assertThat(stats.value(V2PlatformTestFakes.SCHOOL_A, "COURSE", courseId,
+                RatingApplicationService.METRIC_RATING_COUNT)).as("删空后计数归零").isZero();
+        assertThat(stats.value(V2PlatformTestFakes.SCHOOL_A, "COURSE", courseId,
+                RatingApplicationService.METRIC_RATING_AVERAGE_BASIS)).as("删空后均值归零").isZero();
+    }
+
+    private void seedRating(BigDecimal score) {
+        ratings.rows.add(new CourseRatingRepository.RatingRow(seeded(score), null));
+    }
+
+    private CourseRating seeded(BigDecimal score) {
+        return CourseRating.publish(V2PlatformTestFakes.id(), V2PlatformTestFakes.SCHOOL_A, courseId,
+                V2PlatformTestFakes.id(), score, null, T0);
     }
 
     // ------------------------------------------------------------------ 掩码
@@ -205,7 +267,7 @@ class RatingAndQuestionBankTest {
     void reportUpholdHidesRatingAndDropsFromAggregate() {
         PublicId ratingId = submitAnonymousRating();
         service.submitRating(student(authorTwo), courseId, new BigDecimal("3.0"), "还行");
-        service.recomputeAggregate(courseId);
+        service.recomputeAggregate(V2PlatformTestFakes.SCHOOL_A, courseId);
         assertThat(stats.value(V2PlatformTestFakes.SCHOOL_A, "COURSE", courseId,
                 RatingApplicationService.METRIC_RATING_COUNT)).isEqualTo(2L);
 
@@ -252,7 +314,30 @@ class RatingAndQuestionBankTest {
         assertThat(deleted.state()).isEqualTo(CourseRating.DELETED);
         assertThatThrownBy(deleted::restored).isInstanceOf(IllegalStateException.class);
         assertThatThrownBy(deleted::hidden).isInstanceOf(IllegalStateException.class);
-        assertThat(service.recomputeAggregate(courseId).count()).isZero();
+        assertThat(service.recomputeAggregate(V2PlatformTestFakes.SCHOOL_A, courseId).count()).isZero();
+    }
+
+    @Test
+    @DisplayName("恢复只对 HIDDEN 生效：PUBLISHED / DELETED 一律 CONFLICT，而不是 500")
+    void restoreOnlyFromHidden() {
+        service.submitRating(student(authorOne), courseId, new BigDecimal("4.0"), "正文");
+        PublicId ratingId = ratings.rows.get(0).rating().id();
+
+        // 未隐藏的评价做"恢复"是纯请求错误，必须是 409 而不是让领域抛 IllegalStateException 冒成 500
+        assertThatThrownBy(() -> service.restoreRating(ratingId, admin))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.CONFLICT);
+
+        service.hideRating(ratingId, admin, "先隐藏");
+        assertThat(service.restoreRating(ratingId, admin).state()).isEqualTo(CourseRating.PUBLISHED);
+
+        service.deleteOwnRating(student(authorOne), ratingId);
+        assertThatThrownBy(() -> service.restoreRating(ratingId, admin))
+                .as("已删除是终态，恢复必须拒绝")
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.CONFLICT);
     }
 
     @Test
@@ -403,6 +488,50 @@ class RatingAndQuestionBankTest {
                 .isEqualTo(ErrorCode.TENANT_MISMATCH);
     }
 
+    @Test
+    @DisplayName("他校课程的评价列表不可读：courseId 来自路径，必须落在本校")
+    void ratingsOfCourseAreTenantScoped() {
+        // 可见性策略回答的是"这条内容你能不能读"，回答不了"这门课是不是你们学校的"。
+        // 缺了应用层的归属校验，跨校 courseId 会把别校评价原样列出来。
+        assertThatThrownBy(() -> service.listRatingsOfCourse(
+                new ViewerAccess(authorOne, ActorRole.STUDENT, V2PlatformTestFakes.SCHOOL_B,
+                        VerificationStatus.UNVERIFIED, null, V2PlatformTestFakes.POLICY_VERSION),
+                courseId, 20))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.TENANT_MISMATCH);
+    }
+
+    @Test
+    @DisplayName("他校评价不可读：ratingOf 按评价自身的 tenantId 判，且排在可见性判定之前")
+    void ratingOfIsTenantScoped() {
+        CourseRating rating = seeded(new BigDecimal("5.0"));
+        ratings.rows.add(new CourseRatingRepository.RatingRow(rating, null));
+        ViewerAccess otherSchool = new ViewerAccess(authorOne, ActorRole.STUDENT, V2PlatformTestFakes.SCHOOL_B,
+                VerificationStatus.UNVERIFIED, null, V2PlatformTestFakes.POLICY_VERSION);
+        assertThatThrownBy(() -> service.ratingOf(otherSchool, rating.id()))
+                .as("跨校读取必须 TENANT_MISMATCH，不能退化成“可见性策略判不了就放行”")
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.TENANT_MISMATCH);
+    }
+
+    @Test
+    @DisplayName("aggregateOf 只派生不写回：GET 详情不能有副作用")
+    void aggregateOfIsReadOnly() {
+        seedRating(new BigDecimal("5.0"));
+        long before = stats.value(V2PlatformTestFakes.SCHOOL_A, "COURSE", courseId,
+                RatingApplicationService.METRIC_RATING_COUNT);
+
+        RatingAggregate aggregate = service.aggregateOf(courseId);
+
+        assertThat(aggregate.count()).isEqualTo(1L);
+        assertThat(stats.value(V2PlatformTestFakes.SCHOOL_A, "COURSE", courseId,
+                RatingApplicationService.METRIC_RATING_COUNT))
+                .as("课程详情走只读派生，读模型不该被一次 GET 改写")
+                .isEqualTo(before);
+    }
+
     // ------------------------------------------------------------------ 替身
 
     private static final class FakeRatings implements CourseRatingRepository {
@@ -454,6 +583,24 @@ class RatingAndQuestionBankTest {
         @Override
         public List<RatingRow> listPublishedOfCourse(PublicId courseId, int limit) {
             return rows.stream().filter(row -> row.rating().courseId().equals(courseId)).limit(limit).toList();
+        }
+
+        /**
+         * 与 jOOQ 实现同口径：只计 PUBLISHED、按 score 分组、score 升序。
+         * 不设上限——真库侧靠 {@code GROUP BY score} 天然收敛到 ≤10 格。
+         */
+        @Override
+        public List<RatingAggregate.ScoreCount> publishedScoreHistogram(PublicId courseId) {
+            Map<BigDecimal, Long> counts = new java.util.TreeMap<>();
+            for (RatingRow row : rows) {
+                CourseRating rating = row.rating();
+                if (rating.courseId().equals(courseId) && rating.countsTowardAggregate()) {
+                    counts.merge(rating.score(), 1L, Long::sum);
+                }
+            }
+            return counts.entrySet().stream()
+                    .map(entry -> new RatingAggregate.ScoreCount(entry.getKey(), entry.getValue()))
+                    .toList();
         }
 
         @Override
@@ -541,6 +688,13 @@ class RatingAndQuestionBankTest {
         @Override
         public Optional<Course> courseByCode(long tenantId, String code) {
             return Optional.ofNullable(course).filter(row -> row.code().equals(code));
+        }
+
+        @Override
+        public com.feige.v2.kernel.pagination.CursorPage<Course> coursesOf(long tenantId, PublicId cursor,
+                                                                          int limit) {
+            List<Course> items = course != null && course.tenantId() == tenantId ? List.of(course) : List.of();
+            return new com.feige.v2.kernel.pagination.CursorPage<>(items, null, false);
         }
 
         @Override

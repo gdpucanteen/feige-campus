@@ -56,7 +56,7 @@ class JooqContentRepositoryPollOptionRewriteTest {
         return new ContentRecord(world.contentId, TENANT, world.authorId, ContentType.POLL, world.boardId,
                 TITLE, Set.of(), List.of(), BODY, null, null, null, visibility,
                 ContentStatus.PUBLISHED, null, 1L, false, false, T0, T1, T1, null, null, null,
-                lockVersion, null, null, options, null, null, null, null, null);
+                lockVersion, null, null, options, null, null, null, null, null, null);
     }
 
     /** insert 阶段落库的选项 ID：按 label 找对应 insert 语句的首位绑定（主键）。 */

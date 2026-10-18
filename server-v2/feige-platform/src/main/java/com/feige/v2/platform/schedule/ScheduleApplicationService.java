@@ -12,6 +12,7 @@ import java.util.Optional;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.platform.media.MediaApplicationService;
 import com.feige.v2.platform.port.ScheduleRepository;
@@ -152,6 +153,35 @@ public final class ScheduleApplicationService {
     public Optional<String> activeBatch(ActiveTenant tenant, String termCode) {
         Objects.requireNonNull(tenant, "tenant");
         return schedule.activeBatchKey(tenant.tenantId(), termCode);
+    }
+
+    /**
+     * 本校课程列表（学生端取 courseId 的入口）。
+     *
+     * <p><b>为什么评价入口必须带上它</b>：课程只由教务导入产生，用户端此前没有任何课程出口，
+     * 学生拿不到 courseId——只补"提交评价"端点等于给一个没有参数来源的空端点，是假闭环。
+     *
+     * <p>租户只信令牌（{@code tenant.tenantId()}），不接受入参租户；课程行没有"历史批次"
+     * 概念，所以这里不带 termCode，列的就是当前全部课程事实。
+     */
+    public CursorPage<Course> coursesOf(ActiveTenant tenant, PublicId cursor, int limit) {
+        Objects.requireNonNull(tenant, "tenant");
+        require(limit > 0 && limit <= 100, ErrorCode.VALIDATION_FAILED, "分页大小必须在 1~100");
+        return schedule.coursesOf(tenant.tenantId(), cursor, limit);
+    }
+
+    /**
+     * 单个课程（限本校）：不存在 404，跨校 id 一律 {@code TENANT_MISMATCH}。
+     *
+     * <p>端口的 {@code courseById} 不带租户入参，所以租户校验必须落在这一层——
+     * 否则跨校课程 id 会被当成"存在且可读"。
+     */
+    public Course courseOf(ActiveTenant tenant, PublicId courseId) {
+        Objects.requireNonNull(tenant, "tenant");
+        Course course = schedule.courseById(courseId)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("课程不存在: " + courseId));
+        tenant.requireSameTenant(course.tenantId());
+        return course;
     }
 
     /** 挂课程资料：媒体必须先过审。 */

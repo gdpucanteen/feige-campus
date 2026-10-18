@@ -169,7 +169,7 @@ class ContentPollTest {
                         "历史坏行", null, null, null, visibility,
                         com.feige.v2.content.domain.ContentStatus.PUBLISHED, null, 1L, false, false,
                         t0, t0, t0, null, null, null, 1L, null, null, java.util.List.of(), null,
-                        null, null, null, null);
+                        null, null, null, null, null);
         assertThat(com.feige.v2.content.domain.Content.restore(badRow).pollOptions()).isEmpty();
 
         // 写路径：同样的空选项经 NewContent 仍被拒

@@ -44,8 +44,17 @@ public interface PaymentOrderRepository {
     /**
      * 某租户在半开区间 [from, to) 内收款成功的订单（对账导入侧用：账单日 D 的对账对象
      * 是"D 当天 paidAt 落库"的订单——渠道账单缺失一单时差异才找得回来）。
+     *
+     * <p><b>必须支持 keyset 分页</b>：单租户单日收款单数没有业务上限，只取前 limit 条会让
+     * 超出部分的订单永远不进对账，"渠道漏一单"这种最危险的差异恰恰只能靠本地兜底发现。
+     * 排序固定为 {@code (paid_at, id)} 升序；下一页用上一页最后一条的
+     * {@code afterPaidAt + afterId} 续取，首页两者都为 {@code null}。
+     *
+     * @param afterPaidAt  上一页最后一条的 paidAt；与 afterOrderId 必须同时为 null 或同时非 null
+     * @param afterOrderId 上一页最后一条的订单号
      */
-    List<PublicId> findPaidBetween(long tenantId, Instant from, Instant to, int limit);
+    List<PaymentOrder> findPaidBetween(long tenantId, Instant from, Instant to,
+                                       Instant afterPaidAt, PublicId afterOrderId, int limit);
 
     CursorPage<PaymentOrder> findByUser(long tenantId, PublicId userId, String cursor, int pageSize);
 

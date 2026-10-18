@@ -14,6 +14,25 @@
               :value="item.value"
             />
           </el-select>
+          <!-- 账号状态 / 注册时间范围（2026-10-17 增强）：值域取自契约 status 三格；
+               参数已随查询串发出，契约补列前靠本地谓词筛已加载行，localNote 如实说明。 -->
+          <el-select v-model="accountStatusFilter" class="v2-users__select" :placeholder="t('admin.v2.users.accountStatusFilter')" clearable>
+            <el-option
+              v-for="item in ACCOUNT_STATUS_OPTIONS"
+              :key="item.value"
+              :label="item.label"
+              :value="item.value"
+            />
+          </el-select>
+          <el-date-picker
+            v-model="registeredRange"
+            class="v2-users__range"
+            type="daterange"
+            value-format="YYYY-MM-DD"
+            range-separator="~"
+            :start-placeholder="t('admin.v2.users.registeredFrom')"
+            :end-placeholder="t('admin.v2.users.registeredTo')"
+          />
           <el-button :disabled="list.busy.value" @click="list.reload()">{{ t('admin.v2.common.refresh') }}</el-button>
         </div>
       </template>
@@ -32,6 +51,12 @@
 
       <template v-else>
         <el-table :data="list.rows.value" class="v2-users__table">
+          <!-- 头像（2026-10-17）：契约不下发 avatarUrl，按昵称首字渲染色块；后端随治理视图下发 URL 后 :src 自动接管。 -->
+          <el-table-column width="64" align="center">
+            <template #default="{ row }">
+              <el-avatar :size="30" :src="asExt(asRow(row)).avatarUrl">{{ avatarInitial(asRow(row)) }}</el-avatar>
+            </template>
+          </el-table-column>
           <el-table-column :label="t('admin.v2.users.colNickname')" min-width="130">
             <template #default="{ row }">{{ maskedOrDash(asRow(row).nickname) }}</template>
           </el-table-column>
@@ -63,8 +88,9 @@
               <span v-else class="v2-users__absent">{{ t('admin.v2.common.notIssued') }}</span>
             </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.common.colActions')" width="330" fixed="right">
+          <el-table-column :label="t('admin.v2.common.colActions')" width="430" fixed="right">
             <template #default="{ row }">
+              <el-button size="small" type="primary" plain @click="openDetail(asRow(row).userId)">{{ t('admin.v2.users.viewProfile') }}</el-button>
               <el-tooltip :content="SELF_NOTICE" :disabled="!isSelf(asRow(row))">
                 <el-button
                   size="small"
@@ -143,6 +169,28 @@
       </template>
     </el-dialog>
 
+    <!-- 禁言 / 拉黑骨架对话框（2026-10-17）：端点后端开发中，表单已点焊；
+         提交打到 admin.ts 的 TODO 桩函数，接通前如实提示"接口待接通"，不发假请求。 -->
+    <el-dialog v-model="sanctionVisible" :title="sanctionDialogTitle" width="520px">
+      <p class="v2-users__dialog-fact">
+        {{ t('admin.v2.users.dialogAccount') }} {{ sanctionTarget?.userId }} · {{ maskedOrDash(sanctionTarget?.nickname) }} ·
+        {{ t('admin.v2.common.colState') }} {{ accountStatusText(sanctionTarget?.status) }}
+      </p>
+      <el-form>
+        <el-form-item v-if="sanctionKind === 'MUTE'" :label="t('admin.v2.users.labelDuration')">
+          <el-input-number v-model="sanctionDurationMinutes" :min="5" :max="10080" :step="30" />
+          <span class="v2-users__dialog-note">{{ t('admin.v2.users.durationMinutesUnit') }}</span>
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.orders.labelReason')">
+          <el-input v-model="sanctionReason" type="textarea" :rows="3" maxlength="500" :placeholder="t('admin.v2.users.reasonPlaceholder')" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button :disabled="list.busy.value" @click="sanctionVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button type="warning" :disabled="list.busy.value" @click="confirmSanction">{{ t('admin.v2.contentReview.confirmAction') }}</el-button>
+      </template>
+    </el-dialog>
+
     <!-- 分配角色（V72）：一人一自定义角色；解除指派即回退内置权限集。
          服务端强制：目标账号本校、角色 ACTIVE、防提权（角色键集 ⊆ 操作者有效权限）。 -->
     <el-dialog v-model="roleAssignVisible" :title="t('admin.v2.security.rbac.assignRole')" width="520px">
@@ -193,17 +241,40 @@
     <!-- 用户档案抽屉（V69）：内容审核台的作者链接落到这里；列表按页加载，
          本页没有按 userId 直查的服务端路由，所以档案数据只在当前已加载行里找，
          找不到就如实给出该 ID 与搜索提示，绝不编一份档案。 -->
-    <el-drawer v-model="detailVisible" :title="t('admin.v2.users.drawerTitle')" size="560px">
+    <el-drawer v-model="detailVisible" :title="t('admin.v2.users.drawerTitle')" size="640px">
       <template v-if="detailUser">
-        <el-descriptions :column="1" border>
-          <el-descriptions-item :label="t('admin.v2.users.colNickname')">{{ maskedOrDash(detailUser.nickname) }}</el-descriptions-item>
-          <el-descriptions-item :label="t('admin.v2.users.labelUserId')">{{ detailUser.userId }}</el-descriptions-item>
+        <!-- 顶部档案卡（2026-10-17）：头像 + 昵称/ID + 注册年限；禁言/拉黑横幅只在扩展字段下发时出现，不下发就不渲染。 -->
+        <div class="v2-users__profile">
+          <el-avatar :size="48" :src="asExt(detailUser).avatarUrl">{{ avatarInitial(detailUser) }}</el-avatar>
+          <div class="v2-users__profile-meta">
+            <div class="v2-users__profile-name">
+              {{ maskedOrDash(detailUser.nickname) }}
+              <el-tag size="small" :type="accountStatusTag(detailUser.status)">{{ accountStatusText(detailUser.status) }}</el-tag>
+            </div>
+            <div class="v2-users__profile-sub">
+              {{ detailUser.userId }} · {{ t('admin.v2.users.registeredYearsLabel', { years: registeredYears(detailUser) }) }}
+            </div>
+          </div>
+        </div>
+        <el-alert
+          v-if="userDetail?.muteReason || userDetail?.mutedUntil"
+          class="v2-users__alert"
+          type="warning"
+          :closable="false"
+          :title="t('admin.v2.users.muteBanner', { reason: userDetail?.muteReason || t('admin.v2.common.notIssued'), until: formatRfc3339(userDetail?.mutedUntil ?? undefined) || t('admin.v2.common.notIssued') })"
+        />
+        <el-alert
+          v-if="userDetail?.banned || userDetail?.banReason"
+          class="v2-users__alert"
+          type="error"
+          :closable="false"
+          :title="t('admin.v2.users.blacklistBanner', { reason: userDetail?.banReason || t('admin.v2.common.notIssued') })"
+        />
+
+        <el-descriptions :column="1" border class="v2-users__profile-desc">
           <el-descriptions-item :label="t('admin.v2.users.labelPhone')">{{ maskedOrDash(detailUser.phone) }}</el-descriptions-item>
           <el-descriptions-item :label="t('admin.v2.common.colRole')">{{ actorRoleText(detailUser.role) }}</el-descriptions-item>
           <el-descriptions-item :label="t('admin.v2.users.labelVerification')">{{ verificationStatusText(detailUser.verification) }}</el-descriptions-item>
-          <el-descriptions-item :label="t('admin.v2.common.colState')">
-            <el-tag :type="accountStatusTag(detailUser.status)">{{ accountStatusText(detailUser.status) }}</el-tag>
-          </el-descriptions-item>
           <el-descriptions-item :label="t('admin.v2.users.colRegisteredAt')">{{ formatRfc3339(detailUser.registeredAt) }}</el-descriptions-item>
           <el-descriptions-item :label="t('admin.v2.common.tenantShort')">{{ detailUser.tenantId }}</el-descriptions-item>
         </el-descriptions>
@@ -229,6 +300,11 @@
               @click="openAction(detailUser, action.action)"
             >{{ action.label }}</el-button>
           </el-tooltip>
+          <!-- 禁言 / 拉黑（2026-10-17 骨架）：端点后端开发中，对话框已点焊，提交打到 TODO 桩。 -->
+          <el-button size="small" type="warning" plain :disabled="list.busy.value || isSelf(detailUser)" @click="openSanction(detailUser, 'MUTE')">{{ t('admin.v2.users.actionMute') }}</el-button>
+          <el-button size="small" type="warning" plain :disabled="list.busy.value || isSelf(detailUser)" @click="openSanction(detailUser, 'UNMUTE')">{{ t('admin.v2.users.actionUnmute') }}</el-button>
+          <el-button size="small" type="danger" plain :disabled="list.busy.value || isSelf(detailUser)" @click="openSanction(detailUser, 'BLACKLIST')">{{ t('admin.v2.users.actionBlacklist') }}</el-button>
+          <el-button size="small" type="danger" plain :disabled="list.busy.value || isSelf(detailUser)" @click="openSanction(detailUser, 'UNBLACKLIST')">{{ t('admin.v2.users.actionUnblacklist') }}</el-button>
         </div>
         <p class="v2-users__note">{{ t('admin.v2.users.detailActionsNote') }}</p>
       </template>
@@ -238,40 +314,89 @@
 
       <el-divider />
 
-      <h4 class="v2-users__posts-title">{{ t('admin.v2.users.authorPostsTitle') }}</h4>
-      <p v-if="postsLoading" class="v2-users__note">{{ t('admin.v2.common.loading') }}</p>
-      <p v-else-if="postsError" class="v2-users__phase--error">{{ postsError }}</p>
-      <el-empty v-else-if="authorPosts.length === 0" :description="t('admin.v2.users.authorPostsEmpty')" />
-      <el-table v-else :data="authorPosts" class="v2-users__posts-table">
-        <el-table-column :label="t('admin.v2.common.colTitle')" min-width="140">
-          <template #default="{ row }">{{ maskedOrDash(asPost(row).title) }}</template>
-        </el-table-column>
-        <el-table-column :label="t('admin.v2.users.colKind')" width="90">
-          <template #default="{ row }">{{ contentKindText(asPost(row).kind) }}</template>
-        </el-table-column>
-        <el-table-column :label="t('admin.v2.common.colState')" width="100">
-          <template #default="{ row }">
-            <el-tag :type="contentStateTag(asPost(row).state)">{{ contentStateText(asPost(row).state) }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column :label="t('admin.v2.users.colSubmittedAt')" min-width="130">
-          <template #default="{ row }">{{ formatRfc3339(asPost(row).submittedAt) || '—' }}</template>
-        </el-table-column>
-        <el-table-column :label="t('admin.v2.users.colMachine')" width="100">
-          <template #default="{ row }">
-            <el-tag v-if="asPost(row).machineDecision" :type="postMachineTag(asPost(row).machineDecision)">
-              {{ postMachineText(asPost(row).machineDecision) }}
-            </el-tag>
-            <span v-else class="v2-users__absent">—</span>
-          </template>
-        </el-table-column>
-        <el-table-column :label="t('admin.v2.common.colActions')" width="160" fixed="right">
-          <template #default="{ row }">
-            <el-button size="small" :disabled="postBodyLoading" @click="openPostBody(asPost(row))">{{ t('admin.v2.users.viewBody') }}</el-button>
-            <el-button size="small" type="primary" @click="goReviewQueue">{{ t('admin.v2.users.goReview') }}</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
+      <!-- 行为时间线（2026-10-17）：论坛帖子已接服务端；评论/跑腿/二手是 TODO 桩，切到才加载。 -->
+      <el-tabs v-model="activeTimelineTab" @tab-change="onTimelineTabChange">
+        <el-tab-pane :label="t('admin.v2.users.timelineTabForum')" name="forum">
+          <h4 class="v2-users__posts-title">{{ t('admin.v2.users.authorPostsTitle') }}</h4>
+          <p v-if="postsLoading" class="v2-users__note">{{ t('admin.v2.common.loading') }}</p>
+          <p v-else-if="postsError" class="v2-users__phase--error">{{ postsError }}</p>
+          <el-empty v-else-if="authorPosts.length === 0" :description="t('admin.v2.users.authorPostsEmpty')" />
+          <el-table v-else :data="authorPosts" class="v2-users__posts-table">
+            <el-table-column :label="t('admin.v2.common.colTitle')" min-width="140">
+              <template #default="{ row }">{{ maskedOrDash(asPost(row).title) }}</template>
+            </el-table-column>
+            <el-table-column :label="t('admin.v2.users.colKind')" width="90">
+              <template #default="{ row }">{{ contentKindText(asPost(row).kind) }}</template>
+            </el-table-column>
+            <el-table-column :label="t('admin.v2.common.colState')" width="100">
+              <template #default="{ row }">
+                <el-tag :type="contentStateTag(asPost(row).state)">{{ contentStateText(asPost(row).state) }}</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column :label="t('admin.v2.users.colSubmittedAt')" min-width="130">
+              <template #default="{ row }">{{ formatRfc3339(asPost(row).submittedAt) || '—' }}</template>
+            </el-table-column>
+            <el-table-column :label="t('admin.v2.users.colMachine')" width="100">
+              <template #default="{ row }">
+                <el-tag v-if="asPost(row).machineDecision" :type="postMachineTag(asPost(row).machineDecision)">
+                  {{ postMachineText(asPost(row).machineDecision) }}
+                </el-tag>
+                <span v-else class="v2-users__absent">—</span>
+              </template>
+            </el-table-column>
+            <el-table-column :label="t('admin.v2.common.colActions')" width="160" fixed="right">
+              <template #default="{ row }">
+                <el-button size="small" :disabled="postBodyLoading" @click="openPostBody(asPost(row))">{{ t('admin.v2.users.viewBody') }}</el-button>
+                <el-button size="small" type="primary" @click="goReviewQueue">{{ t('admin.v2.users.goReview') }}</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </el-tab-pane>
+        <el-tab-pane :label="t('admin.v2.users.timelineTabErrand')" name="errand">
+          <p v-if="errandLoading" class="v2-users__note">{{ t('admin.v2.common.loading') }}</p>
+          <p v-else-if="errandError" class="v2-users__phase--error">{{ errandError }}</p>
+          <el-empty v-else-if="errandRows.length === 0" :description="t('admin.v2.users.timelineErrandEmpty')" />
+          <el-table v-else :data="errandRows" class="v2-users__posts-table">
+            <el-table-column :label="t('admin.v2.users.timelineDesc')" min-width="200">
+              <template #default="{ row }">{{ maskedOrDash(asTimeline(row).description ?? asTimeline(row).excerpt) }}</template>
+            </el-table-column>
+            <el-table-column :label="t('admin.v2.users.timelineRole')" width="110">
+              <template #default="{ row }">{{ errandRoleText(asTimeline(row).role) }}</template>
+            </el-table-column>
+            <el-table-column :label="t('admin.v2.users.timelineFee')" width="110">
+              <template #default="{ row }">{{ amountText(asTimeline(row).fee) }}</template>
+            </el-table-column>
+            <el-table-column :label="t('admin.v2.common.colState')" width="120">
+              <template #default="{ row }">{{ asTimeline(row).status || '—' }}</template>
+            </el-table-column>
+            <el-table-column :label="t('admin.v2.users.colSubmittedAt')" min-width="130">
+              <template #default="{ row }">{{ formatRfc3339(asTimeline(row).createdAt) || '—' }}</template>
+            </el-table-column>
+          </el-table>
+        </el-tab-pane>
+        <el-tab-pane :label="t('admin.v2.users.timelineTabSecondhand')" name="secondhand">
+          <p v-if="secondhandLoading" class="v2-users__note">{{ t('admin.v2.common.loading') }}</p>
+          <p v-else-if="secondhandError" class="v2-users__phase--error">{{ secondhandError }}</p>
+          <el-empty v-else-if="secondhandRows.length === 0" :description="t('admin.v2.users.timelineSecondhandEmpty')" />
+          <el-table v-else :data="secondhandRows" class="v2-users__posts-table">
+            <el-table-column :label="t('admin.v2.common.colTitle')" min-width="200">
+              <template #default="{ row }">{{ maskedOrDash(asTimeline(row).title ?? asTimeline(row).excerpt) }}</template>
+            </el-table-column>
+            <el-table-column :label="t('admin.v2.users.timelineRole')" width="110">
+              <template #default="{ row }">{{ secondhandRoleText(asTimeline(row).role) }}</template>
+            </el-table-column>
+            <el-table-column :label="t('admin.v2.users.timelinePrice')" width="110">
+              <template #default="{ row }">{{ amountText(asTimeline(row).price) }}</template>
+            </el-table-column>
+            <el-table-column :label="t('admin.v2.common.colState')" width="120">
+              <template #default="{ row }">{{ asTimeline(row).status || '—' }}</template>
+            </el-table-column>
+            <el-table-column :label="t('admin.v2.users.colSubmittedAt')" min-width="130">
+              <template #default="{ row }">{{ formatRfc3339(asTimeline(row).createdAt) || '—' }}</template>
+            </el-table-column>
+          </el-table>
+        </el-tab-pane>
+      </el-tabs>
     </el-drawer>
 
     <!-- 档案内的正文查看：与内容审核台同一 /admin/contents/{id} 详情，正文+媒体一并复核 -->
@@ -318,7 +443,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { actOnUser, getAdminContent, listAdminContents, listAdminUsers, assignAccountRole, getAccountRole, listAdminRoles, type AdminRoleViewRow } from '../../api/admin'
+import { actOnUser, getAdminContent, listAdminContents, listAdminUsers, assignAccountRole, getAccountRole, listAdminRoles, type AdminRoleViewRow, muteUser, unmuteUser, blacklistUser, unblacklistUser, getAdminUserDetail, listUserTimeline, type AdminTimelineItem, type AdminUserDetailView } from '../../api/admin'
 import type { AdminContentDetail } from '../../api/admin'
 import { me } from '../../api/auth'
 import { capabilityGap, capabilityNotice } from '../shared/capability'
@@ -346,6 +471,19 @@ type UserRow = Schemas['AdminUserRecord']
 type UserAction = Schemas['AdminUserActionRequest']['action']
 type ContentRow = Schemas['AdminContentRecord']
 
+/**
+ * 用户档案扩展投影（2026-10-17 用户管理增强）：
+ * avatarUrl / muteReason / mutedUntil / blacklistReason 是后端治理视图**待下发**的字段
+ * （契约 AdminUserRecord 现无这些列）。前端按可选字段消费——下发了就显示，没下发就不渲染，
+ * 绝不编造禁言/拉黑事实。后端契约补列后，这里的扩展类型可整体收窄回 AdminUserRecord。
+ */
+type UserRowExt = UserRow & {
+  avatarUrl?: string
+  muteReason?: string
+  mutedUntil?: string
+  blacklistReason?: string
+}
+
 const { t } = useI18n()
 
 // V72：指派入口按有效权限显隐（roles.assign）。
@@ -369,6 +507,17 @@ const LOCAL_FILTER = capabilityGap(KEYWORD_GAP) !== undefined
 const VERIFICATION_OPTIONS: ReadonlyArray<{ value: '' | Schemas['VerificationStatus']; label: string }> = [
   { value: '', label: t('admin.v2.users.allVerifications') },
   ...VERIFICATION_STATUS_DOMAIN.map((value) => ({ value, label: verificationStatusText(value) })),
+]
+
+/**
+ * 账号状态筛选候选（2026-10-17）：值域 = 契约 status 三格，文案复用行内同一张 domain 表，
+ * 两处不许各说一套。禁言/拉黑不在契约里，不做成筛选项——档案抽屉按扩展可选字段展示。
+ */
+const ACCOUNT_STATUS_OPTIONS: ReadonlyArray<{ value: '' | 'ACTIVE' | 'DISABLED' | 'DELETED'; label: string }> = [
+  { value: '', label: t('admin.v2.users.allAccountStatus') },
+  { value: 'ACTIVE', label: accountStatusText('ACTIVE') },
+  { value: 'DISABLED', label: accountStatusText('DISABLED') },
+  { value: 'DELETED', label: accountStatusText('DELETED') },
 ]
 
 /**
@@ -402,20 +551,53 @@ const keyword = ref('')
 /** 认证筛选的候选值取自契约枚举（VerificationStatus 六格）：值域不许随手编，即便服务端会 400。 */
 const verificationFilter = ref<'' | Schemas['VerificationStatus']>('')
 
-const list = useCursorList<UserRow, { verification?: Schemas['VerificationStatus'] }>({
+/**
+ * 账号状态筛选（2026-10-17 增强）：值域取自契约 status 三格（ACTIVE/DISABLED/DELETED），
+ * 不自造"禁言/拉黑"选项——那两枚状态契约里还不存在，档案抽屉里按扩展可选字段如实展示。
+ */
+const accountStatusFilter = ref<'' | 'ACTIVE' | 'DISABLED' | 'DELETED'>('')
+
+/** 注册时间范围筛选：el-date-picker daterange，value-format 取本地日期串。 */
+const registeredRange = ref<[string, string] | null>(null)
+
+/**
+ * 注册范围 → RFC3339 查询串。起始日零点、截止日当日末尾（UTC），随 filter 快照发给服务端。
+ */
+function registeredFromToQuery(): { registeredFrom?: string; registeredTo?: string } {
+  if (!registeredRange.value || registeredRange.value.length !== 2) return {}
+  const [from, to] = registeredRange.value
+  return {
+    registeredFrom: `${from}T00:00:00Z`,
+    registeredTo: `${to}T23:59:59Z`,
+  }
+}
+
+/**
+ * 本地谓词口径（2026-10-17 增强）：keyword 是登记在册的长期本地筛（见 capability.ts）；
+ * accountStatus 与 registeredFrom/registeredTo 也**已放进 filter 快照随请求发出**——契约
+ * AdminUserListQuery 补这两枚参数后服务端自动下推，届时把这两枚从 local 谓词里删掉即可，
+ * 查询串不用改（Spring 默认忽略未登记查询串，现在发出去无害）。在那之前它们只在已加载行上筛，
+ * localLabel 必须如实写全这三枚，别让管理员以为整库都筛过了。
+ */
+const list = useCursorList<UserRow, { verification?: Schemas['VerificationStatus']; status?: string; registeredFrom?: string; registeredTo?: string }>({
   fetchPage: (query) => listAdminUsers(query),
   filter: () => ({
     verification: verificationFilter.value === '' ? undefined : verificationFilter.value,
+    status: accountStatusFilter.value === '' ? undefined : accountStatusFilter.value,
+    ...registeredFromToQuery(),
   }),
-  // 只有 keyword 落在浏览器里筛（服务端不参与）；verification 已由服务端筛掉，本地再比一次
-  // 只会把"服务端筛错了"这件事藏起来，所以这里刻意不看它。
   local: LOCAL_FILTER
-    ? (row, _filter) => {
+    ? (row, filter) => {
         const needle = keyword.value.trim().toLowerCase()
-        return needle === ''
+        const byKeyword = needle === ''
           || (row.nickname ?? '').toLowerCase().includes(needle)
           || (row.phone ?? '').toLowerCase().includes(needle)
           || row.userId.toLowerCase().includes(needle)
+        const byStatus = !filter.status || row.status === filter.status
+        const registeredDay = (row.registeredAt ?? '').slice(0, 10)
+        const byRange = (!filter.registeredFrom || registeredDay >= filter.registeredFrom.slice(0, 10))
+          && (!filter.registeredTo || registeredDay <= filter.registeredTo.slice(0, 10))
+        return byKeyword && byStatus && byRange
       }
     : undefined,
   localLabel: LOCAL_FILTER ? t('admin.v2.users.localFilterNote') : undefined,
@@ -423,10 +605,36 @@ const list = useCursorList<UserRow, { verification?: Schemas['VerificationStatus
 
 /** 认证那一枚走服务端：换值就重新拉一页，而不是在已加载的行里挑。 */
 watch(verificationFilter, () => void list.reload())
+/** 账号状态 / 注册范围换值同样重拉：游标是在旧条件下排出来的，不能拿旧游标配新条件翻页。 */
+watch([accountStatusFilter, registeredRange], () => void list.reload())
 
 /** el-table 的插槽作用域把行标成 DefaultRow（Element Plus 不泛型化插槽），在这一处收窄。 */
 function asRow(row: unknown): UserRow {
   return row as UserRow
+}
+
+/** 档案扩展投影收窄：运行时可能多带 avatarUrl / mute* / blacklist* 可选字段（见 UserRowExt 注释）。 */
+function asExt(row: UserRow): UserRowExt {
+  return row as UserRowExt
+}
+
+/** 头像首字兜底：契约不下发 avatarUrl 时按昵称首字符渲染色块，不猜图也不拼默认头像地址。 */
+function avatarInitial(row: UserRow): string {
+  const name = (row.nickname ?? '').trim()
+  return name === '' ? '?' : name.slice(0, 1).toUpperCase()
+}
+
+/**
+ * 注册年限：纯前端按行上的 registeredAt 算（事实在本行，不编造）；
+ * 不满一年按月数显示。注册时间缺发就如实显示「未下发」。
+ */
+function registeredYears(row: UserRow): string {
+  if (!row.registeredAt) return t('admin.v2.common.notIssued')
+  const registered = Date.parse(row.registeredAt)
+  if (!Number.isFinite(registered)) return '—'
+  const months = Math.max(0, (Date.now() - registered) / (30.44 * 86400_000))
+  if (months < 12) return t('admin.v2.users.registeredMonths', { n: Math.floor(months) })
+  return t('admin.v2.users.registeredYears', { n: Math.floor(months / 12) })
 }
 
 const dialogVisible = ref(false)
@@ -528,6 +736,81 @@ function receiptText(receipt: Schemas['AdminActionReceipt']): string {
   return `${statePart}；${auditPart}`
 }
 
+// ---------- 禁言 / 拉黑骨架（2026-10-17）：动作端点后端开发中 ----------
+// 契约 AdminUserActionRequest.action 还没有 MUTE/UNMUTE/BLACKLIST/UNBLACKLIST 四枚。
+// 对话框、时长/原因表单与调用链已点焊好；提交打到 admin.ts 的 TODO 桩函数——桩函数在接通前
+// 直接拒绝并说明待接通端点，不向不存在的路由发请求。后端接通后只换桩函数体，页面不动。
+
+type SanctionKind = 'MUTE' | 'UNMUTE' | 'BLACKLIST' | 'UNBLACKLIST'
+
+const sanctionVisible = ref(false)
+const sanctionTarget = ref<UserRow | null>(null)
+const sanctionKind = ref<SanctionKind>('MUTE')
+const sanctionDurationMinutes = ref(60)
+const sanctionReason = ref('')
+
+const SANCTION_LABEL: Record<SanctionKind, string> = {
+  MUTE: t('admin.v2.users.actionMute'),
+  UNMUTE: t('admin.v2.users.actionUnmute'),
+  BLACKLIST: t('admin.v2.users.actionBlacklist'),
+  UNBLACKLIST: t('admin.v2.users.actionUnblacklist'),
+}
+
+const sanctionDialogTitle = computed(() => SANCTION_LABEL[sanctionKind.value] ?? '')
+
+function openSanction(row: UserRow, kind: SanctionKind): void {
+  if (row.status === 'DELETED') {
+    ElMessage.warning(t('admin.v2.users.closedNoActions'))
+    return
+  }
+  if (isSelf(row)) {
+    ElMessage.warning(SELF_NOTICE)
+    return
+  }
+  sanctionTarget.value = row
+  sanctionKind.value = kind
+  sanctionReason.value = ''
+  sanctionDurationMinutes.value = 60
+  sanctionVisible.value = true
+}
+
+async function confirmSanction(): Promise<void> {
+  const target = sanctionTarget.value
+  if (!target || list.phase.value === 'submitting') return
+
+  const text = sanctionReason.value.trim()
+  if (text.length < 2) {
+    ElMessage.warning(t('admin.v2.users.reasonTooShort'))
+    return
+  }
+  if (text.length > 500) {
+    ElMessage.warning(t('admin.v2.users.reasonTooLong'))
+    return
+  }
+
+  const body = { reason: text }
+  // 桩函数在接通前必然 reject：失败提示如实说明"接口待接通"，绝不假装成功。
+  const call = sanctionKind.value === 'MUTE'
+    ? () => muteUser(target.userId, { durationMinutes: sanctionDurationMinutes.value, ...body })
+    : sanctionKind.value === 'UNMUTE'
+      ? () => unmuteUser(target.userId, body)
+      : sanctionKind.value === 'BLACKLIST'
+        ? () => blacklistUser(target.userId, body)
+        : () => unblacklistUser(target.userId, body)
+
+  const result = await list.runAction(call)
+  if (!result.ok) {
+    ElMessage.warning(describeActionFailure(result.cause))
+    return
+  }
+  sanctionVisible.value = false
+  sanctionTarget.value = null
+  ElMessage.success(receiptText(result.value))
+  await list.reload()
+  // 处置成功后刷新档案详情，让禁言/拉黑横幅立刻反映最新状态。
+  if (detailUserId.value !== '') await loadUserDetail(detailUserId.value)
+}
+
 // ---------- 用户档案抽屉（V69）：承接内容审核台的作者深链 ----------
 
 const detailVisible = ref(false)
@@ -581,12 +864,101 @@ async function loadAuthorPosts(userId: string): Promise<void> {
   }
 }
 
+// ---------- 用户档案详情（GET /admin/users/{id}） ----------
+// 抽屉打开时拉取：封禁/禁言横幅的事实源。拉取失败不阻断抽屉，横幅不渲染（不编造禁言事实）。
+
+const userDetail = ref<AdminUserDetailView | null>(null)
+
+async function loadUserDetail(userId: string): Promise<void> {
+  try {
+    userDetail.value = await getAdminUserDetail(userId, { skipCache: true })
+  } catch {
+    userDetail.value = null
+  }
+}
+
+// ---------- 行为时间线 tab（GET /admin/users/{id}/timeline） ----------
+// 「论坛行为」tab 的帖子部分走 listAdminContents(authorId) 的富视图（上面既有逻辑）；
+// 跑腿 / 二手 tab 切到时拉 listUserTimeline(type)。后端时间线无"评论"类型，故不再渲染评论子段。
+
+const activeTimelineTab = ref('forum')
+
+const errandRows = ref<AdminTimelineItem[]>([])
+const errandLoading = ref(false)
+const errandError = ref('')
+
+const secondhandRows = ref<AdminTimelineItem[]>([])
+const secondhandLoading = ref(false)
+const secondhandError = ref('')
+
+/** el-table 插槽行收窄为时间线条目。 */
+function asTimeline(row: unknown): AdminTimelineItem {
+  return row as AdminTimelineItem
+}
+
+/** 金额字段后端是 decimal number（元）；缺失显示 —。 */
+function amountText(value: number | undefined): string {
+  return typeof value === 'number' ? `¥${value.toFixed(2)}` : '—'
+}
+
+function errandRoleText(role: string | undefined): string {
+  if (role === 'PUBLISHER') return '发单'
+  if (role === 'RIDER') return '接单'
+  return role || '—'
+}
+
+function secondhandRoleText(role: string | undefined): string {
+  if (role === 'SELLER') return '卖家'
+  if (role === 'BUYER') return '买家'
+  return role || '—'
+}
+
+async function loadTimelineTab(tab: string, userId: string): Promise<void> {
+  if (tab === 'errand') {
+    errandLoading.value = true
+    errandError.value = ''
+    errandRows.value = []
+    try {
+      const page = await listUserTimeline(userId, 'errand', { limit: 20 })
+      errandRows.value = page.items ?? []
+    } catch (cause) {
+      errandError.value = describeActionFailure(cause)
+    } finally {
+      errandLoading.value = false
+    }
+  } else if (tab === 'secondhand') {
+    secondhandLoading.value = true
+    secondhandError.value = ''
+    secondhandRows.value = []
+    try {
+      const page = await listUserTimeline(userId, 'secondhand', { limit: 20 })
+      secondhandRows.value = page.items ?? []
+    } catch (cause) {
+      secondhandError.value = describeActionFailure(cause)
+    } finally {
+      secondhandLoading.value = false
+    }
+  }
+}
+
+function onTimelineTabChange(name: string | number): void {
+  const tab = String(name)
+  activeTimelineTab.value = tab
+  if (detailUserId.value !== '') void loadTimelineTab(tab, detailUserId.value)
+}
+
 /** 打开档案：列表里有没有这一行都要开（帖子检索不依赖本地行），找不到时抽屉里如实提示。 */
 function openDetail(userId: string): void {
   detailUserId.value = userId
   detailVisible.value = true
   postBodyVisible.value = false
   postBody.value = null
+  userDetail.value = null
+  // 每次开档案都回到「论坛行为」tab 并清空其它 tab 的加载状态，
+  // 避免上一个用户的跑腿/二手结果残留到下一个档案里。
+  activeTimelineTab.value = 'forum'
+  errandRows.value = []; errandError.value = ''
+  secondhandRows.value = []; secondhandError.value = ''
   if (!isUuidV7(userId)) {
     // 契约注明非法 UUIDv7 直接 400：形状不对就不发请求，把话说明白
     postsError.value = t('admin.v2.users.badUserIdSkipped')
@@ -595,6 +967,7 @@ function openDetail(userId: string): void {
     return
   }
   void loadAuthorPosts(userId)
+  void loadUserDetail(userId)
 }
 
 /** 内容审核台/举报台深链入口：route.query.userId 在手即开档案。 */
@@ -638,8 +1011,9 @@ const roleAssignTarget = ref<{ userId: string; nickname?: string; role?: string 
 const roleAssignPick = ref('')
 const roleAssignCurrentName = ref('')
 const assignableRoles = ref<AdminRoleViewRow[]>([])
-/** 指派入口显隐：未加载/拉取失败时 fail-open（同 permissions store 口径），服务端兜底。 */
-const canAssignRoles = ref(true)
+/** 指派入口显隐：默认 false（最小权限），仅在 /auth/me 与权限加载成功且持有 roles.assign 时才放开；
+ *  拉取失败保持 false——服务端拦截器兜底，未授权管理员连按钮都看不到，而不是看到一个必然 403 的按钮。 */
+const canAssignRoles = ref(false)
 
 async function openRoleAssign(row: { userId: string; nickname?: string; role?: string }): Promise<void> {
   roleAssignTarget.value = row
@@ -692,6 +1066,9 @@ defineExpose({
   VERIFICATION_OPTIONS,
   keyword,
   verificationFilter,
+  accountStatusFilter,
+  registeredRange,
+  ACCOUNT_STATUS_OPTIONS,
   dialogVisible,
   activeRow,
   activeAction,
@@ -710,6 +1087,8 @@ defineExpose({
   detailVisible,
   detailUserId,
   detailUser,
+  userDetail,
+  loadUserDetail,
   openDetail,
   deepLinkUserId,
   authorPosts,
@@ -720,6 +1099,24 @@ defineExpose({
   postBodyVisible,
   postBody,
   goReviewQueue,
+  asExt,
+  avatarInitial,
+  registeredYears,
+  sanctionVisible,
+  sanctionTarget,
+  sanctionKind,
+  sanctionDurationMinutes,
+  sanctionReason,
+  openSanction,
+  confirmSanction,
+  activeTimelineTab,
+  onTimelineTabChange,
+  errandRows,
+  errandLoading,
+  errandError,
+  secondhandRows,
+  secondhandLoading,
+  secondhandError,
 })
 
 onMounted(() => {
@@ -750,6 +1147,7 @@ onMounted(() => {
 .v2-users__bar {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 12px;
 }
 .v2-users__title {
@@ -760,6 +1158,34 @@ onMounted(() => {
 }
 .v2-users__select {
   width: 160px;
+}
+.v2-users__range {
+  width: 280px;
+}
+.v2-users__profile {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+.v2-users__profile-meta {
+  flex: 1;
+  min-width: 0;
+}
+.v2-users__profile-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+  font-weight: 600;
+}
+.v2-users__profile-sub {
+  margin-top: 4px;
+  color: #646a73;
+  font-size: 12px;
+}
+.v2-users__profile-desc {
+  margin-bottom: 12px;
 }
 .v2-users__note {
   margin: 0 0 8px;

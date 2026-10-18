@@ -72,6 +72,7 @@ public final class ContentConfiguration {
         ContentApplicationService contents = new ContentApplicationService(ports.contents(), ports.authors(),
                 ports.media(), ports.idempotency(), ports.events(), ports.notifications(),
                 ports.policies(), access, keys, ports.cache(), outlets, settings, ports.time(), unitOfWork);
+        contents.setMetrics(metrics);
         return new ContentServices(contents, outlets, access, keys);
     }
 

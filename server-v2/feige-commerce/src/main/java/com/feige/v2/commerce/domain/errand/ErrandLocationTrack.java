@@ -93,6 +93,16 @@ public record ErrandLocationTrack(
                 retentionExpiresAt, nextVersion);
     }
 
+    /**
+     * 中转交接：轨迹随订单改挂到承接骑手名下。同意事实、首末点与保留期都保留——轨迹是订单的履约事实，
+     * 不是骑手的个人数据；不改挂，新骑手上报会被"轨迹不属于当前骑手"拒掉（403）。
+     */
+    public ErrandLocationTrack withRider(PublicId nextRiderId, long nextVersion) {
+        return new ErrandLocationTrack(orderId, tenantId, Objects.requireNonNull(nextRiderId, "nextRiderId"),
+                consentVersion, consentTextVersion, consentedAt, firstPoint, lastPoint, status, anomalyReason,
+                lastReportAt, retentionExpiresAt, nextVersion);
+    }
+
     /** 保留到期匿名化：坐标清空，状态事实保留（审计仍能回答"异常是否处理过"）。 */
     public ErrandLocationTrack anonymized(long nextVersion) {
         return new ErrandLocationTrack(orderId, tenantId, riderId, consentVersion, consentTextVersion,

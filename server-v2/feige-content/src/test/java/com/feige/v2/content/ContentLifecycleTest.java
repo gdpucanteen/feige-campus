@@ -386,6 +386,49 @@ class ContentLifecycleTest {
     }
 
     @Test
+    @DisplayName("跨租户治理被挡下：他租户管理员/学生不能删除、版务、审核本校内容")
+    void crossTenantGovernanceDenied() {
+        ContentFixtures.World world = new ContentFixtures.World();
+        world.useMode(SchoolAccessPolicyMode.OFF);
+        PublicId contentId = world.publishPublished(AUTHOR, VerificationStatus.VERIFIED,
+                ContentFixtures.SCHOOL_A, false, ContentVisibilitySnapshot.Visibility.PUBLIC,
+                ContentFixtures.SECRET_BODY);
+        // 他租户管理员：有治理资格但租户不符，须回 TENANT_MISMATCH 便于客户端区分
+        ContentFixtures.CommandFixture otherAdmin = new ContentFixtures.CommandFixture(
+                PublicId.parse("01991306-7c39-7000-8000-0000000000cb"), ActorRole.SCHOOL_ADMIN,
+                ContentFixtures.SCHOOL_B, VerificationStatus.VERIFIED, ContentFixtures.SCHOOL_B, "otheradminkey1");
+        // 他租户普通学生：连治理资格都没有
+        ContentFixtures.CommandFixture otherStudent = new ContentFixtures.CommandFixture(
+                PublicId.parse("01991306-7c39-7000-8000-0000000000cc"), ActorRole.STUDENT,
+                ContentFixtures.SCHOOL_B, VerificationStatus.VERIFIED, ContentFixtures.SCHOOL_B, "otherstudkey1");
+
+        assertThatThrownBy(() -> world.service.delete(otherAdmin.context(), contentId))
+                .as("他租户管理员删除 → 拒绝").isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode()).isEqualTo(ErrorCode.TENANT_MISMATCH);
+        assertThatThrownBy(() -> world.service.moderate(otherAdmin.context(), contentId,
+                Moderation.HIDE, "跨租户越权"))
+                .as("他租户管理员版务 → 拒绝").isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode()).isEqualTo(ErrorCode.TENANT_MISMATCH);
+        assertThatThrownBy(() -> world.service.review(otherAdmin.context(), contentId,
+                new ContentCommands.Review(PublicId.parse(ContentFixtures.ADMIN_ID), "越权通过", true,
+                        com.feige.v2.content.domain.ReviewRecord.EvidenceType.ADMIN_CONFIRMED)))
+                .as("他租户管理员审核 → 拒绝").isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode()).isEqualTo(ErrorCode.TENANT_MISMATCH);
+
+        assertThatThrownBy(() -> world.service.delete(otherStudent.context(), contentId))
+                .as("他租户学生删除 → 拒绝").isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode()).isEqualTo(ErrorCode.ACCESS_DENIED);
+        assertThatThrownBy(() -> world.service.moderate(otherStudent.context(), contentId,
+                Moderation.HIDE, "跨租户越权"))
+                .as("他租户学生版务 → 拒绝").isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode()).isEqualTo(ErrorCode.ACCESS_DENIED);
+
+        // 内容必须原封不动：状态仍为已发布，未被隐藏
+        Content unchanged = world.contents.findById(contentId).orElseThrow();
+        assertThat(unchanged.status()).isEqualTo(ContentStatus.PUBLISHED);
+    }
+
+    @Test
     @DisplayName("停用账号不能发布内容")
     void disabledAuthorCannotPublish() {
         ContentFixtures.World world = new ContentFixtures.World();

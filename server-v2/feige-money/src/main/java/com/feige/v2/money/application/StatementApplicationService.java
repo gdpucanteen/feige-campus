@@ -2,7 +2,7 @@ package com.feige.v2.money.application;
 
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -15,6 +15,7 @@ import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.money.config.MoneyPolicy;
 import com.feige.v2.money.domain.payment.PaymentChannel;
+import com.feige.v2.money.domain.payment.PaymentOrder;
 import com.feige.v2.money.port.AuditTrailPort;
 import com.feige.v2.money.port.ChannelStatementStore;
 import com.feige.v2.money.port.DurableJobPort;
@@ -45,6 +46,19 @@ public class StatementApplicationService {
 
     /** 单次导入允许的最大账单页数；超过即视为渠道协议漂移，绝不无界循环。 */
     private static final int MAX_STATEMENT_PAGES = 100;
+
+    /**
+     * 渠道账单口径的时区：微信/天阙账单的 {@code bill_date} 都是<b>北京时间</b>的自然日。
+     *
+     * <p>本地 {@code paid_at} 以 UTC 存储，如果按 UTC 切日，账单日 D 的窗口会变成
+     * [D 08:00, D+1 08:00)（CST）：D 日 00:00–08:00 的订单漏本地兜底，D+1 日 00:00–08:00
+     * 的订单被误算进 D 日对账（账单里没有它 → 伪 CHANNEL_BILL_MISSING 补偿工单）。
+     * 因此账单日的起止必须用渠道口径时区显式换算。
+     */
+    private static final ZoneId CHANNEL_BILLING_ZONE = ZoneId.of("Asia/Shanghai");
+
+    /** 本地收款订单分页的安全上限：单租户单日超过 100 页（约 10 万单）视为数据异常，绝不静默截断。 */
+    private static final int MAX_LOCAL_ORDER_PAGES = 100;
 
     private final PaymentGatewayPort gateway;
     private final ChannelStatementStore store;
@@ -124,7 +138,12 @@ public class StatementApplicationService {
         return all;
     }
 
-    /** 对账对象 = 账单行点名的订单 ∪ 本地当天收款订单（渠道账单缺一单时差异才找得回来）。 */
+    /**
+     * 对账对象 = 账单行点名的订单 ∪ 本地当天收款订单（渠道账单缺一单时差异才找得回来）。
+     *
+     * <p>本地侧必须按 {@code (paid_at, id)} keyset 分页拉全：单租户单日收款单数没有业务上限，
+     * 截断会让超出 limit 的订单永远不排对账——而"渠道漏单"这类差异只有本地兜底能发现。
+     */
     private int scheduleReconciles(long tenantId, LocalDate statementDate,
                                    List<ReconciliationPort.ChannelStatementLine> lines, Instant now,
                                    String traceId) {
@@ -134,9 +153,11 @@ public class StatementApplicationService {
                 subjects.add(line.paymentOrderId());
             }
         }
-        Instant dayStart = statementDate.atStartOfDay(ZoneOffset.UTC).toInstant();
-        Instant dayEnd = statementDate.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant();
-        subjects.addAll(orders.findPaidBetween(tenantId, dayStart, dayEnd, policy.statementPageSize()));
+        // 账单日是渠道口径（北京时间）的自然日：起止必须显式按该时区换算成 Instant，
+        // 不能按 UTC 切日，否则跨日窗口错位 8 小时（见 CHANNEL_BILLING_ZONE 的说明）。
+        Instant dayStart = statementDate.atStartOfDay(CHANNEL_BILLING_ZONE).toInstant();
+        Instant dayEnd = statementDate.plusDays(1).atStartOfDay(CHANNEL_BILLING_ZONE).toInstant();
+        addLocalPaidOrderSubjects(tenantId, dayStart, dayEnd, subjects);
         int queued = 0;
         for (PublicId orderId : subjects) {
             // RECONCILE 的主体是订单（subjectId），账单日是参数（params）：两者都必须在任务上，
@@ -151,6 +172,37 @@ public class StatementApplicationService {
             }
         }
         return queued;
+    }
+
+    /**
+     * keyset 分页拉全"本地当天收款订单"，把订单号并入 {@code subjects}（账单行已点名的跳过）。
+     *
+     * <p>游标 = 上一页最后一条的 {@code (paidAt, orderId)}。用 offset 分页在"导入期间仍有收款
+     * 落库"时会漏行，所以刻意不用 offset。
+     */
+    private void addLocalPaidOrderSubjects(long tenantId, Instant dayStart, Instant dayEnd,
+                                           Set<PublicId> subjects) {
+        int pageSize = policy.statementPageSize();
+        Instant afterPaidAt = null;
+        PublicId afterOrderId = null;
+        for (int page = 0; ; page++) {
+            if (page >= MAX_LOCAL_ORDER_PAGES) {
+                // 到上限即中止而不是悄悄停止：宁可让本轮导入失败（差值可见），也不制造"部分订单没对账"的静默缺口。
+                throw ErrorCode.INTERNAL_ERROR.of("本地收款订单分页超过上限 " + MAX_LOCAL_ORDER_PAGES
+                        + " 页，拒绝按截断结果排对账：tenant=" + tenantId + " day=" + dayStart);
+            }
+            List<PaymentOrder> ordersInPage = orders.findPaidBetween(tenantId, dayStart, dayEnd,
+                    afterPaidAt, afterOrderId, pageSize);
+            for (PaymentOrder order : ordersInPage) {
+                subjects.add(order.orderId());
+            }
+            if (ordersInPage.size() < pageSize) {
+                return;
+            }
+            PaymentOrder last = ordersInPage.get(ordersInPage.size() - 1);
+            afterPaidAt = last.paidAt();
+            afterOrderId = last.orderId();
+        }
     }
 
     /** {@code IMPORT_CHANNEL_STATEMENT} / {@code RECONCILE_PAYMENT_ORDER} 任务的参数编解码。 */

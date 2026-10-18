@@ -52,6 +52,10 @@ public final class JooqAuthorQueryAdapter implements AuthorQueryPort {
             field(name("account", "home_school_id"), Long.class);
     private static final Field<String> ACCOUNT_STATUS =
             field(name("account", "status"), String.class);
+    private static final Field<java.time.LocalDateTime> MUTED_UNTIL =
+            field(name("account", "muted_until"), java.time.LocalDateTime.class);
+    private static final Field<String> MUTE_REASON =
+            field(name("account", "mute_reason"), String.class);
 
     private static final Field<String> VERIFICATION_STATUS =
             field(name("student_verification", "status"), String.class);
@@ -80,7 +84,7 @@ public final class JooqAuthorQueryAdapter implements AuthorQueryPort {
     @Override
     public Optional<AuthorSnapshot> findAuthor(PublicId authorId) {
         Objects.requireNonNull(authorId, "authorId");
-        Record row = dsl.select(ACCOUNT_ID, DISPLAY_NAME, HOME_SCHOOL_ID, ACCOUNT_STATUS)
+        Record row = dsl.select(ACCOUNT_ID, DISPLAY_NAME, HOME_SCHOOL_ID, ACCOUNT_STATUS, MUTED_UNTIL, MUTE_REASON)
                 .from(ACCOUNT)
                 .where(ACCOUNT_ID.eq(UuidBytes.toBytes(authorId.uuid())))
                 .limit(1)
@@ -93,7 +97,13 @@ public final class JooqAuthorQueryAdapter implements AuthorQueryPort {
                 row.get(DISPLAY_NAME),
                 homeSchoolId,
                 latestVerification(authorId, homeSchoolId),
-                !"ACTIVE".equals(row.get(ACCOUNT_STATUS))));
+                !"ACTIVE".equals(row.get(ACCOUNT_STATUS)),
+                toInstant(row.get(MUTED_UNTIL)),
+                row.get(MUTE_REASON)));
+    }
+
+    private static java.time.Instant toInstant(java.time.LocalDateTime value) {
+        return value == null ? null : value.toInstant(java.time.ZoneOffset.UTC);
     }
 
     /** 只认账号归属学校的认证事实：跨校认证记录不能让作者在别的学校"看起来已认证"。 */

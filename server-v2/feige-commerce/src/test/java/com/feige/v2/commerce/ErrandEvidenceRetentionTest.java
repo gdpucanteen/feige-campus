@@ -406,13 +406,19 @@ class ErrandEvidenceRetentionTest {
             }
 
             @Override
-            public int countAccepted(long tenantId, PublicId orderId, ErrandEvidenceStage stage) {
+            public int countAccepted(long tenantId, PublicId orderId, ErrandEvidenceStage stage,
+                                     PublicId riderId) {
                 throw new UnsupportedOperationException("不在保留期收口路径上");
             }
 
             @Override
             public CursorPage<ErrandEvidence> scanByReviewStatus(long tenantId, ErrandEvidenceStage stage,
                                                                  String reviewStatus, String cursor, int limit) {
+                throw new UnsupportedOperationException("不在保留期收口路径上");
+            }
+
+            @Override
+            public List<ErrandEvidence> scanPending(int limit) {
                 throw new UnsupportedOperationException("不在保留期收口路径上");
             }
         };

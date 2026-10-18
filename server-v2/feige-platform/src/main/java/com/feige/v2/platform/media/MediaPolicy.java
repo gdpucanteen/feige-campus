@@ -18,6 +18,10 @@ import java.util.Set;
  * @param retentionPeriod     回收期：逻辑删除后 bytes 仍保留的时长，期内不得物理删除也不得复用同 key
  * @param requireScanClean    是否要求病毒扫描给出 CLEAN 才解除隔离
  * @param moderationTargetTypes 需要送审的媒体类型
+ * @param maxImagePixels      图片总像素上限（宽 × 高）：体积上限管不住像素炸弹
+ *                           （一张声明 65535×65535 的 PNG 只有几十字节），按一流对象存储网关
+ *                           惯例在受理时解析头部宽高拦截
+ * @param maxImageDimension   图片单边像素上限：防 1×N 这种绕开总像素上限的极端形状
  */
 public record MediaPolicy(
         Set<MediaType> allowedTypes,
@@ -27,13 +31,18 @@ public record MediaPolicy(
         Duration signedUrlTtl,
         Duration retentionPeriod,
         boolean requireScanClean,
-        Set<MediaType> moderationTargetTypes) {
+        Set<MediaType> moderationTargetTypes,
+        long maxImagePixels,
+        int maxImageDimension) {
 
     public MediaPolicy {
         allowedTypes = Set.copyOf(Objects.requireNonNull(allowedTypes, "allowedTypes"));
         moderationTargetTypes = Set.copyOf(Objects.requireNonNull(moderationTargetTypes, "moderationTargetTypes"));
         if (maxObjectBytes <= 0 || tenantQuotaBytes <= 0 || ownerQuotaBytes <= 0) {
             throw new IllegalArgumentException("媒体上限与配额必须为正数");
+        }
+        if (maxImagePixels <= 0 || maxImageDimension <= 0) {
+            throw new IllegalArgumentException("图片像素上限必须为正数");
         }
         Objects.requireNonNull(signedUrlTtl, "signedUrlTtl");
         Objects.requireNonNull(retentionPeriod, "retentionPeriod");
@@ -71,6 +80,10 @@ public record MediaPolicy(
                 Duration.ofDays(7),
                 true,
                 Set.of(MediaType.IMAGE_JPEG, MediaType.IMAGE_PNG, MediaType.IMAGE_GIF,
-                        MediaType.IMAGE_WEBP, MediaType.IMAGE_BMP, MediaType.VIDEO_MP4, MediaType.DOCUMENT_PDF));
+                        MediaType.IMAGE_WEBP, MediaType.IMAGE_BMP, MediaType.VIDEO_MP4, MediaType.DOCUMENT_PDF),
+                // 1 亿像素（≈10000×10000）：手机照片上限约 1 亿内，帖子图/封面图远低于此；
+                // 单边 20000：挡住 1×4 亿这类绕开总像素上限的极端形状。
+                100_000_000L,
+                20_000);
     }
 }

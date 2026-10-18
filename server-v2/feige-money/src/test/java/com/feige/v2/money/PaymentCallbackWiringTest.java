@@ -240,10 +240,15 @@ class PaymentCallbackWiringTest {
         int received;
         int signatureFailures;
         int tenantMismatches;
+        int callbackSuccess;
+        int callbackFailure;
 
         @Override public void paymentCallbackReceived(String channel) { received++; }
         @Override public void paymentCallbackSignatureFailure(String channel) { signatureFailures++; }
         @Override public void tenantMismatch() { tenantMismatches++; }
+        @Override public void paymentCallbackResult(String channel, String result) {
+            if ("success".equals(result)) callbackSuccess++; else callbackFailure++;
+        }
         @Override public void contentRead(String surface) { }
         @Override public void contentVisibilityDenied() { }
         @Override public void cursorDecodeFailure() { }
@@ -254,6 +259,17 @@ class PaymentCallbackWiringTest {
         @Override public void secondhandQuotaGuardDelist(long count) { }
         @Override public void secondhandQuotaGuardFailure() { }
         @Override public void secondhandProfileAccessed() { }
+        @Override public void contentPublish(String result) { }
+        @Override public void errandOrderCreate(String result) { }
+        @Override public void authLogin(String method, String result) { }
+        @Override public void riderApproval(String result) { }
+        @Override public void contentReview(String result) { }
+        @Override public void commentCreate(String result) { }
+        @Override public void reaction(String kind, String result) { }
+        @Override public void refundRequest(String result) { }
+        @Override public void notificationSend(String type, String result) { }
+        @Override public void followAction(String action, String result) { }
+        @Override public void search(String scope) { }
     }
 
     /**

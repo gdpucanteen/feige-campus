@@ -1,5 +1,6 @@
 package com.feige.v2.web.security;
 
+import com.feige.v2.contracts.tenant.ActorRole;
 import com.feige.v2.identity.application.AdminPermissionCatalog;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -123,6 +124,63 @@ class AdminPermissionRegistryTest {
         assertThat(AdminPermissionCatalog.isKnownKey("media.review"))
                 .as("media.review 必须在权限目录内，否则这条规则引用了一个不存在的键")
                 .isTrue();
+    }
+
+    /**
+     * 安全中心（V86/V88/V91）：三组端点必须由平台级权限键把闸。
+     *
+     * <p>这三条规则是"粗闸放行 MODERATOR/FINANCE_OPERATOR"之外的第二道闸；没有它们，
+     * 一个内容版主就能读全校登录日志、改全局登录锁定/密码策略、增删全局 admin IP 白名单。
+     * 断言同时钉住内置角色的授权面：全局安全配置只有平台管理员持有，登录审计对校级管理员
+     * 保留本校视图读权。
+     */
+    @Test
+    @DisplayName("安全中心三组端点由平台级权限键把闸，校级/版主/财务不得持写权")
+    void securityConsoleHasPlatformScopedKeys() {
+        assertThat(AdminPermissionInterceptor.requiredKey("GET", "/api/v2/admin/security/login-logs"))
+                .isEqualTo("security.login-logs");
+        assertThat(AdminPermissionInterceptor.requiredKey("GET", "/api/v2/admin/security/policy"))
+                .isEqualTo("security.policy");
+        assertThat(AdminPermissionInterceptor.requiredKey("PUT", "/api/v2/admin/security/policy"))
+                .isEqualTo("security.policy");
+        assertThat(AdminPermissionInterceptor.requiredKey("GET", "/api/v2/admin/security/ip-whitelist"))
+                .isEqualTo("security.ip-whitelist");
+        assertThat(AdminPermissionInterceptor.requiredKey("POST", "/api/v2/admin/security/ip-whitelist"))
+                .isEqualTo("security.ip-whitelist");
+        assertThat(AdminPermissionInterceptor.requiredKey("DELETE", "/api/v2/admin/security/ip-whitelist/17"))
+                .isEqualTo("security.ip-whitelist");
+
+        assertThat(AdminPermissionCatalog.builtInKeys(ActorRole.PLATFORM_ADMIN))
+                .contains("security.login-logs", "security.policy", "security.ip-whitelist");
+        assertThat(AdminPermissionCatalog.builtInKeys(ActorRole.SCHOOL_ADMIN))
+                .as("校级管理员可看本校登录审计，但不能改全局策略/白名单")
+                .contains("security.login-logs")
+                .doesNotContain("security.policy", "security.ip-whitelist");
+        for (ActorRole lowPrivilege : java.util.List.of(ActorRole.MODERATOR, ActorRole.FINANCE_OPERATOR)) {
+            assertThat(AdminPermissionCatalog.builtInKeys(lowPrivilege))
+                    .as("%s 与登录安全无关，不得持有安全中心任何键", lowPrivilege)
+                    .doesNotContain("security.login-logs", "security.policy", "security.ip-whitelist");
+        }
+    }
+
+    @Test
+    @DisplayName("新接线管理面（广告位/内容批量处置）也必须落细闸，不回粗闸")
+    void newlyWiredAdminSurfacesHavePermissionKeys() {
+        assertThat(AdminPermissionInterceptor.requiredKey("GET", "/api/v2/admin/ad-slots"))
+                .isEqualTo("miniapp.ad-slots");
+        assertThat(AdminPermissionInterceptor.requiredKey("POST", "/api/v2/admin/ad-slots"))
+                .isEqualTo("miniapp.ad-slots");
+        assertThat(AdminPermissionInterceptor.requiredKey("POST", "/api/v2/admin/ad-slots/17/activate"))
+                .isEqualTo("miniapp.ad-slots");
+        assertThat(AdminPermissionInterceptor.requiredKey("POST", "/api/v2/admin/content/batch-action"))
+                .isEqualTo("forum.contents");
+        assertThat(AdminPermissionCatalog.builtInKeys(ActorRole.MODERATOR))
+                .as("批量内容处置属于版主职责")
+                .contains("forum.contents")
+                .doesNotContain("miniapp.ad-slots");
+        assertThat(AdminPermissionCatalog.builtInKeys(ActorRole.FINANCE_OPERATOR))
+                .as("财务与广告投放无关")
+                .doesNotContain("miniapp.ad-slots");
     }
 
 }

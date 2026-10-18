@@ -128,12 +128,23 @@ public final class ContentApplicationService {
         this.sensitiveWords = port;
     }
 
+
+
     // 可选（V82 人工审核推送）：null = 推送能力未装配，落队列照旧、只是管理端收不到即时提醒。
     private volatile com.feige.v2.content.port.ReviewQueueAlertPort reviewAlerts;
 
     /** 人工审核队列推送端口：装配期由 bootstrap 注入（SSE 扇出实现）。 */
     public void setReviewQueueAlertPort(com.feige.v2.content.port.ReviewQueueAlertPort port) {
         this.reviewAlerts = port;
+    }
+
+    // 可选（关键操作结果埋点）：默认 noop，纯内容单测环境零感知；生产装配期由 bootstrap 注入。
+    private volatile com.feige.v2.kernel.observability.V2Metrics metrics =
+            com.feige.v2.kernel.observability.V2Metrics.noop();
+
+    /** 业务指标端口：装配期由 bootstrap 在 compose 后注入。 */
+    public void setMetrics(com.feige.v2.kernel.observability.V2Metrics metrics) {
+        this.metrics = metrics == null ? com.feige.v2.kernel.observability.V2Metrics.noop() : metrics;
     }
 
     /**
@@ -262,7 +273,7 @@ public final class ContentApplicationService {
 
     /** 管理动作词表：折叠只影响分发权重，下架会改变可读性，两者不能混成一个开关。 */
     public enum Moderation {
-        PIN, UNPIN, COLLAPSE, EXPAND, HIDE, UNHIDE, ARCHIVE
+        PIN, UNPIN, COLLAPSE, EXPAND, HIDE, UNHIDE, ARCHIVE, FEATURED, UNFEATURED
     }
 
     // ------------------------------------------------------------------ 发布
@@ -381,9 +392,11 @@ public final class ContentApplicationService {
                     content.machineDecision() == MachineDecision.PASS ? "首次提交（机审通过自动发布）" : "首次提交",
                     false);
             alertIfHumanReview(content);
+            metrics.contentPublish("success");
             return resultOf(content, policy.policyVersion(), false);
         } catch (RuntimeException ex) {
             idempotency.abandon(scope);
+            metrics.contentPublish("failure");
             throw ex;
         }
     }
@@ -608,6 +621,10 @@ public final class ContentApplicationService {
             // 打回审核才补记机审；草稿态编辑不进机审（applyMachineOutcome 内有 UNDER_REVIEW 守卫）。
             applyMachineOutcome(content, scan);
             contents.update(content, expectedLock);
+            // 打回人工队列同样推管理端提醒（V82：编辑已发布内容会重新进审）。
+            if (content.status() == ContentStatus.UNDER_REVIEW && before == ContentStatus.PUBLISHED) {
+                alertIfHumanReview(content);
+            }
             idempotency.complete(scope, content.id().value());
             syncAfterWrite(ctx, content, before, "作者编辑", true);
             return resultOf(content, currentPolicy(content.tenantId()).policyVersion(), false);
@@ -637,6 +654,9 @@ public final class ContentApplicationService {
                 requireAllowed(access.canInteract(viewer, content, ContentInteractionAction.MODERATE),
                         "只有作者或版主可删除");
             }
+            // 权限通过后再卡租户：他校学生在上方 MODERATE 检查处即 ACCESS_DENIED；他校管理员过了权限闸，
+            // 这里按 viewScope 判 TENANT_MISMATCH；平台管理员带 PLATFORM_SCOPE 可跨校处置。
+            requireGovernanceTenant(ctx, content.tenantId());
             ContentStatus before = content.status();
             long expectedLock = content.lockVersion();
             content.softDelete(time, ctx.actorId());
@@ -708,6 +728,9 @@ public final class ContentApplicationService {
         ViewerAccess viewer = ctx.viewerAccess(currentPolicy(content.tenantId()).policyVersion());
         requireAllowed(access.canInteract(viewer, content, ContentInteractionAction.MODERATE),
                 "该操作需要版主/管理员权限");
+        // 权限通过后再卡租户：他校学生在上方 MODERATE 检查处即 ACCESS_DENIED；他校管理员过了权限闸，
+        // 这里按 viewScope 判 TENANT_MISMATCH；平台管理员带 PLATFORM_SCOPE 可跨校治理。
+        requireGovernanceTenant(ctx, content.tenantId());
         ContentStatus before = content.status();
         long expectedLock = content.lockVersion();
         switch (moderation) {
@@ -718,6 +741,8 @@ public final class ContentApplicationService {
             case HIDE -> content.hide(time);
             case UNHIDE -> content.unhide(time);
             case ARCHIVE -> content.archive(time);
+            case FEATURED -> content.feature(time);
+            case UNFEATURED -> content.unfeature(time);
         }
         contents.update(content, expectedLock);
         boolean statusChanged = before != content.status();
@@ -734,6 +759,9 @@ public final class ContentApplicationService {
         Content content = load(contentId);
         ViewerAccess viewer = ctx.viewerAccess(currentPolicy(content.tenantId()).policyVersion());
         requireAllowed(access.canInteract(viewer, content, ContentInteractionAction.MODERATE), "该操作需要审核权限");
+        // 权限通过后再卡租户：他校学生在上方 MODERATE 检查处即 ACCESS_DENIED；他校管理员过了权限闸，
+        // 这里按 viewScope 判 TENANT_MISMATCH；平台管理员带 PLATFORM_SCOPE 可跨校审核。
+        requireGovernanceTenant(ctx, content.tenantId());
         SchoolAccessPolicy policy = currentPolicy(content.tenantId());
         ReviewRecord record = review.approved()
                 ? ReviewRecord.approved(review.reviewerId(), time.now(), review.reason(), review.evidenceType(),
@@ -749,6 +777,8 @@ public final class ContentApplicationService {
         }
         contents.update(content, expectedLock);
         syncAfterWrite(ctx, content, before, review.reason(), true);
+        // 审核结论计数：权限/CAS 冲突等"未下结论"路径在上面已抛错，不会走到这里。
+        metrics.contentReview(review.approved() ? "approved" : "rejected");
         return resultOf(content, policy.policyVersion(), false);
     }
 
@@ -808,6 +838,16 @@ public final class ContentApplicationService {
                                                    String cursor, int limit) {
         return outlets.list(viewer, ContentListQuery.authorHome(tenantId,
                 Objects.requireNonNull(authorId, "authorId"), cursor, settings.get().clampPageSize(limit)));
+    }
+
+    /**
+     * 管理端用户时间线的帖子面（契约 {@code adminUserTimeline}）：按作者原生读、不做读者可见性
+     * 过滤——审核视角要看到全部状态；架构门禁要求 web 层不直接触仓储，读路径由此出面。
+     * limit 由调用方（控制器）先行收口，这里不叠加读者侧页长钳制。
+     */
+    public CursorPage<Content> adminAuthorTimeline(long tenantId, PublicId authorId, String cursor, int limit) {
+        return contents.list(ContentListQuery.authorHome(tenantId,
+                Objects.requireNonNull(authorId, "authorId"), cursor, limit));
     }
 
     public CursorPage<ContentListItem> profileFeed(ViewerAccess viewer, long tenantId, PublicId authorId,
@@ -942,6 +982,9 @@ public final class ContentApplicationService {
         if (!author.active()) {
             throw new V2Exception(ErrorCode.ACCOUNT_DISABLED, "账号已停用，不能发布内容");
         }
+        if (author.mutedNow(time.now())) {
+            throw new V2Exception(ErrorCode.ACCOUNT_MUTED, author.mutedMessage(time.now()));
+        }
         // 写入只允许落在自己学校（平台管理员除外）：内容学校一旦写错，策略就会用错闸门。
         if (!ctx.administrative() && author.homeSchoolId() != null && author.homeSchoolId() != ctx.tenantId()) {
             throw new V2Exception(ErrorCode.TENANT_MISMATCH, "账号归属学校与当前安全租户不一致");
@@ -960,6 +1003,20 @@ public final class ContentApplicationService {
     private void requireAllowed(AccessDecision decision, String detail) {
         if (decision == null || !decision.allowed()) {
             throw new V2Exception(decision == null ? ErrorCode.ACCESS_DENIED : decision.errorCodeOrDefault(), detail);
+        }
+    }
+
+    /**
+     * 治理写（删除/置顶/折叠/隐藏/审核）的租户闸：权限已通过后调用。
+     *
+     * <p>与作者型写路径的 {@code requireSameTenant} 区别：治理动作允许带 {@code PLATFORM_SCOPE}
+     * 的平台管理员跨校处置，但他校普通管理员（无 viewScope）仍须 TENANT_MISMATCH。他校学生
+     * 在此之前已被 MODERATE 权限检查挡成 ACCESS_DENIED。
+     */
+    private void requireGovernanceTenant(CommandContext ctx, long tenantId) {
+        if (tenantId != ctx.tenantId() && !ctx.tenant().viewScopeAllowed(tenantId)) {
+            throw new V2Exception(ErrorCode.TENANT_MISMATCH,
+                    "目标记录租户 " + tenantId + " 与当前租户 " + ctx.tenantId() + " 不一致");
         }
     }
 

@@ -576,7 +576,7 @@ class V2AdminOperationControllerTest {
         MediaObject mediaObject = new MediaObject(PublicId.random(), V2AdminEndpointHarness.TENANT_A,
                 V2AdminEndpointHarness.ADMIN, "tenant-a/content/m1.png", "image/png", 2048L,
                 "a".repeat(64), "image/png", MediaObject.APPROVED, false, null,
-                V2AdminEndpointHarness.T0, null, 1L);
+                V2AdminEndpointHarness.T0, null, false, 1L);
         when(mediaLibrary.approvedLibrary(any(), any(), eq(20)))
                 .thenReturn(CursorPage.of(List.of(mediaObject), null));
 
@@ -954,6 +954,11 @@ class V2AdminOperationControllerTest {
         public com.feige.v2.kernel.pagination.CursorPage<com.feige.v2.platform.operation.Activity> listVisible(
                 long tenantId, PublicId cursor, int limit) {
             throw new UnsupportedOperationException("管理端写路径用例不消费用户侧列表");
+        }
+
+        @Override
+        public int closeExpired(java.time.Instant now, int limit) {
+            throw new UnsupportedOperationException("管理端写路径用例不消费过期清扫");
         }
     }
 }

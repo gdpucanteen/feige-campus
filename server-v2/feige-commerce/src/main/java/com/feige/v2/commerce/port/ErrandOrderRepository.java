@@ -145,6 +145,12 @@ public interface ErrandOrderRepository {
      */
     List<ErrandOrder> findRecentByParty(long tenantId, PublicId partyId, int limit);
 
+    /**
+     * 管理端用户行为时间线：该用户作为发布者或骑手参与的全部跑腿订单，按 ID 倒序（最新在前）
+     * 游标翻页（UUIDv7 即创建序）。租户谓词必进 {@code WHERE}，cursor 语义为"小于"（旧于本页末条）。
+     */
+    CursorPage<ErrandOrder> findAdminTimelinePage(long tenantId, PublicId userId, String cursor, int limit);
+
 
     /**
      * 后台列表筛选条件；每个字符串字段取领域词表的 {@code name()}，{@code null} 即不参与谓词。

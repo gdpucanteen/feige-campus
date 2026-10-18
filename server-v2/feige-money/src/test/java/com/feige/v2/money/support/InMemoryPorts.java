@@ -430,16 +430,25 @@ public final class InMemoryPorts {
         }
 
         @Override
-        public synchronized List<PublicId> findPaidBetween(long tenantId, Instant from, Instant to, int limit) {
-            List<PublicId> result = new ArrayList<>();
-            for (PaymentOrder order : orders.values()) {
-                boolean paidInWindow = order.tenantId() == tenantId && order.state() == PaymentState.PAID
-                        && order.paidAt() != null && !order.paidAt().isBefore(from) && order.paidAt().isBefore(to);
-                if (paidInWindow && result.size() < limit) {
-                    result.add(order.orderId());
-                }
+        public synchronized List<PaymentOrder> findPaidBetween(long tenantId, Instant from, Instant to,
+                                                               Instant afterPaidAt, PublicId afterOrderId,
+                                                               int limit) {
+            if ((afterPaidAt == null) != (afterOrderId == null)) {
+                throw new IllegalArgumentException("游标必须成对");
             }
-            return result;
+            List<PaymentOrder> ordered = orders.values().stream()
+                    .filter(order -> order.tenantId() == tenantId && order.state() == PaymentState.PAID
+                            && order.paidAt() != null && !order.paidAt().isBefore(from)
+                            && order.paidAt().isBefore(to))
+                    .sorted(Comparator.comparing(PaymentOrder::paidAt)
+                            .thenComparing((left, right) -> PublicId.compare(left.orderId(), right.orderId())))
+                    .filter(order -> afterPaidAt == null
+                            || order.paidAt().isAfter(afterPaidAt)
+                            || (order.paidAt().equals(afterPaidAt)
+                                    && PublicId.compare(order.orderId(), afterOrderId) > 0))
+                    .limit(limit)
+                    .toList();
+            return List.copyOf(ordered);
         }
 
         @Override
@@ -545,10 +554,11 @@ public final class InMemoryPorts {
 
         @Override
         public synchronized Optional<SettlementRecord> findByUniqueKey(long tenantId, PublicId orderId,
-                                                                      SettlementCommand.SettlementKind kind) {
+                                                                      SettlementCommand.SettlementKind kind,
+                                                                      String uniqueSuffix) {
             return byId.values().stream()
                     .filter(record -> record.tenantId() == tenantId && record.orderId().equals(orderId)
-                            && record.kind() == kind)
+                            && record.kind() == kind && record.uniqueSuffix().equals(uniqueSuffix))
                     .findFirst();
         }
 
@@ -613,11 +623,12 @@ public final class InMemoryPorts {
                 throw ErrorCode.SETTLEMENT_ALREADY_DONE
                         .of("幂等键 " + record.businessEventId() + " 已登记结算（状态 " + existing.state() + "）");
             });
-            findByUniqueKey(record.tenantId(), record.orderId(), record.kind())
+            findByUniqueKey(record.tenantId(), record.orderId(), record.kind(), record.uniqueSuffix())
                     .filter(SettlementRecord::isSettled)
                     .ifPresent(existing -> {
                         throw ErrorCode.SETTLEMENT_ALREADY_DONE
-                                .of("订单 " + record.orderId() + " 的 " + record.kind() + " 已完成结算");
+                                .of("订单 " + record.orderId() + " 的 " + record.kind()
+                                        + "（粒度 " + record.uniqueSuffix() + "）已完成结算");
                     });
             byId.put(record.settlementId(), record);
             return record;

@@ -170,13 +170,15 @@ public final class JooqErrandEvidenceRepository implements ErrandEvidenceReposit
     }
 
     @Override
-    public int countAccepted(long tenantId, PublicId orderId, ErrandEvidenceStage stage) {
+    public int countAccepted(long tenantId, PublicId orderId, ErrandEvidenceStage stage, PublicId riderId) {
         Objects.requireNonNull(orderId, "orderId");
+        Objects.requireNonNull(riderId, "riderId");
         Integer counted = dsl.selectCount()
                 .from(EVIDENCE)
                 .where(TENANT_ID.eq(tenantId)
                         .and(ORDER_ID.eq(UuidBytes.toBytes(orderId.uuid())))
                         .and(STAGE.eq(stage.name()))
+                        .and(UPLOADED_BY.eq(UuidBytes.toBytes(riderId.uuid())))
                         .and(REVIEW_STATUS.eq(ErrandEvidenceStatus.ACCEPTED.name())))
                 .fetchOne(0, Integer.class);
         if (counted == null) {
@@ -212,6 +214,22 @@ public final class JooqErrandEvidenceRepository implements ErrandEvidenceReposit
                         .and(EXPIRES_AT.isNotNull())
                         .and(EXPIRES_AT.le(utc(now))))
                 .orderBy(EXPIRES_AT.asc())
+                .limit(limit)
+                .fetch(this::map);
+    }
+
+    /**
+     * 仍停留 PENDING 的证据（ER-4 审核回写输入侧）。
+     *
+     * <p>与 {@link #scanExpiredParticipants(Instant, int)} 同一条"系统级扫描刻意不带 tenant_id"
+     * 的理由（见该方法的注释）：租户归属由行携带，回写 CAS 仍带 {@code tenant_id}。
+     */
+    @Override
+    public List<ErrandEvidence> scanPending(int limit) {
+        return dsl.select(COLUMNS)
+                .from(EVIDENCE)
+                .where(REVIEW_STATUS.eq(ErrandEvidenceStatus.PENDING.name()))
+                .orderBy(CREATED_AT.asc(), ID.asc())
                 .limit(limit)
                 .fetch(this::map);
     }

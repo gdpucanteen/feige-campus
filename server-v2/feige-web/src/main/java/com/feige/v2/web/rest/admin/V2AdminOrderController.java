@@ -1,6 +1,7 @@
 package com.feige.v2.web.rest.admin;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 
@@ -27,6 +28,8 @@ import com.feige.v2.platform.schedule.ScheduleApplicationService;
 import com.feige.v2.platform.schedule.ScheduleApplicationService.ImportRow;
 import com.feige.v2.platform.schedule.ScheduleApplicationService.ImportSummary;
 import com.feige.v2.platform.schedule.ScheduleApplicationService.TermImportCommand;
+import com.feige.v2.social.application.DirectMessageApplicationService;
+import com.feige.v2.social.port.DirectMessageAdminReadPort;
 import com.feige.v2.web.error.TraceIdFilter;
 import com.feige.v2.web.rest.V2Wire;
 import jakarta.servlet.http.HttpServletRequest;
@@ -36,14 +39,17 @@ import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 管理端订单强操作与课程导入（契约 {@code POST /api/v2/admin/{orders,courses}}）。
+ * 管理端订单强操作、沟通记录只读与课程导入（契约 {@code GET/POST /api/v2/admin/{orders,courses}}）。
  *
  * <p>订单强操作必须经同一状态机的强制迁移入口（契约 {@code ADMIN_ACTION_REQUIRES_APPROVAL} 语义）：
  * 二手走 {@link TradeApplicationService}，跑腿走 {@link ErrandApplicationService}，租户一律取
@@ -65,6 +71,8 @@ public class V2AdminOrderController {
     private final TradeApplicationService trades;
     private final ErrandApplicationService errands;
     private final ScheduleApplicationService schedule;
+    private final DirectMessageApplicationService directMessages;
+    private final DirectMessageAdminReadPort directMessageAdminRead;
     private final AdminAuditService adminAudit;
     /**
      * 身份侧审计端口（P3-32）：只用于写"领域拒绝"那一行 {@code DENIED}，
@@ -74,11 +82,17 @@ public class V2AdminOrderController {
     private final TimeProvider time;
 
     public V2AdminOrderController(TradeApplicationService trades, ErrandApplicationService errands,
-                                  ScheduleApplicationService schedule, AdminAuditService adminAudit,
+                                  ScheduleApplicationService schedule,
+                                  DirectMessageApplicationService directMessages,
+                                  DirectMessageAdminReadPort directMessageAdminRead,
+                                  AdminAuditService adminAudit,
                                   AuditTrailPort auditTrail, TimeProvider time) {
         this.trades = trades;
         this.errands = errands;
         this.schedule = schedule;
+        this.directMessages = java.util.Objects.requireNonNull(directMessages, "directMessages");
+        this.directMessageAdminRead = java.util.Objects.requireNonNull(directMessageAdminRead,
+                "directMessageAdminRead");
         this.adminAudit = adminAudit;
         this.auditTrail = java.util.Objects.requireNonNull(auditTrail, "auditTrail");
         this.time = java.util.Objects.requireNonNull(time, "time");
@@ -219,6 +233,79 @@ public class V2AdminOrderController {
     private static String targetTypeOf(OrderActionRequest body) {
         return body != null && body.bizType() == OrderActionRequest.BizType.ERRAND
                 ? "errand_order" : "secondhand_order";
+    }
+
+    // ------------------------------------------------------------------ 订单沟通记录
+
+    /** 与契约一致的会话读取上界：一页拿全，管理端处置单屏不做翻页。 */
+    private static final int CONVERSATION_PAGE_LIMIT = 200;
+
+    /**
+     * 订单沟通记录（契约 {@code GET /api/v2/admin/orders/{id}/conversation}）：管理员在客诉与仲裁
+     * 处置时只读买卖双方在本单的私信往来。
+     *
+     * <p>租户与双方身份一律不走请求输入：订单经 {@link TradeApplicationService#findForActor}
+     * （管理角色过 administrative 闸 + 同校谓词，跨校单 404），买家/卖家取自订单聚合本身，会话按
+     * 这对参与者在服务端租户谓词内查询。双方从未开过会话不是错误——回 {@code messages} 空数组、
+     * {@code conversationId} 缺席，页面据此呈现"无沟通记录"，而不是拿 404 冒充"聊过但看不到"。
+     *
+     * <p>查看即审计：理由必填（契约 2~512 字），一次查看落一行 {@code SECONDHAND_ORDER_CHAT_VIEW}，
+     * 消息条数进 after_summary，便于把"例行客诉取证"和"高频翻聊天记录"区分开。
+     */
+    @GetMapping("/orders/{id}/conversation")
+    public AdminOrderConversationView orderConversation(@PathVariable String id,
+                                                        @RequestParam(name = "reason") String reason,
+                                                        HttpServletRequest request) {
+        ActiveTenant operator = V2AdminRequests.moneyOperator(request);
+        String auditedReason = requireReason(reason);
+        PublicId orderId = requireId(id);
+        SecondhandOrder order = trades.findForActor(operator, orderId);
+        long tenantId = operator.tenantId();
+        PublicId conversationId = directMessages
+                .findBetweenForAdmin(tenantId, order.buyerId(), order.sellerId())
+                .map(conversation -> conversation.id())
+                .orElse(null);
+        List<MessageView> messages = conversationId == null ? List.of()
+                : directMessageAdminRead.pageOf(tenantId, conversationId, CONVERSATION_PAGE_LIMIT).stream()
+                        .map(message -> new MessageView(message.id(), message.senderId(),
+                                message.body(), message.sentAt(), message.readAt(), message.destroyedAt()))
+                        .toList();
+        adminAudit.record(operator, AdminAuditService.SensitiveAction.SECONDHAND_ORDER_CHAT_VIEW,
+                "secondhand_order", orderId, auditedReason, null, null,
+                "messages=" + messages.size(), V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+        return new AdminOrderConversationView(conversationId, order.buyerId(), order.sellerId(), messages);
+    }
+
+    /**
+     * 契约 {@code AdminOrderConversationView}：{@code conversationId} 缺席 = 双方从未开过会话。
+     */
+    public record AdminOrderConversationView(PublicId conversationId, PublicId buyerUserId,
+                                             PublicId sellerUserId, List<MessageView> messages) {
+
+        public AdminOrderConversationView {
+            messages = List.copyOf(messages);
+        }
+    }
+
+    /** 契约 {@code messages[]} 行：销毁的消息只剩元数据（body 为空，见 DirectMessageAdminReadPort）。 */
+    public record MessageView(PublicId id, PublicId senderId, String body, Instant sentAt,
+                              Instant readAt, Instant destroyedAt) {
+    }
+
+    /** 查看理由：契约 2~512 字，下限与 {@link AdminAuditService#REASON_MINIMUM} 同源。 */
+    private static String requireReason(String reason) {
+        String trimmed = reason == null ? "" : reason.strip();
+        if (trimmed.length() < AdminAuditService.REASON_MINIMUM || trimmed.length() > 512) {
+            throw ErrorCode.VALIDATION_FAILED.of("查看理由必填（2~512 字，随操作审计落库）");
+        }
+        return trimmed;
+    }
+
+    private static PublicId requireId(String raw) {
+        if (!PublicId.isValid(raw)) {
+            throw ErrorCode.VALIDATION_FAILED.of("id 不是合法的 UUIDv7 标识");
+        }
+        return PublicId.parse(raw);
     }
 
     // ------------------------------------------------------------------ 课程导入

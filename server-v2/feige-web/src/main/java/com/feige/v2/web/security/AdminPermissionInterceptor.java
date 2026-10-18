@@ -54,6 +54,9 @@ public final class AdminPermissionInterceptor implements HandlerInterceptor {
             new Rule(null, "/api/v2/admin/campuses**", "access.policy"),
 
             // ---- 论坛社区
+            // 批量处置（V85 接线）本质是内容审核的批量形态：走 forum.contents，不能因为路径是
+            // 单数 content 就漏到粗闸（那样版主之外的内置角色也能批量下架/删内容）。
+            new Rule(null, "/api/v2/admin/content/batch-action", "forum.contents"),
             new Rule(null, "/api/v2/admin/contents**", "forum.contents"),
             new Rule(null, "/api/v2/admin/comments/**", "forum.contents"),
             // ---- 媒体审核（P0-4）
@@ -97,7 +100,23 @@ public final class AdminPermissionInterceptor implements HandlerInterceptor {
             new Rule(null, "/api/v2/admin/pages/**", "miniapp.editor"),
             new Rule(null, "/api/v2/admin/announcements**", "miniapp.announcements"),
             new Rule(null, "/api/v2/admin/activities**", "miniapp.activities"),
+            // 报名事实（V94）与活动同属一个功能面：名单是 activities 的子资源，但签到核销按
+            // signupId 定位（检票口扫的是报名行），路径只能挂在 activity-signups 下。
+            // 给同一个权限键而不是新开一个键——运营现场"能看名单"与"能核销"是同一个岗位
+            new Rule(null, "/api/v2/admin/activity-signups**", "miniapp.activities"),
             new Rule(null, "/api/v2/admin/courses**", "miniapp.courses"),
+            // 广告位投放（V85 接线）：契约 x-roles 只放 SCHOOL_ADMIN/PLATFORM_ADMIN，
+            // 不能落回粗闸让版主/财务也能建外链投放位（AdSlot 只校验 http/https）。
+            new Rule(null, "/api/v2/admin/ad-slots**", "miniapp.ad-slots"),
+
+            // ---- 安全中心（V86/V88/V91）：这三组端点读/写的是平台级 GLOBAL 安全配置，
+            // 不能落到粗闸吃"任意管理角色"口径（粗闸放行 MODERATOR/FINANCE_OPERATOR）。
+            // 键在 AdminPermissionCatalog.GROUP_SECURITY；security.policy / security.ip-whitelist
+            // 只授予平台管理员，security.login-logs 保留校级管理员的"本校视图"读权。
+            new Rule("GET", "/api/v2/admin/security/login-logs", "security.login-logs"),
+            new Rule("GET", "/api/v2/admin/security/policy", "security.policy"),
+            new Rule("PUT", "/api/v2/admin/security/policy", "security.policy"),
+            new Rule(null, "/api/v2/admin/security/ip-whitelist**", "security.ip-whitelist"),
 
             // ---- 客服 / AI / 监控 / 设置
             new Rule(null, "/api/v2/admin/feedback**", "feedback.manage"),

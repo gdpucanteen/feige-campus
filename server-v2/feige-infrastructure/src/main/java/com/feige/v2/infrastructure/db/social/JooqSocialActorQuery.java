@@ -43,6 +43,10 @@ public final class JooqSocialActorQuery implements SocialActorQueryPort {
     private static final Field<String> STATUS = field(name("account", "status"), String.class);
     private static final Field<String> DISPLAY_NAME = field(name("account", "display_name"), String.class);
     private static final Field<Long> HOME_SCHOOL_ID = field(name("account", "home_school_id"), Long.class);
+    private static final Field<java.time.LocalDateTime> MUTED_UNTIL =
+            field(name("account", "muted_until"), java.time.LocalDateTime.class);
+    private static final Field<String> MUTE_REASON =
+            field(name("account", "mute_reason"), String.class);
 
     /** 每账号最新认证行的两个相关子查询（同一排序口径，语句内一致快照）。 */
     private static final Field<String> LATEST_VERIFICATION_STATUS = field(
@@ -67,7 +71,7 @@ public final class JooqSocialActorQuery implements SocialActorQueryPort {
     @Override
     public Optional<AuthorSnapshot> findActor(PublicId actorId) {
         Objects.requireNonNull(actorId, "actorId");
-        Record row = dsl.select(ACCOUNT_ID, STATUS, DISPLAY_NAME, HOME_SCHOOL_ID,
+        Record row = dsl.select(ACCOUNT_ID, STATUS, DISPLAY_NAME, HOME_SCHOOL_ID, MUTED_UNTIL, MUTE_REASON,
                         LATEST_VERIFICATION_STATUS, LATEST_VERIFICATION_EXPIRES_AT)
                 .from(ACCOUNT)
                 .where(ACCOUNT_ID.eq(com.feige.v2.infrastructure.db.UuidBytes.toBytes(actorId.uuid())))
@@ -83,7 +87,9 @@ public final class JooqSocialActorQuery implements SocialActorQueryPort {
                 requireColumn(row.get(DISPLAY_NAME), "display_name", "账号", actorId),
                 row.get(HOME_SCHOOL_ID),
                 verification,
-                !"ACTIVE".equals(status)));
+                !"ACTIVE".equals(status),
+                SocialValues.instant(row.get(MUTED_UNTIL)),
+                row.get(MUTE_REASON)));
     }
 
     @Override
@@ -126,7 +132,7 @@ public final class JooqSocialActorQuery implements SocialActorQueryPort {
                     org.jooq.impl.DSL.val(com.feige.v2.infrastructure.db.UuidBytes.toBytes(idKey.uuid())));
             condition = condition.and(read.gt(written));
         }
-        var fetched = dsl.select(ACCOUNT_ID, STATUS, DISPLAY_NAME, HOME_SCHOOL_ID,
+        var fetched = dsl.select(ACCOUNT_ID, STATUS, DISPLAY_NAME, HOME_SCHOOL_ID, MUTED_UNTIL, MUTE_REASON,
                         LATEST_VERIFICATION_STATUS, LATEST_VERIFICATION_EXPIRES_AT)
                 .from(ACCOUNT)
                 .where(condition)
@@ -141,7 +147,8 @@ public final class JooqSocialActorQuery implements SocialActorQueryPort {
                     SocialValues.instant(row.get(LATEST_VERIFICATION_EXPIRES_AT)));
             page.add(new AuthorSnapshot(actorId,
                     requireColumn(row.get(DISPLAY_NAME), "display_name", "账号", actorId),
-                    row.get(HOME_SCHOOL_ID), verification, !"ACTIVE".equals(status)));
+                    row.get(HOME_SCHOOL_ID), verification, !"ACTIVE".equals(status),
+                    SocialValues.instant(row.get(MUTED_UNTIL)), row.get(MUTE_REASON)));
         }
         return SocialValues.pageOf(page, bounded,
                 snapshot -> snapshot.handle() + '' + snapshot.authorId().value());

@@ -47,6 +47,15 @@ public final class CommentApplicationService {
     private final TimeProvider time;
     private final UnitOfWork unitOfWork;
 
+    // 可选（评论发表结果埋点）：默认 noop，纯社交单测环境零感知；生产装配期由 bootstrap 注入。
+    private volatile com.feige.v2.kernel.observability.V2Metrics metrics =
+            com.feige.v2.kernel.observability.V2Metrics.noop();
+
+    /** 业务指标端口：装配期由 bootstrap 在 compose 后注入。 */
+    public void setMetrics(com.feige.v2.kernel.observability.V2Metrics metrics) {
+        this.metrics = metrics == null ? com.feige.v2.kernel.observability.V2Metrics.noop() : metrics;
+    }
+
     public CommentApplicationService(CommentRepository comments, ContentAccessQueryPort contentAccess,
                                      SocialActorQueryPort actors, IdempotentCommandRepository idempotency,
                                      NotificationApplicationService notifications, CommentMediaPort commentMedia,
@@ -155,6 +164,19 @@ public final class CommentApplicationService {
     private CommentView writeInTx(SocialCommandContext ctx, PublicId contentId, PublicId parentCommentId,
                                   String body, boolean anonymous, List<PublicId> mediaIds,
                                   ContentInteractionVerb verb) {
+        try {
+            return writeInTxTracked(ctx, contentId, parentCommentId, body, anonymous, mediaIds, verb);
+        } catch (RuntimeException ex) {
+            // 与 contentPublish 同口径：事务内任何校验/权限/持久化异常都算一次失败；重放早退在 tracked
+            // 方法内提前 return，不经过这里也不计新成功。
+            metrics.commentCreate("failure");
+            throw ex;
+        }
+    }
+
+    private CommentView writeInTxTracked(SocialCommandContext ctx, PublicId contentId, PublicId parentCommentId,
+                                  String body, boolean anonymous, List<PublicId> mediaIds,
+                                  ContentInteractionVerb verb) {
         long contentTenant = contentAccess.tenantOf(contentId)
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("评论内容不存在或已删除"));
         // 评论只能落在当前安全租户的内容下：跨校评论会让"哪所学校的策略生效"变成二义问题。
@@ -171,6 +193,9 @@ public final class CommentApplicationService {
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("评论者不存在"));
         if (!author.active()) {
             throw new V2Exception(ErrorCode.ACCOUNT_DISABLED, "账号已停用，不能发表评论");
+        }
+        if (author.mutedNow(time.now())) {
+            throw new V2Exception(ErrorCode.ACCOUNT_MUTED, author.mutedMessage(time.now()));
         }
 
         // 幂等键带父评论维度（B2）：同键"先顶层后回复"此前会静默返回第一条评论——
@@ -215,6 +240,7 @@ public final class CommentApplicationService {
         }
         idempotency.complete(scope, comment.id().value());
         notifyAuthors(ctx, contentId, comment);
+        metrics.commentCreate("success");
         return view(comment, decision, author);
     }
 
@@ -242,9 +268,17 @@ public final class CommentApplicationService {
         }
         CursorPage<Comment> page = comments.topLevelOf(contentId, cursor,
                 settings.get().clamp(limit, settings.get().commentPageSize()), hottest);
-        List<CommentView> views = new ArrayList<>(page.items().size());
-        for (Comment comment : page.items()) {
-            views.add(view(comment, decision, null, replyAuthorsPreview(comment, decision)));
+        // 楼中楼预览批量取数：一次 IN 查询拿本页全部根评论的最新回复，内存按 rootId 分组，
+        // 杜绝"每条顶层评论一次小查询"的 N+1。
+        List<Comment> topLevel = page.items();
+        java.util.Map<PublicId, List<Comment>> repliesByRoot = topLevel.isEmpty()
+                ? java.util.Map.of()
+                : comments.recentRepliesByRootIds(topLevel.stream().map(Comment::id).toList(),
+                        REPLY_PREVIEW_LIMIT + 2);
+        List<CommentView> views = new ArrayList<>(topLevel.size());
+        for (Comment comment : topLevel) {
+            views.add(view(comment, decision, null,
+                    replyAuthorsPreview(repliesByRoot.getOrDefault(comment.id(), List.of()), decision)));
         }
         return new CursorPage<>(List.copyOf(views), page.nextCursor(), page.hasMore());
     }
@@ -301,12 +335,18 @@ public final class CommentApplicationService {
                 }
                 throw new V2Exception(ErrorCode.ACCESS_DENIED, "只能删除自己的评论");
             }
-            AccessDecision decision = contentAccess.decideRead(ctx.viewerAccess(), comment.contentId());
-            if (!decision.allowed() && !ctx.actorId().equals(comment.authorId())) {
-                throw new V2Exception(decision.errorCodeOrDefault(), "无权处理该评论");
+            // 删除是"作者本人或同校管理员"动作，不是"能读正文"动作：decideRead 对本校内容恒 allowed，
+            // 拿它当写权限闸会让任何登录用户删掉同学的评论（此前的旁路）。跨校由上方 requireSameTenant 挡住。
+            if (!ctx.actorId().equals(comment.authorId()) && !ctx.administrative()) {
+                throw new V2Exception(ErrorCode.ACCESS_DENIED, "只能删除自己的评论");
             }
             long expected = comment.lockVersion();
-            comment.softDelete(ctx.actorId(), time.now());
+            if (ctx.actorId().equals(comment.authorId())) {
+                comment.softDelete(ctx.actorId(), time.now());
+            } else {
+                // 管理员代删他人评论：终态同为 DELETED，但不冒充作者自删（领域 softDelete 只认作者本人）。
+                comment.hideByModeration(time.now());
+            }
             comments.update(comment, expected);
             return null;
         });
@@ -429,12 +469,13 @@ public final class CommentApplicationService {
      * 折叠/已删回复不进预览；一条可见的都没有时字段缺席（{@code null}）。
      *
      * <p>成本与正确性口径：以<b>真实回复行</b>为预览事实，不信任冗余计数（计数在实现间
-     * 语义有差，漂移时不许把"有回复"渲染成"无回复"）；每条顶层评论一次按 {@code root_id}
-     * 的索引小页查询（预览取 3、多取 2 兜底被治理过滤的尾巴），页大小已被设置钳制。
+     * 语义有差，漂移时不许把"有回复"渲染成"无回复"）；本页全部根评论的最新回复已由仓储一次
+     * IN 查询批量取回（预览取 3、多取 2 兜底被治理过滤的尾巴），这里只做内存过滤与分组，
+     * 不再每条根评论发一次小查询。
      */
-    private List<ReplyAuthor> replyAuthorsPreview(Comment root, AccessDecision decision) {
+    private List<ReplyAuthor> replyAuthorsPreview(List<Comment> rootReplies, AccessDecision decision) {
         List<ReplyAuthor> authors = new ArrayList<>(REPLY_PREVIEW_LIMIT);
-        for (Comment reply : comments.repliesOf(root.id(), null, REPLY_PREVIEW_LIMIT + 2).items()) {
+        for (Comment reply : rootReplies) {
             if (!reply.readableByReaders()) {
                 continue;
             }

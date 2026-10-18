@@ -2,7 +2,10 @@ package com.feige.v2.web.security;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.UnaryOperator;
+import java.util.regex.Pattern;
 
 import com.feige.v2.contracts.api.ApiErrorEnvelope;
 import com.feige.v2.kernel.error.ErrorCode;
@@ -103,15 +106,65 @@ public final class V2RateLimitFilter extends OncePerRequestFilter {
         chain.doFilter(request, response);
     }
 
-    /** 前缀以 {@code /} 结尾按目录匹配，否则精确路径；与认证公开集同一套语义。 */
+    /** 已编译路径模板的缓存（模板条数是配置量级，无界增长风险可忽略）。 */
+    private static final Map<String, Pattern> TEMPLATE_CACHE = new ConcurrentHashMap<>();
+
+    /**
+     * 三种匹配语义，按 prefix 形状分派：
+     * <ul>
+     *   <li>以 {@code /} 结尾：目录前缀（{@code startsWith}）；</li>
+     *   <li>内含 {@code {param}}：路径模板——每个 {@code {param}} 段匹配单个非空 path segment；</li>
+     *   <li>其余：精确路径（{@code equals}）。</li>
+     * </ul>
+     *
+     * <p>模板分支是 2026-10-15 补的：此前只有"目录前缀 or 精确相等"两态，而
+     * {@code /api/v2/contents/{id}/comments} 这类带路径参数的规则对真实 URI
+     * （{@code /api/v2/contents/42/comments}）永远不相等——配置和对账测试都绿着，
+     * 评论/举报/资金端点实际上一个请求都没被限流。对账测试的镜像同步改为模板语义。
+     */
     static Rule match(List<Rule> rules, String path) {
         for (Rule rule : rules) {
-            String prefix = rule.pathPrefix();
-            if (prefix.endsWith("/") ? path.startsWith(prefix) : path.equals(prefix)) {
+            if (matches(rule.pathPrefix(), path)) {
                 return rule;
             }
         }
         return null;
+    }
+
+    private static boolean matches(String prefix, String path) {
+        if (prefix.endsWith("/")) {
+            return path.startsWith(prefix);
+        }
+        if (!prefix.contains("{")) {
+            return path.equals(prefix);
+        }
+        return templateOf(prefix).matcher(path).matches();
+    }
+
+    /**
+     * 路径模板 → 正则：字面段原样引用，{@code {param}} 段匹配 {@code [^/]+}
+     * （不许跨 {@code /}、不许匹配空段——否则 {@code /a//b} 也会命中）。
+     * {@code {param}} 必须独占一个 segment；半截模板（{@code /a{id}b}）没有可预期语义，直接炸响。
+     *
+     * <p>段间用单个 {@code /} 连接（{@code split} 的首个元素是前导斜杠留下的空串，
+     * 不能每段再各补一条斜杠——那会拼出 {@code //api/...} 对真实 URI 永不命中）。
+     */
+    static Pattern templateOf(String prefix) {
+        return TEMPLATE_CACHE.computeIfAbsent(prefix, key -> {
+            String[] segments = key.split("/", -1);
+            String[] parts = new String[segments.length];
+            for (int index = 0; index < segments.length; index++) {
+                String segment = segments[index];
+                if (segment.length() >= 2 && segment.startsWith("{") && segment.endsWith("}")) {
+                    parts[index] = "[^/]+";
+                } else if (segment.contains("{")) {
+                    throw new IllegalStateException("路径模板的 {param} 必须独占一个 path segment: " + key);
+                } else {
+                    parts[index] = Pattern.quote(segment);
+                }
+            }
+            return Pattern.compile(String.join("/", parts));
+        });
     }
 
     /** 登录态按 actorId 计桶（令牌里的服务端事实）；匿名按客户端地址，两者都会再过 HMAC。 */

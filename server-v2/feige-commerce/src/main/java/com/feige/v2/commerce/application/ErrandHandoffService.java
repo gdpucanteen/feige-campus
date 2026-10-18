@@ -7,6 +7,7 @@ import java.util.Optional;
 import com.feige.v2.commerce.domain.errand.ErrandOrder;
 import com.feige.v2.commerce.domain.errand.ErrandOrderState;
 import com.feige.v2.commerce.domain.errand.RiderEligibility;
+import com.feige.v2.commerce.domain.errand.RiderServiceDay;
 import com.feige.v2.commerce.domain.support.Invariant;
 import com.feige.v2.commerce.domain.support.StateMove;
 import com.feige.v2.commerce.domain.support.Supervision;
@@ -53,10 +54,12 @@ public class ErrandHandoffService {
     private final TimeProvider time;
     private final UnitOfWork unitOfWork;
     private final RiderEligibilityPort riderEligibility;
+    private final ErrandLocationService locations;
 
     public ErrandHandoffService(ErrandHandoffRepository handoffs, ErrandOrderRepository orders,
                                 AuditTrailPort audit, PublicId systemOperatorId, TimeProvider time,
-                                UnitOfWork unitOfWork, RiderEligibilityPort riderEligibility) {
+                                UnitOfWork unitOfWork, RiderEligibilityPort riderEligibility,
+                                ErrandLocationService locations) {
         this.handoffs = Objects.requireNonNull(handoffs, "handoffs");
         this.orders = Objects.requireNonNull(orders, "orders");
         this.audit = Objects.requireNonNull(audit, "audit");
@@ -64,6 +67,7 @@ public class ErrandHandoffService {
         this.time = Objects.requireNonNull(time, "time");
         this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
         this.riderEligibility = Objects.requireNonNull(riderEligibility, "riderEligibility");
+        this.locations = Objects.requireNonNull(locations, "locations");
     }
 
     /** 确认结果：CONFIRMED 行与换人后的订单（同一工作单元）。 */
@@ -126,13 +130,18 @@ public class ErrandHandoffService {
             Invariant.check(order.riderId() != null && order.riderId().equals(open.fromRider()),
                     ErrorCode.TRADE_STATE_TRANSITION_DENIED, "发起交接的骑手已不是订单当前骑手，交接失效");
             // 承接资质复核（D-B12-001）：交接是接单的后门，必须与 accept 同门槛——等级/校园/
-            // 账号可用性/服务窗用同一评估器复核承接骑手；当日配额沿用结算复核口径传 0
-            // （换人不新增当日接单事实）。资格凭证时间窗由聚合 accept 同款规则约束。
+            // 账号可用性/服务窗用同一评估器复核承接骑手。资格凭证时间窗由聚合 accept 同款规则约束。
             Instant now = time.now();
+            // 当日接单量必须取<b>事实</b>而不是传 0：传 0 等于"换人不占当日配额"，
+            // 骑手把当日配额接满后仍能通过承接他人交接无限增加手上单量，把"每日 N 单"整段绕过（ER-5）。
+            // 统计口径与 accept 同源（{@code RiderServiceDay} 半开窗口 + 按 accepted_at 事实计），
+            // 此时订单的 rider_id 仍是 from_rider，所以数到的正是承接骑手自己当日的单量。
+            RiderServiceDay day = RiderServiceDay.containing(now);
+            int acceptedToday = orders.countAcceptedBetween(tenantId, open.toRider(), day.from(), day.to());
             RiderEligibility eligibility = riderEligibility.evaluate(new RiderEligibilityPort.Request(
                     open.toRider(), order.orderId(), order.campusId(), order.tenantId(),
                     order.requiredRiderTier(), order.distanceMeters(), order.serviceWindowStart(),
-                    order.serviceWindowEnd(), now, 0));
+                    order.serviceWindowEnd(), now, acceptedToday));
             Invariant.check(eligibility.riderId().equals(open.toRider())
                     && eligibility.orderId().equals(order.orderId()) && eligibility.tenantId() == tenantId
                     && eligibility.campusId().equals(order.campusId())
@@ -157,6 +166,9 @@ public class ErrandHandoffService {
                 throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("交接确认时订单已被并发修改: "
                         + current.orderState() + "/v" + current.version());
             }
+            // 订单换人成功后同事务把定位轨迹改挂到承接骑手：否则 errand_location_track.rider_id
+            // 还在旧骑手名下，新骑手上报会被"轨迹不属于当前骑手"拒掉（403）。行不存在即无事发生。
+            locations.transferRider(tenantId, orderId, confirmed.toRider());
             audit.record(StateMove.of(ACTION_HANDOFF_CONFIRM, order, transferred, system, traceId));
             return new Confirmation(confirmed, transferred);
         });

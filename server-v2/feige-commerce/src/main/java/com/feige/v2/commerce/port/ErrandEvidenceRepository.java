@@ -28,8 +28,13 @@ public interface ErrandEvidenceRepository {
 
     List<ErrandEvidence> findByOrder(long tenantId, PublicId orderId, ErrandEvidenceStage stage);
 
-    /** 已合格（ACCEPTED）的证据数，供策略满足性判定与自动完结资格评估。 */
-    int countAccepted(long tenantId, PublicId orderId, ErrandEvidenceStage stage);
+    /**
+     * 当前骑手已合格（ACCEPTED）的证据数，供策略满足性判定与自动完结资格评估。
+     *
+     * <p>按 {@code uploaded_by = riderId} 收窄：中转交接后旧骑手提交的照片不能满足新骑手的阶段门槛
+     * （证据行是不可变历史，删不得，但也不能替新人充数）。
+     */
+    int countAccepted(long tenantId, PublicId orderId, ErrandEvidenceStage stage, PublicId riderId);
 
     CursorPage<ErrandEvidence> scanByReviewStatus(long tenantId, ErrandEvidenceStage stage,
                                                   String reviewStatus, String cursor, int limit);
@@ -52,4 +57,18 @@ public interface ErrandEvidenceRepository {
      * <p>按 {@code expires_at} 升序（最早过期的先处理）。
      */
     List<ErrandEvidence> scanExpiredParticipants(Instant now, int limit);
+
+    /**
+     * 扫描仍停留 {@code PENDING} 的证据（ER-4 审核回写的输入侧）。
+     *
+     * <p>为什么需要它：证据在提交时按媒体当时的审核事实定状态——媒体尚未过审就落 {@code PENDING}。
+     * 此后媒体审核（机器或人工）出结论时，<b>没有任何回写点</b>把证据从 {@code PENDING} 推进到
+     * {@code ACCEPTED}/{@code REJECTED}。结果是 REQUIRED 策略下证据永远不满足门槛、订单卡死，
+     * 且 {@code REJECTED} 这个状态在证据表里永不出现。
+     *
+     * <p>与 {@link #scanExpiredParticipants(Instant, int)} 同类：系统级扫描，<b>刻意不带 tenant_id
+     * 谓词</b>，租户归属由返回行自身的 {@code tenantId} 携带，回写的 CAS 里仍带 {@code tenant_id}。
+     * 按 {@code created_at} 升序（先提交的先回写），带 {@code limit} 分批，避免一次扫全表。
+     */
+    List<ErrandEvidence> scanPending(int limit);
 }

@@ -66,6 +66,7 @@ public final class JooqMediaObjectRepository implements MediaObjectRepository {
             LocalDateTime.class);
     private static final Field<LocalDateTime> CREATED_AT = field(name("created_at"), LocalDateTime.class);
     private static final Field<LocalDateTime> DELETED_AT = field(name("deleted_at"), LocalDateTime.class);
+    private static final Field<Boolean> STRIP_EXIF = field(name("strip_exif"), Boolean.class);
     private static final Field<Long> VERSION = field(name("version"), Long.class);
 
     private static final Field<byte[]> CM_CONTENT_ID = field(name("content_media", "content_id"), byte[].class);
@@ -73,7 +74,7 @@ public final class JooqMediaObjectRepository implements MediaObjectRepository {
 
     private static final Field<?>[] COLUMNS = {ID, TENANT_ID, OWNER_ID, OBJECT_KEY, MIME_TYPE, BYTE_SIZE,
             SHA256, MAGIC_SNIFFED, MODERATION_STATE, QUARANTINE, RETENTION_UNTIL, CREATED_AT, DELETED_AT,
-            VERSION};
+            STRIP_EXIF, VERSION};
 
     private final DSLContext dsl;
 
@@ -99,6 +100,7 @@ public final class JooqMediaObjectRepository implements MediaObjectRepository {
                     .set(RETENTION_UNTIL, utc(object.retentionUntil()))
                     .set(CREATED_AT, utc(object.createdAt()))
                     .set(DELETED_AT, utc(object.deletedAt()))
+                    .set(STRIP_EXIF, object.stripExif())
                     .set(VERSION, object.version())
                     .execute();
         } catch (RuntimeException ex) {
@@ -134,6 +136,20 @@ public final class JooqMediaObjectRepository implements MediaObjectRepository {
                 .set(VERSION, expectedVersion + 1)
                 .where(ID.eq(bytes(object.id())))
                 .and(VERSION.eq(expectedVersion))
+                .execute() == 1;
+    }
+
+    @Override
+    public boolean rekeyAfterCleanup(MediaObject object, String newObjectKey, long newByteSize, String newSha256) {
+        Objects.requireNonNull(object, "object");
+        // CAS：仅在版本未被并发改动时换字节身份；object_key 唯一冲突交由调用方按并发/复用处理。
+        return dsl.update(MEDIA_OBJECT)
+                .set(OBJECT_KEY, newObjectKey)
+                .set(BYTE_SIZE, newByteSize)
+                .set(SHA256, newSha256)
+                .set(VERSION, object.version() + 1)
+                .where(ID.eq(bytes(object.id())))
+                .and(VERSION.eq(object.version()))
                 .execute() == 1;
     }
 
@@ -259,6 +275,7 @@ public final class JooqMediaObjectRepository implements MediaObjectRepository {
                 instant(row.get(RETENTION_UNTIL)),
                 requireInstant(row.get(CREATED_AT), "created_at", "MediaObject", mediaId),
                 instant(row.get(DELETED_AT)),
+                Boolean.TRUE.equals(row.get(STRIP_EXIF)),
                 requireColumn(row.get(VERSION), "version", "MediaObject", mediaId));
     }
 }

@@ -63,6 +63,23 @@ public final class AdminPermissionCatalog {
     // 任何登录账号都需要它（尤其被限制的账号要能自助登记密保找回），
     // 不作为可分配的权限点存在——RBAC 管的是"管别人的事"，不管"管自己的事"。
 
+    /**
+     * 安全中心（V86/V88/V91）：登录审计、安全策略与 admin IP 白名单。
+     *
+     * <p>三枚键同属"安全"但授权面不同：
+     * <ul>
+     *   <li>{@code security.login-logs}：读取登录审计（含明文登录名/设备指纹等 PII）。校级管理员按本校视图
+     *       可读；版主/财务与登录安全无关，不授予。</li>
+     *   <li>{@code security.policy} / {@code security.ip-whitelist}：写的是 <b>平台级 GLOBAL 配置</b>
+     *       （V88 迁移明确不分学校，改一条影响所有租户），只授予平台管理员——校级管理员即使进了管理端
+     *       也不能改全平台登录锁定/密码策略或管理后台 IP 白名单。</li>
+     * </ul>
+     */
+    public static final Group GROUP_SECURITY = new Group("security", "安全中心", List.of(
+            new Option("security.login-logs", "登录安全审计（本校视图）"),
+            new Option("security.policy", "安全策略（平台级）"),
+            new Option("security.ip-whitelist", "管理后台 IP 白名单（平台级）")));
+
     public static final Group GROUP_FORUM = new Group("forum", "论坛社区", List.of(
             new Option("forum.contents", "内容审核"),
             new Option("forum.reports", "举报裁决"),
@@ -100,7 +117,8 @@ public final class AdminPermissionCatalog {
             new Option("miniapp.pages", "页面发布"),
             new Option("miniapp.announcements", "公告管理"),
             new Option("miniapp.activities", "活动管理"),
-            new Option("miniapp.courses", "课程管理")));
+            new Option("miniapp.courses", "课程管理"),
+            new Option("miniapp.ad-slots", "广告位投放管理")));
 
     /**
      * 媒体审核单列一组，不挂在 forum 下面。
@@ -125,7 +143,8 @@ public final class AdminPermissionCatalog {
     /** 固定目录（顺序稳定）。 */
     private static final List<Group> CATALOG = List.of(
             GROUP_OVERVIEW, GROUP_FORUM, GROUP_ERRAND, GROUP_SECONDHAND, GROUP_TRADE,
-            GROUP_USERS, GROUP_MINIAPP, GROUP_MEDIA, GROUP_SERVICE, GROUP_AI, GROUP_MONITOR, GROUP_SETTINGS);
+            GROUP_USERS, GROUP_MINIAPP, GROUP_MEDIA, GROUP_SERVICE, GROUP_AI, GROUP_MONITOR,
+            GROUP_SECURITY, GROUP_SETTINGS);
 
     /** 全部权限键 → 目录项（判"键在不在目录里"的唯一依据）。 */
     private static final Map<String, Option> INDEX = CATALOG.stream()
@@ -137,8 +156,14 @@ public final class AdminPermissionCatalog {
     /** 平台管理员：全部权限点（跨校语义由既有租户判定管，这里只管功能面）。 */
     private static final Set<String> PLATFORM_ADMIN_KEYS = Set.copyOf(INDEX.keySet());
 
-    /** 校级管理员：功能面全量（本校范围由既有租户判定管）。 */
-    private static final Set<String> SCHOOL_ADMIN_KEYS = Set.copyOf(INDEX.keySet());
+    /**
+     * 校级管理员：功能面全量（本校范围由既有租户判定管），但**全局安全配置除外**：
+     * {@code security_policy} / {@code admin_ip_whitelist} 在 V88 里登记为 GLOBAL，
+     * 改一条影响所有学校，只属于平台管理员；登录审计按本校视图可读，键保留。
+     */
+    private static final Set<String> SCHOOL_ADMIN_KEYS = INDEX.keySet().stream()
+            .filter(key -> !Set.of("security.policy", "security.ip-whitelist").contains(key))
+            .collect(Collectors.toUnmodifiableSet());
 
     /** 内容版主：论坛社区的功能面。 */
     private static final Set<String> MODERATOR_KEYS = Set.of(

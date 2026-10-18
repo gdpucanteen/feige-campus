@@ -29,6 +29,7 @@ import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.platform.port.CourseRatingRepository;
 import com.feige.v2.platform.rating.CourseRating;
+import com.feige.v2.platform.rating.RatingAggregate;
 import org.jooq.Condition;
 import org.jooq.DSLContext;
 import org.jooq.Field;
@@ -156,6 +157,22 @@ public final class JooqCourseRatingRepository implements CourseRatingRepository 
     @Override
     public List<RatingRow> listPublishedOfCourse(PublicId courseId, int limit) {
         return rowRows(COURSE_ID.eq(bytes(courseId)).and(STATE.eq(CourseRating.PUBLISHED)), limit);
+    }
+
+    /**
+     * 聚合重算的事实源：{@code GROUP BY score} 在库侧完成，只回 ≤10 行计数。
+     * 不选 {@code comment_ciphertext}，因此不触发任何解密，也不受评价总数影响。
+     */
+    @Override
+    public List<RatingAggregate.ScoreCount> publishedScoreHistogram(PublicId courseId) {
+        Field<Integer> hits = org.jooq.impl.DSL.count();
+        return dsl.select(SCORE, hits)
+                .from(RATING)
+                .where(COURSE_ID.eq(bytes(courseId)).and(STATE.eq(CourseRating.PUBLISHED)))
+                .groupBy(SCORE)
+                .orderBy(SCORE)
+                .fetch(record -> new RatingAggregate.ScoreCount(record.get(SCORE),
+                        record.get(hits).longValue()));
     }
 
     @Override

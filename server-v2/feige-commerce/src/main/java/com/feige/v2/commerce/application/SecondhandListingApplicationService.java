@@ -9,6 +9,7 @@ import com.feige.v2.commerce.domain.policy.PublishDecision;
 import com.feige.v2.commerce.domain.support.Invariant;
 import com.feige.v2.commerce.domain.support.Invariant;
 import com.feige.v2.commerce.domain.trade.SecondhandListing;
+import com.feige.v2.commerce.domain.trade.SecondhandOrder;
 import com.feige.v2.commerce.port.IdempotentCommandRepository;
 import com.feige.v2.commerce.port.OrderNumberGenerator;
 import com.feige.v2.commerce.domain.support.Invariant;
@@ -394,6 +395,19 @@ public class SecondhandListingApplicationService {
     }
 
     /**
+     * 详情页浏览计数：读路径副作用，单条原子 UPDATE。失败（商品刚被下架/删除）静默吞掉——
+     * 浏览数是展示口径，绝不能因为计数写失败让详情读 500。卖家本人查看自己的商品也计数，
+     * 保持管道最小（任务要求）；如需"自己看不计"是产品口径，不在本修复范围。
+     */
+    public void recordView(PublicId listingId) {
+        try {
+            listings.incrementViewCount(listingId);
+        } catch (RuntimeException ignored) {
+            // 计数失败不影响详情读取
+        }
+    }
+
+    /**
      * 想要计数批量（V65：列表响应 wantCount 的 N+1 收口）：委托仓储的一条 GROUP BY，
      * 不在清单里的商品由调用方按 0 兜底。
      */
@@ -411,6 +425,44 @@ public class SecondhandListingApplicationService {
         Objects.requireNonNull(actor, "actor");
         Objects.requireNonNull(listingId, "listingId");
         load(listingId, actor.tenantId());
+    }
+
+    // ------------------------------------------------------------------ 管理端用户时间线（二手面）
+
+    /** 时间线单行：{@code role}=SELLER（卖家商品）/ BUYER（买家订单），{@code state} 为领域原始状态名。 */
+    public record SecondhandTimelineRow(String id, String role, String title, Money price,
+                                        String state, Instant createdAt) {
+    }
+
+    public record SecondhandTimelinePage(List<SecondhandTimelineRow> items, String nextCursor, boolean hasMore) {
+    }
+
+    /**
+     * 管理端用户行为时间线的二手面（契约 {@code adminUserTimeline}）：合并卖家商品与买家订单、
+     * 按创建时刻倒序取前 limit 条。下一页游标取本页末条 id（UUIDv7 即时间序，对两个源同时成立）；
+     * 任一合并源还有后续行即"有更多"。读用例不进事务。
+     */
+    public SecondhandTimelinePage adminUserTimeline(long tenantId, PublicId userId, String cursor, int limit) {
+        CursorPage<SecondhandListing> listings =
+                this.listings.findAdminTimelinePage(tenantId, Objects.requireNonNull(userId, "userId"), cursor, limit);
+        CursorPage<SecondhandOrder> orders =
+                this.orders.findAdminTimelinePage(tenantId, userId, cursor, limit);
+        record Merged(SecondhandTimelineRow row, Instant createdAt) {
+        }
+        List<Merged> merged = new java.util.ArrayList<>();
+        for (SecondhandListing l : listings.items()) {
+            merged.add(new Merged(new SecondhandTimelineRow(l.listingId().value(), "SELLER", l.title(),
+                    l.price(), l.state().name(), l.createdAt()), l.createdAt()));
+        }
+        for (SecondhandOrder o : orders.items()) {
+            merged.add(new Merged(new SecondhandTimelineRow(o.orderId().value(), "BUYER", o.itemTitle(),
+                    o.price(), o.orderState().name(), o.createdAt()), o.createdAt()));
+        }
+        merged.sort(java.util.Comparator.comparing(Merged::createdAt).reversed());
+        List<SecondhandTimelineRow> items = merged.stream().limit(limit).map(Merged::row).toList();
+        String nextCursor = (listings.nextCursor() != null || orders.nextCursor() != null)
+                && !items.isEmpty() ? items.get(items.size() - 1).id() : null;
+        return new SecondhandTimelinePage(items, nextCursor, listings.hasMore() || orders.hasMore());
     }
 
     // ------------------------------------------------------------------ 私有

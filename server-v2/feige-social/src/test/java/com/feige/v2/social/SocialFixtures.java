@@ -37,6 +37,7 @@ import com.feige.v2.social.application.UserRestrictApplicationService;
 import com.feige.v2.social.application.SocialCommandContext;
 import com.feige.v2.social.config.SocialOperationSettings;
 import com.feige.v2.social.domain.Comment;
+import com.feige.v2.social.domain.CommentStatus;
 import com.feige.v2.social.domain.ContentInteractionVerb;
 import com.feige.v2.social.domain.ContentSummary;
 import com.feige.v2.social.domain.Conversation;
@@ -468,6 +469,25 @@ public final class SocialFixtures {
         }
 
         @Override
+        public java.util.Map<PublicId, List<Comment>> recentRepliesByRootIds(java.util.Collection<PublicId> rootIds,
+                                                                             int perRootLimit) {
+            if (rootIds == null || rootIds.isEmpty() || perRootLimit < 1) {
+                return java.util.Map.of();
+            }
+            java.util.Set<PublicId> wanted = new java.util.HashSet<>(rootIds);
+            java.util.Map<PublicId, List<Comment>> byRoot = new java.util.LinkedHashMap<>();
+            rows.values().stream()
+                    .filter(comment -> wanted.contains(comment.rootId())
+                            && !comment.rootId().equals(comment.id()))
+                    .sorted(ID_DESC)
+                    .forEach(comment -> byRoot.computeIfAbsent(comment.rootId(), key -> new ArrayList<>())
+                            .add(comment));
+            // 每根截断到 perRootLimit（ID_DESC 已保证前 N 条是最新）
+            byRoot.replaceAll((key, list) -> List.copyOf(list.subList(0, Math.min(perRootLimit, list.size()))));
+            return byRoot;
+        }
+
+        @Override
         public CursorPage<Comment> byAuthor(PublicId authorId, long tenantId, String cursor, int limit) {
             List<Comment> authored = rows.values().stream()
                     .filter(c -> c.authorId().equals(authorId))
@@ -515,7 +535,11 @@ public final class SocialFixtures {
 
         @Override
         public long countOf(PublicId contentId) {
-            return filtered(contentId, false).size();
+            // 与生产仓储 JooqCommentRepository.countOf 同口径（B2）：已删行不计入，
+            // 否则 fake 会把"删了还计数"的错误语义当成正确行为固化进测试。
+            return filtered(contentId, false).stream()
+                    .filter(comment -> comment.status() != CommentStatus.DELETED)
+                    .count();
         }
 
         @Override

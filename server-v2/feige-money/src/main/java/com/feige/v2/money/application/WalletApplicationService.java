@@ -199,11 +199,14 @@ public class WalletApplicationService {
         return new WithdrawalResult(withdrawalId, walletAccountId, amount, record.state(), false);
     }
 
-    /** 提现出款：以冻结槽位为付款来源，落 WITHDRAWAL 结算分录。 */
     /**
      * 提现出款：以冻结槽位为付款来源，落 WITHDRAWAL 结算分录。
-     * 只有 PENDING 可放款（V77 显式前置闸）：FAILED/REVERSED 单的解冻已在驳回时完成，
-     * 走 settle 只会撞冻结槽位缺失而留下一笔噪音失败行——直接以 SETTLEMENT_NOT_ELIGIBLE 拒绝。
+     *
+     * <p>只有 PENDING 可放款（V77 显式前置闸）。这里先读一次只用于快速失败消息；
+     * <b>真正的裁决在 {@link SettlementApplicationService#settlePendingOnly} 的事务内行锁上</b>：
+     * 旧实现"先读 PENDING、再调用 settle"留了一个窗口——放款方读到 PENDING 后、出款事务提交前，
+     * 驳回方先提交（解冻 + FAILED），放款仍按内存里的 PENDING 继续，被驳回的单被放款，
+     * 并可能吃掉同钱包其它冻结余额。行锁 + 事务内终态断言把窗口关掉。
      */
     public WithdrawalResult completeWithdrawal(PublicId withdrawalId, PublicId operatorId) {
         SettlementRecord record = settlements.requireById(withdrawalId);
@@ -214,7 +217,7 @@ public class WalletApplicationService {
         }
         SettlementCommand payout = payoutCommand(record);
         SettlementApplicationService.SettlementResult settled =
-                settleUseCase.settle(payout, operatorId, LedgerBalanceSlot.FROZEN);
+                settleUseCase.settlePendingOnly(payout, operatorId, LedgerBalanceSlot.FROZEN);
         return new WithdrawalResult(record.settlementId(), record.payerAccountId(), record.amount(),
                 settled.state(), settled.ledgerReplayed());
     }

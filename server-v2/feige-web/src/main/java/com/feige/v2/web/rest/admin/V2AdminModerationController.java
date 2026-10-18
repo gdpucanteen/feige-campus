@@ -2,14 +2,21 @@ package com.feige.v2.web.rest.admin;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
+import com.feige.v2.commerce.application.ErrandApplicationService;
+import com.feige.v2.commerce.application.SecondhandListingApplicationService;
+import com.feige.v2.commerce.domain.errand.ErrandOrder;
 import com.feige.v2.content.application.CommandContext;
 import com.feige.v2.content.application.ContentApplicationService;
 import com.feige.v2.content.application.ContentApplicationService.Moderation;
 import com.feige.v2.content.application.ContentCommands.Review;
 import com.feige.v2.content.application.ContentOperationResult;
+import com.feige.v2.content.domain.Content;
 import com.feige.v2.content.domain.ReviewRecord.EvidenceType;
+import com.feige.v2.contracts.access.AccessDecision;
 import com.feige.v2.contracts.access.VerificationStatus;
 import com.feige.v2.contracts.access.ViewerAccess;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
@@ -21,21 +28,26 @@ import com.feige.v2.identity.application.IdentityApplicationService.UnbanCommand
 import com.feige.v2.identity.application.RequestContext;
 import com.feige.v2.identity.application.StudentVerificationApplicationService;
 import com.feige.v2.identity.application.TenantApplicationService;
+import com.feige.v2.identity.domain.Account;
 import com.feige.v2.identity.domain.TenantMembership;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.platform.operation.AdminAuditService;
 import com.feige.v2.platform.notification.NotificationDelivery;
 import com.feige.v2.platform.port.NotificationChannelGateway;
 import com.feige.v2.platform.port.NotificationPreferenceGateway;
 import com.feige.v2.platform.rating.CourseRating;
 import com.feige.v2.platform.rating.RatingApplicationService;
+import com.feige.v2.social.application.CommentApplicationService;
+import com.feige.v2.social.application.SocialCommandContext;
 import com.feige.v2.web.error.TraceIdFilter;
 import com.feige.v2.web.rest.V2Wire;
 import com.feige.v2.web.security.V2Requests;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -43,6 +55,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -77,6 +90,9 @@ public class V2AdminModerationController {
     private final AdminAuditService adminAudit;
     private final List<NotificationChannelGateway> notificationChannels;
     private final NotificationPreferenceGateway notificationPreferences;
+    private final ErrandApplicationService errands;
+    private final SecondhandListingApplicationService secondhandListings;
+    private final CommentApplicationService comments;
 
     public V2AdminModerationController(ContentApplicationService contents, IdentityApplicationService identity,
                                        RatingApplicationService ratings,
@@ -84,7 +100,10 @@ public class V2AdminModerationController {
                                        TenantApplicationService tenants,
                                        List<NotificationChannelGateway> notificationChannels,
                                        NotificationPreferenceGateway notificationPreferences,
-                                       AdminAuditService adminAudit) {
+                                       AdminAuditService adminAudit,
+                                       ErrandApplicationService errands,
+                                       SecondhandListingApplicationService secondhandListings,
+                                       CommentApplicationService comments) {
         this.contents = contents;
         this.identity = identity;
         this.ratings = ratings;
@@ -93,6 +112,9 @@ public class V2AdminModerationController {
         this.notificationChannels = List.copyOf(notificationChannels);
         this.notificationPreferences = notificationPreferences;
         this.adminAudit = adminAudit;
+        this.errands = errands;
+        this.secondhandListings = secondhandListings;
+        this.comments = comments;
     }
 
     // ------------------------------------------------------------------ 内容审核
@@ -178,6 +200,8 @@ public class V2AdminModerationController {
             case UNFOLD -> result = contents.moderate(ctx, body.contentId(), Moderation.EXPAND, body.reason());
             case DELETE -> result = contents.moderate(ctx, body.contentId(), Moderation.HIDE, body.reason());
             case RESTORE -> result = contents.moderate(ctx, body.contentId(), Moderation.UNHIDE, body.reason());
+            case FEATURED -> result = contents.moderate(ctx, body.contentId(), Moderation.FEATURED, body.reason());
+            case UNFEATURED -> result = contents.moderate(ctx, body.contentId(), Moderation.UNFEATURED, body.reason());
             default -> throw ErrorCode.VALIDATION_FAILED.of("未知内容动作: " + body.action());
         }
         var entry = adminAudit.record(actor, auditAction(body.action()), "content", result.contentId(),
@@ -201,6 +225,8 @@ public class V2AdminModerationController {
             case UNFOLD -> AdminAuditService.SensitiveAction.CONTENT_UNFOLD;
             case DELETE -> AdminAuditService.SensitiveAction.CONTENT_FORCE_DELETE;
             case RESTORE -> AdminAuditService.SensitiveAction.CONTENT_RESTORE;
+            case FEATURED -> AdminAuditService.SensitiveAction.CONTENT_FEATURED;
+            case UNFEATURED -> AdminAuditService.SensitiveAction.CONTENT_UNFEATURED;
         };
     }
 
@@ -215,12 +241,61 @@ public class V2AdminModerationController {
     }
 
     public enum ContentAction {
-        APPROVE, REJECT, FOLD, UNFOLD, TOP, UNTOP, DELETE, RESTORE
+        APPROVE, REJECT, FOLD, UNFOLD, TOP, UNTOP, DELETE, RESTORE, FEATURED, UNFEATURED
     }
 
     public record ContentModerationRequest(@NotNull PublicId contentId, ContentAction action,
                                            @NotBlank @Size(min = 2, max = 500) String reason,
                                            Boolean notifyAuthor) {
+    }
+
+    // ------------------------------------------------------------------ 评论删除（治理）
+
+    /**
+     * 管理员删除评论（契约 {@code adminDeleteComment}）：走评论域
+     * {@code hideByModeration}——终态同为 DELETED，但不冒充作者自删（领域侧区分
+     * {@code softDelete} 与 {@code hideByModeration}）。同校由领域 {@code requireSameTenant}
+     * 裁决；理由必填并落 {@code operation_audit}。
+     */
+    @PostMapping("/comments/{commentId}")
+    public ActionReceipt deleteComment(@PathVariable String commentId,
+                                       @RequestBody @Valid AdminCommentDeleteRequest body,
+                                       HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        SocialCommandContext ctx = socialContext(admin, request);
+        PublicId cid = requireCommentId(commentId);
+        comments.hideByModeration(ctx, cid, body.reason());
+        var entry = adminAudit.record(admin, AdminAuditService.SensitiveAction.COMMENT_DELETE, "comment",
+                cid, body.reason(), null, null, "评论已由管理员删除",
+                V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+        return new ActionReceipt(cid.value(), "COMMENT_DELETE",
+                AdminStateVocabulary.requireEmitted("AdminActionReceipt.state", "APPLIED", cid),
+                entry.id().value(), V2Wire.tenant(admin.tenantId()), "评论已删除", entry.occurredAt());
+    }
+
+    public record AdminCommentDeleteRequest(@NotBlank @Size(min = 2, max = 500) String reason) {
+    }
+
+    private static PublicId requireCommentId(String raw) {
+        if (!PublicId.isValid(raw)) {
+            throw ErrorCode.VALIDATION_FAILED.of("commentId 不是合法的 UUIDv7 标识");
+        }
+        return PublicId.parse(raw);
+    }
+
+    /**
+     * 评论写命令的社交上下文：与内容侧 {@link #commandContext} 同源——认证状态取身份快照，
+     * 幂等键取契约要求的 {@code Idempotency-Key} 头；评论域的"重放 vs 二次执行"靠它区分。
+     */
+    private SocialCommandContext socialContext(ActiveTenant actor, HttpServletRequest request) {
+        IdempotencyKey key = V2Requests.idempotencyKey(request);
+        if (key == null) {
+            throw ErrorCode.VALIDATION_FAILED.of("评论治理必须携带 Idempotency-Key 头");
+        }
+        StudentVerificationApplicationService.VerificationSnapshot snapshot =
+                profiles.snapshotFor(actor.actorId(), actor.tenantId());
+        return new SocialCommandContext(actor, snapshot.status(), snapshot.verificationSchoolId(), key,
+                snapshot.policyVersion(), TraceIdFilter.of(request));
     }
 
     // ------------------------------------------------------------------ 账号动作
@@ -254,6 +329,254 @@ public class V2AdminModerationController {
                     AdminAuditService.SensitiveAction.MODERATOR_REVOKE, request);
             case RESET_CREDENTIAL -> resetCredentialReceipt(admin, ctx, body, request);
         };
+    }
+
+    // ------------------------------------------------------------------ 账号禁言/拉黑专用路径
+    // 与上面 POST /users 的枚举动作同口径（MFA 二次因子 + 必填理由 + operation_audit），
+    // 只是按前端契约暴露成语义路径。封禁/拉黑复用既有 DISABLED 状态机，不另设 banned 列。
+
+    /** 禁言：durationMinutes 缺省或 0 = 永久；只压发帖/评论/点赞/私信，不压登录与浏览。 */
+    @PostMapping("/users/{id}/mute")
+    public ActionReceipt muteUser(@PathVariable String id, @RequestBody @Valid MuteRequest body,
+                                  HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        RequestContext ctx = V2Requests.context(request);
+        PublicId userId = requireUserId(id);
+        Account account = identity.muteAccount(admin, ctx,
+                new IdentityApplicationService.MuteCommand(userId, body.durationMinutes(), body.reason(),
+                        body.otpCode()));
+        var entry = adminAudit.record(admin, AdminAuditService.SensitiveAction.ACCOUNT_MUTE, "account",
+                account.accountId(), body.reason(), null, null,
+                "禁言至 " + account.mutedUntil() + (account.muteReason() == null ? "" : "；原因：" + account.muteReason()),
+                V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+        return new ActionReceipt(account.accountId().value(), "MUTE",
+                AdminStateVocabulary.requireEmitted("AdminActionReceipt.state", "APPLIED", account.accountId()),
+                entry.id().value(), V2Wire.tenant(account.tenantId()),
+                "禁言至 " + account.mutedUntil(), entry.occurredAt());
+    }
+
+    @PostMapping("/users/{id}/unmute")
+    public ActionReceipt unmuteUser(@PathVariable String id, @RequestBody @Valid UnmuteRequest body,
+                                    HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        RequestContext ctx = V2Requests.context(request);
+        PublicId userId = requireUserId(id);
+        Account account = identity.unmuteAccount(admin, ctx,
+                new IdentityApplicationService.UnmuteCommand(userId, body.reason(), body.otpCode()));
+        var entry = adminAudit.record(admin, AdminAuditService.SensitiveAction.ACCOUNT_UNMUTE, "account",
+                account.accountId(), body.reason(), null, null, "已解禁",
+                V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+        return new ActionReceipt(account.accountId().value(), "UNMUTE",
+                AdminStateVocabulary.requireEmitted("AdminActionReceipt.state", "APPLIED", account.accountId()),
+                entry.id().value(), V2Wire.tenant(account.tenantId()), "已解禁", entry.occurredAt());
+    }
+
+    /** 拉黑（封禁）：复用 DISABLED 状态机，登录与所有鉴权接口一律拒绝。 */
+    @PostMapping("/users/{id}/ban")
+    public ActionReceipt banUser(@PathVariable String id, @RequestBody @Valid BanRequest body,
+                                HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        RequestContext ctx = V2Requests.context(request);
+        PublicId userId = requireUserId(id);
+        Account account = identity.banAccount(admin, ctx,
+                new BanCommand(userId, body.reason(), body.otpCode()));
+        var entry = adminAudit.record(admin, AdminAuditService.SensitiveAction.ACCOUNT_BAN, "account",
+                account.accountId(), body.reason(), null, null, "status=" + account.status(),
+                V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+        return new ActionReceipt(account.accountId().value(), "BAN",
+                AdminStateVocabulary.requireEmitted("AdminActionReceipt.state", "APPLIED", account.accountId()),
+                entry.id().value(), V2Wire.tenant(account.tenantId()), "已拉黑", entry.occurredAt());
+    }
+
+    @PostMapping("/users/{id}/unban")
+    public ActionReceipt unbanUser(@PathVariable String id, @RequestBody @Valid BanRequest body,
+                                  HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        RequestContext ctx = V2Requests.context(request);
+        PublicId userId = requireUserId(id);
+        Account account = identity.unbanAccount(admin, ctx,
+                new UnbanCommand(userId, body.reason(), body.otpCode()));
+        var entry = adminAudit.record(admin, AdminAuditService.SensitiveAction.ACCOUNT_ENABLE, "account",
+                account.accountId(), body.reason(), null, null, "status=" + account.status(),
+                V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+        return new ActionReceipt(account.accountId().value(), "UNBAN",
+                AdminStateVocabulary.requireEmitted("AdminActionReceipt.state", "APPLIED", account.accountId()),
+                entry.id().value(), V2Wire.tenant(account.tenantId()), "已解除拉黑", entry.occurredAt());
+    }
+
+    /** 账号详细状态：封禁/禁言标记、原因、注册与最后活跃时间。 */
+    @GetMapping("/users/{id}")
+    public AdminUserDetail adminUserDetail(@PathVariable String id, HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        IdentityApplicationService.AccountDetail detail = identity.adminAccountDetail(admin, requireUserId(id));
+        return new AdminUserDetail(detail.accountId().value(), V2Wire.tenant(detail.tenantId()),
+                detail.displayName(), detail.banned(), detail.banReason(),
+                detail.mutedUntil(), detail.muteReason(), detail.registeredAt(), detail.lastActiveAt(),
+                detail.mutedNow());
+    }
+
+    // ------------------------------------------------------------------ 用户行为时间线
+
+    /**
+     * 管理端用户行为时间线（契约 {@code adminUserTimeline}）：按 type 拉取该用户的帖子 / 跑腿 /
+     * 二手活动，按创建时间倒序游标翻页。仅管理员可访问。
+     */
+    @GetMapping("/users/{id}/timeline")
+    public TimelineResponse userTimeline(@PathVariable String id,
+                                         @RequestParam(defaultValue = "posts") String type,
+                                         @RequestParam(required = false) String cursor,
+                                         @RequestParam(defaultValue = "20") int limit,
+                                         HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        PublicId userId = requireUserId(id);
+        int pageSize = Math.max(1, Math.min(limit, 100));
+        String kind = type == null ? "" : type.trim().toLowerCase(Locale.ROOT);
+        return switch (kind) {
+            case "posts" -> postsTimeline(admin.tenantId(), userId, cursor, pageSize);
+            case "errand" -> errandTimeline(admin.tenantId(), userId, cursor, pageSize);
+            case "secondhand" -> secondhandTimeline(admin.tenantId(), userId, cursor, pageSize);
+            default -> throw ErrorCode.VALIDATION_FAILED.of("未知 timeline type: " + type);
+        };
+    }
+
+    private TimelineResponse postsTimeline(long tenantId, PublicId userId, String cursor, int limit) {
+        CursorPage<Content> page = contents.adminAuthorTimeline(tenantId, userId, cursor, limit);
+        List<TimelineItem> items = page.items().stream()
+                .map(c -> new TimelineItem(
+                        c.id().value(),
+                        c.summary(AccessDecision.allow(), 100),
+                        c.status().name(),
+                        c.createdAt(),
+                        0L, 0L, null, null, null, null, null))
+                .toList();
+        return new TimelineResponse(items, page.nextCursor(), page.hasMore());
+    }
+
+    private TimelineResponse errandTimeline(long tenantId, PublicId userId, String cursor, int limit) {
+        CursorPage<ErrandOrder> page = errands.adminUserTimeline(tenantId, userId, cursor, limit);
+        List<TimelineItem> items = page.items().stream()
+                .map(o -> {
+                    String role = o.riderId() != null && o.riderId().equals(userId) ? "RIDER" : "PUBLISHER";
+                    return new TimelineItem(
+                            o.orderId().value(),
+                            o.itemDescription(),
+                            mapErrandState(o.orderState().name()),
+                            o.createdAt(),
+                            null, null,
+                            role,
+                            o.funds().fee().decimal(),
+                            null, null, null);
+                })
+                .toList();
+        return new TimelineResponse(items, page.nextCursor(), page.hasMore());
+    }
+
+    private TimelineResponse secondhandTimeline(long tenantId, PublicId userId, String cursor, int limit) {
+        // 合并卖家商品 + 买家订单、按创建时刻倒序的编排收在应用服务里，这里只做呈现态映射。
+        var page = secondhandListings.adminUserTimeline(tenantId, userId, cursor, limit);
+        List<TimelineItem> items = page.items().stream()
+                .map(r -> new TimelineItem(r.id(), null,
+                        "SELLER".equals(r.role()) ? mapListingState(r.state()) : mapTradeState(r.state()),
+                        r.createdAt(), null, null, r.role(), r.price().decimal(), null, null, null))
+                .toList();
+        return new TimelineResponse(items, page.nextCursor(), page.hasMore());
+    }
+
+    private static String mapErrandState(String raw) {
+        return switch (raw) {
+            case "UNPAID", "PAID" -> "PENDING";
+            case "ACCEPTED" -> "ACCEPTED";
+            case "PICKED_UP" -> "PICKED_UP";
+            case "DELIVERED_AWAITING_CONFIRMATION", "COMPLETED_MANUAL", "COMPLETED_AUTO", "COMPLETED_ADMIN" -> "COMPLETED";
+            case "CANCELLED" -> "CANCELLED";
+            default -> raw;
+        };
+    }
+
+    private static String mapListingState(String raw) {
+        return switch (raw) {
+            case "ON_SALE", "LOCKED", "REVIEWING", "DRAFT" -> "ON_SOLD";
+            case "SOLD" -> "SOLD";
+            case "REMOVED", "REJECTED" -> "DELETED";
+            default -> raw;
+        };
+    }
+
+    private static String mapTradeState(String raw) {
+        return switch (raw) {
+            case "CREATED", "PAID", "SHIPPED", "RECEIVED" -> "ON_SOLD";
+            case "COMPLETED" -> "SOLD";
+            case "CANCELLED", "CLOSED" -> "DELETED";
+            default -> raw;
+        };
+    }
+
+    // ------------------------------------------------------------------ 内容批量审核
+
+    /**
+     * 批量内容处置（契约 {@code adminContentBatchAction}）：逐个执行 delete/restore/pin/unpin，
+     * 失败的 ID 收集到 failedIds；每个成功操作落一条审计行。
+     */
+    @PostMapping("/content/batch-action")
+    public BatchActionResponse batchAction(@RequestBody @Valid BatchActionRequest body,
+                                           HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        String reason = body.reason() == null || body.reason().isBlank() ? "批量操作" : body.reason().trim();
+        int success = 0;
+        List<String> failed = new ArrayList<>();
+        for (String rawId : body.ids()) {
+            try {
+                PublicId contentId = PublicId.parse(rawId);
+                CommandContext ctx = commandContext(admin, request);
+                ContentOperationResult result = switch (body.action()) {
+                    case "delete" -> contents.delete(ctx, contentId);
+                    case "restore" -> contents.moderate(ctx, contentId, Moderation.UNHIDE, reason);
+                    case "pin" -> contents.moderate(ctx, contentId, Moderation.PIN, reason);
+                    case "unpin" -> contents.moderate(ctx, contentId, Moderation.UNPIN, reason);
+                    default -> throw ErrorCode.VALIDATION_FAILED.of("未知批量动作: " + body.action());
+                };
+                adminAudit.record(admin, batchAuditAction(body.action()), "content", result.contentId(),
+                        reason + "（批量）", null, null, null,
+                        V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+                success++;
+            } catch (RuntimeException ex) {
+                failed.add(rawId);
+            }
+        }
+        return new BatchActionResponse(success, failed);
+    }
+
+    private static AdminAuditService.SensitiveAction batchAuditAction(String action) {
+        return switch (action) {
+            case "delete" -> AdminAuditService.SensitiveAction.CONTENT_FORCE_DELETE;
+            case "restore" -> AdminAuditService.SensitiveAction.CONTENT_RESTORE;
+            case "pin" -> AdminAuditService.SensitiveAction.CONTENT_TOP;
+            case "unpin" -> AdminAuditService.SensitiveAction.CONTENT_UNTOP;
+            default -> AdminAuditService.SensitiveAction.CONTENT_FORCE_DELETE;
+        };
+    }
+
+    private static PublicId requireUserId(String raw) {
+        if (!PublicId.isValid(raw)) {
+            throw ErrorCode.VALIDATION_FAILED.of("id 不是合法的 UUIDv7 标识");
+        }
+        return PublicId.parse(raw);
+    }
+
+    public record MuteRequest(@NotBlank @Size(min = 2, max = 500) String reason,
+                             Integer durationMinutes, String otpCode) {
+    }
+
+    public record UnmuteRequest(@NotBlank @Size(min = 2, max = 500) String reason, String otpCode) {
+    }
+
+    public record BanRequest(@NotBlank @Size(min = 2, max = 500) String reason, String otpCode) {
+    }
+
+    public record AdminUserDetail(String userId, String tenantId, String displayName,
+                                  boolean banned, String banReason,
+                                  Instant mutedUntil, String muteReason,
+                                  Instant registeredAt, Instant lastActiveAt, boolean mutedNow) {
     }
 
     /**
@@ -425,6 +748,30 @@ public class V2AdminModerationController {
 
     public record RatingView(String id, String tenantId, String targetType, String targetId, String raterUserId,
                              Long scoreBps, String comment, String state, Instant createdAt) {
+    }
+
+    // ------------------------------------------------------------------ 时间线 / 批量审核 DTO
+
+    /**
+     * 用户行为时间线信封。hasMore 与 nextCursor 同判据（CursorPage#hasMore），
+     * 与全系统列表信封 items + nextCursor + hasMore 三件套一致——缺 hasMore 会让
+     * 前端只能靠 nextCursor 是否为 null 猜有没有下一页，密码字段级的约定不该各端点自定。
+     */
+    public record TimelineResponse(List<TimelineItem> items, String nextCursor, boolean hasMore) {
+    }
+
+    public record TimelineItem(String id, String excerpt, String state, Instant createdAt,
+                                Long likeCount, Long commentCount,
+                                String role, BigDecimal fee,
+                                String title, BigDecimal price, String status) {
+    }
+
+    public record BatchActionRequest(@NotBlank String action,
+                                     @NotEmpty List<String> ids,
+                                     @Size(max = 500) String reason) {
+    }
+
+    public record BatchActionResponse(int successCount, List<String> failedIds) {
     }
 
     // ------------------------------------------------------------------ 私有

@@ -23,6 +23,8 @@ public record SettlementRecord(
         PublicId settlementId,
         String businessEventId,
         SettlementCommand.SettlementKind kind,
+        /** 唯一键粒度：退款按工单幂等键，其余按 kind 名（见 {@link #scopeSuffixOf}）。 */
+        String uniqueSuffix,
         long tenantId,
         PublicId orderId,
         String aggregateType,
@@ -43,6 +45,12 @@ public record SettlementRecord(
             throw ErrorCode.VALIDATION_FAILED.of("结算记录必须携带 businessEventId");
         }
         Objects.requireNonNull(kind, "kind");
+        uniqueSuffix = uniqueSuffix == null || uniqueSuffix.isBlank()
+                ? kind.idempotencySuffix()
+                : uniqueSuffix.trim();
+        if (uniqueSuffix.length() > 160) {
+            throw ErrorCode.VALIDATION_FAILED.of("结算唯一键粒度超过列宽: " + uniqueSuffix);
+        }
         Objects.requireNonNull(orderId, "orderId");
         Objects.requireNonNull(amount, "amount");
         Objects.requireNonNull(state, "state");
@@ -61,39 +69,54 @@ public record SettlementRecord(
         if (command.tenantId() == null) {
             throw ErrorCode.TENANT_CONTEXT_MISSING.of("结算命令缺少租户上下文");
         }
-        return new SettlementRecord(settlementId, command.businessEventId(), command.kind(), command.tenantId(),
+        return new SettlementRecord(settlementId, command.businessEventId(), command.kind(),
+                scopeSuffixOf(command), command.tenantId(),
                 command.aggregateId(), command.aggregateType(), command.payerAccountId(), command.payeeAccountId(),
                 command.amount(), State.PENDING, operatorId, command.traceId(),
                 command.requestedAt() == null ? now : command.requestedAt(), null, null, 0L);
     }
 
+    /**
+     * 结算唯一键粒度：二手退款精确到工单（{@code businessEventId} 已含 ticketId），
+     * 其余类型保持"同一订单同一类型一次"。
+     *
+     * <p>为什么不是把 kind 改细：{@code kind} 是对外代码词表（DB/契约/审计都在用），
+     * 往里面塞工单号会污染状态词表；唯一键粒度只是索引问题，落在独立列上。
+     */
+    public static String scopeSuffixOf(SettlementCommand command) {
+        Objects.requireNonNull(command, "command");
+        return command.kind() == SettlementCommand.SettlementKind.ESCROW_REFUND
+                ? command.businessEventId()
+                : command.kind().idempotencySuffix();
+    }
+
     public SettlementRecord settled(Instant now) {
         requireTransition(State.SETTLED);
-        return new SettlementRecord(settlementId, businessEventId, kind, tenantId, orderId, aggregateType,
-                payerAccountId, payeeAccountId, amount, State.SETTLED, operatorId, traceId, requestedAt,
-                Objects.requireNonNull(now, "now"), null, version + 1);
+        return new SettlementRecord(settlementId, businessEventId, kind, uniqueSuffix, tenantId, orderId,
+                aggregateType, payerAccountId, payeeAccountId, amount, State.SETTLED, operatorId, traceId,
+                requestedAt, Objects.requireNonNull(now, "now"), null, version + 1);
     }
 
     public SettlementRecord failed(String reason, Instant now) {
         requireTransition(State.FAILED);
-        return new SettlementRecord(settlementId, businessEventId, kind, tenantId, orderId, aggregateType,
-                payerAccountId, payeeAccountId, amount, State.FAILED, operatorId, traceId, requestedAt, null,
-                reason, version + 1);
+        return new SettlementRecord(settlementId, businessEventId, kind, uniqueSuffix, tenantId, orderId,
+                aggregateType, payerAccountId, payeeAccountId, amount, State.FAILED, operatorId, traceId,
+                requestedAt, null, reason, version + 1);
     }
 
     /** 结算被红冲（业务侧撤销放款等）：分录层面的反向由账本负责，这里只更新业务状态。 */
     public SettlementRecord reversed(String reason, Instant now) {
         requireTransition(State.REVERSED);
-        return new SettlementRecord(settlementId, businessEventId, kind, tenantId, orderId, aggregateType,
-                payerAccountId, payeeAccountId, amount, State.REVERSED, operatorId, traceId, requestedAt, settledAt,
-                reason, version + 1);
+        return new SettlementRecord(settlementId, businessEventId, kind, uniqueSuffix, tenantId, orderId,
+                aggregateType, payerAccountId, payeeAccountId, amount, State.REVERSED, operatorId, traceId,
+                requestedAt, settledAt, reason, version + 1);
     }
 
     public SettlementRecord retried(Instant now) {
         requireTransition(State.PENDING);
-        return new SettlementRecord(settlementId, businessEventId, kind, tenantId, orderId, aggregateType,
-                payerAccountId, payeeAccountId, amount, State.PENDING, operatorId, traceId, requestedAt, null,
-                null, version + 1);
+        return new SettlementRecord(settlementId, businessEventId, kind, uniqueSuffix, tenantId, orderId,
+                aggregateType, payerAccountId, payeeAccountId, amount, State.PENDING, operatorId, traceId,
+                requestedAt, null, null, version + 1);
     }
 
     private void requireTransition(State target) {
@@ -103,9 +126,9 @@ public record SettlementRecord(
         }
     }
 
-    /** 结算唯一键：同一订单同一类型只能成功一次。 */
+    /** 结算唯一键：同一订单同一类型只能成功一次；退款按工单粒度细化（见 {@link #scopeSuffixOf}）。 */
     public String uniqueKey() {
-        return tenantId + ":" + orderId + ":" + kind.idempotencySuffix();
+        return tenantId + ":" + orderId + ":" + kind.idempotencySuffix() + ":" + uniqueSuffix;
     }
 
     public boolean isSettled() {

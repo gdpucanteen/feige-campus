@@ -19,6 +19,8 @@ import com.feige.v2.identity.domain.AccountStatus;
 import com.feige.v2.identity.domain.VerificationType;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.platform.media.MediaObject;
+import com.feige.v2.platform.operation.Activity;
+import com.feige.v2.platform.operation.ActivitySignup;
 import com.feige.v2.platform.operation.Announcement;
 import com.feige.v2.platform.operation.FeedbackTicket;
 import com.feige.v2.platform.operation.PageModel;
@@ -118,12 +120,17 @@ public final class AdminStateVocabulary {
             CourseRating.DELETED);
 
     /**
-     * 出处：{@code V7__community_operation_course_ai.sql} 里 {@code activity.state} 的列声明域。
-     * 活动没有领域类也没有写入用例（{@code POST /admin/activities} 恒 503），所以这里只能以列为准；
-     * 一旦活动真的开始落库，这一条必须改成引用领域枚举，否则它就是下一个编造值域。
+     * 出处：{@link Activity} 的公开状态常量（V94 起活动有了领域类与写入用例，值域改挂领域枚举——
+     * 这正是 V7 当时留下的"一旦活动开始落库，这一条必须改成引用领域枚举"那句注解要求的事）。
+     * SETTLED 目前没有写入方（结算要有资金出口，属未交付能力），保留它是为了不把契约值域收窄，
+     * 不是"将来会写"的承诺。
      */
-    public static final List<String> ACTIVITY = List.of("DRAFT", "OPEN", "FULL", "CLOSED", "CANCELLED",
-            "SETTLED");
+    public static final List<String> ACTIVITY = List.of(Activity.STATE_DRAFT, Activity.STATE_OPEN,
+            Activity.STATE_FULL, Activity.STATE_CLOSED, Activity.STATE_CANCELLED, Activity.STATE_SETTLED);
+
+    /** 出处：{@link ActivitySignup} 的公开状态常量（V94）。CHECKED_IN 是终态，WAITLISTED 未占座。 */
+    public static final List<String> ACTIVITY_SIGNUP = List.of(ActivitySignup.SIGNED_UP,
+            ActivitySignup.WAITLISTED, ActivitySignup.CANCELLED, ActivitySignup.CHECKED_IN);
 
     /**
      * 订单是两台状态机共用一列（{@code secondhand_order.order_state} ⋃ {@code errand_order.order_state}），
@@ -407,6 +414,12 @@ public final class AdminStateVocabulary {
     public static final List<String> WITHDRAWAL_STATE =
             names(com.feige.v2.money.domain.settlement.SettlementRecord.State.values());
 
+    /** 出处：{@link com.feige.v2.platform.operation.AdSlot} 三格（V85 广告位投放）。 */
+    public static final List<String> AD_SLOT_STATE = List.of(
+            com.feige.v2.platform.operation.AdSlot.DRAFT,
+            com.feige.v2.platform.operation.AdSlot.ACTIVE,
+            com.feige.v2.platform.operation.AdSlot.PAUSED);
+
     /**
      * 出参枚举格登记表：键是<b>契约里的行 schema 名 + 属性名</b>，值是那一格的可发值。
      *
@@ -441,6 +454,7 @@ public final class AdminStateVocabulary {
             Map.entry("Announcement.state", ANNOUNCEMENT),
             Map.entry("PageTemplate.state", PAGE),
             Map.entry("Activity.state", ACTIVITY),
+            Map.entry("ActivitySignupItem.state", ACTIVITY_SIGNUP),
             Map.entry("Rating.state", RATING),
             Map.entry("Rating.targetType", RATING_TARGET_TYPE),
             Map.entry("AdminReport.status", REPORT_STATUS),
@@ -503,6 +517,8 @@ public final class AdminStateVocabulary {
             // V77：提现队列状态（必发格，requireEmitted）
             Map.entry("AdminWithdrawalRecord.state", WITHDRAWAL_STATE),
             Map.entry("AdminWithdrawalView.state", WITHDRAWAL_STATE),
+            // V85：广告位投放状态（必发格，requireEmitted；契约队列行与动作回执同形，只此一枚键）
+            Map.entry("AdminAdSlotRecord.state", AD_SLOT_STATE),
             Map.entry("ExportJob.state", EXPORT_JOB_STATE));
 
     /**

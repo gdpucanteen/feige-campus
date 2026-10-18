@@ -160,7 +160,9 @@ final class V2MoneyEndpointHarness {
     static SettlementRecord withdrawalRecord(long tenantId, PublicId accountId, SettlementRecord.State state,
                                              long amountMinor) {
         return new SettlementRecord(WITHDRAWAL, "withdrawal:" + WITHDRAWAL + ":payout",
-                SettlementCommand.SettlementKind.WITHDRAWAL, tenantId, WITHDRAWAL, "withdrawal", accountId, null,
+                SettlementCommand.SettlementKind.WITHDRAWAL,
+                SettlementCommand.SettlementKind.WITHDRAWAL.idempotencySuffix(), tenantId, WITHDRAWAL, "withdrawal",
+                accountId, null,
                 cny(amountMinor), state, STUDENT, "trace-1", T0,
                 state == SettlementRecord.State.SETTLED ? T0.plusSeconds(3_600) : null,
                 state == SettlementRecord.State.FAILED ? "渠道拒绝出款" : null, 1L);

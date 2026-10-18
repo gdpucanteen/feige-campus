@@ -38,6 +38,12 @@ public enum EventKind {
             Priority.NORMAL),
     ERRAND_LOCATION_STALE("errand.locationStale", 1, "errand_location_track", "commerce", Category.TRADE,
             Priority.NORMAL),
+    /** 骑手资质审批通过（管理端 approve 落库后投递；收件人=骑手本人，通知其可开始接单）。 */
+    ERRAND_RIDER_APPROVED("errand.riderApproved", 1, "rider_profile", "commerce", Category.TRADE,
+            Priority.HIGH),
+    /** 骑手资质驳回（管理端 deny 落库后投递；收件人=骑手本人，通知驳回原因并可补件重提）。 */
+    ERRAND_RIDER_DENIED("errand.riderDenied", 1, "rider_profile", "commerce", Category.TRADE,
+            Priority.HIGH),
 
     // ---- 内容 / 访问策略 ----
     CONTENT_PUBLISHED("content.published", 1, "content", "content", Category.SEARCH, Priority.NORMAL),

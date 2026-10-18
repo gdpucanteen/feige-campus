@@ -256,6 +256,19 @@ class JooqCommentRepositoryTest {
         assertThat(db.lastBindings()[1]).isEqualTo(5L);
     }
 
+    @Test
+    @DisplayName("countOf：content_id 谓词 + 排除已删（与楼中楼计数、详情出口同口径 B2，不再含已删行）")
+    void countOfExcludesDeleted() {
+        db.enqueueEmptySelect();
+        repository.countOf(PublicId.random());
+        String sql = db.last().normalised();
+        assertThat(sql).contains("content_id` = ?");
+        assertThat(sql).as("已删行不计入——与内容侧 JooqCommentThreadQueryAdapter.countOf 同名同义")
+                .contains("deleted_at` is null")
+                .contains("state` <> ?");
+        assertThat(db.lastBindings()[1]).as("state 谓词绑定 DELETED").isEqualTo("DELETED");
+    }
+
     // ==================== B1.3：HOTTEST 复合 keyset 与楼层显式排序 ====================
 
     private Object[] topLevelRow(PublicId commentId, int replyCount) {

@@ -358,18 +358,26 @@ public class V2SocialConfiguration {
 
     @Bean
     NotificationApplicationService socialNotificationApplicationService(
-            SocialConfiguration.SocialServices services) {
-        return services.notifications();
+            SocialConfiguration.SocialServices services, ObjectProvider<V2Metrics> metrics) {
+        NotificationApplicationService service = services.notifications();
+        service.setMetrics(metrics.getIfAvailable(V2Metrics::noop));
+        return service;
     }
 
     @Bean
-    CommentApplicationService socialCommentApplicationService(SocialConfiguration.SocialServices services) {
-        return services.comments();
+    CommentApplicationService socialCommentApplicationService(SocialConfiguration.SocialServices services,
+                                                              ObjectProvider<V2Metrics> metrics) {
+        CommentApplicationService service = services.comments();
+        service.setMetrics(metrics.getIfAvailable(V2Metrics::noop));
+        return service;
     }
 
     @Bean
-    ReactionApplicationService socialReactionApplicationService(SocialConfiguration.SocialServices services) {
-        return services.reactions();
+    ReactionApplicationService socialReactionApplicationService(SocialConfiguration.SocialServices services,
+                                                                ObjectProvider<V2Metrics> metrics) {
+        ReactionApplicationService service = services.reactions();
+        service.setMetrics(metrics.getIfAvailable(V2Metrics::noop));
+        return service;
     }
 
     @Bean
@@ -383,8 +391,11 @@ public class V2SocialConfiguration {
     }
 
     @Bean
-    FollowApplicationService socialFollowApplicationService(SocialConfiguration.SocialServices services) {
-        return services.follows();
+    FollowApplicationService socialFollowApplicationService(SocialConfiguration.SocialServices services,
+                                                            ObjectProvider<V2Metrics> metrics) {
+        FollowApplicationService service = services.follows();
+        service.setMetrics(metrics.getIfAvailable(V2Metrics::noop));
+        return service;
     }
 
     @Bean

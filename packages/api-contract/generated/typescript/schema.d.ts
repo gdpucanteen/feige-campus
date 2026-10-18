@@ -2857,7 +2857,13 @@ export interface paths {
             };
             cookie?: never;
         };
-        get?: never;
+        /**
+         * 发布者查看骑手当前位置摘要（只读）
+         * @description 发布者/管理员查看履约期骑手位置：坐标按展示精度取整（约 110m 网格），精确坐标永不下发。
+         *     仅订单参与方或管理员可读（非参与方 403）；骑手未同意定位时 status=CONSENT_REQUIRED、坐标缺席。
+         *     送达待确认后状态 STOPPED，保留最后一个有效点。该端点是只读摘要，不要求幂等键。
+         */
+        get: operations["getErrandLocation"];
         put?: never;
         /**
          * 履约期定位上报（幂等键 providerEventId）
@@ -2941,7 +2947,13 @@ export interface paths {
             };
             cookie?: never;
         };
-        get?: never;
+        /**
+         * 查看当前四位收货码（仅下单用户本人）
+         * @description V4 二批补齐：发布者在待确认/完成/争议态查看当前生效的四位收货码明文（只读、无副作用、
+         *     不带幂等键）。发布侧进入 DELIVERED_AWAITING_CONFIRMATION 卡片时直接展示本结果，
+         *     不必先重签才能看到码。非发布者 403；订单不存在 404；订单无可核验收货码 409。
+         */
+        get: operations["getErrandReceiptCode"];
         put?: never;
         /**
          * 骑手提交四位收货码完成订单（COMPLETED_MANUAL）
@@ -3249,6 +3261,29 @@ export interface paths {
         /** 提交/更新骑手资质材料 */
         put: operations["submitMyRiderEligibility"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/errand/riders/me/training-pass": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 提交骑手规则培训考试成绩
+         * @description V91 后端硬闸：score < 80 直接 400 且不写 training_passed_at（响应的 details 说明差几分）； score 超出 0~100 同样 400。已通过的档案（training_passed_at 非空）重考是**幂等空操作**： 影响 0 行、返回此前通过时刻，不抛乐观锁冲突——重考不会覆盖"第一次通过"这个事实。 通过事实是 submitMyRiderEligibility 的后端前置：未通过者提交材料会被 400 拒绝 （"请先完成骑手规则培训考试"）。前端 storage 里的通过标记只是体验缓存， 这一列才是最终闸；缓存与列不一致时以列为准。
+         */
+        post: operations["submitMyRiderTrainingExam"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3835,6 +3870,83 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/activities/{activityId}/signups": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                activityId: components["schemas"]["UuidV7"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 报名活动
+         * @description 名额裁决在服务端 SQL 的单行条件 UPDATE 上完成（signed_up_count = signed_up_count + 1 WHERE capacity = 0 OR signed_up_count < capacity），不做「先 COUNT 再 INSERT」—— 后者在默认隔离级别下是 TOCTOU，两个请求会同时读到「还剩 1 个座位」然后都插入。 capacity = 0 表示不限名额（不是零座位）。满员时自动进候补（state=WAITLISTED）而不是报错； 报名已截止/活动已结束 409，跨校 activityId 404。一人一活动只有一行； 报名是幂等的——已经报过（含已签到）返回 200 + 现状而不是 409，取消后可重新报名并复用该行。
+         */
+        post: operations["signUpForActivity"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/activities/{activityId}/signups/me": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                activityId: components["schemas"]["UuidV7"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 我在该活动的报名事实
+         * @description 未报名返回 404，不返回空壳 200（前端不必猜「没报过」还是「接口没通」）。 已取消的行照常返回，让前端能区分「没报过」与「取消过」。
+         */
+        get: operations["getMyActivitySignup"];
+        put?: never;
+        post?: never;
+        /**
+         * 取消报名
+         * @description 释放座位后按报名先后自动递补一位候补（响应里 promoted 非空即表示发生了递补）。 已签到（CHECKED_IN）不可取消，返回 409——已到场的人再「取消报名」没有语义。 已是取消态重复提交同样 409，不静默成功。
+         */
+        delete: operations["cancelMyActivitySignup"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/activities/signups/mine": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 我的报名列表
+         * @description 含已取消的行；按报名先后（id 升序，UUIDv7 即时间序）游标翻页。
+         */
+        get: operations["listMyActivitySignups"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/boards": {
         parameters: {
             query?: never;
@@ -3878,6 +3990,127 @@ export interface paths {
          */
         post: operations["submitFeedback"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/courses": {
+        parameters: {
+            query?: {
+                /** @description 不透明游标（上一次响应的 nextCursor）；缺省表示第一页。禁止 page/size/offset。 */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description 单页条数 */
+                limit?: components["parameters"]["Limit"];
+            };
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 本校课程列表
+         * @description 列出当前学校的课程：教务导入产生的当前事实，**不带 termCode** —— 课程行没有"批次/历史"
+         *     概念（历史只存在于排课），所以这里就是当前全部课程。学生端靠它取得 courseId，
+         *     才谈得上课程详情与评价；没有这个列表，评价端点就是一个拿不到参数的空壳。
+         *     租户只信令牌，不接受入参租户。
+         */
+        get: operations["listCourses"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/courses/{courseId}": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 课程 ID */
+                courseId: components["parameters"]["CourseIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 课程详情（含评分聚合）
+         * @description 课程详情与评分聚合。跨校 courseId 一律 403（TENANT_MISMATCH），不存在 404。
+         *     聚合来自读模型（SQL 侧按分值 GROUP BY 派生），代价与评价条数无关 ——
+         *     不存在"评价太多算不出来"的失败分支。
+         */
+        get: operations["getCourse"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/courses/{courseId}/ratings": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 课程 ID */
+                courseId: components["parameters"]["CourseIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 课程评价列表
+         * @description 按课程列出已发布的评价。可读性与作者掩码由可见性策略判定，**被判定不可读的评价仍然占位**
+         *     （masked=true、正文替换为占位），分页数量因此保持稳定。单页 1~100。
+         */
+        get: operations["listCourseRatings"];
+        put?: never;
+        /**
+         * 提交课程评价
+         * @description 一人一课**一条事实**：重复提交 409（uk_rating 唯一键），不做"覆盖式改分" ——
+         *     改分走先删除再提交，让每次提交都留下独立事实。课程不存在 404、跨校课程 403。
+         *     提交成功后重算该课程评分聚合。
+         */
+        post: operations["submitCourseRating"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/ratings/{ratingId}": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 评价 ID */
+                ratingId: components["parameters"]["RatingIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 删除自己的课程评价
+         * @description 只能删自己写的评价（作者身份取自签名态，不接受入参作者）。删除后重算该课程聚合；
+         *     评价不存在或不是本人所写一律 404/403，不泄露"这条评价存在但不属于你"。
+         *     状态迁移型端点：幂等键只用于入口防重复提交，恰好一次由领域状态 CAS 保证——
+         *     重复删除已删评价按不存在 404，不伪造 204。
+         */
+        delete: operations["deleteOwnCourseRating"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4020,6 +4253,172 @@ export interface paths {
          */
         post: operations["adminRejectWithdrawal"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/admin/ad-slots": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 广告位投放队列（V85 接线）
+         * @description 本校广告位读模型（id/placement/state），明细以创建/启停回执为准。
+         */
+        get: operations["adminListAdSlots"];
+        put?: never;
+        /** 创建广告位（V85 接线：域/仓储已存在，本批出 REST 面） */
+        post: operations["adminCreateAdSlot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/admin/ad-slots/{id}/activate": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 上线广告位（V85；DRAFT/PAUSED → ACTIVE） */
+        post: operations["adminActivateAdSlot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/admin/ad-slots/{id}/pause": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 暂停广告位（V85） */
+        post: operations["adminPauseAdSlot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/admin/security/login-logs": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 登录日志（V88；撞库与异常登录分析）
+         * @description 校级管理员只看本校（tenantId = 当前校）；平台管理员跨校看全部（不按租户收窄）。
+         *     撞库尝试（登录名不存在，tenantId=null）只有平台管理员可见。游标分页。
+         *     登录审计含明文登录名/设备指纹（PII）：每次查看写一行 operation_audit。
+         */
+        get: operations["adminListLoginLogs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/admin/security/policy": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 安全策略全量（V88，平台级）
+         * @description 可配置的安全参数（登录锁定、密码强度、异常告警开关等）。条目由服务端白名单封死（9 键），一次拉全、不翻页。security_policy 是 GLOBAL 表，仅平台管理员可读。
+         */
+        get: operations["adminListSecurityPolicy"];
+        /**
+         * 批量更新安全策略（V88，平台级）
+         * @description 只允许已知键，未知键 400。改库即生效（访问方 5s 短缓存，最多 5 秒扩散，无需重启）。写入影响全部学校，仅平台管理员可操作，每次更新写一行 operation_audit。
+         */
+        put: operations["adminUpdateSecurityPolicy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/admin/security/ip-whitelist": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * IP 白名单全量（V88，平台级）
+         * @description 全部白名单条目，一次拉全、不翻页。admin_ip_whitelist 是 GLOBAL 表，仅平台管理员可读。
+         */
+        get: operations["adminListIpWhitelist"];
+        put?: never;
+        /**
+         * 新增 IP 白名单（V88，平台级）
+         * @description 单 IP 或 CIDR；格式非法 400，重复 409。改库即生效（5s 内扩散）。GLOBAL 访问控制，仅平台管理员可操作，每次新增写一行 operation_audit。
+         */
+        post: operations["adminAddIpWhitelist"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/admin/security/ip-whitelist/{id}": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 删除 IP 白名单（V88，平台级）
+         * @description 不存在 404。删除后最多 5s 内生效。GLOBAL 访问控制，仅平台管理员可操作，每次删除写一行 operation_audit。
+         */
+        delete: operations["adminRemoveIpWhitelist"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4387,6 +4786,184 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/admin/users/{id}/timeline": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 用户 ID（匿名内容不会出现在此列表，故不触发别名泄露） */
+                id: components["parameters"]["UserIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 用户行为时间线
+         * @description 按 type 拉取该用户的帖子/跑腿/二手活动，按创建时间倒序游标翻页。
+         *     type=posts: 该用户发过的帖子；type=errand: 发过的单+接过的单；type=secondhand: 卖过的+买过的。
+         */
+        get: operations["adminUserTimeline"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/admin/users/{id}": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 用户 ID（匿名内容不会出现在此列表，故不触发别名泄露） */
+                id: components["parameters"]["UserIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 账号详细状态（封禁/禁言标记、原因、注册与最后活跃时间）
+         * @description 档案抽屉的事实源：banned/banReason 走 DISABLED 状态机；mutedUntil/muteReason 走
+         *     V92 禁言列；mutedNow 是"晚于 now"的实时判定（不回填历史）。敏感读取不缓存，每次进抽屉重取。
+         */
+        get: operations["adminGetUserDetail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/admin/users/{id}/mute": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 用户 ID（匿名内容不会出现在此列表，故不触发别名泄露） */
+                id: components["parameters"]["UserIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 禁言用户（只压发帖/评论/点赞/私信，不压登录与浏览）
+         * @description durationMinutes 缺省或 0 = 永久（应用层写成远期时刻，表层仍只有可空时间列）。
+         *     危险操作落 operation_audit；角色开启 MFA 时 otpCode 必填。
+         */
+        post: operations["adminMuteUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/admin/users/{id}/unmute": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 用户 ID（匿名内容不会出现在此列表，故不触发别名泄露） */
+                id: components["parameters"]["UserIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 解除用户禁言 */
+        post: operations["adminUnmuteUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/admin/users/{id}/ban": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 用户 ID（匿名内容不会出现在此列表，故不触发别名泄露） */
+                id: components["parameters"]["UserIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 拉黑（封禁）用户
+         * @description 复用 DISABLED 状态机，登录与所有鉴权接口一律拒绝；落审计并吊销会话。
+         */
+        post: operations["adminBanUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/admin/users/{id}/unban": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 用户 ID（匿名内容不会出现在此列表，故不触发别名泄露） */
+                id: components["parameters"]["UserIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 解除拉黑 */
+        post: operations["adminUnbanUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/admin/content/batch-action": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 内容批量审核
+         * @description 逐个执行 delete/restore/pin/unpin，失败的 ID 收集到 failedIds；每个成功操作写审计日志。
+         *     批量内每个 ID 的命令都携带同一个 Idempotency-Key（缺失或格式非法整批 400，
+         *     与单条内容处置端点同口径——逐条下发时键相同，重放按领域 Inbox 逐条去重）。
+         */
+        post: operations["adminContentBatchAction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/admin/orders": {
         parameters: {
             query?: never;
@@ -4408,6 +4985,36 @@ export interface paths {
          *     绝不由申请人诉求的数额决定；执行按裁决金额投递退款命令（继续履行/放款/驳回类不产生退款）。
          */
         post: operations["adminActOnOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/admin/orders/{id}/conversation": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 资源 ID */
+                id: components["parameters"]["ResourceIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 订单沟通记录（买卖双方私信会话，查看即审计）
+         * @description 管理员在客诉与仲裁处置时只读二手订单买卖双方的私信往来。订单经同一状态机的
+         *     `findForActor` 读取（管理角色过 administrative 闸 + 同校谓词，跨校单 404），
+         *     会话按订单聚合自带的买家/卖家对在服务端租户谓词内查询。
+         *     双方从未开过会话不是错误：返回 `messages` 空数组且 `conversationId` 缺省。
+         *     一次查看落一行 `SECONDHAND_ORDER_CHAT_VIEW` 操作审计，理由必填。
+         */
+        get: operations["getAdminOrderConversation"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4917,6 +5524,33 @@ export interface paths {
          *     理由 + 审批引用 + operation_audit 强制（denied_by 记入审计备注）。
          */
         post: operations["denyErrandRider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/admin/errand/riders/{id}/documents": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                id: components["schemas"]["UuidV7"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 查看骑手上传的全部证件照片（审批不再盲审）
+         * @description S1：管理端审批骑手前查看其上传的所有证件（doc_type + mediaId + 短时效签名 URL）。
+         *     签名 URL 走 issueAdminAuditUrl（待审/已拒/隔离的媒体在审核语境下可看，已删除仍 404）。
+         *     每次查看写 operation_audit（ERRAND_RIDER_DOCUMENTS_VIEW）——证件照含 PII，管理员看了必须留痕。
+         */
+        get: operations["listErrandRiderDocuments"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5520,6 +6154,56 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/admin/activities/{activityId}/signups": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                activityId: components["schemas"]["UuidV7"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 活动报名名单
+         * @description 按报名先后排序，供现场核验签到。跨校 activityId 一律 404（不泄露别校有这个活动）。 名单含已取消与候补的行——现场要能回答「这个人为什么不在座位上」。
+         */
+        get: operations["adminListActivitySignups"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/admin/activity-signups/{signupId}/check-in": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                signupId: components["schemas"]["UuidV7"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 核验活动签到
+         * @description 只有占着座（SIGNED_UP）的报名可以核销。重复扫码幂等——返回当前事实、不重复记账， 因为检票口必然有重试（网络抖动、手抖连点），把重试判成 409 会卡住一个人。 候补（未占座）与已取消是真实的状态冲突，返回 409 并点名原因。
+         */
+        post: operations["adminCheckInActivitySignup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/admin/courses": {
         parameters: {
             query?: never;
@@ -5561,7 +6245,12 @@ export interface paths {
          */
         get: operations["adminGetComment"];
         put?: never;
-        post?: never;
+        /**
+         * 管理员删除评论
+         * @description 走评论域 hideByModeration：终态 DELETED，不冒充作者自删。同校由领域裁决；
+         *     理由必填并落 operation_audit（动作码 COMMENT_DELETE）。需 Idempotency-Key 头。
+         */
+        post: operations["adminDeleteComment"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5984,11 +6673,20 @@ export interface components {
         Visibility: "PUBLIC" | "SCHOOL_ONLY" | "PRIVATE" | "FRIENDS_ONLY" | "VERIFIED_ONLY";
         /** @enum {string} */
         LedgerCategory: "TOP_UP" | "PAYMENT" | "REFUND" | "SETTLEMENT" | "WITHDRAWAL" | "TIP" | "SCORE_REDEEM" | "AI_USAGE" | "AI_REFUND" | "ADJUSTMENT";
-        /** @enum {string} */
+        /**
+         * @description 支付渠道展示词表。WALLET/OFFLINE 是钱包余额与线下支付的展示位。域内 feige-money PaymentChannel 是三值（WECHAT / WECHAT_FALLBACK / TIANQUE）：备用渠道 WECHAT_FALLBACK（主渠道故障时启用） 在本词表没有枚举位，交付层折入 WECHAT——前端因此看不出这笔走的是主渠道还是备用渠道。 如需区分，先在本词表补 WECHAT_FALLBACK 再改 V2PaymentController#channelOf，不得只在一边加值。
+         * @enum {string}
+         */
         PaymentChannel: "WECHAT" | "TIANQUE" | "WALLET" | "OFFLINE";
-        /** @enum {string} */
+        /**
+         * @description 支付单的**展示派生**状态，不是状态轴上的原值：由领域 (PaymentState, 已退金额) 派生—— CREATED/AUTHORIZED 同落 PAYING，PAID→SUCCEEDED，REFUNDED_PARTIAL→PARTIAL_REFUNDED， REFUNDED_FULL→REFUNDED。因此 **CREATED 一格在响应里永不出现**（词表保留位）， 且不能按本词表做 SQL 谓词筛选（见 GET /api/v2/payments 的 status 参数）。
+         * @enum {string}
+         */
         PaymentStatus: "CREATED" | "PAYING" | "SUCCEEDED" | "FAILED" | "CLOSED" | "REFUNDED" | "PARTIAL_REFUNDED";
-        /** @enum {string} */
+        /**
+         * @description 退款单状态。领域 RefundState 只有 REQUESTED/PROCESSING/SUCCEEDED/FAILED 四态； **FINAL 在领域没有对应阶段**，是词表保留位，响应里不会出现。
+         * @enum {string}
+         */
         RefundStatus: "REQUESTED" | "PROCESSING" | "SUCCEEDED" | "FAILED" | "FINAL";
         /** @enum {string} */
         WithdrawalStatus: "REQUESTED" | "PAID" | "FAILED";
@@ -6001,7 +6699,7 @@ export interface components {
          *     两者刻意不互相 $ref——合二为一会让"改筛选口径"和"改展示口径"变成同一处改动。
          * @enum {string}
          */
-        SecondhandOrderListState: "CREATED" | "AWAITING_PAYMENT" | "PAID" | "SHIPPED" | "CONFIRMED" | "REFUND_REQUESTED" | "REFUNDED" | "COMPLETED" | "CLOSED";
+        SecondhandOrderListState: "CREATED" | "AWAITING_PAYMENT" | "PAID" | "SHIPPED" | "CONFIRMED" | "COMPLETED" | "REFUND_REQUESTED" | "REFUNDED" | "CLOSED";
         /**
          * @description 跑腿订单状态词表 V4（feige-commerce ErrandOrderState，逐字同序）：UNPAID 已下单待支付；PAID 已支付待接单（接单广场池）；ACCEPTED 已接单履约中；PICKED_UP 已取货；DELIVERED_AWAITING_CONFIRMATION 已送达待确认；COMPLETED_MANUAL 收货码完成；COMPLETED_AUTO 到期自动完结；COMPLETED_ADMIN 管理员人工完结；CANCELLED 已取消（关单方式见 closeKind）；DISPUTED 待确认期异议（阻断自动完结）；POST_COMPLETION_DISPUTE 售后期争议（不改写完成事实）。三种完成态与 CANCELLED 是终态；售后期争议不是终态，必须还原到原完成态。V3 的 CREATED/AWAITING_PAYMENT/OPEN/DELIVERED/COMPLETED/EXPIRED 派生词全部废止
          * @enum {string}
@@ -6032,7 +6730,7 @@ export interface components {
          * @description 稳定错误码，与 server-v2 `ErrorCode` 枚举一一对应；一经发布不得改名或复用
          * @enum {string}
          */
-        ErrorCode: "VALIDATION_FAILED" | "RESOURCE_NOT_FOUND" | "CONFLICT" | "INTERNAL_ERROR" | "MAINTENANCE_MODE" | "CLIENT_UPGRADE_REQUIRED" | "WRITE_FROZEN" | "CAPABILITY_NOT_CONFIGURED" | "METHOD_NOT_ALLOWED" | "UNSUPPORTED_MEDIA_TYPE" | "AUTH_INVALID_CREDENTIALS" | "AUTH_TOKEN_EXPIRED" | "AUTH_TOKEN_REVOKED" | "AUTH_REFRESH_REPLAY" | "AUTH_DEVICE_NOT_TRUSTED" | "AUTH_MFA_REQUIRED" | "AUTH_MFA_INVALID" | "ACCOUNT_DISABLED" | "ACCOUNT_NOT_ACTIVE" | "ACCESS_DENIED" | "TENANT_MISMATCH" | "TENANT_SWITCH_NOT_ALLOWED" | "TENANT_CONTEXT_MISSING" | "TENANT_DISABLED" | "ADMIN_ACTION_REQUIRES_APPROVAL" | "STUDENT_VERIFICATION_REQUIRED" | "STUDENT_VERIFICATION_PENDING" | "STUDENT_VERIFICATION_REJECTED" | "STUDENT_VERIFICATION_EXPIRED" | "STUDENT_VERIFICATION_REVOKED" | "STUDENT_VERIFICATION_DUPLICATE" | "STUDENT_NUMBER_CONFLICT" | "STUDENT_VERIFICATION_DISABLED" | "CONTENT_VISIBILITY_DENIED" | "IDEMPOTENT_REPLAY" | "IDEMPOTENT_KEY_REUSED" | "OPTIMISTIC_LOCK_CONFLICT" | "EVENT_ALREADY_CONSUMED" | "PAYMENT_ORDER_NOT_PAYABLE" | "PAYMENT_GATEWAY_UNAVAILABLE" | "PAYMENT_CALLBACK_SIGNATURE_INVALID" | "PAYMENT_CALLBACK_AMOUNT_MISMATCH" | "PAYMENT_CALLBACK_MERCHANT_MISMATCH" | "PAYMENT_CALLBACK_UNKNOWN_ORDER" | "PAYMENT_STATE_TRANSITION_DENIED" | "REFUND_EXCEEDS_PAID" | "REFUND_ALREADY_FINAL" | "WITHDRAW_INSUFFICIENT_BALANCE" | "NOTIFICATION_CHANNEL_UNAVAILABLE" | "LEDGER_IMBALANCE" | "LEDGER_ENTRY_DUPLICATE" | "LEDGER_INSUFFICIENT_BALANCE" | "LEDGER_ACCOUNT_FROZEN" | "SETTLEMENT_ALREADY_DONE" | "SETTLEMENT_NOT_ELIGIBLE" | "RECONCILIATION_DIFFERENCE" | "TRADE_STATE_TRANSITION_DENIED" | "TRADE_ALREADY_SHIPPED" | "TRADE_ALREADY_COMPLETED" | "TRADE_ESCROW_NOT_RELEASED" | "ERRAND_RIDER_NOT_ELIGIBLE" | "ERRAND_ALREADY_TAKEN" | "ERRAND_LOCATION_CONSENT_REQUIRED" | "ERRAND_LOCATION_FIRST_POINT_REQUIRED" | "ERRAND_AUTO_COMPLETION_BLOCKED" | "ERRAND_POST_SALE_WINDOW_CLOSED" | "ERRAND_RECEIPT_CODE_INVALID" | "ERRAND_RECEIPT_CODE_LOCKED" | "ERRAND_RECEIPT_CODE_NOT_CONFIGURED" | "ERRAND_EVIDENCE_POLICY_VIOLATED" | "ERRAND_EVIDENCE_NOT_OWNED" | "ERRAND_LOCATION_REJECTED" | "ERRAND_CONTACT_WINDOW_CLOSED" | "ERRAND_DISPUTE_ALREADY_OPEN" | "CONTENT_STATE_TRANSITION_DENIED" | "CONTENT_REVIEW_REQUIRED" | "CONTENT_DELETED" | "MEDIA_REJECTED" | "MEDIA_QUOTA_EXCEEDED" | "USER_BLOCKED" | "AUTH_WECHAT_NEED_PHONE" | "AUTH_CAPTCHA_INVALID" | "AUTH_SECURITY_QUESTION_REQUIRED" | "AUTH_RESET_CHALLENGE_INVALID" | "AUTH_SECURITY_ANSWER_MISMATCH" | "RATE_LIMITED" | "QUOTA_EXCEEDED" | "AI_TOKEN_INSUFFICIENT" | "DM_REQUEST_LIMIT";
+        ErrorCode: "VALIDATION_FAILED" | "RESOURCE_NOT_FOUND" | "CONFLICT" | "INTERNAL_ERROR" | "MAINTENANCE_MODE" | "CLIENT_UPGRADE_REQUIRED" | "WRITE_FROZEN" | "CAPABILITY_NOT_CONFIGURED" | "METHOD_NOT_ALLOWED" | "UNSUPPORTED_MEDIA_TYPE" | "AUTH_INVALID_CREDENTIALS" | "AUTH_TOKEN_EXPIRED" | "AUTH_TOKEN_REVOKED" | "AUTH_REFRESH_REPLAY" | "AUTH_DEVICE_NOT_TRUSTED" | "AUTH_MFA_REQUIRED" | "AUTH_MFA_INVALID" | "ACCOUNT_DISABLED" | "ACCOUNT_NOT_ACTIVE" | "ACCESS_DENIED" | "TENANT_MISMATCH" | "TENANT_SWITCH_NOT_ALLOWED" | "TENANT_CONTEXT_MISSING" | "TENANT_DISABLED" | "ADMIN_ACTION_REQUIRES_APPROVAL" | "STUDENT_VERIFICATION_REQUIRED" | "STUDENT_VERIFICATION_PENDING" | "STUDENT_VERIFICATION_REJECTED" | "STUDENT_VERIFICATION_EXPIRED" | "STUDENT_VERIFICATION_REVOKED" | "STUDENT_VERIFICATION_DUPLICATE" | "STUDENT_NUMBER_CONFLICT" | "STUDENT_VERIFICATION_DISABLED" | "CONTENT_VISIBILITY_DENIED" | "IDEMPOTENT_REPLAY" | "IDEMPOTENT_KEY_REUSED" | "OPTIMISTIC_LOCK_CONFLICT" | "EVENT_ALREADY_CONSUMED" | "PAYMENT_ORDER_NOT_PAYABLE" | "PAYMENT_GATEWAY_UNAVAILABLE" | "PAYMENT_CALLBACK_SIGNATURE_INVALID" | "PAYMENT_CALLBACK_AMOUNT_MISMATCH" | "PAYMENT_CALLBACK_MERCHANT_MISMATCH" | "PAYMENT_CALLBACK_UNKNOWN_ORDER" | "PAYMENT_STATE_TRANSITION_DENIED" | "REFUND_EXCEEDS_PAID" | "REFUND_ALREADY_FINAL" | "WITHDRAW_INSUFFICIENT_BALANCE" | "NOTIFICATION_CHANNEL_UNAVAILABLE" | "LEDGER_IMBALANCE" | "LEDGER_ENTRY_DUPLICATE" | "LEDGER_INSUFFICIENT_BALANCE" | "LEDGER_ACCOUNT_FROZEN" | "SETTLEMENT_ALREADY_DONE" | "SETTLEMENT_NOT_ELIGIBLE" | "RECONCILIATION_DIFFERENCE" | "TRADE_STATE_TRANSITION_DENIED" | "TRADE_ALREADY_SHIPPED" | "TRADE_ALREADY_COMPLETED" | "TRADE_ESCROW_NOT_RELEASED" | "ERRAND_RIDER_NOT_ELIGIBLE" | "ERRAND_ALREADY_TAKEN" | "ERRAND_LOCATION_CONSENT_REQUIRED" | "ERRAND_LOCATION_FIRST_POINT_REQUIRED" | "ERRAND_AUTO_COMPLETION_BLOCKED" | "ERRAND_POST_SALE_WINDOW_CLOSED" | "ERRAND_RECEIPT_CODE_INVALID" | "ERRAND_RECEIPT_CODE_LOCKED" | "ERRAND_RECEIPT_CODE_NOT_CONFIGURED" | "ERRAND_EVIDENCE_POLICY_VIOLATED" | "ERRAND_EVIDENCE_NOT_OWNED" | "ERRAND_LOCATION_REJECTED" | "ERRAND_CONTACT_WINDOW_CLOSED" | "ERRAND_DISPUTE_ALREADY_OPEN" | "CONTENT_STATE_TRANSITION_DENIED" | "CONTENT_REVIEW_REQUIRED" | "CONTENT_DELETED" | "MEDIA_REJECTED" | "MEDIA_QUOTA_EXCEEDED" | "USER_BLOCKED" | "AUTH_WECHAT_NEED_PHONE" | "AUTH_CAPTCHA_INVALID" | "AUTH_SECURITY_QUESTION_REQUIRED" | "AUTH_RESET_CHALLENGE_INVALID" | "AUTH_SECURITY_ANSWER_MISMATCH" | "LOGIN_LOCKED" | "ACCOUNT_MUTED" | "RATE_LIMITED" | "QUOTA_EXCEEDED" | "AI_TOKEN_INSUFFICIENT" | "DM_REQUEST_LIMIT";
         /** @description 统一错误信封，一比一映射 server-v2 `ApiErrorEnvelope`；客户端只需依赖 code/number 分支 */
         Error: {
             code: components["schemas"]["ErrorCode"];
@@ -7717,6 +8415,42 @@ export interface components {
             serverNow: components["schemas"]["DateTimeRfc3339"];
         };
         /**
+         * @description 骑手位置只读摘要（GET /errand/orders/{id}/location）。坐标按展示精度取整，精确坐标永不出服务端；骑手未同意定位时 consented=false 且坐标缺席。
+         * @example {
+         *       "status": "ACTIVE",
+         *       "displayLatitude": 23.123,
+         *       "displayLongitude": 113.456,
+         *       "lastReportAt": "2026-09-29T02:05:00Z",
+         *       "consented": true,
+         *       "serverNow": "2026-09-29T02:05:01Z"
+         *     }
+         */
+        ErrandLocationSummary: {
+            /**
+             * @description 轨迹状态词表（与上报响应同集）
+             * @enum {string}
+             */
+            status: "CONSENT_REQUIRED" | "ACTIVE" | "STALE" | "JUMP_DETECTED" | "NETWORK_UNAVAILABLE" | "STOPPED";
+            /** @description 异常原因摘要；正常省略 */
+            anomalyReason?: string;
+            /**
+             * Format: double
+             * @description 展示精度纬度（约 110m 网格）；无轨迹点时省略
+             */
+            displayLatitude?: number;
+            /**
+             * Format: double
+             * @description 展示精度经度（约 110m 网格）；无轨迹点时省略
+             */
+            displayLongitude?: number;
+            /** @description 最近一个有效轨迹点时刻；无轨迹点省略 */
+            lastReportAt?: components["schemas"]["DateTimeRfc3339"];
+            /** @description 骑手是否已完成定位同意；false 时坐标均缺席 */
+            consented: boolean;
+            /** @description 服务端当前时刻 */
+            serverNow: components["schemas"]["DateTimeRfc3339"];
+        };
+        /**
          * @description 取货/送达共用的阶段证据请求（V4）。证据是否必交由订单快照策略裁决：REQUIRED 阶段缺证据 422、DISABLED 阶段上传证据同样 422（ERRAND_EVIDENCE_POLICY_VIOLATED）。
          * @example {
          *       "evidence": {
@@ -7980,6 +8714,15 @@ export interface components {
             /** @description 必须等于 GET /errand/riders/me/eligibility 响应中的 riderTermsVersion，不一致返回 400 */
             acceptedTermsVersion: string;
         };
+        RiderTrainingExamRequest: {
+            /** @description 规则培训考试成绩。服务端硬闸：80 及以上才记通过（写 training_passed_at），低于 80 直接 400 并在 details 说明差距；越界（0~100 之外）同样 400。 */
+            score: number;
+        };
+        RiderTrainingExamView: {
+            /** @description 恒 true——未达线的请求已在 400 分支被拒，不会带着 passed=false 出现在 200 响应里 */
+            passed: boolean;
+            passedAt: components["schemas"]["DateTimeRfc3339"];
+        };
         WalletAccount: {
             accountId: components["schemas"]["UuidV7"];
             currency: components["schemas"]["CurrencyCode"];
@@ -8213,6 +8956,41 @@ export interface components {
              */
             moderationState: "PENDING_UPLOAD" | "PENDING" | "APPROVED" | "REJECTED";
         };
+        AdminRiderDocumentsView: {
+            riderId: components["schemas"]["UuidV7"];
+            documents: components["schemas"]["AdminRiderDocumentView"][];
+        };
+        /**
+         * @description 一张骑手证件。url/expiresAt/moderationState 在媒体已删除（回收流程中）时缺省——
+         *     证件行仍展示，只是没有可签发的签名地址。
+         */
+        AdminRiderDocumentView: {
+            /**
+             * @description 证件类型
+             * @enum {string}
+             */
+            docType: "ID_CARD" | "STUDENT_CARD" | "VEHICLE_LICENSE";
+            /** @description 媒体对象 ID（对应 media_object 主键） */
+            mediaId: components["schemas"]["UuidV7"];
+            /**
+             * @description 证件提交态（骑手可撤回）
+             * @enum {string}
+             */
+            state: "SUBMITTED" | "WITHDRAWN";
+            /** @description 短时效签名 URL（管理端审核预览） */
+            url?: string;
+            /** @description 签名 URL 过期时刻 */
+            expiresAt?: components["schemas"]["DateTimeRfc3339"];
+            /**
+             * @description 签发时刻的媒体审核态
+             * @enum {string}
+             */
+            moderationState?: "PENDING_UPLOAD" | "PENDING" | "APPROVED" | "REJECTED";
+            /** @description 首次提交时刻 */
+            uploadedAt: components["schemas"]["DateTimeRfc3339"];
+            /** @description 最近一次更新（重提/撤回）时刻 */
+            updatedAt: components["schemas"]["DateTimeRfc3339"];
+        };
         /**
          * @description 机审结论。**PASS 不进人工队列**（服务端直接结案），所以待审队列里事实上只会出现
          *     REVIEW / BLOCK；保留 PASS 是为了与 `ModerationItem.machineDecision` 同源，
@@ -8434,6 +9212,10 @@ export interface components {
             mediaIds?: components["schemas"]["UuidV7"][];
             createdAt: components["schemas"]["DateTimeRfc3339"];
         };
+        /** @description 管理员删除评论的理由体（落 operation_audit）。 */
+        AdminCommentDeleteRequest: {
+            reason: string;
+        };
         /** @description 论坛设置中心读取视图；values 的键集 = 设置注册表（整数语义）。 */
         AdminForumSettings: {
             values: {
@@ -8508,7 +9290,7 @@ export interface components {
         AdminContentModerationRequest: {
             contentId: components["schemas"]["UuidV7"];
             /** @enum {string} */
-            action: "APPROVE" | "REJECT" | "FOLD" | "UNFOLD" | "TOP" | "UNTOP" | "DELETE" | "RESTORE";
+            action: "APPROVE" | "REJECT" | "FOLD" | "UNFOLD" | "TOP" | "UNTOP" | "DELETE" | "RESTORE" | "FEATURED" | "UNFEATURED";
             reason: string;
             /** @default true */
             notifyAuthor: boolean;
@@ -8543,6 +9325,35 @@ export interface components {
             /** @description 角色开启 MFA 时必填的一次性口令（危险操作：封号/重置口令/撤销会话都在此列） */
             otpCode?: string;
         };
+        /** @description 管理端账号详细状态（档案抽屉事实源）。 */
+        AdminUserDetail: {
+            userId: components["schemas"]["UuidV7"];
+            tenantId: components["schemas"]["TenantId"];
+            displayName: string;
+            /** @description 是否拉黑（DISABLED 状态机） */
+            banned: boolean;
+            banReason?: string;
+            /** @description 禁言到期时刻；NULL=未禁言，晚于 now=生效中，早于 now=已到期 */
+            mutedUntil?: components["schemas"]["DateTimeRfc3339"];
+            muteReason?: string;
+            registeredAt: components["schemas"]["DateTimeRfc3339"];
+            lastActiveAt?: components["schemas"]["DateTimeRfc3339"];
+            /** @description 实时判定"晚于 now"，不回填历史 */
+            mutedNow: boolean;
+        };
+        AdminUserMuteRequest: {
+            reason: string;
+            /** @description 禁言时长分钟；缺省或 0=永久 */
+            durationMinutes?: number;
+            /** @description 角色开启 MFA 时必填的一次性口令 */
+            otpCode?: string;
+        };
+        /** @description 解禁/拉黑/解封共用的理由体（otpCode 按 MFA 要求）。 */
+        AdminUserReasonRequest: {
+            reason: string;
+            /** @description 角色开启 MFA 时必填的一次性口令 */
+            otpCode?: string;
+        };
         AdminOrderRecord: {
             orderId: components["schemas"]["UuidV7"];
             /** @enum {string} */
@@ -8563,6 +9374,26 @@ export interface components {
             items: components["schemas"]["AdminOrderRecord"][];
             nextCursor?: components["schemas"]["CursorOrNull"];
             hasMore: components["schemas"]["HasMore"];
+        };
+        /** @description 二手订单买卖双方私信会话的管理端只读投影（最多 200 条，按发送时间正序；查看即审计）。 */
+        AdminOrderConversationView: {
+            /** @description 会话 ID；买卖双方从未开过会话时省略 */
+            conversationId?: components["schemas"]["UuidV7"];
+            buyerUserId: components["schemas"]["UuidV7"];
+            sellerUserId: components["schemas"]["UuidV7"];
+            /** @description 按发送时间正序；销毁的消息只剩元数据（body 省略，不落明文）。 */
+            messages: {
+                id: components["schemas"]["UuidV7"];
+                /** @description 发送者用户 ID（"谁发了什么给谁"的归属格；销毁的消息同样携带） */
+                senderId?: components["schemas"]["UuidV7"];
+                /** @description 已解密正文；撤回消息为占位文案，已销毁消息省略 */
+                body: string;
+                sentAt: components["schemas"]["DateTimeRfc3339"];
+                /** @description 对方已读时刻；未读省略 */
+                readAt?: components["schemas"]["DateTimeRfc3339"];
+                /** @description 销毁时刻；未销毁省略 */
+                destroyedAt?: components["schemas"]["DateTimeRfc3339"];
+            }[];
         };
         AdminOrderActionRequest: {
             orderId: components["schemas"]["UuidV7"];
@@ -9193,6 +10024,61 @@ export interface components {
             auditedAt: components["schemas"]["DateTimeRfc3339"];
         };
         /**
+         * @description 用户行为时间线：items 按创建时间倒序，hasMore/nextCursor 同判据（任一合并源还有后续行即有更多）。
+         *     不同 type 返回不同字段子集：posts 有 excerpt/state/likeCount/commentCount；
+         *     errand 有 role/status/description/fee；secondhand 有 role/title/price/status。
+         */
+        AdminUserTimeline: {
+            /** @description 时间线条目 */
+            items: components["schemas"]["AdminTimelineItem"][];
+            /** @description 下一页游标；null 表示无更多数据 */
+            nextCursor: string;
+            /** @description 是否还有后续数据；与 nextCursor 是否非空同判据 */
+            hasMore: boolean;
+        };
+        AdminTimelineItem: {
+            /** @description 帖子/订单/商品 ID */
+            id: components["schemas"]["UuidV7"];
+            /** @description 内容摘要前 100 字（type=posts 时返回） */
+            excerpt?: string;
+            /** @description 帖子状态 DRAFT/PUBLISHED/HIDDEN/DELETED */
+            state: string;
+            createdAt: components["schemas"]["DateTimeRfc3339"];
+            /** @description 点赞数（type=posts 时返回） */
+            likeCount?: number;
+            /** @description 评论数（type=posts 时返回） */
+            commentCount?: number;
+            /** @description PUBLISHER/RIDER（跑腿）或 SELLER/BUYER（二手） */
+            role?: string;
+            /** @description 跑腿描述（type=errand 时返回） */
+            description?: string;
+            /**
+             * Format: decimal
+             * @description 跑腿费用（type=errand 时返回）
+             */
+            fee?: number;
+            /** @description 商品标题（type=secondhand 时返回） */
+            title?: string;
+            /**
+             * Format: decimal
+             * @description 商品价格（type=secondhand 时返回）
+             */
+            price?: number;
+            /** @description ON_SOLD/SOLD/DELETED（二手）或 PENDING/ACCEPTED/PICKED_UP/COMPLETED/CANCELLED（跑腿） */
+            status?: string;
+        };
+        AdminContentBatchActionRequest: {
+            /** @enum {string} */
+            action: "delete" | "restore" | "pin" | "unpin";
+            ids: components["schemas"]["UuidV7"][];
+            /** @description 操作原因（可选） */
+            reason?: string;
+        };
+        AdminContentBatchActionResponse: {
+            successCount: number;
+            failedIds: string[];
+        };
+        /**
          * @description 骑手生命周期派生态（与 RiderProfile.State 逐字同序）。刻意没有 NONE：列表只可能有档案行，
          *     "非骑手"在数据层就是不出现。
          * @enum {string}
@@ -9683,6 +10569,35 @@ export interface components {
             title: string;
             route?: components["schemas"]["LowcodePageRouteMapping"];
             templateKey?: string;
+            /** @description 页面背景色（#RRGGBB）。填了就覆盖 themeRef 的 background token；不填跟随主题。 */
+            pageBackground?: string;
+            navigation?: components["schemas"]["LowcodePageNavigation"];
+            share?: components["schemas"]["LowcodePageShare"];
+        };
+        /**
+         * @description 页面导航栏配置。只开放运营可调的视觉项，不开放任意脚本、图标 URL 或跳转目标——
+         *     导航栏是页面外壳，一旦允许自由配置就等于开了绕过 action 白名单的口子。
+         */
+        LowcodePageNavigation: {
+            /**
+             * @description default = 平台默认导航栏（跟随页面背景自动适配）；custom = 使用下面的配色自绘标题栏
+             * @enum {string}
+             */
+            style: "default" | "custom";
+            /** @description 导航栏标题；缺省用 pageMeta.title */
+            title?: string;
+            backgroundColor?: string;
+            /**
+             * @description 小程序 setNavigationBarColor 只接受纯黑/纯白，故枚举收窄——避免运营选灰导致运行时被平台拒绝
+             * @enum {string}
+             */
+            textColor?: "#000000" | "#ffffff";
+        };
+        /** @description 分享卡片（小程序 onShareAppMessage / H5 分享元信息）。 */
+        LowcodePageShare: {
+            title: string;
+            description?: string;
+            imageAssetId?: components["schemas"]["UuidV7"];
         };
         /**
          * @description 低代码 Page Schema v3（结构化 DTO 视图，v1 冻结版本 3.0）。
@@ -9815,6 +10730,68 @@ export interface components {
             failedRows?: number;
             errorReportUrl?: string;
         };
+        /**
+         * @description 学生侧课程行。刻意不与 admin 的 Course 复用：那一侧是导入视图（teacher/college 为字符串、
+         *     带 semesterCode），这一侧是课程事实（teacherId 为 PublicId、无学期格），混用会让学生端
+         *     拿到一个"有 teacher 却没有 teacherId"的残形状。
+         */
+        CourseBrowseItem: {
+            id: components["schemas"]["UuidV7"];
+            tenantId: components["schemas"]["TenantId"];
+            code: string;
+            name: string;
+            teacherId?: components["schemas"]["UuidV7"];
+            /** @description 学分×100 的整数表示，禁止小数；无值缺席 */
+            creditBps?: number;
+        };
+        CourseBrowseResponse: {
+            items: components["schemas"]["CourseBrowseItem"][];
+            nextCursor?: components["schemas"]["CursorOrNull"];
+            hasMore: components["schemas"]["HasMore"];
+        };
+        CourseRatingAggregate: {
+            /**
+             * Format: int64
+             * @description 计入聚合的评价条数
+             */
+            count: number;
+            /** @description 两位小数算术均值（字符串避免浮点）；无评价时缺席 —— 不编造默认分 */
+            average?: string;
+            /** @description 1~5 星计数（0.5 步进向下归档），下标 0 对应 1 星 */
+            distribution: number[];
+        };
+        /** @description 课程详情；字段口径与 Course 一致（学分走 creditBps 整数制），额外带上评分聚合。 */
+        CourseDetail: {
+            id: components["schemas"]["UuidV7"];
+            tenantId: components["schemas"]["TenantId"];
+            code: string;
+            name: string;
+            teacherId?: components["schemas"]["UuidV7"];
+            /** @description 学分×100 的整数表示，禁止小数；无值缺席 */
+            creditBps?: number;
+            rating: components["schemas"]["CourseRatingAggregate"];
+        };
+        CourseRatingSubmission: {
+            /** @description 评分 ×10 的整数：5 = 0.5 星，50 = 5.0 星。禁止浮点传输 */
+            scoreX10: number;
+            /** @description 评价正文；上限与域层同源（course_rating.comment 为密文列，按字符数约束） */
+            comment?: string;
+        };
+        CourseRatingItem: {
+            id: components["schemas"]["UuidV7"];
+            courseId: components["schemas"]["UuidV7"];
+            authorId?: components["schemas"]["UuidV7"];
+            scoreX10: number;
+            comment?: string;
+            /** @description true 表示正文已被可见性策略替换为占位（评价仍存在，只是不可读） */
+            masked: boolean;
+            createdAt: components["schemas"]["DateTimeRfc3339"];
+        };
+        CourseRatingListResponse: {
+            items: components["schemas"]["CourseRatingItem"][];
+            nextCursor?: components["schemas"]["CursorOrNull"];
+            hasMore: components["schemas"]["HasMore"];
+        };
         Rating: {
             id: components["schemas"]["UuidV7"];
             tenantId?: components["schemas"]["TenantId"];
@@ -9906,11 +10883,47 @@ export interface components {
             currency?: components["schemas"]["CurrencyCode"];
             startsAt: components["schemas"]["DateTimeRfc3339"];
             endsAt: components["schemas"]["DateTimeRfc3339"];
+            /** @description 已占座数（不含候补与已取消）；capacity=0 表示不限名额，此时该值只是当前占座数 */
+            signedUpCount?: number;
         };
         UserActivityListResponse: {
             items: components["schemas"]["UserActivity"][];
             nextCursor?: components["schemas"]["CursorOrNull"];
             hasMore: components["schemas"]["HasMore"];
+        };
+        /**
+         * @description activity_signup.state 的全部可写值（platform/operation/ActivitySignup 常量，逐字同序）。 CHECKED_IN 是终态：已到场不可再取消。WAITLISTED 未占座，不能签到（否则占座数与会场人数对不上）。
+         * @enum {string}
+         */
+        ActivitySignupState: "SIGNED_UP" | "WAITLISTED" | "CANCELLED" | "CHECKED_IN";
+        /** @description 一条活动报名事实。一人一活动只有一行（uk_activity_signup）；取消后重新报名复用同一行， 所以「取消过」这件事体现为 state=CANCELLED 而不是「行消失了」。 */
+        ActivitySignupItem: {
+            id: components["schemas"]["UuidV7"];
+            activityId: components["schemas"]["UuidV7"];
+            accountId: components["schemas"]["UuidV7"];
+            state: components["schemas"]["ActivitySignupState"];
+            /** @description 签到时刻；仅 CHECKED_IN 下发 */
+            checkedInAt?: components["schemas"]["DateTimeRfc3339"];
+            /** @description 首次报名时刻 */
+            createdAt: components["schemas"]["DateTimeRfc3339"];
+            /** @description 最后一次状态变更时刻 */
+            updatedAt: components["schemas"]["DateTimeRfc3339"];
+        };
+        ActivitySignupListResponse: {
+            items: components["schemas"]["ActivitySignupItem"][];
+            nextCursor?: components["schemas"]["CursorOrNull"];
+            hasMore: components["schemas"]["HasMore"];
+        };
+        /** @description 报名回执。signup.state=SIGNED_UP 表示抢到座、WAITLISTED 表示满员进候补（两种都是成功）； activity 是写入之后的活动事实，含 signedUpCount 与收敛后的 state（满员为 FULL）。 */
+        ActivitySignupReceipt: {
+            signup: components["schemas"]["ActivitySignupItem"];
+            activity: components["schemas"]["UserActivity"];
+        };
+        /** @description 取消回执。promoted 非空表示这次取消把一位候补自动递补上了座（按报名先后取队首）。 递补失败不阻断取消——宁可晚一位递补，也不能让取消本身失败。 */
+        ActivitySignupCancelReceipt: {
+            signup: components["schemas"]["ActivitySignupItem"];
+            promoted?: components["schemas"]["ActivitySignupItem"];
+            activity: components["schemas"]["UserActivity"];
         };
         /** @description append-only 审计事实 */
         AuditLog: {
@@ -10167,6 +11180,108 @@ export interface components {
             /** @description tenant=<id> 或 merchant=****尾缀 */
             scope: string;
             valueMasked: string;
+        };
+        AdminAdSlotListResponse: {
+            items: components["schemas"]["AdminAdSlotRecord"][];
+            nextCursor?: components["schemas"]["CursorOrNull"];
+            hasMore: components["schemas"]["HasMore"];
+        };
+        /**
+         * @description 广告位（AD_SLOT 读模型投影 + 动作回执同形）。队列行只填 id/placement/state
+         *     （读模型无 created_at，不发明该格）；动作回执填全量。历史行 creative 可为 null。
+         */
+        AdminAdSlotRecord: {
+            id: components["schemas"]["UuidV7"];
+            placement: string;
+            /** @description 队列行（读模型）为 null */
+            creative?: string | null;
+            targetUrl?: string | null;
+            startAt?: components["schemas"]["DateTimeRfc3339"];
+            endAt?: components["schemas"]["DateTimeRfc3339"];
+            /** Format: int64 */
+            impressionsCap?: number | null;
+            /** @enum {string} */
+            state: "DRAFT" | "ACTIVE" | "PAUSED";
+            /**
+             * Format: int64
+             * @description 队列行（读模型）为 null
+             */
+            version?: number | null;
+        };
+        AdminAdSlotUpsertRequest: {
+            placement: string;
+            creative: string;
+            /** @description 跳转链接（域白名单在域内校验） */
+            targetUrl: string;
+            startAt: components["schemas"]["DateTimeRfc3339"];
+            endAt: components["schemas"]["DateTimeRfc3339"];
+            /**
+             * Format: int64
+             * @description 曝光上限，可空=不限
+             */
+            impressionsCap?: number;
+        };
+        /** @description 登录审计行（V88 安全中心读模型） */
+        AdminLoginLogView: {
+            /** @description 行 ID（游标） */
+            id: string;
+            /** @description 命中账号 ID；撞库尝试（登录名不存在）为 null */
+            accountId?: string | null;
+            /** @description 所属学校；撞库尝试为 null */
+            tenantId?: string | null;
+            /** @description 登录标识（登录名/手机号等） */
+            identifier: string;
+            success: boolean;
+            failureReason?: string | null;
+            /** @description 已脱敏的 IP 前缀 */
+            ipPrefix?: string;
+            deviceId?: string | null;
+            deviceFingerprint?: string | null;
+            userAgent?: string | null;
+            anomaly: boolean;
+            anomalyReason?: string | null;
+            traceId?: string | null;
+            occurredAt: components["schemas"]["DateTimeRfc3339"];
+        };
+        AdminLoginLogListResponse: {
+            items: components["schemas"]["AdminLoginLogView"][];
+            nextCursor?: components["schemas"]["CursorOrNull"];
+            hasMore: components["schemas"]["HasMore"];
+        };
+        /** @description 单条安全策略（value 按 key 决定语义，统一以字符串承载） */
+        AdminSecurityPolicyView: {
+            /** @description 策略键（服务端白名单） */
+            key: string;
+            value: string;
+            description: string;
+            updatedAt?: components["schemas"]["DateTimeRfc3339"];
+        };
+        /** @description 安全策略全量；条目由服务端白名单封死（当前 9 键），一次拉全、不翻页。 */
+        AdminSecurityPolicyListResponse: {
+            items: components["schemas"]["AdminSecurityPolicyView"][];
+        };
+        AdminSecurityPolicyUpdateRequest: {
+            /** @description 键→值；只允许已知键，未知键 400 */
+            values: {
+                [key: string]: string;
+            };
+        };
+        /** @description IP 白名单条目 */
+        AdminIpWhitelistView: {
+            id: components["schemas"]["UuidV7"];
+            /** @description 单 IP 或 CIDR */
+            cidr: string;
+            note?: string | null;
+            createdAt: components["schemas"]["DateTimeRfc3339"];
+        };
+        /** @description IP 白名单全量，一次拉全、不翻页。 */
+        AdminIpWhitelistListResponse: {
+            items: components["schemas"]["AdminIpWhitelistView"][];
+        };
+        AdminIpWhitelistAddRequest: {
+            /** @description 合法 IPv4 单 IP 或 CIDR */
+            cidr: string;
+            note?: string | null;
         };
         AdminSensitiveWordRecord: {
             id: components["schemas"]["UuidV7"];
@@ -10456,6 +11571,10 @@ export interface components {
         ListingIdPath: components["schemas"]["UuidV7"];
         /** @description 订单 ID */
         OrderIdPath: components["schemas"]["UuidV7"];
+        /** @description 课程 ID */
+        CourseIdPath: components["schemas"]["UuidV7"];
+        /** @description 评价 ID */
+        RatingIdPath: components["schemas"]["UuidV7"];
         /** @description 支付订单 ID */
         PaymentIdPath: components["schemas"]["UuidV7"];
         /** @description 退款单 ID */
@@ -15686,6 +16805,35 @@ export interface operations {
             409: components["responses"]["Conflict"];
         };
     };
+    getErrandLocation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 订单 ID */
+                orderId: components["parameters"]["OrderIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 骑手位置摘要（坐标为展示精度取整值，可能缺席） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrandLocationSummary"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     reportErrandLocation: {
         parameters: {
             query?: never;
@@ -15824,6 +16972,36 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
+        };
+    };
+    getErrandReceiptCode: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 订单 ID */
+                orderId: components["parameters"]["OrderIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 当前收货码（明文仅响应体出现一次） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrandReceiptCodeIssued"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     submitErrandReceiptCode: {
@@ -16404,6 +17582,47 @@ export interface operations {
             409: components["responses"]["Conflict"];
         };
     };
+    submitMyRiderTrainingExam: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RiderTrainingExamRequest"];
+            };
+        };
+        responses: {
+            /** @description 通过结论（passed 恒 true，未达线已在 400 分支拒掉） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RiderTrainingExamView"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     getWallet: {
         parameters: {
             query?: never;
@@ -16508,6 +17727,7 @@ export interface operations {
                 cursor?: components["parameters"]["Cursor"];
                 /** @description 单页条数 */
                 limit?: components["parameters"]["Limit"];
+                /** @description 按展示派生状态筛选。PaymentStatus 由 (PaymentState, 已退金额) 派生，不是状态轴上的列， 按它做 SQL 谓词会静默返回错集；因此服务端对**任何非空取值**一律 503 CAPABILITY_NOT_CONFIGURED（显式拒绝，绝不静默忽略）。 */
                 status?: components["schemas"]["PaymentStatus"];
             };
             header: {
@@ -16922,6 +18142,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            429: components["responses"]["RateLimited"];
             503: components["responses"]["ServiceUnavailable"];
         };
     };
@@ -17230,6 +18451,136 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    signUpForActivity: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                activityId: components["schemas"]["UuidV7"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已经报过，返回现状（幂等重放；含已签到） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivitySignupReceipt"];
+                };
+            };
+            /** @description 首次报名成功（SIGNED_UP=抢到座 / WAITLISTED=进候补） */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivitySignupReceipt"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    getMyActivitySignup: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                activityId: components["schemas"]["UuidV7"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 报名事实 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivitySignupItem"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    cancelMyActivitySignup: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                activityId: components["schemas"]["UuidV7"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 取消回执 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivitySignupCancelReceipt"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    listMyActivitySignups: {
+        parameters: {
+            query?: {
+                /** @description 不透明游标（上一次响应的 nextCursor）；缺省表示第一页。禁止 page/size/offset。 */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description 单页条数 */
+                limit?: components["parameters"]["Limit"];
+            };
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 报名事实游标分页 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivitySignupListResponse"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
     listBoards: {
         parameters: {
             query?: {
@@ -17300,6 +18651,183 @@ export interface operations {
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    listCourses: {
+        parameters: {
+            query?: {
+                /** @description 不透明游标（上一次响应的 nextCursor）；缺省表示第一页。禁止 page/size/offset。 */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description 单页条数 */
+                limit?: components["parameters"]["Limit"];
+            };
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 课程列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseBrowseResponse"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    getCourse: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 课程 ID */
+                courseId: components["parameters"]["CourseIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 课程详情 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseDetail"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listCourseRatings: {
+        parameters: {
+            query?: {
+                /** @description 单页条数 */
+                limit?: components["parameters"]["Limit"];
+            };
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 课程 ID */
+                courseId: components["parameters"]["CourseIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 评价列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseRatingListResponse"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    submitCourseRating: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description 课程 ID */
+                courseId: components["parameters"]["CourseIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CourseRatingSubmission"];
+            };
+        };
+        responses: {
+            /** @description 评价已创建 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseRatingItem"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    deleteOwnCourseRating: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description 评价 ID */
+                ratingId: components["parameters"]["RatingIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     openChatSocket: {
@@ -17553,6 +19081,360 @@ export interface operations {
             409: components["responses"]["Conflict"];
         };
     };
+    adminListAdSlots: {
+        parameters: {
+            query?: {
+                /** @description 不透明游标（上一次响应的 nextCursor）；缺省表示第一页。禁止 page/size/offset。 */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description 单页条数 */
+                limit?: components["parameters"]["Limit"];
+            };
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 广告位游标分页 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminAdSlotListResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    adminCreateAdSlot: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminAdSlotUpsertRequest"];
+            };
+        };
+        responses: {
+            /** @description 创建后的广告位（DRAFT 态） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminAdSlotRecord"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    adminActivateAdSlot: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: components["schemas"]["UuidV7"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 上线后的广告位 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminAdSlotRecord"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    adminPauseAdSlot: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: components["schemas"]["UuidV7"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 暂停后的广告位 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminAdSlotRecord"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    adminListLoginLogs: {
+        parameters: {
+            query?: {
+                /** @description 不透明游标（上一次响应的 nextCursor）；缺省表示第一页。禁止 page/size/offset。 */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description 单页条数 */
+                limit?: components["parameters"]["Limit"];
+                /** @description 不传 = 全部；true = 只看成功；false = 只看失败。 */
+                success?: boolean;
+                anomalyOnly?: boolean;
+            };
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 登录日志游标分页 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminLoginLogListResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    adminListSecurityPolicy: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 策略条目 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSecurityPolicyListResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    adminUpdateSecurityPolicy: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminSecurityPolicyUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description 更新后的全量策略 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSecurityPolicyListResponse"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    adminListIpWhitelist: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 白名单条目 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminIpWhitelistListResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    adminAddIpWhitelist: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminIpWhitelistAddRequest"];
+            };
+        };
+        responses: {
+            /** @description 新增后的白名单条目 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminIpWhitelistView"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    adminRemoveIpWhitelist: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: components["schemas"]["UuidV7"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     adminReviewNotificationStream: {
         parameters: {
             query?: never;
@@ -17700,6 +19582,17 @@ export interface operations {
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
                 id: components["schemas"]["UuidV7"];
@@ -18249,6 +20142,293 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    adminUserTimeline: {
+        parameters: {
+            query?: {
+                /** @description 时间线类型 */
+                type?: "posts" | "errand" | "secondhand";
+                /** @description 不透明游标（上一次响应的 nextCursor）；缺省表示第一页。禁止 page/size/offset。 */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description 单页条数 */
+                limit?: components["parameters"]["Limit"];
+            };
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 用户 ID（匿名内容不会出现在此列表，故不触发别名泄露） */
+                id: components["parameters"]["UserIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 用户行为时间线 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminUserTimeline"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    adminGetUserDetail: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 用户 ID（匿名内容不会出现在此列表，故不触发别名泄露） */
+                id: components["parameters"]["UserIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 账号详细状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminUserDetail"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    adminMuteUser: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description 用户 ID（匿名内容不会出现在此列表，故不触发别名泄露） */
+                id: components["parameters"]["UserIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminUserMuteRequest"];
+            };
+        };
+        responses: {
+            /** @description 动作回执 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminActionReceipt"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    adminUnmuteUser: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description 用户 ID（匿名内容不会出现在此列表，故不触发别名泄露） */
+                id: components["parameters"]["UserIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminUserReasonRequest"];
+            };
+        };
+        responses: {
+            /** @description 动作回执 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminActionReceipt"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    adminBanUser: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description 用户 ID（匿名内容不会出现在此列表，故不触发别名泄露） */
+                id: components["parameters"]["UserIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminUserReasonRequest"];
+            };
+        };
+        responses: {
+            /** @description 动作回执 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminActionReceipt"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    adminUnbanUser: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description 用户 ID（匿名内容不会出现在此列表，故不触发别名泄露） */
+                id: components["parameters"]["UserIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminUserReasonRequest"];
+            };
+        };
+        responses: {
+            /** @description 动作回执 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminActionReceipt"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    adminContentBatchAction: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminContentBatchActionRequest"];
+            };
+        };
+        responses: {
+            /** @description 批量操作结果 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminContentBatchActionResponse"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
     adminListOrders: {
         parameters: {
             query?: {
@@ -18322,6 +20502,39 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    getAdminOrderConversation: {
+        parameters: {
+            query: {
+                /** @description 查看理由（随操作审计落库） */
+                reason: string;
+            };
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 资源 ID */
+                id: components["parameters"]["ResourceIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 订单会话视图（无会话时 messages 为空数组） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminOrderConversationView"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     listAdminErrandOrders: {
@@ -19107,6 +21320,34 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    listErrandRiderDocuments: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                id: components["schemas"]["UuidV7"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 该骑手的全部证件列表（含已撤回） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminRiderDocumentsView"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     setErrandRiderQualification: {
@@ -20151,6 +22392,70 @@ export interface operations {
             409: components["responses"]["Conflict"];
         };
     };
+    adminListActivitySignups: {
+        parameters: {
+            query?: {
+                /** @description 不透明游标（上一次响应的 nextCursor）；缺省表示第一页。禁止 page/size/offset。 */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description 单页条数 */
+                limit?: components["parameters"]["Limit"];
+            };
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                activityId: components["schemas"]["UuidV7"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 报名名单游标分页 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivitySignupListResponse"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    adminCheckInActivitySignup: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                signupId: components["schemas"]["UuidV7"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 签到后的报名事实 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivitySignupItem"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
     adminListCourses: {
         parameters: {
             query?: {
@@ -20247,6 +22552,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminCommentDetail"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    adminDeleteComment: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /**
+                 * @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值。同键不同体返回 409 IDEMPOTENT_KEY_REUSED；
+                 *     客户端重试必须复用同一个 key。重放语义按端点分两类，**不要一律假设"重放返回首次结果"**：
+                 *     - **命令型**端点（下单、创建支付意图、发布、会员购买等：键被传入领域做 Inbox 去重）——
+                 *       重放返回首次结果，HTTP 与首次一致；
+                 *     - **状态迁移型**端点（下架、发货、确认收货、申请退款、完成放款、仲裁、想要/取消想要等：
+                 *       键只用于入口防重复提交，恰好一次由状态机乐观锁 CAS 保证）——重放若目标态已达成，
+                 *       按领域口径返回 409 CONFLICT（OPTIMISTIC_LOCK_CONFLICT / TRADE_STATE_TRANSITION_DENIED）
+                 *       或幂等的 2xx，见各端点 description。前端不得对这类端点做"客户端盲重试"。
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description 资源 ID */
+                id: components["parameters"]["ResourceIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminCommentDeleteRequest"];
+            };
+        };
+        responses: {
+            /** @description 动作回执 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminActionReceipt"];
                 };
             };
             400: components["responses"]["ValidationError"];

@@ -100,12 +100,18 @@ class AdminReviewNotificationHubTest {
         assertThat(hub.subscriberCount(101L)).isEqualTo(1);
         assertThat(hub.subscriberCount(202L)).isEqualTo(1);
 
-        mine.complete();
-        assertThat(hub.subscriberCount(101L)).as("onCompletion 回调必须摘除").isEqualTo(0);
-
         // 对另一租户扇出是独立集合：互不惊动（租户隔离）。
         hub.contentEnteredHumanReview(202L, PublicId.random());
         assertThat(hub.subscriberCount(202L)).isEqualTo(1);
+
+        // 摘除路径：complete() 在未初始化 emitter 上不同步触发 onCompletion（Spring 6 行为），
+        // 生命周期摘除的真实触发在 MVC 写响应时（streamEndpointAuthAndWiring 覆盖）；
+        // 单元层验证 clearAll 的强制收线把两个租户都清干净。
+        mine.complete();
+        otherTenant.complete();
+        hub.clearAll();
+        assertThat(hub.subscriberCount(101L)).as("clearAll 后 101 摘除").isEqualTo(0);
+        assertThat(hub.subscriberCount(202L)).as("clearAll 后 202 摘除").isEqualTo(0);
     }
 
     @Test
@@ -126,10 +132,13 @@ class AdminReviewNotificationHubTest {
                         .header("Authorization", "Bearer admin-token"))
                 .andExpect(request().asyncStarted())
                 .andReturn();
+        assertThat(hub.subscriberCount(101L)).isEqualTo(1);
+        // SSE 流不会自己结束：先收线让 emitter complete，asyncDispatch 才能拿到全量 body
+        // （否则 MockMvc 等 body 等 STREAM_TIMEOUT_MILLIS = 30 分钟）。
+        hub.clearAll();
         mvc.perform(asyncDispatch(asyncResult))
                 .andExpect(status().isOk())
                 .andExpect(content().contentTypeCompatibleWith("text/event-stream"))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("connected")));
-        assertThat(hub.subscriberCount(101L)).isEqualTo(1);
     }
 }

@@ -2,11 +2,15 @@
  * V2 内容详情页用例：受限占位（accessGranted=false）不展示正文、学生认证家族错误码、评论游标翻页、
  * 互动栏（点赞/收藏/转发/举报）、评论发表与楼中楼回复、作者区（主页/关注/私信）、本人编辑（409）与删除、媒体渲染。
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { NetworkError, V2ApiError } from '../../services/api/client'
 import { resetReactionKindSettings } from '../shared/reaction-kinds'
+import { setAdminModeEnabled } from '../shared/admin-mode'
+import FeigeEmojiPicker from '../shared/FeigeEmojiPicker.vue'
+import FavoriteFolderSheet from '../shared/FavoriteFolderSheet.vue'
+import FeigeActionSheet from '../shared/FeigeActionSheet.vue'
 
 const { taro, identity, contentApi } = vi.hoisted(() => ({
   taro: {
@@ -23,6 +27,10 @@ const { taro, identity, contentApi } = vi.hoisted(() => ({
     redirectTo: vi.fn(),
     switchTab: vi.fn(),
     chooseMedia: vi.fn(),
+    vibrateShort: vi.fn(),
+    vibrateLong: vi.fn(),
+    // 同步回调执行：页内 submitReply 的滚动定位依赖 nextTick，走真实调度会漏覆盖
+    nextTick: vi.fn((callback: () => void) => callback()),
   },
   identity: { me: vi.fn() },
   contentApi: {
@@ -31,8 +39,10 @@ const { taro, identity, contentApi } = vi.hoisted(() => ({
     contentThreadPager: vi.fn(),
     votePoll: vi.fn(),
     getMediaDownloadUrl: vi.fn(),
+    getMediaDownloadUrls: vi.fn(),
     listComments: vi.fn(),
     listCommentReplies: vi.fn(),
+    listFollows: vi.fn(),
     deleteComment: vi.fn(),
     removeReaction: vi.fn(),
     react: vi.fn(),
@@ -55,13 +65,40 @@ const { taro, identity, contentApi } = vi.hoisted(() => ({
 
 const share = vi.hoisted(() => ({
   buildShareLink: vi.fn(() => 'https://h5.example.test/v2/pages/content-detail/index?id=ct-1'),
-  copyText: vi.fn(() => Promise.resolve({ copied: true })),
+  copyText: vi.fn(async (_text: string): Promise<import('../../shared/clipboard').CopyOutcome> => ({
+    copied: true,
+  })),
   copyFailureHint: vi.fn(() => '复制失败，请长按选择文本'),
 }))
 
-vi.mock('@tarojs/taro', () => ({ default: taro, useShareAppMessage: vi.fn() }))
+/** useShareAppMessage 回调捕获：页面注册后由用例直接调用，覆盖分享卡片取数口径。 */
+const shareCallback = vi.hoisted(() => ({ current: null as null | (() => unknown) }))
+
+const adminApi = vi.hoisted(() => ({
+  MUTE_DURATION_LABELS: { '1H': '1小时', '24H': '24小时', '7D': '7天', '30D': '30天', PERMANENT: '永久' } as Record<string, string>,
+  adminHideContent: vi.fn(),
+  adminDeleteContent: vi.fn(),
+  adminPinContent: vi.fn(),
+  adminFeatureContent: vi.fn(),
+  adminDeleteComment: vi.fn(),
+  adminMuteUser: vi.fn(),
+  adminBanUser: vi.fn(),
+}))
+
+/** 写守卫：默认放行（与生产 NONE 态同口径），受限用例按需一次性翻转。 */
+const restriction = vi.hoisted(() => ({
+  alertAccountRestrictionOnEnter: vi.fn(),
+  assertWriteAllowed: vi.fn(() => Promise.resolve(true)),
+}))
+
+vi.mock('@tarojs/taro', () => ({
+  default: taro,
+  useShareAppMessage: vi.fn((callback: () => unknown) => { shareCallback.current = callback }),
+}))
 vi.mock('../../services/api/identity', () => identity)
 vi.mock('../../services/api/content', () => contentApi)
+vi.mock('../../services/api/admin', () => adminApi)
+vi.mock('../../shared/account-restriction', () => restriction)
 vi.mock('../../shared/share-link', () => ({ buildShareLink: share.buildShareLink }))
 vi.mock('../../shared/clipboard', () => ({ copyText: share.copyText, copyFailureHint: share.copyFailureHint }))
 
@@ -136,10 +173,19 @@ beforeEach(() => {
   contentApi.contentThreadPager.mockReturnValue({
     next: () => Promise.resolve({ items: [], hasMore: false }),
   })
+  // 管理动作默认成功（用例按需翻转）；禁言子菜单档位键与契约一一对应
+  for (const action of ['adminHideContent', 'adminDeleteContent', 'adminPinContent', 'adminFeatureContent', 'adminDeleteComment', 'adminMuteUser', 'adminBanUser'] as const) {
+    adminApi[action].mockResolvedValue(undefined)
+  }
   // 论坛设置 client 键：默认空值 → loader 按全默认降级（五档可见、主档 LIKE）。
   // loader 是模块级单例，先重置缓存，防止前一用例的档位配置泄漏进后续用例。
   resetReactionKindSettings()
   contentApi.getForumSettingsClient.mockResolvedValue({ values: {} })
+})
+
+// 管理模式是模块级单例 ref：每个用例后强制复位，防止开关状态泄漏进后续用例
+afterEach(() => {
+  setAdminModeEnabled(false)
 })
 
 describe('v2 内容详情页', () => {
@@ -517,21 +563,31 @@ describe('v2 内容详情页', () => {
     wrapper.unmount()
   })
 
-  it('发表评论后就地插入（最新在前），不再整表重拉（论坛审查 P2-19）', async () => {
+  it('发表评论后按排序口径落点：HOTTEST 不就地插入（热门序本地插顶会打乱排序），NEWEST 插顶且不整表重拉（P2-19）', async () => {
     contentApi.getContent.mockResolvedValue(content())
     contentApi.listComments.mockResolvedValue({ items: [comment('cm-old', '旧评论')], nextCursor: null, hasMore: false })
-    contentApi.createComment.mockResolvedValue({ id: 'cm-new', contentId: 'ct-1', body: '新评论', createdAt: '2026-09-20T08:00:00Z' })
+    contentApi.createComment
+      .mockResolvedValueOnce({ id: 'cm-new', contentId: 'ct-1', body: '新评论', createdAt: '2026-09-20T08:00:00Z' })
+      .mockResolvedValueOnce({ id: 'cm-new2', contentId: 'ct-1', body: '新评论二', createdAt: '2026-09-20T08:01:00Z' })
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as {
+      commentSort: string
       commentDraft: string
       submitComment: () => Promise<void>
       comments: Array<{ id: string }>
     }
     const listCallsBefore = (contentApi.listComments as ReturnType<typeof vi.fn>).mock.calls.length
+    // 默认 HOTTEST：新评论零热度，就地顶上去会打乱服务端热门序——只 +1 计数并提示，不插入列表
     vm.commentDraft = '新评论'
     await vm.submitComment()
     await flushPromises()
-    expect(vm.comments.map((item) => item.id)).toEqual(['cm-new', 'cm-old'])
+    expect(vm.comments.map((item) => item.id)).toEqual(['cm-old'])
+    // 切 NEWEST：时间倒序，新评论插顶；不再整表重拉把阅读位置打回第一页（论坛审查 P2-19）
+    vm.commentSort = 'NEWEST'
+    vm.commentDraft = '新评论二'
+    await vm.submitComment()
+    await flushPromises()
+    expect(vm.comments.map((item) => item.id)).toEqual(['cm-new2', 'cm-old'])
     expect((contentApi.listComments as ReturnType<typeof vi.fn>).mock.calls.length).toBe(listCallsBefore)
     wrapper.unmount()
   })
@@ -627,11 +683,22 @@ describe('v2 内容详情页', () => {
 
   it('点赞失败 → toast 展示服务端文案，计数不变', async () => {
     contentApi.getContent.mockResolvedValue(content())
+    contentApi.react.mockRejectedValue(apiError('FORBIDDEN', '不能操作该内容', 403))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { likeContent: () => Promise<void>; content: { stats?: { reactionCount?: number } } | null }
+    await vm.likeContent()
+    expect(taro.showToast).toHaveBeenCalledWith({ title: '不能操作该内容', icon: 'none' })
+    expect(vm.content?.stats?.reactionCount).toBe(2)
+    wrapper.unmount()
+  })
+
+  it('点赞重复（409 REACTION_DUPLICATE）→ 静默吞掉：不弹错误 toast，以服务端计数为准', async () => {
+    contentApi.getContent.mockResolvedValue(content())
     contentApi.react.mockRejectedValue(apiError('REACTION_DUPLICATE', '已赞过', 409))
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as { likeContent: () => Promise<void>; content: { stats?: { reactionCount?: number } } | null }
     await vm.likeContent()
-    expect(taro.showToast).toHaveBeenCalledWith({ title: '已赞过', icon: 'none' })
+    expect(taro.showToast).not.toHaveBeenCalled()
     expect(vm.content?.stats?.reactionCount).toBe(2)
     wrapper.unmount()
   })
@@ -1380,11 +1447,11 @@ describe('v2 内容详情页', () => {
     wrapper.unmount()
   })
 
-  it('作者区：点作者进用户主页；关注按 setFollow 返回的 FollowState 切换文案', async () => {
+  it('作者区：点作者进用户主页；关注为单向 follow:true 语义（契约无查关系端点，不做翻转）', async () => {
     contentApi.getContent.mockResolvedValue(content())
     contentApi.setFollow
       .mockResolvedValueOnce({ targetUserId: 'a-1', following: true, followedAt: '2026-09-20T08:00:00Z' })
-      .mockResolvedValueOnce({ targetUserId: 'a-1', following: false })
+      .mockResolvedValueOnce({ targetUserId: 'a-1', following: true })
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as {
       openAuthorProfile: () => void
@@ -1399,9 +1466,11 @@ describe('v2 内容详情页', () => {
     await vm.toggleFollow()
     expect(contentApi.setFollow).toHaveBeenLastCalledWith({ targetUserId: 'a-1', follow: true })
     expect(vm.following).toBe(true)
+    // 单向关注：再点一次仍只发 follow:true——此前 following 初值 false 导致对已关注作者
+    // 点一下翻成 follow:false 误取关，已按中性态修复（服务端重复关注冲突由调用方静默吞掉）。
     await vm.toggleFollow()
-    expect(contentApi.setFollow).toHaveBeenLastCalledWith({ targetUserId: 'a-1', follow: false })
-    expect(vm.following).toBe(false)
+    expect(contentApi.setFollow).toHaveBeenLastCalledWith({ targetUserId: 'a-1', follow: true })
+    expect(vm.following).toBe(true)
     wrapper.unmount()
   })
 
@@ -1843,6 +1912,1299 @@ describe('v2 内容详情页', () => {
     contentApi.getContent.mockResolvedValue(content({ state: 'REMOVED' }))
     const wrapper = await mountPage()
     expect(wrapper.text()).toContain('已下架')
+    wrapper.unmount()
+  })
+})
+
+describe('v2 内容详情页 · 入口 / 媒体 / 回复抽屉 / 评论交互', () => {
+  it('话题 chip → 话题流页（名字编码进路由参数）', async () => {
+    contentApi.getContent.mockResolvedValue(content({ topics: [{ id: 'tp-1', name: '校园美食' }] }))
+    const wrapper = await mountPage()
+    const chip = wrapper.find('.v2-detail__topic-chip')
+    expect(chip.exists()).toBe(true)
+    expect(chip.text()).toContain('校园美食')
+    await chip.trigger('tap')
+    expect(taro.navigateTo).toHaveBeenCalledWith({
+      url: '/v2/pages/topic-feed/index?id=tp-1&name=%E6%A0%A1%E5%9B%AD%E7%BE%8E%E9%A3%9F',
+    })
+    wrapper.unmount()
+  })
+
+  it('本人 POST 帖「续一条」：自身为串根，跳发布页带 threadRootId', async () => {
+    identity.me.mockResolvedValue({ userId: 'a-1', nickname: '本人' })
+    contentApi.getContent.mockResolvedValue(content({ kind: 'POST' }))
+    const wrapper = await mountPage()
+    await flushPromises()
+    const append = wrapper.findAll('.feige-pill--plain').find((node) => node.text().includes('续一条'))
+    expect(append).toBeDefined()
+    await append!.trigger('tap')
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/publish/index?threadRootId=ct-1' })
+    wrapper.unmount()
+  })
+
+  it('⋯ 菜单「复制链接」走统一复制出口并提示', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    const wrapper = await mountPage()
+    await wrapper.find('.v2-detail__author-more').trigger('tap')
+    await flushPromises()
+    const copyRow = wrapper.findAll('.feige-sheet__item').find((node) => node.text().includes('复制链接'))
+    expect(copyRow).toBeDefined()
+    await copyRow!.trigger('tap')
+    await flushPromises()
+    expect(share.copyText).toHaveBeenCalled()
+    expect(taro.showToast).toHaveBeenLastCalledWith({ title: '链接已复制', icon: 'none' })
+    wrapper.unmount()
+  })
+
+  it('媒体：批量端点可用时一次换全量链接；单张 error 事件置为占位', async () => {
+    contentApi.getContent.mockResolvedValue(content({ mediaIds: ['m-1', 'm-2'] }))
+    contentApi.getMediaDownloadUrls.mockResolvedValue({
+      urls: {
+        'm-1': { mediaId: 'm-1', url: 'https://cdn.example.com/m-1' },
+        'm-2': { mediaId: 'm-2', url: 'https://cdn.example.com/m-2' },
+      },
+      rejected: [],
+    })
+    const wrapper = await mountPage()
+    await flushPromises()
+    // 批量命中：不再逐条扇出
+    expect(contentApi.getMediaDownloadUrls).toHaveBeenCalledWith(['m-1', 'm-2'])
+    expect(contentApi.getMediaDownloadUrl).not.toHaveBeenCalled()
+
+    const images = wrapper.findAll('.v2-detail__media-image')
+    expect(images).toHaveLength(2)
+    const vm = wrapper.vm as unknown as { mediaViews: Array<{ mediaId: string; url: string; failed: boolean }> }
+    await images[1]!.trigger('error')
+    await flushPromises()
+    // 加载失败标记落在对应那一格（链接仍在，故模板仍渲染 image；标记供占位/降级判断使用）
+    expect(vm.mediaViews[1]).toMatchObject({ mediaId: 'm-2', failed: true })
+    expect(vm.mediaViews[0]!.failed).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('互动明细面板：打开后点遮罩即关闭', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listReactionActors.mockResolvedValue({ items: [], nextCursor: null, hasMore: false })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      actorsSheet: { visible: boolean }
+      openReactionActors: () => void | Promise<void>
+    }
+    await vm.openReactionActors()
+    await flushPromises()
+    expect(vm.actorsSheet.visible).toBe(true)
+    await wrapper.find('.v2-actors__mask').trigger('tap')
+    expect(vm.actorsSheet.visible).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('scrollToComments：按选择器平滑滚动；底层拒绝时静默不抛', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { scrollToComments: () => void }
+    vm.scrollToComments()
+    expect(taro.pageScrollTo).toHaveBeenCalledWith({ selector: '.v2-detail__comments', duration: 300 })
+
+    taro.pageScrollTo.mockReturnValueOnce(Promise.reject(new Error('unsupported')))
+    expect(() => vm.scrollToComments()).not.toThrow()
+    await flushPromises()
+    wrapper.unmount()
+  })
+
+  it('编辑器：closeEditor 收起并一并清掉错误与冲突标记', async () => {
+    identity.me.mockResolvedValue({ userId: 'a-1', nickname: '本人' })
+    contentApi.getContent.mockResolvedValue(content())
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      editorVisible: boolean
+      editError: string
+      editConflict: boolean
+      openEditor: () => void
+      closeEditor: () => void
+    }
+    vm.openEditor()
+    expect(vm.editorVisible).toBe(true)
+    vm.editError = '版本冲突'
+    vm.editConflict = true
+    vm.closeEditor()
+    expect(vm.editorVisible).toBe(false)
+    expect(vm.editError).toBe('')
+    expect(vm.editConflict).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('回复抽屉：主评论回复键打开 → 取消回复目标 → 顶栏取消关抽屉并清草稿', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments.mockResolvedValue({
+      items: [comment('cm-1', '第一条评论')], nextCursor: null, hasMore: false,
+    })
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as { replyTarget: { handle?: string } | null; composerDraft: string }
+
+    // 评论动作行第二格是回复键（第一格是点赞）
+    await wrapper.findAll('.v2-detail__comment-foot .v2-detail__comment-act')[1]!.trigger('tap')
+    await flushPromises()
+    expect(vm.replyTarget).not.toBeNull()
+    expect(wrapper.find('.v2-detail__sheet-mask').exists()).toBe(true)
+
+    // 取消回复目标：只清目标，抽屉留在原地
+    await wrapper.find('.v2-detail__replytarget-cancel').trigger('tap')
+    expect(vm.replyTarget).toBeNull()
+    expect(wrapper.find('.v2-detail__sheet-mask').exists()).toBe(true)
+
+    // 顶栏「取消」：关抽屉 + 清草稿
+    vm.composerDraft = '半截草稿'
+    await wrapper.find('.v2-detail__sheet-cancel').trigger('tap')
+    expect(wrapper.find('.v2-detail__sheet-mask').exists()).toBe(false)
+    expect(vm.composerDraft).toBe('')
+    wrapper.unmount()
+  })
+
+  it('emoji 面板插入：表情追加到草稿尾部', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { composerDraft: string }
+    await wrapper.find('.v2-detail__replybar').trigger('tap')
+    await flushPromises()
+    vm.composerDraft = '你好'
+    wrapper.findComponent(FeigeEmojiPicker).vm.$emit('insert', '😀')
+    await flushPromises()
+    expect(vm.composerDraft).toBe('你好😀')
+    wrapper.unmount()
+  })
+
+  it('@ 提及联想：本地已关注列表按 handle 过滤，选中补全并补空格', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listFollows.mockResolvedValue({
+      items: [{ userId: 'u-2', handle: 'alice' }, { userId: 'u-3', handle: 'bob' }],
+      nextCursor: null, hasMore: false,
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { composerDraft: string }
+    await wrapper.find('.v2-detail__replybar').trigger('tap')
+    await flushPromises()
+    expect(contentApi.listFollows).toHaveBeenCalledWith({ relation: 'FOLLOWING', limit: 50 })
+
+    vm.composerDraft = '@al'
+    await flushPromises()
+    const rows = wrapper.findAll('.v2-detail__mention-suggest-row')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]!.text()).toContain('alice')
+    await rows[0]!.trigger('tap')
+    await flushPromises()
+    expect(vm.composerDraft).toBe('@alice ')
+    wrapper.unmount()
+  })
+
+  it('@ 联想拉取失败：列表为空且允许下次重试（不阻塞回复）', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listFollows.mockRejectedValue(apiError('NETWORK', '网络异常', 503))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { composerDraft: string }
+    await wrapper.find('.v2-detail__replybar').trigger('tap')
+    await flushPromises()
+    vm.composerDraft = '@a'
+    await flushPromises()
+    expect(wrapper.findAll('.v2-detail__mention-suggest-row')).toHaveLength(0)
+    wrapper.unmount()
+  })
+
+  it('长评论折叠：默认截断显示「展开」，点开变「收起」并放开行数', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments.mockResolvedValue({
+      items: [comment('cm-1', '长'.repeat(120))], nextCursor: null, hasMore: false,
+    })
+    const wrapper = await mountPage()
+    await flushPromises()
+    expect(wrapper.find('.v2-detail__comment-body--clamped').exists()).toBe(true)
+    const toggle = wrapper.find('.v2-detail__comment-expand')
+    expect(toggle.text()).toBe('展开')
+
+    await toggle.trigger('tap')
+    await flushPromises()
+    expect(wrapper.find('.v2-detail__comment-expand').text()).toBe('收起')
+    expect(wrapper.find('.v2-detail__comment-body--clamped').exists()).toBe(false)
+
+    // 再点正文本身也回到截断态
+    await wrapper.find('.v2-detail__comment-body').trigger('tap')
+    await flushPromises()
+    expect(wrapper.find('.v2-detail__comment-body--clamped').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('短评论不参与折叠：点正文无动作、也不出展开钮', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments.mockResolvedValue({
+      items: [comment('cm-1', '短评论')], nextCursor: null, hasMore: false,
+    })
+    const wrapper = await mountPage()
+    await flushPromises()
+    expect(wrapper.find('.v2-detail__comment-expand').exists()).toBe(false)
+    expect(wrapper.find('.v2-detail__comment-body--clamped').exists()).toBe(false)
+    await wrapper.find('.v2-detail__comment-body').trigger('tap')
+    await flushPromises()
+    expect(wrapper.find('.v2-detail__comment-body--clamped').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('楼层回复加载失败 → 就地重试重新拉取并渲染', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments.mockResolvedValue({
+      items: [{ ...comment('cm-1', '楼主'), replyCount: 2 }], nextCursor: null, hasMore: false,
+    })
+    contentApi.listCommentReplies.mockRejectedValueOnce(apiError('NETWORK', '网络异常', 503))
+    const wrapper = await mountPage()
+    await flushPromises()
+    await wrapper.find('.v2-detail__replies-toggle').trigger('tap')
+    await flushPromises()
+    const errorRow = wrapper.find('.v2-detail__comments-error')
+    expect(errorRow.exists()).toBe(true)
+
+    contentApi.listCommentReplies.mockResolvedValue({
+      items: [{ ...comment('rp-1', '回复一'), parentId: 'cm-1' }], nextCursor: null, hasMore: false,
+    })
+    await errorRow.trigger('tap')
+    await flushPromises()
+    expect(contentApi.listCommentReplies).toHaveBeenCalledTimes(2)
+    expect(wrapper.text()).toContain('回复一')
+    wrapper.unmount()
+  })
+
+  it('评论长按菜单：复制内容进剪贴板并提示', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments.mockResolvedValue({
+      items: [comment('cm-1', '要被复制的评论')], nextCursor: null, hasMore: false,
+    })
+    const wrapper = await mountPage()
+    await flushPromises()
+    await wrapper.find('.v2-detail__comment-row').trigger('longpress')
+    await flushPromises()
+    const copyRow = wrapper.findAll('.feige-sheet__item').find((node) => node.text().includes('复制内容'))
+    expect(copyRow).toBeDefined()
+    await copyRow!.trigger('tap')
+    await flushPromises()
+    expect(share.copyText).toHaveBeenCalledWith('要被复制的评论')
+    expect(taro.showToast).toHaveBeenLastCalledWith({ title: '已复制', icon: 'none' })
+    wrapper.unmount()
+  })
+})
+
+describe('v2 内容详情页 · 管理模式（长按菜单 / 管理动作统一出口）', () => {
+  /** 管理员身份 + 本地开关：loadSelf 的角色闸不复位开关，管理模式才留得下来。 */
+  function asAdmin(): void {
+    identity.me.mockResolvedValue({ userId: 'admin-1', role: 'MODERATOR', nickname: '管理员' })
+    setAdminModeEnabled(true)
+  }
+
+  it('管理模式：渲染黄色提示条；长按主帖出管理菜单，他人作者可处置', async () => {
+    asAdmin()
+    contentApi.getContent.mockResolvedValue(content())
+    const wrapper = await mountPage()
+    await flushPromises()
+    expect(wrapper.find('.v2-detail__admin-banner').exists()).toBe(true)
+    expect(wrapper.text()).toContain('管理模式已开启')
+
+    const vm = wrapper.vm as unknown as {
+      adminPostSheetVisible: boolean
+      onPostLongPress: () => void
+      adminPostSheetActions: Array<{ key: string }>
+    }
+    vm.onPostLongPress()
+    expect(vm.adminPostSheetVisible).toBe(true)
+    // 作者可互动（非匿名非本人）：四项内容动作 + 三项用户动作齐全
+    expect(vm.adminPostSheetActions.map((action) => action.key)).toEqual([
+      'admin-hide', 'admin-delete', 'admin-pin', 'admin-feature', 'admin-mute', 'admin-ban', 'admin-view-user',
+    ])
+    wrapper.unmount()
+  })
+
+  it('管理模式关闭时：不渲染提示条，长按主帖不出管理菜单', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    const wrapper = await mountPage()
+    await flushPromises()
+    expect(wrapper.find('.v2-detail__admin-banner').exists()).toBe(false)
+    const vm = wrapper.vm as unknown as { adminPostSheetVisible: boolean; onPostLongPress: () => void }
+    vm.onPostLongPress()
+    expect(vm.adminPostSheetVisible).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('管理模式动作：隐藏/置顶/加精走统一出口（成功 toast），服务端失败原样上屏', async () => {
+    asAdmin()
+    contentApi.getContent.mockResolvedValue(content())
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      adminPostSheetVisible: boolean
+      onPostLongPress: () => void
+      onAdminPostPick: (key: string) => Promise<void>
+    }
+    vm.onPostLongPress()
+    await vm.onAdminPostPick('admin-hide')
+    expect(adminApi.adminHideContent).toHaveBeenCalledWith('ct-1')
+    expect(taro.showToast).toHaveBeenLastCalledWith({ title: '已隐藏帖子', icon: 'none' })
+
+    await vm.onAdminPostPick('admin-pin')
+    expect(adminApi.adminPinContent).toHaveBeenCalledWith('ct-1', true)
+    expect(taro.showToast).toHaveBeenLastCalledWith({ title: '已置顶', icon: 'none' })
+
+    await vm.onAdminPostPick('admin-feature')
+    expect(adminApi.adminFeatureContent).toHaveBeenCalledWith('ct-1', true)
+    expect(taro.showToast).toHaveBeenLastCalledWith({ title: '已加精', icon: 'none' })
+
+    // 失败：服务端原因原样上屏（不替它编一句话）
+    adminApi.adminHideContent.mockRejectedValueOnce(apiError('ADMIN_SCOPE_DENIED', '越权操作', 403))
+    await vm.onAdminPostPick('admin-hide')
+    expect(taro.showToast).toHaveBeenLastCalledWith({ title: '越权操作', icon: 'none' })
+    wrapper.unmount()
+  })
+
+  it('管理模式删除帖子：二次确认后删并返回；取消确认不发请求', async () => {
+    asAdmin()
+    contentApi.getContent.mockResolvedValue(content())
+    taro.showModal.mockResolvedValue({ confirm: true })
+    taro.navigateBack.mockResolvedValue(undefined)
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as { onPostLongPress: () => void; onAdminPostPick: (key: string) => Promise<void> }
+    vm.onPostLongPress()
+    await vm.onAdminPostPick('admin-delete')
+    expect(taro.showModal).toHaveBeenCalledWith(expect.objectContaining({ title: '管理员删除' }))
+    expect(adminApi.adminDeleteContent).toHaveBeenCalledWith('ct-1')
+    expect(taro.vibrateLong).toHaveBeenCalled()
+    expect(taro.navigateBack).toHaveBeenCalled()
+
+    taro.showModal.mockResolvedValue({ confirm: false })
+    await vm.onAdminPostPick('admin-delete')
+    expect(adminApi.adminDeleteContent).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('管理模式删除失败：错误原因原样 toast，不返回', async () => {
+    asAdmin()
+    contentApi.getContent.mockResolvedValue(content())
+    taro.showModal.mockResolvedValue({ confirm: true })
+    adminApi.adminDeleteContent.mockRejectedValueOnce(apiError('INTERNAL_ERROR', '删除被拒', 500))
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as { onPostLongPress: () => void; onAdminPostPick: (key: string) => Promise<void> }
+    vm.onPostLongPress()
+    await vm.onAdminPostPick('admin-delete')
+    expect(taro.showToast).toHaveBeenLastCalledWith({ title: '删除被拒', icon: 'none' })
+    expect(taro.navigateBack).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('管理模式禁言：主帖菜单与评论菜单共用禁言时长子菜单；档位键驱动 adminMuteUser', async () => {
+    asAdmin()
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments.mockResolvedValue({ items: [comment('cm-1', '他人评论')], nextCursor: null, hasMore: false })
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      onPostLongPress: () => void
+      onAdminPostPick: (key: string) => Promise<void>
+      muteSheetVisible: boolean
+      muteSheetActions: Array<{ key: string }>
+      onMuteDurationPick: (key: string) => void
+      openCommentMenu: (comment: { id: string; author?: { authorId?: string; handle?: string } }) => void
+      onCommentMenuPick: (key: string) => void
+    }
+    // 档位清单与契约 MUTE_DURATION_LABELS 一一对应
+    expect(vm.muteSheetActions.map((action) => action.key)).toEqual(['mute-1H', 'mute-24H', 'mute-7D', 'mute-30D', 'mute-PERMANENT'])
+
+    // 主帖菜单 → 禁言用户：打开时长子菜单（目标记为主帖作者）
+    vm.onPostLongPress()
+    await vm.onAdminPostPick('admin-mute')
+    expect(vm.muteSheetVisible).toBe(true)
+
+    // 时长子菜单选档（7D）→ adminMuteUser('a-1', '7D')
+    vm.onMuteDurationPick('mute-7D')
+    await flushPromises()
+    expect(adminApi.adminMuteUser).toHaveBeenCalledWith('a-1', '7D')
+    expect(taro.showToast).toHaveBeenLastCalledWith({ title: '已禁言 7天', icon: 'none' })
+
+    // 评论菜单 → 禁言用户：目标切到该评论作者
+    vm.openCommentMenu({ id: 'cm-1', author: { authorId: 'a-2', handle: '同学B' } })
+    vm.onCommentMenuPick('admin-mute-comment')
+    expect(vm.muteSheetVisible).toBe(true)
+    vm.onMuteDurationPick('mute-PERMANENT')
+    await flushPromises()
+    expect(adminApi.adminMuteUser).toHaveBeenLastCalledWith('a-2', 'PERMANENT')
+
+    // 未知档位键：静默忽略（不发请求）
+    const calls = (adminApi.adminMuteUser as ReturnType<typeof vi.fn>).mock.calls.length
+    vm.onMuteDurationPick('mute-NOPE')
+    expect((adminApi.adminMuteUser as ReturnType<typeof vi.fn>).mock.calls.length).toBe(calls)
+    wrapper.unmount()
+  })
+
+  it('管理模式拉黑：确认弹窗确认后 ban；取消/无作者 ID 不发请求', async () => {
+    asAdmin()
+    contentApi.getContent.mockResolvedValue(content())
+    taro.showModal.mockResolvedValue({ confirm: true })
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      onPostLongPress: () => void
+      onAdminPostPick: (key: string) => Promise<void>
+      confirmBanAuthor: (authorId: string | undefined, label: string) => Promise<void>
+    }
+    vm.onPostLongPress()
+    await vm.onAdminPostPick('admin-ban')
+    expect(taro.showModal).toHaveBeenCalledWith(expect.objectContaining({ title: '拉黑用户' }))
+    expect(adminApi.adminBanUser).toHaveBeenCalledWith('a-1', true)
+    expect(taro.showToast).toHaveBeenLastCalledWith({ title: '已拉黑用户', icon: 'none' })
+
+    taro.showModal.mockResolvedValue({ confirm: false })
+    await vm.confirmBanAuthor('a-1', '同学A')
+    expect(adminApi.adminBanUser).toHaveBeenCalledTimes(1)
+
+    // 无作者 ID（匿名别名缺失等）：直接返回，不弹确认也不发请求
+    const modalCalls = taro.showModal.mock.calls.length
+    await vm.confirmBanAuthor(undefined, '匿名')
+    expect(taro.showModal.mock.calls.length).toBe(modalCalls)
+    expect(adminApi.adminBanUser).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('管理模式查看主页：admin-view-user 跳作者主页（匿名作者时 openAuthorProfile 自行短路）', async () => {
+    asAdmin()
+    contentApi.getContent.mockResolvedValue(content())
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as { onPostLongPress: () => void; onAdminPostPick: (key: string) => Promise<void> }
+    vm.onPostLongPress()
+    await vm.onAdminPostPick('admin-view-user')
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/user-profile/index?userId=a-1' })
+    wrapper.unmount()
+  })
+
+  it('管理模式评论菜单：他人评论追加管理三项；匿名作者别名不处置；本人评论只给删除', async () => {
+    asAdmin()
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments.mockResolvedValue({
+      items: [comment('cm-1', '他人评论')],
+      nextCursor: null,
+      hasMore: false,
+    })
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      selfUserId: string
+      openCommentMenu: (comment: { id: string; author?: { authorId?: string; handle?: string; anonymous?: boolean } }) => void
+      commentMenuActions: Array<{ key: string }>
+      onCommentMenuPick: (key: string) => void
+      commentMenuVisible: boolean
+    }
+    // 他人正常作者：回复/复制/举报 + 删除评论/禁言/拉黑
+    vm.openCommentMenu({ id: 'cm-1', author: { authorId: 'a-9', handle: '同学C' } })
+    expect(vm.commentMenuActions.map((action) => action.key)).toEqual([
+      'reply', 'copy', 'report', 'admin-delete-comment', 'admin-mute-comment', 'admin-ban-comment',
+    ])
+    vm.onCommentMenuPick('admin-delete-comment')
+    expect(adminApi.adminDeleteComment).toHaveBeenCalledWith('cm-1')
+    await flushPromises()
+    expect(taro.showToast).toHaveBeenLastCalledWith({ title: '已删除评论', icon: 'none' })
+
+    // 匿名作者 authorId 是别名：用户级处置不挂（无处可处置）
+    vm.openCommentMenu({ id: 'cm-2', author: { authorId: 'alias-9', anonymous: true } })
+    expect(vm.commentMenuActions.map((action) => action.key)).toEqual(['reply', 'copy', 'report'])
+
+    // 本人评论：只给行内删除语义的「删除」，不叠管理三项
+    vm.selfUserId = 'a-2'
+    vm.openCommentMenu({ id: 'cm-3', author: { authorId: 'a-2' } })
+    expect(vm.commentMenuActions.map((action) => action.key)).toEqual(['reply', 'copy', 'delete'])
+    wrapper.unmount()
+  })
+
+  it('管理模式自动复位：me() 角色不再是管理员 → 开关强制关闭（换号/角色回收不残留）', async () => {
+    setAdminModeEnabled(true)
+    identity.me.mockResolvedValue({ userId: 'self-1', role: 'STUDENT', nickname: '普通同学' })
+    contentApi.getContent.mockResolvedValue(content())
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as { adminModeEnabled: boolean }
+    expect(vm.adminModeEnabled).toBe(false)
+    expect(wrapper.find('.v2-detail__admin-banner').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('管理模式菜单关闭事件：遮罩/面板 close 均收起（两个管理 sheet 同口径）', async () => {
+    asAdmin()
+    contentApi.getContent.mockResolvedValue(content())
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      adminPostSheetVisible: boolean
+      muteSheetVisible: boolean
+      onPostLongPress: () => void
+      onAdminPostPick: (key: string) => Promise<void>
+    }
+    // 模板顺序：⋯菜单(0) / 评论菜单(1) / 主帖管理菜单(2) / 禁言时长(3)
+    const sheets = wrapper.findAllComponents(FeigeActionSheet)
+    expect(sheets).toHaveLength(4)
+    vm.onPostLongPress()
+    expect(vm.adminPostSheetVisible).toBe(true)
+    // 主帖管理菜单 close → 收起
+    sheets[2]!.vm.$emit('close')
+    expect(vm.adminPostSheetVisible).toBe(false)
+    // 时长子菜单 close → 收起（选「禁言用户」后打开）
+    await vm.onAdminPostPick('admin-mute')
+    expect(vm.muteSheetVisible).toBe(true)
+    sheets[3]!.vm.$emit('close')
+    expect(vm.muteSheetVisible).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('微信分享卡片：标题优先标题、正文首行兜底、再兜底站点名；落地页即本页路由', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    const wrapper = await mountPage()
+    await flushPromises()
+    const build = shareCallback.current as unknown as () => { title: string; path: string }
+    expect(build().title).toBe('标题')
+    expect(build().path).toBe('/v2/pages/content-detail/index?id=ct-1')
+
+    // 无标题：正文首行前 40 字兜底
+    contentApi.getContent.mockResolvedValue(content({ title: undefined, body: '第一行内容\n第二行内容' }))
+    const noTitle = await mountPage()
+    await flushPromises()
+    expect((shareCallback.current as unknown as () => { title: string })()!.title).toBe('第一行内容')
+
+    // 标题正文双缺：站点名兜底
+    contentApi.getContent.mockResolvedValue(content({ title: undefined, body: undefined }))
+    const bare = await mountPage()
+    await flushPromises()
+    expect((shareCallback.current as unknown as () => { title: string })()!.title).toBe('校园圈子')
+    wrapper.unmount()
+    noTitle.unmount()
+    bare.unmount()
+  })
+
+  it('loadSelf 失败：身份置空（不卡在loading），页面其余功能照常', async () => {
+    identity.me.mockRejectedValue(new Error('me failed'))
+    contentApi.getContent.mockResolvedValue(content())
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as { state: string; selfUserId: string; selfNickname: string }
+    expect(vm.state).toBe('success')
+    expect(vm.selfUserId).toBe('')
+    expect(vm.selfNickname).toBe('')
+    wrapper.unmount()
+  })
+
+  it('受限视图：「去完成学生认证」跳认证页', async () => {
+    contentApi.getContent.mockResolvedValue(content({ accessGranted: false, body: undefined, excerpt: '认证后可见' }))
+    const wrapper = await mountPage()
+    await flushPromises()
+    const goVerify = wrapper.find('.v2-detail__retry')
+    expect(goVerify.exists()).toBe(true)
+    await goVerify.trigger('tap')
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/auth/index' })
+    wrapper.unmount()
+  })
+})
+
+describe('v2 内容详情页 · 评论/楼中楼 DOM 交互与折叠', () => {
+  it('评论行 DOM：点头像/昵称进主页；点赞键走 COMMENT 表态；本人评论出行内删除', async () => {
+    identity.me.mockResolvedValue({ userId: 'self-1', nickname: '本人' })
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments.mockResolvedValue({
+      items: [{ ...comment('cm-1', '我的评论'), author: { authorId: 'self-1', handle: '本人', verification: 'VERIFIED' } }],
+      nextCursor: null,
+      hasMore: false,
+    })
+    contentApi.deleteComment.mockResolvedValue(undefined)
+    taro.showModal.mockResolvedValue({ confirm: true })
+    const wrapper = await mountPage()
+    await flushPromises()
+
+    // 头像列与昵称均可进主页（DOM 两处入口同走 openCommenter）
+    await wrapper.find('.v2-detail__comment-avatar-col').trigger('tap')
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/user-profile/index?userId=self-1' })
+    await wrapper.find('.v2-detail__comment-author').trigger('tap')
+    expect(taro.navigateTo).toHaveBeenCalledTimes(2)
+
+    // 点赞键（comment-foot 第一格）
+    const likeAct = wrapper.findAll('.v2-detail__comment-foot .v2-detail__comment-act')[0]!
+    await likeAct.trigger('tap')
+    await flushPromises()
+    expect(contentApi.react).toHaveBeenCalledWith({ targetType: 'COMMENT', targetId: 'cm-1', kind: 'LIKE' })
+
+    // 本人评论：行内删除入口渲染并经点击完成软删
+    const del = wrapper.find('.v2-detail__comment-delete')
+    expect(del.exists()).toBe(true)
+    await del.trigger('tap')
+    await flushPromises()
+    expect(contentApi.deleteComment).toHaveBeenCalledWith('cm-1')
+    expect(wrapper.text()).toContain('[评论已删除]')
+    wrapper.unmount()
+  })
+
+  it('楼中楼 DOM：回复行点赞/回复键/删除/长按菜单/收起与更多回复全部经 DOM 触发', async () => {
+    identity.me.mockResolvedValue({ userId: 'self-1', nickname: '本人' })
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments.mockResolvedValue({
+      items: [{ ...comment('cm-1', '主楼层'), replyCount: 2, replyAuthors: [{ authorId: 'a-2', handle: '同学B' }] }],
+      nextCursor: null,
+      hasMore: false,
+    })
+    contentApi.listCommentReplies.mockResolvedValue({
+      items: [
+        { ...comment('cm-r1', '这是回复'), parentId: 'cm-1', reactionCount: 1, author: { authorId: 'self-1', handle: '本人' } },
+        { ...comment('cm-r2', '长'.repeat(120)), parentId: 'cm-1', author: { authorId: 'a-9', handle: '同学C' } },
+      ],
+      nextCursor: 'cur-2',
+      hasMore: true,
+    })
+    contentApi.deleteComment.mockResolvedValue(undefined)
+    taro.showModal.mockResolvedValue({ confirm: true })
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      expandedReplies: Record<string, boolean>
+      toggleReplies: (comment: { id: string }) => Promise<void>
+      commentLikedReactions: Record<string, string>
+    }
+    await vm.toggleReplies({ id: 'cm-1' })
+    await flushPromises()
+
+    // 回复行头像/昵称 → 主页
+    await wrapper.find('.v2-detail__reply-avatar').trigger('tap')
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/user-profile/index?userId=self-1' })
+    await wrapper.find('.v2-detail__reply-author').trigger('tap')
+    expect(taro.navigateTo).toHaveBeenCalledTimes(2)
+
+    // 回复行点赞键
+    await wrapper.find('.v2-detail__reply .v2-detail__comment-act').trigger('tap')
+    await flushPromises()
+    expect(contentApi.react).toHaveBeenCalledWith({ targetType: 'COMMENT', targetId: 'cm-r1', kind: 'LIKE' })
+
+    // 长评论回复：折叠 → 展开 → 再收起（正文点击与展开钮两条路都走 DOM）
+    const replyBodies = wrapper.findAll('.v2-detail__reply-body')
+    const longBody = replyBodies.find((node) => node.text().includes('长长')) ?? replyBodies[replyBodies.length - 1]!
+    expect(longBody.classes()).toContain('v2-detail__reply-body--clamped')
+    const expand = wrapper.findAll('.v2-detail__comment-expand')[0]!
+    expect(expand.text()).toBe('展开')
+    await expand.trigger('tap')
+    await flushPromises()
+    expect(wrapper.findAll('.v2-detail__comment-expand')[0]!.text()).toBe('收起')
+    await wrapper.findAll('.v2-detail__comment-expand')[0]!.trigger('tap')
+    await flushPromises()
+    expect(wrapper.findAll('.v2-detail__comment-expand')[0]!.text()).toBe('展开')
+
+    // 回复行删除（本人评论）
+    await wrapper.find('.v2-detail__reply .v2-detail__comment-delete').trigger('tap')
+    await flushPromises()
+    expect(contentApi.deleteComment).toHaveBeenCalledWith('cm-r1')
+
+    // 更多回复 → 翻页续传（游标 cur-2）
+    contentApi.listCommentReplies.mockResolvedValue({ items: [], nextCursor: null, hasMore: false })
+    const more = wrapper.findAll('.v2-detail__replies-toggle').find((node) => node.text().includes('查看更多回复'))
+    expect(more).toBeDefined()
+    await more!.trigger('tap')
+    await flushPromises()
+    expect(contentApi.listCommentReplies).toHaveBeenLastCalledWith('cm-1', { limit: 20, cursor: 'cur-2' })
+
+    // 收起回复（hasMore 已尽 → 文案切「收起回复」）
+    const collapse = wrapper.findAll('.v2-detail__replies-toggle').find((node) => node.text().includes('收起回复'))
+    expect(collapse).toBeDefined()
+    await collapse!.trigger('tap')
+    expect(vm.expandedReplies['cm-1']).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('楼中楼 DOM：回复行回复键打开回复抽屉并 @ 被回复人；长按回复出行操作菜单', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments.mockResolvedValue({
+      items: [{ ...comment('cm-1', '主楼层'), replyCount: 1 }],
+      nextCursor: null,
+      hasMore: false,
+    })
+    contentApi.listCommentReplies.mockResolvedValue({
+      items: [{ ...comment('cm-r1', '这是回复'), parentId: 'cm-1', replyToAuthor: { authorId: 'a-9', handle: '被回复人' } }],
+      nextCursor: null,
+      hasMore: false,
+    })
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      toggleReplies: (comment: { id: string }) => Promise<void>
+      replyTarget: { commentId: string; handle: string } | null
+      replySheetVisible: boolean
+      openCommentMenu: (comment: { id: string }) => void
+      commentMenuVisible: boolean
+    }
+    await vm.toggleReplies({ id: 'cm-1' })
+    await flushPromises()
+
+    // 回复行第二格 = 回复键（第一格是点赞）：打开抽屉并 @ 被回复人
+    const replyActs = wrapper.findAll('.v2-detail__reply .v2-detail__comment-act')
+    await replyActs[1]!.trigger('tap')
+    await flushPromises()
+    expect(vm.replyTarget?.commentId).toBe('cm-1')
+    expect(vm.replyTarget?.handle).toBe('被回复人')
+    expect(vm.replySheetVisible).toBe(true)
+    expect(wrapper.text()).toContain('回复 @被回复人')
+
+    // 长按回复行 → 操作菜单（举报入口在回复上同样可达）
+    await wrapper.find('.v2-detail__reply').trigger('longpress')
+    await flushPromises()
+    expect(vm.commentMenuVisible).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('长评论折叠：回复长文同样默认截断并可展开/收起', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments.mockResolvedValue({
+      items: [{ ...comment('cm-1', '主楼层'), replyCount: 1 }],
+      nextCursor: null,
+      hasMore: false,
+    })
+    contentApi.listCommentReplies.mockResolvedValue({
+      items: [{ ...comment('cm-r-long', '回'.repeat(150)), parentId: 'cm-1' }],
+      nextCursor: null,
+      hasMore: false,
+    })
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as { toggleReplies: (comment: { id: string }) => Promise<void> }
+    await vm.toggleReplies({ id: 'cm-1' })
+    await flushPromises()
+    const body = wrapper.find('.v2-detail__reply-body')
+    expect(body.classes()).toContain('v2-detail__reply-body--clamped')
+    await wrapper.find('.v2-detail__comment-expand').trigger('tap')
+    await flushPromises()
+    expect(wrapper.find('.v2-detail__reply-body').classes()).not.toContain('v2-detail__reply-body--clamped')
+    wrapper.unmount()
+  })
+
+  it('作者徽章：评论作者与主帖作者同 ID 才标「· 作者」；匿名/脱敏作者不标', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments.mockResolvedValue({
+      items: [
+        { ...comment('cm-op', '楼主本人评论'), author: { authorId: 'a-1', handle: '同学A' } },
+        { ...comment('cm-x', '路人评论'), author: { authorId: 'a-9', handle: '同学C' } },
+      ],
+      nextCursor: null,
+      hasMore: false,
+    })
+    const wrapper = await mountPage()
+    await flushPromises()
+    const opBadges = wrapper.findAll('.v2-detail__comment-op')
+    expect(opBadges).toHaveLength(1)
+    expect(wrapper.text()).toContain('· 作者')
+
+    // 主帖作者匿名：徽章判定直接短路，任何评论都不标
+    contentApi.getContent.mockResolvedValue(content({ author: { authorId: 'a-1', handle: '匿名', anonymous: true } }))
+    const anon = await mountPage()
+    await flushPromises()
+    expect(anon.findAll('.v2-detail__comment-op')).toHaveLength(0)
+    wrapper.unmount()
+    anon.unmount()
+  })
+
+  it('评论作者兜底：无作者渲染「匿」占位与「匿名同学」；脱敏作者不可跳主页', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments.mockResolvedValue({
+      items: [{ ...comment('cm-1', '匿名评论'), author: null }],
+      nextCursor: null,
+      hasMore: false,
+    })
+    const wrapper = await mountPage()
+    await flushPromises()
+    expect(wrapper.text()).toContain('匿名同学')
+    const navCalls = taro.navigateTo.mock.calls.length
+    await wrapper.find('.v2-detail__comment-avatar-col').trigger('tap')
+    expect(taro.navigateTo.mock.calls.length).toBe(navCalls)
+    wrapper.unmount()
+  })
+
+  it('已删评论不长按出菜单、不参与举报；评论举报目标为 DELETED 时向导不开', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments.mockResolvedValue({
+      items: [{ ...comment('cm-1', '已删评论'), state: 'DELETED' }],
+      nextCursor: null,
+      hasMore: false,
+    })
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      openCommentMenu: (comment: { id: string; state: string }) => void
+      commentMenuVisible: boolean
+      openCommentReport: (comment: { id: string; state: string }) => void
+      reportTarget: { kind: string; id: string } | null
+      reportSheetOpen: boolean
+    }
+    vm.openCommentMenu({ id: 'cm-1', state: 'DELETED' })
+    expect(vm.commentMenuVisible).toBe(false)
+    vm.openCommentReport({ id: 'cm-1', state: 'DELETED' })
+    expect(vm.reportTarget).toBeNull()
+    expect(vm.reportSheetOpen).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('折叠态迷你头像堆叠：服务端预览超过 3 个只取前 3', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      miniStackOf: (comment: { id: string; replyAuthors?: Array<{ authorId: string; handle?: string }> | null }) => Array<{ key: string; initial: string }>
+    }
+    const stack = vm.miniStackOf({
+      id: 'cm-1',
+      replyAuthors: [
+        { authorId: 'a', handle: '甲' },
+        { authorId: 'b', handle: '乙' },
+        { authorId: 'c', handle: '丙' },
+        { authorId: 'd', handle: '丁' },
+      ],
+    })
+    expect(stack.map((item) => item.initial)).toEqual(['甲', '乙', '丙'])
+    wrapper.unmount()
+  })
+})
+
+describe('v2 内容详情页 · 回复抽屉 / 编辑器 / 媒体 / 分享 / 举报 交互', () => {
+  it('回复抽屉：匿名开关切换、字数计数、emoji 退格、@ 联想空格与超长/含空格不联想', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listFollows.mockResolvedValue({ items: [{ userId: 'u-2', handle: 'alice' }], nextCursor: null, hasMore: false })
+    const wrapper = await mountPage()
+    await flushPromises()
+
+    // 打开抽屉（底部胶囊）
+    await wrapper.find('.v2-detail__replybar').trigger('tap')
+    await flushPromises()
+    const vm = wrapper.vm as unknown as { composerDraft: string; composerAnonymous: boolean }
+
+    // 匿名开关：点一下开、再点关
+    await wrapper.find('.v2-detail__anon-row').trigger('tap')
+    await flushPromises()
+    expect(vm.composerAnonymous).toBe(true)
+    expect(wrapper.find('.v2-detail__checkbox--on').exists()).toBe(true)
+    await wrapper.find('.v2-detail__anon-row').trigger('tap')
+    await flushPromises()
+    expect(vm.composerAnonymous).toBe(false)
+
+    // 字数计数：输入后实时显示 码点/1000
+    vm.composerDraft = 'hi👍'
+    await flushPromises()
+    expect(wrapper.find('.v2-detail__composer-count').text()).toBe('3/1000')
+
+    // emoji 退格键：删掉最后一个码点
+    wrapper.findComponent(FeigeEmojiPicker).vm.$emit('backspace')
+    await flushPromises()
+    expect(vm.composerDraft).toBe('hi')
+
+    // @ 联想：正常匹配 alice
+    vm.composerDraft = '@al'
+    await flushPromises()
+    const rows = wrapper.findAll('.v2-detail__mention-suggest-row')
+    expect(rows).toHaveLength(1)
+    await rows[0]!.trigger('tap')
+    await flushPromises()
+    expect(vm.composerDraft).toBe('@alice ')
+
+    // 含空格的查询、超长查询：不弹联想
+    vm.composerDraft = '@ab cd'
+    await flushPromises()
+    expect(wrapper.findAll('.v2-detail__mention-suggest-row')).toHaveLength(0)
+    vm.composerDraft = '@' + 'a'.repeat(21)
+    await flushPromises()
+    expect(wrapper.findAll('.v2-detail__mention-suggest-row')).toHaveLength(0)
+    wrapper.unmount()
+  })
+
+  it('回复抽屉：@ 选中补全前若草稿不含 @ 直接原样返回', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      composerDraft: string
+      pickMentionSuggestion: (user: { userId: string; handle: string }) => void
+    }
+    vm.composerDraft = '没有at符号'
+    vm.pickMentionSuggestion({ userId: 'u-2', handle: 'alice' })
+    expect(vm.composerDraft).toBe('没有at符号')
+    wrapper.unmount()
+  })
+
+  it('评论配图选择：上传中/失败遮罩、失败点重试、移除；9 张上限与上传中不再弹选图', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    mediaApi.uploadMediaFile.mockResolvedValue({ id: 'md-done' })
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      replySheetVisible: boolean
+      composerMedia: Array<{ key: string; filePath: string; status: string; mediaId?: string }>
+    }
+    await wrapper.find('.v2-detail__replybar').trigger('tap')
+    await flushPromises()
+
+    // 选 1 张：直传完成 → 渲染带删除钮；无失败遮罩
+    taro.chooseMedia.mockImplementation((options: { success: (result: object) => void }) => {
+      options.success({ tempFiles: [{ tempFilePath: 'tmp://a.png' }] })
+    })
+    vm.composerMedia = []
+    const choice = wrapper.find('.v2-detail__sheet-media-add')
+    await choice.trigger('tap')
+    await flushPromises()
+    expect(mediaApi.uploadMediaFile).toHaveBeenCalled()
+    expect(wrapper.find('.v2-detail__sheet-media-remove').exists()).toBe(true)
+
+    // 9 张已满：选图按钮仍渲染但点击不再触发 chooseMedia
+    vm.composerMedia = Array.from({ length: 9 }, (_v, i) => ({ key: `k${i}`, filePath: `t${i}`, status: 'done', mediaId: `m${i}` }))
+    await flushPromises()
+    const chooseCalls = taro.chooseMedia.mock.calls.length
+    await wrapper.find('.v2-detail__sheet-media-add').trigger('tap')
+    await flushPromises()
+    expect(taro.chooseMedia.mock.calls.length).toBe(chooseCalls)
+
+    // 上传中状态：点击 add 同样不再弹选图
+    vm.composerMedia = [{ key: 'up', filePath: 't', status: 'uploading' }]
+    await flushPromises()
+    await wrapper.find('.v2-detail__sheet-media-add').trigger('tap')
+    await flushPromises()
+    expect(taro.chooseMedia.mock.calls.length).toBe(chooseCalls)
+    wrapper.unmount()
+  })
+
+  it('评论配图：失败格点重试换队列位重传；上传中态不触发重试', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      replySheetVisible: boolean
+      composerMedia: Array<{ key: string; filePath: string; status: string; mediaId?: string; errorText?: string }>
+      retryComposerMedia: (key: string) => void
+    }
+    await wrapper.find('.v2-detail__replybar').trigger('tap')
+    await flushPromises()
+    mediaApi.uploadMediaFile.mockRejectedValueOnce(new Error('boom'))
+    taro.chooseMedia.mockImplementation((options: { success: (result: object) => void }) => {
+      options.success({ tempFiles: [{ tempFilePath: 'tmp://y.png' }] })
+    })
+    vm.composerMedia = []
+    await wrapper.find('.v2-detail__sheet-media-add').trigger('tap')
+    await flushPromises()
+    const failed = vm.composerMedia.find((item) => item.status === 'failed')
+    expect(failed?.errorText).toContain('上传失败')
+
+    // 失败格点重试 → 重新直传成功
+    mediaApi.uploadMediaFile.mockResolvedValue({ id: 'md-retry' })
+    vm.retryComposerMedia(failed!.key)
+    await flushPromises()
+    expect(vm.composerMedia.some((item) => item.mediaId === 'md-retry')).toBe(true)
+
+    // 上传中态点重试：直接返回，不发新请求
+    vm.composerMedia = [{ key: 'up', filePath: 't', status: 'uploading' }]
+    const uploadCalls = mediaApi.uploadMediaFile.mock.calls.length
+    vm.retryComposerMedia('up')
+    expect(mediaApi.uploadMediaFile.mock.calls.length).toBe(uploadCalls)
+    wrapper.unmount()
+  })
+
+  it('编辑器：遮罩点击收起、输入框 v-model 双向绑定', async () => {
+    identity.me.mockResolvedValue({ userId: 'a-1', nickname: '本人' })
+    contentApi.getContent.mockResolvedValue(content())
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as { editorVisible: boolean; editTitle: string; editBody: string; openEditor: () => void }
+    vm.openEditor()
+    expect(vm.editorVisible).toBe(true)
+    // v-if 渲染走 Vue 调度器：打开后先等一拍，DOM 里才有遮罩节点。
+    await flushPromises()
+
+    // 遮罩点击收起
+    await wrapper.find('.v2-detail__editor-mask').trigger('tap')
+    await flushPromises()
+    expect(vm.editorVisible).toBe(false)
+
+    vm.openEditor()
+    await flushPromises()
+    const titleInput = wrapper.find('.v2-detail__editor-input')
+    const bodyArea = wrapper.find('.v2-detail__editor-body')
+    ;(titleInput.element as HTMLInputElement).value = '新标题'
+    await titleInput.trigger('input')
+    ;(bodyArea.element as HTMLTextAreaElement).value = '新正文'
+    await bodyArea.trigger('input')
+    expect(vm.editTitle).toBe('新标题')
+    expect(vm.editBody).toBe('新正文')
+    wrapper.unmount()
+  })
+
+  it('编辑器：正文空 / 超 20000 码点拦截；非 409 失败原样上屏；提交中二次保存不重发', async () => {
+    identity.me.mockResolvedValue({ userId: 'a-1', nickname: '本人' })
+    contentApi.getContent.mockResolvedValue(content())
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      editorVisible: boolean
+      editBody: string
+      editError: string
+      openEditor: () => void
+      saveEdit: () => Promise<void>
+      content: { version?: number } | null
+    }
+    vm.openEditor()
+
+    // 正文为空：不提交
+    vm.editBody = '   '
+    await vm.saveEdit()
+    expect(contentApi.updateContent).not.toHaveBeenCalled()
+
+    // 超 20000 码点：本地拦截
+    vm.editBody = '字'.repeat(20_001)
+    await vm.saveEdit()
+    expect(vm.editError).toContain('20000')
+    expect(contentApi.updateContent).not.toHaveBeenCalled()
+
+    // 正常提交后被服务端非 409 错误：原样上屏
+    vm.editBody = '正常正文'
+    contentApi.updateContent.mockRejectedValue(apiError('INTERNAL_ERROR', '保存炸了', 500))
+    await vm.saveEdit()
+    expect(vm.editError).toBe('保存炸了')
+
+    // 提交中：第二次保存直接返回（已被第一处占用）。上一段失败保存已发过 1 次，
+    // 这里只允许在途的 first 再发 1 次，第二次被提交中守卫挡下、不得重发。
+    // first 是永不 resolve 的在途桩：不等它（等它就是等超时），unmount 收场。
+    contentApi.updateContent.mockImplementationOnce(() => new Promise<never>(() => undefined))
+    const callsBeforeInFlight = contentApi.updateContent.mock.calls.length
+    void vm.saveEdit()
+    await vm.saveEdit()
+    expect(contentApi.updateContent).toHaveBeenCalledTimes(callsBeforeInFlight + 1)
+    wrapper.unmount()
+  })
+
+  it('媒体：单张图片 error 事件 → 该格标记失败；批量端点置 rejected 同样标记失败', async () => {
+    contentApi.getContent.mockResolvedValue(content({ mediaIds: ['m-1', 'm-2'] }))
+    contentApi.getMediaDownloadUrls.mockResolvedValue({
+      urls: { 'm-1': { mediaId: 'm-1', url: 'https://cdn.example.com/m-1' } },
+      rejected: [{ mediaId: 'm-2' }],
+    })
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as { mediaViews: Array<{ mediaId: string; url: string; failed: boolean }> }
+    // 批量：m-1 解析成功、m-2 被服务端拒绝 → 失败格
+    expect(vm.mediaViews[0]).toMatchObject({ url: 'https://cdn.example.com/m-1', failed: false })
+    expect(vm.mediaViews[1]).toMatchObject({ failed: true })
+
+    // 单张渲染：error 事件落到对应格（onMediaError(0)）
+    contentApi.getContent.mockResolvedValue(content({ mediaIds: ['solo'] }))
+    contentApi.getMediaDownloadUrls.mockResolvedValue({ urls: { solo: { mediaId: 'solo', url: 'https://cdn.example.com/solo' } }, rejected: [] })
+    const single = await mountPage()
+    await flushPromises()
+    const singleVm = single.vm as unknown as { mediaViews: Array<{ mediaId: string; failed: boolean }> }
+    await single.find('.v2-detail__media-image--single').trigger('error')
+    await flushPromises()
+    expect(singleVm.mediaViews[0]).toMatchObject({ mediaId: 'solo', failed: true })
+    wrapper.unmount()
+    single.unmount()
+  })
+
+  it('媒体配图解析：批量可用一次换全量；逐条退化时已有链接跳过、失败落占位、陈旧代际丢弃', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      resolveCommentMedia: (items: Array<{ id: string; mediaIds?: string[] }>) => Promise<void>
+      commentMediaUrls: Record<string, string>
+      commentMediaFailed: Record<string, true>
+    }
+    // 批量解析成功
+    contentApi.getMediaDownloadUrls.mockResolvedValueOnce({ urls: { 'md-1': { url: 'u1' } }, rejected: [] })
+    await vm.resolveCommentMedia([{ id: 'c', mediaIds: ['md-1', 'md-2', 'md-3'] }])
+    expect(contentApi.getMediaDownloadUrls).toHaveBeenCalledWith(['md-1', 'md-2', 'md-3'])
+    expect(vm.commentMediaUrls['md-1']).toBe('u1')
+
+    // 批量端点不可用 → 逐条退化：md-1 已有链接跳过；md-2 失败置占位
+    contentApi.getMediaDownloadUrls.mockRejectedValueOnce(apiError('NOT_SUPPORTED', '老后端', 501))
+    contentApi.getMediaDownloadUrl.mockRejectedValueOnce(apiError('MEDIA_NOT_FOUND', '无', 404))
+    await vm.resolveCommentMedia([{ id: 'c', mediaIds: ['md-1', 'md-2'] }])
+    expect(vm.commentMediaUrls['md-1']).toBe('u1') // 跳过，未重取
+    expect(vm.commentMediaFailed['md-2']).toBe(true)
+
+    // 陈旧代际：第一批在飞时第二批先回 → 第一批结果被丢弃
+    contentApi.getMediaDownloadUrls.mockRejectedValue(apiError('NOT_SUPPORTED', '老后端', 501))
+    let releaseA: (value: unknown) => void = () => undefined
+    contentApi.getMediaDownloadUrl.mockImplementationOnce(() => new Promise((resolve) => { releaseA = resolve }))
+    const slow = vm.resolveCommentMedia([{ id: 'c1', mediaIds: ['md-7'] }])
+    contentApi.getMediaDownloadUrl.mockRejectedValueOnce(new Error('x'))
+    await vm.resolveCommentMedia([{ id: 'c2', mediaIds: ['md-6'] }])
+    releaseA({ url: 'u7' })
+    await slow
+    expect(vm.commentMediaUrls['md-7']).toBeUndefined() // 陈旧代际被丢弃
+    wrapper.unmount()
+  })
+
+  it('分享：⋯ 菜单「收藏」开选夹面板、「举报」开举报向导；链接为空时复制提示不可用', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      moreSheetVisible: boolean
+      favoriteSheetOpen: boolean
+      reportSheetOpen: boolean
+      reportTarget: { kind: string; id: string } | null
+    }
+    await wrapper.find('.v2-detail__author-more').trigger('tap')
+    await flushPromises()
+    expect(vm.moreSheetVisible).toBe(true)
+
+    // 收藏：只开选夹面板（不落盘）
+    const favRow = wrapper.findAll('.feige-sheet__item').find((node) => node.text().includes('收藏'))
+    await favRow!.trigger('tap')
+    await flushPromises()
+    expect(vm.favoriteSheetOpen).toBe(true)
+
+    // 举报：打开向导（主帖为目标）
+    await wrapper.find('.v2-detail__author-more').trigger('tap')
+    await flushPromises()
+    const reportRow = wrapper.findAll('.feige-sheet__item').find((node) => node.text().includes('举报'))
+    await reportRow!.trigger('tap')
+    await flushPromises()
+    expect(vm.reportSheetOpen).toBe(true)
+    expect(vm.reportTarget).toEqual({ kind: 'CONTENT', id: 'ct-1' })
+
+    // 链接为空：复制提示「分享链接暂不可用」
+    share.buildShareLink.mockReturnValueOnce('')
+    const vm2 = await mountPage()
+    const vm2c = vm2.vm as unknown as { copyContentLink: () => Promise<void> }
+    await vm2c.copyContentLink()
+    await flushPromises()
+    expect(taro.showToast).toHaveBeenLastCalledWith({ title: '分享链接暂不可用', icon: 'none' })
+    expect(share.copyText).not.toHaveBeenCalled()
+    wrapper.unmount()
+    vm2.unmount()
+  })
+
+  it('收藏选夹面板：关闭事件收起面板（不落盘）', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listFavoriteFolders.mockResolvedValue({ items: [], nextCursor: null, hasMore: false })
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as { favoriteSheetOpen: boolean; favoriteContent: () => Promise<void> }
+    await vm.favoriteContent()
+    expect(vm.favoriteSheetOpen).toBe(true)
+    const sheet = wrapper.findComponent(FavoriteFolderSheet)
+    sheet.vm.$emit('close')
+    expect(vm.favoriteSheetOpen).toBe(false)
+    expect(contentApi.addFavoriteItem).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('举报向导 DOM：选原因 → 确认视图 → 提交；评论目标文案；失败与未受理态', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.reportContent.mockResolvedValue({ reportId: 'rp-1', status: 'RECEIVED', createdAt: '2026-09-20T08:00:00Z' })
+    contentApi.reportComment.mockResolvedValue({ reportId: 'rp-2', status: 'PENDING', createdAt: '2026-09-20T08:00:00Z' })
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      openReportSheet: () => void
+      reportSheetOpen: boolean
+      reportTarget: { kind: string; id: string } | null
+      submitReport: () => Promise<void>
+    }
+    vm.openReportSheet()
+    expect(vm.reportSheetOpen).toBe(true)
+    // v-if 渲染走 Vue 调度器：打开后先等一拍，向导 DOM 才进场。
+    await flushPromises()
+    const reason = wrapper.findAll('.feige-sheet__item').find((node) => node.text().includes('广告'))
+    await reason!.trigger('tap')
+    await flushPromises()
+    // 确认视图：明确区分举报的是「内容」还是「评论」
+    expect(wrapper.find('.v2-detail__report-confirm-text').exists()).toBe(true)
+    expect(wrapper.text()).toContain('举报这条内容')
+
+    await wrapper.find('.v2-detail__report-submit').trigger('tap')
+    await flushPromises()
+    expect(contentApi.reportContent).toHaveBeenCalled()
+    expect(taro.showToast).toHaveBeenLastCalledWith({ title: '举报已受理', icon: 'none' })
+
+    // 评论目标：文案切换为「举报这条评论」
+    const vm2 = await mountPage()
+    await flushPromises()
+    const vm2c = vm2.vm as unknown as {
+      openCommentReport: (comment: { id: string; state?: string }) => void
+      reportTarget: { kind: string; id: string } | null
+      reportSheetOpen: boolean
+      reportPickedReason: string | null
+      pickReportReason: (value: string) => void
+    }
+    vm2c.openCommentReport({ id: 'cm-x', state: 'PUBLISHED' })
+    expect(vm2c.reportSheetOpen).toBe(true)
+    expect(vm2c.reportTarget).toEqual({ kind: 'COMMENT', id: 'cm-x' })
+    vm2c.pickReportReason('HARASSMENT')
+    expect(vm2c.reportPickedReason).toBe('HARASSMENT')
+    // 选定原因后确认视图才渲染提交键：先等一拍再取节点；COMMENT 目标的确认文案要说"这条评论"。
+    await flushPromises()
+    expect(vm2.text()).toContain('这条评论')
+    await vm2.find('.v2-detail__report-submit').trigger('tap')
+    await flushPromises()
+    expect(contentApi.reportComment).toHaveBeenCalledWith('cm-x', { reason: 'HARASSMENT' })
+    wrapper.unmount()
+    vm2.unmount()
+  })
+
+  it('举报提交失败：服务端原因原样上屏，向导保持打开', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.reportContent.mockRejectedValue(apiError('RATE_LIMITED', '举报太频繁', 429))
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      openReportSheet: () => void
+      reportSheetOpen: boolean
+      pickReportReason: (value: string) => void
+      submitReport: () => Promise<void>
+    }
+    vm.openReportSheet()
+    vm.pickReportReason('SPAM')
+    await vm.submitReport()
+    await flushPromises()
+    expect(taro.showToast).toHaveBeenLastCalledWith({ title: '举报太频繁', icon: 'none' })
+    expect(vm.reportSheetOpen).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('复制评论失败：剪贴板不可用时给「长按选择」指引', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments.mockResolvedValue({ items: [comment('cm-1', '要复制')], nextCursor: null, hasMore: false })
+    share.copyText.mockResolvedValue({ copied: false, reason: 'rejected' })
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      openCommentMenu: (comment: { id: string }) => void
+      copyCommentText: (comment: { id: string; body?: string }) => Promise<void>
+    }
+    vm.openCommentMenu({ id: 'cm-1' })
+    await vm.openCommentMenu({ id: 'cm-1' }) // 同形占位
+    await vm.copyCommentText({ id: 'cm-1', body: '要复制' })
+    await flushPromises()
+    expect(taro.showToast).toHaveBeenLastCalledWith({ title: '复制失败，请长按选择文本', icon: 'none' })
+    wrapper.unmount()
+  })
+
+  it('取消收藏失败：错误原因原样 toast，已藏态保持', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.addFavoriteItem.mockResolvedValue({ id: 'fi-2', folderId: 'folder-0', targetType: 'CONTENT', targetId: 'ct-1', createdAt: '2026-09-20T08:00:00Z' })
+    contentApi.removeReaction.mockRejectedValue(apiError('INTERNAL_ERROR', '取消失败', 500))
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      favoriteContent: () => Promise<void>
+      favoritedItemId: string
+      favoriteSheetOpen: boolean
+      onFavoriteFolderSelected: (folderId: string, folderName: string) => Promise<void>
+    }
+    await vm.favoriteContent()
+    await vm.onFavoriteFolderSelected('folder-0', '默认收藏')
+    expect(vm.favoritedItemId).toBe('fi-2')
+    await vm.favoriteContent()
+    await flushPromises()
+    expect(taro.showToast).toHaveBeenLastCalledWith({ title: '取消失败', icon: 'none' })
+    expect(vm.favoritedItemId).toBe('fi-2')
     wrapper.unmount()
   })
 })

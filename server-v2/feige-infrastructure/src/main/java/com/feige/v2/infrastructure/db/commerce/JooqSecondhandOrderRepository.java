@@ -99,6 +99,9 @@ public final class JooqSecondhandOrderRepository implements SecondhandOrderRepos
             field(name("secondhand_order", "created_at"), java.time.LocalDateTime.class);
     private static final Field<byte[]> PENDING_REFUND_TICKET =
             field(name("secondhand_order", "pending_refund_ticket"), byte[].class);
+    /** V89：买家申请退款时主张的金额（分值）；NULL=当前没有待审批的买家退款申请。币种与订单一致。 */
+    private static final Field<Long> PENDING_REFUND_AMOUNT =
+            field(name("secondhand_order", "pending_refund_amount_minor"), Long.class);
     private static final Field<java.time.LocalDateTime> UPDATED_AT =
             field(name("secondhand_order", "updated_at"), java.time.LocalDateTime.class);
     private static final Field<Long> VERSION = field(name("secondhand_order", "version"), Long.class);
@@ -128,6 +131,7 @@ public final class JooqSecondhandOrderRepository implements SecondhandOrderRepos
             AMOUNT_MINOR, CURRENCY, PAID_MINOR, REFUNDED_MINOR, PAYER_ACCOUNT, HOLDING_ACCOUNT,
             ORDER_STATE, PAYMENT_STATE, SHIPPING_STATE, ESCROW_STATE, SETTLEMENT_STATE,
             PAID_AT, SHIPPED_AT, RECEIVED_AT, COMPLETED_AT, CANCELLED_AT, CLOSED_AT, PENDING_REFUND_TICKET,
+            PENDING_REFUND_AMOUNT,
             CREATED_AT, UPDATED_AT, VERSION, DOC_CIPHERTEXT.as(ARBITRATIONS_CIPHERTEXT), PICKUP_ADDRESS,
             REMARK, CARRIER_CODE, TRACKING_NO, SHIP_NOTE};
 
@@ -256,6 +260,8 @@ public final class JooqSecondhandOrderRepository implements SecondhandOrderRepos
                     .set(CANCELLED_AT, utc(order.cancelledAt()))
                     .set(CLOSED_AT, utc(order.closedAt()))
                     .set(PENDING_REFUND_TICKET, bytes(order.pendingRefundTicket()))
+                    .set(PENDING_REFUND_AMOUNT, order.pendingRefundAmount() == null ? null
+                            : order.pendingRefundAmount().minor())
                     .set(PICKUP_ADDRESS, order.pickupAddress())
                     .set(REMARK, order.remark())
                     .set(CARRIER_CODE, order.carrierCode())
@@ -298,6 +304,8 @@ public final class JooqSecondhandOrderRepository implements SecondhandOrderRepos
                 .set(CANCELLED_AT, utc(next.cancelledAt()))
                 .set(CLOSED_AT, utc(next.closedAt()))
                 .set(PENDING_REFUND_TICKET, bytes(next.pendingRefundTicket()))
+                .set(PENDING_REFUND_AMOUNT, next.pendingRefundAmount() == null ? null
+                        : next.pendingRefundAmount().minor())
                 .set(PICKUP_ADDRESS, next.pickupAddress())
                 .set(REMARK, next.remark())
                 .set(CARRIER_CODE, next.carrierCode())
@@ -387,6 +395,25 @@ public final class JooqSecondhandOrderRepository implements SecondhandOrderRepos
         return pageOf(fetched, limit, order -> order.orderId().value());
     }
 
+    @Override
+    public CursorPage<SecondhandOrder> findAdminTimelinePage(long tenantId, PublicId buyerId, String cursor,
+                                                            int limit) {
+        Objects.requireNonNull(buyerId, "buyerId");
+        Condition predicate = TENANT_ID.eq(tenantId)
+                .and(BUYER_ID.eq(UuidBytes.toBytes(buyerId.uuid())));
+        Condition condition = cursor == null || cursor.isBlank()
+                ? predicate
+                : predicate.and(ID.lt(UuidBytes.toBytes(PublicId.parse(cursor).uuid())));
+        List<SecondhandOrder> fetched = dsl.select(COLUMNS)
+                .from(ORDERS)
+                .leftJoin(ARBITRATIONS).on(DOC_ORDER_ID.eq(ID))
+                .where(condition)
+                .orderBy(ID.desc())
+                .limit(limit + 1)
+                .fetch(this::map);
+        return pageOf(fetched, limit, order -> order.orderId().value());
+    }
+
     private Optional<SecondhandOrder> fetchOne(Condition condition) {
         return dsl.select(COLUMNS)
                 .from(ORDERS)
@@ -432,6 +459,7 @@ public final class JooqSecondhandOrderRepository implements SecondhandOrderRepos
                 requireColumn(row.get(VERSION), "version", "二手订单", orderId),
                 arbitrations,
                 id(row.get(PENDING_REFUND_TICKET)),
+                optionalMinor(row.get(PENDING_REFUND_AMOUNT), row.get(CURRENCY), orderId),
                 row.get(PICKUP_ADDRESS),
                 row.get(REMARK),
                 row.get(CARRIER_CODE),
@@ -442,6 +470,14 @@ public final class JooqSecondhandOrderRepository implements SecondhandOrderRepos
     private static Money money(Record row, Field<Long> minor, Field<String> currency, PublicId orderId) {
         return Money.ofMinor(requireColumn(row.get(minor), minor.getName(), "二手订单", orderId),
                 requireColumn(row.get(currency), currency.getName(), "二手订单", orderId));
+    }
+
+    /** 可空金额列（pending_refund_amount_minor）：NULL → null；否则按订单币种构造。 */
+    private static Money optionalMinor(Long minor, String currency, PublicId orderId) {
+        if (minor == null) {
+            return null;
+        }
+        return Money.ofMinor(minor, requireColumn(currency, "currency", "二手订单", orderId));
     }
 
     /** 写入侧的 updated_at：聚合没有"最后修改时刻"字段，取时间线上最新的事实时刻。 */

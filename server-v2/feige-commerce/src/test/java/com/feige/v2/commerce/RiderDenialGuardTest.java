@@ -55,8 +55,11 @@ class RiderDenialGuardTest {
     private final CommerceFakes.RiderDocuments documents = new CommerceFakes.RiderDocuments();
     private final CommerceFakes.Riders eligibility = new CommerceFakes.Riders(2, 5_000);
     private final CommerceFakes.ErrandOrders orders = new CommerceFakes.ErrandOrders();
+    private final CommerceFakes.EvidenceMedia media = new CommerceFakes.EvidenceMedia();
+    private final CommerceFakes.Events events = new CommerceFakes.Events();
+    private final CommerceFakes.Identifiers identifiers = new CommerceFakes.Identifiers();
     private final RiderApplicationService service = new RiderApplicationService(profiles, documents, eligibility,
-            orders, time, "terms-2026-v1");
+            orders, media, events, identifiers, time, "terms-2026-v1");
 
     private final PublicId rider = PublicId.random();
     private final String DENY_REASON = "证件照片不清晰，请重新上传身份证";
@@ -66,7 +69,7 @@ class RiderDenialGuardTest {
     void denyFlipsPendingToDenied() {
         profiles.put(platformRow(RiderQualification.Level.BASIC, null, null, 1L));
 
-        RiderProfileView view = service.deny(admin(), rider, DENY_REASON);
+        RiderProfileView view = service.deny(admin(), rider, DENY_REASON, null);
 
         assertThat(view.state()).isEqualTo(RiderProfile.State.DENIED);
         RiderProfile after = stored();
@@ -82,7 +85,7 @@ class RiderDenialGuardTest {
     void denyApprovedProfileIsConflict() {
         profiles.put(platformRow(RiderQualification.Level.BASIC, APPROVED_AT, null, 4L));
 
-        assertDenied(() -> service.deny(admin(), rider, DENY_REASON), ErrorCode.CONFLICT);
+        assertDenied(() -> service.deny(admin(), rider, DENY_REASON, null), ErrorCode.CONFLICT);
 
         RiderProfile after = stored();
         assertThat(after.qualification().deniedAt()).isNull();
@@ -98,7 +101,7 @@ class RiderDenialGuardTest {
         // 第一次驳回：直接用仓储谓词落库（模拟管理员第一次驳回的写结果）
         profiles.setDenial(TENANT, rider, firstDenier, "首次驳回", T0, 4L);
 
-        assertDenied(() -> service.deny(admin(), rider, DENY_REASON), ErrorCode.CONFLICT);
+        assertDenied(() -> service.deny(admin(), rider, DENY_REASON, null), ErrorCode.CONFLICT);
 
         RiderProfile after = stored();
         assertThat(after.qualification().deniedAt()).isEqualTo(T0);
@@ -114,7 +117,7 @@ class RiderDenialGuardTest {
         profiles.put(platformRow(RiderQualification.Level.BASIC, null, null, 1L));
         assertThat(service.myProfile(admin()).state()).isEqualTo(RiderProfile.State.PENDING);
 
-        service.deny(admin(), rider, DENY_REASON);
+        service.deny(admin(), rider, DENY_REASON, null);
 
         assertThat(service.myProfile(admin()).state()).isEqualTo(RiderProfile.State.DENIED);
     }
@@ -123,11 +126,14 @@ class RiderDenialGuardTest {
     @DisplayName("重新审核：被驳回骑手重新提交材料 → clearDenial → 回到 PENDING（审批链闭环）")
     void reAuditClearsDenialBackToPending() {
         profiles.put(platformRow(RiderQualification.Level.BASIC, null, null, 1L));
-        service.deny(admin(), rider, DENY_REASON);
+        service.deny(admin(), rider, DENY_REASON, null);
         assertThat(stored().qualification().deniedAt()).isNotNull();
 
+        PublicId newMedia = PublicId.random();
+        media.publish(TENANT, newMedia, rider, "sha-resubmit");
+        profiles.markTrainingPassedForTest(rider, T0); // V91：提交材料前必须已通过规则培训考试
         service.submitDocuments(rider(), new SubmitDocuments(
-                List.of(new DocumentSubmission(RiderDocument.Type.ID_CARD, PublicId.random())),
+                List.of(new DocumentSubmission(RiderDocument.Type.ID_CARD, newMedia)),
                 "terms-2026-v1"));
 
         RiderProfile after = stored();

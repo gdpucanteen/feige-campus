@@ -301,3 +301,35 @@ events:
         orderId:
           type: string
           pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+  errand.riderApproved:
+    eventType: errand.riderApproved
+    eventVersion: 1
+    aggregateType: rider_profile
+    producer: commerce
+    category: TRADE
+    priority: HIGH
+    consumedBy: [notification]
+    description: 管理端审批通过骑手资质（S3，RiderApplicationService#approve 落库后投递）：收件人=骑手本人（aggregateId 即 riderId），通知其可开始接单。payload 为空对象——所需事实全在信封（aggregateId / tenantId / eventId）里，投递侧即 Map.of()。
+    payload:
+      type: object
+      required: []
+      additionalProperties: false
+      properties: {}
+  errand.riderDenied:
+    eventType: errand.riderDenied
+    eventVersion: 1
+    aggregateType: rider_profile
+    producer: commerce
+    category: TRADE
+    priority: HIGH
+    consumedBy: [notification]
+    description: 管理端驳回骑手资质（S3，RiderApplicationService#deny 落库后投递）：收件人=骑手本人（aggregateId 即 riderId），通知含驳回原因，便于补件重提。reason 与驳回请求 ErrandRiderDenyRequest.reason 同源（审计必填），投递侧 Map.of("reason", reason) 要求非空。
+    payload:
+      type: object
+      required: [reason]
+      additionalProperties: false
+      properties:
+        reason:
+          type: string
+          minLength: 2
+          maxLength: 500

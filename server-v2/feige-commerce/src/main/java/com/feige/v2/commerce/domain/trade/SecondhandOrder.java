@@ -67,6 +67,11 @@ public record SecondhandOrder(
         long version,
         List<ArbitrationCase> arbitrations,
         PublicId pendingRefundTicket,
+        /**
+         * 买家申请退款时主张的金额（requestRefund 冻结）。卖家未响应时超时自动审批按此额退，
+         * 而不是按毛额全退。NULL = 当前没有待审批的买家退款申请（已审批/已回执/未申请）。
+         */
+        Money pendingRefundAmount,
         String pickupAddress,
         String remark,
         String carrierCode,
@@ -97,7 +102,7 @@ public record SecondhandOrder(
         shipNote = trimmedOrNull(shipNote);
         checkInvariants(orderId, tenantId, price, paidAmount, refundedAmount, payerAccountId, holdingAccountId,
                 orderState, paymentState, shippingState, escrowState, settlementState, paidAt, shippedAt, receivedAt,
-                completedAt, cancelledAt, closedAt, version, arbitrations, pendingRefundTicket);
+                completedAt, cancelledAt, closedAt, version, arbitrations, pendingRefundTicket, pendingRefundAmount);
     }
 
     /**
@@ -111,7 +116,7 @@ public record SecondhandOrder(
                                         SettlementState settlementState, Instant paidAt, Instant shippedAt,
                                         Instant receivedAt, Instant completedAt, Instant cancelledAt, Instant closedAt,
                                         long version, List<ArbitrationCase> arbitrations,
-                                        PublicId pendingRefundTicket) {
+                                        PublicId pendingRefundTicket, Money pendingRefundAmount) {
         boolean needsPayment = price.isPositive();
         Invariant.check(tenantId > 0, ErrorCode.TENANT_CONTEXT_MISSING, "订单缺少租户归属");
         Invariant.check(version >= 1, ErrorCode.VALIDATION_FAILED, "订单版本必须从 1 起: " + version);
@@ -147,6 +152,19 @@ public record SecondhandOrder(
             // 而 refundable() 只看已落账的退款 ⇒ 两条命令都对着毛额通过。见 P0-F。
             Invariant.check(paymentState == PaymentState.REFUND_REQUESTED,
                     ErrorCode.TRADE_STATE_TRANSITION_DENIED, "在途退款工单必须伴随退款在途付款态");
+        }
+        if (pendingRefundAmount != null) {
+            // 买家主张的退款额只在"已申请、尚未审批/回执"期间成立：必须伴随 REFUND_REQUESTED，
+            // 且不超过当前可退余额（部分申请）。审批/回执落地后清空（applyRefund / requestRefund 收敛）。
+            Invariant.check(paymentState == PaymentState.REFUND_REQUESTED,
+                    ErrorCode.TRADE_STATE_TRANSITION_DENIED, "待审批退款金额必须伴随退款在途付款态");
+            Invariant.checkSameCurrency(paidAmount, pendingRefundAmount, "待审批退款金额币种与订单不一致");
+            Invariant.check(pendingRefundAmount.isPositive(), ErrorCode.REFUND_EXCEEDS_PAID,
+                    "待审批退款金额必须为正");
+            Invariant.check(!pendingRefundAmount.isGreaterThan(paidAmount.subtract(refundedAmount)),
+                    ErrorCode.REFUND_EXCEEDS_PAID,
+                    "待审批退款金额 " + pendingRefundAmount + " 超过可退余额 "
+                            + paidAmount.subtract(refundedAmount));
         }
         if (paymentState == PaymentState.AUTHORIZED) {
             Invariant.check(escrowState == TradeEscrowState.NONE, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
@@ -223,7 +241,7 @@ public record SecondhandOrder(
                 Money.ZERO_CNY, Money.ZERO_CNY, null, null,
                 TradeOrderState.CREATED, PaymentState.UNPAID, TradeShippingState.NOT_SHIPPED,
                 TradeEscrowState.NONE, SettlementState.NOT_SETTLED,
-                spec.createdAt(), null, null, null, null, null, null, 1L, List.of(), null,
+                spec.createdAt(), null, null, null, null, null, null, 1L, List.of(), null, null,
                 trimmedOrNull(spec.pickupAddress()), spec.remark(), null, null, null);
     }
 
@@ -440,6 +458,34 @@ public record SecondhandOrder(
                 approvedAmount, at, traceId);
     }
 
+    /** 平台佣金事件幂等键：同一订单只确认一次收入。 */
+    public String secondhandPlatformFeeEventId() {
+        return orderId.value() + ":" + SettlementCommand.SettlementKind.SECONDHAND_PLATFORM_FEE.idempotencySuffix();
+    }
+
+    /**
+     * 平台佣金确认收入命令：担保户 → 平台收入（买家服务费 + 卖家佣金）。
+     *
+     * <p>金额必须由应用层按"担保持有余额 − 卖家应得"算出：放款按未退款比例切 sellerNet，
+     * 差额就是平台该确认的收入（含买家服务费，按比例随未退金额缩放）。资金侧单边命令，
+     * 对手方是 PLATFORM_REVENUE，见 {@code SettlementLegPlanner}。
+     */
+    public SettlementCommand secondhandPlatformFeeCommand(Money fee, Instant at, String traceId) {
+        Invariant.check(settlementState == SettlementState.SETTLEMENT_REQUESTED, ErrorCode.SETTLEMENT_NOT_ELIGIBLE,
+                "订单未进入申请放款态，不生成佣金确认命令");
+        Invariant.check(!refundInFlight(), ErrorCode.SETTLEMENT_NOT_ELIGIBLE,
+                "退款在途不得生成佣金确认命令：在途金额未进 refundedAmount，先确认收入会少计佣金");
+        Invariant.check(!hasUnexecutedArbitration(), ErrorCode.SETTLEMENT_NOT_ELIGIBLE,
+                "本单有未执行完毕的仲裁案，资金去向未定，不得生成佣金确认命令");
+        Invariant.check(fee != null && fee.isPositive(), ErrorCode.VALIDATION_FAILED, "佣金金额非法: " + fee);
+        Invariant.check(!fee.isGreaterThan(heldBalance()), ErrorCode.SETTLEMENT_NOT_ELIGIBLE,
+                "佣金 " + fee + " 超过在途担保资金 " + heldBalance());
+        return new SettlementCommand(secondhandPlatformFeeEventId(),
+                SettlementCommand.SettlementKind.SECONDHAND_PLATFORM_FEE, orderId, AGGREGATE_TYPE, tenantId,
+                Invariant.requireNonNull(holdingAccountId, ErrorCode.SETTLEMENT_NOT_ELIGIBLE, "订单无担保持有账户"),
+                null, fee, at, traceId);
+    }
+
     // ------------------------------------------------------------------ 状态迁移
 
     /** 库存锁定成功后进入待付款：CREATED → RESERVED。 */
@@ -489,7 +535,8 @@ public record SecondhandOrder(
                 "重复发货被拒绝");
         return with(TradeOrderState.SHIPPED, paymentState, TradeShippingState.SHIPPED, escrowState, settlementState,
                 paidAmount, refundedAmount, payerAccountId, holdingAccountId, proof.at(), arbitrations,
-                price, pendingRefundTicket, proof.carrierCode(), proof.trackingNo(), proof.note());
+                price, pendingRefundTicket, pendingRefundAmount, proof.carrierCode(), proof.trackingNo(),
+                proof.note());
     }
 
     /**
@@ -532,9 +579,10 @@ public record SecondhandOrder(
         Invariant.check(paymentState != PaymentState.REFUND_REQUESTED, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
                 "已有待处理的退款申请，不得重复发起");
         requireRefundable(ticket.amount());
+        // 冻结买家主张的金额：卖家未响应时超时自动审批按此额退，而不是按毛额全退。
         return with(TradeOrderState.CANCELLED, PaymentState.REFUND_REQUESTED, shippingState, escrowState,
                 settlementState, paidAmount, refundedAmount, payerAccountId, holdingAccountId, actor.at(),
-                arbitrations);
+                arbitrations, price, null, ticket.amount(), carrierCode, trackingNo, shipNote);
     }
 
     /**
@@ -565,7 +613,7 @@ public record SecondhandOrder(
         requireRefundable(ticket.amount());
         return with(orderState, PaymentState.REFUND_REQUESTED, shippingState, escrowState, settlementState,
                 paidAmount, refundedAmount, payerAccountId, holdingAccountId, actor.at(), arbitrations,
-                price, ticket.ticketId(), carrierCode, trackingNo, shipNote);
+                price, ticket.ticketId(), pendingRefundAmount, carrierCode, trackingNo, shipNote);
     }
 
     /** 退款回执：资金上下文实际退出款项后，订单才落到部分/全额退款。金额以回执为准但仍受实付上限约束。 */
@@ -622,7 +670,7 @@ public record SecondhandOrder(
                 "取消派生的在途退款必须登记工单号（命令要按它取，回执要按它对）");
         return with(TradeOrderState.CANCELLED, nextPayment, shippingState, escrowState, settlementState,
                 paidAmount, refundedAmount, payerAccountId, holdingAccountId, actor.at(), arbitrations, price,
-                refundBornHere ? refundTicketId : pendingRefundTicket, carrierCode, trackingNo, shipNote);
+                refundBornHere ? refundTicketId : pendingRefundTicket, null, carrierCode, trackingNo, shipNote);
     }
 
     /** 未成交关闭：只在没有捕获资金时可用，有在途资金必须走退款。 */
@@ -828,7 +876,7 @@ public record SecondhandOrder(
                 "本单已有一条在途退款命令（工单 " + pendingRefundTicket + "），裁决执行不得再投一条");
         return with(targetOrder, PaymentState.REFUND_REQUESTED, shippingState, escrowState, settlementState,
                 paidAmount, refundedAmount, payerAccountId, holdingAccountId, executor.at(), cases,
-                price, ruled.caseId(), carrierCode, trackingNo, shipNote);
+                price, ruled.caseId(), null, carrierCode, trackingNo, shipNote);
     }
 
     private SecondhandOrder applyRefund(Money amount, Instant at, List<ArbitrationCase> cases,
@@ -842,8 +890,9 @@ public record SecondhandOrder(
         TradeEscrowState nextEscrow = nextPayment == PaymentState.REFUNDED_FULL
                 ? TradeEscrowState.REFUNDED : escrowState;
         // 回执落地 ⇒ 在途命令被消费，工单号随之释放：下一笔退款可以重新申请、重新审核。
+        // 买家主张额同时清空（该笔退款已落账），避免下一笔申请沿用旧额。
         return with(targetOrder, nextPayment, shippingState, nextEscrow, settlementState, paidAmount, refunded,
-                payerAccountId, holdingAccountId, at, cases, price, null, carrierCode, trackingNo, shipNote);
+                payerAccountId, holdingAccountId, at, cases, price, null, null, carrierCode, trackingNo, shipNote);
     }
 
     private void requireRefundable(Money amount) {
@@ -915,17 +964,19 @@ public record SecondhandOrder(
                                  SettlementState nextSettlement, Money nextPaid, Money nextRefunded,
                                  PublicId nextPayer, PublicId nextHolding, Instant at, List<ArbitrationCase> cases) {
         return with(nextOrder, nextPayment, nextShipping, nextEscrow, nextSettlement, nextPaid, nextRefunded,
-                nextPayer, nextHolding, at, cases, price, pendingRefundTicket, carrierCode, trackingNo, shipNote);
+                nextPayer, nextHolding, at, cases, price, pendingRefundTicket, pendingRefundAmount,
+                carrierCode, trackingNo, shipNote);
     }
 
-    /** 只换价格的收敛点：在途退款工单原样带过去。 */
+    /** 只换价格的收敛点：在途退款工单与待审批退款额原样带过去。 */
     private SecondhandOrder with(TradeOrderState nextOrder, PaymentState nextPayment,
                                  TradeShippingState nextShipping, TradeEscrowState nextEscrow,
                                  SettlementState nextSettlement, Money nextPaid, Money nextRefunded,
                                  PublicId nextPayer, PublicId nextHolding, Instant at, List<ArbitrationCase> cases,
                                  Money nextPrice) {
         return with(nextOrder, nextPayment, nextShipping, nextEscrow, nextSettlement, nextPaid, nextRefunded,
-                nextPayer, nextHolding, at, cases, nextPrice, pendingRefundTicket, carrierCode, trackingNo, shipNote);
+                nextPayer, nextHolding, at, cases, nextPrice, pendingRefundTicket, pendingRefundAmount,
+                carrierCode, trackingNo, shipNote);
     }
 
     /**
@@ -937,7 +988,7 @@ public record SecondhandOrder(
                                  TradeShippingState nextShipping, TradeEscrowState nextEscrow,
                                  SettlementState nextSettlement, Money nextPaid, Money nextRefunded,
                                  PublicId nextPayer, PublicId nextHolding, Instant at, List<ArbitrationCase> cases,
-                                 Money nextPrice, PublicId nextPendingRefundTicket,
+                                 Money nextPrice, PublicId nextPendingRefundTicket, Money nextPendingRefundAmount,
                                  String nextCarrierCode, String nextTrackingNo, String nextShipNote) {
         requireAxis(nextOrder == orderState || orderState.canMoveTo(nextOrder), "主流程", orderState, nextOrder);
         requireAxis(nextPayment == paymentState || paymentState.canMoveTo(nextPayment), "付款", paymentState,
@@ -957,8 +1008,8 @@ public record SecondhandOrder(
                 completedAt != null ? completedAt : (nextOrder == TradeOrderState.COMPLETED ? at : null),
                 cancelledAt != null ? cancelledAt : (nextOrder == TradeOrderState.CANCELLED ? at : null),
                 closedAt != null ? closedAt : (nextOrder == TradeOrderState.CLOSED ? at : null),
-                version + 1, cases, nextPendingRefundTicket, pickupAddress, remark, nextCarrierCode, nextTrackingNo,
-                nextShipNote);
+                version + 1, cases, nextPendingRefundTicket, nextPendingRefundAmount, pickupAddress, remark,
+                nextCarrierCode, nextTrackingNo, nextShipNote);
     }
 
     private static void requireAxis(boolean legal, String axisName, Object from, Object to) {

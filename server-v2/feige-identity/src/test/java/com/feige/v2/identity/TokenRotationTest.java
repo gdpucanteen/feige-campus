@@ -205,8 +205,8 @@ class TokenRotationTest {
         // 失败计数不再 bump 凭据行：凭据 version 只属于真实凭据变更（HANDOFF §2.1）。
         assertThat(locked.credentialStore.findByAccountId(huntedId).orElseThrow().version()).isEqualTo(1L);
 
-        // 锁定期内即使密码正确也拒绝，且拒绝文案不区分（否则锁定状态本身成为枚举信号）。
-        assertRejected(ErrorCode.AUTH_INVALID_CREDENTIALS, () -> locked.login("hunted"));
+        // 锁定期内即使密码正确也拒绝，返回独立错误码 LOGIN_LOCKED（前端提示稍后重试）。
+        assertRejected(ErrorCode.LOGIN_LOCKED, () -> locked.login("hunted"));
         locked.advance(Duration.ofMinutes(10).plusSeconds(1));
         assertThat(locked.login("hunted").accountId()).isEqualTo(huntedId);
         // 成功登录清零持久化的失败状态。

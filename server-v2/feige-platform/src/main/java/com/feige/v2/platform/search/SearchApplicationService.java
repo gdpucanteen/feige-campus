@@ -51,6 +51,15 @@ public final class SearchApplicationService {
     private final TimeProvider time;
     private final String aliasName;
 
+    // 可选（搜索请求埋点）：默认 noop，纯检索单测环境零感知；生产装配期由 V2PlatformConfiguration 注入。
+    private volatile com.feige.v2.kernel.observability.V2Metrics metrics =
+            com.feige.v2.kernel.observability.V2Metrics.noop();
+
+    /** 业务指标端口：装配期由 V2PlatformConfiguration 在构造后注入。 */
+    public void setMetrics(com.feige.v2.kernel.observability.V2Metrics metrics) {
+        this.metrics = metrics == null ? com.feige.v2.kernel.observability.V2Metrics.noop() : metrics;
+    }
+
     public SearchApplicationService(SearchPort searchPort,
                                     SearchMirrorStore mirror,
                                     ContentAccessGateway access,
@@ -92,7 +101,11 @@ public final class SearchApplicationService {
             raw = mirrorSearch(query);
             backend = SearchHit.Backend.MYSQL_MIRROR;
         }
-        return sanitize(viewer, raw, backend, keyword, cursor, limit);
+        // 用户侧内容检索（ES 或 MySQL 镜像降级都算一次成功请求）；searchNarrowed 是 AI/RAG 内部收窄路径，
+        // 不进这个观测面。检索不可用（ex.degradedOk=false）已抛异常，不会走到这里。
+        Results results = sanitize(viewer, raw, backend, keyword, cursor, limit);
+        metrics.search("content");
+        return results;
     }
 
     /**

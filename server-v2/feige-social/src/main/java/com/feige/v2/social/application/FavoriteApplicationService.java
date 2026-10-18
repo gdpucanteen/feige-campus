@@ -130,13 +130,10 @@ public final class FavoriteApplicationService {
                                                            PublicId folderId) {
         FavoriteFolder folder = load(folderId);
         folder.requireOwner(ctx.actorId());
-        ReactionApplicationService.Result result = reactionService.react(ctx, contentId,
+        // 收藏只落反应事实：夹计数是条目实时 COUNT，任何针对夹行的写都平白推进乐观锁版本，
+        // 与同一夹上的并发收藏/改名互相撞 409（FavoriteFolderCountTest 钉住的不变式）。
+        return reactionService.react(ctx, contentId,
                 ReactionTargetType.CONTENT, ReactionKind.FAVORITE, folderId);
-        if (result.created()) {
-            folder.addItem(time.now());
-            folders.update(folder, folder.lockVersion() - 1);
-        }
-        return result;
     }
 
     /** 契约 {@code FavoriteItem} 视图（POST /api/v2/favorites/folders/{id}/items 的响应面）。 */
@@ -166,12 +163,9 @@ public final class FavoriteApplicationService {
                                               ReactionTargetType targetType, PublicId targetId) {
         FavoriteFolder folder = load(folderId);
         folder.requireOwner(ctx.actorId());
+        // 同 favoriteInTx：收藏不推进夹版本，计数由条目实时 COUNT 派生。
         ReactionApplicationService.Result result = reactionService.react(ctx, targetId, targetType,
                 ReactionKind.FAVORITE, folderId);
-        if (result.created()) {
-            folder.addItem(time.now());
-            folders.update(folder, folder.lockVersion() - 1);
-        }
         Reaction fact = reactions.findByTargetAndActorInFolder(targetId, targetType, ctx.actorId(),
                         ReactionKind.FAVORITE, folderId)
                 .orElseThrow(() -> ErrorCode.CONFLICT.of("收藏事实在写入后不可追溯"));

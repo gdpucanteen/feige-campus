@@ -31,6 +31,16 @@ public interface CommentRepository {
     /** 楼中楼回复。 */
     CursorPage<Comment> repliesOf(PublicId rootCommentId, String cursor, int limit);
 
+    /**
+     * 批量取多个根评论下的最新回复（楼中楼预览用）：一次 IN 查询取回，调用方按 root_id 分组，
+     * 避免每条顶层评论一次小查询的 N+1。每个根按 id 倒序最多取 {@code perRootLimit} 条
+     * （含已删/折叠行——应用层按可读口径过滤尾巴，与单根 {@link #repliesOf} 的 +buffer 语义一致）。
+     *
+     * @return rootId → 该根下按 id 倒序排列的最新回复（未命中的根不出现在 Map 里）
+     */
+    java.util.Map<PublicId, List<Comment>> recentRepliesByRootIds(java.util.Collection<PublicId> rootIds,
+                                                                 int perRootLimit);
+
     CursorPage<Comment> byAuthor(PublicId authorId, long tenantId, String cursor, int limit);
 
     long countOf(PublicId contentId);

@@ -34,7 +34,7 @@ class JooqSettlementRepositoryTest {
 
     private static final long TENANT = 3301L;
     private static final Instant T0 = Instant.parse("2026-09-19T02:00:00Z");
-    private static final Field<?>[] COLUMNS = columns("id", "tenant_id", "business_event_id", "kind",
+    private static final Field<?>[] COLUMNS = columns("id", "tenant_id", "business_event_id", "kind", "unique_suffix",
             "aggregate_type", "aggregate_id", "payer_account_id", "payee_account_id", "amount_minor", "currency",
             "state", "operator_id", "trace_id", "requested_at", "applied_at", "version");
 
@@ -54,7 +54,7 @@ class JooqSettlementRepositoryTest {
                 () -> repository.insert(record), V2Exception.class);
         assertThat(byEvent.errorCode()).isEqualTo(ErrorCode.SETTLEMENT_ALREADY_DONE);
 
-        db.enqueueDuplicateKey("uk_settlement_unique_key");
+        db.enqueueDuplicateKey("uk_settlement_scope");
         V2Exception byUniqueKey = org.assertj.core.api.Assertions.catchThrowableOfType(
                 () -> repository.insert(record), V2Exception.class);
         assertThat(byUniqueKey.errorCode()).isEqualTo(ErrorCode.SETTLEMENT_ALREADY_DONE);
@@ -79,14 +79,28 @@ class JooqSettlementRepositoryTest {
     }
 
     @Test
-    @DisplayName("findByUniqueKey：谓词落在 (tenant_id, aggregate_id, kind) 三列上")
+    @DisplayName("findByUniqueKey：谓词落在 (tenant_id, aggregate_id, kind, unique_suffix) 四列上")
     void uniqueKeyLookupPredicate() {
         PublicId orderId = PublicId.random();
 
-        repository.findByUniqueKey(TENANT, orderId, SettlementCommand.SettlementKind.ESCROW_RELEASE);
+        repository.findByUniqueKey(TENANT, orderId, SettlementCommand.SettlementKind.ESCROW_RELEASE,
+                SettlementCommand.SettlementKind.ESCROW_RELEASE.idempotencySuffix());
 
-        assertThat(db.wherePart()).contains("`aggregate_id` = ?", "`kind` = ?");
-        assertThat(db.lastBindings()).contains(UuidBytes.toBytes(orderId.uuid()), "ESCROW_RELEASE");
+        assertThat(db.wherePart()).contains("`aggregate_id` = ?", "`kind` = ?", "`unique_suffix` = ?");
+        assertThat(db.lastBindings()).contains(UuidBytes.toBytes(orderId.uuid()), "ESCROW_RELEASE",
+                "ESCROW_RELEASE");
+    }
+
+    @Test
+    @DisplayName("退款按工单粒度查重：同一订单第二张退款工单的 suffix 不同，查到的是各自的行")
+    void refundLookupUsesTicketScopedSuffix() {
+        PublicId orderId = PublicId.random();
+
+        repository.findByUniqueKey(TENANT, orderId, SettlementCommand.SettlementKind.ESCROW_REFUND,
+                orderId + ":ESCROW_REFUND:ticket-2");
+
+        assertThat(db.wherePart()).contains("`kind` = ?", "`unique_suffix` = ?");
+        assertThat(db.lastBindings()).contains("ESCROW_REFUND", orderId + ":ESCROW_REFUND:ticket-2");
     }
 
     @Test
@@ -95,7 +109,7 @@ class JooqSettlementRepositoryTest {
         PublicId settlementId = PublicId.random();
         PublicId orderId = PublicId.random();
         db.enqueueRows(COLUMNS, new Object[] {UuidBytes.toBytes(settlementId.uuid()), (long) TENANT,
-                "order:" + orderId + ":ESCROW_RELEASE", "ESCROW_RELEASE", "secondhand_order",
+                "order:" + orderId + ":ESCROW_RELEASE", "ESCROW_RELEASE", "ESCROW_RELEASE", "secondhand_order",
                 UuidBytes.toBytes(orderId.uuid()), null, UuidBytes.toBytes(PublicId.random().uuid()),
                 2500L, "CNY", "SETTLED", null, "trace-s",
                 java.time.LocalDateTime.ofInstant(T0, java.time.ZoneOffset.UTC),
@@ -180,7 +194,7 @@ class JooqSettlementRepositoryTest {
     private static Object[] withdrawalRow(PublicId settlementId, PublicId payerAccountId) {
         java.time.LocalDateTime requestedAt = java.time.LocalDateTime.ofInstant(T0, java.time.ZoneOffset.UTC);
         return new Object[] {UuidBytes.toBytes(settlementId.uuid()), TENANT,
-                "withdrawal:" + settlementId + ":payout", "WITHDRAWAL", "withdrawal",
+                "withdrawal:" + settlementId + ":payout", "WITHDRAWAL", "WITHDRAWAL", "withdrawal",
                 UuidBytes.toBytes(settlementId.uuid()), UuidBytes.toBytes(payerAccountId.uuid()), null,
                 8800L, "CNY", "SETTLED", null, "trace-w", requestedAt, requestedAt, 1L};
     }

@@ -17,6 +17,8 @@ import com.feige.v2.identity.domain.DomainGuard;
 import com.feige.v2.identity.domain.HighRiskAction;
 import com.feige.v2.identity.domain.IdentityPolicy;
 import com.feige.v2.identity.domain.IssuedTokens;
+import com.feige.v2.identity.domain.LoginLockPolicy;
+import com.feige.v2.identity.domain.LoginLockPolicySource;
 import com.feige.v2.identity.domain.PrincipalLoginState;
 import com.feige.v2.identity.domain.RevocationReason;
 import com.feige.v2.identity.domain.School;
@@ -27,6 +29,7 @@ import com.feige.v2.identity.port.AuditTrailPort;
 import com.feige.v2.identity.port.CredentialRepository;
 import com.feige.v2.identity.port.DeviceSessionRepository;
 import com.feige.v2.identity.port.IdempotentRequestLog;
+import com.feige.v2.identity.port.LoginAuditPort;
 import com.feige.v2.identity.port.LoginStateRepository;
 import com.feige.v2.identity.port.PasswordHasher;
 import com.feige.v2.identity.port.PasswordVerifier;
@@ -192,6 +195,71 @@ public class IdentityApplicationService {
         this.wechatDefaultSchoolId = defaultSchoolId;
     }
 
+    /**
+     * 登录安全审计 sink（装配根后置注入，与微信渠道同一模式）：记结构化登录日志（IP/设备/UA/异常标记）。
+     * 未注入（单测/内存台）时所有审计调用短路为 no-op，不影响登录主流程。
+     */
+    private volatile LoginAuditPort loginAudit;
+
+    public void setLoginAuditSink(LoginAuditPort loginAudit) {
+        this.loginAudit = java.util.Objects.requireNonNull(loginAudit, "loginAudit");
+    }
+
+    /**
+     * 登录安全告警 sink（V91，装配根后置注入，与登录审计同一模式）：新设备/新 IP 登录且对应
+     * 开关打开时，向管理员侧发出 SECURITY_ALERT 通知。未注入（单测/内存台）时所有告警短路。
+     * 告警写失败绝不能阻断登录主流程（实现自身必须吞异常）。
+     */
+    private volatile com.feige.v2.identity.port.SecurityAlertPort securityAlert;
+
+    public void setSecurityAlertSink(com.feige.v2.identity.port.SecurityAlertPort securityAlert) {
+        this.securityAlert = java.util.Objects.requireNonNull(securityAlert, "securityAlert");
+    }
+
+    /**
+     * 新设备/新 IP 告警开关源（V91）：默认 true（与 security_policy 默认值一致）。
+     * 生产由装配根接 SecurityPolicyPort 读库；未注入时两个开关都开——保持改造前"异常即告警"的口径。
+     */
+    private volatile java.util.function.BooleanSupplier newDeviceAlertEnabled = () -> true;
+    private volatile java.util.function.BooleanSupplier newIpAlertEnabled = () -> true;
+
+    public void setAlertSwitchSources(java.util.function.BooleanSupplier newDeviceEnabled,
+                                      java.util.function.BooleanSupplier newIpEnabled) {
+        this.newDeviceAlertEnabled = java.util.Objects.requireNonNull(newDeviceEnabled, "newDeviceEnabled");
+        this.newIpAlertEnabled = java.util.Objects.requireNonNull(newIpEnabled, "newIpEnabled");
+    }
+
+    /**
+     * 登录锁定策略动态源（V88）：装配期默认返回固定的 {@link IdentityPolicy#loginLockPolicy()}，
+     * 接库后由引导配置换成带 5s 缓存的读库源。未注入（单测/内存台）时行为与改造前逐字一致。
+     */
+    private volatile LoginLockPolicySource lockPolicySource;
+
+    public void setLoginLockPolicySource(LoginLockPolicySource source) {
+        this.lockPolicySource = java.util.Objects.requireNonNull(source, "lockPolicySource");
+    }
+
+    private LoginLockPolicy currentLockPolicy() {
+        LoginLockPolicySource source = this.lockPolicySource;
+        return source == null ? policy.loginLockPolicy() : source.current();
+    }
+
+    /** 动态密码最小长度源（V88）：返回 -1 表示无配置、回落 {@link IdentityPolicy#minPasswordLength()}。 */
+    private volatile java.util.function.IntSupplier passwordMinLengthSource = () -> -1;
+
+    public void setPasswordMinLengthSource(java.util.function.IntSupplier source) {
+        this.passwordMinLengthSource = java.util.Objects.requireNonNull(source, "source");
+    }
+
+    // 登录结果埋点（method=wechat/password, result=success/failure）：默认 noop，单测零感知。
+    private volatile com.feige.v2.kernel.observability.V2Metrics metrics =
+            com.feige.v2.kernel.observability.V2Metrics.noop();
+
+    /** 业务指标端口：装配根在 compose 之后注入一次。 */
+    public void setMetrics(com.feige.v2.kernel.observability.V2Metrics metrics) {
+        this.metrics = metrics == null ? com.feige.v2.kernel.observability.V2Metrics.noop() : metrics;
+    }
+
     public record WechatSessionCommand(String jsCode, String phoneCode, String deviceId,
                                        String deviceFingerprint) {
 
@@ -229,6 +297,7 @@ public class IdentityApplicationService {
     public WechatSessionResult wechatSession(WechatSessionCommand cmd, RequestContext ctx) {
         WechatGateway gateway = this.wechatGateway;
         if (gateway == null || wechatBindings == null) {
+            metrics.authLogin("wechat", "failure");
             throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("微信登陆渠道未配置");
         }
         String openid = gateway.codeToSession(cmd.jsCode()).openid();
@@ -238,6 +307,7 @@ public class IdentityApplicationService {
                     binding.get().accountId(), cmd, ctx.traceId()), "LOGIN");
         }
         if (cmd.phoneCode() == null) {
+            metrics.authLogin("wechat", "failure");
             throw ErrorCode.AUTH_WECHAT_NEED_PHONE.of("微信新客需授权手机号完成注册");
         }
         String phone = canonicalAuthorizedPhone(gateway.phoneNumber(cmd.phoneCode()));
@@ -249,6 +319,7 @@ public class IdentityApplicationService {
             claimed.requireActive();
             if (wechatBindings.findByAccount(claimed.tenantId(), claimed.accountId()).isPresent()) {
                 // uk_wechat_account：一个账号只认一个微信号，后来的微信号不得免密进同一账号。
+                metrics.authLogin("wechat", "failure");
                 throw ErrorCode.CONFLICT.of("该手机号已绑定其他微信号，请用原微信号登录");
             }
             wechatBindings.insert(claimed.tenantId(), claimed.accountId(), openid);
@@ -290,6 +361,7 @@ public class IdentityApplicationService {
         audit.record(new AuditTrailPort.AuditFact(touched.accountId(), home.role(), touched.tenantId(),
                 "identity.wechat.login", "device_session", tokens.sessionId().value(), "微信 openid 登陆",
                 now, traceId, AuditTrailPort.Outcome.ALLOWED));
+        metrics.authLogin("wechat", "success");
         return new LoginResult(touched.accountId(), touched.displayName(), touched.tenantId(), home.role(), tokens);
     }
 
@@ -326,11 +398,16 @@ public class IdentityApplicationService {
         Instant now = time.now();
         String identifier = Credential.normalize(cmd.identifier());
         DeviceDescriptor device = Objects.requireNonNull(cmd.device(), "device");
+        String ipPrefix = ipPrefixOf(cmd.clientIp());
+        String userAgent = truncate(cmd.userAgent(), 256);
         Credential credential = credentials.findByIdentifier(identifier).orElse(null);
         if (credential == null) {
             // 假校验：不花这份时间，"用户名不存在"会在响应延迟上直接暴露出来。
             verifier.burnComparableVerificationTime(cmd.password());
             auditSystemDenied(identifier, now, ctx.traceId(), "登录名不存在");
+            recordLoginAttempt(null, 0L, identifier, false, "登录名不存在", ipPrefix, device,
+                    userAgent, false, null, ctx.traceId(), now);
+            metrics.authLogin("password", "failure");
             throw ErrorCode.AUTH_INVALID_CREDENTIALS.of("账号或密码错误");
         }
         Account account = accounts.findById(credential.accountId())
@@ -347,18 +424,28 @@ public class IdentityApplicationService {
                 .orElse(false)) {
             verifier.matches(cmd.password(), credential.passwordDigest());
             auditSystemDenied(identifier, now, ctx.traceId(), "凭据处于锁定期");
-            throw ErrorCode.AUTH_INVALID_CREDENTIALS.of("账号或密码错误");
+            recordLoginAttempt(account.accountId(), account.tenantId(), identifier, false,
+                    "账号处于锁定期", ipPrefix, device, userAgent, false, null, ctx.traceId(), now);
+            metrics.authLogin("password", "failure");
+            throw ErrorCode.LOGIN_LOCKED.of("账号因连续失败已锁定 "
+                    + currentLockPolicy().lockDuration().toMinutes() + " 分钟，请稍后重试");
         }
         if (!verifier.matches(cmd.password(), credential.passwordDigest())) {
             // 失败计数走 LoginStateRepository 的条件更新（CAS + 重读重试在适配器内收敛）：
             // 并发失败共享同一预算，且绝不以 OPTIMISTIC_LOCK_CONFLICT 打断登录失败路径——
             // 旧实现每次失败 bump credential.version，并发时反而抛出假 409。
+            LoginLockPolicy lockPolicy = currentLockPolicy();
             PrincipalLoginState punished = loginStates.recordFailure(account.accountId(), account.tenantId(),
-                    policy.loginLockPolicy(), now);
-            if (punished.isLockedAt(now)) {
+                    lockPolicy, now);
+            boolean lockedNow = punished.isLockedAt(now);
+            if (lockedNow) {
                 auditSystemDenied(identifier, now, ctx.traceId(),
-                        "连续失败达到 " + policy.loginLockPolicy().maxFailedAttempts() + " 次，锁定生效");
+                        "连续失败达到 " + lockPolicy.maxFailedAttempts() + " 次，锁定生效");
             }
+            recordLoginAttempt(account.accountId(), account.tenantId(), identifier, false,
+                    lockedNow ? "密码错误，已触发锁定" : "密码错误", ipPrefix, device, userAgent,
+                    false, null, ctx.traceId(), now);
+            metrics.authLogin("password", "failure");
             // 锁定与否不通过 401 文案区分：否则未登录者可以据此枚举哪些登录名存在。
             throw ErrorCode.AUTH_INVALID_CREDENTIALS.of("账号或密码错误");
         }
@@ -379,7 +466,98 @@ public class IdentityApplicationService {
         audit.record(new AuditTrailPort.AuditFact(touched.accountId(), home.role(), touched.tenantId(),
                 "identity.login", "device_session", tokens.sessionId().value(), "口令校验通过", now, ctx.traceId(),
                 AuditTrailPort.Outcome.ALLOWED));
+        // 异常登录判定：该账号此前从未在同一设备指纹或同一 /24 IP 上成功登录过。
+        // V91：两个维度拆开判定，新设备/新 IP 各自由对应开关决定是否升级为管理员告警。
+        boolean priorDevice = loginAudit == null
+                || loginAudit.hasPriorDeviceLogin(touched.accountId(), device.fingerprintHash());
+        boolean priorIp = loginAudit == null
+                || loginAudit.hasPriorIpLogin(touched.accountId(), ipPrefix);
+        boolean newDevice = !priorDevice;
+        boolean newIp = !priorIp;
+        boolean anomaly = newDevice || newIp;
+        recordLoginAttempt(touched.accountId(), touched.tenantId(), identifier, true, null, ipPrefix,
+                device, userAgent, anomaly, anomaly ? "新设备或新 IP 登录" : null, ctx.traceId(), now);
+        emitLoginAlertIfSwitchedOn(touched, identifier, newDevice, newIp, device, ipPrefix, ctx.traceId(), now);
+        metrics.authLogin("password", "success");
         return new LoginResult(touched.accountId(), touched.displayName(), touched.tenantId(), home.role(), tokens);
+    }
+
+    /** 记一条结构化登录审计；sink 未注入时短路。审计写失败绝不能阻断登录主流程。 */
+    private void recordLoginAttempt(PublicId accountId, long tenantId, String identifier, boolean success,
+                                    String failureReason, String ipPrefix, DeviceDescriptor device,
+                                    String userAgent, boolean anomaly, String anomalyReason,
+                                    String traceId, Instant now) {
+        LoginAuditPort sink = this.loginAudit;
+        if (sink == null) {
+            return;
+        }
+        try {
+            // PII 最小化：login_audit 的 identifier 落库前脱敏（手机 138****1234 / 邮箱 a***@x.com）。
+            // 查找仍走凭据表的 HMAC 索引，明文登录名不再进审计表，管理端登录日志也随之只下发展示值。
+            String maskedIdentifier = com.feige.v2.identity.domain.LoginIdentifierMasker.mask(identifier);
+            sink.record(new LoginAuditPort.LoginAuditEntry(PublicId.random(), accountId, tenantId,
+                    maskedIdentifier,
+                    success, failureReason, ipPrefix, device.deviceId(), device.fingerprintHash(), userAgent,
+                    anomaly, anomalyReason, traceId, now));
+        } catch (RuntimeException ex) {
+            // 审计是旁路：库抖动不应让一次成功登录变成 500；真库故障由指标与告警兜底。
+        }
+    }
+
+    /**
+     * 新设备/新 IP 登录且对应开关打开时，向管理员侧发 SECURITY_ALERT 告警（V91）。
+     *
+     * <p>与登录审计同一旁路纪律：sink 未注入、开关关闭、或实现自身抛错都不得阻断登录主流程；
+     * 两个维度各自独立判定——新设备触发新设备告警、新 IP 触发新 IP 告警，互不替代。
+     */
+    private void emitLoginAlertIfSwitchedOn(Account touched, String identifier,
+                                            boolean newDevice, boolean newIp, DeviceDescriptor device,
+                                            String ipPrefix, String traceId, Instant now) {
+        com.feige.v2.identity.port.SecurityAlertPort sink = this.securityAlert;
+        if (sink == null) {
+            return;
+        }
+        // 告警正文面向管理员，登录名先脱敏：手机 -> 138****1234，邮箱 -> a***@example.com。
+        String maskedIdentifier = com.feige.v2.identity.domain.LoginIdentifierMasker.mask(identifier);
+        try {
+            if (newDevice && newDeviceAlertEnabled.getAsBoolean()) {
+                sink.emit(new com.feige.v2.identity.port.SecurityAlertPort.SecurityAlert(
+                        touched.accountId(), touched.tenantId(), maskedIdentifier, touched.displayName(),
+                        com.feige.v2.identity.port.SecurityAlertPort.Kind.NEW_DEVICE,
+                        device.deviceId(), ipPrefix, now, traceId));
+            }
+            if (newIp && newIpAlertEnabled.getAsBoolean()) {
+                sink.emit(new com.feige.v2.identity.port.SecurityAlertPort.SecurityAlert(
+                        touched.accountId(), touched.tenantId(), maskedIdentifier, touched.displayName(),
+                        com.feige.v2.identity.port.SecurityAlertPort.Kind.NEW_IP,
+                        device.deviceId(), ipPrefix, now, traceId));
+            }
+        } catch (RuntimeException ex) {
+            // 告警是旁路：通知通道故障由指标与重试兜底，不能让一次成功登录变成 500。
+        }
+    }
+
+    /** IPv4 归一到 /24 前缀；非法/IPv6 返回 "unknown"，与 AdminAuditService 同一 PII 口径。 */
+    private static String ipPrefixOf(String rawIp) {
+        if (rawIp == null || rawIp.isBlank()) {
+            return null;
+        }
+        String ip = rawIp.trim();
+        if (ip.indexOf(':') >= 0) {
+            return "unknown";
+        }
+        String[] parts = ip.split("\\.");
+        if (parts.length != 4) {
+            return "unknown";
+        }
+        return parts[0] + "." + parts[1] + "." + parts[2] + ".0/24";
+    }
+
+    private static String truncate(String value, int max) {
+        if (value == null) {
+            return null;
+        }
+        return value.length() <= max ? value : value.substring(0, max);
     }
 
     /**
@@ -674,7 +852,7 @@ public class IdentityApplicationService {
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("账号缺少登录凭据"));
         if (!verifier.matches(cmd.currentPassword(), credential.passwordDigest())) {
             // 与登录失败同一条持久化路径：改密时的错口令同样计入失败预算（HANDOFF §2.1）。
-            loginStates.recordFailure(actor.actorId(), actor.tenantId(), policy.loginLockPolicy(), now);
+            loginStates.recordFailure(actor.actorId(), actor.tenantId(), currentLockPolicy(), now);
             throw ErrorCode.AUTH_INVALID_CREDENTIALS.of("当前密码不正确");
         }
         requireAcceptablePassword(cmd.newPassword(), credential.identifier());
@@ -725,6 +903,69 @@ public class IdentityApplicationService {
                 ctx.traceId());
         return unbanned;
     }
+
+    /**
+     * 禁言：只压发内容能力（发帖/评论/点赞/私信），不动登录与 status。
+     *
+     * <p>{@code durationMinutes=0} 视为永久禁言，折算成远期时刻（100 年）——表层只有一个可空
+     * {@code muted_until}，不引入永久布尔。与封禁同口径要求 MFA 二次因子、必填理由、不能对自己下手、
+     * 跨校需平台管理员；审计动作码 {@code identity.account.mute}。
+     */
+    public Account muteAccount(ActiveTenant admin, RequestContext ctx, MuteCommand cmd) {
+        Instant now = time.now();
+        adminMfa.requireSecondFactor(admin, ctx, HighRiskAction.ACCOUNT_MUTE, cmd.otpCode());
+        Account target = requireManagedTarget(admin, ctx, cmd.accountId(), "禁言/解禁",
+                "identity.account.mute", now);
+        Instant until = cmd.durationMinutes() != null && cmd.durationMinutes() > 0
+                ? now.plusSeconds(cmd.durationMinutes() * 60L)
+                : now.plusSeconds(PERMANENT_MUTE_SECONDS);
+        Account muted = accounts.update(target.mute(admin.actorId(), cmd.reason(), until, now), target.version());
+        audit.allow(admin, "identity.account.mute", "account", muted.accountId().value(),
+                cmd.reason() + "；至 " + until, now, ctx.traceId());
+        return muted;
+    }
+
+    /** 解禁：清空 muted_until/mute_reason；不要求"当前必须在禁言中"，幂等空转更安全。 */
+    public Account unmuteAccount(ActiveTenant admin, RequestContext ctx, UnmuteCommand cmd) {
+        Instant now = time.now();
+        adminMfa.requireSecondFactor(admin, ctx, HighRiskAction.ACCOUNT_MUTE, cmd.otpCode());
+        Account target = requireManagedTarget(admin, ctx, cmd.accountId(), "禁言/解禁",
+                "identity.account.mute", now);
+        Account unmuted = accounts.update(target.unmute(admin.actorId(), cmd.reason(), now), target.version());
+        audit.allow(admin, "identity.account.unmute", "account", unmuted.accountId().value(), cmd.reason(), now,
+                ctx.traceId());
+        return unmuted;
+    }
+
+    /**
+     * 管理端账号详情：返回封禁/禁言状态、原因、注册与最后活跃时间。
+     *
+     * <p>读路径同样收窄租户：校级管理员只能看本校账号，跨校需平台管理员；看自己不拦
+     * （与 requireManagedTarget 不同，那里是"不能对自己下手"的写保护）。
+     */
+    public AccountDetail adminAccountDetail(ActiveTenant admin, PublicId accountId) {
+        Instant now = time.now();
+        DomainGuard.requireNotNull(accountId, ErrorCode.VALIDATION_FAILED, "目标账号");
+        Account target = accounts.findById(accountId)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("目标账号不存在"));
+        if (!admin.isPlatformAdmin() && target.tenantId() != admin.tenantId()) {
+            throw ErrorCode.TENANT_MISMATCH.of("校级管理员只能查看本校账号");
+        }
+        return new AccountDetail(target.accountId(), target.tenantId(), target.displayName(),
+                target.status() == AccountStatus.DISABLED, target.statusReason(),
+                target.mutedUntil(), target.muteReason(), target.createdAt(), target.lastLoginAt(),
+                target.mutedNow(now));
+    }
+
+    /** 管理端账号详情投影：banned 复用 DISABLED 状态，不另设 banned 列。 */
+    public record AccountDetail(PublicId accountId, long tenantId, String displayName,
+                                boolean banned, String banReason,
+                                Instant mutedUntil, String muteReason,
+                                Instant registeredAt, Instant lastActiveAt, boolean mutedNow) {
+    }
+
+    /** 永久禁言的远期折算：100 年。判定仍按 muted_until.isAfter(now)，到不了但语义清楚。 */
+    private static final long PERMANENT_MUTE_SECONDS = 100L * 365 * 24 * 60 * 60;
 
     /**
      * 注销（软删）。
@@ -798,13 +1039,17 @@ public class IdentityApplicationService {
     }
 
     private void auditSystemDenied(String identifier, Instant now, String traceId, String reason) {
+        // security_event.detail 虽加密落库，仍按登录审计同一 PII 口径先脱敏再写，
+        // 避免"换一张表就漏明文"的二次泄露面。
         audit.record(new AuditTrailPort.SystemActorFact("identity-login", 0L, "identity.login", "credential",
-                Credential.normalize(identifier), reason, now, traceId, AuditTrailPort.Outcome.DENIED));
+                com.feige.v2.identity.domain.LoginIdentifierMasker.mask(Credential.normalize(identifier)),
+                reason, now, traceId, AuditTrailPort.Outcome.DENIED));
     }
 
     /** 口令边界：BCrypt 只吃前 72 字节，超长的"长口令"实际强度会被截断，因此上限收在 64。 */
     private void requireAcceptablePassword(String raw, String identifier) {
-        PasswordAcceptance.requireAcceptable(policy, raw, identifier);
+        int configuredMin = passwordMinLengthSource.getAsInt();
+        PasswordAcceptance.requireAcceptable(policy, configuredMin, raw, identifier);
     }
 
     public record RegisterCommand(String identifier, String password, String displayName, long homeSchoolId) {
@@ -820,10 +1065,18 @@ public class IdentityApplicationService {
     public record LoginCommand(String identifier,
                                String password,
                                DeviceDescriptor device,
-                               Long clientClaimedSchoolId) {
+                               Long clientClaimedSchoolId,
+                               String clientIp,
+                               String userAgent) {
 
         public LoginCommand {
             Objects.requireNonNull(device, "device");
+        }
+
+        /** 装配台兼容构造：无 IP/UA 的旧调用（单测、微信通道）。 */
+        public LoginCommand(String identifier, String password, DeviceDescriptor device,
+                            Long clientClaimedSchoolId) {
+            this(identifier, password, device, clientClaimedSchoolId, null, null);
         }
     }
 
@@ -851,6 +1104,26 @@ public class IdentityApplicationService {
 
         public UnbanCommand {
             DomainGuard.requireText(reason, ErrorCode.VALIDATION_FAILED, "解封原因");
+        }
+    }
+
+    /** 禁言命令：durationMinutes 为 null 或 <=0 视为永久禁言。 */
+    public record MuteCommand(PublicId accountId, Integer durationMinutes, String reason, String otpCode) {
+
+        public MuteCommand {
+            Objects.requireNonNull(accountId, "accountId");
+            DomainGuard.requireText(reason, ErrorCode.VALIDATION_FAILED, "禁言原因");
+            if (durationMinutes != null && durationMinutes < 0) {
+                throw ErrorCode.VALIDATION_FAILED.of("禁言时长不能为负；0 或不传表示永久");
+            }
+        }
+    }
+
+    public record UnmuteCommand(PublicId accountId, String reason, String otpCode) {
+
+        public UnmuteCommand {
+            Objects.requireNonNull(accountId, "accountId");
+            DomainGuard.requireText(reason, ErrorCode.VALIDATION_FAILED, "解禁原因");
         }
     }
 

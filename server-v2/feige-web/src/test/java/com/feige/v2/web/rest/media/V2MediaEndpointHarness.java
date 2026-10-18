@@ -27,6 +27,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.SerializationFeature;
+import org.springframework.http.converter.ResourceHttpMessageConverter;
 import org.springframework.http.converter.ByteArrayHttpMessageConverter;
 import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
 import org.springframework.test.web.servlet.MockMvc;
@@ -79,7 +80,10 @@ final class V2MediaEndpointHarness {
                 .setControllerAdvice(new RestErrorHandler())
                 // standalone 设置会替换默认转换器：除 JSON 外还要保留 byte[]（application/octet-stream）
                 // 绑定能力，否则同源代理上传端点在本台架下会 415，测不到真实行为。
-                .setMessageConverters(new ByteArrayHttpMessageConverter(), new JacksonJsonHttpMessageConverter(viewMapper))
+                // ResourceHttpMessageConverter 供 /media/{id}/bytes 的流式入参（CT-D2：byte[] 会让
+                // Spring 先整段进堆，控制器已改 Resource + 服务端封顶读取）。
+                .setMessageConverters(new ByteArrayHttpMessageConverter(), new ResourceHttpMessageConverter(),
+                        new JacksonJsonHttpMessageConverter(viewMapper))
                 .addFilters(new TraceIdFilter(), authentication)
                 .build();
     }
@@ -122,13 +126,13 @@ final class V2MediaEndpointHarness {
     static MediaObject mediaObject(long tenantId) {
         return new MediaObject(MEDIA, tenantId, STUDENT, "t" + tenantId + "/ab/cd/abcd.0123456789.jpg",
                 "image/jpeg", 2048L, SHA256, "image/jpeg", MediaObject.APPROVED, false, null, STAMPED,
-                null, 1L);
+                null, false, 1L);
     }
 
     static MediaObject pendingUpload() {
         return new MediaObject(MEDIA, TENANT_A, STUDENT, "t" + TENANT_A + "/ab/cd/abcd.0123456789.jpg",
                 "image/jpeg", 2048L, SHA256, "image/jpeg", MediaObject.PENDING_UPLOAD, true, null, STAMPED,
-                null, 1L);
+                null, false, 1L);
     }
 
     /** 存储侧凭据：aclVersion 与 signature 都不属于契约形状，测试要确认它们没被顺手带出去。 */

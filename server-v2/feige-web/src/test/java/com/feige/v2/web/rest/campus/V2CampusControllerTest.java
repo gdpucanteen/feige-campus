@@ -77,6 +77,7 @@ class V2CampusControllerTest {
 
     private OperationApplicationService operations;
     private ActivityApplicationService activities;
+    private com.feige.v2.platform.operation.ActivitySignupApplicationService signups;
     private BoardApplicationService boards;
     private CampusAdminService campuses;
     private MockMvc mvc;
@@ -85,6 +86,7 @@ class V2CampusControllerTest {
     void setUp() {
         operations = mock(OperationApplicationService.class);
         activities = mock(ActivityApplicationService.class);
+        signups = mock(com.feige.v2.platform.operation.ActivitySignupApplicationService.class);
         boards = mock(BoardApplicationService.class);
         TenantApplicationService tenants = mock(TenantApplicationService.class);
         when(tenants.authenticate("student-token")).thenReturn(new AuthenticatedRequest(
@@ -113,7 +115,7 @@ class V2CampusControllerTest {
         V2AuthenticationFilter authentication = new V2AuthenticationFilter(tenants, new JsonMapper(),
                 new V2GatewayProperties(null, false, null, null, null).publicPaths());
         mvc = MockMvcBuilders.standaloneSetup(
-                        new V2CampusController(operations, activities, boards, profiles, campuses))
+                        new V2CampusController(operations, activities, signups, boards, profiles, campuses))
                 .setControllerAdvice(new RestErrorHandler())
                 .setMessageConverters(new JacksonJsonHttpMessageConverter(viewMapper))
                 .addFilters(new TraceIdFilter(), authentication)
@@ -274,7 +276,9 @@ class V2CampusControllerTest {
                 .andExpect(jsonPath("$.title").value("校园歌手大赛"))
                 .andExpect(jsonPath("$.state").value("OPEN"))
                 .andExpect(jsonPath("$.capacity").value(50))
-                .andExpect(jsonPath("$.signedUpCount").doesNotExist());
+                // V94 起 signedUpCount 是 activity.signed_up_count 上的真实事实（此前"没有这个事实就不发"）；
+                // 建单未报名的活动上它就是 0，客户端据此渲染"已报 0/50"
+                .andExpect(jsonPath("$.signedUpCount").value(0));
     }
 
     @Test

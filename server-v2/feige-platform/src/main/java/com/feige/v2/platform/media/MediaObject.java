@@ -16,6 +16,8 @@ import com.feige.v2.kernel.id.PublicId;
  * @param quarantine      隔离位：置位后任何签名 URL 都不得签发
  * @param retentionUntil  回收期截止；未到期禁止物理删除，到期后才是真删候选
  * @param deletedAt       逻辑删除时刻；非空即不可读
+ * @param stripExif       受理用途决定的隐私位：true 表示入库前须剥离 JPEG EXIF 等元数据
+ *                        （发帖图/头像等公开可见图）；证件类用途（VERIFICATION_PROOF）为 false 保留原件
  */
 public record MediaObject(
         PublicId id,
@@ -31,6 +33,7 @@ public record MediaObject(
         Instant retentionUntil,
         Instant createdAt,
         Instant deletedAt,
+        boolean stripExif,
         long version) {
 
     public static final String PENDING = "PENDING";
@@ -51,23 +54,31 @@ public record MediaObject(
     public static MediaObject fresh(PublicId id, long tenantId, PublicId ownerId, String objectKey,
                                     MediaType sniffed, long byteSize, String sha256, Instant createdAt) {
         return new MediaObject(id, tenantId, ownerId, objectKey, sniffed.mime(), byteSize, sha256,
-                sniffed.mime(), PENDING, false, null, createdAt, null, 1L);
+                sniffed.mime(), PENDING, false, null, createdAt, null, false, 1L);
     }
 
     public static MediaObject pendingUpload(PublicId id, long tenantId, PublicId ownerId, String objectKey,
-                                             MediaType declaredType, long byteSize, String sha256, Instant createdAt) {
+                                             MediaType declaredType, long byteSize, String sha256,
+                                             boolean stripExif, Instant createdAt) {
         return new MediaObject(id, tenantId, ownerId, objectKey, declaredType.mime(), byteSize, sha256,
-                declaredType.mime(), PENDING_UPLOAD, true, null, createdAt, null, 1L);
+                declaredType.mime(), PENDING_UPLOAD, true, null, createdAt, null, stripExif, 1L);
+    }
+
+    /** EXIF 剥离后按清洗字节重算内容寻址 key/size/sha：版本 +1，其余字段原样携带。 */
+    public MediaObject rekeyedAfterCleanup(String newObjectKey, long newByteSize, String newSha256) {
+        return new MediaObject(id, tenantId, ownerId, newObjectKey, mimeType, newByteSize, newSha256,
+                magicSniffed, moderationState, quarantine, retentionUntil, createdAt, deletedAt,
+                stripExif, version + 1);
     }
 
     public MediaObject uploadedForScan(MediaType sniffed) {
         return new MediaObject(id, tenantId, ownerId, objectKey, sniffed.mime(), byteSize, sha256,
-                sniffed.mime(), PENDING, true, retentionUntil, createdAt, deletedAt, version + 1);
+                sniffed.mime(), PENDING, true, retentionUntil, createdAt, deletedAt, stripExif, version + 1);
     }
 
     public MediaObject uploadedClean(MediaType sniffed) {
         return new MediaObject(id, tenantId, ownerId, objectKey, sniffed.mime(), byteSize, sha256,
-                sniffed.mime(), PENDING, false, retentionUntil, createdAt, deletedAt, version + 1);
+                sniffed.mime(), PENDING, false, retentionUntil, createdAt, deletedAt, stripExif, version + 1);
     }
 
     /** 可对外分发：已审核通过、未隔离、未删除。 */
@@ -86,27 +97,27 @@ public record MediaObject(
 
     public MediaObject approved(Instant now) {
         return new MediaObject(id, tenantId, ownerId, objectKey, mimeType, byteSize, sha256, magicSniffed,
-                APPROVED, false, retentionUntil, createdAt, deletedAt, version + 1);
+                APPROVED, false, retentionUntil, createdAt, deletedAt, stripExif, version + 1);
     }
 
     public MediaObject rejected() {
         return new MediaObject(id, tenantId, ownerId, objectKey, mimeType, byteSize, sha256, magicSniffed,
-                REJECTED, true, retentionUntil, createdAt, deletedAt, version + 1);
+                REJECTED, true, retentionUntil, createdAt, deletedAt, stripExif, version + 1);
     }
 
     /** 扫描未完成：保持待审并把对象锁在隔离态，防止"未扫描即公读"。 */
     public MediaObject quarantinedForScan() {
         return new MediaObject(id, tenantId, ownerId, objectKey, mimeType, byteSize, sha256, magicSniffed,
-                PENDING, true, retentionUntil, createdAt, deletedAt, version + 1);
+                PENDING, true, retentionUntil, createdAt, deletedAt, stripExif, version + 1);
     }
 
     public MediaObject withRetention(Instant until) {
         return new MediaObject(id, tenantId, ownerId, objectKey, mimeType, byteSize, sha256, magicSniffed,
-                moderationState, quarantine, until, createdAt, deletedAt, version + 1);
+                moderationState, quarantine, until, createdAt, deletedAt, stripExif, version + 1);
     }
 
     public MediaObject markedDeleted(Instant now, Instant retention) {
         return new MediaObject(id, tenantId, ownerId, objectKey, mimeType, byteSize, sha256, magicSniffed,
-                moderationState, true, retention, createdAt, now, version + 1);
+                moderationState, true, retention, createdAt, now, stripExif, version + 1);
     }
 }

@@ -88,6 +88,9 @@ public final class JooqRiderProfileRepository implements RiderProfileRepository 
             field(name("errand_rider_profile", "denied_by"), byte[].class);
     private static final Field<String> DENIED_REASON =
             field(name("errand_rider_profile", "denied_reason"), String.class);
+    /** V91：规则培训考试通过时刻（NULL=未通过）。 */
+    private static final Field<java.time.LocalDateTime> TRAINING_PASSED_AT =
+            field(name("errand_rider_profile", "training_passed_at"), java.time.LocalDateTime.class);
     private static final Field<Long> VERSION = field(name("errand_rider_profile", "version"), Long.class);
 
     /** 显式类型化投影：星号读回来的 DATETIME(6)/TIME 会被推成 Timestamp，类型化字段直接 ClassCastException。 */
@@ -325,6 +328,34 @@ public final class JooqRiderProfileRepository implements RiderProfileRepository 
                 .and(VERSION.eq(expectVersion))
                 // 只有在"当前处于驳回态"时才归零：未驳回档案调本方法本就 0 行，幂等安全。
                 .and(DENIED_AT.isNotNull())
+                .execute();
+        return affected > 0;
+    }
+
+    // ------------------------------------------------------------------ 规则培训考试（V91）
+
+    @Override
+    public Optional<Instant> findTrainingPassedAt(long tenantId, PublicId riderId) {
+        Objects.requireNonNull(riderId, "riderId");
+        java.time.LocalDateTime passed = dsl.select(TRAINING_PASSED_AT)
+                .from(PROFILES)
+                .where(ACCOUNT_ID.eq(UuidBytes.toBytes(riderId.uuid())).and(TENANT_ID.eq(tenantId)))
+                .limit(1)
+                .fetchOne(TRAINING_PASSED_AT);
+        return passed == null ? Optional.empty() : Optional.of(CommerceValues.instant(passed));
+    }
+
+    @Override
+    public boolean markTrainingPassed(long tenantId, PublicId riderId, Instant passedAt) {
+        Objects.requireNonNull(riderId, "riderId");
+        Objects.requireNonNull(passedAt, "passedAt");
+        // 谓词带 training_passed_at IS NULL：已通过的档案重考影响 0 行，读作"此前已通过"而非并发冲突。
+        int affected = dsl.update(PROFILES)
+                .set(TRAINING_PASSED_AT, utc(passedAt))
+                .set(VERSION, VERSION.add(1))
+                .where(ACCOUNT_ID.eq(UuidBytes.toBytes(riderId.uuid())))
+                .and(TENANT_ID.eq(tenantId))
+                .and(TRAINING_PASSED_AT.isNull())
                 .execute();
         return affected > 0;
     }

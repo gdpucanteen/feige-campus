@@ -29,6 +29,7 @@ public final class JooqDirectMessageAdminReadPort implements DirectMessageAdminR
     private static final Field<byte[]> ID = field(name("direct_message", "id"), byte[].class);
     private static final Field<Long> TENANT_ID = field(name("direct_message", "tenant_id"), Long.class);
     private static final Field<byte[]> CONVERSATION_ID = field(name("direct_message", "conversation_id"), byte[].class);
+    private static final Field<byte[]> SENDER_ID = field(name("direct_message", "sender_id"), byte[].class);
     private static final Field<byte[]> BODY_CIPHERTEXT = field(name("direct_message", "body_ciphertext"), byte[].class);
     private static final Field<byte[]> MEDIA_ID = field(name("direct_message", "media_id"), byte[].class);
     private static final Field<LocalDateTime> READ_AT = field(name("direct_message", "read_at"), LocalDateTime.class);
@@ -48,7 +49,7 @@ public final class JooqDirectMessageAdminReadPort implements DirectMessageAdminR
     @Override
     public List<Message> pageOf(long tenantId, PublicId conversationId, int limit) {
         int boundedLimit = Math.max(1, Math.min(limit, 200));
-        return dsl.select(ID, BODY_CIPHERTEXT, MEDIA_ID, READ_AT, RECALLED_AT, DESTROYED_AT, CREATED_AT)
+        return dsl.select(ID, SENDER_ID, BODY_CIPHERTEXT, MEDIA_ID, READ_AT, RECALLED_AT, DESTROYED_AT, CREATED_AT)
                 .from(MESSAGE)
                 .join(CONVERSATION).on(CONVERSATION_JOIN_ID.eq(CONVERSATION_ID))
                 .where(TENANT_ID.eq(tenantId))
@@ -60,6 +61,9 @@ public final class JooqDirectMessageAdminReadPort implements DirectMessageAdminR
 
     private Message map(Record row) {
         PublicId messageId = id(row.get(ID));
+        // sender_id 列 NOT NULL；历史行理论上不会为空，映射成 null 只会让"谁发的"在管理端缺席，
+        // 不能反过来让整页消息因一格归属失败而全部丢弃。
+        PublicId senderId = id(row.get(SENDER_ID));
         Instant sentAt = instant(row.get(CREATED_AT));
         Instant readAt = instant(row.get(READ_AT));
         Instant destroyedAt = instant(row.get(DESTROYED_AT));
@@ -69,16 +73,16 @@ public final class JooqDirectMessageAdminReadPort implements DirectMessageAdminR
 
         // Destroyed rows are intentionally never decrypted and never expose media_id.
         if (destroyed) {
-            return new Message(messageId, null, sentAt, readAt, "DESTROYED", false, destroyedAt);
+            return new Message(messageId, senderId, null, sentAt, readAt, "DESTROYED", false, destroyedAt);
         }
         if (recalled) {
-            return new Message(messageId, DirectMessage.REVOKED_PLACEHOLDER, sentAt, readAt,
+            return new Message(messageId, senderId, DirectMessage.REVOKED_PLACEHOLDER, sentAt, readAt,
                     "REVOKED", false, null);
         }
 
         byte[] ciphertext = row.get(BODY_CIPHERTEXT);
         String body = ciphertext == null ? null : cipher.decryptToText(ciphertext, "social:dm:" + messageId.value() + ":body");
         boolean attachmentPresent = row.get(MEDIA_ID) != null;
-        return new Message(messageId, body, sentAt, readAt, "AVAILABLE", attachmentPresent, null);
+        return new Message(messageId, senderId, body, sentAt, readAt, "AVAILABLE", attachmentPresent, null);
     }
 }

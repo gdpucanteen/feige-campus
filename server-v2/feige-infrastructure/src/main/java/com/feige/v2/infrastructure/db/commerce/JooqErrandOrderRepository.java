@@ -628,6 +628,30 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
                 .fetch(this::map);
     }
 
+    @Override
+    public CursorPage<ErrandOrder> findAdminTimelinePage(long tenantId, PublicId userId, String cursor, int limit) {
+        Objects.requireNonNull(userId, "userId");
+        byte[] userBytes = UuidBytes.toBytes(userId.uuid());
+        Condition predicate = TENANT_ID.eq(tenantId)
+                .and(PUBLISHER_ID.eq(userBytes).or(RIDER_ID.eq(userBytes)));
+        return scanDesc(predicate, cursor, limit);
+    }
+
+    private CursorPage<ErrandOrder> scanDesc(Condition predicate, String cursor, int limit) {
+        Condition condition = cursor == null || cursor.isBlank()
+                ? predicate
+                : predicate.and(ID.lt(UuidBytes.toBytes(PublicId.parse(cursor).uuid())));
+        List<ErrandOrder> fetched = dsl.select(COLUMNS)
+                .from(ORDERS)
+                .leftJoin(COMPLETIONS).on(field(name("errand_completion_fact", "order_id"), byte[].class)
+                        .eq(ID))
+                .where(condition)
+                .orderBy(ID.desc())
+                .limit(limit + 1)
+                .fetch(this::map);
+        return pageOf(fetched, limit, order -> order.orderId().value());
+    }
+
     private static String[] completedStates() {
         return new String[] {ErrandOrderState.COMPLETED_MANUAL.name(), ErrandOrderState.COMPLETED_AUTO.name(),
                 ErrandOrderState.COMPLETED_ADMIN.name()};

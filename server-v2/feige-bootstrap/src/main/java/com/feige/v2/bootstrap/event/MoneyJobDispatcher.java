@@ -1,16 +1,18 @@
 package com.feige.v2.bootstrap.event;
 
 import java.time.Duration;
-import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.money.application.MoneyDurableJobWorker;
 import com.feige.v2.money.config.MerchantRouting;
+import com.feige.v2.money.domain.payment.PaymentChannel;
 import com.feige.v2.money.port.DurableJobPort;
 import com.feige.v2.money.port.DurableJobPort.Kind;
 import com.feige.v2.money.port.PaymentGatewayPort;
@@ -34,6 +36,14 @@ import org.springframework.scheduling.annotation.Scheduled;
  * 最早完整的一天。排产靠日切标记（内存）+ 去重键（库内 uk）双保险：重启重复排、
  * 多副本同时排都只会落一行。
  *
+ * <p><b>日切标记的推进纪律</b>：只有"本轮所有登记商户都排完"才推进标记。旧实现先把标记
+ * 置成昨日再逐商户排产且无 try/catch：任一商户排产抛异常 → 循环中断 + 异常冒泡跳过整轮资金
+ * drain，而标记已是昨日 → 后续每轮直接 return，剩余商户当天的账单导入永久漏排（对账缺一天）。
+ * 现在逐商户 catch，失败的留给下一轮补排（去重键保证不重复）。
+ *
+ * <p><b>账单日口径</b>：与 `StatementApplicationService` 同一时区（Asia/Shanghai）——渠道账单
+ * 的 bill_date 是北京时间自然日，按 UTC 算"昨日"在凌晨 00:00–08:00 会取到前一天。
+ *
  * <p>类型顺序按 {@link Kind} 声明序固定，不按 {@code Set} 的迭代序：日志与测试断言要能预测先后。
  */
 public final class MoneyJobDispatcher {
@@ -49,15 +59,22 @@ public final class MoneyJobDispatcher {
     private final DurableJobPort jobs;
     private final boolean statementImportEnabled;
     private final List<Kind> ownedInDeclarationOrder;
-    private LocalDate lastStatementSeedDate;
+    private final StatementImportSeeder statementImports;
 
     public MoneyJobDispatcher(MoneyDurableJobWorker worker, String workerId, int batchSize, Duration lease) {
-        this(worker, workerId, batchSize, lease, MerchantRouting.none(), null, null, false);
+        this(worker, workerId, batchSize, lease, MerchantRouting.none(), null, null, false, TimeProvider.system());
     }
 
     public MoneyJobDispatcher(MoneyDurableJobWorker worker, String workerId, int batchSize, Duration lease,
                               MerchantRouting merchantRouting, PaymentGatewayPort gateway, DurableJobPort jobs,
                               boolean statementImportEnabled) {
+        this(worker, workerId, batchSize, lease, merchantRouting, gateway, jobs, statementImportEnabled,
+                TimeProvider.system());
+    }
+
+    public MoneyJobDispatcher(MoneyDurableJobWorker worker, String workerId, int batchSize, Duration lease,
+                              MerchantRouting merchantRouting, PaymentGatewayPort gateway, DurableJobPort jobs,
+                              boolean statementImportEnabled, TimeProvider time) {
         this.worker = Objects.requireNonNull(worker, "worker");
         if (workerId == null || workerId.isBlank()) {
             throw new IllegalArgumentException("资金任务 workerId 不能为空：多副本租约互斥依赖它");
@@ -75,10 +92,26 @@ public final class MoneyJobDispatcher {
         this.gateway = gateway;
         this.jobs = jobs;
         this.statementImportEnabled = statementImportEnabled;
-        if (statementImportSeedingActive()) {
+        Objects.requireNonNull(time, "time");
+        boolean seedingActive = statementImportSeedingActive();
+        if (seedingActive) {
             log.info("账单导入排产已启用：每日本地日切后为 {} 个登记商户排昨日账单导入任务",
                     merchantRouting.byTenant().size());
         }
+        this.statementImports = new StatementImportSeeder(seedingActive, merchantRouting,
+                (tenantId, channel, merchantId, statementDate) -> {
+                    String dedupeKey = Kind.IMPORT_CHANNEL_STATEMENT + ":" + channel.name() + ":" + merchantId
+                            + ":" + statementDate;
+                    boolean scheduled = jobs.schedule(DurableJobPort.DurableJob.parameterized(PublicId.random(),
+                            Kind.IMPORT_CHANNEL_STATEMENT, dedupeKey, tenantId,
+                            "channel=" + channel.name() + "|merchant=" + merchantId + "|date=" + statementDate,
+                            time.now(), null));
+                    if (scheduled) {
+                        log.info("已排产昨日账单导入 tenant={} channel={} merchant={} date={}",
+                                tenantId, channel, merchantId, statementDate);
+                    }
+                    return scheduled;
+                }, time);
         this.ownedInDeclarationOrder = new ArrayList<>();
         for (Kind kind : Kind.values()) {
             if (worker.ownedKinds().contains(kind)) {
@@ -100,7 +133,13 @@ public final class MoneyJobDispatcher {
 
     @Scheduled(fixedDelayString = "${feige.v2.events.jobs.poll-interval:1s}")
     public void drainDueJobs() {
-        seedStatementImports();
+        // 排产失败不得拖停资金任务 drain：旧实现 seed 在 try 之外，一次排产异常会跳过整轮 drain。
+        // 这里再兜一层：Seeder 内部已逐商户 catch，外层只防"路由结构/时钟等非预期异常"。
+        try {
+            statementImports.seedIfDue();
+        } catch (RuntimeException ex) {
+            log.error("账单导入排产批次异常：本轮跳过排产，资金任务照常执行（下一轮补排）", ex);
+        }
         for (Kind kind : ownedInDeclarationOrder) {
             try {
                 MoneyDurableJobWorker.DrainOutcome outcome = worker.drain(kind, workerId, batchSize, lease);
@@ -116,33 +155,65 @@ public final class MoneyJobDispatcher {
     }
 
     /**
-     * 日切后排昨日账单导入任务。任何失败只记 ERROR 不抛：排产停一轮不影响 worker 的既有任务，
-     * 下一轮日切检测会补上（去重键保证最多一行）。
+     * 排产一条"昨日账单导入"任务的窄出口：MoneyJobDispatcher 内实现为写 durable_job，
+     * 单测可直接注入脚本而不必构造整个任务队列。
      */
-    void seedStatementImports() {
-        if (!statementImportSeedingActive()) {
-            return;
-        }
-        LocalDate yesterday = timeAnchor().atZone(ZoneOffset.UTC).toLocalDate().minusDays(1);
-        if (yesterday.equals(lastStatementSeedDate)) {
-            return;
-        }
-        lastStatementSeedDate = yesterday;
-        merchantRouting.byTenant().forEach((tenant, perChannel) -> perChannel.forEach((channel, merchant) -> {
-            String dedupeKey = Kind.IMPORT_CHANNEL_STATEMENT + ":" + channel.name() + ":" + merchant + ":"
-                    + yesterday;
-            boolean scheduled = jobs.schedule(DurableJobPort.DurableJob.parameterized(PublicId.random(),
-                    Kind.IMPORT_CHANNEL_STATEMENT, dedupeKey, tenant,
-                    "channel=" + channel.name() + "|merchant=" + merchant + "|date=" + yesterday,
-                    Instant.now(), null));
-            if (scheduled) {
-                log.info("已排产昨日账单导入 tenant={} channel={} merchant={} date={}",
-                        tenant, channel, merchant, yesterday);
-            }
-        }));
+    @FunctionalInterface
+    interface StatementImportScheduler {
+        boolean schedule(long tenantId, PaymentChannel channel, String merchantId, LocalDate statementDate);
     }
 
-    private Instant timeAnchor() {
-        return Instant.now();
+    /**
+     * 每日账单导入排产器（从 dispatcher 拆出以便纯单测覆盖"失败不毒化日切标记"）。
+     *
+     * <p>语义：同一天内每个 (租户, 渠道, 商户) 只排一次；只有全部排完才推进日切标记。
+     * 单商户失败逐条记录并继续排其余商户，标记不推进 → 下一轮（同一日）会重试失败的商户，
+     * 已成功的商户由库内去重键（唯一键）吸收，不会重复排。
+     */
+    static final class StatementImportSeeder {
+
+        /** 渠道账单口径时区：bill_date 是北京时间自然日（与 StatementApplicationService 同口径）。 */
+        private static final ZoneId CHANNEL_BILLING_ZONE = ZoneId.of("Asia/Shanghai");
+
+        private final boolean active;
+        private final MerchantRouting routing;
+        private final StatementImportScheduler scheduler;
+        private final TimeProvider time;
+        private LocalDate lastSeededDate;
+
+        StatementImportSeeder(boolean active, MerchantRouting routing, StatementImportScheduler scheduler,
+                              TimeProvider time) {
+            this.active = active;
+            this.routing = Objects.requireNonNull(routing, "routing");
+            this.scheduler = Objects.requireNonNull(scheduler, "scheduler");
+            this.time = Objects.requireNonNull(time, "time");
+        }
+
+        /** @return true = 本轮无失败且日切标记已推进；false = 至少一个商户失败、下一轮会补排 */
+        boolean seedIfDue() {
+            if (!active) {
+                return true;
+            }
+            LocalDate yesterday = time.now().atZone(CHANNEL_BILLING_ZONE).toLocalDate().minusDays(1);
+            if (yesterday.equals(lastSeededDate)) {
+                return true;
+            }
+            boolean allScheduled = true;
+            for (Map.Entry<Long, Map<PaymentChannel, String>> tenant : routing.byTenant().entrySet()) {
+                for (Map.Entry<PaymentChannel, String> route : tenant.getValue().entrySet()) {
+                    try {
+                        scheduler.schedule(tenant.getKey(), route.getKey(), route.getValue(), yesterday);
+                    } catch (RuntimeException failure) {
+                        allScheduled = false;
+                        log.error("账单导入排产失败（不推进日切标记，下一轮补排）tenant={} channel={} date={}",
+                                tenant.getKey(), route.getKey(), yesterday, failure);
+                    }
+                }
+            }
+            if (allScheduled) {
+                lastSeededDate = yesterday;
+            }
+            return allScheduled;
+        }
     }
 }

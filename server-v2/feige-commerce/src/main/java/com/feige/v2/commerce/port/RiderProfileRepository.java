@@ -176,4 +176,24 @@ public interface RiderProfileRepository {
      * @return 是否真的清除了驳回；false = 行不存在 / 版本已被推进 / 当前未处于驳回态
      */
     boolean clearDenial(long tenantId, PublicId riderId, Instant clearedAt, long expectVersion);
+
+    // ------------------------------------------------------------------ 规则培训考试（V91）
+
+    /**
+     * 骑手规则培训考试通过时刻；空 = 未通过（{@code training_passed_at IS NULL}）。
+     *
+     * <p>这是提交资质材料前的后端硬闸（前端 storage 只是体验优化）：{@code submitDocuments}
+     * 先读它，未通过直接拒绝。只读取事实，不参与 {@code stateAt} 派生态。
+     */
+    java.util.Optional<Instant> findTrainingPassedAt(long tenantId, PublicId riderId);
+
+    /**
+     * 记录培训考试通过时刻（幂等）：仅当 {@code training_passed_at IS NULL} 时写入并推进 version。
+     *
+     * <p>已通过的档案再提交一次成绩，谓词 {@code training_passed_at IS NULL} 使其影响 0 行——
+     * 返回 false 由调用方读作"此前已通过"，不抛乐观锁冲突（重考是正常动作，不是并发修改）。
+     *
+     * @return 是否本次真的落了首次通过事实；false = 行不存在或此前已通过
+     */
+    boolean markTrainingPassed(long tenantId, PublicId riderId, Instant passedAt);
 }

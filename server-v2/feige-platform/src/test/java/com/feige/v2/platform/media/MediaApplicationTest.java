@@ -46,6 +46,7 @@ class MediaApplicationTest {
     private TestDoubles.InMemoryJobs jobs;
     private V2PlatformTestFakes.FakeModerationQueue queue;
     private V2PlatformTestFakes.FakeAccessGateway access;
+    private V2PlatformTestFakes.FakeMediaIdempotencyLog idempotency;
     private TimeProvider.MutableTimeProvider clock;
     private MediaApplicationService service;
     private com.feige.v2.contracts.tenant.ActiveTenant tenant;
@@ -58,13 +59,20 @@ class MediaApplicationTest {
         jobs = new TestDoubles.InMemoryJobs();
         queue = new V2PlatformTestFakes.FakeModerationQueue();
         access = new V2PlatformTestFakes.FakeAccessGateway();
+        idempotency = new V2PlatformTestFakes.FakeMediaIdempotencyLog();
         clock = TimeProvider.mutable(T0);
         service = new MediaApplicationService(repository, storage, scanner, queue, jobs, access,
-                MediaPolicy.defaults(), clock);
+                MediaPolicy.defaults(), clock, idempotency);
         tenant = new ActiveTenant(owner, V2PlatformTestFakes.SCHOOL_A, V2PlatformTestFakes.SCHOOL_A,
                 ActorRole.STUDENT, 1L, java.util.Set.of());
     }
 
+    /**
+     * 结构合法的 JPEG 夹具：SOI + APP0(JFIF) + SOF0(16×16) + salt + padding。
+     *
+     * <p>SOF0 不能省：受理时要按帧头解析宽高（像素炸弹防线），没有 SOF 的" JPEG"会被判
+     * 无法解析宽高而拒绝——夹具必须模仿真实照相机的输出结构。
+     */
     private static byte[] jpeg(long paddingBytes) {
         return jpeg(paddingBytes, 0);
     }
@@ -72,10 +80,17 @@ class MediaApplicationTest {
     /** salt 让"看起来同一类型同一大小"的文件内容真正不同，从而绕开内容寻址复用。 */
     private static byte[] jpeg(long paddingBytes, int salt) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        out.write(new byte[] {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0}, 0, 4);
-        out.write("JFIF".getBytes(StandardCharsets.UTF_8), 0, 4);
+        out.write(new byte[] {(byte) 0xFF, (byte) 0xD8}, 0, 2);              // SOI
+        out.write(new byte[] {(byte) 0xFF, (byte) 0xE0, 0x00, 0x10}, 0, 4);  // APP0，段长 16
+        out.write("JFIF".getBytes(StandardCharsets.UTF_8), 0, 4);            // 标识
+        out.write(new byte[10], 0, 10);                                     // 版本/密度/缩略图（APP0 共 14 字节 payload）
+        out.write(new byte[] {(byte) 0xFF, (byte) 0xC0, 0x00, 0x08}, 0, 4);  // SOF0，段长 8
+        out.write(8);                                                       // 精度
+        out.write(new byte[] {0x00, 0x10}, 0, 2);                           // 高 16
+        out.write(new byte[] {0x00, 0x10}, 0, 2);                           // 宽 16
+        out.write(0);                                                       // 分量数 0（夹具不需要分量）
         out.write(salt & 0xFF);
-        for (int i = 0; i < paddingBytes; i++) {
+        for (int i = 0; i < paddingBytes - 1; i++) {
             out.write('x');
         }
         return out.toByteArray();
@@ -103,7 +118,7 @@ class MediaApplicationTest {
 
         MediaApplicationService.UploadPreparation prepared = service.prepareUpload(tenant,
                 new MediaApplicationService.MediaUploadPreparation(owner, "photo.jpg", "image/jpeg",
-                        27L, checksum));
+                        jpeg(18).length, checksum), null);
 
         assertThat(prepared.mediaId()).isNotNull();
         assertThat(prepared.uploadUrl().url()).contains(repository.rows.get(prepared.mediaId()).objectKey());
@@ -120,7 +135,7 @@ class MediaApplicationTest {
         String checksum = MediaApplicationService.sha256Hex(jpeg(18));
         MediaApplicationService.UploadPreparation prepared = service.prepareUpload(tenant,
                 new MediaApplicationService.MediaUploadPreparation(owner, "photo.jpg", "image/jpeg",
-                        27L, checksum));
+                        jpeg(18).length, checksum), null);
 
         assertThatThrownBy(() -> service.completeUpload(tenant, prepared.mediaId()))
                 .isInstanceOf(V2Exception.class)
@@ -134,7 +149,7 @@ class MediaApplicationTest {
         byte[] payload = jpeg(18);
         MediaApplicationService.UploadPreparation prepared = service.prepareUpload(tenant,
                 new MediaApplicationService.MediaUploadPreparation(owner, "photo.jpg", "image/jpeg",
-                        payload.length, MediaApplicationService.sha256Hex(payload)));
+                        payload.length, MediaApplicationService.sha256Hex(payload)), null);
 
         service.storeProxiedUpload(tenant, prepared.mediaId(), payload);
 
@@ -153,7 +168,7 @@ class MediaApplicationTest {
         byte[] payload = jpeg(18);
         MediaApplicationService.UploadPreparation prepared = service.prepareUpload(tenant,
                 new MediaApplicationService.MediaUploadPreparation(owner, "photo.jpg", "image/jpeg",
-                        payload.length, MediaApplicationService.sha256Hex(payload)));
+                        payload.length, MediaApplicationService.sha256Hex(payload)), null);
         ActiveTenant intruder = new ActiveTenant(otherOwner, V2PlatformTestFakes.SCHOOL_A,
                 V2PlatformTestFakes.SCHOOL_A, ActorRole.STUDENT, 1L, java.util.Set.of());
 
@@ -170,7 +185,7 @@ class MediaApplicationTest {
         byte[] payload = jpeg(18);
         MediaApplicationService.UploadPreparation prepared = service.prepareUpload(tenant,
                 new MediaApplicationService.MediaUploadPreparation(owner, "photo.jpg", "image/jpeg",
-                        payload.length, MediaApplicationService.sha256Hex(payload)));
+                        payload.length, MediaApplicationService.sha256Hex(payload)), null);
 
         assertThatThrownBy(() -> service.storeProxiedUpload(tenant, prepared.mediaId(), jpeg(64)))
                 .isInstanceOf(V2Exception.class)
@@ -185,7 +200,7 @@ class MediaApplicationTest {
         byte[] payload = jpeg(18);
         MediaApplicationService.UploadPreparation prepared = service.prepareUpload(tenant,
                 new MediaApplicationService.MediaUploadPreparation(owner, "photo.jpg", "image/jpeg",
-                        payload.length, MediaApplicationService.sha256Hex(payload)));
+                        payload.length, MediaApplicationService.sha256Hex(payload)), null);
         String objectKey = repository.rows.get(prepared.mediaId()).objectKey();
         storage.blobs.put(objectKey, payload.clone());
 
@@ -197,6 +212,138 @@ class MediaApplicationTest {
         assertThat(repository.rows.get(prepared.mediaId()).quarantine()).isFalse();
     }
 
+    /** 带 EXIF(APP1) 的最小 JPEG：用于验证入库前元数据剥离。 */
+    private static byte[] jpegWithExif() {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.writeBytes(new byte[] {(byte) 0xFF, (byte) 0xD8});                    // SOI
+        out.writeBytes(new byte[] {(byte) 0xFF, (byte) 0xE0, 0x00, 0x10});        // APP0 JFIF
+        out.writeBytes("JFIF".getBytes(StandardCharsets.US_ASCII));
+        out.writeBytes(new byte[10]);
+        byte[] exif = "Exif\0\0FAKE-GPS-LAT-22.5-MODEL".getBytes(StandardCharsets.US_ASCII);
+        int segLen = exif.length + 2;
+        out.writeBytes(new byte[] {(byte) 0xFF, (byte) 0xE1, (byte) (segLen >> 8), (byte) segLen}); // APP1
+        out.writeBytes(exif);
+        out.writeBytes(new byte[] {(byte) 0xFF, (byte) 0xC0, 0x00, 0x08});        // SOF0
+        out.write(8);
+        out.writeBytes(new byte[] {0x00, 0x10});
+        out.writeBytes(new byte[] {0x00, 0x10});
+        out.write(3);
+        out.writeBytes(new byte[] {(byte) 0xFF, (byte) 0xDA, 0x00, 0x02});        // SOS
+        out.writeBytes("ENTROPY".getBytes(StandardCharsets.US_ASCII));
+        out.writeBytes(new byte[] {(byte) 0xFF, (byte) 0xD9});                    // EOI
+        return out.toByteArray();
+    }
+
+    @Test
+    @DisplayName("公开图(stripExif=true)剥离 EXIF 并重算内容寻址 key；证件照(stripExif=false)保留原件")
+    void stripsExifForPublicImagesButKeepsProofBytes() {
+        byte[] original = jpegWithExif();
+        String originalSha = MediaApplicationService.sha256Hex(original);
+
+        MediaApplicationService.UploadPreparation prepared = service.prepareUpload(tenant,
+                new MediaApplicationService.MediaUploadPreparation(owner, "post.jpg", "image/jpeg",
+                        original.length, originalSha, true), null);
+        String pendingKey = repository.rows.get(prepared.mediaId()).objectKey();
+        storage.blobs.put(pendingKey, original.clone());
+
+        service.completeUpload(tenant, prepared.mediaId());
+
+        MediaObject row = repository.rows.get(prepared.mediaId());
+        assertThat(row.objectKey()).isNotEqualTo(pendingKey).as("清洗后 key 按新内容重算");
+        assertThat(row.sha256()).isNotEqualTo(originalSha).as("清洗后哈希变化");
+        assertThat(storage.blobs).doesNotContainKey(pendingKey).as("带 EXIF 的原对象被替换");
+        String stored = new String(storage.blobs.get(row.objectKey()), StandardCharsets.ISO_8859_1);
+        assertThat(stored).doesNotContain("FAKE-GPS").doesNotContain("Exif");
+        assertThat(stored).contains("JFIF").contains("ENTROPY").as("图像比特流与 JFIF 保留");
+
+        // 证件照路径（5 参构造默认 stripExif=false）：原字节与 key 一律不动
+        MediaApplicationService.UploadPreparation proof = service.prepareUpload(tenant,
+                new MediaApplicationService.MediaUploadPreparation(owner, "id.jpg", "image/jpeg",
+                        original.length, originalSha), null);
+        String proofKey = repository.rows.get(proof.mediaId()).objectKey();
+        storage.blobs.put(proofKey, original.clone());
+        service.completeUpload(tenant, proof.mediaId());
+        MediaObject proofRow = repository.rows.get(proof.mediaId());
+        assertThat(proofRow.objectKey()).isEqualTo(proofKey).as("证件照不重算 key");
+        assertThat(proofRow.sha256()).isEqualTo(originalSha);
+        assertThat(new String(storage.blobs.get(proofRow.objectKey()), StandardCharsets.ISO_8859_1))
+                .contains("FAKE-GPS").as("证件照 EXIF 原件保留");
+    }
+
+    /** 最小 PNG：签名 + IHDR + eXIf(GPS) + IDAT + IEND（结构足以过魔数/宽高体检）。 */
+    private static byte[] pngWithExif() {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.writeBytes(new byte[] {(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A});
+        byte[] ihdr = new byte[13];
+        ihdr[3] = 16; // width 16
+        ihdr[7] = 16; // height 16
+        ihdr[8] = 8;  // bit depth
+        ihdr[9] = 6;  // RGBA
+        out.writeBytes(pngChunk("IHDR", ihdr));
+        out.writeBytes(pngChunk("eXIf",
+                "Exif\u0000\u0000FAKE-GPS-22.5".getBytes(StandardCharsets.ISO_8859_1)));
+        out.writeBytes(pngChunk("IDAT", "PNG-PIXELS-KEEP".getBytes(StandardCharsets.ISO_8859_1)));
+        out.writeBytes(pngChunk("IEND", new byte[0]));
+        return out.toByteArray();
+    }
+
+    private static byte[] pngChunk(String type, byte[] data) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        int length = data.length;
+        out.write((length >>> 24) & 0xFF);
+        out.write((length >>> 16) & 0xFF);
+        out.write((length >>> 8) & 0xFF);
+        out.write(length & 0xFF);
+        out.writeBytes(type.getBytes(StandardCharsets.US_ASCII));
+        out.writeBytes(data);
+        out.writeBytes(new byte[4]);
+        return out.toByteArray();
+    }
+
+    @Test
+    @DisplayName("PNG 公开图同样剥离元数据：eXIf/GPS 不进库，IDAT 像素原样保留")
+    void stripsPngMetadataForPublicImages() {
+        byte[] original = pngWithExif();
+        String originalSha = MediaApplicationService.sha256Hex(original);
+
+        MediaApplicationService.UploadPreparation prepared = service.prepareUpload(tenant,
+                new MediaApplicationService.MediaUploadPreparation(owner, "post.png", "image/png",
+                        original.length, originalSha, true), null);
+        String pendingKey = repository.rows.get(prepared.mediaId()).objectKey();
+        storage.blobs.put(pendingKey, original.clone());
+
+        service.completeUpload(tenant, prepared.mediaId());
+
+        MediaObject row = repository.rows.get(prepared.mediaId());
+        assertThat(row.objectKey()).as("清洗后 key 按新内容重算").isNotEqualTo(pendingKey);
+        String stored = new String(storage.blobs.get(row.objectKey()), StandardCharsets.ISO_8859_1);
+        assertThat(stored).doesNotContain("eXIf").doesNotContain("FAKE-GPS");
+        assertThat(stored).contains("PNG-PIXELS-KEEP").contains("IHDR").contains("IEND");
+    }
+
+    @Test
+    @DisplayName("隐私硬闸：保留元数据的用途登记过的同内容，不能复用为公开图（显式 409 而非静默复用）")
+    void rejectsReusingNonStrippedMediaAsPublicImage() {
+        byte[] original = jpegWithExif();
+        String sha = MediaApplicationService.sha256Hex(original);
+
+        // 第一步：按保留原件的用途（stripExif=false，如聊天/证据）登记并完成上传。
+        MediaApplicationService.UploadPreparation proof = service.prepareUpload(tenant,
+                new MediaApplicationService.MediaUploadPreparation(owner, "chat.jpg", "image/jpeg",
+                        original.length, sha), null);
+        storage.blobs.put(repository.rows.get(proof.mediaId()).objectKey(), original.clone());
+        service.completeUpload(tenant, proof.mediaId());
+
+        // 第二步：同字节以公开图用途（stripExif=true）复用 -> 拒绝，避免 EXIF 随内容公开发布。
+        assertThatThrownBy(() -> service.prepareUpload(tenant,
+                new MediaApplicationService.MediaUploadPreparation(owner, "post.jpg", "image/jpeg",
+                        original.length, sha, true), null))
+                .isInstanceOf(V2Exception.class)
+                .hasMessageContaining("不能复用为公开图片")
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.CONFLICT);
+    }
+
     @Test
     @DisplayName("直传完成哈希不一致时拒绝并保持隔离")
     void completeUploadRejectsChecksumMismatch() {
@@ -204,7 +351,7 @@ class MediaApplicationTest {
         byte[] uploaded = jpeg(18, 9);
         MediaApplicationService.UploadPreparation prepared = service.prepareUpload(tenant,
                 new MediaApplicationService.MediaUploadPreparation(owner, "photo.jpg", "image/jpeg",
-                        declared.length, MediaApplicationService.sha256Hex(declared)));
+                        declared.length, MediaApplicationService.sha256Hex(declared)), null);
         storage.blobs.put(repository.rows.get(prepared.mediaId()).objectKey(), uploaded);
 
         assertThatThrownBy(() -> service.completeUpload(tenant, prepared.mediaId()))
@@ -242,9 +389,9 @@ class MediaApplicationTest {
         // 单对象硬上限 500 字节：先于类型上限命中，避免把超大文件读进扫描器
         MediaPolicy policy = new MediaPolicy(java.util.Set.of(MediaType.values()), 500L,
                 50L * 1024 * 1024 * 1024, 2L * 1024 * 1024 * 1024, Duration.ofMinutes(10), Duration.ofDays(7),
-                true, java.util.Set.of(MediaType.values()));
+                true, java.util.Set.of(MediaType.values()), 100_000_000L, 20_000);
         MediaApplicationService strict = new MediaApplicationService(repository, storage, scanner, queue, jobs,
-                access, policy, clock);
+                access, policy, clock, idempotency);
         byte[] big = jpeg(1024);
         assertThatThrownBy(() -> strict.upload(tenant,
                 new MediaApplicationService.MediaUploadCommand(owner, "big.jpg", "image/jpeg", big, "t")))
@@ -257,9 +404,10 @@ class MediaApplicationTest {
     void enforcesQuotas() {
         // 用户线：个人 1500 字节，第二次 1000 字节就超
         MediaPolicy ownerTight = new MediaPolicy(java.util.Set.of(MediaType.values()), 1_000_000L,
-                1_000_000_000L, 1_500L, Duration.ofMinutes(10), Duration.ofDays(7), true, java.util.Set.of());
+                1_000_000_000L, 1_500L, Duration.ofMinutes(10), Duration.ofDays(7), true, java.util.Set.of(),
+                100_000_000L, 20_000);
         MediaApplicationService perOwner = new MediaApplicationService(repository, storage, scanner, queue, jobs,
-                access, ownerTight, clock);
+                access, ownerTight, clock, idempotency);
         assertThat(perOwner.upload(tenant, new MediaApplicationService.MediaUploadCommand(owner, "a.jpg",
                 "image/jpeg", jpeg(1_000), "t")).mediaId()).isNotNull();
         assertThatThrownBy(() -> perOwner.upload(tenant, new MediaApplicationService.MediaUploadCommand(owner,
@@ -273,9 +421,10 @@ class MediaApplicationTest {
         repository.rows.clear();
         storage.blobs.clear();
         MediaPolicy tenantTight = new MediaPolicy(java.util.Set.of(MediaType.values()), 1_000_000L,
-                10_000L, 1_000_000L, Duration.ofMinutes(10), Duration.ofDays(7), true, java.util.Set.of());
+                10_000L, 1_000_000L, Duration.ofMinutes(10), Duration.ofDays(7), true, java.util.Set.of(),
+                100_000_000L, 20_000);
         MediaApplicationService perTenant = new MediaApplicationService(repository, storage, scanner, queue, jobs,
-                access, tenantTight, clock);
+                access, tenantTight, clock, idempotency);
         perTenant.upload(tenant, new MediaApplicationService.MediaUploadCommand(owner, "t1.jpg",
                 "image/jpeg", jpeg(4_000), "t"));
         assertThatThrownBy(() -> perTenant.upload(
@@ -568,6 +717,47 @@ class MediaApplicationTest {
     }
 
     @Test
+    @DisplayName("回收：purge 赢了之后存储删除失败，字节成孤儿并告警（CT-D4 更正：先 purge 后删字节）")
+    void reclaimStorageFailureAfterPurgeLeavesOrphanBytes() {
+        byte[] payload = jpeg(20);
+        MediaApplicationService.MediaUploadReceipt first = upload(payload, "gone.jpg", "image/jpeg");
+        service.retire(tenant, first.mediaId());
+        clock.advance(Duration.ofDays(8));
+
+        // 口径更正（P2-35 多副本并发回归）：purge 的 CAS 结果必须先于删字节——若先删字节再 purge，
+        // 输掉竞态的副本会把"已被别人回收、同 key 重新登记"的新对象字节删掉，是数据丢失；
+        // purge 赢了之后存储才失败，行已删、字节成孤儿，只能告警留痕，靠桶侧生命周期策略清捞。
+        storage.failDelete = new IllegalStateException("存储网关 503");
+        assertThat(service.reclaimExpired(10)).as("存储失败本轮不计回收").isZero();
+        assertThat(repository.rows).as("行已随 purge 删除（CAS 赢家身份成立）").isEmpty();
+        assertThat(storage.blobs).as("字节成孤儿：等桶侧生命周期策略兜底清捞").isNotEmpty();
+
+        storage.failDelete = null;
+        assertThat(service.reclaimExpired(10)).as("行已不在，下轮无可回收").isZero();
+        assertThat(storage.blobs).as("孤儿不会被本任务再扫出").isNotEmpty();
+    }
+
+    @Test
+    @DisplayName("像素炸弹：33 字节的 PNG 声明 65535×65535，受理时按头部宽高拒绝（CT-D3）")
+    void rejectsPixelBombByHeaderDimensions() {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.write(new byte[] {(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}, 0, 8); // 签名
+        out.write(new byte[] {0x00, 0x00, 0x00, 0x0D}, 0, 4);                             // IHDR 段长 13
+        out.write("IHDR".getBytes(StandardCharsets.UTF_8), 0, 4);
+        out.write(new byte[] {(byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF}, 0, 4); // 宽 65535
+        out.write(new byte[] {(byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF}, 0, 4); // 高 65535
+        out.write(new byte[] {8, 6, 0, 0, 0}, 0, 5);                                      // 位深/色深/压缩/滤波/隔行
+        byte[] bomb = out.toByteArray();
+
+        assertThat(bomb.length).as("炸弹本身只有几十字节，体积上限完全管不住").isLessThan(64);
+        assertThatThrownBy(() -> upload(bomb, "bomb.png", "image/png"))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.MEDIA_REJECTED);
+        assertThat(storage.blobs).as("拒绝即不落字节").isEmpty();
+    }
+
+    @Test
     @DisplayName("不同用户上传相同字节不能复用前一位用户的媒体 ID")
     void dedupeDoesNotDiscloseOtherOwnersMedia() {
         byte[] payload = jpeg(18);
@@ -598,6 +788,46 @@ class MediaApplicationTest {
         MediaApplicationService.MediaUploadReceipt video = upload(mp4, "v.mp4", "video/mp4");
         assertThat(jobs.findByBusinessKey(MediaApplicationService.JOB_TRANSCODE, video.mediaId().value()))
                 .isPresent();
+    }
+
+    @Test
+    @DisplayName("命令幂等：同键同体重放返回首次回执；同键不同体 409 IDEMPOTENT_KEY_REUSED")
+    void prepareUploadConsumesIdempotencyKey() {
+        byte[] payload = jpeg(18);
+        com.feige.v2.contracts.idempotency.IdempotencyKey key =
+                com.feige.v2.contracts.idempotency.IdempotencyKey.of("media-create-key-1");
+        MediaApplicationService.MediaUploadPreparation command =
+                new MediaApplicationService.MediaUploadPreparation(owner, "photo.jpg", "image/jpeg",
+                        payload.length, MediaApplicationService.sha256Hex(payload));
+
+        MediaApplicationService.UploadPreparation first = service.prepareUpload(tenant, command, key);
+        MediaApplicationService.UploadPreparation replay = service.prepareUpload(tenant, command, key);
+
+        assertThat(replay.mediaId()).as("重放返回首次受理的媒体，不产生第二行").isEqualTo(first.mediaId());
+        assertThat(repository.rows).hasSize(1);
+        assertThat(idempotency.rows).hasSize(1);
+
+        // 同键换请求体：契约承诺 409，而不是把新体登记到旧键名下
+        byte[] other = jpeg(18, 5);
+        MediaApplicationService.MediaUploadPreparation differentBody =
+                new MediaApplicationService.MediaUploadPreparation(owner, "other.jpg", "image/jpeg",
+                        other.length, MediaApplicationService.sha256Hex(other));
+        assertThatThrownBy(() -> service.prepareUpload(tenant, differentBody, key))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.IDEMPOTENT_KEY_REUSED);
+    }
+
+    @Test
+    @DisplayName("无键调用不读写幂等日志，行为与键位留空前一致")
+    void prepareUploadWithoutKeySkipsIdempotency() {
+        byte[] payload = jpeg(18);
+        MediaApplicationService.UploadPreparation prepared = service.prepareUpload(tenant,
+                new MediaApplicationService.MediaUploadPreparation(owner, "photo.jpg", "image/jpeg",
+                        payload.length, MediaApplicationService.sha256Hex(payload)), null);
+
+        assertThat(prepared.mediaId()).isNotNull();
+        assertThat(idempotency.rows).as("无键路径不落幂等记录").isEmpty();
     }
 
     // ------------------------------------------------------------------ 替身
@@ -635,6 +865,18 @@ class MediaApplicationTest {
                 return false;
             }
             rows.put(object.id(), object);
+            return true;
+        }
+
+        @Override
+        public boolean rekeyAfterCleanup(MediaObject object, String newObjectKey, long newByteSize,
+                                         String newSha256) {
+            MediaObject current = rows.get(object.id());
+            if (current == null || current.version() != object.version()) {
+                return false;
+            }
+            rows.put(object.id(),
+                    current.rekeyedAfterCleanup(newObjectKey, newByteSize, newSha256));
             return true;
         }
 
@@ -716,8 +958,14 @@ class MediaApplicationTest {
 
         @Override
         public void delete(String objectKey) {
+            if (failDelete != null) {
+                throw failDelete;
+            }
             blobs.remove(objectKey);
         }
+
+        /** 故障注入：非空时 {@link #delete} 直接抛它，证明回收失败不产生孤儿行/对象。 */
+        RuntimeException failDelete;
 
         @Override
         public SignedUrl sign(String objectKey, Instant expiresAt, String aclVersion) {

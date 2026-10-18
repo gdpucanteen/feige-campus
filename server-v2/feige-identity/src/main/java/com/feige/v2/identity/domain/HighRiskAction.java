@@ -16,6 +16,8 @@ public enum HighRiskAction {
     STUDENT_VERIFICATION_REVOKE,
     /** 封禁或解封账号。 */
     ACCOUNT_BAN,
+    /** 禁言或解禁账号（只影响发内容，不影响登录；与封禁同口径要求二次因子）。 */
+    ACCOUNT_MUTE,
     /** 强制退款（由资金上下文在执行前调用本门禁）。 */
     FORCED_REFUND,
     /** 吊销他人设备会话。 */

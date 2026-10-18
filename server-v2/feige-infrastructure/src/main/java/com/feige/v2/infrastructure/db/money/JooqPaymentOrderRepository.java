@@ -207,7 +207,8 @@ public final class JooqPaymentOrderRepository implements PaymentOrderRepository 
     }
 
     @Override
-    public List<PublicId> findPaidBetween(long tenantId, Instant from, Instant to, int limit) {
+    public List<PaymentOrder> findPaidBetween(long tenantId, Instant from, Instant to,
+                                              Instant afterPaidAt, PublicId afterOrderId, int limit) {
         if (tenantId <= 0) {
             throw ErrorCode.VALIDATION_FAILED.of("支付订单查询必须限定租户");
         }
@@ -216,14 +217,26 @@ public final class JooqPaymentOrderRepository implements PaymentOrderRepository 
         if (limit < 1) {
             throw ErrorCode.VALIDATION_FAILED.of("对账批次必须为正");
         }
-        return dsl.select(ID).from(ORDER)
+        if ((afterPaidAt == null) != (afterOrderId == null)) {
+            throw ErrorCode.VALIDATION_FAILED.of("对账游标的 paidAt 与订单号必须同时给出或同时为空");
+        }
+        Condition cursor = org.jooq.impl.DSL.noCondition();
+        if (afterPaidAt != null) {
+            // keyset 分页：严格按 (paid_at, id) 升序续取。同一毫秒多条时用订单号破平，
+            // 因此任何一页都不会重复或漏行（offset 分页在并发写入下会漏）。
+            cursor = PAID_AT.gt(utc(afterPaidAt))
+                    .or(PAID_AT.eq(utc(afterPaidAt))
+                            .and(ID.gt(com.feige.v2.infrastructure.db.UuidBytes.toBytes(afterOrderId.uuid()))));
+        }
+        return dsl.select(COLUMNS).from(ORDER)
                 .where(TENANT.eq(tenantId))
                 .and(STATE.eq(PaymentState.PAID.name()))
                 .and(PAID_AT.ge(utc(from)))
                 .and(PAID_AT.lt(utc(to)))
-                .orderBy(PAID_AT, ID)
+                .and(cursor)
+                .orderBy(PAID_AT.asc(), ID.asc())
                 .limit(limit)
-                .fetch(row -> requireColumn(id(row.get(ID)), "id", "支付订单", null));
+                .fetch(this::map);
     }
 
     @Override

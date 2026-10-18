@@ -5,6 +5,7 @@ import java.util.Objects;
 import java.util.Optional;
 
 import com.feige.v2.contracts.access.AccessDecision;
+import com.feige.v2.contracts.identity.AuthorSnapshot;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
@@ -39,6 +40,24 @@ public final class ReactionApplicationService {
     private final NotificationApplicationService notifications;
     private final TimeProvider time;
     private final UnitOfWork unitOfWork;
+
+    // 可选（表态结果埋点）：默认 noop，纯社交单测环境零感知；生产装配期由 bootstrap 注入。
+    private volatile com.feige.v2.kernel.observability.V2Metrics metrics =
+            com.feige.v2.kernel.observability.V2Metrics.noop();
+
+    /** 业务指标端口：装配期由 bootstrap 在 compose 后注入。 */
+    public void setMetrics(com.feige.v2.kernel.observability.V2Metrics metrics) {
+        this.metrics = metrics == null ? com.feige.v2.kernel.observability.V2Metrics.noop() : metrics;
+    }
+
+    /** kind 标签只分 like / bookmark 两桶，其余档位（REPOST/AGREE 等）归 other。 */
+    private static String metricKind(ReactionKind kind) {
+        return switch (kind) {
+            case LIKE -> "like";
+            case FAVORITE -> "bookmark";
+            default -> "other";
+        };
+    }
 
     public ReactionApplicationService(ReactionRepository reactions, CommentRepository comments,
                                       ContentAccessQueryPort contentAccess,
@@ -83,6 +102,14 @@ public final class ReactionApplicationService {
 
     private Result reactInTx(SocialCommandContext ctx, PublicId targetId, ReactionTargetType targetType,
                              ReactionKind kind, PublicId folderId) {
+        AuthorSnapshot actor = actors.findActor(ctx.actorId())
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("操作者不存在"));
+        if (!actor.active()) {
+            throw new V2Exception(ErrorCode.ACCOUNT_DISABLED, "账号已停用，不能操作");
+        }
+        if (actor.mutedNow(time.now())) {
+            throw new V2Exception(ErrorCode.ACCOUNT_MUTED, actor.mutedMessage(time.now()));
+        }
         Facts facts = resolve(ctx, targetId, targetType, kind);
         facts.requireAllowed("当前身份不能对该目标作出反应");
         ctx.tenant().requireSameTenant(facts.tenantId());
@@ -91,9 +118,11 @@ public final class ReactionApplicationService {
                 ctx.tenant(), facts.tenantId(), ctx.actorId(), kind, folderId, scope, time.now()));
         if (inserted.isEmpty()) {
             // 重复提交：不新增事实、不累加计数，但按首次结果返回成功，客户端可安全重试。
+            metrics.reaction(metricKind(kind), "success");
             return new Result(false, kind, targetId, reactions.tally(targetId, targetType, kind), scope);
         }
         notifyOwner(ctx, facts, kind, targetId, targetType);
+        metrics.reaction(metricKind(kind), "success");
         return new Result(true, kind, targetId, reactions.tally(targetId, targetType, kind), scope);
     }
 

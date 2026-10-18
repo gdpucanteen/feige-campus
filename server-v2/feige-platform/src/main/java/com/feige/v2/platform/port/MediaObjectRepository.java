@@ -28,6 +28,14 @@ public interface MediaObjectRepository {
     /** 乐观锁 CAS：版本不匹配返回 false，调用方必须重读而不是覆盖。 */
     boolean update(MediaObject object, long expectedVersion);
 
+    /**
+     * EXIF 剥离后按清洗字节重算内容寻址身份：CAS 仅更新 object_key / byte_size / sha256 与版本。
+     *
+     * <p>行的审核态/隔离位等不变量由后续 {@link #update} 推进；本方法只换"字节身份"。
+     * 并发改动（版本已变）返回 false，调用方必须丢弃刚写入存储的清洗对象并按原字节重试/放行。
+     */
+    boolean rekeyAfterCleanup(MediaObject object, String newObjectKey, long newByteSize, String newSha256);
+
     /** 配额统计：只计未被逻辑删除的对象字节数（{@code deleted_at IS NULL}）。 */
     long usedBytesByOwner(long tenantId, PublicId ownerId);
 

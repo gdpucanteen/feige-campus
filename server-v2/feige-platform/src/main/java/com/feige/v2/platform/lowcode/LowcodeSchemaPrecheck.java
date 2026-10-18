@@ -43,11 +43,22 @@ public final class LowcodeSchemaPrecheck {
     private static final Pattern FIELD = Pattern.compile("^[a-zA-Z0-9_][a-zA-Z0-9_.]{0,63}$");
     private static final Pattern THEME = Pattern.compile("^theme-[a-z0-9][a-z0-9-]{0,62}$");
     private static final Pattern SOURCE = Pattern.compile("^ds-[a-z0-9][a-z0-9-]{0,62}$");
+    /**
+     * 页面级外观只收 #RRGGBB。
+     *
+     * 不复用上面的 COLOR（那个允许 3/8 位与 token: 引用）：页面背景与导航栏配色是直接写进
+     * 根容器和小程序 setNavigationBarColor 的值，没有 token 解析上下文；3/8 位会让平台 API
+     * 与 H5 行为分叉。收窄到 6 位是与 openapi / page-schema-v3 一致的最小共同集。
+     */
+    private static final Pattern HEX_COLOR = Pattern.compile("^#[0-9a-fA-F]{6}$");
+    private static final Pattern UUID_V7 = Pattern.compile("^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$");
 
     private static final Set<String> ROOT_FIELDS = Set.of(
             "schemaVersion", "pageKey", "releaseId", "target", "pageMeta", "themeRef", "regions",
             "actions", "dataBindings", "compatibility", "fallback", "releaseMeta");
-    private static final Set<String> PAGE_META_FIELDS = Set.of("title", "route", "templateKey");
+    private static final Set<String> PAGE_META_FIELDS = Set.of("title", "route", "templateKey", "pageBackground", "navigation", "share");
+    private static final Set<String> NAVIGATION_FIELDS = Set.of("style", "title", "backgroundColor", "textColor");
+    private static final Set<String> SHARE_FIELDS = Set.of("title", "description", "imageAssetId");
     private static final Set<String> ROUTE_FIELDS = Set.of("h5", "miniProgram");
     private static final Set<String> REGION_FIELDS = Set.of("id", "layout", "nodes");
     private static final Set<String> LAYOUT_FIELDS = Set.of("type", "gap", "columns");
@@ -67,6 +78,31 @@ public final class LowcodeSchemaPrecheck {
         /** 可携带子节点的组件（与 packages/api-contract lowcode component-registry supportsChildren 逐字同步）。 */
     private static final java.util.Set<String> CHILD_BEARING_TYPES =
             java.util.Set.of("container", "stack", "row", "grid", "card");
+
+    /**
+     * 交易关键组件：报名 / 购买 / 登录 / 订单状态这些原生业务入口。
+     * <p>一旦被 {@code visibleWhen} 条件隐藏，页面会「发布预检通过、线上入口却消失」——
+     * 用户看得见页面却报不了名、下不了单，属于 fail-open 的静默业务损失（对标闲鱼/美团：
+     * 购买与登录入口的可见性是平台红线，不允许页面作者按条件裁剪）。
+     * 故这些组件禁止携带 {@code visibleWhen}，必须始终可见；普通展示组件不受此限。
+     */
+    private static final Set<String> TRANSACTION_CRITICAL_TYPES = Set.of(
+            "signup-entry", "product-purchase-entry", "login-gate", "native-order-status");
+
+    /**
+     * 交易入口 → 页面身份来源（与契约 {@code TRANSACTION_ENTRY_IDENTITY_SOURCES} 逐字同步）。
+     * <p>入口「报的是哪个活动 / 哪件商品」由该来源决定；取数失败时入口若仍武装，用户点下去
+     * 看似发起报名/购买，身份却根本没取到，同页主体展示位还在放模板占位——fail-open 的静默
+     * 业务损失（对标美团/闲鱼：详情接口失败时 CTA 必须是不可用态，不是还能点的假按钮）。
+     * <p>静态同构形态在此拦掉：身份来源的绑定目标不得条件显隐，否则页面只剩一个武装入口。
+     */
+    private static final Map<String, String> TRANSACTION_ENTRY_IDENTITY_SOURCES = Map.of(
+            "signup-entry", "ds-activity-detail",
+            "product-purchase-entry", "ds-product-summary");
+
+    /** 页面身份来源集合（上表取值去重）。 */
+    private static final Set<String> PAGE_IDENTITY_SOURCES =
+            Set.copyOf(new java.util.HashSet<>(TRANSACTION_ENTRY_IDENTITY_SOURCES.values()));
 
 private static final Set<String> COMPONENT_TYPES = Set.of(
             "container", "text", "rich-text", "image", "icon", "divider", "spacer", "badge", "button", "stack", "row", "grid", "card", "tabs", "collapse", "swiper-banner", "data-list", "data-card", "empty-state", "loading-state", "error-state", "load-more", "activity-entry", "activity-countdown", "signup-entry", "product-info", "product-gallery", "product-purchase-entry", "login-gate", "native-order-status");
@@ -160,10 +196,11 @@ private static final Set<String> COMPONENT_TYPES = Set.of(
         }
 
         Set<String> nodeIds = new HashSet<>();
-        checkRegions(root.get("regions"), nodeIds, issues);
+        Map<String, JsonNode> nodeById = new HashMap<>();
+        checkRegions(root.get("regions"), nodeIds, nodeById, issues);
         Map<String, JsonNode> actions = checkActions(root.get("actions"), issues);
         checkLoginChains(actions, issues);
-        checkDataBindings(root.get("dataBindings"), nodeIds, issues);
+        checkDataBindings(root.get("dataBindings"), nodeIds, nodeById, issues);
         checkCompatibility(root.get("compatibility"), issues);
         checkFallback(root.get("fallback"), issues);
         checkReleaseMeta(root.get("releaseMeta"), issues);
@@ -196,6 +233,11 @@ private static final Set<String> COMPONENT_TYPES = Set.of(
         rejectUnknown(value, PAGE_META_FIELDS, "pageMeta", issues);
         if (!textPresent(value, "title")) issues.add("pageMeta.title 必填");
         if (!textPresent(value, "templateKey")) issues.add("pageMeta.templateKey 必填");
+        // 页面级外观（背景/导航栏/分享）：在 route 早退之前校验，避免 route 缺失时把这三项的
+        // 非法值一起吞掉——运营会只看到 route 报错，改完 route 又冒出一批新错。
+        checkPageBackground(value.get("pageBackground"), issues);
+        checkPageNavigation(value.get("navigation"), issues);
+        checkPageShare(value.get("share"), issues);
         JsonNode route = value.get("route");
         if (route == null || !route.isObject()) {
             issues.add("pageMeta.route 必须是对象");
@@ -212,7 +254,70 @@ private static final Set<String> COMPONENT_TYPES = Set.of(
         return value != null && value.isTextual() && ROUTE.matcher(value.asText()).matches() && expected != null && expected.equals(value.asText());
     }
 
-    private static void checkRegions(JsonNode value, Set<String> nodeIds, List<String> issues) {
+    /** 页面背景色：可缺省（缺省跟随 themeRef），填了就必须是 #RRGGBB。 */
+    private static void checkPageBackground(JsonNode value, List<String> issues) {
+        if (value == null) return;
+        if (!value.isTextual() || !HEX_COLOR.matcher(value.asText()).matches()) {
+            issues.add("pageMeta.pageBackground 必须是 #RRGGBB");
+        }
+    }
+
+    /**
+     * 导航栏：style 必填，配色收窄到 #RRGGBB / 黑白文字色。
+     *
+     * 导航栏是页面外壳，这里刻意不开放图标、跳转目标等字段——一旦允许，就等于开了一条
+     * 绕过 action 白名单（navigate 目标登记）的口子。
+     */
+    private static void checkPageNavigation(JsonNode value, List<String> issues) {
+        if (value == null) return;
+        if (!value.isObject()) {
+            issues.add("pageMeta.navigation 必须是对象");
+            return;
+        }
+        rejectUnknown(value, NAVIGATION_FIELDS, "pageMeta.navigation", issues);
+        JsonNode style = value.get("style");
+        if (style == null || !style.isTextual() || (!"default".equals(style.asText()) && !"custom".equals(style.asText()))) {
+            issues.add("pageMeta.navigation.style 必须是 default/custom");
+        }
+        JsonNode title = value.get("title");
+        if (title != null && (!title.isTextual() || title.asText().length() > 30)) {
+            issues.add("pageMeta.navigation.title 不超过 30 字符");
+        }
+        JsonNode background = value.get("backgroundColor");
+        if (background != null && (!background.isTextual() || !HEX_COLOR.matcher(background.asText()).matches())) {
+            issues.add("pageMeta.navigation.backgroundColor 必须是 #RRGGBB");
+        }
+        JsonNode textColor = value.get("textColor");
+        if (textColor != null && (!textColor.isTextual()
+                || (!"#000000".equals(textColor.asText()) && !"#ffffff".equals(textColor.asText())))) {
+            issues.add("pageMeta.navigation.textColor 只能是 #000000/#ffffff");
+        }
+    }
+
+    /** 分享卡片：title 必填；imageAssetId 是素材 UUIDv7。 */
+    private static void checkPageShare(JsonNode value, List<String> issues) {
+        if (value == null) return;
+        if (!value.isObject()) {
+            issues.add("pageMeta.share 必须是对象");
+            return;
+        }
+        rejectUnknown(value, SHARE_FIELDS, "pageMeta.share", issues);
+        if (!textPresent(value, "title")) issues.add("pageMeta.share.title 必填");
+        JsonNode title = value.get("title");
+        if (title != null && title.isTextual() && title.asText().length() > 60) {
+            issues.add("pageMeta.share.title 不超过 60 字符");
+        }
+        JsonNode description = value.get("description");
+        if (description != null && (!description.isTextual() || description.asText().length() > 120)) {
+            issues.add("pageMeta.share.description 不超过 120 字符");
+        }
+        JsonNode image = value.get("imageAssetId");
+        if (image != null && (!image.isTextual() || !UUID_V7.matcher(image.asText()).matches())) {
+            issues.add("pageMeta.share.imageAssetId 必须是合法的素材 ID");
+        }
+    }
+
+    private static void checkRegions(JsonNode value, Set<String> nodeIds, Map<String, JsonNode> nodeById, List<String> issues) {
         if (value == null || !value.isArray() || value.isEmpty() || value.size() > MAX_REGIONS) {
             issues.add("regions 必须是 1~" + MAX_REGIONS + " 项数组");
             return;
@@ -234,7 +339,7 @@ private static final Set<String> COMPONENT_TYPES = Set.of(
                 continue;
             }
             for (int ni = 0; ni < nodes.size(); ni++) {
-                checkNode(nodes.get(ni), path + ".nodes[" + ni + "]", 1, nodeIds, total, issues);
+                checkNode(nodes.get(ni), path + ".nodes[" + ni + "]", 1, nodeIds, nodeById, total, issues);
             }
         }
         if (total[0] > MAX_NODES_TOTAL) issues.add("节点总数超过 " + MAX_NODES_TOTAL);
@@ -254,8 +359,8 @@ private static final Set<String> COMPONENT_TYPES = Set.of(
         }
     }
 
-    private static void checkNode(JsonNode node, String path, int depth, Set<String> nodeIds, int[] total,
-                                  List<String> issues) {
+    private static void checkNode(JsonNode node, String path, int depth, Set<String> nodeIds, Map<String, JsonNode> nodeById,
+                                  int[] total, List<String> issues) {
         if (node == null || !node.isObject()) {
             issues.add(path + " 必须是对象");
             return;
@@ -264,6 +369,7 @@ private static final Set<String> COMPONENT_TYPES = Set.of(
         rejectUnknown(node, NODE_FIELDS, path, issues);
         String id = text(node, "id");
         if (id == null || !ID.matcher(id).matches() || !nodeIds.add(id)) issues.add(path + ".id 非法或重复");
+        else nodeById.put(id, node);
         String component = text(node, "componentType");
         if (!COMPONENT_TYPES.contains(component)) issues.add(path + ".componentType 未注册");
         if (!"1.0.0".equals(text(node, "componentVersion"))) issues.add(path + ".componentVersion 不受支持");
@@ -279,7 +385,13 @@ private static final Set<String> COMPONENT_TYPES = Set.of(
                 if (!Set.of("tap", "long-press").contains(text(event, "event")) || !validId(event.get("actionId"))) issues.add(path + ".events[" + i + "] 非法");
             }
         }
-        if (node.has("visibleWhen") && !node.get("visibleWhen").isNull()) checkCondition(node.get("visibleWhen"), path + ".visibleWhen", issues);
+        if (node.has("visibleWhen") && !node.get("visibleWhen").isNull()) {
+            if (TRANSACTION_CRITICAL_TYPES.contains(component)) {
+                issues.add(path + ".visibleWhen 交易关键组件 " + component + " 禁止条件隐藏（入口必须始终可见）");
+            } else {
+                checkCondition(node.get("visibleWhen"), path + ".visibleWhen", issues);
+            }
+        }
         // 3.1 children：布局族与 container 可携带（与 TS 注册表 supportsChildren 同步：V69 起
         // stack/row/grid/card 也是真容器——编辑器与运行时都已按 children 渲染）；递归校验子树
         JsonNode children = node.get("nodes");
@@ -292,7 +404,7 @@ private static final Set<String> COMPONENT_TYPES = Set.of(
                 issues.add(path + ".nodes 容器嵌套最多 " + MAX_NODE_DEPTH + " 层");
             } else {
                 for (int ci = 0; ci < children.size(); ci++) {
-                    checkNode(children.get(ci), path + ".nodes[" + ci + "]", depth + 1, nodeIds, total, issues);
+                    checkNode(children.get(ci), path + ".nodes[" + ci + "]", depth + 1, nodeIds, nodeById, total, issues);
                 }
             }
         }
@@ -395,7 +507,7 @@ private static final Set<String> COMPONENT_TYPES = Set.of(
         }
     }
 
-    private static void checkDataBindings(JsonNode value, Set<String> nodeIds, List<String> issues) {
+    private static void checkDataBindings(JsonNode value, Set<String> nodeIds, Map<String, JsonNode> nodeById, List<String> issues) {
         if (value == null || !value.isArray() || value.size() > MAX_DATA_BINDINGS) { issues.add("dataBindings 必须是不超过 " + MAX_DATA_BINDINGS + " 项数组"); return; }
         for (int i = 0; i < value.size(); i++) {
             JsonNode binding = value.get(i);
@@ -405,6 +517,14 @@ private static final Set<String> COMPONENT_TYPES = Set.of(
             String source = text(binding, "sourceId");
             if (source == null || !SOURCE.matcher(source).matches() || !DATA_FIELDS.containsKey(source)) issues.add(path + ".sourceId 未注册");
             if (!nodeIds.contains(text(binding, "targetNodeId"))) issues.add(path + ".targetNodeId 不存在");
+            // 身份来源的绑定目标不得条件隐藏：目标被裁掉后页面只剩一个武装的报名/购买入口，
+            // 与取数失败同构的 fail-open（只是发生时点在发布而非运行时）
+            if (source != null && PAGE_IDENTITY_SOURCES.contains(source)) {
+                JsonNode target = nodeById.get(text(binding, "targetNodeId"));
+                if (target != null && target.has("visibleWhen") && !target.get("visibleWhen").isNull()) {
+                    issues.add(path + ".targetNodeId 身份来源 " + source + " 的绑定目标禁止条件显隐（业务主体必须可见，否则报名/购买入口形同虚设）");
+                }
+            }
             JsonNode mappings = binding.get("fieldMapping");
             if (mappings == null || !mappings.isArray() || mappings.size() > MAX_FIELD_MAPPINGS) { issues.add(path + ".fieldMapping 非法"); continue; }
             for (int mi = 0; mi < mappings.size(); mi++) {

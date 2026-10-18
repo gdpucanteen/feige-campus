@@ -528,7 +528,7 @@ class NotificationEventHandlersTest {
     }
 
     @Test
-    @DisplayName("登记表只登记确有处理器支撑的 12 个 (队列, 事件类型)")
+    @DisplayName("登记表只登记确有处理器支撑的 14 个 (队列, 事件类型)")
     void registryRegistersExactlyTheImplementedPairs() {
         StatsCounterEventHandler stats = new StatsCounterEventHandler(
                 new EventConsumerTestSupport.FakeStatsCounters());
@@ -548,7 +548,8 @@ class NotificationEventHandlersTest {
         assertThat(registry.registeredEventTypes("feige.v2.notify.queue")).containsExactly("notification.issued");
         assertThat(registry.registeredEventTypes("feige.v2.money.queue")).containsExactly("payment.succeeded");
         assertThat(registry.registeredEventTypes("feige.v2.trade.queue")).containsExactly(
-                "secondhand.shipped", "secondhand.completed", "secondhand.refundFinal", "errand.accepted");
+                "secondhand.shipped", "secondhand.completed", "secondhand.refundFinal", "errand.accepted",
+                "errand.riderApproved", "errand.riderDenied");
         // accessPolicy.changed（策略版本变更 → 内容侧失效/重索引）登记后 search 队列共 5 种事件
         assertThat(registry.registeredEventTypes("feige.v2.search.queue")).containsExactly(
                 "search.indexUpsert", "search.indexDelete", "content.published", "content.stateChanged",

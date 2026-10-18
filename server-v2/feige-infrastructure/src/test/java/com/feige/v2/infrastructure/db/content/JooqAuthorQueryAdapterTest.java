@@ -36,8 +36,10 @@ class JooqAuthorQueryAdapterTest {
         Field<String> displayName = DSL.field(DSL.name("account", "display_name"), String.class);
         Field<Long> homeSchool = DSL.field(DSL.name("account", "home_school_id"), Long.class);
         Field<String> status = DSL.field(DSL.name("account", "status"), String.class);
-        db.enqueueRows(new Field<?>[] {id, displayName, homeSchool, status},
-                new Object[] {UuidBytes.toBytes(authorId.uuid()), "张三", 7L, "ACTIVE"});
+        Field<java.time.LocalDateTime> mutedUntil = DSL.field(DSL.name("account", "muted_until"), java.time.LocalDateTime.class);
+        Field<String> muteReason = DSL.field(DSL.name("account", "mute_reason"), String.class);
+        db.enqueueRows(new Field<?>[] {id, displayName, homeSchool, status, mutedUntil, muteReason},
+                new Object[] {UuidBytes.toBytes(authorId.uuid()), "张三", 7L, "ACTIVE", null, null});
         Field<String> verification = DSL.field(DSL.name("student_verification", "status"), String.class);
         db.enqueueRows(new Field<?>[] {verification}, new Object[] {"VERIFIED"});
 
@@ -61,8 +63,10 @@ class JooqAuthorQueryAdapterTest {
         Field<String> displayName = DSL.field(DSL.name("account", "display_name"), String.class);
         Field<Long> homeSchool = DSL.field(DSL.name("account", "home_school_id"), Long.class);
         Field<String> status = DSL.field(DSL.name("account", "status"), String.class);
-        db.enqueueRows(new Field<?>[] {id, displayName, homeSchool, status},
-                new Object[] {UuidBytes.toBytes(authorId.uuid()), "李四", 7L, "DISABLED"});
+        Field<java.time.LocalDateTime> mutedUntil = DSL.field(DSL.name("account", "muted_until"), java.time.LocalDateTime.class);
+        Field<String> muteReason = DSL.field(DSL.name("account", "mute_reason"), String.class);
+        db.enqueueRows(new Field<?>[] {id, displayName, homeSchool, status, mutedUntil, muteReason},
+                new Object[] {UuidBytes.toBytes(authorId.uuid()), "李四", 7L, "DISABLED", null, null});
 
         AuthorSnapshot snapshot = adapter.findAuthor(authorId).orElseThrow();
 

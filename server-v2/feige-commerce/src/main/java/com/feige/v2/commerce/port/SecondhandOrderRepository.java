@@ -99,6 +99,12 @@ public interface SecondhandOrderRepository {
     /** 未付款超时扫描：按创建时间游标推进，禁用 offset 分页避免边扫边漏。 */
     CursorPage<SecondhandOrder> findAwaitingPaymentBefore(Instant createdBefore, String cursor, int limit);
 
+    /**
+     * 管理端用户行为时间线：该买家参与的全部二手订单，按 ID 倒序（最新在前）游标翻页。
+     * cursor 语义为"小于"（旧于本页末条）。
+     */
+    CursorPage<SecondhandOrder> findAdminTimelinePage(long tenantId, PublicId buyerId, String cursor, int limit);
+
     /** 发货后待自动确认收货扫描：按发货时间游标推进。 */
     CursorPage<SecondhandOrder> findShippedBefore(Instant shippedBefore, String cursor, int limit);
 

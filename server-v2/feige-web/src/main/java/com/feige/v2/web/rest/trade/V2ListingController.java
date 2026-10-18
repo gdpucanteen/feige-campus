@@ -51,8 +51,8 @@ import org.springframework.web.bind.annotation.RestController;
  *   <li>{@code contactPolicy}：请求与响应都带。它是卖家自己商品的一个可编辑属性，编辑页要靠它把当前
  *       选择回填进表单——不回显的后果不是"少一格数据"，而是卖家改一次文案就把"可当面验货"静默降回
  *       "仅私信"（PATCH 体总是带上当前表单值），而用户完全无感。披露判定本身仍在服务端裁决；</li>
- *   <li>{@code viewCount}：来自 V18 新列，当前恒为 0——浏览计数由读路径批量推进（见列注释），
- *       V2 还没有那条计数管道。这里如实返回 0 而不是省略，因为它是"存在且确实为零"的事实。</li>
+ *   <li>{@code viewCount}：来自 V18 列，详情接口读取后由读路径原子 +1（见 {@code getListing}），
+ *       不再恒为 0；</li>
  * </ul>
  */
 @RestController
@@ -131,6 +131,9 @@ public class V2ListingController {
     public ListingView getListing(@PathVariable String id, HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
         SecondhandListing listing = listings.detail(actor, requireId(id));
+        // 浏览数是读路径副作用：详情已裁决可见性后原子 +1（失败不影响本次读取）。
+        // 本次响应仍回显读取时的 viewCount（+1 在下一次读取可见），与计数器的最终一致口径一致。
+        listings.recordView(listing.listingId());
         // 可见性已由 detail 裁决，wantCount 是公开计数事实，单查即可（不经 stateOf 再走一遍 detail）。
         return viewOf(listing, actor, wants.countFor(actor, listing.listingId()));
     }

@@ -2,16 +2,17 @@
  * V2 钱包页用例：余额渲染、未开户合法态、账单流水（含触底加载）、
  * 充值载荷与 503 渠道未开通的诚实提示（绝不伪装成功）。
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import { V2ApiError } from '../../services/api/client'
+import { NetworkError, V2ApiError } from '../../services/api/client'
 import type { VueWrapper } from '@vue/test-utils'
 
 const { taro, moneyApi } = vi.hoisted(() => ({
   taro: {
     getCurrentInstance: vi.fn(),
-    navigateBack: vi.fn(),
-    switchTab: vi.fn(),
+    navigateBack: vi.fn(() => Promise.resolve()),
+    switchTab: vi.fn(() => Promise.resolve()),
+    requestPayment: vi.fn(() => Promise.resolve()),
     showToast: vi.fn(),
     useReachBottom: vi.fn(),
   },
@@ -137,6 +138,362 @@ describe('v2 钱包页', () => {
     // 刷新：getWallet/ledgerPager 各至少 2 次（首载 + 充值后刷新）
     expect(moneyApi.getWallet.mock.calls.length).toBeGreaterThanOrEqual(2)
     expect(moneyApi.ledgerPager.mock.calls.length).toBeGreaterThanOrEqual(2)
+    wrapper.unmount()
+  })
+})
+
+/** 按运行环境挂载（isH5/feigeWeappRuntime 是模块级常量，须 stubEnv 后重置模块再 import）。 */
+async function mountPageWithEnv(env: 'h5' | 'weapp'): Promise<VueWrapper<unknown>> {
+  vi.stubEnv('TARO_ENV', env)
+  vi.resetModules()
+  const mod = await import('./index.vue')
+  const wrapper = mount(mod.default, {
+    global: { config: { warnHandler: () => undefined } },
+  })
+  await flushPromises()
+  return wrapper
+}
+
+/** 取最新一次挂载注册的触底回调。 */
+function reachBottomCallback(): () => void {
+  const calls = vi.mocked(taro.useReachBottom).mock.calls
+  expect(calls.length).toBeGreaterThan(0)
+  return calls[calls.length - 1]?.[0] as unknown as () => void
+}
+
+type WalletVm = {
+  state: string
+  errorKind: string
+  exhausted: boolean
+  moreError: string
+  topupYuan: string
+  topupHint: string
+  topupHintError: boolean
+  goBack: () => void
+  submitTopUp: () => Promise<void>
+}
+
+afterEach(() => {
+  vi.unstubAllEnvs()
+})
+
+describe('v2 钱包页 · 补测（导航 / 分页 / 错误态 / 收银台）', () => {
+  it('goBack：navigateBack 成功直接返回，不回落 switchTab', async () => {
+    const wrapper = await mountPage()
+    ;(wrapper.vm as unknown as WalletVm).goBack()
+    await flushPromises()
+    expect(taro.navigateBack).toHaveBeenCalledTimes(1)
+    expect(taro.switchTab).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('goBack：navigateBack 失败（无历史栈）回落到 profile tab', async () => {
+    vi.mocked(taro.navigateBack).mockRejectedValueOnce(new Error('navigateBack:fail'))
+    const wrapper = await mountPage()
+    ;(wrapper.vm as unknown as WalletVm).goBack()
+    await flushPromises()
+    expect(taro.navigateBack).toHaveBeenCalledTimes(1)
+    expect(taro.switchTab).toHaveBeenCalledWith({ url: '/v2/pages/profile/index' })
+    wrapper.unmount()
+  })
+
+  it('余额区加载相位：拉取中显示 spinner，完成后让位余额', async () => {
+    const mod = await import('./index.vue')
+    const wrapper = mount(mod.default, { global: { config: { warnHandler: () => undefined } } })
+    expect(wrapper.find('.v2-wallet__balance .feige-phase').exists()).toBe(true)
+    await flushPromises()
+    expect(wrapper.find('.v2-wallet__balance .feige-phase').exists()).toBe(false)
+    expect(wrapper.text()).toContain('¥125.00')
+    wrapper.unmount()
+  })
+
+  it('钱包拉取失败（非 404，网络错）：余额区如实展示网络错误文案', async () => {
+    moneyApi.getWallet.mockRejectedValue(new NetworkError('socket reset'))
+    const wrapper = await mountPage()
+    expect(wrapper.text()).toContain('网络不稳定，请检查网络后重试')
+    expect(wrapper.find('.v2-wallet__balance-error').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('账单错误态：error-phase 展示错误文案，点重新加载重拉', async () => {
+    const next = vi.fn()
+      .mockRejectedValueOnce(new Error('boom'))
+      .mockResolvedValue({ items: [ledgerEntry('le-1')], hasMore: false })
+    moneyApi.ledgerPager.mockReturnValue({ next })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as WalletVm
+    expect(vm.state).toBe('error')
+    expect(wrapper.text()).toContain('加载失败了')
+    expect(wrapper.text()).toContain('请求失败，请稍后重试')
+    await wrapper.find('.feige-error-phase__action').trigger('tap')
+    await flushPromises()
+    expect(next).toHaveBeenCalledTimes(2)
+    expect(vm.state).toBe('success')
+    wrapper.unmount()
+  })
+
+  it('账单认证类错误：errorKind=auth，错误相位给登录引导而不是重试', async () => {
+    moneyApi.ledgerPager.mockReturnValue({
+      next: vi.fn().mockRejectedValue(new V2ApiError({
+        code: 'AUTH_TOKEN_EXPIRED', number: 401, httpStatus: 401,
+        message: '登录状态已过期，请重新登录', traceId: 't', retryable: false, details: {}, envelope: true,
+      })),
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as WalletVm
+    expect(vm.state).toBe('error')
+    expect(vm.errorKind).toBe('auth')
+    expect(wrapper.text()).toContain('需要登录')
+    wrapper.unmount()
+  })
+
+  it('分页首页即空（null 页）：账单区回落暂无账单空态', async () => {
+    moneyApi.ledgerPager.mockReturnValue({ next: vi.fn().mockResolvedValue(undefined) })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as WalletVm
+    expect(vm.state).toBe('empty')
+    expect(wrapper.text()).toContain('暂无账单')
+    wrapper.unmount()
+  })
+
+  it('触底加载更多：追加第二页条目并标记到底；连续触底被 loadingMore 守卫拦住', async () => {
+    moneyApi.ledgerPager.mockReturnValue(makePager([
+      { items: [ledgerEntry('le-1')], hasMore: true },
+      { items: [ledgerEntry('le-2', { category: 'PAYMENT', amountMinor: 2500 })], hasMore: false },
+    ]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as WalletVm
+    expect(vm.state).toBe('success')
+    expect(vm.exhausted).toBe(false)
+    expect(wrapper.findAll('.v2-wallet__ledger-row')).toHaveLength(1)
+
+    const onReachBottom = reachBottomCallback()
+    onReachBottom()
+    onReachBottom() // 第二次被 loadingMore / 重复触发守卫吞掉
+    await flushPromises()
+
+    const nextFn = vi.mocked(moneyApi.ledgerPager).mock.results[0]?.value as { next: ReturnType<typeof vi.fn> }
+    expect(nextFn.next).toHaveBeenCalledTimes(2)
+    expect(wrapper.findAll('.v2-wallet__ledger-row')).toHaveLength(2)
+    expect(wrapper.text()).toContain('支付')
+    expect(wrapper.text()).toContain('¥25.00')
+    expect(vm.exhausted).toBe(true)
+    expect(wrapper.text()).toContain('已经到底了')
+    wrapper.unmount()
+  })
+
+  it('触底守卫：state 非 success（错误态）时触底不翻页', async () => {
+    const next = vi.fn().mockRejectedValue(new Error('boom'))
+    moneyApi.ledgerPager.mockReturnValue({ next })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as WalletVm
+    expect(vm.state).toBe('error')
+    reachBottomCallback()()
+    await flushPromises()
+    expect(next).toHaveBeenCalledTimes(1) // 只有首载那次
+    wrapper.unmount()
+  })
+
+  it('loadMore 分页返回空页（null）：保持现有列表不变，不报错', async () => {
+    const next = vi.fn()
+      .mockResolvedValueOnce({ items: [ledgerEntry('le-1')], hasMore: true })
+      .mockResolvedValueOnce(undefined)
+    moneyApi.ledgerPager.mockReturnValue({ next })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as WalletVm
+    reachBottomCallback()()
+    await flushPromises()
+    expect(next).toHaveBeenCalledTimes(2)
+    expect(wrapper.findAll('.v2-wallet__ledger-row')).toHaveLength(1)
+    expect(vm.exhausted).toBe(false)
+    expect(vm.moreError).toBe('')
+    wrapper.unmount()
+  })
+
+  it('加载更多失败：展示重试入口，点击后重试成功并追加', async () => {
+    const next = vi.fn()
+      .mockResolvedValueOnce({ items: [ledgerEntry('le-1')], hasMore: true })
+      .mockRejectedValueOnce(new Error('boom'))
+      .mockResolvedValueOnce({ items: [ledgerEntry('le-2', { category: 'PAYMENT', amountMinor: 2500 })], hasMore: false })
+    moneyApi.ledgerPager.mockReturnValue({ next })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as WalletVm
+
+    reachBottomCallback()()
+    await flushPromises()
+    expect(vm.moreError).toBe('加载更多失败')
+    expect(wrapper.text()).toContain('加载更多失败 · 点击重试')
+
+    await wrapper.find('.feige-more--error').trigger('tap')
+    await flushPromises()
+    expect(next).toHaveBeenCalledTimes(3)
+    expect(vm.moreError).toBe('')
+    expect(wrapper.findAll('.v2-wallet__ledger-row')).toHaveLength(2)
+    expect(wrapper.text()).toContain('¥25.00')
+    wrapper.unmount()
+  })
+
+  it('未知分类回落原值；DEBIT 方向渲染 − 符号与扣减样式', async () => {
+    moneyApi.ledgerPager.mockReturnValue(makePager([{
+      items: [
+        ledgerEntry('le-1', { category: 'MYSTERY_CAT', direction: 'DEBIT' }),
+        ledgerEntry('le-2', { category: 'PAYMENT', direction: 'CREDIT' }),
+      ],
+      hasMore: false,
+    }]))
+    const wrapper = await mountPage()
+    expect(wrapper.text()).toContain('MYSTERY_CAT')
+    expect(wrapper.text()).toContain('−¥10.00')
+    expect(wrapper.text()).toContain('+¥10.00')
+    const outRow = wrapper.findAll('.v2-wallet__ledger-amount')[0]
+    expect(outRow.classes()).toContain('v2-wallet__ledger-amount--out')
+    wrapper.unmount()
+  })
+
+  it('充值金额非法（非数字 / 0）：提示格式错误且不发请求', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as WalletVm
+    vm.topupYuan = '12.999'
+    await vm.submitTopUp()
+    await flushPromises()
+    expect(moneyApi.topUp).not.toHaveBeenCalled()
+    expect(vm.topupHint).toBe('金额格式不对：最多两位小数，且必须大于 0')
+    expect(vm.topupHintError).toBe(true)
+
+    vm.topupYuan = '0'
+    await vm.submitTopUp()
+    await flushPromises()
+    expect(moneyApi.topUp).not.toHaveBeenCalled()
+    expect(vm.topupHint).toBe('金额格式不对：最多两位小数，且必须大于 0')
+    wrapper.unmount()
+  })
+
+  it('充值中重复提交被 busy 守卫拦住（只发一次请求）', async () => {
+    let resolveTopUp: (value: unknown) => void = () => undefined
+    moneyApi.topUp.mockReturnValue(new Promise((resolve) => { resolveTopUp = resolve }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as WalletVm
+    vm.topupYuan = '10'
+    const first = vm.submitTopUp()
+    const second = vm.submitTopUp()
+    resolveTopUp({ paymentId: 'pay-1', amountMinor: 1000, currency: 'CNY', state: 'PAID', expiresAt: '2026-10-07T08:00:00Z' })
+    await Promise.all([first, second])
+    await flushPromises()
+    expect(moneyApi.topUp).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('充值失败（普通错误）：如实展示服务端文案', async () => {
+    moneyApi.topUp.mockRejectedValue(new V2ApiError({
+      code: 'PAYMENT_CHANNEL_BUSY', number: 10009, httpStatus: 503,
+      message: '渠道繁忙，请稍后重试', traceId: 't', retryable: true, details: {}, envelope: true,
+    }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as WalletVm
+    vm.topupYuan = '10'
+    await vm.submitTopUp()
+    await flushPromises()
+    expect(vm.topupHint).toBe('渠道繁忙，请稍后重试')
+    expect(vm.topupHintError).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('weapp 收银台：五要素齐备 → 调起 requestPayment，成功提示并清空输入', async () => {
+    moneyApi.topUp.mockResolvedValue({
+      paymentId: 'pay-1', amountMinor: 1000, currency: 'CNY', state: 'PAID', expiresAt: '2026-10-07T08:00:00Z',
+      gatewayParams: { timeStamp: '1730000000', nonceStr: 'n-1', package: 'prepay_id=wx123', signType: 'MD5', paySign: 'sign-abc' },
+    })
+    const wrapper = await mountPageWithEnv('weapp')
+    expect(wrapper.find('page-meta').exists()).toBe(true)
+    const vm = wrapper.vm as unknown as WalletVm
+    vm.topupYuan = '10'
+    await vm.submitTopUp()
+    await flushPromises()
+    expect(taro.requestPayment).toHaveBeenCalledWith({
+      timeStamp: '1730000000', nonceStr: 'n-1', package: 'prepay_id=wx123', signType: 'MD5', paySign: 'sign-abc',
+    })
+    expect(vm.topupHint).toBe('充值成功 ¥10.00，余额已更新')
+    expect(vm.topupYuan).toBe('')
+    wrapper.unmount()
+  })
+
+  it('weapp 收银台：requestPayment 被拒（用户取消）→ 支付未完成提示，不假装成功', async () => {
+    moneyApi.topUp.mockResolvedValue({
+      paymentId: 'pay-1', amountMinor: 1000, currency: 'CNY', state: 'PAID', expiresAt: '2026-10-07T08:00:00Z',
+      gatewayParams: { timeStamp: '1730000000', nonceStr: 'n-1', package: 'prepay_id=wx123', signType: 'MD5', paySign: 'sign-abc' },
+    })
+    vi.mocked(taro.requestPayment).mockRejectedValueOnce(new Error('requestPayment:fail cancel'))
+    const wrapper = await mountPageWithEnv('weapp')
+    const vm = wrapper.vm as unknown as WalletVm
+    vm.topupYuan = '10'
+    await vm.submitTopUp()
+    await flushPromises()
+    expect(vm.topupHint).toContain('支付未完成：requestPayment:fail cancel')
+    expect(vm.topupHintError).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('weapp 收银台：非 Error 拒绝 → 归因为"用户取消或渠道失败"', async () => {
+    moneyApi.topUp.mockResolvedValue({
+      paymentId: 'pay-1', amountMinor: 1000, currency: 'CNY', state: 'PAID', expiresAt: '2026-10-07T08:00:00Z',
+      gatewayParams: { timeStamp: '1730000000', nonceStr: 'n-1', package: 'prepay_id=wx123', signType: 'MD5', paySign: 'sign-abc' },
+    })
+    vi.mocked(taro.requestPayment).mockRejectedValueOnce('cancelled')
+    const wrapper = await mountPageWithEnv('weapp')
+    const vm = wrapper.vm as unknown as WalletVm
+    vm.topupYuan = '10'
+    await vm.submitTopUp()
+    await flushPromises()
+    expect(vm.topupHint).toContain('用户取消或渠道失败')
+    wrapper.unmount()
+  })
+
+  it('收银台参数缺项 / signType 非法：不调起支付，回落"已创建充值单"', async () => {
+    moneyApi.topUp.mockResolvedValue({
+      paymentId: 'pay-1', amountMinor: 1000, currency: 'CNY', state: 'PAID', expiresAt: '2026-10-07T08:00:00Z',
+      gatewayParams: { timeStamp: '1730000000', nonceStr: 'n-1', package: 'prepay_id=wx123', signType: 'RSA2', paySign: 'sign-abc' },
+    })
+    const wrapper = await mountPageWithEnv('weapp')
+    const vm = wrapper.vm as unknown as WalletVm
+    vm.topupYuan = '10'
+    await vm.submitTopUp()
+    await flushPromises()
+    expect(taro.requestPayment).not.toHaveBeenCalled()
+    expect(vm.topupHint).toContain('已创建充值单')
+    wrapper.unmount()
+  })
+
+  it('H5 口径：有 gatewayParams 也不伪造调起，只提示完成支付', async () => {
+    moneyApi.topUp.mockResolvedValue({
+      paymentId: 'pay-1', amountMinor: 1000, currency: 'CNY', state: 'PAID', expiresAt: '2026-10-07T08:00:00Z',
+      gatewayParams: { timeStamp: '1730000000', nonceStr: 'n-1', package: 'prepay_id=wx123', signType: 'MD5', paySign: 'sign-abc' },
+    })
+    const wrapper = await mountPageWithEnv('h5')
+    const vm = wrapper.vm as unknown as WalletVm
+    vm.topupYuan = '10'
+    await vm.submitTopUp()
+    await flushPromises()
+    expect(taro.requestPayment).not.toHaveBeenCalled()
+    expect(vm.topupHint).toContain('已创建充值单')
+    wrapper.unmount()
+  })
+
+  it('模板事件面：输入框填金额 → 点充值按钮走完整提交流', async () => {
+    moneyApi.topUp.mockResolvedValue({
+      paymentId: 'pay-1', amountMinor: 1000, currency: 'CNY', state: 'PAID', expiresAt: '2026-10-07T08:00:00Z',
+    })
+    const wrapper = await mountPage()
+    const input = wrapper.find('input.v2-wallet__topup-input')
+    const el = input.element as HTMLInputElement
+    el.value = '10'
+    await input.trigger('input')
+    await wrapper.find('button.v2-wallet__topup-btn').trigger('tap')
+    await flushPromises()
+    expect(moneyApi.topUp).toHaveBeenCalledWith(
+      { amountMinor: 1000, currency: 'CNY', channel: 'WECHAT' },
+      expect.anything(),
+    )
+    expect(wrapper.find('.v2-wallet__topup-hint').text()).toContain('已创建充值单')
     wrapper.unmount()
   })
 })

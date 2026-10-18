@@ -506,7 +506,14 @@ public class PaymentApplicationService {
                                             CallbackInbox receipt, Instant now) {
         if (order.state().holdsFunds()) {
             if (!order.matchesChannelTransaction(channelTransactionId)) {
-                throw ErrorCode.CONFLICT.of("订单 " + order.orderId() + " 已绑定其他渠道交易号");
+                // 同一张本地订单收到第二笔"不同渠道交易号"的收款：本地资金事实只认第一笔，
+                // 第二笔在渠道侧是真实出款。旧实现在这里抛 CONFLICT(500)：渠道按 5xx 无限重投，
+                // 而重复扣款既没有补偿工单、也没有原路退款任务——一笔真实的资金差异只留在渠道账单里。
+                // 现改为走与"关单后晚付"同一条补偿通道：开（或复用）工单 + 排 CHANNEL_REFUND_LATE_PAYMENT。
+                return raiseCompensation(order, CompensationKind.LATE_CALLBACK_AFTER_CLOSE,
+                        "同一支付订单出现第二笔渠道收款：本单已绑定渠道交易号 "
+                                + order.channelTransactionId() + "，本次回调携带 " + channelTransactionId,
+                        true, "PAYMENT_DUPLICATE_CAPTURE_COMPENSATED", receipt, now);
             }
             decide(receipt, CallbackInbox.Disposition.REPLAYED, now);
             return new CallbackResult(order.orderId(), CallbackResult.Status.DUPLICATE, order.state(),

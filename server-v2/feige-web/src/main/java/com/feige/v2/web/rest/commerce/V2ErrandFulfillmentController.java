@@ -140,6 +140,16 @@ public class V2ErrandFulfillmentController {
 
     // ------------------------------------------------------------------ 收货码
 
+    /** 发布者查看当前收货码（只读无副作用）：待确认/完成/争议态可读，明文只在本响应出现一次。 */
+    @GetMapping("/{id}/receipt-code")
+    public ErrandReceiptCodeIssued getErrandReceiptCode(@PathVariable String id,
+                                                        HttpServletRequest request) {
+        ActiveTenant viewer = V2Requests.tenant(request);
+        String code = receiptCodes.viewForPublisher(viewer.tenantId(), requireId(id), viewer)
+                .orElseThrow(() -> ErrorCode.ERRAND_RECEIPT_CODE_NOT_CONFIGURED.of("该订单没有可核验的收货码"));
+        return new ErrandReceiptCodeIssued(code, Instant.now());
+    }
+
     /** 发布者重生成收货码（冷却期内一次）：新明文只出现在本响应，绝不写日志/审计。 */
     @PostMapping("/{id}/receipt-code/regenerate")
     public ErrandReceiptCodeIssued regenerateErrandReceiptCode(@PathVariable String id,

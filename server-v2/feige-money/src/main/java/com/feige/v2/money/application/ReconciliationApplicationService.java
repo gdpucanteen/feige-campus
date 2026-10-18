@@ -48,6 +48,13 @@ import com.feige.v2.money.port.WalletRepository;
 public class ReconciliationApplicationService {
 
     private static final String RESOURCE_PAYMENT_ORDER = "payment_order";
+
+    /**
+     * 渠道账单口径时区：微信/天阙的 {@code bill_date} 是北京时间自然日。
+     * 与 {@code StatementApplicationService#CHANNEL_BILLING_ZONE} 必须同一口径，
+     * 否则"按订单推导账单日"和"账单导入窗口"会把同一笔收款归到不同日期。
+     */
+    private static final java.time.ZoneId CHANNEL_BILLING_ZONE = java.time.ZoneId.of("Asia/Shanghai");
     private static final String RESOURCE_COMPENSATION_CASE = "compensation_case";
 
     private final PaymentOrderRepository orders;
@@ -100,7 +107,7 @@ public class ReconciliationApplicationService {
 
     /**
      * durable worker 入口：任务参数只可能带账单日；没带时按订单自身推导——
-     * 已收款用 paidAt 的 UTC 日（渠道账单按交易成功日记账），没收款用今天。
+     * 已收款用 paidAt 的<b>渠道账单口径日</b>（北京时间；渠道按交易成功日记账），没收款用今天。
      * 渠道侧规则是否参与由"该日账单是否已导入"决定，不让"账单还没下来"判成差异。
      */
     public ReconciliationReport reconcileFromQueue(PublicId paymentOrderId, String params) {
@@ -114,9 +121,11 @@ public class ReconciliationApplicationService {
             }
         }
         if (statementDate == null) {
+            // 必须与 StatementApplicationService 的账单日窗口同一口径（Asia/Shanghai），
+            // 否则同一笔订单在两条路径上会被归到不同账单日。
             statementDate = order.paidAt() == null
-                    ? time.now().atZone(java.time.ZoneOffset.UTC).toLocalDate()
-                    : order.paidAt().atZone(java.time.ZoneOffset.UTC).toLocalDate();
+                    ? time.now().atZone(CHANNEL_BILLING_ZONE).toLocalDate()
+                    : order.paidAt().atZone(CHANNEL_BILLING_ZONE).toLocalDate();
         }
         boolean statementLoaded = channelBooks.statementImported(order.channel(), order.merchantId(),
                 statementDate);

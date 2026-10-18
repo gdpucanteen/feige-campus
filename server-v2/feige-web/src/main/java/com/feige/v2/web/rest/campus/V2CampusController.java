@@ -14,6 +14,8 @@ import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.platform.operation.Activity;
 import com.feige.v2.platform.operation.ActivityApplicationService;
+import com.feige.v2.platform.operation.ActivitySignup;
+import com.feige.v2.platform.operation.ActivitySignupApplicationService;
 import com.feige.v2.platform.operation.Announcement;
 import com.feige.v2.platform.operation.Board;
 import com.feige.v2.platform.operation.BoardApplicationService;
@@ -28,6 +30,8 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -63,17 +67,20 @@ public class V2CampusController {
 
     private final OperationApplicationService operations;
     private final ActivityApplicationService activities;
+    private final ActivitySignupApplicationService signups;
     private final BoardApplicationService boards;
     private final StudentVerificationApplicationService profiles;
     private final com.feige.v2.identity.application.CampusAdminService campuses;
 
     public V2CampusController(OperationApplicationService operations,
                               ActivityApplicationService activities,
+                              ActivitySignupApplicationService signups,
                               BoardApplicationService boards,
                               StudentVerificationApplicationService profiles,
                               com.feige.v2.identity.application.CampusAdminService campuses) {
         this.operations = Objects.requireNonNull(operations, "operations");
         this.activities = Objects.requireNonNull(activities, "activities");
+        this.signups = Objects.requireNonNull(signups, "signups");
         this.boards = Objects.requireNonNull(boards, "boards");
         this.profiles = Objects.requireNonNull(profiles, "profiles");
         this.campuses = Objects.requireNonNull(campuses, "campuses");
@@ -175,22 +182,109 @@ public class V2CampusController {
     @GetMapping("/activities/{activityId}")
     public UserActivityView activity(@PathVariable String activityId, HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
-        if (!PublicId.isValid(activityId)) {
-            throw ErrorCode.VALIDATION_FAILED.of("activityId 不是合法的 UUIDv7 标识");
-        }
-        return activityView(activities.byId(actor, PublicId.parse(activityId)));
+        return activityView(activities.byId(actor, requireActivityId(activityId)));
     }
 
     /**
-     * 契约 {@code UserActivity}。{@code signedUpCount} 是报名事实表（本期未装配）的计数，
-     * 列表行没有这个事实就不发——不按 0 冒充"没人报名"。
+     * 契约 {@code UserActivity}。{@code signedUpCount} 自 V94 起是 {@code activity.signed_up_count}
+     * 上的真实事实（占座数，不含候补与已取消），不再是"没这个事实就不发"的缺席字段。
+     * {@code capacity = 0} 表示不限名额——客户端不要把它渲染成"0/0"。
      */
     public record UserActivityView(String id, String tenantId, String title, String description, String state,
                                    Integer capacity, Long ticketAmountMinor, String currency, Instant startsAt,
-                                   Instant endsAt) {
+                                   Instant endsAt, Integer signedUpCount) {
     }
 
     public record UserActivityPage(List<UserActivityView> items, String nextCursor, boolean hasMore) {
+    }
+
+    // ------------------------------------------------------------------ 活动报名（V94）
+
+    /**
+     * 报名（契约 {@code POST /api/v2/activities/{activityId}/signups}）。
+     *
+     * <p><b>201 / 200 的分界是"有没有新建事实"</b>：首次报名 201；已经报过（含已签到）
+     * 返回 200 + 现状，因为报名是幂等的（目标状态就是"我报上了"）。重复提交返回 409 会让
+     * 弱网重试的用户以为没报上，然后再点一次——这是把幂等写成冲突的典型代价。
+     *
+     * <p>占座成功是 SIGNED_UP、满员进候补是 WAITLISTED，<b>两种都是报名成功</b>：
+     * 用 201/202 区分会让客户端把"进候补"当异常处理，而候补本身就是正常结果。
+     */
+    @PostMapping("/activities/{activityId}/signups")
+    public ResponseEntity<ActivitySignupReceiptView> signUp(@PathVariable String activityId,
+                                                            HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        ActivitySignupApplicationService.SignupReceipt receipt =
+                signups.signup(actor, requireActivityId(activityId));
+        ActivitySignupReceiptView body = new ActivitySignupReceiptView(signupView(receipt.signup()),
+                activityView(receipt.activity()));
+        return ResponseEntity.status(receipt.created() ? HttpStatus.CREATED : HttpStatus.OK).body(body);
+    }
+
+    /** 我在该活动的报名事实（契约 {@code GET /api/v2/activities/{activityId}/signups/me}）：未报名 404。 */
+    @GetMapping("/activities/{activityId}/signups/me")
+    public ActivitySignupView mySignup(@PathVariable String activityId, HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        return signupView(signups.mySignup(actor, requireActivityId(activityId)));
+    }
+
+    /**
+     * 取消报名（契约 {@code DELETE /api/v2/activities/{activityId}/signups/me}）。
+     *
+     * <p>200 带回收执而不是 204：回执里的 {@code promoted} 是"你的取消把一位候补递补上了座"这一事实，
+     * 用户有权看到自己的操作产生了什么后果（同 ER 系列的"不伪装成功"口径）。
+     */
+    @DeleteMapping("/activities/{activityId}/signups/me")
+    public ActivitySignupCancelView cancelSignUp(@PathVariable String activityId, HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        ActivitySignupApplicationService.CancelReceipt receipt =
+                signups.cancel(actor, requireActivityId(activityId));
+        return new ActivitySignupCancelView(signupView(receipt.cancelled()),
+                receipt.promoted().map(V2CampusController::signupView).orElse(null),
+                activityView(receipt.activity()));
+    }
+
+    /** 我的报名列表（契约 {@code GET /api/v2/activities/signups/mine}）。 */
+    @GetMapping("/activities/signups/mine")
+    public ActivitySignupPage mySignups(@RequestParam(required = false) String cursor,
+                                        @RequestParam(defaultValue = "20") int limit,
+                                        HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        CursorPage<ActivitySignup> page = signups.listMine(actor, parseCursor(cursor), limit);
+        return new ActivitySignupPage(page.items().stream().map(V2CampusController::signupView).toList(),
+                page.nextCursor(), page.hasMore());
+    }
+
+    /**
+     * 契约 {@code ActivitySignupItem}。{@code checkedInAt} 只在 CHECKED_IN 有值，
+     * null 由 NON_NULL 序列化省掉——不按"1970-01-01"冒充"还没签到"。
+     */
+    public record ActivitySignupView(String id, String activityId, String accountId, String state,
+                                     Instant checkedInAt, Instant createdAt, Instant updatedAt) {
+    }
+
+    public record ActivitySignupPage(List<ActivitySignupView> items, String nextCursor, boolean hasMore) {
+    }
+
+    public record ActivitySignupReceiptView(ActivitySignupView signup, UserActivityView activity) {
+    }
+
+    public record ActivitySignupCancelView(ActivitySignupView signup, ActivitySignupView promoted,
+                                           UserActivityView activity) {
+    }
+
+    private static ActivitySignupView signupView(ActivitySignup signup) {
+        return new ActivitySignupView(signup.id().value(), signup.activityId().value(),
+                signup.accountId().value(),
+                AdminStateVocabulary.requireEmitted("ActivitySignupItem.state", signup.state(), signup.id()),
+                signup.checkedInAt(), signup.createdAt(), signup.updatedAt());
+    }
+
+    private static PublicId requireActivityId(String activityId) {
+        if (!PublicId.isValid(activityId)) {
+            throw ErrorCode.VALIDATION_FAILED.of("activityId 不是合法的 UUIDv7 标识");
+        }
+        return PublicId.parse(activityId);
     }
 
     private static UserActivityView activityView(Activity activity) {
@@ -199,7 +293,7 @@ public class V2CampusController {
                 activity.description(),
                 AdminStateVocabulary.requireEmitted("Activity.state", activity.state(), activity.id()),
                 activity.capacity(), activity.fee().minor(), activity.fee().currency(),
-                activity.startsAt(), activity.endsAt());
+                activity.startsAt(), activity.endsAt(), activity.signedUpCount());
     }
 
     // ------------------------------------------------------------------ 板块

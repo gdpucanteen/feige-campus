@@ -22,12 +22,17 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * 契约声明的 {@code 429} ⇄ 出厂档位（{@code feige.v2.ratelimit.rules}）的对账（§81.4 第 1 行的那一半）。
  *
- * <p>为什么这条不需要先拍档位值：现读契约里有 8 条操作声明了 429，而出厂的 {@code rules} 是
+ * <p>为什么这条判据当初不需要先拍档位值：契约里有 8 条操作声明了 429，而当时的出厂 {@code rules} 是
  * {@code []}——那 8 条 429 是<b>声明而不可达</b>的响应。限档的具体数字要和 nginx 那 6 个 zone 一起定
  * （匿名请求按客户端 IP 计桶，校园在 NAT 后面共享出口地址，把 login 档压到 /auth/login 是可用性事故），
  * 但"缺口只能变小、不能悄悄变大"这件事不需要等口径。所以这里用的是仓内既有的<b>在册缺口</b>形状：
  * 未挂档的操作必须<b>恰好等于</b>下面那张登记表，多一条（新加限流声明却没挂档）红，
  * 少一条（档落地了却没把登记删掉）也红。
+ *
+ * <p>2026-10-18：登记表清零。auth 登录族 5 条挂档出册（login / captcha / auth-recovery 三档，
+ * 取值推导见 {@code RateLimitPolicy.defaults()} 行内注释），私信发送挂 dm-send 档，
+ * 两条跑腿收货码从"缺口"改归 {@link #DOMAIN_LOCKED_429}——它们的 429 是领域锁定，不是限流。
+ * 这个分类改动是重点：把"该挂没挂"和"不该挂"分开，只有前者才需要登记表。
  *
  * <p>分母派生自契约，不派生自本测试的清单；读不到契约或解析成空集都必须红，不许长成一次干净绿灯。
  */
@@ -40,21 +45,38 @@ class RateLimitDeclarationCoverageTest {
     private static final Pattern CODE_429 = Pattern.compile("^        '429':");
 
     /**
-     * 已登记为"声明 429 但今天没有档位"的缺口（取数那一刻：2026-10-11，本轮现扫 8 条）。
-     * 每条都要写清为什么今天不挂，否则这张表就变成垃圾桶。
+     * 声明 429 但**语义不是限流器发的**那一类：跑腿收货码的核销与重签。
+     *
+     * <p>它们的 429 来自领域自己的预算，不是令牌桶：
+     * <ul>
+     *   <li>{@code POST /errand/orders/{id}/receipt-code} —— 连续失败锁定
+     *       （{@code ERRAND_RECEIPT_CODE_LOCKED}，契约里带"剩余尝试次数"）；</li>
+     *   <li>{@code POST /errand/orders/{id}/receipt-code/regenerate} —— 重签冷却期。</li>
+     * </ul>
+     * 契约把两者 {@code $ref} 到同一个 {@code RateLimited} 响应形状，于是它们看起来和"被限流器拒掉"
+     * 长得一样。但给它们挂令牌桶没有意义：领域已经在**每次失败**上计数并锁定，令牌桶只是在
+     * 锁定之外再叠一层"多久能试一次"，既不能更快挡住爆破，还会让"改错一位码想立刻重输"的正常
+     * 用户撞上一个没有业务解释的 429。所以它们是豁免，不是缺口。
+     *
+     * <p>豁免本身有两道约束（否则这张表就成了"把红项藏起来"的地方）：
+     * ① 每条必须真在契约的 429 清单里（{@link #exemptionsAreRealAndUnruled}）；
+     * ② 每条都不许被出厂规则覆盖——一旦有人给它挂了档，豁免就该删掉，而不是两边都留着。
      */
-    private static final Set<String> REGISTERED_UNRULED = Set.of(
-            // 匿名按 IP 计桶：校园共用出口地址，档位值必须与 nginx 的 zone 一起定（§81.4 第 1 行）。
-            "post /api/v2/auth/login",
-            "get /api/v2/auth/captcha",
-            "post /api/v2/auth/password-reset/challenge",
-            "post /api/v2/auth/password-reset/confirm",
-            // MFA 校验今天有 AdminMfaService 自己的票据计数，IP 档要不要再叠一层属同一口径。
-            "post /api/v2/auth/mfa/verify",
-            // 私信与收货码是登录态（按 actorId 计桶），容量待与 publish 档一并定。
-            "post /api/v2/dm/conversations/{id}/messages",
+    private static final Set<String> DOMAIN_LOCKED_429 = Set.of(
             "post /api/v2/errand/orders/{id}/receipt-code",
             "post /api/v2/errand/orders/{id}/receipt-code/regenerate");
+
+    /**
+     * 已登记为"声明 429 但今天没有档位"的缺口（取数那一刻：2026-10-18，本轮现扫 0 条）。
+     *
+     * <p>2026-10-18 清零：auth 登录族 5 条挂档出册（login / captcha / auth-recovery 三档，
+     * 取值推导见 {@code RateLimitPolicy.defaults()} 行内注释），私信发送挂 dm-send 档，
+     * 两条跑腿收货码归入 {@link #DOMAIN_LOCKED_429}（领域锁定，不是限流缺口）。
+     *
+     * <p>这张表**允许重新变长**——但只能为了让"新加限流声明却没挂档"有一条显式登记的路。
+     * 每条都要写清为什么今天不挂，否则它就退化成垃圾桶。
+     */
+    private static final Set<String> REGISTERED_UNRULED = Set.of();
 
     /** surefire 工作目录 = 模块目录（server-v2/feige-bootstrap）。 */
     private static Path contractPath() {
@@ -71,7 +93,7 @@ class RateLimitDeclarationCoverageTest {
             "post /api/v2/auth/password-reset/challenge");
 
     @Test
-    @DisplayName("每条声明 429 的操作：要么出厂就挂档，要么在在册缺口里（且在册缺口只能变小）")
+    @DisplayName("每条声明 429 的操作：出厂挂档 / 领域锁定豁免 / 在册缺口，三者必居其一")
     void everyDeclaredThrottleIsEitherRuledOrRegistered() throws IOException {
         Path contract = contractPath();
         assertThat(contract).as("分母来自这份契约；读不到就是判据丢了输入，不许当成通过（找的位置：%s）", contract)
@@ -85,10 +107,28 @@ class RateLimitDeclarationCoverageTest {
                 .doesNotHaveDuplicates();
 
         List<ShippedRule> shipped = shippedRules();
-        assertThat(unruled(operations, shipped))
-                .as("未挂档的 429 操作必须恰好等于登记表：多一条=新加限流声明却没挂档也没登记，"
-                        + "少一条=档已落地但登记没删（这张表只许变小）")
+        Set<String> missing = new LinkedHashSet<>(unruled(operations, shipped));
+        // 领域锁定豁免是"不该挂档"，与"该挂没挂"是两件事：混在一张表里会让后者被前者的理由掩护。
+        missing.removeAll(DOMAIN_LOCKED_429);
+        assertThat(missing)
+                .as("未挂档且不属于领域锁定豁免的 429 操作必须恰好等于登记表：多一条=新加限流声明"
+                        + "却没挂档也没登记，少一条=档已落地但登记没删（这张表只许变小）")
                 .isEqualTo(REGISTERED_UNRULED);
+    }
+
+    @Test
+    @DisplayName("领域锁定豁免有牙：必须真声明了 429，且一旦被出厂规则覆盖就必须删豁免")
+    void exemptionsAreRealAndUnruled() throws IOException {
+        List<String> operations = parseRateLimitedOperations(contractPath());
+        List<ShippedRule> shipped = shippedRules();
+
+        assertThat(operations).as("豁免项必须真的在契约的 429 清单里，否则这条豁免是在空转（路径写错/操作已删）")
+                .containsAll(DOMAIN_LOCKED_429);
+        for (String exempt : DOMAIN_LOCKED_429) {
+            assertThat(covered(shipped, exempt))
+                    .as("%s 已被出厂规则覆盖：领域锁定之外又挂了令牌桶，豁免与规则只能留一个", exempt)
+                    .isFalse();
+        }
     }
 
     @Test
@@ -142,6 +182,13 @@ class RateLimitDeclarationCoverageTest {
                 .as("以 / 结尾按目录前缀匹配（与 V2RateLimitFilter.match 同一套语义）").isTrue();
         assertThat(covered(List.of(new ShippedRule("/api/v2/auth/loginX", "login")), "post " + path))
                 .as("前缀不能串门").isFalse();
+        // 2026-10-15：模板规则必须按真实 URI 判定覆盖，否则"挂档了"是假的。
+        assertThat(covered(List.of(new ShippedRule("/api/v2/contents/{id}/comments", "comment")),
+                "post /api/v2/contents/42/comments"))
+                .as("模板规则命中真实 URI").isTrue();
+        assertThat(covered(List.of(new ShippedRule("/api/v2/contents/{id}/comments", "comment")),
+                "post /api/v2/contents/42/reports"))
+                .as("模板不串兄弟端点").isFalse();
 
         // 等值判据本身有牙：两个方向各一刀，都走主判据同一个 unruled()，不在探针里另写一遍。
         List<String> declared = parseRateLimitedOperations(contractPath());
@@ -258,16 +305,39 @@ class RateLimitDeclarationCoverageTest {
                 : value;
     }
 
-    /** 覆盖判定：与 {@code V2RateLimitFilter.match} 同一套语义（目录前缀 or 精确路径）。 */
+    /** 覆盖判定：与 {@code V2RateLimitFilter.match} 同一套语义（目录前缀 / 路径模板 / 精确路径）。 */
     private static boolean covered(List<ShippedRule> rules, String operation) {
         String path = operation.substring(operation.indexOf(' ') + 1);
         for (ShippedRule rule : rules) {
-            String prefix = rule.pathPrefix();
-            if (prefix.endsWith("/") ? path.startsWith(prefix) : path.equals(prefix)) {
+            if (matchesPath(rule.pathPrefix(), path)) {
                 return true;
             }
         }
         return false;
+    }
+
+    /**
+     * 目录前缀 / 路径模板（{@code {param}} 段匹配单个非空 path segment）/ 精确路径。
+     *
+     * <p>2026-10-15 补齐模板分支：此前镜像只有"目录 or 精确"两态，带 {{@code {id}}} 的已挂规则
+     * （如 {@code /api/v2/contents/{id}/comments}）在真实 URI 上从未命中，镜像照抄了这个缺陷语义。
+     */
+    private static boolean matchesPath(String prefix, String path) {
+        if (prefix.endsWith("/")) {
+            return path.startsWith(prefix);
+        }
+        if (!prefix.contains("{")) {
+            return path.equals(prefix);
+        }
+        String[] segments = prefix.split("/", -1);
+        String[] parts = new String[segments.length];
+        for (int index = 0; index < segments.length; index++) {
+            String segment = segments[index];
+            parts[index] = segment.length() >= 2 && segment.startsWith("{") && segment.endsWith("}")
+                    ? "[^/]+"
+                    : Pattern.quote(segment);
+        }
+        return Pattern.compile(String.join("/", parts)).matcher(path).matches();
     }
 
     /** 主判据与可证伪探针共用同一个算法；探针不许自己 reimplement 一遍，否则证明的不是那条判据。 */

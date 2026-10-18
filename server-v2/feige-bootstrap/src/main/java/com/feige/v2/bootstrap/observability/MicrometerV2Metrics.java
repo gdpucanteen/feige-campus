@@ -86,6 +86,54 @@ public final class MicrometerV2Metrics implements V2Metrics {
         registry.counter("feige_v2_secondhand_profile_access_total").increment();
     }
 
+    @Override public void contentPublish(String result) {
+        registry.counter("feige_v2_content_publish_total", "result", normalize(result)).increment();
+    }
+
+    @Override public void errandOrderCreate(String result) {
+        registry.counter("feige_v2_errand_order_create_total", "result", normalize(result)).increment();
+    }
+
+    @Override public void authLogin(String method, String result) {
+        registry.counter("feige_v2_auth_login_total", "method", normalize(method), "result", normalize(result)).increment();
+    }
+
+    @Override public void riderApproval(String result) {
+        registry.counter("feige_v2_rider_approval_total", "result", normalize(result)).increment();
+    }
+
+    @Override public void paymentCallbackResult(String channel, String result) {
+        registry.counter("feige_v2_payment_callback_total", "channel", normalize(channel), "result", normalize(result)).increment();
+    }
+
+    @Override public void contentReview(String result) {
+        registry.counter("feige_v2_content_review_total", "result", normalize(result)).increment();
+    }
+
+    @Override public void commentCreate(String result) {
+        registry.counter("feige_v2_comment_create_total", "result", normalize(result)).increment();
+    }
+
+    @Override public void reaction(String kind, String result) {
+        registry.counter("feige_v2_reaction_total", "kind", normalize(kind), "result", normalize(result)).increment();
+    }
+
+    @Override public void refundRequest(String result) {
+        registry.counter("feige_v2_refund_request_total", "result", normalize(result)).increment();
+    }
+
+    @Override public void notificationSend(String type, String result) {
+        registry.counter("feige_v2_notification_send_total", "type", normalize(type), "result", normalize(result)).increment();
+    }
+
+    @Override public void followAction(String action, String result) {
+        registry.counter("feige_v2_follow_total", "action", normalize(action), "result", normalize(result)).increment();
+    }
+
+    @Override public void search(String scope) {
+        registry.counter("feige_v2_search_total", "scope", normalize(scope)).increment();
+    }
+
     private static String normalize(String value) {
         return value == null || value.isBlank() ? "unknown" : value;
     }

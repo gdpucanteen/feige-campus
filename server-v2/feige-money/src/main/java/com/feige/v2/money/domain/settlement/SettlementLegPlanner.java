@@ -181,6 +181,8 @@ public final class SettlementLegPlanner {
             case RIDER_DEBIT -> new Contra(platform.requireEscrow(), true);
             case ACTIVITY_FEE -> new Contra(platform.requireEscrow(), true);
             case ACTIVITY_REFUND -> new Contra(platform.requireEscrow(), false);
+            // 二手平台佣金：payer 是担保持有账户（LIABILITY 减少），对手方确认平台收入（REVENUE 增加）。
+            case SECONDHAND_PLATFORM_FEE -> new Contra(platform.requireRevenue(), true);
             // 双边类型若只给了一侧，说明命令构造有误，不做猜测；积分兑换必须以积分科目为付款方。
             case ESCROW_RELEASE, ESCROW_REFUND, TIP, SCORE_REDEEM -> throw ErrorCode.SETTLEMENT_NOT_ELIGIBLE
                     .of(kind + " 必须给出对应的双边账户（积分兑换需使用 SCORE 科目账户）");

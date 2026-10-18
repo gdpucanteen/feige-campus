@@ -38,6 +38,15 @@ public final class FollowApplicationService {
     private final TimeProvider time;
     private final UnitOfWork unitOfWork;
 
+    // 可选（关注/取关埋点）：默认 noop，纯社交单测环境零感知；生产装配期由 bootstrap 注入。
+    private volatile com.feige.v2.kernel.observability.V2Metrics metrics =
+            com.feige.v2.kernel.observability.V2Metrics.noop();
+
+    /** 业务指标端口：装配期由 bootstrap 在 compose 后注入。 */
+    public void setMetrics(com.feige.v2.kernel.observability.V2Metrics metrics) {
+        this.metrics = metrics == null ? com.feige.v2.kernel.observability.V2Metrics.noop() : metrics;
+    }
+
     public FollowApplicationService(FollowRepository follows, UserProfilePrivacyPort privacy,
                                     SocialActorQueryPort actors, NotificationApplicationService notifications,
 TimeProvider time, UnitOfWork unitOfWork) {
@@ -79,11 +88,14 @@ TimeProvider time, UnitOfWork unitOfWork) {
                 time.now(), source);
         Optional<FollowFact> inserted = follows.insertIfNew(candidate);
         if (inserted.isEmpty()) {
+            // 幂等重放：关系已存在，同样是一次成功的关注请求。
+            metrics.followAction("follow", "success");
             return new FollowResult(false, true, ctx.actorId(), followeeId);
         }
         notifications.issue(new NotificationApplicationService.Issuance(followeeId, ctx.actorId(),
                 Notification.NotificationAction.FOLLOW, Notification.NotificationTargetType.USER, ctx.actorId(),
                 null, ctx.tenantId(), "follow:" + ctx.actorId().value() + ":" + followeeId.value(), ctx.actorId()));
+        metrics.followAction("follow", "success");
         return new FollowResult(true, false, ctx.actorId(), followeeId);
     }
 
@@ -98,6 +110,7 @@ TimeProvider time, UnitOfWork unitOfWork) {
             return false;
         }
         follows.update(active.followId(), active.unfollow(time.now()));
+        metrics.followAction("unfollow", "success");
         return true;
     }
 

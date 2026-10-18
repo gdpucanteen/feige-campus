@@ -24,12 +24,23 @@ public final class PasswordAcceptance {
      * "分析器没看懂"糊过去的地方，所以把非空判定留在原地。
      */
     public static void requireAcceptable(IdentityPolicy policy, String raw, String identifier) {
+        requireAcceptable(policy, policy.minPasswordLength(), raw, identifier);
+    }
+
+    /**
+     * V88 可配置版：最小长度由调用方按 {@code security_policy} 解析后传入；
+     * {@code effectiveMinLength} 与 {@code policy.minPasswordLength()} 取较严者，避免把已生效的
+     * 固定下限调低后被误放宽。上限与"含字母和数字"仍取 {@link IdentityPolicy}。
+     */
+    public static void requireAcceptable(IdentityPolicy policy, int effectiveMinLength,
+                                         String raw, String identifier) {
         if (raw == null || raw.isBlank()) {
             throw ErrorCode.VALIDATION_FAILED.of("密码不得为空");
         }
+        int minLength = Math.max(policy.minPasswordLength(), effectiveMinLength);
         int length = raw.length();
-        DomainGuard.requireState(length >= policy.minPasswordLength(), ErrorCode.VALIDATION_FAILED,
-                "密码长度不得少于 " + policy.minPasswordLength());
+        DomainGuard.requireState(length >= minLength, ErrorCode.VALIDATION_FAILED,
+                "密码长度不得少于 " + minLength);
         DomainGuard.requireState(length <= policy.maxPasswordLength(), ErrorCode.VALIDATION_FAILED,
                 "密码长度不得超过 " + policy.maxPasswordLength());
         DomainGuard.requireState(!raw.equalsIgnoreCase(identifier), ErrorCode.VALIDATION_FAILED,

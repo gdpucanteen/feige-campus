@@ -123,9 +123,11 @@ public class AuthController {
                                @NotBlank @Size(max = 64) String captchaId,
                                @NotBlank @Size(max = 8) String captchaCode) {
 
-        LoginCommand toCommand() {
+        LoginCommand toCommand(HttpServletRequest request) {
+            // getRemoteAddr 已是 framework RemoteIpValve 还原后的真实客户端地址（与限流/审计同口径）。
             return new LoginCommand(identifier, credential,
-                    new DeviceDescriptor(deviceId, deviceFingerprint, deviceName), null);
+                    new DeviceDescriptor(deviceId, deviceFingerprint, deviceName), null,
+                    request.getRemoteAddr(), request.getHeader("User-Agent"));
         }
     }
 
@@ -245,7 +247,7 @@ public class AuthController {
             captcha.requireValid(com.feige.v2.identity.domain.CaptchaChallenge.PURPOSE_AUTH,
                     body.captchaId(), body.captchaCode());
         }
-        return AuthSessionTokensView.of(identity.login(body.toCommand(), V2Requests.context(request)));
+        return AuthSessionTokensView.of(identity.login(body.toCommand(request), V2Requests.context(request)));
     }
 
     /** 契约 {@code AuthCaptchaIssue}：图片以 PNG data URL 表达，客户端直接作为 img src。 */

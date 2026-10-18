@@ -74,34 +74,41 @@ public class PaymentCallbackApplicationService {
             CallbackSignatureVerifier.RawCallback raw) {
         Objects.requireNonNull(raw, "raw");
         metrics.paymentCallbackReceived(raw.channel().name());
-        CallbackSignatureVerifier.Translation translated = verifier.verify(raw);
-        if (!translated.verified()) {
-            metrics.paymentCallbackSignatureFailure(raw.channel().name());
-            throw ErrorCode.PAYMENT_CALLBACK_SIGNATURE_INVALID.of(translated.failureReason());
+        try {
+            CallbackSignatureVerifier.Translation translated = verifier.verify(raw);
+            if (!translated.verified()) {
+                metrics.paymentCallbackSignatureFailure(raw.channel().name());
+                throw ErrorCode.PAYMENT_CALLBACK_SIGNATURE_INVALID.of(translated.failureReason());
+            }
+            Long tenantId = merchantTenants.get(translated.merchantId());
+            if (tenantId == null) {
+                metrics.tenantMismatch();
+                // 收不到可归属的租户，只能拒收：绝不能按“某个默认租户”入账。
+                throw ErrorCode.PAYMENT_CALLBACK_MERCHANT_MISMATCH.of("未登记的商户号，无法归属租户");
+            }
+            // V2 约定 out_trade_no = 本地支付订单号字符串；非订单号形态的报文留给
+            // findByChannelTransaction 兜底，最终由 UNKNOWN_ORDER 明确拒绝。
+            PublicId orderId = PublicId.isValid(translated.outTradeNo())
+                    ? PublicId.parse(translated.outTradeNo())
+                    : null;
+            PaymentApplicationService.CallbackResult result = payments.handleCallback(new PaymentGatewayPort.ChannelCallback(
+                    tenantId,
+                    orderId,
+                    raw.channel(),
+                    translated.channelTransactionId(),
+                    translated.merchantId(),
+                    translated.paidAmount(),
+                    translated.outcome(),
+                    null,
+                    translated.notificationId(),
+                    translated.payloadDigest(),
+                    raw.body(),
+                    translated.certificateSerial()));
+            metrics.paymentCallbackResult(raw.channel().name(), "success");
+            return result;
+        } catch (RuntimeException ex) {
+            metrics.paymentCallbackResult(raw.channel().name(), "failure");
+            throw ex;
         }
-        Long tenantId = merchantTenants.get(translated.merchantId());
-        if (tenantId == null) {
-            metrics.tenantMismatch();
-            // 收不到可归属的租户，只能拒收：绝不能按“某个默认租户”入账。
-            throw ErrorCode.PAYMENT_CALLBACK_MERCHANT_MISMATCH.of("未登记的商户号，无法归属租户");
-        }
-        // V2 约定 out_trade_no = 本地支付订单号字符串；非订单号形态的报文留给
-        // findByChannelTransaction 兜底，最终由 UNKNOWN_ORDER 明确拒绝。
-        PublicId orderId = PublicId.isValid(translated.outTradeNo())
-                ? PublicId.parse(translated.outTradeNo())
-                : null;
-        return payments.handleCallback(new PaymentGatewayPort.ChannelCallback(
-                tenantId,
-                orderId,
-                raw.channel(),
-                translated.channelTransactionId(),
-                translated.merchantId(),
-                translated.paidAmount(),
-                translated.outcome(),
-                null,
-                translated.notificationId(),
-                translated.payloadDigest(),
-                raw.body(),
-                translated.certificateSerial()));
     }
 }

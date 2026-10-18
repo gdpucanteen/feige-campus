@@ -56,8 +56,11 @@ class RiderSelfServiceGuardTest {
     private final CommerceFakes.RiderDocuments documents = new CommerceFakes.RiderDocuments();
     private final CommerceFakes.Riders eligibility = new CommerceFakes.Riders(2, 5_000);
     private final CommerceFakes.ErrandOrders orders = new CommerceFakes.ErrandOrders();
+    private final CommerceFakes.EvidenceMedia media = new CommerceFakes.EvidenceMedia();
+    private final CommerceFakes.Events events = new CommerceFakes.Events();
+    private final CommerceFakes.Identifiers identifiers = new CommerceFakes.Identifiers();
     private final RiderApplicationService service = new RiderApplicationService(profiles, documents, eligibility,
-            orders, time, "terms-2026-v1");
+            orders, media, events, identifiers, time, "terms-2026-v1");
 
     private final PublicId rider = PublicId.random();
 
@@ -158,6 +161,9 @@ class RiderSelfServiceGuardTest {
         profiles.put(platformRow(RiderQualification.Level.VERIFIED, APPROVED_AT, null, 3L));
         PublicId first = PublicId.random();
         PublicId second = PublicId.random();
+        media.publish(TENANT, first, rider, "sha-first");
+        media.publish(TENANT, second, rider, "sha-second");
+        profiles.markTrainingPassedForTest(rider, T0); // V91：提交材料前必须已通过规则培训考试
 
         EligibilityView afterFirst = service.submitDocuments(actor(), new SubmitDocuments(
                 List.of(new DocumentSubmission(RiderDocument.Type.ID_CARD, first)), "terms-2026-v1"));
@@ -178,8 +184,11 @@ class RiderSelfServiceGuardTest {
         service.updateMyProfile(actor(), new UpdateRiderProfile(List.of("东苑", "图书馆"),
                 RiderSelfService.VehicleType.BICYCLE, true));
 
+        PublicId studentCard = PublicId.random();
+        media.publish(TENANT, studentCard, rider, "sha-sc");
+        profiles.markTrainingPassedForTest(rider, T0); // V91：提交材料前必须已通过规则培训考试
         service.submitDocuments(actor(), new SubmitDocuments(List.of(new DocumentSubmission(
-                RiderDocument.Type.STUDENT_CARD, PublicId.random())), "terms-2026-v1"));
+                RiderDocument.Type.STUDENT_CARD, studentCard)), "terms-2026-v1"));
 
         RiderSelfService after = stored().selfService();
         assertThat(after.serviceAreas()).containsExactly("东苑", "图书馆");
@@ -191,9 +200,14 @@ class RiderSelfServiceGuardTest {
     @Test
     @DisplayName("撤回后材料从清单里消失；再撤回一次是 404 而不是静默成功")
     void withdrawnDocumentsLeaveTheSubmittedList() {
+        PublicId sc = PublicId.random();
+        PublicId vl = PublicId.random();
+        media.publish(TENANT, sc, rider, "sha-sc2");
+        media.publish(TENANT, vl, rider, "sha-vl");
+        profiles.markTrainingPassedForTest(rider, T0); // V91：提交材料前必须已通过规则培训考试
         service.submitDocuments(actor(), new SubmitDocuments(List.of(
-                new DocumentSubmission(RiderDocument.Type.STUDENT_CARD, PublicId.random()),
-                new DocumentSubmission(RiderDocument.Type.VEHICLE_LICENSE, PublicId.random())), "terms-2026-v1"));
+                new DocumentSubmission(RiderDocument.Type.STUDENT_CARD, sc),
+                new DocumentSubmission(RiderDocument.Type.VEHICLE_LICENSE, vl)), "terms-2026-v1"));
 
         EligibilityView before = service.myEligibility(actor());
         assertThat(before.submittedDocuments()).containsExactly(RiderDocument.Type.STUDENT_CARD,
@@ -243,6 +257,33 @@ class RiderSelfServiceGuardTest {
     void serviceAreasMustNotContainSeparator() {
         assertDenied(() -> service.updateMyProfile(actor(), new UpdateRiderProfile(List.of("东门,西门"),
                 RiderSelfService.VehicleType.BICYCLE, false)), ErrorCode.VALIDATION_FAILED);
+    }
+
+    @Test
+    @DisplayName("V91 培训考试门禁：未通过培训提交材料被拒；<80 分不落库；>=80 分通过后可提交")
+    void trainingExamGateGuardsDocumentSubmission() {
+        // 先建档（markTrainingPassed 要求行存在，与生产同口径）
+        service.updateMyProfile(actor(), new UpdateRiderProfile(List.of("东苑"),
+                RiderSelfService.VehicleType.BICYCLE, true));
+
+        // 未通过培训：提交材料直接被后端闸拦下
+        assertDenied(() -> service.submitDocuments(actor(), new SubmitDocuments(
+                List.of(new DocumentSubmission(RiderDocument.Type.ID_CARD, PublicId.random())), "terms-2026-v1")),
+                ErrorCode.VALIDATION_FAILED);
+
+        // 低于 80 分：不落通过事实
+        assertDenied(() -> service.submitTrainingExam(actor(), 79), ErrorCode.VALIDATION_FAILED);
+        assertThat(profiles.findTrainingPassedAt(TENANT, rider)).isEmpty();
+
+        // 80 分：落通过事实
+        RiderApplicationService.TrainingExamResult passed = service.submitTrainingExam(actor(), 88);
+        assertThat(passed.passed()).isTrue();
+        assertThat(passed.passedAt()).isEqualTo(T0);
+        assertThat(profiles.findTrainingPassedAt(TENANT, rider)).contains(T0);
+
+        // 重考是幂等空操作，不抛冲突
+        RiderApplicationService.TrainingExamResult again = service.submitTrainingExam(actor(), 95);
+        assertThat(again.passedAt()).isEqualTo(T0);
     }
 
     // ------------------------------------------------------------------ 夹具

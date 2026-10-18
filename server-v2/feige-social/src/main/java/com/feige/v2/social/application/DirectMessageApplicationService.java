@@ -136,6 +136,14 @@ public final class DirectMessageApplicationService {
 
     // ------------------------------------------------------------------ 会话
 
+    /**
+     * 管理端按参与对查会话（V86 二手订单聊天接线）：只读，不改未读位点；
+     * 租户收窄由 findBetween 的 tenantId 谓词承担。查无 = 空 Optional。
+     */
+    public java.util.Optional<Conversation> findBetweenForAdmin(long tenantId, PublicId first, PublicId second) {
+        return conversations.findBetween(first, second, tenantId);
+    }
+
     public Conversation open(SocialCommandContext ctx, PublicId recipientId) {
         return unitOfWork.inTransaction(() -> openInTx(ctx, recipientId));
     }
@@ -284,6 +292,12 @@ public final class DirectMessageApplicationService {
 
     private SendReceipt sendInTx(SocialCommandContext ctx, PublicId recipientId, String body,
                                  PublicId quotedContentId) {
+        // 禁言守卫（V92）：被禁言账号不能发私信。在任何写之前拒绝——不开会话、不落消息。
+        AuthorSnapshot sender = actors.findActor(ctx.actorId())
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("发送者不存在"));
+        if (sender.mutedNow(time.now())) {
+            throw new V2Exception(ErrorCode.ACCOUNT_MUTED, sender.mutedMessage(time.now()));
+        }
         // 拉黑守卫（V55 双向静默）：任何写之前拒绝——不开会话、不落消息、不投递、不发通知
         userBlocks.requireNotBlocked(ctx.tenantId(), ctx.actorId(), recipientId);
         Conversation conversation = open(ctx, recipientId);
@@ -444,14 +458,19 @@ public final class DirectMessageApplicationService {
 
     // ------------------------------------------------------------------ 读取与投递
 
-    /** 会话消息流：只有参与者可读；引用内容按<b>读取者</b>权限呈现。 */
+    /**
+     * 会话消息流：只有参与者可读；引用内容按<b>读取者</b>权限呈现。
+     *
+     * <p>分页<b>最新优先</b>：首页（无游标）即最新一页，游标回走取更早一页——进入会话先看最新，
+     * 向上翻是历史。返回页内为倒序（最新在前），调用方按时间升序渲染时需自行归位。
+     */
     public CursorPage<MessageView> thread(SocialCommandContext ctx, PublicId conversationId, String cursor,
                                           int limit) {
         Conversation conversation = loadConversation(conversationId);
         conversation.requireParticipant(ctx.actorId());
         // 租户闸：同 markMessageReadInTx（D-FA-020）
         ctx.tenant().requireSameTenant(conversation.tenantId());
-        // 已读真源在 direct_message.read_at，不维护会话级位点；after 传 null，按游标分页。
+        // 已读真源在 direct_message.read_at，不维护会话级位点；after 传 null，按"最新优先"游标分页。
         CursorPage<DirectMessage> page = messages.pageOf(conversationId, null,
                 cursor, settings.get().clamp(limit, 100));
         List<MessageView> views = new ArrayList<>(page.items().size());

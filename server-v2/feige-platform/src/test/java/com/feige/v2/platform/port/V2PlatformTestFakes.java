@@ -1250,4 +1250,20 @@ public final class V2PlatformTestFakes {
                     .toList();
         }
     }
+
+    /** 媒体命令幂等的内存假体：同键 putIfAbsent，指纹比较交给消费方（与真库唯一索引口径一致）。 */
+    public static final class FakeMediaIdempotencyLog implements MediaIdempotencyLog {
+
+        public final Map<String, RecordedResult> rows = new LinkedHashMap<>();
+
+        @Override
+        public Optional<RecordedResult> find(String scopedKey) {
+            return Optional.ofNullable(rows.get(scopedKey));
+        }
+
+        @Override
+        public void record(String scopedKey, String requestFingerprint, String resultRef, Instant occurredAt) {
+            rows.putIfAbsent(scopedKey, new RecordedResult(requestFingerprint, resultRef, occurredAt));
+        }
+    }
 }

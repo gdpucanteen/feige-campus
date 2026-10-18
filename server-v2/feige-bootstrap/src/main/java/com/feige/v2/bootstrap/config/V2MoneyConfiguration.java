@@ -438,6 +438,7 @@ public class V2MoneyConfiguration {
     MoneyJobDispatcher moneyJobDispatcher(MoneyDurableJobWorker worker,
                                           MoneyConfiguration configuration,
                                           MoneyConfiguration.PortBundle ports,
+                                          TimeProvider time,
                                           @Value("${feige.v2.events.jobs.batch-size:20}") int batchSize,
                                           @Value("${feige.v2.events.jobs.lease:60s}") Duration lease,
                                           @Value("${feige.v2.events.jobs.worker-id:}") String configuredWorkerId,
@@ -446,7 +447,7 @@ public class V2MoneyConfiguration {
                 ? "money-job-" + UUID.randomUUID().toString().substring(0, 8)
                 : configuredWorkerId.trim();
         return new MoneyJobDispatcher(worker, workerId, batchSize, lease, configuration.merchantRouting(),
-                ports.gateway(), ports.jobs(), statementImport);
+                ports.gateway(), ports.jobs(), statementImport, time);
     }
 
     // ---------------------------------------------------------------- 私有构造辅助

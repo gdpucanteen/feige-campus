@@ -137,10 +137,11 @@ class SettlementFailureDurabilityTest {
 
         @Override
         public synchronized Optional<SettlementRecord> findByUniqueKey(long tenantId, PublicId orderId,
-                                                                      SettlementCommand.SettlementKind kind) {
+                                                                      SettlementCommand.SettlementKind kind,
+                                                                      String uniqueSuffix) {
             return rows.values().stream()
                     .filter(record -> record.tenantId() == tenantId && record.orderId().equals(orderId)
-                            && record.kind() == kind)
+                            && record.kind() == kind && record.uniqueSuffix().equals(uniqueSuffix))
                     .findFirst();
         }
 
@@ -161,8 +162,9 @@ class SettlementFailureDurabilityTest {
             if (findByBusinessEvent(record.businessEventId()).isPresent()) {
                 throw new IllegalStateException("唯一键 business_event_id 冲突");
             }
-            if (findByUniqueKey(record.tenantId(), record.orderId(), record.kind()).isPresent()) {
-                throw new IllegalStateException("唯一键 (tenant_id, order_id, kind) 冲突");
+            if (findByUniqueKey(record.tenantId(), record.orderId(), record.kind(), record.uniqueSuffix())
+                    .isPresent()) {
+                throw new IllegalStateException("唯一键 (tenant_id, order_id, kind, unique_suffix) 冲突");
             }
             rows.put(record.settlementId(), record);
             return record;

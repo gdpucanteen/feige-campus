@@ -632,9 +632,10 @@ public class V2CommerceConfiguration {
             com.feige.v2.commerce.port.ErrandOrderRepository errandOrders,
             AuditTrailPort audit, CommercePolicy policy, TimeProvider time,
             com.feige.v2.kernel.tx.UnitOfWork unitOfWork,
-            com.feige.v2.commerce.port.RiderEligibilityPort riderEligibility) {
+            com.feige.v2.commerce.port.RiderEligibilityPort riderEligibility,
+            com.feige.v2.commerce.application.ErrandLocationService errandLocationService) {
         return new com.feige.v2.commerce.application.ErrandHandoffService(handoffs, errandOrders, audit,
-                policy.systemOperatorId(), time, unitOfWork, riderEligibility);
+                policy.systemOperatorId(), time, unitOfWork, riderEligibility, errandLocationService);
     }
 
     @Bean
@@ -805,6 +806,18 @@ public class V2CommerceConfiguration {
     com.feige.v2.bootstrap.event.ErrandEvidenceRetentionWorker errandEvidenceRetentionWorker(
             com.feige.v2.commerce.application.ErrandEvidenceService evidenceService) {
         return new com.feige.v2.bootstrap.event.ErrandEvidenceRetentionWorker(evidenceService);
+    }
+
+    /**
+     * 跑腿证据审核回写循环（ER-4）：把 {@code reconcilePendingEvidence} 接进调度循环。
+     *
+     * <p>证据提交时媒体尚未过审就落 {@code PENDING}，此后媒体出结论却没有回写点——{@code PENDING}
+     * 永不推进、{@code REJECTED} 永不产生，REQUIRED 策略下订单卡死。本循环按媒体当前事实推进。
+     */
+    @Bean
+    com.feige.v2.bootstrap.event.ErrandEvidenceReconciliationWorker errandEvidenceReconciliationWorker(
+            com.feige.v2.commerce.application.ErrandEvidenceService evidenceService) {
+        return new com.feige.v2.bootstrap.event.ErrandEvidenceReconciliationWorker(evidenceService);
     }
 
     /**

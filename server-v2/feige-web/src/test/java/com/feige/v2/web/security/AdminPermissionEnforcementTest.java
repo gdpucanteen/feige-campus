@@ -299,6 +299,29 @@ class AdminPermissionEnforcementTest {
         assertRefused("/api/v2/admin/%2Froles");
     }
 
+    @Test
+    @DisplayName("安全中心：版主持论坛键仍被 security.policy 拒；平台管理员全键放行")
+    void securityConsoleRequiresPlatformScopedKey() {
+        loginAs(ActorRole.MODERATOR);
+        when(permissions.effectivePermissions(any()))
+                .thenReturn(AdminPermissionService.EffectivePermissions.builtIn(MODERATOR_KEYS));
+        assertThatThrownBy(() -> interceptor.preHandle(forged("PUT", "/api/v2/admin/security/policy"),
+                new MockHttpServletResponse(), new Object()))
+                .isInstanceOfSatisfying(V2Exception.class, ex -> {
+                    assertThat(ex.errorCode()).isEqualTo(ErrorCode.ACCESS_DENIED);
+                    assertThat(ex.detail()).contains("security.policy");
+                });
+
+        // 平台管理员：目录全键（含 security.*）→ 同一条规则放行
+        loginAs(ActorRole.PLATFORM_ADMIN);
+        when(permissions.effectivePermissions(any()))
+                .thenReturn(AdminPermissionService.EffectivePermissions.builtIn(
+                        com.feige.v2.identity.application.AdminPermissionCatalog
+                                .builtInKeys(ActorRole.PLATFORM_ADMIN)));
+        assertThat(interceptor.preHandle(forged("PUT", "/api/v2/admin/security/policy"),
+                new MockHttpServletResponse(), new Object())).isTrue();
+    }
+
     private void assertRefused(String requestUri) {
         assertThatThrownBy(() -> interceptor.preHandle(forged("GET", requestUri),
                 new MockHttpServletResponse(), new Object()))

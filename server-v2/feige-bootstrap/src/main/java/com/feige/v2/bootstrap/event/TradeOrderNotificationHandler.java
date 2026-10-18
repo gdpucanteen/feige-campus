@@ -144,6 +144,25 @@ public final class TradeOrderNotificationHandler {
                 "你的跑腿订单已被接单", null);
     }
 
+    /** errand.riderApproved：管理端审批通过 → 通知骑手本人可开始接单（S3）。 */
+    public String onRiderApproved(DomainEventEnvelope<?> envelope) {
+        PublicId riderId = PublicId.parse(envelope.aggregateId());
+        return notify(envelope, riderId, null, "ERRAND_RIDER_APPROVED", "rider_profile", riderId,
+                "骑手认证已通过", "骑手认证已通过，可开始接单");
+    }
+
+    /** errand.riderDenied：管理端驳回 → 通知骑手本人（含驳回原因，S3）。 */
+    public String onRiderDenied(DomainEventEnvelope<?> envelope) {
+        JsonNode payload = EventPayloads.payloadOf(envelope);
+        PublicId riderId = PublicId.parse(envelope.aggregateId());
+        String reason = EventPayloads.optionalText(payload, "reason");
+        String body = reason == null || reason.isBlank()
+                ? "骑手认证未通过，请重新提交材料"
+                : "骑手认证未通过：" + reason;
+        return notify(envelope, riderId, null, "ERRAND_RIDER_DENIED", "rider_profile", riderId,
+                "骑手认证未通过", body);
+    }
+
     private String notify(DomainEventEnvelope<?> envelope, PublicId recipientId, PublicId actorId,
                           String action, String targetType, PublicId targetId, String title, String body) {
         NotificationApplicationService.NotificationOutcome outcome = notifications.notifyRecipient(

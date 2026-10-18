@@ -53,8 +53,9 @@ class LoginLockoutPersistenceTest {
         assertThat(harness.audit.denied()).anySatisfy(fact ->
                 assertThat(String.valueOf(fact)).contains("锁定生效"));
 
-        // 锁定期内即使口令正确也拒绝；且文案不区分锁定与口令错误（锁定状态不得成为枚举信号）。
-        assertRejected(ErrorCode.AUTH_INVALID_CREDENTIALS, () -> harness.login("hunted"));
+        // 锁定期内即使口令正确也拒绝；返回独立错误码 LOGIN_LOCKED，前端据此提示"请 N 分钟后重试"
+        // 而不是让用户改密码。这是产品上显式放宽防枚举口径的取舍。
+        assertRejected(ErrorCode.LOGIN_LOCKED, () -> harness.login("hunted"));
     }
 
     @Test
@@ -70,7 +71,8 @@ class LoginLockoutPersistenceTest {
                     new LoginCommand("hunted", "Wrong-Pass-" + which, harness.device("dev-hunted"), null),
                     harness.trace("bad-" + which)));
         }
-        assertRejected(ErrorCode.AUTH_INVALID_CREDENTIALS, () -> harness.login("hunted"));
+        // 锁定期内正确密码也拒绝，返回独立错误码 LOGIN_LOCKED。
+        assertRejected(ErrorCode.LOGIN_LOCKED, () -> harness.login("hunted"));
 
         harness.advance(Duration.ofMinutes(10).plusSeconds(1));
         assertThat(harness.login("hunted").accountId()).isEqualTo(accountId);
@@ -111,12 +113,16 @@ class LoginLockoutPersistenceTest {
         harness.seedSchool(SCHOOL_A);
         var accountId = harness.register("hunted", SCHOOL_A).accountId();
 
-        for (int attempt = 1; attempt <= 6; attempt++) {
+        for (int attempt = 1; attempt <= 5; attempt++) {
             int which = attempt;
             assertRejected(ErrorCode.AUTH_INVALID_CREDENTIALS, () -> harness.services.identity().login(
                     new LoginCommand("hunted", "Wrong-Pass-" + which, harness.device("dev-hunted"), null),
                     harness.trace("bad-" + which)));
         }
+        // 第 6 次尝试已落在锁定期：即使密码错误，也走锁定分支返回 LOGIN_LOCKED。
+        assertRejected(ErrorCode.LOGIN_LOCKED, () -> harness.services.identity().login(
+                new LoginCommand("hunted", "Wrong-Pass-6", harness.device("dev-hunted"), null),
+                harness.trace("bad-6")));
 
         assertThat(harness.credentialStore.findByAccountId(accountId).orElseThrow().version())
                 .as("凭据 version 只属于真实凭据变更（改密），登录失败不得递增")

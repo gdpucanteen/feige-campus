@@ -165,13 +165,17 @@ public final class JooqDirectMessageRepository implements DirectMessageRepositor
             condition = condition.and(CREATED_AT.gt(utc(after)));
         }
         if (cursor != null && !cursor.isBlank()) {
-            condition = condition.and(ID.gt(UuidBytes.toBytes(PublicId.parse(cursor).uuid())));
+            // 回走游标：id < cursor 取"更早一页"。与 orderBy(ID.desc()) 配套，游标 = 上一页最旧一条。
+            condition = condition.and(ID.lt(UuidBytes.toBytes(PublicId.parse(cursor).uuid())));
         }
         int bounded = Math.max(1, limit);
+        // 最新优先（desc）+ 回走游标：首页即最新一页，"加载更早"逐页回走——
+        // 与楼中楼 / 会话列表 / 通知同一约定。此前误用 asc + id > cursor：首页返回的是会话最早
+        // 的一页，且新消息（id 更大）永远落不进首页，"查看更早"实际拉的是更新的消息（方向相反）。
         List<DirectMessage> fetched = dsl.select(COLUMNS).from(MESSAGE).join(CONVERSATION)
                 .on(CONVERSATION_ID.eq(field(name("conversation", "id"), byte[].class)))
                 .where(condition)
-                .orderBy(ID.asc())
+                .orderBy(ID.desc())
                 .limit(bounded + 1)
                 .fetch(this::map);
         return SocialValues.pageOf(fetched, bounded, message -> message.id().value());

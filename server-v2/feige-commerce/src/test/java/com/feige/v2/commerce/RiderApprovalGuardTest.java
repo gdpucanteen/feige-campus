@@ -57,10 +57,13 @@ class RiderApprovalGuardTest {
     private final CommerceFakes.RiderDocuments documents = new CommerceFakes.RiderDocuments();
     private final CommerceFakes.Riders eligibility = new CommerceFakes.Riders(2, 5_000);
     private final CommerceFakes.ErrandOrders orders = new CommerceFakes.ErrandOrders();
+    private final CommerceFakes.EvidenceMedia media = new CommerceFakes.EvidenceMedia();
+    private final CommerceFakes.Events events = new CommerceFakes.Events();
+    private final CommerceFakes.Identifiers identifiers = new CommerceFakes.Identifiers();
     /** P3-29：本租户的校园区域（setAllowedZone 的区域名校验按它判"存在吗"）。 */
     private final CommerceFakes.ErrandCampusZones zones = new CommerceFakes.ErrandCampusZones();
     private final RiderApplicationService service = new RiderApplicationService(profiles, documents, eligibility,
-            orders, time, "terms-2026-v1");
+            orders, media, events, identifiers, time, "terms-2026-v1");
 
     {
         // 装配根同一模式：compose 之后注入一次。测试里显式注入，否则 setAllowedZone 走
@@ -75,7 +78,7 @@ class RiderApprovalGuardTest {
     void approveFlipsPendingToActive() {
         profiles.put(platformRow(RiderQualification.Level.BASIC, null, null, 1L));
 
-        RiderProfileView view = service.approve(admin(), rider);
+        RiderProfileView view = service.approve(admin(), rider, null);
 
         assertThat(view.state()).isEqualTo(RiderProfile.State.ACTIVE);
         RiderProfile after = stored();
@@ -92,7 +95,7 @@ class RiderApprovalGuardTest {
         PublicId firstApprover = PublicId.random();
         profiles.put(platformRow(RiderQualification.Level.BASIC, APPROVED_AT, null, 4L, firstApprover));
 
-        assertDenied(() -> service.approve(admin(), rider), ErrorCode.CONFLICT);
+        assertDenied(() -> service.approve(admin(), rider, null), ErrorCode.CONFLICT);
 
         RiderProfile after = stored();
         assertThat(after.qualification().approvedAt()).isEqualTo(APPROVED_AT);
@@ -103,7 +106,7 @@ class RiderApprovalGuardTest {
     @Test
     @DisplayName("审批：没有档案行是 404，不会顺手给一个假档案审批")
     void approveMissingProfileIsNotFound() {
-        assertDenied(() -> service.approve(admin(), rider), ErrorCode.RESOURCE_NOT_FOUND);
+        assertDenied(() -> service.approve(admin(), rider, null), ErrorCode.RESOURCE_NOT_FOUND);
         assertThat(profiles.findByRider(TENANT, rider)).isEmpty();
     }
 
@@ -113,7 +116,7 @@ class RiderApprovalGuardTest {
         profiles.put(platformRow(RiderQualification.Level.BASIC, null, null, 1L));
         assertThat(service.myProfile(admin()).state()).isEqualTo(RiderProfile.State.PENDING);
 
-        service.approve(admin(), rider);
+        service.approve(admin(), rider, null);
 
         assertThat(service.myProfile(admin()).state()).isEqualTo(RiderProfile.State.ACTIVE);
     }
@@ -221,7 +224,7 @@ class RiderApprovalGuardTest {
         // 竞态替身：读路径落后一格（服务读到 version=4，库里已是 5——另一位管理员刚改过档案）。
         // 这比"直接把 expectVersion 写错"更真实：服务层唯一的失配来源就是读-写之间的那段时间。
         RiderApplicationService racing = new RiderApplicationService(new LaggingReadProfiles(profiles), documents,
-                eligibility, orders, time, "terms-2026-v1");
+                eligibility, orders, media, events, identifiers, time, "terms-2026-v1");
 
         assertDenied(() -> racing.setQualification(admin(), rider, RiderQualification.Level.PRO),
                 ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
@@ -310,6 +313,16 @@ class RiderApprovalGuardTest {
         public boolean clearDenial(long tenantId, PublicId riderId, Instant clearedAt, long expectVersion) {
             return delegate.clearDenial(tenantId, riderId, clearedAt, expectVersion);
         }
+
+        @Override
+        public java.util.Optional<Instant> findTrainingPassedAt(long tenantId, PublicId riderId) {
+            return delegate.findTrainingPassedAt(tenantId, riderId);
+        }
+
+        @Override
+        public boolean markTrainingPassed(long tenantId, PublicId riderId, Instant passedAt) {
+            return delegate.markTrainingPassed(tenantId, riderId, passedAt);
+        }
     }
 
     @Test
@@ -385,7 +398,7 @@ class RiderApprovalGuardTest {
     void serviceWindowStaleVersionIsConflict() {
         profiles.put(platformRow(RiderQualification.Level.BASIC, APPROVED_AT, null, 4L));
         RiderApplicationService racing = new RiderApplicationService(new LaggingReadProfiles(profiles), documents,
-                eligibility, orders, time, "terms-2026-v1");
+                eligibility, orders, media, events, identifiers, time, "terms-2026-v1");
 
         assertDenied(() -> racing.setServiceWindow(admin(), rider, LocalTime.of(8, 0), LocalTime.of(22, 0)),
                 ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
@@ -441,7 +454,7 @@ class RiderApprovalGuardTest {
 
         // 真要写一个名字却没有注入校验服务：必须吵，不能静默跳过
         RiderApplicationService unwired = new RiderApplicationService(profiles, documents, eligibility,
-                orders, time, "terms-2026-v1");
+                orders, media, events, identifiers, time, "terms-2026-v1");
         assertDenied(() -> unwired.setAllowedZone(admin(), rider, "东区"), ErrorCode.INTERNAL_ERROR);
     }
 
@@ -461,7 +474,7 @@ class RiderApprovalGuardTest {
         zones.put(zone("东区"));
         profiles.put(platformRow(RiderQualification.Level.BASIC, APPROVED_AT, null, 4L));
         RiderApplicationService racing = new RiderApplicationService(new LaggingReadProfiles(profiles), documents,
-                eligibility, orders, time, "terms-2026-v1");
+                eligibility, orders, media, events, identifiers, time, "terms-2026-v1");
         racing.setCampusZoneService(zoneService());
 
         assertDenied(() -> racing.setAllowedZone(admin(), rider, "东区"),

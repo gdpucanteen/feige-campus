@@ -1,5 +1,7 @@
 package com.feige.v2.web.rest.identity;
 
+import java.io.InputStream;
+
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
@@ -97,6 +99,9 @@ class V2IdentityEndpointTest {
                         // octet-stream 的 byte[] 请求体必须有 ByteArrayHttpMessageConverter，
                         // 否则 standalone MockMvc 只挂 Jackson 会回 415 而不是真的读字节。
                         new org.springframework.http.converter.ByteArrayHttpMessageConverter(),
+                        // 代理上传已从 byte[] 改为 Resource（CT-D2：流式封顶读取），
+                        // 缺 ResourceHttpMessageConverter 会让证据上传端点回 415。
+                        new org.springframework.http.converter.ResourceHttpMessageConverter(),
                         new org.springframework.http.converter.json.JacksonJsonHttpMessageConverter(viewMapper))
                 .addFilters(new TraceIdFilter(), authentication)
                 .build();
@@ -348,9 +353,9 @@ class V2IdentityEndpointTest {
                 .andExpect(status().isNoContent())
                 .andExpect(content().string(""));
 
-        ArgumentCaptor<byte[]> payload = ArgumentCaptor.forClass(byte[].class);
+        ArgumentCaptor<InputStream> payload = ArgumentCaptor.forClass(InputStream.class);
         verify(verifications).storeProxiedEvidence(any(), any(), eq(VERIFICATION), payload.capture());
-        org.assertj.core.api.Assertions.assertThat(new String(payload.getValue(),
+        org.assertj.core.api.Assertions.assertThat(new String(payload.getValue().readAllBytes(),
                 java.nio.charset.StandardCharsets.UTF_8)).isEqualTo("png-bytes");
     }
 

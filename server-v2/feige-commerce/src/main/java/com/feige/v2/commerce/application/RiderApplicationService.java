@@ -3,6 +3,7 @@ package com.feige.v2.commerce.application;
 import java.time.Instant;
 import java.time.LocalTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -16,10 +17,15 @@ import com.feige.v2.commerce.domain.errand.RiderStanding;
 import com.feige.v2.commerce.domain.support.Invariant;
 import com.feige.v2.commerce.domain.support.MinuteOfDayWindow;
 import com.feige.v2.commerce.application.ErrandCampusZoneService;
+import com.feige.v2.commerce.port.ErrandEvidenceMediaPort;
+import com.feige.v2.commerce.port.DomainEventPublisher;
 import com.feige.v2.commerce.port.ErrandOrderRepository;
+import com.feige.v2.commerce.port.OrderNumberGenerator;
 import com.feige.v2.commerce.port.RiderDocumentRepository;
 import com.feige.v2.commerce.port.RiderEligibilityPort;
 import com.feige.v2.commerce.port.RiderProfileRepository;
+import com.feige.v2.contracts.event.DomainEventEnvelope;
+import com.feige.v2.contracts.event.EventKind;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
@@ -71,15 +77,23 @@ public class RiderApplicationService {
     private final RiderDocumentRepository documents;
     private final RiderEligibilityPort eligibility;
     private final ErrandOrderRepository orders;
+    private final ErrandEvidenceMediaPort media;
+    private final DomainEventPublisher events;
+    private final OrderNumberGenerator identifiers;
     private final TimeProvider time;
 
     public RiderApplicationService(RiderProfileRepository profiles, RiderDocumentRepository documents,
                                    RiderEligibilityPort eligibility, ErrandOrderRepository orders,
+                                   ErrandEvidenceMediaPort media, DomainEventPublisher events,
+                                   OrderNumberGenerator identifiers,
                                    TimeProvider time, String riderTermsVersion) {
         this.profiles = Objects.requireNonNull(profiles, "profiles");
         this.documents = Objects.requireNonNull(documents, "documents");
         this.eligibility = Objects.requireNonNull(eligibility, "eligibility");
         this.orders = Objects.requireNonNull(orders, "orders");
+        this.media = Objects.requireNonNull(media, "media");
+        this.events = Objects.requireNonNull(events, "events");
+        this.identifiers = Objects.requireNonNull(identifiers, "identifiers");
         this.time = Objects.requireNonNull(time, "time");
         this.riderTermsVersion = Invariant.requireText(riderTermsVersion, ErrorCode.INTERNAL_ERROR,
                 "骑手条款版本未配置（feige.v2.errand.rider-terms-version）");
@@ -187,6 +201,37 @@ public class RiderApplicationService {
     // ------------------------------------------------------------------ 写
 
     /**
+     * 提交骑手规则培训考试成绩（V91）：score &gt;= 80 才落 {@code training_passed_at}。
+     *
+     * <p>这是 {@link #submitDocuments} 的后端前置事实：未通过者连材料都递不进来。
+     * 已通过的档案再考一次是幂等空操作（仓储谓词 {@code training_passed_at IS NULL}），
+     * 返回既有通过时刻，不抛乐观锁冲突。
+     *
+     * @param score 考试成绩（0~100）
+     */
+    public TrainingExamResult submitTrainingExam(ActiveTenant actor, int score) {
+        Objects.requireNonNull(actor, "actor");
+        Invariant.check(score >= 0 && score <= 100, ErrorCode.VALIDATION_FAILED,
+                "培训考试成绩必须在 0~100 之间，收到 " + score);
+        // 没有档案行先要求骑手自助建档（与 myProfile 同一 404 口径），不在这里顺手建。
+        requireProfile(actor, time.now());
+        if (score < 80) {
+            throw ErrorCode.VALIDATION_FAILED.of(
+                    "培训考试未通过（需 80 分及以上），当前 " + score + " 分，请重新学习后再考");
+        }
+        Instant now = time.now();
+        boolean firstPass = profiles.markTrainingPassed(actor.tenantId(), actor.actorId(), now);
+        Instant passedAt = firstPass ? now
+                : profiles.findTrainingPassedAt(actor.tenantId(), actor.actorId())
+                        .orElse(now);
+        return new TrainingExamResult(true, passedAt);
+    }
+
+    /** 培训考试提交结果：passed 恒为 true（未达线直接抛业务异常），passedAt 为通过时刻。 */
+    public record TrainingExamResult(boolean passed, Instant passedAt) {
+    }
+
+    /**
      * 更新自助档案；无档案行时按"待审批的最低资质骑手"建档（幂等首写）。
      *
      * <p>契约的 PUT 请求体里没有 {@code expectedVersion}（{@code additionalProperties: false}），
@@ -237,6 +282,11 @@ public class RiderApplicationService {
     public EligibilityView submitDocuments(ActiveTenant actor, SubmitDocuments command) {
         Objects.requireNonNull(actor, "actor");
         Objects.requireNonNull(command, "command");
+        // V91 后端硬闸：未通过骑手规则培训考试（training_passed_at IS NULL）直接拒绝——
+        // 前端 storage 只是体验优化，这一列才是最终闸。先于条款版本/材料写入判定。
+        if (profiles.findTrainingPassedAt(actor.tenantId(), actor.actorId()).isEmpty()) {
+            throw ErrorCode.VALIDATION_FAILED.of("请先完成骑手规则培训考试（80 分及以上）再提交资质材料");
+        }
         if (!command.acceptedTermsVersion().equals(riderTermsVersion)) {
             throw ErrorCode.VALIDATION_FAILED.of("acceptedTermsVersion 必须等于当前条款版本 "
                     + riderTermsVersion + "（见 GET /api/v2/errand/riders/me/eligibility 的 riderTermsVersion），"
@@ -299,7 +349,7 @@ public class RiderApplicationService {
      * {@code approved_at IS NULL}，所以重复审批影响 0 行——这里把它翻译成 {@code CONFLICT}
      * 而不是"成功"：把"已审批"报成"审批成功"会让审计记下一次从未发生的审批。
      */
-    public RiderProfileView approve(ActiveTenant admin, PublicId riderId) {
+    public RiderProfileView approve(ActiveTenant admin, PublicId riderId, String traceId) {
         Objects.requireNonNull(admin, "admin");
         Objects.requireNonNull(riderId, "riderId");
         Instant now = time.now();
@@ -310,7 +360,12 @@ public class RiderApplicationService {
             throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("骑手档案已被并发修改（或刚被审批），请重读后重试: "
                     + riderId);
         }
+        // S3: 审批落库后通知骑手本人——此前骑手提交后必须自己回来刷状态才知道结果。
+        // 事件由 TradeOrderNotificationHandler 消费并调用 NotificationApplicationService 发站内通知。
+        publishRiderEvent(EventKind.ERRAND_RIDER_APPROVED, admin.tenantId(), riderId, admin.actorId(), traceId,
+                Map.of());
         // 审批落库 ⇒ 派生态当场成立（未停用的已审批档案就是 ACTIVE），不回读第二次。
+        metrics.riderApproval("approved");
         return viewOf(profile.selfService(), RiderProfile.State.ACTIVE);
     }
 
@@ -345,7 +400,7 @@ public class RiderApplicationService {
      * {@code approved_at IS NULL AND denied_at IS NULL} 挡住并翻成 409：把"已驳回"报成"驳回成功"
      * 会让审计记下一次从未发生的驳回；把"已审批"也驳回则会和停用语义打架。
      */
-    public RiderProfileView deny(ActiveTenant admin, PublicId riderId, String reason) {
+    public RiderProfileView deny(ActiveTenant admin, PublicId riderId, String reason, String traceId) {
         Objects.requireNonNull(admin, "admin");
         Objects.requireNonNull(riderId, "riderId");
         Objects.requireNonNull(reason, "reason");
@@ -361,7 +416,11 @@ public class RiderApplicationService {
             throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("骑手档案已被并发修改（或刚被审批/驳回），请重读后重试: "
                     + riderId);
         }
+        // S3: 驳回落库后通知骑手本人（含驳回原因，便于补件重提）。
+        publishRiderEvent(EventKind.ERRAND_RIDER_DENIED, admin.tenantId(), riderId, admin.actorId(), traceId,
+                Map.of("reason", reason));
         // 驳回落库 ⇒ 派生态当场成立（未审批且已驳回即 DENIED），不回读第二次。
+        metrics.riderApproval("denied");
         return viewOf(profile.selfService(), RiderProfile.State.DENIED);
     }
 
@@ -483,6 +542,15 @@ public class RiderApplicationService {
         this.campusZones = campusZones;
     }
 
+    // 关键操作结果埋点（骑手审批）：默认 noop，纯单测零感知；生产装配期由 bootstrap 注入。
+    private volatile com.feige.v2.kernel.observability.V2Metrics metrics =
+            com.feige.v2.kernel.observability.V2Metrics.noop();
+
+    /** 业务指标端口：装配根在 compose 之后调用一次。 */
+    public void setMetrics(com.feige.v2.kernel.observability.V2Metrics metrics) {
+        this.metrics = metrics == null ? com.feige.v2.kernel.observability.V2Metrics.noop() : metrics;
+    }
+
     /** 整分钟口径：秒/纳秒非零就 400——库里存得下、判定却只看到分钟，"配了 22:00:30 而 22:00 开门"是暗坑。 */
     private static void requireWholeMinute(LocalTime at, String label) {
         if (at != null && (at.getSecond() != 0 || at.getNano() != 0)) {
@@ -499,6 +567,37 @@ public class RiderApplicationService {
     private RiderProfile requireRiderProfile(long tenantId, PublicId riderId) {
         return profiles.findByRider(tenantId, riderId)
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("尚无骑手档案: " + riderId));
+    }
+
+    // ------------------------------------------------------------------ S1：管理端证件查询
+
+    /**
+     * 管理端查看某骑手的全部证件材料（含已撤回）。
+     *
+     * <p>S1：此前全仓库没有任何管理端接口返回 errand_rider_document 的记录，管理员审批是"盲审"。
+     * 本方法只回领域事实（doc_type + mediaId + state + 时间戳），<b>不签发签名 URL</b>——
+     * 签名 URL 由交付层（控制器）调 MediaApplicationService.issueAdminAuditUrl 逐张签发，
+     * 因为交易域不直接依赖媒体上下文。管理端权限校验由控制器的 administrator(request) 承担。
+     */
+    public List<RiderDocument> adminDocuments(ActiveTenant admin, PublicId riderId) {
+        Objects.requireNonNull(admin, "admin");
+        Objects.requireNonNull(riderId, "riderId");
+        requireRiderProfile(admin.tenantId(), riderId);
+        return documents.findByRider(admin.tenantId(), riderId);
+    }
+
+    // ------------------------------------------------------------------ S3：审批结果事件
+
+    /**
+     * 发布骑手审批结果事件（outbox 落库，由 durable worker 投递到 trade 队列）。
+     *
+     * <p>事件与档案 CAS 在同一事务里落 outbox——审批事实不会因为进程崩溃而"落库了却没通知骑手"。
+     * 通知失败不阻塞审批：事件由 outbox 重投，骑手端最终一致性收到站内信。
+     */
+    private void publishRiderEvent(EventKind kind, long tenantId, PublicId riderId, PublicId adminId,
+                                   String traceId, Map<String, String> payload) {
+        events.publish(DomainEventEnvelope.of(kind, identifiers.nextPublicId().value(), riderId.value(),
+                tenantId, time.now(), traceId, payload));
     }
 
     /**
@@ -532,6 +631,11 @@ public class RiderApplicationService {
 
     private void upsertDocument(ActiveTenant actor, DocumentSubmission submission, Instant now) {
         PublicId riderId = actor.actorId();
+        // S2: 客户端传来的 mediaId 必须先过媒体事实校验——同租户、上传人=本人、审核通过、
+        // 未隔离、未删除。此前 mediaId 直接落库，不校验媒体是否存在/是否本人上传/是否过审，
+        // 等于让骑手用任意媒体 ID（甚至别人的图）冒充证件。校验口径与跑腿阶段证据
+        // （ErrandEvidenceService#submitInTx）共用同一个 ErrandEvidenceMediaPort。
+        media.requireUsableEvidence(actor.tenantId(), submission.mediaId(), riderId);
         Optional<RiderDocument> found = documents.find(actor.tenantId(), riderId, submission.type());
         if (found.isEmpty()) {
             if (documents.insert(RiderDocument.submit(riderId, actor.tenantId(), submission.type(),

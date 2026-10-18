@@ -20,6 +20,7 @@ import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -90,6 +91,21 @@ public class V2RiderProfileController {
     }
 
     /**
+     * 提交骑手规则培训考试成绩（V91）。
+     *
+     * <p>后端硬闸：{@code score >= 80} 才写 {@code training_passed_at}；低于 80 直接 400。
+     * 通过后骑手才能提交资质材料（{@code PUT /me/eligibility}）。已通过的档案重考是幂等空操作。
+     */
+    @PostMapping("/me/training-pass")
+    public TrainingExamView submitTrainingPass(@RequestBody @Valid TrainingExamRequest body,
+                                               HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        requireIdempotencyKey(request, "提交骑手规则培训考试成绩");
+        RiderApplicationService.TrainingExamResult result = riders.submitTrainingExam(actor, body.score());
+        return new TrainingExamView(result.passed(), result.passedAt());
+    }
+
+    /**
      * 提交/更新资质材料并接受服务条款。
      *
      * <p>契约把这条路由命名为 {@code submitMyRiderEligibility}，但它的语义是"提交材料 + 接受条款"，
@@ -123,6 +139,15 @@ public class V2RiderProfileController {
     public record RiderEligibilitySubmitRequest(
             @Valid @NotEmpty @Size(max = 10) List<DocumentItem> documents,
             @NotBlank @Size(max = 32) String acceptedTermsVersion) {
+    }
+
+    /** 提交培训考试成绩请求：score 0~100，后端校验 >=80 才记通过。 */
+    public record TrainingExamRequest(@NotNull @jakarta.validation.constraints.Min(0) @jakarta.validation.constraints.Max(100)
+                                      Integer score) {
+    }
+
+    /** 培训考试提交结果：passed 恒 true（未达线 400），passedAt 为通过时刻。 */
+    public record TrainingExamView(boolean passed, Instant passedAt) {
     }
 
     /** 契约 {@code RiderEligibilitySubmitRequest.documents[]}。 */

@@ -91,7 +91,10 @@ class V2AdminModerationControllerTest {
     private MockMvc buildMvc() {
         return V2AdminEndpointHarness.mvc(
                 new V2AdminModerationController(contents, identity, ratings, profiles, tenants,
-                        channels, preferences, V2AdminEndpointHarness.adminAudit(audit)),
+                        channels, preferences, V2AdminEndpointHarness.adminAudit(audit),
+                        mock(com.feige.v2.commerce.application.ErrandApplicationService.class),
+                        mock(com.feige.v2.commerce.application.SecondhandListingApplicationService.class),
+                        mock(com.feige.v2.social.application.CommentApplicationService.class)),
                 V2AdminEndpointHarness.tenants());
     }
 
@@ -681,7 +684,7 @@ class V2AdminModerationControllerTest {
     private static Account account(AccountStatus status) {
         return new Account(USER_ID, PublicId.random(), V2AdminEndpointHarness.TENANT_A, "小明", status,
                 null, null, V2AdminEndpointHarness.T0, V2AdminEndpointHarness.T0, null,
-                V2AdminEndpointHarness.ADMIN, "测试", null, 2L);
+                V2AdminEndpointHarness.ADMIN, "测试", null, null, null, 2L);
     }
 
     private static CourseRating rating(String state) {

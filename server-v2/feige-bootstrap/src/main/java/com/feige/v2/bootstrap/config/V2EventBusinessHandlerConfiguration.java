@@ -133,6 +133,11 @@ public class V2EventBusinessHandlerConfiguration {
                 trade::onSecondhandRefundFinal);
         registry.register(EventKind.ERRAND_ACCEPTED.queueName(), EventKind.ERRAND_ACCEPTED.eventType(),
                 trade::onErrandAccepted);
+        // ---- feige.v2.trade.queue：骑手审批结果 → 通知骑手本人（S3）----
+        registry.register(EventKind.ERRAND_RIDER_APPROVED.queueName(), EventKind.ERRAND_RIDER_APPROVED.eventType(),
+                trade::onRiderApproved);
+        registry.register(EventKind.ERRAND_RIDER_DENIED.queueName(), EventKind.ERRAND_RIDER_DENIED.eventType(),
+                trade::onRiderDenied);
         // ---- feige.v2.search.queue：索引镜像收敛（含内容生命周期事件）----
         registry.register(EventKind.SEARCH_INDEX_UPSERT.queueName(), EventKind.SEARCH_INDEX_UPSERT.eventType(),
                 searchIndex::onIndexUpsert);

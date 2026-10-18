@@ -45,6 +45,15 @@ public final class NotificationApplicationService {
     private final java.util.function.Supplier<SocialOperationSettings> settings;
     private final TimeProvider time;
 
+    // 可选（通知落库埋点）：默认 noop，纯社交单测环境零感知；生产装配期由 bootstrap 注入。
+    private volatile com.feige.v2.kernel.observability.V2Metrics metrics =
+            com.feige.v2.kernel.observability.V2Metrics.noop();
+
+    /** 业务指标端口：装配期由 bootstrap 在 compose 后注入。 */
+    public void setMetrics(com.feige.v2.kernel.observability.V2Metrics metrics) {
+        this.metrics = metrics == null ? com.feige.v2.kernel.observability.V2Metrics.noop() : metrics;
+    }
+
     public NotificationApplicationService(IdempotentNotificationRepository notifications,
                                           ContentAccessQueryPort contentAccess,
                                           ContentSummaryQueryPort contentSummaries,
@@ -158,6 +167,9 @@ public final class NotificationApplicationService {
         return notifications.insertIfNew(candidate)
                 .map(inserted -> {
                     publishIssued(inserted);
+                    // 仅"真正落库一条新通知"计 success；SELF_SKIPPED（自发/退订）与 REPLAY（幂等重放）
+                    // 不是新通知事实，不计。type 取动作名（COMMENT/LIKE/FOLLOW/SYSTEM…）。
+                    metrics.notificationSend(issuance.action().name(), "success");
                     return new Receipt(Receipt.Outcome.CREATED, inserted, null);
                 })
                 .orElseGet(() -> new Receipt(Receipt.Outcome.REPLAY,

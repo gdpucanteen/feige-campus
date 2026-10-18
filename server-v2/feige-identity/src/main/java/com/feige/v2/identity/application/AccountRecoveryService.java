@@ -102,6 +102,20 @@ public class AccountRecoveryService {
         this.policy = Objects.requireNonNull(policy, "policy");
         this.time = Objects.requireNonNull(time, "time");
         this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
+        this.lockPolicySource = com.feige.v2.identity.domain.LoginLockPolicySource.fixed(
+                policy.loginLockPolicy());
+    }
+
+    /** 动态锁定策略源（V88）：未注入时按构造期固定策略走，与改造前逐字一致。 */
+    private volatile com.feige.v2.identity.domain.LoginLockPolicySource lockPolicySource;
+
+    public void setLockPolicySource(com.feige.v2.identity.domain.LoginLockPolicySource source) {
+        this.lockPolicySource = Objects.requireNonNull(source, "lockPolicySource");
+    }
+
+    private com.feige.v2.identity.domain.LoginLockPolicy currentLockPolicy() {
+        com.feige.v2.identity.domain.LoginLockPolicySource source = this.lockPolicySource;
+        return source == null ? policy.loginLockPolicy() : source.current();
     }
 
     // ------------------------------------------------------------------ 登记与状态（登录态）
@@ -141,7 +155,7 @@ public class AccountRecoveryService {
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("账号缺少登录凭据"));
         if (!verifier.matches(cmd.currentPassword(), credential.passwordDigest())) {
             // 与登录/改密失败同一条持久化路径：错口令计入失败预算（HANDOFF §2.1）。
-            loginStates.recordFailure(actor.actorId(), actor.tenantId(), policy.loginLockPolicy(), now);
+            loginStates.recordFailure(actor.actorId(), actor.tenantId(), currentLockPolicy(), now);
             throw ErrorCode.AUTH_INVALID_CREDENTIALS.of("当前密码不正确");
         }
         List<AccountSecurityQuestion> rows = validatedEnrollment(actor.actorId(), cmd.answers(), now);
@@ -326,7 +340,7 @@ public class AccountRecoveryService {
         // 账号级预算（与登录错口令、enroll 错当前口令同一条持久化路径，HANDOFF §2.1 / §81.4 第 2 行）：
         // 挑战行上的 5 次只是"这一份挑战"的额度，重新签发一张就把计数还原了，密保答案因此可以无限猜。
         // 记在这里而不是调用方：三条错答支路（键集合不符、单题不符、并发输家）必须无一漏计。
-        loginStates.recordFailure(account.accountId(), account.tenantId(), policy.loginLockPolicy(), now);
+        loginStates.recordFailure(account.accountId(), account.tenantId(), currentLockPolicy(), now);
         String reason = "密保答案错误";
         PasswordResetChallenge next = challenge.afterFailure(now, reason);
         if (!challenges.replaceIfStatus(challenge.challengeId(), PasswordResetChallenge.STATUS_PENDING, next)) {

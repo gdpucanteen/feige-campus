@@ -46,13 +46,15 @@ class JooqAccountRepositoryTest {
     private static final Field<byte[]> STATUS_CHANGED_BY = field(name("status_changed_by"), byte[].class);
     private static final Field<String> STATUS_REASON = field(name("status_reason"), String.class);
     private static final Field<LocalDateTime> RETENTION_UNTIL = field(name("retention_until"), LocalDateTime.class);
+    private static final Field<LocalDateTime> MUTED_UNTIL = field(name("muted_until"), LocalDateTime.class);
+    private static final Field<String> MUTE_REASON = field(name("mute_reason"), String.class);
     private static final Field<LocalDateTime> DELETED_AT = field(name("deleted_at"), LocalDateTime.class);
     private static final Field<Long> VERSION = field(name("version"), Long.class);
     private static final Field<byte[]> CREDENTIAL_ID = field(name("credential_id"), byte[].class);
 
     private static final Field<?>[] ROW = {ID, HOME_SCHOOL_ID, STATUS, DISPLAY_NAME, MFA_ENABLED, MFA_SECRET_REF,
             MFA_BOUND_AT, CREATED_AT, UPDATED_AT, LAST_LOGIN_AT, STATUS_CHANGED_BY, STATUS_REASON, RETENTION_UNTIL,
-            DELETED_AT, VERSION, CREDENTIAL_ID};
+            MUTED_UNTIL, MUTE_REASON, DELETED_AT, VERSION, CREDENTIAL_ID};
 
     private static final byte[] KEY_32 = "0123456789abcdef0123456789abcdef".getBytes(StandardCharsets.UTF_8);
     private static final Instant T0 = Instant.parse("2026-09-19T02:00:00Z");
@@ -67,7 +69,8 @@ class JooqAccountRepositoryTest {
                 account.status().name(), account.displayName(), account.mfaEnrolled(), sealedRef,
                 JooqAccountRepositoryTest.utc(account.mfaBoundAt()), utc(account.createdAt()),
                 utc(account.updatedAt()), utc(account.lastLoginAt()), IdentityValues.bytes(account.statusChangedBy()),
-                account.statusReason(), utc(account.retentionUntil()), utc(JooqAccountRepository.tombstoneAt(account)),
+                account.statusReason(), utc(account.retentionUntil()), utc(account.mutedUntil()),
+                account.muteReason(), utc(JooqAccountRepository.tombstoneAt(account)),
                 account.version(), credentialIdBytes};
     }
 
@@ -163,7 +166,7 @@ class JooqAccountRepositoryTest {
                 .doesNotContain("`password_version`").doesNotContain("`tenant_version`")
                 .doesNotContain("`phone_ciphertext`").doesNotContain("`phone_hmac_index`");
         assertThat(db.lastBindings()).containsExactly(IdentityValues.bytes(accountId), 11L, "ACTIVE", "肥哥", false,
-                null, null, UTC_T0, UTC_T0, null, null, null, null, null, 1L);
+                null, null, UTC_T0, UTC_T0, null, null, null, null, null, null, null, 1L);
     }
 
     @Test
@@ -177,7 +180,7 @@ class JooqAccountRepositoryTest {
 
         assertThat(org.assertj.core.api.Assertions.catchThrowableOfType(
                 () -> repository.insert(new Account(accountId, credentialId, 12L, "肥哥", AccountStatus.ACTIVE,
-                        null, null, T0, T0, null, null, null, null, 4L)), IllegalStateException.class)).isNotNull();
+                        null, null, T0, T0, null, null, null, null, null, null, 4L)), IllegalStateException.class)).isNotNull();
     }
 
     @Test
@@ -311,7 +314,7 @@ class JooqAccountRepositoryTest {
         // 仓储里 displayName() 的 64 宽守卫保留，但只有聚合放宽才会被触发（当前不可达）。
         assertRejected(ErrorCode.VALIDATION_FAILED, "展示名",
                 () -> repository.insert(new Account(accountId, credentialId, 19L, "名".repeat(65),
-                        AccountStatus.ACTIVE, null, null, T0, T0, null, null, null, null, 1L)));
+                        AccountStatus.ACTIVE, null, null, T0, T0, null, null, null, null, null, null, 1L)));
         assertThat(db.statementCount()).as("拒绝必须发生在发语句之前").isEqualTo(statementsBefore);
     }
 }

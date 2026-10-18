@@ -102,5 +102,10 @@ class SecondhandFeeSnapshotApplicationTest {
         public Optional<SecondhandFeeSnapshot> find(long tenantId, PublicId orderId) {
             return Optional.ofNullable(store.get(orderId)).filter(s -> s.tenantId() == tenantId);
         }
+
+        @Override
+        public boolean update(SecondhandFeeSnapshot snapshot) {
+            return store.replace(snapshot.orderId(), snapshot) != null;
+        }
     }
 }

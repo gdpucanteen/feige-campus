@@ -196,6 +196,29 @@ class JooqDirectMessageRepositoryTest {
     }
 
     @Test
+    @DisplayName("会话消息分页：最新优先（id desc）+ 回走游标（id < cursor），首页即最新一页")
+    void pageOfIsNewestFirstWithBackwardCursor() {
+        db.enqueueEmptySelect();
+        PublicId conversationId = PublicId.random();
+        PublicId cursor = PublicId.random();
+
+        repository.pageOf(conversationId, null, cursor.value(), 20);
+
+        String sql = db.last().normalised();
+        assertThat(sql).as("最新优先：倒序").contains("order by `direct_message`.`id` desc");
+        assertThat(db.wherePart()).as("回走游标：id < cursor")
+                .contains("`direct_message`.`id` < ?");
+        byte[] expectedCursor = UuidBytes.toBytes(cursor.uuid());
+        boolean cursorBound = false;
+        for (Object binding : db.lastBindings()) {
+            if (binding instanceof byte[] bytes && java.util.Arrays.equals(bytes, expectedCursor)) {
+                cursorBound = true;
+            }
+        }
+        assertThat(cursorBound).as("游标值已绑定为回走谓词参数").isTrue();
+    }
+
+    @Test
     @DisplayName("未读计数：对方 + 未读 + 未撤回 + 已读位点之后")
     void unreadCountFiltersByReadPoint() {
         db.enqueueRows(new Field<?>[] {field(name("count(*)"), Integer.class)}, new Object[] {4});

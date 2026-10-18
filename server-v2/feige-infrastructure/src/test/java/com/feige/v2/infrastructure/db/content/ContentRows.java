@@ -79,11 +79,12 @@ final class ContentRows {
             DSL.field(DSL.name("content", "deleted_by"), byte[].class),
             DSL.field(DSL.name("content", "version"), Long.class),
             DSL.field(DSL.name("content", "thread_root_id"), byte[].class),
-            // V69 机审/SLA 四列：与 JooqContentRepository.COLUMNS 完全同序（共 41 列）
+            // V69 机审/SLA 四列 + V93 featured_at：与 JooqContentRepository.COLUMNS 完全同序（共 42 列）
             DSL.field(DSL.name("content", "review_due_at"), LocalDateTime.class),
             DSL.field(DSL.name("content", "machine_decision"), String.class),
             DSL.field(DSL.name("content", "machine_scanned_at"), LocalDateTime.class),
             DSL.field(DSL.name("content", "machine_reason"), String.class),
+            DSL.field(DSL.name("content", "featured_at"), LocalDateTime.class),
     };
 
     private ContentRows() {
@@ -129,7 +130,7 @@ final class ContentRows {
         return new ContentRecord(world.contentId, TENANT, world.authorId, ContentType.POST, world.boardId, TITLE,
                 Set.of(world.topicId), List.of(media), BODY, null, REPOST_NOTE, lostAndFound, visibility,
                 ContentStatus.PUBLISHED, review, revision, true, true, T0, T1, T1, null, null, null,
-                lockVersion, null, null, List.of(), null, null, null, null, null);
+                lockVersion, null, null, List.of(), null, null, null, null, null, null);
     }
 
     /** 新增路径：version/revision 都是 1，只有最小事实。 */
@@ -140,7 +141,7 @@ final class ContentRows {
         return new ContentRecord(world.contentId, TENANT, world.authorId, ContentType.DRAFT,
                 null, null, Set.of(world.topicId), List.of(), "", null, null, null, visibility,
                 ContentStatus.DRAFT, null, 1L, false, false, T0, T0, null, null, null, null, 1L, null, null,
-                List.of(), null, null, null, null, null);
+                List.of(), null, null, null, null, null, null);
     }
 
     /** 转发内容：type=REPOST 必须带 repostOf（类型不变式），带附言。 */
@@ -151,7 +152,7 @@ final class ContentRows {
         return new ContentRecord(world.contentId, TENANT, world.authorId, ContentType.REPOST, world.boardId, null,
                 Set.of(), List.of(), BODY, world.repostOfId, REPOST_NOTE, null, visibility,
                 ContentStatus.PUBLISHED, null, 2L, false, false, T0, T1, T1, null, null, null, 4L, null, null,
-                List.of(), null, null, null, null, null);
+                List.of(), null, null, null, null, null, null);
     }
 
     /** 按仓储投影顺序把 published(world, lockVersion, revision) 一行拼出来。 */
@@ -200,6 +201,7 @@ final class ContentRows {
                 null, // machine_decision：机审未接入
                 null, // machine_scanned_at
                 null, // machine_reason
+                null, // featured_at（V93）：测试行非精华
         };
     }
 }

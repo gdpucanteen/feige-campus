@@ -26,6 +26,8 @@ class JooqSocialActorQueryTest {
     private static final Field<String> STATUS = field(name("status"), String.class);
     private static final Field<String> DISPLAY_NAME = field(name("display_name"), String.class);
     private static final Field<Long> HOME_SCHOOL_ID = field(name("home_school_id"), Long.class);
+    private static final Field<LocalDateTime> MUTED_UNTIL = field(name("muted_until"), LocalDateTime.class);
+    private static final Field<String> MUTE_REASON = field(name("mute_reason"), String.class);
     private static final Field<String> LATEST_STATUS = field(name("latest_verification_status"), String.class);
     private static final Field<LocalDateTime> LATEST_EXPIRES = field(name("latest_verification_expires_at"),
             LocalDateTime.class);
@@ -39,10 +41,10 @@ class JooqSocialActorQueryTest {
     @DisplayName("findActor：投影含最新认证子查询，handle/归属/启停逐列映射")
     void findActorMapsSnapshot() {
         PublicId actorId = PublicId.random();
-        db.enqueueRows(new Field<?>[] {ACCOUNT_ID, STATUS, DISPLAY_NAME, HOME_SCHOOL_ID, LATEST_STATUS,
+        db.enqueueRows(new Field<?>[] {ACCOUNT_ID, STATUS, DISPLAY_NAME, HOME_SCHOOL_ID, MUTED_UNTIL, MUTE_REASON, LATEST_STATUS,
                         LATEST_EXPIRES},
                 new Object[] {com.feige.v2.infrastructure.db.UuidBytes.toBytes(actorId.uuid()), "ACTIVE",
-                        "认证同学", 7301L, "VERIFIED", LocalDateTime.ofInstant(T0.plusSeconds(3600), ZoneOffset.UTC)});
+                        "认证同学", 7301L, null, null, "VERIFIED", LocalDateTime.ofInstant(T0.plusSeconds(3600), ZoneOffset.UTC)});
 
         var snapshot = query.findActor(actorId).orElseThrow();
         assertThat(snapshot.authorId()).isEqualTo(actorId);
@@ -59,10 +61,10 @@ class JooqSocialActorQueryTest {
     @DisplayName("VERIFIED 但 expires_at 已过：读取路径降级为 EXPIRED，不再固化有效快照")
     void expiredVerificationDegrades() {
         PublicId actorId = PublicId.random();
-        db.enqueueRows(new Field<?>[] {ACCOUNT_ID, STATUS, DISPLAY_NAME, HOME_SCHOOL_ID, LATEST_STATUS,
+        db.enqueueRows(new Field<?>[] {ACCOUNT_ID, STATUS, DISPLAY_NAME, HOME_SCHOOL_ID, MUTED_UNTIL, MUTE_REASON, LATEST_STATUS,
                         LATEST_EXPIRES},
                 new Object[] {com.feige.v2.infrastructure.db.UuidBytes.toBytes(actorId.uuid()), "ACTIVE",
-                        "过期同学", 7301L, "VERIFIED", LocalDateTime.ofInstant(T0.minusSeconds(1), ZoneOffset.UTC)});
+                        "过期同学", 7301L, null, null, "VERIFIED", LocalDateTime.ofInstant(T0.minusSeconds(1), ZoneOffset.UTC)});
 
         assertThat(query.findActor(actorId).orElseThrow().verification()).isEqualTo(VerificationStatus.EXPIRED);
     }
@@ -71,10 +73,10 @@ class JooqSocialActorQueryTest {
     @DisplayName("无认证历史 = UNVERIFIED；DISABLED 账号 active=false")
     void noVerificationAndDisabledAccount() {
         PublicId actorId = PublicId.random();
-        db.enqueueRows(new Field<?>[] {ACCOUNT_ID, STATUS, DISPLAY_NAME, HOME_SCHOOL_ID, LATEST_STATUS,
+        db.enqueueRows(new Field<?>[] {ACCOUNT_ID, STATUS, DISPLAY_NAME, HOME_SCHOOL_ID, MUTED_UNTIL, MUTE_REASON, LATEST_STATUS,
                 LATEST_EXPIRES},
                 new Object[] {com.feige.v2.infrastructure.db.UuidBytes.toBytes(actorId.uuid()), "DISABLED",
-                        "封禁同学", 7301L, null, null});
+                        "封禁同学", 7301L, null, null, null, null});
 
         var snapshot = query.findActor(actorId).orElseThrow();
         assertThat(snapshot.verification()).isEqualTo(VerificationStatus.UNVERIFIED);

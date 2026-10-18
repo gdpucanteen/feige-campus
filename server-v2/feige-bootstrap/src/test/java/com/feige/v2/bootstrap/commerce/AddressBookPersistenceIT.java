@@ -52,6 +52,7 @@ import com.feige.v2.testutil.V2TestSchemas;
  */
 @Tag("integration")
 @Testcontainers
+@Tag("integration")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @DisplayName("地址簿与二手交付事实（真库）：字段级加密 / 排序 / CAS 冻结交付事实")
 class AddressBookPersistenceIT {

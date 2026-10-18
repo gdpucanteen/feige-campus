@@ -32,9 +32,26 @@ import com.feige.v2.platform.port.PageTemplateRepository;
  *       （索引/观测/静态化）使用；{@link #markResult} 保留为公开回调以兼容该演进。
  *       同一页面同时最多一个进行中发布单，由 {@code uk_page_release_active} 唯一键
  *       在仓储层强制（重复发布 → 409）。</li>
+ *   <li><b>上线闸门</b>：发布与回滚共用 {@link #requirePublishable}——修订校验和必须能重放
+ *       （被改写即拒），声明 {@code schemaVersion} 的内容必须完整通过红线预检。
+ *       判据落在服务层而非只落在控制器：调用方换谁都绕不过。</li>
  *   <li><b>回滚 = 新增一条指向旧 revision 的 release</b>，把被取代的 release 标为
  *       {@code ROLLED_BACK}，历史行不覆写。</li>
  * </ol>
+ *
+ * <p><b>设计边界（v1 有意不做）</b>：审批流与灰度百分比发布未实现——发布即 100% 生效，
+ * 失误恢复依赖 {@link #rollback}（秒级、不覆写历史）。理由：当前租户内不存在"审批人"角色
+ * 与灰度分流的运行时载体，硬做一个只有自己能点的审批按钮等于假闭环。<b>这两项不是"没做完"，
+ * 而是缺前置件，补齐顺序如下</b>：
+ * <ol>
+ *   <li><b>审批流</b>：先要有租户内的审批人角色与"提交人 ≠ 审批人"的互斥规则
+ *       （当前角色体系见 {@code com.feige.v2.identity.application.AdminPermissionCatalog}），
+ *       再谈发布单的待审状态机。</li>
+ *   <li><b>灰度</b>：先要有页面级的分流运行时载体（按租户/用户/百分比选 revision 的读路径），
+ *       当前读取是"模板指针指到哪个 revision 就渲染哪个"，没有第二条读路径可供分流。</li>
+ * </ol>
+ * 在这两项前置件落地前，{@code PUBLISH} + {@code ROLLBACK} + {@code OFFLINE} 三件套已构成
+ * 可运营的最小闭环：能拦住脏内容上线（{@link #requirePublishable}）、能秒级回退、能紧急下线。
  */
 public final class PagePublisher {
 
@@ -172,6 +189,7 @@ public final class PagePublisher {
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("模板 " + templateId + " 不存在修订 " + revision));
         require(revision <= template.headRevision(), ErrorCode.CONTENT_STATE_TRANSITION_DENIED,
                 "只能发布已提交的修订");
+        requirePublishable(target);
         PageModel.Release release = PageModel.Release.pending(PublicId.random(), template.tenantId(), templateId,
                 revision, tenant.actorId());
         if (!pages.appendRelease(release)) {
@@ -189,9 +207,27 @@ public final class PagePublisher {
         return markResultInternal(release.id(), true, null);
     }
 
-    /** 归档同模板的孤儿 active 行（前次失败发布的残留），让 V44 守卫放行新发布。 */
-    private void archiveOrphanActive(PublicId templateId) {
-        // 不在此处实现 SQL——需要仓储端口方法；守卫重试由调用方感知 409 即可。
+    /**
+     * 上线闸门：一条修订要被放到线上，必须同时过完整性校验与红线预检。
+     *
+     * <ol>
+     *   <li><b>完整性</b>：{@code schema} 现文本必须能重放出落库时的 {@code schemaChecksum}。
+     *       被就地改写（或存储层损坏）的修订直接拒绝——回滚路径早有这道判据，发布路径原先漏了，
+     *       等于允许把坏内容推到线上。</li>
+     *   <li><b>红线预检</b>：声明 {@code schemaVersion} 的内容必须完整通过
+     *       {@link LowcodeSchemaPrecheck#requireV3Safe(String)}。判据放在服务层而不是只放在控制器：
+     *       任何调用方（控制器、未来 worker、迁移脚本）都不能绕过；今天刚收紧的红线
+     *       （如交易关键组件禁止 {@code visibleWhen}）也才对"新建以前的历史修订"生效——
+     *       否则老草稿能带着已废弃的写法直接上线。</li>
+     * </ol>
+     */
+    private void requirePublishable(PageModel.Revision revision) {
+        if (!checksum(revision.schema()).equalsIgnoreCase(revision.schemaChecksum())) {
+            throw ErrorCode.CONFLICT.of("修订 " + revision.revision() + " 校验和不一致，疑似被改写，拒绝上线");
+        }
+        if (LowcodeSchemaPrecheck.declaresSchemaVersion(revision.schema())) {
+            LowcodeSchemaPrecheck.requireV3Safe(revision.schema());
+        }
     }
 
     /**
@@ -215,9 +251,9 @@ public final class PagePublisher {
         }
         PageModel.Revision historical = pages.revision(templateId, toRevision)
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("要回滚到的修订 " + toRevision + " 不存在"));
-        if (!checksum(historical.schema()).equalsIgnoreCase(historical.schemaChecksum())) {
-            throw ErrorCode.CONFLICT.of("历史修订校验和不一致，疑似被改写，拒绝回滚到该版本");
-        }
+        // 与发布共用同一道上线闸门（完整性 + 红线预检）：旧的发布路径可比，回滚路径没有例外——
+        // "回退到的版本"同样是上线内容，不能被改写过、也不能带着已收紧的红线上线。
+        requirePublishable(historical);
         if (Objects.equals(template.publishedRevision(), toRevision)) {
             throw ErrorCode.CONTENT_STATE_TRANSITION_DENIED.of("线上版本已是修订 " + toRevision + "，无需回滚");
         }

@@ -109,10 +109,21 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/announcements': ['get'],
   '/api/v2/activities': ['get'],
   '/api/v2/activities/{activityId}': ['get'],
+  // V94 活动报名闭环：报名/取消幂等于领域层（一人一活动一行；重复取消、已签到取消按状态机 409），
+  // 因此不在端点级幂等键封闭清单里（UNIQUE_CONSTRAINT_IDEMPOTENCY_EXCEPTIONS）。
+  '/api/v2/activities/{activityId}/signups': ['post'],
+  '/api/v2/activities/{activityId}/signups/me': ['get', 'delete'],
+  '/api/v2/activities/signups/mine': ['get'],
   '/api/v2/boards': ['get'],
   // V78 公开校区列表：注册页选校/就近检测，匿名可调（PUBLIC_OPERATIONS 成员）。
   '/api/v2/campuses': ['get'],
   '/api/v2/feedback': ['post'],
+  // 课程与课程评价：课程是教务导入的只读面（学生端唯一的 courseId 来源）；
+  // 一人一课一条评价（重复提交 409，改分先删再交）；删自己的评价走 DELETE /ratings/{ratingId}。
+  '/api/v2/courses': ['get'],
+  '/api/v2/courses/{courseId}': ['get'],
+  '/api/v2/courses/{courseId}/ratings': ['get', 'post'],
+  '/api/v2/ratings/{ratingId}': ['delete'],
   '/api/v2/secondhand/listings': ['post', 'get'],
   '/api/v2/secondhand/listings/{id}': ['get', 'patch'],
   // 2026-10-08 闲置对标批次：编辑/降价、想要、商品留言、卖家概览、公开橱窗
@@ -164,10 +175,11 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/errand/orders/{id}/accept': ['post'],
   // 2026-10-14 P2-31 骑手放弃接单：+post（退回 PAID 池，不带任何资金动作）
   '/api/v2/errand/orders/{id}/release': ['post'],
-  '/api/v2/errand/orders/{id}/location': ['post'],
   '/api/v2/errand/orders/{id}/pickup': ['post'],
   '/api/v2/errand/orders/{id}/deliver': ['post'],
-  '/api/v2/errand/orders/{id}/receipt-code': ['post'],
+  // get = 发布者查看当前生效收货码（V4 二批补齐，只读无副作用不带幂等键，getErrandReceiptCode）；
+  // post = 骑手提交收货码完成订单（submitErrandReceiptCode）
+  '/api/v2/errand/orders/{id}/receipt-code': ['get', 'post'],
   // 2026-09-29 跑腿 V4 第二批：联系方式视图与事件留痕、阶段证据清单、收货码重签
   //（regenerate 是「V4 动作均带请求体」的唯一显式无请求体例外，见 x-interpretation-notes）
   '/api/v2/errand/orders/{id}/contact': ['get'],
@@ -183,6 +195,11 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/errand/orders/{id}/handoff/cancel': ['post'],
   '/api/v2/errand/riders/me': ['get', 'put'],
   '/api/v2/errand/riders/me/eligibility': ['get', 'put'],
+  // 2026-10-17 补登（V91 骑手规则培训考试）：+1 POST /errand/riders/me/training-pass，
+  // 服务端 80 分及以上记 training_passed_at，是 submitMyRiderEligibility 的后端前置。
+  '/api/v2/errand/riders/me/training-pass': ['post'],
+  // 发布者/管理员只读查看骑手位置摘要（GET 无副作用，不要求幂等键；上报走同路由 POST）
+  '/api/v2/errand/orders/{id}/location': ['post', 'get'],
   '/api/v2/wallet/top-up': ['post'],
   '/api/v2/wallet': ['get'],
   '/api/v2/wallet/ledger': ['get'],
@@ -208,8 +225,14 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/admin/topics': ['get', 'post'],
   // 2026-09-30 论坛审核台查看全文
   '/api/v2/admin/contents/{id}': ['get'],
+  // 管理端评论治理：GET 审核预览 + POST 删除（走 hideByModeration，理由必填落审计）
+  '/api/v2/admin/comments/{id}': ['get', 'post'],
+  // 内容批量治理：一次请求多 id 同动作，逐条成败回执（successCount + failedIds）
+  '/api/v2/admin/content/batch-action': ['post'],
   '/api/v2/admin/users': ['get', 'post'],
   '/api/v2/admin/orders': ['get', 'post'],
+  // 2026-10-15 客诉/仲裁只读沟通记录（查看即审计，reason 必填）
+  '/api/v2/admin/orders/{id}/conversation': ['get'],
   // 2026-09-29 跑腿 V4 第二批：管理端救援/争议台（队列、详情、收货码重置、敏感联系方式查看）
   '/api/v2/admin/errand/orders': ['get'],
   '/api/v2/admin/errand/orders/{id}': ['get'],
@@ -218,6 +241,14 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/admin/errand/rescue-queue': ['get'],
   // 2026-09-29 跑腿 V4 第三批：用户跑腿档案（查看即审计）+ 履约配置中心（看板/草稿/发布/回滚）
   '/api/v2/admin/users/{id}/errand-profile': ['get'],
+  // 用户治理闭环：详情（封禁/禁言标记）、行为时间线（posts/errand/secondhand 游标翻页）、
+  // 禁言/解禁、拉黑/解封——理由必填落 operation_audit，OTP 二次确认（封禁/解封）。
+  '/api/v2/admin/users/{id}': ['get'],
+  '/api/v2/admin/users/{id}/timeline': ['get'],
+  '/api/v2/admin/users/{id}/mute': ['post'],
+  '/api/v2/admin/users/{id}/unmute': ['post'],
+  '/api/v2/admin/users/{id}/ban': ['post'],
+  '/api/v2/admin/users/{id}/unban': ['post'],
   '/api/v2/admin/errand/config': ['get'],
   '/api/v2/admin/errand/config/drafts': ['post'],
   '/api/v2/admin/errand/config/drafts/{id}/publish': ['post'],
@@ -249,13 +280,16 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   // 2026-09-30 低代码平台（阶段五）：运行时按 pageKey 拉取当前 PUBLISHED 版本
   '/api/v2/lowcode/pages/{pageKey}/runtime': ['get'],
   '/api/v2/admin/activities': ['get', 'post'],
+  // V94 现场签到：名单（含已取消与候补行）+ 按 signupId 核销（重扫幂等于领域层）
+  '/api/v2/admin/activities/{activityId}/signups': ['get'],
+  '/api/v2/admin/activity-signups/{signupId}/check-in': ['post'],
   '/api/v2/admin/courses': ['get', 'post'],
   '/api/v2/admin/ratings': ['get', 'post'],
   // 2026-09-30 论坛治理闭环：举报裁决队列 + 裁决（折叠评论的唯一解封通道）
   '/api/v2/admin/reports': ['get'],
   '/api/v2/admin/reports/{id}/decision': ['post'],
   // 2026-10-02 举报目标预览（B1.5 盲裁收口）：裁决前看被举报评论本体；CONTENT 目标走 /admin/contents/{id}
-  '/api/v2/admin/comments/{id}': ['get'],
+  // （POST 删除见上方 admin/comments 条目，同一路由）
   // 2026-10-02 论坛设置中心（B5）：管理端读写 + 小程序 client 键
   '/api/v2/admin/forum/settings': ['get', 'put'],
   '/api/v2/forum-settings/client': ['get'],
@@ -305,12 +339,30 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   // allowed_zone 零写入口 + 零判定读者 ⇒ "骑手可服务校园"根本没实现）
   '/api/v2/admin/errand/riders/{id}/service-window': ['post'],
   '/api/v2/admin/errand/riders/{id}/service-zone': ['post'],
+  // S1 骑手证件查看（审批不再盲审）：短时效签名 URL + 每次查看写 operation_audit
+  '/api/v2/admin/errand/riders/{id}/documents': ['get'],
   '/api/v2/media/download-urls': ['post'],
   '/api/v2/secondhand/orders/{id}/return-goods': ['post'],
   // 2026-10-13 P0-4 媒体审核台接入层收尾：此前队列写入与决策口都在、唯独没有 HTTP 入口，
   // 媒体恒停在 PENDING（证据策略 REQUIRED 时取货/送达 100% 阻断）。
   '/api/v2/admin/media/moderation-queue': ['get'],
   '/api/v2/admin/media/{mediaId}/moderation': ['post'],
+  // 2026-10-14 补登（V82 敏感词库 + 审核推送流、V85 广告位、组局 v1）：契约与两端实现都在，
+  // 只有这张表漏了 9 条路径 11 个操作 ⇒ 「路径与 HTTP 方法与路由表完全一致」判红。
+  '/api/v2/admin/sensitive-words': ['get', 'post'],
+  '/api/v2/admin/sensitive-words/{id}': ['delete'],
+  '/api/v2/admin/sensitive-words/{id}/state': ['post'],
+  '/api/v2/admin/review-notifications/stream': ['get'],
+  '/api/v2/admin/ad-slots': ['get', 'post'],
+  '/api/v2/admin/ad-slots/{id}/activate': ['post'],
+  '/api/v2/admin/ad-slots/{id}/pause': ['post'],
+  '/api/v2/contents/{id}/party/join': ['post'],
+  '/api/v2/contents/{id}/party/quit': ['post'],
+  // 2026-10-15 补登（V88 安全管控：登录日志 + 安全策略 + IP 白名单）：契约与两端实现都在，此表漏登记。
+  '/api/v2/admin/security/login-logs': ['get'],
+  '/api/v2/admin/security/policy': ['get', 'put'],
+  '/api/v2/admin/security/ip-whitelist': ['get', 'post'],
+  '/api/v2/admin/security/ip-whitelist/{id}': ['delete'],
   // 切换窗口判据：由发布台本消费（免鉴权 + 闸门豁免），不是应用客户端 API。
   // 登记在 CONTRACT_ONLY_WITH_REASON 里说明"前端不调用"的理由。
   '/api/v2/health/ready': ['get'],
@@ -339,12 +391,26 @@ const TABLE_ADMIN_COUNT = TABLE_OPERATIONS.filter((entry) => entry.path.startsWi
 // 2026-10-08 批次：+1 GET /users（新消息选人搜索）；工作树在途批次带入 +2（二手 want 列表族）= 54
 // 2026-10-10 补登 RBAC/提现队列：+3 游标列表口（GET /admin/withdrawals、GET /admin/roles/{roleId}/members、
 // GET /admin/users/{accountId}/role 的候选成员翻页），56 → 59
-const EXPECTED_LIST_OPERATIONS = 60
+// 2026-10-14 补登：+1 广告位投放队列（GET /admin/ad-slots，x-list: true），60 → 61。
+// 2026-10-15 补登（V88）：+1 登录日志（GET /admin/security/login-logs，x-list: true），61 → 62。
+// 2026-10-18 V94 活动报名：+2 列表读取（GET /activities/signups/mine、GET /admin/activities/{id}/signups），62 → 64。
+const EXPECTED_LIST_OPERATIONS = 64
 /** 幂等键由适配器从供应商通知 ID 派生的封闭例外清单（除此以外一律 required: true）。 */
 const DERIVED_IDEMPOTENCY_OPERATIONS = ['wechatPayCallback', 'tianquePayCallback']
-/** Closed, endpoint-specific exception: a transactional unique key rejects duplicate order/participant ratings. */
+/**
+ * Closed, endpoint-specific exception list: writes whose duplicate rejection lives in the
+ * domain layer (transactional unique key or state-machine guard), so no request key is consumed.
+ * Every entry must state why entry-level dedup is unnecessary — the default stays "declare the key".
+ */
 const UNIQUE_CONSTRAINT_IDEMPOTENCY_EXCEPTIONS = {
   rateSecondhandOrder: 'Database uniqueness on tenant, order, and rater returns 409 for duplicate submissions; this service does not consume request keys.',
+  // V94 活动报名族（2026-10-18）：三态的"拒重复"都在领域层，端点不读请求键——
+  // 报名：一人一活动一行（tenant+activity+account 唯一），重放返回 200 + 既有行，仅首次插库 201；
+  // 取消：状态机守卫，重复取消/已签到取消一律 409，不静默成功；
+  // 签到：已签到重扫返回 200 现状（候补/已取消来签到才 409）——检票口重试不该卡住一个人。
+  signUpForActivity: 'One signup row per tenant+activity+account (transactional unique key): replay returns 200 with the existing row, 201 only on first insert; no request key consumed.',
+  cancelMyActivitySignup: 'Domain state guard rejects duplicate cancels with 409 (already cancelled or already checked in — never silently succeeds); no request key consumed.',
+  adminCheckInActivitySignup: 'Repeat scans are idempotent in the domain (already CHECKED_IN returns current facts with 200); waitlisted or cancelled arrivals conflict with 409; no request key consumed.',
 } as const
 /**
  * 切换窗口的两条只读判据（封闭豁免清单，下面三处都做了**双向**断言，不许悄悄扩表或留过期豁免）。
@@ -410,6 +476,14 @@ const BOUNDED_ITEM_LIST_SCHEMAS = [
   'components/schemas/CampusPublicListResponse',
   // 2026-10-09 工作树在途批次（V69）：支付渠道固定两条（微信/天阙），逐渠道一行、一次拉全、不翻页。
   'components/schemas/PaymentChannelsView',
+  // V82 敏感词库：单页有界 ≤200（x-list: false + limit 上限 200 + maxItems 200），管理端一次拉全、不翻页。
+  'components/schemas/AdminSensitiveWordListResponse',
+  // V82 敏感词批量新增回执：新增行 ≤ 请求 maxItems 200（外加重复跳过词清单），是命令回执而非分页列表。
+  'components/schemas/AdminSensitiveWordAddResultResponse',
+  // V88 安全策略：条目由服务端白名单封死（当前 9 键），一次拉全、不翻页。
+  'components/schemas/AdminSecurityPolicyListResponse',
+  // V88 IP 白名单：管理端维护的少量条目，一次拉全、不翻页。
+  'components/schemas/AdminIpWhitelistListResponse',
 ]
 
 // ==================== 小工具 ====================
@@ -649,7 +723,20 @@ describe('V2 路由表', () => {
     // P0-4 媒体审核台：+2（GET 队列、POST 决策），266 → 268
     // P2-31 骑手放弃接单：+1（POST release），268 → 269
     // P1-13 骑手资质等级调整：+1（POST qualification），269 → 270
-    expect(TABLE_OPERATIONS.length).toBe(272)
+    // 2026-10-14 补登（V82 敏感词库 4 + 审核推送流 1、V85 广告位 4、组局 v1 2）= 11 个操作，272 → 283。
+    // 2026-10-15 补登：+1 GET /errand/orders/{id}/receipt-code（getErrandReceiptCode，发布者查收货码），283 → 284。
+    // 2026-10-15 补登（V88 安全管控 6 个操作：登录日志 1 + 安全策略 2 + IP 白名单 3），284 → 290。
+    // 2026-10-15 补登（客诉沟通记录）：+1 GET /admin/orders/{id}/conversation，290 → 291。
+    // 2026-10-17 补登（S1 骑手证件查看）：+1 GET /admin/errand/riders/{id}/documents，291 → 292。
+    // 2026-10-17 补登（V91 骑手规则培训考试）：+1 POST /errand/riders/me/training-pass，292 → 293。
+    // 2026-10-18 补登（课程评价 + 用户治理 + 评论治理 + 批量操作），293 → 307：
+    //   +5 用户侧课程面（GET /courses、GET /courses/{id}、GET+POST /courses/{id}/ratings、DELETE /ratings/{id}）；
+    //   +6 管理端用户治理（GET 详情、GET timeline、禁言/解禁、拉黑/解封）；
+    //   +1 管理端评论删除（POST /admin/comments/{id}）、+1 内容批量操作（POST /admin/content/batch-action）；
+    //   另补登 2 处漏登方法：GET /errand/orders/{id}/location、POST /admin/comments/{id}。
+    // 2026-10-18 V94 活动报名闭环再补：+6 操作（报名 POST、我的报名 GET+DELETE、我的列表 GET、
+    //   管理端名单 GET、签到核销 POST），307 → 313。
+    expect(TABLE_OPERATIONS.length).toBe(313)
   })
 
   it('每个操作都有全局唯一且小驼峰的 operationId', () => {
@@ -804,7 +891,11 @@ describe('租户上下文只能由服务端从 access token 得出', () => {
     // P0-1 驳回骑手（ErrandRiderDenyRequest 带 JSON 请求体）+1，114 → 115。
     // P0-4 媒体审核决策（AdminMediaModerationDecisionRequest 带 JSON 请求体）+1，115 → 116。
     // P2-31 放弃接单（OrderReleaseRequest 带 JSON 请求体，允许空对象）+1，116 → 117。
-    expect(requestBodies.length).toBe(120)
+    // 2026-10-14 补登：+3 带请求体的写操作（广告位新建、敏感词批量新增、敏感词启停），120 → 123。
+    // 2026-10-15 补登（V88）：+2（安全策略批量更新、IP 白名单新增），123 → 125。
+    // 2026-10-17 补登（V91 骑手规则培训考试）：+1 RiderTrainingExamRequest（application/json），125 → 126。
+    // 2026-10-18 补登：+7 带请求体操作（课程评价提交、禁言/解禁、拉黑/解封、评论删除、批量操作），126 → 133。
+    expect(requestBodies.length).toBe(133)
   })
 
   it('任何 requestBody 都不含 schoolId 属性（含嵌套与 allOf）', () => {
@@ -969,7 +1060,14 @@ describe('写操作幂等键', () => {
     // P0-1 驳回骑手（POST 强制 Idempotency-Key）+1，145 → 146。
     // P0-4 媒体审核决策（POST 强制 Idempotency-Key）+1，146 → 147。
     // P2-31 放弃接单（POST 强制 Idempotency-Key）+1，147 → 148。
-    expect(TABLE_WRITE_COUNT).toBe(151)
+    // 2026-10-14 补登：+8 写操作（广告位新建/上线/暂停、敏感词新增/启停/删除、组局报名/退出），151 → 159。
+    // 2026-10-15 补登（V88）：+3（安全策略更新、IP 白名单新增/删除），159 → 162。
+    // 2026-10-17 补登（V91 骑手规则培训考试）：+1 POST /errand/riders/me/training-pass（强制 Idempotency-Key），162 → 163。
+    // 2026-10-18 补登：+8 写操作（课程评价 POST、删除自己评价 DELETE、禁言/解禁、拉黑/解封、
+    //   管理端评论删除、内容批量操作），163 → 171。
+    // 2026-10-18 V94 活动报名：+3 写操作（报名、取消、签到核销；拒重复都在领域层，
+    //   端点不消费幂等键，已登记 UNIQUE_CONSTRAINT_IDEMPOTENCY_EXCEPTIONS），171 → 174。
+    expect(TABLE_WRITE_COUNT).toBe(174)
   })
 
   it('每个写操作都声明格式受约束的 Idempotency-Key 头', () => {
@@ -987,7 +1085,8 @@ describe('写操作幂等键', () => {
   it('除供应商回调外一律 required: true，且例外清单封闭', () => {
     const derived = writes.filter((view) => typeof view.operation['x-idempotency-source'] === 'string')
     expect(derived.map((view) => view.operationId).sort()).toEqual([...DERIVED_IDEMPOTENCY_OPERATIONS].sort())
-    expect(Object.keys(UNIQUE_CONSTRAINT_IDEMPOTENCY_EXCEPTIONS)).toEqual(['rateSecondhandOrder'])
+    expect(Object.keys(UNIQUE_CONSTRAINT_IDEMPOTENCY_EXCEPTIONS)).toEqual(
+        ['rateSecondhandOrder', 'signUpForActivity', 'cancelMyActivitySignup', 'adminCheckInActivitySignup'])
     expect(UNIQUE_CONSTRAINT_IDEMPOTENCY_EXCEPTIONS.rateSecondhandOrder.trim().length).toBeGreaterThan(30)
     for (const view of writes) {
       if (Object.hasOwn(UNIQUE_CONSTRAINT_IDEMPOTENCY_EXCEPTIONS, view.operationId)) continue
@@ -1187,7 +1286,15 @@ describe('客户端版本与安全面', () => {
     // 2026-10-13 审查补登：+6（骑手 approve/suspend、两类纠纷裁决、默认骑手、风控登记），88 → 94。
     // P0-1 驳回骑手 +1，94 → 95。
     // P0-4 媒体审核台 +2（GET 队列、POST 决策），95 → 97。
-    expect(TABLE_ADMIN_COUNT).toBe(100)
+    // 2026-10-14 补登：+9 管理端操作（敏感词 4、审核推送流 1、广告位 4），100 → 109。
+    // 2026-10-15 补登（V88）：+6（登录日志 1、安全策略 2、IP 白名单 3），109 → 115。
+    // 2026-10-15 补登（客诉沟通记录）：+1 GET /admin/orders/{id}/conversation，115 → 116。
+    // 2026-10-17 补登（S1 骑手证件查看）：+1 GET /admin/errand/riders/{id}/documents，116 → 117。
+    // 2026-10-18 补登（用户治理闭环 + 评论治理 + 批量操作）：+8 管理端操作
+    //   （GET /admin/users/{id} 详情、GET timeline、禁言/解禁、拉黑/解封、
+    //     POST /admin/comments/{id} 删除、POST /admin/content/batch-action），117 → 125。
+    // 2026-10-18 V94 活动现场签到：+2 管理端操作（报名名单 GET、签到核销 POST），125 → 127。
+    expect(TABLE_ADMIN_COUNT).toBe(127)
   })
 })
 
@@ -1270,7 +1377,8 @@ describe('事件契约与 EventKind 对齐', () => {
     const fromYaml = declaredEvents()
     // 2026-09-29 跑腿 V4：+6 autoCompleted / autoCompletionBlocked / disputeOpened /
     // receiptCodeLocked / evidenceRejected / locationStale
-    expect(fromJava.length).toBe(34)
+    // 2026-10-17 补登（S3 骑手审批通知）：+2 errand.riderApproved / errand.riderDenied，34 → 36。
+    expect(fromJava.length).toBe(36)
     expect(fromYaml.length).toBe(fromJava.length)
     const index = new Map(fromYaml.map((item) => [`${item.eventType}@${item.eventVersion}`, item]))
     for (const java of fromJava) {

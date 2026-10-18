@@ -27,5 +27,12 @@
             <groupId>tools.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>
         </dependency>
+        <!-- 回收等后台任务的失败可见性（WARN）：媒体回收在存储删除失败时保留行并告警，
+             否则孤儿对象只能靠"回收计数不动"被间接猜到。slf4j-api 是纯 API 依赖，
+             版本随 Spring Boot BOM，运行期日志后端由 bootstrap 的 logback 提供。 -->
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+        </dependency>
     </dependencies>
 </project>

@@ -141,6 +141,8 @@ paths:
       summary: 登录并创建设备会话
       security: []
       parameters:
+        # 键在此仅为契约形状统一（写操作一律带键）：服务端不消费——登录每次创建新设备会话，
+        # 「重放返回首次 token」语义不成立，不属命令型也不属状态迁移型（H5 报告第 19 条）。
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
@@ -3438,6 +3440,24 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/ValidationError' }
+    get:
+      operationId: getErrandLocation
+      tags: [trade]
+      summary: 发布者查看骑手当前位置摘要（只读）
+      description: |
+        发布者/管理员查看履约期骑手位置：坐标按展示精度取整（约 110m 网格），精确坐标永不下发。
+        仅订单参与方或管理员可读（非参与方 403）；骑手未同意定位时 status=CONSENT_REQUIRED、坐标缺席。
+        送达待确认后状态 STOPPED，保留最后一个有效点。该端点是只读摘要，不要求幂等键。
+      x-roles: [STUDENT]
+      responses:
+        '200':
+          description: 骑手位置摘要（坐标为展示精度取整值，可能缺席）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrandLocationSummary' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /api/v2/errand/orders/{id}/pickup:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -3506,6 +3526,25 @@ paths:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
       - $ref: '#/components/parameters/OrderIdPath'
+    get:
+      operationId: getErrandReceiptCode
+      tags: [trade]
+      summary: 查看当前四位收货码（仅下单用户本人）
+      description: |
+        V4 二批补齐：发布者在待确认/完成/争议态查看当前生效的四位收货码明文（只读、无副作用、
+        不带幂等键）。发布侧进入 DELIVERED_AWAITING_CONFIRMATION 卡片时直接展示本结果，
+        不必先重签才能看到码。非发布者 403；订单不存在 404；订单无可核验收货码 409。
+      x-roles: [STUDENT]
+      responses:
+        '200':
+          description: 当前收货码（明文仅响应体出现一次）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrandReceiptCodeIssued' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
     post:
       operationId: submitErrandReceiptCode
       tags: [trade]
@@ -3870,6 +3909,36 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/v2/errand/riders/me/training-pass:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    post:
+      operationId: submitMyRiderTrainingExam
+      tags: [trade]
+      summary: 提交骑手规则培训考试成绩
+      description: >
+        V91 后端硬闸：score < 80 直接 400 且不写 training_passed_at（响应的 details 说明差几分）；
+        score 超出 0~100 同样 400。已通过的档案（training_passed_at 非空）重考是**幂等空操作**：
+        影响 0 行、返回此前通过时刻，不抛乐观锁冲突——重考不会覆盖"第一次通过"这个事实。
+        通过事实是 submitMyRiderEligibility 的后端前置：未通过者提交材料会被 400 拒绝
+        （"请先完成骑手规则培训考试"）。前端 storage 里的通过标记只是体验缓存，
+        这一列才是最终闸；缓存与列不一致时以列为准。
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RiderTrainingExamRequest' }
+      responses:
+        '200':
+          description: 通过结论（passed 恒 true，未达线已在 400 分支拒掉）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RiderTrainingExamView' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
 
   # ==================== 资金 money ====================
   /api/v2/wallet:
@@ -3948,6 +4017,10 @@ paths:
         - name: status
           in: query
           required: false
+          description: >
+            按展示派生状态筛选。PaymentStatus 由 (PaymentState, 已退金额) 派生，不是状态轴上的列，
+            按它做 SQL 谓词会静默返回错集；因此服务端对**任何非空取值**一律
+            503 CAPABILITY_NOT_CONFIGURED（显式拒绝，绝不静默忽略）。
           schema: { $ref: '#/components/schemas/PaymentStatus' }
       responses:
         '200':
@@ -4224,6 +4297,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /api/v2/media/{id}/download-url:
     parameters:
@@ -4457,6 +4531,105 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /api/v2/activities/{activityId}/signups:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - name: activityId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/UuidV7' }
+    post:
+      operationId: signUpForActivity
+      tags: [platform]
+      summary: 报名活动
+      description: >-
+        名额裁决在服务端 SQL 的单行条件 UPDATE 上完成（signed_up_count = signed_up_count + 1
+        WHERE capacity = 0 OR signed_up_count < capacity），不做「先 COUNT 再 INSERT」——
+        后者在默认隔离级别下是 TOCTOU，两个请求会同时读到「还剩 1 个座位」然后都插入。
+        capacity = 0 表示不限名额（不是零座位）。满员时自动进候补（state=WAITLISTED）而不是报错；
+        报名已截止/活动已结束 409，跨校 activityId 404。一人一活动只有一行；
+        报名是幂等的——已经报过（含已签到）返回 200 + 现状而不是 409，取消后可重新报名并复用该行。
+      responses:
+        '201':
+          description: 首次报名成功（SIGNED_UP=抢到座 / WAITLISTED=进候补）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ActivitySignupReceipt' }
+        '200':
+          description: 已经报过，返回现状（幂等重放；含已签到）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ActivitySignupReceipt' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/v2/activities/{activityId}/signups/me:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - name: activityId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/UuidV7' }
+    get:
+      operationId: getMyActivitySignup
+      tags: [platform]
+      summary: 我在该活动的报名事实
+      description: >-
+        未报名返回 404，不返回空壳 200（前端不必猜「没报过」还是「接口没通」）。
+        已取消的行照常返回，让前端能区分「没报过」与「取消过」。
+      responses:
+        '200':
+          description: 报名事实
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ActivitySignupItem' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      operationId: cancelMyActivitySignup
+      tags: [platform]
+      summary: 取消报名
+      description: >-
+        释放座位后按报名先后自动递补一位候补（响应里 promoted 非空即表示发生了递补）。
+        已签到（CHECKED_IN）不可取消，返回 409——已到场的人再「取消报名」没有语义。
+        已是取消态重复提交同样 409，不静默成功。
+      responses:
+        '200':
+          description: 取消回执
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ActivitySignupCancelReceipt' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v2/activities/signups/mine:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    get:
+      operationId: listMyActivitySignups
+      tags: [platform]
+      x-list: true
+      summary: 我的报名列表
+      description: 含已取消的行；按报名先后（id 升序，UUIDv7 即时间序）游标翻页。
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: 报名事实游标分页
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ActivitySignupListResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /api/v2/boards:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -4505,6 +4678,125 @@ paths:
         '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '409': { $ref: '#/components/responses/Conflict' }
+
+  # ==================== 课程与课程评价 courses ====================
+  /api/v2/courses:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+    get:
+      operationId: listCourses
+      tags: [campus]
+      summary: 本校课程列表
+      description: |
+        列出当前学校的课程：教务导入产生的当前事实，**不带 termCode** —— 课程行没有"批次/历史"
+        概念（历史只存在于排课），所以这里就是当前全部课程。学生端靠它取得 courseId，
+        才谈得上课程详情与评价；没有这个列表，评价端点就是一个拿不到参数的空壳。
+        租户只信令牌，不接受入参租户。
+      responses:
+        '200':
+          description: 课程列表
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CourseBrowseResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /api/v2/courses/{courseId}:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/CourseIdPath'
+    get:
+      operationId: getCourse
+      tags: [campus]
+      summary: 课程详情（含评分聚合）
+      description: |
+        课程详情与评分聚合。跨校 courseId 一律 403（TENANT_MISMATCH），不存在 404。
+        聚合来自读模型（SQL 侧按分值 GROUP BY 派生），代价与评价条数无关 ——
+        不存在"评价太多算不出来"的失败分支。
+      responses:
+        '200':
+          description: 课程详情
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CourseDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v2/courses/{courseId}/ratings:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/CourseIdPath'
+    get:
+      operationId: listCourseRatings
+      tags: [campus]
+      summary: 课程评价列表
+      description: |
+        按课程列出已发布的评价。可读性与作者掩码由可见性策略判定，**被判定不可读的评价仍然占位**
+        （masked=true、正文替换为占位），分页数量因此保持稳定。单页 1~100。
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: 评价列表
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CourseRatingListResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      operationId: submitCourseRating
+      tags: [campus]
+      summary: 提交课程评价
+      description: |
+        一人一课**一条事实**：重复提交 409（uk_rating 唯一键），不做"覆盖式改分" ——
+        改分走先删除再提交，让每次提交都留下独立事实。课程不存在 404、跨校课程 403。
+        提交成功后重算该课程评分聚合。
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CourseRatingSubmission' }
+      responses:
+        '201':
+          description: 评价已创建
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CourseRatingItem' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /api/v2/ratings/{ratingId}:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/RatingIdPath'
+    delete:
+      operationId: deleteOwnCourseRating
+      tags: [campus]
+      summary: 删除自己的课程评价
+      description: |
+        只能删自己写的评价（作者身份取自签名态，不接受入参作者）。删除后重算该课程聚合；
+        评价不存在或不是本人所写一律 404/403，不泄露"这条评价存在但不属于你"。
+        状态迁移型端点：幂等键只用于入口防重复提交，恰好一次由领域状态 CAS 保证——
+        重复删除已删评价按不存在 404，不伪造 204。
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204':
+          description: 已删除
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
 
   # ==================== 实时 realtime ====================
   /api/v2/ws/chat:
@@ -4688,6 +4980,231 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/v2/admin/ad-slots:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    get:
+      operationId: adminListAdSlots
+      tags: [admin]
+      x-list: true
+      summary: 广告位投放队列（V85 接线）
+      description: 本校广告位读模型（id/placement/state），明细以创建/启停回执为准。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: 广告位游标分页
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminAdSlotListResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      operationId: adminCreateAdSlot
+      tags: [admin]
+      summary: 创建广告位（V85 接线：域/仓储已存在，本批出 REST 面）
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminAdSlotUpsertRequest' }
+      responses:
+        '200':
+          description: 创建后的广告位（DRAFT 态）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminAdSlotRecord' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v2/admin/ad-slots/{id}/activate:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    post:
+      operationId: adminActivateAdSlot
+      tags: [admin]
+      summary: 上线广告位（V85；DRAFT/PAUSED → ACTIVE）
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - name: id
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/UuidV7' }
+      responses:
+        '200':
+          description: 上线后的广告位
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminAdSlotRecord' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v2/admin/ad-slots/{id}/pause:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    post:
+      operationId: adminPauseAdSlot
+      tags: [admin]
+      summary: 暂停广告位（V85）
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - name: id
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/UuidV7' }
+      responses:
+        '200':
+          description: 暂停后的广告位
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminAdSlotRecord' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v2/admin/security/login-logs:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    get:
+      operationId: adminListLoginLogs
+      tags: [admin]
+      x-list: true
+      summary: 登录日志（V88；撞库与异常登录分析）
+      description: |
+        校级管理员只看本校（tenantId = 当前校）；平台管理员跨校看全部（不按租户收窄）。
+        撞库尝试（登录名不存在，tenantId=null）只有平台管理员可见。游标分页。
+        登录审计含明文登录名/设备指纹（PII）：每次查看写一行 operation_audit。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+        - name: success
+          in: query
+          required: false
+          description: 不传 = 全部；true = 只看成功；false = 只看失败。
+          schema: { type: boolean }
+        - name: anomalyOnly
+          in: query
+          required: false
+          schema: { type: boolean, default: false }
+      responses:
+        '200':
+          description: 登录日志游标分页
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminLoginLogListResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v2/admin/security/policy:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    get:
+      operationId: adminListSecurityPolicy
+      tags: [admin]
+      x-list: false
+      summary: 安全策略全量（V88，平台级）
+      description: 可配置的安全参数（登录锁定、密码强度、异常告警开关等）。条目由服务端白名单封死（9 键），一次拉全、不翻页。security_policy 是 GLOBAL 表，仅平台管理员可读。
+      x-roles: [PLATFORM_ADMIN]
+      responses:
+        '200':
+          description: 策略条目
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminSecurityPolicyListResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    put:
+      operationId: adminUpdateSecurityPolicy
+      tags: [admin]
+      summary: 批量更新安全策略（V88，平台级）
+      description: 只允许已知键，未知键 400。改库即生效（访问方 5s 短缓存，最多 5 秒扩散，无需重启）。写入影响全部学校，仅平台管理员可操作，每次更新写一行 operation_audit。
+      x-roles: [PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminSecurityPolicyUpdateRequest' }
+      responses:
+        '200':
+          description: 更新后的全量策略
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminSecurityPolicyListResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v2/admin/security/ip-whitelist:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    get:
+      operationId: adminListIpWhitelist
+      tags: [admin]
+      x-list: false
+      summary: IP 白名单全量（V88，平台级）
+      description: 全部白名单条目，一次拉全、不翻页。admin_ip_whitelist 是 GLOBAL 表，仅平台管理员可读。
+      x-roles: [PLATFORM_ADMIN]
+      responses:
+        '200':
+          description: 白名单条目
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminIpWhitelistListResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      operationId: adminAddIpWhitelist
+      tags: [admin]
+      summary: 新增 IP 白名单（V88，平台级）
+      description: 单 IP 或 CIDR；格式非法 400，重复 409。改库即生效（5s 内扩散）。GLOBAL 访问控制，仅平台管理员可操作，每次新增写一行 operation_audit。
+      x-roles: [PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminIpWhitelistAddRequest' }
+      responses:
+        '200':
+          description: 新增后的白名单条目
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminIpWhitelistView' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v2/admin/security/ip-whitelist/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    delete:
+      operationId: adminRemoveIpWhitelist
+      tags: [admin]
+      summary: 删除 IP 白名单（V88，平台级）
+      description: 不存在 404。删除后最多 5s 内生效。GLOBAL 访问控制，仅平台管理员可操作，每次删除写一行 operation_audit。
+      x-roles: [PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - name: id
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/UuidV7' }
+      responses:
+        '204':
+          description: 已删除
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /api/v2/admin/review-notifications/stream:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -4797,6 +5314,7 @@ paths:
       description: 连词表行一并移除；理由必填（审计）。
       x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
       parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
         - name: id
           in: path
           required: true
@@ -5177,6 +5695,193 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /api/v2/admin/users/{id}/timeline:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/UserIdPath'
+    get:
+      operationId: adminUserTimeline
+      tags: [admin]
+      summary: 用户行为时间线
+      description: |
+        按 type 拉取该用户的帖子/跑腿/二手活动，按创建时间倒序游标翻页。
+        type=posts: 该用户发过的帖子；type=errand: 发过的单+接过的单；type=secondhand: 卖过的+买过的。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - name: type
+          in: query
+          required: false
+          description: 时间线类型
+          schema: { type: string, enum: [posts, errand, secondhand], default: posts }
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: 用户行为时间线
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminUserTimeline' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v2/admin/users/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/UserIdPath'
+    get:
+      operationId: adminGetUserDetail
+      tags: [admin]
+      summary: 账号详细状态（封禁/禁言标记、原因、注册与最后活跃时间）
+      description: |
+        档案抽屉的事实源：banned/banReason 走 DISABLED 状态机；mutedUntil/muteReason 走
+        V92 禁言列；mutedNow 是"晚于 now"的实时判定（不回填历史）。敏感读取不缓存，每次进抽屉重取。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      responses:
+        '200':
+          description: 账号详细状态
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminUserDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v2/admin/users/{id}/mute:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/UserIdPath'
+    post:
+      operationId: adminMuteUser
+      tags: [admin]
+      summary: 禁言用户（只压发帖/评论/点赞/私信，不压登录与浏览）
+      description: |
+        durationMinutes 缺省或 0 = 永久（应用层写成远期时刻，表层仍只有可空时间列）。
+        危险操作落 operation_audit；角色开启 MFA 时 otpCode 必填。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminUserMuteRequest' }
+      responses:
+        '200':
+          description: 动作回执
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminActionReceipt' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v2/admin/users/{id}/unmute:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/UserIdPath'
+    post:
+      operationId: adminUnmuteUser
+      tags: [admin]
+      summary: 解除用户禁言
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminUserReasonRequest' }
+      responses:
+        '200':
+          description: 动作回执
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminActionReceipt' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v2/admin/users/{id}/ban:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/UserIdPath'
+    post:
+      operationId: adminBanUser
+      tags: [admin]
+      summary: 拉黑（封禁）用户
+      description: 复用 DISABLED 状态机，登录与所有鉴权接口一律拒绝；落审计并吊销会话。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminUserReasonRequest' }
+      responses:
+        '200':
+          description: 动作回执
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminActionReceipt' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v2/admin/users/{id}/unban:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/UserIdPath'
+    post:
+      operationId: adminUnbanUser
+      tags: [admin]
+      summary: 解除拉黑
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminUserReasonRequest' }
+      responses:
+        '200':
+          description: 动作回执
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminActionReceipt' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v2/admin/content/batch-action:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    post:
+      operationId: adminContentBatchAction
+      tags: [admin]
+      summary: 内容批量审核
+      description: |
+        逐个执行 delete/restore/pin/unpin，失败的 ID 收集到 failedIds；每个成功操作写审计日志。
+        批量内每个 ID 的命令都携带同一个 Idempotency-Key（缺失或格式非法整批 400，
+        与单条内容处置端点同口径——逐条下发时键相同，重放按领域 Inbox 逐条去重）。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminContentBatchActionRequest' }
+      responses:
+        '200':
+          description: 批量操作结果
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminContentBatchActionResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /api/v2/admin/orders:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -5233,6 +5938,37 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/v2/admin/orders/{id}/conversation:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/ResourceIdPath'
+    get:
+      operationId: getAdminOrderConversation
+      tags: [admin]
+      summary: 订单沟通记录（买卖双方私信会话，查看即审计）
+      description: |
+        管理员在客诉与仲裁处置时只读二手订单买卖双方的私信往来。订单经同一状态机的
+        `findForActor` 读取（管理角色过 administrative 闸 + 同校谓词，跨校单 404），
+        会话按订单聚合自带的买家/卖家对在服务端租户谓词内查询。
+        双方从未开过会话不是错误：返回 `messages` 空数组且 `conversationId` 缺省。
+        一次查看落一行 `SECONDHAND_ORDER_CHAT_VIEW` 操作审计，理由必填。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN, FINANCE_OPERATOR]
+      parameters:
+        - name: reason
+          in: query
+          required: true
+          description: 查看理由（随操作审计落库）
+          schema: { type: string, minLength: 2, maxLength: 512 }
+      responses:
+        '200':
+          description: 订单会话视图（无会话时 messages 为空数组）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminOrderConversationView' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   # ==================== 管理端·跑腿 V4 救援与争议台 ====================
   /api/v2/admin/errand/orders:
     parameters:
@@ -5838,6 +6574,32 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/v2/admin/errand/riders/{id}/documents:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - name: id
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/UuidV7' }
+    get:
+      operationId: listErrandRiderDocuments
+      tags: [admin]
+      summary: 查看骑手上传的全部证件照片（审批不再盲审）
+      description: |
+        S1：管理端审批骑手前查看其上传的所有证件（doc_type + mediaId + 短时效签名 URL）。
+        签名 URL 走 issueAdminAuditUrl（待审/已拒/隔离的媒体在审核语境下可看，已删除仍 404）。
+        每次查看写 operation_audit（ERRAND_RIDER_DOCUMENTS_VIEW）——证件照含 PII，管理员看了必须留痕。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      responses:
+        '200':
+          description: 该骑手的全部证件列表（含已撤回）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminRiderDocumentsView' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
 
   /api/v2/admin/errand/riders/{id}/qualification:
     parameters:
@@ -6632,6 +7394,62 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/v2/admin/activities/{activityId}/signups:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - name: activityId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/UuidV7' }
+    get:
+      operationId: adminListActivitySignups
+      tags: [admin]
+      x-list: true
+      summary: 活动报名名单
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      description: >-
+        按报名先后排序，供现场核验签到。跨校 activityId 一律 404（不泄露别校有这个活动）。
+        名单含已取消与候补的行——现场要能回答「这个人为什么不在座位上」。
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: 报名名单游标分页
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ActivitySignupListResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v2/admin/activity-signups/{signupId}/check-in:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - name: signupId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/UuidV7' }
+    post:
+      operationId: adminCheckInActivitySignup
+      tags: [admin]
+      summary: 核验活动签到
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      description: >-
+        只有占着座（SIGNED_UP）的报名可以核销。重复扫码幂等——返回当前事实、不重复记账，
+        因为检票口必然有重试（网络抖动、手抖连点），把重试判成 409 会卡住一个人。
+        候补（未占座）与已取消是真实的状态冲突，返回 409 并点名原因。
+      responses:
+        '200':
+          description: 签到后的报名事实
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ActivitySignupItem' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /api/v2/admin/courses:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -6697,6 +7515,31 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AdminCommentDetail' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      operationId: adminDeleteComment
+      tags: [admin]
+      summary: 管理员删除评论
+      description: |
+        走评论域 hideByModeration：终态 DELETED，不冒充作者自删。同校由领域裁决；
+        理由必填并落 operation_audit（动作码 COMMENT_DELETE）。需 Idempotency-Key 头。
+      x-roles: [MODERATOR, SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminCommentDeleteRequest' }
+      responses:
+        '200':
+          description: 动作回执
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminActionReceipt' }
         '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -7225,6 +8068,18 @@ components:
       required: true
       description: 订单 ID
       schema: { $ref: '#/components/schemas/UuidV7' }
+    CourseIdPath:
+      name: courseId
+      in: path
+      required: true
+      description: 课程 ID
+      schema: { $ref: '#/components/schemas/UuidV7' }
+    RatingIdPath:
+      name: ratingId
+      in: path
+      required: true
+      description: 评价 ID
+      schema: { $ref: '#/components/schemas/UuidV7' }
     PaymentIdPath:
       name: paymentId
       in: path
@@ -7455,12 +8310,25 @@ components:
     PaymentChannel:
       type: string
       enum: [WECHAT, TIANQUE, WALLET, OFFLINE]
+      description: >
+        支付渠道展示词表。WALLET/OFFLINE 是钱包余额与线下支付的展示位。域内 feige-money PaymentChannel
+        是三值（WECHAT / WECHAT_FALLBACK / TIANQUE）：备用渠道 WECHAT_FALLBACK（主渠道故障时启用）
+        在本词表没有枚举位，交付层折入 WECHAT——前端因此看不出这笔走的是主渠道还是备用渠道。
+        如需区分，先在本词表补 WECHAT_FALLBACK 再改 V2PaymentController#channelOf，不得只在一边加值。
     PaymentStatus:
       type: string
       enum: [CREATED, PAYING, SUCCEEDED, FAILED, CLOSED, REFUNDED, PARTIAL_REFUNDED]
+      description: >
+        支付单的**展示派生**状态，不是状态轴上的原值：由领域 (PaymentState, 已退金额) 派生——
+        CREATED/AUTHORIZED 同落 PAYING，PAID→SUCCEEDED，REFUNDED_PARTIAL→PARTIAL_REFUNDED，
+        REFUNDED_FULL→REFUNDED。因此 **CREATED 一格在响应里永不出现**（词表保留位），
+        且不能按本词表做 SQL 谓词筛选（见 GET /api/v2/payments 的 status 参数）。
     RefundStatus:
       type: string
       enum: [REQUESTED, PROCESSING, SUCCEEDED, FAILED, FINAL]
+      description: >
+        退款单状态。领域 RefundState 只有 REQUESTED/PROCESSING/SUCCEEDED/FAILED 四态；
+        **FINAL 在领域没有对应阶段**，是词表保留位，响应里不会出现。
     WithdrawalStatus:
       type: string
       enum: [REQUESTED, PAID, FAILED]
@@ -7469,7 +8337,7 @@ components:
       enum: [CREATED, AWAITING_PAYMENT, PAID, SHIPPED, CONFIRMED, REFUND_REQUESTED, REFUNDED, COMPLETED, CLOSED]
     SecondhandOrderListState:
       type: string
-      enum: [CREATED, AWAITING_PAYMENT, PAID, SHIPPED, CONFIRMED, REFUND_REQUESTED, REFUNDED, COMPLETED, CLOSED]
+      enum: [CREATED, AWAITING_PAYMENT, PAID, SHIPPED, CONFIRMED, COMPLETED, REFUND_REQUESTED, REFUNDED, CLOSED]
       description: |
         订单列表筛选词表（服务端 SecondhandOrderRepository.ListState，逐字同序）。与 SecondhandOrderState
         取值同域但**语义不同、拆成两个 schema**：本词表是"筛选谓词"，服务端把它映射为订单/付款/物流/
@@ -7538,7 +8406,7 @@ components:
         CONTENT_REVIEW_REQUIRED, CONTENT_DELETED, MEDIA_REJECTED, MEDIA_QUOTA_EXCEEDED,
         USER_BLOCKED, AUTH_WECHAT_NEED_PHONE,
         AUTH_CAPTCHA_INVALID, AUTH_SECURITY_QUESTION_REQUIRED, AUTH_RESET_CHALLENGE_INVALID,
-        AUTH_SECURITY_ANSWER_MISMATCH,
+        AUTH_SECURITY_ANSWER_MISMATCH, LOGIN_LOCKED, ACCOUNT_MUTED,
         RATE_LIMITED, QUOTA_EXCEEDED, AI_TOKEN_INSUFFICIENT, DM_REQUEST_LIMIT]
     Error:
       type: object
@@ -9441,6 +10309,29 @@ components:
         status: ACTIVE
         lastPointCapturedAt: '2026-09-29T02:05:00Z'
         serverNow: '2026-09-29T02:05:01Z'
+    ErrandLocationSummary:
+      type: object
+      required: [status, consented, serverNow]
+      additionalProperties: false
+      description: 骑手位置只读摘要（GET /errand/orders/{id}/location）。坐标按展示精度取整，精确坐标永不出服务端；骑手未同意定位时 consented=false 且坐标缺席。
+      properties:
+        status:
+          type: string
+          enum: [CONSENT_REQUIRED, ACTIVE, STALE, JUMP_DETECTED, NETWORK_UNAVAILABLE, STOPPED]
+          description: 轨迹状态词表（与上报响应同集）
+        anomalyReason: { type: string, maxLength: 64, description: 异常原因摘要；正常省略 }
+        displayLatitude: { type: number, format: double, description: 展示精度纬度（约 110m 网格）；无轨迹点时省略 }
+        displayLongitude: { type: number, format: double, description: 展示精度经度（约 110m 网格）；无轨迹点时省略 }
+        lastReportAt: { $ref: '#/components/schemas/DateTimeRfc3339', description: 最近一个有效轨迹点时刻；无轨迹点省略 }
+        consented: { type: boolean, description: 骑手是否已完成定位同意；false 时坐标均缺席 }
+        serverNow: { $ref: '#/components/schemas/DateTimeRfc3339', description: 服务端当前时刻 }
+      example:
+        status: ACTIVE
+        displayLatitude: 23.123
+        displayLongitude: 113.456
+        lastReportAt: '2026-09-29T02:05:00Z'
+        consented: true
+        serverNow: '2026-09-29T02:05:01Z'
     ErrandStageEvidenceRequest:
       type: object
       additionalProperties: false
@@ -9694,6 +10585,23 @@ components:
               type: { type: string, enum: [STUDENT_CARD, ID_CARD, HEALTH_CODE, VEHICLE_LICENSE] }
               mediaId: { $ref: '#/components/schemas/UuidV7' }
         acceptedTermsVersion: { type: string, maxLength: 32, description: 必须等于 GET /errand/riders/me/eligibility 响应中的 riderTermsVersion，不一致返回 400 }
+    RiderTrainingExamRequest:
+      type: object
+      required: [score]
+      additionalProperties: false
+      properties:
+        score:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: 规则培训考试成绩。服务端硬闸：80 及以上才记通过（写 training_passed_at），低于 80 直接 400 并在 details 说明差距；越界（0~100 之外）同样 400。
+    RiderTrainingExamView:
+      type: object
+      required: [passed, passedAt]
+      additionalProperties: false
+      properties:
+        passed: { type: boolean, description: 恒 true——未达线的请求已在 400 分支被拒，不会带着 passed=false 出现在 200 响应里 }
+        passedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
 
     # ---------- 资金 ----------
     WalletAccount:
@@ -9958,6 +10866,31 @@ components:
         url: { type: string, maxLength: 2048 }
         expiresAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
         moderationState: { type: string, enum: [PENDING_UPLOAD, PENDING, APPROVED, REJECTED], description: 签发时刻的媒体审核态（随响应返回，供审核徽标与审计核对） }
+    AdminRiderDocumentsView:
+      type: object
+      required: [riderId, documents]
+      additionalProperties: false
+      properties:
+        riderId: { $ref: '#/components/schemas/UuidV7' }
+        documents:
+          type: array
+          items: { $ref: '#/components/schemas/AdminRiderDocumentView' }
+    AdminRiderDocumentView:
+      type: object
+      required: [docType, mediaId, state, uploadedAt, updatedAt]
+      additionalProperties: false
+      description: |
+        一张骑手证件。url/expiresAt/moderationState 在媒体已删除（回收流程中）时缺省——
+        证件行仍展示，只是没有可签发的签名地址。
+      properties:
+        docType: { type: string, enum: [ID_CARD, STUDENT_CARD, VEHICLE_LICENSE], description: 证件类型 }
+        mediaId: { $ref: '#/components/schemas/UuidV7', description: 媒体对象 ID（对应 media_object 主键） }
+        state: { type: string, enum: [SUBMITTED, WITHDRAWN], description: 证件提交态（骑手可撤回） }
+        url: { type: string, maxLength: 2048, description: 短时效签名 URL（管理端审核预览） }
+        expiresAt: { $ref: '#/components/schemas/DateTimeRfc3339', description: 签名 URL 过期时刻 }
+        moderationState: { type: string, enum: [PENDING_UPLOAD, PENDING, APPROVED, REJECTED], description: 签发时刻的媒体审核态 }
+        uploadedAt: { $ref: '#/components/schemas/DateTimeRfc3339', description: 首次提交时刻 }
+        updatedAt: { $ref: '#/components/schemas/DateTimeRfc3339', description: 最近一次更新（重提/撤回）时刻 }
     ModerationMachineDecision:
       type: string
       enum: [PASS, REVIEW, BLOCK]
@@ -10171,6 +11104,13 @@ components:
         # （仅 APPROVED 媒体可签）；无配图缺席。
         mediaIds: { type: array, maxItems: 9, items: { $ref: '#/components/schemas/UuidV7' } }
         createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+    AdminCommentDeleteRequest:
+      type: object
+      required: [reason]
+      additionalProperties: false
+      description: 管理员删除评论的理由体（落 operation_audit）。
+      properties:
+        reason: { type: string, minLength: 2, maxLength: 500 }
     AdminForumSettings:
       type: object
       required: [values, version, updatedAt]
@@ -10246,7 +11186,7 @@ components:
       additionalProperties: false
       properties:
         contentId: { $ref: '#/components/schemas/UuidV7' }
-        action: { type: string, enum: [APPROVE, REJECT, FOLD, UNFOLD, TOP, UNTOP, DELETE, RESTORE] }
+        action: { type: string, enum: [APPROVE, REJECT, FOLD, UNFOLD, TOP, UNTOP, DELETE, RESTORE, FEATURED, UNFEATURED] }
         reason: { type: string, minLength: 2, maxLength: 500 }
         notifyAuthor: { type: boolean, default: true }
     AdminUserRecord:
@@ -10286,6 +11226,38 @@ components:
         reason: { type: string, minLength: 2, maxLength: 500 }
         durationMinutes: { type: integer, minimum: 0, maximum: 5256000, description: 封禁时长，0=永久 }
         otpCode: { type: string, maxLength: 16, description: 角色开启 MFA 时必填的一次性口令（危险操作：封号/重置口令/撤销会话都在此列） }
+    AdminUserDetail:
+      type: object
+      required: [userId, tenantId, displayName, banned, registeredAt, mutedNow]
+      additionalProperties: false
+      description: 管理端账号详细状态（档案抽屉事实源）。
+      properties:
+        userId: { $ref: '#/components/schemas/UuidV7' }
+        tenantId: { $ref: '#/components/schemas/TenantId' }
+        displayName: { type: string, maxLength: 64 }
+        banned: { type: boolean, description: 是否拉黑（DISABLED 状态机） }
+        banReason: { type: string, maxLength: 500 }
+        mutedUntil: { $ref: '#/components/schemas/DateTimeRfc3339', description: 禁言到期时刻；NULL=未禁言，晚于 now=生效中，早于 now=已到期 }
+        muteReason: { type: string, maxLength: 500 }
+        registeredAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        lastActiveAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        mutedNow: { type: boolean, description: 实时判定"晚于 now"，不回填历史 }
+    AdminUserMuteRequest:
+      type: object
+      required: [reason]
+      additionalProperties: false
+      properties:
+        reason: { type: string, minLength: 2, maxLength: 500 }
+        durationMinutes: { type: integer, minimum: 0, maximum: 5256000, description: 禁言时长分钟；缺省或 0=永久 }
+        otpCode: { type: string, maxLength: 16, description: 角色开启 MFA 时必填的一次性口令 }
+    AdminUserReasonRequest:
+      type: object
+      required: [reason]
+      additionalProperties: false
+      description: 解禁/拉黑/解封共用的理由体（otpCode 按 MFA 要求）。
+      properties:
+        reason: { type: string, minLength: 2, maxLength: 500 }
+        otpCode: { type: string, maxLength: 16, description: 角色开启 MFA 时必填的一次性口令 }
     AdminOrderRecord:
       type: object
       required: [orderId, bizType, tenantId, state, amountMinor, currency, createdAt]
@@ -10312,6 +11284,30 @@ components:
         items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/AdminOrderRecord' } }
         nextCursor: { $ref: '#/components/schemas/CursorOrNull' }
         hasMore: { $ref: '#/components/schemas/HasMore' }
+    AdminOrderConversationView:
+      type: object
+      required: [buyerUserId, sellerUserId, messages]
+      additionalProperties: false
+      description: 二手订单买卖双方私信会话的管理端只读投影（最多 200 条，按发送时间正序；查看即审计）。
+      properties:
+        conversationId: { $ref: '#/components/schemas/UuidV7', description: 会话 ID；买卖双方从未开过会话时省略 }
+        buyerUserId: { $ref: '#/components/schemas/UuidV7' }
+        sellerUserId: { $ref: '#/components/schemas/UuidV7' }
+        messages:
+          type: array
+          maxItems: 200
+          description: 按发送时间正序；销毁的消息只剩元数据（body 省略，不落明文）。
+          items:
+            type: object
+            required: [id, body, sentAt]
+            additionalProperties: false
+            properties:
+              id: { $ref: '#/components/schemas/UuidV7' }
+              senderId: { $ref: '#/components/schemas/UuidV7', description: 发送者用户 ID（"谁发了什么给谁"的归属格；销毁的消息同样携带） }
+              body: { type: string, maxLength: 2000, description: 已解密正文；撤回消息为占位文案，已销毁消息省略 }
+              sentAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+              readAt: { $ref: '#/components/schemas/DateTimeRfc3339', description: 对方已读时刻；未读省略 }
+              destroyedAt: { $ref: '#/components/schemas/DateTimeRfc3339', description: 销毁时刻；未销毁省略 }
     AdminOrderActionRequest:
       type: object
       required: [orderId, bizType, action, reason]
@@ -10962,6 +11958,63 @@ components:
           description: 最近订单行（复用管理端行视图 AdminErrandOrderRow，最多 5 条）
           items: { $ref: '#/components/schemas/AdminErrandOrderRow' }
         auditedAt: { $ref: '#/components/schemas/DateTimeRfc3339', description: 本次查看的审计时刻 }
+    AdminUserTimeline:
+      type: object
+      required: [items, nextCursor, hasMore]
+      additionalProperties: false
+      description: |
+        用户行为时间线：items 按创建时间倒序，hasMore/nextCursor 同判据（任一合并源还有后续行即有更多）。
+        不同 type 返回不同字段子集：posts 有 excerpt/state/likeCount/commentCount；
+        errand 有 role/status/description/fee；secondhand 有 role/title/price/status。
+      properties:
+        items:
+          type: array
+          description: 时间线条目
+          items: { $ref: '#/components/schemas/AdminTimelineItem' }
+        nextCursor:
+          type: string
+          description: 下一页游标；null 表示无更多数据
+        hasMore:
+          type: boolean
+          description: 是否还有后续数据；与 nextCursor 是否非空同判据
+    AdminTimelineItem:
+      type: object
+      required: [id, state, createdAt]
+      additionalProperties: false
+      properties:
+        id: { $ref: '#/components/schemas/UuidV7', description: 帖子/订单/商品 ID }
+        excerpt: { type: string, description: 内容摘要前 100 字（type=posts 时返回） }
+        state: { type: string, description: 帖子状态 DRAFT/PUBLISHED/HIDDEN/DELETED }
+        createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        likeCount: { type: integer, minimum: 0, description: 点赞数（type=posts 时返回） }
+        commentCount: { type: integer, minimum: 0, description: 评论数（type=posts 时返回） }
+        role: { type: string, description: PUBLISHER/RIDER（跑腿）或 SELLER/BUYER（二手） }
+        description: { type: string, description: 跑腿描述（type=errand 时返回） }
+        fee: { type: number, format: decimal, description: 跑腿费用（type=errand 时返回） }
+        title: { type: string, description: 商品标题（type=secondhand 时返回） }
+        price: { type: number, format: decimal, description: 商品价格（type=secondhand 时返回） }
+        status: { type: string, description: ON_SOLD/SOLD/DELETED（二手）或 PENDING/ACCEPTED/PICKED_UP/COMPLETED/CANCELLED（跑腿） }
+    AdminContentBatchActionRequest:
+      type: object
+      required: [action, ids]
+      additionalProperties: false
+      properties:
+        action: { type: string, enum: [delete, restore, pin, unpin] }
+        ids:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items: { $ref: '#/components/schemas/UuidV7' }
+        reason: { type: string, maxLength: 500, description: 操作原因（可选） }
+    AdminContentBatchActionResponse:
+      type: object
+      required: [successCount, failedIds]
+      additionalProperties: false
+      properties:
+        successCount: { type: integer, minimum: 0 }
+        failedIds:
+          type: array
+          items: { type: string }
     AdminRiderState:
       type: string
       enum: [PENDING, ACTIVE, SUSPENDED, DENIED]
@@ -11466,6 +12519,39 @@ components:
         title: { type: string, minLength: 1, maxLength: 60 }
         route: { $ref: '#/components/schemas/LowcodePageRouteMapping' }
         templateKey: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,63}$' }
+        pageBackground:
+          type: string
+          pattern: '^#[0-9a-fA-F]{6}$'
+          description: 页面背景色（#RRGGBB）。填了就覆盖 themeRef 的 background token；不填跟随主题。
+        navigation: { $ref: '#/components/schemas/LowcodePageNavigation' }
+        share: { $ref: '#/components/schemas/LowcodePageShare' }
+    LowcodePageNavigation:
+      type: object
+      description: |
+        页面导航栏配置。只开放运营可调的视觉项，不开放任意脚本、图标 URL 或跳转目标——
+        导航栏是页面外壳，一旦允许自由配置就等于开了绕过 action 白名单的口子。
+      additionalProperties: false
+      required: [style]
+      properties:
+        style:
+          type: string
+          enum: [default, custom]
+          description: default = 平台默认导航栏（跟随页面背景自动适配）；custom = 使用下面的配色自绘标题栏
+        title: { type: string, maxLength: 30, description: 导航栏标题；缺省用 pageMeta.title }
+        backgroundColor: { type: string, pattern: '^#[0-9a-fA-F]{6}$' }
+        textColor:
+          type: string
+          enum: ['#000000', '#ffffff']
+          description: 小程序 setNavigationBarColor 只接受纯黑/纯白，故枚举收窄——避免运营选灰导致运行时被平台拒绝
+    LowcodePageShare:
+      type: object
+      description: 分享卡片（小程序 onShareAppMessage / H5 分享元信息）。
+      additionalProperties: false
+      required: [title]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 60 }
+        description: { type: string, maxLength: 120 }
+        imageAssetId: { $ref: '#/components/schemas/UuidV7' }
     LowcodePageSchemaV3:
       type: object
       required: [schemaVersion, pageKey, target, pageMeta, regions, compatibility, fallback]
@@ -11615,6 +12701,89 @@ components:
         importedRows: { type: integer, format: int64, minimum: 0 }
         failedRows: { type: integer, format: int64, minimum: 0 }
         errorReportUrl: { type: string, maxLength: 2048 }
+    CourseBrowseItem:
+      type: object
+      required: [id, tenantId, code, name]
+      additionalProperties: false
+      description: |
+        学生侧课程行。刻意不与 admin 的 Course 复用：那一侧是导入视图（teacher/college 为字符串、
+        带 semesterCode），这一侧是课程事实（teacherId 为 PublicId、无学期格），混用会让学生端
+        拿到一个"有 teacher 却没有 teacherId"的残形状。
+      properties:
+        id: { $ref: '#/components/schemas/UuidV7' }
+        tenantId: { $ref: '#/components/schemas/TenantId' }
+        code: { type: string, maxLength: 32 }
+        name: { type: string, maxLength: 120 }
+        teacherId: { $ref: '#/components/schemas/UuidV7' }
+        creditBps: { type: integer, minimum: 0, maximum: 2000, description: 学分×100 的整数表示，禁止小数；无值缺席 }
+    CourseBrowseResponse:
+      type: object
+      x-list: true
+      required: [items, hasMore]
+      properties:
+        items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/CourseBrowseItem' } }
+        nextCursor: { $ref: '#/components/schemas/CursorOrNull' }
+        hasMore: { $ref: '#/components/schemas/HasMore' }
+    CourseRatingAggregate:
+      type: object
+      required: [count, distribution]
+      additionalProperties: false
+      properties:
+        count: { type: integer, format: int64, minimum: 0, description: 计入聚合的评价条数 }
+        average: { type: string, description: "两位小数算术均值（字符串避免浮点）；无评价时缺席 —— 不编造默认分" }
+        distribution:
+          type: array
+          minItems: 5
+          maxItems: 5
+          items: { type: integer, format: int64, minimum: 0 }
+          description: 1~5 星计数（0.5 步进向下归档），下标 0 对应 1 星
+    CourseDetail:
+      type: object
+      required: [id, tenantId, code, name, rating]
+      additionalProperties: false
+      description: 课程详情；字段口径与 Course 一致（学分走 creditBps 整数制），额外带上评分聚合。
+      properties:
+        id: { $ref: '#/components/schemas/UuidV7' }
+        tenantId: { $ref: '#/components/schemas/TenantId' }
+        code: { type: string, maxLength: 32 }
+        name: { type: string, maxLength: 120 }
+        teacherId: { $ref: '#/components/schemas/UuidV7' }
+        creditBps: { type: integer, minimum: 0, maximum: 2000, description: 学分×100 的整数表示，禁止小数；无值缺席 }
+        rating: { $ref: '#/components/schemas/CourseRatingAggregate' }
+    CourseRatingSubmission:
+      type: object
+      required: [scoreX10]
+      additionalProperties: false
+      properties:
+        scoreX10:
+          type: integer
+          minimum: 5
+          maximum: 50
+          description: "评分 ×10 的整数：5 = 0.5 星，50 = 5.0 星。禁止浮点传输"
+        comment:
+          type: string
+          maxLength: 1000
+          description: 评价正文；上限与域层同源（course_rating.comment 为密文列，按字符数约束）
+    CourseRatingItem:
+      type: object
+      required: [id, courseId, scoreX10, masked, createdAt]
+      additionalProperties: false
+      properties:
+        id: { $ref: '#/components/schemas/UuidV7' }
+        courseId: { $ref: '#/components/schemas/UuidV7' }
+        authorId: { $ref: '#/components/schemas/UuidV7' }
+        scoreX10: { type: integer, minimum: 5, maximum: 50 }
+        comment: { type: string, maxLength: 1000 }
+        masked: { type: boolean, description: true 表示正文已被可见性策略替换为占位（评价仍存在，只是不可读） }
+        createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+    CourseRatingListResponse:
+      type: object
+      x-list: true
+      required: [items, hasMore]
+      properties:
+        items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/CourseRatingItem' } }
+        nextCursor: { $ref: '#/components/schemas/CursorOrNull' }
+        hasMore: { $ref: '#/components/schemas/HasMore' }
     Rating:
       type: object
       required: [id, targetType, targetId, scoreBps, state, createdAt]
@@ -11731,6 +12900,7 @@ components:
         currency: { $ref: '#/components/schemas/CurrencyCode' }
         startsAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
         endsAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        signedUpCount: { type: integer, minimum: 0, description: 已占座数（不含候补与已取消）；capacity=0 表示不限名额，此时该值只是当前占座数 }
     UserActivityListResponse:
       type: object
       x-list: true
@@ -11739,6 +12909,56 @@ components:
         items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/UserActivity' } }
         nextCursor: { $ref: '#/components/schemas/CursorOrNull' }
         hasMore: { $ref: '#/components/schemas/HasMore' }
+    ActivitySignupState:
+      type: string
+      enum: [SIGNED_UP, WAITLISTED, CANCELLED, CHECKED_IN]
+      description: >-
+        activity_signup.state 的全部可写值（platform/operation/ActivitySignup 常量，逐字同序）。
+        CHECKED_IN 是终态：已到场不可再取消。WAITLISTED 未占座，不能签到（否则占座数与会场人数对不上）。
+    ActivitySignupItem:
+      type: object
+      required: [id, activityId, accountId, state, createdAt, updatedAt]
+      additionalProperties: false
+      description: >-
+        一条活动报名事实。一人一活动只有一行（uk_activity_signup）；取消后重新报名复用同一行，
+        所以「取消过」这件事体现为 state=CANCELLED 而不是「行消失了」。
+      properties:
+        id: { $ref: '#/components/schemas/UuidV7' }
+        activityId: { $ref: '#/components/schemas/UuidV7' }
+        accountId: { $ref: '#/components/schemas/UuidV7' }
+        state: { $ref: '#/components/schemas/ActivitySignupState' }
+        checkedInAt: { $ref: '#/components/schemas/DateTimeRfc3339', description: 签到时刻；仅 CHECKED_IN 下发 }
+        createdAt: { $ref: '#/components/schemas/DateTimeRfc3339', description: 首次报名时刻 }
+        updatedAt: { $ref: '#/components/schemas/DateTimeRfc3339', description: 最后一次状态变更时刻 }
+    ActivitySignupListResponse:
+      type: object
+      x-list: true
+      required: [items, hasMore]
+      properties:
+        items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/ActivitySignupItem' } }
+        nextCursor: { $ref: '#/components/schemas/CursorOrNull' }
+        hasMore: { $ref: '#/components/schemas/HasMore' }
+    ActivitySignupReceipt:
+      type: object
+      required: [signup, activity]
+      additionalProperties: false
+      description: >-
+        报名回执。signup.state=SIGNED_UP 表示抢到座、WAITLISTED 表示满员进候补（两种都是成功）；
+        activity 是写入之后的活动事实，含 signedUpCount 与收敛后的 state（满员为 FULL）。
+      properties:
+        signup: { $ref: '#/components/schemas/ActivitySignupItem' }
+        activity: { $ref: '#/components/schemas/UserActivity' }
+    ActivitySignupCancelReceipt:
+      type: object
+      required: [signup, activity]
+      additionalProperties: false
+      description: >-
+        取消回执。promoted 非空表示这次取消把一位候补自动递补上了座（按报名先后取队首）。
+        递补失败不阻断取消——宁可晚一位递补，也不能让取消本身失败。
+      properties:
+        signup: { $ref: '#/components/schemas/ActivitySignupItem' }
+        promoted: { $ref: '#/components/schemas/ActivitySignupItem' }
+        activity: { $ref: '#/components/schemas/UserActivity' }
     AuditLog:
       type: object
       required: [id, actorId, action, state, occurredAt]
@@ -11970,6 +13190,122 @@ components:
       properties:
         scope: { type: string, maxLength: 64, description: "tenant=<id> 或 merchant=****尾缀" }
         valueMasked: { type: string, maxLength: 64 }
+    AdminAdSlotListResponse:
+      type: object
+      x-list: true
+      required: [items, hasMore]
+      properties:
+        items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/AdminAdSlotRecord' } }
+        nextCursor: { $ref: '#/components/schemas/CursorOrNull' }
+        hasMore: { $ref: '#/components/schemas/HasMore' }
+    AdminAdSlotRecord:
+      type: object
+      required: [id, placement, state]
+      additionalProperties: false
+      description: |
+        广告位（AD_SLOT 读模型投影 + 动作回执同形）。队列行只填 id/placement/state
+        （读模型无 created_at，不发明该格）；动作回执填全量。历史行 creative 可为 null。
+      properties:
+        id: { $ref: '#/components/schemas/UuidV7' }
+        placement: { type: string, maxLength: 64 }
+        creative: { type: [string, 'null'], maxLength: 512, description: 队列行（读模型）为 null }
+        targetUrl: { type: [string, 'null'], maxLength: 512 }
+        startAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        endAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        impressionsCap: { type: [integer, 'null'], format: int64, minimum: 0 }
+        state: { type: string, enum: [DRAFT, ACTIVE, PAUSED] }
+        version: { type: [integer, 'null'], format: int64, description: 队列行（读模型）为 null }
+    AdminAdSlotUpsertRequest:
+      type: object
+      required: [placement, creative, targetUrl, startAt, endAt]
+      additionalProperties: false
+      properties:
+        placement: { type: string, minLength: 1, maxLength: 64 }
+        creative: { type: string, minLength: 1, maxLength: 512 }
+        targetUrl: { type: string, minLength: 1, maxLength: 512, description: 跳转链接（域白名单在域内校验） }
+        startAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        endAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        impressionsCap: { type: integer, format: int64, minimum: 0, description: 曝光上限，可空=不限 }
+
+    AdminLoginLogView:
+      type: object
+      required: [id, identifier, success, anomaly, occurredAt]
+      additionalProperties: false
+      description: 登录审计行（V88 安全中心读模型）
+      properties:
+        id: { type: string, maxLength: 64, description: 行 ID（游标） }
+        accountId: { type: string, nullable: true, maxLength: 64, description: 命中账号 ID；撞库尝试（登录名不存在）为 null }
+        tenantId: { type: string, nullable: true, maxLength: 64, description: 所属学校；撞库尝试为 null }
+        identifier: { type: string, maxLength: 128, description: 登录标识（登录名/手机号等） }
+        success: { type: boolean }
+        failureReason: { type: string, nullable: true, maxLength: 128 }
+        ipPrefix: { type: string, maxLength: 64, description: 已脱敏的 IP 前缀 }
+        deviceId: { type: string, nullable: true, maxLength: 128 }
+        deviceFingerprint: { type: string, nullable: true, maxLength: 256 }
+        userAgent: { type: string, nullable: true, maxLength: 512 }
+        anomaly: { type: boolean }
+        anomalyReason: { type: string, nullable: true, maxLength: 128 }
+        traceId: { type: string, nullable: true, maxLength: 64 }
+        occurredAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+    AdminLoginLogListResponse:
+      type: object
+      x-list: true
+      required: [items, hasMore]
+      properties:
+        items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/AdminLoginLogView' } }
+        nextCursor: { $ref: '#/components/schemas/CursorOrNull' }
+        hasMore: { $ref: '#/components/schemas/HasMore' }
+    AdminSecurityPolicyView:
+      type: object
+      required: [key, value, description]
+      additionalProperties: false
+      description: 单条安全策略（value 按 key 决定语义，统一以字符串承载）
+      properties:
+        key: { type: string, maxLength: 64, description: 策略键（服务端白名单） }
+        value: { type: string, maxLength: 512 }
+        description: { type: string, maxLength: 512 }
+        updatedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+    AdminSecurityPolicyListResponse:
+      type: object
+      required: [items]
+      additionalProperties: false
+      description: 安全策略全量；条目由服务端白名单封死（当前 9 键），一次拉全、不翻页。
+      properties:
+        items: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/AdminSecurityPolicyView' } }
+    AdminSecurityPolicyUpdateRequest:
+      type: object
+      required: [values]
+      additionalProperties: false
+      properties:
+        values:
+          type: object
+          description: 键→值；只允许已知键，未知键 400
+          additionalProperties: { type: string, maxLength: 512 }
+    AdminIpWhitelistView:
+      type: object
+      required: [id, cidr, createdAt]
+      additionalProperties: false
+      description: IP 白名单条目
+      properties:
+        id: { $ref: '#/components/schemas/UuidV7' }
+        cidr: { type: string, maxLength: 64, description: 单 IP 或 CIDR }
+        note: { type: string, nullable: true, maxLength: 256 }
+        createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+    AdminIpWhitelistListResponse:
+      type: object
+      required: [items]
+      additionalProperties: false
+      description: IP 白名单全量，一次拉全、不翻页。
+      properties:
+        items: { type: array, maxItems: 200, items: { $ref: '#/components/schemas/AdminIpWhitelistView' } }
+    AdminIpWhitelistAddRequest:
+      type: object
+      required: [cidr]
+      additionalProperties: false
+      properties:
+        cidr: { type: string, minLength: 1, maxLength: 64, description: 合法 IPv4 单 IP 或 CIDR }
+        note: { type: string, nullable: true, maxLength: 256 }
+
     AdminSensitiveWordRecord:
       type: object
       required: [id, word, enabled, revision, createdAt]
@@ -12120,6 +13456,8 @@ x-error-catalog:
   - { code: AUTH_SECURITY_QUESTION_REQUIRED, number: 20012, httpStatus: 409, retryable: false, message: 该账号未登记密保问题，请联系管理员重置密码 }
   - { code: AUTH_RESET_CHALLENGE_INVALID, number: 20013, httpStatus: 401, retryable: false, message: 重置挑战不存在或已失效，请重新发起 }
   - { code: AUTH_SECURITY_ANSWER_MISMATCH, number: 20014, httpStatus: 401, retryable: false, message: 密保答案不正确 }
+  - { code: LOGIN_LOCKED, number: 20015, httpStatus: 401, retryable: false, message: 账号因连续登录失败已临时锁定，请稍后重试 }
+  - { code: ACCOUNT_MUTED, number: 20016, httpStatus: 403, retryable: false, message: 您已被禁言，暂时无法发布内容 }
   - { code: ACCOUNT_DISABLED, number: 20008, httpStatus: 403, retryable: false, message: 账号已被封禁 }
   - { code: ACCOUNT_NOT_ACTIVE, number: 20009, httpStatus: 403, retryable: false, message: 账号未激活 }
   - { code: ACCESS_DENIED, number: 30001, httpStatus: 403, retryable: false, message: 没有该操作权限 }

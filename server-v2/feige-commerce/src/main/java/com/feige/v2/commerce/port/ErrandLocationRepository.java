@@ -18,6 +18,14 @@ public interface ErrandLocationRepository {
     /** CAS：末点/状态随 version 推进；影响行数为 0 表示并发上报冲突，调用方重读后重放。 */
     boolean compareAndSet(ErrandLocationTrack next, long expectVersion);
 
+    /**
+     * 中转交接：把轨迹行的 {@code rider_id} 改挂到承接骑手（CAS 按 version）。
+     *
+     * <p>只动 rider_id/version/updated_at，同意事实、首末点与保留期全部保留——轨迹是订单的履约事实。
+     * 影响行数为 0 表示并发上报冲突，调用方重读后重放。
+     */
+    boolean transferRider(ErrandLocationTrack next, long expectVersion);
+
     Optional<ErrandLocationTrack> find(long tenantId, PublicId orderId);
 
     /** 保留到期扫描：仍持有坐标且到期时间早于阈值的轨迹（清理任务逐条匿名化）。 */

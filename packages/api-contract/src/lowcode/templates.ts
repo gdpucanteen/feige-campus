@@ -496,24 +496,6 @@ const PROFILE_SCHEMA: LowcodePageSchemaV3 = {
   releaseMeta: { createdBy: 'template:profile-v1', createdAt: '2026-10-14T00:00:00Z' },
 }
 
-/** 模板目录摘要：供编辑器"新建页面"总览与一键实例化（不含冻结 schema 本体）。 */
-export interface LowcodeTemplateSummary {
-  templateKey: string
-  displayName: string
-  description: string
-  pageKey: string
-  target: readonly ('h5' | 'mini-program')[]
-}
-
-export function templateCatalog(): LowcodeTemplateSummary[] {
-  return LOWCODE_TEMPLATES.map((t) => ({
-    templateKey: t.templateKey,
-    displayName: t.displayName,
-    description: t.description,
-    pageKey: t.schema.pageKey,
-    target: t.schema.target ?? [],
-  }))
-}
 
 export const LOWCODE_TEMPLATES: readonly LowcodePageTemplate[] = [
   {
@@ -553,6 +535,25 @@ export const LOWCODE_TEMPLATES: readonly LowcodePageTemplate[] = [
     schema: PROFILE_SCHEMA,
   },
 ]
+
+/** 模板目录摘要：供编辑器"新建页面"总览与一键实例化（不含冻结 schema 本体）。 */
+export interface LowcodeTemplateSummary {
+  templateKey: string
+  displayName: string
+  description: string
+  pageKey: string
+  target: readonly ('h5' | 'mini-program')[]
+}
+
+export function templateCatalog(): LowcodeTemplateSummary[] {
+  return LOWCODE_TEMPLATES.map((t) => ({
+    templateKey: t.templateKey,
+    displayName: t.displayName,
+    description: t.description,
+    pageKey: t.schema.pageKey,
+    target: t.schema.target ?? [],
+  }))
+}
 
 export class LowcodeTemplateNotFoundError extends Error {
   constructor(templateKey: string) {
