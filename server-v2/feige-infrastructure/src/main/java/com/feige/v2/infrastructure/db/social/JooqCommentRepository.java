@@ -265,9 +265,11 @@ public final class JooqCommentRepository implements CommentRepository {
                 .asTable("reply_preview_rn");
         List<Record> rows = dsl.select(sub.fields()).from(sub)
                 .where(sub.field("preview_rn", Integer.class).le(perRootLimit))
-                // 排序必须落在派生表自己的列上：外层 FROM 只有 reply_preview_rn，
-                // 复用带 content_comment 表限定的静态字段会渲染出 Unknown column（集成层实测）。
-                .orderBy(sub.field("root_id"), sub.field("id").desc())
+                // 排序字段必须显式指到派生表：投影列沿用 content_comment 限定的字段对象，
+                // sub.field("root_id") 渲染回去还是 content_comment.root_id → 真库 Unknown column。
+                // （preview_rn 不踩坑是因为投影时 .as("preview_rn") 显式去限定。）
+                .orderBy(org.jooq.impl.DSL.field(name("reply_preview_rn", "root_id")),
+                        org.jooq.impl.DSL.field(name("reply_preview_rn", "id")).desc())
                 .fetch();
         Map<PublicId, List<Comment>> byRoot = new java.util.LinkedHashMap<>();
         for (Comment reply : withMedia(rows)) {

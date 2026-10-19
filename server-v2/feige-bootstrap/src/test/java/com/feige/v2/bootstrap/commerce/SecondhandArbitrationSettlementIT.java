@@ -195,8 +195,8 @@ class SecondhandArbitrationSettlementIT {
         // 放款拆两条幂等命令：佣金腿（10000 − 6860 = 3140，担保户→平台收入）+ 放款腿。
         assertThat(commandRowsOf(order)).hasSize(3);
         assertThat(commandRowsOf(order)).filteredOn(row -> "SECONDHAND_PLATFORM_FEE".equals(row.get("kind")))
-                .extracting("amount_minor", "state").as("佣金腿按同一时刻的持有余额扣净额")
-                .containsExactly(tuple(3_140L, "PENDING"));
+                .extracting("amount_minor", "state").as("佣金腿按回执落地后的持有余额扣净额：(10000 − 3000) − 6860 = 140")
+                .containsExactly(tuple(140L, "PENDING"));
         assertThat(commandRowsOf(order)).filteredOn(row -> "ESCROW_RELEASE".equals(row.get("kind")))
                 .extracting("amount_minor").as("放款按已落账退款之后的余额算，再扣 2% 佣金")
                 .containsExactly(6_860L);
