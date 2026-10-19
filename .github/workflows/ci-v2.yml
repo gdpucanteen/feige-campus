@@ -246,6 +246,41 @@ jobs:
         working-directory: .
         run: node scripts/v2/assert-surefire-ran.mjs --only=feige-bootstrap --require-suffix=IT --min-suffix=30 --require-each=IT --min-tests=150 --max-skipped=0 --since="$(cat "$RUNNER_TEMP/since.txt")"
 
+  # 审计 P0「发布流水线断裂」的第一截：单测绿 + main 推送 → 构建后端镜像并推 GHCR。
+  # 部署半截（拉镜像→k8s/compose 应用）需要部署目标与凭据拍板，未在此文件里假装存在。
+  v2-image:
+    name: V2 后端镜像（构建并推 GHCR）
+    runs-on: ubuntu-latest
+    needs: v2-backend-unit
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/metadata-action@v5
+        id: meta
+        with:
+          images: ghcr.io/${{ github.repository }}/v2-backend
+          tags: |
+            type=raw,value=main
+            type=sha,prefix=sha-
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker-v2/backend/Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
   v2-dependency-check:
     name: V2 OWASP Dependency-Check
     runs-on: ubuntu-latest

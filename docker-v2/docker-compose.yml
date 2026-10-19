@@ -591,9 +591,13 @@ services:
   # 跨故障域上传由 scripts/v2/backup-v2.sh 实现，但**这个镜像里没有 rclone/aws/gsutil 任一工具**
   # （docker run --rm mysql:8.4 sh -c 'command -v rclone aws gsutil' 实测全空）⇒ 即使配上
   # OBJECT_STORAGE_URI，那条分支也永不生效、脚本恒以 exit 3 结束（= 不计为可用备份）。
-  # 收口要先拍板：换/加带上传工具的镜像，还是承认"跨域副本未实现"（口径见 RPO-RTO.md 的 RPO 行）。
+  # 收口已拍板（2026-10-20）：换用带 rclone 的专用镜像（P0-4 收口）——上传分支从此真正可用；
+  # OBJECT_STORAGE_URI 仍留空 = 只落本地副本不外传（fail-closed 语义不变），配上即自动生效。
   backup:
-    image: mysql:8.4
+    build:
+      context: ./backup
+      dockerfile: Dockerfile
+    image: feige-v2-backup:8.4-rclone
     container_name: feige-v2-backup
     restart: unless-stopped
     depends_on:
