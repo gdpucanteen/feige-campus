@@ -212,9 +212,11 @@ class CommerceReadPathsIT {
 
     private static void insertRiderProfile(PublicId rider, long tenantId, String level, LocalTime from, LocalTime to,
                                            Instant approvedAt, Instant suspendedUntil) {
+        // online 必须显式置 1（V18 该列默认 0）：P2-27 起下线骑手直接判 RIDER_OFFLINE，
+        // 不写这列的话"档案已审批、在服务时段内"也照样不可接单。
         jdbc.update("INSERT INTO errand_rider_profile (account_id, tenant_id, qualification_level, allowed_zone,"
-                + " active_from, active_to, approved_at, approved_by, suspended_until, version)"
-                + " VALUES (?, ?, ?, '主校区', ?, ?, ?, ?, ?, 1)",
+                + " active_from, active_to, approved_at, approved_by, suspended_until, online, version)"
+                + " VALUES (?, ?, ?, '主校区', ?, ?, ?, ?, ?, 1, 1)",
                 bytes(rider), tenantId, level, from, to,
                 approvedAt == null ? null : utc(approvedAt),
                 bytes(PublicId.random()),

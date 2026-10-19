@@ -106,8 +106,12 @@ class V2ContentSocialE2EIT extends V2EndToEndFixture {
     void feedAndListAreTenantScoped() {
         Session aUser = registerAndLogin(SCHOOL_A);
         Session bUser = registerAndLogin(SCHOOL_B);
-        String inA = aUser.publishText("A 校内容 " + randomHex(6));
-        String inB = bUser.publishText("B 校内容 " + randomHex(6));
+        // 机审/人工审核（V69）之下新帖先进 UNDER_REVIEW，公共信息流在 SQL 层只出 PUBLISHED：
+        // 走真管理端批准（publishApprovedText）造出真 PUBLISHED 内容，才谈得上"新内容可见"。
+        Session aAdmin = registerAndLoginAdmin(SCHOOL_A);
+        Session bAdmin = registerAndLoginAdmin(SCHOOL_B);
+        String inA = publishApprovedText(aUser, aAdmin, "A 校内容 " + randomHex(6));
+        String inB = publishApprovedText(bUser, bAdmin, "B 校内容 " + randomHex(6));
 
         Response aFeed = aUser.get("/api/v2/contents?limit=50");
         assertThat(aFeed.status()).isEqualTo(200);
