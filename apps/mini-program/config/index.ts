@@ -230,12 +230,14 @@ export default defineConfig(async (merge) => {
         // webpackExports magic comment；webpack 5 判定该动态导入可静态分析后会告警
         // "可安全移除"。代码在 node_modules 里改不了，警告本身无副作用，但会把
         // devServer 覆盖层刷成 "Compiled with problems" 掩盖真问题——按"该提示文本 +
-        // 该模块路径"双条件精确压掉，其余警告原样放行。Taro 升级修复后整段可删。
+        // 该模块文件名"双条件精确压掉，其余警告原样放行。注意 module.resource 在
+        // Windows 是反斜杠路径（stats 打印时才转成正斜杠），所以匹配文件名而不是
+        // 含分隔符的包路径。Taro 升级修复后整段可删。
         chain.merge({
           ignoreWarnings: [
             (warning: { message?: string; module?: { resource?: string } | null }) =>
               (warning.message ?? '').includes('webpackExports') &&
-              String(warning.module?.resource ?? '').includes('@tarojs/components'),
+              String(warning.module?.resource ?? '').includes('taro-video-core'),
           ],
         })
       },

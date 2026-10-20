@@ -4646,7 +4646,20 @@
       "unavailable": "This item is no longer available",
       "anonymousHint": "For anonymous listings, please ask in the comment area first",
       "createFailed": "Failed to place order, please try again later",
-      "payFailed": "Failed to start payment, please try again later"
+      "payFailed": "Failed to start payment, please try again later",
+      "wantCount": "{count} wants",
+      "soldCountLine": "Sold {count}",
+      "ratingLine": "Rating {score} ({count} reviews)",
+      "refundReturned": "¥{amount} refunded from escrow",
+      "viewCountLine": "{count} views",
+      "takeDownConfirm": "Take down \"{title}\"? Buyers will no longer be able to order. Confirm?",
+      "orderBlockedByState": "This item is currently \"{state}\" and cannot be ordered",
+      "payIncomplete": "Payment not completed: {reason}. You can retry later",
+      "payIntentWeb": "Payment intent created ({status} · channel {channel}). Web checkout is not supported yet — open this order in the WeChat mini program to pay (or settle with the seller offline); the server-side order state remains the source of truth.",
+      "payIntentCreated": "Payment intent created: {status} · channel {channel}; the server-side order state remains the source of truth",
+      "payChannelReason": "Payment channel unavailable: {reason}",
+      "refundConfirm": "Request a full refund ({amount}) for \"{reason}\"? Confirm?",
+      "uploadedImage": "Uploaded image ({mime})"
     },
     "wallet": {
       "title": "Wallet",

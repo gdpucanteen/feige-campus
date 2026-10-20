@@ -228,7 +228,20 @@
       "unavailable": "商品已下架或当前不可查看",
       "anonymousHint": "匿名商品请先在留言区咨询",
       "createFailed": "下单失败，请稍后重试",
-      "payFailed": "支付发起失败，请稍后重试"
+      "payFailed": "支付发起失败，请稍后重试",
+      "wantCount": "{count}人想要",
+      "soldCountLine": "已售出 {count} 件",
+      "ratingLine": "评分 {score}（{count}条评价）",
+      "refundReturned": "¥{amount}退款已从担保账户退回",
+      "viewCountLine": "{count}浏览",
+      "takeDownConfirm": "下架「{title}」后买家将不能再下单，确定吗？",
+      "orderBlockedByState": "这件商品当前是「{state}」，不能下单",
+      "payIncomplete": "支付未完成：{reason}，可稍后重试",
+      "payIntentWeb": "支付意图已创建（{status} · 渠道 {channel}）。网页端暂不支持直接调起支付，请在微信小程序内打开本订单完成付款（或与卖家线下结算）；支付结果以服务端订单状态为准。",
+      "payIntentCreated": "支付意图已创建：{status} · 渠道 {channel}，支付结果以服务端状态为准",
+      "payChannelReason": "支付渠道未开通：{reason}",
+      "refundConfirm": "按订单全额（{amount}）以「{reason}」申请退款，确定吗？",
+      "uploadedImage": "已上传图片（{mime}）"
     },
     "wallet": {
       "title": "钱包",

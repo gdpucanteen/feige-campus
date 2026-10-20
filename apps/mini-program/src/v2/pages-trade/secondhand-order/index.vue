@@ -1072,7 +1072,7 @@ function wantWantedOf(listing: SecondhandListing): boolean {
 
 function wantCountTextOfListing(listing: SecondhandListing): string {
   const count = wantStates[listing.id]?.wantCount ?? listing.wantCount ?? 0
-  return count > 0 ? `${count}人想要` : ''
+  return count > 0 ? t('mini.secondhandOrder.wantCount', { count }) : ''
 }
 
 async function refreshWantState(listingId: string): Promise<void> {
@@ -1225,9 +1225,9 @@ async function loadSellerSummary(listing: SecondhandListing): Promise<void> {
 function sellerSummaryTextOf(): string {
   const summary = sellerSummary.value
   if (!summary) return ''
-  const parts: string[] = [`已售出 ${summary.soldCount} 件`]
+  const parts: string[] = [t('mini.secondhandOrder.soldCountLine', { count: summary.soldCount })]
   if (typeof summary.ratingAverage === 'number' && summary.ratingCount > 0) {
-    parts.push(`评分 ${summary.ratingAverage}（${summary.ratingCount}条评价）`)
+    parts.push(t('mini.secondhandOrder.ratingLine', { score: summary.ratingAverage, count: summary.ratingCount }))
   }
   return parts.join(' · ')
 }
@@ -1542,7 +1542,7 @@ function orderStateTextOf(order: SecondhandOrder): string {
 /** 详情头退款金额行（对标闲鱼"¥x 退款已从担保账户退回"）：仅在确有退款事实时出现。 */
 function refundAmountTextOf(order: SecondhandOrder): string {
   return typeof order.refundAmountMinor === 'number' && order.refundAmountMinor > 0
-    ? `¥${priceYuanMinorOf(order.refundAmountMinor)}退款已从担保账户退回`
+    ? t('mini.secondhandOrder.refundReturned', { amount: priceYuanMinorOf(order.refundAmountMinor) })
     : ''
 }
 
@@ -1558,7 +1558,7 @@ function sellerVerified(listing: SecondhandListing): boolean {
 
 /** 浏览量文案：契约 viewCount 存在且 >0 才展示（"N浏览"），缺失即隐藏不编造。 */
 function viewCountTextOf(listing: SecondhandListing): string {
-  return typeof listing.viewCount === 'number' && listing.viewCount > 0 ? `${listing.viewCount}浏览` : ''
+  return typeof listing.viewCount === 'number' && listing.viewCount > 0 ? t('mini.secondhandOrder.viewCountLine', { count: listing.viewCount }) : ''
 }
 
 /** 相对发布时间（复用全局 Threads 式中文口径），无法解析返回空串。 */
@@ -1917,7 +1917,7 @@ async function handleDelist(listing: SecondhandListing): Promise<void> {
   if (pendingListingId.value !== '') return
   const confirmed = await Taro.showModal({
     get title() { return t('mini.enums.data.unlist-item') },
-    content: `下架「${listing.title}」后买家将不能再下单，确定吗？`,
+    content: t('mini.secondhandOrder.takeDownConfirm', { title: listing.title }),
   })
   if (!confirmed.confirm) return
   pendingListingId.value = listing.id
@@ -2125,7 +2125,7 @@ async function handleCreateOrder(): Promise<void> {
   // 只有 ON_SALE 可下单（服务端对非在售一律 409）：深链进来看到"立即下单"是点一个必败的按钮
   if (listing.state !== 'ON_SALE') {
     setCardFeedback('create', false,
-      `这件商品当前是「${LISTING_STATE_LABELS[listing.state] ?? listing.state}」，不能下单`)
+      t('mini.secondhandOrder.orderBlockedByState', { state: LISTING_STATE_LABELS[listing.state] ?? listing.state }))
     return
   }
   pendingOrderId.value = 'create'
@@ -2138,7 +2138,7 @@ async function handleCreateOrder(): Promise<void> {
     viewingListing.value = fresh
     if (fresh.state !== 'ON_SALE') {
       setCardFeedback('create', false,
-        `这件商品当前是「${LISTING_STATE_LABELS[fresh.state] ?? fresh.state}」，不能下单`)
+        t('mini.secondhandOrder.orderBlockedByState', { state: LISTING_STATE_LABELS[fresh.state] ?? fresh.state }))
       return
     }
     activeOrder.value = await createSecondhandOrder({
@@ -2184,7 +2184,7 @@ async function handlePay(order: SecondhandOrder): Promise<void> {
         setCardFeedback(order.id, true, t('mini.tpl.payment-invoked-check-the-server-order-status-fo'))
       } catch (payCause) {
         setCardFeedback(order.id, false,
-          `支付未完成：${payCause instanceof Error && payCause.message ? payCause.message : t('mini.tpl.cancelled-by-user-or-payment-channel-failure')}，可稍后重试`)
+          t('mini.secondhandOrder.payIncomplete', { reason: payCause instanceof Error && payCause.message ? payCause.message : t('mini.tpl.cancelled-by-user-or-payment-channel-failure') }))
       }
       return
     }
@@ -2192,12 +2192,12 @@ async function handlePay(order: SecondhandOrder): Promise<void> {
       order.id,
       true,
       isH5
-        ? `支付意图已创建（${PAY_STATUS_LABELS[intent.status] ?? intent.status} · 渠道 ${PAY_CHANNEL_LABELS[intent.channel] ?? intent.channel}）。网页端暂不支持直接调起支付，请在微信小程序内打开本订单完成付款（或与卖家线下结算）；支付结果以服务端订单状态为准。`
-        : `支付意图已创建：${PAY_STATUS_LABELS[intent.status] ?? intent.status} · 渠道 ${PAY_CHANNEL_LABELS[intent.channel] ?? intent.channel}，支付结果以服务端状态为准`,
+        ? t('mini.secondhandOrder.payIntentWeb', { status: PAY_STATUS_LABELS[intent.status] ?? intent.status, channel: PAY_CHANNEL_LABELS[intent.channel] ?? intent.channel })
+        : t('mini.secondhandOrder.payIntentCreated', { status: PAY_STATUS_LABELS[intent.status] ?? intent.status, channel: PAY_CHANNEL_LABELS[intent.channel] ?? intent.channel }),
     )
   } catch (cause) {
     if (cause instanceof V2ApiError && (cause.code === 'CAPABILITY_NOT_CONFIGURED' || cause.httpStatus === 503)) {
-      setCardFeedback(order.id, false, cause.envelope && cause.message ? `支付渠道未开通：${cause.message}` : t('mini.tpl.payment-channel-unavailable-cannot-pay-now'))
+      setCardFeedback(order.id, false, cause.envelope && cause.message ? t('mini.secondhandOrder.payChannelReason', { reason: cause.message }) : t('mini.tpl.payment-channel-unavailable-cannot-pay-now'))
     } else {
       setCardFeedback(order.id, false, errorTextOf(cause, t('mini.secondhandOrder.payFailed')))
     }
@@ -2269,7 +2269,7 @@ async function handleRefund(order: SecondhandOrder): Promise<void> {
   const reasonLabel = REFUND_REASONS.find((reason) => reason.value === form.reason)?.label ?? form.reason
   const confirmed = await Taro.showModal({
     get title() { return t('mini.enums.data.request-refund') },
-    content: `按订单全额（${priceText(order.amountMinor)}）以「${reasonLabel}」申请退款，确定吗？`,
+    content: t('mini.secondhandOrder.refundConfirm', { amount: priceText(order.amountMinor), reason: reasonLabel }),
   })
   if (!confirmed.confirm) return
   pendingOrderId.value = order.id
@@ -2413,7 +2413,7 @@ async function uploadEvidence(order: SecondhandOrder, filePath: string): Promise
     const media = await uploadMediaFile({ filePath, purpose: 'CONTENT_IMAGE' })
     form.fileReference = media.id
     // Media 契约不下发原始文件名（只有 mimeType），展示标签就按类型拼，不伪造一个不存在的字段。
-    form.fileName = `已上传图片（${media.mimeType}）`
+    form.fileName = t('mini.secondhandOrder.uploadedImage', { mime: media.mimeType })
   } catch (cause) {
     form.error = errorTextOf(cause, t('mini.tpl.failed-to-upload-evidence-image-retry'))
   } finally {

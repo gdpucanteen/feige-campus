@@ -8407,7 +8407,8 @@ components:
         USER_BLOCKED, AUTH_WECHAT_NEED_PHONE,
         AUTH_CAPTCHA_INVALID, AUTH_SECURITY_QUESTION_REQUIRED, AUTH_RESET_CHALLENGE_INVALID,
         AUTH_SECURITY_ANSWER_MISMATCH, LOGIN_LOCKED, ACCOUNT_MUTED,
-        RATE_LIMITED, QUOTA_EXCEEDED, AI_TOKEN_INSUFFICIENT, DM_REQUEST_LIMIT]
+        RATE_LIMITED, QUOTA_EXCEEDED, AI_TOKEN_INSUFFICIENT, DM_REQUEST_LIMIT,
+        DM_SENSITIVE_WORD_REJECTED]
     Error:
       type: object
       description: 统一错误信封，一比一映射 server-v2 `ApiErrorEnvelope`；客户端只需依赖 code/number 分支
@@ -13526,3 +13527,4 @@ x-error-catalog:
   - { code: QUOTA_EXCEEDED, number: 70002, httpStatus: 409, retryable: false, message: 配额已用尽 }
   - { code: AI_TOKEN_INSUFFICIENT, number: 70003, httpStatus: 409, retryable: false, message: AI 额度不足 }
   - { code: DM_REQUEST_LIMIT, number: 70004, httpStatus: 403, retryable: false, message: 对方接受前最多发送 3 条私信 }
+  - { code: DM_SENSITIVE_WORD_REJECTED, number: 65007, httpStatus: 422, retryable: false, message: 消息内容包含敏感词，发送已拦截 }

@@ -228,7 +228,20 @@
             "unavailable": "商品已下架或當前不可檢視",
             "anonymousHint": "匿名商品請先在留言區諮詢",
             "createFailed": "下單失敗，請稍後重試",
-            "payFailed": "支付發起失敗，請稍後重試"
+            "payFailed": "支付發起失敗，請稍後重試",
+            "wantCount": "{count}人想要",
+            "soldCountLine": "已售出 {count} 件",
+            "ratingLine": "評分 {score}（{count}條評價）",
+            "refundReturned": "¥{amount}退款已從擔保帳戶退回",
+            "viewCountLine": "{count}瀏覽",
+            "takeDownConfirm": "下架「{title}」後買家將不能再下單，確定嗎？",
+            "orderBlockedByState": "這件商品當前是「{state}」，不能下單",
+            "payIncomplete": "支付未完成：{reason}，可稍後重試",
+            "payIntentWeb": "支付意圖已創建（{status} · 渠道 {channel}）。網頁端暫不支持直接調起支付，請在微信小程序內打開本訂單完成付款（或與賣家線下結算）；支付結果以服務端訂單狀態為準。",
+            "payIntentCreated": "支付意圖已創建：{status} · 渠道 {channel}，支付結果以服務端狀態為準",
+            "payChannelReason": "支付渠道未開通：{reason}",
+            "refundConfirm": "按訂單全額（{amount}）以「{reason}」申請退款，確定嗎？",
+            "uploadedImage": "已上傳圖片（{mime}）"
         },
         "wallet": {
             "title": "錢包",
