@@ -78,7 +78,7 @@ node scripts/v2/check-gate-runtime.mjs --json
 ## 实现约定
 
 - 所有租户敏感读写都由可信身份上下文提供 tenant/school scope；不能信任请求体或查询参数中的租户 ID。
-- 金额使用 `BigDecimal`；账务、支付、提现和结算写入必须具备事务边界、幂等约束和并发回归测试。
+- 金额核心是 `com.feige.v2.kernel.money.Money` 值对象（long minor 分单位 + String currency）；与外部边界（契约 DTO、DB、支付渠道）转换时才用 `BigDecimal`，禁止全链路裸传 BigDecimal 或浮点。账务、支付、提现和结算写入必须具备事务边界、幂等约束和并发回归测试。
 - 事件消费按至少一次投递设计，持久化事件需幂等；不得把内存传输配置描述为持久可靠队列。
 - 用 DTO/契约类型承接外部输入，校验权限和状态转换，避免实体绑定、越权读写及 mass assignment。
 - 行为修复先添加能复现旧错误的测试，再实现最小修复；完成前运行相关测试和共享门禁。
@@ -92,7 +92,7 @@ node scripts/v2/check-gate-runtime.mjs --json
 - 发布步骤、停写闸门、审批证据和阻断条件以 `docs/operations/V2-RELEASE-CHECKLIST.md` 为准。
 - 备份/恢复以 `docs/operations/V2-RECOVERY-DRILL.md` 和 `scripts/v2/` 对应脚本为准。
 - `docker-v2/` 是单副本 staging 基线，不构成生产 HA 证明。生产切换前必须验证外部 HA 中间件、密钥、TLS、跨故障域备份、恢复、告警送达和回滚决策。
-- V1 启动/发布遗产（旧 `docker/`、`k8s/`、根目录 `docker-compose*.yml`、`scripts/blue-green-*.sh` 及其 `cd.yml`/`cd-k8s.yml` 工作流）已于 2026-10-04 整体删除；不得重新引入 V1 路由、双写、影子流量或回切旧应用。
+- V1 启动/发布遗产（旧 `docker/`、`k8s/`、根目录 `docker-compose*.yml`、`scripts/blue-green-*.sh` 及其 `cd.yml`/`cd-k8s.yml` 工作流）已于 2026-10-04 在 git 树整体删除；本机工作区若有未跟踪残留（如 `docker/` 空壳目录、`docker/monitoring/.env` 模板）属本地残留，可手动清理，不得重新引入 V1 路由、双写、影子流量或回切旧应用。
 
 ## 文档
 
@@ -101,5 +101,6 @@ node scripts/v2/check-gate-runtime.mjs --json
 - [`docs/operations/V2-RELEASE-CHECKLIST.md`](docs/operations/V2-RELEASE-CHECKLIST.md)：发布判据
 - [`docs/operations/V2-OPERATIONS.md`](docs/operations/V2-OPERATIONS.md)：症状排查及已知缺口
 - [`docs/operations/V2-RECOVERY-DRILL.md`](docs/operations/V2-RECOVERY-DRILL.md)：恢复演练
+- [`docs/operations/V2-EVIDENCE-POLICY.md`](docs/operations/V2-EVIDENCE-POLICY.md)：审计证据生成、引用与 7 天失效判据规范
 - [`docs/architecture-v2/OBSERVABILITY.md`](docs/architecture-v2/OBSERVABILITY.md)：指标、告警、runbook 契约
 - `audit-findings/`：历史审计报告，仅代表各自审查时点

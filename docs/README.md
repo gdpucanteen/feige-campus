@@ -15,6 +15,10 @@
 | [全模块PM深度审查与行业对标执行总册-2026-10-14.md](./全模块PM深度审查与行业对标执行总册-2026-10-14.md) | **全模块 PM 审查 · 行业对标 · 执行总册**：各板块成熟度、全局 P0/P1/P2 汇总、本轮已执行修复与验证记录 | 完成修复后回填第 10 章状态列并附 E3/E4 证据路径；未实测项保留在发布阻断清单 |
 | [architecture-v2/LOWCODE-EDITOR.md](./architecture-v2/LOWCODE-EDITOR.md) | **低代码页面编辑器（V3）**：能力总览、协议件与同步测试、画布/预览通道开发调试、已知边界与缺口台账（素材库列表/修订历史等需后端立项项） | 编辑器能力或协议消费方式变化时同步更新；缺口关闭后移出台账 |
 | [architecture-v2/REALTIME.md](./architecture-v2/REALTIME.md) | **V2 实时通道（WS）**：端点与子协议鉴权、帧协议与去重口径、客户端兜底策略、部署侧升级位配置；发送仍走 REST 幂等链路 | 帧协议/鉴权/部署路径变化时同步更新；staging 实测后回填验证记录 |
+| [operations/V2-PAYMENT-GO-LIVE.md](./operations/V2-PAYMENT-GO-LIVE.md) | **支付托管真渠道接入 Runbook**（2026-10-06）：商户凭据清单、回调/退款/对账链路、staging 放量前置 | 真实渠道凭据接入与 staging 验证后回填结论；未验证项不得写成已可用 |
+| [operations/V2-PRELAUNCH-INSPECTION-PLAN.md](./operations/V2-PRELAUNCH-INSPECTION-PLAN.md) | **上线前全面检查方案**：逐模块功能验收 + 缺陷清查 + 产品对标，与发布清单互补 | 每个模块检查按模板留证据；结论回填本文件与发布签核 |
+| [operations/V2-RELEASE-SMOKE-V77-V80.md](./operations/V2-RELEASE-SMOKE-V77-V80.md) | **V77–V80 迁移发布冒烟清单**（staging 一次性人工/脚本冒烟） | 每次 staging 迁移到新 head 后按步执行；不符即停并回填结果 |
+| [operations/V2-LOWCODE-REBUILD-PLAN.md](./operations/V2-LOWCODE-REBUILD-PLAN.md) | **全页面低代码改造方案**：28 个硬编码页面的改造范围、里程碑与验收口径 | 规划类；随改造进度更新里程碑，不把计划状态当已交付 |
 | [operations/RELEASE-AND-ROLLBACK.md](./operations/RELEASE-AND-ROLLBACK.md) | **历史归档：旧应用发布手册**，不适用于 V2 | 不再维护；V2 只看上面三份 V2 手册 |
 | [operations/DATABASE-MIGRATIONS.md](./operations/DATABASE-MIGRATIONS.md) | **历史归档：旧应用迁移手册**，不适用于 V2 | V2 迁移以 `server-v2/feige-bootstrap/src/main/resources/db/migration/` 和 `check-v2-migrations.mjs` 为准 |
 | [operations/KNOWN-ISSUES-AND-OPS.md](./operations/KNOWN-ISSUES-AND-OPS.md) | **历史归档：旧应用运维事项**，不适用于 V2 | V2 缺口只记录在 V2 运维手册和发布清单 |
@@ -51,13 +55,24 @@
 | 2026-08 | [二手交易对标闲鱼-全面差距分析与改进建议.md](./二手交易对标闲鱼-全面差距分析与改进建议.md) | 二手对标闲鱼 | 产品视角；二手 P0 差距的最新版在 `audit-findings/pm-secondhand.md`，V34 已落地其 P0-6/P0-8/P0-9 |
 | 2026-08-16 | [code-review-report.md](./code-review-report.md) | 全维度代码审查报告（283KB） | **早期快照**，其中假 CRUD、PII 暴露等大量结论已被五轮修复 + 两轮审计推翻 |
 
-## 4. 仓库根目录的历史报告
+## 4. 根目录历史报告归档（2026-10-20 已迁入 `audit-findings/`）
 
-| 文档 | 日期 | 状态注记 |
+以下报告原散落在仓库根目录，易被误当当前证据；2026-10-20 治理后统一迁入 `audit-findings/` 并加首行历史标注。引用其结论前先对照其审查时点与当前 HEAD 的差距。
+
+> **当前权威审计报告**：[`audit-report/feige-campus-全维度审查报告-2026-10-20.html`](../audit-report/feige-campus-全维度审查报告-2026-10-20.html)；
+> 风险登记与处置口径见 [`audit-report/report-source.md`](../audit-report/report-source.md)。下方报告均为历史快照，不得作为发布/整改依据。
+
+| 文档 | 审查时点 | 状态注记 |
 |---|---|---|
-| [../AUDIT-REPORT.md](../AUDIT-REPORT.md) | 2026-08-15 | 早期全维度审计快照，结论大量过期 |
-| [../AUDIT-REPORT-JAVA.md](../AUDIT-REPORT-JAVA.md) | 2026-08-16 | 早期 Java 侧审计快照，结论大量过期 |
-| [../覆盖率提升报告.md](../覆盖率提升报告.md) | 2026-09-07（未纳入 git 跟踪） | 覆盖率提升过程记录；覆盖率工具脚本在 `scripts/jacoco-*.cjs` |
+| [../audit-findings/AUDIT-REPORT.md](../audit-findings/AUDIT-REPORT.md) | 2026-08-15 | 早期全维度审计快照，结论大量过期 |
+| [../audit-findings/AUDIT-REPORT-JAVA.md](../audit-findings/AUDIT-REPORT-JAVA.md) | 2026-08-16 | 早期 Java 侧审计快照，结论大量过期 |
+| [../audit-findings/覆盖率提升报告.md](../audit-findings/覆盖率提升报告.md) | 2026-09-07 | 覆盖率提升过程记录（已纳入 git 跟踪；2026-10-20 由根目录迁入本目录）。原索引所指 `scripts/jacoco-*.cjs` **已不存在**；当前覆盖率口径：前端 `pnpm test`（`apps/*/vitest.config.ts` 的 coverage thresholds），后端 JaCoCo 见 `server-v2/pom.xml` 插件配置（阈值闸未接入 CI，见 `audit-report/units/06-测试质量与门禁真实性.md`） |
+| [../audit-findings/上线完美度评估与执行报告-2026-09-12.md](../audit-findings/上线完美度评估与执行报告-2026-09-12.md) | 2026-09-12 | 渗透修复批次前的上线完美度快照 |
+| [../audit-findings/H5功能深度检查报告-2026-10-12.md](../audit-findings/H5功能深度检查报告-2026-10-12.md) | 2026-10-12 | H5 专项深检快照 |
+| [../audit-findings/二手闲置功能深度检查报告-2026-10-12.md](../audit-findings/二手闲置功能深度检查报告-2026-10-12.md) | 2026-10-12 | 二手闲置专项深检快照 |
+| [../audit-findings/兼容性与测试深度审计-2026-10-13.md](../audit-findings/兼容性与测试深度审计-2026-10-13.md) | 2026-10-13 | 兼容性与测试专项快照 |
+| [../audit-findings/论坛板块与私信IM深度检查报告-2026-10-13.md](../audit-findings/论坛板块与私信IM深度检查报告-2026-10-13.md) | 2026-10-13 | 论坛板块/私信 IM 专项快照 |
+| [../audit-findings/论坛功能质量审计报告-2026-10-14.md](../audit-findings/论坛功能质量审计报告-2026-10-14.md) | 2026-10-14 | 论坛功能质量快照；最新口径以跑腿/总册执行文档与 audit-evidence/ 为准 |
 
 ## 5. 两轮全库审计原始报告（`audit-findings/`）
 
@@ -83,3 +98,4 @@
 | 2026-09-13 | 同步 V44 用户反馈闭环：`admin-api.md` 增加 `FeedbackController` 接口契约，当前事实索引补充反馈管理入口 |
 | 2026-09-14 | 同步 V45/V46 二手议价幂等、用户语言偏好持久化、统一未读数、WebSocket 已读一致性、板块详情 NOT_FOUND、热词限流和身份证明图片上传竞态修复；迁移索引更新到 V46 |
 | 2026-10-18 | 索引补两份执行文档（跑腿工程执行文档 2026-10-13、全模块 PM 深度审查与行业对标执行总册 2026-10-14）；同步 CI 触发分支/最小权限、`assert-surefire-ran` skip 上限收紧为 0、OBSERVABILITY §7 现读数字、EXECUTION-STATUS 历史快照标注 |
+| 2026-10-20 | 历史报告治理：9 份原根目录审计报告迁入 `audit-findings/` 并加首行历史标注，§4 建立完整索引并指向当前权威 audit-report；§1 补 4 份现行 operations 文档；修正 §4 失效的 `scripts/jacoco-*.cjs` 引用；同步手册快照时效与行号引用纠偏 |

@@ -125,10 +125,17 @@ i18n-check.cjs
 docker/monitoring/.env
 
 # 本地环境文件（.env 模板与 .example 除外；本地 env 只放环境特定值）
+# 2026-10-20 R-10：三个 dev/prod 本地文件已 git rm --cached（保留本地副本）；
+# 兜底通配防止后续新增的嵌套 env 再被误跟踪；门禁见 scripts/v2/check-env-tracking.mjs。
 .env.development
 .env.production
 .mvn-settings-local.xml
+**/.env
+**/.env.local
 apps/admin/tsconfig.tsbuildinfo
+
+# Maven 互斥锁（scripts/v2/mvn-lock.ps1 运行时创建；R-22）
+.mvn-lock/
 
 # 审计灾备/推送修复: 本地Maven仓库与备份产物不入库(606MB odc.mv.db曾致GH001推送拒绝)
 .m2/
