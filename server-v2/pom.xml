@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="UTF-8"?>
+﻿<?xml version="1.0" encoding="UTF-8"?>
 <project xmlns="http://maven.apache.org/POM/4.0.0"
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
@@ -42,7 +42,14 @@
         <maven.compiler.encoding>UTF-8</maven.compiler.encoding>
         <!-- V2 版本锁定：任何工程师不得通过升级主框架绕过测试失败（主执行文档 §Tech Stack） -->
         <testcontainers.version>2.0.5</testcontainers.version>
-        <java-jwt.version>4.6.1</java-jwt.version>
+        <java-jwt.version>4.6.2</java-jwt.version>
+        <!--
+          R-109/R-118（2026-10-20）：Spring Boot 4.1.1 托管 tomcat-embed-core 11.0.24 命中
+          CVE-2026-65637/65905(9.8)/65182/68525(9.1)/65183/66422/68569(8.1)/65927/68763(7.5)/73180/66299。
+          尚无 Boot 4.1.x patch 托管修复线，按 Spring Boot parent 的 tomcat.version 属性契约覆盖到最新 GA
+          11.0.27（2026-10-12 发布，含 11.0.25/26 全部安全修复，见 tomcat.apache.org changelog/security-11）。
+        -->
+        <tomcat.version>11.0.27</tomcat.version>
         <resilience4j.version>2.4.0</resilience4j.version>
         <archunit.version>1.5.1</archunit.version>
         <!-- OWASP Dependency-Check is intentionally pinned: a moving scanner version
