@@ -398,10 +398,18 @@ public class V2SocialConfiguration {
         return service;
     }
 
+    /**
+     * 私信敏感词扫描（R-82）：可选接线——{@code JooqSensitiveWordRepository} 同时实现
+     * content 与 social 两侧端口，按 social 端口类型注入命中同一个 Bean；未装配（词表能力缺失）
+     * 时 {@code getIfAvailable()} 返回 null，发送链跳过扫描、不阻断（与内容链降级语义一致）。
+     */
     @Bean
     DirectMessageApplicationService socialDirectMessageApplicationService(
-            SocialConfiguration.SocialServices services) {
-        return services.messages();
+            SocialConfiguration.SocialServices services,
+            ObjectProvider<com.feige.v2.social.port.SensitiveWordScanPort> sensitiveWords) {
+        DirectMessageApplicationService service = services.messages();
+        service.setSensitiveWordScanPort(sensitiveWords.getIfAvailable());
+        return service;
     }
 
     @Bean

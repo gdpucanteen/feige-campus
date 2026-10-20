@@ -147,6 +147,8 @@ public enum ErrorCode {
     MEDIA_QUOTA_EXCEEDED(65_005, 409, "媒体存储配额已满", false),
     /** 拉黑关系生效中（双向静默）：DM 发送被拒；重试无意义，须先解除拉黑。 */
     USER_BLOCKED(65_006, 403, "拉黑关系生效中，无法进行该操作", false),
+    /** 私信正文命中本地敏感词表（R-82）：发送被拒，不落库不投递；修改文案后重发即可。 */
+    DM_SENSITIVE_WORD_REJECTED(65_007, 422, "消息内容包含敏感词，发送已拦截", false),
 
     // ---- 限流与配额 (70xxx) ----
     RATE_LIMITED(70_001, 429, "请求过于频繁，请稍后重试", true),

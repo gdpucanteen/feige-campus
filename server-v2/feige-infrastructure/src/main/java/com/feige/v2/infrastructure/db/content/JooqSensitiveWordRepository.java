@@ -25,9 +25,10 @@ import static org.jooq.impl.DSL.field;
 import static org.jooq.impl.DSL.name;
 
 /**
- * {@code sensitive_word} 的 jOOQ 适配器（V82 本地敏感词库）：同一实现承载两个端口——
- * {@link SensitiveWordRepository}（管理面写路径 + 行视图）与 {@link SensitiveWordPort}
- * （发布链路的缓存读）。写路径（插入/启停/删除）顺手失效本租户的读取缓存，
+ * {@code sensitive_word} 的 jOOQ 适配器（V82 本地敏感词库）：同一实现承载三个端口——
+ * {@link SensitiveWordRepository}（管理面写路径 + 行视图）、{@link SensitiveWordPort}
+ * （内容发布链路的缓存读）与 {@link com.feige.v2.social.port.SensitiveWordScanPort}
+ * （私信发送链路的缓存读，R-82）。写路径（插入/启停/删除）顺手失效本租户的读取缓存，
  * 保证"本副本上"加词立即生效；其他副本等 TTL（默认 60s）自然收敛——词表低频变更，
  * 短暂陈旧只延迟一个新词生效，不改变"命中必留人工"的判定方向。
  *
@@ -36,7 +37,8 @@ import static org.jooq.impl.DSL.name;
  * <b>不做 AC 自动机</b>。升级路径：词表涨到千级以上时在缓存条目里预编译自动机，
  * 端口与应用服务零感知。
  */
-public final class JooqSensitiveWordRepository implements SensitiveWordRepository, SensitiveWordPort {
+public final class JooqSensitiveWordRepository implements SensitiveWordRepository, SensitiveWordPort,
+        com.feige.v2.social.port.SensitiveWordScanPort {
 
     private static final Table<?> SENSITIVE_WORD = DSL.table(name("sensitive_word"));
 

@@ -63,6 +63,17 @@ public final class DirectMessageApplicationService {
     private final UserRestrictApplicationService userRestricts;
     private final com.feige.v2.social.port.FollowRepository follows;
 
+    /**
+     * 本地敏感词扫描（R-82）：可选装配，与内容发布链同一词表。volatile + setter 注入，
+     * 口径与 {@code ContentApplicationService#setSensitiveWordPort} 一致——未装配（null）时跳过扫描，
+     * 不阻断发送；装配后命中即拒，绝不静默放行（私信没有人工审核队列，"转人工"等于不送达=假成功）。
+     */
+    private volatile com.feige.v2.social.port.SensitiveWordScanPort sensitiveWords;
+
+    public void setSensitiveWordScanPort(com.feige.v2.social.port.SensitiveWordScanPort port) {
+        this.sensitiveWords = port;
+    }
+
     public DirectMessageApplicationService(ConversationRepository conversations, DirectMessageRepository messages,
                                           ContentAccessQueryPort contentAccess,
                                           ContentSummaryQueryPort contentSummaries, RealtimeDeliveryPort realtime,
@@ -326,6 +337,17 @@ public final class DirectMessageApplicationService {
                 // 发送者不能转发自己无权读取的内容，否则私信成为绕过认证闸门的取件口。
                 throw new V2Exception(senderDecision.errorCodeOrDefault(), "无权分享该内容");
             }
+        }
+        // 本地敏感词扫描（R-82）：与内容发布链同一词表、同一"命中即拒、绝不静默放行"语义。
+        // 放在任何落库之前——命中即整链拒绝，不留消息行、不推进会话位点、不投递不通知；
+        // 端口未装配（null）= 跳过扫描不阻断发送，与 content 链 words==null→不阻断 同语义。
+        com.feige.v2.social.port.SensitiveWordScanPort words = this.sensitiveWords;
+        if (words != null && body != null && !body.isBlank()) {
+            words.firstHit(conversation.tenantId(), body)
+                    .ifPresent(hit -> {
+                        throw ErrorCode.DM_SENSITIVE_WORD_REJECTED
+                                .of("消息内容包含敏感词，发送已拦截: " + hit);
+                    });
         }
         String scope = "dm:" + ctx.scopedKey("dm.send:" + conversation.id().value());
         DirectMessage candidate = DirectMessage.send(PublicId.random(), conversation.id(), ctx.actorId(),
