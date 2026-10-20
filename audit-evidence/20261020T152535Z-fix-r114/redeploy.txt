@@ -1,0 +1,32 @@
+﻿docker :  Container feige-v2-rabbitmq Running 
+所在位置 行:1 字符: 91
++ ... -fix-r114"; docker compose -f docker-v2\docker-compose.yml up -d back ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ( Container feige-v2-rabbitmq Running :String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+ Container feige-v2-mysql Running 
+ Container feige-v2-redis Running 
+ Container feige-v2-mq-definitions Creating 
+ Container feige-v2-backend-2 Recreate 
+ Container feige-v2-mq-definitions Created 
+ Container feige-v2-backend-2 Recreated 
+ Container feige-v2-mq-definitions Starting 
+ Container feige-v2-mq-definitions Started 
+ Container feige-v2-mq-definitions Waiting 
+ Container feige-v2-mq-definitions Exited 
+ Container feige-v2-redis Waiting 
+ Container feige-v2-rabbitmq Waiting 
+ Container feige-v2-mysql Waiting 
+ Container feige-v2-redis Healthy 
+ Container feige-v2-mysql Healthy 
+ Container feige-v2-rabbitmq Healthy 
+ Container feige-v2-backend-2 Starting 
+ Container feige-v2-backend-2 Started 
+ Container feige-v2-mysql Healthy 
+ Container feige-v2-backend-2 Starting 
+ Container feige-v2-backend-2 Started 
+ Container feige-v2-backend-2 Starting 
+ Container feige-v2-backend-2 Started 
+ Container feige-v2-backend-2 Started 
+ Container feige-v2-backend-2 Started 

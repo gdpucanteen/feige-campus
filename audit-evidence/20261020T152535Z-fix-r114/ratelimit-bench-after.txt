@@ -1,0 +1,129 @@
+﻿=== burst N=15 conc=8 ===
+{
+ "wall_seconds": 1.144,
+ "throughput_req_per_s": 13.12,
+ "p50_ms": 468.8,
+ "p95_ms": 774.7,
+ "status_counts": {
+  "200": 8,
+  "429": 7
+ },
+ "retry_after_samples": [
+  "1",
+  "1",
+  "1",
+  "1",
+  "1"
+ ],
+ "per_request": [
+  {
+   "i": 0,
+   "status": 200,
+   "ms": 792.1897999985958,
+   "retry_after": null,
+   "bytes": 4198
+  },
+  {
+   "i": 1,
+   "status": 429,
+   "ms": 617.4786999981734,
+   "retry_after": "1",
+   "body": "{\"code\":\"RATE_LIMITED\",\"number\":70001,\"httpStatus\":429,\"message\":\"请求过于频繁，请稍后重试\",\"traceId\":\"d24f9c46494e4f3c9b595c4d1ed3b494\",\"retryable\":true,\"details\":{}}"
+  },
+  {
+   "i": 2,
+   "status": 429,
+   "ms": 616.6558000040823,
+   "retry_after": "1",
+   "body": "{\"code\":\"RATE_LIMITED\",\"number\":70001,\"httpStatus\":429,\"message\":\"请求过于频繁，请稍后重试\",\"traceId\":\"523dfaa5a89d4136bb42f293e8a548ea\",\"retryable\":true,\"details\":{}}"
+  },
+  {
+   "i": 3,
+   "status": 429,
+   "ms": 468.78779999678954,
+   "retry_after": "1",
+   "body": "{\"code\":\"RATE_LIMITED\",\"number\":70001,\"httpStatus\":429,\"message\":\"请求过于频繁，请稍后重试\",\"traceId\":\"1dcbb294503a461197779405d84101cf\",\"retryable\":true,\"details\":{}}"
+  },
+  {
+   "i": 4,
+   "status": 429,
+   "ms": 467.7215000046999,
+   "retry_after": "1",
+   "body": "{\"code\":\"RATE_LIMITED\",\"number\":70001,\"httpStatus\":429,\"message\":\"请求过于频繁，请稍后重试\",\"traceId\":\"d76dabd594764187a6bcd72de9b535c2\",\"retryable\":true,\"details\":{}}"
+  },
+  {
+   "i": 5,
+   "status": 200,
+   "ms": 614.4847999967169,
+   "retry_after": null,
+   "bytes": 4514
+  },
+  {
+   "i": 6,
+   "status": 200,
+   "ms": 774.6952000015881,
+   "retry_after": null,
+   "bytes": 4586
+  },
+  {
+   "i": 7,
+   "status": 200,
+   "ms": 612.3232000027201,
+   "retry_after": null,
+   "bytes": 4750
+  },
+  {
+   "i": 8,
+   "status": 429,
+   "ms": 317.35370000387775,
+   "retry_after": "1",
+   "body": "{\"code\":\"RATE_LIMITED\",\"number\":70001,\"httpStatus\":429,\"message\":\"请求过于频繁，请稍后重试\",\"traceId\":\"6c48171e78a64f6d9cf7d67130e8f621\",\"retryable\":true,\"details\":{}}"
+  },
+  {
+   "i": 9,
+   "status": 429,
+   "ms": 317.25469999946654,
+   "retry_after": "1",
+   "body": "{\"code\":\"RATE_LIMITED\",\"number\":70001,\"httpStatus\":429,\"message\":\"请求过于频繁，请稍后重试\",\"traceId\":\"0ffdb348be8343d7a6e7008264be0883\",\"retryable\":true,\"details\":{}}"
+  },
+  {
+   "i": 10,
+   "status": 429,
+   "ms": 336.34380000148667,
+   "retry_after": "1",
+   "body": "{\"code\":\"RATE_LIMITED\",\"number\":70001,\"httpStatus\":429,\"message\":\"请求过于频繁，请稍后重试\",\"traceId\":\"5109b5d3142e41bc9beee4e56b7a4bdc\",\"retryable\":true,\"details\":{}}"
+  },
+  {
+   "i": 11,
+   "status": 200,
+   "ms": 349.50689999823226,
+   "retry_after": null,
+   "bytes": 5022
+  },
+  {
+   "i": 12,
+   "status": 200,
+   "ms": 357.26230000000214,
+   "retry_after": null,
+   "bytes": 4406
+  },
+  {
+   "i": 13,
+   "status": 200,
+   "ms": 522.3776999991969,
+   "retry_after": null,
+   "bytes": 5026
+  },
+  {
+   "i": 14,
+   "status": 200,
+   "ms": 364.9654999971972,
+   "retry_after": null,
+   "bytes": 4106
+  }
+ ]
+}
+=== immediate follow-up (expect 429 while bucket hot) ===
+{"i": 100, "status": 200, "ms": 176.25080000289017, "retry_after": null, "bytes": 4330}
+=== wait 65s for window recovery ===
+{"i": 101, "status": 200, "ms": 197.77139999496285, "retry_after": null, "bytes": 4382}
