@@ -6,9 +6,16 @@ import static org.jooq.impl.DSL.selectOne;
 import static org.jooq.impl.DSL.table;
 
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import com.feige.v2.contracts.access.VerificationStatus;
@@ -104,6 +111,84 @@ public final class JooqAuthorQueryAdapter implements AuthorQueryPort {
 
     private static java.time.Instant toInstant(java.time.LocalDateTime value) {
         return value == null ? null : value.toInstant(java.time.ZoneOffset.UTC);
+    }
+
+    /**
+     * R-56 批量取作者：N 个作者只发 2 条语句（1 条 account IN + 1 条认证批量），
+     * 语义与 {@link #findAuthor} 逐条等价——缺失作者缺席返回集（出口侧按 null 句柄处理）；
+     * 认证仍只认账号归属学校的最新一条，跨校记录不认。
+     */
+    @Override
+    public List<AuthorSnapshot> findAuthors(List<PublicId> authorIds) {
+        if (authorIds == null || authorIds.isEmpty()) {
+            return List.of();
+        }
+        Map<UUID, PublicId> byUuid = new LinkedHashMap<>();
+        for (PublicId id : authorIds) {
+            Objects.requireNonNull(id, "authorId");
+            byUuid.putIfAbsent(id.uuid(), id);
+        }
+        List<byte[]> idBytes = byUuid.keySet().stream().map(UuidBytes::toBytes).toList();
+        var rows = dsl.select(ACCOUNT_ID, DISPLAY_NAME, HOME_SCHOOL_ID, ACCOUNT_STATUS, MUTED_UNTIL, MUTE_REASON)
+                .from(ACCOUNT)
+                .where(ACCOUNT_ID.in(idBytes))
+                .fetch();
+        if (rows.isEmpty()) {
+            return List.of();
+        }
+        Map<UUID, Long> homeSchoolByAccount = new HashMap<>();
+        for (Record row : rows) {
+            homeSchoolByAccount.put(UuidBytes.fromBytes(row.get(ACCOUNT_ID)), row.get(HOME_SCHOOL_ID));
+        }
+        Set<Long> homeSchools = new HashSet<>(homeSchoolByAccount.values());
+        homeSchools.remove(null);
+        Map<UUID, VerificationStatus> verificationByAccount = latestVerifications(idBytes, homeSchoolByAccount);
+        List<AuthorSnapshot> snapshots = new ArrayList<>(rows.size());
+        for (Record row : rows) {
+            UUID accountUuid = UuidBytes.fromBytes(row.get(ACCOUNT_ID));
+            Long homeSchoolId = row.get(HOME_SCHOOL_ID);
+            VerificationStatus verification = homeSchoolId == null ? VerificationStatus.UNVERIFIED
+                    : verificationByAccount.getOrDefault(accountUuid, VerificationStatus.UNVERIFIED);
+            snapshots.add(new AuthorSnapshot(byUuid.get(accountUuid),
+                    row.get(DISPLAY_NAME),
+                    homeSchoolId,
+                    verification,
+                    !"ACTIVE".equals(row.get(ACCOUNT_STATUS)),
+                    toInstant(row.get(MUTED_UNTIL)),
+                    row.get(MUTE_REASON)));
+        }
+        return snapshots;
+    }
+
+    /**
+     * 认证批量取数：一条语句取这些账号在各自归属学校的认证记录，客户端按
+     * applied_at desc 后的首个命中账号取最新一条——与 {@link #latestVerification} 同口径。
+     */
+    private Map<UUID, VerificationStatus> latestVerifications(List<byte[]> accountIds,
+                                                             Map<UUID, Long> homeSchoolByAccount) {
+        Set<Long> homeSchools = new HashSet<>(homeSchoolByAccount.values());
+        homeSchools.remove(null);
+        if (homeSchools.isEmpty()) {
+            return Map.of();
+        }
+        var rows = dsl.select(VERIFICATION_ACCOUNT, VERIFICATION_TENANT, VERIFICATION_STATUS, APPLIED_AT)
+                .from(VERIFICATION)
+                .where(VERIFICATION_ACCOUNT.in(accountIds))
+                .and(VERIFICATION_TENANT.in(homeSchools))
+                .orderBy(APPLIED_AT.desc())
+                .fetch();
+        Map<UUID, VerificationStatus> statusByAccount = new HashMap<>();
+        for (Record row : rows) {
+            UUID account = UuidBytes.fromBytes(row.get(VERIFICATION_ACCOUNT));
+            Long homeSchool = homeSchoolByAccount.get(account);
+            if (homeSchool == null || !homeSchool.equals(row.get(VERIFICATION_TENANT))) {
+                continue;
+            }
+            // 已按 applied_at desc 排序：首个命中账号即最新一条。
+            statusByAccount.putIfAbsent(account,
+                    VerificationStatus.fromStorage(row.get(VERIFICATION_STATUS)));
+        }
+        return statusByAccount;
     }
 
     /** 只认账号归属学校的认证事实：跨校认证记录不能让作者在别的学校"看起来已认证"。 */

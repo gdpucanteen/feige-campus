@@ -376,6 +376,16 @@ public final class ContentFixtures {
         private final Map<String, PublicId> pseudonyms = new ConcurrentHashMap<>();
         private final Set<String> connections = ConcurrentHashMap.newKeySet();
 
+        /** R-56 复现计数：列表出口不得逐帖调 {@link #findAuthor}，应一次 {@link #findAuthors}。 */
+        public int findAuthorCalls;
+        /** R-56 复现计数：批量解析被调用的次数。 */
+        public int findAuthorsCalls;
+
+        public void resetQueryCounters() {
+            findAuthorCalls = 0;
+            findAuthorsCalls = 0;
+        }
+
         public void register(PublicId id, String handle, Long homeSchool, VerificationStatus status) {
             actors.put(id.value(), new AuthorSnapshot(id, handle, homeSchool, status, false));
         }
@@ -397,7 +407,22 @@ public final class ContentFixtures {
 
         @Override
         public Optional<AuthorSnapshot> findAuthor(PublicId authorId) {
+            findAuthorCalls++;
             return Optional.ofNullable(actors.get(authorId.value()));
+        }
+
+        /** R-56：测试替身按 Map 直接批量取数（与生产 Jooq 适配器的批量语义一致：缺失作者跳过、不报错）。 */
+        @Override
+        public List<AuthorSnapshot> findAuthors(List<PublicId> authorIds) {
+            findAuthorsCalls++;
+            List<AuthorSnapshot> result = new ArrayList<>(authorIds.size());
+            for (PublicId id : authorIds) {
+                AuthorSnapshot snapshot = actors.get(id.value());
+                if (snapshot != null) {
+                    result.add(snapshot);
+                }
+            }
+            return result;
         }
 
         @Override

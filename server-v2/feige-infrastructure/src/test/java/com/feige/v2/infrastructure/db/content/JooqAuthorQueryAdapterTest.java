@@ -114,4 +114,45 @@ class JooqAuthorQueryAdapterTest {
         db.enqueueExists(false);
         assertThat(adapter.connected(left, right)).isFalse();
     }
+
+    @Test
+    @DisplayName("R-56：findAuthors 批量解析 N 个作者只发 2 条语句（账号 IN + 认证批量）")
+    void findAuthorsBatchesIntoTwoStatements() {
+        PublicId aliceId = PublicId.random();
+        PublicId bobId = PublicId.random();
+        Field<byte[]> id = DSL.field(DSL.name("account", "id"), byte[].class);
+        Field<String> displayName = DSL.field(DSL.name("account", "display_name"), String.class);
+        Field<Long> homeSchool = DSL.field(DSL.name("account", "home_school_id"), Long.class);
+        Field<String> status = DSL.field(DSL.name("account", "status"), String.class);
+        Field<java.time.LocalDateTime> mutedUntil = DSL.field(DSL.name("account", "muted_until"), java.time.LocalDateTime.class);
+        Field<String> muteReason = DSL.field(DSL.name("account", "mute_reason"), String.class);
+        db.enqueueRows(new Field<?>[] {id, displayName, homeSchool, status, mutedUntil, muteReason},
+                new Object[] {UuidBytes.toBytes(aliceId.uuid()), "张三", 7L, "ACTIVE", null, null},
+                new Object[] {UuidBytes.toBytes(bobId.uuid()), "李四", 7L, "ACTIVE", null, null});
+        Field<byte[]> verificationAccount = DSL.field(DSL.name("student_verification", "account_id"), byte[].class);
+        Field<Long> verificationTenant = DSL.field(DSL.name("student_verification", "tenant_id"), Long.class);
+        Field<String> verificationStatus = DSL.field(DSL.name("student_verification", "status"), String.class);
+        Field<java.time.LocalDateTime> appliedAt = DSL.field(DSL.name("student_verification", "applied_at"), java.time.LocalDateTime.class);
+        db.enqueueRows(new Field<?>[] {verificationAccount, verificationTenant, verificationStatus, appliedAt},
+                new Object[] {UuidBytes.toBytes(aliceId.uuid()), 7L, "VERIFIED",
+                        java.time.LocalDateTime.parse("2026-09-01T10:00")},
+                new Object[] {UuidBytes.toBytes(bobId.uuid()), 7L, "VERIFIED",
+                        java.time.LocalDateTime.parse("2026-09-02T10:00")});
+
+        java.util.List<AuthorSnapshot> snapshots = adapter.findAuthors(java.util.List.of(aliceId, bobId));
+
+        assertThat(snapshots).hasSize(2);
+        assertThat(snapshots).extracting(AuthorSnapshot::handle).containsExactlyInAnyOrder("张三", "李四");
+        // 修复前：默认方法逐作者调 findAuthor → 2 作者 = 4 条语句（此断言红）。
+        // 修复后：1 条 account IN 查询 + 1 条认证批量查询，与 N 无关。
+        assertThat(db.statementCount()).isEqualTo(2);
+        assertThat(db.sqlAt(0)).containsIgnoringCase(" in (");
+    }
+
+    @Test
+    @DisplayName("R-56：findAuthors 空入参不碰数据库")
+    void findAuthorsEmptyInputIssuesNoQuery() {
+        assertThat(adapter.findAuthors(java.util.List.of())).isEmpty();
+        assertThat(db.statementCount()).isZero();
+    }
 }

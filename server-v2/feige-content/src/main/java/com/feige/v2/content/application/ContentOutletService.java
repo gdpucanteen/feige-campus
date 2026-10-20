@@ -329,12 +329,14 @@ public final class ContentOutletService {
         List<Content> visible = filterBlocked(viewer, listAccess.allowed());
         java.util.Map<PublicId, TopicRef> topicNames = resolveTopics(query.tenantId(), visible);
         java.util.Map<PublicId, ContentPartyState> partySummaries = resolvePartySummaries(query.tenantId(), visible);
+        // R-56：作者句柄一次性批量取数——修复前本循环逐帖 realHandleOf → findAuthor（2 SQL/帖）。
+        java.util.Map<PublicId, String> handlesById = resolveHandles(listAccess, visible);
         List<ContentListItem> items = new ArrayList<>(visible.size());
         for (Content content : visible) {
             metrics.contentRead("feed");
             AccessDecision decision = listAccess.decisionOf(content.id());
             AuthorPresentation author = access.presentation(content.visibility(), decision,
-                    realHandleOf(content, decision));
+                    resolveHandle(content, decision, handlesById));
             items.add(new ContentListItem(content.id(), content.type(), content.status(),
                     OutletProjection.project(ContentOutlet.LIST, decision,
                             content.summary(decision, settings.get().searchExcerptCodePoints()), author, policyVersion),
@@ -659,6 +661,37 @@ public final class ContentOutletService {
             return null;
         }
         return authors.findAuthor(content.visibility().authorId()).map(AuthorSnapshot::handle).orElse(null);
+    }
+
+    /**
+     * R-56：本页需要句柄解析的作者（放行且非匿名的帖子）一次性批量取数；
+     * 缺失作者与 {@link #realHandleOf} 同语义——静默为 null，不阻断出口。
+     */
+    private java.util.Map<PublicId, String> resolveHandles(ContentListAccess listAccess, List<Content> visible) {
+        java.util.Set<PublicId> needed = new java.util.LinkedHashSet<>();
+        for (Content content : visible) {
+            AccessDecision decision = listAccess.decisionOf(content.id());
+            if (decision.allowed() && !content.visibility().anonymous()) {
+                needed.add(content.visibility().authorId());
+            }
+        }
+        if (needed.isEmpty()) {
+            return java.util.Map.of();
+        }
+        java.util.Map<PublicId, String> handles = new java.util.HashMap<>();
+        for (AuthorSnapshot snapshot : authors.findAuthors(List.copyOf(needed))) {
+            handles.put(snapshot.authorId(), snapshot.handle());
+        }
+        return handles;
+    }
+
+    /** R-56：批量解析后的逐条取句柄，判定口径与 {@link #realHandleOf} 完全一致。 */
+    private String resolveHandle(Content content, AccessDecision decision,
+                                 java.util.Map<PublicId, String> handlesById) {
+        if (!decision.allowed() || content.visibility().anonymous()) {
+            return null;
+        }
+        return handlesById.get(content.visibility().authorId());
     }
 
     private ContentDetailView assemble(ViewerAccess viewer, Content content, AccessDecision decision,
