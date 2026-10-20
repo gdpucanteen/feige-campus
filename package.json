@@ -69,7 +69,14 @@
       "postcss": ">=8.5.23 <9",
       "dompurify": ">=3.4.16 <4",
       "qs": ">=6.16.0 <7",
-      "joi": ">=17.13.6"
+      "joi": ">=17.13.6",
+      "vm2": ">=3.11.8",
+      "axios": ">=1.20.0",
+      "lodash-es": ">=4.18.0",
+      "adm-zip": ">=0.6.0",
+      "serialize-javascript": ">=7.0.3",
+      "svgo": ">=3.3.5",
+      "http-cache-semantics": ">=4.1.1"
     },
     "patchedDependencies": {
       "@tarojs/webpack5-runner@4.3.0": "patches/@tarojs__webpack5-runner@4.3.0.patch"
