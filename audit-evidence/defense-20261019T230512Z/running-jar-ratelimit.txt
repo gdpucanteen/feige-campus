@@ -1,0 +1,365 @@
+﻿# =====================================================================================
+# V2 应用配置（附录B Task 13）。原则：
+#   1) 任何密钥/凭据只能来自环境变量，本文件不出现明文默认值（除 dev profile 的本地占位）；
+#   2) V2 只连 feige_campus_v2，不存在旧库连接、不存在双写开关、不存在回退旧应用的配置项；
+#   3) 与 V1 的 application.yml 完全独立，不共享 profile 文件。
+# =====================================================================================
+spring:
+  application:
+    name: feige-campus-v2
+  profiles:
+    active: ${SPRING_PROFILE:dev}
+  threads:
+    virtual:
+      enabled: true          # Java 21 虚拟线程：WS/SSE 与 Outbox worker 共用平台线程池时避免饥饿
+  datasource:
+    # 缺省 URL 与三个部署面（docker-v2 / k8s base / k8s overlays）逐字一致：
+    # serverTimezone 必须是 Asia/Shanghai —— 库的 default-time-zone 是 +08:00（docker-v2/mysql/conf.d/my.cnf），
+    # 而这里写 UTC 会把 DATETIME 读写整体错开 8 小时（凌晨窗口的账本与游标分页最先中招）。
+    # 全仓其余 20+ 条 jdbc URL 也都是 Asia/Shanghai，UTC 这一条是孤例。
+    url: jdbc:mysql://${DB_HOST:127.0.0.1}:${DB_PORT:3306}/feige_campus_v2?useSSL=true&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai&characterEncoding=utf8&rewriteBatchedStatements=true
+    # 默认值取 docker-v2 与 k8s 两处实际创建的那个账号名。写 feige_app 时本地裸跑
+    # （只给 DB_HOST/DB_PORT，不覆盖 URL/用户名）会连到一个仓库里任何脚本都不创建的账号上，
+    # 失败信息只有 1045，看不出是配置在指一个不存在的名字。
+    username: ${FEIGE_APP_DB_USER:feige_v2_app}
+    password: ${FEIGE_APP_PASSWORD:}
+    hikari:
+      maximum-pool-size: ${DB_POOL_MAX:20}
+      minimum-idle: 2
+      connection-timeout: 3000
+      validation-timeout: 1500
+      pool-name: v2-pool
+      # 显式钉住隔离级别，不跟着数据库默认值漂：MySQL 默认 REPEATABLE READ 的事务快照
+      # 与"多步写放进一个 UnitOfWork"直接冲突——幂等重放分支要看见并发动作刚提交的行，
+      # RR 下那条普通 SELECT 用的是赢家提交之前的快照，实测把重放报成 404
+      # （MoneyTransactionAtomicityIT 的同键并发用例）。READ COMMITTED 下每条语句取新快照，
+      # 仓储侧的 CAS / FOR UPDATE 语义不变。
+      transaction-isolation: TRANSACTION_READ_COMMITTED
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    table: flyway_schema_history
+    baseline-on-migrate: false      # V2 是全新库，禁止对未知 schema 做 baseline
+    validate-on-migrate: true
+    clean-disabled: true            # 生产禁止 clean；staging 用独立 profile 覆盖
+  jackson:
+    default-property-inclusion: non_null
+    deserialization:
+      fail-on-unknown-properties: true   # 未知字段即失败，防止 Mass Assignment
+    datetime:
+      # Jackson 3（Boot 4）把日期特性从 SerializationFeature 拆到 DateTimeFeature，
+      # 属性随之迁到 spring.jackson.datetime（旧 serialization 键启动即绑定失败，
+      # 2026-10-03 staging 实测）。语义不变：日期出 ISO-8601 字符串而非时间戳。
+      write-dates-as-timestamps: false
+  data:
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      timeout: 1500ms
+  rabbitmq:
+    host: ${RABBIT_HOST:127.0.0.1}
+    port: ${RABBIT_PORT:5672}
+    # 缺省名与 docker-v2/k8s-v2 实际创建的账号一致（compose 侧用 SPRING_RABBITMQ_USERNAME 覆盖，
+    # 键名还不同：这里是 RABBIT_USER，清单里是 RABBITMQ_USER）。裸跑时若沿用 feige，
+    # 报错只会是"PLAIN login refused: user 'feige'"，看不出这个名字根本没人创建。
+    username: ${RABBIT_USER:feige_v2}
+    password: ${RABBITMQ_PASSWORD:}
+    # publisher confirm（correlated）：RabbitEventPublisher.send 阻塞等待 broker 确认，
+    # nack/超时转可重试 TransportException 交 outbox 退避重投——"已发布"从此等于
+    # "quorum 多数副本已持久化"，不再等于"已写进 socket"。
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    listener:
+      simple:
+        # 下面四项由 V2 事件消费容器读取（容器由自动装配的 rabbitListenerContainerFactory 造，
+        # 见 V2EventConsumerConfiguration#eventConsumerContainers；V2 没有 @RabbitListener）。
+        # 台账 §50.5 之前容器是手搓的，这一整块配了不生效——改了 yml 也不会改运行时。
+        # 唯一例外：acknowledge-mode 不是可调项，代码按 RabbitAckProtocol 强制钉成 MANUAL。
+        acknowledge-mode: manual       # 资金链路必须手动 ACK，配合 Inbox 事实
+        prefetch: 16
+        # Boot 把这两项绑成 Integer，"2-8" 那种 Spring AMQP 的区间写法会直接把启动搞挂
+        # （RabbitProperties.concurrency 是 Integer；区间由 min/max 两个键表达）
+        concurrency: ${RABBIT_CONCURRENCY:2}
+        max-concurrency: ${RABBIT_MAX_CONCURRENCY:8}
+    template:
+      mandatory: true
+  jooq:
+    sql-dialect: MYSQL
+    write-sql-date-timestamp-to-local-date-time: false
+
+server:
+  # 端口只在这里给"本地缺省值"：docker-v2 与 k8s-v2 都用 SERVER_PORT=8082 注入，
+  # 而 OS 环境变量优先级高于本文件（实测 SERVER_PORT=8082 时 Tomcat 就绑 8082，
+  # 2026-09-19 真进程验证），所以别把 V2_SERVER_PORT 当成"部署必须配的键"——
+  # 它是给本机同时跑 V1(8082)/V2(8092) 用的覆盖口。
+  port: ${V2_SERVER_PORT:8092}
+  shutdown: graceful
+  forward-headers-strategy: framework
+  tomcat:
+    remoteip-header: X-Forwarded-For
+    max-http-form-post-size: 12MB
+    threads:
+      max: 200
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true          # /actuator/health/liveness + /readiness，K8s 与切换窗口都依赖
+      show-details: never
+      group:
+        # readiness 必须显式列出依赖探针：只开 probes 而不写 include 时，该分组只含 readinessState，
+        # 于是 /api/v2/health/ready（以及 k8s 的 readinessProbe）在 MySQL/Redis/Rabbit 全挂时照样报 UP，
+        # 而切换脚本把这条判据当成"可以开写"。分组名与实际注册的指示器同名：db / redis / rabbit。
+        # 加列在这里 = 新增依赖探针时的唯一落点；verify-deploy.ps1 会检查 db 是否仍在名单里。
+        readiness:
+          include: readinessState,db,redis,rabbit
+  metrics:
+    tags:
+      application: ${spring.application.name}
+      version: ${APP_VERSION:unknown}
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLE_RATE:0.05}
+
+feige:
+  v2:
+    security:
+      jwt:
+        access-ttl: 15m
+        refresh-ttl: 30d
+        issuer: feige-campus-v2
+        access-secret: ${JWT_ACCESS_SECRET:}
+        refresh-secret: ${JWT_REFRESH_SECRET:}
+        rsa-private-key: ${RSA_PRIVATE_KEY:}
+      crypto:
+        school-encrypt-key: ${SCHOOL_ENCRYPT_AES_KEY:}      # AES-256，32 字节 base64
+        phone-hmac-key: ${PHONE_HMAC_SECRET:}
+      trusted-proxy-prefixes: ${TRUSTED_PROXY_PREFIXES:}     # 不配则 XFF 不被信任，限流按代理 IP 计
+      require-mfa-for-admin: true
+    tenant:
+      platform-scope-tenant-id: 0
+    ratelimit:
+      enabled: true                                # 机制总开关；false 时过滤器直通（连桶表都不碰）
+      backend: ${RATELIMIT_BACKEND:redis}          # 预留：Redis 热路径尚未接线；当前唯一存储是 rate_limit_bucket 表（JooqRateLimitStore）
+      rules: []                                    # 命中才限流，默认空=不过滤任何路径（只留机制）。
+                                                   # 每条形如 {path-prefix: /api/v2/auth/login, scope: login}：
+                                                   # 前缀以 / 结尾按目录匹配，否则精确路径；scope 必须在
+                                                   # RateLimitPolicy 档位目录内，配错会在首个请求上显式报错
+    events:
+      transport: ${EVENTS_TRANSPORT:memory}        # memory|rabbit。memory 仅供本地/单机（投递即成功、重启即丢），
+                                                   # 多副本/生产必须 rabbit（持久化 + mandatory，V2InfrastructureConfiguration 装配）
+      outbox:
+        batch-size: 100
+        lease: 30s
+        max-attempts: 8
+        poll-interval: 500ms                       # OutboxDispatcher 的 fixedDelay；上一批完成才开始下一批
+        worker-id: ${V2_OUTBOX_WORKER_ID:}         # 多副本租约互斥的署名，必须逐副本互异；留空则启动期随机生成
+        purge:
+          retention-days: 14                       # OutboxPurgeWorker：PUBLISHED 行保留期；DEAD/FAILED 永不自动清理
+          interval-ms: 3600000                     # 回收循环 fixedDelay；上一轮完成才开始下一轮
+          initial-delay-ms: 900000                 # 启动后 15 分钟首跑，避开启动高峰
+      jobs:
+        batch-size: 20
+        lease: 60s                                 # 一次执行的最坏时长上限：租约到期后别的副本才接管
+        poll-interval: 1s                          # MoneyJobDispatcher 的 fixedDelay（资金渠道调用 worker）
+        worker-id: ${V2_JOB_WORKER_ID:}            # 多副本租约互斥的署名；留空则启动期随机生成
+      queues:
+        money: feige.v2.money.queue                          # 见 EventKind#queueName，资金独立且不被通知阻塞
+        trade: feige.v2.trade.queue
+        notify: feige.v2.notify.queue
+        search: feige.v2.search.queue
+        job: feige.v2.job.queue
+      rabbit:
+        confirm-timeout: ${RABBIT_CONFIRM_TIMEOUT:5s}        # 单条事件等待 broker confirm 的上限；超时=结果未知，可重试
+    realtime:
+      route-ttl: 24h                # WS 会话路由令牌 TTL：只覆盖"连接还开着、令牌先过期"的漂移，过期退回离线补发
+    payment:
+      # 这一组键名必须与 V2MoneyConfiguration.V2WechatPayProperties 逐字对应：
+      # @ConfigurationProperties 默认忽略未知键，写错一个名字不会报错，只会静默拿到 null/false——
+      # 上一次这里就是 V1 的 *-path 键名（证书走文件路径），V2 读不到却照常启动。
+      # 证书与私钥一律内联 PEM/base64 值，不给容器挂密钥文件；enabled=true 时以下五项缺一即启动失败。
+      wechat:
+        enabled: ${WECHAT_PAY_ENABLED:false}
+        app-id: ${WECHAT_APP_ID:}
+        notify-url: ${WECHAT_NOTIFY_URL:}
+        refund-notify-url: ${WECHAT_REFUND_NOTIFY_URL:}
+        api-v3-key: ${WECHAT_API_V3_KEY:}
+        merchant-id: ${WECHAT_MCH_ID:}
+        certificate-serial: ${WECHAT_MCH_SERIAL_NO:}
+        merchant-private-key: ${WECHAT_MERCHANT_PRIVATE_KEY_PEM:}
+        platform-certificate: ${WECHAT_PLATFORM_CERT_PEM:}
+        connect-timeout: 2s
+        read-timeout: 5s
+        max-retries: 2
+        # 商户号两向配置，缺一向就是半配置：正向决定下单把哪笔钱交给哪个收单主体，
+        # 反向把回调归属钉死到具体租户。两向不一致时装配期直接失败（见 MerchantRouting）。
+        merchant-tenants: {}                       # 商户号 → 租户 ID：{ "1900000109": 101 }
+        tenant-merchants: {}                       # 租户 ID → 商户号：{ "101": "1900000109" }
+      # 天阙校园（历史聚合渠道）：只有回调半区（契约 tianquePayCallback，MD5 历史协议）。
+      # enabled=true 时 merchant-id/merchant-key 缺一即启动失败；商户号必须同时登记进
+      # 上面 wechat.merchant-tenants（天阙回调报文没有商户号字段，归属取这里的配置值）。
+      tianque:
+        enabled: ${TIANQUE_PAY_ENABLED:false}
+        merchant-id: ${TIANQUE_MCH_ID:}
+        merchant-key: ${TIANQUE_MCH_KEY:}
+    cache:
+      # 内容读缓存（Redis）。缺省 false 走拒绝式实现：详情/投影一律 503，
+      # 而不是静默退化成"零缓存全量穿透 MySQL"——见 V2ContentConfiguration.contentCachePort。
+      enabled: ${V2_CACHE_ENABLED:false}
+    commerce:
+      settlement:
+        batch-size: 20                             # CommerceSettlementWorker 单轮领取的命令数
+        poll-interval: 2s                          # fixedDelay；上一轮完成才开始下一轮
+        worker-id: ${V2_SETTLEMENT_WORKER_ID:}     # 领取租约署名，逐副本互异；留空则启动期随机生成
+        claim-lease: 60s                           # 租约时长：一次结算的最坏时长上限，到期未终态可被重新领取
+        max-attempts: 12                           # 重试预算：耗尽由 releaseClaim 转 REJECTED 走人工重投
+    search:
+      enabled: ${ES_ENABLED:false}                           # 需 --profile es 起容器 + 此处 true，双条件
+      uris: ${ES_URIS:https://127.0.0.1:9200}
+      username: ${ES_USERNAME:}
+      password: ${ES_PASSWORD:}
+      trust-all: ${HTTP_SSL_INSECURE:false}                  # 仅开发；生产必须配 trustStore
+      index-prefix: feige_v2_content
+      connect-timeout: ${ES_CONNECT_TIMEOUT:2s}
+      read-timeout: ${ES_READ_TIMEOUT:5s}
+    # ===== 外部能力真适配器（Agent B / P0-2）。enabled=false 时装配拒绝式桩（fail-closed），
+    # ===== enabled=true 时必填参数缺一即启动失败；生产能力矩阵（feige.v2.capabilities）在
+    # ===== prod/staging 逐项校验，任何能力仍是桩即拒绝启动。
+    storage:
+      enabled: ${OSS_ENABLED:false}                          # S3 兼容对象存储（MinIO/AWS/阿里云 OSS 兼容端点）
+      endpoint: ${OSS_ENDPOINT:}
+      region: ${OSS_REGION:us-east-1}
+      bucket: ${OSS_BUCKET:}
+      access-key: ${OSS_ACCESS_KEY:}
+      secret-key: ${OSS_SECRET_KEY:}
+      connect-timeout: ${OSS_CONNECT_TIMEOUT:2s}
+      read-timeout: ${OSS_READ_TIMEOUT:10s}
+    virus-scan:
+      enabled: ${VIRUS_SCAN_ENABLED:false}                   # ClamAV clamd（INET 模式）
+      host: ${CLAMAV_HOST:127.0.0.1}
+      port: ${CLAMAV_PORT:3310}
+      connect-timeout: ${CLAMAV_CONNECT_TIMEOUT:2s}
+      read-timeout: ${CLAMAV_READ_TIMEOUT:30s}
+    ai:
+      enabled: ${AI_GATEWAY_ENABLED:false}                   # OpenAI 兼容 SSE 流式网关
+      base-url: ${AI_GATEWAY_BASE_URL:}
+      api-key: ${AI_GATEWAY_API_KEY:}
+      model: ${AI_GATEWAY_MODEL:}
+      connect-timeout: ${AI_GATEWAY_CONNECT_TIMEOUT:3s}
+      read-timeout: ${AI_GATEWAY_READ_TIMEOUT:60s}
+      recovery:
+        poll-interval: ${V2_AI_RECOVERY_POLL_INTERVAL:30s}
+        stale-after: ${V2_AI_RECOVERY_STALE_AFTER:10m}
+        batch-size: ${V2_AI_RECOVERY_BATCH_SIZE:100}
+        worker-id: ${V2_AI_RECOVERY_WORKER_ID:}
+    notification:
+      sms:
+        enabled: ${SMS_ENABLED:false}                        # HTTP 短信网关（供应商端点注入）
+        endpoint: ${SMS_ENDPOINT:}
+        auth-header-name: ${SMS_AUTH_HEADER:Authorization}
+        auth-header-value: ${SMS_AUTH_TOKEN:}
+        connect-timeout: ${SMS_CONNECT_TIMEOUT:2s}
+        read-timeout: ${SMS_READ_TIMEOUT:5s}
+      push:
+        enabled: ${PUSH_ENABLED:false}                       # HTTP 推送网关（供应商端点注入）
+        endpoint: ${PUSH_ENDPOINT:}
+        auth-header-name: ${PUSH_AUTH_HEADER:Authorization}
+        auth-header-value: ${PUSH_AUTH_TOKEN:}
+        connect-timeout: ${PUSH_CONNECT_TIMEOUT:2s}
+        read-timeout: ${PUSH_READ_TIMEOUT:5s}
+      websocket:
+        enabled: ${WS_NOTIFY_ENABLED:false}                  # WS 渠道经 Redis pub/sub 跨副本扇出
+    capabilities:
+      # 生产能力矩阵：留空=按 profile 推断（prod/staging 强制）；required 留空=全部必需。
+      # 仅允许显式降档（如本地诊断），生产部署清单不得出现 FEIGE_V2_CAPABILITY_ENFORCE=false。
+      enforce: ${FEIGE_V2_CAPABILITY_ENFORCE:}
+      required: ${FEIGE_V2_REQUIRED_CAPABILITIES:}
+    release:
+      minimum-client-version: ${MIN_CLIENT_VERSION:2.0.0}    # 低于此版本返回 426 CLIENT_UPGRADE_REQUIRED
+      write-frozen: ${V2_WRITE_FROZEN:false}                  # 启动即停写下限（compose / 灾备演练用）
+      # k8s 形态的停写闸门文件：ConfigMap feige-v2-write-gate 以 volume 挂载，kubelet 热同步、不重启 Pod。
+      # 留空 = 不看文件（compose 形态由 nginx 的边缘闸门负责）。配了路径就以它为准，读不到按停写处理。
+      # 缺这一行时 patch ConfigMap 完全静默 —— 见 docs/evidence/VC-171/execution.md 的三段链。
+      write-gate-file: ${FEIGE_V2_WRITE_GATE_FILE:}
+
+springdoc:
+  api-docs:
+    enabled: ${SPRINGDOC_ENABLED:false}   # V2 契约来源是 packages/api-contract/openapi.yaml，不暴露运行时文档
+
+logging:
+  level:
+    root: INFO
+    com.feige.v2: ${V2_LOG_LEVEL:INFO}
+  pattern:
+    # 四个强制维度：traceId tenantId actorId eventId —— 缺一个，事故复盘只能靠猜
+    console: "%d{yyyy-MM-dd'T'HH:mm:ss.SSS'Z',UTC} %-5level [%X{traceId}] [t=%X{tenantId}] [a=%X{actorId}] [e=%X{eventId}] %logger{36} - %msg%n"
+    file: "%d{yyyy-MM-dd'T'HH:mm:ss.SSS'Z',UTC} %-5level [%X{traceId}] [t=%X{tenantId}] [a=%X{actorId}] [e=%X{eventId}] %logger{36} - %msg%n"
+
+---
+spring:
+  config:
+    activate:
+      on-profile: dev
+feige:
+  v2:
+    security:
+      jwt:
+        access-secret: dev-only-access-secret-change-me-32bytes!!
+        refresh-secret: dev-only-refresh-secret-change-me-32bytes!
+      crypto:
+        # dev 默认密钥必须能通过 V2Secrets 自身校验：AES 解码后正好 32 字节、HMAC 至少 32 字节。
+        # 旧值解码 31 字节，dev profile 从来起不来（V2Secrets 运行时绑定首次真实验证即暴露）。
+        school-encrypt-key: ZGV2LW9ubHktYWVzLTI1Ni1rZXktMzItYnl0ZXMhISE=
+        phone-hmac-key: ZGV2LW9ubHktcGhvbmUtaG1hYy1rZXktMzJieXRlcyE=
+    search:
+      trust-all: true
+management:
+  endpoint:
+    health:
+      show-details: always
+
+---
+spring:
+  config:
+    activate:
+      on-profile: staging
+feige:
+  v2:
+    search:
+      enabled: ${ES_ENABLED:true}
+    capabilities:
+      # staging 是生产切换的彩排场：能力矩阵与 transport 纪律必须与 prod 同强度
+      enforce: ${FEIGE_V2_CAPABILITY_ENFORCE:true}
+      required: ${FEIGE_V2_REQUIRED_CAPABILITIES:}
+
+---
+spring:
+  config:
+    activate:
+      on-profile: prod
+feige:
+  v2:
+    # 这里刻意没有 callback-ip-whitelist：V1 的 PaymentCallbackIpFilter 尚未迁入 V2，
+    # 配了也没有实现读它（旧文件写着这一行并声称"prod 下为空会阻断启动"，是假事实）。
+    # 回调当前的把关是平台证书验签（未配置即 503，报文不进收件箱），见台账登记。
+    security:
+      require-mfa-for-admin: true
+    capabilities:
+      # P0-4a：生产缺少必需能力直接拒绝启动；EVENTS_TRANSPORT!=rabbit 亦同。
+      # 这两行只允许通过环境变量整体覆盖，生产部署清单不得出现 enforce=false。
+      enforce: ${FEIGE_V2_CAPABILITY_ENFORCE:true}
+      required: ${FEIGE_V2_REQUIRED_CAPABILITIES:}
+management:
+  endpoint:
+    health:
+      show-details: never
+server:
+  tomcat:
+    remoteip-header: X-Forwarded-For
+      rules: []                                    # 命中才限流，默认空=不过滤任何路径（只留机制）。

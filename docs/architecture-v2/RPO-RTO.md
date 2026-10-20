@@ -46,6 +46,40 @@
 | 9 | 资金事实异常的可追溯 | trace/outbox/分录/审计闭环 + 重放授权 | 清单与字段已定义（OBSERVABILITY.md 第 1~3 节） | 指标未实现 | 指标注册与 outbox 租约可观测 |
 | 10 | 演练节奏（月度 staging / 季度生产级） | 脚本化 + 证据留存 + 告警跟踪逾期 | **未开始**；`V2RestoreDrillOverdue` 告警已就位（>45 天） | 缺第一次演练 | 首次演练报告进 `audit-evidence/restore-drill/`，季度做一次"生产级"（跨区取回 + 故障注入） |
 
+### 3.1 数据层生产 HA：现状与待决事项（R-03，P0 —— 只能登记，不可伪造证据）
+
+> 对应 2026-10-20 全维度审计 R-03（"数据层（MySQL/Redis/RabbitMQ/ES）生产 HA 零清单零证据"）。
+> 本小节是**缺口登记与验收判据**，不是达成声明；任何一项在 `audit-evidence/` 里没有带时间戳的
+> 原始命令输出之前，都按"未达成"计。
+
+**现状（2026-10-20，仓库事实）**
+
+* `k8s-v2/` **不包含数据层对象**：没有 StatefulSet/Operator/托管实例清单，只有 `backend-configmap.yaml`
+  里写死的三个中间件 DNS 契约名（`mysql-primary.*` / `redis-master.*` / `rabbitmq.*`，见 k8s-v2/README §5）。
+* `docker-v2/` 的 MySQL/Redis/RabbitMQ 全部单副本；`mysql-ha` profile 只是**同主机双容器**（共享故障域，
+  不算 HA）；RabbitMQ 单节点 quorum 的"多数派=1"没有容错意义；ES 是 `es` profile 单节点。
+* 因此第 0 节的核心账务 RPO ≤5min / RTO ≤60min **在中间件层不成立**：数据层单点故障 = 全量停机，
+  备份/恢复链路（§2、§3）也尚未在真实环境验证。当前对外只能承诺 §5 的降级目标。
+* 2026-10-20 状态：**没有**任何集群/托管实例的拓扑证据、故障切换证据或多副本证据；
+  `k8s-v2/README.md` 第 7 节明确记录"未做 apply --dry-run=server、未验证 CRD、未验证 PSS"。
+
+**待决事项（每项都必须有 owner + 前置依赖 + 验收输出，未完成前生产不可用）**
+
+| # | 组件 | 生产目标 | 前置依赖 | 验收命令（原始输出进 audit-evidence） | owner |
+|---|---|---|---|---|---|
+| HA-1 | MySQL | 托管主从/Group Replication，跨 AZ，半同步或等效 PITR；RPO ≤5min | 托管实例采购或 Operator；跨 AZ 网络；凭据进 KMS；binlog 异地归档/托管 PITR | `SELECT @@gtid_mode, @@sync_binlog, @@innodb_flush_log_at_trx_commit;`；`SHOW REPLICA STATUS\G`（`Replica_IO_Running=Yes`/`Replica_SQL_Running=Yes`/`Seconds_Behind_Source<=300`）；半同步：`SHOW STATUS LIKE 'Rpl_semi_sync%';`；`SHOW BINARY LOG STATUS;`；**故障切换演练**：停止主库→从库提升→写探针恢复，记录切换耗时 | DBA/SRE |
+| HA-2 | Redis | Sentinel 或 Cluster（≥3 节点）；V2 语义下所有 key 可重建 | 中间件命名空间 + `feige.v2/tier: middleware` 标签；`SPRING_DATA_REDIS_*` 指向新拓扑 | `redis-cli -p 26379 SENTINEL master <master>`（`num-slaves>=1`、`flags` 无 `s_down`）；或 `redis-cli CLUSTER INFO`（`cluster_state:ok`）+ `INFO replication`；**主节点故障演练**：kill master → 客户端重连成功、P95 抖动记录 | SRE |
+| HA-3 | RabbitMQ | ≥3 节点 quorum 集群（RF=3），跨 AZ；队列定义同 `docker-v2/rabbitmq/definitions.json` | 3 节点集群/Operator；Erlang cookie 与 TLS；磁盘 ≥ 队列水位 | `rabbitmqctl cluster_status`（3 节点 running）；`rabbitmqctl list_queues name type quorum`；对每条 `feige.v2.*.queue` 执行 `rabbitmq-queues quorum_status <queue>`（members=3）；**节点停机演练**：停 1 节点后发布/消费不中断、`x-delivery-limit`/DLQ 行为不变 | SRE |
+| HA-4 | Elasticsearch | 多节点 + 副本分片（≥1 replica）；索引可全量重建 | ES 集群/托管；`ES_URIS` 指向集群；`search_index_build_run` 重建脚本（当前未实现） | `GET _cluster/health?pretty`（`status: green`、`number_of_nodes>=2`）；`GET _cat/nodes?v`；`GET _cat/shards?v`（主分片均有 replica）；**重建演练**：删索引→全量重建→条数/抽样比对 | 后端负责人 |
+| HA-5 | 应用侧接线验证 | 后端在数据层故障切换后自动恢复（readiness 如实 DOWN/UP、无写丢失） | HA-1~HA-4 全部完成；`/api/v2/health/ready`（已实现） | 滚动/切换期间 `GET /api/v2/health/ready` 读数 + `after` 写探针；`docker-v2/monitoring/rules/v2-alerts.yml` 的 `V2Gate*` 门禁逐条核对 | 后端负责人 |
+
+**为什么只登记不修**：数据层拓扑不在本仓库清单能力内（`k8s-v2` 明确不含中间件，`docker-v2` 是单副本
+staging 基线）；托管实例、Operator、跨 AZ 网络与凭据都需要仓库外的环境决策与采购。
+本仓库能做的只有：登记缺口、给出可复跑的验收命令、在证据缺失时拒绝把 HA 写进发布说明。
+
+**本小节与 §3 第 6 行、§5 第 4 条的关系**：§3 第 6 行是差距总表，§5 第 4 条是解除降级的前置条件；
+本小节是把该前置条件展开成"谁、依赖什么、跑什么命令、输出放哪"。三者同时存在不矛盾，改一处要同步另两处。
+
 ## 4. RTO 时间预算（核心账务，目标 60 分钟）
 
 | 阶段 | 预算 | 依据/状态 |

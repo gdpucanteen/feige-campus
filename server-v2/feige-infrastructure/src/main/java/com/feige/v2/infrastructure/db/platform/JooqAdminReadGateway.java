@@ -446,7 +446,6 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
 
     @Override
     public QueuesOverview queueOverview(TenantScoped scope, Instant now) {
-        long tenant = scope.tenantId();
         Condition inScope = inTenant(scope, "tenant_id");
         long pendingContent = count(table(name("content")),
                 inScope.and(ContentReviewSlaSql.awaitingHumanReview()));

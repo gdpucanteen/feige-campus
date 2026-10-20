@@ -1,10 +1,10 @@
 <template>
-  <FeigeBottomSheet :visible="visible" title="收藏到" @close="emit('close')">
+  <FeigeBottomSheet :visible="visible" :title="t('mini.favoriteSheet.title')" @close="emit('close')">
     <view class="ff-sheet">
-      <view v-if="loading" class="ff-sheet__hint">正在加载收藏夹…</view>
+      <view v-if="loading" class="ff-sheet__hint">{{ t('mini.favoriteSheet.loading') }}</view>
       <template v-else>
         <view v-if="error" class="ff-sheet__error">{{ error }}</view>
-        <view v-if="!folders.length && !creating" class="ff-sheet__hint">还没有收藏夹，新建一个吧</view>
+        <view v-if="!folders.length && !creating" class="ff-sheet__hint">{{ t('mini.favoriteSheet.empty') }}</view>
         <view
           v-for="folder in folders"
           :key="folder.id"
@@ -15,7 +15,7 @@
           <text class="ff-sheet__count">{{ folder.itemCount }}</text>
         </view>
         <view v-if="!creating" class="ff-sheet__row ff-sheet__row--action feige-press" @tap="creating = true">
-          <text class="ff-sheet__name">＋ 新建收藏夹</text>
+          <text class="ff-sheet__name">{{ t('mini.favoriteSheet.createNew') }}</text>
         </view>
         <view v-else class="ff-sheet__create">
           <input
@@ -23,16 +23,16 @@
             class="ff-sheet__input"
             type="text"
             :maxlength="32"
-            placeholder="收藏夹名称"
+            :placeholder="t('mini.favoriteSheet.namePlaceholder')"
           />
           <view class="ff-sheet__create-actions">
-            <view class="ff-sheet__btn feige-press" @tap="cancelCreate">取消</view>
+            <view class="ff-sheet__btn feige-press" @tap="cancelCreate">{{ t('mini.common.cancel') }}</view>
             <view
               class="ff-sheet__btn ff-sheet__btn--primary feige-press"
               :class="{ 'ff-sheet__btn--disabled': submitting || !newName.trim() }"
               @tap="confirmCreate"
             >
-              创建并收藏
+              {{ t('mini.tpl.create-and-save') }}
             </view>
           </view>
         </view>
@@ -53,6 +53,9 @@ import { ref, watch } from 'vue'
 import FeigeBottomSheet from './FeigeBottomSheet.vue'
 import { createFavoriteFolder, listFavoriteFolders } from '../../services/api/content'
 import { errorTextOf } from './page-utils'
+import { useMiniI18n } from '../../i18n'
+
+const { t } = useMiniI18n()
 
 interface Folder { id: string; name: string; itemCount: number; isDefault?: boolean }
 

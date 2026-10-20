@@ -6,15 +6,18 @@
       class="lowcode-data-list__item"
       :class="{ 'lowcode-data-list__item--card': itemLayout === 'card', 'lowcode-data-list__item--divider': showDivider && index < items.length - 1 }"
     >
-      <text class="lowcode-data-list__title">{{ textOf(item, 'title') || textOf(item, 'name') || `项目 ${index + 1}` }}</text>
+      <text class="lowcode-data-list__title">{{ textOf(item, 'title') || textOf(item, 'name') || t('mini.lowcode.projectFallback', { index: index + 1 }) }}</text>
       <text v-if="textOf(item, 'description') || textOf(item, 'content')" class="lowcode-data-list__description">{{ textOf(item, 'description') || textOf(item, 'content') }}</text>
       <text v-if="textOf(item, 'status')" class="lowcode-data-list__status">{{ textOf(item, 'status') }}</text>
     </view>
   </view>
-  <view v-else class="lowcode-data-list__empty"><text>暂无数据</text></view>
+  <view v-else class="lowcode-data-list__empty"><text>{{ t('mini.lowcode.emptyData') }}</text></view>
 </template>
 
 <script setup lang="ts">
+import { useMiniI18n } from '../../../i18n'
+
+const { t } = useMiniI18n()
 type Item = Record<string, unknown>
 withDefaults(defineProps<{ itemLayout?: 'plain' | 'card'; showDivider?: boolean; items?: Item[] }>(), { itemLayout: 'plain', showDivider: false, items: () => [] })
 function textOf(item: Item, key: string): string { const value = item[key]; return typeof value === 'string' || typeof value === 'number' ? String(value) : '' }

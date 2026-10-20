@@ -1,0 +1,19 @@
+{
+  "schemaVersion": "payment-sandbox-evidence.v1",
+  "runId": "20261019225949",
+  "startedAt": "2026-10-19T22:59:49.295Z",
+  "finishedAt": "2026-10-19T22:59:49.295Z",
+  "mode": "http",
+  "environment": "sandbox",
+  "externalDependency": {
+    "baseUrlProvided": false,
+    "credentialMarkerProvided": false,
+    "certificateSerialProvided": false,
+    "certificateRotationMetadataProvided": false,
+    "status": "UNVERIFIED_EXTERNAL_DEPENDENCY"
+  },
+  "scenarios": [],
+  "evidence": [],
+  "status": "HELP",
+  "productionReady": false
+}

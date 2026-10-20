@@ -1,0 +1,8 @@
+#!/bin/sh
+for arg in "$@"; do
+  if [ "$arg" = "-t" ]; then exit 0; fi
+done
+last=""
+for arg in "$@"; do last=$arg; done
+if [ -n "$last" ] && [ -f "$last" ]; then cat "$last"; fi
+exit 0

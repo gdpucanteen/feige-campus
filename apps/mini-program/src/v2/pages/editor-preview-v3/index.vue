@@ -9,7 +9,7 @@
     <header v-if="schema && !isEmbedded" class="preview-header">
       <span class="preview-eyebrow">FEIGE CAMPUS</span>
       <strong>{{ schema.pageMeta.title || pageKey }}</strong>
-      <span class="preview-status">实时预览 · v{{ revision }}</span>
+      <span class="preview-status">{{ t('mini.tpl.live-preview-v') }}{{ revision }}</span>
     </header>
 
     <section v-if="schema" class="preview-content">
@@ -44,8 +44,8 @@
 
     <section v-else class="preview-empty">
       <div class="preview-empty__mark">F</div>
-      <h1>请先在 V3 编辑器打开 H5 预览</h1>
-      <p>编辑器会通过同源实时通道推送页面、主题和节点变化。</p>
+      <h1>{{ t('mini.editorPreview.title') }}</h1>
+      <p>{{ t('mini.editorPreview.copy') }}</p>
     </section>
 
     <div v-if="actionMessage" class="preview-toast">{{ actionMessage }}</div>
@@ -73,6 +73,9 @@ import { resolveLowcodeAsset } from '../../services/api/lowcode'
 import { resolveThemeTokens } from '../../lowcode/render/theme'
 import type { LowcodeThemeTokens } from '../../lowcode/render/tokens'
 import type { LowcodePageSchemaV3 } from '../../../../../../packages/api-contract/src/lowcode/page-schema-v3'
+import { useMiniI18n } from '../../i18n'
+
+const { t } = useMiniI18n()
 
 const isH5 = typeof window !== 'undefined' && typeof document !== 'undefined'
 const channel = isH5 ? createLowcodePreviewChannel() : null

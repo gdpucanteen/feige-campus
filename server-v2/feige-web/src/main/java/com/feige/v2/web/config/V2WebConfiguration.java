@@ -94,7 +94,9 @@ public class V2WebConfiguration {
     /**
      * 管理后台 IP 白名单：注册序在 springSecurityFilterChain（-100）之前——被拦的 IP 不消耗认证成本。
      * V88 起白名单读 {@code admin_ip_whitelist} 表（{@link CachingAdminIpWhitelistMatcher} 5s 短缓存），
-     * 不再从 application.yml 读；空表 = {@code Matcher.EMPTY} 恒放行（默认不限制）。
+     * 不再从 application.yml 读；运行期空表仍是 {@code Matcher.EMPTY} 恒放行（默认不限制）。
+     * R-13 起 prod 由启动校验 {@code AdminIpWhitelistStartupCheck} 拒绝空表启动
+     * （{@code feige.v2.admin.require-configured=true}），把"漏配白名单"从运行期裸奔变成发布期阻断。
      */
     @Bean
     FilterRegistrationBean<AdminIpWhitelistFilter> adminIpWhitelistFilter(
@@ -105,6 +107,27 @@ public class V2WebConfiguration {
                         new com.feige.v2.web.security.CachingAdminIpWhitelistMatcher(ipWhitelist), mapper));
         registration.setOrder(org.springframework.boot.security.autoconfigure.web.servlet.SecurityFilterProperties
                 .DEFAULT_FILTER_ORDER - 10);
+        registration.setUrlPatterns(List.of("/api/v2/*"));
+        return registration;
+    }
+
+    /**
+     * 支付/渠道回调的应用层来源 IP 白名单（R-13）：只作用于 {@code /api/v2/callbacks/**}。
+     *
+     * <p><b>fail-closed</b>：{@code feige.v2.payment.callback-ips} 未配置时回调一律 403——
+     * 不配白名单等于没有回调入口。部署必须显式设置 {@code PAYMENT_CALLBACK_IPS} 并与
+     * nginx {@code callback-ip.inc} 对齐；本机/测试回环也必须显式写 127.0.0.1，没有"默认信任本机"的暗门。
+     * 注册序在认证过滤器之前（{@link CallbackIpAllowlistFilter#ORDER} 早于 Security 链 -100）。
+     */
+    @Bean
+    FilterRegistrationBean<com.feige.v2.web.security.CallbackIpAllowlistFilter> callbackIpAllowlistFilter(
+            JsonMapper mapper,
+            @org.springframework.beans.factory.annotation.Value("${feige.v2.payment.callback-ips:}")
+            String callbackIps) {
+        FilterRegistrationBean<com.feige.v2.web.security.CallbackIpAllowlistFilter> registration =
+                new FilterRegistrationBean<>(
+                        new com.feige.v2.web.security.CallbackIpAllowlistFilter(callbackIps, mapper));
+        registration.setOrder(com.feige.v2.web.security.CallbackIpAllowlistFilter.ORDER);
         registration.setUrlPatterns(List.of("/api/v2/*"));
         return registration;
     }

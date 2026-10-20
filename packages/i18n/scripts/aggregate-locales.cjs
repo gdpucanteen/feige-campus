@@ -10,7 +10,7 @@ const path = require('path')
 
 const localesDir = path.join(__dirname, '..', 'src', 'locales')
 const langs = ['zh-CN', 'en-US', 'zh-TW', 'ja-JP']
-const modules = ['common', 'content', 'user', 'errand', 'trade', 'social', 'payment', 'course', 'ai', 'validation', 'admin']
+const modules = ['common', 'content', 'user', 'errand', 'trade', 'social', 'payment', 'course', 'ai', 'validation', 'admin', 'mini']
 
 for (const lang of langs) {
   const langDir = path.join(localesDir, lang)

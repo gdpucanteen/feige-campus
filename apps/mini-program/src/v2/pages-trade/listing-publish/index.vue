@@ -4,8 +4,8 @@
     <!-- ══════ 顶部壳（低代码可配区） start ══════ -->
     <!-- Threads 顶栏（与内容发布页同口径）：取消 | 居中标题 | 占位；发布键沉到底栏 -->
     <view class="v2-listing__topbar">
-      <text class="v2-listing__cancel" @tap="cancelCompose">取消</text>
-      <text class="v2-listing__title">{{ editing ? '编辑商品' : '发布二手' }}</text>
+      <text class="v2-listing__cancel" @tap="cancelCompose">{{ t('mini.common.cancel') }}</text>
+      <text class="v2-listing__title">{{ editing ? t('mini.tpl.edit-listing') : t('mini.profile.publishSecondhand') }}</text>
       <view class="v2-listing__topbar-spacer" />
     </view>
     <!-- ══════ 顶部壳 end ══════ -->
@@ -13,12 +13,12 @@
     <!-- ══════ 业务芯（硬编码） start ══════ -->
     <!-- 编辑模式（#2）：以服务端商品为真源回填表单；发布资格闸门不适用于编辑 -->
     <view v-if="editing" class="v2-listing__notice">
-      <text class="v2-listing__notice-title">正在编辑在售商品</text>
-      <text class="v2-listing__hint">改价 / 改图保存后立即生效；开启商品审核的学校会重新进入审核队列。</text>
-      <text v-if="editState === 'loading'" class="v2-listing__hint">正在载入商品…</text>
+      <text class="v2-listing__notice-title">{{ t('mini.listingPublish.editingTitle') }}</text>
+      <text class="v2-listing__hint">{{ t('mini.listingPublish.editingHint') }}</text>
+      <text v-if="editState === 'loading'" class="v2-listing__hint">{{ t('mini.listingPublish.loadingListing') }}</text>
       <template v-else-if="editState === 'error'">
         <text class="v2-listing__error">{{ editError }}</text>
-        <button class="v2-listing__pill-btn" @tap="loadForEdit">重试</button>
+        <button class="v2-listing__pill-btn" @tap="loadForEdit">{{ t('mini.common.retry') }}</button>
       </template>
     </view>
 
@@ -26,13 +26,13 @@
     <!-- 发布资格闸门（V41）：认证与额度全部服务端口径，前端只渲染与引导 -->
     <view v-if="policyError" class="v2-listing__notice v2-listing__notice--error">
       <text class="v2-listing__error">{{ policyError }}</text>
-      <button class="v2-listing__pill-btn" @tap="loadPolicy">重试</button>
+      <button class="v2-listing__pill-btn" @tap="loadPolicy">{{ t('mini.common.retry') }}</button>
     </view>
     <view v-else-if="policy && !policy.canPublish" class="v2-listing__notice">
       <text class="v2-listing__notice-title">{{ policyGateTitle }}</text>
       <text class="v2-listing__hint">{{ policyGateHint }}</text>
-      <button v-if="policy.reasonCode === 'NOT_CERTIFIED'" class="v2-listing__cta-btn" @tap="goVerification">去学生认证</button>
-      <button v-if="policy.reasonCode === 'MEMBERSHIP_REQUIRED'" class="v2-listing__cta-btn" @tap="goMembership">了解会员权益</button>
+      <button v-if="policy.reasonCode === 'NOT_CERTIFIED'" class="v2-listing__cta-btn" @tap="goVerification">{{ t('mini.tpl.verify-student-status') }}</button>
+      <button v-if="policy.reasonCode === 'MEMBERSHIP_REQUIRED'" class="v2-listing__cta-btn" @tap="goMembership">{{ t('mini.tpl.view-membership-benefits') }}</button>
     </view>
     <view v-else-if="policy" class="v2-listing__notice">
       <text class="v2-listing__hint">{{ quotaSummary }}</text>
@@ -40,28 +40,28 @@
       <text v-if="policy.quota.graduationSeasonActive && policy.quota.graduationAnnouncement" class="v2-listing__hint">{{ policy.quota.graduationAnnouncement }}</text>
     </view>
     <view v-else class="v2-listing__notice">
-      <text class="v2-listing__hint">正在核验学生认证与发布额度…</text>
+      <text class="v2-listing__hint">{{ t('mini.tpl.verifying-student-status-and-listing-quota') }}</text>
     </view>
     </template>
 
     <view v-if="!editing || editState === 'ready'" class="v2-listing__panel">
       <!-- 图片（闲鱼式发布流：先图后文，第一张即封面；Threads/IG 缩略图网格口径） -->
       <view class="v2-listing__section-head">
-        <text class="v2-listing__label">图片</text>
+        <text class="v2-listing__label">{{ t('mini.tpl.images') }}</text>
         <text class="v2-listing__counter">{{ imageTiles.length }}/{{ IMAGE_MAX_COUNT }}</text>
       </view>
       <view class="v2-listing__media">
         <view v-for="(tile, index) in imageTiles" :key="tile.key" class="v2-listing__media-item">
           <image v-if="tile.path" class="v2-listing__media-thumb" :src="tile.path" mode="aspectFill" />
           <view v-else class="v2-listing__media-thumb v2-listing__media-thumb--placeholder">
-            <text>已上传</text>
+            <text>{{ t('mini.tpl.uploaded') }}</text>
           </view>
-          <view v-if="index === 0" class="v2-listing__media-cover">封面</view>
+          <view v-if="index === 0" class="v2-listing__media-cover">{{ t('mini.tpl.cover') }}</view>
           <view v-if="tile.status === 'uploading'" class="v2-listing__media-mask">
             <view class="feige-spinner v2-listing__media-spinner" />
           </view>
           <view v-else-if="tile.status === 'failed'" class="v2-listing__media-mask" @tap="retryOne(index)">
-            <text>失败·重试</text>
+            <text>{{ t('mini.tpl.failed-retry') }}</text>
           </view>
           <view class="v2-listing__media-remove feige-press" @tap="removeImage(index)"><text>×</text></view>
         </view>
@@ -71,42 +71,42 @@
           @tap="pickFromAlbum"
         >
           <text class="v2-listing__media-plus">＋</text>
-          <text class="v2-listing__media-add-label">相册</text>
+          <text class="v2-listing__media-add-label">{{ t('mini.tpl.album') }}</text>
         </view>
       </view>
       <view class="v2-listing__media-actions">
-        <text class="v2-listing__link" @tap="pickAndUploadImages">📷 拍照</text>
-        <text v-if="hasFailedImage" class="v2-listing__link v2-listing__link--warn" @tap="retryFailedUploads">重试全部失败图片</text>
+        <text class="v2-listing__link" @tap="pickAndUploadImages">{{ t('mini.tpl.camera') }}</text>
+        <text v-if="hasFailedImage" class="v2-listing__link v2-listing__link--warn" @tap="retryFailedUploads">{{ t('mini.tpl.retry-all-failed-images') }}</text>
       </view>
       <text v-if="imageError" class="v2-listing__error">{{ imageError }}</text>
-      <text class="v2-listing__hint">第一张将作为列表封面图，建议展示商品整体外观；上传中不可提交。</text>
+      <text class="v2-listing__hint">{{ t('mini.tpl.the-first-image-is-the-list-cover-show-the-whole') }}</text>
 
       <view class="v2-listing__section-head">
-        <text class="v2-listing__label">标题</text>
+        <text class="v2-listing__label">{{ t('mini.tpl.title') }}</text>
         <text class="v2-listing__counter">{{ title.length }}/80</text>
       </view>
-      <input v-model="title" class="v2-listing__input" placeholder="例如：九成新山地自行车，校内自提" maxlength="80" />
+      <input v-model="title" class="v2-listing__input" :placeholder="t('mini.tpl.e-g-like-new-mountain-bike-campus-pickup')" maxlength="80" />
       <text v-if="fieldErrors.title" class="v2-listing__error">{{ fieldErrors.title }}</text>
 
       <view class="v2-listing__section-head">
-        <text class="v2-listing__label">描述</text>
+        <text class="v2-listing__label">{{ t('mini.tpl.description') }}</text>
         <text class="v2-listing__counter">{{ description.length }}/2000</text>
       </view>
-      <textarea v-model="description" class="v2-listing__textarea" placeholder="购买渠道、使用时长、转手原因等" maxlength="2000" />
+      <textarea v-model="description" class="v2-listing__textarea" :placeholder="t('mini.tpl.where-bought-how-long-used-why-selling-etc')" maxlength="2000" />
       <text v-if="fieldErrors.description" class="v2-listing__error">{{ fieldErrors.description }}</text>
 
       <view class="v2-listing__section-head">
-        <text class="v2-listing__label">价格</text>
+        <text class="v2-listing__label">{{ t('mini.tpl.price') }}</text>
       </view>
       <view class="v2-listing__price-row">
         <text class="v2-listing__price-symbol">¥</text>
         <input :value="priceYuan" class="v2-listing__price-input" type="digit" placeholder="0.00" @input="onPriceInput" />
       </view>
       <text v-if="fieldErrors.priceYuan" class="v2-listing__error">{{ fieldErrors.priceYuan }}</text>
-      <text class="v2-listing__hint">提交时换算为 amountMinor 整数（分），服务端按商品价托管，不信任客户端改价。</text>
+      <text class="v2-listing__hint">{{ t('mini.tpl.converted-to-integer-minor-units-cents-on-submit') }}</text>
 
       <view class="v2-listing__section-head">
-        <text class="v2-listing__label">分类（选填）</text>
+        <text class="v2-listing__label">{{ t('mini.tpl.category-optional') }}</text>
       </view>
       <view class="v2-listing__chips">
         <text
@@ -117,19 +117,19 @@
           @tap="category = category === preset ? '' : preset"
         >{{ preset }}</text>
       </view>
-      <input v-model="category" class="v2-listing__input" placeholder="或输入自定义分类（最多 32 字）" maxlength="32" />
+      <input v-model="category" class="v2-listing__input" :placeholder="t('mini.tpl.or-enter-a-custom-category-up-to-32-chars')" maxlength="32" />
 
       <view class="v2-listing__section-head">
-        <text class="v2-listing__label">交易地点（选填）</text>
+        <text class="v2-listing__label">{{ t('mini.tpl.trade-location-optional') }}</text>
       </view>
       <view class="v2-listing__addr-row">
-        <input v-model="tradeLocation" class="v2-listing__input v2-listing__input--flex" placeholder="如：东区教学楼一层大厅" maxlength="120" />
-        <text class="v2-listing__link" @tap="addressPickerVisible = true">地址簿</text>
+        <input v-model="tradeLocation" class="v2-listing__input v2-listing__input--flex" :placeholder="t('mini.tpl.e-g-east-campus-teaching-building-1-lobby')" maxlength="120" />
+        <text class="v2-listing__link" @tap="addressPickerVisible = true">{{ t('mini.common.addressBook') }}</text>
       </view>
-      <text class="v2-listing__hint">展示给买家作当面交易参考；可从地址簿带入，买家下单时自行确认。</text>
+      <text class="v2-listing__hint">{{ t('mini.tpl.shown-to-buyers-as-an-in-person-trade-reference-') }}</text>
 
       <view class="v2-listing__section-head">
-        <text class="v2-listing__label">成色</text>
+        <text class="v2-listing__label">{{ t('mini.tpl.condition') }}</text>
       </view>
       <view class="v2-listing__chips">
         <text
@@ -142,7 +142,7 @@
       </view>
 
       <view class="v2-listing__section-head">
-        <text class="v2-listing__label">联系方式</text>
+        <text class="v2-listing__label">{{ t('mini.tpl.contact-info') }}</text>
       </view>
       <view class="v2-listing__chips">
         <text
@@ -153,19 +153,19 @@
           @tap="contactPolicy = option.value"
         >{{ option.label }}</text>
       </view>
-      <text class="v2-listing__hint">{{ contactPolicy === 'DM_ONLY' ? '仅允许私信联系，不公开其他联系方式。' : '允许私信或线下当面验货交易。' }}</text>
+      <text class="v2-listing__hint">{{ contactPolicy === 'DM_ONLY' ? t('mini.tpl.only-direct-messages-other-contact-info-is-hidde') : t('mini.tpl.direct-messages-or-in-person-inspection-are-allo') }}</text>
 
       <view class="v2-listing__section-head">
-        <text class="v2-listing__label">匿名发布</text>
+        <text class="v2-listing__label">{{ t('mini.publish.anonymousLabel') }}</text>
       </view>
       <view class="v2-listing__chips">
         <text
           class="v2-listing__chip"
           :class="{ 'v2-listing__chip--on': anonymous }"
           @tap="anonymous = !anonymous"
-        >{{ anonymous ? '匿名（对外展示稳定别名）' : '实名（展示昵称）' }}</text>
+        >{{ anonymous ? t('mini.tpl.anonymous-stable-alias-shown') : t('mini.tpl.real-name-nickname-shown') }}</text>
       </view>
-      <text class="v2-listing__hint">匿名只隐藏前台展示身份，交易与风控仍按真实账号记录，后台可按权限追溯。</text>
+      <text class="v2-listing__hint">{{ t('mini.tpl.anonymous-only-hides-the-displayed-identity-trad') }}</text>
     </view>
 
     <!-- 服务端错误：保留表单内容，就地逐条展示，不跳全屏错误页 -->
@@ -178,7 +178,7 @@
     <!-- Threads 式底部固定创作栏：右侧胶囊 CTA，必填缺失/上传中/编辑未就绪即置灰 -->
     <view class="v2-listing__bottombar" :class="{ 'v2-listing__bottombar--h5nav': h5Runtime }">
       <button class="v2-listing__submit" :disabled="submitDisabled" @tap="submit">
-        {{ submitting ? (editing ? '保存中…' : '发布中…') : (editing ? '保存修改' : '发布') }}
+        {{ submitting ? (editing ? t('mini.common.saving') : t('mini.common.publishing')) : (editing ? t('mini.tpl.save-changes') : t('mini.tpl.publish')) }}
       </button>
     </view>
     <!-- ══════ 底部壳 end ══════ -->
@@ -189,6 +189,7 @@
 
 <script setup lang="ts">
 import { useFontScale } from '../../shared/theme'
+import { useMiniI18n } from '../../i18n'
 
 /**
  * V2 平行实现：发布二手商品（POST /api/v2/secondhand/listings）。
@@ -214,6 +215,7 @@ import { readListingPublishDraft, type ListingPublishDraft } from './index.utils
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { t } = useMiniI18n()
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 /* H5 端全局底栏（61PX）避让标记：weapp 无全局底栏不启用 */
 const h5Runtime = process.env.TARO_ENV === 'h5'
@@ -231,11 +233,11 @@ const CURRENCY_CNY = 'CNY'
 const CATEGORY_PRESETS = ['教材教辅', '数码电子', '生活用品', '美妆个护', '服饰鞋包', '运动户外', '乐器', '其他'] as const
 
 const CONDITION_OPTIONS = [
-  { value: 'NEW', label: '全新' },
-  { value: 'LIKE_NEW', label: '九成新' },
-  { value: 'GOOD', label: '轻微使用痕迹' },
-  { value: 'FAIR', label: '明显使用痕迹' },
-  { value: 'BROKEN', label: '需要维修' },
+  { value: 'NEW', get label() { return t('mini.enums.data.brand-new') } },
+  { value: 'LIKE_NEW', get label() { return t('mini.enums.data.like-new') } },
+  { value: 'GOOD', get label() { return t('mini.enums.data.minor-wear') } },
+  { value: 'FAIR', get label() { return t('mini.enums.data.visible-wear') } },
+  { value: 'BROKEN', get label() { return t('mini.enums.data.needs-repair') } },
 ] as const
 
 const CONTACT_OPTIONS = [
@@ -503,7 +505,7 @@ function chooseImages(source: 'camera' | 'album'): void {
     sourceType: [source],
     sizeType: ['compressed'],
     success: (result) => { void uploadImages(result.tempFiles.map((file) => file.tempFilePath)) },
-    fail: () => { imageError.value = '未选择图片' },
+    fail: () => { imageError.value = t('mini.common.noImageSelected') },
   })
 }
 
@@ -556,7 +558,7 @@ async function uploadOne(index: number): Promise<void> {
     const nextFlags = [...imageFailedFlags.value]
     nextFlags[index] = true
     imageFailedFlags.value = nextFlags
-    imageError.value = errorTextOf(cause, '图片上传失败，请重试')
+    imageError.value = errorTextOf(cause, t('mini.common.imageUploadFailed'))
   }
 }
 

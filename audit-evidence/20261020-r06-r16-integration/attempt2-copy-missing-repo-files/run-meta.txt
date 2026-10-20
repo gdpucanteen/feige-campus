@@ -1,0 +1,6 @@
+﻿copy exit=1 (robocopy 0-7 = success)
+since=2026-10-19T23:36:09Z
+copy=C:\Users\Admin\AppData\Local\Temp\r06-integration2-20261020-073557\server-v2
+mvn exit=1
+assert exit=1
+jacoco-negative exit=1 (expected non-zero)

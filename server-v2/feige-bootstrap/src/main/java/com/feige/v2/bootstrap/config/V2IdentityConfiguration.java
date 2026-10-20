@@ -83,6 +83,22 @@ public class V2IdentityConfiguration {
     }
 
     /**
+     * R-13：管理后台 IP 白名单空表的启动校验（prod profile 默认
+     * {@code feige.v2.admin.require-configured=true}）。
+     *
+     * <p>注册成 {@code InitializingBean}：装配期 {@code afterPropertiesSet} 执行，空表/读库失败
+     * 直接抛异常让进程起不来——把"白名单漏配"从运行期裸奔变成发布期阻断。
+     */
+    @Bean
+    com.feige.v2.bootstrap.security.AdminIpWhitelistStartupCheck adminIpWhitelistStartupCheck(
+            com.feige.v2.identity.port.AdminIpWhitelistPort adminIpWhitelistPort,
+            @org.springframework.beans.factory.annotation.Value(
+                    "${feige.v2.admin.require-configured:false}") boolean requireConfigured) {
+        return new com.feige.v2.bootstrap.security.AdminIpWhitelistStartupCheck(
+                adminIpWhitelistPort, requireConfigured);
+    }
+
+    /**
      * 登录锁定策略动态源（V88）：5s 短缓存读库，库缺行/解析失败回落 IdentityPolicy 固定值。
      * 注入登录、改密、MFA、找回四条失败计数路径，保证同一把失败预算。
      */

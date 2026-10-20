@@ -11,7 +11,7 @@
       <view v-if="action.icon" class="feige-i feige-sheet__icon" :class="action.icon" />
       <text class="feige-sheet__label">{{ action.label }}</text>
     </view>
-    <view class="feige-sheet__cancel" @tap="close"><text>取消</text></view>
+    <view class="feige-sheet__cancel" @tap="close"><text>{{ t('mini.common.cancel') }}</text></view>
   </FeigeBottomSheet>
 </template>
 
@@ -23,6 +23,9 @@
  * 取消栏与菜单项之间留白分隔，danger 项红色高亮。
  */
 import FeigeBottomSheet from './FeigeBottomSheet.vue'
+import { useMiniI18n } from '../../i18n'
+
+const { t } = useMiniI18n()
 
 export interface SheetAction {
   key: string

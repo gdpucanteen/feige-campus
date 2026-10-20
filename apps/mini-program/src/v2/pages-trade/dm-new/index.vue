@@ -4,11 +4,11 @@
     <!-- ══════ 顶部壳（低代码可配区） start ══════ -->
     <!-- Threads 新消息页头（2026-10-08 实测）：返回在原生导航，页内 = 收件人搜索 + 推荐列表 -->
     <view class="v2-dm-new__search">
-      <text class="v2-dm-new__label">收件人：</text>
+      <text class="v2-dm-new__label">{{ t('mini.dmNew.recipient') }}</text>
       <input
         v-model="keyword"
         class="v2-dm-new__input"
-        placeholder="搜索"
+        :placeholder="t('mini.dmList.searchPlaceholder')"
         confirm-type="search"
         @input="onKeywordInput"
       />
@@ -16,13 +16,13 @@
     <!-- ══════ 顶部壳 end ══════ -->
 
     <!-- ══════ 业务芯（硬编码） start ══════ -->
-    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>搜索中…</text></view>
+    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.dmNew.searching') }}</text></view>
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="search" />
 
     <view v-else-if="state === 'empty'" class="feige-phase">
       <view class="feige-empty__icon"><view class="feige-i feige-i-user-gray v2-dm-new__empty-glyph" /></view>
-      <text class="feige-empty__title">{{ keyword.trim() ? '没有匹配的同学' : '输入名字，发起聊天' }}</text>
-      <text class="feige-empty__copy">{{ keyword.trim() ? '换个名字关键词再试试' : '搜索本校同学的昵称，选中即可发起私信' }}</text>
+      <text class="feige-empty__title">{{ keyword.trim() ? t('mini.tpl.no-matching-classmates') : t('mini.tpl.enter-a-name-to-start-chatting') }}</text>
+      <text class="feige-empty__copy">{{ keyword.trim() ? t('mini.tpl.try-another-name') : t('mini.tpl.search-campus-nicknames-and-select-to-start-a-dm') }}</text>
     </view>
 
     <view v-else class="v2-dm-new__list">
@@ -36,9 +36,9 @@
         <view class="v2-dm-new__main">
           <text class="v2-dm-new__handle">{{ user.handle }}</text>
         </view>
-        <view class="feige-pill v2-dm-new__action v2-dm-new__action--cta"><text>发消息</text></view>
+        <view class="feige-pill v2-dm-new__action v2-dm-new__action--cta"><text>{{ t('mini.dmNew.sendMessage') }}</text></view>
       </view>
-      <view v-if="hasMore" class="feige-more" @tap="search">加载更多</view>
+      <view v-if="hasMore" class="feige-more" @tap="search">{{ t('mini.common.loadMore') }}</view>
     </view>
 
     <text v-if="openError" class="v2-dm-new__error">{{ openError }}</text>
@@ -55,6 +55,7 @@
  */
 import { onMounted, ref } from 'vue'
 import Taro from '@tarojs/taro'
+import { useMiniI18n } from '../../i18n'
 import { useFontScale } from '../../shared/theme'
 import { createDmConversation, searchUsers, type UserSummary } from '../../services/api/content'
 import { errorTextOf, describePageError, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
@@ -62,6 +63,7 @@ import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { t } = useMiniI18n()
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 const state = ref<PagePhase>('empty')

@@ -1,10 +1,10 @@
-# Day12: OWASP ZAP 每日定时安全扫描
-# 每天北京时间 02:00 (UTC 18:00) 自动扫描 API 安全基线
-# 也支持在 Actions 页面手动触发
+# OWASP ZAP 每日定时安全扫描（V2-only）
+# 每天北京时间 02:00 (UTC 18:00) 自动扫描；也支持在 Actions 页面手动触发。
+# 边界：本仓库为 V2-only，不存在 `/v1` 路由；扫描目标必须是 V2 部署面（`/api/v2/**` 或 V2 健康端点）。
 #
 # 配置说明：
 #   在 GitHub 仓库 → Settings → Secrets and variables → Actions 中添加：
-#   - ZAP_TARGET_URL：扫描目标 URL（如 https://api.example.com/v1/actuator/health）
+#   - ZAP_TARGET_URL：扫描目标（V2 staging 地址 + V2 端点，例如 https://<staging-host>/api/v2/health/ready）
 
 name: OWASP ZAP Daily Scan
 
@@ -29,8 +29,10 @@ jobs:
           # -j: 使用 AJAX Spider（爬取 SPA 页面）
           cmd_options: '-a -j'
         env:
-          # 扫描结果失败时不中断整个 CI（仅生成报告）
-          # 如需门禁，将 GITHUB_TOKEN 权限调整后取消下一行注释
+          # 显式豁免（R-30，2026-10-20 标注）：本扫描依赖外部 staging URL（Secret ZAP_TARGET_URL）与真实部署，
+          # 未接入 V2 发布阻断清单，因此扫描失败不作为 CI 硬门禁（保持 workflow 不中断、报告照常归档）。
+          # 但该 workflow 的绿/红都**不构成发布通过证据**；报告须由发布负责人人工复核，与
+          # docs/operations/V2-RELEASE-CHECKLIST.md §11 的 BLOCKED_EXTERNAL 口径一致。
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Upload ZAP Report

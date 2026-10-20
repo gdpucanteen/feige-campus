@@ -1,0 +1,2 @@
+﻿HEAD=bf3f92fca3dcf0038dc96dfd994925579cb26199
+success_exit=0 failure_exit=3 skipped_exit=0

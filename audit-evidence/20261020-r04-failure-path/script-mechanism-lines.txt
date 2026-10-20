@@ -1,0 +1,16 @@
+﻿18: set -eu
+31: PUSH_GATEWAY_URL="${PUSH_GATEWAY_URL:-}"
+161: UPLOAD_STATE="skipped"
+171: rclone)  rclone copyto "${DUMP_FILE}" "${OBJECT_STORAGE_URI%/}/${BASE_NAME}.sql.gz"
+172: rclone copyto "${DUMP_FILE}.sha256" "${OBJECT_STORAGE_URI%/}/${BASE_NAME}.sql.gz.sha256" ;;
+181: *)       log "WARN: 本镜像里没有 rclone/aws/gsutil 任一工具 ⇒ 即使配了 OBJECT_STORAGE_URI，跨故障域副本也永远不会产生（本轮不计为可用备份）。要收口得换/加带上传工具的镜像，见 docs/architecture-v2/RPO-RTO.md 的 RPO 行"; TOOL="none" ;;
+186: # 才计为可用副本。不符时不删本地产物，UPLOAD_STATE=mismatch 走 exit 3 的
+187: # "不计为可用备份"语义，恢复操作者不会被假副本骗到。
+202: UPLOAD_STATE="ok"
+206: UPLOAD_STATE="mismatch"
+207: log "FATAL: 上传后读回比对不符 sha256 本地=${SHA} 远端=${REMOTE_SHA:-<空>}；bytes 本地=${BYTES} 远端=${REMOTE_BYTES:-<空>} —— 本地产物保留，本轮不计为可用备份" >&2
+223: "upload_state": "${UPLOAD_STATE}"
+234: if [ "${UPLOAD_STATE}" != "ok" ]; then
+235: log "结果：本地产物完成，但未上传跨故障域 —— 按定义不计为可用备份（不推 last_success 指标）"
+238: if [ -n "${PUSH_GATEWAY_URL}" ]; then
+241: | curl -sf --data-binary @- "${PUSH_GATEWAY_URL}/metrics/job/v2_backup/instance/${MYSQL_HOST}" || \

@@ -13,10 +13,10 @@
          当前硬编码默认布局；壳区提取为独立 template 区块，后续整区替换为低代码 PageHeader 配置渲染。 -->
     <view class="v2-feed__shell-top">
       <view class="v2-feed__topbar">
-        <text class="v2-feed__logo">肥哥</text>
+        <text class="v2-feed__logo">{{ t('mini.feed.logo') }}</text>
         <view class="v2-feed__topbar-right">
           <view class="v2-feed__icon-button feige-press" @tap="openSearch"><view class="feige-i feige-i-search-gray v2-feed__icon" /></view>
-          <view v-if="feigeWeappRuntime" class="v2-feed__publish-pill feige-press" @tap="openPublish"><text>＋ 发布</text></view>
+          <view v-if="feigeWeappRuntime" class="v2-feed__publish-pill feige-press" @tap="openPublish"><text>{{ t('mini.feed.publishCta') }}</text></view>
         </view>
       </view>
     </view>
@@ -26,7 +26,7 @@
     <!-- 管理模式黄条（仅管理员本人开启后可见）：提醒当前长按帖子出管理菜单 -->
     <view v-if="adminModeEnabled" class="v2-feed__admin-banner">
       <view class="feige-i feige-i-shield-indigo v2-feed__admin-banner-icon" />
-      <text>管理模式已开启</text>
+      <text>{{ t('mini.common.adminModeOn') }}</text>
     </view>
     <view class="v2-feed__tabs">
       <view v-for="tab in TABS" :key="tab.key" class="v2-feed__tab" :class="{ 'v2-feed__tab--active': activeTab === tab.key }" @tap="switchTab(tab.key)">
@@ -38,8 +38,8 @@
          切校是身份动作，入口在"我的 → 切换学校"。信息流顶部只保留一个轻量话题行，不再用四张卡把首页变成导航页 -->
     <view class="v2-feed__topic-entry feige-press" @tap="openTopics">
       <view class="feige-i feige-i-trend-green v2-feed__topic-entry-icon" />
-      <text class="v2-feed__topic-entry-label">话题广场</text>
-      <text class="v2-feed__topic-entry-hint">看看大家在聊什么</text>
+      <text class="v2-feed__topic-entry-label">{{ t('mini.feed.topics') }}</text>
+      <text class="v2-feed__topic-entry-hint">{{ t('mini.feed.topicsHint') }}</text>
       <view class="feige-i feige-i-chevron-grayLight v2-feed__topic-entry-arrow" />
     </view>
 
@@ -60,19 +60,19 @@
     <view v-else-if="state === 'empty'" class="feige-phase">
       <view class="feige-empty__icon"><view class="feige-i feige-i-comment-gray v2-feed__empty-glyph" /></view>
       <template v-if="activeTab === 'FOLLOWING'">
-        <text class="feige-empty__title">还没有关注动态</text>
-        <text class="feige-empty__copy">去发现感兴趣的同学，关注后他们的动态会出现在这里。</text>
-        <button class="feige-button v2-feed__retry" @tap="switchTab('RECOMMEND')">去发现</button>
+        <text class="feige-empty__title">{{ t('mini.feed.emptyFollowingTitle') }}</text>
+        <text class="feige-empty__copy">{{ t('mini.feed.emptyFollowingCopy') }}</text>
+        <button class="feige-button v2-feed__retry" @tap="switchTab('RECOMMEND')">{{ t('mini.feed.goDiscover') }}</button>
       </template>
       <template v-else>
-        <text class="feige-empty__title">这里还很安静</text>
-        <text class="feige-empty__copy">发布第一条动态，和同校同学打个招呼。</text>
-        <button class="feige-button v2-feed__retry" @tap="openPublish">去发布</button>
+        <text class="feige-empty__title">{{ t('mini.feed.emptyRecommendTitle') }}</text>
+        <text class="feige-empty__copy">{{ t('mini.feed.emptyRecommendCopy') }}</text>
+        <button class="feige-button v2-feed__retry" @tap="openPublish">{{ t('mini.feed.goPublish') }}</button>
       </template>
     </view>
     <view v-else class="v2-feed__list">
       <!-- 局部 loading（F1-f）：切 Tab 拉取期间保留旧列表 + 顶部细刷新条，不闪全屏空白 -->
-      <view v-if="refreshing" class="v2-feed__refreshing"><view class="v2-feed__refreshing-bar" /><text>正在刷新…</text></view>
+      <view v-if="refreshing" class="v2-feed__refreshing"><view class="v2-feed__refreshing-bar" /><text>{{ t('mini.misc.refreshRefreshing') }}</text></view>
       <view
         v-for="(item, index) in items"
         :key="item.id"
@@ -87,7 +87,7 @@
         <view class="v2-feed__post-main">
           <view class="v2-feed__post-head">
             <view class="v2-feed__post-id" @tap.stop="openAuthor(item)">
-              <text class="v2-feed__author">{{ item.author?.handle || '校园同学' }}</text>
+              <text class="v2-feed__author">{{ item.author?.handle || t('mini.common.campusClassmate') }}</text>
               <view v-if="item.author?.verification === 'VERIFIED'" class="feige-i feige-i-verified-blue v2-feed__verified" />
               <text v-if="pinnedBadgeOf(item)" class="v2-feed__pin-tag">{{ pinnedBadgeOf(item) }}</text>
               <!-- 内容状态标签（F3 §5.1 第 8 条）：学校信息流按租户收窄、逐条策略判定，
@@ -103,8 +103,8 @@
           <view v-if="item.kind === 'REPOST'" class="v2-feed__repost-quote" @tap.stop="openDetail(item.id)">
             <view class="v2-feed__repost-quote-bar" />
             <view class="v2-feed__repost-quote-body">
-              <text class="v2-feed__repost-quote-label">@{{ item.author?.handle || '校园同学' }} 转发了一条帖子</text>
-              <text class="v2-feed__repost-quote-hint">查看原帖 ›</text>
+              <text class="v2-feed__repost-quote-label">@{{ item.author?.handle || t('mini.common.campusClassmate') }} {{ t('mini.tpl.reposted-a-post') }}</text>
+              <text class="v2-feed__repost-quote-hint">{{ t('mini.tpl.view-original-post') }}</text>
             </view>
           </view>
           <text v-if="item.title" class="v2-feed__post-title">{{ item.title }}</text>
@@ -120,9 +120,9 @@
                报名动作只在详情页，卡片不打断信息流手势 -->
           <view v-if="item.kind === 'PARTY' && item.party" class="v2-feed__party" @tap.stop>
             <view class="v2-feed__party-head">
-              <text class="v2-feed__party-tag">组局</text>
-              <text v-if="partyFullOf(item)" class="v2-feed__party-state">已满员</text>
-              <text v-else class="v2-feed__party-count">报名 {{ item.party.signedUpCount }}/{{ item.party.capacity }}</text>
+              <text class="v2-feed__party-tag">{{ t('mini.tpl.party') }}</text>
+              <text v-if="partyFullOf(item)" class="v2-feed__party-state">{{ t('mini.tpl.full') }}</text>
+              <text v-else class="v2-feed__party-count">{{ t('mini.tpl.signed-up') }} {{ item.party.signedUpCount }}/{{ item.party.capacity }}</text>
             </view>
             <text class="v2-feed__party-when">🕒 {{ partyWhenOf(item) }}</text>
             <text class="v2-feed__party-where">📍 {{ item.party.location }}</text>
@@ -175,7 +175,7 @@
               <text v-if="repostCountOf(item) > 0" class="v2-feed__act-count">{{ formatCount(repostCountOf(item)) }}</text>
             </view>
             <!-- 分享：两端统一弹分享面板（微信好友/朋友圈/保存海报/复制链接）。
-                 weapp 的"微信好友"行是面板内 open-type=share 按钮（原生转发卡片携带本帖路径）；
+                 weapp 的t('mini.tpl.wechat-friends')行是面板内 open-type=share 按钮（原生转发卡片携带本帖路径）；
                  H5 的微信/朋友圈走保存海报路径。图标为纸飞机（无托盘框，Threads 同款） -->
             <button class="v2-feed__act v2-feed__share-btn" @tap.stop="onShareTap(item)">
               <view class="feige-i feige-i-send-gray v2-feed__act-icon" />
@@ -183,7 +183,7 @@
           </view>
         </view>
       </view>
-      <view v-if="loadingMore" class="feige-more">正在加载更多…</view><view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} · 点击重试</view><view v-else-if="!exhausted" class="feige-more" @tap="loadMore">加载更多</view><view v-else class="feige-more feige-more--end">你已经看到最新了</view>
+      <view v-if="loadingMore" class="feige-more">{{ t('mini.common.loadingMore') }}</view><view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} {{ t('mini.tpl.tap-to-retry') }}</view><view v-else-if="!exhausted" class="feige-more" @tap="loadMore">{{ t('mini.common.loadMore') }}</view><view v-else class="feige-more feige-more--end">{{ t('mini.tpl.you-are-up-to-date') }}</view>
     </view>
     </view><!-- /② 业务芯 -->
 
@@ -207,21 +207,21 @@
     <view class="v2-feed__aside">
       <view class="v2-feed__aside-search" @tap="openSearch">
         <view class="feige-i feige-i-search-gray v2-feed__aside-search-icon" />
-        <text>搜索</text>
+        <text>{{ t('mini.common.searchAction') }}</text>
       </view>
       <view class="v2-feed__aside-panel">
-        <text class="v2-feed__aside-title">校园服务</text>
+        <text class="v2-feed__aside-title">{{ t('mini.tpl.campus-services') }}</text>
         <view class="v2-feed__aside-item" @tap="openErrand">
           <view class="v2-feed__aside-ico"><view class="feige-i feige-i-bolt-indigo v2-feed__aside-glyph" /></view>
-          <text>校园跑腿</text>
+          <text>{{ t('mini.profile.errand') }}</text>
         </view>
         <view class="v2-feed__aside-item" @tap="openSecondhand">
           <view class="v2-feed__aside-ico"><view class="feige-i feige-i-tag-indigo v2-feed__aside-glyph" /></view>
-          <text>二手好物</text>
+          <text>{{ t('mini.tpl.secondhand-finds') }}</text>
         </view>
         <view class="v2-feed__aside-item" @tap="goNotifications">
           <view class="v2-feed__aside-ico"><view class="feige-i feige-i-bell-indigo v2-feed__aside-glyph" /></view>
-          <text>通知中心</text>
+          <text>{{ t('mini.profile.notifications') }}</text>
         </view>
       </view>
     </view>
@@ -253,31 +253,31 @@
     />
 
     <!-- 转发附言面板（运行后端要求转发必带附言）：Threads 引用式转发口径 -->
-    <FeigeBottomSheet :visible="repostSheetOpen" title="转发到我的主页" @close="repostSheetOpen = false">
+    <FeigeBottomSheet :visible="repostSheetOpen" :title="t('mini.tpl.repost-to-my-profile')" @close="repostSheetOpen = false">
       <textarea
         v-model="repostComment"
         class="feige-textarea"
         :maxlength="2000"
-        placeholder="添加附言…"
+        :placeholder="t('mini.tpl.add-a-note')"
         :disabled="repostSubmitting"
       />
       <button
         class="feige-button feige-button--block v2-feed__repost-submit"
         :disabled="repostSubmitting || !repostComment.trim()"
         @tap="confirmRepost"
-      >{{ repostSubmitting ? '转发中…' : '确认转发' }}</button>
+      >{{ repostSubmitting ? t('mini.tpl.reposting') : t('mini.tpl.confirm-repost') }}</button>
     </FeigeBottomSheet>
 
     <!-- 「为什么看到这条」（F1-h）：规则化解释，不编造个性化话术 -->
-    <FeigeBottomSheet :visible="whyVisible" title="为什么看到这条" @close="whyVisible = false">
+    <FeigeBottomSheet :visible="whyVisible" :title="t('mini.tpl.why-you-see-this')" @close="whyVisible = false">
       <view class="v2-feed__why">
         <text class="v2-feed__why-text">{{ whyText }}</text>
-        <text class="v2-feed__why-note">当前推荐流不做个性化排序：候选是本校已发布内容，按发布时间倒序。</text>
+        <text class="v2-feed__why-note">{{ t('mini.tpl.the-feed-is-not-personalized-published-campus-co') }}</text>
       </view>
     </FeigeBottomSheet>
 
     <!-- 举报向导（Threads 对齐）：分类 → 确认 → 提交（提交后平台核实处理） -->
-    <FeigeBottomSheet :visible="reportSheetOpen" title="举报这条内容" @close="closeReportSheet">
+    <FeigeBottomSheet :visible="reportSheetOpen" :title="t('mini.tpl.report-this-content')" @close="closeReportSheet">
       <template v-if="reportPickedReason === null">
         <view
           v-for="item in REPORT_REASONS"
@@ -286,22 +286,22 @@
           @tap="reportPickedReason = item.value"
         >
           <view class="feige-i feige-i-flag-red feige-sheet__icon" />
-          <text class="feige-sheet__label">{{ item.label }}</text>
+          <text class="feige-sheet__label">{{ reasonText(item.value) }}</text>
         </view>
       </template>
       <template v-else>
-        <text class="v2-feed__report-confirm-text">确定以「{{ reportReasonLabel }}」为由举报这条内容？提交后平台将核实处理。</text>
+        <text class="v2-feed__report-confirm-text">{{ t('mini.tpl.report') }}{{ reportReasonLabel }}{{ t('mini.tpl.for-this-content-the-platform-will-verify-after-') }}</text>
         <button
           class="v2-feed__report-submit"
           :disabled="reportSubmitting"
           @tap="submitFeedReport"
-        >{{ reportSubmitting ? '提交中…' : '提交举报' }}</button>
+        >{{ reportSubmitting ? t('mini.common.submitting') : t('mini.tpl.submit-report') }}</button>
       </template>
     </FeigeBottomSheet>
 
     <!-- 分享海报（H5）：帖子卡 + 二维码（码内容=本帖详情 H5 链接），扫码直达帖子与评论；
          weapp 不经此弹层——分享钮 open-type=share 直走原生转发卡片 -->
-    <FeigeBottomSheet :visible="shareSheetOpen" title="分享这条帖子" @close="closeShareSheet">
+    <FeigeBottomSheet :visible="shareSheetOpen" :title="t('mini.tpl.share-this-post')" @close="closeShareSheet">
       <view v-if="shareSheetItem" class="v2-feed__share-wrap">
         <!-- 用户拍板的三选项结构：微信好友 / 朋友圈 / 保存海报。
              weapp：微信好友=面板内 open-type=share 原生转发按钮（转发卡片携带本帖路径）；
@@ -310,28 +310,28 @@
              如实标注不伪装原生分享。 -->
         <button v-if="isWeapp" open-type="share" class="feige-sheet__item v2-feed__share-sheet-btn">
           <view class="feige-i feige-i-message-gray feige-sheet__icon" />
-          <text class="feige-sheet__label">微信好友</text>
+          <text class="feige-sheet__label">{{ t('mini.tpl.wechat-friends') }}</text>
         </button>
         <view v-else class="feige-sheet__item" @tap="savePosterImage">
           <view class="feige-i feige-i-message-gray feige-sheet__icon" />
-          <text class="feige-sheet__label">微信好友<text class="v2-feed__share-sub"> · 保存海报后发送</text></text>
+          <text class="feige-sheet__label">{{ t('mini.tpl.wechat-friends') }}<text class="v2-feed__share-sub"> {{ t('mini.tpl.send-after-saving-the-poster') }}</text></text>
         </view>
         <view class="feige-sheet__item" @tap="onMomentsTap">
           <view class="feige-i feige-i-trend-green feige-sheet__icon" />
-          <text class="feige-sheet__label">朋友圈<text class="v2-feed__share-sub"> · {{ isWeapp ? '点右上角「···」→ 分享到朋友圈' : '保存海报后发布' }}</text></text>
+          <text class="feige-sheet__label">{{ t('mini.tpl.moments') }}<text class="v2-feed__share-sub"> · {{ isWeapp ? t('mini.tpl.tap-at-top-right-share-to-moments') : t('mini.tpl.save-the-poster-then-post') }}</text></text>
         </view>
         <view class="feige-sheet__item" @tap="_savePoster">
           <view class="feige-i feige-i-image-gray feige-sheet__icon" />
-          <text class="feige-sheet__label">保存海报</text>
+          <text class="feige-sheet__label">{{ t('mini.tpl.save-poster') }}</text>
         </view>
         <view class="feige-sheet__item" @tap="copyShareLink">
           <view class="feige-i feige-i-share-gray feige-sheet__icon" />
-          <text class="feige-sheet__label">复制链接</text>
+          <text class="feige-sheet__label">{{ t('mini.tpl.copy-link') }}</text>
         </view>
         <!-- weapp 海报：canvas 2d 现画现存（预览即产物）；H5 海报为 data URL 图片 -->
         <canvas v-if="isWeapp" id="sharePosterCanvas" type="2d" class="v2-feed__share-poster-canvas" />
         <image v-else-if="sharePosterDataUrl" class="v2-feed__share-poster-img" :src="sharePosterDataUrl" mode="widthFix" />
-        <view v-else class="v2-feed__share-poster-loading">海报生成中…</view>
+        <view v-else class="v2-feed__share-poster-loading">{{ t('mini.tpl.generating-poster') }}</view>
       </view>
     </FeigeBottomSheet>
   </view>
@@ -339,6 +339,7 @@
 
 <script setup lang="ts">
 import { useFontScale } from '../../shared/theme'
+import { useMiniI18n } from '../../i18n'
 import { mapWithConcurrency, uniqueInOrder } from '../../shared/concurrency'
 
 /**
@@ -354,7 +355,7 @@ import Taro, { useDidShow, usePageScroll, usePullDownRefresh, useReachBottom, us
 import { addFavoriteItem, deleteContent, feedPager, getMediaDownloadUrl, getMediaDownloadUrls, listNotifications, react, removeReaction, repostContent, reportContent, type Content } from '../../services/api/content'
 import { V2ApiError, type CursorPager } from '../../services/api/client'
 import { me } from '../../services/api/identity'
-import { errorTextOf, formatCount, relativeTimeCn as relativeTimeOf, STUDENT_VERIFY_GUIDE_TEXT, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
+import { errorTextOf, formatCount, relativeTimeCn as relativeTimeOf, studentVerifyGuideText, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import { contentDetailPath, contentStateLabel, isPublicContentState } from '../shared/content-status'
 import { recallFeedScroll, rememberFeedScroll } from '../shared/feed-scroll-memory'
 import { buildShareLink } from '../../shared/share-link'
@@ -363,7 +364,7 @@ import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 import FeigeActionSheet, { type SheetAction } from '../shared/FeigeActionSheet.vue'
 import FeigeBottomSheet from '../shared/FeigeBottomSheet.vue'
 import FavoriteFolderSheet from '../shared/FavoriteFolderSheet.vue'
-import { REPORT_REASONS, type ReportReasonValue } from '../shared/report-reasons'
+import { REPORT_REASONS, reportReasonLabel as reasonText, type ReportReasonValue } from '../shared/report-reasons'
 import ReactionPanel from '../shared/ReactionPanel.vue'
 import { REACTIONS, reactionKey, type ReactionKind } from '../shared/reactions'
 import { loadReactionKindSettings, type ReactionKindSettings, DEFAULT_PUBLIC_KINDS } from '../shared/reaction-kinds'
@@ -383,8 +384,9 @@ import {
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { t } = useMiniI18n()
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
-const TABS = [{ key: 'RECOMMEND', label: '为你推荐' }, { key: 'FOLLOWING', label: '关注' }, { key: 'SCHOOL', label: '本校' }] as const
+const TABS = [{ key: 'RECOMMEND', label: '为你推荐' }, { key: 'FOLLOWING', label: t('mini.common.followingLabel') }, { key: 'SCHOOL', label: '本校' }] as const
 type TabKey = (typeof TABS)[number]['key']
 const state = ref<PagePhase>('loading'); const errorText = ref(''); const errorKind = ref<PageErrorKind>('error'); const activeTab = ref<TabKey>('RECOMMEND')
 /** 列表项本地视图：在服务端 Content 上折叠会话内表态态（__liked/__reposted）。
@@ -444,12 +446,12 @@ const menuTarget = ref<Content | null>(null)
 const menuActions = computed<SheetAction[]>(() => {
   const own = menuTarget.value && isOwnPost(menuTarget.value)
   const base: SheetAction[] = [
-    { key: 'copy', label: '复制链接', icon: 'feige-i-share-gray' },
-    { key: 'favorite', label: '收藏', icon: 'feige-i-star-gray' },
+    { key: 'copy', get label() { return t('mini.enums.data.copy-link') }, icon: 'feige-i-share-gray' },
+    { key: 'favorite', label: t('mini.common.favorite'), icon: 'feige-i-star-gray' },
     { key: 'hide', label: '没兴趣', icon: 'feige-i-warn-gray' },
     // F1-h：推荐流可解释性入口（第一期规则化原因，不要求 ML 模型）
-    { key: 'why', label: '为什么看到这条', icon: 'feige-i-search-gray' },
-    ...(own ? [{ key: 'delete', label: '删除', icon: 'feige-i-trash-red', danger: true }] : [{ key: 'report', label: '举报', icon: 'feige-i-flag-red', danger: true }]),
+    { key: 'why', get label() { return t('mini.enums.data.why-you-see-this') }, icon: 'feige-i-search-gray' },
+    ...(own ? [{ key: 'delete', label: t('mini.common.delete'), icon: 'feige-i-trash-red', danger: true }] : [{ key: 'report', label: t('mini.common.report'), icon: 'feige-i-flag-red', danger: true }]),
   ]
   // 管理模式（仅管理员本人开启）：尾部追加管理动作区。匿名/脱敏作者的 authorId 是别名，
   // 不承载真实用户——禁言/拉黑/查看主页对它无意义，整组不渲染。
@@ -457,16 +459,16 @@ const menuActions = computed<SheetAction[]>(() => {
   if (adminModeEnabled.value && target) {
     const authorKnown = canOpenAuthor(target)
     base.push(
-      { key: 'admin-hide', label: '隐藏帖子', icon: 'feige-i-lock-gray' },
-      { key: 'admin-delete', label: '删除帖子', icon: 'feige-i-trash-red', danger: true },
-      { key: 'admin-pin', label: '置顶帖子', icon: 'feige-i-trend-green' },
-      { key: 'admin-feature', label: '加精帖子', icon: 'feige-i-star-gold' },
+      { key: 'admin-hide', get label() { return t('mini.enums.data.hide-post') }, icon: 'feige-i-lock-gray' },
+      { key: 'admin-delete', get label() { return t('mini.enums.data.delete-post') }, icon: 'feige-i-trash-red', danger: true },
+      { key: 'admin-pin', get label() { return t('mini.enums.data.pin-post') }, icon: 'feige-i-trend-green' },
+      { key: 'admin-feature', get label() { return t('mini.enums.data.feature-post') }, icon: 'feige-i-star-gold' },
     )
     if (authorKnown) {
       base.push(
-        { key: 'admin-mute', label: '禁言用户', icon: 'feige-i-clock-orange' },
-        { key: 'admin-ban', label: '拉黑用户', icon: 'feige-i-warn-red', danger: true },
-        { key: 'admin-view-user', label: '查看用户主页', icon: 'feige-i-user-gray' },
+        { key: 'admin-mute', label: t('mini.common.muteUser'), icon: 'feige-i-clock-orange' },
+        { key: 'admin-ban', label: t('mini.common.blacklistUser'), icon: 'feige-i-warn-red', danger: true },
+        { key: 'admin-view-user', get label() { return t('mini.enums.data.view-profile') }, icon: 'feige-i-user-gray' },
       )
     }
   }
@@ -488,7 +490,7 @@ async function runAdminAction(action: Promise<unknown>, successText: string): Pr
     await action
     Taro.showToast({ title: successText, icon: 'none' })
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, '操作失败'), icon: 'none' })
+    Taro.showToast({ title: errorTextOf(cause, t('mini.common.operationFailed')), icon: 'none' })
   }
 }
 
@@ -581,7 +583,7 @@ function onShareTap(item: Content): void {
 
 function onMomentsTap(): void {
   if (isWeapp) {
-    Taro.showToast({ title: '点右上角「···」→ 分享到朋友圈', icon: 'none' })
+    Taro.showToast({ title: t('mini.tpl.tap-at-top-right-share-to-moments'), icon: 'none' })
     return
   }
   savePosterImage()
@@ -628,7 +630,7 @@ function paintPoster(ctx: PosterCtx, W: number, H: number, item: Content, drawQr
   ctx.fillStyle = '#4f46e5'
   ctx.fillRect(0, 0, W, 10)
   ctx.font = '700 30px sans-serif'
-  ctx.fillText('肥哥校园', 44, 76)
+  ctx.fillText(t('mini.tpl.feige-campus'), 44, 76)
   ctx.fillStyle = '#9aa3b5'
   ctx.font = '400 22px sans-serif'
   ctx.textAlign = 'right'
@@ -637,7 +639,7 @@ function paintPoster(ctx: PosterCtx, W: number, H: number, item: Content, drawQr
   // 作者
   ctx.fillStyle = '#141414'
   ctx.font = '700 32px sans-serif'
-  ctx.fillText(`@${item.author?.handle || '校园同学'}`, 44, 156)
+  ctx.fillText(`@${item.author?.handle || t('mini.common.campusClassmate')}`, 44, 156)
   // 正文
   ctx.fillStyle = '#3c3c43'
   ctx.font = '400 28px sans-serif'
@@ -668,7 +670,7 @@ function drawSharePoster(item: Content, qrDataUrl: string): void {
   const drawQrFallback = (): void => {
     ctx.fillStyle = '#9aa3b5'
     ctx.font = '400 24px sans-serif'
-    ctx.fillText('二维码生成失败，可复制链接分享', 44, H - 60)
+    ctx.fillText(t('mini.tpl.failed-to-generate-qr-code-copy-the-link-to-shar'), 44, H - 60)
     done()
   }
   const drawQr = qrDataUrl
@@ -732,7 +734,7 @@ function drawWeappPoster(item: Content): void {
         } catch {
           ctx.fillStyle = '#9aa3b5'
           ctx.font = '400 24px sans-serif'
-          ctx.fillText('二维码生成失败，可复制链接分享', 44, H - 60)
+          ctx.fillText(t('mini.tpl.failed-to-generate-qr-code-copy-the-link-to-shar'), 44, H - 60)
         }
       }
       paintPoster(ctx, W, H, item, drawQr)
@@ -752,8 +754,8 @@ function saveWeappPoster(): void {
       }
       Taro.canvasToTempFilePath({ canvas, fileType: 'png' } as never)
         .then((out) => Taro.saveImageToPhotosAlbum({ filePath: out.tempFilePath }))
-        .then(() => Taro.showToast({ title: '海报已保存到相册', icon: 'none' }))
-        .catch(() => Taro.showToast({ title: '保存失败（需要相册权限）', icon: 'none' }))
+        .then(() => Taro.showToast({ title: t('mini.feed.posterSaved'), icon: 'none' }))
+        .catch(() => Taro.showToast({ title: t('mini.feed.posterSaveFailed'), icon: 'none' }))
     })
 }
 
@@ -778,12 +780,12 @@ async function copyShareLink(): Promise<void> {
   const link = buildShareLink(contentDetailPath(item.id))
   if (!link) {
     // weapp 未注入 TARO_APP_H5_ORIGIN：产不出有效链接就明说，不复制死链（X-16）。
-    Taro.showToast({ title: '分享链接暂不可用', icon: 'none' })
+    Taro.showToast({ title: t('mini.feed.shareUnavailable'), icon: 'none' })
     return
   }
   const outcome = await copyText(link)
   if (outcome.copied) {
-    Taro.showToast({ title: '链接已复制', icon: 'none' })
+    Taro.showToast({ title: t('mini.common.linkCopied'), icon: 'none' })
     closeShareSheet()
   } else {
     Taro.showToast({ title: copyFailureHint(outcome.reason), icon: 'none' })
@@ -799,12 +801,12 @@ async function onMenuPick(key: string): Promise<void> {
     const path = contentDetailPath(item.id)
     const link = buildShareLink(path)
     if (!link) {
-      Taro.showToast({ title: '分享链接暂不可用', icon: 'none' })
+      Taro.showToast({ title: t('mini.feed.shareUnavailable'), icon: 'none' })
       return
     }
     const outcome = await copyText(link)
     Taro.showToast({
-      title: outcome.copied ? '链接已复制' : copyFailureHint(outcome.reason),
+      title: outcome.copied ? t('mini.common.linkCopied') : copyFailureHint(outcome.reason),
       icon: 'none',
     })
     return
@@ -835,42 +837,42 @@ async function onMenuPick(key: string): Promise<void> {
     return
   }
   if (key === 'delete') {
-    const confirmed = await Taro.showModal({ title: '删除帖子', content: '删除后不可恢复，确定删除这条内容吗？' })
+    const confirmed = await Taro.showModal({ title: t('mini.feed.deleteTitle'), content: t('mini.feed.deleteContent') })
     if (!confirmed.confirm) return
     try {
       await deleteContent(item.id)
       void Taro.vibrateLong?.() // 删除为不可逆动作：中震动（长震）确认（测试/不支持环境静默跳过）
       items.value = items.value.filter((entry) => entry.id !== item.id)
-      Taro.showToast({ title: '已删除', icon: 'none' })
+      Taro.showToast({ title: t('mini.feed.deleted'), icon: 'none' })
     } catch (cause) {
-      Taro.showToast({ title: errorTextOf(cause, '删除失败'), icon: 'none' })
+      Taro.showToast({ title: errorTextOf(cause, t('mini.feed.deleteFailed')), icon: 'none' })
     }
     return
   }
   // ---------- 管理模式动作（菜单仅在 adminModeEnabled 时渲染，此处仍按 key 守卫） ----------
   if (key === 'admin-hide') {
-    await runAdminAction(adminHideContent(item.id), '已隐藏帖子')
+    await runAdminAction(adminHideContent(item.id), t('mini.tpl.post-hidden'))
     return
   }
   if (key === 'admin-delete') {
-    const confirmed = await Taro.showModal({ title: '管理员删除', content: '删除后不可恢复，确定删除这条内容吗？' })
+    const confirmed = await Taro.showModal({ title: t('mini.tpl.deleted-by-admin'), content: t('mini.tpl.this-cannot-be-undone-delete-this-post') })
     if (!confirmed.confirm) return
     try {
       await adminDeleteContent(item.id)
       void Taro.vibrateLong?.()
       items.value = items.value.filter((entry) => entry.id !== item.id)
-      Taro.showToast({ title: '已删除', icon: 'none' })
+      Taro.showToast({ title: t('mini.common.deleted'), icon: 'none' })
     } catch (cause) {
-      Taro.showToast({ title: errorTextOf(cause, '删除失败'), icon: 'none' })
+      Taro.showToast({ title: errorTextOf(cause, t('mini.common.deleteFailed')), icon: 'none' })
     }
     return
   }
   if (key === 'admin-pin') {
-    await runAdminAction(adminPinContent(item.id, true), '已置顶')
+    await runAdminAction(adminPinContent(item.id, true), t('mini.common.pinned'))
     return
   }
   if (key === 'admin-feature') {
-    await runAdminAction(adminFeatureContent(item.id, true), '已加精')
+    await runAdminAction(adminFeatureContent(item.id, true), t('mini.tpl.featured'))
     return
   }
   if (key === 'admin-mute') {
@@ -881,9 +883,9 @@ async function onMenuPick(key: string): Promise<void> {
   if (key === 'admin-ban') {
     const authorId = item.author?.authorId
     if (!authorId) return
-    const confirmed = await Taro.showModal({ title: '拉黑用户', content: `确定拉黑 @${item.author?.handle || '该用户'} 吗？拉黑后对方将被限制使用。` })
+    const confirmed = await Taro.showModal({ title: t('mini.common.blacklistUser'), content: `确定拉黑 @${item.author?.handle || '该用户'} 吗？拉黑后对方将被限制使用。` })
     if (!confirmed.confirm) return
-    await runAdminAction(adminBanUser(authorId, true), '已拉黑用户')
+    await runAdminAction(adminBanUser(authorId, true), t('mini.tpl.user-blocked'))
     return
   }
   if (key === 'admin-view-user') {
@@ -902,9 +904,9 @@ async function onFavoriteFolderSelected(folderId: string, folderName: string): P
   try {
     await addFavoriteItem(folderId, { targetType: 'CONTENT', targetId })
     void Taro.vibrateShort?.() // 收藏成功：轻震动反馈（测试/不支持环境静默跳过）
-    Taro.showToast({ title: `已收藏到「${folderName}」`, icon: 'none' })
+    Taro.showToast({ title: t('mini.feed.favoriteAdded', { folder: folderName }), icon: 'none' })
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, '收藏失败'), icon: 'none' })
+    Taro.showToast({ title: errorTextOf(cause, t('mini.feed.favoriteFailed')), icon: 'none' })
   } finally {
     pendingFavoriteId.value = ''
   }
@@ -914,7 +916,7 @@ async function onFavoriteFolderSelected(folderId: string, folderName: string): P
 const reportSheetOpen = ref(false)
 const reportTargetId = ref('')
 const reportPickedReason = ref<ReportReasonValue | null>(null)
-const reportReasonLabel = computed(() => REPORT_REASONS.find((item) => item.value === reportPickedReason.value)?.label ?? '')
+const reportReasonLabel = computed(() => (reportPickedReason.value ? reasonText(reportPickedReason.value) : ''))
 const reportSubmitting = ref(false)
 
 function closeReportSheet(): void {
@@ -928,24 +930,24 @@ async function submitFeedReport(): Promise<void> {
   reportSubmitting.value = true
   try {
     await reportContent(reportTargetId.value, { reason })
-    Taro.showToast({ title: '举报已提交，感谢你的反馈', icon: 'none' })
+    Taro.showToast({ title: t('mini.feed.reportSubmitted'), icon: 'none' })
     closeReportSheet()
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, '举报提交失败'), icon: 'none' })
+    Taro.showToast({ title: errorTextOf(cause, t('mini.feed.reportFailed')), icon: 'none' })
   } finally {
     reportSubmitting.value = false
   }
 }
 
-function bodyOf(item: Content): string { return item.accessGranted === false ? STUDENT_VERIFY_GUIDE_TEXT : item.excerpt || item.body || '' }
+function bodyOf(item: Content): string { return item.accessGranted === false ? studentVerifyGuideText() : item.excerpt || item.body || '' }
 
 // ---------- 组局卡（组局 v1）：时间格式化与满员判定；契约列表摘要只带基础四格 ----------
 /** 组局时间的短格式：M/D HH:mm（当年内不重复年份，跨年带年——发布器按未来时间约束，通常同年）。 */
 function partyWhenOf(item: Content): string {
   const partyAt = item.party?.partyAt
-  if (!partyAt) return '时间待定'
+  if (!partyAt) return t('mini.tpl.time-tbd')
   const at = new Date(partyAt)
-  if (Number.isNaN(at.getTime())) return '时间待定'
+  if (Number.isNaN(at.getTime())) return t('mini.tpl.time-tbd')
   const now = new Date()
   const yearPart = at.getFullYear() !== now.getFullYear() ? `${at.getFullYear()}/` : ''
   return `${yearPart}${at.getMonth() + 1}/${at.getDate()} ${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`
@@ -962,8 +964,8 @@ function partyFullOf(item: Content): boolean {
  *  经宽容 cast 读取；后端接入后该标签自动点亮，列表里不发请求、不编造热度。 */
 function pinnedBadgeOf(item: Content): string {
   const ext = item as Content & { isPinned?: boolean; hotScore?: number }
-  if (ext.isPinned) return '置顶'
-  if (typeof ext.hotScore === 'number' && ext.hotScore >= 10) return '热门'
+  if (ext.isPinned) return t('mini.common.pin')
+  if (typeof ext.hotScore === 'number' && ext.hotScore >= 10) return t('mini.tpl.hot')
   return ''
 }
 
@@ -1118,7 +1120,7 @@ async function toggleLike(item: Content): Promise<void> {
       stats: { ...(cur.stats ?? {}), reactionCount: previousCount },
     }))
     if (!isReactionDuplicate(cause)) {
-      Taro.showToast({ title: errorTextOf(cause, kind === 'LIKE' ? '点赞失败' : '表态失败'), icon: 'none' })
+      Taro.showToast({ title: errorTextOf(cause, kind === 'LIKE' ? t('mini.common.likeFailed') : t('mini.common.reactFailed')), icon: 'none' })
     }
   } finally {
     likeSubmittingIds.delete(id)
@@ -1177,7 +1179,7 @@ async function confirmRepost(): Promise<void> {
   const comment = repostComment.value.trim()
   if (!item?.id || repostSubmittingIds.has(item.id)) return
   if (!comment) {
-    Taro.showToast({ title: '转发必须填写附言', icon: 'none' })
+    Taro.showToast({ title: t('mini.tpl.a-note-is-required-to-repost'), icon: 'none' })
     return
   }
   repostSubmittingIds.add(item.id)
@@ -1239,7 +1241,7 @@ async function pickReaction(kind: ReactionKind): Promise<void> {
       stats: { ...(cur.stats ?? {}), reactionCount: previousCount },
     }))
     if (!isReactionDuplicate(cause)) {
-      Taro.showToast({ title: errorTextOf(cause, '表态失败'), icon: 'none' })
+      Taro.showToast({ title: errorTextOf(cause, t('mini.common.reactFailed')), icon: 'none' })
     }
   } finally {
     likeSubmittingIds.delete(item.id)
@@ -1262,9 +1264,9 @@ function openTopics(): void { Taro.navigateTo({ url: '/v2/pages/topics/index' })
 const pendingShareItem = ref<Content | null>(null)
 useShareAppMessage(() => {
   const item = pendingShareItem.value
-  if (!item) return { title: '校园圈子', path: '/v2/pages/feed/index' }
+  if (!item) return { title: t('mini.common.campusCircle'), path: '/v2/pages/feed/index' }
   return {
-    title: (item.title || bodyOf(item) || '校园圈子').slice(0, 40),
+    title: (item.title || bodyOf(item) || t('mini.common.campusCircle')).slice(0, 40),
     path: contentDetailPath(item.id),
   }
 })
@@ -1315,7 +1317,7 @@ async function load(options?: { silent?: boolean; fresh?: boolean; keepList?: bo
     if (generation !== loadGeneration) return
     refreshing.value = false
     if (!silent) {
-      const info = describePageError(cause, '内容加载失败')
+      const info = describePageError(cause, t('mini.feed.loadFailed'))
       errorText.value = info.text
       errorKind.value = info.kind
       state.value = 'error'
@@ -1340,7 +1342,7 @@ async function loadMore(): Promise<void> {
     exhausted.value = !page.hasMore
     void resolveCovers(page.items)
   } catch (cause) {
-    if (generation === loadGeneration) moreError.value = errorTextOf(cause, '加载更多失败')
+    if (generation === loadGeneration) moreError.value = errorTextOf(cause, t('mini.common.loadMoreFailed'))
   } finally {
     loadingMore.value = false
   }

@@ -1,0 +1,2 @@
+gtid=none
+pre_dump_binlog_file=unavailable

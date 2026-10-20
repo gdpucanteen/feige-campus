@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "kind": "alert-delivery-proof",
+  "run_id": "20261019T230152Z",
+  "started_at": "2026-10-19T23:01:52.838Z",
+  "ended_at": "2026-10-19T23:02:29.195Z",
+  "classification": "BLOCKED_EXTERNAL_DEPENDENCY",
+  "verified": false,
+  "production_proof": false,
+  "local_sink": {
+    "kind": "container",
+    "name": "w7-alertbridge",
+    "production": false
+  },
+  "external_delivery": {
+    "classification": "BLOCKED_EXTERNAL_DEPENDENCY",
+    "verified": false,
+    "reason": "The proof uses a local sink and does not contact real IM/SMS/email endpoints."
+  },
+  "assertions": [
+    {
+      "status": "PASS",
+      "message": "Alertmanager v0.27.0（compose 里同一个镜像 tag）装载仓里那份配置后 /-/ready 通过"
+    },
+    {
+      "status": "PASS",
+      "message": "/api/v2/receivers = [\"v2-critical\",\"v2-default\"]｜仓里声明的 = [\"v2-critical\",\"v2-default\"]"
+    },
+    {
+      "status": "PASS",
+      "message": "在跑的配置里确实带着那条抑制规则（config.original 已补全默认值，比原文没有意义：实测 webhook url 被显示成 <secret>）"
+    },
+    {
+      "status": "PASS",
+      "message": "替身桥接收到 2 次 webhook（耗时 31s；收到 0 次就是\"投递面断了\"，这条判据必须能红）"
+    },
+    {
+      "status": "PASS",
+      "message": "critical → /dingtalk/critical 1 次｜warning → /dingtalk/default 1 次"
+    },
+    {
+      "status": "PASS",
+      "message": "payload.receiver = v2-critical"
+    },
+    {
+      "status": "PASS",
+      "message": "R12 那条 runbook_url 跟着告警走到了出口：docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook"
+    },
+    {
+      "status": "PASS",
+      "message": "抑制之前那条 warning 的 state = active"
+    },
+    {
+      "status": "PASS",
+      "message": "readiness 告警活跃后，一条与后端可达性无关的 warning 变成 state=suppressed（inhibitedBy 1 条）⇒ §8 那句\"equal: [] 抑制所有 warning\"是实测，不是推断"
+    },
+    {
+      "status": "PASS",
+      "message": "同一条 critical 没被抑制（state=active）——target_matchers 只圈 warning"
+    },
+    {
+      "status": "PASS",
+      "message": "清场：残留容器 0 个、网络 0 个"
+    }
+  ],
+  "blockers": [
+    "Local alertbridge sink cannot prove production IM/SMS/email receipt."
+  ],
+  "local_classification": "VERIFIED",
+  "duration_ms": 36357
+}

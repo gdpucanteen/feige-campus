@@ -15,7 +15,7 @@
 | 充值下单返回 503 `CAPABILITY_NOT_CONFIGURED` | §1.3 渠道能力未接线，`durable_job` 停在 RETRY |
 | 事件"发出去了但没人收到" | §1.4 先看 `EVENTS_TRANSPORT` 是不是 `memory` |
 | 事件消费了却没进索引 | §2.4（死信**有**告警 `V2DlqNotEmpty`；先确认 `feige.v2.search.dlq` 里有没有原件，再面对"为什么"——那要日志）|
-| 改了 `spring.rabbitmq.listener.simple.prefetch/concurrency` 但 broker 侧读数没变 | §2.4（这两项自台账 §58 起有消费方；判据是 `rabbitmqctl list_consumers`，不是 Java 侧。`acknowledge-mode` **仍然不是开关**，生效点在 `V2EventConsumerConfiguration:104`）|
+| 改了 `spring.rabbitmq.listener.simple.prefetch/concurrency` 但 broker 侧读数没变 | §2.4（这两项自台账 §58 起有消费方；判据是 `rabbitmqctl list_consumers`，不是 Java 侧。`acknowledge-mode` **仍然不是开关**，生效点在 `V2EventConsumerConfiguration:125`）|
 | 副本重启后 outbox 里的行不动了 | §1.5 租约与 worker-id |
 | 管理端写操作 403 `AUTH_MFA_REQUIRED` | §1.6 那个管理员没绑 TOTP，与策略/DB/网络无关 |
 | 登录 400 `AUTH_CAPTCHA_INVALID` | 图形验证码错了或已作废（**答对答错都一次性**，答错必须重新拉图）。生产报这个就是用户输错；若台架报，查 `feige.v2.identity.captcha-required` 是否误开 |
@@ -181,11 +181,11 @@ Hikari 显式钉 `TRANSACTION_READ_COMMITTED`。改回 MySQL 默认的 `REPEATAB
   （结构）+ `V2EventBackedE2EIT#eachDeadLetterLandsInExactlyItsOwnQueue`（真容器 1:1 读数）常驻守着。
   ⚠️ 但**这条修复不会靠"重新导入 definitions"自动生效**：交换机类型不可原地变更，导入只追加绑定，
   整个过程的日志是 0 条 error 而节点仍是 fanout（实测），删除与核对口径见 `docker-v2/README.md` §6/§6.1。
-- **死信有告警，缺的是成因**：`V2DlqNotEmpty`（`docker-v2/monitoring/rules/v2-alerts.yml:132`，critical、`for: 1m`）按队列名正则覆盖**全部** `feige.v2.*.dlq`（不只是资金那条 `V2DeadLetterOpen`），指标来自 rabbitmq 的 prometheus 插件（`prometheus.yml:28` 的 `feige-v2-rabbitmq`）。真进程里已量到过实例——W8 的畸形报文用例（`V2EventBackedE2EIT`）在认领自己那条之前，`feige.v2.search.dlq` 里就排着**真实事件**的原件（本轮 foreign=1）：这会叫醒人，但叫完之后为什么死信只能靠日志猜，因为 `inbox_event.result_summary` 只存异常类名（台账 §50.5-3）。切换窗口内除了看告警，还要按发布检查清单 §8 的日志哨兵查一次
+- **死信有告警，缺的是成因**：`V2DlqNotEmpty`（`docker-v2/monitoring/rules/v2-alerts.yml:173`，critical、`for: 1m`）按队列名正则覆盖**全部** `feige.v2.*.dlq`（不只是资金那条 `V2DeadLetterOpen`），指标来自 rabbitmq 的 prometheus 插件（`prometheus.yml:28` 的 `feige-v2-rabbitmq`）。真进程里已量到过实例——W8 的畸形报文用例（`V2EventBackedE2EIT`）在认领自己那条之前，`feige.v2.search.dlq` 里就排着**真实事件**的原件（本轮 foreign=1）：这会叫醒人，但叫完之后为什么死信只能靠日志猜，因为 `inbox_event.result_summary` 只存异常类名（台账 §50.5-3）。切换窗口内除了看告警，还要按发布检查清单 §8 的日志哨兵查一次
   `unknown delivery tag`（该类盲区目前唯一可复核的替代判据；W8 全量套件的两次读数：
   `cf4700c9` 之前的 HEAD=`c65fe29c` 是 6 条，之后的 `7d9155b3` 是 0 条）。
 - 重放要有授权事实：`event_replay_request`。人工把 DLQ 里的钱类消息直接推回业务队列是禁止动作。
-- ⚠️ **手动 ACK 的真相在代码里，不在这两行 yml 上**：`V2EventConsumerConfiguration:104`
+- ⚠️ **手动 ACK 的真相在代码里，不在这两行 yml 上**：`V2EventConsumerConfiguration:125`
   （`eventConsumerContainers` 里的 `container.setAcknowledgeMode(MANUAL)`）才是生效的那一处——
   这一项**不是可调项**：把 yml 的 `acknowledge-mode` 改成 `auto` 也没用，代码会按
   `RabbitAckProtocol`（监听器自己 ack/nack）再钉一次 MANUAL。钉它的代价是没有别的写法：

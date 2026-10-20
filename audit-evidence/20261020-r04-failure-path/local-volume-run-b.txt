@@ -1,0 +1,20 @@
+total 264
+-rw-r--r-- 1 root root    169 Oct 20 01:23 full-20261020T012305Z.binlog-pos.txt
+-rw-r--r-- 1 root root    309 Oct 20 01:23 full-20261020T012305Z.dump.err
+-rw-r--r-- 1 root root 253412 Oct 20 01:23 full-20261020T012305Z.sql.gz
+-rw-r--r-- 1 root root     95 Oct 20 01:23 full-20261020T012305Z.sql.gz.sha256
+-rw-r--r-- 1 root root    392 Oct 20 01:23 manifest-20261020T012305Z.json
+--- manifest ---
+{
+  "schema": "feige.v2.backup.manifest/1",
+  "database": "feige_campus_v2",
+  "created_at_utc": "20261020T012305Z",
+  "dump_file": "full-20261020T012305Z.sql.gz",
+  "size_bytes": 253412,
+  "sha256": "9b093debe13aa0ad0a2e29b926b16b91a3ef70fbe5d674a9a4b530de14eb5e0a",
+  "binlog_position_file": "full-20261020T012305Z.binlog-pos.txt",
+  "object_storage_uri": "",
+  "upload_state": "skipped"
+}
+--- metrcis-sidecar ---
+9b093debe13aa0ad0a2e29b926b16b91a3ef70fbe5d674a9a4b530de14eb5e0a  full-20261020T012305Z.sql.gz

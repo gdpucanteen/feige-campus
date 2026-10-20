@@ -1,0 +1,38 @@
+﻿=== STOP RabbitMQ at 07:24:26 ===
+[07:25:33.265] T+0s ready=503/60.004509s login=400/0.002199s
+[07:25:33.265] T+0s actuator={"components":{"db":{"details":{"database":"MySQL","validationQuery":"isValid()"},"status":"UP"},"rabbit":{"details":{"error":"org.springframework.amqp.AmqpIOException: java.net.UnknownHostException: rabbitmq"},"status":"DOWN"},"readinessState":{"status":"UP"},"redis":{"details":{"version":"7.4.11"},"status":"UP"}},"status":"DOWN"}
+[07:25:47.248] T+10s ready=503/3.935973s login=400/0.002112s
+[07:25:47.248] T+10s actuator={"components":{"db":{"details":{"database":"MySQL","validationQuery":"isValid()"},"status":"UP"},"rabbit":{"details":{"error":"org.springframework.amqp.AmqpIOException: java.net.UnknownHostException: rabbitmq"},"status":"DOWN"},"readinessState":{"status":"UP"},"redis":{"details":{"version":"7.4.11"},"status":"UP"}},"status":"DOWN"}
+[07:26:02.298] T+25s ready=503/0.004475s login=400/0.002020s
+[07:26:02.298] T+25s actuator={"components":{"db":{"details":{"database":"MySQL","validationQuery":"isValid()"},"status":"UP"},"rabbit":{"details":{"error":"org.springframework.amqp.AmqpIOException: java.net.UnknownHostException: rabbitmq"},"status":"DOWN"},"readinessState":{"status":"UP"},"redis":{"details":{"version":"7.4.11"},"status":"UP"}},"status":"DOWN"}
+[07:26:30.226] T+50s ready=503/2.882716s login=400/0.002122s
+[07:26:30.226] T+50s actuator={"components":{"db":{"details":{"database":"MySQL","validationQuery":"isValid()"},"status":"UP"},"rabbit":{"details":{"error":"org.springframework.amqp.AmqpIOException: java.net.UnknownHostException: rabbitmq"},"status":"DOWN"},"readinessState":{"status":"UP"},"redis":{"details":{"version":"7.4.11"},"status":"UP"}},"status":"DOWN"}
+
+2026-10-19T23:25:28.238Z INFO  [] [t=] [a=] [e=] o.s.a.r.c.CachingConnectionFactory - Attempting to connect to: [rabbit
+mq:5672]
+2026-10-19T23:25:28.238Z WARN  [f1615f7200ca470d9b6a271c4a550d5a] [t=] [a=] [e=] o.s.b.a.health.RabbitHealthIndicator -
+ Rabbit health check failed
+org.springframework.amqp.AmqpIOException: java.net.SocketTimeoutException: Connect timed out
+	at org.springframework.amqp.rabbit.support.RabbitExceptionTranslator.convertRabbitAccessException(RabbitExceptionTrans
+lator.java:69)
+	at org.springframework.amqp.rabbit.connection.AbstractConnectionFactory.createBareConnection(AbstractConnectionFactory
+.java:629)
+	at org.springframework.amqp.rabbit.connection.CachingConnectionFactory.createConnection(CachingConnectionFactory.java:
+746)
+	at org.springframework.amqp.rabbit.connection.ConnectionFactoryUtils.createConnection(ConnectionFactoryUtils.java:256)
+	at org.springframework.amqp.rabbit.core.RabbitTemplate.doExecute(RabbitTemplate.java:2239)
+	at org.springframework.amqp.rabbit.core.RabbitTemplate.execute(RabbitTemplate.java:2211)
+	at org.springframework.amqp.rabbit.core.RabbitTemplate.execute(RabbitTemplate.java:2191)
+	at org.springframework.boot.amqp.health.RabbitHealthIndicator.getVersion(RabbitHealthIndicator.java:54)
+	at org.springframework.boot.amqp.health.RabbitHealthIndicator.doHealthCheck(RabbitHealthIndicator.java:47)
+
+
+=== START RabbitMQ at 07:26:41 ===
+[07:26:42.734] start+0s ready=503/1.182095s
+[07:26:42.734] start+0s actuator={"components":{"db":{"details":{"database":"MySQL","validationQuery":"isValid()"},"status":"UP"},"rabbit":{"details":{"error":"org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused"},"status":"DOWN"},"readinessState":{"status":"UP"},"redis":{"details":{"version":"7.4.11"},"status":"UP"}},"status":"DOWN"}
+[07:26:57.771] start+15s ready=200/0.002710s
+[07:26:57.771] start+15s actuator={"components":{"db":{"details":{"database":"MySQL","validationQuery":"isValid()"},"status":"UP"},"rabbit":{"details":{"version":"4.3.6"},"status":"UP"},"readinessState":{"status":"UP"},"redis":{"details":{"version":"7.4.11"},"status":"UP"}},"status":"UP"}
+[07:27:17.799] start+35s ready=200/0.003523s
+[07:27:17.799] start+35s actuator={"components":{"db":{"details":{"database":"MySQL","validationQuery":"isValid()"},"status":"UP"},"rabbit":{"details":{"version":"4.3.6"},"status":"UP"},"readinessState":{"status":"UP"},"redis":{"details":{"version":"7.4.11"},"status":"UP"}},"status":"UP"}
+[07:27:42.838] start+60s ready=200/0.002811s
+[07:27:42.838] start+60s actuator={"components":{"db":{"details":{"database":"MySQL","validationQuery":"isValid()"},"status":"UP"},"rabbit":{"details":{"version":"4.3.6"},"status":"UP"},"readinessState":{"status":"UP"},"redis":{"details":{"version":"7.4.11"},"status":"UP"}},"status":"UP"}

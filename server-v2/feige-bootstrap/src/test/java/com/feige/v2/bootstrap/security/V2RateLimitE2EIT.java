@@ -2,9 +2,15 @@ package com.feige.v2.bootstrap.security;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.Map;
 
 import com.feige.v2.bootstrap.e2e.V2EndToEndFixture;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -23,7 +29,13 @@ import org.springframework.test.context.TestPropertySource;
  * </ul>
  */
 @DisplayName("安全 E2E：限流档位命中后 429 + Retry-After + 桶事实落库")
-@TestPropertySource(properties = "feige.v2.ratelimit.enabled=true")
+@TestPropertySource(properties = {
+        "feige.v2.ratelimit.enabled=true",
+        // Tomcat RemoteIpValve 默认把 127.0.0.0/8 也当"可信代理"——测试客户端恰好来自 loopback，
+        // 不覆写这条就只能证明"loopback 发的 XFF 被信"，测不出"公网客户端伪造 XFF 被忽略"。
+        // 把可信代理收窄到不会命中测试客户端的网段，模拟"直连公网来源"。
+        "server.tomcat.remoteip.internal-proxies=10\\.0\\.0\\.0"
+})
 class V2RateLimitE2EIT extends V2EndToEndFixture {
 
     @DynamicPropertySource
@@ -31,6 +43,12 @@ class V2RateLimitE2EIT extends V2EndToEndFixture {
         registerMiddleware(props, Map.of(
                 "feige.v2.ratelimit.rules[0].path-prefix", "/api/v2/auth/login",
                 "feige.v2.ratelimit.rules[0].scope", "login"));
+    }
+
+    /** 每个用例从空桶开始：两条用例共用同一来源 IP（loopback）与 login 档位，不隔离会互相打满。 */
+    @BeforeEach
+    void clearRateLimitBuckets() {
+        jdbc.update("DELETE FROM rate_limit_bucket");
     }
 
     @Test
@@ -67,6 +85,44 @@ class V2RateLimitE2EIT extends V2EndToEndFixture {
         assertThat(count("""
                 SELECT COUNT(*) FROM rate_limit_bucket WHERE scope = 'login'
                 """)).as("档位前缀必须进桶 key，否则不同档位共用一个桶").isPositive();
+    }
+
+    @Test
+    @DisplayName("伪造 X-Forwarded-For 不能换桶规避限流（native 只信可信代理；旧 framework 会按伪造 IP 分桶）")
+    void spoofedForwardedForCannotEscapeTheBucket() throws Exception {
+        String phone = newPhone();
+        // 先把"真实来源"的桶打满（与上面同一档 login=5/min；上面用例可能已把它打满，这里重复打满不影响断言）
+        for (int attempt = 0; attempt < 12; attempt++) {
+            post("/api/v2/auth/login", null, newKey("rl-spoof"), body()
+                    .put("identifier", phone).put("credential", "Wrong-Passw0rd-spoof-" + attempt)
+                    .put("deviceId", "dev-rl-spoof").put("deviceFingerprint", "fp-rl-spoof")
+                    .put("captchaId", "it-rl-captcha-id-0001").put("captchaCode", "0000"));
+        }
+
+        // 同一来源、换一个伪造 XFF：framework 策略会把 203.0.113.250 当成新客户端 → 新桶 → 不会被 429；
+        // native 策略只对可信代理采信 XFF，直连测试客户端的伪造值被忽略 → 仍是同一个桶 → 429。
+        String payload = "{\"identifier\":\"" + phone + "\",\"credential\":\"Wrong-Passw0rd-spoof\","
+                + "\"deviceId\":\"dev-rl-spoof\",\"deviceFingerprint\":\"fp-rl-spoof\","
+                + "\"captchaId\":\"it-rl-captcha-id-0001\",\"captchaCode\":\"0000\"}";
+        HttpRequest request = HttpRequest.newBuilder(
+                        URI.create("http://127.0.0.1:" + serverPort + "/api/v2/auth/login"))
+                .timeout(Duration.ofSeconds(20))
+                .header("Content-Type", "application/json")
+                .header("X-Client-Version", CLIENT_VERSION)
+                .header("X-Forwarded-For", "203.0.113.250")
+                .header("X-Real-IP", "203.0.113.250")
+                .POST(HttpRequest.BodyPublishers.ofString(payload))
+                .build();
+        HttpResponse<String> response = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(10))
+                .build()
+                .send(request, HttpResponse.BodyHandlers.ofString());
+
+        assertThat(response.statusCode())
+                .as("伪造 XFF 后若不再是 429，说明后端采信了不可信代理的 X-Forwarded-For（换桶成功）；"
+                        + "body=%s", response.body())
+                .isEqualTo(429);
+        assertThat(response.body()).contains("RATE_LIMITED");
     }
 
     private long count(String sql, Object... args) {

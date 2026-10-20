@@ -4,8 +4,8 @@
     <!-- ══════ 顶部壳（低代码可配区） start ══════ -->
     <!-- Threads 式页头：大标题 = tab 名「消息」（2026-10-08 实测 /messages 大标题 + 右上动作位） -->
     <view class="v2-dm-list__header">
-      <text class="v2-dm-list__title">消息</text>
-      <view class="v2-dm-list__compose feige-press" aria-label="新消息" @tap="openDmNew">
+      <text class="v2-dm-list__title">{{ t('mini.dmList.title') }}</text>
+      <view class="v2-dm-list__compose feige-press" :aria-label="t('mini.dmList.newMessage')" @tap="openDmNew">
         <view class="feige-i feige-i-edit-gray v2-dm-list__compose-icon" />
       </view>
     </view>
@@ -20,12 +20,12 @@
         class="v2-dm-list__tab"
         :class="{ 'v2-dm-list__tab--on': activeTab === 'dm' }"
         @tap="switchTab('dm')"
-      ><text>私信</text></view>
+      ><text>{{ t('mini.common.dmLabel') }}</text></view>
       <view
         class="v2-dm-list__tab"
         :class="{ 'v2-dm-list__tab--on': activeTab === 'notify' }"
         @tap="switchTab('notify')"
-      ><text>通知</text></view>
+      ><text>{{ t('mini.common.notificationsLabel') }}</text></view>
     </view>
 
     <!-- ── 私信页签：收件箱/请求/已隐藏 子页签（Threads 收件箱/陌生消息同型）+ 搜索 + 会话列表 ── -->
@@ -40,21 +40,21 @@
         ><text>{{ scope.label }}</text></view>
       </view>
 
-      <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>加载中…</text></view>
+      <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.tpl.loading-2') }}</text></view>
 
       <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
       <view v-else-if="state === 'empty'" class="feige-phase">
         <view class="feige-empty__icon"><view class="feige-i feige-i-comment-gray v2-dm-list__empty-glyph" /></view>
         <text class="feige-empty__title">{{ emptyTitle }}</text>
-        <text class="feige-empty__copy">{{ activeScope === 'dm' ? '从内容详情或同学主页都可以发起私信。' : '来自未关注同学的私信会先落在这里。' }}</text>
+        <text class="feige-empty__copy">{{ activeScope === 'dm' ? t('mini.tpl.start-a-dm-from-content-details-or-a-classmate-p') : t('mini.tpl.messages-from-classmates-you-do-not-follow-arriv') }}</text>
       </view>
 
       <view v-else class="v2-dm-list__content">
         <!-- Threads 式搜索：仅收件箱（按昵称/预览过滤已加载会话） -->
         <view v-if="activeScope === 'dm'" class="v2-dm-list__search">
           <view class="feige-i feige-i-search-gray v2-dm-list__search-glyph" />
-          <input v-model="keyword" class="v2-dm-list__search-input" placeholder="搜索" />
+          <input v-model="keyword" class="v2-dm-list__search-input" :placeholder="t('mini.tpl.search')" />
         </view>
         <view class="v2-dm-list__list">
           <view
@@ -69,7 +69,7 @@
             </view>
             <view class="v2-dm-list__main">
               <view class="v2-dm-list__row">
-                <text class="v2-dm-list__peer">{{ conversation.peerHandle || '同学' }}</text>
+                <text class="v2-dm-list__peer">{{ conversation.peerHandle || t('mini.tpl.classmate') }}</text>
                 <text class="v2-dm-list__time">{{ relativeTimeCn(conversation.lastMessageAt) }}</text>
               </view>
               <view class="v2-dm-list__row">
@@ -81,24 +81,24 @@
               <!-- 请求态行内动作（Threads requests 口径）：接受 → 移入收件箱；隐藏 → 已隐藏 -->
               <view v-if="activeScope === 'requests'" class="v2-dm-list__req-actions">
                 <view class="feige-pill v2-dm-list__req-btn v2-dm-list__req-btn--cta feige-press" @tap.stop="acceptRequest(conversation.id)">
-                  <text>接受</text>
+                  <text>{{ t('mini.tpl.accept') }}</text>
                 </view>
                 <view class="feige-pill feige-pill--plain v2-dm-list__req-btn feige-press" @tap.stop="hideRequest(conversation.id)">
-                  <text>隐藏</text>
+                  <text>{{ t('mini.tpl.hide') }}</text>
                 </view>
               </view>
               <view v-else-if="activeScope === 'hidden'" class="v2-dm-list__req-actions">
                 <view class="feige-pill feige-pill--plain v2-dm-list__req-btn feige-press" @tap.stop="unhideRequest(conversation.id)">
-                  <text>取消隐藏</text>
+                  <text>{{ t('mini.tpl.unhide') }}</text>
                 </view>
               </view>
             </view>
           </view>
         </view>
 
-        <view v-if="loadingMore" class="feige-more">加载中…</view>
+        <view v-if="loadingMore" class="feige-more">{{ t('mini.tpl.loading-2') }}</view>
         <view v-else-if="moreError" class="feige-more feige-more--error">{{ moreError }}</view>
-        <view v-else-if="hasMore" class="feige-more" @tap="loadMore">加载更多</view>
+        <view v-else-if="hasMore" class="feige-more" @tap="loadMore">{{ t('mini.common.loadMore') }}</view>
       </view>
     </template>
 
@@ -111,6 +111,7 @@
 </template>
 
 <script setup lang="ts">
+import { useMiniI18n } from '../../i18n'
 import { useFontScale } from '../../shared/theme'
 
 /**
@@ -137,6 +138,7 @@ import NotificationsPanel from '../shared/NotificationsPanel.vue'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { t } = useMiniI18n()
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 const state = ref<PagePhase>('loading')
@@ -174,7 +176,7 @@ const activeScope = ref<DmScope>('dm')
 const dmScopes: Array<{ value: DmScope; label: string }> = [
   { value: 'dm', label: '收件箱' },
   { value: 'requests', label: '请求' },
-  { value: 'hidden', label: '已隐藏' },
+  { value: 'hidden', get label() { return t('mini.enums.data.hidden') } },
 ]
 const SCOPE_QUERY: Record<DmScope, 'INBOX' | 'REQUESTS' | 'HIDDEN' | undefined> = {
   dm: 'INBOX',
@@ -293,7 +295,7 @@ async function loadMore(): Promise<void> {
     hasMore.value = page.hasMore
   } catch (cause) {
     if (generation === listGeneration) {
-      moreError.value = errorTextOf(cause, '加载更多失败')
+      moreError.value = errorTextOf(cause, t('mini.common.loadMoreFailed'))
     }
   } finally {
     loadingMore.value = false

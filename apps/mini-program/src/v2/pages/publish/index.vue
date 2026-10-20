@@ -5,8 +5,8 @@
       <!-- ══════ 顶部壳（低代码可配区） start ══════ -->
       <!-- Threads 顶栏（2026-10-07 实测 composer 三段式）：取消 | 标题 | 占位；发布键在底部栏 -->
       <view class="v2-publish__topbar">
-        <text class="v2-publish__cancel" @tap="cancelCompose">取消</text>
-        <text class="v2-publish__title">发帖</text>
+        <text class="v2-publish__cancel" @tap="cancelCompose">{{ t('mini.common.cancel') }}</text>
+        <text class="v2-publish__title">{{ t('mini.publish.composeTitle') }}</text>
         <view class="v2-publish__topbar-spacer" />
       </view>
       <!-- ══════ 顶部壳 end ══════ -->
@@ -28,24 +28,24 @@
       <!-- Threads 作者行：头像 + 昵称 + 话题入口（实测"添加话题"在名字行右侧，主文字色文字钮） -->
       <view class="v2-publish__who">
         <view class="feige-avatar feige-avatar--md">{{ authorInitial }}</view>
-        <text class="v2-publish__who-name">{{ nickname || '校园同学' }}{{ form.anonymous ? '（匿名）' : '' }}</text>
+        <text class="v2-publish__who-name">{{ nickname || t('mini.common.campusClassmate') }}{{ form.anonymous ? t('mini.tpl.anonymous') : '' }}</text>
         <text
           v-if="topicOptions.length > 0"
           class="v2-publish__who-topic feige-press"
           @tap="scrollToTopics"
-        ># 话题</text>
+        >{{ t('mini.publish.topicPrefix') }}</text>
       </view>
 
       <!-- 回复引用条（Threads 式）：路由参数带 replyTo 时展示，浅灰引用条，UI 骨架只读 -->
       <view v-if="replyTo" class="v2-publish__reply-bar">
-        <text class="v2-publish__reply-at">回复 @{{ replyTo.handle }}</text>
+        <text class="v2-publish__reply-at">{{ t('mini.tpl.reply-to') }}{{ replyTo.handle }}</text>
         <text v-if="replyTo.excerpt" class="v2-publish__reply-excerpt">：{{ replyTo.excerpt }}</text>
       </view>
 
       <!-- 草稿冷启动恢复条（二轮）：顶部可关闭，附"清除草稿"一键重开 -->
       <view v-if="draftRestored" class="v2-publish__draft-banner">
-        <text class="v2-publish__draft-banner-text">草稿已恢复</text>
-        <text class="v2-publish__draft-banner-clear feige-press" @tap="clearRestoredDraft">清除草稿</text>
+        <text class="v2-publish__draft-banner-text">{{ t('mini.publish.draftRestored') }}</text>
+        <text class="v2-publish__draft-banner-clear feige-press" @tap="clearRestoredDraft">{{ t('mini.publish.clearDraft') }}</text>
         <text class="v2-publish__draft-banner-close feige-press" @tap="draftRestored = false">×</text>
       </view>
 
@@ -60,7 +60,7 @@
         <view class="v2-publish__upload-progress-track">
           <view class="v2-publish__upload-progress-fill" :style="{ width: uploadProgressPercent }" />
         </view>
-        <text class="v2-publish__upload-progress-text">上传中 {{ uploadProgress.done }}/{{ uploadProgress.total }}</text>
+        <text class="v2-publish__upload-progress-text">{{ t('mini.tpl.uploading-2') }} {{ uploadProgress.done }}/{{ uploadProgress.total }}</text>
       </view>
       <view v-if="canAttachMedia" class="v2-publish__media">
         <view v-for="item in mediaItems" :key="item.key" class="v2-publish__media-item">
@@ -70,16 +70,16 @@
             :src="item.filePath || item.remoteUrl"
             mode="aspectFill"
           />
-          <!-- 草稿还原项：本地临时路径已失效，缩略图还没取回来时用"已上传"占位，
+          <!-- 草稿还原项：本地临时路径已失效，缩略图还没取回来时用t('mini.tpl.uploaded')占位，
                不让用户看到裂图，也不让格子从列表里消失 -->
           <view v-else class="v2-publish__media-thumb v2-publish__media-thumb--placeholder">
-            <text>{{ item.unavailable ? '需要重新添加图片' : '已上传' }}</text>
+            <text>{{ item.unavailable ? t('mini.tpl.re-add-the-image') : t('mini.tpl.uploaded') }}</text>
           </view>
           <view v-if="item.status === 'uploading'" class="v2-publish__media-mask">
             <view class="feige-spinner v2-publish__media-spinner" />
           </view>
           <view v-else-if="item.status === 'failed'" class="v2-publish__media-mask" @tap="retryMediaItem(item.key)">
-            <text>失败·点击重试</text>
+            <text>{{ t('mini.publish.failedRetry') }}</text>
           </view>
           <view class="v2-publish__media-remove feige-press" @tap="removeMediaItem(item.key)"><text>×</text></view>
         </view>
@@ -90,12 +90,12 @@
         v-model="form.title"
         :maxlength="120"
         class="v2-publish__input"
-        placeholder="标题（选填）"
+        :placeholder="t('mini.publish.titlePlaceholder')"
       />
       <textarea
         v-model="form.body"
         class="v2-publish__textarea"
-        placeholder="有什么新鲜事？"
+        :placeholder="t('mini.publish.bodyPlaceholder')"
         :maxlength="5000"
         :focus="false"
       />
@@ -117,7 +117,7 @@
         >
           <view class="feige-i feige-i-trend-green v2-publish__topic-suggest-icon" />
           <text class="v2-publish__topic-suggest-name"># {{ topic.name }}</text>
-          <text class="v2-publish__topic-suggest-count">{{ topic.contentCount }} 条内容</text>
+          <text class="v2-publish__topic-suggest-count">{{ topic.contentCount }} {{ t('mini.tpl.items') }}</text>
         </view>
       </view>
 
@@ -150,13 +150,13 @@
              （幂等键复用，服务端按首次结果重放，不会产生第二条内容）。草稿两种走法都不丢。 -->
         <view v-if="errorText" class="v2-publish__error-bar">
           <text class="v2-publish__error-msg">{{ errorText }}</text>
-          <text class="v2-publish__error-action feige-press" @tap="resumeEditing">继续编辑</text>
-          <text class="v2-publish__error-retry feige-press" @tap="retryPublish">重试发布</text>
+          <text class="v2-publish__error-action feige-press" @tap="resumeEditing">{{ t('mini.publish.continueEditing') }}</text>
+          <text class="v2-publish__error-retry feige-press" @tap="retryPublish">{{ t('mini.publish.retryPublish') }}</text>
         </view>
         <view class="v2-publish__bottombar-row">
           <view class="v2-publish__toolbar">
             <!-- 草稿已保存提示：极淡小字，落盘后闪现 2s 即隐 -->
-            <text v-if="draftSavedHint" class="v2-publish__draft-saved">草稿已保存</text>
+            <text v-if="draftSavedHint" class="v2-publish__draft-saved">{{ t('mini.publish.draftSaved') }}</text>
             <view
               v-if="canAttachMedia && mediaItems.length < MAX_MEDIA_COUNT"
               class="v2-publish__tool feige-press"
@@ -179,7 +179,7 @@
               <text
                 class="v2-publish__tool-label"
                 :class="{ 'v2-publish__tool-label--on': advancedActive }"
-              >高级</text>
+              >{{ t('mini.publish.advanced') }}</text>
             </view>
           </view>
           <!-- 字数进度环（Threads composer 口径）：随剩余字数消耗；近上限变金色/红色并显示余量数字 -->
@@ -191,7 +191,7 @@
             class="v2-publish__post-btn"
             :disabled="state === 'submitting' || isSubmitting || !form.body.trim()"
             @tap="handlePublish"
-          >{{ state === 'submitting' || isSubmitting ? '发布中…' : '发布' }}</button>
+          >{{ state === 'submitting' || isSubmitting ? t('mini.common.publishing') : t('mini.tpl.publish') }}</button>
         </view>
       </view>
       <!-- ══════ 底部壳 end ══════ -->
@@ -199,7 +199,7 @@
       <!-- ══════ 业务芯（硬编码） start ══════ -->
       <!-- 串文续写提示（串文 v1）：路由参数带入串根时展示 -->
       <view v-if="threadRootId" class="v2-publish__thread-banner">
-        <text>正在续写串 · 发布后将追加到该串末尾</text>
+        <text>{{ t('mini.publish.threadAppendHint') }}</text>
       </view>
 
       <!-- 话题选择（话题系统 v1）：最多 10 个，接口缺席/失败时整行自然不出现 -->
@@ -235,14 +235,14 @@
           <input
             v-model="pollOptionInputs[index]"
             class="v2-publish__poll-input"
-            :placeholder="`选项 ${index + 1}`"
+            :placeholder="t('mini.tpl.option-placeholder', { index: index + 1 })"
             maxlength="64"
           />
           <text
             v-if="pollOptionInputs.length > MIN_POLL_OPTIONS"
             class="v2-publish__poll-remove feige-press"
             @tap="removePollOption(index)"
-          >移除</text>
+          >{{ t('mini.publish.removeOption') }}</text>
         </view>
         <text
           v-if="pollOptionInputs.length < MAX_POLL_OPTIONS"
@@ -254,11 +254,11 @@
       <!-- 高级选项（F2 任务 1）：匿名、定时这类"修饰项"收在这里。
            投票选项不搬进来——它是 POLL 类型的**内容本体**（必填 2~4 项），藏进抽屉只会让
            必填项变成"找不到"；"回复权限"契约尚无字段，宁可不摆，也不能画一个收不下的开关。 -->
-      <FeigeBottomSheet :visible="advancedOpen" raised title="高级选项" @close="advancedOpen = false">
+      <FeigeBottomSheet :visible="advancedOpen" raised :title="t('mini.publish.advancedTitle')" @close="advancedOpen = false">
         <view class="v2-publish__adv-row feige-press" @tap="form.anonymous = !form.anonymous">
           <view class="v2-publish__adv-main">
-            <text class="v2-publish__adv-label">匿名发布</text>
-            <text class="v2-publish__adv-hint">只影响展示；平台与治理路径仍可追溯</text>
+            <text class="v2-publish__adv-label">{{ t('mini.publish.anonymousLabel') }}</text>
+            <text class="v2-publish__adv-hint">{{ t('mini.publish.anonymousHint') }}</text>
           </view>
           <view class="v2-publish__checkbox" :class="{ 'v2-publish__checkbox--on': form.anonymous }">
             <view v-if="form.anonymous" class="v2-publish__checkbox-check" />
@@ -266,40 +266,40 @@
         </view>
         <view class="v2-publish__adv-row feige-press" @tap="openScheduleFromAdvanced">
           <view class="v2-publish__adv-main">
-            <text class="v2-publish__adv-label">定时发布</text>
-            <text class="v2-publish__adv-hint">到点前不可见；审核通过后到点自动发布</text>
+            <text class="v2-publish__adv-label">{{ t('mini.publish.scheduleLabel') }}</text>
+            <text class="v2-publish__adv-hint">{{ t('mini.publish.scheduleHint') }}</text>
           </view>
           <text class="v2-publish__adv-value" :class="{ 'v2-publish__adv-value--on': scheduledAt !== null }">
-            {{ scheduledAt === null ? '未设置' : scheduledAtText }}
+            {{ scheduledAt === null ? t('mini.common.notSet') : scheduledAtText }}
           </text>
         </view>
         <view v-if="threadRootId" class="v2-publish__adv-row v2-publish__adv-row--static">
           <view class="v2-publish__adv-main">
-            <text class="v2-publish__adv-label">串文续写</text>
-            <text class="v2-publish__adv-hint">发布后追加到该串末尾；切换类型即退出</text>
+            <text class="v2-publish__adv-label">{{ t('mini.publish.threadLabel') }}</text>
+            <text class="v2-publish__adv-hint">{{ t('mini.publish.threadHint') }}</text>
           </view>
-          <text class="v2-publish__adv-value v2-publish__adv-value--on">续写中</text>
+          <text class="v2-publish__adv-value v2-publish__adv-value--on">{{ t('mini.tpl.continuing-thread') }}</text>
         </view>
       </FeigeBottomSheet>
 
       <!-- 定时发布抽屉（Threads 式）：到点前内容保持不可见，审核通过后由平台调度扫描自动发布 -->
-      <FeigeBottomSheet :visible="scheduleOpen" raised title="定时发布" @close="scheduleOpen = false">
-        <text class="v2-publish__schedule-note">到点前内容保持不可见；审核通过后到点自动发布</text>
+      <FeigeBottomSheet :visible="scheduleOpen" raised :title="t('mini.publish.scheduleLabel')" @close="scheduleOpen = false">
+        <text class="v2-publish__schedule-note">{{ t('mini.publish.scheduleHint') }}</text>
         <view class="v2-publish__schedule-pickers">
           <picker mode="date" :value="scheduleDate" :start="todayIso" @change="onScheduleDate">
-            <view class="v2-publish__schedule-field"><text>{{ scheduleDate || '选择日期' }}</text></view>
+            <view class="v2-publish__schedule-field"><text>{{ scheduleDate || t('mini.tpl.pick-date') }}</text></view>
           </picker>
           <picker mode="time" :value="scheduleTime" @change="onScheduleTime">
-            <view class="v2-publish__schedule-field"><text>{{ scheduleTime || '选择时间' }}</text></view>
+            <view class="v2-publish__schedule-field"><text>{{ scheduleTime || t('mini.tpl.pick-time') }}</text></view>
           </picker>
         </view>
         <view class="v2-publish__schedule-quick">
-          <text class="v2-publish__schedule-chip" @tap="quickSchedule(20, 0)">今晚 20:00</text>
-          <text class="v2-publish__schedule-chip" @tap="quickScheduleTomorrow(8, 0)">明早 08:00</text>
-          <text v-if="scheduledAt !== null" class="v2-publish__schedule-chip v2-publish__schedule-chip--clear" @tap="clearSchedule">清除</text>
+          <text class="v2-publish__schedule-chip" @tap="quickSchedule(20, 0)">{{ t('mini.tpl.tonight-20-00') }}</text>
+          <text class="v2-publish__schedule-chip" @tap="quickScheduleTomorrow(8, 0)">{{ t('mini.tpl.tomorrow-08-00') }}</text>
+          <text v-if="scheduledAt !== null" class="v2-publish__schedule-chip v2-publish__schedule-chip--clear" @tap="clearSchedule">{{ t('mini.tpl.clear') }}</text>
         </view>
         <button class="v2-publish__schedule-save" :disabled="scheduledAt === null" @tap="scheduleOpen = false">
-          {{ scheduledAt === null ? '先选择时间' : '确定' }}
+          {{ scheduledAt === null ? t('mini.tpl.pick-a-time-first') : t('mini.tpl.confirm') }}
         </button>
       </FeigeBottomSheet>
 
@@ -320,6 +320,7 @@
 
 <script setup lang="ts">
 import { useFontScale } from '../../shared/theme'
+import { useMiniI18n } from '../../i18n'
 
 /**
  * V2 平行实现：发帖。
@@ -348,6 +349,7 @@ import { me } from '../../services/api/identity'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { t } = useMiniI18n()
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 const nickname = ref('')
@@ -470,7 +472,7 @@ onMounted(() => {
   threadRootId.value = String(params?.threadRootId ?? '')
   if (params?.replyTo) {
     replyTo.value = {
-      handle: String(params.replyToHandle ?? '同学'),
+      handle: String(params.replyToHandle ?? t('mini.tpl.classmate')),
       excerpt: String(params.replyToExcerpt ?? ''),
     }
   }
@@ -538,11 +540,11 @@ type PublishMediaItem = {
 }
 
 const KIND_OPTIONS: { value: ContentKind; label: string }[] = [
-  { value: 'POST', label: '帖子' },
+  { value: 'POST', get label() { return t('mini.enums.data.post') } },
   { value: 'QUESTION', label: '提问' },
-  { value: 'PHOTO', label: '图片' },
+  { value: 'PHOTO', get label() { return t('mini.enums.data.image') } },
   // 投票（2026-10-06 投票机制重建）：2~4 个固化选项，发布后不可变；选项口径同契约 pollOptions
-  { value: 'POLL', label: '投票' },
+  { value: 'POLL', get label() { return t('mini.enums.data.poll') } },
   // 论坛 P1-17 拍板落地：QUESTION/PHOTO 已在 ContentType 扩列（同 POST 的审核/媒体口径）。
 ]
 
@@ -841,11 +843,11 @@ function selectKind(kind: ContentKind): void {
   // 不再静默清空用户已上传的附件（2026-10-13 逻辑修复）。
   if (!canAttachMediaForKind(kind) && mediaItems.value.length > 0) {
     void Taro.showModal({
-      title: '切换类型',
-      content: '切换类型后已选图片将被移除',
-      confirmText: '切换',
+      get title() { return t('mini.enums.data.switch-type') },
+      get content() { return t('mini.enums.data.selected-images-will-be-removed-after-switching-') },
+      get confirmText() { return t('mini.enums.data.switch') },
       confirmColor: '#d33',
-      cancelText: '取消',
+      cancelText: t('mini.common.cancel'),
     }).then((res) => {
       if (!res.confirm) return
       mediaItems.value = []
@@ -982,7 +984,7 @@ async function uploadOne(key: string, filePath: string): Promise<void> {
     const media = await uploadMediaFile({ filePath, purpose: 'CONTENT_IMAGE' })
     updateItem(key, { status: 'done', startedAt: undefined, mediaId: media.id, errorText: undefined })
   } catch (cause) {
-    updateItem(key, { status: 'failed', errorText: errorTextOf(cause, '图片上传失败，请重试') })
+    updateItem(key, { status: 'failed', errorText: errorTextOf(cause, t('mini.common.imageUploadFailed')) })
   }
 }
 
@@ -1003,7 +1005,7 @@ function removeMediaItem(key: string): void {
 // ---------- 发布 ----------
 
 function validate(): string {
-  if (!form.value.body.trim()) return '正文不能为空'
+  if (!form.value.body.trim()) return t('mini.tpl.the-body-cannot-be-empty')
   if (canAttachMedia.value) {
     if (mediaUploading.value) return '图片上传中，请稍候再发布'
     if (mediaItems.value.some((item) => item.status === 'failed')) return '有图片未上传成功，请重试或移除后再发布'
@@ -1165,13 +1167,13 @@ async function handlePublish(): Promise<void> {
     if (scheduledAt.value) {
       void Taro.showToast({ title: `已定时 ${scheduledAtText.value}，过审后到点自动发布`, icon: 'none', duration: 2000 })
     } else {
-      void Taro.showToast({ title: '发布成功', icon: 'success', duration: 1500 })
+      void Taro.showToast({ title: t('mini.common.published'), icon: 'success', duration: 1500 })
     }
     leaveComposer()
   } catch (cause) {
     // 2026-10-13 逻辑修复：失败不再切全屏错误页（用户看不到自己写的内容）。
     // 退回编辑态，错误以底部红条 + 就地重试呈现，草稿已防抖落盘不丢。
-    errorText.value = errorTextOf(cause, '发布失败，草稿已保留')
+    errorText.value = errorTextOf(cause, t('mini.common.publishFailedDraftKept'))
     state.value = 'loading'
   } finally {
     isSubmitting.value = false
@@ -1267,7 +1269,7 @@ const leaveSheetVisible = ref(false)
 const leaveActions: SheetAction[] = [
   { key: 'keep', label: '返回并保留草稿' },
   { key: 'discard', label: '放弃草稿', danger: true },
-  { key: 'stay', label: '继续编辑' },
+  { key: 'stay', label: t('mini.publish.continueEditing') },
 ]
 
 function cancelCompose(): void {

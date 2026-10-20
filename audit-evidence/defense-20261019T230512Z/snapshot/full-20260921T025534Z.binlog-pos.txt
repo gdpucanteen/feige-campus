@@ -1,0 +1,2 @@
+gtid=d8c0302b-b552-11f1-b83e-9e7b39dcccd4:1-220
+binlog_file=binlog.000005 binlog_pos=1631

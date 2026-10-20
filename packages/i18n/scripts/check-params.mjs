@@ -27,7 +27,7 @@ const BASE = 'zh-CN'
 const TARGETS = ['en-US', 'ja-JP', 'zh-TW']
 const MODULES = [
   'common', 'content', 'user', 'errand', 'trade', 'social',
-  'payment', 'course', 'ai', 'validation', 'admin',
+  'payment', 'course', 'ai', 'validation', 'admin', 'mini',
 ]
 
 /**

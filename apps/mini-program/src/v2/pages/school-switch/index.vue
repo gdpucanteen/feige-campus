@@ -4,36 +4,36 @@
   <!-- ══════ 顶部壳 end ══════ -->
   <view class="v2-switch feige-page">
     <!-- ══════ 业务芯（硬编码） start ══════ -->
-    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>加载中…</text></view>
+    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.common.loading') }}</text></view>
 
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="loadCurrent" />
 
     <view v-else-if="state === 'empty'" class="feige-empty">
       <view class="feige-empty__icon"><view class="feige-i feige-i-building-gray" /></view>
-      <text class="feige-empty__title">未登录</text>
-      <text class="feige-empty__copy">当前未登录，无法查看学校上下文</text>
+      <text class="feige-empty__title">{{ t('mini.schoolSwitch.notLoggedIn') }}</text>
+      <text class="feige-empty__copy">{{ t('mini.schoolSwitch.notLoggedInCopy') }}</text>
     </view>
 
     <view v-else class="v2-switch__panel">
       <view class="v2-switch__section">
-        <text class="v2-switch__label">当前学校</text>
-        <text class="v2-switch__value">{{ currentUser?.tenantName ?? '未命名学校' }}</text>
-        <text class="v2-switch__meta">租户 ID：{{ currentUser?.tenantId }}</text>
+        <text class="v2-switch__label">{{ t('mini.schoolSwitch.currentSchool') }}</text>
+        <text class="v2-switch__value">{{ currentUser?.tenantName ?? t('mini.tpl.unnamed-campus') }}</text>
+        <text class="v2-switch__meta">{{ t('mini.tpl.tenant-id') }}{{ currentUser?.tenantId }}</text>
       </view>
 
       <view class="v2-switch__section">
-        <text class="v2-switch__label">切换到其他学校</text>
+        <text class="v2-switch__label">{{ t('mini.schoolSwitch.switchTo') }}</text>
         <view class="v2-switch__field">
-          <input v-model="targetTenantId" class="v2-switch__input" placeholder="输入目标学校租户 ID" />
+          <input v-model="targetTenantId" class="v2-switch__input" :placeholder="t('mini.schoolSwitch.targetPlaceholder')" />
         </view>
         <!-- 切校只提交 targetTenantId 意图；租户上下文由服务端重签的 token 决定 -->
         <button
           class="v2-switch__primary feige-press"
           :disabled="state === 'submitting' || !targetTenantId.trim()"
           @tap="handleSwitch"
-        >{{ state === 'submitting' ? '切换中…' : '确认切换' }}</button>
+        >{{ state === 'submitting' ? t('mini.tpl.switching') : t('mini.tpl.confirm-switch') }}</button>
         <text v-if="feedback" :class="switchOk ? 'v2-switch__ok' : 'v2-switch__error'">{{ feedback }}</text>
-        <text class="v2-switch__hint">切换后需重新拉取数据；旧学校的本地缓存会被整体清除。</text>
+        <text class="v2-switch__hint">{{ t('mini.schoolSwitch.switchHint') }}</text>
       </view>
     </view>
     <!-- ══════ 业务芯 end ══════ -->
@@ -41,6 +41,7 @@
 </template>
 
 <script setup lang="ts">
+import { useMiniI18n } from '../../i18n'
 import { useFontScale } from '../../shared/theme'
 
 /**
@@ -58,6 +59,7 @@ import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { t } = useMiniI18n()
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 const state = ref<PagePhase>('loading')
@@ -87,8 +89,8 @@ async function handleSwitch(): Promise<void> {
   if (!target || state.value === 'submitting') return
   // M2：切校会整体清缓存并 reLaunch 重置页面栈，先二次确认避免误触
   const confirmed = await Taro.showModal({
-    title: '切换学校',
-    content: '切换后当前页面数据将刷新，确定切换到该校？',
+    get title() { return t('mini.enums.data.switch-campus') },
+    get content() { return t('mini.enums.data.the-current-page-data-will-refresh-switch-to-thi') },
   }).then((res) => res.confirm).catch(() => false)
   if (!confirmed) return
   state.value = 'submitting'

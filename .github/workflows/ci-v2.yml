@@ -72,6 +72,13 @@ jobs:
         run: node scripts/v2/assert-v2-only.mjs
       - name: V2-only gate self-test
         run: node scripts/v2/assert-v2-only.mjs --selftest
+      # R-10（2026-10-20 权威审计）：.gitignore 声明本地 env 不入库，但文件曾被实际跟踪。
+      # 这条在 CI 里只能验证"提交态没有本地 env"（本机误提交后的补救仍需本地门禁），
+      # 但提交态被跟踪正是最危险的一半，必须常驻拦截。
+      - name: 本地 env/settings 不得被 git 跟踪
+        run: node scripts/v2/check-env-tracking.mjs
+      - name: env tracking gate self-test
+        run: node scripts/v2/check-env-tracking.mjs --selftest
       - name: Schema Catalog 与租户分类
         run: node scripts/v2/check-schema-catalog.mjs
       - name: Schema catalog gate self-test
@@ -119,12 +126,12 @@ jobs:
       - name: 告警规则可装载（断言输出，不断言退出码）
         run: |
           docker run --rm -v "$PWD/docker-v2/monitoring:/m:ro" --entrypoint promtool \
-            prom/prometheus:v2.54.0 check rules /m/rules/v2-alerts.yml | tee "$RUNNER_TEMP/rules-check.txt"
+            prom/prometheus:v3.13.0 check rules /m/rules/v2-alerts.yml | tee "$RUNNER_TEMP/rules-check.txt"
           grep -q 'SUCCESS: ' "$RUNNER_TEMP/rules-check.txt"
       - name: 告警表达式单测（喂假序列，与"应用有没有发射"是两件事）
         run: |
           docker run --rm -v "$PWD/docker-v2/monitoring:/m:ro" --entrypoint promtool \
-            prom/prometheus:v2.54.0 test rules /m/tests/v2-alerts-test.yml
+            prom/prometheus:v3.13.0 test rules /m/tests/v2-alerts-test.yml
       # rule_files 的 glob 指向没挂载的目录时，promtool 与 Prometheus 都**不报错**：
       # 实测同一份 prometheus.yml，形状 A（glob 落空）只打印一行 SUCCESS 就退出 0，
       # 形状 B（按 compose 布局挂载）才多出 "SUCCESS: 1 rule files found / 24 rules found"。
@@ -134,7 +141,7 @@ jobs:
           docker run --rm \
             -v "$PWD/docker-v2/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro" \
             -v "$PWD/docker-v2/monitoring/rules:/etc/prometheus/rules:ro" \
-            --entrypoint promtool prom/prometheus:v2.54.0 check config /etc/prometheus/prometheus.yml \
+            --entrypoint promtool prom/prometheus:v3.13.0 check config /etc/prometheus/prometheus.yml \
             | tee "$RUNNER_TEMP/config-check.txt"
           grep -qE 'SUCCESS: [1-9][0-9]* rule files found' "$RUNNER_TEMP/config-check.txt"
           grep -qE 'SUCCESS: [1-9][0-9]* rules found' "$RUNNER_TEMP/config-check.txt"
@@ -148,7 +155,7 @@ jobs:
           node scripts/v2/extract-k8s-rules.mjs --self-test
           node scripts/v2/extract-k8s-rules.mjs --out "$RUNNER_TEMP/v2-k8s-rules.yml"
           docker run --rm -v "$RUNNER_TEMP:/r:ro" --entrypoint promtool \
-            prom/prometheus:v2.54.0 check rules /r/v2-k8s-rules.yml | tee "$RUNNER_TEMP/k8s-rules-check.txt"
+            prom/prometheus:v3.13.0 check rules /r/v2-k8s-rules.yml | tee "$RUNNER_TEMP/k8s-rules-check.txt"
           grep -qE 'SUCCESS: [1-9][0-9]* rules found' "$RUNNER_TEMP/k8s-rules-check.txt"
       # 上面三步都是 promtool —— 它只管规则文件，**告警路由那份没人看过**。
       # amtool 校的是结构（时长单位、route/receiver 引用、模板是否存在），本机实测：
@@ -159,8 +166,14 @@ jobs:
         run: |
           set -o pipefail
           docker run --rm -v "$PWD/docker-v2/monitoring:/m:ro" --entrypoint amtool \
-            prom/alertmanager:v0.27.0 check-config /m/alertmanager.yml | tee "$RUNNER_TEMP/am-check.txt"
+            prom/alertmanager:v0.34.1 check-config /m/alertmanager.yml | tee "$RUNNER_TEMP/am-check.txt"
           grep -q "'/m/alertmanager.yml'  SUCCESS" "$RUNNER_TEMP/am-check.txt"
+      # R-18 建议 B（2026-10-20 审计）：上面 promtool/amtool 用的是"校验镜像"，compose 里是"运行镜像"。
+      # 两者一旦再次漂移，校验通过不代表运行配置可装载——用门禁把 tag 逐字钉住（含 selftest 判别力）。
+      - name: 监控校验镜像与运行镜像版本一致（promtool/amtool ↔ compose，R-18）
+        run: node scripts/v2/check-monitoring-version-alignment.mjs
+      - name: 监控版本一致性门禁的判别力自证
+        run: node scripts/v2/check-monitoring-version-alignment.mjs --selftest
       # amtool 只回答"这份配置装载得起来"，不回答"告警真的会路由到出口"。这一步真跑一遍：
       # 起一个只记账的 alertbridge 替身（容器别名就叫这个主机名）+ 一个吃仓里那份配置的 alertmanager 容器，
       # POST 两条真标签的告警，断言 critical/warning 各落到自己的 webhook 路径、R12 那条 runbook_url
@@ -174,6 +187,12 @@ jobs:
         run: node scripts/v2/check-metrics-contract.mjs
       - name: 指标门禁自检（坏样本必须被检出）
         run: node scripts/v2/check-metrics-contract.mjs --selftest
+      # R-04（2026-10-20）：backup-v2.sh 的失败语义（upload_state=failed/mismatch/skipped → exit 3、
+      # 不推 last_success）只有在上传层出错时才走到。本步用临时 PATH 命令桩（mysql/mysqldump/
+      # gzip/rclone/curl）真实执行 backup-v2.sh 的四场景，断言 manifest 与退出码。
+      # 只依赖 POSIX sh + coreutils（ubuntu runner 自带），不需要 Docker / 真 MySQL / 对象存储。
+      - name: 备份脚本失败路径回归（success / upload-fail / mismatch / skipped）
+        run: bash scripts/v2/backup-v2-selftest.sh
 
   v2-backend-unit:
     name: V2 后端单元与架构门禁

@@ -69,6 +69,17 @@ public class AdminPermissionService {
     /** 有效权限解析结果：交付层拼契约响应，拦截器只取 keys。 */
     public record EffectivePermissions(Set<String> keys, String source, PublicId roleId, String roleName) {
 
+        /** 防御性拷贝：缓存/解析结果不是调用方可变 Set 的视图（SpotBugs EI_EXPOSE_REP2）。 */
+        public EffectivePermissions {
+            keys = Set.copyOf(keys);
+        }
+
+        /** 返回不可变副本，调用方无法篡改权限集合（SpotBugs EI_EXPOSE_REP）。 */
+        @Override
+        public Set<String> keys() {
+            return Set.copyOf(keys);
+        }
+
         public static EffectivePermissions builtIn(Set<String> keys) {
             return new EffectivePermissions(Set.copyOf(keys), "BUILTIN", null, null);
         }
@@ -78,6 +89,17 @@ public class AdminPermissionService {
     public record RoleView(PublicId roleId, long tenantId, String name, String description,
                            List<String> permissionKeys, boolean builtIn, long memberCount,
                            String status, Instant createdAt) {
+
+        /** 防御性拷贝：角色行是读模型快照，不与调用方共享可变列表（SpotBugs EI_EXPOSE_REP2）。 */
+        public RoleView {
+            permissionKeys = List.copyOf(permissionKeys);
+        }
+
+        /** 返回不可变副本（SpotBugs EI_EXPOSE_REP）。 */
+        @Override
+        public List<String> permissionKeys() {
+            return List.copyOf(permissionKeys);
+        }
     }
 
     /** 创建/修改命令；status=null 表示保持现状态（create 时默认 ACTIVE）。 */

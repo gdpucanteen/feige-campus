@@ -1,3 +1,4 @@
+import { t } from '../../i18n'
 export default definePageConfig({
-  navigationBarTitleText: '登录',
+  navigationBarTitleText: t('mini.common.signIn'),
 })

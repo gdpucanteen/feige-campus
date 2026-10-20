@@ -32,6 +32,8 @@ data:
 
   # ---- 边缘与限流 ----
   # 刻意没有 TRUSTED_PROXY_PREFIXES（2026-10-13 清理，X-15）：V2 后端没有任何代码读它；
+  # 2026-10-20 R-07 审计把两个 overlay 里残留的注入（production 的 REPLACE_ME、
+  # staging 的 10.244.0.0/16）也删掉了——现在从 base 到 overlay 都不存在这个键。
   # XFF 采信由 server.forward-headers-strategy=native 的 Tomcat RemoteIpValve 承担。
   # ingress 网段不在其默认内网正则（RFC1918）时，用 server.tomcat.remoteip.internal-proxies
   # （或 SERVER_TOMCAT_REMOTEIP_INTERNAL_PROXIES）显式覆写；默认只信内网代理，

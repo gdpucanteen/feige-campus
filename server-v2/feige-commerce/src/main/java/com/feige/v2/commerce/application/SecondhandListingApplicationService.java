@@ -139,6 +139,16 @@ public class SecondhandListingApplicationService {
                                 String currency, String category, java.util.List<PublicId> mediaIds,
                                 SecondhandListing.ContactPolicy contactPolicy, Boolean anonymous,
                                 String tradeLocation) {
+
+        /** null = 不修改媒体；非 null 时防御性拷贝（SpotBugs EI_EXPOSE_REP/REP2）。 */
+        public UpdateListing {
+            mediaIds = mediaIds == null ? null : java.util.List.copyOf(mediaIds);
+        }
+
+        @Override
+        public java.util.List<PublicId> mediaIds() {
+            return mediaIds == null ? null : java.util.List.copyOf(mediaIds);
+        }
     }
 
     /** 游标翻页参数：契约的 {@code limit} 允许 1~100，越界即 400 而不是静默钳制。 */
@@ -435,6 +445,16 @@ public class SecondhandListingApplicationService {
     }
 
     public record SecondhandTimelinePage(List<SecondhandTimelineRow> items, String nextCursor, boolean hasMore) {
+
+        /** 防御性拷贝：时间线分页是只读快照（SpotBugs EI_EXPOSE_REP/REP2）。 */
+        public SecondhandTimelinePage {
+            items = List.copyOf(items);
+        }
+
+        @Override
+        public List<SecondhandTimelineRow> items() {
+            return List.copyOf(items);
+        }
     }
 
     /**

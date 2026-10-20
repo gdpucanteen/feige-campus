@@ -1,0 +1,5 @@
+#!/bin/sh
+if [ -n "${SELFTEST_CURL_MARKER:-}" ]; then
+  printf 'curl-called\n' >>"$SELFTEST_CURL_MARKER" 2>/dev/null || true
+fi
+exit 1

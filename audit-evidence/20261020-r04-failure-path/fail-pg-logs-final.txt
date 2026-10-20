@@ -1,0 +1,4 @@
+ts=2026-10-20T01:11:07.672Z level=info caller=main.go:82 msg="starting pushgateway" version="(version=1.11.0, branch=HEAD, revision=0d819644ffe78a097d4ebeb729037753e0035307)"
+ts=2026-10-20T01:11:07.672Z level=info caller=main.go:83 msg="Build context" build_context="(go=go1.23.4, platform=linux/amd64, user=root@956a3f65b56f, date=20250109-14:36:27, tags=unknown)"
+ts=2026-10-20T01:11:07.672Z level=info caller=tls_config.go:347 msg="Listening on" address=[::]:9091
+ts=2026-10-20T01:11:07.672Z level=info caller=tls_config.go:350 msg="TLS is disabled." http2=false address=[::]:9091

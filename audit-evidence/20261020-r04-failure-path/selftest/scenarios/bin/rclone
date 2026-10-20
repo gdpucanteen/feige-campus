@@ -1,0 +1,40 @@
+#!/bin/sh
+mode=${RCLONE_STUB_MODE:-ok}
+state=${RCLONE_STUB_STATE:-}
+cmd=${1:-}
+case "$cmd" in
+  copyto)
+    src=${2:-}
+    dst=${3:-}
+    if [ "$mode" = "fail" ]; then
+      printf 'stub rclone: simulated transport error (connection refused)\n' >&2
+      exit 5
+    fi
+    base=$(basename -- "$dst")
+    mkdir -p "$state/objects"
+    cp -- "$src" "$state/objects/$base"
+    exit 0
+    ;;
+  cat)
+    remote=${2:-}
+    base=$(basename -- "$remote")
+    if [ "$mode" = "mismatch" ]; then
+      printf '0000000000000000000000000000000000000000000000000000000000000000  %s\n' "$base"
+    else
+      cat -- "$state/objects/$base"
+    fi
+    exit 0
+    ;;
+  ls)
+    remote=${2:-}
+    base=$(basename -- "$remote")
+    if [ "$mode" = "mismatch" ]; then
+      printf '999999 %s\n' "$base"
+    else
+      size=$(wc -c <"$state/objects/$base" | tr -d ' ')
+      printf '%s %s\n' "$size" "$base"
+    fi
+    exit 0
+    ;;
+esac
+exit 0

@@ -1,0 +1,3 @@
+gtid=stub-uuid:1-3
+pre_dump_binlog_file=mysql-bin.000001 pre_dump_binlog_pos=123
+pitr_gtid_purged=stub-uuid:1-3

@@ -6,11 +6,14 @@ import { recordCrash } from './v2/shared/crash-buffer'
 import { subscribeShellChanges } from './v2/shared/shell-events'
 import { installH5PullRefresh } from './v2/shared/pull-refresh-gesture'
 import { initOfflineBanner } from './v2/shared/offline-banner'
+// R-12 小程序 i18n：入口初始化一次（本地存储 → 系统语言 → zh-CN），页面用 useMiniI18n().t。
+import { initMiniI18n } from './v2/i18n'
 // 从 config/ 引入而不是 src/：同一份常量要同时喂给 Taro 的 customRoutes 与本文件的
 // chromeless 判定；Taro 的 config 加载器走 CJS，常量只能落在 config/ 下（见 config/index.ts 注释）。
 import { H5_EDITOR_PREVIEW_ALIAS, H5_LOWCODE_ALIASES } from '../config/h5-routes'
 import { apiClient } from './v2/services/api/client'
 
+initMiniI18n()
 initTheme()
 initFontScale()
 

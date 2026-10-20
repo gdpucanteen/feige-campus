@@ -1,0 +1,13 @@
+﻿== local artifact sha256 ==
+local=089dc27b2fc7f15e7918ba5e40f98980ff9f5f29baadd94aad2bd3dca831649f
+remote=089dc27b2fc7f15e7918ba5e40f98980ff9f5f29baadd94aad2bd3dca831649f
+sha256-file=089dc27b2fc7f15e7918ba5e40f98980ff9f5f29baadd94aad2bd3dca831649f
+remote_equals_local=True
+remote_equals_sha_file=True
+manifest.upload_state=ok
+manifest.size_bytes=254260
+manifest.sha256=089dc27b2fc7f15e7918ba5e40f98980ff9f5f29baadd94aad2bd3dca831649f
+manifest.object_storage_uri=/remote/backup
+== remote dir listing ==
+full-20261019T232909Z.sql.gz 254260 bytes
+full-20261019T232909Z.sql.gz.sha256 95 bytes

@@ -11,7 +11,7 @@
     </view>
     <scroll-view class="feige-emoji__grid" scroll-y :scroll-top="0">
       <view v-if="activeCat === 'recent' && recent.length === 0" class="feige-emoji__empty">
-        <text>还没有常用表情，先去下面点几个吧</text>
+        <text>{{ t('mini.emojiPicker.emptyRecent') }}</text>
       </view>
       <view v-else class="feige-emoji__cells">
         <text
@@ -45,6 +45,9 @@
  */
 import { computed, onUnmounted, ref } from 'vue'
 import { loadRecentEmojis, pushRecentEmoji } from '../../shared/emoji-recent'
+import { useMiniI18n } from '../../i18n'
+
+const { t } = useMiniI18n()
 
 const CATEGORIES = [
   { key: 'recent', icon: '🕘' },

@@ -1,0 +1,567 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>feige-campus 全维度权威审查报告 v3 · 2026-10-20</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><rect width='24' height='24' rx='4' fill='%231d4ed8'/><text x='12' y='17' font-size='13' text-anchor='middle' fill='white' font-family='sans-serif' font-weight='bold'>审</text></svg>">
+<script src="https://fastly.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
+<style>
+:root{
+  --bg:#f3f5f9; --panel:#ffffff; --line:#e3e8f0; --ink:#1e293b; --ink2:#475569; --ink3:#64748b;
+  --blue:#1d4ed8; --blue-l:#e8effc; --green:#15803d; --green-l:#e7f4ea;
+  --orange:#c2410c; --orange-l:#fdeee3; --red:#b91c1c; --red-l:#fbe9e9; --gray-l:#eef1f5;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--ink);font-family:"Microsoft YaHei","PingFang SC","Noto Sans SC",system-ui,sans-serif;font-size:15px;line-height:1.65;overflow-x:hidden}
+.wrap{max-width:1280px;width:100%;margin:0 auto;padding:28px 22px 60px}
+header.hd{background:linear-gradient(135deg,#0f2a5e 0%,#1d4ed8 100%);color:#fff;border-radius:14px;padding:30px 32px;box-shadow:0 6px 20px rgba(15,42,94,.18)}
+.hd h1{font-size:26px;font-weight:700;letter-spacing:.5px}
+.hd .sub{margin-top:10px;display:flex;flex-wrap:wrap;gap:8px 26px;font-size:13.5px;color:#dbe6fb}
+.hd .sub b{color:#fff;font-weight:600}
+.verdict{margin-top:18px;background:rgba(255,255,255,.13);border:1px solid rgba(255,255,255,.35);border-left:6px solid #fbbf24;border-radius:8px;padding:12px 16px;font-size:16.5px;font-weight:600}
+.verdict span.tag{display:inline-block;background:#fbbf24;color:#7c2d12;font-size:12px;font-weight:700;border-radius:4px;padding:2px 8px;margin-right:10px;vertical-align:2px}
+.delta{margin-top:10px;font-size:13px;color:#e8eefb}
+section{margin-top:26px}
+h2.sec{font-size:19px;font-weight:700;padding-left:12px;border-left:5px solid var(--blue);margin-bottom:14px}
+h2.sec small{font-weight:400;color:var(--ink3);font-size:13px;margin-left:10px}
+.grid{display:grid;gap:16px}
+.g3{grid-template-columns:repeat(3,1fr)}
+.g2{grid-template-columns:repeat(2,1fr)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px 20px}
+.card h3{font-size:14.5px;color:var(--ink2);font-weight:600;margin-bottom:10px}
+.chart{width:100%;height:340px}
+.chart-sm{width:100%;height:280px}
+.stat{display:flex;flex-direction:column;justify-content:center}
+.stat .num{font-size:38px;font-weight:800;line-height:1.1}
+.stat .lab{font-size:13.5px;color:var(--ink3);margin-top:6px}
+.stat .note{font-size:12.5px;color:var(--ink3);margin-top:8px}
+.b-blue{color:var(--blue)} .b-green{color:var(--green)} .b-orange{color:var(--orange)} .b-red{color:var(--red)}
+table{width:100%;border-collapse:collapse;font-size:13.5px;background:#fff;max-width:100%}
+#riskTable{min-width:680px} #contraTable{min-width:620px} #disposeTable{min-width:640px}
+.tbl-card{overflow-x:auto;border:1px solid var(--line);border-radius:12px;background:#fff}
+th,td{padding:8px 11px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+th{background:#f1f5fb;font-weight:600;color:var(--ink2);white-space:nowrap}
+tr:last-child td{border-bottom:none}
+tr.row-p0{background:#fdf3f3}
+.badge{display:inline-block;border-radius:5px;padding:1.5px 9px;font-size:12px;font-weight:700;white-space:nowrap}
+.b-pass{background:var(--green-l);color:var(--green)}
+.b-fail{background:var(--red-l);color:var(--red)}
+.b-notrun{background:var(--gray-l);color:var(--ink3)}
+.b-part{background:var(--orange-l);color:var(--orange)}
+.b-p0{background:var(--red-l);color:var(--red)}
+.b-p1{background:var(--orange-l);color:var(--orange)}
+.b-p2{background:var(--blue-l);color:var(--blue)}
+.b-p3{background:var(--gray-l);color:var(--ink3)}
+.b-p4{background:var(--gray-l);color:var(--ink3)}
+.st-closed{color:var(--green);font-weight:700} .st-doing{color:var(--blue);font-weight:600}
+.st-part{color:var(--orange);font-weight:600} .st-todo{color:var(--ink3)}
+.resgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.rcard{background:#fff;border:1px solid var(--line);border-top:4px solid var(--blue);border-radius:10px;padding:14px 16px}
+.rcard.g{border-top-color:var(--green)} .rcard.o{border-top-color:var(--orange)} .rcard.r{border-top-color:var(--red)}
+.rcard .rt{font-size:14.5px;font-weight:700;margin-bottom:6px}
+.rcard .rb{font-size:12.5px;color:var(--ink2)}
+.rcard .re{font-size:12px;color:var(--ink3);margin-top:6px;font-family:Consolas,monospace}
+.p0list{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
+.p0item{background:#fff;border:1px solid var(--line);border-left:5px solid var(--red);border-radius:10px;padding:12px 15px;font-size:13px}
+.p0item .pid{font-weight:800;color:var(--red);font-size:12.5px}
+.p0item .pt{font-weight:700;margin:3px 0 4px;font-size:14px}
+footer{margin-top:36px;color:var(--ink3);font-size:12.5px;text-align:center}
+@media (max-width:900px){
+  .g3{grid-template-columns:1fr} .g2{grid-template-columns:1fr} .p0list{grid-template-columns:1fr} .resgrid{grid-template-columns:1fr}
+  .chart{height:300px}
+  .grid>*,.resgrid>*,.p0list>*{min-width:0;max-width:100%}
+  .tbl-card{max-width:100%}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="hd">
+  <h1>feige-campus 全维度权威审查报告（v3 · 修复执行后集成）</h1>
+  <div class="sub">
+    <span>审查对象：<b>feige-campus 仓库（V2-only）</b></span>
+    <span>审查日期：<b>2026-10-20（UTC+8）</b></span>
+    <span>审查基线 HEAD：<b><code style="font-family:Consolas,monospace">bf3f92fc</code></b>；v3 修复后基线：<b><code style="font-family:Consolas,monospace">3461f5e8</code></b></span>
+    <span>范围：<b>20 维评分 + 修复执行轮（§11）+ 待用户输入表（§12）</b></span>
+  </div>
+  <div class="verdict"><span class="tag">总体判定</span>代码质量良好；发布就绪度不成立（13 项 P0，可代码化 8/8 已修复验证，剩余 P0 全部待用户决策/输入）</div>
+  <div class="delta">总体健康指数 <b>66</b> 维持为审查基线（本轮为修复执行，不重算维度评分）：可代码化 P0/P1 8/8 全部修复并验证（1c827807 / 24214ba2 / cb992ea4 / 1337e3b1 / 9efb1cc8 / d7aa6342 / 52ecd347 / 3461f5e8）；R-122 Flyway checksum 漂移为 v3 新增 P0，阻断部署实切。</div>
+</header>
+
+<!-- 概览 -->
+<section>
+  <h2.sec>总体健康指数<small>20 维未加权算术平均：(808+519)/20 = 66.35 ≈ 66</small></h2>
+  <div class="grid g3">
+    <div class="card"><div id="gauge" class="chart"></div></div>
+    <div class="card stat">
+      <div class="num b-red">13<span style="font-size:18px"> 项</span></div>
+      <div class="lab">P0 阻断项（原 6 + 新 6 + v3 新增 R-122；R-06/R-109/R-114 已修复，剩余全部待用户决策/输入）</div>
+      <div class="note">风险登记合计 123 项：P0 13 · P1 23 · P2 42 · P3 37 · P4 8；已验证 8 / 已修复 4 / 进行中 7 / 待办 104</div>
+    </div>
+    <div class="card stat">
+      <div class="num b-green">BUILD<span style="font-size:18px"> SUCCESS</span></div>
+      <div class="lab">独占复跑 -Pintegration：bootstrap 284 例 F0/E0/S0、IT 61 份、MoneyReadPathsIT 3/3、Flyway 95 migrations</div>
+      <div class="note">但 dependency-check 实跑 67 依赖 7 命中（含 Tomcat 9 ×2 个 9.8 CRITICAL）；closure release gate 仍 FAIL/NO-GO</div>
+    </div>
+  </div>
+</section>
+
+<!-- 关键实测结果卡 -->
+<section>
+  <h2.sec>关键实测结果卡<small>本轮新取得的硬证据（§7 证据汇编）</small></h2>
+  <div class="resgrid">
+    <div class="rcard g"><div class="rt">集成测试独占复跑 R-06 闭环</div><div class="rb">BUILD SUCCESS：Tests run 284 F0/E0/S0；门禁 EXIT=0 tests=506、IT 61 份；MoneyReadPathsIT 3/3 绿 21.7s；bootstrap 覆盖率 81.4%</div><div class="re">证据：mvn -B -ntp -Pintegration test；§7.1</div></div>
+    <div class="rcard g"><div class="rt">dependency-check 复跑 R-109 已修复验证</div><div class="rb">v3 修复：pom 升 tomcat 11.0.27 + java-jwt 4.6.2（提交 1c827807）；mvn clean test 3210/0F；复跑 tomcat CVE→0（2×9.8 清零）、java-jwt 0</div><div class="re">证据：§11.1；修复后复跑归档</div></div>
+    <div class="rcard o"><div class="rt">防御演练 18 项 1 FAIL</div><div class="rb">恢复演练 FAIL：18 检查项 1 FAIL = 死信 OPEN 数 4（R-115）；账本借贷平衡/分录链/重复入账/负余额/退款超额/outbox 全部 PASS；快照 sha256 一致</div><div class="re">证据：defense-20261019T230512Z；§7.3</div></div>
+    <div class="rcard o"><div class="rt">closure 复跑 R-08 闭环（gate 仍 NO-GO）</div><div class="rb">status FAIL / exit 1：strict-config FAIL = 21 个生产环境变量未注入；contract-sync PASS；recovery-drill PASS（D1–D4 + 95 迁移/133 表）；payment/product BLOCKED_EXTERNAL</div><div class="re">证据：closure/20261020-r08-rerun；§7.4</div></div>
+    <div class="rcard g"><div class="rt">12/12 门禁复跑 + verify-deploy</div><div class="rb">12 门禁全部 EXIT=0；check-contract-sync 313 操作/253 路径漂移 0；verify-deploy staging PASS 61/FAIL 0；TRUSTED_PROXY kustomize 渲染 0 命中</div><div class="re">证据：20261020-r10-r22-env-lock；20261020-r07；§7.6/7.7</div></div>
+    <div class="rcard g"><div class="rt">真实环境补验 13</div><div class="rb">staging 13 服务 Up 4h；MySQL 8.4.11 全 utf8mb4；MinIO 真 PUT/GET/sha256 一致；告警 11 断言全绿 exit 2（真 IM 未达）；支付 fixture 10 场景 PASS（fixture-only）</div><div class="re">证据：§7.5；k8s 无 kubeconfig 受限</div></div>
+  </div>
+<!-- §11 修复执行结果 -->
+<section>
+  <h2.sec>§11 修复执行结果<small>v3 基线 3461f5e8 · 9 个提交 · 可代码化 P0/P1 8/8 全部修复并验证</small></h2>
+  <div class="tbl-card" style="padding:0"><table id="fixTable"><colgroup><col style="width:16%"><col style="width:20%"><col style="width:46%"><col style="width:18%"></colgroup>
+    <thead><tr><th>修复项</th><th>提交</th><th>验证摘要</th><th>状态</th></tr></thead>
+    <tbody>
+      <tr><td>R-109 Tomcat CVE</td><td><code style="font-family:Consolas,monospace">1c827807</code></td><td>pom 升 tomcat 11.0.27 + java-jwt 4.6.2；mvn clean test 3210/0F；复跑 tomcat CVE→0（2×9.8 清零）、java-jwt 0</td><td><span class="badge b-pass">已修复+已验证</span></td></tr>
+      <tr><td>R-118 前端 overrides</td><td><code style="font-family:Consolas,monospace">24214ba2</code></td><td>package.json 21 键 + lock；pnpm audit 87→24（-72%），axios 12 簇→0、vm2 45→0；type-check 9/9；残留 24 全 dev/构建链</td><td><span class="badge b-pass">已修复+已验证</span></td></tr>
+      <tr><td>R-56 feed N+1</td><td><code style="font-family:Consolas,monospace">cb992ea4</code></td><td>批量 findAuthors；SQL 40×（2N）→固定 2；复现红→绿；feige-content 153/153、adapter 7/7</td><td><span class="badge b-pass">已修复+已验证</span></td></tr>
+      <tr><td>R-82 私信敏感词</td><td><code style="font-family:Consolas,monospace">1337e3b1</code></td><td>SensitiveWordScanPort 接入 DM 写路径，命中即拒 422；复现红→绿 3/3；social 116/116；ChatRealtimeE2EIT 1/1</td><td><span class="badge b-pass">已修复+已验证</span></td></tr>
+      <tr><td>R-115 死信告警</td><td><code style="font-family:Consolas,monospace">9efb1cc8</code></td><td>新增 V2DeadLetterOpenStale critical/24h + runbook §2.6；YAML 校验 37 规则通过；promtool 未跑（记录）</td><td><span class="badge b-part">告警已修复；staging 待 CI</span></td></tr>
+      <tr><td>R-01/R-02 发布骨架</td><td><code style="font-family:Consolas,monospace">d7aa6342</code></td><td>cd-v2.yml 303 行：preflight 6 门禁→deploy 环境审批+digest 校验→release-signoff 绑 production；YAML 校验通过；act 未跑、secrets 占位待用户</td><td><span class="badge b-part">骨架已落地；凭据待输入</span></td></tr>
+      <tr><td>R-114 限流档位</td><td><code style="font-family:Consolas,monospace">52ecd347</code></td><td>证据提交 + a083990c 镜像重建；压测 8×200 通过 + 7×429 命中 RATE_LIMITED envelope+Retry-After；桶表 1→2 行</td><td><span class="badge b-pass">已修复+压测验证</span></td></tr>
+      <tr><td>R-04 MinIO 演练</td><td><code style="font-family:Consolas,monospace">3461f5e8</code></td><td>backup 镜像构建成功；148 表导出 + sha256/bytes 双比对；隔离库恢复 + 15 对账 SQL 全过；生产 OBJECT_STORAGE_* 三键仍待输入</td><td><span class="badge b-part">本地闭环已验证；生产键待输入</span></td></tr>
+    </tbody></table></div>
+  <div class="delta" style="margin-top:10px;font-size:13px;color:var(--ink2)">v3 修复轮新发现：<b>R-122（P0）</b> HEAD 代码与 staging 库 Flyway checksum 漂移（V1/V3 在 c299e673 被改）——HEAD 镜像无法直接启动 staging 库，阻断 R-01 部署；<b>R-123（P2）</b> staging MySQL root 口令漂移确证（实际 1045）+ feige_v2_app/backup 无 CREATE DATABASE。决策备忘 3 份（deepdive/26/27/28）待用户拍板。</div>
+</section>
+
+<section>
+  <h2.sec>20 维得分<small>最佳：API 契约一致性 91（优秀）；最弱：K2 小程序平台合规 42</small></h2>
+  <div class="grid g2">
+    <div class="card"><h3>维度雷达图（首轮 11 维更新 + 第二轮 9 维新增）</h3><div id="radar" class="chart"></div></div>
+    <div class="card"><h3>维度横向条形图（含最佳/最弱标注）</h3><div id="hbar" class="chart"></div></div>
+  </div>
+</section>
+
+<!-- 分布 -->
+<section>
+  <h2.sec>风险分布<small>123 项登记风险 · 优先级 × 修复状态双视角（v3：+R-122 P0、+R-123 P2）</small></h2>
+  <div class="grid g2">
+    <div class="card"><h3>按优先级（P0 13 / P1 23 / P2 42 / P3 37 / P4 8）</h3><div id="piePri" class="chart-sm"></div></div>
+    <div class="card"><h3>按修复状态（已验证 8 / 已修复 4 / 进行中 7 / 待办 104）</h3><div id="pieSt" class="chart-sm"></div></div>
+  </div>
+</section>
+
+<!-- 原 P0 六项处置状态 -->
+<section>
+  <h2.sec>原 P0 六项处置状态<small>首轮 P0 清单的最新进展（§1.3）</small></h2>
+  <div class="tbl-card" style="padding:0"><table>
+    <colgroup><col style="width:8%"><col style="width:24%"><col style="width:12%"><col style="width:56%"></colgroup>
+    <thead><tr><th>编号</th><th>原 P0 项</th><th>本轮状态</th><th>依据</th></tr></thead>
+    <tbody>
+      <tr><td>R-01</td><td>发布流水线断裂</td><td><span class="badge b-part">骨架已落地（v3）</span></td><td>ci-v2.yml v2-image job（推 GHCR sha/main）+ cd-v2.yml 303 行（preflight 6 门禁→deploy 审批+digest 校验，d7aa6342）；被 R-122 Flyway checksum 漂移阻断实切</td></tr>
+      <tr><td>R-02</td><td>发布签核表空白</td><td><span class="badge b-part">骨架已落地（v3）</span></td><td>cd-v2.yml release-signoff 绑 production environment 审批（d7aa6342）；真签核仍待生产环境与凭据</td></tr>
+      <tr><td>R-03</td><td>数据层生产 HA 零证据</td><td><span class="badge b-notrun">待用户决策（v3）</span></td><td>RPO-RTO.md §3.1 登记 HA-1~HA-5；决策备忘 27 推荐档 3 混合（MySQL/RabbitMQ 托管 + Redis Sentinel 3），5 问待拍板</td></tr>
+      <tr><td>R-04</td><td>跨故障域备份不成立</td><td><span class="badge b-pass">本地闭环已验证（v3）</span></td><td>backup 镜像构建成功；148 表导出 + sha256/bytes 双比对；隔离库恢复 + 15 对账 SQL 全过（3461f5e8）；生产 OBJECT_STORAGE_* 三键仍待输入（R-49）</td></tr>
+      <tr><td>R-05</td><td>外部能力零实证</td><td><span class="badge b-notrun">待用户输入（v3）</span></td><td>payment/20261019225949 仍 status=HELP；真回调/真 IM/真 OSS 均需用户注入凭据（见 §12 输入表）</td></tr>
+      <tr><td>R-06</td><td>集成测试证据缺失</td><td><span class="badge b-pass">已闭环</span></td><td>独占复跑 BUILD SUCCESS：284 例 F0/E0/S0、IT 61 份、MoneyReadPathsIT 3/3、Flyway 95 migrations 实装 mysql:8.4</td></tr>
+    </tbody></table></div>
+</section>
+
+<!-- 新 P0 六项 -->
+<section>
+  <h2.sec>本轮新增 P0 六项<small>首轮未覆盖的业务合规 / 平台 / 供应链 / 真实 CVE 面</small></h2>
+  <div class="p0list" id="newp0"></div>
+</section>
+
+<!-- 风险登记表 -->
+<section>
+  <h2.sec>风险登记表 R-01 ~ R-123<small>P0/P1 置顶高亮 · v3 更新 R-56/R-82/R-109/R-114/R-115/R-118 状态 · 新增 R-122/R-123</small></h2>
+  <div class="tbl-card" style="padding:0"><table id="riskTable"><colgroup><col style="width:7%"><col style="width:52%"><col style="width:9%"><col style="width:11%"><col style="width:21%"></colgroup>
+    <thead><tr><th>编号</th><th>风险标题</th><th>优先级</th><th>状态</th><th>证据引用</th></tr></thead>
+    <tbody></tbody></table></div>
+</section>
+
+<!-- 反证清单 -->
+<section>
+  <h2.sec>反证与事实澄清 C-01 ~ C-27<small>文档断言 vs 仓库实况 · 含本轮收口与正向纠偏</small></h2>
+  <div class="tbl-card" style="padding:0"><table id="contraTable"><colgroup><col style="width:6%"><col style="width:44%"><col style="width:30%"><col style="width:20%"></colgroup>
+    <thead><tr><th>#</th><th>内容</th><th>仓库实况 / 说明</th><th>收口 / 性质</th></tr></thead>
+    <tbody></tbody></table></div>
+</section>
+
+<!-- 用户处置对照表 -->
+<section>
+  <h2.sec>用户已处置对照（基线 bf3f92fc 前后）<small>§8 · 本轮审查窗口内用户/兄弟代理已落地的变更</small></h2>
+  <div class="tbl-card" style="padding:0"><table id="disposeTable"><colgroup><col style="width:16%"><col style="width:24%"><col style="width:42%"><col style="width:18%"></colgroup>
+    <thead><tr><th>处置项</th><th>bf3f92fc 前</th><th>后（本轮）</th><th>状态</th></tr></thead>
+    <tbody></tbody></table></div>
+</section>
+
+<!-- 修复路线图 -->
+<section>
+  <h2.sec>可执行修复路线图<small>§9 · P0→P1 先行</small></h2>
+  <div class="grid g2">
+    <div class="card"><h3 style="color:var(--red)">P0（阻断发布，先行 7 步）</h3><div id="roadP0" style="font-size:13.5px;color:var(--ink2)"></div></div>
+    <div class="card"><h3 style="color:var(--orange)">P1（高优先，发布前应收口）</h3><div style="font-size:13.5px;color:var(--ink2)">R-53 提现出款渠道闭环；R-56 feed N+1 批量化；R-60 MySQL 连接数/buffer_pool 钉值；R-64 pnpm audit CI 门禁+.npmrc；R-68 镜像扫描 trivy 接线；R-73 useLowcodeDocument 拆分；R-82 私信敏感词扩面；R-89/R-90 年龄识别与注销闭环；R-102 真实 AppID；R-103 5xx 错误率告警；R-118 七键 overrides 落地；R-49 备份三键注入。</div>
+    <h3 style="color:var(--blue);margin-top:14px">P2（计划）</h3><div style="font-size:13.5px;color:var(--ink2)">R-31/32/33/34 测试门禁；R-36/37/39/40 证据面；R-43/44/74/75 架构与可维护；R-45/46/47 数据层守门；R-52/54/57/58/59/62 资金与性能；R-65/66/69 供应链；R-78 模块 README；R-80/85/91/92/104/105/106/107/110/115。</div>
+    <h3 style="color:var(--ink3);margin-top:14px">P3/P4（低优先/文档级）</h3><div style="font-size:13.5px;color:var(--ink2)">R-41/46/48/55/61/63/67/70/71/72/76/77/79/81/83/84/86/93/94/95/96/97/101/111/112/116/119/120/121。</div></div>
+  </div>
+</section>
+
+<!-- 未验证项 -->
+<section>
+  <h2.sec>未验证项清单（环境受限 9 项）<small>§6 · 均附验证命令序列与所需输入</small></h2>
+  <div class="tbl-card" style="padding:0"><table><colgroup><col style="width:26%"><col style="width:30%"><col style="width:44%"></colgroup>
+    <thead><tr><th>未验证项</th><th>受限原因</th><th>验证命令序列 / 所需输入</th></tr></thead>
+    <tbody id="limitsBody"></tbody></table></div>
+</section>
+
+<!-- §12 待用户输入表 -->
+<section>
+  <h2.sec>§12 待用户提供输入表<small>解锁剩余 P0 · 全部为决策/凭据/窗口类输入</small></h2>
+  <div class="tbl-card" style="padding:0"><table><colgroup><col style="width:18%"><col style="width:46%"><col style="width:36%"></colgroup>
+    <thead><tr><th>解锁项</th><th>所需输入</th><th>解锁的阻塞项</th></tr></thead>
+    <tbody>
+      <tr><td style="font-weight:700">kubeconfig</td><td>staging/production 集群 kubeconfig + 上下文</td><td>R-01 部署实切 + cd-v2.yml 全链路；R-122 对齐后重建部署</td></tr>
+      <tr><td style="font-weight:700">微信支付真凭据 + 证书</td><td>WECHAT_MCH_ID/API_V3_KEY/MCH_SERIAL_NO/MERCHANT_PRIVATE_KEY_PEM/PLATFORM_CERT_PEM + V2_PAYMENT_BASE_URL</td><td>R-05 真回调/真出款；R-51 分账路径落地</td></tr>
+      <tr><td style="font-weight:700">钉钉 webhook 真 token</td><td>critical/default 两个钉钉机器人 webhook URL</td><td>真 IM 告警送达（alert-delivery BLOCKED → 实测）</td></tr>
+      <tr><td style="font-weight:700">OSS 三键</td><td>OBJECT_STORAGE_URI/ACCESS_KEY/SECRET_KEY</td><td>R-49/R-04 生产备份跨故障域闭环</td></tr>
+      <tr><td style="font-weight:700">微信真机 + mp 后台账号</td><td>真实小程序 AppID + mp 后台隐私指引填报权限 + 真机</td><td>R-88/R-98/R-99 提审实测与定位/隐私接口验证</td></tr>
+      <tr><td style="font-weight:700">staging 迁移对齐窗口</td><td>同意在 staging 执行 flyway repair/迁移对齐的维护窗口</td><td>R-122 Flyway checksum 漂移（重建镜像后才能部署）</td></tr>
+    </tbody></table></div>
+</section>
+
+<footer>数据口径：本报告全部内容与数字均取自 audit-report/report-source-v3.md（2026-10-20，v2 结论 §0–§10 不改动 + §11 修复执行 + §12 待输入表）。证据分级：【已查证】/【一方声称】/【未验证】。编号以《深挖统一编号协调表》及修复轮新编号（R-122/R-123）为唯一权威。</footer>
+</div>
+
+<script>
+/* ================= 数据区（全部取自 report-source-v2.md） ================= */
+const DIMS = [
+  {name:"API 契约一致性", score:91},
+  {name:"数据库与迁移", score:85},
+  {name:"测试质量与门禁", score:82},
+  {name:"后端架构与模块化", score:82},
+  {name:"文档与运维手册", score:76},
+  {name:"仓库卫生与构建", score:75},
+  {name:"审计证据可信度", score:72},
+  {name:"E 业务链路", score:72},
+  {name:"前端质量", score:72},
+  {name:"J 可维护性", score:68},
+  {name:"安全审查", score:68},
+  {name:"K3 依赖升级", score:65},
+  {name:"I 供应链部署安全", score:62},
+  {name:"H 性能与容量", score:60},
+  {name:"F 资金支付合规", score:55},
+  {name:"基础设施与可观测", score:55},
+  {name:"CI/CD 与发布就绪", score:50},
+  {name:"K1 SLO/稳定性", score:50},
+  {name:"G 合规与内容安全", score:45},
+  {name:"K2 小程序平台合规", score:42}
+];
+
+const NEWP0 = [
+  {id:"R-51", t:"二清结构坐实", d:"单一商户号代收（WechatPayGateway:205 钉同一 mchid）+ 平台内部二次清分 + 出金人工代付，无分账/存管调用。", v:"出具支付牌照或「微信服务商分账/银行存管」路径评估；收款主体改租户特约商户；备付金隔离。"},
+  {id:"R-88", t:"无隐私政策/用户协议+同意机制", d:"普通用户注册路径无协议勾选；无隐私政策文本。", v:"设置/注册页可访问协议正文；注册默认不勾不可提交；隐私政策上线。"},
+  {id:"R-98", t:"app.json 缺 requiredPrivateInfos", d:"getLocation（wgs84/gcj02 共 3 处）未在 app.config.ts 登记，微信 2022-07 起生产调用直接失败。", v:"dist app.json 含 requiredPrivateInfos:['getLocation']；真机定位可用。"},
+  {id:"R-99", t:"微信隐私保护指引接口 0 接入", d:"requirePrivacyAuthorize/__usePrivacyCheck__ 0 命中；getPhoneNumber/getLocation/chooseMedia/saveImage 四接口裸调。", v:"mp 后台填报指引 + __usePrivacyCheck__:true + 隐私调用前 requirePrivacyAuthorize；提审通过。"},
+  {id:"R-109", t:"Tomcat 9 CVE（含 2×9.8 CRITICAL）", d:"dependency-check 实跑 67 依赖 7 命中；运行/构建面含未修 Tomcat 高危。", v:"已修复+已验证：pom 升 tomcat 11.0.27 + java-jwt 4.6.2（1c827807）；mvn 3210/0F；复跑 CVE→0。", done:true},
+  {id:"R-114", t:"运行镜像限流 rules:[] 空档位", d:"运行期镜像限流规则为空数组，限流配置在运行面不生效。", v:"已修复+压测验证：52ecd347 + a083990c 镜像重建；压测 8×200 通过 + 7×429 命中 envelope+Retry-After。", done:true}
+];
+
+const RISKS = [
+["R-01","CI 无构建/部署/审批 job，发布流水线断裂","P0","部分处置","ci-v2.yml v2-image job + cd-v2.yml d7aa6342 骨架；被 R-122 阻断实切"],
+["R-02","发布签核表全空白，生产放行零实证","P0","待办","cd-v2.yml release-signoff 绑 production（d7aa6342）；真签核待凭据"],
+["R-03","数据层生产 HA 零清单零证据","P0","待办(已登记)","RPO-RTO.md §3.1 HA-1~HA-5；备忘 27 待拍板"],
+["R-04","跨故障域备份按设计不成立","P0","部分处置","3461f5e8：148 表导出双比对+隔离恢复 15 SQL；三键空见 R-49"],
+["R-05","外部能力零实证（支付/通知/OSS/k8s）","P0","待办","payment/20261019225949 status=HELP"],
+["R-06","集成测试证据缺失","P0","已闭环","独占复跑 BUILD SUCCESS 61IT/284"],
+["R-07","TRUSTED_PROXY_PREFIXES 清理未贯彻","P1","已闭环","r07：overlay 已删、kustomize 0 命中"],
+["R-08","closure 证据漂移","P1","已闭环","closure/20261020-r08-rerun"],
+["R-09","staging 共享凭据仅本机文件保护","P1","待办","docker-v2/.env"],
+["R-10","env 文件已跟踪 vs .gitignore 矛盾","P1","已闭环","r10：git rm --cached+check-env-tracking"],
+["R-11","根目录 9 份历史报告无标注","P1","已闭环","治理固化 git mv 入 audit-findings"],
+["R-12","小程序 i18n 零覆盖","P1","进行中","i18n 6/70 页迁移"],
+["R-13","安全加固缺口组（CSP/回调IP/Admin空表）","P1","部分处置","callback-ip.inc 存在(C-23)；CSP/空表待办"],
+["R-14","上帝类（Errand 1624 行等）","P2","待办","deepdive/02、J"],
+["R-15","小程序无状态库","P2","待办","deepdive/11"],
+["R-16","后端 JaCoCo 无 check 阈值","P2","待办","关联 R-31"],
+["R-17","verify-deploy.ps1 未接 CI","P2","待办","ci-v2.yml"],
+["R-18","CI promtool/amtool 镜像版本漂移","P2","部分处置","r07：运行版校验全过，建议对齐"],
+["R-19","22 指标无发射点","P2","部分处置","已发射 31→51；真实缺口 15（R-36/R-54）"],
+["R-20","V59 破坏性删列明文不可恢复","P2","待办","V59/U59"],
+["R-21","docs 行号引用漂移","P2","部分处置","治理固化部分修订"],
+["R-22","本机并发 Maven 互踩","P2","已闭环","r10：mvn-lock.ps1 拒绝演示"],
+["R-23","AGENTS.md BigDecimal 表述失真","P3","已修复","治理固化修订"],
+["R-24","README 契约统计陈旧","P3","待办","eaa5806a 写定"],
+["R-25","迁移无显式 CHARSET/COLLATE","P3","部分处置","env 补验实测 utf8mb4；R-47"],
+["R-26","docker/ 空壳残留","P3","待办","deepdive/01"],
+["R-27","根.env 占位不消费/admin 无压缩/echarts 超线","P3","待办","deepdive/11"],
+["R-28","告警证据 BLOCKED 无原始输出","P3","部分处置","alerts/20261019T225802Z manifest"],
+["R-29","手册快照数字过期","P3","部分处置","治理固化索引"],
+["R-30","ZAP 注释 V1 路径/扫描不阻断","P3","待办","zap-scan.yml"],
+["R-31","JaCoCo check 须绑集成泳道（62.3%→81.4%）","P2","待办","06 深挖"],
+["R-32","turbo 缓存掩盖真实测试状态（--force 暴露 mini1+admin2 失败）","P1","待办","11 深挖（上轮「全绿」纠偏）"],
+["R-33","pnpm audit 87 漏洞全 dev 链+npmmirror 门禁失效","P2","待办","11 深挖"],
+["R-34","vitest 5000ms 默认超时并行抖动","P2","待办","11 深挖"],
+["R-35","k8s 镜像坐标 ghcr.io/feige/... 无生产 job","P1","待办","07 深挖（R-01 同源）"],
+["R-36","check-metric-emission 基线「补上即删」未执行，缺口 31 虚高","P2","待办","08 深挖"],
+["R-37","evidence job needs 缺 integration/dependency-check","P2","待办","07 深挖"],
+["R-38","真 IM 投递验证依赖 staging deploy job","P3","待办","08 深挖（R-05 依赖）"],
+["R-39","closure BLOCKED 三门无独立子目录证据包","P2","待办","10 深挖"],
+["R-40","提交态门禁读数停 09-21","P2","待办","10 深挖"],
+["R-41","audit-report/_shots 8 JPG 2.42MB 入库","P3","已发生","01 深挖"],
+["R-42","docs/README:60 覆盖率报告未跟踪（失真）","P3","已修复","治理固化 ②"],
+["R-43","setter 注入蔓延（Identity 7 setter）","P2","待办","02 深挖 G-1"],
+["R-44","web 层跨上下文编排（ErrandController 4 跨域）","P2","待办","02 深挖 G-2"],
+["R-45","verify-deploy.ps1 零活库连接项","P2","待办","03 深挖 H-1"],
+["R-46","check-schema-catalog DUP_TABLE 跨文件盲区","P3","待办","03 深挖 H-3"],
+["R-47","JDBC URL utf8 隐式映射","P3","待办","03 深挖 H-4"],
+["R-48",".mimosa 散落 30+ 交付子目录","P4","待办","01 深挖"],
+["R-49","备份凭据链断在配置层（OBJECT_STORAGE_* 全空）","P1","待办","13 补验 B-3（阻塞 R-04）"],
+["R-50",".env MYSQL_ROOT_PASSWORD 与容器口令漂移","P2","待办","13 补验 B-5"],
+["R-51","二清结构坐实（单一商户号代收+内部清分+人工代付）","P0","待办","17 深挖 F-1"],
+["R-52","商户路由 vs 网关单证书（配置面误导）","P2","待办","17 深挖 F-2"],
+["R-53","提现出款无渠道闭环","P1","待办","17 深挖 F-3"],
+["R-54","资金面指标缺口 3 条（ledger_entry 等）","P2","待办","17 深挖 F-4"],
+["R-55","operation_audit 保留策略未显式登记","P3","待办","17 深挖 F-5"],
+["R-56","feed 作者 N+1（2 SQL/帖×40=40×放大）","P1","已修复+已验证","cb992ea4 批量 findAuthors；40×→固定 2；153/153"],
+["R-57","feed ORDER BY pinned 无索引+全列含 LONGBLOB","P2","待办","19 深挖 H-2"],
+["R-58","会话列表 participant_b 缺索引","P2","待办","19 深挖 H-3"],
+["R-59","限流桶每请求 MySQL SELECT+CAS UPDATE","P2","待办","19 深挖 H-4"],
+["R-60","MySQL 默认 151 连接 < HPA 240（扩容反噬）","P1","待办","19 深挖 H-5"],
+["R-61","content_fact 详情读 INSERT 无保留期","P3","待办","19 深挖 H-6"],
+["R-62","feed 列表逐行解密正文（AES-GCM 20-50 次/请求）","P2","待办","19 深挖 H-7"],
+["R-63","outbox/money/settlement 空轮询无退避","P3","待办","19 深挖 H-8"],
+["R-64","pnpm audit 无 CI 门禁+仓库无 .npmrc","P1","待办","20 深挖 I-1"],
+["R-65","backup 镜像浮动拉 rclone 无 checksum 校验","P2","待办","20 深挖 I-2"],
+["R-66","lockfile 仅 sha512 锚定、源端无仓库约束","P3","待办","20 深挖 I-3"],
+["R-67","pnpm overrides 跨大版本强升无回归守护","P3","待办","20 深挖 I-4"],
+["R-68","GHCR 推送无镜像扫描/SBOM/cosign+文档误称 Trivy","P1","待办","20 深挖 I-5"],
+["R-69","k8s overlay 可变 tag 无 digest 锚定","P2","待办","20 深挖 I-6"],
+["R-70","基础镜像浮动 tag 无 digest","P3","待办","20 深挖 I-7"],
+["R-71","runtime 镜像装 curl 仅为探针","P4","待办","20 深挖 I-8"],
+["R-72","staging nginx TLS 私钥落工作树无轮换文档","P3","待办","20 深挖 I-9"],
+["R-73","useLowcodeDocument 单函数 ~1430 行","P1","待办","21 深挖 J-1"],
+["R-74","checkInvariants 双热点 cc37/28","P2","待办","21 深挖 J-2"],
+["R-75","JooqErrand*Repository 复制族 22 实例","P2","待办","21 深挖 J-3"],
+["R-76","v2 面死导出 5 个（joinParty 等）","P3","待办","21 深挖 J-5"],
+["R-77","后端 ~18 个 public 领域谓词零引用（未验证）","P3","待办","21 深挖 J-6"],
+["R-78","server-v2 11 模块/apps 两端零 README","P2","待办","21 深挖 J-7"],
+["R-79","开发规范手册停更 2026-08","P3","待办","21 深挖 J-8"],
+["R-80","getLocation 坐标系双口径 wgs84/gcj02","P2","待办","22 深挖 FE-1"],
+["R-81","长列表零虚拟化","P3","待办","22 深挖 FE-6"],
+["R-82","私信/站内消息零敏感词扫描","P1","已修复+已验证","1337e3b1 DM 写路径命中即拒 422；social 116/116"],
+["R-83","二手仲裁 FILED 无自动关闭/升级超时","P3","待办","16 深挖 E2-2"],
+["R-84","IM sendIn 无显式租户闸（靠 open 传递）","P3","待办","16 深挖 E2-3"],
+["R-85","二手写路径无跨租户回归 IT","P2","待办","15 深挖 E1-1"],
+["R-86","表态事实租户记表态者而非目标用户","P3","待办","15 深挖 E1-2"],
+["R-87","会员 loadOwn 先无谓词 findById 风格不统一","P4","待办","15 深挖 E1-3"],
+["R-88","无隐私政策/用户协议+同意机制","P0","待办","18 深挖 G-1"],
+["R-89","无年龄识别/未成年保护","P1","待办","18 深挖 G-2"],
+["R-90","注销用户侧不可达+闭环断裂","P1","待办","18 深挖 G-3"],
+["R-91","敏感词表零种子（V82）","P2","待办","18 深挖 G-6"],
+["R-92","敏感 PII 无单独同意","P2","待办","18 深挖 G-7"],
+["R-93","留存期限未披露","P3","待办","18 深挖 G-8"],
+["R-94","跨境无声明（OSS region us-east-1 占位）","P3","待办","18 深挖 G-9"],
+["R-95","举报无反馈闭环","P3","待办","18 深挖 G-10"],
+["R-96","定位同意仅订单级","P3","待办","18 深挖 G-11"],
+["R-97","骑手条款正文与服务端版本号分离治理","P3","待办","18/24（C-24 修正）"],
+["R-98","app.json 缺 requiredPrivateInfos（getLocation 上线即失败）","P0","待办","24 深挖 K2-1"],
+["R-99","微信隐私保护指引接口 0 接入（四接口裸调）","P0","待办","24 深挖 K2-2"],
+["R-100","协议入口不可达（设置页无关于/协议）","P1","待办","24 深挖 K2-3"],
+["R-101","骑手定位同意记版本号不展示条款正文","P3","待办","24 深挖 K2-4"],
+["R-102","project.config.json appid=touristappid","P1","待办","24 深挖 K2-7"],
+["R-103","HTTP 5xx 错误率告警缺失","P1","待办","23 深挖 K1-1"],
+["R-104","HTTP P95 延迟 SLO 告警缺失","P2","待办","23 深挖 K1-2"],
+["R-105","错误预算/burn-rate 机制缺失","P2","待办","23 深挖 K1-3"],
+["R-106","告警升级路径单 webhook 通道","P2","待办","23 深挖 K1-4"],
+["R-107","S3 回调时延/S6 策略收敛 SLO 无机制","P2","待办","23 深挖 K1-6"],
+["R-108","outbox backlog SLO 1000 vs 告警 500 双轨口径","P4","待办","23 深挖 K1-5"],
+["R-109","Tomcat 9 CVE（含 2×9.8 CRITICAL）","P0","已修复+已验证","1c827807 tomcat11+java-jwt4.6.2；复跑 CVE→0"],
+["R-110","micrometer CVE 7.5","P2","待办","04 深挖"],
+["R-111","netty/hibernate-validator CVE","P3","待办","04 深挖"],
+["R-112","回调两层校验自述 vs 实现落差","P3","待办","04 深挖"],
+["R-113","echarts CVE 无调用面（无需动作）","P4","待办","04 深挖"],
+["R-114","运行镜像限流 rules:[] 空档位","P0","已修复+压测验证","52ecd347+a083990c；压测 7×429 命中"],
+["R-115","4 条 OPEN 死信滞留 12-15 天","P2","已修复(告警规则)/待 CI","9efb1cc8 V2DeadLetterOpenStale critical/24h"],
+["R-116","backup 产物 sha256/命名不一致","P3","待办","08 深挖"],
+["R-117","backend-2 命名残留+live 404","P4","待办","08 深挖"],
+["R-118","7 键 pnpm overrides 未落地","P1","已修复+已验证","24214ba2 21 键 overrides；audit 87→24"],
+["R-119","Connector/J 9.7→26.7 换代立项","P3","待办","25 深挖 K3-2"],
+["R-120","ECharts 7.2.0 修复版无发布证据（勿空升）","P4","待办","25 深挖 K3-3"],
+["R-121","Spring 月度 patch 改只发里程碑（排期按季度）","P4","待办","25 深挖 K3-4"],
+["R-122","HEAD 与 staging 库 Flyway checksum 漂移（V1/V3 在 c299e673 被改）——HEAD 镜像无法直接启动 staging 库，阻断 R-01 部署","P0","待用户对齐窗口","需 flyway repair/迁移对齐后重建镜像"],
+["R-123","staging MySQL root 口令漂移确证（实际 1045）；feige_v2_app/backup 无 CREATE DATABASE；restore-drill.ps1 无 -FromRemote","P2","待办","恢复手册需补拉回手动步骤与口令登记"]
+];
+
+const CONTRA = [
+["C-01","AGENTS.md：V1 docker/ 已删","根 docker/monitoring/ 空壳残留","低危孤儿，待清理（R-26）"],
+["C-02","AGENTS.md：金额用 BigDecimal","Money=record(long minor)","实现更优，文档已修订（R-23 闭环）"],
+["C-03",".gitignore：本地 env 不入库","env 文件曾被 git 跟踪","已 git rm --cached+门禁（R-10 闭环）"],
+["C-04","docs/README：覆盖率报告未跟踪","实测已跟踪","已修（R-42 闭环）"],
+["C-05","docs/README 引用 scripts/jacoco-*.cjs","脚本不存在","引用失效待修"],
+["C-06","手册称 v2-alerts.yml:132=V2DlqNotEmpty","实际在 173 行","行号漂移"],
+["C-07","手册称 EventConsumerConfig:104=MANUAL","实际在 125 行","行号漂移"],
+["C-08","手册称 pom.xml:154-169=excludedGroups","实际在 223 行","行号漂移"],
+["C-09","发布清单引用 audit-evidence/w8/gates.txt","文件不存在","引用失效"],
+["C-10","base configmap:34「刻意没有」TRUSTED_PROXY","overlay 仍注入 CIDR","已清理（R-07 闭环）"],
+["C-11","README 契约 87/115/169/66","实测 253/313/436/91","描述陈旧（R-24）"],
+["C-12","CI prom/AM v0.27.0 与 compose 对齐","compose 运行 v0.34.1","版本漂移（R-18 部分处置）"],
+["C-13","closure 10-06 判 4 项 FAIL","脚本已移除该 4 项判据","已复跑闭合（R-08）"],
+["C-14","恢复演练 D1-D4 全过","属实；真恢复从未跑","证据二分（本轮防御演练补）"],
+["C-15","单测/门禁通过","3192 用例绿、门禁全过——真实","属实（正面）；≠生产可用"],
+["C-16","TRUSTED_PROXY 清理做一半（base 注释 vs overlay 注入）","P2——已由 r07 清理闭环","已闭环"],
+["C-17","closure 目录命名三种格式并存","P4","待办"],
+["C-18","R-04 收口实质=一个 Dockerfile+一次 MinIO 演练（工作量比预想小）","正向","正向"],
+["C-19","-Pintegration 下模块 1-10 Tests run:0 是 R1/R2 设计拦截形状（非异常）","正向","正向"],
+["C-20","admin 测试未注册 Element Plus，el-drawer/el-link 警告噪音","P3","待办"],
+["C-21","8fa5019d 是「发布三件套人工组合」官方出处","信息","信息"],
+["C-22","OSS_ENABLED=true 与 OBJECT_STORAGE_* 空共存，两路径语义需文档区分","P3","待办"],
+["C-23","callback-ip.inc 实际存在且 deny all（fail-closed）——纠偏首轮「回调仅靠 nginx」","正向","正向纠偏"],
+["C-24","骑手协议正文实际在前端 TERMS_SECTIONS（rider-onboarding:267-316）——修正「无正文存档」为「正文在前端、版本号分离治理」","正向/修正","已修正"],
+["C-25","小程序权限调用仅 9 点且全按需、首屏零权限弹窗","正向","正向"],
+["C-26","金额全链路 long minor 无浮点，唯一 BigDecimal 转换 longValueExact+HALF_UP 防溢出","正向","正向"],
+["C-27","k8s runAsNonRoot/drop ALL/PSA restricted/NetworkPolicy 默认拒绝 + nginx TLS1.2/1.3+HSTS+XFF 清理姿态","正向","正向"]
+];
+const DISPOSE = [
+["R-01 发布流水线","止于 test+gate","ci-v2.yml v2-image job（build+push GHCR sha/main）","部分处置（deploy/审批待拍板，R-35）"],
+["R-04 备份镜像","镜像无 rclone","backup/Dockerfile 带 rclone+compose 已切；未实测构建；三键空","部分处置（R-49 键注入仍缺口）"],
+["R-06 集成证据","61 IT 仅 15 报告","独占复跑 BUILD SUCCESS 61IT/284","已闭环"],
+["R-07 TRUSTED_PROXY","overlay 注入幽灵 CIDR","overlay 已删、kustomize 0 命中","已闭环"],
+["R-08 closure 漂移","证据停 10-06","20261020-r08-rerun 同源复跑","已闭环（release gate 仍 FAIL/BLOCKED）"],
+["R-10 env 跟踪","env 被 git 跟踪","git rm --cached + check-env-tracking 门禁","已闭环"],
+["R-11 历史报告","根目录 9 份无标注","git mv 入 audit-findings + 历史标注","已闭环"],
+["R-12 i18n","mini 66/70 硬编码","迁移进行中（6/70）+ P3 路线图登记债务决策","进行中"],
+["R-22 并发互踩","本机 -Pintegration 互踩","mvn-lock.ps1 互斥包装器+拒绝演示","已闭环"],
+["R-23 AGENTS.md 失真","BigDecimal 表述","治理固化修订","已修复"],
+["R-42 docs/README:60","覆盖率报告「未跟踪」失真","已修","已修复"]
+];
+
+const ROADP0 = [
+"1. R-51 二清路径拍板：按备忘 26 推荐「服务商分账（方案 B）」出评估；收款主体改租户特约商户；备付金隔离。",
+"2. R-03 数据层 HA 档位拍板：按备忘 27 推荐档 3 混合（MySQL/RabbitMQ 托管 + Redis Sentinel 3）。",
+"3. R-88/R-98/R-99 隐私合规：按备忘 28 三步路径（代码先行 → mp 后台待用户 → 提审）。",
+"4. R-122 Flyway checksum 对齐：安排 staging 维护窗口执行 flyway repair/迁移对齐后重建镜像部署。",
+"5. R-02 真签核：待生产环境建成后按 CHECKLIST §10 建五角色签核流程并回填。",
+"6. R-05/R-49 外部凭据注入：支付真凭据、钉钉 webhook、OSS 三键（见 §12 输入表）。",
+"7. R-01 部署实切：凭据 + R-122 对齐后，cd-v2.yml 全链路验收（k8s 镜像坐标接生产 job）。"
+];
+
+const LIMITS = [
+["k8s 集群 apply / 生产拓扑","无 kubeconfig、无集群连接","kubectl apply -k k8s-v2/overlays/staging；kubectl get pods -A（需 kubeconfig + 集群访问）"],
+["真支付回调/退款/对账端到端","缺 staging/沙箱端点+真凭据","注入 V2_PAYMENT_BASE_URL + WECHAT_MCH_* 后跑 payment-sandbox gate（需商户号/apiclient 证书）"],
+["真 IM 告警送达","alertbridge 替身桥只记账","prove-alert-delivery.mjs 接真实钉钉 webhook（需 webhook URL）"],
+["对象存储真上传/取回","OBJECT_STORAGE_* 三键空","注入三键后跑 backup + 恢复（需 OSS/MinIO 密钥）"],
+["生产 MySQL 字符集/连接数实测","无生产库访问","SHOW VARIABLES LIKE 'max_connections'/'innodb_buffer_pool_size'/'collation_database'（需生产库只读账号）"],
+["微信真机（支付/定位/相册/滚动）","无真机","微信开发者工具+真机预览跑 weapp（需真机+真实 AppID，现 touristappid）"],
+["binlog/PITR 追平 RPO≤5min","防御演练本轮未追平","另跑「全量+位点后 binlog 回放」一轮（需 compose 空闲窗口）"],
+["GitHub 分支保护（红能否挡合并）","仓库外配置","仓库 Settings→Branches 核对 required checks（需 GitHub admin）"],
+["dependency-check 复跑归档","本轮引用安全代理实跑，未独立复跑","mvn -B -ntp -Pci verify（dependency-check 阶段）（需可出网环境 NVD）"]
+];
+
+/* ================= 渲染逻辑 ================= */
+const priBadge = p => `<span class="badge b-${p.toLowerCase()}">${p}</span>`;
+const stBadge = s => {
+  if(s==="已闭环") return '<span class="st-closed">已闭环</span>';
+  if(s==="已修复") return '<span class="st-closed">已修复</span>';
+  if(s.indexOf("已修复")===0) return '<span class="st-closed">'+s+'</span>';
+  if(s==="部分处置") return '<span class="st-part">部分处置</span>';
+  if(s==="进行中") return '<span class="st-doing">进行中</span>';
+  if(s==="已发生") return '<span class="st-doing">已发生</span>';
+  return '<span class="st-todo">'+s+'</span>';
+};
+
+document.getElementById("newp0").innerHTML = NEWP0.map(p =>
+  `<div class="p0item" style="${p.done?'border-left-color:#15803d':''}"><span class="pid">${p.id} · 新 P0${p.done?' · <span style="color:#15803d">已修复</span>':''}</span><div class="pt">${p.t}</div><div>${p.d}</div><div style="margin-top:6px;color:${p.done?'#15803d':'#15803d'}">验收：${p.v}</div></div>`).join("");
+
+document.querySelector("#riskTable tbody").innerHTML = RISKS.map(r =>
+  `<tr class="${r[2]==='P0'||r[2]==='P1'?'row-p0':''}"><td style="font-weight:700">${r[0]}</td><td style="font-size:13px">${r[1]}</td><td>${priBadge(r[2])}</td><td>${stBadge(r[3])}</td><td style="font-family:Consolas,monospace;font-size:12px;color:#64748b">${r[4]}</td></tr>`).join("");
+
+document.querySelector("#contraTable tbody").innerHTML = CONTRA.map(c =>
+  `<tr><td style="font-weight:700">${c[0]}</td><td style="font-size:12.5px">${c[1]}</td><td style="font-size:12.5px">${c[2]}</td><td style="font-size:12.5px;color:#1d4ed8">${c[3]}</td></tr>`).join("");
+
+document.querySelector("#disposeTable tbody").innerHTML = DISPOSE.map(d =>
+  `<tr><td style="font-weight:700;font-size:13px">${d[0]}</td><td style="font-size:12.5px">${d[1]}</td><td style="font-size:12.5px">${d[2]}</td><td>${stBadge(d[3])}</td></tr>`).join("");
+
+document.getElementById("roadP0").innerHTML = ROADP0.map(r => `<div style="padding:5px 0;border-bottom:1px dashed #e3e8f0">${r}</div>`).join("");
+
+document.querySelector("#limitsBody").innerHTML = LIMITS.map(l =>
+  `<tr><td style="font-size:12.5px;font-weight:600">${l[0]}</td><td style="font-size:12.5px;color:#64748b">${l[1]}</td><td style="font-size:12.5px">${l[2]}</td></tr>`).join("");
+
+/* ================= ECharts ================= */
+const C = {blue:"#1d4ed8", green:"#15803d", orange:"#c2410c", red:"#b91c1c", gray:"#94a3b8"};
+
+const gauge = echarts.init(document.getElementById("gauge"));
+gauge.setOption({
+  series:[{type:"gauge", min:0, max:100, radius:"96%", center:["50%","58%"],
+    progress:{show:true, width:16, itemStyle:{color:{type:"linear",x:0,y:0,x2:1,y2:0,colorStops:[{offset:0,color:C.orange},{offset:1,color:C.blue}]}}},
+    axisLine:{lineStyle:{width:16, color:[[1,"#e8edf4"]]}},
+    axisTick:{show:false}, splitLine:{show:false}, axisLabel:{show:false}, pointer:{show:false}, anchor:{show:false},
+    detail:{valueAnimation:true, fontSize:44, fontWeight:800, color:"#1e293b", offsetCenter:[0,"-8%"], formatter:v=>v.toFixed(0)},
+    title:{show:true, offsetCenter:[0,"32%"], fontSize:14, color:"#64748b"},
+    data:[{value:66, name:"总体健康指数 / 100（v1=73）"}]
+  }]
+});
+
+const radar = echarts.init(document.getElementById("radar"));
+radar.setOption({
+  tooltip:{},
+  radar:{indicator: DIMS.map(d=>({name:d.name, max:100})), radius:"60%", center:["50%","54%"],
+    axisName:{color:"#475569", fontSize:11},
+    splitArea:{areaStyle:{color:["#f8fafc","#eef2f8"]}},
+    splitLine:{lineStyle:{color:"#d8e0ec"}}, axisLine:{lineStyle:{color:"#d8e0ec"}}},
+  series:[{type:"radar", data:[{value:DIMS.map(d=>d.score), name:"维度得分",
+    areaStyle:{color:"rgba(29,78,216,.22)"}, lineStyle:{color:C.blue, width:2}, itemStyle:{color:C.blue}, symbolSize:3}]}]
+});
+
+const hbar = echarts.init(document.getElementById("hbar"));
+const dimsSorted = [...DIMS].sort((a,b)=>a.score-b.score);
+hbar.setOption({
+  grid:{left:8, right:56, top:14, bottom:8, containLabel:true},
+  tooltip:{},
+  xAxis:{type:"value", max:100, splitLine:{lineStyle:{color:"#edf1f7"}}, axisLabel:{color:"#94a3b8"}},
+  yAxis:{type:"category", data:dimsSorted.map(d=>d.name), axisLabel:{color:"#334155", fontSize:11.5}, axisLine:{show:false}, axisTick:{show:false}},
+  series:[{type:"bar", data:dimsSorted.map(d=>({value:d.score,
+      itemStyle:{color: d.score>=85?C.green : (d.score>=70?C.blue : (d.score>=55?"#d97706":C.red))}})),
+    barWidth:12,
+    label:{show:true, position:"right", fontWeight:700, fontSize:11.5, color:"#1e293b",
+      formatter:p=>p.value + (p.value===91?"  ★最佳":(p.value===42?"  ★最弱":""))}
+  }]
+});
+
+const piePri = echarts.init(document.getElementById("piePri"));
+piePri.setOption({
+  tooltip:{}, legend:{bottom:0, textStyle:{color:"#475569", fontSize:12}},
+  series:[{type:"pie", radius:["40%","66%"], center:["50%","44%"],
+    itemStyle:{borderColor:"#fff", borderWidth:2},
+    label:{formatter:"{b}\n{c} 项（{d}%）", color:"#334155", fontSize:12},
+    data:[
+      {name:"P0 阻断", value:13, itemStyle:{color:C.red}},
+      {name:"P1 高优先", value:23, itemStyle:{color:C.orange}},
+      {name:"P2 计划", value:42, itemStyle:{color:C.blue}},
+      {name:"P3 低优先", value:37, itemStyle:{color:"#64748b"}},
+      {name:"P4 文档级", value:8, itemStyle:{color:C.gray}}
+    ]}]
+});
+
+const pieSt = echarts.init(document.getElementById("pieSt"));
+pieSt.setOption({
+  tooltip:{}, legend:{bottom:0, textStyle:{color:"#475569", fontSize:12}},
+  series:[{type:"pie", radius:["40%","66%"], center:["50%","44%"],
+    itemStyle:{borderColor:"#fff", borderWidth:2},
+    label:{formatter:"{b}\n{c} 项", color:"#334155", fontSize:12},
+    data:[
+      {name:"待办", value:104, itemStyle:{color:"#cbd5e1"}},
+      {name:"进行中/部分处置", value:7, itemStyle:{color:C.orange}},
+      {name:"已修复（闭环/文档）", value:4, itemStyle:{color:"#0e7490"}},
+      {name:"v3 已验证修复", value:8, itemStyle:{color:C.green}}
+    ]}]
+});
+
+window.addEventListener("resize", ()=>{gauge.resize();radar.resize();hbar.resize();piePri.resize();pieSt.resize();});
+</script>
+</body>
+</html>

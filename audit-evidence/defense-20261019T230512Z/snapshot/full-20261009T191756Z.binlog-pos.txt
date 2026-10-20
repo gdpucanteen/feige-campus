@@ -1,0 +1,3 @@
+gtid=d8c0302b-b552-11f1-b83e-9e7b39dcccd4:1-5042
+pre_dump_binlog_file=binlog.000152 pre_dump_binlog_pos=198
+pitr_gtid_purged=d8c0302b-b552-11f1-b83e-9e7b39dcccd4:1-5042

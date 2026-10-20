@@ -1,0 +1,40 @@
+﻿=== STOP Redis at 07:22:09 ===
+[07:22:12.654] T+0s ready=503/1.579401s login=400/0.002713s
+[07:22:12.654] T+0s actuator={"components":{"db":{"details":{"database":"MySQL","validationQuery":"isValid()"},"status":"UP"},"rabbit":{"details":{"version":"4.3.6"},"status":"UP"},"readinessState":{"status":"UP"},"redis":{"details":{"error":"org.springframework.dao.QueryTimeoutException: Redis command timed out"},"status":"DOWN"}},"status":"DOWN"}
+[07:22:25.847] T+10s ready=503/1.559278s login=400/0.002617s
+[07:22:25.847] T+10s actuator={"components":{"db":{"details":{"database":"MySQL","validationQuery":"isValid()"},"status":"UP"},"rabbit":{"details":{"version":"4.3.6"},"status":"UP"},"readinessState":{"status":"UP"},"redis":{"details":{"error":"org.springframework.dao.QueryTimeoutException: Redis command timed out"},"status":"DOWN"}},"status":"DOWN"}
+[07:22:44.047] T+25s ready=503/1.577413s login=400/0.002719s
+[07:22:44.047] T+25s actuator={"components":{"db":{"details":{"database":"MySQL","validationQuery":"isValid()"},"status":"UP"},"rabbit":{"details":{"version":"4.3.6"},"status":"UP"},"readinessState":{"status":"UP"},"redis":{"details":{"error":"org.springframework.dao.QueryTimeoutException: Redis command timed out"},"status":"DOWN"}},"status":"DOWN"}
+[07:23:12.245] T+50s ready=503/1.577564s login=400/0.002430s
+[07:23:12.245] T+50s actuator={"components":{"db":{"details":{"database":"MySQL","validationQuery":"isValid()"},"status":"UP"},"rabbit":{"details":{"version":"4.3.6"},"status":"UP"},"readinessState":{"status":"UP"},"redis":{"details":{"error":"org.springframework.dao.QueryTimeoutException: Redis command timed out"},"status":"DOWN"}},"status":"DOWN"}
+
+2026-10-19T23:22:30.133Z INFO  [] [t=] [a=] [e=] i.l.core.protocol.ConnectionWatchdog - Reconnecting, last destination 
+was redis/<unresolved>:6379
+2026-10-19T23:22:31.733Z WARN  [] [t=] [a=] [e=] i.l.core.protocol.ConnectionWatchdog - Cannot reconnect to [redis/<unr
+esolved>:6379]: java.nio.channels.ClosedChannelException
+java.nio.channels.ClosedChannelException
+2026-10-19T23:22:35.834Z INFO  [] [t=] [a=] [e=] i.l.core.protocol.ConnectionWatchdog - Reconnecting, last destination 
+was redis/<unresolved>:6379
+2026-10-19T23:22:37.434Z WARN  [] [t=] [a=] [e=] i.l.core.protocol.ConnectionWatchdog - Cannot reconnect to [redis/<unr
+esolved>:6379]: java.nio.channels.ClosedChannelException
+java.nio.channels.ClosedChannelException
+2026-10-19T23:22:42.432Z WARN  [] [t=] [a=] [e=] o.s.b.d.r.h.DataRedisReactiveHealthIndicator - Redis health check fail
+ed
+org.springframework.dao.QueryTimeoutException: Redis command timed out
+	at org.springframework.data.redis.connection.lettuce.LettuceExceptionConverter.convert(LettuceExceptionConverter.java:
+84)
+	at org.springframework.data.redis.connection.lettuce.LettuceReactiveRedisConnection.lambda$translateException$0(Lettuc
+eReactiveRedisConnection.java:245)
+	at reactor.core.publisher.Flux.lambda$onErrorMap$0(Flux.java:7315)
+	at reactor.core.publisher.FluxOnErrorResume$ResumeSubscriber.onError(FluxOnErrorResume.java:95)
+
+
+=== START Redis at 07:23:26 ===
+[07:23:30.140] start+0s ready=503/1.577139s
+[07:23:30.140] start+0s actuator={"components":{"db":{"details":{"database":"MySQL","validationQuery":"isValid()"},"status":"UP"},"rabbit":{"details":{"version":"4.3.6"},"status":"UP"},"readinessState":{"status":"UP"},"redis":{"details":{"error":"org.springframework.dao.QueryTimeoutException: Redis command timed out"},"status":"DOWN"}},"status":"DOWN"}
+[07:23:40.173] start+10s ready=200/0.003338s
+[07:23:40.173] start+10s actuator={"components":{"db":{"details":{"database":"MySQL","validationQuery":"isValid()"},"status":"UP"},"rabbit":{"details":{"version":"4.3.6"},"status":"UP"},"readinessState":{"status":"UP"},"redis":{"details":{"version":"7.4.11"},"status":"UP"}},"status":"UP"}
+[07:23:55.209] start+25s ready=200/0.003312s
+[07:23:55.209] start+25s actuator={"components":{"db":{"details":{"database":"MySQL","validationQuery":"isValid()"},"status":"UP"},"rabbit":{"details":{"version":"4.3.6"},"status":"UP"},"readinessState":{"status":"UP"},"redis":{"details":{"version":"7.4.11"},"status":"UP"}},"status":"UP"}
+[07:24:15.249] start+45s ready=200/0.002935s
+[07:24:15.249] start+45s actuator={"components":{"db":{"details":{"database":"MySQL","validationQuery":"isValid()"},"status":"UP"},"rabbit":{"details":{"version":"4.3.6"},"status":"UP"},"readinessState":{"status":"UP"},"redis":{"details":{"version":"7.4.11"},"status":"UP"}},"status":"UP"}

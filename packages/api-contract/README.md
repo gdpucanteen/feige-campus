@@ -8,9 +8,9 @@
 
 | 文件 | 内容 |
 | --- | --- |
-| `openapi.yaml` | OpenAPI 3.1：87 条路径 / 115 个操作 / 169 个 schema / 66 条 `x-error-catalog` |
+| `openapi.yaml` | OpenAPI 3.1：**253 条路径 / 313 个操作 / 436 个 schema / 91 条 `x-error-catalog` 错误码**（2026-10-20 现读；以 `node scripts/v2/check-contract-sync.mjs --json` 为准） |
 | `events/*.yaml` | 领域事件 schema，按 `EventKind` 分类：`money` `trade` `content-access` `notification` `platform`，公共信封在 `envelope.yaml` |
-| `tests/contract.spec.ts` | 34 条契约自检：既校验本文件内部一致性，也把 `ErrorCode.java` / `ApiErrorEnvelope.java` / `EventKind.java` 与契约做**双向**比对 |
+| `tests/contract.spec.ts` | 35 条契约自检：既校验本文件内部一致性，也把 `ErrorCode.java` / `ApiErrorEnvelope.java` / `EventKind.java` 与契约做**双向**比对 |
 | `generated/typescript/schema.d.ts` | `pnpm api:generate` 产出，**提交进仓库**，客户端直接消费 |
 | `src/index.ts` | 协议常量（幂等键正则、禁用字段、可重试码、401 家族码）+ 生成类型再导出 |
 
@@ -29,7 +29,7 @@ node scripts/v2/check-contract-sync.mjs      # A 前端 / B 后端 双向对账�
 ## 七条协议规则（契约，不是建议）
 
 1. **前缀**：一律 `/api/v2`；没有 `/v1`，没有任何兼容旧客户端的业务路由。
-2. **游标分页**：请求 `cursor` + `limit`，响应 `{ items, nextCursor, hasMore }`；出现 `page/pageNum/pageSize/size/offset/total` 即测试失败。全部 30 个列表操作都打了 `x-list: true`，测试据此逐条检查。
+2. **游标分页**：请求 `cursor` + `limit`，响应 `{ items, nextCursor, hasMore }`；出现 `page/pageNum/pageSize/size/offset/total` 即测试失败。全部 112 个列表操作都打了 `x-list: true`（2026-10-20 现读），测试据此逐条检查。
 3. **幂等**：所有写操作声明 `Idempotency-Key`，格式 `^[A-Za-z0-9_-]{8,64}$`（与 `server-v2` `IdempotencyKey.ALLOWED` 一致），重放返回首次结果。
 4. **租户**：请求/响应体一律不含 `schoolId`；安全租户上下文由服务端从 access token 组装。跨校读取用显式命名（`/admin/*`、`/stats/*`），`tenantId` 只作为**响应**字段。
 5. **标量**：金额 = 整数 `*Minor` + 同级 `currency`；时间 = RFC3339 UTC `date-time`；ID = UUIDv7 字符串。
@@ -39,7 +39,7 @@ node scripts/v2/check-contract-sync.mjs      # A 前端 / B 后端 双向对账�
 ## 三个必须知道的解释性决定
 
 - **426 / 429 / 500 / 503 是横切响应**：只在 `components.responses` 与 `x-error-catalog` 声明一次，
-  不在 115 个操作下重复列举（否则文档体积翻三倍且无法保证一致）。测试断言「每个操作都恰好引用了目录里的错误」。
+  不在 313 个操作下重复列举（否则文档体积翻三倍且无法保证一致）。测试断言「每个操作都恰好引用了目录里的错误」。
 - **供应商回调不带 `Idempotency-Key`**：`POST /api/v2/callbacks/{wechat,tianque}/pay` 由微信/天阙服务器调用，
   它不会发这个头。两操作标了 `security: []`、`x-idempotency-source: provider-notification`、`x-provider-verification`，
   幂等键由回调适配器从供应商通知 ID 派生。测试里它们是唯一被允许的推导例外（`DERIVED_IDEMPOTENCY_OPERATIONS`）。
@@ -64,8 +64,8 @@ node scripts/v2/check-contract-sync.mjs      # A 前端 / B 后端 双向对账�
 
 1. `apps/admin/package.json` 与 `apps/mini-program/package.json` **不在本次允许改动的路径内**，所以两处尚未声明
    `@feige/api-contract` 依赖。等允许改 app 清单时，把相对 `import type` 换成裸包名 `@feige/api-contract`。
-2. Controller 落地后重跑 `node scripts/v2/check-contract-sync.mjs --require-backend`（现在后端侧打印
-   `SKIP —— 后端未接线`，且不视为通过）。
+2. Controller 已接线：2026-10-20 现读 `node scripts/v2/check-contract-sync.mjs --json` 为 **PASS**（B 段
+   313/313 操作有后端处理器、无处理器 0）；契约或 Controller 变更后仍须重跑该命令，不得以历史读数代替。
 3. 管理端 29 个 `/admin/**` 操作的允许角色写在 `x-roles`，需与后端的 `ActorRole` 守卫逐条核对。
    426 的目标版本：契约把 `details.minimumVersion` 标为**可选**，而 `V2GatewayGateFilter` 现在写的是
    `ApiErrorEnvelope.of(code, null, traceId)`（details 为 null）。强更弹窗要显示"升到哪个版本"，
@@ -79,5 +79,5 @@ node scripts/v2/check-contract-sync.mjs      # A 前端 / B 后端 双向对账�
 
 - 包风格对齐 `packages/shared-types` / `packages/i18n`：`"type": "module"`、`publishConfig.access: public`、
   本地 tsconfig（不碰全局 tsconfig）、vitest 单文件配置。
-- 测试里保留了一份手抄 `ROUTE_TABLE`（87 路径 → 方法）。它是**故意**从主执行文档复制的第二份证据：
+- 测试里保留了一份手抄 `ROUTE_TABLE`（253 路径 → 方法）。它是**故意**从主执行文档复制的第二份证据：
   只有当 openapi.yaml 和文档表格同时被改，测试才会通过，防止有人单方面改契约。

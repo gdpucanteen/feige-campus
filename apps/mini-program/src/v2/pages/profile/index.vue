@@ -1,7 +1,7 @@
 <template>
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-profile feige-page">
-    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>加载中…</text></view>
+    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.common.loading') }}</text></view>
 
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
@@ -9,17 +9,17 @@
       <!-- 管理模式黄条（仅管理员可见且手动开启后出现）：提醒当前处于管理视图，长按帖子/评论出管理菜单 -->
       <view v-if="adminModeEnabled" class="v2-profile__admin-banner">
         <view class="feige-i feige-i-shield-indigo v2-profile__admin-banner-icon" />
-        <text>管理模式已开启</text>
+        <text>{{ t('mini.common.adminModeOn') }}</text>
       </view>
 
       <!-- 账号受限状态卡（被禁言/被拉黑本人视角）：TODO(backend) 等 /auth/me 下发受限字段后由 store 驱动 -->
       <view v-if="restriction.kind === 'MUTED'" class="v2-profile__restrict-card">
-        <text class="v2-profile__restrict-title">禁言中</text>
+        <text class="v2-profile__restrict-title">{{ t('mini.profile.muted') }}</text>
         <text class="v2-profile__restrict-detail">{{ muteStatusText }}</text>
       </view>
       <view v-else-if="restriction.kind === 'BANNED'" class="v2-profile__restrict-card v2-profile__restrict-card--banned">
-        <text class="v2-profile__restrict-title">账号已被限制使用</text>
-        <text class="v2-profile__restrict-detail">如有疑问请联系平台客服</text>
+        <text class="v2-profile__restrict-title">{{ t('mini.profile.restricted') }}</text>
+        <text class="v2-profile__restrict-detail">{{ t('mini.profile.contactSupport') }}</text>
       </view>
 
       <!-- ══════════════════════════════════════════════════════════════════
@@ -40,18 +40,18 @@
           <text>{{ avatarInitial }}</text>
         </view>
         <view class="v2-profile__identity-main">
-          <text class="v2-profile__nickname">{{ user?.nickname || '同学' }}</text>
+          <text class="v2-profile__nickname">{{ user?.nickname || t('mini.profile.defaultNickname') }}</text>
           <view class="v2-profile__tags">
-            <text class="feige-tag">{{ user?.tenantName || `租户 ${user?.tenantId ?? '-'}` }}</text>
+            <text class="feige-tag">{{ user?.tenantName || t('mini.profile.tenantPrefix', { id: user?.tenantId ?? '-' }) }}</text>
             <text class="feige-tag" :class="verificationTone === 'ok' ? 'feige-tag--green' : 'feige-tag--orange'">{{ verificationLabel }}</text>
           </view>
         </view>
         <view class="v2-profile__identity-actions">
           <button
-            v-if="verificationLabel !== '已认证'"
+            v-if="verificationLabel !== t('mini.profile.verified')"
             class="feige-pill v2-profile__identity-btn"
             @tap="goAuth"
-          >去认证</button>
+          >{{ t('mini.profile.verifyCta') }}</button>
         </view>
       </view>
 
@@ -59,15 +59,15 @@
       <view class="v2-profile__stats">
         <view class="v2-profile__stat" @tap="go('/v2/pages-trade/favorites/index')">
           <text class="v2-profile__stat-num feige-num">{{ favoriteCount ?? '—' }}</text>
-          <text class="v2-profile__stat-label">我的收藏</text>
+          <text class="v2-profile__stat-label">{{ t('mini.profile.statFavorites') }}</text>
         </view>
         <view class="v2-profile__stat" @tap="goFollows('FOLLOWING')">
           <text class="v2-profile__stat-num feige-num">{{ followingCount ?? '—' }}</text>
-          <text class="v2-profile__stat-label">我的关注</text>
+          <text class="v2-profile__stat-label">{{ t('mini.profile.statFollowing') }}</text>
         </view>
         <view class="v2-profile__stat" @tap="goFollows('FOLLOWERS')">
           <text class="v2-profile__stat-num feige-num">{{ followersCount ?? '—' }}</text>
-          <text class="v2-profile__stat-label">粉丝</text>
+          <text class="v2-profile__stat-label">{{ t('mini.profile.statFollowers') }}</text>
         </view>
       </view>
       <!-- /① 顶部壳（身份卡 + 统计行 结束） -->
@@ -76,24 +76,24 @@
       <!-- 我的交易宫格（对标闲鱼"我的交易"）：发布 / 卖出 / 买入 / 在售 -->
       <view class="feige-card v2-profile__card">
         <view class="v2-profile__card-head">
-          <text class="v2-profile__card-title">我的交易</text>
+          <text class="v2-profile__card-title">{{ t('mini.profile.tradeTitle') }}</text>
         </view>
         <view class="v2-profile__trade-grid">
           <view class="v2-profile__trade-item" @tap="go('/v2/pages-trade/listing-publish/index')">
             <view class="feige-i feige-i-tag-gray v2-profile__trade-glyph" />
-            <text class="v2-profile__trade-label">我发布的</text>
+            <text class="v2-profile__trade-label">{{ t('mini.profile.tradePublished') }}</text>
           </view>
           <view class="v2-profile__trade-item" @tap="go('/v2/pages-trade/secondhand-order/index?tab=SELLER')">
             <view class="feige-i feige-i-receipt-gray v2-profile__trade-glyph" />
-            <text class="v2-profile__trade-label">我卖出的</text>
+            <text class="v2-profile__trade-label">{{ t('mini.profile.tradeSold') }}</text>
           </view>
           <view class="v2-profile__trade-item" @tap="go('/v2/pages-trade/secondhand-order/index?tab=BUYER')">
             <view class="feige-i feige-i-box-gray v2-profile__trade-glyph" />
-            <text class="v2-profile__trade-label">我买到的</text>
+            <text class="v2-profile__trade-label">{{ t('mini.profile.tradeBought') }}</text>
           </view>
           <view class="v2-profile__trade-item" @tap="go('/v2/pages-trade/secondhand-order/index?tab=MINE')">
             <view class="feige-i feige-i-star-gray v2-profile__trade-glyph" />
-            <text class="v2-profile__trade-label">我的在售</text>
+            <text class="v2-profile__trade-label">{{ t('mini.profile.tradeOnSale') }}</text>
           </view>
         </view>
       </view>
@@ -102,7 +102,7 @@
       <view class="feige-card v2-profile__card">
         <view class="v2-profile__card-head">
           <view class="feige-i feige-i-receipt-gray v2-profile__card-glyph" />
-          <text class="v2-profile__card-title">最近订单</text>
+          <text class="v2-profile__card-title">{{ t('mini.profile.recentOrders') }}</text>
           <text v-if="paymentsError" class="v2-profile__card-error">{{ paymentsError }}</text>
         </view>
         <view v-if="payments.length > 0" class="v2-profile__orders">
@@ -116,81 +116,81 @@
             <text class="v2-profile__order-state">{{ order.status }}</text>
           </view>
         </view>
-        <view v-else-if="!paymentsError" class="v2-profile__muted">暂无订单</view>
+        <view v-else-if="!paymentsError" class="v2-profile__muted">{{ t('mini.profile.noOrders') }}</view>
       </view>
 
       <!-- 功能入口：单色线性图标（与全站图标语言一致，Threads 式极简）；每个入口指向的消费端页面由对应功能提供；入口存在而页面缺失视为缺陷 -->
       <view class="feige-cells">
         <view class="feige-cell" @tap="go('/v2/pages-trade/notifications/index')">
           <view class="feige-i feige-i-bell-gray v2-profile__menu-glyph" />
-          <text class="feige-cell__label">通知中心</text>
+          <text class="feige-cell__label">{{ t('mini.profile.notifications') }}</text>
           <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
         </view>
         <view class="feige-cell" @tap="go('/v2/pages-trade/campus/index')">
           <view class="feige-i feige-i-building-gray v2-profile__menu-glyph" />
-          <text class="feige-cell__label">校园公告 · 活动</text>
+          <text class="feige-cell__label">{{ t('mini.profile.campusFeed') }}</text>
           <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
         </view>
         <view class="feige-cell" @tap="go('/v2/pages-trade/favorites/index')">
           <view class="feige-i feige-i-star-gray v2-profile__menu-glyph" />
-          <text class="feige-cell__label">我的收藏</text>
+          <text class="feige-cell__label">{{ t('mini.profile.statFavorites') }}</text>
           <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
         </view>
         <view class="feige-cell" @tap="go('/v2/pages-trade/membership/index')">
           <view class="feige-i feige-i-crown-gold v2-profile__menu-glyph" />
-          <text class="feige-cell__label">会员中心</text>
+          <text class="feige-cell__label">{{ t('mini.profile.membership') }}</text>
           <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
         </view>
         <view class="feige-cell" @tap="go('/v2/pages-trade/listing-publish/index')">
           <view class="feige-i feige-i-tag-gray v2-profile__menu-glyph" />
-          <text class="feige-cell__label">发布二手</text>
+          <text class="feige-cell__label">{{ t('mini.profile.publishSecondhand') }}</text>
           <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
         </view>
         <view class="feige-cell" @tap="go('/v2/pages-trade/rider-onboarding/index')">
           <view class="feige-i feige-i-box-gray v2-profile__menu-glyph" />
-          <text class="feige-cell__label">骑手入驻</text>
+          <text class="feige-cell__label">{{ t('mini.profile.riderOnboarding') }}</text>
           <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
         </view>
         <!-- 校园跑腿产品入口（F1 顶部减法）：信息流四宫格撤下后，跑腿的正式入口在"我的"；
              跑腿是独立产品线（下单/接单/骑手），不该占据信息流顶部的常驻卡位 -->
         <view class="feige-cell" @tap="go('/v2/pages-trade/errand-order/index')">
           <view class="feige-i feige-i-send-gray v2-profile__menu-glyph" />
-          <text class="feige-cell__label">校园跑腿</text>
+          <text class="feige-cell__label">{{ t('mini.profile.errand') }}</text>
           <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
         </view>
         <!-- 地址簿（V70）：跑腿取送/二手自取共用的常用地址管理 -->
         <view class="feige-cell" @tap="go('/v2/pages-trade/address-book/index')">
           <view class="feige-i feige-i-home-gray v2-profile__menu-glyph" />
-          <text class="feige-cell__label">地址簿</text>
+          <text class="feige-cell__label">{{ t('mini.profile.addressBook') }}</text>
           <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
         </view>
         <view class="feige-cell" @tap="go('/v2/pages/feedback/index')">
           <view class="feige-i feige-i-comment-gray v2-profile__menu-glyph" />
-          <text class="feige-cell__label">提交反馈</text>
+          <text class="feige-cell__label">{{ t('mini.profile.feedback') }}</text>
           <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
         </view>
         <!-- 切换学校（F1 顶部减法）：切校是身份/账号动作，入口随四宫格撤下移入"我的"；
              目标页由服务端重签租户令牌，旧校本地缓存整体清除（见 school-switch 页） -->
         <view class="feige-cell" @tap="go('/v2/pages/school-switch/index')">
           <view class="feige-i feige-i-building-gray v2-profile__menu-glyph" />
-          <text class="feige-cell__label">切换学校</text>
+          <text class="feige-cell__label">{{ t('mini.profile.switchSchool') }}</text>
           <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
         </view>
         <view class="feige-cell" @tap="goSettings">
           <view class="feige-i feige-i-gear-gray v2-profile__menu-glyph" />
-          <text class="feige-cell__label">设置</text>
+          <text class="feige-cell__label">{{ t('mini.profile.settings') }}</text>
           <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
         </view>
         <view class="feige-cell" @tap="goSecurity">
           <view class="feige-i feige-i-shield-gray v2-profile__menu-glyph" />
-          <text class="feige-cell__label">账号安全</text>
+          <text class="feige-cell__label">{{ t('mini.profile.accountSecurity') }}</text>
           <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
         </view>
         <!-- 管理模式开关：仅内容管理员（MODERATOR/SCHOOL_ADMIN/PLATFORM_ADMIN）可见；
              角色以服务端 me() 下发为准，普通用户整行不渲染 -->
         <view v-if="isAdminUser" class="feige-cell v2-profile__admin-cell" @tap="toggleAdminMode">
           <view class="feige-i feige-i-shield-indigo v2-profile__menu-glyph" />
-          <text class="feige-cell__label">管理模式</text>
+          <text class="feige-cell__label">{{ t('mini.profile.adminMode') }}</text>
           <!-- 手写开关（全站无 Taro <switch> 用例；手写 pill 与 Threads 拍平风一致） -->
           <view class="v2-profile__admin-toggle" :class="{ 'v2-profile__admin-toggle--on': adminModeEnabled }">
             <view class="v2-profile__admin-toggle-knob" />
@@ -208,21 +208,21 @@
         <view v-if="walletEntryVisible" class="feige-card v2-profile__card">
           <view class="v2-profile__card-head">
             <view class="feige-i feige-i-wallet-gray v2-profile__card-glyph" />
-            <text class="v2-profile__card-title">钱包</text>
-            <text class="v2-profile__card-link feige-press" @tap.stop="openWallet">充值 / 账单 ›</text>
+            <text class="v2-profile__card-title">{{ t('mini.profile.walletTitle') }}</text>
+            <text class="v2-profile__card-link feige-press" @tap.stop="openWallet">{{ t('mini.profile.walletLink') }}</text>
             <text v-if="walletError" class="v2-profile__card-error">{{ walletError }}</text>
           </view>
           <view v-if="wallet" class="v2-profile__wallet">
             <view class="v2-profile__amount">
               <text class="v2-profile__amount-value feige-num">{{ formatMoney(wallet.availableAmountMinor, wallet.currency) }}</text>
-              <text class="v2-profile__amount-label">可用</text>
+              <text class="v2-profile__amount-label">{{ t('mini.profile.walletAvailable') }}</text>
             </view>
             <view class="v2-profile__amount">
               <text class="v2-profile__amount-value feige-num">{{ formatMoney(wallet.frozenAmountMinor, wallet.currency) }}</text>
-              <text class="v2-profile__amount-label">冻结</text>
+              <text class="v2-profile__amount-label">{{ t('mini.profile.walletFrozen') }}</text>
             </view>
           </view>
-          <view v-else-if="!walletError" class="v2-profile__muted">尚未开通钱包，首笔充值/交易时自动开户</view>
+          <view v-else-if="!walletError" class="v2-profile__muted">{{ t('mini.profile.walletNotOpened') }}</view>
         </view>
 
         <!-- 会员推广位占位（OperationSlot 预留）：当前空占位零高度；
@@ -235,6 +235,7 @@
 
 <script setup lang="ts">
 import { useFontScale } from '../../shared/theme'
+import { useMiniI18n } from '../../i18n'
 
 /**
  * V2 平行实现：个人中心（身份 + 钱包 + 最近订单）。
@@ -256,17 +257,18 @@ import { accountRestriction, alertAccountRestrictionOnEnter, formatMuteRemaining
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { t } = useMiniI18n()
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 const BIZ_LABELS: Record<string, string> = {
-  WALLET_TOP_UP: '充值',
-  VIP: '会员',
-  AI_TOKEN: 'AI 点数',
-  SCORE_REDEEM: '积分兑换',
-  TIP: '打赏',
-  ERRAND: '跑腿',
-  SECONDHAND: '二手',
-  ACTIVITY: '活动',
+  get WALLET_TOP_UP() { return t('mini.enums.data.top-up') },
+  get VIP() { return t('mini.enums.data.membership') },
+  get AI_TOKEN() { return t('mini.enums.data.ai-credits') },
+  get SCORE_REDEEM() { return t('mini.enums.data.points-redemption') },
+  get TIP() { return t('mini.enums.data.tip') },
+  get ERRAND() { return t('mini.enums.data.errand') },
+  get SECONDHAND() { return t('mini.enums.data.secondhand') },
+  get ACTIVITY() { return t('mini.enums.data.event') },
 }
 
 const state = ref<PagePhase>('loading')
@@ -284,23 +286,24 @@ const paymentsError = ref('')
 const avatarInitial = computed(() => (user.value?.nickname || '?').slice(0, 1))
 
 const VERIFICATION_LABELS: Record<string, string> = {
-  UNVERIFIED: '未认证',
-  PENDING: '审核中',
-  VERIFIED: '已认证',
-  REJECTED: '未通过',
-  EXPIRED: '认证已过期',
-  REVOKED: '认证已撤销',
+  UNVERIFIED: 'mini.profile.verification.UNVERIFIED',
+  PENDING: 'mini.profile.verification.PENDING',
+  VERIFIED: 'mini.profile.verification.VERIFIED',
+  REJECTED: 'mini.profile.verification.REJECTED',
+  EXPIRED: 'mini.profile.verification.EXPIRED',
+  REVOKED: 'mini.profile.verification.REVOKED',
 }
 
 const verificationLabel = computed(() => {
-  // 认证状态一律渲染中文文案，绝不把英文枚举原样透给用户
-  if (verificationAbsent.value) return '未认证'
-  return VERIFICATION_LABELS[verification.value?.status ?? user.value?.verification ?? '']
+  // 认证状态一律渲染当前语言的文案，绝不把英文枚举原样透给用户
+  if (verificationAbsent.value) return t('mini.profile.verification.UNVERIFIED')
+  const key = VERIFICATION_LABELS[verification.value?.status ?? user.value?.verification ?? '']
     ?? VERIFICATION_LABELS[user.value?.verification ?? '']
-    ?? '未认证'
+    ?? 'mini.profile.verification.UNVERIFIED'
+  return t(key)
 })
 
-const verificationTone = computed(() => (verificationLabel.value === '已认证' ? 'ok' : 'warn'))
+const verificationTone = computed(() => (verificationLabel.value === t('mini.profile.verification.VERIFIED') ? 'ok' : 'warn'))
 
 // ---------- 管理模式（仅内容管理员可见开关；角色以服务端 me() 下发为准） ----------
 const isAdminUser = computed(() => isAdminRole(user.value?.role))
@@ -315,7 +318,7 @@ const restriction = accountRestriction
 const muteStatusText = computed(() => {
   if (restriction.value.kind !== 'MUTED') return ''
   const remaining = formatMuteRemaining(restriction.value.muteExpiresAt)
-  return remaining ? `剩余时间：${remaining}` : '永久禁言中'
+  return remaining ? t('mini.profile.muteRemaining', { remaining }) : t('mini.profile.mutedForever')
 })
 
 function bizLabel(bizType: string): string {
@@ -367,13 +370,13 @@ async function loadSections(): Promise<void> {
     // 未开户（RESOURCE_NOT_FOUND 404）不是错误：文案引导而非告警
     walletError.value = walletResult.reason instanceof V2ApiError && walletResult.reason.httpStatus === 404
       ? ''
-      : errorTextOf(walletResult.reason, '钱包信息加载失败')
+      : errorTextOf(walletResult.reason, t('mini.profile.errorWallet'))
   }
   if (paymentsResult.status === 'fulfilled') {
     payments.value = paymentsResult.value.items
   } else {
     payments.value = []
-    paymentsError.value = errorTextOf(paymentsResult.reason, '订单加载失败')
+    paymentsError.value = errorTextOf(paymentsResult.reason, t('mini.profile.errorOrders'))
   }
 }
 
@@ -404,7 +407,7 @@ async function load(options?: { silent?: boolean }): Promise<void> {
     state.value = 'success'
   } catch (cause) {
     if (!silent) {
-      const info = describePageError(cause, '个人信息加载失败')
+      const info = describePageError(cause, t('mini.profile.errorLoad'))
       errorText.value = info.text
       errorKind.value = info.kind
       state.value = 'error'

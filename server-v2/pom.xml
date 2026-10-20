@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="UTF-8"?>
+<?xml version="1.0" encoding="UTF-8"?>
 <project xmlns="http://maven.apache.org/POM/4.0.0"
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
@@ -57,6 +57,41 @@
              non-reproducible. Update this together with the release checklist. -->
         <dependency-check.version>10.0.4</dependency-check.version>
         <spotbugs.excludeFilterFile>${maven.multiModuleProjectDirectory}/v2-spotbugs-excludes.xml</spotbugs.excludeFilterFile>
+        <!--
+          R-16（2026-10-20 隔离实测修正）：jacoco:check 只能由 feige-bootstrap 执行。
+          父 profile 里的插件 execution 会被所有子模块继承；集成泳道下 modules 1–10 虽 Tests run: 0，
+          但 surefire/jacoco agent 仍会生成一个空的 target/jacoco-it.exec，check 读到 0% 覆盖后直接
+          BUILD FAILURE（首跑实测：feige-kernel "instructions covered ratio is 0.00, but expected
+          minimum is 0.75"）——"缺 data file 会自动跳过"的静态推断不成立。
+          因此用本属性把 check 默认跳过，仅 feige-bootstrap 在自己的 pom 里覆盖为 false。
+        -->
+        <v2.coverage.module.skip>true</v2.coverage.module.skip>
+        <!--
+          R-16 后端覆盖率闸（audit-report/report-source.md R-16）。
+
+          为什么绑在 -Pintegration 而不是默认单测泳道：
+            · 单测泳道历史实测 bootstrap 62.3%（deepdive/06 §R-16 ①），本仓覆盖率主缺口在集成面；
+              集成泳道（-Pintegration）里 modules 1–10 因 groups=integration 而 Tests run: 0，
+              真正有测试与覆盖数据的只有 feige-bootstrap。
+            · 可执行元素 = feige-bootstrap 的 BUNDLE INSTRUCTION 覆盖率；其余模块由
+              v2.coverage.module.skip 显式跳过——不能依赖 missing data file：空 exec 会让 check
+              判 0%，2026-10-20 首跑在 feige-kernel 实测 BUILD FAILURE（0.00 < 0.75）。
+
+          基线（2026-10-20 隔离实测，证据 audit-evidence/20261020-r06-r16-integration/）：
+            · 干净复跑（mvn -Pintegration test，BUILD SUCCESS，61 份 IT 报告 / 284 tests、
+              0 failures / 0 errors / 0 skipped）后，jacoco-it.exec 报告 bootstrap
+              INSTRUCTION covered=6412 / missed=4022 → **61.45%**。
+            · 中途一次 3 例环境错误（副本缺 repoFile 依赖）的读数 57.64% 是下限波动；以干净复跑
+              61.45% 标定。
+            · deepdive/06 引用的 81.4% 在本轮同 HEAD/同泳道**不可复现**（其 jacoco.csv 与本闸
+              jacoco-it.exec 的数据源/bundle 集合不同），因此不采用。
+          阈值 0.55 = 61.45% − 6.45pp 抖动余量（沿用"实测−6pp、只升不降"的棘轮纪律）；
+          该值已用 copy 目录 CLI 覆盖实跑正例（0.55 过），负例 0.99 稳定 BUILD FAILURE；
+          官方 pom 值 0.55 与实测一致。今后覆盖率上升后只允许上调本值，并留存新的 jacoco-it.csv
+          读数；若测得低于 0.55，不得改小阈值绕过，先确认是否真实回退。若未来 IT 分布到更多模块，
+          按模块分别补阈值。
+        -->
+        <v2.coverage.min.instruction>0.55</v2.coverage.min.instruction>
     </properties>
 
     <dependencyManagement>
@@ -244,6 +279,53 @@
             </properties>
             <build>
                 <plugins>
+                    <plugin>
+                        <groupId>org.jacoco</groupId>
+                        <artifactId>jacoco-maven-plugin</artifactId>
+                        <configuration>
+                            <!--
+                              R-16 覆盖率闸的专用数据文件：与单测泳道的 target/jacoco.exec 隔离，
+                              避免"集成泳道没跑测试却读到上一次单测的旧 exec"这种假绿/假红。
+                              集成泳道只有在真的有测试执行时才会产生这个文件；没有测试的模块
+                              由 jacoco:check 按 missing data file 跳过（不会用 0 覆盖误判）。
+                            -->
+                            <destFile>${project.build.directory}/jacoco-it.exec</destFile>
+                            <dataFile>${project.build.directory}/jacoco-it.exec</dataFile>
+                            <outputDirectory>${project.build.directory}/site/jacoco-it</outputDirectory>
+                        </configuration>
+                        <executions>
+                            <execution>
+                                <id>coverage-check</id>
+                                <!--
+                                  R-16：绑定 test 阶段（在继承的 jacoco:report 之后执行），
+                                  使 `mvn -Pintegration test` / `-pl feige-bootstrap test` 就能验证闸门；
+                                  不再需要额外的 -Pcoverage-gate profile。
+                                -->
+                                <phase>test</phase>
+                                <goals><goal>check</goal></goals>
+                                <configuration>
+                                    <!--
+                                      只有 feige-bootstrap 真正执行 check；其余模块继承到本 execution
+                                      但用 skip 跳过（不能依赖 missing data file 自动跳过：见 properties 注释）。
+                                    -->
+                                    <skip>${v2.coverage.module.skip}</skip>
+                                    <haltOnFailure>true</haltOnFailure>
+                                    <rules>
+                                        <rule>
+                                            <element>BUNDLE</element>
+                                            <limits>
+                                                <limit>
+                                                    <counter>INSTRUCTION</counter>
+                                                    <value>COVEREDRATIO</value>
+                                                    <minimum>${v2.coverage.min.instruction}</minimum>
+                                                </limit>
+                                            </limits>
+                                        </rule>
+                                    </rules>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
                     <plugin>
                         <groupId>org.apache.maven.plugins</groupId>
                         <artifactId>maven-surefire-plugin</artifactId>

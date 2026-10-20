@@ -1,0 +1,37 @@
+﻿==================================================================
+  肥哥校园 V2 —— 恢复演练（隔离库 + 只读对账）
+  环境=staging  目标隔离库=feige_campus_v2_drill@127.0.0.1:3308  DryRun=False
+==================================================================
+[07:16:48] [STEP] [1/6] 定位快照
+[07:16:48] [WARN] 未找到 manifest：按本地文件自算 sha256，PITR 起点与跨故障域状态无法证实（报告中已标注）
+[07:16:48] [PASS] 使用快照：full-20261019T230956Z.sql.gz  sha256=307ad240709fc4072e312ca19b25c5e770e0849a365ad49a547a625348154ad1  大小=253353  位点=n/a（缺 manifest，PITR 起点未知）
+[07:16:48] [STEP] [2/6] 校验快照 sha256
+[07:16:48] [PASS] PASS 快照完整性 :: 期望 307ad240709fc4072e312ca19b25c5e770e0849a365ad49a547a625348154ad1 实际 307ad240709fc4072e312ca19b25c5e770e0849a365ad49a547a625348154ad1  与 manifest 比对，不一致说明备份损坏或被篡改
+[07:16:48] [STEP] [3/6] 解压并导入隔离库（业务库不受影响）
+[07:16:48] [WARN] 隔离库就绪：feige_campus_v2_drill；dump 内的 USE/CREATE DATABASE 将被改写为该库，绝不指向 feige_campus_v2
+[07:16:48] [INFO] 解压完成：818602 字节
+[07:16:53] [PASS] PASS 快照可导入 :: 期望 0 实际 0  全量导入耗时见 steps.log
+[07:16:53] [STEP] [4/6] 账本 / 内容 / 事件对账（只读）
+[07:16:53] [PASS] 15 条对账 SQL 通过只读自检（无 UPDATE/DELETE/INSERT 等关键字）
+[07:16:53] [PASS] PASS 账本借贷平衡 :: 期望 0 实际 0  复式记账全局借贷差；非 0 即账本不平，禁止自动抹平。若某类事件确为单侧分录（如积分/AI 额度），须改按 business_event_id 配对校验后再启用本项
+[07:16:53] [PASS] PASS 分录链断裂数 :: 期望 0 实际 0  balance_after 必须与相邻分录金额衔接，不衔接说明账本被改写过
+[07:16:53] [PASS] PASS 业务事件重复入账 :: 期望 0 实际 0  同一 business_event_id 最多借贷各一条；超出说明幂等失效
+[07:16:53] [PASS] PASS 未冻结账户负余额数 :: 期望 0 实际 0  方向语义由 kind 决定，这里只抓未冻结账户的异常负值
+[07:16:53] [PASS] PASS 钱包视图与账本余额不一致数 :: 期望 0 实际 0  钱包是派生视图，必须与 ledger_account 物化余额一致
+[07:16:53] [PASS] PASS 已支付订单与账本金额差(分) :: 期望 0 实际 0  支付事实与账本对账；差异必须按补偿 runbook 人工处理，不得改数
+[07:16:54] [PASS] PASS 累计退款超过实付的订单数 :: 期望 0 实际 0  REFUND_EXCEEDS_PAID 在数据层也必须不存在
+[07:16:54] [PASS] PASS 已结算但无账本分录的结算单数 :: 期望 0 实际 0  结算状态与分录分离但对账
+[07:16:54] [PASS] PASS 超期未投递 outbox 事件数 :: 期望 0 实际 0  核心账务 RPO<=5min：超 5 分钟未投递即破线
+[07:16:54] [FAIL] FAIL 死信 OPEN 数 :: 期望 0 实际 4  死信不得静默丢弃，重放需人工授权（event_replay_request.money_event）
+[07:16:54] [PASS] PASS 未关闭的导入差异数 :: 期望 0 实际 0  带差异切换是禁止项（V4 迁移注释）
+[07:16:54] [PASS] PASS 内容策略快照缺失数 :: 期望 0 实际 0  发布时必须固化 policy_version，否则访问策略不可复现
+[07:16:54] [PASS] PASS 匿名内容缺少匿名别名数 :: 期望 0 实际 0  匿名承诺的技术护栏：匿名内容必须走别名，不得暴露真实作者
+[07:16:54] [PASS] PASS 内容状态非法值数 :: 期望 0 实际 0  状态机外取值说明写入路径绕过了不变量
+[07:16:54] [INFO] INFO 账本分录总数(快照规模) :: 期望 ANY 实际 0  与源库/上一轮演练比对用；不参与 PASS/FAIL 判定
+[07:16:54] [STEP] [5/6] 租户归属对账（schema_catalog 驱动）
+[07:16:55] [PASS] PASS TENANT_OWNED 表 tenant_id 空值 :: 期望 0/110 实际 0/110  
+[07:16:55] [STEP] [6/6] 输出报告
+[07:16:55] [INFO] 报告：C:\Users\Admin\Desktop\feige-campus\audit-evidence\restore-drill\20261020T071648Z\report.md
+[07:16:55] [INFO] 证据清单：C:\Users\Admin\Desktop\feige-campus\audit-evidence\restore-drill\20261020T071648Z\manifest.json classification=FAILED verified=False
+
+结论：FAIL —— 失败项 1 个；证据目录 C:\Users\Admin\Desktop\feige-campus\audit-evidence\restore-drill\20261020T071648Z

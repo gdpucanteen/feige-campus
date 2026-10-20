@@ -63,14 +63,10 @@ describe('v2 全端一致性棘轮', () => {
     expect(filesContaining('去登录')).toEqual([])
   })
 
-  it('学生认证动作键的待收口清单：只剩详情页受限按钮一处', () => {
-    // 这一条与上面两条**性质不同**，别照抄：上面断言"零命中"，这条断言的是一个
-    // **只允许变空的清单**。详情页第 28 行的页面级受限按钮（accessGranted=false）仍写
-    // 字面量，而该文件此刻正被并行会话持写（mtime 仍在推进），本轮不动它。
-    //
-    // 清单的语义是"欠账"，不是"豁免"：此刻恰好命中这 1 处 = 绿；一旦谁在**别处**再抄
-    // 一份同类文案 ⇒ 数组变长 ⇒ 立刻红（漂移被抓住）；一旦详情页也改用常量 ⇒ 数组变空
-    // ⇒ 也红。后者是**收口提醒**：那时请把这条断言从"清单"升级成上面那样的零命中。
-    expect(filesContaining('去完成学生认证')).toEqual(['pages/content-detail/index.vue'])
+  it('学生认证动作键与登录动作键都已收口：语言包是唯一字面量出处', () => {
+    // R-12 第二批：page-utils 的三段文案迁入 `mini.shared.*` 语言包（语言包不在 src/v2 扫描根），
+    // 详情页受限按钮也改用 studentVerifyActionText()——两条清单都该是零命中。
+    expect(filesContaining('去完成学生认证')).toEqual([])
+    expect(filesContaining('完成学生认证后可查看')).toEqual([])
   })
 })

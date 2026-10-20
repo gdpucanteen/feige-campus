@@ -4,38 +4,38 @@
     <!-- ══════ 顶部壳（低代码可配区） start ══════ -->
     <!-- Threads 顶栏三段式：取消 | 居中标题 | 占位；发布键沉到底栏 -->
     <view class="v2-epub__topbar">
-      <text class="v2-epub__cancel" @tap="cancelCompose">取消</text>
-      <text class="v2-epub__title">发布跑腿</text>
+      <text class="v2-epub__cancel" @tap="cancelCompose">{{ t('mini.common.cancel') }}</text>
+      <text class="v2-epub__title">{{ t('mini.common.publishErrand') }}</text>
       <view class="v2-epub__topbar-spacer" />
     </view>
     <!-- ══════ 顶部壳 end ══════ -->
 
     <!-- ══════ 业务芯（硬编码） start ══════ -->
     <view class="v2-epub__notice">
-      <text class="v2-epub__hint">填写路线、物品和价格发布悬赏，接单广场只展示已支付订单；支付托管接入前你的订单会保持"待支付"。</text>
+      <text class="v2-epub__hint">{{ t('mini.errandPublish.introHint') }}</text>
     </view>
 
     <view class="v2-epub__panel">
       <!-- 路线 -->
-      <view class="v2-epub__section-head"><text class="v2-epub__label">取货地点</text></view>
+      <view class="v2-epub__section-head"><text class="v2-epub__label">{{ t('mini.errandPublish.pickupLabel') }}</text></view>
       <view class="v2-epub__addr-row">
-        <input v-model="pickUpPoint" class="v2-epub__input v2-epub__input--addr" placeholder="如：一号宿舍楼菜鸟驿站" :maxlength="120" />
-        <text class="v2-epub__link feige-press" @tap="openAddressPicker('pickup')">地址簿</text>
+        <input v-model="pickUpPoint" class="v2-epub__input v2-epub__input--addr" :placeholder="t('mini.errandPublish.pickupPlaceholder')" :maxlength="120" />
+        <text class="v2-epub__link feige-press" @tap="openAddressPicker('pickup')">{{ t('mini.common.addressBook') }}</text>
       </view>
 
       <view class="v2-epub__swap feige-press" @tap="swapPoints">
         <view class="v2-epub__swap-icon">⇅</view>
-        <text class="v2-epub__swap-text">交换取/送</text>
+        <text class="v2-epub__swap-text">{{ t('mini.errandPublish.swap') }}</text>
       </view>
 
-      <view class="v2-epub__section-head"><text class="v2-epub__label">送达地点</text></view>
+      <view class="v2-epub__section-head"><text class="v2-epub__label">{{ t('mini.errandPublish.dropoffLabel') }}</text></view>
       <view class="v2-epub__addr-row">
-        <input v-model="deliverToPoint" class="v2-epub__input v2-epub__input--addr" placeholder="如：图书馆二楼自习区" :maxlength="120" />
-        <text class="v2-epub__link feige-press" @tap="openAddressPicker('dropoff')">地址簿</text>
+        <input v-model="deliverToPoint" class="v2-epub__input v2-epub__input--addr" :placeholder="t('mini.errandPublish.dropoffPlaceholder')" :maxlength="120" />
+        <text class="v2-epub__link feige-press" @tap="openAddressPicker('dropoff')">{{ t('mini.common.addressBook') }}</text>
       </view>
 
       <!-- 物品信息 -->
-      <view class="v2-epub__section-head"><text class="v2-epub__label">物品类型<i class="v2-epub__req">*</i></text></view>
+      <view class="v2-epub__section-head"><text class="v2-epub__label">{{ t('mini.errandPublish.itemTypeLabel') }}<i class="v2-epub__req">*</i></text></view>
       <view class="v2-epub__chips">
         <text
           v-for="t in ITEM_TYPES"
@@ -46,15 +46,15 @@
         >{{ t.label }}</text>
       </view>
 
-      <view class="v2-epub__section-head"><text class="v2-epub__label">物品描述</text></view>
-      <input v-model="itemDescription" class="v2-epub__input" placeholder="选填，如：一杯热奶茶，请勿倒置" :maxlength="120" />
+      <view class="v2-epub__section-head"><text class="v2-epub__label">{{ t('mini.errandPublish.itemDescLabel') }}</text></view>
+      <input v-model="itemDescription" class="v2-epub__input" :placeholder="t('mini.errandPublish.itemDescPlaceholder')" :maxlength="120" />
 
-      <view class="v2-epub__section-head"><text class="v2-epub__label">价值声明（元）</text></view>
-      <input v-model="itemValueYuanText" class="v2-epub__input" type="digit" placeholder="选填，如：25" />
-      <text class="v2-epub__hint">仅作丢损参考，平台不提供保价；超过 ¥5000 的物品请勿委托配送。</text>
+      <view class="v2-epub__section-head"><text class="v2-epub__label">{{ t('mini.errandPublish.valueLabel') }}</text></view>
+      <input v-model="itemValueYuanText" class="v2-epub__input" type="digit" :placeholder="t('mini.errandPublish.valuePlaceholder')" />
+      <text class="v2-epub__hint">{{ t('mini.errandPublish.valueHint') }}</text>
 
       <!-- 送达要求 -->
-      <view class="v2-epub__section-head"><text class="v2-epub__label">送达时限<i class="v2-epub__req">*</i></text></view>
+      <view class="v2-epub__section-head"><text class="v2-epub__label">{{ t('mini.errandPublish.deadlineLabel') }}<i class="v2-epub__req">*</i></text></view>
       <view class="v2-epub__chips">
         <text
           v-for="opt in WINDOW_OPTIONS"
@@ -65,10 +65,10 @@
         >{{ opt.label }}</text>
       </view>
       <text class="v2-epub__hint">
-        发单时间 {{ issuedAtText }}；要求 {{ requiredDeliveryText }} 前送达（超时可被骑手拒接/申诉）
+        {{ t('mini.tpl.order-time') }} {{ issuedAtText }}{{ t('mini.tpl.required-delivery-by') }} {{ requiredDeliveryText }} {{ t('mini.tpl.late-delivery-may-be-declined-or-appealed') }}
       </text>
 
-      <view class="v2-epub__section-head"><text class="v2-epub__label">预估距离</text></view>
+      <view class="v2-epub__section-head"><text class="v2-epub__label">{{ t('mini.errandPublish.distanceLabel') }}</text></view>
       <view class="v2-epub__chips">
         <text
           v-for="opt in DISTANCE_OPTIONS"
@@ -78,11 +78,11 @@
           @tap="distanceMeters = opt.meters"
         >{{ opt.label }}</text>
       </view>
-      <text class="v2-epub__hint">给骑手的参考信息：距离越远，越建议参考下方参考价定价。</text>
+      <text class="v2-epub__hint">{{ t('mini.errandPublish.distanceHint') }}</text>
 
       <!-- 价格 -->
-      <view class="v2-epub__section-head"><text class="v2-epub__label">悬赏金额（元）<i class="v2-epub__req">*</i></text></view>
-      <input v-model="feeYuanText" class="v2-epub__input v2-epub__price-input" type="digit" placeholder="如：12 或 12.50" />
+      <view class="v2-epub__section-head"><text class="v2-epub__label">{{ t('mini.errandPublish.feeLabel') }}<i class="v2-epub__req">*</i></text></view>
+      <input v-model="feeYuanText" class="v2-epub__input v2-epub__price-input" type="digit" :placeholder="t('mini.errandPublish.feePlaceholder')" />
       <text class="v2-epub__hint">{{ feeHint }}</text>
       <text class="v2-epub__hint">{{ suggestedFeeText }}</text>
     </view>
@@ -94,7 +94,7 @@
     <!-- Threads 式底部固定创作栏：右侧胶囊 CTA -->
     <view class="v2-epub__bottombar" :class="{ 'v2-epub__bottombar--h5nav': h5Runtime }">
       <button class="v2-epub__submit" :disabled="submitting" @tap="submit">
-        {{ submitting ? '发布中…' : '发布跑腿单' }}
+        {{ submitting ? t('mini.tpl.publishing') : t('mini.tpl.post-errand') }}
       </button>
     </view>
     <!-- ══════ 底部壳 end ══════ -->
@@ -111,6 +111,7 @@ import { createErrandOrder } from '../../services/api/trade'
 import type { AddressBookEntry, ErrandOrder } from '../../services/api/trade'
 import { errorTextOf, formatDateTime, formatMoney, parseYuanToMinor } from '../../pages/shared/page-utils'
 import { useFontScale } from '../../shared/theme'
+import { useMiniI18n } from '../../i18n'
 import FeigeAddressPicker from '../../pages/shared/FeigeAddressPicker.vue'
 
 /**
@@ -123,6 +124,7 @@ import FeigeAddressPicker from '../../pages/shared/FeigeAddressPicker.vue'
  *  - 支付渠道接入前订单保持 UNPAID：发布成功后跳订单详情并明示待支付状态。
  */
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { t } = useMiniI18n()
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 /* H5 端全局底栏（61PX）避让标记：weapp 无全局底栏不启用 */
 const h5Runtime = process.env.TARO_ENV === 'h5'
@@ -142,15 +144,15 @@ const MIN_FEE_YUAN = 2
 const MAX_FEE_YUAN = 100_000
 
 const ITEM_TYPES = [
-  { value: 'CATERING', label: '餐饮外卖' },
-  { value: 'DOCUMENT', label: '文件' },
-  { value: 'FRESH', label: '生鲜' },
-  { value: 'CAKE', label: '蛋糕' },
-  { value: 'FLOWER', label: '鲜花' },
-  { value: 'DIGITAL', label: '数码' },
-  { value: 'CLOTHING', label: '服饰' },
-  { value: 'EXPRESS', label: '帮取快递' },
-  { value: 'OTHER', label: '其他' },
+  { value: 'CATERING', get label() { return t('mini.enums.data.food-delivery') } },
+  { value: 'DOCUMENT', get label() { return t('mini.enums.data.documents') } },
+  { value: 'FRESH', get label() { return t('mini.enums.data.fresh-food') } },
+  { value: 'CAKE', get label() { return t('mini.enums.data.cake') } },
+  { value: 'FLOWER', get label() { return t('mini.enums.data.flowers') } },
+  { value: 'DIGITAL', get label() { return t('mini.enums.data.digital') } },
+  { value: 'CLOTHING', get label() { return t('mini.enums.data.apparel') } },
+  { value: 'EXPRESS', get label() { return t('mini.enums.data.parcel-pickup-2') } },
+  { value: 'OTHER', get label() { return t('mini.enums.data.other') } },
 ] as const
 
 const WINDOW_OPTIONS = [
@@ -303,13 +305,13 @@ const feeHint = computed(() => {
 
 const suggestedFeeText = computed(() => {
   const option = DISTANCE_OPTIONS.find((item) => item.meters === distanceMeters.value) ?? DISTANCE_OPTIONS[1]
-  return `参考价 ¥${option.suggestedYuan}（按预估距离估算，最终由你定价）`
+  return t('mini.errandPublish.suggestedFee', { amount: option.suggestedYuan })
 })
 
 function validate(): string {
-  if (!pickUpPoint.value.trim()) return '请填写取货地点'
-  if (!deliverToPoint.value.trim()) return '请填写送达地点'
-  if (!itemType.value) return '请选择物品类型'
+  if (!pickUpPoint.value.trim()) return t('mini.errandPublish.pickupRequired')
+  if (!deliverToPoint.value.trim()) return t('mini.errandPublish.dropoffRequired')
+  if (!itemType.value) return t('mini.errandPublish.itemTypeRequired')
   if (itemValueYuanText.value.trim() && itemValueMinor.value === null) return '价值声明须为不小于 0 的金额'
   if (itemValueMinor.value !== null && itemValueMinor.value > 500_000) return '价值声明不得超过 ¥5000'
   if (feeMinor.value === null) return '请填写有效的跑腿费（大于 0 元）'
@@ -346,7 +348,7 @@ async function submit(): Promise<void> {
       requiredRiderTier: 1,
       currency: 'CNY',
     })
-    void Taro.showToast({ title: '发布成功', icon: 'success' })
+    void Taro.showToast({ title: t('mini.common.published'), icon: 'success' })
     clearDraft()
     // 详情页如实显示 UNPAID 待支付；支付托管接入前不入接单广场
     setTimeout(() => {

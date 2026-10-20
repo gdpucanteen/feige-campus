@@ -1,0 +1,37 @@
+# 前端修复后运行证据 — 命令与环境原始记录（2026-10-20）
+
+采集时间: 2026-10-20 09:10:30 ~ 09:10:49 (Asia/Shanghai)
+工作目录: C:\Users\Admin\Desktop\feige-campus
+
+## 环境
+node -v  -> v26.4.0
+pnpm -v  -> 10.0.0
+vitest   -> v4.1.11 (由日志头确认)
+
+## HEAD
+git rev-parse HEAD
+bf3f92fca3dcf0038dc96dfd994925579cb26199
+git log -1 --format='%h %ad %s' --date=iso
+bf3f92fc 2026-10-20 06:55:13 +0800 feat(ci,ops): 发布流水线第一截 + 备份镜像工具链 + 小程序 i18n 债务登记
+
+## 工作树状态（运行时刻）
+git status --porcelain=v1 | wc -l  -> 159
+apps/admin 改动: 2 项（vite.config.ts = R-27 改动；.env.production 删除由其它会话产生）
+apps/mini-program/src + packages/i18n 改动: 63 项（R-12 i18n 未提交改动）
+3 项修复目标路径的 git status -> 0 项（修复代码与 spec 均在 HEAD，工作树未改）
+
+## 运行命令与退出码
+1) pnpm --filter @feige/admin exec vitest run src/v2/views/security/login-logs/index.spec.ts
+   exit 0; Test Files 1 passed; Tests 4 passed (4); log: admin-login-logs.spec.log
+2) pnpm --filter @feige/admin exec vitest run src/v2/views/security/policy/index.spec.ts
+   exit 0; Test Files 1 passed; Tests 5 passed (5); log: admin-policy.spec.log
+3) pnpm --filter @feige/admin exec vitest run src/v2/shared/reviewNotifications.spec.ts
+   exit 0; Test Files 1 passed; Tests 4 passed (4); log: admin-reviewNotifications-sse401.spec.log
+4) pnpm --filter @feige/mini-program exec vitest run
+   exit 0; Test Files 99 passed; Tests 1442 passed (1442); log: mini-program-full-vitest.log
+5) pnpm --filter @feige/i18n test
+   exit 0; 8 项门禁全 ✅; log: i18n-8-gates.log
+
+## 说明
+- 日志为命令原始输出（stdout+stderr 合并）；PowerShell 将 stderr 记录渲染为 `node.exe : ...` 属于原样输出。
+- 运行环境为 Node 26，vitest worker 会打印 ExperimentalWarning: localStorage is not available...（环境噪音，不影响结果）。

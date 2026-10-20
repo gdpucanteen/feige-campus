@@ -5,6 +5,7 @@
  * 解析失败必须可见（返回 issue），不允许静默用兜底色冒充主题生效。
  */
 import type { LowcodeThemeTokens } from '../../../../../../packages/api-contract/src/lowcode/theme-registry'
+import { t } from '../../i18n'
 
 // 类型上移到契约层（与 theme.ts 同源），此处转出以保持既有导入路径稳定。
 export type { LowcodeThemeTokens }
@@ -19,7 +20,7 @@ export function resolveTokenValue(reference: string, theme: LowcodeThemeTokens |
   const name = reference.slice('token:'.length)
   const value = theme?.[name]
   if (value === undefined || value === '') {
-    return { issue: `主题 token "${name}" 未在当前主题中定义` }
+    return { issue: t('mini.misc.tokenUndefined', { name }) }
   }
   return { value }
 }

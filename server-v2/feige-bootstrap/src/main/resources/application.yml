@@ -160,6 +160,9 @@ feige:
       # 留空 = 不限制（默认，不影响现有部署）；一旦配置，非白名单 IP 访问 /api/v2/admin/** 一律 403。
       # 例：ip-whitelist: "203.0.113.10, 10.20.0.0/16"
       ip-whitelist: ${FEIGE_V2_ADMIN_IP_WHITELIST:}
+      # 空表 fail-closed 开关（R-13）：true 时启动期读 admin_ip_whitelist，空表直接拒绝启动。
+      # 缺省 false（dev/staging 维持旧行为）；prod profile 覆盖为 true（可显式环境变量降档）。
+      require-configured: ${FEIGE_V2_ADMIN_IP_WHITELIST_REQUIRED:false}
     # 本文件里 feige.v2.* 真正有绑定目标的只有这几段：V2Secrets（prefix=feige.v2.security，
     # record 分量只有 jwt / crypto）、V2ExternalProperties（feige.v2 下的 search/storage/…）、
     # V2RateLimitProperties（feige.v2.ratelimit）、V2GatewayProperties（feige.v2.release）、
@@ -275,6 +278,12 @@ feige:
         # 微信新客授权手机号后无感建号落在哪所学校（此刻用户还没选校）
         default-school-id: ${FEIGE_V2_IDENTITY_WECHAT_DEFAULT_SCHOOL_ID:1}
     payment:
+      # 支付/渠道回调的应用层来源 IP 白名单（R-13，逗号分隔 IP/CIDR，IPv4/IPv6）。
+      # **fail-closed**：留空 = 所有 /api/v2/callbacks/** 一律 403（不配白名单等于没有回调入口）；
+      # 部署必须显式设置 PAYMENT_CALLBACK_IPS，并与 nginx callback-ip.inc 的白名单保持一致。
+      # 本机/测试回环同样必须显式写 127.0.0.1，应用不提供"默认信任本机"的暗门。
+      # 消费点：CallbackIpAllowlistFilter（注册在认证过滤器之前，路径规范化后匹配）。
+      callback-ips: ${PAYMENT_CALLBACK_IPS:}
       # 这一组键名必须与 V2MoneyConfiguration.V2WechatPayProperties 逐字对应：
       # @ConfigurationProperties 默认忽略未知键，写错一个名字不会报错，只会静默拿到 null/false——
       # 上一次这里就是 V1 的 *-path 键名（证书走文件路径），V2 读不到却照常启动。
@@ -442,9 +451,16 @@ spring:
       on-profile: prod
 feige:
   v2:
-    # 这里刻意没有 callback-ip-whitelist：V1 的 PaymentCallbackIpFilter 尚未迁入 V2，
-    # 配了也没有实现读它（旧文件写着这一行并声称"prod 下为空会阻断启动"，是假事实）。
-    # 回调当前的把关是平台证书验签（未配置即 503，报文不进收件箱），见台账登记。
+    # R-13：prod 强制要求管理后台 IP 白名单表非空——空表 = 管理端入口对全网可访问，
+    # 这是 fail-open。开关由 bootstrap 启动校验 AdminIpWhitelistStartupCheck 消费：
+    # 为空直接拒绝启动（错误信息带可操作的补齐命令）。dev/staging 默认 false（维持旧行为），
+    # 由部署方决定是否在 staging 提前打开；prod 只允许用环境变量显式降档（不建议）。
+    admin:
+      require-configured: ${FEIGE_V2_ADMIN_IP_WHITELIST_REQUIRED:true}
+    # 这里刻意没有 callback-ip-whitelist 这个历史键：V2 的消费点已改为
+    # feige.v2.payment.callback-ips（应用层白名单，见 CallbackIpAllowlistFilter）。
+    # 回调的双层把关：边缘 nginx callback-ip.inc + 应用层白名单（均 fail-closed），
+    # 供应商签名验签仍是报文真实性判据，三者互不替代。
     # require-mfa-for-admin 同理已删：AdminMfaService 对高风险动作无条件 fail-closed 强制 MFA，
     # 没有任何开关读这个键——留着会误导值班以为可以在 prod 关掉 MFA。
     capabilities:

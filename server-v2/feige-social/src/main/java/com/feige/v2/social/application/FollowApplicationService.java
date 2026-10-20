@@ -146,6 +146,16 @@ TimeProvider time, UnitOfWork unitOfWork) {
      * 反过来也别拿 items.size() 当总数——那正是此前主页"关注数"超过一页就恒显示 "99+" 的原因。
      */
     public record FollowListResult(List<FollowEntry> items, String nextCursor, boolean hasMore, long total) {
+
+        /** 防御性拷贝：分页结果是只读快照（SpotBugs EI_EXPOSE_REP/REP2）。 */
+        public FollowListResult {
+            items = List.copyOf(items);
+        }
+
+        @Override
+        public List<FollowEntry> items() {
+            return List.copyOf(items);
+        }
     }
 
     public FollowListResult entries(ViewerAccess viewer, PublicId targetId, boolean followers, String cursor,

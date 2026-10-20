@@ -1,0 +1,6 @@
+﻿MYSQL_USER=feige_v2_backup
+MYSQL_DATABASE=feige_campus_v2
+OBJECT_STORAGE_URI=
+MYSQL_HOST=mysql
+PUSH_GATEWAY_URL=http://pushgateway:9091
+BACKUP_ROOT=/backup

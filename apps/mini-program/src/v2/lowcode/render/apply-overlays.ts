@@ -48,8 +48,9 @@ export interface DegradePlan {
   targetNodeIds: ReadonlySet<string>
 }
 
-/** 降级后的展示标题（≤30 字符：受 error-state propsSchema 的 str(1,30) 约束）。 */
-const DEGRADED_TITLE = '信息加载失败，暂不可操作'
+import { t } from '../../i18n'
+
+const DEGRADED_TITLE = () => t('mini.misc.degradedTitle')
 
 /**
  * 降级为**已登记且已实现**的 error-state 组件：红字错误块、无 events（点不动）、无子节点。
@@ -62,7 +63,7 @@ function degradeNode(node: LowcodeComponentNode): LowcodeComponentNode {
     ...rest,
     componentType: 'error-state',
     componentVersion: '1.0.0',
-    props: { title: DEGRADED_TITLE },
+    props: { title: DEGRADED_TITLE() },
     style: {},
     events: [],
     visibleWhen: null,

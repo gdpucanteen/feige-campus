@@ -12,8 +12,10 @@
 #   * 本脚本只读导出，绝不写业务库；恢复路径见 scripts/v2/restore-drill.ps1。
 #   * RPO<=5min 不是靠这个全量脚本达到的：全量给基线，5 分钟目标靠 binlog 保留 +
 #     托管侧增量（见 docs/architecture-v2/RPO-RTO.md 第 2 节）。
-#   * 上传到跨故障域对象存储后才算"有备份"；OBJECT_STORAGE_URI 为空时脚本明确以
-#     退出码 3 结束（本地产物保留），避免"只落在同一故障域"被当成成功。
+#   * 上传到跨故障域对象存储后才算"有备份"；以下三种"未成功上传"都以退出码 3 结束
+#     （本地产物保留）：OBJECT_STORAGE_URI 为空（skipped）、上传后读回不符（mismatch）、
+#     上传过程本身失败（failed，2026-10-20 起不再继承工具退出码 5 且必写 manifest）。
+#     这样 runbook 只需判 exit 3，不会把"连接失败"误读成未知错误。
 # ============================
 set -eu
 
@@ -30,6 +32,11 @@ OBJECT_STORAGE_URI="${OBJECT_STORAGE_URI:-}"       # 例：s3://feige-v2-backup/
 OBJECT_STORAGE_TOOL="${OBJECT_STORAGE_TOOL:-auto}" # auto|rclone|aws|gcs|none
 PUSH_GATEWAY_URL="${PUSH_GATEWAY_URL:-}"
 KEEP_LOCAL_WHEN_REMOTE_OK="${KEEP_LOCAL_WHEN_REMOTE_OK:-true}"
+# 上传重试策略：整轮备份由 backup-loop.sh 周期重跑，单次上传不应无限等（2026-10-20 实测：
+# 不可达端点时 rclone 默认 3×10 重试单条命令约 11 分钟，两条命令串跑 22 分钟才 exit 3）。
+# 默认 2 次重试 × 3 次低层重试；可用 BACKUP_RCLONE_RETRIES / BACKUP_RCLONE_LOW_LEVEL_RETRIES 覆盖。
+BACKUP_RCLONE_RETRIES="${BACKUP_RCLONE_RETRIES:-2}"
+BACKUP_RCLONE_LOW_LEVEL_RETRIES="${BACKUP_RCLONE_LOW_LEVEL_RETRIES:-3}"
 
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 OUT_DIR="${BACKUP_ROOT}/v2"
@@ -167,20 +174,37 @@ if [ -n "${OBJECT_STORAGE_URI}" ] && [ "${OBJECT_STORAGE_TOOL}" != "none" ]; the
         elif command -v gcsutil >/dev/null 2>&1 || command -v gsutil >/dev/null 2>&1; then TOOL="gsutil"
         else TOOL="none"; fi
     fi
-    case "${TOOL}" in
-      rclone)  rclone copyto "${DUMP_FILE}" "${OBJECT_STORAGE_URI%/}/${BASE_NAME}.sql.gz"
-               rclone copyto "${DUMP_FILE}.sha256" "${OBJECT_STORAGE_URI%/}/${BASE_NAME}.sql.gz.sha256" ;;
-      aws)     AWS_ACCESS_KEY_ID="${OBJECT_STORAGE_ACCESS_KEY:-}" \
-               AWS_SECRET_ACCESS_KEY="${OBJECT_STORAGE_SECRET_KEY:-}" \
-               aws s3 cp "${DUMP_FILE}" "${OBJECT_STORAGE_URI%/}/${BASE_NAME}.sql.gz" --only-show-errors
-               AWS_ACCESS_KEY_ID="${OBJECT_STORAGE_ACCESS_KEY:-}" \
-               AWS_SECRET_ACCESS_KEY="${OBJECT_STORAGE_SECRET_KEY:-}" \
-               aws s3 cp "${DUMP_FILE}.sha256" "${OBJECT_STORAGE_URI%/}/${BASE_NAME}.sql.gz.sha256" --only-show-errors ;;
-      gsutil)  gsutil -m cp "${DUMP_FILE}" "${OBJECT_STORAGE_URI%/}/${BASE_NAME}.sql.gz"
-               gsutil -m cp "${DUMP_FILE}.sha256" "${OBJECT_STORAGE_URI%/}/${BASE_NAME}.sql.gz.sha256" ;;
-      *)       log "WARN: 本镜像里没有 rclone/aws/gsutil 任一工具 ⇒ 即使配了 OBJECT_STORAGE_URI，跨故障域副本也永远不会产生（本轮不计为可用备份）。要收口得换/加带上传工具的镜像，见 docs/architecture-v2/RPO-RTO.md 的 RPO 行"; TOOL="none" ;;
-    esac
-    if [ "${TOOL}" != "none" ]; then
+    # 上传过程本身失败（连接拒绝/DNS/TLS/403/超时）必须收敛为 failed 状态，不能让 set -e
+    # 直接带着工具退出码终止脚本：2026-10-20 实测不可达端点时 rclone 退出 5 → 脚本在写 manifest
+    # 与 exit-3 语义之前中止，留下"有本地 dump、无 manifest、退出码 5"的三不像现场，
+    # 与 runbook 里"exit 3 = 不计为可用备份"的承诺不一致。
+    # 注意：if ! { … } 会抑制 set -e，所以两条命令必须用 && 串联而不是换行并列——
+    # 否则第一条（dump）失败后仍会执行第二条（sha256）并再跑满一轮重试，失败检测时间翻倍。
+    if ! {
+      case "${TOOL}" in
+        rclone)  rclone copyto "${DUMP_FILE}" "${OBJECT_STORAGE_URI%/}/${BASE_NAME}.sql.gz" \
+                     --retries "${BACKUP_RCLONE_RETRIES}" --low-level-retries "${BACKUP_RCLONE_LOW_LEVEL_RETRIES}" \
+                 && rclone copyto "${DUMP_FILE}.sha256" "${OBJECT_STORAGE_URI%/}/${BASE_NAME}.sql.gz.sha256" \
+                     --retries "${BACKUP_RCLONE_RETRIES}" --low-level-retries "${BACKUP_RCLONE_LOW_LEVEL_RETRIES}" ;;
+        aws)     AWS_ACCESS_KEY_ID="${OBJECT_STORAGE_ACCESS_KEY:-}" \
+                 AWS_SECRET_ACCESS_KEY="${OBJECT_STORAGE_SECRET_KEY:-}" \
+                 aws s3 cp "${DUMP_FILE}" "${OBJECT_STORAGE_URI%/}/${BASE_NAME}.sql.gz" --only-show-errors \
+                 && AWS_ACCESS_KEY_ID="${OBJECT_STORAGE_ACCESS_KEY:-}" \
+                 AWS_SECRET_ACCESS_KEY="${OBJECT_STORAGE_SECRET_KEY:-}" \
+                 aws s3 cp "${DUMP_FILE}.sha256" "${OBJECT_STORAGE_URI%/}/${BASE_NAME}.sql.gz.sha256" --only-show-errors ;;
+        gsutil)  gsutil -m cp "${DUMP_FILE}" "${OBJECT_STORAGE_URI%/}/${BASE_NAME}.sql.gz" \
+                 && gsutil -m cp "${DUMP_FILE}.sha256" "${OBJECT_STORAGE_URI%/}/${BASE_NAME}.sql.gz.sha256" ;;
+        *)       false ;;
+      esac
+    }; then
+        if [ "${TOOL}" = "none" ]; then
+            log "WARN: 本镜像里没有 rclone/aws/gsutil 任一工具 ⇒ 即使配了 OBJECT_STORAGE_URI，跨故障域副本也永远不会产生（本轮不计为可用备份）。要收口得换/加带上传工具的镜像，见 docs/architecture-v2/RPO-RTO.md 的 RPO 行"
+        else
+            UPLOAD_STATE="failed"
+            log "FATAL: 上传到对象存储失败（TOOL=${TOOL} uri=${OBJECT_STORAGE_URI}）——本地产物保留，本轮不计为可用备份（不推 last_success 指标）" >&2
+        fi
+    fi
+    if [ "${TOOL}" != "none" ] && [ "${UPLOAD_STATE}" != "failed" ]; then
         # 上传后必须读回远端比对（fullaudit-20261006 D-FA-088）：整包回读哈希的带宽翻倍
         # 留给 restore-drill 全量核；这里读回 sidecar 校验和 + 远端文件大小——两者都符合
         # 才计为可用副本。不符时不删本地产物，UPLOAD_STATE=mismatch 走 exit 3 的

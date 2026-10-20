@@ -1,0 +1,8 @@
+﻿copy exit=1 contract=1 rabbit=1 (robocopy 0-7 = success)
+since=2026-10-20T00:00:35Z
+copy=C:\Users\Admin\AppData\Local\Temp\r06-integration3-20261020-080020\server-v2
+mvn exit=0
+assert exit=0
+jacoco-report exit=0
+jacoco-positive exit=0 (expected 0)
+jacoco-negative exit=1 (expected non-zero)

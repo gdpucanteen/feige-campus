@@ -8,22 +8,22 @@
     <!-- Threads 顶栏三段式：返回 | 居中标题 | 占位 -->
     <view class="v2-wallet__topbar">
       <view class="v2-wallet__back feige-press" @tap="goBack"><view class="feige-i feige-i-chevron-gray v2-wallet__back-icon" /></view>
-      <text class="v2-wallet__title">钱包</text>
+      <text class="v2-wallet__title">{{ t('mini.wallet.title') }}</text>
       <view class="v2-wallet__topbar-spacer" />
     </view>
 
     <!-- 余额头：未开户（404）是合法状态——首笔充值时自动开户；可用余额大号突出 -->
     <view class="v2-wallet__balance">
       <template v-if="wallet">
-        <text class="v2-wallet__balance-label">可用余额</text>
+        <text class="v2-wallet__balance-label">{{ t('mini.wallet.available') }}</text>
         <text class="v2-wallet__balance-value feige-num">{{ formatMoney(wallet.availableAmountMinor, wallet.currency) }}</text>
         <view class="v2-wallet__amount-row">
-          <view class="v2-wallet__amount"><text class="v2-wallet__amount-value feige-num">{{ formatMoney(wallet.frozenAmountMinor, wallet.currency) }}</text><text class="v2-wallet__amount-label">冻结中</text></view>
+          <view class="v2-wallet__amount"><text class="v2-wallet__amount-value feige-num">{{ formatMoney(wallet.frozenAmountMinor, wallet.currency) }}</text><text class="v2-wallet__amount-label">{{ t('mini.wallet.frozen') }}</text></view>
         </view>
       </template>
       <view v-else-if="walletLoading" class="feige-phase"><view class="feige-spinner" /></view>
       <view v-else-if="walletError" class="v2-wallet__balance-error">{{ walletError }}</view>
-      <view v-else class="v2-wallet__balance-empty">尚未开通钱包，首笔充值自动开户</view>
+      <view v-else class="v2-wallet__balance-empty">{{ t('mini.wallet.notOpened') }}</view>
     </view>
     <!-- ═══════════════════════════════════════════════════════════
          顶部壳 end
@@ -36,8 +36,8 @@
          ═══════════════════════════════════════════════════════════ -->
     <!-- 充值：渠道未开通（503）时如实提示——绝不假装成功；大胶囊 CTA -->
     <view class="v2-wallet__topup">
-      <input v-model="topupYuan" class="v2-wallet__topup-input" type="digit" placeholder="输入充值金额（元）" />
-      <button class="v2-wallet__topup-btn feige-press" :disabled="!topupYuan || topupBusy" @tap="submitTopUp">充值</button>
+      <input v-model="topupYuan" class="v2-wallet__topup-input" type="digit" :placeholder="t('mini.wallet.topupPlaceholder')" />
+      <button class="v2-wallet__topup-btn feige-press" :disabled="!topupYuan || topupBusy" @tap="submitTopUp">{{ t('mini.wallet.topupCta') }}</button>
     </view>
     <text v-if="topupHint" class="v2-wallet__topup-hint" :class="{ 'v2-wallet__topup-hint--error': topupHintError }">{{ topupHint }}</text>
     <!-- ═══════════════════════════════════════════════════════════
@@ -49,12 +49,12 @@
          ═══════════════════════════════════════════════════════════ -->
     <!-- 账单流水 -->
     <view class="v2-wallet__ledger">
-      <text class="v2-wallet__ledger-title">账单</text>
-      <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>正在加载账单…</text></view>
+      <text class="v2-wallet__ledger-title">{{ t('mini.wallet.ledgerTitle') }}</text>
+      <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.wallet.ledgerLoading') }}</text></view>
       <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="loadLedger" />
       <view v-else-if="state === 'empty'" class="feige-phase">
         <view class="feige-empty__icon"><view class="feige-i feige-i-receipt-indigo v2-wallet__empty-glyph" /></view>
-        <text class="feige-empty__title">暂无账单</text>
+        <text class="feige-empty__title">{{ t('mini.wallet.ledgerEmpty') }}</text>
       </view>
       <template v-else>
         <view v-for="entry in ledger" :key="entry.entryId" class="v2-wallet__ledger-row">
@@ -66,9 +66,9 @@
             {{ entry.direction === 'CREDIT' ? '+' : '−' }}{{ formatMoney(entry.amountMinor, entry.currency) }}
           </text>
         </view>
-        <view v-if="loadingMore" class="feige-more">正在加载更多…</view>
-        <view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} · 点击重试</view>
-        <view v-else-if="exhausted" class="feige-more feige-more--end">已经到底了</view>
+        <view v-if="loadingMore" class="feige-more">{{ t('mini.wallet.loadingMore') }}</view>
+        <view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} · {{ t('mini.wallet.retrySuffix') }}</view>
+        <view v-else-if="exhausted" class="feige-more feige-more--end">{{ t('mini.wallet.exhausted') }}</view>
       </template>
     </view>
     <!-- ═══════════════════════════════════════════════════════════
@@ -90,6 +90,9 @@ import Taro, { useReachBottom } from '@tarojs/taro'
 import { getWallet, ledgerPager, topUp, type LedgerEntry, type WalletAccount } from '../../services/api/money'
 import { errorTextOf, formatDateTime, formatMoney, parseYuanToMinor, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
+import { useMiniI18n } from '../../i18n'
+
+const { t } = useMiniI18n()
 
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const isH5 = process.env.TARO_ENV === 'h5'
@@ -112,12 +115,22 @@ const moreError = ref('')
 const exhausted = ref(false)
 let pager: ReturnType<typeof ledgerPager> | null = null
 
-const CATEGORY_LABELS: Record<string, string> = {
-  TOP_UP: '充值', PAYMENT: '支付', REFUND: '退款', SETTLEMENT: '结算', WITHDRAWAL: '提现',
-  TIP: '打赏', SCORE_REDEEM: '积分兑换', AI_USAGE: 'AI 用量', AI_REFUND: 'AI 退款', ADJUSTMENT: '调整',
+/** 账单分类 → i18n 键（未登记分类原样展示，不替服务端编分类）。 */
+const CATEGORY_KEY: Record<string, string> = {
+  TOP_UP: 'mini.wallet.category.TOP_UP',
+  PAYMENT: 'mini.wallet.category.PAYMENT',
+  REFUND: 'mini.wallet.category.REFUND',
+  SETTLEMENT: 'mini.wallet.category.SETTLEMENT',
+  WITHDRAWAL: 'mini.wallet.category.WITHDRAWAL',
+  TIP: 'mini.wallet.category.TIP',
+  SCORE_REDEEM: 'mini.wallet.category.SCORE_REDEEM',
+  AI_USAGE: 'mini.wallet.category.AI_USAGE',
+  AI_REFUND: 'mini.wallet.category.AI_REFUND',
+  ADJUSTMENT: 'mini.wallet.category.ADJUSTMENT',
 }
 function categoryLabel(category: string): string {
-  return CATEGORY_LABELS[category] ?? category
+  const key = CATEGORY_KEY[category]
+  return key ? t(key) : category
 }
 
 async function loadWallet(): Promise<void> {
@@ -150,7 +163,7 @@ async function loadLedger(): Promise<void> {
 
 function describeKind(cause: unknown): PageErrorKind {
   const message = errorTextOf(cause)
-  if (message.includes('认证') || message.includes('登录')) return 'auth'
+  if (message.includes(t('mini.tpl.verification')) || message.includes(t('mini.common.signIn'))) return 'auth'
   return 'error'
 }
 
@@ -163,7 +176,7 @@ async function loadMore(): Promise<void> {
     ledger.value = [...ledger.value, ...page.items]
     exhausted.value = !page.hasMore
   } catch (cause) {
-    moreError.value = errorTextOf(cause, '加载更多失败')
+    moreError.value = errorTextOf(cause, t('mini.wallet.error.loadMoreFailed'))
   } finally {
     loadingMore.value = false
   }
@@ -174,7 +187,7 @@ async function submitTopUp(): Promise<void> {
   const amountMinor = parseYuanToMinor(topupYuan.value)
   if (amountMinor === null) {
     // 不静默 return：格式不合要让用户当场看见为什么没发请求
-    topupHint.value = '金额格式不对：最多两位小数，且必须大于 0'
+    topupHint.value = t('mini.wallet.hint.badAmount')
     topupHintError.value = true
     return
   }
@@ -190,21 +203,22 @@ async function submitTopUp(): Promise<void> {
     if (cashier && !isH5) {
       try {
         await Taro.requestPayment(cashier)
-        topupHint.value = `充值成功 ${formatMoney(result.amountMinor, result.currency)}，余额已更新`
+        topupHint.value = t('mini.wallet.hint.topupSuccess', { amount: formatMoney(result.amountMinor, result.currency) })
         topupYuan.value = ''
       } catch (payCause) {
-        topupHint.value = `支付未完成：${payCause instanceof Error && payCause.message ? payCause.message : '用户取消或渠道失败'}，可稍后重试`
+        const reason = payCause instanceof Error && payCause.message ? payCause.message : t('mini.wallet.hint.payCancelled')
+        topupHint.value = t('mini.wallet.hint.payUnfinished', { reason })
         topupHintError.value = true
       }
     } else {
-      topupHint.value = `已创建充值单（${formatMoney(result.amountMinor, result.currency)}），请完成支付`
+      topupHint.value = t('mini.wallet.hint.topupCreated', { amount: formatMoney(result.amountMinor, result.currency) })
       topupYuan.value = ''
     }
     await Promise.all([loadWallet(), loadLedger()])
   } catch (cause) {
-    const message = errorTextOf(cause, '充值失败，请稍后重试')
-    topupHint.value = message.includes('tenant-merchants') || message.includes('商户号')
-      ? '支付渠道未开通：需先完成微信商户配置'
+    const message = errorTextOf(cause, t('mini.wallet.error.topupFailed'))
+    topupHint.value = message.includes('tenant-merchants') || message.includes(t('mini.tpl.merchant-no'))
+      ? t('mini.wallet.hint.channelNotOpen')
       : message
     topupHintError.value = true
   } finally {

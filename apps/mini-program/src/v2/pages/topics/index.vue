@@ -4,37 +4,38 @@
     <!-- ══════ 顶部壳（低代码可配区） start ══════ -->
     <view class="v2-topics__topbar">
       <view class="v2-topics__back feige-press" @tap="goBack"><view class="feige-i feige-i-chevron-gray v2-topics__back-icon" /></view>
-      <text class="v2-topics__title">话题</text>
+      <text class="v2-topics__title">{{ t('mini.topics.title') }}</text>
     </view>
     <!-- ══════ 顶部壳 end ══════ -->
 
     <!-- ══════ 业务芯（硬编码） start ══════ -->
-    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>正在加载话题…</text></view>
+    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.topics.loading') }}</text></view>
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
     <view v-else-if="state === 'empty'" class="feige-phase">
       <view class="feige-empty__icon"><view class="feige-i feige-i-comment-gray v2-topics__empty-glyph" /></view>
-      <text class="feige-empty__title">还没有话题</text>
-      <text class="feige-empty__copy">话题由学校运营创建，稍后再来看看。</text>
+      <text class="feige-empty__title">{{ t('mini.topics.emptyTitle') }}</text>
+      <text class="feige-empty__copy">{{ t('mini.topics.emptyCopy') }}</text>
     </view>
     <view v-else class="v2-topics__list">
       <view v-for="topic in items" :key="topic.id" class="v2-topics__row feige-press" @tap="openTopic(topic)">
         <view class="v2-topics__hash"><text>#</text></view>
         <view class="v2-topics__row-main">
           <text class="v2-topics__name">{{ topic.name }}</text>
-          <text class="v2-topics__count">{{ topic.contentCount }} 条内容</text>
+          <text class="v2-topics__count">{{ topic.contentCount }} {{ t('mini.tpl.items') }}</text>
         </view>
         <view class="feige-i feige-i-chevron-gray v2-topics__chevron" />
       </view>
-      <view v-if="loadingMore" class="feige-more">正在加载更多…</view>
-      <view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} · 点击重试</view>
-      <view v-else-if="!exhausted" class="feige-more" @tap="loadMore">加载更多</view>
-      <view v-else class="feige-more feige-more--end">已经到底了</view>
+      <view v-if="loadingMore" class="feige-more">{{ t('mini.common.loadingMore') }}</view>
+      <view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} {{ t('mini.tpl.tap-to-retry') }}</view>
+      <view v-else-if="!exhausted" class="feige-more" @tap="loadMore">{{ t('mini.common.loadMore') }}</view>
+      <view v-else class="feige-more feige-more--end">{{ t('mini.common.exhausted') }}</view>
     </view>
     <!-- ══════ 业务芯 end ══════ -->
   </view>
 </template>
 
 <script setup lang="ts">
+import { useMiniI18n } from '../../i18n'
 import { useFontScale } from '../../shared/theme'
 
 /**
@@ -50,6 +51,7 @@ import { errorTextOf, describePageError, type PageErrorKind, type PagePhase } fr
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { t } = useMiniI18n()
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 const state = ref<PagePhase>('loading'); const errorText = ref(''); const errorKind = ref<PageErrorKind>('error')
 const items = ref<TopicSummary[]>([]); const loadingMore = ref(false); const moreError = ref(''); const exhausted = ref(false)
@@ -84,7 +86,7 @@ async function loadMore() {
     items.value = [...items.value, ...page.items]
     exhausted.value = !page.hasMore
   } catch (error) {
-    if (generation === loadGeneration) moreError.value = errorTextOf(error, '加载更多失败')
+    if (generation === loadGeneration) moreError.value = errorTextOf(error, t('mini.common.loadMoreFailed'))
   } finally {
     loadingMore.value = false
   }

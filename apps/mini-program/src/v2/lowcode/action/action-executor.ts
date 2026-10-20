@@ -1,3 +1,4 @@
+import { t } from '../../i18n'
 /**
  * 低代码动作执行器（阶段四，工程手册 §6.1）。
  *
@@ -171,7 +172,7 @@ export function createActionRunner(schema: LowcodePageSchemaV3, platform: Action
         return { ok: true }
       case 'copy-text':
         platform.setClipboard(String(action.config.text ?? ''))
-        platform.toast('已复制')
+        platform.toast(t('mini.common.copied'))
         return { ok: true }
       case 'call-phone': {
         const phoneNumber = String(action.config.phoneNumber ?? '')

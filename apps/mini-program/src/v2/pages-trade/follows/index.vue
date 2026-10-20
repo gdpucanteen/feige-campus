@@ -8,24 +8,24 @@
         class="v2-follows__tab"
         :class="{ 'v2-follows__tab--active': relation === 'FOLLOWING' }"
         @tap="switchRelation('FOLLOWING')"
-      >关注</text>
+      >{{ t('mini.common.followingLabel') }}</text>
       <text
         class="v2-follows__tab"
         :class="{ 'v2-follows__tab--active': relation === 'FOLLOWERS' }"
         @tap="switchRelation('FOLLOWERS')"
-      >粉丝</text>
+      >{{ t('mini.common.followersLabel') }}</text>
     </view>
     <!-- ══════ 顶部壳 end ══════ -->
 
     <!-- ══════ 业务芯（硬编码） start ══════ -->
-    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>加载中…</text></view>
+    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.tpl.loading-2') }}</text></view>
 
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
     <view v-else-if="items.length === 0" class="feige-phase">
       <view class="feige-empty__icon"><view class="feige-i feige-i-user-indigo v2-follows__empty-glyph" /></view>
-      <text class="feige-empty__title">{{ relation === 'FOLLOWING' ? '还没有关注任何人' : '还没有粉丝' }}</text>
-      <text class="feige-empty__copy">{{ relation === 'FOLLOWING' ? '你关注的同学会出现在这里' : '关注你的同学会出现在这里' }}</text>
+      <text class="feige-empty__title">{{ relation === 'FOLLOWING' ? t('mini.tpl.not-following-anyone-yet') : t('mini.tpl.no-followers-yet') }}</text>
+      <text class="feige-empty__copy">{{ relation === 'FOLLOWING' ? t('mini.tpl.classmates-you-follow-appear-here') : t('mini.tpl.classmates-who-follow-you-appear-here') }}</text>
     </view>
 
     <view v-else class="v2-follows__list">
@@ -43,22 +43,22 @@
           class="v2-follows__unfollow"
           :disabled="pendingId !== ''"
           @tap.stop="unfollow(entry)"
-        >{{ pendingId === entry.userId ? '处理中…' : '已关注' }}</button>
+        >{{ pendingId === entry.userId ? t('mini.tpl.processing') : t('mini.tpl.following') }}</button>
         <button
           v-else-if="canFollowBack(entry.userId)"
           class="v2-follows__followback"
           :disabled="pendingId !== ''"
           @tap.stop="followBack(entry)"
-        >{{ pendingId === entry.userId ? '处理中…' : '回关' }}</button>
+        >{{ pendingId === entry.userId ? t('mini.tpl.processing') : t('mini.tpl.follow-back') }}</button>
         <text
           v-else-if="relation === 'FOLLOWERS' && ownProfile && followedBackIds.has(entry.userId)"
           class="v2-follows__followedback"
-        >已关注</text>
+        >{{ t('mini.follows.followed') }}</text>
       </view>
-      <view v-if="loadingMore" class="feige-more">正在加载更多…</view>
-      <view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} · 点击重试</view>
-      <view v-else-if="hasMore" class="feige-more" @tap="loadMore">加载更多</view>
-      <view v-else-if="items.length > 0" class="feige-more feige-more--end">没有更多了</view>
+      <view v-if="loadingMore" class="feige-more">{{ t('mini.common.loadingMore') }}</view>
+      <view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} {{ t('mini.tpl.tap-to-retry') }}</view>
+      <view v-else-if="hasMore" class="feige-more" @tap="loadMore">{{ t('mini.common.loadMore') }}</view>
+      <view v-else-if="items.length > 0" class="feige-more feige-more--end">{{ t('mini.common.noMore') }}</view>
     </view>
     <!-- ══════ 业务芯 end ══════ -->
   </view>
@@ -76,6 +76,7 @@ import Taro, { useReachBottom } from '@tarojs/taro'
 import { listFollows, setFollow } from '../../services/api/content'
 import type { components } from '@api-schema'
 import { me } from '../../services/api/identity'
+import { useMiniI18n } from '../../i18n'
 import { useFontScale } from '../../shared/theme'
 
 type Follow = components['schemas']['Follow']
@@ -84,6 +85,7 @@ import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { t } = useMiniI18n()
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 const relation = ref<'FOLLOWING' | 'FOLLOWERS'>('FOLLOWING')
@@ -128,7 +130,7 @@ function followTimeOf(iso: string | undefined): string {
   const then = Date.parse(iso)
   if (!Number.isFinite(then)) return ''
   const diff = Date.now() - then
-  if (diff < 60_000) return '刚刚'
+  if (diff < 60_000) return t('mini.tpl.just-now')
   if (diff < 3_600_000) return `关注于 ${Math.floor(diff / 60_000)} 分钟前`
   if (diff < 86_400_000) return `关注于 ${Math.floor(diff / 3_600_000)} 小时前`
   if (diff < 7 * 86_400_000) return `关注于 ${Math.floor(diff / 86_400_000)} 天前`
@@ -176,7 +178,7 @@ async function loadMore(): Promise<void> {
     nextCursor = page.nextCursor
     hasMore.value = page.hasMore && page.nextCursor !== null
   } catch (cause) {
-    moreError.value = errorTextOf(cause, '加载更多失败')
+    moreError.value = errorTextOf(cause, t('mini.common.loadMoreFailed'))
   } finally {
     loadingMore.value = false
   }
@@ -194,7 +196,7 @@ async function unfollow(entry: Follow): Promise<void> {
   try {
     await setFollow({ targetUserId: entry.userId, follow: false })
     items.value = items.value.filter((row) => row.userId !== entry.userId)
-    Taro.showToast({ title: '已取消关注', icon: 'none' })
+    Taro.showToast({ title: t('mini.common.unfollowed'), icon: 'none' })
   } catch (cause) {
     Taro.showToast({ title: errorTextOf(cause, '取消关注失败'), icon: 'none' })
   } finally {

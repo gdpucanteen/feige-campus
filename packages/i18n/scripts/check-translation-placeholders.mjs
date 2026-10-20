@@ -39,7 +39,7 @@ const localesDir = path.join(__dirname, '..', 'src', 'locales')
 const TARGETS = ['en-US', 'ja-JP', 'zh-TW']
 const MODULES = [
   'common', 'content', 'user', 'errand', 'trade', 'social',
-  'payment', 'course', 'ai', 'validation', 'admin',
+  'payment', 'course', 'ai', 'validation', 'admin', 'mini',
 ]
 
 const HAS_CJK = /[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/

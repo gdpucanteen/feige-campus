@@ -3,13 +3,13 @@
   <view class="v2-abk">
     <!-- ══════ 顶部壳（低代码可配区） start ══════ -->
     <view class="v2-abk__head">
-      <text class="v2-abk__title">地址簿</text>
-      <text class="v2-abk__sub">跑腿取送、二手自取共用的常用地址；发单时从地址簿一键带入，左滑可置顶、删除。</text>
+      <text class="v2-abk__title">{{ t('mini.common.addressBook') }}</text>
+      <text class="v2-abk__sub">{{ t('mini.addressBook.sub') }}</text>
     </view>
 
     <view class="v2-abk__search">
       <view class="feige-i feige-i-search-gray v2-abk__search-icon" />
-      <input v-model="search" class="v2-abk__search-input" placeholder="搜索姓名、电话、地址" placeholder-class="v2-abk__ph" />
+      <input v-model="search" class="v2-abk__search-input" :placeholder="t('mini.addressBook.searchPlaceholder')" placeholder-class="v2-abk__ph" />
     </view>
     <!-- ══════ 顶部壳 end ══════ -->
 
@@ -17,23 +17,23 @@
     <view v-if="loadError && entries.length === 0" class="v2-abk__phase">
       <view class="feige-empty__icon"><view class="feige-i feige-i-warn-gray" /></view>
       <text class="v2-abk__phase-text">{{ loadError }}</text>
-      <button class="v2-abk__phase-retry feige-press" @tap="load">重试</button>
+      <button class="v2-abk__phase-retry feige-press" @tap="load">{{ t('mini.common.retry') }}</button>
     </view>
     <view v-else-if="loading && entries.length === 0" class="v2-abk__phase">
       <view class="feige-spinner" />
-      <text class="v2-abk__phase-text">地址加载中…</text>
+      <text class="v2-abk__phase-text">{{ t('mini.addressBook.loading') }}</text>
     </view>
     <view v-else-if="filtered.length === 0" class="v2-abk__phase">
       <view class="feige-empty__icon"><view class="feige-i feige-i-home-gray" /></view>
-      <text class="feige-empty__title">{{ search ? '没有匹配的地址' : '还没有常用地址' }}</text>
-      <text class="feige-empty__copy">{{ search ? '换个关键词试试' : '新增一个常用地址，发单时一键带入' }}</text>
+      <text class="feige-empty__title">{{ search ? t('mini.tpl.no-matching-address') : t('mini.tpl.no-saved-addresses-yet') }}</text>
+      <text class="feige-empty__copy">{{ search ? t('mini.tpl.try-another-keyword') : t('mini.tpl.add-a-saved-address-to-fill-it-in-one-tap') }}</text>
     </view>
 
     <view v-else class="v2-abk__list">
       <view v-for="entry in filtered" :key="entry.id" class="v2-abk__item">
         <view class="v2-abk__actions">
-          <text v-if="!entry.isDefault" class="v2-abk__action v2-abk__action--pin feige-press" @tap.stop="pin(entry)">置顶</text>
-          <text class="v2-abk__action v2-abk__action--del feige-press" @tap.stop="remove(entry)">删除</text>
+          <text v-if="!entry.isDefault" class="v2-abk__action v2-abk__action--pin feige-press" @tap.stop="pin(entry)">{{ t('mini.common.pin') }}</text>
+          <text class="v2-abk__action v2-abk__action--del feige-press" @tap.stop="remove(entry)">{{ t('mini.common.delete') }}</text>
         </view>
         <view
           class="v2-abk__row feige-press"
@@ -47,7 +47,7 @@
           <view class="v2-abk__body">
             <view class="v2-abk__point-line">
               <text class="v2-abk__point">{{ entry.pointName }}</text>
-              <text v-if="entry.isDefault" class="v2-abk__default">默认</text>
+              <text v-if="entry.isDefault" class="v2-abk__default">{{ t('mini.common.default') }}</text>
             </view>
             <text class="v2-abk__sub">{{ subOf(entry) }}</text>
           </view>
@@ -59,33 +59,33 @@
     <!-- 表单态：地点必填；编辑时电话留空 = 保留原号（响应只有脱敏形态） -->
     <view v-if="mode === 'form'" class="v2-abk-form">
       <view class="v2-abk-form__field">
-        <text class="v2-abk-form__label">地址<i class="v2-abk-form__req">*</i></text>
-        <input v-model="form.pointName" class="v2-abk-form__input" placeholder="如：海伦堡·青云台8栋 / 一号宿舍楼菜鸟驿站" placeholder-class="v2-abk__ph" :maxlength="120" />
+        <text class="v2-abk-form__label">{{ t('mini.tpl.address') }}<i class="v2-abk-form__req">*</i></text>
+        <input v-model="form.pointName" class="v2-abk-form__input" :placeholder="t('mini.tpl.e-g-building-8-building-1-parcel-locker')" placeholder-class="v2-abk__ph" :maxlength="120" />
       </view>
       <view class="v2-abk-form__field">
-        <text class="v2-abk-form__label">门牌号</text>
-        <input v-model="form.doorDetail" class="v2-abk-form__input" placeholder="单元、楼层、门牌号等，如：2单元1302" placeholder-class="v2-abk__ph" :maxlength="120" />
+        <text class="v2-abk-form__label">{{ t('mini.tpl.door-number') }}</text>
+        <input v-model="form.doorDetail" class="v2-abk-form__input" :placeholder="t('mini.tpl.unit-floor-door-number-e-g-unit-2-room-1302')" placeholder-class="v2-abk__ph" :maxlength="120" />
       </view>
       <view class="v2-abk-form__field">
-        <text class="v2-abk-form__label">联系人</text>
-        <input v-model="form.contactName" class="v2-abk-form__input" placeholder="联系人姓名（选填）" placeholder-class="v2-abk__ph" :maxlength="32" />
+        <text class="v2-abk-form__label">{{ t('mini.tpl.contact') }}</text>
+        <input v-model="form.contactName" class="v2-abk-form__input" :placeholder="t('mini.tpl.contact-name-optional')" placeholder-class="v2-abk__ph" :maxlength="32" />
       </view>
       <view class="v2-abk-form__field">
-        <text class="v2-abk-form__label">电话</text>
-        <input v-model="form.phone" class="v2-abk-form__input" type="number" :placeholder="editingId ? '留空保持原号码；输入可替换' : '联系电话（选填）'" placeholder-class="v2-abk__ph" :maxlength="20" />
+        <text class="v2-abk-form__label">{{ t('mini.tpl.phone') }}</text>
+        <input v-model="form.phone" class="v2-abk-form__input" type="number" :placeholder="editingId ? t('mini.tpl.leave-blank-to-keep-the-current-number-enter-a-n') : t('mini.tpl.phone-optional')" placeholder-class="v2-abk__ph" :maxlength="20" />
       </view>
       <view class="v2-abk-form__default">
-        <text class="v2-abk-form__default-label">设为默认地址</text>
-        <text class="v2-abk-form__default-toggle" :class="{ 'v2-abk-form__default-toggle--on': form.isDefault }" @tap="form.isDefault = !form.isDefault">{{ form.isDefault ? '已置顶' : '未置顶' }}</text>
+        <text class="v2-abk-form__default-label">{{ t('mini.tpl.set-as-default-address') }}</text>
+        <text class="v2-abk-form__default-toggle" :class="{ 'v2-abk-form__default-toggle--on': form.isDefault }" @tap="form.isDefault = !form.isDefault">{{ form.isDefault ? t('mini.tpl.pinned') : t('mini.tpl.not-pinned') }}</text>
       </view>
       <text v-if="formError" class="v2-abk-form__error">{{ formError }}</text>
-      <button class="v2-abk-form__save feige-press" :disabled="working" @tap="save">{{ working ? '保存中…' : '保存' }}</button>
-      <button class="v2-abk-form__back feige-press" :disabled="working" @tap="backToList">返回地址列表</button>
+      <button class="v2-abk-form__save feige-press" :disabled="working" @tap="save">{{ working ? t('mini.tpl.saving') : t('mini.tpl.save') }}</button>
+      <button class="v2-abk-form__back feige-press" :disabled="working" @tap="backToList">{{ t('mini.tpl.back-to-addresses') }}</button>
     </view>
     <!-- ══════ 业务芯 end ══════ -->
 
     <!-- ══════ 底部壳（低代码可配区） start ══════ -->
-    <button v-else class="v2-abk__add feige-press" :disabled="working" @tap="openCreate">＋ 新增地址</button>
+    <button v-else class="v2-abk__add feige-press" :disabled="working" @tap="openCreate">{{ t('mini.tpl.new-address') }}</button>
     <!-- ══════ 底部壳 end ══════ -->
   </view>
 </template>
@@ -102,6 +102,7 @@ import {
   type AddressBookEntry,
 } from '../../services/api/trade'
 import { errorTextOf } from '../../pages/shared/page-utils'
+import { useMiniI18n } from '../../i18n'
 import { useFontScale } from '../../shared/theme'
 
 /**
@@ -110,6 +111,7 @@ import { useFontScale } from '../../shared/theme'
  * 保存不触发 useAddress：管理动作不产生"最近使用"排序事实。
  */
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { t } = useMiniI18n()
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 const entries = ref<AddressBookEntry[]>([])
@@ -182,10 +184,10 @@ async function pin(entry: AddressBookEntry): Promise<void> {
 async function remove(entry: AddressBookEntry): Promise<void> {
   if (working.value) return
   const confirmed = await Taro.showModal({
-    title: '删除地址',
+    get title() { return t('mini.enums.data.delete-address') },
     content: `确定删除「${entry.pointName}」吗？删除后不可恢复。`,
-    confirmText: '删除',
-    cancelText: '再想想',
+    confirmText: t('mini.common.delete'),
+    get cancelText() { return t('mini.enums.data.not-now') },
     confirmColor: '#ed4956',
   })
   if (!confirmed.confirm) return

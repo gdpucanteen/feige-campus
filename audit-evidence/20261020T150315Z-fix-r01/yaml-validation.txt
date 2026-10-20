@@ -1,0 +1,4 @@
+﻿YAML OK
+jobs: ['preflight', 'deploy', 'release-signoff']
+deploy.needs: preflight
+signoff.env: production

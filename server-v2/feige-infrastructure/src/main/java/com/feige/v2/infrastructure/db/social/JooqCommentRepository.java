@@ -263,8 +263,10 @@ public final class JooqCommentRepository implements CommentRepository {
                 .where(ROOT_ID.in(keys))
                 .and(PARENT_ID.isNotNull())
                 .asTable("reply_preview_rn");
+        org.jooq.Field<Integer> previewRn = java.util.Objects.requireNonNull(
+                sub.field("preview_rn", Integer.class), "reply_preview_rn.preview_rn");
         List<Record> rows = dsl.select(sub.fields()).from(sub)
-                .where(sub.field("preview_rn", Integer.class).le(perRootLimit))
+                .where(previewRn.le(perRootLimit))
                 // 排序字段必须显式指到派生表：投影列沿用 content_comment 限定的字段对象，
                 // sub.field("root_id") 渲染回去还是 content_comment.root_id → 真库 Unknown column。
                 // （preview_rn 不踩坑是因为投影时 .as("preview_rn") 显式去限定。）

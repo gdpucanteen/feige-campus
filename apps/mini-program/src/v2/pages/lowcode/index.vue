@@ -3,17 +3,17 @@
   <view class="lowcode-page" :style="pageRootStyle">
     <view v-if="status === 'loading'" class="lowcode-page__state">
       <view class="feige-spinner" />
-      <text class="lowcode-page__state-copy">加载中…</text>
+      <text class="lowcode-page__state-copy">{{ t('mini.common.loading') }}</text>
     </view>
 
     <view v-else-if="status === 'fallback-safe'" class="lowcode-page__state lowcode-page__state--fallback">
-      <text class="lowcode-page__state-title">页面暂时无法加载</text>
-      <text class="lowcode-page__state-copy">请稍后下拉刷新重试</text>
+      <text class="lowcode-page__state-title">{{ t('mini.lowcodePage.errorTitle') }}</text>
+      <text class="lowcode-page__state-copy">{{ t('mini.lowcodePage.errorCopy') }}</text>
     </view>
 
     <template v-else>
       <view v-if="status === 'fallback-stale'" class="lowcode-page__stale">
-        新版本加载失败，当前展示最近一次有效版本
+        {{ t('mini.lowcodePage.staleNotice') }}
       </view>
       <view v-if="dataErrors.length > 0" class="lowcode-page__data-errors">
         <text v-for="error in dataErrors" :key="error" class="lowcode-page__data-error">{{ error }}</text>
@@ -41,6 +41,7 @@
 
 <script setup lang="ts">
 import { computed, watch } from 'vue'
+import { useMiniI18n } from '../../i18n'
 import { useFontScale } from '../../shared/theme'
 
 /**
@@ -62,6 +63,7 @@ import { LOWCODE_PAGE_ROUTES } from '../../../../../../packages/api-contract/src
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { t } = useMiniI18n()
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 const route = useRouter()

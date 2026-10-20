@@ -1,0 +1,11 @@
+{
+  "schema": "feige.v2.backup.manifest/1",
+  "database": "feige_campus_v2",
+  "created_at_utc": "20261006T220058Z",
+  "dump_file": "full-20261006T220058Z.sql.gz",
+  "size_bytes": 199647,
+  "sha256": "f7b95dfadb22915c04e4559760a266576de77d382cd4774d741b59c9ab90e5a7",
+  "binlog_position_file": "full-20261006T220058Z.binlog-pos.txt",
+  "object_storage_uri": "",
+  "upload_state": "skipped"
+}

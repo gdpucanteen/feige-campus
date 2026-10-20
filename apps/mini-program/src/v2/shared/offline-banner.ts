@@ -1,4 +1,5 @@
 import Taro from '@tarojs/taro'
+import { t } from '../i18n'
 
 /**
  * 全局断网提示条。
@@ -12,8 +13,8 @@ import Taro from '@tarojs/taro'
  *   - weapp：没有跨页全局浮层原语——要挂固定条得在每个页面加组件，违背最小改动；
  *     退化为「断网 / 恢复」各一条 toast 提示存在性即可。
  */
-const OFFLINE_TEXT = '网络连接已断开'
-const ONLINE_TEXT = '网络连接已恢复'
+const OFFLINE_TEXT = () => t('mini.misc.offline')
+const ONLINE_TEXT = () => t('mini.misc.online')
 
 let banner: HTMLDivElement | null = null
 let wasOffline = false
@@ -23,7 +24,7 @@ function ensureBanner(): HTMLDivElement {
   if (banner) return banner
   const el = document.createElement('div')
   el.id = 'feige-offline-banner'
-  el.textContent = OFFLINE_TEXT
+  el.textContent = OFFLINE_TEXT()
   el.style.cssText = [
     'position:fixed', 'top:0', 'left:0', 'right:0', 'z-index:9999',
     'padding:10px 12px', 'text-align:center',
@@ -48,7 +49,7 @@ function apply(offline: boolean): void {
   setOfflineH5(offline)
   // weapp（无 DOM 浮层）：断网 / 恢复各弹一次 toast，提示存在性即可。
   if (process.env.TARO_ENV !== 'h5') {
-    void Taro.showToast({ title: offline ? OFFLINE_TEXT : ONLINE_TEXT, icon: 'none', duration: 2000 })
+    void Taro.showToast({ title: offline ? OFFLINE_TEXT() : ONLINE_TEXT(), icon: 'none', duration: 2000 })
   }
 }
 

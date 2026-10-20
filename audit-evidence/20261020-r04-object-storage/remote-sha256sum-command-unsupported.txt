@@ -1,0 +1,5 @@
+Error: unknown command "sha256sum" for "rclone"
+Run 'rclone --help' for usage.
+You could use 'rclone selfupdate' to get latest features.
+
+2026/10/20 00:50:05 NOTICE: Fatal error: unknown command "sha256sum" for "rclone"

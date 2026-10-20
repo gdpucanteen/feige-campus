@@ -32,7 +32,7 @@ withDefaults(defineProps<{
   activeKinds: Record<ReactionKind, boolean>
   disabled?: boolean
   /** 面板可见档位（保序）；缺省全五档 */
-  kinds?: ReadonlyArray<{ kind: ReactionKind; emoji: string; name: string }>
+  kinds?: ReadonlyArray<{ kind: ReactionKind; emoji: string }>
 }>(), { kinds: () => REACTIONS })
 
 const emit = defineEmits<{ pick: [kind: ReactionKind]; close: [] }>()

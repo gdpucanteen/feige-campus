@@ -130,4 +130,19 @@
         <Class name="com.feige.v2.web.observability.V2MetricsFilter"/>
         <Bug pattern="EI_EXPOSE_REP2"/>
     </Match>
+    <Match>
+        <!-- 2026-10-20 CI SpotBugs 复核：JooqRiderEligibility 构造注入的 ErrandCampusZoneRepository
+             是 Spring 单例端口（无状态协作者），"防御性拷贝"对它没有定义；与上方 MoneyJobDispatcher/
+             TradeApplicationService 的 EI_EXPOSE_REP2 豁免同型，逐类点名，不扩到 infrastructure.db.*。 -->
+        <Class name="com.feige.v2.infrastructure.db.commerce.JooqRiderEligibility"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <!-- 2026-10-20 CI SpotBugs：AdminReviewNotificationHub 的三个构造器只在装配期做
+             requireNonNull/上限 &gt;= 1 校验；构造失败时对象不会被 bean 容器注册、也没有 finalize 路径，
+             "partially initialized object" 在本类没有可达引用（与上方 TradeApplicationService /
+             AdminExportJobWorker 的 CT_CONSTRUCTOR_THROW 豁免同型）。逐类点名，不扩到 web.sse.*。 -->
+        <Class name="com.feige.v2.web.sse.AdminReviewNotificationHub"/>
+        <Bug pattern="CT_CONSTRUCTOR_THROW"/>
+    </Match>
 </FindBugsFilter>

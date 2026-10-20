@@ -1,0 +1,3 @@
+﻿HEAD=bf3f92fc 2026-10-20 06:55:13 +0800
+ci-verify exit=0
+unit-tests exit=0

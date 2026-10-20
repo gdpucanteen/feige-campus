@@ -1,0 +1,7 @@
+﻿
+push_failure_time_seconds{instance="staging",job="v2_restore_drill"} 0
+push_time_seconds{instance="staging",job="v2_restore_drill"} 1.7924518691477947e+09
+# TYPE v2_restore_drill_run_timestamp_seconds untyped
+v2_restore_drill_run_timestamp_seconds{instance="staging",job="v2_restore_drill"} 1.792451869e+09
+
+

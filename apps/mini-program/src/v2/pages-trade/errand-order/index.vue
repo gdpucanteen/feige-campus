@@ -8,14 +8,14 @@
     <!-- Threads 顶栏三段式：返回 | 居中标题 | 占位 -->
     <view class="v2-errand__topbar">
       <view class="v2-errand__back feige-press" @tap="goBack"><view class="feige-i feige-i-chevron-gray v2-errand__back-icon" /></view>
-      <text class="v2-errand__topbar-title">{{ view === 'detail' ? '订单详情' : '跑腿订单' }}</text>
+      <text class="v2-errand__topbar-title">{{ view === 'detail' ? t('mini.errandOrder.titleDetail') : t('mini.errandOrder.titleList') }}</text>
       <view class="v2-errand__topbar-spacer" />
     </view>
     <!-- ═══════════════════════════════════════════════════════════
          顶部壳：顶栏到此结束（筛选 Tab 在下方 body 内随列表模式渲染）
          ═══════════════════════════════════════════════════════════ -->
 
-    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>加载中…</text></view>
+    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.common.loading') }}</text></view>
 
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
@@ -27,7 +27,7 @@
       <!-- 发布入口：POST /errand/orders 已上线（创建 = UNPAID 待支付，支付托管接入前不入接单广场） -->
       <view class="v2-errand__fab" @tap="goPublish">
         <view class="feige-i feige-i-plus-white v2-errand__fab-icon" />
-        <text>发布跑腿</text>
+        <text>{{ t('mini.common.publishErrand') }}</text>
       </view>
       <!-- ═══════════════════════════════════════════════════════════
            底部壳 end
@@ -53,71 +53,71 @@
            ═══════════════════════════════════════════════════════════ -->
       <!-- 骑手 tab 资格闸门：先查资格，未入驻/未通过不给看可接订单，如实给出去入驻入口 -->
       <view v-if="showGate" class="v2-errand__card v2-errand__gate">
-        <text class="v2-errand__section">{{ riderGate === 'not-onboarded' ? '你还没有入驻骑手' : '骑手资格未通过' }}</text>
+        <text class="v2-errand__section">{{ riderGate === 'not-onboarded' ? t('mini.errandOrder.riderNotOnboarded') : t('mini.errandOrder.riderGateDenied') }}</text>
         <text v-for="reason in riderGateReasons" :key="reason" class="v2-errand__meta">{{ reason }}</text>
-        <button class="v2-errand__primary" @tap="goRiderOnboarding">去入驻</button>
+        <button class="v2-errand__primary" @tap="goRiderOnboarding">{{ t('mini.errandOrder.riderOnboarding') }}</button>
       </view>
 
       <template v-else-if="showCards">
         <view v-for="item in visibleOrders" :key="item.id" class="v2-errand__card">
           <text class="v2-errand__state" :class="stateTagClass(item.state)">{{ STATE_LABELS[item.state] ?? item.state }}</text>
-          <text class="v2-errand__meta">服务：{{ SERVICE_LABELS[item.serviceType ?? ''] ?? '跑腿' }} · 悬赏：{{ formatMoney(item.rewardAmountMinor, item.currency) }}</text>
-          <text v-if="item.pickupLocation" class="v2-errand__meta">取件：{{ squareAddress(item.pickupLocation) }}</text>
-          <text v-if="item.dropoffLocation" class="v2-errand__meta">送件：{{ squareAddress(item.dropoffLocation) }}</text>
+          <text class="v2-errand__meta">{{ t('mini.errandOrder.labelService') }}{{ SERVICE_LABELS[item.serviceType ?? ''] ?? t('mini.tpl.errand') }} · {{ t('mini.errandOrder.labelReward') }}{{ formatMoney(item.rewardAmountMinor, item.currency) }}</text>
+          <text v-if="item.pickupLocation" class="v2-errand__meta">{{ t('mini.errandOrder.labelPickup') }}{{ squareAddress(item.pickupLocation) }}</text>
+          <text v-if="item.dropoffLocation" class="v2-errand__meta">{{ t('mini.errandOrder.labelDropoff') }}{{ squareAddress(item.dropoffLocation) }}</text>
           <!-- 物品/时限事实（V74）：物品类型必发，描述/价值声明未填缺席；要求送达时间 = 发单时冻结的 serviceWindowEnd -->
-          <text v-if="item.itemType" class="v2-errand__meta">物品：{{ ITEM_TYPE_LABELS[item.itemType] ?? item.itemType }}{{ item.itemDescription ? ` · ${item.itemDescription}` : '' }}<template v-if="item.itemValueMinor != null"> · 价值声明 {{ formatMoney(item.itemValueMinor, item.currency) }}</template></text>
-          <text v-if="item.expectedWindowEnd" class="v2-errand__meta">要求送达：{{ formatDateTime(item.expectedWindowEnd) }} 前<template v-if="deliveryTimeRemaining(item)">（{{ deliveryTimeRemaining(item) }}）</template></text>
+          <text v-if="item.itemType" class="v2-errand__meta">{{ t('mini.errandOrder.labelItem') }}{{ ITEM_TYPE_LABELS[item.itemType] ?? item.itemType }}{{ item.itemDescription ? ` · ${item.itemDescription}` : '' }}<template v-if="item.itemValueMinor != null"> · {{ t('mini.errandOrder.labelValue') }} {{ formatMoney(item.itemValueMinor, item.currency) }}</template></text>
+          <text v-if="item.expectedWindowEnd" class="v2-errand__meta">{{ t('mini.errandOrder.expectedDeliveryPrefix') }}{{ t('mini.errandOrder.expectedDelivery', { time: formatDateTime(item.expectedWindowEnd) }) }}<template v-if="deliveryTimeRemaining(item)">（{{ deliveryTimeRemaining(item) }}）</template></text>
 
           <!-- 自动完结倒计时：只按服务端 autoCompleteDeadlineAt - serverNow 推导，不用本机时钟 -->
           <text v-if="autoCompletionCountdown(item)" class="v2-errand__countdown">{{ autoCompletionCountdown(item) }}</text>
 
-          <text class="v2-errand__meta">创建时间：{{ formatDateTime(item.createdAt) }}</text>
+          <text class="v2-errand__meta">{{ t('mini.tpl.created') }}{{ formatDateTime(item.createdAt) }}</text>
 
           <!-- 履约证据墙（V4 二批 GET /evidence）：待确认/完成态按 stage 分组渲染；
                加载失败给重试入口，不做假数据；照片本体查看端点未上线，mediaId 只展示 -->
           <view v-if="showEvidenceWall(item)" class="v2-errand__evidence">
-            <text class="v2-errand__section">履约证据</text>
+            <text class="v2-errand__section">{{ t('mini.tpl.fulfillment-evidence') }}</text>
             <template v-if="evidenceErrorOf(item)">
               <text class="v2-errand__error">{{ evidenceErrorOf(item) }}</text>
-              <button class="v2-errand__option-btn" @tap="reloadEvidence(item)">重试加载证据</button>
+              <button class="v2-errand__option-btn" @tap="reloadEvidence(item)">{{ t('mini.tpl.retry-loading-evidence') }}</button>
             </template>
             <template v-else-if="evidenceLoadingOf(item)">
-              <text class="v2-errand__meta">证据加载中…</text>
+              <text class="v2-errand__meta">{{ t('mini.tpl.loading-evidence') }}</text>
             </template>
             <template v-else-if="evidenceGroupsOf(item).length > 0">
               <view v-for="group in evidenceGroupsOf(item)" :key="group.stage" class="v2-errand__evidence-group">
                 <text class="v2-errand__meta">{{ group.label }}</text>
                 <text v-for="entry in group.items" :key="entry.evidenceId" class="v2-errand__meta">{{ evidenceItemText(entry) }}</text>
               </view>
-              <text class="v2-errand__meta">照片明细暂不支持在线查看，如需核验请联系客服</text>
+              <text class="v2-errand__meta">{{ t('mini.tpl.photo-details-are-not-available-online-contact-s') }}</text>
             </template>
-            <text v-else class="v2-errand__meta">暂无合格证据（如需核验请联系客服）</text>
+            <text v-else class="v2-errand__meta">{{ t('mini.tpl.no-valid-evidence-yet-contact-support-to-verify') }}</text>
           </view>
 
           <!-- 对方联系方式（V4 二批 GET /contact）：窗口内真实号可复制/拨打并留痕；
                masked 只显示脱敏号；hidden/加载失败如实显示已隐藏，绝不伪装成可见 -->
           <view class="v2-errand__contact">
-            <text class="v2-errand__meta">联系方式：{{ contactTextOf(item) }}</text>
-            <button v-if="contactCopyableOf(item)" class="v2-errand__option-btn v2-errand__option-btn--inline" @tap="copyContactPhone(item)">复制</button>
-            <button v-if="contactCopyableOf(item)" class="v2-errand__option-btn v2-errand__option-btn--inline" @tap="callContactPhone(item)">拨打</button>
+            <text class="v2-errand__meta">{{ t('mini.tpl.contact-2') }}{{ contactTextOf(item) }}</text>
+            <button v-if="contactCopyableOf(item)" class="v2-errand__option-btn v2-errand__option-btn--inline" @tap="copyContactPhone(item)">{{ t('mini.tpl.copy') }}</button>
+            <button v-if="contactCopyableOf(item)" class="v2-errand__option-btn v2-errand__option-btn--inline" @tap="callContactPhone(item)">{{ t('mini.tpl.call') }}</button>
           </view>
 
           <!-- 发布者看骑手位置（GET /location）：履约中按展示精度显示最后上报点与更新时间，
                精确坐标不下发；骑手未同意/无轨迹点如实显示占位，不编造地图。 -->
           <view v-if="riderLocationVisible(item)" class="v2-errand__location">
-            <text class="v2-errand__meta">骑手位置：{{ riderLocationTextOf(item) }}</text>
+            <text class="v2-errand__meta">{{ t('mini.tpl.rider-location') }}{{ riderLocationTextOf(item) }}</text>
           </view>
 
           <!-- 定位上报连续失败徽标：如实透出，不静默吞掉 -->
-          <text v-if="locationReportDegraded(item)" class="v2-errand__error">定位上报异常</text>
+          <text v-if="locationReportDegraded(item)" class="v2-errand__error">{{ t('mini.tpl.location-reporting-issue') }}</text>
 
-          <!-- 发布者：UNPAID 单给"去支付"入口（渠道未装配 503 如实呈现，绝不伪装成功） -->
+          <!-- 发布者：UNPAID 单给t('mini.tpl.pay')入口（渠道未装配 503 如实呈现，绝不伪装成功） -->
           <button
             v-if="roleFor() === 'PUBLISHER' && item.state === 'UNPAID'"
             class="v2-errand__primary"
             :disabled="pendingOrderId !== ''"
             @tap="handlePay(item)"
-          >{{ pendingOrderId === item.id ? '发起支付中…' : '去支付' }}</button>
+          >{{ pendingOrderId === item.id ? t('mini.tpl.starting-payment-2') : t('mini.tpl.pay') }}</button>
 
           <!-- 发布者：未接单前可取消（二次确认；原因按契约枚举固定为发布者取消） -->
           <button
@@ -125,7 +125,7 @@
             class="v2-errand__ghost"
             :disabled="pendingOrderId !== ''"
             @tap="handleCancel(item)"
-          >{{ pendingOrderId === item.id ? '处理中…' : '取消订单' }}</button>
+          >{{ pendingOrderId === item.id ? t('mini.common.processing') : t('mini.common.cancelOrder') }}</button>
 
           <!-- 骑手：PAID 才是可接单态（接单广场 / 我接的都一样；并发抢单由服务端 CAS 裁决） -->
           <button
@@ -133,79 +133,79 @@
             class="v2-errand__primary"
             :disabled="pendingOrderId !== ''"
             @tap="handleAccept(item)"
-          >{{ pendingOrderId === item.id ? '处理中…' : '接单' }}</button>
+          >{{ pendingOrderId === item.id ? t('mini.common.processing') : t('mini.tpl.accept-order') }}</button>
 
           <!-- 骑手：ACCEPTED → 取件（阶段证据随动作提交，必交与否由订单快照策略在服务端裁决） -->
           <view v-if="roleFor() === 'RIDER' && item.state === 'ACCEPTED'" class="v2-errand__actions">
             <view class="v2-errand__proofs">
-              <text v-for="path in proofPreviewsByOrder[item.id] ?? []" :key="path" class="v2-errand__proof">已选凭证：{{ path.split('/').pop() }}</text>
-              <text class="v2-errand__meta">取货凭证按订单策略要求上传（若为必填，未上传将无法取件）</text>
+              <text v-for="path in proofPreviewsByOrder[item.id] ?? []" :key="path" class="v2-errand__proof">{{ t('mini.tpl.selected-proof') }}{{ path.split('/').pop() }}</text>
+              <text class="v2-errand__meta">{{ t('mini.tpl.upload-pickup-proof-as-required-by-the-order-pol') }}</text>
             </view>
             <button class="v2-errand__option-btn" :disabled="proofUploadingOrderId === item.id" @tap="handleChooseProof(item)">
-              {{ proofUploadingOrderId === item.id ? '上传中…' : '拍照/选图上传取货凭证' }}
+              {{ proofUploadingOrderId === item.id ? t('mini.common.uploading') : t('mini.tpl.take-select-pickup-proof') }}
             </button>
             <button class="v2-errand__primary" :disabled="pendingOrderId !== ''" @tap="handlePickup(item)">
-              {{ pendingOrderId === item.id ? '处理中…' : '确认取件' }}
+              {{ pendingOrderId === item.id ? t('mini.common.processing') : t('mini.tpl.confirm-pickup') }}
             </button>
             <!-- 误接出口：退回广场、不动资金（取件后本块消失，服务端 409 兜底） -->
             <button class="v2-errand__ghost" :disabled="pendingOrderId !== ''" @tap="handleRelease(item)">
-              {{ pendingOrderId === item.id ? '处理中…' : '放弃接单' }}
+              {{ pendingOrderId === item.id ? t('mini.common.processing') : t('mini.tpl.decline-order') }}
             </button>
           </view>
 
           <!-- 骑手：PICKED_UP → 送达（送达凭证必须真实上传，拒绝手填 mediaId） -->
           <view v-if="roleFor() === 'RIDER' && item.state === 'PICKED_UP'" class="v2-errand__actions">
             <view class="v2-errand__proofs">
-              <text v-for="path in proofPreviewsByOrder[item.id] ?? []" :key="path" class="v2-errand__proof">已选凭证：{{ path.split('/').pop() }}</text>
-              <text v-if="(proofIdsByOrder[item.id] ?? []).length === 0" class="v2-errand__meta">至少上传 1 张送达凭证</text>
+              <text v-for="path in proofPreviewsByOrder[item.id] ?? []" :key="path" class="v2-errand__proof">{{ t('mini.tpl.selected-proof') }}{{ path.split('/').pop() }}</text>
+              <text v-if="(proofIdsByOrder[item.id] ?? []).length === 0" class="v2-errand__meta">{{ t('mini.tpl.upload-at-least-one-delivery-proof') }}</text>
             </view>
             <button class="v2-errand__option-btn" :disabled="proofUploadingOrderId === item.id" @tap="handleChooseProof(item)">
-              {{ proofUploadingOrderId === item.id ? '上传中…' : '拍照/选图上传送达凭证' }}
+              {{ proofUploadingOrderId === item.id ? t('mini.common.uploading') : t('mini.tpl.take-select-delivery-proof') }}
             </button>
             <button
               class="v2-errand__primary"
               :disabled="pendingOrderId !== '' || (proofIdsByOrder[item.id] ?? []).length === 0"
               @tap="handleDeliver(item)"
-            >{{ pendingOrderId === item.id ? '处理中…' : '确认送达' }}</button>
+            >{{ pendingOrderId === item.id ? t('mini.common.processing') : t('mini.tpl.confirm-delivery') }}</button>
           </view>
 
           <!-- 骑手：待确认 → 提交四位收货码完成（码值只在服务端裁决，无任何本地绕过入口） -->
           <view v-if="roleFor() === 'RIDER' && item.state === 'DELIVERED_AWAITING_CONFIRMATION'" class="v2-errand__actions">
-            <text class="v2-errand__meta">向发布者索取四位收货码，核验成功订单即完成</text>
+            <text class="v2-errand__meta">{{ t('mini.tpl.ask-the-poster-for-the-4-digit-receipt-code-the-') }}</text>
             <input
               v-model="receiptFormOf(item.id).code"
               class="v2-errand__input"
               type="number"
               :maxlength="4"
-              placeholder="四位数字收货码"
+              :placeholder="t('mini.tpl.4-digit-receipt-code')"
             />
             <button class="v2-errand__primary" :disabled="pendingOrderId !== ''" @tap="handleReceiptCode(item)">
-              {{ pendingOrderId === item.id ? '处理中…' : '提交收货码' }}
+              {{ pendingOrderId === item.id ? t('mini.common.processing') : t('mini.tpl.submit-receipt-code') }}
             </button>
           </view>
 
-          <!-- 发布者：待确认期直接展示当前四位收货码（GET /receipt-code，只读明文），不必先点"换一个码"；
+          <!-- 发布者：待确认期直接展示当前四位收货码（GET /receipt-code，只读明文），不必先点t('mini.tpl.regenerate-code')；
                换码成功后本卡片同步为新码；冷却 429 如实提示，服务端失败不伪装成功 -->
           <view v-if="roleFor() === 'PUBLISHER' && item.state === 'DELIVERED_AWAITING_CONFIRMATION'" class="v2-errand__actions">
             <text v-if="receiptCodeOf(item)" class="v2-errand__code">
-              当前收货码 {{ receiptCodeOf(item) }} · 告知骑手输入完成；更换后旧码立即失效
+              {{ t('mini.tpl.current-receipt-code') }} {{ receiptCodeOf(item) }} {{ t('mini.tpl.tell-the-rider-the-code-the-old-code-expires-aft') }}
             </text>
-            <text v-else class="v2-errand__meta">收货码加载中…，也可点"换一个码"重签（旧码立即失效）</text>
+            <text v-else class="v2-errand__meta">{{ t('mini.tpl.loading-receipt-code-you-can-regenerate-it-the-o') }}</text>
             <button class="v2-errand__option-btn" :disabled="regeneratingOrderId !== ''" @tap="handleRegenerateReceiptCode(item)">
-              {{ regeneratingOrderId === item.id ? '换码中…' : '换一个码' }}
+              {{ regeneratingOrderId === item.id ? t('mini.tpl.regenerating') : t('mini.tpl.regenerate-code') }}
             </button>
           </view>
 
           <!-- 发布者：待确认期异议 / 完成态售后申请（disputeStatus=OPEN 时幂等禁用） -->
           <view v-if="roleFor() === 'PUBLISHER' && publisherCanDispute(item)" class="v2-errand__actions">
-            <text class="v2-errand__meta">{{ afterSaleMode(item) ? '对本次服务有异议？可申请售后，由客服介入处理' : '提交异议将暂停自动完结，等待客服处理' }}</text>
-            <input v-model="disputeFormOf(item.id).category" class="v2-errand__input" placeholder="异议类别（如：少件/损坏/超时）" />
-            <input v-model="disputeFormOf(item.id).description" class="v2-errand__input" placeholder="异议描述（请写明事实经过）" />
+            <text class="v2-errand__meta">{{ afterSaleMode(item) ? t('mini.tpl.issue-with-this-service-request-after-sales-supp') : t('mini.tpl.submitting-an-issue-pauses-auto-completion-until') }}</text>
+            <input v-model="disputeFormOf(item.id).category" class="v2-errand__input" :placeholder="t('mini.tpl.issue-category-e-g-missing-damaged-late')" />
+            <input v-model="disputeFormOf(item.id).description" class="v2-errand__input" :placeholder="t('mini.tpl.issue-description-state-what-happened')" />
             <button
               class="v2-errand__ghost"
               :disabled="pendingOrderId !== '' || disputeBlocked(item)"
               @tap="handleDispute(item)"
-            >{{ disputeBlocked(item) ? '异议处理中' : disputeButtonLabel(item) }}</button>
+            >{{ disputeBlocked(item) ? t('mini.tpl.issue-in-progress') : disputeButtonLabel(item) }}</button>
           </view>
 
           <text v-if="feedbackOrderId === item.id" :class="actionOk ? 'v2-errand__ok' : 'v2-errand__error'">{{ feedback }}</text>
@@ -216,15 +216,15 @@
         <view class="feige-empty__icon"><view class="feige-i feige-i-box-gray v2-errand__empty-glyph" /></view>
         <text class="feige-empty__title">{{ emptyText }}</text>
       </view>
-      <view v-if="more" class="v2-errand__more" @tap="loadMore">{{ loadingMore ? '正在加载更多…' : '加载更多' }}</view>
-      <view v-else-if="moreError" class="v2-errand__more v2-errand__more--error" @tap="switchTab(activeTab)">{{ moreError }} · 点击重试</view>
+      <view v-if="more" class="v2-errand__more" @tap="loadMore">{{ loadingMore ? t('mini.common.loadingMore') : t('mini.common.loadMore') }}</view>
+      <view v-else-if="moreError" class="v2-errand__more v2-errand__more--error" @tap="switchTab(activeTab)">{{ moreError }} {{ t('mini.tpl.tap-to-retry') }}</view>
 
       <!-- 接单广场的接单结果：卡片已从广场移除，反馈落在广场级 -->
       <view v-if="squareFeedbackVisible" :class="actionOk ? 'v2-errand__ok' : 'v2-errand__error'">
         <text>{{ feedback }}</text>
       </view>
 
-      <view v-if="view === 'detail'" class="v2-errand__more" @tap="load">刷新订单状态</view>
+      <view v-if="view === 'detail'" class="v2-errand__more" @tap="load">{{ t('mini.tpl.refresh-order-status') }}</view>
       <!-- ═══════════════════════════════════════════════════════════
            业务芯 end
            ═══════════════════════════════════════════════════════════ -->
@@ -234,6 +234,7 @@
 
 <script setup lang="ts">
 import { useFontScale } from '../../shared/theme'
+import { useMiniI18n } from '../../i18n'
 
 /**
  * V2 平行实现：跑腿订单（我发布的/我接的/接单广场 + 订单动作），履约 V4 契约。
@@ -302,6 +303,7 @@ import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { t } = useMiniI18n()
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 type OrderCancelInput = components['schemas']['OrderCancelRequest']
@@ -318,46 +320,46 @@ const RIDER_LOCATION_CONSENT_VERSION = 1
 const RIDER_LOCATION_CONSENT_TEXT_VERSION = 'rider-location-consent-v1'
 
 const TABS = [
-  { key: 'PUBLISHER', label: '我发布的' },
-  { key: 'RIDER', label: '我接的' },
-  { key: 'OPEN', label: '接单广场' },
+  { key: 'PUBLISHER', get label() { return t('mini.enums.data.published') } },
+  { key: 'RIDER', label: t('mini.tpl.accepted') },
+  { key: 'OPEN', label: t('mini.tpl.order-board') },
 ] as const
 type TabKey = (typeof TABS)[number]['key']
 
 /** ErrandOrderState V4 词表（11 值），逐值对应服务端状态，客户端不做派生折叠。 */
 const STATE_LABELS: Record<string, string> = {
-  UNPAID: '待支付',
-  PAID: '待接单',
-  ACCEPTED: '已接单',
-  PICKED_UP: '已取件',
-  DELIVERED_AWAITING_CONFIRMATION: '待确认收货',
-  COMPLETED_MANUAL: '骑手完成',
-  COMPLETED_AUTO: '系统自动完结',
-  COMPLETED_ADMIN: '管理员完结',
-  CANCELLED: '已取消',
-  DISPUTED: '异议处理中',
-  POST_COMPLETION_DISPUTE: '售后处理中',
+  get UNPAID() { return t('mini.enums.data.awaiting-payment') },
+  get PAID() { return t('mini.enums.data.awaiting-acceptance') },
+  get ACCEPTED() { return t('mini.enums.data.accepted-2') },
+  get PICKED_UP() { return t('mini.enums.data.picked-up') },
+  get DELIVERED_AWAITING_CONFIRMATION() { return t('mini.enums.data.awaiting-receipt-confirmation') },
+  get COMPLETED_MANUAL() { return t('mini.enums.data.rider-completed') },
+  get COMPLETED_AUTO() { return t('mini.enums.data.auto-completed-by-system') },
+  get COMPLETED_ADMIN() { return t('mini.enums.data.completed-by-admin') },
+  CANCELLED: t('mini.common.cancelled'),
+  get DISPUTED() { return t('mini.enums.data.issue-in-progress') },
+  get POST_COMPLETION_DISPUTE() { return t('mini.enums.data.after-sales-in-progress') },
 }
 
 const SERVICE_LABELS: Record<string, string> = {
-  PICKUP_PACKAGE: '代取快递',
-  DELIVER_PACKAGE: '代寄快递',
-  BUY_ERRAND: '代买',
-  QUEUE: '排队代办',
-  OTHER: '其他跑腿',
+  get PICKUP_PACKAGE() { return t('mini.enums.data.parcel-pickup') },
+  get DELIVER_PACKAGE() { return t('mini.enums.data.parcel-drop-off') },
+  get BUY_ERRAND() { return t('mini.enums.data.purchase-on-behalf') },
+  get QUEUE() { return t('mini.enums.data.queue-service') },
+  get OTHER() { return t('mini.enums.data.other-errand') },
 }
 
 /** 物品类型词表中文名（契约 ErrandItemType，与发单页网格一致）。 */
 const ITEM_TYPE_LABELS: Record<string, string> = {
-  CATERING: '餐饮外卖',
-  DOCUMENT: '文件',
-  FRESH: '生鲜',
-  CAKE: '蛋糕',
-  FLOWER: '鲜花',
-  DIGITAL: '数码',
-  CLOTHING: '服饰',
-  EXPRESS: '帮取快递',
-  OTHER: '其他',
+  get CATERING() { return t('mini.enums.data.food-delivery') },
+  get DOCUMENT() { return t('mini.enums.data.documents') },
+  get FRESH() { return t('mini.enums.data.fresh-food') },
+  get CAKE() { return t('mini.enums.data.cake') },
+  get FLOWER() { return t('mini.enums.data.flowers') },
+  get DIGITAL() { return t('mini.enums.data.digital') },
+  get CLOTHING() { return t('mini.enums.data.apparel') },
+  get EXPRESS() { return t('mini.enums.data.parcel-pickup-2') },
+  get OTHER() { return t('mini.enums.data.other') },
 }
 
 const PUBLISHER_CANCELLABLE_STATES = ['UNPAID', 'PAID']
@@ -370,14 +372,14 @@ const EVIDENCE_WALL_STATES = [...AWAITING_CONFIRMATION_STATES, ...AFTER_SALE_STA
 const FULFILLING_STATES = ['ACCEPTED', 'PICKED_UP']
 /** 联系窗口可读取状态：ACCEPTED 及之后（completedAt 仍在窗口的完成单由服务端最终裁决可见性）。 */
 const CONTACT_WINDOW_STATES = ['ACCEPTED', 'PICKED_UP', ...AWAITING_CONFIRMATION_STATES, ...AFTER_SALE_STATES]
-const CONTACT_HIDDEN_TEXT = '已隐藏（可联系客服）'
-const EVIDENCE_STAGE_LABELS: Record<string, string> = { PICKUP: '取货证据', DELIVERY: '送达证据' }
+const CONTACT_HIDDEN_TEXT = t('mini.tpl.hidden-contact-support')
+const EVIDENCE_STAGE_LABELS: Record<string, string> = { PICKUP: t('mini.tpl.pickup-proof'), DELIVERY: t('mini.tpl.delivery-proof') }
 const EVIDENCE_STATUS_LABELS: Record<string, string> = {
-  PENDING: '待核验',
-  ACCEPTED: '已合格',
-  REJECTED: '已驳回',
-  MISSING: '未提交',
-  EXPIRED: '已过期清理',
+  get PENDING() { return t('mini.enums.data.awaiting-verification') },
+  get ACCEPTED() { return t('mini.enums.data.qualified') },
+  REJECTED: t('mini.common.rejected'),
+  get MISSING() { return t('mini.enums.data.not-submitted') },
+  get EXPIRED() { return t('mini.enums.data.expired-and-cleared') },
 }
 
 const state = ref<PagePhase>('success')
@@ -460,10 +462,10 @@ const showCards = computed(() => {
 const showEmpty = computed(() => state.value !== 'loading' && state.value !== 'error' && !showGate.value && visibleOrders.value.length === 0)
 
 const emptyText = computed(() => {
-  if (view.value === 'detail') return '订单不存在或已不在你的订单列表中'
-  if (activeTab.value === 'PUBLISHER') return '暂无我发布的跑腿订单'
-  if (activeTab.value === 'RIDER') return '暂无我接的跑腿订单'
-  return '接单广场暂无可接订单'
+  if (view.value === 'detail') return t('mini.tpl.order-does-not-exist-or-is-not-in-your-order-lis')
+  if (activeTab.value === 'PUBLISHER') return t('mini.errandOrder.emptyPublisher')
+  if (activeTab.value === 'RIDER') return t('mini.errandOrder.emptyRider')
+  return t('mini.tpl.no-available-orders-on-the-board')
 })
 
 function roleFor(): 'PUBLISHER' | 'RIDER' {
@@ -506,7 +508,7 @@ function disputeBlocked(target: ErrandOrder): boolean {
 
 /** 完成态的异议入口文案变"申请售后"。 */
 function disputeButtonLabel(target: ErrandOrder): string {
-  return afterSaleMode(target) ? '申请售后' : '提交异议'
+  return afterSaleMode(target) ? t('mini.tpl.request-after-sales') : t('mini.tpl.submit-issue')
 }
 
 function afterSaleMode(target: ErrandOrder): boolean {
@@ -540,7 +542,7 @@ function autoCompletionCountdown(target: ErrandOrder): string {
   if (Number.isNaN(deadlineMs) || Number.isNaN(serverNowMs)) return ''
   const remainingMs = Math.max(0, deadlineMs - serverNowMs - minuteTick.value * 60_000)
   const remainingMinutes = Math.floor(remainingMs / 60_000)
-  if (remainingMinutes <= 0) return '距离自动完结不足 1 分钟'
+  if (remainingMinutes <= 0) return t('mini.tpl.auto-completion-in-under-a-minute')
   const days = Math.floor(remainingMinutes / 1440)
   const hours = Math.floor((remainingMinutes % 1440) / 60)
   const minutes = remainingMinutes % 60
@@ -564,7 +566,7 @@ function deliveryTimeRemaining(target: ErrandOrder): string {
   if (Number.isNaN(deadlineMs) || Number.isNaN(serverNowMs)) return ''
   const remainingMs = Math.max(0, deadlineMs - serverNowMs - minuteTick.value * 60_000)
   const remainingMinutes = Math.floor(remainingMs / 60_000)
-  if (remainingMinutes <= 0) return '已过要求送达时间'
+  if (remainingMinutes <= 0) return t('mini.tpl.past-the-required-delivery-time')
   if (remainingMinutes < 60) return `剩 ${remainingMinutes} 分钟`
   // 组合格式与 autoCompletionCountdown 同构（天/小时/分钟全给出，不留"1 小时"糊成 1 小时的歧义）
   const days = Math.floor(remainingMinutes / 1440)
@@ -612,7 +614,7 @@ async function ensureContactFor(target: ErrandOrder): Promise<void> {
   contactLoading.value = { ...contactLoading.value, [target.id]: true }
   try {
     const view = await getErrandOrderContact(target.id)
-    if (!isContactView(view)) throw new Error('联系方式响应不合规')
+    if (!isContactView(view)) throw new Error(t('mini.tpl.contact-response-invalid'))
     contactByOrder.value = { ...contactByOrder.value, [target.id]: view }
   } catch {
     // 留空 = contactTextOf 落到"已隐藏（可联系客服）"
@@ -624,7 +626,7 @@ async function ensureContactFor(target: ErrandOrder): Promise<void> {
 /** 展示口径：masked 显示服务端脱敏号（不二次拼接）；hidden/phone 缺席/未取到 = 已隐藏。 */
 function contactTextOf(target: ErrandOrder): string {
   if (!contactFetchEligible(target)) return CONTACT_HIDDEN_TEXT
-  if (contactLoading.value[target.id]) return '获取中…'
+  if (contactLoading.value[target.id]) return t('mini.tpl.fetching')
   const view = contactByOrder.value[target.id]
   if (!view || view.hidden || typeof view.phone !== 'string' || view.phone.trim() === '') return CONTACT_HIDDEN_TEXT
   return view.phone
@@ -700,11 +702,11 @@ async function ensureEvidenceFor(target: ErrandOrder): Promise<void> {
   evidenceError.value = { ...evidenceError.value, [target.id]: '' }
   try {
     const response = await getErrandOrderEvidence(target.id)
-    if (!response || !Array.isArray(response.items)) throw new Error('证据清单响应不合规')
+    if (!response || !Array.isArray(response.items)) throw new Error(t('mini.tpl.evidence-list-response-invalid'))
     evidenceByOrder.value = { ...evidenceByOrder.value, [target.id]: response.items }
   } catch (cause) {
     evidenceByOrder.value = { ...evidenceByOrder.value, [target.id]: [] }
-    evidenceError.value = { ...evidenceError.value, [target.id]: errorTextOf(cause, '履约证据加载失败') }
+    evidenceError.value = { ...evidenceError.value, [target.id]: errorTextOf(cause, t('mini.tpl.failed-to-load-fulfillment-evidence')) }
   } finally {
     evidenceLoading.value = { ...evidenceLoading.value, [target.id]: false }
   }
@@ -738,7 +740,7 @@ function evidenceItemText(entry: ErrandEvidenceItem): string {
     return `已合格 · ${formatDateTime(at)} · ${media}`
   }
   if (entry.status === 'REJECTED') {
-    return `已驳回：${entry.rejectReason ?? '未说明原因'} · ${media}`
+    return `已驳回：${entry.rejectReason ?? t('mini.tpl.no-reason-provided')} · ${media}`
   }
   return `${EVIDENCE_STATUS_LABELS[entry.status] ?? entry.status} · ${media}`
 }
@@ -785,21 +787,21 @@ async function handleRegenerateReceiptCode(target: ErrandOrder): Promise<void> {
   try {
     const issued = await regenerateErrandReceiptCode(target.id)
     const code = typeof issued?.code === 'string' ? issued.code : ''
-    if (!RECEIPT_CODE_PATTERN.test(code)) throw new Error('换码响应缺少新收货码')
+    if (!RECEIPT_CODE_PATTERN.test(code)) throw new Error(t('mini.tpl.regenerate-response-missing-new-receipt-code'))
     receiptCodeByOrder.value = { ...receiptCodeByOrder.value, [target.id]: code }
     await Taro.showModal({
-      title: '新收货码',
+      get title() { return t('mini.enums.data.new-receipt-code') },
       content: `${code}（请记好，关闭后可在骑手完成时使用，页面不再显示）`,
       showCancel: false,
     })
-    setCardFeedback(target.id, true, '收货码已更换，旧码已失效')
+    setCardFeedback(target.id, true, t('mini.tpl.receipt-code-regenerated-old-code-expired'))
   } catch (cause) {
     if (cause instanceof V2ApiError && cause.httpStatus === 429) {
-      setCardFeedback(target.id, false, '操作过于频繁，请稍后再试')
+      setCardFeedback(target.id, false, t('mini.tpl.too-many-requests-try-again-later'))
     } else if (cause instanceof V2ApiError && cause.code === 'TRADE_STATE_TRANSITION_DENIED') {
-      setCardFeedback(target.id, false, '订单状态已变化，请刷新后查看最新状态')
+      setCardFeedback(target.id, false, t('mini.tpl.order-status-changed-refresh-to-see-the-latest-s'))
     } else {
-      setCardFeedback(target.id, false, errorTextOf(cause, '换码失败，请稍后重试'))
+      setCardFeedback(target.id, false, errorTextOf(cause, t('mini.tpl.failed-to-regenerate-code-try-again-later')))
     }
   } finally {
     regeneratingOrderId.value = ''
@@ -843,7 +845,7 @@ async function ensureRiderEligibility(): Promise<void> {
       riderGate.value = 'ok'
     } else {
       riderGate.value = 'ineligible'
-      riderGateReasons.value = eligibility.reasons ?? ['暂未通过骑手资格审核']
+      riderGateReasons.value = eligibility.reasons ?? [t('mini.tpl.rider-qualification-not-approved-yet')]
     }
   } catch (cause) {
     if (cause instanceof V2ApiError && cause.httpStatus === 404) {
@@ -851,7 +853,7 @@ async function ensureRiderEligibility(): Promise<void> {
       riderGate.value = 'not-onboarded'
     } else {
       riderGate.value = 'ineligible'
-      riderGateReasons.value = [errorTextOf(cause, '骑手资格查询失败')]
+      riderGateReasons.value = [errorTextOf(cause, t('mini.tpl.failed-to-check-rider-qualification'))]
     }
   }
 }
@@ -889,9 +891,9 @@ async function loadOrders(roleFilter: 'PUBLISHER' | 'RIDER', nextCursor?: string
     if (generation !== listGeneration) return
     if (nextCursor) {
       // 游标加载失败：行内可重试，不把已渲染的列表整个翻成 error 态
-      moreError.value = errorTextOf(cause, '加载更多失败')
+      moreError.value = errorTextOf(cause, t('mini.common.loadMoreFailed'))
     } else {
-      const info = describePageError(cause, '订单加载失败')
+      const info = describePageError(cause, t('mini.tpl.failed-to-load-orders'))
       errorText.value = info.text
       errorKind.value = info.kind
       state.value = 'error'
@@ -919,9 +921,9 @@ async function loadOpenOrders(nextCursor?: string): Promise<void> {
   } catch (cause) {
     if (generation !== listGeneration) return
     if (nextCursor) {
-      moreError.value = errorTextOf(cause, '加载更多失败')
+      moreError.value = errorTextOf(cause, t('mini.common.loadMoreFailed'))
     } else {
-      const info = describePageError(cause, '接单广场加载失败')
+      const info = describePageError(cause, t('mini.tpl.failed-to-load-order-board'))
       errorText.value = info.text
       errorKind.value = info.kind
       state.value = 'error'
@@ -959,7 +961,7 @@ async function loadExisting(): Promise<void> {
       order.value = null
       state.value = 'empty'
     } else {
-      const info = describePageError(cause, '订单加载失败')
+      const info = describePageError(cause, t('mini.tpl.failed-to-load-orders'))
       errorText.value = info.text
       errorKind.value = info.kind
       state.value = 'error'
@@ -1049,11 +1051,11 @@ async function runAction(
     } else if (cause instanceof V2ApiError && errorTexts[cause.code]) {
       setCardFeedback(target.id, false, errorTexts[cause.code])
     } else if (cause instanceof V2ApiError && cause.code === 'ERRAND_ALREADY_TAKEN') {
-      setCardFeedback(target.id, false, '手慢了，该单已被其他骑手接走')
+      setCardFeedback(target.id, false, t('mini.tpl.too-late-another-rider-accepted-this-order'))
     } else if (cause instanceof V2ApiError && cause.code === 'TRADE_STATE_TRANSITION_DENIED') {
-      setCardFeedback(target.id, false, '订单状态已变化，请刷新后查看最新状态')
+      setCardFeedback(target.id, false, t('mini.tpl.order-status-changed-refresh-to-see-the-latest-s'))
     } else if (cause instanceof V2ApiError && cause.code === 'ERRAND_RIDER_NOT_ELIGIBLE') {
-      setCardFeedback(target.id, false, '骑手资格未通过，请先完成入驻或资质提交')
+      setCardFeedback(target.id, false, t('mini.errandOrder.riderGateBlocked'))
     } else {
       setCardFeedback(target.id, false, errorTextOf(cause, fallbackError))
     }
@@ -1075,8 +1077,8 @@ function removeFromSquare(orderId: string): void {
  */
 function describeRiderIneligible(cause: V2ApiError): string | undefined {
   if (cause.code !== 'ERRAND_RIDER_NOT_ELIGIBLE') return undefined
-  if (/已关闭在线接单/.test(cause.message ?? '')) return '你已关闭在线接单，请先在骑手档案页开启'
-  return '骑手资格未通过，请先完成入驻或资质提交'
+  if (/已关闭在线接单/.test(cause.message ?? '')) return t('mini.tpl.you-turned-off-online-acceptance-enable-it-in-th')
+  return t('mini.errandOrder.riderGateBlocked')
 }
 
 /**
@@ -1091,12 +1093,12 @@ async function handleAccept(target: ErrandOrder): Promise<void> {
     fix = await Taro.getLocation({ type: 'gcj02' })
   } catch {
     pendingOrderId.value = ''
-    setCardFeedback(target.id, false, '需要定位权限才能接单')
+    setCardFeedback(target.id, false, t('mini.tpl.location-permission-required-to-accept-orders'))
     return
   }
   if (typeof fix.latitude !== 'number' || typeof fix.longitude !== 'number') {
     pendingOrderId.value = ''
-    setCardFeedback(target.id, false, '定位无效，请检查定位服务后重试')
+    setCardFeedback(target.id, false, t('mini.tpl.invalid-location-check-location-services-and-ret'))
     return
   }
   // 定位授权窗口结束，pendingOrderId 交还 runAction 管理（同步交接，无并发缝隙）
@@ -1112,12 +1114,12 @@ async function handleAccept(target: ErrandOrder): Promise<void> {
       accuracyMeters: typeof fix.accuracy === 'number' && Number.isFinite(fix.accuracy) ? fix.accuracy : 0,
       capturedAt: new Date().toISOString(),
     }),
-    squareMode.value ? '接单成功，请切换到"我接的"查看进度' : '接单成功',
-    '接单失败，请稍后重试',
+    squareMode.value ? t('mini.tpl.order-accepted-check-progress-under-accepted') : t('mini.tpl.order-accepted'),
+    t('mini.tpl.failed-to-accept-order-try-again-later'),
     {
-      ERRAND_LOCATION_CONSENT_REQUIRED: '需要同意定位采集条款后才能接单',
-      ERRAND_LOCATION_FIRST_POINT_REQUIRED: '接单必须携带有效定位，请开启定位后重试',
-      ERRAND_LOCATION_REJECTED: '定位被服务端拒绝（精度或时间偏差超限），请检查后重试',
+      get ERRAND_LOCATION_CONSENT_REQUIRED() { return t('mini.enums.data.accept-the-location-terms-before-accepting-order') },
+      get ERRAND_LOCATION_FIRST_POINT_REQUIRED() { return t('mini.enums.data.accepting-requires-valid-location-enable-locatio') },
+      get ERRAND_LOCATION_REJECTED() { return t('mini.enums.data.location-rejected-by-server-accuracy-time-out-of') },
     },
     describeRiderIneligible,
   )
@@ -1134,9 +1136,9 @@ function handlePickup(target: ErrandOrder): Promise<void> {
       clearProofsOf(target.id)
       return updated
     },
-    '取件成功',
-    '取件失败，请稍后重试',
-    { ERRAND_EVIDENCE_POLICY_VIOLATED: '请先上传取货凭证' },
+    t('mini.tpl.pickup-successful'),
+    t('mini.tpl.pickup-failed-try-again-later'),
+    { ERRAND_EVIDENCE_POLICY_VIOLATED: t('mini.tpl.upload-pickup-proof-first') },
   ).then(() => undefined)
 }
 
@@ -1147,16 +1149,16 @@ function handlePickup(target: ErrandOrder): Promise<void> {
  */
 async function handleRelease(target: ErrandOrder): Promise<void> {
   const confirmed = await Taro.showModal({
-    title: '放弃接单',
-    content: '订单将退回接单广场由其他骑手承接，悬赏仍留在担保中、不会退回发布者。确定放弃吗？',
+    get title() { return t('mini.enums.data.decline-order') },
+    get content() { return t('mini.enums.data.the-order-returns-to-the-board-for-other-riders-') },
   })
   if (!confirmed.confirm) return
   await runAction(
     target,
     () => releaseErrandOrder(target.id, {}),
-    '已放弃接单，订单退回广场',
-    '放弃失败，请稍后重试',
-    { TRADE_STATE_TRANSITION_DENIED: '订单已流转，无法再放弃（若已取货请走中转交接或联系管理员）' },
+    t('mini.tpl.order-declined-returned-to-the-board'),
+    t('mini.tpl.failed-to-decline-try-again-later'),
+    { TRADE_STATE_TRANSITION_DENIED: t('mini.tpl.order-moved-on-cannot-decline-contact-admin-if-a') },
   ).then(() => undefined)
 }
 
@@ -1164,7 +1166,7 @@ async function handleRelease(target: ErrandOrder): Promise<void> {
 function handleDeliver(target: ErrandOrder): Promise<void> {
   const proofMediaIds = proofIdsByOrder.value[target.id] ?? []
   if (proofMediaIds.length === 0) {
-    setCardFeedback(target.id, false, '请先上传送达凭证')
+    setCardFeedback(target.id, false, t('mini.tpl.upload-delivery-proof-first'))
     return Promise.resolve()
   }
   return runAction(
@@ -1175,9 +1177,9 @@ function handleDeliver(target: ErrandOrder): Promise<void> {
       clearProofsOf(target.id)
       return updated
     },
-    '送达已登记',
-    '送达登记失败，请稍后重试',
-    { ERRAND_EVIDENCE_POLICY_VIOLATED: '请先上传送达凭证' },
+    t('mini.tpl.delivery-registered'),
+    t('mini.tpl.failed-to-register-delivery-try-again-later'),
+    { ERRAND_EVIDENCE_POLICY_VIOLATED: t('mini.tpl.upload-delivery-proof-first') },
   ).then(() => undefined)
 }
 
@@ -1194,17 +1196,17 @@ function clearProofsOf(orderId: string): void {
 function handleReceiptCode(target: ErrandOrder): Promise<void> {
   const code = receiptFormOf(target.id).code.trim()
   if (!RECEIPT_CODE_PATTERN.test(code)) {
-    setCardFeedback(target.id, false, '请输入四位数字收货码')
+    setCardFeedback(target.id, false, t('mini.tpl.enter-the-4-digit-receipt-code'))
     return Promise.resolve()
   }
   return runAction(
     target,
     () => submitErrandReceiptCode({ orderId: target.id, code }),
-    '收货码核验成功，订单已完成',
-    '收货码核验失败，请稍后重试',
+    t('mini.tpl.receipt-code-verified-order-completed'),
+    t('mini.tpl.failed-to-verify-receipt-code-try-again-later'),
     {
-      ERRAND_RECEIPT_CODE_LOCKED: '收货码已锁定，请联系客服',
-      ERRAND_RECEIPT_CODE_NOT_CONFIGURED: '该订单没有可核验的收货码，请联系客服',
+      get ERRAND_RECEIPT_CODE_LOCKED() { return t('mini.enums.data.receipt-code-is-locked-contact-support') },
+      get ERRAND_RECEIPT_CODE_NOT_CONFIGURED() { return t('mini.enums.data.no-verifiable-receipt-code-contact-support') },
     },
     describeReceiptCodeInvalid,
   ).then(() => undefined)
@@ -1219,7 +1221,7 @@ function describeReceiptCodeInvalid(cause: V2ApiError): string | undefined {
   }
   const match = /剩余\s*(\d+)\s*次/.exec(cause.message ?? '')
   if (match) return `收货码不正确，剩余 ${match[1]} 次`
-  return '收货码不正确，请核对后重试'
+  return t('mini.tpl.incorrect-receipt-code-check-and-retry')
 }
 
 /** 异议/售后申请：幂等（disputeStatus=OPEN 时按钮已禁用，重复提交由服务端 409 兜底）。 */
@@ -1229,27 +1231,27 @@ function handleDispute(target: ErrandOrder): Promise<void> {
   const category = form.category.trim()
   const description = form.description.trim()
   if (!category || !description) {
-    setCardFeedback(target.id, false, '请填写异议类别和问题描述')
+    setCardFeedback(target.id, false, t('mini.tpl.fill-in-the-issue-category-and-description'))
     return Promise.resolve()
   }
   const afterSale = afterSaleMode(target)
   return runAction(
     target,
     () => openErrandDispute({ orderId: target.id, category, description }),
-    afterSale ? '售后申请已提交，等待客服处理' : '异议已提交，自动完结已暂停',
-    '异议提交失败，请稍后重试',
+    afterSale ? t('mini.tpl.after-sales-request-submitted-awaiting-support') : t('mini.tpl.issue-submitted-auto-completion-paused'),
+    t('mini.tpl.failed-to-submit-issue-try-again-later'),
     {
-      ERRAND_DISPUTE_ALREADY_OPEN: '已有处理中的异议，请等待客服裁决',
-      ERRAND_POST_SALE_WINDOW_CLOSED: '售后期已结束，无法再申请售后',
+      get ERRAND_DISPUTE_ALREADY_OPEN() { return t('mini.enums.data.an-issue-is-already-in-progress-wait-for-support') },
+      get ERRAND_POST_SALE_WINDOW_CLOSED() { return t('mini.enums.data.after-sales-period-ended') },
     },
   ).then(() => undefined)
 }
 
 async function handleCancel(target: ErrandOrder): Promise<void> {
-  const confirmed = await Taro.showModal({ title: '取消订单', content: '取消后悬赏金额将按平台规则退回，确定取消吗？' })
+  const confirmed = await Taro.showModal({ title: t('mini.common.cancelOrder'), content: t('mini.tpl.the-reward-will-be-refunded-per-platform-rules-c') })
   if (!confirmed.confirm) return
   const body: OrderCancelInput = { reason: 'PUBLISHER_CANCEL' }
-  await runAction(target, () => cancelErrandOrder(target.id, body), '订单已取消', '取消失败，请稍后重试')
+  await runAction(target, () => cancelErrandOrder(target.id, body), t('mini.tpl.order-cancelled'), t('mini.tpl.failed-to-cancel-try-again-later'))
 }
 
 /**
@@ -1261,16 +1263,16 @@ async function handlePay(target: ErrandOrder): Promise<void> {
   pendingOrderId.value = target.id
   try {
     await payErrandOrder(target.id)
-    setCardFeedback(target.id, true, '支付单已创建，请完成支付')
+    setCardFeedback(target.id, true, t('mini.tpl.payment-order-created-complete-the-payment'))
     const refreshed = await getErrandOrder(target.id)
     replaceOrder(refreshed)
   } catch (cause) {
     if (cause instanceof V2ApiError && cause.httpStatus === 503) {
-      setCardFeedback(target.id, false, '托管支付渠道尚未接入，接入后即可支付')
+      setCardFeedback(target.id, false, t('mini.tpl.escrow-payment-channel-not-available-yet'))
     } else if (cause instanceof V2ApiError && cause.code === 'TRADE_STATE_TRANSITION_DENIED') {
-      setCardFeedback(target.id, false, '订单状态已变化，请刷新后查看最新状态')
+      setCardFeedback(target.id, false, t('mini.tpl.order-status-changed-refresh-to-see-the-latest-s'))
     } else {
-      setCardFeedback(target.id, false, errorTextOf(cause, '发起支付失败，请稍后重试'))
+      setCardFeedback(target.id, false, errorTextOf(cause, t('mini.tpl.failed-to-start-payment-try-again-later')))
     }
   } finally {
     pendingOrderId.value = ''
@@ -1289,7 +1291,7 @@ function handleChooseProof(target: ErrandOrder): void {
     success: (result) => {
       void uploadProofs(target, result.tempFiles.map((file) => file.tempFilePath))
     },
-    fail: () => setCardFeedback(target.id, false, '未选择图片'),
+    fail: () => setCardFeedback(target.id, false, t('mini.common.noImageSelected')),
   })
 }
 
@@ -1312,9 +1314,9 @@ async function uploadProofs(target: ErrandOrder, filePaths: string[]): Promise<v
       ...proofPreviewsByOrder.value,
       [target.id]: [...(proofPreviewsByOrder.value[target.id] ?? []), ...previews],
     }
-    setCardFeedback(target.id, true, '凭证已上传')
+    setCardFeedback(target.id, true, t('mini.tpl.proof-uploaded'))
   } catch (cause) {
-    setCardFeedback(target.id, false, errorTextOf(cause, '凭证上传失败，请重试'))
+    setCardFeedback(target.id, false, errorTextOf(cause, t('mini.tpl.failed-to-upload-proof-retry')))
   } finally {
     proofUploadingOrderId.value = ''
   }
@@ -1348,14 +1350,14 @@ function riderLocationVisible(target: ErrandOrder): boolean {
 
 function riderLocationTextOf(target: ErrandOrder): string {
   const view = riderLocationByOrder.value[target.id]
-  if (!view) return '定位加载中…'
-  if (!view.consented) return '骑手暂未开启定位共享'
+  if (!view) return t('mini.tpl.loading-location')
+  if (!view.consented) return t('mini.tpl.rider-location-sharing-is-off')
   const at = view.lastReportAt ? `（${formatRelativeTime(view.lastReportAt)}）` : ''
   if (typeof view.displayLatitude === 'number' && typeof view.displayLongitude === 'number') {
     return `${view.displayLatitude.toFixed(3)}, ${view.displayLongitude.toFixed(3)}${at}`
   }
-  if (view.status === 'STOPPED') return '骑手已送达，位置已停止更新'
-  return '正在获取骑手位置…'
+  if (view.status === 'STOPPED') return t('mini.tpl.rider-delivered-location-updates-stopped')
+  return t('mini.tpl.locating-the-rider')
 }
 
 async function loadRiderLocation(target: ErrandOrder): Promise<void> {
@@ -1371,10 +1373,10 @@ async function loadRiderLocation(target: ErrandOrder): Promise<void> {
 
 /** 把 ISO 时刻压成"N 分钟前"的相对文案；不可解析时回退原文。 */
 function formatRelativeTime(iso: string): string {
-  const t = new Date(iso.replace('Z', 'Z')).getTime()
-  if (Number.isNaN(t)) return iso
-  const diffSec = Math.max(0, Math.trunc((Date.now() - t) / 1000))
-  if (diffSec < 60) return '刚刚'
+  const timestamp = new Date(iso.replace('Z', 'Z')).getTime()
+  if (Number.isNaN(timestamp)) return iso
+  const diffSec = Math.max(0, Math.trunc((Date.now() - timestamp) / 1000))
+  if (diffSec < 60) return t('mini.tpl.just-now')
   if (diffSec < 3600) return `${Math.trunc(diffSec / 60)} 分钟前`
   return `${Math.trunc(diffSec / 3600)} 小时前`
 }

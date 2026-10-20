@@ -119,6 +119,16 @@ public final class ReportApplicationService {
     /** 举报目标预览视图（契约 {@code AdminCommentDetail}）。 */
     public record CommentPreview(PublicId commentId, PublicId contentId, String body, CommentStatus status,
                                  boolean anonymous, java.time.Instant createdAt, List<PublicId> mediaIds) {
+
+        /** 防御性拷贝：预览是只读快照（SpotBugs EI_EXPOSE_REP/REP2）。 */
+        public CommentPreview {
+            mediaIds = mediaIds == null ? List.of() : List.copyOf(mediaIds);
+        }
+
+        @Override
+        public List<PublicId> mediaIds() {
+            return List.copyOf(mediaIds);
+        }
     }
 
     /** 管理端举报队列行：裁决理由不回读（走 operation_audit），duplicate 是存储口径（库里无行）。 */

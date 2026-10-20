@@ -1,0 +1,16 @@
+﻿# Run A assertions (2026-10-20T09:24:03.3854232+08:00)
+run-a.log lines=9
+run-a has '不计为可用备份' = False
+run-a has '已上传' = False
+run-a has '结果：OK' = False
+run-a has 'connection refused' = True
+run-a local manifest present = False
+run-b has '不计为可用备份' = True
+run-b has '不推 last_success' = True
+run-b has '结果：OK' = False
+run-b manifest upload_state=skipped = True
+metrics-fail-pg-before.txt v2_backup_series=0
+metrics-fail-pg-after-run-a.txt v2_backup_series=0
+metrics-fail-pg-final.txt v2_backup_series=0
+metrics-staging-before.txt v2_backup_series=0
+metrics-staging-final.txt v2_backup_series=0

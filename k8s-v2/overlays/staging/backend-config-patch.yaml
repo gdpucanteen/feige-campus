@@ -15,9 +15,21 @@ data:
   ES_URIS: "http://elasticsearch-master.feige-v2-middleware-staging.svc.cluster.local:9200"
   # 自签证书只允许出现在 staging
   HTTP_SSL_INSECURE: "true"
-  TRUSTED_PROXY_PREFIXES: "10.244.0.0/16"
-  # 回调源 IP 不设 env：V2 没有 IP 过滤器（V1 PaymentCallbackIpFilter 未迁入，
-  # application.yml prod 段明文说明"配了也没实现读它"）。staging 的演练靠人工投递事件驱动。
+  # 刻意不注入 TRUSTED_PROXY_PREFIXES（R-07 / X-15 清理）：V2 后端没有任何代码读它。
+  # XFF 信任由 server.forward-headers-strategy=native 的 Tomcat RemoteIpValve 承担，
+  # 按 server.tomcat.remoteip.internal-proxies 判定 ingress Pod 网段是否可信（默认 RFC1918；
+  # staging 集群 Pod/Service CIDR 若不在其中，用 SERVER_TOMCAT_REMOTEIP_INTERNAL_PROXIES 覆写）。
+  #
+  # ---- R-13 安全闸（2026-10-20 安全整改）----
+  # 管理后台 IP 白名单"空表拒绝启动"：staging 显式 false（admin_ip_whitelist 通常为空，
+  # 保持旧行为）。**必须显式写 false**：staging 也跑 prod profile，不写会命中 prod 默认 true
+  # → 重建 staging 时因白名单空表直接拒绝启动（这是 2026-10-20 审计指出的部署接线缺口）。
+  FEIGE_V2_ADMIN_IP_WHITELIST_REQUIRED: "false"
+  # 支付/渠道回调的应用层来源 IP 白名单（feige.v2.payment.callback-ips）。
+  # staging 的 HTTP 回调演练靠人工投递；若要经真实 HTTP 打回调，把源 IP 注入到这里
+  # （经 nginx/端口转发时通常是 docker 网关地址，不是 127.0.0.1）。
+  # **空 = /api/v2/callbacks/** 全部 403**（fail-closed 设计，不是故障）。
+  PAYMENT_CALLBACK_IPS: ""
   # 日志级别键名是 V2_LOG_LEVEL：后端唯一的读取点是 application.yml:309
   # （logging.level.com.feige.v2: ${V2_LOG_LEVEL:INFO}），server-v2 里没有任何 LOG_LEVEL 读取处。
   V2_LOG_LEVEL: "debug"

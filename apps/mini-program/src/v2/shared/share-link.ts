@@ -3,7 +3,7 @@
  *
  * <p>weapp 运行时没有 {@code location} 全局，而可选链 {@code location?.origin} 不防
  * "未声明标识符"——在 weapp 的严格模块作用域里求值直接抛 ReferenceError，被页面的
- * catch 吞成"复制失败"。必须用 {@code typeof} 守卫：它对未声明标识符安全，
+ * catch 吞成t('mini.common.copyFailed')。必须用 {@code typeof} 守卫：它对未声明标识符安全，
  * H5 与 weapp 共用同一条构造路径。
  *
  * <p>weapp 端的回退值来自构建期注入的 {@code TARO_APP_H5_ORIGIN}（config/index.ts

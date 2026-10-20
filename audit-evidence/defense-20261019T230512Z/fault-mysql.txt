@@ -1,0 +1,78 @@
+﻿=== ready ===
+{"status":"UP","writeFrozen":false}
+HTTP:200 t:0.003361
+=== actuator readiness ===
+{"components":{"db":{"details":{"database":"MySQL","validationQuery":"isValid()"},"status":"UP"},"rabbit":{"details":{"version":"4.3.6"},"status":"UP"},"readinessState":{"status":"UP"},"redis":{"details":{"version":"7.4.11"},"status":"UP"}},"status":"UP"}
+=== sample login POST ===
+{"code":"CLIENT_UPGRADE_REQUIRED","number":10006,"httpStatus":426,"message":"客户端版本过低，请升级后重试","traceId":"4082cfb6dff24282bdbee3c090108765","retryable":false,"details":{}}
+HTTP:426 t:0.002134
+=== STOP MySQL at 07:18:33 ===
+[07:18:43.200] T+0s ready=503/3.005302s login=426/0.002012s
+[07:18:43.200] T+0s actuator={"components":{"db":{"details":{"error":"org.springframework.jdbc.CannotGetJdbcConnectionException: Failed to obtain JDBC Connection"},"status":"DOWN"},"rabbit":{"details":{"version":"4.3.6"},"status":"UP"},"readinessState":{"status":"UP"},"redis":{"details":{"version":"7.4.11"},"status":"UP"}},"status":"DOWN"}
+[07:18:54.247] T+5s ready=503/3.004517s login=426/0.001719s
+[07:18:54.247] T+5s actuator={"components":{"db":{"details":{"error":"org.springframework.jdbc.CannotGetJdbcConnectionException: Failed to obtain JDBC Connection"},"status":"DOWN"},"rabbit":{"details":{"version":"4.3.6"},"status":"UP"},"readinessState":{"status":"UP"},"redis":{"details":{"version":"7.4.11"},"status":"UP"}},"status":"DOWN"}
+[07:19:05.295] T+10s ready=503/3.005039s login=426/0.001937s
+[07:19:05.295] T+10s actuator={"components":{"db":{"details":{"error":"org.springframework.jdbc.CannotGetJdbcConnectionException: Failed to obtain JDBC Connection"},"status":"DOWN"},"rabbit":{"details":{"version":"4.3.6"},"status":"UP"},"readinessState":{"status":"UP"},"redis":{"details":{"version":"7.4.11"},"status":"UP"}},"status":"DOWN"}
+[07:19:21.341] T+20s ready=503/3.004838s login=426/0.001888s
+[07:19:21.341] T+20s actuator={"components":{"db":{"details":{"error":"org.springframework.jdbc.CannotGetJdbcConnectionException: Failed to obtain JDBC Connection"},"status":"DOWN"},"rabbit":{"details":{"version":"4.3.6"},"status":"UP"},"readinessState":{"status":"UP"},"redis":{"details":{"version":"7.4.11"},"status":"UP"}},"status":"DOWN"}
+[07:19:42.393] T+35s ready=503/3.005005s login=426/0.001721s
+[07:19:42.393] T+35s actuator={"components":{"db":{"details":{"error":"org.springframework.jdbc.CannotGetJdbcConnectionException: Failed to obtain JDBC Connection"},"status":"DOWN"},"rabbit":{"details":{"version":"4.3.6"},"status":"UP"},"readinessState":{"status":"UP"},"redis":{"details":{"version":"7.4.11"},"status":"UP"}},"status":"DOWN"}
+[07:20:13.433] T+60s ready=503/3.004376s login=426/0.001958s
+[07:20:13.433] T+60s actuator={"components":{"db":{"details":{"error":"org.springframework.jdbc.CannotGetJdbcConnectionException: Failed to obtain JDBC Connection"},"status":"DOWN"},"rabbit":{"details":{"version":"4.3.6"},"status":"UP"},"readinessState":{"status":"UP"},"redis":{"details":{"version":"7.4.11"},"status":"UP"}},"status":"DOWN"}
+[07:20:31.009] probe login WITH version header, MySQL DOWN:
+{"code":"VALIDATION_FAILED","number":10001,"httpStatus":400,"message":"请求体格式非法","traceId":"3294392b0f3141fc8e9846d6cc6703d5","retryable":false,"details":{}}
+HTTP:400 t:0.024559s
+[07:20:43.849] probe login full body, MySQL DOWN:
+{"code":"VALIDATION_FAILED","number":10001,"httpStatus":400,"message":"请求体格式非法","traceId":"ff9ac4b4c9a94200b120cc94077eb4b3","retryable":false,"details":{}}
+HTTP:400 t:0.003459s
+
+2026-10-19T23:18:34.132Z WARN  [] [t=] [a=] [e=] c.zaxxer.hikari.pool.ProxyConnection - v2-pool - Connection com.mysql.
+cj.jdbc.ConnectionImpl@5fcbb7a4 marked as broken because of SQLSTATE(08S01), ErrorCode(1053)
+java.sql.SQLNonTransientConnectionException: Server shutdown in progress
+	at com.mysql.cj.jdbc.exceptions.SQLError.createSQLException(SQLError.java:102)
+	at com.mysql.cj.jdbc.exceptions.SQLExceptionsMapping.translateException(SQLExceptionsMapping.java:114)
+	at com.mysql.cj.jdbc.ClientPreparedStatement.executeInternal(ClientPreparedStatement.java:988)
+	at com.mysql.cj.jdbc.ClientPreparedStatement.execute(ClientPreparedStatement.java:383)
+	at com.zaxxer.hikari.pool.ProxyPreparedStatement.execute(ProxyPreparedStatement.java:44)
+	at com.zaxxer.hikari.pool.HikariProxyPreparedStatement.execute(HikariProxyPreparedStatement.java)
+	at org.jooq.tools.jdbc.DefaultPreparedStatement.execute(DefaultPreparedStatement.java:219)
+	at org.jooq.impl.Tools.consumeExceptions(Tools.java:4830)
+	at org.springframework.scheduling.support.DelegatingErrorHandlingRunnable.run(DelegatingErrorHandlingRunnable.java:54)
+2026-10-19T23:18:34.267Z ERROR [] [t=] [a=] [e=] c.f.v.b.event.MoneyJobDispatcher - 资金任务批次失败 workerId=money-job-9de9e77
+9 kind=CHANNEL_CREATE_PAYMENT：已领取的行保持 RUNNING，租约到期后被接管
+org.springframework.dao.DataAccessResourceFailureException: jOOQ; SQL [select `durable_job`.`id`, `durable_job`.`job_ty
+pe`, `durable_job`.`business_key`, `durable_job`.`tenant_id`, `durable_job`.`payload_ciphertext`, `durable_job`.`params
+_json`, `durable_job`.`run_after`, `durable_job`.`attempts`, `durable_job`.`trace_id` from `durable_job` where (`durabl
+e_job`.`job_type` = ? and `durable_job`.`run_after` <= ? and (`durable_job`.`state` in (?, ?) or (`durable_job`.`state`
+ = ? and `durable_job`.`lease_until` is not null and `durable_job`.`lease_until` <= ?))) order by `durable_job`.`run_af
+ter` asc, `durable_job`.`id` asc limit ? for update skip locked]; Server shutdown in progress
+	at org.springframework.jdbc.support.SQLExceptionSubclassTranslator.doTranslate(SQLExceptionSubclassTranslator.java:97)
+	at org.springframework.jdbc.support.AbstractFallbackSQLExceptionTranslator.translate(AbstractFallbackSQLExceptionTrans
+lator.java:102)
+	at org.springframework.jdbc.support.AbstractFallbackSQLExceptionTranslator.translate(AbstractFallbackSQLExceptionTrans
+lator.java:111)
+	at org.springframework.boot.jooq.autoconfigure.DefaultExceptionTranslatorExecuteListener.handle(DefaultExceptionTransl
+atorExecuteListener.java:94)
+	at org.springframework.boot.jooq.autoconfigure.DefaultExceptionTranslatorExecuteListener.exception(DefaultExceptionTra
+nslatorExecuteListener.java:79)
+	at org.jooq.impl.ExecuteListeners.exception(ExecuteListeners.java:320)
+	at org.springframework.scheduling.support.DelegatingErrorHandlingRunnable.run(DelegatingErrorHandlingRunnable.java:54)
+Caused by: java.sql.SQLNonTransientConnectionException: Server shutdown in progress
+	at com.mysql.cj.jdbc.exceptions.SQLError.createSQLException(SQLError.java:102)
+	at com.mysql.cj.jdbc.exceptions.SQLExceptionsMapping.translateException(SQLExceptionsMapping.java:114)
+	at com.mysql.cj.jdbc.ClientPreparedStatement.executeInternal(ClientPreparedStatement.java:988)
+	at com.mysql.cj.jdbc.ClientPreparedStatement.execute(ClientPreparedStatement.java:383)
+
+
+=== nginx edge ready probe during MySQL DOWN ===
+{"status":"DOWN","writeFrozen":false}
+HTTP:503 t:3.019153s
+=== START MySQL at 07:21:02 ===
+[07:21:09.021] start+0s ready=503/3.007497s
+[07:21:09.021] start+0s actuator={"components":{"db":{"details":{"database":"MySQL","validationQuery":"isValid()"},"status":"UP"},"rabbit":{"details":{"version":"4.3.6"},"status":"UP"},"readinessState":{"status":"UP"},"redis":{"details":{"version":"7.4.11"},"status":"UP"}},"status":"UP"}
+[07:21:19.074] start+10s ready=200/0.027202s
+[07:21:19.074] start+10s actuator={"components":{"db":{"details":{"database":"MySQL","validationQuery":"isValid()"},"status":"UP"},"rabbit":{"details":{"version":"4.3.6"},"status":"UP"},"readinessState":{"status":"UP"},"redis":{"details":{"version":"7.4.11"},"status":"UP"}},"status":"UP"}
+[07:21:34.105] start+25s ready=200/0.002984s
+[07:21:34.105] start+25s actuator={"components":{"db":{"details":{"database":"MySQL","validationQuery":"isValid()"},"status":"UP"},"rabbit":{"details":{"version":"4.3.6"},"status":"UP"},"readinessState":{"status":"UP"},"redis":{"details":{"version":"7.4.11"},"status":"UP"}},"status":"UP"}
+[07:21:54.144] start+45s ready=200/0.003291s
+[07:21:54.144] start+45s actuator={"components":{"db":{"details":{"database":"MySQL","validationQuery":"isValid()"},"status":"UP"},"rabbit":{"details":{"version":"4.3.6"},"status":"UP"},"readinessState":{"status":"UP"},"redis":{"details":{"version":"7.4.11"},"status":"UP"}},"status":"UP"}

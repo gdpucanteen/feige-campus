@@ -1,3 +1,4 @@
+import { t } from '../../i18n'
 /**
  * 低代码运行时的 Taro 平台适配器（阶段六，双端共用）。
  * weapp/H5 的能力差异全部收敛在这里：动作执行器与取数器只依赖注入接口。
@@ -41,7 +42,7 @@ export function taroActionPlatform(): ActionPlatform {
   return {
     navigateTo(path: string) {
       Taro.navigateTo({ url: path }).catch(() => {
-        Taro.showToast({ title: '页面打开失败', icon: 'none' })
+        Taro.showToast({ title: t('mini.misc.pageOpenFailed'), icon: 'none' })
       })
     },
     currentPath,
@@ -49,7 +50,7 @@ export function taroActionPlatform(): ActionPlatform {
       // 登录成功后的回跳由既有 auth 页流程决定；用户返回后重按动作即可继续
       // （运行时页面 onShow 会重新检查登录态）。
       Taro.navigateTo({ url: '/v2/pages/auth/index' }).catch(() => {
-        Taro.showToast({ title: '请先登录', icon: 'none' })
+        Taro.showToast({ title: t('mini.common.loginRequired'), icon: 'none' })
       })
     },
     isAuthenticated() {
@@ -64,28 +65,28 @@ export function taroActionPlatform(): ActionPlatform {
       return res.confirm === true
     },
     async setClipboard(text: string) {
-      // P3-3：非安全上下文下给"长按选择"指引，不再只有一句"复制失败"
+      // P3-3：非安全上下文下给"长按选择"指引，不再只有一句t('mini.common.copyFailed')
       const outcome = await copyText(text)
       Taro.showToast({
-        title: outcome.copied ? '已复制' : copyFailureHint(outcome.reason),
+        title: outcome.copied ? t('mini.common.copied') : copyFailureHint(outcome.reason),
         icon: 'none',
       })
     },
     callPhone(phoneNumber: string) {
       Taro.makePhoneCall({ phoneNumber }).catch(() => {
-        Taro.showToast({ title: '拨号失败', icon: 'none' })
+        Taro.showToast({ title: t('mini.misc.dialFailed'), icon: 'none' })
       })
     },
     async openExternal(url: string) {
       // weapp 无法打开外部网页：降级为复制链接（如实提示，不伪装打开成功）
       const outcome = await copyText(url)
       Taro.showToast({
-        title: outcome.copied ? '链接已复制，请在浏览器打开' : copyFailureHint(outcome.reason),
+        title: outcome.copied ? t('mini.misc.linkCopiedBrowser') : copyFailureHint(outcome.reason),
         icon: 'none',
       })
     },
     sharePage(title: string) {
-      Taro.showToast({ title: `请使用右上角菜单分享「${title}」`, icon: 'none' })
+      Taro.showToast({ title: t('mini.misc.shareMenuHint', { title }), icon: 'none' })
     },
     track(eventKey: string, params?: Record<string, string>) {
       // 观测通道：weapp 上报 API 可用时上报，否则落 warn（阶段六观测接线点；

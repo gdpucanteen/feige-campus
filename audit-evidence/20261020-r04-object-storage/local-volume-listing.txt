@@ -1,0 +1,10 @@
+total 524
+-rw-r--r-- 1 root root    169 Oct 20 00:48 full-20261020T004851Z.binlog-pos.txt
+-rw-r--r-- 1 root root    309 Oct 20 00:48 full-20261020T004851Z.dump.err
+-rw-r--r-- 1 root root 253408 Oct 20 00:48 full-20261020T004851Z.sql.gz
+-rw-r--r-- 1 root root     95 Oct 20 00:48 full-20261020T004851Z.sql.gz.sha256
+-rw-r--r-- 1 root root    169 Oct 20 00:49 full-20261020T004932Z.binlog-pos.txt
+-rw-r--r-- 1 root root    309 Oct 20 00:49 full-20261020T004932Z.dump.err
+-rw-r--r-- 1 root root 253406 Oct 20 00:49 full-20261020T004932Z.sql.gz
+-rw-r--r-- 1 root root     95 Oct 20 00:49 full-20261020T004932Z.sql.gz.sha256
+-rw-r--r-- 1 root root    411 Oct 20 00:49 manifest-20261020T004932Z.json

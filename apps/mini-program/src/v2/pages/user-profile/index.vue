@@ -1,7 +1,7 @@
 <template>
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-user feige-page">
-    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>加载中…</text></view>
+    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.common.loading') }}</text></view>
 
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
@@ -22,8 +22,8 @@
             <text class="v2-user__meta">{{ verificationLabel }}{{ itemTotalText }}</text>
             <!-- Threads 式计数行：关注/粉丝可点进列表页 -->
             <view class="v2-user__counts">
-              <text class="v2-user__count" @tap="openFollows('FOLLOWING')"><text class="v2-user__count-num">{{ followingCount }}</text> 关注</text>
-              <text class="v2-user__count" @tap="openFollows('FOLLOWERS')"><text class="v2-user__count-num">{{ followersCount }}</text> 粉丝</text>
+              <text class="v2-user__count" @tap="openFollows('FOLLOWING')"><text class="v2-user__count-num">{{ followingCount }}</text> {{ t('mini.common.followingLabel') }}</text>
+              <text class="v2-user__count" @tap="openFollows('FOLLOWERS')"><text class="v2-user__count-num">{{ followersCount }}</text> {{ t('mini.common.followersLabel') }}</text>
             </view>
           </view>
           <view class="feige-avatar v2-user__big-avatar"><text>{{ avatarInitial }}</text></view>
@@ -34,13 +34,13 @@
             :class="{ 'v2-user__follow-btn--on': following }"
             :disabled="followSubmitting"
             @tap="toggleFollow"
-          >{{ following ? '已关注' : '关注' }}</button>
-          <button class="v2-user__dm-btn" :disabled="dmSubmitting" @tap="startDm">私信</button>
-          <view class="v2-user__more-btn feige-press" :class="{ 'v2-user__more-btn--loading': blockLoading }" aria-label="更多" @tap="openBlockSheet">
+          >{{ following ? t('mini.tpl.following') : t('mini.tpl.follow') }}</button>
+          <button class="v2-user__dm-btn" :disabled="dmSubmitting" @tap="startDm">{{ t('mini.common.dmLabel') }}</button>
+          <view class="v2-user__more-btn feige-press" :class="{ 'v2-user__more-btn--loading': blockLoading }" :aria-label="t('mini.common.moreLabel')" @tap="openBlockSheet">
             <view class="feige-i feige-i-more-gray v2-user__more-icon" />
           </view>
         </view>
-        <view v-else class="v2-user__self-hint"><text>这是你的主页</text></view>
+        <view v-else class="v2-user__self-hint"><text>{{ t('mini.userProfile.selfHint') }}</text></view>
       </view>
       <!-- ═══════════════════════════════════════════════════════════
            顶部壳 end
@@ -52,8 +52,8 @@
       <!-- 在售橱窗（#3）：契约只回该用户本校 ON_SALE 且非匿名商品；加载失败静默降级不占位 -->
       <view v-if="showcaseItems.length > 0" class="v2-user__showcase">
         <view class="v2-user__showcase-head">
-          <text class="v2-user__showcase-title">Ta的在售</text>
-          <text class="v2-user__showcase-count">{{ showcaseItems.length }} 件</text>
+          <text class="v2-user__showcase-title">{{ t('mini.userProfile.showcaseTitle') }}</text>
+          <text class="v2-user__showcase-count">{{ showcaseItems.length }} {{ t('mini.tpl.items-3') }}</text>
         </view>
         <scroll-view class="v2-user__showcase-scroll" scroll-x :show-scrollbar="false">
           <view class="v2-user__showcase-track">
@@ -64,7 +64,7 @@
               @tap="openListingDetail(listing.id)"
             >
               <image v-if="showcaseCoverOf(listing)" class="v2-user__goods-cover" :src="showcaseCoverOf(listing)" mode="aspectFill" lazy-load />
-              <view v-else class="v2-user__goods-cover v2-user__goods-cover--ph"><text class="v2-user__goods-ph">无图</text></view>
+              <view v-else class="v2-user__goods-cover v2-user__goods-cover--ph"><text class="v2-user__goods-ph">{{ t('mini.userProfile.noImage') }}</text></view>
               <text class="v2-user__goods-title">{{ listing.title }}</text>
               <text class="v2-user__goods-price feige-price">¥{{ priceYuanOfListing(listing) }}</text>
             </view>
@@ -75,14 +75,14 @@
       <!-- 统一空态：淡灰图标居中 + 加粗标题 + 淡色描述（与 feed 空态同构） -->
       <view v-if="items.length === 0" class="v2-user__empty">
         <view class="feige-empty__icon"><view class="feige-i feige-i-comment-gray v2-user__empty-icon" /></view>
-        <text class="feige-empty__title">{{ isSelf ? '你还没有发布动态' : 'TA 还没有发布动态' }}</text>
-        <text class="feige-empty__copy">发布或关注后，新动态会出现在这里。</text>
+        <text class="feige-empty__title">{{ isSelf ? t('mini.tpl.you-have-not-posted-yet') : t('mini.tpl.no-posts-yet') }}</text>
+        <text class="feige-empty__copy">{{ t('mini.userProfile.emptyFeedCopy') }}</text>
       </view>
       <view v-else class="v2-user__list">
         <view v-for="item in items" :key="item.id" class="v2-user__item" @tap="openDetail(item.id)">
           <view class="v2-user__item-head">
-            <text class="v2-user__item-author">{{ item.author?.handle ?? '校园同学' }}</text>
-            <text class="v2-user__item-time">{{ item.boardName || '校园广场' }} · {{ relativeTimeCn(item.createdAt) }}</text>
+            <text class="v2-user__item-author">{{ item.author?.handle ?? t('mini.tpl.campus-classmate') }}</text>
+            <text class="v2-user__item-time">{{ item.boardName || t('mini.tpl.campus-square') }} · {{ relativeTimeCn(item.createdAt) }}</text>
             <!-- 非公开态（审核中/已下架）只对作者可见：服务端 statusGate 放行作者、其余读者一律拒，
                  故他人视角这一枚永不出现，模板无需再判身份 -->
             <text v-if="!isPublicContentState(item.state)" class="v2-user__item-state">{{ contentStateLabel(item.state) }}</text>
@@ -107,10 +107,10 @@
         </view>
       </view>
 
-      <view v-if="loadingMore" class="feige-more">正在加载更多…</view>
-      <view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} · 点击重试</view>
-      <view v-else-if="hasMore" class="feige-more" @tap="loadMore">加载更多</view>
-      <view v-else-if="items.length > 0" class="feige-more feige-more--end">没有更多了</view>
+      <view v-if="loadingMore" class="feige-more">{{ t('mini.common.loadingMore') }}</view>
+      <view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} {{ t('mini.tpl.tap-to-retry') }}</view>
+      <view v-else-if="hasMore" class="feige-more" @tap="loadMore">{{ t('mini.common.loadMore') }}</view>
+      <view v-else-if="items.length > 0" class="feige-more feige-more--end">{{ t('mini.common.noMore') }}</view>
       <!-- ═══════════════════════════════════════════════════════════
            业务芯 end
            ═══════════════════════════════════════════════════════════ -->
@@ -139,6 +139,7 @@
 </template>
 
 <script setup lang="ts">
+import { useMiniI18n } from '../../i18n'
 import { useFontScale } from '../../shared/theme'
 
 /**
@@ -157,14 +158,15 @@ import type { CursorPager } from '../../services/api/client'
 import { listUserListings } from '../../services/api/trade'
 import type { SecondhandListing } from '../../services/api/trade'
 import { me } from '../../services/api/identity'
-import { errorTextOf, formatCount, relativeTimeCn, STUDENT_VERIFY_GUIDE_TEXT, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
+import { errorTextOf, formatCount, relativeTimeCn, studentVerifyGuideText, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import { contentDetailPath, contentStateLabel, isPublicContentState } from '../shared/content-status'
-import { REPORT_REASONS, type ReportReasonValue } from '../shared/report-reasons'
+import { REPORT_REASONS, reportReasonLabel, type ReportReasonValue } from '../shared/report-reasons'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 import FeigeActionSheet from '../shared/FeigeActionSheet.vue'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { t } = useMiniI18n()
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 const state = ref<PagePhase>('loading')
@@ -210,16 +212,16 @@ async function handleBlockAction(key: string): Promise<void> {
   if (blocked) {
     const confirmed = await Taro.showModal({
       title: `拉黑 @${authorHandle.value}？`,
-      content: '拉黑后双方将无法互发私信；如需恢复，回到本菜单选择“解除拉黑”。',
+      get content() { return t('mini.enums.data.both-sides-cannot-dm-after-blocking-return-here-') },
     })
     if (!confirmed?.confirm) return
   }
   try {
     await setUserBlocked({ targetUserId: userId.value, blocked })
     targetBlocked.value = blocked
-    Taro.showToast({ title: blocked ? '已拉黑，双方将无法互发私信' : '已解除拉黑', icon: 'none' })
+    Taro.showToast({ title: blocked ? t('mini.tpl.blocked-you-can-no-longer-message-each-other') : t('mini.tpl.unblocked'), icon: 'none' })
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, blocked ? '拉黑失败' : '解除失败'), icon: 'none' })
+    Taro.showToast({ title: errorTextOf(cause, blocked ? t('mini.tpl.failed-to-block') : t('mini.tpl.failed-to-unblock')), icon: 'none' })
   }
 }
 
@@ -227,15 +229,15 @@ async function handleBlockAction(key: string): Promise<void> {
 const blockActions = computed(() => [
   { key: 'report', label: '举报该用户', danger: true },
   ...(targetBlocked.value
-    ? [{ key: 'unblock', label: '解除拉黑', danger: false }]
-    : [{ key: 'block', label: '拉黑', danger: true }]),
+    ? [{ key: 'unblock', get label() { return t('mini.enums.data.remove-blacklist') }, danger: false }]
+    : [{ key: 'block', get label() { return t('mini.enums.data.blacklist') }, danger: true }]),
 ])
 
 // ---------- 举报该用户（§7.1 用户侧治理） ----------
 const reportSheetOpen = ref(false)
 const reportSubmitting = ref(false)
 /** 原因表直接用 shared/report-reasons（与内容/评论举报同源），文案不另起一套。 */
-const reportActions = REPORT_REASONS.map((item) => ({ key: item.value, label: item.label }))
+const reportActions = REPORT_REASONS.map((item) => ({ key: item.value, label: reportReasonLabel(item.value) }))
 
 /**
  * 举报提交（理由抽屉选中即提交，与 chat 页同口径：举报是低风险治理动作，不再加一道确认框）。
@@ -247,9 +249,9 @@ async function handleReportAction(reasonKey: string): Promise<void> {
   reportSubmitting.value = true
   try {
     const receipt = await reportUser(userId.value, { reason: picked.value as ReportReasonValue })
-    Taro.showToast({ title: receipt.status === 'RECEIVED' ? '举报已受理' : '举报已提交', icon: 'none' })
+    Taro.showToast({ title: receipt.status === 'RECEIVED' ? t('mini.tpl.report-accepted') : t('mini.common.reportSubmitted'), icon: 'none' })
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, '举报提交失败'), icon: 'none' })
+    Taro.showToast({ title: errorTextOf(cause, t('mini.common.reportFailed')), icon: 'none' })
   } finally {
     reportSubmitting.value = false
   }
@@ -282,9 +284,9 @@ const avatarInitial = computed(() => {
 
 const verificationLabel = computed(() => {
   if (!authorSnapshot.value) return '—'
-  if (authorSnapshot.value.verification === 'VERIFIED') return '已认证'
+  if (authorSnapshot.value.verification === 'VERIFIED') return t('mini.tpl.verified')
   if (authorSnapshot.value.verification === 'PENDING') return '认证审核中'
-  return '未认证'
+  return t('mini.tpl.unverified')
 })
 
 /** 帖子小计（Threads 主页的 "N 帖子" 行）。
@@ -329,7 +331,7 @@ function openFollows(relation: 'FOLLOWING' | 'FOLLOWERS'): void {
 }
 
 function bodyOf(item: Content): string {
-  if (item.accessGranted === false) return STUDENT_VERIFY_GUIDE_TEXT
+  if (item.accessGranted === false) return studentVerifyGuideText()
   return item.excerpt || item.body || ''
 }
 
@@ -421,7 +423,7 @@ async function loadMore(): Promise<void> {
     items.value = [...items.value, ...page.items]
     hasMore.value = page.hasMore
   } catch (cause) {
-    if (generation === loadGeneration) moreError.value = errorTextOf(cause, '加载更多失败')
+    if (generation === loadGeneration) moreError.value = errorTextOf(cause, t('mini.common.loadMoreFailed'))
   } finally {
     loadingMore.value = false
   }
@@ -437,9 +439,9 @@ async function toggleFollow(): Promise<void> {
   try {
     const result = await setFollow({ targetUserId: userId.value, follow: !following.value })
     following.value = result.following
-    Taro.showToast({ title: result.following ? '已关注' : '已取消关注', icon: 'none' })
+    Taro.showToast({ title: result.following ? t('mini.common.followed') : t('mini.common.unfollowed'), icon: 'none' })
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, '关注操作失败'), icon: 'none' })
+    Taro.showToast({ title: errorTextOf(cause, t('mini.common.followFailed')), icon: 'none' })
   } finally {
     followSubmitting.value = false
   }
@@ -452,7 +454,7 @@ async function startDm(): Promise<void> {
     const conversation = await createDmConversation({ peerUserId: userId.value, source: 'PROFILE' })
     await Taro.navigateTo({ url: `/v2/pages/chat/index?id=${conversation.id}` })
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, '私信会话创建失败'), icon: 'none' })
+    Taro.showToast({ title: errorTextOf(cause, t('mini.common.dmCreateFailed')), icon: 'none' })
   } finally {
     dmSubmitting.value = false
   }

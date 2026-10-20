@@ -1,0 +1,4 @@
+﻿since=2026-10-20T01:26:14Z
+HEAD=bf3f92fc 2026-10-20 06:55:13 +0800
+mvn-integration-clean exit=0
+assert-surefire-it exit=0

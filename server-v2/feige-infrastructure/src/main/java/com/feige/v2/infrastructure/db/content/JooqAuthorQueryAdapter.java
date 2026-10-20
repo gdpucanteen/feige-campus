@@ -140,8 +140,6 @@ public final class JooqAuthorQueryAdapter implements AuthorQueryPort {
         for (Record row : rows) {
             homeSchoolByAccount.put(UuidBytes.fromBytes(row.get(ACCOUNT_ID)), row.get(HOME_SCHOOL_ID));
         }
-        Set<Long> homeSchools = new HashSet<>(homeSchoolByAccount.values());
-        homeSchools.remove(null);
         Map<UUID, VerificationStatus> verificationByAccount = latestVerifications(idBytes, homeSchoolByAccount);
         List<AuthorSnapshot> snapshots = new ArrayList<>(rows.size());
         for (Record row : rows) {

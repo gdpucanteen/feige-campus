@@ -11,6 +11,13 @@
     <artifactId>feige-bootstrap</artifactId>
     <name>feige-bootstrap</name>
     <description>V2 启动模块：Spring Boot 装配、Flyway 迁移、架构门禁测试、Testcontainers 集成测试</description>
+    <properties>
+        <!--
+          R-16 覆盖率闸：只有本模块有集成测试覆盖数据（其余模块在 -Pintegration 下 Tests run: 0，
+          但空 exec 会让 check 误判 0%）。父 pom 默认 skip=true，这里显式开启。
+        -->
+        <v2.coverage.module.skip>false</v2.coverage.module.skip>
+    </properties>
     <dependencies>
         <dependency>
             <groupId>com.feige.v2</groupId>

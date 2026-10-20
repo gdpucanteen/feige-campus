@@ -99,12 +99,14 @@ function Test-ProductionEnvironmentValues {
     # 不进清单的五项，各自理由：
     #   WECHAT_APP_SECRET —— V2 后端没有这个属性（小程序登陆口令是 FEIGE_V2_IDENTITY_WECHAT_APP_SECRET，
     #     留空即该渠道 503 fail-closed，属可选能力，不当必需项）；
-    #   PAYMENT_CALLBACK_IP_WHITELIST —— V1 的 PaymentCallbackIpFilter 未迁入 V2，
-    #     application.yml prod 段明文说明"配了也没有实现读它"，真实控制在 nginx callback-ip.inc；
+    #   PAYMENT_CALLBACK_IP_WHITELIST —— V1 的 PaymentCallbackIpFilter 未迁入 V2；
+    #     2026-10-20 R-13 后应用层白名单改用 **PAYMENT_CALLBACK_IPS**（feige.v2.payment.callback-ips），
+    #     它是 fail-closed 的启动必需项（见 $required），旧名仍是死键；compose 侧 nginx
+    #     callback-ip.inc 是手写边缘白名单，两处 CIDR 必须同源。
     #   PAYMENT_CALLBACK_TRANSFER_URL —— 后端尚无 transfer-notify-url 属性，填了不参与验签路由。
     #   RSA_PRIVATE_KEY —— 2026-10-13 清理（X-14）：V2 全仓无消费方，compose 已不再要求；
     #   TRUSTED_PROXY_PREFIXES —— 2026-10-13 清理（X-15）：全仓无代码读它，XFF 信任走
-    #     server.forward-headers-strategy=framework 的 RemoteIpValve。
+    #     server.forward-headers-strategy=native 的 RemoteIpValve（2026-10-18 从 framework 改回）。
     $required = @(
         'MYSQL_ROOT_PASSWORD', 'FEIGE_APP_PASSWORD', 'REDIS_PASSWORD', 'RABBITMQ_PASSWORD',
         'JWT_ACCESS_SECRET', 'JWT_REFRESH_SECRET', 'PHONE_HMAC_SECRET',
@@ -112,6 +114,8 @@ function Test-ProductionEnvironmentValues {
         'WECHAT_API_V3_KEY', 'WECHAT_MCH_SERIAL_NO', 'TIANQUE_MERCHANT_KEY',
         'WECHAT_MERCHANT_PRIVATE_KEY_PEM', 'WECHAT_PLATFORM_CERT_PEM',
         'PAYMENT_CALLBACK_URL', 'PAYMENT_CALLBACK_REFUND_URL',
+        # R-13：应用层回调 IP 白名单，空值 = 全部回调 403（fail-closed），生产必须注入真实通道 CIDR
+        'PAYMENT_CALLBACK_IPS',
         'GRAFANA_ADMIN_PASSWORD',
         'OBJECT_STORAGE_URI', 'OBJECT_STORAGE_ACCESS_KEY', 'OBJECT_STORAGE_SECRET_KEY'
     )
@@ -459,6 +463,54 @@ if (-not [string]::IsNullOrWhiteSpace($k8sText)) {
         Add-Check 'k8s 凭据注入方式' 'PASS' '未发现明文 env 字面量'
     } else {
         Add-Check 'k8s 凭据注入方式' 'FAIL' ("{0} 处凭据以明文 value 注入，必须改 secretKeyRef" -f $literalEnv.Count)
+    }
+}
+
+# ---------------------------------------------------------------- 2.5 R-13 部署接线对账（回调 IP 白名单 / admin 白名单强校验）
+# 2026-10-20 安全整改 R-13：应用层两个 fail-closed 闸必须同时有部署面开关，否则
+#   · staging 重建会因 admin_ip_whitelist 空表拒绝启动（staging 也跑 prod profile，默认 true）；
+#   · 回调白名单空 = /api/v2/callbacks/** 全 403（这是设计，不是故障，但生产必须注入真实 CIDR）。
+# 判据：compose 模板必须有两条 env 映射（staging 基线 false）；k8s 渲染后的 ConfigMap 必须
+#       显式带 admin 要求值（production=true / staging=false）且含 PAYMENT_CALLBACK_IPS 键。
+$r13Problems = @()
+# compose 映射判据读**源文件**而不是渲染结果：docker 可用时 $composeText 是 `docker compose config`
+# 输出（占位符已被解析成实际值），静态模式才是源文件文本。两种模式都要判"源文件里有这条映射"。
+$composeRaw = Get-TextOrDefault $composeFile
+if ([string]::IsNullOrWhiteSpace($composeRaw)) {
+    $r13Problems += 'compose 源文件不可用，无法核对 PAYMENT_CALLBACK_IPS / FEIGE_V2_ADMIN_IP_WHITELIST_REQUIRED 映射'
+} else {
+    if ($composeRaw -notmatch '(?m)^\s*PAYMENT_CALLBACK_IPS:\s*\$\{PAYMENT_CALLBACK_IPS:-') {
+        $r13Problems += 'compose backend env 缺 PAYMENT_CALLBACK_IPS 映射（应用层回调白名单无部署开关，回调恒 403）'
+    }
+    if ($composeRaw -notmatch '(?m)^\s*FEIGE_V2_ADMIN_IP_WHITELIST_REQUIRED:\s*\$\{FEIGE_V2_ADMIN_IP_WHITELIST_REQUIRED:-false\}') {
+        $r13Problems += 'compose backend env 缺 FEIGE_V2_ADMIN_IP_WHITELIST_REQUIRED 映射，或 staging 基线默认值不是 false'
+    }
+}
+if ([string]::IsNullOrWhiteSpace($k8sText)) {
+    Add-Check 'R-13 部署接线（白名单/回调）' 'SKIP' 'kubectl kustomize 渲染不可用（本机无 kubectl 或渲染失败，原因见上一条），k8s overlay 显式值未经渲染核对'
+} else {
+    $r13Effective = if (-not [string]::IsNullOrWhiteSpace($staticOverlayText)) { $staticOverlayText } else { $k8sText }
+    if ($Environment -eq 'production') {
+        if ($r13Effective -notmatch '(?m)^\s*FEIGE_V2_ADMIN_IP_WHITELIST_REQUIRED:\s*"?true"?\s*$') {
+            $r13Problems += 'production overlay 未显式 FEIGE_V2_ADMIN_IP_WHITELIST_REQUIRED: "true"（生产必须空表白名单拒绝启动）'
+        }
+    } else {
+        if ($r13Effective -notmatch '(?m)^\s*FEIGE_V2_ADMIN_IP_WHITELIST_REQUIRED:\s*"?false"?\s*$') {
+            $r13Problems += 'staging overlay 未显式 FEIGE_V2_ADMIN_IP_WHITELIST_REQUIRED: "false"（staging 也跑 prod profile，缺省会因空表白名单拒绝启动）'
+        }
+    }
+    if ($k8sText -notmatch '(?m)^\s*PAYMENT_CALLBACK_IPS:\s*') {
+        $r13Problems += '渲染后的 k8s ConfigMap 缺 PAYMENT_CALLBACK_IPS 键（应用层回调白名单无落点，回调恒 403）'
+    } else {
+        $r13Callback = [regex]::Match($k8sText, '(?m)^\s*PAYMENT_CALLBACK_IPS:\s*"?([^"\r\n]*)')
+        if ($r13Callback.Success -and $r13Callback.Groups[1].Value -match 'REPLACE_ME|CHANGE_ME|__FROM_KMS__') {
+            $r13Problems += ('PAYMENT_CALLBACK_IPS 仍是未替换占位符: ' + $r13Callback.Groups[1].Value.Trim())
+        }
+    }
+    if ($r13Problems.Count -eq 0) {
+        Add-Check 'R-13 部署接线（白名单/回调）' 'PASS' ("compose 两键已映射（admin required 基线 false）；{0} overlay 显式 admin-required 且渲染 ConfigMap 含 PAYMENT_CALLBACK_IPS（空值=fail-closed，由部署侧注入真实 CIDR）" -f $Environment)
+    } else {
+        Add-Check 'R-13 部署接线（白名单/回调）' 'FAIL' ($r13Problems -join '; ')
     }
 }
 

@@ -6,28 +6,28 @@
     <!-- ══════ 业务芯（硬编码） start ══════ -->
     <!-- 提交成功：如实展示受理回执（201 Feedback：刚提交的工单没有 reply/repliedAt 可回） -->
     <view v-if="receipt" class="v2-fb__receipt">
-      <text class="v2-fb__receipt-title">反馈已提交</text>
+      <text class="v2-fb__receipt-title">{{ t('mini.feedback.submittedTitle') }}</text>
       <view class="v2-fb__receipt-card">
         <view class="v2-fb__receipt-row">
-          <text class="v2-fb__receipt-label">工单编号</text>
+          <text class="v2-fb__receipt-label">{{ t('mini.feedback.ticketNo') }}</text>
           <text class="v2-fb__receipt-value">{{ receipt.id }}</text>
         </view>
         <view class="v2-fb__receipt-row">
-          <text class="v2-fb__receipt-label">当前状态</text>
+          <text class="v2-fb__receipt-label">{{ t('mini.feedback.statusLabel') }}</text>
           <text class="v2-fb__receipt-value">{{ stateLabel(receipt.state) }}</text>
         </view>
         <view class="v2-fb__receipt-row">
-          <text class="v2-fb__receipt-label">提交时间</text>
+          <text class="v2-fb__receipt-label">{{ t('mini.feedback.submittedAt') }}</text>
           <text class="v2-fb__receipt-value">{{ formatDateTime(receipt.createdAt) }}</text>
         </view>
       </view>
       <!-- 契约事实：用户侧只有提交端点，没有"我的反馈"查询端点，不承诺进度查询 -->
-      <text class="v2-fb__receipt-note">工单已交由学校管理员处理。当前版本暂不支持在小程序内查询处理进度，请留意学校通知。</text>
-      <button class="v2-fb__submit feige-press" @tap="resetForm">再提一条</button>
+      <text class="v2-fb__receipt-note">{{ t('mini.feedback.receiptNote') }}</text>
+      <button class="v2-fb__submit feige-press" @tap="resetForm">{{ t('mini.feedback.submitAnother') }}</button>
     </view>
 
     <view v-else class="v2-fb__form">
-      <text class="v2-fb__label">问题分类</text>
+      <text class="v2-fb__label">{{ t('mini.feedback.category') }}</text>
       <view class="v2-fb__options">
         <view
           v-for="option in CATEGORY_OPTIONS"
@@ -40,13 +40,13 @@
         </view>
       </view>
 
-      <text class="v2-fb__label">反馈正文</text>
+      <text class="v2-fb__label">{{ t('mini.feedback.body') }}</text>
       <view class="v2-fb__field">
         <textarea
           v-model="body"
           class="v2-fb__textarea"
           :maxlength="BODY_MAX"
-          placeholder="请描述你遇到的问题或建议（必填）"
+          :placeholder="t('mini.feedback.bodyPlaceholder')"
         />
       </view>
       <view class="v2-fb__counter-row">
@@ -55,7 +55,7 @@
 
       <text v-if="submitError" class="v2-fb__error">{{ submitError }}</text>
       <button class="v2-fb__submit feige-press" :disabled="!canSubmit || submitting" @tap="submit">
-        {{ submitting ? '提交中…' : '提交反馈' }}
+        {{ submitting ? t('mini.tpl.submitting') : t('mini.tpl.send-feedback') }}
       </button>
     </view>
     <!-- ══════ 业务芯 end ══════ -->
@@ -63,6 +63,7 @@
 </template>
 
 <script setup lang="ts">
+import { useMiniI18n } from '../../i18n'
 import { useFontScale } from '../../shared/theme'
 
 /**
@@ -82,15 +83,16 @@ import { errorTextOf, formatDateTime } from '../shared/page-utils'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { t } = useMiniI18n()
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 // 枚举来源：schema FeedbackCreateRequest.category（与 feedback_ticket.kind 词表同源）
 const CATEGORY_OPTIONS: Array<{ value: FeedbackCategory; label: string }> = [
-  { value: 'BUG', label: '功能异常' },
+  { value: 'BUG', get label() { return t('mini.enums.data.bug') } },
   { value: 'SUGGESTION', label: '建议反馈' },
   { value: 'ABUSE', label: '违规举报' },
-  { value: 'PAYMENT', label: '支付问题' },
-  { value: 'OTHER', label: '其他' },
+  { value: 'PAYMENT', get label() { return t('mini.enums.data.payment-issue') } },
+  { value: 'OTHER', get label() { return t('mini.enums.data.other') } },
 ]
 
 // schema 上限：body minLength 1 / maxLength 4000
@@ -98,9 +100,9 @@ const BODY_MAX = 4000
 
 // 枚举来源：schema AdminFeedbackState（feedback_ticket.state：OPEN/HANDLING/CLOSED）
 const STATE_LABELS: Record<Feedback['state'], string> = {
-  OPEN: '已受理',
-  HANDLING: '处理中',
-  CLOSED: '已结单',
+  get OPEN() { return t('mini.enums.data.accepted') },
+  get HANDLING() { return t('mini.enums.data.processing') },
+  get CLOSED() { return t('mini.enums.data.closed') },
 }
 
 const category = ref<FeedbackCategory | null>(null)

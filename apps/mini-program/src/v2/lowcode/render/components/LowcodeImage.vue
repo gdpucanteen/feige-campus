@@ -9,12 +9,15 @@
     @error="onError"
   />
   <view v-else class="lowcode-image__fallback" :aria-label="alt">
-    <text>{{ alt || '图片加载失败' }}</text>
+    <text>{{ alt || t('mini.lowcode.imageLoadFailed') }}</text>
   </view>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { useMiniI18n } from '../../../i18n'
+
+const { t } = useMiniI18n()
 
 const props = defineProps<{
   asset?: { assetId: string; alt?: string }
@@ -43,7 +46,7 @@ watch(
     resolvedSrc.value = ''
     if (!assetId || !resolver) {
       failed.value = true
-      emit('asset-failed', `图片资源解析失败: ${assetId ?? 'unknown'}`)
+      emit('asset-failed', t('mini.lowcode.assetResolveFailed', { assetId: assetId ?? 'unknown' }))
       return
     }
     try {
@@ -52,12 +55,12 @@ watch(
       resolvedSrc.value = typeof value === 'string' ? value : ''
       if (!resolvedSrc.value) {
         failed.value = true
-        emit('asset-failed', `图片资源解析失败: ${assetId}`)
+        emit('asset-failed', t('mini.lowcode.assetResolveFailed', { assetId }))
       }
     } catch {
       if (currentRequestId !== requestId) return
       failed.value = true
-      emit('asset-failed', `图片资源解析失败: ${assetId}`)
+      emit('asset-failed', t('mini.lowcode.assetResolveFailed', { assetId }))
     }
   },
   { immediate: true },
@@ -65,7 +68,7 @@ watch(
 
 function onError(): void {
   failed.value = true
-  emit('asset-failed', `图片资源加载失败: ${props.asset?.assetId ?? 'unknown'}`)
+  emit('asset-failed', t('mini.lowcode.assetLoadFailed', { assetId: props.asset?.assetId ?? 'unknown' }))
 }
 </script>
 

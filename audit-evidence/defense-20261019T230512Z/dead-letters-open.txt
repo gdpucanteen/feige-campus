@@ -1,0 +1,4 @@
+﻿4B0685550BC935E2891A9C74D40BC3AE	INBOX	chat.messageRouted	feige.v2.notify.queue	DECODE_PIPELINE	consumer=feige.v2.notify.queue ?????: ?? chat.messageRouted@1 ??? feige.v2.notify.queue ????????	5	2026-10-05 01:13:14.101828	OPEN
+F6CE2A5F2DD2344D95D762B9CB78184E	INBOX	announcement.published	feige.v2.notify.queue	DECODE_PIPELINE	consumer=feige.v2.notify.queue ?????: ?? announcement.published@1 ??? feige.v2.notify.queue ????????	5	2026-10-08 00:24:30.789813	OPEN
+C6EFA470CC553470BF3FA9D80AE1B17E	INBOX	chat.messageRouted	feige.v2.notify.queue	DECODE_PIPELINE	consumer=feige.v2.notify.queue ?????: ?? chat.messageRouted@1 ??? feige.v2.notify.queue ????????	5	2026-10-08 21:22:27.904050	OPEN
+83EAEE9A0D44398E8561555464509938	INBOX	chat.messageRouted	feige.v2.notify.queue	DECODE_PIPELINE	consumer=feige.v2.notify.queue ?????: ?? chat.messageRouted@1 ??? feige.v2.notify.queue ????????	5	2026-10-08 21:23:11.021526	OPEN

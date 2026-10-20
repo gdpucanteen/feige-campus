@@ -1,0 +1,6 @@
+﻿since=2026-10-20T00:57:55Z
+HEAD=bf3f92fc 2026-10-20 06:55:13 +0800
+wrapped-in-20261020-085755
+mvn-install exit=0
+mvn-test exit=0
+assert-surefire exit=1

@@ -1,0 +1,1 @@
+﻿jacoco-it: covered=6412 missed=4022 ratio=0.6145 threshold=0.51

@@ -1,4 +1,5 @@
+import { t } from '../../i18n'
 export default definePageConfig({
-  navigationBarTitleText: '私信',
+  navigationBarTitleText: t('mini.common.dmLabel'),
   enablePullDownRefresh: true,
 })

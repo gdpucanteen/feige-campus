@@ -1,0 +1,3 @@
+﻿C1 empty allowlist: HTTP 403, code=ACCESS_DENIED, message=支付回调来源 IP 白名单未配置…回调入口已默认关闭, source ip=127.0.0.1 (filter log)
+C2 allowlist=127.0.0.1/32: HTTP 503, code=CAPABILITY_NOT_CONFIGURED (filter passed; callback handler fail-closed because WECHAT_PAY_ENABLED=false)
+C3 allowlist=10.0.0.0/8 (not matching 127.0.0.1): HTTP 403, code=ACCESS_DENIED, message=支付回调来源 IP 不在白名单, source ip=127.0.0.1

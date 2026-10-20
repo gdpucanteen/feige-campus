@@ -1,4 +1,5 @@
+import { t } from '../../i18n'
 export default definePageConfig({
-  navigationBarTitleText: '话题',
+  navigationBarTitleText: t('mini.common.topic'),
   enablePullDownRefresh: true,
 })

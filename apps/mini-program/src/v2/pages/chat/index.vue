@@ -7,11 +7,11 @@
        ═══════════════════════════════════════════════════════════ -->
   <!-- Threads 会话页头（统一顶栏口径）：左返回箭头 + 中间对方昵称(32rpx/700) + 右 ⋯ 操作钮 -->
   <view class="v2-chat__header">
-    <view class="v2-chat__back feige-press" aria-label="返回" @tap="goBack">
+    <view class="v2-chat__back feige-press" :aria-label="t('mini.chat.ariaBack')" @tap="goBack">
       <view class="feige-i feige-i-chevron-gray v2-chat__back-icon" />
     </view>
-    <text class="v2-chat__header-name">{{ peerHandle || '私信' }}</text>
-    <view class="v2-chat__more feige-press" aria-label="会话菜单" @tap="menuOpen = true">
+    <text class="v2-chat__header-name">{{ peerHandle || t('mini.chat.defaultTitle') }}</text>
+    <view class="v2-chat__more feige-press" :aria-label="t('mini.chat.ariaMenu')" @tap="menuOpen = true">
       <view class="feige-i feige-i-more-gray v2-chat__more-icon" />
     </view>
   </view>
@@ -21,10 +21,10 @@
 
   <!-- 通道状态如实展示：WS 已连接 = 实时推送在线（条收起）；未连接 = 15 秒 REST 轮询兜底 -->
   <view v-if="channelState !== 'open'" class="v2-chat__offline">
-      <text>{{ channelState === 'connecting' ? '正在建立实时通道 · 每 15 秒自动刷新' : '实时通道未连接 · 每 15 秒自动刷新，也可下拉刷新' }}</text>
+      <text>{{ channelState === 'connecting' ? t('mini.chat.channelConnecting') : t('mini.chat.channelFallback') }}</text>
     </view>
 
-    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>加载中…</text></view>
+    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.common.loading') }}</text></view>
 
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
@@ -45,18 +45,18 @@
           <view class="v2-chat__card-actions">
             <view class="v2-chat__card-action feige-press" @tap="openPeerProfile">
               <view class="feige-i feige-i-user-gray v2-chat__card-action-icon" />
-              <text>查看个人主页</text>
+              <text>{{ t('mini.chat.viewProfile') }}</text>
             </view>
             <view class="v2-chat__card-action feige-press" @tap="toggleFollowPeer">
               <view class="feige-i feige-i-plus-indigo v2-chat__card-action-icon" />
-              <text>{{ followingPeer ? '已关注' : '关注' }}</text>
+              <text>{{ followingPeer ? t('mini.chat.following') : t('mini.chat.follow') }}</text>
             </view>
           </view>
         </view>
         <view v-if="hasEarlier" class="v2-chat__earlier feige-press" @tap="loadEarlier">
-          <text>{{ loadingEarlier ? '加载中…' : '查看更早的消息' }}</text>
+          <text>{{ loadingEarlier ? t('mini.common.loading') : t('mini.chat.loadEarlier') }}</text>
         </view>
-        <view v-if="messages.length === 0" class="v2-chat__empty">会话暂无消息，打个招呼吧</view>
+        <view v-if="messages.length === 0" class="v2-chat__empty">{{ t('mini.chat.empty') }}</view>
         <template v-for="row in timeline" :key="row.key">
           <view v-if="row.type === 'divider'" class="v2-chat__time">
             <text>{{ row.label }}</text>
@@ -75,12 +75,12 @@
                 :class="{ 'v2-chat__bubble--self': isSelf(row.message), 'v2-chat__bubble--recalled': row.message.recalled }"
                 @longpress="onRecall(row.message)"
               >
-                <text>{{ row.message.recalled ? '（已撤回）' : row.message.body }}</text>
+                <text>{{ row.message.recalled ? t('mini.chat.recalled') : row.message.body }}</text>
               </view>
               <view v-if="isSelf(row.message) && !row.message.recalled" class="v2-chat__meta">
                 <text class="v2-chat__time-mini">{{ timeOf(row.message) }}</text>
-                <text v-if="isRead(row.message)" class="v2-chat__read v2-chat__read--on">已读</text>
-                <view v-else class="v2-chat__unread-dot" aria-label="未读" />
+                <text v-if="isRead(row.message)" class="v2-chat__read v2-chat__read--on">{{ t('mini.common.read') }}</text>
+                <view v-else class="v2-chat__unread-dot" :aria-label="t('mini.common.unread')" />
               </view>
               <view v-else-if="!row.message.recalled" class="v2-chat__meta">
                 <text class="v2-chat__time-mini">{{ timeOf(row.message) }}</text>
@@ -102,7 +102,7 @@
       <!-- 拉黑态（Threads/IG 口径）：双向 DM 禁发由服务端强制，输入位如实呈现锁定条 -->
       <view v-if="peerBlocked" class="v2-chat__gate">
         <view class="feige-i feige-i-lock-gray v2-chat__gate-icon" />
-        <text class="v2-chat__gate-text">已拉黑对方 · 解除拉黑后才能互发消息</text>
+        <text class="v2-chat__gate-text">{{ t('mini.chat.gateBlocked') }}</text>
       </view>
       <!-- 陌生消息请求（Threads 口径）：发起方在对方接受前最多 3 条（服务端硬闸 DM_REQUEST_LIMIT）。
            名额没用完就能正常打字发送——此前整体锁死输入与自己的契约矛盾（提示说"还可发 3 条"却发不了）；
@@ -115,16 +115,16 @@
       </template>
       <template v-else>
         <view v-if="pendingOpener" class="v2-chat__request-banner">
-          <text>消息请求 · 对方接受前可再发送 {{ requestRemaining }} 条</text>
+          <text>{{ t('mini.chat.requestBanner', { remaining: requestRemaining }) }}</text>
         </view>
         <view class="v2-chat__composer">
           <view class="feige-i feige-i-smile-gray v2-chat__emoji-toggle feige-press" @tap="emojiOpen = !emojiOpen" />
-          <input v-model="draft" class="v2-chat__input" placeholder="发消息…" :disabled="state === 'submitting'" confirm-type="send" @confirm="handleSend" />
+          <input v-model="draft" class="v2-chat__input" :placeholder="t('mini.chat.inputPlaceholder')" :disabled="state === 'submitting'" confirm-type="send" @confirm="handleSend" />
           <!-- IG DM 同款红心快捷键：一键把 ❤️ 作为真实消息发出（未输入时生效；不打断已输入草稿） -->
           <view
             v-if="!draft.trim()"
             class="v2-chat__heart feige-press"
-            aria-label="发送红心"
+            :aria-label="t('mini.chat.ariaSend')"
             @tap="sendQuickHeart"
           >
             <view
@@ -135,7 +135,7 @@
           <button
             class="v2-chat__send"
             :disabled="state === 'submitting' || !draft.trim()"
-            aria-label="发送"
+            :aria-label="t('mini.chat.ariaSend')"
             @tap="handleSend"
           >
             <view class="feige-i feige-i-send-white v2-chat__send-icon" />
@@ -189,6 +189,9 @@ import { errorTextOf, uuidV7, describePageError, type PageErrorKind, type PagePh
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 import FeigeEmojiPicker from '../shared/FeigeEmojiPicker.vue'
 import FeigeActionSheet from '../shared/FeigeActionSheet.vue'
+import { useMiniI18n } from '../../i18n'
+
+const { t } = useMiniI18n()
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
@@ -267,9 +270,9 @@ function trySendViaSocket(clientMessageId: string, body: string): Promise<
 
 /** chat.error 错误码 → 用户文案（与 REST 路径同口径）。 */
 function wsSendErrorCopy(code: string, detail: string): string {
-  if (code === 'ACCESS_DENIED') return '对方设置了私信权限，无法发送'
-  if (code === 'DM_REQUEST_LIMIT') return '已发送 3 条 · 对方接受后才能继续发送'
-  return detail || '发送失败，消息未丢失，可重试'
+  if (code === 'ACCESS_DENIED') return t('mini.chat.accessDenied')
+  if (code === 'DM_REQUEST_LIMIT') return t('mini.chat.sendLimitReached')
+  return detail || t('mini.chat.sendFailed')
 }
 let socketTask: Taro.SocketTask | null = null
 let wsGeneration = 0
@@ -344,7 +347,7 @@ function startRealtime(): void {
       if (pending) {
         pendingAcks.delete(ackId)
         if (frame.type === 'chat.ack') pending.resolve(String(frame.messageId ?? ''))
-        else pending.reject(new WsSendRejected(String(frame.code ?? 'INTERNAL_ERROR'), String(frame.message ?? '发送失败')))
+        else pending.reject(new WsSendRejected(String(frame.code ?? 'INTERNAL_ERROR'), String(frame.message ?? t('mini.chat.sendFailed'))))
       }
       return
     }
@@ -493,8 +496,8 @@ const requestRemaining = computed(() => {
 })
 const requestGateText = computed(() => (pendingOpener.value
   ? (requestRemaining.value > 0
-      ? `对方接受前，你还可以发送 ${requestRemaining.value} 条消息`
-      : '已发送 3 条 · 对方接受后才能继续聊天')
+      ? t('mini.chat.requestRemaining', { count: requestRemaining.value })
+      : t('mini.chat.requestExhausted'))
   : ''))
 
 /**
@@ -507,8 +510,8 @@ async function loadPeerCard(): Promise<void> {
     const relationship = await getUserRelationship(peerUserId.value)
     followingPeer.value = relationship.following
     // 关系聚合端点给真实计数（不再是 follows 一页的 99+ 折算口径）
-    peerFollowersText.value = `${relationship.followersCount} 位粉丝`
-    mutualText.value = relationship.mutualFollow ? '你们互相关注' : '你们没有互相关注'
+    peerFollowersText.value = t('mini.chat.followersCount', { count: relationship.followersCount })
+    mutualText.value = relationship.mutualFollow ? t('mini.chat.mutualFollow') : t('mini.chat.noMutualFollow')
   } catch {
     peerFollowersText.value = ''
     mutualText.value = ''
@@ -522,9 +525,9 @@ async function toggleFollowPeer(): Promise<void> {
   try {
     const result = await setFollow({ targetUserId: peerUserId.value, follow: !followingPeer.value })
     followingPeer.value = result.following
-    Taro.showToast({ title: result.following ? '已关注' : '已取消关注', icon: 'none' })
+    Taro.showToast({ title: result.following ? t('mini.chat.toastFollowed') : t('mini.chat.toastUnfollowed'), icon: 'none' })
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, '关注操作失败'), icon: 'none' })
+    Taro.showToast({ title: errorTextOf(cause, t('mini.chat.followFailed')), icon: 'none' })
   } finally {
     followSubmitting.value = false
   }
@@ -541,14 +544,14 @@ const blockSubmitting = ref(false)
 
 /** 举报理由（契约 ReportCreateRequest.reason 8 值，Threads 举报选项同型的中文投影）。 */
 const reportReasons: Array<{ key: string; label: string; icon: string }> = [
-  { key: 'HARASSMENT', label: '骚扰辱骂', icon: 'feige-i-flag-red' },
-  { key: 'FRAUD', label: '欺诈诈骗', icon: 'feige-i-flag-red' },
-  { key: 'PORN', label: '色情低俗', icon: 'feige-i-flag-red' },
-  { key: 'VIOLENCE', label: '暴力血腥', icon: 'feige-i-flag-red' },
-  { key: 'POLITICAL', label: '违法违规', icon: 'feige-i-flag-red' },
-  { key: 'PRIVACY_LEAK', label: '隐私泄露', icon: 'feige-i-flag-red' },
-  { key: 'ADVERTISEMENT', label: '广告营销', icon: 'feige-i-flag-red' },
-  { key: 'OTHER', label: '其他问题', icon: 'feige-i-flag-red' },
+  { key: 'HARASSMENT', label: t('mini.chat.reportReason.HARASSMENT'), icon: 'feige-i-flag-red' },
+  { key: 'FRAUD', label: t('mini.chat.reportReason.FRAUD'), icon: 'feige-i-flag-red' },
+  { key: 'PORN', label: t('mini.chat.reportReason.PORN'), icon: 'feige-i-flag-red' },
+  { key: 'VIOLENCE', label: t('mini.chat.reportReason.VIOLENCE'), icon: 'feige-i-flag-red' },
+  { key: 'POLITICAL', label: t('mini.chat.reportReason.POLITICAL'), icon: 'feige-i-flag-red' },
+  { key: 'PRIVACY_LEAK', label: t('mini.chat.reportReason.PRIVACY_LEAK'), icon: 'feige-i-flag-red' },
+  { key: 'ADVERTISEMENT', label: t('mini.chat.reportReason.ADVERTISEMENT'), icon: 'feige-i-flag-red' },
+  { key: 'OTHER', label: t('mini.chat.reportReason.OTHER'), icon: 'feige-i-flag-red' },
 ]
 const reportSheetOpen = ref(false)
 const reportSubmitting = ref(false)
@@ -558,13 +561,13 @@ const reportSubmitting = ref(false)
  * 限制态与拉黑态都从"我的清单"反查（清单短，100 条封顶）。
  */
 const menuActions = computed(() => ([
-  { key: 'profile', label: '查看个人主页', icon: 'feige-i-user-gray' },
-  { key: 'follow', label: followingPeer.value ? '取消关注' : '关注', icon: 'feige-i-plus-indigo' },
-  { key: 'restrict', label: peerRestricted.value ? '取消限制' : '限制', icon: 'feige-i-shield-gray' },
+  { key: 'profile', label: t('mini.chat.viewProfile'), icon: 'feige-i-user-gray' },
+  { key: 'follow', label: followingPeer.value ? t('mini.chat.unfollow') : t('mini.chat.follow'), icon: 'feige-i-plus-indigo' },
+  { key: 'restrict', label: peerRestricted.value ? t('mini.chat.menuUnrestrict') : t('mini.chat.menuRestrict'), icon: 'feige-i-shield-gray' },
   peerBlocked.value
-    ? { key: 'unblock', label: '解除拉黑', icon: 'feige-i-lock-gray' }
-    : { key: 'block', label: '拉黑', icon: 'feige-i-lock-gray', danger: true },
-  { key: 'report', label: '举报', icon: 'feige-i-flag-red', danger: true },
+    ? { key: 'unblock', label: t('mini.chat.menuUnblock'), icon: 'feige-i-lock-gray' }
+    : { key: 'block', label: t('mini.chat.menuBlock'), icon: 'feige-i-lock-gray', danger: true },
+  { key: 'report', label: t('mini.chat.menuReport'), icon: 'feige-i-flag-red', danger: true },
 ]))
 
 async function onMenuSelect(key: string): Promise<void> {
@@ -597,8 +600,8 @@ async function toggleRestrictPeer(restrict: boolean): Promise<void> {
   if (!peerUserId.value || restrictSubmitting.value) return
   if (restrict) {
     const confirmed = await Taro.showModal({
-      title: `限制 @${peerHandle.value || '对方'}？`,
-      content: '限制后 TA 的私信将进入你的请求列表，且不会通知你；对方不会收到任何提示。可随时在本菜单取消限制。',
+      title: t('mini.chat.restrictTitle', { handle: peerHandle.value || t('mini.chat.peerFallback') }),
+      content: t('mini.chat.restrictContent'),
     })
     if (!confirmed?.confirm) return
   }
@@ -606,9 +609,9 @@ async function toggleRestrictPeer(restrict: boolean): Promise<void> {
   try {
     const result = await setUserRestricted({ targetUserId: peerUserId.value, restricted: restrict })
     peerRestricted.value = result.restricted
-    Taro.showToast({ title: result.restricted ? '已限制' : '已取消限制', icon: 'none' })
+    Taro.showToast({ title: result.restricted ? t('mini.chat.toastRestricted') : t('mini.chat.toastUnrestricted'), icon: 'none' })
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, restrict ? '限制失败' : '取消限制失败'), icon: 'none' })
+    Taro.showToast({ title: errorTextOf(cause, restrict ? t('mini.chat.restrictFailed') : t('mini.chat.unrestrictFailed')), icon: 'none' })
   } finally {
     restrictSubmitting.value = false
   }
@@ -621,9 +624,9 @@ async function submitReport(reason: ReportReasonCode): Promise<void> {
   reportSubmitting.value = true
   try {
     await reportUser(peerUserId.value, { reason })
-    Taro.showToast({ title: '举报已提交，我们会尽快处理', icon: 'none' })
+    Taro.showToast({ title: t('mini.chat.reportSubmitted'), icon: 'none' })
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, '举报提交失败'), icon: 'none' })
+    Taro.showToast({ title: errorTextOf(cause, t('mini.chat.reportFailed')), icon: 'none' })
   } finally {
     reportSubmitting.value = false
   }
@@ -635,8 +638,8 @@ async function toggleBlockPeer(block: boolean): Promise<void> {
   if (!peerUserId.value || blockSubmitting.value) return
   if (block) {
     const confirmed = await Taro.showModal({
-      title: `拉黑 @${peerHandle.value || '对方'}？`,
-      content: '拉黑后双方将无法互发私信；如需恢复，回到本菜单选择"解除拉黑"。',
+      title: t('mini.chat.blockTitle', { handle: peerHandle.value || t('mini.chat.peerFallback') }),
+      content: t('mini.chat.blockContent'),
     })
     if (!confirmed?.confirm) return
   }
@@ -644,9 +647,9 @@ async function toggleBlockPeer(block: boolean): Promise<void> {
   try {
     await setUserBlocked({ targetUserId: peerUserId.value, blocked: block })
     peerBlocked.value = block
-    Taro.showToast({ title: block ? '已拉黑，双方将无法互发私信' : '已解除拉黑', icon: 'none' })
+    Taro.showToast({ title: block ? t('mini.chat.toastBlocked') : t('mini.chat.toastUnblocked'), icon: 'none' })
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, block ? '拉黑失败' : '解除失败'), icon: 'none' })
+    Taro.showToast({ title: errorTextOf(cause, block ? t('mini.chat.blockFailed') : t('mini.chat.unblockFailed')), icon: 'none' })
   } finally {
     blockSubmitting.value = false
   }
@@ -688,9 +691,9 @@ function dividerLabel(sentAtMs: number): string {
   const hhmm = `${pad(date.getHours())}:${pad(date.getMinutes())}`
   const now = new Date()
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
-  if (sentAtMs >= startOfToday) return `今天 ${hhmm}`
-  if (sentAtMs >= startOfToday - 86_400_000) return `昨天 ${hhmm}`
-  return `${date.getMonth() + 1}月${date.getDate()}日 ${hhmm}`
+  if (sentAtMs >= startOfToday) return t('mini.chat.today', { time: hhmm })
+  if (sentAtMs >= startOfToday - 86_400_000) return t('mini.chat.yesterday', { time: hhmm })
+  return t('mini.chat.dateLabel', { month: date.getMonth() + 1, day: date.getDate(), time: hhmm })
 }
 
 function timeOf(message: LocalDmMessage): string {
@@ -798,7 +801,7 @@ async function load(): Promise<void> {
     state.value = messages.value.length === 0 ? 'empty' : 'success'
     void markPeerMessagesRead()
   } catch (cause) {
-    const info = describePageError(cause, '消息加载失败')
+    const info = describePageError(cause, t('mini.chat.loadFailed'))
     errorText.value = info.text
     errorKind.value = info.kind
     state.value = 'error'
@@ -832,7 +835,7 @@ async function loadEarlier(): Promise<void> {
       container.scrollTop = beforeTop + (container.scrollHeight - beforeHeight)
     }
   } catch (cause) {
-    errorText.value = errorTextOf(cause, '更早消息加载失败')
+    errorText.value = errorTextOf(cause, t('mini.chat.loadEarlierFailed'))
   } finally {
     loadingEarlier.value = false
     void nextTick(() => { suppressAutoScroll = false })
@@ -865,14 +868,14 @@ async function markPeerMessagesRead(): Promise<void> {
 /** 撤回自己的消息：长按 → 确认 → 服务端撤回（对端按 state 渲染已撤回气泡）。 */
 async function onRecall(message: LocalDmMessage): Promise<void> {
   if (message.recalled || !isSelf(message) || state.value === 'submitting') return
-  const confirmed = await Taro.showModal({ title: '撤回消息', content: '确定撤回这条消息吗？' })
+  const confirmed = await Taro.showModal({ title: t('mini.chat.recallTitle'), content: t('mini.chat.recallContent') })
   if (!confirmed.confirm) return
   try {
     const recalled = await recallDmMessage(message.id)
     const index = messages.value.findIndex((item) => item.id === message.id)
     if (index >= 0) messages.value.splice(index, 1, recalled)
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, '撤回失败'), icon: 'none' })
+    Taro.showToast({ title: errorTextOf(cause, t('mini.chat.recallFailed')), icon: 'none' })
   }
 }
 
@@ -881,7 +884,7 @@ async function handleSend(): Promise<void> {
   if (!body || !conversationId.value || state.value === 'submitting') return
   // 陌生请求 3 条硬闸（服务端 DM_REQUEST_LIMIT 的客户端投影；UI 已锁，此守卫兜底竞态）
   if (pendingOpener.value && requestRemaining.value <= 0) {
-    sendError.value = '已发送 3 条 · 对方接受后才能继续发送'
+    sendError.value = t('mini.chat.sendLimitReached')
     return
   }
   // 重试复用同一 clientMessageId：失败不换 ID，服务端幂等去重，不会出现第二条消息事实
@@ -923,8 +926,8 @@ async function handleSend(): Promise<void> {
     if (draft.value.trim() !== body) sendingId.value = ''
     // 私信准入拒绝的稳定码是 ACCESS_DENIED（§13.3：拒绝统一此码且不回带策略名）
     sendError.value = cause instanceof V2ApiError && cause.code === 'ACCESS_DENIED'
-      ? '对方设置了私信权限，无法发送'
-      : errorTextOf(cause, '发送失败，消息未丢失，可重试')
+      ? t('mini.chat.accessDenied')
+      : errorTextOf(cause, t('mini.chat.sendFailed'))
     state.value = 'success'
   }
 }

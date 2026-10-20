@@ -1,3 +1,4 @@
+import { t } from '../../i18n'
 /**
  * 内容状态展示：状态标签与详情路径的唯一抄本（F2 §4.1 第 7 条）。
  *
@@ -17,11 +18,11 @@ export type ContentState = 'PENDING_REVIEW' | 'PUBLISHED' | 'FOLDED' | 'REMOVED'
 /** 状态 → 中文标签。主帖只会产出 PENDING_REVIEW / PUBLISHED / REMOVED / DELETED；
  *  FOLDED 属评论折叠语境，同枚枚举共用，故一并建表。 */
 const CONTENT_STATE_LABELS: Record<ContentState, string> = {
-  PENDING_REVIEW: '审核中',
-  PUBLISHED: '已发布',
-  FOLDED: '已折叠',
-  REMOVED: '已下架',
-  DELETED: '已删除',
+  PENDING_REVIEW: t('mini.common.pendingReview'),
+  PUBLISHED: t('mini.enums.contentState.published'),
+  FOLDED: t('mini.enums.contentState.folded'),
+  REMOVED: t('mini.enums.contentState.removed'),
+  DELETED: t('mini.common.deleted'),
 }
 
 /** 状态标签：域外取值如实回显原文，不编造一个服务端没下发过的状态名。 */

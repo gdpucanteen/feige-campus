@@ -1,0 +1,11 @@
+﻿# git snapshot @ 2026-10-20T09:11+08:00
+HEAD: bf3f92fca3dcf0038dc96dfd994925579cb26199
+total_modified: 161
+admin_modified: 2
+mini_plus_i18n_modified: 63
+target_admin_paths_modified: 0
+
+## apps/admin dirty list:
+D  apps/admin/.env.production
+ M apps/admin/vite.config.ts
+

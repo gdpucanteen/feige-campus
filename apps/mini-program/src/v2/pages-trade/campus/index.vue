@@ -13,7 +13,7 @@
   <view v-if="lowcodeActive" class="v2-campus v2-campus--lowcode">
     <!-- fallback-stale：展示最近一次有效版本时如实提示（新版本校验未过） -->
     <view v-if="lowcodeStatus === 'fallback-stale'" class="v2-campus__lowcode-stale">
-      新版本加载失败，当前展示最近一次有效版本
+      {{ t('mini.campus.staleNotice') }}
     </view>
     <view
       v-for="region in lowcodeRegions"
@@ -47,7 +47,7 @@
       </view>
     </view>
 
-    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>加载中…</text></view>
+    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.tpl.loading-2') }}</text></view>
 
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
@@ -75,10 +75,10 @@
             <text class="v2-campus__badge">{{ activityStateLabel(item.state) }}</text>
           </view>
           <text v-if="item.description" class="v2-campus__card-text">{{ item.description }}</text>
-          <text class="v2-campus__card-meta">活动时间：{{ activityTimeOf(item) }}</text>
+          <text class="v2-campus__card-meta">{{ t('mini.tpl.event-time') }}{{ activityTimeOf(item) }}</text>
           <view class="v2-campus__card-foot">
             <text v-if="activityPriceOf(item)" class="v2-campus__price">{{ activityPriceOf(item) }}</text>
-            <text v-if="item.capacity !== undefined" class="v2-campus__quota">名额 {{ item.capacity }}</text>
+            <text v-if="item.capacity !== undefined" class="v2-campus__quota">{{ t('mini.tpl.slots') }} {{ item.capacity }}</text>
           </view>
         </view>
       </view>
@@ -88,22 +88,23 @@
         <view v-for="item in boards" :key="item.id" class="v2-campus__card">
           <view class="v2-campus__card-head">
             <text class="v2-campus__card-title">{{ item.name }}</text>
-            <text v-if="item.requiresVerification" class="v2-campus__badge">需学生认证</text>
+            <text v-if="item.requiresVerification" class="v2-campus__badge">{{ t('mini.campus.requiresVerification') }}</text>
           </view>
           <text v-if="item.slug" class="v2-campus__card-meta"># {{ item.slug }}</text>
           <text v-if="item.description" class="v2-campus__card-text">{{ item.description }}</text>
         </view>
       </view>
 
-      <view v-if="loadingMore" class="feige-more">正在加载更多…</view>
-      <view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} · 点击重试</view>
-      <view v-else-if="!exhausted && state === 'success'" class="feige-more" @tap="loadMore">加载更多</view>
-      <view v-else-if="state === 'success'" class="feige-more feige-more--end">没有更多了</view>
+      <view v-if="loadingMore" class="feige-more">{{ t('mini.tpl.loading-more') }}</view>
+      <view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} {{ t('mini.tpl.tap-to-retry') }}</view>
+      <view v-else-if="!exhausted && state === 'success'" class="feige-more" @tap="loadMore">{{ t('mini.tpl.load-more') }}</view>
+      <view v-else-if="state === 'success'" class="feige-more feige-more--end">{{ t('mini.tpl.no-more') }}</view>
     </view>
   </view>
 </template>
 
 <script setup lang="ts">
+import { useMiniI18n } from '../../i18n'
 import { useFontScale } from '../../shared/theme'
 
 /**
@@ -138,6 +139,7 @@ import { useLowcodePage } from '../../lowcode/render/use-lowcode-page'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { t } = useMiniI18n()
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 // ── 低代码壳：整页渲染试点（pageKey=campus-index）。
@@ -166,34 +168,34 @@ function onLowcodeRenderIssue(issue: { kind: string; message: string }): void {
 }
 
 const TABS = [
-  { key: 'announcements', label: '公告' },
-  { key: 'activities', label: '活动' },
-  { key: 'boards', label: '板块' },
+  { key: 'announcements', get label() { return t('mini.enums.data.announcement') } },
+  { key: 'activities', get label() { return t('mini.enums.data.event') } },
+  { key: 'boards', get label() { return t('mini.enums.data.plate') } },
 ] as const
 type TabKey = (typeof TABS)[number]['key']
 
 const PAGE_SIZE = 20
 const EMPTY_TEXT: Record<TabKey, string> = {
-  announcements: '本校暂无公告',
-  activities: '暂无活动',
-  boards: '暂无板块',
+  get announcements() { return t('mini.enums.data.no-campus-announcements-yet') },
+  get activities() { return t('mini.enums.data.no-events-yet') },
+  get boards() { return t('mini.enums.data.no-boards-yet') },
 }
 
 const EMPTY_COPY: Record<TabKey, string> = {
-  announcements: '有新公告时会第一时间推送给你',
-  activities: '关注校园动态，新活动会在这里更新',
-  boards: '板块由学校运营创建，稍后再来看看',
+  get announcements() { return t('mini.enums.data.new-announcements-will-be-pushed-to-you-first') },
+  get activities() { return t('mini.enums.data.follow-campus-updates-new-events-appear-here') },
+  get boards() { return t('mini.enums.data.boards-are-created-by-campus-operations-check-ba') },
 }
 
 // 枚举来源：schema AdminActivityState（activity.state 建表值域）。用户侧契约不出 DRAFT/CANCELLED，
 // 万一出现也按原文标签如实渲染，不做隐藏或伪装。
 const ACTIVITY_STATE_LABELS: Record<UserActivity['state'], string> = {
-  DRAFT: '草稿',
-  OPEN: '报名中',
-  FULL: '已满员',
-  CLOSED: '已报名截止',
-  CANCELLED: '已取消',
-  SETTLED: '已结束',
+  get DRAFT() { return t('mini.enums.data.draft') },
+  get OPEN() { return t('mini.enums.data.sign-up-open') },
+  get FULL() { return t('mini.enums.data.full') },
+  get CLOSED() { return t('mini.enums.data.sign-up-closed') },
+  CANCELLED: t('mini.common.cancelled'),
+  get SETTLED() { return t('mini.enums.data.ended') },
 }
 
 const state = ref<PagePhase>('loading')
@@ -244,7 +246,7 @@ function activityTimeOf(item: UserActivity): string {
 // 契约：ticketAmountMinor 缺省不渲染；0 表示免费；金额一律走整数分格式化
 function activityPriceOf(item: UserActivity): string {
   if (item.ticketAmountMinor === undefined) return ''
-  if (item.ticketAmountMinor === 0) return '免费'
+  if (item.ticketAmountMinor === 0) return t('mini.tpl.free')
   return formatMoney(item.ticketAmountMinor, item.currency ?? 'CNY')
 }
 
@@ -281,7 +283,7 @@ async function loadMore(): Promise<void> {
     applyPage(page.items, true)
     exhausted.value = !page.hasMore
   } catch (cause) {
-    if (generation === loadGeneration) moreError.value = errorTextOf(cause, '加载更多失败')
+    if (generation === loadGeneration) moreError.value = errorTextOf(cause, t('mini.common.loadMoreFailed'))
   } finally {
     loadingMore.value = false
   }

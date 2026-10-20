@@ -4,6 +4,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
+import { locale, setLocale } from '../../i18n'
 import { NetworkError, V2ApiError } from '../../services/api/client'
 
 const { taro, identityApi, contentApi } = vi.hoisted(() => ({
@@ -223,6 +224,18 @@ describe('v2 隐私设置页', () => {
     expect(vm.prefState).toBe('error')
     expect(vm.prefError).toBe('登录已过期')
     expect(wrapper.text()).toContain('登录已过期 · 点击重试')
+    wrapper.unmount()
+  })
+
+  it('语言切换：选 English 立即生效（持久化由 i18n 运行时单测覆盖）', async () => {
+    const wrapper = await mountPage()
+    const rows = wrapper.findAll('.v2-settings__option')
+    const english = rows.find((row) => row.text().includes('English'))
+    expect(english).toBeTruthy()
+    await english!.trigger('tap')
+    expect(locale.value).toBe('en-US')
+    // 切回中文，避免污染同文件后续用例
+    setLocale('zh-CN')
     wrapper.unmount()
   })
 

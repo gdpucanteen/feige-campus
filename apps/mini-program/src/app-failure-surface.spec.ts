@@ -32,12 +32,17 @@ vi.mock('./v2/shared/theme', () => theme)
 vi.mock('./v2/shared/crash-buffer', () => crash)
 vi.mock('./v2/services/api/client', () => clientApi)
 vi.mock('./app.scss', () => ({}))
-vi.mock('vue', () => ({
-  createApp: (options: unknown) => {
-    vueHarness.rootOptions = options
-    return { config: vueHarness.appConfig }
-  },
-}))
+// 入口现在还引入 i18n 运行时（需要 vue 的 ref）；这里只替换 createApp，其余 vue 导出保持真实实现。
+vi.mock('vue', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('vue')>()
+  return {
+    ...actual,
+    createApp: (options: unknown) => {
+      vueHarness.rootOptions = options
+      return { config: vueHarness.appConfig }
+    },
+  }
+})
 
 await import('./app')
 

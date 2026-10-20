@@ -150,7 +150,7 @@ node scripts/v2/run-e2e-suite.mjs            # E2E 判据执行器（需 Docker�
 代码：`V2ListingController`、`V2SecondhandOrderController`、`V2SecondhandPolicyController`、`V2SecondhandRatingController`、V18/V41/V43/V48/V49/V50/V26。
 - 功能：发布商品→搜索/浏览→下单→支付→确认→互评→费用快照对账；下架/编辑价格后订单按快照结算（V50 语义）；配额与会员积分抵扣（V41）；pending refund 工单全流程（V26）。
 - 并发：同一商品两人同时下单，只有一个成功，另一个明确失败；库存/状态 CAS 生效（V16/V17 adapter CAS）。
-- 资金红线：订单金额 BigDecimal 全链无浮点；退款金额 ≤ 实付；账目 ledger 平（联动 check-ledger-intact）。
+- 资金红线：订单金额以 `Money`（`long` minor）整数计量、全链无浮点（`BigDecimal` 仅 I/O 边界）；退款金额 ≤ 实付；账目 ledger 平（联动 check-ledger-intact）。
 - PM 评审：对标闲鱼/转转校园——议价、成团、曝光分发可列为差距项记录。
 
 ### B12 跑腿（BE-A）

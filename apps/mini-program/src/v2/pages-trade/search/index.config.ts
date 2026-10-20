@@ -1,4 +1,5 @@
+import { t } from '../../i18n'
 export default definePageConfig({
-  navigationBarTitleText: '搜索',
+  navigationBarTitleText: t('mini.common.searchAction'),
   enablePullDownRefresh: false,
 })

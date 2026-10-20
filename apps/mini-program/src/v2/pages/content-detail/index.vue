@@ -25,19 +25,19 @@
       <view class="feige-empty__icon"><view class="feige-i feige-i-lock-gray v2-detail__restricted-glyph" /></view>
       <text class="v2-detail__restricted">{{ restrictedText }}</text>
       <text v-if="content?.excerpt" class="v2-detail__excerpt">{{ content.excerpt }}</text>
-      <button class="feige-button v2-detail__retry" @tap="goVerify">去完成学生认证</button>
+      <button class="feige-button v2-detail__retry" @tap="goVerify">{{ t('mini.contentDetail.verifyCta') }}</button>
     </view>
 
     <view v-else-if="state === 'empty'" class="feige-phase">
       <view class="feige-empty__icon"><view class="feige-i feige-i-comment-gray v2-detail__restricted-glyph" /></view>
-      <text class="feige-empty__title">内容不存在或已删除</text>
+      <text class="feige-empty__title">{{ t('mini.contentDetail.empty') }}</text>
     </view>
 
     <view v-else class="v2-detail__panel">
       <!-- 管理模式黄条（仅管理员本人开启后可见）：提醒当前长按主帖/评论出管理菜单 -->
       <view v-if="adminModeEnabled" class="v2-detail__admin-banner">
         <view class="feige-i feige-i-shield-indigo v2-detail__admin-banner-icon" />
-        <text>管理模式已开启</text>
+        <text>{{ t('mini.common.adminModeOn') }}</text>
       </view>
       <!-- ═══════════════════════════════════════════════════════════
            顶部壳（低代码可配区 / top shell slot）
@@ -66,11 +66,11 @@
               :class="{ 'v2-detail__follow-btn--on': following }"
               :disabled="followSubmitting"
               @tap="toggleFollow"
-            >{{ following ? '已关注' : '关注' }}</button>
+            >{{ following ? t('mini.chat.toastFollowed') : t('mini.chat.follow') }}</button>
           </template>
-          <button v-if="showAuthorActions" class="v2-detail__dm-btn" :disabled="dmSubmitting" @tap="startDm">私信</button>
+          <button v-if="showAuthorActions" class="v2-detail__dm-btn" :disabled="dmSubmitting" @tap="startDm">{{ t('mini.common.dmLabel') }}</button>
           <!-- 主帖 ⋯（threads.com 实测：更多菜单在帖子右上，收藏/举报/复制链接在此） -->
-          <view class="v2-detail__author-more feige-press" aria-label="更多" @tap.stop="moreSheetVisible = true">
+          <view class="v2-detail__author-more feige-press" :aria-label="t('mini.common.moreLabel')" @tap.stop="moreSheetVisible = true">
             <view class="feige-i feige-i-more-gray v2-detail__author-more-icon" />
           </view>
         </view>
@@ -113,13 +113,13 @@
               <text class="v2-detail__poll-count">{{ option.voteCount }}</text>
             </view>
           </view>
-          <text class="v2-detail__poll-total">{{ poll.totalVoters }} 人投票<template v-if="poll.myOptionId">· 你投了「{{ myOptionLabel }}」</template></text>
+          <text class="v2-detail__poll-total">{{ poll.totalVoters }} {{ t('mini.tpl.voted') }}<template v-if="poll.myOptionId">{{ t('mini.tpl.you-voted-for') }}{{ myOptionLabel }}」</template></text>
         </view>
 
         <!-- 串文链（V60 串文 v1）：当前帖之后（含自身作为首环）的追加帖，叙事正序。
              Threads 式串联排版：小头像 + 竖向连接线 + 昵称/正文行（对标 threads.com 作者续串的串联视图） -->
         <view v-if="threadItems.length > 0" class="v2-detail__thread">
-          <text class="v2-detail__thread-title">本串 · {{ threadItems.length }} 条续写</text>
+          <text class="v2-detail__thread-title">{{ t('mini.tpl.this-thread') }} {{ threadItems.length }} {{ t('mini.tpl.continuations') }}</text>
           <view
             v-for="item in threadItems"
             :key="item.id"
@@ -130,7 +130,7 @@
               <view class="feige-avatar feige-avatar--sm v2-detail__thread-avatar">{{ (item.author?.handle || '同').slice(0, 1).toUpperCase() }}</view>
             </view>
             <view class="v2-detail__thread-main">
-              <text class="v2-detail__thread-author">{{ item.author?.handle || '校园同学' }}</text>
+              <text class="v2-detail__thread-author">{{ item.author?.handle || t('mini.common.campusClassmate') }}</text>
               <text class="v2-detail__thread-body">{{ item.excerpt || item.title || '' }}</text>
             </view>
           </view>
@@ -157,7 +157,7 @@
               />
               <view v-else class="v2-detail__media-placeholder">
                 <view class="feige-i feige-i-image-gray v2-detail__media-glyph" />
-                <text>{{ media.failed ? '图片加载失败' : '图片加载中…' }}</text>
+                <text>{{ media.failed ? t('mini.lowcode.imageLoadFailed') : t('mini.tpl.image-loading') }}</text>
               </view>
               <view v-if="index === 0" class="v2-detail__media-counter">
                 <text>1/{{ mediaViews.length }}</text>
@@ -175,7 +175,7 @@
             />
             <view v-else class="v2-detail__media-placeholder">
               <view class="feige-i feige-i-image-gray v2-detail__media-glyph" />
-              <text>{{ mediaViews[0]?.failed ? '图片加载失败' : '图片加载中…' }}</text>
+              <text>{{ mediaViews[0]?.failed ? t('mini.lowcode.imageLoadFailed') : t('mini.tpl.image-loading') }}</text>
             </view>
           </template>
         </view>
@@ -210,20 +210,20 @@
 
         <view class="v2-detail__stats">
           <text>{{ createdAtText }}</text>
-          <text v-if="(content?.stats?.viewCount ?? 0) > 0">{{ formatCount(content?.stats?.viewCount) }} 次浏览</text>
-          <!-- 互动明细：作者本人点开看"谁赞过"（非作者点击由服务端 403，如实 toast）；计数已在上方动作行 -->
-          <text v-if="(content?.stats?.reactionCount ?? 0) > 0" class="v2-detail__stats-actors" @tap="openReactionActors">查看赞过</text>
+          <text v-if="(content?.stats?.viewCount ?? 0) > 0">{{ formatCount(content?.stats?.viewCount) }} {{ t('mini.tpl.views') }}</text>
+          <!-- 互动明细：作者本人点开看t('mini.tpl.who-liked')（非作者点击由服务端 403，如实 toast）；计数已在上方动作行 -->
+          <text v-if="(content?.stats?.reactionCount ?? 0) > 0" class="v2-detail__stats-actors" @tap="openReactionActors">{{ t('mini.tpl.see-who-liked') }}</text>
         </view>
 
         <!-- 本人内容：编辑（乐观锁）/ 删除（二次确认） -->
         <view v-if="isSelfContent" class="v2-detail__owner-actions">
           <button class="feige-pill feige-pill--plain" @tap="openEditor">
-            <view class="v2-detail__pill-with-icon"><view class="feige-i feige-i-edit-indigo v2-detail__pill-icon" /><text>编辑</text></view>
+            <view class="v2-detail__pill-with-icon"><view class="feige-i feige-i-edit-indigo v2-detail__pill-icon" /><text>{{ t('mini.common.edit') }}</text></view>
           </button>
           <button v-if="content?.kind === 'POST'" class="feige-pill feige-pill--plain" @tap="appendToThread">
-            <view class="v2-detail__pill-with-icon"><view class="feige-i feige-i-plus-indigo v2-detail__pill-icon" /><text>续一条</text></view>
+            <view class="v2-detail__pill-with-icon"><view class="feige-i feige-i-plus-indigo v2-detail__pill-icon" /><text>{{ t('mini.tpl.continue-thread') }}</text></view>
           </button>
-          <button class="feige-pill feige-pill--danger" @tap="confirmDelete">删除</button>
+          <button class="feige-pill feige-pill--danger" @tap="confirmDelete">{{ t('mini.common.delete') }}</button>
         </view>
       </view>
       <!-- ═══════════════════════════════════════════════════════════
@@ -236,20 +236,20 @@
       <!-- 评论区：Threads 式流式列表（无边框卡），楼中楼为灰底圆角块 -->
       <view class="v2-detail__comments">
         <view class="v2-detail__comments-head">
-          <text class="v2-detail__section">{{ comments.length > 0 ? `${comments.length} 条回复` : '回复' }}</text>
+          <text class="v2-detail__section">{{ comments.length > 0 ? `${comments.length} 条回复` : t('mini.common.replyAction') }}</text>
           <!-- Threads 式排序切换（对标 "↑↓ 热门 ∨"）：热门=HOTTEST / 最新=NEWEST，服务端排序 -->
           <text class="v2-detail__sort" @tap="switchCommentSort">
-            ↑↓ {{ commentSort === 'HOTTEST' ? '热门' : '最新' }} <text class="v2-detail__sort-caret">∨</text>
+            ↑↓ {{ commentSort === 'HOTTEST' ? t('mini.tpl.hot') : t('mini.tpl.latest') }} <text class="v2-detail__sort-caret">∨</text>
           </text>
         </view>
 
         <!-- 评论加载失败只降级评论区（论坛审查 2026-10-01 P1-N6）：正文/媒体/互动栏不被整页错误页替换 -->
         <view v-if="commentLoadError" class="v2-detail__comments-error" @tap="retryComments">
           <text>{{ commentLoadError }}</text>
-          <text class="v2-detail__comments-retry">· 点击重试</text>
+          <text class="v2-detail__comments-retry">{{ t('mini.tpl.tap-to-retry') }}</text>
         </view>
 
-        <view v-if="comments.length === 0 && !commentLoadError" class="v2-detail__empty">还没有回复，抢个沙发</view>
+        <view v-if="comments.length === 0 && !commentLoadError" class="v2-detail__empty">{{ t('mini.tpl.no-replies-yet-be-the-first') }}</view>
         <view v-for="comment in comments" :id="`c-${comment.id}`" :key="comment.id" class="v2-detail__comment" :class="{ 'v2-detail__comment--expanded': expandedReplies[comment.id] }">
           <view class="v2-detail__comment-row" @longpress="openCommentMenu(comment)">
             <view class="v2-detail__comment-avatar-col feige-press" @tap="openCommenter(comment)">
@@ -259,11 +259,11 @@
               </view>
             </view>
             <view class="v2-detail__comment-main">
-              <!-- Threads 头部顺序（2026-10-07 实测）：昵称(常规字重，可点进主页) + 时间 + "· 作者"标 -->
+              <!-- Threads 头部顺序（2026-10-07 实测）：昵称(常规字重，可点进主页) + 时间 + t('mini.tpl.author')标 -->
               <view class="v2-detail__comment-head">
                 <text class="v2-detail__comment-author" @tap="openCommenter(comment)">{{ displayNameOf(comment.author) }}</text>
                 <text class="v2-detail__comment-time">{{ relativeTimeOf(comment.createdAt) }}</text>
-                <text v-if="isOpComment(comment)" class="v2-detail__comment-op">· 作者</text>
+                <text v-if="isOpComment(comment)" class="v2-detail__comment-op">{{ t('mini.tpl.author') }}</text>
               </view>
               <text
                 class="v2-detail__comment-body"
@@ -274,7 +274,7 @@
                 v-if="isCommentLong(comment)"
                 class="v2-detail__comment-expand feige-press"
                 @tap="toggleCommentCollapse(comment)"
-              >{{ isCommentCollapsed(comment) ? '展开' : '收起' }}</text>
+              >{{ isCommentCollapsed(comment) ? t('mini.lowcode.collapseClose') : t('mini.lowcode.collapseOpen') }}</text>
               <!-- 评论配图（V64）：短时效签名链接，失败格占位；已删楼层只留占位文案不渲染图 -->
               <view v-if="comment.state !== 'DELETED' && (comment.mediaIds?.length ?? 0) > 0" class="v2-detail__comment-media">
                 <template v-for="mediaId in comment.mediaIds" :key="mediaId">
@@ -285,8 +285,8 @@
                     mode="aspectFill"
                     lazy-load
                   />
-                  <view v-else-if="commentMediaFailed[mediaId]" class="v2-detail__comment-media-ph"><text>加载失败</text></view>
-                  <view v-else class="v2-detail__comment-media-ph"><text>图片加载中…</text></view>
+                  <view v-else-if="commentMediaFailed[mediaId]" class="v2-detail__comment-media-ph"><text>{{ t('mini.common.loadFailed') }}</text></view>
+                  <view v-else class="v2-detail__comment-media-ph"><text>{{ t('mini.tpl.image-loading') }}</text></view>
                 </template>
               </view>
               <view class="v2-detail__comment-foot">
@@ -312,7 +312,7 @@
                   v-if="isSelfComment(comment)"
                   class="v2-detail__comment-delete"
                   @tap="removeComment(comment)"
-                >删除</text>
+                >{{ t('mini.common.delete') }}</text>
               </view>
               <!-- 收起态开关（Threads/IG 口径）：迷你头像堆叠数据源两级——
                    ①服务端预览 comment.replyAuthors（契约 B1.5 后下发，展开前即可见）
@@ -327,7 +327,7 @@
                   :key="mini.key"
                   class="feige-avatar v2-detail__replies-mini"
                 >{{ mini.initial }}</view>
-                <text>显示回复</text>
+                <text>{{ t('mini.tpl.show-replies') }}</text>
               </view>
             </view>
           </view>
@@ -345,20 +345,20 @@
                 <view class="v2-detail__reply-head">
                   <text class="v2-detail__reply-author" @tap="openCommenter(reply)">{{ displayNameOf(reply.author) }}</text>
                   <text class="v2-detail__comment-time">{{ relativeTimeOf(reply.createdAt) }}</text>
-                  <text v-if="isOpComment(reply)" class="v2-detail__comment-op">· 作者</text>
+                  <text v-if="isOpComment(reply)" class="v2-detail__comment-op">{{ t('mini.tpl.author') }}</text>
                 </view>
                 <text
                   class="v2-detail__reply-body"
                   :class="{ 'v2-detail__reply-body--clamped': isCommentCollapsed(reply) }"
                   @tap="toggleCommentCollapse(reply)"
                 >
-                  <text v-if="reply.replyToAuthor?.handle && reply.parentId !== comment.id" class="v2-detail__reply-mention">回复 @{{ reply.replyToAuthor.handle }}：</text>{{ reply.body }}
+                  <text v-if="reply.replyToAuthor?.handle && reply.parentId !== comment.id" class="v2-detail__reply-mention">{{ t('mini.tpl.reply-to') }}{{ reply.replyToAuthor.handle }}：</text>{{ reply.body }}
                 </text>
                 <text
                   v-if="isCommentLong(reply)"
                   class="v2-detail__comment-expand feige-press"
                   @tap="toggleCommentCollapse(reply)"
-                >{{ isCommentCollapsed(reply) ? '展开' : '收起' }}</text>
+                >{{ isCommentCollapsed(reply) ? t('mini.lowcode.collapseClose') : t('mini.lowcode.collapseOpen') }}</text>
                 <view v-if="reply.state !== 'DELETED' && (reply.mediaIds?.length ?? 0) > 0" class="v2-detail__comment-media">
                   <template v-for="mediaId in reply.mediaIds" :key="mediaId">
                     <image
@@ -368,8 +368,8 @@
                       mode="aspectFill"
                       lazy-load
                     />
-                    <view v-else-if="commentMediaFailed[mediaId]" class="v2-detail__comment-media-ph"><text>加载失败</text></view>
-                    <view v-else class="v2-detail__comment-media-ph"><text>图片加载中…</text></view>
+                    <view v-else-if="commentMediaFailed[mediaId]" class="v2-detail__comment-media-ph"><text>{{ t('mini.common.loadFailed') }}</text></view>
+                    <view v-else class="v2-detail__comment-media-ph"><text>{{ t('mini.tpl.image-loading') }}</text></view>
                   </template>
                 </view>
                 <!-- Threads 口径：每条回复都有完整操作行（点赞/回复键），与主评论同构 -->
@@ -389,26 +389,26 @@
                     v-if="isSelfComment(reply)"
                     class="v2-detail__comment-delete"
                     @tap="removeComment(reply)"
-                  >删除</text>
+                  >{{ t('mini.common.delete') }}</text>
                 </view>
               </view>
             </view>
-            <text v-if="repliesLoading[comment.id] && (repliesByComment[comment.id] ?? []).length === 0" class="v2-detail__reply-body v2-detail__reply-body--muted">回复加载中…</text>
+            <text v-if="repliesLoading[comment.id] && (repliesByComment[comment.id] ?? []).length === 0" class="v2-detail__reply-body v2-detail__reply-body--muted">{{ t('mini.tpl.loading-replies') }}</text>
             <view v-if="repliesError[comment.id]" class="v2-detail__comments-error" @tap="retryReplies(comment)">
               <text>{{ repliesError[comment.id] }}</text>
-              <text class="v2-detail__comments-retry">· 点击重试</text>
+              <text class="v2-detail__comments-retry">{{ t('mini.tpl.tap-to-retry') }}</text>
             </view>
             <text
               v-if="repliesHasMore[comment.id]"
               class="v2-detail__replies-toggle"
               :class="{ 'v2-detail__replies-toggle--disabled': repliesLoading[comment.id] }"
               @tap="!repliesLoading[comment.id] && loadMoreReplies(comment)"
-            >{{ repliesLoading[comment.id] ? '加载中…' : '查看更多回复' }}</text>
+            >{{ repliesLoading[comment.id] ? t('mini.common.loading') : t('mini.tpl.view-more-replies') }}</text>
             <text
               v-else
               class="v2-detail__replies-toggle"
               @tap="toggleReplies(comment)"
-            >收起回复</text>
+            >{{ t('mini.tpl.hide-replies') }}</text>
           </view>
         </view>
         <button
@@ -416,7 +416,7 @@
           class="v2-detail__more"
           :disabled="state === 'submitting'"
           @tap="loadMoreComments"
-        >{{ state === 'submitting' ? '加载中…' : '加载更多回复' }}</button>
+        >{{ state === 'submitting' ? t('mini.common.loading') : t('mini.tpl.load-more-replies') }}</button>
       </view>
     </view>
     <!-- ═══════════════════════════════════════════════════════════
@@ -427,24 +427,24 @@
     <!-- 本人编辑弹层：PATCH + expectedVersion 乐观锁；409 提示刷新 -->
     <view v-if="editorVisible" class="v2-detail__editor-mask" @tap="closeEditor">
       <view class="v2-detail__editor" @tap.stop>
-        <text class="v2-detail__section">编辑内容</text>
-        <input v-model="editTitle" class="v2-detail__editor-input" placeholder="标题（可留空）" :disabled="editSubmitting" />
+        <text class="v2-detail__section">{{ t('mini.tpl.edit-content') }}</text>
+        <input v-model="editTitle" class="v2-detail__editor-input" :placeholder="t('mini.tpl.title-optional')" :disabled="editSubmitting" />
         <textarea
           v-model="editBody"
           class="v2-detail__editor-body"
-          placeholder="正文"
+          :placeholder="t('mini.tpl.body')"
           :maxlength="-1"
           :disabled="editSubmitting"
         />
         <text v-if="editError" class="v2-detail__composer-error">{{ editError }}</text>
-        <button v-if="editConflict" class="feige-pill feige-pill--plain" @tap="refreshAfterConflict">刷新内容</button>
+        <button v-if="editConflict" class="feige-pill feige-pill--plain" @tap="refreshAfterConflict">{{ t('mini.tpl.refresh-content') }}</button>
         <view class="v2-detail__editor-actions">
-          <button class="feige-pill feige-pill--plain" :disabled="editSubmitting" @tap="closeEditor">取消</button>
+          <button class="feige-pill feige-pill--plain" :disabled="editSubmitting" @tap="closeEditor">{{ t('mini.common.cancel') }}</button>
           <button
             class="feige-pill"
             :disabled="editSubmitting || !editBody.trim()"
             @tap="saveEdit"
-          >{{ editSubmitting ? '保存中…' : '保存' }}</button>
+          >{{ editSubmitting ? t('mini.common.saving') : t('mini.tpl.save') }}</button>
         </view>
       </view>
     </view>
@@ -458,13 +458,13 @@
     <view class="v2-detail__bottombar" :class="{ 'v2-detail__bottombar--h5nav': !feigeWeappRuntime }">
       <!-- threads.com 实测：串页底栏只有回复胶囊（头像+占位+配图快捷钮），互动全在主帖内联动作行 -->
       <view class="v2-detail__replybar" @tap="focusComposer">
-        <view class="feige-avatar v2-detail__replybar-avatar">{{ (selfNickname || '我').slice(0, 1) }}</view>
-        <text class="v2-detail__replybar-hint">{{ replyTarget ? `回复 @${replyTarget.handle}…` : replyBarPlaceholder }}</text>
+        <view class="feige-avatar v2-detail__replybar-avatar">{{ (selfNickname || t('mini.common.meLabel')).slice(0, 1) }}</view>
+        <text class="v2-detail__replybar-hint">{{ replyTarget ? `${t('mini.tpl.reply-to')}${replyTarget.handle}…` : replyBarPlaceholder }}</text>
         <view class="feige-i feige-i-image-gray v2-detail__replybar-quick" />
       </view>
       <view v-if="replyTarget" class="v2-detail__replytarget">
-        <text>正在回复 @{{ replyTarget.handle }}</text>
-        <text class="v2-detail__replytarget-cancel" @tap="cancelReply">取消</text>
+        <text>{{ t('mini.tpl.replying-to') }}{{ replyTarget.handle }}</text>
+        <text class="v2-detail__replytarget-cancel" @tap="cancelReply">{{ t('mini.common.cancel') }}</text>
       </view>
     </view>
     <!-- ═══════════════════════════════════════════════════════════
@@ -474,8 +474,8 @@
     <!-- 回复弹窗（Threads 式全屏 modal）：顶栏 取消|回复|发布 + 作者行 + 大输入区 + emoji -->
     <view v-if="replySheetVisible" class="v2-detail__sheet-mask">
       <view class="v2-detail__sheet-topbar">
-        <text class="v2-detail__sheet-cancel" @tap="closeReplySheet">取消</text>
-        <text class="v2-detail__sheet-title">回复</text>
+        <text class="v2-detail__sheet-cancel" @tap="closeReplySheet">{{ t('mini.common.cancel') }}</text>
+        <text class="v2-detail__sheet-title">{{ t('mini.common.replyAction') }}</text>
         <button
           class="v2-detail__sheet-post"
           :disabled="(commentSubmitting || replySubmitting) || !composerDraft.trim()"
@@ -484,23 +484,23 @@
       </view>
       <view class="v2-detail__sheet">
         <view class="v2-detail__sheet-author">
-          <view class="feige-avatar feige-avatar--md">{{ (selfNickname || '我').slice(0, 1) }}</view>
+          <view class="feige-avatar feige-avatar--md">{{ (selfNickname || t('mini.common.meLabel')).slice(0, 1) }}</view>
           <view class="v2-detail__sheet-author-main">
-            <text class="v2-detail__sheet-author-name">{{ selfNickname || '我' }}</text>
-            <text v-if="replyTarget" class="v2-detail__sheet-author-sub">回复 @{{ replyTarget.handle }}</text>
+            <text class="v2-detail__sheet-author-name">{{ selfNickname || t('mini.common.meLabel') }}</text>
+            <text v-if="replyTarget" class="v2-detail__sheet-author-sub">{{ t('mini.tpl.reply-to') }}{{ replyTarget.handle }}</text>
           </view>
           <text
             v-if="replyTarget"
             class="v2-detail__replytarget-cancel"
             @tap="cancelReply"
-          >取消回复目标</text>
+          >{{ t('mini.tpl.cancel-reply-target') }}</text>
         </view>
         <!-- 匿名评论开关（与发帖页高级选项同一 checkbox 口径）：只影响展示，治理路径仍可追溯。
              主评论与楼中楼回复共用本抽屉，开关对二者同时生效。 -->
         <view class="v2-detail__anon-row feige-press" @tap="composerAnonymous = !composerAnonymous">
           <view class="v2-detail__anon-main">
-            <text class="v2-detail__anon-label">匿名评论</text>
-            <text class="v2-detail__anon-hint">昵称与头像对其他同学隐藏</text>
+            <text class="v2-detail__anon-label">{{ t('mini.tpl.comment-anonymously') }}</text>
+            <text class="v2-detail__anon-hint">{{ t('mini.tpl.nickname-and-avatar-hidden-from-classmates') }}</text>
           </view>
           <view class="v2-detail__checkbox" :class="{ 'v2-detail__checkbox--on': composerAnonymous }">
             <view v-if="composerAnonymous" class="v2-detail__checkbox-check" />
@@ -509,7 +509,7 @@
         <textarea
           v-model="composerDraft"
           class="v2-detail__sheet-input"
-          placeholder="添加回复…"
+          :placeholder="t('mini.tpl.add-a-reply')"
           :maxlength="2000"
           :disabled="commentSubmitting || replySubmitting"
           :focus="replySheetVisible"
@@ -530,9 +530,9 @@
         <view class="v2-detail__sheet-media">
           <view v-for="item in composerMedia" :key="item.key" class="v2-detail__sheet-media-item">
             <image class="v2-detail__sheet-media-img" :src="item.filePath" mode="aspectFill" />
-            <view v-if="item.status === 'uploading'" class="v2-detail__sheet-media-mask"><text>上传中…</text></view>
+            <view v-if="item.status === 'uploading'" class="v2-detail__sheet-media-mask"><text>{{ t('mini.common.uploading') }}</text></view>
             <view v-else-if="item.status === 'failed'" class="v2-detail__sheet-media-mask" @tap="retryComposerMedia(item.key)">
-              <text>失败·点重试</text>
+              <text>{{ t('mini.tpl.failed-tap-to-retry') }}</text>
             </view>
             <view class="v2-detail__sheet-media-remove feige-press" @tap="removeComposerMedia(item.key)"><text>×</text></view>
           </view>
@@ -579,19 +579,19 @@
     />
 
     <!-- 转发附言面板（运行后端要求转发必带附言）：Threads 引用式转发口径 -->
-    <FeigeBottomSheet :visible="repostSheetOpen" title="转发到我的主页" @close="repostSheetOpen = false">
+    <FeigeBottomSheet :visible="repostSheetOpen" :title="t('mini.tpl.repost-to-my-profile')" @close="repostSheetOpen = false">
       <textarea
         v-model="repostComment"
         class="feige-textarea"
         :maxlength="2000"
-        placeholder="添加附言…"
+        :placeholder="t('mini.tpl.add-a-note')"
         :disabled="repostSubmitting"
       />
       <button
         class="feige-button feige-button--block v2-detail__repost-submit"
         :disabled="repostSubmitting || !repostComment.trim()"
         @tap="confirmRepost"
-      >{{ repostSubmitting ? '转发中…' : '确认转发' }}</button>
+      >{{ repostSubmitting ? t('mini.tpl.reposting') : t('mini.tpl.confirm-repost') }}</button>
     </FeigeBottomSheet>
 
     <!-- ⋯ 菜单（Threads 对齐）：收藏/举报收进更多面板 -->
@@ -636,16 +636,16 @@
           @tap="pickReportReason(item.value)"
         >
           <view class="feige-i feige-i-flag-red feige-sheet__icon" />
-          <text class="feige-sheet__label">{{ item.label }}</text>
+          <text class="feige-sheet__label">{{ reasonText(item.value) }}</text>
         </view>
       </template>
       <template v-else>
-        <text class="v2-detail__report-confirm-text">确定以「{{ reportReasonLabel }}」为由举报{{ reportTarget?.kind === 'COMMENT' ? '这条评论' : '这条内容' }}？提交后平台将核实处理。</text>
+        <text class="v2-detail__report-confirm-text">{{ t('mini.tpl.report') }}{{ reportReasonLabel }}{{ t('mini.tpl.for') }}{{ reportTarget?.kind === 'COMMENT' ? t('mini.tpl.this-comment') : t('mini.tpl.this-content') }}{{ t('mini.tpl.the-platform-will-verify-after-submission') }}</text>
         <button
           class="v2-detail__report-submit"
           :disabled="reportSubmitting"
           @tap="submitReport"
-        >{{ reportSubmitting ? '提交中…' : '提交举报' }}</button>
+        >{{ reportSubmitting ? t('mini.common.submitting') : t('mini.tpl.submit-report') }}</button>
       </template>
     </FeigeBottomSheet>
 
@@ -653,19 +653,19 @@
     <view v-if="actorsSheet.visible" class="v2-actors__mask" @tap="closeReactionActors">
       <view class="v2-actors__sheet" @tap.stop>
         <view class="v2-actors__head">
-          <text class="v2-actors__title">谁赞过</text>
+          <text class="v2-actors__title">{{ t('mini.tpl.who-liked') }}</text>
           <text class="v2-actors__count">{{ content?.stats?.reactionCount ?? 0 }}</text>
         </view>
         <scroll-view scroll-y class="v2-actors__list">
           <view v-for="(actor, index) in actorsSheet.items" :key="`${actor.actorId}:${actor.kind}:${index}`" class="v2-actors__row">
             <view class="feige-avatar feige-avatar--md">{{ (actor.handle || '同').slice(0, 1).toUpperCase() }}</view>
-            <text class="v2-actors__name">{{ actor.handle || '已注销账号' }}</text>
+            <text class="v2-actors__name">{{ actor.handle || t('mini.tpl.deleted-account') }}</text>
             <text class="v2-actors__emoji">{{ reactionEmojiOf(actor.kind) }}</text>
           </view>
-          <view v-if="actorsSheet.loading" class="v2-actors__hint">加载中…</view>
-          <view v-else-if="actorsSheet.error" class="v2-actors__hint v2-actors__hint--error" @tap="openReactionActors">{{ actorsSheet.error }} · 点击重试</view>
-          <view v-else-if="actorsSheet.hasMore" class="v2-actors__hint" @tap="loadMoreReactionActors">加载更多</view>
-          <view v-else-if="actorsSheet.items.length === 0" class="v2-actors__hint">还没有表态</view>
+          <view v-if="actorsSheet.loading" class="v2-actors__hint">{{ t('mini.common.loading') }}</view>
+          <view v-else-if="actorsSheet.error" class="v2-actors__hint v2-actors__hint--error" @tap="openReactionActors">{{ actorsSheet.error }} {{ t('mini.tpl.tap-to-retry') }}</view>
+          <view v-else-if="actorsSheet.hasMore" class="v2-actors__hint" @tap="loadMoreReactionActors">{{ t('mini.common.loadMore') }}</view>
+          <view v-else-if="actorsSheet.items.length === 0" class="v2-actors__hint">{{ t('mini.tpl.no-reactions-yet') }}</view>
         </scroll-view>
       </view>
     </view>
@@ -674,6 +674,7 @@
 
 <script setup lang="ts">
 import { useFontScale } from '../../shared/theme'
+import { useMiniI18n } from '../../i18n'
 
 /**
  * V2 平行实现：内容详情。
@@ -718,7 +719,7 @@ import {
 import { uploadMediaFile } from '../../services/api/media'
 import type { Comment, Content, ReactionActor } from '../../services/api/content'
 import { me } from '../../services/api/identity'
-import { errorTextOf, formatCount, formatDateTime, relativeTimeCn as relativeTimeOf, isResourceGone, remedyLabelOf, STUDENT_VERIFY_GUIDE_TEXT, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
+import { errorTextOf, formatCount, formatDateTime, relativeTimeCn as relativeTimeOf, isResourceGone, remedyLabelOf, studentVerifyGuideText, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import { buildShareLink } from '../../shared/share-link'
 import { copyFailureHint, copyText } from '../../shared/clipboard'
 import { contentDetailPath, contentStateLabel, isPublicContentState } from '../shared/content-status'
@@ -729,7 +730,7 @@ import FeigeBottomSheet from '../shared/FeigeBottomSheet.vue'
 import FavoriteFolderSheet from '../shared/FavoriteFolderSheet.vue'
 import ReactionPanel from '../shared/ReactionPanel.vue'
 import { REACTIONS, type ReactionKind } from '../shared/reactions'
-import { REPORT_REASONS } from '../shared/report-reasons'
+import { REPORT_REASONS, reportReasonLabel as reasonText } from '../shared/report-reasons'
 import { loadReactionKindSettings, type ReactionKindSettings, DEFAULT_PUBLIC_KINDS } from '../shared/reaction-kinds'
 import { adminModeEnabled, isAdminRole, resetAdminMode } from '../shared/admin-mode'
 import { alertAccountRestrictionOnEnter, assertWriteAllowed } from '../shared/account-restriction'
@@ -747,6 +748,7 @@ import {
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { t } = useMiniI18n()
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 /** 举报原因枚举已抽至 shared/report-reasons（feed 卡片菜单共用同一来源）。 */
@@ -758,7 +760,7 @@ const errorKind = ref<PageErrorKind>('error')
 // 不做深层代理；patchStats 本就是整体替换 stats 对象。
 const content = shallowRef<Content | null>(null)
 const restricted = ref(false)
-const restrictedText = ref(STUDENT_VERIFY_GUIDE_TEXT)
+const restrictedText = ref(studentVerifyGuideText())
 // shallowRef：评论列表点赞/折叠只局部替换命中项，不深层追踪整条评论。
 const comments = shallowRef<Comment[]>([])
 const nextCursor = ref<string | null>(null)
@@ -815,9 +817,9 @@ function isAnonymousAuthor(author?: AuthorLike): boolean {
 
 /** 展示名：匿名作者优先用后端随机网名（anonymousName），缺失回落 handle，再回落占位文案。 */
 function displayNameOf(author?: AuthorLike): string {
-  if (!author) return '匿名同学'
-  if (author.anonymous || author.masked) return author.anonymousName || author.handle || '匿名同学'
-  return author.handle || '校园同学'
+  if (!author) return t('mini.tpl.anonymous-classmate')
+  if (author.anonymous || author.masked) return author.anonymousName || author.handle || t('mini.tpl.anonymous-classmate')
+  return author.handle || t('mini.common.campusClassmate')
 }
 
 /** 头像图片：匿名作者用后端预设头像（anonymousAvatar）；无图/正常用户回落首字母头像。 */
@@ -841,7 +843,7 @@ const authorAvatarUrl = computed(() => avatarUrlOf(content.value?.author))
 const replyBarPlaceholder = computed(() => {
   const author = content.value?.author
   const handle = author && !author.anonymous && !author.masked ? author.handle : ''
-  return handle ? `回复 @${handle}…` : '添加回复…'
+  return handle ? `回复 @${handle}…` : t('mini.tpl.add-a-reply')
 })
 
 /** 匿名/脱敏作者的 authorId 是稳定别名而非真实用户 ID：不提供主页/关注/私信入口。 */
@@ -945,7 +947,7 @@ async function castVote(optionId: string): Promise<void> {
     poll.value = next
     // 投票计数变化同步回 stats 展示位（若有）：详情 stats 无投票位，无需 patch
   } catch (cause) {
-    void Taro.showToast?.({ title: errorTextOf(cause, '投票失败，请稍后重试'), icon: 'none' })
+    void Taro.showToast?.({ title: errorTextOf(cause, t('mini.contentDetail.voteFailed')), icon: 'none' })
   } finally {
     pollVoting.value = false
   }
@@ -963,16 +965,16 @@ async function toggleFollow(): Promise<void> {
   try {
     const result = await setFollow({ targetUserId: author.authorId, follow: true })
     following.value = result.following
-    Taro.showToast({ title: '已关注', icon: 'none' })
+    Taro.showToast({ title: t('mini.chat.toastFollowed'), icon: 'none' })
   } catch (cause) {
     // 重复关注的冲突类错误（409/CONFLICT/FOLLOW_*）：静默吞掉并标记已关注，不误报失败
     const alreadyFollowing = cause instanceof V2ApiError
       && (cause.httpStatus === 409 || cause.code === 'CONFLICT' || /FOLLOW/i.test(cause.code))
     if (alreadyFollowing) {
       following.value = true
-      Taro.showToast({ title: '已关注', icon: 'none' })
+      Taro.showToast({ title: t('mini.chat.toastFollowed'), icon: 'none' })
     } else {
-      Taro.showToast({ title: errorTextOf(cause, '关注操作失败'), icon: 'none' })
+      Taro.showToast({ title: errorTextOf(cause, t('mini.contentDetail.followFailed')), icon: 'none' })
     }
   } finally {
     followSubmitting.value = false
@@ -987,7 +989,7 @@ async function startDm(): Promise<void> {
     const conversation = await createDmConversation({ peerUserId: author.authorId, source: 'CONTENT' })
     await Taro.navigateTo?.({ url: `/v2/pages/chat/index?id=${conversation.id}` })
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, '私信会话创建失败'), icon: 'none' })
+    Taro.showToast({ title: errorTextOf(cause, t('mini.common.dmCreateFailed')), icon: 'none' })
   } finally {
     dmSubmitting.value = false
   }
@@ -1105,7 +1107,7 @@ async function pickReaction(kind: ReactionKind): Promise<void> {
   } catch (cause) {
     patchStats({ reactionCount: previousCount })
     if (!isReactionDuplicate(cause)) {
-      Taro.showToast({ title: errorTextOf(cause, '表态失败'), icon: 'none' })
+      Taro.showToast({ title: errorTextOf(cause, t('mini.common.reactFailed')), icon: 'none' })
     }
   } finally {
     likeSubmitting.value = false
@@ -1199,7 +1201,7 @@ async function likeContent(): Promise<void> {
   } catch (cause) {
     patchStats({ reactionCount: previousCount })
     if (!isReactionDuplicate(cause)) {
-      Taro.showToast({ title: errorTextOf(cause, kind === 'LIKE' ? '点赞失败' : '表态失败'), icon: 'none' })
+      Taro.showToast({ title: errorTextOf(cause, kind === 'LIKE' ? t('mini.common.likeFailed') : t('mini.common.reactFailed')), icon: 'none' })
     }
   } finally {
     likeSubmitting.value = false
@@ -1299,7 +1301,7 @@ async function toggleCommentLike(comment: Comment): Promise<void> {
     commentLikedReactions.value = rest
     patchComment(comment.id, { reactionCount: previousCount })
     if (!isReactionDuplicate(cause)) {
-      Taro.showToast({ title: errorTextOf(cause, '点赞失败'), icon: 'none' })
+      Taro.showToast({ title: errorTextOf(cause, t('mini.common.likeFailed')), icon: 'none' })
     }
   } finally {
     commentLikeSubmitting.value = { ...commentLikeSubmitting.value, [comment.id]: false }
@@ -1336,7 +1338,7 @@ async function onFavoriteFolderSelected(folderId: string, folderName: string): P
     void Taro.vibrateShort?.() // 收藏成功：轻震动反馈（测试/不支持环境静默跳过）
     Taro.showToast({ title: `已收藏到「${folderName}」`, icon: 'none' })
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, '收藏失败'), icon: 'none' })
+    Taro.showToast({ title: errorTextOf(cause, t('mini.common.favoriteFailed')), icon: 'none' })
   } finally {
     favoriteSubmitting.value = false
   }
@@ -1382,14 +1384,14 @@ async function confirmRepost(): Promise<void> {
   const comment = repostComment.value.trim()
   if (!contentId.value || repostSubmitting.value) return
   if (!comment) {
-    Taro.showToast({ title: '转发必须填写附言', icon: 'none' })
+    Taro.showToast({ title: t('mini.contentDetail.repostNoteRequired'), icon: 'none' })
     return
   }
   repostSubmitting.value = true
   try {
     const rootId = content.value?.repostRoot ?? content.value?.id ?? contentId.value
     await repostContent(contentId.value, { rootContentId: rootId, comment })
-    Taro.showToast({ title: '转发成功', icon: 'success' })
+    Taro.showToast({ title: t('mini.contentDetail.repostSucceeded'), icon: 'success' })
     repostSheetOpen.value = false
   } catch (cause) {
     Taro.showToast({ title: errorTextOf(cause, '转发失败'), icon: 'none' })
@@ -1401,11 +1403,11 @@ async function confirmRepost(): Promise<void> {
 // ---------- 举报向导（Threads 对齐）：分类 sheet → 确认 → 提交（提交后平台核实处理） ----------
 const reportSheetOpen = ref(false)
 const reportPickedReason = ref<(typeof REPORT_REASONS)[number]['value'] | null>(null)
-const reportReasonLabel = computed(() => REPORT_REASONS.find((item) => item.value === reportPickedReason.value)?.label ?? '')
+const reportReasonLabel = computed(() => (reportPickedReason.value ? reasonText(reportPickedReason.value) : ''))
 const reportSubmitting = ref(false)
 /** 举报目标（Threads 口径：评论可单独举报）：CONTENT=主帖 / COMMENT=评论或楼中楼回复（回复即评论） */
 const reportTarget = ref<{ kind: 'CONTENT' | 'COMMENT'; id: string } | null>(null)
-const reportSheetTitle = computed(() => reportTarget.value?.kind === 'COMMENT' ? '举报这条评论' : '举报这条内容')
+const reportSheetTitle = computed(() => reportTarget.value?.kind === 'COMMENT' ? '举报这条评论' : t('mini.tpl.report-this-content'))
 
 function openReportSheet(): void {
   if (!contentId.value) return
@@ -1441,10 +1443,10 @@ async function submitReport(): Promise<void> {
     const receipt = target.kind === 'COMMENT'
       ? await reportComment(target.id, { reason })
       : await reportContent(target.id, { reason })
-    Taro.showToast({ title: receipt.status === 'RECEIVED' ? '举报已受理' : '举报已提交', icon: 'none' })
+    Taro.showToast({ title: receipt.status === 'RECEIVED' ? t('mini.contentDetail.reportAccepted') : t('mini.contentDetail.reportSubmitted'), icon: 'none' })
     closeReportSheet()
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, '举报提交失败'), icon: 'none' })
+    Taro.showToast({ title: errorTextOf(cause, t('mini.contentDetail.reportFailed')), icon: 'none' })
   } finally {
     reportSubmitting.value = false
   }
@@ -1454,9 +1456,9 @@ async function submitReport(): Promise<void> {
 const moreSheetVisible = ref(false)
 // ⋯ 菜单（2026-10-09 实测 threads.com 主帖菜单：复制链接/收藏/没兴趣/举报——嵌入代码等端上无意义项不搬）
 const moreSheetActions = computed(() => [
-  { key: 'copy', label: '复制链接', icon: 'feige-i-share-gray' },
-  { key: 'favorite', label: favoritedItemId.value ? '取消收藏' : '收藏', icon: 'feige-i-star-gray' },
-  { key: 'report', label: '举报', icon: 'feige-i-flag-red', danger: true },
+  { key: 'copy', get label() { return t('mini.enums.data.copy-link') }, icon: 'feige-i-share-gray' },
+  { key: 'favorite', label: favoritedItemId.value ? t('mini.tpl.remove-from-favorites') : t('mini.common.favorite'), icon: 'feige-i-star-gray' },
+  { key: 'report', label: t('mini.common.report'), icon: 'feige-i-flag-red', danger: true },
 ])
 function onMoreAction(key: string): void {
   if (key === 'copy') void copyContentLink()
@@ -1471,12 +1473,12 @@ async function copyContentLink(): Promise<void> {
   const link = buildShareLink(contentDetailPath(contentId.value))
   if (!link) {
     // weapp 未注入 TARO_APP_H5_ORIGIN：产不出有效链接就明说，不复制死链（X-16）。
-    Taro.showToast({ title: '分享链接暂不可用', icon: 'none' })
+    Taro.showToast({ title: t('mini.common.shareUnavailable'), icon: 'none' })
     return
   }
   const outcome = await copyText(link)
   Taro.showToast({
-    title: outcome.copied ? '链接已复制' : copyFailureHint(outcome.reason),
+    title: outcome.copied ? t('mini.common.linkCopied') : copyFailureHint(outcome.reason),
     icon: 'none',
   })
 }
@@ -1526,13 +1528,13 @@ async function saveEdit(): Promise<void> {
     content.value = updated
     editorVisible.value = false
     await loadMedia(updated)
-    Taro.showToast({ title: '已保存', icon: 'success' })
+    Taro.showToast({ title: t('mini.tpl.saved'), icon: 'success' })
   } catch (cause) {
     if (cause instanceof V2ApiError && cause.httpStatus === 409) {
       editError.value = '内容已被修改，请刷新后重试'
       editConflict.value = true
     } else {
-      editError.value = errorTextOf(cause, '保存失败')
+      editError.value = errorTextOf(cause, t('mini.common.saveFailed'))
     }
   } finally {
     editSubmitting.value = false
@@ -1549,19 +1551,19 @@ async function refreshAfterConflict(): Promise<void> {
 
 async function confirmDelete(): Promise<void> {
   if (!contentId.value) return
-  const confirmed = await Taro.showModal({ title: '删除内容', content: '删除后不可恢复，确定删除这条内容吗？' })
+  const confirmed = await Taro.showModal({ title: '删除内容', content: t('mini.tpl.this-cannot-be-undone-delete-this-post') })
   if (!confirmed?.confirm) return
   try {
     await deleteContent(contentId.value)
     void Taro.vibrateLong?.() // 删除不可逆：中震动确认
-    Taro.showToast({ title: '已删除', icon: 'none' })
+    Taro.showToast({ title: t('mini.common.deleted'), icon: 'none' })
     try {
       await Taro.navigateBack?.()
     } catch {
       await Taro.switchTab?.({ url: '/v2/pages/feed/index' })
     }
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, '删除失败'), icon: 'none' })
+    Taro.showToast({ title: errorTextOf(cause, t('mini.common.deleteFailed')), icon: 'none' })
   }
 }
 
@@ -1575,7 +1577,7 @@ const replySheetVisible = ref(false)
 const composerDraft = ref('')
 /** 匿名评论开关：主评论与楼中楼共用；关闭抽屉后复位为 false，下一条默认非匿名。 */
 const composerAnonymous = ref(false)
-const submittingLabel = computed(() => replySubmitting.value ? '回复中…' : commentSubmitting.value ? '发表中…' : (replyTarget.value ? '回复' : '发布'))
+const submittingLabel = computed(() => replySubmitting.value ? '回复中…' : commentSubmitting.value ? '发表中…' : (replyTarget.value ? t('mini.common.replyAction') : t('mini.tpl.publish')))
 
 function openReplySheet(comment: { id: string; author?: { handle?: string } | null }): void {
   beginReply(comment as Comment)
@@ -1594,7 +1596,7 @@ function openReplyToReply(floor: Comment, reply: Comment): void {
   const floorComment = comments.value.find((item) => item.id === parentId)
   if (!floorComment) return
   beginReply(floorComment)
-  const mention = reply.replyToAuthor?.handle || reply.author?.handle || '匿名'
+  const mention = reply.replyToAuthor?.handle || reply.author?.handle || t('mini.tpl.anonymous-2')
   replyTarget.value = { ...replyTarget.value!, handle: mention, placeholder: `回复 @${mention}：` }
   replySheetVisible.value = true
   composerDraft.value = ''
@@ -1751,7 +1753,7 @@ async function uploadComposerImages(filePaths: string[]): Promise<void> {
       const media = await uploadMediaFile({ filePath, purpose: 'CONTENT_IMAGE' })
       updateComposerMedia(key, { status: 'done', mediaId: media.id, errorText: undefined })
     } catch (cause) {
-      updateComposerMedia(key, { status: 'failed', errorText: errorTextOf(cause, '图片上传失败，请重试') })
+      updateComposerMedia(key, { status: 'failed', errorText: errorTextOf(cause, t('mini.common.imageUploadFailed')) })
     }
   }
 }
@@ -1826,7 +1828,7 @@ const replyError = ref('')
 
 /**
  * 错误条上的「下一步」动作标签（F3 §5.1 第 3 条）。与错误文案**同源同清**：任何写入
- * commentError/replyError 的地方都必须同时写它，否则会出现"评论最多 1000 字 + 去完成学生认证"
+ * commentError/replyError 的地方都必须同时写它，否则会出现"评论最多 1000 字 + 学生认证引导动作"
  * 这种把上一轮的失败原因错配到本轮校验错误上的引导。
  */
 const composerRemedy = ref('')
@@ -1852,7 +1854,7 @@ async function load(): Promise<void> {
     // 契约：命中访问策略时服务端不下发正文，只下发 excerpt 占位
     if (loaded.accessGranted === false || (!loaded.body && loaded.excerpt)) {
       restricted.value = true
-      restrictedText.value = STUDENT_VERIFY_GUIDE_TEXT
+      restrictedText.value = studentVerifyGuideText()
       state.value = 'success'
       return
     }
@@ -1861,7 +1863,7 @@ async function load(): Promise<void> {
       await Promise.all([loadComments(), loadMedia(loaded)])
     } catch (cause) {
       // 评论加载失败只降级评论区（论坛审查 2026-10-01 P1-N6）：整页错误页会把正文/媒体一起带走
-      commentLoadError.value = errorTextOf(cause, '评论加载失败')
+      commentLoadError.value = errorTextOf(cause, t('mini.common.commentLoadFailed'))
     }
   } catch (cause) {
     // 404/410 是永久终态（RESOURCE_NOT_FOUND / CONTENT_DELETED）：走"内容不存在或已删除"，
@@ -1871,7 +1873,7 @@ async function load(): Promise<void> {
       state.value = 'empty'
       return
     }
-    const info = describePageError(cause, '内容加载失败')
+    const info = describePageError(cause, t('mini.contentDetail.loadFailed'))
     errorText.value = info.text
     errorKind.value = info.kind
     state.value = 'error'
@@ -1908,7 +1910,7 @@ async function retryComments(): Promise<void> {
   try {
     await loadComments()
   } catch (cause) {
-    commentLoadError.value = errorTextOf(cause, '评论加载失败')
+    commentLoadError.value = errorTextOf(cause, t('mini.common.commentLoadFailed'))
   }
 }
 
@@ -1948,7 +1950,7 @@ async function loadMoreComments(): Promise<void> {
     // 游标失败必须可见（此前只写 errorText 而它只在 error 分支渲染 = 静默吞掉）；
     // toast 提示 + 保留 hasMore，用户可再点"加载更多"重试
     if (generation === commentGeneration) {
-      Taro.showToast({ title: errorTextOf(cause, '评论加载失败'), icon: 'none' })
+      Taro.showToast({ title: errorTextOf(cause, t('mini.common.commentLoadFailed')), icon: 'none' })
     }
   } finally {
     state.value = 'success'
@@ -2010,8 +2012,8 @@ async function submitComment(): Promise<void> {
 function beginReply(comment: Comment): void {
   replyTarget.value = {
     commentId: comment.id,
-    placeholder: `回复 @${comment.author?.handle ?? '匿名'}：`,
-    handle: comment.author?.handle ?? '匿名',
+    placeholder: `回复 @${comment.author?.handle ?? t('mini.tpl.anonymous-2')}：`,
+    handle: comment.author?.handle ?? t('mini.tpl.anonymous-2'),
   }
   replyDraft.value = ''
   replyError.value = ''
@@ -2124,7 +2126,7 @@ function goVerify(): void {
 
 // 微信分享卡片（论坛审查 Phase 2）：落地页就是本页详情路由；标题优先取标题，正文兜底取首行
 useShareAppMessage?.(() => ({
-  title: content.value?.title || (content.value?.body ?? '').split('\n')[0]?.slice(0, 40) || '校园圈子',
+  title: content.value?.title || (content.value?.body ?? '').split('\n')[0]?.slice(0, 40) || t('mini.common.campusCircle'),
   path: contentDetailPath(contentId.value),
 }))
 
@@ -2181,20 +2183,20 @@ const commentMenuActions = computed(() => {
   const target = commentMenuTarget.value
   if (!target) return []
   const actions: Array<{ key: string; label: string; icon: string; danger?: boolean }> = [
-    { key: 'reply', label: '回复', icon: 'feige-i-comment-gray' },
+    { key: 'reply', label: t('mini.common.replyAction'), icon: 'feige-i-comment-gray' },
     { key: 'copy', label: '复制内容', icon: 'feige-i-share-gray' },
   ]
   if (isSelfComment(target)) {
-    actions.push({ key: 'delete', label: '删除', icon: 'feige-i-trash-red', danger: true })
+    actions.push({ key: 'delete', label: t('mini.common.delete'), icon: 'feige-i-trash-red', danger: true })
   } else {
-    actions.push({ key: 'report', label: '举报', icon: 'feige-i-flag-red', danger: true })
+    actions.push({ key: 'report', label: t('mini.common.report'), icon: 'feige-i-flag-red', danger: true })
   }
   // 管理模式：他人评论尾部追加管理动作（删除评论/禁言/拉黑）；匿名作者 authorId 是别名，不做用户级处置
   if (adminModeEnabled.value && !isSelfComment(target) && !isAnonymousAuthor(target.author)) {
     actions.push(
-      { key: 'admin-delete-comment', label: '删除评论', icon: 'feige-i-trash-red', danger: true },
-      { key: 'admin-mute-comment', label: '禁言用户', icon: 'feige-i-clock-orange' },
-      { key: 'admin-ban-comment', label: '拉黑用户', icon: 'feige-i-warn-red', danger: true },
+      { key: 'admin-delete-comment', get label() { return t('mini.enums.data.delete-comment') }, icon: 'feige-i-trash-red', danger: true },
+      { key: 'admin-mute-comment', label: t('mini.common.muteUser'), icon: 'feige-i-clock-orange' },
+      { key: 'admin-ban-comment', label: t('mini.common.blacklistUser'), icon: 'feige-i-warn-red', danger: true },
     )
   }
   return actions
@@ -2232,7 +2234,7 @@ async function runAdminAction(action: Promise<unknown>, successText: string): Pr
     await action
     Taro.showToast({ title: successText, icon: 'none' })
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, '操作失败'), icon: 'none' })
+    Taro.showToast({ title: errorTextOf(cause, t('mini.common.operationFailed')), icon: 'none' })
   }
 }
 
@@ -2248,16 +2250,16 @@ const adminPostSheetActions = computed(() => {
   const item = content.value
   if (!item) return []
   const actions: Array<{ key: string; label: string; icon: string; danger?: boolean }> = [
-    { key: 'admin-hide', label: '隐藏帖子', icon: 'feige-i-lock-gray' },
-    { key: 'admin-delete', label: '删除帖子', icon: 'feige-i-trash-red', danger: true },
-    { key: 'admin-pin', label: '置顶帖子', icon: 'feige-i-trend-green' },
-    { key: 'admin-feature', label: '加精帖子', icon: 'feige-i-star-gold' },
+    { key: 'admin-hide', get label() { return t('mini.enums.data.hide-post') }, icon: 'feige-i-lock-gray' },
+    { key: 'admin-delete', get label() { return t('mini.enums.data.delete-post') }, icon: 'feige-i-trash-red', danger: true },
+    { key: 'admin-pin', get label() { return t('mini.enums.data.pin-post') }, icon: 'feige-i-trend-green' },
+    { key: 'admin-feature', get label() { return t('mini.enums.data.feature-post') }, icon: 'feige-i-star-gold' },
   ]
   if (authorInteractable.value) {
     actions.push(
-      { key: 'admin-mute', label: '禁言用户', icon: 'feige-i-clock-orange' },
-      { key: 'admin-ban', label: '拉黑用户', icon: 'feige-i-warn-red', danger: true },
-      { key: 'admin-view-user', label: '查看用户主页', icon: 'feige-i-user-gray' },
+      { key: 'admin-mute', label: t('mini.common.muteUser'), icon: 'feige-i-clock-orange' },
+      { key: 'admin-ban', label: t('mini.common.blacklistUser'), icon: 'feige-i-warn-red', danger: true },
+      { key: 'admin-view-user', get label() { return t('mini.enums.data.view-profile') }, icon: 'feige-i-user-gray' },
     )
   }
   return actions
@@ -2266,9 +2268,9 @@ const adminPostSheetActions = computed(() => {
 /** 拉黑确认弹窗（主帖/评论菜单共用）。 */
 async function confirmBanAuthor(authorId: string | undefined, label: string): Promise<void> {
   if (!authorId) return
-  const confirmed = await Taro.showModal({ title: '拉黑用户', content: `确定拉黑 @${label} 吗？拉黑后对方将被限制使用。` })
+  const confirmed = await Taro.showModal({ title: t('mini.common.blacklistUser'), content: `确定拉黑 @${label} 吗？拉黑后对方将被限制使用。` })
   if (!confirmed.confirm) return
-  await runAdminAction(adminBanUser(authorId, true), '已拉黑用户')
+  await runAdminAction(adminBanUser(authorId, true), t('mini.tpl.user-blocked'))
 }
 
 function onMuteDurationPick(key: string): void {
@@ -2284,22 +2286,22 @@ async function onAdminPostPick(key: string): Promise<void> {
   adminPostSheetVisible.value = false
   const item = content.value
   if (!item) return
-  if (key === 'admin-hide') { await runAdminAction(adminHideContent(item.id), '已隐藏帖子'); return }
+  if (key === 'admin-hide') { await runAdminAction(adminHideContent(item.id), t('mini.tpl.post-hidden')); return }
   if (key === 'admin-delete') {
-    const confirmed = await Taro.showModal({ title: '管理员删除', content: '删除后不可恢复，确定删除这条内容吗？' })
+    const confirmed = await Taro.showModal({ title: t('mini.tpl.deleted-by-admin'), content: t('mini.tpl.this-cannot-be-undone-delete-this-post') })
     if (!confirmed.confirm) return
     try {
       await adminDeleteContent(item.id)
       void Taro.vibrateLong?.()
-      Taro.showToast({ title: '已删除', icon: 'none' })
+      Taro.showToast({ title: t('mini.common.deleted'), icon: 'none' })
       Taro.navigateBack()
     } catch (cause) {
-      Taro.showToast({ title: errorTextOf(cause, '删除失败'), icon: 'none' })
+      Taro.showToast({ title: errorTextOf(cause, t('mini.common.deleteFailed')), icon: 'none' })
     }
     return
   }
-  if (key === 'admin-pin') { await runAdminAction(adminPinContent(item.id, true), '已置顶'); return }
-  if (key === 'admin-feature') { await runAdminAction(adminFeatureContent(item.id, true), '已加精'); return }
+  if (key === 'admin-pin') { await runAdminAction(adminPinContent(item.id, true), t('mini.common.pinned')); return }
+  if (key === 'admin-feature') { await runAdminAction(adminFeatureContent(item.id, true), t('mini.tpl.featured')); return }
   if (key === 'admin-mute') {
     muteSheetTargetAuthorId.value = item.author?.authorId ?? ''
     muteSheetTargetLabel.value = authorDisplayName.value
@@ -2316,7 +2318,7 @@ async function copyCommentText(comment: Comment): Promise<void> {
   if (!text) return
   const outcome = await copyText(text)
   Taro.showToast({
-    title: outcome.copied ? '已复制' : copyFailureHint(outcome.reason),
+    title: outcome.copied ? t('mini.common.copied') : copyFailureHint(outcome.reason),
     icon: 'none',
   })
 }
@@ -2337,7 +2339,7 @@ function isOpComment(comment: Comment): boolean {
 /** 删除自己的评论：软删事实。与服务端同口径就地收敛（正文换占位、回复线保留），计数 -1。 */
 async function removeComment(comment: Comment): Promise<void> {
   if (commentDeleting.value) return
-  const confirmed = await Taro.showModal({ title: '删除评论', content: '删除后其他人将看不到这条评论' })
+  const confirmed = await Taro.showModal({ title: t('mini.tpl.delete-comment'), content: '删除后其他人将看不到这条评论' })
   if (!confirmed.confirm) return
   commentDeleting.value = true
   try {
@@ -2357,9 +2359,9 @@ async function removeComment(comment: Comment): Promise<void> {
     }
     // 正在回复的目标就是被删楼层：回复目标如实清空（服务端对 DELETED 楼层的回复会拒）
     if (replyTarget.value?.commentId === comment.id) cancelReply()
-    Taro.showToast({ title: '已删除', icon: 'none' })
+    Taro.showToast({ title: t('mini.common.deleted'), icon: 'none' })
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, '删除失败'), icon: 'none' })
+    Taro.showToast({ title: errorTextOf(cause, t('mini.common.deleteFailed')), icon: 'none' })
   } finally {
     commentDeleting.value = false
   }

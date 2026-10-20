@@ -226,6 +226,18 @@ export default defineConfig(async (merge) => {
         if (isDev) {
           chain.devtool('source-map')
         }
+        // taro-video-core（@tarojs/components 4.3.0 的 dist 产物）内部动态 import 带
+        // webpackExports magic comment；webpack 5 判定该动态导入可静态分析后会告警
+        // "可安全移除"。代码在 node_modules 里改不了，警告本身无副作用，但会把
+        // devServer 覆盖层刷成 "Compiled with problems" 掩盖真问题——按"该提示文本 +
+        // 该模块路径"双条件精确压掉，其余警告原样放行。Taro 升级修复后整段可删。
+        chain.merge({
+          ignoreWarnings: [
+            (warning: { message?: string; module?: { resource?: string } | null }) =>
+              (warning.message ?? '').includes('webpackExports') &&
+              String(warning.module?.resource ?? '').includes('@tarojs/components'),
+          ],
+        })
       },
       // 本地 H5 联调与同源部署同构：请求打到 dev server，由 proxy 转发到本机后端。
       // 代理目标可用 TARO_APP_PROXY_TARGET 覆盖（默认 8092 = AGENTS.md 本地开发口；

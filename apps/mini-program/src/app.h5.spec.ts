@@ -41,6 +41,24 @@ vi.mock('./v2/shared/pull-refresh-gesture', () => ({ installH5PullRefresh: pullR
 vi.mock('./v2/services/api/content', () => contentApi)
 vi.mock('./v2/services/api/identity', () => identityApi)
 
+// 环境兼容：本机 Node 26 的全局 localStorage 与 jsdom window 组合下可能缺失
+// （CI 标称 Node 22 有 jsdom 原生实现）。外壳用例需要真实可用的 storage 语义，
+// 缺失时补一个内存实现，避免整份用例在 beforeEach 就红在测试台架上。
+if (!window.localStorage) {
+  const memory = new Map<string, string>()
+  Object.defineProperty(window, 'localStorage', {
+    configurable: true,
+    value: {
+      get length() { return memory.size },
+      clear: () => { memory.clear() },
+      getItem: (key: string) => memory.get(key) ?? null,
+      key: (index: number) => [...memory.keys()][index] ?? null,
+      removeItem: (key: string) => { memory.delete(key) },
+      setItem: (key: string, value: string) => { memory.set(key, String(value)) },
+    } as Storage,
+  })
+}
+
 const NAV_CONFIG_KEY = 'feige_nav_config_v1'
 
 async function importApp(): Promise<void> {
@@ -65,7 +83,7 @@ beforeEach(() => {
   document.body.className = ''
   document.documentElement.removeAttribute('data-theme')
   document.title = ''
-  localStorage.clear()
+  window.localStorage.clear()
   window.history.replaceState(null, '', '/')
   Object.defineProperty(window, 'matchMedia', {
     configurable: true,
@@ -154,7 +172,7 @@ describe('app.ts H5 外壳 · 返回栏可见性（syncChrome）', () => {
 
   it('自定义导航未含该 tab 页时：仍按 TAB_PAGES 判定为 chromeless', async () => {
     // 运营配置只留两槽，feed 不在其中 → NAV.some 为假，落到 TAB_PAGES 判定
-    localStorage.setItem(NAV_CONFIG_KEY, JSON.stringify([
+    window.localStorage.setItem(NAV_CONFIG_KEY, JSON.stringify([
       { key: 'create', icon: 'create', path: '/v2/pages/publish/index', raised: true },
       { key: 'profile', icon: 'profile', path: '/v2/pages/profile/index' },
     ]))
@@ -438,7 +456,7 @@ describe('app.ts H5 外壳 · 导航配置解析', () => {
   })
 
   it('合法配置（3 槽）：按配置装配', async () => {
-    localStorage.setItem(NAV_CONFIG_KEY, JSON.stringify([
+    window.localStorage.setItem(NAV_CONFIG_KEY, JSON.stringify([
       { key: 'home', label: '广场', icon: 'home', path: '/v2/pages/feed/index' },
       { key: 'dm', label: '消息', icon: 'dm', path: '/v2/pages/dm-list/index' },
       { key: 'errand', label: '跑腿', icon: 'errand', path: '/v2/pages/errand/index' },
@@ -451,19 +469,19 @@ describe('app.ts H5 外壳 · 导航配置解析', () => {
   })
 
   it('非法 JSON / 非数组 / 全非法条目：一律回落默认五槽', async () => {
-    localStorage.setItem(NAV_CONFIG_KEY, '{not json')
+    window.localStorage.setItem(NAV_CONFIG_KEY, '{not json')
     await importApp()
     expect(document.querySelectorAll('#h5-bottomnav .h5-bottomnav-item')).toHaveLength(5)
 
     vi.resetModules()
     document.body.innerHTML = ''
-    localStorage.setItem(NAV_CONFIG_KEY, JSON.stringify({ items: [] }))
+    window.localStorage.setItem(NAV_CONFIG_KEY, JSON.stringify({ items: [] }))
     await importApp()
     expect(document.querySelectorAll('#h5-bottomnav .h5-bottomnav-item')).toHaveLength(5)
 
     vi.resetModules()
     document.body.innerHTML = ''
-    localStorage.setItem(NAV_CONFIG_KEY, JSON.stringify([
+    window.localStorage.setItem(NAV_CONFIG_KEY, JSON.stringify([
       null,
       { key: 'x', icon: 'unknown-icon', path: '/a' }, // 图标不在内置表
       { key: 'y', icon: 'home', path: 'relative-path' }, // 非绝对路径
@@ -477,13 +495,13 @@ describe('app.ts H5 外壳 · 导航配置解析', () => {
     const many = ['home', 'dm', 'create', 'notifications', 'profile', 'errand'].map((key) => ({
       key, label: key, icon: key, path: `/v2/pages/${key}/index`,
     }))
-    localStorage.setItem(NAV_CONFIG_KEY, JSON.stringify(many))
+    window.localStorage.setItem(NAV_CONFIG_KEY, JSON.stringify(many))
     await importApp()
     expect(document.querySelectorAll('#h5-bottomnav .h5-bottomnav-item')).toHaveLength(5)
   })
 
   it('缺省 label/raised/badge 归一：label 缺失为空串、badge 非 unread 不落红点', async () => {
-    localStorage.setItem(NAV_CONFIG_KEY, JSON.stringify([
+    window.localStorage.setItem(NAV_CONFIG_KEY, JSON.stringify([
       { key: 'home', icon: 'home', path: '/v2/pages/feed/index', raised: 'yes', badge: 'other' },
     ]))
     await importApp()

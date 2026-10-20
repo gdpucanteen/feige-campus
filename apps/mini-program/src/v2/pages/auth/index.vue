@@ -4,7 +4,7 @@
   <!-- ══════ 顶部壳 end ══════ -->
   <view class="v2-auth">
     <!-- ══════ 业务芯（硬编码） start ══════ -->
-    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>加载中…</text></view>
+    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.common.loading') }}</text></view>
 
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="loadSession" />
 
@@ -15,8 +15,8 @@
         <view class="v2-auth__brand-mark">
           <view class="feige-i feige-i-send-white v2-auth__brand-glyph" />
         </view>
-        <text class="v2-auth__title">{{ mode === 'login' ? '登录肥哥校园' : '注册肥哥校园' }}</text>
-        <text class="v2-auth__subtitle">和同校同学分享校园生活</text>
+        <text class="v2-auth__title">{{ mode === 'login' ? t('mini.tpl.sign-in-to-feige-campus') : t('mini.tpl.join-feige-campus') }}</text>
+        <text class="v2-auth__subtitle">{{ t('mini.auth.subtitle') }}</text>
       </view>
       <view class="feige-card v2-auth__form-card">
         <view
@@ -27,30 +27,30 @@
             class="v2-auth__mode-tab feige-press"
             :class="{ 'v2-auth__mode-tab--active': mode === 'login' }"
             @tap="switchMode('login')"
-          >登录</text>
+          >{{ t('mini.auth.loginTab') }}</text>
           <text
             class="v2-auth__mode-tab feige-press"
             :class="{ 'v2-auth__mode-tab--active': mode === 'register' }"
             @tap="switchMode('register')"
-          >注册</text>
+          >{{ t('mini.auth.registerTab') }}</text>
         </view>
         <text
           v-else-if="mode === 'recover'"
           class="v2-auth__mode-tab v2-auth__mode-tab--active feige-press"
           @tap="switchMode('login')"
-        >‹ 返回登录</text>
+        >{{ t('mini.auth.backToLogin') }}</text>
         <input
           v-if="credentialFormVisible"
           v-model="identifier"
           class="v2-auth__input"
-          placeholder="手机号 / 账号"
+          :placeholder="t('mini.auth.accountPlaceholder')"
         />
         <input
           v-if="credentialFormVisible"
           v-model="credential"
           class="v2-auth__input"
           :password="true"
-          placeholder="登录口令"
+          :placeholder="t('mini.auth.passwordPlaceholder')"
         />
         <!-- 图形验证码（V71，登录必填）：一次性，答错或提交失败后点图重拉 -->
         <view
@@ -61,7 +61,7 @@
             v-model="captchaCode"
             class="v2-auth__input v2-auth__captcha-input"
             :maxlength="8"
-            placeholder="图中 4 位字符"
+            :placeholder="t('mini.auth.captchaPlaceholder')"
           />
           <image
             v-if="captcha !== null"
@@ -81,12 +81,12 @@
           class="v2-auth__primary feige-press"
           :disabled="isSubmitting || !canLogin"
           @tap="handleLogin"
-        >{{ isSubmitting ? '登录中…' : '登录' }}</button>
+        >{{ isSubmitting ? t('mini.common.signingIn') : t('mini.tpl.login') }}</button>
         <text
           v-if="credentialFormVisible"
           class="v2-auth__forgot feige-press"
           @tap="switchMode('recover')"
-        >忘记密码？</text>
+        >{{ t('mini.auth.forgotPassword') }}</text>
         <!-- 微信登陆（V56，weapp 的唯一入口）：静默尝试没命中老客时，需要用户授权手机号 -->
         <button
           v-if="feigeWeappRuntime && mode === 'login'"
@@ -94,30 +94,30 @@
           :disabled="wechatBusy"
           open-type="getPhoneNumber"
           @getphonenumber="onWechatPhone"
-        >{{ wechatBusy ? '登录中…' : (wechatNeedPhone ? '微信手机号快捷登录' : '微信一键登录') }}</button>
+        >{{ wechatBusy ? t('mini.common.signingIn') : (wechatNeedPhone ? t('mini.tpl.quick-login-with-wechat-phone') : t('mini.tpl.one-tap-wechat-login')) }}</button>
 
         <!-- 忘记密码（V72）：手机号+全名+验证码 → 密保作答 → 重置 -->
         <template v-if="mode === 'recover'">
-          <text class="v2-auth__section">第 1 步 · 身份核验</text>
+          <text class="v2-auth__section">{{ t('mini.auth.step1') }}</text>
           <input
             v-model="recoverForm.phone"
             class="v2-auth__input"
             type="number"
             :maxlength="15"
-            placeholder="账号手机号"
+            :placeholder="t('mini.auth.phonePlaceholder')"
           />
           <input
             v-model="recoverForm.fullName"
             class="v2-auth__input"
             :maxlength="64"
-            placeholder="账号登记的全名"
+            :placeholder="t('mini.auth.realNamePlaceholder')"
           />
           <view class="v2-auth__captcha">
             <input
               v-model="recoverCaptchaCode"
               class="v2-auth__input v2-auth__captcha-input"
               :maxlength="8"
-              placeholder="图中 4 位字符"
+              :placeholder="t('mini.auth.captchaPlaceholder')"
             />
             <image
               v-if="recoverCaptcha !== null"
@@ -136,10 +136,10 @@
             class="v2-auth__primary feige-press"
             :disabled="recoverBusy"
             @tap="handleRecoverChallenge"
-          >{{ recoverBusy ? '核验中…' : '获取密保问题' }}</button>
+          >{{ recoverBusy ? t('mini.tpl.verifying') : t('mini.tpl.get-security-questions') }}</button>
 
           <template v-if="recoverChallenge !== null">
-            <text class="v2-auth__section">第 2 步 · 作答全部密保问题（答错 {{ recoverChallenge.maxAttempts }} 次须重新发起）</text>
+            <text class="v2-auth__section">{{ t('mini.tpl.step-2-answer-all-security-questions-after') }} {{ recoverChallenge.maxAttempts }} {{ t('mini.tpl.wrong-answers-restart') }}</text>
             <view
               v-for="question in recoverChallenge.questions"
               :key="question.key"
@@ -150,7 +150,7 @@
                 v-model="recoverAnswers[question.key]"
                 class="v2-auth__input"
                 :maxlength="64"
-                :placeholder="'输入「' + question.label + '」的答案'"
+                :placeholder="t('mini.tpl.answer-placeholder', { label: question.label })"
               />
             </view>
             <input
@@ -159,13 +159,13 @@
               type="text"
               :password="true"
               :maxlength="72"
-              placeholder="新密码（至少 8 位）"
+              :placeholder="t('mini.auth.newPasswordPlaceholder')"
             />
             <button
               class="v2-auth__primary feige-press"
               :disabled="recoverBusy"
               @tap="handleRecoverReset"
-            >{{ recoverBusy ? '重置中…' : '重置密码' }}</button>
+            >{{ recoverBusy ? t('mini.tpl.resetting') : t('mini.tpl.reset-password') }}</button>
           </template>
         </template>
 
@@ -175,27 +175,27 @@
           class="v2-auth__input"
           type="number"
           :maxlength="15"
-          placeholder="手机号（11 位）"
+          :placeholder="t('mini.tpl.phone-11-digits')"
         />
         <input
           v-if="mode === 'register'"
           v-model="regForm.nickname"
           class="v2-auth__input"
           :maxlength="32"
-          placeholder="昵称"
+          :placeholder="t('mini.tpl.nickname')"
         />
         <input
           v-if="mode === 'register'"
           v-model="regForm.credential"
           class="v2-auth__input"
           :password="true"
-          placeholder="设置登录口令（至少 8 位）"
+          :placeholder="t('mini.auth.credentialNewPlaceholder')"
         />
         <!-- 注册选校：公开校区列表单选（chip）+「就近校区」haversine 预选；
              列表为空或拉取失败才回退手填学校编号，注册不因列表故障硬阻塞 -->
         <template v-if="mode === 'register'">
-          <text class="v2-auth__section">选择校区</text>
-          <text v-if="campusesState === 'loading'" class="v2-auth__campus-hint">校区列表加载中…</text>
+          <text class="v2-auth__section">{{ t('mini.tpl.choose-campus') }}</text>
+          <text v-if="campusesState === 'loading'" class="v2-auth__campus-hint">{{ t('mini.tpl.loading-campus-list') }}</text>
           <template v-else-if="campusesState === 'ready'">
             <view class="v2-auth__campus-list">
               <text
@@ -210,17 +210,17 @@
               class="v2-auth__ghost feige-press"
               :disabled="locating"
               @tap="handleNearestCampus"
-            >{{ locating ? '定位中…' : '就近校区' }}</button>
+            >{{ locating ? t('mini.tpl.locating') : t('mini.tpl.nearest-campus') }}</button>
           </template>
           <template v-else>
-            <text class="v2-auth__campus-hint v2-auth__campus-unavailable">校区列表不可用，请输入学校编号（向学校管理员索取）</text>
+            <text class="v2-auth__campus-hint v2-auth__campus-unavailable">{{ t('mini.tpl.campus-list-unavailable-enter-the-campus-id-ask-') }}</text>
             <input
               v-model="manualSchoolId"
               class="v2-auth__input"
               type="number"
-              placeholder="学校编号（向学校管理员索取）"
+              :placeholder="t('mini.tpl.campus-id-ask-your-campus-admin')"
             />
-            <text class="v2-auth__campus-retry feige-press" @tap="reloadCampuses">重试获取校区列表</text>
+            <text class="v2-auth__campus-retry feige-press" @tap="reloadCampuses">{{ t('mini.tpl.retry-loading-campuses') }}</text>
           </template>
         </template>
         <button
@@ -228,7 +228,7 @@
           class="v2-auth__primary feige-press"
           :disabled="registering || !canRegister"
           @tap="handleRegister"
-        >{{ registering ? '注册中…' : '注册' }}</button>
+        >{{ registering ? t('mini.tpl.signing-up') : t('mini.tpl.register') }}</button>
         <text v-if="errorText" class="v2-auth__error">{{ errorText }}</text>
         <text v-if="registerFeedback" :class="registerOk ? 'v2-auth__ok' : 'v2-auth__error'">{{ registerFeedback }}</text>
       </view>
@@ -242,25 +242,25 @@
         </view>
         <view class="v2-auth__me-main">
           <text class="v2-auth__nickname">{{ currentUser?.nickname }}</text>
-          <text class="v2-auth__meta">租户 {{ currentUser?.tenantName ?? currentUser?.tenantId }}</text>
-          <text class="v2-auth__meta">认证状态：{{ verificationLabel }}</text>
+          <text class="v2-auth__meta">{{ t('mini.tpl.tenant') }} {{ currentUser?.tenantName ?? currentUser?.tenantId }}</text>
+          <text class="v2-auth__meta">{{ t('mini.tpl.verification-status') }}{{ verificationLabel }}</text>
         </view>
       </view>
 
-      <button class="feige-button feige-button--plain v2-auth__ghost feige-press" :disabled="verifying" @tap="handleLogout">退出登录</button>
+      <button class="feige-button feige-button--plain v2-auth__ghost feige-press" :disabled="verifying" @tap="handleLogout">{{ t('mini.tpl.sign-out') }}</button>
 
       <!-- 认证提交入口：仅未认证/被拒/过期可见 -->
       <view v-if="showVerifyEntry" class="feige-card v2-auth__card v2-auth__card--verify">
-        <text class="v2-auth__section">提交学生认证</text>
-        <input v-model="verifyForm.studentNumber" class="v2-auth__input" placeholder="学号" />
+        <text class="v2-auth__section">{{ t('mini.tpl.submit-student-verification') }}</text>
+        <input v-model="verifyForm.studentNumber" class="v2-auth__input" :placeholder="t('mini.tpl.student-id')" />
         <picker :range="verificationTypeLabels" :value="verificationTypeIndex" @change="onVerificationTypeChange">
-          <view class="v2-auth__input v2-auth__input--picker">材料类型：{{ verificationTypeLabels[verificationTypeIndex] }}</view>
+          <view class="v2-auth__input v2-auth__input--picker">{{ t('mini.tpl.material-type') }}{{ verificationTypeLabels[verificationTypeIndex] }}</view>
         </picker>
         <button
           class="v2-auth__primary feige-press"
           :disabled="verifying || !canSubmitVerify"
           @tap="handleVerify"
-        >{{ verifying ? '提交中…' : '提交认证' }}</button>
+        >{{ verifying ? t('mini.common.submitting') : t('mini.tpl.submit-verification') }}</button>
         <text v-if="verifyFeedback" :class="verifyOk ? 'v2-auth__ok' : 'v2-auth__error'">{{ verifyFeedback }}</text>
       </view>
       <view v-else-if="verification" class="feige-card v2-auth__card">
@@ -286,7 +286,7 @@
           class="v2-auth__ghost feige-press"
           :disabled="reissuing"
           @tap="handleReissueUploadUrl"
-        >{{ reissuing ? '获取中…' : '重新获取上传链接' }}</button>
+        >{{ reissuing ? t('mini.tpl.fetching') : t('mini.tpl.refetch-upload-link') }}</button>
         <text v-if="reissueError" class="v2-auth__error">{{ reissueError }}</text>
         <text v-if="materialState === 'failed'" class="v2-auth__error">{{ materialError }}</text>
       </view>
@@ -308,6 +308,7 @@ let suppressAutoLogin = false
 
 <script setup lang="ts">
 import { useFontScale } from '../../shared/theme'
+import { useMiniI18n } from '../../i18n'
 
 /**
  * V2 平行实现：登录 + 注册选校 + 学生认证状态/提交入口。
@@ -343,6 +344,7 @@ import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { t } = useMiniI18n()
 // H5：材料直传对象存储会被页面 CSP（connect-src 'self'）拦下，改走服务端同源代理写入
 const feigeH5Runtime = process.env.TARO_ENV === 'h5'
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
@@ -418,7 +420,7 @@ async function handleRecoverChallenge(): Promise<void> {
     return
   }
   if (!recoverCaptcha.value || !recoverCaptchaCode.value.trim()) {
-    errorText.value = '请输入图形验证码'
+    errorText.value = t('mini.tpl.please-enter-the-captcha')
     state.value = 'empty'
     return
   }
@@ -662,7 +664,7 @@ const uploadWindowLabel = computed(() => {
 })
 
 const materialButtonLabel = computed(() => {
-  if (materialState.value === 'uploading') return '上传中…'
+  if (materialState.value === 'uploading') return t('mini.tpl.uploading')
   return materialState.value === 'failed' ? '重新选择并上传' : '选择图片并上传'
 })
 
@@ -675,7 +677,7 @@ function materialUploadErrorText(cause: unknown): string {
   if (/HTTP\s*(403|404|410)/.test(raw)) {
     return `${raw}。上传链接已失效：可重新获取上传链接后重试`
   }
-  return raw || '材料上传失败，请重试'
+  return raw || t('mini.tpl.failed-to-upload-materials-retry')
 }
 
 /**
@@ -742,7 +744,7 @@ async function chooseAndUploadMaterial(): Promise<void> {
 /** 材料类型四种可自助提交（契约同名枚举，V69 扩到校园卡/学信网截图）：全部走"上传材料+人工审核"。
  * 学校代码不再由页面提交——提交到哪所学校由令牌决定。 */
 const VERIFICATION_TYPES = ['STUDENT_CARD', 'CAMPUS_CARD', 'ENROLLMENT_PROOF', 'ACADEMIC_NETWORK'] as const
-const verificationTypeLabels = ['学生证照片', '校园卡照片', '录取通知书·在读证明', '学信网截图']
+const verificationTypeLabels = ['学生证照片', '校园卡照片', '录取通知书·在读证明', t('mini.tpl.chsi-screenshot')]
 const verificationTypeIndex = ref(0)
 
 function onVerificationTypeChange(event: { detail?: { value?: number | string } }): void {
@@ -761,14 +763,14 @@ const canSubmitVerify = computed(() => verifyForm.value.studentNumber.trim().len
 const verificationLabel = computed(() => {
   const status = verification.value?.status ?? currentUser.value?.verification
   const labels: Record<string, string> = {
-    UNVERIFIED: '未认证',
-    PENDING: '审核中',
-    VERIFIED: '已认证',
-    REJECTED: '已驳回',
-    EXPIRED: '已过期',
-    REVOKED: '已撤销',
+    get UNVERIFIED() { return t('mini.enums.data.unverified') },
+    get PENDING() { return t('mini.enums.data.under-review') },
+    get VERIFIED() { return t('mini.enums.data.verified') },
+    get REJECTED() { return t('mini.enums.data.rejected') },
+    get EXPIRED() { return t('mini.enums.data.expired') },
+    get REVOKED() { return t('mini.enums.data.revoked') },
   }
-  return status ? (labels[status] ?? status) : '未知'
+  return status ? (labels[status] ?? status) : t('mini.tpl.unknown')
 })
 
 /** 服务端认证状态未达标时才展示提交入口（按钮可用性来自服务端字段，不来自本地猜测）。 */

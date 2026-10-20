@@ -675,6 +675,22 @@ public final class MediaApplicationService {
 
     /** 批量签发结果：成功条目与拒绝条目，两者合起来穷尽入参（不许静默丢失）。 */
     public record BatchDownloadUrls(List<IssuedUrl> issued, List<RejectedMedia> rejected) {
+
+        /** 防御性拷贝：结果是只读快照（SpotBugs EI_EXPOSE_REP/REP2）。 */
+        public BatchDownloadUrls {
+            issued = List.copyOf(issued);
+            rejected = List.copyOf(rejected);
+        }
+
+        @Override
+        public List<IssuedUrl> issued() {
+            return List.copyOf(issued);
+        }
+
+        @Override
+        public List<RejectedMedia> rejected() {
+            return List.copyOf(rejected);
+        }
     }
 
     /** 批量取链上限：与契约 {@code mediaIds} 的 {@code maxItems} 同源，改一处要改两处。 */

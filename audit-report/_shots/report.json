@@ -1,6 +1,6 @@
 {
-  "src": "C:\\Users\\Admin\\Desktop\\feige-campus\\audit-report\\feige-campus-全维度审查报告-2026-10-20.html",
-  "url": "file:///C:/Users/Admin/Desktop/feige-campus/audit-report/feige-campus-%E5%85%A8%E7%BB%B4%E5%BA%A6%E5%AE%A1%E6%9F%A5%E6%8A%A5%E5%91%8A-2026-10-20.html",
+  "src": "C:\\Users\\Admin\\Desktop\\feige-campus\\audit-report\\feige-campus-全维度审查报告-2026-10-20-v3.html",
+  "url": "file:///C:/Users/Admin/Desktop/feige-campus/audit-report/feige-campus-%E5%85%A8%E7%BB%B4%E5%BA%A6%E5%AE%A1%E6%9F%A5%E6%8A%A5%E5%91%8A-2026-10-20-v3.html",
   "outdir": "C:\\Users\\Admin\\Desktop\\feige-campus\\audit-report\\_shots",
   "include": [
     "lint",
@@ -10,24 +10,65 @@
   "shots": {
     "desktop": {
       "slices": [
-        "C:\\Users\\Admin\\Desktop\\feige-campus\\audit-report\\_shots\\feige-campus-全维度审查报告-2026-10-20_desktop_p1of2.jpg",
-        "C:\\Users\\Admin\\Desktop\\feige-campus\\audit-report\\_shots\\feige-campus-全维度审查报告-2026-10-20_desktop_p2of2.jpg"
+        "C:\\Users\\Admin\\Desktop\\feige-campus\\audit-report\\_shots\\feige-campus-全维度审查报告-2026-10-20-v3_desktop_p1of3.jpg",
+        "C:\\Users\\Admin\\Desktop\\feige-campus\\audit-report\\_shots\\feige-campus-全维度审查报告-2026-10-20-v3_desktop_p2of3.jpg",
+        "C:\\Users\\Admin\\Desktop\\feige-campus\\audit-report\\_shots\\feige-campus-全维度审查报告-2026-10-20-v3_desktop_p3of3.jpg"
       ],
       "sliceHint": "按顺序 Read slices 里的各分片。",
       "truncated": false,
       "structure": {
-        "title": "feige-campus 全维度权威审查报告 · 2026-10-20",
-        "firstH1": "feige-campus 全维度权威审查报告",
+        "title": "feige-campus 全维度权威审查报告 v3 · 2026-10-20",
+        "firstH1": "feige-campus 全维度权威审查报告（v3 · 修复执行后集成）",
         "viewport": {
           "w": 1440,
           "h": 900
         },
         "fullpage": {
           "w": 1440,
-          "h": 7031
+          "h": 12174
         },
         "counts": {
-          "section": 9,
+          "section": 13,
+          "h1": 1,
+          "h2": 0,
+          "img": 0,
+          "canvas": 5,
+          "svg": 0,
+          "links": 0,
+          "buttons": 0
+        }
+      },
+      "consoleErrors": [],
+      "consoleWarnings": [],
+      "horizontalOverflow": [],
+      "resourceErrors": [],
+      "reportSource": "cdp"
+    },
+    "mobile": {
+      "slices": [
+        "C:\\Users\\Admin\\Desktop\\feige-campus\\audit-report\\_shots\\feige-campus-全维度审查报告-2026-10-20-v3_mobile_p1of7.jpg",
+        "C:\\Users\\Admin\\Desktop\\feige-campus\\audit-report\\_shots\\feige-campus-全维度审查报告-2026-10-20-v3_mobile_p2of7.jpg",
+        "C:\\Users\\Admin\\Desktop\\feige-campus\\audit-report\\_shots\\feige-campus-全维度审查报告-2026-10-20-v3_mobile_p3of7.jpg",
+        "C:\\Users\\Admin\\Desktop\\feige-campus\\audit-report\\_shots\\feige-campus-全维度审查报告-2026-10-20-v3_mobile_p4of7.jpg",
+        "C:\\Users\\Admin\\Desktop\\feige-campus\\audit-report\\_shots\\feige-campus-全维度审查报告-2026-10-20-v3_mobile_p5of7.jpg",
+        "C:\\Users\\Admin\\Desktop\\feige-campus\\audit-report\\_shots\\feige-campus-全维度审查报告-2026-10-20-v3_mobile_p6of7.jpg",
+        "C:\\Users\\Admin\\Desktop\\feige-campus\\audit-report\\_shots\\feige-campus-全维度审查报告-2026-10-20-v3_mobile_p7of7.jpg"
+      ],
+      "sliceHint": "按顺序 Read slices 里的各分片。",
+      "truncated": false,
+      "structure": {
+        "title": "feige-campus 全维度权威审查报告 v3 · 2026-10-20",
+        "firstH1": "feige-campus 全维度权威审查报告（v3 · 修复执行后集成）",
+        "viewport": {
+          "w": 390,
+          "h": 844
+        },
+        "fullpage": {
+          "w": 733,
+          "h": 21653
+        },
+        "counts": {
+          "section": 13,
           "h1": 1,
           "h2": 0,
           "img": 0,
@@ -48,7 +89,7 @@
   "chromiumExec": "C:\\Users\\Admin/AppData/Local/ms-playwright\\chromium_headless_shell-1234\\chrome-headless-shell-win64\\chrome-headless-shell.exe",
   "engineDegraded": true,
   "engineDegradedReason": "playwright 未装",
-  "elapsedSec": 4.09,
+  "elapsedSec": 9.51,
   "schemaVersion": 2,
   "status": "pass",
   "engineInfo": {
@@ -59,9 +100,9 @@
     ]
   },
   "input": {
-    "original": "C:\\Users\\Admin\\Desktop\\feige-campus\\audit-report\\feige-campus-全维度审查报告-2026-10-20.html",
-    "resolvedPath": "C:\\Users\\Admin\\Desktop\\feige-campus\\audit-report\\feige-campus-全维度审查报告-2026-10-20.html",
-    "baseUrl": "file:///C:/Users/Admin/Desktop/feige-campus/audit-report/feige-campus-%E5%85%A8%E7%BB%B4%E5%BA%A6%E5%AE%A1%E6%9F%A5%E6%8A%A5%E5%91%8A-2026-10-20.html",
+    "original": "C:\\Users\\Admin\\Desktop\\feige-campus\\audit-report\\feige-campus-全维度审查报告-2026-10-20-v3.html",
+    "resolvedPath": "C:\\Users\\Admin\\Desktop\\feige-campus\\audit-report\\feige-campus-全维度审查报告-2026-10-20-v3.html",
+    "baseUrl": "file:///C:/Users/Admin/Desktop/feige-campus/audit-report/feige-campus-%E5%85%A8%E7%BB%B4%E5%BA%A6%E5%AE%A1%E6%9F%A5%E6%8A%A5%E5%91%8A-2026-10-20-v3.html",
     "protocol": "file",
     "cwd": "C:\\Users\\Admin\\Desktop\\feige-campus",
     "mediaMode": {
@@ -73,8 +114,25 @@
       {
         "viewport": "desktop",
         "tiles": [
-          "C:\\Users\\Admin\\Desktop\\feige-campus\\audit-report\\_shots\\feige-campus-全维度审查报告-2026-10-20_desktop_p1of2.jpg",
-          "C:\\Users\\Admin\\Desktop\\feige-campus\\audit-report\\_shots\\feige-campus-全维度审查报告-2026-10-20_desktop_p2of2.jpg"
+          "C:\\Users\\Admin\\Desktop\\feige-campus\\audit-report\\_shots\\feige-campus-全维度审查报告-2026-10-20-v3_desktop_p1of3.jpg",
+          "C:\\Users\\Admin\\Desktop\\feige-campus\\audit-report\\_shots\\feige-campus-全维度审查报告-2026-10-20-v3_desktop_p2of3.jpg",
+          "C:\\Users\\Admin\\Desktop\\feige-campus\\audit-report\\_shots\\feige-campus-全维度审查报告-2026-10-20-v3_desktop_p3of3.jpg"
+        ],
+        "visualCoverage": {
+          "complete": true,
+          "reason": null
+        }
+      },
+      {
+        "viewport": "mobile",
+        "tiles": [
+          "C:\\Users\\Admin\\Desktop\\feige-campus\\audit-report\\_shots\\feige-campus-全维度审查报告-2026-10-20-v3_mobile_p1of7.jpg",
+          "C:\\Users\\Admin\\Desktop\\feige-campus\\audit-report\\_shots\\feige-campus-全维度审查报告-2026-10-20-v3_mobile_p2of7.jpg",
+          "C:\\Users\\Admin\\Desktop\\feige-campus\\audit-report\\_shots\\feige-campus-全维度审查报告-2026-10-20-v3_mobile_p3of7.jpg",
+          "C:\\Users\\Admin\\Desktop\\feige-campus\\audit-report\\_shots\\feige-campus-全维度审查报告-2026-10-20-v3_mobile_p4of7.jpg",
+          "C:\\Users\\Admin\\Desktop\\feige-campus\\audit-report\\_shots\\feige-campus-全维度审查报告-2026-10-20-v3_mobile_p5of7.jpg",
+          "C:\\Users\\Admin\\Desktop\\feige-campus\\audit-report\\_shots\\feige-campus-全维度审查报告-2026-10-20-v3_mobile_p6of7.jpg",
+          "C:\\Users\\Admin\\Desktop\\feige-campus\\audit-report\\_shots\\feige-campus-全维度审查报告-2026-10-20-v3_mobile_p7of7.jpg"
         ],
         "visualCoverage": {
           "complete": true,

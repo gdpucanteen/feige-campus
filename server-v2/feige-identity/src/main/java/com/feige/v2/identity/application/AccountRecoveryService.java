@@ -203,6 +203,17 @@ public class AccountRecoveryService {
     /** 挑战结果：交付层拼契约响应；题目按目录顺序给出，不含答案。 */
     public record ResetChallenge(PublicId challengeId, List<Option> questions,
                                  long expiresInSeconds, int maxAttempts) {
+
+        /** 防御性拷贝：不把调用方可变 List 的引用存进值对象（SpotBugs EI_EXPOSE_REP2）。 */
+        public ResetChallenge {
+            questions = List.copyOf(questions);
+        }
+
+        /** 返回不可变副本，调用方无法回写值对象（SpotBugs EI_EXPOSE_REP）。 */
+        @Override
+        public List<Option> questions() {
+            return List.copyOf(questions);
+        }
     }
 
     /** 确认命令：挑战 ID + 全部密保答案 + 新口令。 */

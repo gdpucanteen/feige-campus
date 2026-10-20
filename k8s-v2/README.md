@@ -112,6 +112,17 @@ k8s-v2 只部署无状态应用。`backend-configmap.yaml` 里写死了三组服
 **当前清单没有证明任何数据层 HA**：`docker-v2/` 是单副本 staging 形态，k8s-v2 则完全不含数据层。
 生产切换前必须出具中间件拓扑证据，否则 `docs/architecture-v2/RPO-RTO.md` 的目标不成立。
 
+数据层生产 HA 的**现状、待决事项、验收命令与 owner** 统一登记在
+[RPO-RTO.md 第 3.1 节](../docs/architecture-v2/RPO-RTO.md)
+（2026-10-20 审计 R-03，P0）。本仓库当前**没有任何** MySQL/Redis/RabbitMQ/ES 生产 HA 证据，
+在 RPO-RTO §3.1 的验收项全部附上原始命令输出之前，不得在任何发布说明里写"数据层 HA 已就绪"。
+`k8s-v2` 的 `network-policy.yaml` 只证明"若中间件存在，出站白名单会放行 3306/6379/5672/9200"，
+不证明中间件本身存在或多副本。
+
+边缘 XFF 信任链另见 `base/backend-configmap.yaml` 第 33–42 行与 `base/ingress.yaml` 注解注释：
+V2 **不读** `TRUSTED_PROXY_PREFIXES`（2026-10-20 R-07 已把 overlay 残留注入删除），
+XFF 采信由 `server.forward-headers-strategy=native` + `server.tomcat.remoteip.internal-proxies` 承担。
+
 ## 6. 停写 / 开写在 k8s 形态下怎么做
 
 ```bash

@@ -1,0 +1,84 @@
+GROUP,PACKAGE,CLASS,INSTRUCTION_MISSED,INSTRUCTION_COVERED,BRANCH_MISSED,BRANCH_COVERED,LINE_MISSED,LINE_COVERED,COMPLEXITY_MISSED,COMPLEXITY_COVERED,METHOD_MISSED,METHOD_COVERED
+feige-bootstrap,com.feige.v2.bootstrap.security,AdminIpWhitelistStartupCheck,27,23,3,1,8,8,2,3,0,3
+feige-bootstrap,com.feige.v2.bootstrap.config,V2MoneyConfiguration.V2WechatPayProperties,69,130,17,13,15,22,16,5,1,5
+feige-bootstrap,com.feige.v2.bootstrap.config,V2AdapterConfiguration.V2ExternalProperties.Websocket,0,6,0,0,0,1,0,1,0,1
+feige-bootstrap,com.feige.v2.bootstrap.config,V2IdentityConfiguration,22,284,5,3,5,53,5,35,1,35
+feige-bootstrap,com.feige.v2.bootstrap.config,V2AdapterConfiguration,134,116,22,4,34,22,23,5,11,4
+feige-bootstrap,com.feige.v2.bootstrap.config,V2Secrets,112,158,21,21,24,28,23,15,5,12
+feige-bootstrap,com.feige.v2.bootstrap.config,V2ContentConfiguration,17,276,4,4,4,64,6,32,2,32
+feige-bootstrap,com.feige.v2.bootstrap.config,V2AdapterConfiguration.V2ExternalProperties,28,18,10,0,6,1,7,1,2,1
+feige-bootstrap,com.feige.v2.bootstrap.config,V2EventBusinessHandlerConfiguration,10,229,0,0,3,38,1,9,1,9
+feige-bootstrap,com.feige.v2.bootstrap.config,V2ContentConfiguration.ContentReviewSlaRefresher,0,13,0,0,0,5,0,2,0,2
+feige-bootstrap,com.feige.v2.bootstrap.config,V2PlatformConfiguration.ActivityExpiredSweeper,5,31,0,2,2,11,0,4,0,3
+feige-bootstrap,com.feige.v2.bootstrap.config,V2ProductionCapabilityGuard.Settings,55,77,19,9,7,13,15,4,1,4
+feige-bootstrap,com.feige.v2.bootstrap.config,V2AdapterConfiguration.V2ExternalProperties.Ai,17,23,1,1,5,3,1,1,0,1
+feige-bootstrap,com.feige.v2.bootstrap.config,V2SocialConfiguration,9,289,0,0,1,59,2,40,2,40
+feige-bootstrap,com.feige.v2.bootstrap.config,V2AdapterConfiguration.V2ExternalProperties.Notification,0,12,0,0,0,1,0,1,0,1
+feige-bootstrap,com.feige.v2.bootstrap.config,V2EventOperationsConfiguration.EventBacklogRefresher,0,10,0,0,0,5,0,2,0,2
+feige-bootstrap,com.feige.v2.bootstrap.config,V2InfrastructureConfiguration,21,192,2,3,4,36,3,34,1,33
+feige-bootstrap,com.feige.v2.bootstrap.config,V2EventOperationsConfiguration,0,36,0,0,0,7,0,6,0,6
+feige-bootstrap,com.feige.v2.bootstrap.config,V2Secrets.Crypto,0,9,0,0,0,1,0,1,0,1
+feige-bootstrap,com.feige.v2.bootstrap.config,V2Secrets.Jwt,0,18,0,0,0,1,0,1,0,1
+feige-bootstrap,com.feige.v2.bootstrap.config,V2AdapterConfiguration.V2ExternalProperties.Push,17,23,1,1,5,3,1,1,0,1
+feige-bootstrap,com.feige.v2.bootstrap.config,V2ContentConfiguration.new ContentSecurityScanPort() {...},8,0,0,0,3,0,3,0,3,0
+feige-bootstrap,com.feige.v2.bootstrap.config,V2OutboxDispatcherConfiguration,2,41,2,2,0,7,2,2,0,2
+feige-bootstrap,com.feige.v2.bootstrap.config,V2EventConsumerConfiguration.EventConsumerContainers,0,12,0,0,0,3,0,1,0,1
+feige-bootstrap,com.feige.v2.bootstrap.config,V2MoneyConfiguration,175,272,23,11,34,52,21,33,5,32
+feige-bootstrap,com.feige.v2.bootstrap.config,V2JooqTransactionConfiguration,0,11,0,0,0,2,0,2,0,2
+feige-bootstrap,com.feige.v2.bootstrap.config,V2ProductionCapabilityGuard,98,41,16,2,21,10,10,3,1,3
+feige-bootstrap,com.feige.v2.bootstrap.config,V2EventConsumerConfiguration,80,211,4,6,20,52,4,9,0,8
+feige-bootstrap,com.feige.v2.bootstrap.config,V2EventConsumerConfiguration.new SmartLifecycle() {...},0,25,0,0,0,8,0,4,0,4
+feige-bootstrap,com.feige.v2.bootstrap.config,V2AdapterConfiguration.V2ExternalProperties.Storage,23,29,1,1,7,3,1,1,0,1
+feige-bootstrap,com.feige.v2.bootstrap.config,V2CommerceConfiguration.CommerceAnomalyRefresher,0,13,0,0,0,5,0,2,0,2
+feige-bootstrap,com.feige.v2.bootstrap.config,V2AdapterConfiguration.V2ExternalProperties.Sms,17,23,1,1,5,3,1,1,0,1
+feige-bootstrap,com.feige.v2.bootstrap.config,V2CommerceConfiguration,56,555,7,3,11,100,9,84,4,84
+feige-bootstrap,com.feige.v2.bootstrap.config,V2AdapterConfiguration.V2ExternalProperties.VirusScan,11,20,1,1,3,3,1,1,0,1
+feige-bootstrap,com.feige.v2.bootstrap.config,V2AdapterConfiguration.V2ExternalProperties.Search,11,33,1,1,3,4,1,1,0,1
+feige-bootstrap,com.feige.v2.bootstrap.config,V2PlatformConfiguration,210,474,6,4,40,80,15,64,10,64
+feige-bootstrap,com.feige.v2.bootstrap,FeigeV2Application,5,3,0,0,2,1,1,1,1,1
+feige-bootstrap,com.feige.v2.bootstrap.observability,MicrometerV2Metrics.LatencyWindow,29,36,3,1,6,8,3,2,1,2
+feige-bootstrap,com.feige.v2.bootstrap.observability,MicrometerV2Metrics,201,261,4,2,29,39,17,14,14,14
+feige-bootstrap,com.feige.v2.bootstrap.realtime,WsChatSessionBridge,5,82,2,2,1,19,2,4,0,4
+feige-bootstrap,com.feige.v2.bootstrap.event,SecondhandCreditEventHandler,26,9,0,0,7,3,1,1,1,1
+feige-bootstrap,com.feige.v2.bootstrap.event,CommerceSettlementWorker.SecondhandSettlementReceipts,0,9,0,0,0,2,0,1,0,1
+feige-bootstrap,com.feige.v2.bootstrap.event,ContentScheduledPublishDispatcher.ScheduledPublishes,0,9,0,0,0,2,0,1,0,1
+feige-bootstrap,com.feige.v2.bootstrap.event,CommerceSettlementWorker.ErrandSettlementReceipts.new CommerceSettlementWorker.ErrandSettlementReceipts() {...},10,6,0,0,2,1,2,1,2,1
+feige-bootstrap,com.feige.v2.bootstrap.event,CommerceAnomalyGauges,64,100,0,0,20,27,5,3,5,3
+feige-bootstrap,com.feige.v2.bootstrap.event,SearchIndexMirrorHandler,128,113,17,9,31,29,14,9,2,8
+feige-bootstrap,com.feige.v2.bootstrap.event,MediaReclaimWorker,39,13,6,0,13,4,4,2,1,2
+feige-bootstrap,com.feige.v2.bootstrap.event,CommerceTimeoutDispatcher.ErrandTimeouts,0,9,0,0,0,2,0,1,0,1
+feige-bootstrap,com.feige.v2.bootstrap.event,MoneyJobDispatcher,132,184,16,18,23,34,18,7,4,4
+feige-bootstrap,com.feige.v2.bootstrap.event,PlatformJobDispatcher,117,89,6,8,11,22,7,4,1,3
+feige-bootstrap,com.feige.v2.bootstrap.event,SocialNotificationEventHandler.ScopedKey,0,9,0,0,0,1,0,1,0,1
+feige-bootstrap,com.feige.v2.bootstrap.event,StatsCounterEventHandler,6,50,1,1,2,12,1,2,0,2
+feige-bootstrap,com.feige.v2.bootstrap.event,MoneyJobDispatcher.StatementImportSeeder,95,33,9,1,17,9,5,3,0,3
+feige-bootstrap,com.feige.v2.bootstrap.event,OutboxPurgeWorker,45,32,8,2,12,8,6,2,1,2
+feige-bootstrap,com.feige.v2.bootstrap.event,ContentIdempotencyPurgeWorker,19,13,2,0,7,4,2,2,1,2
+feige-bootstrap,com.feige.v2.bootstrap.event,CommerceSettlementWorker.SecondhandSettlementReceipts.new CommerceSettlementWorker.SecondhandSettlementReceipts() {...},10,6,0,0,2,1,2,1,2,1
+feige-bootstrap,com.feige.v2.bootstrap.event,ImRetentionDestroyWorker,45,67,3,5,7,19,4,5,1,4
+feige-bootstrap,com.feige.v2.bootstrap.event,AdminExportJobDispatcher,46,86,7,9,12,20,7,4,0,3
+feige-bootstrap,com.feige.v2.bootstrap.event,ErrandEvidenceRetentionWorker,19,13,2,0,7,4,2,2,1,2
+feige-bootstrap,com.feige.v2.bootstrap.event,TradePaymentEventHandler,114,27,8,0,21,6,6,1,2,1
+feige-bootstrap,com.feige.v2.bootstrap.event,MicrometerEventBusMetrics,26,66,2,4,12,22,4,4,2,3
+feige-bootstrap,com.feige.v2.bootstrap.event,OutboxDispatcher,72,75,5,7,10,14,7,4,2,3
+feige-bootstrap,com.feige.v2.bootstrap.event,TradeOrderNotificationHandler,370,12,28,0,69,4,24,1,10,1
+feige-bootstrap,com.feige.v2.bootstrap.event,CommerceSettlementWorker,280,60,28,4,64,14,23,3,6,3
+feige-bootstrap,com.feige.v2.bootstrap.event,EventPayloads,31,78,9,11,7,16,9,8,0,7
+feige-bootstrap,com.feige.v2.bootstrap.event,CommerceSettlementWorker.ErrandSettlementReceipts,0,9,0,0,0,2,0,1,0,1
+feige-bootstrap,com.feige.v2.bootstrap.event,CommerceTimeoutDispatcher,360,201,24,16,53,47,25,8,7,6
+feige-bootstrap,com.feige.v2.bootstrap.event,AdminSecurityAlertNotifier,34,177,7,25,6,39,7,14,0,5
+feige-bootstrap,com.feige.v2.bootstrap.event,EventBacklogGauges,35,224,4,4,11,58,5,9,1,9
+feige-bootstrap,com.feige.v2.bootstrap.event,CommerceTimeoutDispatcher.TradeTimeouts.new CommerceTimeoutDispatcher.TradeTimeouts() {...},6,12,0,0,1,2,1,2,1,2
+feige-bootstrap,com.feige.v2.bootstrap.event,CommerceTimeoutDispatcher.ErrandTimeouts.new CommerceTimeoutDispatcher.ErrandTimeouts() {...},6,12,0,0,1,2,1,2,1,2
+feige-bootstrap,com.feige.v2.bootstrap.event,AccessPolicyChangeHandler,87,17,8,0,23,6,5,2,1,2
+feige-bootstrap,com.feige.v2.bootstrap.event,ErrandLocationSweepWorker,6,36,0,0,2,10,0,4,0,4
+feige-bootstrap,com.feige.v2.bootstrap.event,LoginAuditRetentionWorker,79,35,9,3,21,9,10,2,4,2
+feige-bootstrap,com.feige.v2.bootstrap.event,AiRecoveryDispatcher,59,66,8,8,7,15,8,3,0,3
+feige-bootstrap,com.feige.v2.bootstrap.event,ContentScheduledPublishDispatcher.ScheduledPublishes.new ContentScheduledPublishDispatcher.ScheduledPublishes() {...},6,11,0,0,1,2,1,2,1,2
+feige-bootstrap,com.feige.v2.bootstrap.event,ErrandEvidenceReconciliationWorker,10,22,1,1,3,8,1,3,0,3
+feige-bootstrap,com.feige.v2.bootstrap.event,CommerceTimeoutDispatcher.TradeTimeouts,0,9,0,0,0,2,0,1,0,1
+feige-bootstrap,com.feige.v2.bootstrap.event,SocialNotificationEventHandler,34,176,16,17,11,31,16,10,0,5
+feige-bootstrap,com.feige.v2.bootstrap.event,GaugeSnapshot,2,29,1,3,0,6,1,4,0,3
+feige-bootstrap,com.feige.v2.bootstrap.event,SecondhandQuotaGuardWorker,69,25,6,0,12,6,4,2,1,2
+feige-bootstrap,com.feige.v2.bootstrap.event,ContentReviewSlaGauges,9,39,0,0,3,11,1,3,1,3
+feige-bootstrap,com.feige.v2.bootstrap.event,ContentScheduledPublishDispatcher,52,29,8,2,14,9,6,3,1,3

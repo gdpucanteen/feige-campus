@@ -1,0 +1,9 @@
+[s3]
+type = s3
+provider = Minio
+endpoint = http://r04-s3:9000
+access_key_id = <REDACTED-LOCAL-TEST-ONLY>
+secret_access_key = <REDACTED-LOCAL-TEST-ONLY>
+region = us-east-1
+force_path_style = true
+no_check_bucket = true

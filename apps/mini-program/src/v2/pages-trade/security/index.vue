@@ -7,30 +7,30 @@
     <view class="v2-security__card">
       <text class="v2-security__card-title">
         <view class="feige-i feige-i-lock-indigo v2-security__card-title-icon" />
-        <text>修改密码</text>
+        <text>{{ t('mini.security.changePassword') }}</text>
       </text>
-      <text class="v2-security__card-hint">改密后其它设备会被退出，当前设备继续登录</text>
+      <text class="v2-security__card-hint">{{ t('mini.security.changePasswordHint') }}</text>
 
       <view class="v2-security__field">
-        <text class="v2-security__label">当前密码</text>
+        <text class="v2-security__label">{{ t('mini.security.currentPassword') }}</text>
         <input
           v-model="form.currentPassword"
           class="v2-security__input"
           type="text"
           :password="true"
-          placeholder="请输入当前密码"
+          :placeholder="t('mini.security.currentPasswordPlaceholder')"
           :disabled="submitting"
         >
       </view>
 
       <view class="v2-security__field">
-        <text class="v2-security__label">新密码</text>
+        <text class="v2-security__label">{{ t('mini.security.newPassword') }}</text>
         <input
           v-model="form.newPassword"
           class="v2-security__input"
           type="text"
           :password="true"
-          placeholder="至少 8 位，且不能与账号相同"
+          :placeholder="t('mini.security.newPasswordPlaceholder')"
           :disabled="submitting"
         >
       </view>
@@ -38,7 +38,7 @@
       <text v-if="formError" class="v2-security__field-error">{{ formError }}</text>
 
       <button class="v2-security__submit feige-press" :disabled="!canSubmit || submitting" @tap="submit">
-        {{ submitting ? '提交中…' : '确认修改' }}
+        {{ submitting ? t('mini.tpl.submitting') : t('mini.tpl.confirm-change') }}
       </button>
 
       <text v-if="errorText" class="v2-security__error">{{ errorText }}</text>
@@ -50,25 +50,25 @@
     <view class="v2-security__card">
       <text class="v2-security__card-title">
         <view class="feige-i feige-i-lock-indigo v2-security__card-title-icon" />
-        <text>密保问题</text>
+        <text>{{ t('mini.security.securityQuestions') }}</text>
       </text>
       <text class="v2-security__card-hint">
-        登记后忘记密码可用「手机号 + 全名 + 密保答案」自助重置；答案加密存储，任何人无法读回。每次提交整体替换已登记的题目。
+        {{ t('mini.tpl.after-registering-reset-your-password-with-phone') }}
       </text>
 
       <text v-if="sqLoadError" class="v2-security__field-error">{{ sqLoadError }}</text>
       <text v-else class="v2-security__card-hint">
-        {{ sqEnrolledKeys.length >= 2 ? `已登记 ${sqEnrolledKeys.length} 题，找回通道已就绪` : '尚未登记（至少 2 题生效）' }}
+        {{ sqEnrolledKeys.length >= 2 ? `已登记 ${sqEnrolledKeys.length} 题，找回通道已就绪` : t('mini.tpl.not-registered-at-least-2-questions-required') }}
       </text>
 
       <view class="v2-security__field">
-        <text class="v2-security__label">当前密码（二次确认）</text>
+        <text class="v2-security__label">{{ t('mini.security.currentPasswordConfirm') }}</text>
         <input
           v-model="sqForm.currentPassword"
           class="v2-security__input"
           type="text"
           :password="true"
-          placeholder="登记需要先输入当前密码"
+          :placeholder="t('mini.security.currentPasswordConfirmPlaceholder')"
           :disabled="sqBusy"
         >
       </view>
@@ -78,7 +78,7 @@
         :key="index"
         class="v2-security__field"
       >
-        <text class="v2-security__label">密保问题 {{ index + 1 }}</text>
+        <text class="v2-security__label">{{ t('mini.security.securityQuestions') }} {{ index + 1 }}</text>
         <picker
           mode="selector"
           :range="sqLabelsForRow(index)"
@@ -87,14 +87,14 @@
         >
           <view class="v2-security__input v2-security__picker">
             <text :class="sqRows[index].key ? '' : 'v2-security__picker-placeholder'">
-              {{ sqRows[index].label || '选择问题' }}
+              {{ sqRows[index].label || t('mini.tpl.pick-a-question') }}
             </text>
           </view>
         </picker>
         <input
           v-model="sqRows[index].answer"
           class="v2-security__input"
-          :placeholder="sqRows[index].key ? '输入答案（不区分大小写）' : '先选择问题'"
+          :placeholder="sqRows[index].key ? t('mini.tpl.enter-answer-case-insensitive') : t('mini.tpl.choose-a-question-first')"
           :disabled="sqBusy || !sqRows[index].key"
         >
       </view>
@@ -105,19 +105,19 @@
           class="v2-security__sq-toggle feige-press"
           :disabled="sqBusy"
           @tap="addSqRow"
-        >加一题</button>
+        >{{ t('mini.security.addQuestion') }}</button>
         <button
           v-if="sqRows.length > 2"
           class="v2-security__sq-toggle feige-press"
           :disabled="sqBusy"
           @tap="removeSqRow"
-        >减一题</button>
+        >{{ t('mini.security.removeQuestion') }}</button>
       </view>
 
       <text v-if="sqError" class="v2-security__field-error">{{ sqError }}</text>
 
       <button class="v2-security__submit feige-press" :disabled="sqBusy" @tap="submitSq">
-        {{ sqBusy ? '提交中…' : '登记密保问题' }}
+        {{ sqBusy ? t('mini.tpl.submitting') : t('mini.tpl.enroll-security-questions') }}
       </button>
     </view>
 
@@ -125,22 +125,22 @@
     <view class="v2-security__card">
       <text class="v2-security__card-title">
         <view class="feige-i feige-i-shield-indigo v2-security__card-title-icon" />
-        <text>登录设备</text>
+        <text>{{ t('mini.security.loginDevices') }}</text>
       </text>
-      <text class="v2-security__card-hint">退出当前设备后需要重新登录；已退出/已过期的设备无需再操作</text>
+      <text class="v2-security__card-hint">{{ t('mini.security.devicesHint') }}</text>
 
-      <text v-if="sessionsState === 'loading'" class="v2-security__card-hint">会话加载中…</text>
+      <text v-if="sessionsState === 'loading'" class="v2-security__card-hint">{{ t('mini.security.sessionsLoading') }}</text>
       <view v-else-if="sessionsState === 'error'" class="v2-security__field">
         <text class="v2-security__error">{{ sessionsError }}</text>
-        <button class="v2-security__session-revoke feige-press" :disabled="revokingId !== ''" @tap="loadSessions">重试</button>
+        <button class="v2-security__session-revoke feige-press" :disabled="revokingId !== ''" @tap="loadSessions">{{ t('mini.tpl.retry') }}</button>
       </view>
-      <text v-else-if="sessions.length === 0" class="v2-security__card-hint">暂无设备会话记录</text>
+      <text v-else-if="sessions.length === 0" class="v2-security__card-hint">{{ t('mini.security.noSessions') }}</text>
 
       <view v-else class="v2-security__sessions">
         <view v-for="session in sessions" :key="session.id" class="v2-security__session">
           <view class="v2-security__session-main">
             <text class="v2-security__session-name">
-              {{ session.deviceName || '未命名设备' }}<text v-if="session.current">（当前设备）</text>
+              {{ session.deviceName || t('mini.tpl.unnamed-device') }}<text v-if="session.current">{{ t('mini.tpl.current-device') }}</text>
             </text>
             <text class="v2-security__session-meta">
               {{ sessionStatusLabel(session) }}<template v-if="session.createdAt"> · 登录于 {{ formatDateTime(session.createdAt) }}</template>
@@ -151,7 +151,7 @@
             class="v2-security__session-revoke feige-press"
             :disabled="revokingId !== ''"
             @tap="confirmRevoke(session)"
-          >{{ revokingId === session.id ? '退出中…' : '退出该设备' }}</button>
+          >{{ revokingId === session.id ? t('mini.tpl.signing-out-2') : t('mini.tpl.sign-out-this-device') }}</button>
         </view>
       </view>
       <text v-if="sessionActionError" class="v2-security__error">{{ sessionActionError }}</text>
@@ -161,6 +161,7 @@
 </template>
 
 <script setup lang="ts">
+import { useMiniI18n } from '../../i18n'
 import { useFontScale } from '../../shared/theme'
 
 /**
@@ -196,6 +197,7 @@ import { errorTextOf, formatDateTime } from '../../pages/shared/page-utils'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { t } = useMiniI18n()
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 type DeviceSession = components['schemas']['AuthSession']
@@ -220,9 +222,9 @@ const revokingId = ref('')
 const sessionActionError = ref('')
 
 const SESSION_STATUS_LABELS: Record<string, string> = {
-  ACTIVE: '活跃中',
-  REVOKED: '已退出',
-  EXPIRED: '已过期',
+  get ACTIVE() { return t('mini.enums.data.active') },
+  get REVOKED() { return t('mini.enums.data.signed-out') },
+  get EXPIRED() { return t('mini.enums.data.expired') },
 }
 
 function sessionStatusLabel(session: DeviceSession): string {
@@ -251,8 +253,8 @@ async function loadSessions(): Promise<void> {
 async function confirmRevoke(session: DeviceSession): Promise<void> {
   if (revokingId.value) return
   const confirmed = await Taro.showModal({
-    title: '退出该设备',
-    content: `确定要让「${session.deviceName || '未命名设备'}」退出登录吗？`,
+    get title() { return t('mini.enums.data.sign-out-this-device') },
+    content: `确定要让「${session.deviceName || t('mini.tpl.unnamed-device')}」退出登录吗？`,
   }).then((res) => Boolean(res?.confirm)).catch(() => false)
   if (!confirmed) return
 
@@ -381,15 +383,15 @@ async function submitSq(): Promise<void> {
   if (sqBusy.value) return
   sqError.value = ''
   if (!sqForm.currentPassword) {
-    sqError.value = '登记需要先输入当前密码'
+    sqError.value = t('mini.tpl.enter-current-password-to-register')
     return
   }
   if (sqRows.value.some(row => !row.key)) {
-    sqError.value = '请为每一行选择问题'
+    sqError.value = t('mini.tpl.pick-a-question-for-every-row')
     return
   }
   if (sqRows.value.some(row => !row.answer.trim())) {
-    sqError.value = '请填写全部答案'
+    sqError.value = t('mini.tpl.please-fill-in-every-answer')
     return
   }
   sqBusy.value = true
@@ -400,7 +402,7 @@ async function submitSq(): Promise<void> {
     })
     sqForm.currentPassword = ''
     sqRows.value = sqRows.value.map(row => ({ key: row.key, label: row.label, answer: '' }))
-    await Taro.showToast({ title: '密保问题已登记', icon: 'success' })
+    await Taro.showToast({ title: t('mini.tpl.security-questions-enrolled'), icon: 'success' })
     await loadSq()
   } catch (cause) {
     sqError.value = errorTextOf(cause, '密保登记失败，请稍后重试')

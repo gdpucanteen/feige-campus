@@ -15,6 +15,12 @@
 > 与既有文档的关系：`RPO-RTO.md` 定目标，`scripts/v2/backup-v2.sh` 与 `restore-drill.ps1` 是执行体，
 > 本文件是"这两者接得上吗"的答案。**没跑过的恢复步骤不算恢复能力。**
 
+> **快照时效（2026-10-20 复核）**：上方"28 个迁移 / 110 张基表 / 33369 字节"为 2026-09 时点读数，**已过期**；
+> 当前迁移头为 **95 V / 95 U**（`node scripts/v2/check-v2-migrations.mjs` 2026-10-20 现读）。
+> 最近一次登记的真实演练证据仍是 [`audit-evidence/w8/recovery-drill.txt`](../../audit-evidence/w8/recovery-drill.txt)（2026-09-21）
+> 与 2026-10-06 closure 的 recovery-drill（见 `audit-evidence/closure/`）。重跑并归档新输出后再更新本节数字；
+> 在重跑前，本节数字**不得**作为当前恢复能力证明。
+
 ## 0. 怎么跑
 
 ```bash

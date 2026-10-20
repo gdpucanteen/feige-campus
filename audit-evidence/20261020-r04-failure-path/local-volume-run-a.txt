@@ -1,0 +1,9 @@
+total 260
+-rw-r--r-- 1 root root    169 Oct 20 01:11 full-20261020T011119Z.binlog-pos.txt
+-rw-r--r-- 1 root root    309 Oct 20 01:11 full-20261020T011119Z.dump.err
+-rw-r--r-- 1 root root 253407 Oct 20 01:11 full-20261020T011119Z.sql.gz
+-rw-r--r-- 1 root root     95 Oct 20 01:11 full-20261020T011119Z.sql.gz.sha256
+--- manifest files ---
+ls: cannot access '/backup/v2/manifest-*.json': No such file or directory
+--- grep upload_state ---
+grep: /backup/v2/manifest-*.json: No such file or directory

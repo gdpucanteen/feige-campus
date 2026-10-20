@@ -1,0 +1,7 @@
+﻿docker : wget: server returned error: HTTP/1.1 400 Bad Request
+所在位置 行:1 字符: 143
++ ... eSeconds(); docker exec feige-v2-pushgateway sh -c "wget -q -O- --pos ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (wget: server re...400 Bad Request:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 

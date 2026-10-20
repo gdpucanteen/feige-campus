@@ -8,10 +8,13 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useMiniI18n } from '../../../i18n'
+
+const { t } = useMiniI18n()
 const props = defineProps<{ padded?: boolean; data?: Record<string, unknown> }>()
 const data = computed(() => props.data ?? {})
 const text = (key: string): string => { const value = data.value[key]; return typeof value === 'string' || typeof value === 'number' ? String(value) : '' }
-const title = computed(() => text('title') || text('name') || '数据卡片')
+const title = computed(() => text('title') || text('name') || t('mini.lowcode.dataCard'))
 const subtitle = computed(() => text('description') || text('content'))
 const meta = computed(() => text('status') || text('date'))
 </script>

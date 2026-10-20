@@ -1,0 +1,11 @@
+{
+  "schema": "feige.v2.backup.manifest/1",
+  "database": "feige_campus_v2",
+  "created_at_utc": "20261020T070345Z",
+  "dump_file": "full-20261020T070345Z.sql.gz",
+  "size_bytes": 212,
+  "sha256": "19078c2219a3620ec2f6ccea1a3f79760997fb6c6f7e5c2cfe01880dc0cd5c04",
+  "binlog_position_file": "full-20261020T070345Z.binlog-pos.txt",
+  "object_storage_uri": "s3://stub-bucket/drill/",
+  "upload_state": "mismatch"
+}

@@ -33,6 +33,10 @@ import tools.jackson.databind.json.JsonMapper;
  *
  * <p>拒绝响应是标准 envelope（{@link ErrorCode#ACCESS_DENIED}，403），与全局错误格式同形，
  * 前端无需为它单独写解析。
+ *
+ * <p>R-13 补充：运行期语义未变（空表 fail-open），但 prod 由启动校验
+ * {@code AdminIpWhitelistStartupCheck}（{@code feige.v2.admin.require-configured=true}）
+ * 在装配期拒绝空表启动——生产不会带着空表跑起来。
  */
 public final class AdminIpWhitelistFilter extends OncePerRequestFilter {
 

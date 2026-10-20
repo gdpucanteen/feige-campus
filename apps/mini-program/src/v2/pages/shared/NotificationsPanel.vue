@@ -1,13 +1,13 @@
 <template>
   <view class="v2-notify">
-    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>加载中…</text></view>
+    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.common.loading') }}</text></view>
 
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
     <view v-else class="v2-notify__body">
       <!-- 未读数是"本次已加载范围"的本地统计（契约事实见脚本注释），如实标注口径 -->
       <view class="v2-notify__toolbar">
-        <text class="v2-notify__unread">未读 {{ unreadCount }} 条{{ serverUnreadCount === null ? '（已加载范围）' : '' }}</text>
+        <text class="v2-notify__unread">{{ t('mini.notificationsPanel.unreadCount', { count: unreadCount }) }}{{ serverUnreadCount === null ? t('mini.notificationsPanel.loadedScope') : '' }}</text>
         <view class="v2-notify__toolbar-actions">
           <view
             v-if="unreadCount > 0"
@@ -15,14 +15,14 @@
             :class="{ 'v2-notify__toggle--busy': markingAll }"
             @tap="markAll"
           >
-            <text>{{ markingAll ? '处理中…' : '全部已读' }}</text>
+            <text>{{ markingAll ? t('mini.notificationsPanel.processing') : t('mini.notificationsPanel.markAllRead') }}</text>
           </view>
           <view
             class="v2-notify__toggle feige-press"
             :class="{ 'v2-notify__toggle--on': unreadOnly }"
             @tap="toggleUnreadOnly"
           >
-            <text>{{ unreadOnly ? '只看未读 · 开' : '只看未读 · 关' }}</text>
+            <text>{{ unreadOnly ? t('mini.tpl.unread-only-on') : t('mini.tpl.unread-only-off') }}</text>
           </view>
         </view>
       </view>
@@ -44,8 +44,8 @@
 
       <view v-if="state === 'empty'" class="feige-phase">
         <view class="feige-empty__icon"><view class="feige-i feige-i-bell-indigo v2-notify__empty-glyph" /></view>
-        <text class="feige-empty__title">{{ unreadOnly ? '没有未读通知了，可切回查看全部' : '暂无通知' }}</text>
-        <text class="feige-empty__copy">点赞、评论和关注动态会出现在这里</text>
+        <text class="feige-empty__title">{{ unreadOnly ? t('mini.tpl.no-unread-notifications-switch-back-to-see-all') : t('mini.tpl.no-notifications-yet') }}</text>
+        <text class="feige-empty__copy">{{ t('mini.notificationsPanel.emptyCopy') }}</text>
       </view>
 
       <!-- Threads 活动页是"平面时间倒序列表"（无分组标题、无行分隔线）：
@@ -85,7 +85,7 @@
               :class="{ 'v2-notify__follow--on': followTargetOf(item)!.following }"
               @tap.stop="toggleFollow(item)"
             >
-              <text>{{ followTargetOf(item)!.following ? '已关注' : '关注' }}</text>
+              <text>{{ followTargetOf(item)!.following ? t('mini.tpl.following') : t('mini.tpl.follow') }}</text>
             </view>
             <image
               v-else-if="thumbUrlOf(item)"
@@ -99,10 +99,10 @@
         </view>
       </view>
 
-      <view v-if="loadingMore" class="feige-more">正在加载更多…</view>
-      <view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} · 点击重试</view>
-      <view v-else-if="hasMore" class="feige-more" @tap="loadMore">加载更多</view>
-      <view v-else-if="state === 'success'" class="feige-more feige-more--end">没有更多通知了</view>
+      <view v-if="loadingMore" class="feige-more">{{ t('mini.common.loadingMore') }}</view>
+      <view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} {{ t('mini.tpl.tap-to-retry') }}</view>
+      <view v-else-if="hasMore" class="feige-more" @tap="loadMore">{{ t('mini.common.loadMore') }}</view>
+      <view v-else-if="state === 'success'" class="feige-more feige-more--end">{{ t('mini.notificationsPanel.noMore') }}</view>
     </view>
   </view>
 </template>
@@ -138,18 +138,21 @@ import {
 import { errorTextOf, relativeTimeCn as relativeTimeOf, describePageError, type PageErrorKind, type PagePhase } from './page-utils'
 import FeigeErrorPhase from './FeigeErrorPhase.vue'
 import { contentDetailPath } from './content-status'
+import { useMiniI18n } from '../../i18n'
+
+const { t } = useMiniI18n()
 
 // 枚举来源：schema NotificationCategory（COMMENT/REPLY/REACTION/FOLLOW/DM/SYSTEM/TRADE/VERIFICATION/REMINDER）
 const CATEGORY_LABELS: Record<Notification['category'], string> = {
-  COMMENT: '评论',
-  REPLY: '回复',
-  REACTION: '赞与表态',
-  FOLLOW: '关注',
-  DM: '私信',
-  SYSTEM: '系统通知',
-  TRADE: '交易',
-  VERIFICATION: '认证',
-  REMINDER: '提醒',
+  get COMMENT() { return t('mini.enums.data.comment') },
+  REPLY: t('mini.common.replyAction'),
+  get REACTION() { return t('mini.enums.data.reactions') },
+  FOLLOW: t('mini.common.followingLabel'),
+  DM: t('mini.common.dmLabel'),
+  get SYSTEM() { return t('mini.enums.data.system-notices') },
+  get TRADE() { return t('mini.enums.data.trade') },
+  get VERIFICATION() { return t('mini.enums.data.verification') },
+  get REMINDER() { return t('mini.enums.data.reminder') },
 }
 
 const PAGE_SIZE = 20
@@ -175,7 +178,7 @@ let listGeneration = 0
 const activeCategory = ref('')
 
 const categoryChips = computed(() => ([
-  { value: '', label: '全部' },
+  { value: '', label: t('mini.common.all') },
   ...Object.entries(CATEGORY_LABELS).map(([value, label]) => ({ value, label })),
 ]))
 
@@ -275,7 +278,7 @@ async function loadMore(): Promise<void> {
     if (typeof page.unreadCount === 'number' && page.unreadCount >= 0) serverUnreadCount.value = page.unreadCount
     void resolveThumbs(page.items)
   } catch (cause) {
-    moreError.value = errorTextOf(cause, '加载更多失败')
+    moreError.value = errorTextOf(cause, t('mini.common.loadMoreFailed'))
   } finally {
     loadingMore.value = false
   }
@@ -377,9 +380,9 @@ async function toggleFollow(item: Notification): Promise<void> {
     if (item.actors && item.actors[0]) {
       item.actors = [{ ...item.actors[0], following: result.following }, ...item.actors.slice(1)]
     }
-    Taro.showToast({ title: result.following ? '已关注' : '已取消关注', icon: 'none' })
+    Taro.showToast({ title: result.following ? t('mini.common.followed') : t('mini.common.unfollowed'), icon: 'none' })
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, '关注操作失败'), icon: 'none' })
+    Taro.showToast({ title: errorTextOf(cause, t('mini.common.followFailed')), icon: 'none' })
   }
 }
 

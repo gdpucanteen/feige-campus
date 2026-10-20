@@ -20,13 +20,34 @@ data:
   # 生产禁止放宽 TLS 校验
   HTTP_SSL_INSECURE: "false"
 
-  # 必须替换为集群实际 ingress/service CIDR；不配则分层限流按 ingress 节点 IP 计数
-  TRUSTED_PROXY_PREFIXES: "REPLACE_ME_INGRESS_SERVICE_CIDR"
-  # 回调源 IP 不走 env：V2 后端没有 IP 过滤器（V1 PaymentCallbackIpFilter 未迁入，
-  # application.yml prod 段明文说明"配了也没有实现读它"），原来这段"未替换时回调过滤器
-  # 全部拒绝 —— 故意的 fail-closed"是假事实。当前的把关只有平台证书验签（未配置即 503，
-  # 报文不进收件箱）；要按源 IP 收口得在入口层做——compose 侧 nginx 有 callback-ip.inc 的
-  # include，k8s 侧对应 ingress-nginx 的白名单注解，本清单不再提供这一枚 env。
+  # 刻意不注入 TRUSTED_PROXY_PREFIXES（R-07 / X-15 清理）：V2 后端没有任何代码读这个键，
+  # 写进 ConfigMap 只会让值班以为"代理可信网段已配置"。XFF 的实际信任链是：
+  #   客户端 → ingress-nginx（按控制器全局 use-forwarded-headers 行为生成/追加 XFF）
+  #   → backend 的 server.forward-headers-strategy=native（Tomcat RemoteIpValve）
+  # 由 RemoteIpValve 按 server.tomcat.remoteip.internal-proxies 判断对端代理是否可信；
+  # 默认正则覆盖 RFC1918，本集群 ingress↔backend 的 Pod IP 段若不在其中（如 CGNAT/IPv6），
+  # 用 SERVER_TOMCAT_REMOTEIP_INTERNAL_PROXIES（yml 键的环境变量形式）显式覆写。
+  # 2026-10-20 审计 R-07：原生产 overlay 这里只有一行 REPLACE_ME 占位值，从未被消费，
+  # 却让 verify-deploy 生产校验永久停在"1 处未替换占位符"——故整行删除。
+  #
+  # ---- R-13 安全闸（2026-10-20 安全整改）：生产必须显式接线，不依赖 profile 隐式默认 ----
+  # 管理后台 IP 白名单"空表拒绝启动"：生产恒 true。
+  # **首次部署前必须先播种至少一条 admin_ip_whitelist 行**，否则启动期
+  # AdminIpWhitelistStartupCheck 会拒绝启动（错误信息带可操作的补齐命令）。播种示例
+  # （id 为 BINARY(16) 的 UUIDv7，32 位十六进制；MySQL 8.4 的 UUID() 是 v1，会被 PublicId 校验拒绝）：
+  #   INSERT INTO admin_ip_whitelist (id, cidr, note) VALUES
+  #     (X'0192a1b2c3d4e5f60718293a4b5c6d7e', '203.0.113.0/24', 'prod admin egress');
+  # 播种入口：库直连（DBA 授权）或已有可访问管理员时走 POST /api/v2/admin/security/ip-whitelist。
+  # 注意：首次部署还没有任何管理员能通过白名单时，只能库直连播种——这是刻意保留的启动闸，
+  # 不是可以跳过的步骤（发布清单 §5「R-13 部署前置」第 1 条）。
+  FEIGE_V2_ADMIN_IP_WHITELIST_REQUIRED: "true"
+  # 支付/渠道回调的应用层来源 IP 白名单（feige.v2.payment.callback-ips）。
+  # 键必须存在；值由部署侧注入真实通道 CIDR（微信/天阙官方公告；部署时 patch 本 ConfigMap
+  # 或由 KMS 渲染后滚动重启，不要提交真实值到 Git）。
+  # **空 = /api/v2/callbacks/** 全部 403**（fail-closed 设计，不是故障）。
+  # 当前 k8s 侧还没有 ingress-nginx 的源 IP 白名单注解接线，应用层 CallbackIpAllowlistFilter
+  # 是唯一源 IP 收口；compose 侧则还有 nginx callback-ip.inc 第一层（两处必须同源）。
+  PAYMENT_CALLBACK_IPS: ""
   V2_LOG_LEVEL: "info"
   SPRINGDOC_ENABLED: "false"
   MANAGEMENT_ENDPOINT_HEALTH_SHOW_DETAILS: "when_authorized"

@@ -32,6 +32,17 @@ production-targeted run with all required external evidence can set
 Task 14/15 的 `export-historical-snapshot.ps1`、`transform-historical-snapshot.ps1`、
 `import-v2.ps1`、`verify-import.ps1`、`compare-read-results.mjs` 不在本次交付内。
 
+## Maven 互斥（R-22，2026-10-20）
+
+同一工作树并发跑两个 mvn（尤其都带 `clean`）会互删 `target/` 产物、污染 surefire 报告。审计期间已实证产生过假红。跑后端生命周期优先用包装器：
+
+```powershell
+pwsh -File scripts/v2/mvn-lock.ps1 -B -ntp -pl feige-money test
+pwsh -File scripts/v2/mvn-lock.ps1 -Status   # 只查锁与运行中的 Maven，不构建
+```
+
+包装器会先扫描运行中的 Maven 进程再创建 `server-v2/.mvn-lock` 目录锁；持锁进程消失后会自动清理过期锁；退出码透传 mvn。
+
 ## 编码约束（先读，否则脚本会"语法正常但全是乱码报错"）
 
 所有 `.ps1` 必须以 **UTF-8 with BOM** 保存。Windows PowerShell 5.1 读取无 BOM 的

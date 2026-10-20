@@ -12,8 +12,10 @@
    Pod `env.value`（只允许 `valueFrom`）。
 3. 缺失即拒绝启动：V2 compose 对 `:?` 变量在 `docker compose config` 阶段就会报错（fail-closed），
    避免"少配一个密钥但服务照常起来、只是鉴权形同虚设"。
-4. `TRUSTED_PROXY_PREFIXES`、`PAYMENT_CALLBACK_IP_WHITELIST` 这类"环境相关但不敏感"的值放 ConfigMap，
-   未替换时保持 fail-closed（回调全拒），而不是放开。
+4. 环境相关但不敏感的值放 ConfigMap。但注意两个**已删除的幽灵键**不得再写回：
+   `TRUSTED_PROXY_PREFIXES`（V2 全仓无消费方，XFF 信任走 `native` + `internal-proxies`）
+   与 `PAYMENT_CALLBACK_IP_WHITELIST`（V1 的 `PaymentCallbackIpFilter` 未迁入）；
+   2026-10-20 审计 R-07 已把 k8s 两个 overlay 里残留的注入删干净。
 
 ## 2. Profile
 
@@ -141,7 +143,7 @@ V2 只有两套 Spring profile：`dev`（本地/测试，允许放宽 TLS、开 
 
 | 变量 | prod 必填 | 说明 |
 |---|---|---|
-| ~~`TRUSTED_PROXY_PREFIXES`~~ | — | **不存在这个开关**（2026-10-13 清理）：V2 全仓没有任何代码读它。XFF 采信由 `server.forward-headers-strategy=native` 启用的 Tomcat RemoteIpValve 承担（默认正则已覆盖 RFC1918 内网段），跨网段部署时用 `server.tomcat.remoteip.internal-proxies` 覆写——这是 yml 键不是环境变量。2026-10-18 由 `framework` 改回 `native`：Boot 的 framework 策略是 Spring ForwardedHeaderFilter，不校验可信代理、取 XFF 最左值，客户端可伪造来源 IP；nginx 侧同时把 XFF 覆写为 `$remote_addr`。compose 原先对它的 `:?` 强制要求已一并删除 |
+| ~~`TRUSTED_PROXY_PREFIXES`~~ | — | **不存在这个开关**（2026-10-13 清理）：V2 全仓没有任何代码读它。XFF 采信由 `server.forward-headers-strategy=native` 启用的 Tomcat RemoteIpValve 承担（默认正则已覆盖 RFC1918 内网段），跨网段部署时用 `server.tomcat.remoteip.internal-proxies` 覆写——这是 yml 键不是环境变量。2026-10-18 由 `framework` 改回 `native`：Boot 的 framework 策略是 Spring ForwardedHeaderFilter，不校验可信代理、取 XFF 最左值，客户端可伪造来源 IP；nginx 侧同时把 XFF 覆写为 `$remote_addr`。compose 原先对它的 `:?` 强制要求已一并删除。**2026-10-20 审计 R-07**：k8s `overlays/production`（`REPLACE_ME_INGRESS_SERVICE_CIDR`）与 `overlays/staging`（`10.244.0.0/16`）里残留的注入已删除，k8s 侧现在也不存在该键 |
 | `FEIGE_V2_WRITE_GATE_FILE` | 是（k8s） | 写闸门文件路径 `/etc/feige/v2/gate/enabled`，来源 ConfigMap `feige-v2-write-gate`；compose 形态由 nginx 的 `gate/write-enabled` 文件承担 |
 | `FEIGE_V2_CUTOVER_PROBE_PATH` | 是 | `/api/v2/health/ready`（只读健康检查，开写判据） |
 | `FEIGE_V2_MIGRATION_PROBE_PATH` | 是 | `/api/v2/admin/migrations/status`（只读迁移状态） |
@@ -193,10 +195,10 @@ V2 只有两套 Spring profile：`dev`（本地/测试，允许放宽 TLS、开 
 | `WORKER_ID` | **V2 清单不再注入**（保留变量位） | V2 用 UUIDv7；V1 的 initContainer 取 Pod IP 算 workerId 的编排不再需要 |
 | `SHARDING_CONSISTENCY_CHECK_ENABLED`、`application-sharding.yml` 相关 | 移除 | 分库分表属阶段 7 评估，未启动前不留"看起来已启用"的开关 |
 | `MYSQL_MONITOR_PASSWORD` + mysqld-exporter | 当前 V2 监控栈**未含** MySQL exporter | 已知缺口：DB 侧指标只能靠 `mysqladmin`/慢日志与 `information_schema` 轮询；RPO-RTO.md 第 3 节把它列为生产必须补项 |
-| `EDU_SYSTEM_*`、`COZE_*`、`SMS_ALIYUN_*`、`OSS_*`、`FEIGE_ADMIN_USER_IDS`、`VITE_API_BASE` | **暂不透传** | 分别属 Task 10/11/12 的上下文实现；本清单只覆盖 Task 13 的部署面，实现时必须回来补进本表与 `.env.example` 对应物，避免"变量存在但无人消费"的 V1 老问题（BUG-20 幽灵变量） |
+| `EDU_SYSTEM_*`、`COZE_*`、`SMS_ALIYUN_*`、`OSS_*`、`FEIGE_ADMIN_USER_IDS`、`VITE_API_BASE` | **暂不透传** | 分别属 Task 10/11/12 的上下文实现；本清单只覆盖 Task 13 的部署面，实现时必须回来补进本表与 `.env.example` 对应物，避免"变量存在但无人消费"的 V1 老问题（BUG-20 幽灵变量）。**根 `.env.development` / `.env.production` 里的 `VITE_API_BASE`、`TARO_APP_*` 是 V1 遗留占位**：V2 客户端刻意同源空基址（有 spec 钉死，不消费这些值），`weapp` appid 全仓 `touristappid` 占位；两个文件已于 2026-10-20（R-10）解除 git 跟踪，只在本机保留，不要把它们当现行部署开关 |
 | `ES_HOST/ES_PORT/ES_SCHEME` + `ES_URIS` 四份同义变量 | 只保留 `ES_URIS`（+ `ES_ENABLED`） | 减少"改了 host 但 uris 生效"的双写歧义 |
 | `SPRINGDOC_ENABLED` | 语义不变，prod 必须 false | — |
-| ~~`TRUSTED_PROXY_PREFIXES`~~ | **移除，不是"提升必填"**（2026-10-13 清理，登记 X-15） | V1→V2 迁移时误把"prod 必填"写进了清单，但 V2 从始至终没有任何代码读它。XFF 采信走 `server.forward-headers-strategy=native` 的 Tomcat RemoteIpValve（2026-10-18 从 framework 改回：framework 的 ForwardedHeaderFilter 不校验可信代理，XFF 可伪造）；compose 的 `:?` 强制要求与模板行已一并删除 |
+| ~~`TRUSTED_PROXY_PREFIXES`~~ | **移除，不是"提升必填"**（2026-10-13 清理，登记 X-15） | V1→V2 迁移时误把"prod 必填"写进了清单，但 V2 从始至终没有任何代码读它。XFF 采信走 `server.forward-headers-strategy=native` 的 Tomcat RemoteIpValve（2026-10-18 从 framework 改回：framework 的 ForwardedHeaderFilter 不校验可信代理，XFF 可伪造）；compose 的 `:?` 强制要求与模板行已一并删除；k8s 两个 overlay 的残留注入已于 2026-10-20 审计 R-07 删除 |
 | `PAYMENT_CALLBACK_IP_WHITELIST` | **移除，不是"语义不变"** | V1 的 `PaymentCallbackIpFilter` 未迁入 V2，后端没有任何读取点（application.yml prod 段明写"配了也没有实现读它"，并指旧文档"prod 为空会阻断启动"是假事实）。源 IP 收口只在入口层做：compose 侧 nginx `location ~ ^/api/v2/callbacks/` + `callback-ip.inc`，k8s 侧用 ingress-nginx 白名单注解 |
 
 ## 5. 一致性与漂移防护

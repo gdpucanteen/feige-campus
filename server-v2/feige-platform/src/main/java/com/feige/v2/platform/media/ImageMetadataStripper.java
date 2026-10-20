@@ -74,7 +74,7 @@ final class ImageMetadataStripper {
                     if (index < png.length) {
                         out.write(png, index, png.length - index);
                     }
-                    index = png.length;
+                    // index 之后不再使用：直接 break 即可（给 index 赋 png.length 是死赋值，SpotBugs DLS）。
                     break;
                 }
             }

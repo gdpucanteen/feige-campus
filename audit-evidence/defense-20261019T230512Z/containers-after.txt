@@ -1,0 +1,13 @@
+﻿feige-v2-alertbridge|Up 5 hours (unhealthy)
+feige-v2-backend-2|Up 5 hours (healthy)
+feige-v2-backup|Up 5 hours
+feige-v2-cadvisor|Up 5 hours (healthy)
+feige-v2-grafana|Up 5 hours (healthy)
+feige-v2-minio|Up 5 hours (healthy)
+feige-v2-mysql|Up 6 minutes (healthy)
+feige-v2-nginx|Up 5 hours (healthy)
+feige-v2-node-exporter|Up 5 hours
+feige-v2-prometheus|Up 5 hours (healthy)
+feige-v2-pushgateway|Up 5 hours
+feige-v2-rabbitmq|Up About a minute (healthy)
+feige-v2-redis|Up 4 minutes (healthy)

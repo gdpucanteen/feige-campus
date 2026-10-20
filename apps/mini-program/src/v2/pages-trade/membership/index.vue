@@ -4,33 +4,33 @@
   <!-- ══════ 顶部壳 end ══════ -->
   <view class="v2-mv">
     <!-- ══════ 业务芯（硬编码） start ══════ -->
-    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>加载中…</text></view>
+    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.tpl.loading-2') }}</text></view>
 
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
     <view v-else class="v2-mv__body">
       <!-- 当前权益：到期即不展示（服务端按时间判定），前端不做会员状态推导 -->
       <view v-if="entitlement" class="v2-mv__card v2-mv__card--active">
-        <text class="v2-mv__title">{{ PLAN_LABELS[entitlement.planCode] ?? entitlement.planCode }}生效中</text>
-        <text class="v2-mv__meta">有效期至 {{ formatDate(entitlement.expiresAt) }}</text>
+        <text class="v2-mv__title">{{ PLAN_LABELS[entitlement.planCode] ?? entitlement.planCode }}{{ t('mini.tpl.active') }}</text>
+        <text class="v2-mv__meta">{{ t('mini.tpl.valid-until') }} {{ formatDate(entitlement.expiresAt) }}</text>
       </view>
       <view v-else class="v2-mv__card">
-        <text class="v2-mv__title">当前无生效会员</text>
-        <text class="v2-mv__meta">会员提供更高在线商品额度与权益，到期不静默删除商品。</text>
+        <text class="v2-mv__title">{{ t('mini.membership.noMembershipTitle') }}</text>
+        <text class="v2-mv__meta">{{ t('mini.membership.noMembershipMeta') }}</text>
       </view>
 
-      <!-- 到期影响预览（§8.8 提前通知）：无会员不展示；KEEP_ALL 恒无受影响清单 -->
+      <!-- {{ t('mini.membership.expiryPreviewTitle') }}（§8.8 提前通知）：无会员不展示；KEEP_ALL 恒无受影响清单 -->
       <view v-if="expiryPreview && expiryPreview.membershipExpiresAt !== '1970-01-01T00:00:00Z'"
             class="v2-mv__card">
-        <text class="v2-mv__title">到期影响预览</text>
-        <text class="v2-mv__meta">会员到期后免费额度 {{ expiryPreview.freeQuotaAfterExpiry }} 件，当前在线
-          {{ expiryPreview.onlineCount }} 件</text>
+        <text class="v2-mv__title">{{ t('mini.membership.expiryPreviewTitle') }}</text>
+        <text class="v2-mv__meta">{{ t('mini.tpl.free-quota-after-expiry') }} {{ expiryPreview.freeQuotaAfterExpiry }} {{ t('mini.tpl.items-currently-online') }}
+          {{ expiryPreview.onlineCount }} {{ t('mini.tpl.items-3') }}</text>
         <text v-if="expiryPreview.strategy === 'KEEP_ALL'" class="v2-mv__meta">
-          超额商品将全部保留（停止新增发布，不静默删除）。
+          {{ t('mini.tpl.over-quota-items-are-kept-new-posting-stops-noth') }}
         </text>
         <template v-else>
           <text class="v2-mv__meta">
-            到期后按策略从旧到新下架 {{ expiryPreview.affected.length }} 件（交易占用除外）。
+            {{ t('mini.tpl.after-expiry-items-are-delisted-oldest-first') }} {{ expiryPreview.affected.length }} {{ t('mini.tpl.items-items-in-active-trades-excluded') }}
           </text>
           <text v-for="item in expiryPreview.affected" :key="item.id" class="v2-mv__meta">
             · {{ item.title }}
@@ -40,12 +40,12 @@
 
       <!-- 信用分：与买家评价分开展示；数据不足显示提示而不是初始分 -->
       <view class="v2-mv__card">
-        <text class="v2-mv__title">二手信用分</text>
-        <text v-if="credit" class="v2-mv__score">{{ credit.sufficientData ? credit.score : '暂无足够交易数据' }}</text>
-        <text v-else class="v2-mv__meta">加载中…</text>
+        <text class="v2-mv__title">{{ t('mini.tpl.secondhand-credit-score') }}</text>
+        <text v-if="credit" class="v2-mv__score">{{ credit.sufficientData ? credit.score : t('mini.tpl.insufficient-transaction-data-yet') }}</text>
+        <text v-else class="v2-mv__meta">{{ t('mini.tpl.loading-2') }}</text>
       </view>
 
-      <text class="v2-mv__section">会员套餐</text>
+      <text class="v2-mv__section">{{ t('mini.tpl.membership-plans') }}</text>
       <view
         v-for="plan in purchasablePlans"
         :key="plan.planCode"
@@ -55,13 +55,13 @@
       >
         <text class="v2-mv__plan-name">{{ PLAN_LABELS[plan.planCode] ?? plan.planCode }}</text>
         <text class="v2-mv__price">¥{{ formatYuan(plan.priceAmountMinor) }}</text>
-        <text class="v2-mv__meta">时长 {{ plan.durationDays }} 天 · 在线额度 +{{ plan.bonusQuota }} 件</text>
+        <text class="v2-mv__meta">{{ t('mini.tpl.duration') }} {{ plan.durationDays }} {{ t('mini.tpl.days-online-quota') }}{{ plan.bonusQuota }} {{ t('mini.tpl.items-3') }}</text>
       </view>
       <!-- ══════ 业务芯 end ══════ -->
 
       <!-- ══════ 底部壳（低代码可配区） start ══════ -->
       <button class="v2-mv__primary feige-press" :disabled="purchasing || !selectedPlan" @tap="purchase">
-        {{ purchasing ? '创建支付中…' : '立即购买' }}
+        {{ purchasing ? t('mini.tpl.creating-payment') : t('mini.tpl.buy-now-2') }}
       </button>
       <text v-if="purchaseNotice" class="v2-mv__meta">{{ purchaseNotice }}</text>
       <text v-for="line in errorLines" :key="line" class="v2-mv__error">{{ line }}</text>
@@ -71,6 +71,7 @@
 </template>
 
 <script setup lang="ts">
+import { useMiniI18n } from '../../i18n'
 import { useFontScale } from '../../shared/theme'
 
 /**
@@ -92,14 +93,15 @@ import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { t } = useMiniI18n()
 const isH5 = process.env.TARO_ENV === 'h5'
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 const PLAN_LABELS: Record<string, string> = {
-  MONTHLY: '月度会员',
-  QUARTERLY: '季度会员',
-  SEMESTER: '学期会员',
-  YEARLY: '年度会员',
+  get MONTHLY() { return t('mini.enums.data.monthly-membership') },
+  get QUARTERLY() { return t('mini.enums.data.quarterly-membership') },
+  get SEMESTER() { return t('mini.enums.data.semester-membership') },
+  get YEARLY() { return t('mini.enums.data.annual-membership') },
 }
 
 const state = ref<'loading' | 'ready' | 'error'>('loading')
@@ -165,7 +167,7 @@ async function purchase(): Promise<void> {
         await Taro.requestPayment(cashier)
         purchaseNotice.value = '支付已调起完成，会员将在支付成功后自动生效。'
       } catch (payCause) {
-        purchaseNotice.value = `支付未完成：${payCause instanceof Error && payCause.message ? payCause.message : '用户取消或渠道失败'}。支付意图已创建（单号 ${intent.id}），可稍后重试。`
+        purchaseNotice.value = `支付未完成：${payCause instanceof Error && payCause.message ? payCause.message : t('mini.tpl.cancelled-by-user-or-payment-channel-failure')}。支付意图已创建（单号 ${intent.id}），可稍后重试。`
       }
     } else {
       // 支付意图已建：状态以服务端为准（通常 PAYING），页面不假装已开通

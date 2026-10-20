@@ -1,0 +1,2 @@
+﻿copy exit=1 (robocopy 0-7 = success)
+mvn exit=0

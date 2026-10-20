@@ -20,6 +20,8 @@
 
 export type PullDownHandler = () => unknown
 
+import { t } from '../i18n'
+
 export interface PullRefreshGestureOptions {
   /** 触发阈值（逻辑像素），默认 60。 */
   threshold?: number
@@ -118,7 +120,9 @@ export function installH5PullRefresh(options: PullRefreshGestureOptions = {}): (
 
   const paint = (state: 'idle' | 'ready' | 'refreshing') => {
     indicator.dataset.state = state
-    indicator.textContent = state === 'refreshing' ? '正在刷新…' : state === 'ready' ? '松开立即刷新' : '下拉刷新'
+    indicator.textContent = state === 'refreshing'
+      ? t('mini.misc.refreshRefreshing')
+      : state === 'ready' ? t('mini.misc.refreshReady') : t('mini.misc.refreshPull')
     indicator.style.height = state === 'refreshing' ? `${threshold}px` : `${pull}px`
   }
   const reset = () => {

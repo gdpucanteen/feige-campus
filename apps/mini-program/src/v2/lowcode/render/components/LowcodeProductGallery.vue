@@ -4,10 +4,13 @@
       <lowcode-image :asset="image" fit="cover" :resolve-asset="resolveAsset" @asset-failed="onAssetFailed" />
     </view>
   </view>
-  <view v-else class="lowcode-product-gallery__empty"><text>暂无商品图片</text></view>
+  <view v-else class="lowcode-product-gallery__empty"><text>{{ t('mini.lowcode.galleryEmpty') }}</text></view>
 </template>
 <script setup lang="ts">
 import LowcodeImage from './LowcodeImage.vue'
+import { useMiniI18n } from '../../../i18n'
+
+const { t } = useMiniI18n()
 type Asset = { assetId: string; alt?: string }
 const props = withDefaults(defineProps<{ images?: Asset[]; showThumbs?: boolean; autoplay?: boolean; resolveAsset?: (assetId: string) => string | Promise<string> }>(), { images: () => [], showThumbs: true, autoplay: false })
 const emit = defineEmits<{ (e: 'asset-failed', message: string): void }>()

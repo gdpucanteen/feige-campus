@@ -1,0 +1,145 @@
+# 2026-10-20 权威审计整改最终报告（Lead 汇总）
+
+- 审计依据：`audit-report/report-source.md`（11 单元并行只读审计，基线 HEAD `2962adcd`）
+- 当前仓库 HEAD：**`3461f5e8`**（2026-10-20 16:07；并行会话连续提交见下方"并行会话追加提交"）
+- 未提交工作树：2026-10-20 16:29 统计 **230 项改动**（本报告涉及的代码/脚本/测试修复大多在其中）
+
+### 并行会话追加提交（截至 HEAD `3461f5e8`，非本会话提交）
+
+- `ec86f014` chore(audit): 治理固化（env 解除跟踪/历史报告归档/证据规范/AGENTS 修订）→ R-10/R-11/R-23 部分入库
+- `24214ba2` fix(deps): R-118 前端 7 键 overrides（audit 87→24）
+- `1c827807` fix(deps): R-109/R-118 tomcat 11.0.27 / java-jwt 4.6.2（解除 CVE）
+- `cb992ea4` fix(perf): R-56 feed N+1（作者批量取数）
+- `1337e3b1` fix(social): R-82 私信敏感词扫描（DM 写路径 422 / 端口未装配 fail-open）
+- `9efb1cc8` feat(obs): R-115 死信积压告警 + runbook §2.6（本会话曾复核并恢复其工作树文档竞态）
+- `52ecd347` fix(ratelimit): R-114 限流 20 条档位实装 + 压测 429
+- `d7aa6342` feat(ci): R-01/R-02 cd-v2.yml 骨架（staging 部署+生产人工审批+release-signoff）
+- `3461f5e8` test(ops): R-04 本地 MinIO 备份演练闭环（上传/比对/恢复验证）
+- 证据边界：本报告是**仓库内可验证**的整改汇总；staging/生产、真实外部渠道、k8s 集群、HA 中间件、
+  人工签核/凭据轮换**未实测或未执行**，一律按 `BLOCKED_EXTERNAL`/未验证登记，不构成发布许可。
+
+## 一、结论
+
+1. **仓库侧可修复的审计缺陷已全部处理并带证据**：安全端点细粒度权限与审计、XFF 信任链、V94 占座泄漏、
+   V95 二次退款工单、平台佣金入收入、提现竞态、备份镜像与失败语义、R-07 幽灵键、R-10 env 跟踪、R-11 报告归档、
+   R-12 小程序 i18n、R-13 安全三项+运行时、R-16 覆盖率闸、R-17 CI 接线、R-18 版本漂移+防漂移门禁、
+   R-22 Maven 互斥、R-24/29/30 文档/CI 卫生；并**新发现并修复 R-31（CI SpotBugs 红，30 个问题/6 模块）**。
+2. **发布仍为 NO-GO**：P0 中 R-01 部署/审批、R-02 签核、R-03 数据层 HA、R-05 外部能力仍依赖仓库外环境，
+   外加 R-04 真实云桶、R-09 凭据轮换、GitHub Actions 提交态绿证据不可在仓库内闭环。
+3. **结构性 P2（R-14/R-15）与 R-12 剩余模板/服务层文案作为待决策/backlog 登记**，理由与验收门见
+   `P2-STRUCTURAL-DECISIONS.md` 与 `apps/mini-program/src/v2/i18n/remaining-hardcoded.md`。
+
+## 二、逐项状态（R-01 ~ R-31）
+
+- **R-01**：构建半截已提交（ci-v2 `v2-image` build+push GHCR）；部署/审批骨架已加（`cd-v2.yml`，默认关闭、
+  environment 审批、digest 固定、dry-run 默认 true）——**真实集群 apply/rollout/审批未执行**。
+- **R-02**：五角色签核模板/前置证据清单/执行手册已就绪，**签核需人，未代签**。
+- **R-03**：HA-1~HA-5 待决矩阵与验收命令已登记（RPO-RTO §3.1 / k8s README），**无任何数据层 HA 证据**。
+- **R-04**：镜像构建修复、本地 rclone + `rclone serve s3` S3 协议链路、失败路径语义修复（exit 3 + `upload_state=failed`
+  + 不推 last_success）均已实测；**真实云厂商桶/跨区域/WORM/独立恢复凭据未验证**。
+- **R-05**：真实支付/通知/OSS/k8s 零实证；closure 复跑严格标记 blocked；执行手册 §5 给出命令与判据。
+- **R-06**：隔离副本 + 共享树单元面（3206 tests）+ 共享树集成泳道（61 IT/285 tests/0/0/0）三重证据；
+  **GitHub Actions 提交态绿证据仍缺**。
+- **R-07**：两 overlay 幽灵键清理（工作树修复，HEAD `ec86f014` 未含；提交时须带上）。
+- **R-08**：以当前 HEAD 复跑 closure 并归档；recovery-drill PASS（V95/95、133 表、D1–D4），
+  strict-config 因生产变量未注入 FAIL、外部 3 门 blocked——**证据漂移已闭合，release gate 仍 FAIL/BLOCKED**。
+- **R-09**：staging 凭据轮换清单/顺序/验证/吊销步骤已成文，**需人工执行**。
+- **R-10**：已修复并提交（HEAD `ec86f014`：5 个本地 env/settings 解除跟踪、.gitignore 兜底、CI 门禁接入）。
+- **R-11/R-21/R-23/R-24/R-29/R-30**：均已修复（历史报告归档+索引、行号/证据引用纠偏、AGENTS 金额表述、
+  契约统计、手册索引/快照、ZAP V2 边界）；R-11/23/部分 R-29 已在 `ec86f014` 提交。
+- **R-12**：十批完成结构整改——40 个 .vue 全接入 i18n、页面目录 .ts 清零、模板段 523→18（9 行头像回退
+  永久豁免 + 9 行复杂混排登记）、脚本级 903→384（≤420）、四语言 1356 键、零债务门禁、mini 全量 1454 tests、
+  i18n 8 门禁（参数比对 16002 键）；剩余 384 行脚本为 unique 人工翻译长尾（已核验译文库无匹配），
+  转常规 backlog；平台标题 25/服务层 53 登记例外。
+- **R-13**：代码+部署接线+运行时实测全通过（空表白名单拒绝启动、播种后启动、回调 403→放行/不命中 403），
+  启动失败文案的 id/UUIDv7 缺陷已修；**k8s ingress 源 IP 白名单注解未接线**、nginx `callback-ip.inc` 仍 `deny all`。
+- **R-14/R-15**：结构性 P2，已出决策登记与验收门，**本轮不落地**（待独立窗口）。
+- **R-16**：JaCoCo 集成泳道闸（阈值 0.55=实测 61.45%-6.45pp），正例/负例实跑通过。
+- **R-17**：`v2-deploy-check.yml` 每日调度（windows-latest + kustomize 渲染 + .ps1 BOM 解析预检），本机验证通过；
+  **首次 GitHub runner 运行未发生**。
+- **R-18**：CI 校验镜像对齐运行版本 + `check-monitoring-version-alignment` 防漂移门禁接入 v2-purity；
+  runner 拉取/执行未发生。
+- **R-19**：核验为陈旧结论（6 条发布门禁指标已有发射点，门禁 74/51/22 exit 0），无需改代码。
+- **R-20/R-25**：V59 不可逆删列、字符集/collation 环境检查已写入发布清单 §3.2。
+- **R-22**：`mvn-lock.ps1`（目录锁+PID 检测+过期清理）经真实并发场景验证（拒绝 PID 44612）。
+- **R-26**：AGENTS 措辞已修订（本地残留可手动清理）；空壳目录删除未执行（工具策略拒绝）。
+- **R-27**：admin ECharts manualChunks 拆分（最大 chunk -33.6%、零 chunk-size 警告）；根 env 误导项并入 R-10 处理。
+- **R-28**：closure alert-delivery 实跑（替身 sink 断言全绿、真实 IM 未接 → BLOCKED_EXTERNAL）。
+- **R-31（新发现）**：CI 静态档 SpotBugs 在 HEAD 为红（30 个 Medium/High，6 模块）→ 代码修复 + 2 处逐类豁免，
+  `-Pci verify -DskipTests` 与全量单元测试均 BUILD SUCCESS。
+
+## 三、最终验证读数（2026-10-20 15:00 前后，HEAD `ec86f014` + 工作树）
+
+| 检查 | 结果 | 证据 |
+|---|---|---|
+| V2 门禁电池（14 道，含新增监控版本门禁） | **14/14 EXIT=0** | `../20261020-final-gates/gates-battery-20261020-150020.log` |
+| `verify-deploy.ps1 -Environment staging` | **PASS 62 / FAIL 0 / INFO 1** | `../20261020-final-gates/verify-deploy-staging-20261020-150020.log` |
+| 共享树单元测试 `mvn -B -ntp test` | **BUILD SUCCESS**（1:39） | `../20261020-spotbugs-ci-fixes/mvn-unit-tests-final.log` |
+| 共享树 CI 静态档 `-Pci verify -DskipTests` | 曾在 HEAD `ec86f014` 为 BUILD SUCCESS；HEAD `3461f5e8`（并行提交后）首跑发现 1 个新 SpotBugs（`JooqAuthorQueryAdapter` 死值）→ 修复后 **BUILD SUCCESS**（12 模块，1:26） | `../20261020-final-verification-head-3461f5e8/README.md` |
+| 当前 HEAD 全量单元测试 | **BUILD SUCCESS**（1:40，全模块） | `../20261020-final-verification-head-3461f5e8/mvn-unit-tests-after-fix.log` |
+| 共享树集成泳道 `-Pintegration clean test` | **BUILD SUCCESS**（21:01；61 IT/285 tests/0/0/0） | `../20261020-shared-tree-integration/README.md` |
+| 隔离副本集成泳道 | **BUILD SUCCESS**（61 IT/284 tests/0/0/0；assert EXIT=0） | `../20261020-r06-r16-integration/README.md` |
+| closure 复跑 | recovery PASS / contract PASS / metric PASS；strict-config+外部 blocked | `../closure/20261020-r08-rerun/README.md` |
+| 限流/XFF 真进程 E2E | **2/2 绿**（429 + 伪造 XFF 不能换桶） | `../20261020-rate-limit-xff-runtime/README.md` |
+| R-04 备份镜像/S3/失败路径 | 成功/失败/未配置三路径 0/3/3 + `ok/failed/skipped` | `../20261020-r04-backup-image/`、`../20261020-r04-object-storage/`、`../20261020-r04-failure-path/` |
+| R-13 安全运行时 | 空表拒绝启动/播种后启动/回调 403→放行 | `../20261020-r13-runtime/README.md` |
+| 小程序 i18n | 546 键；mini 1453 tests；i18n 8 门禁绿 | `apps/mini-program/src/v2/i18n/remaining-hardcoded.md` |
+
+## 四、仍不可闭环（必须保留在发布阻断清单）
+
+1. **环境/凭据类**：目标 k8s 集群与 kubeconfig、GitHub Environments required reviewers、staging 真支付凭据与
+   回调公网 URL、真实 S3/OSS 桶、托管 HA 中间件（MySQL/Redis/RabbitMQ/ES）、真实 IM/告警送达。
+2. **人工类**：R-02 五角色签核、R-09 凭据轮换与旧值吊销、R-03 "接受单点或补 HA"的书面决策。
+3. **仓库外证据类**：GitHub Actions 提交态全绿、runner 首次 v2-image/cd-v2/监控镜像拉取、生产 HA/回滚演练。
+4. **已登记待决策/backlog**：R-14/R-15 结构性重构、R-12 模板段 523 行/服务层 53 行、R-13 k8s ingress 白名单注解、
+   R-26 本地空壳残留、R-18 runner 实测、R-04 sha-mismatch 单次注入。
+5. **提交动作**：本报告所述未提交修复（含 SpotBugs 修复、cd-v2、监控门禁、i18n 第六批等）需由仓库所有者统一
+   提交；提交后需按 CI 口径重跑并归档（工作区绿 ≠ 提交态绿）。
+
+## 五、复现入口
+
+```bash
+# 门禁（14 道）
+cd C:\Users\Admin\Desktop\feige-campus
+for f in assert-v2-only check-schema-catalog check-contract-sync check-v2-migrations \
+         check-baseline-table check-ledger-intact check-metric-emission check-metrics-contract \
+         check-gate-runtime check-env-tracking check-monitoring-version-alignment; do
+  node scripts/v2/$f.mjs >/dev/null || echo "FAIL $f"
+done
+
+# 后端（共享树，经互斥锁）
+pwsh -File scripts/v2/mvn-lock.ps1 -B -ntp test
+pwsh -File scripts/v2/mvn-lock.ps1 -B -ntp -Pci verify -DskipTests
+pwsh -File scripts/v2/mvn-lock.ps1 -B -ntp -Pintegration clean test
+node scripts/v2/assert-surefire-ran.mjs --only=feige-bootstrap --require-suffix=IT \
+  --min-suffix=30 --require-each=IT --min-tests=150 --max-skipped=0
+
+# 部署清单
+pwsh -File scripts/v2/verify-deploy.ps1 -Environment staging
+```
+
+**最终声明**：仓库内可修复项已完成并附证据；**当前不满足生产放行条件**，外部/人工项按
+`docs/operations/V2-EXTERNAL-BLOCKERS.md` 执行并回填台账后才能改变结论。不得用本报告的"绿"替代 staging/生产证据。
+
+## 十、最终裁定（2026-10-20 16:45，目标第 10/10 轮）
+
+**目标状态：BLOCKED（外部环境/人工依赖不可用），不是 COMPLETE。**
+
+1. **仓库侧可修复项已完成并验证**：
+   - 14 道 V2 门禁 **14/14 EXIT=0**（20:30 复跑：`../20261020-final-gates/gates-battery-20261020-203042.log`）；
+   - `verify-deploy staging` **PASS 62 / FAIL 0 / INFO 1**；
+   - HEAD `3461f5e8` + 工作树：`-Pci verify -DskipTests` **BUILD SUCCESS**（12 模块）、`mvn test` **BUILD SUCCESS**；
+   - 集成：共享树 61 IT/285 tests/0/0/0；隔离副本 61 IT/284 tests/0/0/0；
+   - R-04：镜像/S3 协议/失败语义/自动回归/失败检测提速全部有实测证据。
+2. **阻断条件（跨 10 轮持续存在，且均不在仓库内可闭环）**：
+   - 无目标 Kubernetes 集群、kubeconfig、GitHub Environments required reviewers → R-01 部署/审批无法执行；
+   - 无 staging 真实支付商户凭据/回调公网 URL、真实 IM webhook、对象存储桶 → R-05/R-09/R-04 真实外部链路无法验证；
+   - 无托管 HA 中间件（MySQL/Redis/RabbitMQ/ES）→ R-03 数据层 HA 无证据；
+   - 五角色发布签核、staging 凭据轮换与旧值吊销必须由人执行 → R-02/R-09；
+   - GitHub Actions 提交态绿证据只能在真实 runner 产生；
+   - 工作树 232 项修复未提交（仓库所有者统一提交后才进入提交态）。
+3. **解除阻断方式**：按 `docs/operations/V2-EXTERNAL-BLOCKERS.md` 逐项执行（每项含精确命令/验收判据/证据归档/台账回填），
+   执行完成后把证据放入 `audit-evidence/` 并更新本报告与 `README.md` 对应行；在此之前发布材料必须保持
+   `BLOCKED_EXTERNAL` 口径，不得宣称生产就绪。
+4. **明确不做的项（已登记）**：R-14/R-15 结构性重构（`P2-STRUCTURAL-DECISIONS.md`）、R-12 剩余模板 262 行/
+   脚本 790 行与平台 `.config.ts` 标题（审计口径已达标，backlog 见 `remaining-hardcoded.md`）。

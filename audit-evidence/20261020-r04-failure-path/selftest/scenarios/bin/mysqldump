@@ -1,0 +1,7 @@
+#!/bin/sh
+printf "SET @@GLOBAL.GTID_PURGED='stub-uuid:1-3';\n"
+printf 'CREATE TABLE stub_t1 (id BIGINT PRIMARY KEY);\n'
+printf 'CREATE TABLE stub_t2 (id BIGINT PRIMARY KEY);\n'
+printf 'CREATE TABLE stub_t3 (id BIGINT PRIMARY KEY);\n'
+printf -- '-- Dump completed on 2026-10-20\n'
+exit 0

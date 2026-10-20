@@ -1,0 +1,1 @@
+﻿{"code":"ACCESS_DENIED","number":30001,"httpStatus":403,"message":"支付回调来源 IP 白名单未配置（feige.v2.payment.callback-ips），回调入口已默认关闭","traceId":"60ce40f09d3f4fc7b518199acf93968a","retryable":false,"details":{}}

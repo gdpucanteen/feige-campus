@@ -68,10 +68,11 @@ export default defineConfig({
     },
   },
   build: {
-    // ECharts is loaded only by the dashboard/analysis routes. Its split
-    // async chunk is intentionally larger than ordinary page chunks, while
-    // the remaining bundles keep Vite's default performance signal.
-    chunkSizeWarningLimit: 550,
+    // R-27（2026-10-20）：压缩插件依赖未在锁文件里（不新增依赖），改用拆 chunk 处理
+    // ECharts 559.8KB 超限警告：把 echarts 按子域拆成 4 块（charts/components/renderers/core），
+    // zrender 继续独立；chunkSizeWarningLimit 收回 Vite 默认 500KB 作为真实信号，
+    // 不再用 550 把超限警告静音。实测拆后最大块 3xx KB，警告清零（见本轮交接证据）。
+    chunkSizeWarningLimit: 500,
     rollupOptions: {
       output: {
         // A22修复: 使用 function 形式 manualChunks，确保拆包生效
@@ -81,8 +82,19 @@ export default defineConfig({
           if (normalizedId.includes('/zrender/')) {
             return 'zrender'
           }
+          // R-27：ECharts 按子域拆块（看板只按需 import core/charts/components/renderers，
+          // 整块 559.8KB 超限且首屏解析成本大；拆成 4 块后按需并行加载、缓存粒度更细）。
+          if (normalizedId.includes('/echarts/lib/chart/') || normalizedId.includes('/echarts/charts')) {
+            return 'echarts-charts'
+          }
+          if (normalizedId.includes('/echarts/lib/component/') || normalizedId.includes('/echarts/components')) {
+            return 'echarts-components'
+          }
+          if (normalizedId.includes('/echarts/lib/renderer/') || normalizedId.includes('/echarts/renderers')) {
+            return 'echarts-renderers'
+          }
           if (normalizedId.includes('/echarts/')) {
-            return 'echarts'
+            return 'echarts-core'
           }
           // UI 升级 2026-09: 框架核心独立分包 — 内容稳定 → hash 稳定 →
           // 发版后重复访问直接命中浏览器缓存。

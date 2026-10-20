@@ -1,5 +1,6 @@
 import Taro from '@tarojs/taro'
 import { shallowRef } from 'vue'
+import { t } from '../../i18n'
 
 /**
  * 账号受限态（被禁言 / 被拉黑）客户端骨架。
@@ -55,9 +56,9 @@ export function formatMuteRemaining(expiresAt: string | null | undefined): strin
   const days = Math.floor(ms / 86_400_000)
   const hours = Math.floor((ms % 86_400_000) / 3_600_000)
   const minutes = Math.floor((ms % 3_600_000) / 60_000)
-  if (days > 0) return `${days}天${hours}小时`
-  if (hours > 0) return `${hours}小时${minutes}分钟`
-  return `${Math.max(minutes, 1)}分钟`
+  if (days > 0) return t('mini.enums.duration.daysHours', { days, hours })
+  if (hours > 0) return t('mini.enums.duration.hoursMinutes', { hours, minutes })
+  return t('mini.enums.duration.minutes', { minutes: Math.max(minutes, 1) })
 }
 
 /**
@@ -69,12 +70,16 @@ export function formatMuteRemaining(expiresAt: string | null | undefined): strin
 export async function assertWriteAllowed(): Promise<boolean> {
   const state = accountRestriction.value
   if (state.kind === 'BANNED') {
-    await Taro.showModal({ title: '提示', content: '账号已被限制使用', showCancel: false })
+    await Taro.showModal({ title: t('mini.misc.notice'), content: t('mini.misc.accountRestricted'), showCancel: false })
     return false
   }
   if (state.kind === 'MUTED') {
-    const remaining = formatMuteRemaining(state.muteExpiresAt) ?? '永久'
-    await Taro.showModal({ title: '提示', content: `您已被禁言，剩余时间：${remaining}`, showCancel: false })
+    const remaining = formatMuteRemaining(state.muteExpiresAt) ?? t('mini.enums.duration.permanent')
+    await Taro.showModal({
+      title: t('mini.misc.notice'),
+      content: t('mini.misc.mutedRemaining', { time: remaining }),
+      showCancel: false,
+    })
     return false
   }
   return true
@@ -84,5 +89,5 @@ export async function assertWriteAllowed(): Promise<boolean> {
 export function alertAccountRestrictionOnEnter(): void {
   if (accountRestriction.value.kind !== 'BANNED' || bannedAlertShownThisSession) return
   bannedAlertShownThisSession = true
-  void Taro.showModal({ title: '提示', content: '账号已被限制使用', showCancel: false })
+  void Taro.showModal({ title: t('mini.misc.notice'), content: t('mini.misc.accountRestricted'), showCancel: false })
 }

@@ -5,6 +5,7 @@
  * 错误文案按服务端稳定错误码渲染，`message` 仅在契约信封完整时兜底展示。
  */
 import { NetworkError, V2ApiError } from '../../services/api/client'
+import { t } from '../../i18n'
 
 /** 页面五态：加载中 / 空态 / 错误态 / 成功态 / 提交中。 */
 export type PagePhase = 'loading' | 'empty' | 'error' | 'success' | 'submitting'
@@ -22,19 +23,29 @@ export const STUDENT_VERIFY_FAMILY: ReadonlySet<string> = new Set([
   'CONTENT_VISIBILITY_DENIED',
 ])
 
-export const STUDENT_VERIFY_GUIDE_TEXT = '完成学生认证后可查看'
+/**
+ * 学生认证陈述句（正文里解释"为什么看不了"）。R-12 第二批起从 `mini.shared.*` 取文案，
+ * 保持"全端唯一出处"：语言包是唯一字面量所在，各面只能调本函数。
+ */
+export function studentVerifyGuideText(): string {
+  return t('mini.shared.studentVerifyGuide')
+}
 
 /**
- * 「动作键」文案族：按钮上那句"点一下去哪儿"。与 `STUDENT_VERIFY_GUIDE_TEXT` 是两件事，
- * **不要合并**——一个是陈述句（正文里解释"为什么看不了"），一个是祈使句（按钮上"去干什么"），
+ * 「动作键」文案族：按钮上那句"点一下去哪儿"。与陈述句是两件事，**不要合并**——
  * 同一个受限页面会两句话同时出现。
  *
  * 它们此前各被抄成两份：`去完成学生认证` 在详情页受限按钮与提交类失败出口各写一遍，
  * `去登录` 在错误相位组件与提交类失败出口各写一遍。改口径时漏改一处不会报错，
  * 用户会在某个面看到与其它面不同的词——由 `consistency-ratchet.spec.ts` 钉住。
  */
-export const STUDENT_VERIFY_ACTION_TEXT = '去完成学生认证'
-export const SIGN_IN_ACTION_TEXT = '去登录'
+export function studentVerifyActionText(): string {
+  return t('mini.shared.studentVerifyAction')
+}
+
+export function signInActionText(): string {
+  return t('mini.shared.signInAction')
+}
 
 /** 认证家族：命中即说明"会话缺失/失效"，页面应给"去登录"引导而不是无意义的重试。 */
 const AUTH_FAMILY: ReadonlySet<string> = new Set([
@@ -66,30 +77,30 @@ export function isResourceGone(error: unknown): boolean {
  * 页面错误分类：认证家族返回 kind='auth'（文案固定为登录引导），
  * 其余保持 errorTextOf 的文案口径。供 FeigeErrorPhase 渲染分支使用。
  */
-export function describePageError(error: unknown, fallback = '请求失败，请稍后重试'): { text: string; kind: PageErrorKind } {
+export function describePageError(error: unknown, fallback = t('mini.shared.requestFailed')): { text: string; kind: PageErrorKind } {
   if (error instanceof V2ApiError) {
     const isAuth = error.httpStatus === 401 || AUTH_FAMILY.has(error.code)
     if (isAuth) {
       // TENANT_CONTEXT_MISSING 是"根本没带令牌"的内部口径，原文太术语化；
       // 其余（如"登录已过期"）透出服务端文案；都没有时用登录引导兜底
       if (error.code === 'TENANT_CONTEXT_MISSING') {
-        return { text: '登录后即可查看内容，请先登录', kind: 'auth' }
+        return { text: t('mini.shared.loginToView'), kind: 'auth' }
       }
       const serverText = error.envelope && error.message ? error.message : ''
-      return { text: serverText || '登录后即可查看内容，请先登录', kind: 'auth' }
+      return { text: serverText || t('mini.shared.loginToView'), kind: 'auth' }
     }
   }
   return { text: errorTextOf(error, fallback), kind: 'error' }
 }
 
 /** 按服务端错误码渲染文案：稳定码优先，契约信封 message 兜底，非信封错误保守描述。 */
-export function errorTextOf(error: unknown, fallback = '请求失败，请稍后重试'): string {
+export function errorTextOf(error: unknown, fallback = t('mini.shared.requestFailed')): string {
   if (error instanceof V2ApiError) {
-    if (STUDENT_VERIFY_FAMILY.has(error.code)) return STUDENT_VERIFY_GUIDE_TEXT
+    if (STUDENT_VERIFY_FAMILY.has(error.code)) return studentVerifyGuideText()
     if (error.envelope) return error.message || fallback
     return fallback
   }
-  if (error instanceof NetworkError) return '网络不稳定，请检查网络后重试'
+  if (error instanceof NetworkError) return t('mini.shared.networkUnstable')
   return fallback
 }
 
@@ -110,8 +121,8 @@ export function remedyLabelOf(error: unknown): string | null {
   // 两族都按**码**判、互不重叠（学生认证 403 / 会话失效 401），判序不承载语义（已实测：
   // 对调两行结果完全一致）。分开写只为让"哪类原因配哪句引导"可读；别改成按状态码硬切——
   // 同是 403 的 USER_BLOCKED / ACCOUNT_DISABLED / ACCESS_DENIED 是没有出口的。
-  if (STUDENT_VERIFY_FAMILY.has(error.code)) return STUDENT_VERIFY_ACTION_TEXT
-  if (error.httpStatus === 401 || AUTH_FAMILY.has(error.code)) return SIGN_IN_ACTION_TEXT
+  if (STUDENT_VERIFY_FAMILY.has(error.code)) return studentVerifyActionText()
+  if (error.httpStatus === 401 || AUTH_FAMILY.has(error.code)) return signInActionText()
   return null
 }
 
@@ -168,8 +179,9 @@ export function formatDateTime(value: string | undefined): string {
 }
 
 /**
- * Threads 式相对时间（中文口径；2026-10-09 复测 threads.com：`4小时`/`5小时` 不带「前」，
+ * Threads 式相对时间（2026-10-09 复测 threads.com：`4小时`/`5小时` 不带「前」，
  * 更早一律全日期 `2026-6-27`（含年份、数字连字符）——无「N天」档，跨天即日期）。
+ * R-12 第二批：文案与日期格式走 `mini.shared.*`（en/ja 可各自成句，数值口径不变）。
  * 无法解析的输入如实返回空串。
  */
 export function relativeTimeCn(value: string | undefined): string {
@@ -177,11 +189,11 @@ export function relativeTimeCn(value: string | undefined): string {
   const then = Date.parse(value)
   if (!Number.isFinite(then)) return ''
   const diff = Date.now() - then
-  if (diff < 60_000) return '刚刚'
-  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}分钟`
-  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}小时`
+  if (diff < 60_000) return t('mini.shared.justNow')
+  if (diff < 3_600_000) return t('mini.shared.minutesAgo', { count: Math.floor(diff / 60_000) })
+  if (diff < 86_400_000) return t('mini.shared.hoursAgo', { count: Math.floor(diff / 3_600_000) })
   const date = new Date(then)
-  return `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`
+  return t('mini.shared.dateShort', { year: date.getFullYear(), month: date.getMonth() + 1, day: date.getDate() })
 }
 
 /**
@@ -194,7 +206,7 @@ export function formatCount(value: number | undefined): string {
   if (value < 10_000) return value.toLocaleString('en-US')
   const wan = value / 10_000
   const text = wan >= 10_000 ? `${Math.round(wan)}` : `${Math.floor(wan * 10) / 10}`
-  return `${text}万`
+  return t('mini.misc.countWan', { value: text })
 }
 
 /**

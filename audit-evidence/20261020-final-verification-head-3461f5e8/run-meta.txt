@@ -1,0 +1,4 @@
+﻿HEAD=3461f5e8 2026-10-20 16:07:31 +0800 test(ops): R-04 鏈湴 MinIO 澶囦唤婕旂粌闂幆鈥斺€斾笂浼?姣斿/鎭㈠楠岃瘉
+worktree-status-count=231
+ci-verify exit=1
+unit-tests exit=0

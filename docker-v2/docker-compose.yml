@@ -492,10 +492,19 @@ services:
       # 转账回调：后端还没有 transfer-notify-url 属性，这一枚只是运营侧占位，不参与验签路由；
       # 实现后再补 WECHAT_TRANSFER_NOTIFY_URL 映射（因此它不进 verify-deploy 的必需清单）。
       PAYMENT_CALLBACK_TRANSFER_URL: ${PAYMENT_CALLBACK_TRANSFER_URL:-}
-      # 回调源 IP：不再注入 PAYMENT_CALLBACK_IP_WHITELIST —— V2 后端没有读取点
-      # （V1 PaymentCallbackIpFilter 未迁入，application.yml prod 段明写"配了也没有实现读它"）。
-      # 源 IP 收口在 nginx：docker-v2/nginx/nginx.conf 的 `location ~ ^/api/v2/callbacks/`
-      # include 了 includes/callback-ip.inc；应用侧把关是平台证书验签（未配置即 503）。
+      # ---- R-13 安全闸（2026-10-20 安全整改）：两个部署侧键必须显式接线，缺失即 fail-closed ----
+      # 支付/渠道回调的应用层来源 IP 白名单（feige.v2.payment.callback-ips）。
+      # **空 = /api/v2/callbacks/** 全部 403**（fail-closed 设计，不是故障）。必须与
+      # docker-v2/nginx/includes/callback-ip.inc 的 allow 清单逐条一致：nginx 是边缘第一层
+      # （手写文件、不读 env），应用层 CallbackIpAllowlistFilter 是第二层；两层都过才放行。
+      # 本机/测试回环同样必须显式写来源地址，应用没有"默认信任本机"的暗门。
+      PAYMENT_CALLBACK_IPS: ${PAYMENT_CALLBACK_IPS:-}
+      # 管理后台 IP 白名单"空表拒绝启动"开关（feige.v2.admin.require-configured）。
+      # 本模板是 **staging 基线**：显式 false（admin_ip_whitelist 通常为空，保持旧行为）。
+      # ⚠ 生产/切换演练必须显式 true，且首次部署前先播种至少一条 admin_ip_whitelist 行，
+      #   否则启动期 AdminIpWhitelistStartupCheck 会拒绝启动（错误信息带补齐命令）；
+      #   只在生产侧用变量覆盖 true，不要把这里的默认值改成 true（会让 staging 重建起不来）。
+      FEIGE_V2_ADMIN_IP_WHITELIST_REQUIRED: ${FEIGE_V2_ADMIN_IP_WHITELIST_REQUIRED:-false}
       WECHAT_NOTIFY_URL: ${PAYMENT_CALLBACK_URL:-}
       WECHAT_REFUND_NOTIFY_URL: ${PAYMENT_CALLBACK_REFUND_URL:-}
       TIANQUE_MERCHANT_KEY: ${TIANQUE_MERCHANT_KEY:-}

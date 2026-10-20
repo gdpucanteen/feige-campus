@@ -1,0 +1,122 @@
+﻿=== burst N=15 conc=8 ===
+{
+ "wall_seconds": 1.322,
+ "throughput_req_per_s": 11.34,
+ "p50_ms": 616.9,
+ "p95_ms": 708.3,
+ "status_counts": {
+  "200": 15
+ },
+ "retry_after_samples": [],
+ "per_request": [
+  {
+   "i": 0,
+   "status": 200,
+   "ms": 616.4007999977912,
+   "retry_after": null,
+   "bytes": 4242
+  },
+  {
+   "i": 1,
+   "status": 200,
+   "ms": 615.3730000005453,
+   "retry_after": null,
+   "bytes": 4582
+  },
+  {
+   "i": 2,
+   "status": 200,
+   "ms": 616.8995999978506,
+   "retry_after": null,
+   "bytes": 4386
+  },
+  {
+   "i": 3,
+   "status": 200,
+   "ms": 614.7803999992902,
+   "retry_after": null,
+   "bytes": 4382
+  },
+  {
+   "i": 4,
+   "status": 200,
+   "ms": 1027.9458000004524,
+   "retry_after": null,
+   "bytes": 4202
+  },
+  {
+   "i": 5,
+   "status": 200,
+   "ms": 386.73689999995986,
+   "retry_after": null,
+   "bytes": 4978
+  },
+  {
+   "i": 6,
+   "status": 200,
+   "ms": 610.9193999982381,
+   "retry_after": null,
+   "bytes": 4730
+  },
+  {
+   "i": 7,
+   "status": 200,
+   "ms": 612.8702000023623,
+   "retry_after": null,
+   "bytes": 5706
+  },
+  {
+   "i": 8,
+   "status": 200,
+   "ms": 629.3843999992532,
+   "retry_after": null,
+   "bytes": 4174
+  },
+  {
+   "i": 9,
+   "status": 200,
+   "ms": 708.3406999990984,
+   "retry_after": null,
+   "bytes": 4318
+  },
+  {
+   "i": 10,
+   "status": 200,
+   "ms": 674.1633999990881,
+   "retry_after": null,
+   "bytes": 4746
+  },
+  {
+   "i": 11,
+   "status": 200,
+   "ms": 683.3119000002625,
+   "retry_after": null,
+   "bytes": 4362
+  },
+  {
+   "i": 12,
+   "status": 200,
+   "ms": 683.2950999996683,
+   "retry_after": null,
+   "bytes": 4606
+  },
+  {
+   "i": 13,
+   "status": 200,
+   "ms": 683.3667999999307,
+   "retry_after": null,
+   "bytes": 5290
+  },
+  {
+   "i": 14,
+   "status": 200,
+   "ms": 458.4227000013925,
+   "retry_after": null,
+   "bytes": 4458
+  }
+ ]
+}
+=== immediate follow-up (expect 429 while bucket hot) ===
+{"i": 100, "status": 200, "ms": 174.72229999839328, "retry_after": null, "bytes": 4546}
+=== wait 65s for window recovery ===
+{"i": 101, "status": 200, "ms": 179.60129999846686, "retry_after": null, "bytes": 4482}

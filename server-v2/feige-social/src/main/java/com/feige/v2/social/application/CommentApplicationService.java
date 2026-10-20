@@ -96,6 +96,21 @@ public final class CommentApplicationService {
             if (denied && (exposedAuthorId != null || (replyAuthors != null && !replyAuthors.isEmpty()))) {
                 throw new V2Exception(ErrorCode.CONTENT_VISIBILITY_DENIED, "被拒评论不得披露作者标识");
             }
+            // 防御性拷贝：视图是只读快照，不与调用方/持久层共享可变 List（SpotBugs EI_EXPOSE_REP/REP2）。
+            mediaIds = mediaIds == null ? List.of() : List.copyOf(mediaIds);
+            replyAuthors = replyAuthors == null ? null : List.copyOf(replyAuthors);
+        }
+
+        /** 返回不可变副本（SpotBugs EI_EXPOSE_REP）。 */
+        @Override
+        public List<PublicId> mediaIds() {
+            return List.copyOf(mediaIds);
+        }
+
+        /** replyAuthors 允许缺席（null）；存在时返回不可变副本。 */
+        @Override
+        public List<ReplyAuthor> replyAuthors() {
+            return replyAuthors == null ? null : List.copyOf(replyAuthors);
         }
     }
 

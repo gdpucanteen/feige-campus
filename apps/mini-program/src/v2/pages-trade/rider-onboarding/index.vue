@@ -4,45 +4,45 @@
   <!-- ══════ 顶部壳 end ══════ -->
   <view class="v2-rider">
     <!-- ══════ 业务芯（硬编码） start ══════ -->
-    <view v-if="phase === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>加载中…</text></view>
+    <view v-if="phase === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.common.loading') }}</text></view>
 
     <feige-error-phase v-else-if="phase === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
     <view v-else class="v2-rider__body">
       <!-- 资格状态卡：以服务端评估为准 -->
       <view class="v2-rider__card">
-        <text class="v2-rider__section">骑手资格</text>
+        <text class="v2-rider__section">{{ t('mini.riderOnboarding.sectionQualification') }}</text>
         <template v-if="eligibility">
-          <text v-if="eligibility.deniedReason" class="v2-rider__state v2-rider__state--denied">入驻申请已被驳回</text>
-          <text v-else class="v2-rider__state">{{ eligibility.eligible ? '已具备接单资格' : '资格未通过' }}</text>
-          <text v-if="eligibility.deniedReason" class="v2-rider__meta">驳回原因：{{ eligibility.deniedReason }}</text>
-          <text v-if="eligibility.deniedReason" class="v2-rider__hint">请根据驳回原因补充或更正材料，在下方重新提交入驻申请。</text>
+          <text v-if="eligibility.deniedReason" class="v2-rider__state v2-rider__state--denied">{{ t('mini.riderOnboarding.deniedTitle') }}</text>
+          <text v-else class="v2-rider__state">{{ eligibility.eligible ? t('mini.riderOnboarding.eligible') : t('mini.riderOnboarding.notEligible') }}</text>
+          <text v-if="eligibility.deniedReason" class="v2-rider__meta">{{ t('mini.riderOnboarding.deniedReasonPrefix') }}{{ eligibility.deniedReason }}</text>
+          <text v-if="eligibility.deniedReason" class="v2-rider__hint">{{ t('mini.riderOnboarding.deniedHint') }}</text>
           <text v-for="reason in eligibility.reasons ?? []" :key="reason" class="v2-rider__meta">{{ reason }}</text>
-          <text v-if="(eligibility.denialCodes ?? []).length > 0" class="v2-rider__meta">拒绝码：{{ (eligibility.denialCodes ?? []).join('、') }}</text>
-          <text v-if="(eligibility.requiredDocuments ?? []).length > 0" class="v2-rider__meta">需提交：{{ docLabels(eligibility.requiredDocuments ?? []).join('、') }}</text>
-          <text v-if="(eligibility.submittedDocuments ?? []).length > 0" class="v2-rider__meta">已提交：{{ docLabels(eligibility.submittedDocuments ?? []).join('、') }}</text>
-          <text class="v2-rider__meta">评估时间：{{ formatDateTime(eligibility.evaluatedAt) }}</text>
-          <text v-if="eligibility.riderTermsVersion" class="v2-rider__meta">平台条款版本：{{ eligibility.riderTermsVersion }}</text>
+          <text v-if="(eligibility.denialCodes ?? []).length > 0" class="v2-rider__meta">{{ t('mini.riderOnboarding.denialCodesPrefix') }}{{ (eligibility.denialCodes ?? []).join('、') }}</text>
+          <text v-if="(eligibility.requiredDocuments ?? []).length > 0" class="v2-rider__meta">{{ t('mini.riderOnboarding.requiredDocsPrefix') }}{{ docLabels(eligibility.requiredDocuments ?? []).join('、') }}</text>
+          <text v-if="(eligibility.submittedDocuments ?? []).length > 0" class="v2-rider__meta">{{ t('mini.riderOnboarding.submittedDocsPrefix') }}{{ docLabels(eligibility.submittedDocuments ?? []).join('、') }}</text>
+          <text class="v2-rider__meta">{{ t('mini.riderOnboarding.evaluatedAtPrefix') }}{{ formatDateTime(eligibility.evaluatedAt) }}</text>
+          <text v-if="eligibility.riderTermsVersion" class="v2-rider__meta">{{ t('mini.riderOnboarding.termsVersionPrefix') }}{{ eligibility.riderTermsVersion }}</text>
         </template>
-        <text v-else class="v2-rider__meta">{{ eligibilityError || '尚无资格评估记录，提交材料后生成' }}</text>
+        <text v-else class="v2-rider__meta">{{ eligibilityError || t('mini.riderOnboarding.noEvaluation') }}</text>
       </view>
 
       <!-- 已入驻（非驳回态）：档案 + 编辑；驳回态骑手隐藏档案卡、改走下方补件重提 -->
       <template v-if="profile && !eligibility?.deniedReason">
         <view class="v2-rider__card">
-          <text class="v2-rider__section">我的骑手档案</text>
+          <text class="v2-rider__section">{{ t('mini.tpl.my-rider-profile') }}</text>
           <text class="v2-rider__state">{{ RIDER_STATE_LABELS[profile.state] ?? profile.state }}</text>
-          <text class="v2-rider__meta">服务区域：{{ profile.serviceAreas.join('、') || '未设置' }}</text>
-          <text class="v2-rider__meta">交通工具：{{ VEHICLE_LABELS[profile.vehicleType ?? ''] ?? '未设置' }}</text>
-          <text class="v2-rider__meta">在线状态：{{ profile.online ? '接单中' : '已下线' }}</text>
-          <text class="v2-rider__meta">已完成：{{ profile.completedCount ?? 0 }} 单</text>
-          <text v-if="profile.positiveRateBps !== undefined" class="v2-rider__meta">好评率：{{ bpsText(profile.positiveRateBps) }}</text>
-          <text class="v2-rider__meta">更新时间：{{ formatDateTime(profile.updatedAt) }}</text>
+          <text class="v2-rider__meta">{{ t('mini.tpl.service-areas') }}{{ profile.serviceAreas.join('、') || t('mini.common.notSet') }}</text>
+          <text class="v2-rider__meta">{{ t('mini.tpl.vehicle') }}{{ VEHICLE_LABELS[profile.vehicleType ?? ''] ?? t('mini.common.notSet') }}</text>
+          <text class="v2-rider__meta">{{ t('mini.tpl.online-status') }}{{ profile.online ? t('mini.tpl.online') : t('mini.tpl.offline') }}</text>
+          <text class="v2-rider__meta">{{ t('mini.tpl.completed') }}{{ profile.completedCount ?? 0 }} {{ t('mini.tpl.orders') }}</text>
+          <text v-if="profile.positiveRateBps !== undefined" class="v2-rider__meta">{{ t('mini.tpl.positive-rate') }}{{ bpsText(profile.positiveRateBps) }}</text>
+          <text class="v2-rider__meta">{{ t('mini.tpl.updated') }}{{ formatDateTime(profile.updatedAt) }}</text>
         </view>
 
         <view class="v2-rider__card">
-          <text class="v2-rider__section">编辑档案</text>
-          <input v-model="serviceAreasText" class="v2-rider__input" placeholder="服务区域（逗号分隔，如：东区,西区）" />
+          <text class="v2-rider__section">{{ t('mini.tpl.edit-profile') }}</text>
+          <input v-model="serviceAreasText" class="v2-rider__input" :placeholder="t('mini.tpl.service-areas-comma-separated-e-g-east-west')" />
           <view class="v2-rider__row">
             <text
               v-for="option in VEHICLE_OPTIONS"
@@ -53,13 +53,13 @@
             >{{ option.label }}</text>
           </view>
           <view class="v2-rider__row feige-press" @tap="online = !online">
-            <text>{{ online ? '☑' : '☐' }} 在线接单</text>
+            <text>{{ online ? '☑' : '☐' }} {{ t('mini.tpl.accept-orders') }}</text>
           </view>
-          <!-- P2-27：这个开关现在真的决定能不能接单（此前只写不读，"已下线"是装饰性标签）。
+          <!-- P2-27：这个开关现在真的决定能不能接单（此前只写不读，t('mini.tpl.offline')是装饰性标签）。
                端上把行为语义说清楚，与 JooqRiderEligibility 的 RIDER_OFFLINE 判定同口径。 -->
-          <text class="v2-rider__meta">{{ online ? '开启中：你会出现在接单广场，可以接新单' : '已关闭：你不会出现在接单广场，也无法接新单（进行中的订单不受影响）' }}</text>
+          <text class="v2-rider__meta">{{ online ? t('mini.tpl.online-you-appear-on-the-order-board-and-can-acc') : t('mini.tpl.offline-you-will-not-appear-on-the-board-or-acce') }}</text>
           <button class="v2-rider__primary" :disabled="savingProfile" @tap="saveProfile">
-            {{ savingProfile ? '保存中…' : '保存档案' }}
+            {{ savingProfile ? t('mini.common.saving') : t('mini.tpl.save-profile') }}
           </button>
           <text v-if="profileFeedback" :class="profileOk ? 'v2-rider__ok' : 'v2-rider__error'">{{ profileFeedback }}</text>
         </view>
@@ -67,19 +67,19 @@
 
       <!-- 未入驻（或档案为 NONE）或被驳回：提交 / 重新提交入驻材料 -->
       <view v-else class="v2-rider__card">
-        <text class="v2-rider__section">入驻材料</text>
-        <text v-if="eligibility?.deniedReason" class="v2-rider__hint">已按驳回原因重新提交：补正材料并同意条款后再次提交即可。</text>
-        <text class="v2-rider__hint">资质照片走 /media 直传（purpose=VERIFICATION_PROOF），提交后由平台审核。</text>
+        <text class="v2-rider__section">{{ t('mini.tpl.onboarding-documents') }}</text>
+        <text v-if="eligibility?.deniedReason" class="v2-rider__hint">{{ t('mini.tpl.resubmitted-after-rejection-fix-the-materials-ac') }}</text>
+        <text class="v2-rider__hint">{{ t('mini.tpl.qualification-photos-are-uploaded-via-media-purp') }}</text>
         <view v-for="doc in DOC_TYPES" :key="doc.value" class="v2-rider__doc">
           <text class="v2-rider__meta">
-            {{ doc.label }}{{ (eligibility?.requiredDocuments ?? []).includes(doc.value) ? '（必需）' : '（选填）' }}
-            {{ docMediaIds[doc.value] ? '· 已上传' : '' }}
+            {{ doc.label }}{{ (eligibility?.requiredDocuments ?? []).includes(doc.value) ? t('mini.tpl.required') : t('mini.tpl.optional') }}
+            {{ docMediaIds[doc.value] ? t('mini.tpl.uploaded-2') : '' }}
           </text>
           <button
             class="v2-rider__option-btn"
             :disabled="uploadingDocType !== ''"
             @tap="pickDoc(doc.value)"
-          >{{ uploadingDocType === doc.value ? '上传中…' : docMediaIds[doc.value] ? '重新上传' : '上传照片' }}</button>
+          >{{ uploadingDocType === doc.value ? t('mini.common.uploading') : docMediaIds[doc.value] ? t('mini.tpl.re-upload') : t('mini.tpl.upload-photo') }}</button>
           <!-- 上传成功即渲染本地临时路径缩略图：docPreviews 只在上传成功后写入，失败不展示 -->
           <image
             v-if="docPreviews[doc.value]"
@@ -93,20 +93,20 @@
         <!-- 规则培训：提交审核前必须通过（结果存本地 storage，纯前端门禁） -->
         <view class="v2-rider__training">
           <text class="v2-rider__meta">
-            {{ trainingPassed ? '规则培训考试：已通过（80分及格）' : '规则培训考试：提交前须完成培训并通过考试，不限重考次数' }}
+            {{ trainingPassed ? t('mini.tpl.rules-training-exam-passed-80-to-pass') : t('mini.tpl.rules-training-exam-complete-and-pass-before-sub') }}
           </text>
           <button class="v2-rider__option-btn" @tap="openTraining">
-            {{ trainingPassed ? '查看培训 / 重新考试' : '开始培训考试' }}
+            {{ trainingPassed ? t('mini.tpl.view-training-retake-exam') : t('mini.tpl.start-training-exam') }}
           </button>
         </view>
         <view class="v2-rider__row feige-press" @tap="acceptedTerms = !acceptedTerms">
-          <text>{{ acceptedTerms ? '☑' : '☐' }} 我已阅读并同意</text>
-          <text class="v2-rider__link" @tap.stop="openTermsModal">《骑手服务协议》</text>
-          <text>（{{ riderTermsVersion || '服务端未下发条款版本' }}）</text>
+          <text>{{ acceptedTerms ? '☑' : '☐' }} {{ t('mini.tpl.i-have-read-and-agree') }}</text>
+          <text class="v2-rider__link" @tap.stop="openTermsModal">{{ t('mini.tpl.rider-service-agreement') }}</text>
+          <text>（{{ riderTermsVersion || t('mini.tpl.terms-version-not-provided') }}）</text>
         </view>
-        <text v-if="!riderTermsVersion" class="v2-rider__error">服务端未下发条款版本，暂不能提交入驻申请</text>
+        <text v-if="!riderTermsVersion" class="v2-rider__error">{{ t('mini.tpl.terms-version-is-unavailable-the-rider-applicati') }}</text>
         <button class="v2-rider__primary" :disabled="submitting || !riderTermsVersion" @tap="submitEligibility">
-          {{ submitting ? '提交中…' : (eligibility?.deniedReason ? '重新提交入驻申请' : '提交入驻申请') }}
+          {{ submitting ? t('mini.common.submitting') : (eligibility?.deniedReason ? t('mini.tpl.resubmit-rider-application') : t('mini.tpl.submit-rider-application')) }}
         </button>
         <text v-if="submitFeedback" :class="submitOk ? 'v2-rider__ok' : 'v2-rider__error'">{{ submitFeedback }}</text>
         <view v-for="line in serverErrorLines" :key="line">
@@ -119,8 +119,8 @@
     <view v-if="termsModalVisible" class="v2-rider__mask">
       <view class="v2-rider__sheet">
         <view class="v2-rider__sheet-head">
-          <text class="v2-rider__section">骑手服务协议</text>
-          <text v-if="riderTermsVersion" class="v2-rider__meta">当前版本：{{ riderTermsVersion }}</text>
+          <text class="v2-rider__section">{{ t('mini.tpl.rider-service-agreement-2') }}</text>
+          <text v-if="riderTermsVersion" class="v2-rider__meta">{{ t('mini.tpl.current-version') }}{{ riderTermsVersion }}</text>
         </view>
         <scroll-view scroll-y class="v2-rider__sheet-body">
           <view v-for="section in TERMS_SECTIONS" :key="section.title" class="v2-rider__terms-block">
@@ -128,7 +128,7 @@
             <text v-for="(p, pi) in section.paragraphs" :key="pi" class="v2-rider__terms-p">{{ p }}</text>
           </view>
         </scroll-view>
-        <button class="v2-rider__primary" @tap="agreeTerms">我已阅读并同意</button>
+        <button class="v2-rider__primary" @tap="agreeTerms">{{ t('mini.tpl.i-have-read-and-agree') }}</button>
       </view>
     </view>
 
@@ -138,8 +138,8 @@
         <!-- 培训读本 -->
         <template v-if="trainingView === 'reading'">
           <view class="v2-rider__sheet-head">
-            <text class="v2-rider__section">骑手规则培训读本</text>
-            <text class="v2-rider__meta">约 3 分钟读完，读完后参加考试（{{ EXAM_QUESTIONS.length }} 题选择题，{{ PASS_SCORE }} 分及格）</text>
+            <text class="v2-rider__section">{{ t('mini.tpl.rider-rules-training') }}</text>
+            <text class="v2-rider__meta">{{ t('mini.tpl.about-3-minutes-to-read-then-take-the-exam') }}{{ EXAM_QUESTIONS.length }} {{ t('mini.tpl.multiple-choice-questions') }}{{ PASS_SCORE }} {{ t('mini.tpl.points-to-pass') }}</text>
           </view>
           <scroll-view scroll-y class="v2-rider__sheet-body">
             <view v-for="section in TRAINING_SECTIONS" :key="section.title" class="v2-rider__terms-block">
@@ -147,14 +147,14 @@
               <text v-for="(p, pi) in section.paragraphs" :key="pi" class="v2-rider__terms-p">{{ p }}</text>
             </view>
           </scroll-view>
-          <button class="v2-rider__primary" @tap="startExam">我已读完，开始考试</button>
+          <button class="v2-rider__primary" @tap="startExam">{{ t('mini.tpl.i-have-read-it-start-the-exam') }}</button>
         </template>
 
         <!-- 考试答题 -->
         <template v-else-if="trainingView === 'exam'">
           <view class="v2-rider__sheet-head">
-            <text class="v2-rider__section">规则考试（共 {{ EXAM_QUESTIONS.length }} 题，每题 {{ 100 / EXAM_QUESTIONS.length }} 分）</text>
-            <text class="v2-rider__meta">已答 {{ answeredCount }}/{{ EXAM_QUESTIONS.length }}，全部作答后提交</text>
+            <text class="v2-rider__section">{{ t('mini.tpl.rules-exam-total') }} {{ EXAM_QUESTIONS.length }} {{ t('mini.tpl.questions') }} {{ 100 / EXAM_QUESTIONS.length }} {{ t('mini.tpl.points-each') }}</text>
+            <text class="v2-rider__meta">{{ t('mini.tpl.answered') }} {{ answeredCount }}/{{ EXAM_QUESTIONS.length }}{{ t('mini.tpl.submit-after-answering-all') }}</text>
           </view>
           <scroll-view scroll-y class="v2-rider__sheet-body">
             <view v-for="(q, qi) in EXAM_QUESTIONS" :key="qi" class="v2-rider__q">
@@ -169,27 +169,27 @@
             </view>
           </scroll-view>
           <button class="v2-rider__primary" :disabled="answeredCount < EXAM_QUESTIONS.length || examSubmitting" @tap="submitExam">
-            {{ examSubmitting ? '提交中…' : '提交答案' }}
+            {{ examSubmitting ? t('mini.common.submitting') : t('mini.tpl.submit-answers') }}
           </button>
         </template>
 
         <!-- 考试结果 -->
         <template v-else>
           <view class="v2-rider__sheet-head">
-            <text class="v2-rider__section">考试结果</text>
+            <text class="v2-rider__section">{{ t('mini.tpl.exam-result') }}</text>
           </view>
           <view class="v2-rider__result">
             <text :class="examPassed && !examError ? 'v2-rider__state' : 'v2-rider__state--denied'">
-              {{ examPassed ? (examError ? '成绩已通过，但服务端未记上' : '恭喜，已通过培训考试') : '未通过，别灰心，可重考' }}
+              {{ examPassed ? (examError ? t('mini.tpl.passed-but-not-recorded-by-the-server') : t('mini.tpl.congratulations-you-passed-the-training-exam')) : t('mini.tpl.not-passed-do-not-worry-you-can-retake-it') }}
             </text>
-            <text class="v2-rider__meta">得分：{{ examScore }} 分（答对 {{ correctCount }}/{{ EXAM_QUESTIONS.length }}，及格线 {{ PASS_SCORE }} 分）</text>
+            <text class="v2-rider__meta">{{ t('mini.tpl.score') }}{{ examScore }} {{ t('mini.tpl.points-correct') }} {{ correctCount }}/{{ EXAM_QUESTIONS.length }}{{ t('mini.tpl.pass-mark') }} {{ PASS_SCORE }} {{ t('mini.tpl.points-each') }}</text>
             <text v-if="examError" class="v2-rider__error">{{ examError }}</text>
           </view>
           <button v-if="examPassed && examError" class="v2-rider__primary" :disabled="examSubmitting" @tap="submitExam">
-            {{ examSubmitting ? '提交中…' : '重新提交成绩' }}
+            {{ examSubmitting ? t('mini.common.submitting') : t('mini.tpl.resubmit-score') }}
           </button>
-          <button v-if="!examPassed" class="v2-rider__primary" @tap="startExam">重新考试</button>
-          <button v-if="!examError" class="v2-rider__primary" @tap="closeTraining">{{ examPassed ? '完成，返回入驻申请' : '关闭' }}</button>
+          <button v-if="!examPassed" class="v2-rider__primary" @tap="startExam">{{ t('mini.tpl.retake-exam') }}</button>
+          <button v-if="!examError" class="v2-rider__primary" @tap="closeTraining">{{ examPassed ? t('mini.tpl.done-back-to-application') : t('mini.tpl.close') }}</button>
         </template>
       </view>
     </view>
@@ -199,6 +199,7 @@
 
 <script setup lang="ts">
 import { useFontScale } from '../../shared/theme'
+import { useMiniI18n } from '../../i18n'
 
 /**
  * V2 平行实现：骑手入驻/档案（/api/v2/errand/riders/me[/eligibility]）。
@@ -226,6 +227,7 @@ import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { t } = useMiniI18n()
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 type RiderEligibilitySubmitInput = components['schemas']['RiderEligibilitySubmitRequest']
@@ -233,32 +235,32 @@ type RiderProfileUpdateInput = components['schemas']['RiderProfileUpdateRequest'
 type DocType = RiderEligibilitySubmitInput['documents'][number]['type']
 
 const DOC_TYPES = [
-  { value: 'STUDENT_CARD', label: '学生证' },
+  { value: 'STUDENT_CARD', get label() { return t('mini.enums.data.student-id-card') } },
   { value: 'ID_CARD', label: '身份证' },
   { value: 'HEALTH_CODE', label: '健康码' },
   { value: 'VEHICLE_LICENSE', label: '车辆行驶证' },
 ] as const
 
 const VEHICLE_OPTIONS = [
-  { value: 'ON_FOOT', label: '步行' },
-  { value: 'BICYCLE', label: '自行车' },
-  { value: 'ELECTRIC', label: '电动车' },
-  { value: 'CAR', label: '汽车' },
+  { value: 'ON_FOOT', get label() { return t('mini.enums.data.walking') } },
+  { value: 'BICYCLE', get label() { return t('mini.enums.data.bicycle') } },
+  { value: 'ELECTRIC', get label() { return t('mini.enums.data.e-bike') } },
+  { value: 'CAR', get label() { return t('mini.enums.data.car') } },
 ] as const
 
 const RIDER_STATE_LABELS: Record<string, string> = {
-  NONE: '未提交材料',
-  PENDING: '审核中',
-  ACTIVE: '正常接单',
-  SUSPENDED: '已停用',
-  DENIED: '已驳回',
+  get NONE() { return t('mini.enums.data.documents-not-submitted') },
+  PENDING: t('mini.common.pendingReview'),
+  get ACTIVE() { return t('mini.enums.data.accepting-orders') },
+  get SUSPENDED() { return t('mini.enums.data.disabled') },
+  DENIED: t('mini.common.rejected'),
 }
 
 const VEHICLE_LABELS: Record<string, string> = {
-  ON_FOOT: '步行',
-  BICYCLE: '自行车',
-  ELECTRIC: '电动车',
-  CAR: '汽车',
+  get ON_FOOT() { return t('mini.enums.data.walking') },
+  get BICYCLE() { return t('mini.enums.data.bicycle') },
+  get ELECTRIC() { return t('mini.enums.data.e-bike') },
+  get CAR() { return t('mini.enums.data.car') },
 }
 
 /**
@@ -267,7 +269,7 @@ const VEHICLE_LABELS: Record<string, string> = {
  */
 const TERMS_SECTIONS: { title: string; paragraphs: string[] }[] = [
   {
-    title: '第一条 服务内容与合作性质',
+    get title() { return t('mini.enums.data.article-1-service-scope-and-cooperation') },
     paragraphs: [
       '1.1 肥哥校园平台（以下简称"平台"）通过小程序为校园内用户与骑手提供跑腿、外卖及代购等配送信息撮合服务。',
       '1.2 骑手为平台独立合作方，与平台之间不构成劳动、雇佣或劳务派遣关系；骑手自行安排上线时间、服务区域与交通工具。',
@@ -275,7 +277,7 @@ const TERMS_SECTIONS: { title: string; paragraphs: string[] }[] = [
     ],
   },
   {
-    title: '第二条 骑手权利与义务',
+    get title() { return t('mini.enums.data.article-2-rider-rights-and-duties') },
     paragraphs: [
       '2.1 骑手有权按照平台公示的计价规则获得配送报酬。',
       '2.2 骑手应在订单预估时间内准时送达，取餐、送达环节保持通讯畅通，及时回应用户与平台联系。',
@@ -284,7 +286,7 @@ const TERMS_SECTIONS: { title: string; paragraphs: string[] }[] = [
     ],
   },
   {
-    title: '第三条 费用结算与提现',
+    get title() { return t('mini.enums.data.article-3-fees-settlement-and-withdrawal') },
     paragraphs: [
       '3.1 订单完成并经用户确认送达后，配送费于 T+1 日结算至骑手账户余额。',
       '3.2 骑手可在余额页面申请提现，提现手续费按平台公示标准收取，具体以提现页面实时显示为准。',
@@ -292,7 +294,7 @@ const TERMS_SECTIONS: { title: string; paragraphs: string[] }[] = [
     ],
   },
   {
-    title: '第四条 隐私与信息保护',
+    get title() { return t('mini.enums.data.article-4-privacy-and-data-protection') },
     paragraphs: [
       '4.1 骑手不得向任何第三方泄露用户姓名、电话、宿舍地址等个人信息。',
       '4.2 骑手不得私下添加用户微信、电话等联系方式，不得引导或接受用户线下交易、私下转账。',
@@ -300,7 +302,7 @@ const TERMS_SECTIONS: { title: string; paragraphs: string[] }[] = [
     ],
   },
   {
-    title: '第五条 违约责任',
+    get title() { return t('mini.enums.data.article-5-liability-for-breach') },
     paragraphs: [
       '5.1 发生超时送达、无理由取消订单、服务态度投诉等行为的，平台视情节轻重依次采取口头警告、违规扣分处理。',
       '5.2 累计扣分达到平台阈值的，暂停接单权限；存在私拿餐品、泄露隐私、私下交易、伪造凭证等严重违规行为的，平台将永久封禁骑手账号。',
@@ -308,7 +310,7 @@ const TERMS_SECTIONS: { title: string; paragraphs: string[] }[] = [
     ],
   },
   {
-    title: '第六条 其他',
+    get title() { return t('mini.enums.data.article-6-miscellaneous') },
     paragraphs: [
       '6.1 平台可根据运营与监管需要更新本协议，更新后将在入驻页面提示，骑手需重新阅读并确认后方可继续接单。',
       '6.2 本协议自骑手勾选同意并通过平台审核之日起生效。',
@@ -319,7 +321,7 @@ const TERMS_SECTIONS: { title: string; paragraphs: string[] }[] = [
 /** 培训读本：配送规范 / 食品安全 / 用户沟通 / 异常处理，约 3 分钟读完。 */
 const TRAINING_SECTIONS: { title: string; paragraphs: string[] }[] = [
   {
-    title: '一、配送规范',
+    get title() { return t('mini.enums.data.1-delivery-rules') },
     paragraphs: [
       '准时送达：在订单预估时间内送达，到达取餐点与收货点后及时联系对接人，不拖延。',
       '核对订单：取餐时核对商家名称、餐品与数量，避免拿错餐品；错单会直接导致用户投诉。',
@@ -327,7 +329,7 @@ const TRAINING_SECTIONS: { title: string; paragraphs: string[] }[] = [
     ],
   },
   {
-    title: '二、食品安全',
+    get title() { return t('mini.enums.data.2-food-safety') },
     paragraphs: [
       '餐饮配送全程保持密封，途中不得开箱查看、不得品尝用户餐品。',
       '须持有效健康证明上岗，保持个人与手部清洁，配送时着装整洁。',
@@ -336,7 +338,7 @@ const TRAINING_SECTIONS: { title: string; paragraphs: string[] }[] = [
     ],
   },
   {
-    title: '三、用户沟通',
+    get title() { return t('mini.enums.data.3-user-communication') },
     paragraphs: [
       '联系用户时使用礼貌用语，主动自报"肥哥校园骑手"身份。',
       '用户询问进度时如实告知当前位置与预计送达时间，不隐瞒、不夸大。',
@@ -344,7 +346,7 @@ const TRAINING_SECTIONS: { title: string; paragraphs: string[] }[] = [
     ],
   },
   {
-    title: '四、异常处理',
+    get title() { return t('mini.enums.data.4-exception-handling') },
     paragraphs: [
       '商家出餐慢：先与商家确认出餐时间，再及时告知用户预计延迟，必要时上报平台。',
       '用户不在家：先电话或消息联系，按平台指引放置到指定位置或等待，不擅自丢弃或带走商品。',
@@ -356,26 +358,26 @@ const TRAINING_SECTIONS: { title: string; paragraphs: string[] }[] = [
 
 /** 考试题库：配送规范 6 题、食品安全 5 题、用户沟通 4 题、异常处理 5 题，共 20 题。 */
 const EXAM_QUESTIONS: { category: string; question: string; options: string[]; answer: number }[] = [
-  { category: '配送规范', question: '取餐时骑手首先应当做什么？', options: ['直接拿走最近的餐品', '核对商家、餐品与数量，确认是自己的订单', '先拍照发朋友圈', '催促商家快点出餐'], answer: 1 },
-  { category: '配送规范', question: '配送途中对餐品包装的正确做法是？', options: ['随意堆叠挤压', '轻拿轻放，汤品竖直放置', '打开检查一下', '放在车尾任由颠簸'], answer: 1 },
-  { category: '配送规范', question: '骑手应当在什么时间内完成送达？', options: ['想什么时候送就什么时候送', '在订单预估时间内准时送达', '至少晚两小时', '第二天再说'], answer: 1 },
-  { category: '配送规范', question: '订单送达后正确的做法是？', options: ['放下就走，不打招呼', '礼貌交付并请用户确认签收', '让用户自己找', '拍照发群里'], answer: 1 },
-  { category: '配送规范', question: '配送途中关于交通安全，正确的是？', options: ['闯红灯抢时间', '逆行更快', '遵守交通规则，注意安全', '边骑车边看手机'], answer: 2 },
-  { category: '配送规范', question: '到达收货点后联系不上用户，应？', options: ['直接把餐扔掉', '电话或留言后按平台流程等待或上报', '自己吃掉', '放着不管'], answer: 1 },
-  { category: '食品安全', question: '餐饮配送途中，骑手是否可以打开餐盒查看？', options: ['饿了就可以吃', '可以偷偷尝一口', '不可以，须全程密封', '包装松了就打开看看'], answer: 2 },
-  { category: '食品安全', question: '关于骑手健康要求，正确的是？', options: ['不需要任何证明', '持有效健康证明上岗，保持手部清洁', '生病也可以继续送餐', '只要戴口罩就行'], answer: 1 },
-  { category: '食品安全', question: '食品可以与下列哪类物品混装？', options: ['清洁剂', '有异味的物品', '未拆封的同类餐品', '刚喷过的杀虫剂'], answer: 2 },
-  { category: '食品安全', question: '发现餐品洒漏，骑手应当？', options: ['自己重新封装继续送', '吃掉损失部分', '拍照留存并上报商家与平台', '默默送给用户'], answer: 2 },
-  { category: '食品安全', question: '配送中发现餐品明显变质发馊，应？', options: ['照样送给用户', '立即上报并停止配送，不擅自处理', '倒掉了事', '加调料掩盖'], answer: 1 },
-  { category: '用户沟通', question: '电话联系用户时，正确的开场白是？', options: ['喂，你的外卖到了没？', '您好，我是肥哥校园骑手，您的订单已到或即将到达', '喂，下来拿！', '谁是订单联系人？'], answer: 1 },
-  { category: '用户沟通', question: '用户询问配送进度时，骑手应？', options: ['不耐烦挂断', '如实告知当前位置和预计时间', '撒谎说马上到', '不回复'], answer: 1 },
-  { category: '用户沟通', question: '与用户发生争议时，正确的做法是？', options: ['与用户争吵', '言语威胁用户', '保持冷静，通过平台客服协调处理', '拉黑用户'], answer: 2 },
-  { category: '用户沟通', question: '骑手能否私下添加用户微信或电话？', options: ['可以，方便下次联系', '用户同意就可以', '不可以，属于违规行为', '偶尔可以'], answer: 2 },
-  { category: '异常处理', question: '商家出餐明显慢于预估时间，骑手应？', options: ['直接取消订单', '催促并与商家确认出餐时间，及时告知用户', '在店门口玩手机等', '拿走别家餐品顶替'], answer: 1 },
-  { category: '异常处理', question: '到达后用户不在宿舍，正确处理方式是？', options: ['把餐放在走廊角落', '电话或留言联系，按平台指引放置指定位置或等待并上报', '带走自己吃', '扔到垃圾桶'], answer: 1 },
-  { category: '异常处理', question: '配送途中商品损坏，骑手应？', options: ['隐瞒不报', '私下赔钱给用户了事', '拍照保留证据并上报平台，由平台判定责任', '把坏的扔了重买'], answer: 2 },
-  { category: '异常处理', question: '遇交通堵塞预计会超时，骑手应？', options: ['不通知任何人', '第一时间通知用户和平台说明情况', '加速逆行', '取消订单'], answer: 1 },
-  { category: '异常处理', question: '取餐时发现拿错了别家餐品，应？', options: ['将错就错送过去', '立即停止配送并联系商家或平台客服处理', '把餐扔掉', '私自带回家'], answer: 1 },
+  { category: t('mini.common.deliveryNorm'), question: '取餐时骑手首先应当做什么？', options: ['直接拿走最近的餐品', '核对商家、餐品与数量，确认是自己的订单', '先拍照发朋友圈', '催促商家快点出餐'], answer: 1 },
+  { category: t('mini.common.deliveryNorm'), question: '配送途中对餐品包装的正确做法是？', options: ['随意堆叠挤压', '轻拿轻放，汤品竖直放置', '打开检查一下', '放在车尾任由颠簸'], answer: 1 },
+  { category: t('mini.common.deliveryNorm'), question: '骑手应当在什么时间内完成送达？', options: ['想什么时候送就什么时候送', '在订单预估时间内准时送达', '至少晚两小时', '第二天再说'], answer: 1 },
+  { category: t('mini.common.deliveryNorm'), question: '订单送达后正确的做法是？', options: ['放下就走，不打招呼', '礼貌交付并请用户确认签收', '让用户自己找', '拍照发群里'], answer: 1 },
+  { category: t('mini.common.deliveryNorm'), question: '配送途中关于交通安全，正确的是？', options: ['闯红灯抢时间', '逆行更快', '遵守交通规则，注意安全', '边骑车边看手机'], answer: 2 },
+  { category: t('mini.common.deliveryNorm'), question: '到达收货点后联系不上用户，应？', options: ['直接把餐扔掉', '电话或留言后按平台流程等待或上报', '自己吃掉', '放着不管'], answer: 1 },
+  { category: t('mini.common.foodSafety'), question: '餐饮配送途中，骑手是否可以打开餐盒查看？', options: ['饿了就可以吃', '可以偷偷尝一口', '不可以，须全程密封', '包装松了就打开看看'], answer: 2 },
+  { category: t('mini.common.foodSafety'), question: '关于骑手健康要求，正确的是？', options: ['不需要任何证明', '持有效健康证明上岗，保持手部清洁', '生病也可以继续送餐', '只要戴口罩就行'], answer: 1 },
+  { category: t('mini.common.foodSafety'), question: '食品可以与下列哪类物品混装？', options: ['清洁剂', '有异味的物品', '未拆封的同类餐品', '刚喷过的杀虫剂'], answer: 2 },
+  { category: t('mini.common.foodSafety'), question: '发现餐品洒漏，骑手应当？', options: ['自己重新封装继续送', '吃掉损失部分', '拍照留存并上报商家与平台', '默默送给用户'], answer: 2 },
+  { category: t('mini.common.foodSafety'), question: '配送中发现餐品明显变质发馊，应？', options: ['照样送给用户', '立即上报并停止配送，不擅自处理', '倒掉了事', '加调料掩盖'], answer: 1 },
+  { category: t('mini.common.userComm'), question: '电话联系用户时，正确的开场白是？', options: ['喂，你的外卖到了没？', '您好，我是肥哥校园骑手，您的订单已到或即将到达', '喂，下来拿！', '谁是订单联系人？'], answer: 1 },
+  { category: t('mini.common.userComm'), question: '用户询问配送进度时，骑手应？', options: ['不耐烦挂断', '如实告知当前位置和预计时间', '撒谎说马上到', '不回复'], answer: 1 },
+  { category: t('mini.common.userComm'), question: '与用户发生争议时，正确的做法是？', options: ['与用户争吵', '言语威胁用户', '保持冷静，通过平台客服协调处理', t('mini.common.blacklistUser')], answer: 2 },
+  { category: t('mini.common.userComm'), question: '骑手能否私下添加用户微信或电话？', options: ['可以，方便下次联系', '用户同意就可以', '不可以，属于违规行为', '偶尔可以'], answer: 2 },
+  { category: t('mini.common.abnormalHandling'), question: '商家出餐明显慢于预估时间，骑手应？', options: ['直接取消订单', '催促并与商家确认出餐时间，及时告知用户', '在店门口玩手机等', '拿走别家餐品顶替'], answer: 1 },
+  { category: t('mini.common.abnormalHandling'), question: '到达后用户不在宿舍，正确处理方式是？', options: ['把餐放在走廊角落', '电话或留言联系，按平台指引放置指定位置或等待并上报', '带走自己吃', '扔到垃圾桶'], answer: 1 },
+  { category: t('mini.common.abnormalHandling'), question: '配送途中商品损坏，骑手应？', options: ['隐瞒不报', '私下赔钱给用户了事', '拍照保留证据并上报平台，由平台判定责任', '把坏的扔了重买'], answer: 2 },
+  { category: t('mini.common.abnormalHandling'), question: '遇交通堵塞预计会超时，骑手应？', options: ['不通知任何人', '第一时间通知用户和平台说明情况', '加速逆行', t('mini.common.cancelOrder')], answer: 1 },
+  { category: t('mini.common.abnormalHandling'), question: '取餐时发现拿错了别家餐品，应？', options: ['将错就错送过去', '立即停止配送并联系商家或平台客服处理', '把餐扔掉', '私自带回家'], answer: 1 },
 ]
 
 /** 考试及格线：80 分（20 题需答对 16 题）。 */
@@ -510,7 +512,7 @@ function pickDoc(type: DocType): void {
       if (filePath) void uploadDoc(type, filePath)
     },
     fail: () => {
-      docError.value = '未选择图片'
+      docError.value = t('mini.common.noImageSelected')
     },
   })
 }
@@ -523,7 +525,7 @@ async function uploadDoc(type: DocType, filePath: string): Promise<void> {
     docMediaIds.value = { ...docMediaIds.value, [type]: media.id }
     docPreviews.value = { ...docPreviews.value, [type]: filePath }
   } catch (cause) {
-    docError.value = errorTextOf(cause, '材料上传失败，请重试')
+    docError.value = errorTextOf(cause, t('mini.tpl.failed-to-upload-materials-retry'))
   } finally {
     uploadingDocType.value = ''
   }
@@ -549,7 +551,7 @@ async function submitEligibility(): Promise<void> {
   }
   // acceptedTermsVersion 必须等于服务端下发的 riderTermsVersion：没有下发就不猜、不提交
   if (!riderTermsVersion.value) {
-    serverErrorLines.value = ['服务端未下发条款版本，暂不能提交入驻申请']
+    serverErrorLines.value = [t('mini.tpl.terms-version-is-unavailable-the-rider-applicati')]
     return
   }
   if (!acceptedTerms.value) {

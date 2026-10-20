@@ -6,7 +6,7 @@
     <!-- ══════ 顶部壳 end ══════ -->
 
     <!-- ══════ 业务芯（硬编码） start ══════ -->
-    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>加载中…</text></view>
+    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.tpl.loading-2') }}</text></view>
 
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
@@ -16,7 +16,7 @@
         <input
           v-model="newFolderName"
           class="v2-fav__create-input"
-          placeholder="新收藏夹名称"
+          :placeholder="t('mini.favorites.newFolderPlaceholder')"
           :disabled="creating"
           @confirm="createFolder"
         />
@@ -24,41 +24,41 @@
           class="v2-fav__create-btn feige-press"
           :disabled="creating || !newFolderName.trim()"
           @tap="createFolder"
-        >{{ creating ? '创建中…' : '新建收藏夹' }}</button>
+        >{{ creating ? t('mini.tpl.creating') : t('mini.tpl.new-folder') }}</button>
       </view>
       <text v-if="createError" class="v2-fav__create-error">{{ createError }}</text>
 
       <!-- 文件夹维度列表：点文件夹进入条目列表（GET /favorites/folders/{id}/items，游标分页） -->
       <view v-if="folders.length === 0" class="feige-phase">
         <view class="feige-empty__icon"><view class="feige-i feige-i-star-gray v2-fav__empty-glyph" /></view>
-        <text class="feige-empty__title">还没有收藏夹</text>
-        <text class="feige-empty__copy">在上方输入名称，新建你的第一个收藏夹</text>
+        <text class="feige-empty__title">{{ t('mini.favorites.emptyFoldersTitle') }}</text>
+        <text class="feige-empty__copy">{{ t('mini.favorites.emptyFoldersCopy') }}</text>
       </view>
       <view v-else class="v2-fav__list">
         <view v-for="folder in folders" :key="folder.id" class="v2-fav__folder feige-press" @tap="openFolder(folder)">
           <view class="v2-fav__folder-main">
             <text class="v2-fav__folder-name">{{ folder.name }}</text>
-            <text v-if="folder.isDefault" class="v2-fav__folder-badge">默认</text>
-            <text v-if="folder.visibility === 'PUBLIC'" class="v2-fav__folder-badge">公开</text>
+            <text v-if="folder.isDefault" class="v2-fav__folder-badge">{{ t('mini.common.default') }}</text>
+            <text v-if="folder.visibility === 'PUBLIC'" class="v2-fav__folder-badge">{{ t('mini.common.public') }}</text>
           </view>
-          <text class="v2-fav__folder-count">{{ folder.itemCount }} 条内容</text>
+          <text class="v2-fav__folder-count">{{ folder.itemCount }} {{ t('mini.tpl.items') }}</text>
           <text class="v2-fav__folder-time">{{ formatDateTime(folder.createdAt) }}</text>
-          <text class="v2-fav__folder-manage feige-press" @tap.stop="manageFolder(folder)">管理</text>
+          <text class="v2-fav__folder-manage feige-press" @tap.stop="manageFolder(folder)">{{ t('mini.common.manage') }}</text>
         </view>
       </view>
 
       <!-- 条目列表：item = FavoriteItem（targetType/targetId/createdAt，契约无目标摘要字段） -->
       <view v-if="selectedFolder" class="v2-fav__items">
         <view class="v2-fav__items-head">
-          <text class="v2-fav__items-title">{{ selectedFolder.name }} 的条目</text>
-          <text class="v2-fav__items-back feige-press" @tap="closeFolder">返回收藏夹</text>
+          <text class="v2-fav__items-title">{{ selectedFolder.name }} {{ t('mini.tpl.items-2') }}</text>
+          <text class="v2-fav__items-back feige-press" @tap="closeFolder">{{ t('mini.favorites.backToFolders') }}</text>
         </view>
-        <view v-if="folderItemsLoading" class="feige-more">条目加载中…</view>
-        <view v-else-if="folderItemsError" class="feige-more feige-more--error" @tap="openFolder(selectedFolder)">{{ folderItemsError }} · 点击重试</view>
+        <view v-if="folderItemsLoading" class="feige-more">{{ t('mini.favorites.itemsLoading') }}</view>
+        <view v-else-if="folderItemsError" class="feige-more feige-more--error" @tap="openFolder(selectedFolder)">{{ folderItemsError }} {{ t('mini.tpl.tap-to-retry') }}</view>
         <view v-else-if="folderItems.length === 0" class="feige-phase">
           <view class="feige-empty__icon"><view class="feige-i feige-i-star-gray v2-fav__empty-glyph" /></view>
-          <text class="feige-empty__title">这个收藏夹还是空的</text>
-          <text class="feige-empty__copy">收藏的内容会出现在这里</text>
+          <text class="feige-empty__title">{{ t('mini.favorites.folderEmptyTitle') }}</text>
+          <text class="feige-empty__copy">{{ t('mini.favorites.folderEmptyCopy') }}</text>
         </view>
         <view v-else class="v2-fav__item-list">
           <view v-for="item in folderItems" :key="item.id" class="v2-fav__item">
@@ -66,28 +66,29 @@
               <text v-if="titlesMap[item.targetId]" class="v2-fav__item-title">{{ titlesMap[item.targetId] }}</text>
               <template v-else>
                 <text class="v2-fav__item-type">{{ TARGET_TYPE_LABELS[item.targetType] ?? item.targetType }}</text>
-                <text class="v2-fav__item-id">目标：{{ item.targetId }}</text>
+                <text class="v2-fav__item-id">{{ t('mini.tpl.target') }}{{ item.targetId }}</text>
               </template>
-              <text class="v2-fav__item-time">收藏于 {{ formatDateTime(item.createdAt) }}</text>
+              <text class="v2-fav__item-time">{{ t('mini.tpl.saved-at') }} {{ formatDateTime(item.createdAt) }}</text>
             </view>
-            <text class="v2-fav__item-remove feige-press" @tap="removeItem(item)">取消收藏</text>
+            <text class="v2-fav__item-remove feige-press" @tap="removeItem(item)">{{ t('mini.tpl.remove-from-favorites') }}</text>
           </view>
         </view>
-        <view v-if="folderItemsLoadingMore" class="feige-more">正在加载更多条目…</view>
-        <view v-else-if="folderItemsMoreError" class="feige-more feige-more--error" @tap="loadMoreItems">{{ folderItemsMoreError }} · 点击重试</view>
-        <view v-else-if="folderItemsHasMore" class="feige-more" @tap="loadMoreItems">加载更多条目</view>
+        <view v-if="folderItemsLoadingMore" class="feige-more">{{ t('mini.tpl.loading-more-items') }}</view>
+        <view v-else-if="folderItemsMoreError" class="feige-more feige-more--error" @tap="loadMoreItems">{{ folderItemsMoreError }} {{ t('mini.tpl.tap-to-retry') }}</view>
+        <view v-else-if="folderItemsHasMore" class="feige-more" @tap="loadMoreItems">{{ t('mini.tpl.load-more-items') }}</view>
       </view>
 
-      <view v-if="loadingMore" class="feige-more">正在加载更多…</view>
-      <view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} · 点击重试</view>
-      <view v-else-if="hasMore" class="feige-more" @tap="loadMore">加载更多</view>
-      <view v-else-if="folders.length > 0" class="feige-more feige-more--end">没有更多收藏夹了</view>
+      <view v-if="loadingMore" class="feige-more">{{ t('mini.tpl.loading-more') }}</view>
+      <view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} {{ t('mini.tpl.tap-to-retry') }}</view>
+      <view v-else-if="hasMore" class="feige-more" @tap="loadMore">{{ t('mini.tpl.load-more') }}</view>
+      <view v-else-if="folders.length > 0" class="feige-more feige-more--end">{{ t('mini.tpl.no-more-folders') }}</view>
     </view>
     <!-- ══════ 业务芯 end ══════ -->
   </view>
 </template>
 
 <script setup lang="ts">
+import { useMiniI18n } from '../../i18n'
 import { useFontScale } from '../../shared/theme'
 
 /**
@@ -107,6 +108,7 @@ import { contentDetailPath } from '../../pages/shared/content-status'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { t } = useMiniI18n()
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 type FavoriteFolder = components['schemas']['FavoriteFolder']
@@ -114,10 +116,10 @@ type FavoriteItem = components['schemas']['FavoriteItem']
 
 /** FavoriteItem.targetType 契约枚举的展示名（未识别值原样展示）。 */
 const TARGET_TYPE_LABELS: Record<string, string> = {
-  CONTENT: '内容',
-  COMMENT: '评论',
-  LISTING: '商品',
-  COURSE: '课程',
+  get CONTENT() { return t('mini.enums.data.content') },
+  get COMMENT() { return t('mini.enums.data.comment') },
+  get LISTING() { return t('mini.enums.data.item') },
+  get COURSE() { return t('mini.enums.data.course') },
 }
 
 const state = ref<PagePhase>('loading')
@@ -193,7 +195,7 @@ async function loadMore(): Promise<void> {
     nextCursor.value = page.nextCursor
     hasMore.value = page.hasMore && page.nextCursor !== null
   } catch (cause) {
-    moreError.value = errorTextOf(cause, '加载更多失败')
+    moreError.value = errorTextOf(cause, t('mini.common.loadMoreFailed'))
   } finally {
     loadingMore.value = false
   }
@@ -272,7 +274,7 @@ function openItem(item: FavoriteItem): void {
 async function manageFolder(folder: FavoriteFolder): Promise<void> {
   const isPublic = folder.visibility === 'PUBLIC'
   const choice = await Taro.showActionSheet({
-    itemList: ['重命名', isPublic ? '设为私密' : '设为公开', '删除收藏夹'],
+    itemList: ['重命名', isPublic ? '设为私密' : '设为公开', t('mini.tpl.delete-folder')],
   })
   if (choice.tapIndex === 0) {
     // editable/placeholderText 是微信端支持的扩展字段，当前 @tarojs/taro 的 Option 类型未收录：
@@ -303,7 +305,7 @@ async function manageFolder(folder: FavoriteFolder): Promise<void> {
   }
   if (choice.tapIndex === 2) {
     const confirmed = await Taro.showModal({
-      title: '删除收藏夹',
+      get title() { return t('mini.enums.data.delete-folder') },
       content: `「${folder.name}」及其中 ${folder.itemCount} 条收藏将被移除`,
     })
     if (!confirmed.confirm) return
@@ -314,9 +316,9 @@ async function manageFolder(folder: FavoriteFolder): Promise<void> {
         selectedFolder.value = null
         folderItems.value = []
       }
-      Taro.showToast({ title: '已删除', icon: 'none' })
+      Taro.showToast({ title: t('mini.common.deleted'), icon: 'none' })
     } catch (cause) {
-      Taro.showToast({ title: errorTextOf(cause, '删除失败'), icon: 'none' })
+      Taro.showToast({ title: errorTextOf(cause, t('mini.common.deleteFailed')), icon: 'none' })
     }
   }
 }
@@ -327,7 +329,7 @@ async function manageFolder(folder: FavoriteFolder): Promise<void> {
  */
 async function removeItem(item: FavoriteItem): Promise<void> {
   if (removingItemId.value) return
-  const confirmed = await Taro.showModal({ title: '取消收藏', content: '将从该收藏夹移除这条内容' })
+  const confirmed = await Taro.showModal({ title: t('mini.tpl.remove-from-favorites'), content: '将从该收藏夹移除这条内容' })
   if (!confirmed.confirm) return
   removingItemId.value = item.id
   try {

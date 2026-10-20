@@ -1,4 +1,4 @@
-﻿<template>
+<template>
   <view
     v-if="view.status === 'ok'"
     class="lowcode-node"
@@ -144,7 +144,7 @@
       <!-- 折叠面板头：点击切换展开/收起（本地 UI 态，defaultOpen 给初值） -->
       <view v-if="type === 'collapse'" class="lowcode-collapse__head" @tap.stop="collapseOpen = !collapseOpen">
         <text class="lowcode-collapse__title">{{ strProp('title') }}</text>
-        <text class="lowcode-collapse__state">{{ collapseOpen ? '收起' : '展开' }}</text>
+        <text class="lowcode-collapse__state">{{ collapseOpen ? t('mini.lowcode.collapseOpen') : t('mini.lowcode.collapseClose') }}</text>
       </view>
       <!-- 折叠体单独包一层（收起即不渲染）；其余布局子节点直接平铺——网格的格子必须是网格元素的直接子元素 -->
       <view v-if="type === 'collapse' && collapseOpen" class="lowcode-collapse__body">
@@ -273,14 +273,14 @@
       <text class="lowcode-state__title">{{ strProp('title') }}</text>
       <text v-if="strProp('description')" class="lowcode-state__description">{{ strProp('description') }}</text>
     </view>
-    <view v-else-if="type === 'loading-state'" class="lowcode-state lowcode-state--loading"><text>{{ strProp('text') || '加载中…' }}</text></view>
+    <view v-else-if="type === 'loading-state'" class="lowcode-state lowcode-state--loading"><text>{{ strProp('text') || t('mini.common.loading') }}</text></view>
     <view v-else-if="type === 'error-state'" class="lowcode-state lowcode-state--error">
-      <text>{{ strProp('title') }}</text><text v-if="boolProp('retryable')">点击重试</text>
+      <text>{{ strProp('title') }}</text><text v-if="boolProp('retryable')">{{ t('mini.lowcode.clickRetry') }}</text>
     </view>
-    <view v-else-if="type === 'load-more'" class="lowcode-load-more"><text>{{ strProp('state') === 'exhausted' ? (strProp('exhaustedText') || '没有更多了') : (strProp('text') || '加载更多') }}</text></view>
+    <view v-else-if="type === 'load-more'" class="lowcode-load-more"><text>{{ strProp('state') === 'exhausted' ? (strProp('exhaustedText') || t('mini.common.noMore')) : (strProp('text') || t('mini.common.loadMore')) }}</text></view>
     <view v-else-if="type === 'activity-entry'" class="lowcode-business-entry">
       <lowcode-image v-if="strProp('coverAssetId')" :asset="{ assetId: strProp('coverAssetId') }" fit="cover" :resolve-asset="resolveAsset" @asset-failed="reportAssetFailed" />
-      <text class="lowcode-business-entry__title">{{ strProp('title') || '活动入口' }}</text>
+      <text class="lowcode-business-entry__title">{{ strProp('title') || t('mini.lowcode.activityEntry') }}</text>
     </view>
     <lowcode-activity-countdown
       v-else-if="type === 'activity-countdown'"
@@ -290,7 +290,7 @@
     <lowcode-controlled-entry
       v-else-if="type === 'login-gate'"
       variant="login"
-      label="请先登录"
+      :label="t('mini.lowcode.loginGateLabel')"
       :hint="strProp('hint')"
     />
     <lowcode-controlled-entry
@@ -319,7 +319,7 @@
       :label="strProp('label')"
     />
     <view v-else-if="type === 'native-order-status'" class="lowcode-order-status">
-      <text class="lowcode-order-status__label">{{ strProp('statusLabel') || '订单状态' }}</text>
+      <text class="lowcode-order-status__label">{{ strProp('statusLabel') || t('mini.lowcode.orderStatusLabel') }}</text>
       <text v-for="(item, index) in orderTimeline" :key="String(item.id ?? index)" class="lowcode-order-status__item">{{ String(item.label ?? item.status ?? '') }}</text>
     </view>
     <!-- 业务展示族：帖子卡片/订单卡片/用户卡片/话题标签/统计行/价格标签/状态胶囊 -->
@@ -477,6 +477,9 @@ import LowcodeStatusPill from './components/LowcodeStatusPill.vue'
 import LowcodeContainer from './components/LowcodeContainer.vue'
 import LowcodeFormInput from './components/LowcodeFormInput.vue'
 import LowcodeFormButton from './components/LowcodeFormButton.vue'
+import { useMiniI18n } from '../../i18n'
+
+const { t } = useMiniI18n()
 
 type LowcodeComponentNode = components['schemas']['LowcodeComponentNode']
 type Asset = { assetId: string; alt?: string }
@@ -735,19 +738,19 @@ const buttonActionId = computed(() => {
   return events.find((event) => event.event === 'tap')?.actionId
 })
 
-const FALLBACK_BY_STATUS: Record<string, string> = {
-  'unknown-type': '暂不支持的组件',
-  'version-incompatible': '组件版本不受支持，请更新客户端',
-  'invalid-props': '组件配置不合法',
-  'not-implemented': '该组件在此版本暂未开放',
-  'page-safe-fallback': '页面暂时无法加载',
+const FALLBACK_KEY_BY_STATUS: Record<string, string> = {
+  'unknown-type': 'mini.lowcode.unsupportedType',
+  'version-incompatible': 'mini.lowcode.versionIncompatible',
+  'invalid-props': 'mini.lowcode.invalidProps',
+  'not-implemented': 'mini.lowcode.notImplemented',
+  'page-safe-fallback': 'mini.lowcode.pageSafeFallback',
 }
 
 const fallbackMessage = computed(() => {
   if (view.value.manifest?.fallback?.mode === 'message' && view.value.manifest.fallback.message) {
     return view.value.manifest.fallback.message
   }
-  return FALLBACK_BY_STATUS[view.value.status] ?? '组件暂时无法显示'
+  return FALLBACK_KEY_BY_STATUS[view.value.status] ? t(FALLBACK_KEY_BY_STATUS[view.value.status]) : t('mini.lowcode.componentUnavailable')
 })
 
 watch(

@@ -3,7 +3,7 @@
   <view class="v2-search feige-page">
     <!-- ══════ 顶部壳（低代码可配区） start ══════ -->
     <view class="v2-search__bar">
-      <view class="v2-search__back feige-press" aria-label="返回" @tap="goBack">
+      <view class="v2-search__back feige-press" :aria-label="t('mini.common.back')" @tap="goBack">
         <view class="feige-i feige-i-chevron-gray v2-search__back-icon" />
       </view>
       <view class="v2-search__field">
@@ -20,7 +20,7 @@
         class="v2-search__go feige-press"
         :disabled="state === 'loading' || !query.trim()"
         @tap="handleSearch"
-      >搜索</button>
+      >{{ t('mini.common.searchAction') }}</button>
     </view>
     <!-- ══════ 顶部壳 end ══════ -->
 
@@ -33,20 +33,20 @@
         class="v2-search__scope"
         :class="{ 'v2-search__scope--active': scope === 'content' }"
         @tap="switchScope('content')"
-      >内容</text>
+      >{{ t('mini.search.tabContent') }}</text>
       <text
         class="v2-search__scope"
         :class="{ 'v2-search__scope--active': scope === 'user' }"
         @tap="switchScope('user')"
-      >用户</text>
+      >{{ t('mini.search.tabUsers') }}</text>
       <text
         class="v2-search__scope"
         :class="{ 'v2-search__scope--active': scope === 'goods' }"
         @tap="switchScope('goods')"
-      >闲置</text>
+      >{{ t('mini.search.tabListings') }}</text>
     </view>
 
-    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>搜索中…</text></view>
+    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.search.searching') }}</text></view>
 
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="handleSearch" />
 
@@ -54,10 +54,10 @@
       <view class="feige-phase v2-search__empty">
         <view class="feige-empty__icon"><view class="feige-i feige-i-search-gray v2-search__empty-glyph" /></view>
         <text class="feige-empty__title">{{ emptyTitle }}</text>
-        <text v-if="searched" class="v2-search__empty-desc">没有找到相关结果，换个关键词试试</text>
+        <text v-if="searched" class="v2-search__empty-desc">{{ t('mini.search.noResults') }}</text>
       </view>
       <view v-if="!searched && scope === 'content' && hotTopics.length > 0" class="v2-search__topics">
-        <view class="v2-search__topics-head"><text class="v2-search__topics-title">热门话题</text></view>
+        <view class="v2-search__topics-head"><text class="v2-search__topics-title">{{ t('mini.tpl.hot-topics') }}</text></view>
         <view class="v2-search__hot-list">
           <view
             v-for="(topic, index) in hotTopics"
@@ -72,8 +72,8 @@
       </view>
       <view v-if="!searched && history.length > 0" class="v2-search__history">
         <view class="v2-search__history-head">
-          <text class="v2-search__history-title">搜索历史</text>
-          <text class="v2-search__history-clear feige-press" @tap="clearHistory">清空</text>
+          <text class="v2-search__history-title">{{ t('mini.tpl.search-history') }}</text>
+          <text class="v2-search__history-clear feige-press" @tap="clearHistory">{{ t('mini.tpl.clear-2') }}</text>
         </view>
         <view class="v2-search__history-chips">
           <text
@@ -88,7 +88,7 @@
 
     <!-- 闲置商品结果：封面 + 标题 + 卖家 + 价格，点击进商品视图 -->
     <view v-else-if="scope === 'goods'" class="v2-search__list">
-      <text class="v2-search__summary">共 {{ goodsItems.length }} 件结果{{ hasMore ? '，上拉加载更多' : '' }}</text>
+      <text class="v2-search__summary">{{ t('mini.tpl.total-2') }} {{ goodsItems.length }} {{ t('mini.tpl.results') }}{{ hasMore ? t('mini.tpl.pull-up-for-more') : '' }}</text>
       <view
         v-for="listing in goodsItems"
         :key="listing.id"
@@ -101,19 +101,19 @@
         </view>
         <view class="v2-search__goods-main">
           <text class="v2-search__goods-title">{{ listing.title }}</text>
-          <text class="v2-search__goods-seller">{{ listing.seller?.handle ?? '未知卖家' }}</text>
+          <text class="v2-search__goods-seller">{{ listing.seller?.handle ?? t('mini.tpl.unknown-seller') }}</text>
         </view>
         <text class="v2-search__goods-price feige-price">¥{{ goodsPriceOf(listing) }}</text>
       </view>
-      <view v-if="loadingMore" class="feige-more">正在加载更多…</view>
-      <view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} · 点击重试</view>
-      <view v-else-if="!hasMore" class="feige-more feige-more--end">没有更多结果了</view>
+      <view v-if="loadingMore" class="feige-more">{{ t('mini.tpl.loading-more') }}</view>
+      <view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} {{ t('mini.tpl.tap-to-retry') }}</view>
+      <view v-else-if="!hasMore" class="feige-more feige-more--end">{{ t('mini.tpl.no-more-results') }}</view>
     </view>
 
     <!-- 用户域结果：只渲染契约真实返回的 handle（昵称），按 userId 进用户主页。
          不渲染认证角标 / 已关注标记——UserSummary 没有这些字段，画出来就是编造。 -->
     <view v-else-if="scope === 'user'" class="v2-search__list">
-      <text class="v2-search__summary">共 {{ userItems.length }} 位用户{{ hasMore ? '，上拉加载更多' : '' }}</text>
+      <text class="v2-search__summary">{{ t('mini.tpl.total-2') }} {{ userItems.length }} {{ t('mini.tpl.users') }}{{ hasMore ? t('mini.tpl.pull-up-for-more') : '' }}</text>
       <view
         v-for="user in userItems"
         :key="user.userId"
@@ -124,13 +124,13 @@
         <text class="v2-search__user-handle">@{{ user.handle }}</text>
         <view class="feige-i feige-i-chevron-grayLight v2-search__user-arrow" />
       </view>
-      <view v-if="loadingMore" class="feige-more">正在加载更多…</view>
-      <view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} · 点击重试</view>
-      <view v-else-if="!hasMore" class="feige-more feige-more--end">没有更多结果了</view>
+      <view v-if="loadingMore" class="feige-more">{{ t('mini.tpl.loading-more') }}</view>
+      <view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} {{ t('mini.tpl.tap-to-retry') }}</view>
+      <view v-else-if="!hasMore" class="feige-more feige-more--end">{{ t('mini.tpl.no-more-results') }}</view>
     </view>
 
     <view v-else class="v2-search__list">
-      <text class="v2-search__summary">共 {{ items.length }} 条结果{{ hasMore ? '，上拉加载更多' : '' }}</text>
+      <text class="v2-search__summary">{{ t('mini.tpl.total-2') }} {{ items.length }} {{ t('mini.tpl.results-2') }}{{ hasMore ? t('mini.tpl.pull-up-for-more') : '' }}</text>
       <view
         v-for="item in items"
         :key="item.id"
@@ -138,7 +138,7 @@
         @tap="openDetail(item.id)"
       >
         <view class="v2-search__card-meta">
-          <text class="v2-search__board">{{ item.boardName || '广场' }}</text>
+          <text class="v2-search__board">{{ item.boardName || t('mini.tpl.square') }}</text>
           <text
             v-if="item.author?.handle"
             class="v2-search__author"
@@ -161,15 +161,16 @@
           ># {{ topic.name }}</text>
         </view>
       </view>
-      <view v-if="loadingMore" class="feige-more">正在加载更多…</view>
-      <view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} · 点击重试</view>
-      <view v-else-if="!hasMore" class="feige-more feige-more--end">没有更多结果了</view>
+      <view v-if="loadingMore" class="feige-more">{{ t('mini.tpl.loading-more') }}</view>
+      <view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} {{ t('mini.tpl.tap-to-retry') }}</view>
+      <view v-else-if="!hasMore" class="feige-more feige-more--end">{{ t('mini.tpl.no-more-results') }}</view>
     </view>
     <!-- ══════ 业务芯 end ══════ -->
   </view>
 </template>
 
 <script setup lang="ts">
+import { useMiniI18n } from '../../i18n'
 import { useFontScale } from '../../shared/theme'
 
 /**
@@ -182,12 +183,13 @@ import Taro, { useReachBottom } from '@tarojs/taro'
 import { getMediaDownloadUrl, searchContents, searchUsers, topicsPager, type Content, type TopicSummary, type UserSummary } from '../../services/api/content'
 import { listListings } from '../../services/api/trade'
 import type { SecondhandListing } from '../../services/api/trade'
-import { errorTextOf, STUDENT_VERIFY_GUIDE_TEXT, describePageError, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
+import { errorTextOf, studentVerifyGuideText, describePageError, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
 import { contentDetailPath, contentStateLabel, isPublicContentState } from '../../pages/shared/content-status'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { t } = useMiniI18n()
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 const state = ref<PagePhase>('empty')
@@ -214,7 +216,7 @@ const hotTopics = ref<TopicSummary[]>([])
 /** 输入框提示按域区分：用户域搜的是昵称/handle，不是内容关键词（F4 搜索三维度）。 */
 const placeholder = computed(() => {
   if (scope.value === 'goods') return '搜索闲置商品标题'
-  return scope.value === 'user' ? '搜索用户昵称' : '搜索内容关键词'
+  return scope.value === 'user' ? t('mini.tpl.search-by-nickname') : '搜索内容关键词'
 })
 
 /** 空态标题按域区分：未搜索给引导语，搜索过给"没找到"。 */
@@ -275,7 +277,7 @@ function searchFromHistory(word: string): void {
 }
 
 function bodyOf(item: Content): string {
-  if (item.accessGranted === false) return STUDENT_VERIFY_GUIDE_TEXT
+  if (item.accessGranted === false) return studentVerifyGuideText()
   return item.excerpt || item.body || ''
 }
 
@@ -366,7 +368,7 @@ async function loadMore(): Promise<void> {
       hasMore.value = page.hasMore && page.nextCursor !== null
       for (const listing of page.items) void ensureGoodsCover(listing)
     } catch (cause) {
-      moreError.value = errorTextOf(cause, '加载更多失败')
+      moreError.value = errorTextOf(cause, t('mini.common.loadMoreFailed'))
     } finally {
       loadingMore.value = false
     }
@@ -386,7 +388,7 @@ async function loadMore(): Promise<void> {
       userCursor.value = page.nextCursor
       hasMore.value = page.hasMore && page.nextCursor !== null
     } catch (cause) {
-      moreError.value = errorTextOf(cause, '加载更多失败')
+      moreError.value = errorTextOf(cause, t('mini.common.loadMoreFailed'))
     } finally {
       loadingMore.value = false
     }
@@ -405,7 +407,7 @@ async function loadMore(): Promise<void> {
     nextCursor.value = page.nextCursor
     hasMore.value = page.hasMore && page.nextCursor !== null
   } catch (cause) {
-    moreError.value = errorTextOf(cause, '加载更多失败')
+    moreError.value = errorTextOf(cause, t('mini.common.loadMoreFailed'))
   } finally {
     loadingMore.value = false
   }

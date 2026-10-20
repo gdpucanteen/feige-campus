@@ -1,0 +1,1 @@
+﻿{"code":"CAPABILITY_NOT_CONFIGURED","number":10008,"httpStatus":503,"message":"当前环境未配置微信支付验签材料（feige.v2.payment.wechat.enabled 未开启），回调验签拒绝执行，报文不进收件箱也不产生任何资金事实","traceId":"a2b2a9ef54e046baad32e97b0d597f66","retryable":false,"details":{}}

@@ -4,14 +4,14 @@
   <!-- ══════ 顶部壳 end ══════ -->
   <view class="v2-settings">
     <!-- ══════ 业务芯（硬编码） start ══════ -->
-    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>加载中…</text></view>
+    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.tpl.loading-2') }}</text></view>
 
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
     <view v-else class="v2-settings__body">
       <!-- 私信策略：四档单选；拒绝统一 ACCESS_DENIED，不回带策略名，页面也不承诺"对方能探测到你的设置" -->
       <view class="v2-settings__card">
-        <text class="v2-settings__card-title">谁可以私信我</text>
+        <text class="v2-settings__card-title">{{ t('mini.settings.dmPermissionTitle') }}</text>
         <view
           v-for="option in DM_OPTIONS"
           :key="option.value"
@@ -27,11 +27,33 @@
         </view>
       </view>
 
+      <!-- 语言（R-12 第三批）：四语言即时切换并持久化（setLocale 写 storage，重进后保持） -->
+      <view class="v2-settings__card">
+        <view class="v2-settings__card-heading">
+          <view class="v2-settings__option-main">
+            <text class="v2-settings__card-title">{{ t('mini.settings.languageTitle') }}</text>
+            <text class="v2-settings__option-hint">{{ t('mini.settings.languageHint') }}</text>
+          </view>
+        </view>
+        <view
+          v-for="option in LOCALE_OPTIONS"
+          :key="option.value"
+          class="v2-settings__option feige-press"
+          :class="{ 'v2-settings__option--active': activeLocale === option.value }"
+          @tap="setLocale(option.value)"
+        >
+          <view class="v2-settings__option-main">
+            <text class="v2-settings__option-label">{{ option.label }}</text>
+          </view>
+          <view v-if="activeLocale === option.value" class="feige-i feige-i-check-indigo v2-settings__check" />
+        </view>
+      </view>
+
       <view class="v2-settings__card v2-settings__theme-card">
         <view class="v2-settings__card-heading">
           <view class="v2-settings__option-main">
-            <text class="v2-settings__card-title">主题</text>
-            <text class="v2-settings__option-hint">选择你浏览校园内容时的显示方式</text>
+            <text class="v2-settings__card-title">{{ t('mini.settings.themeTitle') }}</text>
+            <text class="v2-settings__option-hint">{{ t('mini.settings.themeHint') }}</text>
           </view>
           <text class="v2-settings__theme-state">{{ activeThemeLabel }}</text>
         </view>
@@ -60,8 +82,8 @@
       <view class="v2-settings__card">
         <view class="v2-settings__card-heading">
           <view class="v2-settings__option-main">
-            <text class="v2-settings__card-title">字号</text>
-            <text class="v2-settings__option-hint">调整正文字号，立即生效</text>
+            <text class="v2-settings__card-title">{{ t('mini.settings.fontTitle') }}</text>
+            <text class="v2-settings__option-hint">{{ t('mini.settings.fontHint') }}</text>
           </view>
           <text class="v2-settings__theme-state">{{ activeFontLabel }}</text>
         </view>
@@ -73,7 +95,7 @@
             :class="{ 'v2-settings__font-option--active': fontScale === option.value }"
             @tap="chooseFont(option.value)"
           >
-            <text class="v2-settings__font-sample" :style="{ fontSize: option.samplePx + 'px' }">字</text>
+            <text class="v2-settings__font-sample" :style="{ fontSize: option.samplePx + 'px' }"> {{ t('mini.settings.fontSample') }}</text>
             <text class="v2-settings__theme-label">{{ option.label }}</text>
           </view>
         </view>
@@ -100,13 +122,13 @@
       <view class="v2-settings__card">
         <view class="v2-settings__card-heading">
           <view class="v2-settings__option-main">
-            <text class="v2-settings__card-title">通知偏好</text>
-            <text class="v2-settings__option-hint">关闭即不再收到该类通知，立即生效</text>
+            <text class="v2-settings__card-title">{{ t('mini.settings.notifPrefTitle') }}</text>
+            <text class="v2-settings__option-hint">{{ t('mini.settings.notifPrefHint') }}</text>
           </view>
         </view>
-        <view v-if="prefState === 'loading'" class="v2-settings__pref-state">加载中…</view>
+        <view v-if="prefState === 'loading'" class="v2-settings__pref-state">{{ t('mini.tpl.loading-2') }}</view>
         <view v-else-if="prefState === 'error'" class="v2-settings__pref-state v2-settings__pref-state--error" @tap="loadPreferences">
-          {{ prefError }} · 点击重试
+          {{ prefError }} {{ t('mini.tpl.tap-to-retry') }}
         </view>
         <template v-else>
           <view
@@ -128,15 +150,15 @@
 
       <!-- ══════ 底部壳（低代码可配区） start ══════ -->
       <button class="v2-settings__save feige-press" :disabled="phase === 'submitting'" @tap="save">
-        {{ phase === 'submitting' ? '保存中…' : '保存设置' }}
+        {{ phase === 'submitting' ? t('mini.tpl.saving') : t('mini.tpl.save-settings') }}
       </button>
       <text v-if="saveError" class="v2-settings__save-error">{{ saveError }}</text>
-      <text v-else-if="savedAt" class="v2-settings__saved">已保存 · {{ formatDateTime(savedAt) }}</text>
+      <text v-else-if="savedAt" class="v2-settings__saved">{{ t('mini.tpl.saved-2') }} {{ formatDateTime(savedAt) }}</text>
 
       <!-- 退出登录：危险操作区，二次确认后清会话 -->
       <view class="v2-settings__logout-zone">
         <button class="v2-settings__logout feige-press" :disabled="loggingOut" @tap="handleLogout">
-          {{ loggingOut ? '正在退出…' : '退出登录' }}
+          {{ loggingOut ? t('mini.tpl.signing-out') : t('mini.tpl.sign-out') }}
         </button>
       </view>
       <!-- ══════ 底部壳 end ══════ -->
@@ -160,9 +182,25 @@ import { apiClient, createTaroTokenStore } from '../../services/api/client'
 import { useFontScale, useTheme, type FontScale, type ThemeMode } from '../../shared/theme'
 import { errorTextOf, formatDateTime, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
+import { locale, setLocale, useMiniI18n } from '../../i18n'
+import type { MiniLocale } from '../../i18n'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { t } = useMiniI18n()
+
+/**
+ * 语言切换（R-12）：四语言即时生效并持久化。
+ * 语言名是母语自称（proper label），不参与翻译——env 门禁要求 en-US 无 CJK，
+ * 所以标签不放进语言包，硬编码为各自语言的原生写法。
+ */
+const LOCALE_OPTIONS: ReadonlyArray<{ value: MiniLocale; label: string }> = [
+  { value: 'zh-CN', label: '简体中文' },
+  { value: 'zh-TW', label: '繁體中文' },
+  { value: 'en-US', label: 'English' },
+  { value: 'ja-JP', label: '日本語' },
+]
+const activeLocale = computed(() => locale.value)
 const { pageMetaStyle: feigeFontScaleMeta, fontScale, setFontScale } = useFontScale()
 const tokenStore = createTaroTokenStore()
 
@@ -184,8 +222,8 @@ const DM_OPTIONS = [
 
 const THEME_OPTIONS: ReadonlyArray<{ value: ThemeMode; label: string }> = [
   { value: 'system', label: '跟随系统' },
-  { value: 'light', label: '浅色' },
-  { value: 'dark', label: '深色' },
+  { value: 'light', get label() { return t('mini.enums.data.light') } },
+  { value: 'dark', get label() { return t('mini.enums.data.dark') } },
 ]
 
 const FONT_OPTIONS: ReadonlyArray<{ value: FontScale; label: string; samplePx: number }> = [
@@ -235,12 +273,12 @@ function chooseFont(value: FontScale): void {
 
 /** 可退订类型与文案：与契约 NotificationPreferenceKind 值域一一对应（REPORT/私信/系统不可退订，服务端判定）。 */
 const NOTIFICATION_KINDS: ReadonlyArray<{ value: NotificationPreferenceKind; label: string }> = [
-  { value: 'COMMENT', label: '评论' },
-  { value: 'REPLY', label: '回复' },
-  { value: 'LIKE', label: '点赞' },
-  { value: 'COLLECT', label: '收藏' },
-  { value: 'REPOST', label: '转发' },
-  { value: 'FOLLOW', label: '关注' },
+  { value: 'COMMENT', get label() { return t('mini.enums.data.comment') } },
+  { value: 'REPLY', label: t('mini.common.replyAction') },
+  { value: 'LIKE', get label() { return t('mini.enums.data.like') } },
+  { value: 'COLLECT', label: t('mini.common.favorite') },
+  { value: 'REPOST', get label() { return t('mini.enums.data.repost') } },
+  { value: 'FOLLOW', label: t('mini.common.followingLabel') },
   { value: 'MENTION', label: '提及' },
 ]
 
@@ -348,9 +386,9 @@ const loggingOut = ref(false)
 async function handleLogout(): Promise<void> {
   if (loggingOut.value) return
   const confirmed = await Taro.showModal({
-    title: '退出登录',
-    content: '退出后需重新登录才能继续使用，确定退出吗？',
-    confirmText: '退出',
+    get title() { return t('mini.enums.data.sign-out') },
+    get content() { return t('mini.enums.data.you-will-need-to-sign-in-again-sign-out') },
+    get confirmText() { return t('mini.enums.data.exit') },
     confirmColor: '#ef4444',
   }).catch(() => ({ confirm: false, cancel: true } as { confirm: boolean; cancel: boolean }))
   if (!confirmed.confirm) return

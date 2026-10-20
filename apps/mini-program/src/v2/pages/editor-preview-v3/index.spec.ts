@@ -12,6 +12,23 @@ import {
   LOWCODE_PREVIEW_CHANNEL_NAME,
 } from '../../../../../../packages/api-contract/src/lowcode/preview-channel-v3'
 
+// 环境兼容（Node 26 + jsdom 下 window.localStorage 可能缺失；CI Node 22 正常）：
+// 用例需要真实 storage 语义，缺失时补内存实现，避免整份用例红在测试台架。
+if (!window.localStorage) {
+  const memory = new Map<string, string>()
+  Object.defineProperty(window, 'localStorage', {
+    configurable: true,
+    value: {
+      get length() { return memory.size },
+      clear: () => { memory.clear() },
+      getItem: (key: string) => memory.get(key) ?? null,
+      key: (index: number) => [...memory.keys()][index] ?? null,
+      removeItem: (key: string) => { memory.delete(key) },
+      setItem: (key: string, value: string) => { memory.set(key, String(value)) },
+    } as Storage,
+  })
+}
+
 class FakeChannel {
   static instances: FakeChannel[] = []
   readonly sent: unknown[] = []

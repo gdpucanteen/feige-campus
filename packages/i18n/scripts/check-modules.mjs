@@ -23,7 +23,7 @@ function flattenKeys(obj, prefix = '') {
 }
 
 const langs = ['zh-CN', 'en-US', 'zh-TW', 'ja-JP']
-const modules = ['common', 'content', 'user', 'errand', 'trade', 'social', 'payment', 'course', 'ai', 'validation', 'admin']
+const modules = ['common', 'content', 'user', 'errand', 'trade', 'social', 'payment', 'course', 'ai', 'validation', 'admin', 'mini']
 
 let hasMissing = false
 

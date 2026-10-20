@@ -1,0 +1,8 @@
+﻿本轮备份：本地产物完成，但未上传对象存储 —— 不计为可用备份
+[01:09:54] 备份开始：mysql:3306/feige_campus_v2 -> /backup/v2/full-20261020T010954Z.sql.gz
+[01:09:54] PITR 锚点：GTID 集 d8c0302b-b552-11f1-b83e-9e7b39dcccd4:1-5080（增量段从它之后开始；有 mysqlbinlog 就 --exclude-gtids 取它，
+[01:09:54]   没有则在恢复实例上 START REPLICA UNTIL SQL_AFTER_GTIDS='<事故前一刻>'——见 V2-RECOVERY-DRILL.md）
+[01:09:54] 全量对账通过：148/148 张表，产物进入压缩与校验
+[01:09:54] 全量完成：253414 字节 / 148 张表 sha256=b95221222d9b51bf4c6deaf57198413afec95fa2f03eb42ff86fc8a079b47f69
+[01:09:54] 结果：本地产物完成，但未上传跨故障域 —— 按定义不计为可用备份（不推 last_success 指标）
+本轮备份：本地产物完成，但未上传对象存储 —— 不计为可用备份

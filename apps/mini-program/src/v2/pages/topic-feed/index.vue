@@ -14,25 +14,25 @@
     <!-- ══════ 顶部壳 end ══════ -->
 
     <!-- ══════ 业务芯（硬编码） start ══════ -->
-    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>正在加载话题内容…</text></view>
+    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>{{ t('mini.topicFeed.loading') }}</text></view>
     <!-- 停用态：契约把「话题不存在或非 ACTIVE」统一收成 404，前端无从区分二者，
          故如实合并成一句「已停用或不存在」，不给重试（重试必然同样 404）。 -->
     <view v-else-if="disabled" class="feige-phase">
       <view class="feige-empty__icon"><view class="feige-i feige-i-comment-gray v2-topic-feed__empty-glyph" /></view>
-      <text class="feige-empty__title">该话题已停用或不存在</text>
-      <text class="feige-empty__copy">话题可能已被停用或删除，暂时无法查看其中的内容。</text>
+      <text class="feige-empty__title">{{ t('mini.topicFeed.emptyGoneTitle') }}</text>
+      <text class="feige-empty__copy">{{ t('mini.topicFeed.emptyGoneCopy') }}</text>
     </view>
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
     <view v-else-if="state === 'empty'" class="feige-phase">
       <view class="feige-empty__icon"><view class="feige-i feige-i-comment-gray v2-topic-feed__empty-glyph" /></view>
-      <text class="feige-empty__title">这个话题还很安静</text>
-      <text class="feige-empty__copy">暂无已通过审核的话题内容。</text>
+      <text class="feige-empty__title">{{ t('mini.topicFeed.emptyTitle') }}</text>
+      <text class="feige-empty__copy">{{ t('mini.topicFeed.emptyCopy') }}</text>
     </view>
     <view v-else class="v2-topic-feed__list">
       <view v-for="item in items" :key="item.id" class="v2-topic-feed__card feige-press" @tap="openDetail(item.id)">
         <view class="v2-topic-feed__card-head">
           <view class="feige-avatar feige-avatar--md">{{ (item.author?.handle || '同').slice(0, 1).toUpperCase() }}</view>
-          <text class="v2-topic-feed__author">{{ item.author?.handle || '校园同学' }}</text>
+          <text class="v2-topic-feed__author">{{ item.author?.handle || t('mini.tpl.campus-classmate') }}</text>
           <view v-if="item.author?.verification === 'VERIFIED'" class="feige-i feige-i-verified-blue v2-topic-feed__verified" />
           <!-- 内容状态标签（F3 §5.1 第 8 条）：话题流同样逐条过访问策略，作者本人会看到
                自己未过审/已下架的话题内容；与 feed/详情/个人主页共用同一枚工具与样式口径 -->
@@ -61,16 +61,17 @@
           </view>
         </view>
       </view>
-      <view v-if="loadingMore" class="feige-more">正在加载更多…</view>
-      <view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} · 点击重试</view>
-      <view v-else-if="!exhausted" class="feige-more" @tap="loadMore">加载更多</view>
-      <view v-else class="feige-more feige-more--end">已经到底了</view>
+      <view v-if="loadingMore" class="feige-more">{{ t('mini.common.loadingMore') }}</view>
+      <view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} {{ t('mini.tpl.tap-to-retry') }}</view>
+      <view v-else-if="!exhausted" class="feige-more" @tap="loadMore">{{ t('mini.common.loadMore') }}</view>
+      <view v-else class="feige-more feige-more--end">{{ t('mini.common.exhausted') }}</view>
     </view>
     <!-- ══════ 业务芯 end ══════ -->
   </view>
 </template>
 
 <script setup lang="ts">
+import { useMiniI18n } from '../../i18n'
 import { useFontScale } from '../../shared/theme'
 
 /**
@@ -92,13 +93,14 @@ import type { CursorPager } from '../../services/api/client'
 import { uniqueInOrder } from '../../shared/concurrency'
 import { buildShareLink } from '../../shared/share-link'
 import { copyFailureHint, copyText } from '../../shared/clipboard'
-import { errorTextOf, relativeTimeCn as relativeTimeOf, isResourceGone, STUDENT_VERIFY_GUIDE_TEXT, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
+import { errorTextOf, relativeTimeCn as relativeTimeOf, isResourceGone, studentVerifyGuideText, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import { contentDetailPath, contentStateLabel, isPublicContentState } from '../shared/content-status'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { t } = useMiniI18n()
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
-const topicId = ref(''); const topicName = ref('话题')
+const topicId = ref(''); const topicName = ref(t('mini.common.topic'))
 const state = ref<PagePhase>('loading'); const errorText = ref(''); const errorKind = ref<PageErrorKind>('error')
 const items = ref<Content[]>([]); const loadingMore = ref(false); const moreError = ref(''); const exhausted = ref(false)
 /** 停用态：话题不存在或非 ACTIVE 时契约统一返回 404，页面据此呈现独立终态。 */
@@ -145,7 +147,7 @@ async function loadMore() {
     exhausted.value = !page.hasMore
     void resolveCovers(page.items)
   } catch (error) {
-    if (generation === loadGeneration) moreError.value = errorTextOf(error, '加载更多失败')
+    if (generation === loadGeneration) moreError.value = errorTextOf(error, t('mini.common.loadMoreFailed'))
   } finally {
     loadingMore.value = false
   }
@@ -153,7 +155,7 @@ async function loadMore() {
 
 function bodyOf(item: Content): string {
   // 认证引导文案取共享常量：四处列表硬编码同一句话，改口径时会漏改，"一致"就成了假象
-  if (item.accessGranted === false) return STUDENT_VERIFY_GUIDE_TEXT
+  if (item.accessGranted === false) return studentVerifyGuideText()
   return item.excerpt || item.title || ''
 }
 
@@ -199,7 +201,7 @@ function openDetail(id: string): void { if (id) Taro.navigateTo({ url: contentDe
 async function shareTopic(): Promise<void> {
   const link = buildShareLink(`/v2/pages/topic-feed/index?id=${topicId.value}&name=${encodeURIComponent(topicName.value)}`)
   if (!link) {
-    Taro.showToast({ title: '分享链接暂不可用', icon: 'none' })
+    Taro.showToast({ title: t('mini.common.shareUnavailable'), icon: 'none' })
     return
   }
   const outcome = await copyText(link)
@@ -219,7 +221,7 @@ useReachBottom(() => { loadMore() })
 onMounted(() => {
   const params = Taro.getCurrentInstance?.().router?.params as Record<string, string | undefined> | undefined
   topicId.value = String(params?.id ?? '')
-  topicName.value = params?.name ? decodeURIComponent(String(params.name)) : '话题'
+  topicName.value = params?.name ? decodeURIComponent(String(params.name)) : t('mini.common.topic')
   load()
 })
 </script>

@@ -1,0 +1,2 @@
+Total objects: 2
+Total size: 247.560 KiB (253501 Byte)

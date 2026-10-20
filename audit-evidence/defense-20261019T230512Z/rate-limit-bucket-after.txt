@@ -1,0 +1,8 @@
+﻿bucket_rows=1
+docker : ERROR 1054 (42S22) at line 1: Unknown column 'bucket_key_prefix' in 'field list'
+所在位置 行:1 字符: 281
++ ... IMIT 15;" | docker exec -i -e MYSQL_PWD=CHANGE_ME_app_password feige- ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (ERROR 1054 (42S...in 'field list':String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
