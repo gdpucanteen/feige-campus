@@ -327,6 +327,20 @@ groups:
           summary: "死信表存在 OPEN 条目已超 30 分钟（{{ $value }} 条）"
           description: "设计上的二选一：人工授权重放（资金/交易类需 approverId）或按契约漂移登记放弃原因。现网事实：重放入口（DeadLetterReplayService#replay/confirmResolved）与放弃动作（DeadLetterEntry#abandon，资金/交易类被领域层禁掉）都已实现，但没有任何可调用的管理端/CLI 面 ⇒ 归零之前只能先定位成因并留痕；本指标会持续 >0 直到入口就绪（台账 §29.16）。"
 
+      - alert: V2DeadLetterOpenStale
+        # R-115：OPEN 死信滞留升级。V2DeadLetterOpenBacklog（warning/30m）是分诊窗；
+        # 同一批 OPEN 超 24h 不归零 = 处置流程本身失效（staging 实测 4 条 OPEN 滞留 12-15 天无人接手：
+        # chat.messageRouted×3 + announcement.published×1）。沿用已发射 gauge feige_v2_dlq_open_count{event_type}
+        # （EventBacklogGauges.java:121），不新增指标，故不动 KNOWN_UNEMITTED 注册表。
+        expr: sum by (event_type) (feige_v2_dlq_open_count) > 0
+        for: 24h
+        labels:
+          severity: critical
+        annotations:
+          runbook_url: 'docs/operations/V2-OPERATIONS.md'
+          summary: "{{ $labels.event_type }} 的 OPEN 死信已超 24h 未归零（{{ $value }} 条）"
+          description: "按 docs/operations/V2-OPERATIONS.md §2.6 处置：①两边各查一次（dead_letter_event 表 + broker feige.v2.*.dlq，两处会分手，§2.4）；②NOTIFY 类可按契约漂移登记放弃原因（DeadLetterEntry#abandon），资金/交易类禁止直接推回队列，必须 event_replay_request + approverId；③禁止 UPDATE state 消警或删行。"
+
       - alert: V2DurableJobStuck
         # RETRY 持续堆积 = 领域出口持续失败（退避已无法收敛）
         expr: sum(feige_v2_durable_job_state{state="RETRY"}) > 50

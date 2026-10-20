@@ -249,6 +249,7 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 | V2QuorumPartitionOrDown | `rabbitmq_up == 0` for 1m | critical | **未定** | — | broker 采不到 = quorum 多数派可能已失，但"是否停写"要 owner 定 |
 | V2OutboxBatchUnhealthy | `feige_v2_outbox_batch_healthy == 0` for 5m | critical | **未定** | — | 批内出现死信即不健康；与 `V2DeadLetterOpen` 的处置关系未定 |
 | V2DeadLetterOpenBacklog | `sum(feige_v2_dlq_open_count) > 0` for 30m | warning | **未定** | — | 30 分钟这个窗长是拍的，待与补偿节奏对齐 |
+| V2DeadLetterOpenStale | `sum by (event_type)(feige_v2_dlq_open_count) > 0` for 24h | critical | 否（先处置/登记放弃） | RTO 60min | R-115：OPEN 死信过 30m 分诊窗仍不归零，升级为「处置流程失效」；沿用同一 gauge 不新增指标；不自动关写入口，但 24h 内须按 V2-OPERATIONS.md §2.6 处置或登记放弃原因 |
 | V2DurableJobStuck | `sum(feige_v2_durable_job_state{state="RETRY"}) > 50` for 15m | warning | **未定** | — | 50 条与 15 分钟均无出处，待 owner 定 |
 | V2AdapterCircuitOpen | `increase(feige_v2_adapter_calls_total{outcome="circuit_open"}[5m]) > 0` for 1m | warning | 否 | 外部依赖韧性 | 熔断是保护动作；先确认是否短暂抖动，再按组件降级预案处理 |
 | V2AdapterFailRateHigh | `sum by (component)(rate(feige_v2_adapter_calls_total{outcome="fail"}[10m])) > 0.5` for 5m | critical | 否（先隔离/降级） | 外部依赖可用性 | 适配器持续失败说明供应商或凭据链路不可用，先隔离故障组件，避免扩大影响 |

@@ -1,0 +1,17 @@
+# R-115 新增告警规则片段（插入位置：docker-v2/monitoring/rules/v2-alerts.yml，feige-v2-event-bus 组，V2DeadLetterOpenBacklog 之后）
+      - alert: V2DeadLetterOpenStale
+        # R-115：OPEN 死信滞留升级。V2DeadLetterOpenBacklog（warning/30m）是分诊窗；
+        # 同一批 OPEN 超 24h 不归零 = 处置流程本身失效（staging 实测 4 条 OPEN 滞留 12-15 天无人接手：
+        # chat.messageRouted×3 + announcement.published×1）。沿用已发射 gauge feige_v2_dlq_open_count{event_type}
+        # （EventBacklogGauges.java:121），不新增指标，故不动 KNOWN_UNEMITTED 注册表。
+        expr: sum by (event_type) (feige_v2_dlq_open_count) > 0
+        for: 24h
+        labels:
+          severity: critical
+        annotations:
+          runbook_url: 'docs/operations/V2-OPERATIONS.md'
+          summary: "{{ $labels.event_type }} 的 OPEN 死信已超 24h 未归零（{{ $value }} 条）"
+          description: "按 docs/operations/V2-OPERATIONS.md §2.6 处置：①两边各查一次（dead_letter_event 表 + broker feige.v2.*.dlq，两处会分手，§2.4）；②NOTIFY 类可按契约漂移登记放弃原因（DeadLetterEntry#abandon），资金/交易类禁止直接推回队列，必须 event_replay_request + approverId；③禁止 UPDATE state 消警或删行。"
+
+# 配套：OBSERVABILITY.md §4 表格新增一行
+# | V2DeadLetterOpenStale | `sum by (event_type)(feige_v2_dlq_open_count) > 0` for 24h | critical | 否（先处置/登记放弃） | RTO 60min | R-115：OPEN 死信过 30m 分诊窗仍不归零，升级为「处置流程失效」；沿用同一 gauge 不新增指标；不自动关写入口，但 24h 内须按 V2-OPERATIONS.md §2.6 处置或登记放弃原因 |

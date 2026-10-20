@@ -1,0 +1,20 @@
+R-115 规则语法校验输出（2026-10-20T07:30 UTC）
+
+【promtool 状态】本机 Docker daemon 不可用（早前 closure 记录已证），prom/prometheus:v2.54.0 镜像不可拉，
+promtool check rules 未执行；改用 python3 + PyYAML safe_load 做结构校验（能抓缩进/冒号/层级错误，
+但不校验 PromQL 语义——语义与既有 V2DeadLetterOpenBacklog 同形，仅 for 窗长与 by(event_type) 聚合不同）。
+
+命令：
+  python -c "import yaml; d=yaml.safe_load(open('docker-v2/monitoring/rules/v2-alerts.yml',encoding='utf-8')); ..."
+
+输出：
+  rules total: 37
+  V2DeadLetterOpenStale present: True
+  event-bus group rules: ['V2OutboxBatchUnhealthy', 'V2InboxPayloadConflict', 'V2DeadLetterOpenBacklog', 'V2DeadLetterOpenStale', 'V2DurableJobStuck']
+
+结论：YAML 解析成功；新规则落在 feige-v2-event-bus 组，位置在 V2DeadLetterOpenBacklog 与 V2DurableJobStuck 之间。
+CI 门禁侧：ci-v2.yml:120-163 的 promtool/amtool 校验会在下次 PR 流水线复跑（镜像 prom/prometheus:v2.54.0 /
+prom/alertmanager:v0.27.0）。告警 severity=critical 已存在于 alertmanager 路由面（R13 未知 severity 检查不红）。
+
+staging 死信数量：环境受限未验证（本机无 mysql CLI、无 staging 隧道；DEFENSE 演练读数为 4 条 OPEN：
+chat.messageRouted×3 + announcement.published×1，滞留 12-15 天）。
