@@ -1,0 +1,53 @@
+﻿rclone mkdir :s3,provider=MinIO,access_key_id=qZCRYAtVEyrIg3he,secret_access_key=40UkQgXLJKqlpq9jMmhiwVnRt7wUDNsrzx1DvTM06Gw,endpoint=http://minio:9000:feige-v2-backup-drill
+docker : 2026/10/20 08:01:23 NOTICE: Config file "/root/.config/rclone/rclone.conf" not found - using defaults
+所在位置 行:1 字符: 324
++ ... setup.txt"; docker run --rm --network feige-v2-net feige-v2-backup:8. ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (2026/10/20 08:0... using defaults:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+2026/10/20 08:01:23 NOTICE: s3: s3 provider "MinIO" not known - please set correctly
+2026/10/20 08:01:23 ERROR : Attempt 1/3 failed with 1 errors and: operation error S3: CreateBucket, resolve auth scheme
+: resolve endpoint: endpoint rule error, Custom endpoint `http` was not a valid URI
+2026/10/20 08:01:23 ERROR : Attempt 2/3 failed with 1 errors and: operation error S3: CreateBucket, resolve auth scheme
+: resolve endpoint: endpoint rule error, Custom endpoint `http` was not a valid URI
+2026/10/20 08:01:23 ERROR : Attempt 3/3 failed with 1 errors and: operation error S3: CreateBucket, resolve auth scheme
+: resolve endpoint: endpoint rule error, Custom endpoint `http` was not a valid URI
+2026/10/20 08:01:23 NOTICE: Failed to mkdir: operation error S3: CreateBucket, resolve auth scheme: resolve endpoint: e
+ndpoint rule error, Custom endpoint `http` was not a valid URI
+docker : 2026/10/20 08:01:23 NOTICE: Config file "/root/.config/rclone/rclone.conf" not found - using defaults
+所在位置 行:1 字符: 460
++ ... setup.txt"; docker run --rm --network feige-v2-net feige-v2-backup:8. ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (2026/10/20 08:0... using defaults:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+2026/10/20 08:01:23 NOTICE: s3: s3 provider "MinIO" not known - please set correctly
+2026/10/20 08:01:23 ERROR : error listing: operation error S3: ListObjects, resolve auth scheme: resolve endpoint: endp
+oint rule error, Custom endpoint `http` was not a valid URI
+2026/10/20 08:01:23 NOTICE: Failed to lsd with 2 errors: last error was: operation error S3: ListObjects, resolve auth 
+scheme: resolve endpoint: endpoint rule error, Custom endpoint `http` was not a valid URI
+docker : docker: Error response from daemon: create audit-evidence\20261020T161000Z-fix-r04\rclone-conf\rclone.conf: "a
+udit-evidence\\20261020T161000Z-fix-r04\\rclone-conf\\rclone.conf" includes invalid characters for a local volume name,
+ only "[a-zA-Z0-9][a-zA-Z0-9_.-]" are allowed. If you intended to pass a host directory, use absolute path
+所在位置 行:8 字符: 60
++ ... f", $conf); docker run --rm --network feige-v2-net -v "$cfgDir\rclone ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (docker: Error r...e absolute path:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+
+Run 'docker run --help' for more information
+docker : docker: Error response from daemon: create audit-evidence\20261020T161000Z-fix-r04\rclone-conf\rclone.conf: "a
+udit-evidence\\20261020T161000Z-fix-r04\\rclone-conf\\rclone.conf" includes invalid characters for a local volume name,
+ only "[a-zA-Z0-9][a-zA-Z0-9_.-]" are allowed. If you intended to pass a host directory, use absolute path
+所在位置 行:8 字符: 278
++ ... setup.txt"; docker run --rm --network feige-v2-net -v "$cfgDir\rclone ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (docker: Error r...e absolute path:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+
+Run 'docker run --help' for more information
+          -1 2026-10-20 08:02:05        -1 feige-v2-backup-drill
+          -1 2026-10-02 00:54:31        -1 feige-v2-media

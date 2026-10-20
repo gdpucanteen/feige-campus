@@ -1,0 +1,24 @@
+﻿{
+    "schema_version":  1,
+    "kind":  "restore-drill",
+    "run_id":  "20261020T160555Z",
+    "started_at":  "2026-10-20T08:05:55.7473728+00:00",
+    "ended_at":  null,
+    "classification":  "RUNNING",
+    "verified":  false,
+    "dry_run":  false,
+    "production_proof":  false,
+    "environment":  "staging",
+    "target_schema":  "feige_campus_v2_drill",
+    "external_dependencies":  [
+                                  "snapshot/object storage",
+                                  "isolated MySQL instance",
+                                  "Pushgateway"
+                              ],
+    "blockers":  [
+
+                 ],
+    "remediation":  [
+
+                    ]
+}

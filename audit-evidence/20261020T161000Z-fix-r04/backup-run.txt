@@ -1,0 +1,7 @@
+﻿[08:02:30] 备份开始：mysql:3306/feige_campus_v2 -> /backup/v2/full-20261020T080230Z.sql.gz
+[08:02:30] PITR 锚点：GTID 集 d8c0302b-b552-11f1-b83e-9e7b39dcccd4:1-5105（增量段从它之后开始；有 mysqlbinlog 就 --exclude-gtids 取它，
+[08:02:30]   没有则在恢复实例上 START REPLICA UNTIL SQL_AFTER_GTIDS='<事故前一刻>'——见 V2-RECOVERY-DRILL.md）
+[08:02:30] 全量对账通过：148/148 张表，产物进入压缩与校验
+[08:02:30] 全量完成：253285 字节 / 148 张表 sha256=6c8822c51c261876aaef4fd5820431c4f4e72ceeeccc46ff87fd32bb68b3cfb4
+[08:02:30] 已上传 minio:feige-v2-backup-drill/full-20261020T080230Z.sql.gz（跨故障域）并读回比对通过 sha256=6c8822c51c261876aaef4fd5820431c4f4e72ceeeccc46ff87fd32bb68b3cfb4 bytes=253285
+[08:02:30] 结果：OK（本地产物 + 跨故障域副本 + manifest）

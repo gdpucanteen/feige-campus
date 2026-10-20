@@ -1,0 +1,25 @@
+﻿docker : ERROR 1045 (28000): Access denied for user 'root'@'localhost' (using password: YES)
+所在位置 行:1 字符: 263
++ ... utf8mb4;" | docker exec -i -e MYSQL_PWD=smoke_root_edba58ccf8ebf551 f ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (ERROR 1045 (280... password: YES):String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+=== restore pulled dump ===
+docker : ERROR 1045 (28000): Access denied for user 'root'@'localhost' (using password: YES)
+所在位置 行:1 字符: 546
++ ... adCount 0 | docker exec -i -e MYSQL_PWD=smoke_root_edba58ccf8ebf551 f ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (ERROR 1045 (280... password: YES):String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+
+gzip: stdin: not in gzip format
+=== table count src vs drill ===
+docker : ERROR 1045 (28000): Access denied for user 'root'@'localhost' (using password: YES)
+所在位置 行:1 字符: 1030
++ ... _tables;" | docker exec -i -e MYSQL_PWD=smoke_root_edba58ccf8ebf551 f ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (ERROR 1045 (280... password: YES):String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
