@@ -9,6 +9,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.infrastructure.db.JooqUnitOfWork;
@@ -143,14 +148,14 @@ class PaymentBizRefIT {
         V2TestSchemas.assertUnitOfWorkBoundaryIsLive(dataSource, dsl, unitOfWork, "probe_payment_boundary");
     }
 
-    /** 四个用例租户各自登记商户号：路由表缺位的租户过不了资金校验。 */
+    /** 各用例租户各自登记商户号：路由表缺位的租户过不了资金校验（9706-9708 供 BUG-01/V96 用例）。 */
     private static MerchantRouting merchantRouting() {
         Map<String, Long> merchantToTenant = Map.of(
                 "156009701", 9701L, "156009702", 9702L, "156009703", 9703L, "156009704", 9704L,
-                "156009705", 9705L);
+                "156009705", 9705L, "156009706", 9706L, "156009707", 9707L, "156009708", 9708L);
         Map<Long, String> tenantToMerchant = Map.of(
                 9701L, "156009701", 9702L, "156009702", 9703L, "156009703", 9704L, "156009704",
-                9705L, "156009705");
+                9705L, "156009705", 9706L, "156009706", 9707L, "156009707", 9708L, "156009708");
         return MerchantRouting.forWechatFamily(merchantToTenant, tenantToMerchant);
     }
 
@@ -276,6 +281,139 @@ class PaymentBizRefIT {
                 .as("钱包恰好到账一次").isEqualTo(Money.ofCnyMinor(2_000L));
     }
 
+    // ------------------------------------------------------------------ BUG-01 / V96：担保 live 唯一
+
+    @Test
+    @DisplayName("V96 真库并发：同一担保 bizId 两路直插，只允许一张 live 单，输家 409 担保冲突（不是 500）")
+    void escrowLiveUniqueRejectsConcurrentDuplicateInsert() throws Exception {
+        long tenant = 9706L;
+        PublicId owner = PublicId.random();
+        LedgerAccount wallet = openWallet(tenant, owner);
+        LedgerAccount payee = openWallet(tenant, PublicId.random());
+        PublicId bizId = PublicId.random();
+        PaymentOrder first = escrowOrder(tenant, owner, wallet, payee, bizId);
+        PaymentOrder second = escrowOrder(tenant, owner, wallet, payee, bizId);
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch go = new CountDownLatch(1);
+        List<Future<V2Exception>> results = new ArrayList<>();
+        for (PaymentOrder order : List.of(first, second)) {
+            results.add(pool.submit(() -> {
+                ready.countDown();
+                go.await(5, TimeUnit.SECONDS);
+                try {
+                    orders.insert(order);
+                    return null;
+                } catch (V2Exception ex) {
+                    return ex;
+                }
+            }));
+        }
+        try {
+            assertThat(ready.await(5, TimeUnit.SECONDS)).as("两个插入线程都就绪").isTrue();
+            go.countDown();
+            List<V2Exception> failures = new ArrayList<>();
+            int successes = 0;
+            for (Future<V2Exception> result : results) {
+                V2Exception failure = result.get(10, TimeUnit.SECONDS);
+                if (failure == null) {
+                    successes++;
+                } else {
+                    failures.add(failure);
+                }
+            }
+            assertThat(successes).as("V96 唯一键只允许一张 live 担保支付单").isEqualTo(1);
+            assertThat(failures).hasSize(1);
+            assertThat(failures.get(0).errorCode())
+                    .as("输家必须是稳定 409 领域错误，不是 500；detail=%s", failures.get(0).detail())
+                    .isEqualTo(ErrorCode.PAYMENT_STATE_TRANSITION_DENIED);
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(jdbc.queryForObject("""
+                        SELECT COUNT(*) FROM payment_order
+                        WHERE tenant_id = ? AND biz_type = 'SECONDHAND' AND biz_id = ?
+                          AND state IN ('CREATED', 'AUTHORIZED', 'PAID')""",
+                Integer.class, tenant, UuidBytes.toBytes(bizId.uuid())))
+                .as("库里恰好一张 live 担保支付单").isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("V96 真库并发：同一 bizId 两个不同幂等键并发 createPayment，恰好一张单，输家 409")
+    void concurrentCreatePaymentForSameEscrowBizYieldsOneOrder() throws Exception {
+        long tenant = 9707L;
+        PublicId owner = PublicId.random();
+        LedgerAccount wallet = openWallet(tenant, owner);
+        PublicId bizId = PublicId.random();
+        PaymentApplicationService.CreatePaymentCommand one = command(
+                tenant, owner, wallet, "SECONDHAND", bizId, "it-biz-race-a");
+        PaymentApplicationService.CreatePaymentCommand two = command(
+                tenant, owner, wallet, "SECONDHAND", bizId, "it-biz-race-b");
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch go = new CountDownLatch(1);
+        List<Future<V2Exception>> results = new ArrayList<>();
+        for (PaymentApplicationService.CreatePaymentCommand cmd : List.of(one, two)) {
+            results.add(pool.submit(() -> {
+                ready.countDown();
+                go.await(5, TimeUnit.SECONDS);
+                try {
+                    payments.createPayment(cmd);
+                    return null;
+                } catch (V2Exception ex) {
+                    return ex;
+                }
+            }));
+        }
+        try {
+            assertThat(ready.await(5, TimeUnit.SECONDS)).as("两个下单线程都就绪").isTrue();
+            go.countDown();
+            List<V2Exception> failures = new ArrayList<>();
+            int successes = 0;
+            for (Future<V2Exception> result : results) {
+                V2Exception failure = result.get(10, TimeUnit.SECONDS);
+                if (failure == null) {
+                    successes++;
+                } else {
+                    failures.add(failure);
+                }
+            }
+            assertThat(successes).as("同一担保 bizId 只能有一笔支付受理成功").isEqualTo(1);
+            assertThat(failures).hasSize(1);
+            assertThat(failures.get(0).errorCode())
+                    .as("另一路必须是 409 担保重复受理/状态冲突；detail=%s", failures.get(0).detail())
+                    .isEqualTo(ErrorCode.PAYMENT_STATE_TRANSITION_DENIED);
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(jdbc.queryForObject("""
+                        SELECT COUNT(*) FROM payment_order
+                        WHERE tenant_id = ? AND biz_type = 'SECONDHAND' AND biz_id = ?
+                          AND state IN ('CREATED', 'AUTHORIZED', 'PAID')""",
+                Integer.class, tenant, UuidBytes.toBytes(bizId.uuid())))
+                .as("并发后库里仍只有一张 live 担保支付单").isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("V96 只约束担保业务：同一钱包两笔充值（biz 为 null）可并存")
+    void topUpsRemainMultipleWithoutBizRef() {
+        long tenant = 9708L;
+        PublicId owner = PublicId.random();
+        LedgerAccount wallet = openWallet(tenant, owner);
+
+        PaymentApplicationService.CreatePaymentResult first = payments.createPayment(command(
+                tenant, owner, wallet, null, null, "it-topup-coexist-a"));
+        PaymentApplicationService.CreatePaymentResult second = payments.createPayment(command(
+                tenant, owner, wallet, null, null, "it-topup-coexist-b"));
+
+        assertThat(first.paymentOrderId()).isNotEqualTo(second.paymentOrderId());
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM payment_order WHERE tenant_id = ? AND biz_type IS NULL", Integer.class, tenant))
+                .as("充值多笔并存语义不受 V96 约束").isEqualTo(2);
+    }
+
     // ------------------------------------------------------------------ 夹具
 
     private PaymentApplicationService.CreatePaymentCommand command(long tenant, PublicId owner,
@@ -295,6 +433,14 @@ class PaymentBizRefIT {
     private LedgerAccount openWallet(long tenant, PublicId owner) {
         return ledgerStore.openAccount(LedgerAccount.open(ids.next(), tenant, LedgerAccountType.USER_WALLET,
                 owner, "CNY"));
+    }
+
+    /** 担保型支付单（SECONDHAND + 同一 bizId）：供 V96 live 唯一键的并发直插用例使用。 */
+    private PaymentOrder escrowOrder(long tenant, PublicId owner, LedgerAccount wallet, LedgerAccount payee,
+                                     PublicId bizId) {
+        return PaymentOrder.create(ids.next(), tenant, owner, wallet.accountId(), payee.accountId(),
+                merchantOf(tenant), PaymentChannel.WECHAT, Money.ofCnyMinor(2_000L), Duration.ofMinutes(30),
+                Instant.now(), "trace-v96", "SECONDHAND", bizId);
     }
 
     /** 真库之外的唯一替身：渠道是外部系统，这里只脚本化"受理"。 */

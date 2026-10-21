@@ -162,7 +162,9 @@ public final class JooqPaymentOrderRepository implements PaymentOrderRepository 
             // 的 check-then-act 在并发下会双双放行，这里由数据库裁决；输家必须是稳定 409，
             // 由命令层 abandon 幂等键（PaymentApplicationService.createPaymentInTx），
             // 不能把唯一键异常以 500 暴露给下单方。
-            if (detail.contains(ESCROW_LIVE_INDEX)) {
+            // 注意：duplicateKeyDetail 会把详情截到 300 字（排障文案），而 jOOQ 最外层
+            // DataAccessException 的 message 含完整 SQL，索引名可能被截掉；这里查完整 cause 链。
+            if (mentionsConstraint(ex, ESCROW_LIVE_INDEX)) {
                 throw ErrorCode.PAYMENT_STATE_TRANSITION_DENIED.of(
                         "业务订单已有进行中的担保支付单，拒绝重复受理：" + detail);
             }
@@ -171,6 +173,23 @@ public final class JooqPaymentOrderRepository implements PaymentOrderRepository 
             throw ErrorCode.CONFLICT.of("支付订单 " + order.orderId() + " 已存在：" + detail);
         }
         return order;
+    }
+
+    /**
+     * 在完整 cause 链的消息里找约束名（不截断）：{@code DuplicateKeys.detail} 为排障文案会截 300 字，
+     * 而 jOOQ 外层异常 message 含完整 SQL，真实索引名可能已被截掉；这里用未截断的原始消息判定。
+     */
+    private static boolean mentionsConstraint(Throwable failure, String constraintName) {
+        for (Throwable current = failure; current != null; current = current.getCause()) {
+            String message = current.getMessage();
+            if (message != null && message.contains(constraintName)) {
+                return true;
+            }
+            if (current.getCause() == current) {
+                break;
+            }
+        }
+        return false;
     }
 
     @Override
