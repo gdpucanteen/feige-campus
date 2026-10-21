@@ -26,7 +26,8 @@
    R-22 Maven 互斥、R-24/29/30 文档/CI 卫生；并**新发现并修复 R-31（CI SpotBugs 红，30 个问题/6 模块）、
    R-32（BUG-4 基线绝对路径导致 CI/异路径工作树必然红）、R-33（前端生产依赖 critical 漏洞 + CI 审计缺口）、
    R-34（CD 发布链路依赖/preflight/严格模式/备份配置等发布链路缺陷）、R-35（穷尽 bug hunt 的 P0 公开退款
-   资损 + P1 资金重复受理/身份多写事务/私信跨租户/白名单 fail-open/前端竞态等）**。
+   资损 + P1 资金重复受理/身份多写事务/私信跨租户/白名单 fail-open/前端竞态等）、R-36（契约下限/blue-green
+   前置/文档版本与计数漂移）**。
 2. **发布仍为 NO-GO**：P0 中 R-01 部署/审批、R-02 签核、R-03 数据层 HA、R-05 外部能力仍依赖仓库外环境，
    外加 R-04 真实云桶、R-09 凭据轮换、GitHub Actions 提交态绿证据不可在仓库内闭环。
 3. **结构性 P2（R-14/R-15）已结案**（行为不变、可回滚）：R-14 五刀——Trade 读/写拆分
@@ -36,7 +37,7 @@
    chat 迁移、viewer 回填（mini 103 文件/1477 tests）；可选 backlog 见 `P2-STRUCTURAL-DECISIONS.md`。
    R-12 剩余为登记例外与 en/ja 母语文案 backlog（见 `remaining-hardcoded.md`）。
 
-## 二、逐项状态（R-01 ~ R-35）
+## 二、逐项状态（R-01 ~ R-36）
 
 - **R-01**：构建半截已提交（ci-v2 `v2-image` build+push GHCR）；部署/审批骨架已加（`cd-v2.yml`，默认关闭、
   environment 审批、digest 固定、dry-run 默认 true）——**真实集群 apply/rollout/审批未执行**。
@@ -101,6 +102,11 @@
   110→289。证据：`../20261022-bug-hunt/`（security/backend/frontend/data-config/docs-contract + fixes/）。
   未修项（admin 资金 MFA、viewScope 写、WS 帧复验、PII reveal、契约豁免、证据 7 天、blue-green 切换编排）
   见各报告，仍属发布前/后续窗口。
+- **R-36（穷尽 bug hunt，文档/契约/发布闸门）**：契约覆盖下限 110→289（防丢 179 条路由假绿）；
+  cd-v2 production 增加人工 blue-green 切换前置；FINAL/台账过期 HEAD/测试数/键数/状态矛盾修正；
+  契约 README 错误码 91→92/事件 28→36、mini AGENTS Taro 4.2→4.3/21→15 页/i18n 现状、CHECKLIST
+  门禁 8→14/迁移 95→96/E 段 6→3。保留：24 条契约豁免、证据 7 天规则、blue-green 全自动编排。
+  证据：`../20261022-bug-hunt/fixes/docs-contract-P1.md`。
 
 ## 三、最终验证读数（2026-10-20 15:00 前后，HEAD `ec86f014` + 工作树）
 
@@ -118,7 +124,28 @@
 | 限流/XFF 真进程 E2E | **2/2 绿**（429 + 伪造 XFF 不能换桶） | `../20261020-rate-limit-xff-runtime/README.md` |
 | R-04 备份镜像/S3/失败路径 | 成功/失败/未配置三路径 0/3/3 + `ok/failed/skipped` | `../20261020-r04-backup-image/`、`../20261020-r04-object-storage/`、`../20261020-r04-failure-path/` |
 | R-13 安全运行时 | 空表拒绝启动/播种后启动/回调 403→放行 | `../20261020-r13-runtime/README.md` |
-| 小程序 i18n | 1826 键；mini 1477 tests；i18n 8 门禁绿 | `apps/mini-program/src/v2/i18n/remaining-hardcoded.md` |
+| 小程序 i18n | 1826 键；mini 1477 tests（历史时点）；i18n 8 门禁绿 | `apps/mini-program/src/v2/i18n/remaining-hardcoded.md` |
+
+### 2026-10-22 穷尽 bug hunt 后复跑读数（本会话最终）
+
+| 检查 | 结果 | 证据 |
+|---|---|---|
+| V2 门禁电池（14 道） | **14/14 EXIT=0** | `../20261022-bug-hunt/logs/gates-final-*.log` |
+| `verify-deploy -Environment staging` | **PASS 62 / FAIL 0 / INFO 1** | `../20261022-bug-hunt/logs/verify-deploy-staging-final-*.log` |
+| 全后端单元测试（12 模块） | **BUILD SUCCESS** | `../20261022-bug-hunt/logs/backend-unit-all.log` |
+| 后端 CI 静态档 `-Pci verify -DskipTests` | **BUILD SUCCESS，SpotBugs BugInstance 0** | `../20261022-bug-hunt/logs/backend-ci-verify.log` |
+| 干净全量集成泳道 `-Pintegration clean test` | **BUILD SUCCESS**（20:34；61 IT / 288 tests / 0/0/0；`assert-surefire` EXIT=0） | `../20261022-bug-hunt/logs/mvn-integration-clean-rerun.log`、`assert-surefire-integration-clean.log` |
+| admin 单测 | **72 files / 1092 tests 全绿** | `../20261022-bug-hunt/logs/admin-vitest-final.log` |
+| mini 单测 | **104 files / 1482 tests 全绿** | `../20261022-bug-hunt/logs/mini-vitest-final.log` |
+| 生产依赖审计 | `--audit-level=critical` **exit 0**（残留 1 个无补丁 braces high 已登记） | `../20261022-security-audit/` |
+| 契约覆盖 | 前端在调 **289/289**（下限 289） | `check-contract-sync` 现读 |
+| 迁移 | **96 V / 96 U**，连续/回滚一对一 | `check-v2-migrations` 现读 |
+
+> 首轮全量 integration 与**外部并行 Maven**（另一会话 `-Pintegration test -pl feige-bootstrap -am`，PID 3144，
+> 违反 R-22）重叠：`V2ConcurrencyGuardIT` 在 Hikari 池饱和下 9/100 注册请求 500（超时），记为**并行构建导致的
+> 假红窗口**；该进程结束后定向复跑 **7/7 全绿**（`V2ConcurrencyGuardIT-rerun3.log`），随后干净全量 integration
+> **BUILD SUCCESS**。不需要修改产品代码；但 R-22 的"启动时检查一次"仍会漏掉"运行中才启动的并发 Maven"，
+> 多会话并发时须由调度方保证。
 
 ## 四、仍不可闭环（必须保留在发布阻断清单）
 
