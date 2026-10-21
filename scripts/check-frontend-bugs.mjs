@@ -1,11 +1,13 @@
 /**
  * 前端 Bug 防御脚本 — CI 门禁检查
  * 
- * 防御以下 5 类历史 Bug 的 recurrence：
- * 
- * BUG-1: PropsPanel 缺少 PropType 渲染分支
- *   → 检查 registry/*.ts 中所有 PropType 是否在 PropsPanel.vue 有对应渲染
- * 
+ * 防御以下历史 Bug 的 recurrence：
+ *
+ * BUG-1（已退役，2026-10-22 清理）：原判据钉在已删除的 V1 路径
+ *   `apps/admin/src/views/page-builder/registry` 与 PropsPanel.vue，V2 收敛后永远覆盖 0 文件。
+ *   现行保护由 `page-editor-v3/registry-descs.spec.ts` + `registry-labels.spec.ts`
+ *   （注册表描述/标签完整性）与 `scripts/check-registry-raw-render.mjs`（渲染面）承担。
+ *
  * BUG-2: XSS sanitize 配置不一致
  *   → 检查所有 v-html 是否使用 shared.ts 的 sanitizeHtml
  * 
@@ -29,7 +31,7 @@
  *     覆盖由 registry-descs.spec.ts 承担），理由见该门禁文件头。
  */
 
-import { readFileSync, readdirSync, existsSync } from 'node:fs'
+import { readFileSync, existsSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { dirname } from 'node:path'
@@ -51,66 +53,6 @@ function readFile(path) {
   } catch {
     return ''
   }
-}
-
-// ============ BUG-1: PropsPanel 与 PropType 不一致检查 ============
-
-function checkPropTypeCoverage() {
-  console.log('\n🔍 BUG-1: 检查 PropsPanel 是否覆盖所有 PropType...')
-
-  const registryDir = join(projectRoot, 'apps/admin/src/views/page-builder/registry')
-  if (!existsSync(registryDir)) {
-    // V2-only 收敛后 page-builder（连同 registry/PropsPanel）已删除，本检查随之空转
-    console.log('  - ⚠️ BUG-1 本轮未覆盖任何文件：判据仍钉在已删除的 V1 路径'
-      + '（apps/admin/src/views/page-builder/registry），迁到 v2/page-editor-v3 之前它不构成任何保护')
-    return
-  }
-  const typesFile = readFile(join(registryDir, 'types.ts'))
-  
-  // 提取 PropType 联合类型中所有类型（跨行）
-  const propTypeMatch = typesFile.match(/export type PropType\s*=\s*([\s\S]*?)(?:\n\n|\nexport|$)/)
-  if (!propTypeMatch) {
-    warnings.push('BUG-1: 无法从 types.ts 提取 PropType 类型定义')
-    return
-  }
-  
-  const propTypesRaw = propTypeMatch[1]
-  const propTypes = [...propTypesRaw.matchAll(/'([^']+)'/g)].map(m => m[1])
-
-  // 读取 PropsPanel.vue
-  const propsPanel = readFile(join(projectRoot, 'apps/admin/src/views/page-builder/components/PropsPanel.vue'))
-  
-  for (const pt of propTypes) {
-    // 检查 PropsPanel 是否有该类型的渲染分支
-    // 支持多种匹配形式: prop.type === 'xxx' 或 type === 'xxx' 或 case 'xxx'
-    const hasBranch = propsPanel.includes(`prop.type === '${pt}'`) ||
-                      propsPanel.includes(`type === '${pt}'`) ||
-                      propsPanel.includes(`case '${pt}'`)
-    if (!hasBranch) {
-      errors.push(`BUG-1: PropsPanel.vue 缺少 PropType '${pt}' 的渲染分支`)
-    }
-  }
-  
-  // 读取所有 registry/*.ts 中 propsConfig 内实际使用的 prop type
-  // 只检查 ComponentPropConfig 的 type 字段，不检查 ComponentConfig.type（组件类型）
-  const registryFiles = readdirSync(registryDir).filter(f => f.endsWith('.ts') && f !== 'types.ts' && f !== 'common-props.ts')
-  for (const file of registryFiles) {
-    const content = readFile(join(registryDir, file))
-    // 提取 propsConfig 数组中的 type 字段
-    // 匹配模式: 在 propsConfig 上下文中的 type: 'xxx'
-    const propsConfigMatch = content.match(/propsConfig\s*:\s*\[\s*([\s\S]*?)\]/)
-    if (!propsConfigMatch) continue
-    const propsConfigContent = propsConfigMatch[1]
-    // 在 propsConfig 内容中提取 type: 'xxx'
-    const usedTypes = [...propsConfigContent.matchAll(/type:\s*'([^']+)'/g)].map(m => m[1])
-    for (const ut of usedTypes) {
-      if (!propTypes.includes(ut)) {
-        errors.push(`BUG-1: ${file} 的 propsConfig 使用了未定义的 PropType '${ut}'（不在 types.ts 的 PropType 联合类型中）`)
-      }
-    }
-  }
-  
-  console.log(`  ✓ 检查 ${propTypes.length} 个 PropType, ${registryFiles.length} 个 registry 文件`)
 }
 
 // ============ BUG-2: XSS sanitize 一致性检查 ============
@@ -198,14 +140,13 @@ function checkHardcodedChinese() {
 function checkNumberConversion() {
   console.log('\n🔍 BUG-5: 检查 CSSProperties 中缺少 Number() 转换...')
 
-  const pbDir = join(projectRoot, 'apps/admin/src/views/page-builder')
-  if (!existsSync(pbDir)) {
-    // V2-only 收敛后 page-builder 已删除，本检查随之空转
-    console.log('  - ⚠️ BUG-5 本轮未覆盖任何文件：判据仍钉在已删除的 V1 路径'
-      + '（apps/admin/src/views/page-builder），迁到 v2 页面之前它不构成任何保护')
+  // 2026-10-22 清理：V1 page-builder 已删除，判据迁到 V2 管理后台全部 .vue（原检查永远空转）
+  const adminV2Dir = join(projectRoot, 'apps/admin/src/v2')
+  if (!existsSync(adminV2Dir)) {
+    errors.push('BUG-5: apps/admin/src/v2 不存在，检查无法执行（V2-only 交付边界被破坏）')
     return
   }
-  const vueFiles = walkDir(pbDir, '.vue')
+  const vueFiles = walkDir(adminV2Dir, '.vue')
   // 分段计数快照（修复: 此前打印 warnings.length 累计值，把 BUG-4 的提示误记在 BUG-5 头上）
   const before = warnings.length
 
@@ -254,7 +195,6 @@ console.log('══════════════════════�
 console.log('  前端 Bug 防御 CI 检查')
 console.log('═══════════════════════════════════════')
 
-checkPropTypeCoverage()
 checkXssConsistency()
 checkCssTFunction()
 checkHardcodedChinese()
