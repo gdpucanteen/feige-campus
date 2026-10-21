@@ -254,10 +254,13 @@ import { errorTextOf, formatMoney, describePageError, type PageErrorKind, type P
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 import { adminModeEnabled, isAdminRole, resetAdminMode, setAdminModeEnabled } from '../shared/admin-mode'
 import { accountRestriction, alertAccountRestrictionOnEnter, formatMuteRemaining } from '../shared/account-restriction'
+// R-15 第二刀：登录态只读消费 session store（不写 storage、不改变数据获取逻辑）。
+import { useSessionStore } from '../../stores/session'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { t } = useMiniI18n()
+const sessionStore = useSessionStore()
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 const BIZ_LABELS: Record<string, string> = {
@@ -401,8 +404,11 @@ async function load(options?: { silent?: boolean }): Promise<void> {
     user.value = await me()
     // 角色不再是管理员（换号/角色被回收）时强制复位管理模式：本地开关只是阅读偏好，不构成权限
     if (!isAdminRole(user.value.role)) resetAdminMode()
-    // 被拉黑用户进任意页面都弹窗（每会话一次，模块内去重）
-    alertAccountRestrictionOnEnter()
+    // 被拉黑用户进任意页面都弹窗（每会话一次，模块内去重）。
+    // R-15 第二刀：只读消费 session store 的登录态——me() 成功即已登录场景下行为不变，
+    // 未登录（如测试桩/异常）不弹“受限”提示（受限弹窗只对已登录用户有意义）。
+    sessionStore.syncFromStorage()
+    if (sessionStore.authenticated) alertAccountRestrictionOnEnter()
     await Promise.allSettled([loadVerification(), loadSections(), loadTradeStats()])
     state.value = 'success'
   } catch (cause) {

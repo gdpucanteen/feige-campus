@@ -1,0 +1,7 @@
+﻿ErrandApplicationService.java	618
+ErrandServiceSupport.java	436
+ErrandLifecycleService.java	323
+ErrandCompletionService.java	479
+ErrandDisputeService.java	177
+ErrandSettlementService.java	206
+ErrandReadModelService.java	198

@@ -1,0 +1,616 @@
+[
+  {
+    "annotations": [
+      "@GetMapping(\"/config\")"
+    ],
+    "auditActions": [],
+    "class": "V2AdminErrandConfigController",
+    "gateKeys": [],
+    "handler": "getErrandConfig",
+    "headers": [],
+    "http": "GET",
+    "idempotency": null,
+    "path": "/api/v2/admin/errand/config",
+    "request": null,
+    "response": "ErrandConfigBoard",
+    "signature": "public ErrandConfigBoard getErrandConfig(HttpServletRequest request) {",
+    "sources": [],
+    "status": null,
+    "wire": []
+  },
+  {
+    "annotations": [
+      "@PostMapping(\"/config/drafts\")",
+      "@ResponseStatus(HttpStatus.CREATED)"
+    ],
+    "auditActions": [],
+    "class": "V2AdminErrandConfigController",
+    "gateKeys": [],
+    "handler": "createErrandConfigDraft",
+    "headers": [],
+    "http": "POST",
+    "idempotency": "requireIdempotency",
+    "path": "/api/v2/admin/errand/config/drafts",
+    "request": "ErrandConfigDraftRequest",
+    "response": "ErrandFulfillmentConfigView",
+    "signature": "public ErrandFulfillmentConfigView createErrandConfigDraft(@RequestBody @Valid ErrandConfigDraftRequest body, HttpServletRequest request) {",
+    "sources": [],
+    "status": "@ResponseStatus(HttpStatus.CREATED)",
+    "wire": []
+  },
+  {
+    "annotations": [
+      "@PostMapping(\"/config/drafts/{id}/publish\")",
+      "@ResponseStatus(HttpStatus.CREATED)"
+    ],
+    "auditActions": [
+      "CONFIG_PUBLISH"
+    ],
+    "class": "V2AdminErrandConfigController",
+    "gateKeys": [],
+    "handler": "publishErrandConfig",
+    "headers": [],
+    "http": "POST",
+    "idempotency": "requireIdempotency",
+    "path": "/api/v2/admin/errand/config/drafts/{id}/publish",
+    "request": "ErrandConfigPublishRequest",
+    "response": "ErrandFulfillmentConfigView",
+    "signature": "public ErrandFulfillmentConfigView publishErrandConfig(@PathVariable String id, @RequestBody @Valid ErrandConfigPublishRequest body, HttpServletRequest request) {",
+    "sources": [],
+    "status": "@ResponseStatus(HttpStatus.CREATED)",
+    "wire": []
+  },
+  {
+    "annotations": [
+      "@PostMapping(\"/config/rollback\")",
+      "@ResponseStatus(HttpStatus.CREATED)"
+    ],
+    "auditActions": [
+      "CONFIG_ROLLBACK"
+    ],
+    "class": "V2AdminErrandConfigController",
+    "gateKeys": [],
+    "handler": "rollbackErrandConfig",
+    "headers": [],
+    "http": "POST",
+    "idempotency": "requireIdempotency",
+    "path": "/api/v2/admin/errand/config/rollback",
+    "request": "ErrandConfigRollbackRequest",
+    "response": "ErrandFulfillmentConfigView",
+    "signature": "public ErrandFulfillmentConfigView rollbackErrandConfig(@RequestBody @Valid ErrandConfigRollbackRequest body, HttpServletRequest request) {",
+    "sources": [],
+    "status": "@ResponseStatus(HttpStatus.CREATED)",
+    "wire": []
+  },
+  {
+    "annotations": [
+      "@GetMapping(\"/orders\")"
+    ],
+    "auditActions": [],
+    "class": "V2AdminErrandOrderController",
+    "gateKeys": [],
+    "handler": "listAdminErrandOrders",
+    "headers": [],
+    "http": "GET",
+    "idempotency": null,
+    "path": "/api/v2/admin/errand/orders",
+    "request": null,
+    "response": "AdminErrandOrderPage",
+    "signature": "public AdminErrandOrderPage listAdminErrandOrders(@RequestParam(required = false) String state, @RequestParam(required = false) String blockReason, @RequestParam(required = false) String riskLevel, @RequestParam(required = false) Boolean disputeOpen, @RequestParam(required = false) Boolean pendingConfirmation, @RequestParam(required = false) String cursor, @RequestParam(defaultValue = \"20\") int limit, HttpServletRequest request) {",
+    "sources": [],
+    "status": null,
+    "wire": []
+  },
+  {
+    "annotations": [
+      "@GetMapping(\"/rescue-queue\")"
+    ],
+    "auditActions": [],
+    "class": "V2AdminErrandOrderController",
+    "gateKeys": [],
+    "handler": "listErrandRescueQueue",
+    "headers": [],
+    "http": "GET",
+    "idempotency": null,
+    "path": "/api/v2/admin/errand/rescue-queue",
+    "request": null,
+    "response": "AdminErrandOrderPage",
+    "signature": "public AdminErrandOrderPage listErrandRescueQueue(@RequestParam(required = false) String blockReason, @RequestParam(required = false) String cursor, @RequestParam(defaultValue = \"20\") int limit, HttpServletRequest request) {",
+    "sources": [],
+    "status": null,
+    "wire": []
+  },
+  {
+    "annotations": [
+      "@GetMapping(\"/orders/{id}\")"
+    ],
+    "auditActions": [],
+    "class": "V2AdminErrandOrderController",
+    "gateKeys": [
+      "emitOrOmit:AdminErrandOrderRow.itemType"
+    ],
+    "handler": "getAdminErrandOrder",
+    "headers": [],
+    "http": "GET",
+    "idempotency": null,
+    "path": "/api/v2/admin/errand/orders/{id}",
+    "request": null,
+    "response": "AdminErrandOrderDetail",
+    "signature": "public AdminErrandOrderDetail getAdminErrandOrder(@PathVariable String id, HttpServletRequest request) {",
+    "sources": [],
+    "status": null,
+    "wire": []
+  },
+  {
+    "annotations": [
+      "@PostMapping(\"/orders/{id}/contact\")"
+    ],
+    "auditActions": [
+      "ERRAND_CONTACT_VIEW"
+    ],
+    "class": "V2AdminErrandOrderController",
+    "gateKeys": [],
+    "handler": "viewAdminErrandContact",
+    "headers": [],
+    "http": "POST",
+    "idempotency": null,
+    "path": "/api/v2/admin/errand/orders/{id}/contact",
+    "request": "AdminContactRequest",
+    "response": "AdminContactView",
+    "signature": "public AdminContactView viewAdminErrandContact(@PathVariable String id, @RequestBody @Valid AdminContactRequest body, HttpServletRequest request) {",
+    "sources": [],
+    "status": null,
+    "wire": []
+  },
+  {
+    "annotations": [
+      "@PostMapping(\"/orders/{id}/receipt-code/reset\")"
+    ],
+    "auditActions": [
+      "RECEIPT_CODE_RESET"
+    ],
+    "class": "V2AdminErrandOrderController",
+    "gateKeys": [
+      "requireEmitted:AdminActionReceipt.state"
+    ],
+    "handler": "resetErrandReceiptCode",
+    "headers": [],
+    "http": "POST",
+    "idempotency": "requireIdempotencyKey",
+    "path": "/api/v2/admin/errand/orders/{id}/receipt-code/reset",
+    "request": "ReceiptResetRequest",
+    "response": "ResetReceipt",
+    "signature": "public ResetReceipt resetErrandReceiptCode(@PathVariable String id, @RequestBody @Valid ReceiptResetRequest body, HttpServletRequest request) {",
+    "sources": [],
+    "status": null,
+    "wire": [
+      "tenant"
+    ]
+  },
+  {
+    "annotations": [
+      "@GetMapping(\"/riders\")"
+    ],
+    "auditActions": [],
+    "class": "V2AdminErrandRiderController",
+    "gateKeys": [
+      "requireState:riders"
+    ],
+    "handler": "listAdminRiders",
+    "headers": [],
+    "http": "GET",
+    "idempotency": null,
+    "path": "/api/v2/admin/errand/riders",
+    "request": null,
+    "response": "AdminRiderPage",
+    "signature": "public AdminRiderPage listAdminRiders(@RequestParam(required = false) String state, @RequestParam(required = false) String cursor, @RequestParam(defaultValue = \"20\") int limit, HttpServletRequest request) {",
+    "sources": [],
+    "status": null,
+    "wire": []
+  },
+  {
+    "annotations": [
+      "@PostMapping(\"/riders/{id}/approve\")"
+    ],
+    "auditActions": [
+      "ERRAND_RIDER_APPROVE"
+    ],
+    "class": "V2AdminErrandRiderController",
+    "gateKeys": [
+      "requireEmitted:AdminActionReceipt.state"
+    ],
+    "handler": "approveErrandRider",
+    "headers": [],
+    "http": "POST",
+    "idempotency": "requireIdempotency",
+    "path": "/api/v2/admin/errand/riders/{id}/approve",
+    "request": "RiderApprovalRequest",
+    "response": "AdminActionReceipt",
+    "signature": "public AdminActionReceipt approveErrandRider(@PathVariable String id, @RequestBody @Valid RiderApprovalRequest body, HttpServletRequest request) {",
+    "sources": [],
+    "status": null,
+    "wire": [
+      "tenant"
+    ]
+  },
+  {
+    "annotations": [
+      "@PostMapping(\"/riders/{id}/qualification\")"
+    ],
+    "auditActions": [
+      "ERRAND_RIDER_QUALIFY"
+    ],
+    "class": "V2AdminErrandRiderController",
+    "gateKeys": [
+      "requireEmitted:AdminActionReceipt.state"
+    ],
+    "handler": "setErrandRiderQualification",
+    "headers": [],
+    "http": "POST",
+    "idempotency": "requireIdempotency",
+    "path": "/api/v2/admin/errand/riders/{id}/qualification",
+    "request": "RiderQualificationRequest",
+    "response": "AdminActionReceipt",
+    "signature": "public AdminActionReceipt setErrandRiderQualification(@PathVariable String id, @RequestBody @Valid RiderQualificationRequest body, HttpServletRequest request) {",
+    "sources": [],
+    "status": null,
+    "wire": [
+      "tenant"
+    ]
+  },
+  {
+    "annotations": [
+      "@PostMapping(\"/riders/{id}/service-window\")"
+    ],
+    "auditActions": [
+      "ERRAND_RIDER_SERVICE_WINDOW"
+    ],
+    "class": "V2AdminErrandRiderController",
+    "gateKeys": [
+      "requireEmitted:AdminActionReceipt.state"
+    ],
+    "handler": "setErrandRiderServiceWindow",
+    "headers": [],
+    "http": "POST",
+    "idempotency": "requireIdempotency",
+    "path": "/api/v2/admin/errand/riders/{id}/service-window",
+    "request": "RiderServiceWindowRequest",
+    "response": "AdminActionReceipt",
+    "signature": "public AdminActionReceipt setErrandRiderServiceWindow(@PathVariable String id, @RequestBody @Valid RiderServiceWindowRequest body, HttpServletRequest request) {",
+    "sources": [],
+    "status": null,
+    "wire": [
+      "tenant"
+    ]
+  },
+  {
+    "annotations": [
+      "@PostMapping(\"/riders/{id}/service-zone\")"
+    ],
+    "auditActions": [
+      "ERRAND_RIDER_SERVICE_ZONE"
+    ],
+    "class": "V2AdminErrandRiderController",
+    "gateKeys": [
+      "requireEmitted:AdminActionReceipt.state"
+    ],
+    "handler": "setErrandRiderServiceZone",
+    "headers": [],
+    "http": "POST",
+    "idempotency": "requireIdempotency",
+    "path": "/api/v2/admin/errand/riders/{id}/service-zone",
+    "request": "RiderServiceZoneRequest",
+    "response": "AdminActionReceipt",
+    "signature": "public AdminActionReceipt setErrandRiderServiceZone(@PathVariable String id, @RequestBody @Valid RiderServiceZoneRequest body, HttpServletRequest request) {",
+    "sources": [],
+    "status": null,
+    "wire": [
+      "tenant"
+    ]
+  },
+  {
+    "annotations": [
+      "@PostMapping(\"/riders/{id}/suspend\")"
+    ],
+    "auditActions": [
+      "ERRAND_RIDER_SUSPEND"
+    ],
+    "class": "V2AdminErrandRiderController",
+    "gateKeys": [
+      "requireEmitted:AdminActionReceipt.state"
+    ],
+    "handler": "suspendErrandRider",
+    "headers": [],
+    "http": "POST",
+    "idempotency": "requireIdempotency",
+    "path": "/api/v2/admin/errand/riders/{id}/suspend",
+    "request": "RiderSuspensionRequest",
+    "response": "AdminActionReceipt",
+    "signature": "public AdminActionReceipt suspendErrandRider(@PathVariable String id, @RequestBody @Valid RiderSuspensionRequest body, HttpServletRequest request) {",
+    "sources": [],
+    "status": null,
+    "wire": [
+      "tenant"
+    ]
+  },
+  {
+    "annotations": [
+      "@PostMapping(\"/riders/{id}/deny\")"
+    ],
+    "auditActions": [
+      "ERRAND_RIDER_DENY"
+    ],
+    "class": "V2AdminErrandRiderController",
+    "gateKeys": [
+      "requireEmitted:AdminActionReceipt.state"
+    ],
+    "handler": "denyErrandRider",
+    "headers": [],
+    "http": "POST",
+    "idempotency": "requireIdempotency",
+    "path": "/api/v2/admin/errand/riders/{id}/deny",
+    "request": "RiderDenialRequest",
+    "response": "AdminActionReceipt",
+    "signature": "public AdminActionReceipt denyErrandRider(@PathVariable String id, @RequestBody @Valid RiderDenialRequest body, HttpServletRequest request) {",
+    "sources": [],
+    "status": null,
+    "wire": [
+      "tenant"
+    ]
+  },
+  {
+    "annotations": [
+      "@GetMapping(\"/riders/{id}/documents\")"
+    ],
+    "auditActions": [
+      "ERRAND_RIDER_DOCUMENTS_VIEW"
+    ],
+    "class": "V2AdminErrandRiderController",
+    "gateKeys": [],
+    "handler": "riderDocuments",
+    "headers": [],
+    "http": "GET",
+    "idempotency": null,
+    "path": "/api/v2/admin/errand/riders/{id}/documents",
+    "request": null,
+    "response": "AdminRiderDocumentsView",
+    "signature": "public AdminRiderDocumentsView riderDocuments(@PathVariable String id, HttpServletRequest request) {",
+    "sources": [],
+    "status": null,
+    "wire": []
+  },
+  {
+    "annotations": [
+      "@PostMapping(\"/orders/{id}/sla-tasks\")",
+      "@ResponseStatus(HttpStatus.CREATED)"
+    ],
+    "auditActions": [],
+    "class": "V2AdminErrandRiskController",
+    "gateKeys": [
+      "requireEmitted:AdminErrandSlaTaskRow.kind",
+      "requireEmitted:AdminErrandSlaTaskRow.layer",
+      "requireEmitted:AdminErrandSlaTaskRow.status"
+    ],
+    "handler": "createErrandSlaTask",
+    "headers": [
+      "X-Errand-Task-Deduped"
+    ],
+    "http": "POST",
+    "idempotency": "requireIdempotency",
+    "path": "/api/v2/admin/errand/orders/{id}/sla-tasks",
+    "request": "ErrandSlaTaskCreateRequest",
+    "response": "AdminErrandSlaTaskRow",
+    "signature": "public AdminErrandSlaTaskRow createErrandSlaTask(@PathVariable String id, @RequestBody @Valid ErrandSlaTaskCreateRequest body, jakarta.servlet.http.HttpServletResponse response, HttpServletRequest request) {",
+    "sources": [],
+    "status": "@ResponseStatus(HttpStatus.CREATED)",
+    "wire": []
+  },
+  {
+    "annotations": [
+      "@GetMapping(\"/sla-tasks\")"
+    ],
+    "auditActions": [],
+    "class": "V2AdminErrandRiskController",
+    "gateKeys": [],
+    "handler": "listErrandSlaTasks",
+    "headers": [],
+    "http": "GET",
+    "idempotency": null,
+    "path": "/api/v2/admin/errand/sla-tasks",
+    "request": null,
+    "response": "ErrandSlaTaskPage",
+    "signature": "public ErrandSlaTaskPage listErrandSlaTasks(@RequestParam(required = false) String status, @RequestParam(required = false) String layer, @RequestParam(required = false) String kind, @RequestParam(required = false) String cursor, @RequestParam(defaultValue = \"20\") int limit, HttpServletRequest request) {",
+    "sources": [],
+    "status": null,
+    "wire": []
+  },
+  {
+    "annotations": [
+      "@PostMapping(\"/sla-tasks/{id}/close\")"
+    ],
+    "auditActions": [
+      "SLA_TASK_CLOSE"
+    ],
+    "class": "V2AdminErrandRiskController",
+    "gateKeys": [
+      "requireEmitted:AdminActionReceipt.state"
+    ],
+    "handler": "closeErrandSlaTask",
+    "headers": [],
+    "http": "POST",
+    "idempotency": "requireIdempotency",
+    "path": "/api/v2/admin/errand/sla-tasks/{id}/close",
+    "request": "ErrandSlaTaskCloseRequest",
+    "response": "AdminActionReceipt",
+    "signature": "public AdminActionReceipt closeErrandSlaTask(@PathVariable String id, @RequestBody @Valid ErrandSlaTaskCloseRequest body, HttpServletRequest request) {",
+    "sources": [],
+    "status": null,
+    "wire": [
+      "tenant"
+    ]
+  },
+  {
+    "annotations": [
+      "@PostMapping(\"/orders/{id}/risk-appeals\")",
+      "@ResponseStatus(HttpStatus.CREATED)"
+    ],
+    "auditActions": [],
+    "class": "V2AdminErrandRiskController",
+    "gateKeys": [],
+    "handler": "fileErrandRiskAppeal",
+    "headers": [],
+    "http": "POST",
+    "idempotency": "requireIdempotency",
+    "path": "/api/v2/admin/errand/orders/{id}/risk-appeals",
+    "request": "ErrandRiskAppealFileRequest",
+    "response": "AdminErrandRiskAppealRow",
+    "signature": "public AdminErrandRiskAppealRow fileErrandRiskAppeal(@PathVariable String id, @RequestBody @Valid ErrandRiskAppealFileRequest body, HttpServletRequest request) {",
+    "sources": [],
+    "status": "@ResponseStatus(HttpStatus.CREATED)",
+    "wire": []
+  },
+  {
+    "annotations": [
+      "@GetMapping(\"/risk-appeals\")"
+    ],
+    "auditActions": [],
+    "class": "V2AdminErrandRiskController",
+    "gateKeys": [],
+    "handler": "listErrandRiskAppeals",
+    "headers": [],
+    "http": "GET",
+    "idempotency": null,
+    "path": "/api/v2/admin/errand/risk-appeals",
+    "request": null,
+    "response": "ErrandRiskAppealListResponse",
+    "signature": "public ErrandRiskAppealListResponse listErrandRiskAppeals( @RequestParam(required = false) String status, HttpServletRequest request) {",
+    "sources": [],
+    "status": null,
+    "wire": []
+  },
+  {
+    "annotations": [
+      "@PostMapping(\"/risk-appeals/{id}/resolve\")"
+    ],
+    "auditActions": [
+      "RISK_APPEAL_RESOLVE"
+    ],
+    "class": "V2AdminErrandRiskController",
+    "gateKeys": [
+      "requireEmitted:AdminActionReceipt.state"
+    ],
+    "handler": "resolveErrandRiskAppeal",
+    "headers": [],
+    "http": "POST",
+    "idempotency": "requireIdempotency",
+    "path": "/api/v2/admin/errand/risk-appeals/{id}/resolve",
+    "request": "ErrandRiskAppealResolveRequest",
+    "response": "AdminActionReceipt",
+    "signature": "public AdminActionReceipt resolveErrandRiskAppeal(@PathVariable String id, @RequestBody @Valid ErrandRiskAppealResolveRequest body, HttpServletRequest request) {",
+    "sources": [],
+    "status": null,
+    "wire": [
+      "tenant"
+    ]
+  },
+  {
+    "annotations": [
+      "@PostMapping(\"/orders/{id}/dispute/resolve\")"
+    ],
+    "auditActions": [
+      "ERRAND_DISPUTE_RESOLVE"
+    ],
+    "class": "V2AdminErrandRiskController",
+    "gateKeys": [
+      "requireEmitted:AdminActionReceipt.state"
+    ],
+    "handler": "resolveErrandDispute",
+    "headers": [],
+    "http": "POST",
+    "idempotency": "requireIdempotency",
+    "path": "/api/v2/admin/errand/orders/{id}/dispute/resolve",
+    "request": "ErrandDisputeResolveRequest",
+    "response": "AdminActionReceipt",
+    "signature": "public AdminActionReceipt resolveErrandDispute(@PathVariable String id, @RequestBody @Valid ErrandDisputeResolveRequest body, HttpServletRequest request) {",
+    "sources": [],
+    "status": null,
+    "wire": [
+      "tenant"
+    ]
+  },
+  {
+    "annotations": [
+      "@PostMapping(\"/orders/{id}/post-completion-dispute/resolve\")"
+    ],
+    "auditActions": [
+      "ERRAND_DISPUTE_RESOLVE"
+    ],
+    "class": "V2AdminErrandRiskController",
+    "gateKeys": [
+      "requireEmitted:AdminActionReceipt.state"
+    ],
+    "handler": "resolveErrandPostCompletionDispute",
+    "headers": [],
+    "http": "POST",
+    "idempotency": "requireIdempotency",
+    "path": "/api/v2/admin/errand/orders/{id}/post-completion-dispute/resolve",
+    "request": "ErrandDisputeResolveRequest",
+    "response": "AdminActionReceipt",
+    "signature": "public AdminActionReceipt resolveErrandPostCompletionDispute( @PathVariable String id, @RequestBody @Valid ErrandDisputeResolveRequest body, HttpServletRequest request) {",
+    "sources": [],
+    "status": null,
+    "wire": [
+      "tenant"
+    ]
+  },
+  {
+    "annotations": [
+      "@PostMapping(\"/orders/{id}/risk\")"
+    ],
+    "auditActions": [
+      "ERRAND_RISK_MARK"
+    ],
+    "class": "V2AdminErrandRiskController",
+    "gateKeys": [
+      "requireEmitted:AdminActionReceipt.state"
+    ],
+    "handler": "markErrandRisk",
+    "headers": [],
+    "http": "POST",
+    "idempotency": "requireIdempotency",
+    "path": "/api/v2/admin/errand/orders/{id}/risk",
+    "request": "ErrandRiskMarkRequest",
+    "response": "AdminActionReceipt",
+    "signature": "public AdminActionReceipt markErrandRisk(@PathVariable String id, @RequestBody @Valid ErrandRiskMarkRequest body, HttpServletRequest request) {",
+    "sources": [],
+    "status": null,
+    "wire": [
+      "tenant"
+    ]
+  },
+  {
+    "annotations": [
+      "@PostMapping(\"/orders/{id}/rider-default\")"
+    ],
+    "auditActions": [
+      "ERRAND_RIDER_DEFAULT"
+    ],
+    "class": "V2AdminErrandRiskController",
+    "gateKeys": [
+      "requireEmitted:AdminActionReceipt.state"
+    ],
+    "handler": "declareErrandRiderDefault",
+    "headers": [],
+    "http": "POST",
+    "idempotency": "requireIdempotency",
+    "path": "/api/v2/admin/errand/orders/{id}/rider-default",
+    "request": "ErrandRiderDefaultRequest",
+    "response": "AdminActionReceipt",
+    "signature": "public AdminActionReceipt declareErrandRiderDefault( @PathVariable String id, @RequestBody @Valid ErrandRiderDefaultRequest body, HttpServletRequest request) {",
+    "sources": [],
+    "status": null,
+    "wire": [
+      "tenant"
+    ]
+  }
+]

@@ -14,7 +14,7 @@ import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.platform.operation.AdminAuditService;
 import com.feige.v2.web.error.TraceIdFilter;
-import com.feige.v2.web.rest.admin.V2AdminErrandController.AdminErrandOrderRow;
+import com.feige.v2.web.rest.admin.V2AdminErrandOrderController.AdminErrandOrderRow;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -26,10 +26,10 @@ import org.springframework.web.bind.annotation.RestController;
  * 用户跑腿档案投影（E09，{@code GET /api/v2/admin/users/{id}/errand-profile}）。
  *
  * <p>单独成控制器只因路径归属：管理端用户维度的路由挂在 {@code /api/v2/admin/users} 下，
- * 与 {@link V2AdminErrandController} 的 {@code /api/v2/admin/errand} 前缀不同源；投影所需的
+ * 与 {@link V2AdminErrandOrderController} 的 {@code /api/v2/admin/errand} 前缀不同源；投影所需的
  * 骑手切片/计数/最近订单走 {@link ErrandApplicationService#userProfile}，联系方式半区走
  * {@link ErrandContactService#profileContact}（只有脱敏号与绑定事实），最近订单的行形状与
- * 出参闸复用 {@link V2AdminErrandController#rowOf}——档案里出现的订单行必须和工作台列表逐字同形。
+ * 出参闸复用 {@link V2AdminErrandOrderController#rowOf}——档案里出现的订单行必须和工作台列表逐字同形。
  *
  * <p>敏感口径与联系方式查看同款：capability（管理角色）+ 理由（2–200，契约与
  * {@code AdminAuditService.REASON_MINIMUM} 同源）+ {@code operation_audit} 一行
@@ -121,7 +121,7 @@ public class V2AdminErrandProfileController {
                 new ErrandStatsView(profile.errandStats().publishedCount(), profile.errandStats().riddenCount(),
                         profile.errandStats().completedAsPublisher(), profile.errandStats().completedAsRider(),
                         profile.errandStats().disputesOpened()),
-                profile.recentOrders().stream().map(V2AdminErrandController::rowOf).toList(), auditedAt);
+                profile.recentOrders().stream().map(V2AdminErrandOrderController::rowOf).toList(), auditedAt);
     }
 
     // ------------------------------------------------------------------ 私有

@@ -1,0 +1,3 @@
+﻿warning: in the working copy of 'server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/ErrandApplicationService.java', LF will be replaced by CRLF the next time Git touches it
+ .../application/ErrandApplicationService.java      | 1394 +++-----------------
+ 1 file changed, 194 insertions(+), 1200 deletions(-)

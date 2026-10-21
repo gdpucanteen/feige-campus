@@ -343,6 +343,8 @@ import type { components } from '@api-schema'
 import { errorTextOf, type PagePhase } from '../shared/page-utils'
 import { assertWriteAllowed, alertAccountRestrictionOnEnter } from '../shared/account-restriction'
 import FeigeEmojiPicker from '../shared/FeigeEmojiPicker.vue'
+// R-15 第二刀：发布草稿统一经 draft store 读写（沿用既有两个 draft key，不新增 key 体系）。
+import { useDraftStore, PUBLISH_DRAFT_KEY } from '../../stores/draft'
 import FeigeBottomSheet from '../shared/FeigeBottomSheet.vue'
 import FeigeActionSheet, { type SheetAction } from '../shared/FeigeActionSheet.vue'
 import { me } from '../../services/api/identity'
@@ -501,14 +503,11 @@ onUnmounted(() => {
 type ContentKind = components['schemas']['ContentKind']
 type ContentCreateInput = components['schemas']['ContentCreateRequest']
 
-const DRAFT_KEY = 'v2_publish_draft_v2'
-/**
- * 附件草稿（论坛 P2-6）：只落"已上传成功"的那部分——`mediaId` 是**服务端事实**，
- * 跨进程存活；而本地 `filePath`（小程序临时路径）不保证存活，所以不落。此前附件整块
- * 不进草稿，直传已经成功的图在提交失败后全部白费，用户重进只能重选重传，服务端则留下
- * 一批再也没人引用的孤儿媒体。落 mediaId 后：重进即还原这批图，提交失败不必重传。
- */
-const DRAFT_MEDIA_KEY = 'v2_publish_draft_media_v2'
+// R-15 第二刀：草稿 key/序列化/损坏清理由 draft store 独占（沿用既有 v2_publish_draft_v2 /
+// v2_publish_draft_media_v2；附件只落“已上传成功”的 mediaId 服务端事实，本地临时路径不落盘）。
+const draftStore = useDraftStore()
+// 用例通过 defineExpose 断言落盘 key；值与 store 内单一来源一致（不新增第二套 key）。
+const DRAFT_KEY = PUBLISH_DRAFT_KEY
 /** 待提交的幂等键与其载荷快照：失败重试同载荷复用同键（论坛 P1-21），载荷变化即换键。 */
 let pendingIdempotencyKey = ''
 let pendingPayloadSnapshot = ''
@@ -719,26 +718,16 @@ function writeFormDraft(): void {
       : null,
     threadRootId: threadRootId.value,
   }
-  try {
-    Taro.setStorageSync(DRAFT_KEY, JSON.stringify(envelope))
-    flashDraftSaved()
-  } catch {
-    // 落盘失败不阻塞：草稿是尽力而为，正文已在编辑器里，丢的只是跨会话恢复能力
-  }
+  if (draftStore.writeFormDraft(envelope)) flashDraftSaved()
 }
 
-/** 附件草稿落盘：只留 {@code status==='done' && mediaId} 的项（同上，单一出口）。 */
+/** 附件草稿落盘：只留 {@code status==='done' && mediaId} 的项（同上，单一出口）。
+ *  实际 key/序列化/空列表删除由 draft store 负责，页面只决定“哪些算草稿”。 */
 function writeMediaDraft(): void {
   const uploaded = mediaItems.value
     .filter((item) => item.status === 'done' && item.mediaId)
     .map((item) => ({ key: item.key, mediaId: item.mediaId as string }))
-  try {
-    if (uploaded.length === 0) Taro.removeStorageSync(DRAFT_MEDIA_KEY)
-    else Taro.setStorageSync(DRAFT_MEDIA_KEY, JSON.stringify(uploaded))
-    flashDraftSaved()
-  } catch {
-    // 同上：落盘失败不阻塞发布
-  }
+  if (draftStore.writeMediaDraft(uploaded)) flashDraftSaved()
 }
 
 /**
@@ -785,27 +774,15 @@ watch(mediaItems, () => {
   mediaDraftTimer = setTimeout(writeMediaDraft, DRAFT_SAVE_DELAY)
 }, { deep: true })
 
-/** 还原"已上传成功"的附件为 done 态（filePath 留空，缩略图另取），损坏时按空列表处理。 */
+/** 还原"已上传成功"的附件为 done 态（filePath 留空，缩略图另取），损坏时按空列表处理。
+ *  校验/损坏清理由 draft store 负责；页面只负责把 {key,mediaId} 还原成可渲染的 done 项。 */
 function restoreDraftMedia(): PublishMediaItem[] {
-  try {
-    const raw = Taro.getStorageSync(DRAFT_MEDIA_KEY)
-    if (typeof raw !== 'string' || raw.length === 0) return []
-    const parsed: unknown = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return []
-    const restored: PublishMediaItem[] = []
-    for (const entry of parsed) {
-      if (entry === null || typeof entry !== 'object') continue
-      const candidate = entry as { key?: unknown; mediaId?: unknown }
-      if (typeof candidate.key !== 'string' || typeof candidate.mediaId !== 'string') continue
-      if (!candidate.mediaId) continue
-      restored.push({ key: candidate.key, filePath: '', status: 'done', mediaId: candidate.mediaId })
-      if (restored.length >= MAX_MEDIA_COUNT) break
-    }
-    return restored
-  } catch {
-    Taro.removeStorageSync(DRAFT_MEDIA_KEY)
-    return []
-  }
+  return draftStore.readMediaDraft(MAX_MEDIA_COUNT).map((entry) => ({
+    key: entry.key,
+    filePath: '',
+    status: 'done' as const,
+    mediaId: entry.mediaId,
+  }))
 }
 
 /**
@@ -906,23 +883,15 @@ function applyDraftEnvelope(envelope: Record<string, unknown>): void {
 }
 
 function restoreDraft(): void {
-  try {
-    const raw = Taro.getStorageSync(DRAFT_KEY)
-    if (typeof raw === 'string' && raw.length > 0) {
-      const parsed: unknown = JSON.parse(raw)
-      if (parsed !== null && typeof parsed === 'object') {
-        const draft = parsed as Record<string, unknown>
-        if ('form' in draft) {
-          applyDraftEnvelope(draft)
-        } else if ('kind' in draft && 'title' in draft && 'body' in draft && 'anonymous' in draft) {
-          // 旧草稿（扁平结构，上线前落盘）：只有正文四件套，其余一概不臆造
-          applyDraftForm(draft as unknown as PublishDraftEnvelope['form'])
-        }
-      }
+  // 读取 + JSON 损坏清理统一在 draft store；旧扁平草稿的字段解释仍在页面（只有正文四件套）。
+  const draft = draftStore.readFormDraft()
+  if (draft !== null) {
+    if ('form' in draft) {
+      applyDraftEnvelope(draft)
+    } else if ('kind' in draft && 'title' in draft && 'body' in draft && 'anonymous' in draft) {
+      // 旧草稿（扁平结构，上线前落盘）：只有正文四件套，其余一概不臆造
+      applyDraftForm(draft as unknown as PublishDraftEnvelope['form'])
     }
-  } catch {
-    // 草稿损坏时按空草稿处理，绝不阻塞发帖
-    Taro.removeStorageSync(DRAFT_KEY)
   }
   // 附件：已上传成功的那批（有 mediaId）还原为 done 态，缩略图按 mediaId 现取；
   // 只有本地 path、还没传完的那批无法跨进程还原，仍从空列表开始（论坛 P2-6）。
@@ -1160,8 +1129,7 @@ async function handlePublish(): Promise<void> {
     pendingIdempotencyKey = ''
     pendingPayloadSnapshot = ''
     clearPendingDraftTimers()
-    Taro.removeStorageSync(DRAFT_KEY)
-    Taro.removeStorageSync(DRAFT_MEDIA_KEY)
+    draftStore.clearDraft()
     // 2026-10-13 二轮：Threads"发完即走"——不再停留成功页等点"完成"，直接回 feed + toast。
     // 定时发布如实提示"已定时"，即时发布提示"发布成功"。
     if (scheduledAt.value) {
@@ -1213,8 +1181,7 @@ function resetForAnother(): void {
   threadRootId.value = ''
   // 正文草稿同样要删：本函数是「取消/放弃」的唯一出口（空内容离开、放弃草稿），
   // 漏删 DRAFT_KEY 的话用户点了"放弃"，下次进页面草稿还在——按钮成了骗人的。
-  Taro.removeStorageSync(DRAFT_KEY)
-  Taro.removeStorageSync(DRAFT_MEDIA_KEY)
+  draftStore.clearDraft()
   draftRestored.value = false
   published.value = null
   pendingIdempotencyKey = ''
@@ -1229,8 +1196,7 @@ function resetForAnother(): void {
 /** 一键清除冷启动恢复的草稿（用户主动放弃恢复）：清 storage + 表单复位，从头开始。 */
 function clearRestoredDraft(): void {
   clearPendingDraftTimers()
-  Taro.removeStorageSync(DRAFT_KEY)
-  Taro.removeStorageSync(DRAFT_MEDIA_KEY)
+  draftStore.clearDraft()
   form.value = { kind: 'POST', title: '', body: '', anonymous: false, visibility: 'SCHOOL_ONLY' }
   mediaItems.value = []
   selectedTopicIds.value = []

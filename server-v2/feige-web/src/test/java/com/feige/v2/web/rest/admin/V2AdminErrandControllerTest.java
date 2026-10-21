@@ -56,6 +56,10 @@ import org.springframework.test.web.servlet.MvcResult;
  * 后台跑腿工作台交付面：列表/救援队列的租户谓词与筛选透传、单单详情五段事实、
  * 两个敏感动作的审计闭环（联系方式查看理由必填且落 ERRAND_CONTACT_VIEW、收货码重置审批必带且落
  * RECEIPT_CODE_RESET）。响应里绝不出现收货码哈希/密文，审计摘要绝不携带手机号。
+ *
+ * <p>R-14（2026-10-22）把原 {@code V2AdminErrandController} 按子域拆成订单/骑手/履约配置/风控
+ * 四个同前缀控制器后，本测试类仍按**原 HTTP 端点全集**做覆盖：同一 standalone MockMvc 里注册
+ * 四个控制器，路径/注解/审计/响应形状必须与拆分前逐字一致。
  */
 @DisplayName("后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置")
 class V2AdminErrandControllerTest {
@@ -105,10 +109,16 @@ class V2AdminErrandControllerTest {
                 org.mockito.Mockito.mock(com.feige.v2.content.port.AuthorQueryPort.class);
         com.feige.v2.platform.media.MediaApplicationService mediaLibrary =
                 org.mockito.Mockito.mock(com.feige.v2.platform.media.MediaApplicationService.class);
-        mvc = V2AdminEndpointHarness.mvc(new V2AdminErrandController(errands, evidence, locations, contacts,
-                receiptCodes, configs, slaTasks, V2AdminEndpointHarness.adminAudit(audit),
-                TimeProvider.fixed(V2AdminEndpointHarness.T0), wallets, authors, riders, mediaLibrary),
-                V2AdminEndpointHarness.tenants());
+        // R-14：原单一控制器按子域拆成四个；同一 MockMvc 注册全部控制器，端点路径保持不变。
+        com.feige.v2.platform.operation.AdminAuditService adminAudit = V2AdminEndpointHarness.adminAudit(audit);
+        TimeProvider fixedTime = TimeProvider.fixed(V2AdminEndpointHarness.T0);
+        mvc = V2AdminEndpointHarness.mvcAll(V2AdminEndpointHarness.tenants(),
+                new V2AdminErrandOrderController(errands, evidence, locations, contacts, receiptCodes,
+                        adminAudit, fixedTime),
+                new V2AdminErrandRiderController(errands, adminAudit, fixedTime, wallets, authors, riders,
+                        mediaLibrary),
+                new V2AdminErrandConfigController(configs, adminAudit),
+                new V2AdminErrandRiskController(errands, slaTasks, adminAudit));
     }
 
     // ------------------------------------------------------------------ 骑手列表的 state 筛选

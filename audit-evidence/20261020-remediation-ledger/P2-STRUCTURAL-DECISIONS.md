@@ -24,7 +24,6 @@
 5. 每步单独可回滚，不把"拆类"与"行为变更"混在同一提交。
 
 ### 进度（2026-10-22：第一刀已落地，未提交 git）
-
 - **已完成第一刀（行为不变）**：从 `TradeApplicationService` 抽取 3 个纯读公开方法
   `listMine` / `findForActor` / `dueTimeouts` 及其私有辅助 `toTasks`，迁入**同包**新类
   `com.feige.v2.commerce.application.SecondhandListingReadService`；`TradeApplicationService`
@@ -47,6 +46,104 @@
 - **仍未验证**：`-Pintegration` 真库 IT 未在本刀重跑（本刀无写路径改动，风险低）；按验收门 2，
   发布前需补一次与拆分后代码同快照的集成泳道证据。
 
+### R-14 第二刀进度（2026-10-22：已完成，未提交 git）
+
+- **已完成第二刀（行为不变）**：写路径拆到同包
+  `com.feige.v2.commerce.application.SecondhandOrderService`（下单/支付/履约/退款/放款回执/
+  取消关闭改价/超时处理 + 私有辅助，762 行）与同包
+  `com.feige.v2.commerce.application.SecondhandArbitrationService`（file/submitEvidence/rule/execute
+  + requireCase，116 行）；门面保留 22 个 public 方法做委托，**事务边界 `unitOfWork.inTransaction`
+  全部留在门面**（新类不持有 `UnitOfWork`），构造器签名/调用点/public records/错误码/状态机语义零改，
+  未混入行为修复。
+- **规模与测试**：门面 1191 → 473 行（−60.3%）；三文件合计 1351 行（+160，类头/Javadoc/可见性说明）；
+  public 签名与 HEAD 快照比对 51=51 零差异；commerce 单测前后均 329（0 failures/0 errors/0 skipped），
+  kernel 21、contracts 7 不变；`-Pci verify -DskipTests` EXIT=0；ArchUnit 16/16（该命令从源码编译
+  全部 12 个 reactor 模块）；V2 门禁 `assert-v2-only`/`check-contract-sync`/`check-gate-runtime` 均 EXIT=0。
+  证据目录：`audit-evidence/20261022-r14-trade-write-split/`。
+- **并发窗口说明**：验证期间另一会话（task-37）在同一工作树跑 `feige-web -am test`，其 04:12 一次
+  基线因共享 `target/` 并发互删出现 testCompile 假红并已作废重跑；本刀命令 2 的日志时间（04:09-04:10）
+  早于该窗口，命令 3/4 经 `scripts/v2/mvn-lock.ps1` 串行执行。合并/发布前建议在无并发 Maven 的干净
+  窗口补跑一次 commerce 单测（13s 级），结果并入同目录。
+- **仍未验证**：`-Pintegration` 真库 IT 未重跑（本刀无写路径/事务语义改动）；bootstrap 装配上下文未启动
+  （ArchUnit 命令已编译全部 12 模块含 bootstrap 测试源码）。
+- **下一刀（按验收门）**：① `ErrandApplicationService`（五簇；注意 task-36 会话已在同包拆
+  `ErrandLifecycleService` 等，需合并窗口协调避免同文件并发编辑）；② `IdentityApplicationService`
+  （认证/会话/管理操作三簇，事务边界最敏感）；③ `V2AdminErrandController`（task-37 已完成第三刀，
+  见下节 Controller 子域拆分）；每刀单独可回滚，跑"模块测试 + 相关 IT + ArchUnit + V2 门禁"。
+
+
+### R-14 第三刀进度（2026-10-22：`V2AdminErrandController` 按子域拆分，已完成，未提交 git）
+
+- **已完成第三刀（行为不变）**：原 `V2AdminErrandController`（1276 行 / 27 个 `@*Mapping` 处理器 /
+  13 个构造器依赖）**整类删除**，按管理端子域拆成 4 个**同包**控制器：
+  `V2AdminErrandOrderController`（385 行 / 5 端点：列表、救援队列、详情、联系方式查看、收货码重置）、
+  `V2AdminErrandRiderController`（486 行 / 8 端点：骑手列表、审批/驳回/停用/资质/服务时段/服务区域/证件照片）、
+  `V2AdminErrandConfigController`（200 行 / 4 端点：履约配置看板/草稿/发布/回滚）、
+  `V2AdminErrandRiskController`（443 行 / 10 端点：SLA 救援任务、风险申诉、争议裁决、风险登记、骑手违约回退）。
+  四个类均保留原类级前缀 `@RequestMapping("/api/v2/admin/errand")`，方法级映射注解逐字复制 ⇒
+  **URL/HTTP method 零变化**；同包既有 `V2AdminErrandProfileController`/`V2AdminErrandZoneController` 未动。
+- **契约面零变更（逐字段 diff 为空）**：迁移前后 27=27 个端点，按 `(HTTP, path)` 对齐后
+  handler/方法注解（含 `@ResponseStatus`）/完整签名/请求体/响应类型/幂等校验/16 个审计动作码/
+  `AdminStateVocabulary` 出参闸/`X-Errand-Task-Deduped` 响应头逐字段一致；OpenAPI/契约文件零改动。
+  本类原本就是 **0 个 `@Transactional`、0 个方法级鉴权注解**（权限由 `AdminPermissionInterceptor`
+  路径规则 `/api/v2/admin/errand/**` 等承担，规则未改）——本刀未改事务/鉴权语义。
+- **共享代码放置**：5 组参数校验 helper 逐字复制 2–4 份（本包既有惯例 + 保异常码/文案不变，含
+  `requireIdempotency` 的既有"配置写操作…"文案原样保留）；`AdminActionReceipt` 在 Rider/Risk 各声明一份
+  （`check-contract-sync` H 段按 `(文件, 记录)` 逐构造点判出参闸，跨文件引用会丢形状归属；实测 H 段
+  69/69 过闸、裸发 0）。
+- **引用修正（全仓仅 3 个文件）**：`V2AdminErrandProfileController`（import/javadoc/`::rowOf`）、
+  测试台架 `V2AdminEndpointHarness`（新增 `mvcAll`，其余测试类零改）、
+  `V2AdminErrandControllerTest`（同一 MockMvc 注册 4 个控制器，原用例请求路径零改）；
+  新文件内 8 处 `原类::helper` 改各自新类静态引用。Spring 组件扫描自动装配，无需改配置。
+- **测试与门禁（全部通过）**：基线 `mvn -B -ntp -pl feige-web -am test` EXIT=0（feige-web
+  **912/0/0/0**，commerce 329 等上游逐模块计数见证据）；拆分后同命令 EXIT=0 且**逐模块计数与基线一致**；
+  `mvn -B -ntp -pl feige-web -am test-compile` EXIT=0；`mvn -B -ntp -Pci -pl feige-web -am verify -DskipTests`
+  EXIT=0；ArchUnit `V2ArchitectureCoverageTest` 7/7 + `V2ModuleArchitectureTest` 9/9（EXIT=0）；
+  V2 门禁 `assert-v2-only` / `check-contract-sync` / `check-gate-runtime` 均 EXIT=0。
+  证据目录：`audit-evidence/20261022-r14-admin-errand-controller-split/`（README + 端点清单 + 逐字段 diff 日志 + 全部命令日志）。
+- **并发窗口（如实登记）**：本刀基线前 2 次读数作废——① `-File` 相对路径写错（未运行 Maven）；
+  ② 同工作树另一会话并发 `-Pci verify`/ArchUnit 导致共享 `target/` 被改写、feige-web testCompile 假红（R-22）。
+  最终有效基线/复跑均取自 `mvn-lock` 空闲窗口；证据 README §6.1 有完整记录。
+- **仍未验证**：`-Pintegration` 真库 IT 未跑（本刀无写路径/DB/契约改动，发布前按验收门 2 补同快照集成证据）；
+  `feige-bootstrap` 全量单测未跑（ArchUnit 定向命令已编译全部 12 个 reactor 模块 main+test 源码）；
+  未 git commit。
+- **剩余（下一刀）**：`IdentityApplicationService`（认证/会话/管理操作三簇，事务/审计最敏感）；
+  web 层其余大控制器可按同一子域法继续拆；5 组共享参数校验可另开一刀抽 `package-private` 工具类。
+
+
+### R-14 第四刀进度（2026-10-22：ErrandApplicationService 五簇拆分，未提交 git）
+
+- **已完成第四刀（行为不变、门面委托）**：`ErrandApplicationService` 1624 行 → 门面 **618 行**
+  （−62%）；按五簇迁入**同包**新类：
+  `ErrandLifecycleService`（323 行：下单/支付回执/接单/取货/送达/骑手放弃）、
+  `ErrandCompletionService`（479 行：三种完成/自动完结/收货码/超时扫描与处置）、
+  `ErrandDisputeService`（177 行：异议/售后/风险标记）、
+  `ErrandSettlementService`（206 行：结算回执/退款审批/放款/取消/违约回退/管理员默认赔付回退）、
+  `ErrandReadModelService`（198 行：只读用例/后台工作台/用户档案投影）；
+  跨簇共享基础设施 `ErrandServiceSupport`（436 行：18 个构造器依赖 + 3 个 volatile 后置注入 +
+  订单装载/CAS 提交/审计/事件/通知/结算命令投递/重放判定等私有编排）。
+- **同包而非 `application/errand/` 子包的理由**：公开 record/enum 全部保留在门面（避免公开 API 迁移，
+  即"API 迁移窗口"那份风险）；簇需要访问门面的包内私有助手与嵌套类型，同包可保持包私有访问、
+  不必新增 public/导入面。门面保留 **35 个公开业务方法同名委托 + 3 个 setter + 全部公开
+  record/enum/常量**；构造器签名不变、内部装配五簇；Controller/worker/IT 调用点零改；
+  `@Transactional`（`unitOfWork.inTransaction`）/事件发布/幂等/状态机/异常码逐字未改。
+- **规模与等价性**：成员级静态等价检查（`audit-evidence/20261022-r14-errand-split/verify-equivalence.py`，
+  原始备份 vs 7 个新文件）**113 成员 / 0 差异**；对公开方法只比较签名（门面签名与拆分前逐字一致）。
+- **测试与门禁（全部通过）**：baseline `mvn -B -ntp -pl feige-commerce -am test` 329/0/0/0 → 拆分后同命令
+  329/0/0/0（EXIT=0，13s 级）；`mvn -B -ntp -Pci -pl feige-commerce -am verify -DskipTests` EXIT=0
+  （SpotBugs Error size 0 / No errors/warnings found）；全 reactor `mvn -B -ntp test-compile -DskipTests`
+  EXIT=0（证明 web/bootstrap/IT 调用点零改可编译）；ArchUnit `V2ArchitectureCoverageTest` 7/7 +
+  `V2ModuleArchitectureTest` 9/9（EXIT=0）；V2 门禁 `assert-v2-only` / `check-contract-sync` /
+  `check-gate-runtime` 均 EXIT=0。证据目录：`audit-evidence/20261022-r14-errand-split/`。
+- **边界（如实登记）**：① 本刀为一次机械切分（生成器生成 + 成员级等价校验），**未按五簇逐簇各跑一次
+  模块测试**（单次 commerce 全量绿 + 等价校验替代；如需严格逐簇证据，需在干净窗口逐簇重放）；
+  ② `-Pintegration` 真库 IT 未重跑（本刀无写路径/事务语义改动，发布前按验收门 2 补同快照集成证据）；
+  ③ 3 个 volatile setter 仍留门面（G-1 治理未动，按任务约束"若必须保留则保留"）；
+  ④ 簇非 Spring Bean、调用方仍走门面（后续迁移调用点不改 public API 后再提 Bean）；
+  ⑤ 未 git commit；并行会话的 `TradeApplicationService`/`Secondhand*` 文件未触碰。
+- **剩余（下一刀）**：`V2AdminErrandController`（1276 行/28 public，task-37 进行中）按管理端子域拆
+  Controller；`IdentityApplicationService`（1175 行）按注册/会话/管理操作拆；门面簇可逐步提成
+  Spring Bean 并迁移调用点（每刀单独可回滚）。
 
 ## R-15 小程序状态库（Pinia）
 
@@ -82,6 +179,21 @@
 - **下一批**：① `feed/profile/dm-list` 只读消费方接入（逐页独立 spec）；② auth 登录成功/401 后
   session `markViewer/syncFromStorage/reset`；③ `draftStore` 替代发布/编辑 event bus（先做草稿恢复 spec）；
   ④ 禁止 store 与页面 ref 双写、禁止新增第二 token storage。
+
+### R-15 进度（2026-10-22 第二刀完成，未提交 git）
+
+- 新增 `src/v2/stores/draft.ts`（`useDraftStore`）：发布草稿单一状态源，沿用既有两个 draft key
+  （`v2_publish_draft_v2` / `v2_publish_draft_media_v2`），损坏 JSON 清 key、附件只留 `{key,mediaId}`；
+- `publish` 页草稿读写全部改经 store（写入/恢复/清除；48 个既有用例全绿，行为/文案不变）；
+- `feed`/`profile` 两页只读消费 session store（未登录不发未读请求；受限弹窗仅已登录触发；
+  数据获取逻辑未改、不写 storage）；
+- 复核结论：`editor-preview-v3` 是 **lowcode Schema 预览**（sourceId + postMessage），全仓无
+  publish↔editor-preview 的草稿/路由/event bus 传递 → 未伪造耦合；后续新增发布预览页时再接
+  `useDraftStore()`（证据：`audit-evidence/20261022-r15-pinia-second-slice/README.md`）；
+- 验证：mini `102 files / 1469 tests` 全绿、`vue-tsc --noEmit` 0、i18n 8 门禁 ✅、
+  `check-frontend-bugs.mjs` 0 errors（BUG-4 ui=151 基线未变）；
+- **下一批**：auth 登录成功/401 写 session（`markViewer/syncFromStorage/reset`）→ 其余页面只读迁移 →
+  发布预览出现时接 draftStore 第二消费方。
 
 ## 与整改台账的关系
 

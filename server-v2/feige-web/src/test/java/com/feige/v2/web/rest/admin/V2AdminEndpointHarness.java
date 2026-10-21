@@ -66,13 +66,21 @@ final class V2AdminEndpointHarness {
     }
 
     static MockMvc mvc(Object controller, TenantApplicationService tenants) {
+        return mvcAll(tenants, controller);
+    }
+
+    /**
+     * 多控制器版本：R-14 把 {@code V2AdminErrandController} 按子域拆成多个同前缀控制器后，
+     * 一个测试类需要在同一 standalone MockMvc 里保留原 HTTP 端点全集（路径不变 ⇒ 用例不变）。
+     */
+    static MockMvc mvcAll(TenantApplicationService tenants, Object... controllers) {
         JsonMapper viewMapper = JsonMapper.builder()
                 .addModule(new V2ValueJsonModule())
                 .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
                 .build();
         V2AuthenticationFilter authentication = new V2AuthenticationFilter(tenants, new JsonMapper(),
                 new V2GatewayProperties(null, false, null, null, null).publicPaths());
-        return MockMvcBuilders.standaloneSetup(controller)
+        return MockMvcBuilders.standaloneSetup(controllers)
                 .setControllerAdvice(new RestErrorHandler())
                 .setMessageConverters(new JacksonJsonHttpMessageConverter(viewMapper))
                 .addFilters(new TraceIdFilter(), authentication)

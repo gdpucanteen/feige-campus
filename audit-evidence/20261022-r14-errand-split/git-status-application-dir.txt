@@ -1,0 +1,10 @@
+﻿ M server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/ErrandApplicationService.java
+ M server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/TradeApplicationService.java
+?? server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/ErrandCompletionService.java
+?? server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/ErrandDisputeService.java
+?? server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/ErrandLifecycleService.java
+?? server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/ErrandReadModelService.java
+?? server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/ErrandServiceSupport.java
+?? server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/ErrandSettlementService.java
+?? server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/SecondhandArbitrationService.java
+?? server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/SecondhandOrderService.java

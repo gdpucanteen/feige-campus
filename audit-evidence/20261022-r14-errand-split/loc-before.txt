@@ -1,0 +1,2 @@
+﻿before: ErrandApplicationService.java	1624
+total_after(dir): Sum of 7 files

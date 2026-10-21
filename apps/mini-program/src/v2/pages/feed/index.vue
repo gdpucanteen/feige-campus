@@ -355,6 +355,8 @@ import Taro, { useDidShow, usePageScroll, usePullDownRefresh, useReachBottom, us
 import { addFavoriteItem, deleteContent, feedPager, getMediaDownloadUrl, getMediaDownloadUrls, listNotifications, react, removeReaction, repostContent, reportContent, type Content } from '../../services/api/content'
 import { V2ApiError, type CursorPager } from '../../services/api/client'
 import { me } from '../../services/api/identity'
+// R-15 第二刀：登录态只读消费 session store（不写 storage、不改变数据获取逻辑）。
+import { useSessionStore } from '../../stores/session'
 import { errorTextOf, formatCount, relativeTimeCn as relativeTimeOf, studentVerifyGuideText, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import { contentDetailPath, contentStateLabel, isPublicContentState } from '../shared/content-status'
 import { recallFeedScroll, rememberFeedScroll } from '../shared/feed-scroll-memory'
@@ -385,6 +387,7 @@ import {
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { t } = useMiniI18n()
+const sessionStore = useSessionStore()
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 const TABS = [{ key: 'RECOMMEND', label: t('mini.tpl.for-you') }, { key: 'FOLLOWING', label: t('mini.common.followingLabel') }, { key: 'SCHOOL', label: t('mini.tpl.campus') }] as const
 type TabKey = (typeof TABS)[number]['key']
@@ -1410,6 +1413,10 @@ useDidShow(() => {
 let notifDotAt = 0
 useDidShow(() => {
   if (process.env.TARO_ENV !== 'weapp') return
+  // R-15 第二刀：登录态只读自 session store（token 指纹/登录态单一来源）——
+  // 未登录不请求未读数，避免一次注定 401 的请求（无红点口径不变）。
+  sessionStore.syncFromStorage()
+  if (!sessionStore.authenticated) return
   const now = Date.now()
   if (now - notifDotAt < 60000) return
   notifDotAt = now
