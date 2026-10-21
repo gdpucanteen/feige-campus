@@ -8,7 +8,7 @@
 
 | 文件 | 内容 |
 | --- | --- |
-| `openapi.yaml` | OpenAPI 3.1：**253 条路径 / 313 个操作 / 436 个 schema / 91 条 `x-error-catalog` 错误码**（2026-10-20 现读；以 `node scripts/v2/check-contract-sync.mjs --json` 为准） |
+| `openapi.yaml` | OpenAPI 3.1：**253 条路径 / 313 个操作 / 436 个 schema / 92 条 `x-error-catalog` 错误码**（2026-10-22 现读；以 `node scripts/v2/check-contract-sync.mjs --json` 为准） |
 | `events/*.yaml` | 领域事件 schema，按 `EventKind` 分类：`money` `trade` `content-access` `notification` `platform`，公共信封在 `envelope.yaml` |
 | `tests/contract.spec.ts` | 35 条契约自检：既校验本文件内部一致性，也把 `ErrorCode.java` / `ApiErrorEnvelope.java` / `EventKind.java` 与契约做**双向**比对 |
 | `generated/typescript/schema.d.ts` | `pnpm api:generate` 产出，**提交进仓库**，客户端直接消费 |
@@ -50,7 +50,7 @@ node scripts/v2/check-contract-sync.mjs      # A 前端 / B 后端 双向对账�
 ## 事件 schema 与 EventKind 对齐
 
 `events/*.yaml` 的每个键名是 `name@version`（如 `settlement.succeeded@1`），测试从 `EventKind.java` 枚举
-提取 28 个事件后做双向比对：名字集合相等、`category` 与 Java 分类一致、队列名 = `feige.v2.<category>.queue`、
+提取 36 个事件后做双向比对：名字集合相等、`category` 与 Java 分类一致、队列名 = `feige.v2.<category>.queue`、
 `requiresDurableDelivery()` 为真（money/trade）的事件必须写 `delivery: durable-required` + `ack: manual` **且不得设 TTL**，
 通知/搜索/缓存类必须设 TTL。信封 `envelope.yaml` 的 required 就是 `DomainEventEnvelope.java` 的 9 个字段。
 

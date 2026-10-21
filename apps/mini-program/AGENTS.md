@@ -2,7 +2,7 @@
 
 ## 技术栈
 
-- **框架：** Taro 4.2 + Vue3 组合式 API
+- **框架：** Taro 4.3 + Vue3 组合式 API
 - **语言：** TypeScript (严格模式)
 - **API 层：** 自研 V2 client（Taro.request 传输，契约类型来自 `packages/api-contract` 生成物）
 - **目标平台：** 微信小程序 (weapp)、H5
@@ -37,7 +37,7 @@ src/
 ├── app.config.ts      ← 全局配置 (页面路由/TabBar，只注册 v2/pages/**)
 ├── app.vue            ← 应用外壳
 ├── v2/                ← 全部页面与 API 层
-│   ├── pages/         ← 21 个主包页面（feed/dm-list/profile 为 tabBar 三入口）
+│   ├── pages/         ← 15 个主包页面（feed/dm-list/profile 为 tabBar 三入口）
 │   │   └── shared/page-utils.ts ← 五态/错误码文案/金额时间格式化
 │   └── services/api/  ← V2 client（/api/v2，401 单飞刷新、幂等键、游标分页）
 │       ├── client.ts  ← 请求核心 + token store
@@ -48,7 +48,7 @@ src/
 
 ## 页面与导航约定
 
-- 无分包：21 个页面全部在主包，路径格式 `v2/pages/<name>/index`（主包体积增长需关注，分包方案见
+- 无分包：15 个页面全部在主包，路径格式 `v2/pages/<name>/index`（主包体积增长需关注，分包方案见
   `docs/mini-program-v2-remediation-execution-plan-2026-09-29.md` T6.1）
 - 页面间跳转使用绝对路径 `Taro.navigateTo({ url: '/v2/pages/xxx/index?...' })`
 - tabBar：feed（广场）/ dm-list（消息）/ profile（我的）
@@ -109,8 +109,9 @@ pnpm test              # vitest 单元测试
 - 条件编译：使用 Taro 的 `process.env.TARO_ENV`
 - API 地址/客户端版本单一来源在 `config/index.ts` 的 `defineConstants`（按 TARO_ENV/NODE_ENV 与
   `TARO_APP_API` 环境变量解析；H5 默认空串=同源反代部署），不读 .env
-- **i18n 拍板（2026-09-29）**：小程序端当前版本**仅中文**——21 页数百条文案迁 i18n 是纯成本，
-  在出现真实多语言需求前不接入 `packages/i18n`；admin 侧的 i18n 与本端机制不对等是**已知且接受**的现状
+- **i18n（2026-10-22 更新）**：R-12 已结案——小程序已接入 `packages/i18n`，当前四语言 **1826 键**、
+  页面模板硬编码 **0**、脚本代码级仅 3 条登记例外，`pnpm --filter @feige/i18n test` 8 道门禁常驻；
+  仅剩 en 母语审校 / ja 母语翻译 backlog（见 `src/v2/i18n/remaining-hardcoded.md`）
 - **上线前置**：`project.config.json` 的 `appid` 仍为 `touristappid` 占位，发布前必须替换为真实 appid
   并在微信后台配置合法域名与《用户隐私保护指引》（见执行文档 T4.1）
 - **暗色模式现状**：原生导航栏/窗口/tabBar 跟随系统深色（theme.json 变量）；

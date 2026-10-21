@@ -97,7 +97,8 @@ node scripts/v2/check-contract-sync.mjs   # 契约 ↔ 前端调用点 ↔ Contr
 
 ### 2.1 CI 接线表（哪道门禁真在跑、它的下限是从哪一次实测来的）
 
-`.github/workflows/ci-v2.yml` 里现在有 8 道门禁（观测面那批 promtool / 指标对账 / 告警投递的门禁另计，
+`.github/workflows/ci-v2.yml` 里现在有 14 道 V2 门禁（`check-gate-runtime` 现读 `invokedCount=33`，含自检调用；
+观测面那批 promtool / 指标对账 / 告警投递的门禁另计，
 见 `docs/architecture-v2/OBSERVABILITY.md` 与 R1–R14 那组对账）。**"接进 CI"和"在 CI 里真的会判"不是一回事**——
 本轮就是按这个标准重画的：每条下限都要指得回一次带原始输出的读数。
 
@@ -105,9 +106,9 @@ node scripts/v2/check-contract-sync.mjs   # 契约 ↔ 前端调用点 ↔ Contr
 |---|---|---|---|
 | `assert-v2-only` | v2-purity、v2-frontend | — | `hits=0`（exempted=7 是显式豁免清单） |
 | `check-schema-catalog` | v2-purity | — | `problems=0` |
-| `check-contract-sync` | v2-purity | — | A 侧无断链；E 段"未判分"那 6 条不是绿灯也不是红灯 |
+| `check-contract-sync` | v2-purity | — | A 侧无断链；E 段"未判分"那 3 条不是绿灯也不是红灯；后端覆盖下限 289（2026-10-22 由 110 上调，只许涨不许跌） |
 | `check-sql-shape` | v2-purity | **同 job 另立一步跑 `--self-test`** | 0 违规（当前扫到 7 处 ODKU 站点、1 处自引用列） |
-| `check-v2-migrations` | v2-purity | 同上（9/9 条符合预期） | V1..V95 连续、回滚一对一、`ignored*=0`（2026-10-20 现读 95 V / 95 U） |
+| `check-v2-migrations` | v2-purity | 同上（9/9 条符合预期） | V1..V96 连续、回滚一对一、`ignored*=0`（2026-10-22 现读 96 V / 96 U） |
 | `check-baseline-table` | v2-purity | — | 表 7 行 × 9 列与 `03:19:36Z` 那份 JSON 逐格一致 |
 | `assert-surefire-ran` | v2-backend-unit **和** v2-backend-integration | 同上（**15 条**场景全过；其中三条是"展品"——期望**无违规**，用来展示没有对应那条判据时长什么样；另三条是**参数闸自己**的判别力：打错字母 / 空格写法 / 环境错各一） | 单元：11 个模块都要有本轮报告 + `tests≥1500`（pristine 树实测 1730 例 / 213 份报告，留了 230 例余量）+ `skipped=0`；集成：只点名 `feige-bootstrap` + **类名以 `IT` 结尾的报告 ≥30 份**（现扫 37 个 `*IT.java`）+ `tests≥150` + `skipped=0`（2026-10-18 收紧：原 W8-E2E-P0-3 / P0-8 两张卡已无 @Disabled，全仓 skipped=0） |
 | `check-ledger-intact` | v2-purity | 同上（**20 条**场景全过：R0/R1/R2/R3 各配红路径 + 三种"不得误红"的反向对照 + 四条参数/环境三态） | 共享台账（现扫 `docs/architecture-v2/HANDOFF-*.md` + `EXECUTION-STATUS.md`）与基线（CI 用 `HEAD^`）比：**R0** 基线非空、**R1** 行数比例 ≥90%、**R2/R3** 基线里每条 `## N.` / `### N.M` 都要在工作树被认领（先按号+标题、再按号、再按标题，一份工作树标题只许认领一次）。分母随并行会话漂移，**以现读为准**（`2026-09-21 12:5xZ` 读到 71 节 / 330 小节 / 7238 行）。**改标题、整节挪号都不红**（那是 review 的事），**删节、删小节、截断红**。同一 job 的 checkout 因此带 `fetch-depth: 2`——只取 1 个提交时 `HEAD^` 不存在，这条会红在"读不到基线"上（环境的红，不是内容的红） |
@@ -178,7 +179,7 @@ mysqldump 失败的根因也记在这里，避免回退：`--defaults-extra-file
 
 - `spring.flyway.baseline-on-migrate=false`：V2 是全新库，禁止对未知 schema 做 baseline。
 - `spring.flyway.clean-disabled=true`，`validate-on-migrate=true`。
-- 判据：`V*` 与 `rollback/U*` 一一对应、版本连续（以 `node scripts/v2/check-v2-migrations.mjs` 现读为准；**2026-10-20 现读 95 V / 95 U**）。`V1..V25（25/25）` 是 2026-09-21 快照，**已过期**，不要把 25 当现行配对要求。
+- 判据：`V*` 与 `rollback/U*` 一一对应、版本连续（以 `node scripts/v2/check-v2-migrations.mjs` 现读为准；**2026-10-22 现读 96 V / 96 U**）。`V1..V25（25/25）` 是 2026-09-21 快照，**已过期**，不要把 25 当现行配对要求。
 - Hikari 钉死 `TRANSACTION_READ_COMMITTED`：`REPEATABLE READ` 的快照会把幂等重放分支读成 404
   （`MoneyTransactionAtomicityIT` 同键并发用例实测过），切换前不要为了"看起来更严"改掉它。
 - 迁移在切换窗口内**只向前**；回滚是"关写入口 + 按快照恢复"，不是 `flyway:undo`。
