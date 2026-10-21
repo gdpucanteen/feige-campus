@@ -6,6 +6,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { V2ApiError } from '../../services/api/client'
+// R-15 收尾：登录成功用 me() 回填 session.viewer（同一请求，不额外发 profile）
+import { useSessionStore } from '../../stores/session'
 
 const { taro, identity, mediaApi, campusApi } = vi.hoisted(() => ({
   taro: {
@@ -19,6 +21,7 @@ const { taro, identity, mediaApi, campusApi } = vi.hoisted(() => ({
     getCurrentPages: vi.fn(() => [{}, {}]),
     navigateBack: vi.fn(() => Promise.resolve()),
     switchTab: vi.fn(() => Promise.resolve()),
+    reLaunch: vi.fn(() => Promise.resolve()),
     chooseMedia: vi.fn(),
     getLocation: vi.fn(),
   },
@@ -86,6 +89,8 @@ async function mountPage(): Promise<VueWrapper<unknown>> {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  // session store 是全局单例（模块级 Pinia）：每个用例重置，避免 viewer 跨用例泄漏
+  useSessionStore().reset()
   taro.getCurrentInstance.mockReturnValue({ router: { params: {} } })
   taro.getStorageSync.mockReturnValue('')
   identity.getCaptcha.mockResolvedValue({
@@ -156,6 +161,47 @@ describe('v2 登录/学生认证页', () => {
     )
     expect(taro.setStorageSync).toHaveBeenCalledWith('v2_access_token', ACCESS_FIXTURE)
     expect(vm.state).toBe('success')
+    // R-15 收尾：登录成功后 session.viewer 由既有 me() 结果回填（无额外请求）
+    const session = useSessionStore()
+    expect(session.viewer?.id).toBe('u-1')
+    expect(session.tenantCacheKey).toBe('tenant:t-1')
+    wrapper.unmount()
+  })
+
+  it('登录成功但 me() 失败（非 auth）→ 登录不被阻断；viewer 不回填、不留脏态', async () => {
+    identity.login.mockResolvedValue(TOKENS)
+    identity.me.mockRejectedValue(new Error('network boom'))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      state: string
+      identifier: string
+      credential: string
+      captchaCode: string
+      handleLogin: () => Promise<void>
+    }
+    vm.identifier = '13800000000'
+    vm.credential = 'secret'
+    vm.captchaCode = 'AB7D'
+    await vm.handleLogin()
+    await flushPromises()
+    // 令牌仍落库（登录流程不因 profile 拉取失败回退）
+    expect(taro.setStorageSync).toHaveBeenCalledWith('v2_access_token', ACCESS_FIXTURE)
+    expect(useSessionStore().viewer).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('登出 → session.viewer 清空（token 仍由既有 token store 封装清）', async () => {
+    taro.getStorageSync.mockReturnValue(ACCESS_FIXTURE)
+    identity.me.mockResolvedValue({ userId: 'u-1', nickname: '同学A', role: 'STUDENT', tenantId: 't-1' })
+    identity.myVerification.mockRejectedValue(apiError('STUDENT_VERIFICATION_REQUIRED', '未认证'))
+    identity.logout.mockResolvedValue(undefined)
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { handleLogout: () => Promise<void> }
+    expect(useSessionStore().viewer?.id).toBe('u-1')
+    await vm.handleLogout()
+    await flushPromises()
+    expect(useSessionStore().viewer).toBeNull()
+    expect(taro.removeStorageSync).toHaveBeenCalledWith('v2_access_token')
     wrapper.unmount()
   })
 

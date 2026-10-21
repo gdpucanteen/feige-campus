@@ -54,6 +54,9 @@ export function taroActionPlatform(): ActionPlatform {
       })
     },
     isAuthenticated() {
+      // R-15 收尾复查结论：此处**登记无需迁移**——lowcode 渲染层是同步纯函数/非 Vue 组件，
+      // 引入 Pinia 会破坏渲染层的可测试性与懒加载边界；读取的 storage key 与 session store
+      // 同源（既有 token 封装唯一 key），无第二套登录态来源。
       try {
         return Taro.getStorageSync('v2_access_token') !== ''
       } catch {

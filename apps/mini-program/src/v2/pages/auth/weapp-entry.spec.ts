@@ -48,6 +48,9 @@ const { taro, identity, client, mediaApi, campusApi, V2ApiErrorStub } = vi.hoist
     client: {
       V2ApiError,
       apiClient: { clearCache: vi.fn() },
+      // R-15 收尾：auth 页 onMounted 登录态只读自 session store（底层读既有 token 封装）
+      currentAccessToken: vi.fn(() => ''),
+      onTokensLifecycle: vi.fn(() => () => undefined),
       createTaroTokenStore: vi.fn(() => ({
         getAccessToken: vi.fn(() => ''),
         saveTokens: vi.fn(),

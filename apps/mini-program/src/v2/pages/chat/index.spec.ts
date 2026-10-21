@@ -6,6 +6,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { NetworkError, V2ApiError } from '../../services/api/client'
+// R-15 收尾：chat 登录态只读自 session store（WS 子协议令牌仍走 client 既有读取）
+import { useSessionStore } from '../../stores/session'
 
 const { taro, identity, contentApi, sockets } = vi.hoisted(() => {
   const sockets: { created: Array<{ handlers: Record<string, (payload?: unknown) => void>; task: Record<string, unknown> }> } = { created: [] }
@@ -318,6 +320,8 @@ describe('v2 私聊会话页', () => {
     const noToken = await mountPage()
     expect((taro.connectSocket as ReturnType<typeof vi.fn>).mock.calls.length).toBe(0)
     expect((noToken.vm as unknown as { channelState: string }).channelState).toBe('fallback')
+    // 未登录：session store 只读判定为未认证（不建立 WS，轮询兜底）
+    expect(useSessionStore().authenticated).toBe(false)
     noToken.unmount()
 
     // ── 有令牌：握手参数 + 推送去重对账 ──
@@ -327,6 +331,8 @@ describe('v2 私聊会话页', () => {
     ]))
     const wrapper = await mountPage()
     await flushPromises()
+    // 已登录：登录态只读自 session store 为已认证，WS 仍用既有 token 读取完成子协议握手
+    expect(useSessionStore().authenticated).toBe(true)
     expect((taro.connectSocket as ReturnType<typeof vi.fn>).mock.calls[0]?.[0]).toMatchObject({
       url: 'ws://localhost:8092/api/v2/ws/chat',
       protocols: ['tok-1'],

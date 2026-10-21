@@ -786,7 +786,15 @@ async function loadSession(): Promise<void> {
   state.value = 'loading'
   errorText.value = ''
   try {
-    currentUser.value = await me()
+    // R-15 收尾：登录成功/带令牌进页都会走这里的 me()——直接用它回填 session.viewer，
+    // 不额外发第二个 profile 请求；失败只影响页面态，不影响登录流程（tokens 已落库）。
+    const profile = await me()
+    currentUser.value = profile
+    sessionStore.markViewer({
+      id: profile.userId,
+      tenantId: profile.tenantId,
+      nickname: profile.nickname,
+    })
     try {
       verification.value = await myVerification()
     } catch {
@@ -1004,7 +1012,9 @@ defineExpose({
 })
 
 onMounted(() => {
-  if (tokenStore.getAccessToken()) {
+  // R-15 收尾：登录态只读自 session store（与既有 token 封装同源），不再由页面直读 token。
+  sessionStore.syncFromStorage()
+  if (sessionStore.authenticated) {
     void loadSession()
     return
   }

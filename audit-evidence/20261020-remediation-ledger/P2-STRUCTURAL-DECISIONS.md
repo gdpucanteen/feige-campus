@@ -249,6 +249,24 @@
 - **剩余**：`session.viewer` 填充（登录仅返回 tokens，需 me() 回填或主态回填）；未迁页面
   `favorites/chat` 等只读消费；draftStore 第二消费方待发布预览页；store 持久化策略复核。
 
+### R-15 收尾（2026-10-22 完成，未提交 git）——结论：**建议结案**
+
+- **chat 迁移**：`pages/chat` 的登录态判断改为只读 `useSessionStore().authenticated`；
+  WS 子协议仍用既有 `currentAccessToken()` 读取原始 token（数据流要求，非登录态判断），
+  REST/WS 行为未改；chat spec 补"未认证不建 WS / 已认证按既有 token 握手"断言。
+- **session.viewer 回填**：auth 页 `loadSession()` 复用既有 `me()` 结果
+  `markViewer({id,tenantId,nickname})`，**不新增 profile 请求**；me() 失败不阻断登录、viewer 留空；
+  登出/令牌失效沿用 reset。另把 auth onMounted 的 token 直读改为 session 只读判断。
+  auth spec +2 tests（登录回填/失败不阻断/登出清空）。
+- **全仓复查**（除 client.ts/wechat.spec）：无页面/共享 Vue 组件仍在 session store 外直接判断登录态；
+  `lowcode/render/transports.ts` 的同步登录谓词**登记无需迁移**（non-Vue 渲染层、与既有 token key 同源）；
+  其余 token 读取为 client 内部/WS 握手/登出清理写路径（详见证据 README 第 3 节）。
+- 验证：mini `103 files / 1477 tests` 全绿（基线 103/1475，+2 tests）、`vue-tsc` 0、i18n 8 门禁 ✅、
+  `check-frontend-bugs.mjs` 0 errors。证据：`audit-evidence/20261022-r15-pinia-final/README.md`。
+- **R-15 结案建议**：三刀 + 收尾已交付（Pinia + locale/session/draft 三 store + 7 页/组件接入 +
+  登录/刷新/登出写路径 + 全仓复查）。可选 backlog（不阻塞）：draftStore 第二消费方待发布预览页；
+  lowcode 渲染层若引入响应式上下文可改注入 session；viewer 跨设备缓存策略（当前 401/登出 reset 已覆盖）。
+
 ## 与整改台账的关系
 
 - 两项在 `audit-evidence/20261020-remediation-ledger/README.md` 中仍标为 P2/待决策，**不是"已修复"**；

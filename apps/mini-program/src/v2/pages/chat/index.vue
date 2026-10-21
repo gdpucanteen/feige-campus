@@ -182,6 +182,8 @@ import { V2ApiError } from '../../services/api/client'
 import type { components } from '@api-schema'
 type Schemas = components['schemas']
 import { currentAccessToken, V2_BASE_URL } from '../../services/api/client'
+// R-15 收尾：登录态只读自 session store（WS 握手令牌仍走既有 client 读取，数据流不变）。
+import { useSessionStore } from '../../stores/session'
 import { dmMessagesPager, getUserRelationship, listBlockedUsers, listDmConversations, listUserRestricts, markDmMessageRead, recallDmMessage, reportUser, sendDmMessage, setFollow, setUserBlocked, setUserRestricted } from '../../services/api/content'
 import type { DmMessage } from '../../services/api/content'
 import { me } from '../../services/api/identity'
@@ -192,6 +194,7 @@ import FeigeActionSheet from '../shared/FeigeActionSheet.vue'
 import { useMiniI18n } from '../../i18n'
 
 const { t } = useMiniI18n()
+const sessionStore = useSessionStore()
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
@@ -300,7 +303,10 @@ function scheduleWsReconnect(delayOverrideMs?: number): void {
 }
 
 function startRealtime(): void {
-  const token = currentAccessToken()
+  // R-15 收尾：登录态判断只读 session store；WS 子协议仍需原始 token（数据流要求），
+  // 因此 token 仍经既有 currentAccessToken() 读取，只是不再由它单独决定登录态。
+  sessionStore.syncFromStorage()
+  const token = sessionStore.authenticated ? currentAccessToken() : null
   if (!token) {
     channelState.value = 'fallback'
     // 没令牌时轮询兜底；不排重连（未登录重连只是空转）。
