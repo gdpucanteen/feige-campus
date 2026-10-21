@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.Objects;
 import java.util.function.BooleanSupplier;
 import java.util.function.IntSupplier;
+import java.util.function.Supplier;
 
 import com.feige.v2.identity.domain.IdentityPolicy;
 import com.feige.v2.identity.domain.LoginLockPolicy;
@@ -26,18 +27,26 @@ import com.feige.v2.identity.port.WechatGateway;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.observability.V2Metrics;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.kernel.tx.UnitOfWork;
 
 /**
  * 身份上下文写路径共享装配与共用辅助（R-14 第五刀：{@link IdentityApplicationService} 拆分）。
  *
- * <p><b>职责</b>：集中持有原门面构造器的 16 个依赖、7 个后置注入的 volatile 通道/策略源与共享辅助
+ * <p><b>职责</b>：集中持有原门面构造器的依赖、7 个后置注入的 volatile 通道/策略源与共享辅助
  * （锁定策略读取、密码边界、access 令牌过期时刻、SecureRandom）。三个写服务
  * （{@link RegistrationService}/{@link SessionAuthService}/{@link AdminIdentityOpsService}）都只引用本类，
  * 而不互相复制端口；门面的 public setter 仍保留在门面上、转发到这里——**装配 API 零变化**。
  *
- * <p><b>边界</b>：本类不持有 {@code UnitOfWork}、不自行开事务（唯一事务边界仍在门面
- * {@code IdentityApplicationService#register} 的 {@code unitOfWork.inTransaction} 上）。
- * 包内可见、非 Spring Bean，由门面构造器内装配，避免代理语义变化。
+ * <p><b>事务边界（BUG-02 修复，2026-10-22）</b>：本类持有门面注入的 {@link UnitOfWork}，但
+ * **不自行开边界**；只提供 {@link #inTransaction} 让服务把"写阶段"包成一层。边界归属分两类：
+ * <ol>
+ *   <li>{@code register} 的三步写仍在门面 {@code IdentityApplicationService#register}；</li>
+ *   <li>管理端处置（封禁/凭据重置/会话全清）、改密/注销/登出、refresh 轮换两写：边界在服务方法内，
+ *       且<b>只包落库/撤销/审计</b>——MFA 门禁的失败计数与 DENIED 审计、跨校拒绝审计、
+ *       refresh 重放/设备不匹配/过期的撤销事实都必须穿透异常持久化，不能并入会回滚的事务。</li>
+ * </ol>
+ * 每个用例仍然只开一层边界：{@code JooqUnitOfWork} 的嵌套语义是"加入外层"（PROPAGATION_REQUIRED），
+ * 但本上下文不依赖该传播——服务写阶段不再调用任何其它 {@code inTransaction}。
  */
 final class IdentityServiceSupport {
 
@@ -60,6 +69,8 @@ final class IdentityServiceSupport {
     final DomainEventFactory ids;
     final IdentityPolicy policy;
     final TimeProvider time;
+    /** 门面注入的同一个工作单元实例；服务只在写阶段经 {@link #inTransaction} 借它开一层边界。 */
+    final UnitOfWork unitOfWork;
 
     /** 微信通道（装配根后置注入）：gateway/bindings 缺一即渠道不可用，fail-closed 503。 */
     volatile WechatGateway wechatGateway;
@@ -100,7 +111,8 @@ final class IdentityServiceSupport {
                            AdminMfaService adminMfa,
                            DomainEventFactory ids,
                            IdentityPolicy policy,
-                           TimeProvider time) {
+                           TimeProvider time,
+                           UnitOfWork unitOfWork) {
         this.accounts = Objects.requireNonNull(accounts, "accounts");
         this.credentials = Objects.requireNonNull(credentials, "credentials");
         this.memberships = Objects.requireNonNull(memberships, "memberships");
@@ -117,6 +129,7 @@ final class IdentityServiceSupport {
         this.ids = Objects.requireNonNull(ids, "ids");
         this.policy = Objects.requireNonNull(policy, "policy");
         this.time = Objects.requireNonNull(time, "time");
+        this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
     }
 
     // ------------------------------------------------------------------ 后置注入（门面转发）
@@ -156,6 +169,19 @@ final class IdentityServiceSupport {
     }
 
     // ------------------------------------------------------------------ 共享辅助
+
+    /**
+     * 高风险多写用例的写阶段事务边界：action 抛出的异常原样穿透（错误码/文案不改写），
+     * 成功即提交、失败即回滚——具体语义由装配注入的 {@link UnitOfWork} 实现决定。
+     *
+     * <p><b>调用纪律</b>：只允许包住已经过 MFA/权限/状态门禁之后的落库、会话撤销与动作审计；
+     * 门禁自身的失败计数与 DENIED 审计、refresh 重放/设备不匹配/过期的撤销事实都必须留在边界外，
+     * 否则会随业务动作的异常一起回滚（等于把安全预算与拒绝证据交还给攻击者）。每个用例只开一层。
+     */
+    <T> T inTransaction(Supplier<T> action) {
+        Objects.requireNonNull(action, "action");
+        return unitOfWork.inTransaction(action);
+    }
 
     LoginLockPolicy currentLockPolicy() {
         LoginLockPolicySource source = this.lockPolicySource;

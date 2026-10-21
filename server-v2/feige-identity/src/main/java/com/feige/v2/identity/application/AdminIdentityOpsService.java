@@ -84,9 +84,9 @@ final class AdminIdentityOpsService {
      * <ol>
      *   <li><b>临时密码只在返回值里出现一次</b>：调用方（交付层）负责经 SMS 渠道投递一次，
      *       本类绝不把它写进审计、日志或事件（{@code audit} 的 reason 只记事实与撤销条数）；</li>
-     *   <li><b>重置不可回滚</b>：旧 {@code passwordDigest} 被覆盖、{@code passwordVersion} 递增
+     *   <li><b>提交后不可回滚</b>：旧 {@code passwordDigest} 被覆盖、{@code passwordVersion} 递增
      *       （存量 access 令牌下次校验即失效）、全部设备会话按 {@code PASSWORD_ROTATED}
-     *       撤销——调用方投递失败也只能重新发起一次重置，不存在"恢复旧密码"的路径；</li>
+     *       撤销——调用方投递失败也只能重新发起一次重置，不存在"恢复旧密码"的路径；反向地，任一后置写（会话撤销/审计）失败时整笔重置回滚，不会留下"密码已换但会话还活着"的半程（BUG-02）；</li>
      *   <li><b>临时密码满足与自助改密同一条策略</b>：生成后过 {@code requireAcceptablePassword}
      *       （长度边界、含字母与数字、不等于登录名），落库前经 {@link com.feige.v2.identity.port.PasswordHasher}
      *       做 BCrypt。</li>

@@ -21,7 +21,7 @@ public final class RecordingPorts {
     private RecordingPorts() {
     }
 
-    public static final class Audits implements AuditTrailPort {
+    public static final class Audits implements AuditTrailPort, Snapshotable {
 
         private final List<Fact> facts = new ArrayList<>();
 
@@ -53,6 +53,18 @@ public final class RecordingPorts {
                 builder.append(fact).append('\n');
             }
             return builder.toString();
+        }
+
+        @Override
+        public Object snapshotState() {
+            return List.copyOf(facts);
+        }
+
+        @Override
+        @SuppressWarnings("unchecked")
+        public void restoreState(Object state) {
+            facts.clear();
+            facts.addAll((List<Fact>) state);
         }
     }
 

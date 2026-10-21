@@ -135,7 +135,7 @@ public final class StubSecurityPorts {
         }
     }
 
-    public static final class TokenVerifiers implements TokenVerifier {
+    public static final class TokenVerifiers implements TokenVerifier, Snapshotable {
 
         private final Map<String, TokenClaims> registry;
         private final Map<String, Instant> denylist = new LinkedHashMap<>();
@@ -177,6 +177,18 @@ public final class StubSecurityPorts {
 
         public int denylistSize() {
             return denylist.size();
+        }
+
+        @Override
+        public Object snapshotState() {
+            return new LinkedHashMap<>(denylist);
+        }
+
+        @Override
+        @SuppressWarnings("unchecked")
+        public void restoreState(Object state) {
+            denylist.clear();
+            denylist.putAll((Map<String, Instant>) state);
         }
     }
 

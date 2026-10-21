@@ -44,16 +44,22 @@ import com.feige.v2.kernel.tx.UnitOfWork;
  *       只是"客户端以为自己在哪个学校"，最多用来写一条 DENIED 审计；</li>
  *   <li>撤销一律落到会话族与关系表，而不是只写令牌黑名单——黑名单会过期、会漏，会话是持久事实；</li>
  *   <li>失败计数与锁定落在 {@code principal_login_state}（经 {@code LoginStateRepository} 的
- *       条件更新），多步写（注册三步）经 {@link UnitOfWork} 同事务提交——凭据的
- *       {@code version} 只在真实凭据变更（改密）时递增，登录成功只刷 {@code last_used_at}。</li>
+ *       条件更新），多步写（注册三步、管理端处置、refresh 轮换两写、改密/注销/登出）经
+ *       {@link UnitOfWork} 同事务提交——凭据的 {@code version} 只在真实凭据变更（改密）时递增，
+ *       登录成功只刷 {@code last_used_at}。</li>
  * </ol>
  *
  * <p><b>R-14 第五刀（2026-10-22）</b>：实现按簇迁到同包
  * {@link RegistrationService}（自注册三步写 + 幂等重放）、{@link SessionAuthService}
  * （口令/微信登录、刷新、登出、设备会话、改密、注销）、{@link AdminIdentityOpsService}
  * （会话全清、凭据重置、封禁/解封、禁言/解禁、账号详情）。本类保留**全部 public API/records**
- * 与 7 个后置注入 setter 做门面委托；**事务边界（{@link UnitOfWork#inTransaction}）仍在门面
- * {@link #register} 上**，新服务不持有 {@code UnitOfWork}；审计/告警/锁定策略/异常码语义零改。
+ * 与 7 个后置注入 setter 做门面委托；审计/告警/锁定策略/异常码语义零改。
+ *
+ * <p><b>事务边界（BUG-02 修复，2026-10-22）</b>：{@code register} 的三步写仍由门面
+ * {@link UnitOfWork#inTransaction} 包裹；<b>身份高风险多写</b>（管理端封禁/凭据重置/会话全清、
+ * 改密/注销/登出、refresh 轮换两写）的写阶段边界落在同包服务内（{@link IdentityServiceSupport#inTransaction}），
+ * 因为 MFA/权限门禁的失败计数与 DENIED 审计、refresh 重放/设备不匹配分支的族撤销必须在抛错后
+ * 仍然持久化，不能并入会回滚的事务。每用例仅一层边界，不新增嵌套事务。
  */
 public class IdentityApplicationService {
 
@@ -99,7 +105,8 @@ public class IdentityApplicationService {
         Objects.requireNonNull(policy, "policy");
         Objects.requireNonNull(time, "time");
         this.support = new IdentityServiceSupport(accounts, credentials, memberships, schools, sessions,
-                loginStates, hasher, verifier, tokens, tokenIssuer, audit, idempotency, adminMfa, ids, policy, time);
+                loginStates, hasher, verifier, tokens, tokenIssuer, audit, idempotency, adminMfa, ids, policy, time,
+                this.unitOfWork);
         this.registration = new RegistrationService(support);
         this.sessionAuth = new SessionAuthService(support, this::register);
         this.adminOps = new AdminIdentityOpsService(support);

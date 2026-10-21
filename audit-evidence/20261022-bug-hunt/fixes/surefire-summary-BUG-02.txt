@@ -1,0 +1,27 @@
+﻿# BUG-02 修复后 identity 模块 Surefire 逐类计数（由 target/surefire-reports/*.txt 汇总）
+# 命令: powershell -NoProfile -ExecutionPolicy Bypass -File ..\scripts\v2\mvn-lock.ps1 -B -ntp -pl feige-identity -am test
+# 生成时间: 2026-10-22T05:38:22+08:00
+
+Tests run: 23, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.385 s   [com.feige.v2.identity.AccountRecoveryCaptchaTest]
+Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.027 s   [com.feige.v2.identity.AdminAccountActionsTest]
+Tests run: 4, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.022 s   [com.feige.v2.identity.AdminCredentialResetTest]
+Tests run: 12, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.032 s   [com.feige.v2.identity.AdminRbacTest]
+Tests run: 4, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.006 s   [com.feige.v2.identity.AdminRoleAssignAtomicityTest]
+Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.998 s   [com.feige.v2.identity.application.AdminMfaSecondFactorThrottleTest]
+Tests run: 4, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.036 s   [com.feige.v2.identity.application.CampusAdminServiceTest]
+Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.016 s   [com.feige.v2.identity.CachingLoginLockPolicySourceTest]
+Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.019 s   [com.feige.v2.identity.DeviceSessionQueryTest]
+Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.009 s   [com.feige.v2.identity.domain.AccountMuteTest]
+Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.003 s   [com.feige.v2.identity.domain.LoginIdentifierMaskerTest]
+Tests run: 10, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.052 s   [com.feige.v2.identity.IdentitySecurityWriteAtomicityTest]
+Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.013 s   [com.feige.v2.identity.LoginAuditPiiTest]
+Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.008 s   [com.feige.v2.identity.LoginAuditRecordTest]
+Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.030 s   [com.feige.v2.identity.LoginLockoutPersistenceTest]
+Tests run: 7, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.012 s   [com.feige.v2.identity.MembershipSelectionTest]
+Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.009 s   [com.feige.v2.identity.RegistrationAtomicityTest]
+Tests run: 24, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.131 s   [com.feige.v2.identity.StudentVerificationLifecycleTest]
+Tests run: 11, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.023 s   [com.feige.v2.identity.TenantIsolationTest]
+Tests run: 13, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.026 s   [com.feige.v2.identity.TokenRotationTest]
+Tests run: 7, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.022 s   [com.feige.v2.identity.WechatSessionLoginTest]
+
+TOTAL suites=21 tests=162 failures=0 errors=0 skipped=0

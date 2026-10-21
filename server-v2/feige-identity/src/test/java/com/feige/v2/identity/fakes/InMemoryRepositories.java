@@ -43,7 +43,7 @@ public final class InMemoryRepositories {
     private InMemoryRepositories() {
     }
 
-    public static final class Accounts implements AccountRepository {
+    public static final class Accounts implements AccountRepository, Snapshotable {
 
         private final Map<PublicId, Account> rows = new LinkedHashMap<>();
         private int casConflicts;
@@ -101,9 +101,21 @@ public final class InMemoryRepositories {
         public int size() {
             return rows.size();
         }
+
+        @Override
+        public Object snapshotState() {
+            return new LinkedHashMap<>(rows);
+        }
+
+        @Override
+        @SuppressWarnings("unchecked")
+        public void restoreState(Object state) {
+            rows.clear();
+            rows.putAll((Map<PublicId, Account>) state);
+        }
     }
 
-    public static final class Credentials implements CredentialRepository {
+    public static final class Credentials implements CredentialRepository, Snapshotable {
 
         private final Map<PublicId, Credential> rows = new LinkedHashMap<>();
         private final Map<String, PublicId> byIdentifier = new LinkedHashMap<>();
@@ -161,6 +173,23 @@ public final class InMemoryRepositories {
             }
             rows.put(credentialId, stored.withLastUsedAt(usedAt));
         }
+
+        @Override
+        public Object snapshotState() {
+            return new CredentialsState(new LinkedHashMap<>(rows), new LinkedHashMap<>(byIdentifier));
+        }
+
+        @Override
+        public void restoreState(Object state) {
+            CredentialsState snapshot = (CredentialsState) state;
+            rows.clear();
+            rows.putAll(snapshot.rows());
+            byIdentifier.clear();
+            byIdentifier.putAll(snapshot.byIdentifier());
+        }
+
+        private record CredentialsState(Map<PublicId, Credential> rows, Map<String, PublicId> byIdentifier) {
+        }
     }
 
     /**
@@ -169,7 +198,7 @@ public final class InMemoryRepositories {
      * <p>哈希索引只增不减：撤销/轮换后的父会话仍要能被 refresh 明文查到，
      * 否则重放检测在测试里就永远命中不了。
      */
-    public static final class DeviceSessions implements DeviceSessionRepository {
+    public static final class DeviceSessions implements DeviceSessionRepository, Snapshotable {
 
         private final Map<PublicId, DeviceSession> rows = new LinkedHashMap<>();
         private final Map<String, PublicId> byRefreshHash = new LinkedHashMap<>();
@@ -244,6 +273,23 @@ public final class InMemoryRepositories {
 
         public int size() {
             return rows.size();
+        }
+
+        @Override
+        public Object snapshotState() {
+            return new DeviceSessionsState(new LinkedHashMap<>(rows), new LinkedHashMap<>(byRefreshHash));
+        }
+
+        @Override
+        public void restoreState(Object state) {
+            DeviceSessionsState snapshot = (DeviceSessionsState) state;
+            rows.clear();
+            rows.putAll(snapshot.rows());
+            byRefreshHash.clear();
+            byRefreshHash.putAll(snapshot.byRefreshHash());
+        }
+
+        private record DeviceSessionsState(Map<PublicId, DeviceSession> rows, Map<String, PublicId> byRefreshHash) {
         }
     }
 
