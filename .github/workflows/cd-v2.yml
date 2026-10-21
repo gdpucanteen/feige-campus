@@ -87,8 +87,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 2 }
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
       - uses: actions/setup-node@v4
-        with: { node-version: 22 }
+        with:
+          node-version: 22
+          cache: pnpm
+      # 2026-10-22 审查修：check-contract-sync / check-gate-runtime 静态 import 'yaml'，
+      # 没装依赖时 preflight 在 ERR_MODULE_NOT_FOUND 处必红、deploy 被 needs 永久阻塞。
+      - run: pnpm install --frozen-lockfile
       - name: V2-only 边界
         run: node scripts/v2/assert-v2-only.mjs
       - name: 契约同步
@@ -192,10 +200,12 @@ jobs:
           # 记录当前身份对该命名空间的关键权限；无权时 apply 前需人工确认，不在这里替你决定
           & kubectl auth can-i create deployments -n $env:TARGET_NAMESPACE 2>&1 | Tee-Object -FilePath deploy-evidence/auth-can-i-create-deployments.txt
 
-      - name: 清单门禁 verify-deploy（Windows runner 无 Docker，故 -SkipDocker）
+      - name: 清单门禁 verify-deploy（k8s 路径：跳过 compose/进程 env 校验，其余保持 strict）
         shell: pwsh
         run: |
-          & pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/v2/verify-deploy.ps1 -Environment $env:TARGET_ENV -SkipDocker 2>&1 | Tee-Object -FilePath deploy-evidence/verify-deploy.log
+          # k8s 自动发布没有 compose 的 24 个进程环境变量；-SkipProcessEnv 只跳过那一层，
+          # production 仍强制 strict（k8s 占位符/回调白名单注解/凭据注入等照常 FAIL）。
+          & pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/v2/verify-deploy.ps1 -Environment $env:TARGET_ENV -SkipDocker -SkipProcessEnv -Strict 2>&1 | Tee-Object -FilePath deploy-evidence/verify-deploy.log
           if ($LASTEXITCODE -ne 0) {
             throw "verify-deploy 失败（exit $LASTEXITCODE）：先修清单再部署。失败明细见 artifact 的 verify-deploy.log。"
           }

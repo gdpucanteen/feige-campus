@@ -38,10 +38,10 @@ data:
   # ingress 网段不在其默认内网正则（RFC1918）时，用 server.tomcat.remoteip.internal-proxies
   # （或 SERVER_TOMCAT_REMOTEIP_INTERNAL_PROXIES）显式覆写；默认只信内网代理，
   # 客户端自带的 X-Forwarded-For 不会越过可信代理链被采信（2026-10-18 审计修复）。
-  # 渠道回调源 IP：V2 后端没有 IP 过滤器（application.yml prod 段有明文说明），
-  # 这一控制实际落在 nginx 的 `include /etc/nginx/v2/callback-ip.inc`（见 docker-v2/nginx）
-  # 与 ingress 白名单注解上；别再往这里填值——后端读不到，填了只是让人以为已经拦住了。
-  # （V1 的 PaymentCallbackIpFilter 未迁入 V2。）
+  # 渠道回调源 IP：V2 后端自 2026-10-20 R-13 起有应用层 `CallbackIpAllowlistFilter`，
+  # 读 `feige.v2.payment.callback-ips` ← `PAYMENT_CALLBACK_IPS`（两个 overlay 已显式注入，
+  # 空值 = 全部回调 403 fail-closed）；边缘层在 nginx `callback-ip.inc` / ingress 白名单注解。
+  # 本 ConfigMap 只是 base，不重复写该键，避免 base 与 overlay 两套真相。
 
   # ---- 小程序无感登陆渠道（V56）----
   # appid 非敏感走 ConfigMap，AppSecret 在 backend-secret.example.yaml。

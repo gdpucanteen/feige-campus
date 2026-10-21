@@ -13,6 +13,9 @@
     强制跳过 docker compose config（离线或本机无 docker CLI 时）
 .PARAMETER SkipKubectl
     强制跳过 kubectl kustomize
+.PARAMETER SkipProcessEnv
+    跳过 compose/进程环境变量必填校验（k8s 自动发布路径没有 compose 进程 env；staging/production 的
+    k8s 清单校验不受影响）。
 .PARAMETER Strict
     对生产配置启用 fail-closed 校验。production 环境默认启用；任何未替换占位符、
     空回调 CIDR 或空可信代理范围都会失败。
@@ -26,6 +29,7 @@ param(
     [string] $Root = '',
     [switch] $SkipDocker,
     [switch] $SkipKubectl,
+    [switch] $SkipProcessEnv,
     [switch] $Strict
 )
 
@@ -167,7 +171,11 @@ if ($script:Failed -gt 0) {
     exit 1
 }
 
-Test-ProductionEnvironmentValues
+if (-not $SkipProcessEnv) {
+    # compose/生产部署把凭据放进程环境；k8s 路径由 Secret/ConfigMap 注入，没有这层，
+    # 自动发布启 -SkipProcessEnv 时跳过（k8s 非敏感占位/凭据注入方式另有 strict 判据）。
+    Test-ProductionEnvironmentValues
+}
 Test-WechatLoginChannelVocabulary
 
 # ---------------------------------------------------------------- 1. compose 渲染
@@ -440,22 +448,6 @@ if (-not [string]::IsNullOrWhiteSpace($k8sText)) {
         Add-Check 'k8s 非敏感占位待替换' $placeholderStatus ("{0} 处生产占位符（REPLACE_ME_* / Secret-KMS 路径等）必须在部署前替换" -f $unreplaced.Count)
     } else {
         Add-Check 'k8s 非敏感占位待替换' 'PASS' '无未替换占位'
-    }
-    if ($Strict) {
-        # 离线模式下 overlay 是最终值的权威来源；不能读到 base 的默认值后
-        # 把 production overlay 里的占位符误判成已配置。
-        $effectiveConfigText = if (-not [string]::IsNullOrWhiteSpace($staticOverlayText)) { $staticOverlayText } else { $k8sText }
-        $callbackValues = @([regex]::Matches($effectiveConfigText, '(?m)^\s*PAYMENT_CALLBACK_IP_WHITELIST:\s*["'']?([^"'']*)') | ForEach-Object { $_.Groups[1].Value.Trim() })
-        # TRUSTED_PROXY_PREFIXES 检查已随变量删除（2026-10-13，X-15）：全仓无代码读它，
-        # XFF 信任由 server.forward-headers-strategy=framework 的 RemoteIpValve 承担。
-        if ($callbackValues.Count -gt 0) {
-            # 这一枚 V2 后端没有读取点（V1 PaymentCallbackIpFilter 未迁入，application.yml prod 段
-            # 明文说明"配了也没有实现读它"）。原来"缺失就 FAIL"是在逼人填一个死键，
-            # 填完还以为回调已经按源 IP 收口了 —— 那是比空值更糟的假安全感。
-            Add-Check '生产支付回调 CIDR' 'INFO' 'PAYMENT_CALLBACK_IP_WHITELIST 无人读取（V2 无 IP 过滤器）；源 IP 收口只能在入口层做：nginx callback-ip.inc / ingress-nginx 白名单注解，应用侧把关是平台证书验签'
-        } else {
-            Add-Check '生产支付回调 CIDR' 'INFO' '清单里没有 PAYMENT_CALLBACK_IP_WHITELIST（正确：V2 后端不读它）；源 IP 限制须在 nginx callback-ip.inc 或 ingress 白名单注解上落地，本脚本无法从部署清单验证，须单独取证'
-        }
     }
     # env 里不得出现 name: *PASSWORD|SECRET|KEY|TOKEN|DSN + value: 的字面量
     $literalEnv = [regex]::Matches($k8sText, "(?mi)^\s*-\s*name:\s*[A-Z0-9_]*(PASSWORD|SECRET|KEY|TOKEN|DSN)\s*\r?\n\s*value:")

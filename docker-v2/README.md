@@ -181,8 +181,9 @@ docker compose -f docker-v2/docker-compose.yml exec rabbitmq rabbitmqctl list_pe
 * 备份：`backup` 服务每 `BACKUP_INTERVAL_SECONDS`（默认 900s）跑一次 `scripts/v2/backup-v2.sh`，
   产出全量 gzip + sha256 + binlog/GTID 位点 + `manifest-*.json`，落到 `v2_backup` 卷并上传对象存储。
 * **未上传即不算有备份**：`OBJECT_STORAGE_URI` 为空时脚本以退出码 3 结束，Prometheus 侧 `V2BackupStale` 会亮。
-* 已知限制：`mysql:8.4` 镜像不含 `rclone`/`aws cli`，容器内上传会降级为"本地完成、远端未传"。
-  staging 请改为在宿主机计划任务里跑同一脚本（宿主机装 rclone），生产则用托管备份 + 跨区复制。
+* 备份镜像自 2026-10-20 R-04 收口起为 `feige-v2-backup:8.4-rclone`（已装 rclone），上传分支可用；
+  `BACKUP_INTERVAL_SECONDS` 已传入容器（2026-10-22 修复此前"死旋钮"）。
+  `OBJECT_STORAGE_URI` 留空时只落本地副本，不算可用备份（`V2BackupStale` 会亮）。
 * 恢复演练：`scripts/v2/restore-drill.ps1 -Environment staging`，报告落 `audit-evidence/restore-drill/<时间戳>/`。
   演练只读源快照、只写隔离库，绝不改余额（账本事实 append-only，纠错只能靠反向分录）。
 

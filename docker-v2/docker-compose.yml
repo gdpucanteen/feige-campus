@@ -597,11 +597,9 @@ services:
       - feige-v2-net
 
   # ===== 备份：全量 dump + binlog 归档 + checksum =====
-  # 跨故障域上传由 scripts/v2/backup-v2.sh 实现，但**这个镜像里没有 rclone/aws/gsutil 任一工具**
-  # （docker run --rm mysql:8.4 sh -c 'command -v rclone aws gsutil' 实测全空）⇒ 即使配上
-  # OBJECT_STORAGE_URI，那条分支也永不生效、脚本恒以 exit 3 结束（= 不计为可用备份）。
-  # 收口已拍板（2026-10-20）：换用带 rclone 的专用镜像（P0-4 收口）——上传分支从此真正可用；
-  # OBJECT_STORAGE_URI 仍留空 = 只落本地副本不外传（fail-closed 语义不变），配上即自动生效。
+  # 镜像自 2026-10-20 R-04 收口起是 `feige-v2-backup:8.4-rclone`（Dockerfile 已装 rclone），
+  # 因此上传分支可真正生效；OBJECT_STORAGE_URI 留空时只落本地副本（fail-closed 语义不变），
+  # 配上即自动上传 + 读回比对，失败以 exit 3 + manifest upload_state=failed 收口。
   backup:
     build:
       context: ./backup
@@ -614,10 +612,12 @@ services:
         condition: service_healthy
       pushgateway:
         condition: service_started
+    # backup-loop.sh 自身就是无限循环（每 BACKUP_INTERVAL_SECONDS 跑一轮）；这里不要再套
+    # 第二层 while，否则脚本异常退出会被外层吞掉并掩盖真实退出码。容器重启交给 restart 策略。
     entrypoint:
       - /bin/sh
       - -c
-      - "while :; do /opt/v2-backup/backup-loop.sh; echo '备份守护退出，60s 后重启'; sleep 60; done"
+      - "exec /opt/v2-backup/backup-loop.sh"
     environment:
       MYSQL_HOST: mysql
       MYSQL_PORT: "3306"
@@ -627,6 +627,8 @@ services:
       MYSQL_PWD: ${FEIGE_APP_PASSWORD:?必须配置 FEIGE_APP_PASSWORD}
       BACKUP_ROOT: /backup
       BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+      # 2026-10-22 修复：此前模板/README 承诺的间隔从未传入容器 ⇒ 改 .env 不生效（死旋钮）
+      BACKUP_INTERVAL_SECONDS: ${BACKUP_INTERVAL_SECONDS:-900}
       OBJECT_STORAGE_URI: ${OBJECT_STORAGE_URI:-}
       OBJECT_STORAGE_ACCESS_KEY: ${OBJECT_STORAGE_ACCESS_KEY:-}
       OBJECT_STORAGE_SECRET_KEY: ${OBJECT_STORAGE_SECRET_KEY:-}

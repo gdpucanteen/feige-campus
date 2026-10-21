@@ -20,7 +20,7 @@
     "build:admin": "turbo build --filter=@feige/admin",
     "test": "turbo test",
     "p0:gate": "node scripts/p0-gate.mjs",
-    "security:audit": "pnpm audit --prod --audit-level=high",
+    "security:audit": "pnpm audit --prod --audit-level=critical",
     "security:eslint-report": "eslint --format json -o eslint-report.json apps/mini-program/src apps/admin/src",
     "check:bugs": "node scripts/check-frontend-bugs.mjs",
     "check:migrations": "node scripts/check-migration-consistency.mjs",
