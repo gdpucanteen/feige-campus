@@ -1,10 +1,10 @@
-# 2026-10-20 权威审计整改最终报告（Lead 汇总）
+# 2026-10-20 权威审计整改最终报告（Lead 汇总，2026-10-22 更新）
 
 - 审计依据：`audit-report/report-source.md`（11 单元并行只读审计，基线 HEAD `2962adcd`）
-- 当前仓库 HEAD：**`3461f5e8`**（2026-10-20 16:07；并行会话连续提交见下方"并行会话追加提交"）
-- 未提交工作树：2026-10-20 16:29 统计 **230 项改动**（本报告涉及的代码/脚本/测试修复大多在其中）
+- 当前仓库 HEAD：**以 `git log -1` 为准**（2026-10-22 穷尽 bug hunt 修复后持续推进；本报告不固化短哈希，避免过期）
+- 工作树：本会话（R-31~R-35）仓库侧修复均已提交；剩余仅为并行会话的未跟踪证据/在途文件（以 `git status` 为准）
 
-### 并行会话追加提交（截至 HEAD `3461f5e8`，非本会话提交）
+### 并行会话追加提交（历史节点截至 HEAD `3461f5e8`，非本会话提交）
 
 - `ec86f014` chore(audit): 治理固化（env 解除跟踪/历史报告归档/证据规范/AGENTS 修订）→ R-10/R-11/R-23 部分入库
 - `24214ba2` fix(deps): R-118 前端 7 键 overrides（audit 87→24）
@@ -25,7 +25,8 @@
    R-12 小程序 i18n、R-13 安全三项+运行时、R-16 覆盖率闸、R-17 CI 接线、R-18 版本漂移+防漂移门禁、
    R-22 Maven 互斥、R-24/29/30 文档/CI 卫生；并**新发现并修复 R-31（CI SpotBugs 红，30 个问题/6 模块）、
    R-32（BUG-4 基线绝对路径导致 CI/异路径工作树必然红）、R-33（前端生产依赖 critical 漏洞 + CI 审计缺口）、
-   R-34（CD 发布链路依赖/preflight/严格模式/备份配置等发布链路缺陷）**。
+   R-34（CD 发布链路依赖/preflight/严格模式/备份配置等发布链路缺陷）、R-35（穷尽 bug hunt 的 P0 公开退款
+   资损 + P1 资金重复受理/身份多写事务/私信跨租户/白名单 fail-open/前端竞态等）**。
 2. **发布仍为 NO-GO**：P0 中 R-01 部署/审批、R-02 签核、R-03 数据层 HA、R-05 外部能力仍依赖仓库外环境，
    外加 R-04 真实云桶、R-09 凭据轮换、GitHub Actions 提交态绿证据不可在仓库内闭环。
 3. **结构性 P2（R-14/R-15）已结案**（行为不变、可回滚）：R-14 五刀——Trade 读/写拆分
@@ -35,7 +36,7 @@
    chat 迁移、viewer 回填（mini 103 文件/1477 tests）；可选 backlog 见 `P2-STRUCTURAL-DECISIONS.md`。
    R-12 剩余为登记例外与 en/ja 母语文案 backlog（见 `remaining-hardcoded.md`）。
 
-## 二、逐项状态（R-01 ~ R-34）
+## 二、逐项状态（R-01 ~ R-35）
 
 - **R-01**：构建半截已提交（ci-v2 `v2-image` build+push GHCR）；部署/审批骨架已加（`cd-v2.yml`，默认关闭、
   environment 审批、digest 固定、dry-run 默认 true）——**真实集群 apply/rollout/审批未执行**。
@@ -54,7 +55,7 @@
 - **R-11/R-21/R-23/R-24/R-29/R-30**：均已修复（历史报告归档+索引、行号/证据引用纠偏、AGENTS 金额表述、
   契约统计、手册索引/快照、ZAP V2 边界）；R-11/23/部分 R-29 已在 `ec86f014` 提交。
 - **R-12**：**已结案**——40 个 .vue 全接入 i18n、页面目录 .ts 零中文、模板段 523→**0**、脚本代码级
-  903→**3**（仅 2 条协议正则 + 1 条中文分类数据值，逐条登记）、四语言 1826 键、零债务门禁、mini 全量 1454 tests、
+  903→**3**（仅 2 条协议正则 + 1 条中文分类数据值，逐条登记）、四语言 1826 键、零债务门禁、mini 全量 1477 tests、
   i18n 8 门禁（参数比对 17412 键）；头像回退亦已迁 key；backlog 仅 en 母语审校/ja 母语翻译；
   平台标题 25/服务层 53 登记例外。
 - **R-13**：代码+部署接线+运行时实测通过（空表白名单拒绝启动、播种后启动、回调 403→放行/不命中 403），
@@ -94,6 +95,12 @@
   `BACKUP_INTERVAL_SECONDS` 死旋钮/backup 双层循环/README rclone 过期、nginx/k8s/verify-deploy 旧键旧注释、
   `v2-image` 门禁依赖不足、本地 audit 阈值与 CI 不一致 → 已修；staging verify PASS，production 严格模式
   仅剩外部占位（CIDR/凭据）FAIL。证据：`../20261022-bug-hunt/fixes/data-config-P1.md`。
+- **R-35（穷尽 bug hunt，五面只读）**：P0 公开退款可退已放款担保单 → 公开退款拒绝担保型支付；P1 修复
+  担保支付重复受理竞态（V96 + 409 + 真库并发 8/8）、身份高风险多写事务化（identity 162 tests）、私信
+  跨租户写、Admin IP 白名单 fail-open/删最后一条、前端正文抽屉竞态与 postMessage origin、契约覆盖下限
+  110→289。证据：`../20261022-bug-hunt/`（security/backend/frontend/data-config/docs-contract + fixes/）。
+  未修项（admin 资金 MFA、viewScope 写、WS 帧复验、PII reveal、契约豁免、证据 7 天、blue-green 切换编排）
+  见各报告，仍属发布前/后续窗口。
 
 ## 三、最终验证读数（2026-10-20 15:00 前后，HEAD `ec86f014` + 工作树）
 
@@ -111,7 +118,7 @@
 | 限流/XFF 真进程 E2E | **2/2 绿**（429 + 伪造 XFF 不能换桶） | `../20261020-rate-limit-xff-runtime/README.md` |
 | R-04 备份镜像/S3/失败路径 | 成功/失败/未配置三路径 0/3/3 + `ok/failed/skipped` | `../20261020-r04-backup-image/`、`../20261020-r04-object-storage/`、`../20261020-r04-failure-path/` |
 | R-13 安全运行时 | 空表拒绝启动/播种后启动/回调 403→放行 | `../20261020-r13-runtime/README.md` |
-| 小程序 i18n | 546 键；mini 1453 tests；i18n 8 门禁绿 | `apps/mini-program/src/v2/i18n/remaining-hardcoded.md` |
+| 小程序 i18n | 1826 键；mini 1477 tests；i18n 8 门禁绿 | `apps/mini-program/src/v2/i18n/remaining-hardcoded.md` |
 
 ## 四、仍不可闭环（必须保留在发布阻断清单）
 
@@ -167,9 +174,9 @@ pwsh -File scripts/v2/verify-deploy.ps1 -Environment staging
    - 无托管 HA 中间件（MySQL/Redis/RabbitMQ/ES）→ R-03 数据层 HA 无证据；
    - 五角色发布签核、staging 凭据轮换与旧值吊销必须由人执行 → R-02/R-09；
    - GitHub Actions 提交态绿证据只能在真实 runner 产生；
-   - 工作树 232 项修复未提交（仓库所有者统一提交后才进入提交态）。
+   - 工作树剩余改动仅为并行会话的未跟踪证据/在途文件（以 `git status` 为准）；本会话仓库侧修复均已提交。
 3. **解除阻断方式**：按 `docs/operations/V2-EXTERNAL-BLOCKERS.md` 逐项执行（每项含精确命令/验收判据/证据归档/台账回填），
    执行完成后把证据放入 `audit-evidence/` 并更新本报告与 `README.md` 对应行；在此之前发布材料必须保持
    `BLOCKED_EXTERNAL` 口径，不得宣称生产就绪。
-4. **后续分批项（已登记）**：R-14/R-15 剩余批次（第一刀已落地，方案/验收门见 `P2-STRUCTURAL-DECISIONS.md`）、
+4. **后续分批项（已登记）**：R-14/R-15 已结案，剩余为可选规范化 backlog（方案/验收门见 `P2-STRUCTURAL-DECISIONS.md`）、
    R-12 登记例外（3 条协议/数据 + 平台 `.config.ts` 25 + 非页面 `.ts` 53）与 en/ja 母语文案 backlog。

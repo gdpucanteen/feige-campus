@@ -12,6 +12,10 @@
 #   · 只支持手动触发（workflow_dispatch），不接 push/tag，避免自动发布。
 #   · 清单层门禁另有每日调度 workflow `.github/workflows/v2-deploy-check.yml`
 #     （verify-deploy.ps1 + kustomize 渲染留档，不连集群）；本文件负责"启用后的真实部署"。
+#   · **切换编排不在本文件**：停写闸、迁移校验、观察窗口、回滚决策在
+#     `scripts/v2/blue-green-deploy.ps1`。production 必须先人工执行该脚本完成切换，
+#     再把仓库变量 `V2_PRODUCTION_SWITCH_APPROVED` 置 true，本 workflow 才允许
+#     apply/rollout（2026-10-22 审查：此前直接 apply 会绕过停写/迁移/观察窗口）。
 #
 # 启用前置（全部满足才允许把 V2_DEPLOY_ENABLED 设为 true；详见 EXTERNAL-BLOCKERS §1.3）：
 #   1) 仓库 Settings → Secrets and variables → Actions：
@@ -200,6 +204,19 @@ jobs:
           # 记录当前身份对该命名空间的关键权限；无权时 apply 前需人工确认，不在这里替你决定
           & kubectl auth can-i create deployments -n $env:TARGET_NAMESPACE 2>&1 | Tee-Object -FilePath deploy-evidence/auth-can-i-create-deployments.txt
 
+      - name: 生产切换编排前置（blue-green 人工门禁）
+        if: ${{ inputs.environment == 'production' }}
+        shell: pwsh
+        env:
+          SWITCH_APPROVED: ${{ vars.V2_PRODUCTION_SWITCH_APPROVED }}
+        run: |
+          # 本 workflow 只做清单/镜像核对与 apply/rollout，不实现停写/迁移校验/观察窗口。
+          # production 必须先人工跑 scripts/v2/blue-green-deploy.ps1，完成后把
+          # V2_PRODUCTION_SWITCH_APPROVED 置 true；否则直接 apply 会绕过切换编排。
+          if ($env:SWITCH_APPROVED -ne 'true') {
+            throw "production 自动 apply 被禁用：先人工执行 scripts/v2/blue-green-deploy.ps1（停写/迁移校验/观察窗口/回滚检查），完成后将仓库变量 V2_PRODUCTION_SWITCH_APPROVED 置 true 再重跑。"
+          }
+
       - name: 清单门禁 verify-deploy（k8s 路径：跳过 compose/进程 env 校验，其余保持 strict）
         shell: pwsh
         run: |
@@ -280,8 +297,8 @@ jobs:
           retention-days: 90
 
   # R-02 签核归档：审批动作发生在 GitHub Environment 的 required reviewers（deploy job
-  # 的 environment: ${{ inputs.environment }} 暂停点）；本 job 只把"谁批了哪个 digest、
-  # 哪个 run"落成可追溯记录，替换 RELEASE-CHECKLIST §10 那张手写空白表。
+  # 的 environment: ${{ inputs.environment }} 暂停点）；本 job 生成的是**待签模板**
+  # （五角色结论仍是 __待签__），不代替 RELEASE-CHECKLIST §10 的人工签核，也不放行任何门禁。
   release-signoff:
     name: 发布签核归档（production）
     needs: [deploy, preflight]
