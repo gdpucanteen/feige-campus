@@ -50,6 +50,9 @@ import org.jooq.Table;
  */
 public final class JooqPaymentOrderRepository implements PaymentOrderRepository {
 
+    /** V96 担保支付单 live 唯一索引名：1062 明细点名它时映射为稳定 409（不是 500/裸 SQL）。 */
+    private static final String ESCROW_LIVE_INDEX = "uk_payment_escrow_live";
+
     private static final Table<?> ORDER = table(name("payment_order"));
 
     private static final Field<byte[]> ID = field(name("payment_order", "id"), byte[].class);
@@ -154,10 +157,18 @@ public final class JooqPaymentOrderRepository implements PaymentOrderRepository 
             if (!isDuplicateKey(ex)) {
                 throw ex;
             }
+            String detail = MoneyValues.duplicateKeyDetail(ex);
+            // V96：担保业务（SECONDHAND/ERRAND）同一 bizId 的 live 唯一键。应用层 findLiveByBiz
+            // 的 check-then-act 在并发下会双双放行，这里由数据库裁决；输家必须是稳定 409，
+            // 由命令层 abandon 幂等键（PaymentApplicationService.createPaymentInTx），
+            // 不能把唯一键异常以 500 暴露给下单方。
+            if (detail.contains(ESCROW_LIVE_INDEX)) {
+                throw ErrorCode.PAYMENT_STATE_TRANSITION_DENIED.of(
+                        "业务订单已有进行中的担保支付单，拒绝重复受理：" + detail);
+            }
             // uk_payment_idempotency / uk_payment_out_trade_no 都由订单号派生：
             // 冲突即同一订单被并发受理，落到稳定 409，由命令幂等层返回首次结果。
-            throw ErrorCode.CONFLICT.of("支付订单 " + order.orderId() + " 已存在："
-                    + MoneyValues.duplicateKeyDetail(ex));
+            throw ErrorCode.CONFLICT.of("支付订单 " + order.orderId() + " 已存在：" + detail);
         }
         return order;
     }

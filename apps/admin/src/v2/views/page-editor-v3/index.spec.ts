@@ -748,13 +748,29 @@ describe('PageEditorV3', () => {
 
     const src = wrapper.find('[data-test="canvas-frame"]').attributes('src') ?? ''
     const sourceId = new URL(src, window.location.origin).searchParams.get('sourceId') ?? ''
-    window.dispatchEvent(new MessageEvent('message', {
+    window.dispatchEvent(new MessageEvent('message', { origin: window.location.origin, source: null,
       data: { type: 'lowcode-v3-tap', sourceId, nodeId: 'home-banner', regionId: 'banner-region' },
     }))
     await flushPromises()
 
     expect(wrapper.find('[data-node-id="home-banner"]').classes()).toContain('is-selected')
     expect(wrapper.find('.pe3__props').text()).toContain('home-banner')
+    wrapper.unmount()
+  })
+
+  it('P2-1：跨源 window 消息不得驱动画布（origin 校验）', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await flushPromises()
+    const src = wrapper.find('[data-test="canvas-frame"]').attributes('src') ?? ''
+    const sourceId = new URL(src, window.location.origin).searchParams.get('sourceId') ?? ''
+    window.dispatchEvent(new MessageEvent('message', {
+      origin: 'https://evil.example',
+      source: null,
+      data: { type: 'lowcode-v3-tap', sourceId, nodeId: 'home-banner', regionId: 'banner-region' },
+    }))
+    await flushPromises()
+    expect(wrapper.find('[data-node-id="home-banner"]').classes()).not.toContain('is-selected')
     wrapper.unmount()
   })
 
@@ -1304,7 +1320,7 @@ describe('PageEditorV3', () => {
     // home-title（第 1 个节点）移入 banner-region 末尾
     const src = wrapper.find('[data-test="canvas-frame"]').attributes('src') ?? ''
     const sourceId = new URL(src, window.location.origin).searchParams.get('sourceId') ?? ''
-    window.dispatchEvent(new MessageEvent('message', {
+    window.dispatchEvent(new MessageEvent('message', { origin: window.location.origin, source: null,
       data: { type: 'lowcode-v3-move', sourceId, nodeId: 'home-title', targetParentId: 'banner-region', beforeNodeId: null },
     }))
     await flushPromises()
@@ -1429,7 +1445,7 @@ describe('PageEditorV3', () => {
     await wrapper.find('[data-component="container"]').trigger('click')
     await flushPromises()
 
-    window.dispatchEvent(new MessageEvent('message', {
+    window.dispatchEvent(new MessageEvent('message', { origin: window.location.origin, source: null,
       data: {
         type: 'lowcode-v3-insert', sourceId, componentType: 'badge', componentVersion: '1.0.0',
         targetParentId: 'banner-region', beforeNodeId: null,
@@ -1438,7 +1454,7 @@ describe('PageEditorV3', () => {
     await flushPromises()
     expect(wrapper.find('[data-node-id="badge"]').exists()).toBe(true)
 
-    window.dispatchEvent(new MessageEvent('message', {
+    window.dispatchEvent(new MessageEvent('message', { origin: window.location.origin, source: null,
       data: {
         type: 'lowcode-v3-insert', sourceId, componentType: 'text', componentVersion: '1.0.0',
         targetParentId: 'container', beforeNodeId: null,
@@ -1457,7 +1473,7 @@ describe('PageEditorV3', () => {
 
     // 非本会话来源的 insert 不许动文档（sourceId 是绑定校验，不是装饰）
     const badgeCountBefore = wrapper.findAll('[data-node-id]').length
-    window.dispatchEvent(new MessageEvent('message', {
+    window.dispatchEvent(new MessageEvent('message', { origin: window.location.origin, source: null,
       data: {
         type: 'lowcode-v3-insert', sourceId: `${sourceId}-other`, componentType: 'divider',
         componentVersion: '1.0.0', targetParentId: 'banner-region', beforeNodeId: null,
@@ -1475,7 +1491,7 @@ describe('PageEditorV3', () => {
 
     const src = wrapper.find('[data-test="canvas-frame"]').attributes('src') ?? ''
     const sourceId = new URL(src, window.location.origin).searchParams.get('sourceId') ?? ''
-    window.dispatchEvent(new MessageEvent('message', {
+    window.dispatchEvent(new MessageEvent('message', { origin: window.location.origin, source: null,
       data: { type: 'lowcode-v3-resize', sourceId, nodeId: 'home-banner', width: '640px', height: '280px' },
     }))
     await flushPromises()
@@ -1498,7 +1514,7 @@ describe('PageEditorV3', () => {
 
     const src = wrapper.find('[data-test="canvas-frame"]').attributes('src') ?? ''
     const sourceId = new URL(src, window.location.origin).searchParams.get('sourceId') ?? ''
-    window.dispatchEvent(new MessageEvent('message', {
+    window.dispatchEvent(new MessageEvent('message', { origin: window.location.origin, source: null,
       data: { type: 'lowcode-v3-absolute-move', sourceId, nodeId: 'home-banner', left: '120px', top: '88px' },
     }))
     await flushPromises()
@@ -1667,7 +1683,7 @@ describe('PageEditorV3', () => {
       await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
       const src = wrapper.find('[data-test="canvas-frame"]').attributes('src') ?? ''
       const sourceId = new URL(src, window.location.origin).searchParams.get('sourceId') ?? ''
-      window.dispatchEvent(new MessageEvent('message', {
+      window.dispatchEvent(new MessageEvent('message', { origin: window.location.origin, source: null,
         data: { type: 'lowcode-v3-tap', sourceId, nodeId: 'home-banner', regionId: 'banner-region' },
       }))
       await vi.advanceTimersByTimeAsync(CANVAS_READY_TIMEOUT_MS + 100)

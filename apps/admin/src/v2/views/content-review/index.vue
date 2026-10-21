@@ -596,6 +596,9 @@ type AdminContentDetailWithRealId = Omit<AdminContentDetail, 'author'> & {
   author?: AdminContentDetail['author'] & { realName?: string; studentNo?: string; anonymous?: boolean }
 }
 const bodyRow = ref<AdminContentDetailWithRealId | null>(null)
+// P1-2 修复：正文详情请求代次。深链/快速切行会连续触发 openBody，先发后到的旧响应
+// 绝不允许覆盖当前行（否则抽屉展示/揭示错行的正文与 PII）——与 useCursorList 同模式。
+let bodyRequestSeq = 0
 
 // ---------- 匿名内容真实身份揭示（治理视角） ----------
 // 公开视图只见随机网名/预设头像；管理员在审核台可揭示真实昵称+学号。每次揭示留审计日志。
@@ -623,17 +626,23 @@ function revealRealIdentity(): void {
 }
 
 async function openBody(row: { contentId: string }): Promise<void> {
+  const seq = ++bodyRequestSeq
   bodyVisible.value = true
   bodyLoading.value = true
   bodyError.value = ''
   bodyRow.value = null
   realIdentityVisible.value = false
   try {
-    bodyRow.value = await getAdminContent(row.contentId, { skipCache: true })
+    const detail = await getAdminContent(row.contentId, { skipCache: true })
+    // 已被更新的请求取代（又点了别的行 / 深链变化）：整包丢弃，不覆盖当前行。
+    if (seq !== bodyRequestSeq) return
+    bodyRow.value = detail
   } catch (cause) {
+    if (seq !== bodyRequestSeq) return
     bodyError.value = describeActionFailure(cause)
   } finally {
-    bodyLoading.value = false
+    // 只有最新代次才能收起 loading；旧代次不得动新请求的加载态。
+    if (seq === bodyRequestSeq) bodyLoading.value = false
   }
 }
 

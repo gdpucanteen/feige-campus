@@ -40,9 +40,22 @@ import com.feige.v2.kernel.id.PublicId;
  * 认证与会话写路径（R-14 第五刀：从 {@link IdentityApplicationService} 抽出）。
  *
  * <p><b>边界</b>：登录/刷新/登出/设备会话/改密/注销/微信无感登陆的方法体逐行迁移；
- * 原实现中只有 {@code register} 有显式工作单元，本类不持有 {@code UnitOfWork}——微信新客注册经
- * 构造器注入的 {@code registerCall}（门面 {@code register}）走同一事务边界，语义不变。
+ * 微信新客注册经构造器注入的 {@code registerCall}（门面 {@code register}）走门面事务边界。
  * 后置注入的审计/告警/锁定策略源统一来自 {@link IdentityServiceSupport}，门面 setter 行为不变。
+ *
+ * <p><b>事务边界（BUG-02 修复，2026-10-22）</b>：以下写阶段经
+ * {@link IdentityServiceSupport#inTransaction} 包成一层，异常原样穿透、失败整体回滚：
+ * <ul>
+ *   <li>{@link #refresh} 的 {@code sessions.update(旧会话 ROTATED) + sessions.insert(新会话)} 两写——
+ *       防止"旧会话已轮换、新会话不存在"的半程；</li>
+ *   <li>{@link #logout} 的会话族撤销 + access 黑名单 + 审计；</li>
+ *   <li>{@link #changePassword} 的凭据轮换 + 逐族撤销其他设备 + 黑名单 + 审计；</li>
+ *   <li>{@link #deleteAccount} 的软删 + 会话全撤 + 黑名单 + 审计。</li>
+ * </ul>
+ * 边界<b>刻意不包含</b>前置门禁的副作用：改密错口令的失败计数、refresh 重放/设备不匹配/过期
+ * 分支的族撤销与审计、登出时"会话不属于本人"的 DENIED 审计，都发生在边界外——这些事实必须
+ * 在用例抛错后仍然持久化（否则 BUG-02 的修复会制造"安全预算被回滚"的新缺陷）。
+ * 每个用例只开一层：{@code JooqUnitOfWork} 虽支持"加入外层"的嵌套传播，本上下文不依赖它。
  */
 final class SessionAuthService {
 
@@ -391,25 +404,29 @@ final class SessionAuthService {
                     RevocationReason.STALE_TENANT);
             throw ErrorCode.AUTH_TOKEN_REVOKED.of("租户版本已变更，请重新登录");
         }
-        return support.tokenIssuer.rotate(presented, account, credential, membership);
+        // 轮换的 update(旧会话 ROTATED) + insert(新会话 ACTIVE) 必须同一事务：只成功一半会留下
+        // "旧会话已死、新会话不存在"的半程，而重放检测依赖旧行仍然存在（BUG-02）。
+        // 上面的重放/设备不匹配/过期分支在边界外：它们抛错前落的族撤销与审计必须持久化。
+        return support.inTransaction(() -> support.tokenIssuer.rotate(presented, account, credential, membership));
     }
 
     /** 登出：撤当前会话族（含轮换出的兄弟），并把当前 access 令牌进黑名单。 */
     public LogoutResult logout(ActiveTenant actor, RequestContext ctx, LogoutCommand cmd) {
         Instant now = support.time.now();
-        int revoked;
-        if (cmd.everywhere()) {
-            revoked = support.tokenIssuer.revokeAllForAccount(actor.actorId(), actor.actorId(),
-                    RevocationReason.LOGOUT_EVERYWHERE);
-        } else {
-            DeviceSession session = requireOwnSession(actor, ctx, cmd.sessionId());
-            revoked = support.tokenIssuer.revokeFamily(session.familyId(), actor.actorId(),
-                    RevocationReason.LOGOUT);
-        }
-        support.tokenIssuer.denyAccessToken(ctx.tokenId(), support.tokenExpiryOf(ctx));
-        support.audit.allow(actor, "identity.logout", "account", actor.actorId().value(),
-                cmd.everywhere() ? "退出所有设备" : "退出当前设备", now, ctx.traceId());
-        return new LogoutResult(revoked, cmd.everywhere());
+        // 会话归属校验（含不属于自己的 DENIED 审计）在边界外：ACCESS_DENIED 抛出后审计必须留痕。
+        DeviceSession session = cmd.everywhere() ? null : requireOwnSession(actor, ctx, cmd.sessionId());
+        // 撤销 + 黑名单 + 动作审计同一事务：任一失败不留下"会话已撤但令牌未拉黑 / 审计缺行"。
+        return support.inTransaction(() -> {
+            int revoked = cmd.everywhere()
+                    ? support.tokenIssuer.revokeAllForAccount(actor.actorId(), actor.actorId(),
+                            RevocationReason.LOGOUT_EVERYWHERE)
+                    : support.tokenIssuer.revokeFamily(session.familyId(), actor.actorId(),
+                            RevocationReason.LOGOUT);
+            support.tokenIssuer.denyAccessToken(ctx.tokenId(), support.tokenExpiryOf(ctx));
+            support.audit.allow(actor, "identity.logout", "account", actor.actorId().value(),
+                    cmd.everywhere() ? "退出所有设备" : "退出当前设备", now, ctx.traceId());
+            return new LogoutResult(revoked, cmd.everywhere());
+        });
     }
 
     // ------------------------------------------------------------------ 设备会话
@@ -485,28 +502,39 @@ final class SessionAuthService {
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("账号缺少登录凭据"));
         if (!support.verifier.matches(cmd.currentPassword(), credential.passwordDigest())) {
             // 与登录失败同一条持久化路径：改密时的错口令同样计入失败预算（HANDOFF §2.1）。
+            // 该写必须留在事务边界外——否则"改密失败"抛错会把失败计数一起回滚。
             support.loginStates.recordFailure(actor.actorId(), actor.tenantId(), support.currentLockPolicy(), now);
             throw ErrorCode.AUTH_INVALID_CREDENTIALS.of("当前密码不正确");
         }
         support.requireAcceptablePassword(cmd.newPassword(), credential.identifier());
-        Credential rotated = support.credentials.update(
-                credential.rotatePassword(support.hasher.hash(cmd.newPassword()), actor.actorId(), now),
-                credential.version());
-        int revokedOtherSessions = 0;
+        // 摘要计算（BCrypt）在事务外完成，避免长 CPU 工作占用数据库连接。
+        Credential rotated = credential.rotatePassword(support.hasher.hash(cmd.newPassword()), actor.actorId(), now);
+        // 凭据轮换 + 其他设备逐族撤销 + access 黑名单 + 审计同一事务：循环中途失败不得留下
+        // "密码已换、其他设备会话仍可轮换"的窗口（BUG-02）。当前会话保留由 ctx.sessionId() 判定。
+        return support.inTransaction(() -> {
+            Credential saved = support.credentials.update(rotated, credential.version());
+            int revokedOtherSessions = revokeOtherSessions(actor, ctx);
+            support.tokenIssuer.denyAccessToken(ctx.tokenId(), support.tokenExpiryOf(ctx));
+            support.audit.allow(actor, "identity.password.change", "credential",
+                    credential.credentialId().value(), "口令旋转，同时撤销其他设备会话", now, ctx.traceId());
+            return new PasswordChangeResult(saved.passwordVersion(), revokedOtherSessions,
+                    ctx.sessionId() != null);
+        });
+    }
+
+    /** 撤销除当前设备外的全部活跃会话族；返回实际撤销的会话条数（仅用于回执，不参与判定）。 */
+    private int revokeOtherSessions(ActiveTenant actor, RequestContext ctx) {
+        int revoked = 0;
         for (DeviceSession session : support.sessions.findByAccount(actor.actorId())) {
             if (ctx.sessionId() != null && ctx.sessionId().equals(session.sessionId())) {
                 continue;
             }
             if (session.status() == SessionStatus.ACTIVE) {
-                revokedOtherSessions += support.tokenIssuer.revokeFamily(session.familyId(), actor.actorId(),
+                revoked += support.tokenIssuer.revokeFamily(session.familyId(), actor.actorId(),
                         RevocationReason.PASSWORD_ROTATED);
             }
         }
-        support.tokenIssuer.denyAccessToken(ctx.tokenId(), support.tokenExpiryOf(ctx));
-        support.audit.allow(actor, "identity.password.change", "credential", credential.credentialId().value(),
-                "口令旋转，同时撤销其他设备会话", now, ctx.traceId());
-        return new PasswordChangeResult(rotated.passwordVersion(), revokedOtherSessions,
-                ctx.sessionId() != null);
+        return revoked;
     }
 
     /**
@@ -519,14 +547,18 @@ final class SessionAuthService {
         Instant now = support.time.now();
         Account account = support.accounts.findById(actor.actorId())
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("账号不存在"));
-        Account deleted = support.accounts.update(
-                account.markDeleted(actor.actorId(), cmd.reason(), now, support.policy.accountDataRetention()),
-                account.version());
-        support.tokenIssuer.revokeAllForAccount(actor.actorId(), actor.actorId(), RevocationReason.ACCOUNT_DELETED);
-        support.tokenIssuer.denyAccessToken(ctx.tokenId(), support.tokenExpiryOf(ctx));
-        support.audit.allow(actor, "identity.account.delete", "account", actor.actorId().value(),
-                cmd.reason() + "；数据保留至 " + deleted.retentionUntil(), now, ctx.traceId());
-        return deleted;
+        Account deleted = account.markDeleted(actor.actorId(), cmd.reason(), now,
+                support.policy.accountDataRetention());
+        // 软删 + 会话全撤 + access 黑名单 + 审计同一事务：注销后不得留下仍可轮换的登录态。
+        return support.inTransaction(() -> {
+            Account saved = support.accounts.update(deleted, account.version());
+            support.tokenIssuer.revokeAllForAccount(actor.actorId(), actor.actorId(),
+                    RevocationReason.ACCOUNT_DELETED);
+            support.tokenIssuer.denyAccessToken(ctx.tokenId(), support.tokenExpiryOf(ctx));
+            support.audit.allow(actor, "identity.account.delete", "account", actor.actorId().value(),
+                    cmd.reason() + "；数据保留至 " + saved.retentionUntil(), now, ctx.traceId());
+            return saved;
+        });
     }
 
     private DeviceSession requireOwnSession(ActiveTenant actor, RequestContext ctx, PublicId fallback) {

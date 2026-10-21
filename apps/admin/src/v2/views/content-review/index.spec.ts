@@ -71,6 +71,26 @@ function failure(code: string, message: string): V2ApiError {
   })
 }
 
+/** P1-2 竞态用例：手动控制详情响应返回顺序。 */
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej })
+  return { promise, resolve, reject }
+}
+
+function bodyDetail(id: string) {
+  return {
+    id,
+    kind: 'POST',
+    moderationState: 'UNDER_REVIEW',
+    title: `标题-${id}`,
+    body: `正文-${id}`,
+    media: [],
+    createdAt: '2026-09-18T02:30:00Z',
+  }
+}
+
 async function mountPage() {
   const mod = await import('./index.vue')
   const wrapper = mount(mod.default, createGlobalConfig({
@@ -173,6 +193,38 @@ describe('内容审核与处置页（V2）', () => {
     // 媒体可见（论坛 B1.5）：图片随详情进入抽屉模型，治理台不再对带图违规盲审
     expect(wrapper.vm.bodyRow.media).toHaveLength(1)
     expect(wrapper.find('.el-drawer-stub').text()).toContain('完整正文内容')
+    wrapper.unmount()
+  })
+
+  it('P1-2 竞态：先发后到的旧详情响应不得覆盖当前行（乱序响应丢弃）', async () => {
+    const first = deferred<unknown>()
+    const second = deferred<unknown>()
+    mockAdminApi.listAdminContents.mockResolvedValue(pageBody([
+      row({ contentId: 'A-0001' }),
+      row({ contentId: 'B-0002' }),
+    ]))
+    mockAdminApi.getAdminContent.mockImplementation((contentId: string) => (
+      contentId === 'A-0001' ? first.promise : second.promise
+    ))
+    const wrapper = await mountPage()
+    const rows = wrapper.vm.list.rows.value
+    expect(rows).toHaveLength(2)
+
+    void wrapper.vm.openBody(rows[0])
+    void wrapper.vm.openBody(rows[1])
+
+    // 后点的 B 先返回：抽屉应展示 B
+    second.resolve(bodyDetail('B-0002'))
+    await flushPromises()
+    expect(wrapper.vm.bodyRow.id).toBe('B-0002')
+    expect(wrapper.vm.bodyLoading).toBe(false)
+
+    // 先发的 A 后返回：旧响应必须被丢弃，不得覆盖 B，也不得把 loading 再拉起来
+    first.resolve(bodyDetail('A-0001'))
+    await flushPromises()
+    expect(wrapper.vm.bodyRow.id).toBe('B-0002')
+    expect(wrapper.vm.bodyRow.body).toBe('正文-B-0002')
+    expect(wrapper.vm.bodyLoading).toBe(false)
     wrapper.unmount()
   })
   it('首屏：查询参数按服务端事实发出，不再有本地筛选口径那句话', async () => {

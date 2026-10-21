@@ -70,6 +70,20 @@ class JooqPaymentOrderRepositoryTest {
     }
 
     @Test
+    @DisplayName("insert 撞 V96 担保 live 唯一键：映射为 409 PAYMENT_STATE_TRANSITION_DENIED（不是 500/裸 SQL）")
+    void insertEscrowLiveConflictIsStateTransitionDenied() {
+        db.enqueueDuplicateKey("uk_payment_escrow_live");
+
+        V2Exception thrown = org.assertj.core.api.Assertions.catchThrowableOfType(
+                () -> repository.insert(newEscrowOrder()), V2Exception.class);
+
+        assertThat(thrown).as("唯一键异常必须被翻译成领域错误，不能把 500 暴露给下单方").isNotNull();
+        assertThat(thrown.errorCode()).isEqualTo(ErrorCode.PAYMENT_STATE_TRANSITION_DENIED);
+        assertThat(thrown.detail()).as("排障明细保留数据库索引名")
+                .contains("uk_payment_escrow_live").contains("担保");
+    }
+
+    @Test
     @DisplayName("save：状态机迁移写 expectedVersion+1，WHERE 带版本谓词；0 行抛乐观锁冲突")
     void saveIsVersionCas() {
         PaymentOrder order = newOrder().paid("tx-1", T0.plusSeconds(60));
@@ -135,6 +149,13 @@ class JooqPaymentOrderRepositoryTest {
         return PaymentOrder.create(PublicId.random(), TENANT, PublicId.random(), PublicId.random(),
                 PublicId.random(), "mch-1", PaymentChannel.WECHAT, Money.ofCnyMinor(2500L),
                 Duration.ofMinutes(30), T0, "trace-1", "WALLET_TOP_UP", null);
+    }
+
+    /** 担保型支付（SECONDHAND + bizId）：用于钉 V96 live 唯一键的冲突映射分支。 */
+    private PaymentOrder newEscrowOrder() {
+        return PaymentOrder.create(PublicId.random(), TENANT, PublicId.random(), PublicId.random(),
+                PublicId.random(), "mch-1", PaymentChannel.WECHAT, Money.ofCnyMinor(2500L),
+                Duration.ofMinutes(30), T0, "trace-1", "SECONDHAND", PublicId.random());
     }
 
     private static CursorCodec cursors() {

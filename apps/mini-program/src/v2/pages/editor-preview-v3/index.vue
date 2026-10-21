@@ -74,6 +74,8 @@ import { resolveThemeTokens } from '../../lowcode/render/theme'
 import type { LowcodeThemeTokens } from '../../lowcode/render/tokens'
 import type { LowcodePageSchemaV3 } from '../../../../../../packages/api-contract/src/lowcode/page-schema-v3'
 import { useMiniI18n } from '../../i18n'
+// P2-1 修复：H5 window 消息接收侧 origin/source 校验（BroadcastChannel 天然同源，不经过此 helper）。
+import { isTrustedPreviewWindowMessage } from './preview-message-guard'
 
 const { t } = useMiniI18n()
 
@@ -275,7 +277,12 @@ function onMessage(event: LowcodePreviewMessageEvent): void {
   acceptArmInsert(event.data)
 }
 function onWindowMessage(event: MessageEvent<unknown>): void {
-  if (window.opener && event.source !== window.opener) return
+  // P2-1 修复：只接受同源宿主（iframe parent / popup opener 部署同源）的消息；
+  // opener 可用时再校验 source。不可信来源丢弃，不进入 lowcode schema 接受逻辑。
+  if (!isTrustedPreviewWindowMessage(event, {
+    expectedOrigin: window.location.origin,
+    expectedSource: window.opener,
+  })) return
   acceptMessage(event.data)
   acceptSelection(event.data)
   acceptArmInsert(event.data)

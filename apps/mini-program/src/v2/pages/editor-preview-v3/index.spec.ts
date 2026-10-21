@@ -273,4 +273,31 @@ describe('editor-preview-v3', () => {
     expect(main.style.color).toBe('rgb(230, 232, 238)')
     wrapper.unmount()
   })
+
+  /**
+   * P2-1：H5 window 消息接收侧必须校验 origin。修复前无 opener 时不校验 source，
+   * 任意页面可注入伪造 lowcode schema（渲染任意内容）。同源消息仍须正常生效（不改变协议）。
+   */
+  it('window 消息：跨源伪造被拒，同源消息正常生效（P2-1）', async () => {
+    const wrapper = await mountPreview('?sourceId=editor-1')
+    const main = () => wrapper.find('main')
+    expect(main().attributes('data-editor-theme')).toBe('light')
+
+    const message = createLowcodePreviewMessage({
+      schema: instantiateTemplate('campus-home-v1'),
+      theme: 'dark',
+      sourceId: 'editor-1',
+      revision: 1,
+    })
+    // 跨源伪造：即使 payload 完全合法，也必须被 origin 校验丢弃
+    window.dispatchEvent(new MessageEvent('message', { data: message, origin: 'https://evil.example', source: null }))
+    await flushPromises()
+    expect(main().attributes('data-editor-theme')).toBe('light')
+
+    // 同源（编辑器 iframe/popup）：原协议不变，正常接受
+    window.dispatchEvent(new MessageEvent('message', { data: message, origin: window.location.origin, source: null }))
+    await flushPromises()
+    expect(main().attributes('data-editor-theme')).toBe('dark')
+    wrapper.unmount()
+  })
 })

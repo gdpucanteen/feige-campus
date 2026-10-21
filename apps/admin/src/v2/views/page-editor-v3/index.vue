@@ -1211,6 +1211,8 @@ import { CANVAS_READY_TIMEOUT_MS, isCanvasLivenessMessage, PREVIEW_ROOT_SELECTOR
 import { appendPageDraft, completeMediaUpload, createMedia, createPageDraft, getAdminMediaAuditUrl, getAdminMediaDownloadUrl, getPageDraft, getPageRevision, listAdminMedia, listPageRevisions, listPages, releasePage } from '../../api/admin'
 import { createLowcodePreviewChannel, isLowcodePreviewAbsoluteMoveMessage, isLowcodePreviewInsertMessage, isLowcodePreviewMoveMessage, isLowcodePreviewResizeMessage, isLowcodePreviewTapMessage } from '../../../../../../packages/api-contract/src/lowcode/preview-channel-v3'
 import { createLowcodePreviewPublisher } from './preview-sync'
+// P2-1 修复：window 消息接收侧 origin/source 校验（BroadcastChannel 天然同源，不经过此 helper）。
+import { isTrustedPreviewMessageEvent } from './preview-message-guard'
 
 const route = vueRouter.useRoute()
 const { t, te } = useI18n()
@@ -1667,8 +1669,12 @@ function onChannelMessage(event: { data: unknown }): void {
 }
 
 function onEditorWindowMessage(event: MessageEvent<unknown>): void {
-  // 无弹窗句柄时（例如浏览器不支持 BroadcastChannel 的降级路径）放宽 source 校验
-  if (previewWindow.value && event.source !== previewWindow.value) return
+  // P2-1 修复：只接受同源预览窗口的消息（noopener popup 无句柄时仅 origin 兜底；
+  // 有句柄时同时校验 source）。不可信来源一律丢弃，不进入 acceptCanvasTap。
+  if (!isTrustedPreviewMessageEvent(event, {
+    expectedOrigin: typeof window !== 'undefined' && window.location ? window.location.origin : '',
+    expectedSource: previewWindow.value,
+  })) return
   acceptCanvasTap(event.data)
 }
 

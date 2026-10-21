@@ -26,8 +26,14 @@ import com.feige.v2.kernel.id.PublicId;
  * 管理端身份处置写路径（R-14 第五刀：从 {@link IdentityApplicationService} 抽出）。
  *
  * <p>会话全清、凭据重置、封禁/解封、禁言/解禁、账号详情；MFA 二次因子、管理员/跨校判定、
- * 拒绝审计与异常码逐行迁移。管理器无显式工作单元（原实现这些方法也没有 {@code unitOfWork}
- * 包裹），本类不持有 {@code UnitOfWork}——事务语义与门面 public 方法零变化。
+ * 拒绝审计与异常码逐行迁移。
+ *
+ * <p><b>事务边界（BUG-02 修复，2026-10-22）</b>：{@link #revokeAllSessionsOf}、
+ * {@link #adminResetCredential}、{@link #banAccount} 的三/二步写
+ * （状态行 → 会话撤销 → 动作审计）经 {@link IdentityServiceSupport#inTransaction} 同事务提交，
+ * 撤销失败不会留下"密码/封禁已生效、旧 refresh 仍可轮换、审计缺行"的半完成状态。
+ * 边界只包写阶段：MFA 门禁失败计数、DENIED 审计与跨校拒绝审计在边界外——它们必须在动作被拒后
+ * 仍然持久化（D-FA-021 的失败预算与攻击面探测信号）。异常码/返回值语义不变。
  */
 final class AdminIdentityOpsService {
 
@@ -58,11 +64,15 @@ final class AdminIdentityOpsService {
         support.adminMfa.requireSecondFactor(admin, ctx, HighRiskAction.SESSION_REVOCATION, cmd.otpCode());
         Account target = requireManagedTarget(admin, ctx, cmd.accountId(), "会话吊销",
                 "identity.session.revoke_all", now);
-        int revoked = support.tokenIssuer.revokeAllForAccount(target.accountId(), admin.actorId(),
-                com.feige.v2.identity.domain.RevocationReason.ADMIN_REVOKE);
-        support.audit.allow(admin, "identity.session.revoke_all", "account", target.accountId().value(),
-                cmd.reason() + "；撤销 " + revoked + " 条会话", now, ctx.traceId());
-        return new SessionRevocation(target.accountId(), target.tenantId(), revoked);
+        // 门禁/目标定位的拒绝审计已在边界外落库；这里只把"撤销 + 动作审计"作为同一工作单元提交，
+        // 撤销失败时审计也不会留一条"已完成"的假事实（BUG-02）。
+        return support.inTransaction(() -> {
+            int revoked = support.tokenIssuer.revokeAllForAccount(target.accountId(), admin.actorId(),
+                    com.feige.v2.identity.domain.RevocationReason.ADMIN_REVOKE);
+            support.audit.allow(admin, "identity.session.revoke_all", "account", target.accountId().value(),
+                    cmd.reason() + "；撤销 " + revoked + " 条会话", now, ctx.traceId());
+            return new SessionRevocation(target.accountId(), target.tenantId(), revoked);
+        });
     }
 
     /**
@@ -97,18 +107,23 @@ final class AdminIdentityOpsService {
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("目标账号缺少登录凭据"));
         String temporaryPassword = TemporaryPasswords.generate(IdentityServiceSupport.RANDOM);
         support.requireAcceptablePassword(temporaryPassword, credential.identifier());
-        Credential rotated = support.credentials.update(
-                credential.rotatePassword(support.hasher.hash(temporaryPassword), admin.actorId(), now),
-                credential.version());
+        // 摘要计算（BCrypt）放在事务外：它是纯 CPU 工作，不应占用数据库连接；落库与撤销同事务。
+        Credential rotated = credential.rotatePassword(support.hasher.hash(temporaryPassword), admin.actorId(), now);
         // 全部设备会话（不分族）一起撤销：旧 refresh 即使未过期也不再可用；存量 access 令牌由
         // passwordVersion 递增在下次校验时判死，双保险缺一不可。
-        int revokedSessions = support.tokenIssuer.revokeAllForAccount(target.accountId(), admin.actorId(),
-                com.feige.v2.identity.domain.RevocationReason.PASSWORD_ROTATED);
-        support.audit.allow(admin, "identity.credential.admin_reset", "credential", credential.credentialId().value(),
-                cmd.reason() + "；临时密码已生成（只经短信投递一次，不入审计），撤销会话 " + revokedSessions + " 条",
-                now, ctx.traceId());
-        return new AdminCredentialReset(target.accountId(), target.tenantId(), rotated.credentialId(),
-                rotated.passwordVersion(), temporaryPassword, revokedSessions, now);
+        // 凭据轮换、会话撤销、动作审计同一工作单元：撤销失败时密码不得被改掉（BUG-02）。
+        return support.inTransaction(() -> {
+            Credential stored = support.credentials.update(rotated, credential.version());
+            int revokedSessions = support.tokenIssuer.revokeAllForAccount(target.accountId(), admin.actorId(),
+                    com.feige.v2.identity.domain.RevocationReason.PASSWORD_ROTATED);
+            support.audit.allow(admin, "identity.credential.admin_reset", "credential",
+                    credential.credentialId().value(),
+                    cmd.reason() + "；临时密码已生成（只经短信投递一次，不入审计），撤销会话 "
+                            + revokedSessions + " 条",
+                    now, ctx.traceId());
+            return new AdminCredentialReset(target.accountId(), target.tenantId(), stored.credentialId(),
+                    stored.passwordVersion(), temporaryPassword, revokedSessions, now);
+        });
     }
 
     public Account banAccount(ActiveTenant admin, RequestContext ctx, BanCommand cmd) {
@@ -118,14 +133,17 @@ final class AdminIdentityOpsService {
                 "identity.account.ban", now);
         DomainGuard.requireState(target.status() != AccountStatus.DISABLED, ErrorCode.CONFLICT,
                 "账号已处于封禁状态");
-        Account banned = support.accounts.update(target.disable(admin.actorId(), cmd.reason(), now), target.version());
-        // 撤销条数刻意不接：账号本来就可能没有活跃会话，0 不是失败信号；封禁的事实由
-        // token_revocation 清单自己保证，这里再拿计数做判定只会多出一条没有依据的分支。
-        support.tokenIssuer.revokeAllForAccount(banned.accountId(), admin.actorId(),
-                com.feige.v2.identity.domain.RevocationReason.ACCOUNT_BANNED);
-        support.audit.allow(admin, "identity.account.ban", "account", banned.accountId().value(), cmd.reason(), now,
-                ctx.traceId());
-        return banned;
+        Account banned = target.disable(admin.actorId(), cmd.reason(), now);
+        // 状态行与会话撤销、动作审计同一工作单元：撤销失败时"已封禁但旧 refresh 仍可轮换"的
+        // 半完成状态不会落库（BUG-02）。撤销条数刻意不接：账号本来就可能没有活跃会话，0 不是失败信号。
+        return support.inTransaction(() -> {
+            Account saved = support.accounts.update(banned, target.version());
+            support.tokenIssuer.revokeAllForAccount(saved.accountId(), admin.actorId(),
+                    com.feige.v2.identity.domain.RevocationReason.ACCOUNT_BANNED);
+            support.audit.allow(admin, "identity.account.ban", "account", saved.accountId().value(),
+                    cmd.reason(), now, ctx.traceId());
+            return saved;
+        });
     }
 
     public Account unbanAccount(ActiveTenant admin, RequestContext ctx, UnbanCommand cmd) {

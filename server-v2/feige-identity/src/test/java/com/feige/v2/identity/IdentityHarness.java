@@ -84,11 +84,31 @@ public final class IdentityHarness {
     }
 
     public IdentityHarness(IdentityPolicy policy) {
+        this(policy, UnitOfWork.passthrough(), null);
+    }
+
+    /**
+     * 故障注入/事务边界专用装配：替换工作单元，并可装饰端口包
+     * （例如把会话/审计/令牌撤销清单包成"指定写语句必败"的故障实现，见 {@link com.feige.v2.identity.fakes.FaultInjectingPorts}）。
+     *
+     * <p>默认构造器等价于 {@code (policy, UnitOfWork.passthrough(), null)}：既有用例语义不变；
+     * 装饰器在组装根之前执行，装配出来的 {@code IdentityServices} 仍是生产同一份 {@code IdentityConfiguration}。
+     *
+     * @param unitOfWork    替换的工作单元（可用回滚感知替身，例如
+     *                      {@link com.feige.v2.identity.fakes.SnapshotUnitOfWork}）
+     * @param portDecorator 端口装饰器；{@code null} 表示原样装配
+     */
+    public IdentityHarness(IdentityPolicy policy, UnitOfWork unitOfWork,
+                           java.util.function.UnaryOperator<IdentityConfiguration.PortBundle> portDecorator) {
         this.configuration = new IdentityConfiguration(policy, Duration.ofMinutes(15));
-        this.services = configuration.compose(new IdentityConfiguration.PortBundle(
+        IdentityConfiguration.PortBundle ports = new IdentityConfiguration.PortBundle(
                 accountStore, credentialStore, sessionStore, verificationStore, schoolStore, policyStore,
                 membershipStore, hasher, verifier, tokenIssuer, tokenVerifier, hmacIndexer, evidence, otp,
-                audit, idempotencyLog, events, clock), loginStateStore, UnitOfWork.passthrough());
+                audit, idempotencyLog, events, clock);
+        if (portDecorator != null) {
+            ports = java.util.Objects.requireNonNull(portDecorator.apply(ports), "decorated ports");
+        }
+        this.services = configuration.compose(ports, loginStateStore, unitOfWork);
         // 与生产装配同一后置注入点：登录审计 sink。
         this.services.identity().setLoginAuditSink(loginAudit);
     }

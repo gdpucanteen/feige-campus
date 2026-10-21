@@ -252,7 +252,16 @@ public class PaymentApplicationService {
                 command.walletAccountId(), command.payeeAccountId(), command.merchantId(), command.channel(),
                 command.amount(), policy.paymentOrderTtl(), now, command.traceId(),
                 command.bizType(), command.bizId());
-        orders.insert(order);
+        try {
+            orders.insert(order);
+        } catch (V2Exception ex) {
+            if (ex.errorCode() == ErrorCode.PAYMENT_STATE_TRANSITION_DENIED) {
+                // V96 担保 live 唯一键裁决：应用层 findLiveByBiz 在并发下双双放行时由数据库兜底。
+                // 释放本请求的幂等占有，否则同一幂等键重试会永远 IDEMPOTENT_REPLAY。
+                idempotency.abandon(scopedKey);
+            }
+            throw ex;
+        }
         jobs.schedule(DurableJobPort.DurableJob.immediate(ids.next(), DurableJobPort.Kind.CHANNEL_CREATE_PAYMENT,
                 order.tenantId(), order.orderId(), now, command.traceId()));
         // 每张订单出生时就带上关单任务：否则"过期未付"的订单会永远停在 CREATED，
