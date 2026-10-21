@@ -1,50 +1,50 @@
 {
   "perFile": {
-    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\layout\\index.vue": {
+    "apps/admin/src/layout/index.vue": {
       "ui": 12,
       "other": 0
     },
-    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\content-review\\index.vue": {
+    "apps/admin/src/v2/views/content-review/index.vue": {
       "ui": 40,
       "other": 0
     },
-    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\courses\\index.vue": {
+    "apps/admin/src/v2/views/courses/index.vue": {
       "ui": 1,
       "other": 0
     },
-    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\errand\\sla-tasks.vue": {
+    "apps/admin/src/v2/views/errand/sla-tasks.vue": {
       "ui": 27,
       "other": 0
     },
-    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\overview\\index.vue": {
+    "apps/admin/src/v2/views/overview/index.vue": {
       "ui": 4,
       "other": 0
     },
-    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\page-editor-v3\\ColorPicker.vue": {
+    "apps/admin/src/v2/views/page-editor-v3/ColorPicker.vue": {
       "ui": 6,
       "other": 0
     },
-    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\page-editor-v3\\FontControls.vue": {
+    "apps/admin/src/v2/views/page-editor-v3/FontControls.vue": {
       "ui": 9,
       "other": 0
     },
-    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\page-editor-v3\\index.vue": {
+    "apps/admin/src/v2/views/page-editor-v3/index.vue": {
       "ui": 1,
       "other": 0
     },
-    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\page-editor-v3\\SizeInput.vue": {
+    "apps/admin/src/v2/views/page-editor-v3/SizeInput.vue": {
       "ui": 4,
       "other": 0
     },
-    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\riders\\index.vue": {
+    "apps/admin/src/v2/views/riders/index.vue": {
       "ui": 30,
       "other": 0
     },
-    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\secondhand\\user-profile.vue": {
+    "apps/admin/src/v2/views/secondhand/user-profile.vue": {
       "ui": 13,
       "other": 0
     },
-    "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\v2\\views\\users\\index.vue": {
+    "apps/admin/src/v2/views/users/index.vue": {
       "ui": 4,
       "other": 0
     }

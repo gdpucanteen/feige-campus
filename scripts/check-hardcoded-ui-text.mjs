@@ -35,7 +35,7 @@
  */
 
 import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
-import { join, extname, relative, resolve } from 'node:path'
+import { join, extname, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { dirname } from 'node:path'
 
@@ -258,6 +258,16 @@ export function walkDir(dir, ext = '.vue') {
   return out
 }
 
+/**
+ * 仓库根相对路径（正斜杠）——**基线键必须是可移植路径**：
+ * 2026-10-22 上线前审查在另一 Windows 工作树（不同绝对路径）与 CI（ubuntu）上发现，
+ * 旧基线存的是 `C:\Users\...` 绝对路径，换路径后全部判"已不在扫描范围"，
+ * BUG-4 在 CI/干净 worktree 必然红。这里统一转成 `apps/admin/...` 形式的仓库相对键。
+ */
+export function repoRelative(p) {
+  return relative(join(__dirname, '..'), p).split(sep).join('/')
+}
+
 /** 汇总为 { 文件: { ui, other }, total: { ui, other } }（用于基线比对） */
 export function summarize(files) {
   const perFile = {}
@@ -266,7 +276,7 @@ export function summarize(files) {
   for (const f of files) {
     const r = scanFile(f)
     if (!r.ui.length && !r.other.length) continue
-    perFile[f] = { ui: r.ui.length, other: r.other.length }
+    perFile[repoRelative(f)] = { ui: r.ui.length, other: r.other.length }
     totalUi += r.ui.length
     totalOther += r.other.length
   }
@@ -304,7 +314,7 @@ export function findRegressions(current, base, scanned = null) {
 
 /* ---------------- CLI ---------------- */
 
-function rel(p) { return relative(join(__dirname, '..'), p) }
+function rel(p) { return relative(join(__dirname, '..'), p).split(sep).join('/') }
 
 function main() {
   const args = process.argv.slice(2)
@@ -337,7 +347,8 @@ function main() {
   let base = { perFile: {}, total: { ui: 0, other: 0 } }
   try { base = JSON.parse(readFileSync(baselinePath, 'utf-8')) } catch { /* 无基线按 0 */ }
 
-  const regress = findRegressions(sum, base, files)
+  // 基线键已是仓库相对路径；scanned 也必须用同一键空间（否则所有基线文件会被误判为"已不在扫描范围"）
+  const regress = findRegressions(sum, base, files.map(repoRelative))
 
   console.log(`BUG-4(硬编码用户可见文案)：${files.length} 个 .vue，ui=${sum.total.ui}（基线 ${base.total.ui}）、other=${sum.total.other}（基线 ${base.total.other}）`)
   if (regress.length) {

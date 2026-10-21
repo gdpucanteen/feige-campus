@@ -352,10 +352,14 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # 生产依赖安全审计（2026-10-22）：critical 必须为 0；已知 braces high（GHSA-vfj7-8cjw-p6xm /
+      # CVE-2026-93687）无 patched 版本且位于构建链，登记在 audit-evidence/20261022-security-audit/。
+      - name: 生产依赖安全审计（critical 必须为 0）
+        run: pnpm audit --prod --audit-level=critical
       # 前端 Bug 防御门禁（BUG-1~6）排在 api:generate/type-check/test **之前**：它们只要 node 与
       # 源码树，秒级可跑；放在后面就会被上游失败吞掉——而"硬编码文案有没有净增""渲染位有没有直出
       # 注册表原文"恰是排障时最想先拿到的读数（同 v2-purity 把读数判据排在 SpotBugs 之前的理由）。
-      # BUG-4 是**基线棘轮**（`scripts/bug4-baseline.json`，ui=166/9 文件，2026-10-14 于 HEAD 归档重录）：
+      # BUG-4 是**基线棘轮**（`scripts/bug4-baseline.json`，ui=151/12 文件，2026-10-22 重录为仓库相对路径）：
       # 拦的是"净增"，存量文案已记档。回潮先按 code 归属（在途 vs 已落地），已落地的要么 i18n 化、
       # 要么显式重录基线并在报告里记档，不许静默放行。基线须与**提交树**一致：棘轮把"基线有、扫描无"
       # 的文件判为失效 ⇒ 不许把尚未提交的文件计进基线（否则合并后 CI 立刻红）。

@@ -35,7 +35,7 @@ import { readFileSync, existsSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { dirname } from 'node:path'
-import { summarize, walkDir, findRegressions, DEFAULT_BASELINE } from './check-hardcoded-ui-text.mjs'
+import { summarize, walkDir, findRegressions, DEFAULT_BASELINE, repoRelative } from './check-hardcoded-ui-text.mjs'
 import { scanTree } from './check-registry-raw-render.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
@@ -126,7 +126,7 @@ function checkHardcodedChinese() {
   let base = { perFile: {}, total: { ui: 0, other: 0 } }
   try { base = JSON.parse(readFileSync(DEFAULT_BASELINE, 'utf-8')) } catch { /* 无基线按 0 */ }
 
-  const regress = findRegressions(sum, base, files)
+  const regress = findRegressions(sum, base, files.map(repoRelative))
   console.log(`  ✓ ${files.length} 个 .vue，ui=${sum.total.ui}（基线 ${base.total.ui}）、other=${sum.total.other}（基线 ${base.total.other}）`)
   if (regress.length) {
     // 与旧实现的根本区别：回潮进 errors ⇒ 退出码 1，check:bugs 真正能红

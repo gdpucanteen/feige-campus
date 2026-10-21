@@ -23,7 +23,8 @@
 1. **仓库侧可修复的审计缺陷已全部处理并带证据**：安全端点细粒度权限与审计、XFF 信任链、V94 占座泄漏、
    V95 二次退款工单、平台佣金入收入、提现竞态、备份镜像与失败语义、R-07 幽灵键、R-10 env 跟踪、R-11 报告归档、
    R-12 小程序 i18n、R-13 安全三项+运行时、R-16 覆盖率闸、R-17 CI 接线、R-18 版本漂移+防漂移门禁、
-   R-22 Maven 互斥、R-24/29/30 文档/CI 卫生；并**新发现并修复 R-31（CI SpotBugs 红，30 个问题/6 模块）**。
+   R-22 Maven 互斥、R-24/29/30 文档/CI 卫生；并**新发现并修复 R-31（CI SpotBugs 红，30 个问题/6 模块）、
+   R-32（BUG-4 基线绝对路径导致 CI/异路径工作树必然红）、R-33（前端生产依赖 critical 漏洞 + CI 审计缺口）**。
 2. **发布仍为 NO-GO**：P0 中 R-01 部署/审批、R-02 签核、R-03 数据层 HA、R-05 外部能力仍依赖仓库外环境，
    外加 R-04 真实云桶、R-09 凭据轮换、GitHub Actions 提交态绿证据不可在仓库内闭环。
 3. **结构性 P2（R-14/R-15）已结案**（行为不变、可回滚）：R-14 五刀——Trade 读/写拆分
@@ -33,7 +34,7 @@
    chat 迁移、viewer 回填（mini 103 文件/1477 tests）；可选 backlog 见 `P2-STRUCTURAL-DECISIONS.md`。
    R-12 剩余为登记例外与 en/ja 母语文案 backlog（见 `remaining-hardcoded.md`）。
 
-## 二、逐项状态（R-01 ~ R-31）
+## 二、逐项状态（R-01 ~ R-33）
 
 - **R-01**：构建半截已提交（ci-v2 `v2-image` build+push GHCR）；部署/审批骨架已加（`cd-v2.yml`，默认关闭、
   environment 审批、digest 固定、dry-run 默认 true）——**真实集群 apply/rollout/审批未执行**。
@@ -81,6 +82,13 @@
 - **R-28**：closure alert-delivery 实跑（替身 sink 断言全绿、真实 IM 未接 → BLOCKED_EXTERNAL）。
 - **R-31（新发现）**：CI 静态档 SpotBugs 在 HEAD 为红（30 个 Medium/High，6 模块）→ 代码修复 + 2 处逐类豁免，
   `-Pci verify -DskipTests` 与全量单元测试均 BUILD SUCCESS。
+- **R-32（新发现，上线前审查）**：BUG-4 硬编码文案基线存 Windows 绝对路径，换 worktree/CI(ubuntu) 必然红 →
+  基线键改仓库相对正斜杠路径并重生成；主工作树与异路径 worktree 双验证 `check-hardcoded-ui-text` /
+  `check-frontend-bugs` 均 EXIT=0。证据：`../20261022-bug4-portable-baseline/`。
+- **R-33（新发现，上线前审查）**：前端生产依赖 18 漏洞（2 critical/8 high）且 CI 无审计 → `pnpm.overrides`
+  修复全部有补丁项，`pnpm audit --prod` **18→1（仅 braces high）**、critical=0；CI 加 critical 审计步骤；
+  braces（GHSA-vfj7-8cjw-p6xm，无 patched 版本，构建链）登记跟踪；依赖覆盖后 mini 1477 tests/双向构建全绿。
+  证据：`../20261022-security-audit/`。
 
 ## 三、最终验证读数（2026-10-20 15:00 前后，HEAD `ec86f014` + 工作树）
 
