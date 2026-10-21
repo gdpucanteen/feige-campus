@@ -64,6 +64,36 @@ class AdminIpWhitelistFilterTest {
         }
     }
 
+    @Test
+    @DisplayName("require=true 且 matcher 不可用（读库失败/空表无快照）→ 403 fail-closed，不进链")
+    void failClosedWhenMatcherUnavailableAndRequired() throws Exception {
+        AtomicBoolean chained = new AtomicBoolean();
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        AdminIpWhitelistFilter filter = new AdminIpWhitelistFilter(() -> {
+            throw new IllegalStateException("admin_ip_whitelist 读库失败且无可用缓存（fail-closed）");
+        }, new JsonMapper(), true);
+
+        filter.doFilter(request("GET", "/api/v2/admin/security/policy", "10.1.2.3"), response, chain(chained));
+
+        assertThat(response.getStatus()).isEqualTo(403);
+        assertThat(chained).isFalse();
+        assertThat(response.getContentAsString()).contains("ACCESS_DENIED").contains("fail-closed");
+    }
+
+    @Test
+    @DisplayName("require=false（旧语义）：matcher 不可用按 EMPTY 放行，可用性优先")
+    void legacyModeFailsOpenWhenMatcherUnavailable() throws Exception {
+        AtomicBoolean chained = new AtomicBoolean();
+        AdminIpWhitelistFilter filter = new AdminIpWhitelistFilter(() -> {
+            throw new IllegalStateException("db down");
+        }, new JsonMapper(), false);
+
+        filter.doFilter(request("GET", "/api/v2/admin/security/policy", "203.0.113.9"),
+                new MockHttpServletResponse(), chain(chained));
+
+        assertThat(chained).isTrue();
+    }
+
     private static AdminIpWhitelistFilter filter() {
         return new AdminIpWhitelistFilter(() -> ONLY_LAN, new JsonMapper());
     }

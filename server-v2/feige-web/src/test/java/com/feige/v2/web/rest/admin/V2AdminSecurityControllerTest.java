@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -62,7 +63,17 @@ class V2AdminSecurityControllerTest {
         gateway = new V2AdminEndpointHarness.RecordingAudit();
         AdminAuditService audit = V2AdminEndpointHarness.adminAudit(gateway);
         mvc = V2AdminEndpointHarness.mvc(
-                new V2AdminSecurityController(loginAudit, securityPolicy, ipWhitelist, audit),
+                new V2AdminSecurityController(loginAudit, securityPolicy, ipWhitelist, audit, false),
+                V2AdminEndpointHarness.tenants());
+    }
+
+    /** SEC-P2-2 用：按 require-configured 开关构造一版控制器（默认版本保持 false=旧语义）。 */
+    private MockMvc mvcWithRequirement(boolean requireConfigured) {
+        AdminAuditService audit = V2AdminEndpointHarness.adminAudit(
+                new V2AdminEndpointHarness.RecordingAudit());
+        return V2AdminEndpointHarness.mvc(
+                new V2AdminSecurityController(loginAudit, securityPolicy, ipWhitelist, audit,
+                        requireConfigured),
                 V2AdminEndpointHarness.tenants());
     }
 
@@ -137,5 +148,54 @@ class V2AdminSecurityControllerTest {
         assertThat(gateway.appended.get(0).afterSummary()).contains("10.0.0.0/8");
         assertThat(gateway.appended.get(1).action()).isEqualTo("SECURITY_IP_WHITELIST_REMOVE");
         assertThat(gateway.appended.get(1).beforeSummary()).contains("10.0.0.0/8");
+    }
+
+    // ------------------------------------------------------------------ SEC-P2-2
+
+    @Test
+    @DisplayName("SEC-P2-2：require-configured=true 时删除最后一条 → 409 CONFLICT，且不执行删除")
+    void deleteLastWhitelistEntryRejectedWhenRequired() throws Exception {
+        AdminIpWhitelistPort.Entry only = new AdminIpWhitelistPort.Entry(
+                "01900000-0000-7000-8000-000000000009", "10.0.0.0/8", "运维", T0);
+        when(ipWhitelist.list()).thenReturn(List.of(only));
+        when(ipWhitelist.delete(only.id())).thenReturn(true);
+
+        mvcWithRequirement(true).perform(delete("/api/v2/admin/security/ip-whitelist/" + only.id())
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isConflict());
+
+        verify(ipWhitelist, never()).delete(any());
+    }
+
+    @Test
+    @DisplayName("SEC-P2-2：require-configured=true 但有多条时允许删除（只拦\"最后一条\"）")
+    void deleteAllowedWhenMoreThanOneEntryRequiredMode() throws Exception {
+        AdminIpWhitelistPort.Entry first = new AdminIpWhitelistPort.Entry(
+                "01900000-0000-7000-8000-00000000000a", "10.0.0.0/8", "运维", T0);
+        AdminIpWhitelistPort.Entry second = new AdminIpWhitelistPort.Entry(
+                "01900000-0000-7000-8000-00000000000b", "10.20.0.0/16", "备用", T0);
+        when(ipWhitelist.list()).thenReturn(List.of(first, second));
+        when(ipWhitelist.delete(first.id())).thenReturn(true);
+
+        mvcWithRequirement(true).perform(delete("/api/v2/admin/security/ip-whitelist/" + first.id())
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isNoContent());
+
+        verify(ipWhitelist).delete(first.id());
+    }
+
+    @Test
+    @DisplayName("SEC-P2-2：require-configured=false（旧语义）删除最后一条仍允许，不误伤已有部署")
+    void deleteLastWhitelistEntryAllowedWhenNotRequired() throws Exception {
+        AdminIpWhitelistPort.Entry only = new AdminIpWhitelistPort.Entry(
+                "01900000-0000-7000-8000-00000000000c", "10.0.0.0/8", "运维", T0);
+        when(ipWhitelist.list()).thenReturn(List.of(only));
+        when(ipWhitelist.delete(only.id())).thenReturn(true);
+
+        mvc.perform(delete("/api/v2/admin/security/ip-whitelist/" + only.id())
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isNoContent());
+
+        verify(ipWhitelist).delete(only.id());
     }
 }

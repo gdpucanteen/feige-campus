@@ -94,17 +94,24 @@ public class V2WebConfiguration {
     /**
      * 管理后台 IP 白名单：注册序在 springSecurityFilterChain（-100）之前——被拦的 IP 不消耗认证成本。
      * V88 起白名单读 {@code admin_ip_whitelist} 表（{@link CachingAdminIpWhitelistMatcher} 5s 短缓存），
-     * 不再从 application.yml 读；运行期空表仍是 {@code Matcher.EMPTY} 恒放行（默认不限制）。
-     * R-13 起 prod 由启动校验 {@code AdminIpWhitelistStartupCheck} 拒绝空表启动
-     * （{@code feige.v2.admin.require-configured=true}），把"漏配白名单"从运行期裸奔变成发布期阻断。
+     * 不再从 application.yml 读。
+     *
+     * <p>R-13 起 prod 由启动校验 {@code AdminIpWhitelistStartupCheck} 拒绝空表启动
+     * （{@code feige.v2.admin.require-configured=true}）；SEC-P2-2 把同一开关延伸到运行期：
+     * require=true 时空表/读库失败且无旧快照 → matcher 抛异常、过滤器 403 fail-closed，
+     * 有旧快照则继续按旧快照执行（不回退成"全放行"）；false（dev/staging 缺省）保持旧 EMPTY 放行语义。
      */
     @Bean
     FilterRegistrationBean<AdminIpWhitelistFilter> adminIpWhitelistFilter(
             com.feige.v2.identity.port.AdminIpWhitelistPort ipWhitelist,
-            JsonMapper mapper) {
+            JsonMapper mapper,
+            @org.springframework.beans.factory.annotation.Value("${feige.v2.admin.require-configured:false}")
+            boolean requireConfigured) {
         FilterRegistrationBean<AdminIpWhitelistFilter> registration =
                 new FilterRegistrationBean<>(new AdminIpWhitelistFilter(
-                        new com.feige.v2.web.security.CachingAdminIpWhitelistMatcher(ipWhitelist), mapper));
+                        new com.feige.v2.web.security.CachingAdminIpWhitelistMatcher(
+                                ipWhitelist, requireConfigured),
+                        mapper, requireConfigured));
         registration.setOrder(org.springframework.boot.security.autoconfigure.web.servlet.SecurityFilterProperties
                 .DEFAULT_FILTER_ORDER - 10);
         registration.setUrlPatterns(List.of("/api/v2/*"));

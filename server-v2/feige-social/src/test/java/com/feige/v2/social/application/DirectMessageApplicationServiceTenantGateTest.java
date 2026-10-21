@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.Duration;
@@ -145,5 +147,20 @@ class DirectMessageApplicationServiceTenantGateTest {
     void sameTenantParticipantStillReads() {
         assertThat(service.unreadCount(ctxSameTenant(), conversationId)).isEqualTo(3L);
         assertThat(service.thread(ctxSameTenant(), conversationId, null, 20).items()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("sendIn：切校令牌拿旧校 conversationId 发送 → 403 TENANT_MISMATCH，且不产生消息")
+    void sendInRejectsCrossTenantConversation() {
+        // 旧行为（SEC-P1-3）：sendIn 只校验参与者，随后 send() 按 ctx.tenantId 重新 open，
+        // 请求的 conversationId 与实际落点脱耦；现在写入前必须过与 markRead/revoke 同级的租户闸。
+        assertThatThrownBy(() -> service.sendIn(ctxSwitchedToNewSchool(), conversationId,
+                "cross-tenant-hi", null))
+                .isInstanceOf(V2Exception.class)
+                .hasMessageContaining("与当前租户");
+
+        // 拒绝发生在任何消息写入之前：不产生消息、也不触发会话重建/写入。
+        verify(messages, never()).insertIfNew(any());
+        verify(conversations, never()).insert(any());
     }
 }

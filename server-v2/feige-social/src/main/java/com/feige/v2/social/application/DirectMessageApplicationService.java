@@ -396,6 +396,10 @@ public final class DirectMessageApplicationService {
                               PublicId quotedContentId) {
         Conversation conversation = loadConversation(conversationId);
         conversation.requireParticipant(ctx.actorId());
+        // 租户闸（SEC-P1-3）：路径上的 conversationId 只用于定位，写入必须绑定到当前令牌租户。
+        // 与 markRead/revoke 同一口径（D-FA-020）：切校后的合法双校学生持新校令牌时，
+        // 不能用旧校 conversationId 让 send() 按新租户重新 open 另一条会话（语义漂移/越租户写）。
+        ctx.tenant().requireSameTenant(conversation.tenantId());
         SendReceipt receipt = send(ctx, conversation.otherParticipant(ctx.actorId()), body, quotedContentId);
         DirectMessage stored = load(receipt.messageId());
         return new SentMessage(receipt.conversationId(), toView(ctx.viewerAccess(), stored), receipt.replay());

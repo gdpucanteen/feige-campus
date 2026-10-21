@@ -60,15 +60,19 @@ public class V2AdminSecurityController {
     private final SecurityPolicyPort securityPolicy;
     private final AdminIpWhitelistPort ipWhitelist;
     private final AdminAuditService adminAudit;
+    private final boolean requireConfigured;
 
     public V2AdminSecurityController(LoginAuditPort loginAudit,
                                      SecurityPolicyPort securityPolicy,
                                      AdminIpWhitelistPort ipWhitelist,
-                                     AdminAuditService adminAudit) {
+                                     AdminAuditService adminAudit,
+                                     @org.springframework.beans.factory.annotation.Value(
+                                             "${feige.v2.admin.require-configured:false}") boolean requireConfigured) {
         this.loginAudit = loginAudit;
         this.securityPolicy = securityPolicy;
         this.ipWhitelist = ipWhitelist;
         this.adminAudit = adminAudit;
+        this.requireConfigured = requireConfigured;
     }
 
     @GetMapping("/login-logs")
@@ -174,12 +178,23 @@ public class V2AdminSecurityController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void removeIpWhitelist(@PathVariable String id, HttpServletRequest request) {
         ActiveTenant actor = V2AdminRequests.administrator(request);
-        // 先取 CIDR 再删：审计要能回答"删掉的是哪条"（只留 id 无法回查）。
-        String cidr = ipWhitelist.list().stream()
+        // 先取全表再删：审计要能回答"删掉的是哪条"（只留 id 无法回查），
+        // 同时用于 SEC-P2-2 的"最后一条"保护。
+        List<AdminIpWhitelistPort.Entry> entries = ipWhitelist.list();
+        String cidr = entries.stream()
                 .filter(entry -> entry.id().equals(id))
                 .map(AdminIpWhitelistPort.Entry::cidr)
                 .findFirst()
                 .orElse(null);
+        // SEC-P2-2：require-configured=true 时白名单是管理面的强制边界，
+        // 删光最后一条会让下一次重载后的管理端无任何来源可访问（只能改库恢复）。
+        // 只拦"确实存在的最后一条"；不存在的 id 仍走 404。
+        if (cidr != null && requireConfigured && entries.size() <= 1) {
+            throw ErrorCode.CONFLICT.of(
+                    "不能删除管理后台 IP 白名单的最后一条（require-configured=true）："
+                            + "删光后管理面将无合法来源可访问；请先新增替代 CIDR 再删除，"
+                            + "确需关闭白名单请显式关闭 feige.v2.admin.require-configured");
+        }
         if (!ipWhitelist.delete(id)) {
             throw ErrorCode.RESOURCE_NOT_FOUND.of("白名单条目不存在: " + id);
         }

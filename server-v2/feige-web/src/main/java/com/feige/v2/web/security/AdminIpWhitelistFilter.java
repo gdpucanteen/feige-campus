@@ -28,15 +28,15 @@ import tools.jackson.databind.json.JsonMapper;
  *
  * <p>V88 起白名单从 {@code application.yml} 迁到数据库（{@code admin_ip_whitelist}）：
  * matcher 由 {@code matcherSource} 每请求取一次（供应器内部带 5s 短缓存），管理端增删后最多 5 秒
- * 生效，无需重启。供应器为 null 或取不到 matcher 时按 {@link Matcher#EMPTY}（不限制）处理——
- * 白名单读库抖动不能把整个管理后台挡在门外。
+ * 生效，无需重启。取不到 matcher 的处置由 {@code requireConfigured} 决定：false（dev/staging 缺省）
+ * 按 {@link Matcher#EMPTY} 放行（可用性优先）；true（prod）fail-closed 返回 403（SEC-P2-2）。
  *
  * <p>拒绝响应是标准 envelope（{@link ErrorCode#ACCESS_DENIED}，403），与全局错误格式同形，
  * 前端无需为它单独写解析。
  *
- * <p>R-13 补充：运行期语义未变（空表 fail-open），但 prod 由启动校验
- * {@code AdminIpWhitelistStartupCheck}（{@code feige.v2.admin.require-configured=true}）
- * 在装配期拒绝空表启动——生产不会带着空表跑起来。
+ * <p>R-13 补充：prod 由启动校验 {@code AdminIpWhitelistStartupCheck}
+ * （{@code feige.v2.admin.require-configured=true}）在装配期拒绝空表启动；
+ * SEC-P2-2 把同一开关延伸到运行期：空表/读库失败且有旧快照时继续按旧快照执行，没有快照则 403。
  */
 public final class AdminIpWhitelistFilter extends OncePerRequestFilter {
 
@@ -44,10 +44,17 @@ public final class AdminIpWhitelistFilter extends OncePerRequestFilter {
 
     private final Supplier<AdminIpWhitelistProperties.Matcher> matcherSource;
     private final JsonMapper mapper;
+    private final boolean requireConfigured;
 
     public AdminIpWhitelistFilter(Supplier<AdminIpWhitelistProperties.Matcher> matcherSource, JsonMapper mapper) {
+        this(matcherSource, mapper, false);
+    }
+
+    public AdminIpWhitelistFilter(Supplier<AdminIpWhitelistProperties.Matcher> matcherSource, JsonMapper mapper,
+                                  boolean requireConfigured) {
         this.matcherSource = matcherSource == null ? () -> AdminIpWhitelistProperties.Matcher.EMPTY : matcherSource;
         this.mapper = mapper;
+        this.requireConfigured = requireConfigured;
     }
 
     @Override
@@ -62,8 +69,26 @@ public final class AdminIpWhitelistFilter extends OncePerRequestFilter {
             return;
         }
         String clientIp = request.getRemoteAddr();
-        AdminIpWhitelistProperties.Matcher matcher = matcherSource.get();
+        AdminIpWhitelistProperties.Matcher matcher;
+        try {
+            matcher = matcherSource.get();
+        } catch (RuntimeException unavailable) {
+            // SEC-P2-2：require-configured=true 时"取不到 matcher"必须是 fail-closed，不能放行；
+            // 旧语义（false）保持可用性优先，按 EMPTY 放行并留 ERROR 供运维发现。
+            if (requireConfigured) {
+                log.error("管理后台 IP 白名单不可用，按 fail-closed 拒绝 ip={} path={}", clientIp, path, unavailable);
+                deny(request, response, "管理后台 IP 白名单不可用，按 fail-closed 拒绝访问");
+                return;
+            }
+            log.error("管理后台 IP 白名单不可用，按旧语义放行（require-configured=false）ip={} path={}",
+                    clientIp, path, unavailable);
+            matcher = AdminIpWhitelistProperties.Matcher.EMPTY;
+        }
         if (matcher == null) {
+            if (requireConfigured) {
+                deny(request, response, "管理后台 IP 白名单不可用，按 fail-closed 拒绝访问");
+                return;
+            }
             matcher = AdminIpWhitelistProperties.Matcher.EMPTY;
         }
         if (matcher.allows(clientIp)) {
@@ -72,13 +97,16 @@ public final class AdminIpWhitelistFilter extends OncePerRequestFilter {
         }
         // 命中即记一条应用日志：白名单被扫本身就是攻击面信号，但不进登录失败计数。
         log.warn("管理后台 IP 不在白名单: ip={} path={}", clientIp, path);
+        deny(request, response, "访问来源 IP 不在管理后台白名单");
+    }
+
+    private void deny(HttpServletRequest request, HttpServletResponse response, String detail) throws IOException {
         V2MetricsFilter.recordErrorCode(request, ErrorCode.ACCESS_DENIED);
         response.setStatus(ErrorCode.ACCESS_DENIED.httpStatus());
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         response.setCharacterEncoding("UTF-8");
         mapper.writeValue(response.getOutputStream(),
-                ApiErrorEnvelope.of(ErrorCode.ACCESS_DENIED, "访问来源 IP 不在管理后台白名单",
-                        TraceIdFilter.of(request)));
+                ApiErrorEnvelope.of(ErrorCode.ACCESS_DENIED, detail, TraceIdFilter.of(request)));
     }
 
     /**
