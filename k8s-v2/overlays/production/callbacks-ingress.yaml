@@ -1,0 +1,47 @@
+# R-13：生产支付回调专用 Ingress（ingress-nginx 源 IP 白名单）。
+#
+# 为什么必须独立一个 Ingress：
+#   `nginx.ingress.kubernetes.io/whitelist-source-range` 是 **Ingress 级** 注解，
+#   不能按 path 设置。主 Ingress feige-v2 还承载普通 /api/v2 流量，如果把白名单注解
+#   挂在它身上，会把所有用户请求都按支付渠道 CIDR 收口。这里复用同一 host
+#   （ingress-nginx 按最长前缀合并 /api/v2/callbacks，优先于 /api/v2），
+#   白名单 allow/deny 只生成在这个路径的 location 上。
+#
+# 外部输入（未提供前不得 apply，`verify-deploy.ps1 -Environment production` 会判 FAIL）：
+#   1. `REPLACE_ME_PAYMENT_CALLBACK_CIDRS` 必须替换为微信支付/天阙官方公告的真实 CIDR，
+#      且与 PAYMENT_CALLBACK_IPS（应用层）逐条一致；来源公告 URL + 日期写进发布说明。
+#   2. 若集群在 ingress-nginx 前还有 L4/L7 LB，必须按 V2-EXTERNAL-BLOCKERS §7.4 C 配置
+#      控制器真实客户端 IP（use-forwarded-headers/proxy-real-ip-cidr），否则白名单看到的是 LB IP。
+#   3. TLS 复用主 Ingress 的同 host/同 secret（feige-v2-tls）；DNS/证书由主 Ingress/cert-manager 负责。
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: feige-v2-callbacks
+  labels:
+    app.kubernetes.io/name: feige-v2-backend
+    app.kubernetes.io/component: payment-callback
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    # 与 PAYMENT_CALLBACK_IPS 同源；空/占位 = 不允许任何回调来源（fail-closed）
+    nginx.ingress.kubernetes.io/whitelist-source-range: "REPLACE_ME_PAYMENT_CALLBACK_CIDRS"
+    nginx.ingress.kubernetes.io/proxy-body-size: "1m"
+    nginx.ingress.kubernetes.io/limit-rps: "10"
+    nginx.ingress.kubernetes.io/limit-burst-multiplier: "2"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - v2-api.feige-campus.com
+      secretName: feige-v2-tls
+  rules:
+    - host: v2-api.feige-campus.com
+      http:
+        paths:
+          # 只匹配回调前缀；不能写 /api/v2（会与主 Ingress 重叠且白名单波及全站）
+          - path: /api/v2/callbacks
+            pathType: Prefix
+            backend:
+              service:
+                name: feige-v2-backend
+                port:
+                  name: http

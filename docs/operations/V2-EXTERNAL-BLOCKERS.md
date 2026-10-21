@@ -713,27 +713,36 @@ node scripts/v2/prove-alert-delivery.mjs          # 告警路由/出口（真实
   仅作用于 `/api/v2/callbacks/**`，**fail-closed**：空配置一律 403，注册在认证过滤器之前）。
 - compose/边缘层：`docker-v2/nginx/includes/callback-ip.inc` 存在（当前 `deny all` + 注释示例 allow），
   `location ~ ^/api/v2/callbacks/` include 它，但**部署时必须手填与 `PAYMENT_CALLBACK_IPS` 同源的 CIDR**。
-- **k8s 侧：ingress-nginx 源 IP 白名单注解尚未接线**（`k8s-v2/base/ingress.yaml` 与两个 overlay 都没有
-  `whitelist-source-range`；台账 `R-13` 剩余项、`V2-RELEASE-CHECKLIST.md §5.1 ②` 均已登记）。
-- 因此当前 k8s 形态下回调面只有应用层一层收口；compose 形态是 nginx+应用两层；**三层同源尚未成立**。
+- **k8s 侧：已接线（清单侧）**——新增 `k8s-v2/overlays/production/callbacks-ingress.yaml`（独立 Ingress
+  `feige-v2-callbacks`，同 host、只承载 `/api/v2/callbacks`，`whitelist-source-range` 占位
+  `REPLACE_ME_PAYMENT_CALLBACK_CIDRS` 待注入真实 CIDR），并加入 production kustomization resources。
+  `scripts/v2/verify-deploy.ps1` 新增 **R-13b** 静态判据：占位/缺注解/出现 `/api/v2` 全站路径都会 FAIL；
+  本机正例（临时注入 `203.0.113.0/24`）→ R-13b PASS、负例（恢复占位）→ R-13b FAIL，证据
+  `audit-evidence/20261022-r13-callback-ingress/`。
+- 因此 k8s 形态现在具备「边缘 ingress 白名单（清单已接线）+ 应用层 fail-closed」两层；compose 是
+  nginx+应用两层；距"三层同源"仍缺**真实 CIDR 注入 + 真集群生效验证**（外部）。
 
-### 7.2 为什么仓库内无法完成
+### 7.2 仓库内已完成 vs 仍需外部执行
 
-`whitelist-source-range` 的值来自微信支付/天阙官方公告的真实回调 CIDR（且会随公告更新），
-需要真实 ingress-nginx 集群验证生效（注解是 ingress 级、依赖控制器配置），仓库内只能给出落点与命令。
+- **仓库内已完成（2026-10-22）**：独立 Ingress 清单、production kustomization 接线、`verify-deploy` R-13b
+  静态判据（正/负例验证）、文档与验收命令更新；模板占位保证未注入 CIDR 时 production 校验 FAIL（fail-closed）。
+- **仍需外部执行**：`whitelist-source-range` 的值来自微信支付/天阙官方公告的真实回调 CIDR（且会随公告更新）；
+  真实 ingress-nginx 集群生效、DNS/TLS、控制器真实客户端 IP 链（`use-forwarded-headers`/`proxy-real-ip-cidr`）
+  与白名单外 403/白名单内放行的实测，仍必须在目标集群完成。
 
 ### 7.3 落点与同源要求（三层）
 
 | 层 | 落点 | 值来源 | 当前状态 |
 |---|---|---|---|
 | 边缘（compose） | `docker-v2/nginx/includes/callback-ip.inc` 的 `allow` 行 | `PAYMENT_CALLBACK_IPS` 同一组 CIDR | 占位 `deny all`，待部署时填写 |
-| 边缘（k8s） | 独立 Ingress 的 `nginx.ingress.kubernetes.io/whitelist-source-range` 注解（见 7.4） | 同上 | **未接线** |
+| 边缘（k8s） | 独立 Ingress `feige-v2-callbacks` 的 `nginx.ingress.kubernetes.io/whitelist-source-range` 注解（`k8s-v2/overlays/production/callbacks-ingress.yaml`） | 同上 | **清单已接线；真实 CIDR 占位，R-13b 判据拦截** |
 | 应用 | `PAYMENT_CALLBACK_IPS` → `feige.v2.payment.callback-ips` → `CallbackIpAllowlistFilter` | 同上 | 已实现，fail-closed |
 | 验签（不替代白名单） | 微信平台证书验签 / 天阙 MD5 验签 | 渠道证书/密钥（R-09） | 与白名单互补，互不替代 |
 
 **同源检查**：三层 CIDR 必须逐条一致，并记录来源（官方公告 URL + 抓取日期）。改一层必须三层同轮改；
-`verify-deploy.ps1` 已有「R-13 部署接线」判据（compose env + k8s 渲染 ConfigMap 含 `PAYMENT_CALLBACK_IPS`、
-admin-required 显式），但**不解析 ingress 注解**——注解接线后建议扩展该判据（清单变更 review 时一起做）。
+`verify-deploy.ps1` 的「R-13 部署接线」判据覆盖 compose env + k8s ConfigMap 的 `PAYMENT_CALLBACK_IPS`/
+admin-required；2026-10-22 起新增 **R-13b** 判据直接核对 ingress 注解（占位/缺注解/全站路径均 FAIL），
+因此清单漂移会在 deployment gate 暴露，而不是只靠人工 review。
 
 ### 7.4 精确操作
 
@@ -804,16 +813,17 @@ kubectl -n feige-v2-prod get ingress feige-v2-callbacks -o yaml | tee raw/callba
 
 - [ ] 三层 CIDR 逐条一致（记录来源公告 URL+日期）；
 - [ ] compose：`nginx -t` 通过、reload 成功；白名单外 403 / 白名单内到达应用层（非 403）；
-- [ ] k8s：`kubectl get ingress` 输出含 whitelist 注解、`kubectl kustomize` 渲染含该注解；
-  白名单外 403 / 白名单内通过；
+- [ ] k8s 清单：`callbacks-ingress.yaml` 占位替换为真实 CIDR 后，`kubectl kustomize k8s-v2/overlays/production`
+  渲染含 whitelist 注解，且 **R-13b 判据 PASS**（清单已就绪；`kubectl get ingress` 实测待集群）；
 - [ ] 应用层：`PAYMENT_CALLBACK_IPS` 空 → 403（fail-closed）；填写后命中 200/验签 4xx、不命中 403（已有隔离运行证据
   `audit-evidence/20261020-r13-runtime/`，staging/集群需重跑一遍）；
-- [ ] `verify-deploy.ps1 -Environment production` 的 R-13 判据通过（并建议扩展 ingress 注解静态对账）；
+- [ ] `verify-deploy.ps1 -Environment production` 的 **R-13 + R-13b** 判据均通过（R-13b 已实现并正/负例验证）；
 - [ ] 三层同源记录写进发布说明（来源公告 + 更新日期 + 审核人）。
 
 ### 7.6 证据归档 & 回填
 
-- 目录：`audit-evidence/20261020-external-r13-ingress-whitelist/`：`README.md`、`commands.log`、
+- 仓库侧已归档：`audit-evidence/20261022-r13-callback-ingress/`（清单、R-13b 判据、staging/goal 正负例日志）；
+- 外部执行后归档目录：`audit-evidence/20261020-external-r13-ingress-whitelist/`：`README.md`、`commands.log`、
   `raw/nginx-t.txt`、`raw/callbacks-ingress.yaml`、`raw/curl-matrix.txt`（允许/拒绝两组）、`raw/cidr-source.txt`；
 - 回填：台账 `R-13` 行（把"k8s ingress 注解未接线"更新为已闭环并附证据）；`V2-RELEASE-CHECKLIST.md §5.1`
   两个勾选框打勾 + 发布说明登记 CIDR 来源。

@@ -257,10 +257,14 @@ node scripts/v2/restore-drill.ps1 -SelfTest     # 恢复脚本的只读护栏自
   `PAYMENT_CALLBACK_IPS`（应用层 `CallbackIpAllowlistFilter`；compose `.env` 或 k8s 部署时 patch
   ConfigMap），**同时**把同一组 CIDR 写进 `docker-v2/nginx/includes/callback-ip.inc` 的 `allow` 行
   （边缘第一层；该文件手写、不读 env，当前只有 `deny all` 占位）。**空 = 回调全部 403**（fail-closed
-  设计，不是故障）；k8s 侧 ingress-nginx 源 IP 白名单注解尚未接线，应用层是当前唯一收口
-  （注解落点、三层同源与验收命令见 [`V2-EXTERNAL-BLOCKERS.md`](./V2-EXTERNAL-BLOCKERS.md) §7）。
+  设计，不是故障）；k8s 侧已新增独立 Ingress `feige-v2-callbacks`
+  （`k8s-v2/overlays/production/callbacks-ingress.yaml`），把同一组 CIDR 注入其
+  `nginx.ingress.kubernetes.io/whitelist-source-range` 占位；未替换时 `verify-deploy.ps1 -Environment production`
+  的 **R-13b** 判据会 FAIL（清单接线、三层同源与验收命令见
+  [`V2-EXTERNAL-BLOCKERS.md`](./V2-EXTERNAL-BLOCKERS.md) §7）。
   验收：用渠道 sandbox/官方回放向 `/api/v2/callbacks/wechat/pay` 发一请求 ⇒ 白名单内 2xx/验签失败
-  4xx 且非 403；非白名单源 ⇒ 403；两处 CIDR 逐条一致（记录来源公告 URL + 日期进发布说明）。
+  4xx 且非 403；非白名单源 ⇒ 403；**三处** CIDR（应用层/compose nginx/k8s ingress）逐条一致
+  （记录来源公告 URL + 日期进发布说明）。
 
 ## 6. 能力开关：切换前必须逐条有决策记录
 

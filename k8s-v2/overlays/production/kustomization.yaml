@@ -10,6 +10,8 @@ namespace: feige-v2-prod
 resources:
   # Namespace 对象由 base 提供，对象名被上面的 `namespace:` 自动改写
   - ../../base
+  # R-13：支付回调专用 Ingress（ingress-nginx 源 IP 白名单；真实 CIDR 未注入前 production verify 会 FAIL）
+  - callbacks-ingress.yaml
 
 labels:
   - includeSelectors: false

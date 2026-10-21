@@ -514,6 +514,45 @@ if ([string]::IsNullOrWhiteSpace($k8sText)) {
     }
 }
 
+# ---------------------------------------------------------------- 2.6 R-13b 生产回调专用 Ingress（源 IP 白名单）
+# whitelist-source-range 是 Ingress 级注解、不能按 path 设；必须独立一个只承载
+# /api/v2/callbacks 的 Ingress（见 V2-EXTERNAL-BLOCKERS §7.4 B）。本判据同时覆盖
+# kubectl 渲染模式与静态兜底模式：直接读 overlay 源文件，避免依赖渲染输出分块顺序。
+if ($Environment -eq 'production') {
+    $callbackIngressFile = Join-Path $k8sOverlay 'callbacks-ingress.yaml'
+    $callbackIngressText = Get-TextOrDefault $callbackIngressFile
+    $cbProblems = @()
+    if ([string]::IsNullOrWhiteSpace($callbackIngressText)) {
+        $cbProblems += '缺 k8s-v2/overlays/production/callbacks-ingress.yaml（生产回调源 IP 白名单无落点）'
+    } else {
+        if ($callbackIngressText -notmatch '(?m)^\s*name:\s*feige-v2-callbacks\s*$') {
+            $cbProblems += 'callbacks-ingress.yaml 的 Ingress 名称不是 feige-v2-callbacks'
+        }
+        if ($callbackIngressText -notmatch '(?m)^\s*nginx\.ingress\.kubernetes\.io/whitelist-source-range:\s*"?([^"\r\n]+)') {
+            $cbProblems += 'feige-v2-callbacks 缺 nginx.ingress.kubernetes.io/whitelist-source-range 注解'
+        } else {
+            $cbCidr = $Matches[1].Trim()
+            if ([string]::IsNullOrWhiteSpace($cbCidr) -or $cbCidr -match 'REPLACE_ME|CHANGE_ME|__FROM_KMS__') {
+                $cbProblems += ('whitelist-source-range 仍是占位/空值（需注入与 PAYMENT_CALLBACK_IPS 同源的真实 CIDR）: ' + $cbCidr)
+            }
+        }
+        if ($callbackIngressText -notmatch '(?m)^\s*- path:\s*/api/v2/callbacks\s*$') {
+            $cbProblems += 'feige-v2-callbacks 未承载 /api/v2/callbacks 路径'
+        }
+        if ($callbackIngressText -match '(?m)^\s*- path:\s*/api/v2\s*$') {
+            $cbProblems += 'feige-v2-callbacks 出现 /api/v2 全站路径（Ingress 级白名单会波及普通流量）'
+        }
+        if (-not [string]::IsNullOrWhiteSpace($k8sText) -and $k8sText -notmatch '(?m)^\s*name:\s*feige-v2-callbacks\s*$') {
+            $cbProblems += '渲染产物中找不到 feige-v2-callbacks（是否漏加入 production kustomization resources？）'
+        }
+    }
+    if ($cbProblems.Count -eq 0) {
+        Add-Check 'R-13b 生产回调 ingress 源 IP 白名单' 'PASS' 'feige-v2-callbacks 独立 Ingress + whitelist-source-range 已渲染，且不含全站路径'
+    } else {
+        Add-Check 'R-13b 生产回调 ingress 源 IP 白名单' 'FAIL' ($cbProblems -join '; ')
+    }
+}
+
 # ---------------------------------------------------------------- 3. Secret 模板
 $secretTemplate = Join-Path $Root 'k8s-v2\base\backend-secret.example.yaml'
 $secretText = Get-TextOrDefault $secretTemplate
