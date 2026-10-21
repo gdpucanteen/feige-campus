@@ -91,6 +91,7 @@
 | 当前 HEAD 全量单元测试 | **BUILD SUCCESS**（1:40，全模块） | `../20261020-final-verification-head-3461f5e8/mvn-unit-tests-after-fix.log` |
 | 共享树集成泳道 `-Pintegration clean test` | **BUILD SUCCESS**（21:01；61 IT/285 tests/0/0/0） | `../20261020-shared-tree-integration/README.md` |
 | 隔离副本集成泳道 | **BUILD SUCCESS**（61 IT/284 tests/0/0/0；assert EXIT=0） | `../20261020-r06-r16-integration/README.md` |
+| R-14/R-15 结构重构后集成泳道（HEAD `33e6eeeb` + 重构工作树） | **BUILD SUCCESS**（23:44；61 IT/285 tests/0/0/0；assert-surefire EXIT=0） | `../20261022-r14-wave-verification/` |
 | closure 复跑 | recovery PASS / contract PASS / metric PASS；strict-config+外部 blocked | `../closure/20261020-r08-rerun/README.md` |
 | 限流/XFF 真进程 E2E | **2/2 绿**（429 + 伪造 XFF 不能换桶） | `../20261020-rate-limit-xff-runtime/README.md` |
 | R-04 备份镜像/S3/失败路径 | 成功/失败/未配置三路径 0/3/3 + `ok/failed/skipped` | `../20261020-r04-backup-image/`、`../20261020-r04-object-storage/`、`../20261020-r04-failure-path/` |
