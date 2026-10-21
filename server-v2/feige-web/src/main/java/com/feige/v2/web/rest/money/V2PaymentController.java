@@ -133,6 +133,9 @@ public class V2PaymentController {
      * {@code order.payeeAccountId()}。交付层不去读订单账户再传回去——那是把领域的退款资金路由
      * 搬进适配器，且会让"订单入账账户"出现两个真相来源。
      *
+     * <p><b>仅受理非担保型支付</b>（如钱包充值）：二手/跑腿支付资金在平台担保户，退款必须走交易/仲裁
+     * 状态机；担保型支付由领域拒绝（409），避免卖家已放款后从 pooled escrow 再退一次。
+     *
      * <p>响应是回读 {@link RefundApplicationService#findForTenant} 得到的完整退款单：
      * {@code RefundResult} 不带 {@code createdAt}，而它是契约必填字段。
      */

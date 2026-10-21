@@ -91,6 +91,18 @@ public class RefundApplicationService {
         this.ids = Objects.requireNonNull(ids, "ids");
     }
 
+    /** 担保型支付的判据：入账账户是平台担保户，或业务类型属于担保型（二手/跑腿）。 */
+    private static boolean isEscrowBacked(PaymentOrder order, LedgerAccountType payeeType) {
+        if (payeeType == LedgerAccountType.PLATFORM_ESCROW) {
+            return true;
+        }
+        if (order.bizType() == null) {
+            return false;
+        }
+        return com.feige.v2.contracts.money.PaymentBizType.SECONDHAND.name().equals(order.bizType())
+                || com.feige.v2.contracts.money.PaymentBizType.ERRAND.name().equals(order.bizType());
+    }
+
     /**
      * 发起退款命令。
      *
@@ -142,6 +154,19 @@ public class RefundApplicationService {
         if (!order.state().holdsFunds()) {
             throw ErrorCode.PAYMENT_STATE_TRANSITION_DENIED
                     .of("订单 " + order.orderId() + " 状态 " + order.state() + " 不可退款");
+        }
+        // 公开自助退款只受理"资金最终落在用户可见账户"的支付（钱包充值等）。
+        // 担保型业务（二手/跑腿）的资金在租户 PLATFORM_ESCROW 池里：放款/结算由交易状态机推进，
+        // 担保户余额可能已被其他订单占用；若允许公开退款从 pooled escrow 扣款，卖家已放款的订单
+        // 也能再退一次（2026-10-22 bug hunt SEC-P0-1 的静态可证路径），造成双付/挪用他人托管资金。
+        // 这类退款必须走交易/仲裁退款端点（逐单状态机 + 工单），不能在公开支付单端点绕过。
+        if (requireOwner) {
+            LedgerAccount payeeAccount = ledger.account(order.payeeAccountId());
+            if (isEscrowBacked(order, payeeAccount.type())) {
+                throw ErrorCode.PAYMENT_STATE_TRANSITION_DENIED.of(
+                        "订单 " + order.orderId() + " 是担保型支付（资金在平台担保户），公开退款不受理；"
+                                + "请走交易/仲裁退款流程");
+            }
         }
 
         String scopedKey = command.idempotencyKey().scopedTo(command.requestedBy(), "create-refund");

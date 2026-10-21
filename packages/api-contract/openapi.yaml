@@ -4056,7 +4056,11 @@ paths:
       operationId: createRefund
       tags: [money]
       summary: 发起退款
-      description: 公开退款申请仅限原支付订单归属人；同校其他用户、跨校及不存在均返回 404。
+      description: |
+        公开退款申请仅限原支付订单归属人；同校其他用户、跨校及不存在均返回 404。
+        仅受理非担保型支付（如钱包充值）：二手/跑腿支付资金在平台担保户，退款必须走交易/仲裁
+        退款状态机（POST /api/v2/secondhand/orders/{id}/refund 或仲裁裁决）；对担保型支付调用本端点
+        一律 409 PAYMENT_STATE_TRANSITION_DENIED，避免卖家已放款后从 pooled escrow 再退一次。
       x-roles: [STUDENT, SCHOOL_ADMIN, PLATFORM_ADMIN, FINANCE_OPERATOR]
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'

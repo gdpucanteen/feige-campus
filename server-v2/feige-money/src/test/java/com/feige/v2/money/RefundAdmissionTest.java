@@ -58,6 +58,22 @@ class RefundAdmissionTest {
     }
 
     @Test
+    @DisplayName("担保型支付不得走公开退款（SEC-P0-1：卖家已放款后从担保池再退一次）")
+    void escrowBackedPaymentCannotBeRefundedPublicly() {
+        PublicId wallet = world.userWallet(TENANT, buyer).accountId();
+        PaymentOrder escrowPaid = world.escrowOrder(buyer, wallet, 1_000);
+        world.confirmPaid(escrowPaid);
+
+        var key = world.nextKey("refund-escrow");
+        assertCodeIs(() -> world.refunds.initiateRefundForOwner(new RefundApplicationService.InitiateRefundCommand(
+                TENANT, escrowPaid.orderId(), buyer, null, cny(1_000), "担保单公开退款", key, null)),
+                ErrorCode.PAYMENT_STATE_TRANSITION_DENIED);
+
+        assertThat(world.refundStore.findByPaymentOrder(escrowPaid.orderId()))
+                .as("被拒的公开退款不得留下任何退款事实").isEmpty();
+    }
+
+    @Test
     @DisplayName("超额退款仍按 REFUND_EXCEEDS_PAID 拒绝（币种对齐没有把它变成泛化 400）")
     void overdrawnRefundStillReportsTheMoneyRule() {
         PaymentOrder order = paidOrder();
