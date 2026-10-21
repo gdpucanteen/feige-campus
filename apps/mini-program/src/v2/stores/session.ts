@@ -2,7 +2,7 @@
 import './pinia'
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
-import { currentAccessToken } from '../services/api/client'
+import { currentAccessToken, type TokensLifecycleEvent } from '../services/api/client'
 
 /**
  * 非可逆 token 指纹（FNV-1a 32bit）：仅用于页面/跨页比较“登录态是否变化”，
@@ -57,3 +57,14 @@ export const useSessionStore = defineStore('session', () => {
 
   return { tokenFingerprint, tenantCacheKey, viewer, authenticated, syncFromStorage, markViewer, reset }
 })
+
+/**
+ * 把 token 生命周期事件映射到 session store（登录成功 / 401 单飞刷新成功 = saved，
+ * 登出 / 会话死亡 clear = cleared）。app.ts 与页面在事件回调里调用它，作为唯一同步入口；
+ * 它只读既有 token（currentAccessToken），不写任何 storage、不引入第二套 token 存储。
+ */
+export function syncSessionWithTokensEvent(event: TokensLifecycleEvent): void {
+  const store = useSessionStore()
+  if (event === 'saved') store.syncFromStorage()
+  else store.reset()
+}

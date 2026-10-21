@@ -156,7 +156,7 @@
       <text v-else-if="savedAt" class="v2-settings__saved">{{ t('mini.tpl.saved-2') }} {{ formatDateTime(savedAt) }}</text>
 
       <!-- 退出登录：危险操作区，二次确认后清会话 -->
-      <view class="v2-settings__logout-zone">
+      <view v-if="sessionStore.authenticated" class="v2-settings__logout-zone">
         <button class="v2-settings__logout feige-press" :disabled="loggingOut" @tap="handleLogout">
           {{ loggingOut ? t('mini.tpl.signing-out') : t('mini.tpl.sign-out') }}
         </button>
@@ -179,6 +179,8 @@ import Taro from '@tarojs/taro'
 import { getProfilePrivacy, logout, updateProfilePrivacy } from '../../services/api/identity'
 import { getNotificationPreferences, updateNotificationPreferences, type NotificationPreferenceKind } from '../../services/api/content'
 import { apiClient, createTaroTokenStore } from '../../services/api/client'
+// R-15 第三刀：登出后 reset session（与 auth 页同口径；token 清理由既有 token store 封装负责）。
+import { useSessionStore } from '../../stores/session'
 import { useFontScale, useTheme, type FontScale, type ThemeMode } from '../../shared/theme'
 import { errorTextOf, formatDateTime, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
@@ -206,6 +208,7 @@ const localeStore = useLocaleStore()
 const activeLocale = computed(() => localeStore.current)
 const { pageMetaStyle: feigeFontScaleMeta, fontScale, setFontScale } = useFontScale()
 const tokenStore = createTaroTokenStore()
+const sessionStore = useSessionStore()
 
 type PrivacyForm = {
   directMessagePolicy: 'EVERYONE' | 'VERIFIED_ONLY' | 'FOLLOWERS_ONLY' | 'NONE'
@@ -400,6 +403,7 @@ async function handleLogout(): Promise<void> {
     await logout({ scope: 'CURRENT_SESSION' }, { skipRetry: true }).catch(() => undefined)
   } finally {
     tokenStore.clear()
+    sessionStore.reset()
     apiClient.clearCache()
     // reLaunch 清掉整个页面栈：避免返回时看到"已退出但页面还是旧账号"的残留态
     void Taro.reLaunch({ url: '/v2/pages/auth/index' }).catch(() => undefined)
@@ -424,6 +428,8 @@ defineExpose({
 })
 
 onMounted(() => {
+  // R-15 第三刀：只读同步登录态（token 仍只在既有 storage 封装里）；用于退出入口的登录态渲染。
+  sessionStore.syncFromStorage()
   void load()
   void loadPreferences()
 })

@@ -11,9 +11,11 @@ import { initMiniI18n } from './v2/i18n'
 // 从 config/ 引入而不是 src/：同一份常量要同时喂给 Taro 的 customRoutes 与本文件的
 // chromeless 判定；Taro 的 config 加载器走 CJS，常量只能落在 config/ 下（见 config/index.ts 注释）。
 import { H5_EDITOR_PREVIEW_ALIAS, H5_LOWCODE_ALIASES } from '../config/h5-routes'
-import { apiClient } from './v2/services/api/client'
+import { apiClient, onTokensLifecycle } from './v2/services/api/client'
 // R-15 第一刀：Pinia 应用级实例（模块内已 setActivePinia；此处挂到 app 以接入 devtools/插件生命周期）。
 import { appPinia } from './v2/stores/pinia'
+// R-15 第三刀：token 生命周期（登录/401 刷新成功 saved、登出/会话死亡 cleared）→ session store 内存态。
+import { syncSessionWithTokensEvent } from './v2/stores/session'
 
 initMiniI18n()
 initTheme()
@@ -24,6 +26,13 @@ apiClient.onUnauthorized(() => {
   void Taro.reLaunch({ url: '/v2/pages/auth/index' }).catch(() => {
     recordCrash('onUnauthorized.reLaunch', '登录页跳转失败')
   })
+})
+
+// R-15 第三刀：登录成功 / 401 单飞刷新成功 → session 同步；登出 / 会话死亡 → reset。
+// token 持久化仍只走既有 client token storage（v2_access_token / v2_refresh_token），
+// 这里只把“登录态已变化”这件事同步到内存 store，不写第二套存储。
+onTokensLifecycle?.((event) => {
+  syncSessionWithTokensEvent(event)
 })
 
 // 全局兜底：渲染异常与未处理拒绝进错误缓冲（上报等 telemetry 契约）；

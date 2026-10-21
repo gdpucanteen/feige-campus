@@ -13,7 +13,7 @@ const clientMock = vi.hoisted(() => ({ currentAccessToken: vi.fn<() => string | 
 vi.mock('../services/api/client', () => clientMock)
 
 const { setActivePinia, createPinia } = await import('pinia')
-const { useSessionStore, fingerprintAccessToken } = await import('./session')
+const { useSessionStore, fingerprintAccessToken, syncSessionWithTokensEvent } = await import('./session')
 
 describe('session store（Pinia）', () => {
   beforeEach(() => {
@@ -76,5 +76,29 @@ describe('session store（Pinia）', () => {
     expect(pageA.viewer).toBeNull()
     expect(pageA.tenantCacheKey).toBe('')
     expect(pageA.authenticated).toBe(false)
+  })
+
+  it('token 生命周期 → session：saved（登录/401 刷新成功）同步登录态，cleared（登出/会话死亡）reset', () => {
+    const token = 'v2-access-token-lifecycle'
+    clientMock.currentAccessToken.mockReturnValue(token)
+    syncSessionWithTokensEvent('saved')
+    const store = useSessionStore()
+    expect(store.authenticated).toBe(true)
+    expect(store.tokenFingerprint).toMatch(/^t[0-9a-f]{8}$/)
+
+    store.markViewer({ id: 'u1', tenantId: 't1' })
+    syncSessionWithTokensEvent('cleared')
+    expect(store.authenticated).toBe(false)
+    expect(store.viewer).toBeNull()
+    expect(store.tenantCacheKey).toBe('')
+  })
+
+  it('生命周期同步只读既有 token，不写 storage（不引入第二套 token 存储）', () => {
+    clientMock.currentAccessToken.mockReturnValue('token-keep-in-existing-store')
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem')
+    syncSessionWithTokensEvent('saved')
+    syncSessionWithTokensEvent('cleared')
+    expect(setItemSpy).not.toHaveBeenCalled()
+    setItemSpy.mockRestore()
   })
 })

@@ -135,10 +135,13 @@ import type { DmConversation } from '../../services/api/content'
 import { errorTextOf, relativeTimeCn, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 import NotificationsPanel from '../shared/NotificationsPanel.vue'
+// R-15 第三刀：登录态只读消费 session store（不写 storage、不改请求参数）。
+import { useSessionStore } from '../../stores/session'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { t } = useMiniI18n()
+const sessionStore = useSessionStore()
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 const state = ref<PagePhase>('loading')
@@ -331,6 +334,9 @@ onMounted(() => {
 // tab 页切回静默刷新：从 chat 返回后未读/最新会话立即可见，不闪整页 loading；
 // 通知页签若处于激活态，面板一并静默刷新（面板自身无页面钩子，由宿主转发）。
 useDidShow(() => {
+  // R-15 第三刀：静默刷新前只读确认登录态；未登录不发起注定 401 的刷新（首屏 load 不变）。
+  sessionStore.syncFromStorage()
+  if (!sessionStore.authenticated) return
   if (state.value === 'success' || state.value === 'empty') void load({ silent: true })
   if (activeTab.value === 'notify') void notifyPanel.value?.load({ silent: true })
 })

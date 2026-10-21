@@ -45,6 +45,9 @@ const { taro, identity, client, V2ApiErrorStub } = vi.hoisted(() => {
     client: {
       V2ApiError,
       apiClient: { clearCache: vi.fn() },
+      // R-15 第三刀：auth 页登录成功/登出会同步 session store（只读既有 token 封装）
+      currentAccessToken: vi.fn(() => ''),
+      onTokensLifecycle: vi.fn(() => () => undefined),
       createTaroTokenStore: vi.fn(() => ({
         getAccessToken: vi.fn(() => ''),
         saveTokens: vi.fn(),

@@ -84,23 +84,35 @@
 | 5 | `node scripts/v2/assert-v2-only.mjs` | **0** | — | `v2-gates.log` |
 | 6 | `node scripts/v2/check-contract-sync.mjs` | **0** | — | `v2-gates.log` |
 | 7 | `node scripts/v2/check-gate-runtime.mjs --json` | **0** | — | `v2-gates.log` |
+| 8 | `scripts/v2/mvn-lock.ps1 -B -ntp -pl feige-commerce -am test`（**并发事故后干净窗口复跑**，锁内独占） | **0** | 12.7s | `post-mvn-test-clean.log` |
 
 - 命令 4 结果：`V2ArchitectureCoverageTest` **7/7** + `V2ModuleArchitectureTest` **9/9**（16/16），
   BUILD SUCCESS；该命令从源码**编译全部 12 个 reactor 模块**（含 feige-web/bootstap），验证门面
   与两个新类在跨模块视角下可编译、ArchUnit 不新增违规。
 - 命令 3 结果：`-Pci` spotbugs check 在 kernel/contracts/commerce 全部通过，BUILD SUCCESS。
+- 命令 8 结果（04:22:33 完成）：kernel 21 / contracts 7 / commerce **329** 全 0 failures/0 errors/0 skipped，
+  BUILD SUCCESS——在确认无其他 Maven 进程、`mvn-lock` 锁内独占的干净窗口取得，作为命令 2 的复认。
 - 门禁读数：`assert-v2-only`/`check-contract-sync`/`check-gate-runtime` 均 EXIT=0（详见日志）。
-- 命令 3/4 均经 `scripts/v2/mvn-lock.ps1`（R-22 互斥）；命令 1/2 为自有的单模块跑，时间在
-  并发会话 04:12 基线之前。
+- 命令 3/4/8 均经 `scripts/v2/mvn-lock.ps1`（R-22 互斥）；命令 1/2 为自有的单模块跑，时间在
+  并发会话 04:12 基线之前（事故窗口之外）。
 
 ## 5. 并发窗口与证据完整性说明（必须与证据一起读）
 
-- 本刀验证期间另一会话（backend-web，task-37）在同一工作树跑 `mvn -pl feige-web -am test`；其
-  04:12 左右一次基线出现 `feige-web testCompile` 假红（commerce 包"不存在"），该会话已判定为
-  并发 Maven 在共享 `target/` 上互删导致并作废重跑。**本目录命令 2 的日志时间早于该事故窗口**
-  （04:09-04:10，BUILD SUCCESS、329 全绿），命令 3/4 使用 `mvn-lock` 串行执行。
-- 仍建议：发布/合并前在无并发 Maven 的干净窗口重跑一次命令 2（13s 级别），并把结果并入本目录；
-  当前 README 的"329 绿"证据来自上述日志，未受 04:12 假红影响，但保留该并发风险说明。
+- **事故经过（已闭环）**：本刀验证期间另一会话（backend-web，task-37）在同一工作树跑
+  `mvn -pl feige-web -am test`；其 04:12 左右一次基线出现 `feige-web testCompile` 假红
+  （commerce 包"不存在"），判定为并发 Maven 在共享 `target/` 上互删导致，该会话已作废重跑。
+  本目录命令 2 的日志时间早于该事故窗口（04:09-04:10，BUILD SUCCESS、329 全绿）。
+- **干净窗口复认（本目录命令 8）**：04:22:33 在 `mvn-lock` 锁内、确认无其他 Maven 进程后重跑
+  `mvn -B -ntp -pl feige-commerce -am test` → EXIT=0，kernel 21 / contracts 7 / commerce **329**
+  全 0 failures/0 errors/0 skipped（`post-mvn-test-clean.log`）。命令 3/4 也均经 `mvn-lock`。
+- **独立旁证（backend-web 干净窗口，覆盖当前 commerce 状态）**：
+  - 交叉验证前提：本刀 commerce 源文件 mtime ≤ **04:09:47**（`TradeApplicationService` 04:09:47，
+    两个新类 04:09:24/04:09:30），早于下述两次运行；
+  - `audit-evidence/20261022-r14-admin-errand-controller-split/logs/baseline-test.log`
+    （04:14:08 完成，EXIT=0）：`Tests run: 329, Failures: 0, Errors: 0, Skipped: 0`，BUILD SUCCESS；
+  - 同目录 `post-split-test.log`（04:16:10 完成，EXIT=0）：commerce 仍 329/0/0/0，BUILD SUCCESS；
+  - 该会话 `-Pci verify -DskipTests`（04:17:22，EXIT=0）亦把 10 模块 CI 插件跑绿。
+  这与本目录命令 8 互相独立，构成"并发事故后干净窗口的全 reactor 旁证"。
 - `-Pintegration` 真库 IT 未在本刀重跑（本刀无写路径/事务语义改动；按 `P2-STRUCTURAL-DECISIONS`
   验收门 2，发布前仍需一次与最终快照同源的集成泳道证据）。
 

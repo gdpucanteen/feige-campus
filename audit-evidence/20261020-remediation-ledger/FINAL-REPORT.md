@@ -26,9 +26,10 @@
    R-22 Maven 互斥、R-24/29/30 文档/CI 卫生；并**新发现并修复 R-31（CI SpotBugs 红，30 个问题/6 模块）**。
 2. **发布仍为 NO-GO**：P0 中 R-01 部署/审批、R-02 签核、R-03 数据层 HA、R-05 外部能力仍依赖仓库外环境，
    外加 R-04 真实云桶、R-09 凭据轮换、GitHub Actions 提交态绿证据不可在仓库内闭环。
-3. **结构性 P2（R-14/R-15）已完成第一刀**（行为不变、可回滚，剩余按批推进）：R-14 抽出
-   `SecondhandListingReadService`（TradeApplicationService 1219→1191 行、+3 测），R-15 引入 Pinia 并落地
-   session/locale 最小 store（mini 101 文件/1463 tests）；方案与下一批见 `P2-STRUCTURAL-DECISIONS.md`。
+3. **结构性 P2（R-14/R-15）主要刀已落地**（行为不变、可回滚）：R-14 完成 Trade 读/写拆分
+   （1219→473 行）、Errand 五簇拆分（1624→618 行）、管理端 Controller 拆分（1276 行→4 控制器、27 端点
+   逐字段 diff 空），仅剩 `IdentityApplicationService`；R-15 完成 Pinia session/locale/draft store 与
+   设置/发布/feed/profile 接入（mini 102 文件/1469 tests）；剩余见 `P2-STRUCTURAL-DECISIONS.md`。
    R-12 剩余为登记例外与 en/ja 母语文案 backlog（见 `remaining-hardcoded.md`）。
 
 ## 二、逐项状态（R-01 ~ R-31）
@@ -58,9 +59,13 @@
   `feige-v2-callbacks` + `whitelist-source-range` 占位已接线，`verify-deploy` 新增 R-13b 判据
   （占位/缺注解/全站路径 FAIL，本机正负例验证）；**真实渠道 CIDR 注入、真集群生效与真实客户端 IP 链
   仍需外部执行**，nginx `callback-ip.inc` 仍为 `deny all` 占位。
-- **R-14/R-15**：结构性 P2，**第一刀已落地（2026-10-22，行为不变）**：R-14 读模型拆分
-  `SecondhandListingReadService`（4 方法、+3 测、CI/ArchUnit/门禁绿；集成 IT 未重跑登记）；
-  R-15 Pinia 最小 store（session/locale + 设置页接入，mini 101 文件/1463 tests）；剩余分批见决策文档。
+- **R-14/R-15**：结构性 P2，**主要刀已落地（2026-10-22，行为不变）**：R-14 五刀——Trade 读模型+写路径
+  （1219→473 行）、Errand 五簇（1624→618 行 + 6 新类、113 成员等价检查 0 差异）、管理端 Controller
+  拆分（1276 行→4 控制器、27 端点逐字段 diff 空）、Identity（1175→461 行 + 4 新类、public 47=47）；
+  commerce 329/0/0/0、web 912/0/0/0、identity 152/0/0/0、CI/ArchUnit/门禁绿。R-15 三刀——
+  Pinia session/locale/draft store + 设置/发布/feed/profile/dm-list/user-profile/auth/401 接入，
+  mini 103 文件/1475 tests。**剩余**：R-15 `session.viewer` 回填与 favorites/chat 等页面迁移、
+  R-14 规范化项（Bean 化/record 迁移窗口/可选逐簇回放），另有 `-Pintegration` 真库泳道证据。
 - **R-16**：JaCoCo 集成泳道闸（阈值 0.55=实测 61.45%-6.45pp），正例/负例实跑通过。
 - **R-17**：`v2-deploy-check.yml` 每日调度（windows-latest + kustomize 渲染 + .ps1 BOM 解析预检），本机验证通过；
   **首次 GitHub runner 运行未发生**。

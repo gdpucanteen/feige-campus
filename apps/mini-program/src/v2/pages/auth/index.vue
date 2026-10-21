@@ -323,6 +323,8 @@ import Taro from '@tarojs/taro'
 import { wechatSession, getCaptcha, type AuthCaptchaIssue } from '../../services/api/identity'
 import { listPublicCampuses, type CampusPublicItem } from '../../services/api/campus'
 import { V2ApiError, apiClient, createTaroTokenStore, type AuthTokens } from '../../services/api/client'
+// R-15 第三刀：登录成功/登出后同步 session store（token 仍只写既有 storage 封装）。
+import { useSessionStore } from '../../stores/session'
 import {
   IDENTITY_PATHS,
   login,
@@ -350,6 +352,7 @@ const feigeH5Runtime = process.env.TARO_ENV === 'h5'
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 const tokenStore = createTaroTokenStore()
+const sessionStore = useSessionStore()
 const state = ref<PagePhase>('loading')
 const errorText = ref('')
 const errorKind = ref<PageErrorKind>('error')
@@ -795,6 +798,7 @@ async function loadSession(): Promise<void> {
     if (info.kind === 'auth') {
       // 本地挂着已失效的令牌：清掉直接回登录表单，而不是停在报错页
       tokenStore.clear()
+    sessionStore.reset()
       state.value = 'empty'
       return
     }
@@ -828,6 +832,7 @@ async function handleLogin(): Promise<void> {
       captchaCode: captchaCode.value.trim(),
     }, { skipRetry: true })
     tokenStore.saveTokens(tokens)
+    sessionStore.syncFromStorage()
     suppressAutoLogin = false
     await loadSession()
     redirectAfterLogin()
@@ -850,6 +855,7 @@ async function silentWechatLogin(): Promise<void> {
     const loginResult = await Taro.login()
     const tokens: AuthTokens = await wechatSession(loginResult.code, undefined, { skipRetry: true })
     tokenStore.saveTokens(tokens)
+    sessionStore.syncFromStorage()
     await loadSession()
   } catch (cause) {
     if (cause instanceof V2ApiError && cause.code === 'AUTH_WECHAT_NEED_PHONE') {
@@ -872,6 +878,7 @@ async function onWechatPhone(e: { detail?: { code?: string } }): Promise<void> {
     const loginResult = await Taro.login()
     const tokens: AuthTokens = await wechatSession(loginResult.code, phoneCode, { skipRetry: true })
     tokenStore.saveTokens(tokens)
+    sessionStore.syncFromStorage()
     suppressAutoLogin = false
     await loadSession()
     redirectAfterLogin()
@@ -916,6 +923,7 @@ async function handleLogout(): Promise<void> {
     await logout({ scope: 'CURRENT_SESSION' }, { skipRetry: true }).catch(() => undefined)
   } finally {
     tokenStore.clear()
+    sessionStore.reset()
     // 退出后旧租户读缓存整体失效，避免下个账号读到上一账号的数据
     apiClient.clearCache()
     // M6：搜索历史存在本地 storage，退出时一并清掉，避免下一个账号看到上一个账号的搜索词

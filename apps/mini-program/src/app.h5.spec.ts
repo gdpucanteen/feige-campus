@@ -25,7 +25,7 @@ const { taro, apiClient, shell, pullRefresh, contentApi, identityApi } = vi.hois
     switchTab: vi.fn(() => Promise.resolve()),
     redirectTo: vi.fn(() => Promise.resolve()),
   },
-  apiClient: { onUnauthorized: vi.fn() },
+  apiClient: { onUnauthorized: vi.fn(), onTokensLifecycle: vi.fn(() => () => undefined) },
   shell: { handler: null as null | ((reason: string) => void) },
   pullRefresh: vi.fn(),
   contentApi: { listNotifications: vi.fn() },
@@ -33,7 +33,7 @@ const { taro, apiClient, shell, pullRefresh, contentApi, identityApi } = vi.hois
 }))
 
 vi.mock('@tarojs/taro', () => ({ default: taro }))
-vi.mock('./v2/services/api/client', () => ({ apiClient }))
+vi.mock('./v2/services/api/client', () => ({ apiClient, onTokensLifecycle: apiClient.onTokensLifecycle }))
 vi.mock('./v2/shared/shell-events', () => ({
   subscribeShellChanges: (handler: (reason: string) => void) => { shell.handler = handler },
 }))

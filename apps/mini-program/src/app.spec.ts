@@ -29,6 +29,8 @@ const { mockApp, mockTaro, mockApiClient } = vi.hoisted(() => ({
     onUnauthorized: vi.fn(),
     onClientUpgrade: vi.fn(),
     onWriteFrozen: vi.fn(),
+    // R-15 第三刀：app 入口订阅 token 生命周期（登录/刷新/登出 → session store）
+    onTokensLifecycle: vi.fn(() => () => undefined),
   },
 }))
 
@@ -37,7 +39,7 @@ vi.mock('vue', async (importOriginal) => {
   return { ...actual, createApp: (component: unknown) => { mockApp.component = component; return mockApp } }
 })
 vi.mock('@tarojs/taro', () => ({ default: mockTaro }))
-vi.mock('./v2/services/api/client', () => ({ apiClient: mockApiClient }))
+vi.mock('./v2/services/api/client', () => ({ apiClient: mockApiClient, onTokensLifecycle: mockApiClient.onTokensLifecycle }))
 
 describe('app entry', () => {
   beforeEach(() => { vi.clearAllMocks(); vi.resetModules() })

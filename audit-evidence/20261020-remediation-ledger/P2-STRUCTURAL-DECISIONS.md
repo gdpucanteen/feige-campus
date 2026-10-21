@@ -60,10 +60,14 @@
   kernel 21、contracts 7 不变；`-Pci verify -DskipTests` EXIT=0；ArchUnit 16/16（该命令从源码编译
   全部 12 个 reactor 模块）；V2 门禁 `assert-v2-only`/`check-contract-sync`/`check-gate-runtime` 均 EXIT=0。
   证据目录：`audit-evidence/20261022-r14-trade-write-split/`。
-- **并发窗口说明**：验证期间另一会话（task-37）在同一工作树跑 `feige-web -am test`，其 04:12 一次
-  基线因共享 `target/` 并发互删出现 testCompile 假红并已作废重跑；本刀命令 2 的日志时间（04:09-04:10）
-  早于该窗口，命令 3/4 经 `scripts/v2/mvn-lock.ps1` 串行执行。合并/发布前建议在无并发 Maven 的干净
-  窗口补跑一次 commerce 单测（13s 级），结果并入同目录。
+- **并发窗口说明（已闭环）**：验证期间另一会话（task-37）在同一工作树跑 `feige-web -am test`，
+  其 04:12 一次基线因共享 `target/` 并发互删出现 testCompile 假红并已作废重跑；本刀命令 2 的日志
+  时间（04:09-04:10）早于该窗口，命令 3/4 经 `scripts/v2/mvn-lock.ps1` 串行执行。**04:22:33 已在
+  锁内独占、无其他 Maven 进程的干净窗口复跑 commerce 单测：EXIT=0，329/0/0/0（BUILD SUCCESS，
+  日志 `post-mvn-test-clean.log`）**；另有 backend-web 干净窗口独立旁证
+  （`audit-evidence/20261022-r14-admin-errand-controller-split/logs/{baseline-test,post-split-test}.log`
+  commerce 均 329/0/0/0，且两次运行晚于本刀源文件 mtime ≤04:09:47，覆盖当前状态）。
+  证据：`audit-evidence/20261022-r14-trade-write-split/`（§4 命令 8、§5）。
 - **仍未验证**：`-Pintegration` 真库 IT 未重跑（本刀无写路径/事务语义改动）；bootstrap 装配上下文未启动
   （ArchUnit 命令已编译全部 12 模块含 bootstrap 测试源码）。
 - **下一刀（按验收门）**：① `ErrandApplicationService`（五簇；注意 task-36 会话已在同包拆
@@ -145,6 +149,38 @@
   Controller；`IdentityApplicationService`（1175 行）按注册/会话/管理操作拆；门面簇可逐步提成
   Spring Bean 并迁移调用点（每刀单独可回滚）。
 
+### R-14 第五刀进度（2026-10-22：IdentityApplicationService 拆分，当前唯一剩余上帝类；未提交 git）
+
+- **已完成第五刀（行为不变、门面委托）**：`IdentityApplicationService` **1175 → 461 行（−60.8%）**；
+  按簇迁入**同包**新类：
+  - `IdentityServiceSupport`（175 行：16 个构造器依赖 + 7 个 volatile 后置注入通道/策略源 + 共享辅助；
+    不持有 `UnitOfWork`）；
+  - `SessionAuthService`（544 行：口令/微信登录、refresh、登出、设备会话、自助改密、注销）；
+  - `RegistrationService`（71 行：自注册三步写 + 幂等记录/重放）；
+  - `AdminIdentityOpsService`（248 行：会话全清、凭据重置、封禁/解封、禁言/解禁、账号详情）。
+  门面保留**全部 public API/records、构造器、7 个后置注入 setter**（转发给 Support）；**唯一事务边界
+  `register` 的 `unitOfWork.inTransaction` 仍在门面**；原类本就 0 个 `@Transactional`，审计/告警/锁定/
+  异常码语义零改；Controller/worker/IT 调用点零改。
+- **等价性与测试**：public 声明与 HEAD 快照 **47=47 零差异**；identity 单测基线/改后均 **152/0/0/0**
+  （kernel 21 / contracts 7 不变）；`-Pci verify -DskipTests` EXIT=0；ArchUnit
+  `V2ArchitectureCoverageTest` 7/7 + `V2ModuleArchitectureTest` 9/9（该命令编译全部 12 个 reactor 模块
+  main+test 源码）；V2 门禁 3 项均 EXIT=0。证据目录：`audit-evidence/20261022-r14-identity-split/`。
+- **边界（如实登记）**：未 git commit；`-Pintegration` 真库 IT 未重跑（本刀无写路径/事务语义改动，
+  发布前按验收门 2 补同快照集成证据）；未做逐簇中间回归（一次完成四簇后跑 identity 全量 152 绿）；
+  新服务为非 Spring Bean、调用方仍走门面（规范化后续项）。
+
+### R-14 结案建议（2026-10-22）
+
+- **已完成**：§R-14 表格中的 4 个上帝类全部完成"门面委托式"拆分——`TradeApplicationService`（读模型 +
+  写路径两刀）、`ErrandApplicationService`（五簇）、`V2AdminErrandController`（子域）、
+  `IdentityApplicationService`（本刀）；每刀均有模块单测 + `-Pci verify` + ArchUnit + V2 门禁证据，
+  公开 API/records/异常码/事务边界零改。
+- **建议台账状态**：R-14 可标记为"**结构性拆分完成（门面委托范式），剩余规范化项另行排期**"；
+  剩余项：① 新服务提 Spring Bean 并逐步迁移调用方；② record/公开模型迁移窗口；③ 与最终快照同源的
+  `-Pintegration` 真库 IT 一次；④ 可选逐簇/逐刀回放。**不建议**在补集成证据前表述为"全部验证完成"。
+- 前四刀证据：`20261022-r14-trade-read-split/`、`20261022-r14-trade-write-split/`、
+  `20261022-r14-errand-split/`、`20261022-r14-admin-errand-controller-split/`。
+
 ## R-15 小程序状态库（Pinia）
 
 依据：`audit-report/units/11-前端质量.md`（跨页状态靠 props/事件链，深层页面共享弱）。
@@ -194,6 +230,24 @@
   `check-frontend-bugs.mjs` 0 errors（BUG-4 ui=151 基线未变）；
 - **下一批**：auth 登录成功/401 写 session（`markViewer/syncFromStorage/reset`）→ 其余页面只读迁移 →
   发布预览出现时接 draftStore 第二消费方。
+
+### R-15 进度（2026-10-22 第三刀完成，未提交 git）
+
+- **写 session 的路径**：client token store 封装新增 `onTokensLifecycle`（`saved`/`cleared` 事件），
+  只在既有 `saveTokens/clear` 内部发；token 仍只写 `v2_access_token`/`v2_refresh_token`/
+  `v2_token_expires_at`，**无第二套 storage**。app.ts 订阅事件 → `syncSessionWithTokensEvent`
+  （登录、401 单飞刷新成功同步；登出/会话死亡 reset）；auth 页三个登录分支显式
+  `syncFromStorage`、清令牌/登出 `reset`；settings 登出 `reset`。client 重试/刷新语义未改。
+- **页面只读迁移（3）**：`dm-list` 静默刷新前只读登录态（未登录不发注定 401 的静默刷新）；
+  `user-profile` 的 `loadSelf` 优先读 `sessionStore.viewer`（无缓存保持 me() 原逻辑）；
+  `settings` 只读渲染退出入口 + 登出 reset（数据获取不动）。
+- **新增 spec**：`tokens-lifecycle.spec.ts`（4 tests：saved/cleared/只写三 key/取消订阅/监听器隔离）+
+  `session.spec.ts` +2（生命周期→session 同步、不写 storage）；仅测试适配补 client mock。
+- 验证：mini `103 files / 1475 tests` 全绿（基线 102/1469，+1 文件/+6 tests）、`vue-tsc` 0、
+  i18n 8 门禁 ✅、`check-frontend-bugs.mjs` 0 errors。证据：
+  `audit-evidence/20261022-r15-pinia-third-slice/README.md`。
+- **剩余**：`session.viewer` 填充（登录仅返回 tokens，需 me() 回填或主态回填）；未迁页面
+  `favorites/chat` 等只读消费；draftStore 第二消费方待发布预览页；store 持久化策略复核。
 
 ## 与整改台账的关系
 

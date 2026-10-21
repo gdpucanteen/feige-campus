@@ -274,3 +274,472 @@ $ node scripts/v2/check-contract-sync.mjs --selftest
 ✔ S24-f-source-missing-bites｜exit=1｜{"删除前端值域文件":"apps/admin/src/v2/views/shared/format.ts"}｜STATE_DOMAIN_SOURCE_MISSING/format.ts
 ✔ S25-f-param-unregistered-bites｜exit=1｜{"新注册一条带 state 的管理端路由":"GET /api/v2/admin/courses"}｜STATE_PARAM_UNREGISTERED//api/v2/admin/courses
 ✔ S26-f-enum-unpaired-bites｜exit=1｜{"新增未配对枚举":"AdminProbeState"}｜STATE_ENUM_UNPAIRED/AdminProbeState
+----- exit=0 -----
+
+===== check-sql-shape =====
+$ node scripts/v2/check-sql-shape.mjs
+扫描 server-v2 主代码：8 个文件含 ON DUPLICATE KEY UPDATE，共 9 处站点，其中 1 处更新式引用了列本身。
+SQL 形状门禁通过（0 违规）
+----- exit=0 -----
+
+===== check-sql-shape-selftest =====
+$ node scripts/v2/check-sql-shape.mjs --self-test
+ok    坏夹具解析到 ODKU 站点
+ok    坏夹具解析到 1 条自引用式
+ok    坏夹具被点名
+ok    限定形态好夹具不误报
+ok    无自引用的 ODKU 不误报且计入分母
+自证分母：坏 1 站点/1 自引用/1 违规；好 1/1/0；无自引用 1/0/0
+----- exit=0 -----
+
+===== check-v2-migrations =====
+$ node scripts/v2/check-v2-migrations.mjs
+[check-v2-migrations] {"migrations":95,"rollbacks":95,"latest":"V95","ignoredMigrations":0,"ignoredRollbacks":0,"problems":0}
+[check-v2-migrations] 通过：V1..V95 连续、回滚一对一、无游离散文行、V/U 均无 UTF-8 BOM
+----- exit=0 -----
+
+===== check-v2-migrations-selftest =====
+$ node scripts/v2/check-v2-migrations.mjs --self-test
+[check-v2-migrations:self-test] ok   干净样本（V1+V2 各有回滚、无散文行） → 命中 （无）（期望 （无））
+[check-v2-migrations:self-test] ok   R1：中间缺一个版本 → 命中 R1（期望 R1）
+[check-v2-migrations:self-test] ok   R1：版本重复 → 命中 R1（期望 R1）
+[check-v2-migrations:self-test] ok   R1：不从 V1 起 → 命中 R1（期望 R1）
+[check-v2-migrations:self-test] ok   R2：最新一条没有回滚 → 命中 R2（期望 R2）
+[check-v2-migrations:self-test] ok   R2：孤儿回滚 U9 → 命中 R2（期望 R2）
+[check-v2-migrations:self-test] ok   R3：散文行丢了 -- 前缀（V27 那次的真形状） → 命中 R3（期望 R3）
+[check-v2-migrations:self-test] ok   R3：中文开头的游离行 → 命中 R3（期望 R3）
+[check-v2-migrations:self-test] ok   R3：注释里的中文不算违规（防误报的边界） → 命中 （无）（期望 （无））
+[check-v2-migrations:self-test] ok   R4：V 文件带 UTF-8 BOM → 命中 R4（期望 R4）
+[check-v2-migrations:self-test] ok   R4：回滚文件带 UTF-8 BOM（MIG-001 的真形状：U 文件此前连内容都不被门禁读） → 命中 R4（期望 R4）
+[check-v2-migrations:self-test] 11/11 条符合预期
+----- exit=0 -----
+
+===== check-gate-runtime =====
+$ node scripts/v2/check-gate-runtime.mjs --json
+{
+  "problems": [],
+  "notes": [
+    "作业 v2-purity: 装依赖=true 调用 node 门禁 27 次",
+    "作业 v2-backend-unit: 装依赖=false 调用 node 门禁 1 次",
+    "作业 v2-backend-integration: 装依赖=false 调用 node 门禁 1 次",
+    "作业 v2-image: 装依赖=false 调用 node 门禁 0 次",
+    "作业 v2-dependency-check: 装依赖=false 调用 node 门禁 0 次",
+    "作业 v2-frontend: 装依赖=true 调用 node 门禁 4 次",
+    "作业 evidence: 装依赖=false 调用 node 门禁 0 次"
+  ],
+  "jobs": [
+    "v2-purity",
+    "v2-backend-unit",
+    "v2-backend-integration",
+    "v2-image",
+    "v2-dependency-check",
+    "v2-frontend",
+    "evidence"
+  ],
+  "gatesChecked": 14,
+  "gateFiles": [
+    "alert-delivery-classification.mjs",
+    "alert-delivery-classification.spec.mjs",
+    "assert-surefire-ran.mjs",
+    "assert-v2-only.mjs",
+    "check-baseline-table.mjs",
+    "check-contract-sync.mjs",
+    "check-env-tracking.mjs",
+    "check-gate-runtime.mjs",
+    "check-ledger-intact.mjs",
+    "check-metric-emission.mjs",
+    "check-metrics-contract.mjs",
+    "check-monitoring-version-alignment.mjs",
+    "check-schema-catalog.mjs",
+    "check-sql-shape.mjs",
+    "check-v2-migrations.mjs",
+    "docker-env-template.spec.mjs",
+    "extract-k8s-rules.mjs",
+    "payment-sandbox-harness.mjs",
+    "payment-sandbox-harness.spec.mjs",
+    "product-acceptance.mjs",
+    "product-acceptance.spec.mjs",
+    "prove-alert-delivery.mjs",
+    "recovery-drill.mjs",
+    "recovery-evidence.mjs",
+    "recovery-evidence.spec.mjs",
+    "run-closure-gates.mjs",
+    "run-closure-gates.spec.mjs",
+    "run-e2e-suite.mjs",
+    "turbo-config.spec.mjs",
+    "v1-blast-radius.mjs",
+    "v1-dependency-inventory.mjs",
+    "verify-import-parity.mjs"
+  ],
+  "invokedCount": 33
+}
+----- exit=0 -----
+
+===== check-gate-runtime-selftest =====
+$ node scripts/v2/check-gate-runtime.mjs --selftest
+自证通过: 好样本：装依赖的作业可以调用需要外部包的门禁，不装的只能调用只 import node:* 的
+自证通过: G1 不装依赖的作业调用了 require(yaml) 的门禁（X-12 的形状）
+自证通过: 负对照 —— 红点只落在不装依赖的作业上，装了依赖的作业不被牵连
+自证通过: G1 作业调用的脚本在仓库里不存在 ⇒ 必须点名到具体那一步
+自证通过: G4 少了 node: 前缀的内置 import 必须点名（它是 G1 的盲区形状）
+自证通过: G3 门禁完全没有 --selftest ⇒ 必须红
+自证通过: G3 只在文案里提到 --selftest（不解析参数）⇒ 判"没有真自证"，不能判"有但没跑"
+自证通过: G3 有 --selftest 但 CI 不跑它 ⇒ 必须红（写了没人跑等于没有）
+自证通过: G2 形似门禁却没人调用、也没写豁免理由 ⇒ 必须红
+自证通过: G2 所有作业都不调用任何门禁 ⇒ 必须整片点名（不能报"没有违规"）
+自证通过: G0 工作流里没有 jobs: ⇒ 判"解析出零个作业"，不能当成"没有违规"
+自证通过: G0 工作流文件消失 ⇒ 判输入缺失，而不是静默通过
+自证通过: 解析器不把 on: 的触发器当成作业（作业 = purity,frontend）
+自证通过: 真仓解析 7 个作业 / 施加判据的门禁 14 个 / CI 调用 33 次
+----- exit=0 -----
+
+===== check-baseline-table =====
+$ node scripts/v2/check-baseline-table.mjs
+✓ §2 表格 7 行 × 9 列与 2026-09-21T03:19:36Z 那份 JSON 逐格一致
+----- exit=0 -----
+
+===== check-baseline-table-selftest =====
+$ node scripts/v2/check-baseline-table.mjs --selftest
+[check-baseline-table] --selftest passed: clean input accepted and tampered input rejected
+----- exit=0 -----
+
+===== check-ledger-intact =====
+$ node scripts/v2/check-ledger-intact.mjs
+[check-ledger-intact] 判据：追加式台账不得被写坏（R0 基线非空 / R1 行数 / R2 节 / R3 小节，只判"少了"）· 基线 git HEAD · 下限 90%
+  [32m✓[0m HANDOFF-2026-09-19.md R1 行数：基线 8829 → 工作树 8829（100.0%，下限 90%）
+  [32m✓[0m HANDOFF-2026-09-19.md R2 节：基线 76 条（76 种标题）/ 工作树 76 条 → 基线有 0 条认领不上
+  [32m✓[0m HANDOFF-2026-09-19.md R3 小节：基线 371 条（343 种标题）/ 工作树 371 条 → 基线有 0 条认领不上
+  [32m✓[0m EXECUTION-STATUS.md R1 行数：基线 1456 → 工作树 1456（100.0%，下限 90%）
+  [32m✓[0m EXECUTION-STATUS.md R2 节：基线 39 条（39 种标题）/ 工作树 39 条 → 基线有 0 条认领不上
+  [32m✓[0m EXECUTION-STATUS.md R3 小节：基线 0 条（0 种标题）/ 工作树 0 条 → 基线有 0 条认领不上
+[33m  本轮未生效：EXECUTION-STATUS.md 的 R3（基线 HEAD 里一个 "### N.M" 都没有）[0m
+[33m           ——别把这句读成"那几条也绿了"；它只是说明基线里没有可对账的形状。[0m
+[32m  ✓ 判据成立：判了 2 个文件，上膛的 R0/R1/R2 都没说"少了"（内容改动它不管，那是 review 的事）[0m
+----- exit=0 -----
+
+===== check-ledger-intact-selftest =====
+$ node scripts/v2/check-ledger-intact.mjs --self-test
+[32mok   [0m 干净追加一节（R2/R3 都上膛） → 违规="（无）"（期望 无违规）· 未生效=[]（期望 []）
+[32mok   [0m R1：截断成 0 字节（那一天的形状） → 违规="R1  工作树里是 0 字节（截断）"（期望 R1）· 未生效=[]（期望 []）
+[32mok   [0m R1：砍掉一半 → 违规="R1  行数 90 / 基线 242 = 37.2% < 允许的 90%"（期望 R1）· 未生效=[]（期望 []）
+[32mok   [0m R2：删掉一整节（标题行一起） → 违规="R2  基线里的 30「第 30 节」在工作树里既没有同号同标题、也没有同号、也没有同标题"（期望 R2）· 未生效=[]（期望 []）
+[32mok   [0m R2：整节挪到一个已被占用的号上（抢号后重号）不得误红 → 违规="（无）"（期望 无违规）· 未生效=[]（期望 []）
+[32mok   [0m R3：整节挪到一个已被占用的小节号上不得误红 → 违规="（无）"（期望 无违规）· 未生效=[]（期望 []）
+[32mok   [0m R2：整节挪到一个空号上不得误红 → 违规="（无）"（期望 无违规）· 未生效=[]（期望 []）
+[32mok   [0m R2：同号改标题（别人润自己的小标题）不得误红 → 违规="（无）"（期望 无违规）· 未生效=[]（期望 []）
+[32mok   [0m R3：只删一个小节标题（节还在 ⇒ R2 不得跟着红） → 违规="R3  基线里的 60.2「另一小节」在工作树里既没有同号同标题、也没有同号、也没有同标题"（期望 R3）· 未生效=[]（期望 []）
+[32mok   [0m R3：小节被整体重排号不得误红 → 违规="（无）"（期望 无违规）· 未生效=[]（期望 []）
+[32mok   [0m R3：同号改小节标题不得误红 → 违规="（无）"（期望 无违规）· 未生效=[]（期望 []）
+[32mok   [0m R3 未生效：基线里一个 `### N.M` 都没有 → 不得被读成"那条也绿了"（展品） → 违规="（无）"（期望 无违规）· 未生效=[R3]（期望 [R3]）
+[32mok   [0m R3：40 份同名小节里删掉一份（集合比较在这一族上是绿的） → 违规="R3  基线里的 21.1「读数」在工作树里既没有同号同标题、也没有同号、也没有同标题"（期望 R3）· 未生效=[]（期望 []）
+[32mok   [0m R2：40 份同名节里删掉一份 → 违规="R2  基线里的 7「附录」在工作树里既没有同号同标题、也没有同号、也没有同标题"（期望 R2）· 未生效=[R3]（期望 [R3]）
+[32mok   [0m R0：基线本身是 0 字节 → 判不了就是红（"清空已被提交"的形状） → 违规="R0  基线 是 0 字节——基线本身已被写坏，R1/R2/R3 全都没有对照物"（期望 R0）· 未生效=[R2,R3]（期望 [R2,R3]）
+[32mok   [0m R0：基线只剩空白 → 同样红 → 违规="R0  基线 是 0 字节——基线本身已被写坏，R1/R2/R3 全都没有对照物"（期望 R0）· 未生效=[R2,R3]（期望 [R2,R3]）
+[32mok   [0m 参数闸：打错字母的开关（--min-rati）必须 exit 2 并给出猜测 → exit=2（期望 2）· 输出含 "是不是想写 --min-ratio"=true
+[32mok   [0m 参数闸：空格写法（--min-ratio 0.5）必须 exit 2 → exit=2（期望 2）· 输出含 "参数不合法"=true
+[32mok   [0m 参数闸：git ref 不存在 ⇒ 判不了，exit 2（不是"没有违规"） → exit=2（期望 2）· 输出含 "基线 ref "HEAD99" 不存在"=true
+[32mok   [0m 参数闸：基线文件不存在 ⇒ exit 2 → exit=2（期望 2）· 输出含 "基线文件不存在"=true
+自证分母：20 条场景，0 条不符
+----- exit=0 -----
+
+===== check-metric-emission =====
+$ node scripts/v2/check-metric-emission.mjs
+消费面点名 74 个 · 发射面 51 个名字（900 个 src/main java 里有 13 个碰 Micrometer） · 基线登记 31 个已知缺口 · 现读缺口 22 个
+通过：缺口与基线逐名一致（22 个），告警/看板/发布门禁没有清单外的空白指标；41 条告警规则逐条核过，引用缺口的都已标 # INERT；看板 9 面板 / 15 条查询引用的数据源 uid 全部显式声明（feige-v2-prometheus）；0/9 个面板引用空白指标，description 已逐个点名；R10 发布门禁 6 行的 Max 都能在告警表达式里找到同一个数；R11 处置表点的 41 个告警名全部存在于规则文件，41 条规则也都在表里（含 k8s 副本的共用映射）；R12 41 条规则各自的 runbook 指针路径、锚点、落点逐条走通；R13 alertmanager 的 2 个接收器引用、1 个 alertname 匹配器、2 个 severity 值全部落在规则面上；R14 §5 的 4/4 条编号读数全部读进且都落在编号行上、与看板 4 个带档位的面板逐档相等，标题里的比较号也一并核过（红档与规则常数同一口径，0 条无规则指标只提示）
+　R8 接线：18 个 compose 服务 ↔ 7 条抓取/告警目标（主机名与端口逐条对上）· 1 条 rule_files glob 有挂载且有非空文件 · 1 个 provider path 挂上且有看板 · 1 个数据源 url 指向真服务
+----- exit=0 -----
+
+===== check-metric-emission-selftest =====
+$ node scripts/v2/check-metric-emission.mjs --self-test
+✓ R1 指标契约文档里被反引号点名的名字进消费面  读到缺口 ["feige_v2_fixture_metric"]（期望 ["feige_v2_fixture_metric"]）
+✓ R1 连着标签写的名字也要认（反引号里带 {scope}）  读到缺口 ["feige_v2_fixture_metric"]（期望 ["feige_v2_fixture_metric"]）
+✓ R2 点号写法与 _total 归一后不算缺口  读到缺口 []（期望 []）
+  ✓ 变异（改发射名）后缺口应出现：["feige_v2_fixture_metric"]
+✓ R2 名字写在没碰 Micrometer 的文件里不算发射（防配置前缀冒充）  读到缺口 ["feige_v2_fixture_metric"]（期望 ["feige_v2_fixture_metric"]）
+  ✓ 变异（改发射名）后缺口应出现：["feige_v2_fixture_metric"]
+✓ R3 外部 exporter 不算缺口  读到缺口 []（期望 []）
+✓ R1 散文里的账号名不进消费面  读到缺口 []（期望 []）
+✓ R1 告警规则的**单行** expr 点名也要进消费面（否则新空白告警隐身）  读到缺口 ["feige_v2_fixture_metric"]（期望 ["feige_v2_fixture_metric"]）
+✓ R1 告警规则的块标量 expr 点名也要进消费面  读到缺口 ["feige_v2_fixture_metric"]（期望 ["feige_v2_fixture_metric"]）
+✓ R1 同上但文件是 CRLF（Windows 工作树真实形态，行尾归一不生效就读不到）  读到缺口 ["feige_v2_fixture_metric"]（期望 ["feige_v2_fixture_metric"]）
+✓ R1 单行 expr + CRLF  读到缺口 ["feige_v2_fixture_metric"]（期望 ["feige_v2_fixture_metric"]）
+✓ R1 告警点名的名字确有发射点 → 不算缺口（防放宽后误报）  读到缺口 []（期望 []）
+  ✓ 变异（改发射名）后缺口应出现：["feige_v2_fixture_metric"]
+✓ R6 空白指标被告警点名却没标 # INERT → 报缺  读到缺口 ["feige_v2_fixture_metric"]（期望 ["feige_v2_fixture_metric"]）
+  ✓ R6 逐条判定 {"missing":1,"stale":0}（期望 {"missing":1,"stale":0}）
+✓ R6 同一条按规范标了 # INERT（块标量写法）→ 双向都绿  读到缺口 ["feige_v2_fixture_metric"]（期望 ["feige_v2_fixture_metric"]）
+  ✓ R6 逐条判定 {"missing":0,"stale":0}（期望 {"missing":0,"stale":0}）
+✓ R6 标了 # INERT 但指标其实已有发射点 → 反向红（标记会腐烂）  读到缺口 []（期望 []）
+  ✓ R6 逐条判定 {"missing":0,"stale":1}（期望 {"missing":0,"stale":1}）
+  ✓ 变异（改发射名）后缺口应出现：["feige_v2_fixture_metric"]
+✓ R6 逐条判定：一条规则的标记串不到下一条的账  读到缺口 ["feige_v2_fixture_metric","feige_v2_fixture_other"]（期望 ["feige_v2_fixture_metric","feige_v2_fixture_other"]）
+  ✓ R6 逐条判定 {"missing":1,"stale":0}（期望 {"missing":1,"stale":0}）
+✓ R7 显式 uid + 看板引用同一个 uid → 四类全绿  读到缺口 []（期望 []）
+  ✓ R7 数据源绑定 {"unnamed":0,"nameAsUid":0,"unknown":0,"unused":0,"broken":0,"templated":0,"panels":1,"queries":1}（期望 {"unnamed":0,"nameAsUid":0,"unknown":0,"unused":0,"broken":0,"templated":0,"panels":1,"queries":1}）
+  ✓ 变异（删掉 uid 行）后 R7 应报出绑定断裂：{"unnamed":1,"nameAsUid":0,"unknown":0}
+✓ R7 provisioning 漏写 uid，看板拿 name 当 uid → 报"只有 name 没有 uid"（本轮真缺陷的形状）  读到缺口 []（期望 []）
+  ✓ R7 数据源绑定 {"unnamed":1,"nameAsUid":0,"unknown":0,"unused":0,"broken":0,"templated":0}（期望 {"unnamed":1,"nameAsUid":0,"unknown":0,"unused":0,"broken":0,"templated":0}）
+✓ R7 数据源已声明 uid，看板却仍写 name → 单独一类（修的是看板，不是 provisioning）  读到缺口 []（期望 []）
+  ✓ R7 数据源绑定 {"unnamed":0,"nameAsUid":1,"unknown":0,"unused":1,"broken":0,"templated":0}（期望 {"unnamed":0,"nameAsUid":1,"unknown":0,"unused":1,"broken":0,"templated":0}）
+✓ R7 看板引用一个 provisioning 里查无此名的 uid → unknown  读到缺口 []（期望 []）
+  ✓ R7 数据源绑定 {"unnamed":0,"nameAsUid":0,"unknown":1,"unused":1,"broken":0,"templated":0}（期望 {"unnamed":0,"nameAsUid":0,"unknown":1,"unused":1,"broken":0,"templated":0}）
+✓ R7 看板 JSON 语法错 → 不能静默放过，红  读到缺口 []（期望 []）
+  ✓ R7 数据源绑定 {"unnamed":0,"nameAsUid":0,"unknown":0,"unused":1,"broken":1,"templated":0,"panels":0,"queries":0}（期望 {"unnamed":0,"nameAsUid":0,"unknown":0,"unused":1,"broken":1,"templated":0,"panels":0,"queries":0}）
+✓ R7 变量引用（uid 带 $）不判定但要列出来，且不误报成 unknown  读到缺口 []（期望 []）
+  ✓ R7 数据源绑定 {"unnamed":0,"nameAsUid":0,"unknown":0,"unused":1,"broken":0,"templated":1,"panels":1,"queries":1}（期望 {"unnamed":0,"nameAsUid":0,"unknown":0,"unused":1,"broken":0,"templated":1,"panels":1,"queries":1}）
+✓ R8 默认形状（目标都是真服务、规则与看板目录都挂上）→ 六类全绿且分母非 0  读到缺口 []（期望 []）
+  ✓ R8 监控接线 {"badHost":0,"badPort":0,"ruleProblems":0,"dashProblems":0,"dsProblems":0,"denominator":0} 分母{targets:4,services:6}（期望 {"badHost":0,"badPort":0,"ruleProblems":0,"dashProblems":0,"dsProblems":0,"denominator":0,"targets":4,"services":6}）
+✓ R8 抓取目标写成不存在的服务名 → badHost（该 job 连 activeTarget 都不会有）  读到缺口 []（期望 []）
+  ✓ R8 监控接线 {"badHost":1,"badPort":0,"ruleProblems":0,"dashProblems":0,"dsProblems":0,"denominator":0} 分母{targets:4,services:6}（期望 {"badHost":1,"badPort":0,"ruleProblems":0,"dashProblems":0,"dsProblems":0,"denominator":0}）
+✓ R8 目标端口没被该服务 expose → badPort（名字对、端口错同样永久 down）  读到缺口 []（期望 []）
+  ✓ R8 监控接线 {"badHost":0,"badPort":1,"ruleProblems":0,"dashProblems":0,"dsProblems":0,"denominator":0} 分母{targets:4,services:6}（期望 {"badHost":0,"badPort":1,"ruleProblems":0,"dashProblems":0,"dsProblems":0,"denominator":0}）
+✓ R8 rule_files 指向没挂载的目录 → 规则装载数为 0（真容器实测仍 Ready）  读到缺口 []（期望 []）
+  ✓ R8 监控接线 {"badHost":0,"badPort":0,"ruleProblems":1,"dashProblems":0,"dsProblems":0,"denominator":0} 分母{targets:4,services:6}（期望 {"badHost":0,"badPort":0,"ruleProblems":1,"dashProblems":0,"dsProblems":0,"denominator":0}）
+✓ R8 挂载目录里的规则文件是空的 → 同样装载 0 条规则  读到缺口 []（期望 []）
+  ✓ R8 监控接线 {"badHost":0,"badPort":0,"ruleProblems":1,"dashProblems":0,"dsProblems":0,"denominator":0} 分母{targets:4,services:6}（期望 {"badHost":0,"badPort":0,"ruleProblems":1,"dashProblems":0,"dsProblems":0,"denominator":0}）
+✓ R8 Grafana provider 的 path 不是挂载目标 → 看板文件夹为空  读到缺口 []（期望 []）
+  ✓ R8 监控接线 {"badHost":0,"badPort":0,"ruleProblems":0,"dashProblems":1,"dsProblems":0,"denominator":0} 分母{targets:4,services:6}（期望 {"badHost":0,"badPort":0,"ruleProblems":0,"dashProblems":1,"dsProblems":0,"denominator":0}）
+✓ R8 数据源 url 的主机不是 compose 里的服务 → dsProblems  读到缺口 []（期望 []）
+  ✓ R8 监控接线 {"badHost":0,"badPort":0,"ruleProblems":0,"dashProblems":0,"dsProblems":1,"denominator":0} 分母{targets:4,services:6}（期望 {"badHost":0,"badPort":0,"ruleProblems":0,"dashProblems":0,"dsProblems":1,"denominator":0}）
+✓ R8 目标用块写法、且没有 rule_files → 读不到就是分母为 0，必须红而不是静默绿  读到缺口 []（期望 []）
+  ✓ R8 监控接线 {"badHost":0,"badPort":0,"ruleProblems":0,"dashProblems":0,"dsProblems":0,"denominator":2} 分母{targets:0,services:6}（期望 {"badHost":0,"badPort":0,"ruleProblems":0,"dashProblems":0,"dsProblems":0,"denominator":2,"targets":0}）
+✓ R9 面板引用空白指标且没有 description → 报缺（本轮真缺陷的形状）  读到缺口 ["feige_v2_fixture_metric"]（期望 ["feige_v2_fixture_metric"]）
+  ✓ R9 面板说明 {"missing":1,"stale":0,"panels":1,"blankPanels":1}（期望 {"missing":1,"stale":0,"panels":1,"blankPanels":1}）
+✓ R9 同一条按规范写了 INERT 并点到名字 → 双向都绿  读到缺口 ["feige_v2_fixture_metric"]（期望 ["feige_v2_fixture_metric"]）
+  ✓ R9 面板说明 {"missing":0,"stale":0,"panels":1,"blankPanels":1}（期望 {"missing":0,"stale":0,"panels":1,"blankPanels":1}）
+  ✓ 变异（摘掉 description）后 R9 红因随之改变：missing=1 stale=0
+✓ R9 逐名核对：两个空白指标只点到一个 → 另一个仍报缺  读到缺口 ["feige_v2_fixture_metric","feige_v2_fixture_other"]（期望 ["feige_v2_fixture_metric","feige_v2_fixture_other"]）
+  ✓ R9 面板说明 {"missing":1,"stale":0,"panels":1,"blankPanels":1}（期望 {"missing":1,"stale":0,"panels":1,"blankPanels":1}）
+  ✓ 变异（摘掉 description）后 R9 红因随之改变：missing=1 stale=0
+✓ R9 指标其实已有发射点却还挂着 INERT 说明 → 反向红（说明会腐烂）  读到缺口 []（期望 []）
+  ✓ R9 面板说明 {"missing":0,"stale":1,"panels":1,"blankPanels":0}（期望 {"missing":0,"stale":1,"panels":1,"blankPanels":0}）
+  ✓ 变异（摘掉 description）后 R9 红因随之改变：missing=0 stale=0
+  ✓ 变异（改发射名）后缺口应出现：["feige_v2_fixture_metric"]
+✓ R9 点了一个不属于本面板的名字 → 也算腐烂（别的屏的账不算在这块屏上）  读到缺口 ["feige_v2_fixture_metric"]（期望 ["feige_v2_fixture_metric"]）
+  ✓ R9 面板说明 {"missing":0,"stale":1,"panels":1,"blankPanels":1}（期望 {"missing":0,"stale":1,"panels":1,"blankPanels":1}）
+  ✓ 变异（摘掉 description）后 R9 红因随之改变：missing=1 stale=0
+✓ R10 门禁 Max 与告警阈值同一个数 → 绿  读到缺口 ["feige_v2_fixture_metric"]（期望 ["feige_v2_fixture_metric"]）
+  ✓ R10 阈值口径 {"rows":1,"mismatch":0,"uncovered":0,"noGateRule":0,"noRows":0}（期望 {"rows":1,"mismatch":0,"uncovered":0,"noGateRule":0,"noRows":0}）
+  ✓ 变异（改门禁 Max）后 R10 应报不一致：["feige_v2_fixture_metric：门禁 Max=0.037，但告警侧用的数是 rules/alerts.yml·V2Fixture(>0) —— 挡发布和喊人的不是同一个口径"]
+✓ R10 门禁挡 0.05 而告警按 0 响 → 报不一致（窗口放行但口径其实不同）  读到缺口 ["feige_v2_fixture_metric"]（期望 ["feige_v2_fixture_metric"]）
+  ✓ R10 阈值口径 {"rows":1,"mismatch":1,"uncovered":0,"noGateRule":0,"noRows":0}（期望 {"rows":1,"mismatch":1,"uncovered":0,"noGateRule":0,"noRows":0}）
+✓ R10 门禁行引用的指标没有任何告警用到 → 只提示不判红（可能是有意的）  读到缺口 ["feige_v2_something_else"]（期望 ["feige_v2_something_else"]）
+  ✓ R10 阈值口径 {"rows":1,"mismatch":0,"uncovered":1,"noGateRule":0,"noRows":0}（期望 {"rows":1,"mismatch":0,"uncovered":1,"noGateRule":0,"noRows":0}）
+✓ R10 引用它的规则全是 absent() 这类没有比较常数的形状 → 记为无法核对，不假装通过  读到缺口 ["feige_v2_fixture_metric"]（期望 ["feige_v2_fixture_metric"]）
+  ✓ R10 阈值口径 {"rows":1,"mismatch":0,"uncovered":0,"noGateRule":1,"noRows":0}（期望 {"rows":1,"mismatch":0,"uncovered":0,"noGateRule":1,"noRows":0}）
+✓ R10 门禁表形状变了读不到任何行 → 分母为 0，判红而不是"没有不一致"  读到缺口 ["feige_v2_fixture_metric"]（期望 ["feige_v2_fixture_metric"]）
+  ✓ R10 阈值口径 {"rows":0,"mismatch":0,"uncovered":0,"noGateRule":0,"noRows":1}（期望 {"rows":0,"mismatch":0,"uncovered":0,"noGateRule":0,"noRows":1}）
+✓ R11 表里的告警名在规则里都有 → 双向零差  读到缺口 ["feige_v2_fixture_metric"]（期望 ["feige_v2_fixture_metric"]）
+  ✓ R11 处置表对齐 {"deadDoc":0,"undocumented":0,"noSection":0,"doc":1,"rule":1}（期望 {"deadDoc":0,"undocumented":0,"noSection":0,"doc":1,"rule":1}）
+  ✓ 变异（改处置表告警名）后 R11 应报死引用：["V2GhostRenamed"]
+✓ R11 表里点了规则里不存在的告警 → 红（值班照表找不到这条）  读到缺口 ["feige_v2_fixture_metric"]（期望 ["feige_v2_fixture_metric"]）
+  ✓ R11 处置表对齐 {"deadDoc":1,"undocumented":1,"noSection":0,"doc":1,"rule":1}（期望 {"deadDoc":1,"undocumented":1,"noSection":0,"doc":1,"rule":1}）
+✓ R11 规则会响但表里没行 → 只提示不判红（k8s 门禁副本就是这种形状）  读到缺口 ["feige_v2_fixture_metric","feige_v2_fixture_other"]（期望 ["feige_v2_fixture_metric","feige_v2_fixture_other"]）
+  ✓ R11 处置表对齐 {"deadDoc":0,"undocumented":1,"noSection":0,"doc":1,"rule":2}（期望 {"deadDoc":0,"undocumented":1,"noSection":0,"doc":1,"rule":2}）
+  ✓ 变异（改处置表告警名）后 R11 应报死引用：["V2GhostRenamed"]
+✓ R11 整节缺失 → 分母为 0，判红而不是"没有死引用"（提前返回，所以两个分母都是 0）  读到缺口 ["feige_v2_fixture_metric"]（期望 ["feige_v2_fixture_metric"]）
+  ✓ R11 处置表对齐 {"deadDoc":0,"undocumented":0,"noSection":1,"doc":0,"rule":0}（期望 {"deadDoc":0,"undocumented":0,"noSection":1,"doc":0,"rule":0}）
+✓ R12 runbook 路径 + 显式锚点 + 落点点名 → 走得通  读到缺口 ["feige_v2_fixture_metric"]（期望 ["feige_v2_fixture_metric"]）
+  ✓ R12 反向指针 {"rules":1,"ok":1,"missing":0,"brokenPath":0,"brokenAnchor":0,"notNamed":0}（期望 {"rules":1,"ok":1,"missing":0,"brokenPath":0,"brokenAnchor":0,"notNamed":0}）
+  ✓ 变异（改锚点）后 R12 应报锚点解析不到：["V2Fixture → #anchor-gone（文档里没有这个锚点；现成可指：4-告警阈值-rporto-对应关系 / 5-下一节 …）"]
+✓ R12 规则没有 runbook → missing（真仓 28 条里曾经有 27 条是这种）  读到缺口 ["feige_v2_fixture_metric"]（期望 ["feige_v2_fixture_metric"]）
+  ✓ R12 反向指针 {"rules":1,"ok":0,"missing":1,"brokenPath":0,"brokenAnchor":0,"notNamed":0}（期望 {"rules":1,"ok":0,"missing":1,"brokenPath":0,"brokenAnchor":0,"notNamed":0}）
+✓ R12 runbook 指向不存在的文件 → brokenPath  读到缺口 ["feige_v2_fixture_metric"]（期望 ["feige_v2_fixture_metric"]）
+  ✓ R12 反向指针 {"rules":1,"ok":0,"missing":0,"brokenPath":1,"brokenAnchor":0,"notNamed":0}（期望 {"rules":1,"ok":0,"missing":0,"brokenPath":1,"brokenAnchor":0,"notNamed":0}）
+✓ R12 锚点在文档里解析不到 → brokenAnchor（本轮实测：#41-资金类 从未存在过）  读到缺口 ["feige_v2_fixture_metric"]（期望 ["feige_v2_fixture_metric"]）
+  ✓ R12 反向指针 {"rules":1,"ok":0,"missing":0,"brokenPath":0,"brokenAnchor":1,"notNamed":0}（期望 {"rules":1,"ok":0,"missing":0,"brokenPath":0,"brokenAnchor":1,"notNamed":0}）
+✓ R12 落点那一节没点名这条告警 → notNamed（指针能打开但到不了这条的处置）  读到缺口 ["feige_v2_fixture_metric"]（期望 ["feige_v2_fixture_metric"]）
+  ✓ R12 反向指针 {"rules":1,"ok":0,"missing":0,"brokenPath":0,"brokenAnchor":0,"notNamed":1}（期望 {"rules":1,"ok":0,"missing":0,"brokenPath":0,"brokenAnchor":0,"notNamed":1}）
+✓ R12 人从浏览器地址栏抄的标题锚点也要认（GitHub 不并连续空格，slug 会有连续 -）  读到缺口 ["feige_v2_fixture_metric"]（期望 ["feige_v2_fixture_metric"]）
+  ✓ R12 反向指针 {"rules":1,"ok":1,"missing":0,"brokenPath":0,"brokenAnchor":0,"notNamed":0}（期望 {"rules":1,"ok":1,"missing":0,"brokenPath":0,"brokenAnchor":0,"notNamed":0}）
+  ✓ 变异（改掉标题 slug）后 R12 应报锚点解析不到：["V2Fixture → #4-告警阈值--rpxto-对应关系（文档里没有这个锚点；现成可指：4-告警阈值-rporto-对应关系 / 5-下一节 …）"]
+✓ R12 前缀陷阱：节里只点了 V2DeadLetterOpenBacklog，规则 V2DeadLetterOpen 不算被点名  读到缺口 ["feige_v2_fixture_metric"]（期望 ["feige_v2_fixture_metric"]）
+  ✓ R12 反向指针 {"rules":1,"ok":0,"missing":0,"brokenPath":0,"brokenAnchor":0,"notNamed":1}（期望 {"rules":1,"ok":0,"missing":0,"brokenPath":0,"brokenAnchor":0,"notNamed":1}）
+✓ R12 规则扫描面为空 → missing 里点名"判定无效"，不当成全都有指针  读到缺口 []（期望 []）
+  ✓ R12 反向指针 {"rules":0,"ok":0,"missing":1,"brokenPath":0,"brokenAnchor":0,"notNamed":0}（期望 {"rules":0,"ok":0,"missing":1,"brokenPath":0,"brokenAnchor":0,"notNamed":0}）
+✓ R13 接收器、alertname、severity、webhook 主机全对得上 → 零差  读到缺口 ["feige_v2_fixture_metric"]（期望 ["feige_v2_fixture_metric"]）
+  ✓ R13 告警路由 {"receivers":1,"dangling":0,"orphan":0,"dead":0,"unknownSev":0,"missing":0,"unknownHost":0}（期望 {"receivers":1,"dangling":0,"orphan":0,"dead":0,"unknownSev":0,"missing":0,"unknownHost":0}）
+  ✓ 变异（改 alertname 匹配器）后 R13 应报死名字：["V2GhostFromAmtool"]
+✓ R13 路由指到一个没声明的接收器 → danglingReceiver（顺带：被弃用的那个成 orphan）  读到缺口 ["feige_v2_fixture_metric"]（期望 ["feige_v2_fixture_metric"]）
+  ✓ R13 告警路由 {"receivers":1,"dangling":1,"orphan":1,"dead":0,"unknownSev":0,"missing":0,"unknownHost":0}（期望 {"receivers":1,"dangling":1,"orphan":1,"dead":0,"unknownSev":0,"missing":0,"unknownHost":0}）
+  ✓ 变异（改 alertname 匹配器）后 R13 应报死名字：["V2GhostFromAmtool"]
+✓ R13 抑制规则点了不存在的告警名 → deadAlertName（这条抑制永远不会发生，且没有任何日志）  读到缺口 ["feige_v2_fixture_metric"]（期望 ["feige_v2_fixture_metric"]）
+  ✓ R13 告警路由 {"receivers":1,"dangling":0,"orphan":0,"dead":1,"unknownSev":0,"missing":0,"unknownHost":0}（期望 {"receivers":1,"dangling":0,"orphan":0,"dead":1,"unknownSev":0,"missing":0,"unknownHost":0}）
+✓ R13 匹配器用了规则里从未出现的 severity 值 → unknownSeverity（整条子路由永远空转）  读到缺口 ["feige_v2_fixture_metric"]（期望 ["feige_v2_fixture_metric"]）
+  ✓ R13 告警路由 {"receivers":1,"dangling":0,"orphan":0,"dead":0,"unknownSev":1,"missing":0,"unknownHost":0}（期望 {"receivers":1,"dangling":0,"orphan":0,"dead":0,"unknownSev":1,"missing":0,"unknownHost":0}）
+  ✓ 变异（改 alertname 匹配器）后 R13 应报死名字：["V2GhostFromAmtool"]
+✓ R13 webhook 主机不在 compose 里 → 只提示，保留外部出口配置的可诊断性  读到缺口 ["feige_v2_fixture_metric"]（期望 ["feige_v2_fixture_metric"]）
+  ✓ R13 告警路由 {"receivers":1,"dangling":0,"orphan":0,"dead":0,"unknownSev":0,"missing":0,"unknownHost":1}（期望 {"receivers":1,"dangling":0,"orphan":0,"dead":0,"unknownSev":0,"missing":0,"unknownHost":1}）
+  ✓ 变异（改 alertname 匹配器）后 R13 应报死名字：["V2GhostFromAmtool"]
+✓ R13 文件根本不存在 → missing（不是"没有坏名字"）  读到缺口 ["feige_v2_fixture_metric"]（期望 ["feige_v2_fixture_metric"]）
+  ✓ R13 告警路由 {"receivers":0,"dangling":0,"orphan":0,"dead":0,"unknownSev":0,"missing":1,"unknownHost":0}（期望 {"receivers":0,"dangling":0,"orphan":0,"dead":0,"unknownSev":0,"missing":1,"unknownHost":0}）
+✓ R13 文件在但一条 receivers 都没读到 → 判定无效（分母为 0 不长得像"路由都合法"）  读到缺口 ["feige_v2_fixture_metric"]（期望 ["feige_v2_fixture_metric"]）
+  ✓ R13 告警路由 {"receivers":0,"dangling":1,"orphan":0,"dead":0,"unknownSev":0,"missing":0,"unknownHost":0}（期望 {"receivers":0,"dangling":1,"orphan":0,"dead":0,"unknownSev":0,"missing":0,"unknownHost":0}）
+✓ R14 §5 的黄红两档 = 面板档位 = 规则常数 → 零差  读到缺口 ["feige_v2_fixture_backlog"]（期望 ["feige_v2_fixture_backlog"]）
+  ✓ R14 看板档位/§5/规则常数 {"items":1,"steppedPanels":1,"missingPanel":0,"stepDrift":0,"undocumented":0,"redNotPaged":0,"noRedRule":0,"titleDrift":0,"listItems":1,"unparsed":0,"unshaped":0}（期望 {"items":1,"steppedPanels":1,"missingPanel":0,"stepDrift":0,"undocumented":0,"redNotPaged":0,"noRedRule":0,"titleDrift":0,"listItems":1,"unparsed":0,"unshaped":0}）
+  ✓ 变异（面板把 500 档改成 499）后 R14 应报漂移：["d.json · p1：面板档位 100/499，§5 声明 100/500 —— 盯屏的人看到的颜色与读数单不是一回事"]
+  ✓ 变异（§5 改一个数）后 R14 应报漂移：["d.json · p1：面板档位 100/500，§5 声明 107/500 —— 盯屏的人看到的颜色与读数单不是一回事"]
+  ✓ 变异（标题加一个哪都没出现的 4200）后应报 titleDrift：["d.json · p1（>4200 破 RPO）：标题写着 >4200，但这个数既不是本面板的档位（100/500）、也不在 §5 给同一指标的读数里（100/500），也不是引用该指标的告警规则常数（500）——第五份抄本没跟上"]
+  ✓ 变异（§5 多一条写进散文的编号读数）后应报 unparsed：["§5 有 2 条编号读数，这一条读不出任何档位数字：\"`feige_v2_fixture_escape` 十分钟增量超过 3 条就必须归零\"（要写成 `>500 红` 或 `1=已停写` 这类形状；写成散文等于没写，但也不能等于没这条——所以判红不判跳过）"]
+  ✓ 变异（那条读数改成 '-'，分母掉到 0/1）后应只有 unshaped 报：["本节一条编号读数都没有（整节换形状了），这一条读数写在形状外、分母数不到它：\"`sum(feige_v2_fixture_backlog)`（>100 黄、>500 红）\"（要么让它以 \"1. \" 开头，要么把 §5 的口径、本判据与 §7 的说明同步改掉——两边必须一起改）"]
+✓ R14 §5 多出一条把数字写进散文的编号读数 → 只有 unparsed 会红（其余四处今天全静默）  读到缺口 ["feige_v2_fixture_backlog"]（期望 ["feige_v2_fixture_backlog"]）
+  ✓ R14 看板档位/§5/规则常数 {"items":1,"steppedPanels":1,"missingPanel":0,"stepDrift":0,"undocumented":0,"redNotPaged":0,"noRedRule":0,"titleDrift":0,"listItems":2,"unparsed":1,"unshaped":0}（期望 {"items":1,"steppedPanels":1,"missingPanel":0,"stepDrift":0,"undocumented":0,"redNotPaged":0,"noRedRule":0,"titleDrift":0,"listItems":2,"unparsed":1,"unshaped":0}）
+✓ R14 面板标题里那句 >320 与档位/§5/规则常数全对不上 → titleDrift（第五份抄本没跟上）  读到缺口 ["feige_v2_fixture_backlog"]（期望 ["feige_v2_fixture_backlog"]）
+  ✓ R14 看板档位/§5/规则常数 {"items":1,"steppedPanels":1,"missingPanel":0,"stepDrift":0,"undocumented":0,"redNotPaged":0,"noRedRule":0,"titleDrift":1,"listItems":1,"unparsed":0,"unshaped":0}（期望 {"items":1,"steppedPanels":1,"missingPanel":0,"stepDrift":0,"undocumented":0,"redNotPaged":0,"noRedRule":0,"titleDrift":1,"listItems":1,"unparsed":0,"unshaped":0}）
+✓ R14 面板偷偷改了红档数字 → stepDrift（盯屏看到的颜色与读数单不是一回事）  读到缺口 ["feige_v2_fixture_backlog"]（期望 ["feige_v2_fixture_backlog"]）
+  ✓ R14 看板档位/§5/规则常数 {"items":1,"steppedPanels":1,"missingPanel":0,"stepDrift":1,"undocumented":0,"redNotPaged":0,"noRedRule":0,"titleDrift":0,"listItems":1,"unparsed":0,"unshaped":0}（期望 {"items":1,"steppedPanels":1,"missingPanel":0,"stepDrift":1,"undocumented":0,"redNotPaged":0,"noRedRule":0,"titleDrift":0,"listItems":1,"unparsed":0,"unshaped":0}）
+✓ R14 §5 点名的指标看板上根本没有面板 → missingPanel  读到缺口 ["feige_v2_fixture_backlog"]（期望 ["feige_v2_fixture_backlog"]）
+  ✓ R14 看板档位/§5/规则常数 {"items":1,"steppedPanels":0,"missingPanel":1,"stepDrift":0,"undocumented":0,"redNotPaged":0,"noRedRule":0,"titleDrift":0,"listItems":1,"unparsed":0,"unshaped":0}（期望 {"items":1,"steppedPanels":0,"missingPanel":1,"stepDrift":0,"undocumented":0,"redNotPaged":0,"noRedRule":0,"titleDrift":0,"listItems":1,"unparsed":0,"unshaped":0}）
+✓ R14 面板配了档位但 §5 没这条读数 → undocumented（读数单不再是全貌）  读到缺口 ["feige_v2_fixture_backlog","feige_v2_fixture_other"]（期望 ["feige_v2_fixture_backlog","feige_v2_fixture_other"]）
+  ✓ R14 看板档位/§5/规则常数 {"items":1,"steppedPanels":2,"missingPanel":0,"stepDrift":0,"undocumented":1,"redNotPaged":0,"noRedRule":0,"titleDrift":0,"listItems":1,"unparsed":0,"unshaped":0}（期望 {"items":1,"steppedPanels":2,"missingPanel":0,"stepDrift":0,"undocumented":1,"redNotPaged":0,"noRedRule":0,"titleDrift":0,"listItems":1,"unparsed":0,"unshaped":0}）
+✓ R14 读数单与面板都说 900 变红，但规则是 500 才响 → redNotPaged（看板比找人更晚）  读到缺口 ["feige_v2_fixture_backlog"]（期望 ["feige_v2_fixture_backlog"]）
+  ✓ R14 看板档位/§5/规则常数 {"items":1,"steppedPanels":1,"missingPanel":0,"stepDrift":0,"undocumented":0,"redNotPaged":1,"noRedRule":0,"titleDrift":0,"listItems":1,"unparsed":0,"unshaped":0}（期望 {"items":1,"steppedPanels":1,"missingPanel":0,"stepDrift":0,"undocumented":0,"redNotPaged":1,"noRedRule":0,"titleDrift":0,"listItems":1,"unparsed":0,"unshaped":0}）
+✓ R14 红档那个指标根本没有规则引用 → 只提示不判红（空白指标由 R4 钉发射面）  读到缺口 ["feige_v2_fixture_metric","feige_v2_fixture_norule"]（期望 ["feige_v2_fixture_metric","feige_v2_fixture_norule"]）
+  ✓ R14 看板档位/§5/规则常数 {"items":1,"steppedPanels":1,"missingPanel":0,"stepDrift":0,"undocumented":0,"redNotPaged":0,"noRedRule":1,"titleDrift":0,"listItems":1,"unparsed":0,"unshaped":0}（期望 {"items":1,"steppedPanels":1,"missingPanel":0,"stepDrift":0,"undocumented":0,"redNotPaged":0,"noRedRule":1,"titleDrift":0,"listItems":1,"unparsed":0,"unshaped":0}）
+✓ R14 "1=已停写"这种没有颜色字的档位也要吃（真文档 §5 第四条就是这个形状）  读到缺口 ["feige_v2_fixture_metric","feige_v2_fixture_switch"]（期望 ["feige_v2_fixture_metric","feige_v2_fixture_switch"]）
+  ✓ R14 看板档位/§5/规则常数 {"items":1,"steppedPanels":1,"missingPanel":0,"stepDrift":0,"undocumented":0,"redNotPaged":0,"noRedRule":0,"titleDrift":0,"listItems":1,"unparsed":0,"unshaped":0}（期望 {"items":1,"steppedPanels":1,"missingPanel":0,"stepDrift":0,"undocumented":0,"redNotPaged":0,"noRedRule":0,"titleDrift":0,"listItems":1,"unparsed":0,"unshaped":0}）
+✓ R14 §5 只有散文（"每 60s 记录一次"）→ 一条读数都不吃，分母 0 要能被判成无效而不是通过  读到缺口 []（期望 []）
+  ✓ R14 看板档位/§5/规则常数 {"items":0,"steppedPanels":0,"missingPanel":0,"stepDrift":0,"undocumented":0,"redNotPaged":0,"noRedRule":0,"titleDrift":0,"listItems":1,"unparsed":0,"unshaped":0}（期望 {"items":0,"steppedPanels":0,"missingPanel":0,"stepDrift":0,"undocumented":0,"redNotPaged":0,"noRedRule":0,"titleDrift":0,"listItems":1,"unparsed":0,"unshaped":0}）
+✓ R14 §5 整体换成 '-' 无序列表：五项比较全过，只有 unshaped 会红（旧判据在这里静默放过）  读到缺口 ["feige_v2_fixture_backlog"]（期望 ["feige_v2_fixture_backlog"]）
+  ✓ R14 看板档位/§5/规则常数 {"items":1,"steppedPanels":1,"missingPanel":0,"stepDrift":0,"undocumented":0,"redNotPaged":0,"noRedRule":0,"titleDrift":0,"listItems":0,"unparsed":0,"unshaped":1}（期望 {"items":1,"steppedPanels":1,"missingPanel":0,"stepDrift":0,"undocumented":0,"redNotPaged":0,"noRedRule":0,"titleDrift":0,"listItems":0,"unparsed":0,"unshaped":1}）
+✓ R14 §5 整体换成表格行：读数一字未改，但分母从此数不到它们 → unshaped  读到缺口 ["feige_v2_fixture_backlog"]（期望 ["feige_v2_fixture_backlog"]）
+  ✓ R14 看板档位/§5/规则常数 {"items":1,"steppedPanels":1,"missingPanel":0,"stepDrift":0,"undocumented":0,"redNotPaged":0,"noRedRule":0,"titleDrift":0,"listItems":0,"unparsed":0,"unshaped":1}（期望 {"items":1,"steppedPanels":1,"missingPanel":0,"stepDrift":0,"undocumented":0,"redNotPaged":0,"noRedRule":0,"titleDrift":0,"listItems":0,"unparsed":0,"unshaped":1}）
+✓ R14 §5 新增一条读数写成 '-' 项目符号（面板与规则都跟上了，只有本节这条跑形状外）→ 分母 1/2 脱钩  读到缺口 ["feige_v2_fixture_backlog","feige_v2_fixture_other"]（期望 ["feige_v2_fixture_backlog","feige_v2_fixture_other"]）
+  ✓ R14 看板档位/§5/规则常数 {"items":2,"steppedPanels":2,"missingPanel":0,"stepDrift":0,"undocumented":0,"redNotPaged":0,"noRedRule":0,"titleDrift":0,"listItems":1,"unparsed":0,"unshaped":1}（期望 {"items":2,"steppedPanels":2,"missingPanel":0,"stepDrift":0,"undocumented":0,"redNotPaged":0,"noRedRule":0,"titleDrift":0,"listItems":1,"unparsed":0,"unshaped":1}）
+✓ R5 文档逐名列全 → 无缺漏  {"missing":[],"extra":[]}（期望 {"missing":[],"extra":[]}）
+✓ R5 文档少列一条（基线里有）  {"missing":["feige_v2_a"],"extra":[]}（期望 {"missing":["feige_v2_a"],"extra":[]}）
+✓ R5 文档多列一条（基线里没有）  {"missing":[],"extra":["feige_v2_ghost"]}（期望 {"missing":[],"extra":["feige_v2_ghost"]}）
+✓ R5 整节缺失 → 全量报缺  {"missing":["feige_v2_a","feige_v2_b","feige_v2_c","feige_v2_d","feige_v2_e"],"extra":[]}（期望 {"missing":["feige_v2_a","feige_v2_b","feige_v2_c","feige_v2_d","feige_v2_e"],"extra":[]}）
+✓ R5 §7 散文里反引号点到的名字不算申报缺口（只吃表格行）  {"missing":[],"extra":[]}（期望 {"missing":[],"extra":[]}）
+✓ R5 外部 v2_* 指标也必须逐名绑定  {"missing":[],"extra":[]}（期望 {"missing":[],"extra":[]}）
+--self-test 通过（R1–R14 各有承重样本，另有12类变异自证：改发射名 / 删数据源 uid 行 / 摘面板 description / 改门禁 Max / 改处置表告警名 / 改 runbook 锚点 / 改 alertname 匹配器 / 改看板档位 / 改 §5 声明的数 / 改面板标题里的比较号 / 给 §5 加一条读不进来的编号读数 / 把 §5 那条编号读数改成 '-' 项目符号）
+----- exit=0 -----
+
+===== check-metrics-contract =====
+$ node scripts/v2/check-metrics-contract.mjs
+契约条目(文档反引号名) 62 条（其中带类型 60 条） / 告警引用的 Micrometer 指标名 28 条 / Java 注册点 45 处 / 外源(Pushgateway)发射 3 条、被告警引用 2 条
+外源指标（不走 Micrometer，C10 盯这一族；发射方按 .sh + .ps1 扫）：
+  v2_backup_last_success_timestamp_seconds ← scripts/v2/backup-v2.sh
+  v2_backup_size_bytes ← scripts/v2/backup-v2.sh
+  v2_restore_drill_last_success_timestamp_seconds ← scripts/v2/restore-drill.ps1
+  v2_backup_last_success_timestamp_seconds 被 V2BackupAgeMetricMissing、V2BackupStale 引用
+  v2_restore_drill_last_success_timestamp_seconds 被 V2RestoreDrillMetricMissing、V2RestoreDrillOverdue 引用
+判时效的外源告警 ↔ absent() 伴生（C11 盯这一对）：
+  V2BackupStale ← absent(v2_backup_last_success_timestamp_seconds) 有
+  V2RestoreDrillOverdue ← absent(v2_restore_drill_last_success_timestamp_seconds) 有
+已注册且命中契约 47 条（下限 3）：feige_v2_adapter_calls_total, feige_v2_adapter_latency_seconds, feige_v2_adapter_latency_seconds_count, feige_v2_adapter_latency_seconds_sum, feige_v2_auth_login_total, feige_v2_comment_create_total, feige_v2_content_publish_total, feige_v2_content_reads_total, feige_v2_content_review_overdue_count, feige_v2_content_review_total, feige_v2_content_visibility_denied_total, feige_v2_cursor_decode_failure_total, feige_v2_dead_letter_total, feige_v2_dlq_open_count, feige_v2_durable_job_state, feige_v2_errand_disputed_orders, feige_v2_errand_order_create_total, feige_v2_errand_receipt_locked_orders, feige_v2_follow_total, feige_v2_http_requests_total, feige_v2_inbox_duplicate_total, feige_v2_inbox_payload_conflict_total, feige_v2_inbox_unprocessed, feige_v2_ledger_imbalance_total, feige_v2_notification_send_total, feige_v2_outbox_batch_healthy, feige_v2_outbox_oldest_pending_seconds, feige_v2_outbox_pending_count, feige_v2_outbox_publish_total, feige_v2_payment_callback_received_total, feige_v2_payment_callback_signature_failure_total, feige_v2_payment_callback_total, feige_v2_rate_limit_rejected_total, feige_v2_reaction_total, feige_v2_refund_request_total, feige_v2_rider_approval_total, feige_v2_search_total, feige_v2_secondhand_listing_publish_total, feige_v2_secondhand_profile_access_total, feige_v2_secondhand_quota_guard_delist_total, feige_v2_secondhand_quota_guard_failure_total, feige_v2_tenant_mismatch_total, feige_v2_timeout_failure_backlog, feige_v2_timeout_failure_oldest_seconds, feige_v2_write_frozen, feige_v2_ws_delivery_p99_seconds, feige_v2_ws_online_sessions
+被告警引用但尚未注册 0 条：（无）
+比率类告警 6 条（缺一端即恒不响）：
+  V2PaymentCallbackSignatureFailure ← 分子 feige_v2_payment_callback_signature_failure_total[已注册] ÷ 分母 feige_v2_payment_callback_received_total[已注册]
+  V2TenantMismatchRate ← 分子 feige_v2_tenant_mismatch_total[已注册] ÷ 分母 feige_v2_http_requests_total[已注册]
+  V2SecondhandPublishBlockedRate ← 分子 feige_v2_secondhand_listing_publish_total[已注册] ÷ 分母 feige_v2_secondhand_listing_publish_total[已注册]
+  V2ContentVisibilityDeniedRate ← 分子 feige_v2_content_visibility_denied_total[已注册] ÷ 分母 feige_v2_content_reads_total[已注册]
+  V2AdapterFailureRatioHigh ← 分子 feige_v2_adapter_calls_total[已注册] ÷ 分母 feige_v2_adapter_calls_total[已注册]
+  V2AdapterLatencyHigh ← 分子 feige_v2_adapter_latency_seconds_sum[已注册] ÷ 分母 feige_v2_adapter_latency_seconds_count[已注册]
+第 4 节标"关写入口"的告警 7 条 ↔ k8s PrometheusRule 承载 7 条对账：
+  V2LedgerImbalance :: k8s 侧 = V2GateLedgerImbalance（判据 feige_v2_ledger_imbalance_total > 0）
+  V2OutboxOldestAgeExceedsRPO :: k8s 侧 = V2GateOutboxRpo（判据 feige_v2_outbox_oldest_pending_seconds > 300）
+  V2DeadLetterOpen :: 已声明豁免（同上（X-11）：第 4 节标"资金类：是"，但…）（判据 feige_v2_dead_letter_total > 0）
+  V2DlqNotEmpty :: 已声明豁免（同上（X-11）：expr 基于 rabbitm…）（判据 （无 feige_v2 指标） > 0）
+  V2PaymentCallbackSignatureFailure :: k8s 侧 = V2GateCallbackSignature（判据 feige_v2_payment_callback_received_total+feige_v2_payment_callback_signature_failure_total > 0.01）
+  V2TenantMismatchRate :: k8s 侧 = V2GateTenantMismatch（判据 feige_v2_http_requests_total+feige_v2_tenant_mismatch_total > 0.02）
+  V2InboxPayloadConflict :: 已声明豁免（2026-09-21 由 VC-177 扫出（X…）（判据 feige_v2_inbox_payload_conflict_total > 0）
+分层限流：nginx 6 个 zone ↔ Java 20 个档位（不是一一对应）
+  v2_api_limit 边缘 30r/s ↔ 档位 — （无单一档位可比） ⇒ 不比
+  v2_admin_limit 边缘 10r/s ↔ 档位 admin-write 20.0 / 60/s ⇒ 应用更紧
+  v2_login_limit 边缘 5r/m ↔ 档位 login 5.0 / 60/s ⇒ 两层同速
+  v2_sms_limit 边缘 1r/s ↔ 档位 sms 3.0 / 60/s ⇒ 应用更紧
+  v2_pay_limit 边缘 20r/m ↔ 档位 pay 10.0 / 60/s ⇒ 应用更紧
+  v2_cb_limit 边缘 50r/s ↔ 档位 callback 5.0/s ⇒ 应用更紧
+结论：PASS —— 指标契约、注册与告警引用三者一致
+----- exit=0 -----
+
+===== check-metrics-contract-selftest =====
+$ node scripts/v2/check-metrics-contract.mjs --selftest
+自证通过: 好样本：0 失败且恰好命中 4 条契约（含第 6 节带 label 的写法）
+自证通过: C1 规则引用了契约外的名字
+自证通过: C2 名字以 _total 结尾却标为 Gauge
+自证通过: C2 标为 Counter 却不以 _total 结尾
+自证通过: C3 注册名不在契约里（typo），且不牵连已接好的四条
+自证通过: C4 文档说 Gauge、代码建成 Counter
+自证通过: C5 接线被拆掉，命中数掉到下限以下
+自证通过: C6 缺口没写进第 7 节
+自证通过: C7 比率某一端未注册、且第 7 节那行没点名消费它的告警
+自证通过: C7 三名字比率（A / B / C）必须报"认不出"，不能被读成"没有比率告警"
+自证通过: C7 只掺进一个本仓名字的除法是"认不出"，不是"这一条不管"
+自证通过: C10 告警引用的外源名没有发射方 ⇒ 红（这一族以前整个门禁都是瞎的），且红因点名是哪条告警
+自证通过: C10 脚本往 Pushgateway 推一个契约文档里没有的名字 ⇒ 红（脚本与告警各改各的）
+自证通过: C10 声明了外源前缀却没有任何发射方 ⇒ 红（名单不许悄悄变成装饰）
+自证通过: C10 外源出口在 PowerShell 里：拿掉 .ps1 发射方 ⇒ 红并点名两条引用方
+自证通过: C10 .ps1 里的字符串不再是 Prometheus 文本行（值不再由 {0} 代入）⇒ 该名字失去发射方，红
+自证通过: C10 名字只出现在 YAML 注释里 ⇒ 不算"被引用"（否则删了告警留着注释，判据就盯着一件不存在的事）
+自证通过: C11 时效类外源告警没有 absent() 伴生 ⇒ 红（序列不存在时它恒不响，与"一切正常"同形）
+自证通过: C11 absent() 配错了序列不算配对（有伴生但伴生管的是另一条名字）⇒ 红
+自证通过: C8 文档标"关写入口"而 k8s 侧那条判据被删 ⇒ 红（该形态下这道闸根本不存在）
+自证通过: C8 只改 k8s 侧告警名不影响对齐（身份是"指标集合 + 阈值"）
+自证通过: C8 k8s 侧阈值被改动 ⇒ 判据身份变了，红
+自证通过: C8 第 4 节标"是"的那行对不上任何规则文件告警（只在一边改名）
+自证通过: C8 豁免表三个方向都能红（指向不存在的、无理由的、其实已覆盖的）
+自证通过: C9 好样本确实读到 2 个 zone 与 2 个档位并逐条比对
+自证通过: C9 边缘比应用更紧 ⇒ 红（应用那层配置永不生效）
+自证通过: C9 文档里的速率与 nginx.conf 脱钩 ⇒ 红
+自证通过: C9 与实测不符的"N 类"计数句 ⇒ 红（不让散文重新长回来）
+自证通过: C9 新增 zone 没进对照表 ⇒ 红（不声明可比性就不算分层）
+自证通过: C9 对照表指向已改名的档位 ⇒ 红
+自证通过: C8 列按表头定位 —— 整列调换顺序不改变读到的门禁告警数
+自证通过: C8 表头缺"是否关写入口"列 ⇒ 红（判不了 ≠ 没有门禁）
+自证通过: C7 表达式块内的注释不会吞掉分母（注释按行摘）
+自证通过: C7 点名必须落在该指标自己那一行（别人的顺带一句不算登记）
+自证通过: C0 第 3 节标题被改：类型判据失效必须报红，不能静默放过
+自证通过: 好样本确实解析出 1 条比率告警（C7 不是靠"没读到比率"变绿的）
+自证通过: 输入缺失判失败，而不是当成"没有违规"（且缺输入时 render 仍出得来原因）
+自证通过: 真仓解析 契约 62 条（带类型 60） / 规则引用 28 条 / 命中契约的注册 47 条 / 比率类告警 6 条 / 关写入口告警 7 条（k8s 承载 4 条、已声明豁免 3 条） / 外源发射 3 条（.ps1 + .sh）、被告警引用 2 条 / 判时效的外源告警 2 条（缺 absent() 伴生 0 条，那一部分由 C11 判红、不由这条自证断言）
+  分层限流：真仓 nginx 6 个 zone ↔ Java 20 个档位，逐条比对 6 行
+
+自检 38 项全部通过
+----- exit=0 -----
+
+===== verify-import-parity-selftest =====
+$ node scripts/v2/verify-import-parity.mjs --selftest
+[verify-import-parity] --selftest 通过：16 条坏样本全部判红、2 条干净样本全绿（7 类判定各有可失败的用例）
+----- exit=0 -----
+
+===== check-monitoring-version =====
+$ node scripts/v2/check-monitoring-version-alignment.mjs
+[check-monitoring-version-alignment] 通过：CI promtool/amtool 校验镜像 tag 与 compose 运行镜像逐字一致
+----- exit=0 -----
+
+===== check-monitoring-version-selftest =====
+$ node scripts/v2/check-monitoring-version-alignment.mjs --selftest
+[check-monitoring-version-alignment] selftest 通过：4 组夹具（对齐/漂移/半升级/缺失）
+----- exit=0 -----
+
+===== assert-surefire-ran-selftest =====
+$ node scripts/v2/assert-surefire-ran.mjs --self-test
+[32mok   [0m 干净：两个模块各有绿报告 → 命中 "（无）"（期望 无违规）
+[32mok   [0m R1：一个模块有 src/test/java 却没有报告目录 → 命中 "R1 模块 feige-web 没有 surefire-reports 目录：这个模块一条用例都没执行"（期望 R1）
+[32mok   [0m R1：报告目录存在但是空的 → 命中 "R1 模块 feige-social 的 surefire-reports 里没有 TEST-*.xml：跑了构建但没有用例"（期望 R1）
+[32mok   [0m R2：全部报告 tests=0（-Pintegration 下 10/11 模块的形状） → 命中 "R2 汇总 tests=0 < 要求的 1（BUILD SUCCESS 不等于跑到了例数）"（期望 R2）
+[32mok   [0m R3：failures 计在报告里而不是 Maven 退出码 → 命中 "R3 failures+errors=2，必须为 0"（期望 R3）
+[32mok   [0m R5：只跑过单测的树，要求 IT 后缀必须红 → 命中 "R5 类名以 \"IT\" 结尾的报告只有 0 份 < 要求的 1——点名了模块、跑够了例数，但跑的可能压根不是那一类用例"（期望 R5）
+[32mok   [0m R5：真跑了 IT 的树，要求 IT 后缀必须绿 → 命中 "（无）"（期望 无违规）
+[32mok   [0m R6：全挂 @Disabled 的 IT 套件，R1..R5 看不见这个洞（展品：期望无违规） → 命中 "（无）"（期望 无违规）
+[32mok   [0m R6：同一棵树加 --max-skipped=2 就红 → 命中 "R6 skipped=12 > 允许的 2——这些例既没跑也没失败，而 R2 的 tests 里照样把它们算进去了（skip 计入分母但不计入通过，检查清单 §0.1）"（期望 R6）
+[32mok   [0m R7：源文件与报告一一对应时放行 → 命中 "（无）"（期望 无违规）
+[32mok   [0m R7：新加的 IT 源文件没有报告 → 红 → 命中 "R7 模块 feige-bootstrap 的源文件 com.feige.v2.a.ThirdFreshIT 没有对应报告（新加的类没被跑到？被改名？被 exclude 掉了？）"（期望 R7）
+[32mok   [0m R7：同一棵树在只数份数的 R5 下是绿的（展品：要 R7 红且不得含 R5） → 命中 "R7 模块 feige-bootstrap 的源文件 com.feige.v2.a.ThirdFreshIT 没有对应报告（新加的类没被跑到？被改名？被 exclude 掉了？）"（期望 R7，且不得含 R5）
+[32mok   [0m 参数闸：打错字母的开关（--min-test 少个 s）必须 exit 2 并给出猜测 → exit=2（期望 2）· 输出含 "是不是想写 --min-tests"=true
+[32mok   [0m 参数闸：空格写法（--min-tests 1500）必须 exit 2 → exit=2（期望 2）· 输出含 "参数不合法"=true
+[32mok   [0m 参数闸：合法开关不得被闸误伤（--min-tests=1 --root=不存在） → exit=2（期望 2）· 输出含 "目录不存在"=true
+自证分母：15 条场景，0 条不符
+----- exit=0 -----
+
+===== prove-alert-delivery =====
+$ node scripts/v2/prove-alert-delivery.mjs
+failed to connect to the docker API at npipe:////./pipe/dockerDesktopLinuxEngine; check if the path is correct and if the daemon is running: open //./pipe/dockerDesktopLinuxEngine: The system cannot find the file specified.
+BLOCKED_EXTERNAL_DEPENDENCY: Docker daemon unavailable (Command failed: docker version --format {{.Server.Version}}
+failed to connect to the docker API at npipe:////./pipe/dockerDesktopLinuxEngine; check if the path is correct and if the daemon is running: open //./pipe/dockerDesktopLinuxEngine: The system cannot find the file specified.
+)
+----- exit=2 -----
+
+===== DONE =====

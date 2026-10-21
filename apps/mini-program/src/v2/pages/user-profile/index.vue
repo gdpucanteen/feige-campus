@@ -158,6 +158,8 @@ import type { CursorPager } from '../../services/api/client'
 import { listUserListings } from '../../services/api/trade'
 import type { SecondhandListing } from '../../services/api/trade'
 import { me } from '../../services/api/identity'
+// R-15 第三刀：当前 viewer 只读消费 session store（有缓存则不重复拉 me()；无缓存保持原逻辑）。
+import { useSessionStore } from '../../stores/session'
 import { errorTextOf, formatCount, relativeTimeCn, studentVerifyGuideText, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import { contentDetailPath, contentStateLabel, isPublicContentState } from '../shared/content-status'
 import { REPORT_REASONS, reportReasonLabel, type ReportReasonValue } from '../shared/report-reasons'
@@ -167,6 +169,7 @@ import FeigeActionSheet from '../shared/FeigeActionSheet.vue'
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { t } = useMiniI18n()
+const sessionStore = useSessionStore()
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 const state = ref<PagePhase>('loading')
@@ -379,6 +382,14 @@ function openListingDetail(listingId: string): void {
 }
 
 async function loadSelf(): Promise<void> {
+  // R-15 第三刀：优先只读 session store 的 viewer（登录成功/刷新后由 auth/client 写入）；
+  // 无缓存时保持原行为（me()），不改变数据获取逻辑。
+  sessionStore.syncFromStorage()
+  const cachedViewerId = sessionStore.viewer?.id
+  if (cachedViewerId) {
+    selfUserId.value = cachedViewerId
+    return
+  }
   try {
     const user = await me()
     selfUserId.value = user.userId

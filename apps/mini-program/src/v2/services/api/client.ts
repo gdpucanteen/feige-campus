@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 肥哥校园 **V2** 请求核心 — 小程序端（Taro 环境 / Taro.request 传输）
  *
  * 与 `apps/admin/src/v2/api/client.ts` 是同一套 V2 协议实现，只有运行环境差异：
@@ -414,6 +414,33 @@ export function currentAccessToken(): string | null {
   return typeof value === 'string' && value.length > 0 ? value : null
 }
 
+// ==================== 令牌生命周期（R-15 第三刀） ====================
+// 只在**既有 token storage 封装**内部发事件（登录 saveTokens / 401 单飞刷新 saveTokens /
+// 登出或会话死亡 clear），订阅方（如 session store）只据此同步内存态；
+// token 本身仍只写 v2_access_token / v2_refresh_token，不新增第二套存储。
+
+export type TokensLifecycleEvent = 'saved' | 'cleared'
+type TokensLifecycleListener = (event: TokensLifecycleEvent) => void
+const tokensLifecycleListeners = new Set<TokensLifecycleListener>()
+
+/** 订阅 token 生命周期事件；返回取消订阅函数。监听器抛错不影响 token 写入。 */
+export function onTokensLifecycle(listener: TokensLifecycleListener): () => void {
+  tokensLifecycleListeners.add(listener)
+  return () => {
+    tokensLifecycleListeners.delete(listener)
+  }
+}
+
+function emitTokensLifecycle(event: TokensLifecycleEvent): void {
+  for (const listener of tokensLifecycleListeners) {
+    try {
+      listener(event)
+    } catch {
+      // 生命周期监听器失败不阻塞认证主流程
+    }
+  }
+}
+
 export function createTaroTokenStore(): TokenStore {
   return {
     getAccessToken() {
@@ -433,6 +460,7 @@ export function createTaroTokenStore(): TokenStore {
       } else {
         Taro.removeStorageSync(EXPIRY_KEY)
       }
+      emitTokensLifecycle('saved')
     },
     getAccessExpiresAt() {
       const value = Taro.getStorageSync(EXPIRY_KEY)
@@ -442,6 +470,7 @@ export function createTaroTokenStore(): TokenStore {
       Taro.removeStorageSync(ACCESS_KEY)
       Taro.removeStorageSync(REFRESH_KEY)
       Taro.removeStorageSync(EXPIRY_KEY)
+      emitTokensLifecycle('cleared')
     },
   }
 }
@@ -461,12 +490,14 @@ export function createMemoryTokenStore(initial?: { access?: string | null; refre
       store.expiresAt = typeof tokens.expiresInSeconds === 'number' && tokens.expiresInSeconds > 0
         ? Date.now() + tokens.expiresInSeconds * 1000
         : null
+      emitTokensLifecycle('saved')
     },
     getAccessExpiresAt: () => store.expiresAt,
     clear() {
       store.access = null
       store.refresh = null
       store.expiresAt = null
+      emitTokensLifecycle('cleared')
     },
   }
 }

@@ -1,0 +1,248 @@
+package com.feige.v2.identity.application;
+
+import java.security.SecureRandom;
+import java.time.Instant;
+import java.util.Objects;
+
+import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.identity.application.IdentityApplicationService.AccountDetail;
+import com.feige.v2.identity.application.IdentityApplicationService.AdminCredentialReset;
+import com.feige.v2.identity.application.IdentityApplicationService.AdminResetCredentialCommand;
+import com.feige.v2.identity.application.IdentityApplicationService.BanCommand;
+import com.feige.v2.identity.application.IdentityApplicationService.MuteCommand;
+import com.feige.v2.identity.application.IdentityApplicationService.RevokeSessionsCommand;
+import com.feige.v2.identity.application.IdentityApplicationService.SessionRevocation;
+import com.feige.v2.identity.application.IdentityApplicationService.UnbanCommand;
+import com.feige.v2.identity.application.IdentityApplicationService.UnmuteCommand;
+import com.feige.v2.identity.domain.Account;
+import com.feige.v2.identity.domain.AccountStatus;
+import com.feige.v2.identity.domain.Credential;
+import com.feige.v2.identity.domain.DomainGuard;
+import com.feige.v2.identity.domain.HighRiskAction;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.id.PublicId;
+
+/**
+ * 管理端身份处置写路径（R-14 第五刀：从 {@link IdentityApplicationService} 抽出）。
+ *
+ * <p>会话全清、凭据重置、封禁/解封、禁言/解禁、账号详情；MFA 二次因子、管理员/跨校判定、
+ * 拒绝审计与异常码逐行迁移。管理器无显式工作单元（原实现这些方法也没有 {@code unitOfWork}
+ * 包裹），本类不持有 {@code UnitOfWork}——事务语义与门面 public 方法零变化。
+ */
+final class AdminIdentityOpsService {
+
+    /** 永久禁言的远期折算：100 年。判定仍按 muted_until.isAfter(now)，到不了但语义清楚。 */
+    private static final long PERMANENT_MUTE_SECONDS = 100L * 365 * 24 * 60 * 60;
+
+    private final IdentityServiceSupport support;
+
+    AdminIdentityOpsService(IdentityServiceSupport support) {
+        this.support = Objects.requireNonNull(support, "support");
+    }
+
+    /**
+     * 吊销某个账号的<b>全部</b>设备会话（契约 {@code POST /admin/users} 的 {@code REVOKE_SESSIONS}）。
+     *
+     * <p>与 {@code revokeDeviceSession} 的分工是刻意的：那条按会话族吊销（一次一台设备，
+     * 对应用户自己点的"退出这台设备"），本条是"这个账号当前的登录态全清"——被盗号、设备遗失、
+     * 内部账号交接这类场景要的是后者，逐族点既慢也留不住"谁在什么时候清了谁的登录态"这条事实。
+     *
+     * <p>返回的撤销条数照旧<b>不参与判定</b>：账号本来就可能没有活跃会话，0 不是失败信号
+     * （与 {@link #banAccount} 同一口径）。结果里带上目标账号与它所在的学校，是为了让交付面的回执
+     * 写<b>目标</b>的租户——平台管理员跨校处置时，目标学校与操作者学校不相等。
+     */
+    public SessionRevocation revokeAllSessionsOf(ActiveTenant admin, RequestContext ctx,
+                                                 RevokeSessionsCommand cmd) {
+        Objects.requireNonNull(cmd, "cmd");
+        Instant now = support.time.now();
+        support.adminMfa.requireSecondFactor(admin, ctx, HighRiskAction.SESSION_REVOCATION, cmd.otpCode());
+        Account target = requireManagedTarget(admin, ctx, cmd.accountId(), "会话吊销",
+                "identity.session.revoke_all", now);
+        int revoked = support.tokenIssuer.revokeAllForAccount(target.accountId(), admin.actorId(),
+                com.feige.v2.identity.domain.RevocationReason.ADMIN_REVOKE);
+        support.audit.allow(admin, "identity.session.revoke_all", "account", target.accountId().value(),
+                cmd.reason() + "；撤销 " + revoked + " 条会话", now, ctx.traceId());
+        return new SessionRevocation(target.accountId(), target.tenantId(), revoked);
+    }
+
+    /**
+     * 管理员重置目标账号的登录凭据（契约 {@code POST /admin/users} 的 {@code RESET_CREDENTIAL}）。
+     *
+     * <p>与 {@code changePassword} 的分工是刻意的：那条要求 {@code currentPassword}（本人自助），
+     * 本条服务"用户被锁在账号外面"的场景——管理员过 MFA 二次因子后，由服务端生成一次性临时密码
+     * 替换旧凭据。三条不变量：
+     * <ol>
+     *   <li><b>临时密码只在返回值里出现一次</b>：调用方（交付层）负责经 SMS 渠道投递一次，
+     *       本类绝不把它写进审计、日志或事件（{@code audit} 的 reason 只记事实与撤销条数）；</li>
+     *   <li><b>重置不可回滚</b>：旧 {@code passwordDigest} 被覆盖、{@code passwordVersion} 递增
+     *       （存量 access 令牌下次校验即失效）、全部设备会话按 {@code PASSWORD_ROTATED}
+     *       撤销——调用方投递失败也只能重新发起一次重置，不存在"恢复旧密码"的路径；</li>
+     *   <li><b>临时密码满足与自助改密同一条策略</b>：生成后过 {@code requireAcceptablePassword}
+     *       （长度边界、含字母与数字、不等于登录名），落库前经 {@link com.feige.v2.identity.port.PasswordHasher}
+     *       做 BCrypt。</li>
+     * </ol>
+     *
+     * <p>权限与目标定位复用 {@code requireManagedTarget}：同校管理员可处置本校账号，跨校只放行
+     * 平台管理员；目标不存在 404、对自己下手 403、跨校越权 403（并落 DENIED 审计）。
+     *
+     * @return 携带一次性临时密码的结果；交付层投递完成后即丢弃，不得持久化
+     */
+    public AdminCredentialReset adminResetCredential(ActiveTenant admin, RequestContext ctx,
+                                                     AdminResetCredentialCommand cmd) {
+        Instant now = support.time.now();
+        support.adminMfa.requireSecondFactor(admin, ctx, HighRiskAction.CREDENTIAL_RESET, cmd.otpCode());
+        Account target = requireManagedTarget(admin, ctx, cmd.accountId(), "凭据重置",
+                "identity.credential.admin_reset", now);
+        Credential credential = support.credentials.findByAccountId(target.accountId())
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("目标账号缺少登录凭据"));
+        String temporaryPassword = TemporaryPasswords.generate(IdentityServiceSupport.RANDOM);
+        support.requireAcceptablePassword(temporaryPassword, credential.identifier());
+        Credential rotated = support.credentials.update(
+                credential.rotatePassword(support.hasher.hash(temporaryPassword), admin.actorId(), now),
+                credential.version());
+        // 全部设备会话（不分族）一起撤销：旧 refresh 即使未过期也不再可用；存量 access 令牌由
+        // passwordVersion 递增在下次校验时判死，双保险缺一不可。
+        int revokedSessions = support.tokenIssuer.revokeAllForAccount(target.accountId(), admin.actorId(),
+                com.feige.v2.identity.domain.RevocationReason.PASSWORD_ROTATED);
+        support.audit.allow(admin, "identity.credential.admin_reset", "credential", credential.credentialId().value(),
+                cmd.reason() + "；临时密码已生成（只经短信投递一次，不入审计），撤销会话 " + revokedSessions + " 条",
+                now, ctx.traceId());
+        return new AdminCredentialReset(target.accountId(), target.tenantId(), rotated.credentialId(),
+                rotated.passwordVersion(), temporaryPassword, revokedSessions, now);
+    }
+
+    public Account banAccount(ActiveTenant admin, RequestContext ctx, BanCommand cmd) {
+        Instant now = support.time.now();
+        support.adminMfa.requireSecondFactor(admin, ctx, HighRiskAction.ACCOUNT_BAN, cmd.otpCode());
+        Account target = requireManagedTarget(admin, ctx, cmd.accountId(), "封禁/解封",
+                "identity.account.ban", now);
+        DomainGuard.requireState(target.status() != AccountStatus.DISABLED, ErrorCode.CONFLICT,
+                "账号已处于封禁状态");
+        Account banned = support.accounts.update(target.disable(admin.actorId(), cmd.reason(), now), target.version());
+        // 撤销条数刻意不接：账号本来就可能没有活跃会话，0 不是失败信号；封禁的事实由
+        // token_revocation 清单自己保证，这里再拿计数做判定只会多出一条没有依据的分支。
+        support.tokenIssuer.revokeAllForAccount(banned.accountId(), admin.actorId(),
+                com.feige.v2.identity.domain.RevocationReason.ACCOUNT_BANNED);
+        support.audit.allow(admin, "identity.account.ban", "account", banned.accountId().value(), cmd.reason(), now,
+                ctx.traceId());
+        return banned;
+    }
+
+    public Account unbanAccount(ActiveTenant admin, RequestContext ctx, UnbanCommand cmd) {
+        Instant now = support.time.now();
+        support.adminMfa.requireSecondFactor(admin, ctx, HighRiskAction.ACCOUNT_BAN, cmd.otpCode());
+        Account target = requireManagedTarget(admin, ctx, cmd.accountId(), "封禁/解封",
+                "identity.account.ban", now);
+        DomainGuard.requireState(target.status() == AccountStatus.DISABLED, ErrorCode.CONFLICT, "账号未被封禁");
+        Account unbanned = support.accounts.update(target.enable(admin.actorId(), cmd.reason(), now), target.version());
+        support.audit.allow(admin, "identity.account.unban", "account", unbanned.accountId().value(), cmd.reason(), now,
+                ctx.traceId());
+        return unbanned;
+    }
+
+    /**
+     * 禁言：只压发内容能力（发帖/评论/点赞/私信），不动登录与 status。
+     *
+     * <p>{@code durationMinutes=0} 视为永久禁言，折算成远期时刻（100 年）——表层只有一个可空
+     * {@code muted_until}，不引入永久布尔。与封禁同口径要求 MFA 二次因子、必填理由、不能对自己下手、
+     * 跨校需平台管理员；审计动作码 {@code identity.account.mute}。
+     */
+    public Account muteAccount(ActiveTenant admin, RequestContext ctx, MuteCommand cmd) {
+        Instant now = support.time.now();
+        support.adminMfa.requireSecondFactor(admin, ctx, HighRiskAction.ACCOUNT_MUTE, cmd.otpCode());
+        Account target = requireManagedTarget(admin, ctx, cmd.accountId(), "禁言/解禁",
+                "identity.account.mute", now);
+        Instant until = cmd.durationMinutes() != null && cmd.durationMinutes() > 0
+                ? now.plusSeconds(cmd.durationMinutes() * 60L)
+                : now.plusSeconds(PERMANENT_MUTE_SECONDS);
+        Account muted = support.accounts.update(target.mute(admin.actorId(), cmd.reason(), until, now),
+                target.version());
+        support.audit.allow(admin, "identity.account.mute", "account", muted.accountId().value(),
+                cmd.reason() + "；至 " + until, now, ctx.traceId());
+        return muted;
+    }
+
+    /** 解禁：清空 muted_until/mute_reason；不要求"当前必须在禁言中"，幂等空转更安全。 */
+    public Account unmuteAccount(ActiveTenant admin, RequestContext ctx, UnmuteCommand cmd) {
+        Instant now = support.time.now();
+        support.adminMfa.requireSecondFactor(admin, ctx, HighRiskAction.ACCOUNT_MUTE, cmd.otpCode());
+        Account target = requireManagedTarget(admin, ctx, cmd.accountId(), "禁言/解禁",
+                "identity.account.mute", now);
+        Account unmuted = support.accounts.update(target.unmute(admin.actorId(), cmd.reason(), now), target.version());
+        support.audit.allow(admin, "identity.account.unmute", "account", unmuted.accountId().value(), cmd.reason(), now,
+                ctx.traceId());
+        return unmuted;
+    }
+
+    /**
+     * 管理端账号详情：返回封禁/禁言状态、原因、注册与最后活跃时间。
+     *
+     * <p>读路径同样收窄租户：校级管理员只能看本校账号，跨校需平台管理员；看自己不拦
+     * （与 {@code requireManagedTarget} 不同，那里是"不能对自己下手"的写保护）。
+     */
+    public AccountDetail adminAccountDetail(ActiveTenant admin, PublicId accountId) {
+        Instant now = support.time.now();
+        DomainGuard.requireNotNull(accountId, ErrorCode.VALIDATION_FAILED, "目标账号");
+        Account target = support.accounts.findById(accountId)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("目标账号不存在"));
+        if (!admin.isPlatformAdmin() && target.tenantId() != admin.tenantId()) {
+            throw ErrorCode.TENANT_MISMATCH.of("校级管理员只能查看本校账号");
+        }
+        return new AccountDetail(target.accountId(), target.tenantId(), target.displayName(),
+                target.status() == AccountStatus.DISABLED, target.statusReason(),
+                target.mutedUntil(), target.muteReason(), target.createdAt(), target.lastLoginAt(),
+                target.mutedNow(now));
+    }
+
+    /**
+     * 管理员代他人处置时的目标定位：三条都是既有规则，只是原先把"封禁"字样写死在里面。
+     *
+     * @param verb        出现在拒绝信息里的动作名（"封禁/解封"、"会话吊销"…）
+     * @param auditAction 被拒时写进身份侧审计的动作码
+     */
+    private Account requireManagedTarget(ActiveTenant admin, RequestContext ctx, PublicId targetAccountId,
+                                         String verb, String auditAction, Instant now) {
+        DomainGuard.requireNotNull(targetAccountId, ErrorCode.VALIDATION_FAILED, "目标账号");
+        DomainGuard.requireState(!admin.actorId().equals(targetAccountId), ErrorCode.ACCESS_DENIED,
+                "不能对自己的账号执行" + verb);
+        Account target = support.accounts.findById(targetAccountId)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("目标账号不存在"));
+        if (!admin.isPlatformAdmin() && target.tenantId() != admin.tenantId()) {
+            support.audit.deny(admin, auditAction, "account", targetAccountId.value(),
+                    "跨校" + verb + "需平台管理员", now, ctx.traceId());
+            throw ErrorCode.TENANT_MISMATCH.of("校级管理员只能处置本校账号");
+        }
+        return target;
+    }
+
+    /** 一次性临时密码生成器：SecureRandom、16 字符、必含大小写与数字（62 字母表 ≈ 95 bit 熵）。 */
+    private static final class TemporaryPasswords {
+
+        private static final String UPPER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+        private static final String LOWER = "abcdefghijklmnopqrstuvwxyz";
+        private static final String DIGITS = "0123456789";
+        private static final String ALL = UPPER + LOWER + DIGITS;
+        private static final int LENGTH = 16;
+
+        private TemporaryPasswords() {
+        }
+
+        /** 先保证每类至少一位，其余从全字母表取，最后 Fisher–Yates 洗掉"前三位的类别固定"这一模式。 */
+        static String generate(SecureRandom random) {
+            char[] chosen = new char[LENGTH];
+            chosen[0] = UPPER.charAt(random.nextInt(UPPER.length()));
+            chosen[1] = LOWER.charAt(random.nextInt(LOWER.length()));
+            chosen[2] = DIGITS.charAt(random.nextInt(DIGITS.length()));
+            for (int i = 3; i < LENGTH; i++) {
+                chosen[i] = ALL.charAt(random.nextInt(ALL.length()));
+            }
+            for (int i = LENGTH - 1; i > 0; i--) {
+                int swap = random.nextInt(i + 1);
+                char exchanged = chosen[i];
+                chosen[i] = chosen[swap];
+                chosen[swap] = exchanged;
+            }
+            return new String(chosen);
+        }
+    }
+}

@@ -20,7 +20,7 @@ const { taro, theme, crash, clientApi, vueHarness } = vi.hoisted(() => ({
   },
   theme: { initTheme: vi.fn(), initFontScale: vi.fn() },
   crash: { recordCrash: vi.fn() },
-  clientApi: { apiClient: { onUnauthorized: vi.fn() } },
+  clientApi: { apiClient: { onUnauthorized: vi.fn() }, onTokensLifecycle: vi.fn(() => () => undefined) },
   vueHarness: {
     rootOptions: null as unknown,
     appConfig: {} as Record<string, unknown>,
