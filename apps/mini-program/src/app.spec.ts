@@ -48,9 +48,13 @@ describe('app entry', () => {
     expect(app.default).toBe(mockApp)
   })
 
-  it('does not install V1-only plugins', async () => {
+  it('R-15：只安装 Pinia 应用实例，不安装 V1-only 插件', async () => {
     await import('./app')
-    expect(mockApp.use).not.toHaveBeenCalled()
+    expect(mockApp.use).toHaveBeenCalledTimes(1)
+    const plugin = mockApp.use.mock.calls[0]?.[0] as { install?: unknown } | undefined
+    expect(typeof plugin?.install).toBe('function')
+    // Pinia 实例才带 install；V1 插件（如旧版 app.use(Vuex) 等）不得出现
+    expect(plugin).toMatchObject({ install: expect.any(Function) })
   })
 
   it('全局接线：401 统一送回登录页；错误捕获与 404 兜底全部注册', async () => {

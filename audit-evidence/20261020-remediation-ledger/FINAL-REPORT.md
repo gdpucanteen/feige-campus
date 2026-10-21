@@ -26,8 +26,10 @@
    R-22 Maven 互斥、R-24/29/30 文档/CI 卫生；并**新发现并修复 R-31（CI SpotBugs 红，30 个问题/6 模块）**。
 2. **发布仍为 NO-GO**：P0 中 R-01 部署/审批、R-02 签核、R-03 数据层 HA、R-05 外部能力仍依赖仓库外环境，
    外加 R-04 真实云桶、R-09 凭据轮换、GitHub Actions 提交态绿证据不可在仓库内闭环。
-3. **结构性 P2（R-14/R-15）与 R-12 剩余模板/服务层文案作为待决策/backlog 登记**，理由与验收门见
-   `P2-STRUCTURAL-DECISIONS.md` 与 `apps/mini-program/src/v2/i18n/remaining-hardcoded.md`。
+3. **结构性 P2（R-14/R-15）已完成第一刀**（行为不变、可回滚，剩余按批推进）：R-14 抽出
+   `SecondhandListingReadService`（TradeApplicationService 1219→1191 行、+3 测），R-15 引入 Pinia 并落地
+   session/locale 最小 store（mini 101 文件/1463 tests）；方案与下一批见 `P2-STRUCTURAL-DECISIONS.md`。
+   R-12 剩余为登记例外与 en/ja 母语文案 backlog（见 `remaining-hardcoded.md`）。
 
 ## 二、逐项状态（R-01 ~ R-31）
 
@@ -56,7 +58,9 @@
   `feige-v2-callbacks` + `whitelist-source-range` 占位已接线，`verify-deploy` 新增 R-13b 判据
   （占位/缺注解/全站路径 FAIL，本机正负例验证）；**真实渠道 CIDR 注入、真集群生效与真实客户端 IP 链
   仍需外部执行**，nginx `callback-ip.inc` 仍为 `deny all` 占位。
-- **R-14/R-15**：结构性 P2，已出决策登记与验收门，**本轮不落地**（待独立窗口）。
+- **R-14/R-15**：结构性 P2，**第一刀已落地（2026-10-22，行为不变）**：R-14 读模型拆分
+  `SecondhandListingReadService`（4 方法、+3 测、CI/ArchUnit/门禁绿；集成 IT 未重跑登记）；
+  R-15 Pinia 最小 store（session/locale + 设置页接入，mini 101 文件/1463 tests）；剩余分批见决策文档。
 - **R-16**：JaCoCo 集成泳道闸（阈值 0.55=实测 61.45%-6.45pp），正例/负例实跑通过。
 - **R-17**：`v2-deploy-check.yml` 每日调度（windows-latest + kustomize 渲染 + .ps1 BOM 解析预检），本机验证通过；
   **首次 GitHub runner 运行未发生**。
@@ -94,8 +98,8 @@
    回调公网 URL、真实 S3/OSS 桶、托管 HA 中间件（MySQL/Redis/RabbitMQ/ES）、真实 IM/告警送达。
 2. **人工类**：R-02 五角色签核、R-09 凭据轮换与旧值吊销、R-03 "接受单点或补 HA"的书面决策。
 3. **仓库外证据类**：GitHub Actions 提交态全绿、runner 首次 v2-image/cd-v2/监控镜像拉取、生产 HA/回滚演练。
-4. **已登记待决策/backlog**：R-14/R-15 结构性重构、R-12 模板段 523 行/服务层 53 行、R-13 k8s ingress 白名单注解、
-   R-26 本地空壳残留、R-18 runner 实测、R-04 sha-mismatch 单次注入。
+4. **已登记待决策/backlog**：R-14/R-15 剩余批次（第一刀已落地）、R-12 登记例外与 en/ja 母语文案、
+   R-13 真实回调 CIDR/真集群 ingress 生效（清单与 R-13b 判据已就绪）、R-18 runner 实测、R-26 本地空壳残留。
 5. **提交动作**：本报告所述未提交修复（含 SpotBugs 修复、cd-v2、监控门禁、i18n 第六批等）需由仓库所有者统一
    提交；提交后需按 CI 口径重跑并归档（工作区绿 ≠ 提交态绿）。
 
@@ -144,5 +148,5 @@ pwsh -File scripts/v2/verify-deploy.ps1 -Environment staging
 3. **解除阻断方式**：按 `docs/operations/V2-EXTERNAL-BLOCKERS.md` 逐项执行（每项含精确命令/验收判据/证据归档/台账回填），
    执行完成后把证据放入 `audit-evidence/` 并更新本报告与 `README.md` 对应行；在此之前发布材料必须保持
    `BLOCKED_EXTERNAL` 口径，不得宣称生产就绪。
-4. **明确不做的项（已登记）**：R-14/R-15 结构性重构（`P2-STRUCTURAL-DECISIONS.md`）、R-12 剩余模板 262 行/
-   脚本 790 行与平台 `.config.ts` 标题（审计口径已达标，backlog 见 `remaining-hardcoded.md`）。
+4. **后续分批项（已登记）**：R-14/R-15 剩余批次（第一刀已落地，方案/验收门见 `P2-STRUCTURAL-DECISIONS.md`）、
+   R-12 登记例外（3 条协议/数据 + 平台 `.config.ts` 25 + 非页面 `.ts` 53）与 en/ja 母语文案 backlog。

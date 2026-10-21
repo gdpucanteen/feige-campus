@@ -12,6 +12,8 @@ import { initMiniI18n } from './v2/i18n'
 // chromeless 判定；Taro 的 config 加载器走 CJS，常量只能落在 config/ 下（见 config/index.ts 注释）。
 import { H5_EDITOR_PREVIEW_ALIAS, H5_LOWCODE_ALIASES } from '../config/h5-routes'
 import { apiClient } from './v2/services/api/client'
+// R-15 第一刀：Pinia 应用级实例（模块内已 setActivePinia；此处挂到 app 以接入 devtools/插件生命周期）。
+import { appPinia } from './v2/stores/pinia'
 
 initMiniI18n()
 initTheme()
@@ -49,6 +51,7 @@ const app = createApp({
     // 官方模板形态要求根组件带 onShow 钩子位；应用级 onShow 逻辑由下方 Taro 全局事件承担。
   },
 })
+app.use(appPinia)
 
 // 组件级崩溃的用户可见出口：H5 端由下方 H5 chrome 分支注入全屏友好遮罩
 // （崩溃渲染后页面往往已是白屏，只 recordCrash 用户无感知）；

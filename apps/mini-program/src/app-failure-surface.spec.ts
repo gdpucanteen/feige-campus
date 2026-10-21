@@ -39,7 +39,8 @@ vi.mock('vue', async (importOriginal) => {
     ...actual,
     createApp: (options: unknown) => {
       vueHarness.rootOptions = options
-      return { config: vueHarness.appConfig }
+      // R-15：入口会 app.use(Pinia)；mock 保持 Vue app 的最小形状（use/config）
+      return { config: vueHarness.appConfig, use: () => undefined }
     },
   }
 })

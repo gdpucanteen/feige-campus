@@ -40,7 +40,7 @@
           :key="option.value"
           class="v2-settings__option feige-press"
           :class="{ 'v2-settings__option--active': activeLocale === option.value }"
-          @tap="setLocale(option.value)"
+          @tap="localeStore.setLocale(option.value)"
         >
           <view class="v2-settings__option-main">
             <text class="v2-settings__option-label">{{ option.label }}</text>
@@ -182,8 +182,10 @@ import { apiClient, createTaroTokenStore } from '../../services/api/client'
 import { useFontScale, useTheme, type FontScale, type ThemeMode } from '../../shared/theme'
 import { errorTextOf, formatDateTime, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
-import { locale, setLocale, useMiniI18n } from '../../i18n'
+import { useMiniI18n } from '../../i18n'
 import type { MiniLocale } from '../../i18n'
+// R-15 第一刀：语言切换经 Pinia locale store（与 i18n 同源、无第二份 locale/storage）。
+import { useLocaleStore } from '../../stores/locale'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
@@ -200,7 +202,8 @@ const LOCALE_OPTIONS: ReadonlyArray<{ value: MiniLocale; label: string }> = [
   { value: 'en-US', label: 'English' },
   { value: 'ja-JP', label: t('mini.tpl.text-3') },
 ]
-const activeLocale = computed(() => locale.value)
+const localeStore = useLocaleStore()
+const activeLocale = computed(() => localeStore.current)
 const { pageMetaStyle: feigeFontScaleMeta, fontScale, setFontScale } = useFontScale()
 const tokenStore = createTaroTokenStore()
 

@@ -5,7 +5,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.function.Function;
 
 import com.feige.v2.commerce.config.CommercePolicy;
 import com.feige.v2.commerce.domain.policy.SecondhandFeeCalculator;
@@ -62,6 +61,10 @@ import com.feige.v2.kernel.tx.UnitOfWork;
  *   <li>每次迁移都产出 {@link StateMove} 审计并与 CAS 更新、事件 Outbox 同事务——全部写用例的
  *       方法体整体包在 {@link UnitOfWork} 里（{@code *InTx} 私有方法），只有入参校验留在边界外；</li>
  *   <li>超时不起线程：只按游标返回待处理任务，由 platform 调度器逐条回调 {@link #applyTimeout}。</li>
+ *   <li><b>R-14 拆分第一刀（2026-10-22）</b>：只读查询 {@link #listMine} /
+ *       {@link #findForActor} / {@link #dueTimeouts} 的实现已迁到同包
+ *       {@link SecondhandListingReadService}；本类保留同名公开方法做门面委托（行为/签名不变），
+ *       写路径、状态机与事务边界未动。</li>
  * </ul>
  */
 public class TradeApplicationService {
@@ -110,6 +113,12 @@ public class TradeApplicationService {
      * 跳过商品状态迁移（订单状态机本身仍是权威事实），生产装配在 CommerceConfiguration 注入。
      */
     private final SecondhandListingRepository listings;
+
+    /**
+     * 只读查询协作者（R-14 第一刀）：实现 {@link #listMine}/{@link #findForActor}/{@link #dueTimeouts}。
+     * 构造器内部装配，故既有构造器签名与全部调用点保持不变。
+     */
+    private final SecondhandListingReadService readService;
 
     // 可选（退款申请结果埋点）：默认 noop，纯交易单测环境零感知；生产装配期由 CommerceConfiguration 注入。
     private volatile com.feige.v2.kernel.observability.V2Metrics metrics =
@@ -214,6 +223,7 @@ public class TradeApplicationService {
         this.memberships = memberships;
         this.feeSnapshots = feeSnapshots;
         this.listings = listings;
+        this.readService = new SecondhandListingReadService(this.orders, this.policy, this.time);
     }
 
     // ------------------------------------------------------------------ 命令与查询入参
@@ -830,26 +840,7 @@ public class TradeApplicationService {
 
     /** 只返回待处理游标，不自己起线程；调度器逐条回调 {@link #applyTimeout}。 */
     public CursorPage<TimeoutTask> dueTimeouts(TimeoutKind kind, ScanQuery query) {
-        Objects.requireNonNull(kind, "kind");
-        Objects.requireNonNull(query, "query");
-        OrderTimeoutPolicy timeouts = policy.timeouts();
-        Instant now = time.now();
-        return switch (kind) {
-            case PAYMENT_TIMEOUT -> toTasks(orders.findAwaitingPaymentBefore(now.minus(timeouts.paymentWindow()),
-                    query.cursor(), query.limit()), kind, order -> order.paymentDeadline(timeouts));
-            case SHIPMENT_OVERDUE -> toTasks(orders.findPaidNotShippedBefore(now.minus(timeouts.shipmentWindow()),
-                    query.cursor(), query.limit()), kind, order -> timeouts.shipmentDeadline(order.paidAt()));
-            case AUTO_CONFIRM -> toTasks(orders.findShippedBefore(now.minus(timeouts.autoConfirmAfterShipment()),
-                    query.cursor(), query.limit()), kind, order -> order.autoConfirmDeadline(timeouts));
-            case REFUND_AUTO_APPROVAL -> toTasks(orders.findPendingRefundBefore(
-                    now.minus(policy.settlementRetryDelay()), query.cursor(), query.limit()), kind,
-                    order -> order.cancelledAt() == null ? null
-                            : order.cancelledAt().plus(policy.settlementRetryDelay()));
-            case SETTLEMENT_SUBMIT -> toTasks(orders.findAwaitingSettlementBefore(
-                    now.minus(policy.settlementRetryDelay()), query.cursor(), query.limit()), kind,
-                    order -> order.completedAt() == null ? null
-                            : order.completedAt().plus(policy.settlementRetryDelay()));
-        };
+        return readService.dueTimeouts(kind, query);
     }
 
     /** 单个超时任务的处理入口；条件已不满足（被人工推进）时返回空，调度器据此跳过。 */
@@ -896,10 +887,7 @@ public class TradeApplicationService {
      * 两个条件都不可由请求体覆盖；请求体式的 {@code sellerId} 一律不参与判定。
      */
     public CursorPage<SecondhandOrder> listMine(ActiveTenant actor, ListOrders query) {
-        Objects.requireNonNull(actor, "actor");
-        Objects.requireNonNull(query, "query");
-        return orders.findPageByParty(query.role(), actor.tenantId(), actor.actorId(), query.cursor(),
-                query.limit(), query.state());
+        return readService.listMine(actor, query);
     }
 
     /**
@@ -914,14 +902,7 @@ public class TradeApplicationService {
      * </ul>
      */
     public SecondhandOrder findForActor(ActiveTenant actor, PublicId orderId) {
-        Objects.requireNonNull(actor, "actor");
-        Objects.requireNonNull(orderId, "orderId");
-        SecondhandOrder order = orders.findById(orderId)
-                .filter(loaded -> loaded.tenantId() == actor.tenantId())
-                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("二手订单不存在: " + orderId));
-        Invariant.check(actor.role().administrative() || order.buyerId().equals(actor.actorId())
-                || order.sellerId().equals(actor.actorId()), ErrorCode.ACCESS_DENIED, "只能读取自己参与的订单");
-        return order;
+        return readService.findForActor(actor, orderId);
     }
 
     /** 订单列表查询：角色视角 + 可选派生状态过滤 + 游标 + 页大小（state=null = 全部）。 */
@@ -1197,15 +1178,6 @@ public class TradeApplicationService {
         return actor.role().administrative()
                 ? new Supervision(actor.actorId(), actor.role(), reason, requireApproval(approvalRef), now)
                 : Supervision.byParty(actor.actorId(), actor.role(), reason, now);
-    }
-
-    private CursorPage<TimeoutTask> toTasks(CursorPage<SecondhandOrder> page, TimeoutKind kind,
-                                            Function<SecondhandOrder, Instant> deadline) {
-        List<TimeoutTask> tasks = page.items().stream()
-                .map(order -> new TimeoutTask(order.orderId(), order.tenantId(), kind, deadline.apply(order)))
-                .filter(task -> task.deadline() != null)
-                .toList();
-        return new CursorPage<>(tasks, page.nextCursor(), page.hasMore());
     }
 
     private static String reason(String provided, String fallback) {
