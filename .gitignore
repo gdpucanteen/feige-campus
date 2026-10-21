@@ -157,3 +157,10 @@ apps/mini-program/e2e-media/
 
 # TypeScript 增量构建产物（此前提着两份 tsbuildinfo 进仓）
 *.tsbuildinfo
+
+# === 工具/代理临时残留（2026-10-22 清理，禁止再入库）===
+/.superpowers/
+/.zcode/
+/.qoder/
+/.tmp-automator/
+tmp-parsecheck/
