@@ -106,7 +106,7 @@
           'v2-publish__count--warn': ringToneClass === 'v2-publish__ring--warn',
           'v2-publish__count--danger': ringToneClass === 'v2-publish__ring--danger',
         }"
-      >已输入 {{ bodyLength }} / {{ BODY_MAX_LENGTH }}</view>
+      >{{ t('mini.tpl.entered-count', { p1: bodyLength, p2: BODY_MAX_LENGTH }) }}</view>
 
       <view v-if="topicSuggest.length > 0" class="v2-publish__topic-suggest">
         <view
@@ -248,7 +248,7 @@
           v-if="pollOptionInputs.length < MAX_POLL_OPTIONS"
           class="v2-publish__poll-add feige-press"
           @tap="addPollOption"
-        >＋ 添加选项（{{ pollOptionInputs.length }}/{{ MAX_POLL_OPTIONS }}）</text>
+        >{{ t('mini.tpl.add-option-count', { p1: pollOptionInputs.length, p2: MAX_POLL_OPTIONS }) }}</text>
       </view>
 
       <!-- 高级选项（F2 任务 1）：匿名、定时这类"修饰项"收在这里。
@@ -353,7 +353,7 @@ const { t } = useMiniI18n()
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 const nickname = ref('')
-const authorInitial = computed(() => (nickname.value || '同').slice(0, 1).toUpperCase())
+const authorInitial = computed(() => (nickname.value || t('mini.tpl.avatar-fallback')).slice(0, 1).toUpperCase())
 
 // ---------- 话题选择（话题系统 v1）：契约 ContentCreateRequest.topicIds maxItems=10 ----------
 const MAX_TOPIC_COUNT = 10
@@ -367,7 +367,7 @@ function toggleTopic(id: string): void {
     return
   }
   if (current.length >= MAX_TOPIC_COUNT) {
-    void Taro.showToast({ title: `最多选择 ${MAX_TOPIC_COUNT} 个话题`, icon: 'none' })
+    void Taro.showToast({ title: t('mini.tpl.select-up-to-p1-topics', { p1: (MAX_TOPIC_COUNT) }), icon: 'none' })
     return
   }
   selectedTopicIds.value = [...current, id]
@@ -541,7 +541,7 @@ type PublishMediaItem = {
 
 const KIND_OPTIONS: { value: ContentKind; label: string }[] = [
   { value: 'POST', get label() { return t('mini.enums.data.post') } },
-  { value: 'QUESTION', label: '提问' },
+  { value: 'QUESTION', label: t('mini.tpl.question') },
   { value: 'PHOTO', get label() { return t('mini.enums.data.image') } },
   // 投票（2026-10-06 投票机制重建）：2~4 个固化选项，发布后不可变；选项口径同契约 pollOptions
   { value: 'POLL', get label() { return t('mini.enums.data.poll') } },
@@ -586,9 +586,9 @@ const form = ref<{ kind: ContentKind; title: string; body: string; anonymous: bo
 /** 帖级可见范围（契约 Visibility）：VERIFIED_ONLY 需作者已认证，服务端有终审。 */
 type ContentVisibility = 'PUBLIC' | 'SCHOOL_ONLY' | 'VERIFIED_ONLY'
 const VISIBILITY_OPTIONS: Array<{ value: ContentVisibility; label: string; hint: string }> = [
-  { value: 'PUBLIC', label: '所有人可见', hint: '公开内容，跨校访客也可能看到' },
-  { value: 'SCHOOL_ONLY', label: '仅本校可见', hint: '只有本校同学能看到这条帖子' },
-  { value: 'VERIFIED_ONLY', label: '仅认证用户可见', hint: '发布后仅通过学生认证的同学可见（你需已完成认证）' },
+  { value: 'PUBLIC', label: t('mini.tpl.visible-to-everyone'), hint: t('mini.tpl.public-content-visitors-from-other-campuses-may-') },
+  { value: 'SCHOOL_ONLY', label: t('mini.tpl.visible-within-campus-only'), hint: t('mini.tpl.only-people-from-this-campus-can-see-this-post') },
+  { value: 'VERIFIED_ONLY', label: t('mini.tpl.visible-to-verified-users-only'), hint: t('mini.tpl.visible-only-to-verified-students-after-posting-') },
 ]
 const mediaItems = ref<PublishMediaItem[]>([])
 let mediaKeySeq = 0
@@ -631,7 +631,7 @@ function sweepStaleUploads(): void {
   for (const item of mediaItems.value) {
     if (item.status !== 'uploading') continue
     if (item.startedAt && now - item.startedAt > UPLOAD_TIMEOUT_MS) {
-      updateItem(item.key, { status: 'failed', errorText: '上传超时，点击重试' })
+      updateItem(item.key, { status: 'failed', errorText: t('mini.tpl.upload-timed-out-tap-to-retry') })
     }
   }
 }
@@ -1007,11 +1007,11 @@ function removeMediaItem(key: string): void {
 function validate(): string {
   if (!form.value.body.trim()) return t('mini.tpl.the-body-cannot-be-empty')
   if (canAttachMedia.value) {
-    if (mediaUploading.value) return '图片上传中，请稍候再发布'
-    if (mediaItems.value.some((item) => item.status === 'failed')) return '有图片未上传成功，请重试或移除后再发布'
+    if (mediaUploading.value) return t('mini.tpl.uploading-images-wait-before-posting')
+    if (mediaItems.value.some((item) => item.status === 'failed')) return t('mini.tpl.some-images-failed-to-upload-retry-or-remove-the-2')
     // 草稿引用的图片已被服务端判定不存在：把这种 mediaId 提交上去必然被打回，
     // 不如在发布前拦住并说清——"需要重新添加图片"。
-    if (mediaItems.value.some((item) => item.unavailable)) return '有图片已失效，请重新添加或移除后再发布'
+    if (mediaItems.value.some((item) => item.unavailable)) return t('mini.tpl.some-images-expired-re-add-or-remove-them-before')
   }
   // 投票选项本地先按契约口径校验（2~4 项非空互异），与 handlePublish 构造载荷同口径（论坛审查
   // 2026-10-12 P2-5）：这段校验原先放在 state='submitting' 之后、失败即置 state='error'，而 error
@@ -1020,9 +1020,9 @@ function validate(): string {
   if (form.value.kind === 'POLL') {
     const options = pollOptionInputs.value.map((option) => option.trim()).filter(Boolean)
     if (options.length < MIN_POLL_OPTIONS || options.length > MAX_POLL_OPTIONS) {
-      return `投票需要 ${MIN_POLL_OPTIONS}~${MAX_POLL_OPTIONS} 个选项`
+      return t('mini.tpl.poll-requires-p1-p2-options', { p1: (MIN_POLL_OPTIONS), p2: (MAX_POLL_OPTIONS) })
     }
-    if (new Set(options).size !== options.length) return '投票选项不能重复'
+    if (new Set(options).size !== options.length) return t('mini.tpl.poll-options-must-be-unique')
   }
   return ''
 }
@@ -1109,7 +1109,7 @@ async function handlePublish(): Promise<void> {
   // 定时发布（过审持有模型）：到点前内容保持不可见，审核通过后由平台调度扫描自动发布。
   // 客户端只做本地时钟的粗校验（服务端以服务端时钟为准裁决未来/最远 30 天）。
   if (scheduledAt.value && scheduledAt.value.getTime() <= Date.now()) {
-    validationText.value = '定时时刻已过去，请重新选择'
+    validationText.value = t('mini.tpl.scheduled-time-has-passed-choose-again')
     return
   }
   if (state.value === 'submitting' || isSubmitting.value) return
@@ -1165,7 +1165,7 @@ async function handlePublish(): Promise<void> {
     // 2026-10-13 二轮：Threads"发完即走"——不再停留成功页等点"完成"，直接回 feed + toast。
     // 定时发布如实提示"已定时"，即时发布提示"发布成功"。
     if (scheduledAt.value) {
-      void Taro.showToast({ title: `已定时 ${scheduledAtText.value}，过审后到点自动发布`, icon: 'none', duration: 2000 })
+      void Taro.showToast({ title: t('mini.tpl.scheduled-for-p1-auto-publishes-after-approval', { p1: (scheduledAtText.value) }), icon: 'none', duration: 2000 })
     } else {
       void Taro.showToast({ title: t('mini.common.published'), icon: 'success', duration: 1500 })
     }
@@ -1267,8 +1267,8 @@ function hasComposeContent(): boolean {
 // 给不出三种语义，故改用底部动作抽屉（保留 / 放弃 / 继续编辑）。
 const leaveSheetVisible = ref(false)
 const leaveActions: SheetAction[] = [
-  { key: 'keep', label: '返回并保留草稿' },
-  { key: 'discard', label: '放弃草稿', danger: true },
+  { key: 'keep', label: t('mini.tpl.back-and-keep-draft') },
+  { key: 'discard', label: t('mini.tpl.discard-draft'), danger: true },
   { key: 'stay', label: t('mini.publish.continueEditing') },
 ]
 

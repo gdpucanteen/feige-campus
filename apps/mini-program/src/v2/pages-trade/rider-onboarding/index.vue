@@ -236,9 +236,9 @@ type DocType = RiderEligibilitySubmitInput['documents'][number]['type']
 
 const DOC_TYPES = [
   { value: 'STUDENT_CARD', get label() { return t('mini.enums.data.student-id-card') } },
-  { value: 'ID_CARD', label: '身份证' },
-  { value: 'HEALTH_CODE', label: '健康码' },
-  { value: 'VEHICLE_LICENSE', label: '车辆行驶证' },
+  { value: 'ID_CARD', label: t('mini.tpl.id-card') },
+  { value: 'HEALTH_CODE', label: t('mini.tpl.health-code') },
+  { value: 'VEHICLE_LICENSE', label: t('mini.tpl.vehicle-license') },
 ] as const
 
 const VEHICLE_OPTIONS = [
@@ -271,49 +271,49 @@ const TERMS_SECTIONS: { title: string; paragraphs: string[] }[] = [
   {
     get title() { return t('mini.enums.data.article-1-service-scope-and-cooperation') },
     paragraphs: [
-      '1.1 肥哥校园平台（以下简称"平台"）通过小程序为校园内用户与骑手提供跑腿、外卖及代购等配送信息撮合服务。',
-      '1.2 骑手为平台独立合作方，与平台之间不构成劳动、雇佣或劳务派遣关系；骑手自行安排上线时间、服务区域与交通工具。',
-      '1.3 骑手须完成实名认证、上传资质材料并通过平台审核后，方可在服务区域内承接订单。',
+      t('mini.tpl.1-1-feige-campus-the-platform-matches-campus-use'),
+      t('mini.tpl.1-2-riders-are-independent-partners-no-employmen'),
+      t('mini.tpl.1-3-riders-must-complete-real-name-verification-'),
     ],
   },
   {
     get title() { return t('mini.enums.data.article-2-rider-rights-and-duties') },
     paragraphs: [
-      '2.1 骑手有权按照平台公示的计价规则获得配送报酬。',
-      '2.2 骑手应在订单预估时间内准时送达，取餐、送达环节保持通讯畅通，及时回应用户与平台联系。',
-      '2.3 骑手应妥善保管配送物品，轻拿轻放，保持包装完整；汤品竖直放置，避免洒漏。',
-      '2.4 骑手应文明服务、礼貌用语，遵守交通规则，配送途中注意自身与他人安全。',
+      t('mini.tpl.2-1-riders-are-entitled-to-delivery-pay-under-th'),
+      t('mini.tpl.2-2-riders-must-deliver-within-the-estimated-tim'),
+      t('mini.tpl.2-3-riders-must-handle-items-carefully-keep-pack'),
+      t('mini.tpl.2-4-riders-must-serve-politely-obey-traffic-rule'),
     ],
   },
   {
     get title() { return t('mini.enums.data.article-3-fees-settlement-and-withdrawal') },
     paragraphs: [
-      '3.1 订单完成并经用户确认送达后，配送费于 T+1 日结算至骑手账户余额。',
-      '3.2 骑手可在余额页面申请提现，提现手续费按平台公示标准收取，具体以提现页面实时显示为准。',
-      '3.3 因订单取消、用户投诉、保险理赔等产生的扣款，平台将在结算明细中逐项列明，骑手可随时核对。',
+      t('mini.tpl.3-1-after-completion-and-confirmed-delivery-the-'),
+      t('mini.tpl.3-2-riders-can-withdraw-from-the-balance-page-fe'),
+      t('mini.tpl.3-3-deductions-from-cancellations-complaints-or-'),
     ],
   },
   {
     get title() { return t('mini.enums.data.article-4-privacy-and-data-protection') },
     paragraphs: [
-      '4.1 骑手不得向任何第三方泄露用户姓名、电话、宿舍地址等个人信息。',
-      '4.2 骑手不得私下添加用户微信、电话等联系方式，不得引导或接受用户线下交易、私下转账。',
-      '4.3 配送完成后，用户信息不得截图、录音、拍照留存，不得用于本次配送以外的任何用途。',
+      t('mini.tpl.4-1-riders-must-not-disclose-user-names-phones-d'),
+      t('mini.tpl.4-2-riders-must-not-add-users-privately-or-accep'),
+      t('mini.tpl.4-3-after-delivery-user-information-must-not-be-'),
     ],
   },
   {
     get title() { return t('mini.enums.data.article-5-liability-for-breach') },
     paragraphs: [
-      '5.1 发生超时送达、无理由取消订单、服务态度投诉等行为的，平台视情节轻重依次采取口头警告、违规扣分处理。',
-      '5.2 累计扣分达到平台阈值的，暂停接单权限；存在私拿餐品、泄露隐私、私下交易、伪造凭证等严重违规行为的，平台将永久封禁骑手账号。',
-      '5.3 因骑手原因造成用户餐品损坏、遗失或信息泄露的，骑手应按平台规则承担相应赔偿责任。',
+      t('mini.tpl.5-1-late-delivery-unjustified-cancellation-or-at'),
+      t('mini.tpl.5-2-reaching-the-threshold-suspends-order-access'),
+      t('mini.tpl.5-3-riders-are-liable-for-damage-loss-or-privacy'),
     ],
   },
   {
     get title() { return t('mini.enums.data.article-6-miscellaneous') },
     paragraphs: [
-      '6.1 平台可根据运营与监管需要更新本协议，更新后将在入驻页面提示，骑手需重新阅读并确认后方可继续接单。',
-      '6.2 本协议自骑手勾选同意并通过平台审核之日起生效。',
+      t('mini.tpl.6-1-the-platform-may-update-this-agreement-rider'),
+      t('mini.tpl.6-2-this-agreement-takes-effect-when-the-rider-a'),
     ],
   },
 ]
@@ -323,61 +323,61 @@ const TRAINING_SECTIONS: { title: string; paragraphs: string[] }[] = [
   {
     get title() { return t('mini.enums.data.1-delivery-rules') },
     paragraphs: [
-      '准时送达：在订单预估时间内送达，到达取餐点与收货点后及时联系对接人，不拖延。',
-      '核对订单：取餐时核对商家名称、餐品与数量，避免拿错餐品；错单会直接导致用户投诉。',
-      '包装完整：配送中轻拿轻放，汤品、饮品竖直放置，不挤压、不踩踏包裹。',
+      t('mini.tpl.on-time-delivery-deliver-within-the-estimate-and'),
+      t('mini.tpl.verify-orders-check-merchant-items-and-quantitie'),
+      t('mini.tpl.intact-packaging-handle-carefully-keep-soups-and'),
     ],
   },
   {
     get title() { return t('mini.enums.data.2-food-safety') },
     paragraphs: [
-      '餐饮配送全程保持密封，途中不得开箱查看、不得品尝用户餐品。',
-      '须持有效健康证明上岗，保持个人与手部清洁，配送时着装整洁。',
-      '食品不得与清洁剂、有异味或可能污染的物品混装。',
-      '发现餐品洒漏、变质或包装破损，立即拍照上报商家与平台，不得自行重新封装或食用。',
+      t('mini.tpl.keep-food-sealed-in-transit-never-open-or-taste-'),
+      t('mini.tpl.a-valid-health-certificate-is-required-keep-hand'),
+      t('mini.tpl.never-mix-food-with-cleaners-odorous-or-contamin'),
+      t('mini.tpl.if-food-spills-spoils-or-packaging-is-damaged-ph'),
     ],
   },
   {
     get title() { return t('mini.enums.data.3-user-communication') },
     paragraphs: [
-      '联系用户时使用礼貌用语，主动自报"肥哥校园骑手"身份。',
-      '用户询问进度时如实告知当前位置与预计送达时间，不隐瞒、不夸大。',
-      '遇到争议保持冷静，优先通过平台客服协调解决，不与用户争吵、不言语冲突。',
+      t('mini.tpl.use-polite-language-and-introduce-yourself-as-a-'),
+      t('mini.tpl.tell-users-your-real-location-and-eta-honestly'),
+      t('mini.tpl.stay-calm-in-disputes-resolve-via-platform-suppo'),
     ],
   },
   {
     get title() { return t('mini.enums.data.4-exception-handling') },
     paragraphs: [
-      '商家出餐慢：先与商家确认出餐时间，再及时告知用户预计延迟，必要时上报平台。',
-      '用户不在家：先电话或消息联系，按平台指引放置到指定位置或等待，不擅自丢弃或带走商品。',
-      '商品损坏或遗失：保留现场照片证据，第一时间上报平台，由平台判定责任，不私下赔偿了事。',
-      '预计超时：遇到交通管制、恶劣天气等突发情况可能超时的，第一时间通知用户与平台说明情况。',
+      t('mini.tpl.slow-merchant-confirm-the-new-time-inform-the-us'),
+      t('mini.tpl.user-unavailable-call-or-message-follow-platform'),
+      t('mini.tpl.damaged-or-lost-item-keep-photo-evidence-report-'),
+      t('mini.tpl.possible-delay-from-traffic-or-weather-notify-th'),
     ],
   },
 ]
 
 /** 考试题库：配送规范 6 题、食品安全 5 题、用户沟通 4 题、异常处理 5 题，共 20 题。 */
 const EXAM_QUESTIONS: { category: string; question: string; options: string[]; answer: number }[] = [
-  { category: t('mini.common.deliveryNorm'), question: '取餐时骑手首先应当做什么？', options: ['直接拿走最近的餐品', '核对商家、餐品与数量，确认是自己的订单', '先拍照发朋友圈', '催促商家快点出餐'], answer: 1 },
-  { category: t('mini.common.deliveryNorm'), question: '配送途中对餐品包装的正确做法是？', options: ['随意堆叠挤压', '轻拿轻放，汤品竖直放置', '打开检查一下', '放在车尾任由颠簸'], answer: 1 },
-  { category: t('mini.common.deliveryNorm'), question: '骑手应当在什么时间内完成送达？', options: ['想什么时候送就什么时候送', '在订单预估时间内准时送达', '至少晚两小时', '第二天再说'], answer: 1 },
-  { category: t('mini.common.deliveryNorm'), question: '订单送达后正确的做法是？', options: ['放下就走，不打招呼', '礼貌交付并请用户确认签收', '让用户自己找', '拍照发群里'], answer: 1 },
-  { category: t('mini.common.deliveryNorm'), question: '配送途中关于交通安全，正确的是？', options: ['闯红灯抢时间', '逆行更快', '遵守交通规则，注意安全', '边骑车边看手机'], answer: 2 },
-  { category: t('mini.common.deliveryNorm'), question: '到达收货点后联系不上用户，应？', options: ['直接把餐扔掉', '电话或留言后按平台流程等待或上报', '自己吃掉', '放着不管'], answer: 1 },
-  { category: t('mini.common.foodSafety'), question: '餐饮配送途中，骑手是否可以打开餐盒查看？', options: ['饿了就可以吃', '可以偷偷尝一口', '不可以，须全程密封', '包装松了就打开看看'], answer: 2 },
-  { category: t('mini.common.foodSafety'), question: '关于骑手健康要求，正确的是？', options: ['不需要任何证明', '持有效健康证明上岗，保持手部清洁', '生病也可以继续送餐', '只要戴口罩就行'], answer: 1 },
-  { category: t('mini.common.foodSafety'), question: '食品可以与下列哪类物品混装？', options: ['清洁剂', '有异味的物品', '未拆封的同类餐品', '刚喷过的杀虫剂'], answer: 2 },
-  { category: t('mini.common.foodSafety'), question: '发现餐品洒漏，骑手应当？', options: ['自己重新封装继续送', '吃掉损失部分', '拍照留存并上报商家与平台', '默默送给用户'], answer: 2 },
-  { category: t('mini.common.foodSafety'), question: '配送中发现餐品明显变质发馊，应？', options: ['照样送给用户', '立即上报并停止配送，不擅自处理', '倒掉了事', '加调料掩盖'], answer: 1 },
-  { category: t('mini.common.userComm'), question: '电话联系用户时，正确的开场白是？', options: ['喂，你的外卖到了没？', '您好，我是肥哥校园骑手，您的订单已到或即将到达', '喂，下来拿！', '谁是订单联系人？'], answer: 1 },
-  { category: t('mini.common.userComm'), question: '用户询问配送进度时，骑手应？', options: ['不耐烦挂断', '如实告知当前位置和预计时间', '撒谎说马上到', '不回复'], answer: 1 },
-  { category: t('mini.common.userComm'), question: '与用户发生争议时，正确的做法是？', options: ['与用户争吵', '言语威胁用户', '保持冷静，通过平台客服协调处理', t('mini.common.blacklistUser')], answer: 2 },
-  { category: t('mini.common.userComm'), question: '骑手能否私下添加用户微信或电话？', options: ['可以，方便下次联系', '用户同意就可以', '不可以，属于违规行为', '偶尔可以'], answer: 2 },
-  { category: t('mini.common.abnormalHandling'), question: '商家出餐明显慢于预估时间，骑手应？', options: ['直接取消订单', '催促并与商家确认出餐时间，及时告知用户', '在店门口玩手机等', '拿走别家餐品顶替'], answer: 1 },
-  { category: t('mini.common.abnormalHandling'), question: '到达后用户不在宿舍，正确处理方式是？', options: ['把餐放在走廊角落', '电话或留言联系，按平台指引放置指定位置或等待并上报', '带走自己吃', '扔到垃圾桶'], answer: 1 },
-  { category: t('mini.common.abnormalHandling'), question: '配送途中商品损坏，骑手应？', options: ['隐瞒不报', '私下赔钱给用户了事', '拍照保留证据并上报平台，由平台判定责任', '把坏的扔了重买'], answer: 2 },
-  { category: t('mini.common.abnormalHandling'), question: '遇交通堵塞预计会超时，骑手应？', options: ['不通知任何人', '第一时间通知用户和平台说明情况', '加速逆行', t('mini.common.cancelOrder')], answer: 1 },
-  { category: t('mini.common.abnormalHandling'), question: '取餐时发现拿错了别家餐品，应？', options: ['将错就错送过去', '立即停止配送并联系商家或平台客服处理', '把餐扔掉', '私自带回家'], answer: 1 },
+  { category: t('mini.common.deliveryNorm'), question: t('mini.tpl.what-should-a-rider-do-first-at-pickup'), options: [t('mini.tpl.just-take-the-nearest-food'), t('mini.tpl.verify-merchant-items-and-quantity-match-the-ord'), t('mini.tpl.post-a-photo-to-moments-first'), t('mini.tpl.hurry-the-merchant')], answer: 1 },
+  { category: t('mini.common.deliveryNorm'), question: t('mini.tpl.what-is-the-correct-way-to-handle-packaging-in-t'), options: [t('mini.tpl.stack-and-squeeze-freely'), t('mini.tpl.handle-gently-and-keep-soups-upright'), t('mini.tpl.open-and-check'), t('mini.tpl.let-it-bounce-on-the-back')], answer: 1 },
+  { category: t('mini.common.deliveryNorm'), question: t('mini.tpl.within-what-time-should-the-rider-deliver'), options: [t('mini.tpl.deliver-whenever'), t('mini.tpl.deliver-on-time-within-the-estimate'), t('mini.tpl.at-least-two-hours-late'), t('mini.tpl.next-day')], answer: 1 },
+  { category: t('mini.common.deliveryNorm'), question: t('mini.tpl.what-is-correct-after-delivery'), options: [t('mini.tpl.leave-without-a-word'), t('mini.tpl.hand-over-politely-and-ask-the-user-to-confirm'), t('mini.tpl.let-the-user-find-it'), t('mini.tpl.post-photos-in-a-group-chat')], answer: 1 },
+  { category: t('mini.common.deliveryNorm'), question: t('mini.tpl.which-traffic-safety-practice-is-correct'), options: [t('mini.tpl.run-red-lights-to-save-time'), t('mini.tpl.ride-against-traffic-for-speed'), t('mini.tpl.obey-traffic-rules-and-stay-safe'), t('mini.tpl.use-the-phone-while-riding')], answer: 2 },
+  { category: t('mini.common.deliveryNorm'), question: t('mini.tpl.cannot-reach-the-user-at-dropoff-what-to-do'), options: [t('mini.tpl.throw-the-food-away'), t('mini.tpl.call-or-leave-a-message-then-wait-or-report-per-'), t('mini.tpl.eat-it'), t('mini.tpl.ignore-it')], answer: 1 },
+  { category: t('mini.common.foodSafety'), question: t('mini.tpl.may-a-rider-open-the-food-container-in-transit'), options: [t('mini.tpl.eat-if-hungry'), t('mini.tpl.take-a-secret-taste'), t('mini.tpl.no-keep-it-sealed-throughout'), t('mini.tpl.open-if-packaging-is-loose')], answer: 2 },
+  { category: t('mini.common.foodSafety'), question: t('mini.tpl.which-health-requirement-is-correct'), options: [t('mini.tpl.no-certificate-needed'), t('mini.tpl.hold-a-valid-health-certificate-and-keep-hands-c'), t('mini.tpl.deliver-while-sick'), t('mini.tpl.a-mask-is-enough')], answer: 1 },
+  { category: t('mini.common.foodSafety'), question: t('mini.tpl.which-items-may-be-packed-with-food'), options: [t('mini.tpl.cleaners'), t('mini.tpl.odorous-items'), t('mini.tpl.sealed-food-of-the-same-kind'), t('mini.tpl.freshly-sprayed-insecticide')], answer: 2 },
+  { category: t('mini.common.foodSafety'), question: t('mini.tpl.food-spilled-in-transit-what-should-the-rider-do'), options: [t('mini.tpl.repackage-and-continue'), t('mini.tpl.eat-the-damaged-part'), t('mini.tpl.photograph-and-report-to-merchant-and-platform'), t('mini.tpl.deliver-silently')], answer: 2 },
+  { category: t('mini.common.foodSafety'), question: t('mini.tpl.food-is-visibly-spoiled-in-transit-what-to-do'), options: [t('mini.tpl.deliver-anyway'), t('mini.tpl.report-immediately-stop-delivery-and-do-not-hand'), t('mini.tpl.just-dump-it'), t('mini.tpl.cover-it-with-seasoning')], answer: 1 },
+  { category: t('mini.common.userComm'), question: t('mini.tpl.what-is-the-correct-phone-opening'), options: [t('mini.tpl.hey-is-your-food-here'), t('mini.tpl.hello-i-am-your-feige-campus-rider-your-order-ha'), t('mini.tpl.hey-come-down'), t('mini.tpl.who-is-the-order-contact')], answer: 1 },
+  { category: t('mini.common.userComm'), question: t('mini.tpl.how-should-a-rider-answer-progress-questions'), options: [t('mini.tpl.hang-up-impatiently'), t('mini.tpl.truthfully-give-location-and-eta'), t('mini.tpl.lie-about-arriving-soon'), t('mini.tpl.do-not-reply')], answer: 1 },
+  { category: t('mini.common.userComm'), question: t('mini.tpl.what-is-correct-when-a-dispute-occurs'), options: [t('mini.tpl.argue-with-the-user'), t('mini.tpl.threaten-the-user'), t('mini.tpl.stay-calm-and-resolve-via-platform-support'), t('mini.common.blacklistUser')], answer: 2 },
+  { category: t('mini.common.userComm'), question: t('mini.tpl.may-a-rider-privately-add-the-user-s-wechat-or-p'), options: [t('mini.tpl.yes-for-next-time'), t('mini.tpl.yes-if-the-user-agrees'), t('mini.tpl.no-it-violates-the-rules'), t('mini.tpl.sometimes')], answer: 2 },
+  { category: t('mini.common.abnormalHandling'), question: t('mini.tpl.merchant-is-much-slower-than-estimated-what-shou'), options: [t('mini.tpl.cancel-the-order'), t('mini.tpl.hurry-and-confirm-the-time-with-the-merchant-the'), t('mini.tpl.wait-by-the-door-on-the-phone'), t('mini.tpl.take-someone-else-s-order')], answer: 1 },
+  { category: t('mini.common.abnormalHandling'), question: t('mini.tpl.user-not-in-the-dorm-at-arrival-what-to-do'), options: [t('mini.tpl.leave-it-in-a-corridor-corner'), t('mini.tpl.call-or-message-then-place-or-wait-per-platform-'), t('mini.tpl.take-and-eat-it'), t('mini.tpl.throw-it-in-the-bin')], answer: 1 },
+  { category: t('mini.common.abnormalHandling'), question: t('mini.tpl.item-damaged-in-transit-what-should-the-rider-do'), options: [t('mini.tpl.hide-it'), t('mini.tpl.privately-pay-the-user'), t('mini.tpl.photograph-evidence-report-to-the-platform-and-l'), t('mini.tpl.discard-and-rebuy')], answer: 2 },
+  { category: t('mini.common.abnormalHandling'), question: t('mini.tpl.traffic-may-cause-delay-what-should-the-rider-do'), options: [t('mini.tpl.notify-no-one'), t('mini.tpl.notify-the-user-and-platform-immediately'), t('mini.tpl.speed-against-traffic'), t('mini.common.cancelOrder')], answer: 1 },
+  { category: t('mini.common.abnormalHandling'), question: t('mini.tpl.wrong-order-picked-up-what-to-do'), options: [t('mini.tpl.deliver-the-wrong-one'), t('mini.tpl.stop-immediately-and-contact-the-merchant-or-pla'), t('mini.tpl.throw-the-food-away-2'), t('mini.tpl.take-it-home')], answer: 1 },
 ]
 
 /** 考试及格线：80 分（20 题需答对 16 题）。 */
@@ -485,14 +485,14 @@ async function load(): Promise<void> {
         eligibility.value = null
         return
       }
-      eligibilityError.value = errorTextOf(cause, '资格状态查询失败')
+      eligibilityError.value = errorTextOf(cause, t('mini.tpl.failed-to-check-qualification-status'))
     })
 
   try {
     await Promise.all([profileTask, eligibilityTask])
     phase.value = 'success'
   } catch (cause) {
-    const info = describePageError(cause, '骑手信息加载失败')
+    const info = describePageError(cause, t('mini.tpl.failed-to-load-rider-info'))
     errorText.value = info.text
     errorKind.value = info.kind
     phase.value = 'error'
@@ -541,12 +541,12 @@ async function submitEligibility(): Promise<void> {
     .filter((doc) => docMediaIds.value[doc.value])
     .map((doc) => ({ type: doc.value, mediaId: docMediaIds.value[doc.value] as string }))
   if (documents.length === 0) {
-    serverErrorLines.value = ['请至少上传一份材料']
+    serverErrorLines.value = [t('mini.tpl.upload-at-least-one-document')]
     return
   }
   const missingRequired = required.filter((type) => !docMediaIds.value[type])
   if (missingRequired.length > 0) {
-    serverErrorLines.value = [`平台要求必需材料：${docLabels(missingRequired).join('、')}`]
+    serverErrorLines.value = [t('mini.tpl.required-documents-p1', { p1: (docLabels(missingRequired).join('、')) })]
     return
   }
   // acceptedTermsVersion 必须等于服务端下发的 riderTermsVersion：没有下发就不猜、不提交
@@ -555,25 +555,25 @@ async function submitEligibility(): Promise<void> {
     return
   }
   if (!acceptedTerms.value) {
-    serverErrorLines.value = ['请先阅读并同意骑手服务协议']
+    serverErrorLines.value = [t('mini.tpl.read-and-accept-the-rider-service-agreement-firs')]
     return
   }
   // 培训考试门禁：纯前端判定，未通过不允许提交审核
   if (!trainingPassed.value) {
-    serverErrorLines.value = [`请先完成骑手规则培训并通过考试（${PASS_SCORE}分及格，可重考）`]
+    serverErrorLines.value = [t('mini.tpl.complete-rider-training-and-pass-the-exam-first-', { p1: (PASS_SCORE) })]
     return
   }
   submitting.value = true
   try {
     eligibility.value = await submitMyRiderEligibility({ documents, acceptedTermsVersion: riderTermsVersion.value })
     submitOk.value = true
-    submitFeedback.value = '入驻申请已提交，等待审核'
+    submitFeedback.value = t('mini.tpl.application-submitted-awaiting-review')
     // 材料被受理后档案/资格可能已变化，整页按服务端最新事实刷新
     await load()
   } catch (cause) {
     submitOk.value = false
     submitFeedback.value = ''
-    serverErrorLines.value = collectServerErrorLines(cause, '入驻申请失败，请稍后重试')
+    serverErrorLines.value = collectServerErrorLines(cause, t('mini.tpl.application-failed-try-again-later'))
   } finally {
     submitting.value = false
   }
@@ -590,17 +590,17 @@ async function saveProfile(): Promise<void> {
     .filter((area) => area !== '')
   if (serviceAreas.length === 0) {
     profileOk.value = false
-    profileFeedback.value = '请至少填写一个服务区域'
+    profileFeedback.value = t('mini.tpl.enter-at-least-one-service-area')
     return
   }
   savingProfile.value = true
   try {
     profile.value = await updateMyRiderProfile({ serviceAreas, vehicleType: vehicleType.value, online: online.value })
     profileOk.value = true
-    profileFeedback.value = '档案已更新'
+    profileFeedback.value = t('mini.tpl.profile-updated')
   } catch (cause) {
     profileOk.value = false
-    profileFeedback.value = errorTextOf(cause, '档案保存失败，请稍后重试')
+    profileFeedback.value = errorTextOf(cause, t('mini.tpl.failed-to-save-profile-try-again-later'))
   } finally {
     savingProfile.value = false
   }
@@ -667,7 +667,7 @@ async function submitExam(): Promise<void> {
     trainingPassed.value = true
     try { Taro.setStorageSync(TRAINING_PASS_KEY, '1') } catch { /* 存储不可用不阻断本次通过事实 */ }
   } catch (cause) {
-    examError.value = errorTextOf(cause, '成绩提交失败，请重试')
+    examError.value = errorTextOf(cause, t('mini.tpl.failed-to-submit-score-retry'))
   } finally {
     examSubmitting.value = false
   }

@@ -195,10 +195,10 @@ const { t } = useMiniI18n()
  * 所以标签不放进语言包，硬编码为各自语言的原生写法。
  */
 const LOCALE_OPTIONS: ReadonlyArray<{ value: MiniLocale; label: string }> = [
-  { value: 'zh-CN', label: '简体中文' },
-  { value: 'zh-TW', label: '繁體中文' },
+  { value: 'zh-CN', label: t('mini.tpl.text') },
+  { value: 'zh-TW', label: t('mini.tpl.text-2') },
   { value: 'en-US', label: 'English' },
-  { value: 'ja-JP', label: '日本語' },
+  { value: 'ja-JP', label: t('mini.tpl.text-3') },
 ]
 const activeLocale = computed(() => locale.value)
 const { pageMetaStyle: feigeFontScaleMeta, fontScale, setFontScale } = useFontScale()
@@ -214,32 +214,32 @@ type PrivacyForm = {
 }
 
 const DM_OPTIONS = [
-  { value: 'EVERYONE', label: '所有人', hint: '校内任何同学都可以发起私信' },
-  { value: 'VERIFIED_ONLY', label: '仅已认证', hint: '只有通过学生认证的同学可以私信我' },
-  { value: 'FOLLOWERS_ONLY', label: '仅关注的人', hint: '只有我关注的同学可以私信我' },
-  { value: 'NONE', label: '关闭私信', hint: '任何人不能发起会话；已存在的会话也会停止投递' },
+  { value: 'EVERYONE', label: t('mini.tpl.everyone'), hint: t('mini.tpl.any-student-on-campus-can-dm-me') },
+  { value: 'VERIFIED_ONLY', label: t('mini.tpl.verified-only'), hint: t('mini.tpl.only-verified-students-can-dm-me') },
+  { value: 'FOLLOWERS_ONLY', label: t('mini.tpl.following-only'), hint: t('mini.tpl.only-students-i-follow-can-dm-me') },
+  { value: 'NONE', label: t('mini.tpl.dms-off'), hint: t('mini.tpl.no-one-can-start-a-conversation-existing-ones-st') },
 ] as const
 
 const THEME_OPTIONS: ReadonlyArray<{ value: ThemeMode; label: string }> = [
-  { value: 'system', label: '跟随系统' },
+  { value: 'system', label: t('mini.tpl.follow-system') },
   { value: 'light', get label() { return t('mini.enums.data.light') } },
   { value: 'dark', get label() { return t('mini.enums.data.dark') } },
 ]
 
 const FONT_OPTIONS: ReadonlyArray<{ value: FontScale; label: string; samplePx: number }> = [
-  { value: 'sm', label: '小', samplePx: 12 },
-  { value: 'md', label: '标准', samplePx: 14 },
-  { value: 'lg', label: '大', samplePx: 16 },
-  { value: 'xl', label: '特大', samplePx: 18 },
-  { value: 'xxl', label: '超大', samplePx: 20 },
+  { value: 'sm', get label() { return t('mini.tpl.font-small') }, samplePx: 12 },
+  { value: 'md', label: t('mini.tpl.standard'), samplePx: 14 },
+  { value: 'lg', get label() { return t('mini.tpl.font-large') }, samplePx: 16 },
+  { value: 'xl', label: t('mini.tpl.extra-large'), samplePx: 18 },
+  { value: 'xxl', label: t('mini.tpl.huge'), samplePx: 20 },
 ]
 
 const TOGGLES = [
-  { key: 'showFollowingList', label: '公开我的关注列表' },
-  { key: 'showFavoritesList', label: '公开我的收藏' },
-  { key: 'showWalletEntry', label: '公开钱包入口' },
-  { key: 'allowSearchIndexing', label: '允许被搜索到' },
-  { key: 'showCampusBadge', label: '展示校园徽章' },
+  { key: 'showFollowingList', label: t('mini.tpl.publicize-my-following-list') },
+  { key: 'showFavoritesList', label: t('mini.tpl.publicize-my-favorites') },
+  { key: 'showWalletEntry', label: t('mini.tpl.publicize-wallet-entry') },
+  { key: 'allowSearchIndexing', label: t('mini.tpl.allow-being-found-in-search') },
+  { key: 'showCampusBadge', label: t('mini.tpl.show-campus-badge') },
 ] as const
 
 const state = ref<PagePhase>('loading')
@@ -257,13 +257,13 @@ const form = reactive<PrivacyForm>({
   showCampusBadge: true,
 })
 const { mode, setTheme } = useTheme()
-const activeThemeLabel = computed(() => THEME_OPTIONS.find((option) => option.value === mode.value)?.label ?? '跟随系统')
+const activeThemeLabel = computed(() => THEME_OPTIONS.find((option) => option.value === mode.value)?.label ?? t('mini.tpl.follow-system'))
 
 function chooseTheme(value: ThemeMode): void {
   setTheme(value)
 }
 
-const activeFontLabel = computed(() => FONT_OPTIONS.find((option) => option.value === fontScale.value)?.label ?? '标准')
+const activeFontLabel = computed(() => FONT_OPTIONS.find((option) => option.value === fontScale.value)?.label ?? t('mini.tpl.standard'))
 
 function chooseFont(value: FontScale): void {
   setFontScale(value)
@@ -279,7 +279,7 @@ const NOTIFICATION_KINDS: ReadonlyArray<{ value: NotificationPreferenceKind; lab
   { value: 'COLLECT', label: t('mini.common.favorite') },
   { value: 'REPOST', get label() { return t('mini.enums.data.repost') } },
   { value: 'FOLLOW', label: t('mini.common.followingLabel') },
-  { value: 'MENTION', label: '提及' },
+  { value: 'MENTION', label: t('mini.tpl.mentions') },
 ]
 
 const prefState = ref<PagePhase>('loading')
@@ -298,7 +298,7 @@ async function loadPreferences(): Promise<void> {
     for (const kind of preference.mutedKinds) mutedKinds.add(kind)
     prefState.value = 'success'
   } catch (cause) {
-    prefError.value = describePageError(cause, '通知偏好加载失败').text
+    prefError.value = describePageError(cause, t('mini.tpl.failed-to-load-notification-preferences')).text
     prefState.value = 'error'
   }
 }
@@ -329,7 +329,7 @@ async function toggleNotificationKind(kind: NotificationPreferenceKind): Promise
     }
   } catch (cause) {
     // 失败不回滚乐观态（它可能含在途期间的新切换）：toast 后拉服务端事实重同步 UI。
-    Taro.showToast({ title: errorTextOf(cause, '保存失败，设置未生效'), icon: 'none' })
+    Taro.showToast({ title: errorTextOf(cause, t('mini.tpl.save-failed-settings-did-not-apply')), icon: 'none' })
     try {
       const preference = await getNotificationPreferences()
       mutedKinds.clear()
@@ -359,7 +359,7 @@ async function load(): Promise<void> {
     fillFromServer(current as unknown as Record<string, unknown>)
     state.value = 'success'
   } catch (cause) {
-    const info = describePageError(cause, '隐私设置加载失败')
+    const info = describePageError(cause, t('mini.tpl.failed-to-load-privacy-settings'))
     errorText.value = info.text
     errorKind.value = info.kind
     state.value = 'error'
@@ -375,7 +375,7 @@ async function save(): Promise<void> {
     savedAt.value = saved.updatedAt ?? new Date().toISOString()
     state.value = 'success'
   } catch (cause) {
-    saveError.value = errorTextOf(cause, '保存失败，设置未生效，可重试')
+    saveError.value = errorTextOf(cause, t('mini.tpl.save-failed-settings-did-not-apply-you-can-retry'))
     state.value = 'success'
   }
 }

@@ -89,8 +89,8 @@ const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 // 枚举来源：schema FeedbackCreateRequest.category（与 feedback_ticket.kind 词表同源）
 const CATEGORY_OPTIONS: Array<{ value: FeedbackCategory; label: string }> = [
   { value: 'BUG', get label() { return t('mini.enums.data.bug') } },
-  { value: 'SUGGESTION', label: '建议反馈' },
-  { value: 'ABUSE', label: '违规举报' },
+  { value: 'SUGGESTION', label: t('mini.tpl.suggestion') },
+  { value: 'ABUSE', label: t('mini.tpl.violation-report') },
   { value: 'PAYMENT', get label() { return t('mini.enums.data.payment-issue') } },
   { value: 'OTHER', get label() { return t('mini.enums.data.other') } },
 ]
@@ -128,7 +128,7 @@ async function submit(): Promise<void> {
       body: body.value.trim(),
     })
   } catch (cause) {
-    submitError.value = errorTextOf(cause, '反馈提交失败')
+    submitError.value = errorTextOf(cause, t('mini.tpl.failed-to-submit-feedback'))
   } finally {
     submitting.value = false
   }

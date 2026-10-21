@@ -76,7 +76,7 @@ async function reload(): Promise<void> {
     const page = await listFavoriteFolders({ limit: 50 })
     folders.value = page.items as Folder[]
   } catch (cause) {
-    error.value = errorTextOf(cause, '收藏夹加载失败')
+    error.value = errorTextOf(cause, t('mini.tpl.failed-to-load-folders'))
   } finally {
     loading.value = false
   }
@@ -113,7 +113,7 @@ async function confirmCreate(): Promise<void> {
     creating.value = false
     newName.value = ''
   } catch (cause) {
-    error.value = errorTextOf(cause, '创建收藏夹失败')
+    error.value = errorTextOf(cause, t('mini.tpl.failed-to-create-folder'))
   } finally {
     submitting.value = false
   }

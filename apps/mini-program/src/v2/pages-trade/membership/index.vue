@@ -135,7 +135,7 @@ async function load(): Promise<void> {
     }
     state.value = 'ready'
   } catch (cause) {
-    const info = describePageError(cause, '会员信息加载失败，请重试')
+    const info = describePageError(cause, t('mini.tpl.failed-to-load-membership-info-retry'))
     state.value = 'error'
     errorText.value = info.text
     errorKind.value = info.kind
@@ -165,17 +165,17 @@ async function purchase(): Promise<void> {
     if (cashier && !isH5) {
       try {
         await Taro.requestPayment(cashier)
-        purchaseNotice.value = '支付已调起完成，会员将在支付成功后自动生效。'
+        purchaseNotice.value = t('mini.tpl.payment-invoked-membership-activates-after-payme')
       } catch (payCause) {
-        purchaseNotice.value = `支付未完成：${payCause instanceof Error && payCause.message ? payCause.message : t('mini.tpl.cancelled-by-user-or-payment-channel-failure')}。支付意图已创建（单号 ${intent.id}），可稍后重试。`
+        purchaseNotice.value = t('mini.tpl.payment-incomplete-p1-payment-intent-created-no-', { p1: (payCause instanceof Error && payCause.message ? payCause.message : t('mini.tpl.cancelled-by-user-or-payment-channel-failure')), p2: (intent.id) })
       }
     } else {
       // 支付意图已建：状态以服务端为准（通常 PAYING），页面不假装已开通
-      purchaseNotice.value = `支付意图已创建（单号 ${intent.id}，状态 ${intent.status ?? 'PAYING'}）。完成支付后会员自动生效。`
+      purchaseNotice.value = t('mini.tpl.payment-intent-created-no-p1-status-p2-membershi', { p1: (intent.id), p2: (intent.status ?? 'PAYING') })
     }
     await load()
   } catch (cause) {
-    const lines = [errorTextOf(cause, '购买失败，请稍后重试')]
+    const lines = [errorTextOf(cause, t('mini.tpl.purchase-failed-try-again-later'))]
     if (cause instanceof V2ApiError) {
       for (const [key, value] of Object.entries(cause.details ?? {})) {
         if (typeof value === 'string' && value !== '') lines.push(`${key}: ${value}`)

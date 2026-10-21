@@ -31,7 +31,7 @@
     <view v-else class="v2-topic-feed__list">
       <view v-for="item in items" :key="item.id" class="v2-topic-feed__card feige-press" @tap="openDetail(item.id)">
         <view class="v2-topic-feed__card-head">
-          <view class="feige-avatar feige-avatar--md">{{ (item.author?.handle || '同').slice(0, 1).toUpperCase() }}</view>
+          <view class="feige-avatar feige-avatar--md">{{ (item.author?.handle || t('mini.tpl.avatar-fallback')).slice(0, 1).toUpperCase() }}</view>
           <text class="v2-topic-feed__author">{{ item.author?.handle || t('mini.tpl.campus-classmate') }}</text>
           <view v-if="item.author?.verification === 'VERIFIED'" class="feige-i feige-i-verified-blue v2-topic-feed__verified" />
           <!-- 内容状态标签（F3 §5.1 第 8 条）：话题流同样逐条过访问策略，作者本人会看到
@@ -112,7 +112,7 @@ let loadGeneration = 0
 
 async function load(options?: { fresh?: boolean }) {
   if (!topicId.value) {
-    state.value = 'error'; errorText.value = '缺少话题参数'; errorKind.value = 'error'
+    state.value = 'error'; errorText.value = t('mini.tpl.missing-topic-parameter'); errorKind.value = 'error'
     return
   }
   const generation = ++loadGeneration
@@ -205,7 +205,7 @@ async function shareTopic(): Promise<void> {
     return
   }
   const outcome = await copyText(link)
-  Taro.showToast({ title: outcome.copied ? '话题链接已复制' : copyFailureHint(outcome.reason), icon: 'none' })
+  Taro.showToast({ title: outcome.copied ? t('mini.tpl.topic-link-copied') : copyFailureHint(outcome.reason), icon: 'none' })
 }
 
 function goBack() {

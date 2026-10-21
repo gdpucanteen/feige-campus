@@ -174,8 +174,8 @@ type DmScope = 'dm' | 'requests' | 'hidden'
 
 const activeScope = ref<DmScope>('dm')
 const dmScopes: Array<{ value: DmScope; label: string }> = [
-  { value: 'dm', label: '收件箱' },
-  { value: 'requests', label: '请求' },
+  { value: 'dm', label: t('mini.tpl.inbox') },
+  { value: 'requests', label: t('mini.tpl.requests') },
   { value: 'hidden', get label() { return t('mini.enums.data.hidden') } },
 ]
 const SCOPE_QUERY: Record<DmScope, 'INBOX' | 'REQUESTS' | 'HIDDEN' | undefined> = {
@@ -184,13 +184,13 @@ const SCOPE_QUERY: Record<DmScope, 'INBOX' | 'REQUESTS' | 'HIDDEN' | undefined> 
   hidden: 'HIDDEN',
 }
 
-const emptyTitle = computed(() => (activeScope.value === 'dm' ? '暂无私信会话'
-  : activeScope.value === 'requests' ? '暂无陌生消息请求' : '没有已隐藏的请求'))
+const emptyTitle = computed(() => (activeScope.value === 'dm' ? t('mini.tpl.no-dm-conversations-yet')
+  : activeScope.value === 'requests' ? t('mini.tpl.no-message-requests') : t('mini.tpl.no-hidden-requests')))
 
 /** 行内预览：拉黑如实标注，其余用服务端最新消息渲染（撤回为占位文案）。 */
 function previewOf(conversation: DmConversation): string {
-  if (conversation.blocked) return '会话已屏蔽'
-  return conversation.lastMessagePreview || '（无消息内容）'
+  if (conversation.blocked) return t('mini.tpl.conversation-blocked')
+  return conversation.lastMessagePreview || t('mini.tpl.no-message-content')
 }
 
 function switchScope(scope: DmScope): void {
@@ -207,10 +207,10 @@ function openDmNew(): void {
 async function acceptRequest(conversationId: string): Promise<void> {
   try {
     await acceptDmRequest(conversationId)
-    Taro.showToast({ title: '已移入收件箱', icon: 'none' })
+    Taro.showToast({ title: t('mini.tpl.moved-to-inbox'), icon: 'none' })
     void load({ silent: true })
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, '接受失败'), icon: 'none' })
+    Taro.showToast({ title: errorTextOf(cause, t('mini.tpl.failed-to-accept')), icon: 'none' })
   }
 }
 
@@ -219,7 +219,7 @@ async function hideRequest(conversationId: string): Promise<void> {
     await hideDmRequest(conversationId)
     void load({ silent: true })
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, '隐藏失败'), icon: 'none' })
+    Taro.showToast({ title: errorTextOf(cause, t('mini.tpl.failed-to-hide')), icon: 'none' })
   }
 }
 
@@ -228,7 +228,7 @@ async function unhideRequest(conversationId: string): Promise<void> {
     await unhideDmRequest(conversationId)
     void load({ silent: true })
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, '取消隐藏失败'), icon: 'none' })
+    Taro.showToast({ title: errorTextOf(cause, t('mini.tpl.failed-to-unhide')), icon: 'none' })
   }
 }
 
@@ -268,7 +268,7 @@ async function load(options?: { silent?: boolean }): Promise<void> {
     state.value = conversations.value.length === 0 ? 'empty' : 'success'
   } catch (cause) {
     if (!silent) {
-      const info = describePageError(cause, '会话加载失败')
+      const info = describePageError(cause, t('mini.tpl.failed-to-load-conversations'))
       errorText.value = info.text
       errorKind.value = info.kind
       state.value = 'error'

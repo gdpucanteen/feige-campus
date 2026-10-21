@@ -164,7 +164,7 @@
                   </view>
                   <text class="v2-sh-order__goods-price feige-price">¥{{ priceYuanOf(item) }}</text>
                   <view class="v2-sh-order__goods-seller">
-                    <view class="feige-avatar feige-avatar--sm">{{ (item.seller?.handle ?? '卖').slice(0, 1).toUpperCase() }}</view>
+                    <view class="feige-avatar feige-avatar--sm">{{ (item.seller?.handle ?? t('mini.tpl.avatar-fallback-seller')).slice(0, 1).toUpperCase() }}</view>
                     <text class="v2-sh-order__goods-seller-name">{{ item.seller?.handle ?? t('mini.common.unknown') }}</text>
                   </view>
                 </view>
@@ -199,7 +199,7 @@
                   </view>
                   <text class="v2-sh-order__goods-price feige-price">¥{{ priceYuanOf(item) }}</text>
                   <view class="v2-sh-order__goods-seller">
-                    <view class="feige-avatar feige-avatar--sm">{{ (item.seller?.handle ?? '卖').slice(0, 1).toUpperCase() }}</view>
+                    <view class="feige-avatar feige-avatar--sm">{{ (item.seller?.handle ?? t('mini.tpl.avatar-fallback-seller')).slice(0, 1).toUpperCase() }}</view>
                     <text class="v2-sh-order__goods-seller-name">{{ item.seller?.handle ?? t('mini.common.unknown') }}</text>
                   </view>
                 </view>
@@ -226,7 +226,7 @@
               <text class="v2-sh-order__state-chip" :class="{ 'v2-sh-order__state-chip--on': item.state === 'ON_SALE' }">{{ LISTING_STATE_LABELS[item.state] ?? item.state }}</text>
             </view>
             <text class="v2-sh-order__price">{{ priceText(item.priceAmountMinor) }}</text>
-            <text class="v2-sh-order__meta">{{ t('mini.tpl.condition') }} {{ CONDITION_LABELS[item.conditionLevel ?? ''] ?? '-' }} · 发布于 {{ formatDateTime(item.createdAt) }}</text>
+            <text class="v2-sh-order__meta">{{ t('mini.tpl.condition') }} {{ CONDITION_LABELS[item.conditionLevel ?? ''] ?? '-' }} {{ t('mini.tpl.published-at', { p1: formatDateTime(item.createdAt) }) }}</text>
             <view v-if="item.state === 'ON_SALE' || item.state === 'LOCKED'" class="v2-sh-order__row">
               <button
                 v-if="item.state === 'ON_SALE'"
@@ -298,7 +298,7 @@
           <!-- 最近一次支付意图（按订单归属展示；契约视图 = PaymentOrder，状态以服务端为准） -->
           <template v-if="paymentOrder && paymentOrder.bizId === order.id">
             <text class="v2-sh-order__meta">
-              {{ t('mini.tpl.payment-intent') }}{{ PAY_STATUS_LABELS[paymentOrder.status] ?? paymentOrder.status }} · 渠道 {{ PAY_CHANNEL_LABELS[paymentOrder.channel] ?? paymentOrder.channel }} · {{ priceText(paymentOrder.amountMinor) }}
+              {{ t('mini.tpl.payment-intent') }}{{ PAY_STATUS_LABELS[paymentOrder.status] ?? paymentOrder.status }} · {{ t('mini.tpl.channel-label') }} {{ PAY_CHANNEL_LABELS[paymentOrder.channel] ?? paymentOrder.channel }} · {{ priceText(paymentOrder.amountMinor) }}
             </text>
             <text v-if="paymentOrder.expiresAt" class="v2-sh-order__meta">{{ t('mini.tpl.pay-before') }}{{ formatDateTime(paymentOrder.expiresAt) }}</text>
           </template>
@@ -506,11 +506,11 @@
               <text v-if="wantCountTextOfListing(viewingListing)" class="v2-sh-order__goods-want">{{ wantCountTextOfListing(viewingListing) }}</text>
             </view>
             <!-- 交易地点（V76）：卖家声明的当面交易参考点，未声明缺席 -->
-            <text v-if="viewingListing.tradeLocation" class="v2-sh-order__trade-location">{{ t('mini.tpl.trade-location') }}{{ viewingListing.tradeLocation }}（当面交易请以买卖双方约定为准）</text>
+            <text v-if="viewingListing.tradeLocation" class="v2-sh-order__trade-location">{{ t('mini.tpl.trade-location') }}{{ viewingListing.tradeLocation }}{{ t('mini.tpl.trade-location-note-suffix') }}</text>
 
             <!-- 卖家卡：身份 + 学生认证标识 + 相对发布时间 + 成交/评价概览（#4）；点卡片进卖家橱窗（#3），砍价/验货约时间走 DM（契约 source=LISTING） -->
             <view class="v2-sh-order__seller" @tap="openSellerProfile">
-              <view class="feige-avatar feige-avatar--sm">{{ (viewingListing.seller?.handle ?? '卖').slice(0, 1).toUpperCase() }}</view>
+              <view class="feige-avatar feige-avatar--sm">{{ (viewingListing.seller?.handle ?? t('mini.tpl.avatar-fallback-seller')).slice(0, 1).toUpperCase() }}</view>
               <view class="v2-sh-order__seller-info">
                 <view class="v2-sh-order__seller-name-row">
                   <text class="v2-sh-order__seller-name">{{ viewingListing.seller?.handle ?? t('mini.common.unknown') }}</text>
@@ -554,7 +554,7 @@
           <view v-if="commentsError" class="v2-sh-order__more v2-sh-order__more--error" @tap="loadComments(viewingListing.id)">{{ commentsError }} {{ t('mini.tpl.tap-to-retry') }}</view>
           <view v-else-if="comments.length === 0" class="v2-sh-order__hint">{{ t('mini.tpl.no-comments-yet-ask-about-condition-price-or-vie') }}</view>
           <view v-for="entry in comments" :key="entry.id" class="v2-sh-order__comment">
-            <view class="feige-avatar feige-avatar--sm">{{ (entry.author?.handle ?? '同').slice(0, 1).toUpperCase() }}</view>
+            <view class="feige-avatar feige-avatar--sm">{{ (entry.author?.handle ?? t('mini.tpl.avatar-fallback')).slice(0, 1).toUpperCase() }}</view>
             <view class="v2-sh-order__comment-main">
               <view class="v2-sh-order__comment-head">
                 <text class="v2-sh-order__comment-author">{{ entry.author?.handle || t('mini.profile.defaultNickname') }}</text>
@@ -661,7 +661,7 @@
 
         <template v-if="paymentOrder && paymentOrder.bizId === activeOrder.id">
           <text class="v2-sh-order__meta">
-            {{ t('mini.tpl.payment-intent') }}{{ PAY_STATUS_LABELS[paymentOrder.status] ?? paymentOrder.status }} · 渠道 {{ PAY_CHANNEL_LABELS[paymentOrder.channel] ?? paymentOrder.channel }} · {{ priceText(paymentOrder.amountMinor) }}
+            {{ t('mini.tpl.payment-intent') }}{{ PAY_STATUS_LABELS[paymentOrder.status] ?? paymentOrder.status }} · {{ t('mini.tpl.channel-label') }} {{ PAY_CHANNEL_LABELS[paymentOrder.channel] ?? paymentOrder.channel }} · {{ priceText(paymentOrder.amountMinor) }}
           </text>
           <text v-if="paymentOrder.expiresAt" class="v2-sh-order__meta">{{ t('mini.tpl.pay-before') }}{{ formatDateTime(paymentOrder.expiresAt) }}</text>
         </template>

@@ -156,10 +156,10 @@ const ITEM_TYPES = [
 ] as const
 
 const WINDOW_OPTIONS = [
-  { hours: 2, label: '2 小时内' },
-  { hours: 4, label: '4 小时内' },
-  { hours: 8, label: '今天内' },
-  { hours: 24, label: '24 小时内' },
+  { hours: 2, label: t('mini.tpl.within-2-hours') },
+  { hours: 4, label: t('mini.tpl.within-4-hours') },
+  { hours: 8, label: t('mini.tpl.today') },
+  { hours: 24, label: t('mini.tpl.within-24-hours') },
 ] as const
 
 /**
@@ -167,10 +167,10 @@ const WINDOW_OPTIONS = [
  * 参考价只是发单建议，悬赏金额最终由发单人自主定价；服务端只强制起送价 ¥2。
  */
 const DISTANCE_OPTIONS = [
-  { meters: 500, label: '500 米', suggestedYuan: 3 },
-  { meters: 1000, label: '1 公里', suggestedYuan: 4 },
-  { meters: 2000, label: '2 公里', suggestedYuan: 5 },
-  { meters: 5000, label: '5 公里', suggestedYuan: 8 },
+  { meters: 500, label: t('mini.tpl.500-m'), suggestedYuan: 3 },
+  { meters: 1000, label: t('mini.tpl.1-km'), suggestedYuan: 4 },
+  { meters: 2000, label: t('mini.tpl.2-km'), suggestedYuan: 5 },
+  { meters: 5000, label: t('mini.tpl.5-km'), suggestedYuan: 8 },
 ] as const
 
 /**
@@ -297,10 +297,10 @@ const itemValueMinor = computed<number | null>(() => {
 const feeMinor = computed<number | null>(() => parseYuanToMinor(feeYuanText.value))
 
 const feeHint = computed(() => {
-  if (feeMinor.value === null) return `金额必须大于 0，起送价 ¥${MIN_FEE_YUAN}，最多两位小数`
-  if (feeMinor.value < MIN_FEE_YUAN * 100) return `低于起送价 ¥${MIN_FEE_YUAN}，骑手接单广场不会展示该悬赏`
-  if (feeMinor.value > MAX_FEE_YUAN * 100) return `金额超过上限 ¥${MAX_FEE_YUAN}，请调低后再发布`
-  return `预估支付 ${formatMoney(feeMinor.value)}（CNY，平台担保；发布后骑手按此金额接单）`
+  if (feeMinor.value === null) return t('mini.tpl.amount-must-be-0-minimum-p1-up-to-2-decimals', { p1: (MIN_FEE_YUAN) })
+  if (feeMinor.value < MIN_FEE_YUAN * 100) return t('mini.tpl.below-minimum-p1-the-reward-will-not-appear-on-t', { p1: (MIN_FEE_YUAN) })
+  if (feeMinor.value > MAX_FEE_YUAN * 100) return t('mini.tpl.amount-exceeds-the-p1-cap-lower-it-before-publis', { p1: (MAX_FEE_YUAN) })
+  return t('mini.tpl.estimated-payment-p1-cny-platform-escrow-riders-', { p1: (formatMoney(feeMinor.value)) })
 })
 
 const suggestedFeeText = computed(() => {
@@ -312,11 +312,11 @@ function validate(): string {
   if (!pickUpPoint.value.trim()) return t('mini.errandPublish.pickupRequired')
   if (!deliverToPoint.value.trim()) return t('mini.errandPublish.dropoffRequired')
   if (!itemType.value) return t('mini.errandPublish.itemTypeRequired')
-  if (itemValueYuanText.value.trim() && itemValueMinor.value === null) return '价值声明须为不小于 0 的金额'
-  if (itemValueMinor.value !== null && itemValueMinor.value > 500_000) return '价值声明不得超过 ¥5000'
-  if (feeMinor.value === null) return '请填写有效的跑腿费（大于 0 元）'
-  if (feeMinor.value < MIN_FEE_YUAN * 100) return `跑腿费低于起送价 ¥${MIN_FEE_YUAN}`
-  if (feeMinor.value > MAX_FEE_YUAN * 100) return `跑腿费不得超过 ¥${MAX_FEE_YUAN}`
+  if (itemValueYuanText.value.trim() && itemValueMinor.value === null) return t('mini.tpl.declared-value-must-be-a-non-negative-amount')
+  if (itemValueMinor.value !== null && itemValueMinor.value > 500_000) return t('mini.tpl.declared-value-cannot-exceed-5000')
+  if (feeMinor.value === null) return t('mini.tpl.enter-a-valid-errand-fee-greater-than-0')
+  if (feeMinor.value < MIN_FEE_YUAN * 100) return t('mini.tpl.errand-fee-below-minimum-p1', { p1: (MIN_FEE_YUAN) })
+  if (feeMinor.value > MAX_FEE_YUAN * 100) return t('mini.tpl.errand-fee-cannot-exceed-p1', { p1: (MAX_FEE_YUAN) })
   return ''
 }
 
@@ -356,13 +356,13 @@ async function submit(): Promise<void> {
     }, 600)
   } catch (cause) {
     if (cause instanceof V2ApiError && cause.httpStatus === 503) {
-      submitError.value = '本校尚未开通跑腿发单，请联系学校管理员'
+      submitError.value = t('mini.tpl.errand-publishing-is-not-enabled-for-this-campus')
     } else if (cause instanceof V2ApiError && cause.code === 'VALIDATION_FAILED') {
-      submitError.value = cause.message || '填写信息未通过校验，请检查后重试'
+      submitError.value = cause.message || t('mini.tpl.validation-failed-check-the-form-and-retry')
     } else if (cause instanceof V2ApiError && cause.httpStatus === 401) {
-      submitError.value = '登录已过期，请重新登录后再发布'
+      submitError.value = t('mini.tpl.session-expired-sign-in-again-before-publishing')
     } else {
-      submitError.value = errorTextOf(cause, '发布失败，请稍后重试')
+      submitError.value = errorTextOf(cause, t('mini.tpl.publish-failed-try-again-later'))
     }
   } finally {
     submitting.value = false

@@ -534,19 +534,9 @@ describe('迁移页面闸门（批次 1-5）', () => {
     expect(offenders, `仍有未迁 i18n 的页面 .ts 中文：\n${offenders.join('\n')}`).toEqual([])
   })
 
-  it('模板段中文总量 ≤25、脚本级 ≤420，且 top8 页各自 ≤ 登记阈值（第十批收口目标）', () => {
+  it('R-12 收尾门禁：模板段零中文、脚本代码级仅 3 条登记例外（协议正则/数据值）', () => {
     const i18nDir = path.dirname(fileURLToPath(import.meta.url))
     const v2Root = path.resolve(i18nDir, '..')
-    const topTargets: Record<string, number> = {
-      'pages-trade/secondhand-order/index.vue': 8,
-      'pages/content-detail/index.vue': 3,
-      'pages-trade/rider-onboarding/index.vue': 3,
-      'pages-trade/errand-order/index.vue': 1,
-      'pages-trade/listing-publish/index.vue': 1,
-      'pages/feed/index.vue': 2,
-      'pages/auth/index.vue': 2,
-      'pages/publish/index.vue': 2,
-    }
     const collectVue = (dir: string, acc: string[] = []): string[] => {
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
         const full = path.join(dir, entry.name)
@@ -555,42 +545,56 @@ describe('迁移页面闸门（批次 1-5）', () => {
       }
       return acc
     }
-    const sectionCjkLines = (file: string, section: 'template' | 'script'): number => {
+    const sectionLines = (file: string, section: 'template' | 'script'): string[] => {
       const stripped = stripComments(fs.readFileSync(file, 'utf8'))
-      if (section === 'template') {
-        const start = stripped.indexOf('<template>')
-        const end = stripped.lastIndexOf('</template>')
-        if (start < 0 || end < start) return 0
-        return stripped.slice(start, end + 11).split('\n').filter((line) => /[\u4e00-\u9fff]/.test(line)).length
-      }
-      const start = stripped.indexOf('<script')
-      const end = stripped.lastIndexOf('</script>')
-      if (start < 0 || end < start) return 0
-      return stripped.slice(start, end + 9).split('\n').filter((line) => /[\u4e00-\u9fff]/.test(line)).length
+      const start = stripped.indexOf(section === 'template' ? '<template>' : '<script')
+      const end = stripped.lastIndexOf(section === 'template' ? '</template>' : '</script>')
+      if (start < 0 || end < start) return []
+      return stripped.slice(start, end + (section === 'template' ? 11 : 9)).split('\n')
     }
+    // 注释不计债：行内 ` // 注释` 先剥掉再看是否还有中文
+    const stripInlineComment = (line: string): string => {
+      const idx = line.indexOf(' // ')
+      return idx >= 0 ? line.slice(0, idx) : line
+    }
+    // 三条登记例外（均为协议/数据而非展示文案，必须保留中文）：
+    //  1/2. errand-order 解析服务端中文消息的协议正则 `/已关闭在线接单/`、`/剩余\\s*(\\d+)\\s*次/`
+    //  3. listing-publish `CATEGORY_PRESETS` 的中文分类值（作为数据提交/存储，不是文案）
+    const EXCEPTIONS = [
+      /\/已关闭在线接单\//,
+      /剩余\\s\*\(\\d\+\)\\s\*次/,
+      /CATEGORY_PRESETS = \['教材教辅'/,
+    ]
     let templateTotal = 0
-    let scriptTotal = 0
+    let scriptRaw = 0
+    const unlisted: string[] = []
+    const exceptionHits: string[] = []
     for (const file of collectVue(v2Root)) {
       const relative = path.relative(v2Root, file).split(path.sep).join('/')
-      const templateCount = sectionCjkLines(file, 'template')
-      templateTotal += templateCount
-      scriptTotal += sectionCjkLines(file, 'script')
-      const limit = topTargets[relative]
-      if (limit !== undefined) {
-        expect(templateCount, `${relative} 模板段中文行数 ${templateCount} 超过登记阈值 ${limit}`).toBeLessThanOrEqual(limit)
+      const templateCjk = sectionLines(file, 'template').filter((line) => /[\u4e00-\u9fff]/.test(line))
+      templateTotal += templateCjk.length
+      if (templateCjk.length > 0) unlisted.push(`template: ${relative} → ${templateCjk[0]!.trim().slice(0, 80)}`)
+      for (const line of sectionLines(file, 'script')) {
+        if (!/[\u4e00-\u9fff]/.test(line)) continue
+        scriptRaw += 1
+        const code = stripInlineComment(line)
+        if (!/[\u4e00-\u9fff]/.test(code)) continue
+        if (EXCEPTIONS.some((re) => re.test(code))) exceptionHits.push(`${relative} → ${code.trim().slice(0, 90)}`)
+        else unlisted.push(`script: ${relative} → ${code.trim().slice(0, 90)}`)
       }
     }
-    // 第十批目标：模板 45 → ≤25（已达成 18：9 行单字头像回退永久豁免 + 9 行混排为多值/内嵌
-    // 表达式的复杂行，逐行登记在 remaining-hardcoded.md）；脚本 517 → ≤420（已达成 384）。
-    // 剩余脚本均为 unique 人工翻译长尾（无可自动复用项），R-12 建议按台账结论结案。
-    // 排除规则逐类登记于 remaining-hardcoded.md：头像回退（9 行）、复杂混排（9 行）、注释按口径不计。
-    expect(templateTotal, `模板段中文行数为 ${templateTotal}，超过 ≤25 目标`).toBeLessThanOrEqual(25)
-    expect(scriptTotal, `.vue 脚本段中文行数为 ${scriptTotal}，超过 ≤420 目标`).toBeLessThanOrEqual(420)
+    // 模板段零中文（头像首字回退已迁 `mini.tpl.avatar-fallback*`，zh 渲染逐字不变）
+    expect(templateTotal, `模板段仍有中文 ${templateTotal} 行：\n${unlisted.slice(0, 5).join('\n')}`).toBe(0)
+    // 脚本代码级：全部命中登记例外（3 行）；其余一律不许残留
+    expect(exceptionHits.length, `脚本登记例外应恰好 3 行，实际 ${exceptionHits.length}`).toBeLessThanOrEqual(3)
+    expect(unlisted, `仍有未登记脚本中文：\n${unlisted.join('\n')}`).toEqual([])
+    // 行内注释不算债（口径=去注释行）；原始计数保留信息性上限，防止注释爆炸式增长掩盖回归
+    expect(scriptRaw, `.vue 脚本段含注释中文行数 ${scriptRaw} 异常偏多`).toBeLessThanOrEqual(30)
     // 参数化/迁移 key 必须真实存在（避免缺键显示 key 原文）；参数占位一致性由 check-params 门禁复核。
-    expect(flattenKeys(zhCN.mini.tpl ?? {}).length).toBeGreaterThanOrEqual(600)
+    expect(flattenKeys(zhCN.mini.tpl ?? {}).length).toBeGreaterThanOrEqual(1000)
     expect(flattenKeys(zhCN.mini.enums?.data ?? {}).length).toBeGreaterThanOrEqual(120)
-    // 渲染等价兜底：随机抽查参数化 key 在四语言都存在（缺键会回退 zh，不能静默丢文案）
-    const tplKeys = ['mini.tpl.answer-placeholder', 'mini.tpl.option-placeholder']
+    // 渲染等价兜底：参数化 key 在四语言都存在（缺键会回退 zh，不能静默丢文案）
+    const tplKeys = ['mini.tpl.answer-placeholder', 'mini.tpl.option-placeholder', 'mini.tpl.remaining-time', 'mini.tpl.payment-summary']
     for (const key of tplKeys) {
       for (const lang of ['en-US', 'zh-TW', 'ja-JP'] as const) {
         const local = key.slice('mini.'.length)

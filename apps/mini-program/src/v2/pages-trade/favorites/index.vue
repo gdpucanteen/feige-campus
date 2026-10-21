@@ -178,7 +178,7 @@ async function load(): Promise<void> {
     hasMore.value = page.hasMore && page.nextCursor !== null
     state.value = folders.value.length > 0 ? 'success' : 'empty'
   } catch (cause) {
-    const info = describePageError(cause, '收藏夹加载失败')
+    const info = describePageError(cause, t('mini.tpl.failed-to-load-folders'))
     errorText.value = info.text
     errorKind.value = info.kind
     state.value = 'error'
@@ -222,7 +222,7 @@ async function openFolder(folder: FavoriteFolder): Promise<void> {
     await backfillContentTitles(page.items)
   } catch (cause) {
     if (generation !== folderGeneration.value) return
-    folderItemsError.value = errorTextOf(cause, '收藏条目加载失败')
+    folderItemsError.value = errorTextOf(cause, t('mini.tpl.failed-to-load-favorite-items'))
   } finally {
     if (generation === folderGeneration.value) folderItemsLoading.value = false
   }
@@ -247,7 +247,7 @@ async function loadMoreItems(): Promise<void> {
   } catch (cause) {
     if (generation !== folderGeneration.value) return
     // 翻页错误单独承载：已加载条目保持可见，只在"加载更多"行提示可重试。
-    folderItemsMoreError.value = errorTextOf(cause, '加载更多条目失败')
+    folderItemsMoreError.value = errorTextOf(cause, t('mini.tpl.failed-to-load-more-items'))
   } finally {
     if (generation === folderGeneration.value) folderItemsLoadingMore.value = false
   }
@@ -274,13 +274,13 @@ function openItem(item: FavoriteItem): void {
 async function manageFolder(folder: FavoriteFolder): Promise<void> {
   const isPublic = folder.visibility === 'PUBLIC'
   const choice = await Taro.showActionSheet({
-    itemList: ['重命名', isPublic ? '设为私密' : '设为公开', t('mini.tpl.delete-folder')],
+    itemList: [t('mini.tpl.rename'), isPublic ? t('mini.tpl.make-private') : t('mini.tpl.make-public'), t('mini.tpl.delete-folder')],
   })
   if (choice.tapIndex === 0) {
     // editable/placeholderText 是微信端支持的扩展字段，当前 @tarojs/taro 的 Option 类型未收录：
     // 传参处收窄断言，读取处按返回结构取 content——不改运行时行为，只补类型口径
     const edited = await Taro.showModal({
-      title: '重命名收藏夹', editable: true, placeholderText: folder.name,
+      title: t('mini.tpl.rename-folder'), editable: true, placeholderText: folder.name,
     } as Taro.showModal.Option)
     const name = (edited as { content?: string }).content?.trim()
     if (!edited.confirm || !name || name === folder.name) return
@@ -289,7 +289,7 @@ async function manageFolder(folder: FavoriteFolder): Promise<void> {
       folders.value = folders.value.map((entry) => (entry.id === folder.id ? updated : entry))
       if (selectedFolder.value?.id === folder.id) selectedFolder.value = updated
     } catch (cause) {
-      Taro.showToast({ title: errorTextOf(cause, '重命名失败'), icon: 'none' })
+      Taro.showToast({ title: errorTextOf(cause, t('mini.tpl.rename-failed')), icon: 'none' })
     }
     return
   }
@@ -299,14 +299,14 @@ async function manageFolder(folder: FavoriteFolder): Promise<void> {
       folders.value = folders.value.map((entry) => (entry.id === folder.id ? updated : entry))
       if (selectedFolder.value?.id === folder.id) selectedFolder.value = updated
     } catch (cause) {
-      Taro.showToast({ title: errorTextOf(cause, '可见性修改失败'), icon: 'none' })
+      Taro.showToast({ title: errorTextOf(cause, t('mini.tpl.failed-to-change-visibility')), icon: 'none' })
     }
     return
   }
   if (choice.tapIndex === 2) {
     const confirmed = await Taro.showModal({
       get title() { return t('mini.enums.data.delete-folder') },
-      content: `「${folder.name}」及其中 ${folder.itemCount} 条收藏将被移除`,
+      content: t('mini.tpl.p1-and-its-p2-favorites-will-be-removed', { p1: (folder.name), p2: (folder.itemCount) }),
     })
     if (!confirmed.confirm) return
     try {
@@ -329,7 +329,7 @@ async function manageFolder(folder: FavoriteFolder): Promise<void> {
  */
 async function removeItem(item: FavoriteItem): Promise<void> {
   if (removingItemId.value) return
-  const confirmed = await Taro.showModal({ title: t('mini.tpl.remove-from-favorites'), content: '将从该收藏夹移除这条内容' })
+  const confirmed = await Taro.showModal({ title: t('mini.tpl.remove-from-favorites'), content: t('mini.tpl.this-item-will-be-removed-from-the-folder') })
   if (!confirmed.confirm) return
   removingItemId.value = item.id
   try {
@@ -341,9 +341,9 @@ async function removeItem(item: FavoriteItem): Promise<void> {
       folders.value = folders.value.map((entry) =>
         entry.id === folder.id ? { ...entry, itemCount: Math.max(0, (entry.itemCount ?? 1) - 1) } : entry)
     }
-    Taro.showToast({ title: '已取消收藏', icon: 'none' })
+    Taro.showToast({ title: t('mini.tpl.removed-from-favorites'), icon: 'none' })
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, '取消收藏失败'), icon: 'none' })
+    Taro.showToast({ title: errorTextOf(cause, t('mini.tpl.failed-to-remove-favorite')), icon: 'none' })
   } finally {
     removingItemId.value = ''
   }
@@ -364,7 +364,7 @@ async function createFolder(): Promise<void> {
     newFolderName.value = ''
     await load()
   } catch (cause) {
-    createError.value = errorTextOf(cause, '收藏夹创建失败')
+    createError.value = errorTextOf(cause, t('mini.tpl.failed-to-create-folder-2'))
   } finally {
     creating.value = false
   }

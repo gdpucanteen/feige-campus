@@ -256,7 +256,7 @@ async function load(options?: { silent?: boolean }): Promise<void> {
   } catch (cause) {
     if (generation !== listGeneration) return
     if (!silent) {
-      const info = describePageError(cause, '通知加载失败')
+      const info = describePageError(cause, t('mini.tpl.failed-to-load-notifications'))
       errorText.value = info.text
       errorKind.value = info.kind
       state.value = 'error'
@@ -400,9 +400,9 @@ async function markAll(): Promise<void> {
     }
     items.value = items.value.map((item) => ({ ...item, read: true }))
     if (unreadOnly.value) await load()
-    Taro.showToast({ title: `已读 ${receipt.markedCount} 条`, icon: 'none' })
+    Taro.showToast({ title: t('mini.tpl.p1-marked-read', { p1: (receipt.markedCount) }), icon: 'none' })
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, '全部已读失败'), icon: 'none' })
+    Taro.showToast({ title: errorTextOf(cause, t('mini.tpl.failed-to-mark-all-read')), icon: 'none' })
   } finally {
     markingAll.value = false
   }

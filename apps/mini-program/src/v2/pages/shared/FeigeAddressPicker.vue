@@ -194,7 +194,7 @@ async function refresh(): Promise<void> {
     entries.value = page.items
     loaded.value = true
   } catch (cause) {
-    loadError.value = errorTextOf(cause, '地址加载失败，请重试')
+    loadError.value = errorTextOf(cause, t('mini.tpl.failed-to-load-addresses-retry'))
   } finally {
     loading.value = false
   }
@@ -232,7 +232,7 @@ async function pin(entry: AddressBookEntry): Promise<void> {
     swipedId.value = null
   } catch (cause) {
     formError.value = ''
-    uniShowToast(errorTextOf(cause, '置顶失败，请稍后重试'))
+    uniShowToast(errorTextOf(cause, t('mini.tpl.failed-to-pin-try-again-later')))
   } finally {
     working.value = false
   }
@@ -242,7 +242,7 @@ async function remove(entry: AddressBookEntry): Promise<void> {
   if (working.value) return
   const confirmed = await Taro.showModal({
     get title() { return t('mini.enums.data.delete-address') },
-    content: `确定删除「${entry.pointName}」吗？删除后不可恢复。`,
+    content: t('mini.tpl.delete-p1-this-cannot-be-undone', { p1: (entry.pointName) }),
     confirmText: t('mini.common.delete'),
     get cancelText() { return t('mini.enums.data.not-now') },
     confirmColor: '#ed4956',
@@ -254,7 +254,7 @@ async function remove(entry: AddressBookEntry): Promise<void> {
     entries.value = entries.value.filter((item) => item.id !== entry.id)
     swipedId.value = null
   } catch (cause) {
-    uniShowToast(errorTextOf(cause, '删除失败，请稍后重试'))
+    uniShowToast(errorTextOf(cause, t('mini.tpl.failed-to-delete-try-again-later')))
   } finally {
     working.value = false
   }
@@ -333,12 +333,12 @@ async function save(): Promise<void> {
   if (working.value) return
   const pointName = form.value.pointName.trim()
   if (!pointName) {
-    formError.value = '请填写地点名称'
+    formError.value = t('mini.tpl.please-enter-a-place-name')
     return
   }
   const phone = form.value.phone.trim()
   if (phone && !/^[0-9]{5,20}$/.test(phone)) {
-    formError.value = '联系电话须为 5~20 位数字'
+    formError.value = t('mini.tpl.phone-must-be-5-20-digits')
     return
   }
   working.value = true
@@ -366,9 +366,9 @@ async function save(): Promise<void> {
 }
 
 function saveErrorTextOf(cause: unknown): string {
-  const text = errorTextOf(cause, '保存失败，请稍后重试')
-  if (text.includes('QUOTA_EXCEEDED')) return '地址簿最多保存 50 条，请先删除不用的地址'
-  if (text.includes('CONFLICT')) return '地址已被修改，请返回列表后重试'
+  const text = errorTextOf(cause, t('mini.tpl.save-failed-try-again-later'))
+  if (text.includes('QUOTA_EXCEEDED')) return t('mini.tpl.address-book-holds-at-most-50-entries-delete-unu')
+  if (text.includes('CONFLICT')) return t('mini.tpl.address-changed-return-to-the-list-and-retry')
   return text
 }
 
@@ -379,7 +379,7 @@ function uniShowToast(title: string): void {
 // ---------- 展示 ----------
 
 function avatarChar(entry: AddressBookEntry): string {
-  return (entry.contactName ?? entry.pointName).trim().charAt(0).toUpperCase() || '址'
+  return (entry.contactName ?? entry.pointName).trim().charAt(0).toUpperCase() || t('mini.tpl.address-fallback')
 }
 
 function subOf(entry: AddressBookEntry): string {

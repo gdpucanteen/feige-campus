@@ -58,7 +58,7 @@
 
       <text v-if="sqLoadError" class="v2-security__field-error">{{ sqLoadError }}</text>
       <text v-else class="v2-security__card-hint">
-        {{ sqEnrolledKeys.length >= 2 ? `已登记 ${sqEnrolledKeys.length} 题，找回通道已就绪` : t('mini.tpl.not-registered-at-least-2-questions-required') }}
+        {{ sqEnrolledKeys.length >= 2 ? t('mini.tpl.security-enrolled', { p1: sqEnrolledKeys.length }) : t('mini.tpl.not-registered-at-least-2-questions-required') }}
       </text>
 
       <view class="v2-security__field">
@@ -143,7 +143,7 @@
               {{ session.deviceName || t('mini.tpl.unnamed-device') }}<text v-if="session.current">{{ t('mini.tpl.current-device') }}</text>
             </text>
             <text class="v2-security__session-meta">
-              {{ sessionStatusLabel(session) }}<template v-if="session.createdAt"> · 登录于 {{ formatDateTime(session.createdAt) }}</template>
+              {{ sessionStatusLabel(session) }}<template v-if="session.createdAt"> {{ t('mini.tpl.signed-in-at', { p1: formatDateTime(session.createdAt) }) }}</template>
             </text>
           </view>
           <button
@@ -239,7 +239,7 @@ async function loadSessions(): Promise<void> {
     sessions.value = page.items
     sessionsState.value = 'ready'
   } catch (cause) {
-    sessionsError.value = errorTextOf(cause, '设备会话加载失败，请稍后重试')
+    sessionsError.value = errorTextOf(cause, t('mini.tpl.failed-to-load-device-sessions-try-again-later'))
     sessionsState.value = 'error'
   }
 }
@@ -254,7 +254,7 @@ async function confirmRevoke(session: DeviceSession): Promise<void> {
   if (revokingId.value) return
   const confirmed = await Taro.showModal({
     get title() { return t('mini.enums.data.sign-out-this-device') },
-    content: `确定要让「${session.deviceName || t('mini.tpl.unnamed-device')}」退出登录吗？`,
+    content: t('mini.tpl.sign-out-p1', { p1: (session.deviceName || t('mini.tpl.unnamed-device')) }),
   }).then((res) => Boolean(res?.confirm)).catch(() => false)
   if (!confirmed) return
 
@@ -271,7 +271,7 @@ async function confirmRevoke(session: DeviceSession): Promise<void> {
     }
     await loadSessions()
   } catch (cause) {
-    sessionActionError.value = errorTextOf(cause, '退出该设备失败，请稍后重试')
+    sessionActionError.value = errorTextOf(cause, t('mini.tpl.failed-to-sign-out-this-device-try-again-later'))
   } finally {
     revokingId.value = ''
   }
@@ -287,10 +287,10 @@ function overLong(value: string): boolean {
 }
 
 function outcomeOf(result: { revokedOtherSessions: number; currentSessionKept: boolean }): string {
-  if (!result.currentSessionKept) return '密码已修改，当前登录已失效，请重新登录'
+  if (!result.currentSessionKept) return t('mini.tpl.password-changed-current-session-expired-sign-in')
   return result.revokedOtherSessions > 0
-    ? `密码已修改，已退出其它 ${result.revokedOtherSessions} 台设备`
-    : '密码已修改，其它设备本来就没有登录中的会话'
+    ? t('mini.tpl.password-changed-signed-out-p1-other-devices', { p1: (result.revokedOtherSessions) })
+    : t('mini.tpl.password-changed-other-devices-had-no-active-ses')
 }
 
 async function submit(): Promise<void> {
@@ -299,11 +299,11 @@ async function submit(): Promise<void> {
   lockRiskText.value = ''
   outcomeText.value = ''
   if (!form.currentPassword || !form.newPassword) {
-    formError.value = '当前密码与新密码都要填写'
+    formError.value = t('mini.tpl.enter-both-current-and-new-passwords')
     return
   }
   if (overLong(form.currentPassword) || overLong(form.newPassword)) {
-    formError.value = `密码长度不得超过 ${PASSWORD_MAX_LENGTH} 位（服务端会直接拒绝，不会截断后保存）`
+    formError.value = t('mini.tpl.password-cannot-exceed-p1-characters-server-reje', { p1: (PASSWORD_MAX_LENGTH) })
     return
   }
   formError.value = ''
@@ -321,9 +321,9 @@ async function submit(): Promise<void> {
       await Taro.redirectTo({ url: '/v2/pages/auth/index' })
     }
   } catch (cause) {
-    errorText.value = errorTextOf(cause, '密码修改失败，请稍后重试')
+    errorText.value = errorTextOf(cause, t('mini.tpl.failed-to-change-password-try-again-later'))
     if (cause instanceof V2ApiError && cause.code === 'AUTH_INVALID_CREDENTIALS') {
-      lockRiskText.value = '当前密码连续输错会触发账号锁定，稍后再试或走找回密码'
+      lockRiskText.value = t('mini.tpl.repeated-wrong-passwords-lock-the-account-try-la')
     }
   } finally {
     submitting.value = false
@@ -352,7 +352,7 @@ async function loadSq(): Promise<void> {
     sqCatalog.value = status.catalog
     sqEnrolledKeys.value = [...status.enrolledKeys]
   } catch (cause) {
-    sqLoadError.value = errorTextOf(cause, '密保问题目录加载失败，请稍后重试')
+    sqLoadError.value = errorTextOf(cause, t('mini.tpl.failed-to-load-security-questions-try-again-late'))
   }
 }
 
@@ -405,7 +405,7 @@ async function submitSq(): Promise<void> {
     await Taro.showToast({ title: t('mini.tpl.security-questions-enrolled'), icon: 'success' })
     await loadSq()
   } catch (cause) {
-    sqError.value = errorTextOf(cause, '密保登记失败，请稍后重试')
+    sqError.value = errorTextOf(cause, t('mini.tpl.failed-to-register-security-questions-try-again-'))
   } finally {
     sqBusy.value = false
   }

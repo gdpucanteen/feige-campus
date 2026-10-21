@@ -231,8 +231,8 @@ function applyPage(items: UserAnnouncement[] | UserActivity[] | Board[], append:
 // 公告时间：publishedAt 是可选字段（契约：没发布过时刻就没有这格），缺失时如实显示创建时间并标注
 function announcementTimeOf(item: UserAnnouncement): string {
   return item.publishedAt
-    ? `发布于 ${formatDateTime(item.publishedAt)}`
-    : `创建于 ${formatDateTime(item.createdAt)}（无发布时间）`
+    ? t('mini.tpl.published-p1-2', { p1: (formatDateTime(item.publishedAt)) })
+    : t('mini.tpl.created-p1-no-publish-time', { p1: (formatDateTime(item.createdAt)) })
 }
 
 function activityStateLabel(activityState: UserActivity['state']): string {
@@ -265,7 +265,7 @@ async function load(): Promise<void> {
     state.value = (page?.items.length ?? 0) > 0 ? 'success' : 'empty'
   } catch (cause) {
     if (generation !== loadGeneration) return
-    const info = describePageError(cause, '校园信息加载失败')
+    const info = describePageError(cause, t('mini.tpl.failed-to-load-campus-info'))
     errorText.value = info.text
     errorKind.value = info.kind
     state.value = 'error'

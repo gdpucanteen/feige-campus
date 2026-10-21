@@ -131,11 +131,11 @@ function followTimeOf(iso: string | undefined): string {
   if (!Number.isFinite(then)) return ''
   const diff = Date.now() - then
   if (diff < 60_000) return t('mini.tpl.just-now')
-  if (diff < 3_600_000) return `关注于 ${Math.floor(diff / 60_000)} 分钟前`
-  if (diff < 86_400_000) return `关注于 ${Math.floor(diff / 3_600_000)} 小时前`
-  if (diff < 7 * 86_400_000) return `关注于 ${Math.floor(diff / 86_400_000)} 天前`
+  if (diff < 3_600_000) return t('mini.tpl.followed-p1-min-ago', { p1: (Math.floor(diff / 60_000)) })
+  if (diff < 86_400_000) return t('mini.tpl.followed-p1-h-ago', { p1: (Math.floor(diff / 3_600_000)) })
+  if (diff < 7 * 86_400_000) return t('mini.tpl.followed-p1-days-ago', { p1: (Math.floor(diff / 86_400_000)) })
   const date = new Date(then)
-  return `关注于 ${date.getMonth() + 1} 月 ${date.getDate()} 日`
+  return t('mini.tpl.followed-on-p1-p2', { p1: (date.getMonth() + 1), p2: (date.getDate()) })
 }
 
 function openProfile(targetUserId: string): void {
@@ -161,7 +161,7 @@ async function load(): Promise<void> {
     state.value = items.value.length > 0 ? 'success' : 'empty'
   } catch (cause) {
     if (generation !== loadGeneration) return
-    const info = describePageError(cause, '列表加载失败')
+    const info = describePageError(cause, t('mini.tpl.failed-to-load-list'))
     errorText.value = info.text
     errorKind.value = info.kind
     state.value = 'error'
@@ -198,7 +198,7 @@ async function unfollow(entry: Follow): Promise<void> {
     items.value = items.value.filter((row) => row.userId !== entry.userId)
     Taro.showToast({ title: t('mini.common.unfollowed'), icon: 'none' })
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, '取消关注失败'), icon: 'none' })
+    Taro.showToast({ title: errorTextOf(cause, t('mini.tpl.failed-to-unfollow')), icon: 'none' })
   } finally {
     pendingId.value = ''
   }
@@ -211,9 +211,9 @@ async function followBack(entry: Follow): Promise<void> {
   try {
     await setFollow({ targetUserId: entry.userId, follow: true })
     followedBackIds.value = new Set([...followedBackIds.value, entry.userId])
-    Taro.showToast({ title: '已回关', icon: 'none' })
+    Taro.showToast({ title: t('mini.tpl.followed-back'), icon: 'none' })
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, '回关失败'), icon: 'none' })
+    Taro.showToast({ title: errorTextOf(cause, t('mini.tpl.failed-to-follow-back')), icon: 'none' })
   } finally {
     pendingId.value = ''
   }

@@ -215,18 +215,18 @@ const hotTopics = ref<TopicSummary[]>([])
 
 /** 输入框提示按域区分：用户域搜的是昵称/handle，不是内容关键词（F4 搜索三维度）。 */
 const placeholder = computed(() => {
-  if (scope.value === 'goods') return '搜索闲置商品标题'
-  return scope.value === 'user' ? t('mini.tpl.search-by-nickname') : '搜索内容关键词'
+  if (scope.value === 'goods') return t('mini.tpl.search-secondhand-titles')
+  return scope.value === 'user' ? t('mini.tpl.search-by-nickname') : t('mini.tpl.search-content-keywords')
 })
 
 /** 空态标题按域区分：未搜索给引导语，搜索过给"没找到"。 */
 const emptyTitle = computed(() => {
   if (!searched.value) {
-    if (scope.value === 'goods') return '输入关键词搜索闲置'
-    return scope.value === 'user' ? '输入昵称搜索用户' : '输入关键词搜索内容'
+    if (scope.value === 'goods') return t('mini.tpl.enter-keywords-to-search-listings')
+    return scope.value === 'user' ? t('mini.tpl.enter-a-nickname-to-search-users') : t('mini.tpl.enter-keywords-to-search-content')
   }
-  if (scope.value === 'goods') return '没有找到相关闲置'
-  return scope.value === 'user' ? '没有找到相关用户' : '没有找到相关内容'
+  if (scope.value === 'goods') return t('mini.tpl.no-matching-listings-2')
+  return scope.value === 'user' ? t('mini.tpl.no-matching-users') : t('mini.tpl.no-matching-content')
 })
 
 async function loadHotTopics(): Promise<void> {
@@ -343,7 +343,7 @@ async function handleSearch(): Promise<void> {
     state.value = page.items.length === 0 ? 'empty' : 'success'
   } catch (cause) {
     if (generation !== searchGeneration) return
-    const info = describePageError(cause, '搜索失败，请稍后重试')
+    const info = describePageError(cause, t('mini.tpl.search-failed-try-again-later'))
     errorText.value = info.text
     errorKind.value = info.kind
     state.value = 'error'

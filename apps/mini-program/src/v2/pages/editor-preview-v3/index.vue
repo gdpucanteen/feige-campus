@@ -281,7 +281,7 @@ function onWindowMessage(event: MessageEvent<unknown>): void {
   acceptArmInsert(event.data)
 }
 function onAction(payload: { actionId: string }): void {
-  actionMessage.value = `预览动作：${payload.actionId}`
+  actionMessage.value = t('mini.tpl.preview-action-p1', { p1: (payload.actionId) })
   if (actionTimer) clearTimeout(actionTimer)
   actionTimer = setTimeout(() => { actionMessage.value = '' }, 1800)
 }

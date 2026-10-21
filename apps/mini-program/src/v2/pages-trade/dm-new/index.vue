@@ -122,7 +122,7 @@ async function search(): Promise<void> {
     state.value = results.value.length > 0 ? 'success' : 'empty'
   } catch (cause) {
     if (loadedQuery.value !== prefix) return
-    const info = describePageError(cause, '搜索失败')
+    const info = describePageError(cause, t('mini.tpl.search-failed'))
     errorText.value = info.text
     errorKind.value = info.kind
     state.value = 'error'
@@ -138,7 +138,7 @@ async function openWith(user: UserSummary): Promise<void> {
     const conversation = await createDmConversation({ peerUserId: user.userId, source: 'SEARCH' })
     void Taro.redirectTo?.({ url: `/v2/pages/chat/index?id=${conversation.id}` })
   } catch (cause) {
-    openError.value = errorTextOf(cause, '无法发起私信')
+    openError.value = errorTextOf(cause, t('mini.tpl.cannot-start-a-dm'))
   } finally {
     opening.value = false
   }

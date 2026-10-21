@@ -238,7 +238,7 @@
     <view v-else class="v2-auth__panel">
       <view class="feige-card v2-auth__card v2-auth__card--me">
         <view class="feige-avatar feige-avatar--lg v2-auth__me-avatar">
-          <text>{{ (currentUser?.nickname || '同').slice(0, 1) }}</text>
+          <text>{{ (currentUser?.nickname || t('mini.tpl.avatar-fallback')).slice(0, 1) }}</text>
         </view>
         <view class="v2-auth__me-main">
           <text class="v2-auth__nickname">{{ currentUser?.nickname }}</text>
@@ -415,7 +415,7 @@ async function handleRecoverChallenge(): Promise<void> {
   const phone = recoverForm.value.phone.trim()
   const fullName = recoverForm.value.fullName.trim()
   if (!phone || !fullName) {
-    errorText.value = '手机号与全名都要填写'
+    errorText.value = t('mini.tpl.phone-and-full-name-are-required')
     state.value = 'empty'
     return
   }
@@ -434,7 +434,7 @@ async function handleRecoverChallenge(): Promise<void> {
     }, { skipRetry: true })
     recoverAnswers.value = {}
   } catch (cause) {
-    errorText.value = errorTextOf(cause, '身份核验未通过，请检查手机号与全名')
+    errorText.value = errorTextOf(cause, t('mini.tpl.identity-verification-failed-check-your-phone-nu'))
     state.value = 'empty'
     // 挑战验证码一次性：失败后重拉。
     await loadRecoverCaptcha()
@@ -451,12 +451,12 @@ async function handleRecoverReset(): Promise<void> {
     answer: (recoverAnswers.value[question.key] ?? '').trim(),
   }))
   if (answers.some(answer => answer.answer === '')) {
-    errorText.value = '请作答全部密保问题'
+    errorText.value = t('mini.tpl.please-answer-all-security-questions')
     state.value = 'empty'
     return
   }
   if (recoverNewPassword.value.length < 8) {
-    errorText.value = '新密码至少 8 位'
+    errorText.value = t('mini.tpl.new-password-must-be-at-least-8-characters')
     state.value = 'empty'
     return
   }
@@ -470,11 +470,11 @@ async function handleRecoverReset(): Promise<void> {
     recoverNewPassword.value = ''
     recoverChallenge.value = null
     identifier.value = recoverForm.value.phone.trim()
-    await Taro.showToast({ title: '密码已重置，请用新密码登录', icon: 'none' })
+    await Taro.showToast({ title: t('mini.tpl.password-reset-sign-in-with-the-new-password'), icon: 'none' })
     mode.value = 'login'
     void loadCaptcha()
   } catch (cause) {
-    errorText.value = errorTextOf(cause, '密保答案不正确或挑战已失效')
+    errorText.value = errorTextOf(cause, t('mini.tpl.security-answers-are-incorrect-or-the-challenge-'))
     // 答案错误计入预算，且验证码已随挑战流程走完——重置失败留在当前步让用户重试作答。
   } finally {
     recoverBusy.value = false
@@ -546,7 +546,7 @@ async function handleNearestCampus(): Promise<void> {
       }))
       .sort((a, b) => a.distanceKm - b.distanceKm)
     if (ranked.length === 0) {
-      await Taro.showToast({ title: '校区坐标未配置，请手动选择', icon: 'none' })
+      await Taro.showToast({ title: t('mini.tpl.campus-coordinates-are-not-configured-choose-man'), icon: 'none' })
       return
     }
     campuses.value = [
@@ -555,7 +555,7 @@ async function handleNearestCampus(): Promise<void> {
     ]
     selectedSchoolId.value = ranked[0].campus.tenantId
   } catch {
-    await Taro.showToast({ title: '未授权定位，请手动选择校区', icon: 'none' })
+    await Taro.showToast({ title: t('mini.tpl.location-not-authorized-choose-a-campus-manually'), icon: 'none' })
   } finally {
     locating.value = false
   }
@@ -588,7 +588,7 @@ async function handleRegister(): Promise<void> {
     : manualSchoolId.value.trim()
   if (chosenSchoolId === null || !/^[0-9]+$/.test(chosenSchoolId)) {
     registerOk.value = false
-    registerFeedback.value = '请先选择校区'
+    registerFeedback.value = t('mini.tpl.choose-a-campus-first')
     return
   }
   registering.value = true
@@ -602,7 +602,7 @@ async function handleRegister(): Promise<void> {
       homeSchoolId: chosenSchoolId,
     }, { skipRetry: true })
     registerOk.value = true
-    registerFeedback.value = '注册成功，请登录'
+    registerFeedback.value = t('mini.tpl.signed-up-please-sign-in')
     identifier.value = regForm.value.phone.trim()
     credential.value = ''
     regForm.value = { phone: '', nickname: '', credential: '' }
@@ -611,7 +611,7 @@ async function handleRegister(): Promise<void> {
     mode.value = 'login'
   } catch (cause) {
     registerOk.value = false
-    registerFeedback.value = errorTextOf(cause, '注册失败，请稍后重试')
+    registerFeedback.value = errorTextOf(cause, t('mini.tpl.sign-up-failed-try-again-later'))
   } finally {
     registering.value = false
   }
@@ -656,16 +656,16 @@ const isPendingVerification = computed(() => verificationStatus.value === 'PENDI
 /** PENDING 期间材料卡片常驻：有可用槽位 → 直传；没有/过期 → 重签入口。 */
 const showMaterialCard = computed(() => isPendingVerification.value && materialState.value !== 'done')
 const slotUsable = computed(() => activeSlot.value !== null && !slotExpired.value)
-const slotMissingLabel = computed(() => (slotExpired.value ? '上传链接已过期，可重新获取' : '尚未获取到材料上传链接，可重新获取'))
+const slotMissingLabel = computed(() => (slotExpired.value ? t('mini.tpl.upload-link-expired-you-can-fetch-it-again') : t('mini.tpl.no-material-upload-link-yet-fetch-it-again')))
 
 const uploadWindowLabel = computed(() => {
   const expiresAt = activeSlot.value?.uploadExpiresAt
-  return expiresAt ? `选择并上传证明材料（有效期至 ${formatDateTime(expiresAt)}）` : '选择并上传证明材料'
+  return expiresAt ? t('mini.tpl.select-and-upload-documents-valid-until-p1', { p1: (formatDateTime(expiresAt)) }) : t('mini.tpl.select-and-upload-proof-materials')
 })
 
 const materialButtonLabel = computed(() => {
   if (materialState.value === 'uploading') return t('mini.tpl.uploading')
-  return materialState.value === 'failed' ? '重新选择并上传' : '选择图片并上传'
+  return materialState.value === 'failed' ? t('mini.tpl.select-and-upload-again') : t('mini.tpl.select-an-image-and-upload')
 })
 
 /**
@@ -675,7 +675,7 @@ const materialButtonLabel = computed(() => {
 function materialUploadErrorText(cause: unknown): string {
   const raw = cause instanceof Error ? cause.message : String(cause)
   if (/HTTP\s*(403|404|410)/.test(raw)) {
-    return `${raw}。上传链接已失效：可重新获取上传链接后重试`
+    return t('mini.tpl.p1-upload-link-expired-fetch-a-new-link-and-retr', { p1: (raw) })
   }
   return raw || t('mini.tpl.failed-to-upload-materials-retry')
 }
@@ -695,7 +695,7 @@ async function handleReissueUploadUrl(): Promise<void> {
     materialState.value = 'idle'
     materialError.value = ''
   } catch (cause) {
-    reissueError.value = errorTextOf(cause, '获取上传链接失败，请稍后重试')
+    reissueError.value = errorTextOf(cause, t('mini.tpl.failed-to-get-the-upload-link-try-again-later'))
   } finally {
     reissuing.value = false
   }
@@ -727,14 +727,14 @@ async function chooseAndUploadMaterial(): Promise<void> {
     if (feigeH5Runtime) {
       // H5：直传对象存储预签名地址被页面 CSP 拦，改由服务端同源代写同一 evidenceRef
       const verificationId = verification.value?.id
-      if (!verificationId) throw new Error('认证记录缺失，无法上传材料，请刷新页面后重试')
+      if (!verificationId) throw new Error(t('mini.tpl.verification-record-missing-refresh-the-page-and'))
       await uploadVerificationEvidenceBytes(verificationId, bytes, mimeType)
     } else {
       await putBytesToUploadUrl(uploadUrl, bytes, mimeType)
     }
     materialState.value = 'done'
     verifyOk.value = true
-    verifyFeedback.value = '材料已上传，等待学校审核'
+    verifyFeedback.value = t('mini.tpl.materials-uploaded-awaiting-campus-review')
   } catch (cause) {
     materialState.value = 'failed'
     materialError.value = materialUploadErrorText(cause)
@@ -744,7 +744,7 @@ async function chooseAndUploadMaterial(): Promise<void> {
 /** 材料类型四种可自助提交（契约同名枚举，V69 扩到校园卡/学信网截图）：全部走"上传材料+人工审核"。
  * 学校代码不再由页面提交——提交到哪所学校由令牌决定。 */
 const VERIFICATION_TYPES = ['STUDENT_CARD', 'CAMPUS_CARD', 'ENROLLMENT_PROOF', 'ACADEMIC_NETWORK'] as const
-const verificationTypeLabels = ['学生证照片', '校园卡照片', '录取通知书·在读证明', t('mini.tpl.chsi-screenshot')]
+const verificationTypeLabels = [t('mini.tpl.student-id-photo'), t('mini.tpl.campus-card-photo'), t('mini.tpl.admission-letter-enrollment-proof'), t('mini.tpl.chsi-screenshot')]
 const verificationTypeIndex = ref(0)
 
 function onVerificationTypeChange(event: { detail?: { value?: number | string } }): void {
@@ -832,7 +832,7 @@ async function handleLogin(): Promise<void> {
     await loadSession()
     redirectAfterLogin()
   } catch (cause) {
-    errorText.value = errorTextOf(cause, '登录失败，请检查账号与口令')
+    errorText.value = errorTextOf(cause, t('mini.tpl.sign-in-failed-check-your-account-and-password'))
     state.value = 'empty'
     // 验证码一次性：本次尝试已作废，重拉一张再试。
     await loadCaptcha()
@@ -858,7 +858,7 @@ async function silentWechatLogin(): Promise<void> {
     }
     // weapp 端没有账密兜底：渠道故障（未配 appid 的 503、网络失败）静默吞掉只会留下一张
     // 按不动的面板，所以按 errorText 如实呈现；面板保持在 empty，用户仍可点授权按钮重试。
-    errorText.value = errorTextOf(cause, '微信登录暂不可用，请稍后重试')
+    errorText.value = errorTextOf(cause, t('mini.tpl.wechat-login-is-temporarily-unavailable-try-agai'))
   }
 }
 
@@ -876,7 +876,7 @@ async function onWechatPhone(e: { detail?: { code?: string } }): Promise<void> {
     await loadSession()
     redirectAfterLogin()
   } catch (cause) {
-    errorText.value = errorTextOf(cause, '微信手机号授权失败，可改用账号密码登录')
+    errorText.value = errorTextOf(cause, t('mini.tpl.wechat-phone-authorization-failed-sign-in-with-a'))
     state.value = 'empty'
   } finally {
     wechatBusy.value = false
@@ -899,13 +899,13 @@ async function handleVerify(): Promise<void> {
     verifyOk.value = true
     // 材料改为"申请后由服务端签发一次性上传槽"：拿到 uploadUrl 才提示去上传，否则只说在审。
     verifyFeedback.value = verification.value?.uploadUrl
-      ? '已受理，请在有效期内选择图片并上传证明材料'
-      : '已提交，等待学校审核'
+      ? t('mini.tpl.accepted-select-and-upload-proof-materials-befor')
+      : t('mini.tpl.submitted-awaiting-campus-review')
   } catch (cause) {
     verifyOk.value = false
     verifyFeedback.value = cause instanceof V2ApiError && cause.code === 'STUDENT_VERIFICATION_DUPLICATE'
-      ? '已存在待审核/已通过的认证，请勿重复提交'
-      : errorTextOf(cause, '提交失败，请稍后重试')
+      ? t('mini.tpl.a-verification-is-already-pending-or-approved-do')
+      : errorTextOf(cause, t('mini.tpl.submission-failed-try-again-later'))
   } finally {
     verifying.value = false
   }

@@ -1,0 +1,3 @@
+﻿HEAD=a1c1b784 2026-10-22 03:06:56 +0800 chore(cleanup): 绉婚櫎宸ュ叿/浠ｇ悊涓存椂娈嬬暀锛?superpowers/.zcode/tmp-parsecheck锛夊苟鍔犲叆蹇界暐
+unit-tests exit=0
+ci-verify exit=0

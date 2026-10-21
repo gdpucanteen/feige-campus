@@ -241,8 +241,8 @@ const CONDITION_OPTIONS = [
 ] as const
 
 const CONTACT_OPTIONS = [
-  { value: 'DM_ONLY', label: '仅私信' },
-  { value: 'DM_OR_VERIFY', label: '可当面验货' },
+  { value: 'DM_ONLY', label: t('mini.tpl.dm-only') },
+  { value: 'DM_OR_VERIFY', label: t('mini.tpl.in-person-inspection-allowed') },
 ] as const
 
 const title = ref('')
@@ -295,7 +295,7 @@ async function loadForEdit(): Promise<void> {
     if (listing.state !== 'ON_SALE') {
       // 契约只有 ON_SALE 可编辑：非在售（审核中/交易中/终态）如实报错，不给必败表单
       editState.value = 'error'
-      editError.value = '只有"在售中"的商品可以编辑（当前状态：' + listing.state + '）'
+      editError.value = t('mini.tpl.only-on-sale-items-can-be-edited-current-status') + listing.state + '）'
       return
     }
     editBaseline.value = listing
@@ -328,7 +328,7 @@ async function loadForEdit(): Promise<void> {
     }))
   } catch (cause) {
     editState.value = 'error'
-    editError.value = errorTextOf(cause, '商品加载失败')
+    editError.value = errorTextOf(cause, t('mini.tpl.item-load-failed'))
   }
 }
 
@@ -348,26 +348,26 @@ async function loadPolicy(): Promise<void> {
     policy.value = result
     if (!result.canPublish) {
       if (result.reasonCode === 'NOT_CERTIFIED') {
-        policyGateTitle.value = '需要完成学生认证'
-        policyGateHint.value = '二手交易仅对广东药科大学中山校区认证学生开放；认证通过后即可发布。'
+        policyGateTitle.value = t('mini.tpl.student-verification-required')
+        policyGateHint.value = t('mini.tpl.secondhand-trading-is-limited-to-verified-studen')
       } else if (result.reasonCode === 'MEMBERSHIP_REQUIRED') {
-        policyGateTitle.value = '免费在线额度已用完'
-        policyGateHint.value = `当前在线 ${result.quota.onlineCount} 件（额度 ${result.quota.effectiveQuota} 件）。开通会员可获得更高在线额度。`
+        policyGateTitle.value = t('mini.tpl.free-online-quota-used-up')
+        policyGateHint.value = t('mini.tpl.p1-online-quota-p2-membership-offers-a-higher-qu', { p1: (result.quota.onlineCount), p2: (result.quota.effectiveQuota) })
       } else {
-        policyGateTitle.value = '发布额度已用完'
-        policyGateHint.value = `当前在线 ${result.quota.onlineCount} 件（额度 ${result.quota.effectiveQuota} 件）。先下架或售出部分商品后再试。`
+        policyGateTitle.value = t('mini.tpl.listing-quota-used-up')
+        policyGateHint.value = t('mini.tpl.p1-online-quota-p2-unlist-or-sell-some-items-fir', { p1: (result.quota.onlineCount), p2: (result.quota.effectiveQuota) })
       }
     } else {
       policyGateTitle.value = ''
       policyGateHint.value = ''
       quotaSummary.value = result.quota.unlimited
-        ? `当前在线 ${result.quota.onlineCount} 件（不限制额度${result.quota.graduationSeasonActive ? ` · ${result.quota.graduationTitle ?? '毕业季活动'}` : ''}）`
-        : `当前在线 ${result.quota.onlineCount}/${result.quota.effectiveQuota} 件${result.quota.graduationSeasonActive ? ` · ${result.quota.graduationTitle ?? '毕业季活动'}` : ''}`
+        ? t('mini.tpl.quota-unlimited', { p1: result.quota.onlineCount, p2: result.quota.graduationSeasonActive ? ` · ${result.quota.graduationTitle ?? t('mini.tpl.graduation-season')}` : '' })
+        : t('mini.tpl.quota-limited', { p1: result.quota.onlineCount, p2: result.quota.effectiveQuota, p3: result.quota.graduationSeasonActive ? ` · ${result.quota.graduationTitle ?? t('mini.tpl.graduation-season')}` : '' })
     }
   } catch (cause) {
     // 配置读取失败服务端 fail-closed，这里如实给出失败态，不放行发布
     policy.value = null
-    policyError.value = errorTextOf(cause, '发布资格读取失败，请重试')
+    policyError.value = errorTextOf(cause, t('mini.tpl.failed-to-load-publishing-eligibility-retry'))
   }
 }
 
@@ -614,13 +614,13 @@ const submitDisabled = computed(() => {
 
 function validate(): boolean {
   const errors: Record<string, string> = {}
-  if (!title.value.trim()) errors.title = '请填写标题'
+  if (!title.value.trim()) errors.title = t('mini.tpl.please-enter-a-title')
   // 契约 title 是 minLength 2：只查非空会让 1 字标题本地放行、到服务端必 400
-  else if (title.value.trim().length < 2) errors.title = '标题至少 2 个字'
-  if (!description.value.trim()) errors.description = '请填写描述'
+  else if (title.value.trim().length < 2) errors.title = t('mini.tpl.title-must-be-at-least-2-characters')
+  if (!description.value.trim()) errors.description = t('mini.tpl.please-enter-a-description')
   const minor = parseYuanToMinor(priceYuan.value)
-  if (minor === null) errors.priceYuan = '价格格式不正确（最多两位小数，例如 12.50）'
-  else if (minor <= 0) errors.priceYuan = '价格必须大于 0'
+  if (minor === null) errors.priceYuan = t('mini.tpl.invalid-price-format-up-to-2-decimals-e-g-12-50')
+  else if (minor <= 0) errors.priceYuan = t('mini.tpl.price-must-be-greater-than-0')
   fieldErrors.value = errors
   return Object.keys(errors).length === 0
 }
@@ -632,16 +632,16 @@ async function submit(): Promise<void> {
   // 编辑模式：发布资格闸门不适用（不改库存数量），授权全部交服务端 PATCH 裁决
   if (!editing.value) {
     if (policyError.value || !policy.value) {
-      Taro.showToast({ title: '发布资格读取失败，请重试', icon: 'none' })
+      Taro.showToast({ title: t('mini.tpl.failed-to-load-publishing-eligibility-retry'), icon: 'none' })
       return
     }
     if (!policy.value.canPublish) {
-      Taro.showToast({ title: policyGateTitle.value || '当前不满足发布条件', icon: 'none' })
+      Taro.showToast({ title: policyGateTitle.value || t('mini.tpl.publishing-requirements-not-met'), icon: 'none' })
       return
     }
   }
   if (imageMediaIds.value.some((id) => !id)) {
-    Taro.showToast({ title: '请重试或移除上传失败的图片', icon: 'none' })
+    Taro.showToast({ title: t('mini.tpl.retry-or-remove-failed-images'), icon: 'none' })
     return
   }
   submitting.value = true
@@ -659,7 +659,7 @@ async function submit(): Promise<void> {
         anonymous: anonymous.value,
         ...(tradeLocation.value.trim() ? { tradeLocation: tradeLocation.value.trim() } : {}),
       })
-      Taro.showToast({ title: '修改已保存', icon: 'success' })
+      Taro.showToast({ title: t('mini.tpl.changes-saved'), icon: 'success' })
       try {
         await Taro.navigateBack?.()
       } catch {
@@ -685,7 +685,7 @@ async function submit(): Promise<void> {
     Taro.removeStorageSync?.(DRAFT_STORAGE_KEY)
     // 开启商品审核时发布落的是 REVIEWING——校内列表看不见它，说"已发布"是骗人
     Taro.showToast({
-      title: published.value.state === 'REVIEWING' ? '已提交，审核通过后上架' : '商品已发布',
+      title: published.value.state === 'REVIEWING' ? t('mini.tpl.submitted-listed-after-approval') : t('mini.tpl.item-published'),
       icon: 'success',
     })
     // 分享/扫码直达时本页可能是栈底：navigateBack 失败兜底回首页，别把用户困在已清空的表单页
@@ -696,7 +696,7 @@ async function submit(): Promise<void> {
     }
   } catch (cause) {
     // 发布/保存失败不退页不伪装成功：信封 message + details 字符串逐条展示，表单内容保留
-    serverErrorLines.value = collectServerErrorLines(cause, editing.value ? '保存失败，请稍后重试' : '发布失败，请稍后重试')
+    serverErrorLines.value = collectServerErrorLines(cause, editing.value ? t('mini.tpl.save-failed-try-again-later') : t('mini.tpl.publish-failed-try-again-later'))
   } finally {
     submitting.value = false
   }

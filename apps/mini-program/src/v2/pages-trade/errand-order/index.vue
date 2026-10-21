@@ -547,10 +547,10 @@ function autoCompletionCountdown(target: ErrandOrder): string {
   const hours = Math.floor((remainingMinutes % 1440) / 60)
   const minutes = remainingMinutes % 60
   const parts: string[] = []
-  if (days > 0) parts.push(`${days} 天`)
-  if (hours > 0) parts.push(`${hours} 小时`)
-  if (minutes > 0 || parts.length === 0) parts.push(`${minutes} 分钟`)
-  return `距离自动完结 ${parts.join(' ')}`
+  if (days > 0) parts.push(t('mini.tpl.p1-days', { p1: (days) }))
+  if (hours > 0) parts.push(t('mini.tpl.p1-hours', { p1: (hours) }))
+  if (minutes > 0 || parts.length === 0) parts.push(t('mini.tpl.p1-min', { p1: (minutes) }))
+  return t('mini.tpl.auto-completes-in-p1', { p1: (parts.join(' ')) })
 }
 
 /**
@@ -567,16 +567,16 @@ function deliveryTimeRemaining(target: ErrandOrder): string {
   const remainingMs = Math.max(0, deadlineMs - serverNowMs - minuteTick.value * 60_000)
   const remainingMinutes = Math.floor(remainingMs / 60_000)
   if (remainingMinutes <= 0) return t('mini.tpl.past-the-required-delivery-time')
-  if (remainingMinutes < 60) return `剩 ${remainingMinutes} 分钟`
+  if (remainingMinutes < 60) return t('mini.tpl.p1-min-left', { p1: (remainingMinutes) })
   // 组合格式与 autoCompletionCountdown 同构（天/小时/分钟全给出，不留"1 小时"糊成 1 小时的歧义）
   const days = Math.floor(remainingMinutes / 1440)
   const hours = Math.floor((remainingMinutes % 1440) / 60)
   const minutes = remainingMinutes % 60
   const parts: string[] = []
-  if (days > 0) parts.push(`${days} 天`)
-  if (hours > 0) parts.push(`${hours} 小时`)
-  if (minutes > 0) parts.push(`${minutes} 分钟`)
-  return `剩 ${parts.join(' ')}`
+  if (days > 0) parts.push(t('mini.tpl.p1-days', { p1: (days) }))
+  if (hours > 0) parts.push(t('mini.tpl.p1-hours', { p1: (hours) }))
+  if (minutes > 0) parts.push(t('mini.tpl.p1-min', { p1: (minutes) }))
+  return t('mini.tpl.remaining-time', { p1: parts.join(' ') })
 }
 
 // ---------- 联系方式（V4 二批 GET /contact + POST /contact-events） ----------
@@ -734,13 +734,13 @@ function evidenceGroupsOf(target: ErrandOrder): EvidenceGroup[] {
 /** 单条证据文案：ACCEPTED 显"已合格"+时间；REJECTED 带服务端拒绝原因；其余状态词直出。
  *  照片本体查看端点未上线，mediaId 只作为凭证编号展示，不渲染任何假图。 */
 function evidenceItemText(entry: ErrandEvidenceItem): string {
-  const media = `凭证 ${entry.mediaId}`
+  const media = t('mini.tpl.proof-p1', { p1: (entry.mediaId) })
   if (entry.status === 'ACCEPTED') {
     const at = entry.capturedAt ?? entry.createdAt
-    return `已合格 · ${formatDateTime(at)} · ${media}`
+    return t('mini.tpl.qualified-p1-p2', { p1: (formatDateTime(at)), p2: (media) })
   }
   if (entry.status === 'REJECTED') {
-    return `已驳回：${entry.rejectReason ?? t('mini.tpl.no-reason-provided')} · ${media}`
+    return t('mini.tpl.rejected-p1-p2', { p1: (entry.rejectReason ?? t('mini.tpl.no-reason-provided')), p2: (media) })
   }
   return `${EVIDENCE_STATUS_LABELS[entry.status] ?? entry.status} · ${media}`
 }
@@ -791,7 +791,7 @@ async function handleRegenerateReceiptCode(target: ErrandOrder): Promise<void> {
     receiptCodeByOrder.value = { ...receiptCodeByOrder.value, [target.id]: code }
     await Taro.showModal({
       get title() { return t('mini.enums.data.new-receipt-code') },
-      content: `${code}（请记好，关闭后可在骑手完成时使用，页面不再显示）`,
+      content: t('mini.tpl.p1-note-it-usable-when-the-rider-completes-no-lo', { p1: (code) }),
       showCancel: false,
     })
     setCardFeedback(target.id, true, t('mini.tpl.receipt-code-regenerated-old-code-expired'))
@@ -1217,10 +1217,10 @@ function describeReceiptCodeInvalid(cause: V2ApiError): string | undefined {
   if (cause.code !== 'ERRAND_RECEIPT_CODE_INVALID') return undefined
   const remaining = cause.details['remainingAttempts'] ?? cause.details['remainingCount']
   if (typeof remaining === 'number' && Number.isFinite(remaining) && remaining >= 0) {
-    return `收货码不正确，剩余 ${Math.trunc(remaining)} 次`
+    return t('mini.tpl.incorrect-receipt-code-p1-attempts-left', { p1: (Math.trunc(remaining)) })
   }
   const match = /剩余\s*(\d+)\s*次/.exec(cause.message ?? '')
-  if (match) return `收货码不正确，剩余 ${match[1]} 次`
+  if (match) return t('mini.tpl.incorrect-receipt-code-p1-attempts-left', { p1: (match[1]) })
   return t('mini.tpl.incorrect-receipt-code-check-and-retry')
 }
 
@@ -1377,8 +1377,8 @@ function formatRelativeTime(iso: string): string {
   if (Number.isNaN(timestamp)) return iso
   const diffSec = Math.max(0, Math.trunc((Date.now() - timestamp) / 1000))
   if (diffSec < 60) return t('mini.tpl.just-now')
-  if (diffSec < 3600) return `${Math.trunc(diffSec / 60)} 分钟前`
-  return `${Math.trunc(diffSec / 3600)} 小时前`
+  if (diffSec < 3600) return t('mini.tpl.p1-min-ago', { p1: (Math.trunc(diffSec / 60)) })
+  return t('mini.tpl.p1-h-ago', { p1: (Math.trunc(diffSec / 3600)) })
 }
 
 function startLocationHeartbeat(target: ErrandOrder): void {

@@ -82,7 +82,7 @@
         @tap="openDetail(item.id)"
       >
         <view class="v2-feed__post-avatar-col" @tap.stop="openAuthor(item)">
-          <view class="feige-avatar feige-avatar--md">{{ (item.author?.handle || '同').slice(0, 1).toUpperCase() }}</view>
+          <view class="feige-avatar feige-avatar--md">{{ (item.author?.handle || t('mini.tpl.avatar-fallback')).slice(0, 1).toUpperCase() }}</view>
         </view>
         <view class="v2-feed__post-main">
           <view class="v2-feed__post-head">
@@ -386,7 +386,7 @@ import {
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { t } = useMiniI18n()
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
-const TABS = [{ key: 'RECOMMEND', label: '为你推荐' }, { key: 'FOLLOWING', label: t('mini.common.followingLabel') }, { key: 'SCHOOL', label: '本校' }] as const
+const TABS = [{ key: 'RECOMMEND', label: t('mini.tpl.for-you') }, { key: 'FOLLOWING', label: t('mini.common.followingLabel') }, { key: 'SCHOOL', label: t('mini.tpl.campus') }] as const
 type TabKey = (typeof TABS)[number]['key']
 const state = ref<PagePhase>('loading'); const errorText = ref(''); const errorKind = ref<PageErrorKind>('error'); const activeTab = ref<TabKey>('RECOMMEND')
 /** 列表项本地视图：在服务端 Content 上折叠会话内表态态（__liked/__reposted）。
@@ -448,7 +448,7 @@ const menuActions = computed<SheetAction[]>(() => {
   const base: SheetAction[] = [
     { key: 'copy', get label() { return t('mini.enums.data.copy-link') }, icon: 'feige-i-share-gray' },
     { key: 'favorite', label: t('mini.common.favorite'), icon: 'feige-i-star-gray' },
-    { key: 'hide', label: '没兴趣', icon: 'feige-i-warn-gray' },
+    { key: 'hide', label: t('mini.tpl.not-interested'), icon: 'feige-i-warn-gray' },
     // F1-h：推荐流可解释性入口（第一期规则化原因，不要求 ML 模型）
     { key: 'why', get label() { return t('mini.enums.data.why-you-see-this') }, icon: 'feige-i-search-gray' },
     ...(own ? [{ key: 'delete', label: t('mini.common.delete'), icon: 'feige-i-trash-red', danger: true }] : [{ key: 'report', label: t('mini.common.report'), icon: 'feige-i-flag-red', danger: true }]),
@@ -502,7 +502,7 @@ function onMuteDurationPick(key: string): void {
   if (!target || !MUTE_DURATION_LABELS[duration]) return
   const authorId = target.author?.authorId
   if (!authorId) return
-  void runAdminAction(adminMuteUser(authorId, duration), `已禁言 ${MUTE_DURATION_LABELS[duration]}`)
+  void runAdminAction(adminMuteUser(authorId, duration), t('mini.tpl.muted-p1', { p1: (MUTE_DURATION_LABELS[duration]) }))
 }
 
 /**
@@ -514,13 +514,13 @@ function onMuteDurationPick(key: string): void {
  * 将来接入个性化候选后再补"相似内容"一档。
  */
 function whyReasonOf(item: Content): string {
-  if (isOwnPost(item)) return '这是你发布的帖子，会出现在你自己的列表里。'
+  if (isOwnPost(item)) return t('mini.tpl.this-is-your-post-it-appears-in-your-own-list')
   if (activeTab.value === 'FOLLOWING') {
-    return `因为你关注了 @${item.author?.handle || '该同学'}，这条按发布时间倒序出现在关注流里。`
+    return t('mini.tpl.following-feed-reason', { p1: item.author?.handle || t('mini.tpl.this-classmate') })
   }
   const topicName = item.topics?.[0]?.name
-  if (topicName) return `来自本校话题 #${topicName}，按发布时间倒序排列。`
-  return '这是本校最新发布的内容，按发布时间倒序排列。'
+  if (topicName) return t('mini.tpl.from-campus-topic-p1-newest-first', { p1: (topicName) })
+  return t('mini.tpl.latest-campus-content-newest-first')
 }
 
 /** 「为什么看到这条」面板：一次性说明，不做交互（没有负反馈埋点时不开空头承诺）。 */
@@ -634,7 +634,7 @@ function paintPoster(ctx: PosterCtx, W: number, H: number, item: Content, drawQr
   ctx.fillStyle = '#9aa3b5'
   ctx.font = '400 22px sans-serif'
   ctx.textAlign = 'right'
-  ctx.fillText('来自 肥哥校园', W - 44, 76)
+  ctx.fillText(t('mini.tpl.from-feige-campus'), W - 44, 76)
   ctx.textAlign = 'left'
   // 作者
   ctx.fillStyle = '#141414'
@@ -651,10 +651,10 @@ function paintPoster(ctx: PosterCtx, W: number, H: number, item: Content, drawQr
 function drawQrGuide(ctx: PosterCtx, H: number): void {
   ctx.fillStyle = '#141414'
   ctx.font = '700 26px sans-serif'
-  ctx.fillText('扫码打开这条帖子', 292, H - 200)
+  ctx.fillText(t('mini.tpl.scan-to-open-this-post'), 292, H - 200)
   ctx.fillStyle = '#9aa3b5'
   ctx.font = '400 22px sans-serif'
-  ctx.fillText('直达帖子内容与评论', 292, H - 164)
+  ctx.fillText(t('mini.tpl.jump-to-post-content-and-comments'), 292, H - 164)
 }
 
 /** canvas 合成分享海报（仅 H5 调用）：品牌头 + 作者 + 正文摘录 + 二维码图片。 */
@@ -749,7 +749,7 @@ function saveWeappPoster(): void {
     .exec((res) => {
       const canvas = (res?.[0] as { node?: unknown } | undefined)?.node
       if (!canvas) {
-        Taro.showToast({ title: '海报未生成，请重新打开', icon: 'none' })
+        Taro.showToast({ title: t('mini.tpl.poster-not-generated-open-again'), icon: 'none' })
         return
       }
       Taro.canvasToTempFilePath({ canvas, fileType: 'png' } as never)
@@ -769,7 +769,7 @@ function savePosterImage(): void {
   document.body.appendChild(a)
   a.click()
   a.remove()
-  Taro.showToast({ title: '海报已保存', icon: 'none' })
+  Taro.showToast({ title: t('mini.tpl.poster-saved'), icon: 'none' })
 }
 
 async function copyShareLink(): Promise<void> {
@@ -820,7 +820,7 @@ async function onMenuPick(key: string): Promise<void> {
   if (key === 'hide') {
     hiddenIds.value = hideContentId(item.id)
     items.value = items.value.filter((entry) => entry.id !== item.id)
-    Taro.showToast({ title: '已减少此类内容', icon: 'none' })
+    Taro.showToast({ title: t('mini.tpl.less-content-like-this-will-be-shown'), icon: 'none' })
     return
   }
   if (key === 'why') {
@@ -883,7 +883,7 @@ async function onMenuPick(key: string): Promise<void> {
   if (key === 'admin-ban') {
     const authorId = item.author?.authorId
     if (!authorId) return
-    const confirmed = await Taro.showModal({ title: t('mini.common.blacklistUser'), content: `确定拉黑 @${item.author?.handle || '该用户'} 吗？拉黑后对方将被限制使用。` })
+    const confirmed = await Taro.showModal({ title: t('mini.common.blacklistUser'), content: t('mini.tpl.block-user-confirm', { p1: item.author?.handle || t('mini.tpl.this-user') }) })
     if (!confirmed.confirm) return
     await runAdminAction(adminBanUser(authorId, true), t('mini.tpl.user-blocked'))
     return
@@ -1166,7 +1166,7 @@ function openRepostSheet(item: Content): void {
   if (!item.id || repostSubmittingIds.has(item.id)) return
   if (repostedOf(item)) {
     // 引用帖已建：重复点按不重复转发（撤销需删除引用帖，走内容管理入口）
-    Taro.showToast({ title: '已转发过这条内容', icon: 'none' })
+    Taro.showToast({ title: t('mini.tpl.already-reposted-this-content'), icon: 'none' })
     return
   }
   repostSheetTarget.value = item
@@ -1189,9 +1189,9 @@ async function confirmRepost(): Promise<void> {
     repostSheetOpen.value = false
     repostSheetTarget.value = null
     repostComment.value = ''
-    Taro.showToast({ title: '已转发到我的主页', icon: 'none' })
+    Taro.showToast({ title: t('mini.tpl.reposted-to-your-profile'), icon: 'none' })
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, '转发失败，请稍后重试'), icon: 'none' })
+    Taro.showToast({ title: errorTextOf(cause, t('mini.tpl.repost-failed-try-again-later')), icon: 'none' })
   } finally {
     repostSubmittingIds.delete(item.id)
   }

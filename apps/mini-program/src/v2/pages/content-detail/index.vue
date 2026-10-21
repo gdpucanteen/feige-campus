@@ -127,7 +127,7 @@
             @tap="openDetail(item.id)"
           >
             <view class="v2-detail__thread-avatar-col">
-              <view class="feige-avatar feige-avatar--sm v2-detail__thread-avatar">{{ (item.author?.handle || '同').slice(0, 1).toUpperCase() }}</view>
+              <view class="feige-avatar feige-avatar--sm v2-detail__thread-avatar">{{ (item.author?.handle || t('mini.tpl.avatar-fallback')).slice(0, 1).toUpperCase() }}</view>
             </view>
             <view class="v2-detail__thread-main">
               <text class="v2-detail__thread-author">{{ item.author?.handle || t('mini.common.campusClassmate') }}</text>
@@ -236,7 +236,7 @@
       <!-- 评论区：Threads 式流式列表（无边框卡），楼中楼为灰底圆角块 -->
       <view class="v2-detail__comments">
         <view class="v2-detail__comments-head">
-          <text class="v2-detail__section">{{ comments.length > 0 ? `${comments.length} 条回复` : t('mini.common.replyAction') }}</text>
+          <text class="v2-detail__section">{{ comments.length > 0 ? t('mini.tpl.reply-count', { p1: comments.length }) : t('mini.common.replyAction') }}</text>
           <!-- Threads 式排序切换（对标 "↑↓ 热门 ∨"）：热门=HOTTEST / 最新=NEWEST，服务端排序 -->
           <text class="v2-detail__sort" @tap="switchCommentSort">
             ↑↓ {{ commentSort === 'HOTTEST' ? t('mini.tpl.hot') : t('mini.tpl.latest') }} <text class="v2-detail__sort-caret">∨</text>
@@ -658,7 +658,7 @@
         </view>
         <scroll-view scroll-y class="v2-actors__list">
           <view v-for="(actor, index) in actorsSheet.items" :key="`${actor.actorId}:${actor.kind}:${index}`" class="v2-actors__row">
-            <view class="feige-avatar feige-avatar--md">{{ (actor.handle || '同').slice(0, 1).toUpperCase() }}</view>
+            <view class="feige-avatar feige-avatar--md">{{ (actor.handle || t('mini.tpl.avatar-fallback')).slice(0, 1).toUpperCase() }}</view>
             <text class="v2-actors__name">{{ actor.handle || t('mini.tpl.deleted-account') }}</text>
             <text class="v2-actors__emoji">{{ reactionEmojiOf(actor.kind) }}</text>
           </view>
@@ -831,8 +831,8 @@ function avatarUrlOf(author?: AuthorLike): string | undefined {
 
 /** 首字母兜底：匿名作者无预设头像时用"匿"占位，正常用户用 handle 首字。 */
 function avatarInitialOf(author?: AuthorLike): string {
-  if (!author || author.anonymous || author.masked) return '匿'
-  return (author.handle || '同').slice(0, 1).toUpperCase()
+  if (!author || author.anonymous || author.masked) return t('mini.tpl.avatar-fallback-anonymous')
+  return (author.handle || t('mini.tpl.avatar-fallback')).slice(0, 1).toUpperCase()
 }
 
 const authorInitial = computed(() => avatarInitialOf(content.value?.author))
@@ -843,7 +843,7 @@ const authorAvatarUrl = computed(() => avatarUrlOf(content.value?.author))
 const replyBarPlaceholder = computed(() => {
   const author = content.value?.author
   const handle = author && !author.anonymous && !author.masked ? author.handle : ''
-  return handle ? `回复 @${handle}…` : t('mini.tpl.add-a-reply')
+  return handle ? t('mini.tpl.reply-to-p1', { p1: (handle) }) : t('mini.tpl.add-a-reply')
 })
 
 /** 匿名/脱敏作者的 authorId 是稳定别名而非真实用户 ID：不提供主页/关注/私信入口。 */
@@ -1144,7 +1144,7 @@ async function fetchReactionActors(cursor: string | null): Promise<void> {
     actorsSheet.hasMore = page.hasMore
   } catch (cause) {
     // 403（非作者）/404 与其他失败一样如实内联，不整页打断
-    actorsSheet.error = errorTextOf(cause, '互动明细加载失败')
+    actorsSheet.error = errorTextOf(cause, t('mini.tpl.failed-to-load-interaction-details'))
   } finally {
     actorsSheet.loading = false
   }
@@ -1184,7 +1184,7 @@ async function likeContent(): Promise<void> {
     } catch (cause) {
       patchStats({ reactionCount: previousCount })
       if (!isReactionDuplicate(cause)) {
-        Taro.showToast({ title: errorTextOf(cause, kind === 'LIKE' ? '取消赞失败' : '取消表态失败'), icon: 'none' })
+        Taro.showToast({ title: errorTextOf(cause, kind === 'LIKE' ? t('mini.tpl.failed-to-unlike') : t('mini.tpl.failed-to-remove-reaction')), icon: 'none' })
       }
     } finally {
       likeSubmitting.value = false
@@ -1336,7 +1336,7 @@ async function onFavoriteFolderSelected(folderId: string, folderName: string): P
     favoritedItemId.value = item.id
     patchStats({ favoriteCount: (content.value?.stats?.favoriteCount ?? 0) + 1 })
     void Taro.vibrateShort?.() // 收藏成功：轻震动反馈（测试/不支持环境静默跳过）
-    Taro.showToast({ title: `已收藏到「${folderName}」`, icon: 'none' })
+    Taro.showToast({ title: t('mini.tpl.saved-to-p1', { p1: (folderName) }), icon: 'none' })
   } catch (cause) {
     Taro.showToast({ title: errorTextOf(cause, t('mini.common.favoriteFailed')), icon: 'none' })
   } finally {
@@ -1352,9 +1352,9 @@ async function unfavoriteContent(): Promise<void> {
     await removeReaction(reactionId)
     favoritedItemId.value = ''
     patchStats({ favoriteCount: Math.max(0, (content.value?.stats?.favoriteCount ?? 1) - 1) })
-    Taro.showToast({ title: '已取消收藏', icon: 'none' })
+    Taro.showToast({ title: t('mini.tpl.removed-from-favorites'), icon: 'none' })
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, '取消收藏失败'), icon: 'none' })
+    Taro.showToast({ title: errorTextOf(cause, t('mini.tpl.failed-to-remove-favorite')), icon: 'none' })
   } finally {
     favoriteSubmitting.value = false
   }
@@ -1394,7 +1394,7 @@ async function confirmRepost(): Promise<void> {
     Taro.showToast({ title: t('mini.contentDetail.repostSucceeded'), icon: 'success' })
     repostSheetOpen.value = false
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, '转发失败'), icon: 'none' })
+    Taro.showToast({ title: errorTextOf(cause, t('mini.tpl.repost-failed')), icon: 'none' })
   } finally {
     repostSubmitting.value = false
   }
@@ -1407,7 +1407,7 @@ const reportReasonLabel = computed(() => (reportPickedReason.value ? reasonText(
 const reportSubmitting = ref(false)
 /** 举报目标（Threads 口径：评论可单独举报）：CONTENT=主帖 / COMMENT=评论或楼中楼回复（回复即评论） */
 const reportTarget = ref<{ kind: 'CONTENT' | 'COMMENT'; id: string } | null>(null)
-const reportSheetTitle = computed(() => reportTarget.value?.kind === 'COMMENT' ? '举报这条评论' : t('mini.tpl.report-this-content'))
+const reportSheetTitle = computed(() => reportTarget.value?.kind === 'COMMENT' ? t('mini.tpl.report-this-comment') : t('mini.tpl.report-this-content'))
 
 function openReportSheet(): void {
   if (!contentId.value) return
@@ -1512,7 +1512,7 @@ async function saveEdit(): Promise<void> {
   if (!body) return
   // 码点预检：契约 ContentUpdateRequest.body maxLength=20000，超限直接拦截不发请求。
   if (codePointLength(body) > CONTENT_BODY_MAX_CODEPOINTS) {
-    editError.value = `正文最多 ${CONTENT_BODY_MAX_CODEPOINTS} 字（emoji 与生僻字按字符计）`
+    editError.value = t('mini.tpl.body-up-to-p1-characters-emoji-and-rare-chars-co', { p1: (CONTENT_BODY_MAX_CODEPOINTS) })
     return
   }
   editSubmitting.value = true
@@ -1531,7 +1531,7 @@ async function saveEdit(): Promise<void> {
     Taro.showToast({ title: t('mini.tpl.saved'), icon: 'success' })
   } catch (cause) {
     if (cause instanceof V2ApiError && cause.httpStatus === 409) {
-      editError.value = '内容已被修改，请刷新后重试'
+      editError.value = t('mini.tpl.content-changed-refresh-and-retry')
       editConflict.value = true
     } else {
       editError.value = errorTextOf(cause, t('mini.common.saveFailed'))
@@ -1551,7 +1551,7 @@ async function refreshAfterConflict(): Promise<void> {
 
 async function confirmDelete(): Promise<void> {
   if (!contentId.value) return
-  const confirmed = await Taro.showModal({ title: '删除内容', content: t('mini.tpl.this-cannot-be-undone-delete-this-post') })
+  const confirmed = await Taro.showModal({ title: t('mini.tpl.delete-content'), content: t('mini.tpl.this-cannot-be-undone-delete-this-post') })
   if (!confirmed?.confirm) return
   try {
     await deleteContent(contentId.value)
@@ -1577,7 +1577,7 @@ const replySheetVisible = ref(false)
 const composerDraft = ref('')
 /** 匿名评论开关：主评论与楼中楼共用；关闭抽屉后复位为 false，下一条默认非匿名。 */
 const composerAnonymous = ref(false)
-const submittingLabel = computed(() => replySubmitting.value ? '回复中…' : commentSubmitting.value ? '发表中…' : (replyTarget.value ? t('mini.common.replyAction') : t('mini.tpl.publish')))
+const submittingLabel = computed(() => replySubmitting.value ? t('mini.tpl.replying') : commentSubmitting.value ? t('mini.tpl.posting') : (replyTarget.value ? t('mini.common.replyAction') : t('mini.tpl.publish')))
 
 function openReplySheet(comment: { id: string; author?: { handle?: string } | null }): void {
   beginReply(comment as Comment)
@@ -1597,7 +1597,7 @@ function openReplyToReply(floor: Comment, reply: Comment): void {
   if (!floorComment) return
   beginReply(floorComment)
   const mention = reply.replyToAuthor?.handle || reply.author?.handle || t('mini.tpl.anonymous-2')
-  replyTarget.value = { ...replyTarget.value!, handle: mention, placeholder: `回复 @${mention}：` }
+  replyTarget.value = { ...replyTarget.value!, handle: mention, placeholder: t('mini.tpl.reply-to-p1-2', { p1: (mention) }) }
   replySheetVisible.value = true
   composerDraft.value = ''
 }
@@ -1694,7 +1694,7 @@ async function submitComposer(): Promise<void> {
   if (pending) {
     replyError.value = ''
     composerRemedy.value = ''
-    commentError.value = pending.status === 'failed' ? '有图片上传失败，请重试或移除后再发' : '图片上传中，请稍候'
+    commentError.value = pending.status === 'failed' ? t('mini.tpl.some-images-failed-to-upload-retry-or-remove-the') : t('mini.tpl.uploading-images-wait-a-moment')
     return
   }
   if (replyTarget.value) {
@@ -1975,7 +1975,7 @@ async function submitComment(): Promise<void> {
   if (!(await assertWriteAllowed())) return
   if (codePointLength(body) > COMMENT_MAX_CODEPOINTS) {
     composerRemedy.value = ''
-    commentError.value = `评论最多 ${COMMENT_MAX_CODEPOINTS} 字（emoji 与生僻字按字符计）`
+    commentError.value = t('mini.tpl.comment-up-to-p1-characters-emoji-and-rare-chars', { p1: (COMMENT_MAX_CODEPOINTS) })
     return
   }
   commentSubmitting.value = true
@@ -1998,11 +1998,11 @@ async function submitComment(): Promise<void> {
       comments.value = [created, ...comments.value]
       void resolveCommentMedia([created])
     } else {
-      Taro.showToast({ title: '评论已发布', icon: 'none' })
+      Taro.showToast({ title: t('mini.tpl.comment-posted'), icon: 'none' })
     }
     commentLoadError.value = ''
   } catch (cause) {
-    commentError.value = errorTextOf(cause, '评论发表失败')
+    commentError.value = errorTextOf(cause, t('mini.tpl.failed-to-post-comment-2'))
     composerRemedy.value = remedyLabelOf(cause) ?? ''
   } finally {
     commentSubmitting.value = false
@@ -2012,7 +2012,7 @@ async function submitComment(): Promise<void> {
 function beginReply(comment: Comment): void {
   replyTarget.value = {
     commentId: comment.id,
-    placeholder: `回复 @${comment.author?.handle ?? t('mini.tpl.anonymous-2')}：`,
+    placeholder: t('mini.tpl.reply-to-p1-2', { p1: (comment.author?.handle ?? t('mini.tpl.anonymous-2')) }),
     handle: comment.author?.handle ?? t('mini.tpl.anonymous-2'),
   }
   replyDraft.value = ''
@@ -2028,7 +2028,7 @@ async function submitReply(): Promise<void> {
   if (!(await assertWriteAllowed())) return
   if (codePointLength(body) > COMMENT_MAX_CODEPOINTS) {
     composerRemedy.value = ''
-    replyError.value = `回复最多 ${COMMENT_MAX_CODEPOINTS} 字（emoji 与生僻字按字符计）`
+    replyError.value = t('mini.tpl.reply-up-to-p1-characters-emoji-and-rare-chars-c', { p1: (COMMENT_MAX_CODEPOINTS) })
     return
   }
   replySubmitting.value = true
@@ -2069,7 +2069,7 @@ async function submitReply(): Promise<void> {
       result?.catch?.(() => undefined)
     })
   } catch (cause) {
-    replyError.value = errorTextOf(cause, '回复失败')
+    replyError.value = errorTextOf(cause, t('mini.tpl.reply-failed'))
     composerRemedy.value = remedyLabelOf(cause) ?? ''
   } finally {
     replySubmitting.value = false
@@ -2114,7 +2114,7 @@ async function fetchReplies(commentId: string, cursor: string | null): Promise<v
     repliesHasMore.value = { ...repliesHasMore.value, [commentId]: page.hasMore && page.nextCursor !== null }
     void resolveCommentMedia(page.items)
   } catch (cause) {
-    repliesError.value = { ...repliesError.value, [commentId]: errorTextOf(cause, '回复加载失败') }
+    repliesError.value = { ...repliesError.value, [commentId]: errorTextOf(cause, t('mini.tpl.failed-to-load-replies')) }
   } finally {
     repliesLoading.value = { ...repliesLoading.value, [commentId]: false }
   }
@@ -2159,12 +2159,12 @@ function openCommenter(comment: Comment): void {
 function miniStackOf(comment: Comment): Array<{ key: string; initial: string }> {
   const fromPreview = (comment.replyAuthors ?? []).map((author) => ({
     key: `p-${author.authorId}`,
-    initial: (author.handle ?? '匿').slice(0, 1).toUpperCase(),
+    initial: (author.handle ?? t('mini.tpl.avatar-fallback-anonymous')).slice(0, 1).toUpperCase(),
   }))
   if (fromPreview.length > 0) return fromPreview.slice(0, 3)
   return (repliesByComment.value[comment.id] ?? []).slice(0, 3).map((reply) => ({
     key: `c-${reply.id}`,
-    initial: (reply.author?.handle ?? '匿').slice(0, 1).toUpperCase(),
+    initial: (reply.author?.handle ?? t('mini.tpl.avatar-fallback-anonymous')).slice(0, 1).toUpperCase(),
   }))
 }
 
@@ -2184,7 +2184,7 @@ const commentMenuActions = computed(() => {
   if (!target) return []
   const actions: Array<{ key: string; label: string; icon: string; danger?: boolean }> = [
     { key: 'reply', label: t('mini.common.replyAction'), icon: 'feige-i-comment-gray' },
-    { key: 'copy', label: '复制内容', icon: 'feige-i-share-gray' },
+    { key: 'copy', label: t('mini.tpl.copy-content'), icon: 'feige-i-share-gray' },
   ]
   if (isSelfComment(target)) {
     actions.push({ key: 'delete', label: t('mini.common.delete'), icon: 'feige-i-trash-red', danger: true })
@@ -2210,7 +2210,7 @@ function onCommentMenuPick(key: string): void {
   else if (key === 'delete') void removeComment(target)
   else if (key === 'reply') openReplySheet(target)
   else if (key === 'copy') void copyCommentText(target)
-  else if (key === 'admin-delete-comment') void runAdminAction(adminDeleteComment(target.id), '已删除评论')
+  else if (key === 'admin-delete-comment') void runAdminAction(adminDeleteComment(target.id), t('mini.tpl.comment-deleted'))
   else if (key === 'admin-mute-comment') { muteSheetTargetAuthorId.value = target.author?.authorId ?? ''; muteSheetTargetLabel.value = displayNameOf(target.author); muteSheetVisible.value = true }
   else if (key === 'admin-ban-comment') void confirmBanAuthor(target.author?.authorId, displayNameOf(target.author))
 }
@@ -2220,7 +2220,7 @@ const adminPostSheetVisible = ref(false)
 const muteSheetVisible = ref(false)
 /** 禁言/拉黑的目标作者：主帖菜单与评论菜单共用同一份子菜单，各自记录目标。 */
 const muteSheetTargetAuthorId = ref('')
-const muteSheetTargetLabel = ref('该用户')
+const muteSheetTargetLabel = ref(t('mini.tpl.this-user'))
 const muteSheetActions: Array<{ key: string; label: string; icon: string; danger?: boolean }>
   = (Object.keys(MUTE_DURATION_LABELS) as MuteDuration[]).map((duration) => ({
     key: `mute-${duration}`,
@@ -2268,7 +2268,7 @@ const adminPostSheetActions = computed(() => {
 /** 拉黑确认弹窗（主帖/评论菜单共用）。 */
 async function confirmBanAuthor(authorId: string | undefined, label: string): Promise<void> {
   if (!authorId) return
-  const confirmed = await Taro.showModal({ title: t('mini.common.blacklistUser'), content: `确定拉黑 @${label} 吗？拉黑后对方将被限制使用。` })
+  const confirmed = await Taro.showModal({ title: t('mini.common.blacklistUser'), content: t('mini.tpl.block-p1-the-other-side-will-be-restricted', { p1: (label) }) })
   if (!confirmed.confirm) return
   await runAdminAction(adminBanUser(authorId, true), t('mini.tpl.user-blocked'))
 }
@@ -2279,7 +2279,7 @@ function onMuteDurationPick(key: string): void {
   muteSheetTargetAuthorId.value = ''
   const duration = key.replace('mute-', '') as MuteDuration
   if (!authorId || !MUTE_DURATION_LABELS[duration]) return
-  void runAdminAction(adminMuteUser(authorId, duration), `已禁言 ${MUTE_DURATION_LABELS[duration]}`)
+  void runAdminAction(adminMuteUser(authorId, duration), t('mini.tpl.muted-p1', { p1: (MUTE_DURATION_LABELS[duration]) }))
 }
 
 async function onAdminPostPick(key: string): Promise<void> {
@@ -2339,13 +2339,13 @@ function isOpComment(comment: Comment): boolean {
 /** 删除自己的评论：软删事实。与服务端同口径就地收敛（正文换占位、回复线保留），计数 -1。 */
 async function removeComment(comment: Comment): Promise<void> {
   if (commentDeleting.value) return
-  const confirmed = await Taro.showModal({ title: t('mini.tpl.delete-comment'), content: '删除后其他人将看不到这条评论' })
+  const confirmed = await Taro.showModal({ title: t('mini.tpl.delete-comment'), content: t('mini.tpl.others-will-no-longer-see-this-comment') })
   if (!confirmed.confirm) return
   commentDeleting.value = true
   try {
     await deleteComment(comment.id)
     void Taro.vibrateLong?.() // 删除评论：中震动确认
-    patchComment(comment.id, { body: '[评论已删除]', state: 'DELETED' })
+    patchComment(comment.id, { body: t('mini.tpl.comment-deleted-2'), state: 'DELETED' })
     patchStats({ commentCount: Math.max(0, (content.value?.stats?.commentCount ?? 1) - 1) })
     // 楼层一致性（楼中楼逻辑）：删的是子回复时，父楼层 replyCount 同步 -1；
     // 清零后自动收起展开态（避免"回复 0 条还挂着展开列表"）

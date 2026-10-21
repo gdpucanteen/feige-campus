@@ -195,7 +195,7 @@ async function openBlockSheet(): Promise<void> {
     targetBlocked.value = page.items.some((entry) => entry.userId === userId.value)
     blockSheetOpen.value = true
   } catch (cause) {
-    Taro.showToast({ title: errorTextOf(cause, '拉黑状态查询失败'), icon: 'none' })
+    Taro.showToast({ title: errorTextOf(cause, t('mini.tpl.failed-to-check-block-status')), icon: 'none' })
   } finally {
     blockLoading.value = false
   }
@@ -211,7 +211,7 @@ async function handleBlockAction(key: string): Promise<void> {
   // Threads 对齐：拉黑有确认框（带后果说明）；解除拉黑立即执行
   if (blocked) {
     const confirmed = await Taro.showModal({
-      title: `拉黑 @${authorHandle.value}？`,
+      title: t('mini.tpl.block-user-title', { p1: authorHandle.value }),
       get content() { return t('mini.enums.data.both-sides-cannot-dm-after-blocking-return-here-') },
     })
     if (!confirmed?.confirm) return
@@ -227,7 +227,7 @@ async function handleBlockAction(key: string): Promise<void> {
 
 /** 「更多」菜单：举报与拉黑/解除同处一板；拉黑带后果说明确认，解除即时生效。 */
 const blockActions = computed(() => [
-  { key: 'report', label: '举报该用户', danger: true },
+  { key: 'report', label: t('mini.tpl.report-this-user'), danger: true },
   ...(targetBlocked.value
     ? [{ key: 'unblock', get label() { return t('mini.enums.data.remove-blacklist') }, danger: false }]
     : [{ key: 'block', get label() { return t('mini.enums.data.blacklist') }, danger: true }]),
@@ -285,14 +285,14 @@ const avatarInitial = computed(() => {
 const verificationLabel = computed(() => {
   if (!authorSnapshot.value) return '—'
   if (authorSnapshot.value.verification === 'VERIFIED') return t('mini.tpl.verified')
-  if (authorSnapshot.value.verification === 'PENDING') return '认证审核中'
+  if (authorSnapshot.value.verification === 'PENDING') return t('mini.tpl.verification-under-review')
   return t('mini.tpl.unverified')
 })
 
 /** 帖子小计（Threads 主页的 "N 帖子" 行）。
  *  契约 ContentListResponse 无 total 字段：首屏 items.length 是已加载数不是总数，
  *  不能拿它冒充总数。有动态时只显示静态标签"Ta的动态"，不编造数字。 */
-const itemTotalText = computed(() => (items.value.length > 0 ? ' · Ta的动态' : ''))
+const itemTotalText = computed(() => (items.value.length > 0 ? t('mini.tpl.their-posts') : ''))
 
 // 关注/粉丝计数（论坛 P3-8）。
 // 粉丝数：走 GET /users/{id}/relationship 的 followersCount —— 契约里**已经存在**的字段
@@ -405,7 +405,7 @@ async function load(): Promise<void> {
     state.value = items.value.length > 0 ? 'success' : 'empty'
   } catch (cause) {
     if (generation !== loadGeneration) return
-    const info = describePageError(cause, '用户内容加载失败')
+    const info = describePageError(cause, t('mini.tpl.failed-to-load-user-content'))
     errorText.value = info.text
     errorKind.value = info.kind
     state.value = 'error'
