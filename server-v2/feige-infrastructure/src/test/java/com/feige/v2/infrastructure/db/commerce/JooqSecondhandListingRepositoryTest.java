@@ -232,5 +232,27 @@ class JooqSecondhandListingRepositoryTest {
         return new SecondhandListing(listingId, 1001L, SELLER, "二手商品标题", "无笔记",
                 ConditionLevel.LIKE_NEW, Money.ofCnyMinor(1_990L), "教材", mediaIds, ContactPolicy.DM_OR_VERIFY,
                 false, state, 0L, T0, T0, version, null);
+    }    @Test
+    @DisplayName("findByIdInTenant：跨校只读 tenant_id 一列，正文密文不进进程；同租户才发取行语句")
+    void tenantScopedListingReadDoesNotDecryptForeignRow() {
+        final long own = 7201L;
+        PublicId listingId = PublicId.random();
+        int before = db.statementCount();
+
+        db.enqueueRows(new org.jooq.Field<?>[]{org.jooq.impl.DSL.field(org.jooq.impl.DSL.name("tenant_id"),
+                Long.class)}, new Object[]{7999L});
+        assertThatExceptionOfType(V2Exception.class)
+                .as("跨校仍是 TENANT_MISMATCH：存在但不属于你，与不存在的两个答案不许合并")
+                .isThrownBy(() -> repository.findByIdInTenant(listingId, own))
+                .withMessageContaining("不属于租户");
+        assertThat(db.statementCount() - before).as("只该发出那一条预读，取行语句不该出现").isEqualTo(1);
+        assertThat(db.lastSql().toLowerCase(Locale.ROOT)).as("预读不得把正文密文列投影出来")
+                .doesNotContain("ciphertext").contains("`tenant_id`");
+
+        db.enqueueRows(new org.jooq.Field<?>[]{org.jooq.impl.DSL.field(org.jooq.impl.DSL.name("tenant_id"),
+                Long.class)}, new Object[]{own});
+        assertThat(repository.findByIdInTenant(listingId, own)).as("同租户继续按主键取行（本台架未预置行 → 空）")
+                .isEmpty();
+        assertThat(db.statementCount() - before).as("预读之后必须真的取行").isGreaterThan(1);
     }
 }

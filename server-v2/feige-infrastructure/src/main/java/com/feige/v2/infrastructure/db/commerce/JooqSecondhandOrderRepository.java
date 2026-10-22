@@ -182,6 +182,30 @@ public final class JooqSecondhandOrderRepository implements SecondhandOrderRepos
     }
 
     /**
+     * 租户判定只读 {@code tenant_id} 一列：跨校时取行语句根本不会发出。
+     *
+     * <p>端口默认实现是 {@code findById(...)} 之后再 filter/throw——那会先把整行捞出来、把
+     * {@code arbitrations_ciphertext} 解成明文，才在异常里把它丢掉。越权的解密已经在进程里发生，
+     * 抛 403 抹不掉这条事实。这里保留同一个 {@code TENANT_MISMATCH} 口径（"存在但不属于你"与
+     * "不存在"仍是两个答案），只是让判据只依赖一列明文。
+     */
+    @Override
+    public Optional<SecondhandOrder> findByIdInTenant(PublicId orderId, long tenantId) {
+        Objects.requireNonNull(orderId, "orderId");
+        Long owner = dsl.select(TENANT_ID).from(ORDERS)
+                .where(ID.eq(UuidBytes.toBytes(orderId.uuid())))
+                .limit(1)
+                .fetchOne(0, long.class);
+        if (owner == null) {
+            return Optional.empty();
+        }
+        if (owner != tenantId) {
+            throw com.feige.v2.kernel.error.ErrorCode.TENANT_MISMATCH.of("订单 " + orderId + " 不属于租户 " + tenantId);
+        }
+        return findById(orderId);
+    }
+
+    /**
      * 当事人视角的订单翻页。租户谓词与当事人谓词同时进 WHERE——少一个就是
      * "任一订单号跨校可读"或"翻不出我的单"，两者都是越权面而不是便利性问题。
      */

@@ -402,5 +402,23 @@ class JooqSecondhandOrderRepositoryTest {
                 null, null, "RESERVED", "UNPAID", "NOT_SHIPPED", "NONE", "NOT_SETTLED",
                 null, null, null, null, null, null, null, null,
                 UTC_T0, UTC_T0, 1L, null, null, null, null, null, null};
+    }    @Test
+    @DisplayName("findByIdInTenant：跨校只读 tenant_id 一列就收口，取行（含仲裁密文解密）那条语句根本不发出")
+    void tenantScopedReadDoesNotDecryptForeignRow() {
+        final long own = 7101L;
+        PublicId orderId = PublicId.random();
+        int before = db.statementCount();
+
+        db.enqueueRows(new Field<?>[]{field(name("tenant_id"), Long.class)}, new Object[]{7999L});
+        assertRejected(ErrorCode.TENANT_MISMATCH, "不属于租户", () -> repository.findByIdInTenant(orderId, own));
+        assertThat(db.statementCount() - before).as("只该发出那一条预读").isEqualTo(1);
+        assertThat(db.lastSql().toLowerCase(Locale.ROOT)).as("预读不得把密文列投影出来")
+                .doesNotContain("ciphertext").contains("`tenant_id`");
+
+        db.enqueueRows(new Field<?>[]{field(name("tenant_id"), Long.class)}, new Object[]{own});
+        assertThat(repository.findByIdInTenant(orderId, own)).as("同租户继续按主键取行（本台架未预置行 → 空）")
+                .isEmpty();
+        assertThat(db.statementCount() - before).as("预读之后必须真的取行，否则同租户也读不到")
+                .isGreaterThan(1);
     }
 }

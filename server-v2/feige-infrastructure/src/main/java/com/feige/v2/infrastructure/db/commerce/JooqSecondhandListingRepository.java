@@ -105,6 +105,27 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
         return fetchOne(ID.eq(UuidBytes.toBytes(listingId.uuid())));
     }
 
+    /**
+     * 租户判定只读 {@code tenant_id} 一列，跨校不再发出取行语句——端口默认实现会先按主键取行、
+     * 把 {@code description_ciphertext} 解成明文，才在 {@code TENANT_MISMATCH} 里丢掉它。
+     * 口径不变（存在但不属于你 / 不存在 仍是两个答案），只是判据不再依赖整行解密。
+     */
+    @Override
+    public Optional<SecondhandListing> findByIdInTenant(PublicId listingId, long tenantId) {
+        Objects.requireNonNull(listingId, "listingId");
+        Long owner = dsl.select(TENANT_ID).from(LISTINGS)
+                .where(ID.eq(UuidBytes.toBytes(listingId.uuid())))
+                .limit(1)
+                .fetchOne(0, long.class);
+        if (owner == null) {
+            return Optional.empty();
+        }
+        if (owner != tenantId) {
+            throw ErrorCode.TENANT_MISMATCH.of("商品 " + listingId + " 不属于租户 " + tenantId);
+        }
+        return findById(listingId);
+    }
+
     @Override
     public boolean insert(SecondhandListing listing) {
         Objects.requireNonNull(listing, "listing");
