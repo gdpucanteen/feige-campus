@@ -113,6 +113,12 @@ jobs:
         run: node scripts/v2/check-ledger-intact.mjs --against=HEAD^
       - name: 台账完整性门禁自身的判别力自证
         run: node scripts/v2/check-ledger-intact.mjs --self-test
+      # docs/ 索引收编（2026-10-24）：每份 .md 必须被 docs/README.md 登记，
+      # 防"现行治理文档与历史快照混排且查无此人"的索引漂移再次发生。
+      - name: docs 索引收编门禁（docs/ 下每份 .md 必须被 docs/README.md 登记）
+        run: node scripts/v2/check-docs-index.mjs
+      - name: docs 索引门禁自身的判别力自证
+        run: node scripts/v2/check-docs-index.mjs --selftest
       - name: surefire 反假绿门禁自身的判别力自证
         run: node scripts/v2/assert-surefire-ran.mjs --self-test
       - name: Import parity gate self-test

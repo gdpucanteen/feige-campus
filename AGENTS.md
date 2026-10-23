@@ -68,6 +68,7 @@ node scripts/v2/check-contract-sync.mjs
 node scripts/v2/check-v2-migrations.mjs
 node scripts/v2/check-baseline-table.mjs
 node scripts/v2/check-ledger-intact.mjs
+node scripts/v2/check-docs-index.mjs
 node scripts/v2/check-metric-emission.mjs
 node scripts/v2/check-metrics-contract.mjs
 node scripts/v2/check-gate-runtime.mjs --json
