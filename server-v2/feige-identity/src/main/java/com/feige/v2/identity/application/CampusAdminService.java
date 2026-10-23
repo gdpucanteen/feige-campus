@@ -11,10 +11,12 @@ import com.feige.v2.identity.domain.School;
 import com.feige.v2.identity.domain.SchoolStatus;
 import com.feige.v2.identity.port.AuditTrailPort;
 import com.feige.v2.identity.port.SchoolRepository;
+import com.feige.v2.identity.port.TenantAccountProvisioningPort;
 import com.feige.v2.identity.port.TenantMembershipRepository;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.kernel.tx.UnitOfWork;
 
 /**
  * 校区（学校/租户）管理用例（V69）：管理端"校区管理"页面的唯一写入口。
@@ -37,14 +39,19 @@ public class CampusAdminService {
     private final AuditTrailPort audit;
     private final DomainEventFactory ids;
     private final TimeProvider time;
+    private final TenantAccountProvisioningPort tenantAccounts;
+    private final UnitOfWork unitOfWork;
 
     public CampusAdminService(SchoolRepository schools, TenantMembershipRepository memberships,
-                              AuditTrailPort audit, DomainEventFactory ids, TimeProvider time) {
+                              AuditTrailPort audit, DomainEventFactory ids, TimeProvider time,
+                              TenantAccountProvisioningPort tenantAccounts, UnitOfWork unitOfWork) {
         this.schools = Objects.requireNonNull(schools, "schools");
         this.memberships = Objects.requireNonNull(memberships, "memberships");
         this.audit = Objects.requireNonNull(audit, "audit");
         this.ids = Objects.requireNonNull(ids, "ids");
         this.time = Objects.requireNonNull(time, "time");
+        this.tenantAccounts = Objects.requireNonNull(tenantAccounts, "tenantAccounts");
+        this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
     }
 
     public List<CampusView> list(ActiveTenant actor) {
@@ -90,7 +97,13 @@ public class CampusAdminService {
                 cmd.latitude(), cmd.longitude(), now);
         School saved;
         try {
-            saved = schools.insert(school);
+            // 建校与资金侧开户同一事务：开户失败就不许有这所学校，否则它第一笔佣金确认
+            // 会在资金侧找不到收入户而永远停在"结算失败"，卖家收不到钱。
+            saved = unitOfWork.inTransaction(() -> {
+                School inserted = schools.insert(school);
+                tenantAccounts.provisionPlatformRevenue(schoolId, now);
+                return inserted;
+            });
         } catch (RuntimeException ex) {
             audit.deny(actor, "school.create", "school", cmd.name(),
                     "写入失败：" + ex.getMessage(), now, ctx.traceId());

@@ -204,17 +204,26 @@ public final class JooqLedgerRepository implements LedgerRepository {
                 .fetch(this::mapAccount).stream().findFirst();
     }
 
+    /**
+     * 平台科目只按学校记账：账户必须挂具体租户，这里<b>不接受</b> tenant_id 为空的"全平台公共账户"。
+     *
+     * <p>账本是一个学校一本账：佣金/担保只有记进某所学校才谈得上对账，混入一行公共账户会让
+     * 这所学校的分录指向账外科目，单校损益当场不完整。读取侧 {@code LedgerAccount.tenantId}
+     * 也是基元 long（NULL 按缺列处理），空租户行本来就读不出来——此前那条
+     * {@code tenant_id IS NULL} 回退是纸面功能：真有一行 NULL 时查询会报"缺列"而不是回退。
+     *
+     * <p>列在 DDL 上仍可空是历史形状，但没有任何写入路径会造出这种行：存量学校由
+     * {@code V97} 播种、新建学校由开户适配器播种，两处都按 tenant_id 一行。
+     */
     @Override
     public Optional<LedgerAccount> findPlatformAccount(long tenantId, LedgerAccountType type, AccountNature nature) {
         Objects.requireNonNull(type, "type");
         Objects.requireNonNull(nature, "nature");
-        // 平台科目允许租户级（tenant_id=具体租户）与平台级（tenant_id NULL）并存；租户级优先。
         return dsl.select(ACCOUNT_COLUMNS).from(ACCOUNT)
                 .where(KIND.eq(type.name()))
                 .and(NATURE.eq(nature.name()))
                 .and(OWNER_ID.isNull())
-                .and(ACCOUNT_TENANT.eq(tenantId).or(ACCOUNT_TENANT.isNull()))
-                .orderBy(ACCOUNT_TENANT.desc())
+                .and(ACCOUNT_TENANT.eq(tenantId))
                 .limit(1)
                 .fetch(this::mapAccount).stream().findFirst();
     }

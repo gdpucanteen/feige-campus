@@ -277,10 +277,22 @@ public class V2IdentityConfiguration {
             SchoolRepository schools,
             TenantMembershipRepository memberships,
             AuditTrailPort audit,
-            TimeProvider time) {
+            TimeProvider time,
+            com.feige.v2.identity.port.TenantAccountProvisioningPort tenantAccounts,
+            com.feige.v2.kernel.tx.UnitOfWork unitOfWork) {
         // DomainEventFactory 只是"时间源 + UUIDv7 生成器"的薄壳，与 compose 内那份互不共享状态没有语义。
         return new com.feige.v2.identity.application.CampusAdminService(schools, memberships, audit,
-                new com.feige.v2.identity.application.DomainEventFactory(time), time);
+                new com.feige.v2.identity.application.DomainEventFactory(time), time, tenantAccounts, unitOfWork);
+    }
+
+    /**
+     * 新建校区时给资金侧备好平台收入户（V97 只覆盖存量学校）：建校与开户同一事务，
+     * 开户失败即建校失败——见 {@code CampusAdminService#create}。
+     */
+    @Bean
+    com.feige.v2.identity.port.TenantAccountProvisioningPort tenantAccountProvisioning(
+            org.jooq.DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.money.JooqTenantAccountProvisioning(dsl);
     }
 
     /**

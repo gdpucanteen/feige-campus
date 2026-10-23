@@ -258,6 +258,23 @@ SELECT HEX(aggregate_id) AS order_id, tenant_id, reason, approval_ref, moved_at
   Prometheus `feige_v2_dlq_open_count{event_type="..."}` 回落 0、告警 resolved；
   broker 侧对应 `feige.v2.*.dlq` 的 messages_ready=0。
 - **环境备注**：staging 死信数量本地不可直读（无 mysql CLI / 无隧道），处置前读数须在 staging 运维窗口执行并留痕。
+### 2.7 平台收入户（V97 只覆盖存量学校）
+
+`V97__seed_platform_revenue_account.sql` 在迁移执行时给**当时已存在的每所学校**播一行 `PLATFORM_REVENUE`
+（每个 `tenant_id` 一行、`account_nature='REVENUE'`、CNY、余额 0，id 为确定性 UUIDv7）。
+**之后新建的学校不会被自动补上**：`SettlementLegPlanner.requireRevenue()` 会以 `RESOURCE_NOT_FOUND`
+拒绝需要收入科目的结算（佣金结不进收入户，只能停在担保持有户上）。
+
+新学校上线后，重新执行 V97 文件里那条 `INSERT ... SELECT` 即可——它按 `school` 表逐校播种、
+`NOT EXISTS` 守住重复，已经播过的学校不会多出行。不要手工改目标账户的 `id` 或余额：
+`PublicId` 只接受 UUIDv7，余额只能由分录推进。
+
+判据：`PlatformRevenueSeedIT`（真库：播下的行能被真仓储读出、重复执行不重复、U97 不删动过账的行）。
+
+另外：资金侧**不再接受** `tenant_id` 为空的"全平台公共账户"——读取端对空租户按缺列处理，
+此前那条 `tenant_id IS NULL` 回退是纸面功能（真有一行 NULL 时查询会报缺列而不是回退）。
+所以"全平台一个收入户"不是可配置项：要么按校各一个（当前形状），要么以后做"上划"归集。
+
 ## 3. 构建与门禁（这台机器上会反复咬人的几件事）
 
 ### 3.1 共用 `~/.m2` 造成的"找不到符号"

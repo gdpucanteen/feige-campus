@@ -303,4 +303,18 @@ class JooqLedgerRepositoryTest {
     private static Field<?>[] columns(String... names) {
         return Arrays.stream(names).map(name -> field(name(name), Object.class)).toArray(Field<?>[]::new);
     }
+
+    @Test
+    @DisplayName("findPlatformAccount 只认本校账户：WHERE 里不再有 tenant_id IS NULL 的公共户回退")
+    void platformAccountLookupIsTenantOnly() {
+        repository.findPlatformAccount(TENANT, LedgerAccountType.PLATFORM_REVENUE, AccountNature.REVENUE);
+
+        String where = db.last().wherePart();
+        assertThat(where).contains("`tenant_id`").contains("`kind`");
+        assertThat(where).as("平台科目不挂个人，这一条必须保留——它同时证明下面的否定性断言看得见 IS NULL")
+                .contains("`owner_id` is null");
+        assertThat(where).as("公共账户（tenant_id 为空）已删除：读取侧对 NULL 按缺列处理，回退是纸面功能")
+                .doesNotContain("`tenant_id` is null");
+        assertThat(db.lastBindings()).contains(TENANT);
+    }
 }

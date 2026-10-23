@@ -37,8 +37,10 @@ class CampusAdminServiceTest {
     private final com.feige.v2.identity.fakes.RecordingPorts.Audits auditStore =
             new com.feige.v2.identity.fakes.RecordingPorts.Audits();
     private final TimeProvider time = () -> T0;
+    private final java.util.List<Long> provisioned = new java.util.ArrayList<>();
     private final CampusAdminService service = new CampusAdminService(schoolStore, membershipStore,
-            auditStore, new com.feige.v2.identity.application.DomainEventFactory(time), time);
+            auditStore, new com.feige.v2.identity.application.DomainEventFactory(time), time,
+            (tenantId, at) -> provisioned.add(tenantId), com.feige.v2.kernel.tx.UnitOfWork.passthrough());
 
     private ActiveTenant platformAdmin;
 
@@ -116,5 +118,23 @@ class CampusAdminServiceTest {
                 new UpdateCommand(TENANT, null, null, School.MemberSwitchPolicy.LOCKED,
                         null, null, own.version(), "按产品要求锁定切校"));
         assertThat(updated.memberSwitchPolicy()).isEqualTo(School.MemberSwitchPolicy.LOCKED);
+    }
+
+    @Test
+    @DisplayName("建校区同事务开平台收入户；开户失败即建校失败（不留收不了钱的学校）")
+    void createProvisionsRevenueAccountAndFailsClosed() {
+        CampusView created = service.create(platformAdmin, RequestContext.of("t-prov"),
+                new CreateCommand("开户校区", School.MemberSwitchPolicy.ALLOWED, null, null));
+        assertThat(provisioned).as("开户必须用新学校的 tenant_id").containsExactly(created.schoolId());
+
+        CampusAdminService failing = new CampusAdminService(schoolStore, membershipStore, auditStore,
+                new DomainEventFactory(time), time,
+                (tenantId, at) -> {
+                    throw ErrorCode.INTERNAL_ERROR.of("开户失败");
+                }, com.feige.v2.kernel.tx.UnitOfWork.passthrough());
+        org.assertj.core.api.Assertions.assertThat(org.assertj.core.api.Assertions.catchThrowable(
+                        () -> failing.create(platformAdmin, RequestContext.of("t-prov-fail"),
+                                new CreateCommand("开户失败校区", School.MemberSwitchPolicy.ALLOWED, null, null))))
+                .as("开户失败不得被吞成建校成功").isInstanceOf(com.feige.v2.kernel.error.V2Exception.class);
     }
 }
