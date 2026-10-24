@@ -319,6 +319,7 @@ class V2AdminSecondhandEndpointsTest {
     void profileOrderRowCarriesArbitrationCaseId() throws Exception {
         PublicId subject = PublicId.random();
         PublicId caseId = PublicId.random();
+        PublicId messageId = PublicId.random();
         SecondhandProfileAccessAuditRepository audit = mock(SecondhandProfileAccessAuditRepository.class);
         StudentVerificationSnapshotPort verifications = (accountId, schoolId) ->
                 new StudentVerificationSnapshotPort.Snapshot(
@@ -340,7 +341,12 @@ class V2AdminSecondhandEndpointsTest {
                                 9_900L, T0, "三号楼自提", "SF", "SF-123", caseId.value()),
                         new SecondhandAdminProfileReadPort.Order(PublicId.random(), "SH-D2", "SELLER", "COMPLETED",
                                 5_000L, T0, null, null, null, null)),
-                List.of(), List.of(), List.of(), List.of()));
+                List.of(),
+                // 会话只带元数据：正文不在档案里（见端口注释），这里钉住"发得出去但不含 body"
+                List.of(new SecondhandAdminProfileReadPort.Conversation(PublicId.random(), PublicId.random(),
+                        List.of(new SecondhandAdminProfileReadPort.Message(messageId, T0, "READ", T0,
+                                "AVAILABLE", true, null)))),
+                List.of(), List.of()));
         SecondhandUserDirectoryPort directory = mock(SecondhandUserDirectoryPort.class);
         when(directory.findByUserId(eq(TENANT), eq(subject))).thenReturn(Optional.of(
                 new SecondhandUserDirectoryPort.Identity(subject, "student", "13800138000")));
@@ -358,7 +364,10 @@ class V2AdminSecondhandEndpointsTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.orders[0].orderNo").value("SH-D1"))
                 .andExpect(jsonPath("$.orders[0].arbitrationCaseId").value(caseId.value()))
-                .andExpect(jsonPath("$.orders[1].orderNo").value("SH-D2"));
+                .andExpect(jsonPath("$.orders[1].orderNo").value("SH-D2"))
+                .andExpect(jsonPath("$.conversations[0].messages[0].id").value(messageId.value()))
+                .andExpect(jsonPath("$.conversations[0].messages[0].attachmentPresent").value(true))
+                .andExpect(jsonPath("$.conversations[0].messages[0].body").doesNotExist());
 
         Mockito.verify(profileRead).read(TENANT, subject);
     }

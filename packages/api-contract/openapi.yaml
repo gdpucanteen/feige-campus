@@ -9896,7 +9896,7 @@ components:
               createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
         conversations:
           type: array
-          description: 与商品绑定的会话列表（授权详情视图，含逐消息正文与销毁标记）。
+          description: 与商品绑定的会话列表（授权详情视图：只给逐消息**元数据与销毁标记，不含正文**——IM 正文归私信域管理与保留，管理端另走 DM 端点）。
           items:
             type: object
             required: [conversationId, listingId, messages]
@@ -9908,11 +9908,10 @@ components:
                 type: array
                 items:
                   type: object
-                  required: [id, body, sentAt, readStatus, attachmentPresent]
+                  required: [id, sentAt, readStatus, attachmentPresent]
                   additionalProperties: false
                   properties:
                     id: { $ref: '#/components/schemas/UuidV7' }
-                    body: { type: string, maxLength: 4000 }
                     sentAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
                     readStatus: { type: string }
                     readAt: { $ref: '#/components/schemas/DateTimeRfc3339' }

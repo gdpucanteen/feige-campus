@@ -98,7 +98,7 @@ public final class JooqSecondhandAdminProfileReadPort implements SecondhandAdmin
                 }
                 List<Message> rows = new ArrayList<>();
                 for (DirectMessageAdminReadPort.Message message : messages.pageOf(tenantId, conversationId, 200)) {
-                    rows.add(new Message(message.id(), message.body(), message.sentAt(),
+                    rows.add(new Message(message.id(), message.sentAt(),
                             message.readAt() == null ? "UNREAD" : "READ", message.readAt(),
                             message.contentState(), message.attachmentPresent(), message.destroyedAt()));
                 }

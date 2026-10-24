@@ -2160,7 +2160,7 @@
         "colDeliverToPoint": "送達點",
         "colItemValueMinor": "價值聲明（分）",
         "imTitle": "商品關聯論壇 IM（保留 90 天）",
-        "imNote": "IM 與論壇共用 direct_message；已銷毀訊息不顯示正文或附件標識，且不支援匯出。",
+        "imNote": "本檔案只展示會話中繼資料（傳送/已讀/銷毀標記），不含 IM 正文；正文由私訊網域管理與保留，管理端另走私訊端點，不支援匯出。",
         "listingRef": "商品：{id}",
         "colSentAt": "發送時間",
         "colReadStatus": "已讀狀態",

@@ -132,10 +132,10 @@ public class V2AdminSecondhandProfileController {
         }
     }
 
-    public record MessageView(String id, String body, Instant sentAt, String readStatus, Instant readAt,
+    public record MessageView(String id, Instant sentAt, String readStatus, Instant readAt,
                               String contentState, boolean attachmentPresent, Instant destroyedAt) {
         static MessageView of(SecondhandAdminProfileReadPort.Message message) {
-            return new MessageView(message.id().value(), message.body(), message.sentAt(), message.readStatus(),
+            return new MessageView(message.id().value(), message.sentAt(), message.readStatus(),
                     message.readAt(), message.contentState(), message.attachmentPresent(), message.destroyedAt());
         }
     }

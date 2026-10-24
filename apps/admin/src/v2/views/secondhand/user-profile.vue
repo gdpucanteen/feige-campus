@@ -140,13 +140,6 @@
             <el-table-column prop="contentState" :label="t('admin.v2.secondhandProfile.colContentState')" width="110">
               <template #default="{ row }">{{ contentStateText(row.contentState) }}</template>
             </el-table-column>
-            <el-table-column :label="t('admin.v2.secondhandProfile.colMessageContent')" min-width="260">
-              <template #default="scope">
-                <span v-if="scope.row.contentState === 'DESTROYED'">{{ t('admin.v2.secondhandProfile.messageDestroyed') }}</span>
-                <span v-else-if="scope.row.contentState === 'REVOKED'">{{ t('admin.v2.secondhandProfile.messageRevoked') }}</span>
-                <span v-else>{{ scope.row.body || t('admin.v2.secondhandProfile.messageNoBody') }}</span>
-              </template>
-            </el-table-column>
           </el-table>
         </div>
         <el-empty v-if="profile.conversations.length === 0" :description="t('admin.v2.secondhandProfile.emptyConversations')" />

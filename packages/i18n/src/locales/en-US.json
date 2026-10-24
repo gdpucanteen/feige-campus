@@ -2160,7 +2160,7 @@
         "colDeliverToPoint": "Delivery Point",
         "colItemValueMinor": "Declared Value (cents)",
         "imTitle": "Listing-Linked Forum IM (retained 90 days)",
-        "imNote": "IM and the forum share direct_message; destroyed messages show neither body nor attachment markers, and export is not supported.",
+        "imNote": "This profile shows conversation metadata only (sent/read/destroyed markers) and no IM bodies; message content is governed and retained by the DM domain and read through the DM endpoint. Export is not supported.",
         "listingRef": "Listing: {id}",
         "colSentAt": "Sent At",
         "colReadStatus": "Read Status",

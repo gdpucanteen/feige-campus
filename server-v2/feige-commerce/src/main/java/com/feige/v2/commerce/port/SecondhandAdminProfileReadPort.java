@@ -42,7 +42,9 @@ public interface SecondhandAdminProfileReadPort {
             messages = List.copyOf(Objects.requireNonNull(messages, "messages"));
         }
     }
-    record Message(PublicId id, String body, Instant sentAt, String readStatus, Instant readAt,
+    /// 档案只给会话元数据，不给正文：IM 正文归私信域（V2AdminDirectMessageController 另有专门端点，
+    /// 带自己的访问口径与 90 天生命周期），在这里再抄一份等于绕开那套口径重复采集。
+    record Message(PublicId id, Instant sentAt, String readStatus, Instant readAt,
                    String contentState, boolean attachmentPresent, Instant destroyedAt) {}
     record CreditEvent(int delta, String reasonCode, String sourceRef, Instant occurredAt) {}
     record Rating(PublicId id, int score, String role, String comment, Instant createdAt) {}

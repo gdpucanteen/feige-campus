@@ -1713,7 +1713,7 @@
         "colDeliverToPoint": "送达点",
         "colItemValueMinor": "价值声明（分）",
         "imTitle": "商品关联论坛 IM（保留 90 天）",
-        "imNote": "IM 与论坛共用 direct_message；已销毁消息不展示正文或附件标识，且不支持导出。",
+        "imNote": "本档案只展示会话元数据（发送/已读/销毁标记），不含 IM 正文；正文由私信域管理与保留，管理端另走私信端点，不支持导出。",
         "listingRef": "商品：{id}",
         "colSentAt": "发送时间",
         "colReadStatus": "已读状态",

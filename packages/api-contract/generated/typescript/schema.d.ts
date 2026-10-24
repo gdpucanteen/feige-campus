@@ -8004,7 +8004,6 @@ export interface components {
                 listingId: components["schemas"]["UuidV7"];
                 messages: {
                     id: components["schemas"]["UuidV7"];
-                    body: string;
                     sentAt: components["schemas"]["DateTimeRfc3339"];
                     readStatus: string;
                     readAt?: components["schemas"]["DateTimeRfc3339"];
