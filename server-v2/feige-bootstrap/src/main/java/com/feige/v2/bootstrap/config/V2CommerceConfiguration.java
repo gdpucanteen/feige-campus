@@ -434,8 +434,9 @@ public class V2CommerceConfiguration {
     }
 
     @Bean
-    com.feige.v2.commerce.port.SecondhandTransactionRatingRepository commerceSecondhandTransactionRatings(DSLContext dsl) {
-        return new com.feige.v2.infrastructure.db.commerce.JooqSecondhandTransactionRatingRepository(dsl);
+    com.feige.v2.commerce.port.SecondhandTransactionRatingRepository commerceSecondhandTransactionRatings(
+            DSLContext dsl, com.feige.v2.infrastructure.security.AesGcmCipher cipher) {
+        return new com.feige.v2.infrastructure.db.commerce.JooqSecondhandTransactionRatingRepository(dsl, cipher);
     }
 
     @Bean

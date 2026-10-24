@@ -27,9 +27,13 @@ class JooqSecondhandTransactionRatingRepositoryTest {
     private static final Field<String> STATE = DSL.field(DSL.name("order_state"), String.class);
     private static final Instant NOW = Instant.parse("2026-10-01T08:00:00Z");
 
+    private static final com.feige.v2.infrastructure.security.AesGcmCipher CIPHER =
+            new com.feige.v2.infrastructure.security.AesGcmCipher(
+                    "0123456789abcdef0123456789abcdef".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
     private final RecordingDatabase db = new RecordingDatabase(SQLDialect.MYSQL);
     private final JooqSecondhandTransactionRatingRepository repository =
-            new JooqSecondhandTransactionRatingRepository(db.dsl());
+            new JooqSecondhandTransactionRatingRepository(db.dsl(), CIPHER);
 
     @Test
     @DisplayName("璁㈠崟鏂硅鍙栧湪 SQL 涓悓鏃堕檺瀹氱鎴峰拰璁㈠崟 ID")
@@ -61,8 +65,16 @@ class JooqSecondhandTransactionRatingRepositoryTest {
 
         assertThat(repository.insert(rating)).isTrue();
         assertThat(db.lastSql().toLowerCase(Locale.ROOT)).startsWith("insert into `secondhand_transaction_rating`");
-        assertThat(db.lastBindings()).contains(71L, "BUYER", 90, "椤哄埄",
+        assertThat(db.lastBindings()).contains(71L, "BUYER", 90,
                 LocalDateTime.ofInstant(NOW, ZoneOffset.UTC));
+        // 正文只落密文：明文不得再作为任何绑定；密文必须能用本行 AAD 解回原文
+        assertThat(db.lastBindings()).as("comment_text 列不应再收到明文").doesNotContain(rating.comment());
+        java.util.Arrays.stream(db.lastBindings())
+                .filter(b -> b instanceof byte[])
+                .map(b -> (byte[]) b)
+                .filter(b -> rating.comment().equals(decryptOrNull(b, rating)))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("没有可用本行 AAD 解开的正文密文"));
 
         db.enqueueDuplicateKey("uk_sh_rating_order_rater");
         assertThat(repository.insert(rating)).isFalse();
@@ -84,10 +96,11 @@ class JooqSecondhandTransactionRatingRepositoryTest {
                         DSL.field(DSL.name("rated_side"), String.class), DSL.field(DSL.name("score"), Integer.class),
                         DSL.field(DSL.name("communication"), Integer.class), DSL.field(DSL.name("item_accuracy"), Integer.class),
                         DSL.field(DSL.name("handoff"), Integer.class), DSL.field(DSL.name("comment_text"), String.class),
+                        DSL.field(DSL.name("comment_ciphertext"), byte[].class),
                         DSL.field(DSL.name("created_at"), LocalDateTime.class)},
                 new Object[] {UuidBytes.toBytes(ratingId.uuid()), 71L, UuidBytes.toBytes(orderId.uuid()),
                         UuidBytes.toBytes(raterId.uuid()), UuidBytes.toBytes(rateeId.uuid()), "BUYER", 92, 90, 94, 92,
-                        "顺利", LocalDateTime.ofInstant(NOW, ZoneOffset.UTC)});
+                        "顺利", null, LocalDateTime.ofInstant(NOW, ZoneOffset.UTC)});
 
         var result = repository.findForUser(71L, rateeId);
 
@@ -113,5 +126,16 @@ class JooqSecondhandTransactionRatingRepositoryTest {
                 .contains("`tenant_id` = ?").contains("`order_id` = ?")
                 .contains("order by");
         assertThat(db.lastBindings()[0]).isEqualTo(71L);
+    }
+
+    private static String decryptOrNull(byte[] ciphertext,
+                                        com.feige.v2.commerce.domain.trade.SecondhandTransactionRating rating) {
+        try {
+            return CIPHER.decryptToText(ciphertext,
+                    com.feige.v2.infrastructure.db.commerce.JooqSecondhandTransactionRatingRepository
+                            .aad(rating.ratingId()));
+        } catch (RuntimeException ex) {
+            return null;
+        }
     }
 }

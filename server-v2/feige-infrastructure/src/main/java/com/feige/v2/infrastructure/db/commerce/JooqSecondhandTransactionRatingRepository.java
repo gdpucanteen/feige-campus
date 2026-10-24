@@ -20,6 +20,7 @@ import com.feige.v2.commerce.domain.trade.SecondhandTransactionRating.RatedSide;
 import com.feige.v2.commerce.domain.trade.TradeOrderState;
 import com.feige.v2.commerce.port.SecondhandTransactionRatingRepository;
 import com.feige.v2.infrastructure.db.UuidBytes;
+import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.kernel.id.PublicId;
 import org.jooq.DSLContext;
 import org.jooq.Field;
@@ -42,6 +43,8 @@ public final class JooqSecondhandTransactionRatingRepository implements Secondha
     private static final Field<Integer> ITEM_ACCURACY = field(name("secondhand_transaction_rating", "item_accuracy"), Integer.class);
     private static final Field<Integer> HANDOFF = field(name("secondhand_transaction_rating", "handoff"), Integer.class);
     private static final Field<String> COMMENT = field(name("secondhand_transaction_rating", "comment_text"), String.class);
+    private static final Field<byte[]> COMMENT_CIPHERTEXT =
+            field(name("secondhand_transaction_rating", "comment_ciphertext"), byte[].class);
     private static final Field<LocalDateTime> CREATED_AT = field(name("secondhand_transaction_rating", "created_at"),
             LocalDateTime.class);
 
@@ -52,12 +55,14 @@ public final class JooqSecondhandTransactionRatingRepository implements Secondha
     private static final Field<String> ORDER_STATE = field(name("secondhand_order", "order_state"), String.class);
 
     private static final Field<?>[] RATING_COLUMNS = {ID, TENANT, ORDER, RATER, RATEE, SIDE, SCORE,
-            COMMUNICATION, ITEM_ACCURACY, HANDOFF, COMMENT, CREATED_AT};
+            COMMUNICATION, ITEM_ACCURACY, HANDOFF, COMMENT, COMMENT_CIPHERTEXT, CREATED_AT};
 
     private final DSLContext dsl;
+    private final AesGcmCipher cipher;
 
-    public JooqSecondhandTransactionRatingRepository(DSLContext dsl) {
+    public JooqSecondhandTransactionRatingRepository(DSLContext dsl, AesGcmCipher cipher) {
         this.dsl = Objects.requireNonNull(dsl, "dsl");
+        this.cipher = Objects.requireNonNull(cipher, "cipher");
     }
 
     @Override
@@ -79,6 +84,9 @@ public final class JooqSecondhandTransactionRatingRepository implements Secondha
     @Override
     public boolean insert(SecondhandTransactionRating rating) {
         Objects.requireNonNull(rating, "rating");
+        // 正文只落密文（AAD 绑本行评价 ID）；comment_text 不再写入，只留给历史行回读
+        byte[] commentCiphertext = rating.comment() == null ? null
+                : cipher.encrypt(rating.comment(), aad(rating.ratingId()));
         try {
             dsl.insertInto(RATINGS)
                     .set(ID, UuidBytes.toBytes(rating.ratingId().uuid()))
@@ -91,7 +99,7 @@ public final class JooqSecondhandTransactionRatingRepository implements Secondha
                     .set(COMMUNICATION, rating.dimensions().communication())
                     .set(ITEM_ACCURACY, rating.dimensions().itemAccuracy())
                     .set(HANDOFF, rating.dimensions().handoff())
-                    .set(COMMENT, rating.comment())
+                    .set(COMMENT_CIPHERTEXT, commentCiphertext)
                     .set(CREATED_AT, utc(rating.createdAt()))
                     .execute();
             return true;
@@ -136,6 +144,17 @@ public final class JooqSecondhandTransactionRatingRepository implements Secondha
                 new Dimensions(requireColumn(row.get(COMMUNICATION), "communication", "二手交易评价", ratingId),
                         requireColumn(row.get(ITEM_ACCURACY), "item_accuracy", "二手交易评价", ratingId),
                         requireColumn(row.get(HANDOFF), "handoff", "二手交易评价", ratingId)),
-                row.get(COMMENT), requireInstant(row.get(CREATED_AT), "created_at", "二手交易评价", ratingId));
+                commentOf(row, ratingId),
+                requireInstant(row.get(CREATED_AT), "created_at", "二手交易评价", ratingId));
+    }
+
+    /** 新行读密文；历史行（V110 之前）仍只有明文，回退读 comment_text。 */
+    private String commentOf(Record row, PublicId ratingId) {
+        byte[] ciphertext = row.get(COMMENT_CIPHERTEXT);
+        return ciphertext == null ? row.get(COMMENT) : cipher.decryptToText(ciphertext, aad(ratingId));
+    }
+
+    static String aad(PublicId ratingId) {
+        return "secondhand-transaction-rating:" + ratingId.value() + ":comment";
     }
 }
