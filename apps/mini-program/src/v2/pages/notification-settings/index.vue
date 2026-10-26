@@ -59,7 +59,6 @@
  * 5 个总开关 + 免打扰时段；全量提交，服务端读-合并-写。
  */
 import { onMounted, reactive, ref } from 'vue'
-import Taro from '@tarojs/taro'
 import { getUserNotificationSettings, updateUserNotificationSettings } from '../../services/api/content'
 import { errorTextOf, formatDateTime, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'

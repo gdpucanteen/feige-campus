@@ -278,12 +278,12 @@ function toDraftItem(item: AdminNavConfig['items'][number], cfg: AdminNavConfig)
     label: item.label ?? '',
     icon: item.icon,
     selectedIcon: item.selectedIcon ?? null,
-    useSameSelectedIcon: item.selectedIcon == null,
+    useSameSelectedIcon: item.selectedIcon === null || item.selectedIcon === undefined,
     iconSize: item.iconSize ?? 52,
     color: item.color ?? cfg.color,
     selectedColor: item.selectedColor ?? cfg.selectedColor,
-    colorExplicit: item.color != null,
-    selectedColorExplicit: item.selectedColor != null,
+    colorExplicit: item.color !== null && item.color !== undefined,
+    selectedColorExplicit: item.selectedColor !== null && item.selectedColor !== undefined,
     path: item.path,
     raised: item.raised === true,
     badge: item.badge === 'unread' ? 'unread' : '',
@@ -310,7 +310,7 @@ const previewActive = ref('')
 // 深色预览：模拟「页面环境」深色（只影响 screen 区；底栏如实显示运营配置色——与线上语义一致）
 const previewDark = ref(false)
 
-const dirty = computed(() => form.value != null && snapshotJson.value !== '' && JSON.stringify(pruneDraft(form.value)) !== snapshotJson.value)
+const dirty = computed(() => form.value !== null && form.value !== undefined && snapshotJson.value !== '' && JSON.stringify(pruneDraft(form.value)) !== snapshotJson.value)
 
 const pageGroups = computed(() => [...new Set(NAV_PAGE_REGISTRY.map((p) => p.group))])
 
@@ -333,7 +333,7 @@ function pathError(item: DraftItem): string {
 }
 
 function colorError(color: string | undefined): boolean {
-  return color != null && color !== '' && !HEX_RE.test(color)
+  return color !== null && color !== undefined && color !== '' && !HEX_RE.test(color)
 }
 
 function slotError(index: number): boolean {
@@ -354,7 +354,7 @@ const summaryError = computed(() => {
   return ''
 })
 
-const canSave = computed(() => form.value != null && dirty.value && summaryError.value === '' && reason.value.trim().length >= 2)
+const _canSave = computed(() => form.value !== null && form.value !== undefined && dirty.value && summaryError.value === '' && reason.value.trim().length >= 2)
 
 async function load(): Promise<void> {
   loading.value = true

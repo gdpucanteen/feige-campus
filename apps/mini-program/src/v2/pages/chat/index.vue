@@ -217,6 +217,7 @@
             class="v2-chat__search-input"
             :placeholder="t('mini.chat.searchPlaceholder')"
             confirm-type="search"
+            @input="scheduleSearch"
             @confirm="runSearch"
           />
           <view class="v2-chat__search-cancel feige-press" @tap="searchOpen = false">
@@ -240,6 +241,7 @@
             @tap="locateMessage(row.id)"
           >
             <text class="v2-chat__search-item-time">{{ timeOf(row) }}</text>
+            <!-- eslint-disable-next-line vue/no-v-text-v-html-on-component —— H5 高亮是刻意的（weapp 走纯文本结构），组件壳由 Taro 编译兜住 -->
             <text class="v2-chat__search-item-body" v-html="highlightKeyword(row.body ?? '')" />
           </view>
         </scroll-view>

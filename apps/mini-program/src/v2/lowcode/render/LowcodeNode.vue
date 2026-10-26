@@ -374,7 +374,9 @@
     />
     <view v-else-if="type === 'native-order-status'" class="lowcode-order-status">
       <text class="lowcode-order-status__label">{{ strProp('statusLabel') || t('mini.lowcode.orderStatusLabel') }}</text>
-      <text v-if="boolProp('showTimeline')" v-for="(item, index) in orderTimeline" :key="String(item.id ?? index)" class="lowcode-order-status__item">{{ String(item.label ?? item.status ?? '') }}</text>
+      <template v-if="boolProp('showTimeline')">
+        <text v-for="(item, index) in orderTimeline" :key="String(item.id ?? index)" class="lowcode-order-status__item">{{ String(item.label ?? item.status ?? '') }}</text>
+      </template>
     </view>
     <!-- 业务展示族：帖子卡片/订单卡片/用户卡片/话题标签/统计行/价格标签/状态胶囊 -->
     <lowcode-post-card

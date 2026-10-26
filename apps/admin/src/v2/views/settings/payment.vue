@@ -136,8 +136,8 @@
         />
         <div v-if="runtimePhase === 'loading'" class="v2-payment-settings__phase">{{ t('admin.v2.common.loading') }}</div>
         <el-card
-          v-else-if="runtime"
           v-for="row in runtime.items"
+          v-else-if="runtime"
           :key="row.channel"
           shadow="never"
           class="v2-payment-settings__channel"
@@ -268,7 +268,6 @@ import {
   savePaymentChannelConfig,
   enablePaymentChannel,
   disablePaymentChannel,
-  type PaymentChannelRuntimeRow,
   type PaymentChannelRuntimeStatus,
   type PaymentChannelsView,
 } from '../../api/admin'

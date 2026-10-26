@@ -311,7 +311,6 @@ import {
   getErrandOrderEvidence,
   getErrandLocation,
   getErrandReceiptCode,
-  getErrandRatingSummary,
   getMyRiderEligibility,
   listErrandOrders,
   listOpenErrandOrders,

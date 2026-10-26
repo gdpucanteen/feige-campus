@@ -108,7 +108,7 @@ import {
   listSecondhandDisputes, ruleSecondhandDispute,
   type DisputeQueueItem,
 } from '@/v2/api/admin'
-import { describeActionFailure, describeLoadFailure } from '@/v2/views/shared/errors'
+import { describeActionFailure } from '@/v2/views/shared/errors'
 import { formatRfc3339 } from '@/v2/views/shared/format'
 import { useCursorList } from '@/v2/views/shared/useCursorList'
 

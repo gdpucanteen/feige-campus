@@ -407,6 +407,16 @@ if (process.env.TARO_ENV === 'h5') {
   }
 
   // 服务端配置到位（V107）：换新配置 → 重建槽位 → 重绘高亮与样式。
+  const syncNav = () => {
+    const path = location.hash.replace(/^#/, '').split('?')[0]
+    const current = NAV.find(n => path.startsWith(n.path))?.key ?? ''
+    document.querySelectorAll<HTMLElement>('.h5-rail-icon').forEach((el) => {
+      el.classList.toggle('h5-rail-icon--on', el.dataset.nav === current)
+    })
+    bottomItems.forEach((el) => el.classList.toggle('is-active', el.dataset.nav === current))
+    applyNavTheme()
+  }
+
   const rebuildNavChrome = () => {
     buildNavItems()
     applyNavChromeStyle()
@@ -420,15 +430,6 @@ if (process.env.TARO_ENV === 'h5') {
     if (railIcons.isConnected) rebuildNavChrome()
   }
 
-  const syncNav = () => {
-    const path = location.hash.replace(/^#/, '').split('?')[0]
-    const current = NAV.find(n => path.startsWith(n.path))?.key ?? ''
-    document.querySelectorAll<HTMLElement>('.h5-rail-icon').forEach((el) => {
-      el.classList.toggle('h5-rail-icon--on', el.dataset.nav === current)
-    })
-    bottomItems.forEach((el) => el.classList.toggle('is-active', el.dataset.nav === current))
-    applyNavTheme()
-  }
 
   const mountNav = () => {
     document.body.append(rail, bottom)

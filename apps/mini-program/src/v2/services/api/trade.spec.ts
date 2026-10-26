@@ -445,7 +445,7 @@ describe('trade 模块补面：跑腿评价/收益/地址簿/定位与收货码�
   it('评价三件套：提交/本人+对方读/聚合分', async () => {
     taro.request.mockImplementation(() => ok({ stars: 5 }))
     await submitErrandRating('eo-2', bodyFixture({ stars: 5, tags: ['PUNCTUAL'] }))
-    let request = taro.request.mock.calls[0][0] as RequestOptions
+    const request = taro.request.mock.calls[0][0] as RequestOptions
     expect(request.method).toBe('POST')
     expect(request.url).toBe(`http://localhost:8092${TRADE_PATHS.errandOrderRating('eo-2')}`)
 

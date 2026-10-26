@@ -214,7 +214,6 @@
 <script setup lang="ts">
 import { useFontScale } from '../../shared/theme'
 import { useMiniI18n } from '../../i18n'
-import { requestSubscribe } from '../../shared/subscribe'
 
 /**
  * V2 平行实现：发布二手商品（POST /api/v2/secondhand/listings）。
@@ -233,7 +232,6 @@ import { uploadMediaFile } from '../../services/api/media'
 import { getMediaDownloadUrl } from '../../services/api/content'
 import { createListing, getListing, getPublishPolicy, updateListing, listPublicCategories, listPublicConditions } from '../../services/api/trade'
 import type { SecondhandListing, SecondhandPublishPolicy } from '../../services/api/trade'
-import type { CatalogList } from '../../services/api/trade'
 import type { components } from '@api-schema'
 import { errorTextOf } from '../../pages/shared/page-utils'
 import FeigeAddressPicker from '../../pages/shared/FeigeAddressPicker.vue'
