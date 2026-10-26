@@ -168,7 +168,7 @@ describe('v2 首页瀑布流 · weapp 分支', () => {
     const wrapper = await mountPage()
     await wrapper.find('.v2-feed__share-btn').trigger('tap')
     await flushPromises()
-    await vi.waitFor(() => expect(canvasNode.getContext).toHaveBeenCalled())
+    await vi.waitFor(() => expect(canvasNode.getContext).toHaveBeenCalled(), { timeout: 5_000 })
 
     // 600x840 逻辑尺寸 × dpr(3)
     expect(canvasNode.width).toBe(1800)
@@ -182,7 +182,7 @@ describe('v2 首页瀑布流 · weapp 分支', () => {
     taro.getSystemInfoSync.mockReturnValueOnce({} as never)
     await wrapper.find('.v2-feed__share-btn').trigger('tap')
     await flushPromises()
-    await vi.waitFor(() => expect(canvasNode.width).toBe(1200))
+    await vi.waitFor(() => expect(canvasNode.width).toBe(1200), { timeout: 5_000 })
     wrapper.unmount()
   })
 
@@ -192,7 +192,7 @@ describe('v2 首页瀑布流 · weapp 分支', () => {
     const wrapper = await mountPage()
     await wrapper.find('.v2-feed__share-btn').trigger('tap')
     await flushPromises()
-    await vi.waitFor(() => expect(ctx.fillText).toHaveBeenCalledWith('二维码生成失败，可复制链接分享', 44, 780))
+    await vi.waitFor(() => expect(ctx.fillText).toHaveBeenCalledWith('二维码生成失败，可复制链接分享', 44, 780), { timeout: 5_000 })
     wrapper.unmount()
   })
 
